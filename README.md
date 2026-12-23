@@ -4,7 +4,20 @@ A lightweight, native **C++17 + Apple Metal + MetalFX** open-world NYC action, d
 
 No third-party game engine, no 10 GB runtime: the entire playable Manhattan & Cedar Ridge open world, soft-body vehicle deformation, procedural audio, character animation, weapons, interiors, traffic, and police AI compile straight into a single native macOS app (~160 MB including 2K CC0 PBR textures and character/weapon geometry).
 
-![GRIDLOCK Metal Cockpit FPV (LHD Sedan and RHD Civic Type R)](docs/cockpit-fpv.jpg)
+![GRIDLOCK Metal - Hell's Kitchen Night Rain Reflections](docs/hero-night-rain.jpg)
+
+## Screenshots
+
+| **Car Photo Mode (Honda Civic Type R, Shallow DOF)** | **Bodycam + Flashlight Inside Walkable Lucky 7 Deli** |
+| :---: | :---: |
+| ![Honda Civic Type R Photo Mode](docs/photo-mode-civic.jpg) | ![Bodycam Flashlight in Walkable Lucky 7 Deli](docs/bodycam-deli.jpg) |
+| **True Cockpit FPV (LHD Sedan, 2K Hands on Wheel)** | **True Cockpit FPV (RHD Civic Type R, 2K Hands)** |
+| ![LHD Sedan Cockpit FPV](docs/cockpit-sedan.jpg) | ![RHD Civic Type R Cockpit FPV](docs/cockpit-civic.jpg) |
+| **Neon Storefronts & Wet Reflections in the Rain** | **Wide-Angle Bodycam FPS on 47th Street** |
+| ![Night Storefronts and Sportbike in Rain](docs/night-shops.jpg) | ![Daytime Bodycam FPS on 47th Street](docs/fps-street.jpg) |
+
+![Cedar Ridge Walkable Wooden Cottage Outside NYC](docs/cedar-ridge.jpg)
+*Cedar Ridge: rural hills, gravel & paved roads, and walkable wooden cottages across the Hudson Bridge.*
 
 ## Highlights
 
