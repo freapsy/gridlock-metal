@@ -4,6 +4,8 @@ A lightweight, native **C++17 + Apple Metal + MetalFX** open-world NYC action, d
 
 No third-party game engine, no 10 GB runtime: the entire playable Manhattan & Cedar Ridge open world, soft-body vehicle deformation, procedural audio, character animation, weapons, interiors, traffic, and police AI compile straight into a single native macOS app (~160 MB including 2K CC0 PBR textures and character/weapon geometry).
 
+> **Want to help build this?** GRIDLOCK Metal is an open community playground for pushing a pure, zero-engine C++17 + Apple Metal open-world game as far as it can go. Whether you love Metal shaders, vehicle physics, weapons, AI, 3D CC0 interiors, or Apple Silicon performance tuning, **Issues and Pull Requests are very welcome!** See [Contributing](#contributing--join-the-project) below.
+
 ![GRIDLOCK Metal - Hell's Kitchen Night Rain Reflections](docs/hero-night-rain.jpg)
 
 ## Screenshots
@@ -72,6 +74,22 @@ GRIDLOCK_SAVES="$T/saves" build/look metal bench 1280 720
 | Car: Horn / Look Back / Radio | `H` / `V` / `B` | `L3` / `R3` / `D-Pad Left` |
 | Car: Photo Mode | `Shift+C` (`Esc` exit) | `L3 + R3` (`B` exit) |
 | City Map / Pause & Options | `M` / `P` | `View` / `Menu` |
+
+## Contributing & Join the Project
+
+We want to build **GRIDLOCK Metal** together with anyone who loves fast native C++, Apple Metal, open-world sandboxes, and classic GTA-style chaos. You do not need a giant team or a 10 GB engine to ship something wild!
+
+**High-impact areas looking for contributors:**
+- **Graphics & Metal Shaders:** Wet-asphalt puddle reflections, volumetric atmosphere, explosion lighting, and M1 Air 60 FPS optimization.
+- **Combat & Gameplay:** 8-sector slow-mo weapon wheel, throwable grenades (on foot & from cars), ragdoll/injury polish, and smarter police pursuits.
+- **Vehicles & Cockpits:** New cars, animated dashboard needles, engine audio synthesis, and soft-body crash physics.
+- **Open World Expansion:** Modular walkable buildings (restaurants, bars, drivable hotel lobby), boats & swimming, and an airport with helicopters & aircraft.
+- **Testing & Feedback:** Playtesting on M1/M2/M3/M4 Macs, Xbox/DualSense controllers, bug reports, and new rules in `tests/`.
+
+**Jump right in:**
+- Open an [Issue](https://github.com/freapsy/gridlock-metal/issues) to share an idea, bug report, or benchmark from your Mac.
+- Fork the repo and open a [Pull Request](https://github.com/freapsy/gridlock-metal/pulls) (see [CONTRIBUTING.md](CONTRIBUTING.md) for the 2-minute build & test checklist).
+- If you like the direction, leave a **Star** to help other C++ and Apple Silicon devs discover the project!
 
 ## Credits & Licensing
 
