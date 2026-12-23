@@ -1,0 +1,65 @@
+# GRIDLOCK Metal
+
+A lightweight, native **C++17 + Apple Metal + MetalFX** open-world NYC action, driving, and first-person shooter engine for Apple Silicon Macs (macOS 13.0+), forked from Bijan Bowen's [GRIDLOCK '02](https://github.com/OminousIndustries/gridlock-02).
+
+No third-party game engine, no 10 GB runtime: the entire playable Manhattan & Cedar Ridge open world, soft-body vehicle deformation, procedural audio, character animation, weapons, interiors, traffic, and police AI compile straight into a single native macOS app (~160 MB including 2K CC0 PBR textures and character/weapon geometry).
+
+![GRIDLOCK Metal Cockpit FPV (LHD Sedan and RHD Civic Type R)](docs/cockpit-fpv.jpg)
+
+## Highlights
+
+- **Native Apple Metal + MetalFX Renderer:** Temporal anti-aliasing (TAA), per-object velocity motion blur, dual-scale corner ambient occlusion, AgX filmic tone mapping, HDR environment reflections, local car paint city reflections, dynamic rain & wet asphalt, indoor soft light grids, and four graphics presets (`Low` to `Ultra`).
+- **First-Person & Bodycam Combat (8 Weapons):** Fists (`1`), Baseball Bat (`2`), Pistol (`3`), SMG (`4`), Scoped Bolt-Action Rifle (`6`), Pump-Action Shotgun (`7`), Heavy Machine Gun (`8`), and RPG-7 Launcher (`9`), with CS:GO-style recoil patterns, physical spent brass casings, door/wood penetration, close-range shotgun pushback, and breachable brick facades.
+- **Realistic Injuries & Physics:** Skeletal hit zones (head, torso, arms, legs), limping, guarded arms, crawling, slow bleedout with wound grabbing and growing blood pools, extreme close-range dismemberment (respects the `Blood effects` option), and momentum-based pedestrian shoulder bumping.
+- **True Cockpit FPV & Soft-Body Driving:** 4 vehicle camera modes (`Chase`, `Far`, `Hood`, and `Cockpit FPV` for both LHD US cars and RHD JDM Hondas like the Civic Type R) with 2K hands gripping the rotating steering wheel, G-force head inertia, drive-by shooting through open windows, lattice soft-body car crumpling, detachable panels, dragging-bumper sparks, handbrake drift physics, and Car Photo Mode.
+- **Xbox Wireless Controller (GTA-Style Layout):** Native macOS `GameController` + dual-motor `CoreHaptics` support over Bluetooth or USB-C (left-handle bass rumble for explosions/crashes/shotguns, right-handle sharp rumble for MG/SMG/tire slip), full on-foot, vehicle, drive-by, IFONE, shop, and Photo Mode bindings.
+- **Walkable Shops, Rooftop, Cedar Ridge & IFONE:** Four immediately walkable shops on 47th Street (Deli, Pizza, Record Store, Video Store) plus rooftop ladder access, the rural Cedar Ridge expansion across the Hudson Bridge, and an interactive in-game IFONE (`F2` / Xbox `D-Pad Up`).
+
+## Build & Run (macOS 13.0+, Apple Silicon)
+
+Requires Xcode Command Line Tools (`clang++`, Apple Metal, MetalFX, GameController, CoreHaptics).
+
+```sh
+# Syntax check
+make check
+
+# Build the standalone macOS app bundle (build/GRIDLOCK '02 FPS.app)
+make -j4 app
+
+# Launch
+open "build/GRIDLOCK '02 FPS.app"
+```
+
+### Automated Regression Tests
+
+Always point `GRIDLOCK_SAVES` to a temporary directory when running tests so your personal save files are untouched:
+
+```sh
+T="$(mktemp -d /tmp/gridlock-metal-test.XXXXXX)"
+mkdir -p "$T/saves"
+make -j4 build/fps build/hits build/look
+GRIDLOCK_SAVES="$T/saves" build/fps metal rules   # 170 gameplay & controller rules
+GRIDLOCK_SAVES="$T/saves" build/hits              # Hit zones & effects test
+GRIDLOCK_SAVES="$T/saves" build/look metal bench 1280 720
+```
+
+## Controls
+
+| Action | Keyboard / Mouse | Xbox Wireless Controller |
+|---|---|---|
+| Move / Look | `W A S D` / Mouse | `LS` / `RS` |
+| Sprint / Jump & Ladder / Crouch | `Shift` / `Space` / `X` | `L3` / `A` / `B` |
+| Aim / Fire / Reload | Right-Click / Left-Click / `R` | `LT` / `RT` / `X` |
+| Weapons (8 slots) | `1`..`4`, `6` Rifle, `7` Shotgun, `8` MG, `9` RPG | `LB` / `RB` |
+| Refill Ammo / Melee Kick | `5` / `K` | `D-Pad Left` (on foot) / `R3` |
+| Enter Vehicle / Interact | `F` / `E` | `Y` / `D-Pad Right` |
+| In-Game IFONE / Camera | `F2` / `C` (`Chase / Far / Hood / Cockpit`) | `D-Pad Up` / `D-Pad Down` |
+| Car: Gas / Brake / Handbrake | `W` / `S` / `Space` | `RT` / `LT` (analog) / `RB` or `A` |
+| Car: Drive-By Aim & Fire | Hold Right-Click + Left-Click (`3`/`4` switch, `R` reload) | Hold `LB` + `RB` (`X` switch / reload) |
+| Car: Horn / Look Back / Radio | `H` / `V` / `B` | `L3` / `R3` / `D-Pad Left` |
+| Car: Photo Mode | `Shift+C` (`Esc` exit) | `L3 + R3` (`B` exit) |
+| City Map / Pause & Options | `M` / `P` | `View` / `Menu` |
+
+## Credits & Licensing
+
+See [CREDITS.md](CREDITS.md) for full attribution of the original game ([OminousIndustries/gridlock-02](https://github.com/OminousIndustries/gridlock-02)), community PRs, CC0 asset sources (MakeHuman and Poly Haven), and licensing scope.

@@ -1,0 +1,28 @@
+# Credits and Permissions
+
+## Original Game
+
+[Bijan Bowen (OminousIndustries)](https://github.com/OminousIndustries/gridlock-02/tree/145bb977d870b7325086eb7461b2d4174f3e7e5c) created **GRIDLOCK '02**. **GRIDLOCK Metal** builds directly on that codebase with an Apple Silicon Metal + MetalFX platform layer, first-person & cockpit camera systems, combat/weapon/injury expansions, vehicle handling updates, Xbox Wireless Controller support, walkable interiors, and automated regression tests.
+
+## Community Work Adapted Here
+
+| Contributor | Upstream Contribution | Integration |
+|---|---|---|
+| donpimponnousacondom-afk | [PR #4](https://github.com/OminousIndustries/gridlock-02/pull/4) (4bea416) | Civic, S2000, NSX, Preludes, local car reflections, and Car Photo Mode |
+| donpimponnousacondom-afk | [PR #5](https://github.com/OminousIndustries/gridlock-02/pull/5) (3ef1a17) | Facial expressions, building breach geometry, and facade damage |
+| donpimponnousacondom-afk | [PR #7](https://github.com/OminousIndustries/gridlock-02/pull/7) (bcee06b) | IFONE OS, apps, audio, gallery, and camera |
+| NanoBotAgent | [PR #11](https://github.com/OminousIndustries/gridlock-02/pull/11) (6f9a4a8) & [PR #13](https://github.com/OminousIndustries/gridlock-02/pull/13) (b95b0cc) | Seasons, gear shop, interiors, daily challenges, and courier job |
+
+The upstream authors retain full credit for their contributions.
+
+## CC0 Assets
+
+- Character meshes and textures were processed from [MakeHuman](https://www.makehumancommunity.org/) and [makehuman_system_assets_cc0](https://github.com/makehumancommunity/makehuman_system_assets_cc0) using `tools/people.py`.
+- Models, HDRIs, and PBR textures from [Poly Haven](https://polyhaven.com/license) (CC0) include `service_pistol`, `baseball_bat`, `asphalt_floor`, `granular_concrete`, `red_brick_03`, `brick_wall_001`, `street_lamp_01`, `sofa_02`, `dining_chair_02`, `WoodenTable_01`, and sky/environment panoramas (see `tools/guns.py`, `tools/surfaces.py`, `tools/panorama.py`).
+- Binary files under `assets/` contain compressed geometry and texture data only (no executable code). Vehicle names identify represented silhouettes; no manufacturer affiliation is implied.
+
+## Licensing Scope
+
+The original `OminousIndustries/gridlock-02` repository has no project-wide license file at the base revision above. See the maintainer's [reuse note (Issue #10)](https://github.com/OminousIndustries/gridlock-02/issues/10#issuecomment-7990972741) and the ongoing [licensing discussion (Issue #9)](https://github.com/OminousIndustries/gridlock-02/issues/9). This repository attributes all upstream contributors and does not assign a blanket license to the entire game.
+
+The independent Apple Silicon platform files `src/gfx.h`, `src/gfx_metal.mm`, `src/pad.h`, and `src/pad.mm` are offered under the [MIT License](LICENSES/Apple-platform-MIT.txt). That grant covers only those four files.
