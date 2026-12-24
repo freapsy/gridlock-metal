@@ -77,6 +77,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -93,6 +94,7 @@
 #include "src/text.h"         // signage + text, 321 lines
 #include "src/map.h"          // the map, 1363 lines
 #include "src/world_base.h"   // the world, 245 lines
+#include "src/owl_model.h"
 #include "src/city_kit.h"     // every building, prop and landmark of the city (struct Kit), 22302 lines
 #include "src/world.h"        // the world and its streaming, 707 lines
 #include "src/turf.h"         // blades of grass round the camera
@@ -109,6 +111,7 @@
 #include "src/police.h"       // police and armed people, 194 lines
 #include "src/skate.h"        // skating, 1576 lines
 #include "src/fps.h"          // first person: magazine, reloading, recoil, the eye
+#include "src/heavy_kit.h"    // machine gun and rocket launcher
 #include "src/craft.h"        // boats, helicopters, aeroplanes
 #include "src/player.h"       // the player, 4965 lines
 #include "src/camera.h"       // replay + camera, 2402 lines

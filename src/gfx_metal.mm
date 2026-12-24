@@ -1217,8 +1217,8 @@ static bool ready() {
     if (!q) {
       MTLDepthStencilDescriptor *d = [MTLDepthStencilDescriptor new];
       if (dt) {
-        if (S.func != GL_LEQUAL && S.func != GL_LESS) TODO_GL("depth function");
-        d.depthCompareFunction = S.func == GL_LEQUAL ? MTLCompareFunctionLessEqual : MTLCompareFunctionLess;
+        if (S.func != GL_LEQUAL && S.func != GL_LESS && S.func != GL_ALWAYS) TODO_GL("depth function");
+        d.depthCompareFunction = S.func == GL_ALWAYS ? MTLCompareFunctionAlways : S.func == GL_LEQUAL ? MTLCompareFunctionLessEqual : MTLCompareFunctionLess;
         d.depthWriteEnabled = S.dmask;
       }
       q = [dev newDepthStencilStateWithDescriptor:d];

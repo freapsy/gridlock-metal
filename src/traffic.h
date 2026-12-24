@@ -360,10 +360,10 @@ inline int Traffic::kindFor(int id) {
   const int ds = districtAt(l.p[l.p.size() / 2] + vec3{0, 5, 0});
   const float h = gEnv.hour;
   const bool night = h > 22 || h < 5.5f, work = h > 7 && h < 18, fast = l.spd > 16;
-  //                          cab  sedan comp sport musc suv  limo police van truck bus civic s2000 nsx prelude tuned sbike chop scoot bmx
-  static const float city[] = {45, 17, 5, .7f, 1.8f, 7, 1.6f, 1.7f, 6.5f, 3.4f, 0, 1.1f, .6f, .35f, 1.0f, .05f, 1.4f, 1.0f, 1.4f, 2.6f},
-                     hell[] = {33, 22, 9, .5f, 4, 9, .8f, 1.7f, 9, 5, 0, 2.0f, .5f, .15f, 1.6f, .10f, 1.4f, 2.0f, 1.0f, 1.6f},
-                     nj[] = {3, 36, 17, 1.2f, 6, 18, .8f, 1.6f, 9, 6, 0, 2.6f, .9f, .30f, 2.0f, .15f, 1.4f, 2.2f, .6f, 0};
+  //                          cab  sedan comp sport musc suv  limo police van truck bus civic s2000 nsx prelude tuned classic sbike chop scoot bmx
+  static const float city[] = {45, 17, 5, .7f, 1.8f, 7, 1.6f, 1.7f, 6.5f, 3.4f, 0, 1.1f, .6f, .35f, 1.0f, .05f, .45f, 1.4f, 1.0f, 1.4f, 2.6f},
+                     hell[] = {33, 22, 9, .5f, 4, 9, .8f, 1.7f, 9, 5, 0, 2.0f, .5f, .15f, 1.6f, .10f, .55f, 1.4f, 2.0f, 1.0f, 1.6f},
+                     nj[] = {3, 36, 17, 1.2f, 6, 18, .8f, 1.6f, 9, 6, 0, 2.6f, .9f, .30f, 2.0f, .15f, .65f, 1.4f, 2.2f, .6f, 0};
   static_assert(sizeof city == sizeof(float) * VK_N && sizeof hell == sizeof city && sizeof nj == sizeof city, "one weight for every kind");
   const float *t = q.kind == RK_JERSEY ? nj : ds == DS_HELLS || ds == DS_PIERS || ds == DS_BRIDGE || ds == DS_TURTLE ? hell : city;
   float w[VK_N], sum = 0;
@@ -810,7 +810,24 @@ inline void Traffic::promote(vec3 c) {
   }
 }
 // The kerb. A space keeps its car; when somebody drives it away the space stays empty for a while.
+inline void Traffic::adopt() {  // spaces off the street become known when their tile first comes in, and stay
+  for (const Kit::Stand &q : W.stand) {
+    auto &bin = spotBin[((int)floorf(q.p.x / 40) & 63) * 64 + ((int)floorf(q.p.z / 40) & 63)];
+    bool known = false;
+    for (int i : bin) known |= len(spot[i].p - q.p) < 1;
+    if (known) continue;
+    static const int8_t KIND[] = {VK_SEDAN, VK_COMPACT, VK_SEDAN, VK_SUV, VK_CIVIC, VK_MUSCLE, VK_COMPACT, VK_PRELUDE};
+    const uint32_t h = (uint32_t)(int)(q.p.x * 13) * 2654435761u ^ (uint32_t)(int)(q.p.z * 7) * 40503u;
+    Spot o;
+    o.p = q.p, o.yaw = q.yaw, o.kind = q.kind == 4 ? (int8_t)VK_TRUCK : q.kind == 3 ? (int8_t)VK_VAN : KIND[h >> 13 & 7], o.locked = h >> 17 & 1, o.col = rgb(q.tint);
+    bin.push_back((int)spot.size());
+    spot.push_back(o);
+    spotMid = {1e6f, 0, 0};
+  }
+  W.stand.clear();
+}
 inline void Traffic::parked(vec3 c) {
+  adopt();
   if (len(flat(c - spotMid)) > 9) {
     spotMid = c;
     near_.clear();
@@ -929,7 +946,7 @@ inline void Traffic::parked(vec3 c) {
 // ---- how they drive ----------------------------------------------------------
 // think() looks at the road ahead and asks for an acceleration, move() carries it out, ponder() takes the slower decisions: lanes, stops, horns.
 
-static const float HANDS[VK_N] = {1, 1, 1.12f, 1, 1, 1, .8f, 1, .95f, .82f, .72f, 1.16f, 1.18f, 1.18f, 1.12f, 1.18f, 1.25f, 1.15f, 1.15f, 1.15f};  // how briskly each kind takes a bend
+static const float HANDS[VK_N] = {1, 1, 1.12f, 1, 1, 1, .8f, 1, .95f, .82f, .72f, 1.16f, 1.18f, 1.18f, 1.12f, 1.18f, .92f, 1.25f, 1.15f, 1.15f, 1.15f};  // how briskly each kind takes a bend
 
 inline int Traffic::pick(const Agent &a, int id) {  // the way across the next junction
   const auto &nx = gMap.lane[id].next;
@@ -1533,7 +1550,7 @@ inline void Traffic::blow(Agent &a, float loud) {
   a.honk = r.r(.35f, .75f);
   if (clock_ < gTime - .001f || (gTime - hornAt < .16f && gTime >= hornAt)) return;
   hornAt = gTime;
-  static const float P[VK_N] = {1, .94f, 1.22f, 1.05f, .86f, .9f, .92f, 1, .97f, .72f, .66f, 1.12f, 1.08f, 1.02f, .98f, .98f, 1.3f, 1.05f, 1.55f, 1};
+  static const float P[VK_N] = {1, .94f, 1.22f, 1.05f, .86f, .9f, .92f, 1, .97f, .72f, .66f, 1.12f, 1.08f, 1.02f, .98f, .98f, .88f, 1.3f, 1.05f, 1.55f, 1};
   noiseAt(a.kind == VK_BMX ? SX_BELL : SX_HORN, a.p + vec3{0, 1, 0}, loud, P[a.kind] * lerp(.96f, 1.04f, (a.gen & 31) / 31.f));
   if (a.kind != VK_BMX) gEvents.push(EV_HORN, a.p, 1, a.car, a.drv);
 }

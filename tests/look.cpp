@@ -7,10 +7,8 @@
 static double ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 static GLuint fb, rb;
 static int w = 1920, h = 1080;
-static void png(const std::string &name) {
-  std::vector<uint8_t> p((size_t)w * h * 4), q(p.size());
-  glBindFramebuffer(GL_FRAMEBUFFER, fb);
-  glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, p.data());
+static void writePng(const std::string &name, const std::vector<uint8_t> &p) {  // the lowest row first
+  std::vector<uint8_t> q(p.size());
   for (int y = 0; y < h; y++) memcpy(&q[(size_t)y * w * 4], &p[(size_t)(h - 1 - y) * w * 4], (size_t)w * 4);
   CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
   CGContextRef c = CGBitmapContextCreate(q.data(), w, h, 8, (size_t)w * 4, cs, kCGImageAlphaNoneSkipLast);
@@ -20,6 +18,12 @@ static void png(const std::string &name) {
   CGImageDestinationRef d = CGImageDestinationCreateWithURL(u, CFSTR("public.png"), 1, nullptr);
   CGImageDestinationAddImage(d, im, nullptr);
   if (!CGImageDestinationFinalize(d)) fprintf(stderr, "cannot write %s\n", name.c_str()), exit(4);
+}
+static void png(const std::string &name) {
+  std::vector<uint8_t> p((size_t)w * h * 4);
+  glBindFramebuffer(GL_FRAMEBUFFER, fb);
+  glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, p.data());
+  writePng(name, p);
 }
 static void done() {  // end of a picture
   if (gMetal) gfxPresent();
@@ -372,6 +376,83 @@ int main(int argc, char **argv) {
       }
     _Exit(0);
   }
+  if (!strcmp(argv[2], "cars")) {  // every kind of vehicle from the same place: front and rear quarter. KIND=n for a single one, HOUR=22 for night
+    const char *one = getenv("KIND");
+    const float hour = getenv("HOUR") ? atof(getenv("HOUR")) : 15;
+    for (int k = 0; k < VK_N; k++) {
+      if (one && atoi(one) != k) continue;
+      const vec3 at{-15.5f, .1f, 1.2f};
+      for (auto &c : cars.v) if (c.on && len(flat(c.p - at)) < 12) c.on = false;
+      const int id = cars.spawn(k, at, 0, VM_SIM);
+      if (id < 0) continue;
+      hero.p = at + vec3{-8.f, 0, -5.f};
+      for (int i = 0; i < 20; i++) gEnv.hour = hour, gEnv.rain = gEnv.wet = 0, game.advance(1 / 60.f);
+      const float L = cars.v[id].s().half.x, H = cars.v[id].s().half.y;
+      for (int q = 0; q < 2; q++) {
+        View v;
+        v.at = cars.v[id].p + vec3{0, H * .75f, 0};
+        v.eye = v.at + vec3{(q ? -1.f : 1.f) * L * 1.75f, .35f + H * .5f, L * 1.55f}, v.fov = .62f;
+        for (int i = 0; i < 10; i++) gEnv.hour = hour, game.draw(v, 1 / 60.f, fb, w, h, 1, false), done();
+        char n[64];
+        snprintf(n, sizeof n, "/car%02d%c.png", k, q ? 'b' : 'a');
+        png(dir + n);
+      }
+      cars.v[id].on = false;
+    }
+    return 0;
+  }
+  if (!strcmp(argv[2], "classic")) {
+    // Hero showcase of the 1956 Stanier Classic in night rain (and daylight) on 47th Street
+    const vec3 at{-15.5f, .1f, 1.2f};
+    const int cid = cars.spawn(VK_CLASSIC, at, PI * .08f, VM_SIM, rgb(0xffcc12));
+    if (cid >= 0) {
+      cars.v[cid].engine = true;
+      cars.v[cid].idle = 1.2f;
+      cars.v[cid].lights = VL_HEAD;
+      cars.v[cid].steer = .20f;
+    }
+    for (int i = 0; i < 20; i++) {
+      gEnv.hour = 22; gEnv.rain = gEnv.wet = 1.f;
+      if (cid >= 0) cars.v[cid].engine = true, cars.v[cid].idle = 1.2f, cars.v[cid].lights = VL_HEAD, cars.v[cid].steer = .20f;
+      game.advance(1 / 60.f);
+    }
+    const vec3 cp = cid >= 0 ? cars.v[cid].p : at;
+    const struct { const char *name; vec3 off, look; float hour, rain; } shots_[] = {
+      {"classic-hero-rain",  { 3.35f, 1.10f,  4.05f}, { 0.25f, .78f, 0.0f}, 22, 1.f},
+      {"classic-rear-rain",  {-3.45f, 1.15f,  3.80f}, {-0.20f, .78f, 0.0f}, 22, 1.f},
+      {"classic-front-rain", { 4.25f, 0.94f,  2.15f}, { 1.10f, .62f, 0.0f}, 22, 1.f},
+      {"classic-gta-rain", {5.83f, 1.28f, 4.65f}, {.754f, .776f, .24f}, 22, 1.f},  // the camera of the picture the car was measured from, in the car's own axes
+      {"classic-gta-day",  {5.83f, 1.28f, 4.65f}, {.754f, .776f, .24f}, 15, 0.f},
+      {"classic-gta-tail-night", {-3.07f, .57f, -1.42f}, {-2.43f, .838f, -.850f}, 22, 0.f},  // the camera of vorbild/heck.metal
+      {"classic-gta-tail-day",   {-3.07f, .57f, -1.42f}, {-2.43f, .838f, -.850f}, 15, 0.f},
+      {"classic-gta-tail-far",   {-5.6f, 1.35f, -3.0f}, {-1.9f, .75f, -.2f}, 22, 0.f},
+      {"classic-rear-day",  {-4.2f, 1.25f, 2.9f}, {-1.9f, .70f, 0.4f}, 15, 0.f},
+      {"classic-side-day",  {-.2f, 1.0f, 6.2f}, {-.2f, .75f, 0.f}, 15, 0.f},
+      {"classic-hero-day",   { 3.35f, 1.10f,  4.05f}, { 0.25f, .78f, 0.0f}, 15, 0.f},
+    };
+    for (auto &k : shots_) {
+      View v;
+      v.eye = cp + k.off;
+      v.at  = cp + k.look;
+      v.fov = .82f;
+      if (strstr(k.name, "gta")) {
+        const float yaw = PI * .08f;
+        auto own = [&](vec3 q) { return cp + vec3{cosf(yaw) * q.x - sinf(yaw) * q.z, q.y - .1f, sinf(yaw) * q.x + cosf(yaw) * q.z}; };
+        v.eye = own(k.off), v.at = own(k.look), v.fov = strstr(k.name, "tail") ? .673f : .3482f;
+      }
+      hero.p = cp + vec3{-8.f, 0, -5.f};
+      gEnv.hour = k.hour; gEnv.rain = gEnv.wet = k.rain;
+      if (cid >= 0) cars.v[cid].engine = (k.hour > 18), cars.v[cid].lights = (k.hour > 18 ? VL_HEAD : 0) | (strstr(k.name, "tail") ? VL_BRAKE : 0), cars.v[cid].idle = 1.2f, cars.v[cid].steer = .20f;
+      game.advance(1 / 60.f);
+      for (int i = 0; i < 12; i++) {
+        gEnv.hour = k.hour; gEnv.rain = gEnv.wet = k.rain;
+        game.draw(v, 1 / 60.f, fb, w, h, 1, false);
+        done();
+      }
+      png(dir + "/" + k.name + ".png");
+    }
+    _Exit(0);
+  }
   if (!strcmp(argv[2], "street")) {
     // Same corner and weather for a side-by-side comparison of street materials.
     const struct { const char *name; vec3 eye, at; } views[] = {
@@ -540,35 +621,67 @@ int main(int argc, char **argv) {
   const std::string ride_ = getenv("RIDE") ? getenv("RIDE") : "";
   auto rideAt = [&](int i) {
     const float u = std::max(0, i) / 60.f;
+    if (ride_ == "bridge") return vec3{-120 - u * 40, BR_YM + 1.7f, BR_Z + 4};
+    if (ride_ == "lot") return vec3{-625 + u * 14, CURB + 1.7f, 634};  // through the tow pound, full of cars
+    if (ride_ == "roof") return vec3{-60 + u * 6, 62, 6};
+    if (ride_ == "hotel") return vec3{67.5f + 2.5f * sinf(u * .8f), Hotel::Y + 1.65f, 40 - u * 3.2f};
+    if (ride_ == "dash" || ride_ == "boom") return vec3{avX(A10), 1.7f, stZ(44) - u * (ride_ == "dash" ? 45 : 2)};  // up the avenue as fast as a car goes
     return ride_ == "sea" ? vec3{-700, 1.9f, 300 - u * 26} : ride_ == "air" ? vec3{AIR_RUN, NJ_LOW + 1.7f, AIR_Z1 - 30 - u * 45} : vec3{AIR_RUN + u * 20, 90, AIR_Z1 + 150 - u * 65};
   };
   // RIDE=ski, plane, heli: he really drives one, with its spray, its sound and the game's own camera
-  const int craft = ride_ == "ski" ? CK_JETSKI : ride_ == "plane" ? CK_PLANE : ride_ == "heli" ? CK_HELI : -1;
+  const int craft = ride_ == "ski" ? CK_JETSKI : ride_ == "plane" ? CK_PLANE : ride_ == "heli" ? CK_HELI : ride_ == "jet" ? CK_JET : -1;  // jet: low over the whole town, as fast as anything gets
+  const bool hunt = ride_ == "chase";  // he drives up the avenue with six police cars behind him
+  int hunted = -1;
+  auto flee = [&] {
+    const vec3 at{avX(A10), .02f, stZ(44)};
+    W.stream(at, {0, 0, -1}, true);
+    player.toFoot(at, -PI / 2);
+    for (int i = 0; i < 6; i++) game.advance(1 / 60.f);
+    hunted = cars.spawn(VK_CIVIC, at, -PI / 2);
+    if (hunted < 0) fprintf(stderr, "no car for the chase\n"), _Exit(1);
+    player.enter(hunted);
+    auto &c = cars.v[hunted];
+    c.v = c.fwd() * 16.f;
+    for (float &o : c.wv) o = 16.f / c.s().wheelR;
+    for (int i = 0; i < 6; i++) police.unit(VK_POLICE, at + vec3{(i % 2) * 3.4f - 1.7f, 0, 14 + i / 2 * 8.f}, -PI / 2, 2, Squad::CHASE);
+  };
   auto aboard = [&] {
-    const vec3 at = craft == CK_JETSKI ? vec3{-700, WATER_Y + 1, 300} : vec3{AIR_RUN, NJ_LOW + 60, AIR_Z1 + 100};
+    const vec3 at = craft == CK_JET ? vec3{avX(A10), 110, 620} : craft == CK_JETSKI ? vec3{-700, WATER_Y + 1, 300} : vec3{AIR_RUN, NJ_LOW + 60, AIR_Z1 + 100};
     if (crafts.mine >= 0) crafts.mine = -1;
     W.stream(at, {0, 0, -1}, true);
     crafts.put(9, craft, at, -PI / 2, {1, 1, 1});
     Craft &c = crafts.c[9];
-    c.on = true, c.rotor = c.thr = 1, c.v = {0, 0, craft == CK_PLANE ? -45.f : craft == CK_HELI ? -25.f : -10.f};
+    c.on = true, c.rotor = c.thr = 1, c.v = {0, 0, craft == CK_PLANE ? -45.f : craft == CK_JET ? -80.f : craft == CK_HELI ? -25.f : -10.f};
     player.aboardCraft(9);
   };
-  if (!ride_.empty() && craft < 0) W.stream(rideAt(0), {0, 0, -1}, true);
+  if (!ride_.empty() && craft < 0 && !hunt) W.stream(rideAt(0), {0, 0, -1}, true);
   if (getenv("SKIP")) R.skip = atoi(getenv("SKIP"));  // without these parts of the picture (Renderer::skip)
+  int ver0 = 0;
   for (int pass = 0; pass < 2; pass++) {
     std::vector<double> cpu, all, gpu;
     int captures=R.cityProbe.updates;
     gEnv.hour = pass ? 22 : 15;
     gEnv.rain = gEnv.wet = pass;
     if (craft >= 0) aboard();
+    if (hunt) flee();
+    if (ride_ == "dash" || ride_ == "boom") W.stream(rideAt(0), {0, 0, -1}, true);  // the second time from the start again
     for (int i = -60; i < 420; i++) {
       gEnv.rain = gEnv.wet = pass;
-      if (craft >= 0) game.in.down[K_UP] = craft != CK_PLANE, game.in.down[K_OLLIE] = craft == CK_PLANE;
+      if (craft >= 0) game.in.down[K_UP] = craft < CK_PLANE, game.in.down[K_OLLIE] = craft >= CK_PLANE;
+      if (hunt) {
+        const auto &c = cars.v[hunted];
+        const float e = c.p.x - avX(A10) + c.fwd().x * 10;
+        hero.heat = 5, hero.hp = 100;
+        game.in.down[K_UP] = true, game.in.down[K_LEFT] = e > .35f, game.in.down[K_RIGHT] = e < -.35f;
+      }
+      if (ride_ == "boom" && i >= 0 && i % 70 == 20) player.detonate(rideAt(i) + vec3{(i % 3 - 1) * 4.f, -1.2f, -16}, 1);
       const double a = ms();
       View v = game.advance(1 / 60.f);
+      const double a2 = ms();
+      const int ver = W.version;
       game.mix();
       const float x = -60 + std::max(0, i) * .16f;
-      if (craft < 0) {
+      if (craft < 0 && !hunt) {
         v = View();
         v.eye = {x, 1.7f, 6};
         v.at = v.eye + vec3{1, -.02f, .25f * sinf(i * .012f)};
@@ -584,7 +697,7 @@ int main(int argc, char **argv) {
         v.eye = {-1880 + std::max(0, i) * .12f, 41.65f, 950}, v.at = v.eye + vec3{1, -.05f, .3f * sinf(i * .012f)};
         hero.p = v.eye - vec3{0, 1.65f, 0};
       }
-      if (!ride_.empty() && craft < 0) {
+      if (!ride_.empty() && craft < 0 && !hunt) {
         v.eye = rideAt(i), v.at = v.eye + vec3{.35f * sinf(i * .012f), ride_ == "fly" ? -.25f : -.02f, -1};
         hero.p = v.eye - vec3{0, 1.6f, 0}, hero.v = {0, 0, 0};
       }
@@ -605,6 +718,8 @@ int main(int argc, char **argv) {
         }
       }
       const double b = ms();
+      if (i >= 0 && b - a > 6) fprintf(stderr, "slow %d: advance %.1f, draw %.1f, tiles %d -> %d\n", i, a2 - a, b - a2, ver0, W.version);
+      ver0 = W.version, (void)ver;
       glFinish();
       const double c = ms();
       done();
@@ -612,9 +727,12 @@ int main(int argc, char **argv) {
     }
     auto q = [](std::vector<double> &v, double k) { std::sort(v.begin(), v.end()); return v[(size_t)(k * (v.size() - 1))]; };
     {  // stutter is in the worst pictures, not in the median
-      std::vector<double> s = all;
-      std::sort(s.begin(), s.end());
-      fprintf(stderr, "worst pictures %.1f %.1f %.1f %.1f ms, over 16.7 ms: %d of %d\n", s[s.size() - 1], s[s.size() - 2], s[s.size() - 3], s[s.size() - 4], (int)(s.end() - std::upper_bound(s.begin(), s.end(), 16.7)), (int)s.size());
+      std::vector<int> k(all.size());
+      for (int i = 0; i < (int)k.size(); i++) k[i] = i;
+      std::sort(k.begin(), k.end(), [&](int a, int b) { return all[a] > all[b]; });
+      fprintf(stderr, "worst pictures %.1f ms, over 16.7 ms: %d of %d ", all[k[0]], (int)std::count_if(all.begin(), all.end(), [](double x) { return x > 16.7; }), (int)all.size());
+      for (int i = 0; i < 5; i++) fprintf(stderr, " %d:%.1f=cpu %.1f gpu %.1f", k[i], all[k[i]], cpu[k[i]], gpu[k[i]]);
+      fprintf(stderr, "\n");
     }
     if (!ride_.empty() && getenv("PIC")) png(std::string(getenv("PIC")) + "/" + ride_ + (pass ? "-night.png" : ".png"));
     fprintf(stderr, "city faces updated %d\n",R.cityProbe.updates-captures);

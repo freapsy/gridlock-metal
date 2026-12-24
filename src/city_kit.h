@@ -1,10 +1,18 @@
 static bool placeBoard(Mesh &m, const mat4 &X, vec3 c, vec3 half, float row);
 static bool placeThing(Mesh &m, int part, const mat4 &X, float size);  // bodies.h
+static const float WORN = 3 / 255.f, WORN_BARE = 252 / 255.f;  // parameter of M_METAL and M_PLAIN: old paint in flakes, old bare castings
 struct Kit {
   Mesh mesh, glass;
   std::vector<Solid> sol;
   std::vector<Rail> rails;
   std::vector<Emitter> emit;
+  struct Stand {
+    vec3 p;
+    float yaw;
+    int kind;
+    unsigned tint;
+  };
+  std::vector<Stand> stand;  // cars off the street: car parks, yards, driveways. kind: see car()
   std::vector<Light> lights;
   struct Door {  // the way into a house (interiors.h)
     vec3 p, n;   // its sill, and the way it looks
@@ -25,6 +33,7 @@ struct Kit {
   void way(const MB &m, vec3 p, char what, float z, int art = -1, float l = .8f, float r = .8f) {
     if (farView) return;
     const vec3 q = xform(m.X, p);
+    if (q.y < WATER_Y) return;  // walls that begin on the riverbed
     doors.push_back({q, norm(flat(xdir(m.X, {0, 0, 1}))), what, z, l, r, art, (uint32_t)(fabsf(q.x) * 7 + fabsf(q.z) * 13 + q.y)});
   }
   std::vector<Prop> props;
@@ -460,6 +469,7 @@ struct Kit {
   }
   void paintProps() { pack(&Kit::props_); }
   void props_(Sheet &A) {
+    paintOwl(A);
     tGhost[0] = A.add(1340, 560, [](Paint &p) {
       p.all(0xd9c79a);
       p.fill(0x1f3c4c, 0, 400, 1340, 160);
@@ -1006,18 +1016,33 @@ struct Kit {
   void hydrant(float x, float z, float yaw) {
     MB m = mb();
     m.X = mAt({x, CURB, z}, yaw);
-    if (!scanned(0, m.X)) {
-    m.st = S(0xb8261c, M_METAL, .45f);
-    m.cyl({0, 0, 0}, {0, .06f, 0}, .19f, .19f, 14);
-    m.cyl({0, .06f, 0}, {0, .56f, 0}, .115f, .105f, 14);
-    m.st = S(0xc9ccd0, M_METAL, .4f, 0, .8f);
-    m.cyl({0, .56f, 0}, {0, .6f, 0}, .15f, .15f, 14);
-    m.ball({0, .6f, 0}, {.125f, .12f, .125f}, 14, 8);
-    m.cyl({0, .7f, 0}, {0, .78f, 0}, .035f, .03f, 6);
-    m.st = S(0xb8261c, M_METAL, .45f);
-    m.cyl({0, .42f, -.2f}, {0, .42f, .2f}, .055f, .055f, 10);
-    m.cyl({0, .4f, 0}, {.2f, .4f, 0}, .08f, .08f, 12);
+    // The hydrant of vorbild/ecke.metal, to the same measures. WORN: paint that has come off down to primer and rust (shader, metal).
+    const int n = close ? 28 : 10;
+    const Finish red = S(0x9c2a1c, M_METAL, .5f, 0, WORN), cap = S(0xa0a09c, M_METAL, .42f, 0, WORN_BARE);
+    auto up = [&](float a, float b, float r0, float r1) { m.cyl({0, a, 0}, {0, b, 0}, r0, r1, n); };
+    m.st = red;
+    up(0, .056f, .135f, .135f), up(.056f, .062f, .135f, .129f);
+    up(.06f, .10f, .108f, .090f), up(.10f, .54f, .088f, .092f);                       // barrel, widening into its foot
+    up(.161f, .189f, .118f, .118f), up(.539f, .571f, .122f, .122f), up(.51f, .54f, .092f, .110f);  // flanges
+    m.ball({0, .565f, 0}, {.110f, .116f, .110f}, n, close ? 14 : 6);
+    m.cyl({0, .66f, 0}, {0, .712f, 0}, .034f, .029f, 5);
+    if (close)
+      for (int i = 0; i < 8; i++)
+        for (vec2 q : {vec2{.106f, .186f}, vec2{.110f, .568f}, vec2{.121f, .060f}}) {
+          const float a = (i + .5f) * PI / 4;
+          m.cyl({cosf(a) * q.x, q.y, sinf(a) * q.x}, {cosf(a) * q.x, q.y + .019f, sinf(a) * q.x}, .0105f, .0095f, 6);
+        }
+    for (float k : {-1.f, 1.f}) {  // two hose outlets with cast caps
+      m.st = red;
+      m.cyl({0, .43f, k * .07f}, {0, .43f, k * .10f}, .066f, .053f, n, false), m.cyl({0, .43f, k * .10f}, {0, .43f, k * .165f}, .052f, .052f, n);
+      m.st = cap;
+      m.cyl({0, .43f, k * .157f}, {0, .43f, k * .188f}, .062f, .062f, n), m.cyl({0, .43f, k * .188f}, {0, .43f, k * .194f}, .062f, .054f, n), m.cyl({0, .43f, k * .19f}, {0, .43f, k * .220f}, .019f, .017f, 5);
     }
+    m.st = red;
+    m.cyl({.07f, .40f, 0}, {.105f, .40f, 0}, .084f, .069f, n, false), m.cyl({.105f, .40f, 0}, {.175f, .40f, 0}, .068f, .068f, n);
+    m.st = yaw != 0 ? S(0x101010, M_PLAIN, .9f) : cap;
+    if (yaw != 0) m.cyl({.174f, .40f, 0}, {.177f, .40f, 0}, .054f, .054f, n);         // the open one: its cap is off
+    else m.cyl({.165f, .40f, 0}, {.198f, .40f, 0}, .080f, .080f, n), m.cyl({.198f, .40f, 0}, {.205f, .40f, 0}, .080f, .070f, n), m.cyl({.20f, .40f, 0}, {.236f, .40f, 0}, .022f, .020f, 5);
     solid(SOL_CYL, {x, 0, z}, {.17f, 0, .17f}, 0, 0, .86f, .86f, SF_METAL, true);
     if (yaw != 0) {
       emit.push_back({0, vec3{x, CURB + .4f, z} + yawDir(yaw) * .22f});
@@ -1168,13 +1193,30 @@ struct Kit {
     MB m = mb();
     m.X = mAt({x, by, z}, r.r(0, 6));
     if (pit) {
-      m.st = S(0x3b2c20, M_ROOF);
-      m.box({0, .01f, 0}, {.6f, .012f, .6f});
-      m.st = S(0x2a2e2c, M_METAL, .6f);
-      for (int s = 0; s < 4; s++) {
-        float a = s * PI / 2;
-        m.cyl({cosf(a) * .6f - sinf(a) * .6f, .02f, sinf(a) * .6f + cosf(a) * .6f}, {cosf(a) * .6f + sinf(a) * .6f, .02f, sinf(a) * .6f - cosf(a) * .6f}, .02f,
-              .02f, 5);
+      // Trodden earth, a little higher at the trunk, inside a rim of granite setts that no longer lie quite level; leaves and a few weeds on it
+      Rng w(seed + 77);
+      m.st = S(0x33261b, M_ROOF);
+      m.box({0, .006f, 0}, {.60f, .012f, .60f});
+      m.ball({0, -.02f, 0}, {.56f, .085f, .56f}, 14, 6);
+      for (int k = 0; k < 4; k++) m.ball({w.r(-.34f, .34f), .0f, w.r(-.34f, .34f)}, {w.r(.12f, .2f), w.r(.04f, .075f), w.r(.12f, .2f)}, 9, 4);
+      const mat4 X = m.X;
+      for (int s = 0; s < 4; s++)
+        for (int k = 0; k < 7; k++) {
+          const float a = s * PI / 2;
+          m.X = X * mAt({0, 0, 0}, a) * mTrans({-.57f + k * .19f, .014f + w.r(0, .012f), .62f + w.r(-.006f, .006f)}) * mQuat(qaxis({1, 0, 0}, w.r(-.05f, .05f)));
+          m.st = S(vec3{.34f, .33f, .31f} * w.r(.7f, 1.12f), M_STONE, .8f);
+          m.box({0, 0, 0}, {.087f, .024f, .046f});
+        }
+      m.X = X;
+      for (int k = 0; k < 4; k++) {
+        m.st = S(rgb(leaf) * w.r(.55f, .85f), M_LEAF, .9f, 0, .25f);
+        const vec3 c{w.r(-.26f, .26f), .078f + k * .004f, w.r(-.26f, .26f)};
+        const float a = w.r(0, TAU), q = .30f;
+        const vec3 u = vec3{cosf(a), w.r(-.05f, .05f), sinf(a)} * q, v = vec3{-sinf(a), w.r(-.05f, .05f), cosf(a)} * q;
+        const float o = (float)w.i(9);
+        const uint32_t n = m.vert(c - u - v, {0, 1, 0}, {o, 0});
+        m.vert(c - u + v, {0, 1, 0}, {o, 1}), m.vert(c + u + v, {0, 1, 0}, {o + 1, 1}), m.vert(c + u - v, {0, 1, 0}, {o + 1, 0});
+        m.tri(n, n + 1, n + 2), m.tri(n, n + 2, n + 3);
       }
     }
     m.st = S(0x4a3a2c, M_WOOD, .9f, 0, 1);
@@ -1183,20 +1225,30 @@ struct Kit {
     m.foot(p, rad, .42f, (float)seed);
     std::vector<vec3> tips;
     vec3 d{0, 1, 0};
-    for (int i = 0; i < 5; i++) {
-      vec3 q = p + d * (h * .11f);
-      m.cyl(p, q, rad, rad * .88f, 9, false);
-      rad *= .88f;
-      p = q;
+    const float girth = rad;
+    float up_ = 0;
+    uint32_t below = 0;
+    for (int i = 0; i <= 5; i++) {  // one skin from the foot to the crown, so that the bark runs through
+      const vec3 u = norm(cross(d, vec3{0, 0, 1})), w = cross(d, u);
+      uint32_t ring = 0;
+      for (int k = 0; k <= 10; k++) {
+        const vec2 cs = MB::circle(10, k);
+        const uint32_t v = m.vert(p + (u * cs.x + w * cs.y) * rad, u * cs.x + w * cs.y, {TAU * k / 10 * girth, up_});
+        if (!k) ring = v;
+      }
+      for (int k = 0; i && k < 10; k++) m.tri(below + k, below + k + 1, ring + k + 1), m.tri(below + k, ring + k + 1, ring + k);
+      below = ring;
+      if (i == 5) break;
+      rad *= .88f, p = p + d * (h * .11f), up_ += h * .11f;
       d = norm(d + vec3{r.r(-.12f, .12f), .3f, r.r(-.12f, .12f)});
     }
-    for (int b = 0; b < 9; b++) {
-      float a = TAU * b / 9 + r.r(-.3f, .3f);
-      vec3 q = p - vec3{0, r.r(0, h * .12f), 0}, e = norm(vec3{cosf(a), r.r(.5f, 1.4f), sinf(a)});
+    for (int b = 0; b < 12; b++) {
+      float a = TAU * b * .382f + r.r(-.3f, .3f);
+      vec3 q = p - vec3{0, r.r(0, h * .14f), 0}, e = norm(vec3{cosf(a), r.r(.35f, 2.2f), sinf(a)});
       float R0 = rad * .55f;
-      for (int i = 0; i < 3; i++) {
-        vec3 n = q + e * (h * r.r(.08f, .12f));
-        m.cyl(q, n, R0, R0 * .65f, 6, false);
+      for (int i = 0; i < 4; i++) {
+        vec3 n = q + e * (h * r.r(.07f, .10f));
+        m.cyl(q, n, R0, R0 * .65f, 5, false);
         R0 *= .65f;
         q = n;
         e = norm(e + r.dir() * .45f + vec3{0, .15f, 0});
@@ -1206,11 +1258,12 @@ struct Kit {
     vec3 lc = rgb(leaf);
     vec3 ctr = p + vec3{0, h * .16f, 0};
     for (int i = 0; i < leaves; i++) {
-      vec3 t = tips[r.i((int)tips.size())] + r.dir() * r.r(.05f, h * .13f);
+      vec3 t = tips[r.i((int)tips.size())] + r.dir() * r.r(.03f, h * .085f);  // close to its branch: nothing floats
       vec3 n = norm(norm(t - ctr) + r.dir() * .7f), u = norm(cross(n, r.dir())), w = cross(n, u);
-      float s = r.r(.16f, .30f) * (leaves < 500 ? 1.2f : 1);
-      float k = r.r(.7f, 1.15f);
-      m.st = S(vec3{lc.x * k, lc.y * k * r.r(.9f, 1.1f), lc.z * k}, M_LEAF, .8f);
+      float s = r.r(.22f, .36f) * (leaves < 500 ? 1.2f : 1);
+      float k = r.r(.80f, 1.02f) * lerp(.42f, 1.f, smooth(h * .05f, h * .24f, len(t - ctr))) * lerp(.72f, 1.f, sat((t.y - ctr.y) / (h * .2f) + .6f));  // dark inside and below
+      const vec3 lk = lerp(lc, vec3{lc.y * .82f, lc.y * .86f, lc.z}, r.chance(.3f) ? r.r(.3f, .9f) : 0.f);  // some twigs are still greener than the rest
+      m.st = S(vec3{lk.x * k, lk.y * k * r.r(.92f, 1.06f), lk.z * k}, M_LEAF, .8f);
       vec2 o{(float)r.i(9), (float)r.i(9)};
       vec3 nn = norm(norm(t - ctr) * 1.3f + n * .4f);
       uint32_t a = m.vert(t - u * s - w * s, nn, {o.x, o.y});
@@ -3367,7 +3420,7 @@ struct Kit {
       m.bbox({x - .12f, y1, -.02f}, {x1 + .12f, y1 + .14f, .10f}, 16);
       for (float s : {x - .12f, x1}) m.bbox({s, y, -.02f}, {s + .12f, y1, .05f}, 16);
     }
-    Finish fr = S(kind == 3 ? 0x2c3230 : kind == 1 ? 0x3a4440 : 0xd8d2c4, M_PLAIN, .5f);
+    Finish fr = S(hash < 0 ? 0x274a36 : kind == 3 ? 0x2c3230 : kind == 1 ? 0x3a4440 : 0xd8d2c4, M_PLAIN, .5f, 0, kind == 0 ? WORN : 0);
     m.st = fr;
     float t = .045f, z = -dp + .05f;
     m.bbox({x, y, -dp}, {x + t, y1, z}, 29);
@@ -3476,8 +3529,9 @@ struct Kit {
     decal(m, {x + w - s * .62f, y + h * .10f, z}, {s * .55f, 0, 0}, {0, s * .23f, 0}, tTags[(k + 3) & 7]);
   }
   static void downpipe(MB &m, float x, float y0, float y1) {
-    m.st = S(0x5a4a40, M_METAL, .6f);
-    m.cyl({x, y0, .1f}, {x, y1, .1f}, .055f, .055f, 8, false);
+    m.st = S(0x5c6258, M_METAL, .5f, 0, WORN);
+    m.cyl({x, y0, .1f}, {x, y1, .1f}, .055f, .055f, 14, false);
+    for (float y = y0 + 1.15f; y < y1 - .2f; y += 1.75f) m.cyl({x, y, .1f}, {x, y + .07f, .1f}, .064f, .064f, 14);
     for (float y = y0 + .8f; y < y1; y += 2.6f) m.box({x, y, .06f}, {.085f, .03f, .06f}, 16);
     m.bbox({x - .13f, y1 - .1f, 0}, {x + .13f, y1 + .22f, .24f}, 16);
   }
@@ -4077,11 +4131,13 @@ struct Kit {
   }
   // One mid-block building. o = bottom-left corner of the facade as seen from the street. A shop index of -1 is a stoop.
   // skip: side walls left open for a detailed party wall, 1 = local x 0, 2 = local x w.
+#include "owl_kit.h"
   void building(vec3 o, vec3 r, vec3 n, float w, BStyle b, std::vector<int> shopIdx, int seed, float depth = 16, int skip = 0) {
     Rng rg(seed);
     MB m = facade(o, r, n);
     const float G = 4.3f, F = 3.3f;
     const bool stores=o.x==Deli::x && o.z==Deli::front && w==14;
+    const bool owlShop=o.z==NightOwl::front && o.x==9 && w==14;
     const bool recordShop=o.z==Deli::front && o.x==-18 && w==13;
     const bool videoShop=o.z==Deli::front && o.x==-61 && w==12;
     const bool hotel = o.x == 75 && o.z == 11 && w == 15;
@@ -4095,7 +4151,8 @@ struct Kit {
     if (hotel) hotelHall();
     for (size_t i = 0; i < shopIdx.size() && !hotel; i++) {
       float sw = w / shopIdx.size();
-      if (shopIdx[i] < 0)
+      if (owlShop && i==1) nightOwl();
+      else if (shopIdx[i] < 0)
         stoop(m, o, sx, sw, G, b, rg);
       else
         storefront(m, sx, sw, shopIdx[i], G, b.trim, rg, shopIdx[i] == 16 || shopIdx[i] == 17, 0, stores || (recordShop && i==0) || (videoShop && i==1));
@@ -4103,7 +4160,20 @@ struct Kit {
     }
     if (shopIdx.empty()) {
       m.st = wall;
-      m.quad({0, 0, 0}, {w, 0, 0}, {w, G, 0}, {0, G, 0});
+      if (o.x == 36 && o.z == Deli::front) {  // the corner of vorbild/ecke.metal: plinth, sash window, pipe
+        band(m, 0, w, 0, G, 1.15f, 1.62f, {{4.1f, 1.0f, 0}}, b.trim, 0, rg, -4);
+        m.st = S(0x0b0c0d, M_PLAIN, .9f);  // a dark room behind a blind that has lost some slats
+        m.quad({4.14f, 1.19f, -.178f}, {5.06f, 1.19f, -.178f}, {5.06f, 2.73f, -.178f}, {4.14f, 2.73f, -.178f});
+        for (int i = 0; i < 36; i++) {
+          const float y = 2.70f - i * .034f, sag = i > 27 ? (i - 27) * .012f : 0;
+          m.st = S(rgb(0xb8ae98) * rg.r(.75f, 1.f), M_PLAIN, .7f);
+          m.quad({4.15f, y - .022f - sag, -.150f}, {i > 30 ? 4.75f : 5.05f, y - .022f - sag * .2f, -.150f}, {i > 30 ? 4.75f : 5.05f, y - sag * .2f, -.170f}, {4.15f, y - sag, -.170f});
+        }
+        m.st = S(0x857d70, M_STONE, .9f, 0, .5f);
+        m.bbox({1.75f, 0, 0}, {8.f, .42f, .03f}, 16);
+        downpipe(m, 5.75f, .02f, G + .1f);
+      } else
+        m.quad({0, 0, 0}, {w, 0, 0}, {w, G, 0}, {0, G, 0});
     }
     float ww = b.kind == 3   ? bw * .74f
                : b.kind == 1 ? bw * .72f
@@ -4181,6 +4251,7 @@ struct Kit {
       storeys(solid(SOL_BOX, c, {w * .5f, 0, depth * .5f}, 0, o.y + 3.98f, H + 1, H + 1, SF_BRICK), o.y + G, F);
       return;
     }
+    if (owlShop) { owlCollision(o,w,H,depth); return; }
     if (!stores && !recordShop && !videoShop) {
       storeys(solid(SOL_BOX, c, fabsf(r.x) > .5f ? vec3{w * .5f, 0, depth * .5f} : vec3{depth * .5f, 0, w * .5f}, 0, 0, H + 1, H + 1, SF_BRICK), o.y + G, F);
     part.s1 = (int)sol.size();
@@ -4653,6 +4724,7 @@ struct Kit {
     hydrant(10, -6.7f, PI / 2);
     put(PR_HYDRANT, -55, 6.7f);
     put(PR_HYDRANT, 57, 6.7f);
+    put(PR_HYDRANT, 42.7f, -9.7f, .5f);
     put(PR_MAILBOX, -6, -6.75f, PI / 2);
     put(PR_MAILBOX, 37, 6.8f, -PI / 2);
     for (int i = 0; i < 4; i++) put(newsKind(i), -9.3f + i * .55f, -6.75f, PI / 2);
@@ -4666,6 +4738,7 @@ struct Kit {
     tree(14.5f, -7.3f, 7.6f, 0xc8761c, 33);
     tree(33, -7.3f, 6.8f, 0xd99a1e, 34);
     tree(56, -7.3f, 7.4f, 0x8a9a30, 35);
+    tree(46.4f, -7.3f, 8.2f, 0xd99a1e, 39, true, 380);
     tree(-66, 7.4f, 7, 0xc8761c, 36);
     tree(62.6f, 7.4f, 7.2f, 0xb7a52a, 37);
     // the street line, west to east: quarter, pad, kicker over the table, bar, gap, kicker to barrier, box, pad, quarter
@@ -4712,12 +4785,12 @@ struct Kit {
     scaffold(-29.5f, -15.5f, -11, -7.3f);
     {  // loading dock with a steel edge, and a sloped cellar hatch
       Finish c = S(0x8a857c, M_STONE, .85f, 0, 1);
-      slab({40, 0, -11.5f}, {50, 1.0f, -9.6f}, c, SF_CONCRETE);
+      slab({44, 0, -11.5f}, {50, 1.0f, -9.6f}, c, SF_CONCRETE);
       MB m = mb();
       m.st = S(0xd6a21c, M_METAL, .5f, 0, .3f);
-      m.bbox({40, .94f, -9.63f}, {50, 1.01f, -9.57f});
-      rail({{40, 1.01f, -9.6f}, {50, 1.01f, -9.6f}}, SF_METAL, "Loading Dock");
-      for (float x : {41.5f, 45.f, 48.5f}) {
+      m.bbox({44, .94f, -9.63f}, {50, 1.01f, -9.57f});
+      rail({{44, 1.01f, -9.6f}, {50, 1.01f, -9.6f}}, SF_METAL, "Loading Dock");
+      for (float x : {45.f, 48.5f}) {
         m.st = S(0x18181a, M_RUBBER, .9f);
         m.bbox({x - .15f, .4f, -9.6f}, {x + .15f, .85f, -9.5f});
       }
@@ -4741,12 +4814,12 @@ struct Kit {
     put(PR_GARBAGE, 52.4f, -6.95f, 12);
     put(PR_GARBAGE, 29.8f, 7.0f, 15);
     put(PR_GARBAGE, -62.6f, 7.1f, 19);
-    put(PR_BIKERACK, 18.2f, -6.98f, 0);
+    put(PR_BIKERACK, 12.2f, -6.98f, 0);
     put(PR_BIKERACK, -25.6f, 7.0f, 0);
     put(PR_BIKERACK, 5.5f, 7.0f, 0);
     sidewalkSale(9.6f, 7.0f, 0);
-    for (float x : {-58.f, -48.3f, -37.8f, -26.6f, -16.4f, 6.3f, 16.2f, 36.f, 46.4f, 57.f}) put(((int)x & 3) ? PR_TUB : PR_FERNPOT, x, -10.95f);
-    for (float x : {-52.f, -33.5f, 40.6f}) put(PR_BISTRO, x, -10.7f);
+    for (float x : {-58.f, -48.3f, -37.8f, -26.6f, -16.4f, 6.3f, 15.36f, 36.f, 46.4f, 57.f}) put(((int)x & 3) ? PR_TUB : PR_FERNPOT, x, -10.95f);
+    for (float x : {-52.f, -33.5f}) put(PR_BISTRO, x, -10.7f);
     couch(25.4f, 7.05f, 0);
     fruitStand(-2.2f, -10.42f, 2.6f);
     {
@@ -4810,7 +4883,7 @@ struct Kit {
         {16, {0xb9ae98, 0xd4cab4, M_STONE, 5, 3.2f, 2, false, true}, {13, 6}},  {15, {0x3f5a58, 0x7a9a94, M_PLAIN, 4, 3.0f, 1, false, false}, {3, 11}},
         {13, {0x9c5238, 0xcabfa4, M_BRICK, 5, 3.25f, 0, true, true}, {1, 15}},  {14, {0xc7a27a, 0xe0d2b4, M_BRICK, 4, 3.5f, 0, true, false}, {0, 2}},
         {14, {0x74382c, 0xb0a08a, M_BRICK, 6, 3.5f, 0, true, true}, {5, 16}},   {13, {0xcfc8b8, 0xe8e2d2, M_PLAIN, 4, 3.2f, 1, false, false}, {7, 12}},
-        {14, {0x6a4438, 0x8c7c6a, M_BRICK, 4, 4.6f, 3, false, true}, {}},       {13, {0x935040, 0xc4b69c, M_BRICK, 5, 3.2f, 0, true, false}, {8, 14}},
+        {14, {0xa9552c, 0x8c8272, M_BRICK, 4, 4.6f, 3, false, true}, {}},       {13, {0x935040, 0xc4b69c, M_BRICK, 5, 3.2f, 0, true, false}, {8, 14}},
         {12, {0xa89a84, 0xcabea6, M_STONE, 6, 3.0f, 2, false, false}, {19, 10}}};
     float x = -75;
     int sd = 11;
@@ -4955,9 +5028,7 @@ struct Kit {
     // warehouse behind the loading dock
     MB m = facade({36, CURB, -11.5f}, {1, 0, 0}, {0, 0, 1});
     steelDoor(m, .7f, 0);
-    post(m, 2.2f, 1.1f, 0, 3);
-    post(m, 2.2f, 1.95f, 5, 3);
-    rollGate(m, 5.0f, .86f, 3.5f, 2.45f, tDock);
+    post(m, 2.0f, 1.5f, 5, 2);
     rollGate(m, 9.4f, .86f, 3.5f, 2.45f, tGate, 1);
     decal(m, {7.1f, 3.72f, .02f}, {3.6f, 0, 0}, {0, .5f, 0}, tCrown);
     floods(m, 5.4f, 12.6f, 4.05f, 3);
@@ -6456,7 +6527,7 @@ struct Kit {
     if (farView) return;
     const vec3 base = strchr("vexfnq", trade) ? vec3{.80f, 1.0f, 1.12f} : trade == 'b' ? vec3{.75f, .42f, .30f} : vec3{1.30f, 1.02f, .68f};
     const vec3 at = xform(m.X, {x, 2.45f, .12f}), out = xform(m.X, {x, 2.45f - 1.05f, 1.12f}) - at;
-    lights.push_back({at, (base * .45f + rgb(neon) * 1.05f) * 4.6f, clampf(w * .5f + 4.5f, 6.f, 10.f), norm(out), SHOP_CONE});
+    lights.push_back({at, (base * .45f + rgb(neon) * 1.05f) * 8.f, clampf(w * .5f + 5.5f, 7.f, 11.f), norm(out), SHOP_CONE});
   }
   void edgeRail(const MB &m, vec3 a, vec3 b, int surf, const char *name) {
     if (!farView) rail({xform(m.X, a), xform(m.X, b)}, surf, name);
@@ -19002,18 +19073,6 @@ struct Kit {
     static const unsigned c[] = {0x8a1c1c, 0x1f3a5c, 0x2c4a38, 0xb8b4a8, 0x202226, 0x6a7276, 0x7a6a4a, 0x9aa2a4, 0x3a2a44, 0xd8d4c8};
     return c[r.i(10)];
   }
-  // A parked car whose wheels stand at p.y.
-  void parkedAt(vec3 p, float yaw, int kind, unsigned tint) {
-    size_t v0 = mesh.v.size(), g0 = glass.v.size(), s0 = sol.size();
-    parked(p.x, p.z, yaw, kind, tint);
-    for (size_t i = v0; i < mesh.v.size(); i++) mesh.v[i].p.y += p.y;
-    for (size_t i = g0; i < glass.v.size(); i++) glass.v[i].p.y += p.y;
-    for (size_t i = s0; i < sol.size(); i++) {
-      sol[i].y0 += p.y;
-      sol[i].ya += p.y;
-      sol[i].yb += p.y;
-    }
-  }
   void drivingRange(bool fine) {
     const float X0 = -690, Z0 = 772, Z1 = 830, ZB = Z0 + 11;
     pier(X0, SHORE_W, Z0, Z1, fine, S(0x8c867a, M_SIDEWALK, .9f));
@@ -19198,7 +19257,7 @@ struct Kit {
         say(12, {-513.9f, 7.4f, -627}, {0, 0, -42}, 2.6f, .1f);
         if (fine) {
           docks({-514, CURB, -626}, {0, 0, -1}, {1, 0, 0}, 44, 6, 5, 5, 0);
-          for (int i = 0; i < 3; i++) parkedAt({-505, CURB, -634.f - i * 11}, PI / 2, 4, 0xe8e4d8);
+          for (int i = 0; i < 3; i++) stand.push_back({{-505, CURB, -634.f - i * 11}, PI / 2, 4, 0xe8e4d8});
         }
         break;
       case 53:
@@ -20143,6 +20202,10 @@ struct Kit {
   }
   // Sedan or van made of a few dozen faces, for car parks. p is the ground, nose +x.
   void tinCar(vec3 p, float yaw, int kind, unsigned tint, bool fine) {
+    if (fine) {  // near by it is a real car that can be driven away: Traffic::adopt
+      stand.push_back({p, yaw, kind, tint});
+      return;
+    }
     MB m = mb();
     m.X = mAt(p, yaw);
     Finish body = S(tint, M_CARPAINT, .3f);

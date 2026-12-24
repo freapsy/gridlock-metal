@@ -1,6 +1,7 @@
 // people gl|metal DIR [name]   portraits: citizens in daylight and at night, near and in the middle distance
 #define LOOK_LIBRARY
 #include "look.cpp"
+#include <cassert>
 int main(int argc, char **argv) {
   if (argc < 3) return 1;
   boot(!strcmp(argv[1], "metal"));
@@ -35,6 +36,66 @@ int main(int argc, char **argv) {
     }
     png(dir + "/" + n + ".png");
   };
+  if(only=="cloth"){  // every pattern of Bodies::clothOf on the first two passers-by who wear it: cloth1a, cloth1b ...
+    R.shutter=0; quick=true;
+    for(auto &n:life.npc) n.on=false;
+    auto &n=life.npc[0]; n.on=true; n.p=hero.p+vec3{2,0,0}; n.yaw=PI; n.mode=Life::M_STAND; n.hp=1; n.rag=-1; gEnv.hour=15; step(20);
+    for(int c=1;c<7;c++){
+      Rng gen(31);
+      for(int found=0,tries=0;found<2;){
+        assert(++tries<5000);
+        const Look l=citizenLook(gen); const uint32_t who=Bodies::hash(l);
+        if(Bodies::clothOf(l,Bodies::suitOf(l,who),who)!=c) continue;
+        n.look=l; n.lk=gWardrobe.put(l); n.home=n.p;
+        for(int f=0;f<10;f++){
+          game.advance(1.f/60);
+          auto &o=game.shown.npc[0]; o.id=6; o.pose=PK_NONE; o.p=n.p; o.look=n.lk; o.yaw=PI; o.talk=o.cheer=o.react=0;
+          auto k=personSkel(o,n.look,game.shown);
+          View v; v.at=k.j[J_CHEST]+vec3{0,.02f,0}; if(c==2||c==3) v.at.y-=.35f; v.eye=v.at+vec3{-1.7f,.1f,.5f}*(c==2||c==3?1.7f:1.f); v.fov=.62f;
+          viewmodel.up=0; fps.inside=false; game.draw(v,1.f/60,fb,w,h,1,false); done();
+        }
+        png(dir+"/cloth"+std::to_string(c)+(found++?"b":"a")+".png");
+      }
+    }
+    return 0;
+  }
+  if(only.rfind("kopf",0)==0){  // the head of body N at rest as bare triangles for the code picture (vorbild/kopf.mm): kopfN
+    const int k=std::max(0,atoi(only.c_str()+4));
+    const Bodies::Body &b=gBodies.body[k]; const vec3 eye=b.e[B_HEAD];
+    std::vector<float> o;
+    auto put=[&](const Bodies::Part &q){
+      for(size_t t=0;t+2<q.i.size();t+=3){
+        bool on=true; for(int c=0;c<3;c++) on&=Bodies::rest(q.v[q.i[t+c]]).y>eye.y-.36f;
+        if(on) for(int c=0;c<3;c++){ const auto &v=q.v[q.i[t+c]]; const vec3 p=Bodies::rest(v);
+          for(float f:{p.x-eye.x,p.y-eye.y,p.z,v.n[0]/127.f,v.n[1]/127.f,v.n[2]/127.f,v.uv[0]/65535.f,v.uv[1]/65535.f,(float)v.layer,(float)v.slot}) o.push_back(f); }
+      }
+    };
+    put(b.suit[0].lod[0]), put(b.brow);
+    FILE *f=fopen((dir+"/kopf"+std::to_string(k)+".bin").c_str(),"wb"); if(!f) return 1;
+    fwrite(o.data(),4,o.size(),f), fclose(f);
+    int n[BS_N]={}; vec3 lo[BS_N],hi[BS_N]; for(size_t i=0;i<o.size();i+=10){ const int s=(int)o[i+9]; const vec3 p{o[i],o[i+1],o[i+2]}; if(!n[s]++) lo[s]=hi[s]=p; lo[s]={std::min(lo[s].x,p.x),std::min(lo[s].y,p.y),std::min(lo[s].z,p.z)}; hi[s]={std::max(hi[s].x,p.x),std::max(hi[s].y,p.y),std::max(hi[s].z,p.z)}; }
+    for(int s=0;s<BS_N;s++) if(n[s]) printf("slot %d: %d triangles, %.3f %.3f %.3f .. %.3f %.3f %.3f, picture %d\n",s,n[s]/3,lo[s].x,lo[s].y,lo[s].z,hi[s].x,hi[s].y,hi[s].z,0);
+    return 0;
+  }
+  if(only=="portrait"){  // his own head from the cameras of the code picture (vorbild/kopf.mm): three quarters, close, from the front at night; then a woman
+    R.shutter=0; quick=true;
+    for(auto &n:life.npc) n.on=false;
+    auto &n=life.npc[0]; n.on=true; n.p=hero.p+vec3{2,0,0}; n.yaw=PI; n.mode=Life::M_STAND; n.hp=1; n.rag=-1;
+    Rng gen(270); Look fem=citizenLook(gen); while(!fem.fem) fem=citizenLook(gen); fem.hatT=fem.hairT=0;
+    const float cam[4][5]={{-20,.90f,-.012f,.150f,16},{14,.70f,-.022f,.072f,16},{0,.70f,0,.092f,22.5f},{18,.90f,-.03f,.150f,16}};
+    for(int i=0;i<4;i++){
+      const float *c=cam[i],a=c[0]*PI/180; gEnv.hour=c[4]; step(20);
+      n.look=i==3?fem:player.look; n.lk=gWardrobe.put(n.look); n.home=n.p;
+      for(int f=0;f<14;f++){
+        game.advance(1.f/60);
+        auto &o=game.shown.npc[0]; o.id=6; o.pose=PK_NONE; o.p=n.p; o.look=n.lk; o.yaw=PI; o.talk=o.cheer=o.react=0; o.gaze=0;
+        auto k=personSkel(o,n.look,game.shown);
+        View v; v.at=k.j[J_HEAD]+vec3{0,.012f+c[2],0}; v.eye=v.at+vec3{-cosf(a)*c[1],.02f,-sinf(a)*c[1]}; v.fov=2*atanf(c[3]/c[1]); v.focus=c[1]-.08f; v.dof=.35f;
+        viewmodel.up=0; fps.inside=false; game.draw(v,1.f/60,fb,w,h,1,false); done();
+      }
+      png(dir+"/portrait"+std::to_string(i)+".png");
+    }
+  }
   if(only=="faces"){  // six faces by day (0-5) and under the street lamps (6-11), looked at until the picture has settled
     R.shutter=0; quick=true;
     for(auto &n:life.npc) n.on=false;

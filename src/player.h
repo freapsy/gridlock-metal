@@ -3215,28 +3215,10 @@ struct Player {
       Bodies::place(m, gBodies.gun[Bodies::GU_WHOLE + w - WP_BAT], w == WP_BAT ? mQuat(qaxis({0, 1, 0}, -PI / 2)) : mQuat(qaxis({1, 0, 0}, PI / 2)));
       gun[w].upload(m);
     }
-    {  // WP_MG 3rd-person model
-      Mesh m;
-      MB b(&m);
-      b.st = S(0x26292e, M_METAL, .38f, 0, .82f);
-      b.roundBox({.10f, 0, .06f}, {.18f, .032f, .040f}, .006f);
-      b.cyl({.22f, 0, .072f}, {.64f, 0, .072f}, .015f, .013f, 10);
-      b.st = S(0x3a4232, M_PLAIN, .7f);
-      b.roundBox({.11f, .01f, -.03f}, {.05f, .048f, .06f}, .006f);
-      gun[WP_MG].upload(m);
-    }
-    {  // WP_RPG 3rd-person model
-      Mesh m;
-      MB b(&m);
-      b.st = S(0x353b32, M_METAL, .48f, 0, .65f);
-      b.cyl({-.42f, 0, .08f}, {.48f, 0, .08f}, .024f, .024f, 12);
-      b.cyl({-.52f, 0, .08f}, {-.41f, 0, .08f}, .042f, .024f, 12);
-      b.st = S(0x6c4829, M_WOOD, .68f);
-      b.cyl({-.16f, 0, .08f}, {.22f, 0, .08f}, .031f, .031f, 10);
-      b.st = S(0x3a4a2e, M_METAL, .42f, 0, .55f);
-      b.cyl({.46f, 0, .08f}, {.68f, 0, .08f}, .042f, .010f, 10);
-      gun[WP_RPG].upload(m);
-    }
+    const mat4 up = mQuat(qaxis({1, 0, 0}, PI / 2));
+    Mesh a, b;
+    HeavyKit::emit(a, heavy().mg, up), HeavyKit::emit(a, heavy().mgBox, up), gun[WP_MG].upload(a);
+    HeavyKit::emit(b, heavy().rpg, up), HeavyKit::emit(b, heavy().rocket, up), gun[WP_RPG].upload(b);
   }
   void drawItem(const Skel &k, int item, vec3 aim = {0, 0, 0}) {  // Weapon in low bits. The driver can also use the left hand.
                                                                   // aim: where a gun points, else along the forearm. Police use it too
@@ -4105,7 +4087,7 @@ int Police::witness(vec3 p) {  // 0: nobody saw it, 1: passers-by, 2: the police
   return life.witness(p, 34) > 0;
 }
 void Police::crime(float stars, int least, vec3 p, bool certain) {
-  if (cap <= 0) return;
+  if (cap <= 0 || off) return;
   const int w = certain ? 2 : witness(p);
   if (w == 0 || hero.dead || hero.busted) return;
   if (w == 1) {
@@ -5223,6 +5205,7 @@ void Police::tyres(float dt) {
 // ---- every tick ----
 void Police::step(float dt) {
   streets.init();
+  if (off && hero.heat > 0) clear();  // jobs hand out stars of their own
   tick++;
   if (flanker >= 0 && ((flankT -= dt) <= 0 || !a[flanker].on || a[flanker].out || hero.dead)) flanker = -1, flankT = 7;
   else if (flanker < 0) flankT -= dt;
@@ -6078,7 +6061,8 @@ struct Lots {
             {VK_SEDAN, -510, 640, 2.2f, q, 2.9f},
             {VK_POLICE, -492, 628, 2.2f, q, 2.9f},
             {VK_SPORTBIKE, -26.5f, -4.9f, 2.2f, .12f, 1.8f},
-            {VK_BMX, -28.6f, 7.7f, 2.2f, -q, 1.2f}};  // the last two: in sight of where the game begins
+            {VK_CLASSIC, -24.5f, 3.2f, 2.2f, PI - .16f, 0},
+            {VK_BMX, -28.6f, 7.7f, 2.2f, -q, 1.2f}};  // the last three: in sight of where the game begins
     vec3 g = NJ_TRACK[0], f = norm(flat(NJ_TRACK[1] - g)), r{-f.z, 0, f.x};
     for (int i = 0; i < 4; i++) {
       vec3 p = g - f * 7 + r * ((i - 1.5f) * 1.7f);

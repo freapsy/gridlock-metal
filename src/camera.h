@@ -2192,7 +2192,7 @@ struct Moments {
   static std::string a_(int kind) {
     static const char *n[VK_N] = {"A CAB", "A SEDAN", "A COMPACT", "A SPORTS CAR", "A MUSCLE CAR", "AN SUV",    "A LIMO",   "A POLICE CAR",
                                   "A VAN", "A TRUCK", "A BUS",     "A CIVIC",      "AN S2000",     "AN NSX",
-                                  "A PRELUDE", "THE CARBON PRELUDE", "A MOTORCYCLE", "A CHOPPER",    "A SCOOTER", "A BICYCLE"};
+                                  "A PRELUDE", "THE CARBON PRELUDE", "A CLASSIC STANIER", "A MOTORCYCLE", "A CHOPPER",    "A SCOOTER", "A BICYCLE"};
     return n[kind];
   }
   void close() {

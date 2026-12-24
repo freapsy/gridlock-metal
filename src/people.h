@@ -859,7 +859,7 @@ static void drawPerson(MB &m, const Skel &s, const Look &L, int lod, Bodies::Fac
       g[n++] = drape(.45f, .115f, T);
     }
     g[n++] = ring(hem, lo, .010f, body * .92f);
-    if (real && tt == 3) sk.tube(g, n, 6, 0, 1);
+    if (real && tt == 3 && !L.fem) sk.tube(g, n, 6, 0, 1);
     g[n++] = ring(.14f, lo, .010f, body);
     g[n++] = ring(.33f, lo, .010f, body);
     g[n++] = ring(.44f, lo, .006f, T);
@@ -1045,7 +1045,7 @@ static void drawPerson(MB &m, const Skel &s, const Look &L, int lod, Bodies::Fac
   float hem = tt == 0 ? (L.skirt ? -.02f : -.090f) : tt == 1 ? -.075f : tt == 2 || tt == 3 ? -.10f : tt == 4 ? -.17f : tt == 5 ? -.045f : tt == 6 ? -.055f : 0;
   lo = tt == 0 ? 1.05f : tt == 1 ? 1.10f : tt == 2 ? 1.11f : tt == 3 ? 1.10f : tt == 4 ? 1.07f : tt == 5 ? 1.16f : 1.09f;
   ex = tt == 5 ? .022f : tt == 0 ? .008f + .010f * (L.baggy > 1.3f) : .012f;
-  if (tt == 3 && real) {  // the skirts of a long coat hang from the jacket
+  if (tt == 3 && real && !L.fem) {  // the skirts of a long coat hang from the jacket; the women's suits have no jacket to hang them from
     for (float t : {.98f, .72f, .46f}) g[n++] = drape(t, .108f * lerp(1.f, bk, .8f) + .014f * t, T * (t > .9f ? .85f : 1));
     for (float v : {-.10f, -.02f, .05f}) g[n++] = ring(v, 1.10f, .014f, T);
     sk.lap = Q ? 6 : 0;
@@ -1288,7 +1288,7 @@ static void drawPerson(MB &m, const Skel &s, const Look &L, int lod, Bodies::Fac
   if (L.hatT == 2 && L.capBack)
     stamp(m, hatMesh(2, Q), X * frame({-1, 0, 0}, {0, 1, 0}, {0, 0, -1}, {.004f, .008f, 0}), pal);
   else if (L.hatT)
-    stamp(m, hatMesh(L.hatT, Q), X, pal);
+    stamp(m, hatMesh(L.hatT, Q), real && L.hatT == 5 ? X * frame({1.02f, 0, 0}, {0, .92f, 0}, {0, 0, .80f}, {.012f, -.006f, 0}) : X, pal);  // the hood was cut for a rounder head
   if (Q) {
     m.X = X;
     if (L.glasses) {

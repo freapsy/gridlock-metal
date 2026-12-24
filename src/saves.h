@@ -21,7 +21,7 @@ struct SaveData {
   bool music = true, shake = true, invert = false, mute = false;
   int mag[WP_N] = {-1, -1, -1, -1, -1, -1, -1, -1}, eye[3] = {1, 4, 1};  // rounds in each weapon (-1: a full magazine); first person on, its width, the head's movement
   int gain = 2, sky = 0, view[2] = {};  // the options, which outlive a game. mute: car radios stay off; view: the cameras
-  int season = 1, leaves = 2, hudhc = 0, graphics = -1, slowmo = 1;  // more options: the season, the leaf fall, the high-contrast HUD, low to ultra (-1: whatever suits this Mac)
+  int season = 1, leaves = 2, hudhc = 0, graphics = -1, slowmo = 1, clock = 1, cops = 1;  // more options: the season, the leaf fall, the high-contrast HUD, low to ultra (-1: whatever suits this Mac)
   long tricks = 0;
   int streakBest = 0, chalKind = 0, chalProg = 0, chalDone = 0;
   long chalDay = -1, days = 0;
@@ -88,6 +88,8 @@ struct SaveData {
     v.num("hud_hc", hudhc, 0, 1);
     v.num("graphics", graphics, -1, 3);
     v.num("slow_motion", slowmo, 0, 1);
+    v.num("clock_runs", clock, 0, 1);
+    v.num("police", cops, 0, 1);
     v.num("radio_off", mute, 0, 1);
     v.row("camera", view, 2, 0, 2);
     v.row("first_person", eye, 3, 0, 8);

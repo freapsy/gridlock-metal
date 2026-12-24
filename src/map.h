@@ -453,13 +453,19 @@ template<class F> void routes(F f){
 struct OpenDoor {
   vec3 p;
   const char *name;
+  bool beacon = true;
 };
 static const unsigned OPEN_COL = 0x5fe08a;
+namespace NightOwl {
+constexpr float x=19.11f, front=Deli::front, entry=x+1.91f;
+inline vec3 origin() { return {x,CURB,front}; }
+}
 static const OpenDoor OPEN_DOORS[] = {
     {{-50.485f, .18f, -10.6f}, "REWIND VIDEO"},
     {{-12.985f, .18f, -10.6f}, "NEEDLE DROP RECORDS"},
     {{.515f, .18f, -10.6f}, "LUCKY 7 DELI"},
     {{7.515f, .18f, -10.6f}, "GOLDEN STAR PIZZA"},
+    {{NightOwl::entry, .18f, NightOwl::front+.85f}, "NIGHT OWL INK", false},
     {{Ridge::homes[0], Ridge::top + .16f, Ridge::front + 1.1f}, "RIDGE HOUSE 1"},
     {{Ridge::homes[1], Ridge::top + .16f, Ridge::front + 1.1f}, "RIDGE HOUSE 2"},
     {{Ridge::homes[2], Ridge::top + .16f, Ridge::front + 1.1f}, "RIDGE HOUSE 3"},

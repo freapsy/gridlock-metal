@@ -26,7 +26,8 @@ static const Feel FEEL[VK_SPORTBIKE] = {{1.02f, 1.06f, .95f, 1.0f, 1.00f, .96f, 
                                         {1.05f, 1.04f, .55f, 1.42f, 1.15f, 1.06f, 6, 9000, 1.02f, 5850},  // balanced; the tail comes when asked
                                         {1.05f, 1.12f, .45f, 1.40f, 1.02f, .97f, 5, 8000, 1.02f, 5800},   // weight over the driven wheels
                                         {1.11f, 1.08f, .78f, 1.24f, 1.05f, .96f, 5, 7400, 1.05f, 5200},   // the SH pushes itself round the bend
-                                        {1.12f, 1.06f, .45f, 1.36f, 1.15f, 1.00f, 5, 8200, 1.02f, 5400}};
+                                        {1.12f, 1.06f, .45f, 1.36f, 1.15f, 1.00f, 5, 8200, 1.02f, 5400},
+                                        {1.02f, 1.01f, .92f, 1.08f, 1.18f, 1.22f, 4, 5800, 1.12f}};      // 1956 Stanier Classic: plush V8 cruiser with tail-out drift
 
 // What a kind of vehicle is like from outside: where its skin is, how far each node may move and what it takes to bend it.
 struct Hull {
@@ -51,6 +52,7 @@ struct Hull {
                                       {.72f, .76f, .92f, 1, .72f, .56f, .40f},
                                       {.64f, .72f, .95f, 1, .72f, .58f, .40f},
                                       {.64f, .72f, .95f, 1, .72f, .58f, .40f},
+                                      {.62f, .68f, .96f, 1, .78f, .66f, .56f},
                                       {.8f, .9f, .75f, .8f, .9f, 1, .8f},
                                       {.6f, .7f, .6f, .7f, .8f, 1, .8f},
                                       {.7f, .9f, .8f, .6f, .8f, 1, .8f},
@@ -1511,7 +1513,7 @@ static void driveCar(Shell &b, float dt) {
       const float gust = .45f + .55f * sinf(gTime * 7.3f + w * 2.1f + c.id * 1.7f);
       if (gEnv.wet > .22f) {
         const float mist = (sat((a - 5.5f) / 18.f) * gEnv.wet + swim * .65f) * rearGain;
-        if (debris.r.chance(mist * (9.f + 10.f * mk + 14.f * swim) * gust * dt))
+        if (debris.r.chance(mist * (34.f + 20.f * mk + 30.f * swim) * gust * dt))
           fx.wheelSpray(gp - u * .22f, c.v, -u * sgn(sp), mist + mk * .45f + swim * .55f, true, soft);
       } else if (soft && (a > 8.f || mk > .18f)) {
         const float rip = (sat((a - 6.f) / 20.f) * .35f + mk * .95f) * rearGain;

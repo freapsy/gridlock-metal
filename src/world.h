@@ -1769,6 +1769,7 @@ struct World {
   vec3 fountain{-17, 0, 18.5f};
   float fountainR = 3.7f, fountainY = .42f;
   int version = 0;
+  std::vector<Kit::Stand> stand;  // where the tiles that came in want a car; Traffic::adopt empties it
   GpuMesh propMesh[PR_COUNT], propGlass[PR_COUNT], felled[3], pit[3];  // a tree that lies down leaves its square of earth behind
   GpuMesh propNear[2];  // hydrant and trash can as they look from close by
   Kit proto[PR_COUNT];
@@ -2161,6 +2162,7 @@ struct World {
     }
     t.emit = k.emit;
     t.lights = k.lights;
+    stand.insert(stand.end(), k.stand.begin(), k.stand.end());
     t.doors = std::move(k.doors);
     t.heads = std::move(k.heads);
     std::vector<Kit::Part> parts = std::move(k.parts);

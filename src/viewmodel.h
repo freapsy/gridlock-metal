@@ -590,106 +590,23 @@ struct Viewmodel {
       } else if (pump) {
         put_(Bodies::GU_PUMP, G), put_(Bodies::GU_FOREND, G * mTrans({-.082f * slide, 0, 0}));
       } else if (mg) {
-        MB g(&m);
-        g.X = G;
-        g.st = S(0x4a4e54, M_METAL, .46f, 0, .45f);  // heavy gunmetal receiver + feed cover
-        g.roundBox({.07f, .068f, 0}, {.18f, .042f, .034f}, .006f);
-        g.roundBox({.27f, .066f, 0}, {.12f, .026f, .024f}, .006f);  // vented barrel shroud
-        g.st = S(0x3a3d42, M_METAL, .40f, 0, .55f);
-        g.cyl({.22f, .082f, 0}, {.60f, .082f, 0}, .013f, .012f, 12);  // heavy barrel
-        g.cyl({.58f, .082f, 0}, {.65f, .082f, 0}, .016f, .015f, 10);  // flash hider
-        g.cyl({.22f, .054f, 0}, {.47f, .054f, 0}, .009f, .009f, 10);  // gas tube
-        // carry handle, folded down to the left, out of the line of sight
-        g.cyl({.105f, .098f, -.046f}, {.205f, .098f, -.046f}, .0075f, .0075f, 12);
-        for (float x : {.112f, .198f}) g.cyl({x, .092f, -.030f}, {x, .098f, -.046f}, .0045f, .0045f, 8);
-        g.box({.56f, .106f, 0}, {.006f, .018f, .004f});  // front sight post
-        g.roundBox({-.08f, .108f, 0}, {.012f, .006f, .013f}, .002f);  // rear sight: an open notch
-        for (float z : {-.0095f, .0095f}) g.box({-.08f, .119f, z}, {.003f, .007f, .0030f});
-        // feed cover with its rail and latch, slots along the shroud, gas block, folded bipod, charging handle
-        g.st = S(0x43474c, M_METAL, .50f, 0, .40f);
-        g.roundBox({.065f, .108f, 0}, {.105f, .005f, .026f}, .003f);
-        for (int k = 0; k < 11; k++) g.box({-.022f + k * .0165f, .1155f, 0}, {.0048f, .0032f, .0105f});
-        g.cyl({-.036f, .104f, -.027f}, {-.036f, .104f, .027f}, .0045f, .0045f, 8);
-        g.box({.205f, .066f, 0}, {.004f, .031f, .029f}), g.box({.392f, .068f, 0}, {.005f, .028f, .026f});
-        g.st = S(0x0a0b0c, M_PLAIN, .95f);
-        for (int k = 0; k < 7; k++)
-          for (float z : {-.0238f, .0238f}) g.roundBox({.226f + k * .0245f, .072f, z}, {.0082f, .0060f, .0010f}, .0008f);
-        for (float z : {-.0346f, .0346f}) g.roundBox({.055f, .062f, z}, {.040f, .0035f, .0008f}, .0006f);  // seam of the receiver
-        g.st = S(0x565a60, M_METAL, .42f, 0, .55f);
-        g.box({.475f, .068f, 0}, {.012f, .024f, .010f});
-        for (float z : {-.017f, .017f}) {
-          g.cyl({.468f, .046f, z}, {.255f, .036f, z * 1.25f}, .0050f, .0042f, 8);
-          g.box({.250f, .036f, z * 1.25f}, {.010f, .004f, .006f});
-        }
-        for (float x : {-.045f, .012f, .125f, .165f}) g.cyl({x, .070f, -.0362f}, {x, .070f, .0362f}, .0036f, .0036f, 8);  // pins right through
-        g.cyl({.030f, .084f, -.034f}, {.030f, .084f, -.058f}, .0042f, .0055f, 8);
-        for (int k = 0; k < 3; k++) g.cyl({.595f + k * .017f, .082f, 0}, {.602f + k * .017f, .082f, 0}, .0178f, .0178f, 12);  // rings of the flash hider
-        g.st = S(0x17191b, M_PLAIN, .90f);
-        g.roundBox({-.292f, .052f, 0}, {.007f, .040f, .023f}, .004f);  // rubber butt plate
-        g.st = S(0x33363a, M_PLAIN, .74f);  // polymer stock & pistol grip
-        g.roundBox({-.18f, .055f, 0}, {.11f, .032f, .022f}, .008f);
-        g.roundBox({-.02f, .002f, 0}, {.020f, .052f, .016f}, .006f);
-        if (mag) {
-          g.X = G * mTrans(mo);
-          g.st = S(0x3a4232, M_PLAIN, .68f);  // olive 80-round box drum
-          g.roundBox({.10f, -.030f, .008f}, {.052f, .062f, .048f}, .008f);
-          g.st = S(0xc69e42, M_METAL, .28f, 0, .92f);  // brass belt strip into feed tray
-          for (int k = 0; k < 4; k++) g.cyl({.075f + k * .014f, .036f, .032f}, {.075f + k * .014f, .056f, .022f}, .0042f, .0042f, 6);
-        }
+        HeavyKit::emit(m, heavy().mg, G);
+        if (mag) HeavyKit::emit(m, heavy().mgBox, G * mTrans(mo));
       } else if (rpg) {
-        MB g(&m);
-        g.X = G;
-        g.st = S(0x353b32, M_METAL, .48f, 0, .65f);  // steel launch tube
-        g.cyl({-.42f, .082f, 0}, {.48f, .082f, 0}, .024f, .024f, 16);
-        g.cyl({-.52f, .082f, 0}, {-.41f, .082f, 0}, .042f, .024f, 16);  // rear venturi exhaust cone
-        g.st = S(0x6c4829, M_WOOD, .68f);  // wooden heat shield around middle
-        g.cyl({-.16f, .082f, 0}, {.22f, .082f, 0}, .031f, .031f, 14);
-        g.st = S(0x24281f, M_METAL, .42f, 0, .75f);  // bands round the wood, the rim of the cone, the muzzle ring
-        for (float x : {-.160f, -.060f, .115f, .216f}) g.cyl({x - .005f, .082f, 0}, {x + .005f, .082f, 0}, .0330f, .0330f, 18);
-        g.cyl({-.527f, .082f, 0}, {-.517f, .082f, 0}, .0450f, .0450f, 18), g.cyl({.470f, .082f, 0}, {.486f, .082f, 0}, .0272f, .0272f, 18);
-        g.st = S(0x060606, M_PLAIN, .98f);
-        g.cyl({-.529f, .082f, 0}, {-.526f, .082f, 0}, .0385f, .0385f, 18);  // the dark throat
-        g.st = S(0x26292c, M_METAL, .40f, 0, .80f);
-        g.box({.10f, .049f, 0}, {.115f, .005f, .010f});  // trigger housing between the grips
-        g.box({.300f, .110f, 0}, {.012f, .005f, .007f}),
-        g.box({.060f, .115f, 0}, {.010f, .004f, .012f});  // rear notch
-        for (float z : {-.0095f, .0095f}) g.box({.060f, .124f, z}, {.0025f, .007f, .0028f});
-        g.X = G * mTrans({.09f, -.006f, 0});
-        g.box({.020f, .096f, -.038f}, {.040f, .006f, .007f});  // side mount and the optic on it
-        g.cyl({-.030f, .128f, -.046f}, {.095f, .128f, -.046f}, .0155f, .0155f, 14);
-        g.cyl({.090f, .128f, -.046f}, {.122f, .128f, -.046f}, .0195f, .0195f, 14);
-        g.cyl({.030f, .140f, -.046f}, {.030f, .153f, -.046f}, .0080f, .0075f, 10);
-        g.box({.020f, .110f, -.044f}, {.016f, .009f, .006f});
-        g.st = S(0x15171a, M_PLAIN, .92f);
-        g.cyl({-.052f, .128f, -.046f}, {-.029f, .128f, -.046f}, .0190f, .0165f, 14);  // rubber eyecup
-        g.X = G;
-        g.st = S(0x202226, M_PLAIN, .75f);  // front & rear grips + leaf sight
-        g.roundBox({-.01f, .010f, 0}, {.020f, .052f, .016f}, .005f);
-        g.roundBox({.21f, .020f, 0}, {.018f, .044f, .015f}, .005f);
-        g.box({.35f, .112f, 0}, {.005f, .008f, .010f}), g.box({.35f, .124f, 0}, {.002f, .009f, .0016f});  // front post
-        const bool loaded = fps.mag[WP_RPG] > 0 || (fps.reloadT > 0 && rl > .48f);
-        if (loaded) {
-          const float ins = fps.reloadT > 0 ? (1.f - smooth(.48f, .82f, rl)) * .28f : 0.f;
-          g.st = S(0x3a4a2e, M_METAL, .42f, 0, .55f);  // olive PG-7 warhead
-          g.cyl({.46f + ins, .082f, 0}, {.56f + ins, .082f, 0}, .018f, .044f, 14);
-          g.cyl({.56f + ins, .082f, 0}, {.72f + ins, .082f, 0}, .044f, .009f, 14);
-          g.st = S(0x23291d, M_METAL, .45f, 0, .60f);  // crimped rings, and the stripe that tells what is inside
-          for (float x : {.500f, .556f, .574f}) g.cyl({x + ins - .003f, .082f, 0}, {x + ins + .003f, .082f, 0}, x < .52f ? .031f : .0448f, x < .52f ? .031f : .0448f, 18);
-          g.st = S(0xb8962c, M_PLAIN, .60f);
-          g.cyl({.600f + ins, .082f, 0}, {.609f + ins, .082f, 0}, .0350f, .0328f, 18);
-          g.st = S(0x9a9ea4, M_METAL, .28f, 0, .9f);  // nose fuze
-          g.cyl({.71f + ins, .082f, 0}, {.75f + ins, .082f, 0}, .009f, .004f, 10);
-        }
+        HeavyKit::emit(m, heavy().rpg, G);
+        if (fps.mag[WP_RPG] > 0 || (fps.reloadT > 0 && rl > .48f)) HeavyKit::emit(m, heavy().rocket, G * mTrans({fps.reloadT > 0 ? (1.f - smooth(.48f, .82f, rl)) * .28f : 0.f, 0, 0}));
       } else {
         put_(Bodies::GU_SMG, G), put_(Bodies::GU_SBOLT, G * mTrans({-.075f * cock, 0, 0}));
         if (mag) put_(Bodies::GU_SMAG, G * mTrans(mo));
       }
       // hands, in the weapon's frame
-      const Grip right = rifle ? grip({tune("wr.x", -.075f), tune("wr.y", .035f), tune("wr.z", .020f)}, {1.f, tune("wr.dy", -.10f), tune("wr.dz", .02f)}, {tune("wr.yx", -.15f), tune("wr.yy", .35f), .93f}) : grip({mg ? tune("mr.x", -.075f) : tune("r.x", pistol ? -.063f : -.056f), mg ? tune("mr.y", .000f) : tune("r.y", .006f), tune("r.z", .025f)}, {1.f, tune("r.dy", -.132f), tune("r.dz", .084f)}, {-.19f, 0, .98f});
+      const Grip right = rifle ? grip({tune("wr.x", -.075f), tune("wr.y", .035f), tune("wr.z", .020f)}, {1.f, tune("wr.dy", -.10f), tune("wr.dz", .02f)}, {tune("wr.yx", -.15f), tune("wr.yy", .35f), .93f}) : grip({mg ? tune("mr.x", -.075f) : tune("r.x", pistol ? -.098f : -.056f), mg ? tune("mr.y", .000f) : tune("r.y", pistol ? -.004f : .006f), tune("r.z", pistol ? .010f : .025f)}, {1.f, tune("r.dy", -.132f), tune("r.dz", pistol ? .49f : .084f)}, {tune("r.yx", pistol ? -.48f : -.19f), 0, pistol ? .88f : .98f});
       // The hands are fitted once, the first time the weapon is held still.
       const bool still = !gBodies.body.empty() && up > .5f && fps.reloadT <= 0 && !lever && !slide && !back && load <= 0 && !player.throwing() && hero.weapon == shown;
       Fit *const own = fit[shown];
       if (still && !own[1].done) own[1] = fitHand(around(m, mInv(G), right.w + right.x * .08f), right, P_TRIGGER, 1, 1, false);  // its thumb lies round the back of the grip
+      if (pistol && own[1].done && own[0].done == false)  // the hand comes round from behind, so the index finger bends inwards to reach the trigger
+        own[1].f.bend[0][0] = tune("i.a", .55f), own[1].f.bend[0][1] = tune("i.b", .95f), own[1].f.bend[0][2] = tune("i.c", .45f);
       const int closed = own[1].done ? P_RIGHT : P_TRIGGER;
       const size_t firstFinger=m.v.size();
       float hand=lever;

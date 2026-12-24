@@ -186,6 +186,10 @@ struct Front {
       case 12: leaves=(leaves+d+4)%4; density(); break;
       case 13: gHudHC=!gHudHC; break;
       case 14: gPace.film=!gPace.film; break;
+      case 15: gEnv.stopped = !gEnv.stopped; break;
+      case 16:
+        if ((police.off = !police.off)) police.clear();
+        break;
       case 10:
         fps.bodycam = (fps.bodycam + d + 3) % 3;
         break;
@@ -197,7 +201,12 @@ struct Front {
         break;
     }
   }
-  static const int OPT_N = 15;
+  static const int OPT_N = 17;
+  static int row(int i) {  // the option shown in row i
+    static const int8_t O[OPT_N] = {4, 15, 16, 5, 6, 7, 8, 10, 9, 14, 11, 12, 13, 0, 1, 2, 3};
+    return O[i];
+  }
+  static float pitch(float room) { return std::min(32.f, room / OPT_N); }
   int leaves=2;
   void density() { gLeafMul=leaves==3?1.6f:.5f*leaves; }
   int quality = 2;  // low, medium, high, ultra
@@ -215,6 +224,8 @@ struct Front {
     if(i==12) return fall[leaves];
     if(i==13) return gHudHC?"ON":"OFF";
     if(i==14) return gPace.film?"ON":"OFF";
+    if (i == 15) return gEnv.stopped ? "STANDS STILL" : "RUNS";
+    if (i == 16) return police.off ? "OFF" : "ON";
     if (i == 10) return fps.bodycam == 2 ? "ON + LIGHT" : fps.bodycam ? "ON" : "OFF";
     if (i == 9) return fps.bob ? "ON" : "OFF";
     if (i == 8) return fmt("%d", 70 + 5 * fps.wide);
@@ -384,12 +395,12 @@ struct Front {
       }
       if (mv && at >= 200 && at < 200 + OPT_N) opt = at - 200;
       if (dx)
-        option(opt, dx);
+        option(row(opt), dx);
       else if (ok)
-        option(opt, 1);
+        option(row(opt), 1);
       else if (ck && at >= 200 && at < 200 + OPT_N) {
         opt = at - 200;
-        option(opt, mouse.x < valueX ? -1 : 1);
+        option(row(opt), mouse.x < valueX ? -1 : 1);
       }
     }
     if (esc || (ck && at == 99) || (page != OPTIONS && ok)) {
@@ -479,7 +490,7 @@ struct Front {
       ink.side(0, 0, W_ * .75f, H, C(Ink::NIGHT, .72f), C(Ink::NIGHT, 0));
     }
     const float bx = 392, bw = std::min(W_ - bx - 44, 900.f), by = title ? (page == OPTIONS ? 170 : 262) : 160,
-                bh = std::min(H - by - 74, page == OPTIONS ? 98 + OPT_N * 32 - 14.f
+                bh = std::min(H - by - 74, page == OPTIONS ? 84 + OPT_N * pitch(H - by - 74 - 84)
                                            : page == STATS ? 404.f
                                                            : 999.f);
     if (title) {
@@ -511,7 +522,7 @@ struct Front {
     ink.plate(bx, by, bw, bh, .88f, 12);
     const int was = ink.guide;
     if (page == KEYS) ink.guide = tab, keys(bx, by, bw, bh), ink.guide = was;
-    if (page == OPTIONS) options(bx, by, bw);
+    if (page == OPTIONS) options(bx, by, bw, pitch(H - by - 74 - 84));
     if (page == STATS) stats(bx, by, bw);
     const float ex = bx + bw - 96;
     ink.text(FN_BODY, 15, ex + 40, by + 24, C(Ink::PAPER, .8f), "Back");
@@ -540,23 +551,24 @@ struct Front {
     while (z > 11 && Hud::list(tab, 0, 0, w - 50, h - 92, z, false) > h - 92) z -= .5f;
     Hud::list(tab, x + 26, y + 84, w - 50, h - 92, z);
   }
-  void options(float x, float y, float w) {
-    static const char *N[OPT_N] = {"Music", "Camera shake", "Invert look", "Mouse speed", "Time of day", "Weather", "Graphics", "Blood effects", "Field of view", "Head bob", "Bodycam (FPS)", "Season", "Leaves & snow", "High contrast HUD", "Slow-motion kills"};
-    static const int I[OPT_N] = {IC_RADIO, IC_TAPE, IC_CHEV, IC_ARROW, IC_SUN, IC_RAIN, IC_STAR, IC_CROSS, IC_TAPE, IC_WALK, IC_TAPE, IC_SUN, IC_RAIN, IC_STAR};
+  void options(float x, float y, float w, float dy) {
+    static const char *N[OPT_N] = {"Music", "Camera shake", "Invert look", "Mouse speed", "Time of day", "Weather", "Graphics", "Blood effects", "Field of view", "Head bob", "Bodycam (FPS)", "Season", "Leaves & snow", "High contrast HUD", "Slow-motion kills", "Clock", "Police"};
+    static const int I[OPT_N] = {IC_RADIO, IC_TAPE, IC_CHEV, IC_ARROW, IC_SUN, IC_RAIN, IC_STAR, IC_CROSS, IC_TAPE, IC_WALK, IC_TAPE, IC_SUN, IC_RAIN, IC_STAR, IC_TAPE, IC_SUN, IC_STAR};
     ink.text(FN_STEN, 25, x + 28, y + 32, C(Ink::CAB), "HOW YOU LIKE IT");
     ink.checkRow(x + 22, y + 56, w - 44, 3.6f, .85f);
     const float vw = 236, vx = x + w - vw - 30;
     valueX = vx + vw * .5f;
     for (int i = 0; i < OPT_N; i++) {
-      float yy = y + 92 + i * 32;
+      float yy = y + 78 + dy * .5f + i * dy;
       bool on = i == opt;
-      if (on) ink.box(x + 18, yy - 19, w - 36, 38, 8, C(0x34313b));
-      ink.icon(I[i], x + 46, yy, 23, C(on ? Ink::CAB : Ink::PAPER));
-      ink.text(FN_BODY, 21, x + 74, yy, C(Ink::PAPER), N[i]);
-      ink.box(vx, yy - 15, vw, 30, 6, C(on ? Ink::CAB : 0x24222a));
-      ink.text(FN_CAPS, 17, vx + vw * .5f, yy + .5f, C(on ? Ink::NIGHT : Ink::PAPER), optValue(i), 0);
+      const int o = row(i);
+      if (on) ink.box(x + 18, yy - dy * .55f, w - 36, dy * 1.1f, 8, C(0x34313b));
+      ink.icon(I[o], x + 46, yy, 23, C(on ? Ink::CAB : Ink::PAPER));
+      ink.text(FN_BODY, 21, x + 74, yy, C(Ink::PAPER), N[o]);
+      ink.box(vx, yy - dy * .47f, vw, dy * .94f, 6, C(on ? Ink::CAB : 0x24222a));
+      ink.text(FN_CAPS, 17, vx + vw * .5f, yy + .5f, C(on ? Ink::NIGHT : Ink::PAPER), optValue(o), 0);
       for (float s : {-1.f, 1.f}) ink.icon(IC_CHEV, vx + vw * .5f + s * (vw * .5f - 15), yy, 12, C(on ? Ink::NIGHT : Ink::DUST), Ink::Fx(), s * PI / 2);
-      spots.push_back({x + 18, yy - 16, w - 36, 32, 200 + i});
+      spots.push_back({x + 18, yy - dy * .5f, w - 36, dy, 200 + i});
     }
   }
   static std::string miles(double m) { return m * 6.2137e-4 < 10 ? fmt("%.2f mi", m * 6.2137e-4) : fmt("%.1f mi", m * 6.2137e-4); }
@@ -768,6 +780,8 @@ void Saves::keep(SaveData &d) const {
   d.season=gEnv.season; d.leaves=front.leaves; d.hudhc=gHudHC;
   d.graphics = front.quality;
   d.slowmo = gPace.film;
+  d.clock = !gEnv.stopped;
+  d.cops = !police.off;
   d.mute = ears.mute;
   d.view[0] = cam.mode;
   d.view[1] = mcam.mode;
@@ -785,6 +799,8 @@ void Saves::options() const {
   gEnv.season=d.season; front.leaves=d.leaves; front.density(); gHudHC=d.hudhc;
   front.setQuality(d.graphics < 0 ? weakChip() ? 0 : 2 : d.graphics);
   gPace.film = d.slowmo;
+  gEnv.stopped = !d.clock;
+  police.off = !d.cops;
   ears.mute = d.mute;
   cam.mode = d.view[0];
   mcam.mode = d.view[1];

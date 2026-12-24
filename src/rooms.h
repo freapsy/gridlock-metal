@@ -9,14 +9,14 @@
 struct Rooms {
   static const int X = 64, Y = 32, Z = 28, N = X * Y * Z, MAX = Renderer::ROOMS - 1, RAYS = 64;
   struct Lamp {
-    vec3 p, h, c;  // middle, half size, light
+    vec3 p, h, c;  // middle, half size, colour
+    float w;       // how strong
   };
   struct Room : RoomRec {
     vec3 lo, size, open0, open1;  // daylight comes in where a ray leaves the room through this box
     std::vector<uint8_t> px;
     std::vector<uint8_t> full;
-    std::vector<vec4> lit[2];  // lamps, daylight: xyz the side it comes from, w how much
-    vec3 tint{1, 1, 1};
+    std::vector<vec4> lit[3];  // lamps, daylight: xyz the side it comes from, w how much; the lamps' colour, times w
     std::atomic<int> state{0};  // 0 furnished, 1 being worked out, 2 done, 3 on the graphics card
     static int at(int x, int y, int z) { return (z * Y + y) * X + x; }
     void fill() {
@@ -62,19 +62,16 @@ struct Rooms {
       }
     }
     static float facing(vec4 l, vec3 n) { return std::max(0.f, l.w + 2 * (l.x * n.x + l.y * n.y + l.z * n.z)); }
+    static void hue(vec4 &e, vec3 col, float c) { e.x += col.x * c, e.y += col.y * c, e.z += col.z * c, e.w += c; }
     void bake() {
       fill();
       for (auto &l : lit) l.assign(N, vec4{0, 0, 0, 0});
       const vec3 k{X / size.x, Y / size.y, Z / size.z}, cell{size.x / X, size.y / Y, size.z / Z};
-      vec3 sum{0, 0, 0};
-      float all = 1e-6f;
       std::vector<Lamp> lamps;
       for (const auto &g : glows) {
         const float a = 4 * std::max(g.h.x * g.h.z, std::max(g.h.x * g.h.y, g.h.y * g.h.z)), w = g.power * a;
-        lamps.push_back({g.p, g.h, {w, 0, 0}});
-        sum += g.col * w, all += w;
+        lamps.push_back({g.p, g.h, g.col, w});
       }
-      if (!lamps.empty()) tint = sum * (1 / all);
       vec3 w, n;
       int last;
       for (int z = 0; z < Z; z++)  // straight from the lamps
@@ -91,11 +88,12 @@ struct Rooms {
                 const vec3 dir = d * (1 / r), g = (q - lo) * k - o;
                 const float reach = len(g);
                 if (reach > .5f && hit(o, g * (1 / reach), reach - .5f, w, last, n)) continue;
-                const float c = l.c.x * 6.f * std::max(.18f, dir.y) / (r2 + .12f) / 3;
+                const float c = l.w * 6.f * std::max(.18f, dir.y) / (r2 + .12f) / 3;
                 e.w += c * .25f, e.x += dir.x * c * .25f, e.y += dir.y * c * .25f, e.z += dir.z * c * .25f;
+                hue(lit[2][i], l.c, c * .25f);
               }
           }
-      const std::vector<vec4> first = lit[0];
+      const std::vector<vec4> first = lit[0], hues = lit[2];
       for (int z = 0; z < Z; z++)
         for (int y = 0; y < Y; y++)
           for (int x = 0; x < X; x++) {
@@ -111,8 +109,9 @@ struct Rooms {
                 const float c = 1.f / RAYS * (dir.y > -.1f ? 1.f : .5f);
                 lit[1][i].w += c, lit[1][i].x += dir.x * c, lit[1][i].y += dir.y * c, lit[1][i].z += dir.z * c;
               } else {
-                const float c = facing(first[last], n) * .62f / RAYS;  // shortcut: every wall throws back the same grey, colours would need three grids
+                const float c = facing(first[last], n) * .62f / RAYS;  // shortcut: every wall throws back the same grey, note the colour of the boxes when it shows
                 lit[0][i].w += c, lit[0][i].x += dir.x * c, lit[0][i].y += dir.y * c, lit[0][i].z += dir.z * c;
+                if (const vec4 &m = hues[last]; m.w > 0) hue(lit[2][i], vec3{m.x, m.y, m.z} * (1 / m.w), c);
               }
             }
           }
@@ -173,10 +172,10 @@ struct Rooms {
             }
       }
     }
-    void pack() {  // eight slices to a layer, lamps first, then daylight
+    void pack() {  // eight slices to a layer: lamps, daylight, colour of the lamps
       const int A = Renderer::AIR;
       px.assign((size_t)A * A * 4 * Renderer::ROOM_LAYERS, 0);
-      for (int set = 0; set < 2; set++)
+      for (int set = 0; set < 3; set++)
         for (int z = 0; z < Z; z++) {
           const int s = set * Z + z;
           for (int y = 0; y < Y; y++)
@@ -185,6 +184,10 @@ struct Rooms {
               uint8_t *q = &px[((size_t)(s / 8) * A * A + ((s % 8) / 2 * Y + y) * A + (s % 2) * X + x) * 4];
               const float w = l.w + 1e-6f;
               auto b8 = [](float v) { return (uint8_t)(sat(v) * 254 + .5f); };
+              if (set == 2) {
+                q[0] = b8(sqrtf(l.x / w)), q[1] = b8(sqrtf(l.y / w)), q[2] = b8(sqrtf(l.z / w)), q[3] = 255;
+                continue;
+              }
               q[0] = b8(sqrtf(l.w * .25f)), q[1] = b8(l.x / w * .5f + .5f), q[2] = b8(l.y / w * .5f + .5f), q[3] = b8(l.z / w * .5f + .5f);
             }
         }
@@ -242,7 +245,7 @@ struct Rooms {
       if (r->state != 3 || n >= Renderer::ROOMS_LIT) continue;
       R.fr.room[n * 3] = {r->lo.x, r->lo.y, r->lo.z, (float)i};
       R.fr.room[n * 3 + 1] = {1 / r->size.x, 1 / r->size.y, 1 / r->size.z, 0};
-      R.fr.room[n * 3 + 2] = {r->tint.x, r->tint.y, r->tint.z, 0};
+      R.fr.room[n * 3 + 2] = {0, 0, 0, 0};
       n++;
     }
     R.fr.roomN.x = n;

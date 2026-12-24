@@ -2102,6 +2102,8 @@ static const MotorSpec MOTOR[VK_N] = {
      5200, 1.0f},
     {4,    {0, .25f, .5f, .75f}, 0, .15f, 1000, 8200, 5.6f, .64f, 250, 1900, 1150, 5000, 118, .95f, 420, .68f, .03f, 2600, .012f, 10.2f, .022f, 2.4f, .92f,
      5400, .70f},  // tuned: a wide pipe and no patience
+    {8,    {0, .125f, .25f, .375f, .5f, .625f, .75f, .875f}, 0x6A, .18f, 620, 5200, 8.2f, .52f, 155, 760, 540, 2100, 96, 1.05f, 250, .42f, .04f, 1850,
+     .012f, 9.6f, .014f, 1.5f, 1.05f},  // Stanier '56: smooth vintage American V8 burble
     {4,   {0, .25f, .5f, .75f}, 0, .17f, 1250, 11500, 3.1f, .60f, 420, 3400, 1500, 7800, 250, .4f, 640, 1.0f, .03f, 3600, .030f, 7.9f, .010f, 2.8f,
      .92f},  // sport bike
     {2,  {0, .4375f}, 0,   .20f, 820,  5600, 8.8f,  .66f,  240,   1250, 900,  3100,
@@ -2202,7 +2204,7 @@ static const HornSpec HORN[VK_N] = {{{404, 511, 0, 0}, 2300, 90, .9f},       {{3
                                     {{294, 370, 440, 0}, 1900, 60, .9f},     {{392, 494, 0, 0}, 2400, 100, .95f}, {{370, 466, 0, 0}, 2000, 90, .85f},
                                     {{147, 185, 220, 294}, 1500, 16, 1.25f}, {{233, 294, 0, 0}, 1500, 30, 1.1f},  {{440, 523, 0, 0}, 2600, 110, .8f},
                                     {{415, 523, 0, 0}, 2600, 110, .85f},     {{392, 494, 587, 0}, 2600, 100, .9f}, {{370, 466, 0, 0}, 2400, 100, .9f},
-                                    {{370, 466, 0, 0}, 2400, 100, .9f},      {{523, 0, 0, 0}, 3000, 130, .6f},
+                                    {{370, 466, 0, 0}, 2400, 100, .9f},      {{294, 370, 0, 0}, 1950, 75, .95f},  {{523, 0, 0, 0}, 3000, 130, .6f},
                                     {{415, 0, 0, 0}, 2200, 100, .8f},        {{622, 0, 0, 0}, 3400, 140, .5f},    {{2480, 0, 0, 0}, 9000, 400, 0}};
 
 // What the audio thread is told about one vehicle, every frame.
@@ -2531,6 +2533,26 @@ struct Siren {
 // ---- the studio --------------------------------------------------------------
 // Instruments, effects and a mixing desk for the radio stations. It runs on the radio's own thread and is asked for one bar at a time: players put notes on six
 // tracks, the desk treats and mixes them, and whatever still rings carries over into the next bar.
+// The engine of a fighter: the howl of the compressor climbs with its speed, the exhaust roars below it and crackles under full power.
+struct Turbine {
+  float a = 0, b = 0, spool = 0, crack = 0;
+  Hiss h{777};
+  Svf f[4];
+  void render(float *x, int n, float want, float dop, float near) {  // want: 0 off .. 1 full power; near: how much of the high parts is left
+    const float s0 = spool;
+    spool += (want - spool) * (1 - expf(-n / 44100.f * 6));
+    const float s = (s0 + spool) * .5f, burn = sat((s - .72f) * 3.6f), hz = (700 + 2900 * s) * dop;
+    f[0].set((90 + 130 * s) * dop, .8f), f[1].set((380 + 700 * s) * dop, .6f), f[2].set((1500 + 2600 * s) * dop, .6f), f[3].set(hz, 7);
+    for (int i = 0; i < n; i++) {
+      a += hz / 44100, a -= floorf(a), b += hz * 1.417f / 44100, b -= floorf(b);
+      const float w = h();
+      if (h() > 1 - .0022f * burn) crack = .5f + .5f * fabsf(h());
+      crack *= .988f;
+      x[i] = s * (f[0].bp(w) * (1.1f + .9f * burn) + f[1].bp(w) * (.62f + .5f * burn) * (1 + 1.6f * crack) + f[2].bp(w) * .24f * near) +
+             near * sat(s * 5) * (.055f * osc(a) + .032f * osc(b) + .10f * f[3].bp(w)) * (1 - .35f * burn);
+    }
+  }
+};
 static float saw(float &p, float inc) {  // saw wave whose corner is rounded off, so high notes stay clean
   p += inc;
   if (p >= 1) p -= 1;
@@ -4477,6 +4499,7 @@ struct Scene {
         core = 1;
   RideIn ride[7];
   SirenIn siren[3];
+  float jet = 0, jetSpool = 0, jetPan = 0, jetDop = 1, jetNear = 0;  // the nearest fighter
   float rotor = 0, rotorPan = 0, rotorDop = 1, rotorNear = 0, fire = 0,
         firePan = 0;  // the police helicopter: loudness, side, doppler, 1 when it hangs right overhead; the nearest burning car
   float wall[6] = {60, 60, 60, 60, 60, 60}, street = .8f;  // metres to the facades around the listener; how much of the sky line is closed
@@ -5762,6 +5785,12 @@ struct Mixer {
       copter(x, n);
       add(x, n, rg0, rotG, rotP, .16f, wl, wr);
     }
+    if (const float g0 = jetG; (jetG += (in.jet - jetG) * (1 - expf(-6 * dt))) > .0008f) {
+      ease(jetP, in.jetPan, 5), ease(jetD, in.jetDop, 5);
+      float x[CH];
+      turbine.render(x, n, in.jetSpool, jetD, in.jetNear);
+      add(x, n, g0, jetG, jetP, .14f, wl, wr);
+    }
     // and a siren somewhere across town
     if (farE > 0) {
       farE -= dt;
@@ -5775,7 +5804,8 @@ struct Mixer {
       add(x, n, s, s, -.35f, 2.2f, wl, wr);
     }
   }
-  float roofHit = 0;
+  float roofHit = 0, jetG = 0, jetP = 0, jetD = 1;
+  Turbine turbine;
   // Two blades slapping the air a dozen times a second, a tail rotor that buzzes and a turbine that whines. Far away only the slap is left.
   void copter(float *x, int n) {
     const float d = rotD, near = rotN;
@@ -6713,15 +6743,15 @@ struct Ears {
       }
       q.deck = onBridge(c.p) ? 1.f : 0.f;
     }
-    if (s.ride >= 0 && s.craft[s.ride].kind != CK_HELI && s.craft[s.ride].flags & CF_ON) {  // outboard, jet ski and aero engine, on the voices of the motorcycles and the muscle car
+    if (s.ride >= 0 && s.craft[s.ride].kind != CK_HELI && s.craft[s.ride].kind != CK_JET && s.craft[s.ride].flags & CF_ON) {  // outboard, jet ski and aero engine, on the voices of the motorcycles and the muscle car
       const CraftS &c = s.craft[s.ride];
       RideIn &q = o.ride[0];
       q = RideIn();
       q.key = 0xf0000000u + s.ride;
-      q.kind = c.kind == CK_JETSKI ? VK_SPORTBIKE : c.kind == CK_BOAT ? VK_MUSCLE : c.kind == CK_JET ? VK_SPORTBIKE : VK_CHOPPER;  // shortcut: the jet whines like a racing engine, until it gets a turbine of its own
+      q.kind = c.kind == CK_JETSKI ? VK_SPORTBIKE : c.kind == CK_BOAT ? VK_MUSCLE : VK_CHOPPER;
       q.own = own && !rp, q.engine = true;
       const float w = sat(len(c.v) / 26);
-      q.rpm = c.kind == CK_JETSKI ? 2600 + 6200 * c.rotor + 900 * w : c.kind == CK_BOAT ? 1100 + 3300 * c.rotor + 700 * w : c.kind == CK_JET ? 7000 + 5000 * c.rotor : 1100 + 3700 * c.rotor;
+      q.rpm = c.kind == CK_JETSKI ? 2600 + 6200 * c.rotor + 900 * w : c.kind == CK_BOAT ? 1100 + 3300 * c.rotor + 700 * w : 1100 + 3700 * c.rotor;
       q.load = c.rotor, q.gain = (c.kind == CK_JETSKI ? .42f : .62f) * cold, q.dop = slow;
       q.spray = c.kind >= CK_PLANE ? 0 : w, q.speed = c.kind >= CK_PLANE ? 0 : len(c.v) * .6f;
     }
@@ -6842,6 +6872,15 @@ struct Ears {
 
   // The helicopter of the police, a car on fire, and the voices in a patrol car's radio.
   void overhead(Scene &o, const Snap &s, float dt, float slow, bool own, float cold) {
+    float roar = 0;
+    for (const CraftS &c : s.craft) {
+      if (c.kind != CK_JET || c.rotor < .05f) continue;
+      const vec3 d = c.p - eye;
+      const float g = .46f * fall(len(d), 90) * sat(c.rotor * 1.6f) * cold;
+      if (g <= roar) continue;
+      o.jet = roar = g, o.jetSpool = c.rotor, o.jetPan = pan(c.p) * .7f, o.jetNear = sat(fall(len(d), 70) * 1.3f);
+      o.jetDop = clampf(340 / (340 + dot(c.v - (own ? s.vel : vec3{}), norm(d))), .7f, 1.35f) * slow;
+    }
     // the nearest turning rotor that is not the police's, and the aeroplanes
     int best = -1;
     float loud = s.law.heli ? .30f * fall(len(s.law.p - eye), 62) : 0;
@@ -7013,7 +7052,7 @@ struct Ears {
                                                 {ST_BLUE, ST_MIRROR, ST_BLUE},       {ST_CHATTER, ST_BLUE, ST_CRATE},     {ST_CANDELA, ST_GUTTER, ST_CHATTER},
                                                 {ST_CHATTER, ST_CANDELA, ST_GUTTER}, {ST_BLUE, ST_CHATTER, ST_CANDELA},   {ST_MIRROR, ST_CRATE, ST_GUTTER},
                                                 {ST_MIRROR, ST_CANDELA, ST_MIRROR},  {ST_BLUE, ST_MIRROR, ST_BLUE},        {ST_GUTTER, ST_MIRROR, ST_CHATTER},
-                                                {ST_CRATE, ST_MIRROR, ST_CRATE},     {ST_MIRROR, ST_GUTTER, ST_CRATE},
+                                                {ST_CRATE, ST_MIRROR, ST_CRATE},     {ST_BLUE, ST_CANDELA, ST_MIRROR},    {ST_MIRROR, ST_GUTTER, ST_CRATE},
                                                 {ST_GUTTER, ST_GUTTER, ST_BLUE},     {ST_CANDELA, ST_MIRROR, ST_CANDELA}, {}};
           dialGen[in] = c.gen;
           dial[in] = mute ? (int)ST_OFF : rode ? TASTE[c.kind][c.gen % 3] : (int)ST_MIRROR;

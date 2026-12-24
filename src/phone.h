@@ -7934,6 +7934,9 @@ struct Shell : Host {
       }
     rect(3, PIT_X0, PIT_Z0, PIT_X1, PIT_Z1);
     rect(4, NJ_SHORE, YARD_Z0, YARD_X, YARD_Z1);
+    rect(3, AIR_X0, AIR_Z0, AIR_X1, AIR_Z1);
+    rect(4, AIR_X0, AIR_Z1, AIR_NECK, YARD_Z0);
+    rect(4, AIR_RUN - 12, AIR_Z0 + 10, AIR_RUN + 12, AIR_Z1 - 10);
     rect(3, NJ_SHORE, 482, YARD_X - 30, 545);
     rect(3, NJ_SHORE, 636, YARD_X - 60, 694);
     for (float z : {-452.f, -402.f, -352.f}) rect(4, NJ_SHORE, z, -1186, z+6);

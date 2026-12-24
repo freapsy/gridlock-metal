@@ -18,6 +18,10 @@ No third-party game engine, no 10 GB runtime: the entire playable Manhattan & Ce
 | **Neon Storefronts & Wet Reflections in the Rain** | **Wide-Angle Bodycam FPS on 47th Street** |
 | ![Night Storefronts and Sportbike in Rain](docs/night-shops.jpg) | ![Daytime Bodycam FPS on 47th Street](docs/fps-street.jpg) |
 
+| **Stanier Classic, Tail Fins & Ruby Lenses** | **Stanier Classic in Night Rain** |
+| :---: | :---: |
+| ![Stanier Classic from behind](docs/stanier-tail.jpg) | ![Stanier Classic in night rain](docs/stanier-rain.jpg) |
+
 | **Flyable Jets on the Hudson Airfield** | **Jet Skis and Speedboats on the Hudson** |
 | :---: | :---: |
 | ![Fighter jets on the airfield](docs/airfield-jets.jpg) | ![Jet ski on the Hudson River](docs/jet-ski.jpg) |
@@ -37,6 +41,20 @@ No third-party game engine, no 10 GB runtime: the entire playable Manhattan & Ce
 - **Xbox Wireless Controller (GTA-Style Layout):** Native macOS `GameController` + dual-motor `CoreHaptics` support over Bluetooth or USB-C (left-handle bass rumble for explosions/crashes/shotguns, right-handle sharp rumble for MG/SMG/tire slip), full on-foot, vehicle, drive-by, IFONE, shop, and Photo Mode bindings.
 - **More Walkable Interiors:** Apartments, bars, diners, offices, hotel rooms and a hotel lobby, built from room plans in `assets/rooms`.
 - **Walkable Shops, Rooftop, Cedar Ridge & IFONE:** Four immediately walkable shops on 47th Street (Deli, Pizza, Record Store, Video Store) plus rooftop ladder access, the rural Cedar Ridge expansion across the Hudson Bridge, and an interactive in-game IFONE (`F2` / Xbox `D-Pad Up`).
+
+## Install or Update
+
+One command in Terminal installs the newest release into `/Applications`, or updates it. Run the same command again whenever you want the latest version:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/freapsy/gridlock-metal/main/update.sh | zsh
+```
+
+It checks the download, never touches your saves, and does nothing while the game is running. Needs Apple Silicon and macOS 13.0+. The app is signed ad hoc and not notarized. You can also get the ZIP from [Releases](https://github.com/freapsy/gridlock-metal/releases/latest).
+
+## From Code Picture to Game
+
+`vorbild/` holds small offline path tracers written in Metal. A subject (street corner, head, gun steel, tail of a car) is first drawn there as a pure code picture, then its shapes and materials are carried over into the real-time game.
 
 ## Build & Run (macOS 13.0+, Apple Silicon)
 

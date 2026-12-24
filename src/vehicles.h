@@ -21,6 +21,7 @@ enum VehKind {
   VK_NSX,        // Honda NSX, NA1, 1991
   VK_PRELUDE,    // Honda Prelude Type SH, BB6, 2001
   VK_PRELUDE_R,  // the same shell, lowered, with a carbon hood
+  VK_CLASSIC,    // 1956 Stanier Classic: two-tone yellow/pearl, chrome trim, whitewalls (from nachtregen.metal)
   VK_SPORTBIKE,
   VK_CHOPPER,
   VK_SCOOTER,
@@ -31,8 +32,8 @@ static const unsigned HONDA_RED = 0xc8160c;  // Milano Red. Older garage colours
 static bool honda(int k) { return k >= VK_CIVIC && k <= VK_PRELUDE_R; }
 static bool quickCar(int k) { return k == VK_SPORT || k == VK_MUSCLE || honda(k); }  // what turns up at a street race
 // Kinds as they are written in saved games. The Hondas came later: their numbers follow the bicycle's, so that old files still mean what they did.
-static int codeOf(int k) { return k < VK_CIVIC ? k : k >= VK_SPORTBIKE ? k - 5 : k + 4; }
-static int kindOf(int c) { return c < 11 ? c : c < 15 ? c + 5 : c - 4; }
+static int codeOf(int k) { return k < VK_CIVIC ? k : k == VK_CLASSIC ? 20 : k >= VK_SPORTBIKE ? k - 6 : k + 4; }
+static int kindOf(int c) { return c < 11 ? c : c == 20 ? VK_CLASSIC : c < 15 ? c + 6 : c - 4; }
 enum VehClass { VC_CAR, VC_MOTO, VC_BICYCLE };
 struct VehSpec {
   const char *name;
@@ -155,6 +156,8 @@ static const VehSpec VEH[VK_N] = {
      {-.13f, .46f, -.36f}, {.05f, 0, -1.45f}, 23000},
     {"Honda Prelude", VC_CAR, {2.261f, .585f, .876f}, .70f, .312f, .236f, 1.304f, -1.281f, .752f, 1290, 214, 71, 1.24f, 1.18f, .62f, .39f, 1, 4,
      {-.13f, .415f, -.36f}, {.05f, 0, -1.45f}, 38000},
+    {"Stanier '56", VC_CAR, {2.54f, .66f, .96f}, .85f, .345f, .20f, 1.64f, -1.38f, .80f, 1720, 215, 62, 1.04f, .94f, .60f, .52f, 0, 5,
+     {-.16f, .64f, -.38f}, {.20f, 0, -1.55f}, 42000},
     {"Shuriken 900R",  VC_MOTO, {1.02f, .46f, .33f}, .62f, .31f, .16f, .70f, -.72f, 0, 285, 98, 78, 1.18f, 1.15f, .55f, .55f, 0, 2, {-.12f, .82f, 0},
      {-.1f, 0, -.75f}, 11000},
     {"Night Shift",   VC_MOTO, {1.22f, .50f, .42f}, .62f, .33f, .17f, .95f, -.72f, 0, 390, 62, 54, 1.02f, .90f, .50f, .48f, 0, 2, {-.30f, .70f, 0},
@@ -230,7 +233,7 @@ static vec3 latticeAt(const VehSpec &s, const vec3 *d, vec3 p) {  // displacemen
 // use this, so a bent axle looks and steers alike.
 static const float SUSP_REST = .42f;
 static float suspTravel(int kind) {
-  static const float t[VK_N] = {.25f, .23f, .20f, .13f, .20f, .29f, .27f, .20f, .27f, .29f, .30f, .16f, .14f, .13f, .17f, .11f, .13f, .13f, .11f, .06f};
+  static const float t[VK_N] = {.25f, .23f, .20f, .13f, .20f, .29f, .27f, .20f, .27f, .29f, .30f, .16f, .14f, .13f, .17f, .11f, .24f, .13f, .13f, .11f, .06f};
   return t[kind];
 }
 // Tyres and half track of one axle: some of the Hondas stand on wider, taller wheels at the back.
@@ -498,7 +501,10 @@ struct BodySkin {
     float f = u / L * N;
     int i = std::min(N - 1, (int)f);
     f -= i;
-    return a[i] * (1 - f) + a[i + 1] * f;
+    // A curve through the samples: straight pieces between them gave every strip of a panel its own slant, which chrome shows as tiles.
+    auto P = [&](int j) { return j < 0 ? vec2{a[-j].x, -a[-j].y} : j > N ? vec2{a[2 * N - j].x, -a[2 * N - j].y} : a[j]; };
+    const vec2 b = P(i - 1), c = a[i], d = a[i + 1], e = P(i + 2);
+    return (c * 2 + (d - b) * f + (b * 2 - c * 5 + d * 4 - e) * (f * f) + (c * 3 - b - d * 3 + e) * (f * f * f)) * .5f;
   }
   float ins(float u, float y) const {
     vec2 o = at(p, u);
@@ -614,6 +620,21 @@ struct BodySkin {
   float sA(float w, float h) const { return w / len0(h); }
   float sC(float w, float h) const { return 1 - w / len0(h); }
 };
+// Texture coordinates of the lamp built since vertex b, in metres from the middle of each side's lens: where the bulb sits (lampLens in renderer.h).
+static void lampUV(Mesh &m, size_t b) {
+  for (int side = 0; side < 2; side++) {
+    vec3 lo{1e9f, 1e9f, 1e9f}, up = -lo;
+    for (size_t i = b; i < m.v.size(); i++)
+      if ((m.v[i].p.z < 0) == (side == 1)) for (int k = 0; k < 3; k++) (&lo.x)[k] = std::min((&lo.x)[k], (&m.v[i].p.x)[k]), (&up.x)[k] = std::max((&up.x)[k], (&m.v[i].p.x)[k]);
+    const vec3 c = (lo + up) * .5f;
+    float turn = 0;  // which way the lens runs round the corner of the car
+    for (size_t i = b; i < m.v.size(); i++)
+      if ((m.v[i].p.z < 0) == (side == 1)) turn += (m.v[i].p.x - c.x) * (m.v[i].p.z - c.z);
+    const vec2 d = norm(vec2{(up.x - lo.x) * (turn < 0 ? -1 : 1), up.z - lo.z + 1e-5f});
+    for (size_t i = b; i < m.v.size(); i++)
+      if ((m.v[i].p.z < 0) == (side == 1)) m.v[i].uv = {(m.v[i].p.x - c.x) * d.x + (m.v[i].p.z - c.z) * d.y, m.v[i].p.y - c.y};
+  }
+}
 
 // Writes patches of a surface into a mesh, with normals taken from the surface itself so that panels shade as one.
 struct Pen {
@@ -1447,8 +1468,10 @@ struct CarBuild {
       if (amber1 > amber0) {
         k.m.st = S(0x7a3a0a, M_PLAIN, .5f);
         k.recess(amber0, amber1, w0, w1, .020f, f, 2, false);
-        k.m.st = S(0xc7650f, M_PLAIN, .10f);
+        const size_t from = k.m.out->v.size();
+        k.m.st = S(0xc7650f, M_PLAIN, .08f, 0, .95f);
         k.grid(cuts(amber0 + .003f, amber1 - .003f, .006f), lin(w0 + .003f, w1 - .003f, 1), [&](float t, float w) { return F(t, w, .005f + .0011f * sinf(t * 420)); });
+        lampUV(*k.m.out, from);
         k.m.st = S(0x0a0a0b, M_PLAIN, .7f);
         k.grid({amber0 - .003f, amber0 + .003f}, {w0, w1}, [&](float t, float w) { return F(t, w, .001f); });
       }
@@ -1479,27 +1502,31 @@ struct CarBuild {
     if (c == 0) o.tail = B((t0 + t1) * .5f, (w0 + w1) * .5f, 0);
     auto rib = [=](float t) { return ribs > 0 ? .0014f * sinf(t * ribs * 4) : 0; };
     both(o.body, [&](Pen &k) {
+      const size_t from = k.m.out->v.size();
       k.m.st = S(base[c], M_PLAIN, .08f, 0, .95f);  // glossy polycarbonate lens over internal chrome reflector
       if (hi) {
         const float g = .0024f;  // a crisp dark housing joint all round
         auto wave = [=](float w) { return ribs > 0 ? .0011f * cosf((w - w0) / .013f * TAU) : 0; };
         k.grid(cuts(t0 + g, t1 - g, .016f), cuts(w0 + g, w1 - g, ribs > 0 ? .0034f : .02f), [&](float t, float w) { return B(t, w, .0042f + .45f * rib(t) + wave(w)); });
+        lampUV(*k.m.out, from);
         k.m.st = S(0x7c8084, M_METAL, .22f, 0, .85f);  // bright metallic reflector inside the housing edge
         k.recess(t0, t1, w0, w1, .022f, [&](float t, float w, float dp) { return B(t, w, dp); }, 3, false);
       } else
-        k.grid({t0, (t0 + t1) / 2, t1}, {w0, w1}, [&](float t, float w) { return B(t, w); });
+        k.grid({t0, (t0 + t1) / 2, t1}, {w0, w1}, [&](float t, float w) { return B(t, w); }), lampUV(*k.m.out, from);
     });
     surround(o.body, true, t0, t1, w0, w1, .0045f, S(0x090a0c, M_PLAIN, .55f), .0012f);
     auto lit = [&](Mesh &l, Mesh &r, unsigned col, float e, float off, float sh_) {
       pair(l, r, [&](Pen &k) {
-        k.m.st = S(col, M_GLOW, .35f, e);
+        const size_t from = k.m.out->v.size();
+        k.m.st = S(col, M_GLOW, .08f, e, .90f);
         float mt = (t1 - t0) * sh_, mw = (w1 - w0) * sh_;
         k.grid(lin(t0 + mt, t1 - mt, 4), {w0 + mw, w1 - mw}, [&](float t, float w) { return B(t, w, -off); });
+        lampUV(*k.m.out, from);
       });
     };
     if (c == 0) {
       if (low) lit(o.lit[LT_TAIL], o.lit[LT_TAIL], 0xd21014, .12f, .0045f, .04f);
-      lit(o.lit[LT_BRAKE], o.lit[LT_BRAKE], 0xff2412, .42f, .0065f, .06f);
+      lit(o.lit[LT_BRAKE], o.lit[LT_BRAKE], 0xb00a03, .19f, .0065f, .06f);
     } else if (c == 1)
       lit(o.lit[LT_IND_L], o.lit[LT_IND_R], 0xff9e1a, .36f, .006f, .05f);
     else
@@ -1536,6 +1563,23 @@ struct CarBuild {
       }
     });
     o.plateOn[rear] = rear ? VP_BUMP_R : VP_BUMP_F;
+  }
+  // Heavy pressed bumpers: one cross-section swept round the outline, so the bright metal has no facets.
+  void blade(bool rear, float t0, float t1, std::initializer_list<vec2> prof, Finish f_) {
+    const std::vector<vec2> pr(prof);
+    both(o.part[rear ? VP_BUMP_R : VP_BUMP_F], [&](Pen &k) {
+      k.m.st = f_;
+      k.grid(lin(t0, t1, hi ? 44 : 8), lin(0, 1, hi ? 18 : 5), [&](float t, float v) {
+        const float u = rear ? sh.L - t : t, f = v * (pr.size() - 1);
+        const int i = std::min((int)pr.size() - 2, (int)f);
+        auto at = [&](int j) { return pr[std::clamp(j, 0, (int)pr.size() - 1)]; };
+        const float g = f - i;
+        const vec2 a = at(i - 1), b = at(i), d = at(i + 1), h = at(i + 2),
+                   r = (b * 2 + (d - a) * g + (a * 2 - b * 5 + d * 4 - h) * (g * g) + (b * 3 - a - d * 3 + h) * (g * g * g)) * .5f,
+                   z = sh.at(sh.p, u) + sh.at(sh.n, u) * r.x;
+        return vec3{z.x, r.y, z.y};
+      }, hi ? 2 | 4 | 8 : 0);
+    });
   }
   void chin(bool rear, float y0, float y1, Finish f) {  // dark valance under a bumper
     float xe = rear ? sh.d.axR - sh.d.ra : sh.d.axF + sh.d.ra, te = (rear ? sh.L - sh.uOf(xe) : sh.uOf(xe)) - .02f;
@@ -2231,6 +2275,37 @@ struct CarBuild {
         d.bowT = .06f;
         d.edge = .045f;
         break;
+      case VK_CLASSIC:  // a two-door of 1956, its outline measured from a picture: long, tall in the flank, a small round greenhouse far forward
+        d.plan = {{2.50f, 0},    {2.49f, .40f}, {2.44f, .72f},   {2.34f, .875f},  {2.10f, .930f}, {1.64f, .950f}, {.60f, .955f},
+                  {-.40f, .955f}, {-1.38f, .950f}, {-2.10f, .925f}, {-2.42f, .870f}, {-2.51f, .74f}, {-2.54f, .44f}, {-2.54f, 0}};
+        d.sh = {{-2.54f, 1.015f}, {-2.20f, 1.045f}, {-1.40f, 1.060f}, {-.40f, 1.068f}, {.55f, 1.070f}, {1.40f, 1.055f}, {2.10f, 1.030f}, {2.34f, 1.000f}, {2.44f, .930f}, {2.50f, .845f}};
+        d.ctr = {{-2.54f, 1.000f}, {-2.10f, 1.075f}, {-1.40f, 1.100f}, {.95f, 1.120f}, {1.60f, 1.118f}, {2.00f, 1.085f}, {2.28f, 1.000f}, {2.42f, .910f}, {2.50f, .845f}};
+        d.side = {{.20f, .10f}, {.28f, .045f}, {.38f, .018f}, {.52f, .004f}, {.68f, 0}, {.84f, .004f}, {.95f, .012f}, {1.07f, .026f}};
+        d.nose = {{.20f, .16f}, {.30f, .06f}, {.42f, .02f}, {.52f, .03f}, {.64f, .035f}, {.76f, .012f}, {.86f, 0}, {1.0f, .02f}};
+        d.tail = {{.20f, .14f}, {.30f, .05f}, {.42f, .010f}, {.56f, 0}, {.76f, .010f}, {.92f, .035f}, {1.05f, .06f}};
+        d.over = {{-2.28f, .10f}, {-2.05f, .040f}, {.42f, .040f}, {.95f, .110f}};
+        d.y0 = .22f;
+        d.yb = .285f;
+        d.yF = .50f;
+        d.yR = .44f;
+        d.rs = .042f;
+        d.flare = .014f;
+        d.ra = .395f;
+        d.A[0] = {.58f, 1.070f};
+        d.A[1] = {.59f, 1.300f};
+        d.A[2] = {.66f, 1.440f};
+        d.C[0] = {-1.42f, 1.060f};
+        d.C[1] = {-1.00f, 1.375f};
+        d.C[2] = {-.42f, 1.436f};
+        d.roofUp = .012f;
+        d.crown = .080f;
+        d.roofW = .66f;
+        d.bulge = .020f;
+        d.bowF = .40f;
+        d.bowR = .30f;
+        d.bowT = .16f;
+        d.edge = .050f;
+        break;
       case VK_MUSCLE:  // long hood, hips, fastback
         d.plan = {{2.46f, 0},    {2.455f, .40f}, {2.43f, .70f},   {2.36f, .85f},   {2.15f, .925f}, {1.5f, .95f},   {.7f, .935f},
                   {-.2f, .940f}, {-1.2f, .970f}, {-1.85f, .950f}, {-2.25f, .895f}, {-2.40f, .78f}, {-2.445f, .5f}, {-2.455f, 0}};
@@ -2577,7 +2652,7 @@ struct CarBuild {
         }
         break;
     }
-    if (!d.fine && (VEH[k].cls == VC_CAR || k == VK_SUV || k == VK_VAN)) d.crease = .012f;
+    if (!d.fine && (VEH[k].cls == VC_CAR || k == VK_SUV || k == VK_VAN) && k != VK_CLASSIC) d.crease = .012f;
     return d;
   }
 
@@ -3636,11 +3711,18 @@ struct CarBuild {
   }
   void glowDisc(Mesh &l, Mesh &r, vec3 p, float R_, unsigned col, float e, vec3 ax = {1, 0, 0}) {
     pair(l, r, [&](Pen &k) {
-      k.m.st = S(col, M_GLOW, .5f, e);
+      const size_t from = k.m.out->v.size();
+      k.m.st = S(col, M_GLOW, .08f, e, .90f);
       k.turn(p, ax, {{R_, 0}, {R_ * .5f, .003f}, {.0001f, .004f}}, 18);
+      lampUV(*k.m.out, from);
     });
   }
-  void glowZone(Mesh &l, Mesh &r, const Zone &z, unsigned col, float e, float off) { onSkin(l, r, z, S(col, M_GLOW, .5f, e), off); }
+  void glowZone(Mesh &l, Mesh &r, const Zone &z, unsigned col, float e, float off) {
+    const size_t a = l.v.size(), b = r.v.size();
+    onSkin(l, r, z, S(col, M_GLOW, .08f, e, .90f), off);
+    lampUV(l, a);
+    if (&l != &r) lampUV(r, b);
+  }
 
   // A seat with a shape: cushion and back are one skin drawn over a side view, with raised wings that hold you, a headrest and two rows of stitching.
   struct SeatDef {
@@ -4306,7 +4388,7 @@ struct CarBuild {
     inside(o.body, o.body, clear, -.016f, S(0xc4c8ca, M_PLAIN, .30f), .0016f, .009f);
     inside(o.body, o.body, both(shrunk(clear, .006f), [=](const At &a) { return std::min(a.b - bA0, bA1 - a.b); }), -.012f, S(0xd07a3a, M_PLAIN, .12f), .0014f, .009f);
     glowZone(o.lit[LT_TAIL], o.lit[LT_TAIL], shrunk(red, .006f), 0xa80f12, .0f, -.004f);
-    glowZone(o.lit[LT_BRAKE], o.lit[LT_BRAKE], shrunk(red, .010f), 0xff2214, .32f, -.0025f);
+    glowZone(o.lit[LT_BRAKE], o.lit[LT_BRAKE], shrunk(red, .010f), 0xb00a03, .14f, -.0025f);
     glowZone(o.lit[LT_IND_L], o.lit[LT_IND_R], both(shrunk(clear, .006f), [=](const At &a) { return std::min(a.b - bA0, bA1 - a.b); }), 0xff9a1e, .45f, -.004f);
     glowZone(o.lit[LT_REV], o.lit[LT_REV], both(shrunk(clear, .006f), [=](const At &a) { return bA0 - .01f - a.b; }), 0xf4f8ff, .4f, -.004f);
     o.tail = tail3(.55f, .79f);
@@ -4604,7 +4686,7 @@ struct CarBuild {
     }
     const float lit = hi ? -.0035f : .0040f;
     glowZone(o.lit[LT_TAIL], o.lit[LT_TAIL], shrunk(top, .005f), 0xa80f12, 0, lit);
-    glowZone(o.lit[LT_BRAKE], o.lit[LT_BRAKE], shrunk(top, .009f), 0xff2214, .32f, lit + .0015f);
+    glowZone(o.lit[LT_BRAKE], o.lit[LT_BRAKE], shrunk(top, .009f), 0xb00a03, .14f, lit + .0015f);
     glowZone(o.lit[LT_IND_L], o.lit[LT_IND_R], shrunk(turn, .004f), 0xff9a1e, .45f, lit);
     glowZone(o.lit[LT_REV], o.lit[LT_REV], shrunk(white, .005f), 0xf4f8ff, .4f, lit);
     o.tail = tail3(.68f, .82f);
@@ -4739,7 +4821,7 @@ struct CarBuild {
           k.turn(b, ax, {{.0435f, -.004f}, {.034f, .001f}, {.026f, -.003f}, {.016f, .003f}, {.0005f, .005f}}, 32);
         });
       glowDisc(o.lit[LT_TAIL], o.lit[LT_TAIL], a + ax * .004f, .058f, 0xa80f12, 0, ax);
-      glowDisc(o.lit[LT_BRAKE], o.lit[LT_BRAKE], a + ax * .007f, .052f, 0xff2214, .34f, ax);
+      glowDisc(o.lit[LT_BRAKE], o.lit[LT_BRAKE], a + ax * .007f, .052f, 0xb00a03, .15f, ax);
       glowDisc(o.lit[LT_IND_L], o.lit[LT_IND_R], b + ax * .005f, .030f, 0xff9a1e, .45f, ax);
       glowDisc(o.lit[LT_REV], o.lit[LT_REV], b + ax * .006f, .038f, 0xf4f8ff, .4f, ax);
     }
@@ -4912,7 +4994,7 @@ struct CarBuild {
       inside(o.body, o.body, mid_, -.011f, S(0x9c080d, M_PLAIN, .06f), .0014f, .009f);
       inside(o.body, o.body, centre, -.012f, S(0x2a0305, M_PLAIN, .12f), .0010f, .016f);
       glowZone(o.lit[LT_TAIL], o.lit[LT_TAIL], shrunk(either(red, mid_), .006f), 0xa80f12, 0, -.004f);
-      glowZone(o.lit[LT_BRAKE], o.lit[LT_BRAKE], shrunk(red, .010f), 0xff2214, .32f, -.0025f);
+      glowZone(o.lit[LT_BRAKE], o.lit[LT_BRAKE], shrunk(red, .010f), 0xb00a03, .14f, -.0025f);
       glowZone(o.lit[LT_IND_L], o.lit[LT_IND_R], shrunk(mid_, .010f), 0xff8a1e, .42f, -.002f);
       glowZone(o.lit[LT_REV], o.lit[LT_REV], both(shrunk(centre, .016f), [](const At &a) { return a.b - .16f; }), 0xf4f8ff, .4f, -.004f);
       o.tail = tail3(.68f, .74f);
@@ -5463,6 +5545,134 @@ struct CarBuild {
       flag(g, on(sh.L, .765f, .006f), .26f, .055f, CarSigns::badge[3]);
     }
   }
+  // The tail of the Stanier, from the code picture vorbild/heck.metal (after GTA VI, autos/21): fin with a ribbed cap, stepped housing, ruby lens, handle bar, badge and name.
+  void tail56() {
+    const Finish bright = S(0xc9c5bf, M_METAL, .09f, 0, .95f), black = S(0x08090a, M_PLAIN, .5f);
+    const float ly = .875f, x0 = B(.74f, .80f).x, reach = 1.60f;                     // middle of the lamp, the skin under it, length of the fin
+    auto flank = [&](float x) { return sh.side(std::max(x, -2.20f), .80f).z + .0095f; };
+    const float lz = flank(-2.2f) - .100f;
+    auto ridge = [&](float x) { return ly + .262f - .150f * (x - x0); };
+    auto endX = [&](float y) { return x0 - .012f - .42f * (y - ly); };
+    // Across the fin: s runs from the deck (-1) over the ridge (0) down to the trim on the flank (1).
+    auto skin = [&](float u, float s, float grow) {
+      float x = lerp(endX(ridge(x0)), x0 + reach, u), y = 0, z = 0;
+      for (int i = 0; i < 4; i++) {  // the end slants, so x depends on the height
+        const float top = ridge(x) + grow, in_ = sh.topY(x, lz - .10f) - .02f, base = s > 0 ? .815f : std::min(in_, top), w = .100f * sqrtf(clampf((top - .90f) / .25f, .02f, 1)) + grow;
+        y = top - (top - base) * s * s, z = flank(x) + grow - w + s * w;
+        x = lerp(endX(y), x0 + reach, u);
+      }
+      return vec3{x, y, z};
+    };
+    both(o.body, [&](Pen &k) {
+      k.hy = .8f;
+      k.m.st = paint;
+      k.grid(lin(0, 1, hi ? 26 : 6), lin(-1, 1, hi ? 20 : 6), [&](float u, float s) { return skin(u, s, .002f); });
+      k.m.st = bright;
+      const Cuts arc = lin(-1, 1, hi ? 28 : 6);
+      auto rim = [&](float s, float g, float back) { return skin(0, s, g) + vec3{back, 0, 0}; };
+      k.grid({0, .3f, .7f, 1}, arc, [&](float v, float s) { return rim(s, .002f + .006f * sinf(v * PI), .034f - .052f * v); });              // the bright rim wraps the end
+      k.grid({0, 1}, arc, [&](float v, float s) { return rim(s, lerp(.002f, -.011f, v), -.018f); });
+      if (hi) k.grid({0, 1}, arc, [&](float v, float s) { return rim(s, -.011f, lerp(-.018f, .012f, v)); });
+      const int nr = hi ? 72 : 2;  // upright ribs set back inside it
+      k.m.st = S(0xa9a59f, M_METAL, .14f, 0, .9f);
+      k.grid(lin(-.99f, .99f, nr), lin(0, 1, hi ? 6 : 2), [&](float s, float v) {
+        const vec3 a = rim(s, -.011f, 0);
+        const float y = lerp(.86f, a.y, v), d = fabsf(a.z - rim(0, -.011f, 0).z), rib = d < .010f ? -.008f : .010f - .011f * sqrtf(fabsf(cosf((d - .010f) * PI / .0092f)));
+        return vec3{endX(y) + rib, y, a.z};
+      });
+      // the housing, turned round the axis of the lamp: a cup with two grooves and a peak, a sleeve, a cone, the lens
+      const vec3 p{x0, ly, lz};
+      const int n = hi ? 40 : 16;
+      auto lathe = [&](std::initializer_list<vec2> q, bool peak) {
+        // Profile in (radius, x), every stretch with its own normal, so the edges stay crisp.
+        std::vector<vec2> c(q);
+        for (size_t e = 0; e + 1 < c.size(); e++) {
+          const vec2 t = norm(c[e + 1] - c[e]);
+          const uint32_t b = (uint32_t)k.m.out->v.size();
+          for (int a = 0; a <= n; a++) {
+            const float g = a * TAU / n, sn = sinf(g), cs = cosf(g), up = sat(sn * 1.05f), far = .036f * up * up * (3 - 2 * up);
+            for (int m = 0; m < 2; m++) {
+              const vec2 o = c[e + m];
+              k.m.vert(p + vec3{o.y - (peak && o.y < -.04f ? far : 0), sn * o.x, cs * o.x}, norm(vec3{t.x, -t.y * sn, -t.y * cs}), {g * o.x, o.y});
+            }
+          }
+          for (uint32_t a = 0; a < (uint32_t)n; a++) {
+            const uint32_t v = b + a * 2;
+            k.m.tri(v, v + 1, v + 3);
+            k.m.tri(v, v + 3, v + 2);
+          }
+        }
+      };
+      k.m.st = bright;
+      if (hi) {
+        lathe({{.122f, .130f}, {.1295f, .110f}, {.1295f, .016f}, {.1272f, .012f}, {.1295f, .008f}, {.1295f, -.018f}, {.1272f, -.022f}, {.1295f, -.026f}, {.1300f, -.046f}, {.1280f, -.053f}, {.1235f, -.054f}, {.1200f, -.050f}, {.1185f, 0}}, true);
+        k.m.st = black;
+        lathe({{.1185f, .002f}, {.090f, .002f}}, false);
+        k.m.st = bright;
+        lathe({{.0920f, .004f}, {.0965f, -.060f}, {.1000f, -.104f}, {.1035f, -.111f}, {.1025f, -.119f}, {.0965f, -.121f}, {.0905f, -.116f}, {.0880f, -.108f}, {.0790f, -.066f}}, false);
+      } else
+        lathe({{.128f, .12f}, {.130f, -.06f}, {.097f, -.06f}, {.100f, -.118f}, {.079f, -.075f}}, false);
+      k.m.st = bright;  // the end piece of the five ribs
+      k.grid(lin(-2.440f, -2.412f, 2), {.712f, .716f, .822f, .826f}, [&](float x, float y) { return sh.side(x, y, y < .714f || y > .824f ? .004f : .024f); }, 1 | 2);
+      auto lens = [&](Pen &q, Finish f, float out) {
+        const size_t from = q.m.out->v.size();
+        q.m.st = f;
+        q.turn(p + vec3{-out, 0, 0}, {-1, 0, 0}, {{.0800f, .062f}, {.0700f, .078f}, {.0500f, .086f}, {.0250f, .091f}, {.0002f, .092f}}, n);
+        lampUV(*q.m.out, from);
+      };
+      lens(k, S(0x9a0a10, M_PLAIN, .08f, 0, .98f), 0);
+    });
+    auto lit = [&](int l, unsigned c, float e, float out) {
+      both(o.lit[l], [&](Pen &q) {
+        const size_t from = q.m.out->v.size();
+        q.m.st = S(c, M_GLOW, .08f, e, .92f);
+        q.turn(vec3{x0 - out, ly, lz}, {-1, 0, 0}, {{.0790f, .062f}, {.0700f, .078f}, {.0500f, .086f}, {.0250f, .091f}, {.0002f, .092f}}, hi ? 40 : 10);
+        lampUV(*q.m.out, from);
+      });
+    };
+    lit(LT_TAIL, 0xd21014, .10f, .0010f);
+    lit(LT_BRAKE, 0xc00a06, .24f, .0020f);
+    pair(o.lit[LT_IND_L], o.lit[LT_IND_R], [&](Pen &q) {  // one bulb does it all: the lens itself flashes
+      const size_t from = q.m.out->v.size();
+      q.m.st = S(0xe01410, M_GLOW, .08f, .34f, .92f);
+      q.turn(vec3{x0 - .003f, ly, lz}, {-1, 0, 0}, {{.0790f, .062f}, {.0500f, .086f}, {.0002f, .092f}}, hi ? 40 : 10);
+      lampUV(*q.m.out, from);
+    });
+    o.tail = {x0 - .10f, ly, lz};
+    if (!hi) return;
+    // across the lid: a round bar whose middle is cut into slots, the badge above it, the name
+    const float by = .803f, half = .60f;
+    both(o.body, [&](Pen &k) {
+      k.m.st = black;
+      k.grid(lin(0, half + .008f, 10), {by - .027f, by + .027f}, [&](float t, float w) { return B(t, w, -.0075f); });
+      k.m.st = bright;
+      k.grid(lin(0, half, 14), lin(-1, 1, 8), [&](float t, float v) { return B(t, by + .021f * sinf(v * PI * .5f), -.008f - .020f * cosf(v * PI * .5f)); });
+      k.m.st = black;
+      for (float t = .017f; t < .30f; t += .034f)
+        k.grid({t - .0065f, t + .0065f}, lin(-.8f, .8f, 5), [&](float q, float v) { return B(q, by + .021f * sinf(v * PI * .5f), -.0092f - .020f * cosf(v * PI * .5f)); });
+    });
+    Pen k(&o.body);
+    k.hy = .5f;
+    auto at = [&](float z, float w, float out) {
+      vec3 q = B(fabsf(z), w, -out);
+      return vec3{q.x, q.y, z < 0 ? -fabsf(q.z) : fabsf(q.z)};
+    };
+    const vec3 bp = at(0, .862f, .006f);
+    k.m.st = bright;
+    k.turn(bp, {-1, 0, 0}, {{.022f, 0}, {.021f, .005f}, {.016f, .006f}, {.015f, .003f}}, 24);
+    k.m.st = S(0x5a0c10, M_PLAIN, .1f);
+    k.turn(bp, {-1, 0, 0}, {{.015f, .003f}, {.0002f, .006f}}, 20);
+    static const vec4 INK[] = {{.8f, .9f, .3f, 1}, {.3f, 1, .05f, .75f}, {.05f, .75f, .7f, .35f}, {.7f, .35f, .45f, 0}, {.45f, 0, 0, .12f}, {1.2f, .85f, 1.2f, .1f}, {1.2f, .1f, 1.5f, 0}, {1, .6f, 1.5f, .6f}, {2.15f, .55f, 1.75f, .5f}, {1.75f, .5f, 1.7f, .08f}, {1.7f, .08f, 2.1f, .12f}, {2.15f, .55f, 2.15f, 0}, {2.4f, .55f, 2.4f, 0}, {2.4f, .35f, 2.7f, .55f}, {2.7f, .55f, 2.85f, 0}, {3.15f, .55f, 3.15f, 0}, {3.4f, .3f, 3.85f, .35f}, {3.85f, .35f, 3.65f, .58f}, {3.65f, .58f, 3.4f, .3f}, {3.4f, .3f, 3.55f, 0}, {3.55f, 0, 3.9f, .08f}, {4.1f, .55f, 4.1f, 0}, {4.1f, .35f, 4.45f, .55f}};
+    k.m.st = bright;
+    for (const vec4 &q : INK) {  // Stanier, written with a wire
+      auto P = [&](float x, float y) { return vec2{-.40f + .058f * (x + .28f * y), .868f + .050f * y}; };
+      const vec2 a = P(q.x, q.y), b = P(q.z, q.w), d = norm(b - a), m = {-d.y, d.x};
+      k.grid({-.02f, 1.02f}, {-1, 0, 1}, [&](float u, float v) {
+        const vec2 c = a + (b - a) * u + m * (v * .0034f);
+        return at(c.x, c.y, .004f + .0045f * (1 - fabsf(v)));
+      });
+    }
+  }
   void roundTail(float t, float w, float r, bool rev) {  // round lamp in a dark ring
     both(o.body, [&](Pen &k) {
       vec3 p = B(t, w, -.004f);
@@ -5480,16 +5690,228 @@ struct CarBuild {
     });
     auto lit = [&](Mesh &a, Mesh &b, unsigned c, float e, float r0, float r1) {
       pair(a, b, [&](Pen &k) {
-        k.m.st = S(c, M_GLOW, .5f, e);
+        const size_t from = k.m.out->v.size();
+        k.m.st = S(c, M_GLOW, .08f, e, .90f);
         k.turn(B(t, w, -.024f), {-1, 0, 0}, {{r0, 0}, {r1, .004f}}, 16);
+        lampUV(*k.m.out, from);
       });
     };
     lit(o.lit[LT_TAIL], o.lit[LT_TAIL], 0xa80f12, 0, r * .95f, r * .44f);
-    lit(o.lit[LT_BRAKE], o.lit[LT_BRAKE], 0xff2214, .28f, r * .95f, r * .44f);
+    lit(o.lit[LT_BRAKE], o.lit[LT_BRAKE], 0xb00a03, .13f, r * .95f, r * .44f);
     if (rev)
       lit(o.lit[LT_REV], o.lit[LT_REV], 0xf4f8ff, .25f, r * .42f, .001f);
     else
       lit(o.lit[LT_IND_L], o.lit[LT_IND_R], 0xff9a1e, .3f, r * .42f, .001f);
+  }
+  void classic() {
+    const CarDef &c = sh.d;
+    seatF = S(0x2d5b58, M_PLAIN, .48f);   // vintage turquoise-teal leather cabin (matches GTA 6 Stanier)
+    inner = S(0x365c5a, M_PLAIN, .58f);
+    const Finish brightChrome = S(0xe2e6ea, M_METAL, .10f, 0, .98f);
+    handleF = brightChrome;
+    const Finish pearl = S(0xf2f0ee, M_CARPAINT, .14f, 0, 1.f);  // par=1 skips car tint -> glossy pearl-white wet clearcoat lower flank!
+    setHelm(.36f, .30f);
+    hood(2.36f, .74f, c.bowF * .85f);
+    trunk(-2.42f, -1.50f, c.bowR * .85f, .0f, 0);
+
+    // The face: a wide mouth with an egg-crate grille in a heavy chrome frame, round lamps standing clear of the nose under chrome hoods.
+    const float w0 = .545f, w1 = .745f, mouth = .80f;
+    fascia(o.body, false, 0, sh.uOf(2.26f), c.yF + .005f, {{0, mouth, w0, w1}}, paint);
+    grille(0, mouth, w0, w1, 0, 6, brightChrome, .060f);
+    grille(0, mouth, w0, w1, 2, 24, brightChrome, .060f);
+    surround(o.body, false, 0, mouth, w0, w1, .034f, brightChrome, .022f);
+    const vec3 hlP = {2.505f, .905f, .765f};
+    pair(o.part[VP_LAMP_L], o.part[VP_LAMP_R], [&](Pen &k) {
+      k.m.st = paint;  // the pod runs back into the wing
+      k.turn(hlP, {1, 0, 0}, {{.105f, -.60f}, {.126f, -.30f}, {.134f, -.06f}, {.130f, -.02f}}, hi ? 28 : 10);
+      k.m.st = brightChrome;
+      k.turn(hlP, {1, 0, 0}, {{.136f, -.075f}, {.138f, .010f}, {.128f, .020f}, {.112f, .012f}, {.106f, -.010f}}, hi ? 28 : 10);
+      if (hi)  // the hood: longest at the top, gone at the sides
+        for (float in_ : {0.f, .006f})
+          k.grid(lin(-1, 1, 22), lin(0, 1, 5), [&](float a, float v) {
+            const float g = PI * .5f + a * PI * .56f, R = .139f - in_ - .010f * v * v;
+            return hlP + vec3{lerp(-.075f, .012f + .090f * (1 - powf(fabsf(a), 2.6f)), v), sinf(g) * R, cosf(g) * R};
+          });
+      k.m.st = S(0xeef2f6, M_METAL, .16f, 0, .60f);
+      if (hi) {
+        k.turn(hlP, {1, 0, 0}, {{.004f, -.045f}, {.060f, -.034f}, {.106f, -.008f}}, 22);
+        k.m.st = S(0xfff6d8, M_PLAIN, .12f);
+        k.m.ball(hlP + vec3{-.020f, 0, 0}, {.018f, .016f, .016f}, 8, 5);
+      } else
+        k.turn(hlP, {1, 0, 0}, {{.106f, .002f}, {.001f, .010f}}, 10);
+    });
+    if (hi)
+      pair(o.pane[VP_LAMP_L], o.pane[VP_LAMP_R], [&](Pen &k) {
+        k.m.st = S(0xe4ebe8, M_PANE, .05f, 0, .02f);
+        k.turn(hlP, {1, 0, 0}, {{.107f, .002f}, {.070f, .018f}, {.001f, .026f}}, 22);
+      });
+    glowDisc(o.lit[LT_HEAD_L], o.lit[LT_HEAD_R], hlP + vec3{.006f, 0, 0}, .104f, 0xffe9a0, .92f);
+    o.head = hlP + vec3{.04f, 0, 0};
+    pair(o.lit[LT_IND_L], o.lit[LT_IND_R], [&](Pen &k) {
+      k.m.st = S(0xffa420, M_GLOW, .5f, .45f);
+      k.turn({2.655f, .50f, .56f}, {1, 0, 0}, {{.040f, 0}, {.001f, .012f}}, 12);
+    });
+
+    // Sleek sculpted wrap-around chrome front & rear bumpers + twin chrome bullet dagmars!
+    both(o.body, [&](Pen &k) {
+      float te = sh.uOf(c.axF + c.ra);
+      k.m.st = pearl;
+      k.grid(cuts(0, te, step), {.24f, .36f, .505f}, [&](float t, float w) { return F(t, w); });
+      float tr = sh.L - sh.uOf(c.axR - c.ra);
+      k.grid(cuts(0, tr, step), {.23f, .31f, .38f}, [&](float t, float w) { return B(t, w); });
+    });
+    const float ef = sh.uOf(c.axF + c.ra + .035f), er = sh.L - sh.uOf(c.axR - c.ra - .035f);
+    blade(false, 0, ef, {{-.01f, .265f}, {.050f, .285f}, {.078f, .33f}, {.082f, .39f}, {.070f, .435f}, {.010f, .452f}}, brightChrome);
+    blade(true, 0, er, {{-.01f, .285f}, {.045f, .300f}, {.066f, .34f}, {.066f, .39f}, {.050f, .430f}, {-.01f, .445f}}, brightChrome);
+    o.plateOn[0] = VP_BUMP_F, o.plateOn[1] = VP_BUMP_R;
+    if (hi) {
+      // The bullets either side of the mouth, each with a ribbed glass tip, joined to the corners by a second blade.
+      both(o.part[VP_BUMP_F], [&](Pen &k) {
+        k.m.st = brightChrome;
+        const vec3 p = {2.50f, .50f, .56f};
+        k.turn(p, {1, 0, 0}, {{.082f, -.12f}, {.092f, -.02f}, {.094f, .075f}, {.088f, .100f}, {.076f, .108f}}, 26);
+        k.m.st = S(0x8fa3ad, M_METAL, .07f, 0, .55f);
+        k.turn(p + vec3{.106f, 0, 0}, {1, 0, 0}, {{.076f, 0}, {.066f, .020f}, {.040f, .040f}, {.001f, .056f}}, 22);
+      });
+      // Classic jet-plane chrome hood ornament seated flush on hood nose
+      blade(false, .60f, ef, {{.0f, .475f}, {.040f, .485f}, {.062f, .52f}, {.052f, .565f}, {.0f, .585f}}, brightChrome);
+      Pen k(&o.part[VP_HOOD]);
+      k.m.st = brightChrome;
+      vec3 o0 = sh.top(2.08f, 0) + vec3{0, .008f, 0};
+      k.m.roundBox(o0 + vec3{-.02f, .006f, 0}, {.095f, .009f, .013f}, .004f);
+      k.turn(o0 + vec3{-.07f, .028f, 0}, {1, 0, 0}, {{.004f, 0}, {.014f, .07f}, {.013f, .16f}, {.002f, .25f}}, 12);
+      k.m.roundBox(o0 + vec3{.02f, .028f, 0}, {.038f, .004f, .076f}, .002f);
+    }
+
+    // Rear fascia & classic round ruby taillights with chrome bezels
+    fascia(o.body, true, 0, sh.L - sh.uOf(-2.26f), c.yR + .005f, {}, paint);
+    tail56();
+
+    // Side body, wheel arches, doors, and curved chrome-framed greenhouse
+    const Edge a = line(.93f, .885f, .3f, 1.06f), d = line(-.30f, -.355f, .3f, 1.06f);
+    wing(o.body, .885f, 2.26f, a, false);
+    wing(o.body, -2.26f, -.350f, d, true);
+    arches(brightChrome);
+    door(0, d, a, inner, -.17f, .985f);
+    o.pivot[VP_DOOR_FL] = {.90f, .55f, -.90f};
+    o.pivot[VP_DOOR_FR] = {.90f, .55f, .90f};
+    glasshouse({{{0, .055f, 0}, {2, .43f, .40f}, 0}, {{2, .385f, .355f}, {2, -.36f, -.27f}, 0}, {{2, -.42f, -.335f}, {1, .075f, 0}, 1}}, .86f, .92f, brightChrome, brightChrome);
+    if (hi) {  // the roof reaches down behind the side windows, the back window begins below it
+      Pen k(&o.body);
+      k.hy = 0;
+      k.m.st = paint;
+      k.grid(lin(.52f, 1, 10), lin(-1, 1, 24), [&](float h, float b) { return sh.screen(true, b, h) + vec3{-.012f, .012f, 0}; }, 1);
+      both(o.body, [&](Pen &t) {  // bright gutter along the whole roof, down to the deck
+        t.m.st = brightChrome;
+        auto edge = [&](float x0, float h0, float x1, float h1) {
+          t.grid(lin(0, 1, 26), {0, .5f, 1}, [&](float u, float v) {
+            vec3 p = sh.G(lerp(x0, x1, u), lerp(h0, h1, u));
+            return p + vec3{0, (v - .5f) * .030f, v == .5f ? .016f : .003f};
+          });
+        };
+        edge(0, .985f, 1, .985f), edge(1, .985f, 1, .01f);
+        const Ln f0{0, 0, 0}, f1{0, .055f, 0};  // the pillar at the screen is all bright
+        t.grid(lin(0, 1, 3), lin(0, .985f, 14), [&](float u, float h) { return sh.G(lerp(at(f0, h), at(f1, h), u), h) + vec3{0, 0, .003f}; });
+      });
+    }
+
+    // Two colours. The bright line runs level from the lamp to the door, sinks in one long curve to a point ahead of the back wheel, and five ribs climb from there to the tail.
+    static const Tab LINE = {{-1.033f, .489f}, {-.754f, .584f}, {-.372f, .682f}, {.10f, .787f}, {.527f, .851f}, {.89f, .884f}, {1.635f, .885f}, {2.30f, .872f}};
+    static const vec2 RIB[] = {{-.754f, .584f}, {-.83f, .655f}, {-.931f, .735f}, {-1.02f, .785f}, {-1.15f, .815f}, {-1.45f, .820f}, {-2.42f, .803f}},
+                      LOW[] = {{-1.033f, .489f}, {-1.09f, .517f}, {-1.17f, .550f}, {-1.30f, .566f}, {-1.60f, .566f}, {-2.42f, .553f}};
+    auto along = [](const vec2 *p, int m, float t, vec2 &side) {  // a smooth way through points
+      const float f = clampf(t, 0, 1) * (m - 1);
+      const int i = std::min(m - 2, (int)f);
+      const float u = f - i;
+      const vec2 a = p[std::max(0, i - 1)], b = p[i], g = p[i + 1], e = p[std::min(m - 1, i + 2)];
+      const vec2 q = (b * 2 + (g - a) * u + (a * 2 - b * 5 + g * 4 - e) * (u * u) + (b * 3 - a - g * 3 + e) * (u * u * u)) * .5f,
+                 w = norm((g - a) + (a * 2 - b * 5 + g * 4 - e) * (2 * u) + (b * 3 - a - g * 3 + e) * (3 * u * u));
+      side = {-w.y, w.x};
+      return q;
+    };
+    auto ribY = [&](float x) {  // the upper rib as a height, for the edge of the colours
+      int i = 0;
+      while (i < 5 && RIB[i + 1].x > x) i++;
+      return lerp(RIB[i].y, RIB[i + 1].y, sat((x - RIB[i].x) / (RIB[i + 1].x - RIB[i].x)));
+    };
+    auto trimY = [&](float x) { return x > -.754f ? spl(LINE, x) : ribY(x); };
+    auto white = [&](Pen &k, float x0, float x1, float sg, int fl, float off) {
+      auto on = [&, sg](float x, float y, float out) {
+        vec3 p = sh.side(x, y, out);
+        return vec3{p.x, p.y, p.z * sg};
+      };
+      const Cuts xs = cuts(x0, x1, hi ? .05f : .16f);
+      k.m.st = pearl;
+      k.grid(xs, lin(0, 1, hi ? 8 : 3), [&](float x, float v) {
+        const float ty = trimY(x);
+        float by = c.yb + .030f;
+        const float dx = x - c.axF, ar = c.ra + .004f;
+        if (fabsf(dx) < ar) by = std::max(by, std::min(c.wy + sqrtf(ar * ar - dx * dx), ty - .010f));
+        if (x > c.axF + ar) by = c.yF;
+        return on(x, lerp(by, ty, v), off);
+      }, fl);
+      k.m.st = brightChrome;
+      auto strip = [&](float w, float out, auto y) {
+        k.grid(xs, {0, .25f, .5f, .75f, 1}, [&](float x, float v) { return on(x, y(x) + (v - .5f) * w, off + out * (1 - 4 * (v - .5f) * (v - .5f))); }, fl);
+      };
+      if (x1 > -.75f) strip(.024f, .014f, [&](float x) { return spl(LINE, x); });
+      const float s0 = std::max(x0, c.axR + c.ra), s1 = std::min(x1, c.axF - c.ra);  // the sill strip stops at the wheels
+      if (s1 > s0 + .05f)
+        k.grid(cuts(s0, s1, hi ? .05f : .16f), {0, .25f, .5f, .75f, 1}, [&](float x, float v) { return on(x, c.yb + .018f + (v - .5f) * .026f, off + .012f * (1 - 4 * (v - .5f) * (v - .5f))); }, fl);
+    };
+    both(o.body, [&](Pen &k) {
+      white(k, .905f, c.axF + c.ra + .22f, 1, 1, .0055f);
+      k.m.st = pearl;  // and round the corner up to the grille
+      k.grid(lin(mouth + .030f, sh.uOf(c.axF + c.ra + .215f), hi ? 10 : 3), lin(0, 1, hi ? 8 : 3), [&](float u, float v) { return sh.skin(u, lerp(c.yF, trimY(sh.tub(u, .7f).x), v), .0055f); });
+      k.m.st = brightChrome;
+      k.grid(lin(mouth + .030f, sh.uOf(c.axF + c.ra + .215f), hi ? 10 : 3), {0, .25f, .5f, .75f, 1}, [&](float u, float v) { return sh.skin(u, trimY(sh.tub(u, .7f).x) + (v - .5f) * .024f, .0055f + .014f * (1 - 4 * (v - .5f) * (v - .5f))); });
+      white(k, -2.26f, -1.034f, 1, 1, .0055f);
+      {  // the light colour and its two bright lines go on round the tail and meet in the middle
+        const Cuts us = lin(sh.uOf(-2.25f), sh.L, hi ? 14 : 4);
+        k.m.st = pearl;
+        k.grid(us, lin(0, 1, hi ? 8 : 3), [&](float u, float v) { return sh.skin(u, lerp(c.yR, ribY(-2.42f), v), .0055f); });
+        k.m.st = brightChrome;
+        for (float y : {ribY(-2.42f), LOW[5].y}) k.grid(us, {0, .25f, .5f, .75f, 1}, [&](float u, float v) { return sh.skin(u, y + (v - .5f) * .022f, .0055f + .012f * (1 - 4 * (v - .5f) * (v - .5f))); });
+      }
+      white(k, -1.033f, -.345f, 1, 1, .0055f);
+      auto run = [&](const vec2 *p, int m, float shift, float w, float out) {
+        k.grid(lin(0, 1, hi ? 40 : 8), {0, .25f, .5f, .75f, 1}, [&](float t, float v) {
+          vec2 sd, q = along(p, m, t, sd);
+          q = q + sd * (shift + (v - .5f) * w);
+          return sh.side(q.x, q.y, .006f + out * (1 - 4 * (v - .5f) * (v - .5f)));
+        }, 1);
+      };
+      k.m.st = brightChrome;
+      for (int i = 0; i < (hi ? 5 : 1); i++) run(RIB, 7, i * .0195f, hi ? .0125f : .09f, .012f);
+      run(LOW, 6, 0, .022f, .014f);
+      // The back wheel is half hidden: a panel fills the arch down to the hub.
+      const float rr = c.ra + .012f;
+      k.m.st = pearl;
+      k.grid(lin(-1, 1, hi ? 22 : 6), lin(0, 1, hi ? 7 : 2), [&](float a, float v) {
+        const float x = c.axR + a * rr, top = c.wy + rr * sqrtf(std::max(0.f, 1 - a * a)) + .004f, low = .325f + .016f * a;
+        return sh.side(x, lerp(std::min(low, top), std::max(low, top), v), .0065f);
+      }, 1 | 4);
+      if (!hi) return;
+      k.m.st = S(0x5c5a60, M_PLAIN, .8f);  // its shut line
+      k.grid(lin(.06f, .94f, 34), {0, 1}, [&](float a, float v) {
+        const float g = PI * a, R = c.ra - .012f - v * .005f, e = .42f;
+        const float cx = cosf(g), sy = sinf(g);
+        return sh.side(c.axR + sgn(cx) * powf(fabsf(cx), e) * R, .34f + powf(sy, e) * .27f - v * .004f, .0078f);
+      }, 1);
+    });
+    white(*std::make_unique<Pen>(&o.part[VP_DOOR_FL]), -.325f, .885f, -1, 0, .0042f);
+    white(*std::make_unique<Pen>(&o.part[VP_DOOR_FR]), -.325f, .885f, 1, 1, .0042f);
+
+    seats({s.seat, {-.92f, .62f, 0}}, .60f);
+    shelf(-1.22f, 1.02f, .78f);
+    cockpit(.80f, -1.24f, 1.05f, .82f, inner, .23f);
+    underside(.21f, 2.30f, -2.35f, .79f);
+    exhaust(-2.52f, .24f, .46f, .034f, .28f, true);
+    engineBay(.90f, 2.26f, .66f, .34f, .92f, 8, 0xe89818);
+    boot(-2.36f, -1.62f, .68f, .42f, 1.02f);
+    plates(.37f, .37f, VP_BUMP_R, .087f, .062f);
+    mirrors(.70f, 1.165f, brightChrome, {.040f, .062f, .062f});
+    antenna({.92f, 1.075f, .72f}, .62f, {-.42f, 1, 0});
   }
   void muscle() {
     const CarDef &c = sh.d;
@@ -5558,8 +5980,12 @@ struct CarBuild {
       float tr = sh.L - sh.uOf(c.axR - c.ra);
       k.grid(cuts(0, tr, step), {.22f, .30f, .385f}, [&](float t, float w) { return B(t, w); });
     });
-    bumper(false, .37f, c.yF, 0, 0, 0, chrome, .030f);
-    bumper(true, .38f, c.yR, 0, 0, 0, chrome, .030f);
+    {  // pressed and bent round the corners, bright all the way
+      const Finish bright = S(0xe2e6ea, M_METAL, .10f, 0, .98f);
+      auto prof = [&](bool r, float t, float y0, float y1) { blade(r, 0, t, {{-.012f, y0}, {.034f, y0 + .006f}, {.056f, lerp(y0, y1, .30f)}, {.058f, lerp(y0, y1, .62f)}, {.036f, y1 - .010f}, {-.012f, y1 + .004f}}, bright); };
+      prof(false, sh.uOf(c.axF + c.ra + .02f), .375f, c.yF), prof(true, sh.L - sh.uOf(c.axR - c.ra - .02f), .385f, c.yR);
+      o.plateOn[0] = VP_BUMP_F, o.plateOn[1] = VP_BUMP_R;
+    }
     fascia(o.body, true, 0, sh.L - sh.uOf(-2.20f), c.yR + .004f, {{0, .84f, .59f, .77f}}, paint);
     both(o.body, [&](Pen &k) {
       k.m.st = S(0x111214, M_PLAIN, .4f);
@@ -5614,7 +6040,7 @@ struct CarBuild {
     exhaust(-2.45f, .245f, .46f, .034f, .3f, true);
     engineBay(.72f, 2.22f, .70f, .32f, .80f, 8, 0xe06a1a);
     boot(-2.30f, -2.05f, .68f, .40f, .86f);
-    plates(.455f, .465f, VP_BUMP_R, .036f, .036f);
+    plates(.455f, .465f, VP_BUMP_R, .082f, .082f);
     mirrors(.42f, .945f, chrome, {.045f, .045f, .07f});
     if (hi) {
       MB g(&o.body);
@@ -5628,7 +6054,7 @@ struct CarBuild {
     inner = S(0x7a6e5e, M_PLAIN, .7f);
     setHelm(.46f, .32f);
     hood(2.36f, 1.17f, c.bowF * .8f);
-    Finish clad = S(0x4a4d50, M_PLAIN, .6f);
+    Finish clad = S(0x34373a, M_RUBBER, .62f);
     float w0 = .735f, w1 = .915f, l0 = .54f, l1 = sh.uOf(2.24f);
     fascia(o.body, false, 0, sh.uOf(2.16f), c.yF + .006f, {{0, .50f, w0, w1 + .01f}, {l0, l1, w0 + .02f, w1}}, paint);
     grille(0, .50f, w0, w1 + .01f, 0, 4, chrome, .07f);
@@ -5959,7 +6385,7 @@ struct CarBuild {
         l.box({x0 - .030f, .86f, q_ * z}, {.002f, .045f, w_ * .92f});
       };
       lens(.95f, .055f, 0x9a1016, o.lit[LT_TAIL], 0xa80f12, 0);
-      lens(.95f, .055f, 0x9a1016, o.lit[LT_BRAKE], 0xff2214, .28f);
+      lens(.95f, .055f, 0x9a1016, o.lit[LT_BRAKE], 0xb00a03, .13f);
       lens(.83f, .05f, 0xc46a12, o.lit[q_ < 0 ? LT_IND_L : LT_IND_R], 0xff9a1e, .3f);
       lens(.72f, .045f, 0xc9ced0, o.lit[LT_REV], 0xf4f8ff, .25f);
       for (float x : {x0 - .055f, x1 + .055f}) {
@@ -6123,20 +6549,24 @@ struct CarBuild {
       float t = 1.02f;
       int cc = y < 1 ? 1 : 0;
       both(o.body, [&](Pen &k) {
-        k.m.st = S(cc ? 0xc46a12 : 0x9a1016, M_PLAIN, .1f);
+        const size_t from = k.m.out->v.size();
+        k.m.st = S(cc ? 0xc46a12 : 0x9a1016, M_PLAIN, .08f, 0, .95f);
         k.turn(B(t, y, -.002f), {-1, 0, 0}, {{.075f, 0}, {.05f, .016f}, {.001f, .020f}}, n(16) + 4);
+        lampUV(*k.m.out, from);
       });
       auto lit = [&](Mesh &a, Mesh &b, unsigned cl, float e) {
         pair(a, b, [&](Pen &k) {
-          k.m.st = S(cl, M_GLOW, .5f, e);
+          const size_t from = k.m.out->v.size();
+          k.m.st = S(cl, M_GLOW, .08f, e, .90f);
           k.turn(B(t, y, -.010f), {-1, 0, 0}, {{.070f, 0}, {.05f, .016f}, {.001f, .020f}}, 12);
+          lampUV(*k.m.out, from);
         });
       };
       if (cc)
         lit(o.lit[LT_IND_L], o.lit[LT_IND_R], 0xff9a1e, .3f);
       else {
         lit(o.lit[LT_TAIL], o.lit[LT_TAIL], 0xa80f12, 0);
-        lit(o.lit[LT_BRAKE], o.lit[LT_BRAKE], 0xff2214, .28f);
+        lit(o.lit[LT_BRAKE], o.lit[LT_BRAKE], 0xb00a03, .13f);
       }
     }
     o.tail = B(1.0f, 1.06f);
@@ -6435,6 +6865,9 @@ struct CarBuild {
       case VK_NSX:
         nsx();
         break;
+      case VK_CLASSIC:
+        classic();
+        break;
       default:
         bus();
     }
@@ -6446,10 +6879,10 @@ struct CarBuild {
 };
 
 // ---- wheels ----
-enum WheelStyle { WS_COVER, WS_POLICE, WS_FIVE, WS_MULTI, WS_AERO, WS_MUSCLE, WS_EXOTIC, WS_SIX, WS_TRUCK, WS_LIMO, WS_BUS, WS_EK9, WS_AP1, WS_NA1, WS_SH, WS_BRONZE, WS_N };
+enum WheelStyle { WS_COVER, WS_POLICE, WS_FIVE, WS_MULTI, WS_AERO, WS_MUSCLE, WS_EXOTIC, WS_SIX, WS_TRUCK, WS_LIMO, WS_BUS, WS_DISH, WS_EK9, WS_AP1, WS_NA1, WS_SH, WS_BRONZE, WS_N };
 // Centred on the hub, outer face towards +z. lod 0 near, 1 middle, 2 near but spinning too fast to see the spokes.
 static void buildWheel(Mesh &o, float R_, float W, int st, int lod) {
-  static const float ra[WS_N] = {.60f, .60f, .64f, .66f, .60f, .60f, .70f, .62f, .56f, .60f, .60f, .645f, .655f, .680f, .670f, .655f};
+  static const float ra[WS_N] = {.60f, .60f, .64f, .66f, .60f, .60f, .70f, .62f, .56f, .60f, .60f, .66f, .645f, .655f, .680f, .670f, .655f};
   const float rr = R_ * ra[st], h = W * .5f;
   Pen k(&o);
   k.hy = 0;
@@ -6475,7 +6908,7 @@ static void buildWheel(Mesh &o, float R_, float W, int st, int lod) {
   Cuts V;
   for (int i = 0; i < np; i++) V.push_back((float)i);
   k.grid(lin(0, TAU, seg), V, tyre);
-  if (st == WS_LIMO) {
+  if (st == WS_LIMO || st == WS_DISH) {
     m.st = S(0xe6e4dc, M_PLAIN, .8f);
     k.turn({0, 0, 0}, {0, 0, 1}, {{lerp(rr, R_, .62f), h * 1.012f}, {lerp(rr, R_, .28f), h * 1.03f}}, seg);
   }
@@ -6494,7 +6927,7 @@ static void buildWheel(Mesh &o, float R_, float W, int st, int lod) {
   auto turn = [&](Tab p, int s_) { k.turn({0, 0, 0}, {0, 0, 1}, p, s_); };
   Finish face = st == WS_POLICE                    ? S(0x1a1b1d, M_METAL, .5f, 0, .2f)
                 : st == WS_TRUCK                   ? S(0xd8d8d2, M_PLAIN, .5f)
-                : st == WS_LIMO || st == WS_MUSCLE ? chr
+                : st == WS_LIMO || st == WS_DISH || st == WS_MUSCLE ? chr
                                                    : alloy;
   if (mid) {
     bool sp = st == WS_FIVE || st == WS_EXOTIC || st == WS_SIX || st == WS_MUSCLE || st == WS_MULTI;
@@ -6621,6 +7054,12 @@ static void buildWheel(Mesh &o, float R_, float W, int st, int lod) {
       m.st = face;
       for (int i = 0; i < 14; i++) spoke(TAU * i / 14, rr * .22f, rr - .014f, rr * .05f, rr * .07f, h * .64f, h * .84f, .035f);
       hub(rr * .27f, h * .78f, face);
+      break;
+    case WS_DISH:  // a full chrome cover: rolled rim, a deep dish, a domed cap
+      m.st = face;
+      turn({{rr - .010f, h * .84f}, {rr * .90f, h * .90f}, {rr * .84f, h * .86f}, {rr * .74f, h * .60f}, {rr * .56f, h * .50f}, {rr * .46f, h * .56f}, {rr * .42f, h * .74f}, {rr * .36f, h * .84f}, {rr * .20f, h * .93f}, {.0005f, h * .96f}}, 40);
+      m.st = S(0x1b1c1f, M_PLAIN, .5f);
+      turn({{rr * .455f, h * .575f}, {rr * .425f, h * .60f}}, 40);
       break;
     case WS_MUSCLE:
       rotor();
@@ -6803,7 +7242,7 @@ static void fineWheel(Mesh &o, float R_, float W, int st, int lod) {
   m.cyl({cosf(av) * (ro - .006f), sinf(av) * (ro - .006f), zr - .022f}, {cosf(av) * (ro - .012f), sinf(av) * (ro - .012f), zr + .002f}, .0038f, .0032f, 6);
 }
 static void brakes(Mesh &o, float R_, float W, int st, bool rear) {  // disc and caliper; +z outwards, the caliper on the far side of the axle from +x
-  static const float ra[WS_N] = {.60f, .60f, .64f, .66f, .60f, .60f, .70f, .62f, .56f, .60f, .60f, .645f, .655f, .680f, .670f, .655f};
+  static const float ra[WS_N] = {.60f, .60f, .64f, .66f, .60f, .60f, .70f, .62f, .56f, .60f, .60f, .66f, .645f, .655f, .680f, .670f, .655f};
   const float rr = st >= WS_EK9 ? beadRadius(R_, st) : R_ * ra[st], h = W * .5f, rd = rr * (rear ? .74f : .80f), z = h * .12f;
   Pen k(&o);
   k.hy = 0;
@@ -6887,7 +7326,8 @@ struct CarArt {
                                          {WS_AP1},
                                          {WS_NA1},
                                          {WS_SH},
-                                         {WS_BRONZE}};
+                                         {WS_BRONZE},
+                                         {WS_DISH}};
     w = t[k];
   }
   struct Out {  // everything one kind is drawn with, before it goes to the graphics card
@@ -6927,6 +7367,12 @@ struct CarArt {
       CarModel &m = q.m[l];
       m.body = road(m.body, VEH[k].wheelR, honda(k) ? .35f : 1);
       for (auto &a : m.part) a = road(a, VEH[k].wheelR, honda(k) ? .35f : 1);
+      auto trim = [](Mesh &a) {  // parameter 5: moulded trim, which never peels the way a painted wall does (id==0 in the scene shader)
+        for (auto &v : a.v)
+          if (v.m[0] == M_PLAIN && !v.m[3]) v.m[3] = 5;
+      };
+      trim(m.body);
+      for (auto &a : m.part) trim(a);
       Lod &g = lod[k][l];
       Mesh w = m.body, p;
       g.body.upload(m.body);
@@ -7277,8 +7723,8 @@ struct Garage {
   void remove(int i) {
     if (i >= 0) v[i].on = false;
   }
-  vec3 paintFor(int kind) {
-    static const unsigned c[] = {0x23402f, 0xa9aeb2, 0x1b2436, 0xd8d6cc, 0x15161a, 0x7a1f24, 0x3c5a7a, 0x8a7a5a, 0x4a2a4a, 0x2a5a6a},
+  vec3 paintFor(int kind) {  // as in any street of 2002: silver, graphite, black and dark colours, a white one now and then
+    static const unsigned c[] = {0x1f3329, 0x9a9ea2, 0x1b2436, 0xbcbdba, 0x15161a, 0x5e1a1e, 0x34495f, 0x857d6e, 0x3f4347, 0x74797e},
                           hot[] = {0xd8201a, 0xf2b01a, 0x1a4fd8, 0x101214, 0xf0f0ec, 0xf0641a, 0x1a9a4a};
     if (kind == VK_CAB) return rgb(0xf2b21a);
     if (kind == VK_POLICE || kind == VK_BUS) return rgb(0xeef0f2);
@@ -7292,6 +7738,7 @@ struct Garage {
       const int c1 = r.i(10);
       return rgb(c1 < 5 ? HONDA_RED : h[kind - VK_CIVIC][c1 - 5]);
     }
+    if (kind == VK_CLASSIC) return rgb(0xffcc12);  // iconic GTA 6 sunburst golden yellow (paired with pearl-white lower flank)
     if (kind == VK_SPORT || kind == VK_MUSCLE || kind >= VK_SPORTBIKE) return rgb(hot[r.i(7)]);
     return rgb(c[r.i(10)]);
   }
@@ -7684,8 +8131,8 @@ struct Fx {
       const vec3 col = soft ? vec3{.40f, .34f, .28f} : vec3{.70f, .72f, .75f};
       add(p + vec3{0, .12f, 0} + side * r.r(-.10f, .10f),
           carV * .34f + backDir * r.r(1.1f, 2.6f) * k + vec3{r.r(-.45f, .45f), (.55f + 1.45f * r.r(0, 1)) * k, r.r(-.45f, .45f)},
-          r.r(.48f, .92f), .15f, .72f + .55f * k, col, (.08f + .11f * k), VAPOUR, .55f, 2.6f);
-      if (r.chance(.55f * k))
+          r.r(.30f, .80f), .09f, r.r(.34f, .62f) + .42f * k, col, (.045f + .060f * k), VAPOUR, .55f, 2.2f);
+      if (r.chance(.30f * k))
         spray(p + vec3{0, .06f, 0}, carV * .24f + backDir * r.r(1.5f, 3.6f) * k + vec3{0, 1.1f + 1.5f * k, 0}, 2, 1.4f,
               soft ? vec3{.22f, .18f, .14f} : vec3{.80f, .86f, .92f}, .72f, .013f, DROP, 9.8f, .55f);
     } else if (soft) {
@@ -7853,6 +8300,8 @@ struct Fx {
           add(p + vec3{0, .1f, 0}, v + vec3{r.r(-.7f, .7f), r.r(.5f, 1.8f), r.r(-.7f, .7f)}, r.r(.7f, 1.6f), .16f, r.r(.7f, 1.5f), {.50f, .42f, .30f},
               .16f + .18f * k, VAPOUR, .2f, 1.6f);
           if (k > .4f) spray(p, v * 1.4f + vec3{0, 2, 0}, 3, 1.6f, {.16f, .12f, .07f}, 1, .018f, DROP, 9.8f, .8f);
+        } else if (gEnv.wet > .3f) {  // wet rubber does not smoke, it throws up a little water
+          add(p + vec3{0, .06f, 0}, v + vec3{r.r(-.9f, .9f), r.r(.3f, 1.1f), r.r(-.9f, .9f)}, r.r(.3f, .7f), .07f, r.r(.25f, .6f), {.70f, .72f, .75f}, .05f + .07f * k, VAPOUR, 1.2f, 2.0f);
         } else
           add(p + vec3{0, .10f, 0}, v + vec3{r.r(-.6f, .6f), r.r(.25f, .9f), r.r(-.6f, .6f)}, r.r(.8f, 1.9f), .20f, r.r(.9f, 1.8f), {.86f, .87f, .89f},
               .10f + .20f * k, VAPOUR, -.22f, 1.5f);
@@ -8334,7 +8783,7 @@ struct Fx {
           float q = (i - 5.5f) / 5.5f, h = sinf(i * 2.4f);
           vec3 u{q * .34f + sinf(T * 7 + i) * .03f, 1.95f + h * .34f + sinf(T * 9 + i * 1.7f) * .05f, 5.3f + cosf(i * 1.9f) * .40f};
           float t1 = (u.y + sqrtf(u.y * u.y + 19.6f * (e.p.y - .02f))) / 9.8f;
-          jet(v, f, e.p, u, t1, .045f, .19f, .55f, i * .173f, 7 * hi);
+          jet(v, f, e.p, u, t1, .030f, .15f, .30f, i * .173f, 7 * hi);
         }
       if (e.kind == 4)
         for (int i = 0; i < 7; i++) {
@@ -8478,6 +8927,10 @@ struct Fx {
         float r1 = p.rot + t * .5f;
         a = (rt * cosf(r1) + up * sinf(r1)) * s;
         b = (up * cosf(r1) - rt * sinf(r1)) * s;
+        if (const vec3 w = projPlane(p.v, f); p.kind == VAPOUR && dot(w, w) > 4) {  // torn along by what threw it
+          const float l = len(w);
+          a = w / l * (s * (1 + std::min(1.6f, (l - 2) * .16f))), b = cross(f, w / l) * s;
+        }
       }
       vec3 k[4] = {p.p - a - b, p.p + a - b, p.p + a + b, p.p - a + b};
       static const float q[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
@@ -10482,8 +10935,8 @@ struct Ragdoll {
   }
   vec3 p[J_N], q[J_N];
   float L[33] = {}, t = 0, still = 0, slam = 0, upT = -1;
-  int skip = -1, over = -1;
-  bool on = false, front = false, wet = false;
+  int skip = -1, over = -1, lies = 0;  // lies: how many joints touched the ground in the last step
+  bool on = false, front = false, wet = false, heap = false;  // heap: his hips are still up in the air
   vec3 foot;
   float yaw = 0;
   // Muscles: for a moment the limbs keep the posture they had, the legs give way first. A hand goes to the wound.
@@ -10549,7 +11002,11 @@ struct Ragdoll {
   // Against the wall: the trunk leans on it and slips down slowly, until he sits.
   void slump() {
     static const struct { int j; float gap; } T[] = {{J_CHEST, .16f}, {J_NECK, .15f}, {J_PELVIS, .20f}, {J_HIPL, .20f}, {J_HIPR, .20f}};
-    const float k = smooth(.10f, .6f, t);
+    if (t > .9f && (p[J_CHEST].y - p[J_PELVIS].y < .20f || fabsf(dot(p[J_CHEST], wall) - wallD - .16f) > .30f)) {  // slipped off: from here on he just lies there
+      wall = {0, 0, 0};
+      return;
+    }
+    const float k = smooth(.10f, .6f, t) * (1 - smooth(2.2f, 3.6f, t));  // once he sits he is left alone
     for (const auto &o : T) {
       const float off = dot(p[o.j], wall) - wallD - o.gap;
       const vec3 d = wall * (-clampf(off, -.3f, .3f) * .07f * k);
@@ -10692,7 +11149,8 @@ struct Ragdoll {
   }
   void muscles() {
     const float since = std::max(0.f, t - down());
-    if (since > (len(wall) > .5f ? 7 : 4)) return;
+    heap = false;
+    if (since > (len(wall) > .5f ? 7 : 6)) return;
     const bool sits = len(wall) > .5f;
     if (t < poise) stand(1 / 120.f);
     else if (t < down()) kneeling();
@@ -10707,8 +11165,9 @@ struct Ragdoll {
     if (since > .30f && !sits) {  // nobody limp stays on his knees: he tips over to his weaker side
       float low = 1e9f;
       for (int i = 0; i < J_SOL; i++) low = std::min(low, p[i].y);
-      if (p[J_PELVIS].y - low > .24f) {
-        const vec3 d = norm(flat(r)) * ((weak[0] < weak[1] ? -1 : 1) * .0011f);
+      if (p[J_PELVIS].y - low > .19f) {
+        heap = true;
+        const vec3 d = norm(flat(r)) * ((weak[0] < weak[1] ? -1 : 1) * .0013f);
         for (int i : {(int)J_PELVIS, (int)J_HIPL, (int)J_HIPR}) p[i] += d;
         for (int i : {(int)J_KNL, (int)J_KNR, (int)J_ANL, (int)J_ANR}) p[i] -= d * .75f;
       }
@@ -10863,7 +11322,7 @@ struct Ragdoll {
     const float g2 = 11.2f * dt * dt, vmax = 45 * dt;
     wet = false;
     for (int i = 0; i < J_SOL; i++) {
-      vec3 v = (p[i] - q[i]) * (shot ? .9975f : .9988f);
+      vec3 v = (p[i] - q[i]) * (lies >= 4 && !heap && t > down() + .8f ? .97f : shot ? .9975f : .9988f);  // resting on several parts he comes to a stop
       float l = len(v), wy = waterY(p[i].x, p[i].z);
       if (l > vmax) v *= vmax / l;
       bool w = p[i].y < wy;
@@ -10878,6 +11337,15 @@ struct Ragdoll {
       q[i] = p[i];
       p[i] += v + vec3{0, w ? g2 * sat((wy - p[i].y) * 3) * .8f - g2 * .35f : -g2, 0};
     }
+    auto stir = [&](vec3 &mean) {  // how fast the parts move against each other
+      mean = {0, 0, 0};
+      for (int i = 0; i < J_SOL; i++) mean += (p[i] - q[i]) * (1.f / J_SOL);
+      float e = 0;
+      for (int i = 0; i < J_SOL; i++) e += dot(p[i] - q[i] - mean, p[i] - q[i] - mean);
+      return e;
+    };
+    vec3 drift;
+    const float before = stir(drift);
     auto apart = [&](int a, int b, float m) {
       vec3 d = p[b] - p[a];
       float l = len(d);
@@ -10900,6 +11368,20 @@ struct Ragdoll {
       const float l = len(d);
       if (l > m) d *= .25f * (l - m) / l, p[a] += d, p[b] -= d;
     };
+    // Limbs are round and solid along their whole length, not only at the joints: two of them that come too close are pushed apart where they touch.
+    auto give = [&](int i, vec3 d) { p[i] += d; };
+    auto limbs = [&](int a, int b, int c, int d, float m) {
+      const vec3 u = p[b] - p[a], v = p[d] - p[c], w = p[a] - p[c];
+      const float A = dot(u, u) + 1e-8f, B = dot(u, v), C_ = dot(v, v) + 1e-8f, D = dot(u, w), E = dot(v, w), det = A * C_ - B * B;
+      float s_ = det > 1e-8f ? sat((B * E - C_ * D) / det) : .5f, k = sat((B * s_ + E) / C_);
+      s_ = sat((B * k - D) / A);
+      vec3 n = w + u * s_ - v * k;
+      const float l = len(n);
+      if (l >= m) return;
+      n = l > 1e-4f ? n / l : norm(cross(u, v) + vec3{0, 1e-4f, 0});
+      const float a0 = 1 - s_, c0 = 1 - k, push = (m - l) / (a0 * a0 + s_ * s_ + c0 * c0 + k * k);
+      give(a, n * (push * a0)), give(b, n * (push * s_)), give(c, n * (-push * c0)), give(d, n * (-push * k));
+    };
     const float flat_ = shot && len(wall) < .5f ? smooth(.15f, 1.1f, t - down()) : 0;  // nobody dead stays folded up: hips and knees come open
     for (int it = 0; it < 9; it++) {
       for (int i = 0; i < 33; i++) {
@@ -10919,8 +11401,8 @@ struct Ragdoll {
       for (int q_ : {(int)J_HIPL, (int)J_HIPR}) {
         float e = -.17f - dot(p[q_ + 1] - p[q_], f);
         if (e > 0) {
-          p[q_ + 1] += f * (e * .5f);
-          p[J_PELVIS] -= f * (e * .3f);
+          p[q_ + 1] += f * (e * .4f);
+          p[J_PELVIS] -= f * (e * .4f);
         }
       }  // hips do not fold backwards
       apart(J_HIPL, J_ANL, lerp(.36f, .50f + .22f * weak[0], flat_));
@@ -10945,7 +11427,44 @@ struct Ragdoll {
       apart(J_PELVIS, J_HAR, .2f);
       apart(J_HEAD, J_KNL, .24f);
       apart(J_HEAD, J_KNR, .24f);
+      const vec3 rh = norm(p[J_HIPR] - p[J_HIPL]);
+      for (int h : {(int)J_HIPL, (int)J_HIPR}) {
+        const int kn = h + 1, an = h + 2, toe = h == J_HIPL ? J_TOEL : J_TOER;
+        // A knee points ahead, give or take the turn of the hip, never out to the side.
+        const vec3 off = p[kn] - (p[h] + p[an]) * .5f;
+        const float side = dot(off, rh), most = .04f + .75f * len(off - rh * side), e = fabsf(side) - most;
+        if (e > 0) {
+          const vec3 d = rh * (side > 0 ? -e : e);
+          give(kn, d * .4f), give(h, d * -.2f), give(an, d * -.2f);
+        }
+        // Legs neither cross far over the middle nor do the splits.
+        const float out = dot(p[kn] - p[h], rh) * (h == J_HIPL ? -1.f : 1.f), over_ = out < -.10f ? -.10f - out : out > .30f ? .30f - out : 0;
+        if (const vec3 d = rh * ((h == J_HIPL ? -1.f : 1.f) * over_ * .2f); over_ != 0) give(kn, d), give(h, d * -1.f);
+        // The foot points where the knee does.
+        const vec3 th = p[kn] - p[h], s_ = norm(p[an] - p[kn]), ahead_ = norm((th - s_ * dot(th, s_)) * 2 + (f - s_ * dot(f, s_)) * .3f);
+        if (const float m = .075f - dot(p[toe] - p[an], ahead_); m > 0) give(toe, ahead_ * (m * .5f)), give(an, ahead_ * (m * -.5f));
+      }
+      limbs(J_KNL, J_ANL, J_KNR, J_ANR, .125f);
+      limbs(J_HIPL, J_KNL, J_KNR, J_ANR, .145f);
+      limbs(J_KNL, J_ANL, J_HIPR, J_KNR, .145f);
+      if (it & 1)  // arms: against each other, the trunk and the legs
+        for (int el : {(int)J_ELL, (int)J_ELR}) {
+          limbs(el, el + 1, J_PELVIS, J_CHEST, .165f);
+          for (int leg : {(int)J_HIPL, (int)J_KNL, (int)J_HIPR, (int)J_KNR}) limbs(el, el + 1, leg, leg + 1, .115f);
+        }
+      if (it & 1) limbs(J_ELL, J_HAL, J_ELR, J_HAR, .09f);
     }
+    for (int it = 0; it < 3; it++)  // bones have the last word
+      for (int i = 0; i < 25; i++) {
+        vec3 &a = p[C[i][0]], &b = p[C[i][1]], d = b - a;
+        d *= .5f * (1 - L[i] / std::max(len(d), 1e-5f));
+        a += d, b -= d;
+      }
+    if (const float after = stir(drift); after > before) {  // joints hold a body together, they never set it going
+      const float k = sqrtf(before / after);
+      for (int i = 0; i < J_SOL; i++) q[i] = p[i] - drift - (p[i] - q[i] - drift) * k;
+    }
+    lies = 0;
     const Vehicle *near[4];
     int nn = 0;
     for (auto &c : cars.v)
@@ -10970,6 +11489,7 @@ struct Ragdoll {
       };
       if (g.y + rd > a.y) {
         a.y = g.y + rd;
+        lies++;
         touch(g.n, .55f, {0, 0, 0});
       }
       vec3 b = a;
@@ -11019,6 +11539,15 @@ struct Ragdoll {
   Skel raw() const {
     Skel k;
     memcpy(k.j, p, sizeof k.j);
+    // Ground and walls press on the points one by one and may leave a limb a few centimetres long or short. What is seen has its true length, from the trunk outwards;
+    // the solver itself keeps its points, or every step would set the body crawling.
+    for (int i : {10, 11, 12, 13, 17, 18, 21, 19, 20, 22}) {
+      const int u = bones()[i][0], v = bones()[i][1];
+      const vec3 d = p[v] - p[u], h = flat(d);
+      if (const float l = len(d), f = len(h), out = sqrtf(std::max(L[i] * L[i] - d.y * d.y, 0.f)); i > 20 && f > .01f && out > 0) k.j[v] = k.j[u] + h * (out / f) + vec3{0, d.y, 0};  // a foot stays flat on the ground
+      else if (l > 1e-4f && L[i] > 0) k.j[v] = k.j[u] + d * (L[i] / l);
+    }
+    k.j[J_SOL] = k.j[J_ANL], k.j[J_SOR] = k.j[J_ANR], k.j[J_PML] = k.j[J_HAL], k.j[J_PMR] = k.j[J_HAR];
     return k;
   }
   float lastShot = 0;

@@ -151,12 +151,24 @@ struct Indoors {
     return false;
   }
   // Finds a plan and its place on the given floor. The street side stays where the door looks; upstairs the room is turned, its back to the street.
+  // Where the shop next door fills the ground floor, or a corner house is too narrow, the room lies above, across, or in the house beside it: he comes in
+  // under cover of the dark and does not see the difference.
   bool fit(const Door &d, int k) {
+    if (fitAt(d, k)) return true;
+    if (k) return false;
+    for (float aside : {0.f, 9.f, -9.f, 18.f, -18.f, 27.f, -27.f})
+      for (float lift : {0.f, 4.2f, 7.6f})
+        for (bool turn : {false, true})
+          if (fitAt(d, 0, lift, turn, aside)) return true;
+    return false;
+  }
+  bool fitAt(const Door &d, int k, float lift = 0, bool turn = false, float aside = 0) {
     vec3 out = fabsf(d.n.x) > fabsf(d.n.z) ? vec3{d.n.x > 0 ? 1.f : -1.f, 0, 0} : vec3{0, 0, d.n.z > 0 ? 1.f : -1.f};
     face = out;
     n = k ? out * -1.f : out;
+    if (turn) n = {out.z, 0, -out.x};
     r = {n.z, 0, -n.x};
-    const float y = lv[k];
+    const float y = lv[k] + lift;
     std::vector<int> order;
     for (int pass = 0; pass < 2; pass++) {
       std::vector<int> q;
@@ -167,7 +179,7 @@ struct Indoors {
     }
     if (want >= 0) order = {want};
     for (float in : {1.2f, 4.f, 8.f, 13.f}) {
-      const vec3 q = d.p - out * (d.z + in);
+      const vec3 q = d.p - out * (d.z + in) + vec3{out.z, 0, -out.x} * aside;
       const int h = host({q.x, y + 1.2f, q.z});
       if (h < 0) continue;
       const Solid &s = W.sol[h];
@@ -177,15 +189,15 @@ struct Indoors {
       const float off = k ? 0.f : d.z, most = dot(vec2{d.p.x, d.p.z}, vec2{out.x, out.z}) - off;
       front = std::min(front, k ? 1e9f : most);
       const vec3 side{out.z, 0, -out.x};
-      const float along = dot(flat(d.p), side);
+      const float along = dot(flat(d.p), side) + aside;
       for (int i : order) {
         const plans::Plan &P = plans::ALL[i];
-        const float top = std::min(P.h, std::min(s.yb, k + 1 < (int)lv.size() ? lv[k + 1] : 1e9f) - y - .22f);
+        const float top = std::min(P.h, std::min(s.yb, !lift && k + 1 < (int)lv.size() ? lv[k + 1] : 1e9f) - y - .22f);
         if (top < 2.35f) continue;
         H = top;
         for (float back : {.32f, .8f, 1.6f, 3.f, 5.f})
           for (int j = 0; j < 25; j++) {
-            const float dx = (j + 1) / 2 * .5f * (j & 1 ? 1 : -1), z = front - back - P.d * .5f, x = along + dx;
+            const float dx = (j + 1) / 2 * .5f * (j & 1 ? 1 : -1), z = front - back - (turn ? P.w : P.d) * .5f, x = along + dx;
             at = side * x + out * z;
             at.y = y + .02f;  // a hair above the floor the house has there
             bool ok = true;

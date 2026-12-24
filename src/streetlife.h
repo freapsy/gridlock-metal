@@ -4677,6 +4677,7 @@ struct Traffic {
   bool rejoin(Agent &a);
   void getOut(Agent &a, int mood);
   void parked(vec3 c);
+  void adopt();
   void hear(vec3 c);
   void blow(Agent &a, float loud);
   void record();

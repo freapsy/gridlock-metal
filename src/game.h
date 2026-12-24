@@ -169,6 +169,7 @@ struct Game {
     R.glassy.clear();
     R.fades.clear();
     R.insts.clear();
+    gBodies.eye = v.eye;
     R.parts.clear();
     gEnv = sky;
     for (auto &c : R.cs) c = Renderer::Casc();
@@ -245,7 +246,7 @@ struct Game {
     if ((float)clock != gTime) clock = gTime;
     clock += DT;
     gTime = (float)clock;
-    gEnv.hour = fmodf(gEnv.hour + gEnv.rate * DT / 60, 24.f);
+    if (!gEnv.stopped) gEnv.hour = fmodf(gEnv.hour + gEnv.rate * DT / 60, 24.f);
     {  // midnight rolled over: a new day, a new challenge
       static float prevH = 17.1f;
       if (prevH > 20.f && gEnv.hour < 6.f) gDay++;
@@ -526,6 +527,7 @@ struct Game {
   void draw(const View &v, float dt, GLuint fb, int pw, int ph, float scale, bool overlay = true) {
     R.resize(std::max(64, (int)(pw * scale)), std::max(64, (int)(ph * scale)));
     R.insts.clear();
+    gBodies.eye = v.eye;
     R.lights.clear();
     if (R.fr.sunT.x || R.fr.sunT.y) airlight.update(v.eye), rooms.update(v.eye);
     W.draw(v.eye, norm(v.at - v.eye));

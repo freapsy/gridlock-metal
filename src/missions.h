@@ -775,7 +775,7 @@ struct Interiors {
     int at = -1;
     for (int i = 0; i < (int)(sizeof OPEN_DOORS / sizeof *OPEN_DOORS); i++) {
       const OpenDoor &d = OPEN_DOORS[i];
-      if (len2(flat(d.p - hero.p)) < 60 * 60) beacons.add(d.p + vec3{0, .05f, 0}, .7f, OPEN_COL, false);
+      if (d.beacon && len2(flat(d.p - hero.p)) < 60 * 60) beacons.add(d.p + vec3{0, .05f, 0}, .7f, OPEN_COL, false);
       if (near2(d.p, hero.p, 7, 3)) at = i;
     }
     if (at >= 0 && at != greeted) gDash.hint(std::string(OPEN_DOORS[at].name) + " is open. Walk in", 3);
