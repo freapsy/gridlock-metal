@@ -30,7 +30,7 @@ static float tune(const char *name, float v) {
   return v;
 }
 
-static bool gPad = false;  // the controller was used last: prompts show its buttons, and it shakes
+static bool gPad = false;  // a controller is connected: prompts show its buttons, and it shakes
 static void rumble(float low, float high, float secs) {
   if (gPad) padRumble(low, high, secs);
 }
@@ -39,7 +39,9 @@ static void rumble(float low, float high, float secs) {
 struct Pace {
   float hold = 0, slow = 0;
   bool film = true;  // the option Slow-motion kills
+  float wheel = 0;   // how far the weapon wheel is open: time crawls behind it
   float step(float dt) {
+    dt *= lerp(1.f, .2f, wheel);
     if (hold > 0) return hold -= dt, 0;
     if (slow <= 0) return dt;
     slow -= dt;
@@ -47,6 +49,43 @@ struct Pace {
   }
 };
 static Pace gPace;
+
+// Eight weapons in a circle, number keys clockwise from the top. Held TAB or LB opens it, a short press goes back to the weapon before.
+struct Wheel {
+  bool down = false, open = false;
+  float held = 0;
+  int sel = 0, last = WP_FISTS, now = -1;
+  vec2 at{0, 0};  // where the mouse or the stick points, y down
+  static bool fits(int w) { return w >= 0 && w < WP_N && hero.has[w] && (hero.mode != PM_CAR || w <= WP_SMG); }
+  static int sector(vec2 d) { return ((int)floorf((atan2f(d.y, d.x) + PI * .5f) / (TAU / WP_N) + .5f) + WP_N) % WP_N; }
+  void step(Input &in, float dt, bool may) {  // dt: real time
+    if (now < 0) now = hero.weapon;
+    if (hero.weapon != now) last = now, now = hero.weapon;
+    if (!may)
+      down = open = false;
+    else if (!down && in.hit[K_HELP])
+      down = true, held = 0, at = {0, 0}, sel = hero.weapon;
+    if (down) {
+      if (in.down[K_HELP]) {
+        held += dt;
+        open = held > .16f;
+      } else {
+        const int w = open ? sel : last;
+        if (w != hero.weapon && fits(w)) in.hit[K_1 + w] = true;
+        down = open = false;
+      }
+    }
+    if (open) {
+      at = at + vec2{in.mx, in.my} * (1 / 90.f);
+      const float l = sqrtf(at.x * at.x + at.y * at.y);
+      if (l > 1) at = at * (1 / l);
+      if (const int s = sector(at); l > .45f && s != sel) sel = s, rumble(0, .22f, .03f);
+      in.mx = in.my = 0;  // the head stays still
+    }
+    gPace.wheel = clampf(gPace.wheel + (open ? dt : -dt) / .12f, 0, 1);
+  }
+};
+static Wheel gWheel;
 
 struct Fps {
   bool on = true, bob = true, inside = false;  // inside: the camera has arrived in his head
@@ -86,6 +125,7 @@ struct Fps {
       const int top = w == WP_RPG ? 12 : AMMO_MAX;
       if (hero.has[w] && (hero.ammo[w] < top || mag[w] < cap(w))) hero.ammo[w] = top, mag[w] = cap(w), any = true;
     }
+    if (hero.nades < Hero::NADES) hero.nades = Hero::NADES, any = true;
     if (any) reloadT = 0, snd.play(SX_RELOAD, .7f);
     return any;
   }

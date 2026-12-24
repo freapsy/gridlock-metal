@@ -7,7 +7,7 @@ struct Good {
   unsigned side;  // colour where nothing is printed
   vec4 uv;
 };
-inline static std::vector<Good> goods[3];  // food, films, records
+inline static std::vector<Good> goods[9];  // food, films, records, drinks; only fronts, for windows he looks into: toys, tools, shoes, cloth, electronics
 template <class Sheet_> static void paintGoods(Sheet_ &A) {
   for (auto &g : goods) g.clear();
   Rng r(4711);
@@ -73,6 +73,9 @@ template <class Sheet_> static void paintGoods(Sheet_ &A) {
                         })});
     at++;
   }
+  goods[3] = {goods[0][10], goods[0][11]};  // the two cans one drinks from
+  for (const Good &g : goods[0])
+    if (g.kind == WA_BOTTLE && g.h != .20f && g.h != .27f) goods[3].push_back(g);  // no ketchup, no cleaner
   static const Brand bag[] = {{"CRUNCHERZ", "SALTED", F_IMPACT, 0xd89808, 0xf8d838, 0xb01414, 0xf4d888, 0}, {"HOT STIX", "XTRA FLAMIN", F_MARK, 0x7a0c0c, 0xe04010, 0xffe040, 0xe85a20, 0},
                               {"TIDE POOL", "SALT & VINEGAR", F_FUTURA, 0x0c5a78, 0x38a8c0, 0xffffff, 0xf0dc98, 0}, {"PUFFS", "CHEESE", F_ROCK, 0xd86808, 0xf8a830, 0xffffff, 0xf89820, 0},
                               {"PRETZL", "TWISTS", F_BRUSH, 0x14306a, 0x3868b0, 0xf8f0d8, 0xa86028, 0}};
@@ -133,11 +136,114 @@ template <class Sheet_> static void paintGoods(Sheet_ &A) {
                             p.disc(0x201410, 100, 100, 44, 54), p.disc(b.spot, 100, 92, 33, 43), p.poly(0x201410, {{30, 0}, {58, 48}, {142, 48}, {170, 0}});
                           p.text(b.a, b.font, 34, 100, 176, b.ink, 186, 0, b.lo, 2), p.text(b.b, F_HELV, 13, 100, 14, b.ink, 180);
                         })});
+  static const Brand toy[] = {{"TURBO 4x4", "RADIO CONTROL", F_IMPACT, 0x8a0c12, 0xe83020, 0xffe040, 0x2060c0, 0},   {"BUDDY BEAR", "SO SOFT!", F_BRUSH, 0xe070a0, 0xf8c0d8, 0xffffff, 0xa86428, 1},
+                              {"ROBO-X", "LIGHTS & SOUND", F_FUTURA, 0x101840, 0x3050b0, 0x60f0ff, 0xb0b8c0, 2},     {"BLOCK CITY", "250 PIECES", F_ROCK, 0xe0a810, 0xf8e060, 0xc01818, 0x2060c0, 3},
+                              {"SUPER BALL", "BOUNCES!", F_MARK, 0x0c7038, 0x50c060, 0xffffff, 0xf07020, 4},         {"TEA PARTY", "16 PIECE SET", F_COPPER, 0x7040a0, 0xc0a0e0, 0xffffff, 0xf8d0dc, 4},
+                              {"PARTY CUPS", "50 COUNT", F_COND, 0xe8e4d8, 0xfaf8f0, 0xb01c1c, 0xd01820, 3},         {"SPACE CAB", "AGES 5+", F_IMPACT, 0x202028, 0x605878, 0xf8a020, 0xe8c020, 0}};
+  for (const Brand &b : toy)
+    goods[4].push_back({WA_BOX, .20f, .24f, .09f, b.lo, A.add(128, 152, [&](Paint &p) {
+                          fade(p, b.lo, b.hi);
+                          p.disc(0xffffff, 64, 62, 54, 42, .30f);
+                          if (b.art == 0)  // a car
+                            p.poly(b.spot, {{40, 68}, {52, 88}, {84, 88}, {96, 68}}), p.poly(0xd8ecf8, {{47, 70}, {56, 84}, {80, 84}, {89, 70}}), p.fill(b.spot, 18, 44, 92, 26), p.disc(0x181818, 38, 44, 13), p.disc(0xc0c0c0, 38, 44, 6), p.disc(0x181818, 90, 44, 13), p.disc(0xc0c0c0, 90, 44, 6);
+                          else if (b.art == 1)  // a bear
+                            p.disc(b.spot, 44, 90, 11), p.disc(b.spot, 84, 90, 11), p.disc(b.spot, 64, 38, 28, 24), p.disc(b.spot, 64, 74, 26, 23), p.disc(0xe8c090, 64, 66, 13, 10), p.disc(0x181010, 64, 70, 4, 3), p.disc(0x181010, 54, 80, 3), p.disc(0x181010, 74, 80, 3);
+                          else if (b.art == 2)  // a robot
+                            p.fill(b.spot, 42, 30, 44, 36), p.fill(b.spot, 48, 70, 32, 24), p.disc(0xff3030, 57, 83, 4), p.disc(0xff3030, 71, 83, 4), p.fill(0x505860, 28, 36, 10, 28), p.fill(0x505860, 90, 36, 10, 28), p.fill(0x505860, 46, 16, 12, 14), p.fill(0x505860, 70, 16, 12, 14);
+                          else if (b.art == 3)  // blocks, cups
+                            for (int i = 0; i < 6; i++) p.fill(i % 3 == 0 ? b.spot : i % 3 == 1 ? 0xd02020u : 0x20a040u, 24 + (i % 3) * 27 + (i / 3) * 12, 28 + (i / 3) * 26, 25, 24);
+                          else  // balls
+                            p.disc(b.spot, 64, 60, 32), p.disc(0xffffff, 64, 60, 32, 8), p.disc(0xffffff, 52, 76, 8, 5, .6f);
+                          p.fill(b.lo, 0, 110, 128, 34), p.text(b.a, b.font, 26, 64, 127, b.ink, 118), p.text(b.b, F_HELV, 10, 64, 9, b.ink, 116);
+                        })});
+  static const Brand tool[] = {{"RIDGEWAY", "CORDLESS DRILL 14V", F_IMPACT, 0xc8a010, 0xf0c830, 0x181818, 0x202428, 0},   {"DURACOAT", "INTERIOR WHITE", F_COND, 0x1a4a8a, 0x3a78b8, 0xffffff, 0xf4f4ee, 1},
+                               {"BOWERY BOLT", "3 IN. DECK SCREWS", F_COND, 0x6a1a14, 0xa83020, 0xffffff, 0xb8bcc0, 2}, {"DURACOAT", "BARN RED", F_COND, 0x5a1010, 0xa02018, 0xffffff, 0xb82818, 1},
+                               {"PIPE PAL", "FAUCET KIT", F_FUTURA, 0x1a5a3a, 0x3a8a5a, 0xffffff, 0xc8ccd0, 3},         {"GRIPTITE", "HAMMER 16 OZ", F_ROCK, 0x26282c, 0x585c62, 0xf0b020, 0xb0885a, 4}};
+  for (const Brand &b : tool)
+    goods[5].push_back({WA_BOX, .20f, .24f, .09f, b.lo, A.add(128, 152, [&](Paint &p) {
+                          fade(p, b.lo, b.hi);
+                          p.fill(0xf4f0e6, 8, 22, 112, 80, .85f);
+                          if (b.art == 0)  // a drill
+                            p.fill(b.spot, 26, 66, 58, 24), p.poly(b.spot, {{44, 68}, {66, 68}, {60, 34}, {38, 34}}), p.fill(0x181818, 32, 26, 36, 12), p.fill(0x787c80, 84, 72, 12, 12), p.fill(0x9a9ea2, 96, 76, 16, 4), p.fill(0xd8a010, 30, 70, 20, 5);
+                          else if (b.art == 1)  // a paint can
+                            p.fill(0xa8acb0, 36, 28, 56, 62), p.disc(0xd0d4d8, 64, 90, 28, 7), p.disc(b.spot, 64, 90, 23, 5), p.fill(b.lo, 36, 40, 56, 34), p.fill(b.spot, 42, 46, 44, 20), p.fill(0xffffff, 40, 28, 5, 62, .35f);
+                          else if (b.art == 2)  // screws
+                            for (int i = 0; i < 9; i++) {
+                              const float x = 18 + i * 11.f, y = 32 + (i * 7 % 13);
+                              p.line(0x808488, x, y, x + 6, y + 48, 4), p.disc(b.spot, x + 6, y + 50, 6, 3);
+                            }
+                          else if (b.art == 3)  // a tap
+                            p.fill(b.spot, 40, 30, 14, 40), p.fill(b.spot, 40, 62, 50, 11), p.fill(b.spot, 80, 48, 10, 18), p.disc(0x909498, 47, 82, 18, 5), p.fill(0x909498, 28, 26, 38, 6);
+                          else  // a hammer
+                            p.line(b.spot, 38, 30, 76, 80, 8), p.poly(0x70757a, {{58, 82}, {72, 96}, {96, 76}, {84, 64}}), p.disc(0x4a4e52, 90, 70, 9, 9);
+                          p.fill(b.lo, 0, 106, 128, 46), p.text(b.a, b.font, 25, 64, 127, b.ink, 118), p.text(b.b, F_HELV, 10, 64, 10, b.ink, 118);
+                        })});
+  static const unsigned shoe[][3] = {{0xf0f0ec, 0xc02018, 0x181818}, {0x202226, 0xe8e8e4, 0xe0a020}, {0x2a5aa8, 0xf4f4f0, 0xd83020}, {0xa8763c, 0x5a3a1c, 0xe8d8b8}, {0xb8bcc2, 0x3a78b8, 0xffffff}, {0x8a1a20, 0xf0ece4, 0x202020}};
+  for (auto &c : shoe)
+    goods[6].push_back({WA_BOX, .32f, .19f, .12f, c[2], A.add(168, 100, [&](Paint &p) {  // a sneaker on the lid of its box
+                          fade(p, 0x9a8a72, 0xc8b89c);
+                          p.fill(0, 0, 0, 168, 14, .30f);
+                          p.disc(0, 84, 16, 72, 7, .35f);
+                          p.poly(c[0], {{18, 28}, {16, 62}, {26, 78}, {50, 82}, {62, 68}, {96, 54}, {140, 44}, {152, 34}, {152, 26}, {18, 26}});
+                          p.poly(c[1], {{60, 28}, {84, 58}, {98, 53}, {82, 28}}), p.poly(c[1], {{18, 40}, {17, 60}, {30, 58}, {32, 40}});
+                          p.fill(0xf6f4ee, 16, 18, 138, 10), p.fill(0, 16, 18, 138, 3, .35f);
+                          for (int i = 0; i < 4; i++) p.line(0xf6f4ee, 64 + i * 11.f, 70 - i * 5.f, 72 + i * 11.f, 60 - i * 5.f, 3);
+                          p.poly(0xffffff, {{20, 62}, {28, 76}, {48, 79}, {46, 74}}, .25f);
+                        })});
+  for (int k = 0; k < 6; k++)
+    goods[7].push_back({WA_BOX, .26f, .80f, .12f, 0x8a7a66, A.add(72, 208, [&, k](Paint &p) {  // a bolt of cloth standing on end
+                          static const unsigned c[][2] = {{0x7a1828, 0xd0a040}, {0x1c3a6a, 0xe8e0d0}, {0x2a5a3a, 0xc8b070}, {0xd8c8a8, 0x8a4a30}, {0x4a2a5a, 0xc090c8}, {0xb85a28, 0x3a2418}};
+                          p.all(c[k][0]);
+                          if (k % 3 == 0)
+                            for (int y = 0; y < 14; y++)
+                              for (int x = 0; x < 5; x++) p.disc(c[k][1], x * 18.f + (y & 1) * 9, y * 16.f + 6, 4, 4, .8f);
+                          else if (k % 3 == 1)
+                            for (int x = 0; x < 8; x++) p.fill(c[k][1], x * 10.f + 2, 0, 3, 208, .7f);
+                          else
+                            for (int i = 0; i < 24; i++) p.fill(c[k][1], 0, i * 18.f, 72, 5, .4f), p.fill(c[k][1], i * 18.f, 0, 5, 208, .4f);
+                          for (int i = 0; i < 12; i++) p.fill(0, 0, 0, 14.f - i, 208, .06f), p.fill(0, 72 - 18.f + i, 0, 18.f - i, 208, .07f);  // rolled: dark towards both sides
+                          p.fill(0xffffff, 24, 0, 9, 208, .12f), p.fill(0xe8dcc0, 0, 200, 72, 8), p.fill(0xf4f0e6, 22, 150, 28, 20), p.fill(0x303030, 26, 158, 20, 3);
+                        })});
+  static const Brand volt[] = {{"SOUNDWAVE", "PORTABLE CD", F_FUTURA, 0x202a48, 0x4868a0, 0xffffff, 0xc0c4c8, 0},   {"CHATTER 210", "PREPAID PHONE", F_COND, 0xb84010, 0xf08030, 0xffffff, 0x283048, 1},
+                               {"BEATBOX", "AM/FM CASSETTE", F_IMPACT, 0x202020, 0x505050, 0xf0c020, 0x8a8e92, 2}, {"SNAPSHOT", "35 MM CAMERA", F_ROCK, 0x1a5a4a, 0x40a088, 0xffffff, 0x1c1c20, 3}};
+  for (const Brand &b : volt)
+    goods[8].push_back({WA_BOX, .20f, .24f, .09f, b.lo, A.add(128, 152, [&](Paint &p) {
+                          fade(p, b.lo, b.hi);
+                          p.fill(0xf4f4f0, 10, 24, 108, 78, .80f);
+                          if (b.art == 0)
+                            p.disc(b.spot, 64, 62, 34), p.ring(0x70757a, 64, 62, 26, 2), p.disc(0x303438, 64, 62, 9), p.disc(0xffffff, 52, 76, 9, 6, .5f);
+                          else if (b.art == 1)
+                            p.fill(b.spot, 48, 28, 32, 66), p.fill(b.spot, 72, 92, 6, 10), p.fill(0x90b060, 53, 70, 22, 17);
+                          else if (b.art == 2)
+                            p.fill(b.spot, 18, 34, 92, 44), p.disc(0x181818, 38, 56, 17), p.disc(0x181818, 90, 56, 17), p.disc(0x60656a, 38, 56, 8), p.disc(0x60656a, 90, 56, 8), p.fill(0x202020, 56, 48, 16, 14), p.line(b.spot, 28, 80, 28, 92, 4), p.line(b.spot, 28, 92, 100, 92, 4), p.line(b.spot, 100, 92, 100, 80, 4);
+                          else
+                            p.fill(b.spot, 24, 38, 80, 44), p.fill(b.spot, 46, 80, 30, 10), p.disc(0x707478, 64, 60, 20), p.disc(0x101018, 64, 60, 14), p.disc(0x8090c0, 58, 66, 5, 4, .7f), p.fill(0xd8dce0, 84, 70, 14, 7);
+                          p.fill(b.lo, 0, 108, 128, 44), p.text(b.a, b.font, 25, 64, 128, b.ink, 118), p.text(b.b, F_HELV, 10, 64, 10, b.ink, 118);
+                        })});
+}
+// A thing on a shelf behind a window nobody walks through: its printed front and top, or the outline of a bottle. a: its left foot, w x h the room there is.
+static void frontOnly(MB &m, int set, int i, vec3 a, vec3 u, vec3 n, float w, float h, Rng &own) {
+  if (set == 3) {  // spirits
+    static const unsigned glass[] = {0x3a5a2c, 0x7a3a12, 0xa8b8b0, 0x5a1018, 0xb87820}, paper[] = {0xe8dcc0, 0xf4f0e8, 0x1c1c1c, 0x8a1a1a};
+    const vec3 c = a + u * (w * .5f), up{0, 1, 0};
+    const float r = std::min(w * .5f, .046f), H = std::min(h, .33f);
+    auto slab = [&](float y0, float y1, float r0, float r1, float out) { m.quad(c - u * r0 + up * y0 + n * out, c + u * r0 + up * y0 + n * out, c + u * r1 + up * y1 + n * out, c - u * r1 + up * y1 + n * out); };
+    m.st = S(rgb(glass[i % 5]) * .7f, M_PLAIN, .15f, .06f);
+    slab(0, H * .60f, r, r, 0), slab(H * .60f, H * .76f, r, r * .34f, 0), slab(H * .76f, H * .93f, r * .34f, r * .32f, 0);
+    m.st = S(paper[i % 4], M_PLAIN, .6f, .08f), slab(H * .16f, H * .46f, r * .92f, r * .92f, .002f);
+    m.st = S(paper[(i + 3) % 4], M_PLAIN, .4f, .06f), slab(H * .91f, H, r * .40f, r * .40f, .002f);
+    return;
+  }
+  const Good &g = goods[set][i % goods[set].size()];
+  const float gw = std::min(w, h * g.w / g.h), gh = std::min(h, gw * g.h / g.w * 1.15f);
+  const vec3 q = a + u * ((w - gw) * .5f), t{0, gh, 0}, b = n * -.07f;
+  m.st = S(vec3{1, 1, 1} * own.r(.62f, .80f), M_SIGN, .5f, .05f), m.quadUV(q, q + u * gw, q + u * gw + t, q + t, g.uv);
+  m.st = S(rgb(g.side) * .5f, M_PLAIN, .5f, .04f), m.quad(q + t, q + u * gw + t, q + u * gw + t + b, q + t + b);
 }
 static void wrap(MB &m, vec3 c, float r, float h, vec4 uv, float turn, int seg = 10) {  // a round thing with its label all the way round
   const uint32_t k = (uint32_t)m.out->v.size();
   for (int i = 0; i <= seg; i++) {
-    const float a = turn - TAU * i / seg, u = lerp(uv.z, uv.x, (float)i / seg);
+    const float a = turn - TAU * i / seg, u = lerp(uv.x, uv.z, (float)i / seg);
     const vec3 n{cosf(a), 0, sinf(a)};
     m.vert(c + n * r, n, {u, uv.y}), m.vert(c + n * r + vec3{0, h, 0}, n, {u, uv.w});
   }
@@ -189,8 +295,10 @@ static void good(MB &m, const Good &g, vec3 c, vec3 u, vec3 n, float turn) {
       front(c + n * (g.d * .5f + .0005f), r, h);
   }
 }
-// One board of a rack, filled. what: 0 food, 1 films, 2 records. low: how high things may be.
+// One board of a rack, filled. what: 0 food, 1 films, 2 records, 3 drinks. low: how high things may be.
 static void shelfRow(MB &m, vec3 a, vec3 u, vec3 n, float L, float low, int what, Rng &r) {
+  const std::vector<Good> &stock = goods[what];
+  if (what == 3) what = 0;
   const Finish board = what == 0 ? S(0xd4d2ca, M_METAL, .45f, 0, .1f) : what == 1 ? S(0x2c2c34, M_PLAIN, .5f) : S(0x7a5636, M_WOOD, .55f);
   const vec3 half = u * (L * .5f) + n * .15f, mid = a + u * (L * .5f) + n * .15f;
   m.st = board, m.box(mid - vec3{0, .012f, 0}, {fabsf(half.x), .012f, fabsf(half.z)});
@@ -201,7 +309,7 @@ static void shelfRow(MB &m, vec3 a, vec3 u, vec3 n, float L, float low, int what
   m.rec = nullptr;
   float x = .02f, high = 0;
   while (x < L - .05f) {
-    const Good &g = goods[what][r.i((int)goods[what].size())];
+    const Good &g = stock[r.i((int)stock.size())];
     if (g.h > low - .02f) continue;
     const float gap = what == 0 ? .006f : what == 1 ? .02f : .03f, step = g.w + gap;
     int run = what == 0 ? r.i(3) + (g.kind == WA_CAN ? 5 : 2) : what == 1 ? r.i(3) + 1 : 1;

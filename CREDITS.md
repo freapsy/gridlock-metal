@@ -15,6 +15,10 @@
 
 The upstream authors retain full credit for their contributions.
 
+## Third-Party Code and Motion Data
+
+Parts adapted from MIT-licensed projects (Komorebi, Handcraft, Stride, Motion Lab, RallyBench, Vibe, Claude-of-Duty) are listed with their full license texts in [THIRD_PARTY.md](THIRD_PARTY.md).
+
 ## CC0 Assets
 
 - Character meshes and textures were processed from [MakeHuman](https://www.makehumancommunity.org/) and [makehuman_system_assets_cc0](https://github.com/makehumancommunity/makehuman_system_assets_cc0) using `tools/people.py`.

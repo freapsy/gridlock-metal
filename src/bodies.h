@@ -126,6 +126,8 @@ struct Bodies {
       pieces(b.hair, nh, true);
       part(b.brow);
       part(b.arm);
+      for (Piece &h : b.hair)
+        if (h.id == HA_SHORT1 || h.id == HA_SHORT2 || h.id == HA_SHORT3 || h.id == HA_SHORT4) hairline(b, h), tufts(b, h.lod[0]);
       b.sole = 1e9f;
       for (auto &v : b.shoe[0].lod[0].v) b.sole = std::min(b.sole, v.p[1] / 20000.f);
     }
@@ -142,12 +144,74 @@ struct Bodies {
     return true;
   }
 
+  // The short cuts stand off the forehead in a thick roll, like a cap. They grow out of the skin instead: thin at the edge, full further back.
+  static void hairline(const Body &b, Piece &h) {
+    const vec3 eye = b.e[B_HEAD];
+    std::vector<std::pair<vec3, vec3>> scalp;
+    for (const BVtx &v : b.suit[0].lod[0].v)
+      if (const vec3 p = vec3{(float)v.p[0], (float)v.p[1], (float)v.p[2]} / 20000.f; v.slot == BS_SKIN && p.y > eye.y - .06f)
+        scalp.push_back({p, norm(vec3{(float)v.n[0], (float)v.n[1], (float)v.n[2]})});
+    for (Part &q : h.lod)
+      for (BVtx &v : q.v) {
+        vec3 p = vec3{(float)v.p[0], (float)v.p[1], (float)v.p[2]} / 20000.f;
+        const float w = smooth(eye.x - .085f, eye.x - .035f, p.x) * smooth(eye.y + .115f, eye.y + .065f, p.y);
+        if (w <= 0) continue;
+        const std::pair<vec3, vec3> *at = nullptr;
+        float best = 1e9f;
+        for (auto &s : scalp)
+          if (const float d = dot(s.first - p, s.first - p); d < best) best = d, at = &s;
+        const float off = at ? dot(p - at->first, at->second) : 0;
+        if (off > .003f) p += at->second * ((.003f + (off - .003f) * .15f - off) * w);
+        if (at) {  // lit like the skin it lies on, not like the underside of a roll
+          const vec3 n = norm(lerp(vec3{(float)v.n[0], (float)v.n[1], (float)v.n[2]} / 127.f, at->second, .8f * w)) * 127.f;
+          v.n[0] = (int8_t)n.x, v.n[1] = (int8_t)n.y, v.n[2] = (int8_t)n.z;
+        }
+        v.p[0] = (int16_t)(p.x * 20000), v.p[1] = (int16_t)(p.y * 20000), v.p[2] = (int16_t)(p.z * 20000);
+      }
+  }
+  // Seen from close by a short cut is no smooth cap: small pointed tufts grow out of it, away from the crown, and break its outline, its edge and the seam of its picture.
+  static void tufts(const Body &b, Part &q) {
+    const vec3 crown = b.e[B_HEAD] + vec3{-.12f, .13f, 0}, eye = b.e[B_HEAD];
+    const size_t n0 = q.i.size();
+    float area = 0;
+    auto cut = [&](size_t t, vec3 *p) {
+      for (int k = 0; k < 3; k++) p[k] = rest(q.v[q.i[t + k]]);
+      return cross(p[1] - p[0], p[2] - p[0]);
+    };
+    vec3 p[3];
+    for (size_t t = 0; t < n0; t += 3) area += len(cut(t, p));
+    Rng r(9001);
+    for (size_t t = 0; t < n0 && q.v.size() < 65000; t += 3) {
+      const vec3 face = cut(t, p);
+      for (float k = len(face) / area * 2600; k > 0; k--) {
+        if (k < 1 && !r.chance(k)) break;
+        float u = r.f(), v = r.f();
+        if (u + v > 1) u = 1 - u, v = 1 - v;
+        const BVtx &A = q.v[q.i[t]], &B = q.v[q.i[t + 1]], &C = q.v[q.i[t + 2]];
+        auto mix3 = [&](float x, float y, float z) { return x * (1 - u - v) + y * u + z * v; };
+        const vec3 at = p[0] * (1 - u - v) + p[1] * u + p[2] * v, n = norm(vec3{mix3(A.n[0], B.n[0], C.n[0]), mix3(A.n[1], B.n[1], C.n[1]), mix3(A.n[2], B.n[2], C.n[2])});
+        const float top = smooth(eye.y + .05f, eye.y + .12f, at.y);
+        const vec3 along = norm(projPlane(norm(at - crown) + r.dir() * .45f, n)), side = cross(along, n) * r.r(.0009f, .0021f);
+        const float L = lerp(.011f, .019f, top) * r.r(.7f, 1.3f);
+        const vec3 corner[3] = {at - side - n * .001f, at + side - n * .001f, at + along * L + n * (L * r.r(.04f, .17f))};
+        for (int c = 0; c < 3; c++) {
+          BVtx w = A;
+          w.p[0] = (int16_t)(corner[c].x * 20000), w.p[1] = (int16_t)(corner[c].y * 20000), w.p[2] = (int16_t)(corner[c].z * 20000);
+          w.n[0] = (int8_t)(n.x * 126), w.n[1] = (int8_t)(n.y * 126), w.n[2] = (int8_t)(n.z * 126);
+          const float uu = mix3(A.uv[0], B.uv[0], C.uv[0]) + (c == 1 ? 120 : 0), vv = mix3(A.uv[1], B.uv[1], C.uv[1]) + (c == 2 ? 300 : 0);
+          w.uv[0] = (uint16_t)clampf(uu, 0, 65535), w.uv[1] = (uint16_t)clampf(vv, 0, 65535);
+          q.i.push_back((uint16_t)q.v.size()), q.v.push_back(w);
+        }
+      }
+    }
+  }
   static uint32_t hash(const Look &L) {  // the same person every time, out of what he looks like
     uint32_t h = 2166136261u;
     for (float f : {L.skin.x, L.skin.z, L.top.x, L.top.y, L.pants.x, L.pants.z, L.hair.x, L.bulk, L.baggy}) h = (h ^ (uint32_t)(f * 4096)) * 16777619u;
     return h ^ h >> 15;
   }
   int pick(const Look &L, uint32_t h) const {
+    if (L.body >= 0 && L.body < (int)body.size()) return L.body;
     const int f = L.fem ? 5 : 0;
     const float l = dot(L.skin, {.3f, .6f, .1f});
     const bool big = L.belly > .3f || L.bulk > 1.12f;
@@ -170,8 +234,16 @@ struct Bodies {
     if (have != id) {
       have = id;
       const Part *su = find(b.suit, suitOf(L, id), 0);
+      const Part &cloth = su ? *su : b.suit[0].lod[0];
+      float reach = 0;  // how far down the forearm this top has cloth at all
+      for (const BVtx &v : cloth.v)
+        if (v.slot != BS_SKIN && v.b[0] >= B_ARM && v.b[0] < B_ARM + BO_THIGH) {
+          const vec3 a = b.a[B_ARM + BO_FARM], d = b.e[B_ARM + BO_FARM] - a;
+          reach = std::max(reach, dot(vec3{(float)v.p[0], (float)v.p[1], (float)v.p[2]} / 20000.f - a, d) / dot(d, d));
+        }
+      const float cut = reach > .80f ? .97f : .50f;  // where the sleeve ends: a long one at the wrist, a short one leaves the forearm bare
       for (int k = 0; k < 4; k++) {
-        const Part &from = k & 1 ? su ? *su : b.suit[0].lod[0] : b.arm;
+        const Part &from = k & 1 ? cloth : b.arm;
         Part &to = own[k >> 1][k & 1];
         std::vector<int> at(from.v.size(), -1);
         to.v.clear(), to.i.clear();
@@ -180,14 +252,15 @@ struct Bodies {
         auto along = [&](const BVtx &v) { return dot(vec3{(float)v.p[0], (float)v.p[1], (float)v.p[2]} / 20000.f - ea, ed) / dot(ed, ed); };
         auto mine = [&](uint16_t i) {
           const BVtx &v = from.v[i];
-          return v.b[0] >= lo && v.b[0] < lo + BO_THIGH && (k & 1 ? v.slot != BS_SKIN : along(v) > .34f);
+          return v.b[0] >= lo && v.b[0] < lo + BO_THIGH && (k & 1 ? v.slot != BS_SKIN : along(v) > cut - .16f);
         };
         float hem = 0;  // how wide the sleeve is where it is rolled up
         int rim = 0;
         for (const BVtx &v : from.v)
-          if (const float t = along(v); k & 1 && v.slot != BS_SKIN && v.b[0] >= lo && v.b[0] < lo + BO_THIGH && t > .40f && t < .50f)
+          if (const float t = along(v); k & 1 && v.slot != BS_SKIN && v.b[0] >= lo && v.b[0] < lo + BO_THIGH && t > cut - .10f && t < cut)
             hem += len(projPlane(vec3{(float)v.p[0], (float)v.p[1], (float)v.p[2]} / 20000.f - ea, norm(ed))), rim++;
         hem = rim ? hem / rim : .045f;
+        if (cut > .8f) hem = std::min(hem, .037f);  // a cuff sits close at the wrist
         for (size_t t = 0; t < from.i.size(); t += 3)
           if (mine(from.i[t]) && mine(from.i[t + 1]) && mine(from.i[t + 2]))
             for (int c = 0; c < 3; c++) {
@@ -197,8 +270,20 @@ struct Bodies {
                 BVtx &v = to.v.back();
                 if (v.slot == BS_SKIN)  // his own skin is seen from close by: the shader adds pores, and veins and hair where this says it is the back of the hand
                   v.pad = (uint8_t)(40 + 215 * sat(dot(vec3{(float)v.n[0], (float)v.n[1], (float)v.n[2]} / 127.f, handRest(b, k >> 1).y) * .8f + .35f));
-                const float t = along(v), cut = .50f;  // the sleeves are pushed up: what is past the middle of the forearm gathers there in a hem
-                if (k & 1 && t > cut) {  // a rolled cuff: over the thickest part, round, and back in under itself
+                const float t = along(v);  // what is past the end of the sleeve gathers there in a hem
+                if (k & 1 && cut > .8f && t > .35f && t <= cut) {  // a long sleeve narrows evenly down to its cuff
+                  const vec3 p = vec3{(float)v.p[0], (float)v.p[1], (float)v.p[2]} / 20000.f, u = norm(ed), o = projPlane(p - ea, u);
+                  const float w = len(o), n = lerp(w, std::min(w, hem + .004f), smooth(.35f, cut, t));
+                  const vec3 q = (p - o * (1 - n / std::max(w, 1e-4f))) * 20000.f;
+                  v.p[0] = (int16_t)q.x, v.p[1] = (int16_t)q.y, v.p[2] = (int16_t)q.z;
+                }
+                if (k & 1 && cut > .8f && t > cut - .07f) {  // and ends there in one straight edge: a ragged one lets flaps stand off and sun through
+                  const vec3 p = vec3{(float)v.p[0], (float)v.p[1], (float)v.p[2]} / 20000.f, u = norm(ed), out = norm(projPlane(p - ea, u));
+                  const vec3 q = (ea + ed * lerp(t, cut + .02f, smooth(cut - .07f, cut - .03f, t)) + out * (hem + .003f)) * 20000.f, n = out * 127.f;
+                  v.p[0] = (int16_t)q.x, v.p[1] = (int16_t)q.y, v.p[2] = (int16_t)q.z;
+                  v.n[0] = (int8_t)n.x, v.n[1] = (int8_t)n.y, v.n[2] = (int8_t)n.z;
+                  v.b[0] = (uint8_t)(lo + BO_FARM), v.w[0] = 255, v.w[1] = 0;
+                } else if (k & 1 && t > cut) {  // a rolled cuff: over the thickest part, round, and back in under itself
                   const vec3 p = vec3{(float)v.p[0], (float)v.p[1], (float)v.p[2]} / 20000.f, u = norm(ed), out = norm(projPlane(p - ea, u));
                   const float s = sat((t - cut) / .42f), r = hem + .0045f * sinf(PI * std::min(1.f, s * 1.5f)) - .012f * smooth(.6f, 1, s);
                   const vec3 q = (ea + ed * (cut + .055f * sinf(PI * .5f * std::min(1.f, s * 1.6f))) + out * r) * 20000.f, n = norm(out + u * (s * 1.4f)) * 127.f;
@@ -232,8 +317,9 @@ struct Bodies {
     fingers(b, M, side, h, bend, thumb);
     Finish pal[BS_N];
     paint(L, top, pal);
-    skin(m, own[side][0], M, pal);
-    skin(m, own[side][1], M, pal);
+    const Gather g(b, M);
+    skin(m, own[side][0], M, pal, 0, nullptr, {0, 0, 0}, 0, 0, &g);
+    skin(m, own[side][1], M, pal, 0, nullptr, {0, 0, 0}, 0, 0, &g);
   }
   // Where thumb and index finger meet, in the hand's own frame (as for arm()), and how far apart their bones are there.
   vec3 pinch(const Look &L, int side, const float bend[4][3], const vec3 thumb[5], float *gap = nullptr) const {
@@ -247,6 +333,37 @@ struct Bodies {
     const vec3 p = tip(0), q = tip(1), c = (p + q) * .5f;
     if (gap) *gap = len(p - q);
     return {c.x, c.y, c.z * h.z.z};
+  }
+  // The bones of one hand, how thick the flesh round them is, and the skin of the palm: for fitting it to a thing (Viewmodel::fitHand).
+  struct Claw {
+    vec3 a[15], e[15];
+    float r[15];
+    std::vector<vec3> palm;
+  };
+  void claw(const Look &L, int side, vec3 wr, const Rot &h, const float bend[4][3], const vec3 thumb[5], Claw &c) const {
+    const Body &b = body[pick(L, hash(L))];
+    const int o = B_ARM + side * B_SIDE;
+    const Rot hr = handRest(b, side);
+    Aff M[B_N];
+    M[o + BO_HAND] = about(mul(h, flip(hr)), b.a[o + BO_HAND], wr);
+    fingers(b, M, side, h, bend, thumb);
+    static float thick[2][15];
+    if (!thick[side][0]) {
+      float sum[15] = {}, n[15] = {};
+      for (const BVtx &v : b.arm.v)
+        if (const int k = v.b[0] - (o + BO_FINGER); k >= 0 && k < 15 && v.w[0] > 150) {
+          const vec3 u = norm(b.e[v.b[0]] - b.a[v.b[0]]);
+          sum[k] += len(projPlane(rest(v) - b.a[v.b[0]], u)), n[k]++;
+        }
+      for (int k = 0; k < 15; k++) thick[side][k] = n[k] ? sum[k] / n[k] : .008f;
+    }
+    for (int k = 0; k < 15; k++) {
+      const int i = o + BO_FINGER + k;
+      c.a[k] = M[i] * b.a[i], c.e[k] = M[i] * b.e[i], c.r[k] = thick[side][k];
+    }
+    c.palm.clear();
+    for (const BVtx &v : b.arm.v)
+      if (v.b[0] == o + BO_HAND && v.w[0] > 200 && dot(vec3{(float)v.n[0], (float)v.n[1], (float)v.n[2]}, hr.y) < -60) c.palm.push_back(M[o + BO_HAND] * rest(v));
   }
   void fingers(const Body &b, Aff *M, int side, const Rot &h, const float bend[4][3], const vec3 thumb[5]) const {
     const int o = B_ARM + side * B_SIDE;
@@ -272,6 +389,7 @@ struct Bodies {
   enum { SU_TEE, SU_WHITE, SU_LONG, SU_SHIRT, SU_JACKET, SU_DENIM, SU_SUIT, SU_WORK, SU_FTEE, SU_FSHORTS, SU_SKIRT, SU_SPORT };  // the order of ALLS
   enum { HA_AFRO, HA_BOB, HA_BOB2, HA_BRAID, HA_LONG, HA_TAIL, HA_SHORT1, HA_SHORT2, HA_SHORT3, HA_SHORT4 };                       // sorted by name
   static int suitOf(const Look &L, uint32_t h) {
+    if (L.suit >= 0) return L.suit;
     const int t = L.topT;
     if (L.fem) {
       if (L.skirt || t == 4) return SU_SKIRT;
@@ -283,6 +401,7 @@ struct Bodies {
     return t == 3 || t == 4 ? SU_SUIT : t == 5 || (t == 2 && h & 1) ? SU_JACKET : t == 2 ? SU_DENIM : SU_LONG;
   }
   static int hairOf(const Look &L, uint32_t h) {
+    if (L.cut >= 0 && !L.hatT) return L.cut;
     if (L.fem) switch (L.hairT) {
         case 1: return HA_LONG;
         case 2: return HA_AFRO;
@@ -358,6 +477,9 @@ struct Bodies {
       const int o = q ? AR : AL;
       vec3 sh = j[q ? J_SHR : J_SHL], el = j[q ? J_ELR : J_ELL], ha = j[q ? J_HAR : J_HAL], fd = norm(ha - el);
       const Rot ua = bone(o + BO_UARM, C, sh, el), fa = bone(o + BO_FARM, ua, el, ha);
+      auto thick = [&](int i, float k) { M[i] = about(stretch({M[i].r.x * k, M[i].r.y * k, M[i].r.z * k}, norm(b.e[i] - b.a[i]), 1 / k), b.a[i], M[i] * b.a[i]); };
+      const float slim = L.topT == 5 ? 1.f : .90f;  // the sleeves of the suits are cut wide, a puffer jacket may be
+      thick(o + BO_UARM, lerp(1.f, L.bulk, 1.1f) * slim), thick(o + BO_FARM, lerp(1.f, L.bulk, .5f) * lerp(1.f, slim, .5f));
       vec3 pm = j[q ? J_PMR : J_PML] - ha;
       const float pl = len(pm);
       float grip = sat((pl - .075f) / .04f);
@@ -424,8 +546,49 @@ struct Bodies {
     q->at = head, q->v = v, q->t = gTime;
     return q->x;
   }
+  // Where cloth gathers: inside a bent elbow, behind a bent knee, over the lap, and a little above the cuffs. The shader is told how far down the limb a
+  // point lies (metres / REACH) and how hard it is squeezed there, and lays its folds across the limb.
+  struct Gather {
+    static constexpr float REACH = 1.1f;
+    vec3 u[B_N];
+    float off[B_N], len_[4];
+    int8_t limb[B_N];
+    vec3 joint[4], top[4];  // towards the inside of the bend, as long as it is bent
+    Gather(const Body &b, const Aff *M) {
+      for (int i = 0; i < B_N; i++) limb[i] = -1;
+      auto seen = [&](int from, int i) {  // the way of bone i in the rest pose of the bone it hangs on, less its way at rest
+        const vec3 r = norm(b.e[i] - b.a[i]), d = norm(M[i].r * r);
+        const Rot &f = M[from].r;
+        const vec3 v = norm(vec3{dot(f.x, d) / std::max(.01f, dot(f.x, f.x)), dot(f.y, d) / std::max(.01f, dot(f.y, f.y)), dot(f.z, d) / std::max(.01f, dot(f.z, f.z))});
+        return projPlane(v - r, norm(b.e[from] - b.a[from]));
+      };
+      for (int l = 0; l < 4; l++) {
+        const int o = B_ARM + (l & 1 ? B_SIDE : 0), up = o + (l < 2 ? BO_UARM : BO_THIGH), low = o + (l < 2 ? BO_FARM : BO_SHIN);
+        len_[l] = len(b.e[up] - b.a[up]);
+        for (int i : {up, low, l < 2 ? o + BO_FARM2 : low})
+          u[i] = norm(b.e[i] - b.a[i]), off[i] = (i == up ? 0 : len_[l]) - dot(u[i], b.a[i]), limb[i] = (int8_t)l;
+        joint[l] = seen(up, low);
+        top[l] = l < 2 ? vec3{0, 0, 0} : seen(B_PELVIS, up);
+      }
+    }
+    void at(const BVtx &v, uint8_t &squeeze, uint8_t &down) const {
+      int l = -1;
+      float w = 0, s = 0;
+      const vec3 p = vec3{(float)v.p[0], (float)v.p[1], (float)v.p[2]} / 20000.f, n = vec3{(float)v.n[0], (float)v.n[1], (float)v.n[2]} / 127.f;
+      for (int k = 0; k < 4 && v.w[k]; k++)
+        if (const int b = v.b[k]; limb[b] >= 0 && (l < 0 || limb[b] == l)) l = limb[b], w += v.w[k], s += v.w[k] * (dot(u[b], p) + off[b]);
+      squeeze = 255, down = 0;
+      if (l < 0) return;
+      s /= w;
+      auto near = [&](float c, float r) { return expf(-(s - c) * (s - c) / (r * r)); };
+      auto in = [&](vec3 e) { const float a = len(e); return a < .02f ? 0.f : a * (.25f + .75f * std::max(0.f, dot(n, e / a))); };
+      const float mid = len_[l], end = l < 2 ? mid + .20f : mid * 1.86f,
+                  k = std::max(near(mid, l < 2 ? .075f : .10f) * ((l < 2 ? .20f : .11f) + in(joint[l])), std::max(near(end, .06f) * (l < 2 ? .22f : .34f), l < 2 ? 0 : near(.05f, .08f) * (.10f + in(top[l]))));
+      squeeze = (uint8_t)(255 - 255 * sat(k * w / 255)), down = (uint8_t)(255 * sat(s / REACH));
+    }
+  };
   // Bends one part and writes it into a mesh. pal: what each slot is painted with; the picture goes into the parameter, the slot where the glow is otherwise.
-  static void skin(Mesh &m, const Part &p, const Aff *M, const Finish *pal, float puff = 0, const Face *face = nullptr, vec3 sway = {0, 0, 0}, float crown = 0) {
+  static void skin(Mesh &m, const Part &p, const Aff *M, const Finish *pal, float puff = 0, const Face *face = nullptr, vec3 sway = {0, 0, 0}, float crown = 0, uint8_t beard = 0, const Gather *gather = nullptr) {
     static f4 c[B_N][4];
     for (int i = 0; i < B_N; i++) {
       const Rot &r = M[i].r;
@@ -464,7 +627,8 @@ struct Bodies {
       }
       const uint8_t *s = paint[v.slot];
       const float o = v.slot == BS_TOP ? puff : v.slot == BS_HAIR ? .0018f : 0;  // hair hugs the scalp without floating over the forehead
-      *d++ = {{q.x + nn.x * o, q.y + nn.y * o, q.z + nn.z * o}, nn, {v.uv[0] / 65535.f, v.uv[1] / 65535.f}, {s[0], s[1], s[2], (uint8_t)(255 - v.pad)}, {s[3], s[4], v.slot, v.layer}};
+      *d++ = {{q.x + nn.x * o, q.y + nn.y * o, q.z + nn.z * o}, nn, {v.uv[0] / 65535.f, v.uv[1] / 65535.f}, {s[0], s[1], s[2], (uint8_t)(255 - (v.slot == BS_SKIN ? std::max(v.pad, beard) : v.pad))}, {s[3], s[4], v.slot, v.layer}};
+      if (gather && (v.slot == BS_TOP || v.slot == BS_PANTS || v.slot == BS_TOP2 || v.slot == BS_FIXED)) gather->at(v, d[-1].c[3], d[-1].m[1]);
     }
     size_t k = m.i.size();
     m.i.resize(k + p.i.size());
@@ -624,7 +788,8 @@ struct Bodies {
     const uint32_t at = (uint32_t)mb.out->v.size();
     const Part &worn = su ? *su : b.suit[0].lod[lod];
     const Face *face=lod==0 ? &expression : nullptr;
-    skin(*mb.out, worn, M, pal, L.topT == 5 ? .014f : 0, face);
+    const Gather gather(b, M);
+    skin(*mb.out, worn, M, pal, L.topT == 5 ? .014f : 0, face, {0, 0, 0}, 0, L.fem ? 0 : L.beard == 2 ? 22 : L.beard == 1 ? 8 : L.beard == 3 ? 14 : 0, lod < 2 ? &gather : nullptr);  // the shader grows it on the jaw
     if (who >= 0 && (holes || !shots.empty())) bleed(*mb.out, worn, at, lod < 2);
     if ((sev & (SEV_LEG_L | SEV_LEG_R)) != (SEV_LEG_L | SEV_LEG_R))
       skin(*mb.out, b.shoe[L.shoeT ? (L.shoe.x > L.shoe.z * 1.4f ? 0 : 1) : sh < .3f ? 1 : L.shoe.z > L.shoe.x * 1.2f ? 3 : 2].lod[lod], M, pal);

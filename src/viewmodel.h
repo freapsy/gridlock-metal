@@ -8,7 +8,7 @@
 struct Viewmodel {
   // ---- hands ----
   // Left hand, wrist in the origin: x along the fingers, y off the back of the hand, z on the thumb side. The right one is its mirror image.
-  enum Pose { P_TRIGGER, P_SUPPORT, P_UNDER, P_FIST, P_CLUB, P_KNOB, P_MAG, P_N };
+  enum Pose { P_TRIGGER, P_SUPPORT, P_UNDER, P_FIST, P_CLUB, P_KNOB, P_MAG, P_N, P_LEFT = P_N, P_RIGHT, P_CLIP };  // the last three: fitted to the weapon in hand and to its magazine
   static constexpr float BEND[P_N][4][3] = {// index, middle, ring, little finger: the three joints, radians
                                           {{.27f, .98f, .63f}, {1.32f, 1.16f, .62f}, {1.34f, 1.18f, .65f}, {1.30f, 1.20f, .69f}},
                                           {{.88f, .89f, .54f}, {.94f, .98f, .56f}, {.98f, 1.04f, .62f}, {1.12f, 1.12f, .70f}},
@@ -166,12 +166,141 @@ struct Viewmodel {
     float bend[4][3];
     vec3 thumb[5];
   };
-  static Fingers fingers(int from, int to, float k) {  // on the way from one pose to the other
+  // From one hold to the next the hand opens on the way, as in the recordings of Handcraft (MIT, Kevin Ngo): the thumb and the index finger let go
+  // first, it travels almost flat, then the ring and the little finger close first and the thumb last.
+  Fingers fingers(int from, int to, float k) const {
+    Fingers a = posed(from), b = posed(to);
+    if (from == to || k <= 0) return a;
+    if (k >= 1) return b;
+    static const float FLAT[4][3] = {{.14f, .10f, .05f}, {.07f, .11f, .07f}, {.12f, .13f, .09f}, {.26f, .16f, .12f}}, OFF[5] = {.05f, .08f, .11f, .14f, 0}, ON[5] = {.10f, .06f, .02f, 0, .14f};
+    auto way = [&](int f, auto x, auto open, auto y) {
+      const float o = smooth(OFF[f], OFF[f] + .26f, k), c = smooth(.58f + ON[f], .84f + ON[f], k);
+      return lerp(lerp(x, open, o * .85f), y, c);
+    };
+    for (int f = 0; f < 4; f++)
+      for (int j = 0; j < 3; j++) a.bend[f][j] = way(f, a.bend[f][j], FLAT[f][j], b.bend[f][j]);
+    for (int j = 0; j < 5; j++) a.thumb[j] = way(4, a.thumb[j], THUMB[P_SUPPORT][j], b.thumb[j]);
+    return a;
+  }
+  // ---- a hand fitted to its weapon ----
+  struct Fit {
+    bool done = false;
+    float inside = 0, away = 0;  // the deepest a fitted finger still is in the weapon, and how far the palm is off it, metres
+    Grip g;
     Fingers f;
-    for (int i = 0; i < 4; i++)
-      for (int j = 0; j < 3; j++) f.bend[i][j] = lerp(BEND[from][i][j], BEND[to][i][j], k);
-    for (int i = 0; i < 5; i++) f.thumb[i] = lerp(THUMB[from][i], THUMB[to][i], k);
+  } fit[WP_N][3];
+  Fingers posed(int p) const {
+    if (p >= P_N) return fit[shown][p - P_N].f;
+    Fingers f;
+    memcpy(f.bend, BEND[p], sizeof f.bend);
+    for (int i = 0; i < 5; i++) f.thumb[i] = THUMB[p][i];
     return f;
+  }
+  static void clawOf(const Grip &g, int side, const Fingers &f, Bodies::Claw &c) {
+    gBodies.claw(player.look, side > 0, g.w - g.x * CREASE, {g.x, g.y, cross(g.x, g.y) * (side > 0 ? -1.f : 1.f)}, f.bend, f.thumb, c);
+  }
+  static float clear_(const Surface &s, const Bodies::Claw &c, int k) {  // how far one bone's flesh is from the surface
+    float d = 1;
+    for (int i = 0; i <= 5; i++) d = std::min(d, s.gap(lerp(c.a[k], c.e[k], i / 5.f)) - c.r[k]);
+    return d;
+  }
+  // g, pose: roughly where the hand goes. first: the first finger that closes (1 leaves the index finger at the trigger); thumb: whether it closes as well.
+  static Fit fitHand(const Surface &s, Grip g, int pose, int side, int first, bool thumb) {
+    Fit o;
+    o.f = Fingers();
+    memcpy(o.f.bend, BEND[pose], sizeof o.f.bend);
+    for (int i = 0; i < 5; i++) o.f.thumb[i] = THUMB[pose][i];
+    Bodies::Claw c;
+    clawOf(g, side, o.f, c);
+    // the palm: a tenth of it may give way, it is soft
+    std::vector<float> d;
+    for (vec3 p : c.palm)
+      if (const float t = s.ray(p + g.y * .03f, -g.y); t < .055f) d.push_back(t - .03f);
+    if (d.size() > 8) {
+      const size_t n = d.size() / 10;
+      std::nth_element(d.begin(), d.begin() + n, d.end());
+      const float to = clampf(d[n], -.026f, .026f);
+      g.w -= g.y * to, o.away = d[n] - to;
+    }
+    for (int f = first; f < 4; f++) {
+      float *b = o.f.bend[f];
+      const float was[3] = {b[0], b[1], b[2]}, rate[3] = {.030f, .034f, .020f}, most[3] = {1.50f, 1.75f, 1.05f};
+      auto touch = [&](int k) { return clear_(s, c, 3 + f * 3 + k) < -.0008f; };
+      // From the drawn pose, not from the open hand: on the way there the trigger guard would stop it.
+      float best = -9, open = 1;
+      for (int i = 0; i <= 38; i++) {
+        const float k = 1 - .025f * i;
+        for (int j = 0; j < 3; j++) b[j] = was[j] * k;
+        clawOf(g, side, o.f, c);
+        const float d = std::min({clear_(s, c, 3 + f * 3), clear_(s, c, 4 + f * 3), clear_(s, c, 5 + f * 3), -.0008f});
+        if (d > best + 1e-5f) best = d, open = k;
+        if (d >= -.0008f) break;
+      }
+      for (int j = 0; j < 3; j++) b[j] = was[j] * open;
+      clawOf(g, side, o.f, c);
+      if (best < -.0008f) continue;  // no room: as little inside as it can be
+      int held = 0;  // the joints before this one are at rest
+      bool met = false;
+      for (int i = 0; i < 24 && held < 3; i++) {
+        const float old[3] = {b[0], b[1], b[2]};
+        for (int k = held; k < 3; k++) b[k] = std::min(most[k], b[k] + rate[k]);
+        clawOf(g, side, o.f, c);
+        for (int k = 2; k >= held; k--)
+          if (touch(k)) {
+            for (int j = held; j < 3; j++) b[j] = old[j];
+            held = k + 1, met = true;
+            break;
+          }
+      }
+      if (!met) for (int j = 0; j < 3; j++) b[j] = was[j] * open;
+    }
+    if (thumb) {
+      const vec3 *t = THUMB[pose];
+      const vec3 dir[3] = {t[2] - t[0], t[3] - t[2], t[4] - t[3]};
+      float a[3] = {};
+      auto bend = [&] {
+        vec3 p = t[0];
+        o.f.thumb[0] = p, o.f.thumb[1] = p + (qrot(qaxis({1, 0, 0}, a[0]), dir[0])) * .5f;
+        for (int k = 0; k < 3; k++) o.f.thumb[k + 2] = p += qrot(qaxis({1, 0, 0}, a[k]), dir[k]);
+        clawOf(g, side, o.f, c);
+      };
+      auto touch = [&](int k) {
+        if (clear_(s, c, k) < -.0008f) return true;
+        for (int q = 3; q < 15; q++)  // his own fingers
+          if (k)
+            for (int i = 0; i <= 5; i++)
+              for (int j = 0; j <= 3; j++)
+                if (len(lerp(c.a[k], c.e[k], i / 5.f) - lerp(c.a[q], c.e[q], j / 3.f)) < (c.r[k] + c.r[q]) * .92f) return true;
+        return false;
+      };
+      bend();
+      for (int i = 0; i < 30 && (touch(0) || touch(1) || touch(2)); i++) a[0] = a[1] = a[2] -= .03f, bend();
+      int held = 0;
+      for (int i = 0; i < 20 && held < 3; i++) {
+        const float old[3] = {a[0], a[1], a[2]};
+        for (int k = held; k < 3; k++) a[k] += .025f;
+        if (held && a[held] - a[held - 1] > .75f) break;  // as far as the joint goes
+        bend();
+        for (int k = 2; k >= held; k--)
+          if (touch(k)) {
+            for (int j = held; j < 3; j++) a[j] = old[j];
+            held = k + 1;
+            break;
+          }
+      }
+      bend();
+    }
+    clawOf(g, side, o.f, c);
+    for (int k = 3 + first * 3; k < 15; k++) o.inside = std::max(o.inside, -clear_(s, c, k));
+    if (d.size() <= 8) o.away = 1;  // nothing under the palm
+    o.g = g, o.done = true;
+    return o;
+  }
+  // Everything in the mesh so far, seen from the weapon.
+  static Surface around(const Mesh &m, const mat4 &inv, vec3 mid) {
+    Surface s;
+    for (size_t i = 0; i + 2 < m.i.size(); i += 3) s.add(xform(inv, m.v[m.i[i]].p), xform(inv, m.v[m.i[i + 1]].p), xform(inv, m.v[m.i[i + 2]].p), mid, .13f);
+    return s;
   }
   static constexpr float CREASE = .024f;  // the joint lies deeper than the crease of the skin
   // The hand that has p between its thumb and index finger: x along the fingers, y off the back of the hand.
@@ -221,6 +350,7 @@ struct Viewmodel {
       return gBodies.arm(*b.out, player.look, player.look.top, side > 0, sh, el, w, {g.x, g.y, cross(g.x, g.y) * (side > 0 ? -1.f : 1.f)}, f.bend, f.thumb);
     }
     if (k > .5f) pose = next;
+    if (pose >= P_N) pose = pose == P_RIGHT ? P_TRIGGER : pose == P_CLIP ? P_MAG : P_UNDER;
     static Finish pal[C_N];
     const Look &L = player.look;
     pal[C_SKIN] = S(L.skin * .86f, M_SKIN, .5f);
@@ -366,6 +496,15 @@ struct Viewmodel {
     const vec3 step{0, -.0075f * bk * (1 + .8f * sprint) * cosf(st * 2), .0085f * bk * (1 + 1.4f * sprint) * sinf(st)};
     const vec3 breath{0, .0011f * (1 - .85f * ads) * sinf(t * 1.7f), .0007f * (1 - .85f * ads) * sinf(t * .9f)};
     const vec3 all = step + breath + sway * (1 - .72f * ads) + vec3{-.012f * fore, .020f * air, -.008f * side_} * (1 - .8f * ads);
+    // The left hand lets go, comes up beside the head with the grenade, throws and goes back to where it was.
+    auto toss = [&](const Grip &rest, int pose) {
+      const float q = player.throwT, w = Player::windUp(q), z = Player::swingOut(q), k = std::min(1.f, w + z), f = z / std::max(.001f, w + z);
+      const vec3 at = lerp(vec3{.34f, .020f, -.235f}, vec3{.55f, -.085f - .07f * smooth(.36f, .50f, q), -.05f}, f) + all * .5f;
+      const vec3 x = norm(lerp(vec3{-.10f, .97f, .22f}, vec3{.92f, lerp(.42f, -.22f, smooth(.32f, .46f, q)), .14f}, f)), y = norm(lerp(vec3{-.97f, -.12f, -.15f}, vec3{-.30f, .93f, -.12f}, f));
+      const Grip g = grip(at - x * .088f + y * .030f, x, y);
+      hold(b, mix(rest, g, k), pose, -1, player.tossed ? P_SUPPORT : P_MAG, k);
+      if (!player.tossed && k > .15f) Player::nadeMesh(b, mTrans(mix(rest, g, k).w + mix(rest, g, k).x * .088f - mix(rest, g, k).y * .034f) * mQuat(qaxis({0, 0, 1}, .35f - .9f * f)));
+    };
     if (gun) {
       const float sight = rpg ? .126f : mg ? .134f : pump ? .1200f : rifle ? .116f : pistol ? tune("sight", .0800f) : .1270f;
       const vec3 hip = pistol ? vec3{tune("p.x", .400f), tune("p.y", -.150f), tune("p.z", .105f)} : vec3{tune("s.x", .300f), tune("s.y", -.183f), tune("s.z", .105f)},
@@ -389,6 +528,16 @@ struct Viewmodel {
       float seat=smooth(.51f,.575f,rl)*(1.f-smooth(.575f,.665f,rl))*(pump?.45f:1.f);
       p.y+=.014f*seat;
       pitch-=.035f*seat;
+      if (fps.reloadT > 0 && !pump) {  // the weapon has weight: a flick throws the magazine out, it sinks while the other hand is away, jumps when the new one seats, and rings out
+        const float w = pistol ? 1.f : rifle || rpg ? .35f : .7f, T = fps.reloadD;
+        const float flick = smooth(.08f, .15f, rl) * (1 - smooth(.15f, .27f, rl)), away = smooth(.20f, .36f, rl) * (1 - smooth(.42f, .54f, rl));
+        auto ring = [&](float at) { const float q = (rl - at) * T; return q <= 0 ? 0.f : sinf(q * 26) * expf(-q * 9); };  // a blow at this moment, in seconds
+        const float hit = rifle ? 0 : ring(rpg ? .82f : .545f), rackd = fps.dry && !rifle ? ring(pistol ? .795f : .87f) : 0;
+        roll += w * (.30f * flick + .16f * away - .10f * hit + .08f * rackd);
+        pitch += w * (.10f * flick - .13f * away + .15f * hit - .12f * rackd);
+        yaw += w * (.12f * away + .05f * hit);
+        p += vec3{-.012f * away - .022f * rackd, -.026f * away + .022f * hit, .012f * away} * w;
+      }
       if(pump){  // working it pulls the gun back and rocks it
         p+=vec3{-.012f,-.004f,-.010f*(1-ads)}*slide;
         pitch+=.030f*slide;
@@ -443,19 +592,41 @@ struct Viewmodel {
       } else if (mg) {
         MB g(&m);
         g.X = G;
-        g.st = S(0x282b30, M_METAL, .36f, 0, .82f);  // heavy gunmetal receiver + feed cover
+        g.st = S(0x4a4e54, M_METAL, .46f, 0, .45f);  // heavy gunmetal receiver + feed cover
         g.roundBox({.07f, .068f, 0}, {.18f, .042f, .034f}, .006f);
         g.roundBox({.27f, .066f, 0}, {.12f, .026f, .024f}, .006f);  // vented barrel shroud
-        g.st = S(0x1b1d20, M_METAL, .28f, 0, .92f);
+        g.st = S(0x3a3d42, M_METAL, .40f, 0, .55f);
         g.cyl({.22f, .082f, 0}, {.60f, .082f, 0}, .013f, .012f, 12);  // heavy barrel
         g.cyl({.58f, .082f, 0}, {.65f, .082f, 0}, .016f, .015f, 10);  // flash hider
         g.cyl({.22f, .054f, 0}, {.47f, .054f, 0}, .009f, .009f, 10);  // gas tube
-        g.box({.10f, .122f, 0}, {.07f, .007f, .007f});  // carry handle
-        g.box({.03f, .112f, 0}, {.008f, .016f, .007f});
-        g.box({.17f, .112f, 0}, {.008f, .016f, .007f});
+        // carry handle, folded down to the left, out of the line of sight
+        g.cyl({.105f, .098f, -.046f}, {.205f, .098f, -.046f}, .0075f, .0075f, 12);
+        for (float x : {.112f, .198f}) g.cyl({x, .092f, -.030f}, {x, .098f, -.046f}, .0045f, .0045f, 8);
         g.box({.56f, .106f, 0}, {.006f, .018f, .004f});  // front sight post
-        g.box({-.08f, .114f, 0}, {.012f, .012f, .010f});  // rear sight
-        g.st = S(0x222528, M_PLAIN, .78f);  // polymer stock & pistol grip
+        g.roundBox({-.08f, .108f, 0}, {.012f, .006f, .013f}, .002f);  // rear sight: an open notch
+        for (float z : {-.0095f, .0095f}) g.box({-.08f, .119f, z}, {.003f, .007f, .0030f});
+        // feed cover with its rail and latch, slots along the shroud, gas block, folded bipod, charging handle
+        g.st = S(0x43474c, M_METAL, .50f, 0, .40f);
+        g.roundBox({.065f, .108f, 0}, {.105f, .005f, .026f}, .003f);
+        for (int k = 0; k < 11; k++) g.box({-.022f + k * .0165f, .1155f, 0}, {.0048f, .0032f, .0105f});
+        g.cyl({-.036f, .104f, -.027f}, {-.036f, .104f, .027f}, .0045f, .0045f, 8);
+        g.box({.205f, .066f, 0}, {.004f, .031f, .029f}), g.box({.392f, .068f, 0}, {.005f, .028f, .026f});
+        g.st = S(0x0a0b0c, M_PLAIN, .95f);
+        for (int k = 0; k < 7; k++)
+          for (float z : {-.0238f, .0238f}) g.roundBox({.226f + k * .0245f, .072f, z}, {.0082f, .0060f, .0010f}, .0008f);
+        for (float z : {-.0346f, .0346f}) g.roundBox({.055f, .062f, z}, {.040f, .0035f, .0008f}, .0006f);  // seam of the receiver
+        g.st = S(0x565a60, M_METAL, .42f, 0, .55f);
+        g.box({.475f, .068f, 0}, {.012f, .024f, .010f});
+        for (float z : {-.017f, .017f}) {
+          g.cyl({.468f, .046f, z}, {.255f, .036f, z * 1.25f}, .0050f, .0042f, 8);
+          g.box({.250f, .036f, z * 1.25f}, {.010f, .004f, .006f});
+        }
+        for (float x : {-.045f, .012f, .125f, .165f}) g.cyl({x, .070f, -.0362f}, {x, .070f, .0362f}, .0036f, .0036f, 8);  // pins right through
+        g.cyl({.030f, .084f, -.034f}, {.030f, .084f, -.058f}, .0042f, .0055f, 8);
+        for (int k = 0; k < 3; k++) g.cyl({.595f + k * .017f, .082f, 0}, {.602f + k * .017f, .082f, 0}, .0178f, .0178f, 12);  // rings of the flash hider
+        g.st = S(0x17191b, M_PLAIN, .90f);
+        g.roundBox({-.292f, .052f, 0}, {.007f, .040f, .023f}, .004f);  // rubber butt plate
+        g.st = S(0x33363a, M_PLAIN, .74f);  // polymer stock & pistol grip
         g.roundBox({-.18f, .055f, 0}, {.11f, .032f, .022f}, .008f);
         g.roundBox({-.02f, .002f, 0}, {.020f, .052f, .016f}, .006f);
         if (mag) {
@@ -473,16 +644,39 @@ struct Viewmodel {
         g.cyl({-.52f, .082f, 0}, {-.41f, .082f, 0}, .042f, .024f, 16);  // rear venturi exhaust cone
         g.st = S(0x6c4829, M_WOOD, .68f);  // wooden heat shield around middle
         g.cyl({-.16f, .082f, 0}, {.22f, .082f, 0}, .031f, .031f, 14);
+        g.st = S(0x24281f, M_METAL, .42f, 0, .75f);  // bands round the wood, the rim of the cone, the muzzle ring
+        for (float x : {-.160f, -.060f, .115f, .216f}) g.cyl({x - .005f, .082f, 0}, {x + .005f, .082f, 0}, .0330f, .0330f, 18);
+        g.cyl({-.527f, .082f, 0}, {-.517f, .082f, 0}, .0450f, .0450f, 18), g.cyl({.470f, .082f, 0}, {.486f, .082f, 0}, .0272f, .0272f, 18);
+        g.st = S(0x060606, M_PLAIN, .98f);
+        g.cyl({-.529f, .082f, 0}, {-.526f, .082f, 0}, .0385f, .0385f, 18);  // the dark throat
+        g.st = S(0x26292c, M_METAL, .40f, 0, .80f);
+        g.box({.10f, .049f, 0}, {.115f, .005f, .010f});  // trigger housing between the grips
+        g.box({.300f, .110f, 0}, {.012f, .005f, .007f}),
+        g.box({.060f, .115f, 0}, {.010f, .004f, .012f});  // rear notch
+        for (float z : {-.0095f, .0095f}) g.box({.060f, .124f, z}, {.0025f, .007f, .0028f});
+        g.X = G * mTrans({.09f, -.006f, 0});
+        g.box({.020f, .096f, -.038f}, {.040f, .006f, .007f});  // side mount and the optic on it
+        g.cyl({-.030f, .128f, -.046f}, {.095f, .128f, -.046f}, .0155f, .0155f, 14);
+        g.cyl({.090f, .128f, -.046f}, {.122f, .128f, -.046f}, .0195f, .0195f, 14);
+        g.cyl({.030f, .140f, -.046f}, {.030f, .153f, -.046f}, .0080f, .0075f, 10);
+        g.box({.020f, .110f, -.044f}, {.016f, .009f, .006f});
+        g.st = S(0x15171a, M_PLAIN, .92f);
+        g.cyl({-.052f, .128f, -.046f}, {-.029f, .128f, -.046f}, .0190f, .0165f, 14);  // rubber eyecup
+        g.X = G;
         g.st = S(0x202226, M_PLAIN, .75f);  // front & rear grips + leaf sight
         g.roundBox({-.01f, .010f, 0}, {.020f, .052f, .016f}, .005f);
         g.roundBox({.21f, .020f, 0}, {.018f, .044f, .015f}, .005f);
-        g.box({.35f, .124f, -.004f}, {.005f, .024f, .016f});
+        g.box({.35f, .112f, 0}, {.005f, .008f, .010f}), g.box({.35f, .124f, 0}, {.002f, .009f, .0016f});  // front post
         const bool loaded = fps.mag[WP_RPG] > 0 || (fps.reloadT > 0 && rl > .48f);
         if (loaded) {
           const float ins = fps.reloadT > 0 ? (1.f - smooth(.48f, .82f, rl)) * .28f : 0.f;
           g.st = S(0x3a4a2e, M_METAL, .42f, 0, .55f);  // olive PG-7 warhead
           g.cyl({.46f + ins, .082f, 0}, {.56f + ins, .082f, 0}, .018f, .044f, 14);
           g.cyl({.56f + ins, .082f, 0}, {.72f + ins, .082f, 0}, .044f, .009f, 14);
+          g.st = S(0x23291d, M_METAL, .45f, 0, .60f);  // crimped rings, and the stripe that tells what is inside
+          for (float x : {.500f, .556f, .574f}) g.cyl({x + ins - .003f, .082f, 0}, {x + ins + .003f, .082f, 0}, x < .52f ? .031f : .0448f, x < .52f ? .031f : .0448f, 18);
+          g.st = S(0xb8962c, M_PLAIN, .60f);
+          g.cyl({.600f + ins, .082f, 0}, {.609f + ins, .082f, 0}, .0350f, .0328f, 18);
           g.st = S(0x9a9ea4, M_METAL, .28f, 0, .9f);  // nose fuze
           g.cyl({.71f + ins, .082f, 0}, {.75f + ins, .082f, 0}, .009f, .004f, 10);
         }
@@ -491,25 +685,36 @@ struct Viewmodel {
         if (mag) put_(Bodies::GU_SMAG, G * mTrans(mo));
       }
       // hands, in the weapon's frame
-      const Grip right = rifle ? grip({tune("wr.x", -.075f), tune("wr.y", .035f), tune("wr.z", .020f)}, {1.f, tune("wr.dy", -.10f), tune("wr.dz", .02f)}, {tune("wr.yx", -.15f), tune("wr.yy", .35f), .93f}) : grip({tune("r.x", pistol ? -.063f : -.056f), tune("r.y", .006f), tune("r.z", .025f)}, {1.f, tune("r.dy", -.132f), tune("r.dz", .084f)}, {-.19f, 0, .98f});
+      const Grip right = rifle ? grip({tune("wr.x", -.075f), tune("wr.y", .035f), tune("wr.z", .020f)}, {1.f, tune("wr.dy", -.10f), tune("wr.dz", .02f)}, {tune("wr.yx", -.15f), tune("wr.yy", .35f), .93f}) : grip({mg ? tune("mr.x", -.075f) : tune("r.x", pistol ? -.063f : -.056f), mg ? tune("mr.y", .000f) : tune("r.y", .006f), tune("r.z", .025f)}, {1.f, tune("r.dy", -.132f), tune("r.dz", .084f)}, {-.19f, 0, .98f});
+      // The hands are fitted once, the first time the weapon is held still.
+      const bool still = !gBodies.body.empty() && up > .5f && fps.reloadT <= 0 && !lever && !slide && !back && load <= 0 && !player.throwing() && hero.weapon == shown;
+      Fit *const own = fit[shown];
+      if (still && !own[1].done) own[1] = fitHand(around(m, mInv(G), right.w + right.x * .08f), right, P_TRIGGER, 1, 1, false);  // its thumb lies round the back of the grip
+      const int closed = own[1].done ? P_RIGHT : P_TRIGGER;
       const size_t firstFinger=m.v.size();
       float hand=lever;
       if (rifle && fps.reloadT > 0) hand = smooth(0, .05f, rl) * (1 - smooth(.22f, .30f, rl)) + smooth(.60f, .69f, rl) * (1 - smooth(.88f, .96f, rl));
-      Grip wrist=right;
+      Grip wrist=own[1].done ? own[1].g : right;
       if(hand>.001f){
         vec3 handle=xform(action,vec3{.1105f,.052f,.036f});
         const quat roll_=qaxis({1,0,0},.1f*lift);
-        wrist=mix(right,pinch(handle,qrot(roll_,{.80f,.50f,-.35f}),qrot(roll_,{.30f,-.10f,.95f}),1),hand);
+        wrist=mix(wrist,pinch(handle,qrot(roll_,{.80f,.50f,-.35f}),qrot(roll_,{.30f,-.10f,.95f}),1),hand);
         wrist.w.z+=.030f*sinf(PI*hand);
       }
-      hold(b, put(G * mTrans({-.0015f * pull, 0, 0}), wrist),P_TRIGGER,1,P_KNOB,smooth(.35f,1.f,hand));
+      hold(b, put(G * mTrans({-.0015f * pull, 0, 0}), wrist),closed,1,P_KNOB,smooth(.35f,1.f,hand));
       const size_t afterFinger=m.v.size();
       // the other hand: on the grip; through a reload it lets go, brings a magazine up from the belt, pushes it home and lets the bolt go
-      const Grip left = pistol ? grip({tune("l.x",-.056f), tune("l.y",-.008f), tune("l.z",-.052f)}, {1.f, tune("l.dy",-.20f), tune("l.dz",.11f)}, {.09f, 0, -1}) :
+      Grip left = pistol ? grip({tune("l.x",-.056f), tune("l.y",-.008f), tune("l.z",-.052f)}, {1.f, tune("l.dy",-.20f), tune("l.dz",.11f)}, {.09f, 0, -1}) :
                    pump ? grip({tune("gl.x",.206f) - .082f * slide, tune("gl.y",-.020f), -.046f}, {.50f, .32f, .81f}, {0, -.94f, .35f}) :
+                   rpg ? grip({tune("ql.x", .154f), tune("ql.y", .016f), tune("ql.z", -.025f)}, {1.f, -.132f, -.084f}, {-.19f, 0, -.98f}) :
+                   mg ? grip({tune("ml.x", .270f), tune("ml.y", -.004f), tune("ml.z", -.046f)}, {.50f, .32f, .81f}, {0, -.94f, .35f}) :
                    grip({.188f, rifle ? -.010f : .000f, -.046f}, {.50f, .32f, .81f}, {0, -.94f, .35f});
-      const int rest = pistol ? P_SUPPORT : P_UNDER;
-      if (pump && load > 0) {
+      if (still && own[1].done && !own[0].done) own[0] = fitHand(around(m, mInv(G), left.w + left.x * .08f), left, pistol ? P_SUPPORT : rpg ? P_CLUB : P_UNDER, -1, 0, !pistol);
+      if (own[0].done) left = own[0].g, left.w.x -= pump ? .082f * slide : 0;
+      const int rest = own[0].done ? P_LEFT : pistol ? P_SUPPORT : rpg ? P_CLUB : P_UNDER;
+      if (player.throwing())
+        toss(put(G, left), rest);
+      else if (pump && load > 0) {
         // Shell by shell: down to the belt, up under the receiver, and pushed forward into the tube with the thumb.
         const float u = fps.reloadT > 0 ? rl : 1, fetch = smooth(0, .24f, u) * (1 - smooth(.24f, .56f, u)), pushed = smooth(.58f, .74f, u);
         const vec3 at = vec3{.040f + .046f * pushed, .012f + .016f * pushed, -.004f} + vec3{-.13f, -.25f, -.09f} * fetch;
@@ -524,24 +729,37 @@ struct Viewmodel {
       } else if (fps.reloadT > 0) {
         const vec3 up_ = -axis, x = norm(projPlane(vec3{.86f, .1f, .50f}, up_)), y = cross(up_, x);
         const vec3 at = magEnd(pistol ? 0 : rifle ? 2 : 1) + mo + up_ * (.022f - .058f * smooth(.47f, .555f, rl));  // the palm ends up under it
-        const Grip mags = {at - x * .088f + y * .030f, x, y},
+        const Grip mags = {at - x * .088f + y * .030f, x, y};
+        // He takes the magazine by its lower end: fitted once, to the magazine alone, where it sits in the weapon.
+        Fit &clip_ = own[2];
+        if (!clip_.done && !gBodies.body.empty() && (pistol || shown == WP_SMG)) {
+          Mesh alone;
+          Bodies::place(alone, gBodies.gun[pistol ? Bodies::GU_MAG : Bodies::GU_SMAG], mTrans({0, 0, 0}));
+          Grip g = mags;
+          g.w += up_ * tune(pistol ? "clip.pu" : "clip.su", pistol ? .020f : .045f) - mo - up_ * (.022f - .058f * smooth(.47f, .555f, rl)) + x * tune("clip.x", .018f) + y * tune("clip.y", 0);
+          clip_ = fitHand(around(alone, mTrans({0, 0, 0}), g.w + g.x * .08f), g, tune("clip.pose", 0) > .5f ? P_UNDER : P_CLUB, -1, 0, true);
+        }
+        Grip taken = clip_.done ? clip_.g : mags;
+        const int clasp = clip_.done ? P_CLIP : P_MAG;
+        if (clip_.done) taken.w += mo;
+        const Grip
                    work = pistol ? pinch(vec3{tune("w.x", .004f) - .034f * back, tune("w.y", .066f), 0}, {tune("w.xx",.20f), tune("w.xy",.72f), tune("w.xz",.62f)}, {tune("w.yx",-.10f), tune("w.yy",.62f), tune("w.yz",-.76f)}, -1) :
                                    pinch(vec3{.235f - .075f * cock, .090f, -.043f}, {.80f, .50f, .35f}, {.30f, -.10f, -.95f}, -1);
         const bool rack = fps.dry && !rifle;
-        const struct { float t; const Grip &g; int pose; } key[] = {{0, left, rest}, {.03f, left, rest}, {.25f, mags, P_MAG}, {.62f, mags, P_MAG}, {rack ? .74f : .68f, rack ? work : mags, rack ? P_KNOB : P_MAG},
+        const struct { float t; const Grip &g; int pose; } key[] = {{0, left, rest}, {.03f, left, rest}, {.25f, taken, clasp}, {.47f, taken, clasp}, {.56f, mags, P_MAG}, {.62f, mags, P_MAG}, {rack ? .74f : .68f, rack ? work : mags, rack ? P_KNOB : P_MAG},
                                                                    {rack ? pistol ? .80f : .875f : .70f, rack ? work : mags, rack ? P_KNOB : P_MAG}, {.98f, left, rest}, {1.01f, left, rest}};
         int n = 0;
-        while (n < 6 && rl >= key[n + 1].t) n++;
+        while (n < 8 && rl >= key[n + 1].t) n++;
         const float k = smooth(key[n].t, key[n + 1].t, rl);
         Grip l = mix(key[n].g, key[n + 1].g, k);
-        if (n == 5) l.w += vec3{-.02f, .02f, -.05f} * sinf(PI * k);  // clear of the slide on the way back
+        if (n == 7) l.w += vec3{-.02f, .02f, -.05f} * sinf(PI * k);  // clear of the slide on the way back
         hold(b, put(G, l), key[n].pose, -1, key[n + 1].pose, k);
       } else
         hold(b, put(G, left), rest, -1);
       // Keep the gripping fingers outside the angled grip while the trigger and magazine move.
       // Work only on hand vertices. The support hand is free throughout the reload.
       const mat4 invGun=mInv(G);
-      for(size_t i=firstFinger;i<(rifle ? firstFinger : pistol && !fps.reloadT ? m.v.size() : afterFinger);++i){
+      for(size_t i=firstFinger;i<(rifle || own[1].done ? firstFinger : pistol && !fps.reloadT ? m.v.size() : afterFinger);++i){
         Vtx &q=m.v[i];
         if(q.m[0]!=M_PERSON || q.m[2]!=BS_SKIN) continue;
         vec3 a=xform(invGun,q.p);
@@ -570,12 +788,13 @@ struct Viewmodel {
         static Rng q(91);
         auto glow = [&](float x, float side, float r, vec3 c, float a) {
           const vec3 d = Up * (side * sinf(flashA)) + Rt * (side * cosf(flashA));
-          fx.add(fps.muzzle + F * (x * z) + d * z, {}, .012f, r * z, r * z, c, a, Fx::VAPOUR, 0);
+          fx.add(fps.muzzle + F * (x * z) + d * z, {}, .012f, r * z, r * z, c, a, Fx::FLAME, 0), fx.later(-.003f);  // it lives for one picture: skip the part in which particles fade in
         };
         glow(.02f, 0, .030f, {11, 8.2f, 4.6f}, .85f);
         for (int i = 0; i < 5; i++) glow(.035f + .034f * i, q.r(-.016f, .016f), .030f + .008f * i, vec3{5.2f, 2.1f, .55f} * (1 - .13f * i), .50f - .08f * i);
-        R.light(fps.muzzle, vec3{1, .72f, .38f} * tune("flash.light", rpg ? 9.f : pistol ? 7.f : 5.5f), rpg ? 10 : 7);
       }
+      if (sinceShot < .06f)  // it lights the whole street corner for a moment and is gone
+        R.light(fps.muzzle, vec3{1, .66f, .30f} * (tune("flash.light", rpg ? 34.f : pump || rifle ? 28.f : pistol ? 22.f : mg ? 18.f : 13.f) * (1 - sinceShot / .06f)), rpg ? 20 : 15);
       if (sinceShot == 0) {
         fx.burst(fps.muzzle + F*.06f, F*1.6f, rpg ? 7 : mg ? 3 : 2, rpg ? .65f : .28f, {.72f,.71f,.69f}, rpg ? .28f : .10f, rpg ? .09f : .033f, Fx::VAPOUR, -.3f, .7f);
         fx.add(fps.muzzle+F*.037f,F*.55f+Up*.30f+Rt*.08f,.42f+.18f*fps.hot,.018f,.13f,
@@ -597,7 +816,9 @@ struct Viewmodel {
         Bodies::place(m, gBodies.gun[Bodies::GU_BAT], B);
         hold(b, put(B, grip({-.012f, -.078f, .034f}, {.10f, 1, -.12f}, {-.25f, .1f, 1})), P_CLUB, 1);
         const vec3 lw = vec3{.33f, -.23f, -.15f} + all + drop - vec3{.03f, .02f, 0} * hit;
-        hold(b, grip(lw, {.80f, .42f, .30f}, {-.35f, .55f, -.75f}), P_FIST, -1);
+        const Grip lg = grip(lw, {.80f, .42f, .30f}, {-.35f, .55f, -.75f});
+        if (player.throwing()) toss(lg, P_FIST);
+        else hold(b, lg, P_FIST, -1);
       } else {
         const bool leg = hitting && player.clip == &CL_KICK;
         const float l_ = hitting && player.clip == &CL_JAB ? jab(.30f, .85f) : 0, r_ = hitting && !leg && player.clip != &CL_JAB ? jab(.36f, .9f) : 0,
@@ -607,8 +828,10 @@ struct Viewmodel {
         vec3 pr = lerp(R0, R1, r_), pl = lerp(L0, L1, l_);
         pr.z += .10f * hook * sinf(PI * sat(r_)) * .8f;
         hold(b, grip(pr, lerp(vec3{.80f, .52f, -.22f}, vec3{1, .04f, -.10f - .75f * hook}, r_), lerp(vec3{-.42f, .86f, .36f}, vec3{0, 1, .15f}, r_)), P_FIST, 1);
-        hold(b, grip(pl, lerp(vec3{.82f, .50f, .20f}, vec3{1, .04f, .08f}, l_), lerp(vec3{-.40f, .86f, -.36f}, vec3{0, 1, -.15f}, l_)), P_FIST, -1);
-        if (w <= .01f || up <= .01f) return;
+        const Grip lg = grip(pl, lerp(vec3{.82f, .50f, .20f}, vec3{1, .04f, .08f}, l_), lerp(vec3{-.40f, .86f, -.36f}, vec3{0, 1, -.15f}, l_));
+        if (player.throwing()) toss(lg, P_FIST);
+        else hold(b, lg, P_FIST, -1);
+        if ((w <= .01f && !player.throwing()) || up <= .01f) return;
       }
       fps.muzzle = v.eye;
     }
@@ -702,3 +925,46 @@ struct Viewmodel {
   }
 };
 static Viewmodel viewmodel;
+
+static void holdRim(int side, vec3 p, vec3 out, vec3 up, vec3 back, float R, vec3 &wrist, Bodies::Rot &r, float bend[4][3], vec3 thumb[5]) {
+  // Solved once for each wheel, in the rim's own frame: x away from the hub, y along the rim, z to the driver. The spokes are left out.
+  static std::map<int, Viewmodel::Fit> known;
+  Viewmodel::Fit &f = known[(int)lroundf(R * 1000) * 2 + side];
+  if (!f.done) {
+    Surface rim;
+    const float thick = R * .075f;
+    auto at = [&](int i, int j) {
+      const float a = (i - 16) * .05f, b = j * TAU / 12;
+      return vec3{(R + thick * cosf(b)) * cosf(a) - R, (R + thick * cosf(b)) * sinf(a), thick * sinf(b)};
+    };
+    for (int i = 0; i < 32; i++)
+      for (int j = 0; j < 12; j++) rim.add(at(i, j), at(i + 1, j), at(i + 1, j + 1), {}, .16f), rim.add(at(i, j), at(i + 1, j + 1), at(i, j + 1), {}, .16f);
+    const vec3 y = norm(vec3{tune("rim.out", .70f), 0, tune("rim.back", .70f)}), x = cross(y, vec3{0, 1, 0});
+    f = Viewmodel::fitHand(rim, Viewmodel::grip(y * .030f - x * tune("rim.in", .062f), x, y), Viewmodel::P_CLUB, side ? 1 : -1, 0, true);
+  }
+  auto world = [&](vec3 v) { return out * v.x + up * v.y + back * v.z; };
+  const vec3 x = world(f.g.x), y = world(f.g.y);
+  wrist = p + world(f.g.w - f.g.x * Viewmodel::CREASE);
+  r = {x, y, cross(x, y) * (side ? -1.f : 1.f)};
+  memcpy(bend, f.f.bend, sizeof f.f.bend);
+  for (int i = 0; i < 5; i++) thumb[i] = f.f.thumb[i];
+}
+// A handlebar, from above and behind: out is up, off the bar; solved once for each hand and thickness R.
+static void holdBar(int side, vec3 p, vec3 out, vec3 left, vec3 back, vec3 &wrist, Bodies::Rot &r, float bend[4][3], vec3 thumb[5], float R) {
+  static std::map<int, Viewmodel::Fit> known;
+  Viewmodel::Fit &f = known[(int)lroundf(R * 10000) * 2 + side];
+  if (!f.done) {
+    Surface bar;
+    auto at = [&](int i, int j) { return vec3{R * cosf(j * TAU / 14), -.09f + .018f * i, R * sinf(j * TAU / 14)}; };
+    for (int i = 0; i < 10; i++)
+      for (int j = 0; j < 14; j++) bar.add(at(i, j), at(i + 1, j), at(i + 1, j + 1), {}, .16f), bar.add(at(i, j), at(i + 1, j + 1), at(i, j + 1), {}, .16f);
+    const vec3 y = norm(vec3{1, 0, tune("bar.tip", -.35f)}), x = cross(vec3{0, 1, 0}, y);
+    f = Viewmodel::fitHand(bar, Viewmodel::grip(y * (R + .0145f) - x * tune("bar.in", .066f), x, y), Viewmodel::P_CLUB, side ? 1 : -1, 0, true);
+  }
+  auto world = [&](vec3 v) { return out * v.x + left * v.y + back * v.z; };
+  const vec3 x = world(f.g.x), y = world(f.g.y);
+  wrist = p + world(f.g.w - f.g.x * Viewmodel::CREASE);
+  r = {x, y, cross(x, y) * (side ? -1.f : 1.f)};
+  memcpy(bend, f.f.bend, sizeof f.f.bend);
+  for (int i = 0; i < 5; i++) thumb[i] = f.f.thumb[i];
+}

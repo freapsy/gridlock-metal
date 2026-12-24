@@ -1,6 +1,7 @@
 // First person: pictures of hands and weapons, and a run through everything that has rules. Never reads or writes the saved game.
 //   fps gl|metal shots DIR [name]     GRIDLOCK_TUNE=file sets the numbers of tune() without a new build
 //   fps gl|metal rules
+//   fps gl|metal craft | air          boats, helicopters, aeroplanes, diving | the airfield
 #define LOOK_LIBRARY
 #include "look.cpp"
 #include <sys/time.h>
@@ -26,6 +27,233 @@ static void start() {
 static void calm() { for (int &o : life.ragOf) o = -1;  /* the tests overwrite whoever lay there */  // an empty street
   for (auto &n : life.npc) n.on = false;
 }
+// Boats, a helicopter and an aeroplane; and what holds under water. Its own mode, so that it can run beside the other rules.
+static void craftRules() {
+  calm();
+  auto hold = [&](std::vector<int> k, int n) {
+    for (int i = 0; i < n; i++) {
+      for (int q : k) game.in.down[q] = true;
+      step(1);
+    }
+    for (int q : k) game.in.down[q] = false;
+  };
+  const float was = gSea;
+  gSea = .5f;
+  float lo = 9, hi = -9;
+  for (int i = 0; i < 400; i++) lo = std::min(lo, swellAt(-760 + i * .7f, 30)), hi = std::max(hi, swellAt(-760 + i * .7f, 30));
+  check(lo > -.02f && hi > .15f && hi < 1.2f, "the river has waves that never fall below its level");
+  gSea = was;
+  W.stream({-560, 2, 900}, {0, 0, 1}, true);
+  player.toFoot({-561.5f, CURB, 927.2f}, 0), step(20);
+  check(player.nearCraft == 2, "a jet ski lies at the heliport pier");
+  press(K_ENTER), step(80);
+  check(hero.mode == PM_CRAFT && crafts.mine == 2 && crafts.c[2].on, "F gets on and starts it");
+  hold({K_UP}, 600);
+  const Craft &ski = crafts.c[2];
+  fprintf(stderr, "      jet ski: %.1f m/s, %.1f above the water, hp %.2f\n", len(ski.v), ski.p.y - waterY(ski.p.x, ski.p.z), ski.hp);
+  check(len(ski.v) > 14 && len(ski.v) < 30 && fabsf(ski.p.y - waterY(ski.p.x, ski.p.z)) < 1.6f && ski.Y().y > .7f, "it planes across the river, the right way up");
+  const float h0 = ski.heading();
+  hold({K_UP, K_RIGHT}, 120);
+  check(wrapPi(ski.heading() - h0) > .5f, "and turns to the right");
+  step(500), press(K_ENTER), step(40);
+  check(hero.mode == PM_SWIM && crafts.mine < 0, "F in the middle of the river: into the water");
+  const float air = hero.air;
+  hold({K_X}, 400);
+  fprintf(stderr, "      diving %d, %.1f m down, air %.2f\n", player.diving, player.sunk, hero.air);
+  check(player.diving && player.sunk > 2 && hero.air < air - .05f, "X dives and uses up his breath");
+  hold({K_OLLIE}, 500);
+  check(!player.diving || player.sunk < .3f, "SPACE brings him up again");
+  calm();
+  W.stream({-530, 2, 940}, {0, 0, 1}, true);
+  player.toFoot({-524, CURB, 944.8f}, 0), step(30);
+  check(player.nearCraft == 6, "a helicopter stands on the pier");
+  press(K_ENTER), step(500);
+  Craft &heli = crafts.c[6];
+  fprintf(stderr, "      rotor %.2f, height %.2f, touch %d, hp %.2f\n", heli.rotor, heli.p.y, heli.touch, heli.hp);
+  check(hero.mode == PM_CRAFT && heli.rotor > .95f && heli.touch > 2, "its rotor turns and it stays on its skids");
+  hold({K_OLLIE}, 700);
+  const float up = heli.p.y;
+  step(300);
+  fprintf(stderr, "      climbed to %.1f, after letting go %.1f at %.1f m/s, tilt %.2f\n", up, heli.p.y, len(heli.v), heli.Y().y);
+  check(up > 25 && fabsf(heli.p.y - up) < 8 && len(heli.v) < 3 && heli.Y().y > .97f, "SPACE climbs, and with no key it hovers");
+  hold({K_UP}, 700);
+  check(len(flat(heli.v)) > 20 && heli.p.y > 12, "W flies forward and keeps its height");
+  step(700);
+  PadState pad;
+  pad.on = true;
+  PadPlay pp;
+  Held held;
+  auto padRun = [&](int n) { for (int i = 0; i < n; i++) pp.step(pad, DT, game.in, held), step(1); };
+  padRun(4);
+  const float y0 = heli.p.y;
+  pad.rt = 1, padRun(240);
+  check(heli.p.y > y0 + 6, "on the controller RT climbs");
+  pad.rt = 0, pad.b[PB_RB] = true;
+  const float q0 = heli.heading();
+  padRun(150);
+  check(wrapPi(heli.heading() - q0) > .4f, "RB turns the nose to the right");
+  pad = PadState(), padRun(3), game.in = Input(), gPad = false;
+  press(K_ENTER), step(30);
+  check(hero.mode == PM_RAGDOLL || hero.dead, "getting out up there is a fall");
+  calm();
+  crafts.reset(6);
+  W.stream({-760, 2, 300}, {0, 0, 1}, true);
+  crafts.put(9, CK_PLANE, {-760, 90, 500}, -PI / 2, {1, 1, 1});
+  Craft &pl = crafts.c[9];
+  pl.v = {0, 0, -45}, pl.on = true, pl.thr = .7f, pl.rotor = .8f;
+  player.aboardCraft(9), step(600);
+  fprintf(stderr, "      plane: %.1f m/s at %.1f m, up %.2f\n", len(pl.v), pl.p.y, pl.Y().y);
+  check(pl.p.y > 60 && pl.p.y < 160 && len(pl.v) > 30 && pl.Y().y > .9f, "an aeroplane flies level by itself");
+  const float p0 = pl.p.y;
+  hold({K_DOWN, K_OLLIE}, 240);
+  check(pl.p.y > p0 + 10, "S pulls it up");
+  for (int i = 0; i < 6; i++) step(120), fprintf(stderr, "      hands off: %.0f m/s, %.0f m, up %.2f, nose %.2f\n", len(pl.v), pl.p.y, pl.Y().y, pl.X().y);
+  check(pl.Y().y > .85f && len(pl.v) > 30 && pl.p.y > 40, "and with no hand on the stick it finds back to level flight");
+  const float t0 = pl.heading();
+  hold({K_RIGHT}, 60);
+  const float lean = asinf(clampf(-pl.Z().y, -1, 1));
+  hold({K_DOWN}, 200);
+  fprintf(stderr, "      leaning %.2f turns it by %.2f, %.0f m/s\n", lean, wrapPi(pl.heading() - t0), len(pl.v));
+  check(wrapPi(pl.heading() - t0) > .3f, "banking to the right turns it to the right");
+  player.toFoot({-33, 0, -1}, 0), step(5);
+  check(crafts.mine < 0, "a job that puts him elsewhere takes him out of it");
+  crafts.c[9] = Craft();
+  crafts.init(), W.stream({-33, 2, -1}, {0, 0, 1}, true), police.clear(), hero.heat = 0, step(30);
+}
+// The airfield: its tower, its runway and the way there. Beside the other rules, too.
+static void airRules() {
+  calm();
+  auto hold = [&](std::vector<int> k, int n) {
+    for (int i = 0; i < n; i++) {
+      for (int q : k) game.in.down[q] = true;
+      step(1);
+    }
+    for (int q : k) game.in.down[q] = false;
+  };
+  // Every aircraft that stands around lets him in, from whichever side he walks up to it.
+  for (int i = 0; i < CRAFT_N; i++) {
+    const Craft &k = crafts.c[i];
+    if (k.kind < CK_HELI || k.p.x > -2) continue;
+    int in = 0, of = 0;
+    for (int d = 0; d < 8; d++) {
+      calm();
+      W.stream(k.home + vec3{0, 2, 0}, {0, 0, 1}, true);
+      const float a = d * PI / 4;
+      const vec3 from = k.p + vec3{cosf(a), 0, sinf(a)} * (k.kind == CK_JET ? 8.f : 9.f);
+      if (W.ground(from.x, from.z, k.home.y).y < k.home.y - k.s().cy - .6f) continue;  // beyond the edge of the deck
+      of++;
+      player.toFoot({from.x, k.home.y, from.z}, a + PI), step(10);
+      for (int n = 0; n < 240; n++) mcam.yaw = cam.yaw = hero.yaw = atan2f(k.p.z - hero.p.z, k.p.x - hero.p.x), game.in.down[K_UP] = true, step(1);
+      game.in.down[K_UP] = false, step(20);
+      const float off = len(flat(hero.p - k.p));
+      press(K_ENTER), step(30);
+      const bool ok = hero.mode == PM_CRAFT && crafts.mine == i;
+      in += ok;
+      if (!ok) fprintf(stderr, "      craft %d kind %d from %d: mode %d, %.1f m away, near %d, car %d, y %.2f\n", i, k.kind, d * 45, hero.mode, off, player.nearCraft, player.nearVeh, hero.p.y - k.p.y);
+    }
+    fprintf(stderr, "      craft %d: %d of %d sides\n", i, in, of);
+    check(of > 3 && in == of && len(k.p - k.home) < 1, "he gets into every aircraft from every side");
+  }
+  calm();
+  {
+    W.stream({-590, 16, 40}, {-1, 0, 0}, true);
+    crafts.put(15, CK_JET, {-530, 15, 46}, PI, {1, 1, 1});
+    player.toFoot({-533.7f, 15, 48.2f}, -PI / 2), step(30);
+    press(K_ENTER), step(80);
+    Craft &j = crafts.c[15];
+    check(hero.mode == PM_CRAFT && crafts.mine == 15, "a jet on the flight deck of the carrier");
+    for (int n = 0; n < 900 && j.p.x > -900; n++) {
+      game.in.down[K_OLLIE] = true, game.in.down[K_DOWN] = len(j.v) > 34 && j.Y().y > .9f && j.X().y < .15f, step(1);
+      if (!(n % 60)) fprintf(stderr, "      jet x %.0f, y %.1f, %.1f m/s, nose %.2f, touch %d\n", j.p.x, j.p.y, len(j.v), j.X().y, j.touch);
+    }
+    game.in.down[K_DOWN] = false;
+    const float y0 = j.p.y;
+    step(600), game.in.down[K_OLLIE] = false;
+    fprintf(stderr, "      jet: %.1f m/s, height %.0f then %.0f, hp %.2f, up %.2f\n", len(j.v), y0, j.p.y, j.hp, j.Y().y);
+    check(y0 > 16 && j.p.y > 10 && j.hp > .99f && len(j.v) > 60 && len(j.v) < 110 && j.Y().y > .7f, "it takes off from the deck and flies level by itself");
+  }
+  calm();
+  W.stream({-1140, 4, 20}, {0, 0, 1}, true);
+  player.toFoot({-1153.4f, NJ_LOW, 15.9f}, 0), step(20);
+  for (int f = 0; f < 5; f++) {
+    auto walk = [&](vec3 to) {
+      for (int i = 0; i < 400 && len(flat(to - hero.p)) > .25f; i++) mcam.yaw = cam.yaw = hero.yaw = atan2f(to.z - hero.p.z, to.x - hero.p.x), game.in.down[K_UP] = true, step(1);
+      game.in.down[K_UP] = false;
+    };
+    const float xe = f & 1 ? -1152.9f : -1147.1f;
+    walk({xe, 0, f & 1 ? 14.65f : 15.85f}), walk({xe, 0, f & 1 ? 15.85f : 14.65f});
+  }
+  fprintf(stderr, "      tower: %.1f %.1f %.1f\n", hero.p.x, hero.p.y, hero.p.z);
+  check(hero.p.y > 16.2f, "the stairs of the tower lead up to its gallery");
+  check(districtAt(hero.p) == DS_AIR, "and that is the airfield");
+  crafts.put(9, CK_PLANE, {-1040, NJ_LOW, 410}, -PI / 2, {1, 1, 1});
+  W.stream({-1040, 4, 400}, {0, 0, -1}, true);
+  player.toFoot({-1037.4f, NJ_LOW, 409}, 0), step(30);
+  check(player.nearCraft == 9, "an aeroplane on the runway");
+  press(K_ENTER), step(80);
+  Craft &c = crafts.c[9];
+  for (int n = 0; n < 2400 && c.p.y < NJ_LOW + 12; n++) {
+    game.in.down[K_OLLIE] = true, game.in.down[K_DOWN] = len(c.v) > 27, step(1);
+    if (!(n % 300)) fprintf(stderr, "      z %.0f, %.1f m/s, y %.2f, touch %d\n", c.p.z, len(c.v), c.p.y, c.touch);
+  }
+  game.in.down[K_OLLIE] = game.in.down[K_DOWN] = false;
+  fprintf(stderr, "      off the ground at z %.0f, %.1f m/s, hp %.2f\n", c.p.z, len(c.v), c.hp);
+  check(c.p.y > NJ_LOW + 11 && c.p.z > -150 && c.hp > .99f, "it takes off long before the runway ends");
+  calm();
+  W.stream({-1040, 4, 200}, {0, 0, -1}, true);
+  crafts.put(9, CK_PLANE, {-1040, NJ_LOW + 9, 330}, -PI / 2, {1, 1, 1});
+  c.v = {0, -1.5f, -36}, c.on = true, c.thr = .25f, c.rotor = .4f;
+  player.aboardCraft(9);
+  for (int i = 0; i < 1800 && !(c.touch && len(c.v) < 1); i++) {
+    const float want = clampf(-(c.p.y - c.s().cy - NJ_LOW) * .22f, -1.7f, -.7f);
+    game.in.down[K_DOWN] = c.touch == 0 && c.v.y < want, game.in.down[K_X] = true, step(1);
+    if (!(i % 120)) fprintf(stderr, "      z %.0f, %.1f m/s, y %.2f, sink %.1f, touch %d, up %.2f\n", c.p.z, len(c.v), c.p.y, c.v.y, c.touch, c.Y().y);
+  }
+  game.in.down[K_DOWN] = game.in.down[K_X] = false;
+  fprintf(stderr, "      landed at z %.0f, %.1f m/s, up %.2f, hp %.2f\n", c.p.z, len(c.v), c.Y().y, c.hp);
+  check(c.touch >= 2 && len(c.v) < 1.5f && c.Y().y > .95f && c.hp > .8f && c.p.z > -290, "and lands on it");
+  calm(), player.toFoot({-1168, NJ_LOW, 480}, 0);
+  W.stream({-1168, 2, 460}, {0, 0, 1}, true);
+  const int car = cars.spawn(VK_SEDAN, {-1168, NJ_LOW + .1f, 500}, -PI / 2, VM_SIM);
+  cars.v[car].driver = DR_NONE, player.toFoot(player.doorSpot(cars.v[car], -1), 0), step(15), player.beginEnter(car);
+  for (int i = 0; i < 500 && hero.mode != PM_CAR; i++) step(1);
+  hold({K_UP}, 420);
+  fprintf(stderr, "      mode %d, car at %.0f %.1f %.0f\n", hero.mode, cars.v[car].p.x, cars.v[car].p.y, cars.v[car].p.z);
+  // the police in the air
+  player.exit(), step(60), calm();
+  crafts.put(9, CK_PLANE, {-800, 150, 400}, -PI / 2, {1, 1, 1});
+  c.v = {0, 0, -45}, c.on = true, c.thr = .7f, c.rotor = .8f;
+  W.stream({-800, 100, 400}, {0, 0, -1}, true);
+  player.aboardCraft(9);
+  hero.heat = 4.8f, police.wingT = police.heliT = 0;
+  float near_ = 1e9f, chop = 1e9f, hurt = c.hp;
+  int seen = 0, low = 0;
+  for (int i = 0; i < 3300 && c.hp > .2f; i++) {
+    hero.heat = std::max(hero.heat, 4.8f), hero.hp = 1, police.unseen = 0;
+    game.in.down[K_RIGHT] = i % 500 < 60, game.in.down[K_DOWN] = c.p.y < 110, step(1);
+    for (int k = CRAFT_COP; k < CRAFT_N; k++) {
+      const Craft &q = crafts.c[k];
+      if (q.kind < 0) continue;
+      seen |= 1 << (k - CRAFT_COP), near_ = std::min(near_, len(q.p - c.p)), low += q.wreck;
+      if (!(i % 400)) fprintf(stderr, "      eagle %d: %.0f m off, %.0f m/s, y %.0f, hp %.2f\n", k, len(q.p - c.p), len(q.v), q.p.y, q.hp);
+    }
+    if (police.heli.on) chop = std::min(chop, len(police.heli.p - c.p));
+  }
+  game.in.down[K_RIGHT] = game.in.down[K_DOWN] = false;
+  fprintf(stderr, "      planes seen %d, nearest %.0f m, wrecked ticks %d, helicopter %.0f m, own hp %.2f of %.2f at %.0f m\n", seen, near_, low, chop, c.hp, hurt, c.p.y);
+  check(seen == 3 && near_ < 130 && !low, "with five stars in the air two police planes come after him and do not crash by themselves");
+  check(chop < 120, "and so does the helicopter");
+  check(c.hp < hurt, "they do hit him");
+  crafts.c[CRAFT_COP].hp = 0;
+  for (int i = 0; i < 900 && !crafts.c[CRAFT_COP].wreck; i++) step(1);
+  check(crafts.c[CRAFT_COP].wreck || crafts.c[CRAFT_COP].kind < 0, "one that is shot down goes down");
+  police.heli.on = true, police.heli.down = false, police.heli.hp = 1;
+  const vec3 tail = police.heli.p + qrot(police.heli.q, {-7, 2.4f, 0}), eye = tail + vec3{0, 0, 30};
+  police.struck(eye, norm(tail - eye), 100, 1);
+  police.struck(eye, norm(tail - eye), 100, 1);
+  check(police.heli.hp <= 0 && !police.struck(eye, {0, 0, 1}, 100, 1), "two shots into the tail rotor bring the helicopter down");
+  check(cars.v[car].p.z < 420 && fabsf(cars.v[car].p.y - NJ_LOW) < 1, "one drives there from the terminal");
+}
 int main(int argc, char **argv) {
   if (argc < 3) return 1;
   const bool shots = !strcmp(argv[2], "shots");
@@ -33,6 +261,11 @@ int main(int argc, char **argv) {
   boot(!strcmp(argv[1], "metal"));
   struct StopWorkers { ~StopWorkers() { W.shut(); } } stopWorkers;
   start();
+  if (!strcmp(argv[2], "craft") || !strcmp(argv[2], "air")) {
+    argv[2][0] == 'c' ? craftRules() : airRules();
+    fprintf(stderr, bad ? "%d wrong\n" : "all good\n", bad);
+    _Exit(bad ? 1 : 0);
+  }
   if (shots) {
     const std::string dir = argv[3], only = argc > 4 ? argv[4] : "";
     auto shot = [&](const char *n) {
@@ -54,6 +287,54 @@ int main(int argc, char **argv) {
         }
         k ? street.row() : street.snatch();
         for (int f = 0; f < 3; f++) quick = true, step(k ? 45 : 22), quick = false, step(4), png(dir + "/street" + std::to_string(k * 3 + f) + ".png");
+      }
+      return 0;
+    }
+    if (only == "handling") {  // numbers, no pictures: how far a car dives, squats and leans, and how long a shot throws the sight off
+      quick = true, calm(), hero.has[WP_PISTOL] = true, hero.ammo[WP_PISTOL] = 60;
+      press(K_3), step(60), hold_(K_AIM, true), step(40);
+      const float p0 = fps.kickP;
+      press(K_FIRE);
+      float top = 0;
+      int peak = 0, back = 0;
+      for (int i = 1; i < 60; i++) {
+        if (fps.kickP - p0 > top) top = fps.kickP - p0, peak = i;
+        if (!back && i > peak + 1 && fps.kickP - p0 < top * .2f) back = i;
+        step(1);
+      }
+      hold_(K_AIM, false);
+      printf("pistol: %.2f degrees up after %.2f s, 80%% back after %.2f s\n", top * 57.3f, peak / 60.f, back / 60.f);
+      const vec3 at0{AIR_RUN, W.ground(AIR_RUN, -250, 60).y + .1f, -250};  // nothing in the way on the runway
+      for (int kind : {VK_SEDAN, VK_SPORT, VK_CIVIC, VK_VAN}) {
+        const int id = (player.toFoot(at0 + vec3{8, 0, 0}, PI / 2), W.stream(at0, {}, true), cars.spawn(kind, at0, PI / 2, VM_SIM));
+        cars.v[id].driver = DR_NONE;
+        player.toFoot(player.doorSpot(cars.v[id], -1), 0), step(15), player.beginEnter(id);
+        for (int i = 0; i < 400 && hero.mode != PM_CAR; i++) step(1);
+        if (hero.mode != PM_CAR) { printf("%d: not in\n", kind); continue; }
+        auto &c = cars.v[id];
+        auto nose = [&] { return asinf(clampf(qrot(c.q, {1, 0, 0}).y, -1, 1)) * 57.3f; };
+        auto lean = [&] { return asinf(clampf(qrot(c.q, {0, 0, 1}).y, -1, 1)) * 57.3f; };
+        c.v = {}, step(60);
+        const quat q0 = c.q;
+        const vec3 F = norm(flat(qrot(c.q, {1, 0, 0})));
+        const float n0 = nose(), l0 = lean();
+        float squat = 0, dive = 0, side = 0;
+        hold_(K_UP, true);
+        for (int i = 0; i < 150; i++) step(1), squat = std::max(squat, nose() - n0);
+        const float v0 = len(c.v);
+        hold_(K_LEFT, true);
+        for (int i = 0; i < 24; i++) step(1), side = std::max(side, fabsf(lean() - l0));
+        hold_(K_LEFT, false), hold_(K_UP, false);
+        c.p = {at0.x, c.p.y, at0.z + 60}, c.q = q0, c.v = F * 16, c.w = {}, step(20);
+        const vec3 a = c.p;
+        const float v1 = len(c.v), n1 = nose();
+        hold_(K_DOWN, true);
+        int t = 0;
+        while (t < 240 && dot(c.v, F) > .4f) step(1), t++, dive = std::max(dive, n1 - nose());
+        hold_(K_DOWN, false);
+        printf("car %d: squat %.1f, lean %.1f at %.0f m/s, dive %.1f degrees, %.0f m/s to 0 in %.1f s and %.1f m\n", kind, squat, side, v0, dive, v1, t / 60.f, len(c.p - a));
+        check(dive > .6f && dive < 3 && squat > .4f && squat < 3 && t < 180, "a car nods under the brakes and squats under power, and stops");
+        player.toFoot(at0 + vec3{8, 0, 0}, 0), c.on = false, step(10);
       }
       return 0;
     }
@@ -88,8 +369,59 @@ int main(int argc, char **argv) {
         quick = false;
         step(4);
         png(dir + "/cockpit-civic.png");
+        for (int i = 0; i < 3; i++) {  // straight on with the door shut, then turned either way
+          hold_(K_LEFT, i == 1), hold_(K_RIGHT, i == 2);
+          quick = true, step(40), quick = false, step(4);
+          png(dir + "/cockpit-civic" + std::to_string(i) + ".png");
+          if (!i) {
+            const Vehicle &c = cars.v[cv];
+            printf("door %.2f broken %x dent %d mode %d\n", c.door, c.broken, c.dent, (int)hero.mode);
+            check(fabsf(c.door) < .01f, "the door is shut again");
+            for (int k = 0; k < 2; k++) {
+              for (int n = 0; n < 5; n++) mcam.freeT = 1, mcam.yaw = hero.yaw + (k ? 1.1f : .55f), step(1);
+              png(dir + "/cockpit-civic-side" + std::to_string(k) + ".png");
+            }
+            mcam.freeT = 0;
+          }
+        }
+        hold_(K_RIGHT, false);
         hold_(K_LEFT, false);
       }
+      // 3) from under the helmet: straight on, and with the bars turned
+      for (int k : {VK_SPORTBIKE, VK_BMX}) {
+        if (hero.mode != PM_FOOT) player.toFoot({-30, .1f, 0}, 0), step(10);
+        const int id = cars.spawn(k, {-30, .1f, 3}, 0, VM_SIM);
+        player.enter(id), mcam.mode = cam.mode = 3;
+        for (int i = 0; i < 2; i++) {
+          hold_(K_RIGHT, i == 1);
+          quick = true, step(25), quick = false, step(4);
+          png(dir + "/cockpit-bike" + (k == VK_BMX ? "b" : "a") + std::to_string(i) + ".png");
+        }
+        hold_(K_RIGHT, false);
+      }
+      // 4) at the controls of a jet ski, a boat, a helicopter and a plane: as he sees them, then turned to look down at his hands
+      int off_ = 0;
+      for (int k = 0; k < CK_N; k++) {
+        player.toFoot({-760, k >= CK_HELI ? 90.f : waterY(-760, 500) + 1, 501}, -PI / 2);
+        crafts.put(9, k, {-760, k >= CK_HELI ? 90.f : waterY(-760, 500), 500}, -PI / 2, {1, 1, 1});
+        W.stream({-760, 5, 500}, {0, 0, -1}, true);
+        player.aboardCraft(9), mcam.mode = cam.mode = 2;
+        quick = true, step(50), quick = false, step(4);
+        const CraftS o = crafts.snap(9);
+        for (int side = 0; side < 2; side++) {
+          const float d = len(player.craftPose(o, {1, 0, 0}, 0, 0).j[side ? J_HAR : J_HAL] - Crafts::handle(o, side).p);
+          fprintf(stderr, "craft %d hand %d: %.3f m from the handle\n", k, side, d);
+          if (d > .09f) printf("FAIL  a hand is off the controls\n"), off_++;
+        }
+        png(dir + "/cockpit-craft" + std::to_string(k) + "a.png");
+        for (int side = 0; side < 2; side++) {
+          View q;
+          q.eye = o.p + qrot(o.q, CRAFT[k].eye - vec3{0, CRAFT[k].cy, 0}), q.at = Crafts::handle(o, side).p, q.fov = .75f;
+          for (int i = 0; i < 5; i++) game.draw(q, 1.f / 60, fb, w, h, 1, false), done();
+          png(dir + "/cockpit-craft" + std::to_string(k) + (side ? "c.png" : "b.png"));
+        }
+      }
+      if (off_) return 3;
       return 0;
     }
     if(only=="response"){
@@ -145,6 +477,218 @@ int main(int argc, char **argv) {
         check(finite && peak>.05f && peak<=1,"synthesized samples in range");
       }
       return bad?2:0;
+    }
+    if (only == "crash") {  // what is left of a car after a pole, a wall, another car's side, and a blow from the right
+      quick = true; calm(); gEnv.hour = 15;
+      const vec3 here = hero.p;
+      auto run = [&](const std::string &n, vec3 to, vec3 d, float v, int kind, float back, float off) {
+        const vec3 s = cross(d, vec3{0, 1, 0});
+        vec3 p = to - d * (VEH[kind].half.x + back) + s * off;
+        p.y = W.ground(p.x, p.z, to.y + .6f).y + .05f;
+        player.toFoot(p - d * 9.f + s * 5.f, 0);
+        const int id = cars.spawn(kind, p, atan2f(d.z, d.x), VM_SIM);
+        if (id < 0) return check(false, "car for the crash");
+        step(6);
+        auto &c = cars.v[id];
+        c.v = d * v;
+        step(150);
+        auto pic = [&](const char *w_, vec3 l, vec3 at, float fov) {
+          View q;
+          q.eye = c.at(l), q.at = c.at(at), q.fov = fov;
+          if (q.eye.y < c.p.y + .4f) q.eye.y = c.p.y + .4f;
+          for (int i = 0; i < 6; i++) game.draw(q, 1.f / 60, fb, w, h, 1, false), done();
+          png(dir + "/" + n + w_ + ".png");
+        };
+        const vec3 e = VEH[kind].half;
+        if (n[0] == 'w') c.v = d * -4.5f, step(70);  // back from the wall to see the front
+        pic("a", {e.x + 1.9f, 1.5f, 1.7f}, {e.x * .5f, .7f, 0}, .85f);
+        pic("b", {-1.2f, 1.45f, -3.6f}, {.5f, .7f, 0}, .85f);
+        if (n[0] == 'p') c.v = d * -4.f, step(50), pic("d", {e.x + 1.5f, 3.1f, .3f}, {e.x * .7f, .5f, 0}, .85f), pic("e", {e.x + 2.6f, 1.1f, 1.1f}, {e.x * .6f, .6f, 0}, .75f);  // backed off, the notch lies open
+        pic("c", {e.x * .55f, 1.75f, -.9f}, {.3f, 1.05f, .1f}, .75f);
+        fprintf(stderr, "%s: health %.2f loose %x broken %x nose %.2f m in\n", n.c_str(), c.health, c.loose, c.broken, -latticeAt(c.s(), c.d, {e.x, c.s().cy, 0}).x);
+        if (n[0] == 'p') check(c.d[LN].z > .1f && c.d[LN].z < .47f && fabsf(cutRoom(c.d, {c.d[LN].x, 0, c.d[LN].y}, {1, 0, 0}) - c.d[LN].z) < .001f, "a post leaves a notch in the nose, and fits into it");
+        fprintf(stderr, "  notches %.2f %.2f %.2f m\n", c.d[LN].z, c.d[LN + 2].z, c.d[LN + 4].z);
+        cars.remove(id);
+      };
+      int pole = -1;
+      float best = 1e9f;
+      for (int i = 0; i < (int)W.sol.size(); i++) {
+        const Solid &q = W.sol[i];
+        const vec3 c{q.cx, here.y, q.cz};
+        if (q.hx > .16f || q.hz > .16f || std::max(q.ya, q.yb) - here.y < 2.5f || q.y0 > here.y + .4f) continue;
+        for (int k = 0; k < 4; k++) {
+          const vec3 d = yawDir(k * PI / 2), from = c - d * 9.f + vec3{0, .7f, 0}, side = cross(d, vec3{0, 1, 0});
+          if (W.ray(from, d, 8.5f) < 8.5f || W.ray(from + side * 1.1f, d, 10.5f) < 10.5f || W.ray(from - side * 1.1f, d, 10.5f) < 10.5f) continue;
+          if (carsRay(from, d, 9) < 9 || len(c - here) > best) continue;
+          best = len(c - here), pole = i * 4 + k;
+        }
+      }
+      check(pole >= 0, "a pole with a free way to it");
+      if (pole >= 0) {
+        const vec3 c{W.sol[pole / 4].cx, here.y, W.sol[pole / 4].cz}, d = yawDir(pole % 4 * PI / 2);
+        run("pole", c, d, 13, VK_SEDAN, 4.f, .15f), run("pole2", c, d, 20, VK_CIVIC, 5.f, -.5f);
+      }
+      // a house front across the street with nothing before it
+      vec3 d{0, 0, 1}, p = here;
+      best = 1e9f;
+      for (int i = -30; i <= 30; i++)
+        for (int k = 0; k < 4; k++) {
+          const vec3 q = yawDir(k * PI / 2), s = cross(q, vec3{0, 1, 0}), o = here + s * (i * 1.7f) + vec3{0, .7f, 0};
+          int who = -1;
+          const float t = W.ray(o, q, 34, true, &who);
+          if (who < 0 || t > 33 || t < 9 || W.sol[who].prop >= 0 || W.sol[who].top(0) < 5 || len(o + q * t - here) > best) continue;
+          if (fabsf(W.ray(o + s * 1.f, q, 34) - t) > .05f || fabsf(W.ray(o - s * 1.f, q, 34) - t) > .05f || carsRay(o, q, t) < t) continue;
+          best = len(o + q * t - here), p = o + q * t, d = q;
+        }
+      run("wall", p, d, 11, VK_SEDAN, 3.f, 0);
+      run("wall2", p, d, 17, VK_CIVIC, 3.f, 0);
+      return bad ? 2 : 0;
+    }
+    if (only == "stance") {  // low, landing, turning on the spot, the walk from in front and round a bend, a real wall
+      quick = true; calm(); gEnv.hour = 14;
+      fps.on = false;
+      const vec3 at = hero.p;
+      const float yaw = hero.yaw;
+      auto pic = [&](const std::string &n, vec3 from, float up = 1.1f) {
+        View v;
+        v.eye = hero.p + from + vec3{0, up, 0}, v.at = hero.p + vec3{0, .85f, 0}, v.fov = .8f;
+        game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+        png(dir + "/" + n + ".png");
+      };
+      const vec3 F = yawDir(yaw), side = cross(F, vec3{0, 1, 0});
+      float slip = 0;
+      vec3 foot[2];
+      bool down[2] = {};
+      auto planted = [&](bool from) {  // how far a foot on the ground moves in a frame
+        for (int q = 0; q < 2; q++) {
+          const vec3 a = player.sk.j[q ? J_SOR : J_SOL];
+          const bool d = a.y < hero.p.y + .012f;
+          if (from && d && down[q]) slip = std::max(slip, len(flat(a - foot[q])));
+          down[q] = d, foot[q] = a;
+        }
+      };
+      player.toFoot(at, yaw), step(30);
+      hold_(K_X, true);
+      for (int i = 0; i < 6; i++) step(5), pic("d" + std::to_string(i), side * -2.8f);
+      step(20);
+      hold_(K_UP, true), step(40);
+      for (int i = 0; i < 40; i++) {
+        step(1), planted(i > 0);
+        if (i % 5 == 0) pic("s" + std::to_string(i / 5), side * -2.8f);
+      }
+      printf("low walk: planted foot moves %.4f m a frame at %.2f m/s\n", slip, len(hero.v));
+      check(slip < .012f, "low walk holds its feet");
+      hold_(K_UP, false), hold_(K_X, false), step(60);
+      player.toFoot(at, yaw), step(20);
+      player.landed(7.f);
+      for (int i = 0; i < 8; i++) step(5), pic("l" + std::to_string(i), side * -2.8f);
+      step(60);
+      // turning: his body goes round at once, his feet after it
+      slip = 0;
+      for (int i = 0; i < 48; i++) {
+        hero.yaw = wrapPi(yaw + 1.9f * sat(i / 40.f));
+        step(1), planted(i > 0);
+        if (i % 6 == 0) pic("t" + std::to_string(i / 6), F * 2.8f);
+      }
+      float left = 0;
+      for (int q = 0; q < 2; q++) left = std::max(left, fabsf(wrapPi(player.footing.yaw[q] - hero.yaw)));
+      printf("turning: planted foot moves %.4f m a frame, %.2f rad behind at the end\n", slip, left);
+      check(slip < .012f && left < .56f, "his feet step round after him");
+      for (int run = 0; run < 2; run++) {  // from in front; round a bend
+        player.toFoot(at, yaw), step(10);
+        hold_(K_UP, true), hold_(K_MANUAL, run), step(50);
+        for (int i = 0; i < 8; i++) {
+          if (i == 4) hold_(K_RIGHT, true), step(12);
+          step(5), pic(std::string(run ? "r" : "w") + std::to_string(i), yawDir(hero.yaw) * 3.2f);
+        }
+        hold_(K_UP, false), hold_(K_RIGHT, false), hold_(K_MANUAL, false), step(60);
+      }
+      // over the first few walls and ledges of the town itself
+      int over = 0, up = 0;
+      for (int gx = -40; gx <= 40 && over + up < 4; gx++)
+        for (int gz = -40; gz <= 40 && over + up < 4; gz++) {
+          const vec3 p{at.x + gx * 2.3f, 0, at.z + gz * 2.3f};
+          const Ground g = W.ground(p.x, p.z, at.y + .5f);
+          if (fabsf(g.y - at.y) > .4f) continue;
+          for (int d = 0; d < 4; d++) {
+            const float y = d * PI / 2;
+            vec3 z;
+            const vec3 b{p.x, g.y, p.z};
+            vec3 b_ = b;
+            if (W.collide(b_, .3f, .3f, 1.7f, z)) break;
+            hero.p = b;
+            Player::Ledge l;
+            if (!player.findLedge(yawDir(y), 1.2f, 1.5f, l) || l.car >= 0 || l.h < .55f || (l.over ? over : up) >= 2) continue;
+            player.toFoot(b, y), step(6);
+            if (!player.findLedge(yawDir(y), 1.2f, 1.5f, l)) continue;
+            player.startClimb(l);
+            if (!player.recorded) continue;
+            const std::string n = l.over ? "wv" + std::to_string(over++) : "wc" + std::to_string(up++);
+            const vec3 s = cross(yawDir(y), vec3{0, 1, 0}), c = l.edge;
+            const int k = (int)ceilf(player.actD * 60);
+            for (int i = 0; i < k; i++) {
+              if (i % std::max(1, k / 6) == 0 && i / std::max(1, k / 6) < 6) {
+                View v;
+                v.eye = c - s * 3.2f - yawDir(y) * .6f + vec3{0, .9f, 0}, v.at = c + vec3{0, .1f, 0}, v.fov = .8f;
+                game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+                png(dir + "/" + n + std::to_string(i / std::max(1, k / 6)) + ".png");
+              }
+              step(1);
+            }
+            step(30);
+            printf("%s at %.1f %.1f, %.2f m high, ends %.2f above\n", n.c_str(), c.x, c.z, l.h, hero.p.y - b.y);
+            break;
+          }
+        }
+      check(over + up > 0, "walls of the town are crossed");
+      fps.on = true;
+      return bad ? 2 : 0;
+    }
+    if (only == "cross") {  // over a low wall and up onto a ledge, seen from the side
+      quick = true; calm(); gEnv.hour = 14;
+      const vec3 at = hero.p;
+      fps.on = false;
+      const float yaw = hero.yaw;
+      const vec3 F = yawDir(yaw), side = cross(F, vec3{0, 1, 0});
+      for (int k = 0; k < 4; k++) {
+        const float hi = k == 0 ? .9f : k == 1 ? 1.2f : k == 2 ? .7f : 1.4f;
+        player.toFoot(at, yaw), step(20);
+        Player::Ledge l;
+        l.n = F * -1.f, l.h = hi, l.over = k < 2;
+        l.edge = hero.p + F * .85f + vec3{0, hi, 0};
+        l.land = l.over ? l.edge + F * .62f - vec3{0, hi, 0} : l.edge + F * .98f;
+        const vec3 from = hero.p;
+        player.startClimb(l);
+        player.lg.land = l.land;
+        const int n = (int)ceilf(player.actD * 60);
+        float jump = 0, slip = 0, reach = 0;
+        vec3 was = hero.p, foot[2];
+        bool down[2] = {};
+        for (int i = 0; i < n; i++) {
+          step(1);
+          if (player.act != Player::A_VAULT && player.act != Player::A_CLIMB) break;
+          jump = std::max(jump, len(hero.p - was)), was = hero.p;
+          const BodyIn b = player.standing(0);
+          for (int q = 0; q < 2; q++) {
+            const vec3 a = q ? b.anR : b.anL;
+            const float over = a.y - ANKLE - (dot(a - l.edge, F) > -.05f && !l.over ? l.edge.y : from.y);
+            if (over < .02f && down[q]) slip = std::max(slip, len(flat(a - foot[q])));
+            down[q] = over < .02f, foot[q] = a;
+            const float held = player.cx.hold(q, lerp(player.cx.from, player.cx.to, player.actT / player.actD));
+            if (held > .99f) reach = std::max(reach, len(player.sk.j[q ? J_HAR : J_HAL] - l.edge) - .45f);
+          }
+          if (i % std::max(1, n / 8) == 0 && i / std::max(1, n / 8) < 8) {
+            View v;
+            v.eye = l.edge - side * 3.4f + vec3{0, 1.1f - hi, 0}, v.at = l.edge + vec3{0, .75f - hi, 0}, v.fov = .8f;
+            game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+            png(dir + "/x" + std::to_string(k) + std::to_string(i / std::max(1, n / 8)) + ".png");
+          }
+        }
+        printf("crossing %d: %.2f s, %.3f m most in a step, planted foot moves %.3f m, hand %.3f m short\n", k, n / 60.f, jump, slip, reach);
+        check(jump < .16f && slip < .06f && reach < .05f, "recorded crossing holds its contacts");
+      }
+      fps.on = true;
+      return bad ? 2 : 0;
     }
     if(only=="climb"){
       using namespace Ridge;
@@ -294,6 +838,12 @@ int main(int argc, char **argv) {
       check(access>=3,"parked cars at the houses");
       vec2 a=route(2,75),b=route(2,118);
       move({a.x,height(a.x,a.y)+.08f,a.y},-PI/2);
+      int w = 0;
+      for (vec2 q : {vec2{-1694, 926}, vec2{-1493, 1055}, vec2{-1800, gate - 120}, vec2{-1430, gate - 60}}) {  // among the trees, by day
+        const float y = terrainY(q.x, q.y);
+        move({q.x, y + .08f, q.y}, 0);
+        pic(("forest" + std::to_string(w++)).c_str(), {q.x, y + 1.65f, q.y}, {q.x + 20, y + .9f, q.y + 9});
+      }
       pic("country",{a.x,height(a.x,a.y)+1.55f,a.y},{b.x,height(b.x,b.y)+.84f,b.y});
       return bad?2:0;
     }
@@ -314,6 +864,22 @@ int main(int argc, char **argv) {
       cars.v[next].wrecked=true;
       tick();
       check(n.cover!=next && n.cover!=first,"abandons wreck too");
+      cars.v[first].on=cars.v[next].on=false;
+      n.on=false;
+      const int g[2]={police.person(AR_COP,hero.p+vec3{10,0,-1},PI,WP_PISTOL),police.person(AR_COP,hero.p+vec3{10,0,1},PI,WP_PISTOL)};
+      if(g[0]<0 || g[1]<0) return 2;
+      const vec3 from=norm(flat(police.a[g[0]].p-hero.p));
+      police.flanker=-1; police.flankT=0;
+      int who=-1, most=0; float way=1;
+      for(int i=0;i<360;++i) {
+        police.shooters=1;  // somebody keeps him busy
+        for(int q:g) { Actor &u=police.a[q]; u.sees=true; u.job=Actor::HUNT; u.fire=3; police.shootout(q,hero.p,len(u.p-hero.p),1.f/60); }
+        if(police.flanker>=0) who=police.flanker, ++most;
+        if(who>=0) way=std::min(way,dot(from,norm(flat(police.a[who].p-hero.p))));
+      }
+      fprintf(stderr,"flank: who %d, %d ticks, cos %.2f\n",who,most,way);
+      check(who==g[0] || who==g[1],"one man goes round him");
+      check(way<.6f,"and really gets to his side");
       return bad?2:0;
     }
     if (only=="chase") {
@@ -743,6 +1309,40 @@ int main(int argc, char **argv) {
       }
       return bad?2:0;
     }
+    if (only == "nade") {  // the weapon wheel, the throw in single pictures, and what it does by day, at dusk and at night
+      quick = true, calm(), police.clear(), step(30);
+      auto pic = [&](const std::string &n) { quick = false, step(1), png(dir + "/" + n + ".png"), quick = true; };
+      {  // the strip of keys with a controller connected
+        Held held;
+        PadState p;
+        p.on = true, hero.weapon = WP_PISTOL, padPlay.step(p, 1 / 60.f, game.in, held), step(20), pic("pad-foot");
+        p.on = false, padPlay.step(p, 1 / 60.f, game.in, held);
+      }
+      hold_(K_HELP, true), step(14), game.in.mx = 80, game.in.my = 40, step(8), pic("wheel"), hold_(K_HELP, false), step(40);
+      auto series = [&](const std::string &n, int gap) {
+        hero.nades = 5, press(K_THROW);
+        for (int i = 0; i < 6; i++) step(gap), pic(n + char('a' + i));
+        step(200), W.restore({}), hero.hp = 1, hero.heat = 0, police.clear();
+      };
+      for (int w : {WP_PISTOL, WP_RIFLE, WP_FISTS}) hero.weapon = w, step(60), series("throw" + std::to_string(w), 5);
+      fps.on = false, hero.weapon = WP_PISTOL, step(60), mcam.yaw = .9f, step(20), series("out", 5), fps.on = true, mcam.yaw = 0, step(60);
+      int k = 0;
+      for (float hour : {14.f, 18.9f, 23.f}) {
+        gEnv.hour = hour, player.toFoot({-33, 0, -1}, 0), mcam.yaw = 0, mcam.pitch = .02f, hero.hp = 1, step(90);
+        auto &n = player.nades[0];
+        n = {}, n.on = true, n.p = hero.p + vec3{17, .1f, 1}, n.t = Player::FUSE - .02f;
+        const std::string b = "boom" + std::to_string(k++);
+        step(1);
+        int at = 0, i = 0;
+        for (int f : {1, 3, 10, 20, 40, 90}) step(f - at - 1), pic(b + char('a' + i++)), at = f;
+        step(260), W.restore({}), hero.heat = 0, police.clear();
+      }
+      gEnv.hour = 14;
+      const int id = cars.spawn(VK_SEDAN, {-30, .1f, 0}, 0, VM_SIM);
+      cars.v[id].driver = DR_NONE, player.enter(id), step(30);
+      for (int m : {0, 3}) mcam.mode = cam.mode = m, step(20), mcam.yaw = m ? -.5f : 1.f, step(4), series(m ? "cockpit" : "car", 5);
+      return bad ? 2 : 0;
+    }
     if (only=="drive") {
       for (auto &c : cars.v) if(c.on && c.driver<=0 && c.s().cls==VC_CAR && !c.wrecked && len(c.p-hero.p)<35) {
         player.enter(c.id); hero.weapon=WP_PISTOL; step(20);
@@ -775,11 +1375,22 @@ int main(int argc, char **argv) {
       return 0;
     }
     if (only == "grip") {  // the hands on the weapons from all around
-      for (int w : {K_3, K_4, K_6, K_7, K_2, K_1}) {
+      for (int w = 0; w < WP_N; w++) hero.has[w] = true, hero.ammo[w] = std::max(hero.ammo[w], 40);
+      for (int w : {K_3, K_4, K_6, K_7, K_8, K_9, K_2, K_1}) {
         press(w), step(45);
-        for (int i = 0; i < 6; i++) around("g" + std::to_string(w == K_3 ? 0 : w == K_4 ? 1 : w == K_6 ? 4 : w == K_7 ? 5 : w == K_2 ? 2 : 3) + std::to_string(i), SIDES[i], {.38f, -.15f, .08f}, 1);
+        for (int i = 0; i < 6; i++) around("g" + std::to_string(w == K_3 ? 0 : w == K_4 ? 1 : w == K_6 ? 4 : w == K_7 ? 5 : w == K_8 ? 6 : w == K_9 ? 7 : w == K_2 ? 2 : 3) + std::to_string(i), SIDES[i], {.38f, -.15f, .08f}, 1);
       }
-      return 0;
+      for (int w : {K_8, K_9}) {  // the two heavy ones as the player sees them
+        const std::string n = w == K_8 ? "mg" : "rpg";
+        press(w), step(70), quick = false, step(1), png(dir + "/" + n + "-hip.png"), hold_(K_AIM, true), step(40), quick = false, step(1), png(dir + "/" + n + "-aim.png"), hold_(K_AIM, false), step(30);
+      }
+      for (int w : {WP_PISTOL, WP_SMG, WP_RIFLE, WP_SHOTGUN, WP_MG, WP_RPG})
+        for (int k = 0; k < 2; k++) {
+          const auto &f = viewmodel.fit[w][k];
+          printf("weapon %d %s hand: %.1f mm inside, palm %.1f mm off\n", w, k ? "right" : "left", f.inside * 1000, f.away * 1000);
+          check(f.done && f.inside < .004f && fabsf(f.away) < .004f, "the fingers lie on the weapon, not in it");
+        }
+      return bad ? 2 : 0;
     }
     if (only == "reload") {  // empty pistol and SMG: the other hand fetches a magazine and works the slide, as he sees it and from his left
       calm();
@@ -792,6 +1403,8 @@ int main(int argc, char **argv) {
           const std::string n = std::string(w == WP_PISTOL ? "p" : "s") + (i < 10 ? "0" : "") + std::to_string(i);
           around(n, {}, {}, 1), around(n + "l", {1.3f, .1f}, {.38f, -.10f, .04f}, 1.2f);
         }
+        printf("magazine %d: %.1f mm in, palm %.1f mm off\n", w, viewmodel.fit[w][2].inside * 1000, viewmodel.fit[w][2].away * 1000);
+        check(viewmodel.fit[w][2].done && viewmodel.fit[w][2].inside < .004f && fabsf(viewmodel.fit[w][2].away) < .004f, "the hand holds the magazine");
         check(T > 1.7f, "an empty weapon takes longer");
         while (fps.reloadT > 0) step(1);
         check(fps.mag[w] == Fps::cap(w), "full again");
@@ -826,6 +1439,21 @@ int main(int argc, char **argv) {
       step(40);
       fps.mag[WP_SHOTGUN] = 3, press(K_RESET);
       for (int i = 0; i < 12; i++) step(6), pic(std::string("5load") + char('a' + i)), around(std::string("6loadleft") + char('a' + i), {1.0f, -.35f}, {.36f, -.14f, .08f}, 1.2f);
+      return 0;
+    }
+    if (only == "flash") {  // what a shot lights up at night beside a wall: the picture before it (0) and the three after it, per weapon
+      calm(), mcam.yaw = 0, gEnv.hour = 23.5f;
+      float best = 1e9f, yaw = 0;
+      for (float y = 0; y < TAU; y += .1f)
+        if (const float t = W.ray(hero.p + vec3{0, 1.5f, 0}, yawDir(y), 60); t < best) best = t, yaw = y;
+      player.toFoot(hero.p + yawDir(yaw) * (best - 1.6f), yaw - 1.1f), mcam.yaw = yaw - 1.1f, step(30);
+      for (int w : {WP_PISTOL, WP_SMG, WP_SHOTGUN, WP_RIFLE}) {
+        hero.has[w] = true, hero.ammo[w] = 60, hero.weapon = w, step(60);
+        const std::string n = dir + "/flash" + std::to_string(w);
+        png(n + "0.png"), game.in.hit[K_FIRE] = game.in.down[K_FIRE] = true;
+        for (int i = 1; i < 4; i++) step(1), png(n + std::to_string(i) + ".png");
+        game.in.down[K_FIRE] = false, step(60), hero.heat = 0, police.clear();
+      }
       return 0;
     }
     if (only == "splash") {  // somebody in front of a wall
@@ -1312,6 +1940,19 @@ int main(int argc, char **argv) {
     };
     auto tap = [&](int b) { p.b[b] = true, run(2), p.b[b] = false, run(2); };
     calm();
+    gPad = false, run(1);
+    check(gPad && ink.mark("F") == "Y" && ink.mark("P") == "MENU", "connected and not touched yet: the prompts already show the buttons");
+    {
+      const float was[]={R.scale,R.gpuMs,R.budget}; const int calm=R.calm; const bool lite=R.lite, bare=R.bare;
+      auto settle=[&](float full){ for(int n=0;n<200;n++) R.gpuMs=full*R.scale*R.scale, R.pace(); return R.scale; };
+      R.budget=13.5f; R.lite=true; R.bare=false; R.scale=1; R.frugal=true;
+      check(settle(13)<1 && R.scale>=.7999f && settle(16)>=.7999f && !R.bare,"on battery the picture gets cheaper, but stays sharp");
+      check(settle(30)<.7f,"a graphics chip that cannot keep up still goes lower");
+      check(!R.bare && (settle(80), R.bare),"light cones and reflections go last");
+      R.scale=1; R.bare=false; R.frugal=false;
+      check(settle(13)==1,"at the socket the picture stays whole");
+      R.scale=was[0]; R.gpuMs=was[1]; R.budget=was[2]; R.calm=calm; R.lite=lite; R.bare=bare;
+    }
     player.toFoot({-33, 0, -1}, 0), mcam.yaw = 0, mcam.pitch = 0, run(30);
     vec3 q = hero.p;
     p.ly = .55f, run(60);
@@ -1379,6 +2020,7 @@ int main(int argc, char **argv) {
       const int w0 = hero.weapon;
       tap(PB_X), run(6);
       check(rbHand && hero.weapon != w0, "car: RB pulls the handbrake and X switches drive-by weapon");
+      check(ModeCam::driftShare(.2f) < .13f && ModeCam::driftShare(1) > .75f && ModeCam::driftShare(-1) == -ModeCam::driftShare(1), "a strong drift shows the flank of the car, a small slip leaves the view calm");
       p.b[PB_L3] = p.b[PB_R3] = true, run(2);
       p.b[PB_L3] = p.b[PB_R3] = false, run(4);
       const bool photoUp = game.photo.on;
@@ -1617,6 +2259,66 @@ int main(int argc, char **argv) {
     fprintf(stderr, "aside %d frozen %d leap %d roll %d\n", step_, freeze, leap, roll);
     check(step_ > 90 && freeze > 20 && leap > 20 && roll > 0 && roll < 20, "people dodge like people");
   }
+  {  // the recorded gait: a planted foot stays where it is, legs and arms are never pulled longer than they are
+    float slip = 0, sunk = 0, jump = 0, reach = 0;
+    for (float v : {1.35f, 1.6f, 2.4f, 3.2f, 5.f, 7.f}) {  // 1.6: down low
+      Look L;
+      const bool slow = v < 1.5f, low = !slow && v < 2.1f;
+      const float cyc = slow ? TAU / 4.75f : strideOf(v);
+      const int N = 240;
+      Skel was;
+      const float s0 = slip, u0 = sunk, j0 = jump, r0 = reach;
+      slip = sunk = jump = reach = 0;
+      for (int i = 0; i <= 2 * N; i++) {
+        const float z = cyc * i / N;
+        Move m;
+        m.phase = TAU * i / N, m.speed = v, m.low = low ? .9f : 0;
+        const vec3 at = yawDir(0) * z;
+        const Skel k = slow ? walkSkel(at, 0, m.phase, v, 0, 0, false, L, 1) : solveBody(moveBody(at, 0, m, L, 0));
+        for (int q = 0; q < 2; q++) {
+          const int so = q ? J_SOR : J_SOL, to = q ? J_TOER : J_TOEL, h = q ? J_HIPR : J_HIPL, sh = q ? J_SHR : J_SHL;
+          const float c = float((i + (q ? 0 : N / 2)) % N) / N, sole = k.j[so].y, toe = k.j[to].y;
+          sunk = std::max(sunk, std::max(-sole, .02f - toe));
+          if (i && c > .06f && c < (v < 2 ? .26f : .10f) && was.j[so].y < .015f && sole < .015f) slip = std::max(slip, len(flat(k.j[so] - was.j[so])) * N / cyc);
+          if (i) jump = std::max(jump, len(k.j[h + 2] - was.j[h + 2]) * N / cyc);
+          reach = std::max(reach, std::max(len(k.j[h + 2] - k.j[h]) - THIGH - SHIN, len(k.j[sh + 2] - k.j[sh]) - UARM - FARM));
+        }
+        was = k;
+      }
+      fprintf(stderr, "  gait at %.2f: slip %.3f sunk %.3f foot %.2f reach %.4f\n", v, slip, sunk, jump, reach);
+      slip = std::max(slip, s0), sunk = std::max(sunk, u0), jump = std::max(jump, j0), reach = std::max(reach, r0);
+    }
+    fprintf(stderr, "gait: slip %.3f of the speed, sunk %.3f m, fastest foot %.2f, overreach %.4f m\n", slip, sunk, jump, reach);
+    check(slip < .25f && sunk < .03f && jump < 5.6f &&  // down low a foot stands for two thirds of the cycle and has to hurry the more
+               reach < .012f, "recorded gait: planted feet hold, nothing stretches");
+  }
+  {  // sideways and backwards with a gun up: shorter steps, and the planted foot still holds
+    const float yaw = hero.yaw;
+    const vec3 hv = player.hv;
+    const bool aim = player.aiming;
+    player.runBend.reset(), hero.yaw = 0, player.aiming = true;
+    float slip = 0, least = 1, ahead = 0;
+    for (float dir : {0.f, 1.57f, -1.57f, 2.4f, PI}) {
+      const float v = 2.8f;
+      player.hv = yawDir(dir) * v;
+      const float cut = player.cutShort(), cyc = player.stepLen(v);
+      if (dir == 0) ahead = cut;
+      else least = std::min(least, cut);
+      Skel was;
+      for (int i = 0; i <= 240; i++) {
+        Move m;
+        m.phase = TAU * i / 240, m.speed = v, m.dir = dir, m.bendShort = cut;
+        const Skel k = solveBody(moveBody(yawDir(dir) * (cyc * i / 240), 0, m, Look(), 0));
+        const float c = i / 240.f;
+        if (i && k.j[J_SOR].y < .012f && was.j[J_SOR].y < .012f && (fabsf(dir) > 1.95f ? c > .92f && c < .98f : c > .04f && c < .10f))
+          slip = std::max(slip, len(flat(k.j[J_SOR] - was.j[J_SOR])) * 240 / cyc);
+        was = k;
+      }
+    }
+    player.hv = hv, hero.yaw = yaw, player.aiming = aim;
+    fprintf(stderr, "side step: slip %.3f, shorter by %.2f (ahead %.2f)\n", slip, least, ahead);
+    check(slip < .30f && least > .18f && ahead < .01f, "side and back steps are shorter and hold the ground");
+  }
   {
     auto expression=expressionOf(NpcS{},0.f);
     NpcS x; x.talk=.5f; x.react=1;
@@ -1641,6 +2343,30 @@ int main(int argc, char **argv) {
     check(fabsf(base-rest)<.1f && wheelLoad(rest,travel,height,height,-.5f,12,1)<base &&
           wheelLoad(rest,travel,height,height,.5f,12,1)>base &&
           wheelLoad(rest,travel,.275f,height,5,20,1)<=6*rest,"wheel load: static ride height, compression, rebound, stop");
+    {  // Komorebi brush tyre & soft-deadzone steering checks
+      float fx0 = 0, fy0 = 0, u0 = 0, fx1 = 0, fy1 = 0, u1 = 0, fx2 = 0, fy2 = 0, u2 = 0;
+      komorebiTyre(.08f, 0.f, 1000.f, .16f, .16f, .72f, 1.45f, fx0, fy0, u0);
+      komorebiTyre(.16f, 0.f, 1000.f, .16f, .16f, .72f, 1.45f, fx1, fy1, u1);
+      komorebiTyre(.32f, 0.f, 1000.f, .16f, .16f, .72f, 1.45f, fx2, fy2, u2);
+      check(fx0 > 800.f && fabsf(fx1 - 1000.f) < 1.f && fx2 < fx1 && fx2 > 720.f && komorebiBeyond(.04f, .05f) == 0.f && komorebiBeyond(.15f, .05f) > .04f,
+            "komorebi brush tyre peaks at k=1, drops smoothly in slide, and beyond() has soft deadzone");
+    }
+    {  // Stride procedural gait style & curved running bend checks
+      Look femL{}, copL{};
+      femL.fem = true;
+      copL.wear = WR_BADGE;
+      const StrideStyle sf = strideStyleFor(femL, 7), sc = strideStyleFor(copL, 7);
+      StrideBend sb;
+      for (int i = 0; i < 30; i++) sb.update(1.f / 60.f, 1.4f, 6.2f, true);
+      check(sf.sway > sc.sway && sf.stance < sc.stance && sc.posture < 0.f && sb.roll() > .12f && sb.shorter > .04f && sb.gaze() > .08f,
+            "stride gait styles differentiate posture/stance/sway and running bend leans into turns");
+    }
+    {  // RallyBench aquaplaning check: zero on dry/slow roads, active at high speed on wet road puddles
+      float peakAqua = 0.f;
+      for (int i = 0; i < 40; i++) peakAqua = std::max(peakAqua, rallyAquaplane(i * 4.f, i * 3.f, SF_ASPHALT, .95f, 28.f));
+      check(rallyAquaplane(0.f, 0.f, SF_ASPHALT, .2f, 28.f) == 0.f && rallyAquaplane(0.f, 0.f, SF_ASPHALT, 1.f, 8.f) == 0.f && peakAqua > .35f,
+            "rallybench aquaplaning triggers only at speed in wet road puddles");
+    }
     Fps f;
     Rng r(166);
     f.fired(true,0,r); float first=f.impulseSide;
@@ -1692,16 +2418,16 @@ int main(int argc, char **argv) {
     vic1.hp = 1.f;
     const bool savedBlood = fx.bloodOn;
     fx.bloodOn = false;
-    aimAt(vic1.p + vec3{0, 1.62f, 0});
+    aimAt(walkSkel(vic1.p, vic1.yaw, vic1.phase, 0, 0, 0, false, vic1.look, vic1.id).j[J_HEAD]);
     press(K_FIRE);
     step(4);
     const uint8_t maskOff = gBodies.severedMask(vic1.id);
     step(75);
     place(2.4f, 0);
     auto &vic2 = life.npc[0];
-    vic2.id += 99, vic2.hp = 1.f;
+    vic2.id += 99, vic2.hp = 1.f, step(1);
     fx.bloodOn = true;
-    aimAt(vic2.p + vec3{0, 1.62f, 0});
+    aimAt(walkSkel(vic2.p, vic2.yaw, vic2.phase, 0, 0, 0, false, vic2.look, vic2.id).j[J_HEAD]);
     press(K_FIRE);
     step(4);
     const uint8_t maskOn = gBodies.severedMask(vic2.id);
@@ -1726,6 +2452,222 @@ int main(int argc, char **argv) {
     }
     hold_(K_UP, false), hold_(K_MANUAL, false);
     check(knocked, "sprinting straight into a pedestrian knocks them down");
+
+    // The weapon wheel: short, held, and how slow the street gets
+    calm();
+    player.toFoot({-33, 0, -1}, 0), mcam.yaw = 0, mcam.pitch = 0, step(15);
+    press(K_3), step(30), press(K_7), step(30);
+    hold_(K_HELP, true), step(4), hold_(K_HELP, false), step(30);
+    check(hero.weapon == WP_PISTOL && !gWheel.open, "TAB tapped: the weapon before");
+    hold_(K_HELP, true), step(24);
+    const bool wheelUp = gWheel.open;
+    const float t0 = gTime, yaw0 = mcam.yaw;
+    const int had = hero.ammo[WP_PISTOL];
+    hold_(K_FIRE, true), step(60), hold_(K_FIRE, false);
+    check(wheelUp && gTime - t0 > .12f && gTime - t0 < .30f, "TAB held: the wheel opens and the street runs at a fifth");
+    game.in.mx = 200, step(1), game.in.my = 200, step(1);
+    check(gWheel.sel == WP_SMG && mcam.yaw == yaw0 && hero.ammo[WP_PISTOL] == had, "the mouse picks a weapon, the head stays still and nothing fires");
+    hold_(K_HELP, false), step(40);
+    check(hero.weapon == WP_SMG && !gWheel.open && gPace.wheel == 0, "let go: the weapon is in his hand and time runs again");
+
+    // Grenades: thrown, bounced, burnt down; what stands next to them suffers
+    player.toFoot({-33, 0, -1}, 0), mcam.yaw = 0, mcam.pitch = 0, step(20);
+    hero.nades = 3, hero.heat = 0;
+    place(17, 0);
+    life.npc[0].hp = 1, life.npc[0].rag = -1, life.npc[0].mode = Life::M_STAND;
+    press(K_THROW), step(10);
+    const bool inHand = !player.tossed && hero.nades == 2 && player.throwing();
+    step(14);
+    int live = 0, hops = 0;
+    for (auto &n : player.nades) live += n.on;
+    float far = 0;
+    bool through = false;
+    for (int i = 0; i < 128; i++) {
+      step(1);
+      for (auto &n : player.nades)
+        if (n.on) far = std::max(far, len(n.p - hero.p)), hops = std::max(hops, n.bounced), through |= n.p.y < W.ground(n.p.x, n.p.z, n.p.y + .4f).y - .05f;
+    }
+    check(inHand && live == 1, "G: the pin, then it leaves the hand");
+    check(hops > 0 && far > 9 && far < 40 && !through, "it flies in an arc and bounces on the street");
+    step(20);
+    live = 0;
+    for (auto &n : player.nades) live += n.on;
+    check(!live && (life.npc[0].rag >= 0 || life.npc[0].hp < 1), "the fuse burns down, it goes off, and whoever stood there goes down");
+    hero.nades = 0, step(60), press(K_THROW), step(40);
+    check(player.tossed && hero.nades == 0, "no grenade left: nothing is thrown");
+    police.clear(), hero.heat = 0, hero.hp = 1, W.restore({});
+    {  // out of a moving car, backwards at whoever follows; and on the controller
+      calm();
+      const int a = cars.spawn(VK_SEDAN, {-30, .1f, 0}, 0, VM_SIM), b = cars.spawn(VK_SEDAN, {-44, .1f, 0}, 0, VM_SIM);
+      Vehicle &mine = cars.v[a], &his = cars.v[b];
+      mine.driver = his.driver = DR_NONE;
+      player.enter(a), hero.nades = 4, step(20);
+      Held held;
+      PadState p;
+      p.on = true;
+      auto run = [&](int n) {
+        for (int i = 0; i < n; i++) padPlay.step(p, 1 / 60.f, game.in, held), step(1);
+      };
+      run(10);
+      const int radio = hero.nades;
+      p.b[PB_LB] = true, run(20), p.b[PB_LEFT] = true, run(2), p.b[PB_LEFT] = false;
+      const bool pulled = !player.tossed && hero.nades == radio - 1;
+      mcam.yaw = PI, run(20);
+      p.b[PB_LB] = false;
+      bool out = false;
+      for (auto &n : player.nades) out |= n.on && len(n.p - mine.p) > 1;
+      check(pulled && out && (mine.broken & (1u << VP_GLASS_L | 1u << VP_GLASS_RT)), "LB and the cross to the left: a grenade out of the side window");
+      const float x0 = his.p.x;
+      const uint8_t hurt = his.wrecked;
+      const float v0 = len(his.v);
+      float most = v0;
+      for (int i = 0; i < 190; i++) {
+        mine.v = {std::min(16.f, 4.f + i * .3f), mine.v.y, 0}, run(1), most = std::max(most, len(his.v));
+      }
+      check(!mine.wrecked && !hero.dead && (his.wrecked != hurt || most > 2.5f || fabsf(his.p.x - x0) > .3f), "it stops the car behind and not his own");
+      player.exit(), run(60), player.toFoot({-33, 0, -1}, 0), run(30);
+      mine.on = his.on = false;
+      hero.has[WP_PISTOL] = hero.has[WP_MG] = true, hero.weapon = WP_PISTOL, run(20);
+      p.b[PB_LB] = true, run(16), p.rx = -1, run(6);
+      const int left = gWheel.sel;
+      const float yaw = mcam.yaw;
+      p.rx = 0, run(4), p.b[PB_LB] = false, run(30);
+      check(left == WP_MG && hero.weapon == WP_MG && mcam.yaw == yaw, "LB held and the right stick: the wheel on the controller");
+      p.lt = 1, run(20), hero.nades = 3, hero.ammo[WP_MG] = 100, p.b[PB_LEFT] = true, run(3), p.b[PB_LEFT] = false, run(3);
+      check(!player.tossed && hero.nades == 2 && hero.ammo[WP_MG] == 100, "LT and the cross to the left throws, and does not fill up");
+      p.lt = 0, run(230);
+      p = PadState(), run(2), p.on = false, run(2);
+      police.clear(), hero.heat = 0, hero.hp = 1, W.restore({});
+    }
+
+    {  // a room behind every door: in, up, out on the roof, back, things that break, out again
+      calm();
+      hero.hp = 1, gEnv.hour = 15;
+      player.toFoot({-33, 0, -1}, 0), step(20);
+      Kit::Door door;
+      float best = 1e9f;
+      for (auto &t : W.tile)
+        if (t->state == Tile::LIVE)
+          for (auto &d : t->doors)
+            if (d.what == 'A' && len(d.p - hero.p) < best) best = len(d.p - hero.p), door = d;
+      auto through = [&] {  // the dark lasts until the light of the room is worked out, which takes real time
+        for (int i = 0; i < 2400 && (i < 3 || places.dipT >= 0 || indoors.riding()); i++) usleep(places.dipT >= 0 ? 4000 : 0), step(1);
+        step(5);
+      };
+      const vec3 front_ = door.p + door.n * .5f;
+      player.toFoot(front_, 0), step(10);
+      const std::vector<Solid> before = W.sol;
+      press(K_ACT), through();
+      check(best < 200 && gInside == Indoors::ROOM && indoors.floor == 0 && len(hero.p - indoors.at) < 7, "E at a house door leads into its hall");
+      check(W.ray(indoors.at + vec3{0, 1.5f, 0}, {0, -1, 0}, 4) < 1.6f && W.ray(indoors.at + vec3{0, 1.5f, 0}, indoors.r, 9) < 5, "the hall has a floor and walls");
+      player.toFoot(indoors.lift, 0), step(8);
+      PadState p;
+      p.on = true;
+      Held held;
+      auto run = [&](int n) {
+        for (int i = 0; i < n; i++) padPlay.step(p, 1 / 60.f, game.in, held), step(1);
+      };
+      press(K_ACT), step(3);
+      check(gLift.up && gLift.n == (int)indoors.lv.size() + 1, "the stairs ask for a floor");
+      run(5), p.b[PB_UP] = true, run(2), p.b[PB_UP] = false, run(3), p.b[PB_A] = true, run(2), p.b[PB_A] = false, run(2), through();
+      check(!gLift.up && gInside == Indoors::ROOM && indoors.floor == 1 && hero.p.y > door.p.y + 2.5f, "the cross and A on the controller take him one floor up");
+      p = PadState(), run(2);
+      int glass = -1, chair = -1, wood = -1;
+      for (int i = 0; i < (int)indoors.thing.size(); i++) {
+        const int k = indoors.thing[i].phys;
+        if (k == plans::PH_SHATTER_GLASS) glass = i;
+        if (k == plans::PH_DYNAMIC_TIP) chair = i;
+        if (k == plans::PH_WOOD_PENETRABLE) wood = i;
+      }
+      auto hit = [&](int i, float dmg, float aside = 0) {
+        const Indoors::Thing &t = indoors.thing[i];
+        const float up = t.h.y + .3f;
+        player.bullet(t.c + vec3{t.h.x * aside, up, t.h.z * aside}, {0, -1, 0}, up + .6f, dmg, DR_PLAYER, -1);
+      };
+      auto flying = [] { int n = 0; for (auto &b : debris.b) n += b.on && b.mesh >= DEB_ROOM; return n; };
+      if (glass >= 0) hit(glass, .3f);
+      if (chair >= 0) hit(chair, .5f);
+      if (wood >= 0) hit(wood, .3f, .85f);  // past what stands on it
+      check(glass >= 0 && indoors.thing[glass].gone, "a bottle bursts when it is hit");
+      check(chair >= 0 && indoors.thing[chair].gone && flying() > 0, "a shot chair flies");
+      check(wood >= 0 && !indoors.thing[wood].gone && indoors.thing[wood].hp < 1.4f, "a wooden table takes the first bullet");
+      indoors.blast(indoors.at + vec3{0, .5f, 0}, 9);
+      int left = 0;
+      for (auto &t : indoors.thing) left += !t.gone;
+      step(60);
+      check(left == 0, "an explosion clears the room");
+      player.toFoot(indoors.entry(), 0), step(8), press(K_ACT), step(3);
+      gLift.sel = gLift.n - 1, press(K_ACT);
+      const bool high = indoors.lifted();
+      bool cab = false, shut = false;
+      for (int i = 0; i < 1200 && !(cab && shut) && high; i++) usleep(places.dipT >= 0 ? 4000 : 0), step(1), cab |= indoors.riding() && indoors.on, shut |= cab && indoors.ride.open < .01f;
+      check(cab == high && shut == high, "a high house has a lift with doors that close, a low one has stairs");
+      through();
+      check(gInside < 0 && indoors.roofed && hero.p.y > door.p.y + 8 && W.ground(hero.p.x, hero.p.z, hero.p.y + 1).y > hero.p.y - .6f, "the last button is the roof, and he stands on it");
+      const vec3 up_ = hero.p;
+      {  // whoever was asked up there stays, however far below the street is
+        std::vector<int> g;
+        Indoors::guest(up_ + vec3{1.2f, 0, 0}, 0, 1, g);
+        life.me = up_ - vec3{0, 60, 0};
+        step(130);
+        check(g.size() == 1 && life.npc[g[0]].on && life.npc[g[0]].guest, "guests stay although he came up a long way");
+        if (g.size()) life.drop(g[0]);
+      }
+      press(K_ACT), through();
+      check(gInside == Indoors::ROOM && indoors.floor == (int)indoors.lv.size() - 1, "and back inside on the top floor");
+      player.toFoot(indoors.entry(), 0), step(8), press(K_ACT), step(3);
+      gLift.sel = -1, press(K_ACT), through();
+      check(gInside < 0 && !indoors.on && len(flat(hero.p - front_)) < 2.5f && fabsf(hero.p.y - door.p.y) < 1.5f, "STREET puts him in front of the house again");
+      bool same = true;
+      std::set<int> live;
+      for (auto &c : W.cell) live.insert(c.begin(), c.end());
+      for (int i : live)
+        if (i < (int)before.size() && before[i].tile == W.sol[i].tile && before[i].cx == W.sol[i].cx && before[i].cz == W.sol[i].cz) same &= before[i].y0 == W.sol[i].y0;
+      check(same, "the house is as solid as before");
+      press(K_ACT), through(), hero.hurt(9), step(500);
+      check(gInside < 0 && !indoors.on && !gShopMenu, "dying in there does not leave him in there");
+      hero.dead = false, hero.hp = 1, player.toFoot({-33, 0, -1}, 0), step(30);
+    }
+
+    {  // through the hall of the hotel by car, in at the front and out at the side
+      calm();
+      hero.hp = 1, gEnv.hour = 15;
+      player.toFoot({68, .2f, 6}, PI / 2), W.stream({68, 2, 6}, {0, 0, 1}, true), step(30);
+      int all = 0, glass = 0;
+      for (const Prop &q : W.props) all += q.kind >= PR_HSOFA && !q.broken && len(q.p - Hotel::mid()) < 25;
+      check(all > 45 && indoors.crew.size() > 6, "the hall is furnished and has people in it");
+      const int slot = cars.spawn(VK_SEDAN, {68, .2f, 1}, PI / 2, VM_SIM);
+      check(slot >= 0, "a car for the hotel");
+      Vehicle &c = cars.v[slot];
+      player.enter(slot), step(3);
+      float far_ = 0;
+      bool out = false;
+      for (int i = 0; i < 420 && !out; i++) {
+        const vec3 to = c.p.z < 21 ? vec3{68, 0, 25} : vec3{84, 0, 25};
+        const vec3 e = norm(flat(to - c.p));
+        c.v = {e.x * 9, c.v.y, e.z * 9};
+        c.q = qaxis({0, 1, 0}, -atan2f(e.z, e.x));
+        step(1);
+        far_ = std::max(far_, c.p.z), out = c.p.x > 79;
+      }
+      int left = 0;
+      for (const Prop &q : W.props) left += q.kind >= PR_HSOFA && !q.broken && len(q.p - Hotel::mid()) < 25, glass += q.kind == PR_HGLASS && q.broken;
+      fprintf(stderr, "      %d pieces before, %d after, %d panes gone, he is at %.1f %.1f\n", all, left, glass, c.p.x, c.p.z);
+      check(out && glass >= 2 && left < all - 2, "in through the glass, over the furniture and out on the avenue");
+      player.exit(), step(60), player.toFoot({-60, 0, -1}, 0), step(400);
+      left = 0;
+      for (const Prop &q : W.props) left += q.kind >= PR_HSOFA && !q.broken && len(q.p - Hotel::mid()) < 25;
+      check(left == all, "tidied up once he is far away");
+      player.toFoot({62.6f, .2f, 33.2f}, 0), step(20), press(K_ACT), step(3);
+      check(gLift.up, "the hotel lift asks for a floor");
+      gLift.sel = 2, press(K_ACT);
+      for (int i = 0; i < 2400 && (i < 3 || places.dipT >= 0 || indoors.riding()); i++) usleep(places.dipT >= 0 ? 4000 : 0), step(1);
+      check(gInside == Indoors::ROOM && hero.p.y > 6, "and takes him to a room upstairs");
+      player.toFoot(indoors.entry(), 0), step(8), press(K_ACT), step(3), gLift.sel = 0, press(K_ACT);
+      for (int i = 0; i < 2400 && (i < 3 || places.dipT >= 0 || indoors.riding()); i++) usleep(places.dipT >= 0 ? 4000 : 0), step(1);
+      check(gInside < 0 && len(hero.p - Hotel::lift()) < 2, "and back down to the hall");
+      police.clear(), hero.heat = 0, player.toFoot({-33, 0, -1}, 0), step(30);
+    }
 
     // RPG (9): launch rocket onto the street ahead and verify detonation
     calm();

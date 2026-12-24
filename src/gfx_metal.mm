@@ -51,6 +51,7 @@ inline float4 texelFetch(T2 x,int2 p,int l){ return x.t.read(uint2(p),uint(l)); 
 inline uint4 texelFetch(T2U x,int2 p,int l){ return x.t.read(uint2(p),uint(l)); }
 inline float4 texelFetch(T2M x,int2 p,int k){ return x.t.read(uint2(p),uint(k)); }
 inline int2 textureSize(T2 x,int l){ return int2(x.t.get_width(uint(l)),x.t.get_height(uint(l))); }
+inline int3 textureSize(T2A x,int l){ return int3(x.t.get_width(uint(l)),x.t.get_height(uint(l)),x.t.get_array_size()); }
 inline int2 textureSize(T2M x){ return int2(x.t.get_width(),x.t.get_height()); }
 )MSL";
 

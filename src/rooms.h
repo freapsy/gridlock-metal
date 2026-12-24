@@ -7,7 +7,7 @@
 //     The lamps and the daylight are kept apart, so it holds at any hour.
 // ============================================================================
 struct Rooms {
-  static const int X = 64, Y = 32, Z = 28, N = X * Y * Z, MAX = Renderer::ROOMS, RAYS = 64;
+  static const int X = 64, Y = 32, Z = 28, N = X * Y * Z, MAX = Renderer::ROOMS - 1, RAYS = 64;
   struct Lamp {
     vec3 p, h, c;  // middle, half size, light
   };
@@ -202,8 +202,21 @@ struct Rooms {
     r->lo = lo, r->size = hi - lo, r->open0 = open0, r->open1 = open1;
     all.push_back(r);
   }
+  // The room behind the last door he went through (interiors.h) has the last place to itself.
+  std::shared_ptr<Room> guest;
+  void lend(vec3 lo, vec3 hi, vec3 open0, vec3 open1, RoomRec &&rec) {
+    std::lock_guard<std::mutex> g(mu);
+    guest = std::make_shared<Room>();
+    (RoomRec &)*guest = std::move(rec);
+    guest->lo = lo, guest->size = hi - lo, guest->open0 = open0, guest->open1 = open1;
+  }
+  void back() {
+    std::lock_guard<std::mutex> g(mu);
+    guest.reset();
+  }
   bool ready(vec3 p) {  // for the tests: false while the room around p is still dark
     std::lock_guard<std::mutex> g(mu);
+    if (guest && guest->state != 3) return false;
     for (auto &r : all)
       if (r->state != 3 && p.x > r->lo.x && p.z > r->lo.z && p.x < r->lo.x + r->size.x && p.z < r->lo.z + r->size.z) return false;
     return true;
@@ -213,10 +226,11 @@ struct Rooms {
     int n = 0;
     bool busy = false;
     for (auto &r : all) busy |= r->state == 1;
-    for (int i = 0; i < (int)all.size(); i++) {
-      auto &r = all[i];
+    for (int j = guest ? -1 : 0; j < (int)all.size(); j++) {
+      auto &r = j < 0 ? guest : all[j];
+      const int i = j < 0 ? MAX : j;
       if (len(flat(r->lo + r->size * .5f - eye)) > 45) continue;
-      if (r->state == 0 && !busy) {
+      if (r->state == 0 && (!busy || j < 0)) {
         busy = true, r->state = 1;
         std::thread([r] {
           pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);

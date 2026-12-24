@@ -7,7 +7,7 @@
 // ============================================================================
 
 // ---- what every key does, by what the player is doing ----
-enum Guide { GU_FOOT, GU_BMX, GU_MOTO, GU_CAR, GU_SWIM, GU_TAPE, GU_N };
+enum Guide { GU_FOOT, GU_BMX, GU_MOTO, GU_CAR, GU_SWIM, GU_BOAT, GU_HELI, GU_PLANE, GU_TAPE, GU_N };
 struct KeyRow {
   const char *k, *d;
 };
@@ -25,7 +25,7 @@ static const KeySheet &keySheet(int g) {
   static const KeyGroup GAME = {"GAME",
                                 {{"M", "City map"},
                                  {"F2", "IFONE"},
-                                 {"TAB", "This list"},
+                                 {"F1", "This list"},
                                  {"P", "Pause, options"},
                                  {"Z", "Replay"},
                                  {"C", "Camera"},
@@ -34,7 +34,7 @@ static const KeySheet &keySheet(int g) {
                         DIAL = {"GAME",
                                 {{"M", "City map"},
                                  {"F2", "IFONE"},
-                                 {"TAB", "This list"},
+                                 {"F1", "This list"},
                                  {"P", "Pause, options"},
                                  {"Z", "Replay"},
                                  {"C", "Camera"},
@@ -52,6 +52,7 @@ static const KeySheet &keySheet(int g) {
           {"R-CLICK", "Aim down the sights"},
           {"R", "Reload"},
           {"5", "Fill up all ammunition"},
+          {"TAB", "Hold: weapon wheel, tap: last weapon"}, {"G", "Throw a grenade"},
           {"1 2 3 4", "Fists, bat, pistol, SMG"}, {"6 7", "Scoped rifle, shotgun"}, {"8 9", "Heavy MG, RPG"},
           {"K", "Kick"},
           {"C", "First person, or from outside"}}},
@@ -109,16 +110,34 @@ static const KeySheet &keySheet(int g) {
        {{"W", "Gas"}, {"S", "Brake"}, {"A D", "Steer"}, {"SPACE", "Handbrake"}, {"F", "Get out"}, {"R-CLICK", "Aim"}, {"CLICK", "Fire"}, {"M", "Map"}},
        {{"DRIVE", {{"W", "Gas"}, {"S", "Brake, reverse"}, {"A D", "Steer"}, {"SPACE", "Handbrake"}, {"V", "Look back"}, {"MOUSE", "Look around"}}},
         {"CAR", {{"F", "Get out, bail at speed"}, {"H", "Horn, siren in a patrol car"}, {"R", "Back on the wheels"}, {"C", "Chase, far, hood, cockpit"}, {"SHIFT C", "Photo mode"}}},
-        {"WEAPONS", {{"3 4", "Pistol, SMG"}, {"R-CLICK", "Hold to aim"}, {"CLICK", "Fire while aiming"}, {"R", "Reload while aiming"}}},
+        {"WEAPONS", {{"3 4", "Pistol, SMG"}, {"G", "Grenade out of the window"}, {"R-CLICK", "Hold to aim"}, {"CLICK", "Fire while aiming"}, {"R", "Reload while aiming"}}},
         DIAL}},
       {"IN THE WATER",
        IC_SWIM,
-       {{"W A S D", "Swim"}, {"SHIFT", "Faster"}, {"SPACE", "Climb out"}, {"M", "Map"}},
-       {{"SWIM", {{"W A S D", "Swim"}, {"SHIFT", "Faster"}, {"SPACE", "Climb out at the bank"}}}, GAME}},
+       {{"W A S D", "Swim"}, {"SHIFT", "Faster"}, {"X", "Dive"}, {"SPACE", "Up, climb out"}, {"M", "Map"}},
+       {{"SWIM", {{"W A S D", "Swim"}, {"SHIFT", "Faster"}, {"X", "Dive, then swim where you look"}, {"SPACE", "Up, climb out at the bank"}, {"F", "Climb aboard a boat"}}}, GAME}},
+      {"BOAT, JET SKI",
+       IC_BOAT,
+       {{"W", "Gas"}, {"S", "Reverse"}, {"A D", "Steer"}, {"R-CLICK", "Aim"}, {"CLICK", "Fire"}, {"F", "Get off"}, {"M", "Map"}},
+       {{"BOAT", {{"W", "Gas"}, {"S", "Reverse"}, {"A D", "Steer"}, {"F", "Get off, onto a pier or into the water"}, {"V", "Look back"}, {"C", "Chase, far, at the wheel"}}},
+        {"WEAPONS", {{"3 4", "Pistol, SMG"}, {"R-CLICK", "Hold to aim"}, {"CLICK", "Fire while aiming"}, {"R", "Reload"}}},
+        GAME}},
+      {"HELICOPTER",
+       IC_HELI,
+       {{"SPACE", "Up"}, {"SHIFT", "Down"}, {"W S", "Forward, back"}, {"A D", "Sideways"}, {"Q E", "Turn"}, {"F", "Get out"}},
+       {{"FLY", {{"SPACE", "Up"}, {"SHIFT", "Down"}, {"W S", "Nose down, nose up"}, {"A D", "Lean left, right"}, {"Q E", "Turn the nose"}, {"V", "Look back"}, {"C", "Chase, far, cockpit"}}},
+        {"HELICOPTER", {{"F", "Get out. Land first"}, {"W A S D", "Let go of them and it hovers"}}},
+        GAME}},
+      {"AEROPLANE",
+       IC_PLANE,
+       {{"SPACE", "More power"}, {"SHIFT", "Less, brake"}, {"W S", "Nose down, up"}, {"A D", "Roll"}, {"Q E", "Rudder"}, {"F", "Get out"}},
+       {{"FLY", {{"SPACE", "More power"}, {"SHIFT", "Less power, wheel brakes"}, {"W S", "Nose down, nose up"}, {"A D", "Roll"}, {"Q E", "Rudder, steer on the ground"}, {"V", "Look back"}, {"C", "Chase, far, cockpit"}}},
+        {"TAKING OFF", {{"SPACE", "Full power, straight down the runway"}, {"S", "At 70 mph pull the nose up"}}},
+        GAME}},
       {"REPLAY",
        IC_TAPE,
        {{"Z", "New angles"}, {"SPACE", "Back"}},
-       {{"TAPE", {{"Z C", "New camera angles"}, {"SPACE P", "Back to the game"}, {"B", "Music on / off"}, {"TAB", "This list"}}}}}};
+       {{"TAPE", {{"Z C", "New camera angles"}, {"SPACE P", "Back to the game"}, {"B", "Music on / off"}, {"F1", "This list"}}}}}};
   return S[g];
 }
 
@@ -158,6 +177,7 @@ struct Hud {
   static int guide(int mode, int veh) {
     return mode == PM_CAR    ? GU_CAR
            : mode == PM_SWIM ? GU_SWIM
+           : mode == PM_CRAFT && crafts.mine >= 0 ? (crafts.c[crafts.mine].floats() ? GU_BOAT : crafts.c[crafts.mine].kind == CK_HELI ? GU_HELI : GU_PLANE)
            : mode == PM_BIKE ? (veh >= 0 && cars.v[veh].s().cls == VC_BICYCLE ? GU_BMX : GU_MOTO)
                              : GU_FOOT;
   }
@@ -302,10 +322,11 @@ struct Hud {
   float strip(float cx, float y, float room, const std::vector<KeyRow> &row, float z = 12.5f) {
     const float gap = 15;
     auto wide = [&](const KeyRow &r) { return ink.keysW(r.k, z) + 6 + ink.width(FN_BODY, z * 1.2f, r.d) + gap; };
-    const KeyRow last{"TAB", "All keys"};
+    const KeyRow last = gPad ? KeyRow{"P", "Menu, all buttons"} : KeyRow{"F1", "All keys"};
     float w = wide(last) - gap;
     std::vector<KeyRow> show;
     for (auto &r : row) {
+      if (!ink.known(r.k)) continue;  // only the keyboard has it
       float q = wide(r);
       if (w + q > room - 28) break;
       w += q;
@@ -373,9 +394,34 @@ struct Hud {
     ink.text(FN_STEN, 30, x + 66, top + 29, C(Ink::PAPER), k.name);
     float q = x + w - 26 - ink.width(FN_BODY, 15, "Hide");
     ink.text(FN_BODY, 15, q, top + 29, C(Ink::PAPER, .8f), "Hide");
-    ink.key(q - 8 - ink.keyW("TAB", 12), top + 29, "TAB", 12);
+    ink.key(q - 8 - ink.keyW("F1", 12), top + 29, "F1", 12);
     list(g, x + 28, top + 72, w - 56, 400, 16);
     take(x, top, w, h);
+  }
+
+  // ---- the weapon wheel ----
+  void wheel(float a) {
+    if (a <= 0) return;
+    static const int ic[] = {IC_FIST, IC_BAT, IC_PISTOL, IC_SMG, IC_RIFLE, IC_SHOTGUN, IC_MG, IC_RPG};
+    static const char *name[] = {"FISTS", "BAT", "PISTOL", "SMG", "RIFLE", "SHOTGUN", "HEAVY MG", "RPG"}, *key[] = {"1", "2", "3", "4", "6", "7", "8", "9"};
+    Ink::Dim d(ink, a);
+    const float X = ink.W * .5f, Y = ink.H * .5f, R0 = 176 * lerp(.90f, 1.f, a), th = 92, half = PI / WP_N - .018f;
+    for (int i = 0; i < WP_N; i++) {
+      const float g = i * TAU / WP_N - PI * .5f, x = X + R0 * cosf(g), y = Y + R0 * sinf(g);
+      const bool on = i == gWheel.sel, ok = Wheel::fits(i);
+      // the arc runs from a0 up to a1; the pieces left of the top start beyond a full turn
+      const float a0 = g < 0 ? g + TAU : g;
+      ink.arc(X, Y, R0 + (on ? 5 : 0), th, a0 - half, a0 + half, on ? C(ok ? Ink::CAB : 0x6a6a70, .95f) : C(Ink::NIGHT, .70f));
+      ink.icon(ic[i], x, y - 4, on ? 58 : 50, on && ok ? C(Ink::NIGHT) : C(0xffffff, ok ? .94f : .22f));
+      if (!gPad) ink.text(FN_DIN, 13, x, y + 32, on && ok ? C(Ink::NIGHT, .8f) : C(0xffffff, ok ? .6f : .2f), key[i], 0);
+    }
+    const int s = gWheel.sel;
+    ink.disc(X, Y, 118 * lerp(.9f, 1.f, a), C(Ink::NIGHT, .86f));
+    ink.text(FN_STEN, 30, X, Y - 12, C(Ink::PAPER), name[s], 0, ol(2.4f, Ink::NIGHT, 1));
+    ink.text(FN_DIN, 17, X, Y + 18, C(0xffffff, .75f), !Wheel::fits(s) ? "Not here" : s >= WP_PISTOL ? fmt("%d / %d", std::max(0, fps.mag[s]), fps.reserve(s)) : "", 0);
+    const float gw = ink.keysW("G", 13);  // grenades are thrown at once, there is nothing to pick
+    ink.keys(X - (gw + 80) * .5f, Y + R0 + 74, "G", 13);
+    ink.text(FN_BODY, 16, X - (gw + 80) * .5f + gw + 6, Y + R0 + 74, C(0xffffff, .9f), "Grenade", -1, ol(2.f, Ink::NIGHT, 1));
   }
 
   // ---- the corner that says how you are doing ----
@@ -422,6 +468,14 @@ struct Hud {
       const float pop = fps.reloadT > 0 ? .55f + .25f * sinf(gTime * 14) : 1;
       ink.text(FN_STEN, 50, X - w - 18, Y, C(n == 0 ? Ink::STOP : low ? Ink::CAB : 0xffffff, pop), fmt("%d", n), 1, ol(3.6f, Ink::NIGHT, 1));
     }
+    if ((hero.mode == PM_FOOT && fps.active()) || (hero.mode == PM_CAR && player.aiming) || player.throwT < 1.6f) {  // grenades, below the rounds
+      const float X = ink.W - 30, Y = hero.mode == PM_CAR ? 214.f : ink.H - 42;
+      const vec4 c = C(hero.nades ? 0xffffff : Ink::STOP, .86f);
+      ink.text(FN_STEN, 22, X, Y, c, fmt("%d", hero.nades), 1, ol(2.4f, Ink::NIGHT, 1));
+      ink.disc(X - 28, Y + 2, 8.5f, C(Ink::NIGHT)), ink.box(X - 31.5f, Y - 11, 7, 7, 1.5f, C(Ink::NIGHT));
+      ink.disc(X - 28, Y + 2, 6.8f, c), ink.box(X - 30, Y - 9.5f, 4, 5, 1, c);
+      ink.keys(X - 46 - ink.keysW("G", 11), Y, "G", 11);
+    }
     // time and money, on a soft shade that keeps them readable over bright signs
     ink.shade(xr - 196, y - 2, 132, 62, 30, 44, C(Ink::NIGHT, .15f));
     ink.shade(xr - 166, y + 68, 168, hero.heat > .05f ? 56 : 26, 14, 30, C(Ink::NIGHT, .15f));
@@ -458,6 +512,12 @@ struct Hud {
       ink.box(xr - bw, y - 2, bw, 4, 2, C(Ink::NIGHT, .7f));
       ink.box(xr - bw, y - 2, bw * hero.stamina, 4, 2, C(Ink::CAB));
       y += 9;
+    }
+    if (hero.air < .97f) {  // the breath of a diver
+      const bool low = hero.air < .3f && fmodf(t, .5f) < .25f;
+      ink.box(xr - bw, y - 2, bw, 6, 3, C(Ink::NIGHT, .7f));
+      ink.box(xr - bw, y - 2, bw * hero.air, 6, 3, C(low ? 0xffffff : 0x7fd4ff));
+      y += 11;
     }
     // wanted
     int st = hero.stars();
@@ -563,6 +623,51 @@ struct Hud {
     take(cx - r - 8, cy - r - 8, 2 * r + 40, 2 * r + 40);
     if (q.cls == VC_CAR) take(cx - r - 60, cy, 60, 100);
   }
+  // Speed, and in the air the height and what the engine gives.
+  int craftKind = -1;
+  void craftDial(const Snap &s, float dt) {
+    const bool on = s.mode == PM_CRAFT && s.ride >= 0;
+    craftA = damp(craftA, on ? 1.f : 0.f, 9, dt);
+    if (on && s.craft[s.ride].kind != craftKind) craftKind = s.craft[s.ride].kind, nameT = 0, dialName = CRAFT[craftKind].name;
+    if (!on && craftA < .02f) craftKind = -1;
+    if (craftA < .02f || !on) return;
+    const CraftS &c = s.craft[s.ride];
+    const bool air = c.kind >= CK_HELI;
+    Ink::Dim dim(ink, craftA);
+    const float r = 84, cx = ink.W - 28 - r, cy = ink.H - 28 - r + 50 * (1 - craftA), mph = len(c.v) * 2.237f, a0 = PI * .76f, sp = PI * 1.48f;
+    const int top = c.kind == CK_JET ? 240 : c.kind == CK_PLANE ? 200 : c.kind == CK_HELI ? 120 : 80, step = top > 100 ? 40 : 20;
+    needle = damp(needle, mph, 14, dt);
+    ink.shade(cx - r - 5, cy - r - 2, 2 * r + 10, 2 * r + 12, r + 6, 9, C(0, .45f));
+    ink.disc(cx, cy, r + 5, C(Ink::NIGHT, .92f));
+    ink.disc(cx, cy, r, C(0x1b1920, .90f));
+    ink.ring(cx, cy, r + 3.4f, 1.3f, C(Ink::CAB, .95f));
+    ink.arc(cx, cy, r - 5, 6, a0, a0 + sp, C(0x3a3741));
+    ink.arc(cx, cy, r - 5, 6, a0, a0 + sp * sat(c.rotor), C(Ink::PAPER));
+    for (int v = 0; v <= top; v += step / 2) {
+      const float a = a0 + sp * v / top;
+      const bool big = v % step == 0;
+      const vec2 d{cosf(a), sinf(a)}, o{cx, cy};
+      ink.line(o + d * (r - 11.f), o + d * (big ? r - 20.f : r - 16.f), big ? 2.2f : 1.4f, C(Ink::PAPER, big ? .95f : .55f));
+      if (big) ink.text(FN_DIN, 14.5f, cx + d.x * (r - 31), cy + d.y * (r - 31), C(Ink::PAPER, .92f), fmt("%d", v), 0);
+    }
+    const float a = a0 + sp * sat(needle / top);
+    const vec2 d{cosf(a), sinf(a)}, n{-d.y, d.x}, o{cx, cy};
+    ink.poly({o - d * 12.f + n * 3.2f, o + d * (r - 14.f) + n * .9f, o + d * (r - 14.f) - n * .9f, o - d * 12.f - n * 3.2f}, C(Ink::STOP));
+    ink.disc(cx, cy, 9, C(0x2b2932), 1.4f, C(0x5b5762));
+    ink.text(FN_STEN, 35, cx, cy + 35, C(0xffffff), fmt("%.0f", mph), 0, ol(2.4f, 0x1b1920));
+    ink.text(FN_CAPS, 10.5f, cx, cy + 57, C(Ink::CAB), "MPH", 0);
+    if (air) {
+      const float ft = std::max(0.f, (c.p.y - CRAFT[c.kind].cy - CURB) * 3.281f), x = cx - r - 96, y = cy + 44;
+      ink.shade(x - 4, y - 4, 86, 52, 10, 6, C(0, .34f));
+      ink.box(x, y, 78, 44, 8, C(Ink::NIGHT, .86f));
+      ink.text(FN_CAPS, 10.5f, x + 39, y + 11, C(Ink::CAB), "FEET", 0);
+      ink.text(FN_STEN, 25, x + 39, y + 29, C(0xffffff), fmt("%.0f", ft), 0);
+      take(x, y, 78, 44);
+    }
+    if (c.flags & CF_SMOKE) ink.icon(IC_FLAME, cx - r - 20, cy + 14, 24, C(fmodf(t, .4f) < .2f ? 0xffffff : Ink::STOP), ol(2));
+    take(cx - r - 8, cy - r - 8, 2 * r + 40, 2 * r + 40);
+  }
+  float craftA = 0;
   // The car from above: each part takes the colour of its state.
   void shape(const Vehicle &c, float cx, float cy) {
     const float L = clampf(c.s().half.x * 11.5f, 27, 42), B = clampf(c.s().half.z * 14.5f, 12, 17);
@@ -947,7 +1052,8 @@ struct Hud {
     if (cam.mode != camSeen[0] || mcam.mode != camSeen[1]) {
       camSeen[0] = cam.mode;
       camSeen[1] = mcam.mode;
-      say(s.mode == PM_BOARD ? BM[cam.mode % 3] : (s.mode == PM_CAR || s.mode == PM_BIKE) ? CM[mcam.mode % 4] : FM[mcam.mode % 3], IC_TAPE);
+      static const char *AM[] = {"CHASE CAMERA", "FAR CAMERA", "COCKPIT CAMERA"};
+      say(s.mode == PM_CRAFT ? AM[std::min(mcam.mode, 2)] : s.mode == PM_BOARD ? BM[cam.mode % 3] : (s.mode == PM_CAR || s.mode == PM_BIKE) ? CM[mcam.mode % 4] : FM[mcam.mode % 3], IC_TAPE);
     }
     if (fps.on != firstSeen) {
       firstSeen = fps.on;
@@ -1319,6 +1425,7 @@ struct Hud {
     Ink::Dim all(ink, over ? sat(1 - hero.deadT * 2.5f) : 1);
     corner(dt);
     dial(s, dt);
+    craftDial(s, dt);
     if(gShopMenu) { shopUI(); return; }
     float yc;
     {
@@ -1372,7 +1479,7 @@ struct Hud {
     int ladder=player.ladderEnd();
     bool strips = (ladder || playT < 60 || modeT < 6) && !over;
     stripA = damp(stripA, strips ? 1.f : 0.f, 6, dt);
-    const float side = 28 + 168 + 14, dialSide = dialA > .5f ? side + (s.mode == PM_CAR ? 58 : 0) : 28;
+    const float side = 28 + 168 + 14, dialSide = dialA > .5f || craftA > .5f ? side + (s.mode == PM_CAR || craftKind >= CK_HELI ? 96 : 0) : 28;
     float x0 = side, x1 = ink.W - dialSide;
     if (stripA > .02f) {
       Ink::Dim d(ink, stripA);
@@ -1396,7 +1503,9 @@ struct Hud {
       yb -= talk(yb, dt);
       int nv = missions.pull >= 0 && missions.reach(missions.pull) ? missions.pull : player.nearVeh;
       bool ride = nv >= 0 && nv < VEH_MAX && cars.v[nv].on && (s.mode == PM_FOOT || s.mode == PM_BOARD || s.mode == PM_SWIM) && !over;
-      if (ride) {
+      const int nc = ride || over ? -1 : player.nearCraft;
+      if (nc >= 0) ride = true, stealing = false, rideName = CRAFT[crafts.c[nc].kind].name;
+      else if (ride) {
         rideName = cars.v[nv].s().name;
         stealing = cars.v[nv].driver > 0;
       }

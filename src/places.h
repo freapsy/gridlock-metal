@@ -592,7 +592,7 @@ struct Places {
   static void mend(Vehicle &c) {
     c.health = 1;
     c.burn = c.fireT = c.crushT = 0;
-    c.broken = c.loose = 0;
+    c.broken = c.loose = c.stars = 0;
     c.dent = -1;
     c.soft = false;
     c.hitT = 9;

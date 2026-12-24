@@ -756,7 +756,7 @@ struct Interiors {
     if (hold.id != at) {
       hold = {};
       hold.id = at;
-      if (alarmT <= 0) alarmT = shop ? 14.f : 9.f, alarmP = gInside >= 0 ? rooms[gInside].door : hero.p;
+      if (alarmT <= 0) alarmT = shop ? 14.f : 9.f, alarmP = gInside >= 0 && gInside < 2 ? rooms[gInside].door : hero.p;
       gDash.hint("Keep the gun on him. He is emptying the till", 3);
     }
     hold.t += DT;
@@ -838,6 +838,8 @@ struct Interiors {
   }
   void step() {
     holdup();
+    indoors.step();
+    if (gInside == Indoors::ROOM) return;
     if(gInside>=0 && len(hero.p-rooms[gInside].p)>14) { gInside=-1; gShopMenu=false; }
     if (gInside < 0)
       doors();
@@ -846,6 +848,7 @@ struct Interiors {
   }
   bool keys(const Input &in) {  // the counter menu owns the input while it is up
     if (!gShopMenu) return false;
+    if (indoors.keys(in)) return true;
     if (in.hit[K_UP]) gShopSel = (gShopSel + GEAR_N) % (GEAR_N + 1);
     if (in.hit[K_DOWN]) gShopSel = (gShopSel + 1) % (GEAR_N + 1);
     if (gShopSel == GEAR_N && (in.hit[K_ACT] || in.hit[K_OK])) gShopMenu = false;
@@ -870,6 +873,7 @@ struct Interiors {
     gDash.hint(fmt("%s. %s", GEAR[i].name, GEAR[i].blurb), 2.5f);
   }
   void draw(MB &b, const Snap &s, const View &v) {
+    indoors.draw(b);
     for (int i = 0; i < 2; i++) {
       Room &r = rooms[i];
       if (gInside != i && len2(r.p - v.eye) > 12 * 12) continue;

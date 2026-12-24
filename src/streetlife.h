@@ -1172,6 +1172,7 @@ struct Life {
     int braceCar = -1;  // holding on to this car after a bump
     bool thief = false;  // runs with somebody else's purse
     int foe = -1;        // fights this passer-by instead of the player
+    bool guest = false;  // keeps the seat he was given until something happens (interiors.h)
     bool clerk = false;  // sells across a counter, with empty hands
     bool on = false;
     int id = 0;
@@ -1348,7 +1349,7 @@ struct Life {
   }
   void reset() {
     for (int i = 0; i < NPC_N; i++)
-      if (npc[i].on && !((npc[i].want == 0 || npc[i].mode == M_PUPPET) && len(npc[i].p - me) < 60)) drop(i);
+      if (npc[i].on && !((npc[i].want == 0 || npc[i].mode == M_PUPPET || npc[i].guest) && len(npc[i].p - me) < 60)) drop(i);
     sites.clear();
     seenVer = -1;
     for (Bird &b : bird) b.st = -1;
@@ -1724,7 +1725,13 @@ struct Life {
   }
   int settle(vec3 p, float yaw, int mode, int act) {
     int i = slot();
-    if (i < 0) return -1;
+    if (i < 0) {  // the street is full: somebody far off makes room
+      float far = 25;
+      for (int k = 0; k < NPC_N; k++)
+        if (const float L = len(npc[k].p - hero.p); npc[k].mode == M_WALK && !npc[k].guest && L > far) far = L, i = k;
+      if (i < 0) return -1;
+      drop(i);
+    }
     Npc &n = npc[i];
     n = Npc();
     n.on = true;
@@ -2526,7 +2533,7 @@ struct Life {
              : n.mode == M_DIVE  ? clipSkel(n.p, n.yaw, CL_ROLL, n.a, n.look)
              : n.mode == M_COWER ? cowerSkel(n.p, n.yaw, n.a, n.id, gTime, n.look)
              : n.mode == M_HANDS ? clipSkel(n.p, n.yaw, CL_HANDSUP, .5f, n.look)
-                                 : walkSkel(n.p, n.yaw, n.phase, n.sp, 1, 0, false, n.look, n.id);
+                                 : walkSkel(n.p, n.yaw, n.phase, n.sp, bullet ? n.react : 1, 0, false, n.look, n.id);  // shot, he starts from the pose he is seen in
     part(i);
     if (!n.vendor) leave(n);
     int q = limp(i);
@@ -3006,7 +3013,7 @@ struct Life {
         if (q.bump.v > 13)
           tearOff(c, VP_GLASS_F, q.bump.n * -2.f);
         else if (!(c.loose >> VP_GLASS_F & 1)) {
-          c.loose |= 1u << VP_GLASS_F;  // a web of cracks, and the pane stays in
+          starGlass(c, l);  // a web of cracks where he struck it, and the pane stays in
           noiseAt(SX_GLASS, q.bump.at, .45f, .8f);
           fx.shards(q.bump.at, c.v * .5f + q.bump.n, 8);
         }
@@ -3048,7 +3055,7 @@ struct Life {
       if (q.bump.v > 2.5f) onBody(q);
     }
     const bool lame = !out && !bleedingOut && q.shot && n.limp > 0 && q.upT < 0 && n.mode != M_PUPPET;
-    if (lame && q.t > q.poise + 1.9f && q.t < q.recoverAt(n.hp) + 3.5f) {
+    if (lame && q.t > q.down() + 1.9f && q.t < q.recoverAt(n.hp) + 3.5f) {
       const float was = q.crawled;
       if (q.crawl(dt) && (int)(was * 17) != (int)(q.crawled * 17)) fx.stain(q.p[J_PELVIS] + r.dir() * .03f, r.r(.055f, .095f), .55f);
     }
@@ -3119,7 +3126,7 @@ struct Life {
   static void stride(Npc &n, float dt) {
     float v = n.sp;
     if (n.limp > 0) v *= 1.f + .22f * cosf(n.phase) * n.legSide;
-    n.phase += v < 2.1f && (n.mode != M_FLEE || v < 2) ? v * dt * 4.75f / n.look.scale : v * dt * TAU / strideOf(v);
+    n.phase += v < 2.1f && (n.mode != M_FLEE || v < 2) ? v * dt * 4.75f / n.look.scale : v * dt * TAU / (strideOf(v) * n.look.scale);
     if (n.phase > 1000 * TAU) n.phase -= 1000 * TAU;
   }
   void heel(Npc &n, float dt) {  // the dog: keeps to his left on a slack leash and stops to sniff
@@ -3405,7 +3412,7 @@ struct Life {
         turnTo = true;
         arm = n.act == AC_PAPER && n.a > .95f ? 1.f : 0.f;
         if (n.act == AC_PAPER) n.hold = HD_PAPER;
-        if (n.site < 0 && !leaving) n.fuss = .01f;
+        if (n.site < 0 && !leaving && !n.guest) n.fuss = .01f;
         if ((tick + i) % 90 == 0) {
           n.pal = -1;
           for (int k = 0; k < NPC_N; k++)
@@ -3586,7 +3593,7 @@ struct Life {
 
     // ---- the player close by: a near miss gets a sidestep, contact a stumble
     const vec3 sd = spd > .1f ? flat(mv) / spd : vec3{1, 0, 0};
-    const bool level = fabsf(dy) < 1.35f && hero.veh < 0 && hero.mode != PM_RAGDOLL && !hero.dead, fast = hero.mode == PM_BOARD || spd > 4;
+    const bool level = fabsf(dy) < 1.35f && hero.veh < 0 && hero.mode != PM_RAGDOLL && hero.mode != PM_CRAFT && !hero.dead, fast = hero.mode == PM_BOARD || spd > 4;
     if (n.mode == M_SIT && hero.mode == PM_BOARD && spd > 2.4f && d < 13 && n.site >= 0 && (sites[n.site].kind == ST_LEDGE || sites[n.site].kind == ST_SEAT)) {
       float ah = dot(to, sd);
       if (ah > 0 && ah < spd * 1.25f + 1 && len(to - sd * ah) < 1.1f) {

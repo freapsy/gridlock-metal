@@ -203,7 +203,7 @@ struct Front {
   int quality = 2;  // low, medium, high, ultra
   void setQuality(int q) { R.setLevel(quality = q); }
   int maxWidth() const {
-    static const int pixels[] = {1280, 1600, 1920, 2560};
+    static const int pixels[] = {1600, 1600, 1920, 2560};  // Low differs from Medium in its shapes, not its sharpness; Renderer::pace gives way where the chip is too slow
     return pixels[quality];
   }
   float sceneScale(int width) const { return std::min(1.f, (float)maxWidth() / width); }
@@ -739,6 +739,7 @@ struct Front {
         player.sight(v);
       ui.flush(fb, pw, ph);
       hud.live(sk8, s, v, dt);
+      hud.wheel(smooth(0, 1, gPace.wheel));
       hud.take(20, ink.H - 206, 184, 206);
       Ink::Dim d(ink, (hero.dead || hero.busted ? sat(1 - hero.deadT * 2.5f) : 1.f) * (1 - hud.sceneA));
       if(gInside<0) chart.radar(s, v, dt, 28 + 84, ink.H - 28 - 84, 84, ink.dim);
@@ -820,6 +821,7 @@ SaveData Saves::take() const {
   d.jobs = M.done;
   d.cash = hero.cash;
   d.weapon = hero.weapon;
+  d.nades = hero.nades;
   d.armor = hero.armor;
   d.guns = 0;
   for (int i = 0; i < WP_N; i++) {
@@ -933,6 +935,7 @@ void Saves::apply(const SaveData &d) {
   hero.cash = d.cash;
   hero.armor = d.armor;
   hero.weapon = d.weapon;
+  hero.nades = d.nades;
   for (int i = 0; i < WP_N; i++) {
     hero.has[i] = d.guns >> i & 1;
     hero.ammo[i] = d.ammo[i];

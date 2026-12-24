@@ -220,6 +220,18 @@ enum PropKind {
   PR_CART,
   PR_PLANTER,
   PR_TOLLARM,
+  PR_HSOFA,  // furniture of the hotel hall (hotel.h)
+  PR_HCHAIR,
+  PR_HTABLE,
+  PR_HSEAT,
+  PR_HPLANT,
+  PR_HCART,
+  PR_HLAMP,
+  PR_HDESK,
+  PR_HGLASS,
+  PR_TUB,  // greenery and tables along the shop fronts
+  PR_FERNPOT,
+  PR_BISTRO,
   PR_COUNT
 };
 struct Prop {
@@ -245,4 +257,8 @@ static const PropDef PROPS[PR_COUNT] = {{"LAMP POST", 90, .12f, 7.2f, true}, {"S
                                         {"SIGN POST", 16, .06f, 2.6f, true}, {"SIGNAL", 120, .14f, 5, true},     {"SIGNAL", 70, .1f, 3.6f, true},
                                         {"NEWS BOX", 28, .28f, 1.1f, true},  {"NEWS BOX", 28, .28f, 1.1f, true}, {"NEWS BOX", 28, .28f, 1.1f, true},
                                         {"SCAFFOLD", 160, 1.6f, 3.5f, true}, {"NEWSSTAND", 0, 2, 2.6f, true},    {"FOOD CART", 260, 1.2f, 2.3f, true},
-                                        {"PLANTER", 90, .5f, 1.1f, true},    {"TOLL ARM", 9, 1.6f, 1.2f, true}};
+                                        {"PLANTER", 90, .5f, 1.1f, true},    {"TOLL ARM", 9, 1.6f, 1.2f, true},
+                                        {"SOFA", 45, .9f, .84f, true},       {"ARMCHAIR", 24, .45f, .84f, true}, {"TABLE", 16, .6f, .76f, true},
+                                        {"CHAIR", 6, .24f, .9f, true},       {"POTTED PALM", 26, .36f, 1.5f, true}, {"LUGGAGE CART", 34, .5f, 1.7f, true},
+                                        {"FLOOR LAMP", 5, .2f, 1.6f, true},  {"RECEPTION", 95, 1, 1.1f, true},   {"GLASS DOOR", 30, .42f, 3.2f, true},
+                                        {"BOX TREE", 42, .3f, 1.25f, true},  {"FERN POT", 30, .32f, .95f, true},  {"CAFE TABLE", 15, .8f, .9f, true}};

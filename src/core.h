@@ -287,7 +287,7 @@ enum Key {
   K_MUSIC,
   K_PAUSE,
   K_FULL,
-  K_HELP,  // Z C R B P/ESC cmd-F TAB
+  K_HELP,  // Z C R B P/ESC cmd-F TAB (held down in the street: the weapon wheel)
   K_ENTER,
   K_BOARD,
   K_HORN,
@@ -309,6 +309,8 @@ enum Key {
   K_FIRE,
   K_AIM,
   K_PHONE,
+  K_THROW,  // G: a grenade
+  K_KEYS,   // F1: the list of keys
   K_COUNT
 };  // F G H E Q X V T 1-5 RETURN, left mouse (or ctrl), right mouse
 struct Input {

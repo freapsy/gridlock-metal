@@ -165,8 +165,31 @@ static const VehSpec VEH[VK_N] = {
      1,     {-.18f, .78f, 0}, {-.1f, 0, -.65f},   300}};
 
 // ---- the soft body: LX x LY x LZ nodes spread over the body box; d is how far each has moved, in the body frame ----
+static const int CUTS = 3, CUT_V = 2 * CUTS;  // narrow notches behind the nodes: {x, z, depth}, {direction x, z, radius}. After RallyBench (MIT, @matthewabides), damage/field.ts
+static float cutDeep(const vec3 *k, float b) {  // how far the skin gives way b metres beside the middle of a notch; the vertex shader does the same
+  const float D = k[0].z, r = k[1].z, f = 1 - std::min(b / (.22f + .8f * D + .35f * r), 1.f);
+  return std::max(D * f * sqrtf(sqrtf(f)), b < r ? D - r + sqrtf(r * r - b * b) : 0.f);
+}
+static float cutRoom(const vec3 *d, vec3 p, vec3 out) {  // the room a post at p finds in the notches it has made; out: its way out of the body
+  float room = 0;
+  for (int i = 0; i < CUTS; i++) {
+    const vec3 *k = d + LN + 2 * i;
+    if (k[0].z > 0 && fabsf(k[1].x * out.x + k[1].y * out.z) > .7f) room = std::max(room, cutDeep(k, fabsf((p.x - k[0].x) * k[1].y - (p.z - k[0].y) * k[1].x)));
+  }
+  return room;
+}
+static vec3 cutPush(const vec3 *d, vec3 p) {  // where the notches take a thing fixed to the skin at p
+  vec3 o{0, 0, 0};
+  for (int i = 0; i < CUTS; i++) {
+    const vec3 *k = d + LN + 2 * i;
+    if (k[0].z <= 0) break;
+    const float x = p.x - k[0].x, z = p.z - k[0].y, a = x * k[1].x + z * k[1].y, S = lerp(.42f, .80f, k[1].x * k[1].x);
+    o += vec3{k[1].x, 0, k[1].y} * (cutDeep(k, fabsf(x * k[1].y - z * k[1].x)) * powf(clampf(1 - a / S, 0, 1), 1.15f));
+  }
+  return o;
+}
 struct Dent {
-  vec3 d[LN];
+  vec3 d[LN + CUT_V];
 };  // stored in a ring so that replays show the exact shape at any moment
 struct DentPool {
   static const int N = 6000;
@@ -285,11 +308,11 @@ struct Vehicle {  // PARKED and RAIL cars turn into SIM ones when something hits
   int gear = 1;
   float lean = 0;  // spin: wheel angle in radians; susp: 0 hanging .. 1 bottomed out
   float health = 1, fuel = 1, burn = 0, hitT = 9;
-  uint32_t broken = 0, loose = 0;
+  uint32_t broken = 0, loose = 0, stars = 0;  // stars: up to three places where the windscreen was struck, ten bits each
   float bodyT = -9;  // when somebody last struck it
   int lights = 0;
   bool engine = false, siren = false, wrecked = false, locked = false, stolen = false, mission = false;  // broken: bit per VehPart gone; loose: hanging on
-  vec3 d[LN], dv[LN], set[LN];
+  vec3 d[LN + CUT_V], dv[LN], set[LN];
   bool soft = false;
   int dent = -1;
   long dentAt = 0;
@@ -301,6 +324,7 @@ struct Vehicle {  // PARKED and RAIL cars turn into SIM ones when something hits
   float idle = 0;  // driver: -1 nobody, 0 the player, else a DriverKind; set: how far each node has bent for good; dent: newest shape in gDents, -1 when
                    // undamaged; door: driver's door, 0 shut .. 1 wide open, below 0 the same on the passenger side; idle: seconds at rest
   float wv[4] = {}, toe[4] = {}, brakePressure = 0, hitV = 0, crushT = 0, shiftT = 0, flipT = 0, fireT = 0, wetT = 0, sndT[3] = {}, exh = 0;
+  float popUntil = 0, popNext = 0, wasThr = 0;  // Komorebi exhaust backfire overrun/upshift state
   vec3 mark[4];
   int marking = 0, blame = DR_NONE;
   uint8_t pin[LN] = {};  // wv: wheel spin, rad/s; toe: bent axles; hitV: closing speed of the last hit and hitT the seconds since; fireT: seconds in flames;
@@ -334,7 +358,7 @@ struct VehS {
   int8_t gear = 0;
   bool engine = false;  // for the ears: thr -1..1, gear -1 when the car runs on rails and has none
   int16_t kind = -1, dent = -1, pose = 0;
-  uint32_t gen = 0, broken = 0, loose = 0;
+  uint32_t gen = 0, broken = 0, loose = 0, stars = 0;
   int lights = 0;
   int8_t driver = -1, corpse = -1;  // corpse: the kind of driver who lies dead over the wheel
 };
@@ -413,12 +437,14 @@ struct CarDef {
   // Only for shells with fine coachwork: heights are then read where the metal really is, not on the outline, and two functions press shapes into it.
   bool fine = false;
   bool even = true;  // the shoulder is settled where the metal is, and lids start out flat across: no crease where they meet nose and tail
+  float crease = 0;  // depth of the character line along the flanks of the plain cars, just under the shoulder
   float (*press)(vec2 o, vec2 n, float y) = nullptr;  // how much farther in the flank lies at a point of the outline with normal n, height y
   float (*swell)(float x, float z) = nullptr;         // how much higher hood, deck and wing tops are at x, z
 };
 
 struct BodySkin {
   CarDef d;
+  static constexpr float CREASE = .6f;  // which row
   static const int N = 320;
   vec2 p[N + 1], n[N + 1], rim[N + 1];
   float ys[N + 1] = {};  // fine shells: the shoulder, settled between its height and how far in it lies there
@@ -483,6 +509,11 @@ struct BodySkin {
       if (e < .2f && f + r < .5f && y > wy - .1f) i -= (d.fine ? i + d.flare : d.flare) * expf(-e * e / .0045f) * smooth(wy - .1f, wy + .05f, y);
     }
     if (d.fine) i += (d.flare + .001f) * (1 - f - r);  // the arches are the widest part of the car, not wider than it: their lips lie on the outline
+    if (d.crease > 0) {  // it follows a row of the grid (CarBuild::rows), so it stays sharp
+      const float t = d.yb + CREASE / .7f * (spl(d.sh, o.x) - d.rs - d.yb) - y;
+      i += d.crease * smooth(-.004f, .016f, t) * smooth(.21f, .03f, t) * smooth(.35f, .1f, fabsf(nx)) *
+           smooth(d.ra, d.ra + .30f, fabsf(o.x - d.axF)) * smooth(d.ra, d.ra + .30f, fabsf(o.x - d.axR));  // over the arches the rows bend away
+    }
     if (d.press) i += d.press({o.x, fabsf(o.y)}, {nx, 0}, y);
     return i;
   }
@@ -636,7 +667,7 @@ struct Pen {
         }
     if (rim) {
       Finish keep = m.st;
-      m.st = S(keep.col * .16f, keep.mat == M_CARPAINT ? M_CARPAINT : M_PLAIN, .8f);
+      m.st = S(keep.col * .05f, keep.mat == M_CARPAINT ? M_CARPAINT : M_PLAIN, .8f);
       for (int e = 0; e < 4; e++) {
         if (!(rim >> e & 1)) continue;
         int c = e < 2 ? nv : nu;
@@ -1033,7 +1064,7 @@ struct CarBuild {
       if (fabsf(x - ax) < d.ra) y = std::max(y, d.wy + sqrtf(d.ra * d.ra - (x - ax) * (x - ax)));
     return y;
   }
-  Cuts rows() const { return hi ? Cuts{0, .12f, .25f, .38f, .5f, .6f, .7f, .753f, .807f, .86f, 1} : Cuts{0, .35f, .7f, .86f, 1}; }
+  Cuts rows() const { return hi ? sh.d.crease > 0 ? Cuts{0, .12f, .25f, .38f, .46f, .53f, .575f, .588f, .6f, .65f, .7f, .753f, .807f, .86f, 1} : Cuts{0, .12f, .25f, .38f, .5f, .6f, .7f, .753f, .807f, .86f, 1} : Cuts{0, .35f, .7f, .86f, 1}; }
   float row(float u, float w0, float v) const {
     float y1 = sh.sh(u) - sh.d.rs, a = sh.d.rs * PI / 2;
     if (kind == VK_SPORT && w0 > y1 - sh.d.rs) {  // the top of the arch is already on the rounded shoulder
@@ -1154,7 +1185,7 @@ struct CarBuild {
   }
   // A door: outer skin, inner trim and pocket. Left and right go to different parts.
   void door(int f, const Edge &e0, const Edge &e1, Finish inner, float handleX, float handleY) {
-    const float g = hi ? .0075f : .0035f;
+    const float g = hi ? .0085f : .006f;  // between two doors it counts twice
     jamb(e0);
     jamb(e1);
     pair(o.part[f ? VP_DOOR_RL : VP_DOOR_FL], o.part[f ? VP_DOOR_RR : VP_DOOR_FR], [&](Pen &k) {
@@ -1192,9 +1223,9 @@ struct CarBuild {
   }
   void handle(Pen &k, float x, float y) {
     mat4 K = k.m.X;
-    k.m.X = on(sh.uOf(x), y);
+    k.m.X = on(sh.uOf(x), y, sh.d.crease * .6f);  // its cup bridges the character line
     k.m.st = S(0x0a0a0b, M_PLAIN, .8f);
-    k.m.box({0, 0, .001f}, {.085f, .026f, .002f});
+    k.m.box({0, 0, sh.d.crease * -.3f + .001f}, {.085f, .026f, sh.d.crease * .3f + .002f});
     k.m.st = handleF;
     k.m.roundBox({-.004f, .008f, .014f}, {.078f, .011f, .009f}, .006f);
     k.m.st = chrome;
@@ -1866,7 +1897,7 @@ struct CarBuild {
     k.m.box({rv.x - .083f, rv.y - .035f, 0}, {.002f, .026f, .10f});
     k.m.st = sh.d.fine ? S(lining.col * .9f, M_PLAIN, .9f) : S(0x7d7a72, M_PLAIN, .9f);
     for (float q_ : {-1.f, 1.f}) {
-      vec3 v = sh.screen(false, q_ * .48f, .90f);
+      vec3 v = sh.screen(false, q_ * .48f, .96f);
       k.m.box({v.x - .09f, v.y - .012f, v.z}, {.075f, .006f, .20f});
     }
   }
@@ -2546,6 +2577,7 @@ struct CarBuild {
         }
         break;
     }
+    if (!d.fine && (VEH[k].cls == VC_CAR || k == VK_SUV || k == VK_VAN)) d.crease = .012f;
     return d;
   }
 
@@ -3270,7 +3302,7 @@ struct CarBuild {
       }
       if (!hi) return;
       k.in = true;
-      k.m.st = S(0x101113, M_PLAIN, .7f);
+      k.m.st = S(0x353432, M_PLAIN, .7f);
       sheet(k, [&](vec2 p) { return std::min(D(p) - .01f, -anyWin(p) - .002f); }, .030f, 0, false);
       k.in = false;
     });
@@ -3748,6 +3780,7 @@ struct CarBuild {
   }
   void cabin(float x1, float x0, float yd, float zw, float yf, Finish f, Finish accent, bool race, bool stick = true) {
     if (!hi) return;
+    f.col = f.col + vec3{.060f, .061f, .063f};  // black plastic is a dark grey in daylight
     const vec3 st = s.seat, h = o.helm;
     o.floorY = yf;
     o.roofY = sh.roof(.4f, st.z / sh.d.roofW).y - .04f;
@@ -3882,8 +3915,8 @@ struct CarBuild {
     for (float q : {-1.f, 1.f})
       k.grid(lin(-.17f, .17f, 4), {0, .5f, 1}, [&](float z, float a) {
         const float b = (q * .27f + z) / sh.G(0, .93f).z;
-        const vec3 v = sh.screen(false, b, .96f - .16f * a);
-        return v - vec3{.035f + .050f * (1 - a), .012f, 0};
+        const vec3 v = sh.screen(false, b, .97f - .05f * a);  // folded up
+        return v - vec3{.030f + .10f * (1 - a), .014f, 0};
       });
     const vec3 rv = sh.screen(false, 0, .86f) - vec3{.065f, .020f, 0};
     m.st = S(0x0e0f10, M_PLAIN, .5f);
@@ -4103,7 +4136,7 @@ struct CarBuild {
     skinGrid(1.55f, -1.78f);
     inner = S(0x1d1e21, M_PLAIN, .8f);
     seatF = S(0x1b1c1f, M_CLOTH, .85f);
-    lining = S(hero ? 0x1a1b1d : 0x55544f, M_CLOTH, .95f);
+    lining = S(hero ? 0x74736e : 0x7c7a73, M_CLOTH, .95f);
     pane = S(hero ? 0x3c4448 : 0x43504c, M_PANE, .05f, 0, hero ? .22f : .20f);
     setHelm(.47f, .335f + dy);
     const Finish pit = S(0x050506, M_PLAIN, .95f), gloss = S(0x08090a, M_PLAIN, .16f), amber = S(0xd8690c, M_PLAIN, .10f), lens = S(0xdfe8ec, M_PANE, .03f, 0, -.10f),
@@ -4357,7 +4390,7 @@ struct CarBuild {
       rearBench(o.body, {-.90f, .50f + dy * .5f, 0}, .56f, q.face, .42f, .44f);
       shelf(-1.20f, .925f, .68f);
       quarterTrim(-1.42f, -.57f, 1, inner);
-      cabin(.86f, -1.26f, .895f, .74f, .255f, hero ? S(0x18191b, M_PLAIN, .78f) : S(0x2b2c2f, M_PLAIN, .78f), S(0x3b3d41, M_PLAIN, .45f), hero);
+      cabin(.86f, -1.26f, .895f, .74f, .255f, hero ? S(0x434446, M_PLAIN, .78f) : S(0x47484a, M_PLAIN, .78f), S(0x3b3d41, M_PLAIN, .45f), hero);
     }
 
     // --- lips, skirts, wing, pipes ---
@@ -4445,7 +4478,7 @@ struct CarBuild {
     const vec3 redc = rgb(0xa80f14);
     inner = S(0x17181a, M_PLAIN, .8f);
     seatF = S(redc, M_CLOTH, .92f);
-    lining = S(0x45464a, M_CLOTH, .95f);
+    lining = S(0x7c7b76, M_CLOTH, .95f);  // the wide front pillar would read as a hole in the dark
     pane = S(0x43504c, M_PANE, .05f, 0, .18f);
     setHelm(.46f, .335f);
     const Finish pit = S(0x050506, M_PLAIN, .95f), gloss = S(0x0b0c0d, M_PLAIN, .35f), amber = S(0xd8690c, M_PLAIN, .10f), lens = S(0xdfe8ec, M_PANE, .03f, 0, -.10f),
@@ -4611,7 +4644,7 @@ struct CarBuild {
       rearBench(o.body, {-.98f, .50f, 0}, .60f, S(0x1b1c1f, M_CLOTH, .9f), .40f, .46f);
       shelf(-1.30f, .900f, .68f);
       quarterTrim(-1.80f, -.54f, 1, inner);
-      cabin(.95f, -1.32f, .908f, .73f, .245f, S(0x1b1c1f, M_PLAIN, .80f), S(redc, M_CLOTH, .9f), true);
+      cabin(.95f, -1.32f, .908f, .73f, .245f, S(0x3e3f42, M_PLAIN, .80f), S(redc, M_CLOTH, .9f), true);
     }
     // --- lips, skirts, wing, pipe, names ---
     const float t1 = sh.uOf(c.axF + c.ra_(false)) - .004f, r1 = sh.L - sh.uOf(c.axR - c.ra) - .004f;
@@ -4639,7 +4672,7 @@ struct CarBuild {
     const vec3 redc = rgb(0x8e1418);
     inner = S(0x161719, M_PLAIN, .8f);
     seatF = S(redc, M_PLAIN, .55f);
-    lining = S(0x151618, M_CLOTH, .95f);
+    lining = S(0x6a6964, M_CLOTH, .95f);
     pane = S(0x43504c, M_PANE, .05f, 0, .16f);
     setHelm(.46f, .325f);
     const Finish pit = S(0x050506, M_PLAIN, .95f), gloss = S(0x0a0b0c, M_PLAIN, .30f), amber = S(0xd8690c, M_PLAIN, .10f), lens = S(0xdfe8ec, M_PANE, .03f, 0, -.10f),
@@ -4803,7 +4836,7 @@ struct CarBuild {
       q.w = .235f;
       q.wingUp = .070f;
       for (float z : {s.seat.z, -s.seat.z}) sculptedSeat(o.body, {s.seat.x, s.seat.y, z}, q);
-      cabin(.72f, -.98f, .842f, .71f, .205f, S(0x1a1b1d, M_PLAIN, .78f), S(0x8f9599, M_PLAIN, .35f), true);
+      cabin(.72f, -.98f, .842f, .71f, .205f, S(0x3e3f41, M_PLAIN, .78f), S(0x8f9599, M_PLAIN, .35f), true);
     }
     // --- lips, skirts, pipes ---
     const float t1 = sh.uOf(c.axF + c.ra) - .004f;
@@ -4837,7 +4870,7 @@ struct CarBuild {
     skinGrid(1.60f, -1.80f);
     inner = S(0x1a1b1d, M_PLAIN, .8f);
     seatF = S(0x17181a, M_PLAIN, .55f);
-    lining = S(0x1c1d1f, M_CLOTH, .95f);
+    lining = S(0x6a6964, M_CLOTH, .95f);
     pane = S(0x3c4448, M_PANE, .05f, 0, .20f);
     setHelm(.46f, .325f);
     const Finish pit = S(0x050506, M_PLAIN, .95f), gloss = S(0x08090a, M_PLAIN, .16f), amber = S(0xd8690c, M_PLAIN, .10f), lens = S(0xdfe8ec, M_PANE, .03f, 0, -.10f),
@@ -4968,7 +5001,7 @@ struct CarBuild {
       for (float z : {s.seat.z, -s.seat.z}) sculptedSeat(o.body, {s.seat.x, s.seat.y, z}, q);
       shelf(-.520f, .805f, .66f);
       quarterTrim(-1.02f, -.36f, 1, inner);
-      cabin(1.02f, -.56f, .795f, .74f, .185f, S(0x1a1b1d, M_PLAIN, .78f), S(0x2a2c30, M_PLAIN, .45f), false);
+      cabin(1.02f, -.56f, .795f, .74f, .185f, S(0x3e3f41, M_PLAIN, .78f), S(0x2a2c30, M_PLAIN, .45f), false);
     }
     // --- lips, sills, wing, pipes ---
     const float t1 = sh.uOf(c.axF + c.ra_(false)) - .004f, r1 = sh.L - sh.uOf(c.axR - c.ra) - .004f;
@@ -5016,7 +5049,7 @@ struct CarBuild {
     bumperStrip(false, .468f, lm ? .030f : .045f, .010f, lm ? chrome : trim);
     bumperStrip(true, .478f, lm ? .030f : .045f, .010f, lm ? chrome : trim);
     if (lm) return;
-    side4(line(.955f, .965f), line(-.17f, -.19f), line(-.18f, -.20f), line(-.985f, -1.17f, .3f, .95f, .02f), 2.24f, -2.30f, paint);
+    side4(line(.955f, .965f), line(-.17f, -.19f), line(-.171f, -.191f), line(-.985f, -1.17f, .3f, .95f, .02f), 2.24f, -2.30f, paint);
     glasshouse({{{0, .055f, 0}, {2, -.145f, -.215f}, 0}, {{2, -.235f, -.285f}, {1, .30f, 0}, 1}}, .865f, .925f, frame, trim);
     seats({s.seat, {-.82f, .60f, 0}}, .62f);
     shelf(-1.12f, .925f, .80f);
@@ -5225,7 +5258,7 @@ struct CarBuild {
     chin(true, .205f, .274f, trim);
     bumperStrip(false, .462f, .034f, .008f, paint);
     bumperStrip(true, .478f, .034f, .008f, paint);
-    side4(line(1.03f, 1.045f), line(-.12f, -.15f), line(-.13f, -.16f), line(-.985f, -1.19f, .3f, .95f, .03f), 2.22f, -2.26f, paint);
+    side4(line(1.03f, 1.045f), line(-.12f, -.15f), line(-.121f, -.151f), line(-.985f, -1.19f, .3f, .95f, .03f), 2.22f, -2.26f, paint);
     glasshouse({{{0, .055f, 0}, {2, -.105f, -.175f}, 0}, {{2, -.195f, -.245f}, {1, .34f, 0}, 1}}, .865f, .925f, trim, trim);
     seats({s.seat, {-.82f, .60f, 0}}, .62f);
     shelf(-1.14f, .955f, .80f);
@@ -5237,6 +5270,7 @@ struct CarBuild {
     plates(.44f, .765f, VP_TRUNK);
     mirrors(.90f, 1.005f, paint);
     doorStrips(.49f, .05f, 1.03f, -.12f, -.13f, -.985f, paint);
+    fuelDoor(-1.93f, -1.78f, .745f, .885f);
     moulding(o.body, 1.06f, 1.15f, .49f, .05f, .014f, paint);
     antenna({-2.0f, 1.02f, .62f}, .6f, {-.3f, 1, 0});
     if (hi) {
@@ -5292,6 +5326,7 @@ struct CarBuild {
     mirrors(.74f, .985f, trim, {.05f, .055f, .085f});
     doorStrips(.47f, .04f, .865f, -.40f, 0, 0, trim);
     moulding(o.body, -.84f, -.43f, .47f, .04f, .014f, trim);
+    fuelDoor(-1.03f, -.89f, .725f, .855f);
     antenna(sh.roof(.10f, 0), .45f, {-1.2f, 1, 0});
     if (hi) {
       MB g(&o.part[VP_TRUNK]);
@@ -5606,7 +5641,7 @@ struct CarBuild {
     taillamp(r0, r1, v0, .795f, 2, 0);
     bumper(false, .38f, c.yF, .55f, .45f, .55f, clad, .014f);
     bumper(true, .40f, c.yR, 0, 0, 0, clad, .014f);
-    side4(line(.985f, .995f), line(-.07f, -.08f), line(-.08f, -.09f), line(-.985f, -1.10f, .5f, 1.1f, .01f), 2.16f, -2.18f, clad);
+    side4(line(.985f, .995f), line(-.07f, -.08f), line(-.071f, -.081f), line(-.985f, -1.10f, .5f, 1.1f, .01f), 2.16f, -2.18f, clad);
     glasshouse({{{0, .06f, 0}, {2, -.035f, -.095f}, 0}, {{2, -.125f, -.165f}, {2, -1.06f, -1.02f}, 1}, {{2, -1.16f, -1.12f}, {1, .13f, 0}, -1}}, .86f, .92f,
                trim, trim, false);
     tailgate(.785f, c.yR + .012f, .08f);
@@ -6976,7 +7011,7 @@ struct CarArt {
     for (int i = 0; i < 8; i++) {
       const Mesh &a = i < 4 ? m.pane[VP_GLASS_F + i] : m.dpane[i - 4];
       if (!a.i.empty()) {
-        crack[k][i].upload(printed(a, i < 2, CarSigns::crack));
+        crack[k][i].upload(printed(a, i < 2, i ? CarSigns::crack : vec4{64, 0, 65, 1}));  // the windscreen's are drawn by the shader, where it was struck
         shard[k][i].upload(printed(a, i < 2, CarSigns::shard));
       }
     }
@@ -6991,26 +7026,32 @@ struct CarArt {
       MB b(&m);
       b.st = S(0x131415, M_PLAIN, .55f);
       std::vector<vec3> r;
-      const int N = 26;
+      const int N = 44, K = 12;
       uint32_t v0 = 0;
       for (int i = 0; i <= N; i++)
-        for (int j = 0; j <= 7; j++) {
-          float a = TAU * i / N, c = TAU * j / 7;
+        for (int j = 0; j <= K; j++) {
+          float a = TAU * i / N, c = TAU * j / K;
           vec3 e{0, cosf(a), sinf(a)}, n = e * cosf(c) + vec3{sinf(c), 0, 0};
           uint32_t k = b.vert(e + n * .075f, n, {0, 0});
           if (!i && !j) v0 = k;
         }
       for (int i = 0; i < N; i++)
-        for (int j = 0; j < 7; j++) {
-          uint32_t k = v0 + i * 8 + j;
-          b.tri(k, k + 1, k + 9);
-          b.tri(k, k + 9, k + 8);
+        for (int j = 0; j < K; j++) {
+          uint32_t k = v0 + i * (K + 1) + j;
+          b.tri(k, k + 1, k + K + 2);
+          b.tri(k, k + K + 2, k + K + 1);
         }
-      b.roundBox({.10f, 0, 0}, {.10f, .30f, .36f}, .08f);
-      for (float a : {.25f, PI - .25f, -PI / 2}) {
-        vec3 e{0, sinf(a), cosf(a)};
-        b.cyl(vec3{.06f, 0, 0} + e * .25f, e * .98f, .09f, .06f, 7, false);
-      }
+      // the horn pad, a ring round its badge, and three split spokes in satin metal
+      b.ball({.12f, 0, 0}, {.11f, .30f, .37f}, 24, 12);
+      b.cyl({.16f, 0, 0}, {.26f, 0, 0}, .22f, .20f, 16);
+      b.st = S(0x8b8f94, M_METAL, .55f, 0, .6f);
+      b.cyl({.030f, 0, 0}, {.004f, 0, 0}, .072f, .066f, 20);
+      b.st = S(0x35383c, M_METAL, .42f, 0, .8f);
+      for (float a : {.12f, PI - .12f, -PI / 2})
+        for (float w : {-.055f, .055f}) {
+          const vec3 e{0, sinf(a), cosf(a)}, t{0, cosf(a), -sinf(a)};
+          b.cyl(vec3{.10f, 0, 0} + e * .27f + t * (w * 1.5f), e * .96f + t * w, .040f, .034f, 8, false);
+        }
       helm.upload(m);
     }
     for (int c = 0; c < CREW; c++)
@@ -7082,7 +7123,7 @@ struct CarArt {
     if (!ride)
       for (int i = 0; i < 4; i++) {
         const vec3 rim = f.helm + vec3{sinf(f.helmTilt) * .32f * f.helmR - .03f, cosf(f.helmTilt) * .32f * f.helmR, f.helmR},
-                   sh = hip + b.spine * .36f + norm(b.spine + b.up * .5f) * .085f + vec3{0, 0, .185f};
+                   sh = hip + b.spine * .36f + norm(b.spine + b.up * .5f) * .085f + vec3{0, 0, .172f};
         hip.x += clampf(len(rim - sh) - .49f, 0, .08f);
       }
     b.pelvis = hip;  // near enough to hold the wheel
@@ -7096,7 +7137,7 @@ struct CarArt {
       (q ? b.toeR : b.toeL) = an + norm(vec3{1, .25f, o * .15f}) * .15f;
       (q ? b.upR : b.upL) = norm(vec3{-.25f, 1, 0});
       (q ? b.kneeR : b.kneeL) = {.35f, 1, o * .22f};
-      float a = o * 1.25f + clampf(steer, -.7f, .7f);
+      float a = o * 1.10f + clampf(steer, -.55f, .55f);
       vec3 h = ride ? hip + vec3{.26f, .11f, o * .08f} : f.helm + (e1 * cosf(a) + vec3{0, 0, sinf(a)}) * f.helmR - ax * .035f;
       (q ? b.haR : b.haL) = h;
       (q ? b.pmR : b.pmL) = ride ? vec3{0, -.07f, 0} : ax * .108f;
@@ -7302,6 +7343,7 @@ enum PMode {
   PM_BIKE,
   PM_RAGDOLL,
   PM_SWIM,
+  PM_CRAFT,
   PM_ENTER
 };  // PM_BIKE: motorcycles and bicycles. PM_ENTER: climbing in or out, nobody steers
 struct NpcS {
@@ -7313,6 +7355,7 @@ struct NpcS {
   int8_t hold = 0, kit = 0;
   vec3 pet;
   float petYaw = 0, petPh = 0;
+  float foot[2] = {}, lift[2] = {};  // see Footing
   int16_t item = 0;
 };  // id: which person (stable while they exist), -1 empty. pose: PoseKind, a and b its parameters. look: index into gWardrobe. hold, kit: what the hands do
     // and carry (HD_ and KT_ in 50c_hands.inc). pet: the dog on the leash
@@ -7356,6 +7399,16 @@ enum PoseKind {
   PK_ENTER
 };  // NpcS::pose. RAGDOLL: a = index into Snap::rag
 constexpr int ITEM_FLASH = 16, ITEM_LEFT = 32;
+// Boats, helicopters and aeroplanes (craft.h). p: centre of gravity; rotor: 0..1 of full speed; spin: angle of the blades; pitch, roll, yaw: the controls.
+enum CraftKind { CK_JETSKI, CK_BOAT, CK_HELI, CK_PLANE, CK_JET, CK_N };  // from CK_PLANE on: wings
+enum { CF_ON = 1, CF_WRECK = 2, CF_WET = 4, CF_SMOKE = 8, CF_COP = 16 };
+constexpr int CRAFT_COP = 24, CRAFT_N = 26;  // from CRAFT_COP on: the aeroplanes of the police
+struct CraftS {
+  int kind = -1, flags = 0;
+  vec3 p, v;
+  quat q;
+  float rotor = 0, spin = 0, pitch = 0, roll = 0, yaw = 0;
+};
 struct Snap {
   float t = 0, hour = 17;
   Skel sk;
@@ -7372,6 +7425,8 @@ struct Snap {
   RagS rag[RAG_ALL];
   FarS far[FAR_N];
   LawS law;
+  CraftS craft[CRAFT_N];
+  int ride = -1;  // which of them he sits in
 };
 static float lerpAng(float a, float b, float t) { return a + wrapPi(b - a) * t; }
 static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
@@ -7450,6 +7505,15 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
     }
   }
   {
+    o.ride = n.ride;
+    for (int i = 0; i < CRAFT_N; i++) {
+      const CraftS &x = a.craft[i], &y = b.craft[i];
+      CraftS &z = o.craft[i];
+      z = y;
+      if (x.kind != y.kind || len(x.p - y.p) > 4) continue;
+      z.p = lerp(x.p, y.p, t), z.v = lerp(x.v, y.v, t), z.q = qlerp(x.q, y.q, t), z.spin = lerp(x.spin, y.spin, t);
+      z.pitch = lerp(x.pitch, y.pitch, t), z.roll = lerp(x.roll, y.roll, t), z.yaw = lerp(x.yaw, y.yaw, t);
+    }
     const LawS &x = a.law, &y = b.law;
     o.law = y;
     if (x.heli && y.heli && len(x.p - y.p) < 4) {
@@ -7477,10 +7541,12 @@ struct Hero {
   float hp = 1, armor = 0, stamina = 1;
   long cash = 40;
   float heat = 0;
-  int weapon = WP_FISTS, ammo[WP_N] = {};
+  static const int NADES = 8;
+  int weapon = WP_FISTS, ammo[WP_N] = {}, nades = 0;
   bool has[WP_N] = {true, false, false, false};
   void equipStarterKit() {
     has[WP_PISTOL] = has[WP_SMG] = has[WP_RIFLE] = has[WP_SHOTGUN] = has[WP_MG] = has[WP_RPG] = true;
+    if (nades <= 0) nades = 6;
     if (ammo[WP_RPG] <= 0) ammo[WP_RPG] = 8;
     if (ammo[WP_MG] <= 0) ammo[WP_MG] = 160;
     if (ammo[WP_SHOTGUN] <= 0) ammo[WP_SHOTGUN] = 24;
@@ -7488,6 +7554,7 @@ struct Hero {
     if (ammo[WP_PISTOL] <= 0) ammo[WP_PISTOL] = 34;
     if (ammo[WP_SMG] <= 0) ammo[WP_SMG] = 90;
   }
+  float air = 1;  // in his lungs, for half a minute under water
   bool dead = false, busted = false;
   float deadT = 0, aim = 0, bumpKick = 0;
   vec3 look{1, 0, 0};  // heat: 0..5 stars; look: where the camera points
@@ -7581,6 +7648,12 @@ struct Fx {
     ask(A_SPLASH, p, v, power);
     for (int i = 0; i < (int)(7 * power); i++) foam(p + vec3{r.r(-1, 1), 0, r.r(-1, 1)} * (.4f + .8f * power), r.r(.3f, .7f) * (.5f + .5f * power), .30f);
   }  // v: how fast it came in
+  // Fire against the sun has to be brighter to be seen at all, at night the same light would wipe out the street.
+  static float blaze() {
+    const float n = gEnv.night(), h = fmodf(gEnv.hour + 24, 24.f), dusk = h > 12 ? smooth(16.5f, 18.6f, h) : 1 - smooth(6.8f, 8.6f, h);
+    return lerp(lerp(1.75f, 1.15f, dusk), .62f, n);
+  }
+  void later(float secs) { if (!ps.empty()) ps.back().life += secs; }  // the newest particle appears only then (life above max: not there yet)
   void explode(vec3 p, float power) {
     ask(A_BOOM, p, {0, 0, 0}, power);
     mark(p, {0, 0, 0}, 0, .9f, SF_ASPHALT, 2.4f * power);
@@ -7591,6 +7664,42 @@ struct Fx {
   }  // smoke off a sliding tyre, or dirt thrown up
   void dust(vec3 p, vec3 v, float k) { ask(A_DUST, p, v, k); }
   void exhaust(vec3 p, vec3 v, float k) { ask(A_EXHAUST, p, v, k); }
+  // Komorebi-style exhaust backfire flame tongue (blue root, white-yellow core, orange tail) + bumper/road orange flash.
+  void backfire(vec3 p, vec3 dir, vec3 carV, float power) {
+    if (past) return;
+    const float k = clampf(power, .35f, 1.35f), sun = blaze();
+    const vec3 d = norm(dir);
+    // Blue root right inside the pipe lip, bright yellow-white heart, orange tongue trailing out.
+    add(p + d * .04f, carV * .88f + d * (3.2f * k), .055f, .036f * k, .062f * k, vec3{.22f, .46f, 1.35f} * sun, .92f, FLAME, 0);
+    add(p + d * .13f, carV * .78f + d * (5.2f * k), .068f + .025f * k, .048f * k, .095f * k, vec3{1.35f, .92f, .44f} * sun, .96f, FLAME, 0);
+    add(p + d * .26f, carV * .62f + d * (6.8f * k), .085f + .035f * k, .052f * k, .135f * k, vec3{1.05f, .36f, .06f} * sun, .88f, FLAME, -.3f, 2.2f);
+    shine(p + d * .18f, vec3{2.4f, .96f, .22f} * (k * sun), 4.2f * (.75f + .25f * k), .075f);
+  }
+  // Komorebi-style wet-road rolling water spray & gravel/soil ballistic clod throw behind tyres.
+  void wheelSpray(vec3 p, vec3 carV, vec3 backDir, float power, bool wet, bool soft) {
+    if (past) return;
+    const float k = clampf(power, .1f, 1.2f);
+    const vec3 side{-backDir.z, 0, backDir.x};
+    if (wet) {
+      const vec3 col = soft ? vec3{.40f, .34f, .28f} : vec3{.70f, .72f, .75f};
+      add(p + vec3{0, .12f, 0} + side * r.r(-.10f, .10f),
+          carV * .34f + backDir * r.r(1.1f, 2.6f) * k + vec3{r.r(-.45f, .45f), (.55f + 1.45f * r.r(0, 1)) * k, r.r(-.45f, .45f)},
+          r.r(.48f, .92f), .15f, .72f + .55f * k, col, (.08f + .11f * k), VAPOUR, .55f, 2.6f);
+      if (r.chance(.55f * k))
+        spray(p + vec3{0, .06f, 0}, carV * .24f + backDir * r.r(1.5f, 3.6f) * k + vec3{0, 1.1f + 1.5f * k, 0}, 2, 1.4f,
+              soft ? vec3{.22f, .18f, .14f} : vec3{.80f, .86f, .92f}, .72f, .013f, DROP, 9.8f, .55f);
+    } else if (soft) {
+      // Ballistic soil clods & gravel chips kicked along the tread direction.
+      const int n = 1 + (int)(2.5f * k);
+      for (int i = 0; i < n; i++) {
+        const bool stone = r.chance(.28f);
+        const vec3 col = stone ? vec3{.28f, .27f, .25f} : vec3{.14f, .10f, .065f};
+        add(p + vec3{0, .04f, 0} + side * r.r(-.11f, .11f),
+            carV * .16f + backDir * r.r(1.2f, 4.2f) * (.5f + k) + side * r.r(-.7f, .7f) + vec3{0, r.r(.75f, 2.6f) * (.5f + .7f * k), 0},
+            r.r(.55f, 1.15f), r.r(.009f, .020f), r.r(.007f, .016f), col, .95f, DROP, 9.8f, .55f);
+      }
+    }
+  }
   void wake(vec3 p, vec3 v, float half) {
     ask(A_WAKE, p, v, half);
     vec3 d = norm(v), s{-d.z, 0, d.x};
@@ -7664,7 +7773,7 @@ struct Fx {
       }
       case A_FIRE:
         add(p, v, q.y, q.x * .7f, q.x * .28f, {1, .62f, .22f}, .9f, FLAME, -2.2f, .9f);
-        shine(p + vec3{0, .3f, 0}, vec3{3.4f, 1.5f, .45f} * std::min(1.6f, q.x + .3f), 5 + 5 * q.x, .22f);
+        shine(p + vec3{0, .3f, 0}, vec3{3.4f, 1.5f, .45f} * (std::min(1.6f, q.x + .3f) * lerp(1.f, blaze(), .5f)), 5 + 5 * q.x, .22f);
         break;
       case A_SPARKS: {
         float l = len(v);
@@ -7699,15 +7808,23 @@ struct Fx {
         for (int i = 0; i < 54; i++) {
           vec3 d = r.dir();
           d.y = fabsf(d.y) * .8f + .1f;
-          add(p + d * .4f, d * (r.r(2, 11) * k), r.r(.35f, 1.05f), r.r(.6f, 1.2f) * k, r.r(1.2f, 2.4f) * k, {1, r.r(.5f, .72f), r.r(.16f, .34f)}, 1, FLAME, -2,
+          add(p + vec3{0, .5f * k, 0} + d * .4f, d * ((i & 1 ? r.r(5, 11) : r.r(.2f, 5)) * k), r.r(.35f, 1.05f), r.r(.6f, 1.2f) * k, r.r(1.2f, 2.4f) * k, {1, r.r(.5f, .72f), r.r(.16f, .34f)}, 1, FLAME, -2,
               2.6f);
         }
         for (int i = 0; i < 64; i++) {
           vec3 d = r.dir();
           d.y = fabsf(d.y);
-          float g = r.r(.035f, .12f);
+          float g = r.r(.018f, .070f);
           add(p + d * .7f, d * (r.r(1, 4.6f) * k) + vec3{0, r.r(1.5f, 5.5f), 0}, r.r(2.2f, 6.0f), 1.0f * k, r.r(2.2f, 3.8f) * k, {g * 1.06f, g, g * .92f}, 1,
               VAPOUR, -.7f, 1.3f);
+          later(.25f + .006f * i);  // the oil smoke rolls out of the fireball
+        }
+        for (int i = 0; i < 22; i++) {  // the first black puffs swallow the flames
+          vec3 d = r.dir();
+          d.y = fabsf(d.y);
+          const float g = r.r(.012f, .035f);
+          add(p + vec3{0, .8f * k, 0} + d * (1.3f * k), d * (r.r(1, 3) * k) + vec3{0, r.r(2, 4.5f), 0}, r.r(1.0f, 1.9f), 1.1f * k, r.r(2.0f, 3.0f) * k, {g, g, g}, 1, VAPOUR, -.9f, 1.4f);
+          later(.25f + .01f * i);
         }
         for (int i = 0; i < 30; i++) {
           float a = r.r(0, TAU);
@@ -7719,14 +7836,17 @@ struct Fx {
           d.y = fabsf(d.y);
           add(p, d * r.r(4, 19) * k, r.r(.4f, 1.7f), r.r(.006f, .016f), .003f, {9, 4.6f, 1.6f}, 1, SPARK, 9, .5f);
         }
-        shine(p + vec3{0, 1.6f, 0}, vec3{13, 6.2f, 2.2f} * k, 32 * k, .7f);
+        const float sun = blaze();
+        shine(p + vec3{0, 1.6f, 0}, vec3{13, 6.2f, 2.2f} * (k * sun), 32 * k, .7f);
+        shine(p + vec3{0, 3.6f, 0}, vec3{31, 25, 17} * (k * sun), 42 * k, .07f);  // the flash: for a blink everything is white
+        for (int i = 0; i < 3; i++) add(p + vec3{0, .5f + .3f * i, 0}, {}, .07f, 2.4f * k, 3.6f * k, vec3{1.6f, 1.45f, 1.2f} * sun, 1, FLAME, 0);
         break;
       }
       case A_FLASH:
         add(p + v * .036f, v * 1.1f, .046f, .042f, .081f, {1, .82f, .54f}, 1, FLAME, 0);
         add(p + v * .105f, v * 2.7f, .038f, .046f, .066f, {1, .57f, .22f}, .92f, FLAME, 0);
         add(p + v * .065f, v * .75f + vec3{0, .38f, 0}, .58f, .025f, .21f, {.78f, .77f, .75f}, .19f, VAPOUR, -.3f, 2);
-        shine(p + v * .10f, {1.8f, 1.1f, .5f}, 3.2f, .048f);
+        shine(p + v * .10f, {15, 9.9f, 4.5f}, 13, .06f);
         break;
       case A_TYRE:
         if (q.y > .5f) {
@@ -8101,9 +8221,39 @@ struct Fx {
     for (auto &p : ps) {
       p.life -= dt;
       if (p.life <= 0) continue;
+      if (p.life > p.max) {
+        ps[n++] = p;
+        continue;
+      }
       p.v.y -= p.grav * dt;
       p.v *= expf(-p.drag * dt);
       if (p.kind == LEAF) {
+        // Komorebi wake airflow (MIT, leafsim.js): passing fast cars lift settled leaves into dual counter-rotating trailing vortices.
+        const Vehicle *wakeCar = hero.veh >= 0 && cars.v[hero.veh].on ? &cars.v[hero.veh] : nullptr;
+        if (wakeCar && wakeCar->s().cls == VC_CAR) {
+          const float V = len(wakeCar->v);
+          if (V > 4.5f && len(p.p - wakeCar->p) < 14.f) {
+            const vec3 q = wakeCar->local(p.p);
+            const vec3 half = wakeCar->s().half;
+            const float s = -q.x - half.x;
+            if (fabsf(q.z) < 3.6f && q.y < 2.8f && s > -.6f && s < 11.5f) {
+              if (p.rot >= 100) p.rot -= 100, p.life = std::max(p.life, 2.8f);
+              const float ss = std::max(0.f, s), wide = .95f + .13f * ss, tall = .75f + .07f * ss;
+              const float body = expf(-(q.z * q.z) / (wide * wide)) * expf(-std::max(q.y - .35f, 0.f) * std::max(q.y - .35f, 0.f) / (tall * tall));
+              const float far = expf(-ss / 7.5f) * smooth(-.1f, .5f, ss + .2f);
+              const float fwd = dot(wakeCar->v, wakeCar->fwd());
+              vec3 a{fwd * .42f * body * far, V * .24f * body * expf(-ss / 3.f), 0.f};
+              for (int vi = 0; vi < 2; vi++) {
+                const float sd = vi ? -1.f : 1.f;
+                const float rz = q.z - sd * (.72f + .05f * ss), ry = q.y - (.52f + .05f * ss), r2 = rz * rz + ry * ry;
+                const float swirl = sd * V * .26f / (r2 + .16f) * expf(-r2 * .9f) * far;
+                a.z += ry * swirl;
+                a.y -= rz * swirl;
+              }
+              p.v += wakeCar->dir(a) * (dt * 4.2f);
+            }
+          }
+        }
         if (p.rot >= 100) {
           ps[n++] = p;
           continue;
@@ -8290,7 +8440,7 @@ struct Fx {
     streams(v, f);
     for (const Particle &p : ps) {
       float d = dot(p.p - v.eye, f);
-      if (d < .15f || d > 120) continue;
+      if (d < .15f || d > 120 || p.life > p.max) continue;
       float t = 1 - p.life / p.max, s = lerp(p.s0, p.s1, sqrtf(t));
       vec3 a, b;
       float al = p.a * (p.kind == VAPOUR ? smooth(0, .12f, t) * (1 - t) * sat(d * .45f - .4f) : p.kind == LEAF ? sat(p.life) : 1 - t * t);
@@ -8363,7 +8513,10 @@ enum BlipIcon {
   BI_ENEMY,
   BI_FRIEND,
   BI_SKATE,
-  BI_DOOR
+  BI_DOOR,
+  BI_BOAT,
+  BI_HELI,
+  BI_PLANE
 };
 struct Blip {
   vec3 p;
@@ -10252,6 +10405,54 @@ static float carsGround(vec3 p, float yMax, int *who, int skip = -1) {  // top o
   return y;
 }
 
+// What the trunk and the arms do between the hit and the fall, three ways for every place a bullet can strike. After Vibe (fall_reaction.h, MIT).
+// at: when he catches himself, as a part of the time he has left; drop: how far his knees give, m; then the two poses in degrees, the second as he lets go.
+struct FallKey {
+  float fold, lean, twist, chin, arm[2], reach[2];  // arm: out to the side, reach: swung forward; the struck side first
+};
+struct FallTake {
+  float at, drop;
+  FallKey hold, go;
+};
+static const FallTake FALLS[] = {
+    // chest
+    {.25f, .07f, {-9, 1, -4, -4, {17, 8}, {-8, -6}}, {-3, 6, 3, 11, {6, 15}, {6, 4}}},  // heel stagger
+    {.19f, .11f, {-5, -3, 5, 0, {3, 10}, {12, 4}}, {13, -4, 1, 9, {-4, 2}, {17, 14}}},  // chest sinks
+    {.32f, .11f, {-7, 5, -7, -3, {10, 2}, {-9, 11}}, {5, 9, -9, 6, {16, 4}, {-6, 15}}},  // broken stride
+    // back
+    {.34f, .06f, {8, 0, 3, -4, {4, 6}, {-9, -8}}, {12, -2, 3, -5, {10, 12}, {29, 25}}},  // pitch onto hands
+    {.22f, .10f, {5, 6, 10, -3, {3, 14}, {9, -4}}, {11, 12, 14, 4, {-4, 18}, {24, 7}}},  // shoulder leads
+    {.42f, .14f, {6, -4, -5, 5, {12, 0}, {-6, 4}}, {19, -7, -7, -3, {5, 6}, {9, 26}}},  // late brace
+    // flank
+    {.28f, .06f, {0, -5, 3, -5, {6, 17}, {-4, 12}}, {6, 10, 6, 3, {17, 4}, {8, -7}}},  // side step
+    {.30f, .11f, {3, 5, -4, 4, {-4, 10}, {8, 2}}, {12, 14, -10, 5, {-6, 8}, {12, 20}}},  // fold over ribs
+    {.33f, .08f, {-3, -2, -10, 2, {14, 2}, {-16, 10}}, {5, 7, -16, 8, {6, 15}, {-9, 21}}},  // quarter turn
+    // belly
+    {.26f, .08f, {11, 0, 2, 7, {-5, -3}, {14, 12}}, {8, 4, 5, 4, {-7, 0}, {8, 16}}},  // guard stomach
+    {.34f, .09f, {6, 4, -3, 4, {0, 8}, {4, 13}}, {12, 0, 0, 9, {8, 6}, {17, 19}}},  // sink to knees
+    {.41f, .14f, {8, -6, 5, -2, {9, 0}, {-6, 6}}, {17, -8, 8, 6, {13, -4}, {12, 18}}},  // double over
+    // shoulder
+    {.24f, .05f, {-3, 3, -11, -4, {24, 3}, {-14, 5}}, {4, 6, -12, 6, {5, 14}, {-7, 14}}},  // shoulder recoils
+    {.24f, .10f, {-2, -6, -6, 2, {12, 17}, {-5, 4}}, {6, 12, -4, 6, {-7, 19}, {-9, 14}}},  // arm goes slack
+    {.38f, .09f, {5, 4, 7, -3, {7, 4}, {9, -2}}, {8, 6, 14, 2, {9, -6}, {13, 26}}},  // turn and reach
+    // hand
+    {.25f, .08f, {1, -6, -5, 6, {13, 0}, {-21, 5}}, {6, 0, -9, 8, {-3, 7}, {-8, 13}}},  // withdraw wrist
+    {.36f, .10f, {-4, 3, -6, 0, {27, 7}, {7, -4}}, {3, 8, -3, 4, {13, 3}, {16, 6}}},  // elbow flares
+    {.33f, .08f, {3, 0, 4, 7, {2, -3}, {12, 8}}, {10, 6, 9, 10, {-5, -8}, {10, 19}}},  // cradle arm
+    // thigh
+    {.36f, .16f, {1, 5, 0, 0, {5, 18}, {4, 0}}, {8, 11, -4, 6, {0, 12}, {8, 16}}},  // hip drops
+    {.32f, .13f, {4, -8, 4, 3, {17, 6}, {6, 12}}, {10, 6, 9, 5, {12, 2}, {-4, 23}}},  // catch on good leg
+    {.43f, .19f, {-2, -3, -5, 5, {7, 10}, {-8, 8}}, {12, -6, -8, 5, {15, 0}, {7, 20}}},  // knee folds inward
+    // shin
+    {.33f, .13f, {-5, 3, 0, 0, {18, 12}, {7, 6}}, {-5, 8, 5, 8, {19, 8}, {18, 14}}},  // ankle slips
+    {.39f, .12f, {6, 4, 3, -3, {4, 8}, {-8, -5}}, {14, 7, 3, -4, {9, 16}, {27, 19}}},  // toe catches
+    {.28f, .19f, {1, -5, -5, 1, {5, 21}, {5, 6}}, {8, 10, -9, 6, {12, 8}, {21, 9}}},  // lower leg folds
+    // running
+    {.31f, .12f, {6, 2, 1, -4, {8, 4}, {-9, 4}}, {19, 7, 5, -6, {10, 14}, {28, 21}}},  // running trip
+    {.39f, .10f, {-3, -4, -10, 1, {17, 4}, {-17, 9}}, {10, 12, -16, 4, {20, 3}, {-8, 24}}},  // running twist
+    {.22f, .15f, {-3, 1, 4, -7, {6, 11}, {1, 4}}, {10, -4, 4, 13, {-2, 5}, {8, 10}}},  // stride collapses
+};
+static_assert(sizeof FALLS / sizeof *FALLS == 27);
 // ---- limp bodies -----------------------------------------------------------------
 // The joints of a Skel as Verlet particles held together by the length of the bones, with bending limits for knees, elbows and hips.
 // start() from whatever pose the body is in; step() until settled(); then rise() and keep stepping until standing().
@@ -10295,16 +10496,43 @@ struct Ragdoll {
   float poise = 0, tone = 1, dieAt = 0, tall = 0, swing[2] = {}, wallD = 0;
   vec3 wall;  // points away from a wall within a step of him, zero without one: he sinks down along it
   vec3 plant[2], lift[2];
-  void stagger(vec3 at, float dt) {
-    const float w = .5f + .5f * sinf(p[0].x * 91 + p[0].z * 37), foot = std::min(p[J_ANL].y, p[J_ANR].y);
-    if (len(at - p[J_HEAD]) < .19f) {
-      poise = 0, tone = .12f, dieAt = 0;
+  // How he goes down. BACK: reels backwards with his arms out, sits down and falls on his back. KNEES: doubles up, drops on his knees, stays there for
+  // kneel seconds and tips forward. SIDE: is turned round and goes over his shoulder. go: the way he falls, down(): when the last of his balance is gone.
+  enum { DIE_BACK, DIE_KNEES, DIE_SIDE };
+  int style = DIE_BACK, take = 0;  // take: row in FALLS
+  vec3 go{1, 0, 0}, ahead{1, 0, 0};
+  float kneel = 0;
+  vec3 kneeAt;  // where he knelt down
+  float down() const { return poise + kneel; }
+  void stagger(vec3 at, vec3 dv, float dt) {
+    const float w = .5f + .5f * sinf(p[0].x * 91 + p[0].z * 37), w2 = .5f + .5f * sinf(p[0].x * 53 - p[0].z * 71), foot = std::min(p[J_ANL].y, p[J_ANR].y);
+    vec3 r0, u0, f0;
+    axes(r0, u0, f0);
+    ahead = norm(flat(f0) + vec3{1e-4f, 0, 0});
+    const vec3 run = flat(vel(dt)), side{-ahead.z, 0, ahead.x};
+    go = len(flat(dv)) > .1f ? norm(flat(dv)) : ahead * -1.f;
+    if (len(at - p[J_HEAD]) < .19f) {  // no time to stagger: he goes over the way the shot went, all at once
+      poise = kneel = 0, tone = .22f, dieAt = 0;
       return;
     }
     dieAt = t + 3.5f + 5.f * w;
     tall = p[J_PELVIS].y - foot;
     if (tall < .55f) return;  // sitting, crawling or lying already
-    poise = len(flat(vel(dt))) > 2.5f ? .45f + .30f * w : .80f + .90f * w;
+    const bool leg = woundJ >= J_HIPL && woundJ < J_SOL && at.y < p[J_PELVIS].y - .09f,  // the hip joints lie beside the belly
+               arm = woundJ >= J_SHL && woundJ < J_HIPL;
+    const float from = dot(go, ahead);  // 1: struck from behind
+    if (len(run) > 2.5f)
+      style = DIE_KNEES, go = norm(run), poise = .40f + .35f * w, kneel = 0;  // his legs cannot keep up with him any more
+    else {
+      style = leg ? DIE_KNEES : arm && w2 < .6f ? DIE_SIDE : dot(go, ahead) < -.2f && w2 < .52f ? DIE_BACK : w2 < .84f ? DIE_KNEES : DIE_SIDE;
+      poise = style == DIE_BACK ? 1.25f + .85f * w : leg ? .25f : .70f + .70f * w;
+      kneel = style == DIE_KNEES ? .75f + 1.1f * w : 0;
+      if (style == DIE_KNEES) go = norm(ahead + side * ((w - .5f) * 1.1f));
+      if (style == DIE_SIDE) go = norm(go * .6f + side * (sore.x < 0 ? -1.f : 1.f));
+      if (bleed >= .02f && blood > .3f && style == DIE_KNEES) kneel += 1.6f + 1.4f * w;  // still conscious: he will not lie down yet
+    }
+    const int place = len(run) > 2.5f ? 8 : leg ? (woundJ == J_ANL || woundJ == J_ANR || woundJ == J_TOEL || woundJ == J_TOER ? 7 : 6) : arm ? (woundJ == J_HAL || woundJ == J_HAR ? 5 : 4) : at.y < p[J_PELVIS].y + .16f ? 3 : fabsf(from) < .48f ? 2 : from > 0 ? 1 : 0;
+    take = place * 3 + std::min(2, (int)(fmodf(w * 7.3f + w2 * 3.1f, 1.f) * 3));
     for (int k = 0; k < 2; k++) {  // whatever the arms were doing, they come down in front of him
       const float o = k ? 1.f : -1.f;
       keep[k ? J_ELR : J_ELL] = lerp(keep[k ? J_ELR : J_ELL], vec3{o * .10f, -.26f, .02f}, .75f);
@@ -10316,7 +10544,7 @@ struct Ragdoll {
       const vec3 d{cosf(k * TAU / 12), 0, sinf(k * TAU / 12)};
       if (const float a = W.ray(p[J_CHEST], d, near_), b = W.ray(p[J_PELVIS] - vec3{0, .35f, 0}, d, near_); std::max(a, b) < near_ - .02f) near_ = std::max(a, b), wall = d * -1.f;
     }
-    if (len(wall) > .5f) wallD = dot(p[J_CHEST], wall) - near_, poise = std::max(poise, .9f);
+    if (len(wall) > .5f) wallD = dot(p[J_CHEST], wall) - near_, poise = std::max(poise, .9f), kneel = 0, style = DIE_KNEES;
   }
   // Against the wall: the trunk leans on it and slips down slowly, until he sits.
   void slump() {
@@ -10338,37 +10566,120 @@ struct Ragdoll {
   }
   void stand(float dt) {
     const float e = t / poise, firm = 1 - smooth(.60f, 1.f, e);
+    const FallTake &how = FALLS[take];
+    const float c0 = smooth(0, how.at, e), c1 = smooth(how.at, 1, e), hurt = sore.x < 0 ? -1.f : 1.f;
+    auto key = [&](float a, float b) { return lerp(a * c0, b, c1) * (1.7f * PI / 180); };  // drawn larger than measured: it has to read from across the street
     vec3 r, u, f;
     axes(r, u, f);
     f = norm(flat(f) + vec3{1e-4f, 0, 0}), r = norm(flat(r) + vec3{0, 0, 1e-4f});
+    // The hit sends him back step by step, or to the side; doubled up he hardly gets anywhere.
+    if (len(wall) < .5f) {
+      const vec3 drift = go * ((style == DIE_KNEES ? .12f : .50f) * (1 - .7f * e) * firm * dt * .5f);
+      for (int j : {(int)J_PELVIS, (int)J_HIPL, (int)J_HIPR, (int)J_CHEST, (int)J_NECK, (int)J_SHL, (int)J_SHR, (int)J_HEAD}) p[j] += drift, q[j] += drift * .9f;
+    }
     const vec3 com = p[J_PELVIS] + flat(vel(dt)) * .16f, off = flat(com - (plant[0] + plant[1]) * .5f);
     if (swing[0] <= 0 && swing[1] <= 0 && len(off) > .12f) {  // about to topple: the foot left behind goes where he is falling to
       const vec3 d = norm(off);
       const int k = dot(plant[0], d) < dot(plant[1], d) ? 0 : 1;
       lift[k] = plant[k];
-      vec3 to = com + d * .17f + r * (k ? .10f : -.10f);
+      vec3 to = com + d * .13f + r * (k ? .15f : -.15f);  // legs well apart, like somebody who has lost his balance
       const float y = W.ground(to.x, to.z, plant[k].y + .3f).y + ANKLE;
       to.y = fabsf(y - plant[k].y) < .35f ? y : plant[k].y;
-      plant[k] = to, swing[k] = .20f;
+      plant[k] = to, swing[k] = STEP;
     }
     for (int k = 0; k < 2; k++) {
       vec3 to = plant[k];
       if (swing[k] > 0) {
         swing[k] -= dt;
-        const float s = 1 - sat(swing[k] / .20f);
-        to = lerp(lift[k], plant[k], s) + vec3{0, .07f * sinf(PI * s), 0};
+        const float s = 1 - sat(swing[k] / STEP);
+        to = lerp(lift[k], plant[k], s) + vec3{0, .09f * sinf(PI * s), 0};
       }
       const int a = k ? J_ANR : J_ANL, b = k ? J_TOER : J_TOEL;
       const vec3 d = (to - p[a]) * (.7f * firm);
       for (int j : {a, b}) p[j] += d, q[j] = lerp(q[j], p[j], firm);
     }
     auto pull = [&](int j, vec3 d, float k) { p[j] += d * (k * firm), q[j] += d * (k * firm * .7f); };
-    const float up = std::min(plant[0].y, plant[1].y) + tall * (1 - .04f * e - .34f * e * e) - p[J_PELVIS].y;
+    const float up = std::min(plant[0].y, plant[1].y) + tall * (style == DIE_BACK ? 1 - .07f - .06f * e : 1 - .04f * e - (kneel > 0 ? .20f : .30f) * e * e) - how.drop * c0 * .6f - p[J_PELVIS].y;
     const vec3 under = flat((plant[0] + plant[1]) * .5f - p[J_PELVIS]) * .10f + vec3{0, std::max(0.f, up), 0};
     for (int j : {(int)J_PELVIS, (int)J_HIPL, (int)J_HIPR}) pull(j, under, .24f);
-    const vec3 lean = len(wall) > .5f ? norm(vec3{0, 1, 0} - wall * .15f) : norm(vec3{0, 1, 0} + f * (.10f + .50f * e) + r * (sat(e * 2) * clampf(sore.x * 1.6f, -.25f, .25f)));
+    const float reel = sinf(t * 6.1f + weak[0] * 9);
+    vec3 lean = len(wall) > .5f       ? norm(vec3{0, 1, 0} - wall * .15f)
+                      : style == DIE_BACK ? norm(vec3{0, 1, 0} + f * (.22f - .42f * smooth(.55f, 1.f, e)) + r * (.13f * reel))
+                                          : norm(vec3{0, 1, 0} + f * (.10f + .50f * e) + r * (sat(e * 2) * clampf(sore.x * 1.6f, -.25f, .25f) + .05f * reel));
+    if (len(wall) < .5f) lean = norm(lean + f * key(how.hold.fold, how.go.fold) + r * (hurt * key(how.hold.lean, how.go.lean)));
     pull(J_CHEST, p[J_PELVIS] + lean * L[0] - p[J_CHEST], .16f);
     pull(J_NECK, p[J_CHEST] + lean * L[1] - p[J_NECK], .12f);
+    pull(J_HEAD, p[J_NECK] + norm(lean + f * key(how.hold.chin, how.go.chin)) * len(p[J_HEAD] - p[J_NECK]) - p[J_HEAD], .08f);
+    if (len(wall) < .5f) {  // hips and shoulders keep facing the way he faced; hit in the side, he is spun round
+      const float turn = style == DIE_SIDE ? (sore.x < 0 ? -1.2f : 1.2f) * smooth(0, .7f, e) : hurt * key(how.hold.twist, how.go.twist);
+      const vec3 a2 = ahead * cosf(turn) + vec3{-ahead.z, 0, ahead.x} * sinf(turn), s2{-a2.z, 0, a2.x};
+      for (int c : {(int)J_SHL, (int)J_HIPL}) {
+        const int d = c + 3;
+        const vec3 mid = (p[c] + p[d]) * .5f;
+        const float half = len(p[c] - p[d]) * .5f;
+        pull(c, mid - s2 * half - p[c], .07f), pull(d, mid + s2 * half - p[d], .07f);
+      }
+    }
+    if (len(wall) < .5f)  // the free arm, or both, out to the sides and rowing
+      for (int k = 0; k < 2; k++) {
+        const int sh = k ? J_SHR : J_SHL;
+        const bool holds = style != DIE_BACK && k == (sore.x >= 0);
+        if (holds) continue;
+        const float o = k ? 1.f : -1.f, beat = sinf(t * 7.3f + k * 1.9f + weak[1] * 5), wide = (style == DIE_BACK ? 1.f : .55f) * (1 - .25f * e);
+        const int far_ = o != hurt;
+        const float out = .28f * key(how.hold.arm[far_], how.go.arm[far_]), fore = .28f * key(how.hold.reach[far_], how.go.reach[far_]);
+        const vec3 el = p[sh] + r * (o * (.21f * wide + out)) + f * fore - u * (.17f + .05f * beat) + f * (.06f + .06f * beat);
+        pull(sh + 1, el - p[sh + 1], .05f);
+        pull(sh + 2, el + r * (o * (.13f * wide + out)) + f * fore + u * (.05f + .13f * beat) + f * (.17f + .06f * beat) - p[sh + 2], .05f);
+      }
+  }
+  static constexpr float STEP = .24f;
+  // On his knees, sitting back on his heels: the head hangs, one hand holds the wound, the other hangs or props him up.
+  void kneeling() {
+    const float s = t - poise, in = smooth(0, .22f, s), out = 1 - smooth(kneel - .35f, kneel, s), k = in * out;
+    const vec3 side{-ahead.z, 0, ahead.x};
+    auto pull = [&](int j, vec3 d, float m) { p[j] += d * (m * k), q[j] += d * (m * k * .9f); };
+    if (s < .02f) kneeAt = flat(p[J_PELVIS] + vel() * .08f) + ahead * .12f;
+    const vec3 mid = flat(kneeAt);
+    for (int h = 0; h < 2; h++) {
+      const int hip = h ? J_HIPR : J_HIPL;
+      const float o = h ? 1.f : -1.f, y = W.ground(p[hip + 1].x, p[hip + 1].z, p[hip + 1].y + .3f).y;
+      pull(hip + 1, flat(kneeAt + side * (o * .14f) - p[hip + 1]) + vec3{0, y + .07f - p[hip + 1].y, 0}, .20f);
+      pull(hip + 2, p[hip + 1] - ahead * (L[17] * .97f) + vec3{0, .03f, 0} - p[hip + 2], .10f);
+    }
+    const float y = W.ground(p[0].x, p[0].z, p[0].y + .3f).y, sag = smooth(.3f, kneel, s), sway = sinf(t * 2.3f + weak[0] * 7);
+    const vec3 seat = mid - ahead * (.10f + .16f * sag);
+    for (int j : {(int)J_PELVIS, (int)J_HIPL, (int)J_HIPR}) pull(j, flat(seat - p[J_PELVIS]) * .5f + vec3{0, std::max(0.f, y + lerp(.50f, .36f, sag) - p[J_PELVIS].y), 0}, .16f);
+    const vec3 lean = norm(vec3{0, 1, 0} + ahead * (.12f + .40f * sag * sag) + side * (.09f * sway));
+    pull(J_CHEST, p[J_PELVIS] + lean * L[0] - p[J_CHEST], .34f);
+    pull(J_NECK, p[J_CHEST] + norm(lean + ahead * .15f) * L[1] - p[J_NECK], .26f);
+  }
+  // Over he goes: the trunk follows one direction and stays long, instead of dropping into a heap. Whoever still can puts out his hands.
+  void topple(float since) {
+    const float k = 1 - smooth(.25f, .75f, since);
+    if (k <= 0) return;
+    const float a = (style == DIE_BACK ? 5.5f : 6.5f) * k / (120.f * 120.f);
+    for (int j : {(int)J_CHEST, (int)J_NECK, (int)J_HEAD, (int)J_SHL, (int)J_SHR}) p[j] += go * (a * (j == J_CHEST ? 1.f : 1.3f));
+    for (int j : {(int)J_KNL, (int)J_KNR}) p[j] -= go * (a * .5f);
+    if (style == DIE_BACK && poise > 0)  // his heels stay where they were, so he sits down first
+      for (int h = 0; h < 2; h++) {
+        const int an = h ? J_ANR : J_ANL;
+        const vec3 d = flat(plant[h] - p[an]) * (.25f * k);
+        p[an] += d, q[an] += d;
+      }
+    if (style == DIE_KNEES)  // forwards means on his front: shoulders and hips stay level on the way down
+      for (int l : {(int)J_SHL, (int)J_HIPL}) {
+        const float d = (p[l].y - p[l + 3].y) * .10f * k;
+        p[l].y -= d, q[l].y -= d, p[l + 3].y += d, q[l + 3].y += d;
+      }
+    if (style != DIE_BACK && tone > .3f && blood > .05f)
+      for (int h : {(int)J_HAL, (int)J_HAR}) {
+        const int sh = h - 2;
+        const vec3 to{p[sh].x + go.x * .28f, W.ground(p[sh].x, p[sh].z, p[sh].y).y + .05f, p[sh].z + go.z * .28f};
+        vec3 d = to - p[h];
+        if (const float l = len(d); l > .4f) d *= .4f / l;
+        p[h] += d * (.05f * k), q[h] += d * (.03f * k);
+      }
   }
   static int above(int i) {  // the joint a limb hangs from, -1: part of the trunk
     static const int8_t A[J_SOL] = {-1, -1, -1, J_NECK, J_HEAD, -1, J_SHL, J_ELL, -1, J_SHR, J_ELR, -1, J_HIPL, J_KNL, -1, J_HIPR, J_KNR, J_ANL, J_ANR};
@@ -10380,14 +10691,19 @@ struct Ragdoll {
     r = cross(f, u);
   }
   void muscles() {
-    const float since = std::max(0.f, t - poise);
+    const float since = std::max(0.f, t - down());
     if (since > (len(wall) > .5f ? 7 : 4)) return;
-    if (t < poise) stand(1 / 120.f);
     const bool sits = len(wall) > .5f;
+    if (t < poise) stand(1 / 120.f);
+    else if (t < down()) kneeling();
+    else if (shot && !sits) topple(since);
     if (sits) slump();
-    const float legs = .017f * tone * expf(-since * 1.1f), arms = .015f * tone * expf(-since * .8f), neck = .036f * tone * expf(-since * .7f);
+    const float legs = (t > poise && (sits || t < down()) ? 0.f : .017f) * tone * expf(-since * 1.1f), arms = .015f * tone * expf(-since * .8f), neck = .036f * tone * expf(-since * .7f);
     vec3 r, u, f;
     axes(r, u, f);
+    if (shot)  // a leg without strength is heavy: it does not kick into the air when he lands
+      for (int i : {(int)J_KNL, (int)J_KNR, (int)J_ANL, (int)J_ANR, (int)J_TOEL, (int)J_TOER})
+        if (p[i].y > q[i].y && p[i].y > p[J_PELVIS].y + .02f) q[i].y = p[i].y;
     if (since > .30f && !sits) {  // nobody limp stays on his knees: he tips over to his weaker side
       float low = 1e9f;
       for (int i = 0; i < J_SOL; i++) low = std::min(low, p[i].y);
@@ -10406,7 +10722,7 @@ struct Ragdoll {
       p[i] += d * (k * .6f), q[i] += d * (k * .25f);  // part of it does not turn into speed: muscles brake as well
       p[a] -= d * (k * .4f), q[a] -= d * (k * .15f);
     }
-    const float hurts = bleed >= .02f ? 40.f : 1.f + poise + 2 * tone;  // bleeding out: keeps clutching the wound until consciousness fades
+    const float hurts = bleed >= .02f ? 40.f : 1.f + down() + 2 * tone;  // bleeding out: keeps clutching the wound until consciousness fades
     const float bleedStrength = bleed >= .02f ? smooth(.06f, .36f, blood) : 1.f;
     if (soreT >= 0 && t - soreT < hurts && tone > .25f && bleedStrength > .05f) {
       const bool limbWound = woundJ >= J_SHL && woundJ < J_SOL;
@@ -10454,7 +10770,7 @@ struct Ragdoll {
         const vec3 d = p[i] - p[a];
         keep[i] = {dot(d, r), dot(d, u), dot(d, f)};
       }
-    soreT = -1, poise = 0, tone = 1, dieAt = 0, wall = {0, 0, 0};
+    soreT = -1, poise = kneel = 0, tone = 1, dieAt = 0, wall = {0, 0, 0};
     woundJ = J_CHEST, flinchT = -1, bleedPoolT = 0, blood = 1, bleed = 0;
     const float w = .5f + .5f * sinf(p[0].x * 37 + p[0].z * 53);  // no two fall alike: one knee gives way before the other
     weak[0] = .25f + .75f * w, weak[1] = 1.f - .75f * w;
@@ -10462,11 +10778,13 @@ struct Ragdoll {
   // A bullet weighs nothing: it jerks the part it strikes and hardly moves the rest. Close-range shotgun blasts add a realistic capped torso push.
   void pierce(vec3 at, vec3 dv, float dt = 1 / 120.f, float push = 0.f) {
     const bool first = !shot && t < .02f;
-    if (!first && len(at - p[J_HEAD]) < .19f) poise = 0, tone = .12f, dieAt = 0, blood = 0;
-    if (!first && t < poise) poise = std::min(poise, t + .18f);
+    if (!first && len(at - p[J_HEAD]) < .19f) poise = kneel = 0, tone = .12f, dieAt = 0, blood = 0;
+    if (!first && t < poise) poise = std::min(poise, t + .45f), kneel *= .5f;  // every further hit costs him time
+    else if (!first && t < down()) kneel = std::min(kneel, t - poise + .3f);
     for (int i = 0; i < J_SOL; i++) {
       const float r2 = dot(p[i] - at, p[i] - at);
       float w = .10f + .75f * expf(-r2 * 22);
+      if (first) w *= .55f;  // he braces himself, the shove goes into his legs
       if (push > 0.f) w = std::max(w, push * (.42f + .58f * expf(-r2 * 4.5f)));
       q[i] -= dv * (dt * w);
     }
@@ -10482,7 +10800,7 @@ struct Ragdoll {
     axes(r, u, f);
     const vec3 d = at - p[J_CHEST];
     sore = {dot(d, r), dot(d, u), dot(d, f)};
-    if (first) stagger(at, dt);
+    if (first) stagger(at, dv, dt);
     if (tone > .25f && blood > .10f) {
       soreT = t;
       flinchT = t;
@@ -10516,7 +10834,7 @@ struct Ragdoll {
     still = 0;
   }  // a knock at a point: dv is the change of speed right there
   vec3 vel(float dt = 1 / 120.f) const { return ((p[0] - q[0]) + (p[1] - q[1])) * (.5f / dt); }
-  bool settled() const { return still > .30f || t > 7 + poise; }
+  bool settled() const { return still > .30f || t > 7 + down(); }
   bool standing() const { return upT > 1.30f; }
   struct Bump {  // the hardest touch of a car in this step, for the marks it leaves there
     const Vehicle *c = nullptr;
@@ -10525,6 +10843,12 @@ struct Ragdoll {
   } bump;
   void swept(vec3 cv, float floor) {  // a bumper takes the legs along, the rest of him stays behind and comes down on the bonnet
     for (int i = 0; i < J_SOL; i++) q[i] -= cv * ((p[i].y - floor < .75f ? .38f : -.30f * smooth(.75f, 1.5f, p[i].y - floor)) / 120.f);
+    // The leg that meets the bumper first leaves first, which turns him as he goes over (after Vibe, anim/vehicle_impact.h, MIT). Only trades speed between the legs.
+    const float v = len(cv);
+    if (v < .01f) return;
+    const vec3 f = cv / v, push = f * (clampf(dot(p[J_ANR] - p[J_ANL], f) / .24f, -1, 1) * std::min(v * .145f, 1.8f) / 120.f);
+    for (int i : {(int)J_KNL, (int)J_ANL}) q[i] -= push;
+    for (int i : {(int)J_KNR, (int)J_ANR}) q[i] += push;
   }
   void step(float dt) {
     bump = {};
@@ -10576,6 +10900,7 @@ struct Ragdoll {
       const float l = len(d);
       if (l > m) d *= .25f * (l - m) / l, p[a] += d, p[b] -= d;
     };
+    const float flat_ = shot && len(wall) < .5f ? smooth(.15f, 1.1f, t - down()) : 0;  // nobody dead stays folded up: hips and knees come open
     for (int it = 0; it < 9; it++) {
       for (int i = 0; i < 33; i++) {
         vec3 &a = p[C[i][0]], &b = p[C[i][1]];
@@ -10598,11 +10923,12 @@ struct Ragdoll {
           p[J_PELVIS] -= f * (e * .3f);
         }
       }  // hips do not fold backwards
-      apart(J_HIPL, J_ANL, .36f);
-      apart(J_HIPR, J_ANR, .36f);
-      apart(J_CHEST, J_KNL, .37f);
-      apart(J_CHEST, J_KNR, .37f);
+      apart(J_HIPL, J_ANL, lerp(.36f, .50f + .22f * weak[0], flat_));
+      apart(J_HIPR, J_ANR, lerp(.36f, .50f + .22f * weak[1], flat_));
+      apart(J_CHEST, J_KNL, lerp(.37f, .56f + .14f * weak[0], flat_));
+      apart(J_CHEST, J_KNR, lerp(.37f, .56f + .14f * weak[1], flat_));
       apart(J_PELVIS, J_HEAD, (L[0] + L[1]) * .97f);  // a back is no rope
+      apart(J_CHEST, J_HEAD, (L[1] + L[2]) * .93f);  // nor is a neck
       apart(J_CHEST, J_ANL, .50f);
       apart(J_CHEST, J_ANR, .50f);
       apart(J_ANL, J_ANR, .16f);
@@ -10663,7 +10989,7 @@ struct Ragdoll {
       q[i] = a - v;
       fast = std::max(fast, dot(v, v));
     }
-    still = t < 1.4f + poise                                                             ? 0
+    still = t < 1.4f + down()                                                             ? 0
             : sqrtf(fast) < .55f * dt || (t > 1.6f && dot(vel(), vel()) < .3f * .3f) ? still + dt
             : wet && t > 1.2f                                                      ? still + dt * .5f
                                                                                    : std::max(0.f, still - dt);
@@ -10696,13 +11022,13 @@ struct Ragdoll {
     return k;
   }
   float lastShot = 0;
-  float recoverAt(float hp) const { return lastShot + 3.f + 6.f * (1.f - sat(hp)); }
+  float recoverAt(float hp) const { return lastShot + kneel + 3.f + 6.f * (1.f - sat(hp)); }
   Skel skel(const Look &l, float hp = 0) const {
     if (upT < 0) {
       Skel k = raw();
       // Small movements on the displayed skeleton only. Never wake the solver or slide the body.
       const bool bleeding = hp > 0 && bleed >= .02f && blood > .04f;
-      const float end = bleeding ? t + 5.f : (hp > 0 ? recoverAt(hp) : dieAt), from = 1.25f + poise;
+      const float end = bleeding ? t + 5.f : (hp > 0 ? recoverAt(hp) : dieAt), from = 1.25f + down();
       if (shot && t > from && t < end) {
         const float fade = bleeding ? smooth(.04f, .35f, blood) : (hp > 0 ? sat((end - t) * 2) : .8f * sat((end - t) * .35f));
         const float fl = flinchT >= 0 ? expf(-std::max(0.f, t - flinchT) * 4.5f) : 0.f;
@@ -10795,7 +11121,8 @@ static Skel npcSkel(const NpcS &n, const Look &l, const Snap &s) {
       return sized(solveBody(b), n.p, l.scale);
     }
     case PK_AIM: {
-      m.crouch = n.cheer;
+      m.low = .9f * smooth(.30f, 1, n.cheer), m.crouch = n.cheer * (1 - m.low);
+      memcpy(m.foot, n.foot, sizeof m.foot), memcpy(m.lift, n.lift, sizeof m.lift);
       BodyIn b = moveBody(n.p, n.yaw, m, l, s.t);
       vec3 f = yawDir(n.yaw);
       aimPose(b, f * cosf(n.a) + vec3{0, sinf(n.a), 0}, false, 1, n.b);

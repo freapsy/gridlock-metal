@@ -43,8 +43,13 @@ int main(){
  if(a.rag<0||a.hp>=.5f||a.hp<=0)return 6;
  auto &g=life.rag[a.rag];
  assert(g.shot&&g.recoverAt(a.hp)>5);
- auto probe=g; probe.t=2.2f;
- assert(probe.skel(a.look,a.hp).j[J_HEAD].y>probe.skel(a.look,0).j[J_HEAD].y);
+ auto probe=g; probe.t=probe.down()+2.2f;
+ float alive=0,dying=0;  // they breathe at different rates: how far each gets in two seconds, not one moment
+ for(int i=0;i<120;i++,probe.t+=1/60.f) {
+  const float y=probe.raw().j[J_HEAD].y;
+  alive=std::max(alive,probe.skel(a.look,a.hp).j[J_HEAD].y-y),dying=std::max(dying,probe.skel(a.look,0).j[J_HEAD].y-y);
+ }
+ assert(alive>dying&&dying>0);
  for(int i=0;i<11;i++)frame();
  if(g.rayHit(g.p[J_CHEST]-dir,dir,2)>=1.f)return 7;
  const long before=snd.notes;

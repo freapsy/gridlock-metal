@@ -53,6 +53,7 @@ enum Icon {
   IC_MAP,
   IC_KEY,
   IC_DOOR,
+  IC_BOAT, IC_HELI, IC_PLANE,
   IC_N
 };
 
@@ -591,6 +592,26 @@ struct Ink {
       case IC_CHEV:
         p.poly(W_, {{10, 22}, {48, 76}, {86, 22}});
         break;
+      case IC_BOAT:
+        p.poly(W_, {{4, 48}, {92, 48}, {74, 22}, {18, 22}});
+        p.poly(W_, {{30, 52}, {66, 52}, {54, 74}, {36, 74}});
+        for (int k = 0; k < 3; k++) bar(6 + k * 28.f, 8, 20 + k * 28.f, 14, 6), bar(20 + k * 28.f, 14, 34 + k * 28.f, 8, 6);
+        break;
+      case IC_HELI:
+        bar(8, 84, 88, 84, 7);
+        bar(56, 84, 56, 70, 7);
+        p.disc(W_, 60, 50, 22);
+        p.poly(W_, {{46, 66}, {46, 44}, {8, 54}, {8, 62}});
+        p.fill(W_, 4, 48, 7, 26);
+        bar(38, 14, 84, 14, 7);
+        bar(50, 30, 48, 14, 5);
+        bar(70, 30, 72, 14, 5);
+        break;
+      case IC_PLANE:
+        bar(48, 88, 48, 14, 14);
+        p.poly(W_, {{48, 70}, {94, 44}, {94, 34}, {48, 46}, {2, 34}, {2, 44}});
+        p.poly(W_, {{48, 26}, {70, 12}, {70, 5}, {48, 12}, {26, 5}, {26, 12}});
+        break;
       case IC_SWIM:
         p.disc(W_, 72, 62, 12);
         bar(18, 50, 52, 46, 14);
@@ -946,8 +967,24 @@ struct Ink {
 static Ink ink;
 
 // The gear menu, up while the keeper rings you up. Input is swallowed by Missions::keys.
+static void liftUI() {  // the panel in the lift: a stretch of the floors round the chosen one
+  const int rows = std::min(9, gLift.n + 1), lo = std::max(-1, std::min(gLift.sel - rows / 2, gLift.n - rows));
+  const float W_ = 340, H_ = 84 + rows * 38 + 46, X = ink.W * .5f - W_ * .5f, Y = ink.H * .5f - H_ * .5f;
+  ink.plate(X, Y, W_, H_, .92f, 14);
+  ink.text(FN_STEN, 21, X + 24, Y + 34, Ink::C(Ink::CAB), gLift.name);
+  for (int i = 0; i < rows; i++) {
+    const int f = lo + rows - 1 - i;
+    const float yy = Y + 78 + i * 38;
+    const bool on = f == gLift.sel;
+    if (on) ink.box(X + 16, yy - 17, W_ - 32, 34, 7, Ink::C(0x34313b));
+    ink.text(FN_CAPS, 19, X + 28, yy, Ink::C(on ? Ink::CAB : Ink::PAPER), f < 0 ? "STREET" : f == 0 ? "LOBBY" : f == gLift.n - 1 ? "ROOF" : fmt("FLOOR %d", f + 1), -1);
+    if (f == gLift.at) ink.text(FN_CAPS, 14, X + W_ - 28, yy, Ink::C(Ink::DUST), "YOU ARE HERE", 1);
+  }
+  ink.text(FN_BODY, 14, X + 24, Y + H_ - 24, Ink::C(Ink::DUST), "W S choose   E go   X stay");
+}
 static void shopUI() {
   if (!gShopMenu) return;
+  if (gLift.up) return liftUI();
   const float W_ = 460, H_ = 96 + (GEAR_N + 1) * 42 + 58, X = ink.W * .5f - W_ * .5f, Y = ink.H * .5f - H_ * .5f;
   ink.plate(X, Y, W_, H_, .92f, 14);
   ink.text(FN_STEN, 25, X + 24, Y + 34, Ink::C(Ink::CAB), "SECOND DECK");

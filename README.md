@@ -18,6 +18,10 @@ No third-party game engine, no 10 GB runtime: the entire playable Manhattan & Ce
 | **Neon Storefronts & Wet Reflections in the Rain** | **Wide-Angle Bodycam FPS on 47th Street** |
 | ![Night Storefronts and Sportbike in Rain](docs/night-shops.jpg) | ![Daytime Bodycam FPS on 47th Street](docs/fps-street.jpg) |
 
+| **Flyable Jets on the Hudson Airfield** | **Jet Skis and Speedboats on the Hudson** |
+| :---: | :---: |
+| ![Fighter jets on the airfield](docs/airfield-jets.jpg) | ![Jet ski on the Hudson River](docs/jet-ski.jpg) |
+
 ![Cedar Ridge Walkable Wooden Cottage Outside NYC](docs/cedar-ridge.jpg)
 *Cedar Ridge: rural hills, gravel & paved roads, and walkable wooden cottages across the Hudson Bridge.*
 
@@ -26,8 +30,12 @@ No third-party game engine, no 10 GB runtime: the entire playable Manhattan & Ce
 - **Native Apple Metal + MetalFX Renderer:** Temporal anti-aliasing (TAA), per-object velocity motion blur, dual-scale corner ambient occlusion, AgX filmic tone mapping, HDR environment reflections, local car paint city reflections, dynamic rain & wet asphalt, indoor soft light grids, and four graphics presets (`Low` to `Ultra`).
 - **First-Person & Bodycam Combat (8 Weapons):** Fists (`1`), Baseball Bat (`2`), Pistol (`3`), SMG (`4`), Scoped Bolt-Action Rifle (`6`), Pump-Action Shotgun (`7`), Heavy Machine Gun (`8`), and RPG-7 Launcher (`9`), with CS:GO-style recoil patterns, physical spent brass casings, door/wood penetration, close-range shotgun pushback, and breachable brick facades.
 - **Realistic Injuries & Physics:** Skeletal hit zones (head, torso, arms, legs), limping, guarded arms, crawling, slow bleedout with wound grabbing and growing blood pools, extreme close-range dismemberment (respects the `Blood effects` option), and momentum-based pedestrian shoulder bumping.
+- **Boats, Helicopters, Planes & Jets:** Jet skis and speedboats on the Hudson, swimming and diving, helicopters, propeller planes, and fighter jets that take off from the airfield or the carrier deck. Every aircraft that stands around can be boarded, and police aircraft join in at high wanted levels.
+- **Weapon Wheel & Grenades:** An eight-sector slow-motion weapon wheel and grenades thrown on foot or from the car window.
+- **Characters:** Recorded walk, run, vault and climb cycles, hands fitted to each weapon, short hair made of single tufts, and falls that differ by where a person was hit.
 - **True Cockpit FPV & Soft-Body Driving:** 4 vehicle camera modes (`Chase`, `Far`, `Hood`, and `Cockpit FPV` for both LHD US cars and RHD JDM Hondas like the Civic Type R) with 2K hands gripping the rotating steering wheel, G-force head inertia, drive-by shooting through open windows, lattice soft-body car crumpling, detachable panels, dragging-bumper sparks, handbrake drift physics, and Car Photo Mode.
 - **Xbox Wireless Controller (GTA-Style Layout):** Native macOS `GameController` + dual-motor `CoreHaptics` support over Bluetooth or USB-C (left-handle bass rumble for explosions/crashes/shotguns, right-handle sharp rumble for MG/SMG/tire slip), full on-foot, vehicle, drive-by, IFONE, shop, and Photo Mode bindings.
+- **More Walkable Interiors:** Apartments, bars, diners, offices, hotel rooms and a hotel lobby, built from room plans in `assets/rooms`.
 - **Walkable Shops, Rooftop, Cedar Ridge & IFONE:** Four immediately walkable shops on 47th Street (Deli, Pizza, Record Store, Video Store) plus rooftop ladder access, the rural Cedar Ridge expansion across the Hudson Bridge, and an interactive in-game IFONE (`F2` / Xbox `D-Pad Up`).
 
 ## Build & Run (macOS 13.0+, Apple Silicon)
@@ -53,9 +61,10 @@ Always point `GRIDLOCK_SAVES` to a temporary directory when running tests so you
 T="$(mktemp -d /tmp/gridlock-metal-test.XXXXXX)"
 mkdir -p "$T/saves"
 make -j4 build/fps build/hits build/look
-GRIDLOCK_SAVES="$T/saves" build/fps metal rules   # 170 gameplay & controller rules
+GRIDLOCK_SAVES="$T/saves" build/fps metal rules   # Gameplay & controller rules
 GRIDLOCK_SAVES="$T/saves" build/hits              # Hit zones & effects test
 GRIDLOCK_SAVES="$T/saves" build/look metal bench 1280 720
+RIDE=plane QUALITY=0 GRIDLOCK_SAVES="$T/saves" build/look metal bench 1280 800   # also: sea, air, fly, ski, heli
 ```
 
 ## Controls
@@ -73,6 +82,9 @@ GRIDLOCK_SAVES="$T/saves" build/look metal bench 1280 720
 | Car: Drive-By Aim & Fire | Hold Right-Click + Left-Click (`3`/`4` switch, `R` reload) | Hold `LB` + `RB` (`X` switch / reload) |
 | Car: Horn / Look Back / Radio | `H` / `V` / `B` | `L3` / `R3` / `D-Pad Left` |
 | Car: Photo Mode | `Shift+C` (`Esc` exit) | `L3 + R3` (`B` exit) |
+| Weapon Wheel | Hold `Tab` | Hold `LB` |
+| Throw Grenade | `G` | `LT` + `D-Pad Left` |
+| Helicopter / Plane | `Space` / `Shift` power, `W A S D`, `Q` / `E` rudder | `RT` / `LT`, `LS`, `LB` / `RB` |
 | City Map / Pause & Options | `M` / `P` | `View` / `Menu` |
 
 ## Contributing & Join the Project
@@ -81,9 +93,9 @@ We want to build **GRIDLOCK Metal** together with anyone who loves fast native C
 
 **High-impact areas looking for contributors:**
 - **Graphics & Metal Shaders:** Wet-asphalt puddle reflections, volumetric atmosphere, explosion lighting, and M1 Air 60 FPS optimization.
-- **Combat & Gameplay:** 8-sector slow-mo weapon wheel, throwable grenades (on foot & from cars), ragdoll/injury polish, and smarter police pursuits.
+- **Combat & Gameplay:** Ragdoll/injury polish and smarter police pursuits.
 - **Vehicles & Cockpits:** New cars, animated dashboard needles, engine audio synthesis, and soft-body crash physics.
-- **Open World Expansion:** Modular walkable buildings (restaurants, bars, drivable hotel lobby), boats & swimming, and an airport with helicopters & aircraft.
+- **Open World Expansion:** More room plans, a turbine sound for the jets, and more to do on the water and in the air.
 - **Testing & Feedback:** Playtesting on M1/M2/M3/M4 Macs, Xbox/DualSense controllers, bug reports, and new rules in `tests/`.
 
 **Jump right in:**

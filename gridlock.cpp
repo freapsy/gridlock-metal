@@ -43,6 +43,8 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
+#include <IOKit/ps/IOPSKeys.h>
+#include <IOKit/ps/IOPowerSources.h>
 #include <ImageIO/ImageIO.h>
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl3.h>
@@ -93,7 +95,11 @@
 #include "src/world_base.h"   // the world, 245 lines
 #include "src/city_kit.h"     // every building, prop and landmark of the city (struct Kit), 22302 lines
 #include "src/world.h"        // the world and its streaming, 707 lines
+#include "src/turf.h"         // blades of grass round the camera
+#include "src/hotel.h"        // the hall one can drive through
 #include "src/airlight.h"     // light from the sky and from sunny walls
+#include "src/gait_data.h"    // recorded walk, run and sprint, written by tools/gaits.py
+#include "src/take_data.h"    // recorded vault and climb, written by tools/takes.py
 #include "src/people.h"       // characters, 2455 lines
 #include "src/vehicles.h"     // vehicles, 7168 lines
 #include "src/audio.h"        // audio, 6186 lines
@@ -103,11 +109,14 @@
 #include "src/police.h"       // police and armed people, 194 lines
 #include "src/skate.h"        // skating, 1576 lines
 #include "src/fps.h"          // first person: magazine, reloading, recoil, the eye
+#include "src/craft.h"        // boats, helicopters, aeroplanes
 #include "src/player.h"       // the player, 4965 lines
 #include "src/camera.h"       // replay + camera, 2402 lines
+#include "src/grasp.h"        // fingers that close on what they hold
 #include "src/viewmodel.h"    // first person: hands and weapons
 #include "src/traffic.h"      // traffic, 2115 lines
 #include "src/places.h"       // things to find, places to go, 1062 lines
+#include "src/interiors.h"    // a room behind every door
 #include "src/missions.h"     // missions, 2995 lines
 #include "src/street.h"       // what happens in the street by itself
 #include "src/ink.h"          // ink, 887 lines

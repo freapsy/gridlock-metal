@@ -184,9 +184,21 @@ static const float NJ_HW = 6.5f, RIVER_RD = -1300;
 static const float YARD_X = -1150, YARD_Z0 = 470, YARD_Z1 = 700, PIT_X0 = -1812, PIT_X1 = -1580, PIT_Z0 = 452, PIT_Z1 = 760, PIT_Y = 26, EDR_X = 1895,
                    EDR_HW = 7.4f;               // the export terminal's landfill; the quarry; the drive along the East River
 static const vec3 NJ_YARD{-1212, NJ_LOW, 612};  // stolen cars are delivered here
-static inline bool onFill(float x, float z) { return x >= NJ_SHORE && x < YARD_X && z > YARD_Z0 && z < YARD_Z1; }
+static const float AIR_X0 = -1186, AIR_X1 = -1006, AIR_Z0 = -300, AIR_Z1 = 440, AIR_NECK = -1150, AIR_RUN = -1040;  // the airfield, its neck to the terminal, its runway
+static inline bool onAir(float x, float z) { return x >= AIR_X0 && x < AIR_X1 && z > AIR_Z0 && (z < AIR_Z1 || (x < AIR_NECK && z <= YARD_Z0)); }
+static inline bool onFill(float x, float z) { return (x >= NJ_SHORE && x < YARD_X && z > YARD_Z0 && z < YARD_Z1) || onAir(x, z); }
 static inline bool inPit(float x, float z) { return x > PIT_X0 && x < PIT_X1 && z > PIT_Z0 && z < PIT_Z1; }
 
+static float landNoise(float, float);
+// The level woods behind the Palisades (Kit::woods).
+static inline bool inWoods(float x, float z) {
+  const float south = NJ_ST[9] + NJ_HW + 8;
+  return x > -1960 && x < -1392 && z < 1200 && (z > 775 || (z > south && (x > -1560 || x < -1826))) && !inPit(x, z);
+}
+static vec3 woodsTint(float x, float z) {  // moss and thin grass between brown drifts of fallen leaves
+  return lerp(rgb(0x4c5629), rgb(0x7a6138), smooth(.34f, .66f, landNoise(.055f * x + 3, .061f * z) * .65f + landNoise(.21f * x, .19f * z + 5) * .35f)) *
+         (.80f + .34f * landNoise(.13f * x, .09f * z));
+}
 static float landNoise(float x, float z) {  // smooth value noise, one bump per unit, 0..1
   int i = (int)floorf(x), j = (int)floorf(z);
   float u = x - i, v = z - j;
@@ -478,8 +490,17 @@ static vec3 terrainN(float x, float z) {
   const float e = .4f;
   return norm(vec3{terrainY(x - e, z) - terrainY(x + e, z), 2 * e, terrainY(x, z - e) - terrainY(x, z + e)});
 }
+// The sea: four trains of waves with sharp crests and wide troughs, never below WATER_Y. VS_SCENE lifts the net around the camera with the same sum, so that
+// whatever floats sits in the wave one sees. gSea: metres from trough to the highest crest, set by the weather.
+static float gSea = .35f;
+static float swellAt(float x, float z) {
+  static const float W4[4][5] = {{.80f, .60f, .153f, 1.225f, .46f}, {-.28f, .96f, .273f, 1.636f, .28f}, {.96f, -.28f, .546f, 2.310f, .17f}, {.38f, .925f, 1.013f, 3.150f, .09f}};
+  float h = 0;
+  for (auto &w : W4) h += w[4] * (expf(sinf((w[0] * x + w[1] * z) * w[2] - gTime * w[3]) - 1) - .1353f) * 1.1565f;
+  return h * gSea;
+}
 static inline float waterY(float x, float z) {
-  return inRiver(x) ? WATER_Y : len(vec2{x, z} - POND) < POND_R + 6 && inPark(x, z) ? POND_Y : -1e9f;
+  return inRiver(x) ? WATER_Y + swellAt(x, z) : len(vec2{x, z} - POND) < POND_R + 6 && inPark(x, z) ? POND_Y : -1e9f;
 }  // surface height, or far below when there is none
 
 // ---- blocks ----------------------------------------------------------------
@@ -508,9 +529,9 @@ enum Special {
   BK_PARK,
   BK_HELMSLEY
 };
-enum District { DS_HELLS, DS_THEATER, DS_GARMENT, DS_MIDTOWN, DS_EAST, DS_TURTLE, DS_UPPER, DS_PIERS, DS_PARK, DS_JERSEY, DS_BRIDGE, DS_RIVER };
+enum District { DS_HELLS, DS_THEATER, DS_GARMENT, DS_MIDTOWN, DS_EAST, DS_TURTLE, DS_UPPER, DS_PIERS, DS_PARK, DS_JERSEY, DS_BRIDGE, DS_RIVER, DS_AIR };
 static const char *DS_NAME[] = {"HELL'S KITCHEN", "THEATER DISTRICT", "GARMENT DISTRICT",     "MIDTOWN",       "MIDTOWN EAST", "TURTLE BAY", "UPPER SIDE",
-                                "HUDSON PIERS",   "CENTRAL PARK",     "PALISADE HEIGHTS, NJ", "HUDSON BRIDGE", "HUDSON RIVER"};
+                                "HUDSON PIERS",   "CENTRAL PARK",     "PALISADE HEIGHTS, NJ", "HUDSON BRIDGE", "HUDSON RIVER", "HUDSON AIRFIELD"};
 typedef std::vector<vec2> Poly;  // convex, counter-clockwise seen from above with x right and z down the page (interior on the left of each edge in x,-z)
 struct Block {
   int id, i, n;
@@ -573,6 +594,7 @@ static int specialAt(int i, int n) {
   return BK_CITY;
 }
 static int districtAt(vec3 p) {
+  if (onAir(p.x, p.z)) return DS_AIR;
   if (p.x < NJ_SHORE || onFill(p.x, p.z)) return DS_JERSEY;
   if (fabsf(p.z - BR_Z) < 16 && p.x < BR_X0 && p.y > 4) return DS_BRIDGE;
   if (p.x < SHORE_W || p.x > SHORE_E) return p.x < SHORE_W && p.y > -1 ? DS_PIERS : DS_RIVER;

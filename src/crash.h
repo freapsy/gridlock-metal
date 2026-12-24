@@ -236,6 +236,7 @@ struct Hit {
   bool soft = false;
   float cap = 1e18f, e = 0, mn = 0, mt = 0, jn = 0, jt = 0, v0 = 0, vt = 0, left = 0, part = 1, mid = 0;
   bool level = false;
+  float post = -1;  // radius of a post or a corner that cuts in, -1 for anything wide
   vec3 t, an, bn, at, bt, ian, ibn, iat, ibt;
 };  // na, nb: the lattice node that touches, -1 when the point lies between nodes; wide: how many nodes' worth of metal resists; left: depth the metal could
     // not take; part: a's share of the crumple; level: two upright cars push each other, mid: half way up the height they share
@@ -367,7 +368,8 @@ struct Contacts {
           if ((int)hit.size() > from) continue;
         }
       }
-      for (int k = 0; k < h.n; k++) {
+      const bool post = q.t == SOL_CYL && q.prop < 0 && q.hx < .35f && s.c->s().cls == VC_CAR && q.top(0) > s.hi.y - .3f && q.y0 < s.G.y;  // it cuts in below, whether it meets a node or not
+      for (int k = 0; k < h.n && !post; k++) {
         int nd = h.skin[k];
         vec3 p = s.P[nd];
         if (fabsf(p.x - q.cx) > r.x || fabsf(p.z - q.cz) > r.y) continue;
@@ -405,7 +407,7 @@ struct Contacts {
         for (int k = 0; k < 4; k++) {
           vec3 p{x, lerp(y0, y1, .1f + .8f * k / 3), z}, l = s.local(p), n;
           float d;
-          if (s.inside(l, s.turnIn(s.vel(p) * -1.f), rad, n, d, s.Y.y > .6f) && d < bd) {
+          if (s.inside(l, s.turnIn(s.vel(p) * -1.f), rad, n, d, s.Y.y > .6f) && (d -= cutRoom(s.c->d, l, n)) > 0 && d < bd) {
             bd = d;
             bn = n;
             by = p.y;
@@ -414,6 +416,7 @@ struct Contacts {
         if (bd < 1e8f) {
           vec3 n = (s.X * bn.x + s.Y * bn.y + s.Z * bn.z) * -1.f;
           add(s, nullptr, {x, by, z}, n, bd, -1, -1, .22f, id, rad > 0 ? 3.2f : 2.2f);
+          if (s.c->s().cls == VC_CAR && y1 - y0 > .5f) hit.back().post = std::max(rad, .04f);
         }
       }
       if (q.prop >= 0 && (int)hit.size() > from && knock(s, id, from)) hit.resize(from);
@@ -534,6 +537,28 @@ static float dent(Vehicle &c, int node, vec3 at, vec3 m, float depth, float &ful
   }
   return std::max(0.f, dot(latticeAt(c.s(), c.d, at) - q0, m));
 }
+// A post or a corner cuts into the sheet between the lattice's nodes. at: its axis (body frame), m: the way the metal goes. Returns how much it took; the lattice
+// around it bends by the rest.
+static float notch(Vehicle &c, vec3 at, vec3 m, float depth, float r, float &full) {
+  const float l = hypotf(m.x, m.z);
+  if (l < .85f || depth <= 0) return 0;
+  m = vec3{m.x, 0, m.z} * (1 / l);
+  const float most = lerp(.17f, .46f, m.x * m.x);
+  vec3 *k = nullptr;
+  for (int i = 0; i < CUTS && !k; i++) {
+    vec3 *q = c.d + LN + 2 * i;
+    if (q[0].z <= 0) {
+      const vec3 skin = at + m * (r - depth) - latticeAt(c.s(), c.d, at);
+      q[0] = {skin.x, skin.z, 0}, q[1] = {m.x, m.z, r}, k = q;
+    } else if (q[1].x * m.x + q[1].y * m.z > .8f && fabsf((at.x - q[0].x) * q[1].y - (at.z - q[0].y) * q[1].x) < .22f)
+      k = q;  // the same post again: deeper, not another one
+  }
+  if (!k) return 0;  // shortcut: three posts per car, the next ones only bend the lattice
+  const float was = k[0].z;
+  k[0].z = std::max(was, std::min(most, was + depth * .7f));
+  full = std::max(full, k[0].z / most);
+  return k[0].z - was;
+}
 // One tick of the lattice: springs to its bent shape, links that carry the blow through the body, yield. kick: the body's own change of speed (body frame),
 // which the loose metal resists.
 static void bendStep(Vehicle &c, vec3 kick, float dt) {
@@ -598,14 +623,14 @@ static void bendStep(Vehicle &c, vec3 kick, float dt) {
     c.pin[n] = 0;
   }
   if (c.crushT > .35f && big < .06f) {
-    memcpy(c.d, c.set, sizeof c.d);
+    memcpy(c.d, c.set, sizeof c.set);
     for (vec3 &v : c.dv) v = {0, 0, 0};
     c.soft = false;
   }
   float move = 0;
   if (c.dent >= 0) {
     const Dent &k = gDents.d[c.dent];
-    for (int n = 0; n < LN; n++) {
+    for (int n = 0; n < LN + CUT_V; n++) {
       vec3 e = c.d[n] - k.d[n];
       move = std::max(move, dot(e, e));
     }
@@ -713,6 +738,9 @@ static bool hasPart(int kind, int part) {
 
 // Loose pieces on the road: torn-off car parts, knocked-down street furniture and (90 + kind of weapon) guns that somebody has dropped.
 enum { DEB_HAT = 80, HATS = 8, DEB_GUN = 90 };  // 80 + k: the hats that were knocked off last, see dropHat
+enum { DEB_ROOM = 20000, ROOM_THINGS = 128 };  // furniture of the room he is in (interiors.h)
+static const GpuMesh *gRoomMesh[ROOM_THINGS] = {};
+static float (*gStruck)(int sol, vec3 p, vec3 d, float dmg) = nullptr;  // tells the furniture about a bullet. How far to where it comes out again, or 0
 static const GpuMesh *gGuns = nullptr;  // by kind of weapon
 static_assert(PR_COUNT <= DEB_HAT && DEB_HAT + HATS <= DEB_GUN, "props and guns share the numbers");
 struct Debris {
@@ -792,7 +820,8 @@ struct Debris {
       o.v.y -= CAR_G * dt;
       o.v *= 1 - .12f * dt;
       o.w *= 1 - .5f * dt;
-      if (o.mesh >= 100 && o.t < 3 && o.h.z > 3 * o.h.y && o.h.z > 1.5f * o.h.x) {
+      const bool sheet = o.mesh >= 100 && o.mesh < DEB_ROOM;
+      if (sheet && o.t < 3 && o.h.z > 3 * o.h.y && o.h.z > 1.5f * o.h.x) {
         const vec3 L = qrot(o.q, {0, 0, 1}), T = cross(L, vec3{0, 1, 0});
         o.w -= T * ((L.y * 34 + dot(o.w, T) * 7) * dt / std::max(.05f, dot(T, T)));
       }
@@ -830,7 +859,7 @@ struct Debris {
         o.v.y += j;
         o.w += ra * (j / I);
         if (v.y < -1.2f && o.mesh >= DEB_GUN && o.mesh < 100) noiseAt(SX_CLANK, p, .22f, 1.7f);
-        if (v.y < -2.2f && o.m > 6) noiseAt(o.mesh >= 100 ? SX_CLANK : SX_THUD, p, sat(-v.y / 14) * .5f, o.mesh >= 100 ? .8f : 1.2f);
+        if (v.y < -2.2f && o.m > 6) noiseAt(sheet ? SX_CLANK : SX_THUD, p, sat(-v.y / 14) * .5f, sheet ? .8f : 1.2f);
         vec3 t = flat(o.v + cross(o.w, a));
         float tl = len(t);
         if (tl > .02f) {
@@ -839,7 +868,7 @@ struct Debris {
           float kt = 1 / (1 + dot(rt, rt) / I), f = std::min(tl * kt, .5f * j + .25f * CAR_G * dt);
           o.v -= t * f;
           o.w -= rt * (f / I);
-          if (tl > 5 && o.mesh >= 100 && r.chance(.12f)) fx.sparks(p, t * tl, 2);
+          if (tl > 5 && sheet && r.chance(.12f)) fx.sparks(p, t * tl, 2);
         }
       }
       o.c.y += lift * .6f;
@@ -904,6 +933,18 @@ struct Hats {
 static Hats gHats;
 
 static const char PART_KG[VP_N] = {9, 9, 16, 14, 22, 22, 20, 20, 0, 0, 0, 0, 24, 24, 24, 24, 0, 0};
+// The windscreen is struck at u, v (0..1 across and up the pane). It keeps every star; the fourth blow knocks it out. After RallyBench (MIT).
+static bool starGlass(Vehicle &c, float u, float v) {
+  if (!hasPart(c.kind, VP_GLASS_F) || c.broken >> VP_GLASS_F & 1) return false;
+  for (int k = 0; k < 3; k++)
+    if (!(c.stars >> 10 * k & 1023)) {
+      c.stars |= (uint32_t)(1 + (int)lroundf(clampf(u, .04f, .96f) * 31) + 32 * (int)lroundf(clampf(v, .06f, .94f) * 30)) << 10 * k;
+      c.loose |= 1u << VP_GLASS_F;
+      return true;
+    }
+  return false;
+}
+static bool starGlass(Vehicle &c, vec3 l);
 // Takes a part off a vehicle: metal flies away as debris, glass and lamps burst. kick: extra speed, world frame.
 static void tearOff(Vehicle &c, int part, vec3 kick) {
   if (c.broken >> part & 1 || !hasPart(c.kind, part)) return;
@@ -985,7 +1026,8 @@ static void resolve(std::vector<Hit> &hits, float dt) {
     h.part = b ? yb / (ya + yb) : 1;
     float full = 0, took = 0;
     const vec3 la = a.local(h.p), ma = a.turnIn(h.n), lb = b ? b->local(h.p) : la, mb = b ? b->turnIn(-h.n) : ma;
-    if (ca) took += dent(*a.c, h.na, la, ma, h.depth * h.part, full);
+    if (h.post >= 0) took += notch(*a.c, la, ma, h.depth, h.post, full);
+    if (ca) took += dent(*a.c, h.na, la, ma, (h.depth - took) * h.part, full);
     if (cb) took += dent(*b->c, h.nb, lb, mb, h.depth * (1 - h.part), full);
     if (ca && cb && h.depth - took > .02f) {
       took += dent(*a.c, h.na, la, ma, h.depth - took, full);
@@ -1066,7 +1108,8 @@ static void resolve(std::vector<Hit> &hits, float dt) {
 // Speed at which each kind of street furniture gives way to a 1700 kg car; a lighter thing needs more.
 static bool gives(int kind, float v, float m, float *lim = nullptr) {
   static const float need[] = {5,  6,    4,    3,   1.4f, .7f, 3, 1.6f, 0,    .8f,  2.5f, 99, 99, 99,   99, 5.5f,
-                               99, 2.6f, 2.2f, .4f, .2f,  2,   6, 4.5f, 1.4f, 1.4f, 1.4f, 6,  99, 2.4f, 3,  .3f};
+                               99, 2.6f, 2.2f, .4f, .2f,  2,   6, 4.5f, 1.4f, 1.4f, 1.4f, 6,  99, 2.4f, 3,  .3f,
+                               1.4f, 1, .9f, .4f, 1, 1, .3f, 3, 1, 1.6f, 1.2f, .6f};
   static_assert(sizeof need / sizeof *need == PR_COUNT, "one per kind of prop");
   float l = need[kind] * sqrtf(1700 / m);
   if (lim) *lim = l;
@@ -1084,6 +1127,10 @@ static void topple(int pi, vec3 at, vec3 n, float v, vec3 vc, int by) {
   if (v > 5 && d.mass > 25) fx.sparks(at, vc * .5f, 10);
   if (q.kind == PR_HYDRANT) fx.geyser(q.p);
   if (q.kind == PR_PHONE || q.kind == PR_NEWSBOX || (q.kind >= PR_NEWS2 && q.kind <= PR_NEWS4) || q.kind == PR_CART) fx.shards(at, vc * .4f, 14);
+  if (q.kind == PR_HGLASS) {  // the whole pane goes
+    for (int i = 0; i < 5; i++) fx.shards(q.p + vec3{0, .4f + i * .6f, 0}, vc * .5f, 12);
+    noiseAt(SX_GLASS, at, .8f, 1);
+  }
   if (q.kind == PR_LAMP || q.kind == PR_SIGNAL || q.kind == PR_SIGNAL_B || q.kind == PR_SIGPOLE) fx.sparks(q.p + vec3{0, d.h * .7f, 0}, vc * .2f, 16);
 }
 // Feet, boards and bicycle wheels kick traffic cones over.
@@ -1166,6 +1213,7 @@ static float gearTop(const VehSpec &s, const Feel &f, int g) {
 // Suspension, tyres, engine and steering of a car for one tick: changes its velocity and spin.
 // Digressive damping at high shaft speed lets a wheel climb a kerb, then controls rebound.
 // Progressive compression stops engage over the last 16% of travel.
+static const float PITCH_SOFT = .66f;  // share of the springs' resistance to nodding that is taken away
 static float wheelLoad(float rest,float travel,float compression,float neighbour,float rate,float speed,float geometry) {
   const float k=rest/(SUSP_REST*travel);
   float fade=smooth(.6f,3.8f,fabsf(rate));
@@ -1199,6 +1247,74 @@ static PatchFeel tyrePatch(int sf,float wet,float speed,float toe,bool loose,boo
   drag+=.052f*bent+(loose?.061f:0.f);
   return {grip,drag*(.24f+.76f*smooth(0,2,fabsf(speed))),soil?(grass?7.3f:9.2f):13.5f};
 }
+// RallyBench-inspired aquaplaning / hydroplaning (MIT, src/physics/tyre.ts): fast tyres over deep wet road puddles lose grip smoothly.
+static float rallyAquaplane(float x, float z, int surf, float wet, float speed) {
+  if (surf != SF_ASPHALT || wet < .42f || speed < 11.f) return 0.f;
+  const float p = .5f + .5f * sinf(x * .13f + cosf(z * .11f) * 1.4f) * cosf(z * .09f - sinf(x * .07f));
+  const float depth = .024f * smooth(.58f, .90f, p) * smooth(.42f, 1.f, wet);
+  return sat((depth - .004f) / .020f) * sat((speed - 11.f) / 20.f);
+}
+// Ported from Komorebi (MIT, Leonxlnx/komorebi src/game/vehicle/tyre.js & steering.js):
+// Soft deadzone with zero slope at edge, inverse cubic brush curve, and combined-slip friction ellipse.
+static float komorebiBeyond(float x, float dead) {
+  const float a = fabsf(x) - dead;
+  return a <= 0.f ? 0.f : sgn(x) * (a * a) / (a + dead);
+}
+static float komorebiSlipForShare(float s) { return 1.f - cbrtf(std::max(0.f, 1.f - clampf(s, 0.f, .999f))); }
+static void komorebiTyre(float slipLong, float slipLat, float peakForce, float peakLong, float peakLat, float slide, float falloff, float &fx, float &fy,
+                         float &use) {
+  const float x = slipLong / peakLong, y = slipLat / peakLat, k = sqrtf(x * x + y * y);
+  if (k < 1e-6f) {
+    fx = fy = use = 0.f;
+    return;
+  }
+  float share;
+  if (k < 1.f) {
+    const float r = 1.f - k;
+    share = 1.f - r * r * r;
+  } else {
+    const float d = falloff * (k - 1.f);
+    share = slide + (1.f - slide) / (1.f + d * d);
+  }
+  const float inv = peakForce * share / k;
+  fx = inv * x;
+  fy = inv * y;
+  use = k;
+}
+// Komorebi fine suspension micro-bumps (MIT, game/vehicle/bumps.js): 2-octave smooth value noise on a 128x128 grid,
+// strictly downward (-DEPTH..0) so tyres feel gravel/dirt washboard & tarmac grain without ever floating above ground.
+static float komorebiBumpBelow(float x, float z, int surf) {
+  const float rough = surf == SF_DIRT    ? .72f
+                    : surf == SF_GRASS   ? .62f
+                    : surf == SF_WOOD    ? .28f
+                    : surf == SF_ASPHALT ? .07f
+                                         : 0.f;
+  if (rough < .01f) return 0.f;
+  static float grid[128 * 128];
+  static bool ready = false;
+  if (!ready) {
+    ready = true;
+    uint32_t st = 11u * 747796405u + 2891336453u;
+    for (int i = 0; i < 128 * 128; i++) {
+      st = st * 1664525u + 1013904223u;
+      grid[i] = ((float)(st >> 8) * (1.f / 8388608.f)) - 1.f;
+    }
+  }
+  static const float freq[2] = {.23f, .61f}, amp[2] = {.018f, .010f};
+  float sum = -(amp[0] + amp[1]);
+  for (int o = 0; o < 2; o++) {
+    const float fx = x * freq[o], fz = z * freq[o];
+    const int ix = (int)floorf(fx), iz = (int)floorf(fz);
+    float u = fx - ix, v = fz - iz;
+    u = u * u * (3.f - 2.f * u);
+    v = v * v * (3.f - 2.f * v);
+    const int a = (iz & 127) << 7, b = ((iz + 1) & 127) << 7, l = ix & 127, r = (ix + 1) & 127;
+    const float nearV = grid[a + l] + (grid[a + r] - grid[a + l]) * u;
+    const float farV = grid[b + l] + (grid[b + r] - grid[b + l]) * u;
+    sum += amp[o] * (nearV + (farV - nearV) * v);
+  }
+  return rough * sum;
+}
 static void driveCar(Shell &b, float dt) {
   Vehicle &c = *b.c;
   const VehSpec &s = c.s();
@@ -1222,12 +1338,21 @@ static void driveCar(Shell &b, float dt) {
   brk=c.brakePressure;
   c.v.y -= CAR_G * dt;
   c.shiftT = std::max(0.f, c.shiftT - dt);
-  // steering: as much lock as the tyres can use at this speed, quicker back to the middle, and into a slide by itself
-  float wb = s.axF - s.axR, V = sqrtf(sp * sp + side * side), beta = V > 3 && c.gear > 0 ? atan2f(side, sp) * sat((V - 3) / 5) : 0,
-        lock = std::min(s.steer, atanf(wb * CAR_G * s.grip * 1.12f / std::max(a * a, 1.f)) + .055f), want = c.in.steer * lock;
-  if (sp > 3) want = clampf(want + clampf(beta * .62f, -.42f, .42f), -s.steer, s.steer);
-  float quick = (fabsf(want) < fabsf(c.steer) || want * c.steer < 0 ? 11 : 6.5f) * f.turn;
-  c.steer = damp(c.steer, want, quick, dt);
+  // Komorebi-style speed-sensitive steering: inverse brush-tyre curve makes lateral force linear with input,
+  // paired with a soft-deadzone countersteer aid (beyond()) and a realistic finite steering rack speed.
+  const float wb = s.axF - s.axR, V = sqrtf(sp * sp + side * side), beta = V > 3 && c.gear > 0 ? atan2f(side, sp) * sat((V - 3) / 5) : 0;
+  const float curve = atanf(wb * CAR_G * s.grip * 1.12f / std::max(a * a, 1.f)), slipRng = .072f;
+  const float lock = clampf(curve + slipRng, .048f, s.steer);
+  const float inSt = clampf(c.in.steer, -1.f, 1.f);
+  const float invDen = komorebiSlipForShare(.96f);
+  const float share = sgn(inSt) * komorebiSlipForShare(.96f * fabsf(inSt)) / invDen;
+  const float linShare = clampf(curve / std::max(curve + slipRng, 1e-4f), 0.f, 1.f);
+  float want = lock * (linShare * inSt + (1.f - linShare) * share);
+  if (sp > 3.f) want = clampf(want + clampf(komorebiBeyond(beta, .05f) * .72f, -.44f, .44f), -s.steer, s.steer);
+  const bool returning = fabsf(want) < fabsf(c.steer) || want * c.steer < 0;
+  const float quick = (returning ? 12.f : 7.2f) * f.turn;
+  const float targetSteer = damp(c.steer, want, quick, dt);
+  c.steer += clampf(targetSteer - c.steer, -9.f * dt, 9.f * dt);
   // engine and automatic gearbox
   float fwd = 0;
   {
@@ -1245,10 +1370,12 @@ static void driveCar(Shell &b, float dt) {
   else if (c.gear < 1)
     c.gear = 1;
   float vg = rev ? 9.5f : gearTop(s, f, c.gear), x = fabsf(fwd) / vg;
+  bool upshifted = false;
   if (!rev && c.shiftT <= 0) {
     if (x > .95f && c.gear < f.gears && a > vg * .7f) {
       c.gear++;
       c.shiftT = .17f;
+      upshifted = true;
     } else if (c.gear > 1 && a < gearTop(s, f, c.gear - 1) * (thr > .8f ? .72f : .5f))
       c.gear--;
   }
@@ -1278,7 +1405,8 @@ static void driveCar(Shell &b, float dt) {
     hub[w] = b.world(wheelHub(c.kind, w, 0, bent ? c.d : nullptr));
     g[w] = underWheel(hub[w], b.X, axleOf(c.kind, w > 1).R, hub[w].y + T * b.Y.y + .08f);
     if (g[w].y < terrainY(hub[w].x, hub[w].z) - .5f) continue;
-    comp[w] = (g[w].y + axleOf(c.kind, w > 1).R - hub[w].y) / std::max(.35f, b.Y.y);
+    const float bump = komorebiBumpBelow(hub[w].x, hub[w].z, g[w].surf);
+    comp[w] = (g[w].y + bump + axleOf(c.kind, w > 1).R - hub[w].y) / std::max(.35f, b.Y.y);
   }
   const float tc = c.in.hand ? 1.6f : f.spin;
   float slide = 0, slam = 6;
@@ -1301,6 +1429,8 @@ static void driveCar(Shell &b, float dt) {
     vec3 gp{hub[w].x, g[w].y, hub[w].z}, n = g[w].n, vc = b.vel(gp);
     float vd=-dot(vc,n)/std::max(.4f,dot(b.Y,n));
     N[w]=wheelLoad(N0[w],T,z,std::max(0.f,comp[w^1]),vd,sp,quickCar(c.kind)?1.19f:1.f);
+    if (comp[w ^ 2] > 0)  // softer against nodding than against sinking in: it dives when braked and squats under power. Kerbs and landings go past this and stay as firm
+      N[w] = std::max(0.f, N[w] - N0[w] / (SUSP_REST * T) * PITCH_SOFT * .5f * clampf(z - comp[w ^ 2], -.3f * T, .3f * T));
     if (z > T * .85f && c.susp[w] < .8f && vd > slam) slam = vd, slamP = hub[w] - b.O;
     c.susp[w] = clampf(z / T, 0, 1.45f);  // past its stop the wheel goes up into the arch, not into the road
     bool front = w < 2;
@@ -1308,8 +1438,9 @@ static void driveCar(Shell &b, float dt) {
     vec3 u = norm(projPlane(X * cs + Z * sn, n)), r = cross(u, n);
     const PatchFeel patch=tyrePatch(g[w].surf,gEnv.wet,sp,c.toe[w],
                                     (c.loose >> (VP_WHEEL_FL+w))&1,c.kind==VK_SUV);
+    const float swim = rallyAquaplane(gp.x, gp.z, g[w].surf, gEnv.wet, a);
     float vx = dot(vc, u), vy = dot(vc, r), hold = N0[w] / CAR_G / dt, over = N[w] / N0[w],
-          mu = s.grip * (front ? f.front : f.rear) * patch.friction * (1.04f - .06f * std::min(over, 3.f)),
+          mu = s.grip * (front ? f.front : f.rear) * patch.friction * (1.f - .42f * swim) * (1.04f - .06f * std::min(over, 3.f)),
           F = mu * N[w];
     float drive = push * (front ? s.drive : 1 - s.drive) * .5f, stop = (brk * s.brake * .89f + (c.thr < .05f ? .045f : .012f) + patch.drag) * N[w], fx_, fy;
     bool lock4 = c.in.hand && !front;
@@ -1321,21 +1452,27 @@ static void driveCar(Shell &b, float dt) {
       c.wv[w] = damp(c.wv[w], 0, 26, dt);
       sl = v;
     } else {
-      float at = vy / (fabsf(vx) + .9f), curve = sinf(1.45f * atanf(patch.corner * at));
-      fy = -curve * F;
-      float slow = fabsf(vy) * hold * .42f;
-      fy = clampf(fy, -slow, slow);
-      float brakeF = std::min(std::min(stop, F * .95f), fabsf(vx) * hold * .8f);
+      // Komorebi combined brush tyre model: longitudinal + lateral slip share one physical friction ellipse.
+      const float brakeF = std::min(std::min(stop, F * .95f), fabsf(vx) * hold * .8f);
       float go = drive;
       if (tc < 1) {
-        float q = fabsf(fy) / (F + 1), mx = F * tc * sqrtf(std::max(.12f, 1 - .72f * q * q));
+        const float q = sat(fabsf(vy) / (fabsf(vx) + 1.5f));
+        const float mx = F * tc * sqrtf(std::max(.12f, 1.f - .72f * q * q));
         go = clampf(go, -mx, mx);
       }
-      bool spinning = fabsf(go) > F * .97f;
-      fx_ = clampf(go, -F * .96f, F * .96f) - sgn(vx) * brakeF;
+      const bool spinning = fabsf(go) > F * .97f;
+      const float reqFx = clampf(go, -F * .96f, F * .96f) - sgn(vx) * brakeF;
+      const float slipLong = clampf(reqFx / std::max(F, 1.f), -1.45f, 1.45f) * .16f;
+      const float slipLat = -vy / (fabsf(vx) + .9f);
+      const float peakLat = 2.05f / std::max(patch.corner, 4.f);
+      const float slideShare = g[w].surf == SF_GRASS || g[w].surf == SF_DIRT ? .78f : .73f;
+      float kFx = 0.f, kFy = 0.f, kUse = 0.f;
+      komorebiTyre(slipLong, slipLat, F, .16f, peakLat, slideShare, 1.45f, kFx, kFy, kUse);
+      const float slow = fabsf(vy) * hold * .42f;
+      fy = clampf(kFy * (spinning ? .74f : 1.f), -slow, slow);
+      fx_ = clampf(kFx, -F * .96f, F * .96f);
       if (spinning) fx_ = clampf(fx_, -F * .88f, F * .88f);
-      float used = std::min(1.f, fabsf(fx_) / (F + 1)), room = F * sqrtf(1 - used * used) * (spinning ? .72f : 1);
-      fy = clampf(fy, -room, room);
+      if (brk > .05f && fabsf(fx_) < brakeF && kUse < 1.15f) fx_ = clampf(reqFx, -F * .96f, F * .96f);
       const float wr_ = axleOf(c.kind, w > 1).R;
       float roll = vx / wr_, extra = spinning ? std::min(fabsf(go) / (F + 1) - .96f, tc - .9f) * 26 : 0;
       if (brakeF > F * .93f && a > 6) roll *= .8f;
@@ -1368,6 +1505,20 @@ static void driveCar(Shell &b, float dt) {
         fx.tyre(gp, c.v * .25f + u * (vx - c.wv[w] * axleOf(c.kind, w > 1).R) * .12f, burnout ? 1.f : soft ? sat(a / 14) : std::min(1.f, mk * 1.15f), sf);
     } else
       c.marking &= ~(1 << w);
+    // Komorebi rolling wet-road spray & loose-soil gravel/clod throw behind fast wheels (MIT, world/fx/wheels.js).
+    if (a > 6.f && len(gp - hero.p) < 75.f) {
+      const float rearGain = front ? .42f : 1.f;
+      const float gust = .45f + .55f * sinf(gTime * 7.3f + w * 2.1f + c.id * 1.7f);
+      if (gEnv.wet > .22f) {
+        const float mist = (sat((a - 5.5f) / 18.f) * gEnv.wet + swim * .65f) * rearGain;
+        if (debris.r.chance(mist * (9.f + 10.f * mk + 14.f * swim) * gust * dt))
+          fx.wheelSpray(gp - u * .22f, c.v, -u * sgn(sp), mist + mk * .45f + swim * .55f, true, soft);
+      } else if (soft && (a > 8.f || mk > .18f)) {
+        const float rip = (sat((a - 6.f) / 20.f) * .35f + mk * .95f) * rearGain;
+        if (debris.r.chance(rip * 11.f * gust * dt))
+          fx.wheelSpray(gp - u * .18f, c.v, -u * sgn(sp), rip, false, true);
+      }
+    }
   }
   if (slam > 6.3f && c.hitT > .15f) {  // down hard from a height: the springs go solid, the floor buckles, things shake loose
     float full = 0;
@@ -1448,6 +1599,43 @@ static void driveCar(Shell &b, float dt) {
     c.exh = 0;
     fx.exhaust(b.world({-s.half.x - .05f, s.cy - s.half.y + .16f, s.half.z * .55f}), c.v * .4f - b.X * .9f, .3f + .5f * c.thr);
   }
+  // Komorebi exhaust backfire flames & bumper/road orange flash on high-RPM upshifts and throttle lift-off (MIT, world/fx/exhaust.js).
+  if (c.engine && !dead && quickCar(c.kind) && len(b.G - hero.p) < 65.f) {
+    const float hot = sat((c.rpm - f.red * .58f) / (f.red * .38f));
+    const bool dual = c.kind == VK_SPORT || c.kind == VK_NSX || c.kind == VK_S2000 || c.kind == VK_MUSCLE;
+    auto popPipe = [&](float power) {
+      const float sideSign = dual ? (debris.r.chance(.5f) ? 1.f : -1.f) : 1.f;
+      const vec3 pipe = b.world({-s.half.x - .06f, s.cy - s.half.y + .18f, sideSign * s.half.z * .54f});
+      fx.backfire(pipe, -b.X, c.v, power);
+      if (dual && debris.r.chance(.55f)) {
+        const vec3 pipe2 = b.world({-s.half.x - .06f, s.cy - s.half.y + .18f, -sideSign * s.half.z * .54f});
+        fx.backfire(pipe2, -b.X, c.v, power * .68f);
+      }
+    };
+    if (c.wasThr > .45f && c.thr < .08f && hot > .05f) c.popUntil = gTime + .22f + .55f * hot * debris.r.r(.3f, 1.f);
+    if (upshifted && hot > .22f && debris.r.chance(.80f)) {
+      popPipe(.55f + .55f * hot);
+      if (c.driver == DR_PLAYER) noiseAt(SX_BACKFIRE, b.G, .22f + .16f * hot, debris.r.r(.95f, 1.18f));
+    }
+    if (gTime < c.popUntil && gTime > c.popNext && c.thr < .12f) {
+      popPipe(.38f + .62f * hot * debris.r.r(.4f, 1.f));
+      c.popNext = gTime + .045f + .14f * debris.r.r(0, 1) * debris.r.r(0, 1);
+    }
+    c.wasThr = c.thr > c.wasThr ? c.thr : damp(c.wasThr, c.thr, 12.f, dt);
+  } else {
+    c.wasThr = c.thr;
+  }
+  // Komorebi wake leaves: fast cars stir up autumn leaves behind the rear bumper on country roads, parks and tree-lined streets.
+  if (down >= 2 && a > 6.5f && len(b.G - hero.p) < 55 && gEnv.season != 2) {
+    const bool leafy = g[2].surf == SF_GRASS || g[2].surf == SF_DIRT || b.G.z < Ridge::gate + 40.f || (fabsf(b.G.x) < 120.f && fabsf(b.G.z) < 120.f);
+    if (leafy && debris.r.chance(sat((a - 6.f) / 18.f) * (g[2].surf == SF_ASPHALT ? 1.8f : 7.5f) * dt)) {
+      const float sd = debris.r.chance(.5f) ? 1.f : -1.f;
+      const vec3 lp = b.world({-s.half.x - debris.r.r(.15f, .75f), .08f, sd * debris.r.r(s.half.z * .35f, s.half.z * 1.05f)});
+      const vec3 lv = b.X * (sp * .32f) + b.Y * (a * .15f + debris.r.r(.5f, 1.3f)) + b.Z * (sd * a * .08f);
+      static const unsigned pal[4] = {0xb8621c, 0xc98a22, 0x8f3416, 0x705622};
+      fx.add(lp, lv, debris.r.r(2.4f, 4.4f), .048f, .052f, rgb(pal[debris.r.i(4)]), .95f, Fx::LEAF, .32f, 1.25f);
+    }
+  }
   c.lights = (c.lights & ~(VL_BRAKE | VL_HEAD | VL_REVERSE | VL_HORN | VL_FIRE)) | (brk > .1f || c.in.hand ? VL_BRAKE : 0) |
              (gEnv.lamps() && !dead && c.driver != DR_NONE ? VL_HEAD : 0) | (rev && sp < 0 ? VL_REVERSE : 0) | (c.in.horn || c.stuck > 0 ? VL_HORN : 0);
 }
@@ -1492,15 +1680,23 @@ static void shed(Vehicle &c, float bang, vec3 out) {
     return len(c.d[n]) + len(c.dv[n]) * .012f;
   };
   float gf = 0, gr = 0, gl = 0, gt = 0;
+  int gfAt = 0;
   for (int k = 0; k < LZ; k++) {
-    gf = std::max(gf, shake(4, 2, k));
+    if (const float a = shake(4, 2, k); a > gf) gf = a, gfAt = k;
     gr = std::max(gr, shake(1, 2, k));
   }
   for (int i = 2; i < 5; i++) {
     gl = std::max(gl, shake(i, 2, 0));
     gt = std::max(gt, shake(i, 2, LZ - 1));
   }
-  test(VP_GLASS_F, gf, 9, .115f);
+  for (int have = !!(c.stars & 1023) + !!(c.stars >> 10 & 1023) + !!(c.stars >> 20 & 1023); have < 3 && (gf > .05f + .045f * have || (gf > .012f && bang > 7 + 3.5f * have));) {
+    static const float ACROSS[3] = {0, .42f, -.33f}, UP[3] = {.52f, .30f, .74f};  // the first at the side of the blow, the others well away from it
+    const float u = (gfAt + .5f) / LZ + ACROSS[have] * (gfAt < LZ / 2 ? 1.f : -1.f) + .10f * (nodeNoise(c.gen, have, 3) - .5f);
+    if (!starGlass(c, u, UP[have] + .2f * (nodeNoise(c.gen, have, 5) - .5f))) break;
+    noiseAt(SX_GLASS, c.p, .30f, 1.4f);
+    have++;
+  }
+  test(VP_GLASS_F, gf, 9, .24f);
   test(VP_GLASS_R, gr, 9, .17f);
   test(VP_GLASS_L, gl, 9, .11f);
   test(VP_GLASS_RT, gt, 9, .11f);
@@ -1672,6 +1868,11 @@ static void upkeep(Vehicle &c, float dt) {
     puff(lerp(3, 17, k), lerp(.5f, 1.1f, k), lerp(.12f, .9f, sat(k * 1.3f - .2f)), 1.3f, 1.8f);
   }
 }
+static bool starGlass(Vehicle &c, vec3 l) {  // l: in the body frame
+  vec3 m, h;
+  partBox(c.kind, VP_GLASS_F, m, h);
+  return starGlass(c, (l.z - m.z) / std::max(h.z, .1f) * .5f + .5f, (l.y - m.y) / std::max(h.y, .1f) * .5f + .5f);
+}
 inline void Garage::hurt(int i, vec3 p, vec3 dir, float amount, int by) {  // a bullet, a bat or a blast at p, going along dir
   if (i < 0 || !v[i].on || v[i].wrecked) return;
   Vehicle &c = v[i];
@@ -1682,7 +1883,9 @@ inline void Garage::hurt(int i, vec3 p, vec3 dir, float amount, int by) {  // a 
     dent(c, -1, l, m, clampf(amount * .5f, .01f, .2f), full);
     if (l.y > c.s().cy) {
       int g = fabsf(l.z) > c.s().half.z * .7f ? (l.z > 0 ? VP_GLASS_RT : VP_GLASS_L) : l.x > c.s().seat.x ? VP_GLASS_F : VP_GLASS_R;
-      if (amount > .3f || c.loose >> g & 1) tearOff(c, g, dir * 2.f);
+      if (g == VP_GLASS_F && amount <= .3f && starGlass(c, l))
+        noiseAt(SX_GLASS, p, .28f, 1.5f);
+      else if (amount > .3f || c.loose >> g & 1) tearOff(c, g, dir * 2.f);
       else if (r.chance(.8f) && hasPart(c.kind, g) && !(c.broken >> g & 1)) {  // first it cracks, the next one breaks it
         c.loose |= 1u << g;
         noiseAt(SX_GLASS, p, .28f, 1.5f);
@@ -1921,6 +2124,7 @@ inline void Garage::write(Snap &s) const {
     o.gen = c.gen;
     o.broken = c.broken;
     o.loose = c.loose;
+    o.stars = c.stars;
     o.lights = c.lights | (c.siren ? VL_SIREN : 0);
     o.driver = (int8_t)c.driver;
     o.corpse = (int8_t)c.corpse;
@@ -3623,6 +3827,7 @@ static VehS bikeSnap(const Vehicle &c) {
   o.rpm = c.rpm;
   o.kind = (int16_t)c.kind;
   o.gen = c.gen;
+  o.stars = c.stars;
   o.broken = c.broken;
   o.lights = c.lights;
   o.driver = (int8_t)c.driver;
@@ -4323,7 +4528,7 @@ inline void Garage::draw(const Snap &s, const View &vw) {
       R.inst(&g.body, X, tint, shell);
       for (int i = 0; i < VP_N; i++)
         if (g.part[i].n && !(gone >> i & 1)) R.inst(&g.part[i], place(i), i == odd ? vec4{.23f, .22f, .21f, 1} : tint, row);
-      if (l == 0 && A.guts[k].n && ((gone | o.loose) >> VP_HOOD & 1 || (gone | o.loose) >> VP_TRUNK & 1 || !lampL || !lampR)) R.inst(&A.guts[k], X, tint, row);
+      if (l == 0 && A.guts[k].n && ((gone | o.loose) >> VP_HOOD & 1 || (gone | o.loose) >> VP_TRUNK & 1 || !lampL || !lampR)) R.inst(&A.guts[k], dn && !(gone >> VP_HOOD & 1) ? X * mTrans({0, -.09f, 0}) : X, tint, row);  // under a crumpled lid its stiff frame would come through the sheet
     }
     if (!l && Z < 45 && A.whip[k].n) R.inst(&A.whip[k], X * mTrans(A.whipAt[k]) * mQuat(qaxis({0, 0, 1}, -hg.whip[0])) * mQuat(qaxis({1, 0, 0}, hg.whip[1])) * mTrans(-A.whipAt[k]), {1, 1, 1, 0}, row);
     // glass: whole, cracked or knocked out; a door takes its window along
@@ -4340,7 +4545,10 @@ inline void Garage::draw(const Snap &s, const View &vw) {
         mat4 Y = host >= 0 ? place(host) : X;
         bool out = gone >> bit & 1;
         if (l || !out) R.inst(&pn, Y, {1, 1, 1, 0}, row);
-        if (l == 0 && (out || o.loose >> bit & 1)) R.inst(out ? &A.shard[k][i] : &A.crack[k][i], Y, {1, 1, 1, 0}, row);
+        if (l == 0 && (out || o.loose >> bit & 1)) {
+          const uint32_t st = o.stars ? o.stars : 1 + 15 + 32 * 15;
+          R.inst(out ? &A.shard[k][i] : &A.crack[k][i], Y, i || out ? vec4{1, 1, 1, 0} : vec4{(st & 1023) / 1023.f, (st >> 10 & 1023) / 1023.f, (st >> 20 & 1023) / 1023.f, 0}, row);
+        }
       }
     }
     // wheels: suspension, steering, spin, and pushed askew by a bent body
@@ -4387,7 +4595,7 @@ inline void Garage::draw(const Snap &s, const View &vw) {
         if (!q && k != VK_BUS && (id >> 20 & 15) == 0) continue;
         mat4 P = f.plate[q];
         if (P.m[15] == 0) continue;  // none fitted
-        if (dn) P = mTrans(latticeAt(sp, dn, {P.m[12], P.m[13], P.m[14]})) * P;
+        if (const vec3 at{P.m[12], P.m[13], P.m[14]}; dn) P = mTrans(latticeAt(sp, dn, at) + cutPush(dn, at)) * P;
         R.inst(&A.plate[k == VK_CAB ? 14 + (id & 1) : id % 14], (on_ >= 0 && o.loose >> on_ & 1 ? X * hg.pose(o, on_) : X) * P);
       }
     // people: posed and steering close by, frozen stand-ins farther off, fares and passengers in the back
@@ -4421,6 +4629,11 @@ inline void Garage::draw(const Snap &s, const View &vw) {
   for (auto &d : s.deb) {  // pieces that have come off
     if (d.mesh < 0 || len(d.p - vw.eye) > 130) continue;
     mat4 X = mTrans(d.p) * mQuat(d.q);
+    if (d.mesh >= DEB_ROOM) {
+      R.thin = 0;
+      if (const GpuMesh *g = gRoomMesh[d.mesh - DEB_ROOM]) R.inst(g, X);
+      continue;
+    }
     if (R.thin = 0; vw.live && len(d.p - vw.eye) < 16) {
       const GpuMesh *m = d.mesh < PR_COUNT                                       ? &W.propMesh[d.mesh]
                          : d.mesh >= 100 && (d.mesh - 100) / VP_N < VK_SPORTBIKE ? &A.lod[(d.mesh - 100) / VP_N][0].part[(d.mesh - 100) % VP_N]

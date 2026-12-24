@@ -81,6 +81,12 @@ static void chalTick();
 // ---- the shop: gear you can buy and ride; small, honest stat changes ----
 static int gGear[3] = {-1, -1, 0};  // equipped deck, wheels, and whether grip tape is down
 static int gGearOwned = 0;          // one bit per GEAR item
+struct Lift {
+  bool up = false;
+  int n = 1, at = 0, sel = 0;  // floors and the roof; where it stands; what is chosen, -1 the street
+  std::string name;
+};
+static Lift gLift;  // the panel of a lift, shown in place of the counter menu
 static bool gShopMenu = false;      // the counter menu is up
 static int gShopSel = 0;
 struct GearDef {

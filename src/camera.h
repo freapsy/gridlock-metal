@@ -148,6 +148,7 @@ struct Recorder {
       float u = flag[NPC_ALL + BIRD_N + k] & 1 ? g : f;
       Dent &d = gDents.d[DentPool::N + k];
       for (int n = 0; n < LN; n++) d.d[n] = lerp(x.dent >= 0 ? gDents.d[x.dent].d[n] : vec3{0, 0, 0}, y.dent >= 0 ? gDents.d[y.dent].d[n] : vec3{0, 0, 0}, u);
+      for (int n = LN; n < LN + CUT_V; n++) d.d[n] = y.dent >= 0 ? gDents.d[y.dent].d[n] : vec3{0, 0, 0};
       o.veh_[k].dent = (int16_t)(DentPool::N + k);
     }
   }
@@ -1473,7 +1474,7 @@ struct ModeCam {
   }
   // ---- through his own eyes ----
   enum { FIRST = 200 };
-  float high = 1.62f, stepY = 0, dip = 0, dipV = 0, fallV = 0, stride = 0, walk_ = 0;
+  float high = 1.62f, stepY = 0, dip = 0, dipV = 0, fallV = 0, stride = 0, walk_ = 0, winded = 0;
   bool wasUp = true;
   View first(const Snap &s, float dt) {
     clock += dt;
@@ -1513,9 +1514,10 @@ struct ModeCam {
     walk_ = damp(walk_, up ? sat(sp / 4.f) + .5f * sat((sp - 4) / 3) : 0, 8, dt);
     stride += dt * (sp > 5 ? 10.2f : 5.6f + sp * .75f) * (up && sp > .3f ? 1 : 0);
     const float bob = fps.bob ? walk_ * (1 - .8f * ads) : 0;
+    winded = damp(winded, player.sprinting ? 1.f : 0.f, player.sprinting ? .25f : .16f, dt);  // he breathes deeper after a run. Only the head moves, never the aim (after Claude-of-Duty, player/camera.js, MIT)
     const vec3 rt{-sinf(yaw), 0, cosf(yaw)};
     const float chest = fps.bodycam ? 1.f - smooth(0,1,ads) : 0.f;
-    eye = vec3{s.pos.x, stepY + high + dip - .145f*chest + .011f * bob * sinf(stride * 2), s.pos.z} + rt * (.009f * bob * sinf(stride));
+    eye = vec3{s.pos.x, stepY + high + dip - .145f*chest + .011f * bob * sinf(stride * 2) + (fps.bob ? .0035f * (1 + 1.6f * winded) * (1 - .7f * ads) * (.7f * sinf(gTime * (1.7f + 1.5f * winded)) + .3f * sinf(gTime * 2.9f + 1.7f)) : 0), s.pos.z} + rt * (.009f * bob * sinf(stride));
     if (const float r_ = W.ray(eye - vec3{0, .3f, 0}, {0, 1, 0}, .5f); r_ < .5f) eye.y = std::min(eye.y, eye.y - .3f + r_ - .2f);
     const bool smg = hero.weapon == WP_SMG;
     const float base = fps.fovBase();
@@ -1536,6 +1538,9 @@ struct ModeCam {
         bankTowards(-.042f*clampf(dot(s.vel,rt)/5,-1,1) + .008f*bob*sinf(stride),dt);
         v.roll += bank*chest;
       } else bank=bankRate=0;
+    } else if (fps.bob) {
+      bankTowards(-.014f * clampf(dot(s.vel, rt) / 5, -1, 1) * (1 - .8f * ads), dt);  // under a degree into a side step
+      v.roll += bank;
     } else bank=bankRate=0;
     if (player.lookBack) v.at = eye + yawDir(yaw + PI);
     if (blend < 1) {
@@ -1555,7 +1560,78 @@ struct ModeCam {
     v.live = false;
     return v;
   }
+  // A boat, a helicopter or an aeroplane: 0 behind, 1 far behind, 2 at the controls.
+  View aboard(const Snap &s, float dt) {
+    const CraftS &c = s.craft[s.ride];
+    const CraftSpec &q = CRAFT[c.kind];
+    const vec3 F = qrot(c.q, {1, 0, 0}), U = qrot(c.q, {0, 1, 0}), Rt = qrot(c.q, {0, 0, 1}), o = c.p + vec3{0, q.half.y * .6f + .45f, 0};
+    const bool cockpit = mode >= 2;
+    const int kind = 40 + (cockpit ? 2 : mode);
+    const float gap = gTime - seen, sp = len(c.v);
+    seen = gTime, clock += dt, freeT -= dt, over = 0, bank = bankRate = 0;
+    fps.inside = false;
+    if (kind != was || gap > .2f || !init) {
+      if (gap > .2f || !init) oldEye = cam.eye, oldAt = cam.eye + yawDir(yaw), dist = q.reach;
+      blend = len(oldEye - o) < 25 ? 0 : 1;
+      relEye = oldEye - o, relAt = oldAt - o, oldFov = fov, was = kind, init = true;
+      if (blend == 1) yaw = s.heading, pitch = .16f, dist = q.reach;
+    }
+    piv = o;
+    replay.back += dt;
+    View v;
+    v.fade = (1 - player.black()) * smooth(0, .2f, replay.back + .02f);
+    const bool aim = player.aiming;
+    if (aim) freeT = .5f;
+    float want = 1.02f + .24f * smooth(10, 60, sp);
+    vec3 at;
+    if (cockpit) {
+      if (freeT < 0) yaw = lerpAng(yaw, s.heading, 1 - expf(-5.5f * dt)), pitch = damp(pitch, .06f, 4.5f, dt);
+      float a = clampf(wrapPi(yaw - s.heading), -2.2f, 2.2f), p = (freeT > 0 ? clampf(pitch - .06f, -.7f, .8f) : 0) + (c.kind >= CK_PLANE ? .13f : .22f);
+      if (player.lookBack) a = PI;
+      eye = c.p + qrot(c.q, q.eye - vec3{0, q.cy, 0});
+      at = eye + norm(F * (cosf(a) * cosf(p)) + Rt * (sinf(a) * cosf(p)) - U * sinf(p)) * 8.f;
+      v.up = norm(lerp(vec3{0, 1, 0}, U, .92f));
+      want = aim ? .92f : 1.16f + .08f * smooth(10, 60, sp);
+    } else {
+      const float vh = len(flat(c.v)), rise = c.kind >= CK_HELI ? atan2f(c.v.y, std::max(12.f, vh)) : 0;
+      if (freeT < 0) {
+        yaw = lerpAng(yaw, vh > 6 ? lerpAng(s.heading, atan2f(c.v.z, c.v.x), .4f) : s.heading, 1 - expf(-2.8f * dt));
+        pitch = damp(pitch, (c.kind == CK_HELI ? .27f : .17f) - rise * .75f, 2.2f, dt);
+      }
+      float D = q.reach * (mode == 1 ? 1.6f : 1.f) * (1 + .16f * smooth(10, 60, sp));
+      if (aim) D = q.reach * .62f, want = .80f;
+      const float vy = player.lookBack ? s.heading + PI : yaw;
+      const vec3 d{-cosf(vy) * cosf(pitch), sinf(pitch), -sinf(vy) * cosf(pitch)}, rt{-sinf(vy), 0, cosf(vy)};
+      const vec3 p0 = piv + rt * (aim ? .8f : 0.f);
+      const float R = room(p0, d, D);
+      dist = R < dist ? damp(dist, R, 26, dt) : damp(dist, R, 3, dt);
+      eye = p0 + d * std::min(dist, R);
+      eye.y = std::max(eye.y, std::max(std::max(W.ground(eye.x, eye.z, eye.y + .5f).y, terrainY(eye.x, eye.z)) + .3f, waterY(eye.x, eye.z) + .4f));
+      at = p0 + vec3{0, .3f, 0} - d * .5f;
+      roll = damp(roll, asinf(clampf(-Rt.y, -1, 1)) * (c.kind >= CK_PLANE ? .30f : .12f), 4, dt);
+      v.roll = roll;
+    }
+    fov = damp(fov, want, 6, dt);
+    oldEye = eye, oldAt = at;
+    v.eye = eye, v.at = at, v.fov = fov;
+    if (cockpit) blend = 1;
+    if (blend < 1) {
+      blend = std::min(1.f, blend + dt / .7f);
+      const float w = smooth(0, 1, blend);
+      v.eye = lerp(piv + relEye, eye, w), v.at = lerp(piv + relAt, at, w), v.fov = lerp(oldFov, fov, w);
+      oldEye = v.eye, oldAt = v.at;
+    }
+    const float k = s.shake * s.shake * .4f + s.shake * .10f + (c.kind >= CK_HELI ? .003f * c.rotor : .006f * smooth(12, 28, sp));
+    const vec3 j{sinf(clock * 61) + sinf(clock * 37.f), sinf(clock * 53 + 1) + sinf(clock * 31.f), sinf(clock * 47 + 2)};
+    v.eye += j * (k * (cockpit ? .04f : .13f)), v.at += vec3{j.z, j.x, j.y} * (k * (cockpit ? .07f : .10f));
+    player.camEye = v.eye;
+    player.carView = norm(v.at - v.eye);
+    v.keep = piv, v.low = q.half.y, v.live = !cockpit;
+    return v;
+  }
+  static float driftShare(float slip) { return slip * lerp(.60f, .80f, smooth(.35f, .9f, fabsf(slip))); }  // how far it swings round to the flank in a slide: 11 degrees at 18, 46 at 57
   View update(const Snap &s, float dt) {
+    if (s.mode == PM_CRAFT && s.ride >= 0) return aboard(s, dt);
     if (fps.active() && s.mode == PM_FOOT) return first(s, dt);
     bank=bankRate=0;
     fps.inside = false;
@@ -1624,13 +1700,14 @@ struct ModeCam {
       revT = fw < -2.2f && !tumble ? revT + dt : fw > .5f || sp < .3f ? 0 : revT;
       back = damp(back, revT > .8f ? 1 : 0, 5, dt);
       if (freeT < 0 && sp > (tumble ? 4.f : 1.2f) && !ended) {
+        // Komorebi drift flank framing (MIT, game/camera.js): follows a smooth mix of nose and travel heading so slides show the flank.
+        const float travel = atan2f(s.vel.z, s.vel.x);
+        const float slipA = clampf(wrapPi(travel - s.heading), -1.f, 1.f);
         float a = revT > .8f ? s.heading + PI
-                             : lerpAng(s.heading, atan2f(s.vel.z, s.vel.x),
-                                       tumble   ? 1.f
-                                       : sp > 4 ? .5f
-                                                : 0.f),
-              d = wrapPi(a - yaw), q = 3.0f * dt;
-        yaw = wrapPi(yaw + clampf(d * (1 - expf(-(tumble ? 1.8f : 2.2f + sp * .10f) * dt)), -q, q));
+                : tumble     ? travel
+                             : wrapPi(s.heading + driftShare(slipA) * sat(sp / 14.f));
+        float d = wrapPi(a - yaw), q = 3.2f * dt;
+        yaw = wrapPi(yaw + clampf(d * (1 - expf(-(tumble ? 1.8f : 2.6f + std::min(4.2f, sp * .12f)) * dt)), -q, q));
         pitch = damp(pitch, bike ? .15f : .13f + big * .012f, 2, dt);
       }
       D = (bike ? 3.3f : 3.0f + big * 1.25f) * (mode == 1 ? 1.65f : 1);
@@ -1724,12 +1801,13 @@ struct ModeCam {
       const vec3 carF = qrot(vs->q, {1, 0, 0}), carU = qrot(vs->q, {0, 1, 0}), carR = qrot(vs->q, {0, 0, 1});
       vec3 locEye;
       if (bike) {
-        locEye = {q.seat.x + .20f, q.seat.y + .76f, 0.f};
+        const vec3 g = BIKE[bikeIdx(vs->kind)].grip;  // sat up a little, so that the bars and both hands are in the picture
+        locEye = {g.x - tune("bike.eyeX", .50f), g.y + tune("bike.eyeY", .43f), 0.f};
       } else {
         const auto &fi = carArt.info[vs->kind];
         const Skel sitK = CarArt::sit(fi, q.seat, vs->steer * 3.f, false);
         locEye = sitK.j[J_HEAD];
-        locEye.x += .035f;  // natural driver eye plane: clears seatback while keeping gauges, wheel and road framed
+        locEye.x -= .035f;  // natural driver eye plane: clears seatback while keeping gauges, wheel and road framed
         locEye.y = clampf(locEye.y - .030f, q.seat.y + .46f, fi.roofY - .205f);
         if (player.aiming) locEye.z += driverSide(vs->kind) * .13f;  // lean slightly toward window when firing
       }
@@ -1740,12 +1818,15 @@ struct ModeCam {
       eye = vs->p + qrot(vs->q, locEye + inertia);
       if (jolts) eye += knock * .25f;
       float relYaw = freeT > 0 ? clampf(wrapPi(yaw - s.heading), -1.95f, 1.95f) : 0.f;
-      float relPitch = freeT > 0 ? clampf(pitch - .06f, -.40f, .52f) : -.03f;
+      float relPitch = freeT > 0 ? clampf(pitch - .06f, -.40f, .52f) + .07f : .07f;
+      if (bike && !player.lookBack) relPitch += tune("bike.down", .17f);
       if (player.lookBack) relYaw = PI, relPitch = -.02f;
       if (freeT < 0 && !player.lookBack) {
         yaw = lerpAng(yaw, s.heading, 1 - expf(-5.5f * dt));
         pitch = damp(pitch, .06f, 4.5f, dt);
         relYaw = clampf(wrapPi(yaw - s.heading), -1.95f, 1.95f);
+        // Komorebi cockpit turn-look: gently glance into steering input when cruising (disabled while aiming).
+        if (!bike && !player.aiming) relYaw += clampf(vs->steer * .18f, -.16f, .16f) * sat(sp / 8.f);
       }
       vec3 lookD = norm(carF * (cosf(relYaw) * cosf(relPitch)) + carR * (sinf(relYaw) * cosf(relPitch)) - carU * sinf(relPitch));
       at = eye + lookD * 8.f;
@@ -1845,7 +1926,7 @@ struct ModeCam {
       float L = std::min(dist, R);
       eye = p0 + d * L;
       float land = terrainY(eye.x, eye.z), g = std::max(W.ground(eye.x, eye.z, eye.y + .5f).y, land > piv.y + .9f && !vs ? -1e9f : land) + .24f,
-            w = waterY(eye.x, eye.z) + .22f;
+            w = s.mode == PM_SWIM && piv.y < waterY(s.pos.x, s.pos.z) - .25f ? -1e9f : waterY(eye.x, eye.z) + .22f;  // with a diver the camera dives too
       ChaseCam::aside(eye, flat(d) * -1.f, rt);
       eye.y = std::max(eye.y, std::max(g, w));
       at = p0 + vec3{0, vs ? .12f + tall * .1f : .06f, 0} - d * .5f;
@@ -1870,7 +1951,14 @@ struct ModeCam {
       oldEye = v.eye;
       oldAt = v.at;
     }
-    float k = s.shake * s.shake * .5f + s.shake * .12f + (vs ? .004f * smooth(26, 55, sp) : 0);
+    // Komorebi surface-aware micro road-shake (MIT, game/camera.js): gentle rumble on gravel/dirt/wood, minimal on asphalt.
+    float roadShake = 0.f;
+    if (vs && jolts && sp > 2.f) {
+      const int gsf = W.ground(vs->p.x, vs->p.z, vs->p.y + .6f).surf;
+      const float rough = gsf == SF_DIRT ? .38f : gsf == SF_GRASS ? .34f : gsf == SF_WOOD ? .28f : .05f;
+      roadShake = rough * sat(sp / 32.f) * .018f;
+    }
+    float k = s.shake * s.shake * .5f + s.shake * .12f + (vs ? .004f * smooth(26, 55, sp) + roadShake : 0);
     if (k > .0005f) {
       vec3 j{sinf(clock * 61) + sinf(clock * 37.f), sinf(clock * 53 + 1) + sinf(clock * 31.f), sinf(clock * 47 + 2)};
       v.eye += j * (k * (cockpit ? .045f : .13f));

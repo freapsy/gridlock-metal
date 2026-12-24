@@ -56,6 +56,57 @@ int main(int argc, char **argv) {
     }
     return 0;
   }
+  if (only == "hero") {  // the one he plays: face, front, back, side, and a step on the way, by day and under the street lamps
+    R.shutter = 0, quick = true;
+    for (auto &n : life.npc) n.on = false;
+    auto &n = life.npc[0];
+    n.on = true, n.p = hero.p + vec3{2, 0, 0}, n.yaw = PI, n.mode = Life::M_STAND, n.hp = 1, n.rag = -1, n.look = player.look, n.lk = gWardrobe.put(n.look), n.home = n.p;
+    const struct { vec3 at, eye; float fov; } see[] = {{{0, 1.60f, 0}, {-.85f, 1.62f, .22f}, .50f}, {{0, .95f, 0}, {-2.5f, 1.35f, .9f}, .78f}, {{0, 1.15f, 0}, {1.9f, 1.6f, .5f}, .80f}, {{0, 1.25f, 0}, {-.5f, 1.45f, 1.6f}, .62f}};
+    for (int night = 0; night < 2; night++) {
+      gEnv.hour = night ? 22.5f : 15, step(20);
+      for (int i = 0; i < 4; i++) {
+        for (int f = 0; f < 24; f++) {
+          game.advance(1.f / 60);
+          auto &o = game.shown.npc[0];
+          o.id = 6, o.pose = PK_NONE, o.p = n.p, o.look = n.lk, o.yaw = PI, o.talk = o.cheer = o.react = 0, o.gaze = .06f;
+          View v;
+          v.at = n.p + see[i].at, v.eye = n.p + see[i].eye, v.fov = see[i].fov, v.focus = len(v.at - v.eye), v.dof = .3f;
+          viewmodel.up = 0, fps.inside = false, game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+        }
+        png(dir + "/hero" + std::to_string(night * 4 + i) + ".png");
+      }
+    }
+    return 0;
+  }
+  if (only == "heroes") {  // who he might be
+    R.shutter = 0, quick = true;
+    for (auto &n : life.npc) n.on = false;
+    auto &n = life.npc[0];
+    n.on = true, n.p = hero.p + vec3{2, 0, 0}, n.yaw = PI, n.mode = Life::M_STAND, n.hp = 1, n.rag = -1, n.home = n.p;
+    gEnv.hour = 15, step(20);
+    const struct { int body, suit, cut, beard; unsigned top, top2, pants; float bulk; } who[] = {
+        {0, Bodies::SU_TEE, Bodies::HA_SHORT1, 3, 0x2e2f31, 0x2a2a2c, 0x46536a, 1.16f}, {0, Bodies::SU_WHITE, Bodies::HA_SHORT2, 2, 0x4a5142, 0x8a8478, 0x3a3d42, 1.20f},
+        {0, Bodies::SU_LONG, Bodies::HA_SHORT4, 3, 0x5a5650, 0x3a3a3a, 0x46536a, 1.14f},   {0, Bodies::SU_DENIM, Bodies::HA_SHORT1, 2, 0x4c5a55, 0x9a948a, 0x34373c, 1.14f},
+        {1, Bodies::SU_TEE, Bodies::HA_SHORT2, 2, 0x2e2f31, 0x2a2a2c, 0x46536a, 1.0f},     {0, Bodies::SU_JACKET, Bodies::HA_SHORT1, 1, 0x3a352e, 0x8a8478, 0x46536a, 1.12f}};
+    for (int i = 0; i < 6; i++) {
+      Look l = player.look;
+      l.body = who[i].body, l.suit = who[i].suit, l.cut = who[i].cut, l.beard = who[i].beard, l.top = rgb(who[i].top), l.top2 = rgb(who[i].top2), l.pants = rgb(who[i].pants), l.bulk = who[i].bulk;
+      l.hatT = 0, l.hair = rgb(0x2a1e16), l.skin = rgb(0xc89a78);
+      n.look = l, n.lk = gWardrobe.put(l);
+      for (int c = 0; c < 2; c++) {
+        for (int f = 0; f < 14; f++) {
+          game.advance(1.f / 60);
+          auto &o = game.shown.npc[0];
+          o.id = 6, o.pose = PK_NONE, o.p = n.p, o.look = n.lk, o.yaw = PI, o.talk = o.cheer = o.react = 0, o.gaze = .06f;
+          View v;
+          v.at = n.p + vec3{0, c ? 1.62f : 1.0f, 0}, v.eye = n.p + (c ? vec3{-.75f, 1.64f, .30f} : vec3{-2.4f, 1.4f, .8f}), v.fov = c ? .46f : .84f, v.focus = len(v.at - v.eye), v.dof = .3f;
+          viewmodel.up = 0, fps.inside = false, game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+        }
+        png(dir + "/who" + std::to_string(i) + (c ? "f" : "b") + ".png");
+      }
+    }
+    return 0;
+  }
   if (only == "scene") {  // close by: three who fear for their lives, then one who was shot, by day and by night in the rain
     shot("scene", 3.5f, .34f, 15, 8, .29f);
     const vec3 c = hero.p + vec3{6, 0, 0};
@@ -117,10 +168,12 @@ int main(int argc, char **argv) {
     n.p=hero.p+vec3{3.5f,0,0}; n.yaw=PI; n.hp=1; n.v={};
     player.bullet(n.p+vec3{-.8f,1.2f,0},{1,0,0},2,.35f,DR_PLAYER,-1);
     if(n.rag<0) return 2;
+    if(n.bleed<=0) { fprintf(stderr,"FAIL a shot in the trunk does not bleed\n"); return 4; }
+    n.bleed=0;  // from here on a light wound: he has to get up again
     for(int i=0;i<12;i++){
-      quick=true; step(i<4?11:53); quick=false; step(1);
+      quick=true; step(i<4?11:100); quick=false; step(1);
       png(dir+"/recover"+std::to_string(i)+".png");
-      fprintf(stderr,"recovery %d hp %.2f rag %d limp %.2f\n",i,n.hp,n.rag,n.limp);
+      fprintf(stderr,"recovery %d hp %.2f rag %d limp %.2f bleed %.3f t %.1f of %.1f settled %d up %.1f\n",i,n.hp,n.rag,n.limp,n.bleed,n.rag<0?0:life.rag[n.rag].t,n.rag<0?0:life.rag[n.rag].recoverAt(n.hp),n.rag<0?1:life.rag[n.rag].settled(),n.rag<0?0:life.rag[n.rag].upT);
     }
     return n.hp>0 && n.rag<0 ? 0 : 3;
   }
@@ -150,6 +203,36 @@ int main(int argc, char **argv) {
     }
     fprintf(stderr, "sits against the wall: %d of 2\n", sat_);
     return sat_ ? 0 : 3;
+  }
+  if (only == "deaths" || only == "deaths2") {  // six ways to go, seen from close by, one row of ten pictures each; three per run, so both halves can run at once
+    shot(only.c_str(), 1.9f, .34f, 15, 8);
+    const vec3 c0 = hero.p + vec3{4.5f, 0, 0};
+    int bad_ = 0;
+    struct { vec3 at; float dmg, bleed; const char *n; } K[6] = {{{0, 1.22f, .05f}, 1.2f, 0, "chest"}, {{0, 1.02f, -.05f}, 1.2f, 0, "belly"}, {{0, 1.33f, .17f}, 1.2f, 0, "shoulder"},
+                                                                {{0, .62f, .10f}, .4f, 0, "leg"}, {{0, 1.62f, 0}, 2, 0, "head"}, {{0, 1.15f, .03f}, .8f, .03f, "bleeding"}};
+    for (int kind = only == "deaths" ? 0 : 3, end = kind + 3; kind < end; kind++) {
+      for (int i = 0; i < NPC_N; i++) life.npc[i].on = i == kind;
+      auto &q = life.npc[kind];
+      const vec3 c = c0 + vec3{kind * .37f, 0, (kind % 3) * .23f};
+      q.p = c, q.p.y = W.ground(c.x, c.z, 1).y, q.yaw = PI, q.sp = 0, q.v = {0, 0, 0}, q.hp = 1, q.mode = 0, q.rag = -1, q.wounds = 0;
+      const Skel sk = walkSkel(q.p, q.yaw, q.phase, 0, 0, 0, false, q.look, q.id);
+      const vec3 at = kind == 4 ? sk.j[J_HEAD] : q.p + K[kind].at, d{1, 0, 0};
+      life.hit(kind, at - d * .1f, d * 3.6f, K[kind].dmg, true, K[kind].bleed);
+      if (q.rag < 0) { fprintf(stderr, "FAIL %s stays up\n", K[kind].n); continue; }
+      const Ragdoll &g = life.rag[q.rag];
+      static const int PLACE[6] = {0, 3, 4, 6, 0, 3};  // the rows of FALLS that belong to these hits
+      if (g.take / 3 != PLACE[kind] && !(kind == 5 && g.take / 3 == 0)) fprintf(stderr, "FAIL %s falls as if hit elsewhere: %d\n", K[kind].n, g.take), bad_++;
+      const vec3 p0 = q.p;
+      for (int f = 0; f < 10; f++) {
+        quick = true, step(f ? 25 : 6), quick = false;
+        const vec3 m = flat(g.p[J_PELVIS]) + vec3{0, p0.y + .75f, 0};
+        View v; v.at = m, v.eye = m + vec3{-1.5f, .55f, 2.7f}, v.fov = .85f;
+        for (int k = 0; k < 5; k++) game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+        png(dir + "/die" + std::to_string(kind) + std::to_string(f) + ".png");
+        fprintf(stderr, "%-8s style %d take %2d %.2f s  pelvis %.2f  chest %.2f  moved %.2f\n", K[kind].n, g.style, g.take, g.t, g.p[J_PELVIS].y - p0.y, g.p[J_CHEST].y - p0.y, len(flat(g.p[J_PELVIS] - p0)));
+      }
+    }
+    return bad_ ? 3 : 0;
   }
   if (only == "fall") {  // one after another: shot while standing, shot while running, run over. Ten pictures each
     shot("fall", 1.9f, .34f, 15, 8);
@@ -223,6 +306,26 @@ int main(int argc, char **argv) {
       for (int f = 0; f < 8; f++) {
         step(run ? 5 : 7);
         side(hero.p, yawDir(hero.yaw + PI / 2) * 3.4f + yawDir(hero.yaw) * .5f + vec3{0, .2f, 0}, (run ? "r" : "p") + std::to_string(f));
+      }
+    }
+    game.in = Input();
+    return 0;
+  }
+  if (only == "strafe") {  // pistol up, stepping right (s), back (b), and back to the right (d): eight moments of a cycle, seen from the front
+    for (int i = 0; i < NPC_N; i++) life.npc[i].on = false;
+    R.shutter = 0, fps.on = false, gEnv.hour = 15, hero.weapon = WP_PISTOL;
+    for (int k = 0; k < 3; k++) {
+      player.toFoot({-33, 0, -1}, 0), mcam.yaw = 0;
+      game.in = Input();
+      game.in.down[K_AIM] = true, game.in.down[K_RIGHT] = k != 1, game.in.down[K_DOWN] = k > 0;
+      step(50);
+      for (int f = 0; f < 8; f++) {
+        step(5);
+        View v;
+        v.at = hero.p + vec3{0, .95f, 0}, v.eye = v.at + (k == 1 ? vec3{.5f, .2f, 3.4f} : vec3{3.2f, .2f, 1.2f}), v.fov = .62f;
+        viewmodel.up = 0, fps.inside = false;
+        game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+        png(dir + "/" + "sbd"[k] + std::to_string(f) + ".png");
       }
     }
     game.in = Input();

@@ -204,6 +204,14 @@ struct Chart {
     fill(low, C(0x4f5146));
     rect(NJ_SHORE - 1, YARD_Z0, YARD_X, YARD_Z1, C(0x5a5650));
     rect(NJ_SHORE, 482, YARD_X - 30, 545, C(0x474349));
+    fill({{AIR_X0, AIR_Z0}, {AIR_X1, AIR_Z0}, {AIR_X1, AIR_Z1}, {AIR_NECK, AIR_Z1}, {AIR_NECK, YARD_Z0 + 1}, {AIR_X0, YARD_Z0 + 1}}, C(0x5b6446));
+    rect(AIR_X0 + 4, -236, -1096, 300, C(0x5a5650));
+    rect(-1092, AIR_Z0 + 10, -1082, AIR_Z1 - 10, C(0x3c3b3f));
+    rect(AIR_RUN - 12, AIR_Z0 + 10, AIR_RUN + 12, AIR_Z1 - 10, C(0x2c2b31));
+    for (float z = AIR_Z0 + 40; z < AIR_Z1 - 40; z += 40) rect(AIR_RUN - 1, z, AIR_RUN + 1, z + 22, C(0xd8d4c8));
+    for (int i = 0; i < 3; i++) rect(-1182, -205 + i * 40.f, -1156, -175 + i * 40.f, C(0x35333a));
+    rect(-1180, 40, -1162, 82, C(0x35333a));
+    for (float z : {120.f, 148.f}) disc(-1120, z, 8, C(0x2c2b31));
     rect(NJ_SHORE, 636, YARD_X - 60, 694, C(0x474349));
     fill({{-1147, 594}, {-1121, 594}, {-1121, 822}, {-1134, 846}, {-1147, 822}}, C(0x6b3a34));
     for (vec4 j : {vec4{-1186, -452, -446, 0}, vec4{-1186, -402, -396, 0}, vec4{-1186, -352, -346, 0}}) rect(NJ_SHORE, j.y, j.x, j.z, C(0x5a5650));
@@ -538,8 +546,8 @@ struct Chart {
   // ---- blips ----
   static int iconOf(int b) {
     static const int k[] = {IC_DOT,    IC_FLAG, IC_PHONE, IC_COP,  IC_CAR,   IC_SPRAY, IC_PISTOL, IC_CROSS,
-                            IC_SHIELD, IC_JOB,  IC_RAMP,  IC_CASH, IC_SKULL, IC_SMILE, IC_BMX, IC_DOOR};
-    return b >= 0 && b < 16 ? k[b] : (int)IC_DOT;
+                            IC_SHIELD, IC_JOB,  IC_RAMP,  IC_CASH, IC_SKULL, IC_SMILE, IC_BMX, IC_DOOR, IC_BOAT, IC_HELI, IC_PLANE};
+    return b >= 0 && b < 19 ? k[b] : (int)IC_DOT;
   }
   static bool pale(unsigned c) {
     vec3 k = rgb(c);
@@ -798,7 +806,7 @@ struct Chart {
     };
     static const D ds[] = {
         {"HELL'S KITCHEN", {-60, -330}}, {"THEATER DISTRICT", {440, -228}}, {"GARMENT DISTRICT", {330, 720}},    {"MIDTOWN", {790, 114}},
-        {"MIDTOWN EAST", {1300, -420}},  {"TURTLE BAY", {1580, 114}},       {"PALISADE HEIGHTS", {-1600, -520}}, {"HUDSON PIERS", {-420, 560}},
+        {"MIDTOWN EAST", {1300, -420}},  {"TURTLE BAY", {1580, 114}},       {"PALISADE HEIGHTS", {-1600, -520}}, {"HUDSON AIRFIELD", {-1096, 70}}, {"HUDSON PIERS", {-420, 560}},
         {"MURRAY HILL", {1320, 800}}};
     for (auto &d : ds) name(FN_MARK, clampf(24 * sqrtf(k / .5f), 17, 38), d.p, Ink::C(0xffffff, .80f), d.n, 0, .06f, 5);
     for (float z : {k < .55f ? 40.f : -330.f, 560.f})

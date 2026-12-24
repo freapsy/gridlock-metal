@@ -1614,7 +1614,7 @@ static void ravage(Kit &k, const std::vector<Breach> &all, bool far, const Doom 
 // ---- the loaded city ---------------------------------------------------------
 static void paintBikes();
 static void paintPlaces();
-enum TileKind { TK_BLOCK, TK_SHORE, TK_EAST, TK_PARK, TK_EDGE_N, TK_EDGE_S, TK_BRIDGE, TK_JERSEY, TK_WATER };
+enum TileKind { TK_BLOCK, TK_SHORE, TK_EAST, TK_PARK, TK_EDGE_N, TK_EDGE_S, TK_BRIDGE, TK_JERSEY, TK_AIR, TK_WATER };
 // The surface of a loaded tile without its small parts, kept so that a bullet can ask what it has hit.
 struct Rind {
   struct Tri {
@@ -1678,6 +1678,8 @@ struct Tile {
   std::vector<int> solidCells;  // collision cells to unlink once each on drop, even if a solid has since changed shape
   std::vector<Emitter> emit;
   std::vector<Light> lights;
+  std::vector<Kit::Door> doors;
+  std::vector<Kit::Head> heads;
   vec4 fountain{0, 0, 0, 0};
   float d = 0, swap = -9;
   bool going = false;  // swap: when its near and far looks last changed places; going: on the way back to the far one
@@ -1821,6 +1823,7 @@ struct World {
   // The highest surface at (x, z) that is not above yMax; the land itself when nothing stands there.
   Ground ground(float x, float z, float yMax) const {
     Ground g{terrainY(x, z), terrainN(x, z), inPark(x, z) ? Kit::parkSurf(x, z) : terrainFlat(x, z) ? SF_ASPHALT : SF_DIRT, -1};
+    if (inWoods(x, z)) g.surf = SF_GRASS;
     if(Ridge::inside(x,z)){
       float d=Ridge::gate-z;
       g.surf=Ridge::paved(x,d)<=4.5f?SF_ASPHALT:Ridge::gravel(x,d)<(d>Ridge::crest?2.f:3.3f)?SF_DIRT:SF_GRASS;
@@ -1931,6 +1934,19 @@ struct World {
     for (int k = 0; k < q.nrail; k++)
       for (auto &p : rails[q.rail0 + k].p) p.y = -1e6f;
   }
+  void mendProp(int i) {  // and puts it back, for places that tidy up behind him
+    Prop &q = props[i];
+    if (!q.broken) return;
+    q.broken = false;
+    std::vector<Solid> so;
+    std::vector<Rail> ra;
+    place(proto[q.kind], q, so, ra, nullptr);
+    for (int k = 0; k < q.nsol && k < (int)so.size(); k++) {
+      Solid &s = sol[q.sol0 + k];
+      s.y0 = so[k].y0, s.ya = so[k].ya, s.yb = so[k].yb;
+    }
+    for (int k = 0; k < q.nrail && k < (int)ra.size(); k++) rails[q.rail0 + k].p = ra[k].p;
+  }
   static void place(const Kit &k, const Prop &q, std::vector<Solid> &so, std::vector<Rail> &ra,
                     std::vector<Emitter> *em) {  // a prototype's solids and edges, moved into place
     float c = cosf(q.yaw), s = sinf(q.yaw);
@@ -1989,6 +2005,7 @@ struct World {
     }
     for (int j = 0; j < 20; j++)
       for (int i = 0; i < 4; i++) addTile(TK_JERSEY, i, j, -1960 + 175.f * i, -1960 + 175.f * (i + 1), -1500 + 135.f * j, -1500 + 135.f * (j + 1));
+    for (int j = 0; j < 7; j++) addTile(TK_AIR, 0, j, AIR_X0, AIR_X1, AIR_Z0 + 110.f * j, AIR_Z0 + 110.f * (j + 1));
     addTile(TK_WATER, 0, 0, MAP_X0 - 1500, MAP_X1 + 1500, MAP_Z0 - 1500, MAP_Z1 + 1500);
   }
   static void buildNear(const Tile &t, Kit &k) {
@@ -2015,9 +2032,13 @@ struct World {
       case TK_JERSEY:
         k.jerseyNear(t.x0, t.x1, t.z0, t.z1);
         break;
+      case TK_AIR:
+        k.airNear(t.x0, t.x1, t.z0, t.z1);
+        break;
       default:
         break;
     }
+    if (t.kind == TK_BLOCK || t.kind == TK_EDGE_N || t.kind == TK_EDGE_S || t.kind == TK_JERSEY || t.kind == TK_SHORE) k.lastDoors();
     k.edges();
     k.settle();
   }
@@ -2044,6 +2065,9 @@ struct World {
         break;
       case TK_JERSEY:
         k.jerseyFar(t.x0, t.x1, t.z0, t.z1);
+        break;
+      case TK_AIR:
+        k.airFar(t.x0, t.x1, t.z0, t.z1);
         break;
       case TK_WATER:
         k.waterFar();
@@ -2137,6 +2161,8 @@ struct World {
     }
     t.emit = k.emit;
     t.lights = k.lights;
+    t.doors = std::move(k.doors);
+    t.heads = std::move(k.heads);
     std::vector<Kit::Part> parts = std::move(k.parts);
     if (len(vec3{k.fountain.x, 0, k.fountain.z}) > 0) {
     }
@@ -2190,6 +2216,8 @@ struct World {
     t.whole.clear();
     t.felled.clear();
     t.lostRails.clear();
+    t.doors.clear();
+    t.heads.clear();
     t.parts.clear();
     for (Tile::Old &o : t.old) {
       o.mesh.free();
@@ -2944,8 +2972,32 @@ struct World {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));  // the ground under the player must exist before the next step
     }
   }
+  // The waves around the camera: a net that is fine close by. The flat water of the horizon lies just below it.
+  void drawSea(vec3 eye) {
+    if ((eye.x > SHORE_W + 230 && eye.x < SHORE_E - 230) || eye.x < NJ_SHORE - 230 || eye.y > 160) return;
+    static GpuMesh net[2];
+    GpuMesh &g = net[R.lite];
+    if (!g.n) {
+      std::vector<float> at{0};
+      for (float s = R.lite ? 2 : 1; s <= 8; s *= 2)
+        for (int i = 0; i < (s < 8 ? 16 : 14); i++) at.push_back(at.back() + s);
+      for (size_t i = 1, n = at.size(); i < n; i++) at.push_back(-at[i]);
+      std::sort(at.begin(), at.end());
+      Mesh o;
+      MB m(&o);
+      m.st = S(0x2a4a50, M_RIVER, .05f, 0, .3f);
+      for (float z : at)
+        for (float x : at) m.vert({x, 0, z}, {0, 1, 0}, {x, z});
+      const uint32_t n = (uint32_t)at.size();
+      for (uint32_t j = 0; j + 1 < n; j++)
+        for (uint32_t i = 0; i + 1 < n; i++) m.tri(j * n + i, (j + 1) * n + i, (j + 1) * n + i + 1), m.tri(j * n + i, (j + 1) * n + i + 1, j * n + i + 1);
+      g.upload(o);
+    }
+    R.inst(&g, mTrans({roundf(eye.x / 8) * 8, WATER_Y, roundf(eye.z / 8) * 8}), {gSea, 0, 0, 0});
+  }
   // Hands this frame's static geometry and props to the renderer.
   void draw(vec3 eye, vec3 fwd) {
+    drawSea(eye);
     R.statics.clear();
     R.glassy.clear();
     R.fades.clear();

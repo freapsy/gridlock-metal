@@ -4,7 +4,7 @@
 # make -j tests   builds the programs in tests/
 CXX = clang++ -std=c++17 -arch arm64 -mmacosx-version-min=13.0
 FW = -framework Cocoa -framework OpenGL -framework CoreText -framework CoreGraphics -framework AudioToolbox -framework Metal -framework MetalFX \
-     -framework QuartzCore -framework ImageIO -framework GameController -framework CoreHaptics -lcompression
+     -framework QuartzCore -framework ImageIO -framework GameController -framework CoreHaptics -framework IOKit -lcompression
 GAME = gridlock.cpp $(wildcard src/*.h)
 SYS = build/gfx_metal.o build/pad.o
 TESTS = $(patsubst tests/%.cpp,build/%,$(wildcard tests/*.cpp))
@@ -16,7 +16,7 @@ app: build/game
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
 	cp build/game "$(APP)/Contents/MacOS/gridlock"
 	cp Info.plist "$(APP)/Contents/Info.plist"
-	cp Gridlock.icns assets/* "$(APP)/Contents/Resources/"
+	cp Gridlock.icns assets/*.bin assets/*.jpg "$(APP)/Contents/Resources/"
 	codesign -s - --force "$(APP)"
 	vtool -show-build "$(APP)/Contents/MacOS/gridlock"
 dev: build/dev

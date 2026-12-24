@@ -37,7 +37,8 @@ struct PadPlay {
     p.rt = trigger(p.rt);
     bool used = p.lx != 0 || p.ly != 0 || p.rx != 0 || p.ry != 0 || p.lt > 0 || p.rt > 0;
     for (int i = 0; i < PB_N; i++) hit[i] = p.b[i] && !was[i], was[i] = p.b[i] || spent[i], used |= p.b[i];
-    if (used) gPad = in.any = true;
+    gPad = true;  // connected is enough: the prompts must not wait for a button or jump back when the mouse is nudged
+    if (used) in.any = true;
     in.ax = in.ay = in.gas = in.brake = 0;
     const bool menu = game.mode == Game::TITLE || game.mode == Game::PAUSE;
     const bool phone = game.mode == Game::PLAY && IFone::phone.active();
@@ -89,10 +90,10 @@ struct PadPlay {
       k[K_PAUSE] = p.b[PB_MENU];
     } else {
       const int m = hero.mode;
-      const bool car = m == PM_CAR, bike = m == PM_BIKE, board = m == PM_BOARD, foot = !car && !bike && !board;
+      const bool car = m == PM_CAR, bike = m == PM_BIKE, board = m == PM_BOARD, ship = m == PM_CRAFT, foot = !car && !bike && !board && !ship;
       const bool up = board ? sk8.st != SK_GROUND : bike && hero.veh >= 0 && gBikes[hero.veh].mode != BM_ROLL;  // in the air the buttons are tricks
       in.ax = p.lx;
-      if (foot) in.ay = p.ly;
+      if (foot || ship) in.ay = p.ly;
       k[K_RIGHT] = p.lx > .45f, k[K_LEFT] = p.lx < -.45f;
       k[K_UP] = p.ly > .45f, k[K_DOWN] = p.ly < -.45f;
       k[K_PAUSE] = p.b[PB_MENU];
@@ -103,24 +104,35 @@ struct PadPlay {
       k[K_ACT] = p.b[PB_RIGHT];
       k[K_ENTER] = p.b[PB_Y];
       if (foot) {
-        k[K_T] = k[K_5] = p.b[PB_LEFT];
+        // as in GTA: aiming, the cross to the left throws a grenade; otherwise it fills up the ammunition
+        k[K_THROW] = p.b[PB_LEFT] && p.lt > .30f;
+        k[K_T] = k[K_5] = p.b[PB_LEFT] && !k[K_THROW];
+        k[K_HELP] = p.b[PB_LB];  // held: the wheel, short: the weapon before
+        if (gWheel.open && p.rx * p.rx + p.ry * p.ry > .2f) gWheel.at = {p.rx, -p.ry};
         k[K_FIRE] = p.rt > .35f;
         k[K_AIM] = p.lt > .30f;
         k[K_RESET] = p.b[PB_X];
         k[K_HEEL] = p.b[PB_R3];
         if (hit[PB_B]) low = !low;
         if (hit[PB_A] || hit[PB_L3]) low = false;
-        k[K_X] = low;
+        k[K_X] = m == PM_SWIM ? p.b[PB_B] : low;
         if (hit[PB_L3]) run = true;
         if (p.lx * p.lx + p.ly * p.ly < .2f || p.lt > .3f) run = false;  // one click keeps him running until the stick comes back
         k[K_MANUAL] = run || (m == PM_SWIM && p.b[PB_L3]);
-        for (int d : {hit[PB_RB] ? 1 : 0, hit[PB_LB] ? -1 : 0})
-          if (d)
+        if (hit[PB_RB])
             for (int i = 1; i < WP_N; i++)
-              if (const int w = (hero.weapon + d * i + WP_N * 2) % WP_N; hero.has[w]) {
+              if (const int w = (hero.weapon + i) % WP_N; hero.has[w]) {
                 k[K_1 + w] = true;
                 break;
               }
+      } else if (ship) {  // GTA: triggers up and down, bumpers turn the nose; in a boat the bumpers aim and fire
+        low = run = false;
+        const bool air = crafts.mine >= 0 && !crafts.c[crafts.mine].floats();
+        in.gas = p.rt, in.brake = p.lt;
+        k[K_ACT] = air && p.b[PB_RB], k[K_Q] = air && p.b[PB_LB];
+        k[K_AIM] = !air && p.b[PB_LB], k[K_FIRE] = k[K_AIM] && p.b[PB_RB];
+        k[K_RESET] = p.b[PB_X], k[K_V] = p.b[PB_R3], k[K_5] = p.b[PB_LEFT];
+        k[K_OLLIE] = false;
       } else {
         low = run = false;
         if (board) {
@@ -142,7 +154,8 @@ struct PadPlay {
             k[K_FIRE] = k[K_AIM] && p.b[PB_RB];
             // GTA vehicle layout: RB (when not aiming) or A = handbrake, D-Pad Left = radio station, X = drive-by weapon (or reload while aiming, flip when overturned)
             if (car && !k[K_AIM] && p.b[PB_RB]) k[K_OLLIE] = true;
-            k[K_MUSIC] = p.b[PB_LEFT];
+            k[K_THROW] = k[K_AIM] && p.b[PB_LEFT];
+            k[K_MUSIC] = p.b[PB_LEFT] && !k[K_AIM];
             const bool flipped = car && hero.veh >= 0 && cars.v[hero.veh].on && len(cars.v[hero.veh].v) < 3 && cars.v[hero.veh].up().y < .7f;
             if (car && !k[K_AIM] && !flipped) {
               if (hit[PB_X]) k[hero.weapon == WP_PISTOL && hero.has[WP_SMG] ? K_4 : K_3] = true;
@@ -164,7 +177,7 @@ struct PadPlay {
           if (bike && !up) k[K_MANUAL] = p.b[PB_B];
         }
       }
-      look(p, dt, in);
+      if (!gWheel.open) look(p, dt, in);
     }
     held.pad(k, in);
     // what shakes the picture is felt in the hands, plus subtle tire-slip and gear-shift haptics while driving
@@ -212,11 +225,13 @@ struct PadPlay {
       const char *k, *p;
     };
     static const L ALL[] = {{"W A S D", "LS"}, {"A D", "LS"}, {"W S", "LS"}, {"MOUSE", "RS"}, {"M", "VIEW"}, {"F2", "D-UP"}, {"ENTER", "A"}, {"C", "D-DOWN"}, {"E", "D-RIGHT"}, {"T", "D-LEFT"}, {"ESC", "B"}, {"P", "MENU"}},
-                   FOOT[] = {{"SHIFT", "L3"}, {"SPACE", "A"}, {"F", "Y"}, {"G", "D-UP"}, {"J", "RT"}, {"CLICK", "RT"}, {"R-CLICK", "LT"}, {"R", "X"}, {"5", "D-LEFT"}, {"K", "R3"}, {"X", "B"}, {"1 2 3 4", "LB RB"}, {"6 7", "LB RB"}, {"8 9", "LB RB"}, {"1", "LB"}, {"4", "RB"}, {"Q", "LT"}},
+                   FOOT[] = {{"SHIFT", "L3"}, {"SPACE", "A"}, {"F", "Y"}, {"G", "LT D-LEFT"}, {"TAB", "LB"}, {"J", "RT"}, {"CLICK", "RT"}, {"R-CLICK", "LT"}, {"R", "X"}, {"5", "D-LEFT"}, {"K", "R3"}, {"X", "B"}, {"1 2 3 4", "LB RB"}, {"6 7", "LB RB"}, {"8 9", "LB RB"}, {"1", "LB"}, {"4", "RB"}, {"Q", "LT"}},
                    BOARD[] = {{"W", "LS"}, {"S", "LS"}, {"SPACE", "A"}, {"SHIFT", "RT"}, {"G", "D-UP"}, {"F", "Y"}, {"R", "L3"}, {"E", "RB"}, {"J K L", "X B Y"}, {"N M", "LT RT"}, {"J", "X"}, {"K", "B"}, {"L", "Y"}, {"U", "RB"}, {"I", "LB"}, {"O", "R3"}, {"N", "LT"}, {"M", "RT"}},
                    BIKE[] = {{"W", "RT"}, {"S", "LT"}, {"SPACE", "A"}, {"SHIFT", "B"}, {"F", "Y"}, {"H", "L3"}, {"V", "LB"}, {"B", "D-LEFT"}, {"R", "X"}, {"J K L", "X B Y"}, {"J", "X"}, {"K", "B"}, {"L", "Y"}, {"U", "RB"}, {"I", "LB"}, {"O", "R3"}, {"N", "LT"}, {"W SPACE", "RT A"}, {"S SHIFT", "LT B"}},
-                   CAR[] = {{"W", "RT"}, {"S", "LT"}, {"SPACE", "RB / A"}, {"F", "Y"}, {"H", "L3"}, {"V", "R3"}, {"B", "D-LEFT"}, {"R", "X"}, {"R-CLICK", "LB"}, {"CLICK", "RB"}, {"3 4", "X"}, {"SHIFT C", "L3+R3"}},
-                   SWIM[] = {{"SHIFT", "L3"}, {"SPACE", "A"}}, TAPE[] = {{"Z", "X"}, {"Z C", "X"}, {"SPACE", "A"}, {"SPACE P", "A"}};
+                   CAR[] = {{"G", "LB D-LEFT"}, {"W", "RT"}, {"S", "LT"}, {"SPACE", "RB / A"}, {"F", "Y"}, {"H", "L3"}, {"V", "R3"}, {"B", "D-LEFT"}, {"R", "X"}, {"R-CLICK", "LB"}, {"CLICK", "RB"}, {"3 4", "X"}, {"SHIFT C", "L3+R3"}},
+                   BOAT[] = {{"W", "RT"}, {"S", "LT"}, {"A D", "LS"}, {"R-CLICK", "LB"}, {"CLICK", "RB"}, {"R", "X"}, {"5", "D-LEFT"}, {"F", "Y"}, {"V", "R3"}},
+                   AIR[] = {{"Q E", "LB RB"}, {"SPACE", "RT"}, {"SHIFT", "LT"}, {"F", "Y"}, {"V", "R3"}},
+                   SWIM[] = {{"SHIFT", "L3"}, {"SPACE", "A"}, {"X", "B"}, {"F", "Y"}}, TAPE[] = {{"Z", "X"}, {"Z C", "X"}, {"SPACE", "A"}, {"SPACE P", "A"}};
     auto in = [&](const L *a, size_t n) -> const char * {
       for (size_t i = 0; i < n; i++)
         if (k == a[i].k) return a[i].p;
@@ -230,6 +245,9 @@ struct PadPlay {
       case GU_MOTO: r = TABLE(BIKE); break;
       case GU_CAR: r = TABLE(CAR); break;
       case GU_SWIM: r = TABLE(SWIM); break;
+      case GU_BOAT: r = TABLE(BOAT); break;
+      case GU_HELI:
+      case GU_PLANE: r = TABLE(AIR); break;
       case GU_TAPE: r = TABLE(TAPE); break;
     }
     if (!r) r = TABLE(ALL);

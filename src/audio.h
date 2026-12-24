@@ -86,6 +86,8 @@ enum Sfx {
   SX_SHOTGUN,
   SX_PUMP,
   SX_BONE,
+  SX_LIFT,       // the tune of a lift, for a short ride
+  SX_LIFT_LONG,  // and for a long one
   SX_N
 };
 
@@ -1796,6 +1798,24 @@ struct Noises : Foley {
         }
         add(w, .5f);
       } break;
+      case SX_LIFT:
+      case SX_LIFT_LONG: {  // an electric piano over a bossa bass, through a very small loudspeaker
+        static const int chord[4][4] = {{60, 64, 67, 71}, {57, 60, 64, 67}, {62, 65, 69, 72}, {55, 59, 65, 69}}, tune[16] = {76, 0, 74, 72, 0, 71, 72, 0, 69, 0, 72, 77, 0, 76, 74, 71};
+        const float T = kind == SX_LIFT ? 3.f : 6.f, beat = .1875f;
+        Wave w = len(T + .4f);
+        auto hz = [](int m) { return 440 * powf(2, (m - 69) / 12.f); };
+        auto key = [&](float at, int m, float a, float d) { mode(w, at, hz(m), d, a), mode(w, at, hz(m) * 2, d * 2.2f, a * .3f), mode(w, at, hz(m) * 14, d * 9, a * .04f); };
+        for (int i = 0; i * beat < T; i++) {
+          const int *c = chord[i / 8 % 4];
+          const float at = i * beat;
+          if (i % 8 == 0 || i % 8 == 3 || i % 8 == 6)
+            for (int k = 0; k < 4; k++) key(at + k * .006f, c[k], .10f, 3.2f);
+          if (i % 4 == 0) key(at, c[i % 8 ? 2 : 0] - 24, .34f, 3.5f);
+          if (tune[i % 16]) key(at, tune[i % 16], .22f, 3.8f);
+          burst(w, at, 6200, .8f, 90, i % 2 ? .05f : .025f, .0005f);
+        }
+        add(w, .3f);
+      } break;
       case SX_CHECKPOINT: {
         Wave w = len(.7f);
         bell(w, 0, 1174.7f, 9, .6f);
@@ -2203,7 +2223,8 @@ struct Ride {
   Hiss nz{9};
   float rpm = 0, load = 0, speed = 0, slip = 0, scrape = 0, gain = 0, pan = 0, dop = 1, dull = 0, run = 0, hornE = 0, hornT = 0, boost = 0, whis = 0,
         sq[3] = {}, wob = 0, hp[4] = {}, beepT = 0, beepP = 0, tick = 0, tock = 0, seam = 0, chain = 0, lp1 = 0, lp2 = 0, popT = 0, wasLoad = 0, grain = 0,
-        soft = 0, deck = 0, spray = 0, last = 0, held = 0;
+        soft = 0, deck = 0, spray = 0, last = 0, held = 0, lump = 0, patchDist = 0, patchGain = 1.f, patchGoal = 1.f, gritY1 = 0, gritY2 = 0, gritC1 = 0,
+        gritC2 = 0, gritE = 0;
   int pops = 0;
   bool stopped = true;
   struct Cue {
@@ -2301,18 +2322,49 @@ struct Ride {
           o[i] += (osc(whis) * .020f + tw.bp(nz()) * .05f) * boost;
         }
     }
-    // tyres on the road, water thrown up by them, air around the body
+    // tyres on the road, water thrown up by them, air around the body (with Komorebi lumpy rolling AM & gravel/leaf grit)
     const float sp = speed * dop, tr = powf(sat(speed / 38), 1.25f) * (heavy ? 1.5f : two ? .6f : 1), wn = powf(sat(speed / 50), 2) * (two ? 1.7f : 1);
     if (tr > .0005f) {
+      // Komorebi patch variation & distance-coupled lumpy modulation (MIT, audio/dsp/world.js).
+      patchDist -= speed * dt;
+      if (patchDist < 0) {
+        patchDist = 1.5f + 5.5f * fabsf(nz());
+        patchGoal = clampf(1.f + .34f * nz(), .52f, 1.65f);
+      }
+      patchGain += (patchGoal - patchGain) * std::min(1.f, speed * dt / .9f);
+      const float kl = clampf(TAU * (speed / .55f + .5f) / SR, 1e-5f, .18f), nl = 1.f / sqrtf(kl / 6.f), am = .12f + .44f * soft;
       t1.set((heavy ? 260 : 420) + sp * 9 - soft * 160, .9f);
       t2.set(1300 + sp * 34 - soft * 700, .7f);
       wd.set(500 + sp * 22, .5f);
-      const float a = tr * (.46f + soft * .5f), b = tr * (.20f + .55f * spray + soft * .12f), c = wn * .20f, dk = deck * tr * .20f, dp = 38.f + speed * 7.1f;
+      const float a = tr * (.46f + soft * .5f) * (.55f + .45f * patchGain), b = tr * (.20f + .55f * spray + soft * .12f) * patchGain, c = wn * .20f,
+                  dk = deck * tr * .20f, dp = 38.f + speed * 7.1f;
+      // Occasional gravel/stone pings against wheel arch & crisp leaf crackles on soft ground or wet spray.
+      if (gritE < 1e-4f && speed > 2.5f && (soft > .12f || spray > .25f)) {
+        const float rate = (soft * 7.5f + spray * 2.8f) * (1.f + 1.5f * slip) * speed * dt * .08f;
+        if (fabsf(nz()) < std::min(.45f, rate)) {
+          const float f = soft > .12f ? (1200.f + 3600.f * fabsf(nz())) : (720.f + 2200.f * fabsf(nz()));
+          const float w = TAU * std::min(f, SR * .38f) / SR, rr = expf(-1.f / ((soft > .12f ? .004f : .009f) * SR));
+          gritC1 = 2.f * rr * cosf(w);
+          gritC2 = -rr * rr;
+          gritY1 = (.045f + .065f * fabsf(nz())) * sat(speed / 16.f) * sinf(w);
+          gritY2 = 0.f;
+          gritE = 1.f;
+        }
+      }
       for (int i = 0; i < n; i++) {
         float x = nz(), y = nz();
+        lump += (y - lump) * kl;
+        const float lx = x * std::max(0.f, 1.f + am * lump * nl);
         chain += dp / SR;
         chain -= floorf(chain);
-        o[i] += t1.bp(x) * a + t2.bp(y) * b + wd.bp(x) * c + (osc(chain) + .6f * osc(chain * 2) + .3f * osc(chain * 5)) * dk * (.8f + .2f * y);
+        float grit = 0.f;
+        if (gritE > 1e-4f) {
+          grit = gritC1 * gritY1 + gritC2 * gritY2;
+          gritY2 = gritY1;
+          gritY1 = grit;
+          gritE *= .994f;
+        }
+        o[i] += t1.bp(lx) * a + t2.bp(y) * b + wd.bp(x) * c + grit + (osc(chain) + .6f * osc(chain * 2) + .3f * osc(chain * 5)) * dk * (.8f + .2f * y);
       }
     }
     // tyres sliding: three notes that fight each other. In the wet they only hiss.
@@ -6661,6 +6713,18 @@ struct Ears {
       }
       q.deck = onBridge(c.p) ? 1.f : 0.f;
     }
+    if (s.ride >= 0 && s.craft[s.ride].kind != CK_HELI && s.craft[s.ride].flags & CF_ON) {  // outboard, jet ski and aero engine, on the voices of the motorcycles and the muscle car
+      const CraftS &c = s.craft[s.ride];
+      RideIn &q = o.ride[0];
+      q = RideIn();
+      q.key = 0xf0000000u + s.ride;
+      q.kind = c.kind == CK_JETSKI ? VK_SPORTBIKE : c.kind == CK_BOAT ? VK_MUSCLE : c.kind == CK_JET ? VK_SPORTBIKE : VK_CHOPPER;  // shortcut: the jet whines like a racing engine, until it gets a turbine of its own
+      q.own = own && !rp, q.engine = true;
+      const float w = sat(len(c.v) / 26);
+      q.rpm = c.kind == CK_JETSKI ? 2600 + 6200 * c.rotor + 900 * w : c.kind == CK_BOAT ? 1100 + 3300 * c.rotor + 700 * w : c.kind == CK_JET ? 7000 + 5000 * c.rotor : 1100 + 3700 * c.rotor;
+      q.load = c.rotor, q.gain = (c.kind == CK_JETSKI ? .42f : .62f) * cold, q.dop = slow;
+      q.spray = c.kind >= CK_PLANE ? 0 : w, q.speed = c.kind >= CK_PLANE ? 0 : len(c.v) * .6f;
+    }
     {
       float sum = 0;
       for (int k = 1; k < Audio::RIDES; k++) sum += o.ride[k].gain * o.ride[k].gain;
@@ -6778,7 +6842,23 @@ struct Ears {
 
   // The helicopter of the police, a car on fire, and the voices in a patrol car's radio.
   void overhead(Scene &o, const Snap &s, float dt, float slow, bool own, float cold) {
-    if (s.law.heli) {
+    // the nearest turning rotor that is not the police's, and the aeroplanes
+    int best = -1;
+    float loud = s.law.heli ? .30f * fall(len(s.law.p - eye), 62) : 0;
+    for (int i = 0; i < CRAFT_N; i++) {
+      const CraftS &c = s.craft[i];
+      if (c.kind != CK_HELI || c.rotor < .06f) continue;
+      if (const float g = .34f * fall(len(c.p - eye), 55) * sat(c.rotor * 1.3f); g > loud) loud = g, best = i;
+    }
+    if (best >= 0) {
+      const CraftS &c = s.craft[best];
+      const vec3 d = c.p - eye;
+      o.rotor = loud * (.75f + .25f * sat(len(c.v) / 30)) * cold;
+      o.rotorPan = pan(c.p) * .7f;
+      o.rotorNear = sat(fall(len(d), 60) * 1.2f);
+      o.rotorDop = clampf(340 / (340 + dot(c.v - (own ? s.vel : vec3{}), norm(d))), .8f, 1.25f) * slow * (.45f + .55f * c.rotor);
+      airP = eye;
+    } else if (s.law.heli) {
       if (dt > 1e-4f) {
         const vec3 v = (s.law.p - airP) / dt;
         airV = len(v) < 90 ? damp(airV, v, 6, dt) : vec3{};
@@ -6831,8 +6911,8 @@ struct Ears {
     o.street = street;
     if (tick % 5 == 1) survey(p);
     const int ds = districtAt(s.pos);
-    static const float CORE[] = {.80f, 1.0f, .90f, .95f, .82f, .75f, .72f, .55f, .30f, .32f, .45f, .35f},
-                       FOLK[] = {.04f, .22f, .10f, .11f, .07f, .04f, .04f, .02f, .02f, 0, 0, 0};
+    static const float CORE[] = {.80f, 1.0f, .90f, .95f, .82f, .75f, .72f, .55f, .30f, .32f, .45f, .35f, .28f},
+                       FOLK[] = {.04f, .22f, .10f, .11f, .07f, .04f, .04f, .02f, .02f, 0, 0, 0, 0};
     const float h = gEnv.hour, night = gEnv.night(), day = 1 - night, late = h > 12 ? 0 : smooth(.2f, 2.2f, h) * smooth(6.5f, 5, h);
     int moving = 0;
     for (const Track &t : tr) moving += t.seen && t.sp > 1.5f && t.d < 130;

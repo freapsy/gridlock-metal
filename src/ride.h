@@ -1,8 +1,10 @@
 #pragma once
 // GRIDLOCK_RIDE=1: the real game in its real window plays half a minute by itself (walk, run, aim, fire, reload, rain at night), reports how evenly the
 // pictures came and quits. Nothing is saved. GRIDLOCK_RIDE=/some/dir also writes ride.txt there. Included by game.h, before Window.
+// GRIDLOCK_HOLD=80: stays in the afternoon and lasts that many seconds, long enough to read the battery's meter meanwhile.
 struct TestRide {
   const char *on = getenv("GRIDLOCK_RIDE");
+  const double hold = getenv("GRIDLOCK_HOLD") ? atof(getenv("GRIDLOCK_HOLD")) : 0;
   double t0 = 0, last = 0;
   std::vector<float> gap[2], cpu[2], gpu[2];
   int stage = -1, w = 0, h = 0;
@@ -13,13 +15,13 @@ struct TestRide {
     if (!t0) t0 = last = now;
     const double t = now - t0;
     w = pw, h = ph;
-    const int k = t > 3 && t < 14 ? 0 : t > 16 && t < 27 ? 1 : -1;
+    const int k = t > 3 && t < (hold > 0 ? hold : 14) ? 0 : hold <= 0 && t > 16 && t < 27 ? 1 : -1;
     covered += k >= 0 && !seen;
     if (k >= 0) gap[k].push_back((float)(now - last) * 1000), cpu[k].push_back(work), gpu[k].push_back(R.gpuMs);
     last = now;
     bool d[K_COUNT] = {};
     auto once = [&](int s, double at, const std::function<void()> &f) {
-      if (stage < s && t >= at) stage = s, f();
+      if (stage < s && t >= at && !(hold > 0 && s > 5)) stage = s, f();
     };
     once(0, .3, [&] { front.leave(), hero.equipStarterKit(), game.mode = Game::PLAY; });  // not through the menu: the pointer may lie on "quit"
     once(1, 1, [&] {
@@ -32,7 +34,7 @@ struct TestRide {
     once(6, 14.2, [&] { gEnv.hour = 22, front.sky = 2, gEnv.rain = gEnv.wet = 1, in.hit[K_4] = true, mcam.yaw = 0; });
     once(8, 23, [&] { in.hit[K_RESET] = true; });
     if (*on == '/') once(3, 2.7, [&] { shot("day.ppm"); }), once(7, 15.4, [&] { shot("night.ppm"); });
-    if (t > 1.5 && t < 27) {
+    if (t > 1.5 && t < std::max(hold, 27.)) {
       d[K_UP] = true;
       d[K_MANUAL] = fmod(t, 6) < 2.5;
       d[K_AIM] = fmod(t, 6) > 4;
@@ -40,7 +42,7 @@ struct TestRide {
       in.mx += 26 * sinf((float)t * 1.3f) * .5f;
     }
     held.pad(d, in);
-    if (t > 27.5) report(), over = true;
+    if (t > std::max(hold, 27.) + .5) report(), over = true;
   }
   // What the window shows, as it goes to the screen.
   void shot(const char *name) {

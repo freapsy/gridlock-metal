@@ -6,6 +6,7 @@
 static const int LAW_N = NPC_ALL - NPC_N;
 enum ActorRole { AR_COP, AR_SWAT, AR_THUG };
 struct Actor {  // slot k is person NPC_N + k for everybody else (life.npc, Snap::npc, `who` of an event)
+  Footing footing;
   enum Job {
     BEAT,
     HUNT,
@@ -84,6 +85,8 @@ struct Police {
         hurtT = 0, hp0 = 1, talkT = 0, beatT = 0;
   uint32_t known = 0;
   int shooters = 0, melee = 0, quick = 0;
+  int flanker = -1;     // one man at a time goes round him while another keeps him busy (after Claude-of-Duty, ai/squad.js, MIT)
+  float flankT = 6;     // seconds he still has for it, below 0 the pause before the next one
   long tick = 0;
   float cap = 5, grip = 1;  // faces: looks by person number, so that a replay can still show who has left. last: where he was last seen; unseen: seconds ago;
                             // evade: 0..1 of the way to being forgotten; armed, fought: seconds left of "he has a gun", "he hits back"; known: the car they
@@ -166,6 +169,9 @@ struct Police {
   void stroll(Actor &n, float d, float dt);
   void tyres(float dt);
   void fly(float dt);
+  bool struck(vec3 o, vec3 d, float range, float dmg);  // a shot at the helicopter
+  void wings(float dt);
+  float wingT = 0, wingSt[2] = {}, wingFire[2] = {};
   int insiders(int i) const {
     int n = 0;
     for (auto &q : a) n += q.on && !q.out && q.unit == i;

@@ -131,7 +131,7 @@ struct Game {
     View v;
     v.eye = {at.x - 5, 1.6f, at.z};
     v.at = {at.x, 1.4f, at.z};
-    static const Mat mat[FM_N] = {M_METAL, M_ASPHALT, M_BRICK, M_SHOPWIN, M_SIGN, M_PANE};
+    static const Mat mat[FM_N] = {M_METAL, M_ASPHALT, M_BRICK, M_SHOPWIN, M_GRASS, M_SIGN, M_PANE, M_RIVER};
     GpuMesh one[FM_N];
     for (int k = 0; k < 2 * FM_N; k++) {
       const int f = k % FM_N;
@@ -233,7 +233,14 @@ struct Game {
   // One 120 Hz step of the whole world.
   void tick(bool control) {
     Input none;
-    const Input &k = control && !missions.keys(in) ? in : none;
+    if (gWheel.open)  // nobody shoots while choosing
+      for (int q : {K_FIRE, K_AIM, K_KICK, K_HEEL}) in.hit[q] = false;
+    Input still;
+    if (gWheel.open) {
+      still = in;
+      for (int q : {K_FIRE, K_AIM, K_KICK, K_HEEL}) still.down[q] = false;
+    }
+    const Input &k = control && !missions.keys(in) ? gWheel.open ? still : in : none;
     static double clock = 0;
     if ((float)clock != gTime) clock = gTime;
     clock += DT;
@@ -245,6 +252,7 @@ struct Game {
       prevH = gEnv.hour;
       chalTick();
     }
+    gSea = damp(gSea, .32f + .60f * gEnv.rain, .06f, DT);
     gEvents.flip();
     if (mode == PLAY) for (const Event &e : gEvents.last) breakFront(e);
     gDash.blips.clear();
@@ -288,6 +296,7 @@ struct Game {
     cur.hour = gEnv.hour;
     if (hero.mode == PM_BOARD) sk8.write(cur);
     player.write(cur);
+    crafts.write(cur);
     cars.write(cur);
     life.write(cur);
     police.write(cur);
@@ -397,7 +406,7 @@ struct Game {
       return;
     }  // M is a grab in the air and the map everywhere else
     if (pressed(K_MUSIC)) snd.button();
-    if (pressed(K_HELP)) hud.help = !hud.help;
+    if (pressed(K_KEYS)) hud.help = !hud.help;
     pressed(K_FULL);
     bool cam_ = pressed(K_CAM), pause = pressed(K_PAUSE), rep = pressed(K_REPLAY);
     if (mode == REPLAY) {
@@ -458,6 +467,8 @@ struct Game {
       }
     }
     if (mode != REPLAY) {
+      gWheel.step(in, dt, mode == PLAY && (hero.mode == PM_FOOT || hero.mode == PM_CAR) && !hero.dead && !hero.busted && !gShopMenu && !IFone::phone.active() &&
+                              !missions.talking() && !places.busy());
       if (mode == PLAY) {
         float g = Front::gainOf(front.gain);
         mcam.look(in.mx * g, in.my * (front.invert ? -g : g));
@@ -499,6 +510,7 @@ struct Game {
       v.at = hero.p + vec3{0, 1.2f, 0};
       v.eye = v.at + vec3{-3, 1, 0};
     }
+    if (mode == PLAY && gPace.wheel > 0) v.sat = lerp(v.sat, .28f, gPace.wheel), v.fade *= lerp(1.f, .60f, gPace.wheel);
     if (mode == REPLAY || mode == PAUSE) memset(in.hit, 0, sizeof in.hit);
     in.any = false;
     in.mx = in.my = 0;
@@ -517,6 +529,7 @@ struct Game {
     R.lights.clear();
     if (R.fr.sunT.x || R.fr.sunT.y) airlight.update(v.eye), rooms.update(v.eye);
     W.draw(v.eye, norm(v.at - v.eye));
+    turf.draw(v.eye);
     lanternLights(v.eye);
     if (fps.bodycam==2 && fps.active() && fps.inside && mode==PLAY && shown.mode==PM_FOOT) {
       const vec3 d=norm(v.at-v.eye);
@@ -545,6 +558,7 @@ struct Game {
       R.inst(&life.boardMesh, mTrans(s.boardP) * mQuat(s.boardQ));
     life.draw(b, s, v);
     police.draw(b, s, v);
+    crafts.draw(b, s, v);
     drawRiders(b, s, v);
     cars.draw(s, v);
     traffic.drawSignals(b, v.eye);
@@ -558,7 +572,9 @@ struct Game {
       hand.present(fb, pw, ph);
       return;
     }
-    R.render(v, s.pos + vec3{0, .8f, 0}, fb, pw, ph);
+    View wet = v;
+    wet.under = v.eye.y - waterY(v.eye.x, v.eye.z);
+    R.render(wet, s.pos + vec3{0, .8f, 0}, fb, pw, ph);
     if (overlay && photo.on) photo.paint(s.veh_[s.veh], fb, pw, ph);
     else if (overlay) front.paint(mode == PLAY, mode == REPLAY, s, v, dt, fb, pw, ph);
   }
@@ -573,7 +589,7 @@ static int mapKey(int code) {
       {13, K_UP},         {126, K_UP},        {1, K_DOWN},       {125, K_DOWN}, {0, K_LEFT},   {123, K_LEFT}, {2, K_RIGHT},  {124, K_RIGHT},
       {49, K_OLLIE},      {38, K_KICK},       {40, K_HEEL},      {37, K_SHOVE}, {32, K_TRE},   {34, K_HARD},  {31, K_IMP},   {45, K_INDY},
       {120, K_PHONE}, {46, K_METHOD},     {6, K_REPLAY},      {8, K_CAM},        {15, K_RESET}, {11, K_MUSIC}, {35, K_PAUSE}, {53, K_PAUSE}, {48, K_HELP},
-      {3, K_ENTER},       {5, K_BOARD},       {4, K_HORN},       {14, K_ACT},   {12, K_Q},     {7, K_X},      {9, K_V},      {17, K_T},
+      {3, K_ENTER},       {5, K_THROW}, {122, K_KEYS},       {4, K_HORN},       {14, K_ACT},   {12, K_Q},     {7, K_X},      {9, K_V},      {17, K_T},
       {18, K_1},          {19, K_2},          {20, K_3},         {21, K_4},     {23, K_5}, {22, K_6}, {26, K_7}, {28, K_8}, {25, K_9}, {36, K_OK},    {76, K_OK},    {SRC_SHIFT, K_MANUAL},
       {SRC_CTRL, K_FIRE}, {SRC_LEFT, K_FIRE}, {SRC_RIGHT, K_AIM}};
   for (auto &q : k)
@@ -651,7 +667,7 @@ struct Held {
 struct Pacer {
   double hz = 60, last = 0, owe = 0, flip = 0, off = 0, due = 0;
   int each = 1, good = 0, bad = 0, rest = 0, slip = 0;
-  bool loose = false;
+  bool loose = false, easy = false;  // easy: every other picture, for menus on battery
   void screen(double h) {
     if (!(h >= 24 && h <= 500)) h = 60;
     if (fabs(h - hz) < .5) return;
@@ -702,7 +718,8 @@ struct Pacer {
   // Seconds to hold a finished picture back so that it goes out on the right beat. Whether handing it over waits for the screen differs from system to system:
   // if it does, flip tells where the beat is, and if not, an even distance to the last one has to do; the hair less lets a delay that crept in wear off.
   double wait(double t) {
-    double e = (each > 1 || loose) && flip > 0 ? std::max(flip + (each - .45) / hz, due + (each - .002) / hz) : t;
+    const int n = easy ? each * 2 : each;
+    double e = (n > 1 || loose) && flip > 0 ? std::max(flip + (n - .45) / hz, due + (n - .002) / hz) : t;
     if (e < t || e - t > .1) e = t;
     due = e;
     return e - t;
@@ -771,6 +788,8 @@ struct Window {
   bool quit = false, ready = false, fresh = true, grabbed = false, busy = false, menus = true, turning = false;
   int pw = 1, ph = 1;
   float scale = 1, cost_ = 0;
+  bool battery = false;
+  double asked = 0;
   double hidden = 0, touched = 0;  // fresh: the picture's place on the screen has changed; busy: a picture is being made; turning: on the way to or from full
                                    // screen, when the system may take the keys away for a moment
   // Looking around with the mouse holds the pointer still and hides it. Both calls count, so each is made once.
@@ -993,7 +1012,6 @@ struct Window {
     const bool cmd = mods & (1UL << 20);
     touched = now();
     if (!ready) return ty == 10 && !cmd;
-    if (ty == 10 || ty == 1 || ty == 3 || (ty >= 5 && ty <= 7 && fabs(msg<double>(ev, "deltaX")) + fabs(msg<double>(ev, "deltaY")) > 3)) gPad = false;
     Input &in = game.in;
     if (ty == 10) {
       const int c = msg<unsigned short>(ev, "keyCode");
@@ -1068,6 +1086,18 @@ struct Window {
     pace.screen(hz);
     R.budget = (float)std::min(13.5, 1000 / pace.hz * (pace.hz > 90 ? 1.62 : .82));
   }
+  // On battery the picture may cost less (Renderer::pace), and menus get every other one.
+  void thrift(double t) {
+    if (t > asked) {
+      asked = t + 5;
+      CFTypeRef q = IOPSCopyPowerSourcesInfo();
+      CFStringRef s = q ? IOPSGetProvidingPowerSourceType(q) : nullptr;
+      battery = s && CFEqual(s, CFSTR(kIOPMBatteryPowerKey));
+      if (q) CFRelease(q);
+    }
+    R.frugal = battery;
+    pace.easy = battery && menus;
+  }
   void show() {
     double t = now();
     const double due = t + pace.wait(t);
@@ -1102,6 +1132,7 @@ struct Window {
     const double t0 = now();
     const float dt = pace.step(t0);
     place();
+    thrift(t0);
     if (PadState p; active()) {
       padRead(p);
       padPlay.step(p, dt, game.in, held);
@@ -1166,7 +1197,7 @@ struct Window {
       ears.away = !here || (hidden > 0 && now() - hidden > 1);
       if (!here) away();
       R.dozing = !see || (!here && !testRide.on) ||
-                 (game.mode == Game::PAUSE &&
+                 (menus &&
                   now() - touched >
                       15);  // in the background and behind a locked screen there is no sound, and a menu that nobody touches needs no sixty pictures a second
       if (see) {

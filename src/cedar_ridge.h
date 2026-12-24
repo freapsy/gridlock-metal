@@ -162,6 +162,31 @@ void ridgeHouse(int id,bool fine){
   const vec3 lo=o+vec3{-5.4f,.1f,-8.42f},hi=o+vec3{5.4f,H,-.1f};
   rooms.add(lo,hi,lo+vec3{-1,.8f,-1},hi+vec3{1,0,1},std::move(rec));
 }
+// A bush: a dense core seen from anywhere; near by, twigs around it.
+void thicket(MB &m,Rng &u,vec3 c,vec3 e,int n,bool fine){
+  const vec3 col=lerp(rgb(0x43522a),rgb(0x80632f),u.f()*u.f())*u.r(.8f,1.15f);
+  m.crown(c,e*.85f,col,u.r(0,TAU));
+  for(int k=0;fine && k<n;k++){
+    vec3 o=u.dir(); o.y=fabsf(o.y)*.9f-.15f;
+    const vec3 a=c+o*e*u.r(.55f,.95f), nn=norm(o+u.dir()*.6f), r0=norm(cross(nn,u.dir()))*u.r(.30f,.46f), r1=cross(nn,r0);
+    m.st=S(col*u.r(.75f,1.2f),M_LEAF,.85f);
+    m.quadUV(a-r0-r1,a+r0-r1,a+r0+r1,a-r0+r1,{0,0,1,1});
+  }
+}
+void fern(MB &m,Rng &fr,vec3 base){
+  const int fronds=5 + fr.i(3);
+  const float sc=fr.r(.58f,1.08f);
+  m.st=S(lerp(rgb(0x2d4e23),rgb(0x4f6d2c),fr.r(0,1)),M_LEAF,.88f);
+  for(int fi=0;fi<fronds;fi++){
+    const float ang=TAU*(fi+fr.r(-.22f,.22f))/fronds, ca=cosf(ang), sa=sinf(ang);
+    const vec3 dir{ca,0,sa}, side{-sa,0,ca};
+    const float L=.68f*sc*fr.r(.82f,1.18f), arch=.34f*sc*fr.r(.85f,1.2f);
+    vec3 p0=base, p1=base+dir*(L*.48f)+vec3{0,arch,0}, p2=base+dir*L+vec3{0,arch*.42f,0};
+    const float w=.15f*sc;  // the picture of a twig gives the outline
+    m.quadUV(p0-side*w,p0+side*w,p1+side*w,p1-side*w,{0,0,1,.5f});
+    m.quadUV(p1-side*w,p1+side*w,p2+side*w,p2-side*w,{0,.5f,1,1});
+  }
+}
 void cedarRidge(const Rect &t,bool fine){
   using namespace Ridge;
   if(t.z0>=gate || t.x0>=-1386) return;
@@ -246,6 +271,39 @@ void cedarRidge(const Rect &t,bool fine){
         m.quad(a-u,a+u,tip+u*.06f,tip-u*.06f);
         m.quad(a+u,a-u,tip-u*.06f,tip+u*.06f);
       }
+      // Komorebi-inspired arched woodland ferns (MIT, plants/fern.js) along shaded forest slopes & gravel verges.
+      if(c>.48f && r.chance(.42f)){
+        Rng fr(9917 + i*313 + j*617 + (int)(t.x0*13 + t.z0*29));
+        const vec3 base=at({x,z},-.02f);
+        fern(m,fr,base);
+      }
+      // Komorebi-inspired Susuki pampas grass plumes (MIT, plants/susuki.js) nodding together on sunny hillsides.
+      if(c>.38f && c<.68f && r.chance(.22f)){
+        Rng sr(14207 + i*521 + j*883 + (int)(t.x0*17 + t.z0*31));
+        const vec3 base=at({x,z},-.02f), nod{.82f,0,.57f};
+        const int stalks=3 + sr.i(3);
+        const Finish stem=S(rgb(0x9a894f)*sr.r(.82f,1.15f),M_GRASS,.92f);
+        const Finish plume=S(lerp(rgb(0xa8905e),rgb(0xc4ae82),sr.r(0,1)),M_GRASS,.84f);
+        for(int si=0;si<stalks;si++){
+          const float a=TAU*si/stalks + sr.r(-.35f,.35f), h=sr.r(.95f,1.42f);
+          const vec3 foot=base+vec3{cosf(a),0,sinf(a)}*sr.r(.03f,.11f);
+          const vec3 tip=foot+vec3{cosf(a)*.14f,h,sinf(a)*.14f}+nod*(h*.18f);
+          const vec3 sd{-sinf(a),0,cosf(a)};
+          m.st=stem;
+          m.quad(foot-sd*.012f,foot+sd*.012f,tip+sd*.005f,tip-sd*.005f);
+          m.quad(foot+sd*.012f,foot-sd*.012f,tip-sd*.005f,tip+sd*.005f);
+          const vec3 pt=tip+nod*.28f+vec3{0,.14f,0};
+          m.st=plume;
+          for(int crossPass=0;crossPass<2;crossPass++){
+            const vec3 pw=(crossPass==0?sd:norm(vec3{-nod.z,0,nod.x}))*.048f;
+            const vec3 mid=lerp(tip,pt,.4f), wide=pw*.62f;
+            m.quad(tip-pw*.12f,tip+pw*.12f,mid+wide,mid-wide);
+            m.quad(tip+pw*.12f,tip-pw*.12f,mid-wide,mid+wide);
+            m.quad(mid-wide,mid+wide,pt+pw*.05f,pt-pw*.05f);
+            m.quad(mid+wide,mid-wide,pt-pw*.05f,pt+pw*.05f);
+          }
+        }
+      }
     }
   }
   // Patchy tree lines give way to a meadow and golden hay bales along the dirt cut.
@@ -255,16 +313,21 @@ void cedarRidge(const Rect &t,bool fine){
     if(!t.has(x,z)||x>-1393||d<4 || paved(x,d)<8.6f || gravel(x,d)<6) continue;
     if(d>238 && d<282 && x>-1704 && x<-1454)continue;
     float y=height(x,z), f=landNoise(x*.023f,z*.024f);
+    Rng u(90173+i*617+j*3571);      // brush draws its own numbers, so a tree keeps its height and colour from near to far
+    auto brush=[&](vec3 c,vec3 e,int n){ thicket(m,u,c,e,n,fine); };
     if((d<210 && x>-1698 && x<-1464 && f<.76f) || f<.27f){
-      if(fine && q.chance(.3f)) foliage(m,{x,y+.24f,z},{1.4f,.55f,1.3f},25,q,.22f,.13f);
+      if(u.chance(.5f)) brush({x,y+.3f,z},{1.5f,.62f,1.4f},12);
       if(f<.25f && q.chance(.26f) && d<215 && x>-1698 && x<-1464){
         m.st=S(0xc1994b,M_GRASS,.9f);
         m.cyl({x-1,y+.69f,z},{x+1,y+.69f,z},.83f,.83f,12);
         if(fine) solidBox({x-1,y-.12f,z-.7f},{x+1,y+1.44f,z+.7f},SF_WOOD);
       }
     } else {
-      if(fine && q.chance(.68f))
-        foliage(m,{x+1,y+.67f,z},{1.68f,1.1f,1.51f},52,q,.27f,.135f);
+      if(u.chance(.68f)) brush({x+1,y+.67f,z},{1.68f,1.1f,1.51f},20);
+      if(u.chance(.55f)){
+        float bx=x+u.r(-4.5f,4.5f),bz=z+u.r(-4.5f,4.5f),bd=gate-bz;
+        if(t.has(bx,bz) && bx<-1393 && paved(bx,bd)>7.5f && gravel(bx,bd)>5) brush({bx,height(bx,bz)+.45f,bz},{1.3f,.8f,1.2f},14);
+      }
       float h=q.r(6,12)+f*5;
       unsigned c=q.chance(.48f)?fall(q):q.chance(.5f)?0x516331:0x344c29;
       grove(x,y,z,h,c,(i*53+j*421)%4051,fine);
