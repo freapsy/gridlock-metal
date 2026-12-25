@@ -354,8 +354,8 @@ static const Mesh &hatMesh(int type, int q) {
   MB b(&o);
   if (q && (type == 1 || type == 2 || type == 4 || type == 7)) {  // round as they were made; a head is longer than it is wide
     type == 1 ? dsBeanie(b, 0x808080) : type == 2 ? dsBaseballCap(b, 0x808080) : type == 4 ? dsFedora(b, 0x808080) : dsHardHat(b, 0x808080);
-    const vec3 k = type == 1 ? vec3{1.14f, .80f, .93f} : type == 2 ? vec3{1.05f, 1.22f, .85f} : type == 4 ? vec3{1.17f, 1.f, .96f} : vec3{1.03f, .95f, .90f},
-               at = type == 1 ? vec3{-.008f, .030f, 0} : type == 2 ? vec3{-.008f, .024f, 0} : type == 4 ? vec3{-.010f, .012f, 0} : vec3{-.008f, .020f, 0};
+    const vec3 k = type == 1 ? vec3{1.14f, .80f, .93f} : type == 2 ? vec3{1.03f, 1.00f, .84f} : type == 4 ? vec3{1.17f, 1.f, .96f} : vec3{1.03f, .95f, .90f},
+               at = type == 1 ? vec3{-.008f, .030f, 0} : type == 2 ? vec3{-.008f, .036f, 0} : type == 4 ? vec3{-.010f, .012f, 0} : vec3{-.008f, .020f, 0};
     for (Vtx &v : o.v) v.p = {v.p.x * k.x + at.x, v.p.y * k.y + at.y, v.p.z * k.z}, v.n = norm(vec3{v.n.x / k.x, v.n.y / k.y, v.n.z / k.z});
     dyeable(o, C_HAT);
     if (type == 7)
@@ -478,7 +478,21 @@ static const Mesh &hatMesh(int type, int q) {
                             {.135f, .040f, 1, C_HAT, 1},   {.175f, .042f, .98f, C_HAT, 1}, {.198f, .030f, .80f, C_HAT, 1}, {.205f, .010f, 0, C_HAT, .95f}};
     crown(r, 8, .05f, .006f, q ? .004f : 0);
   }
-  if (type == 5)
+  if (type == 5 && q)  // heavy cotton: a rolled hem round the face, lying on the crown, loose at the sides, a sack behind, gathered at the neck
+    sheet(
+        o, q == 2 ? 72 : 36, q == 2 ? 34 : 16,
+        [=](float u, float v) {
+          const float f = (u - .5f) * 5.9f, low = smooth(.24f, .5f, fabsf(u - .5f)), hem = std::min(v / .16f, 1.f), w = std::max(0.f, (v - .16f) / .84f), a = hem * PI * 1.25f;
+          const float loose = smooth(0, .25f, w) * (1 - .6f * smooth(.75f, 1, w)), side = fabsf(sinf(f));
+          float fold = .55f * sinf(f * 4.1f + w * 5.f) + .45f * sinf(f * 7.3f - w * 8.f + 1.7f) + .7f * low * sinf(w * 19.f + 2.2f * cosf(f * 2) + 1.f);
+          fold = fold * .5f + .35f * fold * fabsf(fold);  // sharp ridges, wide valleys
+          const float k = (hem < 1 ? 1.f : lerp(1.f, 1.10f, smooth(0, .3f, w)) * sqrtf(std::max(0.f, 1 - powf(w, 2.6f)))) + (hem < 1 ? 0 : .058f * loose * (.35f + .65f * side) * fold);
+          const float roll = .0065f * (1 - cosf(a)), x = lerp(.096f, -.165f, w) - .045f * smooth(.455f, .5f, fabsf(u - .5f)) + (hem < 1 ? .0065f * sinf(a) : 0);
+          const float drop = low * (.026f + .050f * w) + .034f * smooth(.45f, 1, w), out = .097f + low * (.030f + .050f * smooth(0, .4f, w));
+          return vec3{x + .014f * cosf(f) - low * .022f * (1 - w), .002f + cosf(f) * (.137f * k + roll) - drop, sinf(f) * (out * k + roll)};
+        },
+        [=](float u, float v, vec3) { return slot(C_HAT, v < .02f ? .55f : v > .145f && v < .19f ? .72f : fabsf(u - .5f) < .006f && v > .19f ? .82f : 1); });
+  else if (type == 5)
     sheet(
         o, q ? 22 : 10, q ? 9 : 5,
         [=](float u, float v) {
@@ -491,7 +505,7 @@ static const Mesh &hatMesh(int type, int q) {
   return o;
 }
 static void hatPaint(const Look &L, Finish *pal) {
-  pal[C_HAT] = S(L.hat, M_CLOTH, .92f);
+  pal[C_HAT] = S(lerp(L.hat, vec3{1.04f, 1, .95f} * dot(L.hat, {.3f, .6f, .1f}), .30f) * .92f, M_CLOTH, .92f);  // like the rest he wears, Bodies::paint
   pal[C_HAT2] = L.hatT == 6 ? S({.022f, .022f, .026f}, M_PLAIN, .28f) : S(L.hat * (L.hatT == 4 ? .4f : .75f), M_CLOTH, .9f);
   pal[C_TRIM] = L.hatT == 6 ? S(0xc9a24a, M_METAL, .3f, 0, .9f) : S(L.hat, M_CLOTH, .9f);
   if (L.hatT == 7) pal[C_HAT] = S(L.hat, M_CLOTH, .42f);  // as cloth, or the street's sun bleaches the yellow away
@@ -1169,26 +1183,32 @@ static void drawPerson(MB &m, const Skel &s, const Look &L0, int lod, Bodies::Fa
   }
   }
   if (tt == 1 && L.hatT != 5) {  // hood lying on the shoulders
+    // right collarbone, side of the neck, shoulder, behind, the sack: to the side, up, ahead, half thickness
     static const float H[][4] = {
-        {.030f, .478f, .092f, .0015f}, {.078f, .500f, .058f, .020f}, {.098f, .518f, .0f, .030f}, {.080f, .512f, -.062f, .042f}, {0, .490f, -.112f, .052f}};
-    n = 0;
-    for (int i = 0; i < 9; i++) {
-      int k = i < 5 ? i : 8 - i;
-      float sx = i < 4 ? 1.f : i > 4 ? -1.f : 0;
-      const float o = real ? 1.25f : 1;
-      vec3 c = ch + sr * (H[k][0] * sx * o) + nu * (H[k][1] - .36f + (real ? .022f : 0)) + sf * (H[k][2] * o);
-      g[n].c = c;
-      g[n].col = T * (i == 4 ? .92f : 1);
-      g[n].a = {H[k][3], 0, 0};
-      n++;
+        {.012f, .452f, .100f, .010f}, {.052f, .482f, .082f, .017f}, {.086f, .508f, .032f, .024f}, {.090f, .512f, -.042f, .034f}, {0, .488f, -.104f, .048f}};
+    n = Q ? 25 : 9;
+    const auto ctl = [&](int i, int c) { i = std::max(0, std::min(8, i)); return H[i < 5 ? i : 8 - i][c] * (c == 0 && i > 4 ? -1.f : 1.f); };
+    for (int i = 0; i < n; i++) {
+      const float t = i * 8.f / (n - 1);
+      const int k = std::min(7, (int)t);
+      const float f = t - k, o = real ? 1.25f : 1;
+      float q[4];
+      for (int c = 0; c < 4; c++) {  // a smooth line through them
+        const float a = ctl(k - 1, c), b = ctl(k, c), d = ctl(k + 1, c), e = ctl(k + 2, c);
+        q[c] = b + .5f * f * (d - a + f * (2 * a - 5 * b + 4 * d - e + f * (3 * (b - d) + e - a)));
+      }
+      const float fold = Q ? sinf(i * 1.9f + .6f) * .5f + sinf(i * 3.1f) * .3f : 0;
+      g[i].c = ch + sr * (q[0] * o) + nu * (q[1] - .36f + (real ? .022f : 0) + .004f * fold) + sf * (q[2] * o);
+      g[i].col = T * (1 + .10f * fold);
+      g[i].a = {std::max(.004f, q[3] * (1 + .13f * fold)), 0, 0};
     }
-    for (int i = 0; i < 9; i++) {
-      vec3 d = norm(g[std::min(8, i + 1)].c - g[std::max(0, i - 1)].c), o = norm(projPlane(nu, d));
+    for (int i = 0; i < n; i++) {
+      vec3 d = norm(g[std::min(n - 1, i + 1)].c - g[std::max(0, i - 1)].c), o = norm(projPlane(nu, d));
       float r = g[i].a.x;
       g[i].a = norm(cross(d, o)) * r;
-      g[i].b = o * r * .85f;
+      g[i].b = o * r * .80f;
     }
-    sk.tube(g, 9, Q ? 9 : 6);
+    sk.tube(g, n, Q ? 12 : 6);
     if (Q)
       for (float o : {-1.f, 1.f}) {
         vec3 nn = sf;
@@ -1335,7 +1355,7 @@ static Mesh cup;
   if (L.hatT == 2 && L.capBack)
     stamp(m, hatMesh(2, Q), X * frame({-1, 0, 0}, {0, 1, 0}, {0, 0, -1}, {.004f, .008f, 0}), pal);
   else if (L.hatT)
-    stamp(m, hatMesh(L.hatT, Q), real && L.hatT == 5 ? X * frame({1.02f, 0, 0}, {0, .92f, 0}, {0, 0, .80f}, {.012f, -.006f, 0}) : X, pal);  // the hood was cut for a rounder head
+    stamp(m, hatMesh(L.hatT, Q), real && L.hatT == 5 ? X * frame({1.02f, 0, 0}, {0, .94f, 0}, {0, 0, Q ? .90f : .80f}, {.012f, -.006f, 0}) : X, pal);  // the hood was cut for a rounder head
   if (Q) {
     m.X = X;
     if (L.glasses) {
@@ -1545,9 +1565,10 @@ if (Q) {
     m.loft(r, 6, Q ? 18 : 10, true, .62f);
     }
     m.X = mat4();
+    const float out = real ? 1 + .14f * clampf((L.bulk - 1.02f) * 5 + L.belly * .7f, 0, 1.1f) : 1;  // round the belly of Bodies::pose, under the arm and back to the pack
     for (float o : {real ? -.84f : -1.f, real ? .84f : 1.f})  // the new bodies are slimmer there
       strap({P3(o * .080f, .02f, -.115f * dp), P3(o * .092f, .106f, -.07f * dp), P3(o * .098f, .120f * lerp(1, bk, .3f), .015f),
-             P3(o * .104f, .065f, .098f * dp), P3(o * .118f, -.02f, .128f * dp), P3(o * .150f, -.11f, .085f * dp), P3(o * .172f * bk, -.17f, .0f)},
+             P3(o * .104f, .065f, .100f * dp), P3(o * .122f, -.015f, .130f * dp * out), P3(o * .158f * out, -.080f, .100f * dp * out), P3(o * .190f * bk * out, -.125f, .010f), P3(o * .165f * bk * out, -.155f, -.100f * dp)},
             L.bagC * .8f, .021f);
   }
   if (L.bag == 4) {
@@ -2376,7 +2397,7 @@ static Look citizenLook(Rng &r) {
   l.shoe = pk({0xd8d4ca, 0x26262a, 0x8a8c90});
   l.bagC = pk({0x24262c, 0x1f3a5c, 0x7a2420, 0x4a4a34});
   l.scale = r.r(.95f, 1.05f);
-  l.bulk = r.r(.94f, 1.10f);
+  l.bulk = r.r(.91f, 1.13f);
   l.hairT = dark ? (r.chance(.25f) ? 2 : r.chance(.3f) ? 7 : r.chance(.4f) ? 3 : 0) : (r.chance(.25f) ? 6 : 0);
   l.beard = r.chance(.2f) ? 1 : r.chance(.15f) ? 2 : r.chance(.35f) ? 3 : 0;
   const vec3 denim = pk({0x3b4d6e, 0x33435f, 0x5b7196, 0x7f93b0});

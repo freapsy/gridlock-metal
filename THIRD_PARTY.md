@@ -190,3 +190,11 @@ https://github.com/jrouwe/JoltPhysics, MIT, Copyright 2021 Jorrit Rouwe. Unchang
 ## Poly Haven (CC0)
 
 Photographed surfaces behind `assets/fine_*` (see `tools/surfaces.py`), among them `gravelly_sand`, `dry_ground_rocks` and `sandstone_cracks` for sand, dry earth and rock. https://polyhaven.com, CC0 1.0, no attribution required.
+
+## vinish.dev (CC BY 4.0)
+
+"Executive Sedan", "Muscle Coupe" and "Boxy Off-Roader" by vinish.dev, https://vinish.dev/free-3d-models/, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: cut into doors, lids and bumpers, simplified, given the game's own materials, engine and lamps (`tools/carpack.cpp` writes `assets/senator.bin`, `bandit.bin` and `tamarack.bin`). In the game they are the Senator, the Bandit 427 and the Tamarack XL.
+
+## Google Filament (Apache-2.0)
+
+https://github.com/google/filament, Copyright The Android Open Source Project. The energy balance for rough metal and the cloth sheen in `src/renderer.h` follow its published formulas.

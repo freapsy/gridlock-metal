@@ -812,6 +812,9 @@ struct Front {
     one("No quarters were harmed.");
     one("Several were spent.");
     gap();
+    big("BUILT WITH");
+    row("Cars", "vinish.dev, CC BY 4.0");
+    gap();
     big("THANK YOU FOR PLAYING");
     one("The city is yours now.");
     one("Somebody has to skate it.");

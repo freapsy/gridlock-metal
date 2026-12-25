@@ -4,6 +4,7 @@
 //   fps gl|metal craft | air          boats, helicopters, aeroplanes, diving | the airfield
 #define LOOK_LIBRARY
 #include "look.cpp"
+#include "foreign.h"
 #include <sys/time.h>
 static int bad = 0;
 static void check(bool ok, const char *what) {
@@ -1753,7 +1754,7 @@ int main(int argc, char **argv) {
       quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); hero.weapon=WP_FISTS; for (auto &n:life.npc) n.on=false;
       auto &L=block.leaf; auto turned=[&](int i){ const BlockTown::Leaf &l=L[i]; const vec3 d=qrot(l.q,{1,0,0}), al=BlockTown::along(block.home[l.home].p[l.k].part); return acosf(clampf(dot(d,al),-1.f,1.f)); };
       check("every door has its leaf", L.size()>=Hamlet::HOUSES, fmt("%d",(int)L.size()));
-      int shut=-1, far_=-1; bool hung=true; for (int i=0;i<(int)L.size();i++) { hung&=rubbleHung(L[i].slot()); if (turned(i)<.2f && block.home[L[i].home].p[L[i].k].part==Hamlet::HOUSE[L[i].home].front) (shut<0?shut:far_)=i; }
+      int shut=-1, far_=-1; bool hung=true; for (int i=0;i<(int)L.size();i++) { hung&=rubbleHung(L[i].slot()); if (!L[i].gate && turned(i)<.2f && block.home[L[i].home].p[L[i].k].part==Hamlet::HOUSE[L[i].home].front) (shut<0?shut:far_)=i; }
       check("they all hang", hung, "");
       if (shut<0 || far_<0) { check("two front doors are shut", false, ""); return 0; }
       auto stand=[&](int i, float d, float side) { const BlockTown::Leaf &l=L[i]; const vec3 m=block.mid(l.home,block.home[l.home].p[l.k]), o=BlockTown::outward(block.home[l.home].p[l.k].part), a=BlockTown::along(block.home[l.home].p[l.k].part), p=m+o*d+a*side; player.toFoot({p.x,W.ground(p.x,p.z,m.y).y,p.z},0); hero.hp=1; const vec3 e=m-(hero.p+vec3{0,1.62f,0}); mcam.yaw=atan2f(e.z,e.x); mcam.pitch=-atan2f(e.y,len(flat(e))); };
@@ -1765,6 +1766,39 @@ int main(int argc, char **argv) {
       { const vec3 o=hero.p+vec3{0,1.5f,0}; for (int k=0;k<4;k++) { const vec3 e=norm(L[far_].c+qrot(L[far_].q,{.1f,.1f*k-.3f,0})-o); player.bullet(o,e,60,.35f,DR_PLAYER,-1), step(2); } step(30); }
       check("seven rifle rounds splinter it", L[far_].torn, fmt("%.2f left",L[far_].hp)); pic("door3");
       const vec3 at=L[shut].c+BlockTown::outward(block.home[L[shut].home].p[L[shut].k].part)*1.4f; stand(shut,7.f,1.f); step(3); block.blast(at,1); step(12); pic("door4"); check("a blast takes the door off", !L[shut].on || !rubbleHung(L[shut].slot()), ""); check("the others stay", rubbleHung(L[far_].slot()), ""); step(120); pic("door5");
+      return 0;
+    }
+    if (only=="pocks") {  // bullet holes: every kind side by side on one wall, then real shots
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); hero.weapon=WP_FISTS; for (auto &n:life.npc) n.on=false;
+      const vec3 o{Hamlet::CX-14,NJ_Y+1.5f,Hamlet::CZ-3}; int sol=-1; const float t=W.ray(o,{0,0,-1},12,false,&sol); const vec3 wall=o+vec3{0,0,-t};
+      check("a wall stands there", t<11.9f, fmt("%.2f",t)); player.toFoot({wall.x,NJ_Y+.02f,wall.z+.9f},0); step(20);
+      const int SF[]={SF_CONCRETE,SF_BRICK,SF_METAL,SF_WOOD,SF_ASPHALT}; for (int k=0;k<15;k++) pocks.add(wall+vec3{(k%5-2)*.14f,(k/5-1)*.13f,.004f},{0,0,1},SF[k%5]);
+      auto pic=[&](const char *n, vec3 to) { const vec3 e=to-(hero.p+vec3{0,1.6f,0}); mcam.yaw=atan2f(e.z,e.x); mcam.pitch=-atan2f(e.y,len(flat(e))); quick=false; step(6); png(dir+fmt("/%s.png",n)); quick=true; };
+      pic("pocks0",wall); player.toFoot({wall.x+1.6f,NJ_Y+.02f,wall.z+4.5f},0); const long was=pocks.made; const vec3 eye=hero.p+vec3{0,1.6f,0};
+      for (int k=0;k<12;k++) player.bullet(eye,norm(wall+vec3{.9f+(k%4)*.2f,(k/4)*.22f-.2f,0}-eye),60,.35f,DR_PLAYER,-1),step(2);
+      check("every shot leaves its mark", pocks.made-was>=10, fmt("%d",(int)(pocks.made-was))); step(120); pic("pocks1",wall+vec3{1.1f,0,0});
+      { gBlock=false; player.toFoot({0,0,0},0); step(60); const vec3 e0=hero.p+vec3{0,1.5f,0}; vec3 best{1,0,0}; float d0=1e9f; for (int k=0;k<32;k++) { const vec3 d{cosf(k*PI/16),0,sinf(k*PI/16)}; int s_=-1; const float l=W.ray(e0,d,60,false,&s_); if (s_>=0 && W.sol[s_].surf==SF_BRICK && l<d0) d0=l,best=d; }
+        const vec3 at=e0+best*d0; player.toFoot({at.x-best.x*2.4f,hero.p.y,at.z-best.z*2.4f},0); step(10); const vec3 e1=hero.p+vec3{0,1.6f,0}; for (int k=0;k<9;k++) player.bullet(e1,norm(at+vec3{0,(k/3-1)*.25f,0}+vec3{-best.z,0,best.x}*((k%3-1)*.3f)-e1),60,.35f,DR_PLAYER,-1),step(2); step(120); pic("pocks2",at); }
+      pocks.add({wall.x,NJ_Y+30,wall.z},{0,0,1},SF_BRICK); const int up=(int)((pocks.made-1)%Pocks::MOST); quick=false; step(Pocks::MOST+5); check("a hole whose wall is gone goes too", pocks.ring[up].kind<0, "");
+      return 0;
+    }
+    if (only=="stump") {  // what stays in the pavement of what is knocked down, and the iron gates
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); hero.weapon=WP_FISTS; for (auto &n:life.npc) n.on=false;
+      auto pic=[&](const char *n, vec3 to) { const vec3 e=to-(hero.p+vec3{0,1.6f,0}); mcam.yaw=atan2f(e.z,e.x); mcam.pitch=-atan2f(e.y,len(flat(e))); quick=false; step(6); png(dir+fmt("/%s.png",n)); quick=true; };
+      auto &L=block.leaf; int g=-1; for (int i=0;i<(int)L.size();i++) if (L[i].gate) { g=i; break; }
+      check("a gate hangs in the fence", g>=0 && rubbleHung(L[std::max(g,0)].slot()), ""); if (g<0) return 0;
+      const vec3 c=L[g].c; player.toFoot({c.x-.2f,NJ_Y+.02f,c.z-2.2f},0); step(20); pic("gate0",c);
+      const quat was=L[g].q; const vec3 push{0,0,40}; rubbleTap(L[g].slot(),&L[g].c.x,&push.x); step(25); pic("gate1",c);
+      const float turn=2*acosf(std::min(1.f,fabsf(was.x*L[g].q.x+was.y*L[g].q.y+was.z*L[g].q.z+was.w*L[g].q.w))); check("pushed, it swings and stays on its hinge", turn>.2f && rubbleHung(L[g].slot()), fmt("%.2f",turn));
+      block.blast(c+vec3{0,0,.8f},1); step(60); check("a blast tears it off", !rubbleHung(L[g].slot()), ""); pic("gate2",L[g].c);
+      gWar=gBlock=false; int k=0;
+      for (int kind : {PR_LAMP,PR_HYDRANT,PR_SIGNPOST,PR_METER,PR_MAILBOX}) {
+        player.toFoot({0,0,0},0); step(60); int at=-1; float best=1e9f;
+        for (int i=0;i<(int)W.props.size();i++) if (W.props[i].kind==kind && !W.props[i].broken && len(W.props[i].p-hero.p)<best) best=len(W.props[i].p-hero.p), at=i;
+        check("there is one to knock down", at>=0, fmt("%d",kind)); if (at<0) continue;
+        const vec3 p=W.props[at].p; player.toFoot(p+vec3{1.5f,.02f,.9f},0); step(60); topple(at,p+vec3{0,.5f,0},{1,0,0},9,{-9,0,0},-1); step(150); pic(fmt("stump%d",k++).c_str(),p);
+        check("it is down and leaves something", W.props[at].broken && W.propStump[kind].n>0, fmt("%d",kind));
+      }
       return 0;
     }
     if (only=="lot") {  // the ten cars of the small map
@@ -1885,6 +1919,52 @@ int main(int argc, char **argv) {
       for (int v=0;v<2;v++) { const auto &k=war.tank[v]; const vec3 e=yawDir(k.yaw+(v?2.5f:-.6f))*-1.f; const vec3 at=k.p-e*7.5f; player.toFoot({at.x,terrainY(at.x,at.z),at.z},0); hero.hp=1; mcam.yaw=atan2f(e.z,e.x); mcam.pitch=.03f; quick=false; step(10); png(dir+fmt("/near%d.png",v)); quick=true; }
       press(K_ENTER); step(4); player.detonate(k.p+vec3{0,2.2f,0},1); step(2); player.detonate(k.p+vec3{0,2.2f,0},1); step(6);
       check("a wrecked tank throws him out", k.wreck && !hero.inTank, fmt("%.2f",hero.hp));
+      return 0;
+    }
+    if (only=="models") {  // the modelled cars: whole, with everything open, by night with their lamps on, and after a blast
+      quick=true; gEnv.rain=gEnv.wet=0; for (auto &n : life.npc) n.on=false; player.toFoot({-31,0,1.5f},0);
+      const int KINDS[3]={VK_SEDAN,VK_MUSCLE,VK_SUV}; const char *N[3]={"senator","bandit","tamarack"};
+      for (int k_=0;k_<3;k_++) {
+        const int k=getenv("LAST")?2-k_:k_;
+        for (auto &c : cars.v) c.on=false; for (auto &b:debris.b) b.on=false; gEnv.hour=15;
+        const auto &L=carArt.lod[KINDS[k]]; const float big=k==2?1.15f:1;
+        check("the model is there", L[0].part[VP_DOOR_FR].n>3000 && L[0].part[VP_HOOD].n>0 && L[0].part[VP_TRUNK].n>0 && L[0].part[VP_BUMP_F].n>0 && L[0].part[VP_BUMP_R].n>0 && L[0].pane[VP_GLASS_F].n>0 && L[0].dpane[1].n>0 && carArt.lit[KINDS[k]][LT_BRAKE].n>0 && carArt.lit[KINDS[k]][LT_HEAD_L].n>0, N[k]);
+        check("its distant versions are lighter", L[1].whole.n<L[0].whole.n/2 && carArt.far[KINDS[k]].n<L[1].whole.n, fmt("%d %d %d",(int)L[0].whole.n/3,(int)L[1].whole.n/3,(int)carArt.far[KINDS[k]].n/3));
+        const vec3 P{-16.5f,0,1.5f}; const int id=cars.spawn(KINDS[k],P+vec3{0,.1f,0},0,VM_SIM); auto &c=cars.v[id]; c.driver=DR_NONE;
+        auto shot=[&](const char *n, vec3 o, vec3 t, float fov=.75f) { View v; v.eye=c.p+qrot(c.q,o*big-vec3{0,.1f,0}), v.at=c.p+qrot(c.q,t*big-vec3{0,.1f,0}), v.fov=fov; quick=false; for (int q=0;q<8;q++) game.draw(v,1.f/60,fb,w,h,1,false), done(); quick=true; png(dir+"/"+N[k]+"-"+n+".png"); };
+        for (int i=0;i<60;i++) game.advance(1/60.f);
+        float low=9; for (int q=0;q<4;q++) { const vec3 hb=c.p+qrot(c.q,CarArt::hub(KINDS[k],q,c.susp[q])); low=std::min(low,hb.y-VEH[KINDS[k]].wheelR-W.ground(hb.x,hb.z,hb.y).y); }
+        check("it stands on its wheels", fabsf(low)<.03f, fmt("%.3f m, springs %.2f %.2f",low,c.susp[0],c.susp[2])+fmt(" at %.2f",c.p.y));
+        shot("a",{4.3f,1.45f,3.6f},{.2f,.6f,0}); shot("b",{-4.4f,1.7f,3.4f},{-.2f,.65f,0}); shot("c",{9,2.2f,7},{0,.6f,0},.35f);
+        c.loose|=1u<<VP_HOOD|1u<<VP_TRUNK|1u<<VP_DOOR_FL|1u<<VP_DOOR_FR|(k?0:1u<<VP_DOOR_RL|1u<<VP_DOOR_RR); for (int i=0;i<90;i++) game.frame(1/60.f,fb,w,h,1), done();
+        shot("open0",{3.9f,2.1f,3.6f},{0,.7f,0}); shot("open1",{-4.4f,2.0f,-3.2f},{-.4f,.7f,0});
+        c.loose=0; gEnv.hour=22.5f; for (int i=0;i<20;i++) game.advance(1/60.f);
+        c.lights|=VL_HEAD|VL_BRAKE|VL_LEFT|VL_RIGHT; game.mix(); game.shown.veh_[id].lights|=VL_HEAD|VL_BRAKE|VL_LEFT|VL_RIGHT;
+        shot("night0",{4.6f,1.2f,2.6f},{1.2f,.6f,0}); shot("night1",{-4.6f,1.3f,2.6f},{-1.2f,.7f,0});
+        gEnv.hour=15; cars.explode(id,DR_PLAYER); hero.hp=1; for (int i=0;i<200;i++) game.advance(1/60.f);
+        shot("burst",{4.6f,1.8f,3.6f},{0,.6f,0});
+      }
+      return 0;
+    }
+    if (only=="foreign") {  // three free cars out of their files beside three of ours, from the same places
+      static GpuMesh fm[3]; const char *F[3]={"executive-sedan","muscle-coupe","boxy-off-roader"}; const std::string from=getenv("CARS")?getenv("CARS"):".";
+      for (int k=0;k<3;k++) fm[k]=foreignCar(from+"/"+F[k]+".glb");
+      quick=true; gEnv.hour=15; gEnv.rain=gEnv.wet=0; const vec3 P[3]={{-20,0,1.5f},{-9,0,1.5f},{2,0,1.5f}};
+      for (auto &c : cars.v) c.on=false;
+      const int OURS[3]={VK_SEDAN,VK_MUSCLE,VK_SUV};
+      int id[3]={-1,-1,-1};
+      for (int who=0;who<2;who++) {
+        for (int k=0;k<3;k++) if (!who) { id[k]=cars.spawn(OURS[k],P[k]+vec3{0,.1f,0},0,VM_SIM); if (id[k]>=0) cars.v[id[k]].driver=DR_NONE; } else if (id[k]>=0) cars.v[id[k]].on=false;
+        game.stage=nullptr; if (who) game.stage=[&]{ for (int k=0;k<3;k++) if (fm[k].n) R.inst(&fm[k],mTrans(P[k]+vec3{0,W.ground(P[k].x,P[k].z,1).y,0}),{1,1,1,1}); };
+        for (int i=0;i<60;i++) game.advance(1/60.f);
+        for (int k=0;k<3;k++) for (int s=0;s<3;s++) {
+          const vec3 o[3]={{4.3f,1.45f,3.6f},{-4.4f,1.7f,3.4f},{2.6f,.95f,2.0f}}, t[3]={{.2f,.6f,0},{-.2f,.65f,0},{1.7f,.6f,.5f}};
+          View v; v.eye=P[k]+o[s], v.at=P[k]+t[s], v.fov=.75f;
+          for (int q=0;q<8;q++) game.draw(v,1.f/60,fb,w,h,1,false), done();
+          png(dir+"/"+(who?"theirs":"ours")+std::to_string(k)+char('a'+s)+".png");
+        }
+      }
+      game.stage=nullptr;
       return 0;
     }
     if (only=="hood") {  // what lies under a lid that is gone, on three makes
@@ -2160,7 +2240,7 @@ int main(int argc, char **argv) {
       }
       return 0;
     }
-    if (only=="hood") {  // a car into somebody standing: a nudge, 9 m/s and 17 m/s, seen from the kerb
+    if (only=="bonnet") {  // a car into somebody standing: a nudge, 9 m/s and 17 m/s, seen from the kerb
       static const float V[3] = {3.2f, 9, 17};
       for (int kind = 0; kind < 3; kind++) {
         const vec3 at{avX(A10), 0, stZ(47) - 40};
@@ -2185,6 +2265,7 @@ int main(int argc, char **argv) {
         }
         fprintf(stderr, "      hood %d: rag %d hp %.2f cracked %d out %d dent %d v %.1f\n", kind, n.rag, n.hp, c.loose >> VP_GLASS_F & 1, c.broken >> VP_GLASS_F & 1, c.dent, len(c.v));
         if (kind) check(n.rag >= 0 && c.bodyT > 0, "struck and marked the car");
+        if (kind == 2) check("17 m/s all but kills him", n.hp < .5f, fmt("%.2f", n.hp));
         if (kind == 2) check((c.loose | c.broken) >> VP_GLASS_F & 1, "his head cracks the windscreen");
         { View v; v.eye = c.at({4.6f, 2.1f, 1.9f}), v.at = c.at({1.2f, .8f, 0}), v.fov = .8f; for (int q = 0; q < 3; q++) game.draw(v, 1.f / 60, fb, w, h, 1, false), done(); png(dir + "/hood" + std::to_string(kind) + "z.png"); }
         c.on = false;

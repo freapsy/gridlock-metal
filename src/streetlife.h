@@ -628,10 +628,16 @@ static Bodies::Face expressionOf(const NpcS &o, float t) {
   f.w[Bodies::MO_FEAR] = fear;
   f.w[Bodies::MO_PAIN] = pain;
   f.w[Bodies::MO_ANGER] = o.pose == PK_AIM || o.pose == PK_PUNCH ? .9f : 0;
-  const float cycle = fmodf(t + phase, 2.77f + .179f * (o.id & 7));
-  f.w[Bodies::MO_BLINK] = smooth(.094f, .012f, fabsf(cycle - .105f)) * (1 - .6f * pain);
+  // Eyes do not glide: they rest on something, leap to the next within a twentieth of a second, and every other leap hides behind a blink. All from the clock alone.
+  const float every = 1.15f + .13f * (o.id & 7), beat = t / every + phase;
+  const int k = (int)floorf(beat);
+  auto rest = [&](int i) { Rng r((uint32_t)i * 2654435761u ^ (uint32_t)o.id * 40503u); r.f(); const float a = r.r(-1, 1), b = r.r(-1, 1), c = r.f(), d = r.f(); return vec4{a * fabsf(a), b, c, d}; };
+  const vec4 was = rest(k - 1), is = rest(k);
+  const float since = (beat - k - .1f - .6f * is.z) * every, leap = smooth(0, .045f, since);
+  f.w[Bodies::MO_BLINK] = is.w < .5f ? smooth(.094f, .012f, fabsf(since - .05f)) * (1 - .6f * pain) : 0;
   f.w[Bodies::MO_TALK] = std::max(0.f, sat(o.talk * 4.f) * (.5f + .31f * sinf(t * 27.f + phase) + .18f * sinf(t * 11.f + phase)));
-  f.glance = .00145f * sinf(phase + 2.2f * sinf(t * 1.25f + phase)) + .0012f * clampf(o.gaze, -1.f, 1.f);
+  f.glance = lerp(was.x, is.x, leap) * (.0014f + .0004f * fear) + .0012f * clampf(o.gaze, -1.f, 1.f);
+  f.lift = lerp(was.y, is.y, leap) * .0005f;
   return f;
 }
 static Skel personSkel(const NpcS &n, const Look &L, const Snap &s) {
@@ -3111,6 +3117,11 @@ struct Life {
     } else {
       q.step(dt);
       if (q.bump.v > 2.5f) onBody(q);
+      if (q.bump.v > 5 && n.hp > 0 && gTime - hitT[i] > .8f) {  // already falling when the car caught him: that hurts no less than on his feet
+        n.hp -= sat((q.bump.v - 4) / 13) * r.r(.8f, 1.2f);
+        hitT[i] = gTime;
+        if (n.hp <= 0) n.blood = 0;
+      }
     }
     const bool lame = !out && !bleedingOut && q.shot && q.manner && q.upT < 0 && n.mode != M_PUPPET;
     if (lame && q.t > q.down() + .7f && q.t < q.recoverAt(n.hp) + q.abed() - .5f) {

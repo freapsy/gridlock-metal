@@ -1944,7 +1944,7 @@ struct Player {
         chips({.45f, .44f, .42f}, 6);
         if (r.f() < .35f) fx.sparks(at, n * 2.f, 3);
     }
-    if (mine && sf != SF_WATER) fx.hole(at + n * .006f, n, sf == SF_METAL ? .010f : r.r(.014f, .021f));
+    pocks.add(at + n * .004f, n, sf);
     if (mine)
       fps.sound(snd_, at, vol, pitch, t);
     else

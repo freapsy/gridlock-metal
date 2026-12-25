@@ -134,7 +134,7 @@ void blockTown(const Rect &t, bool fine) {
   thing(-39, -18, 0, {.4f, .85f, .4f}, [&] { dsCondenser(m); });
   for (const vec2 &f : FENCE)
     if (t.has(CX + f.x, CZ + f.y)) sol[solid(SOL_BOX, {CX + f.x, Y, CZ + f.y}, {1.2f, 0, .05f}, 0, Y - .2f, Y + 1, Y + 1, SF_WOOD)].F = PORCHBOX;
-  thing(-9.5f, 7.15f, -PI / 2, {.1f, 1.2f, .1f}, [&] { dsMailPost(m); });
+  thing(-10.7f, 7.15f, -PI / 2, {.1f, 1.2f, .1f}, [&] { dsMailPost(m); });
   thing(-52.5f, -7.15f, PI / 2, {.1f, 1.2f, .1f}, [&] { dsMailPost(m); });
   thing(-3.5f, 11.5f, -1.9f, {.36f, .9f, .4f}, [&] { dsGardenChair(m); });
   thing(-1.6f, 12.2f, -2.6f, {.36f, .9f, .4f}, [&] { dsGardenChair(m); });

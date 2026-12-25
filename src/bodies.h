@@ -13,7 +13,7 @@ struct Bodies {
   // What a face can do, tools/people.py MOODS: every point of the head knows where each of them would take it, and they add up.
   enum Mood { MO_FEAR, MO_PAIN, MO_ANGER, MO_DEAD, MO_BLINK, MO_TALK, MO_N };
   struct Face {
-    float w[MO_N] = {}, glance = 0;  // glance: metres that the eyes are turned to the side
+    float w[MO_N] = {}, glance = 0, lift = 0;  // glance, lift: metres that the eyes are turned to the side and up
   };
   struct Shift {
     uint16_t i;
@@ -41,6 +41,7 @@ struct Bodies {
     bool fem;
     vec3 a[B_N], e[B_N];  // where the bones begin and end at rest: x to the front, y up, z to the right, between the hips
     std::vector<Piece> suit, shoe, hair;
+    Part beard[2];        // grown, for a face right before the eye: full, and only round the mouth
     Part brow, hairs, arm;  // hairs: brows and lashes one by one, for a face right before the eye; arm: both bare arms in full, for his own eyes
     float sole;
   };
@@ -133,6 +134,7 @@ struct Bodies {
           if (h.id >= HA_SHORT1) hairline(b, h);
           grow(b, sk, h.id, h.fine, 1), grow(b, sk, h.id, h.lod[0], .42f);
         }
+      if (!b.fem) growBeard(b, sk, b.beard[0], false), growBeard(b, sk, b.beard[1], true);
       lashes(b);
       b.sole = 1e9f;
       for (auto &v : b.shoe[0].lod[0].v) b.sole = std::min(b.sole, v.p[1] / 20000.f);
@@ -346,6 +348,62 @@ struct Bodies {
         }
       }
     }
+  }
+  static float whiskers(float u, float v, bool goatee) {  // where a beard grows in the picture of a head, as the shader paints it (renderer.h, "a beard")
+    const float dv = fabsf(v - .4925f), a = (u - .390f) / .0215f, c = dv / .031f;
+    float jaw = smooth(-.016f, .014f, u - .378f + .052f * smooth(.10f, .19f, dv)) * (1 - smooth(.185f, .205f, dv)) * (1 - smooth(.452f, .485f, u + dv * .25f));
+    const float lip_ = smooth(.351f, .361f, u) * (1 - smooth(.375f, .390f, u)) * (1 - smooth(.036f, .050f, dv));
+    if (goatee) jaw *= 1 - smooth(.040f, .058f, dv);
+    return u > .525f ? 0 : std::max(jaw, lip_) * smooth(.96f, 1.14f, sqrtf(a * a + c * c));
+  }
+  static void growBeard(const Body &b, const Skull &sk, Part &q, bool goatee) {
+    const vec3 eye = b.e[B_HEAD];
+    const Part &skin = b.suit[0].lod[0];
+    Rng r(goatee ? 919 : 477);
+    float area = 0;
+    for (int pass = 0; pass < 2; pass++)
+      for (size_t t = 0; t + 2 < skin.i.size(); t += 3) {
+        const BVtx &A = skin.v[skin.i[t]], &B = skin.v[skin.i[t + 1]], &C = skin.v[skin.i[t + 2]];
+        const vec3 a = rest(A), e1 = rest(B) - a, e2 = rest(C) - a;
+        if (A.slot != BS_SKIN || a.y < eye.y - .20f) continue;
+        const float size = len(cross(e1, e2));
+        if (!pass) {
+          area += size * whiskers((A.uv[0] + B.uv[0] + C.uv[0]) / 3 / 65535.f, (A.uv[1] + B.uv[1] + C.uv[1]) / 3 / 65535.f, goatee);
+          continue;
+        }
+        for (float k = size / std::max(area, 1e-6f) * (goatee ? 1400 : 4000); k > 0 && q.v.size() < 60000; k--) {
+          if (k < 1 && !r.chance(k)) break;
+          float u = r.f(), v = r.f();
+          if (u + v > 1) u = 1 - u, v = 1 - v;
+          const float tu = (A.uv[0] + ((float)B.uv[0] - A.uv[0]) * u + ((float)C.uv[0] - A.uv[0]) * v) / 65535.f, tv = (A.uv[1] + ((float)B.uv[1] - A.uv[1]) * u + ((float)C.uv[1] - A.uv[1]) * v) / 65535.f;
+          const float g = whiskers(tu, tv, goatee);
+          if (!r.chance(g)) continue;
+          vec3 p = a + e1 * u + e2 * v, m;
+          sk.at(p, m);
+          const float chin = smooth(.045f, .015f, fabsf(p.z)) * smooth(eye.y - .075f, eye.y - .11f, p.y), lip_ = p.y > eye.y - .068f && fabsf(p.z) < .035f ? 1.f : 0.f;
+          const float L = lerp(goatee ? .010f : .012f, goatee ? .020f : .030f, chin) * (1 - .35f * lip_) * r.r(.65f, 1.2f) * lerp(.55f, 1.f, g), wide = r.r(.0008f, .0015f) * lerp(.35f, 1.f, g * g), roll = r.r(-.6f, .6f);
+          const vec3 will = r.dir() * .32f, to = norm(vec3{.10f, -1, (p.z > 0 ? 1.f : -1.f) * (lip_ > 0 ? .55f : -.18f)});
+          vec3 d = norm(m * lerp(.35f, .8f, g) + to * .7f + will), at[5], out[5];
+          for (int i = 0; i < 5; i++) {
+            const float h = sk.at(p, m);
+            if (h < .0008f) p += m * (.0008f - h);
+            at[i] = p, out[i] = m;
+            d = norm(d + to * .45f + will * .25f), p += d * (L / 4);
+          }
+          const int id = r.i(32);
+          const uint16_t k0 = (uint16_t)q.v.size();
+          for (int i = 0; i < 5; i++) {
+            const float s = i / 4.f, w = wide * (1 - .75f * smooth(.4f, 1, s)) * (i ? 1.f : .5f);
+            const vec3 dir = norm(at[std::min(i + 1, 4)] - at[std::max(i - 1, 0)]), side = norm(cross(dir, out[i])), flat_ = norm(side + out[i] * roll), nn = norm(cross(flat_, dir));
+            for (int e = 0; e < 2; e++) {
+              const float x = e ? 1.f : -1.f;
+              q.v.push_back(bare(at[i] + flat_ * (w * x), norm(nn * .5f + out[i] * .8f + flat_ * (.32f * x)), (id + (e ? .985f : .015f)) / 32, .12f + .80f * s, 255, BS_HAIR));
+            }
+            if (i)
+              for (int o : {-2, -1, 0, -1, 1, 0}) q.i.push_back((uint16_t)(k0 + i * 2 + o));
+          }
+        }
+      }
   }
   // Single hairs instead of the pictures of brows and lashes; they follow every grimace of the picture's nearest point.
   static void lashes(Body &b) {
@@ -664,13 +722,16 @@ struct Bodies {
     const Rot P = nrm(cross(up, hr), up, hr), C = nrm(cross(nu, sr), nu, sr);
     const float bk = lerp(1.f, L.bulk, .5f);
     auto wide = [&](Rot r, float kz) { return Rot{r.x * bk, r.y, r.z * (bk * kz)}; };
+    // What somebody weighs sits on the belly first, then on hips and thighs. Nothing for him who has a body of his own.
+    const float fat = L.body >= 0 ? 0 : clampf((L.bulk - 1.02f) * 5 + L.belly * .7f, -.5f, 1.1f);
     const int AL = B_ARM, AR = B_ARM + B_SIDE;
     const vec3 ms = (b.a[AL] + b.a[AR]) * .5f, shp = j[J_CHEST] + nu * .085f;
-    M[B_PELVIS] = about(wide(P, 1), b.a[B_PELVIS], (j[J_HIPL] + j[J_HIPR]) * .5f);
+    M[B_PELVIS] = about(wide({P.x * (1 + .08f * fat), P.y, P.z}, 1 + .07f * fat), b.a[B_PELVIS], (j[J_HIPL] + j[J_HIPR]) * .5f);
     M[B_CHEST] = about(wide(C, clampf(len(j[J_SHR] - j[J_SHL]) / len(b.a[AR] - b.a[AL]), .92f, 1.14f)), ms, shp);
     {
       vec3 u = norm(P.y + C.y), f = norm(P.x + C.x), q = b.a[B_SPINE];
-      M[B_SPINE] = about(wide(nrm(f, u, u), 1), q, (M[B_PELVIS] * q + M[B_CHEST] * q) * .5f);
+      const Rot mid = nrm(f, u, u);
+      M[B_SPINE] = about(wide({mid.x * (1 + (L.fem ? .13f : .20f) * fat), mid.y, mid.z}, 1 + .12f * fat), q, (M[B_PELVIS] * q + M[B_CHEST] * q) * .5f);
     }
     vec3 hd = j[J_HEAD], fw = norm(j[J_LOOK] - hd), hu = norm(projPlane(norm(hd - j[J_NECK]), fw));
     M[B_HEAD] = about({fw, hu, cross(fw, hu)}, b.e[B_HEAD], hd + fw * .073f + hu * .012f);
@@ -724,6 +785,7 @@ struct Bodies {
       an += uf * (b.a[F].y - b.sole - ANKLE);  // the sole stays on the ground, whatever the shoe
       const Rot th = bone(o + BO_THIGH, P, hp_, kn);
       bone(o + BO_SHIN, th, kn, an);
+      if (fat) thick(o + BO_THIGH, 1 + .11f * fat), thick(o + BO_SHIN, 1 + .06f * fat);
       vec3 rf = norm(flat(b.a[o + BO_TOE] - b.a[F]));
       M[F] = M[F + 1] = about(mul({f, uf, cross(f, uf)}, flip({rf, {0, 1, 0}, cross(rf, vec3{0, 1, 0})})), b.a[F], an);
     }
@@ -803,28 +865,69 @@ struct Bodies {
   // Skin, hair, brows and eyes all go through the same smooth shift of space, so nothing can gape. shortcut: the light still falls as on the common face, new normals when the shifts get larger.
   struct Form {
     vec3 eye;
-    float wide = 0, jaw = 0, length = 0, chin = 0, nose = 0, wing = 0, cheek = 0, brow = 0;
+    uint32_t who = 0;
+    float wide = 0, jaw = 0, length = 0, chin = 0, nose = 0, wing = 0, cheek = 0, brow = 0, lips = 0, mouth = 0, tip_ = 0, hollow = 0, sag = 0, lid = 0, smile = 0;
     Form() = default;
-    Form(const Body &b, uint32_t h) : eye(b.e[B_HEAD]) {
+    Form(const Body &b, uint32_t h, float old) : eye(b.e[B_HEAD]), who(h) {
       Rng r(h ^ 0x5bd1e995u);
-      auto pick = [&](float m) { return r.r(-1.15f, 1.15f) * m; };
-      wide = pick(.055f), jaw = pick(b.fem ? .08f : .13f), length = pick(.075f), chin = pick(.008f), nose = pick(.0065f), wing = pick(.26f), cheek = pick(.0055f), brow = pick(b.fem ? .0025f : .0045f);
+      auto pick = [&](float m) { return (r.r(-1, 1) + r.r(-1, 1)) * .75f * m; };  // most are near the middle, a few far out
+      wide = pick(.070f), jaw = pick(b.fem ? .09f : .145f), length = pick(.095f), chin = pick(.010f), nose = pick(.0085f), wing = pick(.34f), cheek = pick(.0075f), brow = pick(b.fem ? .003f : .006f);
+      lips = pick(.0026f), mouth = pick(.13f), tip_ = pick(.0038f), hollow = pick(.0045f) + old * .003f, sag = old * r.r(.004f, .009f), lid = r.r(.05f, .17f) + old * .05f;
+      smile = r.r(.0012f, .0044f) - old * .0012f;  // the heads of the picture all pull the corners of the mouth down
     }
     static float hump(float x, float w) { x = 1 - x * x / (w * w); return x > 0 ? x * x : 0; }
     vec3 at(vec3 p) const {
       const vec3 q = p - eye;
       if (q.y < -.15f) return p;
       const float in = smooth(-.15f, -.095f, q.y), front = smooth(0.f, .05f, q.x), low = smooth(-.03f, -.085f, q.y) * in, z = fabsf(q.z), s = q.z < 0 ? -1.f : 1.f;
-      p.z += q.z * (wide * in * (1 - smooth(.04f, .10f, q.y)) + jaw * low);
+      p.z += q.z * (wide * in * (1 - smooth(.04f, .10f, q.y)) + jaw * low * smooth(.012f, .050f, z));  // the jaw, not the lips before it
       p.y += std::min(q.y, 0.f) * length * in * front;
-      const float tip = hump(q.z, .035f) * smooth(-.075f, -.10f, q.y) * in * front, ridge = hump(q.z, .024f) * hump(q.y + .038f, .034f) * front;
+      const float tip = hump(q.z, .035f) * smooth(-.088f, -.114f, q.y) * in * front, ridge = hump(q.z, .024f) * hump(q.y + .038f, .034f) * front;
       p.x += tip * chin + ridge * nose + hump(q.y - .018f, .020f) * hump(q.z, .06f) * front * brow, p.y -= tip * chin * .6f;
       p.z += q.z * wing * hump(q.z, .032f) * hump(q.y + .046f, .022f) * front;
       const float c = hump(z - .045f, .032f) * hump(q.y + .036f, .034f) * front;
       p.z += s * c * cheek, p.x += c * cheek * .6f;
+      const float m = hump(q.y + .070f, .020f) * front;
+      p.x += m * hump(q.z, .034f) * lips, p.z += q.z * m * mouth * hump(q.z, .05f);
+      const float corner = hump(z - .027f, .020f) * hump(q.y + .071f, .024f) * front;
+      p.y += corner * smile, p.x -= corner * smile * .35f;
+      p.y += hump(q.z, .028f) * hump(q.y + .046f, .030f) * smooth(.004f, .03f, q.x) * tip_;
+      p.z -= s * hump(z - .052f, .026f) * hump(q.y + .068f, .030f) * front * hollow;  // the hollow below the cheekbone
+      const float j_ = hump(z - .046f, .030f) * hump(q.y + .092f, .034f) * smooth(-.02f, .03f, q.x) * in;
+      p.y -= j_ * sag, p.z += s * j_ * sag * .5f;  // jowls
       return p;
     }
   };
+  // The head of one person at rest, with the light falling on his own features. Worked out once, then only bent. shortcut: the 64 parts of heads used last, more when
+  // that many people stand within a few steps.
+  struct Own {
+    uint32_t who = 0, used = 0;
+    const Part *part = nullptr;
+    std::vector<vec3> p, n;
+  };
+  static bool isHead(int slot) { return slot == BS_SKIN || slot == BS_HAIR || slot == BS_EYE || slot == BS_BROW || slot == BS_LASH; }
+  static const Own &own(const Part &part, const Form &f) {
+    static Own all[64];
+    static uint32_t clock = 0;
+    Own *o = all;
+    for (Own &q : all) {
+      if (q.part == &part && q.who == f.who) return q.used = ++clock, q;
+      if (q.used < o->used) o = &q;
+    }
+    o->who = f.who, o->part = &part, o->used = ++clock, o->p.resize(part.v.size()), o->n.resize(part.v.size());
+    for (size_t i = 0; i < part.v.size(); i++) {
+      const BVtx &v = part.v[i];
+      const vec3 p = rest(v), n = vec3{(float)v.n[0], (float)v.n[1], (float)v.n[2]} / 127.f;
+      o->p[i] = p, o->n[i] = n;
+      if (!isHead(v.slot)) continue;
+      const vec3 q = o->p[i] = f.at(p);
+      if (v.slot == BS_EYE || len(n) < .5f) continue;
+      const vec3 a = norm(cross(n, fabsf(n.y) < .8f ? vec3{0, 1, 0} : vec3{1, 0, 0})), b = cross(n, a);
+      const vec3 t = cross(f.at(p + a * .0015f) - q, f.at(p + b * .0015f) - q);
+      if (dot(t, n) > 0) o->n[i] = norm(t);
+    }
+    return *o;
+  }
   // Bends one part and writes it into a mesh. pal: what each slot is painted with; the picture goes into the parameter, the slot where the glow is otherwise.
   static void skin(Mesh &m, const Part &p, const Aff *M, const Finish *pal, float puff = 0, const Face *face = nullptr, vec3 sway = {0, 0, 0}, float crown = 0, uint8_t beard = 0, const Gather *gather = nullptr, const Form *form = nullptr, int cloth = 0) {
     static f4 c[B_N][4];
@@ -849,16 +952,17 @@ struct Bodies {
     const uint32_t base = (uint32_t)m.v.size();
     m.v.resize(base + p.v.size());
     Vtx *d = &m.v[base];
+    const Own *his = form ? &own(p, *form) : nullptr;
     for (const BVtx &v : p.v) {
+      const size_t at = &v - p.v.data();
       const f4 *b = c[v.b[0]];
       f4 X = b[0] * v.w[0], Y = b[1] * v.w[0], Z = b[2] * v.w[0], T = b[3] * v.w[0];
       for (int k = 1; k < 4 && v.w[k]; k++) b = c[v.b[k]], X += b[0] * v.w[k], Y += b[1] * v.w[k], Z += b[2] * v.w[k], T += b[3] * v.w[k];
       const float K = 1 / 20000.f;
-      const f4 n = X * v.n[0] + Y * v.n[1] + Z * v.n[2];
+      const f4 n = his ? X * his->n[at].x + Y * his->n[at].y + Z * his->n[at].z : X * v.n[0] + Y * v.n[1] + Z * v.n[2];
       const vec3 nn = norm(vec3{n.x, n.y, n.z});
-      vec3 pos{v.p[0]*K,v.p[1]*K,v.p[2]*K};
-      if (face) pos += moved[&v - p.v.data()], pos.z += v.slot == BS_EYE ? face->glance : 0;
-      if (form && (v.slot == BS_SKIN || v.slot == BS_HAIR || v.slot == BS_EYE || v.slot == BS_BROW || v.slot == BS_LASH)) pos = form->at(pos);
+      vec3 pos = his ? his->p[at] : vec3{v.p[0]*K,v.p[1]*K,v.p[2]*K};
+      if (face) pos += moved[at], pos += v.slot == BS_EYE ? vec3{0, face->lift, face->glance} : vec3{0, 0, 0};
       f4 q=X*pos.x+Y*pos.y+Z*pos.z+T;
       if (crown > 0 && pos.y < crown) {
         const float w = sat((crown - pos.y) / .30f);  // the lower, the freer it hangs
@@ -964,9 +1068,10 @@ struct Bodies {
   static void paint(const Look &L, vec3 top, Finish *pal) {
     const vec3 plain{.735f, .735f, .735f};  // leaves a picture as it is
     pal[BS_SKIN] = S(L.skin * vec3{.88f, .82f, .80f}, M_SKIN, .50f);  // fair skin stays below burning out in the sun
-    pal[BS_TOP] = S(top, M_CLOTH, .9f);
-    pal[BS_PANTS] = S(L.pants, M_CLOTH, .9f);
-    pal[BS_TOP2] = S(L.top2, M_CLOTH, .9f);
+    auto worn = [&](vec3 c) { return L.hero ? c : lerp(c, vec3{1.04f, 1, .95f} * dot(c, {.3f, .6f, .1f}), .30f) * .92f; };  // washed often: no cloth in the street is as loud as paint
+    pal[BS_TOP] = S(worn(top), M_CLOTH, .9f);
+    pal[BS_PANTS] = S(worn(L.pants), M_CLOTH, .9f);
+    pal[BS_TOP2] = S(worn(L.top2), M_CLOTH, .9f);
     pal[BS_SHOE] = S(L.shoe.x > L.shoe.z * 1.4f && L.shoeT ? vec3{.27f, .36f, .47f} : plain * .82f, M_PLAIN, .55f);  // the picture of the brown boot is a loud orange
     const float grey = dot(L.hair, {.3f, .6f, .1f});  // hair is a dull thing next to paint, and white hair still darker than paper
     pal[BS_HAIR] = S(L.hero ? L.hair : lerp(L.hair, vec3{1.05f, 1, .93f} * grey, .42f) * std::min(1.f, lerp(.42f, .20f, sat((std::max(L.hair.x, std::max(L.hair.y, L.hair.z)) - std::min(L.hair.x, std::min(L.hair.y, L.hair.z))) * 9)) / std::max(grey, .01f)), M_CLOTH, .6f);
@@ -1200,7 +1305,9 @@ struct Bodies {
     const Part &worn = su ? *su : b.suit[0].lod[lod];
     const Face *face=lod==0 ? &expression : nullptr;
     const Gather gather(b, M);
-    const Form own(b, h), *form = L.body < 0 && lod < 2 ? &own : nullptr;  // who was given a body keeps its face
+    const float hi_ = std::max({L.hair.x, L.hair.y, L.hair.z}), old = hi_ > .12f && hi_ - std::min({L.hair.x, L.hair.y, L.hair.z}) < hi_ * .2f;  // grey hair
+    const Form mine(b, h, old), *form = L.body < 0 && lod < 2 ? &mine : nullptr;  // who was given a body keeps its face
+    if (!expression.w[MO_DEAD]) expression.w[MO_BLINK] = std::max(expression.w[MO_BLINK], form ? mine.lid : .13f);  // nobody at ease holds his eyes wide open
     skin(*mb.out, worn, M, pal, L.topT == 5 ? .014f : 0, face, {0, 0, 0}, 0, L.fem ? 0 : L.beard == 2 ? 22 : L.beard == 1 ? 8 : L.beard == 3 ? 14 : 0, lod < 2 ? &gather : nullptr, form, clothOf(L, suitOf(L, h), h));  // the shader grows it on the jaw
     if (L.wear & WR_VEST && lod < 2 && !only) vest(*mb.out, b, worn, at);
     if (who >= 0 && (holes || !shots.empty())) bleed(*mb.out, worn, at, lod < 2);
@@ -1210,6 +1317,7 @@ struct Bodies {
     if (ha && head)
       skin(*mb.out, *ha, M, pal, 0, nullptr, lod < 2 ? tress(s.j[J_HEAD], norm(flat(s.j[J_LOOK] - s.j[J_HEAD]))) : vec3{0, 0, 0}, lod < 2 && L.fem ? b.e[B_HEAD].y + .05f : 0, 0, nullptr, form);
     if (!lod && head) skin(*mb.out, near ? b.hairs : b.brow, M, pal, 0, face, {0, 0, 0}, 0, 0, nullptr, form);
+    if (near && head && !L.fem && L.body < 0 && (L.beard == 1 || L.beard == 2)) skin(*mb.out, b.beard[L.beard == 1], M, pal, 0, nullptr, {0, 0, 0}, 0, 0, nullptr, form);
     if ((sev | only) && lod < 2)  // raw flesh with the bone in it where he came apart
       for (int k = 0; k < 6; k++) {
         const uint8_t bit = 1 << k;

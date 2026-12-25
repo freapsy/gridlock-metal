@@ -327,18 +327,20 @@ struct BlockTown {
     }
   }
   // ---- doors: a leaf on a hinge that swings, is shot to splinters and comes off ----
+  static constexpr float LEAFW = .39f, LEAFH = 1.02f;  // half of it
   struct Leaf {
     bool on = true, torn = false;  // torn: only the lower half is left
+    bool gate = false;             // of iron, in a fence: home and k are -1
     int home, k, at;               // at: its number
     float hp = 1;
     vec3 c, v, w, tint;
     quat q;
     std::vector<vec3> hole;        // where rounds went through, from its middle
     int slot() const { return BITS + at; }
+    vec3 half() const { return gate ? vec3{.5f, .575f, .02f} : vec3{LEAFW, LEAFH, .024f}; }
   };
-  static constexpr float LEAFW = .39f, LEAFH = 1.02f;  // half of it
   std::vector<Leaf> leaf;
-  GpuMesh leafMesh, tornMesh;
+  GpuMesh leafMesh, tornMesh, gateMesh;
   void hang(int n, int k) {
     const Piece &q = home[n].p[k];
     const vec3 al = along(q.part), o = outward(q.part), U_{0, 1, 0}, at = mid(n, q) - al * (q.w * Hamlet::U * .5f - .06f) - vec3{0, q.h * Hamlet::V * .5f - .02f, 0};
@@ -354,6 +356,16 @@ struct BlockTown {
     rubbleHinge(l.slot(), &at.x, &al.x, &now.x, way);
     leaf.push_back(l);
   }
+  void hangGate(vec3 at, float open) {  // the hinge at the foot, the gate along x
+    const vec3 along_{1, 0, 0}, h{.5f, .555f, .02f}, zero{0, 0, 0};
+    Leaf l;
+    l.gate = true, l.home = l.k = -1, l.at = (int)leaf.size(), l.tint = {1, 1, 1};
+    l.q = qaxis({0, 1, 0}, open), l.c = at + qrot(l.q, {.5f, .615f, 0});
+    const vec3 now = qrot(l.q, along_);
+    rubbleBit(l.slot(), &l.c.x, &l.q.x, &h.x, 24, &zero.x, &zero.x);
+    rubbleHinge(l.slot(), &at.x, &along_.x, &now.x, 1);
+    leaf.push_back(l);
+  }
   void planks(Leaf &l, vec3 v) {  // what a blast makes of it
     l.on = false, rubbleDrop(l.slot());
     for (int i = 0; i < 5; i++) loose(i < 3 ? 7 : 9, l.c + qrot(l.q, {r.r(-.2f, .2f), (i - 2) * .38f, 0}), l.q, {i < 3 ? .34f : .30f, .02f, .10f}, 4, v * r.r(.6f, 1.2f) + r.dir() * 1.5f, r.dir() * 7, vec3{.10f, .15f, .11f} * l.tint);
@@ -363,6 +375,12 @@ struct BlockTown {
     for (int i = 0; i < n; i++) loose(9, at + r.dir() * .12f, qaxis(norm(r.dir()), r.r(0, 3)), {r.r(.03f, .11f), .006f, .008f}, .2f, v * r.r(.2f, .8f) + r.dir() * 1.6f, r.dir() * 14, {.58f, .42f, .25f});
   }
   void hurtLeaf(Leaf &l, float hurt, vec3 at, vec3 v) {
+    if (l.gate) {  // iron does not splinter: a blast tears it off its hinges
+      if (hurt > .5f) rubbleUnhinge(l.slot());
+      const vec3 push = v * 14.f;
+      if (hurt > .2f) rubbleTap(l.slot(), &at.x, &push.x);
+      return;
+    }
     l.hp -= hurt;
     if (l.hp <= 0) planks(l, v);
     else if (l.hp < .5f && !l.torn) l.torn = true, l.hole.clear(), splinters(l.c + vec3{0, .5f, 0}, v, 22), noiseAt(SX_CRASH, at, .35f, 1.5f);
@@ -376,7 +394,13 @@ struct BlockTown {
       if (fabsf(b.z) < 1e-4f) continue;
       const float s = -a.z / b.z;
       const vec3 p = a + b * s;
-      if (s < 0 || s > t || fabsf(p.x) > LEAFW || fabsf(p.y) > LEAFH || (l.torn && p.y > .25f)) continue;
+      const vec3 half_ = l.half();
+      if (s < 0 || s > t || fabsf(p.x) > half_.x || fabsf(p.y) > half_.y || (l.torn && p.y > .25f)) continue;
+      if (l.gate) {  // between the bars, or against one
+        const vec3 at = o + d * s, push = d * (4 + 9 * dmg);
+        if (r.chance(.35f)) rubbleTap(l.slot(), &at.x, &push.x), fx.sparks(at, d * -2.f, 6), noiseAt(SX_THUD, at, .3f, 1.7f);
+        continue;
+      }
       const vec3 at = o + d * s, push = d * (6 + 14 * dmg);
       rubbleTap(l.slot(), &at.x, &push.x);
       if (l.hole.size() < 24) l.hole.push_back(p);
@@ -407,6 +431,7 @@ struct BlockTown {
         rubbleWall(n, (int)k, &m.x, &d.x);
       }
     }
+    for (const float x : {-9.85f, -63.45f}) hangGate({Hamlet::CX + x, NJ_Y, Hamlet::CZ + (x > -20 ? 7.2f : -7.2f)}, .25f);  // where the picket fences end
     rubbleReady();
   }
   void move(float dt) {
@@ -1129,6 +1154,12 @@ struct BlockTown {
       k ? dsDoorSplintered(m, 3) : dsHouseDoor(m);
       (k ? tornMesh : leafMesh).upload(o);
     }
+    {
+      Mesh o;
+      MB m(&o);
+      dsYardGate(m);
+      gateMesh.upload(o);
+    }
     for (int k = 0; k < GOODS; k++) {
       Mesh o;
       MB m(&o);
@@ -1201,6 +1232,10 @@ struct BlockTown {
     }
     for (const Leaf &l : leaf) {
       if (!l.on || len(l.c - v.eye) > 120) continue;
+      if (l.gate) {
+        R.inst(&gateMesh, mTrans(l.c) * mQuat(l.q) * mTrans({-.5f, -.575f, 0}));
+        continue;
+      }
       const mat4 X = mTrans(l.c) * mQuat(l.q) * mTrans({-LEAFW, -LEAFH, 0});
       mat4 Y = l.torn ? X * mYaw(PI * -.5f) : X;
       const int wide = l.torn ? 8 : 0;  // the leaf runs along z in one mesh, along x in the other

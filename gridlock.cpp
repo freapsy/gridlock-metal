@@ -102,6 +102,7 @@
 #include "src/war_props.h"    // guns, towers, tents and wrecks of the war
 #include "src/war_gear.h"     // tank, jet and what the soldiers wear
 #include "src/street_parts.h" // street furniture for close by
+#include "src/stump_parts.h"  // what stays in the pavement of what is knocked down
 #include "src/yard_kit.h"     // tractor, shed, field wall, jetty and fallen tree of the small map
 #include "src/wear_kit.h"     // cap, hat and backpack for close by
 #include "src/auto_parts.h"   // engine
@@ -119,6 +120,7 @@
 #include "src/vehicles.h"     // vehicles, 7168 lines
 #include "src/audio.h"        // audio, 6186 lines
 #include "src/crash.h"        // driving and crashing, 4306 lines
+#include "src/pocks.h"        // bullet holes in walls, posts and roads
 #include "src/wounds.h"       // what a bullet does to a body
 #include "src/drivers.h"      // computer drivers, 809 lines
 #include "src/streetlife.h"   // street life, 4406 lines

@@ -11392,3 +11392,393 @@ static void dsDoorSplintered(MB &m, int seed) {
     }
     m.X = X0;
 }
+static void dsYardGate(MB &m) {
+    const mat4 X0 = m.X;
+    Rng rng(4127);
+
+    const auto ironDark  = S(0x1d1e21, M_METAL, 0.56f, 0.0f, 0.78f);
+    const auto ironWorn  = S(0x28292c, M_METAL, 0.62f, 0.0f, 0.70f);
+    const auto ironWarm  = S(0x2e2521, M_METAL, 0.72f, 0.0f, 0.50f);
+    const auto rustDark  = S(0x462516, M_METAL, 0.86f, 0.0f, 0.24f);
+    const auto rustMid   = S(0x5c2e18, M_METAL, 0.90f, 0.0f, 0.14f);
+    const auto rustLight = S(0x6d381b, M_METAL, 0.94f, 0.0f, 0.08f);
+    const auto boltSteel = S(0x585b60, M_METAL, 0.48f, 0.0f, 0.84f);
+
+    const float leftCX  = 0.034f;
+    const float rightCX = 0.974f;
+    const float stileHW = 0.016f;
+    const float stileHD = 0.015f;
+    const float innerL  = leftCX + stileHW;   // 0.050
+    const float innerR  = rightCX - stileHW;  // 0.958
+    const float midX    = 0.5f * (innerL + innerR); // 0.504
+    const float spanH   = 0.5f * (innerR - innerL); // 0.454
+
+    const float yBot    = 0.060f; // bottom rail [0.045, 0.075]
+    const float yMidLow = 0.204f; // lower-mid rail [0.190, 0.218]
+    const float yTop    = 0.785f; // upper rail [0.771, 0.799]
+
+    auto archY = [&](float x) {
+        float u = clampf((x - midX) / spanH, -1.0f, 1.0f);
+        return 0.840f + 0.165f * (1.0f - u * u);
+    };
+
+    auto archSlope = [&](float x) {
+        float u = clampf((x - midX) / spanH, -1.0f, 1.0f);
+        return (-0.330f * u) / spanH;
+    };
+
+    auto bez = [](vec3 p0, vec3 p1, vec3 p2, vec3 p3, int n) {
+        std::vector<vec3> pts;
+        pts.reserve(n);
+        for (int i = 0; i < n; ++i) {
+            float t = float(i) / float(n - 1);
+            float u = 1.0f - t;
+            pts.push_back(p0 * (u * u * u) + p1 * (3.0f * u * u * t) +
+                          p2 * (3.0f * u * t * t) + p3 * (t * t * t));
+        }
+        return pts;
+    };
+
+    auto addRivet = [&](vec3 c, float zDir, float r, int seg) {
+        vec3 a = {c.x, c.y, c.z - zDir * 0.001f};
+        vec3 b = {c.x, c.y, c.z + zDir * 0.004f};
+        m.cyl(a, b, r, r * 0.62f, seg, true);
+    };
+
+    // 7 vertical inner pickets (exact ~10cm clear spacing)
+    float px[7];
+    const float bayStep = (innerR - innerL) / 8.0f; // 0.1135
+    for (int i = 0; i < 7; ++i) px[i] = innerL + float(i + 1) * bayStep;
+
+    // --- 1. Outer stiles, grounded foot shoes, and ball finials ---
+    const float stileXs[2] = {leftCX, rightCX};
+    for (int s = 0; s < 2; ++s) {
+        float sx = stileXs[s];
+        m.st = rustDark;
+        m.box({sx, 0.007f, 0.0f}, {0.020f, 0.007f, 0.018f});
+        m.st = ironDark;
+        m.roundBox({sx, 0.454f, 0.0f}, {stileHW, 0.442f, stileHD}, 0.003f);
+
+        // Stile finial (base collar, neck, sphere, cap pip)
+        m.st = ironWarm;
+        m.cyl({sx, 0.892f, 0.0f}, {sx, 0.908f, 0.0f}, 0.0195f, 0.0165f, 6, true);
+        m.st = ironDark;
+        m.cyl({sx, 0.906f, 0.0f}, {sx, 0.922f, 0.0f}, 0.009f, 0.011f, 6, true);
+        m.st = (s == 0) ? ironWorn : ironWarm;
+        m.ball({sx, 0.941f, 0.0f}, {0.021f, 0.020f, 0.021f}, 8, 5);
+        m.st = rustDark;
+        m.cyl({sx, 0.958f, 0.0f}, {sx, 0.972f, 0.0f}, 0.0065f, 0.0018f, 6, true);
+    }
+
+    // --- 2. Three horizontal rails (overlapping into both stiles) ---
+    m.st = rustDark;
+    m.roundBox({midX, yBot, 0.0f}, {spanH + 0.008f, 0.015f, 0.014f}, 0.0025f);
+    m.st = ironWarm;
+    m.roundBox({midX, yMidLow, 0.0f}, {spanH + 0.008f, 0.014f, 0.014f}, 0.0025f);
+    m.st = ironDark;
+    m.roundBox({midX, yTop, 0.0f}, {spanH + 0.008f, 0.014f, 0.014f}, 0.0025f);
+
+    // Subtle organic rust crusts embedded in lower corner seams
+    m.st = rustLight;
+    m.cyl({innerL + 0.008f, 0.075f, 0.011f}, {innerL + 0.010f, 0.079f, 0.012f}, 0.014f, 0.010f, 6, true);
+    m.cyl({innerR - 0.010f, 0.075f, -0.011f}, {innerR - 0.012f, 0.079f, -0.012f}, 0.013f, 0.009f, 6, true);
+    m.st = rustMid;
+    m.cyl({midX - 0.06f, 0.045f, 0.011f}, {midX - 0.058f, 0.049f, 0.013f}, 0.012f, 0.008f, 6, true);
+
+    // --- 3. Arched top bar + forged stile entry collars ---
+    {
+        std::vector<vec3> archPts;
+        const int nArch = 17;
+        archPts.reserve(nArch);
+        for (int i = 0; i < nArch; ++i) {
+            float x = lerp(leftCX, rightCX, float(i) / float(nArch - 1));
+            float zJ = rng.r(-0.0005f, 0.0005f);
+            archPts.push_back({x, archY(x), zJ});
+        }
+        m.st = ironDark;
+        m.tube(archPts, 0.0115f, 8);
+
+        for (int s = 0; s < 2; ++s) {
+            float x0 = (s == 0) ? innerL - 0.002f : innerR + 0.002f;
+            float x1 = (s == 0) ? innerL + 0.014f : innerR - 0.014f;
+            float sl = archSlope(0.5f * (x0 + x1));
+            vec3 a = {x0, archY(x0), 0.0f};
+            vec3 b = {x1, archY(x1), 0.0f};
+            if (s == 1) b = {x1, archY(x0) + sl * (x1 - x0), 0.0f};
+            m.st = ironWarm;
+            m.cyl(a, b, 0.0145f, 0.0130f, 6, true);
+        }
+    }
+
+    // --- 4. Pickets, forged rail collars, clips, and spearhead finials ---
+    auto spearFinial = [&](vec3 base, float h, bool fleur, float tilt) {
+        m.X = X0 * mTrans(base) * mQuat(qaxis({0.0f, 0.0f, 1.0f}, tilt));
+
+        m.st = (rng.chance(0.35f)) ? rustDark : ironWarm;
+        m.cyl({0.0f, -0.004f, 0.0f}, {0.0f, 0.010f, 0.0f}, 0.0115f, 0.0092f, 6, true);
+
+        float sy = fleur ? 0.032f : 0.026f;
+        float bw = 0.0070f, bd = 0.0060f;
+        float sw = fleur ? 0.0215f : 0.0185f, sd = 0.0090f;
+        float tw = 0.0008f, td = 0.0006f;
+
+        vec3 bR = {bw, 0.006f, 0.0f}, bF = {0.0f, 0.006f, bd};
+        vec3 bL = {-bw, 0.006f, 0.0f}, bB = {0.0f, 0.006f, -bd};
+        vec3 sR = {sw, sy, 0.0f}, sF = {0.0f, sy, sd};
+        vec3 sL = {-sw, sy, 0.0f}, sB = {0.0f, sy, -sd};
+        vec3 tR = {tw, h, 0.0f}, tF = {0.0f, h, td};
+        vec3 tL = {-tw, h, 0.0f}, tB = {0.0f, h, -td};
+
+        m.st = ironWorn;
+        m.quad(bF, bR, sR, sF); m.quad(sF, sR, tR, tF);
+        m.quad(bL, bF, sF, sL); m.quad(sL, sF, tF, tL);
+        m.quad(bB, bL, sL, sB); m.quad(sB, sL, tL, tB);
+        m.quad(bR, bB, sB, sR); m.quad(sR, sB, tB, tR);
+
+        if (fleur) {
+            m.st = ironWarm;
+            for (int sdSign = -1; sdSign <= 1; sdSign += 2) {
+                float sgn = float(sdSign);
+                auto curl = bez(
+                    {sgn * 0.004f, 0.012f, 0.0f},
+                    {sgn * 0.024f, 0.010f, 0.0f},
+                    {sgn * 0.036f, 0.048f, 0.0f},
+                    {sgn * 0.020f, 0.056f, 0.0f}, 5);
+                m.tube(curl, 0.0038f, 4);
+            }
+        }
+        m.X = X0;
+    };
+
+    for (int i = 0; i < 7; ++i) {
+        float x = px[i];
+        float yArch = archY(x);
+        float zJ = rng.r(-0.0007f, 0.0007f);
+        float tilt = rng.r(-0.003f, 0.003f);
+        float pTop = yArch + 0.030f;
+
+        m.st = (i % 3 == 0) ? ironDark : ironWorn;
+        m.X = X0 * mTrans({x, 0.5f * (0.052f + pTop), zJ})
+                 * mQuat(qaxis({0.0f, 0.0f, 1.0f}, tilt));
+        m.box({0.0f, 0.0f, 0.0f}, {0.007f, 0.5f * (pTop - 0.052f), 0.007f});
+        m.X = X0;
+
+        // Forged collar above lower-mid rail + flat weld clip at upper rail
+        m.st = rng.chance(0.45f) ? rustDark : ironWarm;
+        m.cyl({x, yMidLow + 0.012f, zJ}, {x, yMidLow + 0.024f, zJ}, 0.0110f, 0.0105f, 5, true);
+        m.st = ironWarm;
+        m.box({x, yTop, zJ}, {0.0105f, 0.0165f, 0.0158f});
+
+        // Alternating fleur-de-lis (i=1,3,5) and spearheads (i=0,2,4,6); center peak = 1.150m
+        bool isFleur = (i == 1 || i == 3 || i == 5);
+        float fh = isFleur ? 0.115f : 0.095f;
+        if (i != 3) fh *= rng.r(0.97f, 1.02f);
+        spearFinial({x, pTop, zJ}, fh, isFleur, rng.r(-0.018f, 0.018f));
+    }
+
+    // --- 5. Lower decorative band: 8 forged oval rings touching all 4 bay edges ---
+    for (int b = 0; b < 8; ++b) {
+        float xL = (b == 0) ? innerL : (px[b - 1] + 0.007f);
+        float xR = (b == 7) ? innerR : (px[b] - 0.007f);
+        float cx = 0.5f * (xL + xR);
+        float cy = 0.5f * (0.075f + 0.190f); // 0.1325
+        float rx = 0.5f * (xR - xL) + 0.002f;
+        float ry = 0.5f * (0.190f - 0.075f) + 0.002f;
+        std::vector<vec3> rPts;
+        rPts.reserve(10);
+        for (int k = 0; k < 10; ++k) {
+            float a = TAU * float(k) / 9.0f;
+            rPts.push_back({cx + std::cos(a) * rx, cy + std::sin(a) * ry, 0.0f});
+        }
+        m.st = (b == 0 || b == 7 || b == 3) ? rustDark : ironWarm;
+        m.tube(rPts, 0.0046f, 5);
+    }
+
+    // --- 6. Upper arch frieze scrolls (symmetric across bays 0..7) ---
+    for (int b = 0; b < 8; ++b) {
+        float xL = (b == 0) ? innerL : (px[b - 1] + 0.007f);
+        float xR = (b == 7) ? innerR : (px[b] - 0.007f);
+        float cx = 0.5f * (xL + xR);
+        float yB = yTop + 0.012f; // 0.797 embedded 2mm inside upper rail
+        float yL = archY(xL) - 0.008f;
+        float yR = archY(xR) - 0.008f;
+        float yC = archY(cx) - 0.008f;
+        int sym = (b < 4) ? b : (7 - b);
+        int nPts = (sym == 0) ? 7 : (sym == 1) ? 7 : (sym == 2) ? 8 : 9;
+
+        std::vector<vec3> sPts;
+        if (sym == 0) {
+            float ctrl = yB + (yC - yB) * 1.38f;
+            sPts = bez({xL - 0.002f, yB, 0.0f}, {xL + 0.002f, ctrl, 0.0f},
+                       {xR - 0.002f, ctrl, 0.0f}, {xR + 0.002f, yB, 0.0f}, nPts);
+        } else {
+            float dir = (b < 4) ? 1.0f : -1.0f;
+            float xA = (dir > 0.0f) ? (xL - 0.002f) : (xR + 0.002f);
+            float xB = (dir > 0.0f) ? (xR + 0.002f) : (xL - 0.002f);
+            float yA = (dir > 0.0f) ? yL : yR;
+            float yEnd = (dir > 0.0f) ? yR : yL;
+            float ctrlHi = yB + (yC - yB) * 1.34f;
+            sPts = bez({xA, yB, 0.0f},
+                       {xA + dir * 0.004f, ctrlHi, 0.0f},
+                       {xB - dir * 0.006f, (sym == 3 ? yEnd + 0.015f : ctrlHi * 0.99f), 0.0f},
+                       {xB, (sym == 3 ? yB + 0.018f : yB), 0.0f}, nPts);
+            if (sym == 1) {
+                sPts[nPts / 2].y = std::max(sPts[nPts / 2].y, yC - 0.002f);
+            }
+            (void)yA;
+        }
+        for (auto &p : sPts) p.y = std::min(p.y, archY(p.x) - 0.007f);
+        m.st = (sym == 3) ? ironWorn : ironDark;
+        m.tube(sPts, 0.0046f, 5);
+    }
+
+    // --- 7. Middle field centerpiece: lyre-heart scrolls, outer C-arcs & diamond ---
+    for (int side = -1; side <= 1; side += 2) {
+        float sgn = float(side);
+        // Inner lyre half spanning from center picket (px[3]) to px[2]/px[4]
+        std::vector<vec3> lyre;
+        const int nL = 12;
+        lyre.reserve(nL);
+        for (int i = 0; i < nL; ++i) {
+            float t = float(i) / float(nL - 1);
+            float y = lerp(0.315f, 0.685f, t);
+            float dx = 0.1095f * std::pow(std::sin(t * PI), 0.72f);
+            lyre.push_back({midX + sgn * dx, y, 0.0f});
+        }
+        m.st = ironWorn;
+        m.tube(lyre, 0.0052f, 5);
+
+        // Outer companion C-arc spanning px[2]/px[4] to px[1]/px[5]
+        float xIn  = midX + sgn * (bayStep + 0.004f);
+        float xOut = midX + sgn * (2.0f * bayStep - 0.003f);
+        auto cArc = bez(
+            {xIn, 0.390f, 0.0f},
+            {xOut + sgn * 0.036f, 0.420f, 0.0f},
+            {xOut + sgn * 0.036f, 0.580f, 0.0f},
+            {xIn, 0.610f, 0.0f}, 7);
+        m.st = ironDark;
+        m.tube(cArc, 0.0044f, 5);
+    }
+    // Forged center diamond rosette
+    m.X = X0 * mTrans({midX, 0.500f, 0.0f}) * mQuat(qaxis({0.0f, 0.0f, 1.0f}, PI * 0.25f));
+    m.st = ironWarm;
+    m.box({0.0f, 0.0f, 0.0f}, {0.025f, 0.025f, 0.0105f});
+    m.st = ironWorn;
+    m.box({0.0f, 0.0f, 0.0f}, {0.017f, 0.017f, 0.0135f});
+    m.X = X0;
+    m.st = rustMid;
+    m.cyl({midX, 0.500f, -0.016f}, {midX, 0.500f, 0.016f}, 0.0068f, 0.0068f, 6, true);
+
+    // --- 8. Diagonal rear structural brace (Z = -0.011) + rivets ---
+    {
+        vec3 ba = {innerL - 0.006f, yMidLow + 0.008f, -0.011f};
+        vec3 bb = {innerR + 0.006f, yTop - 0.007f, -0.011f};
+        vec3 bd = bb - ba;
+        float bLen = len(bd);
+        float bAng = std::atan2(bd.y, bd.x);
+        m.st = ironWarm;
+        m.X = X0 * mTrans((ba + bb) * 0.5f) * mQuat(qaxis({0.0f, 0.0f, 1.0f}, bAng));
+        m.box({0.0f, 0.0f, 0.0f}, {0.5f * bLen, 0.011f, 0.0045f});
+        m.X = X0;
+
+        m.st = rustDark;
+        for (int idx = 1; idx <= 5; idx += 2) {
+            float t = (px[idx] - ba.x) / bd.x;
+            addRivet({px[idx], lerp(ba.y, bb.y, t), -0.015f}, -1.0f, 0.0046f, 5);
+        }
+    }
+
+    // --- 9. Two wrought-iron hinges centered on origin axis (X=0, Z=0) ---
+    const float hingeYs[2] = {yMidLow, yTop};
+    for (int h = 0; h < 2; ++h) {
+        float hy = hingeYs[h];
+        m.st = ironDark;
+        m.cyl({0.0f, hy - 0.032f, 0.0f}, {0.0f, hy + 0.032f, 0.0f}, 0.0135f, 0.0135f, 8, true);
+        // Solid weld web into left stile
+        m.box({0.014f, hy, 0.0f}, {0.014f, 0.022f, 0.009f});
+        // Knuckle rings
+        m.st = rustDark;
+        m.cyl({0.0f, hy - 0.029f, 0.0f}, {0.0f, hy - 0.021f, 0.0f}, 0.0155f, 0.0155f, 6, true);
+        m.cyl({0.0f, hy + 0.021f, 0.0f}, {0.0f, hy + 0.029f, 0.0f}, 0.0155f, 0.0155f, 6, true);
+        // Pin & forged cap
+        m.st = rustMid;
+        m.cyl({0.0f, hy - 0.044f, 0.0f}, {0.0f, hy + 0.044f, 0.0f}, 0.0068f, 0.0068f, 6, true);
+        m.st = rustLight;
+        m.cyl({0.0f, hy + 0.044f, 0.0f}, {0.0f, hy + 0.052f, 0.0f}, 0.0098f, 0.0042f, 5, true);
+
+        // Front & rear forged strap arms
+        m.st = ironWarm;
+        m.box({0.068f, hy, 0.0175f}, {0.064f, 0.013f, 0.0032f});
+        m.box({0.068f, hy, -0.0175f}, {0.064f, 0.013f, 0.0032f});
+        // Rivets on straps
+        m.st = rustDark;
+        addRivet({0.072f, hy, 0.020f}, 1.0f, 0.0048f, 5);
+        addRivet({0.114f, hy, 0.020f}, 1.0f, 0.0048f, 5);
+        addRivet({0.095f, hy, -0.020f}, -1.0f, 0.0048f, 5);
+    }
+
+    // --- 10. Riveted lock plate, sliding bolt (Riegel), handles & padlock eye ---
+    {
+        const float ly = 0.640f;
+        m.st = ironWarm;
+        m.roundBox({0.912f, ly, 0.0f}, {0.076f, 0.052f, 0.0165f}, 0.0025f);
+
+        // 4 corner rivets on front lock plate
+        m.st = rustDark;
+        addRivet({0.850f, ly - 0.038f, 0.016f}, 1.0f, 0.0046f, 5);
+        addRivet({0.972f, ly - 0.038f, 0.016f}, 1.0f, 0.0046f, 5);
+        addRivet({0.850f, ly + 0.038f, 0.016f}, 1.0f, 0.0046f, 5);
+        addRivet({0.972f, ly + 0.038f, 0.016f}, 1.0f, 0.0046f, 5);
+
+        // Sliding steel bolt rod (ends cleanly at X = 0.998)
+        m.st = boltSteel;
+        m.cyl({0.858f, ly, 0.0245f}, {0.998f, ly, 0.0245f}, 0.0075f, 0.0075f, 8, true);
+        m.st = rustMid;
+        m.cyl({0.853f, ly, 0.0245f}, {0.863f, ly, 0.0245f}, 0.0102f, 0.0095f, 6, true);
+        m.cyl({0.992f, ly, 0.0245f}, {0.999f, ly, 0.0245f}, 0.0080f, 0.0052f, 6, true);
+
+        // Two U-shaped guide staples welded into lock plate over bolt
+        m.st = ironDark;
+        const float stXs[2] = {0.888f, 0.964f};
+        for (int i = 0; i < 2; ++i) {
+            float sx = stXs[i];
+            std::vector<vec3> stPts = {
+                {sx, ly - 0.018f, 0.014f}, {sx, ly - 0.013f, 0.032f},
+                {sx, ly, 0.0355f}, {sx, ly + 0.013f, 0.032f},
+                {sx, ly + 0.018f, 0.014f}
+            };
+            m.tube(stPts, 0.0038f, 4);
+        }
+
+        // Front drop-latch handle + forged thumb knob
+        auto fHandle = bez(
+            {0.910f, ly, 0.025f},
+            {0.910f, ly + 0.006f, 0.068f},
+            {0.910f, ly - 0.022f, 0.072f},
+            {0.910f, ly - 0.048f, 0.064f}, 6);
+        m.st = ironWorn;
+        m.tube(fHandle, 0.0050f, 5);
+        m.st = rustMid;
+        m.ball({0.910f, ly - 0.050f, 0.064f}, {0.010f, 0.010f, 0.008f}, 6, 3);
+
+        // Rear pull bow welded to back of lock plate
+        std::vector<vec3> rHandle = {
+            {0.922f, ly + 0.022f, -0.014f}, {0.922f, ly + 0.020f, -0.046f},
+            {0.922f, ly, -0.052f}, {0.922f, ly - 0.020f, -0.046f},
+            {0.922f, ly - 0.022f, -0.014f}
+        };
+        m.st = ironDark;
+        m.tube(rHandle, 0.0046f, 4);
+
+        // Padlock eye loop under bolt
+        std::vector<vec3> eye = {
+            {0.936f, ly - 0.026f, 0.014f}, {0.936f, ly - 0.026f, 0.032f},
+            {0.936f, ly - 0.017f, 0.035f}, {0.936f, ly - 0.008f, 0.031f},
+            {0.936f, ly - 0.007f, 0.014f}
+        };
+        m.st = rustDark;
+        m.tube(eye, 0.0035f, 4);
+    }
+
+    m.X = X0;
+}

@@ -79,6 +79,7 @@ struct Game {
   Input in;
   double acc = 0;
   Snap prev, cur, shown;
+  std::function<void()> stage;  // tests put things of their own into the picture
   float liveTime = 0;
   int variant = 0;
   Moment clip;
@@ -573,6 +574,8 @@ struct Game {
     crafts.draw(b, s, v);
     war.draw(b, v);
     block.draw(v);
+    pocks.draw(v);
+    if (stage) stage();
     drawRiders(b, s, v);
     cars.draw(s, v);
     traffic.drawSignals(b, v.eye);

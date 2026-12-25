@@ -50,7 +50,7 @@ struct VehSpec {
 static const VehSpec VEH[VK_N] = {
     {"Yellow Cab",      VC_CAR, {2.64f, .62f, .97f}, .80f, .33f, .22f, 1.56f, -1.42f, .80f, 1780, 157, 47, 1.00f, .95f, .60f, .52f, 0, 5, {.10f, .62f, -.38f},
      {.25f, 0, -1.55f}, 9000},
-    {"Senator",         VC_CAR, {2.64f, .62f, .97f}, .80f, .33f, .22f, 1.56f, -1.42f, .80f, 1650, 150, 52, 1.02f, .95f, .60f, .50f, 0, 5, {.10f, .62f, -.38f},
+    {"Senator",         VC_CAR, {2.60f, .64f, .97f}, .84f, .345f, .24f, 1.56f, -1.42f, .80f, 1650, 150, 52, 1.02f, .95f, .60f, .50f, 0, 5, {-.17f, .60f, -.37f},
      {.25f, 0, -1.55f}, 14000},
     {"Pico",           VC_CAR, {1.95f, .66f, .84f}, .80f, .29f, .18f, 1.22f, -1.20f, .72f, 980, 72, 44, .98f, .92f, .66f, .50f, 1, 4, {.05f, .58f, -.33f},
      {.15f, 0, -1.4f}, 6500},
@@ -75,29 +75,10 @@ static const VehSpec VEH[VK_N] = {
      {-.10f, .44f, -.37f},
      {.05f, 0, -1.55f},
      92000},
-    {"Bandit 427",      VC_CAR, {2.46f, .56f, .97f}, .74f, .34f, .26f, 1.44f, -1.36f, .80f, 1610, 300, 71, 1.06f, .98f, .60f, .46f, 0, 4, {-.15f, .54f, -.38f},
+    {"Bandit 427",      VC_CAR, {2.42f, .59f, .97f}, .78f, .35f, .26f, 1.44f, -1.35f, .80f, 1610, 300, 71, 1.06f, .98f, .60f, .46f, 0, 4, {-.37f, .53f, -.37f},
      {.05f, 0, -1.55f}, 38000},
-    {"Tamarack XL",
-     VC_CAR,
-     {2.52f, .82f, 1.02f},
-     1.06f,
-     .40f,
-     .26f,
-     1.52f,
-     -1.50f,
-     .86f,
-     2550,
-     230,
-     49,
-     .96f,
-     .88f,
-     .56f,
-     .74f,
-     .5f,
-     7,
-     {.25f, .92f, -.42f},
-     {.40f, 0, -1.65f},
-     41000},
+    {"Tamarack XL",    VC_CAR, {2.30f, .78f, .97f}, 1.12f, .405f, .26f, 1.44f, -1.42f, .80f, 2550, 230, 49, .96f, .88f, .56f, .74f, .5f, 5, {-.19f, .90f, -.42f},
+     {.10f, 0, -1.65f}, 41000},
     {"Regent Limousine", VC_CAR, {4.05f, .62f, .97f}, .80f, .34f, .23f, 2.95f, -2.75f, .80f, 2700, 190, 46, .98f, .85f, .56f, .52f, 0, 8, {1.75f, .62f, -.38f},
      {1.9f, 0, -1.55f},  60000},
     {"Police Interceptor",
@@ -5353,8 +5334,8 @@ struct CarBuild {
     cockpit(1.12f, -1.16f, .965f, .84f, inner);
     underside(.20f, 2.4f, -2.45f, .80f);
     exhaust(-2.60f, .23f, .42f, .030f);
-    engineBay(1.16f, 2.32f, .72f, .34f, .82f, 6, 0x8a8c90);
-    boot(-2.40f, -1.80f, .70f, .42f, .95f);
+    engineBay(1.16f, 2.14f, .60f, .34f, .74f, 6, 0x8a8c90);  // inside the nose of foreign()
+    boot(-2.40f, -1.80f, .62f, .42f, .84f);
     plates(.44f, .765f, VP_TRUNK);
     mirrors(.90f, 1.005f, paint);
     doorStrips(.49f, .05f, 1.03f, -.12f, -.13f, -.985f, paint);
@@ -6044,8 +6025,8 @@ struct CarBuild {
     cockpit(.66f, -1.24f, .895f, .80f, inner, .25f);
     underside(.195f, 2.2f, -2.25f, .78f);
     exhaust(-2.45f, .245f, .46f, .034f, .3f, true);
-    engineBay(.72f, 2.22f, .70f, .32f, .80f, 8, 0xe06a1a);
-    boot(-2.30f, -2.05f, .68f, .40f, .86f);
+    engineBay(.80f, 2.12f, .62f, .32f, .76f, 8, 0xe06a1a);
+    boot(-2.20f, -1.72f, .60f, .40f, .84f);
     plates(.455f, .465f, VP_BUMP_R, .082f, .082f);
     mirrors(.42f, .945f, chrome, {.045f, .045f, .07f});
     if (hi) {
@@ -6081,7 +6062,7 @@ struct CarBuild {
     cockpit(1.08f, -2.30f, 1.17f, .88f, inner, .48f);
     underside(.36f, 2.25f, -2.3f, .84f);
     exhaust(-2.40f, .40f, .55f, .034f);
-    engineBay(1.12f, 2.28f, .74f, .48f, 1.08f, 8, 0x3a3c40);
+    engineBay(1.05f, 1.98f, .66f, .50f, .98f, 8, 0x3a3c40);
     plates(.585f, .585f, VP_BUMP_R, .022f, .022f);
     mirrors(.80f, 1.24f, trim, {.06f, .085f, .11f});
     doorStrips(.62f, .10f, .985f, -.07f, -.08f, -.985f, clad);
@@ -6826,6 +6807,153 @@ struct CarBuild {
         });
       });
   }
+  // A car modelled by somebody else (tools/carpack.cpp), hung on the same hinges. What is behind the metal, the engine and the boot, stays ours.
+  static Finish foreignFinish(const std::string &n) {
+    auto is = [&](const char *s) { return n.rfind(s, 0) == 0; };
+    if (is("Paint_Black")) return S(0x060607, M_CARPAINT, .32f);
+    if (is("Paint_Grey")) return S(0x3c3e40, M_PLAIN, .5f);
+    if (is("Paint")) return S(0xffffff, M_CARPAINT, .32f);
+    if (n == "Glass") return S(0x43504c, M_PANE, .05f, 0, .18f);
+    if (is("Lens_Red")) return S(0x8e060b, M_PLAIN, .08f, 0, .95f);
+    if (is("Lens")) return S(0xdfe8ec, M_PANE, .03f, 0, -.10f);
+    if (is("LED_Red")) return S(0xa8080c, M_PLAIN, .10f, 0, .95f);
+    if (is("LED") || is("Projector")) return S(0xc9d2d8, M_METAL, .06f, 0, .95f);
+    if (is("Lamp_Amber")) return S(0xc7650f, M_PLAIN, .08f, 0, .95f);
+    if (is("Lamp_Red") || is("Reflector")) return S(0x4a0508, M_PLAIN, .2f, 0, .6f);
+    if (is("Chrome") || is("Mirror") && n != "Mirror_Case") return S(0xced2d6, M_METAL, .10f, 0, .95f);
+    if (n == "Alloy" || n == "Alu" || n == "Satin" || is("Lamp_Chrome")) return S(0xb6bbc0, M_METAL, .24f, 0, .88f);
+    if (is("Alloy_")) return S(0x35383b, M_METAL, .38f, 0, .7f);
+    if (is("Exhaust")) return S(0x86807a, M_METAL, .4f, 0, .7f);
+    if (is("Tyre") || is("Rubber") || is("Tread") || is("Sidewall")) return S(0x18181a, M_RUBBER, .9f);
+    if (is("Seat_Insert_Tan")) return S(0x8a6a48, M_CLOTH, .86f);
+    if (is("Seat_Tan")) return S(0x7a5a3c, M_PLAIN, .55f, 0, .1f);
+    if (is("Seat_Insert")) return S(0x4b423a, M_CLOTH, .86f);
+    if (is("Seat")) return S(0x5a5047, M_PLAIN, .55f, 0, .1f);
+    if (is("Skin")) return S(0x4a433c, M_PLAIN, .62f);
+    if (is("Headliner")) return S(0xa39e92, M_CLOTH, .95f);
+    if (is("Carpet")) return S(0x1c1b1a, M_CLOTH, 1);
+    if (is("Wood")) return S(0x4a2814, M_PLAIN, .22f, 0, .6f);
+    if (is("Screen") || is("Piano") || is("Frit")) return S(0x07080a, M_PLAIN, .10f, 0, .5f);
+    if (is("Belt_Red")) return S(0x8a1414, M_PLAIN, .5f);
+    if (is("Trim")) return S(0x222325, M_PLAIN, .72f);
+    if (is("Pedal")) return S(0x8b8f94, M_METAL, .4f, 0, .6f);
+    return S(is("Gap") || is("Arch") || is("Under") ? 0x08090a : 0x17191b, M_PLAIN, is("Gap") || is("Arch") || is("Under") ? .95f : .6f);
+  }
+  static bool foreignRead(const char *file, const std::function<void(int, int, const std::string &, MB &)> &take) {  // level of detail, slot, material, its triangles
+    static std::map<std::string, std::string> cache;
+    static std::mutex m;
+    const std::string *d;
+    {
+      std::lock_guard<std::mutex> l(m);
+      std::string &s = cache[file];
+      if (s.empty()) s = slurp(assetPath(file));
+      d = &s;
+    }
+    if (d->size() < 4 || d->compare(0, 4, "CAR1")) return false;
+    for (size_t at = 4; at + 3 <= d->size();) {
+      const uint8_t *b = (const uint8_t *)d->data() + at;
+      const int l = b[0], s = b[1], nl = b[2];
+      uint32_t n[2];
+      if (at + 11 + nl > d->size()) return false;
+      memcpy(n, b + 3 + nl, 8);
+      at += 11 + nl;
+      const size_t need = (size_t)n[0] * 10 + (size_t)n[1] * 6;
+      if (at + need > d->size()) return false;
+      const std::string name((const char *)b + 3, (size_t)nl);
+      Mesh q;
+      MB k(&q);
+      k.st = foreignFinish(name);
+      const char *v = d->data() + at, *t = v + (size_t)n[0] * 10;
+      for (uint32_t i = 0; i < n[0]; i++, v += 10) {
+        int16_t p[3];
+        int8_t e[3];
+        memcpy(p, v, 6), memcpy(e, v + 6, 3);
+        const vec3 c{p[0] * 1e-4f, p[1] * 1e-4f, p[2] * 1e-4f};
+        k.vert(c, norm(vec3{(float)e[0], (float)e[1], (float)e[2]}), {c.x, c.z});
+      }
+      for (uint32_t i = 0; i < n[1]; i++, t += 6) {
+        uint16_t c[3];
+        memcpy(c, t, 6);
+        if (c[0] >= n[0] || c[1] >= n[0] || c[2] >= n[0]) return false;
+        k.tri(c[0], c[1], c[2]);
+      }
+      take(l, s, name, k);
+      at += need;
+    }
+    return true;
+  }
+  struct Foreign {  // where things are in a model: hinges, wheel, plates (x = 0: none) and lamps
+    int kind;
+    const char *file;
+    vec3 door, rearDoor, hood, trunk, helm, plateF, plateR, head, tail;
+    float floorY, roofY;
+  };
+  static const Foreign *foreignOf(int k) {
+    static const Foreign F[] = {
+        {VK_SEDAN, "senator.bin", {1.00f, .6f, -.88f}, {-.23f, .6f, -.90f}, {.95f, .97f, 0}, {-1.88f, 1.08f, 0}, {.35f, .80f, -.37f}, {2.456f, .405f, 0}, {-2.568f, .785f, 0}, {2.27f, .66f, .64f}, {-2.40f, .89f, .64f}, .26f, 1.39f},
+        {VK_MUSCLE, "bandit.bin", {.77f, .6f, -.90f}, {}, {.68f, .97f, 0}, {-1.64f, 1.08f, 0}, {.12f, .78f, -.37f}, {}, {-2.468f, .63f, 0}, {2.36f, .72f, .66f}, {-2.42f, .82f, .50f}, .20f, 1.29f},
+        {VK_SUV, "tamarack.bin", {.89f, .9f, -.90f}, {}, {.90f, 1.16f, 0}, {-1.97f, 1.86f, 0}, {.32f, 1.01f, -.42f}, {2.176f, .725f, 0}, {-2.352f, .58f, -.28f}, {2.12f, .88f, .64f}, {-2.12f, 1.0f, .80f}, .50f, 1.79f}};
+    for (auto &f : F)
+      if (f.kind == k) return &f;
+    return nullptr;
+  }
+  bool foreign() {
+    const Foreign *F = foreignOf(kind);
+    if (!F) return false;
+    const char *file = F->file;
+    CarModel m;
+    const bool ok = foreignRead(file, [&](int l, int s, const std::string &n, MB &k) {
+      static const int PART[] = {-1, VP_BUMP_F, VP_BUMP_R, VP_HOOD, VP_TRUNK, VP_DOOR_FL, VP_DOOR_FR, VP_DOOR_RL, VP_DOOR_RR};
+      if (l != q || s > 14) return;
+      if (n == "Lens_Red" || n == "Lamp_Amber") lampUV(*k.out, 0);
+      const Mesh &a = *k.out;
+      if (n == "Lens") {
+        for (int r = 0; r < 2; r++) half(m.pane[r ? VP_LAMP_R : VP_LAMP_L], a, r, 0);
+        return;
+      }
+      if (s == 9 || s == 10) return addMesh(m.pane[s == 9 ? VP_GLASS_F : VP_GLASS_R], a);
+      if (s >= 13 && !F->rearDoor.x) return addMesh(m.pane[s == 13 ? VP_GLASS_L : VP_GLASS_RT], a);  // no door there to swing with
+      if (s >= 11) return addMesh(m.dpane[s - 11], a);
+      addMesh(s ? m.part[PART[s]] : m.body, a);
+      if (n == "LED" || n == "Projector")
+        for (int r = 0; r < 2; r++) half(m.lit[r ? LT_HEAD_R : LT_HEAD_L], a, r, .004f, S(0xfff3dc, M_GLOW, .5f, .55f));
+      if (n == "Lens_Red") half(m.lit[LT_TAIL], a, -1, .003f, S(0xd21014, M_GLOW, .08f, .12f, .90f)), half(m.lit[LT_BRAKE], a, -1, .005f, S(0xb00a03, M_GLOW, .08f, .19f, .90f));
+      if (n == "Lamp_Amber")
+        for (int r = 0; r < 2; r++) half(m.lit[r ? LT_IND_R : LT_IND_L], a, r, .003f, S(0xff9a1e, M_GLOW, .5f, .8f));
+    });
+    if (!ok || m.body.i.empty()) return fprintf(stderr, "no %s, the car stays as it was\n", file), false;
+    o.body = m.body;
+    for (int i = 0; i < VP_N; i++) o.part[i] = m.part[i], o.pane[i] = m.pane[i];
+    for (int i = 0; i < 4; i++) o.dpane[i] = m.dpane[i];
+    for (int i : {LT_HEAD_L, LT_HEAD_R, LT_TAIL, LT_BRAKE, LT_IND_L, LT_IND_R}) o.lit[i] = m.lit[i];
+    o.whip = Mesh();
+    o.pivot[VP_DOOR_FL] = F->door, o.pivot[VP_DOOR_FR] = F->door * vec3{1, 1, -1};
+    if (F->rearDoor.x) o.pivot[VP_DOOR_RL] = F->rearDoor, o.pivot[VP_DOOR_RR] = F->rearDoor * vec3{1, 1, -1};
+    o.pivot[VP_HOOD] = F->hood, o.pivot[VP_TRUNK] = F->trunk;
+    o.helm = F->helm, o.floorY = F->floorY, o.roofY = F->roofY;
+    for (int e = 0; e < 2; e++) {
+      const vec3 p = e ? F->plateR : F->plateF;
+      o.plate[e].m[12] = p.x, o.plate[e].m[13] = p.y, o.plate[e].m[14] = p.z;
+      if (!p.x) o.plate[e].m[15] = 0;  // the model has no place for one there
+    }
+    o.head = F->head, o.tail = F->tail;
+    return true;
+  }
+  static void half(Mesh &to, const Mesh &a, int right, float push, Finish f = Finish()) {  // one side of the car, or both with -1; push: a little in front of what it covers, in a glow of its own
+    Mesh h = a;
+    h.i.clear();
+    for (size_t i = 0; i + 2 < a.i.size(); i += 3)
+      if (right < 0 || (a.v[a.i[i]].p.z > 0) == (right == 1)) h.i.insert(h.i.end(), {a.i[i], a.i[i + 1], a.i[i + 2]});
+    if (push) {
+      Mesh c;
+      MB k(&c);
+      k.st = f;
+      for (auto &v : h.v) k.vert(v.p + v.n * push, v.n, v.uv);
+      for (size_t i = 0; i + 2 < h.i.size(); i += 3) k.tri(h.i[i], h.i[i + 1], h.i[i + 2]);
+      if (f.param > .5f) lampUV(c, 0);
+      addMesh(to, c);
+    } else addMesh(to, h);
+  }
   void build() {
     switch (kind) {
       case VK_CAB:
@@ -6877,7 +7005,8 @@ struct CarBuild {
       default:
         bus();
     }
-    if (hi && kind != VK_BUS) wipers();
+    const bool own = !foreign();
+    if (hi && kind != VK_BUS && own) wipers();  // shortcut: the wipers of modelled cars stand still, bake their sweep once wipers() takes a pane that sh does not describe
     if (drop() > 0) lower(drop());
     if (hi)
       for (int i = 0; i < 4; i++) livery(i);
@@ -7321,11 +7450,11 @@ struct CarArt {
   int wheels[VK_N] = {};  // wheels: how many designs a kind comes with
   static void wheelsFor(int k, std::vector<int> &w) {
     static const std::vector<int> t[] = {{WS_COVER, WS_POLICE},
-                                         {WS_FIVE, WS_AERO, WS_MULTI},
+                                         {WS_MULTI},
                                          {WS_AERO, WS_FIVE, WS_MULTI},
                                          {WS_EXOTIC, WS_FIVE},
-                                         {WS_MUSCLE, WS_FIVE},
-                                         {WS_SIX, WS_FIVE},
+                                         {WS_MUSCLE},
+                                         {WS_SIX},
                                          {WS_LIMO},
                                          {WS_POLICE},
                                          {WS_POLICE, WS_COVER},
@@ -7352,6 +7481,38 @@ struct CarArt {
     }
     CarModel f;
     CarBuild(k, 1, d, f).silhouette(q.far);
+    if (const CarBuild::Foreign *F = CarBuild::foreignOf(k)) {
+      Mesh whole, w[2];
+      CarBuild::foreignRead(F->file, [&](int l, int s, const std::string &n, MB &b) {
+        if (s == 15 && l < 2) addMesh(w[l], *b.out);
+        if (s == 15 && l == 2)
+          for (int i = 0; i < 4; i++) {
+            Mesh t = *b.out;
+            const vec3 h = hub(k, i, SUSP_REST);
+            if (!(i & 1))
+              for (auto &v : t.v) v.p.x = -v.p.x, v.p.z = -v.p.z, v.n.x = -v.n.x, v.n.z = -v.n.z;
+            for (auto &v : t.v) v.p += h;
+            addMesh(whole, t);
+          }
+        if (l != 2 || s == 15) return;
+        if (n == "Glass") {
+          Mesh g;
+          MB c(&g);
+          c.st = S(0x10161a, M_METAL, .07f, 0, .30f);
+          for (auto &v : b.out->v) c.vert(v.p, v.n, v.uv);
+          for (size_t i = 0; i + 2 < b.out->i.size(); i += 3) c.tri(b.out->i[i], b.out->i[i + 1], b.out->i[i + 2]);
+          addMesh(whole, g);
+        } else
+          addMesh(whole, *b.out);
+      });
+      if (!w[0].i.empty() && !w[1].i.empty() && !whole.i.empty()) {
+        q.far = whole;
+        q.w[0][0] = w[0], q.w[0][1] = w[1];
+        buildWheel(q.w[0][2], VEH[k].wheelR, VEH[k].wheelW, WS_MULTI, 2);
+        brakes(q.stop[0], VEH[k].wheelR, VEH[k].wheelW, WS_MULTI, false), brakes(q.stop[1], VEH[k].wheelR, VEH[k].wheelW, WS_MULTI, true);
+        return;
+      }
+    }
     std::vector<int> ws;
     wheelsFor(k, ws);
     if (!ws.empty() && ws[0] >= WS_EK9) {
@@ -8397,20 +8558,6 @@ struct Fx {
     float t;
   };
   std::vector<Spout> spout;
-  void hole(vec3 p, vec3 n, float rad) {  // where a bullet went in
-    if (past) return;
-    if (marks.empty()) marks.resize(MARKS);
-    const vec3 a = norm(cross(n, fabsf(n.y) < .9f ? vec3{0, 1, 0} : vec3{1, 0, 0})), b = cross(a, n);
-    Mark m;
-    m.a = p - a * rad;
-    m.b = p + a * rad;
-    m.sa = m.sb = b * rad;
-    m.ka = m.kb = 1;
-    m.t = gTime;
-    m.kind = 3;
-    m.disc = true;
-    marks[marked++ % MARKS] = m;
-  }
   void mark(vec3 a, vec3 b, float w, float k, int surf, float disc) {
     if (past) return;
     if (marks.empty()) marks.resize(MARKS);
@@ -8508,7 +8655,7 @@ struct Fx {
       const vec3 q = o.p + qrot(o.q, wheelHub(o.kind, w, o.susp[w], nullptr)) - up * axleOf(o.kind, w > 1).R;
       const float air = std::max(0.f, dot(q - c, n));
       if (air > .12f) continue;
-      shade(q - n * (dot(q - c, n) - .017f), a * (s.wheelR * .34f), b * (s.wheelW * .46f), .13f, .80f * (1 - air / .12f) * smooth(15, 11, d));
+      shade(q - n * (dot(q - c, n) - .017f), a * (s.wheelR * .42f), b * (s.wheelW * .56f), .20f, .90f * (1 - air / .12f) * smooth(15, 11, d));
     }
   }
 

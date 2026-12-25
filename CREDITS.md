@@ -25,6 +25,10 @@ Parts adapted from MIT-licensed projects (Komorebi, Handcraft, Stride, Motion La
 - Models, HDRIs, and PBR textures from [Poly Haven](https://polyhaven.com/license) (CC0) include `service_pistol`, `baseball_bat`, `asphalt_floor`, `granular_concrete`, `red_brick_03`, `brick_wall_001`, `street_lamp_01`, `sofa_02`, `dining_chair_02`, `WoodenTable_01`, and sky/environment panoramas (see `tools/guns.py`, `tools/surfaces.py`, `tools/panorama.py`).
 - Binary files under `assets/` contain compressed geometry and texture data only (no executable code). Vehicle names identify represented silhouettes; no manufacturer affiliation is implied.
 
+## CC BY 4.0 Assets
+
+- The Senator, Bandit 427 and Tamarack XL are cut and converted from "Executive Sedan", "Muscle Coupe" and "Boxy Off-Roader" by [vinish.dev](https://vinish.dev/free-3d-models/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Details in [THIRD_PARTY.md](THIRD_PARTY.md).
+
 ## Licensing Scope
 
 The original `OminousIndustries/gridlock-02` repository has no project-wide license file at the base revision above. See the maintainer's [reuse note (Issue #10)](https://github.com/OminousIndustries/gridlock-02/issues/10#issuecomment-7990972741) and the ongoing [licensing discussion (Issue #9)](https://github.com/OminousIndustries/gridlock-02/issues/9). This repository attributes all upstream contributors and does not assign a blanket license to the entire game.

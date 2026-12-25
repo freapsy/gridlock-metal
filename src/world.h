@@ -1770,6 +1770,7 @@ struct World {
   float fountainR = 3.7f, fountainY = .42f;
   int version = 0;
   std::vector<Kit::Stand> stand;  // where the tiles that came in want a car; Traffic::adopt empties it
+  GpuMesh propStump[PR_COUNT];  // what stays in the pavement
   GpuMesh propMesh[PR_COUNT], propGlass[PR_COUNT], felled[3], pit[3];  // a tree that lies down leaves its square of earth behind
   GpuMesh propNear[PR_COUNT];  // those that have a finer look from close by
   Kit proto[PR_COUNT];
@@ -2879,6 +2880,12 @@ struct World {
       k.edges();
       propNear[i].upload(k.mesh);
     }
+    for (int i : {PR_LAMP, PR_SIGNAL, PR_SIGNAL_B, PR_SIGPOLE, PR_HYDRANT, PR_SIGNPOST, PR_METER, PR_MAILBOX, PR_NEWSBOX, PR_NEWS2, PR_NEWS3, PR_NEWS4}) {
+      Mesh o;
+      MB b(&o);
+      i == PR_HYDRANT ? dsHydrantStump(b) : i == PR_SIGNPOST ? dsSignStump(b) : i == PR_METER ? dsMeterStump(b) : i == PR_LAMP || i == PR_SIGNAL || i == PR_SIGNAL_B || i == PR_SIGPOLE ? dsLampStump(b) : dsBoltsLeft(b);
+      propStump[i].upload(o);
+    }
     for (int i = 0; i < PR_COUNT; i++) {
       proto[i].close = false;
       proto[i].protoProp(i);
@@ -3034,11 +3041,16 @@ struct World {
           if (len(l.p - eye) < l.r + 160) R.light(l.p, l.c * (gEnv.night() * .5f), l.r, l.d, l.cone);
       for (int i = t->prop0; i < t->prop0 + t->nprop; i++) {
         const Prop &q = props[i];
-        if (q.broken && gTime >= q.brokenAt) continue;
+        const bool down = q.broken && gTime >= q.brokenAt;
+        if (down && !propStump[q.kind].n) continue;
         vec3 d = q.p - eye;
         float L = len(d);
         if (L > 145 || (PROPS[q.kind].h < 1.6f && L > 75) || (dot(d, fwd) < -30)) continue;
         mat4 X = mAt(q.p, q.yaw);
+        if (down) {
+          if (L < 75) R.inst(&propStump[q.kind], X);
+          continue;
+        }
         if (propMesh[q.kind].n) R.inst(L < (q.kind == PR_WTOWER ? 60 : 22) && propNear[q.kind].n ? &propNear[q.kind] : &propMesh[q.kind], X);
         if (propGlass[q.kind].n) R.inst(&propGlass[q.kind], X);
         if (q.kind == PR_LAMP && gEnv.lamps()) R.lamp(xform(X, {2.32f, 7.7f, 0}));

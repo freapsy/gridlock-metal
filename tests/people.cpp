@@ -96,6 +96,31 @@ int main(int argc, char **argv) {
       png(dir+"/portrait"+std::to_string(i)+".png");
     }
   }
+  if(only=="eyes"){  // a minute of one face at ease: the eyes rest most of the time, leap in between, and blink as often as people do
+    NpcS o{}; o.id=11; o.pose=PK_NONE; int still=0,blinks=0,n=0; float was=0; bool shut=false;
+    for(float t=100;t<160;t+=1/60.f,n++){ auto f=expressionOf(o,t); still+=fabsf(f.glance-was)<1e-6f; was=f.glance; const bool s=f.w[Bodies::MO_BLINK]>.6f; blinks+=s&&!shut; shut=s; assert(fabsf(f.glance)<.0032f&&fabsf(f.lift)<.0006f); }
+    printf("eyes: still %.0f%%, %d blinks a minute\n",100.f*still/n,blinks); assert(still>n*.8f&&blinks>=8&&blinks<=32);
+    return 0;
+  }
+  if(only=="builds"){  // eight people from head to foot, side by side in one light: is every one built differently?
+    R.shutter=0; quick=true; gEnv.hour=15; for(auto &n:life.npc) n.on=false; step(10);
+    Rng gen(77); float lo=9,hi=-9;
+    for(int i=0;i<8;i++){
+      auto &n=life.npc[i]; n.on=true; n.p=hero.p+vec3{3.2f,0,(i-3.5f)*.95f}; n.yaw=PI; n.mode=Life::M_STAND; n.hp=1; n.rag=-1; n.look=citizenLook(gen); n.lk=gWardrobe.put(n.look); n.home=n.p;
+      lo=std::min(lo,n.look.bulk), hi=std::max(hi,n.look.bulk);
+    }
+    for(int side=0;side<2;side++){
+      for(int f=0;f<12;f++){
+        game.advance(1.f/60);
+        for(int i=0;i<8;i++){ auto &n=life.npc[i]; auto &o=game.shown.npc[i]; o.id=6+i*9; o.pose=PK_NONE; o.p=n.p; o.look=n.lk; o.yaw=side?PI*.5f:PI; o.talk=o.cheer=o.react=0; }
+        View v; v.at=hero.p+vec3{3.2f,.90f,0}; v.eye=v.at+vec3{-6.4f,.25f,0}; v.fov=.62f;
+        viewmodel.up=0; fps.inside=false; game.draw(v,1.f/60,fb,w,h,1,false); done();
+      }
+      png(dir+"/builds"+std::to_string(side)+".png");
+    }
+    assert(hi-lo>.1f);  // the thin and the stout are both about
+    return 0;
+  }
   if(only=="faces"){  // six faces by day (0-5) and under the street lamps (6-11), looked at until the picture has settled
     R.shutter=0; quick=true;
     for(auto &n:life.npc) n.on=false;
@@ -104,7 +129,7 @@ int main(int argc, char **argv) {
       gEnv.hour=night?22.5f:15; step(20);
       Rng gen(270);
       for(int i=0;i<6;i++){
-        n.look=citizenLook(gen); n.lk=gWardrobe.put(n.look); n.home=n.p;
+        n.look=citizenLook(gen); if(getenv("BEARD")&&!n.look.fem) n.look.beard=1+i%2; n.lk=gWardrobe.put(n.look); n.home=n.p;
         for(int f=0;f<10;f++){
           game.advance(1.f/60);
           auto &o=game.shown.npc[0]; o.id=6; o.pose=PK_NONE; o.p=n.p; o.look=n.lk; o.yaw=PI; o.talk=o.cheer=o.react=0; o.gaze=.06f;
