@@ -10991,7 +10991,7 @@ struct Ragdoll {
   float flinchT = -1, bleedPoolT = 0, blood = 1, bleed = 0;
   // Shot, he does not drop at once: for poise seconds he staggers on planted feet, curls round the wound and sinks. tone: how much of his strength is left,
   // dieAt: when the last movement stops in somebody who will not get up. A shot in the head ends all of it.
-  float poise = 0, tone = 1, dieAt = 0, tall = 0, swing[2] = {}, wallD = 0;
+  float poise = 0, tone = 1, dieAt = 0, tall = 0, swing[2] = {}, wallD = 0, slipT = 0;  // slipT: when he slid off a wall
   vec3 wall;  // points away from a wall within a step of him, zero without one: he sinks down along it
   vec3 plant[2], lift[2];
   // How he goes down. BACK: reels backwards with his arms out, sits down and falls on his back. KNEES: doubles up, drops on his knees, stays there for
@@ -11062,8 +11062,8 @@ struct Ragdoll {
   // Against the wall: the trunk leans on it and slips down slowly, until he sits.
   void slump() {
     static const struct { int j; float gap; } T[] = {{J_CHEST, .16f}, {J_NECK, .15f}, {J_PELVIS, .20f}, {J_HIPL, .20f}, {J_HIPR, .20f}};
-    if (t > .9f && (p[J_CHEST].y - p[J_PELVIS].y < .20f || fabsf(dot(p[J_CHEST], wall) - wallD - .16f) > .30f)) {  // slipped off: from here on he just lies there
-      wall = {0, 0, 0};
+    if (t > .9f && (p[J_CHEST].y - p[J_PELVIS].y < .03f || fabsf(dot(p[J_CHEST], wall) - wallD - .16f) > .30f)) {  // slipped off: from here on he just lies there
+      wall = {0, 0, 0}, slipT = t;
       return;
     }
     const float k = smooth(.10f, .6f, t) * lerp(1.f, .22f, smooth(2.2f, 3.6f, t));  // once he sits he just stays leaning there: left alone he would fold over his legs and roll on over the head
@@ -11202,14 +11202,34 @@ struct Ragdoll {
         const float d = (p[l].y - p[l + 3].y - aside() * (l == J_SHL ? .30f : .24f)) * .10f * k;
         p[l].y -= d, q[l].y -= d, p[l + 3].y += d, q[l + 3].y += d;
       }
-    if (style != DIE_BACK && tone > .3f && blood > .05f)
-      for (int h : {(int)J_HAL, (int)J_HAR}) {
-        const int sh = h - 2;
-        const vec3 to{p[sh].x + go.x * .28f, W.ground(p[sh].x, p[sh].z, p[sh].y).y + .05f, p[sh].z + go.z * .28f};
-        vec3 d = to - p[h];
-        if (const float l = len(d); l > .4f) d *= .4f / l;
-        p[h] += d * (.05f * k), q[h] += d * (.03f * k);
-      }
+  }
+  // Whoever is awake looks where he will land: high up the arms row, close to the ground the hands go there first, elbows bent, and take the speed out
+  // of the trunk (after boris-bikes, src/ragdoll/fall.js, MIT).
+  void guard() {
+    if (t < down() || tone < .3f || blood < .05f || lies >= 6) return;
+    const vec3 v = (p[J_CHEST] - q[J_CHEST]) * 120.f;
+    const float h = p[J_CHEST].y - W.ground(p[J_CHEST].x, p[J_CHEST].z, p[J_CHEST].y).y, w = smooth(.3f, 1.4f, -v.y);
+    if (h < .20f || w <= 0) return;
+    const float s = (v.y + sqrtf(v.y * v.y + 22.4f * h)) / 11.2f, near_ = 1 - smooth(.45f, .75f, s), able = w * (shot ? .7f * std::min(1.f, tone) : 1.f);
+    vec3 r, u, f;
+    axes(r, u, f);
+    float held = 0;
+    for (int k = 0; k < 2; k++) {
+      const int sh = k ? J_SHR : J_SHL, ha = sh + 2;
+      if (shot && woundJ >= sh && woundJ <= ha) continue;
+      const float o = k ? 1.f : -1.f, beat = t * 9 + k * 2.4f + weak[0] * 6;
+      vec3 to = p[sh] + flat(v) * (std::min(s, .4f) * .45f) + norm(flat(r) + vec3{0, 0, 1e-4f}) * (o * .10f);
+      const float y = W.ground(to.x, to.z, p[sh].y).y + .04f;
+      to.y = y;
+      to = lerp(p[sh] + r * (o * .42f) + u * (.22f * sinf(beat)) + f * (.24f * cosf(beat)), to, near_);
+      vec3 d = to - p[ha];
+      if (const float l = len(d); l > .4f) d *= .4f / l;
+      p[ha] += d * (.075f * able), q[ha] += d * (.045f * able);
+      if (p[ha].y - y < .05f && len(p[ha] - p[sh]) > .20f) held += .5f * able;
+    }
+    if (held > 0)
+      for (int j : {(int)J_CHEST, (int)J_NECK, (int)J_HEAD, (int)J_SHL, (int)J_SHR})
+        if (const float vy = p[j].y - q[j].y; vy < 0) q[j].y += vy * (.09f * held);
   }
   // On the ground pain draws him together before the strength leaves him: over on his side, knees up, back bent round the wound. Two in three do so,
   // the others stay as they came down; a shot in the head leaves nothing to do it with.
@@ -11295,10 +11315,10 @@ struct Ragdoll {
     r = cross(f, u);
   }
   void muscles() {
-    const float since = std::max(0.f, t - down());
+    const float since = std::max(0.f, t - down()), lain = std::max(0.f, t - std::max(down(), slipT));  // lain: since nothing held him any more, be it his legs or a wall
     heap = false;
     const bool sits = len(wall) > .5f;
-    if (since > 6 && !sits) return;  // whoever bleeds to death against a wall leans there to the end
+    if (lain > 6 && !sits) return;  // whoever bleeds to death against a wall leans there to the end
     if (shot && len(wall) < .5f && style != DIE_KNEES && t < poise && t > poise - .03f && dot(p[J_CHEST] - p[J_PELVIS], ahead) > .09f)
       style = DIE_KNEES, go = ahead, kneel = .45f + .5f * weak[0];  // doubled up over the wound nobody falls on his back: down on his knees, then forwards
     if (t < down()) folded = kneel > 0 || (style != DIE_BACK && std::min(len(p[J_CHEST] - p[J_KNL]) / open_[0], len(p[J_CHEST] - p[J_KNR]) / open_[1]) < .86f);
@@ -11319,8 +11339,9 @@ struct Ragdoll {
     }
     if (sits) slump();
     else {
+      guard();
       curl();
-      if (shot && t > down()) sprawl(since);
+      if (shot && t > down()) sprawl(lain);
     }
     const float legs = (t > poise && (sits || t < down()) ? 0.f : .017f) * tone * expf(-since * 1.1f), arms = .015f * tone * expf(-since * .8f), neck = .036f * tone * expf(-since * .7f);
     vec3 r, u, f;
@@ -11328,7 +11349,7 @@ struct Ragdoll {
     if (shot)  // a leg without strength is heavy: it does not kick into the air when he lands
       for (int i : {(int)J_KNL, (int)J_KNR, (int)J_ANL, (int)J_ANR, (int)J_TOEL, (int)J_TOER})
         if (p[i].y > q[i].y && p[i].y > p[J_PELVIS].y + .02f) q[i].y = p[i].y;
-    if (since > .95f && !sits) {  // nobody limp stays on his knees: he tips over to his weaker side
+    if (const float since = lain; since > .95f && !sits) {  // nobody limp stays on his knees: he tips over to his weaker side
       float low = 1e9f;
       for (int i = 0; i < J_SOL; i++) low = std::min(low, p[i].y);
       if (p[J_PELVIS].y - low > .19f) {
@@ -11402,7 +11423,7 @@ struct Ragdoll {
         const vec3 d = p[i] - p[a];
         keep[i] = {dot(d, r), dot(d, u), dot(d, f)};
       }
-    soreT = -1, poise = kneel = 0, tone = 1, dieAt = 0, wall = {0, 0, 0};
+    soreT = -1, slipT = poise = kneel = 0, tone = 1, dieAt = 0, wall = {0, 0, 0};
     woundJ = J_CHEST, flinchT = -1, bleedPoolT = 0, blood = 1, bleed = 0;
     const float w = .5f + .5f * sinf(p[0].x * 37 + p[0].z * 53);  // no two fall alike: one knee gives way before the other
     weak[0] = .25f + .75f * w, weak[1] = 1.f - .75f * w;
@@ -11768,7 +11789,7 @@ struct Ragdoll {
       const float a0 = 1 - s_, c0 = 1 - k, push = (m - l) / (a0 * a0 + s_ * s_ + c0 * c0 + k * k);
       give(a, n * (push * a0)), give(b, n * (push * s_)), give(c, n * (-push * c0)), give(d, n * (-push * k));
     };
-    const float flat_ = shot && len(wall) < .5f ? smooth(folded ? .7f : .15f, folded ? 1.8f : 1.1f, t - down()) * (1 - act * smooth(.12f, .4f, blood)) * (aside() != 0 ? .35f : 1.f) * (1 - .75f * drawn) : 0;  // nobody dead stays folded up: hips and knees come open
+    const float flat_ = shot && len(wall) < .5f ? smooth(folded ? .7f : .15f, folded ? 1.8f : 1.1f, t - std::max(down(), slipT)) * (1 - act * smooth(.12f, .4f, blood)) * (aside() != 0 ? .35f : 1.f) * (1 - .75f * drawn) : 0;  // nobody dead stays folded up: hips and knees come open
     const float held = brace(), stoop = kneel > 0 && t > down() ? .9f * (1 - smooth(.5f, 1.f, t - down())) : 0;  // off his knees the trunk goes over in one piece
     for (int it = 0; it < 9; it++) {
       for (int i = 0; i < 33; i++) {

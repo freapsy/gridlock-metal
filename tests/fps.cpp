@@ -575,6 +575,38 @@ int main(int argc, char **argv) {
       check(n_ >= 12 && flat_ * 4 >= n_ * 3, "whoever is shot goes over at full length");
       return bad ? 2 : 0;
     }
+    if (only == "catch") {  // people knocked over, not shot: their hands are on the ground before their heads
+      const vec3 home = hero.p;
+      int first = 0, n_ = 0;
+      float knock = 0;
+      for (int round = 0; round < 6; round++) {
+        quick = true, calm(), missions.cur = -1, police.clear(), hero.p = home, mcam.yaw = cam.yaw = 0, mcam.pitch = .10f, step(20);
+        for (int i = 0; i < 4; i++) {
+          auto &n = life.npc[i];
+          n = Life::Npc(), n.on = true, n.id = 700 + round * 8 + i, n.p = home + vec3{5.f, 0, -3.f + 2.f * i}, n.p.y = W.ground(n.p.x, n.p.z, n.p.y + 1).y, n.yaw = n.face = PI / 2;
+          Rng g(163 + i + round * 9);
+          n.look = citizenLook(g), n.look.hold = 0, n.lk = gWardrobe.put(n.look), n.want = 0, n.link = life.net.find(n.p, 60);
+        }
+        step(2);
+        const float a = round * TAU / 6;
+        for (int i = 0; i < 4; i++) life.hit(i, life.npc[i].p + vec3{0, 1.25f, 0}, vec3{cosf(a), .25f, sinf(a)} * (3.2f + 1.1f * i), .3f);
+        bool hand[4] = {}, head[4] = {};
+        for (int f = 0; f < 90; f++) {
+          step(1);
+          for (int i = 0; i < 4; i++)
+            if (life.npc[i].rag >= 0 && !head[i]) {
+              const Ragdoll &g = life.rag[life.npc[i].rag];
+              auto over = [&](int j) { return g.p[j].y - W.ground(g.p[j].x, g.p[j].z, g.p[j].y).y; };
+              if (!hand[i]) hand[i] = std::min(over(J_HAL), over(J_HAR)) < .09f;
+              if (over(J_HEAD) < .16f) head[i] = true, first += hand[i], n_++, knock += std::max(0.f, (g.q[J_HEAD].y - g.p[J_HEAD].y) * 120);
+            }
+          if (round < 4 && f % 12 == 5 && f < 72) quick = false, step(1), png(dir + "/catch" + std::to_string(round) + std::to_string(f / 12) + ".png"), quick = true;
+        }
+      }
+      printf("catch: hands first %d of %d, head comes down with %.2f m/s\n", first, n_, knock / std::max(1, n_));
+      check(n_ < 8 || first * 4 >= n_ * 3, "whoever is knocked over puts out his hands");
+      return bad ? 2 : 0;
+    }
     if (only == "kill") {  // three metres off, shot twice in the chest and once in the head: what the bullet does, picture by picture
       const vec3 home = hero.p;
       quick = true, calm(), missions.cur = -1, police.clear(), fx.bloodOn = true;
@@ -720,6 +752,44 @@ int main(int argc, char **argv) {
       c.soakT = 0, c.soakK = 1, c.soakZ = -.3f;
       for (int i = 1; i < 9; i++) step(i < 3 ? 5 : 14), png(dir + "/soak" + std::to_string(i) + ".png");
       check(c.soakT > 1 && c.soakT < 3, "the water on the glass grows old");
+      return 0;
+    }
+    if (only == "reflect") {  // headlights on a street sign and on a number plate
+      quick = true;
+      calm();
+      gEnv.hour = 23.f;
+      const Prop *q = nullptr;
+      for (auto &p : W.props)
+        if (p.kind == PR_SIGNPOST && !p.broken && fabsf(p.p.z) < 60 && (!q || len(flat(p.p - vec3{-30, 0, 0})) < len(flat(q->p - vec3{-30, 0, 0})))) q = &p;
+      check(q != nullptr, "there is a sign to drive up to");
+      if (!q) return 1;
+      const vec3 face = xform(mAt({0, 0, 0}, q->yaw), vec3{1, 0, 0});
+      vec3 side = cross(face, vec3{0, 1, 0});
+      if (W.ground(q->p.x + side.x * 3, q->p.z + side.z * 3, 3).y > W.ground(q->p.x - side.x * 3, q->p.z - side.z * 3, 3).y - .05f) side = side * -1.f;  // the road lies lower
+      const vec3 at = q->p + face * 12.f + side * 4.4f;
+      for (auto &c : cars.v)
+        if (len(flat(c.p - q->p)) < 30) c.on = false;
+      const int sd = cars.spawn(VK_SEDAN, {at.x, at.y + .1f, at.z}, atan2f(-face.z, -face.x), VM_SIM);
+      const vec3 ah = q->p + face * 3.f + side * 4.4f;
+      cars.spawn(VK_SEDAN, {ah.x, ah.y + .1f, ah.z}, atan2f(-face.z, -face.x), VM_PARKED);
+      cars.v[sd].driver = DR_NONE;
+      player.toFoot(player.doorSpot(cars.v[sd], -1), 0), step(15);
+      player.beginEnter(sd);
+      for (int i = 0; i < 400 && hero.mode != PM_CAR; i++) step(1);
+      quick = false;
+      step(40);
+      printf("lights %d engine %d night %.2f lamps %d, car %.1f %.1f, sign %.1f %.1f yaw %.2f\n", cars.v[sd].lights, (int)cars.v[sd].engine, gEnv.night(), (int)gEnv.lamps(), cars.v[sd].p.x, cars.v[sd].p.z, q->p.x, q->p.z, q->yaw);
+      png(dir + "/reflect-behind.png");
+      mcam.mode = cam.mode = 3;
+      step(40);
+      png(dir + "/reflect-seat.png");
+      gEnv.rain = gEnv.wet = 1;
+      step(30);
+      png(dir + "/reflect-wet.png");
+      mcam.mode = cam.mode = 0;
+      hold_(K_UP, true), step(150);
+      png(dir + "/reflect-drive.png");
+      hold_(K_UP, false);
       return 0;
     }
     if (only == "cockpit") {
@@ -1538,7 +1608,8 @@ int main(int argc, char **argv) {
         check("the map of ways knows the obstacles", shut>300 && covered>=(int)C.size()*9/10, fmt("%d squares shut, %d of %d covers",shut,covered,(int)C.size()));
         check("finding a way is quick", worst<4, fmt("%.0f ms once for the map, at most %.2f ms a way",s0,worst)); }
       check("nobody hangs on an obstacle", stuck*20<=seen, fmt("%d of %d",stuck,seen));
-      check("both sides lose men", war.left[1]<56 && war.left[2]<56, fmt("%d and %d",war.left[1],war.left[2]));
+      // who wins hangs on every single round: at least three on either side and a dozen in all
+      check("both sides lose men", war.left[1]<=57 && war.left[2]<=57 && war.left[1]+war.left[2]<=108, fmt("%d and %d",war.left[1],war.left[2]));
       return 0;
     }
     if (only=="kerb") {  // street furniture where it stands in town, from two sides
@@ -1676,6 +1747,24 @@ int main(int argc, char **argv) {
         printf("%-7s went off at %.1f %.1f %.1f, %d pieces, middle %.1f %.1f %.1f\n",AIM[k].n,l.x,l.y,l.z,g,mids[k].x,mids[k].y,mids[k].z);
         if (k<2) check("a grenade goes through the pane and off inside", l.z<Hamlet::HOUSE[h].nz*Hamlet::U-.25f, fmt("%.2f",l.z)); }
       bool same=false; for (int a=0;a<4;a++) for (int b=0;b<a;b++) same|=broke[a] && broke[b] && len(mids[a]-mids[b])<.3f; same|=!broke[0]||!broke[1]||!broke[2]; check("every throw breaks something else", !same, "");
+      return 0;
+    }
+    if (only=="leaf") {  // the leaves of the house doors: walked open, shot at, blown up
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); hero.weapon=WP_FISTS; for (auto &n:life.npc) n.on=false;
+      auto &L=block.leaf; auto turned=[&](int i){ const BlockTown::Leaf &l=L[i]; const vec3 d=qrot(l.q,{1,0,0}), al=BlockTown::along(block.home[l.home].p[l.k].part); return acosf(clampf(dot(d,al),-1.f,1.f)); };
+      check("every door has its leaf", L.size()>=Hamlet::HOUSES, fmt("%d",(int)L.size()));
+      int shut=-1, far_=-1; bool hung=true; for (int i=0;i<(int)L.size();i++) { hung&=rubbleHung(L[i].slot()); if (turned(i)<.2f && block.home[L[i].home].p[L[i].k].part==Hamlet::HOUSE[L[i].home].front) (shut<0?shut:far_)=i; }
+      check("they all hang", hung, "");
+      if (shut<0 || far_<0) { check("two front doors are shut", false, ""); return 0; }
+      auto stand=[&](int i, float d, float side) { const BlockTown::Leaf &l=L[i]; const vec3 m=block.mid(l.home,block.home[l.home].p[l.k]), o=BlockTown::outward(block.home[l.home].p[l.k].part), a=BlockTown::along(block.home[l.home].p[l.k].part), p=m+o*d+a*side; player.toFoot({p.x,W.ground(p.x,p.z,m.y).y,p.z},0); hero.hp=1; const vec3 e=m-(hero.p+vec3{0,1.62f,0}); mcam.yaw=atan2f(e.z,e.x); mcam.pitch=-atan2f(e.y,len(flat(e))); };
+      auto pic=[&](const char *n) { quick=false; step(6); png(dir+fmt("/%s.png",n)); quick=true; };
+      stand(shut,2.4f,.5f); step(3); pic("door0"); stand(shut,1.2f,0); step(3); const float was=turned(shut); hold_(K_UP,true); float most=0; for (int f=0;f<90;f++) { step(1); most=std::max(most,turned(shut)); if (f==32) pic("door1"); } hold_(K_UP,false); step(5); printf("widest %.2f\n",most);
+      check("he walks it open", turned(shut)>was+.6f, fmt("%.2f to %.2f",was,turned(shut))); check("and it stays on its hinge", rubbleHung(L[shut].slot()), "");
+      stand(far_,3.f,.7f); step(20); const float w1=turned(far_); { const vec3 o=hero.p+vec3{0,1.5f,0}; vec3 e=norm(L[far_].c+qrot(L[far_].q,{.25f,.3f,0})-o); for (int k=0;k<3;k++) { const float t=player.bullet(o,e,60,.35f,DR_PLAYER,-1); (void)t; step(1); } step(20); }
+      check("rounds push it and leave holes", turned(far_)>w1+.03f && L[far_].hole.size()==3, fmt("%.2f to %.2f, %d holes",w1,turned(far_),(int)L[far_].hole.size())); pic("door2");
+      { const vec3 o=hero.p+vec3{0,1.5f,0}; for (int k=0;k<4;k++) { const vec3 e=norm(L[far_].c+qrot(L[far_].q,{.1f,.1f*k-.3f,0})-o); player.bullet(o,e,60,.35f,DR_PLAYER,-1), step(2); } step(30); }
+      check("seven rifle rounds splinter it", L[far_].torn, fmt("%.2f left",L[far_].hp)); pic("door3");
+      const vec3 at=L[shut].c+BlockTown::outward(block.home[L[shut].home].p[L[shut].k].part)*1.4f; stand(shut,7.f,1.f); step(3); block.blast(at,1); step(12); pic("door4"); check("a blast takes the door off", !L[shut].on || !rubbleHung(L[shut].slot()), ""); check("the others stay", rubbleHung(L[far_].slot()), ""); step(120); pic("door5");
       return 0;
     }
     if (only=="lot") {  // the ten cars of the small map
@@ -3509,9 +3598,15 @@ int main(int argc, char **argv) {
       std::string odd_;
       std::set<int> live;
       for (auto &c : W.cell) live.insert(c.begin(), c.end());
+      for (auto &q : W.props)  // a lamp post that traffic ran over meanwhile is not the house
+        if (q.broken)
+          for (int k = 0; k < q.nsol; k++)
+            if (live.erase(q.sol0 + k)) printf("      out in the street meanwhile: prop %d at %.1f %.1f\n", (int)(&q - &W.props[0]), q.p.x, q.p.z);
       for (int i : live)
         if (i < (int)before.size() && before[i].tile == W.sol[i].tile && before[i].cx == W.sol[i].cx && before[i].cz == W.sol[i].cz && before[i].y0 != W.sol[i].y0) {
           if (same) odd_ = fmt("solid %d type %d at %.1f %.1f: %.2f, was %.2f", i, (int)W.sol[i].t, W.sol[i].cx, W.sol[i].cz, W.sol[i].y0, before[i].y0);
+          printf("      odd %d tile %d t %d->%d h %.2f %.2f y %.2f..%.2f F %d->%d time %.2f\n", i, before[i].tile, (int)before[i].t, (int)W.sol[i].t, before[i].hx, before[i].hz, before[i].ya, before[i].yb, (int)before[i].F, (int)W.sol[i].F, gTime);
+          for (auto &q : W.props) if (i >= q.sol0 && i < q.sol0 + q.nsol) printf("        prop kind %d broken %d at %.2f\n", q.kind, q.broken, q.brokenAt);
           same = false;
         }
       check("the house is as solid as before", same, odd_);

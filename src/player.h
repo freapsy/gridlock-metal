@@ -2027,6 +2027,7 @@ struct Player {
     fx.add(o + d * .6f, d * 260, std::min(L / 260, .3f), .0045f, .003f, {8, 6, 3}, .9f, Fx::SPARK, 0);
     if (me) return t;
     if (iron >= 0) return war.shot(iron, at, d, dmg, by == DR_PLAYER), t;
+    if (gBlock) blockThrough(o, d, t, dmg);
     if (gBlock && sol >= 0 && car < 0 && npc < 0 && crew < 0 && boat < 0) blockShot(sol, at, d, dmg);
     if (boat >= 0) {
       crafts.hurt(boat, dmg * .16f);

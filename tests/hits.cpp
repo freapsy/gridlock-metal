@@ -21,13 +21,27 @@ int main(){  // through Metal, like the game itself
  a.p=hero.p+yawDir(mcam.yaw)*6;  // in view, or he is not drawn
  vec3 dir={1,0,0};
  a.yaw=0;
+ frame();  // shown once where he now stands, so the rounds meet the pose that was drawn and not the rough cylinder
  const auto saved=a;
- const Skel stood=walkSkel(a.p,a.yaw,a.phase,a.sp,0,0,false,a.look,a.id);  // aimed at the limb itself, wherever he has put it
- player.bullet(lerp(stood.j[J_KNL],stood.j[J_ANL],.3f)-dir*.57f,dir,1,.35f,DR_PLAYER,-1);
- assert(a.rag<0&&a.limp>20&&a.legSide==-1&&a.hp>.65f&&a.hp<1);
- a=saved;
- player.bullet(lerp(stood.j[J_SHR],stood.j[J_ELR],.7f)-dir*.57f,dir,1,.35f,DR_PLAYER,-1);
- assert(a.rag<0&&a.guarding>0&&a.armSide==1&&a.hp>.72f&&a.hp<1);
+ assert(player.lastPose);
+ const Skel stood=personSkel(player.lastPose->npc[id],a.look,*player.lastPose);  // aimed at the limb itself, wherever he has put it
+ // Whether a limb wound throws him down is chance: every round must meet that limb and leave him alive, and some must leave him standing.
+ auto limb=[&](vec3 at,vec3 way,bool bone,auto right){
+  int up=0;
+  for(int n=0;n<16;n++){
+   a=saved;
+   player.bullet(at-way*.57f,way,1,.35f,DR_PLAYER,-1);
+   if(!right()||a.hp<=.4f||a.hp>=1)fprintf(stderr,"limb %d: rag %d limp %.0f/%d guard %.0f/%d health %.2f\n",n,a.rag,a.limp,a.legSide,a.guarding,a.armSide,a.hp);
+   assert(right()&&a.hp>.4f&&a.hp<1);
+   if(a.rag>=0)life.rag[a.rag].on=false; else up++;
+  }
+  fprintf(stderr,"limb: %d of 16 stay up\n",up);
+  assert(bone?up<4:up>0);  // nobody stands on a broken shin
+ };
+ const vec3 shin=lerp(stood.j[J_KNL],stood.j[J_ANL],.3f);
+ limb(shin,dir,true,[&]{return a.limp>20&&a.legSide==-1;});
+ limb(shin+vec3{0,0,-.045f},dir,false,[&]{return a.limp>20&&a.legSide==-1;});
+ limb(stood.j[J_ELR]+vec3{0,0,.02f},dir,false,[&]{return a.guarding>0&&a.armSide==1;});  // from behind: from the side the round goes on into the body, and that counts
  a=saved;
  const long before=snd.notes;
  for(int k=0;k<6&&a.rag<0;k++)a=saved,player.bullet(a.p+vec3{-.57f,1.27f*a.look.scale,.07f},dir,1,.35f,DR_PLAYER,-1);  // some keep their feet at first

@@ -12662,7 +12662,3873 @@ static void dsStackDown(MB &m) { dsChimneyFallen(m, 3); }
 static void dsCouch(MB &m) { dsCouchBurst(m, 3); }
 static void dsIcebox(MB &m) { dsFridgeWreck(m, 3); }
 static void dsTubLeft(MB &m) { dsBathWreck(m, 3); }
+static void dsRockShelf(MB &m, int seed) {
+    const mat4 X0 = m.X;
+    Rng r(seed);
+
+    auto mixCol = [](float t) -> int {
+        t = clampf(t, 0.0f, 1.0f);
+        int cr = (int)lerp(117.0f, 154.0f, t);
+        int cg = (int)lerp(98.0f, 132.0f, t);
+        int cb = (int)lerp(76.0f, 104.0f, t);
+        return (cr << 16) | (cg << 8) | cb;
+    };
+
+    auto clampWorld = [](vec3 &p) {
+        p.x = clampf(p.x, -1.60f, 1.60f);
+        p.y = clampf(p.y, -0.20f, 0.70f);
+        p.z = clampf(p.z, -0.70f, 0.70f);
+    };
+
+    const float shelfBend = r.r(-0.07f, 0.07f);
+    const float shelfSkew = r.r(-0.05f, 0.05f);
+    const float fx[3] = {
+        r.r(-0.92f, -0.50f),
+        r.r(-0.18f, 0.22f),
+        r.r(0.48f, 0.96f)
+    };
+    const float fw[3] = {
+        r.r(0.11f, 0.17f),
+        r.r(0.10f, 0.16f),
+        r.r(0.11f, 0.17f)
+    };
+
+    struct Stratum {
+        float cx, cz, hx, hz;
+        float yBot, yTop;
+        float dipX, dipZ;
+        float bevelW, bevelH;
+        float footInset, midOffset;
+        float notchAmp, cornerRound, bumpAmp;
+        float bend, skew;
+        float colT, rough;
+        int nx, nz, sideRings;
+        bool flatBottom, bottomCap, worldClamp, endTaper;
+    };
+
+    auto addStratum = [&](const Stratum &st) {
+        m.st = S(mixCol(st.colT), M_ROCK, clampf(st.rough, 0.80f, 0.97f), 0.0f, 0.0f);
+        const int nx = st.nx;
+        const int nz = st.nz;
+        const int stride = nx + 1;
+        const float ph1 = r.r(0.0f, TAU);
+        const float ph2 = r.r(0.0f, TAU);
+        const float ph3 = r.r(0.0f, TAU);
+        const float fDepth = r.r(0.04f, 0.09f) * st.notchAmp;
+        const float bDepth = r.r(0.02f, 0.05f) * st.notchAmp;
+
+        std::vector<vec3> top((size_t)(nx + 1) * (nz + 1));
+        std::vector<float> botY((size_t)(nx + 1) * (nz + 1));
+
+        for (int iz = 0; iz <= nz; ++iz) {
+            const float v = -1.0f + 2.0f * (float)iz / (float)nz;
+            const float v2 = v * v;
+            for (int ix = 0; ix <= nx; ++ix) {
+                const float u = -1.0f + 2.0f * (float)ix / (float)nx;
+                const float u2 = u * u;
+                const float u4 = u2 * u2;
+
+                float x = st.cx + u * st.hx * (1.0f - 0.12f * v2);
+                float z = st.cz + v * st.hz * (1.0f - st.cornerRound * u4);
+                z += st.bend * (1.0f - u2) + st.skew * u;
+
+                float wFront = 0.0f;
+                if (v > 0.25f) {
+                    float fW = (v - 0.25f) / 0.75f;
+                    wFront = std::sin(u * 4.3f + ph1) * 0.032f * st.notchAmp
+                           + std::sin(u * 11.2f + ph2) * 0.016f * st.notchAmp;
+                    for (int k = 0; k < 3; ++k) {
+                        float d = std::fabs(x - fx[k]);
+                        if (d < fw[k]) {
+                            float n = 1.0f - d / fw[k];
+                            wFront -= n * n * fDepth * (0.75f + 0.25f * st.notchAmp);
+                        }
+                    }
+                    z += wFront * fW;
+                } else if (v < -0.25f) {
+                    float bW = (-0.25f - v) / 0.75f;
+                    float wBack = std::sin(u * 3.7f + ph3) * 0.028f * st.notchAmp
+                                + std::cos(u * 8.1f + ph1) * bDepth * 0.45f;
+                    z -= wBack * bW;
+                }
+
+                if (u2 > 0.65f) {
+                    float eW = (u2 - 0.65f) / 0.35f;
+                    x += std::sin(v * 3.1f + ph2) * 0.022f * st.notchAmp * eW;
+                }
+
+                float lx = x - st.cx;
+                float lz = z - st.cz;
+                float bump = std::sin(x * 3.8f + ph1) * std::cos(z * 5.2f + ph2) * st.bumpAmp
+                           + std::sin(x * 8.5f - z * 7.3f + ph3) * st.bumpAmp * 0.38f;
+                if (v > 0.75f) bump -= 0.008f;
+
+                float yT = st.yTop + lx * st.dipX + lz * st.dipZ + bump;
+                if (st.endTaper) {
+                    yT -= 0.095f * u4;
+                }
+
+                float yB = st.flatBottom
+                    ? st.yBot
+                    : (st.yBot + lx * st.dipX * 0.85f + lz * st.dipZ * 0.85f);
+                if (yT < yB + 0.032f) yT = yB + 0.032f;
+
+                vec3 p{x, yT, z};
+                if (st.worldClamp) {
+                    clampWorld(p);
+                    yB = clampf(yB, -0.20f, p.y - 0.028f);
+                }
+                const size_t idx = (size_t)iz * stride + ix;
+                top[idx] = p;
+                botY[idx] = yB;
+            }
+        }
+
+        // Top surface (CCW seen from +Y)
+        for (int iz = 0; iz < nz; ++iz) {
+            for (int ix = 0; ix < nx; ++ix) {
+                const size_t i00 = (size_t)iz * stride + ix;
+                const size_t i10 = i00 + 1;
+                const size_t i01 = i00 + stride;
+                const size_t i11 = i01 + 1;
+                m.quad(top[i00], top[i01], top[i11], top[i10]);
+            }
+        }
+
+        // CCW perimeter loop seen from +Y: front -> right -> back -> left
+        std::vector<int> pIdx;
+        pIdx.reserve((size_t)(2 * (nx + nz)));
+        for (int ix = 0; ix <= nx; ++ix) pIdx.push_back(nz * stride + ix);
+        for (int iz = nz - 1; iz >= 0; --iz) pIdx.push_back(iz * stride + nx);
+        for (int ix = nx - 1; ix >= 0; --ix) pIdx.push_back(ix);
+        for (int iz = 1; iz < nz; ++iz) pIdx.push_back(iz * stride);
+
+        const int N = (int)pIdx.size();
+        std::vector<vec2> outN((size_t)N);
+        for (int i = 0; i < N; ++i) {
+            const vec3 &a = top[pIdx[(i + N - 1) % N]];
+            const vec3 &b = top[pIdx[(i + 1) % N]];
+            float dx = b.x - a.x;
+            float dz = b.z - a.z;
+            float L = std::sqrt(dx * dx + dz * dz);
+            if (L > 1e-5f) {
+                outN[i] = vec2{-dz / L, dx / L};
+            } else {
+                outN[i] = vec2{0.0f, 1.0f};
+            }
+        }
+
+        const int R = st.sideRings; // 2 or 3 vertical bands -> R+1 rings
+        std::vector<std::vector<vec3>> rings((size_t)(R + 1), std::vector<vec3>((size_t)N));
+        for (int i = 0; i < N; ++i) {
+            const vec3 tp = top[pIdx[i]];
+            const float by = botY[pIdx[i]];
+            const float h = std::max(0.028f, tp.y - by);
+            const vec2 nm = outN[i];
+            const float jit = std::sin((float)i * 2.13f + ph2) * 0.012f * st.notchAmp;
+            const float jit2 = std::cos((float)i * 3.47f + ph1) * 0.010f * st.notchAmp;
+
+            rings[R][i] = tp; // top lip ring
+            if (R == 3) {
+                float oLip = st.bevelW + jit * 0.5f;
+                float oMid = st.bevelW + st.midOffset + jit2;
+                float oBot = st.footInset + jit * 0.7f;
+                rings[2][i] = vec3{tp.x + nm.x * oLip, tp.y - std::min(st.bevelH, h * 0.28f), tp.z + nm.y * oLip};
+                rings[1][i] = vec3{tp.x + nm.x * oMid, by + h * 0.44f, tp.z + nm.y * oMid};
+                rings[0][i] = vec3{tp.x + nm.x * oBot, by, tp.z + nm.y * oBot};
+            } else {
+                float oMid = st.bevelW + st.midOffset * 0.6f + jit * 0.6f;
+                float oBot = st.footInset + jit2 * 0.6f;
+                rings[1][i] = vec3{tp.x + nm.x * oMid, tp.y - std::min(st.bevelH, h * 0.34f), tp.z + nm.y * oMid};
+                rings[0][i] = vec3{tp.x + nm.x * oBot, by, tp.z + nm.y * oBot};
+            }
+
+            if (st.worldClamp) {
+                for (int k = 0; k < R; ++k) clampWorld(rings[k][i]);
+            }
+        }
+
+        for (int k = 0; k < R; ++k) {
+            for (int i = 0; i < N; ++i) {
+                int j = (i + 1) % N;
+                m.quad(rings[k][i], rings[k][j], rings[k + 1][j], rings[k + 1][i]);
+            }
+        }
+
+        if (st.bottomCap) {
+            std::vector<vec3> bot((size_t)(nx + 1) * (nz + 1));
+            for (int iz = 0; iz <= nz; ++iz) {
+                for (int ix = 0; ix <= nx; ++ix) {
+                    const size_t idx = (size_t)iz * stride + ix;
+                    bot[idx] = vec3{top[idx].x, botY[idx], top[idx].z};
+                }
+            }
+            for (int i = 0; i < N; ++i) {
+                bot[pIdx[i]] = rings[0][i];
+            }
+            for (int iz = 0; iz < nz; ++iz) {
+                for (int ix = 0; ix < nx; ++ix) {
+                    const size_t i00 = (size_t)iz * stride + ix;
+                    const size_t i10 = i00 + 1;
+                    const size_t i01 = i00 + stride;
+                    const size_t i11 = i01 + 1;
+                    m.quad(bot[i00], bot[i10], bot[i11], bot[i01]);
+                }
+            }
+        }
+    };
+
+    auto addChip = [&](vec3 pos, float rx, float rz, float h, float yaw, float pitch, float roll, float colT) {
+        const float rMax = std::sqrt(rx * rx + rz * rz + h * h * 0.25f);
+        pos.x = clampf(pos.x, -1.58f + rMax, 1.58f - rMax);
+        pos.z = clampf(pos.z, -0.68f + rMax, 0.68f - rMax);
+        pos.y = clampf(pos.y, -0.18f + rMax, 0.68f - rMax);
+
+        m.st = S(mixCol(colT), M_ROCK, r.r(0.84f, 0.96f), 0.0f, 0.0f);
+        m.X = X0 * mTrans(pos) * mQuat(qaxis(vec3{0.0f, 1.0f, 0.0f}, yaw))
+                 * mQuat(qaxis(vec3{1.0f, 0.0f, 0.0f}, pitch))
+                 * mQuat(qaxis(vec3{0.0f, 0.0f, 1.0f}, roll));
+
+        vec3 ring[3][8];
+        for (int i = 0; i < 8; ++i) {
+            float a = (float)i * (TAU / 8.0f) + r.r(-0.18f, 0.18f);
+            float s = r.r(0.74f, 1.0f);
+            float bx = std::sin(a) * rx * s;
+            float bz = std::cos(a) * rz * s;
+            float yTop = h * r.r(0.36f, 0.52f);
+            float yBot = -h * r.r(0.42f, 0.54f);
+            float mSc = r.r(0.95f, 1.06f);
+            float tSc = r.r(0.72f, 0.88f);
+            float bSc = r.r(0.78f, 0.92f);
+            ring[0][i] = vec3{bx * bSc, yBot, bz * bSc};
+            ring[1][i] = vec3{bx * mSc, h * r.r(-0.08f, 0.12f), bz * mSc};
+            ring[2][i] = vec3{bx * tSc, yTop, bz * tSc};
+        }
+        for (int k = 0; k < 2; ++k) {
+            for (int i = 0; i < 8; ++i) {
+                int j = (i + 1) % 8;
+                m.quad(ring[k][i], ring[k][j], ring[k + 1][j], ring[k + 1][i]);
+            }
+        }
+        m.quad(ring[2][0], ring[2][1], ring[2][2], ring[2][3]);
+        m.quad(ring[2][0], ring[2][3], ring[2][4], ring[2][5]);
+        m.quad(ring[2][0], ring[2][5], ring[2][6], ring[2][7]);
+        m.quad(ring[0][0], ring[0][3], ring[0][2], ring[0][1]);
+        m.quad(ring[0][0], ring[0][5], ring[0][4], ring[0][3]);
+        m.quad(ring[0][0], ring[0][7], ring[0][6], ring[0][5]);
+        m.X = X0;
+    };
+
+    // Main stratified sandstone shelf (anchored 0.20 m below Y=0)
+    const float dipX = r.r(-0.025f, 0.025f);
+    addStratum({0.00f, -0.11f, 1.55f, 0.55f, -0.20f, 0.10f, dipX, 0.14f, 0.032f, 0.038f, 0.025f, 0.015f, 1.0f, 0.38f, 0.020f, shelfBend, shelfSkew, 0.20f, 0.94f, 16, 5, 2, true, false, true, true});
+    addStratum({-0.02f, -0.11f, 1.41f, 0.47f, -0.02f, 0.19f, dipX, 0.15f, 0.020f, 0.025f, -0.018f, -0.010f, 0.9f, 0.36f, 0.014f, shelfBend, shelfSkew, 0.07f, 0.96f, 14, 4, 2, false, false, true, true});
+    addStratum({0.02f, -0.08f, 1.34f, 0.49f, 0.08f, 0.31f, dipX, 0.16f, 0.034f, 0.030f, -0.015f, 0.018f, 1.25f, 0.33f, 0.020f, shelfBend, shelfSkew, 0.64f, 0.87f, 15, 5, 3, false, false, true, true});
+    addStratum({-0.05f, -0.10f, 1.12f, 0.40f, 0.18f, 0.39f, dipX, 0.16f, 0.018f, 0.022f, -0.020f, -0.010f, 0.95f, 0.34f, 0.012f, shelfBend * 0.9f, shelfSkew, 0.11f, 0.95f, 12, 4, 2, false, false, true, false});
+
+    // Upper split shelf (orthogonal vertical joint crack around x = 0.19)
+    addStratum({-0.43f, -0.06f, 0.60f, 0.40f, 0.27f, 0.49f, dipX + 0.012f, 0.17f, 0.030f, 0.028f, -0.010f, 0.016f, 1.15f, 0.28f, 0.018f, shelfBend * 0.5f, shelfSkew * 0.5f, 0.78f, 0.85f, 10, 4, 3, false, false, true, false});
+    addStratum({0.59f, -0.06f, 0.38f, 0.38f, 0.27f, 0.46f, dipX - 0.018f, 0.16f, 0.028f, 0.026f, -0.012f, 0.014f, 1.10f, 0.30f, 0.017f, shelfBend * 0.4f, shelfSkew * 0.4f, 0.68f, 0.88f, 9, 4, 3, false, false, true, false});
+
+    // Thin dark bedding seam under the main crown cap
+    addStratum({-0.34f, -0.07f, 0.44f, 0.32f, 0.41f, 0.55f, dipX, 0.15f, 0.016f, 0.018f, -0.018f, -0.008f, 0.85f, 0.30f, 0.010f, shelfBend * 0.3f, 0.0f, 0.12f, 0.95f, 9, 3, 2, false, false, true, false});
+
+    // Crown cap slab (reaches ~0.69 m above sand) & east shoulder cap
+    addStratum({-0.35f, -0.05f, 0.40f, 0.33f, 0.48f, 0.635f, dipX + 0.010f, 0.16f, 0.026f, 0.024f, -0.006f, 0.012f, 1.05f, 0.30f, 0.015f, shelfBend * 0.3f, 0.0f, 0.92f, 0.83f, 10, 4, 3, false, false, true, false});
+    addStratum({0.57f, -0.06f, 0.29f, 0.29f, 0.39f, 0.54f, dipX - 0.012f, 0.16f, 0.022f, 0.022f, -0.008f, 0.010f, 0.95f, 0.32f, 0.014f, shelfBend * 0.2f, 0.0f, 0.84f, 0.84f, 7, 3, 3, false, false, true, false});
+
+    // Low outer flanking sandstone wings emerging from the sand
+    addStratum({-1.21f, -0.12f, 0.32f, 0.35f, -0.19f, 0.22f, 0.07f, 0.14f, 0.024f, 0.026f, 0.015f, 0.010f, 0.9f, 0.38f, 0.016f, shelfBend * 0.3f, 0.0f, 0.49f, 0.90f, 7, 3, 2, true, false, true, true});
+    addStratum({1.26f, -0.10f, 0.29f, 0.31f, -0.19f, 0.20f, -0.08f, 0.13f, 0.022f, 0.024f, 0.015f, 0.008f, 0.85f, 0.40f, 0.015f, shelfBend * 0.3f, 0.0f, 0.43f, 0.91f, 7, 3, 2, true, false, true, true});
+
+    // Back-slope secondary rock ribs for 360-degree silhouette detail
+    addStratum({-0.55f, -0.45f, 0.38f, 0.18f, -0.18f, 0.16f, 0.03f, 0.14f, 0.020f, 0.020f, 0.012f, 0.008f, 0.8f, 0.40f, 0.012f, 0.0f, 0.0f, 0.34f, 0.92f, 6, 2, 2, true, false, true, true});
+    addStratum({0.48f, -0.44f, 0.32f, 0.17f, -0.18f, 0.15f, -0.03f, 0.14f, 0.018f, 0.020f, 0.012f, 0.008f, 0.8f, 0.40f, 0.012f, 0.0f, 0.0f, 0.30f, 0.93f, 6, 2, 2, true, false, true, true});
+
+    // Partially spalled wedges clinging right to the fractured front face (+Z)
+    for (int i = 0; i < 4; ++i) {
+        float wx = (i < 3) ? (fx[i] + r.r(-0.10f, 0.10f)) : r.r(-1.18f, 1.10f);
+        float wz = r.r(0.30f, 0.39f);
+        float hw = r.r(0.11f, 0.19f);
+        float hd = r.r(0.06f, 0.09f);
+        float wy = r.r(0.14f, 0.25f);
+        m.X = X0 * mTrans(vec3{wx, wy, wz})
+                 * mQuat(qaxis(vec3{0.0f, 1.0f, 0.0f}, r.r(-0.22f, 0.22f)))
+                 * mQuat(qaxis(vec3{1.0f, 0.0f, 0.0f}, r.r(0.12f, 0.30f)));
+        addStratum({0.0f, 0.0f, hw, hd, -0.16f, r.r(0.04f, 0.12f), 0.0f, 0.05f, 0.014f, 0.016f, -0.008f, 0.006f, 0.7f, 0.28f, 0.008f, 0.0f, 0.0f, r.r(0.50f, 0.86f), r.r(0.84f, 0.92f), 4, 2, 2, true, true, false, false});
+        m.X = X0;
+    }
+
+    // Detached tilted spalled sandstone slabs resting in front of the fracture notches
+    const float slabX[7] = {
+        fx[0] + r.r(-0.08f, 0.08f),
+        fx[1] + r.r(-0.09f, 0.09f),
+        fx[2] + r.r(-0.08f, 0.08f),
+        r.r(-1.26f, -0.96f),
+        r.r(-0.46f, -0.24f),
+        r.r(0.24f, 0.44f),
+        r.r(0.98f, 1.24f)
+    };
+    for (int i = 0; i < 7; ++i) {
+        float hx = r.r(0.10f, 0.21f);
+        float hz = r.r(0.065f, 0.105f);
+        float th = r.r(0.055f, 0.095f);
+        float yaw = r.r(-0.42f, 0.42f);
+        float tiltX = r.r(0.18f, 0.42f);
+        float tiltZ = r.r(-0.14f, 0.14f);
+        float maxZOff = hz * std::cos(tiltX) + th * 0.5f * std::sin(tiltX) + hx * std::fabs(std::sin(yaw)) * 0.6f;
+        float zCenter = clampf(r.r(0.41f, 0.53f), 0.39f, 0.67f - maxZOff);
+        float xCenter = clampf(slabX[i], -1.55f + hx, 1.55f - hx);
+        float yCenter = r.r(0.00f, 0.032f);
+
+        m.X = X0 * mTrans(vec3{xCenter, yCenter, zCenter})
+                 * mQuat(qaxis(vec3{0.0f, 1.0f, 0.0f}, yaw))
+                 * mQuat(qaxis(vec3{1.0f, 0.0f, 0.0f}, tiltX))
+                 * mQuat(qaxis(vec3{0.0f, 0.0f, 1.0f}, tiltZ));
+        addStratum({0.0f, 0.0f, hx, hz, -th * 0.62f, th * 0.50f, r.r(-0.04f, 0.04f), r.r(-0.04f, 0.04f), 0.012f, 0.014f, -0.008f, 0.005f, 0.8f, 0.24f, 0.006f, 0.0f, 0.0f, r.r(0.44f, 0.90f), r.r(0.84f, 0.94f), 5, 2, 2, true, true, false, false});
+        m.X = X0;
+    }
+
+    // Angular broken sandstone scree chips (front talus + sparse sides/back)
+    for (int i = 0; i < 16; ++i) {
+        vec3 p;
+        if (i < 11) {
+            p.x = (i < 3) ? (fx[i] + r.r(-0.18f, 0.18f)) : r.r(-1.38f, 1.38f);
+            p.z = r.r(0.36f, 0.62f);
+        } else if (i < 14) {
+            float side = (i % 2 == 0) ? -1.0f : 1.0f;
+            p.x = side * r.r(1.24f, 1.50f);
+            p.z = r.r(-0.26f, 0.34f);
+        } else {
+            p.x = r.r(-0.95f, 0.95f);
+            p.z = r.r(-0.62f, -0.50f);
+        }
+        float rx = r.r(0.036f, 0.082f);
+        float rz = r.r(0.030f, 0.068f);
+        float hh = r.r(0.026f, 0.056f);
+        p.y = hh * r.r(0.02f, 0.24f);
+        addChip(p, rx, rz, hh, r.r(0.0f, TAU), r.r(-0.30f, 0.30f), r.r(-0.28f, 0.28f), r.r(0.10f, 0.92f));
+    }
+
+    // Smooth wind-rounded sandstone pebbles/cobbles grounded in sand
+    for (int i = 0; i < 10; ++i) {
+        float rx = r.r(0.028f, 0.062f);
+        float rz = r.r(0.024f, 0.054f);
+        float ry = r.r(0.016f, 0.036f);
+        float rMax = std::max(rx, rz);
+        vec3 p;
+        if (i < 7) {
+            p.x = r.r(-1.34f, 1.34f);
+            p.z = clampf(r.r(0.40f, 0.64f), 0.38f, 0.67f - rMax);
+        } else {
+            p.x = r.r(-1.05f, 1.05f);
+            p.z = clampf(r.r(-0.63f, -0.52f), -0.67f + rMax, -0.48f);
+        }
+        p.x = clampf(p.x, -1.56f + rMax, 1.56f - rMax);
+        p.y = ry * r.r(0.12f, 0.36f);
+
+        m.st = S(mixCol(r.r(0.18f, 0.88f)), M_ROCK, r.r(0.84f, 0.96f), 0.0f, 0.0f);
+        m.X = X0 * mTrans(p) * mQuat(qaxis(vec3{0.0f, 1.0f, 0.0f}, r.r(0.0f, TAU)))
+                 * mQuat(qaxis(vec3{1.0f, 0.0f, 0.0f}, r.r(-0.20f, 0.20f)));
+        m.ball(vec3{0.0f, 0.0f, 0.0f}, vec3{rx, ry, rz}, 8, 5);
+        m.X = X0;
+    }
+
+    m.X = X0;
+}
+
+static void dsDryGrass(MB &m, int seed) {
+    const mat4 X0 = m.X;
+    Rng r(seed);
+
+    auto makeCol = [](float mixT, float shade) -> int {
+        const float cr = clampf(lerp(125.0f, 184.0f, mixT) * shade, 0.0f, 255.0f);
+        const float cg = clampf(lerp(127.0f, 162.0f, mixT) * shade, 0.0f, 255.0f);
+        const float cb = clampf(lerp(78.0f, 106.0f, mixT) * shade, 0.0f, 255.0f);
+        return ((int)cr << 16) | ((int)cg << 8) | (int)cb;
+    };
+
+    struct SubClump { float x, z; };
+    const int nClumps = 4;
+    SubClump clumps[nClumps];
+    clumps[0] = {r.r(-0.025f, 0.025f), r.r(-0.025f, 0.025f)};
+    const float clumpBaseAz = r.r(0.0f, TAU);
+    for (int c = 1; c < nClumps; ++c) {
+        const float ca = clumpBaseAz + (float)(c - 1) * (TAU / 3.0f) + r.r(-0.45f, 0.45f);
+        const float cd = r.r(0.052f, 0.092f);
+        clumps[c] = {std::cos(ca) * cd, std::sin(ca) * cd};
+    }
+
+    const float windAz = r.r(0.0f, TAU);
+    const vec3 windDir = {std::cos(windAz), 0.0f, std::sin(windAz)};
+    const float windPull = r.r(0.035f, 0.085f);
+
+    const int tierCount[3] = {56, 72, 52};
+    const int tierSegs[3] = {4, 5, 5};
+    const float maxR = 0.440f;
+    const float maxY = 0.596f;
+    int seedHeadsUsed = 0;
+
+    for (int tier = 0; tier < 3; ++tier) {
+        const int count = tierCount[tier];
+        const int nSeg = tierSegs[tier];
+
+        for (int b = 0; b < count; ++b) {
+            const SubClump &cl = clumps[r.i(nClumps)];
+            const float localAz = r.r(0.0f, TAU);
+            float localR = 0.0f;
+            float bladeLen = 0.0f;
+            float tilt0 = 0.0f;
+            float droopBase = 0.0f;
+            float droopGain = 0.0f;
+            float baseHW = 0.0f;
+            float kinkChance = 0.0f;
+            float colorMix = 0.0f;
+            float shade = 1.0f;
+
+            if (tier == 0) {
+                localR = std::sqrt(r.r(0.04f, 1.0f)) * 0.115f;
+                bladeLen = r.r(0.19f, 0.33f);
+                tilt0 = r.r(0.46f, 1.10f);
+                droopBase = r.r(0.08f, 0.18f);
+                droopGain = r.r(0.04f, 0.09f);
+                baseHW = r.r(0.0048f, 0.0082f);
+                kinkChance = 0.20f;
+                colorMix = r.r(0.0f, 0.72f);
+                shade = r.r(0.78f, 0.94f);
+            } else if (tier == 1) {
+                localR = std::sqrt(r.r(0.02f, 1.0f)) * 0.095f;
+                bladeLen = r.r(0.34f, 0.50f);
+                tilt0 = r.r(0.24f, 0.64f);
+                droopBase = r.r(0.06f, 0.15f);
+                droopGain = r.r(0.04f, 0.08f);
+                baseHW = r.r(0.0058f, 0.0096f);
+                kinkChance = 0.30f;
+                colorMix = r.r(0.08f, 0.94f);
+                shade = r.r(0.86f, 1.00f);
+            } else {
+                localR = std::sqrt(r.r(0.0f, 1.0f)) * 0.072f;
+                bladeLen = r.r(0.50f, 0.64f);
+                tilt0 = r.r(0.08f, 0.34f);
+                droopBase = r.r(0.04f, 0.11f);
+                droopGain = r.r(0.03f, 0.07f);
+                baseHW = r.r(0.0064f, 0.0102f);
+                kinkChance = 0.36f;
+                colorMix = r.r(0.28f, 1.00f);
+                shade = r.r(0.92f, 1.04f);
+            }
+
+            vec3 root = {cl.x + std::cos(localAz) * localR, -0.005f, cl.z + std::sin(localAz) * localR};
+            const float rootLen = std::sqrt(root.x * root.x + root.z * root.z);
+            if (rootLen > 0.165f) {
+                const float rs = 0.165f / rootLen;
+                root.x *= rs;
+                root.z *= rs;
+            }
+
+            float azim = (rootLen > 0.006f) ? std::atan2(root.z, root.x) : r.r(0.0f, TAU);
+            azim += r.r(-0.62f, 0.62f);
+
+            const bool kinked = r.chance(kinkChance);
+            const int kinkSeg = kinked ? (1 + r.i(nSeg - 2)) : -1;
+            const float roll0 = r.r(-0.85f, 0.85f);
+            const float twistRate = r.r(-0.65f, 0.65f);
+            const float segLen = bladeLen / (float)nSeg;
+            const float rough = r.r(0.76f, 0.94f);
+            const int col = makeCol(colorMix, shade);
+
+            std::vector<vec3> pts(nSeg + 1);
+            std::vector<vec3> dirs(nSeg + 1);
+            std::vector<vec3> lPts(nSeg + 1);
+            std::vector<vec3> rPts(nSeg + 1);
+
+            vec3 pos = root;
+            float tilt = tilt0;
+            vec3 prevSide = {-std::sin(azim), 0.0f, std::cos(azim)};
+
+            for (int i = 0; i <= nSeg; ++i) {
+                const float u = (float)i / (float)nSeg;
+                vec3 dir = {
+                    std::sin(tilt) * std::cos(azim),
+                    std::cos(tilt),
+                    std::sin(tilt) * std::sin(azim)
+                };
+                if (i > 0) {
+                    dir = norm(dir + windDir * (windPull * u));
+                }
+
+                vec3 side0 = {-std::sin(azim), 0.0f, std::cos(azim)};
+                vec3 fwd0 = cross(side0, dir);
+                const float fl = len(fwd0);
+                fwd0 = (fl > 1e-4f) ? (fwd0 / fl) : vec3{1.0f, 0.0f, 0.0f};
+                const float ang = roll0 + twistRate * u;
+                vec3 side = norm(side0 * std::cos(ang) + fwd0 * std::sin(ang));
+                if (i > 0 && dot(side, prevSide) < 0.0f) {
+                    side = side * -1.0f;
+                }
+                prevSide = side;
+
+                float taper = (1.0f - u * u) * 0.72f + (1.0f - u) * 0.28f;
+                if (i == kinkSeg) {
+                    taper *= 0.62f;
+                }
+                const float hw = std::max(0.0007f, baseHW * taper);
+
+                vec3 clPos = pos;
+                if (i > 0) {
+                    clPos.y = clampf(clPos.y, 0.003f, maxY);
+                    const float pr = std::sqrt(clPos.x * clPos.x + clPos.z * clPos.z);
+                    if (pr > maxR) {
+                        const float ps = maxR / pr;
+                        clPos.x *= ps;
+                        clPos.z *= ps;
+                    }
+                }
+
+                pts[i] = clPos;
+                dirs[i] = dir;
+                lPts[i] = clPos - side * hw;
+                rPts[i] = clPos + side * hw;
+
+                if (i < nSeg) {
+                    if (i == kinkSeg) {
+                        tilt = std::min(tilt + r.r(0.75f, 1.38f), 2.30f);
+                        azim += r.r(-0.55f, 0.55f);
+                        dir = {
+                            std::sin(tilt) * std::cos(azim),
+                            std::cos(tilt),
+                            std::sin(tilt) * std::sin(azim)
+                        };
+                    }
+                    const float stepScale = (kinked && i >= kinkSeg) ? r.r(0.85f, 1.05f) : 1.0f;
+                    pos = clPos + dir * (segLen * stepScale);
+                    tilt = std::min(tilt + droopBase + droopGain * (float)i, 2.28f);
+                }
+            }
+
+            m.st = S(col, M_PLAIN, rough, 0.0f, 0.0f);
+            for (int i = 0; i < nSeg; ++i) {
+                m.quad(lPts[i], rPts[i], rPts[i + 1], lPts[i + 1]);
+                m.quad(lPts[i + 1], rPts[i + 1], rPts[i], lPts[i]);
+            }
+
+            if (tier == 2 && !kinked && seedHeadsUsed < 16 && r.chance(0.45f)) {
+                ++seedHeadsUsed;
+                const int seedCol = makeCol(clampf(colorMix + r.r(0.10f, 0.25f), 0.55f, 1.0f), r.r(0.95f, 1.03f));
+                m.st = S(seedCol, M_PLAIN, r.r(0.80f, 0.94f), 0.0f, 0.0f);
+                for (int s = 0; s < 2; ++s) {
+                    const int node = nSeg - 2 + s;
+                    const float sign = (s == 0) ? 1.0f : -1.0f;
+                    const vec3 anchor = pts[node];
+                    vec3 hSide = norm(rPts[node] - lPts[node]);
+                    vec3 hDir = norm(dirs[node] + hSide * (sign * r.r(0.32f, 0.55f)) + vec3{0.0f, 0.08f, 0.0f});
+                    vec3 hTip = anchor + hDir * r.r(0.032f, 0.050f);
+                    hTip.y = clampf(hTip.y, 0.01f, maxY);
+                    const float tr = std::sqrt(hTip.x * hTip.x + hTip.z * hTip.z);
+                    if (tr > maxR) {
+                        const float ts = maxR / tr;
+                        hTip.x *= ts;
+                        hTip.z *= ts;
+                    }
+                    const vec3 wVec = norm(cross(hDir, hSide));
+                    const float wBase = r.r(0.0028f, 0.0044f);
+                    const float wTip = 0.0007f;
+                    const vec3 bL = anchor - wVec * wBase;
+                    const vec3 bR = anchor + wVec * wBase;
+                    const vec3 tL = hTip - wVec * wTip;
+                    const vec3 tR = hTip + wVec * wTip;
+                    m.quad(bL, bR, tR, tL);
+                    m.quad(tL, tR, bR, bL);
+                }
+            }
+        }
+    }
+
+    m.X = X0;
+}
+
+static void dsTrackLinks(MB &m) {
+  const mat4 X0 = m.X;
+  Rng r(74291);
+
+  auto mixCol = [](int a, int b, float t) -> int {
+    t = clampf(t, 0.0f, 1.0f);
+    int ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
+    int br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
+    int rr = (int)(ar + (br - ar) * t + 0.5f);
+    int rg = (int)(ag + (bg - ag) * t + 0.5f);
+    int rb = (int)(ab + (bb - ab) * t + 0.5f);
+    return (rr << 16) | (rg << 8) | rb;
+  };
+
+  auto rotYP = [](vec3 v, float yaw, float pitch) -> vec3 {
+    float cp = std::cos(pitch), sp = std::sin(pitch);
+    float cy = std::cos(yaw), sy = std::sin(yaw);
+    float x1 = v.x * cp - v.y * sp;
+    float y1 = v.x * sp + v.y * cp;
+    return {x1 * cy + v.z * sy, y1, -x1 * sy + v.z * cy};
+  };
+
+  auto extrudeZChamfer = [&](float hx, float hy, float ch, float z0, float z1,
+                             int bodyCol, float bodyR, float bodyM,
+                             int edgeCol, float edgeR, float edgeM) {
+    vec2 p[8] = {
+      { hx - ch, -hy}, { hx, -hy + ch}, { hx, hy - ch}, { hx - ch, hy},
+      {-hx + ch,  hy}, {-hx,  hy - ch}, {-hx, -hy + ch}, {-hx + ch, -hy}
+    };
+    for (int i = 0; i < 8; ++i) {
+      int j = (i + 1) & 7;
+      bool isBevel = (i % 2 == 0);
+      m.st = isBevel ? S(edgeCol, M_METAL, edgeR, 0.0f, edgeM)
+                     : S(bodyCol, M_METAL, bodyR, 0.0f, bodyM);
+      m.quad({p[i].x, p[i].y, z0}, {p[j].x, p[j].y, z0},
+             {p[j].x, p[j].y, z1}, {p[i].x, p[i].y, z1});
+    }
+    m.st = S(bodyCol, M_METAL, bodyR, 0.0f, bodyM);
+    auto v = [&](int k, float z) -> vec3 { return {p[k].x, p[k].y, z}; };
+    m.quad(v(7, z1), v(0, z1), v(1, z1), v(6, z1));
+    m.quad(v(6, z1), v(1, z1), v(2, z1), v(5, z1));
+    m.quad(v(5, z1), v(2, z1), v(3, z1), v(4, z1));
+    m.quad(v(6, z0), v(1, z0), v(0, z0), v(7, z0));
+    m.quad(v(5, z0), v(2, z0), v(1, z0), v(6, z0));
+    m.quad(v(4, z0), v(3, z0), v(2, z0), v(5, z0));
+  };
+
+  auto frust4 = [&](float cx, float cz, float hx0, float hz0, float hx1, float hz1,
+                    float y0, float y1, bool drawTop, bool drawBot) {
+    vec3 b[4] = {
+      {cx - hx0, y0, cz - hz0}, {cx - hx0, y0, cz + hz0},
+      {cx + hx0, y0, cz + hz0}, {cx + hx0, y0, cz - hz0}
+    };
+    vec3 t[4] = {
+      {cx - hx1, y1, cz - hz1}, {cx - hx1, y1, cz + hz1},
+      {cx + hx1, y1, cz + hz1}, {cx + hx1, y1, cz - hz1}
+    };
+    for (int i = 0; i < 4; ++i) {
+      int j = (i + 1) & 3;
+      m.quad(b[i], b[j], t[j], t[i]);
+    }
+    if (drawTop) m.quad(t[0], t[1], t[2], t[3]);
+    if (drawBot) m.quad(b[3], b[2], b[1], b[0]);
+  };
+
+  auto octPad = [&](float cx, float cz, float hx, float hz, float ch,
+                    float yBot, float yTop, float shrink) {
+    float bx = hx - shrink, bz = hz - shrink, bc = std::max(0.004f, ch - shrink * 0.4f);
+    vec3 b[8] = {
+      {cx - bx,      yBot, cz - bz + bc}, {cx - bx,      yBot, cz + bz - bc},
+      {cx - bx + bc, yBot, cz + bz},      {cx + bx - bc, yBot, cz + bz},
+      {cx + bx,      yBot, cz + bz - bc}, {cx + bx,      yBot, cz - bz + bc},
+      {cx + bx - bc, yBot, cz - bz},      {cx - bx + bc, yBot, cz - bz}
+    };
+    vec3 t[8] = {
+      {cx - hx,      yTop, cz - hz + ch}, {cx - hx,      yTop, cz + hz - ch},
+      {cx - hx + ch, yTop, cz + hz},      {cx + hx - ch, yTop, cz + hz},
+      {cx + hx,      yTop, cz + hz - ch}, {cx + hx,      yTop, cz - hz + ch},
+      {cx + hx - ch, yTop, cz - hz},      {cx - hx + ch, yTop, cz - hz}
+    };
+    for (int i = 0; i < 8; ++i) {
+      int j = (i + 1) & 7;
+      m.quad(b[i], b[j], t[j], t[i]);
+    }
+    m.quad(b[5], b[4], b[1], b[0]);
+    m.quad(b[4], b[3], b[2], b[1]);
+    m.quad(b[6], b[5], b[0], b[7]);
+  };
+
+  auto guideHorn = [&](float tiltX, float hScale, int baseCol, int rustCol, int bareCol) {
+    m.st = S(baseCol, M_METAL, 0.72f, 0.0f, 0.48f);
+    frust4(0.0f, 0.0f, 0.051f, 0.036f, 0.044f, 0.025f, 0.015f, 0.034f, true, false);
+    float y0 = 0.028f, y1 = 0.118f * hScale;
+    float bx = 0.044f, bz = 0.025f, bcx = 0.010f, bcz = 0.007f;
+    float tx = 0.021f, tz = 0.0095f, tcx = 0.005f, tcz = 0.003f;
+    vec3 b[8] = {
+      {-bx,       y0, -bz + bcz}, {-bx,       y0,  bz - bcz},
+      {-bx + bcx, y0,  bz},       { bx - bcx, y0,  bz},
+      { bx,       y0,  bz - bcz}, { bx,       y0, -bz + bcz},
+      { bx - bcx, y0, -bz},       {-bx + bcx, y0, -bz}
+    };
+    vec3 t[8] = {
+      {tiltX - tx,       y1, -tz + tcz}, {tiltX - tx,       y1,  tz - tcz},
+      {tiltX - tx + tcx, y1,  tz},       {tiltX + tx - tcx, y1,  tz},
+      {tiltX + tx,       y1,  tz - tcz}, {tiltX + tx,       y1, -tz + tcz},
+      {tiltX + tx - tcx, y1, -tz},       {tiltX - tx + tcx, y1, -tz}
+    };
+    for (int i = 0; i < 8; ++i) {
+      int j = (i + 1) & 7;
+      if (i == 2 || i == 6) {
+        m.st = S(bareCol, M_METAL, 0.46f, 0.0f, 0.87f);
+      } else if (i == 0 || i == 4) {
+        m.st = S(rustCol, M_METAL, 0.84f, 0.0f, 0.18f);
+      } else {
+        m.st = S(mixCol(baseCol, bareCol, 0.55f), M_METAL, 0.52f, 0.0f, 0.78f);
+      }
+      m.quad(b[i], b[j], t[j], t[i]);
+    }
+    m.st = S(bareCol, M_METAL, 0.45f, 0.0f, 0.90f);
+    m.cyl({tiltX - 0.0205f, y1, 0.0f}, {tiltX + 0.0205f, y1, 0.0f},
+          0.0098f, 0.0098f, 6, true);
+  };
+
+  const int N = 16;
+  const float L = 0.155f;
+  const float HL = L * 0.5f;
+  const float alphaDeg[N] = {
+    -2.0f, 0.5f, 5.5f, 9.5f, 7.5f, 1.5f, -5.0f, -9.5f,
+    -6.0f, -0.5f, 7.5f, 17.5f, 30.0f, 46.0f, 64.0f, 82.0f
+  };
+
+  std::vector<vec3> pins(N + 1);
+  pins[0] = {0.0f, 0.0f, 0.0f};
+  std::vector<float> yaw(N), pitch(N);
+  std::vector<float> padDepthL(N), padDepthR(N);
+  for (int i = 0; i < N; ++i) {
+    pitch[i] = (alphaDeg[i] + r.r(-0.7f, 0.7f)) * (PI / 180.0f);
+    yaw[i] = 0.018f * std::sin(i * 0.44f) + r.r(-0.002f, 0.002f);
+    vec3 d = rotYP({1.0f, 0.0f, 0.0f}, yaw[i], pitch[i]);
+    pins[i + 1] = pins[i] + d * L;
+    padDepthL[i] = 0.026f + r.r(-0.004f, 0.002f);
+    padDepthR[i] = 0.026f + r.r(-0.004f, 0.002f);
+  }
+  padDepthL[4] = 0.019f;
+  padDepthR[11] = 0.020f;
+
+  // Ground and center from actual link extremes
+  float minX = 1e9f, maxX = -1e9f, minY = 1e9f, minZ = 1e9f, maxZ = -1e9f;
+  for (int i = 0; i < N; ++i) {
+    vec3 c = (pins[i] + pins[i + 1]) * 0.5f;
+    float xs[2] = {-0.0775f, 0.0775f};
+    float ys[4] = {-0.019f - padDepthL[i], -0.019f - padDepthR[i], -0.027f, 0.022f};
+    float zs[2] = {-0.268f, 0.268f};
+    for (int ix = 0; ix < 2; ++ix)
+      for (int iy = 0; iy < 4; ++iy)
+        for (int iz = 0; iz < 2; ++iz) {
+          float lx = (iy >= 2) ? xs[ix] : (xs[ix] * 0.70f);
+          float lz = (iy >= 2) ? zs[iz] : (zs[iz] * 0.76f);
+          vec3 w = c + rotYP({lx, ys[iy], lz}, yaw[i], pitch[i]);
+          minX = std::min(minX, w.x); maxX = std::max(maxX, w.x);
+          minY = std::min(minY, w.y);
+          minZ = std::min(minZ, w.z); maxZ = std::max(maxZ, w.z);
+        }
+  }
+  vec3 shift = {-(minX + maxX) * 0.5f, -minY, -(minZ + maxZ) * 0.5f};
+  for (int k = 0; k <= N; ++k) pins[k] += shift;
+
+  // Knuckle Z intervals (3 rear, 2 front, alternating interlock)
+  const float rBands[3][2] = {{-0.240f, -0.156f}, {-0.053f, 0.053f}, {0.156f, 0.240f}};
+  const float fBands[2][2] = {{-0.153f, -0.056f}, {0.056f, 0.153f}};
+
+  for (int i = 0; i < N; ++i) {
+    vec3 c = (pins[i] + pins[i + 1]) * 0.5f;
+    m.X = X0 * mTrans(c) * mQuat(qaxis({0, 1, 0}, yaw[i])) * mQuat(qaxis({0, 0, 1}, pitch[i]));
+
+    float rustT = clampf(0.18f + 0.55f * r.r(0.0f, 1.0f) + (i > 11 ? 0.15f : 0.0f), 0.0f, 1.0f);
+    int steelDark = mixCol(0x3D3936, 0x4E4842, r.r(0.0f, 1.0f));
+    int rustMid = mixCol(0x5B3624, 0x7E4B2E, rustT);
+    int bodyCol = mixCol(steelDark, rustMid, 0.35f + 0.35f * rustT);
+    int bareCol = mixCol(0x76736E, 0x8F8B83, r.r(0.0f, 1.0f));
+    int rubColL = mixCol(0x232220, 0x35302B, r.r(0.0f, 1.0f));
+    int rubColR = mixCol(0x232220, 0x35302B, r.r(0.0f, 1.0f));
+
+    // Main chamfered cast-steel shoe plate
+    extrudeZChamfer(0.068f, 0.019f, 0.0055f, -0.238f, 0.238f,
+                    bodyCol, clampf(0.68f + rustT * 0.16f, 0.45f, 0.94f),
+                    clampf(0.54f - rustT * 0.28f, 0.16f, 0.72f),
+                    mixCol(bodyCol, bareCol, 0.62f), 0.48f, 0.78f);
+
+    // Interlocking cylindrical hinge knuckles (cap exposed broken-end knuckles)
+    for (int k = 0; k < 3; ++k) {
+      int kCol = mixCol(steelDark, rustMid, r.r(0.25f, 0.80f));
+      m.st = S(kCol, M_METAL, r.r(0.68f, 0.88f), 0.0f, r.r(0.20f, 0.48f));
+      m.cyl({-HL, 0.0f, rBands[k][0]}, {-HL, 0.0f, rBands[k][1]},
+            0.0205f, 0.0205f, 8, (i == 0));
+    }
+    for (int k = 0; k < 2; ++k) {
+      int kCol = mixCol(steelDark, rustMid, r.r(0.25f, 0.80f));
+      m.st = S(kCol, M_METAL, r.r(0.68f, 0.88f), 0.0f, r.r(0.20f, 0.48f));
+      m.cyl({HL, 0.0f, fBands[k][0]}, {HL, 0.0f, fBands[k][1]},
+            0.0205f, 0.0205f, 8, (i == N - 1));
+    }
+
+    // Two worn bare-metal roadwheel trackway strips
+    for (int s = -1; s <= 1; s += 2) {
+      float zc = s * 0.114f;
+      m.st = S(mixCol(bareCol, rustMid, 0.12f), M_METAL, 0.46f, 0.0f, 0.86f);
+      frust4(0.0f, zc, 0.056f, 0.065f, 0.049f, 0.059f, 0.017f, 0.0255f, true, false);
+    }
+
+    // Two outer shoulder ribs + forged bolt heads
+    for (int s = -1; s <= 1; s += 2) {
+      float zc = s * 0.214f;
+      m.st = S(mixCol(bodyCol, rustMid, 0.48f), M_METAL, 0.78f, 0.0f, 0.34f);
+      frust4(0.0f, zc, 0.052f, 0.020f, 0.045f, 0.015f, 0.017f, 0.028f, true, false);
+      m.st = S(mixCol(steelDark, bareCol, 0.45f), M_METAL, 0.50f, 0.0f, 0.78f);
+      frust4(r.r(-0.008f, 0.008f), zc, 0.012f, 0.010f, 0.009f, 0.008f, 0.025f, 0.036f, true, false);
+    }
+
+    // Central guide horn (Fuehrungszahn)
+    guideHorn(r.r(-0.002f, 0.002f), r.r(0.96f, 1.03f), bodyCol, rustMid, bareCol);
+
+    // Dual vulcanized rubber pads (Gummipolster) on underside
+    m.st = S(rubColL, M_RUBBER, r.r(0.87f, 0.94f), 0.0f, 0.0f);
+    octPad(0.0f, -0.125f, 0.048f, 0.078f, 0.014f, -0.019f - padDepthL[i], -0.015f,
+           (i == 4) ? 0.010f : 0.006f);
+    m.st = S(rubColR, M_RUBBER, r.r(0.87f, 0.94f), 0.0f, 0.0f);
+    octPad(0.0f, 0.125f, 0.048f, 0.078f, 0.014f, -0.019f - padDepthR[i], -0.015f,
+           (i == 11) ? 0.010f : 0.006f);
+
+    // Underside front/back forged steel grouser cleat bars
+    for (int s = -1; s <= 1; s += 2) {
+      float xc = s * 0.056f;
+      m.st = S(mixCol(bodyCol, bareCol, 0.50f), M_METAL, 0.52f, 0.0f, 0.72f);
+      frust4(xc, 0.0f, 0.010f, 0.228f, 0.008f, 0.222f, -0.027f, -0.015f, false, true);
+    }
+  }
+
+  // Hinge pins (Bolzen) and outer end-connector clamping collars
+  for (int k = 0; k <= N; ++k) {
+    float pyaw = (k == 0) ? yaw[0] : (k == N ? yaw[N - 1] : 0.5f * (yaw[k - 1] + yaw[k]));
+    m.X = X0 * mTrans(pins[k]) * mQuat(qaxis({0, 1, 0}, pyaw));
+
+    float zOff = (k == N) ? 0.010f : r.r(-0.0018f, 0.0018f);
+    int pinCol = mixCol(0x464340, 0x7E7A73, (k == 0 || k == N) ? 0.55f : r.r(0.15f, 0.45f));
+    m.st = S(pinCol, M_METAL, 0.47f, 0.0f, 0.84f);
+    m.cyl({0.0f, 0.0f, -0.268f + zOff}, {0.0f, 0.0f, 0.268f + zOff},
+          0.0115f, 0.0115f, 8, true);
+
+    for (int side = -1; side <= 1; side += 2) {
+      if (k == N && side == -1) continue; // snapped-off missing end collar
+      int cCol = mixCol(0x4A3A30, 0x72452B, r.r(0.25f, 0.85f));
+      m.st = S(cCol, M_METAL, r.r(0.68f, 0.86f), 0.0f, r.r(0.22f, 0.50f));
+      float zc = side * 0.2525f + zOff * 0.35f;
+      frust4(0.0f, zc, 0.0195f, 0.0115f, 0.0170f, 0.0105f, -0.019f, 0.019f, true, true);
+    }
+  }
+
+  m.X = X0;
+}
+
+static void dsHeavyGun(MB &m) {
+  const mat4 X0 = m.X;
+  Rng r(1942);
+  const float yb = 0.518f;
+
+  // Materialpalette (Rauheit >= 0.45)
+  auto gunDark  = S(0x2c3031, M_METAL,  0.52f, 0.0f, 0.72f);
+  auto gunPark  = S(0x3a3f3a, M_METAL,  0.56f, 0.0f, 0.58f);
+  auto gunWorn  = S(0x525758, M_METAL,  0.46f, 0.0f, 0.84f);
+  auto gunHeat  = S(0x2f2b2d, M_METAL,  0.50f, 0.0f, 0.82f);
+  auto boreBlk  = S(0x111214, M_PLAIN,  0.94f, 0.0f, 0.05f);
+  auto odPaint  = S(0x444b36, M_METAL,  0.68f, 0.0f, 0.24f);
+  auto odDark   = S(0x353b2b, M_METAL,  0.72f, 0.0f, 0.20f);
+  auto odBox    = S(0x3d4430, M_METAL,  0.66f, 0.0f, 0.26f);
+  auto rustCol  = S(0x5a3724, M_METAL,  0.88f, 0.0f, 0.18f);
+  auto dirtCol  = S(0x5c4f3d, M_STONE,  0.90f, 0.0f, 0.04f);
+  auto woodGrip = S(0x4e301d, M_WOOD,   0.68f, 0.0f, 0.04f);
+  auto woodDark = S(0x3a2315, M_WOOD,   0.74f, 0.0f, 0.03f);
+  auto brassCol = S(0xc9a34a, M_METAL,  0.45f, 0.0f, 0.88f);
+  auto coppCol  = S(0xb56d3c, M_METAL,  0.46f, 0.0f, 0.85f);
+  auto linkBlk  = S(0x26282c, M_METAL,  0.60f, 0.0f, 0.68f);
+  auto screwStl = S(0x74797e, M_METAL,  0.45f, 0.0f, 0.88f);
+  auto gripRub  = S(0x232426, M_RUBBER, 0.86f, 0.0f, 0.04f);
+
+  // Geometrie-Helfer fuer echte Wandstaerke an Rohren/Ringen
+  auto cPt = [&](float x, float ang, float rad) {
+    return vec3{x, yb + rad * std::sin(ang), rad * std::cos(ang)};
+  };
+  auto qOut = [&](float x0, float x1, float a0, float a1, float rad) {
+    m.quad(cPt(x0, a0, rad), cPt(x1, a0, rad), cPt(x1, a1, rad), cPt(x0, a1, rad));
+  };
+  auto qIn = [&](float x0, float x1, float a0, float a1, float rad) {
+    m.quad(cPt(x0, a0, rad), cPt(x0, a1, rad), cPt(x1, a1, rad), cPt(x1, a0, rad));
+  };
+  auto qCapX = [&](float x, float a0, float a1, float r0, float r1, bool posX) {
+    if (posX) m.quad(cPt(x, a0, r0), cPt(x, a1, r0), cPt(x, a1, r1), cPt(x, a0, r1));
+    else      m.quad(cPt(x, a0, r0), cPt(x, a0, r1), cPt(x, a1, r1), cPt(x, a1, r0));
+  };
+  auto qWallA = [&](float x0, float x1, float a, float r0, float r1, bool posA) {
+    if (posA) m.quad(cPt(x0, a, r0), cPt(x0, a, r1), cPt(x1, a, r1), cPt(x1, a, r0));
+    else      m.quad(cPt(x0, a, r0), cPt(x1, a, r0), cPt(x1, a, r1), cPt(x0, a, r1));
+  };
+  auto rivet = [&](vec3 p, vec3 n, float rad, float h) {
+    float jitter = r.r(-0.0004f, 0.0005f);
+    m.cyl(p - n * 0.0012f, p + n * (h + jitter), rad, rad * 0.68f, 6, true);
+  };
+  auto roundAt = [&](vec3 base, bool fullLink) {
+    // .50 BMG Patrone entlang +X, Gesamtlänge 0.136 m
+    m.st = brassCol;
+    m.cyl(base + vec3{-0.068f, 0.0f, 0.0f}, base + vec3{-0.064f, 0.0f, 0.0f}, 0.0098f, 0.0098f, 7, true);
+    m.cyl(base + vec3{-0.062f, 0.0f, 0.0f}, base + vec3{ 0.015f, 0.0f, 0.0f}, 0.0099f, 0.0090f, 7, true);
+    m.cyl(base + vec3{ 0.015f, 0.0f, 0.0f}, base + vec3{ 0.030f, 0.0f, 0.0f}, 0.0090f, 0.0067f, 7, false);
+    m.st = coppCol;
+    m.cyl(base + vec3{ 0.030f, 0.0f, 0.0f}, base + vec3{ 0.052f, 0.0f, 0.0f}, 0.0065f, 0.0044f, 7, false);
+    m.cyl(base + vec3{ 0.052f, 0.0f, 0.0f}, base + vec3{ 0.068f, 0.0f, 0.0f}, 0.0044f, 0.0008f, 7, true);
+    if (fullLink) {
+      m.st = linkBlk;
+      m.cyl(base + vec3{-0.034f, 0.0f, 0.0f}, base + vec3{-0.014f, 0.0f, 0.0f}, 0.0114f, 0.0114f, 7, false);
+      m.cyl(base + vec3{-0.006f, 0.0f, 0.0f}, base + vec3{ 0.012f, 0.0f, 0.0f}, 0.0110f, 0.0110f, 7, false);
+    }
+  };
+
+  // =========================================================================
+  // 1. M3-DREIBEIN MIT TELLERFUESSEN, QUERBUEGEL & T&E-RICHTMECHANIK
+  // =========================================================================
+  const vec3 hub{ -0.22f, 0.340f, 0.0f };
+  const vec3 feet[3] = {
+    vec3{ 0.36f, 0.0f,  0.00f},
+    vec3{-0.64f, 0.0f, -0.44f},
+    vec3{-0.64f, 0.0f,  0.44f}
+  };
+
+  // Nabe / Zentralkopf
+  m.st = odDark;
+  m.cyl(vec3{-0.22f, 0.285f, 0.0f}, vec3{-0.22f, 0.305f, 0.0f}, 0.044f, 0.056f, 14, true);
+  m.cyl(vec3{-0.22f, 0.305f, 0.0f}, vec3{-0.22f, 0.362f, 0.0f}, 0.058f, 0.055f, 14, true);
+  m.st = gunWorn;
+  m.cyl(vec3{-0.22f, 0.362f, 0.0f}, vec3{-0.22f, 0.376f, 0.0f}, 0.051f, 0.046f, 12, true);
+  m.st = gunDark;
+  m.cyl(vec3{-0.22f, 0.376f, 0.0f}, vec3{-0.22f, 0.422f, 0.0f}, 0.026f, 0.026f, 12, true);
+  m.cyl(vec3{-0.22f, 0.394f, 0.0f}, vec3{-0.22f, 0.404f, 0.0f}, 0.032f, 0.032f, 10, true);
+
+  // Beine + Tellerfuesse
+  for (int i = 0; i < 3; ++i) {
+    vec3 f = feet[i];
+    vec3 hOff = norm(vec3{f.x - hub.x, 0.0f, f.z - hub.z});
+    vec3 legTop = vec3{hub.x, 0.324f, hub.z} + hOff * 0.050f;
+    vec3 legBot = vec3{f.x, 0.052f, f.z};
+    vec3 legMid = lerp(legTop, legBot, 0.56f);
+    vec3 side = norm(cross(vec3{0.0f, 1.0f, 0.0f}, hOff));
+
+    // Gelenklasche an der Nabe
+    m.st = odDark;
+    m.cyl(legTop + side * (-0.026f), legTop + side * 0.026f, 0.023f, 0.023f, 10, true);
+    m.st = gunWorn;
+    m.cyl(legTop + side * (-0.031f), legTop + side * 0.031f, 0.009f, 0.009f, 8, true);
+
+    // Teleskop-Bein (oberes Hüllrohr, Klemmschelle, unteres Innenrohr)
+    m.st = odPaint;
+    m.cyl(legTop, legMid, 0.0215f, 0.0205f, 10, true);
+    m.st = gunDark;
+    m.cyl(lerp(legTop, legBot, 0.52f), lerp(legTop, legBot, 0.60f), 0.0265f, 0.0255f, 10, true);
+    m.cyl(legMid + side * 0.018f, legMid + side * 0.044f, 0.006f, 0.005f, 6, true);
+    m.st = odDark;
+    m.cyl(legMid, legBot, 0.0155f, 0.0150f, 10, true);
+
+    // Knöchelgelenk & Tellerfuss (Unterkante exakt Y = 0.000)
+    m.st = gunDark;
+    m.cyl(legBot + side * (-0.018f), legBot + side * 0.018f, 0.015f, 0.015f, 8, true);
+    m.st = odDark;
+    m.cyl(vec3{f.x, 0.038f, f.z}, vec3{f.x, 0.056f, f.z}, 0.024f, 0.018f, 10, true);
+    m.st = dirtCol;
+    m.cyl(vec3{f.x, 0.000f, f.z}, vec3{f.x, 0.019f, f.z}, 0.074f, 0.069f, 14, true);
+    m.st = odPaint;
+    m.cyl(vec3{f.x, 0.019f, f.z}, vec3{f.x, 0.042f, f.z}, 0.069f, 0.028f, 14, true);
+    m.st = rustCol;
+    for (int rib = 0; rib < 3; ++rib) {
+      float ra = rib * (TAU / 3.0f) + i * 0.7f + r.r(-0.08f, 0.08f);
+      vec3 rd{std::cos(ra), 0.0f, std::sin(ra)};
+      m.cyl(vec3{f.x, 0.037f, f.z} + rd * 0.022f, vec3{f.x, 0.019f, f.z} + rd * 0.064f, 0.0065f, 0.0045f, 6, true);
+    }
+  }
+
+  // Gebogene Querschiene zwischen den Hinterbeinen
+  const float tbT = 0.54f;
+  vec3 lTop = vec3{hub.x, 0.324f, hub.z} + norm(vec3{feet[1].x - hub.x, 0.0f, feet[1].z - hub.z}) * 0.050f;
+  vec3 rTop = vec3{hub.x, 0.324f, hub.z} + norm(vec3{feet[2].x - hub.x, 0.0f, feet[2].z - hub.z}) * 0.050f;
+  vec3 lBar = lerp(lTop, vec3{feet[1].x, 0.052f, feet[1].z}, tbT);
+  vec3 rBar = lerp(rTop, vec3{feet[2].x, 0.052f, feet[2].z}, tbT);
+  std::vector<vec3> barPts;
+  for (int i = 0; i <= 10; ++i) {
+    float u = i / 10.0f;
+    vec3 p = lerp(lBar, rBar, u);
+    float arch = std::sin(u * PI);
+    p.x -= arch * 0.058f;
+    p.y -= arch * 0.006f;
+    barPts.push_back(p);
+  }
+  m.st = odDark;
+  m.tube(barPts, 0.0125f, 8);
+  // Klemmschellen an beiden Hinterbeinen
+  m.st = gunDark;
+  m.cyl(lBar + vec3{0.0f, -0.018f, 0.0f}, lBar + vec3{0.0f, 0.018f, 0.0f}, 0.025f, 0.025f, 8, true);
+  m.cyl(rBar + vec3{0.0f, -0.018f, 0.0f}, rBar + vec3{0.0f, 0.018f, 0.0f}, 0.025f, 0.025f, 8, true);
+
+  // T&E Richtmechanik (Schlitten, Gewindespindel, Handraeder, Gabel)
+  const float teX = barPts[5].x;
+  const float teY = barPts[5].y;
+  m.st = gunDark;
+  m.roundBox(vec3{teX, teY, 0.0f}, vec3{0.026f, 0.024f, 0.032f}, 0.004f);
+  m.cyl(vec3{teX, teY + 0.012f, 0.0f}, vec3{teX, 0.286f, 0.0f}, 0.018f, 0.018f, 10, true);
+  m.st = screwStl;
+  m.cyl(vec3{teX, 0.286f, 0.0f}, vec3{teX, 0.410f, 0.0f}, 0.0095f, 0.0095f, 10, true);
+  // Handraeder
+  m.st = gunWorn;
+  m.cyl(vec3{teX, 0.242f, 0.0f}, vec3{teX, 0.258f, 0.0f}, 0.034f, 0.034f, 12, true);
+  m.st = gripRub;
+  m.cyl(vec3{teX, 0.246f, 0.0f}, vec3{teX, 0.254f, 0.0f}, 0.0365f, 0.0365f, 12, true);
+  m.st = gunWorn;
+  m.cyl(vec3{teX, 0.348f, 0.0f}, vec3{teX, 0.362f, 0.0f}, 0.028f, 0.028f, 12, true);
+  // Traversing-Raendelschraube seitlich
+  m.st = screwStl;
+  m.cyl(vec3{teX, teY, 0.028f}, vec3{teX, teY, 0.062f}, 0.008f, 0.008f, 8, true);
+  m.st = gunDark;
+  m.cyl(vec3{teX, teY, 0.056f}, vec3{teX, teY, 0.068f}, 0.018f, 0.018f, 10, true);
+  // Obere Gabel greift hintere Gehaeuselasche
+  m.st = gunDark;
+  m.box(vec3{teX, 0.412f, 0.0f}, vec3{0.018f, 0.007f, 0.022f});
+  m.box(vec3{teX, 0.427f, -0.017f}, vec3{0.016f, 0.018f, 0.005f});
+  m.box(vec3{teX, 0.427f,  0.017f}, vec3{0.016f, 0.018f, 0.005f});
+  m.st = screwStl;
+  m.cyl(vec3{teX, 0.426f, -0.026f}, vec3{teX, 0.426f, 0.026f}, 0.006f, 0.006f, 8, true);
+
+  // Wiege / Pintle-Gabel unter dem Gehaeuse
+  m.st = odDark;
+  m.roundBox(vec3{-0.22f, 0.426f, 0.0f}, vec3{0.078f, 0.012f, 0.070f}, 0.003f);
+  m.box(vec3{-0.22f, 0.464f, -0.062f}, vec3{0.052f, 0.036f, 0.008f});
+  m.box(vec3{-0.22f, 0.464f,  0.062f}, vec3{0.052f, 0.036f, 0.008f});
+  m.st = gunWorn;
+  m.cyl(vec3{-0.22f, 0.468f, -0.080f}, vec3{-0.22f, 0.468f, 0.080f}, 0.010f, 0.010f, 8, true);
+  m.cyl(vec3{-0.22f, 0.468f,  0.074f}, vec3{-0.22f, 0.440f, 0.084f}, 0.005f, 0.004f, 6, true);
+
+  // =========================================================================
+  // 2. GEHAEUSE, DECKEL, NIETEN, LADEHEBEL & SPATENGRIFFE
+  // =========================================================================
+  // Hauptgehaeuse (-0.630 .. -0.160)
+  m.st = gunPark;
+  m.roundBox(vec3{-0.395f, 0.504f, 0.0f}, vec3{0.235f, 0.064f, 0.054f}, 0.006f);
+  // Verstaerkungs-Seitenplatten (leicht aufgesetzt)
+  m.st = gunDark;
+  m.box(vec3{-0.415f, 0.502f, -0.055f}, vec3{0.195f, 0.051f, 0.003f});
+  m.box(vec3{-0.415f, 0.502f,  0.055f}, vec3{0.195f, 0.051f, 0.003f});
+  // Untere Haltelaschen fuer Wiege & T&E
+  m.box(vec3{-0.22f, 0.440f, 0.0f}, vec3{0.042f, 0.010f, 0.056f});
+  m.box(vec3{teX, 0.428f, 0.0f}, vec3{0.020f, 0.020f, 0.011f});
+
+  // Gehaeusedeckel (Scharnier vorn, Riegel hinten, Versteifungssicken)
+  m.st = gunPark;
+  m.roundBox(vec3{-0.392f, 0.580f, 0.0f}, vec3{0.218f, 0.016f, 0.053f}, 0.005f);
+  m.st = gunDark;
+  m.box(vec3{-0.390f, 0.597f, -0.028f}, vec3{0.155f, 0.003f, 0.006f});
+  m.box(vec3{-0.390f, 0.597f,  0.028f}, vec3{0.155f, 0.003f, 0.006f});
+  m.cyl(vec3{-0.180f, 0.576f, -0.058f}, vec3{-0.180f, 0.576f, 0.058f}, 0.0085f, 0.0085f, 8, true);
+  m.st = gunWorn;
+  m.box(vec3{-0.608f, 0.586f, 0.0f}, vec3{0.010f, 0.012f, 0.022f});
+  m.cyl(vec3{-0.618f, 0.588f, -0.016f}, vec3{-0.618f, 0.588f, 0.016f}, 0.005f, 0.005f, 6, true);
+
+  // Links: Patronengurt-Zufuhrschacht (Feedway)
+  m.st = boreBlk;
+  m.box(vec3{-0.280f, 0.553f, -0.054f}, vec3{0.084f, 0.015f, 0.006f});
+  m.st = gunDark;
+  m.box(vec3{-0.280f, 0.572f, -0.064f}, vec3{0.088f, 0.005f, 0.013f});
+  m.box(vec3{-0.280f, 0.533f, -0.064f}, vec3{0.088f, 0.005f, 0.013f});
+  m.box(vec3{-0.367f, 0.552f, -0.062f}, vec3{0.006f, 0.022f, 0.011f});
+  m.box(vec3{-0.193f, 0.552f, -0.062f}, vec3{0.006f, 0.022f, 0.011f});
+
+  // Rechts: Durchladeschlitz, Ladehebel & Auswurf-Lippe
+  m.st = boreBlk;
+  m.box(vec3{-0.390f, 0.518f, 0.056f}, vec3{0.145f, 0.009f, 0.003f});
+  m.st = gunWorn;
+  m.cyl(vec3{-0.355f, 0.518f, 0.052f}, vec3{-0.378f, 0.518f, 0.104f}, 0.0085f, 0.0075f, 8, true);
+  m.st = gunDark;
+  m.cyl(vec3{-0.378f, 0.488f, 0.104f}, vec3{-0.378f, 0.548f, 0.104f}, 0.0135f, 0.0135f, 10, true);
+  m.st = gripRub;
+  m.cyl(vec3{-0.378f, 0.496f, 0.104f}, vec3{-0.378f, 0.540f, 0.104f}, 0.0148f, 0.0148f, 10, true);
+  m.st = gunDark;
+  m.box(vec3{-0.305f, 0.438f, 0.018f}, vec3{0.048f, 0.008f, 0.022f});
+
+  // Nieten an Gehaeuseseiten & Deckel
+  m.st = gunWorn;
+  const float rivX[6] = {-0.59f, -0.51f, -0.43f, -0.35f, -0.27f, -0.20f};
+  for (int i = 0; i < 6; ++i) {
+    rivet(vec3{rivX[i], 0.544f,  0.057f}, vec3{0.0f, 0.0f,  1.0f}, 0.0046f, 0.0034f);
+    rivet(vec3{rivX[i], 0.460f,  0.057f}, vec3{0.0f, 0.0f,  1.0f}, 0.0046f, 0.0034f);
+    rivet(vec3{rivX[i], 0.460f, -0.057f}, vec3{0.0f, 0.0f, -1.0f}, 0.0046f, 0.0034f);
+    if (i < 2 || i > 4) {
+      rivet(vec3{rivX[i], 0.544f, -0.057f}, vec3{0.0f, 0.0f, -1.0f}, 0.0046f, 0.0034f);
+    }
+  }
+  for (int i = 0; i < 3; ++i) {
+    float ry = 0.478f + i * 0.036f;
+    rivet(vec3{-0.172f, ry,  0.057f}, vec3{0.0f, 0.0f,  1.0f}, 0.0052f, 0.0038f);
+    rivet(vec3{-0.172f, ry, -0.057f}, vec3{0.0f, 0.0f, -1.0f}, 0.0052f, 0.0038f);
+  }
+  // Nieten auf dem Deckelrand
+  const float trX[3] = {-0.55f, -0.39f, -0.23f};
+  for (int i = 0; i < 3; ++i) {
+    rivet(vec3{trX[i], 0.596f,  0.044f}, vec3{0.0f, 1.0f, 0.0f}, 0.0042f, 0.0028f);
+    rivet(vec3{trX[i], 0.596f, -0.044f}, vec3{0.0f, 1.0f, 0.0f}, 0.0042f, 0.0028f);
+  }
+
+  // Hintere Rueckplatte & Pufferrohr
+  m.st = gunDark;
+  m.roundBox(vec3{-0.642f, 0.504f, 0.0f}, vec3{0.015f, 0.068f, 0.057f}, 0.004f);
+  m.cyl(vec3{-0.655f, yb, 0.0f}, vec3{-0.692f, yb, 0.0f}, 0.023f, 0.020f, 12, true);
+  m.st = gunWorn;
+  m.cyl(vec3{-0.688f, yb, 0.0f}, vec3{-0.700f, yb, 0.0f}, 0.016f, 0.014f, 10, true);
+
+  // Spatengriffe (beidseitige Gabelbuegel + konturierte Holzgriffe + Daumenabzug)
+  for (int s = -1; s <= 1; s += 2) {
+    float zBase = s * 0.044f;
+    float zGrip = s * 0.098f;
+    m.st = gunDark;
+    m.tube({
+      vec3{-0.652f, 0.554f, zBase},
+      vec3{-0.695f, 0.558f, zGrip * 0.82f},
+      vec3{-0.778f, 0.556f, zGrip}
+    }, 0.0085f, 8);
+    m.tube({
+      vec3{-0.652f, 0.452f, zBase},
+      vec3{-0.695f, 0.448f, zGrip * 0.82f},
+      vec3{-0.778f, 0.448f, zGrip}
+    }, 0.0085f, 8);
+    // Stahl-Zwingen oben/unten + Holz-Griffhuelse
+    m.st = gunWorn;
+    m.cyl(vec3{-0.778f, 0.542f, zGrip}, vec3{-0.778f, 0.562f, zGrip}, 0.0145f, 0.0135f, 10, true);
+    m.cyl(vec3{-0.778f, 0.442f, zGrip}, vec3{-0.778f, 0.462f, zGrip}, 0.0135f, 0.0145f, 10, true);
+    m.st = (s < 0) ? woodGrip : woodDark;
+    m.cyl(vec3{-0.778f, 0.460f, zGrip}, vec3{-0.778f, 0.502f, zGrip}, 0.0150f, 0.0195f, 10, true);
+    m.cyl(vec3{-0.778f, 0.502f, zGrip}, vec3{-0.778f, 0.544f, zGrip}, 0.0195f, 0.0150f, 10, true);
+  }
+  // Schmetterlings-Daumenabzug & Sicherungsriegel
+  m.st = gunWorn;
+  m.cyl(vec3{-0.698f, 0.496f, -0.056f}, vec3{-0.698f, 0.496f, 0.056f}, 0.0055f, 0.0055f, 8, true);
+  m.box(vec3{-0.706f, 0.518f, 0.0f}, vec3{0.006f, 0.022f, 0.038f});
+  m.st = gunDark;
+  m.box(vec3{-0.712f, 0.538f, 0.0f}, vec3{0.008f, 0.005f, 0.042f});
+  m.box(vec3{-0.694f, 0.478f, 0.0f}, vec3{0.014f, 0.007f, 0.026f});
+
+  // =========================================================================
+  // 3. LAUF, GELOCHTER KUEHLMANTEL, MUENDUNGSFEUERDAEMPFER & TRAGEGRIFF
+  // =========================================================================
+  // Vorderes Laufstuetz-Gehaeuse (-0.165 .. -0.080)
+  m.st = gunDark;
+  m.roundBox(vec3{-0.145f, 0.512f, 0.0f}, vec3{0.022f, 0.052f, 0.048f}, 0.005f);
+  m.cyl(vec3{-0.128f, yb, 0.0f}, vec3{-0.072f, yb, 0.0f}, 0.045f, 0.042f, 16, true);
+  m.st = gunWorn;
+  m.cyl(vec3{-0.086f, yb, 0.0f}, vec3{-0.072f, yb, 0.0f}, 0.044f, 0.044f, 12, true);
+
+  // Schwerer innerer & freiliegender Lauf (-0.16 .. +0.680)
+  m.st = gunDark;
+  m.cyl(vec3{-0.160f, yb, 0.0f}, vec3{0.355f, yb, 0.0f}, 0.0195f, 0.0188f, 14, true);
+  m.st = gunHeat;
+  m.cyl(vec3{ 0.355f, yb, 0.0f}, vec3{0.505f, yb, 0.0f}, 0.0182f, 0.0168f, 14, true);
+  m.cyl(vec3{ 0.505f, yb, 0.0f}, vec3{0.672f, yb, 0.0f}, 0.0166f, 0.0154f, 14, true);
+  m.st = gunWorn;
+  m.cyl(vec3{ 0.496f, yb, 0.0f}, vec3{0.510f, yb, 0.0f}, 0.0185f, 0.0180f, 12, true);
+  m.cyl(vec3{ 0.665f, yb, 0.0f}, vec3{0.682f, yb, 0.0f}, 0.0195f, 0.0195f, 12, true);
+
+  // Gelochter Kuehlmantel (-0.072 .. +0.340) mit echten 3D-Durchbruechen
+  const float jRin = 0.0315f, jRout = 0.0365f;
+  const int jSeg = 20;
+  const float dA = TAU / jSeg;
+  const float ringX[6][2] = {
+    {-0.072f, -0.040f}, {0.008f, 0.028f}, {0.076f, 0.096f},
+    { 0.144f,  0.164f}, {0.212f, 0.232f}, {0.280f, 0.326f}
+  };
+  m.st = gunPark;
+  for (int k = 0; k < 6; ++k) {
+    for (int s = 0; s < jSeg; ++s) {
+      float a0 = s * dA, a1 = (s + 1) * dA;
+      qOut(ringX[k][0], ringX[k][1], a0, a1, jRout);
+      qIn (ringX[k][0], ringX[k][1], a0, a1, jRin);
+    }
+  }
+  // 5 versetzte Lochreihen (je 5 laengliche Kuehlschlitze mit Wandstaerke)
+  for (int b = 0; b < 5; ++b) {
+    float x0 = ringX[b][1], x1 = ringX[b + 1][0];
+    int off = (b % 2) * 2;
+    auto isHole = [&](int idx) { return ((idx + off) % 4) < 2; };
+    for (int s = 0; s < jSeg; ++s) {
+      float a0 = s * dA, a1 = (s + 1) * dA;
+      if (!isHole(s)) {
+        qOut(x0, x1, a0, a1, jRout);
+        qIn (x0, x1, a0, a1, jRin);
+      } else {
+        qCapX(x0, a0, a1, jRin, jRout, true);
+        qCapX(x1, a0, a1, jRin, jRout, false);
+        if (!isHole((s + jSeg - 1) % jSeg)) qWallA(x0, x1, a0, jRin, jRout, true);
+        if (!isHole((s + 1) % jSeg))        qWallA(x0, x1, a1, jRin, jRout, false);
+      }
+    }
+  }
+  // Vorderer Abschlusskonus des Kuehlmantels
+  m.st = gunDark;
+  m.cyl(vec3{0.322f, yb, 0.0f}, vec3{0.352f, yb, 0.0f}, 0.0385f, 0.0255f, 16, true);
+  m.st = gunWorn;
+  m.cyl(vec3{0.350f, yb, 0.0f}, vec3{0.362f, yb, 0.0f}, 0.0235f, 0.0215f, 12, true);
+
+  // Geschlitzter konischer Muendungsfeuerdaempfer (+0.680 .. +0.800)
+  m.st = gunHeat;
+  m.cyl(vec3{0.680f, yb, 0.0f}, vec3{0.706f, yb, 0.0f}, 0.022f, 0.022f, 6, true);
+  m.cyl(vec3{0.704f, yb, 0.0f}, vec3{0.718f, yb, 0.0f}, 0.0205f, 0.0210f, 14, true);
+  m.st = boreBlk;
+  m.cyl(vec3{0.682f, yb, 0.0f}, vec3{0.728f, yb, 0.0f}, 0.0110f, 0.0110f, 10, true);
+  m.st = gunHeat;
+  for (int i = 0; i < 6; ++i) {
+    float a = i * (TAU / 6.0f);
+    vec3 rad{0.0f, std::sin(a), std::cos(a)};
+    m.cyl(vec3{0.714f, yb, 0.0f} + rad * 0.0185f, vec3{0.790f, yb, 0.0f} + rad * 0.0280f, 0.0046f, 0.0042f, 6, true);
+  }
+  const int fSeg = 18;
+  const float fdA = TAU / fSeg;
+  for (int s = 0; s < fSeg; ++s) {
+    float a0 = s * fdA, a1 = (s + 1) * fdA;
+    qOut(0.784f, 0.800f, a0, a1, 0.0315f);
+    qIn (0.784f, 0.800f, a0, a1, 0.0245f);
+    qCapX(0.784f, a0, a1, 0.0245f, 0.0315f, false);
+    qCapX(0.800f, a0, a1, 0.0245f, 0.0315f, true);
+  }
+
+  // Tragegriff (rechts versetzt am Laufstuetzring)
+  m.st = gunDark;
+  m.tube({
+    vec3{-0.095f, yb + 0.036f, 0.020f},
+    vec3{-0.095f, 0.602f, 0.052f},
+    vec3{-0.072f, 0.614f, 0.056f}
+  }, 0.0065f, 8);
+  m.st = woodGrip;
+  m.cyl(vec3{-0.076f, 0.614f, 0.056f}, vec3{0.016f, 0.614f, 0.056f}, 0.0125f, 0.0120f, 10, true);
+  m.st = gunWorn;
+  m.cyl(vec3{ 0.015f, 0.614f, 0.056f}, vec3{0.023f, 0.614f, 0.056f}, 0.0105f, 0.0090f, 8, true);
+
+  // =========================================================================
+  // 4. VISIER (RAHMENKIMME HINTEN BIS Y=0.747m, KORN MIT SCHUTZBACKEN VORN)
+  // =========================================================================
+  m.st = gunDark;
+  m.box(vec3{-0.548f, 0.604f, 0.0f}, vec3{0.028f, 0.014f, 0.024f});
+  m.box(vec3{-0.548f, 0.678f, -0.018f}, vec3{0.008f, 0.064f, 0.0045f});
+  m.box(vec3{-0.548f, 0.678f,  0.018f}, vec3{0.008f, 0.064f, 0.0045f});
+  m.cyl(vec3{-0.548f, 0.742f, -0.023f}, vec3{-0.548f, 0.742f, 0.023f}, 0.0055f, 0.0055f, 8, true);
+  m.st = gunWorn;
+  m.box(vec3{-0.548f, 0.674f, 0.0f}, vec3{0.011f, 0.012f, 0.024f});
+  m.cyl(vec3{-0.548f, 0.674f, 0.022f}, vec3{-0.548f, 0.674f, 0.044f}, 0.006f, 0.006f, 8, true);
+  m.cyl(vec3{-0.548f, 0.674f, 0.036f}, vec3{-0.548f, 0.674f, 0.048f}, 0.012f, 0.012f, 10, true);
+  m.st = screwStl;
+  m.cyl(vec3{-0.548f, 0.618f, -0.030f}, vec3{-0.548f, 0.618f, 0.030f}, 0.006f, 0.006f, 8, true);
+
+  // Korn mit seitlichen Schutzfluegeln auf dem vorderen Kuehlmantelring
+  m.st = gunDark;
+  m.box(vec3{0.304f, 0.560f, 0.0f}, vec3{0.020f, 0.016f, 0.016f});
+  m.box(vec3{0.304f, 0.596f, -0.014f}, vec3{0.012f, 0.026f, 0.003f});
+  m.box(vec3{0.304f, 0.596f,  0.014f}, vec3{0.012f, 0.026f, 0.003f});
+  m.st = gunWorn;
+  m.box(vec3{0.304f, 0.592f, 0.0f}, vec3{0.004f, 0.020f, 0.002f});
+
+  // =========================================================================
+  // 5. MUNITIONSKASTEN (LINKS), HALTERUNG, OFFENER DECKEL & PATRONENGURT
+  // =========================================================================
+  // Stahl-Haltetraeger von der Wiege unter den Munitionskasten
+  m.st = odDark;
+  m.box(vec3{-0.280f, 0.292f, -0.244f}, vec3{0.092f, 0.008f, 0.118f});
+  m.box(vec3{-0.280f, 0.312f, -0.358f}, vec3{0.088f, 0.022f, 0.005f});
+  m.cyl(vec3{-0.220f, 0.422f, -0.066f}, vec3{-0.220f, 0.294f, -0.140f}, 0.009f, 0.009f, 6, true);
+  m.cyl(vec3{-0.280f, 0.422f, -0.066f}, vec3{-0.280f, 0.294f, -0.340f}, 0.009f, 0.009f, 6, true);
+  m.cyl(vec3{-0.220f, 0.422f, -0.066f}, vec3{-0.220f, 0.294f, -0.340f}, 0.008f, 0.008f, 6, true);
+
+  // Offener Munitionskasten (X=-0.365..-0.195, Z=-0.355..-0.135, Y=0.300..0.478)
+  m.st = odBox;
+  m.roundBox(vec3{-0.280f, 0.386f, -0.245f}, vec3{0.085f, 0.086f, 0.110f}, 0.004f);
+  m.st = boreBlk;
+  m.box(vec3{-0.280f, 0.466f, -0.245f}, vec3{0.077f, 0.012f, 0.102f});
+  // Gepraegte Versteifungssicken & Randfalz
+  m.st = odDark;
+  m.box(vec3{-0.280f, 0.474f, -0.133f}, vec3{0.087f, 0.006f, 0.004f});
+  m.box(vec3{-0.280f, 0.474f, -0.357f}, vec3{0.087f, 0.006f, 0.004f});
+  m.box(vec3{-0.193f, 0.386f, -0.245f}, vec3{0.004f, 0.056f, 0.010f});
+  m.box(vec3{-0.367f, 0.386f, -0.245f}, vec3{0.004f, 0.056f, 0.010f});
+
+  // Aufgeklappter Deckel (Scharnier an Aussenkante Z=-0.355, Y=0.478)
+  m.X = X0 * mTrans(vec3{-0.280f, 0.478f, -0.355f}) * mQuat(qaxis(vec3{1.0f, 0.0f, 0.0f}, -1.92f));
+  m.st = odBox;
+  m.roundBox(vec3{0.0f, 0.008f, 0.112f}, vec3{0.089f, 0.009f, 0.115f}, 0.003f);
+  m.st = odDark;
+  m.box(vec3{0.0f, 0.020f, 0.112f}, vec3{0.052f, 0.004f, 0.068f});
+  m.st = gunWorn;
+  m.tube({
+    vec3{-0.036f, 0.022f, 0.112f}, vec3{-0.036f, 0.044f, 0.112f},
+    vec3{ 0.036f, 0.044f, 0.112f}, vec3{ 0.036f, 0.022f, 0.112f}
+  }, 0.004f, 6);
+  m.X = X0;
+  m.st = gunWorn;
+  m.cyl(vec3{-0.340f, 0.478f, -0.358f}, vec3{-0.220f, 0.478f, -0.358f}, 0.0055f, 0.0055f, 6, true);
+
+  // Gestapelte Reservepatronen in der offenen Kiste
+  roundAt(vec3{-0.280f, 0.464f, -0.320f}, false);
+  roundAt(vec3{-0.280f, 0.464f, -0.294f}, false);
+  roundAt(vec3{-0.280f, 0.464f, -0.268f}, false);
+
+  // Geschwungener Patronengurt aus 12 einzelnen Messingpatronen mit Stahlgliedern
+  std::vector<vec3> beltPts;
+  const int nRnd = 12;
+  for (int i = 0; i < nRnd; ++i) {
+    float t = i / float(nRnd - 1);
+    float bz = lerp(-0.242f, -0.058f, t);
+    float by = 0.466f + 0.092f * std::sin(t * PI * 0.52f) + 0.020f * std::sin(t * PI);
+    float bx = -0.280f + r.r(-0.0015f, 0.0015f);
+    vec3 p{bx, by, bz};
+    roundAt(p, true);
+    beltPts.push_back(p + vec3{-0.024f, 0.0f, 0.0f});
+  }
+  m.st = linkBlk;
+  m.tube(beltPts, 0.0042f, 6);
+
+  m.X = X0;
+}
+
+static void dsWireCoil(MB &m) {
+    const mat4 X0 = m.X;
+    Rng rng(7429);
+
+    auto alignX = [](vec3 d) -> quat {
+        const vec3 ax{1.0f, 0.0f, 0.0f};
+        float c = clampf(dot(ax, d), -1.0f, 1.0f);
+        if (c > 0.9995f) return qaxis(vec3{0.0f, 1.0f, 0.0f}, 0.0f);
+        if (c < -0.9995f) return qaxis(vec3{0.0f, 1.0f, 0.0f}, PI);
+        return qaxis(norm(cross(ax, d)), std::acos(c));
+    };
+
+    const Finish stGalv     = S(0x767873, M_METAL, 0.56f, 0.0f, 0.66f);
+    const Finish stGalvDull = S(0x696862, M_METAL, 0.62f, 0.0f, 0.56f);
+    const Finish stOxid     = S(0x5e4c3f, M_METAL, 0.72f, 0.0f, 0.42f);
+    const Finish stRustDark = S(0x59301b, M_METAL, 0.85f, 0.0f, 0.24f);
+    const Finish stRustMid  = S(0x7a4122, M_METAL, 0.86f, 0.0f, 0.16f);
+    const Finish stBladeStl = S(0x8d918e, M_METAL, 0.48f, 0.0f, 0.78f);
+    const Finish stBladeOx  = S(0x645549, M_METAL, 0.66f, 0.0f, 0.48f);
+    const Finish stBladeRst = S(0x7d4323, M_METAL, 0.82f, 0.0f, 0.22f);
+    const Finish stWoodA    = S(0x62503e, M_WOOD,  0.89f, 0.0f, 0.0f);
+    const Finish stWoodB    = S(0x544435, M_WOOD,  0.90f, 0.0f, 0.0f);
+    const Finish stWoodSoil = S(0x3f3328, M_WOOD,  0.94f, 0.0f, 0.0f);
+    const Finish stWoodTop  = S(0x7d6850, M_WOOD,  0.88f, 0.0f, 0.0f);
+
+    const int turns = 14;
+    const int segPerTurn = 18;
+    const int totalPts = turns * segPerTurn + 1;
+    const float pitch = 0.164f;
+    const float waveAmp = 0.072f;
+    const float wireR = 0.0052f;
+
+    std::vector<vec3> pts;
+    pts.reserve(totalPts);
+    for (int i = 0; i < totalPts; ++i) {
+        float u = float(i) / float(segPerTurn);
+        float th = u * TAU;
+        float rz = 0.382f + 0.009f * std::sin(u * 1.35f + 0.4f);
+        float ry = 0.366f + 0.007f * std::cos(u * 1.15f - 0.3f);
+        float yRaw = std::sin(th);
+        float zRaw = std::cos(th);
+        float centerY = wireR + ry * 0.96f;
+        float yOff = ry * yRaw;
+        if (yRaw < -0.60f) {
+            float t = (-yRaw - 0.60f) / 0.40f;
+            yOff += ry * 0.04f * t * t;
+        }
+        float sag = 0.012f * (std::abs(u - 7.0f) / 7.0f) * std::max(0.0f, yRaw);
+        float y = std::max(wireR, centerY + yOff + sag);
+        float z = rz * zRaw;
+        float xJit = 0.003f * std::sin(u * 2.7f + 1.1f);
+        float x = (u - 7.0f) * pitch - waveAmp * std::sin(3.0f * PI * (u - 7.0f)) + xJit;
+        pts.push_back(vec3{x, y, z});
+    }
+
+    auto emitChunk = [&](int i0, int i1, const Finish &fin) {
+        std::vector<vec3> sub;
+        sub.reserve(i1 - i0 + 1);
+        for (int i = i0; i <= i1; ++i) sub.push_back(pts[i]);
+        m.st = fin;
+        m.tube(sub, wireR, 5);
+    };
+    emitChunk(0, 84, stGalvDull);
+    emitChunk(83, 168, stOxid);
+    emitChunk(167, totalPts - 1, stGalv);
+
+    const vec3 leftTiePt  = pts[0];
+    const vec3 rightTiePt = pts[243];
+
+    float nextBladeDist = 0.045f;
+    float accumDist = 0.0f;
+    int bladeCount = 0;
+    const int maxBlades = 390;
+
+    for (int i = 0; i < totalPts - 1 && bladeCount < maxBlades; ++i) {
+        vec3 a = pts[i];
+        vec3 b = pts[i + 1];
+        vec3 seg = b - a;
+        float segLen = len(seg);
+        if (segLen < 1e-5f) continue;
+        vec3 tang = seg / segLen;
+
+        while (accumDist + segLen >= nextBladeDist && bladeCount < maxBlades) {
+            float t = (nextBladeDist - accumDist) / segLen;
+            vec3 pos = lerp(a, b, clampf(t, 0.0f, 1.0f));
+            nextBladeDist += 0.09f;
+
+            if (len(pos - leftTiePt) < 0.042f || len(pos - rightTiePt) < 0.042f) {
+                continue;
+            }
+
+            vec3 radRaw{0.0f, pos.y - 0.365f, pos.z};
+            vec3 nrm = radRaw - tang * dot(radRaw, tang);
+            if (len(nrm) < 1e-4f) nrm = vec3{0.0f, 1.0f, 0.0f};
+            nrm = norm(nrm);
+            vec3 bin = norm(cross(tang, nrm));
+
+            float roll = rng.r(0.0f, TAU);
+            float cr = std::cos(roll), sr = std::sin(roll);
+            vec3 wDir = nrm * cr + bin * sr;
+            vec3 fDir = bin * cr - nrm * sr;
+
+            float halfL = rng.r(0.0175f, 0.0230f);
+            float halfW = rng.r(0.0085f, 0.0112f);
+            float flare = rng.r(0.0018f, 0.0036f);
+            float bend = rng.r(-0.0022f, 0.0022f);
+
+            vec3 p0 = pos + tang * halfL + nrm * flare + fDir * bend;
+            vec3 p1 = pos + wDir * halfW;
+            vec3 p2 = pos - tang * halfL + nrm * flare - fDir * bend;
+            vec3 p3 = pos - wDir * halfW;
+            p0.y = std::max(p0.y, 0.001f);
+            p1.y = std::max(p1.y, 0.001f);
+            p2.y = std::max(p2.y, 0.001f);
+            p3.y = std::max(p3.y, 0.001f);
+
+            float rv = rng.r(0.0f, 1.0f);
+            if (pos.y < 0.22f) {
+                if (rv < 0.34f)      m.st = stRustDark;
+                else if (rv < 0.62f) m.st = stBladeRst;
+                else if (rv < 0.86f) m.st = stBladeOx;
+                else                 m.st = stBladeStl;
+            } else {
+                if (rv < 0.20f)      m.st = stBladeRst;
+                else if (rv < 0.30f) m.st = stRustDark;
+                else if (rv < 0.62f) m.st = stBladeOx;
+                else                 m.st = stBladeStl;
+            }
+
+            m.quad(p0, p1, p2, p3);
+            m.quad(p3, p2, p1, p0);
+            ++bladeCount;
+        }
+        accumDist += segLen;
+    }
+
+    for (int k = 0; k < 20; ++k) {
+        int iA = 3 + k * 12;
+        int iB = iA + segPerTurn;
+        if (iB >= totalPts) break;
+        vec3 pA = pts[iA];
+        vec3 pB = pts[iB];
+        vec3 chord = pB - pA;
+        float d = len(chord);
+        if (d < 1e-4f) continue;
+        vec3 dir = chord / d;
+
+        m.st = (pA.y < 0.26f || rng.chance(0.55f)) ? stRustDark : stOxid;
+        m.X = X0 * mTrans((pA + pB) * 0.5f) * mQuat(alignX(dir)) * mQuat(qaxis(vec3{1.0f, 0.0f, 0.0f}, rng.r(-0.28f, 0.28f)));
+        m.box(vec3{0.0f, 0.0f, 0.0f}, vec3{d * 0.5f + 0.008f, 0.0092f, 0.0110f});
+    }
+    m.X = X0;
+
+    auto addStake = [&](vec3 tiePt, float outSignX, float leanX, float leanZ,
+                        float rBot, float rTop, float aboveLen, float bowAmt, const Finish &woodFin) {
+        vec3 axisDir = norm(vec3{leanX, 1.0f, leanZ});
+        float rMid = lerp(rBot, rTop, 0.60f);
+        float zIn = (tiePt.z >= 0.0f) ? -0.010f : 0.010f;
+        vec3 postAtTie = tiePt + vec3{-outSignX * (rMid + wireR * 0.35f), 0.0f, zIn};
+
+        float tDown = (tiePt.y - (-0.14f)) / axisDir.y;
+        vec3 basePos = postAtTie - axisDir * tDown;
+        vec3 topPos  = postAtTie + axisDir * aboveLen;
+        vec3 soilPos = basePos + axisDir * ((0.12f - basePos.y) / axisDir.y);
+
+        vec3 toWire = tiePt - postAtTie;
+        vec3 nVec = toWire - axisDir * dot(toWire, axisDir);
+        if (len(nVec) < 1e-4f) nVec = vec3{outSignX, 0.0f, 0.0f};
+        nVec = norm(nVec);
+        vec3 bVec = norm(cross(axisDir, nVec));
+
+        vec3 soilBow = soilPos + bVec * (bowAmt * 0.45f);
+        vec3 topBow  = topPos + bVec * bowAmt;
+        vec3 neckPos = topBow - axisDir * 0.028f;
+        float rSoil = lerp(rBot, rTop, 0.25f);
+        float rNeck = rTop * 1.01f;
+
+        m.st = stWoodSoil;
+        m.cyl(basePos, soilBow, rBot, rSoil, 7, false);
+
+        m.st = woodFin;
+        m.cyl(soilBow, postAtTie, rSoil, rMid, 7, false);
+        m.cyl(postAtTie, neckPos, rMid, rNeck, 7, false);
+
+        m.st = stWoodTop;
+        m.cyl(neckPos, topBow, rNeck, rTop * 0.80f, 7, true);
+
+        vec3 bandLo = neckPos - axisDir * 0.036f;
+        vec3 bandHi = neckPos - axisDir * 0.008f;
+        m.st = stRustDark;
+        m.cyl(bandLo, bandHi, rTop * 1.05f, rTop * 1.04f, 8, false);
+
+        m.st = stWoodSoil;
+        vec3 chipPos = lerp(soilBow, neckPos, rng.r(0.28f, 0.68f)) - nVec * (rMid * 0.82f) + bVec * (rMid * 0.35f);
+        m.X = X0 * mTrans(chipPos) * mQuat(alignX(axisDir));
+        m.box(vec3{0.0f, 0.0f, 0.0f}, vec3{0.075f, 0.0055f, 0.009f});
+        m.X = X0;
+
+        float rWrap = rMid + 0.0045f;
+        float wireDist = dot(tiePt - postAtTie, nVec) + wireR + 0.0035f;
+        std::vector<vec3> wrapPts;
+        wrapPts.reserve(11);
+        for (int i = 0; i < 11; ++i) {
+            float t = float(i) / 10.0f;
+            float ang = t * 1.85f * TAU;
+            float ca = std::cos(ang), sa = std::sin(ang);
+            float f = std::max(0.0f, ca);
+            float rad = rWrap + (wireDist - rWrap) * f * f * std::sqrt(f);
+            float uOff = (t - 0.5f) * 0.022f;
+            wrapPts.push_back(postAtTie + axisDir * uOff + nVec * (rad * ca) + bVec * (rad * sa));
+        }
+        m.st = stRustMid;
+        m.tube(wrapPts, 0.0032f, 4);
+
+        m.st = stRustDark;
+        vec3 staplePos = postAtTie + nVec * (rMid * 0.92f + wireR * 0.6f);
+        m.X = X0 * mTrans(staplePos) * mQuat(alignX(nVec));
+        m.box(vec3{0.0f, 0.0f, 0.0f}, vec3{0.011f, 0.0038f, 0.010f});
+        m.X = X0;
+    };
+
+    addStake(leftTiePt,  -1.0f, -0.32f,  0.05f, 0.032f, 0.026f, 0.32f,  0.007f, stWoodA);
+    addStake(rightTiePt,  1.0f,  0.35f, -0.06f, 0.034f, 0.027f, 0.34f, -0.008f, stWoodB);
+
+    m.X = X0;
+}
+
+static void dsShellCases(MB &m, int seed) {
+    const mat4 X0 = m.X;
+    Rng r(seed);
+
+    const float L = 0.550f;
+    const float rRim = 0.0655f;
+    const float rChamfer = 0.0615f;
+    const float rGroove = 0.0578f;
+    const float rBody0 = 0.0602f;
+    const float rBody1 = 0.0548f;
+    const float rLipOut = 0.0530f;
+    const float rLipIn = 0.0488f;
+    const float rInnerBack = 0.0500f;
+    const int nOuter = 14;
+    const int nPrimer = 8;
+
+    auto shellRad = [&](float t) -> float {
+        t = clampf(t, 0.0f, 1.0f);
+        if (t < 0.030f) return rRim;
+        if (t < 0.052f) return lerp(rRim, rBody0, (t - 0.030f) / 0.022f);
+        return lerp(rBody0, rBody1, (t - 0.052f) / 0.948f);
+    };
+
+    auto tintHex = [](int hex, float kr, float kg, float kb) -> int {
+        int cr = (int)clampf(((hex >> 16) & 255) * kr, 0.0f, 255.0f);
+        int cg = (int)clampf(((hex >> 8) & 255) * kg, 0.0f, 255.0f);
+        int cb = (int)clampf((hex & 255) * kb, 0.0f, 255.0f);
+        return (cr << 16) | (cg << 8) | cb;
+    };
+
+    auto quadAnnulusPosX = [&](float x, float rIn, float rOut, int seg) {
+        for (int i = 0; i < seg; ++i) {
+            float a0 = TAU * (float)i / (float)seg;
+            float a1 = TAU * (float)(i + 1) / (float)seg;
+            float c0 = std::cos(a0), s0 = std::sin(a0);
+            float c1 = std::cos(a1), s1 = std::sin(a1);
+            m.quad(
+                vec3{x, rIn * c0, rIn * s0},
+                vec3{x, rOut * c0, rOut * s0},
+                vec3{x, rOut * c1, rOut * s1},
+                vec3{x, rIn * c1, rIn * s1}
+            );
+        }
+    };
+
+    auto quadAnnulusNegX = [&](float x, float rIn, float rOut, int seg) {
+        for (int i = 0; i < seg; ++i) {
+            float a0 = TAU * (float)i / (float)seg;
+            float a1 = TAU * (float)(i + 1) / (float)seg;
+            float c0 = std::cos(a0), s0 = std::sin(a0);
+            float c1 = std::cos(a1), s1 = std::sin(a1);
+            m.quad(
+                vec3{x, rIn * c0, rIn * s0},
+                vec3{x, rIn * c1, rIn * s1},
+                vec3{x, rOut * c1, rOut * s1},
+                vec3{x, rOut * c0, rOut * s0}
+            );
+        }
+    };
+
+    auto quadInnerTube = [&](float x0, float x1, float r0, float r1, int seg) {
+        for (int i = 0; i < seg; ++i) {
+            float a0 = TAU * (float)i / (float)seg;
+            float a1 = TAU * (float)(i + 1) / (float)seg;
+            float c0 = std::cos(a0), s0 = std::sin(a0);
+            float c1 = std::cos(a1), s1 = std::sin(a1);
+            m.quad(
+                vec3{x0, r0 * c0, r0 * s0},
+                vec3{x1, r1 * c0, r1 * s0},
+                vec3{x1, r1 * c1, r1 * s1},
+                vec3{x0, r0 * c1, r0 * s1}
+            );
+        }
+    };
+
+    struct LayoutSpec { float cx, cz, yaw; };
+    const LayoutSpec specs[11] = {
+        // Layer 0 (6 shells resting directly on ground Y=0)
+        { -0.25f, -0.26f,  0.22f },
+        { -0.26f, -0.05f,  3.04f },
+        { -0.18f,  0.16f, -0.18f },
+        {  0.34f, -0.05f,  1.48f },
+        {  0.14f,  0.43f,  2.92f },
+        {  0.16f, -0.44f, -0.18f },
+        // Layer 1 (4 shells criss-crossing on Layer 0)
+        { -0.24f, -0.02f,  1.18f },
+        {  0.26f,  0.04f, -0.52f },
+        {  0.06f, -0.36f, -0.78f },
+        {  0.335f, 0.31f, -1.05f },
+        // Layer 1 tilted hero shell leaning from ground over Shell 4 (~0.28 m high)
+        { -0.20f,  0.44f,  0.24f }
+    };
+
+    struct Placed {
+        vec3 a, b;
+        float roll;
+    };
+    std::vector<Placed> placed;
+    placed.reserve(11);
+
+    const int nT = 28;
+    const int nU = 16;
+    const float tCm = 0.40f;
+    float fH[29];
+
+    for (int idx = 0; idx < 11; ++idx) {
+        float cx = specs[idx].cx + r.r(-0.012f, 0.012f);
+        float cz = specs[idx].cz + r.r(-0.012f, 0.012f);
+        float ang = specs[idx].yaw + r.r(-0.040f, 0.040f);
+        float dxDir = std::cos(ang) * (L * 0.5f);
+        float dzDir = std::sin(ang) * (L * 0.5f);
+        float ax = cx - dxDir, az = cz - dzDir;
+        float bx = cx + dxDir, bz = cz + dzDir;
+
+        for (int i = 0; i <= nT; ++i) {
+            float t = (float)i / (float)nT;
+            float px = lerp(ax, bx, t);
+            float pz = lerp(az, bz, t);
+            float rt = shellRad(t);
+            float best = rt;
+
+            for (const Placed &p : placed) {
+                for (int j = 0; j <= nU; ++j) {
+                    float u = (float)j / (float)nU;
+                    float qx = lerp(p.a.x, p.b.x, u);
+                    float qy = lerp(p.a.y, p.b.y, u);
+                    float qz = lerp(p.a.z, p.b.z, u);
+                    float dx = px - qx;
+                    float dz = pz - qz;
+                    float d2 = dx * dx + dz * dz;
+                    float rs = rt + shellRad(u);
+                    if (d2 < rs * rs) {
+                        float yr = qy + std::sqrt(rs * rs - d2);
+                        if (yr > best) best = yr;
+                    }
+                }
+            }
+            fH[i] = best;
+        }
+
+        // Balanced resting line (upper supporting tangent over tCm)
+        float ya = fH[0], yb = fH[nT];
+        float bestMid = 1e9f;
+        for (int i = 0; i <= nT; ++i) {
+            float ti = (float)i / (float)nT;
+            if (ti > tCm) break;
+            for (int j = i + 1; j <= nT; ++j) {
+                float tj = (float)j / (float)nT;
+                if (tj < tCm) continue;
+                float slope = (fH[j] - fH[i]) / (tj - ti);
+                bool ok = true;
+                for (int k = 0; k <= nT; ++k) {
+                    float tk = (float)k / (float)nT;
+                    float yk = fH[i] + slope * (tk - ti);
+                    if (yk < fH[k] - 0.0005f) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok) {
+                    float yMid = fH[i] + slope * (tCm - ti);
+                    if (yMid < bestMid) {
+                        bestMid = yMid;
+                        ya = fH[i] - slope * ti;
+                        yb = fH[i] + slope * (1.0f - ti);
+                    }
+                }
+            }
+        }
+
+        placed.push_back(Placed{ vec3{ax, ya, az}, vec3{bx, yb, bz}, r.r(0.0f, TAU) });
+    }
+
+    const float pileYaw = r.r(0.0f, TAU);
+    const mat4 XPile = X0 * mQuat(qaxis(vec3{0.0f, 1.0f, 0.0f}, pileYaw));
+
+    for (size_t idx = 0; idx < placed.size(); ++idx) {
+        const Placed &p = placed[idx];
+        vec3 dir = norm(p.b - p.a);
+        float yaw = std::atan2(-dir.z, dir.x);
+        float pitch = std::asin(clampf(dir.y, -1.0f, 1.0f));
+        m.X = XPile
+            * mTrans(p.a)
+            * mQuat(qaxis(vec3{0.0f, 1.0f, 0.0f}, yaw))
+            * mQuat(qaxis(vec3{0.0f, 0.0f, 1.0f}, pitch))
+            * mQuat(qaxis(vec3{1.0f, 0.0f, 0.0f}, p.roll));
+
+        float pat = r.r(0.84f, 1.12f);
+        float warm = r.r(0.95f, 1.05f);
+        float rough = r.r(0.45f, 0.54f);
+        float metal = r.r(0.82f, 0.90f);
+
+        int cBrass = tintHex(0xB89138, pat * warm, pat, pat * (2.0f - warm) * 0.96f);
+        int cRim = tintHex(0x9E7B30, pat * warm, pat, pat * 0.95f);
+        int cTarnish = tintHex(0x76592B, pat * 0.95f, pat * 0.92f, pat * 0.88f);
+        int cScorch = tintHex(0x403324, r.r(0.86f, 1.10f), r.r(0.85f, 1.08f), r.r(0.84f, 1.06f));
+        int cLip = tintHex(0xC9A44B, r.r(0.92f, 1.06f), r.r(0.92f, 1.04f), r.r(0.90f, 1.04f));
+        int cPrimer = r.chance(0.45f)
+            ? tintHex(0x8D5A3D, r.r(0.90f, 1.10f), r.r(0.90f, 1.06f), r.r(0.88f, 1.05f))
+            : tintHex(0x7C7362, r.r(0.88f, 1.10f), r.r(0.88f, 1.10f), r.r(0.86f, 1.08f));
+
+        float scorchLen = r.r(0.050f, 0.072f);
+        float tarnishLen = r.r(0.048f, 0.078f);
+        float xScorch = L - scorchLen;
+        float xTarnish = xScorch - tarnishLen;
+
+        auto bodyR = [&](float x) -> float {
+            return lerp(rBody0, rBody1, (x - 0.028f) / (L - 0.028f));
+        };
+
+        // Extractor rim & solid base plate face
+        m.st = S(cRim, M_METAL, clampf(rough + 0.05f, 0.46f, 0.62f), 0.0f, clampf(metal - 0.04f, 0.72f, 0.86f));
+        m.cyl(vec3{0.000f, 0.0f, 0.0f}, vec3{0.0035f, 0.0f, 0.0f}, rChamfer, rRim, nOuter, true);
+        m.cyl(vec3{0.0035f, 0.0f, 0.0f}, vec3{0.0140f, 0.0f, 0.0f}, rRim, rRim, nOuter, false);
+
+        // Extractor groove
+        m.st = S(cTarnish, M_METAL, clampf(rough + 0.14f, 0.56f, 0.70f), 0.0f, clampf(metal - 0.18f, 0.55f, 0.74f));
+        m.cyl(vec3{0.0140f, 0.0f, 0.0f}, vec3{0.0190f, 0.0f, 0.0f}, rRim, rGroove, nOuter, false);
+        m.cyl(vec3{0.0190f, 0.0f, 0.0f}, vec3{0.0280f, 0.0f, 0.0f}, rGroove, rBody0, nOuter, false);
+
+        // Main brass body
+        m.st = S(cBrass, M_METAL, rough, 0.0f, metal);
+        m.cyl(vec3{0.0280f, 0.0f, 0.0f}, vec3{xTarnish, 0.0f, 0.0f}, rBody0, bodyR(xTarnish), nOuter, false);
+
+        // Heat-tarnish transition band
+        m.st = S(cTarnish, M_METAL, r.r(0.56f, 0.66f), 0.0f, r.r(0.62f, 0.72f));
+        m.cyl(vec3{xTarnish, 0.0f, 0.0f}, vec3{xScorch, 0.0f, 0.0f}, bodyR(xTarnish), bodyR(xScorch), nOuter, false);
+
+        // Scorched muzzle/mouth band
+        m.st = S(cScorch, M_METAL, r.r(0.72f, 0.84f), 0.0f, r.r(0.30f, 0.42f));
+        m.cyl(vec3{xScorch, 0.0f, 0.0f}, vec3{L, 0.0f, 0.0f}, bodyR(xScorch), rBody1, nOuter, false);
+
+        // Bright mouth lip annulus (recessed 0.6 mm to avoid phase gaps)
+        m.st = S(cLip, M_METAL, 0.46f, 0.0f, 0.88f);
+        quadAnnulusPosX(L - 0.0006f, rLipIn, rLipOut, nOuter);
+
+        // Hollow sooty interior wall
+        m.st = S(0x1E1915, M_PLAIN, 0.94f, 0.0f, 0.04f);
+        quadInnerTube(L - 0.0006f, 0.058f, rLipIn, rInnerBack, nOuter);
+
+        // Deep soot interior bottom disc + backing quad
+        m.st = S(0x100E0C, M_PLAIN, 0.97f, 0.0f, 0.02f);
+        quadAnnulusPosX(0.058f, 0.0040f, rInnerBack, nOuter);
+        m.quad(
+            vec3{0.056f, -0.007f, -0.007f},
+            vec3{0.056f,  0.007f, -0.007f},
+            vec3{0.056f,  0.007f,  0.007f},
+            vec3{0.056f, -0.007f,  0.007f}
+        );
+
+        // Base plate primer sealing groove
+        m.st = S(0x211B15, M_PLAIN, 0.90f, 0.0f, 0.08f);
+        quadAnnulusNegX(-0.0008f, 0.0138f, 0.0200f, nPrimer);
+
+        // Primer collar & face with central firing-pin hole
+        m.st = S(cPrimer, M_METAL, r.r(0.48f, 0.58f), 0.0f, r.r(0.72f, 0.82f));
+        m.cyl(vec3{-0.0022f, 0.0f, 0.0f}, vec3{-0.0008f, 0.0f, 0.0f}, 0.0156f, 0.0156f, nPrimer, false);
+        quadAnnulusNegX(-0.0022f, 0.0050f, 0.0142f, nPrimer);
+
+        // Recessed black firing-pin hole backing quad
+        m.st = S(0x0E0C0A, M_PLAIN, 0.96f, 0.0f, 0.02f);
+        m.quad(
+            vec3{-0.0014f, -0.007f, -0.007f},
+            vec3{-0.0014f, -0.007f,  0.007f},
+            vec3{-0.0014f,  0.007f,  0.007f},
+            vec3{-0.0014f,  0.007f, -0.007f}
+        );
+    }
+
+    m.X = X0;
+}
+
+static void dsBoulders(MB &m, int seed) {
+    const mat4 X0 = m.X;
+    Rng r(seed);
+
+    struct Plane {
+        vec3 n;
+        float d;
+    };
+    struct Wave {
+        vec3 dir;
+        float freq;
+        float phase;
+        float amp;
+        bool ridge;
+    };
+    struct RockDef {
+        vec3 pos;
+        vec3 half;
+        float pitch, roll, yaw;
+        float pNorm;
+        float targetMinY;
+        float targetMaxY;
+        bool clampTop;
+        int seg;
+        int nOblique;
+        int nWaves;
+        int col;
+        float rough;
+        float noiseAmp;
+    };
+    struct RockMesh {
+        std::vector<vec3> verts;
+        int seg;
+        int col;
+        float rough;
+        vec3 lo, hi, center;
+    };
+
+    const vec3 fNorm[6] = {
+        { 1.0f,  0.0f,  0.0f}, {-1.0f,  0.0f,  0.0f},
+        { 0.0f,  1.0f,  0.0f}, { 0.0f, -1.0f,  0.0f},
+        { 0.0f,  0.0f,  1.0f}, { 0.0f,  0.0f, -1.0f}
+    };
+    const vec3 fU[6] = {
+        { 0.0f,  0.0f, -1.0f}, { 0.0f,  0.0f,  1.0f},
+        { 1.0f,  0.0f,  0.0f}, { 1.0f,  0.0f,  0.0f},
+        { 1.0f,  0.0f,  0.0f}, {-1.0f,  0.0f,  0.0f}
+    };
+    const vec3 fV[6] = {
+        { 0.0f,  1.0f,  0.0f}, { 0.0f,  1.0f,  0.0f},
+        { 0.0f,  0.0f, -1.0f}, { 0.0f,  0.0f,  1.0f},
+        { 0.0f,  1.0f,  0.0f}, { 0.0f,  1.0f,  0.0f}
+    };
+
+    auto mixHex = [](int a, int b, float t) -> int {
+        const float u = clampf(t, 0.0f, 1.0f);
+        const int ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
+        const int br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
+        const int cr = (int)std::lround(lerp((float)ar, (float)br, u));
+        const int cg = (int)std::lround(lerp((float)ag, (float)bg, u));
+        const int cb = (int)std::lround(lerp((float)ab, (float)bb, u));
+        return (cr << 16) | (cg << 8) | cb;
+    };
+
+    auto rotAxis = [](const vec3 &v, const vec3 &ax, float ang) -> vec3 {
+        const float c = std::cos(ang), s = std::sin(ang);
+        return v * c + cross(ax, v) * s + ax * (dot(ax, v) * (1.0f - c));
+    };
+
+    auto rotEuler = [&](const vec3 &v, float pitch, float roll, float yaw) -> vec3 {
+        vec3 p = rotAxis(v, vec3{1.0f, 0.0f, 0.0f}, pitch);
+        p = rotAxis(p, vec3{0.0f, 0.0f, 1.0f}, roll);
+        return rotAxis(p, vec3{0.0f, 1.0f, 0.0f}, yaw);
+    };
+
+    auto updateBounds = [](RockMesh &rm) {
+        rm.lo = rm.verts[0];
+        rm.hi = rm.verts[0];
+        for (const vec3 &p : rm.verts) {
+            if (p.x < rm.lo.x) rm.lo.x = p.x;
+            if (p.y < rm.lo.y) rm.lo.y = p.y;
+            if (p.z < rm.lo.z) rm.lo.z = p.z;
+            if (p.x > rm.hi.x) rm.hi.x = p.x;
+            if (p.y > rm.hi.y) rm.hi.y = p.y;
+            if (p.z > rm.hi.z) rm.hi.z = p.z;
+        }
+        rm.center = (rm.lo + rm.hi) * 0.5f;
+    };
+
+    auto makeRock = [&](const RockDef &rd) -> RockMesh {
+        std::vector<Plane> planes;
+        planes.reserve(6 + rd.nOblique);
+        for (int i = 0; i < 6; ++i) {
+            const float loD = (i == 2) ? 0.84f : 0.90f;
+            planes.push_back(Plane{fNorm[i], r.r(loD, 1.02f)});
+        }
+        for (int i = 0; i < rd.nOblique; ++i) {
+            vec3 n = r.dir();
+            if (i < 2 && n.y < 0.25f) n = norm(vec3{n.x, std::abs(n.y) + 0.35f, n.z});
+            const float d = (i < 2) ? r.r(0.75f, 0.92f) : r.r(0.70f, 0.95f);
+            planes.push_back(Plane{n, d});
+        }
+
+        std::vector<Wave> waves;
+        waves.reserve(rd.nWaves);
+        for (int i = 0; i < rd.nWaves; ++i) {
+            const int band = (i < 3) ? 0 : (i < 6 ? 1 : 2);
+            const float freq = (band == 0) ? r.r(1.9f, 3.3f) :
+                               (band == 1) ? r.r(3.9f, 6.6f) : r.r(7.0f, 9.5f);
+            const float amp = (band == 0) ? r.r(0.024f, 0.044f) :
+                              (band == 1) ? r.r(0.014f, 0.026f) : r.r(0.006f, 0.012f);
+            waves.push_back(Wave{r.dir(), freq, r.r(0.0f, TAU), amp, band == 1});
+        }
+        const vec3 bedDir = r.dir();
+        const float bedShift = r.r(-1.2f, 1.2f);
+        const float bedAmp = r.r(0.012f, 0.026f);
+
+        const int n = rd.seg;
+        const int side = n + 1;
+        RockMesh rm;
+        rm.seg = n;
+        rm.col = rd.col;
+        rm.rough = rd.rough;
+        rm.verts.reserve(6 * side * side);
+
+        const float refR = (rd.half.x + rd.half.y + rd.half.z) * (1.0f / 3.0f);
+        for (int f = 0; f < 6; ++f) {
+            for (int j = 0; j <= n; ++j) {
+                const float fv = ((float)j / (float)n) * 2.0f - 1.0f;
+                for (int i = 0; i <= n; ++i) {
+                    const float fu = ((float)i / (float)n) * 2.0f - 1.0f;
+                    const vec3 dir = norm(fNorm[f] + fU[f] * fu + fV[f] * fv);
+
+                    float smax = 0.0f;
+                    for (const Plane &pl : planes) {
+                        const float proj = dot(dir, pl.n);
+                        if (proj > 0.0f) {
+                            const float val = proj / pl.d;
+                            if (val > smax) smax = val;
+                        }
+                    }
+                    if (smax < 1e-6f) smax = 1.0f;
+                    float sum = 0.0f;
+                    for (const Plane &pl : planes) {
+                        const float proj = dot(dir, pl.n);
+                        if (proj > 0.0f) {
+                            const float t = (proj / pl.d) / smax;
+                            if (t > 1e-6f) sum += std::pow(t, rd.pNorm);
+                        }
+                    }
+                    if (sum < 1e-6f) sum = 1.0f;
+                    const float rBase = 1.0f / (smax * std::pow(sum, 1.0f / rd.pNorm));
+                    vec3 uPt = dir * rBase;
+
+                    float disp = 0.0f;
+                    for (const Wave &w : waves) {
+                        const float ph = dot(uPt, w.dir) * w.freq + w.phase;
+                        const float v = w.ridge ? (0.6366f - std::abs(std::sin(ph))) : std::sin(ph);
+                        disp += v * w.amp;
+                    }
+                    disp += std::tanh(dot(uPt, bedDir) * 4.5f - bedShift) * bedAmp;
+                    disp = clampf(disp, -0.09f, 0.09f);
+
+                    vec3 p = vec3{uPt.x * rd.half.x, uPt.y * rd.half.y, uPt.z * rd.half.z};
+                    const vec3 nApprox = norm(vec3{
+                        dir.x / rd.half.x, dir.y / rd.half.y, dir.z / rd.half.z
+                    });
+                    p += nApprox * (disp * rd.noiseAmp * refR);
+                    rm.verts.push_back(rotEuler(p, rd.pitch, rd.roll, rd.yaw));
+                }
+            }
+        }
+
+        updateBounds(rm);
+        const vec3 rawSpan = rm.hi - rm.lo;
+        const float maxHalf = std::max(rd.half.x, std::max(rd.half.y, rd.half.z));
+        const float rawMax = std::max(rawSpan.x, std::max(rawSpan.y, rawSpan.z));
+        const float uScale = clampf((2.0f * maxHalf) / std::max(rawMax, 1e-4f), 0.78f, 1.55f);
+        const vec3 rawC = rm.center;
+
+        for (vec3 &p : rm.verts) p = (p - rawC) * uScale;
+        updateBounds(rm);
+        const float shiftY = rd.targetMinY - rm.lo.y;
+        const float curTop = rm.hi.y + shiftY;
+        const float yScale = (rd.clampTop && curTop > rd.targetMaxY)
+            ? (rd.targetMaxY - rd.targetMinY) / std::max(rm.hi.y - rm.lo.y, 1e-4f)
+            : 1.0f;
+        const float loY0 = rm.lo.y;
+        for (vec3 &p : rm.verts) {
+            p.x += rd.pos.x;
+            p.y = rd.targetMinY + (p.y - loY0) * yScale;
+            p.z += rd.pos.z;
+        }
+        updateBounds(rm);
+        return rm;
+    };
+
+    auto emitRock = [&](const RockMesh &rm) {
+        m.st = S(rm.col, M_ROCK, rm.rough);
+        const int n = rm.seg;
+        const int side = n + 1;
+        for (int f = 0; f < 6; ++f) {
+            const int base = f * side * side;
+            for (int j = 0; j < n; ++j) {
+                for (int i = 0; i < n; ++i) {
+                    const vec3 &a = rm.verts[base + j * side + i];
+                    const vec3 &b = rm.verts[base + j * side + i + 1];
+                    const vec3 &c = rm.verts[base + (j + 1) * side + i + 1];
+                    const vec3 &d = rm.verts[base + (j + 1) * side + i];
+                    const vec3 qN = cross(b - a, c - a);
+                    const vec3 qC = (a + b + c + d) * 0.25f;
+                    if (dot(qN, qC - rm.center) >= 0.0f) m.quad(a, b, c, d);
+                    else m.quad(a, d, c, b);
+                }
+            }
+        }
+    };
+
+    const int colDark = 0x6b6258;
+    const int colLight = 0x8a8074;
+    const float flip = r.chance(0.5f) ? 1.0f : -1.0f;
+
+    const RockDef defs[5] = {
+        {vec3{-0.22f * flip + r.r(-0.04f, 0.04f), 0.0f, -0.06f + r.r(-0.04f, 0.04f)},
+         vec3{0.58f * r.r(0.95f, 1.03f), 0.65f, 0.50f * r.r(0.94f, 1.04f)},
+         r.r(-0.16f, 0.16f), r.r(-0.16f, 0.16f), r.r(0.0f, TAU),
+         r.r(8.6f, 11.8f), -0.15f, r.r(1.15f, 1.20f), true, 9, 9, 8,
+         mixHex(colDark, colLight, r.r(0.62f, 0.86f)), r.r(0.95f, 1.18f)},
+        {vec3{0.62f * flip + r.r(-0.04f, 0.04f), 0.0f, 0.08f + r.r(-0.05f, 0.05f)},
+         vec3{0.50f * r.r(0.94f, 1.04f), 0.53f, 0.44f * r.r(0.94f, 1.05f)},
+         r.r(-0.20f, 0.20f), r.r(-0.18f, 0.18f), r.r(0.0f, TAU),
+         r.r(8.4f, 12.0f), -0.15f, 0.96f, true, 8, 8, 8,
+         mixHex(colDark, colLight, r.r(0.14f, 0.38f)), r.r(0.95f, 1.20f)},
+        {vec3{-0.87f * flip + r.r(-0.03f, 0.03f), 0.0f, 0.12f + r.r(-0.05f, 0.05f)},
+         vec3{0.43f * r.r(0.94f, 1.05f), 0.44f, 0.37f * r.r(0.94f, 1.05f)},
+         r.r(-0.22f, 0.22f), r.r(-0.20f, 0.20f), r.r(0.0f, TAU),
+         r.r(8.0f, 11.6f), -0.15f, 0.78f, true, 7, 8, 8,
+         mixHex(colDark, colLight, r.r(0.42f, 0.62f)), r.r(0.92f, 1.18f)},
+        {vec3{0.18f * flip + r.r(-0.05f, 0.05f), 0.0f, 0.44f + r.r(-0.04f, 0.04f)},
+         vec3{0.31f * r.r(0.94f, 1.06f), 0.31f, 0.27f * r.r(0.94f, 1.06f)},
+         r.r(-0.24f, 0.24f), r.r(-0.24f, 0.24f), r.r(0.0f, TAU),
+         r.r(7.8f, 11.4f), -0.15f, 0.54f, true, 6, 7, 7,
+         mixHex(colDark, colLight, r.r(0.74f, 0.96f)), r.r(0.90f, 1.15f)},
+        {vec3{1.09f * flip + r.r(-0.03f, 0.03f), 0.0f, -0.05f + r.r(-0.05f, 0.05f)},
+         vec3{0.19f * r.r(0.92f, 1.08f), 0.20f, 0.18f * r.r(0.92f, 1.08f)},
+         r.r(-0.26f, 0.26f), r.r(-0.26f, 0.26f), r.r(0.0f, TAU),
+         r.r(7.5f, 11.2f), -0.15f, 0.36f, true, 5, 7, 6,
+         mixHex(colDark, colLight, r.r(0.06f, 0.28f)), r.r(0.90f, 1.15f)}
+    };
+
+    RockMesh mains[5];
+    float gLoX = 1e9f, gHiX = -1e9f, gLoZ = 1e9f, gHiZ = -1e9f;
+    for (int i = 0; i < 5; ++i) {
+        mains[i] = makeRock(defs[i]);
+        if (mains[i].lo.x < gLoX) gLoX = mains[i].lo.x;
+        if (mains[i].hi.x > gHiX) gHiX = mains[i].hi.x;
+        if (mains[i].lo.z < gLoZ) gLoZ = mains[i].lo.z;
+        if (mains[i].hi.z > gHiZ) gHiZ = mains[i].hi.z;
+    }
+
+    const float cX = 0.5f * (gLoX + gHiX);
+    const float cZ = 0.5f * (gLoZ + gHiZ);
+    const float rawW = std::max(gHiX - gLoX, 1e-4f);
+    const float xFit = clampf(2.60f / rawW, 0.90f, 1.10f);
+    const float heroGoalY = r.r(1.15f, 1.19f);
+    const float heroCurY = mains[0].hi.y;
+    const float heroYScale = (heroCurY < 1.13f || heroCurY > 1.20f)
+        ? (heroGoalY + 0.15f) / std::max(heroCurY + 0.15f, 1e-4f)
+        : 1.0f;
+
+    for (int i = 0; i < 5; ++i) {
+        for (vec3 &p : mains[i].verts) {
+            p.x = (p.x - cX) * xFit;
+            p.z -= cZ;
+            if (i == 0) p.y = -0.15f + (p.y + 0.15f) * heroYScale;
+        }
+        updateBounds(mains[i]);
+        emitRock(mains[i]);
+    }
+
+    struct Seam {
+        int a, b;
+        float zSign;
+    };
+    const Seam seams[7] = {
+        {0, 2,  1.0f}, {0, 2, -1.0f}, {0, 1, -1.0f},
+        {0, 3, -0.5f}, {1, 3,  1.0f}, {1, 4,  1.0f}, {1, 4, -1.0f}
+    };
+    for (int i = 0; i < 7; ++i) {
+        const RockMesh &ma = mains[seams[i].a];
+        const RockMesh &mb = mains[seams[i].b];
+        const vec3 mid = (ma.center + mb.center) * 0.5f;
+        vec3 ab = vec3{mb.center.x - ma.center.x, 0.0f, mb.center.z - ma.center.z};
+        if (len(ab) < 1e-4f) ab = vec3{1.0f, 0.0f, 0.0f};
+        vec3 perp = norm(vec3{ab.z * -1.0f, 0.0f, ab.x});
+        if (perp.z * seams[i].zSign < 0.0f) perp = perp * -1.0f;
+        const float reachA = std::abs(perp.x) * (ma.hi.x - ma.lo.x) * 0.38f +
+                             std::abs(perp.z) * (ma.hi.z - ma.lo.z) * 0.38f;
+        const float reachB = std::abs(perp.x) * (mb.hi.x - mb.lo.x) * 0.38f +
+                             std::abs(perp.z) * (mb.hi.z - mb.lo.z) * 0.38f;
+        const float push = std::min(reachA, reachB) * r.r(0.72f, 0.96f);
+        vec3 cp = vec3{
+            clampf(mid.x + perp.x * push + r.r(-0.04f, 0.04f), -1.20f, 1.20f),
+            0.0f,
+            mid.z + perp.z * push + r.r(-0.04f, 0.04f)
+        };
+        const float sz = r.r(0.085f, 0.135f);
+        RockDef cd = {
+            cp,
+            vec3{sz * r.r(0.9f, 1.25f), sz * r.r(0.68f, 1.05f), sz * r.r(0.85f, 1.18f)},
+            r.r(-0.5f, 0.5f), r.r(-0.5f, 0.5f), r.r(0.0f, TAU),
+            r.r(6.8f, 10.6f), r.r(-0.075f, -0.03f), 0.35f, false, 3, 6, 5,
+            mixHex(colDark, colLight, r.r(0.0f, 1.0f)), r.r(0.85f, 1.12f)
+        };
+        emitRock(makeRock(cd));
+    }
+
+    const int screeOwners[14] = {0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4};
+    for (int i = 0; i < 14; ++i) {
+        const RockMesh &mp = mains[screeOwners[i]];
+        const float rx = (mp.hi.x - mp.lo.x) * 0.5f;
+        const float rz = (mp.hi.z - mp.lo.z) * 0.5f;
+        float ang = r.r(0.0f, TAU);
+        vec3 d = vec3{std::cos(ang), 0.0f, std::sin(ang)};
+        if (mp.center.x < -0.55f && d.x < -0.35f) d.x = std::abs(d.x);
+        if (mp.center.x > 0.55f && d.x > 0.35f) d.x = std::abs(d.x) * -1.0f;
+        d = norm(d);
+        const float baseR = 1.0f / std::sqrt((d.x * d.x) / (rx * rx) + (d.z * d.z) / (rz * rz));
+        const float dist = baseR * r.r(0.80f, 0.96f);
+        vec3 sp = vec3{
+            clampf(mp.center.x + d.x * dist, -1.26f, 1.26f),
+            0.0f,
+            mp.center.z + d.z * dist
+        };
+        const float sz = r.r(0.042f, 0.078f);
+        RockDef sd = {
+            sp,
+            vec3{sz * r.r(0.85f, 1.35f), sz * r.r(0.55f, 0.95f), sz * r.r(0.80f, 1.25f)},
+            r.r(-0.6f, 0.6f), r.r(-0.6f, 0.6f), r.r(0.0f, TAU),
+            r.r(6.2f, 10.2f), r.r(-0.045f, -0.015f), 0.25f, false, 2, 5, 4,
+            mixHex(colDark, colLight, r.r(0.0f, 1.0f)), r.r(0.85f, 1.10f)
+        };
+        emitRock(makeRock(sd));
+    }
+
+    for (int i = 0; i < 5; ++i) {
+        const RockMesh &mp = mains[i];
+        const float rx = (mp.hi.x - mp.lo.x) * 0.5f;
+        const float rz = (mp.hi.z - mp.lo.z) * 0.5f;
+        float ang = r.r(0.15f * PI, 0.85f * PI);
+        if (i == 0 && r.chance(0.5f)) ang += PI;
+        vec3 d = vec3{std::cos(ang), 0.0f, std::sin(ang)};
+        if (mp.center.x < -0.55f && d.x < -0.25f) d.x = std::abs(d.x);
+        if (mp.center.x > 0.55f && d.x > 0.25f) d.x = std::abs(d.x) * -1.0f;
+        d = norm(d);
+        const float baseR = 1.0f / std::sqrt((d.x * d.x) / (rx * rx) + (d.z * d.z) / (rz * rz));
+        vec3 fp = vec3{
+            clampf(mp.center.x + d.x * baseR * r.r(0.84f, 0.98f), -1.25f, 1.25f),
+            0.0f,
+            mp.center.z + d.z * baseR * r.r(0.84f, 0.98f)
+        };
+        const float w = r.r(0.055f, 0.095f);
+        RockDef fd = {
+            fp,
+            vec3{w * r.r(0.95f, 1.35f), w * r.r(0.24f, 0.38f), w * r.r(0.80f, 1.20f)},
+            r.r(-0.28f, 0.28f), r.r(-0.28f, 0.28f), r.r(0.0f, TAU),
+            r.r(7.5f, 11.5f), r.r(-0.032f, -0.015f), 0.20f, false, 2, 5, 4,
+            mixHex(colDark, colLight, r.r(0.05f, 0.95f)), r.r(0.80f, 1.05f)
+        };
+        emitRock(makeRock(fd));
+    }
+
+    m.X = X0;
+}
+
+static void dsFuelDrums(MB &m, int seed) {
+    Rng r(seed);
+    const mat4 X0 = m.X;
+    const float Rb = 0.281f, Rh = 0.290f, H = 0.880f, HL = 0.440f;
+
+    auto tint = [&](int hex, float f) {
+        int cr = (int)clampf(((hex >> 16) & 255) * f, 0.0f, 255.0f);
+        int cg = (int)clampf(((hex >> 8) & 255) * f, 0.0f, 255.0f);
+        int cb = (int)clampf((hex & 255) * f, 0.0f, 255.0f);
+        return (cr << 16) | (cg << 8) | cb;
+    };
+
+    auto discY = [&](float y, float rad, int seg, bool up) {
+        vec3 c{0.0f, y, 0.0f};
+        for (int i = 0; i < seg; i += 2) {
+            float a0 = i * TAU / seg, a1 = (i + 1) * TAU / seg, a2 = (i + 2) * TAU / seg;
+            vec3 p0{rad * std::cos(a0), y, rad * std::sin(a0)};
+            vec3 p1{rad * std::cos(a1), y, rad * std::sin(a1)};
+            vec3 p2{rad * std::cos(a2), y, rad * std::sin(a2)};
+            if (up) m.quad(c, p2, p1, p0);
+            else m.quad(c, p0, p1, p2);
+        }
+    };
+
+    auto ringIn = [&](float r0, float y0, float r1, float y1, int seg) {
+        for (int i = 0; i < seg; ++i) {
+            float a0 = i * TAU / seg, a1 = (i + 1) * TAU / seg;
+            vec3 p00{r0 * std::cos(a0), y0, r0 * std::sin(a0)};
+            vec3 p10{r0 * std::cos(a1), y0, r0 * std::sin(a1)};
+            vec3 p11{r1 * std::cos(a1), y1, r1 * std::sin(a1)};
+            vec3 p01{r1 * std::cos(a0), y1, r1 * std::sin(a0)};
+            m.quad(p00, p10, p11, p01);
+        }
+    };
+
+    auto hoopR = [&](float y) {
+        auto hump = [&](float c) {
+            float d = std::fabs(y - c) / 0.036f;
+            if (d >= 1.0f) return 0.0f;
+            float t = 1.0f - d * d;
+            return (Rh - Rb) * t * t;
+        };
+        return Rb + std::max(hump(0.296f), hump(0.584f));
+    };
+
+    auto drawHoop = [&](float cy, int seg, int baseCol, int wearCol) {
+        m.st = S(baseCol, M_METAL, 0.72f, 0.0f, 0.28f);
+        m.cyl({0.0f, cy - 0.034f, 0.0f}, {0.0f, cy - 0.012f, 0.0f}, Rb, Rh, seg, false);
+        m.cyl({0.0f, cy + 0.012f, 0.0f}, {0.0f, cy + 0.034f, 0.0f}, Rh, Rb, seg, false);
+        m.st = S(wearCol, M_METAL, 0.86f, 0.0f, 0.24f);
+        m.cyl({0.0f, cy - 0.012f, 0.0f}, {0.0f, cy + 0.012f, 0.0f}, Rh, Rh, seg, false);
+    };
+
+    auto drawBung = [&](float x, float z, float yTop, float rad, bool brass, bool oily) {
+        if (oily) {
+            m.st = S(0x18130F, M_METAL, 0.48f, 0.0f, 0.18f);
+            const mat4 Xb = m.X;
+            m.X = Xb * mTrans({x, 0.0f, z});
+            discY(yTop + 0.0014f, rad * 1.48f, 8, true);
+            m.X = Xb;
+        }
+        m.st = S(0x494540, M_METAL, 0.74f, 0.0f, 0.45f);
+        m.cyl({x, yTop, z}, {x, yTop + 0.011f, z}, rad * 1.16f, rad * 1.06f, 8, false);
+        const mat4 Xb = m.X;
+        m.X = Xb * mTrans({x, 0.0f, z});
+        discY(yTop + 0.011f, rad * 1.06f, 8, true);
+        m.st = S(brass ? 0x8A7138 : 0x737572, M_METAL, brass ? 0.54f : 0.58f, 0.0f, brass ? 0.70f : 0.62f);
+        m.cyl({0.0f, yTop + 0.011f, 0.0f}, {0.0f, yTop + 0.022f, 0.0f}, rad * 0.72f, rad * 0.66f, 6, false);
+        discY(yTop + 0.022f, rad * 0.66f, 6, true);
+        m.st = S(0x3B3835, M_METAL, 0.72f, 0.0f, 0.50f);
+        m.box({0.0f, yTop + 0.024f, 0.0f}, {rad * 0.46f, 0.003f, rad * 0.14f});
+        m.X = Xb;
+    };
+
+    auto drawChime = [&](bool isTop, int seg, int col, float rough, float metal, bool inner) {
+        m.st = S(col, M_METAL, rough, 0.0f, metal);
+        if (isTop) {
+            m.cyl({0.0f, H - 0.024f, 0.0f}, {0.0f, H - 0.005f, 0.0f}, Rh, Rh, seg, false);
+            m.cyl({0.0f, H - 0.005f, 0.0f}, {0.0f, H, 0.0f}, Rh, Rb - 0.003f, seg, false);
+            if (inner) ringIn(Rb - 0.003f, H - 0.022f, Rb - 0.003f, H, seg);
+        } else {
+            m.cyl({0.0f, 0.005f, 0.0f}, {0.0f, 0.024f, 0.0f}, Rh, Rh, seg, false);
+            m.cyl({0.0f, 0.0f, 0.0f}, {0.0f, 0.005f, 0.0f}, Rb - 0.003f, Rh, seg, false);
+            if (inner) ringIn(Rb - 0.003f, 0.0f, Rb - 0.003f, 0.022f, seg);
+        }
+    };
+
+    auto peelPatch = [&](float y0, float a0, float rY, float rA, float ph, bool rust, float radOff) {
+        m.st = S(rust ? 0x66371F : 0x5E5B55, M_METAL, rust ? 0.92f : 0.78f, 0.0f, rust ? 0.10f : 0.36f);
+        float rc = Rb + radOff;
+        vec3 c{rc * std::cos(a0), y0, rc * std::sin(a0)};
+        vec3 pts[8];
+        for (int i = 0; i < 8; ++i) {
+            float t = i * TAU / 8.0f;
+            float lr = 0.78f + 0.24f * std::sin(t * 3.0f + ph) + 0.12f * std::cos(t * 2.0f - ph * 1.4f);
+            float a = a0 - rA * lr * std::cos(t);
+            float y = clampf(y0 + rY * lr * std::sin(t), 0.030f, H - 0.030f);
+            pts[i] = {rc * std::cos(a), y, rc * std::sin(a)};
+        }
+        for (int i = 0; i < 8; i += 2) m.quad(c, pts[i], pts[(i + 1) & 7], pts[(i + 2) & 7]);
+    };
+
+    auto drawRustWave = [&](int seg, float baseH, float ph) {
+        auto hAt = [&](float a) {
+            float h = baseH + 0.042f * std::sin(a * 2.0f + ph) + 0.026f * std::sin(a * 5.0f + ph * 1.7f)
+                    + 0.015f * std::cos(a * 8.0f - ph * 0.8f);
+            return clampf(h, 0.048f, 0.252f);
+        };
+        for (int i = 0; i < seg; ++i) {
+            float a0 = i * TAU / seg, a1 = (i + 1) * TAU / seg;
+            float h0 = hAt(a0), h1 = hAt(a1);
+            float c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+            m.st = S(0x463026, M_METAL, 0.91f, 0.0f, 0.12f);
+            float rt = Rb + 0.0010f;
+            m.quad({rt * c0, h0, rt * s0}, {rt * c0, h0 + 0.018f, rt * s0},
+                   {rt * c1, h1 + 0.018f, rt * s1}, {rt * c1, h1, rt * s1});
+            m.st = S(0x6E3B21, M_METAL, 0.94f, 0.0f, 0.08f);
+            float rm = Rb + 0.0017f;
+            m.quad({rm * c0, 0.020f, rm * s0}, {rm * c0, h0, rm * s0},
+                   {rm * c1, h1, rm * s1}, {rm * c1, 0.020f, rm * s1});
+            m.st = S(0x4E2818, M_METAL, 0.96f, 0.0f, 0.08f);
+            float rb = Rb + 0.0024f, l0 = h0 * 0.48f + 0.020f, l1 = h1 * 0.48f + 0.020f;
+            m.quad({rb * c0, 0.020f, rb * s0}, {rb * c0, l0, rb * s0},
+                   {rb * c1, l1, rb * s1}, {rb * c1, 0.020f, rb * s1});
+        }
+    };
+
+    auto drawIntactDrum = [&](int paintHex, int bandHex, bool lying, float roll, bool oilyLeak) {
+        const int seg = 20;
+        const float ph = r.r(0.0f, TAU);
+        m.st = S(paintHex, M_METAL, 0.68f, 0.0f, 0.26f);
+        if (bandHex >= 0) {
+            m.cyl({0.0f, 0.020f, 0.0f}, {0.0f, 0.340f, 0.0f}, Rb, Rb, seg, false);
+            m.cyl({0.0f, 0.540f, 0.0f}, {0.0f, H - 0.022f, 0.0f}, Rb, Rb, seg, false);
+            m.st = S(bandHex, M_METAL, 0.72f, 0.0f, 0.16f);
+            m.cyl({0.0f, 0.340f, 0.0f}, {0.0f, 0.540f, 0.0f}, Rb + 0.0005f, Rb + 0.0005f, seg, false);
+        } else {
+            m.cyl({0.0f, 0.020f, 0.0f}, {0.0f, H - 0.022f, 0.0f}, Rb, Rb, seg, false);
+        }
+        int wear = tint(paintHex, 0.64f);
+        drawHoop(0.296f, seg, paintHex, r.chance(0.6f) ? 0x563928 : wear);
+        drawHoop(0.584f, seg, paintHex, wear);
+        drawChime(true, seg, 0x4A382C, 0.85f, 0.26f, true);
+        drawChime(false, seg, 0x4D2A1A, 0.94f, 0.10f, lying);
+        m.st = S(tint(paintHex, 0.88f), M_METAL, 0.72f, 0.0f, 0.24f);
+        discY(H - 0.022f, Rb - 0.002f, seg, true);
+        m.st = S(lying ? tint(paintHex, 0.82f) : 0x462819, M_METAL, lying ? 0.78f : 0.95f, 0.0f, 0.12f);
+        discY(0.022f, Rb - 0.002f, seg, false);
+        drawBung(0.175f, 0.0f, H - 0.022f, 0.027f, false, oilyLeak);
+        drawBung(-0.192f, 0.0f, H - 0.022f, 0.015f, r.chance(0.5f), false);
+
+        if (lying) {
+            m.st = S(0x5E3520, M_METAL, 0.93f, 0.0f, 0.10f);
+            float rm = Rb + 0.0017f;
+            m.cyl({0.0f, 0.022f, 0.0f}, {0.0f, 0.066f, 0.0f}, rm, rm, seg, false);
+            m.cyl({0.0f, H - 0.068f, 0.0f}, {0.0f, H - 0.024f, 0.0f}, rm, rm, seg, false);
+            const float panels[3][2] = {{0.064f, 0.258f}, {0.336f, 0.544f}, {0.622f, 0.814f}};
+            for (int p = 0; p < 3; ++p) {
+                float y0 = panels[p][0], y1 = panels[p][1];
+                for (int i = 0; i < 6; ++i) {
+                    float a0 = roll - 0.82f + i * (1.64f / 6.0f);
+                    float a1 = roll - 0.82f + (i + 1) * (1.64f / 6.0f);
+                    float rL = Rb + 0.0020f;
+                    m.st = S((i == 2 || i == 3) ? 0x4E2818 : 0x6B3A21, M_METAL, 0.95f, 0.0f, 0.08f);
+                    m.quad({rL * std::cos(a0), y0, rL * std::sin(a0)}, {rL * std::cos(a0), y1, rL * std::sin(a0)},
+                           {rL * std::cos(a1), y1, rL * std::sin(a1)}, {rL * std::cos(a1), y0, rL * std::sin(a1)});
+                }
+            }
+            if (oilyLeak) {
+                m.st = S(0x16110D, M_METAL, 0.46f, 0.0f, 0.22f);
+                float ca = std::cos(roll), sa = std::sin(roll);
+                float tx = -sa, tz = ca, ys = H - 0.0205f;
+                vec3 p0{0.175f - 0.022f * tx, ys, -0.022f * tz};
+                vec3 p1{0.175f + 0.022f * tx, ys, 0.022f * tz};
+                vec3 p2{0.270f * ca + 0.017f * tx, ys, 0.270f * sa + 0.017f * tz};
+                vec3 p3{0.270f * ca - 0.017f * tx, ys, 0.270f * sa - 0.017f * tz};
+                m.quad(p0, p1, p2, p3);
+            }
+            peelPatch(0.44f, roll + 2.35f, 0.048f, 0.22f, ph, true, 0.0020f);
+            peelPatch(0.71f, roll - 2.10f, 0.036f, 0.17f, ph + 2.1f, false, 0.0020f);
+        } else {
+            drawRustWave(seg, r.r(0.11f, 0.16f), ph);
+            peelPatch(0.43f, r.r(0.0f, TAU), 0.046f, 0.21f, ph, true, 0.0020f);
+            peelPatch(0.71f, r.r(0.0f, TAU), 0.038f, 0.18f, ph + 1.9f, false, 0.0020f);
+        }
+    };
+
+    auto drawDentedDrum = [&](int paintHex) {
+        const int seg = 24, nY = 17;
+        const float ys[nY] = {0.020f, 0.095f, 0.175f, 0.260f, 0.286f, 0.310f, 0.336f, 0.388f,
+                              0.440f, 0.492f, 0.544f, 0.570f, 0.596f, 0.620f, 0.705f, 0.785f, H - 0.022f};
+        const float ph = r.r(0.0f, TAU);
+        auto angDiff = [](float a, float b) {
+            float d = a - b;
+            while (d > PI) d -= TAU;
+            while (d < -PI) d += TAU;
+            return d;
+        };
+        auto pt = [&](int i, int j) {
+            float a = i * TAU / seg, y = ys[j];
+            float rad = hoopR(y);
+            float da1 = angDiff(a, 1.57f) / 0.44f, dy1 = (y - 0.455f) / 0.145f;
+            float d1 = da1 * da1 + dy1 * dy1;
+            rad -= 0.088f * std::exp(-d1);
+            if (d1 > 0.7f && d1 < 3.5f) rad += 0.011f * std::exp(-(d1 - 1.75f) * (d1 - 1.75f));
+            float da2 = angDiff(a, 0.96f) / 0.26f, dy2 = (y - 0.225f) / 0.078f;
+            rad -= 0.036f * std::exp(-(da2 * da2 + dy2 * dy2));
+            return vec3{rad * std::cos(a), y, rad * std::sin(a)};
+        };
+        const int holes[3][2] = {{6, 8}, {5, 7}, {7, 13}};
+        auto isHole = [&](int i, int j) {
+            for (int k = 0; k < 3; ++k) if (holes[k][0] == i && holes[k][1] == j) return true;
+            return false;
+        };
+        for (int j = 0; j < nY - 1; ++j) {
+            float ym = 0.5f * (ys[j] + ys[j + 1]);
+            bool isCrest = (j == 4 || j == 11);
+            for (int i = 0; i < seg; ++i) {
+                float a = (i + 0.5f) * TAU / seg;
+                if (isHole(i, j)) continue;
+                vec3 p00 = pt(i, j), p01 = pt(i, j + 1), p11 = pt(i + 1, j + 1), p10 = pt(i + 1, j);
+                float hRust = 0.135f + 0.045f * std::sin(a * 2.0f + ph) + 0.024f * std::sin(a * 5.0f - ph);
+                if (ym < hRust * 0.58f) m.st = S(0x4E2818, M_METAL, 0.96f, 0.0f, 0.08f);
+                else if (ym < hRust) m.st = S(0x6E3B21, M_METAL, 0.94f, 0.0f, 0.08f);
+                else if (isCrest) m.st = S(0x523B2E, M_METAL, 0.86f, 0.0f, 0.28f);
+                else m.st = S(paintHex, M_METAL, 0.70f, 0.0f, 0.26f);
+                m.quad(p00, p01, p11, p10);
+            }
+        }
+        for (int k = 0; k < 3; ++k) {
+            int i = holes[k][0], j = holes[k][1];
+            vec3 p00 = pt(i, j), p01 = pt(i, j + 1), p11 = pt(i + 1, j + 1), p10 = pt(i + 1, j);
+            vec3 ctr = (p00 + p01 + p11 + p10) * 0.25f;
+            vec3 inDir = norm({-ctr.x, 0.0f, -ctr.z});
+            vec3 q00 = p00 + inDir * 0.036f, q01 = p01 + inDir * 0.036f;
+            vec3 q11 = p11 + inDir * 0.036f, q10 = p10 + inDir * 0.036f;
+            m.st = S(0x14100F, M_METAL, 0.94f, 0.0f, 0.12f);
+            m.quad(q00, q01, q11, q10);
+            m.quad(p00, q00, q01, p01);
+            m.quad(p01, q01, q11, p11);
+            m.quad(p11, q11, q10, p10);
+            m.quad(p10, q10, q00, p00);
+            m.st = S(0x74706B, M_METAL, 0.56f, 0.0f, 0.65f);
+            vec3 outDir = inDir * -1.0f;
+            vec3 e0 = lerp(p00, p01, 0.5f), e1 = lerp(p01, p11, 0.5f);
+            vec3 e2 = lerp(p11, p10, 0.5f), e3 = lerp(p10, p00, 0.5f);
+            m.quad(p00, p01, e0 + inDir * 0.014f, lerp(p00, ctr, 0.28f) + inDir * 0.012f);
+            m.quad(p01, p11, e1 + inDir * 0.015f, lerp(p01, ctr, 0.28f) + outDir * 0.004f);
+            m.quad(p11, p10, e2 + inDir * 0.014f, lerp(p11, ctr, 0.28f) + inDir * 0.012f);
+            m.quad(p10, p00, e3 + inDir * 0.015f, lerp(p10, ctr, 0.28f) + outDir * 0.004f);
+            m.st = S(0x4E2B19, M_METAL, 0.92f, 0.0f, 0.12f);
+            for (int s = 0; s < 2; ++s) {
+                float yA = ys[j - s], yB = (s == 0) ? ys[j] : ys[j - 1];
+                if (s == 0) { yA = ys[j]; yB = ys[j] - 0.045f; }
+                else { yA = ys[j] - 0.045f; yB = ys[j] - 0.105f; }
+                float w = (s == 0) ? 0.020f : 0.012f;
+                vec3 tang = norm({-ctr.z, 0.0f, ctr.x});
+                vec3 baseA = {ctr.x, yA, ctr.z}, baseB = {ctr.x, yB, ctr.z};
+                vec3 sO = outDir * 0.008f;
+                if (k == 0) { baseA = ctr + outDir * 0.004f; baseB = ctr + outDir * 0.002f; baseA.y = yA; baseB.y = yB; }
+                m.quad(baseA - tang * w + sO, baseB - tang * (w * 0.7f) + sO,
+                       baseB + tang * (w * 0.7f) + sO, baseA + tang * w + sO);
+            }
+        }
+        drawChime(true, seg, 0x4E3426, 0.86f, 0.26f, true);
+        drawChime(false, seg, 0x4D2A1A, 0.94f, 0.10f, false);
+        m.st = S(tint(paintHex, 0.85f), M_METAL, 0.74f, 0.0f, 0.24f);
+        discY(H - 0.022f, Rb - 0.002f, seg, true);
+        m.st = S(0x462819, M_METAL, 0.95f, 0.0f, 0.10f);
+        discY(0.022f, Rb - 0.002f, seg, false);
+        drawBung(0.175f, 0.0f, H - 0.022f, 0.027f, false, true);
+        drawBung(-0.192f, 0.0f, H - 0.022f, 0.015f, true, false);
+        peelPatch(0.71f, 2.28f, 0.044f, 0.20f, ph, true, 0.0022f);
+        peelPatch(0.41f, -0.55f, 0.042f, 0.20f, ph + 1.5f, false, 0.0022f);
+    };
+
+    auto drawChock = [&](float xc, float sideSign) {
+        const mat4 Xc = m.X;
+        m.X = Xc * mQuat(qaxis({0.0f, 1.0f, 0.0f}, sideSign < 0.0f ? PI : 0.0f));
+        m.st = S(0x5B4733, M_WOOD, 0.90f, 0.0f, 0.0f);
+        float x0 = xc - 0.052f, x1 = xc + 0.052f;
+        float z0 = 0.075f, z1 = 0.215f, z2 = 0.190f, y2 = 0.066f;
+        m.quad({x0, 0.0f, z0}, {x1, 0.0f, z0}, {x1, 0.0f, z1}, {x0, 0.0f, z1});
+        m.quad({x0, 0.0f, z1}, {x1, 0.0f, z1}, {x1, y2, z2}, {x0, y2, z2});
+        m.quad({x1, 0.0f, z0}, {x0, 0.0f, z0}, {x0, y2, z2}, {x1, y2, z2});
+        m.quad({x1, 0.0f, z0}, {x1, 0.0f, z1}, {x1, y2, z2}, {x1, y2 * 0.5f, 0.5f * (z0 + z2)});
+        m.quad({x0, 0.0f, z0}, {x0, y2 * 0.5f, 0.5f * (z0 + z2)}, {x0, y2, z2}, {x0, 0.0f, z1});
+        m.X = Xc;
+    };
+
+    auto drawPuddle = [&](float cx, float cz, float rx, float rz, float y0, float y1, int seg, float ph, int col, float rough, float metal) {
+        m.st = S(col, M_METAL, rough, 0.0f, metal);
+        vec3 ct{cx, y1, cz};
+        std::vector<vec3> top(seg), bot(seg);
+        for (int i = 0; i < seg; ++i) {
+            float a = i * TAU / seg;
+            float lobe = 0.88f + 0.12f * std::sin(a * 3.0f + ph) + 0.07f * std::cos(a * 5.0f - ph * 1.2f);
+            float dx = rx * lobe * std::cos(a), dz = rz * lobe * std::sin(a);
+            top[i] = {cx + dx, y1, cz + dz};
+            bot[i] = {cx + dx * 1.04f, y0, cz + dz * 1.04f};
+        }
+        for (int i = 0; i < seg; i += 2) m.quad(ct, top[(i + 2) % seg], top[i + 1], top[i]);
+        for (int i = 0; i < seg; ++i) {
+            int n = (i + 1) % seg;
+            m.quad(bot[i], top[i], top[n], bot[n]);
+        }
+    };
+
+    auto placeStanding = [&](float px, float pz, float yaw, int col, int band, bool hero) {
+        m.X = X0 * mTrans({px, 0.0f, pz}) * mQuat(qaxis({0.0f, 1.0f, 0.0f}, yaw));
+        if (hero) drawDentedDrum(col);
+        else drawIntactDrum(col, band, false, 0.0f, false);
+    };
+
+    auto placeLying = [&](float px, float pz, float phi, float roll, int col, int band, bool leak) {
+        m.X = X0 * mTrans({px, 0.0f, pz}) * mQuat(qaxis({0.0f, 1.0f, 0.0f}, phi));
+        drawChock(-0.144f, 1.0f);
+        drawChock(0.144f, -1.0f);
+        m.X = X0 * mTrans({px, Rh, pz}) * mQuat(qaxis({0.0f, 1.0f, 0.0f}, phi))
+            * mQuat(qaxis({0.0f, 0.0f, 1.0f}, -PI * 0.5f))
+            * mTrans({0.0f, -HL, 0.0f})
+            * mQuat(qaxis({0.0f, 1.0f, 0.0f}, roll));
+        drawIntactDrum(col, band, true, roll, leak);
+    };
+
+    float dr = r.r(0.92f, 1.06f);
+    placeStanding(-0.34f, -0.35f, r.r(0.0f, TAU), tint(0x4A523B, dr), -1, false);
+    placeStanding(0.30f, -0.39f, r.r(0.0f, TAU), tint(0x384F60, r.r(0.92f, 1.06f)), tint(0x9A9282, 0.96f), false);
+    placeStanding(0.00f, 0.21f, 0.24f + r.r(-0.14f, 0.14f), tint(0x7A3229, r.r(0.94f, 1.06f)), -1, true);
+
+    float l3x = -0.82f, l3z = 0.17f, l3phi = -1.25f, l3roll = 0.42f;
+    placeLying(l3x, l3z, l3phi, l3roll, tint(0x9B7830, r.r(0.92f, 1.06f)), tint(0x3A3733, 1.0f), true);
+    placeLying(0.74f, 0.11f, 1.10f, r.r(-0.5f, 0.5f), tint(0x3A5450, r.r(0.92f, 1.06f)), -1, false);
+
+    m.X = X0;
+    float pOff = r.r(0.0f, TAU);
+    drawPuddle(-0.38f, 0.48f, 0.58f, 0.42f, 0.0f, 0.0022f, 20, pOff, 0x221C16, 0.86f, 0.04f);
+    drawPuddle(-0.56f, 0.55f, 0.34f, 0.25f, 0.0018f, 0.0038f, 18, pOff + 1.4f, 0x12100E, 0.45f, 0.24f);
+    drawPuddle(-0.62f, 0.55f, 0.15f, 0.12f, 0.0034f, 0.0050f, 14, pOff + 2.7f, 0x0C0B0A, 0.45f, 0.28f);
+    drawPuddle(0.08f, 0.54f, 0.055f, 0.045f, 0.0f, 0.0028f, 8, pOff + 0.5f, 0x16120E, 0.46f, 0.22f);
+    drawPuddle(0.24f, 0.49f, 0.038f, 0.032f, 0.0f, 0.0026f, 8, pOff + 2.1f, 0x1A1511, 0.48f, 0.20f);
+    drawPuddle(-0.14f, 0.72f, 0.042f, 0.035f, 0.0f, 0.0026f, 8, pOff + 3.4f, 0x18130F, 0.48f, 0.20f);
+
+    float bx = l3x + 0.418f * std::cos(l3phi) - 0.175f * std::sin(l3roll) * std::sin(l3phi);
+    float by = Rh - 0.175f * std::cos(l3roll);
+    float bz = l3z - 0.418f * std::sin(l3phi) - 0.175f * std::sin(l3roll) * std::cos(l3phi);
+    m.st = S(0x14100C, M_METAL, 0.45f, 0.0f, 0.25f);
+    m.cyl({bx, by - 0.014f, bz}, {bx, 0.004f, bz}, 0.005f, 0.0035f, 6, false);
+
+    m.X = X0;
+}
+
+static void dsRadioPost(MB &m) {
+  const mat4 X0 = m.X;
+  Rng r(1234);
+
+  auto xfP = [](vec3 o, float yaw, vec3 p) {
+    float cs = std::cos(yaw), sn = std::sin(yaw);
+    return vec3{o.x + p.x * cs + p.z * sn, o.y + p.y, o.z - p.x * sn + p.z * cs};
+  };
+  auto drawRibbon = [&](const std::vector<vec3> &pts, float w, vec3 up) {
+    for (size_t i = 0; i + 1 < pts.size(); ++i) {
+      vec3 d = pts[i + 1] - pts[i];
+      if (len(d) < 1e-5f) continue;
+      vec3 sd = norm(cross(d, up)) * (w * 0.5f);
+      vec3 a = pts[i] - sd, b = pts[i] + sd, c = pts[i + 1] + sd, e = pts[i + 1] - sd;
+      m.quad(a, b, c, e);
+      m.quad(e, c, b, a);
+    }
+  };
+  auto rotToUp = [](vec3 up) {
+    vec3 ax = cross(vec3{0, 1, 0}, up);
+    float al = len(ax);
+    if (al < 1e-4f) return up.y < 0 ? qaxis(vec3{1, 0, 0}, float(PI)) : qaxis(vec3{0, 1, 0}, 0.f);
+    return qaxis(ax / al, std::acos(clampf(up.y, -1.f, 1.f)));
+  };
+
+  // Palette (roughness >= 0.45 except chrome & glass)
+  const Finish woodTop = S(0x7A5E3E, M_WOOD, 0.64f, 0, 0.0f);
+  const Finish olive = S(0x454E37, M_CARPAINT, 0.56f, 0, 0.16f);
+  const Finish oliveDk = S(0x2F3626, M_METAL, 0.54f, 0, 0.34f);
+  const Finish oliveLt = S(0x5B6246, M_PLAIN, 0.66f, 0, 0.05f);
+  const Finish steelDk = S(0x3A3D40, M_METAL, 0.48f, 0, 0.78f);
+  const Finish steelMd = S(0x7C8284, M_METAL, 0.46f, 0, 0.82f);
+  const Finish chrome = S(0xC6CACD, M_METAL, 0.22f, 0, 0.95f);
+  const Finish brass = S(0x9E8242, M_METAL, 0.46f, 0, 0.84f);
+  const Finish rubber = S(0x202224, M_RUBBER, 0.84f, 0, 0.0f);
+  const Finish bakelite = S(0x292826, M_PLAIN, 0.48f, 0, 0.05f);
+  const Finish canvas = S(0x6B654B, M_CLOTH, 0.90f, 0, 0.0f);
+  const Finish sandbag = S(0x7B6B4F, M_CLOTH, 0.92f, 0, 0.0f);
+  const Finish rust = S(0x683E26, M_ROCK, 0.86f, 0, 0.12f);
+  const Finish mapPap = S(0xC9BEA0, M_PLAIN, 0.85f, 0, 0.0f);
+  const Finish mapInk = S(0x887C62, M_PLAIN, 0.86f, 0, 0.0f);
+  const Finish routeRd = S(0x9E3D2F, M_PLAIN, 0.72f, 0, 0.0f);
+  const Finish dialGl = S(0x8FA878, M_PLAIN, 0.18f, 0.75f, 0.0f);
+  const Finish ledRed = S(0xD94228, M_PLAIN, 0.22f, 1.35f, 0.0f);
+  const Finish bulbGl = S(0xFFD690, M_PLAIN, 0.15f, 2.60f, 0.0f);
+  const Finish shadeIn = S(0xDACDB0, M_PLAIN, 0.50f, 0.20f, 0.0f);
+  const Finish pinR = S(0xA63529, M_PLAIN, 0.52f, 0, 0.0f);
+  const Finish pinB = S(0x2F567E, M_PLAIN, 0.52f, 0, 0.0f);
+  const Finish pinY = S(0xC29A34, M_PLAIN, 0.52f, 0, 0.0f);
+  const Finish penYel = S(0xBE9432, M_PLAIN, 0.58f, 0, 0.0f);
+  const Finish penWd = S(0xC6A672, M_WOOD, 0.70f, 0, 0.0f);
+
+  const float TY = 0.740f;
+  const float PIf = float(PI);
+  const float TAUf = float(TAU);
+
+  // 1. Folding table (1.20 m x 0.64 m, top at Y = 0.740 m)
+  m.X = X0;
+  m.st = woodTop;
+  m.roundBox(vec3{0, TY - 0.014f, 0}, vec3{0.314f, 0.014f, 0.594f}, 0.004f);
+
+  m.st = olive;
+  m.box(vec3{0.318f, TY - 0.016f, 0}, vec3{0.004f, 0.016f, 0.594f});
+  m.box(vec3{-0.318f, TY - 0.016f, 0}, vec3{0.004f, 0.016f, 0.594f});
+  m.box(vec3{0, TY - 0.016f, 0.598f}, vec3{0.314f, 0.016f, 0.004f});
+  m.box(vec3{0, TY - 0.016f, -0.598f}, vec3{0.314f, 0.016f, 0.004f});
+  for (int sx : {-1, 1}) for (int sz : {-1, 1}) {
+    m.st = steelDk;
+    m.cyl(vec3{sx * 0.314f, TY - 0.032f, sz * 0.594f}, vec3{sx * 0.314f, TY, sz * 0.594f}, 0.010f, 0.010f, 6, true);
+    m.st = steelMd;
+    m.box(vec3{sx * 0.304f, TY + 0.0005f, sz * 0.584f}, vec3{0.004f, 0.0012f, 0.004f});
+  }
+
+  // Under-table apron frame
+  m.st = oliveDk;
+  for (int sx : {-1, 1})
+    m.box(vec3{sx * 0.264f, TY - 0.045f, 0}, vec3{0.012f, 0.017f, 0.545f});
+  for (int sz : {-1, 1})
+    m.box(vec3{0, TY - 0.045f, sz * 0.540f}, vec3{0.258f, 0.017f, 0.012f});
+  m.box(vec3{0, TY - 0.042f, 0}, vec3{0.258f, 0.014f, 0.012f});
+
+  // Folding H-frame legs, rubber feet, crossbars & lock braces
+  for (int sz : {-1, 1}) {
+    float topZ = sz * 0.495f, botZ = sz * 0.535f;
+    float topY = 0.688f, botY = 0.026f;
+    for (int sx : {-1, 1}) {
+      vec3 a{sx * 0.245f, topY, topZ};
+      vec3 b{sx * 0.268f, botY, botZ};
+      m.st = olive;
+      m.cyl(a, b, 0.013f, 0.013f, 7, false);
+      m.st = rubber;
+      m.cyl(vec3{b.x, 0.0f, b.z}, vec3{b.x, 0.036f, b.z}, 0.021f, 0.017f, 6, true);
+      m.st = steelDk;
+      m.box(vec3{sx * 0.248f, topY + 0.008f, topZ}, vec3{0.018f, 0.016f, 0.022f});
+      float t = (0.43f - botY) / (topY - botY);
+      vec3 bl = lerp(b, a, t);
+      vec3 ba{sx * 0.254f, 0.686f, sz * 0.285f};
+      m.st = r.chance(0.35f) ? rust : steelMd;
+      m.cyl(bl, ba, 0.006f, 0.006f, 5, false);
+      m.st = steelDk;
+      m.box(lerp(bl, ba, 0.5f), vec3{0.009f, 0.010f, 0.012f});
+    }
+    float tc = (0.21f - botY) / (topY - botY);
+    float cx = lerp(0.268f, 0.245f, tc), cz = lerp(botZ, topZ, tc);
+    m.st = oliveDk;
+    m.cyl(vec3{-cx, 0.21f, cz}, vec3{cx, 0.21f, cz}, 0.010f, 0.010f, 6, false);
+  }
+
+  // 2. Field radio transceiver (angled toward operator at +X,+Z)
+  const vec3 rPos{-0.04f, TY, -0.26f};
+  const float rYaw = -0.18f;
+  m.X = X0 * mTrans(rPos) * mQuat(qaxis(vec3{0, 1, 0}, rYaw));
+
+  // Rubber shock feet
+  m.st = rubber;
+  for (int sx : {-1, 1}) for (int sz : {-1, 1})
+    m.cyl(vec3{sx * 0.102f, 0.0f, sz * 0.158f}, vec3{sx * 0.102f, 0.016f, sz * 0.158f}, 0.014f, 0.012f, 5, true);
+  // Chassis & protective front bezel
+  m.st = olive;
+  m.roundBox(vec3{0, 0.116f, 0}, vec3{0.125f, 0.102f, 0.185f}, 0.008f);
+  m.st = oliveDk;
+  m.box(vec3{0.124f, 0.116f, 0}, vec3{0.004f, 0.090f, 0.172f});
+  m.box(vec3{0.130f, 0.210f, 0}, vec3{0.008f, 0.006f, 0.178f});
+  m.box(vec3{0.130f, 0.022f, 0}, vec3{0.008f, 0.006f, 0.178f});
+  m.box(vec3{0.130f, 0.116f, 0.174f}, vec3{0.008f, 0.096f, 0.006f});
+  m.box(vec3{0.130f, 0.116f, -0.174f}, vec3{0.008f, 0.096f, 0.006f});
+
+  // Protective steel grab handles
+  m.st = steelDk;
+  for (int sz : {-1, 1}) {
+    float hz = sz * 0.168f;
+    m.tube({vec3{0.124f, 0.042f, hz}, vec3{0.158f, 0.048f, hz}, vec3{0.158f, 0.184f, hz}, vec3{0.124f, 0.190f, hz}}, 0.0065f, 4);
+  }
+  // Backlit dial & frequency drum window
+  m.st = bakelite;
+  m.box(vec3{0.129f, 0.156f, 0.078f}, vec3{0.005f, 0.024f, 0.060f});
+  m.st = dialGl;
+  m.box(vec3{0.132f, 0.156f, 0.078f}, vec3{0.003f, 0.017f, 0.052f});
+  m.st = routeRd;
+  m.box(vec3{0.135f, 0.156f, 0.088f}, vec3{0.001f, 0.014f, 0.0018f});
+  m.st = bakelite;
+  m.box(vec3{0.129f, 0.160f, -0.028f}, vec3{0.005f, 0.017f, 0.038f});
+  m.st = mapPap;
+  for (int i = -1; i <= 1; ++i)
+    m.box(vec3{0.133f, 0.160f, -0.028f + i * 0.020f}, vec3{0.002f, 0.009f, 0.007f});
+
+  // Power indicator & toggle switches
+  m.st = brass;
+  m.cyl(vec3{0.127f, 0.165f, -0.090f}, vec3{0.134f, 0.165f, -0.090f}, 0.007f, 0.006f, 6, true);
+  m.st = ledRed;
+  m.ball(vec3{0.135f, 0.165f, -0.090f}, vec3{0.0045f, 0.0045f, 0.0045f}, 6, 3);
+  for (int i = 0; i < 2; ++i) {
+    float tz = -0.118f - i * 0.024f;
+    m.st = steelMd;
+    m.cyl(vec3{0.127f, 0.164f, tz}, vec3{0.133f, 0.164f, tz}, 0.0055f, 0.0045f, 5, true);
+    m.st = chrome;
+    m.cyl(vec3{0.132f, 0.164f, tz}, vec3{0.148f, 0.164f + (i == 0 ? 0.008f : -0.007f), tz}, 0.0024f, 0.0020f, 5, true);
+  }
+  // Knobs
+  m.st = rubber;
+  m.cyl(vec3{0.127f, 0.080f, 0.082f}, vec3{0.134f, 0.080f, 0.082f}, 0.026f, 0.024f, 8, true);
+  m.cyl(vec3{0.134f, 0.080f, 0.082f}, vec3{0.156f, 0.080f, 0.082f}, 0.019f, 0.017f, 8, true);
+  m.st = chrome;
+  m.box(vec3{0.156f, 0.089f, 0.082f}, vec3{0.003f, 0.004f, 0.0025f});
+  m.st = bakelite;
+  m.cyl(vec3{0.127f, 0.080f, 0.014f}, vec3{0.149f, 0.080f, 0.014f}, 0.017f, 0.014f, 7, true);
+  m.box(vec3{0.150f, 0.083f, 0.014f}, vec3{0.003f, 0.012f, 0.003f});
+  for (float ky : {0.060f, 0.104f}) {
+    m.st = rubber;
+    m.cyl(vec3{0.127f, ky, -0.036f}, vec3{0.146f, ky, -0.036f}, 0.0115f, 0.010f, 6, true);
+  }
+  // Handset bayonet socket
+  m.st = brass;
+  m.cyl(vec3{0.126f, 0.064f, 0.132f}, vec3{0.146f, 0.064f, 0.132f}, 0.0105f, 0.0095f, 6, true);
+  // Speaker grille with horizontal louvers
+  m.st = rubber;
+  m.box(vec3{0.127f, 0.082f, -0.112f}, vec3{0.003f, 0.036f, 0.042f});
+  m.st = oliveLt;
+  for (int i = 0; i < 4; ++i)
+    m.box(vec3{0.130f, 0.056f + i * 0.017f, -0.112f}, vec3{0.003f, 0.0035f, 0.040f});
+
+  // Rear cooling fins, antenna & power jacks
+  m.st = steelDk;
+  for (int i = 0; i < 5; ++i)
+    m.box(vec3{-0.136f, 0.116f, -0.060f + i * 0.032f}, vec3{0.012f, 0.072f, 0.0035f});
+  m.st = brass;
+  m.cyl(vec3{-0.124f, 0.184f, -0.115f}, vec3{-0.148f, 0.184f, -0.115f}, 0.009f, 0.0075f, 6, true);
+  m.st = steelDk;
+  m.cyl(vec3{-0.124f, 0.068f, 0.105f}, vec3{-0.144f, 0.068f, 0.105f}, 0.010f, 0.0085f, 6, true);
+  // Side latches & top carrying strap
+  m.st = steelMd;
+  for (int sz : {-1, 1}) for (float lx : {-0.065f, 0.065f})
+    m.box(vec3{lx, 0.145f, sz * 0.187f}, vec3{0.012f, 0.024f, 0.004f});
+  for (int sz : {-1, 1})
+    m.box(vec3{-0.01f, 0.222f, sz * 0.115f}, vec3{0.012f, 0.008f, 0.010f});
+  m.st = rubber;
+  m.tube({vec3{-0.01f, 0.224f, -0.115f}, vec3{-0.01f, 0.242f, -0.075f}, vec3{-0.01f, 0.246f, 0.0f},
+          vec3{-0.01f, 0.242f, 0.075f}, vec3{-0.01f, 0.224f, 0.115f}}, 0.0065f, 4);
+
+  // 3. Handset + coiled cord
+  const vec3 hPos{0.205f, TY, -0.245f};
+  const float hYaw = -0.32f;
+  m.X = X0 * mTrans(hPos) * mQuat(qaxis(vec3{0, 1, 0}, hYaw));
+  m.st = bakelite;
+  m.tube({vec3{0, 0.024f, -0.088f}, vec3{0, 0.044f, -0.064f}, vec3{0, 0.056f, -0.025f},
+          vec3{0, 0.056f, 0.025f}, vec3{0, 0.044f, 0.064f}, vec3{0, 0.024f, 0.088f}}, 0.013f, 5);
+  for (int sz : {-1, 1}) {
+    m.cyl(vec3{0, 0.008f, sz * 0.088f}, vec3{0, 0.032f, sz * 0.088f}, 0.024f, 0.017f, 7, true);
+    m.st = rubber;
+    m.cyl(vec3{0, 0.0f, sz * 0.088f}, vec3{0, 0.009f, sz * 0.088f}, 0.026f, 0.024f, 7, true);
+    m.st = bakelite;
+  }
+  m.st = rubber;
+  m.box(vec3{0.014f, 0.055f, 0.0f}, vec3{0.004f, 0.006f, 0.020f});
+  m.cyl(vec3{0, 0.021f, -0.098f}, vec3{0, 0.021f, -0.128f}, 0.0075f, 0.0055f, 5, true);
+  m.st = steelDk;
+  m.box(vec3{-0.002f, 0.070f, 0.012f}, vec3{0.009f, 0.0025f, 0.022f});
+
+  // Coiled cord linking exact radio socket & handset strain relief
+  m.X = X0;
+  vec3 cordA = xfP(rPos, rYaw, vec3{0.146f, 0.064f, 0.132f});
+  vec3 cordB = xfP(hPos, hYaw, vec3{0.0f, 0.021f, -0.128f});
+  std::vector<vec3> coil;
+  const int nPts = 50;
+  const float turns = 10.0f;
+  for (int i = 0; i < nPts; ++i) {
+    float t = float(i) / float(nPts - 1);
+    float s = 1.f - t;
+    vec3 p0 = cordA, p1 = vec3{cordA.x + 0.055f, TY + 0.014f, cordA.z + 0.03f};
+    vec3 p2 = vec3{cordB.x - 0.02f, TY + 0.010f, cordB.z - 0.055f}, p3 = cordB;
+    vec3 c = p0 * (s*s*s) + p1 * (3*s*s*t) + p2 * (3*s*t*t) + p3 * (t*t*t);
+    vec3 tg = norm((p1 - p0) * (3*s*s) + (p2 - p1) * (6*s*t) + (p3 - p2) * (3*t*t));
+    vec3 u = norm(cross(tg, vec3{0, 1, 0}));
+    if (len(u) < 1e-4f) u = vec3{1, 0, 0};
+    vec3 v = norm(cross(tg, u));
+    float env = std::sin(t * PIf);
+    float hr = 0.0078f * clampf(env * 3.0f, 0.f, 1.f);
+    float ang = t * turns * TAUf;
+    vec3 pt = c + u * (std::cos(ang) * hr) + v * (std::sin(ang) * hr);
+    if (pt.y < TY + 0.0024f) pt.y = TY + 0.0024f;
+    coil.push_back(pt);
+  }
+  m.st = rubber;
+  m.tube(coil, 0.0024f, 4);
+
+  // 4. Topographic map with pushpins, compass, ruler & pencil
+  const vec3 mPos{0.07f, TY, 0.30f};
+  const float mYaw = 0.06f;
+  const float mW = 0.38f, mD = 0.44f;
+  auto mapH = [&](float u, float v) {
+    float fold = 0.0014f * std::exp(-std::fabs(u) * 18.f) + 0.0012f * std::exp(-std::fabs(v) * 16.f);
+    float curl = 0.007f * std::pow(clampf((u + v + 0.45f) * 0.7f, 0.f, 1.f), 3.f);
+    float wave = 0.0010f * std::sin(u * 9.f + 0.6f) * std::cos(v * 7.f);
+    return 0.0020f + fold + curl + std::max(0.f, wave);
+  };
+  m.X = X0 * mTrans(mPos) * mQuat(qaxis(vec3{0, 1, 0}, mYaw));
+  m.st = mapPap;
+  const int nx = 5, nz = 4;
+  for (int ix = 0; ix < nx; ++ix) for (int iz = 0; iz < nz; ++iz) {
+    float u0 = -0.5f + float(ix) / nx, u1 = -0.5f + float(ix + 1) / nx;
+    float v0 = -0.5f + float(iz) / nz, v1 = -0.5f + float(iz + 1) / nz;
+    vec3 a{u0 * mW, mapH(u0, v0), v0 * mD};
+    vec3 b{u0 * mW, mapH(u0, v1), v1 * mD};
+    vec3 c{u1 * mW, mapH(u1, v1), v1 * mD};
+    vec3 d{u1 * mW, mapH(u1, v0), v0 * mD};
+    m.quad(a, b, c, d);
+    m.quad(d, c, b, a);
+  }
+  // Subtle contour ribbons & route line
+  m.st = mapInk;
+  drawRibbon({vec3{-0.16f, mapH(-0.42f, -0.35f) + 0.0008f, -0.15f},
+              vec3{-0.06f, mapH(-0.16f, -0.22f) + 0.0008f, -0.09f},
+              vec3{0.05f, mapH(0.13f, -0.10f) + 0.0008f, -0.04f},
+              vec3{0.15f, mapH(0.39f, 0.14f) + 0.0008f, 0.06f}}, 0.0030f, vec3{0, 1, 0});
+  drawRibbon({vec3{-0.14f, mapH(-0.37f, 0.20f) + 0.0008f, 0.09f},
+              vec3{-0.02f, mapH(-0.05f, 0.12f) + 0.0008f, 0.05f},
+              vec3{0.08f, mapH(0.21f, 0.28f) + 0.0008f, 0.12f},
+              vec3{0.16f, mapH(0.42f, 0.36f) + 0.0008f, 0.16f}}, 0.0028f, vec3{0, 1, 0});
+  // Pushpins (stuck into paper)
+  const float pinUV[5][2] = {{-0.24f, -0.22f}, {0.06f, -0.05f}, {0.26f, 0.18f}, {-0.12f, 0.24f}, {0.22f, -0.28f}};
+  const Finish pinSt[5] = {pinR, pinR, pinB, pinY, pinR};
+  m.st = routeRd;
+  drawRibbon({vec3{pinUV[0][0]*mW, mapH(pinUV[0][0], pinUV[0][1]) + 0.0012f, pinUV[0][1]*mD},
+              vec3{pinUV[1][0]*mW, mapH(pinUV[1][0], pinUV[1][1]) + 0.0012f, pinUV[1][1]*mD},
+              vec3{pinUV[2][0]*mW, mapH(pinUV[2][0], pinUV[2][1]) + 0.0012f, pinUV[2][1]*mD}}, 0.0026f, vec3{0, 1, 0});
+  for (int i = 0; i < 5; ++i) {
+    float pu = pinUV[i][0], pv = pinUV[i][1];
+    float px = pu * mW, pz = pv * mD, py = mapH(pu, pv);
+    m.st = chrome;
+    m.cyl(vec3{px, 0.0f, pz}, vec3{px, py + 0.014f, pz}, 0.0011f, 0.0011f, 4, false);
+    m.st = pinSt[i];
+    m.cyl(vec3{px, py + 0.011f, pz}, vec3{px, py + 0.023f, pz}, 0.0055f, 0.0038f, 5, true);
+  }
+  // Wooden pencil & plotting ruler
+  float ry = mapH(0.10f, 0.36f);
+  m.st = steelMd;
+  m.box(vec3{0.03f, ry + 0.002f, 0.16f}, vec3{0.125f, 0.0018f, 0.016f});
+  vec3 pa{-0.11f, mapH(-0.29f, 0.34f) + 0.0042f, 0.15f};
+  vec3 pb{0.045f, mapH(0.12f, 0.25f) + 0.0042f, 0.11f};
+  vec3 pd = norm(pb - pa);
+  m.st = penYel;
+  m.cyl(pa, pb, 0.0040f, 0.0040f, 6, true);
+  m.st = penWd;
+  m.cyl(pb, pb + pd * 0.020f, 0.0039f, 0.0008f, 6, true);
+  m.st = chrome;
+  m.cyl(pa - pd * 0.010f, pa, 0.0042f, 0.0042f, 6, true);
+  // Brass field compass weighing map corner
+  vec3 cp{-0.12f, mapH(-0.32f, -0.34f), -0.15f};
+  m.st = brass;
+  m.cyl(cp, cp + vec3{0, 0.015f, 0}, 0.026f, 0.025f, 8, true);
+  m.st = dialGl;
+  m.cyl(cp + vec3{0, 0.014f, 0}, cp + vec3{0, 0.0165f, 0}, 0.021f, 0.021f, 7, true);
+  m.st = routeRd;
+  m.box(cp + vec3{0.004f, 0.0175f, 0.002f}, vec3{0.014f, 0.001f, 0.0018f});
+  m.st = brass;
+  m.cyl(cp + vec3{-0.028f, 0.008f, 0}, cp + vec3{-0.036f, 0.008f, 0}, 0.005f, 0.005f, 5, true);
+
+  // 5. Adjustable gooseneck field lamp
+  const vec3 lPos{-0.215f, TY, 0.47f};
+  m.X = X0 * mTrans(lPos);
+  m.st = oliveDk;
+  m.cyl(vec3{0, 0.0f, 0}, vec3{0, 0.022f, 0}, 0.068f, 0.062f, 10, true);
+  m.st = olive;
+  m.cyl(vec3{0, 0.020f, 0}, vec3{0, 0.042f, 0}, 0.048f, 0.024f, 8, true);
+  m.st = chrome;
+  m.cyl(vec3{0.036f, 0.022f, -0.020f}, vec3{0.042f, 0.036f, -0.020f}, 0.003f, 0.0025f, 5, true);
+  m.st = rubber;
+  m.cyl(vec3{-0.056f, 0.011f, 0}, vec3{-0.072f, 0.011f, 0}, 0.006f, 0.005f, 5, true);
+
+  std::vector<vec3> neck = {
+    {0.0f, 0.036f, 0.0f}, {0.0f, 0.115f, -0.005f}, {0.018f, 0.215f, -0.025f},
+    {0.052f, 0.305f, -0.058f}, {0.105f, 0.365f, -0.095f}, {0.165f, 0.376f, -0.128f},
+    {0.205f, 0.352f, -0.150f}, {0.228f, 0.312f, -0.164f}
+  };
+  m.st = steelDk;
+  m.tube(neck, 0.0075f, 5);
+  vec3 nEnd = neck.back();
+  vec3 aim = norm(vec3{0.34f, -0.88f, -0.26f});
+  m.X = X0 * mTrans(lPos + nEnd) * mQuat(rotToUp(vec3{-aim.x, -aim.y, -aim.z}));
+  m.st = brass;
+  m.cyl(vec3{0, -0.024f, 0}, vec3{0, 0.014f, 0}, 0.019f, 0.015f, 7, true);
+  // Smooth lathed bell shade (outer olive, inner cream reflector)
+  const int sSeg = 10, sRing = 4;
+  const float sR[5] = {0.018f, 0.036f, 0.062f, 0.086f, 0.096f};
+  const float sY[5] = {-0.010f, -0.022f, -0.050f, -0.088f, -0.108f};
+  for (int ir = 0; ir < sRing; ++ir) for (int ia = 0; ia < sSeg; ++ia) {
+    float a0 = TAUf * float(ia) / sSeg, a1 = TAUf * float(ia + 1) / sSeg;
+    vec3 p00{std::cos(a0)*sR[ir], sY[ir], std::sin(a0)*sR[ir]};
+    vec3 p01{std::cos(a1)*sR[ir], sY[ir], std::sin(a1)*sR[ir]};
+    vec3 p11{std::cos(a1)*sR[ir+1], sY[ir+1], std::sin(a1)*sR[ir+1]};
+    vec3 p10{std::cos(a0)*sR[ir+1], sY[ir+1], std::sin(a0)*sR[ir+1]};
+    m.st = olive;
+    m.quad(p00, p01, p11, p10);
+    m.st = shadeIn;
+    m.quad(p10, p11, p01, p00);
+  }
+  m.st = bulbGl;
+  m.ball(vec3{0, -0.054f, 0}, vec3{0.021f, 0.023f, 0.021f}, 7, 4);
+
+  // 6. Folding stool (Klapphocker) in front of table
+  const vec3 sPos{0.58f, 0.0f, 0.06f};
+  const float sYaw = -0.28f;
+  m.X = X0 * mTrans(sPos) * mQuat(qaxis(vec3{0, 1, 0}, sYaw));
+  for (int sz : {-1, 1}) {
+    float zA = sz * 0.142f, zB = sz * 0.120f;
+    m.st = woodTop;
+    m.cyl(vec3{-0.155f, 0.020f, zA}, vec3{0.135f, 0.432f, zA}, 0.012f, 0.012f, 7, false);
+    m.cyl(vec3{0.155f, 0.020f, zB}, vec3{-0.135f, 0.432f, zB}, 0.012f, 0.012f, 7, false);
+    m.st = rubber;
+    m.cyl(vec3{-0.155f, 0.0f, zA}, vec3{-0.155f, 0.030f, zA}, 0.015f, 0.013f, 6, true);
+    m.cyl(vec3{0.155f, 0.0f, zB}, vec3{0.155f, 0.030f, zB}, 0.015f, 0.013f, 6, true);
+    m.st = steelMd;
+    m.cyl(vec3{-0.010f, 0.226f, sz * 0.106f}, vec3{-0.010f, 0.226f, sz * 0.156f}, 0.006f, 0.006f, 6, true);
+  }
+  m.st = oliveDk;
+  m.cyl(vec3{-0.080f, 0.127f, -0.144f}, vec3{-0.080f, 0.127f, 0.144f}, 0.009f, 0.009f, 6, false);
+  m.cyl(vec3{0.080f, 0.127f, -0.122f}, vec3{0.080f, 0.127f, 0.122f}, 0.009f, 0.009f, 6, false);
+  m.cyl(vec3{0.135f, 0.432f, -0.150f}, vec3{0.135f, 0.432f, 0.150f}, 0.011f, 0.011f, 6, false);
+  m.cyl(vec3{-0.135f, 0.432f, -0.150f}, vec3{-0.135f, 0.432f, 0.150f}, 0.011f, 0.011f, 6, false);
+  // Canvas seat with natural hammock sag
+  m.st = canvas;
+  const int sxN = 6, szN = 3;
+  auto seatY = [](float u) {
+    float x = u * 0.148f;
+    if (std::fabs(x) > 0.135f) return 0.436f - (std::fabs(x) - 0.135f) * 1.4f;
+    float f = x / 0.135f;
+    return 0.422f + 0.022f * f * f;
+  };
+  for (int ix = 0; ix < sxN; ++ix) for (int iz = 0; iz < szN; ++iz) {
+    float u0 = -1.f + 2.f * ix / sxN, u1 = -1.f + 2.f * (ix + 1) / sxN;
+    float z0 = -0.130f + 0.260f * iz / szN, z1 = -0.130f + 0.260f * (iz + 1) / szN;
+    vec3 a{u0 * 0.148f, seatY(u0), z0}, b{u0 * 0.148f, seatY(u0), z1};
+    vec3 c{u1 * 0.148f, seatY(u1), z1}, d{u1 * 0.148f, seatY(u1), z0};
+    m.quad(a, b, c, d);
+    m.quad(d, c, b, a);
+  }
+
+  // 7. 3 m telescoping antenna mast + guy wires + sandbags
+  const vec3 aPos{-0.20f, 0.0f, -0.92f};
+  m.X = X0;
+  m.st = oliveDk;
+  m.box(vec3{aPos.x, 0.008f, aPos.z}, vec3{0.115f, 0.008f, 0.115f});
+  m.cyl(vec3{aPos.x, 0.016f, aPos.z}, vec3{aPos.x, 0.180f, aPos.z}, 0.036f, 0.032f, 8, true);
+  m.st = rust;
+  for (int sx : {-1, 1}) for (int sz : {-1, 1})
+    m.box(vec3{aPos.x + sx * 0.095f, -0.015f, aPos.z + sz * 0.095f}, vec3{0.008f, 0.038f, 0.008f});
+
+  // 3 Tripod stabilizer legs
+  m.st = olive;
+  m.cyl(vec3{aPos.x, 0.33f, aPos.z}, vec3{aPos.x, 0.37f, aPos.z}, 0.035f, 0.035f, 7, true);
+  for (int i = 0; i < 3; ++i) {
+    float ang = 2.0f + i * (TAUf / 3.0f);
+    vec3 foot{aPos.x + std::cos(ang) * 0.30f, 0.010f, aPos.z + std::sin(ang) * 0.30f};
+    m.st = olive;
+    m.cyl(vec3{aPos.x + std::cos(ang) * 0.030f, 0.35f, aPos.z + std::sin(ang) * 0.030f}, foot, 0.012f, 0.011f, 5, false);
+    m.st = steelDk;
+    m.box(vec3{foot.x, 0.007f, foot.z}, vec3{0.026f, 0.007f, 0.026f});
+  }
+  // 2 burlap sandbags weighing base
+  m.st = sandbag;
+  m.X = X0 * mTrans(vec3{aPos.x - 0.14f, 0.036f, aPos.z + 0.05f}) * mQuat(qaxis(vec3{0, 1, 0}, 0.65f));
+  m.ball(vec3{0, 0, 0}, vec3{0.145f, 0.044f, 0.088f}, 7, 4);
+  m.X = X0 * mTrans(vec3{aPos.x + 0.11f, 0.036f, aPos.z - 0.11f}) * mQuat(qaxis(vec3{0, 1, 0}, -0.82f));
+  m.ball(vec3{0, 0, 0}, vec3{0.140f, 0.042f, 0.085f}, 7, 4);
+  m.X = X0;
+
+  // Mast sections up to exactly Y = 3.00 m
+  const float secY[5] = {0.016f, 0.95f, 1.72f, 2.38f, 2.98f};
+  const float secR[4] = {0.026f, 0.021f, 0.016f, 0.011f};
+  for (int i = 0; i < 4; ++i) {
+    m.st = (i < 2) ? olive : (i == 2 ? oliveDk : steelMd);
+    m.cyl(vec3{aPos.x, secY[i], aPos.z}, vec3{aPos.x, secY[i + 1], aPos.z}, secR[i], i == 3 ? 0.006f : secR[i], 8, false);
+    if (i < 3) {
+      m.st = steelDk;
+      m.cyl(vec3{aPos.x, secY[i + 1] - 0.032f, aPos.z}, vec3{aPos.x, secY[i + 1] + 0.026f, aPos.z}, secR[i] + 0.007f, secR[i] + 0.007f, 8, true);
+      m.st = steelMd;
+      m.box(vec3{aPos.x + secR[i] + 0.012f, secY[i + 1] - 0.004f, aPos.z}, vec3{0.007f, 0.014f, 0.009f});
+    }
+  }
+  // Top insulator finial (total height = 3.00 m) & ground-plane radials
+  m.st = bakelite;
+  m.cyl(vec3{aPos.x, 2.86f, aPos.z}, vec3{aPos.x, 2.91f, aPos.z}, 0.017f, 0.015f, 7, true);
+  m.st = steelMd;
+  m.ball(vec3{aPos.x, 2.985f, aPos.z}, vec3{0.014f, 0.015f, 0.014f}, 6, 3);
+  for (int i = 0; i < 3; ++i) {
+    float ang = 0.4f + i * (TAUf / 3.0f);
+    vec3 rs{aPos.x + std::cos(ang) * 0.014f, 2.885f, aPos.z + std::sin(ang) * 0.014f};
+    vec3 re{aPos.x + std::cos(ang) * 0.30f, 2.66f, aPos.z + std::sin(ang) * 0.30f};
+    m.cyl(rs, re, 0.0038f, 0.0022f, 4, false);
+  }
+
+  // Guy rings, 2-tier guy wires, turnbuckles & angled stakes
+  const float ringY[2] = {1.56f, 2.42f};
+  const float ringR[2] = {0.028f, 0.021f};
+  for (int k = 0; k < 2; ++k) {
+    m.st = steelMd;
+    m.cyl(vec3{aPos.x, ringY[k] - 0.012f, aPos.z}, vec3{aPos.x, ringY[k] + 0.012f, aPos.z}, ringR[k], ringR[k], 8, true);
+  }
+  const vec3 stakes[3] = {{-0.98f, 0, -1.36f}, {0.62f, 0, -1.32f}, {-1.02f, 0, -0.44f}};
+  for (int i = 0; i < 3; ++i) {
+    vec3 rad = norm(vec3{stakes[i].x - aPos.x, 0, stakes[i].z - aPos.z});
+    vec3 stBot{stakes[i].x - rad.x * 0.05f, -0.10f, stakes[i].z - rad.z * 0.05f};
+    vec3 stTop{stakes[i].x + rad.x * 0.06f, 0.16f, stakes[i].z + rad.z * 0.06f};
+    vec3 stEye = lerp(stBot, stTop, 0.78f);
+    m.st = rust;
+    m.cyl(stBot, stTop, 0.012f, 0.010f, 5, true);
+    for (int k = 0; k < 2; ++k) {
+      vec3 lug{aPos.x + rad.x * ringR[k], ringY[k], aPos.z + rad.z * ringR[k]};
+      m.st = steelMd;
+      m.cyl(lug, stEye, 0.0022f, 0.0022f, 4, false);
+      m.st = brass;
+      m.cyl(lerp(stEye, lug, 0.14f), lerp(stEye, lug, 0.21f), 0.0055f, 0.0055f, 4, true);
+    }
+  }
+
+  // Mast coax feedbox + coax cable running to radio antenna jack
+  m.st = oliveDk;
+  m.box(vec3{aPos.x + 0.032f, 0.62f, aPos.z + 0.034f}, vec3{0.022f, 0.042f, 0.024f});
+  vec3 antJack = xfP(rPos, rYaw, vec3{-0.148f, 0.184f, -0.115f});
+  m.st = rubber;
+  m.tube({vec3{aPos.x + 0.034f, 0.58f, aPos.z + 0.042f},
+          vec3{aPos.x + 0.01f, 0.38f, aPos.z + 0.14f},
+          vec3{-0.26f, 0.44f, -0.68f},
+          vec3{-0.32f, 0.68f, -0.56f},
+          vec3{-0.31f, TY - 0.004f, -0.45f},
+          vec3{-0.26f, TY + 0.04f, -0.37f},
+          vec3{antJack.x - 0.055f, antJack.y - 0.02f, antJack.z - 0.02f},
+          antJack}, 0.0052f, 4);
+
+  // Under-table 24 V battery box & power cables to radio and lamp
+  const vec3 bPos{-0.10f, 0.0f, -0.18f};
+  m.X = X0 * mTrans(bPos) * mQuat(qaxis(vec3{0, 1, 0}, 0.10f));
+  m.st = olive;
+  m.roundBox(vec3{0, 0.098f, 0}, vec3{0.125f, 0.098f, 0.095f}, 0.006f);
+  m.st = oliveDk;
+  m.box(vec3{0, 0.198f, 0}, vec3{0.130f, 0.009f, 0.100f});
+  m.st = steelDk;
+  m.cyl(vec3{-0.06f, 0.218f, 0}, vec3{0.06f, 0.218f, 0}, 0.006f, 0.006f, 5, true);
+  m.box(vec3{-0.06f, 0.208f, 0}, vec3{0.006f, 0.012f, 0.008f});
+  m.box(vec3{0.06f, 0.208f, 0}, vec3{0.006f, 0.012f, 0.008f});
+  m.st = brass;
+  m.cyl(vec3{-0.08f, 0.206f, -0.055f}, vec3{-0.08f, 0.228f, -0.055f}, 0.007f, 0.006f, 5, true);
+  m.st = routeRd;
+  m.cyl(vec3{-0.08f, 0.206f, 0.055f}, vec3{-0.08f, 0.228f, 0.055f}, 0.007f, 0.006f, 5, true);
+
+  m.X = X0;
+  vec3 batA = xfP(bPos, 0.10f, vec3{-0.08f, 0.222f, -0.055f});
+  vec3 batB = xfP(bPos, 0.10f, vec3{-0.08f, 0.222f, 0.055f});
+  vec3 pwrJack = xfP(rPos, rYaw, vec3{-0.144f, 0.068f, 0.105f});
+  vec3 lampCord = lPos + vec3{-0.070f, 0.011f, 0.0f};
+  m.st = rubber;
+  m.tube({batA, vec3{-0.29f, 0.28f, -0.22f}, vec3{-0.33f, 0.52f, -0.18f},
+          vec3{-0.32f, 0.72f, -0.14f}, vec3{pwrJack.x - 0.05f, pwrJack.y, pwrJack.z}, pwrJack}, 0.0040f, 4);
+  m.tube({batB, vec3{-0.28f, 0.24f, 0.06f}, vec3{-0.33f, 0.48f, 0.26f},
+          vec3{-0.33f, 0.69f, 0.44f}, vec3{-0.31f, TY + 0.006f, 0.47f}, lampCord}, 0.0036f, 4);
+
+  m.X = X0;
+}
+
+static void dsAmmoPallet(MB &m) {
+  const mat4 X0 = m.X;
+  Rng rng(4077);
+
+  auto varyCol = [](int hex, float f) -> int {
+    int r = clampf(((hex >> 16) & 0xFF) * f, 0.0f, 255.0f);
+    int g = clampf(((hex >> 8) & 0xFF) * f, 0.0f, 255.0f);
+    int b = clampf((hex & 0xFF) * f, 0.0f, 255.0f);
+    return (r << 16) | (g << 8) | b;
+  };
+
+  auto orientSeg = [](vec3 a, vec3 b) -> mat4 {
+    vec3 d = b - a;
+    float L = len(d);
+    vec3 u = L > 1e-5f ? d / L : vec3{1, 0, 0};
+    vec3 up = std::fabs(u.y) < 0.9f ? vec3{0, 1, 0} : vec3{0, 0, 1};
+    vec3 ax = cross(vec3{0, 1, 0}, u);
+    float al = len(ax);
+    quat q = al > 1e-5f ? qaxis(ax / al, std::acos(clampf(u.y, -1.0f, 1.0f)))
+                        : (u.y < 0.0f ? qaxis(up, PI) : qaxis({0, 1, 0}, 0.0f));
+    return mTrans((a + b) * 0.5f) * mQuat(q);
+  };
+
+  auto addRibbonQuad = [&](vec3 a, vec3 b, vec3 c, vec3 d) {
+    m.quad(a, b, c, d);
+    m.quad(d, c, b, a);
+  };
+
+  // --- 1. Europalette 1.20 x 0.80 m, H = 0.144 m ---
+  const float pL = 1.200f, pW = 0.800f;
+  const float botH = 0.022f, blkH = 0.078f, strH = 0.022f, topH = 0.022f;
+  const float blkY = botH + blkH * 0.5f;
+  const float strY = botH + blkH + strH * 0.5f;
+  const float topY = botH + blkH + strH + topH * 0.5f;
+  const float deckTop = botH + blkH + strH + topH; // 0.144 m
+
+  const float bxPos[3] = {-0.5275f, 0.0f, 0.5275f};
+  const float bzPos[3] = {-0.350f, 0.0f, 0.350f};
+  const float bzWid[3] = {0.100f, 0.145f, 0.100f};
+
+  m.X = X0;
+  for (int i = 0; i < 3; ++i) {
+    m.st = S(varyCol(0x7B6851, rng.r(0.90f, 1.08f)), M_WOOD, rng.r(0.86f, 0.94f), 0.0f, 0.0f);
+    m.box({0.0f, botH * 0.5f, bzPos[i]}, {pL * 0.5f, botH * 0.5f, bzWid[i] * 0.5f});
+  }
+
+  for (int ix = 0; ix < 3; ++ix) {
+    for (int iz = 0; iz < 3; ++iz) {
+      m.st = S(varyCol(0x705E49, rng.r(0.88f, 1.06f)), M_WOOD, rng.r(0.88f, 0.95f), 0.0f, 0.0f);
+      m.box({bxPos[ix], blkY, bzPos[iz]}, {0.0725f, blkH * 0.5f, bzWid[iz] * 0.5f});
+    }
+  }
+
+  for (int ix = 0; ix < 3; ++ix) {
+    m.st = S(varyCol(0x7D6A52, rng.r(0.90f, 1.08f)), M_WOOD, rng.r(0.86f, 0.93f), 0.0f, 0.0f);
+    m.box({bxPos[ix], strY, 0.0f}, {0.0725f, strH * 0.5f, pW * 0.5f});
+  }
+
+  const float dzPos[5] = {-0.3275f, -0.16375f, 0.0f, 0.16375f, 0.3275f};
+  const float dzWid[5] = {0.145f, 0.100f, 0.145f, 0.100f, 0.145f};
+  for (int iz = 0; iz < 5; ++iz) {
+    m.st = S(varyCol(0x88745A, rng.r(0.90f, 1.08f)), M_WOOD, rng.r(0.84f, 0.92f), 0.0f, 0.0f);
+    m.roundBox({0.0f, topY, dzPos[iz]}, {pL * 0.5f, topH * 0.5f, dzWid[iz] * 0.5f}, 0.003f);
+  }
+
+  // Subtle rusted nail heads on deck boards over outer/center stringers
+  m.st = S(0x4A3A2E, M_METAL, 0.78f, 0.0f, 0.42f);
+  for (int ix = 0; ix < 3; ++ix) {
+    for (int iz = 0; iz < 5; iz += 2) {
+      float ox = rng.r(-0.004f, 0.004f);
+      float oz = (iz == 0 ? -0.025f : (iz == 4 ? 0.025f : 0.0f)) + rng.r(-0.005f, 0.005f);
+      m.box({bxPos[ix] + ox, deckTop + 0.0008f, dzPos[iz] + oz}, {0.0045f, 0.0014f, 0.0045f});
+    }
+  }
+
+  // --- 2. Ammo crate builder ---
+  const float lidOvh = 0.009f;
+  const float lidPlateT = 0.016f;
+  const float lidBatT = 0.012f;
+  const float skidH = 0.016f;
+
+  auto drawCrate = [&](vec3 pos, float yaw, vec3 dim, int baseCol, int trimCol,
+                       bool isOpen, float lidAngle) {
+    const float L = dim.x, H = dim.y, W = dim.z;
+    const float bodyTop = H - lidPlateT - lidBatT;
+    const float bodyH = bodyTop - skidH;
+    const float skidOff = L * 0.5f - 0.075f;
+    const mat4 C = X0 * mTrans(pos) * mQuat(qaxis({0, 1, 0}, yaw));
+    const int hwCol = rng.chance(0.32f) ? 0x563D2C : 0x3A3D37;
+    const float hwRough = hwCol == 0x563D2C ? 0.76f : 0.56f;
+    const float hwMetal = hwCol == 0x563D2C ? 0.38f : 0.80f;
+
+    m.X = C;
+    // Bottom skids
+    m.st = S(varyCol(trimCol, 0.86f), M_WOOD, 0.88f, 0.0f, 0.0f);
+    for (int sx = -1; sx <= 1; sx += 2) {
+      m.box({sx * skidOff, skidH * 0.5f, 0.0f}, {0.024f, skidH * 0.5f, W * 0.5f - 0.004f});
+    }
+
+    // Main body
+    if (!isOpen) {
+      m.st = S(varyCol(baseCol, rng.r(0.94f, 1.05f)), M_WOOD, rng.r(0.79f, 0.87f), 0.0f, 0.0f);
+      m.box({0.0f, skidH + bodyH * 0.5f, 0.0f}, {L * 0.5f, bodyH * 0.5f, W * 0.5f});
+    } else {
+      const float wt = 0.018f;
+      m.st = S(varyCol(baseCol, 0.98f), M_WOOD, 0.82f, 0.0f, 0.0f);
+      m.box({0.0f, skidH + wt * 0.5f, 0.0f}, {L * 0.5f, wt * 0.5f, W * 0.5f});
+      m.box({0.0f, skidH + bodyH * 0.5f, W * 0.5f - wt * 0.5f}, {L * 0.5f, bodyH * 0.5f, wt * 0.5f});
+      m.box({0.0f, skidH + bodyH * 0.5f, -W * 0.5f + wt * 0.5f}, {L * 0.5f, bodyH * 0.5f, wt * 0.5f});
+      m.box({L * 0.5f - wt * 0.5f, skidH + bodyH * 0.5f, 0.0f}, {wt * 0.5f, bodyH * 0.5f, W * 0.5f - wt});
+      m.box({-L * 0.5f + wt * 0.5f, skidH + bodyH * 0.5f, 0.0f}, {wt * 0.5f, bodyH * 0.5f, W * 0.5f - wt});
+      // Dark interior liner tray supporting the brass ammo belts
+      m.st = S(0x373B2E, M_METAL, 0.64f, 0.0f, 0.60f);
+      m.box({0.0f, skidH + wt + 0.064f, 0.0f}, {L * 0.5f - wt - 0.002f, 0.064f, W * 0.5f - wt - 0.002f});
+    }
+
+    // End reinforcing wooden cleats (mount blocks for rope handles)
+    m.st = S(varyCol(trimCol, rng.r(0.92f, 1.04f)), M_WOOD, 0.85f, 0.0f, 0.0f);
+    for (int sx = -1; sx <= 1; sx += 2) {
+      m.box({sx * (L * 0.5f + 0.005f), bodyTop - 0.022f, 0.0f}, {0.006f, 0.016f, W * 0.5f - 0.008f});
+    }
+
+    // 8 steel corner bracket caps
+    m.st = S(hwCol, M_METAL, hwRough, 0.0f, hwMetal);
+    for (int sx = -1; sx <= 1; sx += 2) {
+      for (int sz = -1; sz <= 1; sz += 2) {
+        m.box({sx * (L * 0.5f - 0.014f), skidH + 0.016f, sz * (W * 0.5f - 0.014f)},
+              {0.0165f, 0.015f, 0.0165f});
+        m.box({sx * (L * 0.5f - 0.014f), bodyTop - 0.016f, sz * (W * 0.5f - 0.014f)},
+              {0.0165f, 0.015f, 0.0165f});
+      }
+    }
+
+    // Rope handles on ±X ends
+    const int ropeCol = varyCol(0x96835F, rng.r(0.92f, 1.06f));
+    m.st = S(ropeCol, M_CLOTH, 0.94f, 0.0f, 0.0f);
+    for (int sx = -1; sx <= 1; sx += 2) {
+      float fx = sx * (L * 0.5f + 0.005f);
+      float ox = sx * (L * 0.5f + 0.026f);
+      float ry = bodyTop - 0.022f;
+      std::vector<vec3> pts = {
+        {fx, ry, -0.068f},
+        {ox, ry - 0.028f, -0.056f},
+        {ox + sx * 0.004f, ry - 0.050f, 0.0f},
+        {ox, ry - 0.028f, 0.056f},
+        {fx, ry, 0.068f}
+      };
+      m.tube(pts, 0.0085f, 6);
+    }
+
+    // Rear hinges (-Z)
+    m.st = S(0x363933, M_METAL, 0.58f, 0.0f, 0.78f);
+    const float hx[2] = {-0.140f, 0.140f};
+    for (int i = 0; i < 2; ++i) {
+      m.box({hx[i], bodyTop - 0.018f, -W * 0.5f - 0.002f}, {0.016f, 0.022f, 0.003f});
+      m.box({hx[i], bodyTop + 0.002f, -W * 0.5f - lidOvh - 0.002f}, {0.019f, 0.005f, 0.005f});
+    }
+
+    // Front lower latch catch plates (+Z)
+    for (int i = 0; i < 2; ++i) {
+      m.box({hx[i], bodyTop - 0.026f, W * 0.5f + 0.002f}, {0.014f, 0.020f, 0.003f});
+      m.box({hx[i], bodyTop - 0.014f, W * 0.5f + 0.007f}, {0.009f, 0.004f, 0.006f});
+    }
+
+    // Lid (pivoted around hinge line at back top edge)
+    const vec3 hingeP = {0.0f, bodyTop, -W * 0.5f - lidOvh};
+    const mat4 LM = C * mTrans(hingeP) * mQuat(qaxis({1, 0, 0}, -lidAngle));
+    m.X = LM;
+    m.st = S(varyCol(baseCol, rng.r(0.95f, 1.07f)), M_WOOD, rng.r(0.77f, 0.85f), 0.0f, 0.0f);
+    m.roundBox({0.0f, lidPlateT * 0.5f, (W + lidOvh * 2.0f) * 0.5f},
+               {L * 0.5f + lidOvh, lidPlateT * 0.5f, W * 0.5f + lidOvh}, 0.0025f);
+
+    // Top cross battens aligned directly with skids
+    m.st = S(varyCol(trimCol, rng.r(0.94f, 1.04f)), M_WOOD, 0.84f, 0.0f, 0.0f);
+    for (int sx = -1; sx <= 1; sx += 2) {
+      m.box({sx * skidOff, lidPlateT + lidBatT * 0.5f, (W + lidOvh * 2.0f) * 0.5f},
+            {0.036f, lidBatT * 0.5f, W * 0.5f + lidOvh - 0.002f});
+    }
+
+    // Upper latch hasps on lid front lip
+    m.st = S(0x363933, M_METAL, 0.56f, 0.0f, 0.80f);
+    for (int i = 0; i < 2; ++i) {
+      float zFront = W + lidOvh * 2.0f + 0.002f;
+      m.box({hx[i], isOpen ? -0.012f : -0.016f, zFront}, {0.012f, 0.022f, 0.003f});
+      m.box({hx[i], 0.004f, zFront - 0.002f}, {0.012f, 0.004f, 0.005f});
+    }
+
+    if (isOpen) {
+      // Recessed wooden sealing rim on underside of open lid
+      m.st = S(0x463B2C, M_WOOD, 0.90f, 0.0f, 0.0f);
+      float zMid = (W + lidOvh * 2.0f) * 0.5f;
+      float rW = W * 0.5f - 0.016f;
+      float rL = L * 0.5f - 0.016f;
+      m.box({0.0f, -0.004f, zMid + rW}, {rL, 0.004f, 0.009f});
+      m.box({0.0f, -0.004f, zMid - rW}, {rL, 0.004f, 0.009f});
+      m.box({-rL, -0.004f, zMid}, {0.009f, 0.004f, rW});
+      m.box({rL, -0.004f, zMid}, {0.009f, 0.004f, rW});
+
+      // Metal lid stay brace connecting left inner wall to underside of lid
+      m.X = C;
+      m.st = S(0x3E413B, M_METAL, 0.54f, 0.0f, 0.82f);
+      vec3 stayA = {-L * 0.5f + 0.024f, bodyTop - 0.036f, -0.045f};
+      float stayLen = 0.145f;
+      vec3 stayB = {
+        -L * 0.5f + 0.024f,
+        hingeP.y + stayLen * std::sin(lidAngle),
+        hingeP.z + stayLen * std::cos(lidAngle)
+      };
+      m.cyl(stayA, stayB, 0.004f, 0.004f, 5, true);
+    }
+
+    // --- Visible brass cartridge belts inside the open crate ---
+    if (isOpen) {
+      auto addCartridge = [&](vec3 p, vec3 dir) {
+        vec3 u = norm(dir);
+        vec3 a = p - u * 0.064f;
+        vec3 b = p + u * 0.026f;
+        vec3 c = p + u * 0.066f;
+        m.st = S(0xC29A45, M_METAL, 0.45f, 0.0f, 0.88f);
+        m.cyl(a, b, 0.0098f, 0.0086f, 8, true);
+        m.st = S(0xAE673B, M_METAL, 0.46f, 0.0f, 0.85f);
+        m.cyl(b, c, 0.0066f, 0.0010f, 8, false);
+      };
+
+      const float trayTop = skidH + 0.018f + 0.128f; // 0.162 m
+      // Dark riser strip tilting interior belt slightly forward
+      m.X = C;
+      m.st = S(0x313428, M_METAL, 0.68f, 0.0f, 0.55f);
+      m.box({0.0f, trayTop + 0.008f, -0.095f}, {0.205f, 0.008f, 0.022f});
+
+      // Belt 1: 10 cartridges lying across the crate bed, bullets facing +Z
+      const int n1 = 10;
+      vec3 prevL1 = {0, 0, 0}, prevR1 = {0, 0, 0};
+      for (int i = 0; i < n1; ++i) {
+        float t = i / float(n1 - 1);
+        float cx = lerp(-0.188f, 0.182f, t);
+        float cz = -0.058f + std::sin(t * PI) * 0.018f;
+        float cy = trayTop + 0.019f + (i % 2 == 0 ? 0.0f : 0.001f);
+        vec3 dir = {rng.r(-0.025f, 0.025f), -0.11f, 0.994f};
+        vec3 p = {cx, cy, cz};
+        addCartridge(p, dir);
+        vec3 linkA = p - norm(dir) * 0.018f + vec3{0, 0.009f, 0};
+        vec3 linkB = p + norm(dir) * 0.008f + vec3{0, 0.008f, 0};
+        if (i > 0) {
+          m.st = S(0x2C2F2C, M_METAL, 0.58f, 0.0f, 0.78f);
+          addRibbonQuad(prevL1, linkA, linkB, prevR1);
+        }
+        prevL1 = linkA;
+        prevR1 = linkB;
+      }
+
+      // Belt 2: 8 cartridges spilling over the +Z (world +X) front rim!
+      const vec3 path[8] = {
+        {0.00f, trayTop + 0.018f, 0.042f},
+        {0.00f, trayTop + 0.021f, 0.075f},
+        {0.00f, trayTop + 0.032f, 0.110f},
+        {0.00f, bodyTop + 0.007f, 0.145f},
+        {0.00f, bodyTop + 0.011f, 0.180f},
+        {0.00f, bodyTop - 0.006f, 0.194f},
+        {0.00f, bodyTop - 0.040f, 0.195f},
+        {0.00f, bodyTop - 0.074f, 0.194f}
+      };
+      vec3 pL2 = {0, 0, 0}, pR2 = {0, 0, 0};
+      for (int i = 0; i < 8; ++i) {
+        vec3 p = path[i];
+        vec3 dir = {1.0f, rng.r(-0.02f, 0.02f), rng.r(-0.03f, 0.03f)};
+        addCartridge(p, dir);
+        vec3 nOff = (i < 5) ? vec3{0, 0.010f, 0} : vec3{0, 0, 0.010f};
+        vec3 a = p + vec3{-0.016f, 0, 0} + nOff;
+        vec3 b = p + vec3{0.016f, 0, 0} + nOff;
+        if (i > 0) {
+          m.st = S(0x2C2F2C, M_METAL, 0.58f, 0.0f, 0.78f);
+          addRibbonQuad(pL2, a, b, pR2);
+        }
+        pL2 = a;
+        pR2 = b;
+      }
+    }
+  };
+
+  // --- 3. Six stacked crates (4 bottom + 2 top) ---
+  const float botH_crate = 0.240f;
+  const float topY_botLayer = deckTop + botH_crate; // 0.384 m
+  const float topH_crate = 0.236f;
+
+  // Bottom row (2x2 on pallet)
+  drawCrate({-0.305f, deckTop, -0.195f}, 0.004f,  {0.500f, botH_crate, 0.350f}, 0x555E44, 0x4A523B, false, 0.0f);
+  drawCrate({ 0.305f, deckTop, -0.195f}, -0.012f, {0.500f, botH_crate, 0.350f}, 0x91724E, 0x7C6141, false, 0.0f);
+  drawCrate({-0.305f, deckTop,  0.195f}, -0.003f, {0.500f, botH_crate, 0.350f}, 0x947651, 0x7B6040, false, 0.0f);
+  drawCrate({ 0.305f, deckTop,  0.195f}, 0.014f,  {0.500f, botH_crate, 0.350f}, 0x4F583F, 0x454D37, false, 0.0f);
+
+  // Top-left closed crate (bridges back-left & front-left, strapped down)
+  drawCrate({-0.305f, topY_botLayer, 0.0f}, 0.002f, {0.500f, topH_crate, 0.350f}, 0x5A6248, 0x4B533C, false, 0.0f);
+
+  // Top-right open crate facing +X (world front!) with propped lid & brass ammo belts
+  drawCrate({ 0.305f, topY_botLayer, 0.0f}, PI * 0.5f, {0.500f, topH_crate, 0.360f}, 0x8F704C, 0x7A5E3E, true, 1.8326f);
+
+  // --- 4. Heavy ratchet tie-down strap (Spanngurt) around left stack at X = -0.305 ---
+  const float sx = -0.305f;
+  const float sw = 0.048f, st = 0.005f;
+  const float zPalletOut = pW * 0.5f + 0.0035f;   // 0.4035 m
+  const float zBotOut = 0.195f + 0.175f + lidOvh + 0.0035f; // 0.3825 m
+  const float zTopOut = 0.175f + lidOvh + 0.0035f;          // 0.1875 m
+  const float yUnder = botH + blkH + strH - 0.0025f;        // 0.1195 m
+  const float yDeckC = deckTop + 0.0025f;                   // 0.1465 m
+  const float yMidC = topY_botLayer + 0.003f;               // 0.3870 m
+  const float yTopC = topY_botLayer + topH_crate + 0.003f;  // 0.6230 m
+
+  auto addStrapSpan = [&](vec3 a, vec3 b) {
+    float L = len(b - a);
+    m.X = X0 * orientSeg(a, b);
+    m.box({0.0f, 0.0f, 0.0f}, {sw * 0.5f, L * 0.5f, st * 0.5f});
+  };
+
+  m.st = S(0x6E6648, M_CLOTH, 0.92f, 0.0f, 0.0f);
+  addStrapSpan({sx, yUnder, -zPalletOut}, {sx, yUnder, zPalletOut});
+  for (int sz = -1; sz <= 1; sz += 2) {
+    addStrapSpan({sx, yUnder, sz * zPalletOut}, {sx, yDeckC, sz * zPalletOut});
+    addStrapSpan({sx, yDeckC, sz * zPalletOut}, {sx, yDeckC + 0.014f, sz * zBotOut});
+    addStrapSpan({sx, yDeckC + 0.014f, sz * zBotOut}, {sx, yMidC, sz * zBotOut});
+    addStrapSpan({sx, yMidC, sz * zBotOut}, {sx, yMidC, sz * zTopOut});
+    addStrapSpan({sx, yMidC, sz * zTopOut}, {sx, yTopC, sz * zTopOut});
+  }
+  addStrapSpan({sx, yTopC, -zTopOut}, {sx, yTopC, zTopOut});
+
+  // Loose strap tail hanging down slightly beside ratchet
+  addStrapSpan({sx, 0.240f, zBotOut + 0.008f}, {sx, 0.165f, zBotOut + 0.014f});
+
+  // Ratchet tensioner buckle on front-left outer strap (+Z side)
+  m.X = X0 * mTrans({sx, 0.278f, zBotOut + 0.010f});
+  m.st = S(0x565955, M_METAL, 0.52f, 0.0f, 0.82f);
+  m.box({0.0f, 0.0f, -0.005f}, {0.030f, 0.044f, 0.004f});
+  m.box({-0.028f, 0.0f, 0.010f}, {0.004f, 0.040f, 0.014f});
+  m.box({ 0.028f, 0.0f, 0.010f}, {0.004f, 0.040f, 0.014f});
+  m.cyl({-0.030f, 0.008f, 0.010f}, {0.030f, 0.008f, 0.010f}, 0.013f, 0.013f, 8, true);
+  // Ratchet crank handle (worn painted dull amber/rust)
+  m.X = X0 * mTrans({sx, 0.268f, zBotOut + 0.024f}) * mQuat(qaxis({1, 0, 0}, -0.32f));
+  m.st = S(0x7E522D, M_METAL, 0.62f, 0.0f, 0.45f);
+  m.box({0.0f, -0.026f, 0.008f}, {0.024f, 0.030f, 0.006f});
+
+  m.X = X0;
+}
+
+static void dsFieldTent(MB &m) {
+    const mat4 X0 = m.X;
+    Rng rng(194406);
+
+    const auto sOut   = S(0x5a5a3c, M_CLOTH,    0.92f, 0.0f,  0.0f);
+    const auto sDark  = S(0x4b4b31, M_CLOTH,    0.94f, 0.0f,  0.0f);
+    const auto sIn    = S(0x4d4d34, M_CLOTH,    0.95f, 0.0f,  0.0f);
+    const auto sCot   = S(0x6b674b, M_CLOTH,    0.94f, 0.0f,  0.0f);
+    const auto sBlk   = S(0x484a3f, M_CLOTH,    0.98f, 0.0f,  0.0f);
+    const auto sPil   = S(0xa9a18b, M_CLOTH,    0.95f, 0.0f,  0.0f);
+    const auto sRope  = S(0x9b8a69, M_CLOTH,    0.96f, 0.0f,  0.0f);
+    const auto sWood  = S(0x6e5539, M_WOOD,     0.80f, 0.0f,  0.0f);
+    const auto sCotW  = S(0x7a5f3e, M_WOOD,     0.78f, 0.0f,  0.0f);
+    const auto sDuck  = S(0x61523f, M_WOOD,     0.89f, 0.0f,  0.0f);
+    const auto sCrate = S(0x584933, M_WOOD,     0.85f, 0.0f,  0.0f);
+    const auto sIron  = S(0x373834, M_METAL,    0.56f, 0.0f,  0.78f);
+    const auto sRust  = S(0x66402b, M_METAL,    0.78f, 0.0f,  0.35f);
+    const auto sBrass = S(0x8e7542, M_METAL,    0.48f, 0.0f,  0.72f);
+    const auto sTin   = S(0xc0bab0, M_METAL,    0.48f, 0.0f,  0.22f);
+    const auto sCross = S(0x7c2f2a, M_CARPAINT, 0.56f, 0.0f,  0.0f);
+    const auto sGlow  = S(0xffd28c, M_PLAIN,    0.18f, 0.88f, 0.0f);
+
+    const float px[4] = {-2.35f, -0.78f, 0.78f, 2.35f};
+    const float bayVar[3] = {rng.r(0.92f, 1.08f), rng.r(0.94f, 1.12f), rng.r(0.90f, 1.06f)};
+    const float rx0 = -2.48f, rx1 = 2.48f;
+    const float eaveZ = 1.92f, wallZ = 1.885f, poleZ = 1.855f;
+    const float ridgeY = 2.60f, eaveY = 1.62f;
+    const float alpha = atan2f(ridgeY - eaveY, eaveZ);
+    const float cosA = cosf(alpha), sinA = sinf(alpha);
+
+    auto qf = [&](vec3 a, vec3 b, vec3 c, vec3 d, vec3 nrm) {
+        if (dot(cross(b - a, c - a), nrm) >= 0.0f) m.quad(a, b, c, d);
+        else m.quad(d, c, b, a);
+    };
+    auto alignY = [&](const mat4 &base, vec3 pos, vec3 dir) {
+        vec3 u = norm(dir);
+        vec3 ax = cross(vec3{0.0f, 1.0f, 0.0f}, u);
+        float la = len(ax);
+        quat q = la > 1e-4f ? qaxis(ax / la, acosf(clampf(u.y, -1.0f, 1.0f)))
+                            : (u.y >= 0.0f ? qaxis(vec3{1.0f, 0.0f, 0.0f}, 0.0f) : qaxis(vec3{1.0f, 0.0f, 0.0f}, PI));
+        m.X = base * mTrans(pos) * mQuat(q);
+    };
+    auto bayInfo = [&](float x, float &sag, float &wrinkle) {
+        if (x <= px[0]) {
+            float d = clampf((px[0] - x) / 0.13f, 0.0f, 1.0f);
+            sag = 0.22f * d * d;
+            wrinkle = 0.0f;
+            return;
+        }
+        if (x >= px[3]) {
+            float d = clampf((x - px[3]) / 0.13f, 0.0f, 1.0f);
+            sag = 0.22f * d * d;
+            wrinkle = 0.0f;
+            return;
+        }
+        int k = (x < px[1]) ? 0 : (x < px[2] ? 1 : 2);
+        float t = (x - px[k]) / (px[k + 1] - px[k]);
+        float s = sinf(t * PI);
+        sag = s * bayVar[k];
+        wrinkle = sinf(t * PI * 3.0f) * s * 0.011f;
+    };
+    auto roofPt = [&](float x, float sgn, float u, float thick) {
+        float sag = 0.0f, wrk = 0.0f;
+        bayInfo(x, sag, wrk);
+        float su = sinf(u * PI);
+        float drop = sag * (0.014f + 0.068f * su + 0.010f * u) - wrk * (0.3f + 0.7f * su);
+        if (u > 0.85f) drop += 0.008f * sinf((x - rx0) * 8.2f + sgn) * ((u - 0.85f) / 0.15f);
+        float y = lerp(ridgeY, eaveY, u) - drop;
+        float z = sgn * (u * eaveZ);
+        vec3 n{0.0f, cosA, sgn * sinA};
+        return vec3{x, y, z} + n * thick;
+    };
+
+    const int NX = 24, NZ = 5;
+    for (int side = -1; side <= 1; side += 2) {
+        float sgn = (float)side;
+        vec3 nOut{0.0f, cosA, sgn * sinA};
+        for (int face = 0; face < 2; ++face) {
+            float off = face == 0 ? 0.0f : -0.007f;
+            m.st = face == 0 ? sOut : sIn;
+            vec3 nrm = face == 0 ? nOut : nOut * -1.0f;
+            for (int i = 0; i < NX; ++i) {
+                float x0 = lerp(rx0, rx1, (float)i / NX);
+                float x1 = lerp(rx0, rx1, (float)(i + 1) / NX);
+                for (int j = 0; j < NZ; ++j) {
+                    float u0 = (float)j / NZ;
+                    float u1 = (float)(j + 1) / NZ;
+                    qf(roofPt(x0, sgn, u0, off), roofPt(x1, sgn, u0, off),
+                       roofPt(x1, sgn, u1, off), roofPt(x0, sgn, u1, off), nrm);
+                }
+            }
+        }
+    }
+
+    m.st = sDark;
+    for (int i = 0; i < NX; ++i) {
+        float x0 = lerp(rx0, rx1, (float)i / NX);
+        float x1 = lerp(rx0, rx1, (float)(i + 1) / NX);
+        vec3 a = roofPt(x0, -1.0f, 0.06f, 0.008f), b = roofPt(x1, -1.0f, 0.06f, 0.008f);
+        vec3 c{x1, roofPt(x1, 1.0f, 0.0f, 0.0f).y + 0.009f, 0.0f};
+        vec3 d{x0, roofPt(x0, 1.0f, 0.0f, 0.0f).y + 0.009f, 0.0f};
+        vec3 e = roofPt(x1,  1.0f, 0.06f, 0.008f), f = roofPt(x0,  1.0f, 0.06f, 0.008f);
+        qf(a, b, c, d, vec3{0.0f, cosA, -sinA});
+        qf(d, c, e, f, vec3{0.0f, cosA,  sinA});
+    }
+
+    auto valDrop = [&](float x) {
+        return 0.105f + 0.026f * (0.5f + 0.5f * cosf((x - px[0]) / 1.5667f * TAU * 4.0f));
+    };
+    for (int side = -1; side <= 1; side += 2) {
+        float sgn = (float)side;
+        for (int face = 0; face < 2; ++face) {
+            float off = face == 0 ? 0.004f : -0.002f;
+            m.st = face == 0 ? sDark : sIn;
+            vec3 nrm{0.0f, 0.0f, face == 0 ? sgn : -sgn};
+            for (int i = 0; i < NX; ++i) {
+                float x0 = lerp(rx0, rx1, (float)i / NX);
+                float x1 = lerp(rx0, rx1, (float)(i + 1) / NX);
+                vec3 t0 = roofPt(x0, sgn, 1.0f, 0.0f) + vec3{0.0f, 0.0f, sgn * off};
+                vec3 t1 = roofPt(x1, sgn, 1.0f, 0.0f) + vec3{0.0f, 0.0f, sgn * off};
+                vec3 b0{x0, t0.y - valDrop(x0), t0.z + sgn * 0.012f};
+                vec3 b1{x1, t1.y - valDrop(x1), t1.z + sgn * 0.012f};
+                qf(t0, t1, b1, b0, nrm);
+            }
+        }
+    }
+
+    const int WY = 3;
+    const float wv[4] = {0.0f, 0.06f, 0.52f, 1.0f};
+    auto wallPt = [&](float x, float sgn, float v, float thick) {
+        float sag = 0.0f, wrk = 0.0f;
+        bayInfo(x, sag, wrk);
+        float topY = roofPt(x, sgn, 0.98f, 0.0f).y + 0.005f;
+        float y = lerp(0.004f, topY, v);
+        float flare = (v < 0.06f) ? (1.0f - v / 0.06f) * 0.055f : 0.0f;
+        float billow = -0.032f * sag * sinf(v * PI) + 0.009f * sinf(x * 7.2f + sgn * 1.3f) * (1.0f - v * 0.4f);
+        return vec3{x, y, sgn * (wallZ + flare + billow + thick)};
+    };
+    for (int side = -1; side <= 1; side += 2) {
+        float sgn = (float)side;
+        for (int face = 0; face < 2; ++face) {
+            float off = face == 0 ? 0.0f : -0.006f;
+            m.st = face == 0 ? sOut : sIn;
+            vec3 nrm{0.0f, 0.0f, face == 0 ? sgn : -sgn};
+            for (int i = 0; i < NX; ++i) {
+                float x0 = lerp(-2.44f, 2.44f, (float)i / NX);
+                float x1 = lerp(-2.44f, 2.44f, (float)(i + 1) / NX);
+                for (int j = 0; j < WY; ++j) {
+                    qf(wallPt(x0, sgn, wv[j], off), wallPt(x1, sgn, wv[j], off),
+                       wallPt(x1, sgn, wv[j + 1], off), wallPt(x0, sgn, wv[j + 1], off), nrm);
+                }
+            }
+        }
+        m.st = sDark;
+        for (int b = 0; b < 2; ++b) {
+            float cx = b == 0 ? -1.56f : 1.56f;
+            m.cyl(vec3{cx - 0.36f, 1.30f, sgn * (wallZ + 0.036f)},
+                  vec3{cx + 0.36f, 1.30f, sgn * (wallZ + 0.036f)}, 0.036f, 0.036f, 6, true);
+            for (int k = -1; k <= 1; k += 2)
+                m.box(vec3{cx + k * 0.22f, 1.39f, sgn * (wallZ + 0.044f)}, vec3{0.015f, 0.11f, 0.038f});
+        }
+    }
+
+    const int BZ = 12, BY = 4;
+    const float bx = -2.42f;
+    auto backPt = [&](float z, float v, float thick) {
+        float u = fabsf(z) / eaveZ;
+        float sgn = z < 0.0f ? -1.0f : 1.0f;
+        float topY = roofPt(bx, sgn, clampf(u, 0.0f, 1.0f), -0.004f).y;
+        float y = lerp(0.004f, topY, v);
+        float flare = v < 0.06f ? (1.0f - v / 0.06f) * 0.045f : 0.0f;
+        float sag = 0.026f * sinf(u * PI) * sinf(v * PI) + 0.007f * sinf(z * 6.5f) * (1.0f - v * 0.3f);
+        return vec3{bx - flare + sag - thick, y, z};
+    };
+    for (int face = 0; face < 2; ++face) {
+        float off = face == 0 ? 0.0f : -0.007f;
+        m.st = face == 0 ? sOut : sIn;
+        vec3 nrm{face == 0 ? -1.0f : 1.0f, 0.0f, 0.0f};
+        for (int i = 0; i < BZ; ++i) {
+            float z0 = lerp(-wallZ, wallZ, (float)i / BZ);
+            float z1 = lerp(-wallZ, wallZ, (float)(i + 1) / BZ);
+            for (int j = 0; j < BY; ++j) {
+                float v0 = (float)j / BY, v1 = (float)(j + 1) / BY;
+                qf(backPt(z0, v0, off), backPt(z1, v0, off),
+                   backPt(z1, v1, off), backPt(z0, v1, off), nrm);
+            }
+        }
+    }
+    m.st = sDark;
+    m.box(vec3{bx - 0.012f, 1.15f, 0.0f}, vec3{0.010f, 1.14f, 0.042f});
+    for (int k = 0; k < 3; ++k) {
+        float ty = 0.45f + k * 0.56f;
+        m.box(vec3{bx - 0.022f, ty, 0.0f}, vec3{0.008f, 0.018f, 0.075f});
+    }
+
+    const float fx = 2.41f;
+    for (int face = 0; face < 2; ++face) {
+        float off = face == 0 ? 0.004f : -0.003f;
+        m.st = face == 0 ? sDark : sIn;
+        vec3 nrm{face == 0 ? 1.0f : -1.0f, 0.0f, 0.0f};
+        for (int i = 0; i < 12; ++i) {
+            float z0 = lerp(-wallZ, wallZ, (float)i / 12.0f);
+            float z1 = lerp(-wallZ, wallZ, (float)(i + 1) / 12.0f);
+            float y0 = roofPt(fx, z0 < 0 ? -1.0f : 1.0f, fabsf(z0) / eaveZ, 0.0f).y;
+            float y1 = roofPt(fx, z1 < 0 ? -1.0f : 1.0f, fabsf(z1) / eaveZ, 0.0f).y;
+            qf(vec3{fx + off, y0, z0}, vec3{fx + off, y1, z1},
+               vec3{fx + off, y1 - 0.11f, z1}, vec3{fx + off, y0 - 0.11f, z0}, nrm);
+        }
+    }
+
+    for (int side = -1; side <= 1; side += 2) {
+        float sgn = (float)side;
+        auto curtPt = [&](float s, float t, float off) {
+            float zOut = sgn * lerp(1.86f, 1.80f, s);
+            float yOut = lerp(1.56f, 0.06f, s);
+            float zIn  = sgn * lerp(0.14f, 1.66f, powf(s, 0.62f));
+            float yIn  = lerp(2.48f, 0.06f, s) - 0.10f * sinf(s * PI);
+            float fold = 0.032f * sinf(t * PI * 2.0f) * (1.0f - s * 0.4f);
+            return vec3{fx - 0.02f + fold + off, lerp(yIn, yOut, t), lerp(zIn, zOut, t)};
+        };
+        for (int face = 0; face < 2; ++face) {
+            float off = face == 0 ? 0.005f : -0.005f;
+            m.st = face == 0 ? sOut : sIn;
+            vec3 nrm{face == 0 ? 1.0f : -1.0f, 0.0f, 0.0f};
+            for (int i = 0; i < 5; ++i) {
+                float s0 = i / 5.0f, s1 = (i + 1) / 5.0f;
+                for (int j = 0; j < 3; ++j) {
+                    float t0 = j / 3.0f, t1 = (j + 1) / 3.0f;
+                    qf(curtPt(s0, t0, off), curtPt(s0, t1, off),
+                       curtPt(s1, t1, off), curtPt(s1, t0, off), nrm);
+                }
+            }
+        }
+        m.st = sDark;
+        m.cyl(vec3{fx - 0.04f, 0.04f, sgn * 1.72f}, vec3{fx - 0.04f, 1.56f, sgn * 1.78f},
+              0.082f, 0.064f, 7, false);
+        for (int k = 0; k < 2; ++k) {
+            float ty = k == 0 ? 0.62f : 1.18f;
+            m.box(vec3{fx - 0.05f, ty, sgn * 1.77f}, vec3{0.095f, 0.022f, 0.105f});
+        }
+    }
+
+    const float rOff = 0.036f;
+    m.st = sWood;
+    m.cyl(vec3{-2.43f, ridgeY - rOff, 0.0f}, vec3{2.43f, ridgeY - rOff, 0.0f}, 0.034f, 0.034f, 8, true);
+    for (int side = -1; side <= 1; side += 2)
+        m.cyl(vec3{-2.42f, eaveY - 0.050f, side * poleZ}, vec3{2.42f, eaveY - 0.050f, side * poleZ}, 0.024f, 0.024f, 6, true);
+    m.cyl(vec3{px[0], 0.022f, 0.0f}, vec3{px[0], ridgeY - rOff, 0.0f}, 0.036f, 0.036f, 8, false);
+    m.st = sIron;
+    m.box(vec3{px[0], 0.011f, 0.0f}, vec3{0.075f, 0.011f, 0.075f});
+
+    for (int k = 0; k < 4; ++k) {
+        float x = px[k];
+        float yTop = ridgeY - rOff;
+        float yEav = eaveY - 0.050f + (1.0f - poleZ / eaveZ) * (ridgeY - eaveY);
+        for (int side = -1; side <= 1; side += 2) {
+            float sgn = (float)side;
+            m.st = sWood;
+            m.cyl(vec3{x, 0.022f, sgn * poleZ}, vec3{x, yEav, sgn * poleZ}, 0.026f, 0.025f, 8, false);
+            m.cyl(vec3{x, yEav, sgn * poleZ}, vec3{x, yTop, 0.0f}, 0.025f, 0.025f, 8, false);
+            m.st = k % 2 == 0 ? sRust : sIron;
+            m.box(vec3{x, 0.011f, sgn * poleZ}, vec3{0.062f, 0.011f, 0.062f});
+            m.st = sIron;
+            m.box(vec3{x, yEav - 0.008f, sgn * (poleZ - 0.006f)}, vec3{0.034f, 0.044f, 0.038f});
+        }
+        m.st = sIron;
+        m.box(vec3{x, yTop - 0.022f, 0.0f}, vec3{0.040f, 0.046f, 0.052f});
+        float tz = (yTop - 2.18f) / ((ridgeY - eaveY) / eaveZ);
+        m.st = sWood;
+        m.cyl(vec3{x, 2.18f, -tz}, vec3{x, 2.18f, tz}, 0.021f, 0.021f, 6, false);
+    }
+
+    auto addGuy = [&](vec3 gPos, vec3 sBase) {
+        vec3 dXZ = norm(vec3{sBase.x - gPos.x, 0.0f, sBase.z - gPos.z});
+        vec3 sBot = sBase - dXZ * 0.040f + vec3{0.0f, -0.09f, 0.0f};
+        vec3 sTop = sBase + dXZ * 0.088f + vec3{0.0f,  0.22f, 0.0f};
+        vec3 rEnd = sBase + dXZ * 0.052f + vec3{0.0f,  0.135f, 0.0f};
+
+        m.st = sBrass;
+        m.cyl(gPos - dXZ * 0.012f, gPos + dXZ * 0.012f, 0.018f, 0.018f, 6, false);
+
+        m.st = sRope;
+        std::vector<vec3> pts(4);
+        for (int i = 0; i < 4; ++i) {
+            float t = i / 3.0f;
+            pts[i] = lerp(gPos, rEnd, t) - vec3{0.0f, 0.026f * sinf(t * PI), 0.0f};
+        }
+        m.tube(pts, 0.0075f, 4);
+
+        vec3 rDir = norm(rEnd - gPos);
+        m.st = sCotW;
+        alignY(X0, lerp(gPos, rEnd, 0.62f), rDir);
+        m.box(vec3{0.0f, 0.0f, 0.0f}, vec3{0.016f, 0.044f, 0.012f});
+        m.X = X0;
+
+        m.st = sRust;
+        m.cyl(sBot, sTop, 0.011f, 0.015f, 5, true);
+        m.st = sIron;
+        alignY(X0, sTop - dXZ * 0.01f, dXZ + vec3{0.0f, 0.25f, 0.0f});
+        m.box(vec3{0.0f, 0.02f, 0.0f}, vec3{0.014f, 0.028f, 0.010f});
+        m.X = X0;
+    };
+
+    for (int side = -1; side <= 1; side += 2) {
+        float sgn = (float)side;
+        for (int k = 0; k < 4; ++k) {
+            float gx = px[k];
+            vec3 gPos = roofPt(gx, sgn, 1.0f, 0.0f) + vec3{0.0f, -0.018f, -sgn * 0.005f};
+            vec3 sBase{gx + rng.r(-0.03f, 0.03f), 0.0f, sgn * (2.56f + rng.r(-0.04f, 0.04f))};
+            addGuy(gPos, sBase);
+        }
+    }
+    addGuy(vec3{-2.46f, ridgeY - 0.03f, 0.0f}, vec3{-3.18f, 0.0f, 0.0f});
+
+    auto drawCot = [&](float cx, float cz, float yaw, float bShift) {
+        mat4 XC = X0 * mTrans(vec3{cx, 0.0f, cz}) * mQuat(qaxis(vec3{0.0f, 1.0f, 0.0f}, yaw));
+        m.X = XC;
+        const float lx[3] = {-0.80f, 0.0f, 0.80f};
+        const float legAng = atan2f(0.66f, 0.388f);
+        for (int i = 0; i < 3; ++i) {
+            for (int l = 0; l < 2; ++l) {
+                float ox = lx[i] + (l == 0 ? -0.016f : 0.016f);
+                float sg = l == 0 ? 1.0f : -1.0f;
+                m.st = sCotW;
+                m.X = XC * mTrans(vec3{ox, 0.212f, -0.01f}) * mQuat(qaxis(vec3{1.0f, 0.0f, 0.0f}, sg * legAng));
+                m.box(vec3{0.0f, 0.0f, 0.0f}, vec3{0.013f, 0.383f, 0.017f});
+                m.X = XC;
+                m.st = sIron;
+                m.box(vec3{ox, 0.016f, -sg * 0.34f}, vec3{0.020f, 0.016f, 0.024f});
+            }
+            m.st = sIron;
+            m.cyl(vec3{lx[i] - 0.034f, 0.212f, -0.01f}, vec3{lx[i] + 0.034f, 0.212f, -0.01f}, 0.010f, 0.010f, 5, false);
+        }
+        m.st = sCotW;
+        for (int s = -1; s <= 1; s += 2)
+            m.box(vec3{0.0f, 0.425f, s * 0.33f}, vec3{0.98f, 0.021f, 0.017f});
+        for (int e = -1; e <= 1; e += 2)
+            m.box(vec3{e * 0.96f, 0.428f, 0.0f}, vec3{0.016f, 0.018f, 0.35f});
+        m.st = sIron;
+        for (int e = -1; e <= 1; e += 2)
+            for (int s = -1; s <= 1; s += 2)
+                m.box(vec3{e * 0.96f, 0.426f, s * 0.33f}, vec3{0.032f, 0.026f, 0.025f});
+
+        auto deckPt = [&](float u, float v, float off) {
+            float x = lerp(-0.94f, 0.94f, u);
+            float z = lerp(-0.342f, 0.342f, v);
+            float sag = 0.020f * sinf(v * PI) * (0.35f + 0.65f * sinf(u * PI));
+            return vec3{x, 0.448f - sag + off, z};
+        };
+        for (int f = 0; f < 2; ++f) {
+            float off = f == 0 ? 0.0f : -0.005f;
+            m.st = f == 0 ? sCot : sDark;
+            vec3 nrm{0.0f, f == 0 ? 1.0f : -1.0f, 0.0f};
+            for (int i = 0; i < 6; ++i)
+                for (int j = 0; j < 3; ++j)
+                    qf(deckPt(i / 6.0f, j / 3.0f, off), deckPt((i + 1) / 6.0f, j / 3.0f, off),
+                       deckPt((i + 1) / 6.0f, (j + 1) / 3.0f, off), deckPt(i / 6.0f, (j + 1) / 3.0f, off), nrm);
+        }
+
+        auto blkPt = [&](float u, float v, float off) {
+            float x = lerp(-0.88f + bShift, -0.18f + bShift, u);
+            float a = lerp(-0.46f, 0.46f, v);
+            float z = v < 0.15f ? -0.362f : (v > 0.85f ? 0.362f : lerp(-0.345f, 0.345f, (v - 0.15f) / 0.70f));
+            float drape = v < 0.15f ? (1.0f - v / 0.15f) * 0.070f : (v > 0.85f ? ((v - 0.85f) / 0.15f) * 0.070f : 0.0f);
+            float fold = 0.008f * sinf(u * PI * 3.0f + a * 2.0f) * sinf(v * PI);
+            float y = 0.470f - 0.014f * sinf(v * PI) - drape + fold + off;
+            return vec3{x, y, z};
+        };
+        for (int f = 0; f < 2; ++f) {
+            float off = f == 0 ? 0.0f : -0.006f;
+            m.st = sBlk;
+            vec3 nrm{0.0f, f == 0 ? 1.0f : -1.0f, 0.0f};
+            for (int i = 0; i < 4; ++i)
+                for (int j = 0; j < 4; ++j)
+                    qf(blkPt(i / 4.0f, j / 4.0f, off), blkPt((i + 1) / 4.0f, j / 4.0f, off),
+                       blkPt((i + 1) / 4.0f, (j + 1) / 4.0f, off), blkPt(i / 4.0f, (j + 1) / 4.0f, off), nrm);
+        }
+        m.st = sPil;
+        m.X = XC * mTrans(vec3{0.73f, 0.480f, rng.r(-0.02f, 0.02f)}) * mQuat(qaxis(vec3{0.0f, 1.0f, 0.0f}, rng.r(-0.09f, 0.09f)));
+        m.ball(vec3{0.0f, 0.0f, 0.0f}, vec3{0.165f, 0.058f, 0.245f}, 8, 5);
+        m.X = X0;
+    };
+    drawCot(-0.32f, -1.09f,  0.030f, 0.00f);
+    drawCot(-0.14f,  1.09f, -0.026f, 0.06f);
+
+    m.st = sDuck;
+    for (int s = -1; s <= 1; s += 2)
+        m.box(vec3{0.36f, 0.009f, s * 0.34f}, vec3{1.88f, 0.009f, 0.038f});
+    for (int i = 0; i < 14; ++i) {
+        float sx = lerp(-1.46f, 2.18f, i / 13.0f);
+        m.X = X0 * mTrans(vec3{sx, 0.027f, rng.r(-0.012f, 0.012f)}) * mQuat(qaxis(vec3{0.0f, 1.0f, 0.0f}, rng.r(-0.018f, 0.018f)));
+        m.box(vec3{0.0f, 0.0f, 0.0f}, vec3{0.105f, 0.009f, 0.46f});
+    }
+    m.X = X0;
+
+    const float crX = -1.88f, crZ = 0.0f;
+    m.st = sCrate;
+    for (int s = -1; s <= 1; s += 2)
+        m.box(vec3{crX, 0.015f, crZ + s * 0.26f}, vec3{0.22f, 0.015f, 0.035f});
+    m.box(vec3{crX, 0.225f, crZ}, vec3{0.21f, 0.195f, 0.33f});
+    m.box(vec3{crX, 0.432f, crZ}, vec3{0.225f, 0.013f, 0.348f});
+    for (int a = -1; a <= 1; a += 2)
+        for (int b = -1; b <= 1; b += 2)
+            m.box(vec3{crX + a * 0.212f, 0.225f, crZ + b * 0.332f}, vec3{0.018f, 0.198f, 0.018f});
+    m.st = sIron;
+    for (int b = -1; b <= 1; b += 2)
+        m.box(vec3{crX + 0.220f, 0.408f, crZ + b * 0.18f}, vec3{0.012f, 0.036f, 0.018f});
+    m.st = sRope;
+    for (int b = -1; b <= 1; b += 2) {
+        std::vector<vec3> hp = {
+            vec3{crX - 0.08f, 0.34f, crZ + b * 0.340f}, vec3{crX - 0.05f, 0.29f, crZ + b * 0.365f},
+            vec3{crX + 0.05f, 0.29f, crZ + b * 0.365f}, vec3{crX + 0.08f, 0.34f, crZ + b * 0.340f}
+        };
+        m.tube(hp, 0.009f, 4);
+    }
+
+    mat4 XT = X0 * mTrans(vec3{crX, 0.445f, crZ + 0.06f}) * mQuat(qaxis(vec3{0.0f, 1.0f, 0.0f}, 0.09f));
+    m.X = XT;
+    m.st = sTin;
+    m.box(vec3{0.0f, 0.052f, 0.0f}, vec3{0.105f, 0.052f, 0.145f});
+    m.box(vec3{0.0f, 0.106f, 0.0f}, vec3{0.110f, 0.008f, 0.150f});
+    m.st = sCross;
+    m.box(vec3{0.0f, 0.115f, 0.0f}, vec3{0.042f, 0.002f, 0.014f});
+    m.box(vec3{0.0f, 0.115f, 0.0f}, vec3{0.014f, 0.002f, 0.042f});
+    m.box(vec3{0.106f, 0.052f, 0.0f}, vec3{0.002f, 0.030f, 0.010f});
+    m.box(vec3{0.106f, 0.052f, 0.0f}, vec3{0.002f, 0.010f, 0.030f});
+    m.st = sIron;
+    m.box(vec3{0.0f, 0.122f, 0.0f}, vec3{0.010f, 0.010f, 0.045f});
+    m.X = X0;
+
+    m.st = sIron;
+    m.cyl(vec3{0.0f, ridgeY - rOff - 0.018f, 0.0f}, vec3{0.0f, 2.22f, 0.0f}, 0.006f, 0.006f, 5, false);
+    m.st = sBrass;
+    m.cyl(vec3{0.0f, 2.135f, 0.0f}, vec3{0.0f, 2.215f, 0.0f}, 0.092f, 0.044f, 7, true);
+    m.cyl(vec3{0.0f, 1.930f, 0.0f}, vec3{0.0f, 2.005f, 0.0f}, 0.088f, 0.072f, 7, true);
+    m.st = sGlow;
+    m.ball(vec3{0.0f, 2.070f, 0.0f}, vec3{0.064f, 0.072f, 0.064f}, 7, 4);
+    m.st = sIron;
+    for (int k = 0; k < 2; ++k) {
+        float ang = k * PI * 0.5f;
+        float ca = cosf(ang), sa = sinf(ang);
+        for (int s = -1; s <= 1; s += 2) {
+            std::vector<vec3> guard = {
+                vec3{s * ca * 0.072f, 2.000f, s * sa * 0.072f},
+                vec3{s * ca * 0.082f, 2.045f, s * sa * 0.082f},
+                vec3{s * ca * 0.082f, 2.095f, s * sa * 0.082f},
+                vec3{s * ca * 0.076f, 2.140f, s * sa * 0.076f}
+            };
+            m.tube(guard, 0.0045f, 4);
+        }
+    }
+
+    m.X = X0;
+}
+
 static void dsStairLeft(MB &m) { dsStairsBroken(m, 3); }
 static void dsPipes(MB &m) { dsPipesTorn(m, 3); }
 static void dsNest(MB &m) { dsSandbagNest(m, 3); }
-static void (*const warMake[])(MB &) = {dsFlak, dsTower, dsTent, dsHeli, dsPlayground, dsRuin, dsHowitzer, dsBunker, dsTankWreck, dsHouse, dsWire, dsAmmo, dsApc, dsRadio, dsHospital, dsBridge, dsPine, dsJunk, dsHulk, dsSlab, dsWallRest, dsVan, dsPost, dsPillar, dsDeck, dsStackDown, dsCouch, dsIcebox, dsTubLeft, dsStairLeft, dsPipes, dsNest};
+static void dsRocksA(MB &m) { dsRockShelf(m, 3); }
+static void dsRocksB(MB &m) { dsRockShelf(m, 8); }
+static void dsGrassA(MB &m) { dsDryGrass(m, 3); }
+static void dsGrassB(MB &m) { dsDryGrass(m, 11); }
+static void dsShells(MB &m) { dsShellCases(m, 3); }
+static void dsBouldersA(MB &m) { dsBoulders(m, 3); }
+static void dsBouldersB(MB &m) { dsBoulders(m, 9); }
+static void dsDrums(MB &m) { dsFuelDrums(m, 3); }
+static void (*const warMake[])(MB &) = {dsFlak, dsTower, dsTent, dsHeli, dsPlayground, dsRuin, dsHowitzer, dsBunker, dsTankWreck, dsHouse, dsWire, dsAmmo, dsApc, dsRadio, dsHospital, dsBridge, dsPine, dsJunk, dsHulk, dsSlab, dsWallRest, dsVan, dsPost, dsPillar, dsDeck, dsStackDown, dsCouch, dsIcebox, dsTubLeft, dsStairLeft, dsPipes, dsNest, dsRocksA, dsRocksB, dsGrassA, dsGrassB, dsTrackLinks,
+                                           dsHeavyGun, dsWireCoil, dsShells, dsBouldersA, dsBouldersB,
+                                           dsDrums, dsRadioPost, dsAmmoPallet, dsFieldTent};

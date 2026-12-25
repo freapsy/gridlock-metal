@@ -1883,6 +1883,23 @@ static Gait gaitAt(float rn, float sp, float cyc, float per, float low = 0) {
   }
   return g;
 }
+// Everybody has his own way to walk: 0 plain, 1 her, 2 formal, 3 relaxed, 4 happy, 5 heavy, 6 drunk. The feet stay those of gaitAt.
+static int wayFor(const Look &L, int seed) {
+  const int n = seed % 7;
+  if (n == 6) return seed % 3 == 0 ? 6 : 4;
+  if (L.bulk > 1.12f || L.belly > .5f) return 5;
+  if (L.fem) return n < 5 ? 1 : 3;
+  if (L.topT == 4 || L.topT == 3 || L.hatT == 4) return n < 5 ? 2 : 0;
+  return n < 3 ? 3 : 0;
+}
+static void wayOf(Gait &g, float cyc, int way) {
+  const float x = (cyc - floorf(cyc)) * 32, t = x - (int)x;
+  const float *a = clips::way_[way][(int)x % 32], *b = clips::way_[way][((int)x + 1) % 32];
+  vec3 v[10];
+  for (int k = 0; k < 10; k++) v[k] = lerp(vec3{a[3 * k], a[3 * k + 1], a[3 * k + 2]}, vec3{b[3 * k], b[3 * k + 1], b[3 * k + 2]}, t);
+  g.pelvis = v[0], g.up = v[1], g.hipR = v[2], g.shR = v[3], g.spine = v[4], g.look = v[5];
+  g.hand[1] = v[6], g.elb[1] = v[7], g.hand[0] = v[8], g.elb[0] = v[9];
+}
 static vec3 r3(const float *r, int k) { return {r[3 * k], r[3 * k + 1], r[3 * k + 2]}; }
 // A row of take_data.h about a point on the ground. left: the other way round.
 static BodyIn takeBody(const float *r, vec3 at, float yaw, bool left, const Look &L) {
@@ -2049,7 +2066,8 @@ static Skel walkSkel(vec3 p, float yaw, float phase, float speed, float react, f
   // the phase runs 4.75 rad per metre, so a planted foot travels back exactly as fast as the body moves on
   const float per = TAU / 4.75f, c0 = phase / TAU;
   const float cyc = c0 - floorf(c0), sw = cosf(TAU * cyc);
-  const Gait g = gaitAt(0, 0, cyc, per);
+  Gait g = gaitAt(0, 0, cyc, per);
+  wayOf(g, cyc, wayFor(L, seed));
   const float bounceK = 1.f + .28f * gs.bounce - .12f * gs.weight, swayK = 1.f + .44f * gs.sway, twistK = 1.f + .36f * gs.twist;
   const float lat = (L.fem ? -.008f : .010f) + .020f * gs.stance;
   float hh = lerp(.950f, .926f - .012f * std::max(0.f, gs.weight) + (g.pelvis.y - .926f) * bounceK, st) - .085f * react,

@@ -4607,7 +4607,7 @@ inline void Garage::draw(const Snap &s, const View &vw) {
     }
     if (night > .15f && D < 130 && beams < 12 && L & VL_HEAD && (lampL || lampR)) {
       const auto &f = A.info[k];
-      vec3 dir = norm(fwd - up * .075f), col = vec3{1, .87f, .63f} * (night * 5.4f);
+      vec3 dir = norm(fwd - up * .075f), col = vec3{1, .87f, .63f} * (night * 45.f);
       if (beams < 3 && lampL && lampR)
         for (float q : {-1.f, 1.f}) R.light(o.p + qrot(o.q, vec3{f.head.x + .06f, f.head.y, f.head.z * q}), col * .62f, 34, norm(dir + rt * (q * .06f)), .90f);
       else

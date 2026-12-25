@@ -330,8 +330,9 @@ struct Kit {
       }
     }
   }
-  static void decal(MB &m, vec3 a, vec3 r, vec3 u, vec4 uv, float emis = 0, vec3 tint = {1, 1, 1}) {
-    m.st = S(tint, M_SIGN, .55f, emis);
+  static constexpr float RETRO = 2 / 255.f;  // parameter of M_SIGN: shines back into headlights
+  static void decal(MB &m, vec3 a, vec3 r, vec3 u, vec4 uv, float emis = 0, vec3 tint = {1, 1, 1}, float par = 0) {
+    m.st = S(tint, M_SIGN, .55f, emis, par);
     m.quadUV(a, a + r, a + r + u, a + u, uv);
   }
   static float tab(const std::vector<vec2> &t, float x) {
@@ -1862,7 +1863,7 @@ struct Kit {
     m.st = S(0x5a625e, M_METAL, .55f, 0, .4f);
     m.box({0, 1.3f, 0}, {.022f, 1.3f, .03f}, 4);
     for (float s : {-1.f, 1.f}) {
-      decal(m, {.026f * s, 1.95f, .155f * s}, {0, 0, -.31f * s}, {0, .45f, 0}, tNoPark);
+      decal(m, {.026f * s, 1.95f, .155f * s}, {0, 0, -.31f * s}, {0, .45f, 0}, tNoPark, 0, {1, 1, 1}, RETRO);
     }
     solid(SOL_CYL, {0, 0, 0}, {.05f, 0, .05f}, 0, 0, 2.6f, 2.6f, SF_METAL, true);
   }
@@ -2767,14 +2768,14 @@ struct Kit {
       gapRear(m, x0, sd);
     }
     if (sd) {
-      decal(m, {x0 - .012f, .635f, -.17f}, {0, 0, .34f}, {0, .17f, 0}, tPlate);
+      decal(m, {x0 - .012f, .635f, -.17f}, {0, 0, .34f}, {0, .17f, 0}, tPlate, 0, {1, 1, 1}, RETRO);
       m.st = trim;
       m.cyl({1.3f, topY(1.3f) - .01f, .78f}, {1.18f, topY(1.3f) + .62f, .78f}, .004f, .003f, 4, false);
       m.box({1.06f, .975f, 0}, {.05f, .006f, .68f});
       m.st = S(0x55585c, M_METAL, .5f, 0, .7f);
       m.cyl({x0 - .06f, .27f, -.5f}, {x0 + .3f, .27f, -.5f}, .035f, .035f, 8);
     } else if (!tk)
-      decal(m, {x0 - .115f, .40f, -.17f}, {0, 0, .34f}, {0, .17f, 0}, tPlate);
+      decal(m, {x0 - .115f, .40f, -.17f}, {0, 0, .34f}, {0, .17f, 0}, tPlate, 0, {1, 1, 1}, RETRO);
     if (kind == 0) {
       m.st = trim;
       m.box({-.40f, s.roof + s.crown + .005f, 0}, {.12f, .012f, .34f});
@@ -5811,7 +5812,7 @@ struct Kit {
       vec3 p = d * .12f + vec3{0, y, 0};
       for (float s : {1.f, -1.f}) {
         vec3 q = p + n * (.012f * s) + (s < 0 ? d * .95f : vec3{});
-        decal(m, q, d * (.95f * s), {0, .20f, 0}, uv);
+        decal(m, q, d * (.95f * s), {0, .20f, 0}, uv, 0, {1, 1, 1}, RETRO);
       }
     };
     blade(3.15f, {c.sx * 1.f, 0, 0}, tStName[clampi(st, ST_LO, ST_HI)]);
@@ -5822,7 +5823,7 @@ struct Kit {
         gMap.at(l, 0, &d);
         for (float q : {1.f, -1.f}) {
           vec3 n{0, 0, q}, r{q, 0, 0};
-          decal(m, vec3{0, 2.62f, 0} + n * .11f - r * .45f, r * .9f, {0, .28f, 0}, dot(r, d) > 0 ? tOneWay : tOneWayL);
+          decal(m, vec3{0, 2.62f, 0} + n * .11f - r * .45f, r * .9f, {0, .28f, 0}, dot(r, d) > 0 ? tOneWay : tOneWayL, 0, {1, 1, 1}, RETRO);
         }
         break;
       }
@@ -19682,12 +19683,13 @@ struct Kit {
            : n.y < .86f ? S(rgb(0x7a7048) * (.8f + .4f * q), M_GRASS, .95f)
                         : S(rgb(0x687a40) * (.82f + .36f * q), M_GRASS, .95f);
   }
+  static constexpr float SAND = 1 / 255.f;  // parameter of M_ROCK: loose ground
   static Finish dirt(vec3 p, vec3 n) {
-    float q = landNoise(p.x * .15f, p.z * .15f), w = landNoise(p.x * .9f, p.z * .9f);
+    float q = landNoise(p.x * .15f, p.z * .15f);  // finer patches belong to the picture: at one point per metre they show as rows of dots
     int i = (int)(p.x - PIT_X0), j = (int)(p.z - PIT_Z0);
     float r = i >= 0 && j >= 0 && i < NjLand::PX && j < NjLand::PZ ? njLand().rut[j * NjLand::PX + i] : 99;
-    if (r < 5.2f && n.y > .5f) return S(lerp(rgb(0x5c4026), rgb(0x7c5a36), smooth(2.6f, 5.2f, r)) * (.86f + .2f * w + .1f * q), M_ROOF, .9f);
-    return n.y < .62f && r > 20 ? S(rgb(0x8a7462) * (.75f + .5f * q), M_ROCK, .95f) : S(rgb(0x9e8565) * (.70f + .3f * q + .12f * w), M_ROOF, .95f);
+    if (r < 5.2f && n.y > .5f) return S(lerp(rgb(0x5c4026), rgb(0x7c5a36), smooth(2.6f, 5.2f, r)) * (.96f + .1f * q), M_ROCK, .9f, 0, SAND);
+    return n.y < .62f && r > 20 ? S(rgb(0x8a7462) * (.75f + .5f * q), M_ROCK, .95f) : S(rgb(0x9e8565) * (.76f + .3f * q), M_ROCK, .95f, 0, SAND);
   }  // bare rock only on the walls of the pit, not on banked earth beside the track
   void grass(float x0, float x1, float z0, float z1, float y, unsigned c = 0x687a40) {
     if (x1 - x0 < .05f || z1 - z0 < .05f) return;
@@ -20210,7 +20212,7 @@ struct Kit {
               const float a = TAU * (k_ % N) / N, w = ring[j_] * q * (1 + .22f * (landNoise(cosf(a) * 2 + i, sinf(a) * 2 + 7) - .5f)), u = x + w * cosf(a), v = z + w * sinf(a);
               return vec3{u, terrainY(u, v) + up[j_] * q, v};
             };
-            m.st = S(j == 0 ? 0x2a221a : j == 1 ? 0x4a3b2a : 0x7d6748, M_ROCK, .97f);
+            m.st = S(j == 0 ? 0x2a221a : j == 1 ? 0x4a3b2a : 0x7d6748, M_ROCK, .97f, 0, SAND);
             m.quad(P(j, k + 1), P(j, k), P(j + 1, k), P(j + 1, k + 1));
           }
       }
@@ -20234,7 +20236,7 @@ struct Kit {
     const float gx = (terrainY(p.x + 2, p.z) - terrainY(p.x - 2, p.z)) / 4, gz = (terrainY(p.x, p.z + 2) - terrainY(p.x, p.z - 2)) / 4;
     if (p.kind != 1)
       for (size_t k = v0; k < v.size(); k++) v[k].p.y += stiff ? (v[k].p.x - p.x) * gx + (v[k].p.z - p.z) * gz : terrainY(v[k].p.x, v[k].p.z) - y;
-    if (p.kind == 10) return;  // wire holds nobody up
+    if (p.kind == 10 || p.kind == 34 || p.kind == 35 || p.kind >= 37 && p.kind <= 39) return;  // wire, grass and a tripod hold nobody up
     // Cells of .4 m that hold enough surface at the height of a body, joined to boxes along the length.
     static const int N = 56;
     static const float Q = .4f;
@@ -21705,7 +21707,7 @@ struct Kit {
             if (i == 0 && s > 0 && q.x > NJ_AV[0]) continue;
             m.st = S(0x9aa0a2, M_METAL, .5f);
             m.cyl(q, q + vec3{0, 2.6f, 0}, .035f, .035f, 6);
-            decal(m, q + vec3{-.38f * -s, 1.85f, s * .05f}, {-s * .76f, 0, 0}, {0, .76f, 0}, tStop);
+            decal(m, q + vec3{-.38f * -s, 1.85f, s * .05f}, {-s * .76f, 0, 0}, {0, .76f, 0}, tStop, 0, {1, 1, 1}, RETRO);
             solid(SOL_CYL, q, {.05f, 0, .05f}, 0, q.y, q.y + 2.6f, q.y + 2.6f, SF_METAL, true);
           }
         }

@@ -10581,3 +10581,814 @@ static void dsHotdogCart(MB &m) {
 
     m.X = X0;
 }
+static void dsHouseDoor(MB &m) {
+  const mat4 X0 = m.X;
+  Rng rng(4242);
+
+  const float W = 0.92f, H = 2.05f, HT = 0.0225f;
+  const auto stDoor = S(0x2f4a3c, M_WOOD, 0.48f, 0.0f, 0.0f);
+  const auto stRecess = S(0x203429, M_WOOD, 0.58f, 0.0f, 0.0f);
+  const auto stPanel = S(0x2b4537, M_WOOD, 0.50f, 0.0f, 0.0f);
+  const auto stDrip = S(0x2d473a, M_WOOD, 0.52f, 0.0f, 0.0f);
+  const auto stWearFade = S(0x3b5345, M_WOOD, 0.70f, 0.0f, 0.0f);
+  const auto stWearPrim = S(0x696559, M_WOOD, 0.80f, 0.0f, 0.0f);
+  const auto stWearWood = S(0x785f45, M_WOOD, 0.84f, 0.0f, 0.0f);
+  const auto stScuff = S(0x242925, M_WOOD, 0.76f, 0.0f, 0.0f);
+  const auto stRubber = S(0x1f2220, M_RUBBER, 0.84f, 0.0f, 0.0f);
+  const auto stBrush = S(0x181a19, M_RUBBER, 0.90f, 0.0f, 0.0f);
+  const auto stBrass = S(0xb6954c, M_METAL, 0.46f, 0.0f, 0.92f);
+  const auto stBrassDk = S(0x8c7036, M_METAL, 0.52f, 0.0f, 0.88f);
+  const auto stSteel = S(0x9ea3a6, M_METAL, 0.46f, 0.0f, 0.90f);
+  const auto stDark = S(0x1d1f20, M_METAL, 0.72f, 0.0f, 0.35f);
+  const auto stChrome = S(0xd2d6d8, M_METAL, 0.22f, 0.0f, 0.98f);
+  const auto stGlass = S(0x12232b, M_PLAIN, 0.06f, 0.0f, 0.05f);
+
+  auto qS = [&](vec3 a, vec3 b, vec3 c, vec3 d, bool flip) {
+    if (flip) m.quad(d, c, b, a);
+    else m.quad(a, b, c, d);
+  };
+
+  auto addCapZ = [&](const std::vector<vec2> &pts, vec2 ctr, float z, bool flip) {
+    const int n = (int)pts.size();
+    for (int i = 0; i < n; i += 2) {
+      const vec2 &p0 = pts[i];
+      const vec2 &p1 = pts[(i + 1) % n];
+      const vec2 &p2 = pts[(i + 2) % n];
+      qS({ctr.x, ctr.y, z}, {p0.x, p0.y, z}, {p1.x, p1.y, z}, {p2.x, p2.y, z}, flip);
+    }
+  };
+
+  auto addPrismZ = [&](const std::vector<vec2> &pts, float z0, float z1, bool cap0, bool cap1) {
+    const int n = (int)pts.size();
+    vec2 ctr{0.0f, 0.0f};
+    for (const auto &p : pts) { ctr.x += p.x; ctr.y += p.y; }
+    ctr.x /= (float)n;
+    ctr.y /= (float)n;
+    for (int i = 0; i < n; ++i) {
+      const vec2 &a = pts[i], &b = pts[(i + 1) % n];
+      m.quad({a.x, a.y, z0}, {b.x, b.y, z0}, {b.x, b.y, z1}, {a.x, a.y, z1});
+    }
+    if (cap0) addCapZ(pts, ctr, z0, true);
+    if (cap1) addCapZ(pts, ctr, z1, false);
+  };
+
+  auto addFrameStep = [&](float x0, float y0, float x1, float y1, float s, vec2 a, vec2 b) {
+    const float z0 = s * a.y, z1 = s * b.y;
+    const bool f = (s < 0.0f);
+    vec3 o0{x0 + a.x, y0 + a.x, z0}, o1{x1 - a.x, y0 + a.x, z0};
+    vec3 o2{x1 - a.x, y1 - a.x, z0}, o3{x0 + a.x, y1 - a.x, z0};
+    vec3 i0{x0 + b.x, y0 + b.x, z1}, i1{x1 - b.x, y0 + b.x, z1};
+    vec3 i2{x1 - b.x, y1 - b.x, z1}, i3{x0 + b.x, y1 - b.x, z1};
+    qS(o0, o1, i1, i0, f);
+    qS(o1, o2, i2, i1, f);
+    qS(o2, o3, i3, i2, f);
+    qS(o3, o0, i0, i3, f);
+  };
+
+  auto addLatheZ = [&](float cx, float cy, float z0, float s, const std::vector<vec2> &prof, int seg) {
+    const bool f = (s < 0.0f);
+    std::vector<vec2> ring(seg);
+    for (int k = 0; k + 1 < (int)prof.size(); ++k) {
+      const float r0 = prof[k].x, r1 = prof[k + 1].x;
+      const float za = z0 + s * prof[k].y, zb = z0 + s * prof[k + 1].y;
+      for (int i = 0; i < seg; ++i) {
+        const float a0 = TAU * (float)i / (float)seg;
+        const float a1 = TAU * (float)((i + 1) % seg) / (float)seg;
+        const float c0 = std::cos(a0), s0 = std::sin(a0);
+        const float c1 = std::cos(a1), s1 = std::sin(a1);
+        qS({cx + c0 * r0, cy + s0 * r0, za}, {cx + c1 * r0, cy + s1 * r0, za},
+           {cx + c1 * r1, cy + s1 * r1, zb}, {cx + c0 * r1, cy + s0 * r1, zb}, f);
+      }
+    }
+    const float re = prof.back().x, ze = z0 + s * prof.back().y;
+    if (re > 0.0005f) {
+      for (int i = 0; i < seg; ++i) {
+        const float a = TAU * (float)i / (float)seg;
+        ring[i] = {cx + std::cos(a) * re, cy + std::sin(a) * re};
+      }
+      addCapZ(ring, {cx, cy}, ze, f);
+    }
+  };
+
+  auto stadium = [&](float cx, float cy, float hw, float hh, int halfSeg) {
+    std::vector<vec2> pts;
+    const float sh = std::max(0.0f, hh - hw);
+    for (int i = 0; i < halfSeg; ++i) {
+      const float a = PI * (float)i / (float)(halfSeg - 1);
+      pts.push_back({cx + std::cos(a) * hw, cy + sh + std::sin(a) * hw});
+    }
+    for (int i = 0; i < halfSeg; ++i) {
+      const float a = PI + PI * (float)i / (float)(halfSeg - 1);
+      pts.push_back({cx + std::cos(a) * hw, cy - sh + std::sin(a) * hw});
+    }
+    return pts;
+  };
+
+  auto addEuroLoop = [&](float cx, float cy, float sc) {
+    std::vector<vec2> pts;
+    const float rT = 0.0086f * sc, rB = 0.0050f * sc, dyB = -0.0195f * sc;
+    const float a0 = -0.951f, a1 = 3.763f;
+    for (int i = 0; i < 12; ++i) {
+      const float a = lerp(a0, a1, (float)i / 11.0f);
+      pts.push_back({cx + std::cos(a) * rT, cy + std::sin(a) * rT});
+    }
+    for (int i = 0; i < 6; ++i) {
+      const float a = PI + PI * (float)i / 5.0f;
+      pts.push_back({cx + std::cos(a) * rB, cy + dyB + std::sin(a) * rB});
+    }
+    return pts;
+  };
+
+  auto addScrew = [&](vec3 p, vec3 nrm, float r, float h, bool slot) {
+    m.st = stBrassDk;
+    m.cyl(p, p + nrm * h, r, r * 0.76f, 6, true);
+    if (slot) {
+      m.st = stDark;
+      vec3 t = std::abs(nrm.y) < 0.8f ? norm(cross(nrm, {0, 1, 0})) : norm(cross(nrm, {1, 0, 0}));
+      vec3 b = norm(cross(nrm, t));
+      vec3 c = p + nrm * (h + 0.00025f);
+      const float sl = r * 0.72f, sw = r * 0.14f;
+      m.quad(c - t * sl - b * sw, c + t * sl - b * sw, c + t * sl + b * sw, c - t * sl + b * sw);
+    }
+  };
+
+  // Bottom weatherstrip seal (y = 0..0.011)
+  m.st = stRubber;
+  m.bbox({0.003f, 0.0f, -0.0175f}, {W - 0.003f, 0.011f, 0.0175f});
+
+  // Main timber door frame (stiles, rails, mullions; exact joinery around mail opening)
+  m.st = stRecess;
+  m.bbox({0.120f, 0.011f, -0.019f}, {0.130f, H - 0.004f, 0.019f});
+  m.bbox({0.790f, 0.011f, -0.019f}, {0.800f, H - 0.004f, 0.019f});
+
+  m.st = stDoor;
+  const float bevel = 0.0020f;
+  m.roundBox({0.0625f, 1.0295f, 0.0f}, {0.0625f, 1.0205f, HT}, bevel);
+  m.roundBox({0.8575f, 1.0295f, 0.0f}, {0.0625f, 1.0205f, HT}, bevel);
+  m.roundBox({0.460f, 0.102f, 0.0f}, {0.335f, 0.093f, HT}, bevel);
+  m.roundBox({0.460f, 1.620f, 0.0f}, {0.335f, 0.055f, HT}, bevel);
+  m.roundBox({0.460f, 1.9875f, 0.0f}, {0.335f, 0.0625f, HT}, bevel);
+  // Lock rail split cleanly around mail slot through-hole x[0.338..0.582], y[0.836..0.884]
+  m.bbox({0.125f, 0.755f, -HT}, {0.338f, 0.965f, HT});
+  m.bbox({0.582f, 0.755f, -HT}, {0.795f, 0.965f, HT});
+  m.bbox({0.338f, 0.755f, -HT}, {0.582f, 0.836f, HT});
+  m.bbox({0.338f, 0.884f, -HT}, {0.582f, 0.965f, HT});
+  // Center mullions
+  m.roundBox({0.460f, 0.475f, 0.0f}, {0.055f, 0.280f, HT}, bevel);
+  m.roundBox({0.460f, 1.265f, 0.0f}, {0.055f, 0.300f, HT}, bevel);
+  m.roundBox({0.460f, 1.800f, 0.0f}, {0.055f, 0.125f, HT}, bevel);
+
+  // Six recessed cassettes on both faces (mitered ogee moulding + shadow channel + raised field)
+  const float px[2][2] = {{0.125f, 0.405f}, {0.515f, 0.795f}};
+  const float py[3][2] = {{0.195f, 0.755f}, {0.965f, 1.565f}, {1.675f, 1.925f}};
+  const vec2 pProf[7] = {
+    {0.000f, HT}, {0.006f, HT}, {0.012f, 0.0252f},
+    {0.019f, 0.0202f}, {0.026f, 0.0108f}, {0.036f, 0.0108f}, {0.061f, 0.0172f}
+  };
+  for (int row = 0; row < 3; ++row) {
+    for (int col = 0; col < 2; ++col) {
+      const float x0 = px[col][0], x1 = px[col][1];
+      const float y0 = py[row][0], y1 = py[row][1];
+      for (int side = -1; side <= 1; side += 2) {
+        const float s = (float)side;
+        const bool f = (s < 0.0f);
+        m.st = stDoor;
+        for (int k = 0; k < 4; ++k) addFrameStep(x0, y0, x1, y1, s, pProf[k], pProf[k + 1]);
+        m.st = stRecess;
+        addFrameStep(x0, y0, x1, y1, s, pProf[4], pProf[5]);
+        m.st = stPanel;
+        addFrameStep(x0, y0, x1, y1, s, pProf[5], pProf[6]);
+        const float ins = pProf[6].x, zc = s * pProf[6].y;
+        qS({x0 + ins, y0 + ins, zc}, {x1 - ins, y0 + ins, zc},
+           {x1 - ins, y1 - ins, zc}, {x0 + ins, y1 - ins, zc}, f);
+      }
+    }
+  }
+
+  // Exterior bottom rain drip moulding (Wetterschenkel)
+  m.st = stDrip;
+  const float dx0 = 0.030f, dx1 = W - 0.030f;
+  const vec2 dProf[6] = {
+    {0.0220f, 0.074f}, {0.0445f, 0.056f}, {0.0445f, 0.043f},
+    {0.0405f, 0.039f}, {0.0320f, 0.042f}, {0.0220f, 0.038f}
+  };
+  for (int k = 0; k < 5; ++k) {
+    const float za = dProf[k].x, ya = dProf[k].y, zb = dProf[k + 1].x, yb = dProf[k + 1].y;
+    m.quad({dx0, ya, za}, {dx0, yb, zb}, {dx1, yb, zb}, {dx1, ya, za});
+  }
+  const vec2 dripCap[6] = {
+    {dProf[0].x, dProf[0].y}, {dProf[5].x, dProf[5].y}, {dProf[4].x, dProf[4].y},
+    {dProf[3].x, dProf[3].y}, {dProf[2].x, dProf[2].y}, {dProf[1].x, dProf[1].y}
+  };
+  for (int i = 0; i < 6; i += 2) {
+    const vec2 c{0.033f, 0.052f};
+    const vec2 &a = dripCap[i], &b = dripCap[(i + 1) % 6], &d = dripCap[(i + 2) % 6];
+    m.quad({dx0, c.y, c.x}, {dx0, a.y, a.x}, {dx0, b.y, b.x}, {dx0, d.y, d.x});
+    m.quad({dx1, c.y, c.x}, {dx1, d.y, d.x}, {dx1, b.y, b.x}, {dx1, a.y, a.x});
+  }
+  m.st = stWearFade;
+  m.quad({dx0 + 0.01f, 0.0566f, 0.0447f}, {dx1 - 0.01f, 0.0566f, 0.0447f},
+         {dx1 - 0.02f, 0.0620f, 0.0382f}, {dx0 + 0.02f, 0.0620f, 0.0382f});
+
+  // Subtle organic bottom wear patches (faded lacquer, primer slivers, bare wood edge, shoe scuffs)
+  auto addWearBlob = [&](float cx, float cy, float rx, float ry, float s, float dz, const auto &st) {
+    m.st = st;
+    std::vector<vec2> pts(8);
+    for (int i = 0; i < 8; ++i) {
+      const float a = TAU * (float)i / 8.0f;
+      const float k = rng.r(0.72f, 1.18f);
+      pts[i] = {clampf(cx + std::cos(a) * rx * k, 0.003f, W - 0.003f),
+                clampf(cy + std::sin(a) * ry * k, 0.0095f, 0.188f)};
+    }
+    addCapZ(pts, {cx, cy}, s * (HT + dz), s < 0.0f);
+  };
+  for (int i = 0; i < 6; ++i)
+    addWearBlob(0.08f + i * 0.155f + rng.r(-0.02f, 0.02f), 0.021f, rng.r(0.055f, 0.085f), rng.r(0.009f, 0.014f), 1.0f, 0.00045f, stWearFade);
+  for (int i = 0; i < 5; ++i)
+    addWearBlob(0.11f + i * 0.175f + rng.r(-0.03f, 0.03f), 0.022f, rng.r(0.050f, 0.080f), rng.r(0.010f, 0.015f), -1.0f, 0.00045f, stWearFade);
+  addWearBlob(0.84f, 0.072f, 0.052f, 0.038f, 1.0f, 0.00045f, stWearFade);
+  addWearBlob(0.86f, 0.048f, 0.042f, 0.028f, -1.0f, 0.00045f, stWearFade);
+  for (int i = 0; i < 4; ++i)
+    addWearBlob(0.06f + i * 0.25f + rng.r(-0.02f, 0.02f), 0.015f, rng.r(0.024f, 0.042f), rng.r(0.004f, 0.007f), 1.0f, 0.00070f, stWearPrim);
+  addWearBlob(0.89f, 0.022f, 0.026f, 0.011f, 1.0f, 0.00070f, stWearPrim);
+  addWearBlob(0.035f, 0.016f, 0.025f, 0.007f, -1.0f, 0.00070f, stWearPrim);
+  addWearBlob(0.885f, 0.018f, 0.028f, 0.008f, -1.0f, 0.00070f, stWearPrim);
+  addWearBlob(0.898f, 0.013f, 0.018f, 0.0045f, 1.0f, 0.00090f, stWearWood);
+  addWearBlob(0.022f, 0.013f, 0.016f, 0.0040f, 1.0f, 0.00090f, stWearWood);
+  addWearBlob(0.49f, 0.013f, 0.024f, 0.0038f, 1.0f, 0.00090f, stWearWood);
+  addWearBlob(0.66f, 0.112f, 0.055f, 0.008f, 1.0f, 0.00055f, stScuff);
+  addWearBlob(0.76f, 0.138f, 0.038f, 0.007f, 1.0f, 0.00055f, stScuff);
+  addWearBlob(0.24f, 0.105f, 0.046f, 0.006f, 1.0f, 0.00055f, stScuff);
+  // Subtle latch-edge wear from contact (+X outward)
+  m.st = stWearWood;
+  m.quad({W + 0.0005f, 0.016f, 0.012f}, {W + 0.0005f, 0.088f, 0.010f},
+         {W + 0.0005f, 0.092f, 0.020f}, {W + 0.0005f, 0.016f, 0.021f});
+
+  // Three heavy butt/barrel hinges on x = 0 hinge edge
+  const float hyList[3] = {0.260f, 1.025f, 1.790f};
+  for (int h = 0; h < 3; ++h) {
+    const float hy = hyList[h], bx = -0.0068f, bz = -0.0205f, br = 0.0072f;
+    m.st = stBrass;
+    m.roundBox({-0.0012f, hy, -0.001f}, {0.0016f, 0.052f, 0.0185f}, 0.0005f);
+    for (int k = 0; k < 5; ++k) {
+      const float ky0 = hy - 0.052f + k * 0.0208f, ky1 = ky0 + 0.0200f;
+      m.st = (k % 2 == 0) ? stBrass : stBrassDk;
+      m.cyl({bx, ky0, bz}, {bx, ky1, bz}, br, br, 10, true);
+      if (k % 2 == 0) m.bbox({bx, ky0 + 0.001f, -0.0226f}, {0.0004f, ky1 - 0.001f, -0.0170f});
+    }
+    m.st = stSteel;
+    m.cyl({bx, hy - 0.056f, bz}, {bx, hy + 0.056f, bz}, 0.0040f, 0.0040f, 8, false);
+    for (int e = -1; e <= 1; e += 2) {
+      m.st = stBrassDk;
+      m.cyl({bx, hy + e * 0.052f, bz}, {bx, hy + e * 0.055f, bz}, 0.0068f, 0.0050f, 10, true);
+      m.st = stBrass;
+      m.ball({bx, hy + e * 0.0585f, bz}, {0.0054f, 0.0060f, 0.0054f}, 8, 5);
+    }
+    addScrew({-0.0028f, hy - 0.032f, -0.008f}, {-1, 0, 0}, 0.0033f, 0.0014f, true);
+    addScrew({-0.0028f, hy - 0.010f, 0.009f}, {-1, 0, 0}, 0.0033f, 0.0014f, true);
+    addScrew({-0.0028f, hy + 0.012f, -0.008f}, {-1, 0, 0}, 0.0033f, 0.0014f, true);
+    addScrew({-0.0028f, hy + 0.033f, 0.009f}, {-1, 0, 0}, 0.0033f, 0.0014f, true);
+  }
+
+  // Mail slot (Briefschlitz) centered at (0.460, 0.860) through lock rail
+  const float mx0 = 0.338f, mx1 = 0.582f, my0 = 0.836f, my1 = 0.884f;
+  m.st = stDark;
+  m.quad({mx0, my0, HT}, {mx1, my0, HT}, {mx1, my0, -HT}, {mx0, my0, -HT});
+  m.quad({mx0, my1, -HT}, {mx1, my1, -HT}, {mx1, my1, HT}, {mx0, my1, HT});
+  m.quad({mx0, my0, HT}, {mx0, my0, -HT}, {mx0, my1, -HT}, {mx0, my1, HT});
+  m.quad({mx1, my0, -HT}, {mx1, my0, HT}, {mx1, my1, HT}, {mx1, my1, -HT});
+  m.st = stBrush;
+  m.bbox({mx0 + 0.003f, my0 + 0.001f, -0.007f}, {mx1 - 0.003f, my0 + 0.017f, 0.007f});
+  m.bbox({mx0 + 0.003f, my1 - 0.017f, -0.007f}, {mx1 - 0.003f, my1 - 0.001f, 0.007f});
+  const vec2 mProf[4] = {{0.000f, 0.0220f}, {0.007f, 0.0308f}, {0.024f, 0.0308f}, {0.028f, 0.0220f}};
+  for (int side = -1; side <= 1; side += 2) {
+    const float s = (float)side;
+    m.st = stBrass;
+    for (int k = 0; k < 3; ++k) addFrameStep(mx0 - 0.028f, my0 - 0.022f, mx1 + 0.028f, my1 + 0.022f, s, mProf[k], mProf[k + 1]);
+    addScrew({mx0 - 0.014f, 0.860f, s * 0.0308f}, {0, 0, s}, 0.0038f, 0.0020f, true);
+    addScrew({mx1 + 0.014f, 0.860f, s * 0.0308f}, {0, 0, s}, 0.0038f, 0.0020f, true);
+    const float tilt = (side > 0) ? -0.045f : 0.025f;
+    m.X = X0 * mTrans({0.460f, my1 - 0.001f, s * 0.0278f}) * mQuat(qaxis({1, 0, 0}, tilt));
+    m.st = stBrass;
+    m.roundBox({0.0f, -0.023f, s * 0.0022f}, {0.121f, 0.023f, 0.0026f}, 0.0008f);
+    m.st = stBrassDk;
+    m.roundBox({0.0f, -0.043f, s * 0.0052f}, {0.118f, 0.0035f, 0.0024f}, 0.0008f);
+    if (side < 0) {
+      m.st = stBrass;
+      m.cyl({0.0f, -0.025f, -0.0045f}, {0.0f, -0.025f, -0.0105f}, 0.0048f, 0.0058f, 10, true);
+    }
+    m.X = X0;
+  }
+
+  // Peephole (Tuerspion) at eye level centered on middle mullion (0.460, 1.500)
+  const float pxH = 0.460f, pyH = 1.500f;
+  const std::vector<vec2> peExt = {{0.0155f, 0.0f}, {0.0148f, 0.0025f}, {0.0122f, 0.0040f}, {0.0112f, 0.0082f}, {0.0088f, 0.0092f}};
+  const std::vector<vec2> peChr = {{0.0088f, 0.0086f}, {0.0082f, 0.0098f}, {0.0072f, 0.0092f}};
+  m.st = stBrass;
+  addLatheZ(pxH, pyH, 0.0220f, 1.0f, peExt, 14);
+  m.st = stChrome;
+  addLatheZ(pxH, pyH, 0.0220f, 1.0f, peChr, 12);
+  m.st = stGlass;
+  m.ball({pxH, pyH, 0.0285f}, {0.0073f, 0.0073f, 0.0045f}, 12, 5);
+  const std::vector<vec2> peInt = {{0.0165f, 0.0f}, {0.0158f, 0.0028f}, {0.0126f, 0.0048f}, {0.0118f, 0.0108f}, {0.0094f, 0.0120f}};
+  m.st = stBrass;
+  addLatheZ(pxH, pyH, -0.0220f, -1.0f, peInt, 14);
+  m.st = stChrome;
+  addLatheZ(pxH, pyH, -0.0220f, -1.0f, {{0.0094f, 0.0112f}, {0.0085f, 0.0124f}, {0.0070f, 0.0114f}}, 12);
+  m.st = stGlass;
+  m.cyl({pxH, pyH, -0.0320f}, {pxH, pyH, -0.0332f}, 0.0070f, 0.0068f, 10, true);
+  // Hinged teardrop privacy cover swung slightly aside on interior
+  m.X = X0 * mTrans({pxH, pyH + 0.0145f, -0.0342f}) * mQuat(qaxis({0, 0, 1}, -0.48f));
+  m.st = stBrass;
+  addPrismZ(stadium(0.0f, -0.0125f, 0.0112f, 0.0165f, 6), -0.0022f, 0.0005f, true, true);
+  addScrew({0.0f, 0.0f, -0.0022f}, {0, 0, -1}, 0.0028f, 0.0018f, false);
+  m.X = X0;
+
+  // Handle & Euro-profile lock on both sides (PZ92 spacing: handle y=1.050, lock y=0.958)
+  const float lx = 0.858f, hyH = 1.050f, kyH = 0.958f;
+  const auto escBase = stadium(lx, 1.004f, 0.026f, 0.124f, 8);
+  const auto escFace = stadium(lx, 1.004f, 0.0225f, 0.1205f, 8);
+  const auto euroOut = addEuroLoop(lx, kyH, 1.18f);
+  const auto euroPlg = addEuroLoop(lx, kyH, 0.98f);
+  for (int side = -1; side <= 1; side += 2) {
+    const float s = (float)side;
+    const bool f = (s < 0.0f);
+    m.st = stBrass;
+    const float z0 = s * 0.0220f, z1 = s * 0.0290f, z2 = s * 0.0315f;
+    for (int i = 0; i < (int)escBase.size(); ++i) {
+      const int j = (i + 1) % (int)escBase.size();
+      const vec2 &a = escBase[i], &b = escBase[j], &c = escFace[j], &d = escFace[i];
+      qS({a.x, a.y, z0}, {b.x, b.y, z0}, {b.x, b.y, z1}, {a.x, a.y, z1}, f);
+      qS({a.x, a.y, z1}, {b.x, b.y, z1}, {c.x, c.y, z2}, {d.x, d.y, z2}, f);
+    }
+    addCapZ(escFace, {lx, 1.004f}, z2, f);
+    if (side < 0) {
+      addScrew({lx, 1.104f, z2}, {0, 0, -1}, 0.0036f, 0.0018f, true);
+      addScrew({lx, 0.904f, z2}, {0, 0, -1}, 0.0036f, 0.0018f, true);
+    } else {
+      m.st = stBrassDk;
+      m.cyl({lx, 1.104f, z2}, {lx, 1.104f, z2 + 0.0008f}, 0.0032f, 0.0028f, 8, true);
+      m.cyl({lx, 0.904f, z2}, {lx, 0.904f, z2 + 0.0008f}, 0.0032f, 0.0028f, 8, true);
+    }
+    // Turned bearing rose & spindle neck
+    m.st = stBrass;
+    addLatheZ(lx, hyH, z2 - s * 0.001f, s,
+              {{0.0178f, 0.0f}, {0.0170f, 0.0045f}, {0.0128f, 0.0082f}, {0.0112f, 0.0125f},
+               {0.0092f, 0.0155f}, {0.0088f, 0.0365f}}, 14);
+    // Swept ergonomic U-return lever handle
+    const vec3 sp[8] = {
+      {lx, hyH, s * 0.064f}, {lx - 0.006f, hyH, s * 0.0725f}, {lx - 0.020f, hyH, s * 0.0760f},
+      {lx - 0.056f, hyH, s * 0.0768f}, {lx - 0.095f, hyH, s * 0.0762f}, {lx - 0.118f, hyH, s * 0.0750f},
+      {lx - 0.132f, hyH, s * 0.0690f}, {lx - 0.136f, hyH, s * 0.0575f}
+    };
+    const float ry[8] = {0.0092f, 0.0098f, 0.0102f, 0.0112f, 0.0106f, 0.0096f, 0.0088f, 0.0076f};
+    const float rz[8] = {0.0076f, 0.0072f, 0.0068f, 0.0070f, 0.0068f, 0.0064f, 0.0060f, 0.0052f};
+    vec3 ringPts[8][8];
+    const vec3 up{0, 1, 0};
+    for (int k = 0; k < 8; ++k) {
+      vec3 tan = (k == 0) ? norm(sp[1] - sp[0]) : (k == 7) ? norm(sp[7] - sp[6]) : norm(sp[k + 1] - sp[k - 1]);
+      vec3 right = norm(cross(tan, up));
+      for (int i = 0; i < 8; ++i) {
+        const float a = TAU * (float)i / 8.0f;
+        ringPts[k][i] = sp[k] + up * (std::cos(a) * ry[k]) + right * (std::sin(a) * rz[k]);
+      }
+    }
+    for (int k = 0; k < 7; ++k)
+      for (int i = 0; i < 8; ++i) {
+        const int j = (i + 1) % 8;
+        qS(ringPts[k][i], ringPts[k][j], ringPts[k + 1][j], ringPts[k + 1][i], false);
+      }
+    for (int i = 0; i < 8; i += 2)
+      m.quad(sp[7], ringPts[7][i], ringPts[7][(i + 1) % 8], ringPts[7][(i + 2) % 8]);
+    // Euro-profile lock cylinder + anti-drill bezel + keyway slot
+    const float zp0 = (side > 0) ? 0.0305f : -0.0355f;
+    const float zp1 = (side > 0) ? 0.0355f : -0.0305f;
+    m.st = (side > 0) ? stSteel : stBrassDk;
+    addPrismZ(euroOut, zp0, zp1, side < 0, side > 0);
+    const float zc0 = (side > 0) ? 0.0335f : -0.0375f;
+    const float zc1 = (side > 0) ? 0.0375f : -0.0335f;
+    m.st = stBrassDk;
+    addPrismZ(euroPlg, zc0, zc1, side < 0, side > 0);
+    m.st = stDark;
+    const float zk = s * 0.0378f;
+    qS({lx - 0.0010f, kyH - 0.0072f, zk}, {lx + 0.0010f, kyH - 0.0072f, zk},
+       {lx + 0.0010f, kyH + 0.0068f, zk}, {lx - 0.0010f, kyH + 0.0068f, zk}, f);
+  }
+
+  // Mortise lock faceplate (Stulp), angled spring latch, and stepped deadbolt on latch edge x = 0.920
+  m.st = stSteel;
+  const auto stulp = stadium(0.0f, 1.004f, 0.012f, 0.123f, 6);
+  for (int i = 0; i < (int)stulp.size(); ++i) {
+    const vec2 &a = stulp[i], &b = stulp[(i + 1) % (int)stulp.size()];
+    m.quad({W - 0.0005f, a.y, -a.x}, {W - 0.0005f, b.y, -b.x}, {W + 0.0024f, b.y, -b.x}, {W + 0.0024f, a.y, -a.x});
+  }
+  for (int i = 0; i < (int)stulp.size(); i += 2) {
+    const vec2 &p0 = stulp[i], &p1 = stulp[(i + 1) % (int)stulp.size()], &p2 = stulp[(i + 2) % (int)stulp.size()];
+    m.quad({W + 0.0024f, 1.004f, 0.0f}, {W + 0.0024f, p0.y, -p0.x}, {W + 0.0024f, p1.y, -p1.x}, {W + 0.0024f, p2.y, -p2.x});
+  }
+  addScrew({W + 0.0024f, 1.112f, 0.0f}, {1, 0, 0}, 0.0036f, 0.0012f, true);
+  addScrew({W + 0.0024f, 0.896f, 0.0f}, {1, 0, 0}, 0.0036f, 0.0012f, true);
+  // Slanted spring latch (Falle)
+  m.st = stSteel;
+  const float ly0 = 1.032f, ly1 = 1.058f;
+  m.quad({W + 0.002f, ly0, -0.006f}, {W + 0.002f, ly1, -0.006f}, {W + 0.013f, ly1, 0.005f}, {W + 0.013f, ly0, 0.005f});
+  m.quad({W + 0.013f, ly0, 0.005f}, {W + 0.013f, ly1, 0.005f}, {W + 0.013f, ly1, 0.007f}, {W + 0.013f, ly0, 0.007f});
+  m.quad({W + 0.013f, ly0, 0.007f}, {W + 0.013f, ly1, 0.007f}, {W + 0.002f, ly1, 0.007f}, {W + 0.002f, ly0, 0.007f});
+  m.quad({W + 0.002f, ly1, -0.006f}, {W + 0.002f, ly1, 0.007f}, {W + 0.013f, ly1, 0.007f}, {W + 0.013f, ly1, 0.005f});
+  m.quad({W + 0.002f, ly0, -0.006f}, {W + 0.013f, ly0, 0.005f}, {W + 0.013f, ly0, 0.007f}, {W + 0.002f, ly0, 0.007f});
+  // Stepped deadbolt (Riegel)
+  m.roundBox({W + 0.010f, 0.956f, 0.0f}, {0.0085f, 0.017f, 0.0052f}, 0.0012f);
+  m.st = stDark;
+  m.bbox({W + 0.002f, 0.9553f, -0.0055f}, {W + 0.017f, 0.9567f, 0.0055f});
+
+  m.X = X0;
+}
+static void dsDoorSplintered(MB &m, int seed) {
+    Rng r(seed);
+    const mat4 X0 = m.X;
+    const float W = 0.92f, hT = 0.023f, zLS = 0.135f, zRS = 0.785f;
+    const float yBR = 0.230f, yMR0 = 0.790f, yMR1 = 1.070f, pH = 0.0115f;
+    const auto stOak = S(0x2f4a3c, M_WOOD, 0.74f, 0.0f, 0.0f);
+    const auto stOakDk = S(0x203429, M_WOOD, 0.80f, 0.0f, 0.0f);
+    const auto stPanel = S(0x2b4537, M_WOOD, 0.76f, 0.0f, 0.0f);
+    const auto stMold = S(0x2d473a, M_WOOD, 0.72f, 0.0f, 0.0f);
+    const auto stRawA = S(0xC69F6A, M_WOOD, 0.88f, 0.0f, 0.0f);
+    const auto stRawB = S(0xB18753, M_WOOD, 0.90f, 0.0f, 0.0f);
+    const auto stRawC = S(0x956E40, M_WOOD, 0.92f, 0.0f, 0.0f);
+    const auto stCrack = S(0x22160E, M_WOOD, 0.95f, 0.0f, 0.0f);
+    const auto stIron = S(0x2C3034, M_METAL, 0.56f, 0.0f, 0.80f);
+    const auto stRust = S(0x5E3824, M_METAL, 0.78f, 0.0f, 0.40f);
+    const auto stBrass = S(0xA48446, M_METAL, 0.48f, 0.0f, 0.82f);
+    const auto stBrassDk = S(0x73592C, M_METAL, 0.56f, 0.0f, 0.74f);
+    const auto stSteel = S(0x7B8086, M_METAL, 0.48f, 0.0f, 0.86f);
+    const auto stRub = S(0x22201E, M_RUBBER, 0.86f, 0.0f, 0.0f);
+    auto rawPick = [&]() { int k = r.i(3); return k == 0 ? stRawA : (k == 1 ? stRawB : stRawC); };
+    auto qOut = [&](vec3 a, vec3 b, vec3 c, vec3 d, vec3 n) {
+        if (dot(cross(b - a, c - a), n) >= 0.0f) m.quad(a, b, c, d);
+        else m.quad(a, d, c, b);
+    };
+    auto slab = [&](float z0, float z1, float yb0, float yb1, float yt0, float yt1,
+                    float x0a, float x1a, float x0b, float x1b,
+                    bool capL, bool capR, bool capBot,
+                    const auto &fFace, const auto &fSide, const auto &fTop) {
+        vec3 p000{x0a, yb0, z0}, p100{x1a, yb0, z0};
+        vec3 p001{x0b, yb1, z1}, p101{x1b, yb1, z1};
+        vec3 p010{x0a, yt0, z0}, p110{x1a, yt0, z0};
+        vec3 p011{x0b, yt1, z1}, p111{x1b, yt1, z1};
+        m.st = fFace;
+        qOut(p100, p110, p111, p101, vec3{1, 0, 0});
+        qOut(p000, p001, p011, p010, vec3{-1, 0, 0});
+        m.st = fTop;
+        qOut(p010, p011, p111, p110, vec3{0, 1, 0});
+        if (capBot) { m.st = fSide; qOut(p000, p100, p101, p001, vec3{0, -1, 0}); }
+        if (capL) { m.st = fSide; qOut(p000, p010, p110, p100, vec3{0, 0, -1}); }
+        if (capR) { m.st = fSide; qOut(p001, p101, p111, p011, vec3{0, 0, 1}); }
+    };
+    auto splinter = [&](vec3 base, float wx, float wz, vec3 d1, float l1,
+                        vec3 d2, float l2, float t1, float t2) {
+        d1 = norm(d1); d2 = norm(d2);
+        vec3 mid = base + d1 * l1, tip = mid + d2 * l2;
+        float sk = r.r(-0.002f, 0.002f);
+        vec3 r0[4] = {
+            base + vec3{-wx, 0, -wz}, base + vec3{wx, 0, -wz + sk},
+            base + vec3{wx, 0, wz}, base + vec3{-wx, 0, wz - sk}
+        };
+        float wx1 = wx * t1, wz1 = wz * t1;
+        float wx2 = std::max(0.0009f, wx * t2), wz2 = std::max(0.0014f, wz * t2);
+        vec3 r1[4] = {
+            mid + vec3{-wx1, 0, -wz1}, mid + vec3{wx1, 0, -wz1},
+            mid + vec3{wx1, 0, wz1}, mid + vec3{-wx1, 0, wz1}
+        };
+        vec3 r2[4] = {
+            tip + vec3{-wx2, 0, -wz2}, tip + vec3{wx2, 0, -wz2},
+            tip + vec3{wx2, 0, wz2}, tip + vec3{-wx2, 0, wz2}
+        };
+        m.st = rawPick();
+        for (int k = 0; k < 4; ++k) {
+            int j = (k + 1) & 3;
+            vec3 c1 = (r0[k] + r0[j] + r1[k] + r1[j]) * 0.25f;
+            qOut(r0[k], r0[j], r1[j], r1[k], c1 - (base + mid) * 0.5f);
+            vec3 c2 = (r1[k] + r1[j] + r2[k] + r2[j]) * 0.25f;
+            qOut(r1[k], r1[j], r2[j], r2[k], c2 - (mid + tip) * 0.5f);
+        }
+        qOut(r2[0], r2[1], r2[2], r2[3], d2);
+    };
+    auto sliver = [&](vec3 base, float wx, float wz, vec3 dir, float len) {
+        dir = norm(dir);
+        vec3 tip = base + dir * len;
+        vec3 ref = std::fabs(dir.x) < 0.8f ? vec3{1, 0, 0} : vec3{0, 0, 1};
+        vec3 u = norm(cross(dir, ref));
+        vec3 v = cross(dir, u);
+        float tw = 0.0005f, tz = 0.0008f;
+        vec3 r0[4] = {base - u * wx - v * wz, base + u * wx - v * wz, base + u * wx + v * wz, base - u * wx + v * wz};
+        vec3 r1[4] = {tip - u * tw - v * tz, tip + u * tw - v * tz, tip + u * tw + v * tz, tip - u * tw + v * tz};
+        m.st = rawPick();
+        for (int k = 0; k < 4; ++k) {
+            int j = (k + 1) & 3;
+            vec3 c = (r0[k] + r0[j] + r1[k] + r1[j]) * 0.25f;
+            qOut(r0[k], r0[j], r1[j], r1[k], c - (base + tip) * 0.5f);
+        }
+        qOut(r1[0], r1[1], r1[2], r1[3], dir);
+    };
+    // Break profile across width z in [0, W]
+    const int N = 32;
+    std::vector<float> yB(N + 1);
+    for (int i = 0; i <= N; ++i) {
+        float z = W * float(i) / float(N);
+        float base;
+        if (z < zLS) {
+            float t = z / zLS;
+            base = lerp(1.36f, 1.15f, t) + 0.045f * std::sin(t * PI * 3.0f);
+        } else if (z < 0.30f) {
+            float t = (z - zLS) / (0.30f - zLS);
+            base = lerp(1.16f, 0.96f, t);
+        } else if (z < 0.66f) {
+            float t = (z - 0.30f) / 0.36f;
+            base = 0.93f - 0.06f * std::sin(t * PI) + 0.04f * std::cos(t * TAU * 1.5f);
+        } else if (z < zRS) {
+            float t = (z - 0.66f) / (zRS - 0.66f);
+            base = lerp(0.95f, 1.09f, t);
+        } else {
+            float t = (z - zRS) / (W - zRS);
+            base = lerp(1.11f, 1.15f, t) + 0.03f * std::sin(t * PI);
+        }
+        float j = (i == 0 || i == N) ? r.r(-0.02f, 0.025f) : r.r(-0.055f, 0.055f);
+        yB[i] = clampf(base + j, 0.855f, 1.44f);
+    }
+    auto breakAt = [&](float z) {
+        float u = clampf(z / W, 0.0f, 1.0f) * float(N);
+        int i = std::min(N - 1, int(u));
+        return lerp(yB[i], yB[i + 1], u - float(i));
+    };
+    // Bottom rubber weather seal touching floor Y=0
+    m.st = stRub;
+    m.bbox(vec3{-0.011f, 0.0f, 0.004f}, vec3{0.011f, 0.008f, W - 0.004f});
+    // Left hinge stile (z in [0, 0.135])
+    const int NL = 6;
+    for (int i = 0; i < NL; ++i) {
+        float z0 = zLS * float(i) / float(NL), z1 = zLS * float(i + 1) / float(NL);
+        float yt0 = breakAt(z0), yt1 = breakAt(z1);
+        slab(z0, z1, 0.006f, 0.006f, yt0, yt1,
+             -hT, hT, -hT, hT, i == 0, false, false, stOak, stOakDk, stRawB);
+        if (i == NL - 1 && yt1 > yMR1) {
+            m.st = stRawA;
+            qOut(vec3{-hT, yMR1, z1}, vec3{hT, yMR1, z1}, vec3{hT, yt1, z1}, vec3{-hT, yt1, z1}, vec3{0, 0, 1});
+        }
+    }
+    // Bottom rail (y in [0.006, 0.230])
+    m.st = stOakDk;
+    m.bbox(vec3{-hT, 0.006f, zLS}, vec3{hT, yBR, zRS});
+    // Lower recessed panel (y in [0.230, 0.790])
+    m.st = stPanel;
+    m.bbox(vec3{-pH, yBR, zLS}, vec3{pH, yMR0, zRS});
+    for (int sd = -1; sd <= 1; sd += 2) {
+        float s = float(sd), xo = s * pH, xi = s * 0.0195f;
+        float pz0 = zLS + 0.012f, pz1 = zRS - 0.012f, py0 = yBR + 0.012f, py1 = yMR0 - 0.012f;
+        float qz0 = zLS + 0.064f, qz1 = zRS - 0.064f, qy0 = yBR + 0.066f, qy1 = yMR0 - 0.066f;
+        m.st = stPanel;
+        qOut(vec3{xi, qy0, qz0}, vec3{xi, qy1, qz0}, vec3{xi, qy1, qz1}, vec3{xi, qy0, qz1}, vec3{s, 0, 0});
+        m.st = stOak;
+        qOut(vec3{xo, py0, pz0}, vec3{xo, py0, pz1}, vec3{xi, qy0, qz1}, vec3{xi, qy0, qz0}, norm(vec3{s, -0.55f, 0}));
+        qOut(vec3{xo, py1, pz1}, vec3{xo, py1, pz0}, vec3{xi, qy1, qz0}, vec3{xi, qy1, qz1}, norm(vec3{s, 0.55f, 0}));
+        qOut(vec3{xo, py1, pz0}, vec3{xo, py0, pz0}, vec3{xi, qy0, qz0}, vec3{xi, qy1, qz0}, norm(vec3{s, 0, -0.55f}));
+        qOut(vec3{xo, py0, pz1}, vec3{xo, py1, pz1}, vec3{xi, qy1, qz1}, vec3{xi, qy0, qz1}, norm(vec3{s, 0, 0.55f}));
+        m.st = stMold;
+        float mx = s * 0.0265f, xb = s * (hT - 0.002f);
+        auto mBar = [&](float y0, float y1, float z0, float z1) {
+            m.bbox(vec3{std::min(xb, mx), y0, z0}, vec3{std::max(xb, mx), y1, z1});
+        };
+        mBar(yBR - 0.011f, yBR + 0.011f, zLS - 0.011f, zRS + 0.011f);
+        mBar(yMR0 - 0.011f, yMR0 + 0.011f, zLS - 0.011f, zRS + 0.011f);
+        mBar(yBR + 0.009f, yMR0 - 0.009f, zLS - 0.011f, zLS + 0.011f);
+        mBar(yBR + 0.009f, yMR0 - 0.009f, zRS - 0.011f, zRS + 0.011f);
+    }
+    // Middle lock rail (clipped to break profile) + torn upper panel remnant
+    const int NM = 22;
+    for (int i = 0; i < NM; ++i) {
+        float z0 = lerp(zLS, zRS, float(i) / float(NM));
+        float z1 = lerp(zLS, zRS, float(i + 1) / float(NM));
+        float bt0 = breakAt(z0), bt1 = breakAt(z1);
+        float rt0 = std::min(bt0, yMR1), rt1 = std::min(bt1, yMR1);
+        slab(z0, z1, yMR0, yMR0, rt0, rt1, -hT, hT, -hT, hT,
+             false, false, false, stOak, stOakDk, stRawA);
+        if (bt0 > yMR1 + 0.004f || bt1 > yMR1 + 0.004f) {
+            float pt0 = std::max(yMR1, bt0), pt1 = std::max(yMR1, bt1);
+            slab(z0, z1, yMR1 - 0.004f, yMR1 - 0.004f, pt0, pt1,
+                 -pH, pH, -pH, pH, i == 0, i == NM - 1, false, stPanel, stRawB, stRawB);
+            m.st = stMold;
+            m.bbox(vec3{-0.026f, yMR1 - 0.008f, z0}, vec3{0.026f, yMR1 + 0.012f, z1});
+        }
+    }
+    // Snapped oak tenon in shattered left rail joint
+    m.st = stRawC;
+    m.box(vec3{0.0f, 1.005f, zLS + 0.018f}, vec3{0.010f, 0.032f, 0.028f});
+    // Right latch stile below crack (y in [0.006, 0.795])
+    slab(zRS, W, 0.006f, 0.006f, 0.795f, 0.795f,
+         -hT, hT, -hT, hT, false, true, false, stOak, stOakDk, stOak);
+    // Split latch stile above y=0.795 with diagonal crack into handle (0.852, 1.00)
+    const int NC = 8;
+    float yc[NC + 1] = {0.795f, 0.840f, 0.892f, 0.946f, 1.000f, 1.045f, 1.088f, 1.132f, 1.210f};
+    float zc[NC + 1] = {0.872f, 0.866f, 0.861f, 0.856f, 0.852f, 0.841f, 0.827f, 0.813f, 0.800f};
+    float gc[NC + 1] = {0.000f, 0.0020f, 0.0034f, 0.0046f, 0.0056f, 0.0078f, 0.0110f, 0.0155f, 0.0220f};
+    for (int k = 1; k < NC; ++k) if (k != 4) zc[k] += r.r(-0.003f, 0.003f);
+    auto warpX = [](float y) {
+        float t = clampf((y - 0.795f) / 0.35f, 0.0f, 1.0f);
+        return 0.0028f * t * t;
+    };
+    float tlMax = breakAt(zRS + 0.015f), trMax = breakAt(W - 0.015f);
+    for (int k = 0; k < NC; ++k) {
+        float ya = yc[k], yb = yc[k + 1];
+        float zl0 = zc[k] - gc[k] * 0.5f, zl1 = zc[k + 1] - gc[k + 1] * 0.5f;
+        float zr0 = zc[k] + gc[k] * 0.5f, zr1 = zc[k + 1] + gc[k + 1] * 0.5f;
+        float tl = std::min(yb, tlMax), tr = std::min(yb, trMax);
+        if (ya < tl) {
+            float u = (tl - ya) / (yb - ya);
+            float zt = lerp(zl0, zl1, u);
+            m.st = stOak;
+            qOut(vec3{hT, ya, zRS}, vec3{hT, tl, zRS}, vec3{hT, tl, zt}, vec3{hT, ya, zl0}, vec3{1, 0, 0});
+            qOut(vec3{-hT, ya, zRS}, vec3{-hT, ya, zl0}, vec3{-hT, tl, zt}, vec3{-hT, tl, zRS}, vec3{-1, 0, 0});
+            m.st = stRawA;
+            qOut(vec3{-hT, ya, zl0}, vec3{hT, ya, zl0}, vec3{hT, tl, zt}, vec3{-hT, tl, zt}, vec3{0, 0, 1});
+            if (tl > yMR1) {
+                float ybC = std::max(ya, yMR1);
+                qOut(vec3{-hT, ybC, zRS}, vec3{-hT, tl, zRS}, vec3{hT, tl, zRS}, vec3{hT, ybC, zRS}, vec3{0, 0, -1});
+            }
+            if (tl < yb || k == NC - 1)
+                qOut(vec3{-hT, tl, zRS}, vec3{-hT, tl, zt}, vec3{hT, tl, zt}, vec3{hT, tl, zRS}, vec3{0, 1, 0});
+        }
+        if (ya < tr) {
+            float u = (tr - ya) / (yb - ya);
+            float zt = lerp(zr0, zr1, u), dx0 = warpX(ya), dx1 = warpX(tr);
+            m.st = stOak;
+            qOut(vec3{hT + dx0, ya, zr0}, vec3{hT + dx1, tr, zt}, vec3{hT + dx1, tr, W}, vec3{hT + dx0, ya, W}, vec3{1, 0, 0});
+            qOut(vec3{-hT + dx0, ya, zr0}, vec3{-hT + dx0, ya, W}, vec3{-hT + dx1, tr, W}, vec3{-hT + dx1, tr, zt}, vec3{-1, 0, 0});
+            m.st = stOakDk;
+            qOut(vec3{-hT + dx0, ya, W}, vec3{hT + dx0, ya, W}, vec3{hT + dx1, tr, W}, vec3{-hT + dx1, tr, W}, vec3{0, 0, 1});
+            m.st = stRawB;
+            qOut(vec3{-hT + dx0, ya, zr0}, vec3{-hT + dx1, tr, zt}, vec3{hT + dx1, tr, zt}, vec3{hT + dx0, ya, zr0}, vec3{0, 0, -1});
+            if (tr < yb || k == NC - 1)
+                qOut(vec3{-hT + dx1, tr, zt}, vec3{-hT + dx1, tr, W}, vec3{hT + dx1, tr, W}, vec3{hT + dx1, tr, zt}, vec3{0, 1, 0});
+        }
+    }
+    // Dark recessed shadow inside narrow lower crack (y < 0.99)
+    m.st = stCrack;
+    for (int k = 0; k < 4; ++k) {
+        float y0 = yc[k], y1 = yc[k + 1], z0 = zc[k], z1 = zc[k + 1];
+        float g0 = gc[k] * 0.45f, g1 = gc[k + 1] * 0.45f;
+        m.box(vec3{0.0f, (y0 + y1) * 0.5f, (z0 + z1) * 0.5f},
+              vec3{0.008f, (y1 - y0) * 0.52f, std::max(0.0012f, (g0 + g1) * 0.5f)});
+    }
+    // Dowel pegs at mortise joints
+    m.st = stOakDk;
+    float pegY[4] = {0.060f, 0.172f, 0.848f, 0.985f};
+    for (int i = 0; i < 4; ++i) {
+        float pz = (i < 2) ? 0.108f : 0.112f;
+        m.cyl(vec3{-hT - 0.0008f, pegY[i], pz}, vec3{hT + 0.0008f, pegY[i], pz}, 0.0055f, 0.0055f, 8, true);
+        if (i < 2) m.cyl(vec3{-hT - 0.0008f, pegY[i], 0.812f}, vec3{hT + 0.0008f, pegY[i], 0.812f}, 0.0055f, 0.0055f, 8, true);
+    }
+    // Long jagged wood splinters rooted deep below break line
+    int nSp = 36;
+    for (int i = 0; i < nSp; ++i) {
+        float z = lerp(0.012f, W - 0.012f, (float(i) + r.r(0.1f, 0.9f)) / float(nSp));
+        if (z > 0.79f && z < 0.845f) continue;
+        float yb = breakAt(z) - r.r(0.035f, 0.058f);
+        bool onStile = (z < zLS || z > zRS);
+        bool onUpperP = (!onStile && yb > yMR1 - 0.06f);
+        float maxW = onUpperP ? 0.008f : (onStile ? 0.014f : 0.012f);
+        float wx = r.r(0.004f, maxW), wz = r.r(0.008f, onStile ? 0.022f : 0.019f);
+        float xo = (r.chance(0.5f) ? 1.0f : -1.0f) * r.r(0.0f, std::max(0.002f, (onUpperP ? pH : hT) - wx - 0.001f));
+        float lTot = onStile ? (z < zLS ? r.r(0.18f, 0.34f) : r.r(0.12f, 0.24f)) : r.r(0.09f, 0.28f);
+        if (breakAt(z) + lTot > 1.72f) lTot = 1.72f - breakAt(z);
+        vec3 d1{r.r(-0.14f, 0.14f), 1.0f, r.r(-0.08f, 0.08f)};
+        vec3 d2 = d1 + vec3{r.r(-0.16f, 0.16f), 0.15f, r.r(-0.10f, 0.10f)};
+        splinter(vec3{xo, yb, z}, wx, wz, d1, lTot * 0.56f, d2, lTot * 0.44f, r.r(0.45f, 0.68f), r.r(0.08f, 0.16f));
+    }
+    // Fine hair slivers along fracture rim and crack edges
+    for (int i = 0; i < 16; ++i) {
+        if (i < 11) {
+            float z = r.r(0.02f, W - 0.02f);
+            sliver(vec3{r.r(-0.016f, 0.016f), breakAt(z) - 0.025f, z}, 0.0026f, 0.0045f,
+                   vec3{r.r(-0.26f, 0.26f), 1.0f, r.r(-0.22f, 0.22f)}, r.r(0.06f, 0.16f));
+        } else {
+            int k = 4 + r.i(4);
+            float sg = r.chance(0.5f) ? 1.0f : -1.0f;
+            sliver(vec3{r.r(-0.010f, 0.010f), yc[k], zc[k] - sg * gc[k] * 0.48f}, 0.0022f, 0.0038f,
+                   vec3{r.r(-0.18f, 0.18f), 0.6f, sg * 0.55f}, r.r(0.03f, 0.07f));
+        }
+    }
+    // Bottom kick plates + rivets (both faces) + front angled weather drip bar
+    m.st = stIron;
+    for (int sd = -1; sd <= 1; sd += 2) {
+        float s = float(sd);
+        m.bbox(vec3{std::min(s * (hT - 0.001f), s * (hT + 0.0032f)), 0.008f, 0.008f},
+               vec3{std::max(s * (hT - 0.001f), s * (hT + 0.0032f)), 0.044f, W - 0.008f});
+        for (int i = 0; i < 8; ++i) {
+            float rz = lerp(0.040f, W - 0.040f, float(i) / 7.0f);
+            m.ball(vec3{s * (hT + 0.0032f), 0.026f, rz}, vec3{0.0022f, 0.0038f, 0.0038f}, 6, 3);
+        }
+    }
+    m.st = stOakDk;
+    float wz0 = 0.008f, wz1 = W - 0.008f;
+    vec2 wp[4] = {{hT - 0.002f, 0.095f}, {hT + 0.026f, 0.070f}, {hT + 0.024f, 0.049f}, {hT - 0.002f, 0.056f}};
+    for (int k = 0; k < 4; ++k) {
+        int j = (k + 1) & 3;
+        vec3 a{wp[k].x, wp[k].y, wz0}, b{wp[j].x, wp[j].y, wz0};
+        vec3 c{wp[j].x, wp[j].y, wz1}, d{wp[k].x, wp[k].y, wz1};
+        qOut(a, b, c, d, vec3{wp[j].y - wp[k].y, wp[k].x - wp[j].x, 0.0f});
+    }
+    qOut(vec3{wp[0].x, wp[0].y, wz0}, vec3{wp[1].x, wp[1].y, wz0}, vec3{wp[2].x, wp[2].y, wz0}, vec3{wp[3].x, wp[3].y, wz0}, vec3{0, 0, -1});
+    qOut(vec3{wp[0].x, wp[0].y, wz1}, vec3{wp[3].x, wp[3].y, wz1}, vec3{wp[2].x, wp[2].y, wz1}, vec3{wp[1].x, wp[1].y, wz1}, vec3{0, 0, 1});
+    // Bottom hinge (y=0.28) INTACT
+    m.st = stIron;
+    m.bbox(vec3{hT - 0.002f, 0.228f, 0.000f}, vec3{hT + 0.003f, 0.332f, 0.044f});
+    m.bbox(vec3{-0.006f, 0.228f, -0.0035f}, vec3{hT + 0.002f, 0.332f, 0.002f});
+    m.cyl(vec3{hT + 0.001f, 0.226f, -0.003f}, vec3{hT + 0.001f, 0.258f, -0.003f}, 0.0085f, 0.0085f, 10, true);
+    m.cyl(vec3{hT + 0.001f, 0.302f, -0.003f}, vec3{hT + 0.001f, 0.334f, -0.003f}, 0.0085f, 0.0085f, 10, true);
+    m.st = stSteel;
+    m.cyl(vec3{hT + 0.001f, 0.220f, -0.003f}, vec3{hT + 0.001f, 0.340f, -0.003f}, 0.0052f, 0.0052f, 8, true);
+    m.st = stIron;
+    m.cyl(vec3{hT + 0.001f, 0.260f, -0.003f}, vec3{hT + 0.001f, 0.300f, -0.003f}, 0.0088f, 0.0088f, 10, true);
+    m.ball(vec3{hT + 0.001f, 0.341f, -0.003f}, vec3{0.0082f, 0.0082f, 0.0082f}, 8, 5);
+    m.ball(vec3{hT + 0.001f, 0.219f, -0.003f}, vec3{0.0082f, 0.0082f, 0.0082f}, 8, 5);
+    m.st = stRust;
+    float hsY[3] = {0.246f, 0.280f, 0.314f}, hsZ[3] = {0.016f, 0.032f, 0.016f};
+    for (int i = 0; i < 3; ++i)
+        m.cyl(vec3{hT + 0.002f, hsY[i], hsZ[i]}, vec3{hT + 0.0055f, hsY[i], hsZ[i]}, 0.0042f, 0.0028f, 8, true);
+    // Middle hinge (y=1.00) RIPPED LOOSE, bent outward around bottom screw pivot
+    m.st = stRawC;
+    m.bbox(vec3{hT - 0.001f, 0.948f, 0.001f}, vec3{hT + 0.0008f, 1.054f, 0.043f});
+    m.st = stCrack;
+    m.bbox(vec3{hT - 0.0005f, 0.785f, 0.021f}, vec3{hT + 0.0012f, 1.062f, 0.0245f});
+    m.cyl(vec3{hT - 0.001f, 1.036f, 0.016f}, vec3{hT + 0.0018f, 1.036f, 0.016f}, 0.0042f, 0.0042f, 8, true);
+    m.cyl(vec3{hT - 0.001f, 1.000f, 0.032f}, vec3{hT + 0.0018f, 1.000f, 0.032f}, 0.0042f, 0.0042f, 8, true);
+    sliver(vec3{hT - 0.001f, 1.038f, 0.014f}, 0.0025f, 0.0042f, vec3{0.55f, 0.8f, 0.1f}, 0.040f);
+    sliver(vec3{hT - 0.001f, 0.996f, 0.034f}, 0.0020f, 0.0036f, vec3{0.6f, -0.5f, 0.2f}, 0.034f);
+    vec3 hPiv{hT + 0.002f, 0.962f, 0.026f};
+    m.st = stRust;
+    m.cyl(vec3{hT - 0.001f, hPiv.y, hPiv.z}, vec3{hT + 0.0065f, hPiv.y, hPiv.z}, 0.0042f, 0.0032f, 8, true);
+    m.X = X0 * mTrans(hPiv) * mQuat(qaxis(vec3{0, 0, 1}, -0.40f)) * mQuat(qaxis(vec3{0, 1, 0}, -0.32f)) * mTrans(hPiv * -1.0f);
+    m.st = stRust;
+    m.bbox(vec3{hT - 0.001f, 0.946f, 0.000f}, vec3{hT + 0.004f, 1.052f, 0.044f});
+    m.bbox(vec3{-0.004f, 0.946f, -0.0035f}, vec3{hT + 0.002f, 1.052f, 0.002f});
+    m.cyl(vec3{hT + 0.001f, 0.945f, -0.003f}, vec3{hT + 0.001f, 0.986f, -0.003f}, 0.0085f, 0.0085f, 10, true);
+    m.cyl(vec3{hT + 0.001f, 1.016f, -0.003f}, vec3{hT + 0.001f, 1.050f, -0.003f}, 0.0085f, 0.0085f, 10, true);
+    m.st = stSteel;
+    m.cyl(vec3{hT + 0.001f, 0.984f, -0.003f}, vec3{hT + 0.009f, 1.028f, -0.008f}, 0.0048f, 0.0048f, 8, true);
+    m.st = stRust;
+    m.cyl(vec3{hT + 0.002f, 1.036f, 0.016f}, vec3{hT + 0.016f, 1.033f, 0.018f}, 0.0034f, 0.0024f, 8, true);
+    m.X = X0;
+    // Mortise lock edge plate (Stulp), beveled latch bolt & deadbolt at z=0.92
+    float lDx = warpX(0.98f);
+    m.st = stSteel;
+    m.bbox(vec3{-0.010f + lDx, 0.858f, W - 0.003f}, vec3{0.010f + lDx, 1.100f, W + 0.0032f});
+    m.cyl(vec3{lDx, 0.874f, W + 0.001f}, vec3{lDx, 0.874f, W + 0.0048f}, 0.004f, 0.003f, 8, true);
+    m.cyl(vec3{lDx, 1.084f, W + 0.001f}, vec3{lDx, 1.084f, W + 0.0048f}, 0.004f, 0.003f, 8, true);
+    vec3 lb0{-0.006f + lDx, 0.985f, W + 0.002f}, lb1{0.006f + lDx, 0.985f, W + 0.002f};
+    vec3 lb2{0.006f + lDx, 1.015f, W + 0.002f}, lb3{-0.006f + lDx, 1.015f, W + 0.002f};
+    vec3 lt0{-0.005f + lDx, 0.985f, W + 0.008f}, lt1{0.006f + lDx, 0.985f, W + 0.014f};
+    vec3 lt2{0.006f + lDx, 1.015f, W + 0.014f}, lt3{-0.005f + lDx, 1.015f, W + 0.008f};
+    m.st = stBrass;
+    qOut(lb1, lb2, lt2, lt1, vec3{1, 0, 0});
+    qOut(lb0, lt0, lt3, lb3, vec3{-1, 0, 0});
+    qOut(lb2, lb3, lt3, lt2, vec3{0, 1, 0});
+    qOut(lb0, lb1, lt1, lt0, vec3{0, -1, 0});
+    qOut(lt0, lt1, lt2, lt3, norm(vec3{-0.5f, 0, 1}));
+    m.bbox(vec3{-0.005f + lDx, 0.908f, W + 0.001f}, vec3{0.005f + lDx, 0.938f, W + 0.012f});
+    // Lever handles, rosettes & profile cylinder keyholes (front + back)
+    const float yH = 1.000f, yK = 0.922f, zH = 0.852f;
+    for (int sd = -1; sd <= 1; sd += 2) {
+        float s = float(sd), xD = s * hT + (sd > 0 ? warpX(yH) * 0.6f : 0.0f);
+        if (sd > 0)
+            m.X = X0 * mTrans(vec3{xD, yH, zH}) * mQuat(qaxis(vec3{1, 0, 0}, 0.07f)) * mQuat(qaxis(vec3{0, 0, 1}, -0.02f)) * mTrans(vec3{-xD, -yH, -zH});
+        m.st = stBrass;
+        m.cyl(vec3{xD - s * 0.004f, yH, zH}, vec3{xD + s * 0.0085f, yH, zH}, 0.027f, 0.025f, 14, true);
+        m.st = stBrassDk;
+        m.cyl(vec3{xD + s * 0.007f, yH, zH}, vec3{xD + s * 0.011f, yH, zH}, 0.022f, 0.014f, 12, true);
+        m.cyl(vec3{xD + s * 0.007f, yH, zH + 0.019f}, vec3{xD + s * 0.0098f, yH, zH + 0.019f}, 0.0028f, 0.0024f, 6, true);
+        m.cyl(vec3{xD + s * 0.007f, yH, zH - 0.019f}, vec3{xD + s * 0.0098f, yH, zH - 0.019f}, 0.0028f, 0.0024f, 6, true);
+        m.st = stBrass;
+        m.cyl(vec3{xD + s * 0.010f, yH, zH}, vec3{xD + s * 0.044f, yH, zH}, 0.011f, 0.0095f, 10, true);
+        std::vector<vec3> lv = {
+            vec3{xD + s * 0.039f, yH, zH},
+            vec3{xD + s * 0.052f, yH, zH - 0.006f},
+            vec3{xD + s * 0.056f, yH - 0.001f, zH - 0.024f},
+            vec3{xD + s * 0.055f, yH - 0.002f, zH - 0.056f},
+            vec3{xD + s * 0.053f, yH - 0.004f, zH - 0.092f},
+            vec3{xD + s * 0.049f, yH - 0.006f, zH - 0.118f},
+            vec3{xD + s * 0.045f, yH - 0.008f, zH - 0.128f}
+        };
+        m.tube(lv, 0.0085f, 9);
+        m.ball(lv.back(), vec3{0.0085f, 0.0085f, 0.0085f}, 8, 4);
+        m.X = X0;
+        float xK = s * hT + (sd > 0 ? warpX(yK) * 0.6f : 0.0f);
+        m.st = stBrass;
+        m.cyl(vec3{xK - s * 0.003f, yK, zH}, vec3{xK + s * 0.008f, yK, zH}, 0.025f, 0.023f, 14, true);
+        m.st = stBrassDk;
+        m.cyl(vec3{xK + s * 0.006f, yK + 0.004f, zH}, vec3{xK + s * 0.0095f, yK + 0.004f, zH}, 0.0098f, 0.0098f, 10, true);
+        m.cyl(vec3{xK + s * 0.006f, yK - 0.006f, zH}, vec3{xK + s * 0.0095f, yK - 0.006f, zH}, 0.0062f, 0.0062f, 8, true);
+        m.st = stCrack;
+        m.bbox(vec3{std::min(xK + s * 0.008f, xK + s * 0.0102f), yK - 0.009f, zH - 0.0014f},
+               vec3{std::max(xK + s * 0.008f, xK + s * 0.0102f), yK + 0.010f, zH + 0.0014f});
+    }
+    m.X = X0;
+}

@@ -411,12 +411,16 @@ float hazeAmt(vec3 p){ vec3 v=p-uCam; float d=length(v),k=v.y/uFog.y,h=exp(-max(
 vec3 fogged(vec3 c,vec3 p){ return mix(c,hazeCol(p-uCam),min(hazeAmt(p),.97)); }
 // ---- lamps, headlights, sirens, neon. Each cell of a map-aligned grid lists the lights that reach it, strongest first ----
 vec3 gCoatN=vec3(0.),gCoatS=vec3(0.);      // a second, smooth layer over the same spot: its normal (0: none) and what the lamps leave on it
+float gRetro=0.;      // street signs and number plates throw light back to where it came from
 void lamps(vec3 p,vec3 n,vec3 v,float rough,float wrap,inout vec3 dif,inout vec3 spe){
   if(uGridP.w<.5) return; ivec2 c=ivec2(floor((p.xz-uGridP.xy)*uGridP.z)); if(min(c.x,c.y)<0||max(c.x,c.y)>=96) return; float a=max(rough*rough,.02),a2=a*a;
   for(int k=0;k<16;k++){ uint q=texelFetch(uLIdx,ivec2(c.x*4+(k>>2),c.y),0)[k&3]; if(q==0u) return; int i=int(q)-1;
     vec4 A=texelFetch(uLDat,ivec2(0,i),0); vec3 L=A.xyz-p; float d2=dot(L,L),w=1.-d2*A.w; if(w<=0.) continue; vec4 B=texelFetch(uLDat,ivec2(1,i),0); L*=inversesqrt(d2+1e-4);
-    float at=w*w/(1.+d2*A.w*7.),gz=.22,hi=24.; if(B.w>0.){ vec4 D=texelFetch(uLDat,ivec2(2,i),0); float c=clamp((-dot(L,D.xyz)-B.w)/(1.-B.w),0.,1.); at*=D.w>.5?c*c*(1.8-.8*c)*mix(1.,.16,smoothstep(-.015,.07,-L.y)):smoothstep(0.,.45,c); if(D.w>.5){ gz=.12; hi=7.; at*=min(1.,.2+d2*.02)*mix(.36,1.,abs(n.y)); } } if(at<.002) continue;      // a headlight is brightest in its middle, fades out sideways and is cut off above the lamp, so that it lights the road and not the faces
+    float at=w*w/(1.+d2*A.w*7.),gz=.22,hi=24.; if(B.w>0.){ vec4 D=texelFetch(uLDat,ivec2(2,i),0); float c=clamp((-dot(L,D.xyz)-B.w)/(1.-B.w),0.,1.); at*=D.w>.5?c*c*(1.8-.8*c)*mix(1.,.16,smoothstep(-.015,.07,-L.y)):smoothstep(0.,.45,c); if(D.w>.5){ gz=.30; hi=7.; at*=min(1.,.2+d2*.02)*mix(.42,1.,abs(n.y)); } } if(at<.002) continue;      // a headlight is brightest in its middle, fades out sideways and is cut off above the lamp, so that it lights the road and not the faces
     float nl=dot(n,L); if(B.w>0.) nl=mix(nl,1.,gz*smoothstep(0.,.30,nl)); dif+=B.rgb*(at*max((nl+wrap)/(1.+wrap),0.));
+#ifdef P_CUT
+    if(gRetro>0.&&dot(n,L)>.2) dif+=B.rgb*(at*gRetro*pow(max(dot(L,v),0.),60.));
+#endif
 #ifdef P_BASE
     if(dot(gCoatN,gCoatN)>.5){ float cl=dot(gCoatN,L); if(B.w>0.) cl=mix(cl,1.,gz*smoothstep(0.,.30,cl)); if(cl>0.){ vec3 H=normalize(L+v); float nh=clamp(dot(gCoatN,H),0.,1.),ca2=mix(.0004,.00018,uWet),dd=nh*nh*(ca2-1.)+1.; gCoatS+=B.rgb*(at*min(ca2/(dd*dd),hi*mix(1.,1.35,uWet*uNight))*.25*clamp(cl,0.,1.)*(.04+.96*pow(1.-clamp(dot(v,H),0.,1.),5.))); } }
 #endif
@@ -1071,11 +1075,16 @@ void main(){
     // where no blades are drawn any more the meadow keeps its tufts: dark green clumps, pale dry stands, each with a shaded foot
     float mid=smoothstep(.012,.05,fg)*smoothstep(.02,.10,1.-N.y+.10*ns(p*.017)),t1=ns(mat2(.8,.6,-.6,.8)*p*.083+.21),t2=ns(mat2(.35,.94,-.94,.35)*p*.37+.5),t3=ns(p*1.13),tuft=smoothstep(.38,.64,t1*.45+t2*.33+t3*.22); alb*=mix(1.,mix(.60,1.12,tuft),mid*.80); alb=mix(alb,alb*vec3(1.22,1.04,.70),mid*smoothstep(.50,.64,ns(p*.043+.7))*.8);
     vec2 lp=p*3.1,li=floor(lp),lo=h22(li+5.),lv=(fract(lp)-.25-.5*lo)*mat2(cos(lo.x*6.),sin(lo.x*6.),-sin(lo.x*6.),cos(lo.x*6.)); float lf=step(.72,h21(li+1.)+.30*(ns(p*.06)-.5))*smoothstep(.17+fg*3.,.14,length(lv*vec2(1.,1.8)))*(1.-smoothstep(.05,.2,fg)); alb=mix(alb,mix(vec3(.36,.20,.03),vec3(.30,.09,.02),h21(li+9.)),lf*.9); rough=.92; wrap=.25; if(hi) N=bump(N,(b+g)*bl*.5+q*.5,.02*bl+.004); alb*=mix(1.,mix(.72,.88,uNight),uWet)*(1.+.8*uNight);
+  } else if(id==26&&((vId>>8)&255)==1){            // sand from photographs: fine grain, stony dry earth in patches (small copies of the noise: the full one shows its cells as rows of dots)
+    vec2 p=vP.xz; vec4 a,b,c,d; laid(p/2.2,52.,a,b); laid(p/3.1,54.,c,d); vec2 pr=vec2(p.x*.83-p.y*.56,p.x*.56+p.y*.83); float big=clamp((textureLod(uNoise,p*.0071,4.).r-.5)*1.8+.5,0.,1.),mid=clamp((textureLod(uNoise,pr*.019+.3,4.).r-.5)*1.8+.5,0.,1.),k=smoothstep(.50,.66,big*.55+mid*.45+(1.-N.y)*.5+.10*(lum(c.rgb)-.45));
+    alb=mix(vec3(lum(alb)),alb,.58); float far=smoothstep(.012,.06,fg)*.7; alb*=mix(mix(pow(a.rgb,vec3(2.2)),pow(c.rgb,vec3(2.2))*1.05,k),vec3(.2),far)*4.6*(.77+.36*big+.12*mid); alb*=mix(1.,.55,uWet); rough=mix(clamp(mix(b.b,d.b,k)+.12,.6,1.),.42,uWet*.7);
+    if(hi) N=relief(N,p,(mix(b.rg,d.rg,k)*2.-1.)*mix(2.4,3.2,k)*(1.-far));      // from afar a repeating picture shows its repeats
   } else if(id==26){                               // rock: weathered beds that tilt a little, broken by joints, with stains running down and lichen on the ledges
     vec3 an=pow(abs(N),vec3(6.)); an/=an.x+an.y+an.z; vec2 h=vec2(ns(vP.xz*.013),ns(vP.zy*.017+.4))-.5; float bed=vP.y+dot(vP.xz,vec2(.07,-.05))+h.x*3.5+h.y*1.5,along=vP.x*.75-vP.z*.66,b1=floor(bed/1.35+.35*h.y),s1=h11(b1*1.7+3.),fy=fract(bed/1.35+.35*h.y);
     float g=an.x*texture(uNoise,vP.zy*.75).b+an.y*texture(uNoise,vP.xz*.75).b+an.z*texture(uNoise,vP.xy*.75).b,m=an.x*ns(vP.zy*vec2(.11,.17))+an.y*ns(vP.xz*.12)+an.z*ns(vP.xy*vec2(.11,.17)),f=an.x*ns(vP.zy*vec2(.62,.85)+.3)+an.y*ns(vP.xz*.66+.3)+an.z*ns(vP.xy*vec2(.62,.85)+.3); float wd=2.2+3.*h11(b1+9.),jx=along/wd+s1*7.+(m-.5)*.5,jt=smoothstep(.030+fg*.3,.0,abs(fract(jx)-.5)*step(.35,h21(vec2(floor(jx+.5),b1)))+.0)*(1.-an.y),lb=smoothstep(.10,.0,min(fy,1.-fy)*1.35)*(1.-an.y),blk=h21(vec2(floor(jx+.5),b1+5.));
     alb=desat(alb,.75)*(.62+.42*m+.34*f)*(.78+.44*g)*mix(.86,1.12,blk*.7+.3*s1)*mix(vec3(1.04,.99,.94),vec3(.96,1.,1.04),s1); alb*=1.-.50*jt; alb*=1.-.22*lb; float run=ns(vec2(along*.42,vP.y*.021)); alb*=mix(1.,.66,smoothstep(.52,.78,run)*(1.-an.y)); alb=mix(alb,vec3(.17,.17,.115)*(.6+.8*g),smoothstep(.50,.74,f*.45+m*.35+.32*(N.y-.25))*.55); alb=mix(alb,vec3(.16,.135,.095)*(.6+.8*f),smoothstep(.70,.95,N.y)*.55); alb*=mix(1.,.6,uWet); rough=mix(.90,.45,uWet*.8);
     if(hi) N=bump(N,(m*1.3+f*.9+g*.25+blk*.5)*(1.-smoothstep(.12,.9,fg))-jt*.5-lb*.45,.085*(1.-smoothstep(.15,1.2,fg)));
+    { vec2 t=an.y>max(an.x,an.z)?vP.xz:an.x>an.z?vP.zy:vP.xy; vec4 a,b; laid(t/2.6,56.,a,b); alb*=mix(1.,lum(pow(a.rgb,vec3(2.2)))*5.,.75)*mix(.7,1.,b.a); if(hi&&an.y>max(an.x,an.z)) N=relief(N,t,(b.rg*2.-1.)*2.2); }      // the grain of real sandstone
   }
 #endif
 
@@ -1132,7 +1141,7 @@ void main(){
       frost=max(frost,smoothstep(.034,.004,r)*(.45+.45*ns(d*320.))); }
     alpha=clamp(max(c,frost),0.,1.)*.92; if(alpha<.03) discard; alb=vec3(.60,.65,.64); emi=vec3(0.); rough=.30; spec=.08; if(dot(N,V)<0.) N=-N;
   } else if(id==6){                                       // printed signage
-    vec4 t=texture(uAtlas,vec3(fract(uv.x),uv.y,floor(uv.x))); alpha=t.a; if(alpha<.35) discard; alb=desat(t.rgb,.90)*vC.rgb*.90; emi=alb*em*(1.+uNight*3.*smoothstep(.18,.6,lum(alb))); if(em>1.8*uGain) emi*=1.+2.2*uNight;      // neon
+    vec4 t=texture(uAtlas,vec3(fract(uv.x),uv.y,floor(uv.x))); alpha=t.a; if(alpha<.35) discard; alb=desat(t.rgb,.90)*vC.rgb*.90; emi=alb*em*(1.+uNight*3.*smoothstep(.18,.6,lum(alb))); if(em>1.8*uGain) emi*=1.+2.2*uNight; gRetro=((vId>>8)&255)==2?26.:0.;      // neon
     alb*=.80+.3*ns(vP.xz*.4+vP.y*.3); if(par>.5) alpha=1.; if(rough<.68&&dot(vN.xyz,V)<0.){ alb=vec3(.115,.118,.122)*(.7+.6*ns(vP.xz*.9+vP.y*1.7)); emi=vec3(0.); } rough=.55;      // from behind: plain sheet metal; cloth (rough) shows through
   } else if(id==12){                               // foliage: cards cut out by a picture of twigs, lit as one soft crown
     vec2 dx=dFdx(uv),dy=dFdy(uv); float lay=leafLayer(par,length(dFdx(vP))/max(length(dx),1e-7)); vec4 t=textureGrad(uLeaf,vec3(leafUV(uv,par),lay),dx,dy); float thin=min(smoothstep(.55,1.25,dist),smoothstep(.13,.30,dot(Ng,V))); alpha=clamp((t.a-mix(1.02,.5,thin))/max(fwidth(t.a),.02)+.5,0.,1.); if(alpha<.02||thin<.01) discard;      // right before the eye every leaf shrinks into its middle, and so do cards seen from their edge: no dots
@@ -1458,7 +1467,7 @@ void main(){
 #ifndef LOW
 #if defined(P_BASE)||defined(P_WALL)||defined(P_LAND)
   // ---- fine grain: a normal and roughness map for every kind of surface that has no photograph of its own (Renderer::makeGrain)
-  if(dist<26.){ vec3 gr=GRAIN(id); if(id==0&&abs(par-.44)<.01) gr.yz=vec2(2.6,.09); /* indoors a wall is painted, not cast */ if(id==0&&((vId>>8)&255)==5) gr.yz=vec2(6.5,.20); /* moulded trim of a car */ if(gr.z>0.){ vec2 t=uv;
+  if(dist<26.&&!(id==26&&((vId>>8)&255)==1)){ vec3 gr=GRAIN(id); if(id==0&&abs(par-.44)<.01) gr.yz=vec2(2.6,.09); /* indoors a wall is painted, not cast */ if(id==0&&((vId>>8)&255)==5) gr.yz=vec2(6.5,.20); /* moulded trim of a car */ if(gr.z>0.){ vec2 t=uv;
 #ifdef P_LAND
     vec3 an=abs(Ng); t=an.y>max(an.x,an.z)?vP.xz:an.x>an.z?vP.zy:vP.xy;
 #endif
@@ -1694,12 +1703,12 @@ out vec4 o; uniform sampler2DMS uDepth; uniform mat4 uP; void main(){ o=vec4(uP[
 // Reflections on wet streets and water: follows the mirrored ray through the picture itself, half size. What it cannot find there comes from the sky and the
 // stand-in canyon.
 static const char *FS_SSR = R"GLSL(
-in vec2 q; out vec4 o; uniform sampler2D uTex,uZ; uniform mat4 uVP; uniform vec3 uRight,uUp,uFwd;
+in vec2 q; out vec4 o; uniform sampler2D uTex,uZ; uniform mat4 uVP; uniform vec3 uRight,uUp,uFwd; uniform float uStir;
 vec3 at(vec2 u,float z){ return uCam+(uFwd+uRight*(u.x*2.-1.)+uUp*(u.y*2.-1.))*z; }
-void main(){ float m=textureLod(uTex,q,0.).a; if(m<.004){ o=vec4(0.); return; } float z=texelFetch(uZ,ivec2(gl_FragCoord.xy),0).r; vec3 p=at(q,z),V=normalize(uCam-p); float d=length(uCam-p); ivec2 t4=ivec2(gl_FragCoord.xy)&3; int b4=(t4.x^t4.y)&1,c4=t4.y&1,d4=((t4.x^t4.y)>>1)&1,e4=t4.y>>1; vec2 r=(vec2(b4*8+c4*4+d4*2+e4,e4*8+d4*4+c4*2+b4)+h21(gl_FragCoord.xy+7.))/16.;      // sixteen directions in every 4 x 4 pixels, which the pass that adds the reflections averages
+void main(){ float m=textureLod(uTex,q,0.).a; if(m<.004){ o=vec4(0.); return; } float z=texelFetch(uZ,ivec2(gl_FragCoord.xy),0).r; vec3 p=at(q,z),V=normalize(uCam-p); float d=length(uCam-p); ivec2 t4=ivec2(gl_FragCoord.xy)&3; int b4=(t4.x^t4.y)&1,c4=t4.y&1,d4=((t4.x^t4.y)>>1)&1,e4=t4.y>>1; vec2 r=(vec2(b4*8+c4*4+d4*2+e4,e4*8+d4*4+c4*2+b4)+h21(gl_FragCoord.xy+7.))/16.; r=fract(r+vec2(.7549,.5698)*uStir);      // sixteen directions in every 4 x 4 pixels, which the pass that adds the reflections averages; others in the next picture, which smoothing over time averages
   vec3 n; float rg,pud=0.;
   if(p.y<-1.2){ vec4 w=river(p.xz,.55+.25*uRain); n=normalize(vec3(-w.x,1.,-w.y)); rg=sqrt(w.z)*.8; }      // open water
-  else { vec3 k=pools(p.xz); pud=k.y; float g=nsl(p.xz*1.7,0.); vec2 b=(vec2(texture(uNoise,p.xz*2.3).b,texture(uNoise,p.zx*2.3+.4).b)-.5)*.14*(1.-k.y)/(1.+d*.05); if(uRain>.02) b+=(dropRings(p.xz,.42,1.7)*.055+dropRings(p.xz,.23,2.3)*.030)*uRain*k.y/(1.+d*.11); n=normalize(vec3(b.x,1.,b.y)); rg=mix(mix(.18,.085+.04*g,min(k.x*1.6,1.)),.0025,k.y); }
+  else { vec3 k=pools(p.xz); pud=k.y; float g=nsl(p.xz*1.7,0.); vec2 b=(vec2(texture(uNoise,p.xz*2.3).b,texture(uNoise,p.zx*2.3+.4).b)-.5)*.14*(1.-smoothstep(0.,.55,k.y))/(1.+d*.05); if(uRain>.02) b+=(dropRings(p.xz,.42,1.7)*.055+dropRings(p.xz,.23,2.3)*.030)*uRain*k.y/(1.+d*.11); n=normalize(vec3(b.x,1.,b.y)); rg=mix(mix(.18,.085+.04*g,min(k.x*1.6,1.)),.0025,k.y); }
   vec3 f=normalize(vec3(-V.x,0.,-V.z)+1e-5); n=normalize(n+f*(r.x-.5)*rg*1.2+cross(f,vec3(0,1,0))*(r.y-.5)*rg*.22);                   // roughness smears along the line of sight, which is what draws lamps out into long streaks
   vec3 R=reflect(-V,n); if(R.y<.01) R=normalize(vec3(R.x,.01,R.z)); vec3 c=envAt(R,mix(.12,.03,pud),p.y+1.)*mix(vec3(1.),vec3(.78,.88,1.18),uNight*uWet); float t=.12+z*.012,s0=0.,L=0.; bool hit=false,hid=false; float grow=1.24+.06*r.x;
   for(int i=0;i<26;i++){ vec3 w=p+R*t; vec4 h=uVP*vec4(w,1.); if(h.w<.1) break; vec2 u=h.xy/h.w*.5+.5; if(min(u.x,u.y)<0.||max(u.x,u.y)>1.) break; float zz=textureLod(uZ,u,0.).r,dz=h.w-zz; if(dz>0.&&dz<.6+(t-s0)*1.5){ hit=true; L=t; break; } hid=hid||dz>0.; s0=t; t=t*grow+.10; if(t>900.) break; }
@@ -1713,12 +1722,12 @@ in vec2 q; out vec4 o; uniform sampler2D uTex,uSsr,uZ; void main(){
   discard;
 #endif
   float m=textureLod(uTex,q,0.).a; if(m<.004) discard; ivec2 sz=textureSize(uSsr,0),top=sz-1,ip=clamp(ivec2(q*vec2(sz)),ivec2(0),top); float z=texture(uZ,q).r; vec4 c0=texelFetch(uSsr,ip,0);
-  if(c0.a>1.5){      // mirror puddle: tight razor-sharp reflection with zero 4x4 blur
-    vec4 s=vec4(0.); vec2 f=fract(q*vec2(sz)-.5); ivec2 b=clamp(ivec2(floor(q*vec2(sz)-.5)),ivec2(0),top);
-    for(int y=0;y<=1;y++)for(int x=0;x<=1;x++){ ivec2 p=clamp(b+ivec2(x,y),ivec2(0),top); vec4 t=texelFetch(uSsr,p,0); float ta=t.a-2.*step(1.5,t.a); float bw=(x==0?1.-f.x:f.x)*(y==0?1.-f.y:f.y); float k=step(.004,ta)*bw/(1.+abs(texelFetch(uZ,p,0).r-z)*.6); s+=vec4(t.rgb,ta)*k; }
-    o=vec4(s.rgb/max(s.a,1e-4)*m,0.); return;
-  }
-  vec4 s=vec4(0.); for(int y=-1;y<=2;y++)for(int x=-1;x<=2;x++){ ivec2 p=clamp(ip+ivec2(x,y),ivec2(0),top); vec4 t=texelFetch(uSsr,p,0); float ta=t.a-2.*step(1.5,t.a); float k=step(.004,ta)*(1.-.65*step(1.5,t.a))/((1.+abs(texelFetch(uZ,p,0).r-z)*.6)*(1.+lum(t.rgb)*uExp*.30)); s+=vec4(t.rgb,ta)*k; } o=vec4(s.rgb/max(s.a,1e-4)*m,0.); }
+  // Sixteen neighbours, weighted by how far they are from this very point: A mirror (puddle) gets a narrow tent; on wet asphalt all
+  // sixteen count alike, for they hold the sixteen directions of one pattern. The brighter a sample, the less it counts, or single hits on a lamp stand there as dots.
+  bool mirror=c0.a>1.5; vec4 s=vec4(0.); vec2 at_=q*vec2(sz)-.5,f=fract(at_); ivec2 b=ivec2(floor(at_));
+  for(int y=-1;y<=2;y++)for(int x=-1;x<=2;x++){ ivec2 p=clamp((mirror?b:ip)+ivec2(x,y),ivec2(0),top); vec2 w=mirror?max(1.-abs(vec2(x,y)-f)*.55,0.):vec2(1.); if(mirror) w*=w; vec4 t=texelFetch(uSsr,p,0); float pud=step(1.5,t.a),ta=t.a-2.*pud;
+    float k=step(.004,ta)*w.x*w.y*(mirror?mix(.35,1.,pud):1.-.65*pud)/((1.+abs(texelFetch(uZ,p,0).r-z)*.6)*(1.+lum(t.rgb)*uExp*(mirror?.9:.30))); s+=vec4(t.rgb,ta)*k; }
+  o=vec4(s.rgb/max(s.a,1e-4)*m,0.); }
 )GLSL";
 // Light scattered by the air between the eye and what it sees, half size: halos around lamps and the beams of headlights. uL: place and beam (cosine of its
 // half angle, 0 all round), colour, direction of each of the strongest lights in view.
@@ -4522,6 +4531,7 @@ struct Renderer {
       full(ssrT);
       common(ssr, v.eye, (float)ssrT.w, (float)ssrT.h);
       ssr.m("uVP", VP);
+      ssr.f("uStir", smooth_ ? tick % 8 : 0);
       rays(ssr);
       tri();
       glBindFramebuffer(GL_FRAMEBUFFER, hdr.fb);

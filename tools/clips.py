@@ -3,6 +3,7 @@
 Every clip is cut to N even samples; a walk is one cycle on the spot, 0 when the left ankle is furthest ahead."""
 import json, math, os, re, struct, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); R = sys.argv[1]
+WAYS = ('walk', 'walk-female', 'walk-formal', 'walk-relaxed', 'walk-happy', 'walk-large', 'drunk-walk')
 WANT = (('walk-injured', 'hurt', 32, True),)   # file, name, samples, is it a cycle
 t = open(os.path.join(ROOT, 'tools/gaits.py')).read(); exec(t[t.index('def qm('):t.index('def fk(')])
 t = open(os.path.join(ROOT, 'tools/takes.py')).read(); exec(t[t.index('f3 = '):t.index('with open(')])
@@ -96,4 +97,18 @@ with open(os.path.join(ROOT, 'src/clip_data.h'), 'w') as f:
             min(r[20] for r in rows), max(r[20] for r in rows), min(r[38] for r in rows), max(r[38] for r in rows), min(min(r[19], r[37]) for r in rows), max(max(r[19], r[37]) for r in rows)))
         print('  spine', [round(x, 2) for x in rows[0][12:15]], 'hands', [round(x, 2) for x in rows[0][30:33]], [round(x, 2) for x in rows[0][48:51]])
         f.write('static const int %sN = %d;\nstatic const float %s_[%d][takes::ROW] = {\n' % (name, n, name, n) + ',\n'.join('{'+', '.join(map(num, r))+'}' for r in rows) + '};\n')
-    f.write('}  // namespace clips\n')
+    # Ways to walk: the feet stay those of gait_data.h, which are planted; the body above them comes from here.
+    g = open(os.path.join(ROOT, 'src/gait_data.h')).read(); nums = lambda s: [float(x) for x in re.findall(r'-?\d+\.?\d*(?=f)', s)]
+    ft = nums(g[g.index('float foot['):])[:32*12]; duty = nums(g[g.index('CONTACT[4]'):g.index('\n', g.index('CONTACT[4]'))])[0]*4.75/math.tau; own = nums(g[g.index('float body['):])[:32*24]
+    def footz(c): c %= 1; x = c/duty*16 if c < duty else 16+(c-duty)/(1-duty)*16; i = int(x) % 32; return ft[12*i+2]+(ft[12*((i+1) % 32)+2]-ft[12*i+2])*(x-int(x))
+    def beat(z): return math.atan2(sum(v*math.sin(math.tau*i/len(z)) for i, v in enumerate(z)), sum(v*math.cos(math.tau*i/len(z)) for i, v in enumerate(z)))/math.tau
+    want = beat([footz(i/64)-footz(i/64+.5) for i in range(64)]); mean = [sum(own[24*i+k] for i in range(32))/32 for k in range(3)]
+    f.write('// pelvis, up, hipR, shR, spine, look, right hand and elbow, left hand and elbow; right foot down at 0\nstatic const int WAYS = %d;\nstatic const float way_[WAYS][32][30] = {\n' % len(WAYS))
+    for k, file in enumerate(WAYS):
+        N, ch = load(os.path.join(R, file+'.glb')); T = max(c[0][-1] for c in ch.values()); full = lambda u: row(*fk(N, ch, T*(u % 1)))
+        rows = [full(i/64) for i in range(64)]; off = beat([r[38]-r[20] for r in rows])-want
+        rows = [full(i/32+off) for i in range(32)]; m = [sum(r[a] for r in rows)/32 for a in range(3)]
+        for r in rows: r[0] -= m[0]; r[1] += mean[1]-m[1]; r[2] += mean[2]-m[2]
+        print('way', k, file, 'shift %.2f' % off, 'bob %.3f' % (max(r[1] for r in rows)-min(r[1] for r in rows)), 'sway %.3f' % (max(r[0] for r in rows)-min(r[0] for r in rows)))
+        f.write('{' + ',\n'.join('{'+', '.join(map(num, r[:18]+r[48:54]+r[30:36]))+'}' for r in rows) + '}%s  // %s\n' % (',' if k+1 < len(WAYS) else '', file))
+    f.write('};\n}  // namespace clips\n')

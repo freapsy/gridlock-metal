@@ -3,6 +3,7 @@
 static std::atomic<bool> gBlock{false};
 static bool apart() { return gWar || gBlock; }  // a map of its own: no missions, no police, nothing of it is saved
 static void blockShot(int solid, vec3 at, vec3 d, float dmg);
+static void blockThrough(vec3 o, vec3 d, float t, float dmg);
 static bool blockPane(int solid, vec3 at, vec3 v);
 namespace Hamlet {
 static const float CX = -1676, CZ = 985, HX = 82, HZ = 66;           // the clearing

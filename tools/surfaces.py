@@ -14,8 +14,13 @@ def write(out, i, rgb, a):
 def fine(nor, arm):  # a normal map with green up -> ours, with green down
     n = nor * 2 - 1; n[..., 1] *= -1; n /= np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-6)
     return np.dstack([n[..., :2] * .5 + .5, arm[..., 1]]), arm[..., 0]
+def even(x, waves=9):  # EVEN=1, for loose ground: takes out patches wider than a ninth of the picture, whose repeats show from afar. The pictures tile, so does this
+    f = np.fft.fftfreq(S) * S; g = np.exp(-(f[:, None] ** 2 + f[None] ** 2) / (2 * (waves / 2) ** 2))
+    return np.dstack([np.fft.ifft2(np.fft.fft2(x[..., k]) * g).real for k in range(x.shape[2])]).astype(np.float32)
 def surface(folder, out, i, name):
     f = f'{folder}/{name}/'; c = pic(f + 'Diffuse.jpg') ** 2.2; m = c.mean((0, 1)); arm = pic(f + 'arm.jpg') if os.path.exists(f + 'arm.jpg') else np.full((S, S, 3), (1, .85, 0), np.float32)
-    write(out, i, np.clip(c / m * .2, 0, 1) ** (1 / 2.2), arm[..., 2]); write(out, i + 1, *fine(pic(f + 'nor_gl.jpg'), arm)); print('fine', i, name, 'mean', m.round(3), 'rough %.2f' % arm[..., 1].mean(), 'shade %.2f' % arm[..., 0].mean(), flush=True)
+    n = pic(f + 'nor_gl.jpg')
+    if os.getenv('EVEN'): c = c / np.maximum(even(c), .02) * m; n[..., :2] -= even(n[..., :2]) - .5
+    write(out, i, np.clip(c / m * .2, 0, 1) ** (1 / 2.2), arm[..., 2]); write(out, i + 1, *fine(n, arm)); print('fine', i, name, 'mean', m.round(3), 'rough %.2f' % arm[..., 1].mean(), 'shade %.2f' % arm[..., 0].mean(), flush=True)
 if __name__ == '__main__':
     for k, name in enumerate(sys.argv[4:]): surface(sys.argv[1], sys.argv[2], int(sys.argv[3]) + 2 * k, name)

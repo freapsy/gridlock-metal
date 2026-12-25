@@ -489,6 +489,34 @@ int main(int argc, char **argv) {
     game.in = Input();
     return 0;
   }
+  if (only == "ways") {  // the seven recorded ways to walk, abreast: from the front quarter (0-3) and from the side (4-7), a quarter of a stride apart
+    shot("ways", 1.9f, .34f, 15, 8);
+    for (int i = 7; i < NPC_N; i++) life.npc[i].on = false;
+    const vec3 F = yawDir(0), R_ = cross(F, vec3{0, 1, 0});
+    for (int f = 0; f < 8; f++) {
+      for (int i = 0; i < 7; i++) {
+        auto &q = life.npc[i];
+        q.on = true, q.p = hero.p + F * (f < 4 ? 4.f : 1.f + i * 1.05f) + R_ * (f < 4 ? (i - 3.5f) * .85f : 0), q.yaw = 0, q.home = q.p;
+      }
+      step(1);
+      for (int i = 0; i < 7; i++) {
+        auto &o = game.shown.npc[i];
+        o.pose = PK_NONE, o.p = life.npc[i].p, o.look = life.npc[i].lk, o.yaw = 0, o.speed = 1.35f, o.phase = (f % 4) * TAU / 4, o.react = o.cheer = 0;
+        Look &l = life.npc[i].look;
+        l.hold = l.bag = l.hatT = 0, l.topT = i == 2 ? 4 : 0, l.fem = i == 1, l.skirt = false, l.bulk = i == 5 ? 1.2f : 1, l.belly = 0;
+        o.look = life.npc[i].lk = gWardrobe.put(l);
+        static const int id[7] = {3, 0, 1, 0, 13, 0, 6};
+        o.id = id[i];
+        if (wayFor(l, o.id) != i) printf("FAIL  walker %d goes way %d\n", i, wayFor(l, o.id));
+      }
+      View v;
+      v.at = hero.p + F * (f < 4 ? 4.f : 4.7f) + vec3{0, .95f, 0}, v.eye = v.at + (f < 4 ? F * 5.6f + R_ * 1.f : R_ * -6.2f) + vec3{0, .35f, 0}, v.fov = .8f;
+      viewmodel.up = 0, fps.inside = false;
+      for (int k = 0; k < 10; k++) game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+      png(dir + "/ways" + std::to_string(f) + ".png");
+    }
+    return 0;
+  }
   if (only == "strafe") {  // pistol up, stepping right (s), back (b), and back to the right (d): eight moments of a cycle, seen from the front
     for (int i = 0; i < NPC_N; i++) life.npc[i].on = false;
     R.shutter = 0, fps.on = false, gEnv.hour = 15, hero.weapon = WP_PISTOL;

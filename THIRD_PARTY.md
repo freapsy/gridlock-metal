@@ -186,3 +186,7 @@ SOFTWARE.
 ## Jolt Physics 5.7.0
 
 https://github.com/jrouwe/JoltPhysics, MIT, Copyright 2021 Jorrit Rouwe. Unchanged source in `third_party/jolt` (licence text there); used by `src/rubble.cpp` for loose pieces of houses.
+
+## Poly Haven (CC0)
+
+Photographed surfaces behind `assets/fine_*` (see `tools/surfaces.py`), among them `gravelly_sand`, `dry_ground_rocks` and `sandstone_cracks` for sand, dry earth and rock. https://polyhaven.com, CC0 1.0, no attribution required.

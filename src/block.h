@@ -311,7 +311,12 @@ struct BlockTown {
         for (int i = 0; i < 4 + q.w; i++) loose(8, c + r.dir() * e * .8f, turn, {i & 1 ? e.y * r.r(.5f, .9f) : r.r(.25f, .45f), .03f, .035f}, 3, part(1.4f), spin(1.4f), {.78f, .75f, .68f});
         break;
       case DOOR:
-        for (int i = 0; i < 3; i++) loose(7, c + vec3{0, (i - 1) * .6f, 0}, turn, {.42f, .02f, .28f}, 9, part(1), spin(1), {.30f, .20f, .13f});
+        for (Leaf &l : leaf)
+          if (l.on && l.home == n && l.k == (int)(&q - home[n].p.data())) {
+            const vec3 push = v * 26.f;
+            rubbleUnhinge(l.slot()), rubbleTap(l.slot(), &l.c.x, &push.x);
+            if (len(v) > 7) planks(l, v);
+          }
         break;
       case FLOOR:
       case ROOF:
@@ -319,6 +324,64 @@ struct BlockTown {
         for (int i = 0; i < 2; i++) loose(9, c + vec3{0, -.04f, (i - .5f) * .45f}, turn, {.44f, .09f, .025f}, 11, part(.8f), spin(.6f), {.60f, .45f, .28f});
         loose(6, c - vec3{0, .1f, 0}, turn, {.3f, .014f, .25f}, 5, part(1), spin(1), pl);
         if (r.chance(.6f)) dust(c, v * .12f, r.r(.7f, 1.2f), {.70f, .66f, .60f});
+    }
+  }
+  // ---- doors: a leaf on a hinge that swings, is shot to splinters and comes off ----
+  struct Leaf {
+    bool on = true, torn = false;  // torn: only the lower half is left
+    int home, k, at;               // at: its number
+    float hp = 1;
+    vec3 c, v, w, tint;
+    quat q;
+    std::vector<vec3> hole;        // where rounds went through, from its middle
+    int slot() const { return BITS + at; }
+  };
+  static constexpr float LEAFW = .39f, LEAFH = 1.02f;  // half of it
+  std::vector<Leaf> leaf;
+  GpuMesh leafMesh, tornMesh;
+  void hang(int n, int k) {
+    const Piece &q = home[n].p[k];
+    const vec3 al = along(q.part), o = outward(q.part), U_{0, 1, 0}, at = mid(n, q) - al * (q.w * Hamlet::U * .5f - .06f) - vec3{0, q.h * Hamlet::V * .5f - .02f, 0};
+    const int way = dot(cross(U_, al), -o) > 0 ? 1 : -1;  // it opens inwards
+    Rng g(n * 17 + k);
+    const float open = (g.chance(.45f) ? g.r(1.1f, 1.5f) : g.r(0, .12f)) * way;
+    static const vec3 TINT[4] = {{1, 1, 1}, {4.2f, .42f, .5f}, {1.7f, .9f, 2.2f}, {3.4f, 1.2f, .9f}};
+    Leaf l;
+    l.home = n, l.k = k, l.at = (int)leaf.size(), l.tint = TINT[g.i(4)];
+    l.q = qaxis(U_, atan2f(-al.z, al.x) + open), l.c = at + qrot(l.q, {LEAFW, LEAFH, 0});
+    const vec3 h{LEAFW, LEAFH - .02f, .024f}, zero{0, 0, 0}, now = qrot(l.q, {1, 0, 0});
+    rubbleBit(l.slot(), &l.c.x, &l.q.x, &h.x, 26, &zero.x, &zero.x);
+    rubbleHinge(l.slot(), &at.x, &al.x, &now.x, way);
+    leaf.push_back(l);
+  }
+  void planks(Leaf &l, vec3 v) {  // what a blast makes of it
+    l.on = false, rubbleDrop(l.slot());
+    for (int i = 0; i < 5; i++) loose(i < 3 ? 7 : 9, l.c + qrot(l.q, {r.r(-.2f, .2f), (i - 2) * .38f, 0}), l.q, {i < 3 ? .34f : .30f, .02f, .10f}, 4, v * r.r(.6f, 1.2f) + r.dir() * 1.5f, r.dir() * 7, vec3{.10f, .15f, .11f} * l.tint);
+    splinters(l.c, v, 14);
+  }
+  void splinters(vec3 at, vec3 v, int n) {
+    for (int i = 0; i < n; i++) loose(9, at + r.dir() * .12f, qaxis(norm(r.dir()), r.r(0, 3)), {r.r(.03f, .11f), .006f, .008f}, .2f, v * r.r(.2f, .8f) + r.dir() * 1.6f, r.dir() * 14, {.58f, .42f, .25f});
+  }
+  void hurtLeaf(Leaf &l, float hurt, vec3 at, vec3 v) {
+    l.hp -= hurt;
+    if (l.hp <= 0) planks(l, v);
+    else if (l.hp < .5f && !l.torn) l.torn = true, l.hole.clear(), splinters(l.c + vec3{0, .5f, 0}, v, 22), noiseAt(SX_CRASH, at, .35f, 1.5f);
+  }
+  // A round goes through every leaf in its way, gives it a push and leaves a hole. It loses nothing worth counting in 45 mm of wood.
+  void through(vec3 o, vec3 d, float t, float dmg) {
+    if (!gBlock) return;
+    for (Leaf &l : leaf) {
+      if (!l.on || len(l.c - o) > t + 2) continue;
+      const vec3 a = qrot(qconj(l.q), o - l.c), b = qrot(qconj(l.q), d);
+      if (fabsf(b.z) < 1e-4f) continue;
+      const float s = -a.z / b.z;
+      const vec3 p = a + b * s;
+      if (s < 0 || s > t || fabsf(p.x) > LEAFW || fabsf(p.y) > LEAFH || (l.torn && p.y > .25f)) continue;
+      const vec3 at = o + d * s, push = d * (6 + 14 * dmg);
+      rubbleTap(l.slot(), &at.x, &push.x);
+      if (l.hole.size() < 24) l.hole.push_back(p);
+      splinters(at + d * .05f, d * 5, 3), dustLeft = std::max(dustLeft, 3);
+      hurtLeaf(l, dmg * .28f, at, d * 3);
     }
   }
   void glass(int n, Piece &q, vec3 v) {
@@ -331,6 +394,7 @@ struct BlockTown {
   }
   void solids() {  // everything the rubble can lie on
     rubbleReset(Hamlet::CX, NJ_Y + .02f, Hamlet::CZ, Hamlet::HX, Hamlet::HZ);
+    leaf.clear();
     for (int n = 0; n < Hamlet::HOUSES; n++) {
       const Hamlet::House &h = Hamlet::HOUSE[n];
       const vec3 e{h.nx * Hamlet::U * .5f, (Hamlet::BASE - NJ_Y) * .5f + .25f, h.nz * Hamlet::U * .5f}, o = Hamlet::origin(h), c{o.x + e.x, Hamlet::BASE - e.y, o.z + e.z};
@@ -338,6 +402,7 @@ struct BlockTown {
       for (size_t k = 0; k < home[n].p.size(); k++) {
         const Piece &q = home[n].p[k];
         if (q.gone || q.open) continue;
+        if (q.k == DOOR) { hang(n, (int)k); continue; }
         const vec3 m = mid(n, q), d = half(q);
         rubbleWall(n, (int)k, &m.x, &d.x);
       }
@@ -366,6 +431,8 @@ struct BlockTown {
       q.hp -= hit[i].mass * hit[i].speed * .0011f;
       if (q.hp < 0) q.due = gTime + .02f, q.kick = {0, -hit[i].speed * .4f, 0}, home[hit[i].home].shaken = true;
     }
+    for (Leaf &l : leaf)
+      if (l.on) rubbleRead(l.slot(), &l.c.x, &l.q.x, &l.v.x, &l.w.x);
     live = 0;
     for (int k = 0; k < BITS; k++) {
       Bit &b = bit[k];
@@ -663,6 +730,12 @@ struct BlockTown {
         if (t.mesh != STAIR && d < R * 1.1f && (t.mesh == PORCH || t.mesh == PICKET || W.ray(at, e / std::max(d, .01f), d) > d - 1.1f)) smash(t, e / std::max(d, .3f) * std::min(12.f, power * 26 / (1 + d * d) + 2));
       }
     for (const Hit &o : out) release(o.n, o.k, o.v);
+    for (Leaf &l : leaf)
+      if (l.on) {
+        const vec3 e = l.c - at;
+        const float d = std::max(len(e), .2f), push = power * 5.2f / (.55f + d * d);
+        if (push > .22f && W.ray(at, e / d, d) > d - 1.3f) hurtLeaf(l, push * .75f, l.c, e / d * std::min(12.f, 3 + 5 * push));
+      }
     rubblePush(&at.x, R, 7 * power);
     if (out.size() > 6) cloud(at + vec3{0, .8f, 0}, 2.2f + std::min(3.f, out.size() * .02f));
     if (!out.empty()) player.shake = std::max(player.shake, .4f);
@@ -904,10 +977,7 @@ struct BlockTown {
       bar(x0 - .10f, x1 + .10f, y1, y1 + .20f, -.035f, .02f);
       m.st = S((q.k == DOOR ? rgb(0x3a2a20) : h.shop && q.w > 2 ? rgb(0x2c3a34) : rgb(0xd9d3c4)), M_WOOD, .7f);
       bar(x0, x0 + f, y0, y1, .07f, .17f), bar(x1 - f, x1, y0, y1, .07f, .17f), bar(x0, x1, y1 - f, y1, .07f, .17f);
-      if (q.k == DOOR) {  // it stands open
-        const vec3 A = P(x0 + .05f, y0, t), dir = -out * .76f, th = al * .045f;
-        const vec3 lo = A, hi = A + dir + th + vec3{0, y1 - y0 - f, 0};
-        m.bbox({std::min(lo.x, hi.x), lo.y, std::min(lo.z, hi.z)}, {std::max(lo.x, hi.x), hi.y, std::max(lo.z, hi.z)});
+      if (q.k == DOOR) {  // its leaf hangs on a hinge: see leaves
         continue;
       }
       bar(x0, x1, y0 + .02f, y0 + .02f + f, .07f, .17f);
@@ -1053,6 +1123,12 @@ struct BlockTown {
   }
   void shapes() {
     if (shape[0].n) return;
+    for (int k = 0; k < 2; k++) {
+      Mesh o;
+      MB m(&o);
+      k ? dsDoorSplintered(m, 3) : dsHouseDoor(m);
+      (k ? tornMesh : leafMesh).upload(o);
+    }
     for (int k = 0; k < GOODS; k++) {
       Mesh o;
       MB m(&o);
@@ -1123,6 +1199,21 @@ struct BlockTown {
         if (home[n].g[k].n) R.inst(&home[n].g[k], X, {1, 1, 1, 1});
       }
     }
+    for (const Leaf &l : leaf) {
+      if (!l.on || len(l.c - v.eye) > 120) continue;
+      const mat4 X = mTrans(l.c) * mQuat(l.q) * mTrans({-LEAFW, -LEAFH, 0});
+      mat4 Y = l.torn ? X * mYaw(PI * -.5f) : X;
+      const int wide = l.torn ? 8 : 0;  // the leaf runs along z in one mesh, along x in the other
+      for (int i = 0; i < 3; i++) Y.m[wide + i] *= .85f;
+      R.inst(l.torn ? &tornMesh : &leafMesh, Y, {l.tint.x, l.tint.y, l.tint.z, 1});
+      if (len(l.c - v.eye) < 30)
+        for (const vec3 &h : l.hole) {
+          mat4 H = mTrans(l.c) * mQuat(l.q) * mTrans({h.x, h.y, 0});
+          const vec3 s{.011f, .012f, .0255f};
+          for (int i = 0; i < 3; i++) H.m[i] *= s.x, H.m[4 + i] *= s.y, H.m[8 + i] *= s.z;
+          R.inst(&shape[7], H, {.012f, .009f, .007f, -2});
+        }
+    }
     const bool dark = gEnv.night() > .35f;
     for (const Thing &t : thing) {
       if (!t.on || len(t.p - v.eye) > 90) continue;
@@ -1191,4 +1282,5 @@ struct BlockTown {
 };
 static BlockTown block;
 static void blockShot(int solid, vec3 at, vec3 d, float dmg) { block.shot(solid, at, d, dmg); }
+static void blockThrough(vec3 o, vec3 d, float t, float dmg) { block.through(o, d, t, dmg); }
 static bool blockPane(int solid, vec3 at, vec3 v) { return block.pane(solid, at, v); }

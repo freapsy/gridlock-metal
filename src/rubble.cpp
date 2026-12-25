@@ -4,6 +4,7 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
 #include <algorithm>
@@ -50,6 +51,7 @@ struct World {
   PhysicsSystem sys;
   std::unordered_map<int, BodyID> stands, movers;
   std::vector<BodyID> bit;
+  std::unordered_map<int, Ref<HingeConstraint>> hinge;
   World() {
     sys.Init(24000, 0, 24000, 16000, broad, wide, pairs);
     sys.SetContactListener(&ears);
@@ -101,8 +103,30 @@ void rubbleGone(int home, int piece) {
   gW->stands.erase(i);
 }
 void rubbleReady() { gW->sys.OptimizeBroadPhase(); }
+void rubbleUnhinge(int slot) {
+  if (!gW) return;
+  const auto i = gW->hinge.find(slot);
+  if (i != gW->hinge.end()) gW->sys.RemoveConstraint(i->second), gW->hinge.erase(i);
+}
+bool rubbleHung(int slot) { return gW && gW->hinge.count(slot); }
+void rubbleHinge(int slot, const float at[3], const float shut[3], const float now[3], int way) {
+  if (!gW || slot >= (int)gW->bit.size()) return;
+  Body *b = gW->sys.GetBodyLockInterfaceNoLock().TryGetBody(gW->bit[slot]);
+  if (!b) return;
+  rubbleUnhinge(slot);
+  HingeConstraintSettings s;
+  s.mPoint1 = s.mPoint2 = V(at), s.mHingeAxis1 = s.mHingeAxis2 = Vec3::sAxisY(), s.mNormalAxis1 = V(shut), s.mNormalAxis2 = V(now);
+  s.mLimitsMin = way > 0 ? 0 : -1.5f, s.mLimitsMax = way > 0 ? 1.5f : 0, s.mMaxFrictionTorque = 4;
+  Ref<HingeConstraint> c = static_cast<HingeConstraint *>(s.Create(Body::sFixedToWorld, *b));
+  b->GetMotionProperties()->SetAngularDamping(1.8f);  // it swings to and fro once, not all day
+  gW->sys.AddConstraint(c), gW->hinge[slot] = c;
+}
+void rubbleTap(int slot, const float at[3], const float push[3]) {
+  if (gW && slot < (int)gW->bit.size() && !gW->bit[slot].IsInvalid()) gW->bodies().AddImpulse(gW->bit[slot], V(push), V(at));
+}
 void rubbleDrop(int slot) {
   if (!gW || slot >= (int)gW->bit.size()) return;
+  rubbleUnhinge(slot);
   remove(*gW, gW->bit[slot]);
   gW->bit[slot] = BodyID();
 }
@@ -161,6 +185,9 @@ int rubbleStep(float dt, RubbleHit *hits, int most) {
   if (!gW || dt <= 0) return 0;
   gW->ears.hits.clear();
   gW->sys.Update(dt, dt > 1 / 50.f ? 2 : 1, &gW->temp, &gW->jobs);
+  for (auto i = gW->hinge.begin(); i != gW->hinge.end();)  // 260 Ns in one step rips the screws out of the frame
+    if (i->second->GetTotalLambdaPosition().Length() > 260) gW->sys.RemoveConstraint(i->second), i = gW->hinge.erase(i);
+    else ++i;
   const int n = std::min<int>(most, (int)gW->ears.hits.size());
   std::copy_n(gW->ears.hits.begin(), n, hits);
   return n;
