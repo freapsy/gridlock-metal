@@ -371,7 +371,7 @@ struct Saves {
   }
   // Once a picture while he plays: anything worth telling is written half a second later, the rest once a minute.
   void step(float dt) {
-    if (off) return;
+    if (off || apart()) return;  // the war is no part of the story
     if (!on) start(ours);
     markT += dt;
     if (const int r = result.exchange(0)) {

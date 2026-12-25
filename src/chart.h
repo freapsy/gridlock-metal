@@ -292,6 +292,16 @@ struct Chart {
       }
     for (float x : {BR_TOWER_E, BR_TOWER_W})
       for (float s : {-1.f, 1.f}) rect(x - 5, BR_Z + s * 15 - 4, x + 5, BR_Z + s * 15 + 4, C(0xb0563a));
+    {  // the small map: meadow, pond, streets and houses
+      using namespace Hamlet;
+      rect(CX - HX, CZ - HZ, CX + HX, CZ + HZ, C(GREEN));
+      disc(CX + 45, CZ + 36, 11.5f, C(WATER), 8.5f);
+      rect(CX - HX, CZ - Hamlet::WALK, CX + HX, CZ + Hamlet::WALK, walk);
+      rect(CX + SIDE_X - 5.4f, CZ - HZ, CX + SIDE_X + 5.4f, CZ - Hamlet::WALK, walk);
+      rect(CX - HX, CZ - Hamlet::ROAD, CX + HX, CZ + Hamlet::ROAD, road);
+      rect(CX + SIDE_X - 3.6f, CZ - HZ, CX + SIDE_X + 3.6f, CZ - Hamlet::ROAD, road);
+      for (const House &h : HOUSE) rect(CX + h.x, CZ + h.z, CX + h.x + h.nx * U, CZ + h.z + h.nz * U, C(0xa8775c));
+    }
   }
   // Outlines of the great buildings, each in a warmer tone than the rows around it.
   void special(const Block &b) {
@@ -681,6 +691,8 @@ struct Chart {
   }
   // One frame of handling it. mv: held direction keys; zm: +1 in, -1 out; mouse in canvas units; press is held, click a finished press that did not drag.
   // Returns true when a sound should tick.
+  bool choose = false;  // a click picks the place to start from (3) instead of setting a pin
+  vec3 chosen;
   int steer(float dt, vec2 mv, float zm, float wheel, vec2 mouse, bool mouseMoved, bool press, bool click, bool ok) {
     openT += dt;
     flashT += dt;
@@ -710,6 +722,7 @@ struct Chart {
     look.y = z1 - z0 < 2 * hz ? (z0 + z1) * .5f : clampf(look.y, z0 + hz, z1 - hz);
     if ((click && !moved) || ok) {
       vec2 w = view().back(cur);
+      if (choose) return chosen = {w.x, 0, w.y}, 3;
       if (gDash.pinOn && len(view().to({gDash.pin.x, gDash.pin.z}) - cur) < 16) {
         gDash.pinOn = false;
         flash = "PIN REMOVED";
@@ -922,7 +935,7 @@ struct Chart {
       const char *k, *d;
     };
     for (auto &e :
-         {K{"W A S D", "Move"}, K{"Q E", "Zoom"}, K{"ENTER", gDash.pinOn && len(eye.to({gDash.pin.x, gDash.pin.z}) - cur) < 16 ? "Remove pin" : "Set a pin"},
+         {K{"W A S D", "Move"}, K{"Q E", "Zoom"}, K{"ENTER", choose ? "Start here" : gDash.pinOn && len(eye.to({gDash.pin.x, gDash.pin.z}) - cur) < 16 ? "Remove pin" : "Set a pin"},
           K{"R", "Find me"}, K{"M", "Back"}}) {
       x += ink.keys(x, y, e.k, 13) + 8;
       ink.text(FN_BODY, 16, x, y, Ink::C(Ink::PAPER), e.d);

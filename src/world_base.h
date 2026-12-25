@@ -1,3 +1,37 @@
+// Rounds the facets of what make() builds: corners that meet at less than 44 degrees share a normal, real edges stay sharp. Triangles that reach
+// outside the box lo..hi are left out: drafts have the odd part floating beside them.
+template <class F> static void soft(MB &m, F make, vec3 lo = {-99, -99, -99}, vec3 hi = {99, 99, 99}) {
+  auto &v = m.out->v;
+  auto &t = m.out->i;
+  const size_t v0 = v.size(), t0 = t.size();
+  const mat4 in = mInv(m.X);
+  make();
+  size_t w = t0;
+  for (size_t k = t0; k + 2 < t.size(); k += 3) {
+    bool ok = true;
+    for (int e = 0; e < 3; e++) {
+      const vec3 p = xform(in, v[t[k + e]].p);
+      ok = ok && p.x >= lo.x && p.y >= lo.y && p.z >= lo.z && p.x <= hi.x && p.y <= hi.y && p.z <= hi.z;
+    }
+    if (ok) t[w] = t[k], t[w + 1] = t[k + 1], t[w + 2] = t[k + 2], w += 3;
+  }
+  t.resize(w);
+  std::unordered_map<uint64_t, std::vector<uint32_t>> at;
+  auto key = [&](vec3 p) {
+    auto q = [](float f) { return (uint64_t)((int64_t)llroundf(f * 2000) & 0x1fffff); };
+    return q(p.x) | q(p.y) << 21 | q(p.z) << 42;
+  };
+  for (size_t i = v0; i < v.size(); i++) at[key(v[i].p)].push_back((uint32_t)i);
+  std::vector<vec3> n(v.size() - v0);
+  for (auto &c : at)
+    for (uint32_t i : c.second) {
+      vec3 sum{0, 0, 0};
+      for (uint32_t k : c.second)
+        if (dot(v[i].n, v[k].n) > .72f) sum = sum + v[k].n;
+      n[i - v0] = norm(sum);
+    }
+  for (size_t i = v0; i < v.size(); i++) v[i].n = n[i - v0];
+}
 // ============================================================================
 //  5. THE WORLD
 //     The city is cut into tiles. Worker threads build a tile's mesh, solids,
@@ -220,6 +254,7 @@ enum PropKind {
   PR_CART,
   PR_PLANTER,
   PR_TOLLARM,
+  PR_WTOWER,  // water tank on a roof
   PR_HSOFA,  // furniture of the hotel hall (hotel.h)
   PR_HCHAIR,
   PR_HTABLE,
@@ -257,7 +292,7 @@ static const PropDef PROPS[PR_COUNT] = {{"LAMP POST", 90, .12f, 7.2f, true}, {"S
                                         {"SIGN POST", 16, .06f, 2.6f, true}, {"SIGNAL", 120, .14f, 5, true},     {"SIGNAL", 70, .1f, 3.6f, true},
                                         {"NEWS BOX", 28, .28f, 1.1f, true},  {"NEWS BOX", 28, .28f, 1.1f, true}, {"NEWS BOX", 28, .28f, 1.1f, true},
                                         {"SCAFFOLD", 160, 1.6f, 3.5f, true}, {"NEWSSTAND", 0, 2, 2.6f, true},    {"FOOD CART", 260, 1.2f, 2.3f, true},
-                                        {"PLANTER", 90, .5f, 1.1f, true},    {"TOLL ARM", 9, 1.6f, 1.2f, true},
+                                        {"PLANTER", 90, .5f, 1.1f, true},    {"TOLL ARM", 9, 1.6f, 1.2f, true}, {"WATER TANK", 0, 1.6f, 8, true},
                                         {"SOFA", 45, .9f, .84f, true},       {"ARMCHAIR", 24, .45f, .84f, true}, {"TABLE", 16, .6f, .76f, true},
                                         {"CHAIR", 6, .24f, .9f, true},       {"POTTED PALM", 26, .36f, 1.5f, true}, {"LUGGAGE CART", 34, .5f, 1.7f, true},
                                         {"FLOOR LAMP", 5, .2f, 1.6f, true},  {"RECEPTION", 95, 1, 1.1f, true},   {"GLASS DOOR", 30, .42f, 3.2f, true},

@@ -160,6 +160,11 @@ static mat4 mQuat(quat q) {
   return r;
 }
 static mat4 mYaw(float a) { return mQuat(qaxis({0, 1, 0}, -a)); }  // local +x points along yawDir(a)
+static mat4 mScale(float k) {
+  mat4 m;
+  m.m[0] = m.m[5] = m.m[10] = k;
+  return m;
+}
 static mat4 mAt(vec3 p, float yaw = 0) { return mTrans(p) * mYaw(yaw); }
 static mat4 mPersp(float fovy, float asp, float n, float f) {
   mat4 r;

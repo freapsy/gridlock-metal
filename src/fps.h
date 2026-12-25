@@ -96,6 +96,31 @@ struct Fps {
   // hero.ammo is everything he has, as before; mag is how much of it is in the weapon. -1: he does not have it yet.
   int mag[WP_N] = {-1, -1, -1, -1, -1, -1, -1, -1};
   float reloadT = 0, reloadD = 1;
+  // ---- the telescope of the rifle ----
+  float turned = 0, power = 6;  // what the mouse wheel did since the last picture; the magnification, on its way to the chosen one
+  int glass = 0;
+  bool told = false;
+  static constexpr float POWER[3] = {6, 12, 24};
+  static bool optic(int w) { return w == WP_RIFLE || w == WP_RPG; }  // aimed through a glass
+  bool scoped() const { return active() && inside && hero.weapon == WP_RIFLE && hero.mode == PM_FOOT; }
+  // Wheel, C or the pad's cross while he looks through it. Takes those presses away from the phone and the camera.
+  void zoom(Input &in, float dt, bool aiming, bool pad) {
+    if (scoped() && aiming) {
+      if (!told) gDash.hint(pad ? "[P] Closer  [C] Wider" : "[C] or mouse wheel: zoom", 4);
+      told = true;
+      int d = turned > .4f ? 1 : turned < -.4f ? -1 : 0;
+      if (pad && in.hit[K_PHONE]) d = 1;
+      if (in.hit[K_CAM]) d = pad ? -1 : glass == 2 ? -2 : 1;
+      if (pad) in.hit[K_PHONE] = false;
+      in.hit[K_CAM] = false;
+      const int was = glass;
+      glass = std::min(2, std::max(0, glass + d));
+      if (glass != was) snd.play(SX_CLICK, .25f, 0, 1.5f), rumble(0, .25f, .03f);
+    }
+    if (!aiming) told = false;
+    turned = 0;
+    power = damp(power, POWER[glass], 14, dt);
+  }
   bool dry = false;  // the magazine was empty: the slide has to be worked too
   static constexpr int AMMO_MAX = 400;
   static int cap(int w) { return w == WP_RPG ? 1 : w == WP_MG ? 80 : w == WP_SHOTGUN ? 6 : w == WP_RIFLE ? 5 : w == WP_SMG ? 30 : w == WP_PISTOL ? 15 : 0; }
@@ -160,7 +185,7 @@ struct Fps {
     const float p = clampf(pitch - kickP, -1.5f, 1.5f), y = yaw + kickY;
     return {cosf(p) * cosf(y), -sinf(p), cosf(p) * sinf(y)};
   }
-  bool active() const { return on && hero.mode == PM_FOOT && !hero.dead && !hero.busted; }
+  bool active() const { return on && hero.mode == PM_FOOT && !hero.dead && !hero.busted && !hero.inTank; }
   // The chest lamp follows the arms after a turn, then returns to the
   // sight line. All lag is visual and independent of the aiming ray.
   vec3 beam{};
@@ -253,6 +278,7 @@ struct Fps {
   }
   void sound(int id, vec3 p, float vol, float pitch, float away) { late.push_back({id, p, vol, pitch, away / 420 + away / 343}); }
   void step(float dt) {
+    if (gBledOut > 0) hit(false, true), gBledOut = 0;
     tidy();
     reloading(dt);
     settle(dt, hero.weapon == WP_SMG);

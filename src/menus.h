@@ -64,7 +64,7 @@ static bool weakChip() {
   return !strcmp(s, "Apple M1");
 }
 struct Front {
-  enum Page { HOME, KEYS, OPTIONS, STATS, CHART } page = HOME;
+  enum Page { HOME, KEYS, OPTIONS, STATS, CHART, PLACES } page = HOME;
   int sel = 0, opt = 0, tab = GU_FOOT;
   float t = 0, pageT = 0;
   bool quit = false, title = true, direct = false, asked = false;
@@ -135,6 +135,9 @@ struct Front {
     leg = -1;
     gEnv.hour = startHour;
     W.stream(hero.p, {0, 0, 0}, true);
+    if (warAt) war.start();
+    if (blockAt) block.start();
+    warAt = blockAt = false;
     hud.t = hud.playT = 0;
     hud.guideWas = -1;
   }  // from the title into the game
@@ -248,14 +251,15 @@ struct Front {
   std::vector<Spot> spots;  // spots: what the mouse can hit, as drawn last
   std::vector<std::pair<const char *, int>> items() const {
     if (!title)
-      return {{"RESUME", 0}, {"MAP", 1},     {"CONTROLS", 2},
+      return {{"RESUME", 0}, {"MAP", 1},     {"GO TO", 9}, {gWar ? "LEAVE THE WAR" : "WAR ZONE", 8}, {gBlock ? "LEAVE THE BLOCK" : "TEST BLOCK", 10}, {"CONTROLS", 2},
               {"STATS", 3},  {"OPTIONS", 4}, {!asked ? "QUIT" : saves.lost ? "QUIT AND LOSE IT?" : "SAVE AND QUIT?", 5}};
-    if (saves.held.begun()) return {{"CONTINUE", 6}, {asked ? "START OVER?" : "NEW GAME", 7}, {"CONTROLS", 2}, {"OPTIONS", 4}, {"QUIT", 5}};
-    return {{"PLAY", 0}, {"CONTROLS", 2}, {"OPTIONS", 4}, {"QUIT", 5}};
+    if (saves.held.begun()) return {{"CONTINUE", 6}, {asked ? "START OVER?" : "NEW GAME", 7}, {"WAR ZONE", 8}, {"TEST BLOCK", 10}, {"START PLACE", 9}, {"CONTROLS", 2}, {"OPTIONS", 4}, {"QUIT", 5}};
+    return {{"PLAY", 0}, {"WAR ZONE", 8}, {"TEST BLOCK", 10}, {"START PLACE", 9}, {"CONTROLS", 2}, {"OPTIONS", 4}, {"QUIT", 5}};
   }
   // The small print under an entry of the column.
   std::string note(int id) const {
     if (page != HOME) return "";
+    if ((id == 8 && !gWar) || (id == 10 && !gBlock) || id == 9) return missions.cur >= 0 && !title && it_(id) ? "Finish or drop the job you are on first." : "";
     if (id == 6) return Saves::line(saves.held);
     if (!asked) return "";
     if (id == 7) return "The new game takes the place of the saved one.";
@@ -265,6 +269,71 @@ struct Front {
                                  : "Next time you start at home, with all you have.";
     return "";
   }
+  bool it_(int id) const {  // the entry that is chosen
+    const auto it = items();
+    return sel < (int)it.size() && it[sel].second == id;
+  }
+  // ---- where to begin ----
+  struct Place {
+    const char *name, *what;
+    vec3 p;
+    float yaw;
+  };
+  static const std::vector<Place> &places_() {
+    static const std::vector<Place> P = {{"HELL'S KITCHEN", "Home. Delis, stoops and yellow cabs", {4, .2f, -5.5f}, -PI / 2},
+                                         {"TIMES SQUARE", "Neon, crowds and traffic", {452, .2f, 150}, -PI / 2},
+                                         {"CENTRAL PARK", "Lawns, trees and the pond", {(PARK_X0 + PARK_X1) * .5f, 2, -960}, -PI / 2},
+                                         {"AIRPORT", "Runway, jets, planes and a helicopter", {-1118, NJ_LOW, -132}, PI * .75f},
+                                         {"SMALL VILLAGE", "Cedar Ridge: a few houses under the hill", {Ridge::homes[1] + 2, Ridge::top + .1f, Ridge::front + 12}, -PI / 2},
+                                         {"COUNTRYSIDE", "Woods above the river", {-1500, NJ_Y, 800}, PI / 2},
+                                         {"HARBOR", "Boats, jet skis and helicopters", {-532, .2f, 936}, PI},
+                                         {"PICK ON THE MAP", "Anywhere you like", {0, 0, 0}, 0}};
+    return P;
+  }
+  // Puts him down on foot at the nearest free ground. A mark in the water means the bank next to it.
+  static void travel(vec3 p, float yaw) {
+    if (hero.veh >= 0) {
+      Vehicle &c = cars.v[hero.veh];
+      c.driver = DR_NONE, c.in = VehCtl(), c.in.hand = true;
+    }
+    if (hero.mode == PM_ENTER) player.stopEnter();
+    p.x = clampf(p.x, MAP_X0 + 20, MAP_X1 - 20), p.z = clampf(p.z, MAP_Z0 + 20, MAP_Z1 - 20);
+    auto dry = [](float x, float z) { return terrainY(x, z) > waterY(x, z) + .5f; };
+    if (!dry(p.x, p.z)) {
+      const vec3 c = p;
+      bool found = false;
+      for (float R = 6; R < 900 && !found; R += 6)
+        for (int k = 0; k < 32 && !found; k++)
+          if (const float x = c.x + R * cosf(k * TAU / 32), z = c.z + R * sinf(k * TAU / 32); x > MAP_X0 && x < MAP_X1 && z > MAP_Z0 && z < MAP_Z1 && dry(x, z)) p.x = x + 3 * cosf(k * TAU / 32), p.z = z + 3 * sinf(k * TAU / 32), found = true;
+    }
+    p.y = terrainY(p.x, p.z);
+    W.stream(p, {0, 0, 0}, true);
+    vec3 best = p;
+    [&] {
+      for (float R = 0; R < 90; R += 1.5f)
+        for (int k = 0; k < (R > 0 ? 16 : 1); k++) {
+          vec3 q{p.x + R * cosf(k * TAU / 16), 0, p.z + R * sinf(k * TAU / 16)}, n;
+          if (!dry(q.x, q.z)) continue;
+          const float land = terrainY(q.x, q.z);
+          q.y = W.ground(q.x, q.z, land + 1.f).y;
+          vec3 c = q;
+          if (fabsf(q.y - land) > .7f || W.collide(c, .35f, .4f, 1.7f, n) || !W.clear(q + vec3{0, 1, 0}, q + vec3{0, 14, 0})) continue;  // under the open sky
+          best = q;
+          return;
+        }
+    }();
+    player.toFoot(best, yaw);
+    mcam.yaw = yaw, mcam.pitch = 0;
+  }
+  // From the title the saved game is taken up first. Out of the war the way leads through the city he left.
+  Act begin(int place, const vec3 *at = nullptr) {
+    if (title && saves.held.begun()) saves.resume();
+    war.stop(), block.stop();
+    const Place &q = places_()[place];
+    travel(at ? *at : q.p, at ? hero.yaw : q.yaw);
+    return RESUME;
+  }
+  bool warAt = false, blockAt = false;  // what leave() has to see to once the title is gone
   void go(Page p) {
     page = p;
     pageT = 0;
@@ -280,6 +349,7 @@ struct Front {
     hud.help = false;
   }
   void openMap(bool fromGame) {
+    chart.choose = false;
     hud.book[Hud::L_MAP].done = true;
     title = false;
     direct = fromGame;
@@ -308,7 +378,8 @@ struct Front {
       if (esc || in.hit[K_METHOD] || in.hit[K_HELP]) {
         tick_(1.3f);
         if (direct) return RESUME;
-        go(HOME);
+        go(chart.choose ? PLACES : HOME);
+        chart.choose = false;
         return NOTHING;
       }
       if (in.hit[K_RESET]) {
@@ -318,6 +389,7 @@ struct Front {
       vec2 m{(float)(in.down[K_RIGHT] - in.down[K_LEFT]), (float)(in.down[K_DOWN] - in.down[K_UP])};
       int s = chart.steer(dt, m, (float)(in.down[K_ACT] - in.down[K_Q]), wh, mouse, mv, press, ck, in.hit[K_OK] || in.hit[K_OLLIE]);
       if (s) snd.play(SX_CLICK, .5f, 0, s == 1 ? 1.2f : .8f);
+      if (s == 3) return chart.choose = false, begin(0, &chart.chosen);
       return NOTHING;
     }
     if (page == HOME) {
@@ -360,6 +432,31 @@ struct Front {
           case 4:
             go(OPTIONS);
             break;
+          case 8:
+            if (gWar) {
+              war.stop();
+              act = RESUME;
+            } else if (title || missions.cur < 0) {
+              if (title && saves.held.begun()) saves.resume();
+              if (!title) saves.put(false), block.stop(), war.start();
+              warAt = title;
+              act = RESUME;
+            }
+            break;
+          case 10:
+            if (gBlock) {
+              block.stop();
+              act = RESUME;
+            } else if (title || missions.cur < 0) {
+              if (title && saves.held.begun()) saves.resume();
+              if (!title) saves.put(false), block.start();
+              blockAt = title;
+              act = RESUME;
+            }
+            break;
+          case 9:
+            if (title || missions.cur < 0) go(PLACES);
+            break;
           case 6:
             saves.resume();
             act = RESUME;
@@ -387,6 +484,21 @@ struct Front {
         tab = at - 100;
         tick_();
       }
+    }
+    if (page == PLACES) {
+      const int n = (int)places_().size();
+      if (dy) opt = (opt + dy + n) % n, tick_();
+      if (mv && at >= 200 && at < 200 + n) opt = at - 200;
+      if (ck && at >= 200 && at < 200 + n) opt = at - 200, ok = true;
+      if (ok && (!ck || at >= 200)) {
+        if (opt < n - 1) return begin(opt);
+        chart.choose = true;
+        page = CHART, pageT = 0;
+        chart.open(hero.p);
+        mouse = {-1, -1};
+        return NOTHING;
+      }
+      ok = false;
     }
     if (page == OPTIONS) {
       if (dy) {
@@ -492,6 +604,7 @@ struct Front {
     const float bx = 392, bw = std::min(W_ - bx - 44, 900.f), by = title ? (page == OPTIONS ? 170 : 262) : 160,
                 bh = std::min(H - by - 74, page == OPTIONS ? 84 + OPT_N * pitch(H - by - 74 - 84)
                                            : page == STATS ? 404.f
+                                           : page == PLACES ? 60.f + 50 * places_().size()
                                                            : 999.f);
     if (title) {
       float z = std::min(142.f, W_ * .105f);
@@ -504,7 +617,7 @@ struct Front {
         logo(66, 104, z * .72f, 9);
       column(74, page == HOME ? 356 : 300, 1);
     } else {
-      header(page == HOME ? "PAUSED" : page == KEYS ? "CONTROLS" : page == STATS ? "STATS" : "OPTIONS", 66, 88);
+      header(page == HOME ? "PAUSED" : page == KEYS ? "CONTROLS" : page == STATS ? "STATS" : page == PLACES ? "GO TO" : "OPTIONS", 66, 88);
       column(74, 200, 1);
     }
     if (page == HOME) {
@@ -524,12 +637,23 @@ struct Front {
     if (page == KEYS) ink.guide = tab, keys(bx, by, bw, bh), ink.guide = was;
     if (page == OPTIONS) options(bx, by, bw, pitch(H - by - 74 - 84));
     if (page == STATS) stats(bx, by, bw);
+    if (page == PLACES)
+      for (int i = 0; i < (int)places_().size(); i++) {
+        const Place &q = places_()[i];
+        const float y = by + 66 + i * 50;
+        if (i == opt) ink.brush(bx + 12, y - 21, bw - 24, 42, C(Ink::CAB), .2f + i * .1f, .98f);
+        ink.text(FN_STEN, 25, bx + 34, y, C(i == opt ? Ink::NIGHT : Ink::PAPER), q.name);
+        ink.fit(FN_BODY, 17, bx + 290, y, C(i == opt ? Ink::NIGHT : Ink::PAPER, i == opt ? 1 : .75f), q.what, bw - 320);
+        spots.push_back({bx + 12, y - 24, bw - 24, 48, 200 + i});
+      }
     const float ex = bx + bw - 96;
     ink.text(FN_BODY, 15, ex + 40, by + 24, C(Ink::PAPER, .8f), "Back");
     ink.key(ex, by + 24, "ESC", 11.5f);
     spots.push_back({ex - 8, by + 6, 84, 36, 99});
     if (page == KEYS)
       foot({{"A D", "Other vehicles"}, {"ESC", "Back"}});
+    else if (page == PLACES)
+      foot({{"W S", "Choose"}, {"ENTER", "Start here"}, {"ESC", "Back"}});
     else if (page == OPTIONS)
       foot({{"W S", "Choose"}, {"A D", "Change"}, {"ESC", "Back"}});
     else

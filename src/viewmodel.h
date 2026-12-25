@@ -506,9 +506,9 @@ struct Viewmodel {
       if (!player.tossed && k > .15f) Player::nadeMesh(b, mTrans(mix(rest, g, k).w + mix(rest, g, k).x * .088f - mix(rest, g, k).y * .034f) * mQuat(qaxis({0, 0, 1}, .35f - .9f * f)));
     };
     if (gun) {
-      const float sight = rpg ? .126f : mg ? .134f : pump ? .1200f : rifle ? .116f : pistol ? tune("sight", .0800f) : .1270f;
+      const float sight = rpg ? .122f : mg ? .134f : pump ? .1200f : rifle ? .116f : pistol ? tune("sight", .0800f) : .1270f;
       const vec3 hip = pistol ? vec3{tune("p.x", .400f), tune("p.y", -.150f), tune("p.z", .105f)} : vec3{tune("s.x", .300f), tune("s.y", -.183f), tune("s.z", .105f)},
-                 aim = pistol ? vec3{tune("pa.x", .430f), -sight, 0} : vec3{tune("sa.x", .235f), -sight, 0};
+                 aim = rpg ? vec3{.235f, -sight, .046f} : pistol ? vec3{tune("pa.x", .430f), -sight, 0} : vec3{tune("sa.x", .235f), -sight, 0};
       vec3 p = lerp(rpg ? vec3{.24f, -.17f, .14f} : mg ? vec3{.31f, -.205f, .125f} : pump ? vec3{tune("g.x",.335f),tune("g.y",-.198f),tune("g.z",.118f)} : rifle ? vec3{.375f,-.216f,.133f} : hip, aim, ads) + all + push;
       const float rl = fps.reloadU(), in = pump ? .72f * smooth(0, 1, load) : smooth(.0f, .16f, rl) * (1 - smooth(.80f, 1.f, rl));
       p += (pistol ? vec3{tune("pr.x", .03f), tune("pr.y", .125f), tune("pr.z", -.065f)} : vec3{tune("sr.x", .13f), tune("sr.y", .115f), tune("sr.z", -.045f)}) * in;
@@ -707,8 +707,19 @@ struct Viewmodel {
           const vec3 d = Up * (side * sinf(flashA)) + Rt * (side * cosf(flashA));
           fx.add(fps.muzzle + F * (x * z) + d * z, {}, .012f, r * z, r * z, c, a, Fx::FLAME, 0), fx.later(-.003f);  // it lives for one picture: skip the part in which particles fade in
         };
-        glow(.02f, 0, .030f, {11, 8.2f, 4.6f}, .85f);
-        for (int i = 0; i < 5; i++) glow(.035f + .034f * i, q.r(-.016f, .016f), .030f + .008f * i, vec3{5.2f, 2.1f, .55f} * (1 - .13f * i), .50f - .08f * i);
+        glow(.015f, 0, .020f, {15, 12.5f, 8.8f}, .95f);
+        const float reach = q.r(.75f, 1.35f);
+        for (int i = 0; i < 9; i++) {  // the jet out of the bore: narrow, white first, orange where it tears off
+          const float u = i / 8.f;
+          glow(.02f + .20f * u * reach, q.r(-.011f, .011f) * u, .013f + .017f * sinf(PI * std::min(1.f, u + .2f)), lerp(vec3{12, 8.6f, 4.8f}, vec3{4.2f, 1.35f, .28f}, sqrtf(u)), .80f - .42f * u);
+        }
+        const float turn = flashA;
+        for (int s = 0; s < 5; s++) {  // tongues to the sides, each of another length: a ragged star, not a ball
+          flashA = turn + s * TAU / 5 + q.r(-.35f, .35f);
+          const float l = q.r(.025f, .095f);
+          for (int i = 1; i < 12; i++) glow(.012f + l * .45f * i / 11, l * i / 11, .0135f - .0008f * i, vec3{6.5f, 3.4f, 1.1f} * (1 - .06f * i), .46f - .032f * i);
+        }
+        flashA = turn;
       }
       if (sinceShot < .06f)  // it lights the whole street corner for a moment and is gone
         R.light(fps.muzzle, vec3{1, .66f, .30f} * (tune("flash.light", rpg ? 34.f : pump || rifle ? 28.f : pistol ? 22.f : mg ? 18.f : 13.f) * (1 - sinceShot / .06f)), rpg ? 20 : 15);
@@ -752,7 +763,7 @@ struct Viewmodel {
       }
       fps.muzzle = v.eye;
     }
-    if (up <= .01f || (rifle && hero.weapon==WP_RIFLE && player.aimW>.72f)) return;
+    if (up <= .01f || ((rifle || rpg) && hero.weapon==shown && player.aimW>.72f)) return;
     if (orbit.x || orbit.y) {
       const mat4 X = mTrans({.36f, 0, 0}) * mQuat(qaxis({0, 0, 1}, orbit.y)) * mQuat(qaxis({0, 1, 0}, orbit.x)) * mTrans(-orbitAt);
       for (Vtx &q : m.v) q.p = xform(X, q.p), q.n = xdir(X, q.n);
@@ -788,7 +799,8 @@ struct Viewmodel {
       ui.rect(x - 1, y - 1, w + 2, h + 2, {0, 0, 0, .38f * al});
       ui.rect(x, y, w, h, {1, 1, 1, .88f * al});
     };
-    if (!car && hero.weapon==WP_RIFLE && ads>.72f) {
+    if (!car && fps.optic(hero.weapon) && ads>.72f) {
+      const bool rocket = hero.weapon==WP_RPG;
       // Mask the existing zoomed view. No second camera or render target.
       // A moving shadow inside the ocular lens. Keep the centre on the camera ray.
       const float r=Y*lerp(.83f,.91f,smooth(.72f,.99f,ads));
@@ -806,7 +818,16 @@ struct Viewmodel {
         ui.quad(ctr+l*r,ctr+h*r,ctr+h*(r*.991f),ctr+l*(r*.991f),solid,glass,glass);
         ui.quad(ctr+l*(r*.98f),ctr+h*(r*.98f),ctr+h*(r*.9f),ctr+l*(r*.9f),solid,glass,clear);
       }
-      for(float s:{-1.f,1.f}) {
+      if(rocket) {  // the ladder of a launcher: one rung for each hundred metres, marks to lead by on both sides
+        for(int i=0;i<5;i++) {
+          const float y=Y+i*r*.105f, w=r*(.34f-.05f*i);
+          ui.line({X-w,y},{X+w,y},i?1.6f:2.4f,black);
+          for(int j=1;j<=3;j++) for(float s:{-1.f,1.f}) ui.line({X+s*w*j/3,y-(i?4:8)},{X+s*w*j/3,y+(i?4:8)},1.6f,black);
+        }
+        ui.line({X,Y-r*.10f},{X,Y+r*.52f},1.6f,black);
+        for(int i=0;i<18;i++) { const float u=i/18.f, v=(i+1)/18.f; ui.line({X-r*lerp(.72f,.36f,u),Y+r*(.60f-.26f*u*u)},{X-r*lerp(.72f,.36f,v),Y+r*(.60f-.26f*v*v)},1.8f,black); }  // a tank between curve and line gives its distance
+        ui.line({X-r*.72f,Y+r*.62f},{X-r*.36f,Y+r*.62f},1.8f,black);
+      } else for(float s:{-1.f,1.f}) {
         ui.line({X+s*4,Y},{X+s*r,Y},1.6f,black);
         ui.line({X,Y+s*4},{X,Y+s*r},1.6f,black);
         for(int i=1;i<=5;i++) {
@@ -817,6 +838,7 @@ struct Viewmodel {
         ui.line({X+s*r*.53f,Y},{X+s*r,Y},6,black);
       }
       ui.rect(X-1.6f,Y-1.6f,3.2f,3.2f,{1,.14f,.06f,1});
+      for(int i=0;i<3 && !rocket;i++) ui.rect(X+r*.40f+i*15,Y+r*.62f,11,i<=fps.glass?11.f:3.f,black);  // one bar for each step of the glass
     } else if (a > .02f) {
       if (gun) {
         const float g = car ? 7 + player.kick*8 : 3 + k * fps.spread(hero.weapon == WP_SMG, len(flat(hero.v)), player.ground, player.sneaking, ads), L = 8;
@@ -856,8 +878,8 @@ static void holdRim(int side, vec3 p, vec3 out, vec3 up, vec3 back, float R, vec
     };
     for (int i = 0; i < 32; i++)
       for (int j = 0; j < 12; j++) rim.add(at(i, j), at(i + 1, j), at(i + 1, j + 1), {}, .16f), rim.add(at(i, j), at(i + 1, j + 1), at(i, j + 1), {}, .16f);
-    const vec3 y = norm(vec3{tune("rim.out", .70f), 0, tune("rim.back", .70f)}), x = cross(y, vec3{0, 1, 0});
-    f = Viewmodel::fitHand(rim, Viewmodel::grip(y * .030f - x * tune("rim.in", .062f), x, y), Viewmodel::P_CLUB, side ? 1 : -1, 0, true);
+    const vec3 y = norm(vec3{tune("rim.out", .70f), 0, tune("rim.back", .70f)}), x = cross(vec3{0, 1, 0}, y);  // the palm lies on the outside of the rim, the fingers go round it to the far side, the thumb is up
+    f = Viewmodel::fitHand(rim, Viewmodel::grip(y * .030f - x * tune("rim.in", .062f), x, y), Viewmodel::P_CLUB, 1, 0, true);  // the left hand's frame is a mirror image: in it, that hand is a right one
   }
   auto world = [&](vec3 v) { return out * v.x + up * v.y + back * v.z; };
   const vec3 x = world(f.g.x), y = world(f.g.y);

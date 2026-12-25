@@ -58,6 +58,18 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
+## Mesh2Motion
+
+https://github.com/Mesh2Motion/mesh2motion-app, animations CC0 1.0. Used for: the walk with a shot leg (`src/clip_data.h`, written by `tools/clips.py`).
+
+## Boris Bikes
+
+https://github.com/terminum-labs/boris-bikes (bf5a131), MIT License, Copyright (c) 2026 Boris Bikes contributors; same terms as printed under Stride. Used for: choosing the recording that fits how somebody lies (`Ragdoll::pickTape` in `src/vehicles.h`, after `src/ragdoll/getup.js`). The nine recordings of people getting up (`src/getups.h`, written by `tools/getups.py`) come from mocap.cs.cmu.edu: free to use, also in products that are sold; the data itself may not be resold.
+
+## code2video-rally (nanolize)
+
+https://github.com/NVlabs/nanolize, branch code2video-rally (ca020d3), Apache License 2.0, Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. Used for: how a sheet of water lands on a windscreen, breaks into lobes and ropes and thins (`P_PANE` in `src/renderer.h`, rewritten from `_Skin.throw` in `water/wet.py`). No assets taken. Licence text: https://www.apache.org/licenses/LICENSE-2.0
+
 ## Stride
 
 https://git.patch.gg/jakey/stride.git (26beb5d). Used for: the recorded walk, run and sprint cycles, the recorded vault, climb, crouch and landing (`src/take_data.h`), the crouched walk, the gait tables (`src/gait_data.h`, solved in Motion Lab, MIT, Copyright (c) 2026 blendi), walking styles, leaning into curves, foot look-ahead, feet that stay put and step round when turning on the spot.
@@ -170,3 +182,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Jolt Physics 5.7.0
+
+https://github.com/jrouwe/JoltPhysics, MIT, Copyright 2021 Jorrit Rouwe. Unchanged source in `third_party/jolt` (licence text there); used by `src/rubble.cpp` for loose pieces of houses.

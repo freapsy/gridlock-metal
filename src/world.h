@@ -1771,7 +1771,7 @@ struct World {
   int version = 0;
   std::vector<Kit::Stand> stand;  // where the tiles that came in want a car; Traffic::adopt empties it
   GpuMesh propMesh[PR_COUNT], propGlass[PR_COUNT], felled[3], pit[3];  // a tree that lies down leaves its square of earth behind
-  GpuMesh propNear[2];  // hydrant and trash can as they look from close by
+  GpuMesh propNear[PR_COUNT];  // those that have a finer look from close by
   Kit proto[PR_COUNT];
   int live = 0;  // version changes whenever the loaded set does
 
@@ -2211,6 +2211,13 @@ struct World {
   template <class F>
   void eachCell(const Rail &r, F &&f) {
     eachCellOf(r, rcell, f);
+  }
+  // Builds the live tiles over this ground again, because what stands on it has changed.
+  void renew(vec3 p, float x0, float x1, float z0, float z1) {
+    stream(p, {0, 0, 0}, true);  // whatever is in the works comes out first
+    for (auto &t : tile)
+      if (t->state == Tile::LIVE && t->kind != TK_WATER && t->x0 < x1 && t->x1 > x0 && t->z0 < z1 && t->z1 > z0) drop(*t);
+    stream(p, {0, 0, 0}, true);
   }
   void drop(Tile &t) {
     for (const Tile::Run &q : t.bits) scrap(q);
@@ -2866,9 +2873,9 @@ struct World {
     show(.56f);
     cell.resize(GX * GZ);
     rcell.resize(GX * GZ);
-    for (int i = 0; i < 2; i++) {
+    for (int i : {PR_HYDRANT, PR_TRASH, PR_MAILBOX, PR_PHONE, PR_METER, PR_DUMPSTER, PR_NEWSSTAND, PR_WTOWER}) {
       Kit k;
-      k.protoProp(i ? PR_TRASH : PR_HYDRANT);
+      k.protoProp(i);
       k.edges();
       propNear[i].upload(k.mesh);
     }
@@ -3032,8 +3039,7 @@ struct World {
         float L = len(d);
         if (L > 145 || (PROPS[q.kind].h < 1.6f && L > 75) || (dot(d, fwd) < -30)) continue;
         mat4 X = mAt(q.p, q.yaw);
-        const bool near = L < 22 && (q.kind == PR_HYDRANT || q.kind == PR_TRASH);
-        if (propMesh[q.kind].n) R.inst(near ? &propNear[q.kind == PR_TRASH] : &propMesh[q.kind], X);
+        if (propMesh[q.kind].n) R.inst(L < (q.kind == PR_WTOWER ? 60 : 22) && propNear[q.kind].n ? &propNear[q.kind] : &propMesh[q.kind], X);
         if (propGlass[q.kind].n) R.inst(&propGlass[q.kind], X);
         if (q.kind == PR_LAMP && gEnv.lamps()) R.lamp(xform(X, {2.32f, 7.7f, 0}));
       }

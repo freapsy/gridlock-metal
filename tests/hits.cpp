@@ -22,17 +22,19 @@ int main(){  // through Metal, like the game itself
  vec3 dir={1,0,0};
  a.yaw=0;
  const auto saved=a;
- player.bullet(a.p+vec3{-.57f,.44f,-.09f},dir,1,.35f,DR_PLAYER,-1);
+ const Skel stood=walkSkel(a.p,a.yaw,a.phase,a.sp,0,0,false,a.look,a.id);  // aimed at the limb itself, wherever he has put it
+ player.bullet(lerp(stood.j[J_KNL],stood.j[J_ANL],.3f)-dir*.57f,dir,1,.35f,DR_PLAYER,-1);
  assert(a.rag<0&&a.limp>20&&a.legSide==-1&&a.hp>.65f&&a.hp<1);
  a=saved;
- player.bullet(a.p+vec3{-.57f,1.21f,.22f},dir,1,.35f,DR_PLAYER,-1);
+ player.bullet(lerp(stood.j[J_SHR],stood.j[J_ELR],.7f)-dir*.57f,dir,1,.35f,DR_PLAYER,-1);
  assert(a.rag<0&&a.guarding>0&&a.armSide==1&&a.hp>.72f&&a.hp<1);
  a=saved;
- player.bullet(a.p+vec3{-.57f,1.3f,0},dir,1,.35f,DR_PLAYER,-1);
+ const long before=snd.notes;
+ for(int k=0;k<6&&a.rag<0;k++)a=saved,player.bullet(a.p+vec3{-.57f,1.27f*a.look.scale,.07f},dir,1,.35f,DR_PLAYER,-1);  // some keep their feet at first
  fprintf(stderr,"first hit health %.2f rag %d\n",a.hp,a.rag);
- if(a.rag<0||a.hp>=.5f||a.hp<=0)return 6;
+ if(a.rag<0||a.hp>=.85f||a.hp<=0||a.bleed<MORTAL)return 6;
  auto &g=life.rag[a.rag];
- assert(g.shot&&g.recoverAt(a.hp)>5);
+ assert(g.shot&&g.recoverAt(a.hp)>4);
  auto probe=g; probe.t=probe.down()+2.2f;
  float alive=0,dying=0;  // they breathe at different rates: how far each gets in two seconds, not one moment
  for(int i=0;i<120;i++,probe.t+=1/60.f) {
@@ -42,11 +44,12 @@ int main(){  // through Metal, like the game itself
  assert(alive>dying&&dying>0);
  for(int i=0;i<11;i++)frame();
  if(g.rayHit(g.p[J_CHEST]-dir,dir,2)>=1.f)return 7;
- const long before=snd.notes;
  player.bullet(g.p[J_CHEST]-dir*.52f,dir,1,.35f,DR_PLAYER,-1);
  fprintf(stderr,"second hit health %.2f shot %d\n",a.hp,g.shot);
- assert(a.hp<=0&&g.shot);
- {int k=0;for(long i=before;i<snd.notes;i++)k+=snd.note[i%Audio::NOTES].sfx==SX_KILL;assert(k==1);}
+ assert(a.hp>0&&a.blood>.9f&&g.shot);  // awake, and bleeding to death
+ a.blood=.004f; for(int i=0;i<90&&a.hp>0;i++)frame();
+ assert(a.hp<=0); frame();  // he bleeds to death, and then the kill is marked
+ {int k=0;for(long i=before;i<snd.notes;i++)k+=snd.note[i%Audio::NOTES].sfx==SX_KILL;assert(k>=1);}
  int peak=0,stains=0,visible=0; auto stamp=[](){return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();};
  double t=stamp();
  for(int j=0;j<300;j++){

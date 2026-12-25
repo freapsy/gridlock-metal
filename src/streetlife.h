@@ -50,6 +50,7 @@ SAY(L_FIGHT, "Fight! Fight!", "Hey, break it up!", "Hit him with the left!", "Fu
     "Somebody do something! Not me.", "Ooooh, he felt that!", "Leave him alone!", "What is this, a hockey game?")
 SAY(L_ANGRY, "You wanna go? Let's GO!", "Big mistake, pal!", "Oh, now you done it!", "You picked the wrong guy!", "I boxed Golden Gloves, ya bum!",
     "C'mere! C'MERE!", "Nobody touches the hat!", "That all you got?!", "I grew up on Flatbush Avenue!", "Put 'em up!")
+SAY(L_AGONY, "Help me... please...", "Oh God, it hurts...", "I can't feel my legs...", "Somebody call an ambulance...", "I don't want to die...", "Make it stop...", "So much blood...", "Mama...")
 SAY(L_HURT, "Ow! What's your problem?!", "Oh, COME on!", "Why?!", "What'd I ever do to you?", "Somebody help!", "Take the wallet! Take it!",
     "You're nuts! NUTS!", "Leave me alone!", "I have a dentist appointment!", "Not the face!")
 SAY(L_RISE, "Ooh, my back...", "Did anybody get the plate?", "I'm alright. I'm alright.", "What hit me?", "I'm gonna feel that tomorrow.", "Where's my shoe?",
@@ -472,7 +473,12 @@ struct WalkNet {
       join(a, b, PLAZA, -1.4f, 1.4f);
     }
     cell.assign(CX * CZ, {});
-    for (int i = 0; i < (int)link.size(); i++)
+    index(0);
+    corner.clear();
+    own.clear();
+  }
+  void index(int from) {
+    for (int i = from; i < (int)link.size(); i++)
       if (link[i].rev > i) {
         int last = -1;
         const Link &l = link[i];
@@ -483,8 +489,6 @@ struct WalkNet {
           if (s >= l.len) break;
         }
       }
-    corner.clear();
-    own.clear();
   }
   template <class F>
   void near(vec3 p, float r, F &&fn) const {
@@ -736,9 +740,11 @@ static Skel personSkel(const NpcS &n, const Look &L, const Snap &s) {
       case HD_LIMP: {
         const bool right = n.hold == HD_LIMP ? !left : n.hold == HD_LEG_R;
         const vec3 sore = Rt * (right ? 1.f : -1.f);
+        if (const float go = w * smooth(.15f, .5f, n.speed); go > 0) k = blendSkel(k, hurtSkel(n.p, n.yaw, n.phase, !right, L), go);
+        const float bow = 1 - .7f * smooth(.15f, .5f, n.speed);  // the recording bows by itself
         float d = .5f + .5f * sinf(n.phase) * (right ? 1.f : -1.f);
         for (int q : {J_CHEST, J_NECK, J_HEAD, J_SHL, J_SHR, J_ELL, J_ELR, J_HAL, J_HAR, J_PML, J_PMR})
-          j[q] += (F * .10f - U * (.035f + .068f * d) - sore * (.02f+.044f*d)) * w;
+          j[q] += (F * .10f - U * (.035f + .068f * d) - sore * (.02f+.044f*d)) * (w * bow);
         reach(right, j[right ? J_HIPR : J_HIPL] + sore * .11f + F * .09f, w, sore - F * .4f, sore * -.07f);
         lk = norm(lk - U * .35f);
         break;
@@ -1171,6 +1177,7 @@ struct Life {
     float braceT = 0;
     int braceCar = -1;  // holding on to this car after a bump
     bool thief = false;  // runs with somebody else's purse
+    int town = -1;       // which of the small map's ten
     int foe = -1;        // fights this passer-by instead of the player
     bool guest = false;  // keeps the seat he was given until something happens (interiors.h)
     bool clerk = false;  // sells across a counter, with empty hands
@@ -1416,6 +1423,7 @@ struct Life {
     for (rOut = 150; rOut > 90 && mass(rOut) - wantIn > FAR_N - 14; rOut -= 6) {
     }
     wantFar = std::min(FAR_N - 14.f, mass(rOut) - wantIn);
+    if (gBlock) wantIn = 10, wantFar = 0;  // everybody there is somebody
     pool.clear();
     float sum = 0;
     for (auto &u : v)
@@ -1517,6 +1525,18 @@ struct Life {
     const int ds = districtAt(p), kind = at(n.link).kind;
     const float h = gEnv.hour, u = r.f();
     const bool light = h > 6.2f && h < 20, times = ds == DS_THEATER && p.x > 200;
+    if (gBlock) {  // ten people live there, each of them once
+      bool out[TOWNSFOLK] = {};
+      for (auto &o : npc)
+        if (o.on && &o != &n && o.town >= 0) out[o.town] = true;
+      int k = r.i(TOWNSFOLK);
+      for (int i = 0; i < TOWNSFOLK && out[k]; i++) k = (k + 1) % TOWNSFOLK;
+      n.town = k, n.look = townLook(k), n.lk = gWardrobe.put(n.look);
+      n.jog = k == 8, n.want = n.jog ? 2.9f : k < 2 ? .82f : k == 4 ? 1.1f : r.r(1.25f, 1.55f);
+      n.guts = r.f(), n.jay = false, n.stopT = r.r(6, 40), n.phase = r.r(0, 6);
+      if (n.look.bag == 3) n.kit |= KT_LEFT;
+      return;
+    }
     n.want = r.r(1.05f, 1.62f);
     n.lat = clampf(n.lat, at(n.link).lo, at(n.link).hi);
     n.look = randomLook(r);
@@ -2499,7 +2519,7 @@ struct Life {
     n.hp -= dmg;
     if (bullet) {
       n.wounds++;
-      if (bleedAdd > 0.f) n.bleed = std::min(.18f, n.bleed + bleedAdd);
+      if (bleedAdd > 0.f) n.bleed = std::min(.30f, n.bleed + bleedAdd);
       if (n.hp <= 0) n.blood = 0;
     }
     n.by = 0;
@@ -2518,7 +2538,7 @@ struct Life {
     }
     if (n.mode == M_DOWN) return;
     bool sat_ = n.mode == M_SIT;
-    const bool bleedDrop = bullet && n.wounds >= 2 && n.bleed >= .022f;
+    const bool bleedDrop = bullet && (n.blood < .7f || n.hp < .3f);
     if (k < 2.2f && n.hp > 0 && !bleedDrop) {
       if (sat_) unseat(n);
       n.slide = flat(dv) * 1.1f;
@@ -2622,6 +2642,17 @@ struct Life {
     return i;
   }
   // A driver gets out of his car by himself and stands at p. mood 0: he is angry and has a word with the player, 1: he runs for it. Returns his slot or -1.
+  void takeAlong(int i, Vehicle &c) {  // whoever leaves this car takes his wounds along
+    if (i >= 0 && c.wound >= 0) {
+      Npc &n = npc[i];
+      n.hp = std::min(n.hp, c.crew), n.blood = c.blood, n.bleed = c.bleed, n.wounds++, n.mood = false;
+      if (c.wound >= J_HIPL && c.wound <= J_HIPR + 2) n.legSide = c.wound >= J_HIPR ? 1 : -1, n.limp = 24;
+      if (c.wound >= J_SHL && c.wound <= J_SHR + 2) n.armSide = c.wound >= J_SHR ? 1 : -1, n.guarding = 9;
+      gMine[n.id & 1023] = c.shotAt;
+      if (n.rag >= 0) rag[n.rag].blood = n.blood, rag[n.rag].bleed = n.bleed, rag[n.rag].woundJ = c.wound;
+    }
+    c.crew = c.blood = 1, c.bleed = 0, c.wound = -1, c.shotAt = -999;
+  }
   int stepOut(vec3 p, float yaw, const Look &k, int mood) {
     int i = slot();
     if (i < 0) {
@@ -3026,11 +3057,26 @@ struct Life {
       c.bodyT = gTime;
     }
   }
+  void spurt(const Ragdoll &q, int id, float dt) {  // a stump spurts with the heart, and the heart gives up
+    const uint8_t gone = q.t < 5 && fx.bloodOn && !q.wet ? gBodies.severedMask(id) : 0;
+    for (int k = 0; k < 6; k++)
+      if (gone >> k & 1 && fmodf(q.t, .62f) < dt) {
+        const vec3 o = q.p[Bodies::jointOf(1 << k)];
+        fx.burst(o, norm(o - q.p[J_CHEST] + vec3{0, .15f, 0}) * (2.2f * (1 - q.t / 5)), 6, .5f, {.150f, .0035f, .0045f}, .97f, .015f, Fx::BLOOD, 9.8f, 1.1f);
+        fx.stain(o + r.dir() * .08f, .08f + .05f * q.t, .85f);
+      }
+  }
+  static void bleedOn(Npc &n, float dt) {
+    if (n.hp <= 0 || n.bleed <= 0) return;
+    n.blood = std::max(0.f, n.blood - n.bleed * dt);
+    if (n.bleed < MORTAL) n.bleed = std::max(0.f, n.bleed - (.00008f + .012f * n.bleed) * dt);  // small wounds clot
+  }
   void ragged(Npc &n, int i, float dt) {
     Ragdoll &q = rag[n.rag];
-    const bool bleedingOut = n.hp > 0 && n.bleed >= .020f;
+    n.sayT = n.hp > 0 ? n.sayT - dt : 0;  // the dead have nothing to say
+    bleedOn(n, dt);
+    const bool bleedingOut = n.hp > 0 && (n.bleed >= MORTAL || n.blood < .5f || (n.bleed > 0 && n.wounds && n.hp < .16f));  // too weak to get up again
     if (bleedingOut && q.upT < 0) {
-      n.blood = std::max(0.f, n.blood - n.bleed * dt);
       q.blood = n.blood;
       q.bleed = n.bleed;
       q.tone = std::min(q.tone, smooth(.04f, .38f, n.blood));
@@ -3040,12 +3086,24 @@ struct Life {
         const float lost = 1.f - n.blood;
         fx.stain(wp + r.dir() * (.02f + .03f * lost), .10f + .30f * lost, .65f + .30f * lost);
       }
+      if (q.t > q.down() + .8f && q.t > q.groanT && n.blood > .08f) {  // he moans, cries out, pleads; weaker and further apart as it ebbs away
+        q.groanT = q.t + r.r(1.5f, 2.8f) + 2.6f * (1 - n.blood);
+        const bool cry = n.blood > .6f && r.chance(.3f);
+        noiseAt(cry ? SX_SCREAM : SX_SHOUT, q.p[J_HEAD], (cry ? .34f : .30f) * (.35f + .65f * n.blood), (n.look.fem ? 1.35f : .74f) + .1f * n.blood);
+        if (r.chance(.6f)) speak(n, L_AGONY, true);
+      }
+      if (n.blood > .12f && q.t > q.down() + (q.legShot() ? .7f : 1.5f) && !(gBodies.severedMask(n.id) & (Bodies::SEV_ARM_L | Bodies::SEV_ARM_R))) {  // most try to drag themselves away and leave a trail
+        const float was = q.crawled;
+        if (q.crawl(dt * (.45f + .4f * n.blood)) && (int)(was * 14) != (int)(q.crawled * 14)) fx.stain(q.p[J_PELVIS] + r.dir() * .04f, r.r(.08f, .15f), .7f);
+      }
       if (n.blood <= 0.f) {
         n.hp = 0;
+        gBledOut += gMine[n.id & 1023] > gTime - 180 && gMine[n.id & 1023] > 0;
         q.tone = 0;
         q.dieAt = q.t + .8f;
       }
     }
+    spurt(q, n.id, dt);
     const bool out = n.hp <= 0;
     if (out && q.settled()) {
       n.downT += dt;
@@ -3054,8 +3112,8 @@ struct Life {
       q.step(dt);
       if (q.bump.v > 2.5f) onBody(q);
     }
-    const bool lame = !out && !bleedingOut && q.shot && n.limp > 0 && q.upT < 0 && n.mode != M_PUPPET;
-    if (lame && q.t > q.down() + 1.9f && q.t < q.recoverAt(n.hp) + 3.5f) {
+    const bool lame = !out && !bleedingOut && q.shot && q.manner && q.upT < 0 && n.mode != M_PUPPET;
+    if (lame && q.t > q.down() + .7f && q.t < q.recoverAt(n.hp) + q.abed() - .5f) {
       const float was = q.crawled;
       if (q.crawl(dt) && (int)(was * 17) != (int)(q.crawled * 17)) fx.stain(q.p[J_PELVIS] + r.dir() * .03f, r.r(.055f, .095f), .55f);
     }
@@ -3070,7 +3128,7 @@ struct Life {
     n.sp = 0;
     n.react = 0;
     if (q.upT < 0) {
-      if (!out && !bleedingOut && q.settled() && q.t > (q.shot ? q.recoverAt(n.hp) + (lame ? 4.f : 0.f) : .9f)) q.rise();
+      if (!out && !bleedingOut && q.settled() && q.t > (q.shot ? q.recoverAt(n.hp) + q.abed() : .9f)) q.rise(true);
       return;
     }
     if (!q.standing()) return;
@@ -3126,7 +3184,7 @@ struct Life {
   static void stride(Npc &n, float dt) {
     float v = n.sp;
     if (n.limp > 0) v *= 1.f + .22f * cosf(n.phase) * n.legSide;
-    n.phase += v < 2.1f && (n.mode != M_FLEE || v < 2) ? v * dt * 4.75f / n.look.scale : v * dt * TAU / (strideOf(v) * n.look.scale);
+    n.phase += v < 2.1f && (n.mode != M_FLEE || v < 2) ? v * dt * (n.limp > 0 ? 6.2f : 4.75f) / n.look.scale : v * dt * TAU / (strideOf(v) * n.look.scale);
     if (n.phase > 1000 * TAU) n.phase -= 1000 * TAU;
   }
   void heel(Npc &n, float dt) {  // the dog: keeps to his left on a slack leash and stops to sniff
@@ -3171,6 +3229,16 @@ struct Life {
     if (n.rag >= 0) {
       ragged(n, i, dt);
       return false;
+    }
+    if (n.bleed > 0 && n.wounds) {  // on his feet with a bullet in him: he leaves a trail, and goes down when too much has run out
+      const float was = n.blood;
+      bleedOn(n, dt);
+      if (fx.bloodOn && (int)(was * 160) != (int)(n.blood * 160)) fx.stain(n.p + r.dir() * .1f, r.r(.03f, .07f), .8f);
+      if (n.blood < .66f && n.mode != M_DOWN) {
+        const vec3 f = len(n.v) > .4f ? norm(flat(n.v)) : yawDir(n.yaw);
+        n.wounds--, hit(i, n.p + vec3{0, 1.15f * n.look.scale, 0}, f * 2.4f, 0, true);
+        return false;
+      }
     }
     if (n.mode == M_DOWN) {
       n.downT += dt;

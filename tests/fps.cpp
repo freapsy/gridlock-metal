@@ -10,6 +10,7 @@ static void check(bool ok, const char *what) {
   fprintf(stderr, "%s  %s\n", ok ? "ok  " : "FAIL", what);
   bad += !ok;
 }
+static void check(const char *what, bool ok, const std::string &seen) { check(ok, (std::string(what) + (seen.empty() ? "" : " (" + seen + ")")).c_str()); }
 static void press(int k) { game.in.hit[k] = true, step(1); }
 static void hold_(int k, bool d) { game.in.hit[k] = d && !game.in.down[k], game.in.down[k] = d; }
 static void start() {
@@ -540,6 +541,107 @@ int main(int argc, char **argv) {
       }
       return 0;
     }
+    if (only == "fall") {  // eight people seen from the side, struck in different places: they go over at full length instead of folding up on the spot
+      const vec3 home = hero.p;
+      static const struct { float y, z; vec3 dv; } HIT[8] = {{1.30f, .05f, {2.2f, .2f, 0}}, {1.25f, -.06f, {2.2f, .2f, 0}}, {1.35f, .02f, {-2.2f, .2f, 0}}, {1.62f, 0, {2.4f, .2f, 0}},
+                                                             {.50f, .09f, {2.2f, .1f, 0}},  {1.05f, .03f, {2.2f, .2f, 0}}, {1.30f, .20f, {2.2f, .2f, 0}},   {1.28f, 0, {3.5f, 1.2f, 0}}};
+      float sum = 0;
+      int flat_ = 0, n_ = 0;
+      for (int round = 0; round < 4; round++) {
+        quick = true, calm(), missions.cur = -1, police.clear(), fx.bloodOn = true;
+        hero.p = home - vec3{0, 0, 0}, mcam.yaw = cam.yaw = 0, mcam.pitch = .10f, step(30);
+        vec3 feet[4];
+        for (int i = 0; i < 4; i++) {
+          auto &n = life.npc[i];
+          n = Life::Npc(), n.on = true, n.id = 500 + round * 8 + i, n.p = home + vec3{5.f, 0, -2.4f + 1.6f * i}, n.p.y = W.ground(n.p.x, n.p.z, n.p.y + 1).y, n.yaw = n.face = PI / 2;
+          Rng g(63 + i + round * 9);
+          n.look = citizenLook(g), n.look.hold = 0, n.lk = gWardrobe.put(n.look), n.want = 0, n.link = life.net.find(n.p, 60), feet[i] = n.p;
+        }
+        step(2);
+        for (int i = 0; i < 4; i++) {  // they stand sideways to the camera: along the street is their left and right
+          const auto &h = HIT[(round & 1) * 4 + i];
+          life.hit(i, life.npc[i].p + vec3{0, h.y, 0}, vec3{h.z, h.dv.y, h.dv.x * (round < 2 ? 1.f : -1.f)}, h.y > 1.5f ? 3.f : 1.2f , true, .05f);
+        }
+        for (int f = 0; f < 6; f++) quick = false, step(1), png(dir + "/fall" + std::to_string(round) + std::to_string(f) + ".png"), quick = true, step(f < 4 ? 15 : 60);
+        for (int i = 0; i < 4; i++)
+          if (life.npc[i].rag >= 0) {
+            const Ragdoll &g = life.rag[life.npc[i].rag];
+            const float body = len(g.p[J_HEAD] - g.p[J_PELVIS]) + len(g.p[J_PELVIS] - (g.p[J_ANL] + g.p[J_ANR]) * .5f), away = len(flat(g.p[J_HEAD] - feet[i]));
+            printf("round %d man %d: lies %.2f m long, head %.2f m from where he stood, style %d, knelt %.1f s\n", round, i, body, away, g.style, g.kneel);
+            sum += away, flat_ += (away > .9f || g.kneel > 0) && body > 1.15f, n_++;  // whoever reels back, kneels and pitches forward ends with his head where he stood
+          }
+      }
+      printf("fall: head %.2f m away on average, %d of %d at length\n", sum / std::max(1, n_), flat_, n_);
+      check(n_ >= 12 && flat_ * 4 >= n_ * 3, "whoever is shot goes over at full length");
+      return bad ? 2 : 0;
+    }
+    if (only == "kill") {  // three metres off, shot twice in the chest and once in the head: what the bullet does, picture by picture
+      const vec3 home = hero.p;
+      quick = true, calm(), missions.cur = -1, police.clear(), fx.bloodOn = true;
+      hero.has[WP_PISTOL] = true, hero.ammo[WP_PISTOL] = 60, hero.p = home, mcam.yaw = cam.yaw = 0, mcam.pitch = 0, press(K_3), step(60);
+      auto &n = life.npc[0];
+      n = Life::Npc(), n.on = true, n.id = 402, n.p = home + vec3{3.f, 0, .1f}, n.p.y = W.ground(n.p.x, n.p.z, n.p.y + 1).y, n.yaw = n.face = PI;
+      Rng g(63);
+      n.look = citizenLook(g), n.look.hold = 0, n.lk = gWardrobe.put(n.look), n.want = 0, n.link = life.net.find(n.p, 60);
+      hold_(K_AIM, true), step(25);
+      int at = 0;
+      for (int s = 0; s < 3; s++) {
+        const vec3 e = (n.rag >= 0 ? life.rag[n.rag].p[s < 2 ? J_CHEST : J_HEAD] : n.p + vec3{0, s < 2 ? 1.3f : 1.62f, 0}) - (hero.p + vec3{0, 1.62f, 0});
+        mcam.yaw = atan2f(e.z, e.x), mcam.pitch = atan2f(-e.y, len(flat(e))), step(12);
+        quick = false, press(K_FIRE), png(dir + "/kill" + std::to_string(at++) + ".png");
+        for (int f = 0; f < 3; f++) quick = true, step(f ? 9 : 2), quick = false, step(1), png(dir + "/kill" + std::to_string(at++) + ".png");
+        quick = true, step(10);
+      }
+      return 0;
+    }
+    if (only == "burst") {  // a rocket among six people beside a car, and one man shot in the leg: pieces fly, the wounded man lives on for a while
+      const vec3 home = hero.p;
+      auto stand = [&](int i, vec3 at) {
+        auto &n = life.npc[i];
+        n = Life::Npc(), n.on = true, n.id = 300 + i, n.p = at, n.p.y = W.ground(at.x, at.z, at.y + 1).y;
+        Rng g(77 + i * 5);
+        n.look = citizenLook(g), n.look.hold = 0, n.lk = gWardrobe.put(n.look), n.want = 1.3f, n.link = life.net.find(n.p, 60);
+      };
+      auto pic = [&](const std::string &n) { quick = false, step(1), png(dir + "/" + n + ".png"), quick = true; };
+      quick = true, calm(), missions.cur = -1, police.clear(), gBodies.clearSevers(), fx.bloodOn = true;
+      hero.p = home, mcam.yaw = cam.yaw = 0, mcam.pitch = -.06f, step(2);
+      auto watch = [&](vec3 o, float d, const std::string &n) {  // from d metres away, looking at o
+        hero.p = o - vec3{d, 0, 0}, hero.p.y = W.ground(hero.p.x, hero.p.z, o.y + 1).y, hero.v = {0, 0, 0}, step(25);
+        const vec3 e = o - (hero.p + vec3{0, 1.62f, 0});
+        mcam.yaw = atan2f(e.z, e.x), mcam.pitch = atan2f(-e.y, len(flat(e))), step(25), pic(n);
+      };
+      for (int q = 0; q < 2; q++) {  // everything at once, with little push: the pieces lie together and can be looked at
+        calm(), gBodies.clearSevers();
+        for (auto &b : debris.b) b.on = false;
+        stand(q, home + vec3{4.f, 0, q ? 3.f : -1.f});
+        life.hit(q, life.npc[q].p + vec3{0, 1.2f, 0}, {2.4f, .6f, 0}, 3, true, .1f), step(6);
+        player.tear(q, 63, {.9f, .4f, 0}), step(8);
+        watch(life.rag[std::max(0, life.npc[q].rag)].p[J_CHEST], 2.1f, "near" + std::to_string(q * 2)), step(60);
+        watch(life.rag[std::max(0, life.npc[q].rag)].p[J_CHEST], 1.3f, "near" + std::to_string(q * 2 + 1));
+      }
+      if (getenv("NEAR")) return 0;
+      calm(), gBodies.clearSevers(), hero.p = home, mcam.yaw = cam.yaw = 0, mcam.pitch = -.06f, step(30);
+      const vec3 at = home + vec3{9.5f, .3f, 0};
+      for (int i = 0; i < 6; i++) stand(i, at + vec3{cosf(i * 1.05f), 0, sinf(i * 1.05f)} * (1.3f + .55f * i));
+      const int car = cars.spawn(VK_SEDAN, home + vec3{12.2f, .1f, 2.2f}, 1.2f, VM_SIM);
+      step(3), pic("burst0");
+      player.detonate(at, 1), step(2);
+      int limbs = 0, metal = 0, torn = 0;
+      for (auto &b : debris.b) limbs += b.on && b.mesh >= DEB_LIMB && b.mesh < DEB_CHUNK, metal += b.on && b.mesh >= 100 && b.mesh < DEB_LIMB;
+      for (int i = 0; i < 6; i++) torn += gBodies.severedMask(300 + i) != 0;
+      printf("limbs %d, of the car %d, torn %d of 6\n", limbs, metal, torn);
+      check(limbs >= 10 && torn >= 5, "a rocket takes the people beside it apart");
+      check(metal >= 6 && cars.v[car].wrecked, "and the car");
+      for (int k = 1; k < 6; k++) step(k < 3 ? 9 : k < 4 ? 30 : 90), pic("burst" + std::to_string(k));
+      calm(), gBodies.clearSevers(), hero.p = home, mcam.pitch = .30f, step(2);
+      for (auto &b : debris.b) b.on = false;
+      stand(1, home + vec3{4.2f, 0, .3f});
+      auto &n = life.npc[1];
+      n.id = 303, n.yaw = n.face = 0;  // one of those who crawl
+      life.hit(1, n.p + vec3{0, .5f, 0}, {2.6f, .2f, .3f}, .25f, true, .016f), life.hit(1, n.p + vec3{0, .6f, .1f}, {2.6f, .2f, .3f}, .1f, true, .016f);
+      for (int k = 0; k < 6; k++) step(k ? 170 : 40), printf("wounded %d: hp %.2f blood %.2f crawled %.2f\n", k, n.hp, n.blood, n.rag >= 0 ? life.rag[n.rag].crawled : -1.f), mcam.yaw = atan2f(n.p.z - hero.p.z, n.p.x - hero.p.x), mcam.pitch = .24f, watch(life.rag[std::max(0, n.rag)].p[J_CHEST], 1.9f, "hurt" + std::to_string(k));
+      return bad ? 2 : 0;
+    }
     if (only == "handling") {  // numbers, no pictures: how far a car dives, squats and leans, and how long a shot throws the sight off
       quick = true, calm(), hero.has[WP_PISTOL] = true, hero.ammo[WP_PISTOL] = 60;
       press(K_3), step(60), hold_(K_AIM, true), step(40);
@@ -588,6 +690,38 @@ int main(int argc, char **argv) {
       }
       return 0;
     }
+    if (only == "front") {  // what stands behind a bumper that is gone
+      quick = true, calm(), gEnv.hour = 15.f;
+      int n = 0;
+      for (int k : {VK_PRELUDE, VK_SEDAN, VK_CIVIC, VK_NSX}) {
+        const int i = cars.spawn(k, {-30, .1f, 0}, 0, VM_SIM);
+        cars.v[i].driver = DR_NONE;
+        cars.v[i].broken |= 1u << VP_BUMP_F;
+        player.toFoot({-26.4f, .1f, 1.4f}, PI), step(30);
+        const vec3 d = cars.v[i].p + vec3{1.8f, .1f, 0} - (hero.p + vec3{0, 1.6f, 0});
+        mcam.mode = 0, mcam.yaw = atan2f(d.z, d.x), mcam.pitch = -atan2f(d.y, len(flat(d)));
+        quick = false, step(4), quick = true, png(dir + "/front" + std::to_string(n++) + ".png");
+        cars.remove(i);
+      }
+      return 0;
+    }
+    if (only == "soak") {  // water thrown on the windscreen, and the blades that clear it
+      quick = true, calm(), gEnv.hour = 15.f, gEnv.rain = .5f, gEnv.wet = 1;
+      const int sd = cars.spawn(VK_SEDAN, {-30, .1f, 0}, 0, VM_SIM);
+      cars.v[sd].driver = DR_NONE;
+      player.toFoot(player.doorSpot(cars.v[sd], -1), 0), step(15);
+      player.beginEnter(sd);
+      for (int i = 0; i < 400 && hero.mode != PM_CAR; i++) step(1);
+      mcam.mode = cam.mode = 3;
+      step(90);
+      Vehicle &c = cars.v[sd];
+      check(c.wipe != 0, "the wipers run in the rain");
+      quick = false, step(4), png(dir + "/soak0.png");
+      c.soakT = 0, c.soakK = 1, c.soakZ = -.3f;
+      for (int i = 1; i < 9; i++) step(i < 3 ? 5 : 14), png(dir + "/soak" + std::to_string(i) + ".png");
+      check(c.soakT > 1 && c.soakT < 3, "the water on the glass grows old");
+      return 0;
+    }
     if (only == "cockpit") {
       quick = true;
       calm();
@@ -603,6 +737,14 @@ int main(int argc, char **argv) {
       quick = false;
       step(4);
       png(dir + "/cockpit-sedan.png");
+      for (int side = 0; side < 2; side++) {  // at nine and at three o'clock the thumb is up and the fingers go round the far side of the rim
+        const vec3 out{0, 0, side ? 1.f : -1.f}, up{0, 1, 0}, back{-1, 0, 0};
+        vec3 wrist, th[5];
+        Bodies::Rot r;
+        float bend[4][3];
+        holdRim(side, out * .19f, out, up, back, .19f, wrist, r, bend, th);
+        check(side ? "the right hand holds the wheel the right way round" : "the left hand holds the wheel the right way round", r.z.y > .8f && dot(r.x, back) < -.4f && dot(wrist, back) > 0, fmt("thumb %.2f fingers %.2f wrist %.3f", r.z.y, dot(r.x, back), dot(wrist, back)));
+      }
       hold_(K_RIGHT, false);
       // 2) RHD Civic Type R cockpit view on 46th Street
       quick = true;
@@ -1370,6 +1512,398 @@ int main(int argc, char **argv) {
       press(K_PAUSE); front.openMap(true); chart.magTo=1.2f; quick=false; step(40); png(dir+"/open-map.png");
       return 0;
     }
+    if (only=="scope") {  // the three steps of the rifle's glass
+      calm(); quick=true;
+      player.toFoot({4,.14f,-5.5f},0); mcam.yaw=0; mcam.pitch=0; press(K_6); step(60); hold_(K_AIM,true); step(50);
+      float was=mcam.fov;
+      for (int i=0;i<3;i++) {
+        quick=false; step(8); shot(fmt("scope%d",i).c_str()); quick=true;
+        press(K_CAM); step(40);
+        if (i<2) check("the glass of the rifle enlarges further", mcam.fov<was*.6f, fmt("%.3f to %.3f",was,mcam.fov)), was=mcam.fov;
+      }
+      check("after the strongest glass comes the weakest", fps.glass==0, "");
+      return 0;
+    }
+    if (only=="fight") {  // two minutes of war without the player: do they get at each other?
+      quick=true; war.start(); war.raid=1e9f; step(10); player.toFoot({War::on(WarField::CX,0).x-90,PIT_Y,WarField::CZ-140},0);
+      std::map<int,vec3> was; int stuck=0, seen=0;
+      for (int t=0;t<12;t++) {
+        for (int k=0;k<600;k++) { hero.hp=1; step(1); }
+        for (int k=0;k<(int)(sizeof(police.a)/sizeof(police.a[0]));k++) { auto &q=police.a[k]; if (!q.on||q.out||q.spot<0) continue; const auto &c=WarField::covers()[q.spot]; const float way=hypotf(c.x-q.p.x,c.z-q.p.z); seen++; if (way>3 && q.rag<0 && q.sp<1 && was.count(k) && len(was[k]-q.p)<1.5f) stuck++, fprintf(stderr,"stuck %d at %.0f %.0f, %.0f m to go, foe %d\n",k,q.p.x-WarField::CX,q.p.z-WarField::CZ,way,q.foe); was[k]=q.p; }
+        fprintf(stderr,"%3d s: %d and %d left\n",(t+1)*10,war.left[1],war.left[2]);
+      }
+      { auto t0=std::chrono::steady_clock::now(); auto ms=[&]{ const auto t=std::chrono::steady_clock::now(); const float d=std::chrono::duration<float,std::milli>(t-t0).count(); t0=t; return d; };
+        gWays.survey(); const float s0=ms(); const auto &C=WarField::covers(); float worst=0; for (int i=0;i<60;i++) { ms(); gWays.find(0,War::on(C[i%C.size()].x,C[i%C.size()].z-2),War::on(C[i*7%C.size()].x,C[i*7%C.size()].z+2)); worst=std::max(worst,ms()); }
+        int shut=0, covered=0; for (uint8_t q:gWays.shut) shut+=q; for (const auto &c:C) covered+=gWays.shut[WarWays::cell({c.x,0,c.z})];
+        check("the map of ways knows the obstacles", shut>300 && covered>=(int)C.size()*9/10, fmt("%d squares shut, %d of %d covers",shut,covered,(int)C.size()));
+        check("finding a way is quick", worst<4, fmt("%.0f ms once for the map, at most %.2f ms a way",s0,worst)); }
+      check("nobody hangs on an obstacle", stuck*20<=seen, fmt("%d of %d",stuck,seen));
+      check("both sides lose men", war.left[1]<56 && war.left[2]<56, fmt("%d and %d",war.left[1],war.left[2]));
+      return 0;
+    }
+    if (only=="kerb") {  // street furniture where it stands in town, from two sides
+      struct P { int kind; const char *n; float d; };
+      int found=0; quick=true; step(30);
+      for (const P &k : {P{PR_MAILBOX,"mail",2.4f},P{PR_PHONE,"phone",2.6f},P{PR_METER,"meter",1.7f},P{PR_DUMPSTER,"dump",3.8f},P{PR_NEWSSTAND,"stand",5.f}}) {
+        const Prop *b=nullptr; const vec3 me=hero.p;
+        for (const Prop &q : W.props) if (q.kind==k.kind && !q.broken && (!b || len(q.p-me)<len(b->p-me))) b=&q;
+        for (int t=1;t<14 && !b;t++) { player.toFoot({me.x+(t%2?1:-1)*t*45.f,CURB,me.z+(t%3-1)*70.f},0); step(90); for (const Prop &q : W.props) if (q.kind==k.kind && !q.broken) b=&q; }
+        if (!b) { fprintf(stderr,"none near: %s\n",k.n); continue; }
+        found++; const Prop q=*b;
+        for (int v=0;v<2;v++) { const vec3 e=yawDir(q.yaw+(v?-.7f:.6f))*-1.f; vec3 p=q.p-e*k.d; player.toFoot(p,0); hero.hp=1; mcam.yaw=atan2f(e.z,e.x); mcam.pitch=.18f; quick=false; step(40); png(dir+fmt("/%s%d.png",k.n,v)); quick=true; }
+      }
+      check("the street has its furniture", found>=4, fmt("%d of 5",found));
+      return 0;
+    }
+    if (only=="driver") {  // at the wheel: unhurt, hit in the belly, the left arm, the leg, the neck, dead
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); hero.weapon=WP_FISTS;
+      const int i=cars.spawn(VK_CLASSIC, vec3{Hamlet::CX-5,NJ_Y+.05f,Hamlet::CZ+.5f}, 0, VM_SIM); Vehicle &c=cars.v[i]; c.driver=DR_CIVIL; c.gen=77; c.in.hand=true;
+      const int J[]={-1,J_PELVIS,J_SHL+1,J_HIPL+1,J_NECK,-2};
+      for (int k=0;k<6;k++) { c.wound=(int8_t)std::max(-1,J[k]); if (J[k]==-2) c.corpse=DR_CIVIL, c.driver=DR_NONE; c.v={0,0,0};
+        const vec3 h=c.at(c.s().seat+vec3{.1f,.45f,0}), p=h+c.fwd()*1.0f-c.right()*1.55f, e=h-vec3{p.x,NJ_Y+1.62f,p.z};
+        player.toFoot({p.x,NJ_Y+.02f,p.z},0); mcam.yaw=atan2f(e.z,e.x); mcam.pitch=-atan2f(e.y,len(flat(e))); quick=false; step(6); png(dir+fmt("/seat%d.png",k)); quick=true; }
+      return 0;
+    }
+    if (only=="hamlet") {  // the small map: whole, hit by two rockets from different places, and shot at
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); hero.weapon=WP_FISTS;
+      auto look=[&](const char *n, vec3 rel, vec3 to) { const vec3 p{Hamlet::CX+rel.x,NJ_Y+.02f,Hamlet::CZ+rel.z}, e=vec3{Hamlet::CX+to.x,NJ_Y+to.y,Hamlet::CZ+to.z}-(p+vec3{0,1.6f,0}); player.toFoot(p,0); hero.hp=1; mcam.yaw=atan2f(e.z,e.x); mcam.pitch=-atan2f(e.y,len(flat(e))); quick=false; step(8); png(dir+fmt("/%s.png",n)); quick=true; };
+      auto gone=[&](int h) { int n=0; for (auto &q:block.home[h].p) n+=q.gone; return n; };
+      for (int h=0;h<Hamlet::HOUSES;h++) { const int f=block.settle(h); check(fmt("house %d stands by itself",h).c_str(), f==0 && block.home[h].sol0>=0, fmt("%d fall, %d pieces, box %d",f,(int)block.home[h].p.size(),block.home[h].sol0)); }
+      int near_=0; for (auto &n:life.npc) near_+=n.on && Hamlet::inside(n.p.x,n.p.z); int lot=0; for (auto &c:cars.v) lot+=c.on && Hamlet::inside(c.p.x,c.p.z);
+      check("ten cars and about ten people", lot==10 && near_>=6 && near_<=22, fmt("%d cars, %d people",lot,near_));
+      look("street", {-60,0,2.5f}, {10,3,-2}); look("corner", {8,0,2}, {-28,4,-9}); look("house", {-15,0,5}, {-15,2.6f,-7}); look("south", {30,0,-1}, {8,2.5f,9}); look("room", {-18.6f,.16f,-9.5f}, {-14,1.2f,-13}); look("pond", {24,0,40}, {45,.5f,35}); look("garden", {-52,0,42}, {-51,.6f,27}); look("farm", {19,0,18}, {34,1,22}); look("shed", {-49,0,27}, {-57,1.4f,20}); look("edge", {-56,0,37}, {-63,.6f,43});
+      const vec3 o{Hamlet::CX,NJ_Y,Hamlet::CZ};
+      look("roof", {-8,0,12}, {4,6.5f,11}); look("gable", {-4,0,17}, {4,5.5f,12}); look("pole", {15.5f,0,3}, {19.5f,8,6.4f}); look("yard", {15,0,24}, {9,1.5f,17}); look("porch", {17,0,20.5f}, {12.4f,1.3f,16.5f}); look("onporch", {12.6f,.2f,16.7f}, {13.7f,.6f,16.6f}); look("porch2", {-47.5f,0,-21}, {-44.2f,1.4f,-16.5f}); look("swing", {-47.5f,0,27}, {-43,1,34});
+      for (int h : {2,5}) for (auto &t:block.thing) if (t.mesh==BlockTown::STAIR && len(flat(t.p-Hamlet::origin(Hamlet::HOUSE[h])))<13 && t.p.x>Hamlet::origin(Hamlet::HOUSE[h]).x && t.p.z>Hamlet::origin(Hamlet::HOUSE[h]).z) {
+        player.toFoot(t.p+vec3{.5f,.05f,.25f},PI/2); mcam.yaw=PI/2; mcam.pitch=0; printf("foot of the stairs: ground %.2f %.2f %.2f\n",W.ground(t.p.x+.5f,t.p.z-.2f,Hamlet::BASE+.4f).y-Hamlet::BASE,W.ground(t.p.x+.5f,t.p.z+.3f,Hamlet::BASE+.4f).y-Hamlet::BASE,W.ground(t.p.x+.5f,t.p.z+.8f,Hamlet::BASE+.9f).y-Hamlet::BASE); hold_(K_UP,true); step(170); hold_(K_UP,false); step(20);
+        check("he can walk up the stairs", hero.p.y>Hamlet::BASE+2.6f, fmt("house %d, %.2f of %.2f, moved %.2f %.2f",h,hero.p.y-Hamlet::BASE,Hamlet::ST*Hamlet::V,hero.p.x-t.p.x,hero.p.z-t.p.z)); break; }
+      look("stairs", {-13.2f,.16f,-11.5f}, {-10.5f,1.3f,-13.5f});
+      for (auto &t:block.thing) if (t.on && (t.mesh==BlockTown::LUMBER || t.mesh==BlockTown::TARP)) {  // from the side that lies open
+        const float s=t.p.z<Hamlet::origin(Hamlet::HOUSE[t.mesh==BlockTown::LUMBER?1:5]).z?-1.f:1.f;
+        const vec3 from=t.p+vec3{3.6f,0,s*4.2f}; player.toFoot({from.x,W.ground(from.x,from.z,2).y,from.z},0); const vec3 d=t.p+vec3{t.mesh==BlockTown::LUMBER?-1.4f:0.f,t.mesh==BlockTown::LUMBER?1.1f:.1f,0}-(hero.p+vec3{0,1.6f,0}); mcam.yaw=atan2f(d.z,d.x); mcam.pitch=-atan2f(d.y,len(flat(d))); quick=false; step(10); png(dir+(t.mesh==BlockTown::TARP?"/tarp.png":"/lumber.png")); quick=true;
+      }
+      look("new0", {-41.5f,0,-1.5f}, {-44.6f,.4f,-5.5f}); look("new1", {40.5f,0,-2.6f}, {37.9f,.5f,-6.1f}); look("new2", {-23.4f,0,2.6f}, {-26.2f,.6f,5}); look("new3", {-22.2f,0,-24.6f}, {-26.6f,.5f,-21.4f}); look("new4", {-24.6f,0,-1.4f}, {-28.2f,.9f,-5.4f}); look("new5", {-31.8f,0,-3.2f}, {-34.6f,.5f,-6.6f});
+      look("fence", {-9.5f,0,2.5f}, {-3.5f,.9f,8}); look("garden", {-3.4f,0,8.2f}, {-1.f,.6f,12}); look("pallets", {-22.5f,0,8.6f}, {-25.6f,.5f,12}); look("aerial", {-27,0,-3.5f}, {-33,3.2f,8}); look("hose", {1.2f,0,8.9f}, {3.3f,.5f,9.6f});
+      { auto up=[&]{ int n=0; for (auto &t:block.thing) n+=t.on && t.mesh==BlockTown::PICKET; return n; }; const int was=up(), i=cars.spawn(VK_SEDAN,o+vec3{-57.4f,.1f,-.5f},-PI/2,VM_SIM); Vehicle &c=cars.v[i]; c.driver=DR_CIVIL; c.v=c.fwd()*12.f; float far_=0;
+        quick=false; for (int k=0;k<60;k++) { step(1); if (k==32) { look("through", {-52,0,-2}, {-57.4f,.9f,-8}); } far_=std::max(far_,o.z-c.p.z); } quick=true;
+        check("a car goes through the fence", was==9 && up()<9 && up()>5 && far_>8.5f, fmt("%d of %d stand, %.1f m on",up(),was,far_)); cars.remove(i); }
+      player.detonate(o+vec3{-15,1.6f,-6.4f},1); quick=false; step(5); quick=true; look("hit0", {-15,0,5}, {-15,2.6f,-7}); step(50); look("hit1", {-15,0,5}, {-15,2.6f,-7}); step(300); look("hit2", {-15,0,5}, {-15,2.6f,-7}); look("hit3", {-9,0,-2}, {-15,1.8f,-9});
+      const int a=gone(2);
+      player.detonate(o+vec3{8,2.2f,6.6f},1); step(300); look("other", {13,0,-3}, {8,2.4f,8}); const int b=gone(5);
+      for (int k=0;k<5;k++) player.detonate(o+vec3{-47+k*1.6f,1.2f,-6.5f},1), step(30);
+      player.detonate(o+vec3{9.4f,8.6f,9},1); step(200); look("roofhit", {9,0,-3}, {9,6,8}); look("rafters", {3,0,-4}, {8,7,9});
+      { auto tank=[&]{ for (auto &t:block.thing) if (t.mesh==BlockTown::GAS && t.on) return true; return false; };
+        check("the propane tank stands", tank() && block.gasSol>=0, fmt("box %d",block.gasSol)); player.toFoot(o+vec3{4,.02f,31},0);
+        const vec3 e=o+vec3{4,1.6f,31}, g=norm(o+vec3{9.4f,1.4f,17.6f}-e); int at=-1; const float l=W.ray(e,g,40,false,&at); if (at>=0) block.shot(at,e+g*l,g,.3f);
+        check("a round makes a hole in it", block.leak>0, fmt("solid %d after %.1f m",at,l)); quick=false; step(70); mcam.yaw=atan2f(g.z,g.x); mcam.pitch=0; hero.hp=1; step(2); png(dir+"/gas0.png"); const bool yet=tank(); step(100); png(dir+"/gas1.png"); quick=true; step(200); png(dir+"/gas2.png");
+        { int up=0; for (auto &t:block.thing) up+=t.on && t.mesh==BlockTown::PORCH; check("and takes the verandah along", up==1, fmt("%d of 2 stand",up)); }
+        check("it burns first, then goes up", yet && !tank(), fmt("%.1f s",block.leak)); hero.hp=1; }
+      step(400); look("ruin", {-46,0,4}, {-47,2.5f,-9}); const int c=gone(0);
+      check("a rocket takes a hole, not the house", a>8 && a<(int)block.home[2].p.size()*2/3 && b>8, fmt("%d, %d, five rockets %d of %d",a,b,c,(int)block.home[0].p.size()));
+      int lie=0, air=0; for (auto &q:block.bit) if (q.on) (q.still?lie:air)++;
+      check("what has come down lies still", air<40 && lie>50, fmt("%d lie, %d move",lie,air));
+      return 0;
+    }
+    if (only=="bounce") {  // light thrown back: a sunny room, the foot of a sunny wall, somebody on a bright pavement, a shop at night
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); hero.weapon=WP_FISTS; const vec3 o{Hamlet::CX,NJ_Y,Hamlet::CZ}; for (auto &n:life.npc) n.on=false; int i=0;
+      auto look=[&](vec3 p, vec3 to) { const vec3 e=to-(p+vec3{0,1.6f,0}); hero.hp=1; player.toFoot(p,0); mcam.yaw=atan2f(e.z,e.x); mcam.pitch=-atan2f(e.y,hypotf(e.x,e.z)); quick=false; step(14); png(dir+fmt("/bounce%d.png",i++)); quick=true; };
+      for (float h : {9.5f, 16.5f, 21.5f}) { gEnv.hour=h; step(40);
+        for (int n : {0,3}) { const auto &q=Hamlet::HOUSE[n]; const vec3 c=Hamlet::origin(q)+vec3{q.nx*Hamlet::U*.5f,.16f,q.nz*Hamlet::U*.5f}; look(c+vec3{1.6f,0,1.2f}, c+vec3{-3,.6f,3}); look(c+vec3{-1.5f,0,-1.6f}, c+vec3{3,.5f,-3}); }
+        look(o+vec3{-19,.02f,3.5f}, o+vec3{-13,.6f,-7}); look(o+vec3{4,.02f,-3}, o+vec3{14,.8f,7}); }
+      return 0;
+    }
+    if (only=="yards") {  // the newest things on the small map
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); for (auto &n:life.npc) n.on=false; int i=0;
+      for (const auto &t:block.thing) if (t.mesh>=BlockTown::STUMP && t.on && i<8) { const float w=.7f+i*.5f+(t.mesh==BlockTown::FIREWOOD?PI:0); const vec3 p=t.p+vec3{cosf(w),0,sinf(w)}*2.6f, e=t.p-p; hero.hp=1; hero.weapon=WP_FISTS; player.toFoot({p.x,NJ_Y+.2f,p.z},0); mcam.yaw=atan2f(e.z,e.x); mcam.pitch=.42f; quick=false; step(8); png(dir+fmt("/yard%d.png",i++)); quick=true; }
+      check("the new things stand on the small map", i>=6, fmt("%d",i)); return 0;
+    }
+    if (only=="air") {  // sunlight in the air: a room with windows, the street with a low sun, and the dust of a wall that comes down
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); hero.weapon=WP_FISTS; for (auto &n:life.npc) n.on=false;
+      const vec3 o{Hamlet::CX,NJ_Y,Hamlet::CZ};
+      auto look=[&](const char *n, vec3 rel, vec3 to) { const vec3 p=o+vec3{rel.x,rel.y+.02f,rel.z}, e=o+to-(p+vec3{0,1.6f,0}); player.toFoot(p,0); hero.hp=1; mcam.yaw=atan2f(e.z,e.x); mcam.pitch=atan2f(e.y,hypotf(e.x,e.z)); quick=false; step(12); png(dir+"/"+n+".png"); quick=true; };
+      const float was=gEnv.hour;
+      look("day", {-60,0,2.5f}, {10,3,-2}); gEnv.hour=17.4f; step(30); look("low", {-60,0,2.5f}, {10,3,-2}); look("against", {8,0,2}, {-60,4,-3}); look("room", {-18.6f,.16f,-9.5f}, {-14,1.2f,-13});
+      gEnv.hour=was; player.toFoot(o+vec3{-15,.02f,26},0); step(30); for (int k=0;k<3;k++) player.detonate(o+vec3{-19+k*3.f,1.2f,-6.5f},1), step(20), hero.hp=1;
+      look("dust0", {-13,0,3.5f}, {-15,2.4f,-7}); step(90); look("dust1", {-13,0,3.5f}, {-15,2.4f,-7}); step(300); look("dust2", {-13,0,3.5f}, {-15,2.4f,-7}); step(900); look("dust3", {-13,0,3.5f}, {-15,2.4f,-7});
+      check("the dust settles in the end", R.dust.empty() || R.dust[0].thick.x<.1f, fmt("%d clouds",(int)R.dust.size()));
+      return 0;
+    }
+    if (only=="rubble") {  // what is left of a house after five rockets, and what the rubble does afterwards.
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); hero.weapon=WP_FISTS; for (auto &n:life.npc) n.on=false;
+      const vec3 o{Hamlet::CX,NJ_Y,Hamlet::CZ};
+      auto look=[&](const char *n, vec3 rel, vec3 to) { const vec3 p=o+vec3{rel.x,.02f,rel.z}, e=o+to-(p+vec3{0,1.6f,0}); player.toFoot(p,0); hero.hp=1; mcam.yaw=atan2f(e.z,e.x); mcam.pitch=atan2f(e.y,hypotf(e.x,e.z)); quick=false; step(3); png(dir+"/"+n+".png"); quick=true; };
+      for (int k=0;k<5;k++) player.detonate(o+vec3{-19+k*2.f,1.2f,-6.5f},1), step(k==4?25:30);
+      look("fall", {-15,0,5}, {-15,2.f,-7}); double most=0, sum=0; int n=0;
+      for (int k=0;k<500;k++) { const auto a=std::chrono::steady_clock::now(); block.move(DT); const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-a).count(); most=std::max(most,ms), sum+=ms, n++; hero.hp=1; step(1); }
+      look("heap", {-15,0,3}, {-15,.8f,-6}); look("near", {-17.5f,0,-2.6f}, {-15,.2f,-6}); look("side", {-22,0,-3.5f}, {-15,.5f,-6});
+      int lie=0, air=0, into=0; for (auto &q:block.bit) if (q.on) { (q.still?lie:air)++; if (q.m>5 && q.c.y<NJ_Y-.02f) into++; }
+      check("what has come down lies still", air<40 && lie>50, fmt("%d lie, %d move",lie,air)); check("nothing sinks into the ground", into==0, fmt("%d",into));
+      fprintf(stderr,"rubble: %.2f ms on average, %.2f at most\n",sum/n,most);
+      return 0;
+    }
+    if (only=="ram") {  // facades of the small map, and a car that drives into a house, slowly and fast
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); hero.weapon=WP_FISTS; for (auto &n:life.npc) n.on=false;
+      auto look=[&](const char *n, vec3 rel, vec3 to) { const vec3 p{Hamlet::CX+rel.x,NJ_Y+.02f,Hamlet::CZ+rel.z}, e=vec3{Hamlet::CX+to.x,NJ_Y+to.y,Hamlet::CZ+to.z}-(p+vec3{0,1.6f,0}); player.toFoot(p,0); hero.hp=1; mcam.yaw=atan2f(e.z,e.x); mcam.pitch=-atan2f(e.y,len(flat(e))); quick=false; step(8); png(dir+fmt("/%s.png",n)); quick=true; };
+      look("shop",{-31,0,3.4f},{-31,3.4f,-7}); look("close",{-27,0,-4.4f},{-33.5f,2.3f,-7}); look("low",{-34,0,-3},{-34,2,7}); look("home",{-15,0,1.5f},{-15,2.6f,-7}); look("side",{32,0,3},{30,2.4f,-7}); look("back",{-12,0,-25},{-15,2.4f,-16});
+      int hung=0; for (auto &t:block.thing) hung+=t.on && t.home>=0; check("the walls carry something", hung>60, fmt("%d",hung));
+      auto gone=[&](int h) { int n=0; for (auto &q:block.home[h].p) n+=q.gone; return n; };
+      int car=-1; for (auto &c:cars.v) if (c.on && c.s().cls==VC_CAR && Hamlet::inside(c.p.x,c.p.z)) { car=c.id; break; }
+      for (float v : {3.f,19.f}) { auto &c=cars.v[car]; const int h=v<9?0:2, was=gone(h); const float x=Hamlet::CX+Hamlet::HOUSE[h].x+7.2f, z0=Hamlet::CZ-Hamlet::WALK+c.s().half.x+1.2f;
+        for (auto &o:cars.v) if (o.id!=car && o.on && fabsf(o.p.x-x)<6 && fabsf(o.p.z-z0)<8) o.on=false;
+        c.p={x,NJ_Y+.45f,z0}; c.q=qaxis({0,1,0},PI/2); c.v={0,0,-v}; c.w={0,0,0}; c.mode=VM_SIM; c.lane=-1; c.driver=DR_NONE; c.in=VehCtl();
+        if (c.fwd().z>0) c.q=qaxis({0,1,0},-PI/2);
+        player.toFoot({x+6,NJ_Y+.02f,z0+4},0); const vec3 e=vec3{x,NJ_Y+1.2f,z0-3}-(hero.p+vec3{0,1.6f,0}); mcam.yaw=atan2f(e.z,e.x); mcam.pitch=-atan2f(e.y,len(flat(e)));
+        for (int k=0;k<3;k++) { quick=false; step(k?8:12); if (v>9) png(dir+fmt("/ram%d.png",k)); quick=true; step(k?120:14); }
+        const int n=gone(h)-was; if (v<9) check("a nudge leaves the wall standing", n==0, fmt("%d",n)); else check("a fast car breaks through the wall", n>5 && n<(int)block.home[h].p.size()/2, fmt("%d of %d, nose %.1f m past the wall",n,(int)block.home[h].p.size(),z0-c.p.z-1.2f)); }
+      return 0;
+    }
+    if (only=="shops") {  // the three shops from their doors
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); for (auto &n:life.npc) n.on=false; int k=0;
+      for (int h : {1,3,4}) for (int e=0;e<2;e++) { const Hamlet::House &H=Hamlet::HOUSE[h]; const float w=H.nx*Hamlet::U, d=H.nz*Hamlet::U; const bool b=H.z<0; const vec3 o=Hamlet::origin(H);
+        const vec3 at=o+vec3{e?w-1.2f:w*.42f,.02f,b?d-1.0f:1.0f}, to=o+vec3{e?w*.2f:w*.22f,1.0f,d*.5f}; player.toFoot(at,0); step(5); const vec3 l=to-(hero.p+vec3{0,1.6f,0}); mcam.yaw=atan2f(l.z,l.x); mcam.pitch=-atan2f(l.y,len(flat(l))); quick=false; step(8); png(dir+fmt("/shop%d.png",k++)); quick=true; }
+      return 0;
+    }
+    if (only=="nades") {  // grenades thrown by hand at one house: against the wall, through a window, at the door, at its foot
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); for (auto &n:life.npc) n.on=false; for (auto &c:cars.v) if (c.on && Hamlet::inside(c.p.x,c.p.z)) c.on=false;
+      const int h=2; const vec3 o=Hamlet::origin(Hamlet::HOUSE[h]); const float w=Hamlet::HOUSE[h].nx*Hamlet::U; vec3 mids[4]; int broke[4];
+      static const struct { float x, y; const char *n; } AIM[4]={{.79f,1.75f,"window 2"},{13*.451f/(24*.451f)+.04f,1.75f,"window"},{.15f,1.2f,"door"},{.25f,.1f,"foot"}};
+      for (int k=0;k<4;k++) { for (int i=0;i<Hamlet::HOUSES;i++) block.plan(i); for (auto &b:block.bit) b.on=false; block.furnish(); step(5);
+        const vec3 to=o+vec3{w*AIM[k].x,AIM[k].y,Hamlet::HOUSE[h].nz*Hamlet::U}; player.toFoot({to.x,NJ_Y+.02f,Hamlet::CZ+1.5f},0); hero.hp=1; hero.nades=5; step(5);
+        const vec3 e=to-(hero.p+vec3{0,1.6f,0}); mcam.yaw=atan2f(e.z,e.x); { const float far_=len(flat(e)), T=far_/15.5f; mcam.pitch=-atan2f(e.y-3.1f*T+4.9f*T*T,far_); } step(3); hold_(K_THROW,true); step(2); hold_(K_THROW,false);
+        vec3 last{0,0,0}; for (int f=0;f<400;f++) { step(1); bool any=false; for (auto &n:player.nades) if (n.on) any=true, last=n.p; if (f>60 && !any) break; }
+        hero.hp=1; quick=false; step(6); png(dir+fmt("/nade%da.png",k)); quick=true; step(260); hero.hp=1; const vec3 c=o+vec3{w*.5f,2.6f,Hamlet::HOUSE[h].nz*Hamlet::U}-(hero.p+vec3{0,1.6f,0}); mcam.yaw=atan2f(c.z,c.x); mcam.pitch=-atan2f(c.y,len(flat(c))); quick=false; step(8); png(dir+fmt("/nade%db.png",k)); quick=true;
+        vec3 m{0,0,0}; int g=0; for (auto &q:block.home[h].p) if (q.gone) m+=block.mid(h,q)-o, g++; mids[k]=g?m/(float)g:m; broke[k]=g; const vec3 l=last-o;
+        printf("%-7s went off at %.1f %.1f %.1f, %d pieces, middle %.1f %.1f %.1f\n",AIM[k].n,l.x,l.y,l.z,g,mids[k].x,mids[k].y,mids[k].z);
+        if (k<2) check("a grenade goes through the pane and off inside", l.z<Hamlet::HOUSE[h].nz*Hamlet::U-.25f, fmt("%.2f",l.z)); }
+      bool same=false; for (int a=0;a<4;a++) for (int b=0;b<a;b++) same|=broke[a] && broke[b] && len(mids[a]-mids[b])<.3f; same|=!broke[0]||!broke[1]||!broke[2]; check("every throw breaks something else", !same, "");
+      return 0;
+    }
+    if (only=="lot") {  // the ten cars of the small map
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; hero.weapon=WP_FISTS; step(60); for (auto &n:life.npc) n.on=false; int k=0;
+      for (auto &c:cars.v) if (c.on && Hamlet::inside(c.p.x,c.p.z) && k<BlockTown::LOT) {
+        const vec3 road{0,0,c.p.z>Hamlet::CZ?-1.f:1.f}; const float far_=c.s().half.x/2.4f; const vec3 p=c.p+c.fwd()*(3.4f*far_)+c.right()*((dot(c.right(),road)<-.5f?-3.6f:3.6f)*far_); player.toFoot({p.x,NJ_Y+.03f,p.z},0);
+        const vec3 e=c.p+vec3{0,.6f,0}-(hero.p+vec3{0,1.6f,0}); mcam.yaw=atan2f(e.z,e.x); mcam.pitch=-atan2f(e.y,len(flat(e))); quick=false; step(6); png(dir+fmt("/lot%d.png",k++)); quick=true; }
+      check("ten cars stand there", k==BlockTown::LOT, fmt("%d",k));
+      return 0;
+    }
+    if (only=="arms") {  // every weapon as he sees it on the small map: carried, aimed, fired
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); for (auto &n:life.npc) n.on=false;
+      for (int w=0;w<WP_N;w++) hero.has[w]=true, hero.ammo[w]=60;
+      player.toFoot({Hamlet::CX-8,NJ_Y+.02f,Hamlet::CZ+1},0); mcam.yaw=PI; mcam.pitch=0;
+      for (int w : {WP_PISTOL,WP_SMG,WP_RIFLE,WP_SHOTGUN,WP_MG,WP_RPG,WP_BAT,WP_FISTS}) {
+        hero.weapon=w; fps.mag[w]=std::max(1,fps.mag[w]); quick=true; step(80); quick=false; step(16); png(dir+fmt("/arm%da.png",w));
+        if (w==WP_BAT || w==WP_FISTS) continue;
+        hold_(K_AIM,true); quick=true; step(50); quick=false; step(16); png(dir+fmt("/arm%db.png",w)); hold_(K_AIM,false); quick=true; step(30);
+      }
+      return 0;
+    }
+    if (only=="poses") {  // gunmen as in the Bodycam pictures: at ease, on aim, down behind cover, from the front and from the side
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; hero.weapon=WP_FISTS; step(60); for (auto &n:life.npc) n.on=false; for (auto &c:cars.v) if (c.on && Hamlet::inside(c.p.x,c.p.z)) c.on=false;
+      const vec3 at{Hamlet::CX-22,NJ_Y+.02f,Hamlet::CZ+1}; int k=0;
+      for (auto &m:std::vector<std::array<int,2>>{{AR_COP,WP_PISTOL},{AR_SWAT,WP_SMG},{AR_SWAT,WP_RIFLE}}) for (float duck:{-1.f,0.f,1.f}) {
+        for (auto &q:police.a) q.on=false; const int i=police.person(m[0],at,PI,m[1]); if (i<0) return 2; Actor &n=police.a[i];
+        for (int f=0;f<2;f++) { const vec3 e=f?vec3{0,0,2.6f}:vec3{-2.6f,0,.5f}; player.toFoot(at+e,0); mcam.yaw=atan2f(-e.z,-e.x); mcam.pitch=.30f; quick=false;
+          for (int q=0;q<30;q++) { hero.hp=1; hero.heat=0; n.on=true; n.p=at; n.v={0,0,0}; n.sp=0; n.yaw=PI; n.footing.update(PI,1,0); n.pitch=0; n.aim=duck<0?0.f:1.f; n.crouch=std::max(0.f,duck); n.job=Actor::POST; n.fire=9; n.sees=false; step(1); }
+          png(dir+fmt("/pose%d%c.png",k,f?'b':'a')); quick=true; }
+        k++; }
+      return 0;
+    }
+    if (only=="folk") {  // the ten who live on the small map
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; hero.weapon=WP_FISTS; step(900);
+      bool met[TOWNSFOLK]={}; int two=0, some=0; for (auto &n:life.npc) if (n.on) { some++; if (n.town>=0) two+=met[n.town], met[n.town]=true; }
+      check("ten people, no one twice", some>=8 && !two, fmt("%d there, %d twice",some,two));
+      for (auto &n:life.npc) n.on=false;
+      for (int k=0;k<TOWNSFOLK;k++) {
+        auto &n=life.npc[0]; const vec3 at{Hamlet::CX-22,NJ_Y+.02f,Hamlet::CZ+1};
+        for (int f=0;f<3;f++) {  // forty frames each: the picture has to settle, or the road shines through him
+          player.toFoot(at-vec3{f==1?.75f:f?1.5f:2.5f,0,0},0); hero.hp=1;
+          n=Life::Npc(); n.on=true; n.id=500+k; n.hp=1; n.rag=-1; n.town=k; n.link=life.net.find(at,60); n.look=townLook(k); n.lk=gWardrobe.put(n.look); n.p=at; n.gy=at.y; n.yaw=f==2?.5f:PI; n.mode=Life::M_STAND; n.a=1; n.t=60;
+          mcam.yaw=0; mcam.pitch=f==1?.08f:.24f; quick=false; for (int q=0;q<40;q++) n.a=1, n.t=60, n.mode=Life::M_STAND, n.p=at, n.v={0,0,0}, n.yaw=f==2?.5f:PI, hero.hp=1, step(1); png(dir+fmt("/folk%d%c.png",k,"abc"[f])); quick=true;
+        }
+      }
+      return 0;
+    }
+    if (only=="wreck") {  // a car goes off on the small map, and what stands in the rooms
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); hero.weapon=WP_FISTS; for (auto &n:life.npc) n.on=false;
+      int k=0; for (int t : {BlockTown::TELLY, BlockTown::TILL, BlockTown::BIKE, BlockTown::BED, BlockTown::FRIDGE, BlockTown::BASIN, BlockTown::STACK, BlockTown::GRILL, BlockTown::LINE, BlockTown::VEG, BlockTown::WORKS, BlockTown::RUG}) for (auto &g:block.thing) if (g.mesh==t && g.on) {
+        const vec3 p=g.p+yawDir(g.yaw+.5f)*(t>=BlockTown::GRILL?4.f:2.3f); player.toFoot(p+vec3{0,.03f,0},0); const vec3 e=g.p+vec3{0,.6f,0}-(p+vec3{0,1.6f,0}); mcam.yaw=atan2f(e.z,e.x); mcam.pitch=-atan2f(e.y,len(flat(e))); quick=false; step(6); png(dir+fmt("/good%d.png",k++)); quick=true; break; }
+      int best=-1; for (auto &c:cars.v) if (c.on && Hamlet::inside(c.p.x,c.p.z) && c.s().cls==VC_CAR && (best<0 || len(c.p-hero.p)<len(cars.v[best].p-hero.p))) best=c.id;
+      auto &c=cars.v[best]; const vec3 at=c.p, p{at.x-8,NJ_Y+.03f,Hamlet::CZ}; player.toFoot(p,0); const vec3 e=at+vec3{0,.6f,0}-(p+vec3{0,1.6f,0}); mcam.yaw=atan2f(e.z,e.x); mcam.pitch=.05f; step(3);
+      cars.explode(best,DR_PLAYER); hero.hp=1; int in=0; for (auto &b:debris.b) in+=b.on && b.mesh>=DEB_GEAR && b.mesh<DEB_GEAR+GEARS;
+      check("a car that blows up throws out its insides", in>=2, fmt("%d parts",in));
+      for (int i=0;i<4;i++) { quick=true; step(i==0?14:i==1?26:i==2?70:300); hero.hp=1; quick=false; step(2); png(dir+fmt("/wreck%d.png",i)); }
+      quick=true; for (int i=0,n=0;i<DEB_N && n<4;i++) if (auto &b=debris.b[i]; b.on && b.mesh>=DEB_GEAR && b.mesh<DEB_GEAR+GEARS) {
+        const vec3 p=b.c+vec3{1.6f,0,.9f}; player.toFoot({p.x,NJ_Y+.03f,p.z},0); const vec3 e=b.c-(vec3{p.x,NJ_Y+1.6f,p.z}); mcam.yaw=atan2f(e.z,e.x); mcam.pitch=-atan2f(e.y,len(flat(e))); quick=false; step(6); png(dir+fmt("/gear%d.png",n++)); quick=true; }
+      return 0;
+    }
+    if (only=="four") {  // a small car goes off: its four-cylinder flies and the bay is empty
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); hero.weapon=WP_FISTS; for (auto &n:life.npc) n.on=false; for (auto &c:cars.v) if (c.on && Hamlet::inside(c.p.x,c.p.z)) c.on=false;
+      const vec3 at{Hamlet::CX,NJ_Y+.6f,Hamlet::CZ}; const int id=cars.spawn(VK_COMPACT,at,.4f); player.toFoot({at.x-7,NJ_Y+.03f,at.z},0); mcam.yaw=0; mcam.pitch=.05f; step(20); cars.explode(id,DR_PLAYER);
+      decltype(&debris.b[0]) e=nullptr; int v8=0; for (auto &b:debris.b) if (b.on && b.mesh==DEB_GEAR+19) e=&b; else if (b.on && b.mesh==DEB_GEAR) v8++;
+      check("a small car throws out one engine, a four", e && !v8, "");
+      for (int i=0;i<5 && e;i++) { quick=true; step(i?10:4); if (i==4) { step(260); const vec3 p=e->c+vec3{1.5f,0,.8f}; player.toFoot({p.x,NJ_Y+.03f,p.z},0); } hero.hp=1; const vec3 d=e->c-(hero.p+vec3{0,1.6f,0}); mcam.yaw=atan2f(d.z,d.x); mcam.pitch=-atan2f(d.y,len(flat(d))); quick=false; step(2); png(dir+fmt("/four%d.png",i)); }
+      return 0;
+    }
+    if (only=="sheet") {  // two cars meet head-on: the lattice alone, then the skin as sheet metal over it, seen from the same places
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); hero.weapon=WP_FISTS; for (auto &n:life.npc) n.on=false; for (auto &c:cars.v) if (c.on && Hamlet::inside(c.p.x,c.p.z)) c.on=false;
+      const vec3 at{Hamlet::CX,NJ_Y+.6f,Hamlet::CZ}; player.toFoot({at.x,NJ_Y+.03f,at.z-6.f},0); step(20);
+      const float speed=getenv("SPEED")?(float)atof(getenv("SPEED")):19.f; int id[2];
+      for (int s=0;s<2;s++) { id[s]=cars.spawn(s?VK_SEDAN:VK_MUSCLE,{at.x+(s?7.f:-7.f),at.y,at.z+(s?.45f:0.f)},s?PI:0.f,VM_SIM); cars.v[id[s]].v={s?-speed:speed,0,0}; cars.v[id[s]].driver=DR_NONE; }
+      gCrumples.off=true; step(150); hero.hp=1; for (int s:id) cars.v[s].broken&=15u<<VP_GLASS_F,cars.v[s].loose=0; for (auto &b:debris.b) b.on=false;
+      for (int round=0;round<2;round++) {
+        if (round) { gCrumples.off=false; quick=false; for (int i=0;i<90;i++) { step(1); usleep(5000); } quick=true; int on=0; float far_=0; for (auto &q:gCrumples.c) if (q.on && q.part<0) on++, far_=std::max(far_,q.slip); check("both skins fold",on>=2,fmt("%d",on)); check("no point of the skin runs away",far_<.45f && far_>.02f,fmt("%.2f m",far_)); }
+        int k=0; for (int s=0;s<2;s++) for (float a:{.7f,-.6f}) { auto &c=cars.v[id[s]]; const vec3 f=qrot(c.q,{1,0,0}), r=qrot(c.q,{0,0,1}), t=c.p+f*1.5f+vec3{0,.1f,0}, p=c.p+f*(a>0?3.2f:4.1f)+r*(a>0?3.1f:-2.6f); player.toFoot({p.x,NJ_Y+.03f,p.z},0); const vec3 e=t-vec3{p.x,NJ_Y+1.65f,p.z}; mcam.yaw=atan2f(e.z,e.x); mcam.pitch=-atan2f(e.y,len(flat(e))); quick=false; step(6); png(dir+fmt("/sheet%d%c.png",k++,round?'b':'a')); quick=true; }
+      }
+      return 0;
+    }
+    if (only=="bike") {  // a motorcycle and a truck go off: nothing whole is left of the first, the second loses its axle and its load
+      quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); hero.weapon=WP_FISTS; for (auto &n:life.npc) n.on=false; for (auto &c:cars.v) if (c.on && Hamlet::inside(c.p.x,c.p.z)) c.on=false;
+      const int kinds[2]={VK_SPORTBIKE,VK_TRUCK}; for (int t=0;t<2;t++) { const vec3 at{Hamlet::CX,NJ_Y+.6f,Hamlet::CZ}; const int id=cars.spawn(kinds[t],at,.4f); auto &c=cars.v[id]; player.toFoot({at.x-(t?11.f:6.f),NJ_Y+.03f,at.z},0); mcam.yaw=0; mcam.pitch=.08f; step(20);
+        quick=false; step(2); png(dir+fmt("/bike%d.png",t*4)); quick=true; for (auto &b:debris.b) b.on=false; cars.explode(id,DR_PLAYER); hero.hp=1; int in=0; for (auto &b:debris.b) in+=b.on && b.mesh>=DEB_GEAR+(t?13:10) && b.mesh<DEB_GEAR+(t?15:16);
+        check(t?"a truck throws out its axle and its load":"a motorcycle comes apart",in==(t?4:5),fmt("%d",in));
+        for (int i=0;i<3;i++) { quick=true; step(i==0?12:i==1?40:320); hero.hp=1; quick=false; step(2); png(dir+fmt("/bike%d.png",t*4+1+i)); } quick=true;
+        if (!t) check("and nothing whole is left of it",!c.on || !c.wrecked,""); c.on=false; }
+      return 0;
+    }
+    if (only=="field") {  // what stands about on the battlefield
+      quick=true; war.start(); war.raid=1e9f; gDash.big.clear(); gDash.bigT=0; step(30);
+      hero.weapon=WP_FISTS; int n=0;
+      for (const auto &q:WarField::props()) {
+        for (auto &k:police.a) k.on=false;
+        const vec3 at=War::on(q.x,q.z), p=at+vec3{cosf(q.yaw+.6f),0,sinf(q.yaw+.6f)}*(q.kind==1||q.kind==13?13.f:q.clear+5.f), e=at-p;
+        hero.hp=1; player.toFoot({p.x,terrainY(p.x,p.z),p.z},0); mcam.yaw=atan2f(e.z,e.x); mcam.pitch=q.kind==1?-.10f:.04f;
+        quick=false; step(6); if (n<11||n>21) png(dir+fmt("/field%02d.png",n)); quick=true; n++;
+      }
+      check("at least 50 pieces stand on the field", n>=50, fmt("%d",n));
+      return 0;
+    }
+    if (only=="tank") {  // in, about, a shot, out again
+      quick=true; war.start(); war.raid=1e9f; gDash.big.clear(); gDash.bigT=0; step(200);
+      auto &k=war.tank[0];
+      const vec3 q=k.p+vec3{3.5f,0,0}; player.toFoot({q.x,terrainY(q.x,q.z),q.z},-PI/2); step(4);
+      press(K_ENTER); step(4);
+      check("F puts him into the tank", hero.inTank, "");
+      const vec3 was=k.p; const float yaw=k.yaw; mcam.yaw=-PI/2; mcam.pitch=.05f;
+      hold_(K_UP,true); step(150); hold_(K_RIGHT,true); step(60); hold_(K_RIGHT,false); hold_(K_UP,false);
+      check("it drives and turns", len(k.p-was)>6 && fabsf(wrapPi(k.yaw-yaw))>.2f, fmt("%.1f m, %.2f",len(k.p-was),wrapPi(k.yaw-yaw)));
+      step(200); quick=false; step(6); png(dir+"/tank-drive.png");
+      k.fire=0; press(K_FIRE); bool shell=false; for (auto &r_:player.rockets) shell|=r_.on;
+      step(3); png(dir+"/tank-fire.png"); check("it fires", shell, "");
+      hold_(K_AIM,true); step(50); png(dir+"/tank-sight.png"); hold_(K_AIM,false); quick=true;
+      const float hp=hero.hp; hero.hurt(.5f); check("the armour keeps him whole", hero.hp==hp, "");
+      press(K_ENTER); step(6);
+      check("F lets him out beside it", !hero.inTank && hero.mode==PM_FOOT && len(hero.p-k.p)<6, "");
+      for (int v=0;v<2;v++) { const auto &k=war.tank[v]; const vec3 e=yawDir(k.yaw+(v?2.5f:-.6f))*-1.f; const vec3 at=k.p-e*7.5f; player.toFoot({at.x,terrainY(at.x,at.z),at.z},0); hero.hp=1; mcam.yaw=atan2f(e.z,e.x); mcam.pitch=.03f; quick=false; step(10); png(dir+fmt("/near%d.png",v)); quick=true; }
+      press(K_ENTER); step(4); player.detonate(k.p+vec3{0,2.2f,0},1); step(2); player.detonate(k.p+vec3{0,2.2f,0},1); step(6);
+      check("a wrecked tank throws him out", k.wreck && !hero.inTank, fmt("%.2f",hero.hp));
+      return 0;
+    }
+    if (only=="hood") {  // what lies under a lid that is gone, on three makes
+      quick=true; int k=0; gEnv.hour=14, gEnv.rain=gEnv.wet=0;
+      for (int kind : {VK_MUSCLE, VK_SEDAN, VK_SUV}) {
+        const vec3 at{-14.f+k*9,.1f,1.5f}; const int id=cars.spawn(kind,at,0,VM_SIM); cars.v[id].driver=DR_NONE;
+        for (int i=0;i<40;i++) game.advance(1/60.f);
+        cars.v[id].broken|=1u<<VP_HOOD;
+        View v; v.at=cars.v[id].p+vec3{1.5f,.25f,0}; v.eye=v.at+vec3{1.6f,1.05f,-1.3f}; v.fov=.95f;
+        for (int i=0;i<8;i++) game.advance(1/60.f),game.draw(v,1/60.f,fb,w,h,1),done();
+        png(dir+"/hood"+std::to_string(k++)+".png");
+      }
+      return 0;
+    }
+    if (only=="menuwar") {  // into the war and out of it, and to a start place, by the buttons of the menus
+      quick=true;
+      auto choose=[&](int id) { auto it=front.items(); for (int i=0;i<(int)it.size();i++) if (it[i].second==id) front.sel=i; press(K_OK); step(4); };
+      game.mode=Game::TITLE; front.title=true; front.go(Front::HOME); step(4);
+      choose(8);
+      check("WAR ZONE on the title starts the war", gWar && game.mode==Game::PLAY && hero.p.z>PIT_Z0 && hero.p.z<PIT_Z1, "");
+      game.mode=Game::PAUSE; front.openPause(); step(4); choose(8);
+      check("LEAVE THE WAR leads back to the city", !gWar && game.mode==Game::PLAY && hero.p.x>SHORE_W, fmt("%.0f %.0f",hero.p.x,hero.p.z));
+      game.mode=Game::PAUSE; front.openPause(); step(4); choose(9);
+      for (int i=0;i<3;i++) press(K_DOWN);
+      press(K_OK); step(4);
+      check("GO TO, AIRPORT", game.mode==Game::PLAY && onAir(hero.p.x,hero.p.z), fmt("%.0f %.0f",hero.p.x,hero.p.z));
+      game.mode=Game::PAUSE; front.openPause(); step(4); choose(9); press(K_UP); press(K_OK); step(20);
+      check("the map opens to choose", front.page==Front::CHART && chart.choose, "");
+      press(K_OK); step(4);
+      check("a click on the map starts there", game.mode==Game::PLAY && !chart.choose, "");
+      return 0;
+    }
+    if (only=="places") {  // every start place, and marks on the map in a house, in the river and in a corner of the map
+      const auto &P=Front::places_();
+      auto look_=[&](const std::string &n, vec3 p, float yaw) {
+        Front::travel(p,yaw); quick=true; step(50); quick=false; step(6);
+        vec3 q=hero.p, z;
+        const bool ok=hero.mode==PM_FOOT && !W.collide(q,.27f,.42f,1.6f,z) && hero.p.y>waterY(hero.p.x,hero.p.z) && fabsf(hero.p.y-terrainY(hero.p.x,hero.p.z))<1.f;
+        check(("he stands free at: "+n).c_str(), ok, fmt("%.0f %.1f %.0f",hero.p.x,hero.p.y,hero.p.z));
+        png(dir+"/"+n+".png");
+      };
+      for (size_t i=0;i+1<P.size();i++) look_(fmt("place%d",(int)i),P[i].p,P[i].yaw);
+      look_("map-house",{60,0,-60},0); look_("map-river",{-900,0,300},0); look_("map-corner",{1980,0,1110},0);
+      press(K_PAUSE); front.go(Front::PLACES); step(30); png(dir+"/places-menu.png");
+      return 0;
+    }
+    if (only=="wartime") {  // milliseconds a picture takes in the middle of the battle
+      quick=true; war.start(); step(900);
+      player.toFoot(War::on(WarField::CX+6,WarField::CZ+60),-PI/2); mcam.yaw=-PI/2; mcam.pitch=0; quick=false; step(30);
+      std::vector<double> ms;
+      for (int i=0;i<400;i++) { hero.hp=1; timeval a_,b_; gettimeofday(&a_,nullptr); step(1); gettimeofday(&b_,nullptr); ms.push_back((b_.tv_sec-a_.tv_sec)*1e3+(b_.tv_usec-a_.tv_usec)*1e-3); }
+      std::sort(ms.begin(),ms.end());
+      fprintf(stderr,"war: median %.2f, 95%% %.2f, worst %.2f ms\n",ms[200],ms[380],ms[399]);
+      return 0;
+    }
+    if (only=="war") {
+      quick=true; war.start(); step(20);
+      const long cash=hero.cash;
+      auto men=[&](int t){ int n=0; for (auto &a:police.a) n+=a.on && !a.out && a.team==t; return n; };
+      check("both sides take the field", men(1)==War::SIDE && men(2)==War::SIDE, fmt("%d and %d",men(1),men(2)));
+      war.raid=1e9f;
+      gDash.big.clear(); gDash.bigT=0;
+      const vec3 stand=War::on(WarField::CX+6,WarField::CZ+42);
+      auto keep=[&](float yaw,float pitch){ player.toFoot(stand,yaw); mcam.yaw=yaw; mcam.pitch=pitch; hero.hp=1; hero.armor=1; };
+      for (int i=0;i<6;i++) { keep(-PI/2,.02f); for (int j=0;j<4;j++) step(75), hero.hp=1; quick=false; step(4); png(dir+fmt("/war%d.png",i)); quick=true; }
+      for (int t:{1,2}) {  // one man of each side from close by, and one who has just been hit
+        for (auto &m:police.a) if (m.on && !m.out && m.team==t && m.rag<0) {
+          const vec3 at=m.p+vec3{t==1?2.0f:-2.0f,0,t==1?-1.6f:1.6f}, e=m.p-at;
+          player.toFoot({at.x,terrainY(at.x,at.z),at.z},0); mcam.yaw=atan2f(e.z,e.x); mcam.pitch=.12f; hero.hp=1; hero.weapon=WP_PISTOL; quick=false; step(12); png(dir+fmt("/man%d.png",t)); quick=true; break;
+        }
+      }
+      hero.weapon=WP_SMG;
+      check("men fall", war.left[1]+war.left[2]<2*War::SCORE, fmt("%d and %d left",war.left[1],war.left[2]));
+      check("the fallen are replaced", men(1)>=War::SIDE-3 && men(2)>=War::SIDE-3, fmt("%d and %d",men(1),men(2)));
+      check("nobody calls the police", hero.heat==0, "");
+      {  // the tanks from close by, then two rockets into one
+        auto &k=war.tank[0]; const vec3 s=k.p+vec3{7.5f,0,-7.f};
+        player.toFoot({s.x,terrainY(s.x,s.z),s.z},0); const vec3 e=k.p-s; mcam.yaw=atan2f(e.z,e.x); mcam.pitch=.0f; hero.hp=1; quick=false; step(3); png(dir+"/tank.png"); quick=true;
+        auto &o=war.tank[1];
+        for (int i=0;i<2 && !o.wreck;i++) player.detonate(o.p+vec3{0,2.2f,0},1), step(3);
+        check("two rockets destroy a tank", o.wreck, fmt("%.2f",o.hp));
+      }
+      keep(-PI/2,-.35f); hero.weapon=WP_RPG; step(30);
+      war.jet=War::Jet(); war.raid=0; int tries=0;
+      while (!war.jet.on && tries++<300) step(1);
+      war.jet.team=2;
+      bool fired=false, seen=false; float close=1e9f; const int had=war.left[2];
+      for (int i=0;i<900 && war.jet.on && !war.jet.hit;i++) {  // he aims at where the jet is, not ahead of it
+        const vec3 e=norm(war.jet.p-mcam.eye); mcam.yaw=atan2f(e.z,e.x); mcam.pitch=-asinf(e.y); hero.hp=1;
+        const float d=len(war.jet.p-hero.p);
+        if (!seen && d<120) seen=true, quick=false, step(2), png(dir+"/raid.png"), quick=true;
+        if (!fired && (d<118 || (d<160 && d>close+1))) press(K_FIRE), fired=true, fprintf(stderr,"fired at %.0f m\n",d);  // it does not always pass right overhead
+        close=std::min(close,d);
+        step(1);
+      }
+      check("a rocket aimed at the plane brings it down", war.jet.hit && war.left[2]<had, fmt("fired %d, nearest %.0f m, hit %d, %d to %d",fired,close,war.jet.hit,had,war.left[2]));
+      quick=false; step(20); png(dir+"/planedown.png"); quick=true;
+      war.jet=War::Jet(); for (auto &b:war.bomb) b.on=false; war.raid=0; for (int i=0;i<40 && !war.jet.on;i++) step(1);
+      war.jet.team=2; int bombs=0; bool any[8]={};
+      for (int i=0;i<1200 && (war.jet.on || i<30);i++) {
+        hero.hp=1; step(1);
+        for (int b=0;b<8;b++) { if (any[b] && !war.bomb[b].on) { bombs++; if (bombs==3) { quick=false; png(dir+"/bombs.png"); quick=true; } } any[b]=war.bomb[b].on; }
+      }
+      check("the bombs of a raid all come down", bombs==6, fmt("%d",bombs));
+      war.stop(); step(20);
+      check("after the war he is back with what he had", !gWar && hero.cash==cash && men(1)+men(2)==0, "");
+      return 0;
+    }
     if (only=="rifle") {
       press(K_6); step(60); shot("rifle");
       hold_(K_AIM,true); step(42); shot("rifle-aim"); return 0;
@@ -1945,11 +2479,11 @@ int main(int argc, char **argv) {
     check(fps.mag[WP_SHOTGUN] == 6 && fps.reloadT <= 0, "until it is full");
     int near_ = 0, far_ = 0;
     for (int i = 0; i < 6; i++) {
-      place(3, 0), hold_(K_AIM, true), step(20), aimAt(life.npc[0].p + vec3{0, 1.2f, 0}), life.npc[0].hp = 1;
-      game.in.hit[K_FIRE] = true, step(1), near_ += life.npc[0].hp <= 0;
+      place(3, 0), hold_(K_AIM, true), step(20), aimAt(life.npc[0].p + vec3{0, 1.2f, 0}), life.npc[0].hp = 1, life.npc[0].bleed = 0;
+      game.in.hit[K_FIRE] = true, step(1), near_ += life.npc[0].hp <= 0 || life.npc[0].bleed > .06f;
       hold_(K_AIM, false), step(60), fps.refill();
-      place(38, 0), hold_(K_AIM, true), step(20), aimAt(life.npc[0].p + vec3{0, 1.2f, 0}), life.npc[0].hp = 1;
-      game.in.hit[K_FIRE] = true, step(1), far_ += life.npc[0].hp <= 0;
+      place(38, 0), hold_(K_AIM, true), step(20), aimAt(life.npc[0].p + vec3{0, 1.2f, 0}), life.npc[0].hp = 1, life.npc[0].bleed = 0;
+      game.in.hit[K_FIRE] = true, step(1), far_ += life.npc[0].hp <= 0 || life.npc[0].bleed > .06f;
       hold_(K_AIM, false), step(60), fps.refill();
     }
     fprintf(stderr, "      shotgun kills %d of 6 at 3 m, %d of 6 at 38 m\n", near_, far_);
@@ -2068,7 +2602,10 @@ int main(int argc, char **argv) {
       cars.v[mine].in.horn = true;
       check(street.dare(), "the horn beside a waiting car: a race");
       const vec3 grid = cars.v[his].p;
-      step(60 * 9);
+      for (int k = 0; k < 18; k++) {  // and it stays clear
+        for (auto &c : cars.v) if (c.on && c.id != mine && c.id != his && len(c.p - lane) < 220) cars.remove(c.id);
+        step(30);
+      }
       fprintf(stderr, "      he is %.0f m on\n", len(cars.v[his].p - grid));
       check(len(cars.v[his].p - grid) > 40, "he takes it seriously");
       if (street.kind == Street::DARE) {
@@ -2283,10 +2820,11 @@ int main(int argc, char **argv) {
       const float slow = cars.v[hero.veh].in.thr;
       p.rt = 1, run(2);
       check(hero.mode == PM_CAR && slow > .2f && slow < .6f && cars.v[hero.veh].in.thr > .9f, "Y gets in, RT gives as much gas as it is pulled");
+      if (hero.veh>=0) v=hero.veh;  // he may have got into a nearer one
       p.b[PB_LB]=true; run(24);
       int rounds=hero.ammo[hero.weapon];
       tap(PB_RB);
-      check(player.aiming && cars.v[v].in.thr>.9f && hero.ammo[hero.weapon]<rounds,"LB and RB fire while RT stays on gas");
+      check("LB and RB fire while RT stays on gas", player.aiming && cars.v[v].in.thr>.9f && hero.ammo[hero.weapon]<rounds, fmt("aims %d, gas %.2f, rounds %d of %d, weapon %d, mag %d, car %d speed %.1f crash %.2f", player.aiming, cars.v[v].in.thr, hero.ammo[hero.weapon], rounds, hero.weapon, fps.mag[hero.weapon], cars.v[v].kind, len(cars.v[v].v), cars.v[v].health));
       p.b[PB_LB]=false;
       p.rt = 0, run(8);
       p.b[PB_RB] = true, run(4);
@@ -2326,7 +2864,7 @@ int main(int argc, char **argv) {
     auto &n=life.npc[0]; n.on=true; n.p={-24,0,0}; n.yaw=PI; n.rag=-1; n.hp=1; n.mode=Life::M_WALK;
     hero.weapon=WP_PISTOL; hero.ammo[WP_PISTOL]=12; fps.mag[WP_PISTOL]=8;
     player.fireT=fps.reloadT=0;
-    player.camEye={-35,3,0}; player.carView=norm(n.p+vec3{0,1.25f,0}-player.camEye);
+    player.camEye={-35,3,0}; player.carView=norm(walkSkel(n.p,n.yaw,n.phase,n.sp,0,0,false,n.look,n.id).j[J_CHEST]-player.camEye);
     Input in{}; in.down[K_AIM]=in.hit[K_FIRE]=true;
     const long startFx=fx.asked;
     player.carGun(in,c,1.f/60);
@@ -2339,7 +2877,7 @@ int main(int argc, char **argv) {
       if(ev.what==Fx::A_FLASH && len(ev.a-muzzle)<.005f) matches=true;
     }
     check(shot.item==(WP_PISTOL|ITEM_FLASH|ITEM_LEFT) && matches,"car: rendered left pistol and logged flash agree within 5 mm");
-    check(n.hp<1 && n.hp>0 && n.rag>=0,"vehicle reticle resolves to a pedestrian from the window");
+    check(n.hp<1 && n.hp>0 && n.bleed>0,"vehicle reticle resolves to a pedestrian from the window");
     in.hit[K_FIRE]=false;
     player.carView=c.right();
     for(int i=0;i<24;i++) player.carGun(in,c,1.f/60);
@@ -2491,6 +3029,39 @@ int main(int argc, char **argv) {
     fprintf(stderr, "arms in the way %d of %d\n", bad_, all_);
     check(!bad_, "raised arms do not shield anybody");
   }
+  {  // shot in the belly or the leg at the wheel he lives on, bleeds, and takes his wounds along when he is dragged out
+    for (int leg = 0; leg < 2; leg++) {
+      player.toFoot({-33, 0, -1}, 0), step(20);
+      const int i = cars.spawn(VK_SEDAN, hero.p + vec3{5, .1f, 0}, PI / 2, VM_SIM);
+      Vehicle &c = cars.v[i];
+      c.driver = DR_CIVIL;
+      step(30);
+      const Skel k = driverSkel(Player::carSnap(c));
+      const vec3 to = leg ? lerp(k.j[J_HIPL], k.j[J_HIPL + 1], .6f) : lerp(k.j[J_PELVIS], k.j[J_CHEST], .35f), o = to + c.right() * (player.homeSide(c) * 3.f) + vec3{0, 1.2f, 0}, d = norm(to - o);
+      for (int q = 0; q < 6 && c.wound < 0; q++) player.bullet(o, d, 60, .35f, DR_PLAYER, -1);
+      check(c.wound >= 0 && c.bleed > 0 && c.driver == DR_CIVIL && c.corpse < 0, "a wound does not kill the driver on the spot");
+      fprintf(stderr, "driver: joint %d, %.3f a second, %.2f left\n", c.wound, c.bleed, c.crew);
+      const float bleed = c.bleed;
+      step(60);
+      check(c.blood < 1 && c.driver == DR_CIVIL, "he bleeds at the wheel");
+      if (leg) {
+        player.toFoot(player.doorSpot(c, player.homeSide(c)), 0), c.v = {0, 0, 0}, player.beginEnter(i);
+        for (int q = 0; q < 400 && hero.mode != PM_CAR; q++) step(1);
+        bool found = false;
+        for (auto &n : life.npc)
+          if (n.on && n.wounds && n.blood < 1 && len(n.p - hero.p) < 9) {
+            fprintf(stderr, "dragged out: %.2f left, %.2f blood, %.4f a second of %.4f\n", n.hp, n.blood, n.bleed, bleed);
+            found |= n.hp > 0 && n.bleed > 0 && n.bleed <= bleed;  // a small wound clots with time
+          }
+        check(found && c.wound < 0, "dragged out, he takes his wounds along");
+      } else {
+        c.bleed = .2f, step(300);
+        check(c.driver == DR_NONE && c.corpse == DR_CIVIL, "bled out, he slumps over the wheel");
+      }
+      player.toFoot({-33, 0, -1}, 0), cars.remove(i), step(20);
+      hero.heat = 0;
+    }
+  }
   {  // the man at the wheel can be hit through his window, dies there, and is dragged out dead
     player.toFoot({-33, 0, -1}, 0), step(20);
     const int i = cars.spawn(VK_SEDAN, hero.p + vec3{5, .1f, 0}, PI / 2, VM_SIM);
@@ -2500,7 +3071,11 @@ int main(int argc, char **argv) {
     const vec3 head = driverSkel(Player::carSnap(c)).j[J_HEAD], o = head + c.right() * (player.homeSide(c) * 4.f), d = norm(head - o);
     const float t = player.bullet(o, d, 60, .35f, DR_PLAYER, -1);
     check(c.crew < 1 && t > 3.5f && t < 4.2f, "a bullet reaches the driver through the glass");
-    for (int k = 0; k < 4 && c.driver > 0; k++) player.bullet(o, d, 60, .35f, DR_PLAYER, -1);
+    for (int k = 0; k < 8 && c.driver > 0; k++) {  // hurt, he doubles up at once: every shot is aimed anew
+      const vec3 h = driverSkel(Player::carSnap(c)).j[J_HEAD];
+      player.bullet(o, norm(h - o), 60, .35f, DR_PLAYER, -1);
+      fprintf(stderr, "driver: head moved %.2f, %.2f left, bleeding %.3f, joint %d\n", len(h - head), c.crew, c.bleed, c.wound);
+    }
     check(c.driver == DR_NONE && c.corpse == DR_CIVIL, "he dies at the wheel");
     step(20);
     check(game.shown.veh_[i].corpse == DR_CIVIL, "and is still seen there");
@@ -2665,22 +3240,59 @@ int main(int argc, char **argv) {
     hold_(K_FIRE, true), step(36), hold_(K_FIRE, false), step(5);
     check(fps.mag[WP_MG] <= 76 && fps.mag[WP_MG] >= 72, "MG fires full auto");
 
-    // Repeated leg hits cause slow ~25-35 s bleedout while conscious at first
+    // Where, with what and whom decides how fast somebody goes. Hardly anybody drops dead.
     calm();
     player.toFoot({-33, 0, -1}, 0), mcam.yaw = 0, mcam.pitch = 0, step(15);
     press(K_3), step(25);
-    place(6, 0);
     auto &bled = life.npc[0];
-    bled.hp = 1.f, bled.blood = 1.f, bled.bleed = 0.f, bled.wounds = 0;
-    const vec3 footA = bled.p + vec3{0, .28f, -.08f};
-    const vec3 dirA = norm(footA - (player.base() + fps.rel));
-    player.bullet(player.base() + fps.rel, dirA, 30, .20f, DR_PLAYER, -1);
-    player.bullet(player.base() + fps.rel, dirA, 30, .20f, DR_PLAYER, -1);
-    const bool bleedingDown = bled.rag >= 0 && bled.hp > 0 && bled.bleed >= .022f;
-    step(300);  // 5 s: still alive and bleeding out
-    const bool stillAliveAt5s = bled.hp > 0 && bled.blood < .95f && bled.blood > .45f;
-    for (int t = 0; t < 2400 && bled.hp > 0; t++) step(1);  // up to 40 s more
-    check(bleedingDown && stillAliveAt5s && bled.hp <= 0 && bled.blood <= 0, "repeated leg hits bleed out slowly over ~25-35 s");
+    auto shoot_ = [&](float y, int n) {
+      place(6, 0), bled.hp = 1.f, bled.blood = 1.f, bled.bleed = 0.f, bled.wounds = 0;
+      for (int k = 0; k < n; k++) {
+        const vec3 o = player.base() + fps.rel, a = bled.rag >= 0 ? life.rag[bled.rag].p[J_ANL] : [&] { const Skel k_ = walkSkel(bled.p, bled.yaw, bled.phase, bled.sp, 0, 0, false, bled.look, bled.id); return y < .5f ? k_.j[J_ANL] : k_.j[J_PELVIS] + vec3{0, .05f, -.08f}; }();
+        player.bullet(o, norm(a - o), 30, .35f, DR_PLAYER, -1);
+        if (n > 1) step(20);
+      }
+    };
+    shoot_(.12f, 3);
+    const float feet = bled.bleed;
+    step(1200);
+    check(bled.hp > .15f && bled.blood > .6f && feet < MORTAL, "three rounds in the feet kill nobody");
+    int awake = 0, dead_ = 0;
+    float when = 0;
+    for (int k = 0; k < 4; k++) {
+      shoot_(1.0f, 1);
+      step(300), awake += bled.hp > 0 && bled.blood > .4f, fprintf(stderr, "belly %d: hp %.2f blood %.2f bleed %.4f\n", k, bled.hp, bled.blood, bled.bleed);
+      int t = 300;
+      while (t < 9000 && bled.hp > 0) step(1), t++;
+      dead_ += bled.hp <= 0, when += t / 120.f / 4;
+    }
+    fprintf(stderr, "belly: awake after 5 s %d of 4, dead %d of 4, on average after %.0f s\n", awake, dead_, when);
+    check(awake == 4 && dead_ >= 3 && when > 15, "a round in the belly kills slowly, and he is awake at first");
+    {
+      Rng q(3);
+      Look man, old = man, woman = man;
+      old.hair = {.6f, .6f, .58f}, man.hair = woman.hair = {.1f, .06f, .04f}, woman.fem = true, woman.scale = .94f;
+      const Skel K = walkSkel({0, 0, 0}, 0, 0, 0, 0, 0, false, man, 1);
+      uint64_t seen = 0;  // thousands of rounds from all sides find every part there is
+      auto fire = [&](const Skel &k, const Look &l, float e, float hp, Rng &g) {
+        for (;;) {
+          const vec3 to = lerp(k.j[J_ANL], k.j[J_HEAD], g.f()) + g.dir() * .3f, o = to + norm(flat(g.dir()) + vec3{.01f, 0, 0}) * 3.f, d = norm(to - o);
+          Player::Zone z = Player::MISS;
+          if (const float t = Player::traceBody(k, o, d, 6, z); t < 6) return woundOf(k, z, o + d * t, d, e, l, hp, 1, g.f(), g.f());
+        }
+      };
+      auto mean = [&](float e, const Look &l, float hp, float &shock) { Rng g(9); float b = 0; shock = 0; for (int i = 0; i < 6000; i++) { const Hurt w = fire(K, l, e, hp, g); seen |= w.all, b += w.bleed / 6000, shock += w.shock / 6000; } return b; };
+      float s1, s2, s3, s4, s5;
+      const float usual = mean(1, man, 1, s1), rifle = mean(3.4f, man, 1, s2), grey = mean(1, old, 1, s3), she = mean(1, woman, 1, s4), hurt = mean(1, man, .3f, s5);
+      int parts = 0;
+      for (int g = 0; g < RG_N; g++) parts += seen >> g & 1, seen >> g & 1 ? 0 : printf("never struck: %s\n", HARM[g].name);
+      check("every part of the body can be struck", parts == RG_N, fmt("%d of %d", parts, (int)RG_N));
+      check("calibre, age, size and earlier wounds all count", rifle > 1.6f * usual && grey > 1.2f * usual && she > usual && s5 > 1.2f * s1, fmt("%.4f %.4f %.4f %.4f", usual, rifle, grey, she));
+      int brain = 0;
+      const vec3 top = K.j[J_HEAD] + vec3{0, .03f, 0};
+      for (int k = 0; k < 400; k++) brain += woundOf(K, 2, top + vec3{.12f, 0, 0}, {-1, 0, 0}, 1, man, 1, 1, q.f(), q.f()).dead;
+      check("a round in the brain ends it at once", brain > 350, fmt("%d of 400", brain));
+    }
 
     // Close-range shotgun dismemberment respects fx.bloodOn
     gBodies.clearSevers();
@@ -2894,11 +3506,15 @@ int main(int argc, char **argv) {
       gLift.sel = -1, press(K_ACT), through();
       check(gInside < 0 && !indoors.on && len(flat(hero.p - front_)) < 2.5f && fabsf(hero.p.y - door.p.y) < 1.5f, "STREET puts him in front of the house again");
       bool same = true;
+      std::string odd_;
       std::set<int> live;
       for (auto &c : W.cell) live.insert(c.begin(), c.end());
       for (int i : live)
-        if (i < (int)before.size() && before[i].tile == W.sol[i].tile && before[i].cx == W.sol[i].cx && before[i].cz == W.sol[i].cz) same &= before[i].y0 == W.sol[i].y0;
-      check(same, "the house is as solid as before");
+        if (i < (int)before.size() && before[i].tile == W.sol[i].tile && before[i].cx == W.sol[i].cx && before[i].cz == W.sol[i].cz && before[i].y0 != W.sol[i].y0) {
+          if (same) odd_ = fmt("solid %d type %d at %.1f %.1f: %.2f, was %.2f", i, (int)W.sol[i].t, W.sol[i].cx, W.sol[i].cz, W.sol[i].y0, before[i].y0);
+          same = false;
+        }
+      check("the house is as solid as before", same, odd_);
       press(K_ACT), through(), hero.hurt(9), step(500);
       check(gInside < 0 && !indoors.on && !gShopMenu, "dying in there does not leave him in there");
       hero.dead = false, hero.hp = 1, player.toFoot({-33, 0, -1}, 0), step(30);

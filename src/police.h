@@ -15,12 +15,18 @@ struct Actor {  // slot k is person NPC_N + k for everybody else (life.npc, Snap
     FLEE
   };  // walking his round or standing about; after the player; back to his car; keeping to a spot and shooting from there; running for his life
   bool on = false, hostile = false, out = false;
+  float blood = 1, bleed = 0;  // as for everybody else, see wounds.h
   int id = 0, role = AR_COP, job = BEAT, unit = -1, weapon = WP_PISTOL, rag = -1, turn = 0, blow = 0, shots = 0,
       block = -1;  // out: he will not get up again. unit: the car he belongs to. turn: which way round he goes about an obstacle
   vec3 p, v, post, dir, at;
   float yaw = 0, sp = 0, phase = 0, hp = 1, react = 0, t = 0, probe = 0, think = 0, fire = 1, aim = 0, pitch = 0, kick = 0, hold = 0, stun = 0, swing = -1,
         struck = -9, lost = 9, downT = 0, crouch = 0, duck = 0, beat = 0, flash = 0, sayT = 0;
   float limpT = 0;
+  int team = 0, foe = -1, spot = -1;  // a soldier of the war (war_fight.h): side 1 or 2, whom he fires at (person, HERO or nobody), which cover he keeps to
+  vec3 lastAt;             // war: where he last got on, how long ago, and how long he still steps aside
+  float jam = 0, aside = 0;
+  float nearest = 1e9f, idle = 0;  // war: the closest he has come to his cover, and for how long he has come no closer
+  static const int HERO = -2;
   // block belongs to the walking graph. A vehicle slot is reusable even while we are ducking.
   int cover=-1;
   uint32_t coverGen=0;
@@ -104,7 +110,7 @@ struct Police {
       float stars, int least, vec3 p,
       bool certain = false);  // something the law minds: adds stars (fewer the more there are), at least `least`, if anybody saw it; certain: no witness needed
   bool off = false;  // the option Police
-  void raise(float stars, int least) { if (!off) hero.heat = std::max(hero.heat, std::min(cap, std::max(hero.heat + stars / (1 + .45f * hero.heat), least - .7f))); }
+  void raise(float stars, int least) { if (!off && !apart()) hero.heat = std::max(hero.heat, std::min(cap, std::max(hero.heat + stars / (1 + .45f * hero.heat), least - .7f))); }
   void clear();  // resprayed, changed, forgiven: nobody looks for him any more
   void bribe() {
     if (hero.heat > 0) {
@@ -142,6 +148,7 @@ struct Police {
   void dress(int k, const Look &l);
   void drop(int k);
   void hit(int k, vec3 at, vec3 dv, float dmg, bool bullet = false);
+  void disarm(int k, vec3 push);  // what he holds falls out of his hand
   void hear();
   void watch(float dt);
   void spotted();
@@ -149,6 +156,8 @@ struct Police {
   int witness(vec3 p);
   void say(Actor &n, const char *s, float t = 1.6f);
   void act(int k, float dt);
+  void soldier(int k, float dt);
+  int recruit(int team, vec3 p, float yaw);
   void brawl(int k, vec3 h, float d, float dt);
   void shootout(int k, vec3 h, float d, float dt);
   void go(Actor &n, vec3 to, float sp, float dt, bool face = true);

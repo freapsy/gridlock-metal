@@ -2,7 +2,7 @@
 
 A lightweight, native **C++17 + Apple Metal + MetalFX** open-world NYC action, driving, and first-person shooter engine for Apple Silicon Macs (macOS 13.0+), forked from Bijan Bowen's [GRIDLOCK '02](https://github.com/OminousIndustries/gridlock-02).
 
-No third-party game engine, no 10 GB runtime: the entire playable Manhattan & Cedar Ridge open world, soft-body vehicle deformation, procedural audio, character animation, weapons, interiors, traffic, and police AI compile straight into a single native macOS app (~160 MB including 2K CC0 PBR textures and character/weapon geometry).
+No game engine, no 10 GB runtime: the entire playable Manhattan & Cedar Ridge open world, soft-body vehicle deformation, procedural audio, character animation, weapons, interiors, traffic, and police AI compile straight into a single native macOS app (~160 MB including 2K CC0 PBR textures and character/weapon geometry).
 
 > **Want to help build this?** GRIDLOCK Metal is an open community playground for pushing a pure, zero-engine C++17 + Apple Metal open-world game as far as it can go. Whether you love Metal shaders, vehicle physics, weapons, AI, 3D CC0 interiors, or Apple Silicon performance tuning, **Issues and Pull Requests are very welcome!** See [Contributing](#contributing--join-the-project) below.
 
@@ -26,6 +26,12 @@ No third-party game engine, no 10 GB runtime: the entire playable Manhattan & Ce
 | :---: | :---: |
 | ![Fighter jets on the airfield](docs/airfield-jets.jpg) | ![Jet ski on the Hudson River](docs/jet-ski.jpg) |
 
+| **Test Block: a Wall Comes Down** | **Test Block: Shops After Dark** |
+| :---: | :---: |
+| ![Brick dust hanging over a broken house](docs/test-block-dust.jpg) | ![A lit pawn shop at night](docs/test-block-evening.jpg) |
+
+![War zone in the quarry](docs/war-zone.jpg)
+
 ![Cedar Ridge Walkable Wooden Cottage Outside NYC](docs/cedar-ridge.jpg)
 *Cedar Ridge: rural hills, gravel & paved roads, and walkable wooden cottages across the Hudson Bridge.*
 
@@ -34,6 +40,9 @@ No third-party game engine, no 10 GB runtime: the entire playable Manhattan & Ce
 - **Native Apple Metal + MetalFX Renderer:** Temporal anti-aliasing (TAA), per-object velocity motion blur, dual-scale corner ambient occlusion, AgX filmic tone mapping, HDR environment reflections, local car paint city reflections, dynamic rain & wet asphalt, indoor soft light grids, and four graphics presets (`Low` to `Ultra`).
 - **First-Person & Bodycam Combat (8 Weapons):** Fists (`1`), Baseball Bat (`2`), Pistol (`3`), SMG (`4`), Scoped Bolt-Action Rifle (`6`), Pump-Action Shotgun (`7`), Heavy Machine Gun (`8`), and RPG-7 Launcher (`9`), with CS:GO-style recoil patterns, physical spent brass casings, door/wood penetration, close-range shotgun pushback, and breachable brick facades.
 - **Realistic Injuries & Physics:** Skeletal hit zones (head, torso, arms, legs), limping, guarded arms, crawling, slow bleedout with wound grabbing and growing blood pools, extreme close-range dismemberment (respects the `Blood effects` option), and momentum-based pedestrian shoulder bumping.
+- **Test Block:** A small map where houses are built brick by brick. Walls, floors, furniture and lamps come loose piece by piece, heap up and wedge with [Jolt Physics](https://github.com/jrouwe/JoltPhysics), and leave dust hanging in the sunlight.
+- **War Zone:** A mode of its own in the quarry: two sides with soldiers who find their way from cover to cover, tanks one can drive, and air strikes one can shoot down with the RPG.
+- **Wounds That Matter:** Calibre, place, earlier injuries and the person decide what happens: people limp, crawl, hold the wound, get back up or slowly pass out.
 - **Boats, Helicopters, Planes & Jets:** Jet skis and speedboats on the Hudson, swimming and diving, helicopters, propeller planes, and fighter jets that take off from the airfield or the carrier deck. Every aircraft that stands around can be boarded, and police aircraft join in at high wanted levels.
 - **Weapon Wheel & Grenades:** An eight-sector slow-motion weapon wheel and grenades thrown on foot or from the car window.
 - **Characters:** Recorded walk, run, vault and climb cycles, hands fitted to each weapon, short hair made of single tufts, and falls that differ by where a person was hit.

@@ -1435,7 +1435,7 @@ struct ModeCam {
                            // dodge: a step sideways when something slim hides him. over: seconds since it all ended
   void look(float mx, float my) {
     if (mx == 0 && my == 0) return;
-    if (fps.active()) {  // straight from the hand to the picture; aiming slows it by as much as it enlarges
+    if (fps.active() || hero.inTank) {  // straight from the hand to the picture; aiming slows it by as much as it enlarges
       const float k = tanf(fov * .5f) / tanf(fps.fovBase() * .5f);
       yaw = wrapPi(yaw + mx * .0026f * k);
       pitch = clampf(pitch + my * .0026f * k, -1.45f, 1.45f);
@@ -1521,7 +1521,7 @@ struct ModeCam {
     if (const float r_ = W.ray(eye - vec3{0, .3f, 0}, {0, 1, 0}, .5f); r_ < .5f) eye.y = std::min(eye.y, eye.y - .3f + r_ - .2f);
     const bool smg = hero.weapon == WP_SMG;
     const float base = fps.fovBase();
-    const float lens = hero.weapon == WP_RIFLE ? 2.f*atanf(tanf(base*.5f)/5.f) : base*(smg?.70f:.78f);
+    const float lens = fps.optic(hero.weapon) ? 2.f*atanf(tanf(base*.5f)/(hero.weapon == WP_RPG ? 2.7f : fps.power)) : base*(smg?.70f:.78f);
     fov = damp(fov, lerp(base + (fps.bodycam ? .255f : 0.f),lens,smooth(0,1,ads)) * (1 + .06f * (player.sprinting ? 1 : 0)), 12, dt);
     fps.rel = vec3{0, eye.y - s.pos.y, 0};
     replay.back += dt;
@@ -1531,8 +1531,9 @@ struct ModeCam {
     v.at = eye + fps.dir(yaw, pitch);
     v.fov = fov;
     v.roll = .0035f * bob * sinf(stride);
+    v.held = hero.weapon == WP_FISTS || hero.weapon == WP_BAT ? 0 : smooth(.4f, 1, player.aimW);
     if (fps.bodycam) {
-      v.bodyLens = hero.weapon==WP_RIFLE ? chest : .28f+.72f*chest;
+      v.bodyLens = fps.optic(hero.weapon) ? chest : .28f+.72f*chest;
       v.sat = .90f;
       if (fps.bob) {
         bankTowards(-.042f*clampf(dot(s.vel,rt)/5,-1,1) + .008f*bob*sinf(stride),dt);
@@ -1561,6 +1562,26 @@ struct ModeCam {
     return v;
   }
   // A boat, a helicopter or an aeroplane: 0 behind, 1 far behind, 2 at the controls.
+  // Over the turret of the tank, looking where the gun is to point. The aim button brings it closer to the sight.
+  View behindTank(const Snap &s, float dt) {
+    clock += dt, replay.back += dt, bank = bankRate = 0;
+    fps.inside = false;
+    pitch = clampf(pitch, -.42f, .40f);
+    const vec3 d = fps.dir(yaw, pitch), o = xform(War::turretX(war.tank[0]), {0, 1.55f, 0});
+    const float zoom = game_aim = damp(game_aim, player.tankAim ? 1.f : 0.f, 9, dt), back_ = lerp(8.2f, 2.2f, zoom);
+    vec3 e = o + vec3{0, lerp(1.35f, .55f, zoom), 0} - d * back_;
+    e.y = std::max(e.y, terrainY(e.x, e.z) + .6f);
+    View v;
+    v.fade = (1 - player.black()) * smooth(0, .2f, replay.back + .02f);
+    const float k = s.shake * s.shake * .5f + s.shake * .08f;
+    v.eye = e + vec3{sinf(clock * 61), sinf(clock * 53 + 1), sinf(clock * 47 + 2)} * (k * .12f);
+    v.at = v.eye + d * 20.f;
+    v.fov = fov = lerp(1.05f, .55f, zoom);
+    eye = v.eye, oldEye = v.eye, oldAt = v.at, relEye = {0, 0, 0}, relAt = {0, 0, 0}, blend = 1, init = true, was = 70;
+    player.camEye = v.eye;
+    return v;
+  }
+  float game_aim = 0;  // 0 behind the turret .. 1 through the sight
   View aboard(const Snap &s, float dt) {
     const CraftS &c = s.craft[s.ride];
     const CraftSpec &q = CRAFT[c.kind];
@@ -1632,6 +1653,7 @@ struct ModeCam {
   static float driftShare(float slip) { return slip * lerp(.60f, .80f, smooth(.35f, .9f, fabsf(slip))); }  // how far it swings round to the flank in a slide: 11 degrees at 18, 46 at 57
   View update(const Snap &s, float dt) {
     if (s.mode == PM_CRAFT && s.ride >= 0) return aboard(s, dt);
+    if (hero.inTank) return behindTank(s, dt);
     if (fps.active() && s.mode == PM_FOOT) return first(s, dt);
     bank=bankRate=0;
     fps.inside = false;

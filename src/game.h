@@ -255,7 +255,14 @@ struct Game {
     }
     gSea = damp(gSea, .32f + .60f * gEnv.rain, .06f, DT);
     gEvents.flip();
-    if (mode == PLAY) for (const Event &e : gEvents.last) breakFront(e);
+    if (mode == PLAY) for (const Event &e : gEvents.last) {
+      if (gBlock && e.type == EV_EXPLODE) block.blast(e.p, e.mag); else breakFront(e);
+      if (gBlock && e.type == EV_CRASH && e.who >= 0 && cars.v[e.who].on) {
+        Vehicle &c = cars.v[e.who];
+        const vec3 d = norm(flat(e.p - c.p));
+        if (block.ram(e.p, d, e.mag, c.s().mass)) c.v += d * (e.mag * .45f);  // the wall gave: it goes on through, slower
+      }
+    }
     gDash.blips.clear();
     hero.look = norm(hero.mode == PM_BOARD ? yawDir(cam.yaw) : fps.active() ? fps.dir(mcam.yaw, mcam.pitch) : yawDir(mcam.yaw) + vec3{0, -sinf(mcam.pitch), 0});
     fps.step(DT);
@@ -263,6 +270,7 @@ struct Game {
     stuntStep(DT);
     player.lastPose=&cur;
     player.step(k, DT);
+    player.bleedInCars(DT);
     if (hero.mode == PM_BOARD) {
       sk8.step(k);
       hero.p = sk8.pos;
@@ -287,8 +295,9 @@ struct Game {
       hero.p = home;
     else
       front.tally.step(DT);
-    missions.step(DT);
-    street.step(DT);
+    if (!apart()) missions.step(DT), street.step(DT);
+    war.step(DT);
+    block.step(DT);
     nobodys();
     sane();
     prev = cur;
@@ -383,6 +392,7 @@ struct Game {
       in.mx = in.my = 0;
       return;
     }
+    if (mode == PLAY) fps.zoom(in, dt, player.aiming, gPad);
     IFone::phone.frame(in, dt, mode == PLAY && !missions.talking() && !places.busy() && !gShopMenu && !hero.dead && !hero.busted && hero.mode != PM_RAGDOLL);
     if(IFone::phone.active()) return;
     front.apply(dt);
@@ -561,6 +571,8 @@ struct Game {
     life.draw(b, s, v);
     police.draw(b, s, v);
     crafts.draw(b, s, v);
+    war.draw(b, v);
+    block.draw(v);
     drawRiders(b, s, v);
     cars.draw(s, v);
     traffic.drawSignals(b, v.eye);
@@ -576,6 +588,16 @@ struct Game {
     }
     View wet = v;
     wet.under = v.eye.y - waterY(v.eye.x, v.eye.z);
+    for (vec4 &q : R.wiper) q = {};
+    if (mode == PLAY && s.mode == PM_CAR && s.veh >= 0 && mcam.mode == 3) {
+      const Vehicle &c = cars.v[s.veh];
+      const vec4 *a = R.wiperAt[c.kind];
+      if (c.s().cls == VC_CAR && a[0].y > 0 && !((c.broken | c.loose) >> VP_GLASS_F & 1)) {
+        R.wiper[0] = {a[0].x, a[0].y, a[0].z, a[1].z};
+        R.wiper[1] = {c.wipe, c.wipe != 0 ? 1.22f + gEnv.rain * .83f : 0, -driverSide(c.kind) * wiperSpan(c.kind), 1};
+        R.wiper[2] = {c.soakT, c.soakT < 6 ? c.soakK : 0, c.soakZ, a[0].w};
+      }
+    }
     R.render(wet, s.pos + vec3{0, .8f, 0}, fb, pw, ph);
     if (overlay && photo.on) photo.paint(s.veh_[s.veh], fb, pw, ph);
     else if (overlay) front.paint(mode == PLAY, mode == REPLAY, s, v, dt, fb, pw, ph);
@@ -843,6 +865,7 @@ struct Window {
     static bool done = false;
     if (done) return;
     done = true;
+    war.stop(true), block.stop(true);
     saves.quit();
     grab(false);
     msg<void>(win, "orderOut:", (id) nullptr);
@@ -1043,6 +1066,7 @@ struct Window {
     if (msg<id>(ev, "window") != win || !msg<signed char>(app, "isActive")) return false;
     const CGPoint q = msg<CGPoint>(ev, "locationInWindow");
     const CGSize b = msgRect(view, "bounds").size;  // a click that only brings the window back does nothing else
+    if (ty == 22 && game.mode == Game::PLAY) fps.turned += (float)msg<double>(ev, "deltaY");
     if (game.mode == Game::TITLE || game.mode == Game::PAUSE) {
       if (ty == 22)
         front.wheel += (float)msg<double>(ev, "deltaY");

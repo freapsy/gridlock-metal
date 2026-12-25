@@ -150,7 +150,7 @@ struct HeavyKit {
     for (int k = 0; k < 13; k++) slab(g, {{-.0285f + k * .0140f, .1135f}, {-.0205f + k * .0140f, .1135f}, {-.0212f + k * .0140f, .1185f}, {-.0278f + k * .0140f, .1185f}}, 0, .0105f, .0013f);
     latheAcross(g, -.066f, .1000f, .0300f, .0050f);  // latch of the cover
     block(g, {-.080f, .1080f, 0}, {.011f, .0050f, .0125f}, .0012f);  // rear sight: an open notch between two ears, a drum on the side
-    for (float z : {-.0095f, .0095f}) slab(g, {{-.0840f, .1110f}, {-.0760f, .1110f}, {-.0772f, .1255f, .001f}, {-.0826f, .1255f, .001f}}, z, .0030f, .0007f);
+    for (float z : {-.0095f, .0095f}) slab(g, {{-.0840f, .1110f}, {-.0760f, .1110f}, {-.0772f, .1346f, .001f}, {-.0826f, .1346f, .001f}}, z, .0030f, .0007f);
     lathe(g, {{-.0880f, 0}, {-.0880f, .0052f}, {-.0720f, .0052f}, {-.0720f, 0}}, .1090f, .0175f, 14);
     // barrel, its heat shield, gas tube and block
     g.st = F(0x25272a, STEEL, .34f, .20f);
@@ -168,9 +168,9 @@ struct HeavyKit {
     g.X = X, g.st = dark;
     lathe(g, {{.236f, .0086f}, {.458f, .0086f}, {.460f, .0118f}, {.468f, .0118f}, {.469f, .0100f}, {.496f, .0100f}, {.500f, .0085f}, {.500f, 0}}, .054f, 0, 18);
     slab(g, {{.468f, .046f, .004f}, {.492f, .046f, .004f}, {.488f, .084f, .003f}, {.484f, .098f, .004f}, {.474f, .098f, .004f}, {.470f, .084f, .003f}}, 0, .0100f, .0016f);
-    slab(g, {{.546f, .088f, .002f}, {.574f, .088f, .002f}, {.568f, .1040f, .002f}, {.552f, .1040f, .002f}}, 0, .0080f, .0014f);  // front sight: a post between two ears
-    lathePost(g, .560f, .1030f, .1240f, .0015f);
-    for (float z : {-.0085f, .0085f}) slab(g, {{.553f, .1020f}, {.567f, .1020f}, {.563f, .1215f, .002f}, {.557f, .1215f, .002f}}, z, .0013f, .0005f);
+    slab(g, {{.546f, .088f, .002f}, {.574f, .088f, .002f}, {.568f, .1130f, .002f}, {.552f, .1130f, .002f}}, 0, .0080f, .0014f);  // front sight: a post between two ears
+    lathePost(g, .560f, .1120f, .1337f, .0015f);
+    for (float z : {-.0085f, .0085f}) slab(g, {{.553f, .1110f}, {.567f, .1110f}, {.563f, .1335f, .002f}, {.557f, .1335f, .002f}}, z, .0013f, .0005f);
     // forend with its ribs, folded bipod below, carrying handle folded down to the left
     g.st = poly;
     slab(g, {{.242f, .040f, .005f}, {.394f, .043f, .010f}, {.394f, .0800f, .004f}, {.242f, .0840f, .004f}}, 0, .0238f, .0065f, .25f);
@@ -198,6 +198,12 @@ struct HeavyKit {
     g.st = F(0x121314, POLYMER, .92f, 0);
     slab(g, {{-.309f, .008f, .005f}, {-.299f, .008f, .002f}, {-.299f, .098f, .002f}, {-.309f, .098f, .008f}}, 0, .0212f, .0030f, 0);
     for (int k = 0; k < 7; k++) block(g, {-.3092f, .020f + k * .0110f, 0}, {.0012f, .0022f, .0180f}, .0005f, 0);
+    // What the eye is right behind when aiming: a ribbed rubber cheek rest, screwed down, and the loop of the sling.
+    slab(g, {{-.286f, .0915f, .002f}, {-.166f, .0915f, .002f}, {-.172f, .0975f, .003f}, {-.280f, .0975f, .003f}}, 0, .0150f, .0030f, .2f);
+    for (int k = 0; k < 15; k++) block(g, {-.274f + k * .0070f, .0978f, 0}, {.0020f, .0010f, .0125f}, .0007f, 0);
+    g.st = F(0x54575b, STEEL, .42f, .30f);
+    for (float x : {-.292f, -.158f}) lathePost(g, x, .0935f, .0962f, .0032f);
+    g.tube({{-.148f, .088f, .0180f}, {-.148f, .092f, .0290f}, {-.128f, .092f, .0290f}, {-.128f, .088f, .0180f}}, .0016f, 8);
   }
   static void latheAcross(MB &g, float x, float y, float hz, float r) {
     const mat4 X = g.X;

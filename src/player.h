@@ -66,13 +66,14 @@ struct Player {
   int nearVeh = -1;  // nearVeh: something he could get into from here, for the HUD. sitD: how long climbing in takes
   int lockNpc = -1, lockCar = -1;
   vec3 aimDir{1, 0, 0}, aimAt, camEye;
-  bool aiming = false, lookBack = false;
+  bool aiming = false, lookBack = false, tankAim = false;
   GpuMesh gun[WP_N];
   struct Rocket {
     bool on = false;
     vec3 p, v;
     float t = 0;
-  } rockets[4];
+    bool shell = false;  // from a tank
+  } rockets[8];
   struct Nade {
     bool on = false, wet = false;
     vec3 p, v;
@@ -1364,6 +1365,7 @@ struct Player {
   // Keep the first intersected body part, including while the get-up clip replaces the ragdoll.
   enum Zone { MISS, CORE, HEAD, LEFT_ARM, RIGHT_ARM, LEFT_LEG, RIGHT_LEG };
   const Snap *lastPose=nullptr;
+  mutable Skel struckPose;  // how the one the last round met stood or lay
   static float traceBody(const Skel &k,vec3 o,vec3 d,float t,Zone &part) {
     const float reach=t;
     float armT=1e9f; Zone armZ=MISS;
@@ -1399,7 +1401,9 @@ struct Player {
     auto &n=life.npc[i];
     if(auto *r=bodyOf(i)){
       auto k=r->skel(n.look,i<NPC_N?n.hp:police.a[i-NPC_N].hp);
-      return traceBody(k,o,d,limit,zone);
+      const float at_ = traceBody(k,o,d,limit,zone);
+      if (at_ < limit) struckPose = k;
+      return at_;
     }
     vec3 e=n.p+vec3{0,.92f,0}-o;
     float along=clampf(dot(e,d),0.f,limit);
@@ -1408,7 +1412,9 @@ struct Player {
       const auto &s=lastPose->npc[i];
       if(s.id>=0 && s.pose!=PK_RAGDOLL && len(s.p-n.p)<.22f && (i>=NPC_N || n.id==s.id)){
         Skel k=personSkel(s,n.look,*lastPose);
-        return traceBody(k,o,d,limit,zone);
+        const float at_ = traceBody(k,o,d,limit,zone);
+        if (at_ < limit) struckPose = k;
+        return at_;
       }
     }
     return personRay(o,d,n.p,n.rag>=0?.45f:1.8f); // no pose yet on spawn
@@ -1570,8 +1576,8 @@ struct Player {
       };
       if (L > 1e-4f) {
         const vec3 d = n.v / len(n.v);
-        const float wall = W.ray(n.p, d, L + .05f, true);
-        int car = -1;
+        int sol = -1, car = -1;
+        const float wall = W.ray(n.p, d, L + .05f, true, &sol);
         const float t = carsRay(n.p, d, wall, &car, n.t < 1.25f ? n.car : -1);
         if (car >= 0 && t < L + .05f) {
           const Vehicle &c = cars.v[car];
@@ -1579,10 +1585,12 @@ struct Player {
           n.v -= c.v;
           knock(nn, .28f, .6f, -dot(n.v, nn));
           n.v += c.v;
+        } else if (wall < L + .05f && len(n.v) > 4 && blockPane(sol, n.p + d * wall, n.v)) {
+          n.p += d * (wall + Hamlet::T + .06f), n.v *= .72f;  // through the pane
         } else if (wall < L + .05f) {
           const vec3 nn = face_(n.p, d, wall);
           n.p += d * std::max(0.f, wall - .05f);
-          knock(nn, .34f, .72f, -dot(n.v, nn));
+          knock(nn, .22f, .60f, -dot(n.v, nn));
         } else
           n.p += n.v * dt;
       }
@@ -1594,7 +1602,7 @@ struct Player {
         if (n.v.y < -.7f)
           knock(g.n, .32f, .74f, -n.v.y);
         else
-          n.v = projPlane(n.v, g.n) * expf(-1.9f * dt);
+          n.v = projPlane(n.v, g.n) * expf(-2.6f * dt);
       }
     }
   }
@@ -1612,11 +1620,66 @@ struct Player {
     b.box({.0300f, .022f, 0}, {.0016f, .024f, .0055f});
     b.X = keep;
   }
+  // Pieces of a person fly off, each a body of its own in his clothes. v: the push. The rest of him goes on as a ragdoll.
+  void tear(int i, uint8_t mask, vec3 v) {
+    Ragdoll *g = bodyOf(i);
+    const int id = life.npc[i].id;
+    if (!fx.bloodOn || !g || id < 0) return;
+    const Look &L = i < NPC_N ? life.npc[i].look : police.faces[police.a[i - NPC_N].id & 63];
+    const uint8_t had = gBodies.severedMask(id);
+    if (had & Bodies::SEV_WAIST) mask &= ~(Bodies::SEV_LEG_L | Bodies::SEV_LEG_R);
+    mask &= ~had;
+    const Skel s = g->raw();
+    for (int k = 0; k < 6; k++) {
+      const uint8_t bit = 1 << k;
+      if (!(mask & bit)) continue;
+      const int n = gLimbs.at++ % LIMBS;
+      for (auto &b : debris.b)
+        if (b.mesh == DEB_LIMB + n) b.on = false;
+      vec3 c, h;
+      if (!gBodies.piece(s, L, bit, had | mask, gLimbs.m[n], c, h)) continue;
+      gLimbs.fresh[n] = true;
+      static const float KG[] = {4.5f, 2.2f, 2.2f, 4.5f, 4.5f, 24.f};
+      debris.add(DEB_LIMB + n, c, quat(), {0, 0, 0}, h * .8f, KG[k], g->vel() + v * r.r(.5f, 1.15f) + r.dir() * (.35f * len(v)) + vec3{0, r.r(.8f, 2.6f), 0}, r.dir() * r.r(3, bit == Bodies::SEV_WAIST ? 5.f : 13.f), {1, 1, 1}, -1);
+      gBodies.sever(id, bit);
+      const vec3 o = s.j[Bodies::jointOf(bit)];
+      fx.wound(o, norm(v + vec3{0, .3f, 0}), true);
+      fx.wound(o, r.dir(), true);
+      fx.stain(o, r.r(.2f, .4f), .9f);
+    }
+  }
+  // A bang takes everything around it to pieces: who stands next to it is torn apart, further off it costs an arm or a leg.
+  void burstApart(vec3 at, int by) {
+    for (int i = 0; i < NPC_ALL; i++) {
+      if (!life.npc[i].on || life.npc[i].id < 0) continue;
+      const vec3 cp = chestOf(i), d = cp - at;
+      const float l = len(d);
+      if (l > 5.6f || (l > 1.2f && W.ray(at + vec3{0, .3f, 0}, norm(d), l, true) < l - .5f)) continue;  // a wall saves him
+      const vec3 n = norm(d + vec3{0, .5f, 0});
+      life.hit(i, cp, n * (13 - 1.4f * l), l < 4.2f ? 3.f : 1.1f, true, .12f, 1);
+      uint8_t m = 0;
+      if (l < 2.6f) m = 63;
+      else
+        for (int k = l < 4.2f ? 3 : 1; k-- > 0;) m |= 1 << r.i(l < 4.2f ? 6 : 5);
+      tear(i, m, n * (11 - 1.5f * l));
+      fx.wound(cp, n, true);
+      fx.stain(cp, .5f, .95f);
+    }
+    for (size_t i = 0; i < W.props.size(); i++) {  // benches, bins and lamp posts leave their places
+      const Prop &q = W.props[i];
+      const vec3 d = q.p + vec3{0, .4f, 0} - at;
+      const float l = len(d);
+      if (q.broken || l > 6.5f || PROPS[q.kind].mass <= 0) continue;
+      const float v = 15 * (1 - l / 7.5f);
+      if (gives(q.kind, v, 1700)) topple((int)i, q.p + vec3{0, .5f, 0}, -norm(d), v, norm(flat(d)) * v, by);
+    }
+  }
   void detonate(vec3 at, float power = 1) {  // 1: a rocket
     fx.explode(at, 1.35f * power);
     noiseAt(SX_BOOM, at, 1.2f, r.r(.88f, 1.02f) * (power < 1 ? 1.14f : 1.f));
-    gEvents.push(EV_EXPLODE, at, 1, -1, 0);  // also triggers breakFront() to breach brick facades
+    gEvents.push(EV_EXPLODE, at, power, -1, 0);  // also triggers breakFront() to breach brick facades
     police.crime(.95f, 3, at, true);
+    war.blast(at, power);
     const float reach = 11.5f * power;
     for (auto &c : cars.v) {
       if (!c.on) continue;
@@ -1642,14 +1705,7 @@ struct Player {
       const vec3 n = norm(d + vec3{0, .35f * l + .3f, 0});
       const float dmg = l < 7.5f * power ? 2.5f : 1.1f * k;
       life.hit(i, cp, n * (3.5f + 10.5f * k) + vec3{0, 2.2f * k, 0}, dmg, true, .08f, k);
-      if (fx.bloodOn && l < 4.5f * power) {
-        const uint8_t bits[5] = {Bodies::SEV_HEAD, Bodies::SEV_ARM_L, Bodies::SEV_ARM_R, Bodies::SEV_LEG_L, Bodies::SEV_LEG_R};
-        gBodies.sever(life.npc[i].id, bits[r.i(5)]);
-        if (l < 2.6f) gBodies.sever(life.npc[i].id, bits[r.i(5)]);
-        fx.wound(cp, n, true);
-        fx.stain(cp, .42f, .95f);
-      }
-    }
+    }  // what comes apart: burstApart, on the event
     const float hd = len(hero.p + vec3{0, .8f, 0} - at);
     if (hd < 24.f) shake = std::max(shake, sat(1.f - hd / 24.f));
   }
@@ -1657,6 +1713,7 @@ struct Player {
     for (auto &rk : rockets) {
       if (!rk.on) continue;
       rk.t += dt;
+      if (!rk.shell) war.guide(rk.p, rk.v, dt);
       rk.v.y -= 3.0f * dt;
       const float stepL = len(rk.v) * dt;
       const vec3 d = rk.v / std::max(1e-4f, len(rk.v));
@@ -1664,6 +1721,7 @@ struct Player {
       hitT = std::min(hitT, carsRay(rk.p, d, hitT));
       int boat;
       hitT = crafts.ray(rk.p, d, hitT, &boat, rk.t < .3f ? crafts.mine : -1);
+      hitT = war.ray(rk.p, d, hitT, &boat);
       for (int i = 0; i < NPC_ALL; i++) {
         if (!life.npc[i].on) continue;
         Zone z = MISS;
@@ -1674,7 +1732,7 @@ struct Player {
       const float floorY = std::max(terrainY(nextP.x, nextP.z), waterY(nextP.x, nextP.z));
       const bool hitFloor = nextP.y <= floorY + .06f;
       const bool chop = police.heli.on && !police.heli.down && len(police.heli.p + vec3{0, 1.4f, 0} - rk.p) < 3.2f;
-      if (hitT <= stepL + .05f || hitFloor || chop || rk.t > 5.5f) {
+      if (hitT <= stepL + .05f || hitFloor || chop || war.near(rk.p) || rk.t > 5.5f) {
         const vec3 at = hitFloor && hitT > stepL + .05f ? vec3{nextP.x, floorY + .08f, nextP.z} : rk.p + d * std::max(0.f, std::min(hitT, stepL) - .06f);
         rk.on = false;
         detonate(at);
@@ -1782,11 +1840,11 @@ struct Player {
   static VehS carSnap(const Vehicle &c) {  // as much of a car as its driver's pose needs
     VehS o;
     o.p = c.p, o.q = c.q, o.steer = c.steer, o.kind = (int16_t)c.kind, o.dent = (int16_t)c.dent, o.gen = c.gen;
-    o.driver = (int8_t)c.driver, o.corpse = (int8_t)c.corpse;
+    o.driver = (int8_t)c.driver, o.corpse = (int8_t)c.corpse, o.wound = c.wound;
     return o;
   }
   // The driver is dead. In a car he sinks onto the wheel and it rolls on until something stops it; off two wheels he falls.
-  void slay(Vehicle &c, vec3 d) {
+  void slay(Vehicle &c, vec3 d, bool alive = false) {  // alive: shot off his motorcycle, but not dead
     const int who = c.driver;
     const Look look_ = crewOf(c);
     if (c.s().cls == VC_CAR) {
@@ -1798,10 +1856,23 @@ struct Player {
     } else {
       const Skel k = riderSkel(bikeSnap(c), look_, 0);
       const int i = life.eject(c.p, c.yaw(), look_, &k, c.v + d * 1.5f, c.id);
-      if (i >= 0) life.npc[i].hp = 0, life.npc[i].car = -1, life.npc[i].say = nullptr;
+      if (i >= 0) life.npc[i].car = -1, life.npc[i].say = nullptr, life.takeAlong(i, c);
+      if (i >= 0 && !alive) life.npc[i].hp = 0;
     }
     c.driver = DR_NONE;
     c.stolen = true;
+  }
+  void bleedInCars(float dt) {
+    for (Vehicle &c : cars.v) {
+      if (!c.on || c.bleed <= 0 || c.driver <= 0) continue;
+      const float was = c.blood;
+      c.blood -= c.bleed * dt;
+      const vec3 at_ = c.at(c.s().seat + vec3{0, .75f, 0});
+      if ((int)(was * 14) != (int)(c.blood * 14) && c.blood > .35f) noiseAt(SX_SHOUT, at_, .3f * c.blood, .8f);
+      if (c.blood > .33f) continue;
+      if (c.shotAt > gTime - 180) gBledOut++;
+      slay(c, c.fwd());  // he loses consciousness over the wheel, and does not wake again
+    }
   }
   // One bullet from anybody's gun. by is a DriverKind (0 the player), self the pedestrian who fired it, or -1. Returns how far it went.
   // Goes past people on the shooter's own side, who know to keep out of the line of fire.
@@ -1909,6 +1980,10 @@ struct Player {
     }
     t = crafts.ray(o, d, t, &boat, by == DR_PLAYER ? crafts.mine : -1);
     if (boat >= 0) car = -1;
+    const int side = self >= NPC_N ? police.a[self - NPC_N].team : 0;
+    int iron = -1;
+    t = war.ray(o, d, t, &iron);
+    if (iron >= 0) car = boat = -1;
     // Whoever is at the controls: through the glass of a car, or in the open on two wheels.
     int crew = -1;
     float through = 1;
@@ -1928,17 +2003,17 @@ struct Player {
       t = s;
     }
     for (int i = 0; i < NPC_ALL; i++)
-      if (life.npc[i].on && i != self && !(i >= NPC_N && (by == DR_COP || by == DR_GANG) && (police.a[i - NPC_N].role == AR_THUG) == (by == DR_GANG))) {
+      if (life.npc[i].on && i != self && !(i >= NPC_N && (by == DR_COP || by == DR_GANG) && (side ? police.a[i - NPC_N].team == side : (police.a[i - NPC_N].role == AR_THUG) == (by == DR_GANG)))) {
         Zone hit=MISS;
         float s=traceNpc(i,o,d,t,hit);
         if (s < t) {
           part=hit;
           t = s;
           npc = i;
-          car = crew = boat = -1;
+          car = crew = boat = iron = -1;
         }
       }
-    bool me = by != 0 && hero.mode != PM_CAR && personRay(o,d,hero.p, hero.mode == PM_RAGDOLL ? .5f : 1.8f) < t;
+    bool me = by != 0 && side != 1 && hero.mode != PM_CAR && personRay(o,d,hero.p, hero.mode == PM_RAGDOLL ? .5f : 1.8f) < t;
     if (me) {
       t = personRay(o,d,hero.p, 1.8f);
       if (t > 1e8f) t = 1;
@@ -1951,6 +2026,8 @@ struct Player {
     if (pellet) dmg *= lerp(1.f, .22f, smooth(9, 38, t));
     fx.add(o + d * .6f, d * 260, std::min(L / 260, .3f), .0045f, .003f, {8, 6, 3}, .9f, Fx::SPARK, 0);
     if (me) return t;
+    if (iron >= 0) return war.shot(iron, at, d, dmg, by == DR_PLAYER), t;
+    if (gBlock && sol >= 0 && car < 0 && npc < 0 && crew < 0 && boat < 0) blockShot(sol, at, d, dmg);
     if (boat >= 0) {
       crafts.hurt(boat, dmg * .16f);
       if (boat == crafts.mine) hero.hurt(dmg * .05f), shake = std::max(shake, .12f);
@@ -1971,7 +2048,6 @@ struct Player {
       bool arm=part==LEFT_ARM || part==RIGHT_ARM || (part==MISS && h>=.87f && h<1.47f && fabsf(side)>.176f);
       if(part!=MISS) side=(part==LEFT_LEG || part==LEFT_ARM)?-1.f:1.f;
       if (leg || arm) {
-        dmg *= leg ? .56f : .42f;
         if (npc < NPC_N) {
           if (leg) target.legSide = side < 0 ? -1 : 1, target.limp = 24;
           else target.armSide = side < 0 ? -1 : 1, target.guarding = 9;
@@ -1979,18 +2055,36 @@ struct Player {
       }
       const bool head = part == HEAD || (part == MISS && !down && h > 1.47f);
       if (by == DR_PLAYER) {
-        if (head) dmg *= 2.4f;
         fps.hit(head, false);
       }
+      // What it does to him depends on where, with what, and what is left of him.
+      const float energy = calibre(dmg, pierces, pellet);
+      const Look &build = npc < NPC_N ? target.look : police.a[npc - NPC_N].look;
+      float &blood = npc < NPC_N ? target.blood : police.a[npc - NPC_N].blood, &bleeds = npc < NPC_N ? target.bleed : police.a[npc - NPC_N].bleed;
+      const float left = npc < NPC_N ? target.hp : police.a[npc - NPC_N].hp;
+      if (part == MISS) struckPose = walkSkel(target.p, npc < NPC_N ? target.yaw : police.a[npc - NPC_N].yaw, 0, 0, 0, 0, false, build, target.id);
+      const int zone = part != MISS ? part : head ? HEAD : arm ? (side < 0 ? LEFT_ARM : RIGHT_ARM) : leg ? (side < 0 ? LEFT_LEG : RIGHT_LEG) : CORE;
+      Hurt w = woundOf(struckPose, zone, at, d, energy, build, left, blood, r.f(), r.f());
+      if (npc >= NPC_N && police.a[npc - NPC_N].role == AR_SWAT && zone == CORE && energy < 2) w.bleed = 0, w.shock *= .5f, w.dead = w.down = false;  // the vest holds
+      dmg = w.dead ? left + 1 : std::min(w.shock, std::max(0.f, left - (arm || leg ? .2f : .06f)));  // shock alone kills nobody
+      if (npc >= NPC_N && w.region >= RG_SHOULDER && w.region <= RG_HAND && r.f() < (w.region >= RG_ELBOW ? .85f : .45f)) police.disarm(npc - NPC_N, d);  // he cannot hold it any more
+      Ragdoll::cue = HARM[w.region].manner, Ragdoll::cueJ = w.joint;
+      Ragdoll::cueBone = w.all & (1ull << RG_PELVIS | 1ull << RG_HIP | 1ull << RG_THIGH_BONE | 1ull << RG_KNEE | 1ull << RG_SHIN_BONE | 1ull << RG_ANKLE);
       const bool lead = firstOf(npc);
       const float shotPush = pellet && lead ? smooth(8.5f, 1.5f, t) : 0.f;
-      vec3 dv = d * (down ? 1.35f : 2.35f + dmg * 4.f) + vec3{0, down ? 0.f : -.32f, 0};
+      vec3 dv = d * (down ? 1.35f : 2.35f + energy * 1.2f) + vec3{0, down ? 0.f : -.32f, 0};
       if (leg || arm) dv *= .40f;
+      const float fall = npc < NPC_N ? 2.4f : police.a[npc - NPC_N].role == AR_SWAT ? 6.1f : 3.5f;
+      if (!down && !pellet) dv = norm(dv) * (w.down || w.dead ? std::max(fall, len(dv)) : std::min(2.1f, len(dv)));  // some stay on their feet at first
+      if (!down && pellet && w.down) dv = norm(dv) * std::max(fall, len(dv));
       if (pellet) dv = shotPush > 0.f ? (d * lerp(1.2f, 2.85f, shotPush) + vec3{0, .18f * shotPush, 0}) : dv * .22f;
-      const float bleedAdd = head ? 0.f : leg ? .014f : arm ? .012f : .055f;
-      auto lives=[&]{ return npc<NPC_N ? target.hp>0 : !police.a[npc-NPC_N].out; };
+      const float bleedAdd = w.dead ? 0.f : w.bleed;
+      if (npc >= NPC_N) bleeds = std::min(.30f, bleeds + bleedAdd);
+      auto lives=[&]{ return (npc<NPC_N ? target.hp>0 : !police.a[npc-NPC_N].out); };
+      if (by == DR_PLAYER) gMine[(npc < NPC_N ? target.id : police.a[npc - NPC_N].id) & 1023] = gTime;
       const bool was=lives();
-      life.hit(npc,at,dv,by==DR_PLAYER ? dmg*1.52f : dmg,true,lead ? bleedAdd : 0.f,shotPush);
+      life.hit(npc,at,dv,dmg,true,bleedAdd,shotPush);
+      Ragdoll::cue = -1;
       Ragdoll *body=bodyOf(npc);
       const bool headshot = part == HEAD;
       if (lead) fx.wound(at,d,!down && body);
@@ -2001,7 +2095,7 @@ struct Player {
       if (fx.bloodOn && ((pellet && t < 3.5f && !gBodies.severedMask(life.npc[npc].id)) || (lead && pierces && t < 3.0f && !lives()))) {
         const uint8_t bit = headshot ? Bodies::SEV_HEAD : leg ? (side < 0 ? Bodies::SEV_LEG_L : Bodies::SEV_LEG_R) : arm ? (side < 0 ? Bodies::SEV_ARM_L : Bodies::SEV_ARM_R) : 0;
         if (bit) {
-          gBodies.sever(life.npc[npc].id, bit);
+          tear(npc, bit, d * (pellet ? 5.5f : 4.f));
           fx.wound(at, d, true);
           fx.wound(at, norm(d + r.dir() * .35f), true);
           fx.stain(at, .34f, .90f);
@@ -2022,8 +2116,13 @@ struct Player {
       Vehicle &v = cars.v[crew];
       const bool shell = v.s().cls == VC_CAR, dead = v.corpse >= 0;
       if (shell) cars.hurt(crew, o + d * u, d, dmg * .05f, by);
-      const float k = part == HEAD ? 2.4f : part == CORE ? 1.f : .5f;
-      v.crew -= dmg * k * through * 1.52f;
+      const float energy = calibre(dmg, pierces, pellet) * lerp(.55f, 1.f, through);
+      Hurt w = woundOf(shell ? driverSkel(carSnap(v)) : riderSkel(bikeSnap(v), crewOf(v), 0), part == MISS ? CORE : part, at, d, energy, crewOf(v), v.crew, v.blood, r.f(), r.f());
+      if (!dead) {
+        v.crew = w.dead ? 0 : std::max(.06f, v.crew - w.shock), v.bleed = std::min(.30f, v.bleed + w.bleed), v.wound = (int8_t)w.joint;
+        if (by == DR_PLAYER) v.shotAt = gTime;
+        if (w.down && v.mode == VM_RAIL) v.mode = VM_SIM;  // he loses control of it
+      }
       fx.wound(at, d, false);
       if (by == DR_PLAYER) fps.hit(part == HEAD, false);
       if (!dead) {
@@ -2032,7 +2131,8 @@ struct Player {
         if (v.crew <= 0) {
           if (by == DR_PLAYER) fps.hit(fps.head, true);
           slay(v, d);
-        }
+        } else if (!shell && w.down)
+          slay(v, d, true);
       }
       fps.sound(SX_IMPACT, at, .6f, r.r(.9f, 1.05f), by == DR_PLAYER ? t : 0);
     } else if (car >= 0) {
@@ -2372,7 +2472,9 @@ struct Player {
         if (dead) {
           c.corpse = -1;
           if (npc >= 0) life.npc[npc].hp = 0, life.npc[npc].car = -1, life.npc[npc].say = nullptr;
-        }
+          c.crew = c.blood = 1, c.bleed = 0, c.wound = -1;
+        } else
+          life.takeAlong(npc, c);
         emptyOut(c, -side);
         if (!dead) snd.play(SX_SHOUT, .7f, 0, who.fem ? 1.6f : 1);
       }
@@ -2692,7 +2794,7 @@ struct Player {
     fadeT = smooth(2.9f, 3.7f, hero.deadT);
     if (hero.deadT < 3.9f) return;
     bool law = hero.busted;
-    const Refuge &q = refuge(hero.p, law);
+    const Refuge q = gBlock ? Refuge{{Hamlet::CX - 8, NJ_Y + .02f, Hamlet::CZ + 1}, PI, ""} : gWar ? Refuge{War::on(WarField::CX + 6, WarField::CZ + WarField::BASE - 10), -PI * .5f, ""} : refuge(hero.p, law);
     if (hero.veh >= 0) {
       Vehicle &c = cars.v[hero.veh];
       c.driver = DR_NONE;
@@ -2706,7 +2808,7 @@ struct Player {
     hero.armor = 0;
     hero.heat = 0;
     hero.stamina = hero.air = 1;
-    hero.cash -= std::min(hero.cash / 2, std::max(100L, std::min(500L, hero.cash / 10)));
+    if (!apart()) hero.cash -= std::min(hero.cash / 2, std::max(100L, std::min(500L, hero.cash / 10)));
     for (int i = 1; i < WP_N; i++) {
       hero.has[i] = false;
       hero.ammo[i] = 0;
@@ -2714,6 +2816,7 @@ struct Player {
     hero.weapon = WP_FISTS;
     hero.equipStarterKit();
     W.stream(q.p, {0, 0, 0}, true);
+    if (gWar) hero.ammo[WP_RPG] = 12, hero.ammo[WP_SMG] = 300, hero.ammo[WP_MG] = 240, hero.weapon = WP_SMG, hero.armor = 1;
     vec3 p = freeNear(q.p, q.p.y + 1.2f);
     toFoot(p, q.yaw);
   }
@@ -2745,6 +2848,7 @@ struct Player {
         float s = sgn(dot(e.p - c.p, c.right()));
         thrown(c.v + c.right() * (3.2f * s) + vec3{0, .9f, 0});
       } else if (e.type == EV_EXPLODE) {
+        burstApart(e.p, e.by);
         vec3 d = hero.p + vec3{0, .8f, 0} - e.p;
         float l = len(d);
         bool in_ = hero.veh >= 0 && e.who == hero.veh;
@@ -2914,7 +3018,11 @@ struct Player {
       aboard(k);
       if (hero.mode == PM_BOARD) return;
     }
-    if (hero.mode == PM_FOOT)
+    if (hero.mode == PM_FOOT && gWar && !hero.inTank && k.hit[K_ENTER] && war.tank[0].on && !war.tank[0].wreck && len(war.tank[0].p - hero.p) < 5.2f)
+      hero.inTank = true, aiming = false, aimW = 0, gDash.hint("[W] [S] Drive, [A] [D] turn, [CLICK] fire, [F] get out", 6);
+    else if (hero.inTank)
+      war.steer(k, dt);
+    else if (hero.mode == PM_FOOT)
       onFoot(k, dt);
     else if (hero.mode == PM_SWIM)
       swimming(k, dt);
@@ -3020,7 +3128,7 @@ struct Player {
         k.v[q ? KP_RX : KP_LX] += .14f * fl * sinf(a);
       }
       BodyIn o = poseBody(b, hero.yaw, k, look, grip);
-      if (aimW > .02f) aimPose(o, aimDir, hero.weapon >= WP_SMG, aimW, kick);
+      if (aimW > .02f) hero.weapon >= WP_SMG ? shoulderGun(o, aimDir, stockOf(hero.weapon), aimW, kick) : aimPose(o, aimDir, false, aimW, kick);
       return o;
     }
     if (idleClip >= 0 && act == A_MOVE) return poseBody(b, hero.yaw, keyAt(idler(), actT), look, grip);
@@ -3058,7 +3166,7 @@ struct Player {
         }
     if (aimW > .02f) {
       if (gunOut())
-        aimPose(o, aimDir, hero.weapon >= WP_SMG, aimW, kick);
+        hero.weapon >= WP_SMG ? shoulderGun(o, aimDir, stockOf(hero.weapon), aimW, kick) : aimPose(o, aimDir, false, aimW, kick);
       else {
         PoseKey g = keyAt(CL_JAB, 0);
         BodyIn e = poseBody(b, hero.yaw, g, look, 1);
@@ -3264,7 +3372,7 @@ struct Player {
       const vec3 h = s.sk.j[l ? J_HAL : J_HAR], fd = norm(h - s.sk.j[l ? J_ELL : J_ELR]);
       nadeMesh(b, mTrans(h + fd * .085f) * mQuat(qaxis({0, 0, 1}, .4f)));
     }
-    if (s.flags & SNF_HIDE) return;
+    if (s.flags & SNF_HIDE || (hero.inTank && s.mode == PM_FOOT)) return;
     bool hide = false;
     if (hide) return;
     if (fps.active() && s.mode == PM_FOOT && fps.inside) {  // seen from his own eyes he is a shadow only
@@ -3320,7 +3428,10 @@ struct Player {
             float bend[4][3];
             holdRim(side, helmW + out * f->helmR, out, up, back, f->helmR, wrist, r, bend, th);
             vec3 S_, E;
-            hang(side, wrist, .35f, S_, E);
+            // The forearm goes on where the hand points from, down and a little out; the upper arm from there back to his shoulder, out of the picture.
+            const vec3 rt = cross(cFwd, cUp);
+            E = wrist - norm(r.x * .30f + cFwd * .30f + cUp * .85f - rt * (.30f * o)) * .265f;
+            S_ = E + norm(v.eye - cFwd * .10f - cUp * .34f + rt * (.20f * o) - E) * .29f;
             gBodies.arm(*b.out, look, look.top, side, S_, E, wrist, r, bend, th);
             continue;
           }
@@ -3479,7 +3590,7 @@ int Police::person(int role, vec3 p, float yaw, int weapon, int un) {
         n.look.hatT = 7;
         n.look.hat = n.look.top = rgb(0x14161a);
         n.look.pants = rgb(0x181a1f);
-        n.look.topT = 5;
+        n.look.suit = Bodies::SU_DENIM, n.look.topT = 2, n.look.longS = true, n.look.hairT = 3, n.look.beard = 0;  // nothing under the helmet that could stick out
         n.look.top = rgb(0x1d2025);
         n.look.top2 = rgb(0x0c0d10);
         n.look.wear = WR_BELT;
@@ -3525,6 +3636,15 @@ void Police::say(Actor &n, const char *s, float t) {
   if (len(n.p - hero.p) < 30) noiseAt(SX_SHOUT, n.p + vec3{0, 1.6f, 0}, .5f, n.look.fem ? 1.5f : r.r(.86f, 1.05f));
 }
 
+void Police::disarm(int k, vec3 push) {
+  Actor &n = a[k];
+  if (n.weapon >= WP_BAT && n.weapon <= WP_SMG) {  // it falls out of his hand
+    const vec3 f = yawDir(n.yaw), side{-f.z, 0, f.x}, half = n.weapon == WP_BAT ? vec3{.32f, .03f, .03f} : n.weapon == WP_SMG ? vec3{.24f, .035f, .10f} : vec3{.10f, .025f, .08f};
+    debris.add(DEB_GUN + n.weapon, n.p + vec3{0, 1.1f, 0} + f * .35f + side * .2f, qaxis({0, 1, 0}, -n.yaw), {half.x * .6f, 0, 0}, half, n.weapon == WP_PISTOL ? 1.f : 3.f,
+               n.v + flat(push) + side * .7f + vec3{0, .8f, 0}, r.dir() * 5.f, {1, 1, 1}, -1);
+  }
+  if (!n.out) n.weapon = WP_FISTS, n.aim = 0;
+}
 // Somebody strikes or shoots one of them. dmg 0..1 of an ordinary man's health.
 void Police::hit(int k, vec3 at, vec3 dv, float dmg, bool bullet) {
   Actor &n = a[k];
@@ -3534,17 +3654,14 @@ void Police::hit(int k, vec3 at, vec3 dv, float dmg, bool bullet) {
   n.react = 1;
   n.hold = 0;
   n.duck = 0;
-  if (n.role == AR_THUG && !n.hostile) {
+  if (n.role == AR_THUG && !n.hostile && !n.team) {
     n.hostile = true;
     n.job = Actor::HUNT;
   }
   if (n.hp <= 0 && !n.out) {
     n.out = true;
-    if (n.weapon >= WP_BAT && n.weapon <= WP_SMG) {  // it falls out of his hand
-      const vec3 f = yawDir(n.yaw), side{-f.z, 0, f.x}, half = n.weapon == WP_BAT ? vec3{.32f, .03f, .03f} : n.weapon == WP_SMG ? vec3{.24f, .035f, .10f} : vec3{.10f, .025f, .08f};
-      debris.add(DEB_GUN + n.weapon, n.p + vec3{0, 1.1f, 0} + f * .35f + side * .2f, qaxis({0, 1, 0}, -n.yaw), {half.x * .6f, 0, 0}, half, n.weapon == WP_PISTOL ? 1.f : 3.f,
-                 n.v + flat(dv) * .25f + side * .7f + vec3{0, .8f, 0}, r.dir() * 5.f, {1, 1, 1}, -1);
-    }
+    if (n.team) war.fell(n.team);
+    disarm(k, dv * .25f);
     if (n.unit >= 0) u[n.unit].t = 0;
     n.unit = -1;
   }
@@ -3866,6 +3983,16 @@ void Police::act(int k, float dt) {
   Actor &n = a[k];
   auto &o = life.npc[NPC_N + k];
   n.t += dt;
+  if (n.bleed > 0 && !n.out) {
+    n.blood = std::max(0.f, n.blood - n.bleed * dt);
+    if (n.bleed < MORTAL) n.bleed = std::max(0.f, n.bleed - (.00008f + .012f * n.bleed) * dt);
+    if (n.rag < 0 && n.blood < .62f) hit(k, n.p + vec3{0, 1.15f, 0}, yawDir(n.yaw) * 3.6f + n.v * .3f, 0, true);
+    if (n.rag >= 0) rag[n.rag].blood = n.blood, rag[n.rag].bleed = n.bleed, rag[n.rag].tone = std::min(rag[n.rag].tone, smooth(.04f, .38f, n.blood));
+    if (n.blood <= 0 || (n.rag >= 0 && n.blood < .40f)) {  // his senses leave him
+      gBledOut += gMine[n.id & 1023] > gTime - 180 && gMine[n.id & 1023] > 0;
+      hit(k, rag[std::max(0, n.rag)].p[J_PELVIS], {0, -.1f, 0}, n.hp + .01f, false);
+    }
+  }
   n.react = std::max(0.f, n.react - dt * 1.5f);
   n.stun = std::max(0.f, n.stun - dt);
   n.limpT = std::max(0.f, n.limpT-dt);
@@ -3878,23 +4005,28 @@ void Police::act(int k, float dt) {
     Ragdoll &g = rag[n.rag];
     g.step(dt);
     fallEffects(g,n.out);
+    life.spurt(g, n.id, dt);
     n.p = g.p[0];
     n.p.y = W.ground(n.p.x, n.p.z, n.p.y + .2f).y;
     n.v = {0, 0, 0};
     n.sp = 0;
     if (n.out) {
       n.downT += dt;
-      if (n.downT > 6 && (n.downT > 45 || ::unseen(n.p, 18))) {
+      if (n.downT > 6 && (n.downT > (n.team ? 16 : 45) || ::unseen(n.p, 18))) {
         drop(k);
         return;
       }
     } else {
-      if (g.upT < 0 && g.settled() && (!g.shot || g.t>g.recoverAt(n.hp) + (n.limpT > 0 ? 4.f : 0.f))) g.rise();
+      if (g.upT < 0 && n.bleed < MORTAL && n.blood > .5f && g.settled() && (!g.shot || g.t>g.recoverAt(n.hp) + g.abed())) g.rise(true);
       // Down, but not out: he props the gun up and goes on firing.
       const bool can = g.shot && g.upT < 0 && g.t > g.down() + 1.4f && n.gun() && (n.role == AR_THUG ? n.hostile : hero.heat > 0) && !hero.dead && !hero.busted;
       if (can && (k + tick) % 12 == 0) n.sees = d < 34 && W.clear(n.p + vec3{0, .5f, 0}, h + vec3{0, 1.1f, 0});
       n.aim = damp(n.aim, can && n.sees ? 1.f : 0.f, 5, dt);
       if (can) n.at = mark();
+      if (g.shot && !n.sees && g.upT < 0 && g.t > g.down() + 1.4f && !(gBodies.severedMask(n.id) & (Bodies::SEV_ARM_L | Bodies::SEV_ARM_R))) {  // nobody to shoot at: he drags himself off
+        const float was = g.crawled;
+        if (g.crawl(dt * .6f) && fx.bloodOn && (int)(was * 14) != (int)(g.crawled * 14)) fx.stain(g.p[J_PELVIS] + r.dir() * .04f, r.r(.08f, .14f), .7f);
+      }
       if (can && n.sees && n.aim > .85f && (n.fire -= dt) <= 0) {
         n.fire = r.r(.8f, 1.5f);
         const vec3 c = g.p[J_CHEST] + vec3{0, .12f, 0};
@@ -3911,10 +4043,12 @@ void Police::act(int k, float dt) {
   } else if (n.out) {
     n.downT += dt;
     n.sp = 0;
-    if (n.downT > 45 || (n.downT > 6 && ::unseen(n.p, 18))) {
+    if (n.downT > (n.team ? 16 : 45) || (n.downT > 6 && ::unseen(n.p, 18))) {
       drop(k);
       return;
     }
+  } else if (n.team) {
+    soldier(k, dt);
   } else {
     const bool law = n.role != AR_THUG, wantd = law ? hero.heat > 0 : n.hostile;
     const float hv = len(flat(hero.v));
@@ -4419,6 +4553,13 @@ void Police::getOut(int i) {
       continue;
     }
     a[n].probe = 0;
+    if (k == 0 && c.wound >= 0) {  // the driver was hit before he got out
+      a[n].hp = std::min(a[n].hp, c.crew), a[n].blood = c.blood, a[n].bleed = c.bleed;
+      if (c.wound >= J_HIPL && c.wound <= J_HIPR + 2) a[n].limpT = 18;
+      if (c.wound >= J_SHL && c.wound <= J_SHR + 2 && r.chance(.5f)) disarm(n, c.fwd());
+      gMine[a[n].id & 1023] = c.shotAt;
+      c.crew = c.blood = 1, c.bleed = 0, c.wound = -1, c.shotAt = -999;
+    }
     if (m.task == Squad::BLOCK) a[n].job = Actor::POST;
     if (!m.law) {
       dress(n, m.boots ? bootLook(r) : thugLook(r, i));
@@ -5212,7 +5353,7 @@ void Police::step(float dt) {
   shooters = melee = 0;
   hear();
   watch(dt);
-  dispatch(dt);
+  if (!apart()) dispatch(dt);
   for (int i = 0; i < UNITS; i++)
     if (u[i].on) drive(i, dt);
   for (int k = 0; k < LAW_N; k++)
@@ -5251,7 +5392,7 @@ void Police::write(Snap &s) const {
       o.speed = n.sp;
       o.react = n.react;
       o.gaze = 0;
-      const bool drawn = n.role == AR_THUG ? n.hostile || !n.gun() : n.aim > .05f || (n.role == AR_SWAT) || (hero.stars() >= 3 && n.job != Actor::BEAT);
+      const bool drawn = n.role == AR_THUG ? n.hostile || n.team || !n.gun() : n.aim > .05f || (n.role == AR_SWAT) || (hero.stars() >= 3 && n.job != Actor::BEAT);
       o.item = drawn || n.swing >= 0 ? (int16_t)((n.swing >= 0 && n.blow == 4 ? WP_BAT : n.weapon) | (n.flash > 0 ? 16 : 0)) : (int16_t)0;
       if (n.rag >= 0) {
         o.pose = PK_RAGDOLL;
@@ -5419,8 +5560,9 @@ void Police::draw(MB &b, const Snap &s, const View &v) {
     gBodies.who = fx.bloodOn ? n.id : -1;
     drawPerson(b, q, k, lodFor(L * coarse), expressionOf(n,s.t));
     gBodies.who = -1;
+    if (const int t = gWar ? a[i - NPC_N].team : a[i - NPC_N].role == AR_SWAT ? 3 : 0; t && L < 90) war.dress(q, t, n.id, k.scale);
     fx.feet(q, L);
-    if (L < 60) player.drawItem(q, n.item, n.pose == PK_AIM ? yawDir(n.yaw) * cosf(n.a) + vec3{0, sinf(n.a), 0} : vec3{0, 0, 0});
+    if (L < 60) player.drawItem(q, n.item, n.pose == PK_AIM ? yawDir(n.yaw) * cosf(n.a) + vec3{0, sinf(n.a), 0} : n.pose != PK_RUN && n.pose != PK_FALLEN && n.pose != PK_PUNCH && (n.item & 15) >= WP_SMG ? carryDir(n.yaw) : vec3{0, 0, 0});
   }
   for (auto &t : s.law.strip)
     if (t.half > 0 && len(t.p - v.eye) < 90)

@@ -33,6 +33,10 @@ static bool breakFront(const Event &e) {
   for (int i=-1; i<=1; ++i) {
     vec3 q=b.c+b.n*.35f+b.U()*(i*.52f);
     fx.burst(q,b.n*1.35f,8,1.25f,{.59f,.51f,.43f},.56f,.58f,Fx::VAPOUR,.38f,1.26f);
+    for (int k=0; k<4; ++k) {  // the wall itself comes out in lumps
+      const int c=debris.r.i(CHUNKS); const float s=Limbs::size(c);
+      debris.add(DEB_CHUNK+c,q+vec3{0,debris.r.r(-.8f,1.f),0},quat(),{0,0,0},{s,.11f,s*.7f},9+60*s,b.n*debris.r.r(2.5f,ram?4.5f:10.f)+b.U()*(i*1.6f+debris.r.r(-1.5f,1.5f))+vec3{0,debris.r.r(.5f,5.f),0},debris.r.dir()*7.f,{1,1,1},-1);
+    }
     fx.burst(q,b.n*2.9f,9,2.4f,b.col,.95f,.092f,Fx::CRUMBS,9.81f,.66f);
   }
   return true;

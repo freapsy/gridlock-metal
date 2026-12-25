@@ -77,9 +77,11 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <queue>
 #include <random>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 // One program in one translation unit, for speed. The order matters: every part uses the ones above it.
@@ -93,8 +95,16 @@
 #include "src/rooms.h"        // light worked out beforehand for the rooms he can walk into
 #include "src/text.h"         // signage + text, 321 lines
 #include "src/map.h"          // the map, 1363 lines
+#include "src/war_field.h"    // the battlefield in the quarry
+#include "src/block_plan.h"   // the small map: where its houses stand
 #include "src/world_base.h"   // the world, 245 lines
 #include "src/owl_model.h"
+#include "src/war_props.h"    // guns, towers, tents and wrecks of the war
+#include "src/war_gear.h"     // tank, jet and what the soldiers wear
+#include "src/street_parts.h" // street furniture for close by
+#include "src/yard_kit.h"     // tractor, shed, field wall, jetty and fallen tree of the small map
+#include "src/wear_kit.h"     // cap, hat and backpack for close by
+#include "src/auto_parts.h"   // engine
 #include "src/city_kit.h"     // every building, prop and landmark of the city (struct Kit), 22302 lines
 #include "src/world.h"        // the world and its streaming, 707 lines
 #include "src/turf.h"         // blades of grass round the camera
@@ -102,10 +112,14 @@
 #include "src/airlight.h"     // light from the sky and from sunny walls
 #include "src/gait_data.h"    // recorded walk, run and sprint, written by tools/gaits.py
 #include "src/take_data.h"    // recorded vault and climb, written by tools/takes.py
+#include "src/getups.h"       // recorded getting up, written by tools/getups.py
+#include "src/clip_data.h"    // recorded injured walk, written by tools/clips.py
 #include "src/people.h"       // characters, 2455 lines
+#include "src/sheet.h"        // sheet metal that folds and tears
 #include "src/vehicles.h"     // vehicles, 7168 lines
 #include "src/audio.h"        // audio, 6186 lines
 #include "src/crash.h"        // driving and crashing, 4306 lines
+#include "src/wounds.h"       // what a bullet does to a body
 #include "src/drivers.h"      // computer drivers, 809 lines
 #include "src/streetlife.h"   // street life, 4406 lines
 #include "src/police.h"       // police and armed people, 194 lines
@@ -113,8 +127,14 @@
 #include "src/fps.h"          // first person: magazine, reloading, recoil, the eye
 #include "src/heavy_kit.h"    // machine gun and rocket launcher
 #include "src/craft.h"        // boats, helicopters, aeroplanes
+#include "src/war.h"          // the war: tanks, jets, the score
 #include "src/player.h"       // the player, 4965 lines
 #include "src/camera.h"       // replay + camera, 2402 lines
+#include "src/war_fight.h"    // soldiers and what the war needs of the player
+#include "src/block_parts.h"  // furniture of the small map
+#include "src/block_front.h"  // what hangs on their walls: awnings, signs, pipes, lamps, fire escapes
+#include "src/rubble.h"       // loose pieces of houses as bodies, by Jolt
+#include "src/block.h"        // the small map: houses made of pieces, and how they come down
 #include "src/grasp.h"        // fingers that close on what they hold
 #include "src/viewmodel.h"    // first person: hands and weapons
 #include "src/traffic.h"      // traffic, 2115 lines

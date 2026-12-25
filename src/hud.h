@@ -456,7 +456,7 @@ struct Hud {
       static const int ic[] = {IC_FIST, IC_BAT, IC_PISTOL, IC_SMG, IC_RIFLE, IC_SHOTGUN, IC_MG, IC_RPG};
       ink.icon(ic[hero.weapon], xr - 32, y + 32, 43, C(Ink::NIGHT));
     }
-    if (hero.weapon >= WP_PISTOL && (hero.mode == PM_FOOT || (hero.mode == PM_CAR && player.aiming))) {  // rounds in the magazine, and below the line what is left to fill it with
+    if (hero.weapon >= WP_PISTOL && !hero.inTank && (hero.mode == PM_FOOT || (hero.mode == PM_CAR && player.aiming))) {  // rounds in the magazine, and below the line what is left to fill it with
       const int n = std::max(0, fps.mag[hero.weapon]);
       const bool low = n * 4 <= Fps::cap(hero.weapon);
       const float X = ink.W - 30, Y = hero.mode == PM_CAR ? 174.f : ink.H - 84;
@@ -752,7 +752,7 @@ struct Hud {
       const float up = b > .01f ? 1.f : 0.f;
       lift = a < .3f ? up : damp(lift, up, 16, dt);
       y -= 32 * lift;
-      std::string n = DS_NAME[dist];
+      std::string n = gBlock ? "TEST BLOCK" : DS_NAME[dist];
       Fx f = ol(2.8f, Ink::NIGHT, 2);
       f.track = .02f;
       Ink::Turn r(ink, 30, y, -.03f);
@@ -1485,7 +1485,9 @@ struct Hud {
       Ink::Dim d(ink, stripA);
       std::vector<KeyRow> row = keySheet(g).brief;
       if (ladder) row = {{"SPACE", ladder>0 ? "Climb to roof" : "Climb down"}};
-      if (g == GU_FOOT && hero.weapon)
+      if (hero.inTank)
+        row = {{"W A S D", "Drive"}, {"CLICK", "Fire"}, {"R-CLICK", "Gun sight"}, {"F", "Get out"}, {"M", "Map"}};
+      else if (g == GU_FOOT && hero.weapon)
         for (size_t i = 0; i < row.size(); i++)
           if (!strcmp(row[i].d, "Punch")) {
             row[i].d = gun() ? "Fire" : "Swing";

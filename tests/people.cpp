@@ -207,18 +207,93 @@ int main(int argc, char **argv) {
     look(b, {-1.9f, 1.35f, 1.2f}, "dead-night");
     return 0;
   }
-  if (only == "crawl") {  // shot in the leg: eight moments on the ground
-    shot("crawl", 3.5f, .34f, 15, 8, .29f);
+  if (only == "wear") {  // headphones, briefcase and a coffee, close by
+    R.shutter = 0, quick = true;
+    for (auto &q : life.npc) q.on = false;
+    auto &q = life.npc[0];
+    q.on = true, q.p = hero.p + vec3{2, 0, 0}, q.yaw = PI, q.mode = Life::M_STAND, q.hp = 1, q.rag = -1;
+    gEnv.hour = 15, step(20);
+    Rng gen(270);
+    q.look = citizenLook(gen), q.look.phones = true, q.look.glasses = false, q.look.hatT = 0, q.look.hold = 2, q.look.bag = 3, q.lk = gWardrobe.put(q.look), q.home = q.p;
+    for (int k = 0; k < 4; k++) {
+      for (int f = 0; f < 10; f++) {
+        game.advance(1.f / 60);
+        auto &o = game.shown.npc[0];
+        o.id = 6, o.pose = PK_NONE, o.p = q.p, o.look = q.lk, o.yaw = PI, o.talk = o.cheer = o.react = 0;
+        const auto sk = personSkel(o, q.look, game.shown);
+        const float a = PI + k * .8f - .5f;
+        View v; v.at = k == 3 ? (sk.j[J_HAL] + sk.j[J_HAR]) * .5f : sk.j[J_HEAD], v.eye = v.at + vec3{cosf(k == 3 ? PI : a), .1f, sinf(k == 3 ? PI : a)} * (k == 3 ? 1.5f : .8f), v.fov = .6f;
+        viewmodel.up = 0, fps.inside = false, game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+      }
+      png(dir + "/wear" + std::to_string(k) + ".png");
+    }
+    return 0;
+  }
+  if (only == "crawl" || only == "gut") {  // shot in the leg or the belly: moments on the ground
+    const bool gut = only == "gut";
+    shot(only.c_str(), 3.5f, .34f, 15, 8, .29f);
     for (int i = 1; i < NPC_N; i++) life.npc[i].on = false;
     auto &n = life.npc[0];
-    n.p = hero.p + vec3{3.8f, 0, 0}, n.yaw = 0, n.hp = 1, n.v = {};
-    player.bullet(n.p + vec3{-.8f, .55f, .09f}, {1, 0, 0}, 2, .35f, DR_PLAYER, -1);
+    n.p = hero.p + vec3{gut ? 3.0f : 3.8f, 0, gut ? -.6f : 0}, n.yaw = gut ? PI * 1.5f : 0, n.hp = 1, n.v = {};
+    for (int k = 0; k < 8 && n.rag < 0; k++) n.hp = 1, player.bullet(n.p + (gut ? vec3{.03f, 1.06f, -.8f} : vec3{-.8f, .35f, .09f}), gut ? vec3{0, 0, 1} : vec3{1, 0, 0}, 2, .35f, DR_PLAYER, -1);
+    if (gut) n.bleed = std::min(n.bleed, .03f);
     if (n.rag < 0) life.hit(0, n.p + vec3{0, .5f, .1f}, {3, 0, 0}, .1f, true), n.limp = 24;
     if (n.rag < 0) return 2;
-    for (int i = 0; i < 9; i++) {
-      quick = true, step(i ? 40 : 150), quick = false, step(1);
-      png(dir + "/crawl" + std::to_string(i) + ".png");
+    for (int i = 0; i < 16; i++) {
+      quick = true, step(i ? 55 : 60), quick = false, step(1);
+      png(dir + "/" + only + std::to_string(i) + ".png");
+      if (n.rag >= 0) fprintf(stderr, "manner %d ", life.rag[n.rag].manner);
       fprintf(stderr, "crawl %d t %.1f m %.2f hp %.2f\n", i, n.rag >= 0 ? life.rag[n.rag].t : -1.f, n.rag >= 0 ? life.rag[n.rag].crawled : -1.f, n.hp);
+    }
+    return 0;
+  }
+  if (only.rfind("zone", 0) == 0) {  // zone0..7: what somebody does after being struck there, six moments each
+    const struct { Region g; vec3 at; float run; } Z[8] = {{RG_FACE, {.08f, 1.60f, 0}, 0}, {RG_THROAT, {.05f, 1.46f, 0}, 0}, {RG_LUNG, {.1f, 1.30f, .08f}, 0}, {RG_SPINE_LOW, {-.1f, 1.12f, 0}, 0},
+                                                            {RG_ELBOW, {0, 1.12f, .22f}, 0}, {RG_KNEE, {.05f, .50f, .09f}, 0}, {RG_BRAIN, {0, 1.66f, 0}, 4.5f}, {RG_HEART, {.1f, 1.30f, -.02f}, 4.5f}};
+    const int z = only[4] - '0';
+    shot(only.c_str(), 3.5f, .34f, 15, 8, .29f);
+    for (int i = 1; i < NPC_N; i++) life.npc[i].on = false;
+    auto &n = life.npc[0];
+    n.p = hero.p + vec3{3.2f, 0, Z[z].run ? 2.2f : -.3f}, n.yaw = PI * 1.5f, n.hp = 1, n.sp = Z[z].run, n.v = vec3{0, 0, -Z[z].run};
+    const Harm &h = HARM[Z[z].g];
+    const vec3 a = Z[z].at, at = n.p + vec3{a.z, a.y, -a.x};
+    Ragdoll::cue = h.manner, Ragdoll::cueJ = z == 4 ? J_ELR : z == 5 ? J_KNR : a.y > 1.5f ? J_HEAD : a.y > 1.4f ? J_NECK : a.y > 1.2f ? J_CHEST : J_PELVIS;
+    life.hit(0, at, vec3{0, 0, Z[z].run ? .5f : 1.f} * 3.4f, h.dead > .5f ? 2.f : h.shock, true, std::min(h.bleed, .03f));
+    if (z == 5 && n.rag >= 0) life.rag[n.rag].broken = true;
+    Ragdoll::cue = -1, n.limp = z == 5 ? 24 : 0;
+    for (int i = 0; i < 6; i++) {
+      quick = true, step(i == 0 ? 25 : i == 1 ? 60 : i == 2 ? 130 : 240), quick = false, step(1);
+      png(dir + "/" + only + "_" + std::to_string(i) + ".png");
+    }
+    return 0;
+  }
+  if (only == "limp") {  // one stride with a shot leg, from the side
+    shot("limp", 3.5f, .34f, 15, 8, .29f);
+    Look L = life.npc[0].look;
+    float low = 9, high = -9, reach_[2][2] = {{9, -9}, {9, -9}};
+    for (int i = 0; i < 32; i++) {
+      const Skel k = hurtSkel({0, 0, 0}, 0, i * TAU / 32, false, L);
+      for (int q = 0; q < 2; q++) {
+        const vec3 a = k.j[q ? J_ANR : J_ANL];
+        low = std::min(low, a.y), high = std::max(high, a.y), reach_[q][0] = std::min(reach_[q][0], a.x), reach_[q][1] = std::max(reach_[q][1], a.x);
+      }
+    }
+    fprintf(stderr, "limp: soles %.2f..%.2f, left %.2f, right %.2f\n", low, high, reach_[0][1] - reach_[0][0], reach_[1][1] - reach_[1][0]);
+    if (low < .05f || high > .30f || reach_[1][1] - reach_[1][0] > reach_[0][1] - reach_[0][0] - .1f) return fprintf(stderr, "FAIL the shot leg does not drag\n"), 5;
+    for (int i = 1; i < NPC_N; i++) life.npc[i].on = false;
+    auto &n = life.npc[0];
+    const vec3 from = hero.p + vec3{3.5f, 0, 0};
+    for (int i = 0; i < 8; i++) {
+      quick = true;
+      for (int k = 0; k < (i ? 8 : 60); k++) {  // carried along at a walk, whatever he has in mind
+        step(1);
+        n.p = from, n.p.x += (i * 8 + k) / 60.f, n.yaw = 0, n.sp = 1, n.v = {1, 0, 0}, n.hp = 1, n.limp = 60, n.legSide = 1, n.hold = HD_LIMP, n.phase = (i * 8 + k) / 60.f * 6.2f, n.phone = 1;
+      }
+      quick = false;
+      View v; const vec3 f = yawDir(n.yaw); v.at = n.p + vec3{0, .9f, 0}, v.eye = v.at + vec3{-f.z, .1f, f.x} * 2.9f + f * .8f, v.fov = .8f;
+      for (int k = 0; k < 5; k++) game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+      png(dir + "/limp" + std::to_string(i) + ".png");
+      fprintf(stderr, "limp %d mode %d speed %.2f hold %d\n", i, n.mode, n.sp, n.hold);
     }
     return 0;
   }
@@ -273,6 +348,7 @@ int main(int argc, char **argv) {
                                                                 {{0, .62f, .10f}, .4f, 0, "leg"}, {{0, 1.62f, 0}, 2, 0, "head"}, {{0, 1.15f, .03f}, .8f, .03f, "bleeding"}};
     for (int kind = only == "deaths" ? 0 : 3, end = kind + 3; kind < end; kind++) {
       for (int i = 0; i < NPC_N; i++) life.npc[i].on = i == kind;
+      for (auto &o : cars.v) o.on = false;  // nothing drives into the picture
       auto &q = life.npc[kind];
       const vec3 c = c0 + vec3{kind * .37f, 0, (kind % 3) * .23f};
       q.p = c, q.p.y = W.ground(c.x, c.z, 1).y, q.yaw = PI, q.sp = 0, q.v = {0, 0, 0}, q.hp = 1, q.mode = 0, q.rag = -1, q.wounds = 0;
@@ -281,17 +357,58 @@ int main(int argc, char **argv) {
       life.hit(kind, at - d * .1f, d * 3.6f, K[kind].dmg, true, K[kind].bleed);
       if (q.rag < 0) { fprintf(stderr, "FAIL %s stays up\n", K[kind].n); continue; }
       const Ragdoll &g = life.rag[q.rag];
-      static const int PLACE[6] = {0, 3, 4, 6, 0, 3};  // the rows of FALLS that belong to these hits
+      static const int PLACE[6] = {0, 3, 4, 6, 0, 4};  // the rows of FALLS that belong to these hits
       if (g.take / 3 != PLACE[kind] && !(kind == 5 && g.take / 3 == 0)) fprintf(stderr, "FAIL %s falls as if hit elsewhere: %d\n", K[kind].n, g.take), bad_++;
       const vec3 p0 = q.p;
       for (int f = 0; f < 10; f++) {
-        quick = true, step(f ? 25 : 6), quick = false;
+        quick = true, step(f ? 38 : 6), quick = false;
         const vec3 m = flat(g.p[J_PELVIS]) + vec3{0, p0.y + .75f, 0};
         View v; v.at = m, v.eye = m + vec3{-1.5f, .55f, 2.7f}, v.fov = .85f;
         for (int k = 0; k < 5; k++) game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
         png(dir + "/die" + std::to_string(kind) + std::to_string(f) + ".png");
-        fprintf(stderr, "%-8s style %d take %2d %.2f s  pelvis %.2f  chest %.2f  moved %.2f\n", K[kind].n, g.style, g.take, g.t, g.p[J_PELVIS].y - p0.y, g.p[J_CHEST].y - p0.y, len(flat(g.p[J_PELVIS] - p0)));
+        fprintf(stderr, "%-8s style %d take %2d %.2f s  pelvis %.2f  chest %.2f  moved %.2f  shins %.2f %.2f still %.2f down %.2f\n", K[kind].n, g.style, g.take, g.t, g.p[J_PELVIS].y - p0.y, g.p[J_CHEST].y - p0.y, len(flat(g.p[J_PELVIS] - p0)),
+                g.p[J_ANL].y - g.p[J_KNL].y, g.p[J_ANR].y - g.p[J_KNR].y, g.still, g.down());
       }
+    }
+    return bad_ ? 3 : 0;
+  }
+  if (only == "rise") {  // knocked over four ways, then up again: ten pictures each, and no joint may jump
+    shot("rise", 1.9f, .34f, 15, 8);
+    int bad_ = 0;
+    const vec3 c0 = hero.p + vec3{4.5f, 0, 0};
+    for (int kind = 0; kind < 4; kind++) {
+      for (int i = 0; i < NPC_N; i++) life.npc[i].on = i == kind;
+      for (auto &o : cars.v) o.on = false;
+      auto &q = life.npc[kind];
+      q.p = c0, q.p.y = W.ground(c0.x, c0.z, 1).y, q.yaw = PI * .5f * kind, q.sp = 0, q.v = {0, 0, 0}, q.hp = 1, q.mode = 0, q.rag = -1, q.wounds = 0;
+      life.hit(kind, q.p + vec3{0, kind & 1 ? .6f : 1.2f, 0}, {4.5f, 1, kind == 2 ? 2.f : 0.f}, .05f);
+      if (q.rag < 0) { fprintf(stderr, "FAIL %d stays up\n", kind); bad_++; continue; }
+      const int r = q.rag;
+      const Ragdoll &g = life.rag[r];
+      for (int i = 0; i < 1500 && g.upT < 0; i++) quick = true, step(1);
+      if (g.tape < 0) { fprintf(stderr, "FAIL %d has no recording\n", kind); bad_++; quick = false; continue; }
+      const float all = g.upFor();
+      Skel was = g.skel(q.look);
+      float jump = 0, low = 9, when = 0;
+      int which = 0, deep = 0;
+      float deepT = 0;
+      for (int f = 0; f < 10; f++) {
+        while (q.rag == r && g.upT < all * (f + .05f) / 9.6f) {
+          quick = true, step(1);
+          if (q.rag != r) break;
+          const Skel k = g.skel(q.look);
+          for (int i = 0; i <= J_TOER; i++) jump < len(k.j[i] - was.j[i]) ? (jump = len(k.j[i] - was.j[i]), which = i, when = g.upT) : 0.f, i != J_LOOK && k.j[i].y - g.foot.y < low ? (low = k.j[i].y - g.foot.y, deep = i, deepT = g.upT) : 0.f;
+          was = k;
+        }
+        quick = false;
+        const vec3 m = flat(g.foot) + vec3{0, g.foot.y + .75f, 0};
+        View v; v.at = m, v.eye = m + vec3{-1.5f, .55f, 2.7f}, v.fov = .85f;
+        for (int k = 0; k < 4; k++) game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+        png(dir + "/rise" + std::to_string(kind) + std::to_string(f) + ".png");
+      }
+      const bool ok = jump < .13f && low > -.06f;
+      bad_ += !ok;
+      fprintf(stderr, "%s rise %d take %d from row %.0f, %.1f s, fastest joint %.3f m a step (joint %d at %.2f), lowest %.3f (joint %d at %.2f)\n", ok ? "ok  " : "FAIL", kind, g.tape, g.tapeAt, all, jump, which, when, low, deep, deepT);
     }
     return bad_ ? 3 : 0;
   }

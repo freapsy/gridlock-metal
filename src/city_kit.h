@@ -192,7 +192,7 @@ struct Kit {
       const bool tree = q.kind >= PR_TREE_A && q.kind <= PR_TREE_C, tall = tree || q.kind == PR_LAMP;
       bool bad = false;
       float u, v, y = terrainY(q.p.x, q.p.z);
-      if (q.kind != PR_SHED && q.kind != PR_TOLLARM) {
+      if (q.kind != PR_SHED && q.kind != PR_TOLLARM && q.kind != PR_WTOWER) {
         for (const Solid &s : sol) {
           if (!s.local(q.p.x, q.p.z, u, v)) continue;
           float t = s.top(u);
@@ -1051,6 +1051,8 @@ struct Kit {
   void mailbox(float x, float z, float yaw) {
     MB m = mb();
     m.X = mAt({x, CURB, z}, yaw);
+    if (close) soft(m, [&] { dsMailbox(m); });
+    else {
     m.st = S(0x1e3f7d, M_CARPAINT, .4f);
     m.roundBox({0, .68f, 0}, {.29f, .46f, .27f}, .03f);
     std::vector<Ring> r;
@@ -1060,6 +1062,7 @@ struct Kit {
       for (float b : {-.2f, .2f}) m.box({a, .11f, b}, {.03f, .11f, .03f});
     m.st = S(0x16305e, M_METAL, .5f);
     m.box({.3f, 1.16f, 0}, {.02f, .07f, .2f});
+    }
     sign(xform(m.X, {-.22f, .62f, .275f}), xdir(m.X, {.44f, 0, 0}), {0, .28f, 0}, tMail);
     sign(xform(m.X, {.22f, .62f, -.275f}), xdir(m.X, {-.44f, 0, 0}), {0, .28f, 0}, tMail);
     solid(SOL_BOX, {x, 0, z}, {.3f, 0, .28f}, yaw, 0, 1.4f, 1.4f, SF_METAL, true);
@@ -1107,6 +1110,8 @@ struct Kit {
   void payphone(float x, float z, float yaw) {
     MB m = mb();
     m.X = mAt({x, CURB, z}, yaw);
+    if (close) soft(m, [&] { dsPayphone(m); });
+    else {
     m.st = S(0xaab0b4, M_METAL, .35f, 0, .85f);
     m.cyl({0, 0, 0}, {0, 1.1f, 0}, .06f, .06f, 10);
     m.box({-.2f, 1.55f, 0}, {.03f, .5f, .36f});
@@ -1116,6 +1121,7 @@ struct Kit {
     m.roundBox({-.08f, 1.5f, 0}, {.1f, .3f, .16f}, .02f);
     m.st = S(0x111111, M_RUBBER, .5f);
     m.cyl({.04f, 1.36f, -.11f}, {.04f, 1.62f, -.11f}, .028f, .028f, 8);
+    }
     for (float s : {-.385f, .385f}) sign(xform(m.X, {s < 0 ? .24f : -.2f, 1.72f, s}), xdir(m.X, {s < 0 ? -.44f : .44f, 0, 0}), {0, .2f, 0}, tPay, .12f);
     sign(xform(m.X, {-.235f, 1.18f, -.33f}), xdir(m.X, {0, 0, .66f}), {0, .25f, 0}, tPay, .10f);
     sign(xform(m.X, {-.235f, 1.46f, -.22f}), xdir(m.X, {0, 0, .44f}), {0, .55f, 0}, tPosters[3]);
@@ -1490,6 +1496,8 @@ struct Kit {
     const float by = ground(x, z, 2).y, H = 1.0f;
     MB m = mb();
     m.X = mAt({x, by, z}, yaw);
+    if (close) soft(m, [&] { dsDumpster(m, c); });
+    else {
     m.st = S(c, M_METAL, .6f);
     for (float s : {-1.f, 1.f}) {
       m.quad({-1.f * s, .13f, .72f * s}, {1.f * s, .13f, .72f * s}, {1.05f * s, H - .06f, .8f * s}, {-1.05f * s, H - .06f, .8f * s});
@@ -1505,6 +1513,7 @@ struct Kit {
     m.st = S(0x18181a, M_RUBBER, .7f);
     for (float a : {-.8f, .8f})
       for (float b : {-.55f, .55f}) m.cyl({a, .08f, b - .04f}, {a, .08f, b + .04f}, .08f, .08f, 8);
+    }
     solid(SOL_BOX, {x, 0, z}, {1.05f, 0, .8f}, yaw, 0, by + H, by + H, SF_METAL, true);
     vec3 f = yawDir(yaw), r{-f.z, 0, f.x}, k{x, by + H + .005f, z};
     for (float s : {-.8f, .8f}) rail({k + r * s - f * 1.05f, k + r * s + f * 1.05f}, SF_METAL, "Dumpster");
@@ -1712,6 +1721,8 @@ struct Kit {
   void meter(float x, float z, float yaw) {
     MB m = mb();
     m.X = mAt({x, CURB, z}, yaw);
+    if (close) soft(m, [&] { dsMeter(m); });
+    else {
     m.st = S(0x8d9396, M_METAL, .45f, 0, .7f);
     m.cyl({0, 0, 0}, {0, 1.12f, 0}, .032f, .032f, 8, false);
     m.cyl({0, 0, 0}, {0, .03f, 0}, .07f, .06f, 10);
@@ -1720,6 +1731,7 @@ struct Kit {
     m.st = S(0x9aa4a8, M_METAL, .3f, 0, .8f);
     m.cyl({-.055f, 1.32f, 0}, {.055f, 1.32f, 0}, .086f, .086f, 14);
     for (float s : {-1.f, 1.f}) decal(m, {.058f * s, 1.29f, .05f * s}, {0, 0, -.10f * s}, {0, .09f, 0}, tMeter);
+    }
     solid(SOL_CYL, {x, 0, z}, {.045f, 0, .045f}, 0, 0, CURB + 1.4f, CURB + 1.4f, SF_METAL, true);
   }
   void garbage(float x, float z, int n, int seed, float r0 = .55f) {  // black bags heaped at the kerb, plus a broken-down box
@@ -1879,6 +1891,10 @@ struct Kit {
   }
   void newsstand() {  // kiosk facing +x with a wall of magazines under a raised shutter
     MB m = mb();
+    if (close) {
+      m.X = mScale(1.12f);  // fills the old kiosk's place
+      soft(m, [&] { dsNewsstand(m); });
+    } else {
     m.st = S(0x24453a, M_METAL, .5f, 0, .2f);
     m.bbox({-.95f, 0, -1.9f}, {-.85f, 2.5f, 1.9f});
     for (float z : {-1.9f, 1.8f}) m.bbox({-.95f, 0, z}, {.75f, 2.5f, z + .1f});
@@ -1913,6 +1929,7 @@ struct Kit {
     for (float s : {-1.f, 1.f}) decal(m, {s > 0 ? -.8f : .6f, .4f, 1.905f * s}, {1.4f * s, 0, 0}, {0, 1.9f, 0}, tBus, .1f);
     m.st = S(0xffe2b0, M_GLOW, .5f, .3f);
     m.box({.3f, 2.46f, 0}, {.05f, .02f, 1.2f});
+    }
     solidBox({-.95f, 0, -1.9f}, {.65f, 2.6f, 1.9f}, SF_METAL);
   }
   void foodCart() {  // coffee and doughnuts out of a steel box on wheels; the hatch is on -z
@@ -3609,8 +3626,11 @@ struct Kit {
     m.cyl(c - vec3{0, r * .9f, 0} + d * .06f, c + d * .34f, .009f, .009f, 4, false);
     m.box(c + d * .34f, {.03f, .03f, .035f});
   }
-  void waterTower(vec3 p, float s) {
+  // shortcut: one size for all, as PROPS are drawn unscaled
+  void waterTower(vec3 p, float) { prop(PR_WTOWER, p); }
+  void waterTank(vec3 p, float s) {
     MB m = mb();
+    if (close) return m.X = mAt(p), soft(m, [&] { dsWaterTower(m); }, {-9, -9, -9}, {9, 8.7f, 9});
     m.X = mAt(p);
     m.st = S(0x23282a, M_METAL, .7f);
     for (int i = 0; i < 4; i++) {
@@ -8966,6 +8986,9 @@ struct Kit {
         break;
       case PR_PLANTER:
         roundPlanter();
+        break;
+      case PR_WTOWER:
+        waterTank({0, y0, 0}, 1);
         break;
       case PR_TOLLARM:
         tollArm();
@@ -20062,7 +20085,7 @@ struct Kit {
         Rng r((int)(x * 31) * 1009 + (int)(z * 17));
         float a = x + r.r(0, k), b = z + r.r(0, k);
         const float wild = landNoise(a * .035f + 7, b * .035f);
-        if (!t.has(a, b) || a >= x1 || b >= z1 || inPit(a, b)) continue;
+        if (!t.has(a, b) || a >= x1 || b >= z1 || inPit(a, b) || (gBlock && Hamlet::inside(a, b, 5))) continue;
         Rng u(51787 + (int)(x * 13) * 37 + (int)(z * 29));  // the undergrowth draws its own numbers, so every tree stays as it was
         MB m = mb();
         auto near_ = [&](float far_, auto put) {
@@ -20175,6 +20198,103 @@ struct Kit {
     }
     if (t.has(-1700, 556)) digger({-1700, Y(-1700, 556), 556}, .7f);
     if (t.has(-1660, 740)) digger({-1628, Y(-1628, 742), 742}, 3.6f);
+    if (gWar)
+      for (int i = 0; i < 46; i++) {  // craters: a dark floor and a ring of thrown-up earth
+        const float x = WarField::CX + (landNoise(i * 7.3f, 1.7f) - .5f) * 250, z = WarField::CZ + (landNoise(3.1f, i * 6.1f) - .5f) * 260, q = 1.1f + 1.7f * landNoise(i * 2.9f, 9);
+        if (!t.has(x, z) || fabsf(x - WarField::CX) > 96) continue;
+        const int N = 22;
+        const float ring[4] = {0, .55f, 1, 1.7f}, up[4] = {.03f, .04f, .22f, .015f};
+        for (int k = 0; k < N; k++)
+          for (int j = 0; j < 3; j++) {
+            auto P = [&](int j_, int k_) {
+              const float a = TAU * (k_ % N) / N, w = ring[j_] * q * (1 + .22f * (landNoise(cosf(a) * 2 + i, sinf(a) * 2 + 7) - .5f)), u = x + w * cosf(a), v = z + w * sinf(a);
+              return vec3{u, terrainY(u, v) + up[j_] * q, v};
+            };
+            m.st = S(j == 0 ? 0x2a221a : j == 1 ? 0x4a3b2a : 0x7d6748, M_ROCK, .97f);
+            m.quad(P(j, k + 1), P(j, k), P(j + 1, k), P(j + 1, k + 1));
+          }
+      }
+    if (gWar)
+      for (const WarCover &w : WarField::covers())
+        if (t.has(w.x, w.z)) warWork(w);
+    if (gWar)
+      for (const WarField::Prop &p : WarField::props())
+        if (t.has(p.x, p.z)) warProp(p);
+  }
+  // A piece of the war: follows the ground under it, and is solid where its own shape is.
+  void warProp(const WarField::Prop &p) {
+    MB m = mb();
+    const size_t v0 = m.out->v.size(), i0 = m.out->i.size();
+    const float y = terrainY(p.x, p.z), sink = p.kind == 3 ? .35f : p.kind == 16 ? .16f : 0;  // the wreck has dug itself in
+    m.X = mAt({p.x, y - sink, p.z}, p.yaw);
+    soft(m, [&] { warMake[p.kind](m); });
+    m.X = mat4();
+    auto &v = m.out->v;
+    const bool stiff = p.kind == 3 || p.kind == 4 || p.kind == 6 || p.kind == 8 || p.kind == 12 || p.kind >= 18;  // steel leans with the slope, the rest follows every bump
+    const float gx = (terrainY(p.x + 2, p.z) - terrainY(p.x - 2, p.z)) / 4, gz = (terrainY(p.x, p.z + 2) - terrainY(p.x, p.z - 2)) / 4;
+    if (p.kind != 1)
+      for (size_t k = v0; k < v.size(); k++) v[k].p.y += stiff ? (v[k].p.x - p.x) * gx + (v[k].p.z - p.z) * gz : terrainY(v[k].p.x, v[k].p.z) - y;
+    if (p.kind == 10) return;  // wire holds nobody up
+    // Cells of .4 m that hold enough surface at the height of a body, joined to boxes along the length.
+    static const int N = 56;
+    static const float Q = .4f;
+    const vec3 f = yawDir(p.yaw), s{-f.z, 0, f.x}, o{p.x, 0, p.z};
+    std::vector<float> area(N * N), top(N * N, -1e9f);
+    for (size_t k = i0; k + 2 < m.out->i.size(); k += 3) {
+      const vec3 a = v[m.out->i[k]].p, e = v[m.out->i[k + 1]].p - a, g = v[m.out->i[k + 2]].p - a;
+      const int n = 1 + (int)(std::max(std::max(len(e), len(g)), len(e - g)) / .15f);
+      const float part = len(cross(e, g)) * .5f / (n * (n + 1) * .5f);
+      for (int b = 0; b < n; b++)
+        for (int c = 0; b + c < n; c++) {
+          const vec3 q = a + e * ((b + .33f) / n) + g * ((c + .33f) / n);
+          const float h = q.y - terrainY(q.x, q.z);
+          const int cx = (int)floorf(dot(q - o, f) / Q) + N / 2, cz = (int)floorf(dot(q - o, s) / Q) + N / 2;
+          if (cx < 0 || cz < 0 || cx >= N || cz >= N || h < .25f) continue;
+          float &t = top[cz * N + cx];
+          if (h < 1.5f) area[cz * N + cx] += part;
+          t = std::max(t, h);
+        }
+    }
+    for (int cz = 0; cz < N; cz++)
+      for (int cx = 0; cx < N;) {
+        int e = cx;
+        float hi = -1e9f;
+        while (e < N && area[cz * N + e] > .07f && (e == cx || fabsf(top[cz * N + e] - top[cz * N + cx]) < .5f)) hi = std::max(hi, top[cz * N + e++]);
+        if (e == cx) {
+          cx++;
+          continue;
+        }
+        const vec3 c = o + f * ((.5f * (cx + e) - N / 2) * Q) + s * ((cz + .5f - N / 2) * Q);
+        const float g = terrainY(c.x, c.z);
+        solid(SOL_BOX, {c.x, 0, c.z}, {(e - cx) * Q * .5f, 0, Q * .5f}, p.yaw, g - .5f, g + hi, g + hi, p.kind == 1 ? SF_WOOD : p.kind == 2 ? SF_DIRT : p.kind == 5 || p.kind == 7 || p.kind == 9 ? SF_CONCRETE : SF_METAL, true);
+        cx = e;
+      }
+  }
+  void warWork(const WarCover &w) {
+    MB m = mb();
+    const float y = terrainY(w.x, w.z);
+    m.X = mAt({w.x, y, w.z}, w.yaw);
+    Rng r((int)(w.x * 31 + w.z * 7));
+    if (w.kind == 2) {
+      m.st = S(0x5a4030, M_METAL, .85f, 0, .3f);
+      for (vec3 d : {vec3{.62f, .62f, .48f}, vec3{-.62f, .62f, .48f}, vec3{0, .62f, -.78f}}) strut(m, vec3{0, .66f, 0} - d * 1.1f, vec3{0, .66f, 0} + d * 1.1f, .15f, .15f, true);
+      solid(SOL_CYL, {w.x, 0, w.z}, {.7f, 0, .7f}, 0, y - .3f, y + 1.3f, y + 1.3f, SF_METAL, true);
+      return;
+    }
+    if (w.kind == 1) {
+      m.st = S(0x9a968a, M_STONE, .9f);
+      for (float x : {-1.32f, 0.f, 1.32f}) {
+        const float t = r.r(-.05f, .05f);
+        m.roundBox({x, .56f, t}, {.62f, .66f, .34f}, .05f);
+      }
+    } else
+      for (int row = 0; row < 6; row++)
+        for (int i = 0; i < 8 - row % 2; i++) {
+          m.st = S(rgb(0x8f7d58) * r.r(.72f, 1.08f), M_CLOTH, .95f);
+          for (float z : row < 3 ? std::initializer_list<float>{-.18f, .18f} : std::initializer_list<float>{0.f})
+            m.ball({(i - 3.5f + .5f * (row % 2)) * .52f + r.r(-.03f, .03f), .10f + row * .185f, z + r.r(-.03f, .03f)}, {.31f, .125f, .215f}, 10, 6);
+        }
+    solid(SOL_BOX, {w.x, 0, w.z}, {2.05f, 0, .38f}, w.yaw, y - .3f, y + 1.14f, y + 1.14f, w.kind ? SF_CONCRETE : SF_DIRT, true);
   }
   void digger(vec3 p, float yaw) {
     MB m = mb();
@@ -21506,6 +21626,7 @@ struct Kit {
   }
 
 #include "cedar_ridge.h"
+#include "block_kit.h"
   // ---- everything on one tile of the Jersey side ----
   void jersey(const Rect &t, bool fine) {
     const float Y = NJ_Y, HW = NJ_HW, xe = NjLand::CX0, ZN = NJ_ST[0] - HW, ZS = NJ_ST[9] + HW;
@@ -21538,6 +21659,7 @@ struct Kit {
       }
     }
     woods(t, -1960, -1392, 775, 1200, Y, 12, fine);
+    if (gBlock) blockTown(t, fine);
     woods(t, -1560, -1392, ZS + 8, 775, Y, 11, fine);
     woods(t, -1960, -1826, ZS + 8, 775, Y, 11, fine);
     if (fine && t.meets(-1960, -1392, ZS, PIT_Z1 + 4)) {

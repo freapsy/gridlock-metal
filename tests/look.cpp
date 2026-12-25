@@ -595,6 +595,11 @@ int main(int argc, char **argv) {
   if (country) gEnv.hour = 15, W.stream({Ridge::route(2, 0).x, 40, Ridge::gate}, {0, 0, -30}, true);
   const bool woods = country && getenv("WOODS");  // on foot through the level woods instead
   if (woods) W.stream({-1880, 40, 950}, {8, 0, 0}, true);
+  const bool hamlet = country && getenv("HAMLET");  // along the street of the small map, its first house in ruins
+  if (hamlet) {
+    block.start();
+    for (int k = 0; k < 5; k++) player.detonate({Hamlet::CX - 47 + k * 1.6f, NJ_Y + 1.2f, Hamlet::CZ - 6.5f}, 1);
+  }
   if (country && getenv("SCAN")) {
     const vec2 p = Ridge::route(2, 120), n = Ridge::route(2, 132);
     View v;
@@ -697,6 +702,10 @@ int main(int argc, char **argv) {
         v.eye = {-1880 + std::max(0, i) * .12f, 41.65f, 950}, v.at = v.eye + vec3{1, -.05f, .3f * sinf(i * .012f)};
         hero.p = v.eye - vec3{0, 1.65f, 0};
       }
+      if (hamlet) {
+        v.eye = {Hamlet::CX - 70 + std::max(0, i) * .12f, NJ_Y + 1.65f, Hamlet::CZ}, v.at = v.eye + vec3{1, 0, .3f * sinf(i * .012f)};
+        hero.p = v.eye - vec3{0, 1.65f, 0}, hero.hp = 1;
+      }
       if (!ride_.empty() && craft < 0 && !hunt) {
         v.eye = rideAt(i), v.at = v.eye + vec3{.35f * sinf(i * .012f), ride_ == "fly" ? -.25f : -.02f, -1};
         hero.p = v.eye - vec3{0, 1.6f, 0}, hero.v = {0, 0, 0};
@@ -734,7 +743,7 @@ int main(int argc, char **argv) {
       for (int i = 0; i < 5; i++) fprintf(stderr, " %d:%.1f=cpu %.1f gpu %.1f", k[i], all[k[i]], cpu[k[i]], gpu[k[i]]);
       fprintf(stderr, "\n");
     }
-    if (!ride_.empty() && getenv("PIC")) png(std::string(getenv("PIC")) + "/" + ride_ + (pass ? "-night.png" : ".png"));
+    if (getenv("PIC")) png(std::string(getenv("PIC")) + "/" + (ride_.empty() ? "bench" : ride_) + (pass ? "-night.png" : ".png"));
     fprintf(stderr, "city faces updated %d\n",R.cityProbe.updates-captures);
     fprintf(stderr, "%s %s %dx%d  CPU %.2f / %.2f   GPU %.2f / %.2f   whole %.2f / %.2f   (median / 95%%, ms)\n", argv[1], pass ? "night rain" : "afternoon", R.W, R.H, q(cpu, .5), q(cpu, .95), q(gpu, .5), q(gpu, .95), q(all, .5), q(all, .95));
   }

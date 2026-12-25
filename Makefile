@@ -6,7 +6,7 @@ CXX = clang++ -std=c++17 -arch arm64 -mmacosx-version-min=13.0
 FW = -framework Cocoa -framework OpenGL -framework CoreText -framework CoreGraphics -framework AudioToolbox -framework Metal -framework MetalFX \
      -framework QuartzCore -framework ImageIO -framework GameController -framework CoreHaptics -framework IOKit -lcompression
 GAME = gridlock.cpp $(wildcard src/*.h)
-SYS = build/gfx_metal.o build/pad.o
+SYS = build/gfx_metal.o build/pad.o build/rubble.o build/libJolt.a
 TESTS = $(patsubst tests/%.cpp,build/%,$(wildcard tests/*.cpp))
 APP = build/GRIDLOCK '02 FPS.app
 $(shell mkdir -p build)
@@ -29,6 +29,14 @@ build/dev.o: $(GAME)
 	$(CXX) -O1 -c gridlock.cpp -o $@
 build/game build/dev: build/%: build/%.o $(SYS)
 	$(CXX) $^ -o $@ $(FW)
+JOLT = $(shell find third_party/jolt/Jolt -name '*.cpp')
+build/jolt/%.o: third_party/jolt/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) -O3 -DNDEBUG -Ithird_party/jolt -c $< -o $@
+build/libJolt.a: $(JOLT:third_party/jolt/%.cpp=build/jolt/%.o)
+	ar rcs $@ $^
+build/rubble.o: src/rubble.cpp src/rubble.h
+	$(CXX) -O2 -DNDEBUG -Ithird_party/jolt -c $< -o $@
 build/%.o: src/%.mm src/gfx.h src/pad.h
 	$(CXX) -O2 -fobjc-arc -c $< -o $@
 build/%.o: tests/%.cpp $(GAME)
