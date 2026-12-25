@@ -1783,9 +1783,15 @@ inline void Traffic::getOut(Agent &a, int mood) {
   const vec3 d = c.s().door;
   vec3 q = c.at({d.x, 0, d.z * (a.kind == VK_BUS ? 1.05f : 1.f)});
   q.y = W.ground(q.x, q.z, c.p.y + .8f).y;
+  const vec3 out = norm(flat(c.at({d.x, 0, d.z}) - c.at({d.x, 0, 0})));
+  const bool hurt = c.wound >= 0 && c.s().cls == VC_CAR && a.kind != VK_BUS && c.fireT <= 0 && c.up().y > .8f && W.ray(q + vec3{0, .5f, 0}, out, 1.6f, true) >= 1.6f;
+  if (hurt && c.door < 1) {  // the door swings open first; crashed() comes back every step
+    if (c.door <= 0) noiseAt(SX_DOOR, q, .5f);
+    c.door = std::min(1.f, c.door + 1 / 60.f / .7f);
+    if (c.door < 1) return;
+  }
   if (c.wound >= 0) mood = 1;
-  life.takeAlong(life.stepOut(q, atan2f(hero.p.z - q.z, hero.p.x - q.x) + (mood ? PI : 0), who, mood), c);
-  noiseAt(SX_DOOR, q, .5f);
+  if (!hurt || life.crawlOut(c, who, driverSkel(Player::carSnap(c)), out) < 0) life.takeAlong(life.stepOut(q, atan2f(hero.p.z - q.z, hero.p.x - q.x) + (mood ? PI : 0), who, mood), c), noiseAt(SX_DOOR, q, .5f);
   if (!mood) noiseAt(SX_SHOUT, q + vec3{0, 1.6f, 0}, .8f, who.fem ? 1.6f : 1);
   c.driver = DR_NONE;
   c.door = c.s().cls == VC_CAR && a.kind != VK_BUS ? 1.f : 0;
@@ -1826,7 +1832,7 @@ inline void Traffic::crashed(int i, float dt) {
   c.in.brk = shoved ? .10f : 1;
   c.lights |= a.limp ? VL_LEFT | VL_RIGHT : 0;
   const bool bad = c.health < .22f || c.fireT > 0 || c.wrecked || c.up().y < .5f || c.broken >> VP_WHEEL_FL & 15, still = len(c.v) < .4f;
-  if (c.wound >= 0 && c.driver > 0 && c.fireT <= 0 && (c.blood < .72f || (c.wound >= J_HIPL && c.wound <= J_HIPR + 2))) return;  // he cannot get out any more, and bleeds where he sits
+  if (c.wound >= 0 && c.driver > 0 && c.fireT <= 0 && c.blood < .5f) return;  // he cannot get out any more, and bleeds where he sits
   if ((bad || c.wound >= 0) && (still || c.fireT > 1.2f) && a.tm > .8f) {
     getOut(a, c.fireT > 0 || c.health < .1f || (a.gen & 3) ? 1 : 0);
     return;

@@ -2011,6 +2011,17 @@ inline void Garage::people(float dt) {
     if (len(c.c->v) < .8f || !c.c->on) continue;
     c.pose(*c.c);
     auto test = [&](int slot, int who, vec3 p) {
+      if (quiet[slot] <= 0 && c.c->loose >> VP_DOOR_FL & 15u && c.c->s().cls == VC_CAR && fabsf(p.y - c.c->p.y) < 1.5f)
+        for (int q = VP_DOOR_FL; q <= VP_DOOR_RR; q++)
+          if (vec3 h, e; doorOut(*c.c, q, h, e)) {  // an open door sweeps along the pavement
+            const vec3 d = flat(e - h), at = flat(h) + d * clampf(dot(flat(p - h), d) / dot(d, d), 0, 1);
+            const float v = len(c.c->v);
+            if (len(flat(p) - at) > .27f || v < 1.5f) continue;
+            quiet[slot] = .7f;
+            gEvents.push(EV_PED_HIT, p + vec3{0, .8f, 0}, v * .75f, who, c.c->driver);
+            doorStruck(*c.c, q, vec3{at.x, h.y, at.z}, v, .25f);
+            return;
+          }
       if (quiet[slot] > 0 || p.x < c.lo.x - .4f || p.x > c.hi.x + .4f || p.z < c.lo.z - .4f || p.z > c.hi.z + .4f || p.y > c.hi.y || p.y + 1.7f < c.lo.y)
         return;
       vec3 n;

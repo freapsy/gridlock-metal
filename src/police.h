@@ -21,7 +21,7 @@ struct Actor {  // slot k is person NPC_N + k for everybody else (life.npc, Snap
   vec3 p, v, post, dir, at;
   float yaw = 0, sp = 0, phase = 0, hp = 1, react = 0, t = 0, probe = 0, think = 0, fire = 1, aim = 0, pitch = 0, kick = 0, hold = 0, stun = 0, swing = -1,
         struck = -9, lost = 9, downT = 0, crouch = 0, duck = 0, beat = 0, flash = 0, sayT = 0;
-  float limpT = 0;
+  float limpT = 0, criedAt = -9;
   int team = 0, foe = -1, spot = -1;  // a soldier of the war (war_fight.h): side 1 or 2, whom he fires at (person, HERO or nobody), which cover he keeps to
   vec3 lastAt;             // war: where he last got on, how long ago, and how long he still steps aside
   float jam = 0, aside = 0;
@@ -148,7 +148,8 @@ struct Police {
   void dress(int k, const Look &l);
   void drop(int k);
   void hit(int k, vec3 at, vec3 dv, float dmg, bool bullet = false);
-  void disarm(int k, vec3 push);  // what he holds falls out of his hand
+  void disarm(int k, vec3 push);
+  bool limp(int k);  // what he holds falls out of his hand
   void hear();
   void watch(float dt);
   void spotted();

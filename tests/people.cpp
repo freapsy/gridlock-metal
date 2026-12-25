@@ -96,10 +96,169 @@ int main(int argc, char **argv) {
       png(dir+"/portrait"+std::to_string(i)+".png");
     }
   }
+  if(only=="hats"){  // woolly hat, baseball cap, full beard and goatee: from the front at an angle, from the side, and from three steps away
+    R.shutter=0; quick=true; gEnv.hour=15; for(auto &n:life.npc) n.on=false;
+    auto &n=life.npc[0]; n.on=true; n.p=hero.p+vec3{2,0,0}; n.yaw=PI; n.mode=Life::M_STAND; n.hp=1; n.rag=-1; step(20);
+    for(int i=0;i<8;i++){
+      Rng gen(270+i*7); do n.look=citizenLook(gen); while(n.look.fem);
+      n.look.topT=2; n.look.hold=n.look.bag=0; n.look.hairT=i==1?3:8; n.look.hatT=i<2?1+i:i==3?2:0; n.look.capBack=i==1; n.look.phones=n.look.glasses=false; n.look.hat=i?vec3{.05f,.07f,.13f}:vec3{.16f,.17f,.15f}; n.look.beard=i==0?2:i==1?3:i==2?2:1; n.look.hair=i==2?vec3{.20f,.11f,.05f}:vec3{.05f,.035f,.025f};
+      if(i>3){ static const int H[]={5,3,6,4}; n.look.hatT=H[i-4]; n.look.beard=0; n.look.capBack=false; if(i==4) n.look.topT=1,n.look.hat=n.look.top=vec3{.10f,.15f,.09f}; }  // hood up, bucket hat, service cap, felt hat
+      n.lk=gWardrobe.put(n.look); n.home=n.p;
+      const vec3 from[]={{-.80f,.02f,.38f},{-.10f,.03f,.92f},{-2.6f,.10f,.9f}};
+      for(int k=0;k<3;k++){
+        for(int f=0;f<10;f++){
+          game.advance(1.f/60); auto &o=game.shown.npc[0]; o.id=6; o.pose=PK_NONE; o.p=n.p; o.look=n.lk; o.yaw=PI; o.talk=o.cheer=o.react=0; o.gaze=0;
+          auto j=personSkel(o,n.look,game.shown); View v; v.at=j.j[J_HEAD]-vec3{0,k<2?.02f:.20f,0}; v.eye=v.at+from[k]; v.fov=k<2?.46f:.42f; viewmodel.up=0; fps.inside=false; game.draw(v,1.f/60,fb,w,h,1,false); done();
+        }
+        png(dir+"/hat"+std::to_string(i*3+k)+".png");
+      }
+    }
+    return 0;
+  }
   if(only=="eyes"){  // a minute of one face at ease: the eyes rest most of the time, leap in between, and blink as often as people do
     NpcS o{}; o.id=11; o.pose=PK_NONE; int still=0,blinks=0,n=0; float was=0; bool shut=false;
     for(float t=100;t<160;t+=1/60.f,n++){ auto f=expressionOf(o,t); still+=fabsf(f.glance-was)<1e-6f; was=f.glance; const bool s=f.w[Bodies::MO_BLINK]>.6f; blinks+=s&&!shut; shut=s; assert(fabsf(f.glance)<.0032f&&fabsf(f.lift)<.0006f); }
     printf("eyes: still %.0f%%, %d blinks a minute\n",100.f*still/n,blinks); assert(still>n*.8f&&blinks>=8&&blinks<=32);
+    // Test the actual eye vertices in the head's rest frame, then with an individual face.
+    Bodies::Aff bones[B_N];
+    for (auto &bone : bones) bone = {{{1,0,0},{0,1,0},{0,0,1}},{}};
+    Finish palette[BS_N]{};
+    int samples = 0, pairs = 0;
+    float miss = 0, separation = 0, parallel = 0;
+    for (size_t h = 0; h < gBodies.body.size(); h++) {
+      const auto &body = gBodies.body[h];
+      Bodies::Part eyes;
+      for (const auto &v : body.suit[0].lod[0].v) if (v.slot == BS_EYE) eyes.v.push_back(v);
+      assert(!eyes.v.empty());
+      const Bodies::Form form(body, 33173u + (uint32_t)h, 1);
+      Mesh plain, shaped;
+      // Local forward probes undergo the exact same rotation and skinning as the two eyes.
+      Bodies::Part probes;
+      for (int side : {1, -1}) {
+        vec3 p = body.eyePivot;
+        p.x += body.eyeRadius, p.z *= side;
+        probes.v.push_back(Bodies::bare(p, {1,0,0}, .5f, .5f, 0, BS_EYE));
+      }
+      const auto head = Bodies::Aff{Bodies::turn({0,1,0}, .67f), {-32,1,4}};
+      bones[B_HEAD] = head;
+      vec3 middle = body.eyePivot;
+      middle.z = 0;
+      // 60 Hz lateral sweep at two fixation distances, including a blink at the midpoint.
+      for (float depth : {.7f, 4.f}) {
+        vec3 prev[2]{};
+        for (int frame = 0; frame <= 120; frame++) {
+          Bodies::Face face{};
+          face.focus = 1;
+          face.w[Bodies::MO_BLINK] = smooth(6, 1, (float)abs(frame - 60));
+          face.target = head * (middle + vec3{1, -.04f, (frame - 60) * .002f} * depth);
+          plain.clear();
+          Bodies::skin(plain, probes, bones, palette, 0, &face, {}, 0, 0, nullptr, nullptr, 0, &body);
+          vec3 point[2];
+          for (int i = 0; i < 2; i++) {
+            vec3 centre = body.eyePivot;
+            if (i) centre.z = -centre.z;
+            const vec3 d = plain.v[i].n;
+            assert(dot(d, head.r.x) > .95f && (!frame || len(d - prev[i]) < .0022f));
+            prev[i] = d;
+            point[i] = head * centre + d * (depth / dot(d, head.r.x));
+            miss = std::max(miss, len(point[i] - face.target));
+          }
+          separation = std::max(separation, len(point[0] - point[1]));
+          parallel = std::max(parallel, 2 * body.eyePivot.z);
+          pairs++;
+        }
+      }
+      bones[B_HEAD] = {{{1,0,0},{0,1,0},{0,0,1}},{}};
+      // Cast frontal rays through the centre of each eye. In a full blink the lids must cover it.
+      for (int shut = 0; shut < 2; shut++) {
+        Bodies::Face face{};
+        face.w[Bodies::MO_BLINK] = (float)shut;
+        Mesh headMesh;
+        Bodies::skin(headMesh, body.suit[0].lod[0], bones, palette, 0, &face, {}, 0, 0, nullptr, nullptr, 0, &body);
+        for (int side : {-1,1}) {
+          int visible = 0;
+          for (int y = -4; y <= 1; y++) for (int z = -2; z <= 2; z++) {
+            const vec3 ray{0, middle.y + y * .001f, side * (body.eyePivot.z + z * .001f)};
+            float front[2] = {-1,-1};
+            for (size_t t = 0; t < headMesh.i.size(); t += 3) {
+              const auto &v = headMesh.v[headMesh.i[t]];
+              if (v.m[2] != BS_EYE && v.m[2] != BS_SKIN) continue;
+              if (fabsf(v.p.y - ray.y) > .025f || fabsf(v.p.z - ray.z) > .025f) continue;
+              const vec3 a = v.p - ray, e = headMesh.v[headMesh.i[t+1]].p - v.p, f = headMesh.v[headMesh.i[t+2]].p - v.p;
+              const float d = e.y*f.z - e.z*f.y;
+              if (fabsf(d) < 1e-12f) continue;
+              const float u = (a.z*f.y - a.y*f.z) / d, w = (a.y*e.z - a.z*e.y) / d;
+              float &x = front[v.m[2] == BS_EYE];
+              if (u >= 0 && w >= 0 && u+w <= 1) x = std::max(x, a.x+e.x*u+f.x*w);
+            }
+            assert(front[1] > 0);
+            visible += front[1] > front[0];
+          }
+          assert(shut ? visible == 0 : visible > 0);
+        }
+      }
+      for (int k = -10; k <= 10; k++) for (float lift : {-.0005f, 0.f, .0005f}) {
+        Bodies::Face face{};
+        face.glance = k * .00030f, face.lift = lift;
+        const vec3 gaze = norm({body.eyeRadius, lift, face.glance});
+        plain.clear(), shaped.clear();
+        Bodies::skin(plain, eyes, bones, palette, 0, &face, {}, 0, 0, nullptr, nullptr, 0, &body);
+        Bodies::skin(shaped, eyes, bones, palette, 0, &face, {}, 0, 0, nullptr, &form, 0, &body);
+        for (size_t j = 0; j < eyes.v.size(); j++, samples++) {
+          const auto &v = eyes.v[j];
+          vec3 pivot = body.eyePivot;
+          if (v.p[2] < 0) pivot.z = -pivot.z;
+          const vec3 p = Bodies::rest(v) - pivot, d = plain.v[j].p - pivot;
+          const vec3 normal = norm(vec3{(float)v.n[0], (float)v.n[1], (float)v.n[2]});
+          assert(fabsf(len(p) - len(d)) < 2e-6f && fabsf(p.x - dot(d, gaze)) < 2e-6f);
+          assert(fabsf(normal.x - dot(plain.v[j].n, gaze)) < 2e-5f);
+          assert(len(form.at(plain.v[j].p) - shaped.v[j].p) < 2e-6f);
+        }
+      }
+    }
+    printf("eyes: %d vertex checks across %zu heads\n",samples,gBodies.body.size());
+    assert(samples > 0);
+    printf("eyes: %d pairs, maximum separation %.4f mm (parallel %.2f mm), target miss %.4f mm\n", pairs, 1000*separation, 1000*parallel, 1000*miss);
+    assert(miss < .001f && separation < .001f);
+    Skel sk{};
+    sk.j[J_HAR] = {.34f,1.3f,.03f}; sk.j[J_HAL] = {.34f,1.3f,-.03f};
+    o.phone=1;
+    for (int hold : {HD_TEXT, HD_MAP, HD_PAPER, HD_CALL}) {
+      o.hold=hold;
+      auto read=expressionOf(o,99.f,&sk);
+      assert(read.focus == (hold==HD_CALL ? 0.f : 1.f));
+      assert(expressionOf(o,99.f).focus==0.f);
+    }
+    return 0;
+  }
+  if(only=="reading"){
+    R.shutter=0; quick=true;
+    for(auto &n:life.npc) n.on=false;
+    auto &n=life.npc[0]; n.on=true; n.p=hero.p+vec3{2,0,0}; n.yaw=PI; n.mode=Life::M_STAND; n.hp=1; n.rag=-1;
+    n.look=player.look; n.lk=gWardrobe.put(n.look); n.home=n.p;
+    gEnv.hour=16; step(20);
+    for (int i=0;i<6;i++) {
+      for (int frame=0;frame<12;frame++) {
+        game.advance(1.f/60);
+        auto &o=game.shown.npc[0]; o.id=6; o.pose=PK_NONE; o.p=n.p; o.look=n.lk; o.yaw=PI; o.talk=o.cheer=o.react=o.gaze=0;
+        o.hold=i<3?HD_TEXT:i==3?HD_PAPER:HD_MAP; o.phone=1; o.kit=i==2?KT_LEFT:0;
+        game.shown.t=102.2f;
+        if(i==5) for(int j=0;j<600;j++) {
+          float t=100+j/60.f;
+          if(expressionOf(o,t).w[Bodies::MO_BLINK]>.995f) {game.shown.t=t;break;}
+        }
+        auto k=personSkel(o,n.look,game.shown);
+        View v; v.at=k.j[J_HEAD]+vec3{0,i==0?-.14f:-.045f,0}; v.eye=v.at+vec3{-.72f,-.26f,i==0?.47f:.03f};
+        v.fov=i==0?.64f:.25f; v.focus=.68f; v.dof=.25f;
+        if(i>=3) {
+          // Put the lens in front of the reader but behind the page.
+          v.at=k.j[J_HEAD]+vec3{-.073f,-.020f,0}; v.eye=v.at+vec3{-.19f,-.075f,.025f};
+          v.fov=.69f; v.focus=.19f; v.dof=.08f;
+        }
+        viewmodel.up=0; fps.inside=false; game.draw(v,1.f/60,fb,w,h,1,false); done();
+      }
+      png(dir+"/reading"+std::to_string(i)+".png");
+    }
     return 0;
   }
   if(only=="builds"){  // eight people from head to foot, side by side in one light: is every one built differently?

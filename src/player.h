@@ -1137,11 +1137,7 @@ struct Player {
     if (!((hero.weapon == WP_SMG ? in.down[K_FIRE] : in.hit[K_FIRE]) && readyToFire())) return;
     int who;
     float t = crafts.ray(camEye, aimDir, carsRay(camEye, aimDir, W.ray(camEye, aimDir, W.sight(camEye, aimDir, 100, true), true)), &who, crafts.mine);
-    for (int i = 0; i < NPC_ALL; i++)
-      if (life.npc[i].on) {
-        Zone z = MISS;
-        t = std::min(t, traceNpc(i, camEye, aimDir, t, z));
-      }
+    t = peopleRay(camEye, aimDir, t);
     aimAt = camEye + aimDir * t;
     vec3 m;
     for (int i = 0; i < 3; i++) {
@@ -1234,7 +1230,7 @@ struct Player {
       eye = base() + fps.rel;
       aimDir = hero.look;
       const float t = carsRay(eye, aimDir, W.ray(eye, aimDir, 200, true));
-      aimAt = eye + aimDir * std::max(t, .5f);
+      aimAt = eye + aimDir * std::max(gunOut() ? peopleRay(eye, aimDir, t) : t, .5f);  // the barrel sits a hand's breadth beside the eye: without the man himself the round would pass him by that much
       const float reach = hero.weapon == WP_RPG ? 1.05f : hero.weapon == WP_MG ? 1.02f : hero.weapon == WP_RIFLE ? 1.12f : hero.weapon == WP_SHOTGUN ? .98f : hero.weapon == WP_SMG ? .72f : .54f;
       fps.wall = damp(fps.wall, gunOut() ? smooth(reach+.29f,reach-.085f,t) : 0, 14, dt);
     } else if (aiming) {
@@ -1246,7 +1242,7 @@ struct Player {
       else if (mouse) {
         float t = W.ray(camEye + hero.look * 2.2f, hero.look, 120);
         int c = -1;
-        t = carsRay(camEye + hero.look * 2.2f, hero.look, t, &c);
+        t = peopleRay(camEye + hero.look * 2.2f, hero.look, carsRay(camEye + hero.look * 2.2f, hero.look, t, &c));
         at = camEye + hero.look * (t + 2.2f);
         if (dot(at - eye, hero.look) < 2) at = eye + hero.look * 20;
       } else {
@@ -1419,6 +1415,11 @@ struct Player {
     }
     return personRay(o,d,n.p,n.rag>=0?.45f:1.8f); // no pose yet on spawn
   }
+  float peopleRay(vec3 o, vec3 d, float t) const {  // how far to the first person in the way, or t
+    for (int i = 0; i < NPC_ALL; i++)
+      if (Zone z = MISS; life.npc[i].on) t = std::min(t, traceNpc(i, o, d, t, z));
+    return t;
+  }
   static float personRay(vec3 o, vec3 d, vec3 p, float h) {
       float a = d.x * d.x + d.z * d.z, x = o.x - p.x, z = o.z - p.z, b = x * d.x + z * d.z, q = b * b - a * (x * x + z * z - .27f * .27f);
       if (a < 1e-6f || q < 0) return 1e9f;
@@ -1487,10 +1488,7 @@ struct Player {
     // Find the visible point under the reticle, then trace a second time from the car.
     // Only the occupied car is excluded. A barrier below the camera can still stop the shot.
     float t=carsRay(camEye,d,W.ray(camEye,d,W.sight(camEye,d,100,true),true),nullptr,c.id);
-    for(int i=0;i<NPC_ALL;i++) if(life.npc[i].on) {
-      Zone z=MISS;
-      t=std::min(t,traceNpc(i,camEye,d,t,z));
-    }
+    t=peopleRay(camEye,d,t);
     aimAt=camEye+d*t;
     // Solve parallax from the posed wrist. Only pay for the extra IK on a shot.
     vec3 m;
@@ -1868,7 +1866,7 @@ struct Player {
       const float was = c.blood;
       c.blood -= c.bleed * dt;
       const vec3 at_ = c.at(c.s().seat + vec3{0, .75f, 0});
-      if ((int)(was * 14) != (int)(c.blood * 14) && c.blood > .35f) noiseAt(SX_SHOUT, at_, .3f * c.blood, .8f);
+      if ((int)(was * 14) != (int)(c.blood * 14) && c.blood > .35f) noiseAt(c.blood > .6f ? SX_MOAN : SX_DYING, at_, .6f * c.blood, voiceOf(crewOf(c), c.gen));
       if (c.blood > .33f) continue;
       if (c.shotAt > gTime - 180) gBledOut++;
       slay(c, c.fwd());  // he loses consciousness over the wheel, and does not wake again
@@ -2051,10 +2049,11 @@ struct Player {
       if (leg || arm) {
         if (npc < NPC_N) {
           if (leg) target.legSide = side < 0 ? -1 : 1, target.limp = 24;
-          else target.armSide = side < 0 ? -1 : 1, target.guarding = 9;
+          else target.armSide = side < 0 ? -1 : 1, target.guarding = 60;
         } else if (leg) police.a[npc-NPC_N].limpT = 18;
       }
       const bool head = part == HEAD || (part == MISS && !down && h > 1.47f);
+      if (npc < NPC_N && !leg && !arm && !head) target.armSide = 0, target.guarding = 60;  // whoever stays on his feet presses his hands on it
       if (by == DR_PLAYER) {
         fps.hit(head, false);
       }
@@ -3178,6 +3177,17 @@ struct Player {
         o.look = norm(aimDir);
       }
     }
+    if (fps.reloadT > 0 && gunOut() && !throwing()) {  // seen from outside: the gun comes up, the left hand takes the magazine out, goes to the belt and brings the next
+      const bool shell = hero.weapon == WP_SHOTGUN, big = hero.weapon >= WP_SMG;
+      const float u = fps.reloadU(), in_ = shell ? 1.f : smooth(0, .12f, u) * (1 - smooth(.88f, 1, u));
+      const vec3 rt = cross(F, U), d = norm(F + U * (big ? .28f : .45f) - rt * .25f), belt = o.pelvis - rt * .17f + F * .07f + U * .03f;
+      big ? shoulderGun(o, d, stockOf(hero.weapon), in_, 0) : aimPose(o, d, false, in_, 0);
+      const vec3 home = o.haL, well = o.haR + d * (big ? .17f : .02f) - U * .11f - rt * .02f;
+      vec3 p = shell ? lerp(belt, well, smooth(.15f, .70f, u)) : lerp(home, well, smooth(.10f, .24f, u));
+      if (!shell) p = lerp(lerp(lerp(p, belt, smooth(.30f, .46f, u)), well, smooth(.56f, .72f, u)), home, smooth(.84f, .96f, u));
+      reachTo(o, 0, p, -rt * .7f - U * .6f, in_, U * .08f);
+      o.look = norm(lerp(o.look, norm(F - U * .75f), in_ * .8f));
+    }
     if (throwing()) {
       const vec3 rt = cross(F, U), wind = o.pelvis + U * .66f - F * .16f - rt * .34f, out = o.pelvis + U * .60f + F * .56f - rt * .04f;
       const float a = windUp(throwT), z = swingOut(throwT);
@@ -3646,6 +3656,11 @@ void Police::disarm(int k, vec3 push) {
   }
   if (!n.out) n.weapon = WP_FISTS, n.aim = 0;
 }
+bool Police::limp(int k) {  // a body of his own to fall with, if one is free
+  for (int i = 0; i < RAG_ALL - RAG_N && a[k].rag < 0; i++)
+    if (ragOf[i] < 0) a[k].rag = i, ragOf[i] = k;
+  return a[k].rag >= 0;
+}
 // Somebody strikes or shoots one of them. dmg 0..1 of an ordinary man's health.
 void Police::hit(int k, vec3 at, vec3 dv, float dmg, bool bullet) {
   Actor &n = a[k];
@@ -3666,15 +3681,10 @@ void Police::hit(int k, vec3 at, vec3 dv, float dmg, bool bullet) {
     if (n.unit >= 0) u[n.unit].t = 0;
     n.unit = -1;
   }
+  if (bullet && n.hp > 0 && gTime - n.criedAt > 1.2f) n.criedAt = gTime, noiseAt(r.chance(.35f) ? SX_AGONY : SX_HURT, at, .9f, voiceOf(n.look, n.id));
   if (n.rag < 0 && (n.out || len(dv) > (n.role == AR_SWAT ? 6.f : 3.4f))) {
-    for (int i = 0; i < RAG_ALL - RAG_N; i++)
-      if (ragOf[i] < 0) {
-        n.rag = i;
-        ragOf[i] = k;
-        rag[i].start(walkSkel(n.p, n.yaw, n.phase, n.sp, 0, 0, false, n.look, n.id), n.v);
-        break;
-      }
-    if (n.rag < 0) {
+    if (limp(k)) rag[n.rag].start(walkSkel(n.p, n.yaw, n.phase, n.sp, 0, 0, false, n.look, n.id), n.v);
+    else {
       n.stun = 1.2f;
       if (n.out) n.downT = .01f;
     }
@@ -4542,6 +4552,7 @@ void Police::getOut(int i) {
   Squad &m = u[i];
   Vehicle &c = cars.v[m.car];
   int left = 0;
+  const Skel seat = driverSkel(Player::carSnap(c));
   for (int k = 0; k < m.crew; k++) {
     vec3 q = c.s().door;
     if (k & 1) q.z = -q.z;
@@ -4559,6 +4570,12 @@ void Police::getOut(int i) {
       if (c.wound >= J_HIPL && c.wound <= J_HIPR + 2) a[n].limpT = 18;
       if (c.wound >= J_SHL && c.wound <= J_SHR + 2 && r.chance(.5f)) disarm(n, c.fwd());
       gMine[a[n].id & 1023] = c.shotAt;
+      if (c.s().cls == VC_CAR && c.kind != VK_BUS && c.kind != VK_TRUCK && limp(n)) {  // he slides out of the door like anybody else who is shot at the wheel
+        Ragdoll &g = rag[a[n].rag];
+        g.start(seat, c.v, {0, 0, 0}, c.id), g.leave(c.right() * sgn(dot(q - c.p, c.right())), c.p.y, c.wound);
+        g.blood = c.blood, g.bleed = c.bleed, g.woundJ = c.wound;
+        noiseAt(SX_AGONY, seat.j[J_HEAD], .9f, voiceOf(a[n].look, a[n].id));
+      }
       c.crew = c.blood = 1, c.bleed = 0, c.wound = -1, c.shotAt = -999;
     }
     if (m.task == Squad::BLOCK) a[n].job = Actor::POST;

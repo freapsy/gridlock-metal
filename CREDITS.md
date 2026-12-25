@@ -29,6 +29,10 @@ Parts adapted from MIT-licensed projects (Komorebi, Handcraft, Stride, Motion La
 
 - The Senator, Bandit 427 and Tamarack XL are cut and converted from "Executive Sedan", "Muscle Coupe" and "Boxy Off-Roader" by [vinish.dev](https://vinish.dev/free-3d-models/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Details in [THIRD_PARTY.md](THIRD_PARTY.md).
 
+## Voices
+
+- The cries of the wounded in `assets/voices.bin` were generated with a Fish Audio speech model from random voices; no real person's voice was copied. **Built with Fish Audio.** This is a free, non-commercial release; check the Fish Audio licence before any commercial use.
+
 ## Licensing Scope
 
 The original `OminousIndustries/gridlock-02` repository has no project-wide license file at the base revision above. See the maintainer's [reuse note (Issue #10)](https://github.com/OminousIndustries/gridlock-02/issues/10#issuecomment-7990972741) and the ongoing [licensing discussion (Issue #9)](https://github.com/OminousIndustries/gridlock-02/issues/9). This repository attributes all upstream contributors and does not assign a blanket license to the entire game.

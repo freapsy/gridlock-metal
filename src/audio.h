@@ -88,6 +88,11 @@ enum Sfx {
   SX_BONE,
   SX_LIFT,       // the tune of a lift, for a short ride
   SX_LIFT_LONG,  // and for a long one
+  SX_HURT,       // real voices from assets/voices.bin, six people. Their pitch says who: see voiceOf()
+  SX_AGONY,
+  SX_MOAN,
+  SX_PLEAD,
+  SX_DYING,
   SX_N
 };
 
@@ -1019,6 +1024,49 @@ struct Mouth {
 };
 
 // ---- the noises of the city, rendered once -----------------------------------
+// The cries of the hurt: recordings made with a voice model, packed by tools/voices.py. Clips of a kind stand in the order of the voices.
+struct Voices {
+  enum { MEN = 4, ALL = 6 };  // 0..2 men, 3 an old man, 4 and 5 women
+  int first[5][ALL + 1] = {};
+  std::vector<Wave> clip[5];
+  static const Voices &all() {
+    static const Voices v;
+    return v;
+  }
+  Voices() {
+    const std::string s = slurp(assetPath("voices.bin"));
+    const uint8_t *d = (const uint8_t *)s.data();
+    uint32_t n = 0;
+    if (s.size() > 8 && !memcmp(d, "VOX1", 4)) memcpy(&n, d + 4, 4);
+    int step[89], who[5] = {};
+    for (int i = 0; i < 89; i++) step[i] = std::min(32767, (int)(7 * pow(1.1, i)));
+    static const int IDX[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
+    for (size_t at = 8; n-- && at + 6 <= s.size();) {
+      const int k = d[at], w = d[at + 1];
+      uint32_t m;
+      memcpy(&m, d + at + 2, 4), at += 6;
+      if (k > 4 || w >= ALL || m > (s.size() - at) * 2) break;
+      while (who[k] < w) first[k][++who[k]] = (int)clip[k].size();
+      Wave o(m * 2);
+      int p = 0, i = 0;
+      float was = 0;
+      for (uint32_t q = 0; q < m; q++) {
+        const int c = d[at + q / 2] >> (q & 1) * 4 & 15, st = step[i], e = (st >> 3) + (c & 4 ? st : 0) + (c & 2 ? st >> 1 : 0) + (c & 1 ? st >> 2 : 0);
+        p = std::max(-32768, std::min(32767, c & 8 ? p - e : p + e)), i = std::max(0, std::min(88, i + IDX[c & 7]));
+        const float x = p / 32768.f;
+        o[q * 2] = (was + x) * .5f, o[q * 2 + 1] = was = x;
+      }
+      at += (m + 1) / 2;
+      clip[k].push_back(std::move(o));
+    }
+    for (int k = 0; k < 5; k++)
+      while (who[k] < ALL) first[k][++who[k]] = (int)clip[k].size();
+  }
+  int pick(int k, int who, int roll) const {  // -1: the file is missing
+    const int a = first[k][who], n = first[k][who + 1] - a;
+    return n > 0 ? a + roll % n : -1;
+  }
+};
 struct Noises : Foley {
   enum { VOX = 10 };  // shouts per kind of voice: low ones first, then high ones
   static void drive(Wave &w, float g) {
@@ -1951,6 +1999,7 @@ struct Noises : Foley {
   }
   static float noteHz(int m) { return 440 * powf(2, (m - 69) / 12.f); }
   std::vector<Wave> get(int kind) {
+    if (kind >= SX_HURT && kind <= SX_DYING) return Voices::all().clip[kind - SX_HURT];
     std::vector<Wave> o = city(kind);
     return o.empty() ? make(kind) : o;
   }
@@ -6435,11 +6484,11 @@ struct Ears {
         return;
       }
     }  // sliding and scraping are kept up by the vehicle itself
-    if (world && (sfx == SX_HORN || sfx == SX_SHOUT || sfx == SX_SCREAM || sfx == SX_FLUTTER)) {
+    if (world && (sfx == SX_HORN || sfx == SX_SHOUT || sfx == SX_SCREAM || (sfx >= SX_HURT && sfx <= SX_DYING) || sfx == SX_FLUTTER)) {
       if (sfx == SX_HORN)
         for (const Track &t : tr)
           if (t.seen && t.d < 60 && dot(t.p - q.p, t.p - q.p) < 30) return;  // this near the car blows its own
-      if (sfx == SX_SCREAM)
+      if (sfx == SX_SCREAM || (sfx >= SX_HURT && sfx <= SX_DYING))
         for (int i = 0; i < NPC_N; i++)
           if (who[i].id >= 0 && dot(s.npc[i].p - q.p, s.npc[i].p - q.p) < 2) {
             who[i].cry = -1;
@@ -6473,6 +6522,13 @@ struct Ears {
         go(sfx, vol, pn, (hi ? pitch / 1.6f : pitch) * slow * r.r(.95f, 1.06f), 0, var);
         return;
       }
+      case SX_HURT:
+      case SX_AGONY:
+      case SX_MOAN:
+      case SX_PLEAD:
+      case SX_DYING:
+        if (var = Voices::all().pick(sfx - SX_HURT, std::max(0, std::min((int)pitch, Voices::ALL - 1)), r.i(64)); var >= 0) go(sfx, vol, pn, slow * r.r(.97f, 1.03f), 0, var);
+        return;
       case SX_CRASH: {
         const int c = q.vol < .5f ? 0 : q.vol < .85f ? 2 : 4;
         go(sfx, vol * (c == 0 ? .75f : c == 2 ? 1.f : 1.25f), pn, lp, 0, c + r.i(2));
@@ -6540,7 +6596,7 @@ struct Ears {
     t.rpm = damp(t.rpm, std::max(m.idle * (1 + .5f * t.load * (t.sp < 2)), at(t.gear)), 9, dt);
   }
 
-  void hear(const Snap &s, vec3 from, vec3 look, bool rp, bool paused, float rate, const std::function<bool(int)> &woman) {
+  void hear(const Snap &s, vec3 from, vec3 look, bool rp, bool paused, float rate, const std::function<int(int)> &voice) {
     Scene &o = snd.post.put();
     o = Scene();
     eye = from;
@@ -6587,7 +6643,7 @@ struct Ears {
         }
     }
     rides(o, s, own, rp, slow, cold);
-    people(o, s, dt, slow, own, woman);
+    people(o, s, dt, slow, own, voice);
     place(o, s, brd, cold);
     wireless(o, s, own, rp);
     overhead(o, s, dt, slow, own && !rp, cold);
@@ -6802,7 +6858,7 @@ struct Ears {
   static bool onBridge(vec3 p) { return p.x < BR_X0 - 60 && p.x > BR_X2 && fabsf(p.z - BR_Z) < BR_OUT && p.y > 6; }
 
   // Feet, voices and the murmur of everybody around.
-  void people(Scene &o, const Snap &s, float dt, float slow, bool own, const std::function<bool(int)> &woman) {
+  void people(Scene &o, const Snap &s, float dt, float slow, bool own, const std::function<int(int)> &voice) {
     float sum = 0, side = 0;
     int steps = 0, a = -1, b = -1;
     screamT -= dt;
@@ -6841,10 +6897,8 @@ struct Ears {
       if (fear && w.cry < 0 && w.quiet < 0 && r.chance(dt * .3f)) w.cry = 0;
       if (w.cry >= 0 && (w.cry -= dt) < 0) {
         if (w.quiet < 0 && screamT < 0 && d < 60 && state && voices.take(d < 10 ? 1.f : 0)) {
-          const bool hi = woman(i), loud = fear && r.chance(hi ? .75f : .35f);
-          const int n4 = loud ? 4 : Noises::VOX;
-          snd.push({loud ? SX_SCREAM : SX_SHOUT, (hi ? n4 : 0) + r.i(n4), (loud ? .85f : .6f) * fall(d, 24), pan(h), r.r(.94f, 1.08f) * slow, sat(d / 200),
-                    (int)(d / 340 * Audio::SR), false});
+          const int kind = !fear ? SX_HURT : r.chance(voice(i) >= Voices::MEN ? .75f : .35f) ? SX_AGONY : SX_PLEAD, clip = Voices::all().pick(kind - SX_HURT, voice(i), r.i(64));
+          if (clip >= 0) snd.push({kind, clip, (kind == SX_AGONY ? .85f : .7f) * fall(d, 24), pan(h), r.r(.97f, 1.03f) * slow, sat(d / 200), (int)(d / 340 * Audio::SR), false});
           w.quiet = r.r(3, 8);
           screamT = r.r(.15f, .7f);
         }
@@ -6852,7 +6906,7 @@ struct Ears {
       const float step = PI;
       if (!deaf && d < 9 && n.speed > .4f && steps < 3 && n.pose != PK_RAGDOLL && floorf(n.phase / step) != floorf(w.ph / step) && fabsf(n.phase - w.ph) < 2) {
         steps++;
-        const bool heel = woman(i) && n.id % 3 == 0 && n.speed < 2.5f;
+        const bool heel = voice(i) >= Voices::MEN && n.id % 3 == 0 && n.speed < 2.5f;
         const Ground g = W.ground(n.p.x, n.p.z, n.p.y + .3f);
         snd.push({Audio::stepSfx(g.surf, gEnv.wet > .6f), -1, (.15f + .05f * n.speed) * fall(d, 3) * (heel ? 1.2f : 1), pan(n.p, 1),
                   (heel ? 1.45f : r.r(.92f, 1.1f)) * slow, 0, 0, false});
@@ -6866,7 +6920,7 @@ struct Ears {
       if (c[k] >= 0 && !own) {
         const NpcS &n = s.npc[c[k]];
         float d = len(n.p + vec3{0, 1.5f, 0} - eye);
-        o.chat[k] = {(uint32_t)n.id + 1, woman(c[k]), .75f * fall(d, 2.6f) * sat(n.talk * 1.5f), pan(n.p, 1)};
+        o.chat[k] = {(uint32_t)n.id + 1, voice(c[k]) >= Voices::MEN, .75f * fall(d, 2.6f) * sat(n.talk * 1.5f), pan(n.p, 1)};
       }
   }
 

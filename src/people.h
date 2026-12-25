@@ -482,7 +482,7 @@ static const Mesh &hatMesh(int type, int q) {
     sheet(
         o, q == 2 ? 72 : 36, q == 2 ? 34 : 16,
         [=](float u, float v) {
-          const float f = (u - .5f) * 5.9f, low = smooth(.24f, .5f, fabsf(u - .5f)), hem = std::min(v / .16f, 1.f), w = std::max(0.f, (v - .16f) / .84f), a = hem * PI * 1.25f;
+          const float f = (u - .5f) * TAU, low = smooth(.24f, .5f, fabsf(u - .5f)), hem = std::min(v / .16f, 1.f), w = std::max(0.f, (v - .16f) / .84f), a = hem * PI * 1.25f;
           const float loose = smooth(0, .25f, w) * (1 - .6f * smooth(.75f, 1, w)), side = fabsf(sinf(f));
           float fold = .55f * sinf(f * 4.1f + w * 5.f) + .45f * sinf(f * 7.3f - w * 8.f + 1.7f) + .7f * low * sinf(w * 19.f + 2.2f * cosf(f * 2) + 1.f);
           fold = fold * .5f + .35f * fold * fabsf(fold);  // sharp ridges, wide valleys
@@ -505,10 +505,14 @@ static const Mesh &hatMesh(int type, int q) {
   return o;
 }
 static void hatPaint(const Look &L, Finish *pal) {
-  pal[C_HAT] = S(lerp(L.hat, vec3{1.04f, 1, .95f} * dot(L.hat, {.3f, .6f, .1f}), .30f) * .92f, M_CLOTH, .92f);  // like the rest he wears, Bodies::paint
+  pal[C_HAT] = S(lerp(L.hat, vec3{1.04f, 1, .95f} * dot(L.hat, {.3f, .6f, .1f}), L.hatT == 5 ? .58f : .30f) * (L.hatT == 5 ? 1.12f : .92f), M_CLOTH, .92f);  // like the rest he wears, Bodies::paint
   pal[C_HAT2] = L.hatT == 6 ? S({.022f, .022f, .026f}, M_PLAIN, .28f) : S(L.hat * (L.hatT == 4 ? .4f : .75f), M_CLOTH, .9f);
   pal[C_TRIM] = L.hatT == 6 ? S(0xc9a24a, M_METAL, .3f, 0, .9f) : S(L.hat, M_CLOTH, .9f);
   if (L.hatT == 7) pal[C_HAT] = S(L.hat, M_CLOTH, .42f);  // as cloth, or the street's sun bleaches the yellow away
+}
+static int voiceOf(const Look &L, int id) {  // which of the recorded voices (Voices in audio.h) belongs to him: it stays his
+  const float light = dot(L.hair, {.3f, .6f, .1f});
+  return L.fem ? 4 + (id & 1) : light > .12f && L.hair.x < L.hair.z * 1.5f ? 3 : (unsigned)id % 3;  // grey hair: the old man
 }
 static Mesh hatAlone(const Look &L) {  // for one that lies in the street
   Mesh o;
@@ -516,6 +520,41 @@ static Mesh hatAlone(const Look &L) {  // for one that lies in the street
   Finish pal[C_N];
   hatPaint(L, pal);
   stamp(m, hatMesh(L.hatT, 1), mat4(), pal);
+  return o;
+}
+static void bagInto(MB &m, const Look &L, vec3 e) {  // the shopping bag or briefcase, its handle at the origin of m.X
+  if (L.bag == 2) {
+    m.st = S(L.bagC, M_PLAIN, .7f);
+    Ring b[] = {{{0, -.40f, 0}, {.125f, 0, 0}, {0, 0, .055f}, L.bagC * .85f, M_PLAIN},
+                {{0, -.30f, 0}, {.135f, 0, 0}, {0, 0, .062f}, L.bagC, M_PLAIN},
+                {{0, -.10f, 0}, {.150f, 0, 0}, {0, 0, .050f}, L.bagC, M_PLAIN}};
+    for (auto &r : b) r.c += e;
+    m.loft(b, 3, 16, true, .35f);
+    m.st = S(0xe8e2d2, M_PLAIN);
+    for (float o : {-1.f, 1.f}) {
+      m.cyl({-.055f, -.10f, o * .03f}, {-.015f, 0, 0}, .003f, .003f, 4, false);
+      m.cyl({.055f, -.10f, o * .03f}, {.015f, 0, 0}, .003f, .003f, 4, false);
+      m.box(vec3{0, -.24f, o * .062f} + e, {.055f, .035f, .002f});
+    }
+  } else {
+    static Mesh brief;
+    if (brief.v.empty()) {
+      MB k(&brief);
+      dsBriefcase(k, 0x808080), dyeable(brief, C_HAT, C_TRIM);
+    }
+    Finish dye[C_N];
+    dye[C_HAT] = S(L.bagC, M_PLAIN, .5f), dye[C_TRIM] = S(0xc9a24a, M_METAL, .3f, 0, .9f);
+    stamp(m, brief, m.X, dye);
+  }
+}
+static Mesh heldAlone(const Look &L, int what) {  // 0: the bag he carries, 1: a phone, 2: a cup. On its own, for the street
+  Mesh o;
+  MB m(&o);
+  if (what == 0) bagInto(m, L, {0, 0, 0});
+  else if (what == 1) {
+    m.st = S(0x2a2c34, M_PLAIN, .4f), m.roundBox({0, 0, 0}, {.055f, .011f, .022f}, .006f);
+    m.st = S(0x9fb8a0, M_PLAIN, .3f, .1f), m.box({.02f, .0115f, 0}, {.018f, .001f, .015f});
+  } else dsCoffeeCup(m);
   return o;
 }
 // Left hand, wrist at the origin: x along the fingers, y off the back of the hand, z on the thumb side. Mirrored for the right.
@@ -838,6 +877,184 @@ static vec3 torso(float v, bool fem) {
 }
 static int lodFor(float dist) { return dist < 12 ? 0 : dist < 34 ? 1 : 2; }  // which level of detail suits a person this far from the camera
 #include "bodies.h"
+// Corners that lie on each other share their light unless the edge between them is sharp.
+static void soften(Mesh &o, float sharp) {
+  std::map<std::array<int, 3>, std::vector<uint32_t>> at;
+  for (Vtx &v : o.v) v.n = {0, 0, 0};
+  std::vector<vec3> own(o.v.size(), vec3{0, 0, 0});
+  for (size_t t = 0; t + 2 < o.i.size(); t += 3) {
+    const vec3 n = cross(o.v[o.i[t + 1]].p - o.v[o.i[t]].p, o.v[o.i[t + 2]].p - o.v[o.i[t]].p);
+    for (int k = 0; k < 3; k++) own[o.i[t + k]] += n;
+  }
+  for (uint32_t i = 0; i < o.v.size(); i++) at[{(int)lroundf(o.v[i].p.x * 2e4f), (int)lroundf(o.v[i].p.y * 2e4f), (int)lroundf(o.v[i].p.z * 2e4f)}].push_back(i);
+  for (auto &g : at)
+    for (uint32_t i : g.second) {
+      vec3 n{0, 0, 0};
+      for (uint32_t k : g.second)
+        if (dot(own[i], own[k]) >= sharp * len(own[i]) * len(own[k])) n += own[k];
+      o.v[i].n = norm(n);
+    }
+}
+// Bucket hat, hood, felt hat and service cap, cut to the measured skull b (c: its middle, from the eyes). x ahead, y up.
+static void hatCut(Mesh &o, const Bodies::Body &b, vec3 c, int type, int q) {
+  const float up = b.reach({0, 1, 0}), side = b.reach({0, 0, 1}), rear = b.reach({-1, 0, 0});
+  auto skin = [&](int nu, int nv, auto &&at) {  // at(u, v, slot, shade): a sheet of points, both ends of u may meet
+    const uint32_t o0 = (uint32_t)o.v.size();
+    for (int j = 0; j <= nv; j++)
+      for (int i = 0; i <= nu; i++) {
+        int c_ = C_HAT;
+        float shade = 1;
+        const vec3 p = at((float)i / nu, j, c_, shade);
+        o.v.push_back({c + p, {0, 1, 0}, type == 4 ? vec2{0, 0} : vec2{(float)i / nu * 1.7f, (float)j / nv * .8f}, {(uint8_t)c_, (uint8_t)(clampf(shade, 0, 1.4f) * 180), 0, 255}, {0, 0, 0, 0}});
+        if (i && j) {
+          const uint32_t k = (uint32_t)o.v.size() - 1, l = k - nu - 1;
+          for (uint32_t x : {l - 1, k, l, l - 1, k - 1, k}) o.i.push_back(x);
+        }
+      }
+    return o0;
+  };
+  if (type == 5) {
+    const int nu = q ? 72 : 24, hem = q ? 7 : 2, body = q ? 26 : 8;
+    skin(nu, hem + body, [&](float u, int j, int &, float &shade) {
+      const float f = (u - .5f) * TAU, cf = cosf(f), sf = sinf(f), low = smooth(.1f, -.9f, cf);
+      const float roll = std::min(1.f, (float)j / hem) * PI * 1.3f, w = std::max(0.f, (float)(j - hem) / body);
+      const float k = sqrtf(std::max(0.f, 1 - powf(w, 2.8f)));
+      float fold = .55f * sinf(f * 4.1f + w * 5) + .45f * sinf(f * 7.3f - w * 8 + 1.7f) + .6f * low * sinf(w * 17 + 2.2f * cosf(f * 2) + 1);
+      fold = fold * .5f + .35f * fold * fabsf(fold);
+      const float loose = smooth(0, .25f, w) * (1 - .7f * smooth(.75f, 1, w)) * (.35f + .65f * fabsf(sf)), out = .0055f * (1 - cosf(roll)) + (j > hem ? .010f * loose * fold : 0);
+      const float tall = cf > 0 ? up + .016f : lerp(up + .016f, .186f, smooth(0, -1, cf)), wide = side + lerp(.020f, .024f, smooth(0, .4f, w)) - .016f * low;
+      vec3 p{lerp(.074f + .006f * low, -(rear + .034f), w) + (j <= hem ? .0055f * sinf(roll) : 0), cf * (tall * k + out) - .020f * smooth(.4f, 1, w), sf * (wide * k + out)};
+      if (const float l = len(p), r = b.reach(p) + .0075f; p.y > -.03f && l < r) p = p * (r / l);  // never through the skull
+      shade = j < 2 ? .6f : j == hem || j == hem + 1 ? .74f : 1 + .07f * fold;
+      return p;
+    });
+    return;
+  }
+  struct Row { float y, k, off; int c; float s; };  // height over the rim, share of the head's girth, margin
+  const float seat = type == 6 ? .016f : .003f, top = up - seat + .012f;
+  std::vector<Row> r;
+  if (type == 3)
+    r = {{.010f, 1, .001f, C_HAT, .4f}, {.000f, 1, .004f, C_HAT, .5f}, {-.026f, 1, .046f, C_HAT, .6f}, {-.026f, 1, .0485f, C_HAT, .9f}, {-.0235f, 1, .0485f, C_HAT, .8f}, {-.017f, 1, .036f, C_HAT, 1}, {-.0165f, 1, .035f, C_HAT, .84f}, {-.016f, 1, .034f, C_HAT, 1},
+         {-.007f, 1, .021f, C_HAT, 1}, {-.0065f, 1, .020f, C_HAT, .84f}, {-.006f, 1, .019f, C_HAT, 1}, {.003f, 1, .0085f, C_HAT, .70f}, {.008f, 1, .0085f, C_HAT, .95f}, {.040f, .99f, .0085f, C_HAT, 1}, {top - .016f, .93f, .007f, C_HAT, 1.02f}, {top - .003f, .87f, .005f, C_HAT, .84f}, {top, .84f, .004f, C_HAT, 1}, {top + .005f, .45f, .002f, C_HAT, 1.03f}, {top + .006f, 0, 0, C_HAT, 1.03f}};
+  if (type == 4)
+    r = {{.012f, 1, .001f, C_HAT2, .5f}, {.001f, 1, .003f, C_HAT, .5f}, {.000f, 1, .028f, C_HAT, .62f}, {.000f, 1, .054f, C_HAT, .72f}, {.0015f, 1, .0555f, C_HAT, .9f}, {.003f, 1, .054f, C_HAT, .8f}, {.003f, 1, .030f, C_HAT, 1}, {.004f, 1, .009f, C_HAT, .8f},
+         {.0045f, 1, .0085f, C_HAT2, .8f}, {.018f, .995f, .0085f, C_HAT2, 1}, {.031f, .985f, .0085f, C_HAT2, .9f}, {.032f, .985f, .0065f, C_HAT, .75f}, {.060f, .935f, .0065f, C_HAT, 1}, {.086f, .87f, .006f, C_HAT, 1.02f}, {.103f, .79f, .005f, C_HAT, 1.08f}, {.110f, .66f, .003f, C_HAT, 1.10f}, {.108f, .45f, 0, C_HAT, .92f}, {.106f, .2f, 0, C_HAT, .78f}, {.106f, 0, 0, C_HAT, .74f}};
+  if (type == 6)
+    r = {{.010f, 1, .001f, C_HAT, .4f}, {.000f, 1, .003f, C_HAT, .5f}, {.000f, 1, .0075f, C_HAT, .6f}, {.003f, 1, .0085f, C_HAT, .62f}, {.036f, 1, .0085f, C_HAT, .62f}, {.0375f, 1, .0105f, C_HAT, .5f}, {.040f, 1, .0115f, C_HAT, 1}, {.056f, 1, .024f, C_HAT, 1},
+         {.069f, 1, .034f, C_HAT, 1.02f}, {.0725f, 1, .0365f, C_HAT, .72f}, {.076f, 1, .034f, C_HAT, 1.04f}, {.080f, .90f, .022f, C_HAT, 1}, {.083f, .60f, .008f, C_HAT, .97f}, {.084f, .3f, 0, C_HAT, .97f}, {.084f, 0, 0, C_HAT, .97f}};
+  auto rim = [&](float t) { return seat + .006f * cosf(t); };
+  auto girth = [&](float t, float y) { const vec3 d{cosf(t), y / .10f, sinf(t)}; return b.reach(d) * len(flat(norm(d))); };
+  const int step = q ? 2 : 1;
+  skin(q ? 64 : 24, ((int)r.size() - 1) * step, [&](float u, int j, int &c_, float &shade) {
+    const int n = (int)r.size(), i = std::min(n - 2, j / step);
+    const float f = (float)j / step - i, t = u * TAU, ct = cosf(t), st = sinf(t);
+    const Row &A = r[i], &B = r[i + 1];
+    float y = lerp(A.y, B.y, f), k = lerp(A.k, B.k, f), off = lerp(A.off, B.off, f);
+    c_ = f < .5f ? A.c : B.c, shade = lerp(A.s, B.s, f);
+    if (type == 4) {
+      const float brim = smooth(.012f, .054f, off), high = smooth(.045f, .10f, y);
+      y += brim * (st * st * .013f - (ct > 0 ? .010f * ct * ct : -.012f * ct * ct));
+      const float dent = expf(-(fabsf(t > PI ? t - TAU : t) - .62f) * (fabsf(t > PI ? t - TAU : t) - .62f) * 14);  // two fingers have pinched it in front
+      off -= high * dent * .026f, shade *= 1 - .22f * high * dent;
+      const float across = k * st;  // and a hand has creased the crown from front to back
+      y += high * (.006f * ct - (k < .8f ? .022f * expf(-across * across * 14) * (1 - .3f * ct) : 0));
+    }
+    if (type == 6) y += smooth(.05f, .075f, y) * (.018f * ct * k + .004f), off += smooth(.045f, .07f, y) * .006f * ct;
+    if (type == 3) y += .0018f * sinf(t * 5 + 1) * smooth(.010f, .046f, off), off += .0018f * sinf(t * 3) * smooth(.05f, .08f, y);
+    const float g = girth(t, rim(t)) * k + off;
+    vec3 p{ct * g, rim(t) + y, st * g};
+    if (const float l = len(p), s = b.reach(p) + .004f; y > .03f && l < s) p = p * (s / l);
+    return p;
+  });
+  if (type != 6) return;
+  for (int face = 0; face < 2; face++)  // the peak: patent leather, curved both ways, 2 mm thick
+    skin(q ? 28 : 10, q ? 8 : 3, [&](float u, int j, int &c_, float &shade) {
+      if (face) u = 1 - u;
+      const float a = (u - .5f) * 2.3f, v = (float)j / (q ? 8 : 3), l = .056f * sqrtf(std::max(0.f, 1 - powf(fabsf(u - .5f) * 2, 2.4f))) * v, g = girth(a, rim(a)) + .0080f;
+      c_ = C_HAT2, shade = face ? .6f : v > .9f ? .7f : 1;
+      return vec3{cosf(a) * g + l * lerp(1.f, cosf(a), .4f), rim(a) + .004f - face * .002f - l * .62f - .10f * l * v - .010f * sinf(a) * sinf(a) * v, sinf(a) * (g + l * .35f)};
+    });
+  const float g = girth(0, rim(0)) + .0085f;
+  skin(q ? 28 : 10, q ? 3 : 1, [&](float u, int j, int &c_, float &shade) {  // strap along the band
+    const float a = (u - .5f) * 2.4f, v = (float)j / (q ? 3 : 1);
+    c_ = C_TRIM, shade = v < .1f || v > .9f ? .7f : 1;
+    return vec3{cosf(a), 0, sinf(a)} * (girth(a, rim(a)) + .0105f) + vec3{0, rim(a) + .007f + .008f * v, 0};
+  });
+  const float tilt = .30f;
+  skin(q ? 32 : 16, 3, [&](float u, int j, int &c_, float &shade) {  // the badge: eight rays round a boss
+    const float a = u * TAU, ray = .5f + .5f * cosf(a * 8), R = j == 0 ? .0165f + .004f * ray : j == 1 ? .012f : j == 2 ? .0085f : 0, h = j == 0 ? 0 : j == 1 ? .0025f : j == 2 ? .0032f : .0055f;
+    c_ = C_TRIM, shade = j == 1 ? .62f + .3f * ray : 1;
+    return vec3{g + .008f + h + tilt * sinf(a) * R, rim(0) + .047f + sinf(a) * R * 1.15f, -cosf(a) * R};
+  });
+}
+// Woolly hat and baseball cap pulled over the very head that wears them (Bodies::Body::dome), measured from his eyes.
+static const Mesh &hatOn(int type, bool back, int who, int q) {
+  static std::map<int, Mesh> M;
+  Mesh &o = M[who * 32 + type * 4 + back * 2 + (q > 0)];
+  if (!o.v.empty()) return o;
+  const Bodies::Body &b = gBodies.body[who];
+  const vec3 c = b.domeAt() - b.e[B_HEAD];
+  if (type >= 3) {
+    hatCut(o, b, c, type, q);
+    soften(o, type == 5 ? -.2f : .5f);
+    return o;
+  }
+  if (type == 2) {
+    MB m(&o);
+    dsBaseballCap(m, 0x808080);
+    for (Vtx &v : o.v) {
+      vec3 p = v.p;
+      if (back) p.x = -p.x, p.z = -p.z, p.y += .050f * clampf(p.x / .1085f, -1, 1) * smooth(.112f, .060f, p.y);  // pushed up from the forehead, the peak down the neck
+      p.y -= back ? .030f : .018f;
+      const vec3 d = norm(p);
+      const float stiff = (back ? .3f : 1.f) * smooth(-.1f, .7f, d.x) * smooth(.15f, .6f, d.y) * smooth(1.f, .8f, d.y);
+      v.p = c + d * ((b.reach(d) + .0065f + .009f * stiff + .004f * smooth(.3f, 1.f, d.y)) * len({v.p.x / .1085f, v.p.y / .112f, v.p.z / .1085f}));
+    }
+    dyeable(o, C_HAT);
+    soften(o, .55f);
+    return o;
+  }
+  const int ribs = 104, nu = q ? ribs * 4 : 52, cuff = q ? 12 : 4, rise = q ? 26 : 10, nv = 2 + cuff + 2 + rise;
+  Rng r(77);
+  std::vector<float> row(nv + 1);
+  for (float &x : row) x = r.r(-1, 1);
+  for (int j = 0; j <= nv; j++)
+    for (int i = 0; i <= nu; i++) {
+      const float t = TAU * (i % nu) / nu, ct = cosf(t);
+      const float rim = -.012f + .024f * ct - .012f * smooth(-.3f, -1.f, ct) + .0015f * sinf(3 * t + 1), top = rim + .058f + .002f * sinf(2 * t);  // heights over the middle of the head
+      // inside edge, round the fold, up the turned-over cuff, in behind it, over the crown
+      float y, off, shade = 1, rib = 1;
+      if (j < 2) y = rim + (j ? .000f : .010f), off = j ? .0035f : .0015f, shade = .45f, rib = .3f;
+      else if (j < 2 + cuff) {
+        const float s = (float)(j - 2) / (cuff - 1);
+        y = lerp(rim, top, s), off = .0035f + .0060f * powf(std::max(0.f, sinf(PI * clampf(.06f + s * .88f, 0, 1))), .35f), shade = lerp(.80f, 1.f, smooth(0, .15f, s)) * lerp(1.f, .86f, smooth(.9f, 1, s));
+      } else if (j < 4 + cuff) y = top - (j == 2 + cuff ? .001f : .000f), off = .0058f, shade = .50f, rib = .5f;
+      else y = 0, off = 0;
+      vec3 d;
+      if (j < 4 + cuff) {
+        const float R = b.reach({ct, y / .10f, sinf(t)}), h = asinf(clampf(y / R, -.6f, .99f));
+        d = {cosf(h) * ct, sinf(h), cosf(h) * sinf(t)};
+      } else {
+        const float s = (float)(j - 4 - cuff) / (rise - 1), R0 = b.reach({ct, top / .10f, sinf(t)}), h = lerp(asinf(clampf(top / R0, -.6f, .99f)), PI / 2, s);
+        d = {cosf(h) * ct, sinf(h), cosf(h) * sinf(t)};
+        off = lerp(.0060f, .0125f, smooth(0, .5f, s)) + .006f * smooth(.3f, 1.f, s) + .013f * smooth(.25f, .8f, s) * smooth(.4f, -.9f, d.x);  // a little loose, more so behind
+        off += .0016f * sinf(d.x * 60 + 2 * sinf(d.z * 34)) * smooth(0, .3f, s) * smooth(1, .75f, s);
+        shade = lerp(.78f, 1.02f, smooth(0, .10f, s)), rib = smooth(1.f, .72f, s);
+      }
+      const float w = q ? cosf(TAU * i / 4.f) : 0;  // two up, two down
+      const vec3 p = c + d * (b.reach(d) + off + .0011f * w * rib + .00022f * row[j] * rib);
+      const float s = clampf(shade * (1 + .13f * w * rib + .05f * row[j]), 0, 1.4f);
+      o.v.push_back({p, d, {TAU * i / nu * .09f, d.y * .1f}, {(uint8_t)C_HAT, (uint8_t)(s * 180), 0, 255}, {0, 0, 0, 0}});
+      if (i && j) {
+        const uint32_t k = (uint32_t)o.v.size() - 1, l = k - nu - 1;
+        for (uint32_t x : {l - 1, l, k, l - 1, k, k - 1}) o.i.push_back(x);
+      }
+    }
+  if (const vec3 n = cross(o.v[o.i[nu * 6 * 6 + 1]].p - o.v[o.i[nu * 6 * 6]].p, o.v[o.i[nu * 6 * 6 + 2]].p - o.v[o.i[nu * 6 * 6]].p); dot(n, o.v[o.i[nu * 6 * 6]].n) < 0)
+    for (size_t t = 0; t + 2 < o.i.size(); t += 3) std::swap(o.i[t + 1], o.i[t + 2]);
+  soften(o, -.2f);
+  return o;
+}
 static void drawPerson(MB &m, const Skel &s, const Look &L0, int lod, Bodies::Face face={}) {       // lod 0 near, 1 middle, 2 far
   Look cut;
   const uint8_t gone = gBodies.severedMask(gBodies.who);
@@ -897,6 +1114,7 @@ static void drawPerson(MB &m, const Skel &s, const Look &L0, int lod, Bodies::Fa
     sk.ld[q] = norm(j[q ? J_KNR : J_KNL] - sk.la[q]);
   }
 
+  const size_t bodyStart = m.out->v.size();
   const bool real = gBodies.draw(m, s, L, T, lod, face);  // without its file the figures are built from tubes, as before
   if (lod > 1) {  // a small figure: six tubes, a head and whatever has a strong outline
     const bool bare_ = L.skirt || (L.wear & WR_SHORTS);
@@ -1302,29 +1520,7 @@ static Mesh cup;
     if (q && (L.bag == 2 || L.bag == 3)) {
       vec3 h = ha + hx * .085f + pm * .02f, f = norm(flat(hf)), e = L.fem ? vec3{0, .05f, 0} : vec3{};
       m.X = mTrans(h) * mQuat(qbasis(f, {0, 1, 0}));
-      if (L.bag == 2) {
-        m.st = S(L.bagC, M_PLAIN, .7f);
-        Ring b[] = {{{0, -.40f, 0}, {.125f, 0, 0}, {0, 0, .055f}, L.bagC * .85f, M_PLAIN},
-                    {{0, -.30f, 0}, {.135f, 0, 0}, {0, 0, .062f}, L.bagC, M_PLAIN},
-                    {{0, -.10f, 0}, {.150f, 0, 0}, {0, 0, .050f}, L.bagC, M_PLAIN}};
-        for (auto &r : b) r.c += e;
-        m.loft(b, 3, 16, true, .35f);
-        m.st = S(0xe8e2d2, M_PLAIN);
-        for (float o : {-1.f, 1.f}) {
-          m.cyl({-.055f, -.10f, o * .03f}, {-.015f, 0, 0}, .003f, .003f, 4, false);
-          m.cyl({.055f, -.10f, o * .03f}, {.015f, 0, 0}, .003f, .003f, 4, false);
-          m.box(vec3{0, -.24f, o * .062f} + e, {.055f, .035f, .002f});
-        }
-      } else {
-        static Mesh brief;
-        if (brief.v.empty()) {
-          MB k(&brief);
-          dsBriefcase(k, 0x808080), dyeable(brief, C_HAT, C_TRIM);
-        }
-        Finish dye[C_N];
-        dye[C_HAT] = S(L.bagC, M_PLAIN, .5f), dye[C_TRIM] = S(0xc9a24a, M_METAL, .3f, 0, .9f);
-        stamp(m, brief, m.X, dye);
-      }
+      bagInto(m, L, e);
       m.X = mat4();
     }
   }
@@ -1352,7 +1548,9 @@ static Mesh cup;
   pal[C_TIP] = S(lerp(L.hair, vec3{.88f, .74f, .42f}, .75f), M_CLOTH, .8f);
   if (!real) stamp(m, headMesh(Q, L.fem), X, pal);
   if (!real && L.hatT != 5 && !(L.hairT == 3 && L.hatT == 1)) stamp(m, hairMesh(L.hairT, L.hatT > 0, !Q), X, pal);
-  if (L.hatT == 2 && L.capBack)
+  if (real && L.hatT && L.hatT < 7)
+    stamp(m, hatOn(L.hatT, L.capBack, gBodies.headOf, Q), gBodies.headX, pal);
+  else if (L.hatT == 2 && L.capBack)
     stamp(m, hatMesh(2, Q), X * frame({-1, 0, 0}, {0, 1, 0}, {0, 0, -1}, {.004f, .008f, 0}), pal);
   else if (L.hatT)
     stamp(m, hatMesh(L.hatT, Q), real && L.hatT == 5 ? X * frame({1.02f, 0, 0}, {0, .94f, 0}, {0, 0, Q ? .90f : .80f}, {.012f, -.006f, 0}) : X, pal);  // the hood was cut for a rounder head
@@ -1565,11 +1763,87 @@ if (Q) {
     m.loft(r, 6, Q ? 18 : 10, true, .62f);
     }
     m.X = mat4();
-    const float out = real ? 1 + .14f * clampf((L.bulk - 1.02f) * 5 + L.belly * .7f, 0, 1.1f) : 1;  // round the belly of Bodies::pose, under the arm and back to the pack
-    for (float o : {real ? -.84f : -1.f, real ? .84f : 1.f})  // the new bodies are slimmer there
-      strap({P3(o * .080f, .02f, -.115f * dp), P3(o * .092f, .106f, -.07f * dp), P3(o * .098f, .120f * lerp(1, bk, .3f), .015f),
-             P3(o * .104f, .065f, .100f * dp), P3(o * .122f, -.015f, .130f * dp * out), P3(o * .158f * out, -.080f, .100f * dp * out), P3(o * .190f * bk * out, -.125f, .010f), P3(o * .165f * bk * out, -.155f, -.100f * dp)},
-            L.bagC * .8f, .021f);
+    if (real && !lod) {
+      // Fit the padded harness to the clothed shoulders after skinning. The
+      // dominant bone excludes the forearms when a hand crosses the chest.
+      const uint32_t key = Bodies::hash(L);
+      const auto &body = gBodies.body[gBodies.pick(L, key)];
+      const auto *suit = Bodies::find(body.suit, Bodies::suitOf(L, key), 0);
+      const auto &vertices = (suit ? *suit : body.suit[0].lod[0]).v;
+      // Topology never changes during a suit's lifetime. Skip face, shoes,
+      // fingers and legs on subsequent frames. Part indices are 16-bit.
+      static std::unordered_map<const Bodies::BVtx *, std::vector<uint16_t>> torsoNodes;
+      auto entry = torsoNodes.try_emplace(vertices.data());
+      auto &nodes = entry.first->second;
+      if (entry.second) {
+        for (size_t j=0; j<vertices.size(); ++j) {
+          const auto &v = vertices[j];
+          if (v.b[0]<B_HEAD && (v.slot==BS_TOP || v.slot==BS_TOP2 || v.slot==BS_FIXED || v.slot==BS_SKIN))
+            nodes.push_back((uint16_t)j);
+        }
+      }
+      const float wide = lerp(1.f, bk, .60f);
+      const vec3 path[] = {
+        {.073f, .036f,-.132f}, {.079f, .093f,-.087f}, {.088f, .120f,-.042f},
+        {.094f, .128f, .008f}, {.096f, .118f, .050f}, {.096f, .092f, .091f},
+        {.096f, .055f, .116f}, {.097f, .012f, .128f}, {.107f,-.029f, .126f},
+        {.124f,-.063f, .112f}, {.142f,-.092f, .089f}, {.155f,-.113f, .055f},
+        {.158f,-.134f,-.010f}, {.129f,-.167f,-.131f}
+      };
+      constexpr int count = sizeof(path) / sizeof(*path);
+      for (float side : {-1.f,1.f}) {
+        vec3 out[count];
+        float offset[count] = {};
+        for (int i=0; i<count; ++i) {
+          const vec3 p = path[i];
+          g[i].c = P3(side*p.x*wide, p.y, p.z*dp*.9f);
+        }
+        // A rounded support envelope bridges the valleys between folds.
+        for (int i=1; i<count-1; ++i) {
+          const vec3 tangent = norm(g[i+1].c - g[i-1].c);
+          out[i] = norm(projPlane(i < 6 ? cross(sr,tangent) : sf + sr*(side*std::max(0.f,(i-7)*.4f)),tangent));
+          offset[i] = -.022f;
+        }
+        for (uint16_t j : nodes) {
+          const vec3 p=m.out->v[bodyStart+j].p;
+          const float x=dot(p-ch,sr)*side;
+          if (x<.030f || x>.22f || fabsf(dot(p-ch,nu))>.21f) continue;
+          for (int i=1; i<count-1; ++i) {
+            const vec3 d=p-g[i].c;
+            const float along=dot(d,out[i]), across=dot(d,d)-along*along;
+            if (across<.0049f) offset[i]=std::max(offset[i],along+.011f-10.f*across);
+          }
+        }
+        for (int i=1; i<count-1; ++i)
+          g[i].c += out[i]*clampf(.20f*(offset[i-1]+offset[i+1])+.60f*offset[i],-.020f,.055f);
+        for (int i=0; i<count; ++i) {
+          const vec3 d = norm(g[std::min(count-1,i+1)].c-g[std::max(0,i-1)].c);
+          const vec3 normal = norm(projPlane(out[std::max(1,std::min(i,count-2))],d));
+          const float pad = smooth(.0f,2.f,i)*smooth(11.f,8.f,i);
+          g[i] = {g[i].c, cross(d,normal)*(.0125f+.012f*pad), normal*(.002f+.0055f*pad),
+                  1,1,lerp(vec3{.036f,.033f,.031f}, L.bagC*.78f, pad),M_CLOTH,.85f};
+        }
+        sk.tube(g,count,12);
+        // Dark piping and narrow webbing take the load at the adjuster.
+        const vec3 edge=L.bagC*.32f + vec3{.01f,.009f,.009f};
+        for (float u : {.123f,.377f}) sk.ribbon(1,10,u,u,.0015f,.0015f,edge,.0008f);
+        sk.ribbon(5,10,.25f,.25f,.008f,.009f,edge,.0009f);
+        const vec3 a=norm(g[9].a), b=norm(g[9].b);
+        m.X=frame(a,b,cross(a,b),g[9].c+b*.007f);
+        m.st=S(0x282728,M_PLAIN,.48f);
+        for (float o : {-1.f,1.f}) {
+          m.box({.014f*o,0,0},{.002f,.003f,.012f});
+          m.box({0,0,.010f*o},{.014f,.003f,.002f});
+        }
+        m.X=mat4();
+      }
+    } else {
+      const float out = real ? 1 + .14f * clampf((L.bulk - 1.02f) * 5 + L.belly * .7f, 0, 1.1f) : 1;  // round the belly of Bodies::pose, under the arm and back to the pack
+      for (float o : {real ? -.84f : -1.f, real ? .84f : 1.f})  // the new bodies are slimmer there
+        strap({P3(o * .080f, .02f, -.115f * dp), P3(o * .092f, .106f, -.07f * dp), P3(o * .098f, .120f * lerp(1, bk, .3f), .015f),
+               P3(o * .104f, .065f, .100f * dp), P3(o * .122f, -.015f, .130f * dp * out), P3(o * .158f * out, -.080f, .100f * dp * out), P3(o * .190f * bk * out, -.125f, .010f), P3(o * .165f * bk * out, -.155f, -.100f * dp)},
+              L.bagC * .8f, .021f);
+    }
   }
   if (L.bag == 4) {
     vec3 b = pv - hr * (.215f * bk) - up * .02f - hf * .02f;

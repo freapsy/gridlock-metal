@@ -434,10 +434,40 @@ struct BlockTown {
     for (const float x : {-9.85f, -63.45f}) hangGate({Hamlet::CX + x, NJ_Y, Hamlet::CZ + (x > -20 ? 7.2f : -7.2f)}, .25f);  // where the picket fences end
     rubbleReady();
   }
+  // What a car feels of the pieces: the push it gives them comes back on it, and its wheels climb what lies under them. was: how fast the piece went a step ago.
+  static void felt(Vehicle &c, const Bit &b, vec3 was, float dt) {
+    const VehSpec &s = VEH[c.kind];
+    const vec3 l = qrot(qconj(c.q), b.c - c.p);
+    const float big = std::max(b.h.x, std::max(b.h.y, b.h.z));
+    if (fabsf(l.x) > s.half.x + big + .3f || fabsf(l.z) > s.half.z + big + .3f || l.y > s.cy + .4f || l.y < -.5f) return;
+    if (const float sp = len(flat(c.v)); sp > .3f) {
+      const vec3 way = flat(c.v) / sp;
+      if (const float took = dot(b.v - was, way) * b.m / s.mass; took > 0) c.v += way * -std::min(took, sp * .5f);
+      // height of the piece as it lies, and where each wheel meets it
+      const vec3 X = qrot(b.q, {b.h.x, 0, 0}), Y = qrot(b.q, {0, b.h.y, 0}), Z = qrot(b.q, {0, 0, b.h.z});
+      const float up = fabsf(X.y) + fabsf(Y.y) + fabsf(Z.y), wide = sqrtf(b.h.x * b.h.y + b.h.y * b.h.z + b.h.z * b.h.x) * .75f;
+      for (int w = 0; w < 4 && s.cls == VC_CAR; w++) {
+        if (c.broken >> (VP_WHEEL_FL + w) & 1) continue;
+        const vec3 hub = c.at(wheelHub(c.kind, w, SUSP_REST, nullptr));
+        const float R = s.wheelR, h = clampf(b.c.y + up - (hub.y - R), 0, R * .9f), reach = sqrtf(std::max(0.f, 2 * R * h - h * h));
+        const vec3 to = flat(b.c - hub);
+        const float ahead = dot(to, way), aside = len(to - way * ahead);
+        if (h < .012f || ahead < -wide || ahead > reach + wide || aside > s.wheelW * .5f + wide) continue;
+        const float steep = std::min(reach / (R - h), 1.6f), hold = b.m / (b.m + 12);  // light ones are flicked aside
+        const float a = 9.81f * .25f * steep * hold * (ahead > 0 ? 1.f : -.35f);
+        c.v += way * -std::min(a * dt, sp * .5f);
+        const vec3 lift = vec3{0, 5.f * hold * h / R * dt * std::min(1.f, sp / 3), 0};
+        c.v += lift * .5f, c.w += cross(hub - c.cg(), lift) * .45f;
+      }
+    }
+  }
   void move(float dt) {
+    Vehicle *near_[24];
+    int cn = 0;
     for (int i = 0; i < (int)(sizeof(cars.v) / sizeof(cars.v[0])); i++) {
-      const Vehicle &c = cars.v[i];
+      Vehicle &c = cars.v[i];
       if (!c.on || !Hamlet::inside(c.p.x, c.p.z, 10)) { rubbleNoMover(i); continue; }
+      if (cn < 24 && c.mode == VM_SIM && dot(c.v, c.v) > .1f) near_[cn++] = &c;
       const VehSpec &s = VEH[c.kind];
       const float top = s.cy + .12f;  // shortcut: up to the bonnet; the cabin is a second box when rubble on roofs matters
       const vec3 e{s.half.x * .95f, (top - .2f) * .5f, s.half.z * .95f}, m = c.p + qrot(c.q, {0, .2f + e.y, 0});
@@ -466,6 +496,8 @@ struct BlockTown {
       const vec3 was = b.v;
       const bool moves = rubbleRead(k, &b.c.x, &b.q.x, &b.v.x, &b.w.x);
       b.still = !moves;
+      for (int i = 0; i < cn; i++)
+        if (const vec3 d = b.c - near_[i]->p; dot(d, d) < 20) felt(*near_[i], b, was, dt);
       if (!moves) continue;
       b.t += dt;
       if (b.c.y < NJ_Y - 5) { rubbleDrop(k), b.on = false; continue; }

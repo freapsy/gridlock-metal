@@ -535,7 +535,8 @@ enum Hold {
   HD_POINT,
   HD_FOLD,
   HD_LIMP, HD_LEG_L, HD_LEG_R, HD_ARM_L, HD_ARM_R,
-  HD_BRACE  // both hands on the car at NpcS::pet
+  HD_BRACE,  // both hands on the car at NpcS::pet
+  HD_TRUNK  // both hands on a wound in the belly or the ribs
 };                                                                       // DIVE: rolling out of the way, NpcS::a seconds into it. DANCE: b which dance
 enum KitBits { KT_UMBRELLA = 1, KT_DOG = 2, KT_PRAM = 4, KT_LEFT = 8 };  // LEFT: the right hand is loaded, so gestures use the left
 
@@ -557,6 +558,27 @@ struct Wardrobe {
   const Look &operator[](int i) const { return l[i & (N - 1)]; }
 };  // worn: when somebody last had it on, so that a replay finds it
 static Wardrobe gWardrobe;
+static void dropThing(Mesh o, vec3 p, quat q, float m, vec3 v) {
+  const int k = gHats.at++ % HATS;
+  for (auto &b : debris.b)
+    if (b.mesh == DEB_HAT + k) b.on = false;
+  vec3 lo{1e9f, 1e9f, 1e9f}, hi = lo * -1.f;
+  for (auto &a : o.v) lo = {std::min(lo.x, a.p.x), std::min(lo.y, a.p.y), std::min(lo.z, a.p.z)}, hi = {std::max(hi.x, a.p.x), std::max(hi.y, a.p.y), std::max(hi.z, a.p.z)};
+  gHats.m[k] = std::move(o), gHats.fresh[k] = true;
+  const vec3 h = (hi - lo) * .5f;
+  Rng &r = debris.r;
+  debris.add(DEB_HAT + k, p, q, (lo + hi) * .5f, {std::max(h.x, .012f), std::max(h.y, .012f), std::max(h.z, .012f)}, m, v * .7f + r.dir() * .3f, r.dir() * 2.5f, {1, 1, 1}, -1);
+}
+template <class I>
+static void letGo(Look &L, I &lk, int &hold, const Skel &s, float yaw, vec3 v) {  // struck by a bullet or knocked down, nobody keeps hold of what he carries
+  const quat q = qaxis({0, 1, 0}, -yaw);
+  const bool call = hold == HD_CALL || hold == HD_TEXT;
+  if (L.bag == 2 || L.bag == 3) dropThing(heldAlone(L, 0), s.j[J_HAR] - vec3{0, .08f, 0}, q, 3, v), L.bag = 0;
+  if (L.hold || call) dropThing(heldAlone(L, call ? 1 : L.hold), s.j[J_HAL], q, .15f, v);
+  if (call) hold = HD_NONE;
+  L.hold = 0;
+  lk = gWardrobe.put(L);
+}
 template <class I>
 static void dropHat(Look &L, I &lk, vec3 p, float yaw, vec3 v) {  // caps, brims and helmets fly off whoever is knocked down; hoods and beanies hold
   if (L.hatT != 2 && L.hatT != 3 && L.hatT != 4 && L.hatT != 6 && L.hatT != 7) return;
@@ -618,12 +640,12 @@ static float petSize(int id) {
 }
 
 // As in PR 5 the recorded pose drives the expression. No timers in draw(), including photo and replay.
-static Bodies::Face expressionOf(const NpcS &o, float t) {
+static Bodies::Face expressionOf(const NpcS &o, float t, const Skel *pose = nullptr) {
   Bodies::Face f;
   const float phase = (o.id & 255) * .751f;
   if (o.pose == PK_FALLEN) return f.w[Bodies::MO_DEAD] = 1, f;
   if (o.pose == PK_RAGDOLL) return f.w[o.b > .5f ? Bodies::MO_DEAD : Bodies::MO_PAIN] = o.b > .5f ? 1 : .8f, f;  // b: he is dead
-  const bool hurt = o.hold == HD_LIMP || (o.hold >= HD_LEG_L && o.hold <= HD_LEG_R) || o.hold == HD_ARM_L || o.hold == HD_ARM_R;
+  const bool hurt = o.hold == HD_LIMP || (o.hold >= HD_LEG_L && o.hold <= HD_LEG_R) || o.hold == HD_ARM_L || o.hold == HD_ARM_R || o.hold == HD_TRUNK;
   const float fear = o.pose == PK_HANDSUP || o.pose == PK_COWER ? 1 : hurt ? .25f : sat(o.react * .9f), pain = hurt ? .75f + .25f * sinf(t * 2.1f + phase) : 0;
   f.w[Bodies::MO_FEAR] = fear;
   f.w[Bodies::MO_PAIN] = pain;
@@ -638,6 +660,18 @@ static Bodies::Face expressionOf(const NpcS &o, float t) {
   f.w[Bodies::MO_TALK] = std::max(0.f, sat(o.talk * 4.f) * (.5f + .31f * sinf(t * 27.f + phase) + .18f * sinf(t * 11.f + phase)));
   f.glance = lerp(was.x, is.x, leap) * (.0014f + .0004f * fear) + .0012f * clampf(o.gaze, -1.f, 1.f);
   f.lift = lerp(was.y, is.y, leap) * .0005f;
+  if (pose && (o.pose == PK_NONE || o.pose == PK_SIT) && o.phone > .5f &&
+      (o.hold == HD_TEXT || o.hold == HD_PAPER || o.hold == HD_MAP)) {
+    // Same centre as carry(). Keep the tiny reading jumps on the surface, shared by both eyes.
+    const vec3 F = yawDir(o.yaw), U{0, 1, 0}, right{-F.z, 0, F.x};
+    const vec3 *j = pose->j;
+    const bool text = o.hold == HD_TEXT;
+    const vec3 up = text ? norm(U * .75f + F * .65f) : norm(U * .9f + F * .40f);
+    f.target = text ? j[o.kit & KT_LEFT ? J_HAL : J_HAR] + F * .05f + U * .035f + up * .020f + norm(U * .65f - F * .75f) * .0098f
+                    : (j[J_HAL] + j[J_HAR]) * .5f + F * .07f + up * (o.hold == HD_MAP ? .020f : .029f);
+    f.target += (right * f.glance + up * f.lift) * (text ? 6.f : 34.f);
+    f.focus = smooth(.5f, .95f, o.phone);
+  }
   return f;
 }
 static Skel personSkel(const NpcS &n, const Look &L, const Snap &s) {
@@ -657,6 +691,12 @@ static Skel personSkel(const NpcS &n, const Look &L, const Snap &s) {
   if (n.pose != PK_RAGDOLL && n.pose != PK_FALLEN && n.pose != PK_COWER && n.pose != PK_PUNCH && n.pose != PK_SIT && n.pose != PK_DRIVE && n.pose != PK_ENTER &&
       dot(n.p - hero.p, n.p - hero.p) < 28 * 28)
     footing(k, n.p.y, yawDir(n.yaw));
+  if (fabsf(n.push) + fabsf(n.bank) > .01f && (n.pose == PK_NONE || n.pose == PK_RUN)) {  // setting off he leans ahead of his feet, stopping he hangs back, in a bend he leans in
+    const vec3 F = yawDir(n.yaw), R_{-F.z, 0, F.x}, at = k.j[J_PELVIS];
+    const quat q = qmul(qaxis(F, n.bank * .8f), qaxis(R_, -.17f * n.push));
+    for (int i : {J_CHEST, J_NECK, J_HEAD, J_LOOK, J_SHL, J_SHR, J_ELL, J_ELR, J_HAL, J_HAR, J_PML, J_PMR}) k.j[i] = at + qrot(q, k.j[i] - at);
+    k.j[J_LOOK] = k.j[J_HEAD] + norm(lerp(norm(k.j[J_LOOK] - k.j[J_HEAD]), F, .5f)) * len(k.j[J_LOOK] - k.j[J_HEAD]);  // the eyes stay on the way
+  }
   if (n.pose == PK_RAGDOLL || n.pose == PK_FALLEN || n.pose == PK_COWER || n.pose == PK_PUNCH || n.pose == PK_HANDSUP || n.pose == PK_AIM) return k;
   const vec3 F = yawDir(n.yaw), U{0, 1, 0}, Rt{-F.z, 0, F.x};
   vec3 *j = k.j;
@@ -737,7 +777,8 @@ static Skel personSkel(const NpcS &n, const Look &L, const Snap &s) {
         const int hurt = n.hold == HD_ARM_R;
         const vec3 side = Rt * (hurt ? 1.f : -1.f);
         reach(hurt, ch + F*.20f - U*.22f - side*.04f, w, side-U, -side*.07f);
-        reach(!hurt, j[hurt ? J_SHR : J_SHL] + F*.11f - U*.11f, w, -side-U, U*.07f);
+        const vec3 sh = j[hurt ? J_SHR : J_SHL], el = j[(hurt ? J_SHR : J_SHL) + 1];
+        reach(!hurt, lerp(sh, el, .62f) + F * .075f - side * .02f, w, -side - U, side * .06f - F * .03f);  // round the upper arm, where it bleeds
         lk = norm(lk - U * (.22f*w));
         break;
       }
@@ -753,6 +794,14 @@ static Skel personSkel(const NpcS &n, const Look &L, const Snap &s) {
           j[q] += (F * .10f - U * (.035f + .068f * d) - sore * (.02f+.044f*d)) * (w * bow);
         reach(right, j[right ? J_HIPR : J_HIPL] + sore * .11f + F * .09f, w, sore - F * .4f, sore * -.07f);
         lk = norm(lk - U * .35f);
+        break;
+      }
+      case HD_TRUNK: {
+        const float side = id & 1 ? 1.f : -1.f;
+        for (int q : {J_CHEST, J_NECK, J_HEAD, J_SHL, J_SHR, J_ELL, J_ELR, J_HAL, J_HAR, J_PML, J_PMR}) j[q] += (F * .10f - U * .045f + Rt * (side * .025f)) * w;
+        const vec3 at = lerp(j[J_PELVIS], j[J_CHEST], id & 2 ? .42f : .68f) + F * (.15f * sc) + Rt * (side * .06f);
+        for (int q = 0; q < 2; q++) reach(q, at + Rt * (q ? .045f : -.045f) + U * (q ? .035f : -.02f) + F * (q ? .025f : 0.f), w, Rt * (q ? 1.f : -1.f) - U * .5f, F * -.02f + Rt * (q ? -.065f : .065f));
+        lk = norm(lk - U * (.4f * w));
         break;
       }
       case HD_BRACE: {
@@ -1202,7 +1251,7 @@ struct Life {
     bool lead = true, jog = false, fan = false, tourist = false, vendor = false, jay = false, puppet = false, mood = false;
     const Lines *lines = nullptr;  // lk: his clothes in gWardrobe. lead: of a pair, the one who picks the way. pal: who sits next to him. by: who floored him.
                                    // mood: gets up angry. lines: what he will say when it sinks in. pose: for a puppet
-    float lat = 0, t = 0, think = 0, stopT = 20, stun = 0, cool = 0, hp = 1, blood = 1, bleed = 0, cheer = 0, clap = 0, phone = 0, talk = 0, gaze = 0, hype = 0, hypeT = 0,
+    float lat = 0, t = 0, think = 0, stopT = 20, stun = 0, cool = 0, hp = 1, blood = 1, bleed = 0, cheer = 0, clap = 0, phone = 0, talk = 0, gaze = 0, push = 0, bank = 0, spWas = 0, hype = 0, hypeT = 0,
           guts = .5f, stuck = 0, limp = 0, a = 0, b = 0, face = 0, bite = 0, eyeT = 0, dread = 0, downT = 0, fuss = 0, slow = 1, petYaw = 0, petPh = 0,
           petV = 0, gy = 0;
     int wounds = 0;
@@ -2098,6 +2147,7 @@ struct Life {
     n.say = w;
     n.sayT = 1.5f + .034f * (float)strlen(w);
   }
+  void cry(const Npc &n, int kind, float vol) { noiseAt(kind, n.rag >= 0 ? rag[n.rag].p[J_HEAD] : n.p + vec3{0, 1.6f, 0}, vol, voiceOf(n.look, n.id)); }
   void shout(const Npc &n, float vol) { noiseAt(SX_SHOUT, n.p, vol, n.look.fem ? r.r(1.45f, 1.7f) : r.r(.85f, 1.05f)); }
   void look(Npc &n, vec3 at, float t) {
     n.eye = at;
@@ -2544,22 +2594,24 @@ struct Life {
     }
     if (n.mode == M_DOWN) return;
     bool sat_ = n.mode == M_SIT;
-    const bool bleedDrop = bullet && (n.blood < .7f || n.hp < .3f);
-    if (k < 2.2f && n.hp > 0 && !bleedDrop) {
-      if (sat_) unseat(n);
-      n.slide = flat(dv) * 1.1f;
-      n.stun = .42f;
-      n.react = 1;
-      speak(n, n.mode == M_FIGHT ? L_ANGRY : L_HURT, true);
-      shout(n, .3f);
-      if (n.mode != M_FIGHT) provoke(i, from);
-      return;
-    }
     Skel s = sat_                ? walkSkel(n.p, n.yaw, n.phase, 0, 0, 0, true, n.look, n.id)
              : n.mode == M_DIVE  ? clipSkel(n.p, n.yaw, CL_ROLL, n.a, n.look)
              : n.mode == M_COWER ? cowerSkel(n.p, n.yaw, n.a, n.id, gTime, n.look)
              : n.mode == M_HANDS ? clipSkel(n.p, n.yaw, CL_HANDSUP, .5f, n.look)
                                  : walkSkel(n.p, n.yaw, n.phase, n.sp, bullet ? n.react : 1, 0, false, n.look, n.id);  // shot, he starts from the pose he is seen in
+    const bool bleedDrop = bullet && (n.blood < .7f || n.hp < .3f);
+    const bool stays = k < 2.2f && n.hp > 0 && !bleedDrop;
+    if (bullet || !stays) letGo(n.look, n.lk, n.hold, s, n.yaw, n.v);
+    if (stays) {
+      if (sat_) unseat(n);
+      n.slide = flat(dv) * 1.1f;
+      n.stun = .42f;
+      n.react = 1;
+      speak(n, n.mode == M_FIGHT ? L_ANGRY : bullet ? L_AGONY : L_HURT, true);
+      cry(n, SX_HURT, bullet ? .9f : .5f);
+      if (n.mode != M_FIGHT) provoke(i, from);
+      return;
+    }
     part(i);
     if (!n.vendor) leave(n);
     int q = limp(i);
@@ -2576,8 +2628,8 @@ struct Life {
     rag[q].blood = n.blood;
     rag[q].bleed = n.bleed;
     bullet ? rag[q].pierce(at_, dv, 1 / 120.f, push) : rag[q].hit(at_, dv);
-    shout(n, .45f);
-    if (n.hp > 0) speak(n, L_HURT, true);
+    if (n.hp > 0 || at_.y < n.p.y + 1.45f) cry(n, bullet && n.hp > 0 && r.chance(.45f) ? SX_AGONY : SX_HURT, .95f);  // shot through the head he makes no sound
+    if (n.hp > 0) speak(n, bullet ? L_AGONY : L_HURT, true);
   }
   // Hit, and still standing: some have had enough of this town.
   void provoke(int i, vec3 from) {
@@ -2647,13 +2699,25 @@ struct Life {
     if (from && n.rag >= 0) rag[n.rag].start(*from, v, {0, 0, 0}, car);
     return i;
   }
+  // Shot behind the wheel: he works himself out of the open door from the pose he sits in, hands first, and goes on crawling from there.
+  int crawlOut(Vehicle &c, const Look &k, const Skel &seat, vec3 out) {
+    const int joint = c.wound;
+    const int i = eject(c.at(c.s().door), atan2f(out.z, out.x), k, &seat, c.v, c.id);
+    if (i < 0) return i;
+    takeAlong(i, c);
+    Npc &n = npc[i];
+    n.car = -1, n.limp = n.guarding = 0;
+    speak(n, L_AGONY, true), cry(n, SX_AGONY, .9f);
+    if (n.rag >= 0) rag[n.rag].leave(out, c.p.y, joint);
+    return i;
+  }
   // A driver gets out of his car by himself and stands at p. mood 0: he is angry and has a word with the player, 1: he runs for it. Returns his slot or -1.
   void takeAlong(int i, Vehicle &c) {  // whoever leaves this car takes his wounds along
     if (i >= 0 && c.wound >= 0) {
       Npc &n = npc[i];
       n.hp = std::min(n.hp, c.crew), n.blood = c.blood, n.bleed = c.bleed, n.wounds++, n.mood = false;
       if (c.wound >= J_HIPL && c.wound <= J_HIPR + 2) n.legSide = c.wound >= J_HIPR ? 1 : -1, n.limp = 24;
-      if (c.wound >= J_SHL && c.wound <= J_SHR + 2) n.armSide = c.wound >= J_SHR ? 1 : -1, n.guarding = 9;
+      if (c.wound >= J_SHL && c.wound <= J_SHR + 2) n.armSide = c.wound >= J_SHR ? 1 : -1, n.guarding = 60;
       gMine[n.id & 1023] = c.shotAt;
       if (n.rag >= 0) rag[n.rag].blood = n.blood, rag[n.rag].bleed = n.bleed, rag[n.rag].woundJ = c.wound;
     }
@@ -3068,7 +3132,7 @@ struct Life {
     for (int k = 0; k < 6; k++)
       if (gone >> k & 1 && fmodf(q.t, .62f) < dt) {
         const vec3 o = q.p[Bodies::jointOf(1 << k)];
-        fx.burst(o, norm(o - q.p[J_CHEST] + vec3{0, .15f, 0}) * (2.2f * (1 - q.t / 5)), 6, .5f, {.150f, .0035f, .0045f}, .97f, .015f, Fx::BLOOD, 9.8f, 1.1f);
+        fx.burst(o, norm(o - q.p[J_CHEST] + vec3{0, .15f, 0}) * (2.2f * (1 - q.t / 5)), 16, .5f, {.150f, .0035f, .0045f}, .97f, .0065f, Fx::BLOOD, 9.8f, 1.1f);
         fx.stain(o + r.dir() * .08f, .08f + .05f * q.t, .85f);
       }
   }
@@ -3092,13 +3156,14 @@ struct Life {
         const float lost = 1.f - n.blood;
         fx.stain(wp + r.dir() * (.02f + .03f * lost), .10f + .30f * lost, .65f + .30f * lost);
       }
-      if (q.t > q.down() + .8f && q.t > q.groanT && n.blood > .08f) {  // he moans, cries out, pleads; weaker and further apart as it ebbs away
-        q.groanT = q.t + r.r(1.5f, 2.8f) + 2.6f * (1 - n.blood);
-        const bool cry = n.blood > .6f && r.chance(.3f);
-        noiseAt(cry ? SX_SCREAM : SX_SHOUT, q.p[J_HEAD], (cry ? .34f : .30f) * (.35f + .65f * n.blood), (n.look.fem ? 1.35f : .74f) + .1f * n.blood);
-        if (r.chance(.6f)) speak(n, L_AGONY, true);
+      if (q.exitT < 0 && q.t > q.down() + .8f && q.t > q.groanT && n.blood > .08f) {  // he moans, cries out, pleads; weaker and further apart as it ebbs away
+        q.groanT = q.t + r.r(2.6f, 4.2f) + 2.6f * (1 - n.blood);
+        const bool loud = n.blood > .6f && r.chance(.3f);
+        const bool words = !loud && n.blood > .3f && r.chance(.4f);
+        cry(n, loud ? SX_AGONY : n.blood < .3f ? SX_DYING : words ? SX_PLEAD : SX_MOAN, (loud ? .95f : .75f) * (.45f + .55f * n.blood));
+        if (words) speak(n, L_AGONY, true);
       }
-      if (n.blood > .12f && q.t > q.down() + (q.legShot() ? .7f : 1.5f) && !(gBodies.severedMask(n.id) & (Bodies::SEV_ARM_L | Bodies::SEV_ARM_R))) {  // most try to drag themselves away and leave a trail
+      if (q.exitT < 0 && n.blood > .12f && q.t > q.down() + (q.legShot() ? .7f : 1.5f) && !(gBodies.severedMask(n.id) & (Bodies::SEV_ARM_L | Bodies::SEV_ARM_R))) {  // most try to drag themselves away and leave a trail
         const float was = q.crawled;
         if (q.crawl(dt * (.45f + .4f * n.blood)) && (int)(was * 14) != (int)(q.crawled * 14)) fx.stain(q.p[J_PELVIS] + r.dir() * .04f, r.r(.08f, .15f), .7f);
       }
@@ -3124,7 +3189,7 @@ struct Life {
       }
     }
     const bool lame = !out && !bleedingOut && q.shot && q.manner && q.upT < 0 && n.mode != M_PUPPET;
-    if (lame && q.t > q.down() + .7f && q.t < q.recoverAt(n.hp) + q.abed() - .5f) {
+    if (lame && q.exitT < 0 && q.t > q.down() + .7f && q.t < q.recoverAt(n.hp) + q.abed() - .5f) {
       const float was = q.crawled;
       if (q.crawl(dt) && (int)(was * 17) != (int)(q.crawled * 17)) fx.stain(q.p[J_PELVIS] + r.dir() * .03f, r.r(.055f, .095f), .55f);
     }
@@ -3828,8 +3893,13 @@ struct Life {
       else if (!turnTo)
         face = n.yaw;
       float cap = n.mode == M_FLEE || n.mode == M_FIGHT ? 9.f : 4.5f;
-      n.yaw = wrapPi(n.yaw + clampf(wrapPi(face - n.yaw) * (1 - expf(-(cap + 2.5f) * dt)), -cap * dt, cap * dt));
-    }
+      const float turn = clampf(wrapPi(face - n.yaw) * (1 - expf(-(cap + 2.5f) * dt)), -cap * dt, cap * dt);
+      n.yaw = wrapPi(n.yaw + turn);
+      const float push = clampf((n.sp - n.spWas) / dt * .35f, -1, 1), bank = clampf(n.sp * turn / dt / 9.81f, -.24f, .24f);
+      n.push = damp(n.push, push, fabsf(push) > fabsf(n.push) ? 11.f : 3.2f, dt), n.bank = damp(n.bank, bank, 6, dt);
+    } else
+      n.push = n.bank = 0;
+    n.spWas = n.sp;
 
     // ---- the finer points of his pose
     if (n.mode == M_SIT && n.pal >= 0 && n.act != AC_PAPER) m = &npc[n.pal];
@@ -3859,6 +3929,7 @@ struct Life {
       gz = wrapPi(toYaw(look_ - n.p) - n.yaw);
     else if (n.mode == M_WALK && !n.jog)
       gz = .35f * sinf(gTime * .31f + n.id) * smooth(.4f, .9f, sinf(gTime * .17f + n.id * 2.3f));
+    if (const float d_ = wrapPi(face - n.yaw); !eye && fabsf(d_) > .12f) gz = clampf(d_ * .9f, -1.1f, 1.1f);  // eyes and head turn first, the body follows
     if (fabsf(gz) > 2.0f || (n.phone > .5f && n.hold != HD_CALL && n.hold != HD_SMOKE && n.hold != HD_FOLD && n.hold != HD_POINT && n.hold != HD_TONGS)) gz = 0;
     n.gaze = damp(n.gaze, clampf(gz, -1.15f, 1.15f), 5, dt);
     return hit_;
@@ -4415,14 +4486,14 @@ struct Life {
       o.phone = n.phone;
       o.talk = n.talk;
       o.clap = n.clap;
-      o.gaze = n.gaze;
+      o.gaze = n.gaze, o.push = n.push, o.bank = n.bank;
       o.hold = (int8_t)n.hold;
       if (n.mode == M_WALK || n.mode == M_FLEE || n.mode == M_CHASE) {
         if (n.limp > 0 && n.legSide) {
           o.hold = n.legSide < 0 ? HD_LEG_L : HD_LEG_R;
           o.phone = sat(n.limp * 2);
         } else if (n.guarding > 0) {
-          o.hold = n.armSide < 0 ? HD_ARM_L : HD_ARM_R;
+          o.hold = !n.armSide ? HD_TRUNK : n.armSide < 0 ? HD_ARM_L : HD_ARM_R;
           o.phone = sat(n.guarding * 2);
         }
       }
@@ -4453,7 +4524,7 @@ struct Life {
         case M_FLEE:
         case M_CHASE:
           o.pose = PK_RUN;
-          o.b = n.mode == M_FLEE && n.limp <= 0 && !n.thief ? .85f * sat(n.t) * (n.id % 3 ? 1.f : 0.f) : 0;
+          o.b = n.mode == M_FLEE && n.limp <= 0 && n.guarding <= 0 && !n.thief ? .85f * sat(n.t) * (n.id % 3 ? 1.f : 0.f) : 0;
           if (n.limp > 0 || n.sp < 2) o.pose = PK_NONE;
           break;
         case M_COWER:
@@ -4528,7 +4599,7 @@ struct Life {
       int lod = q[k].d < (R.lite ? 4.f : R.grade > 2 ? 14.f : 8.5f) && k < (R.lite ? 3 : R.grade > 2 ? 14 : 7) ? 0 : q[k].d < 25 && k < 30 ? 1 : 2;
       Skel sk = personSkel(o, l, s);
       gBodies.who = fx.bloodOn ? o.id : -1;
-      drawPerson(b, sk, l, lod, lod ? Bodies::Face{} : expressionOf(o,s.t));
+      drawPerson(b, sk, l, lod, lod ? Bodies::Face{} : expressionOf(o,s.t,&sk));
       gBodies.who = -1;
       fx.feet(sk, len(o.p - v.eye));
       if (q[k].d < 60 && (o.hold || o.kit) && o.pose != PK_COWER) carry(b, o, l, sk, s, lod == 0);
@@ -4754,7 +4825,9 @@ struct Traffic {
   void sync(int i, float dt);
   void crashed(int i, float dt);
   bool rejoin(Agent &a);
+ public:
   void getOut(Agent &a, int mood);
+ private:
   void parked(vec3 c);
   void adopt();
   void hear(vec3 c);

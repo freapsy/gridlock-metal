@@ -688,12 +688,21 @@ float roomE(vec4 L,vec3 n){ float r=clamp(length(L.xyz),1e-4,.98),h=.5+.5*dot(L.
 // Patterns of cloth (Bodies::clothOf). uv: about a metre to the unit; base: what the garment is dyed with, which also picks the second colour and the size.
 vec3 woven(int k,vec2 uv,vec3 alb,vec3 base,vec3 shade){
   float r=h11(dot(base,vec3(91.7,37.3,11.9))+float(k)*3.1),l=lum(base),w=max(length(fwidth(uv)),1e-5); vec3 two=l>.22?base*mix(vec3(.16,.18,.26),vec3(.34,.12,.10),step(.6,r)):mix(vec3(.52,.49,.42),vec3(.46,.30,.10),step(.7,r));
-  if(k==1){ float n=mix(16.,34.,r),f=abs(fract(uv.y*n)-.5)*2.,e=w*n*2.; return shade*mix(base,two,smoothstep(.62-e,.62+e,f)*(1.-smoothstep(.5,1.2,e))+.38*smoothstep(.5,1.2,e)); }
-  if(k==2){ vec2 q=uv*mix(9.,14.,r),f=fract(q),e=vec2(w*mix(9.,14.,r))+.004; vec2 b=smoothstep(vec2(.28)-e,vec2(.28)+e,f)*(1.-smoothstep(vec2(.66)-e,vec2(.66)+e,f)),t=smoothstep(.030+e.x,.030,abs(f-.84))*.8; float tw=.88+.24*step(.5,fract((uv.x+uv.y)*420.))*(1.-smoothstep(.0008,.002,w))+.12*smoothstep(.0008,.002,w); return shade*mix(mix(base,two,(b.x+b.y)*.46),vec3(.62,.58,.48),max(t.x,t.y)*.5)*tw; }
-  if(k==3){ float n=mix(13.,21.,r); vec3 c=base; for(int i=0;i<2;i++){ vec2 q=uv*n*(i==0?1.:1.7)+float(i)*4.7,g=floor(q),d=fract(q)-.5-(h22(g+float(i)*9.)-.5)*.34; float a=atan(d.y,d.x)+h21(g)*6.3,m=length(d),pet=.27+.12*cos(a*5.),e=w*n*2.+.01,on=smoothstep(pet+e,pet-e,m)*(i==0?1.:step(.45,h21(g+3.))); vec3 f=i==0?mix(two,vec3(.62,.56,.46),step(.55,h21(g+7.))):mix(base,vec3(.05,.13,.06),.7); c=mix(c,f,on*.9); if(i==0) c=mix(c,vec3(.55,.32,.05),smoothstep(.085+e,.085-e,m)); } return shade*c; }
+  if(k==1){ float n=mix(16.,34.,r),f=abs(fract(uv.y*n)-.5)*2.,e=max(.003,fwidth(uv.y)*n*2.); return shade*mix(base,two,smoothstep(.62-e,.62+e,f)*(1.-smoothstep(.5,1.2,e))+.38*smoothstep(.5,1.2,e)); }
+  if(k==2){ vec2 q=uv*mix(9.,14.,r),f=fract(q),e=vec2(w*mix(9.,14.,r))+.004; vec2 b=smoothstep(vec2(.28)-e,vec2(.28)+e,f)*(1.-smoothstep(vec2(.66)-e,vec2(.66)+e,f)),t=smoothstep(.030+e.x,.030,abs(f-.84))*.8; return shade*mix(mix(base,two,(b.x+b.y)*.46),vec3(.62,.58,.48),max(t.x,t.y)*.5); }
+  if(k==3){ float n=mix(21.,29.,r); vec3 c=base; for(int i=0;i<2;i++){ vec2 q=uv*n*(i==0?1.:1.7)+float(i)*4.7,g=floor(q),d=fract(q)-.5-(h22(g+float(i)*9.)-.5)*.34; float a=atan(d.y,d.x)+h21(g)*6.3,m=length(d),pet=.27+.12*cos(a*5.),e=w*n*2.+.01,on=smoothstep(pet+e,pet-e,m)*(i==0?1.:step(.45,h21(g+3.))); vec3 f=i==0?mix(two,vec3(.62,.56,.46),step(.55,h21(g+7.))):mix(base,vec3(.05,.13,.06),.7); c=mix(c,f,on*.9); if(i==0) c=mix(c,vec3(.55,.32,.05),smoothstep(.085+e,.085-e,m)); } return shade*c; }
   if(k==4){ float a=ns(uv*11.)+.35*(ns(uv*31.)-.5),b=ns(uv*13.+7.)+.35*(ns(uv*37.+3.)-.5); vec3 c=mix(vec3(.13,.13,.075),vec3(.24,.21,.13),smoothstep(.50,.53,a)); c=mix(c,vec3(.062,.075,.040),smoothstep(.55,.58,b)); return shade*mix(c,vec3(.020,.020,.016),smoothstep(.66,.69,ns(uv*17.+21.)+.2*(ns(uv*41.)-.5))); }
-  if(k==5){ float f=abs(fract(uv.x*62.)-.5)*2.,e=w*124.; return alb*(1.+smoothstep(.93-e,.93+e*.3,f)*(1.-smoothstep(.3,1.,e))*mix(1.6,.35,smoothstep(.03,.3,l))); }
-  float y=ns(uv*vec2(310.,900.))-.5,s=ns(uv*vec2(1100.,260.)+3.)-.5; return alb*(1.+(y+s)*.85*(1.-smoothstep(.0007,.0022,w)))+vec3(.03)*smoothstep(.22,.36,y);
+  if(k==5){
+    // One upper-sleeve panel lies sideways in the atlas. The fine pinstripe
+    // follows the grain of each panel, with its coverage preserved at a distance.
+    float x=(uv.x>.72&&uv.y<.16?uv.y:uv.x)*mix(101.,129.,r);
+    float line_=pline(x,.030,w*114.);
+    return alb*(1.+(line_-.06)*mix(1.05,.42,smoothstep(.03,.3,l)));
+  }
+  // Dyed flecks run with the yarn. Let the mipmap integrate the shortest fibres.
+  float y=texture(uNoise,uv*vec2(.65,3.8)).b-.5,s=texture(uNoise,uv*vec2(4.5,1.3)+.27).b-.5;
+  return alb*(1.+.26*y+.18*s)+vec3(.014)*smoothstep(.20,.42,y);
+
 }
 float indoors_(vec3 p){ for(int i=0;i<int(uRoomN.x);i++){ vec3 q=(p-uRoom[i*3].xyz)*uRoom[i*3+1].xyz; if(min(min(q.x,q.y),q.z)>-.03&&max(max(q.x,q.y),q.z)<1.03) return 1.; } return 0.; }
 bool roomLight(vec3 p,vec3 n,out vec3 e){ int k=int(uRoomN.x); for(int i=0;i<k;i++){ vec4 o=uRoom[i*3]; vec3 q=(p+n*.08-o.xyz)*uRoom[i*3+1].xyz; if(min(min(q.x,q.y),q.z)<0.||max(max(q.x,q.y),q.z)>1.) continue;
@@ -898,7 +907,7 @@ vec3 lampLens(vec2 uv,vec3 N,vec3 V,bool jewel){
 void main(){
   vec3 geom=cross(dFdx(surfacePoint()),dFdy(surfacePoint())); vec3 Ng=normalize(dot(geom,geom)>1.e-22?geom:vN.xyz); vec3 V=uCam-vP; float dist=length(V); V/=dist; if(dot(Ng,V)<0.) Ng=-Ng;
   vec3 N=normalize(vN.xyz); if(dot(N,Ng)<0.) N=-N; vec3 smoothN=N;
-  int id=vId&255; float par=float((vId>>8)&255)/255.; vec3 alb=vC.rgb; float rough=vC.a, metal=0., em=float((vId>>16)&255)/255.*8.*uGain, alpha=1., spec=.04, clear=0., wrap=0.; float self=0.,cut=1.; bool worn=false; vec4 hairT=vec4(0.); vec3 emi=alb*em; vec2 uv=vUV; vec3 wet=vec3(0.),film=vec3(0.);
+  int id=vId&255; float par=float((vId>>8)&255)/255.; vec3 alb=vC.rgb; float rough=vC.a, metal=0., em=float((vId>>16)&255)/255.*8.*uGain, alpha=1., spec=.04, clear=0., wrap=0.; float heldSteel=0.,self=0.,cut=1.; bool worn=false; vec4 hairT=vec4(0.); vec3 emi=alb*em; vec2 uv=vUV; vec3 wet=vec3(0.),film=vec3(0.);
   vec2 f2=max(abs(dFdx(uv)),abs(dFdy(uv)))+1e-6, fp=max(abs(dFdx(vP.xz)),abs(dFdy(vP.xz))); float fw=max(f2.x,f2.y), fg=max(fp.x,fp.y);     // pixel footprint in uv and on the ground
   float close=1.-smoothstep(.008,.05,fw);
 
@@ -1356,17 +1365,65 @@ void main(){
       rough=mix(.54,f.b,in_); spec=.042; alb*=1.+(f.a-.5)*4.6*in_; rough=clamp(rough-.08+(f.a-.5)*-.9*in_,.2,1.);
       if(hi&&own>.1){ vec2 lo=textureLod(uFine,vec3(fu,fl),4.).rg*2.-1.; N=relief(N,fu,(lo*6.5+(f.rg*2.-1.-lo)*.30)*in_); rough=max(rough+.12,.56)+(ns(uv*61.)-.5)*.10; alb*=1.+(ns(uv*23.)-.5)*.16; alb.r*=1.+(ns(uv*37.+5.)-.5)*.10; }      // seen this close, sinews and veins stand out and the fine net of the skin steps back; the coarse steps of the picture hold only the former
       else if(hi) N=relief(N,fu,(f.rg*2.-1.)*in_*2.8);
-      if(head&&own>.012&&own<.1){          // a beard: 8 round the mouth, 14 three days old, 22 full (Bodies::draw). The face lies on its side in the picture, the mouth at (.390,.4925)
-        float dv=abs(uv.y-.4925), ed=(ns(uv*47.)-.5)*.014+(texture(uNoise,uv*9.).b-.5)*.010, u_=uv.x+ed, lip=length(vec2((uv.x-.390)/.0215,dv/.031));
-        float jaw=smoothstep(-.016,.014,u_-.378+.052*smoothstep(.10,.19,dv))*(1.-smoothstep(.185,.205,dv+ed))*(1.-smoothstep(.452,.485,u_+dv*.25)), stache=smoothstep(.351,.361,u_)*(1.-smoothstep(.375,.390,u_))*(1.-smoothstep(.036,.050,dv+ed));
-        if(own<.045) jaw*=1.-smoothstep(.040,.058,dv+ed);
-        float zone=max(jaw,stache)*smoothstep(.96,1.14,lip), grow=texture(uNoise,uv*vec2(13.,29.)).b, deep=own<.045?.66:own<.07?.50:.86;
-        zone*=1.-.45*exp(-pow(length(vec2((uv.x-.418)/.007,(dv-.017)/.010)),2.));      // bare beside the chin tuft
-        float k_=zone*deep*mix(.80,.42+1.05*smoothstep(.30,.68,grow),nr);
-        // From close by it is single hairs, a millimetre apart and lying downwards, over skin that is only a little darker; they melt into one tone before they get smaller than a pixel.
-        float fp=max(length(dFdx(uv)),length(dFdy(uv))),hairs=0.;
-        for(int k=0;k<2;k++){ vec2 q=uv*vec2(430.,760.)+vec2(float(k)*17.3,uv.x*(float(k)*170.-85.)+3.*ns(uv*60.)),g=floor(q),o=h22(g+float(k)*7.)*.7+.15,d=(fract(q)-o)*vec2(.62-.25*o.y,1.25); hairs=max(hairs,smoothstep(.30,.10,length(d))*step(h21(g+5.),.10+k_*.8)*(.45+.55*o.x)); }
-        float one=nr*(1.-smoothstep(.0009,.0024,fp)),bed=mix(k_,k_*.46,one); alb=mix(alb,vec3(.040,.034,.030)+alb*.12,clamp(bed,0.,.94)); alb=mix(alb,vec3(.026,.020,.016),hairs*one*smoothstep(.04,.30,k_)*.80); rough=mix(rough,.74,zone*.7);
+      if(head&&own>.012&&own<.1){          // a beard: 5..10 round the mouth, 12..17 stubble, 19..24 full (Bodies::draw).
+        // Same contours as Bodies::whiskers, including the bare patches beside the tuft below the lip.
+        float u_=uv.x,dv=abs(uv.y-.4925),wing=smoothstep(.006,.045,dv),lip=length(vec2((u_-.390)/.0225,dv/.032));
+        float stache=smoothstep(.351,.360,u_-.009*wing)*(1.-smoothstep(.367,.379,u_-.016*wing))*
+                     (1.-smoothstep(.031,.047,dv))*(.48+.52*smoothstep(.001,.009,dv));
+        float edge=.395-.021*smoothstep(.015,.046,dv)+.007*smoothstep(.044,.075,dv)-.074*smoothstep(.073,.183,dv);
+        float jaw=smoothstep(-.011,.036,u_-edge)*(1.-smoothstep(.168,.198,dv))*(1.-smoothstep(.447,.487,u_+dv*.24));
+        jaw*=1.-.62*smoothstep(.005,.017,dv)*(1.-smoothstep(.019,.032,dv))*(1.-smoothstep(.415,.428,u_));
+        if(own<.045) jaw*=1.-smoothstep(.035,.056,dv+.008*smoothstep(.420,.460,u_));
+        float seed_=float(who)*3.7+vC.r*41.;
+        vec2 growth=texture(uNoise,uv*vec2(9.,13.)+seed_).rg-.5;
+        float zone=max(jaw,stache)*smoothstep(1.,1.20,lip),density=zone*(1.+.84*growth.x);
+        // A short shaft and a softer follicle. Fade to their average shade as they get smaller than a pixel.
+        float one=nr*(1.-smoothstep(.00055,.00185,fw)),hairs=0.;
+        if(one>0.&&zone>0.){
+          float aa=clamp(fw*205.,.025,.28),flow=sign(uv.y-.4925)*mix(-.20,.85,stache)+.54*growth.y;
+          for(int k=0;k<2;k++){
+            vec2 q=uv*(k==0?vec2(402.,465.):vec2(475.,413.))+seed_+float(k)*17.3;
+            vec2 cell=floor(q),o=h22(cell),delta=fract(q)-.5-(o-.5)*vec2(.37,.49);
+            vec2 dir=normalize(vec2(1.,flow+.68*(h21(cell+8.)-.5)));
+            float span=.13+.09*o.y,t=clamp(dot(delta,dir),-span,span),rad=.076-.029*t/span;
+            float shaft=1.-smoothstep(rad-aa,rad+aa,length(delta-dir*t));
+            float root=1.-smoothstep(.015,.16+aa,length(delta+dir*span));
+            float ink=max(shaft,.55*root)*(.66+.30*o.x)*min(1.,.15/aa);
+            hairs=max(hairs,ink*step(h21(cell+5.),.09+.80*density));
+          }
+          hairs*=one*smoothstep(0.,.29,density);
+        }
+        bool short_=own>.045&&own<.07;
+        float shade=floor(own*255.+.5)-(own<.045?5.:short_?12.:19.);
+        vec3 dye=shade<3.5?vec3(.003,.002,.0016)+shade*vec3(.018,.009,.0045):vec3(.052,.047,.042)*(shade-3.);
+        float bed=clamp(density*(short_?mix(.38,.23,one):mix(.68,.48,one)),0.,.86);
+        alb=mix(alb,alb*vec3(.10,.14,.19)+vec3(.018,.016,.014)+dye*.55,bed);
+        alb=mix(alb,dye,hairs);
+        rough=mix(rough,.72,zone*.57); spec*=1.-.30*zone-.24*hairs;
+        // As the ribbons thin out, keep the same hair colour and direction on the skin.
+        if(!short_&&dist>2.2){
+          float upper=(1.-smoothstep(.373,.396,u_))*(1.-smoothstep(.035,.056,dv));
+          float across=dv+(u_-.375)*mix(.19,-.54,upper)+.002*growth.y;
+          vec2 streak=texture(uNoise,vec2(u_*13.,across*82.)+seed_).rg-.5;
+          // Retain a soft transition on the cheek, even when the last strands are too small to see.
+          float coat=smoothstep(2.20,3.34,dist)*smoothstep(.0,.92,zone*(1.-.13*upper+.32*growth.x+.47*streak.x));
+          alb=mix(alb,dye*(1.+1.7*streak.y)+vec3(.001),coat*(.97-.07*one));
+          // A telephoto lens can still resolve the shafts after the last ribbon is gone.
+          float fiber=0.;
+          if(one>0.&&coat>0.){
+            float aa=clamp(fw*230.,.04,.30);
+            for(int k=0;k<2;k++){
+              vec2 q=vec2(u_*112.,across*537.)+seed_+float(k)*vec2(.43,.58);
+              vec2 o=h22(floor(q)+float(k)*7.5),p=fract(q)-.5;
+              float lateral=p.y+(o.y-.5)*.49+p.x*(o.x-.5)*.52;
+              float shaft=(1.-smoothstep(.085-aa,.085+aa,abs(lateral)))*(1.-smoothstep(.13,.49,abs(p.x)));
+              fiber=max(fiber,shaft*(.66+.34*o.x));
+            }
+          }
+          alb*=1.-coat*(.34*hairs+.69*one*fiber);
+          rough=mix(rough,.78,.72*coat);
+          spec*=1.-.92*coat;
+        }
       }
       if(head&&hi){                        // the hair thins out over a finger's breadth of short stubble instead of ending like a cap; blood shows unevenly under the skin, and some of it shines more
         float dv=abs(uv.y-.4925),edge_=.222+.105*smoothstep(.075,.185,dv)+(ns(uv*41.)-.5)*.012,st_=texture(uNoise,uv*vec2(17.,31.)).b,cov=smoothstep(edge_+.022+.012*(st_-.5),edge_-.040,uv.x)*(1.-smoothstep(.215,.235,dv)*step(.27,uv.x));
@@ -1399,33 +1456,71 @@ void main(){
       }
       emi=(alb*vec3(1.,.84,.77)*.043+sqrt(max(alb,vec3(0.)))*vec3(.068,.082,.107)*edge)*nr*uPal[16].w*lift;
     }
-    else if(sl==6){                       // shaded sclera and a small reflection of the bright sky
-      // Two iris centres in the EYE rectangle packed by tools/people.py.
-      // Keep the reflection inside the moving lid, fading to the original map at distance.
-      bool brown_=rough>.14; rough=.21; spec=.024; alb*=vec3(.90,.89,.88);
+    else if(sl==6){                       // eyes: keep the original atlas for distant faces
+      bool brown_=rough>.14; rough=.21; spec=.022; alb*=vec3(.90,.89,.88);
       if(hi && nr>0.){
+        // The two islands in people.py's EYE rectangle both run from nose to temple, then down.
         vec2 e=(uv-vec2(.53,.88))/.12;
-        vec2 pos=(e-(e.x>e.y?vec2(.701,.300):vec2(.295,.707)))*8.55;
-        float rad=length(pos), pix=clamp(length(fwidth(pos)),.016,.9);
-        float iris=(1.-smoothstep(.76,1.,rad))*smoothstep(.345,.52,rad);
-        float lid=smoothstep(-.85,.32,pos.y);
-        float sharp=nr*(1.-smoothstep(.14,.55,pix));
-        float spoke=ns(normalize(pos+vec2(.001,.002))*vec2(.11,.14))-.5;
+        float side_=e.x>e.y?-1.:1.;
+        vec2 pos=(e-(side_<0.?vec2(.702,.314):vec2(.294,.717)))*8.55;
+        vec2 ax=dFdx(pos),ay=dFdy(pos);
+        float pix=clamp(max(length(ax),length(ay)),.012,.9),aa=.022+.52*pix;
+        float sharp=nr*(1.-smoothstep(.20,.58,pix));
+        // Tangent in the direction of the temple. The iris lies behind the curved clear surface.
+        vec3 T=(dFdx(surfacePoint())*ay.y-dFdy(surfacePoint())*ax.y)*sign(ax.x*ay.y-ax.y*ay.x);
+        T-=N*dot(N,T); T*=inversesqrt(max(dot(T,T),1.e-24));
+        vec3 B=cross(N,T)*side_;
+        vec2 view_=vec2(dot(V,T),dot(V,B))+max(dot(V,N),0.)*(pos*vec2(.48,.54)+vec2(.05,.13));
+        float dome=max(1.-dot(pos,pos)*1.24,0.);
+        vec2 q=pos-view_*(.24*dome);
+        float rad=length(q),pupil=.302+.115*uNight;
         float seed=h11(float((vId>>8)&255)*13.71+7.);
-        vec3 hue=brown_?vec3(.050,.028,.015):mix(vec3(.050,.026,.014),vec3(.031,.064,.071),smoothstep(.72,.97,seed));
-        alb=mix(alb,(lum(alb)*1.45+.03)*vec3(1.,.965,.93),smoothstep(.94,1.06,rad)*sharp*.8); alb*=min(1.,.20/max(lum(alb),.01));      // the white is white, whatever skin surrounds it, but no lamp
-        alb=mix(alb,hue*(.95+.75*lid+spoke*.80),iris*sharp);
-        alb*=mix(1.,(.62+.38*lid)*mix(1.,.42,smoothstep(.62,1.12,pos.y)),sharp);      // both lids and their lashes shade the ball
-        vec2 lightPos=pos-vec2(.275,-.28);
-        float flash=(1.-smoothstep(.066,.135+.38*pix,length(lightPos)));
-        float band=exp(-19.*(pos.y+.25)*(pos.y+.25)-2.*pos.x*pos.x);
-        emi=vec3(.81,.91,1.)*(flash*.71+band*.022)*sharp*mix(.96,.24,uNight);
-        emi+=vec3(1.,.86,.66)*(flash*.16*sharp*uNight);      // a street lamp in the eye
+        // Radial fibres, a warmer broken collar around the pupil and a soft dark limbus.
+        vec2 fibre=texture(uNoise,q/max(rad,.16)*(.81+.09*rad)+seed+.23*side_).rg-.5;
+        vec3 hue=mix(vec3(.080,.044,.024),vec3(.067,.093,.092),brown_?0.:smoothstep(.72,.97,seed));
+        float collar=1.-smoothstep(.05,.26,rad-pupil+fibre.y*.19);
+        vec3 iris=mix(hue,vec3(.107,.067,.034),.64*collar)*(.96+1.30*fibre.x+.20*q.y);
+        iris*=1.-.71*smoothstep(.65-aa,.85+aa,rad+.050*fibre.y);
+        iris*=smoothstep(pupil-aa,pupil+aa,rad);
+        float corner=smoothstep(1.,1.72,abs(pos.x)+.16*fibre.y);
+        vec3 white_=mix(vec3(.236,.225,.210),vec3(.154,.101,.091),corner)*(1.+.11*fibre.y);
+        float x2=pos.x*pos.x;
+        float upper=smoothstep(-.54,.18,pos.y-.135*x2),lower=smoothstep(.29,.80,pos.y+.076*x2);
+        float shade_=(.35+.65*upper)*(1.-.37*lower);
+        alb=mix(alb,mix(iris,white_,smoothstep(.875-aa,.93+aa,rad))*shade_,sharp);
+        // The same patch of sky in both eyes. Broaden sub-pixel glints without adding light.
+        vec2 gl=pos-.48*view_-vec2(.245*side_,-.16);
+        float area=.0045+.23*pix*pix,flash=exp(-dot(gl,gl*vec2(.80,1.25))/area)*(.0045/area);
+        float sheen=exp(-38.*gl.y*gl.y-3.5*gl.x*gl.x);
+        vec3 light_=mix(uPal[8].rgb,vec3(lum(uPal[8].rgb)),.58)*1.09+uPal[17].rgb*(.92*uNight);
+        emi=light_*(flash+.031*sheen)*sharp*(.48+.52*upper);
+        rough=mix(rough,.145,sharp*dome); self=.38*sharp;
+        wrap=.16*sharp; cut*=1.-sharp*(.21+.28*(1.-upper));  // direct light is softened by the lash line
       }
-      emi+=alb*vec3(1.,.90,.80)*(.17*uNight*smoothstep(26.,9.,distance(vP,uCam)));      // the city's glow, as on the skin around it
+      emi+=alb*vec3(1.,.90,.80)*(.26*uNight*smoothstep(26.,9.,distance(vP,uCam)));      // the city's glow, as on the skin around it
     }
     else if(sl==10){ float l=float((vId>>8)&255); vec4 c=FINE(uv,l),r=FINE(uv,l+1.); alb=lin(c.rgb)*mix(1.,r.a,.6); metal=c.a; rough=clamp(r.b,.14,1.); if(hi) N=relief(N,uv,r.rg*2.-1.);
-      if(hi&&max(uv.x,uv.y)<.5&&alb.r>alb.g*3.2&&alb.r>.06){      // the hydrant's red paint has come off down to primer and rust, first where it is knocked and where water stands (vorbild/ecke.metal)
+      // Pairs in guns.bin (tools/guns.py). Layer 21 also contains the bat.
+      // Keep marks in the material UVs, so none slide as the player turns.
+      if(hi && (l==17. || l==19. || l==23. || l==25.) && self>.001){
+        float nearEye=self/.60, steel=smoothstep(.12,.83,metal);
+        float rubbed=smoothstep(.12,.31,lum(alb))*(1.-smoothstep(.42,.72,rough))*steel;
+        float finish=steel*(1.-rubbed);
+        vec2 grain=texture(uNoise,uv*vec2(.65,8.5)).rb-.5;
+        vec2 oil=texture(uNoise,uv*.17).rg-.5;
+        float brush=(grain.x*.085+grain.y*.04)*steel;
+        float pocket=1.-r.a;
+        float polish=rubbed*.07+oil.x*.085+brush;
+        vec3 blue=vec3(.645,.70,.765);
+        vec3 base=alb*mix(vec3(.94),blue,finish)*(1.-.32*pocket);
+        base=mix(base,vec3(.34,.335,.325),.19*rubbed);
+        alb=mix(alb,base,nearEye);
+        float matte=mix(.48,.395,steel)-.055*rubbed;
+        float grit=max(matte,mix(rough,.445,.40*finish)+.085*pocket-polish);
+        rough=mix(rough,min(grit,.95),nearEye);
+        heldSteel=nearEye*steel; self*=.91+.26*finish;
+      }
+      if(hi&&l==47.&&max(uv.x,uv.y)<.5&&alb.r>alb.g*3.2&&alb.r>.06){      // the hydrant's red paint has come off down to primer and rust, first where it is knocked and where water stands (vorbild/ecke.metal)
         vec2 q=vec2(vP.x*.8+vP.z*.6,vP.y); float n=ns(q*1.9)*.55+ns(q*5.7+3.)*.3+texture(uNoise,q*3.1).b*.15,low=smoothstep(.30,.0,vP.y-.15)*.10,chip=smoothstep(.585,.60,n+low),rim=smoothstep(.560,.585,n+low)-chip;
         alb*=vec3(1.05,.42,.36)*(.62+.5*ns(q*.9+7.)); alb=mix(alb,alb*1.5+.02,rim*.7); alb=mix(alb,mix(vec3(.16,.062,.024),vec3(.050,.028,.020),ns(q*9.)),chip); alb=mix(alb,vec3(.13,.052,.022),.45*smoothstep(.55,.75,ns(vec2(q.x*4.,q.y*.45)))*smoothstep(.9,.3,vP.y)); rough=mix(max(rough,.42)+.08,.88,chip); metal*=.2; metal*=1.-chip; N=bump(N,chip,-.0010*nr);
       } }      // weapons and things in the street
@@ -1438,37 +1533,91 @@ void main(){
       else { alb*=.84+.30*w; alb=mix(alb,alb*1.7+.012,bare*.55); rough=clamp(vC.a+(g-.5)*.18-bare*.10,.2,1.); if(hi) N=bump(N,g,.00009); }
     }
     else if(sl>10){ float g=texture(uNoise,uv*.9).b,sc=smoothstep(.62,.80,texture(uNoise,uv*vec2(.035,1.3)+.3).r),w=ns(uv*.11); metal=sl==11?.9:0.; alb=vC.rgb*(.80+.4*w); alb=mix(alb,vec3(.34,.33,.32),sc*(sl==11?.30:.06)*(.3+w)); rough=clamp(vC.a+(g-.5)*.22+(w-.5)*.25-sc*.12,.18,1.); if(hi) N=bump(N,sl==11?g*.12+sc*.2:g,sl==11?.0004:.0003); }      // steel and plastic of the weapon without a picture
-    else if(sl==3&&((vId>>8)&255)<10){ rough=.20; spec=.045; alb*=.42; }      // teeth and tongue lie in the shade of the lips
+    else if(sl==3&&((vId>>8)&255)<10){
+      // These vertices share the shoe slot. The far end of the mouth strip in people.py holds enamel.
+      // Sample it without the shoe dye. The lips shade it from the sky and most of the sun.
+      bool enamel_=uv.x>.85;
+      alb=enamel_?desat(t.rgb,.46)*1.47:t.rgb*.86;
+      rough=enamel_?.50:.56; spec=enamel_?.017:.014;
+      wrap=.40; cut=enamel_?.24:.08; self=.82;
+      if(enamel_){
+        // The narrow opening lets in some indirect city light at night, as on the eyes.
+        float open_=smoothstep(.0,.84,dot(N,V));
+        emi=alb*vec3(.039,.032,.027)*uNight*nr*(.46+.54*open_);
+        N=normalize(mix(N,V,.22));
+      }
+    }
     else if(sl==3){ rough=.5; if(hi) N=bump(N,t.a,.0016*nr); }
     else if(sl==4||sl==7){ id=11; wrap=.30; rough=.72; spec=.02; float st=texture(uNoise,uv*vec2(9.,9.)).b-.5; vec3 h=vec3(0.,-1.,0.)+N*N.y+vec3(st,0.,-st)*.5; h-=N*dot(h,N); hairT=vec4(normalize(h+vec3(0.,1e-5,0.)),(sl==4?1.:.25)*nr*smoothstep(.0,.35,1.-abs(N.y))*(.55+.9*(st+.5))); alb*=.80+.4*ns(vec2(uv.x*190.,uv.y*5.)); }      // hair: which way the strands run
     else {
-      id=11; worn=true; wrap=.42; rough=.89; spec=.027;
-      if(cloth>0) alb=woven(cloth,uv,alb,vC.rgb,textureLod(uPeople,vec3(uv,float((vId>>8)&255)),cloth==2||cloth==3?5.:1.).rgb*2.);
-      alb*=.94+.12*ns(uv*9.);
+      id=11; worn=true;
+      int cut_=((vId>>8)&255)-10;       // tools/people.py ALLS, in the same order as Bodies::SU_TEE ...
+      // A folded sleeve can turn a narrow triangle past its vertex normals.
+      // Keep the outside of the closed tube lit consistently across that edge.
+      if(sl==1&&cut_==6&&vC.a>.05&&vC.a<.39&&dot(vN.xyz,N)<0.){ N=-N; smoothN=N; }
+      bool knit=sl==1&&(cut_<=2||cut_==8||cut_==9||cut_==11);
+      wrap=knit?.405:.36; rough=knit?.936:.918; spec=knit?.024:.028;
+      if(cloth>0){
+        vec3 printUV=vec3(uv,float(cut_+10));
+        vec2 patternUV=uv;
+        if(cloth==1) patternUV.y=vC.a*(.77*.57);
+        vec3 pattern=woven(cloth,patternUV,alb,vC.rgb,textureLod(uPeople,printUV,cloth==2||cloth==3?5.:1.).rgb*2.);
+        alb=cloth<=4?desat(pattern,.86)*.89:pattern;
+      }
+      alb*=.925+.15*ns(uv*9.);
       if(hi){
-        float weave=(sin(uv.x*5600.+uv.y*2300.)*.6+sin(uv.x*5600.)*sin(uv.y*5400.)*.4)*(1.-smoothstep(.00018,.00055,length(fwidth(uv))));      // threads of a millimetre
-        float su=float((vId>>8)&255)-5.; vec4 f=FINE(uv,su); if(su<5.||su>16.) f=vec4(.5,.5,.5,1.);
-        N=relief(N,uv,(f.rg*2.-1.)*1.25); alb*=mix(1.,f.a,.55);      // folds and seams out of the normal map of the suit
-        alb*=1.+.066*weave;
-        float nap=texture(uNoise,uv*21.).b*.6+texture(uNoise,uv*47.+.3).b*.4,wear_=ns(uv*4.3+1.7),seam_=smoothstep(.10,.34,length(f.rg*2.-1.));      // washed often: paler in patches and along the seams, with a nap that catches the light
-        { float pale=1.-.65*smoothstep(.15,.50,lum(alb)); alb*=mix(1.,(1.-.10*pale+.20*pale*nap)*(.88+.24*wear_),nr); nap*=pale; } alb=mix(alb,vec3(lum(alb))*1.35+.012,(.22*seam_+.10*wear_)*nr); N=bump(N,nap*nr,.00014);
-        // Cloth hangs in soft ridges that run aslant and die out: broad ones a hand apart, finer ones between them. Those at the joints come with the bend.
-        vec2 q=uv+vec2(sin(uv.y*31.+2.*sin(uv.x*17.)),sin(uv.x*27.+1.6*sin(uv.y*13.)))*.012;      // sums of waves, not the noise picture: its texels show in the slope
-        float l1=smoothstep(-.12,.7,sin(q.x*15.+1.9*sin(q.y*8.+1.))*sin(q.y*12.+1.7*sin(q.x*7.))),l2=smoothstep(-.12,.7,sin(q.x*13.+2.6+1.9*sin(q.y*9.))*sin(q.y*16.+4.+1.3*sin(q.x*11.)));
-        float w1=.5+.5*sin(q.x*46.+q.y*88.+1.9*sin(q.x*23.+q.y*9.)),w2=.5+.5*sin(q.x*71.-q.y*94.+1.7*sin(q.y*29.-q.x*8.));
-        float ridge=w1*w1*w1*l1+.8*w2*w2*w2*l2;
-        N=bump(N,ridge,.0046*nr); alb*=mix(1.,.93+.09*min(ridge,1.),nr);      // more than this and each fold is a black stroke in the sun
-        // Worn cotton keeps a few thin sharp creases between the soft folds, their crests rubbed pale. Waves again, for the same reason.
-        float c1_=1.-abs(sin(q.x*61.+q.y*37.+2.3*sin(q.y*41.-q.x*13.)+1.3*sin(q.x*83.))),c2_=1.-abs(sin(q.x*47.-q.y*79.+2.1*sin(q.x*53.+q.y*17.)+1.1*sin(q.y*97.)));
-        float m1_=smoothstep(.25,.9,sin(q.x*31.+1.7*sin(q.y*23.))*sin(q.y*37.+1.3*sin(q.x*19.))),m2_=smoothstep(.25,.9,sin(q.x*27.+2.+1.5*sin(q.y*33.))*sin(q.y*29.+4.+1.6*sin(q.x*25.)));
-        c1_*=c1_; c2_*=c2_; float crease=c1_*c1_*m1_+c2_*c2_*m2_; N=bump(N,crease,.0006*nr); alb*=1.+.05*crease*nr;
-        if(vN.w>.02){      // across the limb, a finger apart, running into one another
-          float s=vC.a*1.1,wo=1.5*sin(uv.x*37.+uv.y*19.)+.9*sin(uv.y*53.-uv.x*61.+1.),g1=.5+.5*sin(s*178.+wo),g2=.5+.5*sin(s*131.-wo*1.25+2.),pick=.5+.5*sin(uv.x*29.-uv.y*31.+s*20.),g=mix(g1*g1,g2*g2,pick),q=smoothstep(.02,.55,vN.w)*nr;
-          N=bump(N,g,.016*q); alb*=1.-.62*q*(1.-g)*(1.-g);
+        vec4 f=FINE(uv,float(cut_+5)); if(cut_<0||cut_>11) f=vec4(.5,.5,.5,1.);
+        vec2 tilt=f.rg*2.-1.;
+        // The baked folds carry most of the shape. Limit the steepest slopes where the
+        // normal map was reconstructed from a dark painted seam.
+        N=relief(N,uv,tilt*(1.36*inversesqrt(1.+3.7*dot(tilt,tilt))));
+        float high_=cut_==1?0.:clamp(t.a-.5,-.4,.4),wear_=ns(uv*4.3+1.7)-.5;
+        alb*=mix(1.,f.a,.63)*(1.+(.16*high_+.18*wear_)*nr);
+        // Median UV units per metre on each cut. Keep the yarn and the folds similar
+        // in size across jackets, trousers and tees. The weave fades with its pixel footprint.
+        float scale_=cut_>=8?(sl==2?.68:.79):cut_>=4?.46:.57;
+        vec2 q=uv/scale_;
+        float px_=max(length(dFdx(q)),length(dFdy(q))), yarn=1.-smoothstep(.00024,.00069,px_);
+        float nap=texture(uNoise,q*vec2(2.4,6.1)).b-.5;
+        float weave=sin(dot(q,knit?vec2(5120.,0.):vec2(2980.,3590.))+nap*1.6);
+        rough+=.038*nap+.017*weave*yarn-.033*high_;
+        alb*=1.+(.11*nap+.046*weave*yarn)*nr;
+        // A broad hanging fold tapers to a pinched hollow on one side. A shorter
+        // set crosses it where the garment bunches at a joint or over the belt.
+        float phase=dot(vC.rgb,vec3(9.,13.,5.))+float(cut_)*1.7;
+        float drift=sin(dot(q,vec2(9.,13.))+phase), turn_=sin(dot(q,vec2(17.,-7.))-phase);
+        float fall=dot(q,vec2(46.,14.))+phase+1.4*drift+.8*turn_;
+        float tuck=dot(q,vec2(-26.,78.))+2.1*turn_+sin(q.y*32.+phase);
+        float load_=smoothstep(.012,.43,vN.w), hang=smoothstep(-.4,.95,sin(q.y*14.+1.6*turn_)-.48*drift);
+        float lip=.5+.5*sin(fall), groove=.5+.5*sin(fall-1.42);
+        float hollow=groove*groove*groove*groove*hang, roll=lip*lip*hang;
+        float pinch=.5+.5*sin(tuck), valley=pinch*pinch*pinch*(.26*smoothstep(-.1,.85,drift)+load_);
+        // Compressed cloth has shorter folds across the sleeve, strongest in the elbow.
+        float down=cloth==1?max(0.,vC.a*.77-.17):vC.a*1.1;
+        float kink=sin(dot(q,vec2(29.,14.))+phase)+.58*sin(dot(q,vec2(49.,-21.)));
+        float gather_=.5+.5*sin(down*141.+kink*1.35);
+        float trough=gather_*gather_*gather_*load_*smoothstep(.055,.15,down);
+        float drape=(roll*.0058-hollow*.0024)*(knit?1.:.79)-valley*.0043-trough*.0041;
+        alb*=1.+nr*(.032*roll-.104*hollow-.16*valley-.12*vN.w-.20*trough);
+        // A grazing triangle can have an extreme height gradient. Keep some of the original normal.
+        N=normalize(mix(N,bump(N,drape,1.65*nr),.58));
+        alb=mix(alb,vec3(lum(alb))*1.13+.012,nr*.15*smoothstep(.09,.4,length(tilt)));
+        // Trace the bottom edges of the front and back jersey panels in the atlas.
+        // Leave the shaped pieces to their baked seams. A UV split alone need not be a seam.
+        if(sl==1&&(cut_==0||cut_==2)){
+          bool front_=uv.x>.38;
+          float x=uv.x-(front_?.56:.175);
+          float bottom=cut_==0?(front_?.3716+min(.008,.53*x*x):.380-.19*x*x)
+                               :(front_?.4017+.10*x*x:.404-.57*x*x);
+          float mm=(bottom-uv.y)*1754., seam=nr*(1.-smoothstep(.0012,.0042,px_))*(1.-step(.71,uv.x));
+          float hem=smoothstep(.0,2.4,mm)*(1.-smoothstep(3.,9.,mm));
+          float groove_=1.-smoothstep(.3,1.65,abs(mm-8.));
+          float stitch=(1.-smoothstep(.12,.65,abs(mm-8.)))*(.5+.5*sin(q.x*1750.));
+          alb*=1.+seam*(.052*hem-.135*groove_+.19*stitch*(1.-smoothstep(.00055,.0015,px_)));
+          N=normalize(mix(N,bump(N,hem*.00051-groove_*.00020,1.7*seam),.42));
         }
-        rough+=.044*weave;
-        float px_=length(fwidth(uv)),see_=1.-smoothstep(.0005,.0013,px_);      // the diagonal ribs of twill, 2 mm apart, with thicker and thinner yarns: what one still sees from across a table
-        if(see_>.01&&cloth==0){ float yarn=texture(uNoise,uv*vec2(13.,31.)).b,rib=.5+.5*sin((uv.x+uv.y*1.35)*1900.+yarn*3.4); N=bump(N,rib*(.4+.8*yarn)*see_,.00013); alb*=1.+((rib-.5)*(.05+.16*yarn)+(yarn-.5)*.16)*see_; }
+        N=normalize(mix(N,bump(N,nap+weave*.31,.00016*yarn),.48));
+        uv=q*.85;       // same physical scale for the final woven grain
       }
     }      // folds and seams of the cloth
     alb+=vec3(.020,.019,.018)*smoothstep(.07,.0,lum(alb));      // no cloth, hair or skin is blacker than this
@@ -1510,14 +1659,15 @@ void main(){
 #ifdef P_BASE
 #undef SKIN_OFF
 #undef SKIN_WIDE
-#define SKIN_WIDE ,(id==18?(dist<1.2?2.1:5.2):id==11&&worn?3.4:1.)      // light creeps under the skin into the edge of a shadow
+#define SKIN_WIDE ,(faceSkin_?mix(2.1,5.2,smoothstep(.90,1.55,dist)):id==18?(dist<1.2?2.1:5.2):id==11&&worn?3.4:1.)      // soften the shadow continuously as a face moves away
 #define SKIN_OFF +(id==18?smoothN*.022:id==11&&worn?smoothN*.020:vec3(0.))      // a face does not cut its own cheek with the steps of the shadow map
   if(id==17&&hi&&uWet>.05&&dist>1.25&&dist<10.&&Ng.y>-.25){      // crisp 3D spherical raindrops with dark refracted contact rim on wet car paint (from nachtregen.metal v4)
     vec3 ab=abs(Ng); bool sideBead=ab.y<.58; vec2 q=(ab.y>.55?vB.xz:(ab.x>.55?vB.zy:vB.xy))*(sideBead?vec2(38.,30.):vec2(36.,36.)),g=floor(q),o=h22(g)*.48+.26;
     vec2 d=fract(q)-o,ds=sideBead?vec2(d.x,d.y*.78):d; float r=.11+.13*h21(g+3.),l=length(ds),on=step(.54,h21(g+9.))*uWet*(1.-smoothstep(4.5,10.,dist))*smoothstep(-.25,.12,Ng.y);
     if(l<r&&on>.01){ float u_=l/r,dome=sqrt(max(1.-u_*u_,.06)); vec3 t1=normalize(cross(Ng,ab.y>.9?vec3(1.,0.,0.):vec3(.013,.97,.21))),t2=cross(Ng,t1);
       N=normalize(N+(t1*ds.x+t2*ds.y)/(r*dome)*.32*on); alb*=mix(1.,.76,smoothstep(.56,.96,u_)*on*.65); } }
-  vec3 Ns=N; if(id==18) N=normalize(mix(N,smoothN,.45));      // what goes into the skin comes out softened, what shines on top keeps every pore
+  bool faceSkin_=id==18&&(vId&255)==31&&uv.x<.525;
+  vec3 Ns=N; if(id==18) N=normalize(mix(N,smoothN,faceSkin_?.52:.45));      // the surface reflects more detail than the tissues underneath
 #endif
 #ifdef P_BASE
   vec3 Ncc=N;
@@ -1527,10 +1677,22 @@ void main(){
     gCoatN=Ncc;
   }
 #endif
-  float ndl=dot(N,uSun),sn=ndl>-wrap&&uSunCol.g>.002?shadowAt(vP SKIN_OFF,id==18?smoothN:Ng SKIN_WIDE)*cut:0.,dif=max((ndl+wrap)/(1.+wrap),0.)*sn; vec3 ld=uPal[17].rgb*(lampGlow(vP)*(.6+.4*N.y)),ls=vec3(0.); lamps(vP,N,V,rough,wrap,ld,ls); vec3 amb=ambient(N,vP.y); if(hairT.w>.001) amb=mix(amb,lum(amb)*vec3(1.12,1.,.88),.75)*1.25; if(id==18) amb=mix(amb,lum(amb)*vec3(1.05,1.,.93),.60); if(id==11&&worn) amb=mix(amb,lum(amb)*vec3(1.03,1.,.95),.40);      // blood shows through in the shade as well: skin does not go violet under a blue sky.
+  float ndl=dot(N,uSun),sn=ndl>-wrap&&uSunCol.g>.002?shadowAt(vP SKIN_OFF,id==18?smoothN:Ng SKIN_WIDE)*cut:0.,dif=max((ndl+wrap)/(1.+wrap),0.)*sn; vec3 ld=uPal[17].rgb*(lampGlow(vP)*(.6+.4*N.y)),ls=vec3(0.); lamps(vP,N,V,rough,wrap,ld,ls); vec3 amb=ambient(N,vP.y); if(hairT.w>.001) amb=mix(amb,lum(amb)*vec3(1.12,1.,.88),.75)*1.25; float deep=id==18?(1.-smoothstep(.10,.30,lum(alb)))*smoothstep(.22,.34,rough):0.; if(id==18) amb=mix(amb,lum(amb)*mix(vec3(1.05,1.,.93),vec3(1.20,1.07,.92),deep),mix(.60,.88,deep)); if(id==11&&worn) amb=mix(amb,lum(amb)*vec3(1.03,1.,.95),.40);      // blood shows through in the shade as well: skin does not go violet under a blue sky.
   // light wanders from hair to hair and takes on their brown before it comes out: no blue in the shade
 #ifdef P_BASE
-  vec3 sss=id==18?max((mix(vec3(dot(Ns,uSun)),vec3(dot(smoothN,uSun)),vec3(.66,.42,.25))+vec3(.32,.275,.245))/vec3(1.32,1.275,1.245),0.)*sn:vec3(dif); if(id==18) ls*=1.5,alb=mix(desat(alb,.66),alb,clamp(sn*1.4,0.,1.)); N=Ns; ndl=dot(N,uSun);      // red light travels furthest under the skin: the edge of the shadow turns warm and soft
+  vec3 sss=vec3(dif);
+  if(id==18){      // red light travels furthest under the skin: the edge of the shadow turns warm and soft
+    vec3 reach_=faceSkin_?vec3(.340,.302,.277):vec3(.32,.275,.245);
+    vec3 falloff_=mix(vec3(dot(Ns,uSun)),vec3(dot(smoothN,uSun)),faceSkin_?vec3(.718,.51,.34):vec3(.66,.42,.25))+reach_;
+    if(faceSkin_){      // the falloff ends round, and the sky fills the shaded cheek
+      vec3 tail_=max(.170-abs(falloff_),0.);
+      falloff_=(max(falloff_,0.)+tail_*tail_*(.25/.170))*smoothstep(-.435,-.31,ndl);
+      amb*=1.+.25*(1.-smoothstep(-.24,.43,ndl)*sn);
+    }
+    sss=max(falloff_/(1.+reach_),0.)*sn; ls*=faceSkin_?1.20:1.5;
+    alb=mix(desat(alb,mix(faceSkin_?.79:.66,1.06,deep)),alb,clamp(sn*1.4,0.,1.)*(faceSkin_?smoothstep(-.40,.22,ndl):1.)); rough=mix(rough,max(rough,.60),deep);
+  }
+  N=Ns; ndl=dot(N,uSun);
 #else
 #define sss dif
 #endif
@@ -1538,17 +1700,32 @@ void main(){
   vec3 H=normalize(V+uSun); float a=max(rough*rough,.012),nh=max(dot(N,H),0.),vh=clamp(dot(V,H),0.,1.),nv=clamp(dot(N,V),.03,1.); float dd=nh*nh*(a*a-1.)+1.; float D=a*a/(PI*dd*dd); float k=(rough+1.)*(rough+1.)/8.; float nl=max(ndl,0.); float G=1./((nv*(1.-k)+k)*(nl*(1.-k)+k)); vec3 F=F0+(1.-F0)*pow(1.-vh,5.);
   vec3 sunOn=uSunCol; if((id==18||hairT.w>.001)&&uNight<.5) sunOn=mix(uSunCol,lum(uSunCol)*vec3(1.07,.99,.92),.50);      // one sees a face in a low sun as skin, not as orange (after boris-bikes, src/hero/skin.js, MIT)
   vec2 es=envShare(rough,nv); vec3 many=1.+F0*(1./max(es.x+es.y,.15)-1.);      // what bounces between the grains of rough metal before it leaves again, as in Filament (Apache-2.0): without it rough steel goes too dark
-  vec3 c=dcol*(sunOn*sss+amb+ld)+uSunCol*F*many*min(D*G*.25,16.)*nl*sn+ls*mix(vec3(1.),alb*14.,metal);
+  vec3 c=dcol*(sunOn*sss+amb+ld)+uSunCol*F*many*min(D*G*.25,mix(16.,1.7,heldSteel))*nl*sn+ls*mix(vec3(1.),alb*14.,metal);
   if(id==11&&dist<40.){      // the fine hairs that stand off cloth catch light from the side and from behind: Charlie sheen with Neubelt's visibility, as in Filament
     vec3 fuzz=sqrt(max(dcol,vec3(0.)))*.30; float s2=max(1.-nh*nh,.0078);
     c+=fuzz*(uSunCol*(sn*nl*.6366*s2/(4.*max(nl+nv-nl*nv,.02)))+(amb+ld)*pow(1.-nv,3.)*.55)*smoothstep(40.,25.,dist); }
-  vec3 R=reflect(-V,N); vec3 Fe=(F0*es.x+es.y)*many;
+  vec3 surface_=N;
+#ifdef P_BASE
+  if(faceSkin_) surface_=normalize(mix(N,smoothN,.58));
+#endif
+  vec3 R=reflect(-V,surface_); vec3 Fe=(F0*es.x+es.y)*many;
 #ifdef P_GROUND
   if(film.x>0.&&Ng.y>.6){ mw=(.04+.96*pow(1.-clamp(dot(normalize(mix(N,vec3(0,1,0),film.y)),V),0.,1.),mix(3.2,4.8,film.y)))*mix(film.x*.95,1.,film.y)*(1.-wet.y); mw=min(mw*(1.+1.35*uNight),.95); c*=1.-mix(.35,.55,uNight)*film.y*max(film.z,.35); } else if(hi&&uNight>.01&&Ng.y>.6) mw=uNight*(id==2||id==19?.62:.20)*pow(1.-max(V.y,0.),3.)*(1.-wet.y)*(.55+.9*ns(vP.xz*.05));      // the reflection itself is added by the screen-space pass
   if(!hi||mw==0.||film.x<=0.)
 #endif
   if(gRoom>0.){ vec3 rh=normalize(V+gRoomD); float rn=clamp(dot(N,rh),0.,1.),rd=rn*rn*(a*a-1.)+1.; c+=gRoomE*F0*min(a*a/(rd*rd),9.)*max(dot(N,gRoomD),0.)*1.6+gRoomE*(.55+.35*R.y)*Fe; }      // the lamps of the room and its walls, not the sky
-  else if(rough<.86||metal>.3) c+=metalSees(N,R,normalize(vN.xyz),rough,metal>.5&&id!=17&&vP.y<9.&&uAir.w>.5)*(1.-self*smoothstep(.15,.75,nv))*Fe*mix(.68,1.,metal);
+  else if(rough<.86||metal>.3){
+    vec3 seen_=metalSees(N,R,normalize(vN.xyz),rough,metal>.5&&id!=17&&vP.y<9.&&uAir.w>.5);
+    float hidden_=self*smoothstep(.15,.75,nv);
+#ifdef P_BASE
+    // Let direct lighting carry the bright core of the low sun. The lips occlude each other.
+    if(faceSkin_){
+      hidden_=self;
+      seen_*=(1.-smoothstep(.67,.86,rough))/(1.+lum(seen_)*.36);
+    }
+#endif
+    c+=seen_*(1.-hidden_)*Fe*mix(.68,1.,metal);
+  }
 #ifdef P_BASE
 #ifdef CITY_CAPTURE
   // RallyBench live window-light sweep inside the player's cabin (MIT, docs/light.md): passing streetlights, neon and trees wash across dash, wheel & sleeves.
@@ -1598,7 +1775,11 @@ void main(){
     c+=fill*nearGun*(.10+.56*metal)*(.12+.48*bevel+strip*(.28+.57*polish));
     c=mix(c,vec3(lum(c))*vec3(.985,1.,1.03),.72*metal*step(rough,.95)*step(lum(alb),.35));      // blued steel and black paint throw the sky back grey: what they show is dust and oil as much as sky
   }
-  if(id==18) { float a3=max(a*.30,.02),d3=nh*nh*(a3*a3-1.)+1.; c+=vec3(.42,.17,.09)*dcol*uSunCol*smoothstep(-.35,.15,ndl)*smoothstep(.45,.05,ndl)*sn*.10+uSunCol*F*min(a3*a3/(PI*d3*d3)*G*.25,6.)*nl*sn*.28; }      // the oily film on top shines in a tighter spot
+  if(id==18){      // Keep the secondary highlight on the broad curve of the face, away from sharp crease walls.
+    float filmH_=faceSkin_?clamp(dot(surface_,H),0.,1.):nh;
+    float a3=max(a*(faceSkin_?.46:.30),.02),d3=filmH_*filmH_*(a3*a3-1.)+1.;
+    c+=vec3(.42,.17,.09)*dcol*uSunCol*smoothstep(-.35,.15,ndl)*smoothstep(.45,.05,ndl)*sn*.10+uSunCol*F*min(a3*a3/(PI*d3*d3)*G*.25,6.)*nl*sn*(faceSkin_?.185:.28);
+  }
 #endif
 #if defined(P_BASE)||defined(P_CUT)
   if(hairT.w>.001){ float grey_=lum(c); c=mix(c,grey_*mix(vec3(1.),dcol/max(lum(dcol),1e-4),.55),smoothstep(0.,.02,c.b-c.r)*.85);      // what the sky leaves on hair takes on its colour
@@ -1676,7 +1857,7 @@ void main(){ vH=vec4(hazeCol(aPS.xyz-uCam),min(hazeAmt(aPS.xyz),.97)); vC=aCol; 
 // kinds: 0 water drop, 1 vapour or dust, 2 spark, 3 leaf, 4 water jet (q.y = seconds in flight), 5 falling water sheet, 6 flame, 7 mark on the ground, 8
 // contact shadow, 9 crumbs of glass and trim
 static const char *FS_PART = R"GLSL(
-in vec4 vC; in vec2 vQ; flat in vec2 vK; flat in float vS; in vec3 vP; in vec3 vL; in vec4 vH; out vec4 o; uniform sampler2DArrayShadow uShadow;
+in vec4 vC; in vec2 vQ; flat in vec2 vK; flat in float vS; in vec3 vP; in vec3 vL; in vec4 vH; out vec4 o; uniform sampler2DArrayShadow uShadow; uniform sampler2D uZ; uniform vec3 uAhead;
 void main(){ float r=length(vQ),a,k=vK.x,sd=vK.y; vec3 c=vC.rgb;
   if(r>1.&&k<6.5&&(k<1.5&&k>.5||k>5.5)) discard;
   if(k>7.5&&k<8.5){ float R=min(min(vS,sd),.35); vec2 e=abs(vQ)-vec2(vS,sd)+R; float d=length(max(e,0.))+min(max(e.x,e.y),0.)-R; a=(1.-smoothstep(-c.r*.25,c.r,d))*vC.a*(1.-hazeAmt(vP)); if(a<.004) discard; o=vec4(0.,0.,0.,a); return; }      // 8 contact shadow: a soft box, vQ in metres from its middle, vS and sd its half sizes, c.r the width of the rim
@@ -1685,7 +1866,7 @@ void main(){ float r=length(vQ),a,k=vK.x,sd=vK.y; vec3 c=vC.rgb;
   vec3 vd=normalize(vP-uCam); float mu=max(dot(vd,uSun),0.),sh=1.; if(uSunCol.g>.002&&!(k>.5&&k<1.5&&max(c.r,c.g)<.08)) for(int i=0;i<4;i++){ vec3 t=(uSh[i]*vec4(vP,1.)).xyz*.5+.5; if(all(greaterThan(t.xy,vec2(.01)))&&all(lessThan(t.xy,vec2(.99)))){ sh=texture(uShadow,vec4(t.xy,float(i),t.z-.001)); break; } }
   vec3 sky=uPal[8].rgb*vec3(.47,.53,.60)+vL*.8;
   if(k<.5){ a=smoothstep(1.,.45,r); float gl=smoothstep(.5,.0,length(vQ-vec2(.2,.3))); c=c*(sky*1.15+uSunCol*sh*(.13+.50*pow(mu,5.)))+(uSunCol*sh+vL)*gl*.30; }
-  else if(k<1.5){ float n=nsl(vQ*.085+sd*.37-vec2(0.,uTime*.012),1.)*.62+nsl(vQ*.24+sd*.71,1.)*.38; if(vS<1.6) n=mix(n,nsl(vQ*.55+sd*1.3,0.),.45*(1.-vS/1.6)); float rr=r+(n-.52)*1.5; a=clamp((1.-rr*abs(rr))*1.15-smoothstep(.10,1.1,vS)*(1.-n)*1.25,0.,1.)*smoothstep(1.,.55,r); a*=a*(3.-2.*a)*max(smoothstep(-.10,.12+vS*.3,vP.y),step(vP.y,-1.)); a*=mix(exp(-3.2*r*r)*1.25,1.,smoothstep(.8,1.8,vS)); c*=sky*1.15+uSunCol*sh*(.16+.75*pow(mu,5.)); }
+  else if(k<1.5){ float n=nsl(vQ*.085+sd*.37-vec2(0.,uTime*.012),1.)*.62+nsl(vQ*.24+sd*.71,1.)*.38; if(vS<1.6) n=mix(n,nsl(vQ*.55+sd*1.3,0.),.45*(1.-vS/1.6)); float rr=r+(n-.52)*1.5; a=clamp((1.-rr*abs(rr))*1.15-smoothstep(.10,1.1,vS)*(1.-n)*mix(.35,1.25,smoothstep(.03,.11,c.g)),0.,1.)*smoothstep(1.,.55,r); a*=a*(3.-2.*a)*max(smoothstep(-.10,.12+vS*.3,vP.y),step(vP.y,-1.)); a*=mix(exp(-3.2*r*r)*1.25,1.,smoothstep(.8,1.8,vS)); c*=sky*1.15+uSunCol*sh*(.16+.75*pow(mu,5.)); }
   else if(k>10.5){
     float n=nsl(vQ*.19+sd,0.)*.50+nsl(vQ*.61+sd*.7,0.)*.32+nsl(vQ*2.1+sd*.3,0.)*.18,edge=r+(n-.5)*.80,thick=1.-smoothstep(.30,.86,edge);      // blood: ragged at the rim, nearly black where it stands deep, and wet
     a=(1.-smoothstep(.70,.77,edge))*mix(.90,.985,thick);
@@ -1694,14 +1875,14 @@ void main(){ float r=length(vQ),a,k=vK.x,sd=vK.y; vec3 c=vC.rgb;
     c*=mix(1.55,.62,thick)*(vec3(.30)*(1.-uNight)+sky*.95+uSunCol*sh*.62);
     c+=mix(.25,1.,vS)*(vec3(lum(skyCol(R)))*F*mix(.42,1.,uNight)+vL*(.02+F)*.35+uSunCol*sh*pow(max(dot(R,uSun),0.),500.)*5.*F);
   }
-  else if(k>9.5){ a=1.-smoothstep(.46,1.,r); c*=vec3(.56)+sky+uSunCol*sh*.41; }
+  else if(k>9.5){ float w=mix(.28,.95,smoothstep(-1.,.7,vQ.x)),e=length(vec2(vQ.x,vQ.y/w)); a=1.-smoothstep(.62,1.,e); c*=(vec3(.22)+sky*.62+uSunCol*sh*.30)*mix(.55,1.25,smoothstep(.2,.95,e)); c+=(sky*.10+uSunCol*sh*.16)*smoothstep(.34,.0,length(vQ-vec2(.42,.30))); }  // a drop of blood: dark in the middle, drawn out behind, one wet glint
   else if(k>8.5){ vec2 g=vP.xz*31.,i=floor(g); float h=h21(i+sd),z=max(fwidth(g.x),fwidth(g.y)),t=h21(i+7.7),cv=smoothstep(1.,.1,r)*vC.a; vec2 p=(fract(g)-.5)*mat2(cos(h*40.),sin(h*40.),-sin(h*40.),cos(h*40.))*vec2(1.,1.+1.6*t); a=mix(step(1.-.55*cv,h)*step(max(abs(p.x),abs(p.y)),.16+.22*t),cv*.10,smoothstep(.25,.9,z)); c=t<.55?vec3(.42,.55,.55):t<.85?vec3(.03):c; c*=sky*1.1+uSunCol*sh*(.45+1.6*step(.93,h21(i+2.))); }      // 9 crumbs of glass, plastic and paint
   else if(k>6.5){ float e=max(abs(vQ.x),length(vQ)*step(.001,abs(vQ.y)+abs(dFdx(vQ.y))+abs(dFdy(vQ.y)))),n=nsl(vP.xz*.9+sd,0.); a=smoothstep(1.,.62,e+(n-.5)*.35)*(.72+.5*(n-.3)); c*=sky*1.1+uSunCol*sh*.5; }      // 7 tyre mark, scorch, foam
   else if(k<3.5){ float w=.62*(1.-vQ.x*vQ.x)*(.85+.3*vQ.x); a=smoothstep(w,w-.12,abs(vQ.y)); c*=(.75+.35*smoothstep(.0,.12,abs(vQ.y)))*(sky*1.1+uSunCol*sh*(.42+.5*pow(mu,3.))); }
   else { float t=vQ.y,e=k<4.5?abs(vQ.x):0.; vec2 u=k<4.5?vec2(vQ.x*.035+sd,(t-uTime)*.42):vec2(vQ.x*.16,(t*.55-uTime)*.30);      // moving water: long streaks that travel with the flow and tear apart as it falls
     float n=nsl(u*vec2(1.,.55),0.)*.55+nsl(u*vec2(3.1,1.4)+.37,0.)*.45,br=k<4.5?smoothstep(.10,vK.y<0.?.6:.8,t):smoothstep(.05,.5,t)*.75; a=smoothstep(.30+br*.30,.44+br*.36,n+(1.-br)*.22)*smoothstep(1.,.35,e+(n-.5)*.9*br);
     a*=k<4.5?.70+.45*n:mix(.60,1.,smoothstep(.02,.40,t)); float gl=smoothstep(.60,.74,n); c=c*(sky*1.05+uSunCol*sh*(.12+.55*pow(mu,5.)))*(.78+.5*n)+(uSunCol*sh+vL)*gl*.30; }
-  a*=vC.a; if(a<.004) discard; o=vec4(mix(c,vH.rgb,vH.a)*a,a); }
+  a*=vC.a; if(dot(uAhead,uAhead)>.5) a*=smoothstep(0.,.5,texelFetch(uZ,ivec2(gl_FragCoord.xy)/2,0).r-dot(vP-uCam,uAhead)); if(a<.004) discard; o=vec4(mix(c,vH.rgb,vH.a)*a,a); }
 )GLSL";
 
 // Falling rain: streaks in a box that travels with the camera, placed from their number alone. They catch the light of lamps they fall past.
@@ -1857,7 +2038,14 @@ static const char *FS_POST = R"GLSL(
 in vec2 q; out vec4 o; uniform sampler2D uTex,uBloom,uAO,uZ,uMeter; uniform sampler2DMS uDepth; uniform vec3 uSunS; uniform float uVhs,uBodyLens,uDof,uFocus,uFade,uSat,uNear,uFar;
 float lin(vec2 u){ ivec2 sz=textureSize(uDepth); float z=texelFetch(uDepth,clamp(ivec2(u*vec2(sz)),ivec2(0),sz-1),0).r*2.-1.; return 2.*uNear*uFar/(uFar+uNear-z*(uFar-uNear)); }
 uniform float uHeld; // how far he looks over the sights
-float heldBlur(float z){ if(z>=.1685) return 0.; float t=.02/max(1.-(1.-uNear/z)/(1.-uNear/.1685),.005); return uHeld*clamp((.21/t-1.)*.8,0.,1.); }      // metres along the weapon, out of the squeezed depth
+// Inverse of Viewmodel::draw. Mapping clip z to .04*z-.955*w stores
+// depth in [.0025,.0425]. The old approximation put the sights at 10 cm.
+float heldBlur(float z){
+  if(z>=.1685) return 0.;
+  float depth=(1.-uNear/z)/(1.-uNear/uFar);
+  float nearFraction=1.-clamp((depth-.0025)*25.,0.,1.)*.995;
+  return uHeld*smoothstep(.020/.34,.020/.105,nearFraction);
+}
 uniform float uUnder; uniform vec3 uSkew; uniform float uPunch,uDone;                                // 1: occlusion is in the picture already, which has been smoothed over time and wants its edge back
 vec3 scene(vec2 u){ vec3 c=textureLod(uTex,u,0.).rgb; if(uDone<.5) return shade(c,texture(uAO,u).rgb); vec2 e=.8/vec2(textureSize(uTex,0)); vec3 a=textureLod(uTex,u+vec2(e.x,0.),0.).rgb,b=textureLod(uTex,u-vec2(e.x,0.),0.).rgb,d=textureLod(uTex,u+vec2(0.,e.y),0.).rgb,f=textureLod(uTex,u-vec2(0.,e.y),0.).rgb; float l=lum(c),A=lum(a),B=lum(b),D=lum(d),F=lum(f); return c*clamp(l+(l-(A+B+D+F)*.25)*.85,min(l,min(min(A,B),min(D,F))),max(l,max(max(A,B),max(D,F))))/max(l,1e-5); }
 // Film: bright colours give way to white instead of turning into flat neon, as they do on a camera (AgX, after Troy Sobotka; the curve is Benjamin Wrensch's fit).
@@ -1884,8 +2072,8 @@ void main(){
   if(uHeld>.01&&abs(u.x-.5)<.42&&u.y<.62){      // over the sights the eye is on the far end: the near end of the weapon goes soft (Bodycam)
     float ph=h21(gl_FragCoord.xy)*6.28,own=0.; vec3 s=c; vec2 e1=1.5/uRes.xy; for(int i=0;i<5;i++) own=max(own,heldBlur(HELDC(u+e1*(i==0?vec2(0.):i==1?vec2(1.,0.):i==2?vec2(-1.,0.):i==3?vec2(0.,1.):vec2(0.,-1.)))));      // the last pixel of an edge has its colour from the weapon and its depth from behind it
 
-    for(int i=0;i<26;i++){ float r=sqrt((float(i)+.5)/26.),a=float(i)*2.39996+ph; vec2 v=u+vec2(cos(a)*uRes.y/uRes.x,sin(a))*r*.0075; float zz=HELDC(v),k=smoothstep(r-.2,r+.1,zz<.1685?heldBlur(zz):own)*step(.01,max(own,heldBlur(zz))); s+=k>.003?mix(c,min(scene(v),vec3(12.)),k):c; }
-    c=s/27.; }
+    if(own>.001){ for(int i=0;i<16;i++){ float r=sqrt((float(i)+.5)/16.),a=float(i)*2.39996+ph; vec2 v=u+vec2(cos(a)*uRes.y/uRes.x,sin(a))*r*.0055; float zz=HELDC(v),k=smoothstep(r-.2,r+.1,zz<.1685?heldBlur(zz):own)*step(.01,max(own,heldBlur(zz))); s+=k>.003?mix(c,min(scene(v),vec3(12.)),k):c; }
+    c=s/17.; } }
   if(uUnder<1.){      // under water, or half in it: every pixel looks from its own side of the surface
     float s=uUnder+(uSkew.z+uSkew.x*(u.y*2.-1.)+uSkew.y*(u.x*2.-1.))*.14,k=smoothstep(.012,-.012,s);
     if(k>0.){ vec2 wob=vec2(sin(u.y*17.+t*2.1),cos(u.x*13.+t*1.7))*.0022; vec3 b=scene(u+wob); float z=min(lin(u+wob),400.),day=exp(min(uUnder,0.)*.10); vec3 deep=vec3(.045,.150,.155)*(uPal[8].rgb*.42+uSunCol*.14*max(uSun.y,.05))*day;
@@ -2370,25 +2558,47 @@ static void brew(const Mesh &m, Cooked &o) {
   o.v.resize(nv);
   o.i.resize(nt * 3);
   o.ch.clear();
-  float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
-  for (size_t k = 0; k < nv; k++) {
-    const Vtx &a = m.v[k];
-    GVtx &g = o.v[k];
-    auto q = [](float f) { return (uint32_t)((int)(clampf(f, -1, 1) * 511 + 512.5f) - 512) & 1023; };
-    g.p = a.p;
-    g.n = q(a.n.x) | q(a.n.y) << 10 | q(a.n.z) << 20;
-    g.uv = a.uv;
-    memcpy(g.c, a.c, 4);
-    memcpy(g.m, a.m, 4);
-    const float p[3] = {a.p.x, a.p.y, a.p.z};
-    for (int j = 0; j < 3; j++) {
-      lo[j] = std::min(lo[j], p[j]);
-      hi[j] = std::max(hi[j], p[j]);
+  // In slices on several cores once it is worth it: people close by are a hundred thousand points each. The order of the triangles stays the same.
+  static const int PARTS = 8;
+  const int parts = nv > 24000 ? PARTS : 1;
+  auto each = [&](auto &&f) {
+    if (parts == 1) return f(0);
+    auto *g = &f;
+    dispatch_apply(parts, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t q) { (*g)((int)q); });
+  };
+  float los[PARTS][3], his[PARTS][3];
+  uint32_t ns[PARTS][FM_N] = {}, to[PARTS][FM_N];
+  each([&](int part) {
+    float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+    for (size_t k = nv * part / parts, e = nv * (part + 1) / parts; k < e; k++) {
+      const Vtx &a = m.v[k];
+      GVtx &g = o.v[k];
+      auto q = [](float f) { return (uint32_t)((int)(clampf(f, -1, 1) * 511 + 512.5f) - 512) & 1023; };
+      g.p = a.p;
+      g.n = q(a.n.x) | q(a.n.y) << 10 | q(a.n.z) << 20;
+      g.uv = a.uv;
+      memcpy(g.c, a.c, 4);
+      memcpy(g.m, a.m, 4);
+      const float p[3] = {a.p.x, a.p.y, a.p.z};
+      for (int j = 0; j < 3; j++) {
+        lo[j] = std::min(lo[j], p[j]);
+        hi[j] = std::max(hi[j], p[j]);
+      }
     }
-  }
+    memcpy(los[part], lo, 12), memcpy(his[part], hi, 12);
+    uint32_t n[FM_N] = {};
+    for (size_t t = nt * part / parts, e = nt * (part + 1) / parts; t < e; t++) n[FAM[m.v[m.i[t * 3]].m[0]]] += 3;
+    memcpy(ns[part], n, sizeof n);
+  });
+  float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
   uint32_t n[FM_N] = {}, at[FM_N] = {};
-  for (size_t t = 0; t < nt; t++) n[FAM[m.v[m.i[t * 3]].m[0]]] += 3;
+  for (int q = 0; q < parts; q++) {
+    for (int j = 0; j < 3; j++) lo[j] = std::min(lo[j], los[q][j]), hi[j] = std::max(hi[j], his[q][j]);
+    for (int f = 0; f < FM_N; f++) n[f] += ns[q][f];
+  }
   for (int f = 1; f < FM_N; f++) at[f] = at[f - 1] + n[f - 1];
+  for (int f = 0; f < FM_N; f++)
+    for (int q = 0, k = at[f]; q < parts; k += ns[q][f], q++) to[q][f] = k;
   o.lo = {lo[0], lo[1], lo[2]};
   o.hi = {hi[0], hi[1], hi[2]};
   for (int f = 0; f < FM_N; f++)
@@ -2403,12 +2613,16 @@ static void brew(const Mesh &m, Cooked &o) {
       }
       o.ch.push_back(c);
     }
-  for (size_t t = 0; t < nt; t++) {
-    const uint32_t *w = &m.i[t * 3];
-    uint32_t &k = at[FAM[m.v[w[0]].m[0]]];
-    memcpy(&o.i[k], w, 12);
-    k += 3;
-  }
+  each([&](int part) {
+    uint32_t at[FM_N];
+    memcpy(at, to[part], sizeof at);
+    for (size_t t = nt * part / parts, e = nt * (part + 1) / parts; t < e; t++) {
+      const uint32_t *w = &m.i[t * 3];
+      uint32_t &k = at[FAM[m.v[w[0]].m[0]]];
+      memcpy(&o.i[k], w, 12);
+      k += 3;
+    }
+  });
 }
 struct InstV {
   float m[12];
@@ -2903,6 +3117,7 @@ struct Renderer {
   const float nearZ = .16f, farZ = 6000;
   FrameU fr;
   std::vector<PartV> parts;
+  size_t sootAt = SIZE_MAX;  // from here on black smoke: drawn after the sunlit air, which would otherwise lie on top of it all the way to the sky behind
   struct Dust { vec4 at, thick; };
   std::vector<Dust> dust;  // clouds that hang in the air and take light away: middle, radius, density
   struct Inst {
@@ -4361,12 +4576,14 @@ struct Renderer {
       glBindBuffer(GL_ARRAY_BUFFER, partVb);
       glBufferData(GL_ARRAY_BUFFER, parts.size() * sizeof(PartV), parts.data(), GL_STREAM_DRAW);
     }
-    auto drawParts = [&](const mat4 &vp, vec3 cam, float w, float h) {
-      if (parts.empty() || SK & 512) return;
+    auto drawParts = [&](const mat4 &vp, vec3 cam, float w, float h, int late = -1) {  // -1 all, 0 without the black smoke, 1 only that
+      const size_t cut = std::min(sootAt, parts.size()), a = late > 0 ? cut : 0, b = late ? parts.size() : cut;
+      if (a == b || SK & 512) return;
       common(part, cam, w, h);
       part.m("uVP", vp);
+      part.v3("uAhead", late > 0 ? fwd : vec3{0, 0, 0});
       glBindVertexArray(partVao);
-      glDrawArrays(GL_TRIANGLES, 0, (GLsizei)parts.size());
+      glDrawArrays(GL_TRIANGLES, (GLint)a, (GLsizei)(b - a));
     };
     auto drawSky = [&](const mat4 &vp, vec3 cam, float w, float h) {
       common(sky, cam, w, h);
@@ -4514,7 +4731,7 @@ struct Renderer {
     play(inMain, FM_PANE);
     thinly([&](const std::vector<Batch> &b) { play(b, FM_PANE); });
     glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
-    drawParts(VP, v.eye, fw, fh);
+    drawParts(VP, v.eye, fw, fh, 0);
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, msFb);
@@ -4584,6 +4801,17 @@ struct Renderer {
       glBlendFuncSeparate(GL_ONE, GL_SRC_ALPHA, GL_ZERO, GL_ONE);
       tri();
       glDisable(GL_BLEND);
+      tex(TU_A, GL_TEXTURE_2D, hdr.tex);
+    }
+    if (sootAt < parts.size()) {
+      glBindFramebuffer(GL_FRAMEBUFFER, hdr.fb);
+      glViewport(0, 0, W, H);
+      tex(TU_A, GL_TEXTURE_2D, 0);
+      glEnable(GL_BLEND);
+      glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+      drawParts(VP, v.eye, fw, fh, 1);
+      glDisable(GL_BLEND);
+      glBindVertexArray(emptyVao);
       tex(TU_A, GL_TEXTURE_2D, hdr.tex);
     }
     full(aoT);

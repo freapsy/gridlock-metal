@@ -169,6 +169,12 @@ static float limbGap(vec3 a, vec3 b, vec3 c, vec3 d) {  // between two straight 
 static void bodyRules() {
   static const int LIMB[8][2] = {{J_HIPL, J_KNL}, {J_KNL, J_ANL}, {J_HIPR, J_KNR}, {J_KNR, J_ANR}, {J_SHL, J_ELL}, {J_ELL, J_HAL}, {J_SHR, J_ELR}, {J_ELR, J_HAR}};
   static const vec3 HIT[6] = {{0, 1.25f, .05f}, {0, 1.02f, -.05f}, {0, 1.33f, .17f}, {0, .62f, .10f}, {0, .45f, -.10f}, {0, 1.62f, 0}};
+  float twist = 0;
+  int longest = 0;
+  auto turned = [](const Skel &q) {  // how far the face is off the way the shoulders face, in degrees
+    const vec3 *p = q.j;
+    return 57.3f * acosf(clampf(dot(norm(p[J_LOOK] - p[J_HEAD]), norm(cross(p[J_NECK] - p[J_CHEST], p[J_SHR] - p[J_SHL]))), -1, 1));
+  };
   int n = 0, legs = 0, arms = 0, knees = 0, feet = 0, bones = 0, roll = 0, leap = 0, up_ = 0;
   const Look look = life.npc[0].look;
   for (int k = 0; k < 240; k++) {
@@ -189,8 +195,12 @@ static void bodyRules() {
     else g->pierce(k % 6 == 5 ? up.j[J_HEAD] : at + vec3{0, h.y, 0} + vec3{-d.z, 0, d.x} * h.z, d * 3.6f);
     vec3 rest;
     float late = 0, high = 0;
+    int over = 0;
     for (int i = 0; i < 1200; i++) {
       g->step(1 / 120.f);
+      const float a = turned(g->raw());
+      over = a > 95 ? over + 1 : 0, longest = std::max(longest, over);
+      if (i == 1199) twist = std::max(twist, a);
       if (g->t < g->down() + 2.6f) rest = g->p[J_PELVIS];
       else late = std::max(late, len(g->p[J_PELVIS] - rest)), high = std::max(high, g->p[J_PELVIS].y - rest.y);
     }
@@ -227,9 +237,198 @@ static void bodyRules() {
     knees += kn, feet += ft, bones += bo;
   }
   fprintf(stderr, "bodies: %d fell. legs through each other %d, arms in the body %d, knees bent sideways %d, feet turned round %d, bones stretched %d, rolls on %d, leaps up %d, hips in the air %d\n", n, legs, arms, knees, feet, bones, roll, leap, up_);
+  check("nobody's head turns round to his back", twist < 95 && longest < 12, fmt("at rest %.0f degrees at most, never beyond 95 for more than %d ms", twist, longest * 1000 / 120));
   check(roll <= n / 40 && leap <= n / 100 && up_ <= n / 40, "whoever lies there stays where he is");
   check(legs == 0 && arms <= n / 50, "nobody lies there with his limbs running through each other");
   check(knees <= n / 50 && feet <= n / 50 && bones == 0, "knees, feet and bones of the fallen are never bent the wrong way");
+}
+// What was wrong when I played it myself: rounds passing beside the crosshair, heads turned to the back, a briefcase held by a dying man, a car that rolled on three wheels as on four.
+static void playedRules() {
+  calm(), police.clear();
+  auto lying = [] { int n = 0; for (auto &b : debris.b) n += b.on; return n; };
+  const vec3 home = {-33, W.ground(-33, -1, 3).y, -1};
+  W.stream(home, {1, 0, 0}, true), player.toFoot(home, 0);
+  while (!fps.on) fps.on = true;
+  hero.has[WP_PISTOL] = true, hero.weapon = WP_PISTOL, hero.ammo[WP_PISTOL] = 200;
+  int met = 0, dropped = 0;
+  for (int k = 0; k < 6; k++) {
+    calm();
+    auto &n = life.npc[71];
+    n = Life::Npc(), n.on = true, n.id = 900 + k, n.p = n.was = home + vec3{3.f + k * 1.5f, 0, 0}, n.gy = n.p.y, n.yaw = n.face = PI, n.want = 0;
+    Rng g(31 + k);
+    n.look = citizenLook(g), n.look.bag = 2 + (k & 1), n.lk = gWardrobe.put(n.look), n.link = life.net.find(n.p, 60);
+    step(3);
+    const vec3 to = n.p + vec3{0, 1.60f * n.look.scale, 0} - (player.base() + fps.rel);
+    mcam.yaw = cam.yaw = atan2f(to.z, to.x), mcam.pitch = -atan2f(to.y, len(flat(to)));
+    step(2);
+    met += fabsf(len(player.aimAt - (player.base() + fps.rel)) - len(to)) < .5f;
+    const int was = lying();
+    life.hit(71, n.p + vec3{0, 1.1f, 0}, {4, 0, 0}, .4f, true, .02f, .5f);
+    dropped += lying() > was;
+  }
+  check("the crosshair rests on whoever stands under it", met == 6, fmt("%d of 6", met));
+  {  // on the run with a bullet in him: hands on the wound, not in the air
+    auto &n = life.npc[71];
+    int right = 0;
+    for (int k = -1; k < 2; k++) {
+      n = Life::Npc(), n.on = true, n.id = 1, n.p = n.was = home + vec3{4, 0, 0}, n.mode = Life::M_FLEE, n.sp = 4, n.t = 2, n.armSide = k, n.guarding = 60;
+      static Snap s;
+      life.write(s);
+      right += s.npc[71].hold == (k < 0 ? HD_ARM_L : k ? HD_ARM_R : HD_TRUNK) && s.npc[71].b == 0;
+    }
+    check("the wounded who can still run hold the wound", right == 3, fmt("%d of 3", right));
+    n.on = false;
+  }
+  check("whoever is shot lets go of what he carries", dropped == 6, fmt("%d of 6", dropped));
+  calm();
+  {  // shot at the wheel: out of the door and down to the road in one movement
+    const int i = cars.spawn(VK_SEDAN, home + vec3{5, .1f, 0}, 0, VM_SIM);
+    Vehicle &c = cars.v[i];
+    step(20);
+    Rng g(5);
+    const int who = life.crawlOut(c, citizenLook(g), driverSkel(Player::carSnap(c)), c.right() * -1.f);
+    float jump = 0, low = 9;
+    if (who >= 0 && life.npc[who].rag >= 0) {
+      const Ragdoll &q = life.rag[life.npc[who].rag];
+      vec3 was[J_N];
+      for (int k = 0; k < 480; k++) {
+        std::copy(q.p, q.p + J_LOOK, was), step(1);
+        for (int j = 0; j < J_LOOK; j++) jump = std::max(jump, len(q.p[j] - was[j]));
+      }
+      low = q.p[J_PELVIS].y - home.y;
+    }
+    check("the driver who is shot slides out of his seat to the road without a leap", who >= 0 && jump < .12f && low < .45f, fmt("at most %.3f m a step, hips end %.2f high", jump, low));
+    c.on = false;
+  }
+  {  // the same for a policeman
+    calm(), police.clear();
+    const int i = police.unit(VK_POLICE, home + vec3{5, .1f, 0}, 0, 2, Squad::CHASE);
+    float jump = 0, low = 9;
+    int who = -1;
+    if (i >= 0) {
+      Vehicle &c = cars.v[police.u[i].car];
+      step(2), c.v = {0, 0, 0};
+      c.wound = J_CHEST, c.blood = .8f, c.crew = .5f, c.shotAt = gTime;
+      police.getOut(i);
+      for (int k = 0; k < LAW_N; k++)
+        if (police.a[k].on && police.a[k].rag >= 0) who = k;
+      if (who >= 0) {
+        const Ragdoll &q = police.rag[police.a[who].rag];
+        vec3 was[J_N];
+        for (int k = 0; k < 420 && police.a[who].rag >= 0; k++) {
+          std::copy(q.p, q.p + J_LOOK, was), step(1);
+          for (int j = 0; j < J_LOOK; j++) jump = std::max(jump, len(q.p[j] - was[j]));
+          low = std::min(low, q.p[J_PELVIS].y - home.y);
+        }
+      }
+    }
+    check("so does a policeman who is shot at the wheel", who >= 0 && jump < .12f && low < .45f, fmt("at most %.3f m a step, hips %.2f high", jump, low));
+    police.clear();
+  }
+  // three wheels
+  float run[2], sink[2];
+  for (int k = 0; k < 2; k++) {
+    const vec3 at = {-84, W.ground(-84, 60, 3).y + .1f, 60};
+    W.stream(at, {0, 0, 1}, true), player.toFoot(at + vec3{6, 0, 0}, 0);
+    for (auto &v : cars.v) v.on = false;
+    const int i = cars.spawn(VK_COMPACT, at, PI / 2, VM_SIM);
+    Vehicle &c = cars.v[i];
+    c.on = c.mission = true;
+    step(30);
+    if (k) tearOff(c, VP_WHEEL_FL, c.right() * -3.f);
+    step(30), c.v = c.fwd() * 14.f;
+    const vec3 from = c.p;
+    for (int q = 0; q < 150; q++) {
+      for (auto &v : cars.v) v.on = v.on && &v == &c;  // cross traffic once ran into it
+      step(1);
+    }
+    run[k] = len(flat(c.p - from)), sink[k] = c.at({1.2f, 0, -.6f}).y;
+    c.on = false;
+  }
+  check("a car without a front wheel sinks onto that corner and drags", run[1] < run[0] * .8f && sink[1] < sink[0] - .05f, fmt("%.1f m against %.1f m, %.2f lower", run[1], run[0], sink[0] - sink[1]));
+  // sprung doors: a car runs close past somebody, once shut and once with its doors standing out
+  int down[2], torn[2];
+  for (int k = 0; k < 2; k++) {
+    const vec3 at = {-84, W.ground(-84, 60, 3).y + .1f, 60};
+    for (auto &v : cars.v) v.on = false;
+    for (auto &n : life.npc) n.on = false;
+    for (int &o : life.ragOf) o = -1;
+    const int i = cars.spawn(VK_SEDAN, at, PI / 2, VM_SIM);
+    Vehicle &c = cars.v[i];
+    c.on = c.mission = true;
+    step(30);
+    auto &n = life.npc[0];
+    Rng gen(5);
+    n = {}, n.on = true, n.look = citizenLook(gen), n.lk = gWardrobe.put(n.look), n.hp = 1, n.rag = -1, n.mode = Life::M_STAND;
+    n.p = n.home = n.was = c.p + c.fwd() * 9.f + c.right() * (c.s().half.z + .42f), n.p.y = W.ground(n.p.x, n.p.z, 3).y;
+    step(2);
+    if (k) c.loose |= 15u << VP_DOOR_FL;
+    down[k] = 0, c.v = c.fwd() * 13.f;
+    for (int t = 0; t < 80 && !down[k]; t++) n.p = n.home, n.v = n.slide = {}, step(1), down[k] = n.rag >= 0;  // held there: left alone he would step aside
+    torn[k] = c.broken >> VP_DOOR_FL & 15;
+    c.on = n.on = false;
+  }
+  check("a door standing open strikes whom the car itself would have missed, and is torn off", !down[0] && down[1] && !torn[0] && torn[1], fmt("shut %d, open %d, torn %x", down[0], down[1], torn[1]));
+  // and along a house front, a hand's breadth clear of the paint
+  int left[2] = {-1, -1};
+  for (int k = 0; k < 2; k++) {
+    const vec3 o = {-84, 1.f, 60};
+    for (auto &v : cars.v) v.on = false;
+    const float to = W.ray(o, {1, 0, 0}, 40);
+    player.toFoot({o.x, W.ground(o.x, o.z - 14, 3).y, o.z - 14}, 0);
+    const int i = cars.spawn(VK_SEDAN, {o.x + to - VEH[VK_SEDAN].half.z - .30f, W.ground(o.x + to - 1.3f, o.z, 3).y + .1f, o.z}, PI / 2, VM_SIM);
+    Vehicle &c = cars.v[i];
+    c.on = c.mission = true;
+    step(20);
+    if (k) c.loose |= 15u << VP_DOOR_FL;
+    c.v = c.fwd() * 9.f;
+    for (int t = 0; t < 25; t++) {
+      for (auto &n : life.npc) n.on = false;  // nobody else on the pavement
+      step(1);
+    }
+    left[k] = c.broken >> VP_DOOR_FL & 15;
+    if (k) fprintf(stderr, "      wall %.1f m away, car at %.2f of the wall, %.1f m on\n", to, o.x + to - c.p.x, c.p.z - o.z);
+    c.on = false;
+  }
+  check("a wall takes off the doors that stand open towards it", !left[0] && (left[1] & 5) == 5, fmt("shut %x, open %x", left[0], left[1]));
+}
+static void brewRules() {  // a big mesh is prepared in slices on several cores: the same triangles in the same order as one after the other
+  Rng r(5);
+  Mesh m;
+  for (int i = 0; i < 40000; i++) { Vtx v{}; v.p = {r.r(-9, 9), r.r(-9, 9), r.r(-9, 9)}, v.n = r.dir(), v.m[0] = (uint8_t)r.i(41); m.v.push_back(v); }
+  for (int i = 0; i < 90001 * 3; i++) m.i.push_back((uint32_t)r.i(40000));
+  Cooked o;
+  brew(m, o);
+  std::vector<uint32_t> want[FM_N], all;
+  for (size_t t = 0; t < m.i.size(); t += 3) { auto &w = want[famOf(m.v[m.i[t]].m[0])]; w.insert(w.end(), &m.i[t], &m.i[t] + 3); }
+  for (auto &w : want) all.insert(all.end(), w.begin(), w.end());
+  vec3 lo{99, 99, 99}, hi = lo * -1.f;
+  for (auto &v : m.v) lo = {std::min(lo.x, v.p.x), std::min(lo.y, v.p.y), std::min(lo.z, v.p.z)}, hi = {std::max(hi.x, v.p.x), std::max(hi.y, v.p.y), std::max(hi.z, v.p.z)};
+  check("a mesh prepared on several cores is the same as on one", all == o.i && len(o.lo - lo) + len(o.hi - hi) == 0 && o.v.size() == m.v.size(), fmt("%d triangles, %d families", (int)o.i.size() / 3, (int)o.ch.size()));
+}
+static void rubbleRules() {  // a car that runs into a heap of bricks is slowed by it and shaken, on the bare road it is not
+  float far_[2], shook[2];
+  const bool had = gBlock;
+  gBlock = true;
+  for (int k = 0; k < 2; k++) {
+    const vec3 at{Hamlet::CX, NJ_Y + .1f, Hamlet::CZ};
+    player.toFoot(at + vec3{-6, 0, 5}, 0), step(40);
+    for (auto &v : cars.v) v.on = false;
+    const int i = cars.spawn(VK_SEDAN, at + vec3{-12, 0, 0}, 0, VM_SIM);
+    Vehicle &c = cars.v[i];
+    c.on = c.mission = true;
+    if (k) {
+      Rng r(3);
+      for (int q = 0; q < 160; q++) block.loose(0, at + vec3{r.r(-3.f, 0.f), r.r(.1f, .7f), r.r(-1.6f, 1.6f)}, qaxis(r.dir(), r.r(0, 3)), {.10f, .05f, .05f}, 6, {}, {}, {.5f, .25f, .2f});
+    }
+    step(60);
+    const vec3 from = c.p;
+    shook[k] = 0, c.v = c.fwd() * 9.f;
+    for (int t = 0; t < 120; t++) step(1), shook[k] = std::max(shook[k], len(vec3{c.w.x, 0, c.w.z}));
+    far_[k] = len(flat(c.p - from)), c.on = false;
+  }
+  gBlock = had;
+  check("a heap of bricks slows a car and shakes it", far_[1] < far_[0] * .93f && far_[1] > 5 && shook[1] > shook[0] * 1.2f && shook[1] < 3, fmt("%.1f m against %.1f m, shaken %.2f against %.2f", far_[1], far_[0], shook[1], shook[0]));
 }
 static void optionRules() {  // Police off: the stars go and stay away. Clock: the hour he picks stays
   calm();
@@ -274,8 +473,22 @@ static void turbineRules() {
   const float off = run(0);
   check(ok && peak < 6 && high > low * 2 && off < .01f, "the turbine grows louder with its speed and falls silent when it stops");
 }
+static void leanRules() {  // setting off, stopping and turning show in the whole body, and the feet stay where they are
+  NpcS n;
+  n.id = 3, n.p = hero.p, n.speed = 1.2f;
+  Look l;
+  auto at = [&](float push, float bank) { n.push = push, n.bank = bank; return personSkel(n, l, game.shown); };
+  const Skel a = at(0, 0), f = at(1, 0), b = at(-1, 0), r = at(0, .2f);
+  const vec3 F = yawDir(n.yaw), R_{-F.z, 0, F.x};
+  auto head = [&](const Skel &s, vec3 d) { return dot(s.j[J_HEAD] - a.j[J_HEAD], d); };
+  fprintf(stderr, "      lean %.2f %.2f %.2f\n", head(f, F), head(b, F), head(r, R_));
+  check(head(f, F) > .06f && head(b, F) < -.06f && head(r, R_) > .06f, "walkers lean into setting off, stopping and turning");
+  bool same = true;
+  for (int i : {J_ANL, J_ANR, J_KNL, J_KNR}) same = same && len(f.j[i] - a.j[i]) < 1e-4f;
+  check(same && fabsf(len(f.j[J_ELL] - f.j[J_SHL]) - len(a.j[J_ELL] - a.j[J_SHL])) < 1e-3f, "and neither feet nor limbs give for it");
+}
 static void airRules() {
-  turbineRules(), yardRules(), bodyRules(), optionRules();
+  turbineRules(), yardRules(), bodyRules(), optionRules(), playedRules();
   calm();
   auto hold = [&](std::vector<int> k, int n) {
     for (int i = 0; i < n; i++) {
@@ -514,7 +727,7 @@ int main(int argc, char **argv) {
   struct StopWorkers { ~StopWorkers() { W.shut(); } } stopWorkers;
   start();
   if (!strcmp(argv[2], "craft") || !strcmp(argv[2], "air") || !strcmp(argv[2], "bodies") || !strcmp(argv[2], "use")) {
-    argv[2][0] == 'c' ? craftRules() : argv[2][0] == 'u' ? useRules() : argv[2][0] == 'b' ? (bodyRules(), optionRules()) : airRules();
+    argv[2][0] == 'c' ? craftRules() : argv[2][0] == 'u' ? useRules() : argv[2][0] == 'b' ? (bodyRules(), optionRules(), playedRules(), leanRules(), rubbleRules(), brewRules()) : airRules();
     fprintf(stderr, bad ? "%d wrong\n" : "all good\n", bad);
     _Exit(bad ? 1 : 0);
   }

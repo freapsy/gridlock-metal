@@ -739,7 +739,7 @@ static bool hasPart(int kind, int part) {
 }
 
 // Loose pieces on the road: torn-off car parts, knocked-down street furniture and (90 + kind of weapon) guns that somebody has dropped.
-enum { DEB_HAT = 80, HATS = 8, DEB_GUN = 90 };  // 80 + k: the hats that were knocked off last, see dropHat
+enum { DEB_HAT = 80, HATS = 10, DEB_GUN = 90 };  // 80 + k: the hats, bags and phones dropped last, see dropThing. shortcut: ten at a time, give them numbers of their own if they vanish too soon
 enum { DEB_LIMB = 19000, LIMBS = 32, DEB_CHUNK = 19100, CHUNKS = 8, GEARS = 24, DEB_GEAR = DEB_CHUNK + CHUNKS };  // pieces of people, see tear in player.h; lumps of masonry
 enum { DEB_ROOM = 20000, ROOM_THINGS = 128 };  // furniture of the room he is in (interiors.h)
 static const GpuMesh *gRoomMesh[ROOM_THINGS] = {};
@@ -824,7 +824,7 @@ struct Debris {
       o.v *= 1 - .12f * dt;
       o.w *= 1 - .5f * dt;
       const bool sheet = o.mesh >= 100 && o.mesh < DEB_LIMB, flesh = o.mesh >= DEB_LIMB && o.mesh < DEB_CHUNK;
-      if (flesh && o.t < 1.6f && r.chance(26 * dt)) fx.burst(o.c, o.v * .4f, 2, .5f, {.150f, .0035f, .0045f}, .97f, .013f, Fx::BLOOD, 9.8f, .9f);
+      if (flesh && o.t < 1.6f && r.chance(26 * dt)) fx.burst(o.c, o.v * .4f, 4, .5f, {.150f, .0035f, .0045f}, .97f, .006f, Fx::BLOOD, 9.8f, .9f);
       if (sheet && o.t < 3 && o.h.z > 3 * o.h.y && o.h.z > 1.5f * o.h.x) {
         const vec3 L = qrot(o.q, {0, 0, 1}), T = cross(L, vec3{0, 1, 0});
         o.w -= T * ((L.y * 34 + dot(o.w, T) * 7) * dt / std::max(.05f, dot(T, T)));
@@ -1446,12 +1446,13 @@ static void driveCar(Shell &b, float dt) {
     N0[w] = m * CAR_G * (w < 2 ? -s.axR : s.axF) / wb * .5f;
     comp[w] = -1;
     c.contact[w] = false;
-    if (c.broken >> (VP_WHEEL_FL + w) & 1 || b.Y.y < .3f) continue;
+    if (b.Y.y < .3f) continue;
+    const float rest = axleOf(c.kind, w > 1).R * (c.broken >> (VP_WHEEL_FL + w) & 1 ? .48f : 1.f);  // with the wheel gone the corner drops onto its brake disc
     hub[w] = b.world(wheelHub(c.kind, w, 0, bent ? c.d : nullptr));
-    g[w] = underWheel(hub[w], b.X, axleOf(c.kind, w > 1).R, hub[w].y + T * b.Y.y + .08f);
+    g[w] = underWheel(hub[w], b.X, rest, hub[w].y + T * b.Y.y + .08f);
     if (g[w].y < terrainY(hub[w].x, hub[w].z) - .5f) continue;
     const float bump = komorebiBumpBelow(hub[w].x, hub[w].z, g[w].surf);
-    comp[w] = (g[w].y + bump + axleOf(c.kind, w > 1).R - hub[w].y) / std::max(.35f, b.Y.y);
+    comp[w] = (g[w].y + bump + rest - hub[w].y) / std::max(.35f, b.Y.y);
   }
   const float tc = c.in.hand ? 1.6f : f.spin;
   float slide = 0, slam = 6;
@@ -1478,6 +1479,27 @@ static void driveCar(Shell &b, float dt) {
       N[w] = std::max(0.f, N[w] - N0[w] / (SUSP_REST * T) * PITCH_SOFT * .5f * clampf(z - comp[w ^ 2], -.3f * T, .3f * T));
     if (z > T * .85f && c.susp[w] < .8f && vd > slam) slam = vd, slamP = hub[w] - b.O;
     c.susp[w] = clampf(z / T, 0, 1.45f);  // past its stop the wheel goes up into the arch, not into the road
+    if (c.broken >> (VP_WHEEL_FL + w) & 1) {  // steel on the road: it neither rolls nor steers, it drags that corner back and draws a line of sparks
+      const vec3 vt = projPlane(vc, n);
+      const float v = len(vt), grab = std::min(.55f * N[w], v * N0[w] / CAR_G / dt * .5f);
+      const bool soft = g[w].surf == SF_GRASS || g[w].surf == SF_DIRT;
+      if (v > .01f) b.push(gp + b.Y * (s.cgY * .5f), vt * (-grab * (soft ? 1.5f : 1.f) * dt / v));
+      b.push(gp, n * (N[w] * dt));
+      c.wv[w] = c.slip[w] = 0;
+      const vec3 q = gp + n * .012f;
+      if (v > 1.2f && len(gp - hero.p) < 110) {
+        if (!(c.marking >> w & 1)) c.marking |= 1 << w, c.mark[w] = q;
+        else if (const float L = len(q - c.mark[w]); L > .24f) {
+          if (L < 2.5f) fx.skid(c.mark[w], q, .055f, 1, g[w].surf);
+          c.mark[w] = q;
+        }
+        if (soft) {
+          if (debris.r.chance(sat(v / 12) * .4f)) fx.dust(gp, c.v * .3f, .25f);
+        } else if (debris.r.chance(sat(v / 9) * .75f)) fx.sparks(gp + n * .03f, vt * .55f + n * debris.r.r(.4f, 1.6f), 1 + (int)(v * .22f));
+        if (c.sndT[2] <= 0) noiseAt(SX_SCRAPE_CAR, gp, .16f + .42f * sat(v / 16), debris.r.r(.85f, .95f) + .25f * sat(v / 25)), c.sndT[2] = .16f;
+      } else c.marking &= ~(1 << w);
+      continue;
+    }
     bool front = w < 2;
     float st = steerAt(c.kind,w,c.steer) + c.toe[w], cs = cosf(st), sn = sinf(st);
     vec3 u = norm(projPlane(X * cs + Z * sn, n)), r = cross(u, n);
@@ -1823,6 +1845,25 @@ static void suffer(Shell &s, int by) {
     shed(c, std::max(s.bang, c.hitT < .2f ? c.hitV : 0), norm(c.p + vec3{0, .8f, 0} - s.at) * -2.f + vec3{0, 1.5f, 0});
 }
 // Smoke, fire and loose parts, at any time and in any mode.
+// A sprung door stands out from the side by about 35 degrees (Hang swings the picture round that): hinge and outer edge in the world.
+static bool doorOut(const Vehicle &c, int part, vec3 &hinge, vec3 &edge) {
+  if (!(c.loose >> part & 1) || c.broken >> part & 1) return false;
+  vec3 m, h;
+  partBox(c.kind, part, m, h);
+  const float side = m.z > 0 ? 1.f : -1.f;
+  const vec3 at{m.x + h.x, m.y, m.z + side * .05f};
+  hinge = c.at(at), edge = c.at(at + vec3{-cosf(.6f), 0, side * sinf(.6f)} * (2 * h.x));
+  return true;
+}
+// It is struck at its edge: gives way, or is torn off its hinges, and drags at that side of the car.
+static void doorStruck(Vehicle &c, int part, vec3 at, float v, float weight) {  // weight: 1 a post, less for a person
+  const vec3 back = norm(flat(c.v)) * -1.f;
+  const float side = part == VP_DOOR_FR || part == VP_DOOR_RR ? 1.f : -1.f, k = weight * std::min(v, 14.f);
+  c.v += back * (.035f * k), c.w.y -= side * .035f * k;  // that side is held back for a moment
+  noiseAt(v > 5 ? SX_CRASH : SX_THUD, at, clampf(.10f + v * .03f, 0, .6f), 1.15f);
+  if (weight > .5f) fx.sparks(at, c.v * .4f + vec3{0, 1, 0}, (int)clampf(v, 3, 14));
+  if (v * lerp(.6f, 1.f, weight) > 5) tearOff(c, part, back * (v * .7f) + c.right() * (side * 2.5f) + vec3{0, 1.5f, 0});
+}
 static void upkeep(Vehicle &c, float dt) {
   c.hitT += dt;
   for (float &t : c.sndT) t = std::max(0.f, t - dt);
@@ -1843,6 +1884,13 @@ static void upkeep(Vehicle &c, float dt) {
           }
         }
         if (r.chance((p == VP_HOOD ? sat((sp - 20) / 25) * 1.2f : .10f * sat(sp / 30)) * dt)) tearOff(c, p, p == VP_HOOD ? vec3{0, 6, 0} : vec3{0, 1, 0});
+      }
+  if (c.loose >> VP_DOOR_FL & 15u && sp > 2.f && c.mode == VM_SIM && c.s().cls == VC_CAR)
+    for (int p = VP_DOOR_FL; p <= VP_DOOR_RR; p++)  // shortcut: posts and walls only, other cars once doors have a body of their own
+      if (vec3 h, e; doorOut(c, p, h, e)) {
+        const vec3 d = e - h, way = c.v * (dt * 1.5f);
+        const float l = len(d), w = len(way);
+        if (const float t = W.ray(h, d / l, l), u = W.ray(e, way / std::max(w, 1e-4f), w); (t < l - .04f && t > .10f) || u < w - 1e-3f) doorStruck(c, p, t < l - .04f ? h + d * (t / l) : e, sp, 1);
       }
   if ((c.loose >> VP_BUMP_F | c.loose >> VP_BUMP_R) & 1 && sp > 2.5f && c.contact[0] && fmodf(gTime + c.id * .07f, .3f) < dt) {
     noiseAt(SX_SCRAPE_CAR, c.p, .12f + .3f * sat(sp / 18), .8f + .25f * sat(sp / 25));  // one end of it drags along the road
@@ -1896,9 +1944,9 @@ static void upkeep(Vehicle &c, float dt) {
       e.y = s.cy + s.half.y * .3f;
       p = c.at(e);
       burnUp(46 * k + 12, lerp(.5f, .9f, k));
-      puff(12, 1.8f, .95f, 2.4f, 3.6f);
+      puff(9, 1.7f, 2, 3.2f, 5.5f);
     } else if (c.fireT < 60)
-      puff(4 * (1 - c.fireT / 60), 1.4f, .6f, 1.2f, 3);
+      puff(5 * (1 - c.fireT / 60), 1.5f, c.fireT < 30 ? 2.f : .7f, 1.8f, 4);
     return;
   }
   if (c.health <= 0) {
@@ -1906,7 +1954,7 @@ static void upkeep(Vehicle &c, float dt) {
     c.burn = sat(c.fireT / 7.6f);
     c.lights |= VL_FIRE;
     burnUp(lerp(45, 65, c.burn), lerp(.42f, .95f, c.burn));
-    puff(lerp(8, 20, c.burn), 1.3f, .95f, 2.2f, 2.8f);
+    puff(lerp(6, 11, c.burn), 1.2f, 2, 2.6f, 4);
     if (c.fireT > 7.2f) cars.explode(c.id, c.blame);
     return;
   }

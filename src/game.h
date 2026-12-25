@@ -323,7 +323,7 @@ struct Game {
               rp    ? replay.at - eye
               : brd ? yawDir(cam.yaw)
                     : mcam.oldAt - eye,
-              rp, mode == PAUSE || photo.on, rp && replay.cur < replay.shots.size() ? replay.shots[replay.cur].speed : 1, [](int i) { return life.npc[i].look.fem; });
+              rp, mode == PAUSE || photo.on, rp && replay.cur < replay.shots.size() ? replay.shots[replay.cur].speed : 1, [](int i) { return voiceOf(life.npc[i].look, life.npc[i].id); });
   }
   float wantRep = 0;
   void startReplay() {

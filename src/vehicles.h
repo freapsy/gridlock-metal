@@ -7998,7 +7998,7 @@ enum PMode {
 };  // PM_BIKE: motorcycles and bicycles. PM_ENTER: climbing in or out, nobody steers
 struct NpcS {
   vec3 p;
-  float yaw = 0, phase = 0, speed = 0, react = 0, cheer = 0, phone = 0, talk = 0, clap = 0, gaze = 0;
+  float yaw = 0, phase = 0, speed = 0, react = 0, cheer = 0, phone = 0, talk = 0, clap = 0, gaze = 0, push = 0, bank = 0;  // push: -1 braking .. 1 setting off, bank: into a turn, radians to the right
   int16_t id = -1, pose = 0;
   float a = 0, b = 0;
   int16_t look = -1;
@@ -8112,7 +8112,7 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
       z.phone = lerp(x.phone, y.phone, k);
       z.talk = lerp(x.talk, y.talk, k);
       z.clap = lerp(x.clap, y.clap, k);
-      z.gaze = lerp(x.gaze, y.gaze, k);
+      z.gaze = lerp(x.gaze, y.gaze, k), z.push = lerp(x.push, y.push, k), z.bank = lerp(x.bank, y.bank, k);
       z.a = lerp(x.a, y.a, k);
       z.b = lerp(x.b, y.b, k);
       z.pet = lerp(x.pet, y.pet, k);
@@ -8400,11 +8400,11 @@ struct Fx {
   void wound(vec3 p, vec3 dir, bool falling) {
     if (!bloodOn || past) return;
     const vec3 red{.150f,.0035f,.0045f}, dark{.075f,.0020f,.0028f};
-    burst(p-dir*.045f,dir*(-.83f)+vec3{0,.4f,0},10,1.35f,red,.97f,.017f,BLOOD,9.8f,1.25f);
-    burst(p,dir*1.72f+vec3{0,.42f,0},falling?16:9,1.86f,dark,.98f,.013f,BLOOD,9.8f,1.55f);
+    burst(p-dir*.045f,dir*(-.83f)+vec3{0,.4f,0},16,1.35f,red,.97f,.0065f,BLOOD,9.8f,1.25f);
+    burst(p,dir*1.72f+vec3{0,.42f,0},falling?24:14,1.86f,dark,.98f,.0055f,BLOOD,9.8f,1.55f);
     burst(p-dir*.07f,dir*(-.44f),5,.84f,red,.53f,.084f,VAPOUR,1.3f,.23f);
     burst(p+dir*.16f,dir*3.4f+vec3{0,.25f,0},7,.75f,red,.42f,.060f,VAPOUR,.9f,.34f);   // the cloud behind him
-    burst(p+dir*.14f,dir*4.2f+vec3{0,.7f,0},12,1.5f,red,.98f,.008f,BLOOD,9.8f,.9f);     // and fine drops thrown far
+    burst(p+dir*.14f,dir*4.2f+vec3{0,.7f,0},18,1.5f,red,.98f,.0035f,BLOOD,9.8f,.9f);     // and fine drops thrown far
   }
   void geyser(vec3 p) {
     spout.push_back({p, gTime});
@@ -8420,6 +8420,11 @@ struct Fx {
         spray(p, v, q.n, q.x, q.c, q.y, q.z, q.kind, q.u, q.w);
         break;
       case A_SMOKE: {
+        if (q.y > 1) {  // burning oil and rubber: black, thick, and it climbs above the roofs
+          const float g = r.r(.014f, .040f);
+          add(p, v, q.z, q.x * .30f, q.x * 1.9f, {g * 1.30f, g, g * .98f}, .92f, VAPOUR, -1.5f, .38f);
+          break;
+        }
         float g = 1 - q.y * .93f;
         add(p, v, q.z, q.x * .34f, q.x, vec3{g, g * .985f, g * .96f}, lerp(.26f, .60f, q.y), VAPOUR, -.35f, .75f);
         break;
@@ -8468,7 +8473,7 @@ struct Fx {
           vec3 d = r.dir();
           d.y = fabsf(d.y);
           float g = r.r(.018f, .070f);
-          add(p + d * .7f, d * (r.r(1, 4.6f) * k) + vec3{0, r.r(1.5f, 5.5f), 0}, r.r(2.2f, 6.0f), 1.0f * k, r.r(2.2f, 3.8f) * k, {g * 1.06f, g, g * .92f}, 1,
+          add(p + d * .7f, d * (r.r(1, 4.6f) * k) + vec3{0, r.r(1.5f, 5.5f), 0}, r.r(2.2f, 6.0f), 1.0f * k, r.r(2.2f, 3.8f) * k, {g * 1.30f, g, g * .98f}, 1,
               VAPOUR, -.7f, 1.3f);
           later(.25f + .006f * i);  // the oil smoke rolls out of the fireball
         }
@@ -9084,7 +9089,7 @@ struct Fx {
       if (d < .15f || d > 120 || p.life > p.max) continue;
       float t = 1 - p.life / p.max, s = lerp(p.s0, p.s1, sqrtf(t));
       vec3 a, b;
-      float al = p.a * (p.kind == VAPOUR ? smooth(0, .12f, t) * (1 - t) * sat(d * .45f - .4f) : p.kind == LEAF ? sat(p.life) : 1 - t * t);
+      float al = p.a * (p.kind == VAPOUR ? smooth(0, .12f, t) * (p.c.y < .06f ? 1 - t * t * t : 1 - t) * sat(d * .45f - .4f) : p.kind == LEAF ? sat(p.life) : 1 - t * t);
       if (p.kind == DROP || p.kind == SPARK || p.kind == BLOOD) {  // stretched along its motion on screen, never thinner than about a pixel
         float mn = d * (p.kind == SPARK ? .0011f : .0008f);
         if (s < mn) {
@@ -9095,7 +9100,7 @@ struct Fx {
         float l = len(q);
         if (l > .3f) {
           vec3 u = q / l;
-          a = u * (s + l * (p.kind == SPARK ? .020f : .0065f));
+          a = u * (s + l * (p.kind == SPARK ? .020f : p.kind == BLOOD ? .0085f : .0065f));
           b = cross(f, u) * s;
         } else {
           a = rt * s;
@@ -9135,8 +9140,13 @@ struct Fx {
     ord.clear();
     for (int i = 0; i < (int)qs.size(); i++) ord.push_back({-qs[i].d, i});
     std::sort(ord.begin(), ord.end());
-    for (auto &o : ord)
-      for (int i : {0, 1, 2, 0, 2, 3}) R.parts.push_back(qs[o.second].v[i]);
+    auto soot = [&](const Quad &q) { return q.v[0].k == VAPOUR && q.v[0].c[1] < 15; };
+    for (int late = 0; late < 2; late++) {
+      if (late) R.sootAt = R.parts.size();
+      for (auto &o : ord)
+        if (soot(qs[o.second]) == !!late)
+          for (int i : {0, 1, 2, 0, 2, 3}) R.parts.push_back(qs[o.second].v[i]);
+    }
   }
 };
 static Fx fx;
@@ -11570,6 +11580,7 @@ struct Ragdoll {
         const vec3 d = p[i] - p[a];
         keep[i] = {dot(d, r), dot(d, u), dot(d, f)};
       }
+    exitT = -1;
     soreT = -1, slipT = poise = kneel = 0, tone = 1, dieAt = 0, wall = {0, 0, 0};
     woundJ = J_CHEST, flinchT = -1, bleedPoolT = 0, blood = 1, bleed = 0;
     const float w = .5f + .5f * sinf(p[0].x * 37 + p[0].z * 53);  // no two fall alike: one knee gives way before the other
@@ -11646,6 +11657,47 @@ struct Ragdoll {
     const float k = 1 - expf(-3.2f * dt);
     U_ = norm(lerp(U_, u1, k)), F_ = lerp(F_, f1, k), F_ = norm(F_ - U_ * dot(F_, U_));
     if (const vec3 off = flat(p[J_PELVIS] - base); len(off) > .14f) base += off * (1 - .14f / len(off));  // something is in the way
+  }
+  // Out of a car door: every joint has a way of its own from the seat over the sill to where it will lie, hands and head first, legs last. The solver keeps the bones.
+  float exitT = -1;
+  vec3 from_[J_N], out_;
+  float sillY = 0;
+  void leave(vec3 out, float y, int joint) {
+    exitT = 0, out_ = out, sillY = y;
+    for (int i = 0; i < J_N; i++) from_[i] = p[i];
+    shot = true, woundJ = joint, manner = joint >= J_HIPL && joint <= J_HIPR + 2 ? MN_LEG : joint >= J_SHL && joint <= J_SHR + 2 ? MN_ARM : MN_CURL;
+    broken = manner == MN_LEG;
+  }
+  void climb(float dt) {
+    static const float ALONG[J_SOL] = {1.05f, 1.45f, 1.62f, 1.76f, 1.92f, 1.52f, 1.72f, 1.95f, 1.52f, 1.72f, 1.95f, 1.02f, .62f, .24f, 1.02f, .62f, .24f, .10f, .10f};
+    const vec3 side{-out_.z, 0, out_.x}, seat = from_[J_PELVIS];
+    exitT += dt;
+    for (int i = 0; i < J_SOL; i++) {
+      const bool arm = i == J_ELL || i == J_HAL || i == J_ELR || i == J_HAR, leg = i >= J_HIPL && i != J_HIPR;
+      const float late = arm ? 0.f : i < J_HIPL && i != J_PELVIS ? .25f : leg ? .95f : .6f, u = smooth(0, 1, (exitT - late) / 2.4f);
+      const bool right = i == J_SHR || i == J_ELR || i == J_HAR || i == J_HIPR || i == J_KNR || i == J_ANR || i == J_TOER;
+      const float wide = i <= J_LOOK ? 0.f : (right ? 1.f : -1.f) * (arm ? .24f : i < J_HIPL ? .17f : .11f);
+      vec3 to = flat(seat) + out_ * ALONG[i] + side * wide;
+      to.y = W.ground(to.x, to.z, seat.y + .5f).y + (i == J_LOOK ? .10f : .09f);
+      vec3 mid = lerp(flat(from_[i]), flat(to), .5f);
+      mid.y = std::max(from_[i].y, sillY + .55f) - (arm ? .10f : 0.f);  // over the sill, not through it
+      const vec3 at = lerp(lerp(from_[i], mid, u), lerp(mid, to, u), u) + vec3{0, .02f * sinf(exitT * 5.5f) * u * (1 - u) * 4, 0};
+      q[i] = p[i], p[i] = lerp(p[i], at, .35f);
+      q[i] = p[i] - (p[i] - q[i]) * .5f;
+    }
+    if (exitT > 3.5f) exitT = -1, lastShot = t;
+  }
+  static vec3 neckTurn(const vec3 *p, float l) {  // no head turns further than a neck allows, whatever pulls at it: at most 82 degrees off the way the chest faces, as when one lies on his belly with a cheek on the road
+    const vec3 f = norm(cross(p[J_NECK] - p[J_CHEST], p[J_SHR] - p[J_SHL])), d = norm(p[J_LOOK] - p[J_HEAD]);
+    const float c = dot(d, f);
+    if (c > .139f) return {0, 0, 0};
+    vec3 s = d - f * c;
+    if (len(s) < .05f) s = norm(p[J_SHR] - p[J_SHL]);
+    return p[J_HEAD] + (f * .139f + norm(s) * .990f) * l - p[J_LOOK];
+  }
+  void neck() {
+    const vec3 go = neckTurn(p, L[3]);
+    p[J_LOOK] += go, q[J_LOOK] += go;
   }
   void draw(int j, vec3 to, float k) {
     const Ground g = W.ground(to.x, to.z, p[j].y + .3f);
@@ -11871,7 +11923,7 @@ struct Ragdoll {
       return;
     }
     const int(*C)[2] = bones();
-    muscles();
+    exitT >= 0 ? climb(dt) : muscles();
     static const float RAD[J_SOL] = {.13f, .14f, .07f, .11f, .06f, .07f, .05f, .04f, .07f, .05f, .04f, .10f, .07f, .06f, .10f, .07f, .06f, .035f, .035f};
     const float g2 = 11.2f * dt * dt, vmax = 45 * dt;
     wet = false;
@@ -11889,7 +11941,7 @@ struct Ragdoll {
         if (r < l) v *= std::max(0.f, r - RAD[i] * .5f) / l;
       }
       q[i] = p[i];
-      p[i] += v + vec3{0, w ? g2 * sat((wy - p[i].y) * 3) * .8f - g2 * .35f : -g2, 0};
+      if (exitT < 0) p[i] += v + vec3{0, w ? g2 * sat((wy - p[i].y) * 3) * .8f - g2 * .35f : -g2, 0};  // else climb() has moved it
     }
     auto stir = [&](vec3 &mean) {  // how fast the parts move against each other
       mean = {0, 0, 0};
@@ -12009,12 +12061,14 @@ struct Ragdoll {
         }
       if (it & 1) limbs(J_ELL, J_HAL, J_ELR, J_HAR, .09f);
     }
-    for (int it = 0; it < 3; it++)  // bones have the last word
+    neck();
+    for (int it = 0; it < 6; it++)  // bones have the last word
       for (int i = 0; i < 25; i++) {
         vec3 &a = p[C[i][0]], &b = p[C[i][1]], d = b - a;
         d *= .5f * (1 - L[i] / std::max(len(d), 1e-5f));
         a += d, b -= d;
       }
+    neck();
     if (const float after = stir(drift); after > before) {  // joints hold a body together, they never set it going
       const float k = sqrtf(before / after);
       for (int i = 0; i < J_SOL; i++) q[i] = p[i] - drift - (p[i] - q[i] - drift) * k;
@@ -12023,7 +12077,7 @@ struct Ragdoll {
     const Vehicle *near[4];
     int nn = 0;
     for (auto &c : cars.v)
-      if (nn < 4 && c.on && !((c.id == skip || c.id == over) && t < .5f) && carNear(c, p[0], 1.3f)) near[nn++] = &c;
+      if (nn < 4 && c.on && !((c.id == skip || c.id == over) && (t < .5f || exitT >= 0)) && carNear(c, p[0], 1.3f)) near[nn++] = &c;
     float fast = 0;
     for (int i = 0; i < J_SOL; i++) {  // contacts change the speed only by the impact, never by the push out
       vec3 &a = p[i], v = a - q[i], pn;
@@ -12106,6 +12160,7 @@ struct Ragdoll {
       if (const float l = len(d), f = len(h), out = sqrtf(std::max(L[i] * L[i] - d.y * d.y, 0.f)); i > 20 && f > .01f && out > 0) k.j[v] = k.j[u] + h * (out / f) + vec3{0, d.y, 0};  // a foot stays flat on the ground
       else if (l > 1e-4f && L[i] > 0) k.j[v] = k.j[u] + d * (L[i] / l);
     }
+    k.j[J_LOOK] += neckTurn(k.j, L[3]);
     k.j[J_SOL] = k.j[J_ANL], k.j[J_SOR] = k.j[J_ANR], k.j[J_PML] = k.j[J_HAL], k.j[J_PMR] = k.j[J_HAR];
     return k;
   }

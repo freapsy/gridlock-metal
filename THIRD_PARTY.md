@@ -198,3 +198,7 @@ Photographed surfaces behind `assets/fine_*` (see `tools/surfaces.py`), among th
 ## Google Filament (Apache-2.0)
 
 https://github.com/google/filament, Copyright The Android Open Source Project. The energy balance for rough metal and the cloth sheen in `src/renderer.h` follow its published formulas.
+
+## Fish Audio
+
+The cries of the wounded in `assets/voices.bin` were generated with a Fish Audio speech model (random voices, nobody's real voice was copied). Built with Fish Audio. Fish Audio Community License; check its terms before any commercial use.

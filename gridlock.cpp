@@ -90,6 +90,7 @@
 #include <cerrno>
 #include <xlocale.h>
 #include <future>
+#include <dispatch/dispatch.h>
 #include "src/core.h"         // core math, 315 lines
 #include "src/renderer.h"     // renderer, 3108 lines
 #include "src/rooms.h"        // light worked out beforehand for the rooms he can walk into

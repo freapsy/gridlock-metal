@@ -710,6 +710,15 @@ int main(int argc, char **argv) {
         v.eye = rideAt(i), v.at = v.eye + vec3{.35f * sinf(i * .012f), ride_ == "fly" ? -.25f : -.02f, -1};
         hero.p = v.eye - vec3{0, 1.6f, 0}, hero.v = {0, 0, 0};
       }
+      if (getenv("CROWD")) {  // fourteen people right in front of the camera
+        const vec3 f = norm(flat(v.at - v.eye)), g{-f.z, 0, f.x};
+        for (int k = 0; k < 14; k++) {
+          auto &n = life.npc[k];
+          const vec3 at = v.eye + f * (1.6f + (k / 5) * 1.1f) + g * ((k % 5 - 2) * .62f + (k / 5 & 1) * .3f);
+          if (i == -1 || !n.on) { Rng g(300 + k * 7); n.look = citizenLook(g), n.lk = gWardrobe.put(n.look); }
+          n.on = true, n.mode = Life::M_STAND, n.hp = 1, n.rag = -1, n.v = {0, 0, 0}, n.p = {at.x, W.ground(at.x, at.z, v.eye.y).y, at.z}, n.yaw = atan2f(-f.z, -f.x);
+        }
+      }
       game.draw(v, 1 / 60.f, fb, w, h, front.sceneScale(w));
       if (getenv("COUNT") && i >= 0 && i % 120 == 60 && !pass) {  // where the triangles are: the picture, then the three shadow maps that are redrawn
         const mat4 VP = mPersp(v.fov, (float)w / h, R.nearZ, R.farZ) * mLook(v.eye, v.at, v.up);
