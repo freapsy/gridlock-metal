@@ -1,0 +1,174 @@
+namespace mesh
+
+// Generated from block_parts.h::dsSwing
+
+priv fn f_dsSwing_sleeve0(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_ra: f32, z_rb: f32, z_t0: f32, z_t1: f32, z_extra: f32, z_f: Finish) needs { Geometry, Extra } {
+    let z_p0: V3 = blend(z_a, z_b, z_t0)
+    let z_p1: V3 = blend(z_a, z_b, z_t1)
+    let z_r0: f32 = (mad((z_rb - z_ra), z_t0, z_ra, fused) + z_extra)
+    let z_r1: f32 = (mad((z_rb - z_ra), z_t1, z_ra, fused) + z_extra)
+    m.st = z_f
+    mb_cyl(mut m, mut out, z_p0, z_p1, z_r0, z_r1, 8i32, false)
+}
+
+priv fn model_dsSwing(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(20903u32)
+    let z_paint: Finish = finish(0x2E7C74u32, 7i32, 0.62, 0.0, 0.18)
+    let z_paintWorn: Finish = finish(0x7EAAA1u32, 7i32, 0.72, 0.0, 0.1)
+    let z_primer: Finish = finish(0x9B9183u32, 7i32, 0.82, 0.0, 0.05)
+    let z_rustA: Finish = finish(0x8A4A25u32, 7i32, 0.92, 0.0, 0.05)
+    let z_rustB: Finish = finish(0x5E3420u32, 7i32, 0.9, 0.0, 0.05)
+    let z_rustC: Finish = finish(0xA8622Eu32, 7i32, 0.95, 0.0, 0.02)
+    let z_steel: Finish = finish(0x858C8Fu32, 7i32, 0.56, 0.0, 0.65)
+    let z_dark: Finish = finish(0x34383Bu32, 7i32, 0.64, 0.0, 0.45)
+    let z_bolt: Finish = finish(0x9EA4A6u32, 7i32, 0.58, 0.0, 0.72)
+    let z_rubber: Finish = finish(0x1E2021u32, 23i32, 0.92, 0.0, 0.0)
+    let z_boardPaint: Finish = finish(0xB24A35u32, 0i32, 0.68, 0.0, 0.0)
+    let z_woodA: Finish = finish(0xBE8A55u32, 8i32, 0.78, 0.0, 0.0)
+    let z_woodB: Finish = finish(0x8C5B34u32, 8i32, 0.82, 0.0, 0.0)
+    let z_chainA: Finish = finish(0x5A6064u32, 7i32, 0.58, 0.0, 0.55)
+    let z_chainB: Finish = finish(0x3D4245u32, 7i32, 0.66, 0.0, 0.45)
+    let z_HY: f32 = 2.02
+    m.st = z_paint
+    mb_cyl(mut m, mut out, v(0.0, z_HY, -1.27), v(0.0, z_HY, 1.27), 0.05, 0.05, 14i32, true)
+    for _j_1 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_1 * 2i32))
+        m.st = z_dark
+        mb_cyl(mut m, mut out, v(0.0, z_HY, (z_s.to_f32() * 1.242)), v(0.0, z_HY, (z_s.to_f32() * 1.282)), 0.061, 0.058, 12i32, true)
+        m.st = z_bolt
+        mb_cyl(mut m, mut out, v(0.0, z_HY, (z_s.to_f32() * 1.282)), v(0.0, z_HY, (z_s.to_f32() * 1.294)), 0.02, 0.016, 8i32, true)
+    }
+    let z_rz: [f32; 5] = [-1.08, -0.68, -0.15, 0.1, 1.06]
+    let z_rl: [f32; 5] = [0.07, 0.105, 0.06, 0.085, 0.055]
+    for z_i in 0i32..5i32 {
+        m.st = (if ((z_i % 3i32) == 0i32) { z_rustA } else { (if ((z_i % 3i32) == 1i32) { z_rustB } else { z_rustC }) })
+        mb_cyl(mut m, mut out, v(0.0, z_HY, (z_rz[z_i.to_u64()] - z_rl[z_i.to_u64()])), v(0.0, z_HY, (z_rz[z_i.to_u64()] + z_rl[z_i.to_u64()])), 0.0528, 0.0528, 10i32, false)
+    }
+    let z_wz: [f32; 4] = [-0.93, -0.29, 0.27, 0.94]
+    let z_wl: [f32; 4] = [0.045, 0.035, 0.05, 0.035]
+    for z_i_2 in 0i32..4i32 {
+        m.st = (if ((z_i_2 % 2i32) == 0i32) { z_paintWorn } else { z_primer })
+        mb_cyl(mut m, mut out, v(0.0, z_HY, (z_wz[z_i_2.to_u64()] - z_wl[z_i_2.to_u64()])), v(0.0, z_HY, (z_wz[z_i_2.to_u64()] + z_wl[z_i_2.to_u64()])), 0.0518, 0.0518, 10i32, false)
+    }
+    for _j_2 in 0i32..2i32 {
+        let z_sz: i32 = (-1i32 + (_j_2 * 2i32))
+        let z_z: f32 = (z_sz.to_f32() * 1.2)
+        m.st = z_paint
+        mb_ball(mut m, mut out, v(0.0, 2.005, z_z), v(0.068, 0.068, 0.06), 10i32, 6i32)
+        for _j_3 in 0i32..2i32 {
+            let z_sx: i32 = (-1i32 + (_j_3 * 2i32))
+            let z_foot: V3 = v((z_sx.to_f32() * 0.68), 0.045, z_z)
+            let z_top: V3 = v(0.0, 1.995, z_z)
+            m.st = z_paint
+            mb_cyl(mut m, mut out, z_foot, z_top, 0.038, 0.034, 10i32, true)
+            m.st = z_rubber
+            mb_cyl(mut m, mut out, v((z_sx.to_f32() * 0.68), 0.0, z_z), v((z_sx.to_f32() * 0.68), 0.062, z_z), 0.09, 0.075, 12i32, true)
+            m.st = z_dark
+            mb_cyl(mut m, mut out, v((z_sx.to_f32() * 0.68), 0.055, z_z), v((z_sx.to_f32() * 0.68), 0.08, z_z), 0.064, 0.06, 8i32, true)
+            let z_t0: f32 = draw(mut rng, 0.06, 0.1, fused)
+            let z_t1: f32 = (z_t0 + draw(mut rng, 0.08, 0.14, fused))
+            let z_rf: Finish = (if gridlock.rng_chance(mut rng, 0.5) { z_rustA } else { z_rustB })
+            f_dsSwing_sleeve0(fused, mut m, mut out, z_foot, z_top, 0.038, 0.034, z_t0, z_t1, 0.0035, z_rf)
+            let z_tm: f32 = draw(mut rng, 0.32, 0.62, fused)
+            let z_te: f32 = (z_tm + draw(mut rng, 0.05, 0.09, fused))
+            let z_rf2: Finish = (if gridlock.rng_chance(mut rng, 0.5) { z_rustC } else { z_rustA })
+            f_dsSwing_sleeve0(fused, mut m, mut out, z_foot, z_top, 0.038, 0.034, z_tm, z_te, 0.003, z_rf2)
+            let z_tw: f32 = draw(mut rng, 0.65, 0.82, fused)
+            let z_rw: Finish = (if gridlock.rng_chance(mut rng, 0.5) { z_paintWorn } else { z_primer })
+            f_dsSwing_sleeve0(fused, mut m, mut out, z_foot, z_top, 0.038, 0.034, z_tw, (z_tw + 0.05), 0.0025, z_rw)
+        }
+        let z_xl: f32 = 0.4935
+        let z_xu: f32 = 0.2635
+        m.st = z_paint
+        mb_cyl(mut m, mut out, v((-(z_xl)), 0.58, z_z), v(z_xl, 0.58, z_z), 0.026, 0.026, 8i32, true)
+        mb_cyl(mut m, mut out, v((-(z_xu)), 1.24, z_z), v(z_xu, 1.24, z_z), 0.024, 0.024, 8i32, true)
+        m.st = z_rustB
+        mb_cyl(mut m, mut out, v(-0.16, 0.58, z_z), v(0.04, 0.58, z_z), 0.0285, 0.0285, 8i32, false)
+        m.st = z_bolt
+        for _j_4 in 0i32..2i32 {
+            let z_sx_2: i32 = (-1i32 + (_j_4 * 2i32))
+            mb_cyl(mut m, mut out, v((z_sx_2.to_f32() * z_xl), 0.58, mad(z_sz.to_f32(), 0.015, z_z, fused)), v((z_sx_2.to_f32() * z_xl), 0.58, mad(z_sz.to_f32(), 0.06, z_z, fused)), 0.017, 0.016, 6i32, true)
+            mb_cyl(mut m, mut out, v((z_sx_2.to_f32() * z_xu), 1.24, mad(z_sz.to_f32(), 0.015, z_z, fused)), v((z_sx_2.to_f32() * z_xu), 1.24, mad(z_sz.to_f32(), 0.06, z_z, fused)), 0.015, 0.014, 6i32, true)
+        }
+    }
+    let z_swingZ: [f32; 2] = [-0.62, 0.62]
+    let z_L: f32 = 0.072
+    let z_W: f32 = 0.024
+    let z_y0: f32 = 1.823
+    let z_pitch: f32 = 0.1279
+    let z_ys: [f32; 7] = [z_L, (z_L * 0.55), ((-(z_L)) * 0.55), (-(z_L)), ((-(z_L)) * 0.55), (z_L * 0.55), z_L]
+    let z_us: [f32; 7] = [0.0, z_W, z_W, 0.0, (-(z_W)), (-(z_W)), 0.0]
+    for z_si in 0i32..2i32 {
+        let z_zc: f32 = z_swingZ[z_si.to_u64()]
+        m.st = z_boardPaint
+        mb_roundBox(mut m, mut out, v(0.0, 0.56, z_zc), v(0.105, 0.024, 0.235), 0.012)
+        for z_k in 0i32..4i32 {
+            let z_px: f32 = draw(mut rng, -0.055, 0.055, fused)
+            let z_pz: f32 = (z_zc + draw(mut rng, -0.17, 0.17, fused))
+            m.st = (if gridlock.rng_chance(mut rng, 0.55) { z_woodA } else { z_woodB })
+            mb_box(mut m, mut out, v(z_px, 0.5842, z_pz), v(draw(mut rng, 0.016, 0.04, fused), 0.0017, draw(mut rng, 0.025, 0.06, fused)), 0i32)
+        }
+        for z_k_2 in 0i32..2i32 {
+            let z_sx_3: f32 = (if (z_k_2 == 0i32) { -1.0 } else { 1.0 })
+            let z_pz_2: f32 = (z_zc + draw(mut rng, -0.16, 0.16, fused))
+            m.st = (if gridlock.rng_chance(mut rng, 0.5) { z_woodA } else { z_woodB })
+            mb_box(mut m, mut out, v((z_sx_3 * 0.1052), (0.56 + draw(mut rng, -0.006, 0.006, fused)), z_pz_2), v(0.0032, draw(mut rng, 0.012, 0.018, fused), draw(mut rng, 0.03, 0.055, fused)), 0i32)
+        }
+        for _j_5 in 0i32..2i32 {
+            let z_sd: i32 = (-1i32 + (_j_5 * 2i32))
+            let z_cz: f32 = mad(z_sd.to_f32(), 0.205, z_zc, fused)
+            m.st = z_dark
+            mb_cyl(mut m, mut out, v(0.0, z_HY, (z_cz - 0.036)), v(0.0, z_HY, (z_cz + 0.036)), 0.064, 0.064, 10i32, true)
+            m.st = z_steel
+            mb_box(mut m, mut out, v(-0.027, 1.93, z_cz), v(0.005, 0.065, 0.018), 0i32)
+            mb_box(mut m, mut out, v(0.027, 1.93, z_cz), v(0.005, 0.065, 0.018), 0i32)
+            m.st = z_bolt
+            mb_cyl(mut m, mut out, v(-0.042, 1.881, z_cz), v(0.042, 1.881, z_cz), 0.007, 0.007, 6i32, true)
+            for z_i_3 in 0i32..10i32 {
+                let z_cy: f32 = mad((-(z_i_3.to_f32())), z_pitch, z_y0, fused)
+                let z_zy: bool = ((z_i_3 % 2i32) == 0i32)
+                if gridlock.rng_chance(mut rng, 0.14) {
+                    m.st = (if gridlock.rng_chance(mut rng, 0.5) { z_rustA } else { z_rustB })
+                } else {
+                    m.st = (if ((z_i_3 % 3i32) == 0i32) { z_chainA } else { z_chainB })
+                }
+                let z_pts: [V3; 7] = [zero(); 7]
+                let _len_z_pts: u64 = 0u64
+                for z_k_3 in 0i32..7i32 {
+                    if z_zy {
+                        z_pts[_len_z_pts] = v(0.0, (z_cy + z_ys[z_k_3.to_u64()]), (z_cz + z_us[z_k_3.to_u64()]))
+                        _len_z_pts = (_len_z_pts + 1u64)
+                    } else {
+                        z_pts[_len_z_pts] = v(z_us[z_k_3.to_u64()], (z_cy + z_ys[z_k_3.to_u64()]), z_cz)
+                        _len_z_pts = (_len_z_pts + 1u64)
+                    }
+                }
+                mb_tube(mut m, mut out, z_pts, 0.0065, 4i32)
+            }
+            m.st = z_dark
+            mb_box(mut m, mut out, v(0.0, 0.56, z_cz), v(0.113, 0.03, 0.016), 0i32)
+            m.st = z_bolt
+            mb_cyl(mut m, mut out, v(-0.06, 0.586, z_cz), v(-0.06, 0.604, z_cz), 0.01, 0.009, 6i32, true)
+            mb_cyl(mut m, mut out, v(0.06, 0.586, z_cz), v(0.06, 0.604, z_cz), 0.01, 0.009, 6i32, true)
+            m.st = z_steel
+            mb_box(mut m, mut out, v(0.0, 0.608, (z_cz - 0.016)), v(0.016, 0.024, 0.004), 0i32)
+            mb_box(mut m, mut out, v(0.0, 0.608, (z_cz + 0.016)), v(0.016, 0.024, 0.004), 0i32)
+            m.st = z_bolt
+            mb_cyl(mut m, mut out, v(0.0, 0.614, (z_cz - 0.03)), v(0.0, 0.614, (z_cz + 0.03)), 0.007, 0.007, 6i32, true)
+        }
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsSwing")
+pub fn grid_placed_dsSwing(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsSwing(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

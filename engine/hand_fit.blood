@@ -1,0 +1,111 @@
+namespace gridlock
+
+// Surface::Tri stays in the host. Only the rays are temporary, one per
+// skin vertex on the inside of the palm. All share the same direction.
+@derive(Copy) @repr(C) pub struct PalmFace {
+    a: DynamicsVec, b: DynamicsVec, c: DynamicsVec, n: DynamicsVec
+}
+@derive(Copy) @repr(C) pub struct PalmRay {
+    origin: DynamicsVec, depth: f32
+}
+@repr(C) pub struct PalmSeat {
+    crease: DynamicsVec, away: f32
+}
+
+priv const PALM_RANGE: f32 = 0.055
+
+priv fn palm_inside(edge: DynamicsVec, delta: DynamicsVec, normal: DynamicsVec) -> bool {
+    dyn_dot(contact_cross(edge,delta),normal) >= 0.0
+}
+
+priv fn palm_trace(face: PalmFace, direction: DynamicsVec, mut rays: [PalmRay]) {
+    let k = dyn_dot(face.n,direction)
+    if dyn_abs(k) < 0.00001 { return }
+    let ab = dyn_sub(face.b,face.a)
+    let bc = dyn_sub(face.c,face.b)
+    let ca = dyn_sub(face.a,face.c)
+    for i in 0u64..rays.len() {
+        let p = rays[i].origin
+        let u = dyn_dot(dyn_sub(face.a,p),face.n)/k
+        if u < 0.0 || u >= rays[i].depth { continue }
+        let q = dyn_add(p,dyn_mul(direction,u))
+        if palm_inside(ab,dyn_sub(q,face.a),face.n) &&
+           palm_inside(bc,dyn_sub(q,face.b),face.n) &&
+           palm_inside(ca,dyn_sub(q,face.c),face.n) {
+            rays[i].depth = u
+        }
+    }
+}
+
+// Keep the smallest rank+1 values in ascending order in the scratch
+// depths. The skin vertices themselves are no longer needed here.
+priv fn palm_depth(mut rays: [PalmRay], count: u64) -> f32 {
+    let rank = count/10
+    for i in 1u64..count {
+        let d = rays[i].depth
+        let j = i
+        if i > rank {
+            if d >= rays[rank].depth { continue }
+            j = rank
+        }
+        while j > 0 && rays[j-1].depth > d {
+            rays[j].depth = rays[j-1].depth
+            j -= 1
+        }
+        rays[j].depth = d
+    }
+    rays[rank].depth
+}
+
+// A tenth of the palm may give way. A sparse contact leaves the pose
+// untouched and reports the same "unsupported" distance to the caller.
+@export("grid_hand_fit_palm")
+pub fn hand_fit_palm(crease: DynamicsVec, outward: DynamicsVec, faces: [PalmFace],
+                     mut rays: [PalmRay]) -> PalmSeat {
+    let unsupported = PalmSeat { crease:crease, away:1.0 }
+    if rays.len() <= 8 || faces.len() == 0 { return unsupported }
+    let offset = dyn_mul(outward,0.03)
+    let direction = dyn_mul(outward,-1.0)
+    for i in 0u64..rays.len() {
+        rays[i].origin = dyn_add(rays[i].origin,offset)
+        rays[i].depth = PALM_RANGE
+    }
+    for i in 0u64..faces.len() {
+        palm_trace(faces[i],direction,mut rays)
+    }
+    let count = 0u64
+    for i in 0u64..rays.len() {
+        let depth = rays[i].depth
+        if depth < PALM_RANGE {
+            rays[count].depth = depth-0.03
+            count += 1
+        }
+    }
+    if count <= 8 { return unsupported }
+    let depth = palm_depth(mut rays,count)
+    let shift = clamp(depth,-0.026,0.026)
+    PalmSeat { crease:dyn_sub(crease,dyn_mul(outward,shift)), away:depth-shift }
+}
+
+test "hand fit selects the lower tenth with repeats" {
+    let zero = DynamicsVec { x:0.0, y:0.0, z:0.0 }
+    let rays = [PalmRay { origin:zero, depth:0.02 }; 20]
+    rays[0].depth = -0.003
+    rays[18].depth = -0.009
+    rays[19].depth = -0.001
+    assert palm_depth(mut rays,20) == -0.001
+}
+
+test "hand fit accepts edges and ignores unsupported palms" {
+    let zero = DynamicsVec { x:0.0, y:0.0, z:0.0 }
+    let up = DynamicsVec { x:0.0, y:1.0, z:0.0 }
+    let a = DynamicsVec { x:1.0, y:0.0, z:0.0 }
+    let b = DynamicsVec { x:0.0, y:0.0, z:1.0 }
+    let faces = [PalmFace { a:zero, b:b, c:a, n:up }; 1]
+    let p = DynamicsVec { x:0.0, y:0.01, z:0.0 }
+    let few = [PalmRay { origin:p, depth:0.0 }; 8]
+    let enough = [PalmRay { origin:p, depth:0.0 }; 9]
+    assert hand_fit_palm(zero,up,faces,mut few).away == 1.0
+    let fit = hand_fit_palm(zero,up,faces,mut enough)
+    assert dyn_abs(fit.crease.y+0.01) < 0.000001 && fit.away == 0.0
+}

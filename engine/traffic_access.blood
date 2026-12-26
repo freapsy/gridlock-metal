@@ -1,0 +1,110 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct AccessLane {
+    direction: DynamicsVec, road: i32, start: i32, finish: i32, ease: f32, shut: bool
+}
+@derive(Copy) @repr(C) pub struct AccessRoad {
+    kind: i32, start: i32, forward: u32, backward: u32
+}
+
+// Compare the Broadway samples to their projection on the avenue. The
+// projection uses the full lane direction, even on a curved avenue.
+priv fn access_overlap(path: TrafficPath, avenue: TrafficPath, direction: DynamicsVec,
+                       knots: [TrafficKnot]) -> bool needs { Math } {
+    let origin = knots[avenue.first].p
+    if contact_length(dyn_sub(knots[path.first].p,origin))>path.length+avenue.length { return false }
+    let s: f32 = 0.0
+    while s<=path.length {
+        let p = move_eval(path,s,knots).p
+        let t = dyn_dot(dyn_sub(p,origin),direction)
+        if t>0.0 && t<avenue.length {
+            let q = move_eval(avenue,t,knots).p
+            if contact_length(dyn_sub(p,q))<2.0 { return true }
+        }
+        s += 2.0
+    }
+    false
+}
+
+priv fn access_poor(path: TrafficPath, paths: [TrafficPath], edges: [i32], lanes: [AccessLane]) -> bool {
+    let target = edges[path.edge.to_u64()].to_u64()
+    lanes[target].shut || (path.turn!=0 && paths[target].length<16.0)
+}
+
+priv fn access_capacity(lane: AccessLane, road: AccessRoad, nodes: [TurnJunction]) -> u32 {
+    let start = nodes[lane.start.to_u64()].position
+    let origin = nodes[road.start.to_u64()].position
+    if start.x==origin.x && start.z==origin.z { road.forward } else { road.backward }
+}
+
+priv fn access_ease(back: bool, targets: u32, width: u32) -> f32 {
+    if back { return 0.25 }
+    traffic_flow_min(1.0,targets.to_f32()/traffic_flow_max(1.0,width.to_f32()))
+}
+
+@export("grid_traffic_access")
+pub fn traffic_access(mut lanes: [AccessLane], roads: [AccessRoad], nodes: [TurnJunction],
+                      incoming: [i32], paths: [TrafficPath], edges: [i32], knots: [TrafficKnot],
+                      broadway: i32, avenue: i32) needs { Math } {
+    assert paths.len()==lanes.len()
+    for i in 0u64..paths.len() {
+        if paths[i].link!=0 || roads[lanes[i].road.to_u64()].kind!=broadway { continue }
+        for j in 0u64..paths.len() {
+            if paths[j].link!=0 || roads[lanes[j].road.to_u64()].kind!=avenue { continue }
+            if access_overlap(paths[i],paths[j],lanes[j].direction,knots) {
+                lanes[i].shut = true
+                break
+            }
+        }
+    }
+
+    // Only prune short turns and closed exits where a usable alternative exists.
+    for i in 0u64..paths.len() {
+        let path = paths[i]
+        if path.link!=0 { continue }
+        let usable = false
+        for j in path.edge..path.edge+path.exits {
+            let k = edges[j.to_u64()].to_u64()
+            if !access_poor(paths[k],paths,edges,lanes) { usable = true; break }
+        }
+        if !usable { continue }
+        for j in path.edge..path.edge+path.exits {
+            let k = edges[j.to_u64()].to_u64()
+            let poor = access_poor(paths[k],paths,edges,lanes)
+            lanes[k].shut = poor
+        }
+    }
+
+    // Multiple approaches on the same road may lead into one destination.
+    // Mark each exit with this lane's index to count it only once.
+    let seen = Vec.filled<u64>(lanes.len(),0)
+    for i in 0u64..paths.len() {
+        if paths[i].link!=0 || paths[i].exits==0 { continue }
+        let lane = lanes[i]
+        let node = nodes[lane.finish.to_u64()]
+        let width = access_capacity(lane,roads[lane.road.to_u64()],nodes)
+        let back = true
+        let targets: u32 = 0
+        for j in node.first..node.end {
+            let entry = incoming[j].to_u64()
+            if lanes[entry].road!=lane.road { continue }
+            let road = paths[entry]
+            for k in road.edge..road.edge+road.exits {
+                let turn = edges[k.to_u64()].to_u64()
+                if lanes[turn].shut { continue }
+                if paths[turn].turn!=2 { back = false }
+                let exit = edges[paths[turn].edge.to_u64()].to_u64()
+                if seen[exit]==i+1 { continue }
+                seen[exit] = i+1
+                targets += 1
+            }
+        }
+        lanes[i].ease = access_ease(back,targets,width)
+    }
+}
+
+test "road capacity counts distinct destinations with a U-turn fallback" {
+    assert access_ease(true,3,3)==0.25
+    assert access_ease(false,2,4)==0.5
+    assert access_ease(false,2,0)==1.0
+}

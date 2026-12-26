@@ -1,0 +1,176 @@
+namespace gridlock
+
+// Persistent body quantities plus the accumulated loads of this single tick.
+// The adapter zeroes the accumulators before the front wheel is sampled.
+@repr(C) pub struct BikeSuspension {
+    position: DynamicsVec
+    velocity: DynamicsVec
+    pitch: f32
+    pitch_rate: f32
+    bank: f32
+    landed: f32
+    force: f32
+    torque: f32
+    push: f32
+    front_down: bool
+    rear_down: bool
+    front_normal: DynamicsVec
+    rear_normal: DynamicsVec
+}
+
+@repr(C) pub struct BikeGeometry {
+    front: f32
+    rear: f32
+    height: f32
+    sag_fraction: f32
+    bmx: bool
+}
+
+@repr(C) pub struct BikeProbe {
+    normal: DynamicsVec
+    forward: DynamicsVec
+    lift: f32
+    previous: f32
+    travel: f32
+    offset: f32
+    pitch_sine: f32
+    speed: f32
+    front: bool
+    rider: bool
+    manual: bool
+}
+
+priv fn bike_pitch_inertia(g: BikeGeometry) -> f32 {
+    -g.front * g.rear * (if g.bmx { 1.15 } else { 1.0 })
+}
+
+priv fn bike_spring_force(compression: f32, previous: f32, travel: f32, sag: f32, share: f32, dt: f32)
+        -> f32 needs { Math } {
+    if compression <= 0.0 { return 0.0 }
+    let speed = clamp((compression - previous) / dt, -5.0, 5.0)
+    let spring = BIKE_GRAVITY / sag
+    let rebound = speed < 0.0
+    let damping = (if rebound { 2.0f32 } else { 1.0f32 }) * Math.sqrt(spring) * speed
+    let stop = maxf(0.0, compression - travel) * (if rebound { 300.0 } else { 1500.0 })
+    maxf(0.0, share.fma(spring.fma(compression, damping), stop * share))
+}
+
+// Once the fork bottoms, resolve penetration before the next world probe.
+// A wheel moving away from the surface receives no extra velocity impulse.
+priv fn bike_bottom(mut b: BikeSuspension, excess: f32, arm: f32, inertia: f32) {
+    let factor = 1.0f32 + arm * arm / inertia
+    b.position.y += excess / factor
+    b.pitch += excess * arm / inertia / factor
+    let speed = b.pitch_rate.fma(arm, b.velocity.y)
+    if speed < 0.0 {
+        let impulse = -speed / factor
+        b.velocity.y += impulse
+        b.pitch_rate += impulse * arm / inertia
+    }
+}
+
+// Call in front/rear order. Preserve the initial heading and pitch sine
+// while the rear hub uses the corrected height from the front contact.
+@export("grid_bike_spring")
+pub fn bike_spring(mut b: BikeSuspension, g: BikeGeometry, t: BikeProbe, dt: f32) -> f32 needs { Math } {
+    assert dt > 0.0 && t.travel > 0.0 && g.sag_fraction > 0.0 && g.front > 0.0 && g.rear < 0.0
+    let compression = maxf(0.0, t.lift)
+    let share = (if t.front { -g.rear } else { g.front }) / (g.front - g.rear)
+    let load = bike_spring_force(compression, t.previous, t.travel, g.sag_fraction * t.travel, share, dt)
+    let arm = g.height.fma(t.pitch_sine, t.offset)
+    if t.rider && !t.manual {
+        arm = if t.front { maxf(arm, 0.10) } else { minf(arm, -0.10) }
+    }
+    let inertia = bike_pitch_inertia(g)
+    if compression > t.travel + 0.03 {
+        bike_bottom(mut b, compression - t.travel - 0.03, arm, inertia)
+        compression = t.travel + 0.03
+    }
+    b.force += load
+    b.torque += load * arm / inertia
+    let projection = dyn_dot(t.normal, t.forward) * t.normal.y
+    let base = minf(load, BIKE_GRAVITY * share * 1.2)
+    b.push = (load - base).fma(0.4, base).fma(projection, b.push)
+    if t.front {
+        b.front_down = compression > 0.0
+        b.front_normal = t.normal
+    } else {
+        b.rear_down = compression > 0.0
+        b.rear_normal = t.normal
+        let lift = (b.force - BIKE_GRAVITY).fma(dt, b.velocity.y)
+        b.velocity.y = minf(lift, dyn_abs(t.speed).fma(0.5, 1.2))
+        b.landed += dt
+        if b.landed < 0.22 && b.front_normal.y > 0.97 && b.rear_normal.y > 0.97 &&
+           (b.front_down || b.rear_down) {
+            b.velocity.y = minf(b.velocity.y, 0.7)
+        }
+    }
+    compression
+}
+
+@repr(C) pub struct BikeTravel {
+    forward: DynamicsVec
+    right: DynamicsVec
+    speed: f32
+    side: f32
+    slope: f32
+    pitch_force: f32
+    manual: bool
+}
+
+// Balance may change both pitch rate and speed. Integrate only after the
+// rider has finished that adjustment, before collision and ramp handling.
+@export("grid_bike_body")
+pub fn bike_body(mut b: BikeSuspension, g: BikeGeometry, t: BikeTravel, dt: f32) needs { Math, FpsTrig } {
+    let grounded = b.front_down || b.rear_down
+    if !t.manual {
+        let transfer = t.pitch_force * g.height / bike_pitch_inertia(g)
+        let torque = transfer.fma(if g.bmx { 0.10 } else { 0.16 }, b.torque)
+        b.pitch_rate = torque.fma(dt, b.pitch_rate)
+        let restore = if g.bmx { 13.0f32 } else { 8.0f32 }
+        if b.rear_down && !b.front_down && b.pitch > t.slope + 0.10 {
+            b.pitch_rate = (-restore).fma(dt, b.pitch_rate)
+        }
+        if b.front_down && !b.rear_down && b.pitch < -0.10 {
+            b.pitch_rate = restore.fma(dt, b.pitch_rate)
+        }
+        if b.pitch > 0.8 {
+            b.pitch_rate = ((b.pitch - 0.8) * -90.0).fma(dt, b.pitch_rate)
+            b.pitch_rate *= Math.exp(-9.0 * dt)
+        }
+    }
+    b.pitch_rate *= Math.exp((if grounded { -1.6f32 } else { -0.1f32 }) * dt)
+    let prior = FpsTrig.pair(b.pitch)
+    let centre = b.velocity.y.fma(dt, g.height.fma(prior.c, b.position.y))
+    b.pitch = clamp(b.pitch_rate, -12.0, 12.0).fma(dt, b.pitch)
+    let current = FpsTrig.pair(b.pitch)
+    b.position.y = (-g.height).fma(current.c, centre)
+    b.position = dyn_add(b.position, dyn_mul(t.forward, g.height * (current.s - prior.s)))
+    b.pitch = clamp(b.pitch, -1.5, 1.6)
+    let horizontal = dyn_add(dyn_mul(t.forward, t.speed), dyn_mul(t.right, t.side))
+    b.velocity = dyn_add(horizontal, DynamicsVec { x: 0.0, y: b.velocity.y, z: 0.0 })
+    b.position.x += b.velocity.x * dt
+    b.position.z += b.velocity.z * dt
+    let normal = dyn_mul(dyn_add(b.front_normal, b.rear_normal), 0.5)
+    let camber = clamp(-dyn_dot(normal, t.right), -0.6, 0.6) * -0.55
+    b.bank = dyn_damp(b.bank, if grounded { camber } else { 0.0 }, 8.0, dt)
+}
+
+test "two wheel spring has sag, compression damping and a rebound floor" {
+    provide { Math } {
+        let travel = 0.1f32
+        let sag = travel * 0.34
+        let rest = bike_spring_force(sag, sag, travel, sag, 0.5, 0.01)
+        assert dyn_abs(rest - BIKE_GRAVITY * 0.5) < 0.00001
+        assert bike_spring_force(sag, 0.0, travel, sag, 0.5, 0.01) > rest
+        assert bike_spring_force(0.001, sag, travel, sag, 0.5, 0.01) == 0.0
+        assert bike_spring_force(0.0, 0.0, travel, sag, 0.5, 0.01) == 0.0
+    }
+}
+
+test "the BMX resists pitching more at the same wheelbase" {
+    let g = BikeGeometry { front: 0.7, rear: -0.6, height: 0.44, sag_fraction: 0.34, bmx: false }
+    let base = bike_pitch_inertia(g)
+    g.bmx = true
+    assert bike_pitch_inertia(g) > base
+}

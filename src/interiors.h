@@ -821,11 +821,11 @@ struct Indoors {
   }
   bool keys(const Input &in) {
     if (!gLift.up) return false;
-    if (in.hit[K_UP]) gLift.sel = std::min(gLift.n - 1, gLift.sel + 1);
-    if (in.hit[K_DOWN]) gLift.sel = std::max(-1, gLift.sel - 1);
-    const bool ok = in.hit[K_ACT] || in.hit[K_OK];
-    if (ok || in.hit[K_X] || in.hit[K_HELP]) gShopMenu = gLift.up = false;
-    if (ok && gLift.sel != floor) {
+    static_assert(K_COUNT == 44);
+    const auto choice = bloodCall<grid_lift_keys>(gLift.sel, floor, gLift.n, in.hit, K_COUNT);
+    gLift.sel = choice.selected;
+    if (choice.close) gShopMenu = gLift.up = false;
+    if (choice.travel) {
       const int k = gLift.sel;
       snd.play(SX_CHECKPOINT, .25f);
       places.dip([this, k] {
@@ -841,27 +841,33 @@ struct Indoors {
   }
   // The cab is a room like the others, set up on one of the floors for as long as the ride lasts.
   bool board(int k) {
-    const int from = floor, last = (int)lv.size() - 1;
+    const int from = floor;
+    const auto route = bloodCall<grid_lift_route>(from, k, (int)lv.size());
+    if (!route.valid) return false;
     for (want = 0; want < plans::N && plans::ALL[want].type != plans::RT_LIFT;) want++;
-    const bool ok = want < plans::N && (put(door, std::clamp(k, std::min(1, last), last)) || put(door, std::clamp(from, std::min(1, last), last)));
+    const bool ok = want < plans::N && (put(door, route.target) || put(door, route.fallback));
     want = -1;
     if (!ok) return false;
     inter_tp(at + vec3{0, .03f, 0}, atan2f(n.z, n.x));
     gInside = ROOM;
-    ride.from = from, ride.to = k, ride.t = 0, ride.dur = abs(k - from) < 12 ? 3.f : 6.f, ride.open = 1, ride.rang = false;
+    ride.from = from, ride.to = k, ride.t = 0, ride.dur = route.duration, ride.open = 1, ride.rang = false;
     return true;
   }
-  void rideOn() {
-    if (places.dipT >= 0 && places.dipT < .7f) return;  // still dark
-    const float was_ = ride.t;
-    ride.t += DT;
-    auto now = [&](float a) { return was_ < a && ride.t >= a; };
-    const float end = 1.f + ride.dur;
-    if (now(.15f) || now(end + .25f)) snd.play(SX_SHUTTER, .16f, 0, 1.5f);
-    if (now(1.f)) snd.play(ride.dur > 4 ? SX_LIFT_LONG : SX_LIFT, .30f), rumble(.30f, .05f, .22f), player.shake = std::max(player.shake, .07f);
-    if (now(end)) snd.play(SX_CHECKPOINT, .35f), rumble(.22f, .25f, .16f), player.shake = std::max(player.shake, .05f);
-    ride.open = ride.t < 1 ? 1 - smooth(.15f, .85f, ride.t) : smooth(end + .25f, end + .95f, ride.t);
-    if (ride.t > end + .7f && !ride.rang) {
+  void rideOn(const gridlock_HallPlan &a) {
+    ride.t = a.elapsed;
+    ride.open = a.opening;
+    if (a.shutter) snd.play(SX_SHUTTER, .16f, 0, 1.5f);
+    if (a.start) {
+      snd.play(a.long_trip ? SX_LIFT_LONG : SX_LIFT, .30f);
+      rumble(.30f, .05f, .22f);
+      player.shake = std::max(player.shake, .07f);
+    }
+    if (a.stop) {
+      snd.play(SX_CHECKPOINT, .35f);
+      rumble(.22f, .25f, .16f);
+      player.shake = std::max(player.shake, .05f);
+    }
+    if (a.arrive) {
       ride.rang = true;
       places.dip([this] { arrive(ride.to); });
     }
@@ -873,33 +879,34 @@ struct Indoors {
       street();
       return;
     }
-    if (!on || len(hero.p - at) > 30) {  // carried off: dead, arrested, a new game
+    const auto point = [](vec3 p) -> gridlock_MapPosition { return {p.x, p.y, p.z}; };
+    const float distance = len(hero.p - at);
+    const bool active = on && plan >= 0 && plan < plans::N;
+    const bool fading = places.dipT > .47f && places.dipT < .52f;
+    const bool ready = !active || distance > 30 || !fading || rooms.ready(at);
+    const vec3 out_ = active && !riding() ? xform(frame(), {0, .05f, plans::ALL[plan].d * .5f - .55f}) : vec3{};
+    const gridlock_HallVisit visit{point(hero.p), point(out_), point(lift), floor, (int)lv.size(), hero.mode,
+                                   DT, distance, places.dipT, dark, ride.t, ride.dur, ride.open,
+                                   active, ready, riding(), ride.rang, gKeys.act};
+    const auto action = bloodCall<grid_interior_hall>(&visit);
+    if (action.reset) {
       clear();
       gInside = -1, gShopMenu = gLift.up = false, ride.to = -9;
       return;
     }
-    if (places.dipT > .47f && places.dipT < .52f && !rooms.ready(at) && (dark += DT) < 2.5f) places.dipT = .48f;  // wait for the light
-    else if (places.dipT < 0) dark = 0;
+    places.dipT = action.fade;
+    dark = action.dark;
     for (const Event &e : gEvents.last)
       if (e.type == EV_EXPLODE) blast(e.p, 7);
-    if (riding()) return rideOn();
+    if (riding()) return rideOn(action);
     bump();
-    const vec3 out_ = xform(frame(), {0, .05f, plans::ALL[plan].d * .5f - .55f});
     beacons.add(out_, .55f, 0x8a7a40, false);
-    const bool up = lv.size() > 1 && floor == 0 && lift.y > -1e5f;
-    if (up) beacons.add(lift + vec3{0, .05f, 0}, .55f, OPEN_COL, false);
-    if (hero.mode != PM_FOOT || places.dipT >= 0) return;
-    if (near2(out_, hero.p, 1.1f, 2)) {
-      gDash.hint(floor ? lifted() ? "E: to the lift" : "E: to the stairs" : "E: back to the street", .2f);
-      if (gKeys.act) {
-        gKeys.act = false;
-        if (floor) ask();
-        else places.dip([this] { leave(); });
-      }
-    } else if (up && near2(lift, hero.p, 1.4f, 2)) {
-      gDash.hint(fmt(lifted() ? "E: the lift (%d floors)" : "E: the stairs (%d floors)", (int)lv.size()), .2f);
-      if (gKeys.act) gKeys.act = false, ask();
-    }
+    if (action.show_lift) beacons.add(lift + vec3{0, .05f, 0}, .55f, OPEN_COL, false);
+    if (action.exit_hint) gDash.hint(floor ? lifted() ? "E: to the lift" : "E: to the stairs" : "E: back to the street", .2f);
+    if (action.lift_hint) gDash.hint(fmt(lifted() ? "E: the lift (%d floors)" : "E: the stairs (%d floors)", (int)lv.size()), .2f);
+    if (action.panel || action.leave) gKeys.act = false;
+    if (action.panel) ask();
+    if (action.leave) places.dip([this] { leave(); });
   }
   float dark = 0;
   // The hall of the Hotel Alderman: its people, its lift, and somebody who tidies up once nobody is looking.

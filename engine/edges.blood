@@ -1,0 +1,75 @@
+namespace gridlock
+
+priv const EDGE_RESET: i32 = 0
+priv const EDGE_WHEEL: i32 = 1
+priv const EDGE_TAIL: i32 = 2
+priv const EDGE_PHONE: i32 = 3
+priv const EDGE_ZOOM: i32 = 4
+priv const EDGE_PAD_ZOOM: i32 = 5
+
+// hit belongs to the host Input. These transitions never mutate down or rel.
+// Return the number of bits actually removed, or -1 on invalid input.
+priv fn frame_edges(mut hit: [bool], phase: i32, mode: i32) -> i32 {
+    if hit.len() != K_COUNT { return -1 }
+    if phase == EDGE_PHONE || phase == EDGE_ZOOM || phase == EDGE_PAD_ZOOM {
+        let removed = 0i32
+        if phase != EDGE_PHONE && hit[K_CAM] { hit[K_CAM] = false; removed += 1 }
+        if phase != EDGE_ZOOM && hit[K_PHONE] { hit[K_PHONE] = false; removed += 1 }
+        return removed
+    }
+    if phase == EDGE_TAIL {
+        if mode == PLAY || mode == TITLE { return 0 }
+        if mode != PAUSE && mode != REPLAY { return -1 }
+    } else if phase != EDGE_RESET && phase != EDGE_WHEEL {
+        return -1
+    }
+    let changes = 0i32
+    if phase == EDGE_WHEEL {
+        for k in [K_FIRE, K_AIM, K_KICK, K_HEEL] {
+            if hit[k] { hit[k] = false; changes += 1 }
+        }
+    } else {
+        for i in 0u64..K_COUNT {
+            if hit[i] { hit[i] = false; changes += 1 }
+        }
+    }
+    changes
+}
+
+@export("grid_frame_edges")
+pub fn abi_frame_edges(mut hit: [bool], phase: i32, mode: i32) -> i32 {
+    frame_edges(mut hit, phase, mode)
+}
+
+test "a pending weapon change survives a zero tick and disappears at the first consumed tick" {
+    let hit = [false; 44]
+    hit[K_4] = true
+    let p = Pace { hold: 0.0, slow: 0.0, wheel: 0.0 }
+    let wait = advance_frame(mut p, 0.0, PLAY, false, 0.25, 1.0, false)
+    assert wait.ticks == 0 && frame_edges(mut hit, EDGE_TAIL, PLAY) == 0 && hit[K_4]
+    let burst = advance_frame(mut p, wait.accumulator, PLAY, false, 9.0, 1.0, false)
+    assert burst.ticks == 8
+    for i in 0..burst.ticks {
+        assert hit[K_4] == (i == 0)
+        if i == 0 { assert frame_edges(mut hit, EDGE_RESET, PLAY) == 1 }
+    }
+}
+
+test "wheel masks four attacks, pause and replay clear every remaining edge once" {
+    let hit = [true; 44]
+    assert frame_edges(mut hit, EDGE_WHEEL, PLAY) == 4
+    assert !hit[K_FIRE] && !hit[K_AIM] && !hit[K_KICK] && !hit[K_HEEL] && hit[K_1]
+    assert frame_edges(mut hit, EDGE_TAIL, TITLE) == 0
+    assert frame_edges(mut hit, EDGE_TAIL, PAUSE) == 40
+    assert frame_edges(mut hit, EDGE_RESET, PLAY) == 0
+    hit[K_HELP] = true
+    assert frame_edges(mut hit, EDGE_TAIL, REPLAY) == 1
+}
+
+test "invalid input is rejected before any write" {
+    let short = [true; 43]
+    let full = [true; 44]
+    assert frame_edges(mut short, EDGE_RESET, PLAY) == -1 && short[0] && short[42]
+    assert frame_edges(mut full, EDGE_TAIL, -1) == -1 && full[0]
+    assert frame_edges(mut full, -1, 0) == -1 && full[43]
+}

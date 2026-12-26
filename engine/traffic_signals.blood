@@ -1,0 +1,85 @@
+namespace gridlock
+
+// The signal layout is static. Observer, time and darkness change between
+// frames, including when a replay runs backwards.
+@derive(Copy) @repr(C) pub struct SignalGroup {
+    centre: DynamicsVec, offset: f32, first: u64, end: u64
+}
+@derive(Copy) @repr(C) pub struct SignalFace {
+    p: DynamicsVec, normal: DynamicsVec, phase: i32, walk: bool
+}
+@derive(Copy) @repr(C) pub struct SignalCommand {
+    index: u64, mesh: i32, height: f32
+    position: DynamicsVec, colour: DynamicsVec, radius: f32
+}
+
+priv const WALK_HAND: i32 = 3
+priv const WALK_PERSON: i32 = 4
+
+// A head represents a point on the crossing. Reuse the pedestrian phase
+// clock, including the junction's offset and negative replay times.
+priv fn signal_mesh(group: SignalGroup, h: SignalFace, time: f32, distance: f32) -> i32 needs { Math } {
+    let point = PedStreet {origin:h.p,direction:h.normal,junction:group.centre,
+        length:0.0,now:time,offset:group.offset,observer:distance,
+        phase:h.phase,controlled:true,signal:true}
+    let state = ped_light(point,h.phase,time)
+    if !h.walk { return state }
+    if state==PED_GREEN && ped_light(point,h.phase,time+6.0)==PED_GREEN { return WALK_PERSON }
+    if state==PED_RED || Math.modulo(time,1.0)<0.55 { return WALK_HAND }
+    -1
+}
+
+priv fn signal_colour(mesh: i32) -> DynamicsVec {
+    if mesh==PED_GREEN { DynamicsVec {x:0.10,y:1.0,z:0.45} }
+    else if mesh==PED_YELLOW { DynamicsVec {x:1.0,y:0.62,z:0.08} }
+    else { DynamicsVec {x:1.0,y:0.10,z:0.05} }
+}
+
+@export("grid_traffic_signals")
+pub fn traffic_signals(eye: DynamicsVec, time: f32, dark: f32, groups: [SignalGroup],
+                       heads: [SignalFace], mut out: [SignalCommand]) -> u64 needs { Math } {
+    let count = 0u64
+    let lights = 0i32
+    let zero = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    for i in 0u64..groups.len() {
+        let group = groups[i]
+        let delta = dyn_sub(group.centre,eye)
+        let distance = Math.sqrt(dyn_dot(delta,delta))
+        if distance>330.0 { continue }
+        for k in group.first..group.end {
+            let h = heads[k]
+            if h.walk && distance>130.0 { continue }
+            if dyn_dot(dyn_sub(h.p,eye),h.normal)>0.0 { continue }
+            let mesh = signal_mesh(group,h,time,distance)
+            if mesh<0 { continue }
+            let cmd = SignalCommand {index:k,mesh:mesh,height:0.0,position:zero,colour:zero,radius:0.0}
+            if !h.walk {
+                cmd.height = (mesh-1).to_f32()*0.3
+                // The first fourteen eligible lamps win in map order.
+                // Later lamps still draw their emissive meshes.
+                if dark>0.3 && distance<60.0 && lights<14 && h.p.y>4.0 {
+                    lights += 1
+                    cmd.position = dyn_add(h.p,dyn_mul(h.normal,0.7))
+                    cmd.position.y += cmd.height
+                    cmd.colour = dyn_mul(signal_colour(mesh),dark*0.8)
+                    cmd.radius = 9.0
+                }
+            }
+            out[count] = cmd
+            count += 1
+        }
+    }
+    count
+}
+
+test "pedestrian warning flashes during the last six seconds of green" {
+    provide { Math } {
+        let p = DynamicsVec {x:0.0,y:0.0,z:0.0}
+        let group = SignalGroup {centre:p,offset:0.0,first:0,end:1}
+        let face = SignalFace {p:p,normal:p,phase:0,walk:true}
+        assert signal_mesh(group,face,15.9,1.0)==WALK_PERSON
+        assert signal_mesh(group,face,16.0,1.0)==WALK_HAND
+        assert signal_mesh(group,face,16.7,1.0)== -1
+        assert signal_mesh(group,face,25.7,1.0)==WALK_HAND
+    }
+}

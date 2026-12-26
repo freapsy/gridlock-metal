@@ -1,0 +1,147 @@
+namespace mesh
+
+// Generated from wear_kit.h::dsCoffeeCup
+
+@derive(Copy)
+priv struct S_dsCoffeeCup_Vec_V3_512 {
+    data: [V3; 512],
+    len: u64
+}
+
+priv fn f_dsCoffeeCup_cupR0(fused: bool, z_y: f32) -> f32 needs { Geometry, Extra } {
+    return mad((0.039 - 0.027), (z_y / 0.126), 0.027, fused)
+}
+
+priv fn f_dsCoffeeCup_ring1(fused: bool, z_rad: f32, z_y: f32, z_n: i32, z_cx: f32, z_cz: f32) -> S_dsCoffeeCup_Vec_V3_512 needs { Geometry, Extra } {
+    let z_pts: [V3; 512] = [zero(); 512]
+    let _len_z_pts: u64 = 0u64
+    let _hi_1: i32 = (z_n + 1i32)
+    for z_i in 0i32.._hi_1 {
+        let z_a: f32 = ((6.28318530717959f32 * z_i.to_f32()) / z_n.to_f32())
+        z_pts[_len_z_pts] = v(mad(Geometry.cos(z_a), z_rad, z_cx, fused), z_y, mad(Geometry.sin(z_a), z_rad, z_cz, fused))
+        _len_z_pts = (_len_z_pts + 1u64)
+    }
+    return S_dsCoffeeCup_Vec_V3_512 { data: z_pts, len: _len_z_pts }
+}
+
+priv fn f_dsCoffeeCup_oval2(fused: bool, z_cx: f32, z_y: f32, z_cz: f32, z_rx: f32, z_rz: f32, z_n: i32) -> S_dsCoffeeCup_Vec_V3_512 needs { Geometry, Extra } {
+    let z_pts: [V3; 512] = [zero(); 512]
+    let _len_z_pts: u64 = 0u64
+    let _hi_2: i32 = (z_n + 1i32)
+    for z_i in 0i32.._hi_2 {
+        let z_a: f32 = ((6.28318530717959f32 * z_i.to_f32()) / z_n.to_f32())
+        z_pts[_len_z_pts] = v(mad(Geometry.cos(z_a), z_rx, z_cx, fused), z_y, mad(Geometry.sin(z_a), z_rz, z_cz, fused))
+        _len_z_pts = (_len_z_pts + 1u64)
+    }
+    return S_dsCoffeeCup_Vec_V3_512 { data: z_pts, len: _len_z_pts }
+}
+
+priv fn f_dsCoffeeCup_radial3(fused: bool, z_a: f32, z_rad: f32, z_y: f32) -> V3 needs { Geometry, Extra } {
+    return v((Geometry.cos(z_a) * z_rad), z_y, (Geometry.sin(z_a) * z_rad))
+}
+
+priv fn f_dsCoffeeCup_slR4(fused: bool, z_slR0: f32, z_slR1: f32, z_slY0: f32, z_slY1: f32, z_y: f32) -> f32 needs { Geometry, Extra } {
+    return mad((z_slR1 - z_slR0), ((z_y - z_slY0) / (z_slY1 - z_slY0)), z_slR0, fused)
+}
+
+priv fn f_dsCoffeeCup_skirtR5(fused: bool, z_y: f32) -> f32 needs { Geometry, Extra } {
+    return mad((0.0408 - 0.0404), ((z_y - 0.127) / 0.0055), 0.0404, fused)
+}
+
+priv fn model_dsCoffeeCup(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(9127u32)
+    m.xf = z_X0
+    m.st = finish(0xB98C60u32, 0i32, 0.87, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.126, 0.0), 0.027, 0.039, 24i32, true)
+    m.st = finish(0xAF8154u32, 0i32, 0.9, 0.0, 0.0)
+    let _tp_3: S_dsCoffeeCup_Vec_V3_512 = f_dsCoffeeCup_ring1(fused, 0.0264, 0.0024, 14i32, 0.0, 0.0)
+    mb_tube(mut m, mut out, _tp_3.data[0u64.._tp_3.len], 0.0024, 5i32)
+    let z_seamA: f32 = (2.28 + draw(mut rng, -0.06, 0.06, fused))
+    let z_seamLo: [V3; 3] = [zero(); 3]
+    let _len_z_seamLo: u64 = 0u64
+    z_seamLo[_len_z_seamLo] = f_dsCoffeeCup_radial3(fused, z_seamA, (f_dsCoffeeCup_cupR0(fused, 0.006) + 0.00015), 0.006)
+    _len_z_seamLo = (_len_z_seamLo + 1u64)
+    z_seamLo[_len_z_seamLo] = f_dsCoffeeCup_radial3(fused, z_seamA, (f_dsCoffeeCup_cupR0(fused, 0.022) + 0.00015), 0.022)
+    _len_z_seamLo = (_len_z_seamLo + 1u64)
+    z_seamLo[_len_z_seamLo] = f_dsCoffeeCup_radial3(fused, z_seamA, (f_dsCoffeeCup_cupR0(fused, 0.0395) + 0.00015), 0.0395)
+    _len_z_seamLo = (_len_z_seamLo + 1u64)
+    let z_seamHi: [V3; 3] = [zero(); 3]
+    let _len_z_seamHi: u64 = 0u64
+    z_seamHi[_len_z_seamHi] = f_dsCoffeeCup_radial3(fused, z_seamA, (f_dsCoffeeCup_cupR0(fused, 0.1112) + 0.00015), 0.1112)
+    _len_z_seamHi = (_len_z_seamHi + 1u64)
+    z_seamHi[_len_z_seamHi] = f_dsCoffeeCup_radial3(fused, z_seamA, (f_dsCoffeeCup_cupR0(fused, 0.1174) + 0.00015), 0.1174)
+    _len_z_seamHi = (_len_z_seamHi + 1u64)
+    z_seamHi[_len_z_seamHi] = f_dsCoffeeCup_radial3(fused, z_seamA, (f_dsCoffeeCup_cupR0(fused, 0.1235) + 0.00015), 0.1235)
+    _len_z_seamHi = (_len_z_seamHi + 1u64)
+    m.st = finish(0xAC7F55u32, 0i32, 0.9, 0.0, 0.0)
+    mb_tube(mut m, mut out, z_seamLo, 0.0007, 4i32)
+    mb_tube(mut m, mut out, z_seamHi, 0.0007, 4i32)
+    m.st = finish(0xC09364u32, 0i32, 0.85, 0.0, 0.0)
+    let _tp_4: S_dsCoffeeCup_Vec_V3_512 = f_dsCoffeeCup_ring1(fused, 0.0372, 0.126, 16i32, 0.0, 0.0)
+    mb_tube(mut m, mut out, _tp_4.data[0u64.._tp_4.len], 0.0028, 6i32)
+    m.st = finish(0x355443u32, 0i32, 0.76, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.1025, 0.0), v(0.0, 0.1105, 0.0), (f_dsCoffeeCup_cupR0(fused, 0.1025) + 0.0006), (f_dsCoffeeCup_cupR0(fused, 0.1105) + 0.0006), 24i32, true)
+    let z_slY0: f32 = 0.04
+    let z_slY1: f32 = 0.098
+    let z_slR0: f32 = (f_dsCoffeeCup_cupR0(fused, z_slY0) + 0.0021)
+    let z_slR1: f32 = (f_dsCoffeeCup_cupR0(fused, z_slY1) + 0.0021)
+    m.st = finish(0xC9A173u32, 0i32, 0.9, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, z_slY0, 0.0), v(0.0, z_slY1, 0.0), z_slR0, z_slR1, 28i32, true)
+    m.st = finish(0xB58B5Du32, 0i32, 0.92, 0.0, 0.0)
+    let z_ribs: i32 = 22i32
+    let _hi_5: i32 = (22i32)
+    for z_i in 0i32.._hi_5 {
+        let z_a: f32 = (((6.28318530717959f32 * (z_i.to_f32() + 0.5)) / ((22i32)).to_f32()) + draw(mut rng, -0.012, 0.012, fused))
+        let z_rb: f32 = draw(mut rng, 0.001, 0.0014, fused)
+        let z_yb: f32 = (0.0417 + draw(mut rng, -0.0005, 0.0005, fused))
+        let z_yt: f32 = (0.0963 + draw(mut rng, -0.0005, 0.0005, fused))
+        let z_push: f32 = (0.0003 + draw(mut rng, 0.0, 0.0002, fused))
+        mb_cyl(mut m, mut out, f_dsCoffeeCup_radial3(fused, z_a, (f_dsCoffeeCup_slR4(fused, z_slR0, z_slR1, z_slY0, z_slY1, z_yb) + z_push), z_yb), f_dsCoffeeCup_radial3(fused, z_a, (f_dsCoffeeCup_slR4(fused, z_slR0, z_slR1, z_slY0, z_slY1, z_yt) + z_push), z_yt), (z_rb * 0.85), z_rb, 4i32, true)
+    }
+    let z_bandSeamA: f32 = (0.2856 + draw(mut rng, -0.015, 0.015, fused))
+    m.st = finish(0xBF9668u32, 0i32, 0.9, 0.0, 0.0)
+    mb_cyl(mut m, mut out, f_dsCoffeeCup_radial3(fused, z_bandSeamA, (f_dsCoffeeCup_slR4(fused, z_slR0, z_slR1, z_slY0, z_slY1, 0.0404) + 0.0004), 0.0404), f_dsCoffeeCup_radial3(fused, z_bandSeamA, (f_dsCoffeeCup_slR4(fused, z_slR0, z_slR1, z_slY0, z_slY1, 0.0976) + 0.0004), 0.0976), 0.0015, 0.0015, 6i32, true)
+    m.st = finish(0x232527u32, 0i32, 0.56, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.127, 0.0), v(0.0, 0.1325, 0.0), 0.0404, 0.0408, 24i32, true)
+    let _tp_6: S_dsCoffeeCup_Vec_V3_512 = f_dsCoffeeCup_ring1(fused, 0.0405, 0.1282, 16i32, 0.0, 0.0)
+    mb_tube(mut m, mut out, _tp_6.data[0u64.._tp_6.len], 0.0013, 4i32)
+    let _tp_7: S_dsCoffeeCup_Vec_V3_512 = f_dsCoffeeCup_ring1(fused, 0.0398, 0.1325, 16i32, 0.0, 0.0)
+    mb_tube(mut m, mut out, _tp_7.data[0u64.._tp_7.len], 0.0018, 5i32)
+    let z_grip: i32 = 16i32
+    let _hi_8: i32 = (16i32)
+    for z_i_2 in 0i32.._hi_8 {
+        let z_a_2: f32 = ((((6.28318530717959f32 * z_i_2.to_f32()) / ((16i32)).to_f32()) + 0.08) + draw(mut rng, -0.01, 0.01, fused))
+        let z_y0: f32 = (0.1296 + draw(mut rng, -0.0002, 0.0002, fused))
+        let z_y1: f32 = (0.1316 + draw(mut rng, -0.0002, 0.0002, fused))
+        let z_rr: f32 = draw(mut rng, 0.00065, 0.00085, fused)
+        mb_cyl(mut m, mut out, f_dsCoffeeCup_radial3(fused, z_a_2, (f_dsCoffeeCup_skirtR5(fused, z_y0) + 0.00015), z_y0), f_dsCoffeeCup_radial3(fused, z_a_2, (f_dsCoffeeCup_skirtR5(fused, z_y1) + 0.00015), z_y1), (z_rr * 0.85), z_rr, 4i32, true)
+    }
+    mb_cyl(mut m, mut out, v(0.0, 0.1325, 0.0), v(0.0, 0.1372, 0.0), 0.0406, 0.0338, 24i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.1372, 0.0), v(0.0, 0.138, 0.0), 0.03, 0.03, 20i32, true)
+    let _tp_9: S_dsCoffeeCup_Vec_V3_512 = f_dsCoffeeCup_ring1(fused, 0.0315, 0.1379, 14i32, 0.0, 0.0)
+    mb_tube(mut m, mut out, _tp_9.data[0u64.._tp_9.len], 0.0019, 5i32)
+    let z_hx: f32 = (0.019 + draw(mut rng, -0.0005, 0.0005, fused))
+    let z_hz: f32 = (0.0008 + draw(mut rng, -0.0004, 0.0004, fused))
+    let _tp_10: S_dsCoffeeCup_Vec_V3_512 = f_dsCoffeeCup_oval2(fused, z_hx, 0.1382, z_hz, 0.009, 0.0062, 12i32)
+    mb_tube(mut m, mut out, _tp_10.data[0u64.._tp_10.len], 0.0012, 5i32)
+    m.st = finish(0x060607u32, 0i32, 0.88, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(z_hx, 0.138, z_hz), v(0.0079, 0.0007, 0.0051), 10i32, 5i32)
+    mb_ball(mut m, mut out, v(-0.0165, 0.13805, 0.0085), v(0.0024, 0.0005, 0.0024), 8i32, 4i32)
+    m.xf = compose(compose(z_X0, trans(v(0.0, 0.1165, 0.0)), fused), rot_y(0.9), fused)
+    m.st = finish(0xEDE3CDu32, 0i32, 0.82, 0.0, 0.0)
+    mb_box(mut m, mut out, v((f_dsCoffeeCup_cupR0(fused, 0.1165) - 0.004), 0.0, 0.0), v(0.0042, 0.0038, 0.0065), 0i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsCoffeeCup")
+pub fn grid_placed_dsCoffeeCup(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsCoffeeCup(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

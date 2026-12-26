@@ -1,0 +1,131 @@
+namespace gridlock
+
+@repr(C) pub struct WingLaunch {
+    position: DynamicsVec, velocity: DynamicsVec, yaw: f32, power: f32, interval: f32, fire: f32
+}
+@derive(Copy) @repr(C) pub struct WingTrack {
+    player: DynamicsVec, motion: DynamicsVec
+    position: DynamicsVec, velocity: DynamicsVec, forward: DynamicsVec
+    right_y: f32, distance: f32, clearance: f32
+    avoid: f32, fire: f32, time: f32, dt: f32
+    second: bool, wanted: bool, visible: bool
+}
+@repr(C) pub struct WingCommand {
+    pitch: f32, roll: f32, lift: f32, avoid: f32, fire: f32
+    aim: DynamicsVec, shoot: bool
+}
+
+@export("grid_wing_launch")
+pub fn wing_launch(player: DynamicsVec, motion: DynamicsVec, offset: f32) -> WingLaunch needs { Math, FpsTrig } {
+    let v = ped_flat(motion)
+    let back = if contact_length(v)>5.0 { dyn_mul(contact_unit(v),-1.0) } else { part_point(1.0,0.0,0.0) }
+    let turn = FpsTrig.pair(offset)
+    let p = pose_offset(player,rise_turn(back,turn.s,turn.c),520.0)
+    p.y = maxf(player.y+25.0,90.0)
+    let yaw = Math.atan2(player.z-p.z,player.x-p.x)
+    let heading = FpsTrig.pair(yaw)
+    WingLaunch {position:p, velocity:part_point(heading.c*46.0,0.0,heading.s*46.0),
+                yaw, power:0.9, interval:14.0, fire:1.0}
+}
+
+priv fn wing_target(s: WingTrack, avoid: f32) -> DynamicsVec needs { Math, FpsTrig } {
+    if !s.wanted {
+        let away = ped_flat(dyn_sub(s.position,s.player))
+        return dyn_add(pose_offset(s.position,away,5.0),part_point(0.0,60.0,0.0))
+    }
+    if avoid>0.0 {
+        let pair = FpsTrig.pair(if s.second { 0.5 } else { -0.5 })
+        let d = rise_turn(contact_unit(ped_flat(s.forward)),pair.s,pair.c)
+        return dyn_add(pose_offset(s.position,d,200.0),part_point(0.0,30.0,0.0))
+    }
+    let target = pose_offset(s.player,s.motion,minf(2.0,s.distance/110.0))
+    dyn_add(target,part_point(0.0,3.0,0.0))
+}
+
+// A shot can damage the next plane. Finish its predecessor's complete
+// steering and firing decision before reading that plane's live state.
+@export("grid_wing_control")
+pub fn wing_control(s: WingTrack) -> WingCommand needs { Math, FpsTrig, FarPitch } {
+    let avoid = s.avoid
+    let ahead = s.forward
+    if avoid<=0.0 && (s.distance<55.0 ||
+        (s.distance<160.0 && dyn_dot(ahead,contact_unit(dyn_sub(s.player,s.position)))< -0.2)) {
+        avoid = 4.5
+    }
+    avoid -= s.dt
+    let point = wing_target(s,avoid)
+    point.y = maxf(point.y,55.0)
+    let e = dyn_sub(point,s.position)
+    let turn = wrap_angle(Math.atan2(e.z,e.x)-Math.atan2(ahead.z,ahead.x))
+    let roll = FarPitch.angle(clamp(-s.right_y,-1.0,1.0))
+    let pitch = FarPitch.angle(clamp(ahead.y,-1.0,1.0))
+    let bank = clamp(turn*1.5,-1.05,1.05)
+    let up = clamp(Math.atan2(e.y,contact_length(ped_flat(e))+30.0),-0.30,0.30)
+    if s.clearance<180.0 || s.position.y<42.0 {
+        up = 0.42
+        bank *= 0.3
+    }
+    let speed = clamp((s.distance-110.0).fma(0.12,contact_length(s.motion)),34.0,56.0)
+    let order = WingCommand {
+        pitch:clamp((pitch-up).fma(4.0,-dyn_abs(roll)*0.45),-1.0,1.0),
+        roll:clamp((bank-roll)*2.4,-1.0,1.0),
+        lift:clamp((speed-contact_length(s.velocity))*0.3,-1.0,1.0),
+        avoid,fire:s.fire,aim:s.player,shoot:false
+    }
+    if s.visible && s.wanted && avoid<=0.0 {
+        order.aim = pose_offset(s.player,s.motion,s.distance/300.0)
+        if dyn_dot(ahead,contact_unit(dyn_sub(order.aim,s.position)))>0.975 {
+            order.fire -= s.dt
+            if order.fire<=0.0 {
+                let phase = if s.second { s.time+1.7 } else { s.time }
+                order.fire = if Math.modulo(phase,3.4)<1.3 { 0.09 } else { 0.5 }
+                order.shoot = true
+            }
+        }
+    }
+    order
+}
+
+@derive(Copy) @repr(C) pub struct WingRay {
+    centre: DynamicsVec, rotation: TrafficQuaternion, origin: DynamicsVec, direction: DynamicsVec
+    reach: f32, damage: f32, health: f32
+}
+@repr(C) pub struct WingHit { point: DynamicsVec, health: f32, tail: bool, hit: bool }
+
+// Police::struck samples seven points along each part of the helicopter.
+// Keep strict ray endpoints and test the tail first, including overlaps.
+priv fn wing_near(r: WingRay, a: DynamicsVec, b: DynamicsVec, radius: f32) -> bool needs { Math } {
+    for k in 0u64..7u64 {
+        let local = pose_mix(a,b,k.to_f32()/6.0)
+        let e = dyn_sub(dyn_add(r.centre,skate_rotate(r.rotation,local)),r.origin)
+        let t = dyn_dot(e,r.direction)
+        if t>0.0 && t<r.reach && contact_length(dyn_sub(e,dyn_mul(r.direction,t)))<radius { return true }
+    }
+    false
+}
+
+@export("grid_wing_impact")
+pub fn wing_impact(r: WingRay) -> WingHit needs { Math } {
+    let tail = wing_near(r,part_point(-6.6,2.0,0.0),part_point(-7.4,2.8,0.0),0.75)
+    if !tail && !wing_near(r,part_point(-6.0,1.8,0.0),part_point(-2.5,1.7,0.0),0.5) &&
+       !wing_near(r,part_point(-1.6,1.4,0.0),part_point(1.8,1.2,0.0),1.25) {
+        return WingHit {point:r.centre,health:r.health,tail:false,hit:false}
+    }
+    let local = if tail { part_point(-7.0,2.4,0.0) } else { part_point(0.0,1.4,0.0) }
+    let factor = if tail { 0.55f32 } else { 0.13f32 }
+    WingHit {point:dyn_add(r.centre,skate_rotate(r.rotation,local)),health:(-r.damage).fma(factor,r.health),tail,hit:true}
+}
+
+test "helicopter ray ends are open and a tail hit takes precedence" {
+    provide { Math } {
+        let r = WingRay {
+            centre:part_point(0.0,0.0,0.0),rotation:TrafficQuaternion {x:0.0,y:0.0,z:0.0,w:1.0},
+            origin:part_point(-7.0,2.4,-5.0),direction:part_point(0.0,0.0,1.0),reach:5.0,damage:2.0,health:1.0
+        }
+        let edge = wing_impact(r)
+        assert !edge.hit && edge.health==1.0
+        r.reach = 6.0
+        let hit = wing_impact(r)
+        assert hit.hit && hit.tail && hit.health<0.0
+    }
+}

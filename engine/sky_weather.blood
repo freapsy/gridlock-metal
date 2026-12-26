@@ -1,0 +1,175 @@
+namespace gridlock
+
+@repr(C) pub struct SkyWeather {
+    homes: f32
+    offices: f32
+    leaves: f32
+    crowns: f32
+    lamps: f32
+    gain: f32
+    stars: f32
+    lunar: f32
+    density: f32
+    distance_m: f32
+    haze_amount: f32
+    haze_mix: f32
+}
+
+priv fn weather_abs(x: f32) -> f32 {
+    if x < 0.0 { -x } else { x }
+}
+
+priv fn weather_seg(h: f32, h0: f32, v0: f32, h1: f32, v1: f32) -> f32 {
+    mix(v0, v1, (h - h0) / (h1 - h0))
+}
+
+priv fn weather_homes(hr: f32) -> f32 {
+    if hr < 2.0 {
+        weather_seg(hr, 0.0, 0.30, 2.0, 0.13)
+    } else if hr < 4.5 {
+        weather_seg(hr, 2.0, 0.13, 4.5, 0.06)
+    } else if hr < 6.5 {
+        weather_seg(hr, 4.5, 0.06, 6.5, 0.30)
+    } else if hr < 8.0 {
+        weather_seg(hr, 6.5, 0.30, 8.0, 0.28)
+    } else if hr < 10.0 {
+        weather_seg(hr, 8.0, 0.28, 10.0, 0.16)
+    } else if hr < 15.0 {
+        weather_seg(hr, 10.0, 0.16, 15.0, 0.18)
+    } else if hr < 17.1 {
+        weather_seg(hr, 15.0, 0.18, 17.1, 0.34)
+    } else if hr < 19.5 {
+        weather_seg(hr, 17.1, 0.34, 19.5, 0.60)
+    } else if hr < 21.5 {
+        weather_seg(hr, 19.5, 0.60, 21.5, 0.62)
+    } else if hr < 24.0 {
+        weather_seg(hr, 21.5, 0.62, 24.0, 0.30)
+    } else {
+        0.30
+    }
+}
+
+priv fn weather_offices(hr: f32) -> f32 {
+    if hr < 3.0 {
+        weather_seg(hr, 0.0, 0.17, 3.0, 0.10)
+    } else if hr < 5.5 {
+        weather_seg(hr, 3.0, 0.10, 5.5, 0.12)
+    } else if hr < 8.0 {
+        weather_seg(hr, 5.5, 0.12, 8.0, 0.55)
+    } else if hr < 16.0 {
+        weather_seg(hr, 8.0, 0.55, 16.0, 0.55)
+    } else if hr < 18.0 {
+        weather_seg(hr, 16.0, 0.55, 18.0, 0.72)
+    } else if hr < 20.0 {
+        weather_seg(hr, 18.0, 0.72, 20.0, 0.52)
+    } else if hr < 22.0 {
+        weather_seg(hr, 20.0, 0.52, 22.0, 0.30)
+    } else if hr < 24.0 {
+        weather_seg(hr, 22.0, 0.30, 24.0, 0.17)
+    } else {
+        0.17
+    }
+}
+
+priv fn weather_leaves(season: i32) -> f32 {
+    let s = season & 3
+    if s == 0 {
+        0.12
+    } else if s == 1 {
+        1.0
+    } else if s == 2 {
+        0.18
+    } else {
+        0.06
+    }
+}
+
+priv fn weather_crowns(season: i32) -> f32 {
+    let s = season & 3
+    if s == 0 {
+        1.0
+    } else if s == 1 {
+        0.92
+    } else if s == 2 {
+        0.15
+    } else {
+        0.8
+    }
+}
+
+priv fn weather_sky(hr: f32, season: i32, e: f32, nt: f32, grey: f32,
+                    rain: f32, fog: f32, ex: f32, moon_y: f32) -> SkyWeather {
+    let ae = weather_abs(e)
+    let density = 0.00016 + 0.00085 * (1.0 - nt) + 0.00005 * smooth(35.0, 8.0, ae) + 0.0010 * rain * rain + 0.009 * fog * fog
+    let haze_amount = 0.018 + 0.030 * smooth(45.0, 10.0, ae) + 0.17 * rain + 0.3 * fog
+    SkyWeather {
+        homes: weather_homes(hr),
+        offices: weather_offices(hr),
+        leaves: weather_leaves(season),
+        crowns: weather_crowns(season),
+        lamps: mix(0.38, 1.0, smooth(1.0, -9.0, e)),
+        gain: 0.94 / ex * mix(1.0, 1.2, nt),
+        stars: smooth(-5.0, -14.0, e) * (1.0 - grey),
+        lunar: smooth(-1.0, -9.0, e) * smooth(-0.01, 0.06, moon_y) * (1.0 - 0.97 * grey),
+        density: density,
+        distance_m: 200.0,
+        haze_amount: haze_amount,
+        haze_mix: clamp(0.35 * rain + fog, 0.0, 1.0)
+    }
+}
+
+@export("grid_sky_weather")
+pub fn abi_sky_weather(hr: f32, season: i32, e: f32, nt: f32, grey: f32,
+                       rain: f32, fog: f32, ex: f32, moon_y: f32) -> SkyWeather {
+    weather_sky(hr, season, e, nt, grey, rain, fog, ex, moon_y)
+}
+
+priv fn weather_near(a: f32, b: f32, eps: f32) -> bool {
+    weather_abs(a - b) <= eps
+}
+
+test "day schedules interpolate homes and offices across knots and endpoints" {
+    let start = weather_sky(0.0, 0, 45.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    assert weather_near(start.homes, 0.30, 0.0001) && weather_near(start.offices, 0.17, 0.0001)
+    let early = weather_sky(1.0, 0, 45.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    assert weather_near(early.homes, 0.215, 0.0001)
+    let noon = weather_sky(12.0, 0, 45.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    assert weather_near(noon.homes, 0.168, 0.0001) && weather_near(noon.offices, 0.55, 0.0001)
+    let evening = weather_sky(18.3, 0, 45.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    assert weather_near(evening.homes, 0.47, 0.0001)
+    let peak_off = weather_sky(18.0, 0, 45.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    assert weather_near(peak_off.offices, 0.72, 0.0001)
+    let end = weather_sky(24.0, 0, 45.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    assert weather_near(end.homes, 0.30, 0.0001) && weather_near(end.offices, 0.17, 0.0001)
+}
+
+test "season leaves and crowns mask the season index with two bits" {
+    let s0 = weather_sky(12.0, 4, 45.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    assert weather_near(s0.leaves, 0.12, 0.0001) && weather_near(s0.crowns, 1.0, 0.0001)
+    let s1 = weather_sky(12.0, -3, 45.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    assert weather_near(s1.leaves, 1.0, 0.0001) && weather_near(s1.crowns, 0.92, 0.0001)
+    let s2 = weather_sky(12.0, 6, 45.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    assert weather_near(s2.leaves, 0.18, 0.0001) && weather_near(s2.crowns, 0.15, 0.0001)
+    let s3 = weather_sky(12.0, -1, 45.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    assert weather_near(s3.leaves, 0.06, 0.0001) && weather_near(s3.crowns, 0.8, 0.0001)
+}
+
+test "lamps, gain, stars, lunar and fog match clear day, clear night and storm" {
+    let day = weather_sky(12.0, 0, 45.0, 0.0, 0.0, 0.0, 0.0, 0.94, -0.2)
+    assert weather_near(day.lamps, 0.38, 0.0001) && weather_near(day.gain, 1.0, 0.0001)
+    assert day.stars == 0.0 && day.lunar == 0.0
+    assert weather_near(day.density, 0.00101, 0.000001) && day.distance_m == 200.0
+    assert weather_near(day.haze_amount, 0.018, 0.0001) && day.haze_mix == 0.0
+
+    let night = weather_sky(2.0, 0, -20.0, 1.0, 0.0, 0.0, 0.0, 0.94, 0.2)
+    assert weather_near(night.lamps, 1.0, 0.0001) && weather_near(night.gain, 1.2, 0.0001)
+    assert weather_near(night.stars, 1.0, 0.0001) && weather_near(night.lunar, 1.0, 0.0001)
+    assert weather_near(night.density, 0.00018915, 0.000001)
+    assert weather_near(night.haze_amount, 0.04205, 0.0001) && night.haze_mix == 0.0
+
+    let storm = weather_sky(18.0, 1, -5.0, 0.5, 1.0, 0.8, 0.9, 0.47, 0.2)
+    assert weather_near(storm.lamps, 0.78176, 0.0001) && weather_near(storm.gain, 2.2, 0.0001)
+    assert storm.stars == 0.0 && weather_near(storm.lunar, 0.015, 0.0001)
+    assert weather_near(storm.density, 0.008565, 0.000001) && storm.distance_m == 200.0
+    assert weather_near(storm.haze_amount, 0.454, 0.0001) && storm.haze_mix == 1.0
+}

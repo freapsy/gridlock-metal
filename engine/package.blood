@@ -1,0 +1,8 @@
+Package {
+    name: "gridlock"
+    version: "0.7.0"
+    ffi: Ffi {
+        common: Link { c_sources: ["save_numeric.c", "save_decimal.c"] }
+        symbols: ["__sincosf_stret", "grid_*", "savepilot_decimal", "savepilot_token_double", "sinf", "cosf", "atan2f", "asinf", "acosf", "atanf", "tanf", "expf", "sqrtf", "floorf", "fmodf", "powf", "lroundf", "ceilf", "floor", "hypotf", "exp", "hypot"]
+    }
+}

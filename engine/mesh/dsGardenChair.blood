@@ -1,0 +1,139 @@
+namespace mesh
+
+// Aus dem Clang-AST erzeugte Modellfunktion.
+priv fn f_dsGardenChair_P0(fused: bool, z_bx: f32, z_ux: f32, z_nx: f32, z_by: f32, z_uy: f32, z_ny: f32, z_s: f32, z_lx: f32, z_z: f32) -> V3 needs { Geometry, Extra } {
+    return v(mad(z_nx, z_lx, mad(z_ux, z_s, z_bx, fused), fused), mad(z_ny, z_lx, mad(z_uy, z_s, z_by, fused), fused), z_z)
+}
+
+@export("grid_placed_chair")
+pub fn grid_placed_chair(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let fused = mode != 0
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let z_X0: Transform = m.xf
+    let z_st0: Finish = m.st
+    let z_rg: gridlock.Rng = gridlock.rng_seed(seed)
+    let z_bx: f32 = -0.278
+    let z_by: f32 = 0.448
+    let z_dx: f32 = -0.122
+    let z_dy: f32 = 0.5014
+    let z_Lmax: f32 = Geometry.sqrt(mad(z_dx, z_dx, (z_dy * z_dy), fused))
+    let z_ux: f32 = (z_dx / z_Lmax)
+    let z_uy: f32 = (z_dy / z_Lmax)
+    let z_nx: f32 = z_uy
+    let z_ny: f32 = -z_ux
+    let z_th: f32 = Extra.atan(-z_dx, z_dy)
+    let z_tw: f32 = 0.013
+    let z_capR: f32 = 0.013
+    let z_fFrame: Finish = finish(8870709, 8, 0.73, 0.0, 0.0)
+    let z_fSeat: Finish = finish(10383171, 8, 0.66, 0.0, 0.0)
+    let z_fBack: Finish = finish(10054206, 8, 0.68, 0.0, 0.0)
+    let z_fArm: Finish = finish(9265464, 8, 0.6, 0.0, 0.0)
+    let z_fScrew: Finish = finish(5592400, 7, 0.55, 0.0, 0.85)
+    let z_fRubber: Finish = finish(1907997, 23, 0.88, 0.0, 0.0)
+    m.st = z_fRubber
+    m.xf = z_X0
+    for z_k in 0i32..2i32 {
+        let z_sz: f32 = (if (z_k == 0) { -1.0 } else { 1.0 })
+        let z_fa: V3 = v(0.322, 0.0, (z_sz * 0.326))
+        let z_ra: V3 = v(-0.288, 0.0, (z_sz * 0.315))
+        record(mut m, mut out, 4, 8, z_fa, v(z_fa.x, 0.022, z_fa.z), v(0.034,0.0325,1.0), zero())
+        record(mut m, mut out, 4, 8, z_ra, v(z_ra.x, 0.022, z_ra.z), v(0.034,0.0325,1.0), zero())
+    }
+    m.st = z_fFrame
+    for z_k in 0i32..2i32 {
+        let z_sz: f32 = (if (z_k == 0) { -1.0 } else { 1.0 })
+        let z_f0: V3 = v(0.322, 0.0, (z_sz * 0.326))
+        let z_f1: V3 = v(0.282, 0.645, (z_sz * 0.32))
+        let z_r0: V3 = v(-0.288, 0.0, (z_sz * 0.315))
+        let z_r1: V3 = v(-0.303, 0.425, (z_sz * 0.312))
+        record(mut m, mut out, 4, 10, z_f0, z_f1, v(0.031,0.022,1.0), zero())
+        record(mut m, mut out, 4, 10, z_r0, z_r1, v(0.031,0.025,1.0), zero())
+        record(mut m, mut out, 4, 8, blend(z_f0, z_f1, 0.885), blend(z_f0, z_f1, 0.915), v(0.0265,0.0265,1.0), zero())
+    }
+    for z_k in 0i32..2i32 {
+        let z_sz: f32 = (if (z_k == 0) { -1.0 } else { 1.0 })
+        let z_a: V3 = v(0.3115, 0.17, (z_sz * 0.3244))
+        let z_b: V3 = v(-0.294, 0.17, (z_sz * 0.3138))
+        record(mut m, mut out, 4, 8, z_a, z_b, v(0.017,0.017,1.0), zero())
+    }
+    record(mut m, mut out, 4, 8, v(0.0, 0.17, -0.32), v(0.0, 0.17, 0.32), v(0.015,0.015,1.0), zero())
+    for z_k in 0i32..2i32 {
+        let z_sz: f32 = (if (z_k == 0) { -1.0 } else { 1.0 })
+        record(mut m, mut out, 6, 0, v(0.012, 0.39, (z_sz * 0.278)), v(0.305, 0.025, 0.022), v(0.006,0.0,0.0), zero())
+    }
+    let z_xr: [f32; 3] = [-0.238, 0.02, 0.272]
+    for z_k in 0i32..3i32 {
+        record(mut m, mut out, 2, 0, v(z_xr[(z_k).to_u64()], 0.395, 0.0), v(0.02, 0.02, 0.285), zero(), zero())
+    }
+    m.st = z_fSeat
+    for z_i in 0i32..6i32 {
+        let z_xc: f32 = mad(0.105, (z_i).to_f32(), -0.24, fused)
+        record(mut m, mut out, 6, 0, v(z_xc, 0.43, 0.0), v(0.045, 0.015, 0.28), v(0.006,0.0,0.0), zero())
+    }
+    m.st = z_fScrew
+    for z_i in 0i32..6i32 {
+        let z_xc: f32 = mad(0.105, (z_i).to_f32(), -0.24, fused)
+        for z_k in 0i32..2i32 {
+            let z_sz: f32 = (if (z_k == 0) { -1.0 } else { 1.0 })
+            let z_jx: f32 = draw(mut z_rg, -0.0012, 0.0012, fused)
+            let z_jz: f32 = draw(mut z_rg, -0.0008, 0.0008, fused)
+            record(mut m, mut out, 4, 6, v((z_xc + z_jx), 0.441, mad(z_sz, 0.27, z_jz, fused)), v((z_xc + z_jx), 0.4485, mad(z_sz, 0.27, z_jz, fused)), v(0.0062,0.0062,1.0), zero())
+        }
+    }
+    m.st = z_fFrame
+    m.xf = z_X0
+    for z_k in 0i32..2i32 {
+        let z_z: f32 = (if (z_k == 0) { -0.312 } else { 0.312 })
+        let z_p0: V3 = f_dsGardenChair_P0(fused, z_bx, z_ux, z_nx, z_by, z_uy, z_ny, -0.03, -0.04, z_z)
+        let z_p1: V3 = f_dsGardenChair_P0(fused, z_bx, z_ux, z_nx, z_by, z_uy, z_ny, 0.515, -0.04, z_z)
+        record(mut m, mut out, 4, 10, z_p0, z_p1, v(0.029,0.023,1.0), zero())
+        record(mut m, mut out, 4, 8, f_dsGardenChair_P0(fused, z_bx, z_ux, z_nx, z_by, z_uy, z_ny, 0.512, -0.04, z_z), f_dsGardenChair_P0(fused, z_bx, z_ux, z_nx, z_by, z_uy, z_ny, 0.52, -0.04, z_z), v(0.0235,0.014,1.0), zero())
+    }
+    let z_Rback: Transform = rot_z(z_th)
+    let z_railPos: [V3; 2] = [f_dsGardenChair_P0(fused, z_bx, z_ux, z_nx, z_by, z_uy, z_ny, 0.13, -0.028, 0.0), f_dsGardenChair_P0(fused, z_bx, z_ux, z_nx, z_by, z_uy, z_ny, 0.405, -0.028, 0.0)]
+    for z_k in 0i32..2i32 {
+        m.xf = compose(compose(z_X0, trans(z_railPos[(z_k).to_u64()]), fused), z_Rback, fused)
+        record(mut m, mut out, 6, 0, v(0.0, 0.0, 0.0), v(0.015, 0.024, 0.315), v(0.005,0.0,0.0), zero())
+    }
+    let z_slatDrop: [f32; 7] = [0.0045, 0.003, 0.0015, 0.0, 0.0015, 0.003, 0.0045]
+    for z_i in 0i32..7i32 {
+        let z_zc: f32 = mad(0.081, (z_i).to_f32(), -0.243, fused)
+        let z_L: f32 = (((z_dy - z_slatDrop[(z_i).to_u64()]) / z_uy) + draw(mut z_rg, -0.001, 0.0, fused))
+        let z_bodyLen: f32 = (z_L - z_capR)
+        m.st = z_fBack
+        let z_c: V3 = f_dsGardenChair_P0(fused, z_bx, z_ux, z_nx, z_by, z_uy, z_ny, (z_bodyLen * 0.5), 0.0, z_zc)
+        m.xf = compose(compose(z_X0, trans(z_c), fused), z_Rback, fused)
+        record(mut m, mut out, 6, 0, v(0.0, 0.0, 0.0), v(z_tw, (z_bodyLen * 0.5), 0.034), v(0.0045,0.0,0.0), zero())
+        let z_cc: V3 = f_dsGardenChair_P0(fused, z_bx, z_ux, z_nx, z_by, z_uy, z_ny, (z_L - z_capR), 0.0, z_zc)
+        m.xf = z_X0
+        record(mut m, mut out, 4, 10, v(z_cc.x, z_cc.y, (z_zc - 0.034)), v(z_cc.x, z_cc.y, (z_zc + 0.034)), v(z_capR,z_capR,1.0), zero())
+    }
+    m.st = z_fScrew
+    m.xf = z_X0
+    for z_i in 0i32..7i32 {
+        let z_zc: f32 = mad(0.081, (z_i).to_f32(), -0.243, fused)
+        for z_k in 0i32..2i32 {
+            let z_s: f32 = (if (z_k == 0) { 0.13 } else { 0.405 })
+            let z_jz: f32 = draw(mut z_rg, -0.001, 0.001, fused)
+            record(mut m, mut out, 4, 6, f_dsGardenChair_P0(fused, z_bx, z_ux, z_nx, z_by, z_uy, z_ny, z_s, (z_tw - 0.004), (z_zc + z_jz)), f_dsGardenChair_P0(fused, z_bx, z_ux, z_nx, z_by, z_uy, z_ny, z_s, (z_tw + 0.004), (z_zc + z_jz)), v(0.0062,0.0062,1.0), zero())
+        }
+    }
+    m.st = z_fArm
+    m.xf = z_X0
+    for z_k in 0i32..2i32 {
+        let z_sz: f32 = (if (z_k == 0) { -1.0 } else { 1.0 })
+        record(mut m, mut out, 6, 0, v(-0.0025, 0.665, (z_sz * 0.34)), v(0.3525, 0.02, 0.056), v(0.008,0.0,0.0), zero())
+    }
+    m.st = z_fScrew
+    for z_k in 0i32..2i32 {
+        let z_sz: f32 = (if (z_k == 0) { -1.0 } else { 1.0 })
+        record(mut m, mut out, 4, 6, v(0.282, 0.682, (z_sz * 0.32)), v(0.282, 0.69, (z_sz * 0.32)), v(0.0068,0.0068,1.0), zero())
+        record(mut m, mut out, 4, 6, v(-0.345, 0.665, (z_sz * 0.393)), v(-0.345, 0.665, (z_sz * 0.4)), v(0.0065,0.0065,1.0), zero())
+    }
+    m.xf = z_X0
+    m.st = z_st0
+    if m.count > out.len() { return -1 }
+    state = z_rg.s
+    placement = Placement { xf: m.xf, st: m.st }
+    m.count.to_i32()
+}

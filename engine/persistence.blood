@@ -1,0 +1,67 @@
+namespace gridlock
+
+// Only options whose in-game representation differs from SaveData belong
+// here. Range checks for individual tokens live in the shared save reader.
+@derive(Copy)
+@repr(C) pub struct StoredSettings {
+    graphics: i32, slowmo: i32, clock: i32, cops: i32, first: i32, flags: i32
+}
+@derive(Copy)
+@repr(C) pub struct LiveSettings {
+    quality: i32, bodycam: i32, film: bool, stopped: bool, police_off: bool, first: bool, bob: bool
+}
+priv fn load_settings(d: StoredSettings, weak: bool) -> LiveSettings {
+    // Older files stored only bob. Newer files use bits 1 and 2 as well.
+    // 6..8 are valid numeric row entries, but not valid bodycam encodings.
+    let quality = if d.graphics >= 0 { d.graphics } else if weak { 0i32 } else { 2i32 }
+    let bodycam = if d.flags >= 0 && d.flags <= 5 { d.flags / 2 } else { 0i32 }
+    LiveSettings {
+        quality: quality, bodycam: bodycam, film: d.slowmo != 0, stopped: d.clock == 0,
+        police_off: d.cops == 0, first: d.first != 0, bob: d.flags % 2 != 0
+    }
+}
+@export("grid_settings_load")
+pub fn abi_settings_load(d: StoredSettings, weak: bool) -> LiveSettings { load_settings(d, weak) }
+
+priv fn setting_bit(value: bool) -> i32 { if value { 1 } else { 0 } }
+priv fn keep_settings(live: LiveSettings) -> StoredSettings {
+    StoredSettings {
+        graphics: live.quality, slowmo: setting_bit(live.film), clock: setting_bit(!live.stopped),
+        cops: setting_bit(!live.police_off), first: setting_bit(live.first),
+        flags: live.bodycam * 2 + setting_bit(live.bob)
+    }
+}
+@export("grid_settings_keep")
+pub fn abi_settings_keep(live: LiveSettings) -> StoredSettings { keep_settings(live) }
+
+priv fn new_hour(selected: f32, held: f32, initial: f32) -> f32 {
+    if selected == held { initial } else { selected }
+}
+@export("grid_settings_new_hour")
+pub fn abi_settings_new_hour(selected: f32, held: f32, initial: f32) -> f32 {
+    new_hour(selected, held, initial)
+}
+
+test "automatic quality is resolved once, explicit quality survives a device change" {
+    let d = StoredSettings { graphics: -1, slowmo: 1, clock: 1, cops: 1, first: 1, flags: 1 }
+    let weak = load_settings(d, true)
+    let strong = load_settings(d, false)
+    assert weak.quality == 0 && strong.quality == 2 && weak.bob && weak.bodycam == 0
+    let saved = keep_settings(weak)
+    assert load_settings(saved, false).quality == 0
+}
+test "legacy camera flags and newer invalid codes preserve the low bit" {
+    for flags in 0i32..9i32 {
+        let d = StoredSettings { graphics: 3, slowmo: 0, clock: 0, cops: 0, first: 8, flags: flags }
+        let live = load_settings(d, true)
+        assert live.quality == 3 && !live.film && live.stopped && live.police_off && live.first
+        let saved = keep_settings(live)
+        assert saved.clock == 0 && saved.cops == 0 && saved.first == 1
+        if flags <= 5 { assert saved.flags == flags }
+        else { assert live.bodycam == 0 && saved.flags == flags % 2 }
+    }
+}
+test "a new game keeps a changed starting time" {
+    assert new_hour(8.0, 8.0, 17.1) == 17.1
+    assert new_hour(8.0, 8.01, 17.1) == 8.0
+}

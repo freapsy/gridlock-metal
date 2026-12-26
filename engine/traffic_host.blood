@@ -1,0 +1,46 @@
+namespace gridlock
+
+// The caller passes at most 24 local exit pairs in original Lane::next order.
+// There is no persistent copy of gMap. -1 demand means an unsupported district.
+priv fn checked_demand(ds: i32, road: i32, width: f32, speed: f32, hour: f32, ease: f32, shut: bool) -> f32 needs { Math } {
+    if !shut && (ds < 0 || ds >= 12) { return -1.0 }
+    traffic_density(ds, road, width, speed, hour, ease, shut)
+}
+
+@export("grid_traffic_density")
+pub fn host_density(ds: i32, road: i32, width: f32, speed: f32, hour: f32, ease: f32, shut: bool) -> f32 needs { Math } {
+    checked_demand(ds, road, width, speed, hour, ease, shut)
+}
+
+@derive(Copy) @repr(C) pub struct RouteHop {
+    first: i32
+    second: i32
+}
+
+@derive(Copy) @repr(C) pub struct ExitDemand {
+    district: i32
+    width: f32
+    speed: f32
+}
+
+// A window ends before the next junction. Fill one or two of the four plan
+// slots, using the existing planner for all choices and deterministic links.
+@export("grid_traffic_extend")
+pub fn host_extend(mut g: Rng, driver: RouteDriver, two: bool, mut lanes: [RouteLane], edges: [i32],
+                   hour: f32, demand: [ExitDemand]) -> RouteHop needs { Math } {
+    // All candidate densities are computed together. Only the stack-local
+    // window is mutable. A missing demand reports the outgoing row index.
+    for i in 0u64..demand.len() {
+        let row = 2 * i + 2
+        let d = demand[i]
+        let l = lanes[row]
+        let value = checked_demand(d.district, l.road_kind, d.width, d.speed, hour, l.ease, l.shut)
+        if value < 0.0 { return RouteHop { first: -2, second: row.to_i32() } }
+        lanes[row].density = value
+    }
+    let plan = [-1i32, -1, -1, -1]
+    let start = if two { 1i32 } else { 2i32 }
+    plan[start.to_u64()] = 0
+    traffic_extend(mut g, driver, mut plan, start, lanes, edges)
+    RouteHop { first: plan[(start + 1).to_u64()], second: if two { plan[3] } else { -1 } }
+}

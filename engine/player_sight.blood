@@ -1,0 +1,89 @@
+namespace gridlock
+
+@repr(C) pub struct SightFrame {
+    eye: HealthPoint, at: HealthPoint, target: HealthPoint
+    fov: f32, width: f32, height: f32
+    weight: f32, kick: f32, alpha: f32
+    mode: i32, npc: i32, car: i32
+}
+@derive(Copy) @repr(C) pub struct SightColor {
+    r: f32, g: f32, b: f32, a: f32
+}
+@derive(Copy) @repr(C) pub struct SightRect {
+    x: f32, y: f32, width: f32, height: f32, color: SightColor
+}
+
+priv fn sight_rect(x: f32, y: f32, width: f32, height: f32, border: f32, color: SightColor) -> SightRect {
+    SightRect { x: x-border, y: y-border, width: width+2.0*border, height: height+2.0*border, color: color }
+}
+
+// The sight uses world up even when the view rolls. Coordinates remain
+// unclipped in UI space so that the host can draw partial corners at the edge.
+@export("grid_player_sight")
+pub fn player_sight(s: SightFrame, mut out: [SightRect]) -> u64 needs { Math } {
+    if s.weight < 0.3 || s.mode != PM_FOOT { return 0 }
+    let forward = health_unit(health_sub(s.at,s.eye))
+    let right = health_unit(health_cross(forward,health_xyz(0.0,1.0,0.0)))
+    let up = health_cross(right,forward)
+    let delta = health_sub(s.target,s.eye)
+    let depth = health_dot(delta,forward)
+    if depth < 0.3 { return 0 }
+    let scale = s.height*0.5/Math.tan(s.fov*0.5)
+    let x = s.width*0.5 + health_dot(delta,right)/depth*scale
+    let y = s.height*0.5 - health_dot(delta,up)/depth*scale
+
+    let alpha = s.alpha*smooth(0.3,0.9,s.weight)
+    let shadow = SightColor { r:0.0, g:0.0, b:0.0, a:0.45*alpha }
+    let ink = SightColor { r:1.0, g:1.0, b:1.0, a:0.9*alpha }
+    let gap = s.kick.fma(9.0,6.0)
+    let locked = s.npc >= 0 || s.car >= 0
+    if locked {
+        let radius = if s.car >= 0 { 1.1f32 } else { 0.42f32 }
+        gap = clamp(scale*radius/depth,11.0,70.0)
+        ink = SightColor { r:1.0, g:0.30, b:0.22, a:0.95*alpha }
+    }
+
+    // Draw the shadow immediately under each arm or pair of corner strokes.
+    assert out.len() >= 16
+    let count = 0u64
+    for i in 0u64..4u64 {
+        let horizontal = i%2 == 1
+        let sx = if horizontal { 1.0f32 } else { -1.0f32 }
+        let sy = if i >= 2 { 1.0f32 } else { -1.0f32 }
+        for layer in 0u64..2u64 {
+            let color = if layer == 0 { shadow } else { ink }
+            let border = if layer == 0 { 1.0f32 } else { 0.0f32 }
+            if locked {
+                let cx = x + sx*gap
+                let cy = y + sy*gap
+                let dx = if sx > 0.0 { 9.0f32 } else { 0.0f32 }
+                let dy = if sy > 0.0 { 9.0f32 } else { 0.0f32 }
+                out[count] = sight_rect(cx-dx,cy-1.0,9.0,2.0,border,color)
+                count += 1
+                out[count] = sight_rect(cx-1.0,cy-dy,2.0,9.0,border,color)
+            } else if horizontal {
+                out[count] = sight_rect(x+sy*(gap+4.0)-4.0,y-1.0,8.0,2.0,border,color)
+            } else {
+                out[count] = sight_rect(x-1.0,y+sy*(gap+4.0)-4.0,2.0,8.0,border,color)
+            }
+            count += 1
+        }
+    }
+    count
+}
+
+test "world up projection emits the top shadow first" {
+    provide { Math } {
+        let s = SightFrame {
+            eye:health_xyz(0.0,0.0,0.0), at:health_xyz(0.0,0.0,1.0), target:health_xyz(0.0,0.0,5.0),
+            fov:1.0, width:1280.0, height:720.0, weight:1.0, kick:0.0, alpha:1.0,
+            mode:PM_FOOT, npc:-1, car:-1
+        }
+        let clear = SightColor { r:0.0, g:0.0, b:0.0, a:0.0 }
+        let empty = sight_rect(0.0,0.0,0.0,0.0,0.0,clear)
+        let rects = [empty; 16]
+        assert player_sight(s,mut rects) == 8
+        assert rects[0].x == 638.0 && rects[0].y == 345.0
+        assert rects[0].color.a == 0.45 && rects[1].color.a == 0.9
+    }
+}

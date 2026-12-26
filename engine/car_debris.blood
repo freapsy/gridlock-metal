@@ -1,0 +1,227 @@
+namespace gridlock
+
+priv const DEBRIS_GUN: i32 = 90
+priv const DEBRIS_SHEET: i32 = 100
+priv const DEBRIS_LIMB: i32 = 19000
+priv const DEBRIS_CHUNK: i32 = 19100
+
+// One row per active slot. The host fills wall and ground between passes.
+@derive(Copy) @repr(C) pub struct DebrisBody {
+    centre: DynamicsVec, v: DynamicsVec, w: DynamicsVec, half: DynamicsVec
+    rotation: TrafficQuaternion
+    mesh: i32, mass: f32, age: f32, rest: f32, dent_at: i64, still: bool
+    expired: bool, renew: bool, sheet: bool, flesh: bool
+    radius: f32, probe_y: f32
+    wall: DynamicsVec, ground: bool
+    burst: bool, burst_v: DynamicsVec, seed: u32, thud: bool, settled_y: f32
+}
+
+// Eight rows per body near the ground, ordered by the original corner bits.
+// A stain and sparks belong to distinct materials, so they can share drift.
+@derive(Copy) @repr(C) pub struct DebrisCorner {
+    arm: DynamicsVec, height: f32
+    clank: bool, stain: f32, volume: f32, sparks: bool, drift: DynamicsVec, seed: u32
+}
+
+priv fn debris_turn(mut o: DebrisBody, dt: f32) needs { Math, FpsTrig } {
+    let h = o.half
+    if o.sheet && o.age < 3.0 && h.z > 3.0*h.y && h.z > 1.5*h.x {
+        let axis = skate_rotate(o.rotation, DynamicsVec { x: 0.0, y: 0.0, z: 1.0 })
+        let t = dyn_level(axis)
+        let torque = axis.y.fma(34.0,dyn_dot(o.w,t)*7.0)
+        o.w = dyn_sub(o.w,dyn_mul(t,torque*dt/maxf(0.05,dyn_dot(t,t))))
+    }
+    let speed = contact_length(o.w)
+    if speed > 24.0 {
+        o.w = dyn_mul(o.w,24.0/speed)
+        speed = contact_length(o.w)
+    }
+    if speed > 0.0001 {
+        let pair = FpsTrig.pair(speed * dt * 0.5)
+        let axis = dyn_mul(dyn_mul(o.w,1.0/speed),pair.s)
+        let turn = TrafficQuaternion { x: axis.x, y: axis.y, z: axis.z, w: pair.c }
+        o.rotation = sync_normalize(sync_compose(turn,o.rotation))
+    }
+}
+
+// DentPool advances once per renewal, including dormant pieces. Predict
+// these writes in slot order while the host retains the actual dent data.
+@export("grid_debris_flight")
+pub fn debris_flight(mut bodies: [DebrisBody], hero: DynamicsVec, puts: i64,
+                     dent_limit: i64, dt: f32) needs { Math, FpsTrig } {
+    let cursor = puts
+    for i in 0u64..bodies.len() {
+        let o = bodies[i]
+        o.age += dt
+        o.expired = o.age > 240.0 || contact_length(dyn_sub(o.centre,hero)) > 190.0
+        if !o.expired {
+            o.renew = o.dent_at >= 0 && cursor - o.dent_at > dent_limit
+            if o.renew { cursor += 1 }
+            if !o.still {
+                o.sheet = o.mesh >= DEBRIS_SHEET && o.mesh < DEBRIS_LIMB
+                o.flesh = o.mesh >= DEBRIS_LIMB && o.mesh < DEBRIS_CHUNK
+                o.v.y = (-DYN_GRAVITY).fma(dt,o.v.y)
+                o.v = dyn_mul(o.v,(-0.12f32).fma(dt,1.0))
+                o.w = dyn_mul(o.w,(-0.5f32).fma(dt,1.0))
+                debris_turn(mut o,dt)
+                o.centre = dyn_add(o.centre,dyn_mul(o.v,dt))
+                o.probe_y = o.centre.y - minf(o.half.x,minf(o.half.y,o.half.z))
+                o.radius = contact_length(o.half)
+            }
+        }
+        bodies[i] = o
+    }
+}
+
+priv fn debris_corner(mut o: DebrisBody, mut p: DebrisCorner, mut g: Rng,
+                      inertia: f32, dt: f32) needs { Math } {
+    let a = p.arm
+    let vy = o.v.y + contact_cross(o.w,a).y
+    if vy >= 0.0 { return }
+    let normal_arm = dyn_level(a)
+    let weight = 1.0 / (1.0 + dyn_dot(normal_arm,normal_arm) / inertia)
+    let impulse = -vy * (if vy < -1.2 { 1.32 } else { 1.0 }) * weight
+    o.v.y += impulse
+    o.w = dyn_add(o.w,dyn_mul(normal_arm,impulse/inertia))
+    p.clank = vy < -1.2 && o.mesh >= DEBRIS_GUN && o.mesh < DEBRIS_SHEET
+    if o.flesh && vy < -1.6 {
+        p.stain = rng_range(mut g,0.06,0.16)
+        p.drift = dyn_mul(ped_flat(o.v),0.1)
+    }
+    if vy < -2.2 && o.mass > 2.5 { p.volume = dyn_sat(-vy/14.0) * 0.5 }
+
+    // Friction sees the updated spin. Each corner feeds the next one.
+    let slide = ped_flat(dyn_add(o.v,contact_cross(o.w,a)))
+    let speed = contact_length(slide)
+    if speed > 0.02 {
+        let t = dyn_mul(slide,1.0/speed)
+        let arm = contact_cross(a,t)
+        let tangent = 1.0 / (1.0 + dyn_dot(arm,arm) / inertia)
+        let limit = impulse.fma(0.5,0.25*DYN_GRAVITY*dt)
+        let force = minf(speed*tangent,limit)
+        o.v = dyn_sub(o.v,dyn_mul(t,force))
+        o.w = dyn_sub(o.w,dyn_mul(arm,force/inertia))
+        if speed > 5.0 && o.sheet && rng_chance(mut g,0.12) {
+            p.sparks = true
+            p.drift = dyn_mul(t,speed)
+        }
+    }
+}
+
+priv fn debris_floor(mut o: DebrisBody, mut corners: [DebrisCorner], base: u64,
+                    mut g: Rng, dt: f32) needs { Math } {
+    let inertia = dyn_dot(o.half,o.half) * 0.36
+    let lift = 0.0f32
+    let down = false
+    for k in 0u64..8u64 {
+        let p = corners[base+k]
+        let y = o.centre.y + p.arm.y
+        if y < p.height {
+            down = true
+            lift = maxf(lift,p.height-y)
+            debris_corner(mut o,mut p,mut g,inertia,dt)
+        }
+        p.seed = g.s
+        corners[base+k] = p
+    }
+    o.settled_y = lift.fma(0.6,o.centre.y)
+    if down && contact_length(o.v) < 0.35 && contact_length(o.w) < 0.6 {
+        o.rest += dt
+        o.v = dyn_mul(o.v,0.9)
+        o.w = dyn_mul(o.w,0.85)
+        if o.rest > 0.5 { o.still = true }
+    } else {
+        o.rest = 0.0
+    }
+}
+
+// Both terrain and wall queries are read-only. Consume all random draws
+// here in the original slot order and retain the seed at each effect.
+@export("grid_debris_contacts")
+pub fn debris_contacts(mut bodies: [DebrisBody], mut corners: [DebrisCorner],
+                       mut g: Rng, dt: f32) needs { Math } {
+    let base = 0u64
+    for i in 0u64..bodies.len() {
+        let o = bodies[i]
+        if o.expired || o.still { continue }
+        if o.flesh && o.age < 1.6 && rng_chance(mut g,26.0*dt) {
+            o.burst = true
+            o.burst_v = dyn_mul(o.v,0.4)
+        }
+        o.seed = g.s
+        let vn = dyn_dot(o.v,o.wall)
+        if vn < 0.0 {
+            o.v = dyn_sub(o.v,dyn_mul(o.wall,vn*1.35))
+            o.thud = vn < -4.0
+        }
+        if o.ground {
+            assert base + 8 <= corners.len()
+            debris_floor(mut o,mut corners,base,mut g,dt)
+            base += 8
+        }
+        bodies[i] = o
+    }
+    assert base == corners.len()
+}
+
+@derive(Copy) @repr(C) pub struct DebrisKick {
+    centre: DynamicsVec, v: DynamicsVec, w: DynamicsVec
+    normal: DynamicsVec, relative: DynamicsVec, depth: f32
+    still: bool, rest: f32, volume: f32, seed: u32
+}
+
+// Shell::inside has already resolved the deformed body. Even a separating
+// overlap pushes the piece out and wakes it without drawing a random spin.
+@export("grid_debris_kick")
+pub fn debris_kick(mut hits: [DebrisKick], mut g: Rng) needs { Math } {
+    for i in 0u64..hits.len() {
+        let h = hits[i]
+        let vn = dyn_dot(h.relative,h.normal)
+        if vn < 0.0 {
+            let impulse = dyn_mul(h.normal,-vn*1.25)
+            impulse.y += minf(3.0,-vn*0.22)
+            h.v = dyn_add(h.v,impulse)
+            let d = rng_dir(mut g)
+            let spin = DynamicsVec { x: d.x, y: d.y, z: d.z }
+            h.w = dyn_add(h.w,dyn_mul(spin,minf(9.0,-vn)))
+            if vn < -3.0 { h.volume = dyn_sat(-vn/16.0)*0.6 }
+        }
+        h.seed = g.s
+        h.centre = dyn_add(h.centre,dyn_mul(h.normal,minf(h.depth,0.3)))
+        h.still = false
+        h.rest = 0.0
+        hits[i] = h
+    }
+}
+
+test "car debris clears resting contacts without a draw on separation" {
+    provide { Math } {
+        let v = DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let hits = [DebrisKick { centre: zero, v: v, w: zero, normal: v, relative: v, depth: 0.7,
+                                 still: true, rest: 0.7, volume: 0.0, seed: 0 }]
+        let g = Rng { s: 987 }
+        debris_kick(mut hits,mut g)
+        assert !hits[0].still && hits[0].rest == 0.0 && hits[0].centre.x == 0.3
+        assert hits[0].v.x == 1.0 && hits[0].volume == 0.0 && hits[0].seed == 987 && g.s == 987
+    }
+}
+
+test "car debris keeps all eight corners in contact order" {
+    provide { Math, FpsTrig } {
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let q = TrafficQuaternion { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+        let h = DynamicsVec { x: 0.2, y: 0.1, z: 0.2 }
+        let bodies = [DebrisBody { centre: zero, v: zero, w: zero, half: h, rotation: q,
+            mesh: 101, mass: 3.0, age: 1.0, rest: 0.6, dent_at: 4, still: false,
+            expired: false, renew: false, sheet: false, flesh: false, radius: 0.0, probe_y: 0.0,
+            wall: zero, ground: true, burst: false, burst_v: zero, seed: 0, thud: false, settled_y: 0.0 }]
+        let corners = [DebrisCorner { arm: zero, height: 0.1, clank: false, stain: 0.0, volume: 0.0,
+                                     sparks: false, drift: zero, seed: 0 }; 8]
+        let g = Rng { s: 123 }
+        debris_flight(mut bodies,zero,8,3,0.0)
+        debris_contacts(mut bodies,mut corners,mut g,0.0)
+        assert bodies[0].renew && bodies[0].still && bodies[0].settled_y > 0.05
+        assert corners[7].seed == 123 && g.s == 123
+    }
+}

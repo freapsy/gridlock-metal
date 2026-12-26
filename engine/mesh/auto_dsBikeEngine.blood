@@ -1,0 +1,249 @@
+namespace mesh
+
+// Generated from auto_parts.h::dsBikeEngine
+
+priv fn model_dsBikeEngine(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    let z_cast: Finish = finish(0x8D9294u32, 7i32, 0.66, 0.0, 0.45)
+    let z_castDark: Finish = finish(0x707678u32, 7i32, 0.72, 0.0, 0.35)
+    let z_castLight: Finish = finish(0x9BA0A1u32, 7i32, 0.6, 0.0, 0.55)
+    let z_steel: Finish = finish(0x565A5Du32, 7i32, 0.56, 0.0, 0.8)
+    let z_bolt: Finish = finish(0xAFB3B5u32, 7i32, 0.47, 0.0, 0.85)
+    let z_pipeMat: Finish = finish(0xC0B091u32, 7i32, 0.5, 0.0, 0.85)
+    m.st = z_cast
+    mb_roundBox(mut m, mut out, v(-0.035, -0.135, 0.0), v(0.165, 0.072, 0.148), 0.018)
+    mb_roundBox(mut m, mut out, v(-0.135, -0.085, 0.0), v(0.06, 0.055, 0.128), 0.012)
+    m.st = z_castDark
+    mb_roundBox(mut m, mut out, v(-0.02, -0.192, 0.0), v(0.135, 0.018, 0.112), 0.01)
+    m.st = z_cast
+    mb_box(mut m, mut out, v(0.05, -0.055, 0.0), v(0.078, 0.008, 0.178), 0i32)
+    m.st = finish(0x7E8486u32, 7i32, 0.7, 0.0, 0.4)
+    for z_i in 0i32..3i32 {
+        let z_x: f32 = mad(0.0385, z_i.to_f32(), 0.035, fused)
+        mb_box(mut m, mut out, v(z_x, -0.118, 0.148), v(0.0055, 0.046, 0.004), 0i32)
+        mb_box(mut m, mut out, v(z_x, -0.118, -0.148), v(0.0055, 0.046, 0.004), 0i32)
+    }
+    mb_box(mut m, mut out, v(-0.18, -0.118, 0.148), v(0.0055, 0.046, 0.004), 0i32)
+    let z_zi: [f32; 4] = [-0.1425, -0.0475, 0.0475, 0.1425]
+    m.st = z_castDark
+    for z_i_2 in 0i32..4i32 {
+        mb_cyl(mut m, mut out, v(0.05, -0.05, z_zi[z_i_2.to_u64()]), v(0.05, 0.078, z_zi[z_i_2.to_u64()]), 0.0385, 0.0385, 14i32, true)
+    }
+    m.st = finish(0x7C8284u32, 7i32, 0.72, 0.0, 0.35)
+    for z_i_3 in 0i32..4i32 {
+        for z_j in 0i32..5i32 {
+            let z_y: f32 = mad(z_j.to_f32(), 0.023, -0.04, fused)
+            let z_rad: f32 = draw(mut rng, 0.045, 0.0473, fused)
+            mb_cyl(mut m, mut out, v(0.05, (z_y - 0.003), z_zi[z_i_3.to_u64()]), v(0.05, (z_y + 0.003), z_zi[z_i_3.to_u64()]), z_rad, z_rad, 12i32, true)
+        }
+    }
+    m.st = z_castLight
+    mb_roundBox(mut m, mut out, v(0.05, 0.1, 0.0), v(0.072, 0.04, 0.188), 0.012)
+    m.st = finish(0x7F8587u32, 7i32, 0.7, 0.0, 0.4)
+    for z_j_2 in 0i32..4i32 {
+        mb_box(mut m, mut out, v(0.05, mad(z_j_2.to_f32(), 0.0195, 0.072, fused), 0.0), v(0.068, 0.0026, 0.194), 0i32)
+    }
+    m.st = finish(0x42484Bu32, 7i32, 0.56, 0.0, 0.35)
+    mb_roundBox(mut m, mut out, v(0.05, 0.158, 0.0), v(0.052, 0.02, 0.165), 0.008)
+    m.st = finish(0x393F42u32, 7i32, 0.6, 0.0, 0.35)
+    for z_i_4 in 0i32..2i32 {
+        mb_box(mut m, mut out, v(mad(0.048, z_i_4.to_f32(), 0.026, fused), 0.181, 0.0), v(0.008, 0.006, 0.155), 0i32)
+    }
+    m.st = z_bolt
+    for z_i_5 in 0i32..8i32 {
+        let z_bx: f32 = (if (z_i_5 < 4i32) { 0.0125 } else { 0.0875 })
+        let z_bz: f32 = mad(((z_i_5 % 4i32)).to_f32(), 0.0966667, -0.145, fused)
+        mb_cyl(mut m, mut out, v(z_bx, 0.174, z_bz), v(z_bx, 0.187, z_bz), 0.0055, 0.0055, 6i32, true)
+    }
+    m.st = finish(0x353B3Eu32, 7i32, 0.55, 0.0, 0.4)
+    mb_cyl(mut m, mut out, v(0.05, 0.175, 0.095), v(0.05, 0.19, 0.095), 0.0145, 0.014, 12i32, true)
+    m.st = finish(0x757B7Du32, 7i32, 0.62, 0.0, 0.45)
+    for z_i_6 in 0i32..4i32 {
+        mb_box(mut m, mut out, v(-0.026, 0.1, z_zi[z_i_6.to_u64()]), v(0.007, 0.028, 0.028), 0i32)
+        mb_cyl(mut m, mut out, v(-0.028, 0.1, z_zi[z_i_6.to_u64()]), v(-0.078, 0.1, z_zi[z_i_6.to_u64()]), 0.0245, 0.0205, 12i32, true)
+        mb_cyl(mut m, mut out, v(-0.078, 0.1, z_zi[z_i_6.to_u64()]), v(-0.09, 0.1, z_zi[z_i_6.to_u64()]), 0.024, 0.0265, 12i32, true)
+    }
+    m.st = z_pipeMat
+    for z_i_7 in 0i32..4i32 {
+        let z_z: f32 = z_zi[z_i_7.to_u64()]
+        mb_cyl(mut m, mut out, v(0.108, 0.1, z_z), v(0.134, 0.1, z_z), 0.021, 0.021, 12i32, true)
+        let z_z1: f32 = (z_z * 1.15)
+        let z_z2: f32 = (z_z * 1.2)
+        let z_z3: f32 = (z_z * 1.22)
+        let z_pts: [V3; 8] = [zero(); 8]
+        let _len_z_pts: u64 = 0u64
+        z_pts[_len_z_pts] = v(0.126, 0.1, z_z)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(0.17, 0.1, z_z1)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(0.205, 0.088, z_z2)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(0.23, 0.05, z_z3)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(0.247, -0.002, z_z3)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(0.248, -0.065, z_z3)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(0.239, -0.125, z_z3)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(0.212, -0.175, z_z3)
+        _len_z_pts = (_len_z_pts + 1u64)
+        mb_tube(mut m, mut out, z_pts, 0.013, 9i32)
+    }
+    m.st = finish(0xA3A7A8u32, 7i32, 0.5, 0.0, 0.65)
+    mb_cyl(mut m, mut out, v(-0.07, -0.125, 0.14), v(-0.07, -0.125, 0.188), 0.08, 0.076, 18i32, true)
+    m.st = finish(0x8B9092u32, 7i32, 0.55, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(-0.07, -0.125, 0.182), v(-0.07, -0.125, 0.196), 0.036, 0.032, 14i32, true)
+    m.st = z_bolt
+    for z_i_8 in 0i32..8i32 {
+        let z_a: f32 = (((6.28318530717959f32 * z_i_8.to_f32()) / 8.0) + 0.2)
+        let z_cx: f32 = mad(0.064, Geometry.cos(z_a), -0.07, fused)
+        let z_cy: f32 = mad(0.064, Geometry.sin(z_a), -0.125, fused)
+        mb_cyl(mut m, mut out, v(z_cx, z_cy, 0.184), v(z_cx, z_cy, 0.196), 0.006, 0.006, 6i32, true)
+    }
+    mb_cyl(mut m, mut out, v(-0.07, -0.125, 0.194), v(-0.07, -0.125, 0.199), 0.011, 0.01, 8i32, true)
+    m.st = finish(0x989C9Eu32, 7i32, 0.54, 0.0, 0.6)
+    mb_cyl(mut m, mut out, v(-0.14, -0.135, -0.143), v(-0.14, -0.135, -0.166), 0.068, 0.062, 16i32, true)
+    m.st = z_bolt
+    for z_i_9 in 0i32..6i32 {
+        let z_a_2: f32 = (((6.28318530717959f32 * z_i_9.to_f32()) / 6.0) + 0.25)
+        let z_cx_2: f32 = mad(0.052, Geometry.cos(z_a_2), -0.14, fused)
+        let z_cy_2: f32 = mad(0.052, Geometry.sin(z_a_2), -0.135, fused)
+        mb_cyl(mut m, mut out, v(z_cx_2, z_cy_2, -0.163), v(z_cx_2, z_cy_2, -0.172), 0.0055, 0.0055, 6i32, true)
+    }
+    m.st = z_steel
+    mb_cyl(mut m, mut out, v(-0.02, -0.125, -0.138), v(-0.02, -0.125, -0.19), 0.017, 0.015, 12i32, true)
+    mb_cyl(mut m, mut out, v(-0.02, -0.125, -0.19), v(-0.02, -0.125, -0.176), 0.043, 0.043, 18i32, true)
+    m.st = z_bolt
+    mb_cyl(mut m, mut out, v(-0.02, -0.125, -0.19), v(-0.02, -0.125, -0.198), 0.011, 0.01, 8i32, true)
+    m.st = z_steel
+    for z_i_10 in 0i32..16i32 {
+        let z_a_3: f32 = ((6.28318530717959f32 * z_i_10.to_f32()) / 16.0)
+        m.xf = compose(compose(z_X0, trans(v(mad(0.047, Geometry.cos(z_a_3), -0.02, fused), mad(0.047, Geometry.sin(z_a_3), -0.125, fused), -0.183)), fused), rot_z(z_a_3), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0045, 0.005, 0.0045), 0i32)
+    }
+    m.xf = z_X0
+    mb_cyl(mut m, mut out, v(-0.155, -0.175, -0.138), v(-0.155, -0.175, -0.19), 0.013, 0.012, 12i32, true)
+    mb_cyl(mut m, mut out, v(-0.155, -0.175, -0.19), v(-0.155, -0.175, -0.178), 0.0225, 0.0225, 14i32, true)
+    m.st = z_bolt
+    mb_cyl(mut m, mut out, v(-0.155, -0.175, -0.19), v(-0.155, -0.175, -0.198), 0.0085, 0.008, 8i32, true)
+    m.st = z_steel
+    for z_i_11 in 0i32..10i32 {
+        let z_a_4: f32 = ((6.28318530717959f32 * z_i_11.to_f32()) / 10.0)
+        m.xf = compose(compose(z_X0, trans(v(mad(0.0262, Geometry.cos(z_a_4), -0.155, fused), mad(0.0262, Geometry.sin(z_a_4), -0.175, fused), -0.183)), fused), rot_z(z_a_4), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0042, 0.004, 0.0045), 0i32)
+    }
+    m.xf = z_X0
+    m.st = z_steel
+    let z_Ax: f32 = -0.02
+    let z_Ay: f32 = -0.125
+    let z_rA: f32 = 0.051
+    let z_Bx: f32 = -0.155
+    let z_By: f32 = -0.175
+    let z_rB: f32 = 0.03
+    let z_zc: f32 = -0.183
+    let z_ddx: f32 = (z_Bx - z_Ax)
+    let z_ddy: f32 = (z_By - z_Ay)
+    let z_dl: f32 = Geometry.sqrt(mad(z_ddx, z_ddx, (z_ddy * z_ddy), fused))
+    let z_ux: f32 = (z_ddx / z_dl)
+    let z_uy: f32 = (z_ddy / z_dl)
+    let z_kk: f32 = ((z_rA - z_rB) / z_dl)
+    let z_ss: f32 = Geometry.sqrt(mad((-(z_kk)), z_kk, 1.0, fused))
+    let z_nux: f32 = mad(z_kk, z_ux, (z_ss * z_uy), fused)
+    let z_nuy: f32 = mad(z_kk, z_uy, (-((z_ss * z_ux))), fused)
+    let z_ndx: f32 = mad(z_kk, z_ux, (-((z_ss * z_uy))), fused)
+    let z_ndy: f32 = mad(z_kk, z_uy, (z_ss * z_ux), fused)
+    let z_t0x: f32 = mad(z_rA, z_nux, z_Ax, fused)
+    let z_t0y: f32 = mad(z_rA, z_nuy, z_Ay, fused)
+    let z_t1x: f32 = mad(z_rB, z_nux, z_Bx, fused)
+    let z_t1y: f32 = mad(z_rB, z_nuy, z_By, fused)
+    let z_b0x: f32 = mad(z_rB, z_ndx, z_Bx, fused)
+    let z_b0y: f32 = mad(z_rB, z_ndy, z_By, fused)
+    let z_b1x: f32 = mad(z_rA, z_ndx, z_Ax, fused)
+    let z_b1y: f32 = mad(z_rA, z_ndy, z_Ay, fused)
+    let z_P: [V3; 31] = [zero(); 31]
+    let _len_z_P: u64 = 0u64
+    for z_i_12 in 0i32..7i32 {
+        let z_t: f32 = (z_i_12.to_f32() / 6.0)
+        z_P[_len_z_P] = v(mad((z_t1x - z_t0x), z_t, z_t0x, fused), mad((z_t1y - z_t0y), z_t, z_t0y, fused), z_zc)
+        _len_z_P = (_len_z_P + 1u64)
+    }
+    let z_aU: f32 = Extra.atan(z_nuy, z_nux)
+    let z_aB: f32 = Extra.atan(z_ndy, z_ndx)
+    if (z_aB < z_aU) {
+        z_aB = (z_aB + 6.28318530717959f32)
+    }
+    for z_i_13 in 1i32..9i32 {
+        let z_a_5: f32 = mad((z_aB - z_aU), (z_i_13.to_f32() / 8.0), z_aU, fused)
+        z_P[_len_z_P] = v(mad(z_rB, Geometry.cos(z_a_5), z_Bx, fused), mad(z_rB, Geometry.sin(z_a_5), z_By, fused), z_zc)
+        _len_z_P = (_len_z_P + 1u64)
+    }
+    for z_i_14 in 1i32..7i32 {
+        let z_t_2: f32 = (z_i_14.to_f32() / 6.0)
+        z_P[_len_z_P] = v(mad((z_b1x - z_b0x), z_t_2, z_b0x, fused), mad((z_b1y - z_b0y), z_t_2, z_b0y, fused), z_zc)
+        _len_z_P = (_len_z_P + 1u64)
+    }
+    let z_aA0: f32 = Extra.atan(z_ndy, z_ndx)
+    let z_aA1: f32 = Extra.atan(z_nuy, z_nux)
+    if (z_aA1 < z_aA0) {
+        z_aA1 = (z_aA1 + 6.28318530717959f32)
+    }
+    for z_i_15 in 1i32..11i32 {
+        let z_a_6: f32 = mad((z_aA1 - z_aA0), (z_i_15.to_f32() / 10.0), z_aA0, fused)
+        z_P[_len_z_P] = v(mad(z_rA, Geometry.cos(z_a_6), z_Ax, fused), mad(z_rA, Geometry.sin(z_a_6), z_Ay, fused), z_zc)
+        _len_z_P = (_len_z_P + 1u64)
+    }
+    let z_pitch: f32 = 0.017
+    let z_dist: f32 = 0.0
+    let z_nextD: f32 = 0.0
+    let z_i_16: i32 = 0i32
+    while ((z_i_16 + 1i32) < _len_z_P.to_i32()) {
+        let z_sx: f32 = (z_P[((z_i_16 + 1i32)).to_u64()].x - z_P[z_i_16.to_u64()].x)
+        let z_sy: f32 = (z_P[((z_i_16 + 1i32)).to_u64()].y - z_P[z_i_16.to_u64()].y)
+        let z_L: f32 = Geometry.sqrt(mad(z_sx, z_sx, (z_sy * z_sy), fused))
+        while (z_nextD < ((z_dist + z_L) - 0.0005)) {
+            let z_t_3: f32 = ((z_nextD - z_dist) / z_L)
+            let z_px: f32 = mad(z_sx, z_t_3, z_P[z_i_16.to_u64()].x, fused)
+            let z_py: f32 = mad(z_sy, z_t_3, z_P[z_i_16.to_u64()].y, fused)
+            let z_ang: f32 = Extra.atan(z_sy, z_sx)
+            m.xf = compose(compose(z_X0, trans(v(z_px, z_py, z_zc)), fused), rot_z(z_ang), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0095, 0.0042, 0.0055), 0i32)
+            mb_cyl(mut m, mut out, v(0.0, 0.0, -0.0065), v(0.0, 0.0, 0.0065), 0.0032, 0.0032, 6i32, true)
+            z_nextD = (z_nextD + z_pitch)
+        }
+        z_dist = (z_dist + z_L)
+        z_i_16 = (z_i_16 + 1i32)
+    }
+    m.xf = z_X0
+    m.st = z_castLight
+    mb_cyl(mut m, mut out, v(-0.194, -0.168, 0.04), v(-0.212, -0.168, 0.04), 0.036, 0.034, 14i32, true)
+    m.st = finish(0x27333Cu32, 17i32, 0.55, 0.0, 0.15)
+    mb_cyl(mut m, mut out, v(-0.208, -0.168, 0.04), v(-0.256, -0.168, 0.04), 0.033, 0.03, 16i32, true)
+    m.st = z_bolt
+    mb_cyl(mut m, mut out, v(-0.256, -0.168, 0.04), v(-0.266, -0.168, 0.04), 0.011, 0.01, 8i32, true)
+    m.st = finish(0x4B4F52u32, 7i32, 0.6, 0.0, 0.4)
+    mb_cyl(mut m, mut out, v(-0.085, -0.032, 0.085), v(-0.182, -0.032, 0.085), 0.028, 0.028, 14i32, true)
+    m.st = finish(0x3D4144u32, 7i32, 0.58, 0.0, 0.45)
+    mb_cyl(mut m, mut out, v(-0.103, -0.032, 0.085), v(-0.111, -0.032, 0.085), 0.0305, 0.0305, 12i32, true)
+    mb_cyl(mut m, mut out, v(-0.158, -0.032, 0.085), v(-0.166, -0.032, 0.085), 0.0305, 0.0305, 12i32, true)
+    m.st = z_bolt
+    mb_cyl(mut m, mut out, v(-0.182, -0.032, 0.085), v(-0.192, -0.032, 0.085), 0.013, 0.012, 8i32, true)
+    m.st = z_castLight
+    mb_cyl(mut m, mut out, v(0.124, -0.17, -0.09), v(0.152, -0.17, -0.09), 0.012, 0.011, 10i32, true)
+    m.st = z_bolt
+    mb_cyl(mut m, mut out, v(-0.15, -0.198, 0.07), v(-0.164, -0.198, 0.07), 0.01, 0.009, 8i32, true)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsBikeEngine")
+pub fn grid_placed_dsBikeEngine(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsBikeEngine(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

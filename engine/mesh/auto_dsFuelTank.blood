@@ -1,0 +1,219 @@
+namespace mesh
+
+// Generated from auto_parts.h::dsFuelTank
+
+priv fn f_dsFuelTank_P0(fused: bool, z_t: f32, z_hx: f32, z_hz: f32, z_y: f32) -> V3 needs { Geometry, Extra } {
+    let z_c: f32 = Geometry.cos(z_t)
+    let z_s: f32 = Geometry.sin(z_t)
+    let z_e: f32 = 0.55
+    let z_sx: f32 = (if (z_c < 0.0) { -1.0 } else { 1.0 })
+    let z_sz: f32 = (if (z_s < 0.0) { -1.0 } else { 1.0 })
+    return v(((z_sx * Extra.power(absolute(z_c), z_e)) * z_hx), z_y, ((z_sz * Extra.power(absolute(z_s), z_e)) * z_hz))
+}
+
+priv fn f_dsFuelTank_band1(fused: bool, mut m: Builder, mut out: [Command], z_HX: f32, z_HZ: f32, z_y0: f32, z_s0: f32, z_y1: f32, z_s1: f32) needs { Geometry, Extra } {
+    let _hi_1: i32 = (32i32)
+    for z_i in 0i32.._hi_1 {
+        let z_t0: f32 = ((6.28318530717959f32 * z_i.to_f32()) / ((32i32)).to_f32())
+        let z_t1: f32 = ((6.28318530717959f32 * ((z_i + 1i32)).to_f32()) / ((32i32)).to_f32())
+        mb_quad(mut m, mut out, f_dsFuelTank_P0(fused, z_t0, (z_HX * z_s0), (z_HZ * z_s0), z_y0), f_dsFuelTank_P0(fused, z_t0, (z_HX * z_s1), (z_HZ * z_s1), z_y1), f_dsFuelTank_P0(fused, z_t1, (z_HX * z_s1), (z_HZ * z_s1), z_y1), f_dsFuelTank_P0(fused, z_t1, (z_HX * z_s0), (z_HZ * z_s0), z_y0))
+    }
+}
+
+priv fn f_dsFuelTank_cap2(fused: bool, z_HX: f32, z_HZ: f32, mut m: Builder, mut out: [Command], z_y: f32, z_s: f32, z_top: bool) needs { Geometry, Extra } {
+    let z_v: [V3; 32] = [zero(); 32]
+    let _hi_2: i32 = (32i32)
+    for z_i in 0i32.._hi_2 {
+        z_v[z_i.to_u64()] = f_dsFuelTank_P0(fused, ((6.28318530717959f32 * z_i.to_f32()) / ((32i32)).to_f32()), (z_HX * z_s), (z_HZ * z_s), z_y)
+    }
+    let _hi_3: i32 = (((32i32) / 2i32) - 1i32)
+    for z_k in 0i32.._hi_3 {
+        let z_a: V3 = z_v[((2i32 * z_k)).to_u64()]
+        let z_b: V3 = z_v[(((2i32 * z_k) + 1i32)).to_u64()]
+        let z_c: V3 = z_v[(((2i32 * z_k) + 2i32)).to_u64()]
+        let z_e: V3 = z_v[(((32i32) - 1i32)).to_u64()]
+        if z_top {
+            mb_quad(mut m, mut out, z_a, z_e, z_c, z_b)
+        } else {
+            mb_quad(mut m, mut out, z_a, z_b, z_c, z_e)
+        }
+    }
+}
+
+priv fn f_dsFuelTank_Q3(fused: bool, z_dn: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3) needs { Geometry, Extra } {
+    if z_dn {
+        mb_quad(mut m, mut out, z_d, z_c, z_b, z_a)
+    } else {
+        mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    }
+}
+
+priv fn f_dsFuelTank_rib4(fused: bool, mut m: Builder, mut out: [Command], z_zc: f32, z_yBase: f32, z_yOut: f32, z_L: f32) needs { Geometry, Extra } {
+    let z_Lt: f32 = (z_L - 0.014)
+    let z_wb: f32 = 0.016
+    let z_wt: f32 = 0.009
+    let z_zb1: f32 = (z_zc - z_wb)
+    let z_zb2: f32 = (z_zc + z_wb)
+    let z_zt1: f32 = (z_zc - z_wt)
+    let z_zt2: f32 = (z_zc + z_wt)
+    let z_b00: V3 = v((-(z_L)), z_yBase, z_zb1)
+    let z_b01: V3 = v((-(z_L)), z_yBase, z_zb2)
+    let z_b10: V3 = v(z_L, z_yBase, z_zb1)
+    let z_b11: V3 = v(z_L, z_yBase, z_zb2)
+    let z_t00: V3 = v((-(z_Lt)), z_yOut, z_zt1)
+    let z_t01: V3 = v((-(z_Lt)), z_yOut, z_zt2)
+    let z_t10: V3 = v(z_Lt, z_yOut, z_zt1)
+    let z_t11: V3 = v(z_Lt, z_yOut, z_zt2)
+    let z_dn: bool = (z_yOut < z_yBase)
+    f_dsFuelTank_Q3(fused, z_dn, mut m, mut out, z_t00, z_t01, z_t11, z_t10)
+    f_dsFuelTank_Q3(fused, z_dn, mut m, mut out, z_b01, z_b11, z_t11, z_t01)
+    f_dsFuelTank_Q3(fused, z_dn, mut m, mut out, z_b10, z_b00, z_t00, z_t10)
+    f_dsFuelTank_Q3(fused, z_dn, mut m, mut out, z_b00, z_b01, z_t01, z_t00)
+    f_dsFuelTank_Q3(fused, z_dn, mut m, mut out, z_b11, z_b10, z_t10, z_t11)
+}
+
+priv fn f_dsFuelTank_strap5(fused: bool, mut m: Builder, mut out: [Command], z_zc: f32) needs { Geometry, Extra } {
+    m.st = finish(0x3E4347u32, 7i32, 0.52, 0.0, 0.56)
+    let z_in: [V3; 10] = [v(0.176, 0.112, 0.0), v(0.197, 0.112, 0.0), v(0.23, 0.092, 0.0), v(0.246, 0.045, 0.0), v(0.262, 0.005, 0.0), v(0.262, -0.005, 0.0), v(0.246, -0.045, 0.0), v(0.23, -0.092, 0.0), v(0.197, -0.112, 0.0), v(0.176, -0.112, 0.0)]
+    let z_out: [V3; 10] = [v(0.176, 0.118, 0.0), v(0.197, 0.118, 0.0), v(0.235, 0.096, 0.0), v(0.252, 0.045, 0.0), v(0.268, 0.005, 0.0), v(0.268, -0.005, 0.0), v(0.252, -0.045, 0.0), v(0.235, -0.096, 0.0), v(0.197, -0.118, 0.0), v(0.176, -0.118, 0.0)]
+    let z_I: [V3; 20] = [zero(); 20]
+    let z_O: [V3; 20] = [zero(); 20]
+    for z_k in 0i32..10i32 {
+        z_I[z_k.to_u64()] = z_in[z_k.to_u64()]
+        z_O[z_k.to_u64()] = z_out[z_k.to_u64()]
+    }
+    for z_k_2 in 0i32..10i32 {
+        z_I[((10i32 + z_k_2)).to_u64()] = v((-(z_in[((9i32 - z_k_2)).to_u64()].x)), z_in[((9i32 - z_k_2)).to_u64()].y, 0.0)
+        z_O[((10i32 + z_k_2)).to_u64()] = v((-(z_out[((9i32 - z_k_2)).to_u64()].x)), z_out[((9i32 - z_k_2)).to_u64()].y, 0.0)
+    }
+    let z_z0: f32 = (z_zc - 0.018)
+    let z_z1: f32 = (z_zc + 0.018)
+    for z_k_3 in 0i32..20i32 {
+        let z_j: i32 = ((z_k_3 + 1i32) % 20i32)
+        mb_quad(mut m, mut out, v(z_O[z_k_3.to_u64()].x, z_O[z_k_3.to_u64()].y, z_z0), v(z_O[z_k_3.to_u64()].x, z_O[z_k_3.to_u64()].y, z_z1), v(z_O[z_j.to_u64()].x, z_O[z_j.to_u64()].y, z_z1), v(z_O[z_j.to_u64()].x, z_O[z_j.to_u64()].y, z_z0))
+        mb_quad(mut m, mut out, v(z_I[z_k_3.to_u64()].x, z_I[z_k_3.to_u64()].y, z_z1), v(z_I[z_j.to_u64()].x, z_I[z_j.to_u64()].y, z_z1), v(z_O[z_j.to_u64()].x, z_O[z_j.to_u64()].y, z_z1), v(z_O[z_k_3.to_u64()].x, z_O[z_k_3.to_u64()].y, z_z1))
+        mb_quad(mut m, mut out, v(z_I[z_k_3.to_u64()].x, z_I[z_k_3.to_u64()].y, z_z0), v(z_O[z_k_3.to_u64()].x, z_O[z_k_3.to_u64()].y, z_z0), v(z_O[z_j.to_u64()].x, z_O[z_j.to_u64()].y, z_z0), v(z_I[z_j.to_u64()].x, z_I[z_j.to_u64()].y, z_z0))
+    }
+    m.st = finish(0x474C50u32, 7i32, 0.52, 0.0, 0.52)
+    mb_box(mut m, mut out, v(0.0, 0.115, z_zc), v(0.03, 0.0048, 0.022), 0i32)
+    m.st = finish(0x93979Au32, 7i32, 0.5, 0.0, 0.62)
+    mb_cyl(mut m, mut out, v(0.0, 0.1105, (z_zc - 0.036)), v(0.0, 0.1105, (z_zc - 0.02)), 0.0055, 0.0055, 6i32, true)
+}
+
+priv fn f_dsFuelTank_blob6(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_p: V3, z_h: V3, z_yaw: f32) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(z_p), fused), rot_y(z_yaw), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), z_h, 0i32)
+    m.xf = z_X0
+}
+
+priv fn model_dsFuelTank(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    let z_N: i32 = 32i32
+    let z_HX: f32 = 0.246
+    let z_HZ: f32 = 0.346
+    let z_FX: f32 = 0.266
+    let z_FZ: f32 = 0.366
+    let z_FY: f32 = 0.005
+    m.st = finish(0x676C71u32, 7i32, 0.58, 0.0, 0.38)
+    f_dsFuelTank_band1(fused, mut m, mut out, z_HX, z_HZ, -0.112, 0.82, -0.103, 0.93)
+    f_dsFuelTank_band1(fused, mut m, mut out, z_HX, z_HZ, -0.103, 0.93, -0.076, 0.992)
+    f_dsFuelTank_band1(fused, mut m, mut out, z_HX, z_HZ, -0.076, 0.992, -0.037, 1.018)
+    f_dsFuelTank_band1(fused, mut m, mut out, z_HX, z_HZ, -0.037, 1.018, -0.005, 1.0)
+    f_dsFuelTank_cap2(fused, z_HX, z_HZ, mut m, mut out, -0.112, 0.82, false)
+    m.st = finish(0x6F7479u32, 7i32, 0.55, 0.0, 0.42)
+    f_dsFuelTank_band1(fused, mut m, mut out, z_HX, z_HZ, 0.005, 1.0, 0.037, 1.018)
+    f_dsFuelTank_band1(fused, mut m, mut out, z_HX, z_HZ, 0.037, 1.018, 0.076, 0.992)
+    f_dsFuelTank_band1(fused, mut m, mut out, z_HX, z_HZ, 0.076, 0.992, 0.103, 0.93)
+    f_dsFuelTank_band1(fused, mut m, mut out, z_HX, z_HZ, 0.103, 0.93, 0.112, 0.82)
+    f_dsFuelTank_cap2(fused, z_HX, z_HZ, mut m, mut out, 0.112, 0.82, true)
+    m.st = finish(0x53585Cu32, 7i32, 0.62, 0.0, 0.32)
+    let _hi_4: i32 = (32i32)
+    for z_i in 0i32.._hi_4 {
+        let z_t0: f32 = ((6.28318530717959f32 * z_i.to_f32()) / ((32i32)).to_f32())
+        let z_t1: f32 = ((6.28318530717959f32 * ((z_i + 1i32)).to_f32()) / ((32i32)).to_f32())
+        let z_b0: V3 = f_dsFuelTank_P0(fused, z_t0, z_HX, z_HZ, z_FY)
+        let z_b1: V3 = f_dsFuelTank_P0(fused, z_t1, z_HX, z_HZ, z_FY)
+        let z_o0: V3 = f_dsFuelTank_P0(fused, z_t0, z_FX, z_FZ, z_FY)
+        let z_o1: V3 = f_dsFuelTank_P0(fused, z_t1, z_FX, z_FZ, z_FY)
+        let z_b0d: V3 = f_dsFuelTank_P0(fused, z_t0, z_HX, z_HZ, (-(z_FY)))
+        let z_b1d: V3 = f_dsFuelTank_P0(fused, z_t1, z_HX, z_HZ, (-(z_FY)))
+        let z_o0d: V3 = f_dsFuelTank_P0(fused, z_t0, z_FX, z_FZ, (-(z_FY)))
+        let z_o1d: V3 = f_dsFuelTank_P0(fused, z_t1, z_FX, z_FZ, (-(z_FY)))
+        mb_quad(mut m, mut out, z_b0, z_b1, z_o1, z_o0)
+        mb_quad(mut m, mut out, z_b0d, z_o0d, z_o1d, z_b1d)
+        mb_quad(mut m, mut out, z_o0d, z_o0, z_o1, z_o1d)
+    }
+    m.st = finish(0x787D82u32, 7i32, 0.56, 0.0, 0.42)
+    for z_k in 0i32..4i32 {
+        f_dsFuelTank_rib4(fused, mut m, mut out, mad(0.16, z_k.to_f32(), -0.24, fused), 0.11, 0.119, 0.135)
+    }
+    m.st = finish(0x5C6166u32, 7i32, 0.64, 0.0, 0.32)
+    for z_k_2 in 0i32..4i32 {
+        f_dsFuelTank_rib4(fused, mut m, mut out, mad(0.16, z_k_2.to_f32(), -0.24, fused), -0.11, -0.119, 0.135)
+    }
+    f_dsFuelTank_strap5(fused, mut m, mut out, -0.165)
+    f_dsFuelTank_strap5(fused, mut m, mut out, 0.165)
+    m.st = finish(0x7F8488u32, 7i32, 0.5, 0.0, 0.55)
+    let z_fp: [V3; 5] = [v(-0.12, 0.08, -0.296), v(-0.12, 0.086, -0.308), v(-0.12, 0.088, -0.322), v(-0.12, 0.088, -0.338), v(-0.12, 0.088, -0.351)]
+    mb_tube(mut m, mut out, z_fp, 0.022, 8i32)
+    m.st = finish(0x6C7175u32, 7i32, 0.55, 0.0, 0.5)
+    mb_cyl(mut m, mut out, v(-0.12, 0.088, -0.35), v(-0.12, 0.088, -0.357), 0.0265, 0.0265, 10i32, true)
+    m.st = finish(0x1B1D1Fu32, 23i32, 0.62, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.12, 0.088, -0.357), v(-0.12, 0.088, -0.37), 0.031, 0.03, 12i32, true)
+    mb_box(mut m, mut out, v(-0.12, 0.088, -0.3715), v(0.018, 0.006, 0.0028), 0i32)
+    m.st = finish(0x83888Cu32, 7i32, 0.5, 0.0, 0.58)
+    mb_cyl(mut m, mut out, v(0.11, 0.111, 0.0), v(0.11, 0.118, 0.0), 0.048, 0.048, 12i32, true)
+    m.st = finish(0x232629u32, 0i32, 0.6, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.11, 0.1165, 0.0), v(0.11, 0.1195, 0.0), 0.02, 0.02, 8i32, true)
+    m.st = finish(0xA2A6A8u32, 7i32, 0.5, 0.0, 0.65)
+    for z_k_3 in 0i32..6i32 {
+        let z_a: f32 = (((6.28318530717959f32 * z_k_3.to_f32()) / 6.0) + 0.3)
+        mb_box(mut m, mut out, v(mad(0.036, Geometry.cos(z_a), 0.11, fused), 0.118, (0.036 * Geometry.sin(z_a))), v(0.005, 0.002, 0.005), 0i32)
+    }
+    m.st = finish(0x7A7F83u32, 7i32, 0.52, 0.0, 0.55)
+    let z_op: [V3; 4] = [v(0.128, 0.108, 0.03), v(0.165, 0.111, 0.032), v(0.19, 0.111, 0.034), v(0.205, 0.108, 0.035)]
+    mb_tube(mut m, mut out, z_op, 0.008, 7i32)
+    m.st = finish(0x50555Au32, 7i32, 0.55, 0.0, 0.5)
+    mb_cyl(mut m, mut out, v(-0.055, 0.11, 0.005), v(-0.055, 0.1185, 0.005), 0.012, 0.01, 8i32, true)
+    m.st = finish(0x1E2022u32, 23i32, 0.62, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.055, 0.1185, 0.005), v(0.007, 0.0014, 0.007), 0i32)
+    m.st = finish(0x55595Du32, 7i32, 0.55, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(0.135, -0.117, -0.025), v(0.135, -0.108, -0.025), 0.014, 0.014, 6i32, true)
+    m.st = finish(0x4C5155u32, 7i32, 0.6, 0.0, 0.35)
+    for z_k_4 in 0i32..10i32 {
+        let z_t: f32 = ((6.28318530717959f32 * (z_k_4.to_f32() + 0.5)) / 10.0)
+        mb_box(mut m, mut out, f_dsFuelTank_P0(fused, z_t, ((z_HX + z_FX) * 0.5), ((z_HZ + z_FZ) * 0.5), 0.0055), v(0.0045, 0.0022, 0.0045), 0i32)
+    }
+    m.st = finish(0x7C3B1Bu32, 7i32, 0.92, 0.0, 0.12)
+    f_dsFuelTank_blob6(fused, mut m, mut out, z_X0, v(0.247, 0.0058, 0.19), v(0.009, 0.0025, 0.03), draw(mut rng, -0.12, 0.12, fused))
+    f_dsFuelTank_blob6(fused, mut m, mut out, z_X0, v(-0.252, 0.0058, 0.16), v(0.0075, 0.0025, 0.028), draw(mut rng, -0.12, 0.12, fused))
+    f_dsFuelTank_blob6(fused, mut m, mut out, z_X0, v(0.257, 0.0058, -0.1), v(0.0075, 0.0025, 0.032), draw(mut rng, -0.1, 0.1, fused))
+    f_dsFuelTank_blob6(fused, mut m, mut out, z_X0, v(-0.256, 0.0058, 0.09), v(0.0075, 0.0025, 0.028), draw(mut rng, -0.1, 0.1, fused))
+    m.st = finish(0x96552Au32, 14i32, 0.95, 0.0, 0.0)
+    f_dsFuelTank_blob6(fused, mut m, mut out, z_X0, v(-0.055, -0.111, 0.02), v(0.05, 0.0028, 0.026), 0.35)
+    f_dsFuelTank_blob6(fused, mut m, mut out, z_X0, v(0.08, -0.111, 0.02), v(0.035, 0.0028, 0.018), -0.5)
+    f_dsFuelTank_blob6(fused, mut m, mut out, z_X0, v(0.226, -0.094, -0.11), v(0.006, 0.009, 0.028), 0.0)
+    f_dsFuelTank_blob6(fused, mut m, mut out, z_X0, v(0.264, 0.0, 0.06), v(0.005, 0.007, 0.02), 0.0)
+    m.st = finish(0x111214u32, 23i32, 0.56, 0.0, 0.0)
+    f_dsFuelTank_blob6(fused, mut m, mut out, z_X0, v(-0.155, -0.1113, -0.01), v(0.03, 0.004, 0.02), (0.5 + draw(mut rng, -0.1, 0.1, fused)))
+    f_dsFuelTank_blob6(fused, mut m, mut out, z_X0, v(0.02, -0.1113, -0.038), v(0.03, 0.004, 0.018), (-0.3 + draw(mut rng, -0.1, 0.1, fused)))
+    f_dsFuelTank_blob6(fused, mut m, mut out, z_X0, v(0.155, -0.1113, 0.03), v(0.03, 0.004, 0.016), (0.8 + draw(mut rng, -0.1, 0.1, fused)))
+    m.st = finish(0x1B1715u32, 0i32, 0.62, 0.0, 0.0)
+    f_dsFuelTank_blob6(fused, mut m, mut out, z_X0, v(-0.06, -0.1113, 0.12), v(0.024, 0.004, 0.012), (0.2 + draw(mut rng, -0.1, 0.1, fused)))
+    f_dsFuelTank_blob6(fused, mut m, mut out, z_X0, v(0.246, -0.05, 0.105), v(0.006, 0.018, 0.02), (0.1 + draw(mut rng, -0.1, 0.1, fused)))
+    f_dsFuelTank_blob6(fused, mut m, mut out, z_X0, v(-0.246, -0.045, -0.1), v(0.006, 0.015, 0.022), (-0.15 + draw(mut rng, -0.1, 0.1, fused)))
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsFuelTank")
+pub fn grid_placed_dsFuelTank(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsFuelTank(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

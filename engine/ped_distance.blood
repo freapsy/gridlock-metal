@@ -1,0 +1,173 @@
+namespace gridlock
+
+priv const DETAIL_JOG: i32 = 16
+priv const DETAIL_TOUR: i32 = 64
+priv const DETAIL_RUN: i32 = 128
+
+@repr(C) pub struct PedNearPlan {
+    first: i32 = -1, second: i32 = -1
+    body: i32 = -1, partner: i32 = -1
+}
+
+// The figure table uses -2 for an empty row, -1 for a leader or a single
+// pedestrian, and a nonnegative leader index for a companion.
+@export("grid_ped_near_plan")
+pub fn ped_near_plan(request: i32, parents: [i32], occupied: [bool]) -> PedNearPlan {
+    if request < 0 || request.to_u64() >= parents.len() { return PedNearPlan {} }
+    let slot = request
+    for step in 0u64..parents.len() {
+        let next = parents[slot.to_u64()]
+        if next == -2 { return PedNearPlan {} }
+        if next < 0 || next.to_u64() >= parents.len() || parents[next.to_u64()] == -2 { break }
+        slot = next
+        if slot == request || step + 1 == parents.len() { return PedNearPlan {} }
+    }
+    let plan = PedNearPlan { first: slot }
+    for k in 0u64..occupied.len() {
+        let i = occupied.len() - 1 - k
+        if occupied[i] { continue }
+        if plan.body < 0 { plan.body = i.to_i32() }
+        else { plan.partner = i.to_i32(); break }
+    }
+    if plan.partner >= 0 {
+        for k in 0u64..parents.len() {
+            if parents[k] == slot { plan.second = k.to_i32() }
+        }
+        if plan.second < 0 { plan.partner = -1 }
+    }
+    plan
+}
+
+@derive(Copy) @repr(C) pub struct PedLanding {
+    point: DynamicsVec, direction: DynamicsVec
+    along: f32, lateral: f32, speed: f32, scale: f32, kit: i32
+}
+@repr(C) pub struct PedEmbodiment {
+    velocity: DynamicsVec, pet: DynamicsVec, origin: DynamicsVec
+    angle: f32, phase: f32, lateral: f32, guts: f32, stop: f32, dread: f32, fuss: f32
+    kit: i32, jogging: bool, tourist: bool, jay: bool
+}
+
+priv fn figure_phase(f: PedLanding) -> f32 {
+    if (f.kit & (DETAIL_RUN | DETAIL_JOG)) == 0 { return f.along * 4.75 / f.scale }
+    let pace = if (f.kit & DETAIL_RUN) != 0 { 4.5f32 } else { 3.1f32 }
+    f.along * TAU / ped_stride_length(pace)
+}
+
+// Only successful world probes enter this batch. The first body isn't in
+// the spatial query yet, so the second probe must also clear the first.
+@export("grid_ped_embody")
+pub fn ped_embody(mut r: Rng, spots: [PedLanding], mut out: [PedEmbodiment]) -> i32 needs { Math } {
+    assert spots.len() <= 2 && out.len() >= spots.len()
+    let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    for i in 0u64..spots.len() {
+        let f = spots[i]
+        if i > 0 && contact_length(dyn_sub(spots[0].point, f.point)) < 0.45 { return 1 }
+        let dog = (f.kit & 2) != 0
+        let running = (f.kit & DETAIL_RUN) != 0
+        let guts = rng_f(mut r)
+        let jay = rng_chance(mut r, 0.42)
+        let stop = rng_range(mut r, 2.0, 30.0)
+        out[i] = PedEmbodiment {
+            velocity: dyn_mul(f.direction, f.speed),
+            pet: if dog { dyn_add(f.point, dyn_mul(f.direction, 0.8)) } else { zero },
+            origin: if running { dyn_sub(f.point, dyn_mul(f.direction, 9.0)) } else { zero },
+            angle: Math.atan2(f.direction.z, f.direction.x), phase: figure_phase(f),
+            lateral: if i == 0 { f.lateral } else { f.lateral - spots[0].lateral },
+            guts: guts, stop: stop, dread: if running { 0.05 } else { 0.0 },
+            fuss: if running { 5.0 } else { 0.0 }, kit: f.kit & 15,
+            jogging: (f.kit & DETAIL_JOG) != 0, tourist: (f.kit & DETAIL_TOUR) != 0, jay: jay
+        }
+    }
+    spots.len().to_i32()
+}
+
+@derive(Copy) @repr(C) pub struct PedDeparture {
+    path: PedPath, point: DynamicsVec
+    dread: f32, stun: f32, limp: f32, wanted: f32, health: f32, cheer: f32
+    index: i32, link: i32, rag: i32, post: i32, car: i32, kit: i32
+    walking: bool, lead: bool, puppet: bool, vendor: bool, jogging: bool, tourist: bool
+}
+@derive(Copy) @repr(C) pub struct PedFarSlot {
+    person: i32 = -1, figure: i32 = -1, kit: i32 = 0, along: f32 = 0.0, lateral: f32 = 0.0
+}
+@repr(C) pub struct PedFarPlan {
+    first: PedFarSlot = PedFarSlot {}, second: PedFarSlot = PedFarSlot {}
+}
+
+priv fn may_depart(n: PedDeparture) -> bool {
+    n.walking && n.link >= 0 && n.rag < 0 && n.dread <= 0.0 && n.stun <= 0.0 &&
+    n.limp <= 0.0 && !n.puppet && !n.vendor && n.post < 0 && n.car < 0 &&
+    n.wanted != 0.0 && n.health >= 0.7 && n.cheer <= 0.1
+}
+
+priv fn distant_slot(n: PedDeparture, slot: i32, lane: PedPath) -> PedFarSlot {
+    let relative = dyn_sub(n.point, lane.origin)
+    let along = clamp(dyn_dot(relative, lane.direction), 0.0, lane.length)
+    let lat = clamp(dyn_dot(relative, ped_side(lane.direction)), lane.low - 1.0, lane.high + 1.0)
+    let kit = n.kit
+    if n.jogging { kit |= DETAIL_JOG }
+    if n.tourist { kit |= DETAIL_TOUR }
+    PedFarSlot { person: n.index, figure: slot, kit: kit, along: along, lateral: lat }
+}
+
+// Check the requested walker before following the partner pointer. A
+// companion pulled along by a leader needs only to be walking and upright.
+// Both are projected onto the leader's path, even if they just turned.
+@export("grid_ped_far_plan")
+pub fn ped_far_plan(group: [PedDeparture], occupied: [bool]) -> PedFarPlan {
+    if group.len() == 0 || group.len() > 2 || !may_depart(group[0]) { return PedFarPlan {} }
+    let paired = group.len() == 2
+    let leader = if paired && !group[0].lead { 1u64 } else { 0u64 }
+    let other = 1u64 - leader
+    let n = group[leader]
+    if leader == 1 && (!n.lead || !may_depart(n)) { return PedFarPlan {} }
+    if paired && (!group[other].walking || group[other].rag >= 0) { return PedFarPlan {} }
+    let a = -1i32
+    let b = -1i32
+    for i in 0u64..occupied.len() {
+        if occupied[i] { continue }
+        if a < 0 { a = i.to_i32() }
+        else { b = i.to_i32(); break }
+    }
+    if a < 0 { return PedFarPlan {} }
+    let plan = PedFarPlan { first: distant_slot(n, a, n.path) }
+    // A single vacancy still releases both detailed bodies.
+    if paired { plan.second = distant_slot(group[other], b, n.path) }
+    plan
+}
+
+@repr(C) pub struct PedRoomCandidate {
+    point: DynamicsVec, active: bool, walking: bool, seen: bool
+}
+
+@export("grid_ped_room")
+pub fn ped_room(player: DynamicsVec, radius: f32, crowd: [PedRoomCandidate]) -> i32 needs { Math } {
+    let best = -1i32
+    let limit = radius - 12.0
+    for i in 0u64..crowd.len() {
+        let n = crowd[i]
+        if !n.active { return -1 }
+        if !n.walking { continue }
+        let score = contact_length(dyn_sub(n.point, player)) + (if n.seen { 0.0f32 } else { 20.0f32 })
+        if score > limit {
+            best = i.to_i32()
+            limit = score
+        }
+    }
+    best
+}
+
+test "ped distance promotes a pair from the follower in reverse slot order" {
+    let parents = [-2i32, 3, -1, -1]
+    let used = [false, true, false]
+    let plan = ped_near_plan(1, parents, used)
+    assert plan.first == 3 && plan.second == 1 && plan.body == 2 && plan.partner == 0
+}
+
+test "ped distance ignores a lost parent and stops at one slot" {
+    let parents = [-2i32, 0, 1]
+    let used = [true, false]
+    let plan = ped_near_plan(1, parents, used)
+    assert plan.first == 1 && plan.body == 1 && plan.partner == -1
+}

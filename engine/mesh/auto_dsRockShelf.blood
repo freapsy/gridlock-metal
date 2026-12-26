@@ -1,0 +1,611 @@
+namespace mesh
+
+@derive(Copy) struct DsrsNotches {
+    fx0: f32
+    fx1: f32
+    fx2: f32
+    fw0: f32
+    fw1: f32
+    fw2: f32
+}
+
+@derive(Copy) struct DsrsStratum {
+    cx: f32
+    cz: f32
+    hx: f32
+    hz: f32
+    y_bot: f32
+    y_top: f32
+    dip_x: f32
+    dip_z: f32
+    bevel_w: f32
+    bevel_h: f32
+    foot_inset: f32
+    mid_offset: f32
+    notch_amp: f32
+    corner_round: f32
+    bump_amp: f32
+    bend: f32
+    skew: f32
+    col_t: f32
+    rough: f32
+    nx: i32
+    nz: i32
+    side_rings: i32
+    flat_bottom: bool
+    bottom_cap: bool
+    world_clamp: bool
+    end_taper: bool
+}
+
+@derive(Copy) struct DsrsPhase {
+    ph1: f32
+    ph2: f32
+    ph3: f32
+    f_depth: f32
+    b_depth: f32
+}
+
+@derive(Copy) struct DsrsSample {
+    top: V3
+    bot_y: f32
+}
+
+@derive(Copy) struct DsrsCoord {
+    ix: i32
+    iz: i32
+}
+
+@derive(Copy) struct DsrsChipCol {
+    b: V3
+    m: V3
+    t: V3
+}
+
+priv fn dsRockShelf_dsrs_clamp(val: f32, lo: f32, hi: f32) -> f32 {
+    if !(val >= lo) { lo } else if val > hi { hi } else { val }
+}
+
+priv fn dsRockShelf_dsrs_lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn dsRockShelf_dsrs_rock_finish(col_t: f32, rough: f32) -> Finish {
+    let t = dsRockShelf_dsrs_clamp(col_t, 0.0, 1.0)
+    let r = dsRockShelf_dsrs_lerp(117.0, 154.0, t).to_i32().to_f32() / 255.0
+    let g = dsRockShelf_dsrs_lerp(98.0, 132.0, t).to_i32().to_f32() / 255.0
+    let b = dsRockShelf_dsrs_lerp(76.0, 104.0, t).to_i32().to_f32() / 255.0
+    finish_rgb(v(r, g, b), 26, rough, 0.0, 0.0)
+}
+
+priv fn dsRockShelf_dsrs_clamp_world(p: V3) -> V3 {
+    v(dsRockShelf_dsrs_clamp(p.x, -1.60, 1.60), dsRockShelf_dsrs_clamp(p.y, -0.20, 0.70), dsRockShelf_dsrs_clamp(p.z, -0.70, 0.70))
+}
+
+priv fn dsRockShelf_dsrs_rot_x(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, t), z: v(0.0, -t, c), p: zero() }
+}
+
+priv fn dsRockShelf_dsrs_notch_cut(x: f32, fx: f32, fw: f32, f_depth: f32, notch_amp: f32) -> f32 {
+    let d = absolute(x - fx)
+    if d < fw {
+        let n = 1.0 - d / fw
+        n * n * f_depth * (0.75 + 0.25 * notch_amp)
+    } else {
+        0.0
+    }
+}
+
+priv fn dsRockShelf_dsrs_sample(st: DsrsStratum, notches: DsrsNotches, ph: DsrsPhase, ix: i32, iz: i32) -> DsrsSample needs { Geometry } {
+    let u = -1.0 + 2.0 * ix.to_f32() / st.nx.to_f32()
+    let vc = -1.0 + 2.0 * iz.to_f32() / st.nz.to_f32()
+    let u2 = u * u
+    let u4 = u2 * u2
+    let v2 = vc * vc
+
+    let x = st.cx + u * st.hx * (1.0 - 0.12 * v2)
+    let z = st.cz + vc * st.hz * (1.0 - st.corner_round * u4) + st.bend * (1.0 - u2) + st.skew * u
+
+    if vc > 0.25 {
+        let fw_t = (vc - 0.25) / 0.75
+        let w_front = Geometry.sin(u * 4.3 + ph.ph1) * 0.032 * st.notch_amp + Geometry.sin(u * 11.2 + ph.ph2) * 0.016 * st.notch_amp
+        w_front -= dsRockShelf_dsrs_notch_cut(x, notches.fx0, notches.fw0, ph.f_depth, st.notch_amp)
+        w_front -= dsRockShelf_dsrs_notch_cut(x, notches.fx1, notches.fw1, ph.f_depth, st.notch_amp)
+        w_front -= dsRockShelf_dsrs_notch_cut(x, notches.fx2, notches.fw2, ph.f_depth, st.notch_amp)
+        z += w_front * fw_t
+    } else if vc < -0.25 {
+        let bw_t = (-0.25 - vc) / 0.75
+        let w_back = Geometry.sin(u * 3.7 + ph.ph3) * 0.028 * st.notch_amp + Geometry.cos(u * 8.1 + ph.ph1) * ph.b_depth * 0.45
+        z -= w_back * bw_t
+    }
+
+    if u2 > 0.65 {
+        let ew = (u2 - 0.65) / 0.35
+        x += Geometry.sin(vc * 3.1 + ph.ph2) * 0.022 * st.notch_amp * ew
+    }
+
+    let lx = x - st.cx
+    let lz = z - st.cz
+    let bump = Geometry.sin(x * 3.8 + ph.ph1) * Geometry.cos(z * 5.2 + ph.ph2) * st.bump_amp + Geometry.sin(x * 8.5 - z * 7.3 + ph.ph3) * st.bump_amp * 0.38
+    if vc > 0.75 { bump -= 0.008 }
+
+    let y_top = st.y_top + lx * st.dip_x + lz * st.dip_z + bump
+    if st.end_taper { y_top -= 0.095 * u4 }
+
+    let y_bot = if st.flat_bottom {
+        st.y_bot
+    } else {
+        st.y_bot + lx * st.dip_x * 0.85 + lz * st.dip_z * 0.85
+    }
+    if y_top < y_bot + 0.032 { y_top = y_bot + 0.032 }
+
+    let p = v(x, y_top, z)
+    if st.world_clamp {
+        p = dsRockShelf_dsrs_clamp_world(p)
+        y_bot = dsRockShelf_dsrs_clamp(y_bot, -0.20, p.y - 0.028)
+    }
+    DsrsSample { top: p, bot_y: y_bot }
+}
+
+priv fn dsRockShelf_dsrs_perim_coord(nx: i32, nz: i32, i: i32) -> DsrsCoord {
+    if i <= nx {
+        DsrsCoord { ix: i, iz: nz }
+    } else if i <= nx + nz {
+        DsrsCoord { ix: nx, iz: nz - (i - nx) }
+    } else if i <= 2 * nx + nz {
+        DsrsCoord { ix: 2 * nx + nz - i, iz: 0 }
+    } else {
+        DsrsCoord { ix: 0, iz: i - (2 * nx + nz) }
+    }
+}
+
+priv fn dsRockShelf_dsrs_perim_index(nx: i32, nz: i32, ix: i32, iz: i32) -> i32 {
+    if iz == nz {
+        ix
+    } else if ix == nx {
+        nx + (nz - iz)
+    } else if iz == 0 {
+        2 * nx + nz - ix
+    } else if ix == 0 {
+        2 * nx + nz + iz
+    } else {
+        -1
+    }
+}
+
+priv fn dsRockShelf_dsrs_ring_pt(st: DsrsStratum, notches: DsrsNotches, ph: DsrsPhase, i: i32, k: i32) -> V3 needs { Geometry } {
+    let n_perim = 2 * (st.nx + st.nz)
+    let c = dsRockShelf_dsrs_perim_coord(st.nx, st.nz, i)
+    let s = dsRockShelf_dsrs_sample(st, notches, ph, c.ix, c.iz)
+    if k == st.side_rings { return s.top }
+
+    let c_prev = dsRockShelf_dsrs_perim_coord(st.nx, st.nz, (i + n_perim - 1) % n_perim)
+    let c_next = dsRockShelf_dsrs_perim_coord(st.nx, st.nz, (i + 1) % n_perim)
+    let a = dsRockShelf_dsrs_sample(st, notches, ph, c_prev.ix, c_prev.iz).top
+    let b = dsRockShelf_dsrs_sample(st, notches, ph, c_next.ix, c_next.iz).top
+    let dx = b.x - a.x
+    let dz = b.z - a.z
+    let len_xz = Geometry.sqrt(dx * dx + dz * dz)
+    let nmx = if len_xz > 0.00001 { -dz / len_xz } else { 0.0 }
+    let nmz = if len_xz > 0.00001 { dx / len_xz } else { 1.0 }
+
+    let tp = s.top
+    let by = s.bot_y
+    let h = larger(0.028, tp.y - by)
+    let jit = Geometry.sin(i.to_f32() * 2.13 + ph.ph2) * 0.012 * st.notch_amp
+    let jit2 = Geometry.cos(i.to_f32() * 3.47 + ph.ph1) * 0.010 * st.notch_amp
+
+    let off = 0.0f32
+    let y = by
+    if st.side_rings == 3 {
+        if k == 2 {
+            off = st.bevel_w + jit * 0.5
+            y = tp.y - smaller(st.bevel_h, h * 0.28)
+        } else if k == 1 {
+            off = st.bevel_w + st.mid_offset + jit2
+            y = by + h * 0.44
+        } else {
+            off = st.foot_inset + jit * 0.7
+            y = by
+        }
+    } else {
+        if k == 1 {
+            off = st.bevel_w + st.mid_offset * 0.6 + jit * 0.6
+            y = tp.y - smaller(st.bevel_h, h * 0.34)
+        } else {
+            off = st.foot_inset + jit2 * 0.6
+            y = by
+        }
+    }
+
+    let p = v(tp.x + nmx * off, y, tp.z + nmz * off)
+    if st.world_clamp { dsRockShelf_dsrs_clamp_world(p) } else { p }
+}
+
+priv fn dsRockShelf_dsrs_bot_pt(st: DsrsStratum, notches: DsrsNotches, ph: DsrsPhase, ix: i32, iz: i32) -> V3 needs { Geometry } {
+    let pi = dsRockShelf_dsrs_perim_index(st.nx, st.nz, ix, iz)
+    if pi >= 0 {
+        dsRockShelf_dsrs_ring_pt(st, notches, ph, pi, 0)
+    } else {
+        let s = dsRockShelf_dsrs_sample(st, notches, ph, ix, iz)
+        v(s.top.x, s.bot_y, s.top.z)
+    }
+}
+
+priv fn dsRockShelf_dsrs_add_stratum(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, fused: bool,
+                         notches: DsrsNotches, st: DsrsStratum) needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    m.st = dsRockShelf_dsrs_rock_finish(st.col_t, dsRockShelf_dsrs_clamp(st.rough, 0.80, 0.97))
+
+    let ph1 = draw(mut r, 0.0, tau, fused)
+    let ph2 = draw(mut r, 0.0, tau, fused)
+    let ph3 = draw(mut r, 0.0, tau, fused)
+    let f_depth = draw(mut r, 0.04, 0.09, fused) * st.notch_amp
+    let b_depth = draw(mut r, 0.02, 0.05, fused) * st.notch_amp
+    let ph = DsrsPhase { ph1, ph2, ph3, f_depth, b_depth }
+
+    // Top surface (CCW seen from +Y)
+    for iz in 0i32..st.nz {
+        for ix in 0i32..st.nx {
+            let p00 = dsRockShelf_dsrs_sample(st, notches, ph, ix, iz).top
+            let p10 = dsRockShelf_dsrs_sample(st, notches, ph, ix + 1, iz).top
+            let p01 = dsRockShelf_dsrs_sample(st, notches, ph, ix, iz + 1).top
+            let p11 = dsRockShelf_dsrs_sample(st, notches, ph, ix + 1, iz + 1).top
+            mb_quad(mut m, mut out, p00, p01, p11, p10)
+        }
+    }
+
+    // Perimeter side bands
+    let n_perim = 2 * (st.nx + st.nz)
+    for k in 0i32..st.side_rings {
+        for i in 0i32..n_perim {
+            let j = (i + 1) % n_perim
+            let q00 = dsRockShelf_dsrs_ring_pt(st, notches, ph, i, k)
+            let q10 = dsRockShelf_dsrs_ring_pt(st, notches, ph, j, k)
+            let q11 = dsRockShelf_dsrs_ring_pt(st, notches, ph, j, k + 1)
+            let q01 = dsRockShelf_dsrs_ring_pt(st, notches, ph, i, k + 1)
+            mb_quad(mut m, mut out, q00, q10, q11, q01)
+        }
+    }
+
+    // Optional bottom cap
+    if st.bottom_cap {
+        for iz in 0i32..st.nz {
+            for ix in 0i32..st.nx {
+                let b00 = dsRockShelf_dsrs_bot_pt(st, notches, ph, ix, iz)
+                let b10 = dsRockShelf_dsrs_bot_pt(st, notches, ph, ix + 1, iz)
+                let b01 = dsRockShelf_dsrs_bot_pt(st, notches, ph, ix, iz + 1)
+                let b11 = dsRockShelf_dsrs_bot_pt(st, notches, ph, ix + 1, iz + 1)
+                mb_quad(mut m, mut out, b00, b10, b11, b01)
+            }
+        }
+    }
+}
+
+priv fn dsRockShelf_dsrs_chip_col(mut r: gridlock.Rng, fused: bool, idx: i32, rx: f32, rz: f32, h: f32) -> DsrsChipCol needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let a = idx.to_f32() * (tau / 8.0) + draw(mut r, -0.18, 0.18, fused)
+    let s = draw(mut r, 0.74, 1.0, fused)
+    let bx = Geometry.sin(a) * rx * s
+    let bz = Geometry.cos(a) * rz * s
+    let y_top = h * draw(mut r, 0.36, 0.52, fused)
+    let y_bot = -h * draw(mut r, 0.42, 0.54, fused)
+    let m_sc = draw(mut r, 0.95, 1.06, fused)
+    let t_sc = draw(mut r, 0.72, 0.88, fused)
+    let b_sc = draw(mut r, 0.78, 0.92, fused)
+    let y_mid = h * draw(mut r, -0.08, 0.12, fused)
+    DsrsChipCol {
+        b: v(bx * b_sc, y_bot, bz * b_sc)
+        m: v(bx * m_sc, y_mid, bz * m_sc)
+        t: v(bx * t_sc, y_top, bz * t_sc)
+    }
+}
+
+priv fn dsRockShelf_dsrs_add_chip(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, fused: bool, x0: Transform,
+                      pos_in: V3, rx: f32, rz: f32, h: f32, yaw: f32, pitch: f32, roll: f32, col_t: f32) needs { Geometry } {
+    let r_max = Geometry.sqrt(rx * rx + rz * rz + h * h * 0.25)
+    let pos = v(
+        dsRockShelf_dsrs_clamp(pos_in.x, -1.58 + r_max, 1.58 - r_max),
+        dsRockShelf_dsrs_clamp(pos_in.y, -0.18 + r_max, 0.68 - r_max),
+        dsRockShelf_dsrs_clamp(pos_in.z, -0.68 + r_max, 0.68 - r_max)
+    )
+
+    m.st = dsRockShelf_dsrs_rock_finish(col_t, draw(mut r, 0.84, 0.96, fused))
+    let xf1 = compose(x0, trans(pos), fused)
+    let xf2 = compose(xf1, rot_y(yaw), fused)
+    let xf3 = compose(xf2, dsRockShelf_dsrs_rot_x(pitch), fused)
+    m.xf = compose(xf3, rot_z(roll), fused)
+
+    let c0 = dsRockShelf_dsrs_chip_col(mut r, fused, 0, rx, rz, h)
+    let c1 = dsRockShelf_dsrs_chip_col(mut r, fused, 1, rx, rz, h)
+    let c2 = dsRockShelf_dsrs_chip_col(mut r, fused, 2, rx, rz, h)
+    let c3 = dsRockShelf_dsrs_chip_col(mut r, fused, 3, rx, rz, h)
+    let c4 = dsRockShelf_dsrs_chip_col(mut r, fused, 4, rx, rz, h)
+    let c5 = dsRockShelf_dsrs_chip_col(mut r, fused, 5, rx, rz, h)
+    let c6 = dsRockShelf_dsrs_chip_col(mut r, fused, 6, rx, rz, h)
+    let c7 = dsRockShelf_dsrs_chip_col(mut r, fused, 7, rx, rz, h)
+    let cols = [c0, c1, c2, c3, c4, c5, c6, c7]
+
+    for i in 0u64..8u64 {
+        let j = (i + 1u64) % 8u64
+        mb_quad(mut m, mut out, cols[i].b, cols[j].b, cols[j].m, cols[i].m)
+    }
+    for i in 0u64..8u64 {
+        let j = (i + 1u64) % 8u64
+        mb_quad(mut m, mut out, cols[i].m, cols[j].m, cols[j].t, cols[i].t)
+    }
+
+    mb_quad(mut m, mut out, c0.t, c1.t, c2.t, c3.t)
+    mb_quad(mut m, mut out, c0.t, c3.t, c4.t, c5.t)
+    mb_quad(mut m, mut out, c0.t, c5.t, c6.t, c7.t)
+    mb_quad(mut m, mut out, c0.b, c3.b, c2.b, c1.b)
+    mb_quad(mut m, mut out, c0.b, c5.b, c4.b, c3.b)
+    mb_quad(mut m, mut out, c0.b, c7.b, c6.b, c5.b)
+
+    m.xf = x0
+}
+
+priv fn dsRockShelf_dsrs_notch_x(notches: DsrsNotches, i: i32) -> f32 {
+    if i == 0 { notches.fx0 } else if i == 1 { notches.fx1 } else { notches.fx2 }
+}
+
+priv fn model_dsRockShelf(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, seed: i32) needs { Geometry, Extra } {
+    let tau: f32 = 6.28318530717959
+    let x0 = m.xf
+    let r = gridlock.rng_seed(seed.to_u32())
+
+    let shelf_bend = draw(mut r, -0.07, 0.07, fused)
+    let shelf_skew = draw(mut r, -0.05, 0.05, fused)
+    let fx0 = draw(mut r, -0.92, -0.50, fused)
+    let fx1 = draw(mut r, -0.18, 0.22, fused)
+    let fx2 = draw(mut r, 0.48, 0.96, fused)
+    let fw0 = draw(mut r, 0.11, 0.17, fused)
+    let fw1 = draw(mut r, 0.10, 0.16, fused)
+    let fw2 = draw(mut r, 0.11, 0.17, fused)
+    let notches = DsrsNotches { fx0, fx1, fx2, fw0, fw1, fw2 }
+
+    // Main stratified sandstone shelf (anchored 0.20 m below Y=0)
+    let dip_x = draw(mut r, -0.025, 0.025, fused)
+    dsRockShelf_dsrs_add_stratum(mut m, mut out, mut r, fused, notches, DsrsStratum {
+        cx: 0.00, cz: -0.11, hx: 1.55, hz: 0.55, y_bot: -0.20, y_top: 0.10,
+        dip_x, dip_z: 0.14, bevel_w: 0.032, bevel_h: 0.038, foot_inset: 0.025, mid_offset: 0.015,
+        notch_amp: 1.0, corner_round: 0.38, bump_amp: 0.020, bend: shelf_bend, skew: shelf_skew,
+        col_t: 0.20, rough: 0.94, nx: 16, nz: 5, side_rings: 2,
+        flat_bottom: true, bottom_cap: false, world_clamp: true, end_taper: true
+    })
+    dsRockShelf_dsrs_add_stratum(mut m, mut out, mut r, fused, notches, DsrsStratum {
+        cx: -0.02, cz: -0.11, hx: 1.41, hz: 0.47, y_bot: -0.02, y_top: 0.19,
+        dip_x, dip_z: 0.15, bevel_w: 0.020, bevel_h: 0.025, foot_inset: -0.018, mid_offset: -0.010,
+        notch_amp: 0.9, corner_round: 0.36, bump_amp: 0.014, bend: shelf_bend, skew: shelf_skew,
+        col_t: 0.07, rough: 0.96, nx: 14, nz: 4, side_rings: 2,
+        flat_bottom: false, bottom_cap: false, world_clamp: true, end_taper: true
+    })
+    dsRockShelf_dsrs_add_stratum(mut m, mut out, mut r, fused, notches, DsrsStratum {
+        cx: 0.02, cz: -0.08, hx: 1.34, hz: 0.49, y_bot: 0.08, y_top: 0.31,
+        dip_x, dip_z: 0.16, bevel_w: 0.034, bevel_h: 0.030, foot_inset: -0.015, mid_offset: 0.018,
+        notch_amp: 1.25, corner_round: 0.33, bump_amp: 0.020, bend: shelf_bend, skew: shelf_skew,
+        col_t: 0.64, rough: 0.87, nx: 15, nz: 5, side_rings: 3,
+        flat_bottom: false, bottom_cap: false, world_clamp: true, end_taper: true
+    })
+    dsRockShelf_dsrs_add_stratum(mut m, mut out, mut r, fused, notches, DsrsStratum {
+        cx: -0.05, cz: -0.10, hx: 1.12, hz: 0.40, y_bot: 0.18, y_top: 0.39,
+        dip_x, dip_z: 0.16, bevel_w: 0.018, bevel_h: 0.022, foot_inset: -0.020, mid_offset: -0.010,
+        notch_amp: 0.95, corner_round: 0.34, bump_amp: 0.012, bend: shelf_bend * 0.9, skew: shelf_skew,
+        col_t: 0.11, rough: 0.95, nx: 12, nz: 4, side_rings: 2,
+        flat_bottom: false, bottom_cap: false, world_clamp: true, end_taper: false
+    })
+
+    // Upper split shelf (orthogonal vertical joint crack around x = 0.19)
+    dsRockShelf_dsrs_add_stratum(mut m, mut out, mut r, fused, notches, DsrsStratum {
+        cx: -0.43, cz: -0.06, hx: 0.60, hz: 0.40, y_bot: 0.27, y_top: 0.49,
+        dip_x: dip_x + 0.012, dip_z: 0.17, bevel_w: 0.030, bevel_h: 0.028, foot_inset: -0.010, mid_offset: 0.016,
+        notch_amp: 1.15, corner_round: 0.28, bump_amp: 0.018, bend: shelf_bend * 0.5, skew: shelf_skew * 0.5,
+        col_t: 0.78, rough: 0.85, nx: 10, nz: 4, side_rings: 3,
+        flat_bottom: false, bottom_cap: false, world_clamp: true, end_taper: false
+    })
+    dsRockShelf_dsrs_add_stratum(mut m, mut out, mut r, fused, notches, DsrsStratum {
+        cx: 0.59, cz: -0.06, hx: 0.38, hz: 0.38, y_bot: 0.27, y_top: 0.46,
+        dip_x: dip_x - 0.018, dip_z: 0.16, bevel_w: 0.028, bevel_h: 0.026, foot_inset: -0.012, mid_offset: 0.014,
+        notch_amp: 1.10, corner_round: 0.30, bump_amp: 0.017, bend: shelf_bend * 0.4, skew: shelf_skew * 0.4,
+        col_t: 0.68, rough: 0.88, nx: 9, nz: 4, side_rings: 3,
+        flat_bottom: false, bottom_cap: false, world_clamp: true, end_taper: false
+    })
+
+    // Thin dark bedding seam under the main crown cap
+    dsRockShelf_dsrs_add_stratum(mut m, mut out, mut r, fused, notches, DsrsStratum {
+        cx: -0.34, cz: -0.07, hx: 0.44, hz: 0.32, y_bot: 0.41, y_top: 0.55,
+        dip_x, dip_z: 0.15, bevel_w: 0.016, bevel_h: 0.018, foot_inset: -0.018, mid_offset: -0.008,
+        notch_amp: 0.85, corner_round: 0.30, bump_amp: 0.010, bend: shelf_bend * 0.3, skew: 0.0,
+        col_t: 0.12, rough: 0.95, nx: 9, nz: 3, side_rings: 2,
+        flat_bottom: false, bottom_cap: false, world_clamp: true, end_taper: false
+    })
+
+    // Crown cap slab (reaches ~0.69 m above sand) & east shoulder cap
+    dsRockShelf_dsrs_add_stratum(mut m, mut out, mut r, fused, notches, DsrsStratum {
+        cx: -0.35, cz: -0.05, hx: 0.40, hz: 0.33, y_bot: 0.48, y_top: 0.635,
+        dip_x: dip_x + 0.010, dip_z: 0.16, bevel_w: 0.026, bevel_h: 0.024, foot_inset: -0.006, mid_offset: 0.012,
+        notch_amp: 1.05, corner_round: 0.30, bump_amp: 0.015, bend: shelf_bend * 0.3, skew: 0.0,
+        col_t: 0.92, rough: 0.83, nx: 10, nz: 4, side_rings: 3,
+        flat_bottom: false, bottom_cap: false, world_clamp: true, end_taper: false
+    })
+    dsRockShelf_dsrs_add_stratum(mut m, mut out, mut r, fused, notches, DsrsStratum {
+        cx: 0.57, cz: -0.06, hx: 0.29, hz: 0.29, y_bot: 0.39, y_top: 0.54,
+        dip_x: dip_x - 0.012, dip_z: 0.16, bevel_w: 0.022, bevel_h: 0.022, foot_inset: -0.008, mid_offset: 0.010,
+        notch_amp: 0.95, corner_round: 0.32, bump_amp: 0.014, bend: shelf_bend * 0.2, skew: 0.0,
+        col_t: 0.84, rough: 0.84, nx: 7, nz: 3, side_rings: 3,
+        flat_bottom: false, bottom_cap: false, world_clamp: true, end_taper: false
+    })
+
+    // Low outer flanking sandstone wings emerging from the sand
+    dsRockShelf_dsrs_add_stratum(mut m, mut out, mut r, fused, notches, DsrsStratum {
+        cx: -1.21, cz: -0.12, hx: 0.32, hz: 0.35, y_bot: -0.19, y_top: 0.22,
+        dip_x: 0.07, dip_z: 0.14, bevel_w: 0.024, bevel_h: 0.026, foot_inset: 0.015, mid_offset: 0.010,
+        notch_amp: 0.9, corner_round: 0.38, bump_amp: 0.016, bend: shelf_bend * 0.3, skew: 0.0,
+        col_t: 0.49, rough: 0.90, nx: 7, nz: 3, side_rings: 2,
+        flat_bottom: true, bottom_cap: false, world_clamp: true, end_taper: true
+    })
+    dsRockShelf_dsrs_add_stratum(mut m, mut out, mut r, fused, notches, DsrsStratum {
+        cx: 1.26, cz: -0.10, hx: 0.29, hz: 0.31, y_bot: -0.19, y_top: 0.20,
+        dip_x: -0.08, dip_z: 0.13, bevel_w: 0.022, bevel_h: 0.024, foot_inset: 0.015, mid_offset: 0.008,
+        notch_amp: 0.85, corner_round: 0.40, bump_amp: 0.015, bend: shelf_bend * 0.3, skew: 0.0,
+        col_t: 0.43, rough: 0.91, nx: 7, nz: 3, side_rings: 2,
+        flat_bottom: true, bottom_cap: false, world_clamp: true, end_taper: true
+    })
+
+    // Back-slope secondary rock ribs for 360-degree silhouette detail
+    dsRockShelf_dsrs_add_stratum(mut m, mut out, mut r, fused, notches, DsrsStratum {
+        cx: -0.55, cz: -0.45, hx: 0.38, hz: 0.18, y_bot: -0.18, y_top: 0.16,
+        dip_x: 0.03, dip_z: 0.14, bevel_w: 0.020, bevel_h: 0.020, foot_inset: 0.012, mid_offset: 0.008,
+        notch_amp: 0.8, corner_round: 0.40, bump_amp: 0.012, bend: 0.0, skew: 0.0,
+        col_t: 0.34, rough: 0.92, nx: 6, nz: 2, side_rings: 2,
+        flat_bottom: true, bottom_cap: false, world_clamp: true, end_taper: true
+    })
+    dsRockShelf_dsrs_add_stratum(mut m, mut out, mut r, fused, notches, DsrsStratum {
+        cx: 0.48, cz: -0.44, hx: 0.32, hz: 0.17, y_bot: -0.18, y_top: 0.15,
+        dip_x: -0.03, dip_z: 0.14, bevel_w: 0.018, bevel_h: 0.020, foot_inset: 0.012, mid_offset: 0.008,
+        notch_amp: 0.8, corner_round: 0.40, bump_amp: 0.012, bend: 0.0, skew: 0.0,
+        col_t: 0.30, rough: 0.93, nx: 6, nz: 2, side_rings: 2,
+        flat_bottom: true, bottom_cap: false, world_clamp: true, end_taper: true
+    })
+
+    // Partially spalled wedges clinging right to the fractured front face (+Z)
+    for i in 0i32..4i32 {
+        let wx = if i < 3 { dsRockShelf_dsrs_notch_x(notches, i) + draw(mut r, -0.10, 0.10, fused) } else { draw(mut r, -1.18, 1.10, fused) }
+        let wz = draw(mut r, 0.30, 0.39, fused)
+        let hw = draw(mut r, 0.11, 0.19, fused)
+        let hd = draw(mut r, 0.06, 0.09, fused)
+        let wy = draw(mut r, 0.14, 0.25, fused)
+        let yaw = draw(mut r, -0.22, 0.22, fused)
+        let pitch = draw(mut r, 0.12, 0.30, fused)
+        let xf1 = compose(x0, trans(v(wx, wy, wz)), fused)
+        let xf2 = compose(xf1, rot_y(yaw), fused)
+        m.xf = compose(xf2, dsRockShelf_dsrs_rot_x(pitch), fused)
+
+        let y_top = draw(mut r, 0.04, 0.12, fused)
+        let col_t = draw(mut r, 0.50, 0.86, fused)
+        let rough = draw(mut r, 0.84, 0.92, fused)
+        dsRockShelf_dsrs_add_stratum(mut m, mut out, mut r, fused, notches, DsrsStratum {
+            cx: 0.0, cz: 0.0, hx: hw, hz: hd, y_bot: -0.16, y_top,
+            dip_x: 0.0, dip_z: 0.05, bevel_w: 0.014, bevel_h: 0.016, foot_inset: -0.008, mid_offset: 0.006,
+            notch_amp: 0.7, corner_round: 0.28, bump_amp: 0.008, bend: 0.0, skew: 0.0,
+            col_t, rough, nx: 4, nz: 2, side_rings: 2,
+            flat_bottom: true, bottom_cap: true, world_clamp: false, end_taper: false
+        })
+        m.xf = x0
+    }
+
+    // Detached tilted spalled sandstone slabs resting in front of the fracture notches
+    let sx0 = notches.fx0 + draw(mut r, -0.08, 0.08, fused)
+    let sx1 = notches.fx1 + draw(mut r, -0.09, 0.09, fused)
+    let sx2 = notches.fx2 + draw(mut r, -0.08, 0.08, fused)
+    let sx3 = draw(mut r, -1.26, -0.96, fused)
+    let sx4 = draw(mut r, -0.46, -0.24, fused)
+    let sx5 = draw(mut r, 0.24, 0.44, fused)
+    let sx6 = draw(mut r, 0.98, 1.24, fused)
+    let slab_x = [sx0, sx1, sx2, sx3, sx4, sx5, sx6]
+
+    for i in 0u64..7u64 {
+        let hx = draw(mut r, 0.10, 0.21, fused)
+        let hz = draw(mut r, 0.065, 0.105, fused)
+        let th = draw(mut r, 0.055, 0.095, fused)
+        let yaw = draw(mut r, -0.42, 0.42, fused)
+        let tilt_x = draw(mut r, 0.18, 0.42, fused)
+        let tilt_z = draw(mut r, -0.14, 0.14, fused)
+        let max_z_off = hz * Geometry.cos(tilt_x) + th * 0.5 * Geometry.sin(tilt_x) + hx * absolute(Geometry.sin(yaw)) * 0.6
+        let z_center = dsRockShelf_dsrs_clamp(draw(mut r, 0.41, 0.53, fused), 0.39, 0.67 - max_z_off)
+        let x_center = dsRockShelf_dsrs_clamp(slab_x[i], -1.55 + hx, 1.55 - hx)
+        let y_center = draw(mut r, 0.00, 0.032, fused)
+
+        let xf1 = compose(x0, trans(v(x_center, y_center, z_center)), fused)
+        let xf2 = compose(xf1, rot_y(yaw), fused)
+        let xf3 = compose(xf2, dsRockShelf_dsrs_rot_x(tilt_x), fused)
+        m.xf = compose(xf3, rot_z(tilt_z), fused)
+
+        let s_dip_x = draw(mut r, -0.04, 0.04, fused)
+        let s_dip_z = draw(mut r, -0.04, 0.04, fused)
+        let col_t = draw(mut r, 0.44, 0.90, fused)
+        let rough = draw(mut r, 0.84, 0.94, fused)
+        dsRockShelf_dsrs_add_stratum(mut m, mut out, mut r, fused, notches, DsrsStratum {
+            cx: 0.0, cz: 0.0, hx, hz, y_bot: -th * 0.62, y_top: th * 0.50,
+            dip_x: s_dip_x, dip_z: s_dip_z, bevel_w: 0.012, bevel_h: 0.014, foot_inset: -0.008, mid_offset: 0.005,
+            notch_amp: 0.8, corner_round: 0.24, bump_amp: 0.006, bend: 0.0, skew: 0.0,
+            col_t, rough, nx: 5, nz: 2, side_rings: 2,
+            flat_bottom: true, bottom_cap: true, world_clamp: false, end_taper: false
+        })
+        m.xf = x0
+    }
+
+    // Angular broken sandstone scree chips (front talus + sparse sides/back)
+    for i in 0i32..16i32 {
+        let px = 0.0f32
+        let pz = 0.0f32
+        if i < 11 {
+            px = if i < 3 { dsRockShelf_dsrs_notch_x(notches, i) + draw(mut r, -0.18, 0.18, fused) } else { draw(mut r, -1.38, 1.38, fused) }
+            pz = draw(mut r, 0.36, 0.62, fused)
+        } else if i < 14 {
+            let side = if (i % 2) == 0 { -1.0f32 } else { 1.0f32 }
+            px = side * draw(mut r, 1.24, 1.50, fused)
+            pz = draw(mut r, -0.26, 0.34, fused)
+        } else {
+            px = draw(mut r, -0.95, 0.95, fused)
+            pz = draw(mut r, -0.62, -0.50, fused)
+        }
+        let rx = draw(mut r, 0.036, 0.082, fused)
+        let rz = draw(mut r, 0.030, 0.068, fused)
+        let hh = draw(mut r, 0.026, 0.056, fused)
+        let py = hh * draw(mut r, 0.02, 0.24, fused)
+        let yaw = draw(mut r, 0.0, tau, fused)
+        let pitch = draw(mut r, -0.30, 0.30, fused)
+        let roll = draw(mut r, -0.28, 0.28, fused)
+        let col_t = draw(mut r, 0.10, 0.92, fused)
+        dsRockShelf_dsrs_add_chip(mut m, mut out, mut r, fused, x0, v(px, py, pz), rx, rz, hh, yaw, pitch, roll, col_t)
+    }
+
+    // Smooth wind-rounded sandstone pebbles/cobbles grounded in sand
+    for i in 0i32..10i32 {
+        let rx = draw(mut r, 0.028, 0.062, fused)
+        let rz = draw(mut r, 0.024, 0.054, fused)
+        let ry = draw(mut r, 0.016, 0.036, fused)
+        let r_max = larger(rx, rz)
+        let px = 0.0f32
+        let pz = 0.0f32
+        if i < 7 {
+            px = draw(mut r, -1.34, 1.34, fused)
+            pz = dsRockShelf_dsrs_clamp(draw(mut r, 0.40, 0.64, fused), 0.38, 0.67 - r_max)
+        } else {
+            px = draw(mut r, -1.05, 1.05, fused)
+            pz = dsRockShelf_dsrs_clamp(draw(mut r, -0.63, -0.52, fused), -0.67 + r_max, -0.48)
+        }
+        px = dsRockShelf_dsrs_clamp(px, -1.56 + r_max, 1.56 - r_max)
+        let py = ry * draw(mut r, 0.12, 0.36, fused)
+
+        let col_t = draw(mut r, 0.18, 0.88, fused)
+        let rough = draw(mut r, 0.84, 0.96, fused)
+        m.st = dsRockShelf_dsrs_rock_finish(col_t, rough)
+        let yaw = draw(mut r, 0.0, tau, fused)
+        let pitch = draw(mut r, -0.20, 0.20, fused)
+        let xf1 = compose(x0, trans(v(px, py, pz)), fused)
+        let xf2 = compose(xf1, rot_y(yaw), fused)
+        m.xf = compose(xf2, dsRockShelf_dsrs_rot_x(pitch), fused)
+        mb_ball(mut m, mut out, zero(), v(rx, ry, rz), 8, 5)
+        m.xf = x0
+    }
+
+    m.xf = x0
+}
+
+// Test export forwards `seed` to `model_dsRockShelf` (original parameter: `seed: i32`, example argument `,123`).
+@export("grid_placed_dsRockShelf")
+pub fn grid_placed_dsRockShelf(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsRockShelf(mut m, mut out, mut rng, false, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

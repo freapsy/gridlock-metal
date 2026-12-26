@@ -1,0 +1,195 @@
+namespace gridlock
+
+// Street doors share one batch. The last overlapping walk-in sign wins,
+// but only the first interactive entrance can consume the action key.
+@derive(Copy) @repr(C) pub struct AccessDoor {
+    position: MapPosition, beacon: bool
+}
+@derive(Copy) @repr(C) pub struct AccessVisit {
+    player: MapPosition, shop_door: MapPosition, depot_door: MapPosition
+    exit: MapPosition, keeper: MapPosition, board: MapPosition, radio: MapPosition, challenge: MapPosition
+    room: i32, greeted: i32, mode: i32, distance: f32, staff_distance: f32
+    shop: bool, key: bool, staffed: bool, vendor: bool, upright: bool, hands: bool, empty: bool
+}
+@repr(C) pub struct AccessPlan {
+    lights: u32 = 0, signs: u32 = 0, prompts: u32 = 0
+    greeted: i32 = -1, enter: i32 = -1
+    outside: bool = false, reset: bool = false, welcome: bool = false
+    staff: bool = false, exit_hint: bool = false, clerk_hint: bool = false
+    leave: bool = false, browse: bool = false, dispatch: bool = false
+    scores: bool = false, toggle: bool = false, challenge: bool = false
+}
+priv fn access_visit(s: AccessVisit, doors: [AccessDoor]) -> AccessPlan {
+    let a = AccessPlan {}
+    a.reset = s.room >= 0 && (s.room > 1 || s.distance > 14.0)
+    a.outside = s.room < 0 || a.reset
+    if a.outside {
+        for i in 0u64..doors.len() {
+            if i >= 32 { break }
+            let d = doors[i]
+            if d.beacon && opening_distance_sq(s.player, d.position) < 3600.0 { a.lights |= 1u32 << i.to_u32() }
+            if opening_at(s.player, d.position, 7.0, 3.0) { a.greeted = i.to_i32() }
+        }
+        a.welcome = a.greeted >= 0 && a.greeted != s.greeted
+        let entries = [s.shop_door, s.depot_door]
+        for i in 0u64..2u64 {
+            let p = entries[i]
+            let bit = 1u32 << i.to_u32()
+            if opening_distance_sq(s.player, p) > 12100.0 { continue }
+            a.signs |= bit
+            if (s.mode == PM_FOOT || s.mode == PM_BOARD) && opening_at(s.player, p, 2.8, 3.0) {
+                a.prompts |= bit
+                if s.key && a.enter < 0 { a.enter = i.to_i32() }
+            }
+        }
+        return a
+    }
+
+    a.staff = !s.staffed && s.staff_distance < 8.0
+    a.exit_hint = opening_at(s.player, s.exit, 1.8, 3.0)
+    if a.exit_hint && s.key {
+        a.leave = true
+        return a
+    }
+    a.clerk_hint = s.staffed && s.vendor && s.upright && !s.hands && !s.empty &&
+                   opening_at(s.player, s.keeper, 2.7, 3.0)
+    if !s.key { return a }
+    // The clerk and radio overlap in the shop. The notice board and
+    // challenge board overlap in the depot. One press has one recipient.
+    if a.clerk_hint {
+        a.browse = s.shop
+        a.dispatch = !s.shop
+    } else if opening_at(s.player, s.board, 2.3, 3.0) {
+        a.scores = true
+    } else if s.shop {
+        a.toggle = opening_at(s.player, s.radio, 1.9, 3.0)
+    } else {
+        a.challenge = opening_at(s.player, s.challenge, 2.3, 3.0)
+    }
+    a
+}
+@export("grid_interior_visit")
+pub fn interior_visit(s: AccessVisit, doors: [AccessDoor]) -> AccessPlan { access_visit(s, doors) }
+
+// The lift panel owns these keys before the shop. Unlike a gear purchase,
+// a confirmed floor remains selected even if cancel is pressed that tick.
+@repr(C) pub struct LiftChoice { selected: i32, close: bool, travel: bool }
+priv fn access_keys(selected: i32, floor: i32, count: i32, hit: [bool]) -> LiftChoice {
+    let at = selected
+    if hit.len() < K_COUNT || count < 1 { return LiftChoice { selected: at, close: false, travel: false } }
+    if hit[K_UP] && at < count - 1 { at += 1 }
+    if hit[K_DOWN] && at > -1 { at -= 1 }
+    let confirm = hit[K_ACT] || hit[K_OK]
+    LiftChoice { selected: at, close: confirm || hit[K_X] || hit[K_HELP], travel: confirm && at != floor }
+}
+@export("grid_lift_keys")
+pub fn lift_keys(selected: i32, floor: i32, count: i32, hit: [bool]) -> LiftChoice {
+    access_keys(selected, floor, count, hit)
+}
+
+// Build the cab on a real interior floor even for a street or roof trip.
+@repr(C) pub struct LiftRoute { target: i32, fallback: i32, duration: f32, valid: bool }
+priv fn cabin_floor(k: i32, last: i32) -> i32 {
+    if last < 1 { 0 } else if k < 1 { 1 } else if k > last { last } else { k }
+}
+priv fn access_route(from: i32, to: i32, levels: i32) -> LiftRoute {
+    let distance = to.to_i64() - from.to_i64()
+    let last = if levels < 1 { 0i32 } else { levels - 1 }
+    LiftRoute { target: cabin_floor(to, last), fallback: cabin_floor(from, last),
+                duration: if distance > -12 && distance < 12 { 3.0 } else { 6.0 }, valid: levels > 0 }
+}
+@export("grid_lift_route")
+pub fn lift_route(from: i32, to: i32, levels: i32) -> LiftRoute { access_route(from, to, levels) }
+
+@derive(Copy) @repr(C) pub struct HallVisit {
+    player: MapPosition, exit: MapPosition, lift: MapPosition
+    floor: i32, levels: i32, mode: i32
+    dt: f32, distance: f32, fade: f32, dark: f32, elapsed: f32, duration: f32, opening: f32
+    on: bool, ready: bool, riding: bool, rang: bool, key: bool
+}
+@repr(C) pub struct HallPlan {
+    dark: f32, fade: f32, elapsed: f32, opening: f32
+    reset: bool = false, show_lift: bool = false, exit_hint: bool = false, lift_hint: bool = false
+    leave: bool = false, panel: bool = false, shutter: bool = false
+    start: bool = false, long_trip: bool = false, stop: bool = false, arrive: bool = false
+}
+priv fn access_hall(s: HallVisit) -> HallPlan {
+    let a = HallPlan { dark: s.dark, fade: s.fade, elapsed: s.elapsed, opening: s.opening }
+    if !s.on || s.distance > 30.0 {
+        a.reset = true
+        return a
+    }
+    // While waiting for the light, hold the fade for at most 2.5 seconds.
+    if s.fade > 0.47 && s.fade < 0.52 && !s.ready {
+        a.dark += s.dt
+        if a.dark < 2.5 { a.fade = 0.48 }
+    } else if s.fade < 0.0 { a.dark = 0.0 }
+    if s.riding {
+        if a.fade >= 0.0 && a.fade < 0.7 { return a }
+        a.elapsed += s.dt
+        let end = 1.0 + s.duration
+        a.shutter = (s.elapsed < 0.15 && a.elapsed >= 0.15) ||
+                    (s.elapsed < end + 0.25 && a.elapsed >= end + 0.25)
+        a.start = s.elapsed < 1.0 && a.elapsed >= 1.0
+        a.long_trip = s.duration > 4.0
+        a.stop = s.elapsed < end && a.elapsed >= end
+        a.opening = if a.elapsed < 1.0 { 1.0 - smooth(0.15, 0.85, a.elapsed) }
+                    else { smooth(end + 0.25, end + 0.95, a.elapsed) }
+        a.arrive = a.elapsed > end + 0.7 && !s.rang
+        return a
+    }
+    a.show_lift = s.levels > 1 && s.floor == 0 && s.lift.y > -100000.0
+    if s.mode != PM_FOOT || a.fade >= 0.0 { return a }
+    a.exit_hint = opening_at(s.player, s.exit, 1.1, 2.0)
+    a.lift_hint = !a.exit_hint && a.show_lift && opening_at(s.player, s.lift, 1.4, 2.0)
+    a.leave = s.key && a.exit_hint && s.floor == 0
+    a.panel = s.key && (a.lift_hint || (a.exit_hint && s.floor != 0))
+    a
+}
+@export("grid_interior_hall")
+pub fn interior_hall(s: HallVisit) -> HallPlan { access_hall(s) }
+
+test "interior access exit precedes the clerk and the clerk precedes the radio" {
+    let p = MapPosition { x: 0.0, y: 1.0, z: 0.0 }
+    let s = AccessVisit {
+        player: p, shop_door: p, depot_door: p, exit: p, keeper: p, board: p, radio: p, challenge: p
+        room: 0, greeted: -1, mode: PM_BOARD, distance: 0.0, staff_distance: 0.0
+        shop: true, key: true, staffed: true, vendor: true, upright: true, hands: false, empty: false
+    }
+    let signs = [AccessDoor { position: p, beacon: true }; 2]
+    let exit = access_visit(s, signs)
+    assert exit.leave && !exit.browse
+    s.exit.z = 5.0
+    let clerk = access_visit(s, signs)
+    assert clerk.browse && !clerk.toggle && !clerk.scores
+    s.empty = true
+    assert access_visit(s, signs).scores
+    s.distance = 14.1
+    let street = access_visit(s, signs)
+    assert street.reset && street.enter == 0 && street.greeted == 1
+}
+test "interior access lift stop and simultaneous keys" {
+    let hit = Vec.filled<bool>(K_COUNT, false)
+    hit[K_OK] = true
+    hit[K_X] = true
+    hit[K_DOWN] = true
+    let a = access_keys(0, 0, 10, hit)
+    assert a.travel && a.selected == -1 && a.close
+    let b = access_route(12, 0, 12)
+    assert b.target == 1 && b.fallback == 11 && b.duration == 6.0
+}
+test "interior access light delay and one arrival" {
+    let p = MapPosition { x: 0.0, y: 0.0, z: 0.0 }
+    let s = HallVisit { player: p, exit: p, lift: p, floor: 0, levels: 10, mode: PM_FOOT,
+                        dt: 0.25, distance: 0.0, fade: 0.5, dark: 2.0, elapsed: 4.5,
+                        duration: 3.0, opening: 0.0, on: true, ready: false, riding: true, rang: false, key: true }
+    let wait = access_hall(s)
+    assert wait.fade == 0.48f32 && wait.elapsed == 4.5 && !wait.arrive
+    s.fade = -1.0
+    assert access_hall(s).arrive
+    s.rang = true
+    assert !access_hall(s).arrive
+    s.riding = false
+    let lobby = access_hall(s)
+    assert lobby.leave && !lobby.panel
+}

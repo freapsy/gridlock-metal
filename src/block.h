@@ -14,7 +14,8 @@ struct BlockTown {
   };
   struct Home {
     std::vector<Piece> p;
-    std::vector<int> at[Hamlet::WALLS + 4];  // which piece fills a cell, by part
+    gridlock_BlockLayer layers[Hamlet::WALLS + 4]{};
+    std::vector<int32_t> cells;  // piece index by layer and cell, -1 at an opening
     int rows = 0, fa = 0, fb = 0;
     int sol0 = -1;
     bool stale[Hamlet::WALLS + 4] = {}, unfit = true, shaken = false;
@@ -104,143 +105,60 @@ struct BlockTown {
   }
   int cell(const Home &a, const Hamlet::House &h, int part, int i, int j) const {
     const int n = part < Hamlet::WALLS ? cols(h, part) : a.fa, m = part < Hamlet::WALLS ? a.rows : a.fb;
-    return i < 0 || j < 0 || i >= n || j >= m ? -1 : a.at[part][j * n + i];
+    return i < 0 || j < 0 || i >= n || j >= m ? -1 : a.cells[a.layers[part].start + j * n + i];
   }
   bool solidAt(const Home &a, const Hamlet::House &h, int part, int i, int j) const {
     const int k = cell(a, h, part, i, j);
     return k >= 0 && !a.p[k].gone;
   }
 
+  static_assert(BRICK == 0 && WINDOW == 1 && DOOR == 2 && INNER == 3 && FLOOR == 4 && ROOF == 5);
+  static_assert(Hamlet::WALLS == 5 && Hamlet::ST == 9);
   void plan(int n) {
     const Hamlet::House &h = Hamlet::HOUSE[n];
     Home &a = home[n];
+    const gridlock_BlockHouse house{h.nx, h.nz, h.n, h.front, h.shop};
+    const int parts = Hamlet::WALLS + h.n;
+    a.rows = h.n * Hamlet::ST + 2, a.fa = (h.nx + 1) / 2, a.fb = (h.nz + 1) / 2;
+    a.cells.resize((3 * h.nx + 2 * h.nz) * a.rows + a.fa * a.fb * h.n);
+    std::vector<gridlock_BlockPiece> pieces(a.cells.size());
+    const int count = bloodCall<grid_block_plan>(&house, uint32_t(300 + n), a.layers, parts,
+        a.cells.data(), a.cells.size(), pieces.data(), pieces.size());
+    if (count < 0 || size_t(count) > pieces.size()) std::abort();
     a.p.clear();
-    a.rows = h.n * Hamlet::ST + 2, a.fa = (h.nx + 1) / 2, a.fb = (h.nz + 1) / 2, a.hurt = 0, a.shaken = false, a.unfit = true;
-    Rng q(300 + n);
-    for (int part = 0; part < Hamlet::WALLS + h.n; part++) {
-      const bool wall = part < Hamlet::WALLS;
-      const int c = wall ? cols(h, part) : a.fa, m = wall ? a.rows : a.fb;
-      auto &at = a.at[part];
-      at.assign(c * m, -1);
-      a.stale[part] = true;
-      auto put = [&](Kind k, int i, int j, int w, int hh, float hp) {
-        Piece e;
-        e.k = k, e.part = (uint8_t)part, e.i = (int16_t)i, e.j = (int16_t)j, e.w = (uint8_t)w, e.h = (uint8_t)hh, e.hp = hp * q.r(.6f, 1.45f);
-        for (int y = 0; y < hh; y++)
-          for (int x = 0; x < w; x++) at[(j + y) * c + i + x] = (int)a.p.size();
-        a.p.push_back(e);
-      };
-      if (wall && part < 4)
-        for (int s = 0; s < h.n; s++) {
-          const int y = s * Hamlet::ST;
-          if (part == h.front && s == 0 && h.shop) {
-            put(DOOR, c / 2 - 1, y, 2, 7, .8f);
-            for (int x : {2, c / 2 + 3}) put(WINDOW, x, y + 1, std::min(7, c / 2 - 5), 6, .4f);
-          } else {
-            if (part == h.front && s == 0) put(DOOR, 3, y, 2, 7, .8f);
-            if (part == 1 - h.front && s == 0) put(DOOR, c - 6, y, 2, 7, .8f);
-            for (int x = 3; x + 3 < c; x += 5)
-              if (at[(y + 3) * c + x] < 0 && at[(y + 3) * c + x + 1] < 0) put(WINDOW, x, y + 3, 2, 5, .4f);
-          }
-        }
-      if (part == 4)
-        for (int s = 0; s < h.n; s++)
-          for (int y = 0; y < 7; y++)
-            for (int x = 0; x < 2; x++) at[(s * Hamlet::ST + y) * c + c * 2 / 3 + x] = -2;  // a doorway
-      if (!wall && part - Hamlet::WALLS < h.n - 1)
-        for (int j = 0; j < 3; j++)
-          for (int i = 1; i < 3; i++) at[(stairRow(h) + j) * c + c - i] = -2;  // the stairs come up here
-      for (int j = 0; j < m; j++)
-        for (int i = 0; i < c; i++)
-          if (at[j * c + i] == -1 && !(part == 4 && j >= h.n * Hamlet::ST)) put(!wall ? part - Hamlet::WALLS == h.n - 1 ? ROOF : FLOOR : part == 4 ? INNER : BRICK, i, j, 1, 1, !wall ? .8f : part == 4 ? .35f : 1.f);
-      for (int &k : at)
-        if (k == -2) k = -1;
+    a.p.reserve(count);
+    for (int k = 0; k < count; ++k) {
+      const auto &p = pieces[k];
+      Piece e;
+      e.k = Kind(p.kind), e.part = uint8_t(p.part), e.i = int16_t(p.x), e.j = int16_t(p.y);
+      e.w = uint8_t(p.w), e.h = uint8_t(p.h), e.hp = p.hp;
+      a.p.push_back(e);
     }
+    a.hurt = 0, a.shaken = false, a.unfit = true;
+    std::fill_n(a.stale, parts, true);
   }
 
-  // ---- what stands on what ----
-  template <class F>
-  void neighbours(const Home &a, const Hamlet::House &h, int k, F &&go) const {  // go(other piece, what it costs to be held by this one)
-    const Piece &q = a.p[k];
-    auto to = [&](int part, int i, int j, float c) {
-      const int o = cell(a, h, part, i, j);
-      if (o >= 0 && o != k && !a.p[o].gone && a.p[o].due == 0) go(o, c);
-    };
-    if (q.part < Hamlet::WALLS) {
-      const int n = cols(h, q.part);
-      const float weak = q.k == WINDOW || q.k == DOOR ? .7f : 0;
-      for (int x = 0; x < q.w; x++) to(q.part, q.i + x, q.j + q.h, weak), to(q.part, q.i + x, q.j - 1, 2.4f);
-      for (int y = 0; y < q.h; y++) to(q.part, q.i - 1, q.j + y, 1), to(q.part, q.i + q.w, q.j + y, 1);
-      if (q.part < 4) {  // round the corner
-        const bool x = q.part < 2;
-        for (int y = 0; y < q.h; y++) {
-          if (q.i == 0) to(x ? 2 : 0, x ? (q.part == 0 ? 0 : h.nz - 1) : (q.part == 2 ? 0 : h.nx - 1), q.j + y, .6f), to(x ? 2 : 0, x ? (q.part == 0 ? 0 : h.nz - 1) : (q.part == 2 ? 0 : h.nx - 1), q.j + y, .6f);
-          if (q.i + q.w == n) to(x ? 3 : 1, x ? (q.part == 0 ? 0 : h.nz - 1) : (q.part == 2 ? 0 : h.nx - 1), q.j + y, .6f);
-        }
-      }
-      for (int y = q.j; y < q.j + q.h; y++)
-        if (y % Hamlet::ST == Hamlet::ST - 1 && y / Hamlet::ST < h.n) {
-          const int f = Hamlet::WALLS + y / Hamlet::ST;
-          for (int x = q.i; x < q.i + q.w; x++) {
-            const int e = x / 2;
-            if (q.part < 2) to(f, e, q.part ? a.fb - 1 : 0, .2f);
-            else if (q.part < 4) to(f, q.part == 3 ? a.fa - 1 : 0, e, .2f);
-            else to(f, e, a.fb / 2, .2f), to(f, e, a.fb / 2 - 1, .2f);
-          }
-        }
-    } else {
-      to(q.part, q.i - 1, q.j, .5f), to(q.part, q.i + 1, q.j, .5f), to(q.part, q.i, q.j - 1, .5f), to(q.part, q.i, q.j + 1, .5f);
-      const int y = (q.part - Hamlet::WALLS + 1) * Hamlet::ST - 1;
-      for (int x = 0; x < 2; x++) {
-        if (q.j == 0) to(0, q.i * 2 + x, y, 2.6f);
-        if (q.j == a.fb - 1) to(1, q.i * 2 + x, y, 2.6f);
-        if (q.i == 0) to(2, q.j * 2 + x, y, 2.6f);
-        if (q.i == a.fa - 1) to(3, q.j * 2 + x, y, 2.6f);
-      }
-    }
+  static std::vector<gridlock_BlockPiece> blockParts(const Home &a) {
+    std::vector<gridlock_BlockPiece> pieces;
+    pieces.reserve(a.p.size());
+    for (const Piece &p : a.p)
+      pieces.push_back({p.k, p.part, p.i, p.j, p.w, p.h, p.hp, p.due, p.kick.x, p.kick.y, p.kick.z, p.gone, p.open});
+    return pieces;
   }
-  static constexpr float HOLDS = 3.4f;
-  // Lets go of everything that nothing carries any more. Returns how much that was.
+
+  // Blood propagates support, then schedules all failures in the original RNG order.
   int settle(int n) {
-    const Hamlet::House &h = Hamlet::HOUSE[n];
     Home &a = home[n];
-    int fell = 0;
-    for (int round = 0; round < 6; round++) {
-      std::vector<float> d(a.p.size(), 1e9f);
-      std::priority_queue<std::pair<float, int>, std::vector<std::pair<float, int>>, std::greater<std::pair<float, int>>> todo;
-      for (size_t k = 0; k < a.p.size(); k++)
-        if (const Piece &q = a.p[k]; !q.gone && q.due == 0 && q.part < Hamlet::WALLS && q.j == 0) d[k] = 0, todo.push({0.f, (int)k});
-      while (!todo.empty()) {
-        const auto [c, k] = todo.top();
-        todo.pop();
-        if (c > d[k]) continue;
-        neighbours(a, h, k, [&](int o, float add) {
-          if (const float e = c + add; e < d[o] && e < HOLDS) d[o] = e, todo.push({e, o});
-        });
-      }
-      int now = 0;
-      for (size_t k = 0; k < a.p.size(); k++)
-        if (Piece &q = a.p[k]; !q.gone && q.due == 0 && d[k] > HOLDS) {
-          q.due = gTime + .05f + .028f * std::max(0, q.part < Hamlet::WALLS ? (int)q.j : (q.part - 4) * Hamlet::ST) + r.r(0, .30f), now++;
-          q.kick = vec3{r.r(-.4f, .4f), 0, r.r(-.4f, .4f)};
-        }
-      // The walls of a storey carry all above: too few left, and they are crushed.
-      for (int s = 0; s < h.n; s++) {
-        float worst = 1;
-        int row = 0;
-        for (int j = s * Hamlet::ST; j < (s + 1) * Hamlet::ST; j++) {
-          int all = 0, is = 0;
-          for (int part = 0; part < 4; part++)
-            for (int i = 0, c = cols(h, part); i < c; i++)
-              if (const int k = a.at[part][j * c + i]; k >= 0 && a.p[k].k == BRICK) all++, is += !a.p[k].gone && a.p[k].due == 0;
-          if (all && (float)is / all < worst) worst = (float)is / all, row = j;
-        }
-        if (worst > .34f + .05f * (h.n - s) || worst <= 0) continue;
-        for (Piece &q : a.p)
-          if (!q.gone && q.due == 0 && q.part < Hamlet::WALLS && q.j <= row && q.j + q.h > row) q.due = gTime + .35f + r.r(0, .35f), now++;
-      }
-      fell += now;
-      if (!now) break;
+    auto pieces = blockParts(a);
+    gridlock_Rng state{r.s};
+    const int fell = bloodCall<grid_block_settle>(a.layers, Hamlet::WALLS + Hamlet::HOUSE[n].n,
+        a.cells.data(), a.cells.size(), pieces.data(), pieces.size(), gTime, &state);
+    if (fell < 0 || size_t(fell) > pieces.size()) std::abort();
+    r.s = state.s;
+    if (fell) for (size_t k = 0; k < pieces.size(); ++k) {
+      const auto &p = pieces[k];
+      a.p[k].due = p.due;
+      a.p[k].kick = {p.kick_x, p.kick_y, p.kick_z};
     }
     return fell;
   }
@@ -862,15 +780,24 @@ struct BlockTown {
         if (W.sol[i].G < 0 && W.sol[i].F == want) a.sol0 = (int)i;
       if (a.sol0 < 0) return;  // its tile is not there yet
     }
+    static_assert(Hamlet::WSLOT == 40 && Hamlet::FSLOT == 28);
+    const int parts = Hamlet::WALLS + h.n;
+    const auto pieces = blockParts(a);
+    std::vector<gridlock_BlockRect> boxes(Hamlet::WALLS * Hamlet::WSLOT + h.n * Hamlet::FSLOT);
+    // Rubble-only simulations stream the tile before plan(). Just as in the
+    // original empty grid, all rectangular slots are inactive. Still set the
+    // wedge slots below. Never bypass validation for a partially built house.
+    const bool unplanned = a.rows == 0 && a.fa == 0 && a.fb == 0 && a.cells.empty() && a.p.empty();
+    const int placed = unplanned ? 0 : bloodCall<grid_block_fit>(a.layers, parts, a.cells.data(), a.cells.size(),
+        pieces.data(), pieces.size(), gable(h, parts - 1), boxes.data(), boxes.size());
+    if (placed < 0 || size_t(placed) > boxes.size()) std::abort();
     a.unfit = false;
     const vec3 o = Hamlet::origin(h);
     int s0 = a.sol0;
     for (int part = 0; part < Hamlet::WALLS + h.n; part++) {
       const bool wall = part < Hamlet::WALLS;
-      const int c = wall ? cols(h, part) : a.fa, m = wall ? a.rows : a.fb, all = wall ? Hamlet::WSLOT : Hamlet::FSLOT;
+      const int all = wall ? Hamlet::WSLOT : Hamlet::FSLOT;
       int slots = all;
-      std::vector<uint8_t> is(c * m);
-      for (int k = 0; k < c * m; k++) is[k] = a.at[part][k] >= 0 && !a.p[a.at[part][k]].gone && a.p[a.at[part][k]].k != DOOR && !(a.p[a.at[part][k]].k == WINDOW && a.p[a.at[part][k]].open);
       if (!wall) {  // its last box is the slope of the stairs that lead up to it
         slots--;
         Solid &q = W.sol[s0 + slots];
@@ -891,24 +818,14 @@ struct BlockTown {
             g.y0 = whole ? low - .1f : 1e6f, g.ya = whole ? low : -1e6f, g.yb = whole ? low + PITCH * D * .5f : -1e6f;
           }
       }
-      for (int s = 0; s < slots; s++) {  // the largest rectangle left, again and again
-        int best = 0, bi = 0, bj = 0, bw = 0, bh = 0;
-        std::vector<int> up(c, 0);
-        for (int j = 0; j < m; j++)
-          for (int i = 0; i < c; i++) up[i] = is[j * c + i] ? up[i] + 1 : 0, [&] {
-            int hh = up[i];
-            for (int x = i; x >= 0 && hh; x--) {
-              hh = std::min(hh, up[x]);
-              if (hh * (i - x + 1) > best) best = hh * (i - x + 1), bi = x, bj = j - hh + 1, bw = i - x + 1, bh = hh;
-            }
-          }();
+      for (int s = 0; s < slots; s++) {
+        const auto &box = boxes[s0 - a.sol0 + s];
+        const int bi = box.x, bj = box.y, bw = box.width, bh = box.height;
         Solid &q = W.sol[s0 + s];
-        if (!best) {
+        if (!bw) {
           q.y0 = 1e6f, q.ya = q.yb = -1e6f;
           continue;
         }
-        for (int j = bj; j < bj + bh; j++)
-          for (int i = bi; i < bi + bw; i++) is[j * c + i] = 0;
         vec3 A, B;
         if (wall)
           A = on(h, part, bi * Hamlet::U, bj * Hamlet::V, 0), B = on(h, part, (bi + bw) * Hamlet::U, (bj + bh) * Hamlet::V, deep(part));

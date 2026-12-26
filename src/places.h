@@ -16,51 +16,52 @@ static vec3 onLand(vec3 p) {
 }  // p.y comes in as the highest ground to stand on
 
 // ---- a ring on the ground, and an arrow that can be seen from far away ----
-struct Beacon {
-  vec3 p;
-  float r;
-  vec3 col;
-  bool arrow;
-};
+using Beacon = gridlock_BeaconTarget;
 struct Beacons {
   static constexpr float TAG = 777;
   std::vector<Beacon> list;
-  void add(vec3 p, float r, unsigned col, bool arrow = true) { list.push_back({p, r, rgb(col), arrow}); }  // emptied before every tick
+  void add(vec3 p, float r, unsigned col, bool arrow = true) { list.push_back({{p.x, p.y, p.z}, r, col, arrow ? 1u : 0u}); }
   // Glints around things to pick up are particles, put in for one frame and taken out at the start of the next.
   void clear() const {
     auto &ps = fx.ps;
     ps.erase(std::remove_if(ps.begin(), ps.end(), [](const Particle &p) { return p.rot == TAG; }), ps.end());
   }
   void draw(MB &b, const View &v, float t) const {
-    for (auto &q : list) {
-      float d = len(q.p - v.eye);
-      if (d > 420) continue;
-      const float beat = .5f + .5f * sinf(t * 3.4f);
-      if (d < 160) {
-        b.X = mTrans(q.p + vec3{0, .035f, 0});
-        b.st = S(q.col, M_GLOW, .5f, .55f + .25f * beat);
-        const int N = d < 50 ? 32 : 16;
-        float r0 = q.r, r1 = q.r + .09f + .02f * q.r;
-        for (int i = 0; i < N; i++) {
-          float a = TAU * i / N, c = TAU * (i + 1) / N;
-          b.quad({cosf(c) * r0, 0, sinf(c) * r0}, {cosf(c) * r1, 0, sinf(c) * r1}, {cosf(a) * r1, 0, sinf(a) * r1}, {cosf(a) * r0, 0, sinf(a) * r0});
+    const gridlock_DynamicsVec eye{v.eye.x, v.eye.y, v.eye.z};
+    constexpr size_t batch = 32;
+    gridlock_BeaconDraw draws[batch];
+    for (size_t first = 0; first < list.size(); first += batch) {
+      const auto count = bloodCall<grid_beacon_targets>(list.data() + first, std::min(batch, list.size() - first), &eye, t, draws, batch);
+      for (size_t j = 0; j < count; ++j) {
+        const auto &mark = draws[j];
+        const auto &q = list[first + mark.slot];
+        const vec3 p{q.p.x, q.p.y, q.p.z}, col = rgb(q.colour);
+        if (mark.segments) {
+          b.X = mTrans(p + vec3{0, .035f, 0});
+          b.st = S(col, M_GLOW, .5f, mark.glow);
+          const int N = mark.segments;
+          const float r0 = q.radius, r1 = mark.outer;
+          for (int i = 0; i < N; i++) {
+            float a = TAU * i / N, c = TAU * (i + 1) / N;
+            b.quad({cosf(c) * r0, 0, sinf(c) * r0}, {cosf(c) * r1, 0, sinf(c) * r1}, {cosf(a) * r1, 0, sinf(a) * r1}, {cosf(a) * r0, 0, sinf(a) * r0});
+          }
         }
-      }
-      if (q.arrow) {
-        float s = std::max(.34f, d * .011f);
-        b.X = mTrans(q.p + vec3{0, 2.6f + s * 2 + .16f * sinf(t * 3), 0}) * mYaw(t * 1.6f);
-        b.st = S(q.col, M_GLOW, .5f, .75f);
-        for (int i = 0; i < 4; i++) {
-          float a = TAU * i / 4, c = TAU * (i + 1) / 4;
-          vec3 A{cosf(a) * s, s * .5f, sinf(a) * s}, C{cosf(c) * s, s * .5f, sinf(c) * s};
-          uint32_t n = b.vert({0, -s, 0}, norm(A + C), {0, 0});
-          b.vert(A, norm(A + C), {0, 0});
-          b.vert(C, norm(A + C), {0, 0});
-          b.tri(n, n + 1, n + 2);
-          uint32_t m = b.vert({0, s * .5f, 0}, {0, 1, 0}, {0, 0});
-          b.vert(C, {0, 1, 0}, {0, 0});
-          b.vert(A, {0, 1, 0}, {0, 0});
-          b.tri(m, m + 1, m + 2);
+        if (mark.size > 0) {
+          const float s = mark.size;
+          b.X = mTrans(p + vec3{0, mark.height, 0}) * mYaw(mark.yaw);
+          b.st = S(col, M_GLOW, .5f, .75f);
+          for (int i = 0; i < 4; i++) {
+            float a = TAU * i / 4, c = TAU * (i + 1) / 4;
+            vec3 A{cosf(a) * s, s * .5f, sinf(a) * s}, C{cosf(c) * s, s * .5f, sinf(c) * s};
+            uint32_t n = b.vert({0, -s, 0}, norm(A + C), {0, 0});
+            b.vert(A, norm(A + C), {0, 0});
+            b.vert(C, norm(A + C), {0, 0});
+            b.tri(n, n + 1, n + 2);
+            uint32_t m = b.vert({0, s * .5f, 0}, {0, 1, 0}, {0, 0});
+            b.vert(C, {0, 1, 0}, {0, 0});
+            b.vert(A, {0, 1, 0}, {0, 0});
+            b.tri(m, m + 1, m + 2);
+          }
         }
       }
     }
@@ -287,11 +288,8 @@ struct Places {
   bool jump[JUMP_N] = {};
   int jumps = 0;
   float clock = 0;
-  struct Coin {
-    vec3 p, v;
-    long amt;
-    float t;
-  };
+  using Coin = gridlock_StreetCoin;
+  static constexpr size_t COIN_LIMIT = 60;
   std::vector<Coin> coins;
   Rng r{1977};
   // the spray shop at work, and the dip to black that hides what must not be seen
@@ -565,13 +563,17 @@ struct Places {
     if (why) gDash.say("$" + commas(d), why, 0x7af08a, 2.4f);
   }
   bool spend(long d) {
-    if (hero.cash < d) {
+    static_assert(sizeof(long) == 8);
+    return settle(d, bloodCall<grid_spend>(hero.cash, spent, d));
+  }
+  bool settle(long d, const gridlock_Payment &payment) {
+    if (!payment.success) {
       gDash.hint(fmt("That is $%s. You have $%s.", commas(d).c_str(), commas(hero.cash).c_str()), 2.5f);
       snd.play(SX_CLICK, .6f, 0, .7f);
       return false;
     }
-    hero.cash -= d;
-    spent += d;
+    hero.cash = payment.cash;
+    spent = payment.spent;
     snd.play(SX_CASH, .6f);
     return true;
   }
@@ -604,60 +606,65 @@ struct Places {
     } hue[] = {{"SALMON REGRET", 0xf08a80}, {"MUSTARD ALIBI", 0xd8a21a},    {"MINT CONDITION", 0x7ad8b0}, {"PLAUSIBLE BLUE", 0x3a6ad0},
                {"GETAWAY GRAY", 0x8a9096},  {"PURPLE TESTIMONY", 0x7a4ab8}, {"HEARING ORANGE", 0xe8641a}, {"BACHELOR BEIGE", 0xc8b48a},
                {"ROOT BEER", 0x5a2e1c},     {"LAWYER GREEN", 0x1f6a48}};
+    static_assert(sizeof hue / sizeof *hue == 10);
+    // The three shop areas do not overlap. Keep the broad phase and
+    // transformation into local booth coordinates on the map side.
+    int booth = spray;
+    float distance2 = 0;
+    vec3 local{};
+    if (booth < 0) {
+      for (int i = 0; i < SPRAY_N; ++i) {
+        const Booth &b = SPRAY[i];
+        distance2 = len2(flat(b.p - hero.p));
+        if (distance2 > 900) continue;
+        booth = i;
+        local = qrot(qaxis({0, 1, 0}, b.yaw), hero.p - b.p);
+        break;
+      }
+      if (booth < 0) return;
+    }
+    const bool present = hero.veh >= 0;
+    Vehicle &c = cars.v[std::max(0, hero.veh)];
+    const bool entering = spray < 0 && present;
+    gridlock_SprayState state{spray, sprayT, sprayed, hues, freebie};
+    const gridlock_SprayVisit visit{{local.x, local.y, local.z}, distance2, entering ? len(c.v) : 0.f,
+                                     entering ? c.s().half.x : 0.f, c.gen, booth, hero.cash, spent, dt,
+                                     present, entering && c.s().cls == VC_BICYCLE, c.wrecked};
+    gridlock_Rng random{r.s};
+    const auto action = bloodCall<grid_places_spray>(&state, &visit, &random);
+    if (action.drag != 1) c.v *= action.drag;
     if (spray < 0) {
-      for (int i = 0; i < SPRAY_N; i++) {
-        const Booth &s = SPRAY[i];
-        if (len2(flat(s.p - hero.p)) > 900) continue;
-        vec3 l = qrot(qaxis({0, 1, 0}, s.yaw), hero.p - s.p);
-        if (len(flat(s.p - hero.p)) > 9) sprayed = 0;
-        if (hero.veh < 0) {
-          if (fabsf(l.x) < 5.5f && fabsf(l.z) < 3) gDash.hint("Bring a car in. New color, new plates, no questions: $150", .2f);
-          continue;
-        }
-        Vehicle &c = cars.v[hero.veh];
-        bool in = l.x < 2.6f && l.x > -4.2f && fabsf(l.z) < 2.3f && fabsf(l.y) < 2;
-        if (!in || sprayed == c.gen || c.s().cls == VC_BICYCLE || c.wrecked) {
-          if (in && c.s().cls == VC_BICYCLE) gDash.hint("\"We don't do bicycles. Buy it some stickers.\"", .2f);
-          continue;
-        }
-        if (len(c.v) > 1.2f) {
-          c.v *= .985f;
-          continue;
-        }
-        if (c.s().half.x > 3) {
-          gDash.hint("\"That does not fit in here, pal. Something smaller.\"", .2f);
-          continue;
-        }
-        if (!freebie) {
-          const long price = std::min(150L, hero.cash);
-          if (price < 150)
-            gDash.talk("NO QUESTIONS", price > 0 ? "A hundred and fifty. You have that much? Fine. I'll take that much." : "No money? No questions.");
-          spend(price);
-        }
-        spray = i;
-        sprayT = 0;
+      sprayed = state.sprayed;
+      switch (action.notice) {
+        case 1: gDash.hint("Bring a car in. New color, new plates, no questions: $150", .2f); break;
+        case 2: gDash.hint("\"We don't do bicycles. Buy it some stickers.\"", .2f); break;
+        case 3: gDash.hint("\"That does not fit in here, pal. Something smaller.\"", .2f); break;
+        case 4: gDash.talk("NO QUESTIONS", "A hundred and fifty. You have that much? Fine. I'll take that much."); break;
+        case 5: gDash.talk("NO QUESTIONS", "No money? No questions."); break;
+      }
+      if (action.charge) settle(action.price, action.payment);
+      if (action.begin) {
+        spray = state.booth;
+        sprayT = state.elapsed;
         snd.play(SX_SHUTTER, .6f);
       }
       return;
     }
-    Vehicle &c = cars.v[std::max(0, hero.veh)];
-    const Booth &s = SPRAY[spray];
-    vec3 f = yawDir(s.yaw);
-    float t0 = sprayT;
-    sprayT += dt;
-    if (hero.veh >= 0) c.v *= .9f;
-    if (t0 < .8f && sprayT >= .8f) {
+    const Booth &s = SPRAY[booth];
+    const vec3 f = yawDir(s.yaw);
+    sprayT = state.elapsed;
+    if (action.nozzle) {
       snd.play(SX_SPRAY, .55f);
       snd.play(SX_BLOWER, .30f);
     }
-    if (t0 < 2.55f && sprayT >= 2.55f) snd.play(SX_SHUTTER, .55f, 0, 1.12f);
-    if (sprayT > .8f && sprayT < 2.6f && fmodf(sprayT, .24f) < dt) {
-      fx.burst(s.p + f * 4.7f + vec3{0, r.r(.1f, .5f), r.r(-1.8f, 1.8f)}, f * .8f, 2, .6f, rgb(hue[(hues + 1) % 10].c) * .8f, .30f, .5f, Fx::VAPOUR, -.2f,
-               1.6f);
+    if (action.raise_door) snd.play(SX_SHUTTER, .55f, 0, 1.12f);
+    if (action.mist >= 0) {
+      r.s = random.s;
+      fx.burst(s.p + f * 4.7f + vec3{0, action.lift, action.drift}, f * .8f, 2, .6f,
+               rgb(hue[action.mist].c) * .8f, .30f, .5f, Fx::VAPOUR, -.2f, 1.6f);
     }
-    if (t0 < 1.5f && sprayT >= 1.5f && hero.veh >= 0) {
-      hues = (hues + 1) % 10;
-      if (freebie) hues = 0;
+    if (action.repair) {
+      hues = state.hue;
       mend(c);
       c.col = rgb(hue[hues].c);
       c.p = s.p + f * -.2f;
@@ -668,48 +675,49 @@ struct Places {
       hero.heat = 0;
       mcam.yaw = s.yaw;
     }
-    if (sprayT > 3.1f) {
+    if (action.finish) {
       gDash.say(hue[hues].n, "New paint. New plates. Nobody saw anything.", hue[hues].c, 3);
       snd.play(SX_BELL, .5f);
-      sprayed = c.gen;
-      spray = -1;
-      freebie = false;
+      sprayed = state.sprayed;
+      spray = state.booth;
+      freebie = state.free;
     }
   }
   float shutter() const { return spray < 0 ? 0 : smooth(0, .7f, sprayT) - smooth(2.6f, 3.1f, sprayT); }
 
   // ---- everything that is walked into ----
-  void take(int kind) {
+  static_assert(PU_FOOD == 1 && PU_ARMOR == 2 && PU_BAT == 3 && PU_PISTOL == 4 && PU_SMG == 5 && PU_BRIBE == 6);
+  static_assert(WP_FISTS == 0 && WP_BAT == 1 && WP_PISTOL == 2 && WP_SMG == 3 && WP_N == 8 && Fps::AMMO_MAX == 400);
+  static_assert(TAPE_N == 60 && JUMP_N == 20);
+  void pickup(int kind, long price, float *timer) {
+    const gridlock_PlaceOffer offer{hero.cash, spent, price, hero.hp, hero.armor, hero.heat, kind, hero.weapon, gKeys.act};
+    const auto a = bloodCall<grid_places_pickup>(&offer, hero.has, WP_N, hero.ammo, WP_N);
+    if (!timer)
+      gDash.hint(a.full ? "Hot dog: you are not hungry" : "E: hot dog, $3. Breakfast, lunch, first aid.", .2f);
+    else if (price && (gDash.tipT <= 0 || gDash.tip.compare(0, 7, "That is")))
+      gDash.hint(a.full ? std::string(label(kind)) + (kind == PU_FOOD ? ": you are not hungry" : ": you are wearing one")
+                        : fmt("E: %s, $%ld", label(kind), price), .2f);
+    if (a.charge && settle(price, a.payment)) gKeys.act = false;
+    if (!a.taken) return;
+    if (timer) *timer = a.wait;
+    hero.hp = a.hp;
+    hero.armor = a.armor;
+    hero.heat = a.heat;
+    hero.weapon = a.weapon;
     switch (kind) {
-      case PU_FOOD:
-        hero.hp = std::min(1.f, hero.hp + .4f);
-        snd.play(SX_CATCH, .6f, 0, 1.3f);
-        break;
-      case PU_ARMOR:
-        hero.armor = 1;
-        snd.play(SX_RELOAD, .6f, 0, .8f);
-        break;
+      case PU_FOOD: snd.play(SX_CATCH, .6f, 0, 1.3f); break;
+      case PU_ARMOR: snd.play(SX_RELOAD, .6f, 0, .8f); break;
       case PU_BRIBE:
-        hero.heat = std::max(0.f, ceilf(hero.heat - .01f) - 1);
         snd.play(SX_STAR, .7f, 0, .8f);
         gDash.say("LOOK, SQUIRREL!", "One star forgets you", 0xffd84a, 2);
         break;
-      default:
-        break;
-    }
-    int w = kind == PU_BAT ? WP_BAT : kind == PU_PISTOL ? WP_PISTOL : kind == PU_SMG ? WP_SMG : 0;
-    if (w) {
-      if (!hero.has[w]) hero.weapon = w;
-      hero.has[w] = true;
-      hero.ammo[w] = std::min(Fps::AMMO_MAX, hero.ammo[w] + (w == WP_BAT ? 1 : w == WP_PISTOL ? 34 : 90));
-      snd.play(SX_RELOAD, .7f);
+      default: snd.play(SX_RELOAD, .7f); break;
     }
   }
   static const char *label(int kind) {
     static const char *n[] = {"Tape", "Hot dog", "Vest", "Bat", "Pistol", "Submachine gun", "Bribe", "Cash"};
     return n[kind];
   }
-  bool full(int kind) const { return kind == PU_FOOD ? hero.hp > .99f : kind == PU_ARMOR ? hero.armor > .99f : kind == PU_BRIBE ? hero.heat <= 0 : false; }
   void step(float dt) {
     clock += dt;
     if (dipT >= 0) {
@@ -729,10 +737,9 @@ struct Places {
       for (auto &b : debris.b)
         if (b.on && b.mesh >= DEB_GUN && b.mesh < 100 && b.t > .7f && near2(b.c, hero.p, 1.1f, 1.6f)) {  // a gun that lies on the ground: with what is left in it
           const int w = b.mesh - DEB_GUN;
+          if (w <= WP_FISTS || w >= WP_N) continue;
           b.on = false;
-          if (!hero.has[w] && hero.weapon == WP_FISTS) hero.weapon = w;
-          hero.has[w] = true;
-          hero.ammo[w] = std::min(Fps::AMMO_MAX, hero.ammo[w] + (w == WP_BAT ? 1 : w == WP_PISTOL ? 12 : 24));
+          hero.weapon = bloodCall<grid_places_drop>(w, hero.weapon, hero.has, WP_N, hero.ammo, WP_N);
           snd.play(SX_RELOAD, .6f);
           gDash.hint(w == WP_BAT ? "Bat taken" : w == WP_PISTOL ? "Pistol and 12 rounds taken" : "Submachine gun and 24 rounds taken", 2);
         }
@@ -746,62 +753,43 @@ struct Places {
       if (back[i] > 0 || len2(flat(q.p - hero.p)) > 60 * 60) continue;
       if (q.kind != PU_BRIBE || hero.heat > 0) gDash.blip(q.p, PICK_COL[q.kind], q.kind >= PU_BAT && q.kind <= PU_SMG ? BI_GUN : BI_DOT);
       if (!up || !near2(onLand(q.p), hero.p, reach, 2.4f)) continue;
-      if (q.price) {
-        if (i == buy && (gDash.tipT <= 0 || gDash.tip.compare(0, 7, "That is")))
-          gDash.hint(full(q.kind) ? std::string(label(q.kind)) + (q.kind == PU_FOOD ? ": you are not hungry" : ": you are wearing one")
-                                  : fmt("E: %s, $%ld", label(q.kind), q.price),
-                     .2f);
-        if (i == buy && gKeys.act && !full(q.kind) && spend(q.price)) {
-          gKeys.act = false;
-          take(q.kind);
-          back[i] = 4;
-        }
-      } else if (!full(q.kind)) {
-        take(q.kind);
-        back[i] = q.kind == PU_BRIBE ? 180 : 120;
-      }
+      if (!q.price || i == buy) pickup(q.kind, q.price, &back[i]);
     }
     for (int i = 0; i < TAPE_N; i++)
       if (!tape[i] && len2(flat(TAPES[i] - hero.p)) < 45 * 45) {
         vec3 p = onLand(TAPES[i]);
         if (fabsf(p.y - hero.p.y) < 25) gDash.blip(p, PICK_COL[PU_TAPE], BI_DOT);
         if (up && near2(p, hero.p, reach + .2f, 2.6f)) {
-          tape[i] = true;
-          tapes++;
-          pay(50 + 5 * tapes);
+          const auto award = bloodCall<grid_places_reward>(tape, TAPE_N, &tapes, i, false);
+          if (!award.base) continue;
+          pay(award.base);
           snd.play(SX_TAPE, .7f, 0, 1.3f);
           gDash.say(fmt("TAPE %d OF %d", tapes, TAPE_N),
                     tapes == TAPE_N ? "That is the whole video. Mina is crying. In a good way."
                     : tapes == 1    ? "Somebody lost the summer's skate video. All sixty reels of it."
                                     : "",
                     0xff5fa2, 3);
-          if (tapes % 10 == 0) {
-            pay(1000 * (tapes / 10), "Ten more tapes back");
-            if (tapes == TAPE_N) pay(20000, "The world premiere");
-          }
+          if (award.milestone) pay(award.milestone, "Ten more tapes back");
+          if (award.completion) pay(award.completion, "The world premiere");
         }
       }
-    for (size_t i = 0; i < coins.size();) {
-      Coin &c = coins[i];
-      c.t += dt;
-      c.v.y -= 9.8f * dt;
-      c.p += c.v * dt;
-      float g = W.ground(c.p.x, c.p.z, c.p.y + .4f).y + .12f;
-      if (c.p.y < g) {
-        c.p.y = g;
-        c.v = {c.v.x * .4f, c.v.y < -1.5f ? -c.v.y * .35f : 0, c.v.z * .4f};
+    if (!coins.empty()) {
+      bloodCall<grid_places_coin_flight>(coins.data(), coins.size(), dt);
+      float ground[COIN_LIMIT];
+      gridlock_CoinBalance balances[COIN_LIMIT];
+      for (size_t i = 0; i < coins.size(); ++i) {
+        const auto &p = coins[i].p;
+        ground[i] = W.ground(p.x, p.z, p.y + .4f).y;
       }
-      bool got = up && c.t > .35f && near2(c.p, hero.p, reach + .3f, 2);
-      if (got) {
-        hero.cash += c.amt;
-        earned += c.amt;
+      const gridlock_CoinPlayer collector{hero.cash, earned, {hero.p.x, hero.p.y, hero.p.z}, reach, up};
+      const auto outcome = bloodCall<grid_places_coin_collect>(
+          coins.data(), coins.size(), ground, coins.size(), &collector, balances, COIN_LIMIT);
+      for (size_t i = 0; i < outcome.taken; ++i) {
+        hero.cash = balances[i].cash;
+        earned = balances[i].earned;
         snd.play(SX_CASH, .35f, 0, 1.4f);
       }
-      if (got || c.t > 45) {
-        coins[i] = coins.back();
-        coins.pop_back();
-      } else
-        i++;
+      coins.resize(outcome.left);
     }
     for (int i = 0; i < SPRAY_N; i++) gDash.blip(SPRAY[i].p, 0x4aa8ff, BI_SPRAY, false, SPRAY[i].name);
     for (auto &s : STALL) gDash.blip(s.p, 0xffa24a, BI_GUN, false, s.name);
@@ -834,150 +822,133 @@ struct Places {
             const Prop &q = W.props[tl->prop0 + i];
             if ((q.kind == PR_HOTDOG || q.kind == PR_CART) && !q.broken && near2(q.p, hero.p, 2.3f, 1.5f)) near_ = i;
           }
-      if (near_ >= 0) {
-        gDash.hint(full(PU_FOOD) ? "Hot dog: you are not hungry" : "E: hot dog, $3. Breakfast, lunch, first aid.", .2f);
-        if (gKeys.act && !full(PU_FOOD) && spend(3)) {
-          gKeys.act = false;
-          take(PU_FOOD);
-        }
-      }
+      if (near_ >= 0) pickup(PU_FOOD, 3, nullptr);
     }
     breakage(dt);
     flying(dt);
   }
   // Parking meters and pay phones are full of quarters. Breaking a lot in a short time is an art form.
   void breakage(float dt) {
-    rageT = std::max(0.f, rageT - dt);
-    if (rageT <= 0 && rage) {
-      if (rageSum >= 400) {
-        long d = rageSum / 2;
-        pay(d, fmt("Property damage, %d pieces", rage).c_str());
-      }
-      rage = 0;
-      rageSum = 0;
-    }
-    for (auto &e : gEvents.last) {
+    static_assert(PR_NEWSBOX == 4 && PR_PHONE == 6 && PR_METER == 7 && PR_HOTDOG == 18 &&
+                  PR_NEWS2 == 24 && PR_NEWS3 == 25 && PR_NEWS4 == 26 && PR_CART == 29 && PR_TOLLARM == 31);
+    static std::vector<gridlock_CoinImpact> hits;
+    hits.clear();
+    for (const auto &e : gEvents.last) {
       if (e.type == EV_PROP && e.who >= 0 && e.who < (int)W.props.size()) {
         const Prop &q = W.props[e.who];
-        int k = q.kind;
-        bool his = e.by == 0 || len2(flat(e.p - hero.p)) < 100;
-        if (!his) continue;
-        int n = k == PR_METER                                                        ? 3
-                : k == PR_PHONE                                                      ? 4
-                : k == PR_NEWSBOX || k == PR_NEWS2 || k == PR_NEWS3 || k == PR_NEWS4 ? 1
-                : k == PR_TOLLARM                                                    ? 2
-                : k == PR_HOTDOG || k == PR_CART                                     ? 3
-                                                                                     : 0;
-        for (int i = 0; i < n && coins.size() < 60; i++)
-          coins.push_back({q.p + vec3{0, .9f, 0}, vec3{r.r(-1.6f, 1.6f), r.r(2, 4), r.r(-1.6f, 1.6f)}, (long)r.i(6) + (k == PR_PHONE ? 4 : 2), 0});
-        rage++;
-        rageSum += 15 + 5 * std::min(rage, 20);
-        rageT = 6;
-      } else if (e.type == EV_WRECKED && e.by == 0) {
-        rage++;
-        rageSum += 200;
-        rageT = 8;
+        hits.push_back({{q.p.x, q.p.y, q.p.z}, len2(flat(e.p - hero.p)), q.kind, e.by == 0, false});
+      } else if (e.type == EV_WRECKED) {
+        hits.push_back({{}, 0, 0, e.by == 0, true});
       }
     }
+    if (!rage && !rageT && hits.empty()) return;
+    gridlock_DamageChain chain{rageSum, rage, rageT};
+    gridlock_Rng random{r.s};
+    Coin drops[COIN_LIMIT];
+    const auto bonus = bloodCall<grid_places_breakage>(&chain, dt, hits.data(), hits.size(),
+                                                      drops, COIN_LIMIT - coins.size(), &random);
+    // Pay the previous chain before publishing this tick's new coins.
+    if (bonus.pay) pay(bonus.pay, fmt("Property damage, %d pieces", rage).c_str());
+    rageT = chain.remaining;
+    rage = chain.pieces;
+    rageSum = chain.sum;
+    r.s = random.s;
+    if (bonus.drops) coins.insert(coins.end(), drops, drops + bonus.drops);
   }
   // ---- the unique jumps ----
   static bool airborne() {
-    if (hero.mode == PM_BOARD) return sk8.st == SK_AIR;
-    if (!hero.riding() || hero.veh < 0) return false;
-    const Vehicle &c = cars.v[hero.veh];
-    for (int w = 0; w < 4; w++)
-      if (c.contact[w]) return false;
-    return hero.p.y > W.ground(hero.p.x, hero.p.z, hero.p.y + .5f).y + .25f;
+    const bool board = hero.mode == PM_BOARD, vehicle = hero.riding() && hero.veh >= 0;
+    if (!board && !vehicle) return false;
+    bool supported = false;
+    if (vehicle) {
+      const auto &w = cars.v[hero.veh].contact;
+      supported = w[0] || w[1] || w[2] || w[3];
+    }
+    const float ground = vehicle && !supported ? W.ground(hero.p.x, hero.p.z, hero.p.y + .5f).y : 0;
+    return bloodCall<grid_stunt_airborne>(board, sk8.st == SK_AIR, vehicle, supported, hero.p.y, ground);
   }
   void flying(float dt) {
-    bool a = airborne();
-    if (a && !wasUp && landT < 0) {
-      from = hero.p;
-      airT = flyTop = 0;
-      fly = -1;
-      flyVeh = hero.veh;
-      fly0 = recd.count;
-      vec3 h = flat(hero.v);
-      if (len(h) > 4.5f)
-        for (int i = 0; i < JUMP_N; i++)
-          if (near2(JUMPS[i].p, hero.p, JUMPS[i].r, 6) && dot(norm(h), yawDir(JUMPS[i].yaw)) > .72f) fly = i;
-    }
-    wasUp = a;
-    if (a) {
-      airT += dt;
-      float g = W.ground(hero.p.x, hero.p.z, hero.p.y).y;
-      flyTop = std::max(flyTop, hero.p.y - g);
-    }
-    if (landT >= 0) {
-      landT += dt;
-      bool ok = !hero.dead && (JUMPS[fly].wet          ? true
-                               : hero.mode == PM_BOARD ? sk8.st != SK_BAIL
-                                                       : hero.riding() && !cars.v[hero.veh].wrecked && cars.v[hero.veh].up().y > .3f);
-      if (!ok) {
-        landT = -1;
-        camOn = false;
-        gDash.say("SO CLOSE", std::string(JUMPS[fly].name) + ": land it on your wheels", 0xff8a4a, 2.5f);
-        fly = -1;
-        return;
+    const bool air = airborne();
+    if (!air && !wasUp && fly < 0 && landT < 0) return;
+    static_assert(JUMP_N == 20);
+    static const auto sites = [] {
+      std::vector<gridlock_StuntSite> table;
+      for (const auto &j : JUMPS) {
+        const vec3 d = yawDir(j.yaw);
+        table.push_back({{j.p.x, j.p.y, j.p.z}, {d.x, d.y, d.z}, j.r, j.d, j.wet});
       }
-      if (landT > .7f) {
-        landT = -1;
-        camOn = false;
-        land();
-        fly = -1;
-      }
-      return;
+      return table;
+    }();
+    const float ground = air ? W.ground(hero.p.x, hero.p.z, hero.p.y).y : 0;
+    const bool riding = hero.riding() && hero.veh >= 0;
+    const Vehicle *vehicle = landT >= 0 && !hero.dead && !JUMPS[fly].wet && riding ? &cars.v[hero.veh] : nullptr;
+    gridlock_StuntFlight flight{{from.x, from.y, from.z}, airT, landT, flyD, flyTop, fly0, flyVeh, fly, wasUp, camOn};
+    gridlock_StuntFrame frame{{hero.p.x, hero.p.y, hero.p.z}, {hero.v.x, hero.v.y, hero.v.z}, dt, ground,
+                              vehicle && !vehicle->wrecked ? vehicle->up().y : 0.f, hero.veh,
+                              recd.count, recd.oldest(), hero.cash, earned,
+                              air, hero.mode == PM_BOARD, sk8.st == SK_BAIL, hero.dead, riding, vehicle && vehicle->wrecked};
+    auto update = [&] {
+      return bloodCall<grid_stunt_step>(&flight, &frame, sites.data(), sites.size(), jump, JUMP_N, &jumps);
+    };
+    auto result = update();
+    if (result.needs_water) {
+      frame.water_known = true;
+      frame.water = waterY(hero.p.x, hero.p.z);
+      result = update();
     }
-    if (fly < 0) return;
-    const Jump &j = JUMPS[fly];
-    if (a) {
-      if (airT > .28f && !camOn) {
-        camOn = true;
-        vec3 d = yawDir(j.yaw), sd{-d.z, 0, d.x};
-        float best = -1;
-        for (float q : {1.f, -1.f})
-          for (float up_ : {2.5f, 7.f}) {
-            vec3 e = from + d * (j.d * .7f + 6) + sd * (q * 13) + vec3{0, up_, 0}, o = from + d * (j.d * .4f) + vec3{0, 2, 0}, w = e - o;
-            float L = len(w), t = W.ray(o, w / L, L);
-            if (t > best) {
-              best = t;
-              camAt = o + w * ((std::max(1.f, t - .5f)) / L);
-            }
+    from = {flight.origin.x, flight.origin.y, flight.origin.z};
+    airT = flight.air;
+    landT = flight.landing;
+    flyD = flight.distance;
+    flyTop = flight.peak;
+    fly0 = flight.start;
+    flyVeh = flight.vehicle;
+    fly = flight.index;
+    wasUp = flight.was_up;
+    camOn = flight.camera;
+    if (result.index < 0) return;
+    const Jump &j = JUMPS[result.index];
+    if (result.camera) {
+      vec3 d = yawDir(j.yaw), sd{-d.z, 0, d.x};
+      float best = -1;
+      for (float q : {1.f, -1.f})
+        for (float up_ : {2.5f, 7.f}) {
+          vec3 e = from + d * (j.d * .7f + 6) + sd * (q * 13) + vec3{0, up_, 0}, o = from + d * (j.d * .4f) + vec3{0, 2, 0}, w = e - o;
+          float L = len(w), t = W.ray(o, w / L, L);
+          if (t > best) {
+            best = t;
+            camAt = o + w * ((std::max(1.f, t - .5f)) / L);
           }
-        float g = W.ground(camAt.x, camAt.z, camAt.y + 2).y;
-        camAt.y = std::max(camAt.y, g + 1);
-      }
-      return;
+        }
+      float g = W.ground(camAt.x, camAt.z, camAt.y + 2).y;
+      camAt.y = std::max(camAt.y, g + 1);
     }
-    flyD = len(flat(hero.p - from));
-    if (flyD > j.d * .9f || (j.wet && hero.mode != PM_BOARD && waterY(hero.p.x, hero.p.z) > hero.p.y - 3))
-      landT = 0;
-    else {
-      if (airT > .5f && flyD > j.d * .4f) gDash.say(fmt("%.0f FT", flyD * 3.28f), fmt("%s wants %.0f", j.name, j.d * 3.28f), 0xff8a4a, 2);
-      fly = -1;
-      camOn = false;
-    }
+    if (result.failed)
+      gDash.say("SO CLOSE", std::string(j.name) + ": land it on your wheels", 0xff8a4a, 2.5f);
+    else if (result.short_jump)
+      gDash.say(fmt("%.0f FT", flyD * 3.28f), fmt("%s wants %.0f", j.name, j.d * 3.28f), 0xff8a4a, 2);
+    else if (result.landed)
+      land(result);
   }
-  void land() {
-    const Jump &j = JUMPS[fly];
+  void land(const gridlock_StuntResult &result) {
+    const Jump &j = JUMPS[result.index];
     sk8.last = TrickRec();
     sk8.last.valid = true;
-    sk8.last.t0 = std::max(recd.oldest(), fly0 - 90);
-    sk8.last.t1 = recd.count - 40;
+    sk8.last.t0 = result.first;
+    sk8.last.t1 = result.last;
     sk8.last.title = j.name;
-    sk8.last.pts = (long)(flyD * 40);
-    sk8.last.ev = {{fly0, 0}, {recd.count - 84, 3}};
-    if (!jump[fly]) {
-      jump[fly] = true;
-      jumps++;
-      long d = 500 + 100 * jumps;
-      hero.cash += d;
-      earned += d;
+    sk8.last.pts = result.points;
+    sk8.last.ev = {{fly0, 0}, {result.touchdown, 3}};
+    const auto &award = result.award;
+    if (award.base) {
+      const long d = award.base;
+      hero.cash = result.cash;
+      earned = result.earned;
       snd.play(SX_CASH, .7f);
       snd.play(SX_CHEER, .8f);
       gDash.say(fmt("%s  %d/%d", j.name, jumps, JUMP_N), fmt("%.0f ft, %.1f s in the air. $%s. Z: watch it again", flyD * 3.28f, airT, commas(d).c_str()),
                 0xffd84a, 4.5f);
-      if (jumps == JUMP_N) pay(15000, "Every jump in two states");
+      if (award.completion) pay(award.completion, "Every jump in two states");
     } else
       gDash.say(j.name, fmt("%.0f ft, %.1f s", flyD * 3.28f, airT), 0xffd84a, 2);
   }
@@ -1005,17 +976,35 @@ struct Places {
     beacons.clear();
     if (replay.on) return;
     if (!player.gun[WP_BAT].n) player.makeGuns();
-    auto item = [&](int kind, vec3 p, float t, bool lying) {
-      float h = lying ? 1.02f : .85f + .07f * sinf(t * 2.2f);
-      mat4 X = mTrans(p + vec3{0, h, 0}) * mYaw(lying ? 0 : t * 1.9f);
+    static_assert(PU_TAPE == 0 && PU_BAT == 3 && PU_PISTOL == 4 && PU_SMG == 5);
+    static_assert(WP_PISTOL == WP_BAT + 1 && WP_SMG == WP_BAT + 2);
+    // Keep availability and coarse culling ahead of ground queries.
+    gridlock_BeaconItem items[PICK_N + TAPE_N];
+    size_t count = 0;
+    auto queue = [&](int kind, vec3 p, float t, bool lying) {
+      items[count++] = {{p.x, p.y, p.z}, kind, t, lying};
+    };
+    for (int i = 0; i < PICK_N; i++)
+      if (back[i] <= 0 && near_(PICKS[i].p, 110) && (PICKS[i].kind != PU_BRIBE || hero.heat > 0 || near_(PICKS[i].p, 40)))
+        queue(PICKS[i].kind, onLand(PICKS[i].p), s.t + i, PICKS[i].price > 0);
+    for (int i = 0; i < TAPE_N; i++)
+      if (!tape[i] && near_(TAPES[i], 110)) queue(PU_TAPE, onLand(TAPES[i]), s.t + i, false);
+    const gridlock_DynamicsVec eye{v.eye.x, v.eye.y, v.eye.z};
+    if (count) bloodCall<grid_beacon_items>(items, count, &eye);
+    for (size_t j = 0; j < count; ++j) {
+      const auto &item = items[j];
+      const int kind = item.kind;
+      const vec3 p{item.p.x, item.p.y, item.p.z};
+      const float h = item.height;
+      mat4 X = mTrans(p + vec3{0, h, 0}) * mYaw(item.yaw);
       vec3 c = rgb(PICK_COL[kind]);
-      if (kind >= PU_BAT && kind <= PU_SMG) {
-        int w = kind - PU_BAT + WP_BAT;
+      if (item.gun >= 0) {
+        const int w = WP_BAT + item.gun;
         mat4 G = w == WP_BAT ? mTrans({-.28f, 0, 0}) * mQuat(qaxis({0, 1, 0}, PI / 2)) : mTrans({-.09f, -.08f, 0}) * mQuat(qaxis({1, 0, 0}, -PI / 2));
-        R.inst(&player.gun[w], X * mScale(1.5f) * G);
+        R.inst(&player.gun[w], X * mScale(item.scale) * G);
       } else
-        R.inst(&mesh[kind], X * mScale(kind == PU_TAPE ? 1.25f : 1.35f));
-      if (lying) return;
+        R.inst(&mesh[kind], X * mScale(item.scale));
+      if (item.lying) continue;
       b.X = mTrans(p + vec3{0, .03f, 0});
       b.st = S(c, M_GLOW, .5f, .5f);
       for (int i = 0; i < 16; i++) {
@@ -1024,18 +1013,15 @@ struct Places {
                {cosf(a) * .42f, 0, sinf(a) * .42f});
       }
       b.X = mat4();
-      if (near_(p, 40)) {
-        Particle g{p + vec3{0, h, 0}, {0, .1f, 0}, 1, 1, .55f, .55f, c * 1.6f, .30f + .08f * sinf(t * 3), Fx::SPARK, 0, 0, Beacons::TAG};
+      if (item.glint > 0) {
+        Particle g{p + vec3{0, h, 0}, {0, .1f, 0}, 1, 1, .55f, .55f, c * 1.6f, item.glint, Fx::SPARK, 0, 0, Beacons::TAG};
         fx.ps.push_back(g);
       }
-    };
-    for (int i = 0; i < PICK_N; i++)
-      if (back[i] <= 0 && near_(PICKS[i].p, 110) && (PICKS[i].kind != PU_BRIBE || hero.heat > 0 || near_(PICKS[i].p, 40)))
-        item(PICKS[i].kind, onLand(PICKS[i].p), s.t + i, PICKS[i].price > 0);
-    for (int i = 0; i < TAPE_N; i++)
-      if (!tape[i] && near_(TAPES[i], 110)) item(PU_TAPE, onLand(TAPES[i]), s.t + i, false);
-    for (auto &c : coins)
-      if (near_(c.p, 60)) R.inst(&mesh[PU_CASH], mTrans(c.p) * mYaw(c.t * 2));
+    }
+    for (const auto &c : coins) {
+      const vec3 p{c.p.x, c.p.y, c.p.z};
+      if (near_(p, 60)) R.inst(&mesh[PU_CASH], mTrans(p) * mYaw(c.t * 2));
+    }
     beacons.draw(b, v, s.t);
   }
   // The television camera beside a unique jump.
@@ -1054,26 +1040,20 @@ struct Places {
 static Places places;
 
 // ---- the daily challenge: logic + payout ----
-static void chalComplete() {
-  gChalDone = 1;
-  places.pay(150, "Challenge cleared");
-  gDash.say("CHALLENGE", "Clean. $150 is yours", 0x7ae0ff, 3);
-}
-static void chalBank(long v) {
-  if (gChalKind == 0 && !gChalDone && v >= 1000) chalComplete();
-}
-static void chalSwitch() {
-  if (gChalKind == 1 && !gChalDone && ++gChalProg >= 3) chalComplete();
-}
-static void chalRun(int streak) {
-  if (gChalKind == 2 && !gChalDone && streak >= 2) chalComplete();
-}
-static void chalTick() {
-  if (gChalDay != gDay) {  // midnight rolled over: a new day, a new challenge
-    gChalDay = gDay;
-    gChalKind = (int)(gDay % 3);
-    gChalProg = 0;
-    gChalDone = 0;
-    // The score panel carries the daily objective. Leave the centre free for interactions.
+
+static void dailyEvent(int event, long value) {
+  gridlock_Challenge state{gChalDay, gChalKind, gChalProg, gChalDone};
+  const int reward = bloodCall<grid_challenge>(&state, event, value);
+  gChalDay = state.day;
+  gChalKind = state.kind;
+  gChalProg = state.progress;
+  gChalDone = state.done;
+  if (reward) {
+    places.pay(reward, "Challenge cleared");
+    gDash.say("CHALLENGE", "Clean. $150 is yours", 0x7ae0ff, 3);
   }
 }
+static void chalBank(long v) { dailyEvent(0, v); }
+static void chalSwitch() { dailyEvent(1, 0); }
+static void chalRun(int streak) { dailyEvent(2, streak); }
+static void chalTick() { dailyEvent(-1, gDay); }

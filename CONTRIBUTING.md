@@ -4,6 +4,8 @@ Contributions of all sizes are welcome: bug fixes, Metal shader work, new vehicl
 
 ## Where You Can Help Right Now
 
+- **Blood port**. New features and fixes target this edition. See [engine/](engine/) for the Blood simulation and [src/](src/) for the native host. Keep exported types and the generated C header compatible. Add a regression test when moving a rule between languages.
+
 - **Graphics & Apple Metal (`src/renderer.h`, `src/gfx_metal.mm`):** PBR material detail, wet-street puddle reflections, time-of-day explosion lighting, M1 Air 60 FPS optimization, and optional M3/M4 Ultra effects.
 - **Combat, Weapons & Physics (`src/player.h`, `src/fps.h`, `src/viewmodel.h`, `src/streetlife.h`):** 8-sector slow-motion weapon wheel, throwable grenades (on foot & from cars), ragdoll/injury polish, and police AI tactics.
 - **Vehicles & Driving (`src/vehicles.h`, `src/crash.h`, `src/camera.h`):** New vehicles, animated cockpit gauges/needles, engine audio, drift tuning, and soft-body damage improvements.
@@ -13,17 +15,17 @@ Contributions of all sizes are welcome: bug fixes, Metal shader work, new vehicl
 ## Quick Workflow
 
 1. Fork `freapsy/gridlock-metal` and create a focused feature or bugfix branch.
-2. Keep the engine lean: native C++17 + Apple Metal/MetalFX, no heavyweight third-party engine dependencies, and keep `src/` header include order in `gridlock.cpp` intact.
+2. Use Blood 0.0.23, C++17 and Apple Metal. Preserve `src/` header include order in `gridlock.cpp` intact.
 3. Verify your changes before opening a Pull Request (always point `GRIDLOCK_SAVES` to a temporary folder):
 
 ```sh
+make blood-test
 make check
 T="$(mktemp -d /tmp/gridlock-metal-pr.XXXXXX)"
 mkdir -p "$T/saves"
-make -j4 build/fps build/hits build/look
+make -j4 build/fps
 GRIDLOCK_SAVES="$T/saves" build/fps metal rules
-GRIDLOCK_SAVES="$T/saves" build/hits
-GRIDLOCK_SAVES="$T/saves" build/look metal bench 1280 720
+GRIDLOCK_SAVES="$T/saves" build/fps metal trigger
 ```
 
 4. Include before/after screenshots or benchmark numbers in your PR description for visual or performance changes.

@@ -3104,16 +3104,61 @@ struct Event {
   vec3 wallNormal{};
 };  // who: vehicle, pedestrian or prop index; by: 0 the player, -1 nobody in particular, else a DriverKind. mag: closing speed, points, seconds or dollars as
     // fits the type
+// Blood owns the queue. The original C++ loops read cached, immutable snapshots.
+// A push invalidates now only, so publishing while reading last is safe.
 struct EventBus {
-  std::vector<Event> now, last;
+ private:
+  gridlock_EventBus state{};
+  struct View {
+    EventBus *owner;
+    int which;
+    mutable bool valid = false;
+    mutable std::vector<Event> cache;
+    size_t size() const { return which ? owner->state.now : owner->state.last; }
+    void refresh() const {
+      if (valid) return;
+      cache.clear();
+      if (size()) {
+        gridlock_BusEvent rows[256];
+        const auto result = bloodCall<grid_events_read>(&owner->state, which, rows, 256);
+        if (result.status != 0 || result.count != size()) std::abort();
+        cache.reserve(result.count);
+        for (size_t i = 0; i < result.count; ++i) {
+          const auto &e = rows[i];
+          cache.push_back({e.kind, {e.x,e.y,e.z}, e.mag, e.who, e.by, {e.nx,e.ny,e.nz}});
+        }
+      }
+      valid = true;
+    }
+    auto begin() const { refresh(); return cache.cbegin(); }
+    auto end() const { refresh(); return cache.cend(); }
+    void push_back(const Event &e) {
+      if (which != 1) std::abort();
+      owner->put(e);
+    }
+  };
+  void put(const Event &e) {
+    const gridlock_BusEvent row{e.type, e.p.x, e.p.y, e.p.z, e.mag, e.who, e.by,
+                                e.wallNormal.x, e.wallNormal.y, e.wallNormal.z};
+    const auto result = bloodCall<grid_events_push>(&state, &row, 1);
+    if (result.status == 1 && result.count == 0) return; // match the 256-event limit
+    if (result.status != 0 || result.count != 1) std::abort();
+    now.valid = false;
+  }
+ public:
+  View now{this, 1}, last{this, 0};
+  EventBus() = default;
+  EventBus(const EventBus &) = delete;
+  EventBus &operator=(const EventBus &) = delete;
   void push(int t, vec3 p, float mag = 0, int who = -1, int by = -1) {
-    if (now.size() < 256) now.push_back({t, p, mag, who, by});
+    put({t, p, mag, who, by});
   }
   void flip() {
-    last.swap(now);
-    now.clear();
+    const auto result = bloodCall<grid_events_flip>(&state);
+    if (result.status != 0 || result.count != state.last) std::abort();
+    now.valid = last.valid = false;
   }
-};  // read `last`
+};
 static EventBus gEvents;
 
 // After dark: pools of warm light under the lantern posts nearest the camera. The posts are baked into the tiles; each leaves an emitter of kind 5 at its bell.

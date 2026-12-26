@@ -1,0 +1,317 @@
+namespace mesh
+
+// Generated from auto_parts.h::dsBurstTyre
+
+priv fn gen_rot_axis_dsBurstTyre(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsBurstTyre_pol0(fused: bool, z_ang: f32, z_rad: f32, z_y: f32) -> V3 needs { Geometry, Extra } {
+    return v((Geometry.cos(z_ang) * z_rad), z_y, (Geometry.sin(z_ang) * z_rad))
+}
+
+priv fn f_dsBurstTyre_lathe1(fused: bool, mut m: Builder, mut out: [Command], z_pr: [V3], _len_z_pr: u64, z_a0: f32, z_a1: f32, z_segs: i32) needs { Geometry, Extra } {
+    let z_step: f32 = ((z_a1 - z_a0) / z_segs.to_f32())
+    for z_i in 0i32..z_segs {
+        let z_t0: f32 = mad(z_step, z_i.to_f32(), z_a0, fused)
+        let z_t1: f32 = (z_t0 + z_step)
+        let z_c0: f32 = Geometry.cos(z_t0)
+        let z_s0: f32 = Geometry.sin(z_t0)
+        let z_c1: f32 = Geometry.cos(z_t1)
+        let z_s1: f32 = Geometry.sin(z_t1)
+        let z_k: i32 = 0i32
+        while ((z_k + 1i32) < _len_z_pr.to_i32()) {
+            let z_A: V3 = v((z_pr[z_k.to_u64()].x * z_c0), z_pr[z_k.to_u64()].y, (z_pr[z_k.to_u64()].x * z_s0))
+            let z_B: V3 = v((z_pr[z_k.to_u64()].x * z_c1), z_pr[z_k.to_u64()].y, (z_pr[z_k.to_u64()].x * z_s1))
+            let z_C: V3 = v((z_pr[((z_k + 1i32)).to_u64()].x * z_c1), z_pr[((z_k + 1i32)).to_u64()].y, (z_pr[((z_k + 1i32)).to_u64()].x * z_s1))
+            let z_D: V3 = v((z_pr[((z_k + 1i32)).to_u64()].x * z_c0), z_pr[((z_k + 1i32)).to_u64()].y, (z_pr[((z_k + 1i32)).to_u64()].x * z_s0))
+            mb_quad(mut m, mut out, z_A, z_D, z_C, z_B)
+            z_k = (z_k + 1i32)
+        }
+    }
+}
+
+priv fn f_dsBurstTyre_dsurfY2(fused: bool, z_rr: f32) -> f32 needs { Geometry, Extra } {
+    let z_R0: [f32; 6] = [0.196, 0.18, 0.15, 0.112, 0.09, 0.086]
+    let z_Y0: [f32; 6] = [0.118, 0.132, 0.143, 0.151, 0.155, 0.157]
+    for z_k in 0i32..5i32 {
+        if ((z_rr <= z_R0[z_k.to_u64()]) && (z_rr >= z_R0[((z_k + 1i32)).to_u64()])) {
+            let z_t: f32 = ((z_R0[z_k.to_u64()] - z_rr) / (z_R0[z_k.to_u64()] - z_R0[((z_k + 1i32)).to_u64()]))
+            return mad((z_Y0[((z_k + 1i32)).to_u64()] - z_Y0[z_k.to_u64()]), z_t, z_Y0[z_k.to_u64()], fused)
+        }
+    }
+    return 0.157
+}
+
+priv fn f_dsBurstTyre_sideY3(fused: bool, z_rr: f32) -> f32 needs { Geometry, Extra } {
+    if (z_rr >= 0.262) {
+        let z_t: f32 = ((z_rr - 0.262) / 0.026)
+        return mad((0.182 - 0.2), z_t, 0.2, fused)
+    }
+    let z_t_2: f32 = ((z_rr - 0.23) / 0.032)
+    return mad((0.2 - 0.19), z_t_2, 0.19, fused)
+}
+
+priv fn f_dsBurstTyre_sidePt4(fused: bool, z_ang: f32, z_rr: f32, z_off: f32) -> V3 needs { Geometry, Extra } {
+    let z_slope: f32 = (if (z_rr >= 0.262) { ((0.182 - 0.2) / 0.026) } else { ((0.2 - 0.19) / 0.032) })
+    let z_nr: f32 = (-(z_slope))
+    let z_ny: f32 = 1.0
+    let z_ln: f32 = Geometry.sqrt(mad(z_nr, z_nr, (z_ny * z_ny), fused))
+    z_nr = (z_nr / z_ln)
+    z_ny = (z_ny / z_ln)
+    let z_er: V3 = v(Geometry.cos(z_ang), 0.0, Geometry.sin(z_ang))
+    return add(scale(z_er, mad(z_nr, z_off, z_rr, fused)), v(0.0, mad(z_ny, z_off, f_dsBurstTyre_sideY3(fused, z_rr), fused), 0.0))
+}
+
+priv fn model_dsBurstTyre(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_X0: Transform = m.xf
+    let z_gapA: f32 = 0.72
+    let z_gapB: f32 = 1.68
+    m.st = finish(0x151515u32, 23i32, 0.88, 0.0, 0.0)
+    let z_carc: [V3; 12] = [v(0.2, 0.028, 0.0), v(0.23, 0.01, 0.0), v(0.262, 0.0, 0.0), v(0.288, 0.018, 0.0), v(0.297, 0.038, 0.0), v(0.301, 0.052, 0.0), v(0.301, 0.148, 0.0), v(0.297, 0.162, 0.0), v(0.288, 0.182, 0.0), v(0.262, 0.2, 0.0), v(0.23, 0.19, 0.0), v(0.2, 0.172, 0.0)]
+    let _len_z_carc: u64 = 12u64
+    f_dsBurstTyre_lathe1(fused, mut m, mut out, z_carc, _len_z_carc, 0.0, 6.28318530717959f32, 26i32)
+    m.st = finish(0x1A1A1Au32, 23i32, 0.84, 0.0, 0.0)
+    let z_trd: [V3; 15] = [v(0.298, 0.04, 0.0), v(0.308, 0.05, 0.0), v(0.31, 0.058, 0.0), v(0.31, 0.072, 0.0), v(0.3025, 0.076, 0.0), v(0.31, 0.08, 0.0), v(0.31, 0.097, 0.0), v(0.3025, 0.101, 0.0), v(0.31, 0.105, 0.0), v(0.31, 0.122, 0.0), v(0.3025, 0.127, 0.0), v(0.31, 0.132, 0.0), v(0.31, 0.146, 0.0), v(0.308, 0.154, 0.0), v(0.298, 0.162, 0.0)]
+    let _len_z_trd: u64 = 15u64
+    f_dsBurstTyre_lathe1(fused, mut m, mut out, z_trd, _len_z_trd, z_gapB, (z_gapA + 6.28318530717959f32), 24i32)
+    m.st = finish(0x0C0C0Cu32, 23i32, 0.92, 0.0, 0.0)
+    let z_ribY: [f32; 4] = [0.065, 0.0885, 0.1135, 0.139]
+    let z_ribH: [f32; 4] = [0.0065, 0.008, 0.008, 0.0065]
+    for z_k in 0i32..10i32 {
+        let z_ri: i32 = (z_k % 4i32)
+        let z_ang: f32 = draw(mut rng, (z_gapB + 0.1), ((z_gapA + 6.28318530717959f32) - 0.1), fused)
+        let z_c: V3 = v((Geometry.cos(z_ang) * 0.3102), (z_ribY[z_ri.to_u64()] + draw(mut rng, -0.001, 0.001, fused)), (Geometry.sin(z_ang) * 0.3102))
+        m.xf = compose(compose(z_X0, trans(z_c), fused), gen_rot_axis_dsBurstTyre(v(0.0, 1.0, 0.0), (-(z_ang))), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0006, (z_ribH[z_ri.to_u64()] * draw(mut rng, 0.85, 1.0, fused)), draw(mut rng, 0.0016, 0.0024, fused)), 0i32)
+    }
+    m.xf = z_X0
+    let z_fth: [f32; 7] = [1.68, 1.588, 1.5, 1.405, 1.315, 1.22, 1.13]
+    let z_fLr: [f32; 7] = [0.303, 0.309, 0.309, 0.306, 0.299, 0.286, 0.264]
+    let z_fLy: [f32; 7] = [0.04, 0.06, 0.086, 0.116, 0.148, 0.186, 0.202]
+    let z_fUr: [f32; 7] = [0.303, 0.302, 0.299, 0.291, 0.277, 0.254, 0.226]
+    let z_fUy: [f32; 7] = [0.162, 0.176, 0.198, 0.222, 0.25, 0.274, 0.296]
+    let z_opL: [V3; 7] = [zero(); 7]
+    let z_opU: [V3; 7] = [zero(); 7]
+    let z_ipL: [V3; 7] = [zero(); 7]
+    let z_ipU: [V3; 7] = [zero(); 7]
+    for z_i in 0i32..7i32 {
+        let z_dr: f32 = (z_fUr[z_i.to_u64()] - z_fLr[z_i.to_u64()])
+        let z_dy: f32 = (z_fUy[z_i.to_u64()] - z_fLy[z_i.to_u64()])
+        let z_ln: f32 = Geometry.sqrt(mad(z_dr, z_dr, (z_dy * z_dy), fused))
+        let z_er: V3 = v(Geometry.cos(z_fth[z_i.to_u64()]), 0.0, Geometry.sin(z_fth[z_i.to_u64()]))
+        let z_nrm: V3 = add(scale(z_er, (z_dy / z_ln)), v(0.0, ((-(z_dr)) / z_ln), 0.0))
+        let z_pl: V3 = add(scale(z_er, z_fLr[z_i.to_u64()]), v(0.0, z_fLy[z_i.to_u64()], 0.0))
+        let z_pu: V3 = add(scale(z_er, z_fUr[z_i.to_u64()]), v(0.0, z_fUy[z_i.to_u64()], 0.0))
+        z_opL[z_i.to_u64()] = add(z_pl, scale(z_nrm, 0.0032))
+        z_ipL[z_i.to_u64()] = sub(z_pl, scale(z_nrm, 0.0032))
+        z_opU[z_i.to_u64()] = add(z_pu, scale(z_nrm, 0.0032))
+        z_ipU[z_i.to_u64()] = sub(z_pu, scale(z_nrm, 0.0032))
+    }
+    m.st = finish(0x181818u32, 23i32, 0.86, 0.0, 0.0)
+    for z_i_2 in 0i32..6i32 {
+        mb_quad(mut m, mut out, z_opL[z_i_2.to_u64()], z_opL[((z_i_2 + 1i32)).to_u64()], z_opU[((z_i_2 + 1i32)).to_u64()], z_opU[z_i_2.to_u64()])
+    }
+    m.st = finish(0x2C2A27u32, 23i32, 0.92, 0.0, 0.0)
+    for z_i_3 in 0i32..6i32 {
+        mb_quad(mut m, mut out, z_ipL[z_i_3.to_u64()], z_ipU[z_i_3.to_u64()], z_ipU[((z_i_3 + 1i32)).to_u64()], z_ipL[((z_i_3 + 1i32)).to_u64()])
+    }
+    m.st = finish(0x1B1B1Bu32, 23i32, 0.88, 0.0, 0.0)
+    for z_i_4 in 0i32..6i32 {
+        mb_quad(mut m, mut out, z_opL[z_i_4.to_u64()], z_opL[((z_i_4 + 1i32)).to_u64()], z_ipL[((z_i_4 + 1i32)).to_u64()], z_ipL[z_i_4.to_u64()])
+        mb_quad(mut m, mut out, z_opL[z_i_4.to_u64()], z_ipL[z_i_4.to_u64()], z_ipL[((z_i_4 + 1i32)).to_u64()], z_opL[((z_i_4 + 1i32)).to_u64()])
+        mb_quad(mut m, mut out, z_opU[z_i_4.to_u64()], z_opU[((z_i_4 + 1i32)).to_u64()], z_ipU[((z_i_4 + 1i32)).to_u64()], z_ipU[z_i_4.to_u64()])
+        mb_quad(mut m, mut out, z_opU[z_i_4.to_u64()], z_ipU[z_i_4.to_u64()], z_ipU[((z_i_4 + 1i32)).to_u64()], z_opU[((z_i_4 + 1i32)).to_u64()])
+    }
+    mb_quad(mut m, mut out, z_opL[6u64], z_opU[6u64], z_ipU[6u64], z_ipL[6u64])
+    mb_quad(mut m, mut out, z_opL[6u64], z_ipL[6u64], z_ipU[6u64], z_opU[6u64])
+    m.st = finish(0xA8ABAEu32, 7i32, 0.48, 0.0, 0.9)
+    for z_k_2 in 0i32..5i32 {
+        let z_b0: V3 = blend(z_opL[6u64], z_opU[6u64], draw(mut rng, 0.08, 0.92, fused))
+        let z_dir: V3 = norm(v(Geometry.sin(z_fth[6u64]), draw(mut rng, 0.5, 1.0, fused), (-(Geometry.cos(z_fth[6u64])))))
+        mb_cyl(mut m, mut out, sub(z_b0, scale(z_dir, 0.002)), add(z_b0, scale(z_dir, draw(mut rng, 0.014, 0.03, fused))), 0.0017, 0.0011, 4i32, false)
+    }
+    for z_k_3 in 0i32..2i32 {
+        let z_b0_2: V3 = blend(z_opL[6u64], z_opU[6u64], draw(mut rng, 0.2, 0.8, fused))
+        let z_t6: V3 = v(Geometry.sin(z_fth[6u64]), 0.0, (-(Geometry.cos(z_fth[6u64]))))
+        let z_p1: V3 = add(add(z_b0_2, scale(z_t6, 0.014)), v(0.0, 0.01, 0.0))
+        let z_p2: V3 = sub(add(add(z_p1, scale(z_t6, 0.012)), v(0.0, 0.018, 0.0)), scale(v(Geometry.cos(z_fth[6u64]), 0.0, Geometry.sin(z_fth[6u64])), 0.004))
+        let _pts_1: [V3; 3] = [z_b0_2, z_p1, z_p2]
+        mb_tube(mut m, mut out, _pts_1, 0.0016, 4i32)
+    }
+    let z_wy: [f32; 4] = [0.07, 0.091, 0.112, 0.133]
+    for z_j in 0i32..4i32 {
+        let z_pts: [V3; 6] = [zero(); 6]
+        let _len_z_pts: u64 = 0u64
+        for z_i_5 in 0i32..6i32 {
+            z_pts[_len_z_pts] = f_dsBurstTyre_pol0(fused, (0.78 + ((0.85 * z_i_5.to_f32()) / 5.0)), 0.3028, z_wy[z_j.to_u64()])
+            _len_z_pts = (_len_z_pts + 1u64)
+        }
+        mb_tube(mut m, mut out, z_pts, 0.0022, 5i32)
+    }
+    for z_k_4 in 0i32..5i32 {
+        let z_a1: f32 = mad(z_k_4.to_f32(), 0.158, 0.8, fused)
+        let z_a2: f32 = (z_a1 + 0.115)
+        mb_cyl(mut m, mut out, f_dsBurstTyre_pol0(fused, z_a1, 0.3028, 0.07), f_dsBurstTyre_pol0(fused, z_a2, 0.3028, 0.133), 0.0016, 0.0016, 4i32, false)
+        mb_cyl(mut m, mut out, f_dsBurstTyre_pol0(fused, z_a1, 0.3028, 0.133), f_dsBurstTyre_pol0(fused, z_a2, 0.3028, 0.07), 0.0016, 0.0016, 4i32, false)
+    }
+    for z_k_5 in 0i32..3i32 {
+        let z_ang_2: f32 = draw(mut rng, 0.82, 1.45, fused)
+        let z_yy: f32 = draw(mut rng, 0.076, 0.125, fused)
+        let z_er_2: V3 = v(Geometry.cos(z_ang_2), 0.0, Geometry.sin(z_ang_2))
+        let z_et: V3 = v((-(Geometry.sin(z_ang_2))), 0.0, Geometry.cos(z_ang_2))
+        let z_p0: V3 = add(scale(z_er_2, 0.3005), v(0.0, z_yy, 0.0))
+        let z_p1_2: V3 = add(add(scale(z_er_2, 0.3068), scale(z_et, draw(mut rng, -0.01, 0.01, fused))), v(0.0, (z_yy + draw(mut rng, 0.012, 0.022, fused)), 0.0))
+        let z_p2_2: V3 = add(add(scale(z_er_2, 0.3045), scale(z_et, draw(mut rng, -0.02, 0.02, fused))), v(0.0, (z_yy + draw(mut rng, 0.03, 0.046, fused)), 0.0))
+        let _pts_2: [V3; 3] = [z_p0, z_p1_2, z_p2_2]
+        mb_tube(mut m, mut out, _pts_2, 0.0016, 4i32)
+    }
+    for z_k_6 in 0i32..4i32 {
+        let z_yy_2: f32 = draw(mut rng, 0.068, 0.132, fused)
+        mb_cyl(mut m, mut out, f_dsBurstTyre_pol0(fused, (z_gapA + 0.003), 0.3045, z_yy_2), f_dsBurstTyre_pol0(fused, (z_gapA - 0.03), 0.3035, (z_yy_2 + draw(mut rng, -0.003, 0.008, fused))), 0.0015, 0.0011, 4i32, false)
+    }
+    m.st = finish(0x202020u32, 23i32, 0.92, 0.0, 0.0)
+    for z_k_7 in 0i32..5i32 {
+        let z_ang_3: f32 = draw(mut rng, 0.8, 1.6, fused)
+        let z_yy_3: f32 = draw(mut rng, 0.062, 0.14, fused)
+        let z_c_2: V3 = f_dsBurstTyre_pol0(fused, z_ang_3, 0.3035, z_yy_3)
+        m.xf = compose(compose(compose(z_X0, trans(z_c_2), fused), gen_rot_axis_dsBurstTyre(v(0.0, 1.0, 0.0), (-(z_ang_3))), fused), gen_rot_axis_dsBurstTyre(v(0.0, 0.0, 1.0), draw(mut rng, -0.6, 0.6, fused)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(draw(mut rng, 0.002, 0.004, fused), draw(mut rng, 0.004, 0.008, fused), draw(mut rng, 0.004, 0.009, fused)), 0i32)
+    }
+    m.xf = z_X0
+    m.st = finish(0x8A8E93u32, 7i32, 0.58, 0.0, 0.75)
+    let z_bar: [V3; 8] = [v(0.203, 0.03, 0.0), v(0.204, 0.15, 0.0), v(0.2075, 0.168, 0.0), v(0.208, 0.176, 0.0), v(0.2045, 0.183, 0.0), v(0.198, 0.183, 0.0), v(0.196, 0.176, 0.0), v(0.196, 0.045, 0.0)]
+    let _len_z_bar: u64 = 8u64
+    f_dsBurstTyre_lathe1(fused, mut m, mut out, z_bar, _len_z_bar, 0.0, 6.28318530717959f32, 24i32)
+    let z_dsc: [V3; 10] = [v(0.196, 0.118, 0.0), v(0.18, 0.132, 0.0), v(0.15, 0.143, 0.0), v(0.112, 0.151, 0.0), v(0.09, 0.155, 0.0), v(0.086, 0.157, 0.0), v(0.05, 0.157, 0.0), v(0.047, 0.161, 0.0), v(0.03, 0.161, 0.0), v(0.03, 0.15, 0.0)]
+    let _len_z_dsc: u64 = 10u64
+    f_dsBurstTyre_lathe1(fused, mut m, mut out, z_dsc, _len_z_dsc, 0.0, 6.28318530717959f32, 24i32)
+    m.st = finish(0x111214u32, 0i32, 0.9, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.1495, 0.0), v(0.0, 0.152, 0.0), 0.0308, 0.0308, 14i32, true)
+    m.st = finish(0x6C7075u32, 7i32, 0.56, 0.0, 0.85)
+    for z_k_8 in 0i32..5i32 {
+        let z_c_3: V3 = f_dsBurstTyre_pol0(fused, (0.32 + ((z_k_8.to_f32() * 6.28318530717959f32) / 5.0)), 0.068, 0.0)
+        mb_cyl(mut m, mut out, v(z_c_3.x, 0.1565, z_c_3.z), v(z_c_3.x, 0.1745, z_c_3.z), 0.0126, 0.0122, 6i32, true)
+    }
+    m.st = finish(0x505459u32, 7i32, 0.55, 0.0, 0.9)
+    for z_k_9 in 0i32..5i32 {
+        let z_c_4: V3 = f_dsBurstTyre_pol0(fused, (0.32 + ((z_k_9.to_f32() * 6.28318530717959f32) / 5.0)), 0.068, 0.0)
+        mb_cyl(mut m, mut out, v(z_c_4.x, 0.1735, z_c_4.z), v(z_c_4.x, 0.1835, z_c_4.z), 0.0052, 0.005, 6i32, true)
+    }
+    m.st = finish(0x7A4525u32, 0i32, 0.92, 0.0, 0.0)
+    for z_k_10 in 0i32..8i32 {
+        let z_bi: i32 = gridlock.rng_i(mut rng, 3i32)
+        let z_hi: f32 = (if (z_bi == 0i32) { 0.196 } else { (if (z_bi == 1i32) { 0.18 } else { 0.15 }) })
+        let z_lo: f32 = (if (z_bi == 0i32) { 0.18 } else { (if (z_bi == 1i32) { 0.15 } else { 0.112 }) })
+        let z_hr: f32 = draw(mut rng, 0.0025, 0.0055, fused)
+        let z_rc: f32 = draw(mut rng, ((z_lo + z_hr) + 0.0008), ((z_hi - z_hr) - 0.0008), fused)
+        let z_ac: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_dth: f32 = (draw(mut rng, 0.005, 0.013, fused) / z_rc)
+        mb_quad(mut m, mut out, f_dsBurstTyre_pol0(fused, (z_ac - z_dth), (z_rc - z_hr), (f_dsBurstTyre_dsurfY2(fused, (z_rc - z_hr)) + 0.0007)), f_dsBurstTyre_pol0(fused, (z_ac + z_dth), (z_rc - z_hr), (f_dsBurstTyre_dsurfY2(fused, (z_rc - z_hr)) + 0.0007)), f_dsBurstTyre_pol0(fused, (z_ac + z_dth), (z_rc + z_hr), (f_dsBurstTyre_dsurfY2(fused, (z_rc + z_hr)) + 0.0007)), f_dsBurstTyre_pol0(fused, (z_ac - z_dth), (z_rc + z_hr), (f_dsBurstTyre_dsurfY2(fused, (z_rc + z_hr)) + 0.0007)))
+    }
+    m.st = finish(0xC6CACEu32, 7i32, 0.47, 0.0, 0.92)
+    for z_k_11 in 0i32..18i32 {
+        let z_bi_2: i32 = gridlock.rng_i(mut rng, 3i32)
+        let z_hi_2: f32 = (if (z_bi_2 == 0i32) { 0.196 } else { (if (z_bi_2 == 1i32) { 0.18 } else { 0.15 }) })
+        let z_lo_2: f32 = (if (z_bi_2 == 0i32) { 0.18 } else { (if (z_bi_2 == 1i32) { 0.15 } else { 0.112 }) })
+        let z_ra: f32 = draw(mut rng, (z_lo_2 + 0.003), (z_hi_2 - 0.003), fused)
+        let z_rb: f32 = draw(mut rng, (z_lo_2 + 0.003), (z_hi_2 - 0.003), fused)
+        let z_ac_2: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_da: f32 = (((if gridlock.rng_chance(mut rng, 0.5) { 1.0 } else { -1.0 }) * draw(mut rng, 0.012, 0.03, fused)) / ((z_ra + z_rb) * 0.5))
+        let z_p1_3: V3 = f_dsBurstTyre_pol0(fused, z_ac_2, z_ra, 0.0)
+        let z_p2_3: V3 = f_dsBurstTyre_pol0(fused, (z_ac_2 + z_da), z_rb, 0.0)
+        let z_d2: V3 = v((z_p2_3.x - z_p1_3.x), 0.0, (z_p2_3.z - z_p1_3.z))
+        let z_w: V3 = scale(norm(v((-(z_d2.z)), 0.0, z_d2.x)), draw(mut rng, 0.0006, 0.0015, fused))
+        let z_c1: V3 = sub(z_p1_3, z_w)
+        let z_c2: V3 = add(z_p1_3, z_w)
+        let z_c3: V3 = add(z_p2_3, z_w)
+        let z_c4: V3 = sub(z_p2_3, z_w)
+        z_c1.y = (f_dsBurstTyre_dsurfY2(fused, Geometry.sqrt(mad(z_c1.x, z_c1.x, (z_c1.z * z_c1.z), fused))) + 0.0012)
+        z_c2.y = (f_dsBurstTyre_dsurfY2(fused, Geometry.sqrt(mad(z_c2.x, z_c2.x, (z_c2.z * z_c2.z), fused))) + 0.0012)
+        z_c3.y = (f_dsBurstTyre_dsurfY2(fused, Geometry.sqrt(mad(z_c3.x, z_c3.x, (z_c3.z * z_c3.z), fused))) + 0.0012)
+        z_c4.y = (f_dsBurstTyre_dsurfY2(fused, Geometry.sqrt(mad(z_c4.x, z_c4.x, (z_c4.z * z_c4.z), fused))) + 0.0012)
+        mb_quad(mut m, mut out, z_c1, z_c2, z_c3, z_c4)
+    }
+    let z_vang: f32 = 3.45
+    let z_ver: V3 = v(Geometry.cos(z_vang), 0.0, Geometry.sin(z_vang))
+    let z_vr: f32 = 0.158
+    let z_vn: V3 = norm(v((z_ver.x * 0.3667), 1.0, (z_ver.z * 0.3667)))
+    let z_vb: V3 = sub(add(scale(z_ver, z_vr), v(0.0, f_dsBurstTyre_dsurfY2(fused, z_vr), 0.0)), scale(z_vn, 0.002))
+    m.st = finish(0x151515u32, 23i32, 0.86, 0.0, 0.0)
+    let z_v1: V3 = add(z_vb, scale(z_vn, 0.022))
+    mb_cyl(mut m, mut out, z_vb, z_v1, 0.0075, 0.0066, 8i32, true)
+    m.st = finish(0x9A9DA0u32, 7i32, 0.5, 0.0, 0.85)
+    let z_v2: V3 = add(z_v1, scale(z_vn, 0.026))
+    mb_cyl(mut m, mut out, sub(z_v1, scale(z_vn, 0.002)), z_v2, 0.0042, 0.0042, 8i32, true)
+    m.st = finish(0x8B7442u32, 7i32, 0.5, 0.0, 0.8)
+    let z_v3: V3 = add(z_v2, scale(z_vn, 0.007))
+    mb_cyl(mut m, mut out, sub(z_v2, scale(z_vn, 0.001)), z_v3, 0.0049, 0.0049, 8i32, true)
+    m.st = finish(0x1C1C1Cu32, 23i32, 0.8, 0.0, 0.0)
+    let z_v4: V3 = add(z_v3, scale(z_vn, 0.013))
+    mb_cyl(mut m, mut out, sub(z_v3, scale(z_vn, 0.001)), z_v4, 0.0058, 0.0051, 8i32, true)
+    let z_wang: f32 = 5.05
+    m.st = finish(0x7F8387u32, 7i32, 0.62, 0.0, 0.7)
+    let z_wc: V3 = f_dsBurstTyre_pol0(fused, z_wang, 0.2115, 0.176)
+    m.xf = compose(compose(z_X0, trans(z_wc), fused), gen_rot_axis_dsBurstTyre(v(0.0, 1.0, 0.0), (-(z_wang))), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.006, 0.0105, 0.0135), 0i32)
+    mb_box(mut m, mut out, v(-0.0075, 0.001, 0.0), v(0.002, 0.008, 0.0075), 0i32)
+    m.xf = z_X0
+    m.st = finish(0x141414u32, 23i32, 0.9, 0.0, 0.0)
+    for z_k_12 in 0i32..10i32 {
+        let z_sg: i32 = gridlock.rng_i(mut rng, 2i32)
+        let z_lo_3: f32 = (if (z_sg == 0i32) { 0.264 } else { 0.234 })
+        let z_hi_3: f32 = (if (z_sg == 0i32) { 0.286 } else { 0.258 })
+        let z_rr: f32 = draw(mut rng, z_lo_3, z_hi_3, fused)
+        let z_ang_4: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        mb_cyl(mut m, mut out, f_dsBurstTyre_sidePt4(fused, z_ang_4, z_rr, -0.001), f_dsBurstTyre_sidePt4(fused, z_ang_4, z_rr, draw(mut rng, 0.006, 0.012, fused)), 0.0014, 0.0006, 4i32, false)
+    }
+    m.st = finish(0x33302Cu32, 23i32, 0.95, 0.0, 0.0)
+    for z_k_13 in 0i32..5i32 {
+        let z_sg_2: i32 = gridlock.rng_i(mut rng, 2i32)
+        let z_lo_4: f32 = (if (z_sg_2 == 0i32) { 0.268 } else { 0.234 })
+        let z_hi_4: f32 = (if (z_sg_2 == 0i32) { 0.284 } else { 0.258 })
+        let z_rc_2: f32 = draw(mut rng, (z_lo_4 + 0.004), (z_hi_4 - 0.004), fused)
+        let z_hr_2: f32 = draw(mut rng, 0.002, 0.004, fused)
+        let z_ac_3: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_dth_2: f32 = (draw(mut rng, 0.006, 0.012, fused) / z_rc_2)
+        mb_quad(mut m, mut out, f_dsBurstTyre_sidePt4(fused, (z_ac_3 - z_dth_2), (z_rc_2 - z_hr_2), 0.0008), f_dsBurstTyre_sidePt4(fused, (z_ac_3 + z_dth_2), (z_rc_2 - z_hr_2), 0.0008), f_dsBurstTyre_sidePt4(fused, (z_ac_3 + z_dth_2), (z_rc_2 + z_hr_2), 0.0008), f_dsBurstTyre_sidePt4(fused, (z_ac_3 - z_dth_2), (z_rc_2 + z_hr_2), 0.0008))
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsBurstTyre")
+pub fn grid_placed_dsBurstTyre(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsBurstTyre(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

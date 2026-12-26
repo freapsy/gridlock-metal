@@ -1,0 +1,169 @@
+namespace gridlock
+
+priv const CITY_OWNERS_DR_NONE: i32 = -1
+priv const CITY_OWNERS_DR_PLAYER: i32 = 0
+
+// Compact per-vehicle snapshot for nobodys(). Full Car structs stay in C++.
+@derive(Copy) @repr(C) pub struct CityOwnersCar {
+    id: i32 = 0, gen: u32 = 0, driver: i32 = -1
+    on: bool = false, in_traffic: bool = false
+}
+
+@derive(Copy) @repr(C) pub struct CityOwnersRef {
+    id: i32 = -1, gen: u32 = 0
+}
+
+// Host-supplied sentinel ids and non-fixed driver enum values (e.g. DR_CIVIL).
+@derive(Copy) @repr(C) pub struct CityOwnersCtx {
+    hero_veh: i32 = -1, player_target: i32 = -1, dr_civil: i32 = 1
+}
+
+// Emitted in exact cars.v iteration order for host-side mutation and traffic.adopt.
+@derive(Copy) @repr(C) pub struct CityOwnersAction {
+    slot: i32 = 0, id: i32 = 0, gen: u32 = 0, driver: i32 = -1
+    try_adopt: bool = false, add_stray: bool = false
+}
+
+priv fn city_owners_has_ref(refs: [CityOwnersRef], id: i32, gen: u32) -> bool {
+    for i in 0u64..refs.len() {
+        if refs[i].id == id && refs[i].gen == gen {
+            return true
+        }
+    }
+    false
+}
+
+// Evaluates unowned vehicle release in cars.v order and updates had[id] in place.
+// The host keeps the 120-tick filter and executes traffic.adopt and stray pushes
+// in the exact returned action order.
+@export("grid_city_owners")
+pub fn city_owners(
+    cars: [CityOwnersCar],
+    owners: [CityOwnersRef],
+    strays: [CityOwnersRef],
+    ctx: CityOwnersCtx,
+    mut had: [u32],
+    mut actions: [CityOwnersAction]
+) -> u64 {
+    assert actions.len() >= cars.len()
+    let count = 0u64
+    for i in 0u64..cars.len() {
+        let car = cars[i]
+        if !car.on || car.id < 0 { continue }
+        let cid = car.id.to_u64()
+        if cid >= had.len() { continue }
+        if car.in_traffic {
+            had[cid] = car.gen
+            continue
+        }
+        if car.id == ctx.hero_veh || car.id == ctx.player_target { continue }
+        if city_owners_has_ref(owners, car.id, car.gen) {
+            had[cid] = car.gen
+            continue
+        }
+        if had[cid] != car.gen { continue }
+
+        let next_driver = if car.driver == CITY_OWNERS_DR_PLAYER {
+            CITY_OWNERS_DR_NONE
+        } else if car.driver > CITY_OWNERS_DR_PLAYER {
+            ctx.dr_civil
+        } else {
+            car.driver
+        }
+        let try_adopt = car.driver > CITY_OWNERS_DR_PLAYER
+        let in_stray = city_owners_has_ref(strays, car.id, car.gen)
+
+        actions[count] = CityOwnersAction {
+            slot: i.to_i32(), id: car.id, gen: car.gen, driver: next_driver
+            try_adopt: try_adopt, add_stray: !in_stray
+        }
+        count += 1
+    }
+    count
+}
+
+test "city owners updates had for traffic and owned cars without releasing them" {
+    let cars = [CityOwnersCar {}; 5]
+    // slot 0: inactive -> ignored completely
+    cars[0] = CityOwnersCar { id: 0, gen: 9, driver: 2, on: false, in_traffic: true }
+    // slot 1: in_traffic AND hero_veh -> updates had[1], no action
+    cars[1] = CityOwnersCar { id: 1, gen: 11, driver: 0, on: true, in_traffic: true }
+    // slot 2: player_target, not in traffic -> does NOT update had[2], no action
+    cars[2] = CityOwnersCar { id: 2, gen: 22, driver: 0, on: true, in_traffic: false }
+    // slot 3: owned with exact gen -> updates had[3], no action
+    cars[3] = CityOwnersCar { id: 3, gen: 33, driver: 4, on: true, in_traffic: false }
+    // slot 4: owner ref has wrong gen and had[4] != gen -> no update, no action
+    cars[4] = CityOwnersCar { id: 4, gen: 44, driver: 4, on: true, in_traffic: false }
+
+    let owners = [
+        CityOwnersRef { id: 3, gen: 33 },
+        CityOwnersRef { id: 4, gen: 45 }
+    ]
+    let strays = [CityOwnersRef {}; 1]
+    let ctx = CityOwnersCtx { hero_veh: 1, player_target: 2, dr_civil: 7 }
+    let had = [0u32; 8]
+    had[2] = 5u32
+    had[4] = 43u32
+    let actions = [CityOwnersAction {}; 5]
+
+    let n = city_owners(cars, owners, strays, ctx, mut had, mut actions)
+    assert n == 0u64
+    assert had[0] == 0u32 && had[1] == 11u32 && had[2] == 5u32 && had[3] == 33u32 && had[4] == 43u32
+}
+
+test "city owners enforces exact generation and driver transitions" {
+    let cars = [CityOwnersCar {}; 5]
+    // slot 0: had[0] != gen -> skipped
+    cars[0] = CityOwnersCar { id: 0, gen: 10, driver: 0, on: true, in_traffic: false }
+    // slot 1: DR_PLAYER (0) -> DR_NONE (-1), no adopt
+    cars[1] = CityOwnersCar { id: 1, gen: 0, driver: 0, on: true, in_traffic: false }
+    // slot 2: driver > DR_PLAYER -> host dr_civil (9), try_adopt
+    cars[2] = CityOwnersCar { id: 2, gen: 4294967295u32, driver: 3, on: true, in_traffic: false }
+    // slot 3: driver < DR_PLAYER (-2) -> unchanged (-2), no adopt
+    cars[3] = CityOwnersCar { id: 3, gen: 7, driver: -2, on: true, in_traffic: false }
+    // slot 4: owner has wrong gen, had[4] == gen -> released with dr_civil
+    cars[4] = CityOwnersCar { id: 4, gen: 8, driver: 1, on: true, in_traffic: false }
+
+    let owners = [CityOwnersRef { id: 4, gen: 9 }]
+    let strays = [CityOwnersRef { id: -1, gen: 0 }]
+    let ctx = CityOwnersCtx { hero_veh: -1, player_target: -1, dr_civil: 9 }
+    let had = [0u32; 8]
+    had[0] = 9u32
+    had[1] = 0u32
+    had[2] = 4294967295u32
+    had[3] = 7u32
+    had[4] = 8u32
+    let actions = [CityOwnersAction {}; 5]
+
+    let n = city_owners(cars, owners, strays, ctx, mut had, mut actions)
+    assert n == 4u64
+    assert actions[0].slot == 1 && actions[0].driver == -1 && !actions[0].try_adopt && actions[0].add_stray
+    assert actions[1].slot == 2 && actions[1].gen == 4294967295u32 && actions[1].driver == 9 && actions[1].try_adopt && actions[1].add_stray
+    assert actions[2].slot == 3 && actions[2].driver == -2 && !actions[2].try_adopt && actions[2].add_stray
+    assert actions[3].slot == 4 && actions[3].driver == 9 && actions[3].try_adopt && actions[3].add_stray
+}
+
+test "city owners preserves vehicle order and exact stray generation checks" {
+    let cars = [CityOwnersCar {}; 3]
+    cars[0] = CityOwnersCar { id: 5, gen: 12, driver: 2, on: true, in_traffic: false }
+    cars[1] = CityOwnersCar { id: 2, gen: 15, driver: 0, on: true, in_traffic: false }
+    cars[2] = CityOwnersCar { id: 7, gen: 19, driver: 4, on: true, in_traffic: false }
+
+    let owners = [CityOwnersRef { id: -1, gen: 0 }]
+    let strays = [
+        CityOwnersRef { id: 5, gen: 12 },
+        CityOwnersRef { id: 2, gen: 14 }
+    ]
+    let ctx = CityOwnersCtx { hero_veh: -1, player_target: -1, dr_civil: 3 }
+    let had = [0u32; 8]
+    had[5] = 12u32
+    had[2] = 15u32
+    had[7] = 19u32
+    let actions = [CityOwnersAction {}; 3]
+
+    let n = city_owners(cars, owners, strays, ctx, mut had, mut actions)
+    assert n == 3u64
+    assert actions[0].slot == 0 && actions[0].id == 5 && !actions[0].add_stray && actions[0].try_adopt
+    assert actions[1].slot == 1 && actions[1].id == 2 && actions[1].add_stray && !actions[1].try_adopt
+    assert actions[2].slot == 2 && actions[2].id == 7 && actions[2].add_stray && actions[2].try_adopt
+}

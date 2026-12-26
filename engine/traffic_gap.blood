@@ -1,0 +1,77 @@
+namespace gridlock
+
+// Ordered lane snapshot for Traffic::put gap/speed check.
+// rear/nose correspond to rearOf(o)/noseOf(o); cars are passed in lane order.
+@derive(Copy) @repr(C) pub struct GapCar {
+    s: f32 = 0.0, v: f32 = 0.0, rear: f32 = 0.0, nose: f32 = 0.0
+}
+
+@export("grid_traffic_gap")
+pub fn traffic_gap(speed: f32, length: f32, s: f32, half: f32, ax: f32, cars: [GapCar]) -> f32 needs { Math } {
+    let back = ax + half
+    let front = half - ax
+    let go = speed * 0.75
+    let end_rem = length - s - 5.0
+    let end_go = Math.sqrt(3.2 * maxf(0.0, end_rem))
+    if end_go < go { go = end_go }
+
+    for i in 0u64..cars.len() {
+        let o = cars[i]
+        if o.s > s {
+            let f = o.s - o.rear - s - front
+            let gap = f - 2.5
+            let ahead_go = Math.sqrt(o.v * o.v + 3.2 * maxf(0.0, gap))
+            if ahead_go < go { go = ahead_go }
+            break
+        }
+        let b = s - back - o.s - o.nose
+        let dv2 = o.v * o.v - go * go
+        let need = 3.0 + o.v * 1.1 + maxf(0.0, dv2) / 5.0
+        if b < need { return -1.0 }
+    }
+    go
+}
+
+test "traffic gap keeps 75 percent lane speed and clamps near lane end" {
+    provide { Math } {
+        let far = [GapCar { s: 0.0, v: 0.0, rear: 2.0, nose: 2.0 }; 1]
+        assert traffic_gap(20.0, 200.0, 50.0, 2.0, 1.0, far) == 15.0
+        let near_end = traffic_gap(20.0, 70.0, 55.0, 2.0, 1.0, far)
+        assert near_end > 5.65 && near_end < 5.66
+        assert traffic_gap(20.0, 60.0, 56.0, 2.0, 1.0, far) == 0.0
+    }
+}
+
+test "traffic gap clamps to first car ahead and stops scanning lane" {
+    provide { Math } {
+        let cars = [GapCar {}; 2]
+        cars[0] = GapCar { s: 60.0, v: 6.0, rear: 2.0, nose: 2.0 }
+        cars[1] = GapCar { s: 61.0, v: 0.0, rear: 2.0, nose: 2.0 }
+        let g = traffic_gap(20.0, 200.0, 50.0, 2.0, 1.0, cars)
+        assert g > 7.09 && g < 7.11
+
+        let tight = [GapCar { s: 54.0, v: 4.0, rear: 2.0, nose: 2.0 }; 1]
+        assert traffic_gap(20.0, 200.0, 50.0, 2.0, 1.0, tight) == 4.0
+    }
+}
+
+test "traffic gap rejects insufficient rear clearance and keeps ordered loop semantics" {
+    provide { Math } {
+        let fast_bad = [GapCar { s: -14.0, v: 20.0, rear: 2.0, nose: 2.0 }; 1]
+        assert traffic_gap(20.0, 200.0, 50.0, 2.0, 1.0, fast_bad) == -1.0
+
+        let fast_ok = [GapCar { s: -15.0, v: 20.0, rear: 2.0, nose: 2.0 }; 1]
+        assert traffic_gap(20.0, 200.0, 50.0, 2.0, 1.0, fast_ok) == 15.0
+
+        let overlap = [GapCar { s: 50.0, v: 0.0, rear: 2.0, nose: 2.0 }; 1]
+        assert traffic_gap(20.0, 200.0, 50.0, 2.0, 1.0, overlap) == -1.0
+
+        let slow_bad = [GapCar { s: 31.5, v: 10.0, rear: 2.0, nose: 2.0 }; 1]
+        assert traffic_gap(20.0, 200.0, 50.0, 2.0, 1.0, slow_bad) == -1.0
+
+        let mixed = [GapCar {}; 2]
+        mixed[0] = GapCar { s: 31.0, v: 10.0, rear: 2.0, nose: 2.0 }
+        mixed[1] = GapCar { s: 54.0, v: 4.0, rear: 2.0, nose: 2.0 }
+        assert traffic_gap(20.0, 200.0, 50.0, 2.0, 1.0, mixed) == 4.0
+    }
+}

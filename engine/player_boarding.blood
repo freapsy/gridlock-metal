@@ -1,0 +1,207 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct BoardExitKeys {
+    current: HealthPoint, previous: HealthPoint
+    elapsed: f32, buffer: f32, fade: f32
+    ground: bool, fallen: bool, weapon3: bool, weapon4: bool, pistol: bool, smg: bool
+    vehicle: bool, board: bool
+}
+@repr(C) pub struct BoardExit {
+    launch: HealthPoint = HealthPoint { x: 0.0, y: 0.0, z: 0.0 }
+    elapsed: f32 = 0.0, buffer: f32, weapon: i32 = -1
+    seek: bool = false, step: bool = false, fallen: bool = false, contacts: bool = false
+}
+
+// The vehicle query runs only after weapon selection. If no car is found,
+// the same plan still holds the result of the delayed board button.
+@export("grid_player_board_exit")
+pub fn player_board_exit(k: BoardExitKeys) -> BoardExit {
+    let a = BoardExit { buffer: k.buffer }
+    let ready = k.elapsed > 0.25
+    if ready && k.ground && (k.weapon3 || k.weapon4) {
+        if k.weapon3 && k.pistol { a.weapon = PISTOL }
+        if !k.weapon3 && k.smg { a.weapon = SMG }
+        if a.weapon >= 0 { return a }
+    }
+    let can_leave = ready && (k.ground || k.fallen)
+    a.seek = can_leave && k.vehicle
+    a.buffer = if k.board && k.elapsed > 0.05 { 0.9 } else { k.buffer - BOARD_DT }
+    a.step = can_leave && a.buffer > 0.0
+    a.fallen = k.fallen
+    if k.fallen && (a.seek || a.step) {
+        a.launch = health_scale(health_sub(k.current, k.previous), 1.0 / BOARD_DT)
+        a.elapsed = 1.0
+    }
+    a.contacts = !k.fallen && k.fade >= 0.5
+    a
+}
+
+priv fn boarding_flat(v: HealthPoint) -> HealthPoint { health_xyz(v.x, 0.0, v.z) }
+
+@derive(Copy) @repr(C) pub struct BoardTouch {
+    position: HealthPoint, velocity: HealthPoint, normal: HealthPoint
+    centre: HealthPoint, car_speed: HealthPoint
+    yaw: f32, depth: f32, top: f32, up: f32, slam: f32
+    airborne: bool, ground: bool, forward: bool
+}
+@repr(C) pub struct BoardResponse {
+    position: HealthPoint, velocity: HealthPoint, yaw: f32
+    spin: HealthPoint = HealthPoint { x: 0.0, y: 0.0, z: 0.0 }
+    closing: f32 = 0.0, damage: f32 = 0.0
+    hop: bool = false, thrown: bool = false, bail: bool = false
+}
+
+// A contact can move the lower sample before the upper sample is tested.
+// Return the resolved position even when the collision ends the trick.
+@export("grid_player_board_touch")
+pub fn player_board_touch(c: BoardTouch) -> BoardResponse needs { Math } {
+    let a = BoardResponse { position: c.position, velocity: c.velocity, yaw: c.yaw }
+    if c.airborne && c.up > 0.7 &&
+       ((c.normal.y > 0.55 && c.velocity.y < c.car_speed.y + 0.5) || c.top - c.position.y < 0.34) {
+        a.position.y = maxf(c.position.y, minf(c.top, c.position.y + 0.34))
+        a.hop = true
+        return a
+    }
+    let face = boarding_flat(c.normal)
+    if walk_length(face) < 0.3 { face = boarding_flat(health_sub(c.position, c.centre)) }
+    face = health_unit(face)
+    let closing = health_dot(health_sub(c.car_speed, c.velocity), face)
+    let own = health_dot(c.car_speed, face)
+    if closing > 4.0 && own > 2.6 {
+        a.thrown = true
+        a.damage = maxf(0.0, closing - 5.0) * 0.03
+        a.closing = closing
+        a.velocity = health_add(health_scale(face, own * 1.05), health_xyz(0.0, own.fma(0.15, 1.4), 0.0))
+        a.spin = health_scale(health_cross(face, health_xyz(0.0, 1.0, 0.0)), -own.fma(0.2, 1.0))
+        return a
+    }
+    a.position = health_shift(c.position, face, minf(c.depth, 0.15))
+    let approach = health_dot(health_sub(c.velocity, c.car_speed), face)
+    if approach < -c.slam {
+        a.bail = true
+        return a
+    }
+    if approach < 0.0 { a.velocity = health_sub(c.velocity, health_scale(face, approach * 1.15)) }
+    if c.ground {
+        let delta = wrap_angle(Math.atan2(a.velocity.z, a.velocity.x) - c.yaw)
+        let speed = walk_length(boarding_flat(a.velocity))
+        if approach < -0.3 && speed > 0.5 && board_abs(delta) < 1.4 {
+            a.yaw = delta.fma(0.25, c.yaw)
+        } else if c.forward && speed < 0.8 {
+            let turn = wrap_angle(Math.atan2(face.z, face.x) - c.yaw)
+            turn -= dyn_sign(turn) * minf(board_abs(turn), 0.95)
+            a.yaw = clamp(turn * 3.0, -3.2, 3.2).fma(BOARD_DT, c.yaw)
+        }
+    }
+    a
+}
+
+@derive(Copy) @repr(C) pub struct PlayerExposure {
+    position: HealthPoint, centre: HealthPoint, velocity: HealthPoint, front: HealthPoint, right: HealthPoint
+    yaw: f32, shake: f32, mass: f32, local_x: f32, vehicle: i32, over: i32
+    in_car: bool, dead: bool
+}
+@repr(C) pub struct PlayerImpulse {
+    launch: HealthPoint = HealthPoint { x: 0.0, y: 0.0, z: 0.0 }
+    spin: HealthPoint = HealthPoint { x: 0.0, y: 0.0, z: 0.0 }
+    shake: f32, damage: f32 = 0.0, hurt: bool = false, thrown: bool = false
+    glass: bool = false, bike: bool = false
+}
+
+priv fn boarding_spin(mut r: Rng, scale: f32) -> HealthPoint needs { Math } {
+    let q = rng_dir(mut r)
+    health_scale(health_xyz(q.x, q.y, q.z), scale)
+}
+
+// Resolve one relevant event at a time. thrown() changes the active vehicle
+// and burstApart() can consume random draws before the player's impulse.
+@export("grid_player_impulse")
+pub fn player_impulse(mut r: Rng, s: PlayerExposure, e: BusEvent) -> PlayerImpulse needs { Math } {
+    let a = PlayerImpulse { shake: s.shake }
+    let p = health_xyz(e.x, e.y, e.z)
+    let own = s.vehicle >= 0 && e.who == s.vehicle
+    if e.kind == CROWD_BAIL && own {
+        let v = health_scale(s.velocity, 0.95)
+        let lift = if s.over < 0 { 1.5f32 } else { 3.4f32 }
+        a.launch = health_add(v, health_xyz(0.0, lift + minf(3.0, e.mag * 0.08), 0.0))
+        let direction = health_unit(health_shift(boarding_flat(v), walk_face(s.yaw), 0.01))
+        a.spin = health_scale(health_cross(health_xyz(0.0, 1.0, 0.0), direction), minf(6.0, e.mag * 0.35))
+        a.thrown = true
+        a.bike = true
+    } else if e.kind == HEAR_CRASH && own {
+        let jolt = e.mag * (if s.mass > 4000.0 { 0.55f32 } else { 1.0f32 })
+        a.shake = maxf(s.shake, dyn_sat(jolt / 16.0))
+        if jolt > 8.0 {
+            a.hurt = true
+            a.damage = (jolt - 8.0) * 0.008
+        }
+        if s.in_car && jolt > 27.0 && s.local_x > 0.0 {
+            a.launch = health_add(health_scale(s.front, e.mag * 0.62), health_xyz(0.0, 3.6, 0.0))
+            a.spin = health_scale(s.right, -2.5)
+            a.thrown = true
+            a.glass = true
+        }
+    } else if e.kind == CROWD_PUNCH && e.who == CROWD_HERO && !s.dead {
+        a.hurt = true
+        a.damage = e.mag * 0.02
+        a.shake = maxf(s.shake, dyn_sat(e.mag * 0.12))
+        if e.mag > 4.0 && s.vehicle < 0 {
+            let direction = health_unit(boarding_flat(health_sub(s.position, p)))
+            a.launch = health_add(health_scale(direction, e.mag * 0.9), health_xyz(0.0, 0.8, 0.0))
+            a.thrown = true
+        }
+    } else if e.kind == HEAR_JACK && own && s.in_car && e.by > 0 {
+        let side = dyn_sign(health_dot(health_sub(p, s.centre), s.right))
+        a.launch = health_add(health_shift(s.velocity, s.right, 3.2 * side), health_xyz(0.0, 0.9, 0.0))
+        a.thrown = true
+    } else if e.kind == HEAR_BLAST {
+        let delta = health_sub(health_add(s.position, health_xyz(0.0, 0.8, 0.0)), p)
+        let distance = walk_length(delta)
+        if own {
+            a.hurt = true
+            a.damage = 3.0
+            let x = rng_range(mut r, -2.0, 2.0)
+            let z = rng_range(mut r, -2.0, 2.0)
+            a.launch = health_xyz(x, 6.0, z)
+            a.spin = boarding_spin(mut r, 4.0)
+            a.thrown = true
+        } else if distance < 9.0 && !s.in_car {
+            let k = 1.0 - distance / 9.0
+            a.hurt = true
+            a.damage = k * 1.1
+            a.shake = maxf(a.shake, k)
+            if k > 0.2 {
+                a.launch = health_add(health_scale(health_unit(delta), k.fma(9.0, 4.0)), health_xyz(0.0, 3.0 * k, 0.0))
+                a.spin = boarding_spin(mut r, 5.0)
+                a.thrown = true
+            }
+        }
+    }
+    a
+}
+
+test "player boarding board press survives an airborne frame" {
+    let p = health_xyz(0.0, 0.0, 0.0)
+    let k = BoardExitKeys { current: p, previous: p, elapsed: 0.4, buffer: 0.0, fade: 1.0,
+                            ground: false, fallen: false, weapon3: false, weapon4: false, pistol: false,
+                            smg: false, vehicle: false, board: true }
+    let buffered = player_board_exit(k)
+    assert !buffered.step && buffered.buffer == 0.9f32
+    k.board = false
+    k.ground = true
+    k.buffer = buffered.buffer
+    assert player_board_exit(k).step
+}
+
+test "player boarding vehicle ownership changes after a launch" {
+    provide { Math } {
+        let p = health_xyz(0.0, 0.0, 0.0)
+        let s = PlayerExposure { position: p, centre: p, velocity: p, front: p, right: p,
+            yaw: 0.0, shake: 0.0, mass: 1000.0, local_x: 1.0, vehicle: 1, over: -1, in_car: true, dead: false }
+        let r = rng_seed(222)
+        let crash = BusEvent { kind: HEAR_CRASH, who: 1, mag: 28.0 }
+        assert player_impulse(mut r, s, crash).glass
+        s.vehicle = -1
+        assert !player_impulse(mut r, s, crash).thrown
+    }
+}

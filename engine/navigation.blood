@@ -1,0 +1,115 @@
+namespace gridlock
+
+// The quarry uses metre cells, indexed in rows. Ties in the open set go to
+// the smallest cell index, matching the native priority_queue of pairs.
+extern service Geometry {
+    fn hypot(x: f32, y: f32) -> f32 = "hypotf"
+}
+@derive(Copy)
+priv struct Candidate { cost: f32, cell: i32 }
+priv fn earlier(a: Candidate, b: Candidate) -> bool {
+    a.cost < b.cost || (a.cost == b.cost && a.cell < b.cell)
+}
+priv fn enqueue(mut heap: Vec<Candidate>, item: Candidate) {
+    let n = heap.len()
+    heap.push(item)
+    loop (i: u64 = n) {
+        if i == 0 { heap[i] = item; break }
+        let parent = (i - 1) / 2
+        let up = heap[parent]
+        if !earlier(item, up) { heap[i] = item; break }
+        heap[i] = up
+        continue(parent)
+    }
+}
+priv fn dequeue(mut heap: Vec<Candidate>) -> Candidate {
+    let first = heap[0]
+    let last = heap.pop() ?? first
+    let size = heap.len()
+    if size == 0 { return first }
+    loop (i: u64 = 0) {
+        let child = i * 2 + 1
+        if child >= size { heap[i] = last; break }
+        if child + 1 < size && earlier(heap[child + 1], heap[child]) { child += 1 }
+        let down = heap[child]
+        if !earlier(down, last) { heap[i] = last; break }
+        heap[i] = down
+        continue(child)
+    }
+    first
+}
+priv fn remaining_distance(cell: i32, goal: i32, width: i32) -> f32 needs { Geometry } {
+    Geometry.hypot((cell % width - goal % width).to_f32(), (cell / width - goal / width).to_f32())
+}
+priv fn passable(shut: [u8], width: i32, height: i32, x: i32, y: i32, goal: i32, travel: f32) -> bool {
+    if x < 0 || y < 0 || x >= width || y >= height { return false }
+    let cell = y * width + x
+    shut[cell.to_u64()] == 0 || cell == goal || travel < 2.0
+}
+// Returns the reverse route, with the destination first and starting cell omitted.
+// The caller owns reusable arrays. They never alias the obstacle map or each other.
+@export("grid_route")
+pub fn route(shut: [u8], width: i32, height: i32, start: i32, goal: i32,
+             mut costs: [f32], mut parents: [i32], mut path: [i32]) -> u64 needs { Geometry } {
+    if width <= 0 || height <= 0 || width > 32767 || height > 32767 { return 0 }
+    let count = width * height
+    let n = count.to_u64()
+    if shut.len() != n || costs.len() < n || parents.len() < n || path.len() < n { return 0 }
+    if start < 0 || goal < 0 || start >= count || goal >= count || start == goal { return 0 }
+    for i in 0u64..n {
+        costs[i] = 1000000000.0
+        parents[i] = -1
+    }
+    let queue = Vec.with_capacity<Candidate>(128)
+    costs[start.to_u64()] = 0.0
+    enqueue(mut queue, Candidate { cell: start, cost: remaining_distance(start, goal, width) })
+    loop {
+        if queue.is_empty() { break }
+        let item = dequeue(mut queue)
+        let cell = item.cell
+        if cell == goal { break }
+        let current = costs[cell.to_u64()]
+        if item.cost > current + remaining_distance(cell, goal, width) + 0.001 { continue }
+        let x = cell % width
+        let y = cell / width
+        for dx in -1i32..=1i32 {
+            for dy in -1i32..=1i32 {
+                if dx == 0 && dy == 0 { continue }
+                if !passable(shut, width, height, x + dx, y + dy, goal, current) { continue }
+                let diagonal = dx != 0 && dy != 0
+                if diagonal && !(passable(shut, width, height, x + dx, y, goal, current)
+                    && passable(shut, width, height, x, y + dy, goal, current)) { continue }
+                let next = cell + dy * width + dx
+                let index = next.to_u64()
+                let cost = current + (if diagonal { 1.414 } else { 1.0 })
+                if cost < costs[index] {
+                    costs[index] = cost
+                    parents[index] = cell
+                    enqueue(mut queue, Candidate { cell: next, cost: cost + remaining_distance(next, goal, width) })
+                }
+            }
+        }
+        continue
+    }
+    if parents[goal.to_u64()] < 0 { return 0 }
+    loop (cell: i32 = goal, length: u64 = 0) {
+        if cell == start { break length }
+        path[length] = cell
+        continue(parents[cell.to_u64()], length + 1)
+    }
+}
+test "diagonal path and blocked exit" {
+    let map = Vec.filled<u8>(49, 0)
+    let costs = Vec.filled<f32>(49, 0.0)
+    let parents = Vec.filled<i32>(49, -1)
+    let path = Vec.filled<i32>(49, -1)
+    provide { Geometry } {
+        assert route(map, 7, 7, 0, 48, mut costs, mut parents, mut path) == 6
+        assert path[0] == 48 && path[5] == 8
+        for row in 0u64..7u64 { map[row * 7 + 4] = 1 }
+        assert route(map, 7, 7, 0, 48, mut costs, mut parents, mut path) == 0
+        map[4] = 0
+        assert route(map, 7, 7, 0, 48, mut costs, mut parents, mut path) > 6
+        assert route(map, 7, 7, 0, 0, mut costs, mut parents, mut path) == 0
+    }
+}

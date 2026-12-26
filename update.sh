@@ -1,17 +1,23 @@
 #!/bin/zsh
-# Installs or updates GRIDLOCK Metal in /Applications from the newest GitHub release:
+# Installs or updates GRIDLOCK Blood in /Applications from the newest GitHub release:
 #   curl -fsSL https://raw.githubusercontent.com/freapsy/gridlock-metal/main/update.sh | zsh
 main() {
   emulate -L zsh
   local from=${GRIDLOCK_FROM:-https://github.com/freapsy/gridlock-metal/releases/latest/download}
-  local apps=${GRIDLOCK_APPS:-/Applications} name="GRIDLOCK '02 FPS.app" zip=GRIDLOCK-Metal.zip tmp sums old want
+  local apps=${GRIDLOCK_APPS:-/Applications} name="GRIDLOCK Blood.app" zip=GRIDLOCK-Blood.zip tmp sums old want
   local app=$apps/$name run=Contents/MacOS/gridlock
   fail() { print -u2 "$1"; return 1; }
-  [[ $(uname -m) == arm64 ]] || { fail "GRIDLOCK Metal needs a Mac with Apple Silicon."; return 1; }
+  [[ $(uname -m) == arm64 ]] || { fail "GRIDLOCK Blood needs a Mac with Apple Silicon."; return 1; }
+  [[ $(sw_vers -productVersion | cut -d. -f1) -ge 15 ]] || { fail "GRIDLOCK Blood needs macOS 15 or newer."; return 1; }
   sums=$(curl -fsSL "$from/SHA256SUMS") || { fail "GitHub could not be reached. Nothing was changed."; return 1; }
   want=$(awk '$2 == "gridlock" {print $1}' <<< $sums)
   [[ ${#want} == 64 ]] || { fail "The release is incomplete. Nothing was changed."; return 1; }
-  if [[ -f $app/$run && $(shasum -a 256 < $app/$run | cut -c1-64) == $want ]]; then print "GRIDLOCK Metal is up to date."; return 0; fi
+  # A matching executable alone cannot detect missing or damaged resources.
+  if [[ -f $app/$run && $(shasum -a 256 < $app/$run | cut -c1-64) == $want ]] &&
+      codesign --verify --deep --strict "$app" 2>/dev/null; then
+    print "GRIDLOCK Blood is up to date."
+    return 0
+  fi
   pgrep -xq gridlock && { fail "Please quit the game first, then run this again."; return 1; }
   [[ -w $apps ]] || { fail "$apps is not writable for this user. Nothing was changed."; return 1; }
   tmp=$(mktemp -d "$apps/.gridlock-update.XXXXXX") || return 1  # on the same disk, so the swap is a rename

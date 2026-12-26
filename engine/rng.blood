@@ -1,0 +1,73 @@
+namespace gridlock
+
+// The state is already warmed up when it crosses a save or host boundary.
+@derive(Copy) @repr(C) pub struct Rng {
+    s: u32
+}
+@derive(Copy) @repr(C) pub struct RngDir {
+    x: f32
+    y: f32
+    z: f32
+}
+
+pub fn rng_next(mut g: Rng) -> u32 {
+    g.s ^= g.s << 13
+    g.s ^= g.s >> 17
+    g.s ^= g.s << 5
+    g.s
+}
+
+@overflow(wrap)
+priv fn rng_mix(seed: u32) -> u32 {
+    seed * 2654435761u32 + 0x9E3779B9u32
+}
+pub fn rng_seed(seed: u32) -> Rng {
+    let g = Rng { s: rng_mix(seed) }
+    if g.s == 0 { g.s = 1 }
+    rng_next(mut g)
+    rng_next(mut g)
+    g
+}
+
+pub fn rng_f(mut g: Rng) -> f32 {
+    (rng_next(mut g) & 0xFFFFFFu32).to_f32() / 16777216.0
+}
+pub fn rng_i(mut g: Rng, n: i32) -> i32 {
+    assert n != 0
+    (rng_next(mut g) % n.to_u32()).to_i32()
+}
+// Apple Clang fuses both this interpolation and 1 - z*z in dir on arm64.
+pub fn rng_range(mut g: Rng, a: f32, b: f32) -> f32 {
+    (b - a).fma(rng_f(mut g), a)
+}
+pub fn rng_chance(mut g: Rng, p: f32) -> bool {
+    rng_f(mut g) < p
+}
+pub fn rng_dir(mut g: Rng) -> RngDir needs { Math } {
+    let z = rng_range(mut g, -1.0, 1.0)
+    let a = rng_range(mut g, 0.0, 6.28318530717959)
+    let q = Math.sqrt((-z).fma(z, 1.0))
+    RngDir { x: q * Math.cos(a), y: z, z: q * Math.sin(a) }
+}
+
+test "constructor and four draws per reference seed" {
+    let seeds = [0u32, 1, 77, 123, 4294967295]
+    let states = [
+        3761132862u32, 2075758394, 25405621, 3862129951, 4186559031,
+        2697616902, 2320997347, 1548954038, 366695812, 2450959377,
+        3663822226, 1337698331, 1839365543, 1623660844, 4290364285,
+        4155443317, 3264595845, 919473239, 534145365, 2372445515,
+        537014280, 2791531049, 2397225082, 189827724, 1512175116
+    ]
+    for i in 0u64..seeds.len() {
+        let g = rng_seed(seeds[i])
+        assert g.s == states[5 * i]
+        for j in 1u64..5u64 {
+            assert rng_next(mut g) == states[5 * i + j]
+        }
+    }
+}
+test "zero after mixing is replaced before both warm-up draws" {
+    assert rng_mix(2342946167) == 0
+    assert rng_seed(2342946167).s == 67634689
+}

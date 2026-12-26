@@ -1,0 +1,227 @@
+namespace gridlock
+
+// Player::Act. Climbing already has control before this step runs.
+priv const WALK_MOVE: i32 = 0
+priv const WALK_AIR: i32 = 1
+priv const WALK_LAND: i32 = 2
+priv const WALK_ROLL: i32 = 3
+priv const WALK_HIT: i32 = 7
+
+@derive(Copy) @repr(C) pub struct FootMotion {
+    velocity: HealthPoint
+    aim: HealthPoint
+    yaw: f32 = 0.0
+    plant: f32 = 0.0
+    dip: f32 = 0.0
+    elapsed: f32 = 0.0
+    stamina: f32 = 1.0
+    winded: f32 = 0.0
+    mouse: f32 = 0.0
+    turn: f32 = 0.0
+    sneak: bool = false
+    sprint: bool = false
+}
+
+@repr(C) pub struct FootControl {
+    wish: HealthPoint
+    look: HealthPoint
+    action: i32 = 0
+    dt: f32 = 0.0
+    slope: f32 = 1.0
+    duration: f32 = 0.0
+    lunge: f32 = 0.0
+    hold: f32 = 0.0
+    side: f32 = 0.0
+    top: f32 = 0.0
+    vertical: f32 = 0.0
+    airborne: f32 = 0.0
+    grounded: bool = true
+    first: bool = false
+    camera_active: bool = false
+    aiming: bool = false
+    gun: bool = false
+    locked: bool = false
+    mouse_moved: bool = false
+    turn_key: bool = false
+    sneak_key: bool = false
+    sprint_key: bool = false
+    jump_hit: bool = false
+    jump_down: bool = false
+    steer_only: bool = false
+    strafe: bool = false
+}
+
+@derive(Copy) @repr(C) pub struct FootStep {
+    direction: HealthPoint
+    old_speed: f32 = 0.0
+    speed: f32 = 0.0
+    yaw_rate: f32 = 0.0
+    blend: f32 = 0.0
+    reach: f32 = 0.0
+    vertical: f32 = 0.0
+    airborne: f32 = 0.0
+    planted: bool = false
+    steered: bool = false
+    strafe: bool = false
+    jump: bool = false
+    grab: bool = false
+}
+
+priv fn walk_length(v: HealthPoint) -> f32 needs { Math } { Math.sqrt(health_dot(v, v)) }
+priv fn walk_face(yaw: f32) -> HealthPoint needs { Math } {
+    health_xyz(Math.cos(yaw), 0.0, Math.sin(yaw))
+}
+
+priv fn walk_steer(mut s: FootMotion, c: FootControl, mut p: FootStep, want: HealthPoint,
+                   top: f32, strafe: bool) needs { Math } {
+    let moving = walk_length(want) > 0.1
+    let yaw0 = s.yaw
+    let dt = c.dt
+    p.steered = true
+    p.strafe = strafe
+    p.old_speed = walk_length(s.velocity)
+    let to = health_xyz(0.0, 0.0, 0.0)
+    if strafe {
+        if c.camera_active { s.aim = c.look }
+        to = health_scale(want, top)
+        let angle = Math.atan2(s.aim.z, s.aim.x)
+        s.yaw = wrap_angle(angle - yaw0).fma(1.0 - Math.exp(-14.0 * dt), yaw0)
+    } else if moving {
+        let angle = wrap_angle(Math.atan2(want.z, want.x) - yaw0)
+        let rate = time_mix(13.0, 8.0, clamp(p.old_speed / 7.0, 0.0, 1.0))
+        s.yaw += clamp(angle * (1.0 - Math.exp(-rate * dt)), -11.0 * dt, 11.0 * dt)
+        let turn = time_mix(0.25, 1.0, smooth(-0.3, 0.6, Math.cos(angle)))
+        to = health_scale(walk_face(s.yaw), top * turn)
+    }
+    if s.plant <= 0.0 && c.grounded && c.action == WALK_MOVE && p.old_speed > 3.4 && moving
+        && health_dot(s.velocity, to) < -0.25 * p.old_speed * walk_length(to) {
+        p.planted = true
+        s.plant = 0.30
+        s.dip = maxf(s.dip, p.old_speed.fma(0.05, 0.16))
+    }
+    s.plant -= dt
+    if s.plant > 0.10 { to = health_scale(to, 0.12) }
+    let rate: f32 = if c.slope < 0.72 { 5.0 } else if !c.grounded { 3.5 } else if moving { 22.0 } else { 17.0 }
+    let delta = health_sub(to, s.velocity)
+    let length = walk_length(delta)
+    let step = rate * dt
+    s.velocity = health_add(s.velocity, if length > step { health_scale(delta, step / length) } else { delta })
+    s.yaw = wrap_angle(s.yaw)
+    p.speed = walk_length(s.velocity)
+    if dt > 0.0001 { p.yaw_rate = wrap_angle(s.yaw - yaw0) / dt }
+}
+
+priv fn walk_air(mut s: FootMotion, c: FootControl, mut p: FootStep, wish: HealthPoint,
+                 moving: bool, sprint: bool) needs { Math } {
+    let rolling = c.action == WALK_ROLL && p.blend == 0.0
+    p.jump = c.jump_hit && c.grounded && !rolling && c.action != WALK_HIT
+    if p.jump {
+        p.reach = walk_length(s.velocity).fma(0.16, 0.75)
+        p.vertical = if sprint { 4.9 } else { 4.55 }
+        p.airborne = 0.0
+    } else if c.action != WALK_AIR { return }
+    p.airborne += c.dt
+    if !c.jump_down && p.vertical > 2.4 {
+        p.vertical = time_mix(2.4, p.vertical, Math.exp(-10.0 * c.dt))
+    }
+    let probe = p.airborne > 0.14 && p.vertical < 3.0 && (c.jump_down || moving)
+    if p.jump || probe {
+        let face = walk_face(s.yaw)
+        p.direction = if moving { health_unit(wish) } else { face }
+        p.grab = probe && health_dot(p.direction, face) > 0.5
+    }
+}
+
+// One call for normal movement or the approach to a car. The latter must
+// not advance stamina, action clocks, jump state or mouse input.
+@export("grid_foot_motion")
+pub fn foot_motion(mut s: FootMotion, c: FootControl) -> FootStep needs { Math } {
+    let p = FootStep { direction: health_xyz(0.0, 0.0, 0.0), vertical: c.vertical, airborne: c.airborne }
+    if c.steer_only {
+        walk_steer(mut s, c, mut p, c.wish, c.top, c.strafe)
+        return p
+    }
+    let wish = c.wish
+    s.mouse = if c.mouse_moved { 3.0 } else { s.mouse - c.dt }
+    s.turn = if c.aiming && c.turn_key && !c.locked && s.mouse < 0.0 { c.side } else { 0.0 }
+    let front = health_unit(health_xyz(c.look.x, 0.0, c.look.z))
+    if s.turn != 0.0 { wish = health_scale(front, health_dot(wish, front)) }
+    let moving = walk_length(wish) > 0.1
+    s.sneak = c.sneak_key && c.grounded
+    let ahead = if c.first && moving { health_dot(health_unit(wish), front) } else { 1.0 }
+    let sprint = c.sprint_key && moving && !c.aiming && s.winded <= 0.0 && ahead > 0.3
+        && !(c.first && c.gun && c.hold > 0.75)
+    s.sprint = sprint && c.grounded
+    if sprint {
+        s.stamina -= c.dt / 14.0
+        if s.stamina <= 0.0 {
+            s.stamina = 0.0
+            s.winded = 2.5
+        }
+    } else {
+        s.stamina = minf(1.0, s.stamina + c.dt / 9.0)
+    }
+    s.winded -= c.dt
+    let top: f32 = if s.sneak { 1.6 } else if c.aiming { 2.3 } else if sprint { 7.1 } else { 4.0 }
+    if c.first && ahead < -0.3 { top *= 0.8 }
+    if c.slope < 0.9 { top *= time_mix(0.55, 1.0, clamp((c.slope - 0.6) / 0.3, 0.0, 1.0)) }
+    s.elapsed += c.dt
+    if c.action == WALK_ROLL {
+        let rate = time_mix(4.6, 3.4, clamp(s.elapsed / c.duration, 0.0, 1.0))
+        s.velocity = health_scale(walk_face(s.yaw), rate)
+        if s.elapsed > c.duration { p.blend = 0.15 }
+    } else if c.action == WALK_LAND {
+        top *= time_mix(0.25, 0.9, clamp(s.elapsed / c.duration, 0.0, 1.0))
+        walk_steer(mut s, c, mut p, wish, top, c.first)
+        if s.elapsed > c.duration || (moving && s.elapsed > c.duration * 0.45) { p.blend = 0.16 }
+    } else if c.action == WALK_HIT {
+        let speed = if s.elapsed < c.duration * 0.45 { c.lunge } else { 0.0 }
+        let target = health_scale(walk_face(s.yaw), speed)
+        if c.first {
+            target = health_add(target, health_scale(wish, 2.6))
+            s.yaw = Math.atan2(c.look.z, c.look.x)
+        }
+        let t = 1.0 - Math.exp(-12.0 * c.dt)
+        s.velocity = health_mix(s.velocity, target, t)
+    } else {
+        walk_steer(mut s, c, mut p, wish, top, c.aiming || c.first)
+    }
+    walk_air(mut s, c, mut p, wish, moving, sprint)
+    p
+}
+
+test "foot motion exhausts a sprint before the recovery clock ticks down" {
+    provide { Math } {
+        let zero = health_xyz(0.0, 0.0, 0.0)
+        let f = health_xyz(1.0, 0.0, 0.0)
+        let s = FootMotion { velocity: zero, aim: f, stamina: 0.001 }
+        let c = FootControl { wish: f, look: f, dt: 0.125, sprint_key: true, jump_hit: true, jump_down: true }
+        let p = foot_motion(mut s, c)
+        assert s.stamina == 0.0 && s.winded == 2.375 && s.sprint && p.jump && p.vertical == 4.9
+        c.jump_hit = false
+        let q = foot_motion(mut s, c)
+        assert !s.sprint && s.stamina > 0.0 && !q.jump
+    }
+}
+
+test "foot motion leaves clocks untouched on the way to a vehicle" {
+    provide { Math } {
+        let f = health_xyz(1.0, 0.0, 0.0)
+        let s = FootMotion { velocity: f, aim: f, winded: 2.0, elapsed: 0.3 }
+        let c = FootControl { wish: f, look: f, dt: 0.1, steer_only: true, top: 3.0 }
+        let p = foot_motion(mut s, c)
+        assert p.steered && s.velocity.x == 3.0 && s.winded == 2.0 && s.elapsed == 0.3
+    }
+}
+
+test "foot motion allows jumping only after the last roll frame" {
+    provide { Math } {
+        let f = health_xyz(1.0, 0.0, 0.0)
+        let s = FootMotion { velocity: f, aim: f, elapsed: 0.25 }
+        let c = FootControl { wish: f, look: f, dt: 0.25, action: WALK_ROLL, duration: 0.5, jump_hit: true }
+        let p = foot_motion(mut s, c)
+        assert !p.jump && p.blend == 0.0
+        let q = foot_motion(mut s, c)
+        assert q.jump && q.blend == 0.15
+    }
+}

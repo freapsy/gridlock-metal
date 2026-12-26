@@ -1,0 +1,189 @@
+namespace gridlock
+
+// The caller already built the world transform for motion blur. Preserve the
+// column layout of mat4 when moving the origin onto the hull and each axle.
+@derive(Copy) @repr(C) pub struct CraftDrawMatrix {
+    front: DynamicsVec, w0: f32, up: DynamicsVec, w1: f32
+    right: DynamicsVec, w2: f32, origin: DynamicsVec, w3: f32
+}
+@derive(Copy) @repr(C) pub struct CraftDrawFrame {
+    model: CraftDrawMatrix, eye: DynamicsVec, tint: DynamicsVec
+    height: f32, spin: f32, rotor: f32, clock: f32, night: f32
+    kind: i32, flags: i32, own: bool
+}
+@derive(Copy) @repr(C) pub struct CraftAttachment { model: CraftDrawMatrix, mesh: u64 }
+@derive(Copy) @repr(C) pub struct CraftBeacon {
+    centre: DynamicsVec, side: DynamicsVec, up: DynamicsVec, colour: DynamicsVec
+}
+@derive(Copy) @repr(C) pub struct CraftSource {
+    position: DynamicsVec, colour: DynamicsVec, radius: f32, direction: DynamicsVec, cone: f32
+    after: u64
+}
+@repr(C) pub struct CraftDrawPlan {
+    hull: CraftDrawMatrix, tint: DynamicsVec, glass: bool
+    parts: [CraftAttachment;4], beacons: [CraftBeacon;4], lights: [CraftSource;3]
+    part_count: u64, beacon_count: u64, light_count: u64
+}
+
+priv const HULL_BOAT: i32 = 1
+priv const DRAW_FAN: u64 = 0
+priv const DRAW_MAIN_BLUR: u64 = 1
+priv const DRAW_TAIL_BLUR: u64 = 2
+priv const DRAW_TAIL: u64 = 3
+priv const DRAW_PROP: u64 = 4
+priv const DRAW_PROP_BLUR: u64 = 5
+
+priv fn hull_direction(m: CraftDrawMatrix, v: DynamicsVec) -> DynamicsVec {
+    // Match the host xdir order before normalising a camera-facing quad.
+    part_point(dyn_dot(part_point(m.front.x,m.up.x,m.right.x),v),
+               dyn_dot(part_point(m.front.y,m.up.y,m.right.y),v),
+               dyn_dot(part_point(m.front.z,m.up.z,m.right.z),v))
+}
+priv fn hull_point(m: CraftDrawMatrix, v: DynamicsVec) -> DynamicsVec {
+    dyn_add(m.origin,hull_direction(m,v))
+}
+priv fn hull_pivot(m: CraftDrawMatrix, v: DynamicsVec) -> CraftDrawMatrix {
+    let p = m
+    p.origin = hull_point(m,v)
+    p
+}
+priv fn hull_spin(m: CraftDrawMatrix, axis: DynamicsVec, angle: f32) -> CraftDrawMatrix needs { FpsTrig } {
+    let turn = FpsTrig.pair(angle*0.5)
+    let a = dyn_mul(axis,turn.s)
+    let local = rider_axes(TrafficQuaternion { x:a.x, y:a.y, z:a.z, w:turn.c })
+    let p = m
+    p.front = hull_direction(m,local.front)
+    p.up = hull_direction(m,local.up)
+    p.right = hull_direction(m,local.right)
+    p
+}
+priv fn hull_attach(mut plan: CraftDrawPlan, mesh: u64, model: CraftDrawMatrix) {
+    plan.parts[plan.part_count] = CraftAttachment { model, mesh }
+    plan.part_count += 1
+}
+
+priv fn hull_lamp(mut plan: CraftDrawPlan, f: CraftDrawFrame, at: DynamicsVec, colour: DynamicsVec, radius: f32)
+    needs { Math } {
+    let centre = hull_point(f.model,at)
+    let d = dyn_sub(centre,f.eye)
+    let size = maxf(radius,contact_length(d)*0.0012)
+    let side = dyn_mul(contact_unit(contact_cross(d,part_point(0.0,1.0,0.0))),size)
+    let up = dyn_mul(contact_unit(contact_cross(side,d)),size)
+    plan.beacons[plan.beacon_count] = CraftBeacon { centre,side,up,colour }
+    plan.beacon_count += 1
+}
+priv fn hull_sides(mut plan: CraftDrawPlan, f: CraftDrawFrame, right: DynamicsVec, radius: f32) needs { Math } {
+    let left = part_point(right.x,right.y,-right.z)
+    hull_lamp(mut plan,f,left,part_point(1.0,0.06,0.03),radius)
+    hull_lamp(mut plan,f,right,part_point(0.05,1.0,0.25),radius)
+}
+
+// The index links a light to the last quad before its emission. The propeller
+// plane can flash red/blue and white in the same frame, with navigation
+// lights between the two flashes.
+priv fn hull_light(mut plan: CraftDrawPlan, f: CraftDrawFrame, at: DynamicsVec, colour: DynamicsVec,
+                   radius: f32, direction: DynamicsVec, cone: f32) {
+    let after = plan.beacon_count
+    plan.lights[plan.light_count] = CraftSource {
+        position:hull_point(f.model,at), colour, radius, direction, cone, after
+    }
+    plan.light_count += 1
+}
+priv fn hull_bulb(mut plan: CraftDrawPlan, f: CraftDrawFrame, at: DynamicsVec, colour: DynamicsVec, radius: f32) {
+    hull_light(mut plan,f,at,colour,radius,part_point(0.0,0.0,0.0),0.0)
+}
+priv fn hull_beam(mut plan: CraftDrawPlan, f: CraftDrawFrame, x: f32, y: f32,
+                  power: f32, radius: f32, slope: f32, cone: f32) needs { Math } {
+    if f.night <= 0.1 { return }
+    let colour = dyn_mul(part_point(1.0,0.95,0.84),power*f.night)
+    let direction = contact_unit(hull_direction(f.model,part_point(1.0,slope,0.0)))
+    hull_light(mut plan,f,part_point(x,y,0.0),colour,radius,direction,cone)
+}
+priv fn hull_flash(mut plan: CraftDrawPlan, f: CraftDrawFrame, lamp: DynamicsVec, source: DynamicsVec) needs { Math } {
+    hull_lamp(mut plan,f,lamp,part_point(1.0,1.0,1.0),0.10)
+    hull_bulb(mut plan,f,source,part_point(3.0,3.0,3.0),12.0)
+}
+
+priv fn hull_helicopter(mut plan: CraftDrawPlan, f: CraftDrawFrame, active: bool) needs { Math, FpsTrig } {
+    let hub = hull_pivot(f.model,part_point(0.0,3.20,0.0))
+    let tail = hull_pivot(f.model,part_point(-6.98,2.62,0.33))
+    // Both original fan paths use the renderer default tint (1,1,1,0).
+    hull_attach(mut plan,DRAW_FAN,hull_spin(hub,part_point(0.0,1.0,0.0),f.spin))
+    if smooth(0.45,0.8,f.rotor) > 0.3 {
+        hull_attach(mut plan,DRAW_MAIN_BLUR,hub)
+        hull_attach(mut plan,DRAW_TAIL_BLUR,tail)
+    }
+    hull_attach(mut plan,DRAW_TAIL,hull_spin(tail,part_point(0.0,0.0,1.0),f.spin*3.7))
+    if !active { return }
+    hull_sides(mut plan,f,part_point(0.1,1.0,1.09),0.05)
+    let phase = Math.modulo(f.clock,1.2)
+    if phase < 0.08 {
+        hull_flash(mut plan,f,part_point(-7.02,3.32,0.0),part_point(-7.0,3.5,0.0))
+    }
+    if phase > 0.6 && phase < 0.68 {
+        hull_lamp(mut plan,f,part_point(-0.9,2.68,0.0),part_point(1.0,0.10,0.06),0.08)
+        hull_bulb(mut plan,f,part_point(-0.9,3.0,0.0),part_point(3.4,0.3,0.2),12.0)
+    }
+    hull_beam(mut plan,f,2.42,0.5,26.0,80.0,-0.42,0.955)
+    if f.night > 0.1 && f.own {
+        hull_bulb(mut plan,f,part_point(1.6,1.55,0.0),dyn_mul(part_point(0.25,0.34,0.45),f.night),1.6)
+    }
+}
+
+priv fn hull_plane(mut plan: CraftDrawPlan, f: CraftDrawFrame, active: bool, police: bool) needs { Math, FpsTrig } {
+    let nose = hull_pivot(f.model,part_point(2.36,1.09,0.0))
+    hull_attach(mut plan,DRAW_PROP,hull_spin(nose,part_point(1.0,0.0,0.0),f.spin))
+    if f.rotor > 0.35 { hull_attach(mut plan,DRAW_PROP_BLUR,nose) }
+    if police {
+        let red = Math.modulo(f.clock,0.5) < 0.25
+        let p = part_point(0.1,2.2,if red { -3.2 } else { 3.2 })
+        let colour = if red { part_point(1.0,0.05,0.03) } else { part_point(0.05,0.15,1.0) }
+        hull_lamp(mut plan,f,p,colour,0.12)
+        hull_bulb(mut plan,f,part_point(p.x,p.y-0.3,p.z),dyn_mul(colour,5.0),14.0)
+    }
+    if !active { return }
+    hull_sides(mut plan,f,part_point(0.32,2.42,5.68),0.06)
+    if Math.modulo(f.clock,1.3) < 0.08 {
+        hull_flash(mut plan,f,part_point(-5.6,3.16,0.0),part_point(-5.6,3.4,0.0))
+    }
+    hull_beam(mut plan,f,2.0,0.8,30.0,110.0,-0.18,0.97)
+}
+
+priv fn hull_jet(mut plan: CraftDrawPlan, f: CraftDrawFrame) needs { Math } {
+    if f.rotor > 0.4 {
+        let k = smooth(0.4,1.0,f.rotor)*Math.sin(f.clock*71.0).fma(0.15,0.85)
+        hull_lamp(mut plan,f,part_point(-7.0,2.05,0.0),dyn_mul(part_point(1.0,0.45,0.14),k),0.34)
+        hull_bulb(mut plan,f,part_point(-8.2,2.05,0.0),dyn_mul(part_point(9.0,4.2,1.4),k),16.0)
+    }
+    hull_sides(mut plan,f,part_point(-2.4,1.95,5.45),0.06)
+    hull_beam(mut plan,f,5.4,1.0,34.0,120.0,-0.14,0.97)
+}
+
+@export("grid_craft_display")
+pub fn craft_display(mut plan: CraftDrawPlan, frame: CraftDrawFrame) needs { Math, FpsTrig } {
+    assert frame.kind >= 0 && frame.kind <= HULL_JET
+    let f = frame
+    f.model = hull_pivot(frame.model,part_point(0.0,-frame.height,0.0))
+    let wreck = (f.flags & 2) != 0
+    let running = (f.flags & 1) != 0
+    plan.hull = f.model
+    plan.tint = if wreck { part_point(0.05,0.045,0.04) } else { f.tint }
+    plan.glass = !wreck
+    plan.part_count = 0
+    plan.beacon_count = 0
+    plan.light_count = 0
+    if f.kind == HULL_HELI {
+        hull_helicopter(mut plan,f,running && !wreck)
+    } else if f.kind == HULL_PLANE {
+        hull_plane(mut plan,f,running && !wreck,(f.flags & 16) != 0 && !wreck)
+    } else if f.kind == HULL_JET {
+        if running && !wreck { hull_jet(mut plan,f) }
+    } else if running && f.night > 0.1 {
+        // The original water lights depend only on the power switch and night.
+        let boat = f.kind == HULL_BOAT
+        let x = if boat { 3.1f32 } else { 1.3f32 }
+        let y = if boat { 1.52f32 } else { 0.8f32 }
+        hull_sides(mut plan,f,part_point(x,y,0.12),0.03)
+        hull_beam(mut plan,f,x+0.3,y,12.0,45.0,-0.10,0.92)
+    }
+}

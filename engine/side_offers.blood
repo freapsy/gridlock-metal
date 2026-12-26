@@ -1,0 +1,135 @@
+namespace gridlock
+
+// The yard keeps each saved list in its original order, including repeated
+// entries. A blocked or refused delivery never advances the dialogue RNG.
+@repr(C) pub struct YardCar {
+    kind: i32, value: i32, health: f32, speed: f32, distance_sq: f32, height: f32, heat: f32
+}
+@repr(C) pub struct YardSale {
+    index: i32 = -1, remaining: i32 = 0, line: i32 = -1
+    price: i64 = 0, bonus: i64 = 0, refused: bool = false
+}
+
+@export("grid_yard_sale")
+pub fn yard_sale(c: YardCar, wanted: [i32], mut random: Rng) -> YardSale {
+    let sale = YardSale {}
+    for i in 0u64..wanted.len() {
+        if wanted[i] == c.kind {
+            sale.index = i.to_i32()
+            break
+        }
+    }
+    if sale.index < 0 || c.distance_sq >= 4.5*4.5 || c.height >= 5.0 || c.speed > 1.0 {
+        return sale
+    }
+    if c.heat > 0.0 {
+        sale.refused = true
+        return sale
+    }
+    sale.price = (c.value.to_f32()*0.045*c.health.fma(0.6,0.4)).to_i64()
+    sale.remaining = wanted.len().to_i32()-1
+    sale.line = rng_i(mut random,4)
+    if sale.remaining == 0 { sale.bonus = 12000 }
+    sale
+}
+
+priv const OFFER_BUY: i32 = 0
+priv const OFFER_TAXI: i32 = 20
+priv const OFFER_VIGIL: i32 = 21
+priv const OFFER_RACE: i32 = 22
+priv const OFFER_PIT: i32 = 23
+priv const OFFER_TRICK: i32 = 24
+priv const OFFER_COURIER: i32 = 25
+
+// Only unlocked sites are supplied. World heights and the existing vehicle
+// class catalogue stay with the host. Slots retain display and key priority.
+@derive(Copy) @repr(C) pub struct SideSite {
+    job: i32, required: i32 = -1, distance_sq: f32 = 0.0, height: f32 = 0.0, quick: bool = false
+}
+@derive(Copy) @repr(C) pub struct SideVisit {
+    cash: i64 = 0, price: i64 = 0, bought: i32 = 0, vehicle: i32 = -1
+    rest: f32 = 0.0, call_wait: f32 = 0.0, gift: f32 = -1.0, dt: f32 = 0.0
+    pitched: bool = false, quiet: bool = false, outside: bool = false
+    quick: bool = false, two_wheels: bool = false, wrecked: bool = false, key: bool = false
+}
+@repr(C) pub struct SidePlan {
+    hint: u32 = 0, blocked: u32 = 0, selected: i32 = -1, call_wait: f32 = 0.0
+    shift: i32 = -1, gift: f32 = -1.0, remind: bool = false, start_shift: bool = false
+}
+
+priv fn side_radius(job: i32) -> f32 {
+    if job == OFFER_RACE { 6.0 }
+    else if job == OFFER_BUY { 1.6 }
+    else if job == OFFER_PIT { 5.0 }
+    else if job == OFFER_TRICK { 2.2 }
+    else { 4.0 }
+}
+
+priv fn side_vehicle(v: SideVisit, s: SideSite) -> bool {
+    if s.job == OFFER_BUY { return v.outside }
+    if v.vehicle < 0 { return false }
+    if s.job == OFFER_RACE {
+        return v.vehicle == s.required || (s.quick && v.quick) ||
+               (s.required == VK_SPORTBIKE && v.vehicle == VK_CHOPPER)
+    }
+    if s.job == OFFER_PIT { return v.two_wheels }
+    if s.job == OFFER_TRICK { return v.vehicle == VK_BMX }
+    s.job == OFFER_COURIER && v.two_wheels && !v.wrecked
+}
+
+@export("grid_side_offers")
+pub fn side_offers(v: SideVisit, sites: [SideSite]) -> SidePlan {
+    assert sites.len() <= 32
+    let plan = SidePlan {}
+    if v.rest > 0.0 { return plan }
+    for i in 0u64..sites.len() {
+        let site = sites[i]
+        if site.job == OFFER_BUY && !v.pitched && v.bought == 0 && v.cash >= v.price &&
+           v.call_wait <= 0.0 && v.quiet {
+            plan.call_wait = 14.0
+        }
+        let radius = side_radius(site.job)
+        if site.distance_sq >= radius*radius || site.height >= 3.0 { continue }
+        let bit = 1u32 << i.to_u32()
+        plan.hint |= bit
+        if !side_vehicle(v,site) { plan.blocked |= bit; continue }
+        if !v.key || plan.selected >= 0 { continue }
+        plan.selected = i.to_i32()
+        // Payment may fail after taking the key. Later markers must still
+        // be shown, but they may not consume the same key a second time.
+        if site.job != OFFER_BUY { return plan }
+    }
+
+    if v.wrecked || (v.vehicle != VK_CAB && v.vehicle != VK_POLICE) { return plan }
+    plan.shift = if v.vehicle == VK_CAB { OFFER_TAXI } else { OFFER_VIGIL }
+    plan.gift = if v.gift < 0.0 { 0.0 } else { v.gift+v.dt }
+    plan.remind = plan.gift < 7.0
+    plan.start_shift = v.key && plan.selected < 0
+    plan
+}
+
+test "side offers keep priority after a blocked race or failed purchase" {
+    let sites = [SideSite { job:OFFER_RACE, required:VK_SPORTBIKE }, SideSite { job:OFFER_BUY },
+                 SideSite { job:OFFER_PIT }]
+    let v = SideVisit { vehicle:VK_BMX, two_wheels:true, key:true }
+    let ride = side_offers(v,sites)
+    assert ride.blocked == 3 && ride.selected == 2
+    v.outside = true
+    v.vehicle = -1
+    let buy = side_offers(v,sites)
+    assert buy.selected == 1 && buy.hint == 7 && buy.blocked == 5
+    v.vehicle = VK_CHOPPER
+    let first = side_offers(v,sites)
+    assert first.selected == 0 && first.hint == 1
+}
+
+test "side offers export accepts walking speed but rejects pursuit without drawing a line" {
+    let car = YardCar { kind:VK_POLICE, value:10000, health:1.0, speed:1.0, distance_sq:0.0, height:0.0, heat:1.0 }
+    let wanted = [VK_POLICE]
+    let r = Rng { s:17 }
+    let blocked = yard_sale(car,wanted,mut r)
+    assert blocked.refused && blocked.line == -1 && r.s == 17
+    car.heat = 0.0
+    let delivered = yard_sale(car,wanted,mut r)
+    assert delivered.price == 450 && delivered.bonus == 12000 && r.s != 17
+}

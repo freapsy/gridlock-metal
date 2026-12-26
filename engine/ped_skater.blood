@@ -1,0 +1,178 @@
+namespace gridlock
+
+// The pose channels are the existing PoseP array. The player's springs,
+// collision probes and timing stay outside the skeleton calculation.
+@derive(Copy) @repr(C) pub struct PedSkaterFrame {
+    board: DynamicsVec, rotation: TrafficQuaternion
+    balance: DynamicsVec, look: DynamicsVec, grab: DynamicsVec
+    height: f32, half_length: f32
+}
+@derive(Copy) priv struct SkateDeck {
+    front: DynamicsVec, up: DynamicsVec, toes: DynamicsVec
+    top: DynamicsVec, half_length: f32
+}
+
+// Match qrot directly. The incoming orientation is already the board frame.
+priv fn skate_rotate(q: TrafficQuaternion, v: DynamicsVec) -> DynamicsVec {
+    let axis = DynamicsVec { x: q.x, y: q.y, z: q.z }
+    let turn = dyn_mul(contact_cross(axis,v),2.0)
+    dyn_add(pose_offset(v,turn,q.w),contact_cross(axis,turn))
+}
+
+priv fn skate_rise(x: f32, half_length: f32) -> f32 needs { Math } {
+    let x_abs = dyn_abs(x)
+    if x_abs <= 0.245 { return 0.0 }
+    Math.pow((minf(x_abs,half_length)-0.245)/0.16,1.5)*0.062
+}
+
+// Sample the deck on both sides of the shoe. A foot in the air follows
+// the pose alone. While planted it also rolls with the kick of the deck.
+priv fn skate_foot(mut b: PedTakeBody, deck: SkateDeck, p: [f32], side: u64)
+    needs { Math, FpsTrig } {
+    let i = 7u64 + side*6
+    let x = p[i]
+    let y = p[i+1]
+    let planted = smooth(0.09,0.01,dyn_abs(y))
+    let back = skate_rise(x-0.035,deck.half_length)
+    let front = skate_rise(x+0.035,deck.half_length)
+    let roll = (-planted).fma(Math.atan((front-back)/0.07),p[i+5])
+    let yaw = FpsTrig.pair(p[i+3])
+    let pitch = FpsTrig.pair(p[i+4])
+    let tilt = FpsTrig.pair(roll)
+    let facing = contact_unit(pose_axes(deck.toes,yaw.c,deck.front,yaw.s))
+    let normal = contact_unit(pose_axes(deck.up,tilt.c,deck.front,tilt.s))
+    let line = contact_unit(contact_project(facing,normal))
+    let lift = planted.fma(maxf(back,front).fma(0.8,0.006),y)
+    let base = pose_offset(pose_offset(deck.top,deck.front,x),deck.up,lift)
+    let centre = pose_offset(base,deck.toes,p[i+2])
+    let direction = pose_axes(line,pitch.c,normal,pitch.s)
+    let up = pose_axes(normal,pitch.c,line,-pitch.s)
+    let pivot = if p[i+4] < 0.0 { 0.065f32 } else { -0.105f32 }
+    let at = pose_offset(centre,line,pivot)
+    b.ankle[side] = pose_offset(pose_offset(at,direction,-(pivot+0.055)),up,TAKE_ANKLE)
+    b.toe[side] = pose_offset(b.ankle[side],direction,0.15)
+    b.foot_up[side] = up
+}
+
+// Keep the original iteration order, correcting the left foot before
+// the right. The grab correction that follows may fold the torso further.
+priv fn skate_leg_reach(mut b: PedTakeBody) needs { Math } {
+    for pass in 0u64..4u64 {
+        for q in 0u64..2u64 {
+            let hip = pose_offset(pose_offset(b.pelvis,b.hipR,motion_axis(q)*0.095),b.up,-0.03)
+            let d = dyn_sub(b.ankle[q],hip)
+            let length = contact_length(d)
+            if length > 0.842 { b.pelvis = pose_offset(b.pelvis,d,1.0-0.842/length) }
+        }
+    }
+}
+
+priv fn skate_fold(mut b: PedTakeBody, wrist: DynamicsVec, sign: f32, grip: f32) needs { Math } {
+    let offset = sign*b.width
+    for pass in 0u64..6u64 {
+        let shoulder = aim_shoulder(mut b,offset)
+        let d = dyn_sub(wrist,shoulder)
+        let stretch = maxf(0.0,contact_length(d)-0.535)*grip
+        let axis = contact_unit(d)
+        b.pelvis = pose_offset(b.pelvis,axis,stretch*0.55)
+        b.spine = contact_unit(pose_offset(b.spine,contact_project(axis,b.spine),stretch*1.5))
+        b.shR = contact_unit(contact_project(pose_offset(b.shR,axis,sign*stretch),b.spine))
+    }
+}
+
+priv fn skate_gaze(body: DynamicsVec, shoulders: DynamicsVec, look: DynamicsVec) -> DynamicsVec
+    needs { Math, FpsTrig } {
+    let front = contact_unit(contact_cross(body,shoulders))
+    let flat = contact_project(look,body)
+    let aim = contact_unit(flat)
+    let angle = Math.atan2(dyn_dot(contact_cross(aim,front),body),dyn_dot(front,aim))
+    let turn = FpsTrig.pair(clamp(angle,-1.25,1.25))
+    let level = pose_axes(front,turn.c,contact_cross(front,body),turn.s)
+    contact_unit(pose_axes(level,contact_length(flat),body,dyn_dot(look,body)))
+}
+
+priv fn skate_body(frame: PedSkaterFrame, p: [f32]) -> PedTakeBody needs { Math, FpsTrig } {
+    assert p.len() == 26
+    let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    let up = skate_rotate(frame.rotation,DynamicsVec { x: 0.0, y: 1.0, z: 0.0 })
+    let deck = SkateDeck {
+        front: skate_rotate(frame.rotation,DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }),
+        up: up, toes: skate_rotate(frame.rotation,DynamicsVec { x: 0.0, y: 0.0, z: 1.0 }),
+        top: pose_offset(frame.board,up,frame.height), half_length: frame.half_length
+    }
+    let body = frame.balance
+    let across = contact_unit(contact_project(deck.toes,body))
+    let along = contact_unit(contact_cross(body,across))
+    if dyn_dot(along,deck.front) < 0.0 { along = dyn_mul(along,-1.0) }
+
+    let crouch = p[0]
+    let bend = FpsTrig.pair(p[1])
+    let tilt = dyn_mul(along,p[2])
+    let twist = FpsTrig.pair(p[3])
+    let hips = FpsTrig.pair(p[4])
+    let mid = pose_offset(deck.top,up,TAKE_ANKLE)
+    let height = time_mix(0.845,0.36,crouch)
+    let shift = pose_axes(across,hips.c,along,hips.s)
+    let setback = crouch.fma(0.19,0.04)
+    let centre = pose_offset(pose_offset(mid,body,height),shift,-setback)
+    let b = PedTakeBody {
+        pelvis: pose_offset(pose_offset(centre,along,p[5]),across,p[6]),
+        up: contact_unit(pose_offset(body,tilt,-0.6)),
+        hipR: contact_unit(pose_axes(along,-hips.c,across,hips.s)),
+        spine: zero, shR: zero, ankle: [zero;2], toe: [zero;2], hand: [zero;2],
+        look: zero, knee: [zero;2], elbow: [zero;2], foot_up: [zero;2], palm: [zero;2],
+        width: 0.172, girth: 1.0
+    }
+    skate_foot(mut b,deck,p,0)
+    skate_foot(mut b,deck,p,1)
+    skate_leg_reach(mut b)
+    let chest = FpsTrig.pair(p[3]*0.8)
+    let facing = contact_unit(pose_axes(across,chest.c,along,chest.s))
+    b.spine = contact_unit(dyn_sub(pose_axes(body,bend.c,facing,bend.s),tilt))
+    b.shR = contact_unit(contact_project(pose_axes(along,-twist.c,across,twist.s),b.spine))
+
+    let grip = dyn_sat(dyn_abs(p[25]))
+    let hand = if p[25] > 0.0 { 1u64 } else { 0u64 }
+    let edge = dyn_sign(dyn_dot(dyn_sub(frame.grab,frame.board),deck.toes))
+    let wrist = pose_offset(pose_offset(frame.grab,deck.toes,edge*0.024),up,0.060)
+    if grip > 0.01 { skate_fold(mut b,wrist,motion_axis(hand),grip) }
+    b.look = skate_gaze(body,b.shR,frame.look)
+    for q in 0u64..2u64 {
+        let offset = motion_axis(q)*b.width
+        let shoulder = aim_shoulder(mut b,offset)
+        let a = 19u64 + q*3
+        let arm = pose_offset(pose_offset(shoulder,along,p[a]),body,p[a+1])
+        b.hand[q] = pose_offset(arm,across,p[a+2])
+        let toe = contact_unit(dyn_sub(b.toe[q],b.ankle[q]))
+        let spread = if q == 0 { -0.12f32 } else { 0.02f32 }
+        b.knee[q] = pose_offset(pose_offset(contact_project(toe,up),along,spread),body,0.1)
+        b.elbow[q] = pose_offset(pose_axes(across,-0.7,body,-0.7),along,motion_axis(q)*(-0.35))
+    }
+    if grip > 0.01 {
+        b.hand[hand] = pose_mix(b.hand[hand],wrist,grip)
+        if grip > 0.5 { b.palm[hand] = dyn_mul(deck.toes,-edge*0.118) }
+    }
+    b
+}
+
+@export("grid_ped_skater_pose")
+pub fn ped_skater_pose(mut k: PedSkeleton, frame: PedSkaterFrame, p: [f32]) needs { Math, FpsTrig } {
+    let b = skate_body(frame,p)
+    solve_skeleton(mut k,b)
+}
+
+test "board kicks are symmetric and stop at the edge" {
+    provide { Math } {
+        assert skate_rise(0.245,0.405) == 0.0
+        assert skate_rise(-0.33,0.405) == skate_rise(0.33,0.405)
+        assert skate_rise(-1.0,0.405) == skate_rise(0.405,0.405)
+        assert dyn_abs(skate_rise(0.405,0.405)-0.062) < 0.000001
+    }
+}
+
+test "quaternion half turn flips nose and toes together" {
+    let q = TrafficQuaternion { x: 0.0, y: 1.0, z: 0.0, w: 0.0 }
+    let v = DynamicsVec { x: 1.0, y: 2.0, z: 3.0 }
+    let r = skate_rotate(q,v)
+    assert r.x == -1.0 && r.y == 2.0 && r.z == -3.0
+}

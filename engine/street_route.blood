@@ -1,0 +1,156 @@
+namespace gridlock
+
+// A leg is twice the road index plus 1 when driving against its polyline.
+// Each heading points into the road from the corresponding junction.
+@derive(Copy) @repr(C) pub struct StreetAxis { x: f32, z: f32 }
+@derive(Copy) @repr(C) pub struct StreetRoad {
+    length: f32, speed: f32, node: [i32; 2], heading: [StreetAxis; 2]
+    legal: [bool; 2], split: bool
+}
+@derive(Copy) @repr(C) pub struct StreetNode {
+    position: DynamicsVec, rx: f32, rz: f32, first: u32, count: u32
+}
+@repr(C) pub struct StreetQuery {
+    origin: DynamicsVec, head: DynamicsVec, start: i32, goal: i32
+    along: f32, finish: f32, turn: f32
+    initial: [DynamicsVec; 2], tangent: [StreetAxis; 2], offset: [StreetAxis; 2]
+}
+@derive(Copy) @repr(C) pub struct StreetRecord { cost: f32, previous: i32 }
+@repr(C) pub struct StreetPlan {
+    count: u64, tail: i32, start: f32, stop: f32, junction: bool
+}
+@derive(Copy) priv struct StreetTarget { road: i32, stop: [f32; 2], penalty: [f32; 2] }
+priv struct StreetGoal { cost: f32, tail: i32, previous: i32 }
+
+priv fn street_inside(p: DynamicsVec, node: StreetNode) -> bool {
+    let d = dyn_sub(p,node.position)
+    dyn_abs(d.x) < node.rx+2.0 && dyn_abs(d.z) < node.rz+2.0 && dyn_abs(d.y) < 4.0
+}
+
+priv fn street_bend(a: StreetAxis, b: StreetAxis) -> f32 {
+    let cosine = a.z.fma(b.z,a.x*b.x)
+    if cosine > 0.8 { 0.0 } else if cosine > -0.5 { 2.2 } else { 7.0 }
+}
+
+// Reaching a point partway down the destination road is independent of
+// improving the arrival time at the junction beyond it.
+priv fn street_offer(mut queue: Vec<Candidate>, mut records: [StreetRecord], mut best: StreetGoal,
+                     target: StreetTarget, road: StreetRoad, leg: i32, previous: i32, cost: f32, start: f32) {
+    let k = (leg & 1).to_u64()
+    let speed = road.speed*1.5*(if road.legal[k] { 1.0 } else { 0.8 })
+    if (leg >> 1) == target.road && target.stop[k] >= start {
+        let finish = cost+target.penalty[k]+(target.stop[k]-start)/speed
+        if finish < best.cost {
+            best.cost = finish
+            best.tail = leg
+            best.previous = previous
+        }
+    }
+    let arrival = cost+(road.length-start)/speed
+    let i = leg.to_u64()
+    if arrival < records[i].cost {
+        records[i] = StreetRecord { cost:arrival, previous:previous }
+        // The shared min-heap prefers smaller cell indices. Negating the
+        // leg preserves the driver's higher-leg-first tie break.
+        enqueue(mut queue,Candidate { cost:arrival, cell:-leg })
+    }
+}
+
+@export("grid_street_route")
+pub fn street_route(q: StreetQuery, roads: [StreetRoad], nodes: [StreetNode], exits: [i32],
+                    mut records: [StreetRecord], mut path: [i32]) -> StreetPlan {
+    assert records.len() == 2u64*roads.len() && path.len() >= 400
+    for i in 0u64..records.len() {
+        records[i] = StreetRecord { cost:1000000000.0, previous:-1 }
+    }
+    let source = roads[q.start.to_u64()]
+    let destination = roads[q.goal.to_u64()]
+    let target = StreetTarget { road:q.goal, stop:[q.finish,destination.length-q.finish], penalty:[0.0; 2] }
+    let node = -1i32
+    for k in 0u64..2u64 {
+        // If both junctions overlap, the second one wins.
+        let id = source.node[k]
+        if street_inside(q.origin,nodes[id.to_u64()]) { node = id }
+        if destination.split {
+            let d = q.tangent[k]
+            let side = d.z.fma(q.offset[k].x,-(d.x*q.offset[k].z))
+            if side > 1.0 { target.penalty[k] = 25.0 }
+        }
+    }
+    let result = StreetPlan { count:0, tail:-1, start:0.0, stop:0.0, junction:node>=0 }
+    let best = StreetGoal { cost:1000000000.0, tail:-1, previous:-1 }
+    let queue = Vec.with_capacity<Candidate>(128)
+    if node >= 0 {
+        // Start at the junction itself with the supplied heading. Its
+        // synthetic incoming leg -1 is never written to the route.
+        enqueue(mut queue,Candidate { cost:0.0, cell:1 })
+    } else {
+        for k in 0u64..2u64 {
+            let start = if k == 0 { q.along } else { source.length-q.along }
+            let reverse = dyn_dot(q.initial[k],q.head) < -0.3
+            let cost = if !reverse { 0.0f32 } else if source.split { 25.0f32 } else { q.turn }
+            street_offer(mut queue,mut records,mut best,target,source,2*q.start+k.to_i32(),-1,cost,start)
+        }
+    }
+
+    while !queue.is_empty() {
+        let item = dequeue(mut queue)
+        let previous = -item.cell
+        let incoming = StreetAxis { x:q.head.x, z:q.head.z }
+        let split = false
+        if previous >= 0 {
+            if item.cost > records[previous.to_u64()].cost { continue }
+            if item.cost >= best.cost { break }
+            let road = roads[(previous >> 1).to_u64()]
+            let end = (1-(previous & 1)).to_u64()
+            let backward = road.heading[end]
+            incoming = StreetAxis { x:-backward.x, z:-backward.z }
+            node = road.node[end]
+            split = road.split
+        }
+        let junction = nodes[node.to_u64()]
+        let first = junction.first.to_u64()
+        for i in first..(first+junction.count.to_u64()) {
+            let next = exits[i]
+            if previous >= 0 && (next >> 1) == (previous >> 1) && !split && junction.count > 1 { continue }
+            let road = roads[(next >> 1).to_u64()]
+            let turn = street_bend(incoming,road.heading[(next & 1).to_u64()])
+            street_offer(mut queue,mut records,mut best,target,road,next,previous,item.cost+turn,0.0)
+        }
+    }
+
+    result.tail = best.tail
+    if best.tail >= 0 { result.stop = target.stop[(best.tail & 1).to_u64()] }
+    if best.cost > 100000000.0 { return result }
+    path[0] = best.tail
+    result.count = 1
+    let cursor = best.previous
+    while cursor >= 0 && result.count < 400 {
+        path[result.count] = cursor
+        result.count += 1
+        cursor = records[cursor.to_u64()].previous
+    }
+    for i in 0u64..(result.count/2) {
+        let j = result.count-1-i
+        let hold = path[i]
+        path[i] = path[j]
+        path[j] = hold
+    }
+    if !result.junction {
+        result.start = if (path[0] & 1) == 1 { source.length-q.along } else { q.along }
+    }
+    result
+}
+
+test "equal driving times prefer the higher leg" {
+    let queue = Vec.with_capacity<Candidate>(2)
+    let target = StreetTarget { road:1, stop:[1.0; 2], penalty:[0.0; 2] }
+    let best = StreetGoal { cost:1000000000.0, tail:-1, previous:-1 }
+    let road = StreetRoad { length:15.0, speed:10.0, node:[0,1],
+        heading:[StreetAxis { x:1.0, z:0.0 }; 2], legal:[true; 2], split:false }
+    let book = [StreetRecord { cost:1000000000.0, previous:-1 }; 2]
+    street_offer(mut queue,mut book,mut best,target,road,0,-1,0.0,0.0)
+    street_offer(mut queue,mut book,mut best,target,road,1,-1,0.0,0.0)
+    assert dequeue(mut queue).cell == -1
+    assert dequeue(mut queue).cell == 0
+}

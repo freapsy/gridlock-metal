@@ -1,0 +1,69 @@
+namespace gridlock
+
+@repr(C) pub struct PursuitCadence {
+    blow: i32, fire: f32, duck: f32
+}
+
+// The shot itself draws from this stream. Advance only after the world callback.
+@export("grid_pursuit_after_shot")
+pub fn pursuit_after_shot(mut r: Rng, blow: i32, automatic: bool, cover: bool, duck: f32) -> PursuitCadence {
+    let count = blow
+    if automatic {
+        count = if blow == 2147483647 { 0i32 } else { blow + 1 }
+        if count % 4 != 0 {
+            return PursuitCadence { blow:count, fire:0.11, duck:duck }
+        }
+    }
+    let next = PursuitCadence { blow:count, fire:rng_range(mut r,0.95,1.7), duck:duck }
+    if cover && rng_chance(mut r,0.5) { next.duck = rng_range(mut r,0.9,1.7) }
+    next
+}
+
+@repr(C) pub struct PursuitClock {
+    react: f32, stun: f32, limp: f32, kick: f32, flash: f32, speech: f32, down: f32
+    silent: bool = false, expired: bool = false, visibility: bool = false
+}
+
+// Evaluate once after any hit callbacks. The host checks visibility only after
+// resolving the current ground position, and only during the retention interval.
+@export("grid_pursuit_clock")
+pub fn pursuit_clock(mut t: PursuitClock, dt: f32, out: bool, team: bool) needs { Math } {
+    t.react = maxf(0.0,(-dt).fma(1.5,t.react))
+    t.stun = maxf(0.0,t.stun - dt)
+    t.limp = maxf(0.0,t.limp - dt)
+    t.kick *= Math.exp(-14.0 * dt)
+    t.flash -= dt
+    t.speech -= dt
+    t.silent = t.speech <= 0.0
+    if out { t.down += dt }
+    let limit = if team { 16.0f32 } else { 45.0f32 }
+    t.expired = out && t.down > limit
+    t.visibility = out && t.down > 6.0 && !t.expired
+}
+
+test "burst reuses the random state until its fourth shot" {
+    let r = rng_seed(50)
+    let seed = r.s
+    for i in 0i32..3i32 {
+        let p = pursuit_after_shot(mut r,i,true,true,0.4)
+        assert p.fire == 0.11 && p.duck == 0.4 && p.blow == i+1 && r.s == seed
+    }
+    let p = pursuit_after_shot(mut r,3,true,false,0.4)
+    assert p.blow == 4 && p.fire >= 0.95 && r.s != seed
+    let edge = pursuit_after_shot(mut r,2147483647,true,false,0.4)
+    assert edge.blow == 0 && edge.fire >= 0.95
+}
+
+test "visibility starts after six seconds and ends after the team deadline" {
+    provide { Math } {
+        let t = PursuitClock { react:0.2, stun:0.1, limp:0.0, kick:0.0, flash:0.1, speech:0.1, down:5.5 }
+        pursuit_clock(mut t,0.5,true,true)
+        assert t.silent && t.stun == 0.0 && !t.visibility && !t.expired
+        pursuit_clock(mut t,10.0,true,true)
+        assert t.visibility && !t.expired
+        pursuit_clock(mut t,0.1,true,true)
+        assert t.expired && !t.visibility
+        pursuit_clock(mut t,0.1,false,true)
+        assert !t.expired && !t.visibility
+    }
+}

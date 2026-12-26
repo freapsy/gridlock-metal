@@ -1,0 +1,118 @@
+namespace gridlock
+
+priv fn minf(a: f32, b: f32) -> f32 { if b < a { b } else { a } }
+
+@repr(C) pub struct Recoil {
+    want_pitch: f32
+    want_yaw: f32
+    kick_pitch: f32
+    kick_yaw: f32
+    climb: f32
+    bloom: f32
+    heat: f32
+    burst: i32
+    last: i32
+    rest: f32
+    side: f32
+    rack_time: f32
+}
+@repr(C) pub struct Impulse {
+    smg_up: f32
+    smg_side: f32
+    pistol_up: f32
+    pistol_side: f32
+    random_side: f32
+}
+priv fn drift(shot: i32, mg: bool) -> f32 needs { Math } {
+    let count = if mg { 40i32 } else { 30i32 }
+    let x = (shot % count).to_f32()
+    if mg {
+        0.78 * Math.sin(0.31 * x + 0.20) + 0.26 * Math.sin(0.74 * x - 0.45)
+    } else {
+        0.66 * Math.sin(0.42 * x + 0.12) + 0.23 * Math.sin(0.87 * x - 0.38) + 0.10
+    }
+}
+
+@export("grid_fire")
+pub fn fire(mut r: Recoil, w: i32, smg: bool, ads: f32, t: Impulse) needs { Math } {
+    let mg = w == MG
+    let automatic = smg || mg
+    let limit = if automatic { 0.28f32 } else { 0.48f32 }
+    if r.last != w || r.rest > limit { r.burst = 0 }
+    r.last = w
+    r.rest = 0.0
+    let shot = r.burst
+    r.burst += 1
+    let x = shot.to_f32()
+    r.side = if automatic { drift(shot, mg) }
+             else if w == PISTOL { 0.35 * Math.sin(x * 1.4) }
+             else { t.random_side }
+    let k = mix(1.0, 0.68, ads)
+    let pitch: f32 = if w == RPG { 0.105 }
+        else if w == SHOTGUN { 0.072 }
+        else if w == RIFLE { 0.057 }
+        else if mg { 0.0185 * (1.22 - 0.26 * smooth(0.0, 12.0, x) + 0.06 * Math.sin(x * 1.9)) }
+        else if smg { t.smg_up * (1.17 - 0.33 * smooth(0.0, 8.0, x) + 0.052 * Math.sin(x * 2.7)) }
+        else { t.pistol_up * (1.0 + 0.06 * minf(x, 5.0)) }
+    let up = pitch * k
+    let side = if mg { 0.0095f32 } else if smg { t.smg_side } else { t.pistol_side }
+    r.want_pitch += up
+    r.want_yaw += side * k * r.side
+    r.climb += up * (if mg { 0.26 } else if smg { 0.22 } else { 0.08 })
+    let cap: f32 = if mg { 0.026 } else if smg { 0.020 } else { 0.016 }
+    let add: f32 = if mg { 0.0034 } else if smg { 0.0028 } else { 0.0075 }
+    r.bloom = minf(cap, r.bloom + add)
+    r.heat = minf(1.0, r.heat + (if mg { 0.075 } else if smg { 0.05 } else { 0.10 }))
+}
+@export("grid_settle")
+pub fn settle(mut r: Recoil, w: i32, smg: bool, active: bool, dt: f32) -> i32 needs { Math } {
+    let sounds = 0i32
+    if r.last == RIFLE && w == RIFLE && active {
+        if crosses(r.rest, r.rest + dt, 0.26) { sounds += 1 }
+        if crosses(r.rest, r.rest + dt, 0.59) { sounds += 2 }
+    }
+    if w == SHOTGUN && crosses(r.rack_time, r.rack_time + dt, 0.22) { sounds += 4 }
+    r.rack_time = minf(r.rack_time + dt, 9.0)
+    r.rest = minf(r.rest + dt, 1.0)
+    let automatic = smg || w == MG
+    r.want_pitch = damp(r.want_pitch, 0.0, if automatic { 9.5 } else { 7.5 }, dt)
+    r.want_yaw = damp(r.want_yaw, 0.0, 8.5, dt)
+    // Match the arm64 FMA rounding in Fps::settle for both view axes and heat.
+    let decay = Math.exp(-46.0 * dt)
+    r.kick_pitch = time_mix(r.want_pitch, r.kick_pitch, decay)
+    r.kick_yaw = time_mix(r.want_yaw, r.kick_yaw, decay)
+    r.bloom = damp(r.bloom, 0.0, if automatic { 6.5 } else { 5.5 }, dt)
+    r.heat = (-dt).fma(0.32, r.heat)
+    if r.heat < 0.0 { r.heat = 0.0 }
+    sounds
+}
+@export("grid_spread")
+pub fn spread(w: i32, smg: bool, speed: f32, ground: bool, crouch: bool, ads: f32, bloom: f32) -> f32 {
+    weapon_spread(w,smg,speed,ground,crouch,ads,bloom)
+}
+
+priv fn weapon_spread(w: i32, smg: bool, speed: f32, ground: bool, crouch: bool, ads: f32, bloom: f32) -> f32 {
+    if w == RPG { return mix(0.012, 0.003, ads) + (if ground { 0.0 } else { 0.018 }) }
+    if w == RIFLE {
+        return mix(0.027, 0.00018, ads) + bloom * 0.3 + 0.0014 * minf(speed, 7.0) + (if ground { 0.0 } else { 0.028 })
+    }
+    if w == SHOTGUN { return mix(0.034, 0.024, ads) + (if ground { 0.0 } else { 0.015 }) }
+    let mg = w == MG
+    let penalty: f32 = if speed > 0.35 { 0.0034 * minf(speed - 0.35, 6.65) } else { 0.0 }
+    let base: f32 = if mg { 0.018 } else if smg { 0.013 } else { 0.007 }
+    let hip = (base + penalty + (if ground { 0.0 } else { 0.034 })) * (if crouch { 0.65 } else { 1.0 }) + bloom
+    let target: f32 = if mg { 0.0042 } else if smg { 0.0026 } else { 0.0006 }
+    mix(hip, target + penalty * 0.45 + bloom * 0.30 + (if ground { 0.0 } else { 0.02 }), ads)
+}
+test "movement only affects accuracy beyond the dead zone" {
+    let rest = spread(PISTOL, false, 0.0, true, false, 1.0, 0.0)
+    assert spread(PISTOL, false, 0.35, true, false, 1.0, 0.0) == rest
+    assert spread(PISTOL, false, 0.5, true, false, 1.0, 0.0) > rest
+    assert spread(RIFLE, false, 0.0, true, false, 1.0, 0.0) < rest
+}
+test "horizontal pattern repeats at weapon-specific intervals" {
+    provide { Math } {
+        assert drift(1, false) == drift(31, false)
+        assert drift(2, true) == drift(42, true)
+    }
+}

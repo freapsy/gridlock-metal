@@ -1,0 +1,211 @@
+namespace gridlock
+
+// The rail is sampled at the previous distance. Preserve the resulting
+// tangent until the peg, sparks, wall test and possible take-off are done.
+@repr(C) pub struct BikeGrindState {
+    distance: f32
+    speed: f32
+    time: f32
+    rail_yaw: f32
+    balance: f32
+    balance_rate: f32
+    scrape: f32
+    crouch: f32
+    yaw: f32
+    pitch: f32
+    lean: f32
+    velocity: DynamicsVec
+}
+
+@repr(C) pub struct BikeGrindTrack {
+    point: DynamicsVec
+    tangent: DynamicsVec
+    position: DynamicsVec
+    snap: DynamicsVec
+    length: f32
+    side: f32
+    steer: f32
+    front: f32
+    rear: f32
+    wheel: f32
+    phase: f32
+    rail: i32
+    style: i32
+    available: bool
+    closed: bool
+    player: bool
+    jump: bool
+    sparks: bool
+}
+
+@repr(C) pub struct BikeGrindMotion {
+    direction: DynamicsVec
+    right: DynamicsVec
+    approach: DynamicsVec
+    target: DynamicsVec
+    peg: DynamicsVec
+    correction: DynamicsVec
+    blend: f32 = 0.0
+    hold_rate: f32 = 0.0
+    sparks: bool = false
+    moving: bool = false
+    exit: bool = false
+    pop: bool = false
+    up: f32 = 0.0
+    lateral: f32 = 0.0
+    fall: f32 = 0.0
+}
+
+priv fn bike_grind_heading(b: BikeGrindState, tangent: DynamicsVec) -> f32 needs { FpsTrig } {
+    if b.time <= 0.0 { return dyn_sign(dyn_dot(b.velocity, tangent)) }
+    let prior = FpsTrig.pair(b.rail_yaw)
+    dyn_sign(dyn_dot(tangent, DynamicsVec { x: prior.c, y: 0.0, z: prior.s }))
+}
+
+priv fn bike_grind_balance(mut b: BikeGrindState, k: BikeGrindTrack, dt: f32) needs { Math } {
+    let difficulty = b.time.fma(0.30, 0.8)
+    let wave = Math.sin(b.time.fma(2.7, k.phase) + k.rail.to_f32())
+    let drift = wave.fma(0.5, Math.sin(b.time * 4.3) * 0.3)
+    let target = b.balance.fma(1.6, drift * 0.5) * difficulty
+    b.balance_rate = dyn_damp(b.balance_rate, target, 6.0, dt)
+    let steer = if b.time > 0.15 { k.steer * 2.3 } else { 0.0f32 }
+    b.balance = (b.balance_rate + steer).fma(dt, b.balance)
+}
+
+// Styles are assigned by bike_grind_on. Pose interpolation and rotation of
+// the local peg use the same host quaternion as the rider model.
+priv fn bike_grind_pose(mut b: BikeGrindState, k: BikeGrindTrack, mut m: BikeGrindMotion, dt: f32)
+        needs { Math } {
+    let yaw = [0.0f32, 0.06, -0.05, -0.22, 0.20, 1.35]
+    let pitch = [0.0f32, 0.52, -0.46, 0.10, -0.10, 0.0]
+    let height = [-0.225f32, -0.225, -0.225, -0.18, -0.18, 0.02]
+    let style = k.style.to_u64()
+    let sprocket = k.style == 5
+    b.yaw = yaw[style].fma(k.side, b.rail_yaw)
+    // Express asin(y) with the existing math services. Factoring 1-y²
+    // keeps the horizontal component well-conditioned on steep segments.
+    let rise = clamp(m.direction.y, -1.0, 1.0)
+    let slope = Math.atan2(rise, Math.sqrt((1.0 - rise) * (1.0 + rise)))
+    b.pitch = dyn_damp(b.pitch, slope + pitch[style], 12.0, dt)
+    b.lean = b.balance.fma(0.38, if sprocket { 0.0 } else { -k.side * 0.06 })
+    let axle = if k.style == 1 || k.style == 3 { k.rear }
+               else if k.style == 2 || k.style == 4 { k.front } else { 0.0f32 }
+    m.peg = DynamicsVec { x: axle, y: k.wheel + height[style] + 0.225, z: 0.0 }
+    m.target = dyn_add(k.point, dyn_mul(m.right, if sprocket { 0.0 } else { k.side * 0.115 }))
+    m.correction = dyn_mul(m.direction, axle * Math.cos(b.pitch))
+    m.approach = dyn_add(k.snap, dyn_mul(m.direction, b.speed * b.time))
+    m.blend = dyn_sat(b.time / 0.10)
+}
+
+@export("grid_bike_grind_step")
+pub fn bike_grind_step(mut b: BikeGrindState, k: BikeGrindTrack, dt: f32) -> BikeGrindMotion
+        needs { Math, FpsTrig } {
+    let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    let m = BikeGrindMotion { direction: zero, right: zero, approach: zero, target: zero, peg: zero, correction: zero }
+    if !k.available || k.style < 0 || k.style > 5 || contact_length(dyn_sub(k.point, k.position)) > 4.0 {
+        m.exit = true
+        return m
+    }
+    let sign = bike_grind_heading(b, k.tangent)
+    let dir = dyn_mul(k.tangent, sign)
+    m.moving = true
+    m.direction = dir
+    m.right = contact_unit(DynamicsVec { x: -dir.z, y: 0.0, z: dir.x })
+    b.rail_yaw = Math.atan2(dir.z, dir.x)
+    b.time += dt
+    let acceleration = (-BIKE_GRAVITY * dir.y).fma(0.8, -0.55)
+    b.speed = acceleration.fma(dt, b.speed)
+    b.distance = (sign * b.speed).fma(dt, b.distance)
+    bike_grind_balance(mut b, k, dt)
+    if k.player { m.hold_rate = 140.0 }
+    b.scrape += dt
+    m.sparks = k.sparks
+    bike_grind_pose(mut b, k, mut m, dt)
+    b.velocity = dyn_mul(dir, b.speed)
+
+    // Releasing a charged jump beats loss of balance and the end of a rail.
+    if k.jump { b.crouch = minf(1.0, b.crouch + dt / 0.30) }
+    else if b.crouch > 0.0 {
+        m.exit = true
+        m.pop = true
+        m.up = b.crouch.fma(2.4, 2.6)
+        m.lateral = k.steer.fma(1.6, k.side * 0.5)
+        b.crouch = 0.0
+        return m
+    }
+    if dyn_abs(b.balance) > 1.0 {
+        m.exit = true
+        m.up = 1.0
+        m.lateral = dyn_sign(b.balance) * 1.6
+        if b.speed > 7.0 { m.fall = b.speed * 0.6 }
+    } else if (!k.closed && (b.distance <= 0.0 || b.distance >= k.length)) || b.speed < 0.9 {
+        m.exit = true
+        m.up = 1.3
+        m.lateral = k.side * 0.4
+    }
+    m
+}
+
+@repr(C) pub struct BikeGrindExit {
+    leave: bool = false
+    slam: bool = false
+    velocity: DynamicsVec
+    cooldown: f32 = 0.0
+    pitch: f32 = 0.0
+    speed: f32 = 0.0
+}
+
+// Called only for a pending exit or an actual collision. The host samples
+// walls after committing the peg position, never before a pending jump.
+@export("grid_bike_grind_exit")
+pub fn bike_grind_exit(b: BikeGrindState, m: BikeGrindMotion, normal: DynamicsVec,
+                       hit: f32, limit: f32, side: f32) -> BikeGrindExit needs { FpsTrig } {
+    let result = BikeGrindExit { velocity: b.velocity }
+    let up = m.up
+    let lateral = m.lateral
+    if !m.exit {
+        if hit <= 3.0 || dyn_dot(normal, m.direction) >= -0.5 { return result }
+        if hit > limit {
+            result.slam = true
+            return result
+        }
+        result.velocity = dyn_mul(b.velocity, 0.2)
+        up = 1.0
+        lateral = side
+    }
+    result.leave = true
+    result.cooldown = if m.pop { 0.25 } else { 0.5 }
+    result.velocity = dyn_add(result.velocity, dyn_mul(m.right, lateral))
+    result.velocity.y += up
+    result.pitch = clamp(b.pitch, -0.4, 0.5)
+    let heading = FpsTrig.pair(b.yaw)
+    result.speed = dyn_dot(result.velocity, DynamicsVec { x: heading.c, y: 0.0, z: heading.s })
+    result
+}
+
+test "direction follows entry velocity, then the prior heading through a reversed segment" {
+    provide { FpsTrig } {
+        let v = DynamicsVec { x: -2.0, y: 0.0, z: 0.0 }
+        let b = BikeGrindState { distance: 0.1, speed: 2.0, time: 0.0, rail_yaw: 0.0, balance: 0.0,
+            balance_rate: 0.0, scrape: 0.0, crouch: 0.0, yaw: 0.0, pitch: 0.0, lean: 0.0, velocity: v }
+        assert bike_grind_heading(b, v) == 1.0
+        b.time = 0.1
+        assert bike_grind_heading(b, v) == -1.0
+    }
+}
+
+test "releasing a jump beats the open end and a tipped bike" {
+    provide { Math, FpsTrig } {
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let x = DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }
+        let b = BikeGrindState { distance: 0.99, speed: 9.0, time: 0.0, rail_yaw: 0.0,
+            balance: 1.2, balance_rate: 0.0, scrape: 0.0, crouch: 1.0, yaw: 0.0, pitch: 0.0, lean: 0.0, velocity: x }
+        let k = BikeGrindTrack { point: zero, tangent: x, position: zero, snap: zero,
+            length: 1.0, side: 1.0, steer: 0.0, front: 0.6, rear: -0.5, wheel: 0.3, phase: 0.0,
+            rail: 1, style: 0, available: true, closed: false, player: true, jump: false, sparks: false }
+        let m = bike_grind_step(mut b, k, 0.01)
+        assert m.exit && m.pop && m.fall == 0.0 && b.crouch == 0.0
+        let air = bike_grind_exit(b, m, zero, 0.0, 6.8, 1.0)
+        assert air.leave && air.cooldown == 0.25 && air.velocity.y == 5.0
+    }
+}

@@ -1,0 +1,139 @@
+namespace gridlock
+
+// Blend a complete upper-body pose in the BodyIn layout already shared
+// by recorded takes. No per-arm or per-iteration calls to the host.
+priv fn pose_offset(p: DynamicsVec, v: DynamicsVec, scale: f32) -> DynamicsVec {
+    dyn_add(p, dyn_mul(v, scale))
+}
+priv fn pose_axes(a: DynamicsVec, x: f32, b: DynamicsVec, y: f32) -> DynamicsVec {
+    dyn_add(dyn_mul(a, x), dyn_mul(b, y))
+}
+priv fn pose_mix(a: DynamicsVec, b: DynamicsVec, t: f32) -> DynamicsVec {
+    pose_offset(a, dyn_sub(b, a), t)
+}
+
+priv fn aim_reach(mut b: PedTakeBody, side: u64, target: DynamicsVec, pole: DynamicsVec,
+                  palm: DynamicsVec, weight: f32) needs { Math } {
+    b.hand[side] = pose_mix(b.hand[side], target, weight)
+    b.elbow[side] = pose_mix(contact_unit(b.elbow[side]), contact_unit(pole), weight)
+    if weight > 0.5 && contact_length(palm) > 0.01 { b.palm[side] = palm }
+}
+
+// One pose covers both short-grip animations. On a boat the caller
+// restores the steering arm after this blend, exactly as for other poses.
+@export("grid_ped_aim")
+pub fn ped_aim(mut b: PedTakeBody, d: DynamicsVec, compact: bool, weight: f32, kick: f32) needs { Math } {
+    let vertical = DynamicsVec { x: 0.0, y: 1.0, z: 0.0 }
+    let up = contact_unit(contact_project(vertical, d))
+    let right = contact_cross(d, up)
+    let front = contact_unit(ped_flat(d))
+    let side = contact_cross(front, vertical)
+    b.look = contact_unit(pose_mix(b.look, d, weight))
+    let rise = weight * smooth(0.25, 0.6, contact_length(ped_flat(b.spine)))
+    b.spine = contact_unit(pose_mix(b.spine, pose_mix(b.spine, vertical, 0.55), rise))
+    let stance = pose_offset(side, front, if compact { -0.30 } else { 0.10 })
+    b.shR = contact_unit(pose_mix(b.shR, contact_project(stance, b.spine), weight))
+    let hip = contact_project(pose_offset(side, front, -0.12), b.up)
+    b.hipR = contact_unit(pose_mix(b.hipR, hip, weight * 0.6))
+
+    let grip = pose_offset(b.pelvis, b.spine, 0.36)
+    grip.y += if compact { 0.06 } else { 0.15 }
+    grip = pose_offset(grip, d, if compact { 0.30 } else { 0.48 })
+    grip = pose_offset(grip, right, if compact { 0.12 } else { 0.05 })
+    grip = pose_offset(pose_offset(grip, d, -0.07 * kick), up, 0.05 * kick)
+    let support = if compact {
+        pose_offset(pose_offset(pose_offset(grip, d, 0.13), right, -0.03), up, 0.012)
+    } else {
+        pose_offset(pose_offset(pose_offset(grip, right, -0.055), up, -0.035), d, -0.01)
+    }
+    let palm = if compact { pose_axes(up, 0.1, right, 0.05) } else { dyn_mul(right, 0.112) }
+    aim_reach(mut b, 1, grip, pose_axes(up, -0.9, right, 0.5), dyn_mul(right, -0.112), weight)
+    aim_reach(mut b, 0, support, pose_axes(up, -0.8, right, -0.6), palm, weight)
+}
+
+priv fn aim_shoulder(mut b: PedTakeBody, offset: f32) -> DynamicsVec needs { Math } {
+    let neck = contact_unit(pose_offset(b.spine, b.up, 0.5))
+    let chest = pose_offset(b.pelvis, b.spine, 0.36)
+    pose_offset(pose_offset(chest, neck, 0.085), b.shR, offset)
+}
+
+// Forearm direction for a given wrist. The two arm segments are the
+// lengths used by solveBody. Keep the elbow just short of full extension.
+priv fn aim_forearm(shoulder: DynamicsVec, wrist: DynamicsVec, pole: DynamicsVec) -> DynamicsVec needs { Math } {
+    let upper = 0.28f32
+    let lower = 0.27f32
+    let delta = dyn_sub(wrist, shoulder)
+    let length = clamp(contact_length(delta), 0.05, upper+lower-0.004)
+    let along = length.fma(length, upper*upper - lower*lower) / (2.0 * length)
+    let across = Math.sqrt(maxf(0.0, (-along).fma(along, upper*upper)))
+    let axis = contact_unit(delta)
+    let bend = contact_unit(contact_project(pole, axis))
+    let elbow = pose_offset(pose_offset(shoulder, axis, along), bend, across)
+    contact_unit(dyn_sub(wrist, elbow))
+}
+
+// Both hands are solved from the same unmodified shoulders. Each pass
+// corrects the wrist offset at the original target, not the last estimate.
+priv fn aim_hold(mut b: PedTakeBody, origin: DynamicsVec, d: DynamicsVec, up: DynamicsVec,
+                 fore: f32, pole_r: DynamicsVec, pole_l: DynamicsVec, weight: f32) needs { Math } {
+    let right = contact_cross(d, up)
+    let width = b.width
+    let shoulder_r = aim_shoulder(mut b, width)
+    let shoulder_l = aim_shoulder(mut b, -width)
+    let tip_r = pose_offset(origin, right, 0.028)
+    let tip_l = pose_offset(pose_offset(origin, d, fore), up, 0.032)
+    let hand_r = tip_r
+    let hand_l = tip_l
+    for _pass in 0u64..4u64 {
+        hand_r = pose_offset(tip_r, aim_forearm(shoulder_r, hand_r, pole_r), -0.06)
+        hand_l = pose_offset(tip_l, aim_forearm(shoulder_l, hand_l, pole_l), -0.075)
+    }
+    aim_reach(mut b, 1, hand_r, pole_r, dyn_mul(right, -0.112), weight)
+    aim_reach(mut b, 0, hand_l, pole_l, pose_axes(up, 0.1, right, 0.05), weight)
+}
+
+@export("grid_ped_shoulder")
+pub fn ped_shoulder(mut b: PedTakeBody, d: DynamicsVec, back: f32, fore: f32, height: f32,
+                    weight: f32, kick: f32) needs { Math } {
+    let vertical = DynamicsVec { x: 0.0, y: 1.0, z: 0.0 }
+    let front = contact_unit(ped_flat(d))
+    let side = contact_cross(front, vertical)
+    let up = contact_unit(contact_project(vertical, d))
+    let right = contact_cross(d, up)
+    b.look = contact_unit(pose_mix(b.look, pose_offset(d, up, -0.05), weight))
+    b.spine = contact_unit(pose_offset(b.spine, pose_axes(front, 0.13, side, -0.03), weight))
+    let hips = contact_project(pose_offset(side, front, -0.45), b.up)
+    b.hipR = contact_unit(pose_mix(b.hipR, hips, weight*0.7))
+    let shoulders = contact_project(pose_offset(side, front, -0.42), b.spine)
+    b.shR = contact_unit(pose_mix(b.shR, shoulders, weight))
+    let width = b.width
+    let grip = pose_offset(aim_shoulder(mut b, width), right, -0.06)
+    grip = pose_offset(grip, d, (-0.05f32).fma(kick, back+0.05))
+    grip = pose_offset(grip, up, (0.03f32).fma(kick, height+0.035))
+    let pole_r = pose_offset(pose_axes(up, -0.9, right, 0.45), d, -0.2)
+    aim_hold(mut b, grip, d, up, fore, pole_r, pose_axes(up, -0.95, right, -0.25), weight)
+}
+
+@export("grid_ped_carry")
+pub fn ped_carry(mut b: PedTakeBody, front: DynamicsVec, d: DynamicsVec, fore: f32, sway: f32) needs { Math } {
+    let vertical = DynamicsVec { x: 0.0, y: 1.0, z: 0.0 }
+    let right = contact_cross(front, vertical)
+    let up = contact_unit(contact_project(vertical, d))
+    let grip = pose_offset(b.pelvis, b.spine, 0.24)
+    grip = pose_offset(pose_offset(grip, front, 0.21), right, 0.13)
+    grip.y += 0.012 * sway
+    let pole_r = pose_offset(pose_axes(right, 0.8, front, -0.5), vertical, -0.5)
+    let pole_l = pose_offset(pose_axes(right, -0.7, front, -0.2), vertical, -0.7)
+    aim_hold(mut b, grip, d, up, fore, pole_r, pole_l, 1.0)
+}
+
+test "forearm remains defined at the shoulder and at maximum reach" {
+    provide { Math } {
+        let start = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let pole = DynamicsVec { x: 0.0, y: -1.0, z: 0.0 }
+        let end = DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }
+        let a = contact_length(aim_forearm(start, start, pole))
+        let b = contact_length(aim_forearm(start, end, pole))
+        assert a > 0.999 && a < 1.001 && b > 0.999 && b < 1.001
+    }
+}

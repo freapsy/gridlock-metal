@@ -1,0 +1,671 @@
+namespace mesh
+
+priv fn dsjet_dk(c: u32, f: f32) -> u32 {
+    let r = (((c >> 16) & 255u32).to_f32() * f).to_u32()
+    let g = (((c >> 8) & 255u32).to_f32() * f).to_u32()
+    let b = ((c & 255u32).to_f32() * f).to_u32()
+    (r << 16) | (g << 8) | b
+}
+
+priv fn dsjet_rot_x(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, t), z: v(0.0, -t, c), p: zero() }
+}
+
+priv fn dsjet_fus_r(x: f32, fxx: [f32], frr: [f32]) -> f32 {
+    if x <= fxx[0] { return frr[0] }
+    let last = fxx.len() - 1
+    for i in 0u64..last {
+        if x <= fxx[i + 1] {
+            let t = (x - fxx[i]) / (fxx[i + 1] - fxx[i])
+            return frr[i] + (frr[i + 1] - frr[i]) * t
+        }
+    }
+    frr[last]
+}
+
+priv fn dsjet_ring_pt(x: f32, r: f32, a: f32) -> V3 needs { Geometry } {
+    v(x, r * Geometry.cos(a), r * Geometry.sin(a))
+}
+
+priv fn dsjet_foil_pt(le: f32, chord: f32, t: f32, yc: f32, z: f32, j: i32) -> V3 {
+    let cx = [
+        -1.0f32, -0.80, -0.55, -0.30, -0.10, -0.025, 0.015,
+        -0.025, -0.10, -0.30, -0.55, -0.80, -1.0, -1.01
+    ]
+    let cy = [
+        0.06f32, 0.36, 0.72, 0.95, 0.80, 0.45, 0.0,
+        -0.40, -0.68, -0.82, -0.70, -0.34, -0.06, 0.0
+    ]
+    let idx = j.to_u64()
+    v(le + cx[idx] * chord, yc + cy[idx] * t, z)
+}
+
+priv fn dsjet_fin_pt(y: f32, le: f32, chord: f32, t: f32, zc: f32, j: i32) -> V3 {
+    let w = dsjet_foil_pt(le, chord, t, 0.0, 0.0, j)
+    v(w.x, y, zc - w.y)
+}
+
+priv fn dsjet_quad_side(mut m: Builder, mut out: [Command], a: V3, b: V3, c: V3, d: V3, side: f32) {
+    let pa = v(a.x, a.y, a.z * side)
+    let pb = v(b.x, b.y, b.z * side)
+    let pc = v(c.x, c.y, c.z * side)
+    let pd = v(d.x, d.y, d.z * side)
+    if side < 0.0 {
+        mb_quad(mut m, mut out, pa, pd, pc, pb)
+    } else {
+        mb_quad(mut m, mut out, pa, pb, pc, pd)
+    }
+}
+
+priv fn dsjet_loft_z(mut m: Builder, mut out: [Command], side: f32, zs: [f32], les: [f32],
+                     chs: [f32], ts: [f32], ycs: [f32], paint_f: Finish, belly_f: Finish) {
+    let last = zs.len() - 1
+    for i in 0u64..last {
+        for j in 0i32..14i32 {
+            let j1 = (j + 1) % 14
+            if j >= 7 && j <= 11 {
+                m.st = belly_f
+            } else {
+                m.st = paint_f
+            }
+            let p0 = dsjet_foil_pt(les[i], chs[i], ts[i], ycs[i], zs[i], j)
+            let q0 = dsjet_foil_pt(les[i + 1], chs[i + 1], ts[i + 1], ycs[i + 1], zs[i + 1], j)
+            let q1 = dsjet_foil_pt(les[i + 1], chs[i + 1], ts[i + 1], ycs[i + 1], zs[i + 1], j1)
+            let p1 = dsjet_foil_pt(les[i], chs[i], ts[i], ycs[i], zs[i], j1)
+            dsjet_quad_side(mut m, mut out, p0, q0, q1, p1, side)
+        }
+    }
+    let camp = v(les[last] - 0.5 * chs[last], ycs[last], zs[last])
+    m.st = paint_f
+    for k in 0i32..7i32 {
+        let i0 = 2 * k
+        let i1 = 2 * k + 1
+        let i2 = (2 * k + 2) % 14
+        let p0 = dsjet_foil_pt(les[last], chs[last], ts[last], ycs[last], zs[last], i0)
+        let p1 = dsjet_foil_pt(les[last], chs[last], ts[last], ycs[last], zs[last], i1)
+        let p2 = dsjet_foil_pt(les[last], chs[last], ts[last], ycs[last], zs[last], i2)
+        dsjet_quad_side(mut m, mut out, camp, p0, p1, p2, side)
+    }
+}
+
+priv fn dsjet_wing_yc(za: f32) -> f32 { -0.15 - 0.081 * (za - 1.0) }
+priv fn dsjet_wing_ch(za: f32) -> f32 { 3.30 - 0.2258 * (za - 1.0) }
+priv fn dsjet_wing_tt(za: f32) -> f32 { 0.270 - 0.02419 * (za - 1.0) }
+
+priv fn dsjet_fuselage(mut m: Builder, mut out: [Command], mut rg: gridlock.Rng, fused: bool, x0: Transform,
+                       paint_f: Finish, belly_f: Finish, seam_f: Finish, riv_f: Finish,
+                       gun_f: Finish, dark_m: Finish) needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let fxx = [-7.15f32, -6.50, -5.80, -4.80, -3.60, -2.00, -0.40, 1.20, 2.60, 3.70, 4.60, 5.40, 6.10, 6.60]
+    let frr = [0.42f32, 0.60, 0.78, 0.96, 1.10, 1.19, 1.23, 1.23, 1.18, 1.08, 0.96, 0.82, 0.66, 0.45]
+
+    m.st = paint_f
+    m.xf = x0
+    for i in 0u64..13u64 {
+        mb_cyl(mut m, mut out, v(fxx[i], 0.0, 0.0), v(fxx[i + 1], 0.0, 0.0), frr[i], frr[i + 1], 18, false)
+    }
+    mb_ball(mut m, mut out, v(-7.15, 0.0, 0.0), v(0.35, 0.42, 0.42), 14, 8)
+    mb_ball(mut m, mut out, v(6.60, 0.0, 0.0), v(0.90, 0.45, 0.45), 16, 10)
+
+    m.st = belly_f
+    let ba = [1.74533f32, 2.30383, 2.86234, 3.42085, 3.97935, 4.53786]
+    for i in 0u64..13u64 {
+        let r0 = frr[i] + 0.014
+        let r1 = frr[i + 1] + 0.014
+        for j in 0u64..5u64 {
+            let a = dsjet_ring_pt(fxx[i], r0, ba[j])
+            let b = dsjet_ring_pt(fxx[i], r0, ba[j + 1])
+            let c = dsjet_ring_pt(fxx[i + 1], r1, ba[j + 1])
+            let d = dsjet_ring_pt(fxx[i + 1], r1, ba[j])
+            mb_quad(mut m, mut out, a, b, c, d)
+        }
+    }
+
+    m.st = seam_f
+    for side_i in 0i32..2i32 {
+        let s = if side_i == 0 { -1.0f32 } else { 1.0f32 }
+        let ang = s * 1.39626
+        for i in 2u64..13u64 {
+            let p0 = dsjet_ring_pt(fxx[i - 1], dsjet_fus_r(fxx[i - 1], fxx, frr) + 0.012, ang)
+            let p1 = dsjet_ring_pt(fxx[i], dsjet_fus_r(fxx[i], fxx, frr) + 0.012, ang)
+            mb_cyl(mut m, mut out, p0, p1, 0.016, 0.016, 5, false)
+        }
+        for i in 1u64..13u64 {
+            let pt = dsjet_ring_pt(fxx[i], dsjet_fus_r(fxx[i], fxx, frr) + 0.012, ang)
+            mb_ball(mut m, mut out, pt, v(0.016, 0.016, 0.016), 5, 4)
+        }
+    }
+
+    let bxs = [5.35f32, 2.90, -0.60, -6.85]
+    for k in 0u64..4u64 {
+        let x = bxs[k]
+        let r = dsjet_fus_r(x, fxx, frr) + 0.014
+        mb_cyl(mut m, mut out, v(x - 0.022, 0.0, 0.0), v(x + 0.022, 0.0, 0.0), r, r, 18, false)
+    }
+
+    m.st = riv_f
+    for k in 0i32..12i32 {
+        let a = k.to_f32() * tau / 12.0 + 0.26 + draw(mut rg, -0.015, 0.015, fused)
+        let r = dsjet_fus_r(5.0, fxx, frr) + 0.016
+        mb_ball(mut m, mut out, dsjet_ring_pt(5.0, r, a), v(0.018, 0.018, 0.018), 5, 3)
+    }
+    for k in 0i32..8i32 {
+        let a = -1.2 + (2.4 * k.to_f32()) / 7.0 + draw(mut rg, -0.015, 0.015, fused)
+        let r = dsjet_fus_r(-1.4, fxx, frr) + 0.016
+        mb_ball(mut m, mut out, dsjet_ring_pt(-1.4, r, a), v(0.018, 0.018, 0.018), 5, 3)
+    }
+
+    m.st = belly_f
+    m.xf = x0
+    mb_roundBox(mut m, mut out, v(6.32, -0.46, 0.0), v(0.58, 0.22, 0.30), 0.10)
+
+    m.st = gun_f
+    m.xf = x0
+    let gy: f32 = -0.46
+    for k in 0i32..7i32 {
+        let a = k.to_f32() * tau / 7.0 + 0.15
+        let y = gy + 0.095 * Geometry.cos(a)
+        let z = 0.095 * Geometry.sin(a)
+        mb_cyl(mut m, mut out, v(6.45, y, z), v(7.46, y, z), 0.032, 0.030, 8, true)
+    }
+    m.st = dark_m
+    mb_cyl(mut m, mut out, v(6.86, gy, 0.0), v(6.92, gy, 0.0), 0.155, 0.155, 12, true)
+    mb_cyl(mut m, mut out, v(7.24, gy, 0.0), v(7.29, gy, 0.0), 0.145, 0.145, 12, true)
+}
+
+priv fn dsjet_canopy(mut m: Builder, mut out: [Command], x0: Transform,
+                     canopy_f: Finish, frame_f: Finish, paint_f: Finish) needs { Geometry } {
+    let pi: f32 = 3.14159265358979
+    let ccx: f32 = 3.20
+    let ccy: f32 = 0.95
+    let cca: f32 = 1.70
+    let ccb: f32 = 0.80
+    let ccc: f32 = 0.56
+
+    m.st = canopy_f
+    m.xf = x0
+    mb_ball(mut m, mut out, v(ccx, ccy, 0.0), v(cca, ccb, ccc), 14, 9)
+
+    m.st = frame_f
+    m.xf = x0
+    for k in 1i32..8i32 {
+        let t0 = 0.18 + (pi - 0.36) * (k - 1).to_f32() / 7.0
+        let t1 = 0.18 + (pi - 0.36) * k.to_f32() / 7.0
+        let p0 = v(ccx + cca * Geometry.cos(t0), ccy + ccb * Geometry.sin(t0), 0.0)
+        let p1 = v(ccx + cca * Geometry.cos(t1), ccy + ccb * Geometry.sin(t1), 0.0)
+        mb_cyl(mut m, mut out, p0, p1, 0.028, 0.028, 6, false)
+    }
+    for k in 0i32..8i32 {
+        let t = 0.18 + (pi - 0.36) * k.to_f32() / 7.0
+        let pt = v(ccx + cca * Geometry.cos(t), ccy + ccb * Geometry.sin(t), 0.0)
+        mb_ball(mut m, mut out, pt, v(0.028, 0.028, 0.028), 6, 4)
+    }
+
+    for side_i in 0i32..2i32 {
+        let s = if side_i == 0 { -1.0f32 } else { 1.0f32 }
+        let zf = s * 0.40
+        let q = Geometry.sqrt(1.0 - (0.40 / ccc) * (0.40 / ccc))
+        let ar = cca * q
+        let br = ccb * q
+        for k in 1i32..7i32 {
+            let t0 = 0.30 + (pi - 0.60) * (k - 1).to_f32() / 6.0
+            let t1 = 0.30 + (pi - 0.60) * k.to_f32() / 6.0
+            let p0 = v(ccx + ar * Geometry.cos(t0), ccy + br * Geometry.sin(t0), zf)
+            let p1 = v(ccx + ar * Geometry.cos(t1), ccy + br * Geometry.sin(t1), zf)
+            mb_cyl(mut m, mut out, p0, p1, 0.024, 0.024, 6, false)
+        }
+        for k in 0i32..7i32 {
+            let t = 0.30 + (pi - 0.60) * k.to_f32() / 6.0
+            let pt = v(ccx + ar * Geometry.cos(t), ccy + br * Geometry.sin(t), zf)
+            mb_ball(mut m, mut out, pt, v(0.024, 0.024, 0.024), 6, 4)
+        }
+    }
+
+    let hdx = [0.90f32, 0.0, -0.85]
+    for h in 0u64..3u64 {
+        let dx = hdx[h]
+        let f = Geometry.sqrt(1.0 - (dx / cca) * (dx / cca))
+        let bf = ccb * f
+        let cf = ccc * f
+        for k in 1i32..8i32 {
+            let ph0 = -0.30 + (pi + 0.60) * (k - 1).to_f32() / 7.0
+            let ph1 = -0.30 + (pi + 0.60) * k.to_f32() / 7.0
+            let p0 = v(ccx + dx, ccy + bf * Geometry.sin(ph0), cf * Geometry.cos(ph0))
+            let p1 = v(ccx + dx, ccy + bf * Geometry.sin(ph1), cf * Geometry.cos(ph1))
+            mb_cyl(mut m, mut out, p0, p1, 0.026, 0.026, 6, false)
+        }
+        for k in 0i32..8i32 {
+            let ph = -0.30 + (pi + 0.60) * k.to_f32() / 7.0
+            let pt = v(ccx + dx, ccy + bf * Geometry.sin(ph), cf * Geometry.cos(ph))
+            mb_ball(mut m, mut out, pt, v(0.026, 0.026, 0.026), 6, 4)
+        }
+    }
+
+    m.st = paint_f
+    m.xf = x0
+    mb_roundBox(mut m, mut out, v(-0.15, 1.20, 0.0), v(1.55, 0.13, 0.30), 0.08)
+}
+
+priv fn dsjet_wings(mut m: Builder, mut out: [Command], fused: bool, x0: Transform,
+                    paint_f: Finish, belly_f: Finish, panel_f: Finish,
+                    light_r: Finish, light_g: Finish) needs { Geometry } {
+    let wz  = [1.00f32, 2.30, 3.60, 4.90, 6.20, 7.20, 7.36, 7.46, 7.50]
+    let wle = [1.150f32, 1.150, 1.150, 1.150, 1.150, 1.150, 0.850, 0.475, 0.250]
+    let wch = [3.300f32, 3.006, 2.713, 2.420, 2.126, 1.900, 1.300, 0.550, 0.100]
+    let wt  = [0.270f32, 0.238, 0.207, 0.176, 0.144, 0.120, 0.075, 0.030, 0.007]
+    let wy  = [-0.150f32, -0.255, -0.361, -0.466, -0.571, -0.652, -0.665, -0.673, -0.676]
+
+    for side_i in 0i32..2i32 {
+        let s = if side_i == 0 { -1.0f32 } else { 1.0f32 }
+        dsjet_loft_z(mut m, mut out, s, wz, wle, wch, wt, wy, paint_f, belly_f)
+    }
+
+    for side_i in 0i32..2i32 {
+        let s = if side_i == 0 { -1.0f32 } else { 1.0f32 }
+        let rx = dsjet_rot_x(s * 0.081)
+        let ry = rot_y(s * 0.20)
+
+        m.st = panel_f
+        let p1 = compose(x0, trans(v(-0.056, -0.120, s * 2.90)), fused)
+        m.xf = compose(compose(p1, rot_z(0.10), fused), rx, fused)
+        mb_box(mut m, mut out, zero(), v(0.22, 0.008, 0.21), 0)
+
+        let p2 = compose(x0, trans(v(0.124, -0.312, s * 4.80)), fused)
+        m.xf = compose(compose(p2, rot_z(0.08), fused), rx, fused)
+        mb_box(mut m, mut out, zero(), v(0.22, 0.008, 0.21), 0)
+
+        m.st = paint_f
+        let f1 = compose(compose(x0, trans(v(-1.629, -0.415, s * 2.42)), fused), ry, fused)
+        m.xf = compose(compose(f1, rx, fused), rot_z(0.34), fused)
+        mb_box(mut m, mut out, zero(), v(0.45, 0.045, 1.10), 0)
+
+        let f2 = compose(compose(x0, trans(v(-1.079, -0.568, s * 5.30)), fused), ry, fused)
+        m.xf = compose(compose(f2, rx, fused), rot_z(0.10), fused)
+        mb_box(mut m, mut out, zero(), v(0.30, 0.035, 1.35), 0)
+
+        m.st = if s > 0.0 { light_g } else { light_r }
+        m.xf = x0
+        mb_ball(mut m, mut out, v(0.20, -0.676, s * 7.45), v(0.045, 0.045, 0.045), 6, 4)
+    }
+}
+
+priv fn dsjet_tail(mut m: Builder, mut out: [Command], x0: Transform,
+                   paint_f: Finish, belly_f: Finish, seam_f: Finish,
+                   panel_f: Finish, light_w: Finish) {
+    let hz  = [0.25f32, 1.35, 2.45, 2.63, 2.72, 2.75]
+    let hle = [-6.100f32, -6.250, -6.400, -6.545, -6.695, -6.795]
+    let hch = [1.15f32, 1.00, 0.85, 0.56, 0.26, 0.06]
+    let ht  = [0.072f32, 0.060, 0.047, 0.032, 0.015, 0.005]
+    let hy  = [0.160f32, 0.190, 0.220, 0.228, 0.233, 0.235]
+
+    for side_i in 0i32..2i32 {
+        let s = if side_i == 0 { -1.0f32 } else { 1.0f32 }
+        dsjet_loft_z(mut m, mut out, s, hz, hle, hch, ht, hy, paint_f, belly_f)
+    }
+
+    let fy  = [1.10f32, 1.95, 2.75, 3.30, 3.44, 3.49]
+    let fle = [-4.15f32, -4.72, -5.26, -5.64, -5.83, -6.16]
+    let fch = [2.55f32, 2.25, 1.97, 1.76, 1.40, 0.72]
+    let ft  = [0.165f32, 0.135, 0.105, 0.080, 0.048, 0.022]
+
+    for side_i in 0i32..2i32 {
+        let s = if side_i == 0 { -1.0f32 } else { 1.0f32 }
+        let zc = s * 1.55
+        m.st = paint_f
+        for i in 0u64..5u64 {
+            for j in 0i32..14i32 {
+                let j1 = (j + 1) % 14
+                let p0 = dsjet_fin_pt(fy[i], fle[i], fch[i], ft[i], zc, j)
+                let q0 = dsjet_fin_pt(fy[i + 1], fle[i + 1], fch[i + 1], ft[i + 1], zc, j)
+                let q1 = dsjet_fin_pt(fy[i + 1], fle[i + 1], fch[i + 1], ft[i + 1], zc, j1)
+                let p1 = dsjet_fin_pt(fy[i], fle[i], fch[i], ft[i], zc, j1)
+                mb_quad(mut m, mut out, p0, q0, q1, p1)
+            }
+        }
+        let camp = v(fle[5] - 0.5 * fch[5], fy[5], zc)
+        for k in 0i32..7i32 {
+            let i0 = 2 * k
+            let i1 = 2 * k + 1
+            let i2 = (2 * k + 2) % 14
+            let p0 = dsjet_fin_pt(fy[5], fle[5], fch[5], ft[5], zc, i0)
+            let p1 = dsjet_fin_pt(fy[5], fle[5], fch[5], ft[5], zc, i1)
+            let p2 = dsjet_fin_pt(fy[5], fle[5], fch[5], ft[5], zc, i2)
+            mb_quad(mut m, mut out, camp, p2, p1, p0)
+        }
+
+        m.st = seam_f
+        for s2_i in 0i32..2i32 {
+            let s2 = if s2_i == 0 { -1.0f32 } else { 1.0f32 }
+            for k in 1i32..5i32 {
+                let y0 = 1.55 + (3.25 - 1.55) * (k - 1).to_f32() / 4.0
+                let le0 = -4.15 - 0.6773 * (y0 - 1.10)
+                let ch0 = 2.55 - 0.3591 * (y0 - 1.10)
+                let tt0 = 0.165 - 0.0386 * (y0 - 1.10)
+                let p0 = v(le0 - 0.68 * ch0, y0, zc + s2 * (0.52 * tt0 + 0.004))
+
+                let y1 = 1.55 + (3.25 - 1.55) * k.to_f32() / 4.0
+                let le1 = -4.15 - 0.6773 * (y1 - 1.10)
+                let ch1 = 2.55 - 0.3591 * (y1 - 1.10)
+                let tt1 = 0.165 - 0.0386 * (y1 - 1.10)
+                let p1 = v(le1 - 0.68 * ch1, y1, zc + s2 * (0.52 * tt1 + 0.004))
+                mb_cyl(mut m, mut out, p0, p1, 0.018, 0.018, 5, false)
+            }
+            for k in 0i32..5i32 {
+                let y = 1.55 + (3.25 - 1.55) * k.to_f32() / 4.0
+                let le = -4.15 - 0.6773 * (y - 1.10)
+                let ch = 2.55 - 0.3591 * (y - 1.10)
+                let tt = 0.165 - 0.0386 * (y - 1.10)
+                let pt = v(le - 0.68 * ch, y, zc + s2 * (0.52 * tt + 0.004))
+                mb_ball(mut m, mut out, pt, v(0.018, 0.018, 0.018), 5, 4)
+            }
+        }
+
+        m.st = panel_f
+        m.xf = x0
+        for s2_i in 0i32..2i32 {
+            let s2 = if s2_i == 0 { -1.0f32 } else { 1.0f32 }
+            mb_box(mut m, mut out, v(-5.730, 2.15, zc + s2 * (0.87 * 0.124 - 0.002)), v(0.40, 0.16, 0.008), 0)
+            mb_box(mut m, mut out, v(-6.104, 2.85, zc + s2 * (0.87 * 0.0974 - 0.002)), v(0.35, 0.14, 0.008), 0)
+        }
+
+        m.st = light_w
+        mb_ball(mut m, mut out, v(-6.78, 3.50, zc), v(0.05, 0.05, 0.05), 6, 4)
+    }
+}
+
+priv fn dsjet_engines(mut m: Builder, mut out: [Command], fused: bool, x0: Transform,
+                      paint_f: Finish, duct_f: Finish, face_f: Finish, hub_f: Finish,
+                      spinner_f: Finish, blade_f: Finish, nozzle_f: Finish, plug_f: Finish,
+                      lip_m: Finish, seam_f: Finish) needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let ecy: f32 = 0.74
+    let ex = [-2.25f32, -2.70, -3.50, -4.50, -5.30, -5.90, -6.10]
+    let er = [0.74f32, 0.80, 0.82, 0.80, 0.73, 0.63, 0.57]
+    let cbx = [-2.95f32, -4.85]
+    let cbr = [0.806f32, 0.775]
+
+    for side_i in 0i32..2i32 {
+        let s = if side_i == 0 { -1.0f32 } else { 1.0f32 }
+        let ez = s * 1.55
+
+        m.st = paint_f
+        m.xf = x0
+        for i in 0u64..6u64 {
+            mb_cyl(mut m, mut out, v(ex[i], ecy, ez), v(ex[i + 1], ecy, ez), er[i], er[i + 1], 16, false)
+        }
+
+        for k in 0i32..12i32 {
+            let a0 = k.to_f32() * tau / 12.0
+            let k1 = if k == 11 { 0 } else { k + 1 }
+            let a1 = k1.to_f32() * tau / 12.0
+            let p0 = v(-2.22, ecy + 0.66 * Geometry.cos(a0), ez + 0.66 * Geometry.sin(a0))
+            let p1 = v(-2.22, ecy + 0.66 * Geometry.cos(a1), ez + 0.66 * Geometry.sin(a1))
+            mb_cyl(mut m, mut out, p0, p1, 0.085, 0.085, 6, false)
+        }
+        for k in 0i32..13i32 {
+            let km = if k == 12 { 0 } else { k }
+            let a = km.to_f32() * tau / 12.0
+            let pt = v(-2.22, ecy + 0.66 * Geometry.cos(a), ez + 0.66 * Geometry.sin(a))
+            mb_ball(mut m, mut out, pt, v(0.085, 0.085, 0.085), 6, 4)
+        }
+
+        m.st = duct_f
+        for k in 0i32..16i32 {
+            let a = k.to_f32() * tau / 16.0
+            let b = (k + 1).to_f32() * tau / 16.0
+            let pa = v(-2.20, ecy + 0.600 * Geometry.cos(a), ez + 0.600 * Geometry.sin(a))
+            let pb = v(-2.96, ecy + 0.540 * Geometry.cos(a), ez + 0.540 * Geometry.sin(a))
+            let pc = v(-2.96, ecy + 0.540 * Geometry.cos(b), ez + 0.540 * Geometry.sin(b))
+            let pd = v(-2.20, ecy + 0.600 * Geometry.cos(b), ez + 0.600 * Geometry.sin(b))
+            mb_quad(mut m, mut out, pa, pb, pc, pd)
+        }
+
+        m.st = face_f
+        mb_cyl(mut m, mut out, v(-3.12, ecy, ez), v(-2.96, ecy, ez), 0.545, 0.545, 16, true)
+
+        m.st = hub_f
+        mb_cyl(mut m, mut out, v(-2.96, ecy, ez), v(-2.55, ecy, ez), 0.20, 0.19, 12, true)
+
+        m.st = spinner_f
+        mb_cyl(mut m, mut out, v(-2.60, ecy, ez), v(-2.34, ecy, ez), 0.185, 0.028, 12, true)
+
+        m.st = blade_f
+        let bf_t = compose(x0, trans(v(-2.68, ecy, ez)), fused)
+        let bf_ry = rot_y(0.55 * s)
+        for k in 0i32..12i32 {
+            let ang = k.to_f32() * tau / 12.0 + 0.12
+            m.xf = compose(compose(bf_t, dsjet_rot_x(ang), fused), bf_ry, fused)
+            mb_box(mut m, mut out, v(0.0, 0.36, 0.0), v(0.026, 0.19, 0.050), 0)
+        }
+
+        let br_t = compose(x0, trans(v(-2.85, ecy, ez)), fused)
+        let br_ry = rot_y(-0.45 * s)
+        for k in 0i32..8i32 {
+            let ang = k.to_f32() * tau / 8.0 + 0.35
+            m.xf = compose(compose(br_t, dsjet_rot_x(ang), fused), br_ry, fused)
+            mb_box(mut m, mut out, v(0.0, 0.30, 0.0), v(0.024, 0.19, 0.045), 0)
+        }
+
+        // Exhaust rings are in aircraft space, independent of the last fan blade.
+        m.xf = x0
+        m.st = nozzle_f
+        mb_cyl(mut m, mut out, v(-6.10, ecy, ez), v(-6.72, ecy, ez), 0.55, 0.44, 16, false)
+
+        m.st = plug_f
+        mb_cyl(mut m, mut out, v(-6.745, ecy, ez), v(-6.70, ecy, ez), 0.445, 0.445, 16, true)
+
+        m.st = lip_m
+        for k in 0i32..12i32 {
+            let a0 = k.to_f32() * tau / 12.0
+            let k1 = if k == 11 { 0 } else { k + 1 }
+            let a1 = k1.to_f32() * tau / 12.0
+            let p0 = v(-6.72, ecy + 0.44 * Geometry.cos(a0), ez + 0.44 * Geometry.sin(a0))
+            let p1 = v(-6.72, ecy + 0.44 * Geometry.cos(a1), ez + 0.44 * Geometry.sin(a1))
+            mb_cyl(mut m, mut out, p0, p1, 0.035, 0.035, 5, false)
+        }
+        for k in 0i32..13i32 {
+            let km = if k == 12 { 0 } else { k }
+            let a = km.to_f32() * tau / 12.0
+            let pt = v(-6.72, ecy + 0.44 * Geometry.cos(a), ez + 0.44 * Geometry.sin(a))
+            mb_ball(mut m, mut out, pt, v(0.035, 0.035, 0.035), 5, 4)
+        }
+
+        m.st = seam_f
+        for k in 0u64..2u64 {
+            let r = cbr[k] + 0.012
+            mb_cyl(mut m, mut out, v(cbx[k] - 0.022, ecy, ez), v(cbx[k] + 0.022, ecy, ez), r, r, 16, false)
+        }
+
+        m.st = paint_f
+        m.xf = x0
+        mb_roundBox(mut m, mut out, v(-4.35, 0.55, s * 1.12), v(1.15, 0.27, 0.48), 0.11)
+    }
+}
+
+priv fn dsjet_ordnance(mut m: Builder, mut out: [Command], mut rg: gridlock.Rng, fused: bool, x0: Transform,
+                       paint_f: Finish, oliv_f: Finish, yel_f: Finish, dark_m: Finish,
+                       pod_tube_f: Finish, rail_f: Finish, rocket_nose_f: Finish,
+                       rocket_fin_f: Finish) needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let pza = [2.25f32, 3.90, 5.45]
+
+    for side_i in 0i32..2i32 {
+        let s = if side_i == 0 { -1.0f32 } else { 1.0f32 }
+        for pi in 0u64..3u64 {
+            let za = pza[pi]
+            let zc = s * za
+            let yc = dsjet_wing_yc(za)
+            let tt = dsjet_wing_tt(za)
+            let ch = dsjet_wing_ch(za)
+            let yb = yc - tt
+            let px = 1.15 - 0.45 * ch
+            let py = yb - 0.20
+
+            m.st = paint_f
+            m.xf = compose(compose(x0, trans(v(px, py, zc)), fused), dsjet_rot_x(s * 0.081), fused)
+            mb_ball(mut m, mut out, zero(), v(0.48, 0.26, 0.075), 10, 6)
+
+            if pi == 0 {
+                let sx = px + 0.05
+                let sy = yb - 0.60
+                let base_xf = compose(x0, trans(v(sx, sy, zc)), fused)
+                m.st = oliv_f
+                m.xf = base_xf
+                mb_cyl(mut m, mut out, v(-0.85, 0.0, 0.0), v(0.45, 0.0, 0.0), 0.27, 0.27, 16, false)
+                mb_ball(mut m, mut out, v(0.45, 0.0, 0.0), v(0.56, 0.27, 0.27), 12, 7)
+                mb_cyl(mut m, mut out, v(-0.85, 0.0, 0.0), v(-1.22, 0.0, 0.0), 0.27, 0.08, 16, true)
+
+                m.st = yel_f
+                mb_cyl(mut m, mut out, v(0.05, 0.0, 0.0), v(0.12, 0.0, 0.0), 0.276, 0.276, 16, false)
+
+                m.st = dark_m
+                mb_cyl(mut m, mut out, v(-0.48, 0.0, 0.0), v(-0.43, 0.0, 0.0), 0.275, 0.275, 16, false)
+                mb_cyl(mut m, mut out, v(-0.18, 0.0, 0.0), v(-0.13, 0.0, 0.0), 0.275, 0.275, 16, false)
+                mb_ball(mut m, mut out, v(1.0, 0.0, 0.0), v(0.045, 0.045, 0.045), 6, 4)
+
+                for k in 0i32..4i32 {
+                    let ang = 0.785398 + k.to_f32() * 1.570796 + draw(mut rg, -0.03, 0.03, fused)
+                    m.st = oliv_f
+                    m.xf = compose(base_xf, dsjet_rot_x(ang), fused)
+                    mb_box(mut m, mut out, v(-1.04, 0.24, 0.0), v(0.18, 0.16, 0.012), 0)
+                }
+            } else if pi == 1 {
+                let sy = yb - 0.60
+                m.st = oliv_f
+                m.xf = compose(x0, trans(v(px, sy, zc)), fused)
+                mb_cyl(mut m, mut out, v(-0.85, 0.0, 0.0), v(0.85, 0.0, 0.0), 0.31, 0.31, 18, true)
+
+                m.st = dark_m
+                mb_cyl(mut m, mut out, v(-0.86, 0.0, 0.0), v(-0.80, 0.0, 0.0), 0.318, 0.318, 18, false)
+                mb_cyl(mut m, mut out, v(0.80, 0.0, 0.0), v(0.86, 0.0, 0.0), 0.318, 0.318, 18, false)
+
+                m.st = pod_tube_f
+                for k in 0i32..7i32 {
+                    let yo = if k > 0 { 0.20 * Geometry.cos((k - 1).to_f32() * tau / 6.0 + 0.20) } else { 0.0 }
+                    let zo = if k > 0 { 0.20 * Geometry.sin((k - 1).to_f32() * tau / 6.0 + 0.20) } else { 0.0 }
+                    mb_cyl(mut m, mut out, v(0.84, yo, zo), v(0.965, yo, zo), 0.080, 0.076, 8, true)
+                }
+            } else {
+                let rx = px + 0.05
+                m.st = rail_f
+                m.xf = x0
+                mb_box(mut m, mut out, v(px, yb - 0.435, zc), v(0.55, 0.055, 0.30), 0)
+
+                for ri_i in 0i32..2i32 {
+                    let ri = if ri_i == 0 { -1.0f32 } else { 1.0f32 }
+                    let rz = zc + ri * 0.17
+                    let ry = yb - 0.562
+                    let r_xf = compose(x0, trans(v(rx, ry, rz)), fused)
+
+                    m.st = oliv_f
+                    m.xf = r_xf
+                    mb_cyl(mut m, mut out, v(-0.45, 0.0, 0.0), v(0.40, 0.0, 0.0), 0.065, 0.065, 10, true)
+
+                    m.st = rocket_nose_f
+                    mb_cyl(mut m, mut out, v(0.40, 0.0, 0.0), v(0.75, 0.0, 0.0), 0.065, 0.008, 10, true)
+
+                    m.st = yel_f
+                    mb_cyl(mut m, mut out, v(0.18, 0.0, 0.0), v(0.23, 0.0, 0.0), 0.067, 0.067, 10, false)
+
+                    m.st = dark_m
+                    mb_cyl(mut m, mut out, v(-0.50, 0.0, 0.0), v(-0.45, 0.0, 0.0), 0.048, 0.052, 10, true)
+
+                    m.st = rocket_fin_f
+                    for k in 0i32..4i32 {
+                        let ang = 0.785398 + k.to_f32() * 1.570796 + draw(mut rg, -0.03, 0.03, fused)
+                        m.xf = compose(r_xf, dsjet_rot_x(ang), fused)
+                        mb_box(mut m, mut out, v(-0.34, 0.12, 0.0), v(0.14, 0.075, 0.007), 0)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn dsjet_antennas(mut m: Builder, mut out: [Command], x0: Transform, ant_f: Finish, dark_m: Finish) {
+    m.st = ant_f
+    m.xf = x0
+    mb_box(mut m, mut out, v(0.35, 1.42, 0.0), v(0.11, 0.11, 0.012), 0)
+    mb_box(mut m, mut out, v(-2.80, -1.24, 0.0), v(0.10, 0.12, 0.012), 0)
+
+    let a1 = v(-1.00, 1.30, 0.0)
+    let b1 = v(-1.35, 2.05, 0.0)
+    let p1 = [a1, blend(a1, b1, 0.5), b1]
+    mb_tube(mut m, mut out, p1, 0.011, 5)
+
+    let a2 = v(-4.60, 0.90, 0.0)
+    let b2 = v(-5.00, 1.65, 0.0)
+    let p2 = [a2, blend(a2, b2, 0.5), b2]
+    mb_tube(mut m, mut out, p2, 0.011, 5)
+
+    m.st = dark_m
+    m.xf = x0
+    for side_i in 0i32..2i32 {
+        let s = if side_i == 0 { -1.0f32 } else { 1.0f32 }
+        mb_cyl(mut m, mut out, v(6.95, 0.18, s * 0.31), v(7.48, 0.18, s * 0.31), 0.018, 0.014, 6, true)
+    }
+}
+
+priv fn model_dsJet(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool,
+                    paint: u32, belly: u32) needs { Geometry, Extra } {
+    let x0 = m.xf
+    let st0 = m.st
+    let rg = gridlock.rng_seed(4711u32)
+
+    let paint_f       = finish(paint, 17, 0.42, 0.0, 0.28)
+    let belly_f       = finish(belly, 17, 0.48, 0.0, 0.18)
+    let panel_f       = finish(dsjet_dk(paint, 0.82), 17, 0.50, 0.0, 0.22)
+    let seam_f        = finish(dsjet_dk(paint, 0.55), 17, 0.55, 0.0, 0.20)
+    let canopy_f      = finish(0x1a2630u32, 7, 0.08, 0.0, 0.6)
+    let frame_f       = finish(0x23282du32, 7, 0.38, 0.0, 0.75)
+    let gun_f         = finish(0x35383bu32, 7, 0.35, 0.0, 0.85)
+    let dark_m        = finish(0x2b2825u32, 7, 0.50, 0.0, 0.80)
+    let nozzle_f      = finish(0x262320u32, 7, 0.50, 0.0, 0.78)
+    let plug_f        = finish(0x08090au32, 0, 0.75, 0.0, 0.0)
+    let blade_f       = finish(0x6d7276u32, 7, 0.35, 0.0, 0.85)
+    let hub_f         = finish(0x5a5f63u32, 7, 0.40, 0.0, 0.85)
+    let spinner_f     = finish(0x8a8e92u32, 7, 0.32, 0.0, 0.90)
+    let lip_m         = finish(0x3a3530u32, 7, 0.50, 0.0, 0.70)
+    let duct_f        = finish(0x262a2eu32, 0, 0.55, 0.0, 0.20)
+    let face_f        = finish(0x171a1du32, 0, 0.60, 0.0, 0.30)
+    let ant_f         = finish(0x2b2e31u32, 0, 0.50, 0.0, 0.20)
+    let riv_f         = finish(0x55585bu32, 7, 0.40, 0.0, 0.65)
+    let oliv_f        = finish(0x4c513du32, 17, 0.62, 0.0, 0.08)
+    let yel_f         = finish(0xc3a93fu32, 17, 0.50, 0.0, 0.10)
+    let pod_tube_f    = finish(0x121417u32, 0, 0.70, 0.0, 0.20)
+    let rocket_nose_f = finish(0x7c807cu32, 7, 0.38, 0.0, 0.50)
+    let rocket_fin_f  = finish(0x3c3f37u32, 0, 0.55, 0.0, 0.15)
+    let rail_f        = finish(0x3c4043u32, 7, 0.45, 0.0, 0.65)
+    let light_r       = finish(0xe0362cu32, 0, 0.25, 1.20, 0.0)
+    let light_g       = finish(0x2fd16au32, 0, 0.25, 1.20, 0.0)
+    let light_w       = finish(0xffffffu32, 0, 0.30, 1.00, 0.0)
+
+    dsjet_fuselage(mut m, mut out, mut rg, fused, x0, paint_f, belly_f, seam_f, riv_f, gun_f, dark_m)
+    dsjet_canopy(mut m, mut out, x0, canopy_f, frame_f, paint_f)
+    dsjet_wings(mut m, mut out, fused, x0, paint_f, belly_f, panel_f, light_r, light_g)
+    dsjet_tail(mut m, mut out, x0, paint_f, belly_f, seam_f, panel_f, light_w)
+    dsjet_engines(mut m, mut out, fused, x0, paint_f, duct_f, face_f, hub_f, spinner_f, blade_f,
+                  nozzle_f, plug_f, lip_m, seam_f)
+    dsjet_ordnance(mut m, mut out, mut rg, fused, x0, paint_f, oliv_f, yel_f, dark_m,
+                   pod_tube_f, rail_f, rocket_nose_f, rocket_fin_f)
+    dsjet_antennas(mut m, mut out, x0, ant_f, dark_m)
+
+    m.xf = x0
+    m.st = st0
+}
+
+// Test export with documented default colors (paint = 0x806344, belly = 0x806344).
+@export("grid_placed_dsJet")
+pub fn grid_placed_dsJet(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement, arg_paint: u32, arg_belly: u32) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsJet(mut m, mut out, mut rng, false, arg_paint, arg_belly)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

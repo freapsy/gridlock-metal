@@ -1,5 +1,6 @@
 // What people wear on head and back, seen from close by: cap, felt hat, backpack. Made in one grey at the origin; people.h dyes them per person.
 static void dsBaseballCap(MB &m, unsigned farbe) {
+  if (NightMesh::append<grid_placed_dsBaseballCap>(m, 123u, farbe)) return;
     const mat4 X0 = m.X;
     const float RX = 0.1085f, RY = 0.112f, RZ = 0.1085f;
     const float IRX = 0.104f, IRY = 0.1075f, IRZ = 0.104f;
@@ -237,6 +238,7 @@ static void dsBaseballCap(MB &m, unsigned farbe) {
     m.X = X0;
 }
 static void dsFedora(MB &m, unsigned farbe) {
+  if (NightMesh::append<grid_placed_dsFedora>(m, 123u, farbe)) return;
     const mat4 X0 = m.X;
     m.X = mat4();
     Rng rng(123);
@@ -383,6 +385,7 @@ static void dsFedora(MB &m, unsigned farbe) {
     m.X = X0;
 }
 static void dsHardHat(MB &m, unsigned farbe) {
+  if (NightMesh::append<grid_placed_dsHardHat>(m, 123u, farbe)) return;
     const mat4 X0 = m.X;
     const int NSEG = 56;
     const int NROW = 20;
@@ -530,6 +533,7 @@ static void dsHardHat(MB &m, unsigned farbe) {
 }
 
 static void dsBeanie(MB &m, unsigned farbe) {
+  if (NightMesh::append<grid_placed_dsBeanie>(m, 123u, farbe)) return;
     const mat4 X0 = m.X;
     Rng r(741852);
     const int SEG = 60, NRIB = 20, NR = 18;
@@ -651,6 +655,7 @@ static void dsBeanie(MB &m, unsigned farbe) {
 }
 
 static void dsBriefcase(MB &m, unsigned farbe) {
+  if (NightMesh::append<grid_placed_dsBriefcase>(m, 123u, farbe)) return;
     const mat4 X0 = m.X;
     auto sh = [](unsigned c, float k) -> unsigned {
         unsigned r = (c >> 16) & 255u, g = (c >> 8) & 255u, b = c & 255u;
@@ -773,6 +778,7 @@ static void dsBriefcase(MB &m, unsigned farbe) {
 
 static void dsHeadphones(MB &m)
 {
+  if (NightMesh::append<grid_placed_dsHeadphones>(m, 123u)) return;
     const mat4 X0 = m.X;
     const float cy = -0.002f;
     const float Rp = 0.0940f, Rb = 0.1040f;
@@ -926,6 +932,7 @@ static void dsHeadphones(MB &m)
 }
 
 static void dsCoffeeCup(MB &m) {
+  if (NightMesh::append<grid_placed_dsCoffeeCup>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(9127);
 
@@ -1047,6 +1054,7 @@ static void dsCoffeeCup(MB &m) {
 }
 
 static void dsLeatherBag(MB &m) {
+  if (NightMesh::append<grid_placed_dsLeatherBag>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng rng(20261225);
     const float A = 0.135f;
@@ -1290,6 +1298,7 @@ static void dsLeatherBag(MB &m) {
 }
 
 static void dsBackpackSoft(MB &m){
+  if (NightMesh::append<grid_placed_dsBackpackSoft>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng rng(123);
     const int RN = 15;

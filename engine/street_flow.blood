@@ -1,0 +1,66 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct StreetCapacity {
+    share: f32, limit: f32, wait_scale: f32, jam: f32, thin_after: f32
+}
+
+// Use the published per-lane demand, including any district cap. The raw
+// demand in BgCoverage is measured before the cap and can be much larger.
+@export("grid_street_capacity")
+pub fn street_capacity(active: [BgDemand], paths: [TrafficPath], share: f32, ease: f32,
+                       jam: f32, heat: f32) -> StreetCapacity {
+    let delay = clamp(jam*8.0-0.1,0.0,1.0)
+    let chase = if heat>2.0 { 0.38f32 } else if heat>1.0 { 0.55f32 } else { 1.0f32 }
+    let fraction = share * ease * delay.fma(-0.6,1.0) * chase
+    let demand = 0.0f32
+    for i in 0u64..active.len() {
+        let q = active[i]
+        demand = q.want.fma(paths[q.lane.to_u64()].length,demand)
+    }
+    return StreetCapacity {
+        share:fraction,limit:demand.fma(1.2,60.0)*fraction,
+        wait_scale:delay.fma(2.5,1.0),jam:jam,thin_after:if heat>1.0 { 60.0 } else { 110.0 }
+    }
+}
+
+@repr(C) pub struct StreetSample {
+    dx: f32, dz: f32, wait: f32, slow: f32, lane: i32, total: i32
+}
+@repr(C) pub struct StreetDeparture { jam: f32, checks: i32, distant: bool }
+
+// Called after the last placement and sort. Only the sampled, unprotected
+// driver contributes to the moving average. Preserve the number and order
+// of line-of-sight queries until the first time the driver is unseen.
+@export("grid_street_departure")
+pub fn street_departure(plan: StreetCapacity, sample: StreetSample, gone: f32, paths: [TrafficPath],
+                        lo: [i32], hi: [i32]) -> StreetDeparture needs { Math } {
+    let stopped = if sample.wait>12.0 { 1.0f32 } else { 0.0f32 }
+    let jam = (stopped-plan.jam).fma(0.0015,plan.jam)
+    let d = Math.sqrt(sample.dz.fma(sample.dz,sample.dx*sample.dx))
+    if d>gone { return StreetDeparture {jam:jam,checks:0,distant:true} }
+
+    let wait = sample.wait*plan.wait_scale
+    let checks = 0i32
+    if d>plan.thin_after && sample.total.to_f32()>plan.limit*1.06 { checks += 1 }
+    if d>120.0 && wait>10.0 { checks += 1 }
+    if d>60.0 && sample.slow>48.0 { checks += 1 }
+    if d>90.0 && wait>22.0 { checks += 1 }
+    if d>45.0 && wait>45.0 { checks += 1 }
+    if d>170.0 {
+        let lane = sample.lane.to_u64()
+        let path = paths[lane]
+        if path.link==0 && (hi[lane]-lo[lane]).to_f32()>(26.0*path.length).fma(0.01,3.0) {
+            checks += 1
+        }
+    }
+    return StreetDeparture {jam:jam,checks:checks,distant:false}
+}
+
+test "a chase and a jam reduce the demand for new drivers" {
+    let active = [BgDemand {lane:0,want:0.25}]
+    let paths = [TrafficPath {first:0,end:1,length:80.0,turn:0,link:0,level:0,edge:0,exits:0}]
+    let open = street_capacity(active,paths,0.4,1.0,0.0,1.0)
+    let busy = street_capacity(active,paths,0.4,1.0,0.5,2.01)
+    assert open.limit>33.59 && open.limit<33.61 && open.thin_after==110.0
+    assert busy.share<0.061 && busy.wait_scale==3.5 && busy.thin_after==60.0
+}

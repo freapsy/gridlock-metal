@@ -1,0 +1,201 @@
+namespace gridlock
+
+// Seven longitudinal rows of twelve nodes. Six additional displacement
+// entries describe three narrow cuts and only participate in replay tests.
+priv const BEND_ROW: u64 = 12
+priv const BEND_N: u64 = 84
+priv const BEND_SHAPE: u64 = 90
+
+@derive(Copy) @repr(C) pub struct CarBendLink { a: u8, b: u8, k: f32 }
+@derive(Copy) @repr(C) pub struct CarBendInput { kick: DynamicsVec, dt: f32, elapsed: f32, active: bool }
+@repr(C) pub struct CarBendResult { elapsed: f32, active: bool, store: bool }
+
+priv fn bend_speed(v: DynamicsVec, speed: f32) -> DynamicsVec {
+    if speed > 22.0 { dyn_mul(v,22.0/speed) } else { v }
+}
+
+// An unpinned panel moves towards its permanent crease and resists the
+// body's change in velocity. Keep pre-step positions for the final impulse.
+priv fn bend_springs(mut d: [DynamicsVec], mut velocity: [DynamicsVec], crease: [DynamicsVec],
+                     pin: [u8], give: [f32], step: CarBendInput, mut before: [DynamicsVec])
+    needs { Math } {
+    for n in 0u64..BEND_N {
+        before[n] = d[n]
+        if pin[n] != 0 {
+            velocity[n] = DynamicsVec { x:0.0, y:0.0, z:0.0 }
+            continue
+        }
+        let g = give[n]
+        let w = time_mix(54.0,27.0,g)
+        let spring = dyn_mul(dyn_sub(crease[n],d[n]),w*w*step.dt)
+        let inertia = dyn_mul(step.kick,0.20*g)
+        let damping = 1.0f32/(w*0.60).fma(step.dt,1.0)
+        let v = dyn_mul(dyn_add(velocity[n],dyn_sub(spring,inertia)),damping)
+        velocity[n] = bend_speed(v,contact_length(v))
+        d[n] = dyn_add(d[n],dyn_mul(velocity[n],step.dt))
+    }
+}
+
+// Gauss-Seidel order matters. Each correction is immediately visible to
+// the following links, including the second pass over the same list.
+priv fn bend_links(mut d: [DynamicsVec], crease: [DynamicsVec], pin: [u8], rest: [DynamicsVec],
+                   give: [f32], links: [CarBendLink]) needs { Math } {
+    for pass in 0u64..2u64 {
+        for i in 0u64..links.len() {
+            let link = links[i]
+            let a = link.a.to_u64()
+            let b = link.b.to_u64()
+            let r = dyn_sub(rest[a],rest[b])
+            let span = dyn_sub(dyn_add(r,d[a]),d[b])
+            let length = contact_length(span)
+            if length < 0.0001 { continue }
+            let target = dyn_sub(dyn_add(r,crease[a]),crease[b])
+            let original = contact_length(r)
+            let extension = length-contact_length(target)
+            let k = link.k
+            let longest = original*1.08
+            let shortest = original*0.24
+            if length > longest {
+                k = 0.45
+                extension = maxf(extension,length-longest)
+            }
+            if length < shortest {
+                k = 0.50
+                extension = length-shortest
+            }
+            let ga = if pin[a] != 0 { 0.02f32 } else { give[a] }
+            let gb = if pin[b] != 0 { 0.02f32 } else { give[b] }
+            let correction = dyn_mul(span,extension*k/(length*(ga+gb)))
+            d[a] = dyn_sub(d[a],dyn_mul(correction,ga))
+            d[b] = dyn_add(d[b],dyn_mul(correction,gb))
+        }
+    }
+}
+
+// Leave at least 16 percent of the original gap between consecutive rows.
+// A single pin shifts the whole correction to the other end.
+priv fn bend_rows(mut d: [DynamicsVec], pin: [u8], rest: [DynamicsVec], give: [f32]) {
+    let count = BEND_N-BEND_ROW
+    for a in 0u64..count {
+        let b = a+BEND_ROW
+        let r = rest[b].x-rest[a].x
+        let gap = r+d[b].x-d[a].x
+        let minimum = r*0.16
+        if gap < minimum {
+            let delta = minimum-gap
+            let share = if pin[a] == pin[b] { give[a]/(give[a]+give[b]) } else { pin[b].to_u64().to_f32() }
+            d[a].x = (-delta).fma(share,d[a].x)
+            d[b].x = delta.fma(1.0-share,d[b].x)
+        }
+    }
+}
+
+priv fn bend_limit(d: DynamicsVec, lo: DynamicsVec, hi: DynamicsVec) -> DynamicsVec {
+    DynamicsVec { x:clamp(d.x,lo.x,hi.x), y:clamp(d.y,lo.y,hi.y), z:clamp(d.z,lo.z,hi.z) }
+}
+
+// Yield sooner at an existing crease. The sleep criterion uses the speed
+// before limiting and the elastic displacement before plastic deformation.
+priv fn bend_yield(mut d: [DynamicsVec], mut velocity: [DynamicsVec], mut crease: [DynamicsVec],
+                   mut pin: [u8], before: [DynamicsVec], give: [f32], lo: [DynamicsVec],
+                   hi: [DynamicsVec], dt: f32) -> f32 needs { Math } {
+    let peak = 0.0f32
+    let inverse_dt = 1.0f32/dt
+    for n in 0u64..BEND_N {
+        let pos = bend_limit(d[n],lo[n],hi[n])
+        d[n] = pos
+        let offset = dyn_sub(pos,crease[n])
+        let memory = smooth(0.025,0.24,contact_length(crease[n]))
+        let distance = contact_length(offset)
+        let threshold = time_mix(0.034,0.046,give[n])*(-0.19f32*memory).fma(give[n],1.0)
+        if distance > threshold {
+            let slip = dyn_mul(offset,1.0-threshold/distance)
+            crease[n] = dyn_add(crease[n],slip)
+        }
+        let impulse = dyn_mul(dyn_sub(pos,before[n]),inverse_dt)
+        let v = dyn_add(velocity[n],dyn_mul(dyn_sub(impulse,velocity[n]),0.5))
+        let speed = contact_length(v)
+        velocity[n] = bend_speed(v,speed)
+        peak = maxf(peak,maxf(distance*6.0,speed))
+        pin[n] = 0
+    }
+    peak
+}
+
+// The replay ring belongs to the host. A new shape also refreshes wheel toe.
+priv fn bend_snapshot(d: [DynamicsVec], previous: [DynamicsVec], active: bool) -> bool {
+    let threshold = if active { 0.004f32*0.004 } else { 0.00000001f32 }
+    if previous.len() == 0 {
+        for n in 0u64..BEND_SHAPE {
+            if dyn_dot(d[n],d[n])*0.5 > threshold { return true }
+        }
+    } else {
+        for n in 0u64..BEND_SHAPE {
+            let shift = dyn_sub(d[n],previous[n])
+            if dyn_dot(shift,shift) > threshold { return true }
+        }
+    }
+    false
+}
+
+@export("grid_car_bend")
+pub fn car_bend(step: CarBendInput, mut d: [DynamicsVec], mut velocity: [DynamicsVec],
+                mut crease: [DynamicsVec], mut pin: [u8], rest: [DynamicsVec], give: [f32],
+                lo: [DynamicsVec], hi: [DynamicsVec], links: [CarBendLink],
+                previous: [DynamicsVec]) -> CarBendResult needs { Math } {
+    assert step.dt > 0.0 && d.len() == BEND_SHAPE
+    assert velocity.len() == BEND_N && crease.len() == BEND_N && pin.len() == BEND_N
+    assert rest.len() == BEND_N && give.len() == BEND_N && lo.len() == BEND_N && hi.len() == BEND_N
+    assert previous.len() == 0 || previous.len() == BEND_SHAPE
+    let elapsed = step.elapsed+step.dt
+    let zero = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    let before = [zero;84]
+    bend_springs(mut d,mut velocity,crease,pin,give,step,mut before)
+    bend_links(mut d,crease,pin,rest,give,links)
+    bend_rows(mut d,pin,rest,give)
+    let peak = bend_yield(mut d,mut velocity,mut crease,mut pin,before,give,lo,hi,step.dt)
+    let active = step.active
+    if elapsed > 0.35 && peak < 0.06 {
+        for n in 0u64..BEND_N {
+            d[n] = crease[n]
+            velocity[n] = zero
+        }
+        active = false
+    }
+    CarBendResult { elapsed:elapsed, active:active, store:bend_snapshot(d,previous,active) }
+}
+
+test "collapsed links do not divide by their length" {
+    provide { Math } {
+        let zero = DynamicsVec {x:0.0,y:0.0,z:0.0}
+        let d = [zero;2]
+        let rest = [zero;2]
+        rest[1].x = 1.0
+        d[1].x = -1.0
+        let links = [CarBendLink {a:0,b:1,k:0.30};1]
+        bend_links(mut d,[zero;2],[0u8;2],rest,[1.0f32;2],links)
+        assert d[0].x == 0.0 && d[1].x == -1.0
+    }
+}
+
+test "a pinned row moves the free row instead" {
+    let zero = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    let d = [zero;84]
+    let rest = [zero;84]
+    let pin = [0u8;84]
+    for i in 0u64..84u64 { rest[i].x = (i/12).to_f32() }
+    d[0].x = 0.90
+    pin[0] = 1
+    bend_rows(mut d,pin,rest,[1.0f32;84])
+    assert d[0].x == 0.90 && dyn_abs(d[12].x-0.06) < 0.000001
+}
+
+test "a change at the last cut reaches replay after settling" {
+    let zero = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    let d = [zero;90]
+    let old = [zero;90]
+    d[89].z = 0.004
+    assert !bend_snapshot(d,old,true) && bend_snapshot(d,old,false)
+    d[89].z = 0.00401
+    assert bend_snapshot(d,old,true)
+}

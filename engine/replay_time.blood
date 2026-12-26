@@ -1,0 +1,93 @@
+namespace gridlock
+
+extern service ReplayMath {
+    fn pow(base: f32, exponent: f32) -> f32 = "powf"
+}
+
+@derive(Copy)
+@repr(C) pub struct ReplayRamp {
+    a: f64
+    b: f64
+    speed: f32
+    fade_in: f32
+    fade_out: f32
+}
+
+priv fn replay_time_min_f32(a: f32, b: f32) -> f32 {
+    if b < a { b } else { a }
+}
+
+priv fn replay_time_min_f64(a: f64, b: f64) -> f64 {
+    if b < a { b } else { a }
+}
+
+priv fn replay_time_speed(q: f64, ramps: [ReplayRamp], pace: f32) -> f32 needs { ReplayMath } {
+    let v = 1.0f32
+    for w in ramps {
+        let enter = smooth(-w.fade_in, w.fade_in * 0.45, (q - w.a).to_f32())
+        let exit = 1.0 - smooth(-w.fade_out * 0.4, w.fade_out, (q - w.b).to_f32())
+        let sample = mix(1.0, w.speed, enter * exit)
+        v = replay_time_min_f32(v, sample)
+    }
+    ReplayMath.pow(v, pace)
+}
+
+priv fn replay_time_length(a: f64, b: f64, ramps: [ReplayRamp], pace: f32) -> f32 needs { ReplayMath } {
+    let total = 0.0f32
+    let q = a
+    while q < b {
+        let span = replay_time_min_f64(3.0, b - q).to_f32()
+        total += span / (120.0 * replay_time_speed(q, ramps, pace))
+        q += 3.0
+    }
+    total
+}
+
+@export("grid_replay_speed")
+pub fn grid_replay_speed(q: f64, ramps: [ReplayRamp], pace: f32) -> f32 needs { ReplayMath } {
+    replay_time_speed(q, ramps, pace)
+}
+
+@export("grid_replay_length")
+pub fn grid_replay_length(a: f64, b: f64, ramps: [ReplayRamp], pace: f32) -> f32 needs { ReplayMath } {
+    replay_time_length(a, b, ramps, pace)
+}
+
+test "replay speed eases in and out, takes the slowest overlapping ramp, and applies pace" {
+    let single = [ReplayRamp { a: 100.0, b: 160.0, speed: 0.25, fade_in: 18.0, fade_out: 20.0 }]
+    let overlap = [
+        ReplayRamp { a: 100.0, b: 160.0, speed: 0.5, fade_in: 18.0, fade_out: 20.0 },
+        ReplayRamp { a: 110.0, b: 150.0, speed: 0.25, fade_in: 18.0, fade_out: 20.0 },
+    ]
+    provide { ReplayMath } {
+        assert grid_replay_speed(80.0, single, 1.0) == 1.0
+        let fading_in = grid_replay_speed(100.0, single, 1.0)
+        assert fading_in > 0.25 && fading_in < 1.0
+        assert grid_replay_speed(130.0, single, 1.0) == 0.25
+        let half_pace = grid_replay_speed(130.0, single, 0.5)
+        assert half_pace > 0.499 && half_pace < 0.501
+        let fading_out = grid_replay_speed(160.0, single, 1.0)
+        assert fading_out > 0.25 && fading_out < 1.0
+        assert grid_replay_speed(185.0, single, 1.0) == 1.0
+        assert grid_replay_speed(130.0, overlap, 1.0) == 0.25
+    }
+}
+
+test "replay length integrates 3-tick f64 steps, partial tails, and large tick offsets" {
+    let empty: [ReplayRamp] = []
+    let ramp = [ReplayRamp { a: 100.0, b: 160.0, speed: 0.25, fade_in: 18.0, fade_out: 20.0 }]
+    let base = 16777216.0
+    let high_ramp = [ReplayRamp { a: base + 100.0, b: base + 160.0, speed: 0.25, fade_in: 18.0, fade_out: 20.0 }]
+    provide { ReplayMath } {
+        assert grid_replay_length(10.0, 10.0, ramp, 1.0) == 0.0
+        assert grid_replay_length(20.0, 10.0, ramp, 1.0) == 0.0
+        let one_sec = grid_replay_length(0.0, 120.0, empty, 1.0)
+        assert one_sec > 0.999 && one_sec < 1.001
+        let partial = grid_replay_length(0.0, 5.0, empty, 1.0)
+        assert partial > 0.041 && partial < 0.042
+        let slow = grid_replay_length(120.0, 150.0, ramp, 1.0)
+        assert slow > 0.999 && slow < 1.001
+        let high_slow = grid_replay_length(base + 120.0, base + 150.0, high_ramp, 1.0)
+        assert high_slow > 0.999 && high_slow < 1.001
+    }
+}

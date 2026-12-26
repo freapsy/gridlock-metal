@@ -1,0 +1,135 @@
+namespace gridlock
+
+// PoseKind is checked at the host boundary. Hold values are shared with
+// ped_gestures. A face depends on this snapshot alone, including in replay.
+priv const PK_NONE: i32 = 0
+priv const PK_RAGDOLL: i32 = 1
+priv const PK_COWER: i32 = 2
+priv const PK_AIM: i32 = 4
+priv const PK_PUNCH: i32 = 5
+priv const PK_SIT: i32 = 6
+priv const PK_HANDSUP: i32 = 8
+priv const PK_FALLEN: i32 = 9
+
+@derive(Copy) @repr(C) pub struct PedExpression {
+    id: u32, pose: i32, hold: i32
+    time: f32, condition: f32, react: f32, talk: f32, gaze: f32, phone: f32, yaw: f32
+    left: DynamicsVec, right: DynamicsVec, posed: bool, use_left: bool
+}
+@repr(C) pub struct PedFace {
+    fear: f32 = 0.0, pain: f32 = 0.0, anger: f32 = 0.0, dead: f32 = 0.0
+    blink: f32 = 0.0, talk: f32 = 0.0, glance: f32 = 0.0, lift: f32 = 0.0
+    target: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    focus: f32 = 0.0
+}
+@derive(Copy) priv struct EyeRest {
+    across: f32, height: f32, delay: f32, lid: f32
+}
+
+// Beat zero also needs its predecessor. Convert the negative beat to the
+// unsigned seed used by C++, with wrapping only in the seed products.
+@overflow(wrap)
+priv fn eye_seed(index: i32, id: u32) -> u32 {
+    let bits = if index < 0 { 4294967295u32 - (-(index + 1)).to_u32() } else { index.to_u32() }
+    (bits * 2654435761u32) ^ (id * 40503u32)
+}
+
+priv fn eye_rest(index: i32, id: u32) -> EyeRest {
+    let local = rng_seed(eye_seed(index, id))
+    rng_f(mut local)
+    let side = rng_range(mut local, -1.0, 1.0)
+    let height = rng_range(mut local, -1.0, 1.0)
+    let delay = rng_f(mut local)
+    let lid = rng_f(mut local)
+    EyeRest { across: side * dyn_abs(side), height: height, delay: delay, lid: lid }
+}
+
+priv fn eye_motion(mut face: PedFace, n: PedExpression, phase: f32) needs { Math } {
+    let period = (n.id & 7u32).to_f32().fma(0.13, 1.15)
+    let beat = n.time / period + phase
+    let index = Math.floor(beat).to_i32()
+    let previous = eye_rest(index - 1, n.id)
+    let current = eye_rest(index, n.id)
+    let elapsed = current.delay.fma(-0.6, beat - index.to_f32() - 0.1) * period
+    let leap = smooth(0.0, 0.045, elapsed)
+    if current.lid < 0.5 {
+        let closed = smooth(0.094, 0.012, dyn_abs(elapsed - 0.05))
+        face.blink = closed * face.pain.fma(-0.6, 1.0)
+    }
+    let side = time_mix(previous.across, current.across, leap)
+    face.glance = side.fma(face.fear.fma(0.0004, 0.0014), 0.0012 * clamp(n.gaze, -1.0, 1.0))
+    face.lift = time_mix(previous.height, current.height, leap) * 0.0005
+}
+
+// Track the same point on the held surface with both eyes. Only text on
+// the phone follows a single hand. Both pages use the midpoint of the hands.
+priv fn eye_read(mut face: PedFace, n: PedExpression) needs { Math, FpsTrig } {
+    if !n.posed || (n.pose != PK_NONE && n.pose != PK_SIT) || !(n.phone > 0.5) { return }
+    let text = n.hold == HD_TEXT
+    if !text && n.hold != HD_PAPER && n.hold != HD_MAP { return }
+    let front = ped_heading(n.yaw)
+    let vertical = DynamicsVec { x: 0.0, y: 1.0, z: 0.0 }
+    let up = if text { contact_unit(pose_axes(vertical, 0.75, front, 0.65)) }
+             else { contact_unit(pose_axes(vertical, 0.9, front, 0.40)) }
+    if text {
+        let hand = if n.use_left { n.left } else { n.right }
+        let edge = pose_offset(pose_offset(hand, front, 0.05), vertical, 0.035)
+        let normal = contact_unit(pose_axes(vertical, 0.65, front, -0.75))
+        face.target = pose_offset(pose_offset(edge, up, 0.020), normal, 0.0098)
+    } else {
+        let centre = dyn_mul(dyn_add(n.left, n.right), 0.5)
+        let height = if n.hold == HD_MAP { 0.020f32 } else { 0.029f32 }
+        face.target = pose_offset(pose_offset(centre, front, 0.07), up, height)
+    }
+    let drift = pose_axes(ped_side(front), face.glance, up, face.lift)
+    face.target = pose_offset(face.target, drift, if text { 6.0 } else { 34.0 })
+    face.focus = smooth(0.5, 0.95, n.phone)
+}
+
+@export("grid_ped_expression")
+pub fn pedestrian_expression(n: PedExpression) -> PedFace needs { Math, FpsTrig } {
+    let face = PedFace {}
+    if n.pose == PK_FALLEN || (n.pose == PK_RAGDOLL && n.condition > 0.5) {
+        face.dead = 1.0
+        return face
+    }
+    if n.pose == PK_RAGDOLL {
+        face.pain = 0.8
+        return face
+    }
+    let phase = (n.id & 255u32).to_f32() * 0.751
+    let hurt = n.hold == HD_LIMP || (n.hold >= HD_LEG_L && n.hold <= HD_LEG_R) ||
+               n.hold == HD_ARM_L || n.hold == HD_ARM_R || n.hold == HD_TRUNK
+    if n.pose == PK_HANDSUP || n.pose == PK_COWER { face.fear = 1.0 }
+    else if hurt { face.fear = 0.25 }
+    else { face.fear = dyn_sat(n.react * 0.9) }
+    if hurt { face.pain = Math.sin(n.time.fma(2.1, phase)).fma(0.25, 0.75) }
+    if n.pose == PK_AIM || n.pose == PK_PUNCH { face.anger = 0.9 }
+    eye_motion(mut face, n, phase)
+    let mouth = Math.sin(n.time.fma(27.0, phase)).fma(0.31, 0.5)
+    let syllable = Math.sin(n.time.fma(11.0, phase)).fma(0.18, mouth)
+    face.talk = maxf(0.0, dyn_sat(n.talk * 4.0) * syllable)
+    eye_read(mut face, n)
+    face
+}
+
+test "ped expression uses the preceding beat without a global random state" {
+    assert eye_seed(-1, 0) == 1640531535u32
+    let a = eye_rest(-1, 0)
+    let b = eye_rest(-1, 0)
+    assert a.across == b.across && a.height == b.height && a.delay == b.delay && a.lid == b.lid
+}
+
+test "ped expression suppresses reading and speech on a fallen body" {
+    provide { Math, FpsTrig } {
+        let hand = DynamicsVec { x: 1.0, y: 2.0, z: 3.0 }
+        let input = PedExpression { id: 8, pose: PK_FALLEN, hold: HD_TEXT, time: 0.0, condition: 0.0,
+                                    react: 1.0, talk: 1.0, gaze: 1.0, phone: 1.0, yaw: 0.0,
+                                    left: hand, right: hand, posed: true, use_left: true }
+        let dead = pedestrian_expression(input)
+        assert dead.dead == 1.0 && dead.talk == 0.0 && dead.focus == 0.0 && dead.target.x == 0.0
+        input.pose = PK_SIT
+        let live = pedestrian_expression(input)
+        assert live.focus == 1.0 && live.target.x > 1.0 && live.talk > 0.0
+    }
+}

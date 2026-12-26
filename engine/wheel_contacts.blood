@@ -1,0 +1,295 @@
+namespace gridlock
+
+// Komorebi (MIT, Leonxlnx/komorebi, game/vehicle/bumps.js).
+// One immutable 128 x 128 table for the whole simulation. The LCG is
+// independent of both gameplay randomness and the debris generator.
+@overflow(wrap)
+priv fn road_lcg(state: u32) -> u32 { state * 1664525u32 + 1013904223u32 }
+
+@export("grid_road_noise")
+pub fn road_noise(mut cells: [f32]) {
+    assert cells.len() == 16384
+    let state = road_seed(11u32)
+    for cell in mut cells {
+        state = road_lcg(state)
+        cell = (state >> 8).to_f32() * (1.0 / 8388608.0) - 1.0
+    }
+}
+@overflow(wrap)
+priv fn road_seed(seed: u32) -> u32 { seed * 747796405u32 + 2891336453u32 }
+
+priv fn road_octave(cells: [f32], x: f32, z: f32) -> f32 needs { Math } {
+    let ix = Math.floor(x).to_i32()
+    let iz = Math.floor(z).to_i32()
+    let u = smooth(0.0, 1.0, x - ix.to_f32())
+    let v = smooth(0.0, 1.0, z - iz.to_f32())
+    let a = ((iz & 127) << 7).to_u64()
+    let b = (((iz + 1) & 127) << 7).to_u64()
+    let l = (ix & 127).to_u64()
+    let r = ((ix + 1) & 127).to_u64()
+    let near = (cells[a+r] - cells[a+l]).fma(u, cells[a+l])
+    let far = (cells[b+r] - cells[b+l]).fma(u, cells[b+l])
+    (far - near).fma(v, near)
+}
+priv fn road_bump(cells: [f32], x: f32, z: f32, surface: i32) -> f32 needs { Math } {
+    let rough = if surface == 6 { 0.72f32 } else if surface == 5 { 0.62f32 }
+                else if surface == 2 { 0.28f32 } else if surface == 0 { 0.07f32 } else { 0.0f32 }
+    if rough == 0.0 { return 0.0 }
+    let low = road_octave(cells, x * 0.23, z * 0.23)
+    let high = road_octave(cells, x * 0.61, z * 0.61)
+    let base = -(0.018f32 + 0.010f32)
+    rough * high.fma(0.010, low.fma(0.018, base))
+}
+
+// All four hub samples precede the first impulse. Inputs are in SI units.
+// The frame remains fixed while linear and angular velocity evolve together.
+@repr(C) pub struct ContactFrame {
+    nose: DynamicsVec
+    up: DynamicsVec
+    right: DynamicsVec
+    origin: DynamicsVec
+    centre: DynamicsVec
+    inertia_x: DynamicsVec
+    inertia_y: DynamicsVec
+    inertia_z: DynamicsVec
+    hero: DynamicsVec
+    inv_mass: f32
+    mass: f32
+    axle_f: f32
+    axle_r: f32
+    track: f32
+    height: f32
+    lean: f32
+    travel: f32
+    steer: f32
+    speed: f32
+    wet: f32
+    grip: f32
+    front_grip: f32
+    rear_grip: f32
+    push: f32
+    drive: f32
+    brake: f32
+    strength: f32
+    pedal: f32
+    throttle: f32
+    spin_limit: f32
+    gear_limit: f32
+    dt: f32
+    first: i32
+    quick: bool
+    offroad: bool
+    hand: bool
+}
+@repr(C) pub struct ContactMotion {
+    velocity: DynamicsVec
+    angular: DynamicsVec
+    slam_point: DynamicsVec
+    slam: f32
+    slide: f32
+    down: i32
+}
+@derive(Copy) @repr(C) pub struct ContactWheel {
+    hub: DynamicsVec
+    normal: DynamicsVec
+    ground: f32
+    surface: i32
+    radius: f32
+    toe: f32
+    valid: bool
+    broken: bool
+    loose: bool
+    // Persistent wheel state.
+    marking: bool
+    mark: DynamicsVec
+    suspension: f32
+    omega: f32
+    angle: f32
+    // Results for this contact. For a missing wheel, direction and
+    // longitudinal speed describe the sliding disc.
+    direction: DynamicsVec
+    velocity: DynamicsVec
+    longitudinal: f32
+    slip: f32
+    swim: f32
+    compression: f32
+    load: f32
+    contact: bool
+    skid: bool
+}
+
+priv fn contact_cross(a: DynamicsVec, b: DynamicsVec) -> DynamicsVec {
+    DynamicsVec {
+        x: a.y.fma(b.z, -(a.z * b.y)),
+        y: a.z.fma(b.x, -(a.x * b.z)),
+        z: a.x.fma(b.y, -(a.y * b.x))
+    }
+}
+priv fn contact_project(v: DynamicsVec, n: DynamicsVec) -> DynamicsVec {
+    dyn_sub(v, dyn_mul(n, dyn_dot(v, n)))
+}
+priv fn contact_length(v: DynamicsVec) -> f32 needs { Math } { Math.sqrt(dyn_dot(v, v)) }
+priv fn contact_unit(v: DynamicsVec) -> DynamicsVec needs { Math } {
+    let length = contact_length(v)
+    if length > 0.00000001 { dyn_mul(v, 1.0 / length) }
+    else { DynamicsVec { x: 0.0, y: 1.0, z: 0.0 } }
+}
+priv fn contact_push(mut m: ContactMotion, f: ContactFrame, p: DynamicsVec, impulse: DynamicsVec) {
+    m.velocity = dyn_add(m.velocity, dyn_mul(impulse, f.inv_mass))
+    let torque = contact_cross(dyn_sub(p, f.centre), impulse)
+    m.angular = dyn_add(m.angular, DynamicsVec {
+        x: dyn_dot(f.inertia_x, torque), y: dyn_dot(f.inertia_y, torque), z: dyn_dot(f.inertia_z, torque)
+    })
+}
+priv fn contact_mark(mut w: ContactWheel, p: DynamicsVec, active: bool) needs { Math } {
+    if active {
+        let q = dyn_add(p, dyn_mul(w.normal, 0.012))
+        if !w.marking { w.mark = q }
+        else {
+            let distance = contact_length(dyn_sub(q, w.mark))
+            if distance > 0.24 {
+                w.skid = distance < 2.5
+                w.mark = q
+            }
+        }
+    }
+    w.marking = active
+}
+priv fn contact_air(mut w: ContactWheel, f: ContactFrame, front: bool) needs { Math } {
+    w.marking = false
+    w.suspension = dyn_damp(w.suspension, 0.0, 12.0, f.dt)
+    let target = if front && f.drive < 0.4 { w.omega }
+                 else if f.pedal > 0.1 { f.gear_limit * 1.05 * dyn_sign(f.throttle) / w.radius }
+                 else { 0.0 }
+    w.omega = dyn_damp(w.omega, target, if f.brake > 0.1 { 9.0 } else { 1.6 }, f.dt)
+    w.angle = w.omega.fma(f.dt, w.angle)
+}
+
+priv fn contact_disc(mut m: ContactMotion, mut w: ContactWheel, f: ContactFrame, p: DynamicsVec,
+                     velocity: DynamicsVec, rest: f32, soft: bool) needs { Math } {
+    let tangent = contact_project(velocity, w.normal)
+    let speed = contact_length(tangent)
+    let grab = minf(0.55 * w.load, speed * rest / DYN_GRAVITY / f.dt * 0.5)
+    if speed > 0.01 {
+        let point = dyn_add(p, dyn_mul(f.up, f.height * 0.5))
+        let drag = -grab * (if soft { 1.5 } else { 1.0 }) * f.dt / speed
+        contact_push(mut m, f, point, dyn_mul(tangent, drag))
+    }
+    w.omega = 0.0
+    w.direction = tangent
+    w.longitudinal = speed
+    contact_mark(mut w, p, speed > 1.2 && contact_length(dyn_sub(p, f.hero)) < 110.0)
+}
+
+priv fn contact_rolling(mut m: ContactMotion, mut w: ContactWheel, f: ContactFrame, p: DynamicsVec,
+                        velocity: DynamicsVec, rest: f32, soft: bool, index: i32) needs { Math, FpsTrig } {
+    let front = index < 2
+    let angle = steer_at(index, f.steer, f.track, f.axle_f - f.axle_r) + w.toe
+    // Use the engine's existing Apple sincosf binding, as in Clang's arm64 build.
+    let pair = FpsTrig.pair(angle)
+    let heading = dyn_add(dyn_mul(f.nose, pair.c), dyn_mul(f.right, pair.s))
+    let u = contact_unit(contact_project(heading, w.normal))
+    let r = contact_cross(u, w.normal)
+    w.direction = u
+    w.longitudinal = dyn_dot(velocity, u)
+    // The existing tyre solver owns the Komorebi ellipse, TC, wheel lock,
+    // braking, aquaplaning and unscaled slip. Keep one source for these laws.
+    let result = tyre(TyreInput {
+        surface: w.surface, x: p.x, z: p.z, wet: f.wet, speed: f.speed, toe: w.toe,
+        loose: w.loose, offroad: f.offroad, front: front, hand: f.hand,
+        vx: w.longitudinal, vy: dyn_dot(velocity, r), rest: rest, load: w.load,
+        grip: f.grip, axle_grip: if front { f.front_grip } else { f.rear_grip },
+        push: f.push, drive: f.drive, brake: f.brake, strength: f.strength,
+        throttle: f.pedal, tc: if f.hand { 1.6 } else { f.spin_limit },
+        radius: w.radius, omega: w.omega, dt: f.dt
+    })
+    w.omega = result.omega
+    w.angle = w.omega.fma(f.dt, w.angle)
+    let force = dyn_add(dyn_mul(u, result.fx), dyn_mul(r, result.fy))
+    let point = dyn_add(p, dyn_mul(f.up, f.height * 0.9 * (1.0 - f.lean)))
+    contact_push(mut m, f, point, dyn_mul(force, f.dt))
+    w.swim = result.swim
+    w.slip = dyn_sat((result.slip - 2.4) / 6.0) * dyn_sat(result.over * 1.2)
+    m.slide = maxf(m.slide, w.slip)
+    contact_mark(mut w, p, w.slip > 0.12 || (soft && dyn_abs(f.speed) > 3.0))
+}
+
+@export("grid_wheel_contacts")
+pub fn wheel_contacts(mut m: ContactMotion, f: ContactFrame, mut wheels: [ContactWheel], cells: [f32]) needs { Math, FpsTrig } {
+    assert wheels.len() == 4 && cells.len() == 16384
+    assert (f.first == 0 || f.first == 1) && f.dt > 0.0 && f.travel > 0.0
+    let base = f.axle_f - f.axle_r
+    assert f.axle_f > 0.0 && f.axle_r < 0.0 && f.mass > 0.0
+    m.down = 0
+    m.slide = 0.0
+    m.slam = 6.0
+    m.slam_point = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    for i in 0u64..4u64 {
+        let w = wheels[i]
+        assert w.radius > 0.0
+        let travel = -1.0f32
+        if w.valid && f.up.y >= 0.3 {
+            let radius = w.radius * (if w.broken { 0.48 } else { 1.0 })
+            let bump = road_bump(cells, w.hub.x, w.hub.z, w.surface)
+            travel = (w.ground + bump + radius - w.hub.y) / maxf(0.35, f.up.y)
+        }
+        wheels[i].compression = travel
+    }
+    // Alternate left/right priority, applying *both* impulses before
+    // computing the velocity for the next contact.
+    for i in 0u64..4u64 {
+        let k = i ^ f.first.to_u64()
+        let w = wheels[k]
+        w.contact = w.compression > 0.0
+        w.skid = false
+        w.slip = 0.0
+        w.swim = 0.0
+        w.load = 0.0
+        w.direction = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        w.longitudinal = 0.0
+        if !w.contact {
+            contact_air(mut w, f, k < 2)
+        } else {
+            m.down += 1
+            let rest = f.mass * DYN_GRAVITY * (if k < 2 { -f.axle_r } else { f.axle_f }) / base * 0.5
+            let p = DynamicsVec { x: w.hub.x, y: w.ground, z: w.hub.z }
+            let v = dyn_add(m.velocity, contact_cross(m.angular, dyn_sub(p, f.centre)))
+            let rate = -dyn_dot(v, w.normal) / maxf(0.4, dyn_dot(f.up, w.normal))
+            let spring = dynamics_spring(rest, f.travel, w.compression, wheels[k ^ 1].compression,
+                wheels[k ^ 2].compression, rate, f.speed, if f.quick { 1.19 } else { 1.0 }, w.suspension, m.slam)
+            if spring.impact {
+                m.slam = rate
+                m.slam_point = dyn_sub(w.hub, f.origin)
+            }
+            w.suspension = spring.travel
+            w.load = spring.load
+            let soft = w.surface == 5 || w.surface == 6
+            if w.broken { contact_disc(mut m, mut w, f, p, v, rest, soft) }
+            else { contact_rolling(mut m, mut w, f, p, v, rest, soft, k.to_i32()) }
+            contact_push(mut m, f, p, dyn_mul(w.normal, w.load * f.dt))
+        }
+        w.velocity = m.velocity
+        wheels[k] = w
+    }
+}
+
+test "noise wraps at negative grid boundaries and stays below the road" {
+    provide { Math } {
+        let grid = [0.0f32; 16384]
+        road_noise(mut grid)
+        assert road_octave(grid, -1.0, -1.0) == grid[16383]
+        assert road_octave(grid, -0.5, 127.5) == road_octave(grid, 127.5, -0.5)
+        assert road_bump(grid, 0.0, 0.0, 1) == 0.0
+        let dip = road_bump(grid, -431.0, 18.0, 6)
+        assert dip >= -0.04032 && dip < 0.0
+    }
+}
+
+test "degenerate projected wheel heading and reversed torque" {
+    provide { Math } {
+        let up = DynamicsVec { x: 0.0, y: 1.0, z: 0.0 }
+        let nose = DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }
+        assert contact_unit(contact_project(up, up)).y == 1.0
+        assert contact_cross(nose, up).z == 1.0 && contact_cross(up, nose).z == -1.0
+    }
+}

@@ -1,0 +1,336 @@
+namespace gridlock
+
+// The host has already handled the world probes for standing, kneeling
+// and supporting the upper body. Keep the two original clocks distinct.
+@derive(Copy) @repr(C) pub struct FallMuscleFrame {
+    time: f32, since: f32, lain: f32, down: f32, poise: f32, wall_gap: f32,
+    tone: f32, weak: [f32;2], contacts: i32,
+    sore: DynamicsVec, sore_time: f32, flinch: f32, blood: f32, bleed: f32,
+    joint: i32, shot: bool, seated: bool, plain: bool
+}
+@repr(C) pub struct FallAttitude {
+    wall: DynamicsVec, slip: f32, drawn: f32, still: f32, raised: bool
+}
+@derive(Copy) @repr(C) pub struct FallRest {
+    arm: [f32;2], elbow: [f32;2], leg: [f32;2], knee: [f32;2]
+}
+@derive(Copy) priv struct MuscleAxes {
+    right: DynamicsVec, up: DynamicsVec, front: DynamicsVec
+}
+
+priv fn muscle_length(v: DynamicsVec) -> f32 { std.f32.sqrt(dyn_dot(v,v)) }
+
+priv fn muscle_axes(p: [DynamicsVec]) -> MuscleAxes needs { Math } {
+    let up = contact_unit(dyn_sub(p[FALL_CHEST],p[FALL_PELVIS]))
+    let front = contact_unit(contact_cross(up,dyn_sub(p[FALL_HIPR],p[FALL_HIPL])))
+    MuscleAxes { right:contact_cross(front,up), up:up, front:front }
+}
+
+priv fn muscle_point(base: DynamicsVec, vector: DynamicsVec, axes: MuscleAxes) -> DynamicsVec {
+    let right = pose_offset(base,axes.right,vector.x)
+    pose_offset(pose_offset(right,axes.up,vector.y),axes.front,vector.z)
+}
+
+// Moving the previous position too limits how much speed a correction adds.
+priv fn muscle_move(mut p: [DynamicsVec], mut q: [DynamicsVec], j: u64, d: DynamicsVec, follow: f32) {
+    p[j] = dyn_add(p[j],d)
+    q[j] = pose_offset(q[j],d,follow)
+}
+
+priv fn muscle_wall_point(mut p: [DynamicsVec], mut q: [DynamicsVec], j: u64,
+                          wall: DynamicsVec, distance: f32, gap: f32, weight: f32) {
+    let offset = dyn_dot(p[j],wall)-distance-gap
+    let d = dyn_mul(wall,-clamp(offset,-0.3,0.3)*0.07*weight)
+    muscle_move(mut p,mut q,j,d,0.85)
+    let speed = q[j].y-p[j].y
+    if speed > 0.0 && offset < 0.12 { q[j].y = (-(speed*0.16)).fma(weight,q[j].y) }
+}
+
+priv fn muscle_lean(mut p: [DynamicsVec], mut q: [DynamicsVec], j: u64, base: u64,
+                    tangent: DynamicsVec, height: f32, weight: f32) {
+    let side = dyn_dot(dyn_sub(p[base],p[j]),tangent)
+    let target = pose_offset(p[j],tangent,side)
+    target.y += height-p[j].y
+    let d = dyn_mul(dyn_sub(target,p[j]),weight)
+    muscle_move(mut p,mut q,j,d,0.85)
+}
+
+priv fn muscle_slump(mut p: [DynamicsVec], mut q: [DynamicsVec], lengths: [f32],
+                     frame: FallMuscleFrame, mut state: FallAttitude) {
+    let wall = state.wall
+    let gap = frame.wall_gap
+    if frame.time > 0.9 && (p[FALL_CHEST].y-p[FALL_PELVIS].y < 0.03 ||
+                           dyn_abs(dyn_dot(p[FALL_CHEST],wall)-gap-0.16) > 0.30) {
+        state.wall = part_point(0.0,0.0,0.0)
+        state.slip = frame.time
+        return
+    }
+    let k = smooth(0.10,0.6,frame.time)*time_mix(1.0,0.22,smooth(2.2,3.6,frame.time))
+    muscle_wall_point(mut p,mut q,FALL_CHEST,wall,gap,0.16,k)
+    muscle_wall_point(mut p,mut q,FALL_NECK,wall,gap,0.15,k)
+    muscle_wall_point(mut p,mut q,FALL_PELVIS,wall,gap,0.20,k)
+    muscle_wall_point(mut p,mut q,FALL_HIPL,wall,gap,0.20,k)
+    muscle_wall_point(mut p,mut q,FALL_HIPR,wall,gap,0.20,k)
+    let tangent = part_point(-wall.z,0.0,wall.x)
+    for i in 0u64..FALL_N {
+        let lateral = dyn_dot(dyn_sub(p[i],q[i]),tangent)
+        q[i] = pose_offset(q[i],tangent,lateral*0.22*k)
+    }
+    let chest = lengths[0].fma(0.96,p[FALL_PELVIS].y)
+    muscle_lean(mut p,mut q,FALL_CHEST,FALL_PELVIS,tangent,chest,0.09*k)
+    let neck = lengths[1].fma(0.9,p[FALL_CHEST].y)
+    muscle_lean(mut p,mut q,FALL_NECK,FALL_CHEST,tangent,neck,0.08*k)
+    if frame.time < 3.0 {
+        for h in 0u64..2u64 {
+            let hip = FALL_HIPL+h*3
+            let knee = dyn_add(pose_offset(p[hip],wall,0.40),part_point(0.0,0.10,0.0))
+            let ankle = dyn_add(pose_offset(p[hip],wall,0.72),part_point(0.0,-0.2,0.0))
+            let dk = dyn_mul(dyn_sub(knee,p[hip+1]),0.012*k)
+            let da = dyn_mul(dyn_sub(ankle,p[hip+2]),0.012*k)
+            muscle_move(mut p,mut q,hip+1,dk,0.85)
+            muscle_move(mut p,mut q,hip+2,da,0.85)
+        }
+    }
+}
+
+priv fn muscle_low(p: [DynamicsVec]) -> f32 {
+    let low = 1000000000.0f32
+    for i in 0u64..FALL_N { low = minf(low,p[i].y) }
+    low
+}
+
+priv fn muscle_draw(mut p: [DynamicsVec], mut q: [DynamicsVec], j: u64, target: DynamicsVec, weight: f32) {
+    let d = dyn_sub(target,p[j])
+    let amount = weight*minf(1.0,0.15/maxf(muscle_length(d),0.01))
+    muscle_move(mut p,mut q,j,dyn_mul(d,amount),0.93)
+}
+
+// Select the compact posture using the same two strength values that
+// determined the initial stance. It remains selected during its fade.
+priv fn muscle_curls(frame: FallMuscleFrame) -> bool needs { Math } {
+    frame.shot && frame.time > frame.down && frame.plain && frame.tone > 0.25 && frame.poise > 0.0 &&
+        Math.modulo(frame.weak[0].fma(13.0,frame.weak[1]*5.0),1.0) < 0.66
+}
+
+priv fn muscle_curl(mut p: [DynamicsVec], mut q: [DynamicsVec], lengths: [f32],
+                    frame: FallMuscleFrame, mut state: FallAttitude) needs { Math } {
+    if frame.contacts < 3 { return }
+    let s = frame.time-frame.down
+    let k = smooth(0.7,1.5,s)*(1.0-smooth(4.2,5.6,s))*(1.0-smooth(0.17,0.26,p[FALL_PELVIS].y-muscle_low(p)))
+    if k <= 0.0 { return }
+    state.drawn = k
+    state.still = 0.0
+    let centre = part_point(0.0,0.0,0.0)
+    for i in 0u64..FALL_N { centre = pose_offset(centre,p[i],1.0f32/19.0) }
+    let axes = muscle_axes(p)
+    let low = if axes.right.y < -0.15 { 1.0f32 } else if axes.right.y > 0.15 { -1.0f32 }
+              else if frame.weak[0] < frame.weak[1] { 1.0f32 } else { -1.0f32 }
+    for i in 0u64..2u64 {
+        let j = if i == 0 { FALL_SHL } else { FALL_HIPL }
+        let length = muscle_length(dyn_sub(p[j],p[j+3]))
+        let d = (length*0.92).fma(low,-(p[j].y-p[j+3].y))*0.05*k
+        p[j].y += d
+        q[j].y = d.fma(0.93,q[j].y)
+        p[j+3].y -= d
+        q[j+3].y = (-d).fma(0.93,q[j+3].y)
+    }
+    let fw = contact_unit(dyn_add(ped_flat(axes.front),part_point(0.0001,0.0,0.0)))
+    for h in 0u64..2u64 {
+        let hip = FALL_HIPL+h*3
+        let top = (h == 0) == (low > 0.0)
+        let bend = if top { pose_axes(fw,0.95,axes.up,-0.45) } else { pose_axes(fw,0.62,axes.up,-0.75) }
+        let knee = pose_offset(p[hip],contact_unit(bend),lengths[17])
+        knee.y = minf(knee.y,p[hip].y+0.02)
+        muscle_draw(mut p,mut q,hip+1,knee,0.020*k)
+        let back = pose_axes(fw,if top { 0.55 } else { 0.75 },axes.up,0.75)
+        let ankle = pose_offset(p[hip+1],contact_unit(back),-lengths[17])
+        ankle.y = minf(ankle.y,p[hip+1].y)
+        muscle_draw(mut p,mut q,hip+2,ankle,0.016*k)
+    }
+    let neck = pose_offset(p[FALL_CHEST],contact_unit(pose_offset(axes.up,axes.front,0.42)),lengths[1])
+    muscle_draw(mut p,mut q,FALL_NECK,neck,0.020*k)
+    let length = muscle_length(dyn_sub(p[FALL_HEAD],p[FALL_NECK]))
+    let head = pose_offset(p[FALL_NECK],contact_unit(pose_offset(axes.up,axes.front,0.75)),length)
+    muscle_draw(mut p,mut q,FALL_HEAD,head,0.012*k)
+    // Cancel only horizontal drift without adding velocity.
+    for i in 0u64..FALL_N { centre = pose_offset(centre,p[i],-1.0f32/19.0) }
+    centre.y = 0.0
+    for i in 0u64..FALL_N { muscle_move(mut p,mut q,i,centre,1.0) }
+}
+
+priv fn muscle_angle(up: DynamicsVec, side: DynamicsVec, degrees: f32) -> DynamicsVec needs { FpsTrig } {
+    let angle = FpsTrig.pair(degrees*PI/180.0)
+    pose_axes(up,-angle.c,side,angle.s)
+}
+
+priv fn muscle_lay(mut p: [DynamicsVec], mut q: [DynamicsVec], j: u64,
+                   target: DynamicsVec, amount: f32) {
+    let d = ped_flat(dyn_sub(target,p[j]))
+    let span = muscle_length(d)
+    if span > 0.20 { d = dyn_mul(d,0.20/span) }
+    p[j] = pose_offset(p[j],d,amount)
+    q[j] = pose_offset(q[j],d,amount*0.9)
+}
+
+// The second span is measured after the first correction, matching the
+// sequential update used by the rest of the ragdoll solver.
+priv fn muscle_limb(mut p: [DynamicsVec], mut q: [DynamicsVec], base: u64, up: DynamicsVec, side: DynamicsVec,
+                    angle: f32, bend: f32, amount: f32) needs { FpsTrig } {
+    let first = muscle_length(dyn_sub(p[base+1],p[base]))
+    let middle = pose_offset(p[base],muscle_angle(up,side,angle),first)
+    muscle_lay(mut p,mut q,base+1,middle,amount)
+    let second = muscle_length(dyn_sub(p[base+2],p[base+1]))
+    let end = pose_offset(middle,muscle_angle(up,side,angle+bend),second)
+    muscle_lay(mut p,mut q,base+2,end,amount)
+}
+
+priv fn muscle_sprawl(mut p: [DynamicsVec], mut q: [DynamicsVec], frame: FallMuscleFrame, poses: [FallRest])
+    needs { Math, FpsTrig } {
+    if frame.contacts < 2 || frame.lain > 2.2 { return }
+    let k = smooth(0.05,0.35,frame.lain)*(1.0-smooth(1.3,2.2,frame.lain))
+    if k <= 0.0 { return }
+    let pick = Math.modulo(frame.weak[0].fma(17.0,frame.weak[1]*29.0),1.0)*5.0
+    let pose = poses[clamp(pick,0.0,4.0).to_u64()]
+    let axes = muscle_axes(p)
+    let up = contact_unit(dyn_add(ped_flat(axes.up),part_point(0.0001,0.0,0.0)))
+    let shoulders = ped_flat(dyn_sub(p[FALL_SHR],p[FALL_SHL]))
+    let right = contact_unit(pose_offset(shoulders,ped_flat(axes.right),0.01))
+    if dyn_abs(axes.up.y) > 0.6 || dyn_abs(dyn_dot(up,right)) > 0.7 || muscle_length(shoulders) < 0.16 { return }
+    let held = 2u64
+    if frame.sore_time >= 0.0 && frame.tone > 0.25 {
+        let left = muscle_length(dyn_sub(p[FALL_HAL],p[FALL_CHEST]))
+        let other = muscle_length(dyn_sub(p[FALL_HAR],p[FALL_CHEST]))
+        held = if left < other { 0u64 } else { 1u64 }
+    }
+    for h in 0u64..2u64 {
+        let e = if (h == 0) == (frame.weak[0] <= frame.weak[1]) { 0u64 } else { 1u64 }
+        let side = dyn_mul(right,if h == 0 { -1.0 } else { 1.0 })
+        if h != held {
+            muscle_limb(mut p,mut q,FALL_SHL+h*3,up,side,pose.arm[e],pose.elbow[e],0.045*k)
+        }
+        muscle_limb(mut p,mut q,FALL_HIPL+h*3,up,side,pose.leg[e],-pose.knee[e],0.030*k)
+    }
+}
+
+priv fn muscle_settle(mut p: [DynamicsVec], mut q: [DynamicsVec], axes: MuscleAxes,
+                      frame: FallMuscleFrame) -> bool needs { Math } {
+    if frame.shot {
+        for j in FALL_KNL..FALL_N {
+            if j != FALL_HIPR && p[j].y > q[j].y && p[j].y > p[FALL_PELVIS].y+0.02 { q[j].y = p[j].y }
+        }
+    }
+    if frame.lain <= 0.95 || frame.seated || p[FALL_PELVIS].y-muscle_low(p) <= 0.19 { return false }
+    let elapsed = frame.lain-0.95
+    let turn = ((elapsed/1.4).to_i32() & 1) != 0
+    let left = (frame.weak[0] < frame.weak[1]) != turn
+    let toward = dyn_mul(contact_unit(ped_flat(axes.right)),if left { -1.0 } else { 1.0 })
+    let delta = dyn_add(dyn_sub(p[0],q[0]),dyn_sub(p[1],q[1]))
+    let speed = dyn_mul(delta,0.5f32/(1.0f32/120.0))
+    let scale = 0.0013f32*(1.0+minf(3.0,elapsed))*(1.0-smooth(0.25,0.7,dyn_dot(speed,toward)))
+    let d = dyn_mul(toward,scale)
+    p[FALL_PELVIS] = dyn_add(p[FALL_PELVIS],d)
+    for h in 0u64..2u64 {
+        let hip = FALL_HIPL+h*3
+        p[hip] = dyn_add(p[hip],d)
+        p[hip+1] = pose_offset(p[hip+1],d,-0.75)
+        p[hip+2] = pose_offset(p[hip+2],d,-0.75)
+    }
+    true
+}
+
+priv fn muscle_tension(mut p: [DynamicsVec], mut q: [DynamicsVec], keep: [DynamicsVec], parents: [i32],
+                       axes: MuscleAxes, frame: FallMuscleFrame) needs { Math } {
+    let no_legs = frame.time > frame.poise && (frame.seated || frame.time < frame.down)
+    let legs = (if no_legs { 0.0f32 } else { 0.017f32 })*frame.tone*Math.exp(-frame.since*1.1)
+    let arms = 0.015f32*frame.tone*Math.exp(-frame.since*0.8)
+    let neck = 0.036f32*frame.tone*Math.exp(-frame.since*0.7)
+    for i in 0u64..FALL_N {
+        if parents[i] < 0 { continue }
+        let parent = parents[i].to_u64()
+        let k = if i < FALL_SHL { neck } else { arms }
+        if i >= FALL_HIPL {
+            let right = i == FALL_KNR || i == FALL_ANR || i == FALL_TOER
+            k = legs*(if right { frame.weak[1] } else { frame.weak[0] })
+        }
+        let d = dyn_sub(muscle_point(p[parent],keep[i],axes),p[i])
+        p[i] = pose_offset(p[i],d,k*0.6)
+        q[i] = pose_offset(q[i],d,k*0.25)
+        p[parent] = pose_offset(p[parent],d,-(k*0.4))
+        q[parent] = pose_offset(q[parent],d,-(k*0.15))
+    }
+}
+
+priv fn muscle_reach(mut p: [DynamicsVec], mut q: [DynamicsVec], axes: MuscleAxes,
+                     frame: FallMuscleFrame) needs { Math } {
+    let sustained = frame.bleed >= 0.010
+    let duration = if sustained { 40.0f32 } else { frame.tone.fma(2.0,1.0+frame.down) }
+    let strength = if sustained { smooth(0.06,0.36,frame.blood) } else { 1.0f32 }
+    let age = frame.time-frame.sore_time
+    if frame.sore_time < 0.0 || age >= duration || frame.tone <= 0.25 || strength <= 0.05 { return }
+    let joint = if frame.joint < 0 { FALL_CHEST } else { frame.joint.to_u64() }
+    let target = if joint >= FALL_SHL && joint < FALL_N { p[joint] }
+                 else { muscle_point(p[FALL_CHEST],frame.sore,axes) }
+    let hand = FALL_HAR
+    if joint >= FALL_SHR && joint <= FALL_HAR {
+        hand = FALL_HAL
+    } else if joint < FALL_SHL || joint > FALL_HAL {
+        if muscle_length(dyn_sub(p[FALL_HAL],target)) < muscle_length(dyn_sub(p[FALL_HAR],target)) {
+            hand = FALL_HAL
+        }
+    }
+    let d = dyn_sub(target,p[hand])
+    let length = muscle_length(d)
+    if length > 0.32 { d = dyn_mul(d,0.32/length) }
+    let flinch = if frame.flinch >= 0.0 { Math.exp(-maxf(0.0,frame.time-frame.flinch)*4.5) } else { 0.0f32 }
+    let reach = if sustained { strength*flinch.fma(0.35,0.65) } else { 1.0f32-age/duration }
+    d = dyn_mul(d,reach)
+    p[hand] = pose_offset(p[hand],d,0.026)
+    q[hand] = pose_offset(q[hand],d,0.012)
+    p[FALL_CHEST] = pose_offset(p[FALL_CHEST],d,-0.005)
+    if joint >= FALL_HIPL && joint < FALL_N {
+        let knee = if joint <= FALL_ANL || joint == FALL_TOEL { FALL_KNL } else { FALL_KNR }
+        let pull = dyn_mul(dyn_sub(p[FALL_CHEST],p[knee]),0.010*reach*flinch.fma(0.55,0.45))
+        muscle_move(mut p,mut q,knee,pull,0.4)
+    }
+}
+
+@export("grid_fall_muscles")
+pub fn fall_muscles(mut p: [DynamicsVec], mut q: [DynamicsVec], keep: [DynamicsVec],
+                    parents: [i32], lengths: [f32], poses: [FallRest],
+                    frame: FallMuscleFrame, mut state: FallAttitude) needs { Math, FpsTrig } {
+    assert p.len() == FALL_N && q.len() == FALL_N && keep.len() == FALL_N
+    assert parents.len() == FALL_N && lengths.len() == 33 && poses.len() == 5
+    if frame.seated {
+        muscle_slump(mut p,mut q,lengths,frame,mut state)
+    } else {
+        state.drawn = 0.0
+        if muscle_curls(frame) {
+            muscle_curl(mut p,mut q,lengths,frame,mut state)
+        } else if frame.shot && frame.time > frame.down {
+            muscle_sprawl(mut p,mut q,frame,poses)
+        }
+    }
+    let axes = muscle_axes(p)
+    state.raised = muscle_settle(mut p,mut q,axes,frame)
+    muscle_tension(mut p,mut q,keep,parents,axes,frame)
+    muscle_reach(mut p,mut q,axes,frame)
+}
+
+test "lying posture moves horizontally and caps the adjustment" {
+    let zero = part_point(0.0,0.0,0.0)
+    let p = [zero;2]
+    let q = [zero;2]
+    muscle_lay(mut p,mut q,1,part_point(0.8,1.0,0.0),0.5)
+    assert dyn_abs(p[1].x-0.10) < 0.000001 && p[1].y == 0.0
+    assert dyn_abs(q[1].x-0.09) < 0.000001 && q[1].y == 0.0
+    assert p[0].x == 0.0 && q[0].x == 0.0
+}
+
+test "drawing a limb inward shifts its history without adding the whole change as speed" {
+    let zero = part_point(0.0,0.0,0.0)
+    let p = [zero;1]
+    let q = [zero;1]
+    muscle_draw(mut p,mut q,0,part_point(0.0,1.0,0.0),0.02)
+    assert dyn_abs(p[0].y-0.003) < 0.000001
+    assert dyn_abs(q[0].y-0.00279) < 0.000001
+}

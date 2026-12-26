@@ -1,0 +1,153 @@
+namespace gridlock
+
+// Recorded samples remain in the host's gait_data.h and clip_data.h.
+// Each row holds 32 phases per cycle. The foot rows have 16 stance
+// samples followed by 16 swing samples, independently of contact time.
+@derive(Copy) @repr(C) pub struct PedGaitStep {
+    cycle: f32, run: f32, sprint: f32, low: f32, speed: f32, bend: f32
+    bulk: f32, belly: f32, top: i32, hat: i32, seed: i32
+    fem: bool, walk: bool
+}
+
+// Same order as Gait. Upper body first, then six left/right pairs.
+@repr(C) pub struct PedGaitPose { joints: [DynamicsVec; 18] }
+priv const GAIT_ANKLE: u64 = 6
+priv const GAIT_TOE: u64 = 8
+priv const GAIT_UP: u64 = 10
+priv const GAIT_KNEE: u64 = 12
+priv const GAIT_HAND: u64 = 14
+priv const GAIT_ELBOW: u64 = 16
+
+// Plain, feminine, formal, relaxed, happy, heavy or unsteady.
+priv fn gait_way(k: PedGaitStep) -> u64 {
+    let n = k.seed % 7
+    if n == 6 { return if k.seed % 3 == 0 { 6 } else { 4 } }
+    if k.bulk > 1.12 || k.belly > 0.5 { return 5 }
+    if k.fem { return if n < 5 { 1 } else { 3 } }
+    if k.top == 4 || k.top == 3 || k.hat == 4 { return if n < 5 { 2 } else { 0 } }
+    if n < 3 { 3 } else { 0 }
+}
+
+priv fn gait_vector(data: [f32], i: u64) -> DynamicsVec {
+    DynamicsVec { x: data[i], y: data[i+1], z: data[i+2] }
+}
+
+priv fn gait_blend(data: [f32], i: u64, j: u64, t: f32) -> DynamicsVec {
+    DynamicsVec { x: mix(data[i], data[j], t), y: mix(data[i+1], data[j+1], t),
+                  z: mix(data[i+2], data[j+2], t) }
+}
+
+priv fn gait_mirror(v: DynamicsVec, side: u64) -> DynamicsVec {
+    if side == 0 { DynamicsVec { x: -v.x, y: v.y, z: v.z } } else { v }
+}
+
+priv fn gait_unit(v: DynamicsVec) -> DynamicsVec needs { Math } {
+    let size = contact_length(v)
+    if size > 0.00000001 { dyn_mul(v, 1.0 / size) }
+    else { DynamicsVec { x: 0.0, y: 1.0, z: 0.0 } }
+}
+
+// A personal walk clip already includes both arms. The generic body
+// spline is unnecessary in this path. Feet still use the stance sampler.
+priv fn gait_walk(mut pose: PedGaitPose, k: PedGaitStep, clips: [f32]) needs { Math } {
+    let x = (k.cycle - Math.floor(k.cycle)) * 32.0
+    let row = x.to_u64()
+    let t = x - row.to_f32()
+    let start = gait_way(k) * 32 * 30
+    let a = start + (row % 32) * 30
+    let b = start + ((row + 1) % 32) * 30
+    let slot = [0u64, 1, 2, 3, 4, 5, GAIT_HAND+1, GAIT_ELBOW+1, GAIT_HAND, GAIT_ELBOW]
+    for j in 0u64..10u64 {
+        pose.joints[slot[j]] = gait_blend(clips, a+3*j, b+3*j, t)
+    }
+}
+
+// Catmull-Rom around the cyclic recording. The right arm shares the
+// torso's four rows. Only the left arm needs the opposite half-cycle.
+priv fn gait_body(mut pose: PedGaitPose, cycle: f32, weights: [f32], body: [f32]) needs { Math } {
+    for side in 0u64..2u64 {
+        let x = (cycle + (if side == 0 { 0.5 } else { 0.0 })) * 32.0
+        let base = Math.floor(x)
+        let phase = (base + 256.0).to_u64()
+        let f = x - base
+        let f2 = f * f
+        let coeff = [f * (-0.5 + f * (1.0 - 0.5*f)), 1.0 + f2 * (-2.5 + 1.5*f),
+                     f * (0.5 + f * (2.0 - 1.5*f)), f2 * (-0.5 + 0.5*f)]
+        let first = if side == 0 { 6u64 } else { 0u64 }
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let values = [zero; 8]
+        for style in 0u64..4u64 {
+            if weights[style] <= 0.0 { continue }
+            for a in 0u64..4u64 {
+                let row = (style * 32 + (phase+a-1) % 32) * 24
+                let w = weights[style] * coeff[a]
+                for j in first..8u64 {
+                    values[j] = dyn_add(values[j], dyn_mul(gait_vector(body, row+3*j), w))
+                }
+            }
+        }
+        if side == 1 {
+            for j in 0u64..6u64 { pose.joints[j] = values[j] }
+        }
+        pose.joints[GAIT_HAND+side] = gait_mirror(values[6], side)
+        pose.joints[GAIT_ELBOW+side] = gait_mirror(values[7], side)
+    }
+}
+
+// Linear interpolation at the foot prevents overshoot below the ground
+// at touchdown. Only directions and the knee hint need normalization.
+priv fn gait_feet(mut pose: PedGaitPose, cycle: f32, duty: f32, weights: [f32], foot: [f32]) needs { Math } {
+    for side in 0u64..2u64 {
+        let c = cycle + (if side == 0 { 0.5 } else { 0.0 })
+        c -= Math.floor(c)
+        let x = if c < duty { c / duty * 16.0 } else { 16.0 + (c-duty) / (1.0-duty) * 16.0 }
+        let row = x.to_u64()
+        let t = x - row.to_f32()
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let values = [zero; 4]
+        for style in 0u64..4u64 {
+            if weights[style] <= 0.0 { continue }
+            let a = (style * 32 + row % 32) * 12
+            let b = (style * 32 + (row+1) % 32) * 12
+            for j in 0u64..4u64 {
+                let v = gait_blend(foot, a+3*j, b+3*j, t)
+                values[j] = dyn_add(values[j], dyn_mul(v, weights[style]))
+            }
+        }
+        pose.joints[GAIT_ANKLE+side] = gait_mirror(values[0], side)
+        pose.joints[GAIT_TOE+side] = gait_unit(gait_mirror(values[1], side))
+        pose.joints[GAIT_UP+side] = gait_unit(gait_mirror(values[2], side))
+        let knee = gait_mirror(values[3], side)
+        knee.z += 0.4
+        pose.joints[GAIT_KNEE+side] = gait_unit(knee)
+    }
+}
+
+@export("grid_ped_gait")
+pub fn ped_gait(mut pose: PedGaitPose, k: PedGaitStep, body: [f32], foot: [f32],
+                contact: [f32], clips: [f32]) needs { Math } {
+    assert body.len() == 3072 && foot.len() == 1536 && contact.len() == 4 && clips.len() == 6720
+    let walk = 1.0f32 - k.run
+    let weights = [walk * (1.0-k.low), k.run * (1.0-k.sprint), k.run*k.sprint, walk*k.low]
+    if k.walk { gait_walk(mut pose, k, clips) }
+    else { gait_body(mut pose, k.cycle, weights, body) }
+    let stride = if k.walk { TAU / 4.75 } else { ped_stride_length(k.speed) * k.bend }
+    let support = weights[0].fma(contact[0], weights[1]*contact[1])
+    support = weights[2].fma(contact[2], support)
+    support = weights[3].fma(contact[3], support)
+    gait_feet(mut pose, k.cycle, minf(0.8, support / stride), weights, foot)
+}
+
+test "individual walk overrides take precedence over clothes and build" {
+    let k = PedGaitStep { cycle: 0.0, run: 0.0, sprint: 0.0, low: 0.0, speed: 0.0, bend: 1.0,
+                          bulk: 1.12, belly: 0.5, top: 4, hat: 0, seed: 1, fem: false, walk: true }
+    assert gait_way(k) == 2
+    k.fem = true
+    assert gait_way(k) == 1
+    k.bulk = 1.13
+    assert gait_way(k) == 5
+    k.seed = 13
+    assert gait_way(k) == 4
+    k.seed = 6
+    assert gait_way(k) == 6
+}

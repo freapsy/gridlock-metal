@@ -1,0 +1,124 @@
+namespace mesh
+
+// Generated from yard_kit.h::dsRoofAerial
+
+priv fn gen_vdiv_dsRoofAerial(a: V3, s: f32) -> V3 { v(a.x / s, a.y / s, a.z / s) }
+
+priv fn model_dsRoofAerial(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    rng = gridlock.rng_seed(123u32)
+    m.st = finish(0x5E6368u32, 7i32, 0.62, 0.0, 0.65)
+    mb_cyl(mut m, mut out, v(0.0, 0.395, 0.0), v(0.0, 0.475, 0.0), 0.042, 0.04, 14i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.395, 0.0), v(0.0, 0.428, 0.0), 0.052, 0.052, 14i32, true)
+    m.st = finish(0x9BA1A6u32, 7i32, 0.56, 0.0, 0.75)
+    mb_cyl(mut m, mut out, v(0.0, 0.415, 0.0), v(0.0, 1.18, 0.0), 0.019, 0.018, 12i32, true)
+    m.st = finish(0x5E6368u32, 7i32, 0.62, 0.0, 0.65)
+    mb_cyl(mut m, mut out, v(0.0, 1.155, 0.0), v(0.0, 1.205, 0.0), 0.024, 0.024, 12i32, true)
+    m.st = finish(0x9BA1A6u32, 7i32, 0.56, 0.0, 0.75)
+    mb_cyl(mut m, mut out, v(0.0, 1.165, 0.0), v(0.0, 1.8, 0.0), 0.015, 0.0135, 12i32, true)
+    m.st = finish(0xE0DCD2u32, 0i32, 0.64, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 1.772, 0.0), v(0.0, 1.8, 0.0), 0.017, 0.015, 12i32, true)
+    let z_knee: [V3; 3] = [zero(); 3]
+    for z_i in 0i32..3i32 {
+        let z_a: f32 = (3.14159265358979f32 * mad(z_i.to_f32(), (2.0 / 3.0), 0.5, fused))
+        let z_d: V3 = v(Geometry.cos(z_a), 0.0, Geometry.sin(z_a))
+        let z_p0: V3 = v((z_d.x * 0.036), 0.44, (z_d.z * 0.036))
+        let z_p1: V3 = v((z_d.x * 0.5), 0.022, (z_d.z * 0.5))
+        z_knee[z_i.to_u64()] = add(z_p0, scale(sub(z_p1, z_p0), 0.48))
+        m.st = finish(0x5E6368u32, 7i32, 0.62, 0.0, 0.65)
+        mb_cyl(mut m, mut out, z_p0, z_p1, 0.015, 0.011, 10i32, true)
+        m.st = finish(0x2A2B2Du32, 23i32, 0.86, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v((z_d.x * 0.5), 0.0, (z_d.z * 0.5)), v((z_d.x * 0.5), 0.028, (z_d.z * 0.5)), 0.04, 0.034, 12i32, true)
+    }
+    m.st = finish(0x5E6368u32, 7i32, 0.62, 0.0, 0.65)
+    for z_i_2 in 0i32..3i32 {
+        mb_cyl(mut m, mut out, z_knee[z_i_2.to_u64()], z_knee[(((z_i_2 + 1i32) % 3i32)).to_u64()], 0.0075, 0.0075, 8i32, false)
+    }
+    m.st = finish(0xB9BEC3u32, 7i32, 0.52, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(-0.68, 1.6, 0.0), v(0.86, 1.6, 0.0), 0.011, 0.01, 8i32, true)
+    m.st = finish(0xE0DCD2u32, 0i32, 0.64, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.7, 1.6, 0.0), v(-0.675, 1.6, 0.0), 0.0125, 0.0125, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.855, 1.6, 0.0), v(0.88, 1.6, 0.0), 0.0118, 0.0115, 8i32, true)
+    m.st = finish(0x5E6368u32, 7i32, 0.62, 0.0, 0.65)
+    mb_cyl(mut m, mut out, v(0.0, 1.565, 0.0), v(0.0, 1.635, 0.0), 0.0235, 0.0235, 12i32, true)
+    mb_box(mut m, mut out, v(0.0, 1.617, 0.0), v(0.034, 0.01, 0.022), 0i32)
+    mb_box(mut m, mut out, v(0.0, 1.583, 0.0), v(0.034, 0.01, 0.022), 0i32)
+    m.st = finish(0x9BA1A6u32, 7i32, 0.55, 0.0, 0.7)
+    for _j_1 in 0i32..2i32 {
+        let z_ix: i32 = (-1i32 + (_j_1 * 2i32))
+        for _j_2 in 0i32..2i32 {
+            let z_iz: i32 = (-1i32 + (_j_2 * 2i32))
+            mb_cyl(mut m, mut out, v((z_ix.to_f32() * 0.022), 1.568, (z_iz.to_f32() * 0.012)), v((z_ix.to_f32() * 0.022), 1.632, (z_iz.to_f32() * 0.012)), 0.0035, 0.0035, 6i32, true)
+        }
+    }
+    m.st = finish(0x5E6368u32, 7i32, 0.62, 0.0, 0.65)
+    mb_cyl(mut m, mut out, v(0.0, 1.322, 0.0), v(0.0, 1.358, 0.0), 0.0215, 0.0215, 12i32, true)
+    mb_box(mut m, mut out, v(0.32, 1.6, 0.0), v(0.015, 0.015, 0.015), 0i32)
+    m.st = finish(0x9BA1A6u32, 7i32, 0.56, 0.0, 0.75)
+    mb_cyl(mut m, mut out, v(0.0, 1.34, 0.0), v(0.32, 1.596, 0.0), 0.0075, 0.0065, 8i32, true)
+    let z_ex: [f32; 8] = [-0.6, -0.1, 0.1, 0.28, 0.44, 0.58, 0.7, 0.8]
+    let z_eh: [f32; 8] = [0.39, 0.31, 0.29, 0.27, 0.24, 0.22, 0.2, 0.18]
+    for z_i_3 in 0i32..8i32 {
+        let z_yaw: f32 = draw(mut rng, -0.018, 0.018, fused)
+        let z_h: f32 = (z_eh[z_i_3.to_u64()] * draw(mut rng, 0.975, 1.025, fused))
+        let z_rad: f32 = (if (z_i_3 == 0i32) { 0.0058 } else { (0.0042 + draw(mut rng, 0.0, 0.0005, fused)) })
+        let z_dir: V3 = v(Geometry.sin(z_yaw), 0.0, Geometry.cos(z_yaw))
+        let z_c: V3 = v(z_ex[z_i_3.to_u64()], 1.63, 0.0)
+        m.st = finish(0xB9BEC3u32, 7i32, 0.52, 0.0, 0.8)
+        mb_cyl(mut m, mut out, sub(z_c, scale(z_dir, z_h)), add(z_c, scale(z_dir, z_h)), z_rad, z_rad, 8i32, true)
+        m.st = finish(0x5E6368u32, 7i32, 0.62, 0.0, 0.65)
+        mb_box(mut m, mut out, v(z_ex[z_i_3.to_u64()], 1.617, 0.0), v(0.01, 0.013, 0.013), 0i32)
+        m.st = finish(0x9BA1A6u32, 7i32, 0.55, 0.0, 0.7)
+        mb_box(mut m, mut out, v(z_ex[z_i_3.to_u64()], 1.618, 0.016), v(0.0038, 0.0038, 0.0038), 0i32)
+    }
+    m.st = finish(0xB9BEC3u32, 7i32, 0.52, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(-0.34, 1.63, 0.025), v(-0.34, 1.63, 0.32), 0.0046, 0.0046, 8i32, true)
+    mb_cyl(mut m, mut out, v(-0.34, 1.63, -0.025), v(-0.34, 1.63, -0.32), 0.0046, 0.0046, 8i32, true)
+    m.st = finish(0xE0DCD2u32, 0i32, 0.64, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.34, 1.63, 0.0), v(0.013, 0.011, 0.028), 0i32)
+    m.st = finish(0x5E6368u32, 7i32, 0.62, 0.0, 0.65)
+    mb_box(mut m, mut out, v(-0.34, 1.617, 0.0), v(0.012, 0.013, 0.013), 0i32)
+    m.st = finish(0x9BA1A6u32, 7i32, 0.55, 0.0, 0.7)
+    mb_box(mut m, mut out, v(-0.34, 1.618, 0.016), v(0.0038, 0.0038, 0.0038), 0i32)
+    m.st = finish(0x17181Au32, 23i32, 0.8, 0.0, 0.0)
+    let z_cab: [V3; 9] = [v(-0.34, 1.621, 0.018), v(-0.34, 1.592, 0.014), v(-0.1, 1.592, 0.014), v(0.0, 1.592, 0.014), v(0.0, 1.55, 0.019), v(0.0, 1.2, 0.019), v(0.0, 1.15, 0.023), v(0.0, 0.48, 0.023), v(0.0, 0.45, 0.031)]
+    mb_tube(mut m, mut out, z_cab, 0.0058, 6i32)
+    m.st = finish(0x2C2D30u32, 0i32, 0.7, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.62, 0.014), v(0.024, 0.012, 0.02), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.9, 0.014), v(0.024, 0.012, 0.02), 0i32)
+    mb_box(mut m, mut out, v(0.0, 1.1, 0.014), v(0.024, 0.012, 0.02), 0i32)
+    m.st = finish(0x5E6368u32, 7i32, 0.62, 0.0, 0.65)
+    mb_cyl(mut m, mut out, v(0.0, 1.68, 0.0), v(0.0, 1.735, 0.0), 0.023, 0.023, 12i32, true)
+    for z_i_4 in 0i32..3i32 {
+        let z_a_2: f32 = (3.14159265358979f32 * mad(z_i_4.to_f32(), (2.0 / 3.0), (1.0 / 6.0), fused))
+        let z_d_2: V3 = v(Geometry.cos(z_a_2), 0.0, Geometry.sin(z_a_2))
+        let z_T: V3 = v((z_d_2.x * 0.038), 1.708, (z_d_2.z * 0.038))
+        let z_B: V3 = v((z_d_2.x * 0.68), 0.072, (z_d_2.z * 0.68))
+        m.st = finish(0x5E6368u32, 7i32, 0.62, 0.0, 0.65)
+        mb_box(mut m, mut out, v((z_d_2.x * 0.033), 1.708, (z_d_2.z * 0.033)), v(0.012, 0.018, 0.012), 0i32)
+        m.st = finish(0x8E949Au32, 7i32, 0.55, 0.0, 0.7)
+        mb_cyl(mut m, mut out, z_T, z_B, 0.0035, 0.0035, 5i32, false)
+        m.st = finish(0x6D7277u32, 7i32, 0.65, 0.0, 0.5)
+        mb_cyl(mut m, mut out, v((z_d_2.x * 0.68), 0.0, (z_d_2.z * 0.68)), v((z_d_2.x * 0.68), 0.018, (z_d_2.z * 0.68)), 0.045, 0.042, 10i32, true)
+        m.st = finish(0x5E6368u32, 7i32, 0.62, 0.0, 0.65)
+        mb_box(mut m, mut out, v((z_d_2.x * 0.68), 0.048, (z_d_2.z * 0.68)), v(0.018, 0.034, 0.018), 0i32)
+        let z_w: V3 = sub(z_B, z_T)
+        let _lv_3: V3 = z_w
+        let z_wd: V3 = gen_vdiv_dsRoofAerial(z_w, Geometry.sqrt(dot(_lv_3, _lv_3)))
+        m.st = finish(0x9BA1A6u32, 7i32, 0.55, 0.0, 0.7)
+        mb_cyl(mut m, mut out, add(z_T, scale(z_w, 0.86)), add(z_T, scale(z_w, 0.94)), 0.0085, 0.0085, 8i32, true)
+        mb_cyl(mut m, mut out, sub(add(z_T, scale(z_w, 0.856)), scale(z_wd, 0.01)), add(add(z_T, scale(z_w, 0.856)), scale(z_wd, 0.01)), 0.012, 0.012, 6i32, true)
+        mb_cyl(mut m, mut out, sub(add(z_T, scale(z_w, 0.944)), scale(z_wd, 0.01)), add(add(z_T, scale(z_w, 0.944)), scale(z_wd, 0.01)), 0.012, 0.012, 6i32, true)
+    }
+}
+
+@export("grid_placed_dsRoofAerial")
+pub fn grid_placed_dsRoofAerial(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsRoofAerial(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

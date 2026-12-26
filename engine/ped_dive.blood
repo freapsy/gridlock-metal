@@ -1,0 +1,62 @@
+namespace gridlock
+
+// The host commits motion before calling resume/look or switching to walk and fleeing.
+@repr(C) pub struct PedDivePlan {
+    elapsed: f32, velocity: f32
+    finished: bool = false, resume: bool = false
+    stun: f32 = 0.0, stop: f32 = 0.0, watch: f32 = 0.0
+    react: f32 = 0.0, flee: f32 = 0.0
+}
+
+@export("grid_ped_dive")
+pub fn ped_dive(a: f32, dt: f32, guts: f32) -> PedDivePlan {
+    let elapsed = a + dt
+    let plan = PedDivePlan {
+        elapsed: elapsed,
+        velocity: 4.4 * smooth(0.02, 0.12, elapsed) * smooth(0.75, 0.42, elapsed)
+    }
+    if elapsed > 0.78 {
+        plan.finished = true
+        plan.stun = 0.25
+        if guts > 0.55 {
+            plan.resume = true
+            plan.stop = 20.0
+            plan.watch = 3.0
+            plan.react = 0.4
+        } else {
+            plan.flee = 6.0
+        }
+    }
+    plan
+}
+
+test "ped dive uses the updated time for launch and braking" {
+    let still = ped_dive(0.0, 0.02, 0.9)
+    assert still.elapsed == 0.02 && still.velocity == 0.0 && !still.finished
+    let launch = ped_dive(0.02, 0.05, 0.9)
+    assert launch.velocity > 2.199 && launch.velocity < 2.201
+    let full = ped_dive(0.1, 0.1, 0.9)
+    assert full.velocity == 4.4 && !full.resume && full.flee == 0.0
+    let braking = ped_dive(0.5, 0.085, 0.9)
+    assert braking.velocity > 2.199 && braking.velocity < 2.201
+}
+
+test "ped dive stays active at the exact end time after motion stops" {
+    let edge = ped_dive(0.0, 0.78, 1.0)
+    assert edge.velocity == 0.0 && !edge.finished && !edge.resume
+    assert edge.stun == 0.0 && edge.flee == 0.0
+}
+
+test "ped dive flees at the exact courage threshold" {
+    let timid = ped_dive(0.77, 0.02, 0.55)
+    assert timid.finished && !timid.resume && timid.flee == 6.0
+    assert timid.stun == 0.25 && timid.velocity == 0.0
+    assert timid.stop == 0.0 && timid.watch == 0.0 && timid.react == 0.0
+}
+
+test "ped dive resumes and looks back above the courage threshold" {
+    let brave = ped_dive(0.78, 0.01, 0.551)
+    assert brave.finished && brave.resume && brave.flee == 0.0
+    assert brave.stun == 0.25 && brave.velocity == 0.0
+    assert brave.stop == 20.0 && brave.watch == 3.0 && brave.react == 0.4
+}

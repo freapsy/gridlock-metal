@@ -1,0 +1,171 @@
+namespace mesh
+
+// Generated from block_parts.h::dsWasher
+
+priv fn f_dsWasher_hseg0(fused: bool, mut m: Builder, mut out: [Command], z_zc: f32, z_yy: f32) needs { Geometry, Extra } {
+    mb_box(mut m, mut out, v(0.2855, z_yy, z_zc), v(0.0012, 0.0015, 0.006), 0i32)
+}
+
+priv fn f_dsWasher_vseg1(fused: bool, mut m: Builder, mut out: [Command], z_zc: f32, z_yy: f32, z_dz: f32) needs { Geometry, Extra } {
+    mb_box(mut m, mut out, v(0.2855, z_yy, (z_zc + z_dz)), v(0.0012, 0.0055, 0.0015), 0i32)
+}
+
+priv fn model_dsWasher(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    for z_ix in 0i32..2i32 {
+        for z_iz in 0i32..2i32 {
+            let z_fx: f32 = (if (z_ix != 0i32) { 0.205 } else { -0.215 })
+            let z_fz: f32 = (if (z_iz != 0i32) { 0.225 } else { -0.225 })
+            m.xf = compose(compose(z_X0, trans(v(z_fx, 0.0, z_fz)), fused), rot_y(draw(mut rng, 0.0, 6.28318530717959f32, fused)), fused)
+            m.st = finish(0x1B1B1Du32, 23i32, 0.85, 0.0, 0.0)
+            mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.012, 0.0), 0.03, 0.03, 10i32, true)
+            m.st = finish(0x4C5157u32, 7i32, 0.5, 0.0, 0.6)
+            mb_cyl(mut m, mut out, v(0.0, 0.01, 0.0), v(0.0, 0.048, 0.0), 0.021, 0.021, 8i32, true)
+            m.st = finish(0xB9BEC3u32, 7i32, 0.45, 0.0, 0.8)
+            mb_cyl(mut m, mut out, v(0.0, 0.026, 0.0), v(0.0, 0.042, 0.0), 0.029, 0.029, 6i32, true)
+        }
+    }
+    m.xf = z_X0
+    m.st = finish(0xE9E9E4u32, 17i32, 0.55, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(-0.025, 0.445, 0.0), v(0.275, 0.405, 0.295), 0.015)
+    m.st = finish(0xEFEFEAu32, 17i32, 0.5, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(-0.0175, 0.865, 0.0), v(0.2825, 0.015, 0.3), 0.01)
+    m.st = finish(0xB8BDC2u32, 7i32, 0.45, 0.0, 0.9)
+    for z_ix_2 in 0i32..2i32 {
+        for z_iz_2 in 0i32..2i32 {
+            let z_sx: f32 = (if (z_ix_2 != 0i32) { 0.235 } else { -0.245 })
+            let z_sz: f32 = (if (z_iz_2 != 0i32) { 0.255 } else { -0.255 })
+            mb_cyl(mut m, mut out, v(z_sx, 0.878, z_sz), v(z_sx, 0.883, z_sz), 0.006, 0.006, 6i32, true)
+        }
+    }
+    m.st = finish(0x8C939Au32, 7i32, 0.5, 0.0, 0.6)
+    mb_roundBox(mut m, mut out, v(0.257, 0.782, 0.0), v(0.024, 0.065, 0.283), 0.01)
+    m.st = finish(0x2A2D31u32, 0i32, 0.62, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.282, 0.782, 0.168), v(0.003, 0.043, 0.09), 0i32)
+    m.st = finish(0xF0EFEAu32, 0i32, 0.5, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.282, 0.782, 0.168), v(0.012, 0.038, 0.082), 0.006)
+    m.st = finish(0xDDE1E6u32, 7i32, 0.25, 0.0, 1.0)
+    mb_cyl(mut m, mut out, v(0.292, 0.802, 0.125), v(0.292, 0.802, 0.211), 0.007, 0.007, 8i32, true)
+    m.st = finish(0xDDE1E6u32, 7i32, 0.22, 0.0, 1.0)
+    mb_cyl(mut m, mut out, v(0.276, 0.78, -0.178), v(0.288, 0.78, -0.178), 0.046, 0.046, 18i32, true)
+    m.st = finish(0x272A2Eu32, 0i32, 0.55, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.287, 0.78, -0.178), v(0.298, 0.78, -0.178), 0.036, 0.031, 16i32, true)
+    m.st = finish(0xF4F4F0u32, 0i32, 0.5, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.2985, 0.798, -0.178), v(0.0015, 0.01, 0.003), 0i32)
+    m.st = finish(0x26292Du32, 0i32, 0.6, 0.0, 0.0)
+    for z_i in 0i32..5i32 {
+        let z_a: f32 = mad(0.45, z_i.to_f32(), -0.9, fused)
+        let z_ty: f32 = mad(0.052, Geometry.cos(z_a), 0.78, fused)
+        let z_tz: f32 = mad(0.052, Geometry.sin(z_a), -0.178, fused)
+        mb_box(mut m, mut out, v(0.2818, z_ty, z_tz), v(0.0018, 0.004, 0.0015), 0i32)
+    }
+    m.st = finish(0x0A1016u32, 0i32, 0.1, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.2825, 0.8, -0.025), v(0.0025, 0.026, 0.058), 0i32)
+    m.st = finish(0x76FFC2u32, 0i32, 0.5, 1.5, 0.0)
+    let z_zc4: f32 = -0.04
+    f_dsWasher_vseg1(fused, mut m, mut out, z_zc4, 0.8055, -0.006)
+    f_dsWasher_vseg1(fused, mut m, mut out, z_zc4, 0.8055, 0.006)
+    f_dsWasher_hseg0(fused, mut m, mut out, z_zc4, 0.8)
+    f_dsWasher_vseg1(fused, mut m, mut out, z_zc4, 0.7945, 0.006)
+    let z_zc2: f32 = -0.01
+    f_dsWasher_hseg0(fused, mut m, mut out, z_zc2, 0.811)
+    f_dsWasher_vseg1(fused, mut m, mut out, z_zc2, 0.8055, 0.006)
+    f_dsWasher_hseg0(fused, mut m, mut out, z_zc2, 0.8)
+    f_dsWasher_vseg1(fused, mut m, mut out, z_zc2, 0.7945, -0.006)
+    f_dsWasher_hseg0(fused, mut m, mut out, z_zc2, 0.789)
+    m.st = finish(0x30343Au32, 0i32, 0.55, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.279, 0.745, -0.06), v(0.288, 0.745, -0.06), 0.01, 0.01, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.279, 0.745, -0.025), v(0.288, 0.745, -0.025), 0.01, 0.01, 10i32, true)
+    m.st = finish(0xE06A20u32, 0i32, 0.55, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.279, 0.745, 0.01), v(0.288, 0.745, 0.01), 0.01, 0.01, 10i32, true)
+    m.st = finish(0xDDE1E6u32, 7i32, 0.25, 0.0, 1.0)
+    mb_box(mut m, mut out, v(0.2515, 0.655, 0.0), v(0.003, 0.01, 0.05), 0i32)
+    m.st = finish(0x7B828Au32, 7i32, 0.5, 0.0, 0.6)
+    mb_cyl(mut m, mut out, v(0.24, 0.38, 0.0), v(0.28, 0.38, 0.0), 0.202, 0.202, 26i32, true)
+    let z_ring: [V3; 19] = [zero(); 19]
+    let _len_z_ring: u64 = 0u64
+    for z_i_2 in 0i32..18i32 {
+        let z_a_2: f32 = ((6.28318530717959f32 * z_i_2.to_f32()) / 18.0)
+        z_ring[_len_z_ring] = v(0.283, mad(0.186, Geometry.cos(z_a_2), 0.38, fused), (0.186 * Geometry.sin(z_a_2)))
+        _len_z_ring = (_len_z_ring + 1u64)
+    }
+    z_ring[_len_z_ring] = z_ring[0u64]
+    _len_z_ring = (_len_z_ring + 1u64)
+    m.st = finish(0xDDE1E6u32, 7i32, 0.2, 0.0, 1.0)
+    mb_tube(mut m, mut out, z_ring, 0.016, 8i32)
+    m.st = finish(0x0B141Cu32, 0i32, 0.08, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(0.276, 0.38, 0.0), v(0.022, 0.175, 0.175), 18i32, 8i32)
+    m.st = finish(0xDDE1E6u32, 7i32, 0.22, 0.0, 1.0)
+    mb_cyl(mut m, mut out, v(0.291, 0.355, -0.196), v(0.291, 0.415, -0.196), 0.008, 0.008, 8i32, true)
+    m.st = finish(0x585E65u32, 7i32, 0.5, 0.0, 0.6)
+    mb_box(mut m, mut out, v(0.261, 0.38, 0.196), v(0.014, 0.055, 0.008), 0i32)
+    mb_cyl(mut m, mut out, v(0.273, 0.327, 0.196), v(0.273, 0.433, 0.196), 0.01, 0.01, 8i32, true)
+    m.st = finish(0xC6CACEu32, 0i32, 0.55, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.252, 0.105, -0.175), v(0.006, 0.045, 0.065), 0i32)
+    m.st = finish(0x24262Au32, 0i32, 0.6, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.2585, 0.125, -0.175), v(0.0015, 0.005, 0.022), 0i32)
+    m.st = finish(0xA9AEB3u32, 7i32, 0.45, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(0.257, 0.085, -0.228), v(0.261, 0.085, -0.228), 0.0045, 0.0045, 6i32, true)
+    mb_cyl(mut m, mut out, v(0.257, 0.085, -0.122), v(0.261, 0.085, -0.122), 0.0045, 0.0045, 6i32, true)
+    let z_ba: f32 = draw(mut rng, -0.18, 0.18, fused)
+    m.xf = compose(compose(z_X0, trans(v(0.1, 0.88, -0.16)), fused), rot_y(z_ba), fused)
+    m.st = finish(0xE2621Bu32, 0i32, 0.5, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.078, 0.0), v(0.048, 0.078, 0.034), 0.014)
+    mb_cyl(mut m, mut out, v(0.0, 0.15, 0.0), v(0.0, 0.186, 0.0), 0.033, 0.018, 14i32, true)
+    let z_bh: [V3; 6] = [zero(); 6]
+    let _len_z_bh: u64 = 0u64
+    z_bh[_len_z_bh] = v(0.0, 0.142, -0.028)
+    _len_z_bh = (_len_z_bh + 1u64)
+    z_bh[_len_z_bh] = v(0.0, 0.156, -0.049)
+    _len_z_bh = (_len_z_bh + 1u64)
+    z_bh[_len_z_bh] = v(0.0, 0.146, -0.06)
+    _len_z_bh = (_len_z_bh + 1u64)
+    z_bh[_len_z_bh] = v(0.0, 0.1, -0.06)
+    _len_z_bh = (_len_z_bh + 1u64)
+    z_bh[_len_z_bh] = v(0.0, 0.078, -0.046)
+    _len_z_bh = (_len_z_bh + 1u64)
+    z_bh[_len_z_bh] = v(0.0, 0.07, -0.028)
+    _len_z_bh = (_len_z_bh + 1u64)
+    mb_tube(mut m, mut out, z_bh, 0.009, 6i32)
+    m.st = finish(0x1F3A67u32, 0i32, 0.55, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.18, 0.0), v(0.0, 0.195, 0.0), 0.021, 0.021, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.194, 0.0), v(0.0, 0.22, 0.0), 0.024, 0.023, 12i32, true)
+    m.st = finish(0xF1EADFu32, 0i32, 0.6, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0495, 0.085, 0.0), v(0.0025, 0.045, 0.026), 0i32)
+    m.st = finish(0x1F3A67u32, 0i32, 0.55, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0525, 0.11, 0.0), v(0.0012, 0.008, 0.022), 0i32)
+    m.xf = z_X0
+    let z_cols: [i32; 3] = [15196112i32, 12176850i32, 13873822i32]
+    let z_cys: [f32; 3] = [0.895, 0.924, 0.9525]
+    let z_hys: [f32; 3] = [0.015, 0.015, 0.014]
+    let z_hxs: [f32; 3] = [0.086, 0.083, 0.075]
+    let z_hzs: [f32; 3] = [0.125, 0.122, 0.112]
+    let z_cxs: [f32; 3] = [-0.105, -0.095, -0.1]
+    let z_czs: [f32; 3] = [0.095, 0.105, 0.1]
+    for z_i_3 in 0i32..3i32 {
+        let z_cx: f32 = (z_cxs[z_i_3.to_u64()] + draw(mut rng, -0.004, 0.004, fused))
+        let z_cz: f32 = (z_czs[z_i_3.to_u64()] + draw(mut rng, -0.005, 0.005, fused))
+        let z_ang: f32 = draw(mut rng, -0.09, 0.09, fused)
+        m.xf = compose(compose(z_X0, trans(v(z_cx, z_cys[z_i_3.to_u64()], z_cz)), fused), rot_y(z_ang), fused)
+        m.st = finish((z_cols[z_i_3.to_u64()]).to_u32(), 11i32, 0.85, 0.0, 0.0)
+        mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hxs[z_i_3.to_u64()], z_hys[z_i_3.to_u64()], z_hzs[z_i_3.to_u64()]), 0.01)
+        if (z_i_3 == 2i32) {
+            m.st = finish(0xF2EDE2u32, 11i32, 0.85, 0.0, 0.0)
+            mb_box(mut m, mut out, v(0.045, 0.013, 0.0), v(0.014, 0.0015, 0.095), 0i32)
+        }
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsWasher")
+pub fn grid_placed_dsWasher(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsWasher(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

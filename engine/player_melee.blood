@@ -1,0 +1,108 @@
+namespace gridlock
+
+// The clip table is owned by the animator. Zero through two are the three
+// punches in order. A kick overrides the bat and neither advances the chain.
+priv const MELEE_KICK: i32 = 3
+priv const MELEE_BAT: i32 = 4
+
+@repr(C) pub struct MeleeSwing {
+    yaw: f32, lunge: f32 = 1.0, contact: f32 = 0.0, pitch: f32 = 1.1
+    combo: i32, clip: i32 = 0
+}
+
+@export("grid_melee_swing")
+pub fn melee_swing(offset: HealthPoint, yaw: f32, combo: i32, continuing: bool,
+                   kick: bool, bat: bool) -> MeleeSwing needs { Math } {
+    let a = MeleeSwing { yaw: yaw, combo: if continuing { combo } else { 0 } }
+    let distance = walk_length(walk_horizontal(offset))
+    if distance > 0.05 && distance < 3.0 {
+        a.yaw = Math.atan2(offset.z, offset.x)
+        let gap = if kick { 1.0f32 } else { 0.75f32 }
+        a.lunge = clamp((distance - gap) * 7.0, 0.0, 5.0)
+    }
+    if kick {
+        a.clip = MELEE_KICK
+        a.contact = 0.20
+        a.pitch = 0.8
+    } else if bat {
+        a.clip = MELEE_BAT
+        a.contact = 0.24
+        a.pitch = 0.7
+    } else {
+        a.clip = a.combo % 3
+        a.contact = match a.clip { 0 => 0.08, 1 => 0.125, _ => 0.19 }
+        a.combo += 1
+    }
+    a
+}
+
+@derive(Copy) @repr(C) pub struct MeleeBody {
+    position: HealthPoint, id: i32
+}
+@repr(C) pub struct MeleeImpact {
+    origin: HealthPoint, forward: HealthPoint
+    point: HealthPoint = HealthPoint { x: 0.0, y: 0.0, z: 0.0 }
+    impulse: HealthPoint = HealthPoint { x: 0.0, y: 0.0, z: 0.0 }
+    target: i32 = -1, reach: f32, force: f32 = 0.0, damage: f32 = 0.0
+    pitch: f32 = 1.0, hold: f32 = 0.0, rumble: f32 = 0.0, shake: f32 = 0.0
+    thud: bool = false
+}
+
+// A contact is resolved against the live crowd at impact time. Strictly
+// closer bodies replace earlier ones, so ties retain the original slot.
+@export("grid_melee_blow")
+pub fn melee_blow(position: HealthPoint, yaw: f32, people: [MeleeBody],
+                  kick: bool, bat: bool, hook: bool) -> MeleeImpact needs { Math } {
+    let eye = if kick { 0.95f32 } else { 1.3f32 }
+    let reach = if bat { 1.55f32 } else if kick { 1.25f32 } else { 1.05f32 }
+    let a = MeleeImpact { origin: health_add(position, health_xyz(0.0, eye, 0.0)),
+                          forward: walk_face(yaw), reach: reach }
+    let nearest = reach + 0.2
+    for i in 0u64..people.len() {
+        let d = health_sub(people[i].position, position)
+        let flat = walk_horizontal(d)
+        let distance = walk_length(flat)
+        if distance < nearest && dyn_abs(d.y) < 1.2 && health_dot(health_unit(flat), a.forward) > 0.3 {
+            nearest = distance
+            a.target = people[i].id
+            a.point = people[i].position
+        }
+    }
+    if a.target < 0 {
+        // Only now does the host trace the vehicle and then the wall.
+        a.damage = if bat { 0.03 } else { 0.008 }
+        a.pitch = if bat { 1.2 } else { 1.0 }
+        a.shake = 0.08
+        return a
+    }
+    a.point = health_add(a.point, health_xyz(0.0, if kick { 1.0 } else { 1.4 }, 0.0))
+    a.force = if bat { 5.5 } else if kick { 4.4 } else if hook { 4.2 } else { 1.6 }
+    a.impulse = health_add(health_scale(a.forward, a.force), health_xyz(0.0, a.force * 0.22, 0.0))
+    a.damage = if bat { 0.5 } else if kick { 0.3 } else { 0.15 }
+    a.pitch = if bat { 0.8 } else { 1.0 }
+    a.thud = bat || kick
+    a.hold = if bat { 0.045 } else if kick { 0.035 } else { 0.018 }
+    a.rumble = if a.thud { 0.8 } else { 0.4 }
+    a.shake = if a.thud { 0.17 } else { 0.10 }
+    a
+}
+
+test "player melee kick overrides bat and chain restarts after leaving hit" {
+    provide { Math } {
+        let d = health_xyz(1.0, 0.0, 0.0)
+        let kick = melee_swing(d, 1.0, 2, true, true, true)
+        assert kick.clip == MELEE_KICK && kick.combo == 2 && kick.lunge == 0.0
+        let first = melee_swing(d, 1.0, 2, false, false, false)
+        assert first.clip == 0 && first.combo == 1 && first.contact == 0.08f32
+    }
+}
+
+test "player melee first body wins an equal-distance tie on impact" {
+    provide { Math } {
+        let p = health_xyz(0.0, 0.0, 0.0)
+        let bodies = [MeleeBody { position: health_xyz(0.8, 0.0, 0.0), id: 2 },
+                      MeleeBody { position: health_xyz(0.8, 0.1, 0.0), id: 7 }]
+        let hit = melee_blow(p, 0.0, bodies, false, false, true)
+        assert hit.target == 2 && hit.force == 4.2f32
+    }
+}

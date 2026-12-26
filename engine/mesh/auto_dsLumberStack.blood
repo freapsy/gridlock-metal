@@ -1,0 +1,152 @@
+namespace mesh
+
+// Generated from block_parts.h::dsLumberStack
+
+priv fn f_dsLumberStack_tint0(fused: bool, mut rng: gridlock.Rng, z_base: i32, z_v: i32) -> i32 needs { Geometry, Extra } {
+    let z_R: i32 = ((((z_base >> 16i32) & 255i32) + gridlock.rng_i(mut rng, ((2i32 * z_v) + 1i32))) - z_v)
+    let z_G: i32 = ((((z_base >> 8i32) & 255i32) + gridlock.rng_i(mut rng, ((2i32 * z_v) + 1i32))) - z_v)
+    let z_B: i32 = (((z_base & 255i32) + gridlock.rng_i(mut rng, ((2i32 * z_v) + 1i32))) - z_v)
+    return (((z_R << 16i32) | (z_G << 8i32)) | z_B)
+}
+
+priv fn f_dsLumberStack_endColor1(fused: bool, z_c: i32) -> i32 needs { Geometry, Extra } {
+    let z_R: i32 = ((((z_c >> 16i32) & 255i32) * 80i32) / 100i32)
+    let z_G: i32 = ((((z_c >> 8i32) & 255i32) * 76i32) / 100i32)
+    let z_B: i32 = (((z_c & 255i32) * 70i32) / 100i32)
+    return (((z_R << 16i32) | (z_G << 8i32)) | z_B)
+}
+
+priv fn model_dsLumberStack(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_th: f32 = 0.055
+    let z_bw: f32 = 0.186
+    let z_pitch: f32 = 0.198
+    let z_sp: f32 = 0.025
+    let z_yBase: f32 = 0.096
+    let z_strapT: f32 = 0.004
+    for z_i in 0i32..14i32 {
+        let z_yb: f32 = mad(((z_i / 4i32)).to_f32(), z_sp, mad(z_i.to_f32(), z_th, z_yBase, fused), fused)
+        let z_yc: f32 = mad(z_th, 0.5, z_yb, fused)
+        for z_j in 0i32..6i32 {
+            let z_outer: bool = ((z_j == 0i32) || (z_j == 5i32))
+            let z_dir: f32 = (if (z_j == 0i32) { -1.0 } else { 1.0 })
+            let z_len: f32 = (3.57 + draw(mut rng, -0.012, 0.016, fused))
+            let z_hx: f32 = (z_len * 0.5)
+            let z_xc: f32 = draw(mut rng, -0.004, 0.004, fused)
+            let z_zc: f32 = mad(z_j.to_f32(), z_pitch, -0.495, fused)
+            if z_outer {
+                z_zc = mad(z_dir, draw(mut rng, 0.0062, 0.0072, fused), z_zc, fused)
+            } else {
+                z_zc = (z_zc + draw(mut rng, -0.003, 0.003, fused))
+            }
+            let z_yaw: f32 = (if z_outer { 0.0 } else { draw(mut rng, -0.0015, 0.0015, fused) })
+            let z_phase: f32 = (0.0045 + draw(mut rng, 0.0, 0.0018, fused))
+            let z_pk: i32 = gridlock.rng_i(mut rng, 14i32)
+            let z_base: i32 = 13149034i32
+            if (z_pk == 0i32) {
+                z_base = 13806709i32
+            } else if (z_pk == 1i32) {
+                z_base = 12160857i32
+            } else if (z_pk < 4i32) {
+                z_base = 13543536i32
+            }
+            let z_col: i32 = f_dsLumberStack_tint0(fused, mut rng, z_base, 7i32)
+            m.xf = compose(compose(z_X0, trans(v(z_xc, z_yc, z_zc)), fused), rot_y(z_yaw), fused)
+            m.st = finish(z_col.to_u32(), 8i32, draw(mut rng, 0.58, 0.76, fused), 0.0, 0.0)
+            mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hx, (z_th * 0.5), (z_bw * 0.5)), z_phase)
+            let z_ey: f32 = mad(z_th, 0.5, (-(z_phase)), fused)
+            let z_ez: f32 = mad(z_bw, 0.5, (-(z_phase)), fused)
+            let z_ex: f32 = (z_hx + 0.0006)
+            m.st = finish((f_dsLumberStack_endColor1(fused, z_col)).to_u32(), 8i32, draw(mut rng, 0.8, 0.92, fused), 0.0, 0.0)
+            mb_quad(mut m, mut out, v(z_ex, (-(z_ey)), (-(z_ez))), v(z_ex, z_ey, (-(z_ez))), v(z_ex, z_ey, z_ez), v(z_ex, (-(z_ey)), z_ez))
+            let z_nx: f32 = ((-(z_hx)) - 0.0006)
+            mb_quad(mut m, mut out, v(z_nx, (-(z_ey)), z_ez), v(z_nx, z_ey, z_ez), v(z_nx, z_ey, (-(z_ez))), v(z_nx, (-(z_ey)), (-(z_ez))))
+            if gridlock.rng_chance(mut rng, 0.2) {
+                let z_cw: f32 = (0.0022 + draw(mut rng, 0.0, 0.0018, fused))
+                let z_ch: f32 = (z_ey * draw(mut rng, 0.9, 1.65, fused))
+                let z_yTop: f32 = z_ey
+                let z_yBot: f32 = (z_ey - z_ch)
+                let z_cz: f32 = draw(mut rng, (-0.75 * z_ez), (0.75 * z_ez), fused)
+                let z_cx: f32 = (z_hx + 0.0011)
+                m.st = finish(0x4A3421u32, 8i32, 0.9, 0.0, 0.0)
+                mb_quad(mut m, mut out, v(z_cx, z_yBot, mad((-(z_cw)), 0.5, z_cz, fused)), v(z_cx, z_yTop, mad((-(z_cw)), 0.5, z_cz, fused)), v(z_cx, z_yTop, mad(z_cw, 0.5, z_cz, fused)), v(z_cx, z_yBot, mad(z_cw, 0.5, z_cz, fused)))
+            }
+        }
+    }
+    for z_k in 0i32..3i32 {
+        let z_yc_2: f32 = mad(z_sp, 0.5, mad(z_k.to_f32(), z_sp, mad((((4i32 * z_k) + 4i32)).to_f32(), z_th, z_yBase, fused), fused), fused)
+        for z_sx in 0i32..3i32 {
+            let z_xc_2: f32 = (mad(z_sx.to_f32(), 1.3, -1.3, fused) + draw(mut rng, -0.018, 0.018, fused))
+            let z_hz: f32 = (0.582 + draw(mut rng, -0.008, 0.008, fused))
+            let z_hx_2: f32 = (0.025 + draw(mut rng, -0.0025, 0.0025, fused))
+            let z_zc_2: f32 = draw(mut rng, -0.003, 0.003, fused)
+            let z_yaw_2: f32 = draw(mut rng, -0.012, 0.012, fused)
+            let z_phase_2: f32 = (0.0032 + draw(mut rng, 0.0, 0.0012, fused))
+            let z_base_2: i32 = (if (gridlock.rng_i(mut rng, 4i32) == 0i32) { 14202496i32 } else { 13411693i32 })
+            let z_col_2: i32 = f_dsLumberStack_tint0(fused, mut rng, z_base_2, 6i32)
+            m.xf = compose(compose(z_X0, trans(v(z_xc_2, z_yc_2, z_zc_2)), fused), rot_y(z_yaw_2), fused)
+            m.st = finish(z_col_2.to_u32(), 8i32, draw(mut rng, 0.68, 0.8, fused), 0.0, 0.0)
+            mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hx_2, (z_sp * 0.5), z_hz), z_phase_2)
+            let z_ex_2: f32 = (z_hx_2 - z_phase_2)
+            let z_ey_2: f32 = mad(z_sp, 0.5, (-(z_phase_2)), fused)
+            let z_ez_2: f32 = (z_hz + 0.0005)
+            m.st = finish((f_dsLumberStack_endColor1(fused, z_col_2)).to_u32(), 8i32, draw(mut rng, 0.8, 0.92, fused), 0.0, 0.0)
+            mb_quad(mut m, mut out, v((-(z_ex_2)), (-(z_ey_2)), z_ez_2), v(z_ex_2, (-(z_ey_2)), z_ez_2), v(z_ex_2, z_ey_2, z_ez_2), v((-(z_ex_2)), z_ey_2, z_ez_2))
+            mb_quad(mut m, mut out, v(z_ex_2, (-(z_ey_2)), (-(z_ez_2))), v((-(z_ex_2)), (-(z_ey_2)), (-(z_ez_2))), v((-(z_ex_2)), z_ey_2, (-(z_ez_2))), v(z_ex_2, z_ey_2, (-(z_ez_2))))
+        }
+    }
+    for z_b in 0i32..3i32 {
+        let z_xc_3: f32 = mad(z_b.to_f32(), 1.3, -1.3, fused)
+        let z_outerB: bool = (z_b != 1i32)
+        let z_botY: f32 = (if z_outerB { z_strapT } else { 0.0 })
+        let z_hy: f32 = ((z_yBase - z_botY) * 0.5)
+        let z_yc_3: f32 = (z_botY + z_hy)
+        let z_hx_3: f32 = (0.05 + draw(mut rng, -0.002, 0.002, fused))
+        let z_hz_2: f32 = (0.5945 + draw(mut rng, 0.0, 0.0015, fused))
+        let z_phase_3: f32 = (0.008 + draw(mut rng, 0.0, 0.002, fused))
+        let z_pk_2: i32 = gridlock.rng_i(mut rng, 6i32)
+        let z_base_3: i32 = (if (z_pk_2 < 2i32) { 8807748i32 } else { (if (z_pk_2 < 4i32) { 7821368i32 } else { 9202504i32 }) })
+        let z_col_3: i32 = f_dsLumberStack_tint0(fused, mut rng, z_base_3, 5i32)
+        m.xf = compose(z_X0, trans(v(z_xc_3, z_yc_3, 0.0)), fused)
+        m.st = finish(z_col_3.to_u32(), 8i32, draw(mut rng, 0.8, 0.92, fused), 0.0, 0.0)
+        mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hx_3, z_hy, z_hz_2), z_phase_3)
+        let z_ex_3: f32 = (z_hx_3 - z_phase_3)
+        let z_ey_3: f32 = (z_hy - z_phase_3)
+        let z_ez_3: f32 = (z_hz_2 + 0.0005)
+        m.st = finish((f_dsLumberStack_endColor1(fused, z_col_3)).to_u32(), 8i32, draw(mut rng, 0.82, 0.94, fused), 0.0, 0.0)
+        mb_quad(mut m, mut out, v((-(z_ex_3)), (-(z_ey_3)), z_ez_3), v(z_ex_3, (-(z_ey_3)), z_ez_3), v(z_ex_3, z_ey_3, z_ez_3), v((-(z_ex_3)), z_ey_3, z_ez_3))
+        mb_quad(mut m, mut out, v(z_ex_3, (-(z_ey_3)), (-(z_ez_3))), v((-(z_ex_3)), (-(z_ey_3)), (-(z_ez_3))), v((-(z_ex_3)), z_ey_3, (-(z_ez_3))), v(z_ex_3, z_ey_3, (-(z_ez_3))))
+    }
+    for z_s in 0i32..2i32 {
+        let z_sx_2: f32 = (if (z_s == 0i32) { -1.3 } else { 1.3 })
+        let z_mcol: i32 = f_dsLumberStack_tint0(fused, mut rng, (if (z_s == 0i32) { 9344151i32 } else { 8883600i32 }), 4i32)
+        m.xf = z_X0
+        m.st = finish(z_mcol.to_u32(), 7i32, (0.5 + draw(mut rng, -0.02, 0.06, fused)), 0.0, 0.78)
+        mb_box(mut m, mut out, v(z_sx_2, 0.943, 0.0), v(0.018, 0.002, 0.598), 0i32)
+        mb_box(mut m, mut out, v(z_sx_2, 0.002, 0.0), v(0.018, 0.002, 0.598), 0i32)
+        mb_box(mut m, mut out, v(z_sx_2, 0.4725, 0.596), v(0.018, 0.4685, 0.002), 0i32)
+        mb_box(mut m, mut out, v(z_sx_2, 0.4725, -0.596), v(0.018, 0.4685, 0.002), 0i32)
+        let z_sealZ: f32 = ((if (z_s == 0i32) { 0.24 } else { -0.19 }) + draw(mut rng, -0.04, 0.04, fused))
+        let z_scol: i32 = f_dsLumberStack_tint0(fused, mut rng, 7238776i32, 3i32)
+        m.st = finish(z_scol.to_u32(), 7i32, 0.57, 0.0, 0.88)
+        mb_box(mut m, mut out, v(z_sx_2, 0.94675, z_sealZ), v(0.022, 0.00175, 0.038), 0i32)
+        let _lo_1: i32 = -1i32
+        for z_k_2 in _lo_1..2i32 {
+            mb_box(mut m, mut out, v(z_sx_2, 0.9491, mad(z_k_2.to_f32(), 0.012, z_sealZ, fused)), v(0.014, 0.0006, 0.0024), 0i32)
+        }
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsLumberStack")
+pub fn grid_placed_dsLumberStack(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsLumberStack(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

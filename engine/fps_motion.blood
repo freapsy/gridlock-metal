@@ -1,0 +1,85 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct ViewSpring { offset: DynamicsVec, speed: DynamicsVec }
+@repr(C) pub struct ViewMotion { sway: ViewSpring, push: ViewSpring, turn: ViewSpring }
+@derive(Copy) @repr(C) pub struct ViewInput {
+    trail: DynamicsVec, dt: f32, ads: f32, side: f32, roll: f32
+    weapon: i32, fired: bool, reset_sway: bool, holstered: bool
+}
+
+// Closed-form response of an underdamped spring with a constant target.
+// Keep the original displacement until both position and velocity are solved.
+priv fn view_spring(mut s: ViewSpring, target: DynamicsVec, k: f32, c: f32, dt: f32) needs { Math } {
+    if dt <= 0.0 { return }
+    let a = 0.5*c
+    let w = Math.sqrt(k-a*a)
+    let e = Math.exp(-a*dt)
+    let sn = e*Math.sin(w*dt)/w
+    let cs = e*Math.cos(w*dt)
+    let delta = dyn_sub(s.offset,target)
+    s.offset = dyn_add(dyn_add(target,dyn_mul(delta,cs+a*sn)),dyn_mul(s.speed,sn))
+    s.speed = dyn_sub(dyn_mul(s.speed,cs-a*sn),dyn_mul(delta,k*sn))
+}
+
+// One update per drawn frame. These three springs are visual only and
+// cannot change the gameplay camera, bullet direction or ammunition.
+@export("grid_view_motion")
+pub fn view_motion(mut m: ViewMotion, p: ViewInput) needs { Math } {
+    let zero = DynamicsVec { x:0.0,y:0.0,z:0.0 }
+    let idle = ViewSpring { offset:zero,speed:zero }
+    if p.holstered {
+        m.sway = idle
+        m.push = idle
+        m.turn = idle
+        return
+    }
+    if p.reset_sway { m.sway = idle }
+    else { view_spring(mut m.sway,p.trail,180.0,24.0,p.dt) }
+    let smg = p.weapon == SMG
+    let pistol = p.weapon == PISTOL
+    let mg = p.weapon == MG
+    if p.fired {
+        let scale = mix(1.0,0.62,p.ads)
+        let back: f32 = match p.weapon { 7 => 2.8, 6 => 1.55, 3 => 1.15, 5 => 2.15, 4 => 1.95, _ => 1.65 }
+        let lift: f32 = match p.weapon { 7 => 0.55, 6 => 0.22, 3 => 0.10, _ => 0.35 }
+        let pitch: f32 = match p.weapon { 7 => 9.5, 6 => 3.2, 3 => 1.9, 5 => 6.3, 4 => 5.6, _ => 8.8 }
+        let yaw = if mg { 2.1f32 } else if smg { 1.65f32 } else { 1.8f32 }
+        let twist = if mg { 2.4f32 } else if smg { 2.0f32 } else { 2.5f32 }
+        m.push.speed.x -= back*scale
+        m.push.speed.y += lift*scale
+        m.turn.speed.x += pitch*scale
+        m.turn.speed.y += p.side*yaw*scale
+        m.turn.speed.z += (0.33*p.roll-0.84*p.side)*twist*scale
+    }
+    view_spring(mut m.push,zero,if smg { 520.0 } else { 390.0 },if smg { 35.0 } else { 29.0 },p.dt)
+    let k = if smg { 380.0f32 } else if pistol { 290.0f32 } else { 230.0f32 }
+    let c = if smg { 25.0f32 } else if pistol { 20.0f32 } else { 19.0f32 }
+    view_spring(mut m.turn,zero,k,c,p.dt)
+}
+
+test "visual recoil is stable across frame rates and cannot carry into a new weapon" {
+    provide { Math } {
+        let z = DynamicsVec { x:0.0,y:0.0,z:0.0 }
+        let s = ViewSpring { offset:z,speed:z }
+        let a = ViewMotion { sway:s,push:s,turn:s }
+        let b = ViewMotion { sway:s,push:s,turn:s }
+        let p = ViewInput { trail:z,dt:1.0/30.0,ads:0.3,side:0.2,roll:0.1,weapon:SMG,
+                            fired:true,reset_sway:false,holstered:false }
+        view_motion(mut a,p)
+        p.dt = 1.0/120.0
+        for i in 0i32..4i32 {
+            p.fired = i == 0
+            view_motion(mut b,p)
+        }
+        assert a.push.offset.x < 0.0 && a.turn.offset.x > 0.0
+        assert dyn_abs(a.push.offset.x-b.push.offset.x) < 0.000001
+        assert dyn_abs(a.turn.offset.x-b.turn.offset.x) < 0.000001
+        let saved = b.turn.offset.x
+        p.dt = 0.0
+        view_motion(mut b,p)
+        assert b.turn.offset.x == saved
+        p.holstered = true
+        view_motion(mut b,p)
+        assert b.turn.speed.x == 0.0 && b.turn.offset.x == 0.0 && b.push.offset.x == 0.0
+    }
+}

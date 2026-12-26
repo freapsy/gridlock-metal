@@ -1,0 +1,537 @@
+namespace mesh
+
+// Generated from war_props.h::dsTankWreck
+
+priv fn gen_rot_axis_dsTankWreck(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsTankWreck_linkSeg0(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_x0: f32, z_y0: f32, z_x1: f32, z_y1: f32, z_z: f32, z_n: i32) needs { Geometry, Extra } {
+    let z_dx: f32 = (z_x1 - z_x0)
+    let z_dy: f32 = (z_y1 - z_y0)
+    let z_L: f32 = Geometry.sqrt(mad(z_dx, z_dx, (z_dy * z_dy), fused))
+    if (z_L < 0.0001) {
+        return
+    }
+    let z_ang: f32 = Extra.atan(z_dy, z_dx)
+    for z_i in 0i32..z_n {
+        let z_t: f32 = ((z_i.to_f32() + 0.5) / z_n.to_f32())
+        m.xf = compose(compose(z_X0, trans(v(mad(z_dx, z_t, z_x0, fused), mad(z_dy, z_t, z_y0, fused), z_z)), fused), gen_rot_axis_dsTankWreck(v(0.0, 0.0, 1.0), z_ang), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.105, 0.045, 0.28), 0i32)
+    }
+}
+
+priv fn f_dsTankWreck_linkArc1(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_cx: f32, z_cy: f32, z_rad: f32, z_a0: f32, z_a1: f32, z_z: f32, z_n: i32) needs { Geometry, Extra } {
+    let z_span: f32 = (z_a1 - z_a0)
+    for z_i in 0i32..z_n {
+        let z_t: f32 = ((z_i.to_f32() + 0.5) / z_n.to_f32())
+        let z_a: f32 = mad(z_span, z_t, z_a0, fused)
+        m.xf = compose(compose(z_X0, trans(v(mad(Geometry.cos(z_a), z_rad, z_cx, fused), mad(Geometry.sin(z_a), z_rad, z_cy, fused), z_z)), fused), gen_rot_axis_dsTankWreck(v(0.0, 0.0, 1.0), mad(3.14159265358979f32, 0.5, z_a, fused)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.105, 0.045, 0.28), 0i32)
+    }
+}
+
+priv fn model_dsTankWreck(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    let z_matSoot: Finish = finish(0x161514u32, 0i32, 0.95, 0.0, 0.0)
+    let z_matChar: Finish = finish(0x241F1Cu32, 7i32, 0.85, 0.0, 0.35)
+    let z_matRust: Finish = finish(0x6A3518u32, 7i32, 0.92, 0.0, 0.15)
+    let z_matRust2: Finish = finish(0x8A5024u32, 14i32, 0.96, 0.0, 0.05)
+    let z_matPaint: Finish = finish(0x40462Fu32, 17i32, 0.72, 0.0, 0.12)
+    let z_matPaint2: Finish = finish(0x353B2Au32, 17i32, 0.8, 0.0, 0.1)
+    let z_matBare: Finish = finish(0x777A7Eu32, 7i32, 0.35, 0.0, 0.9)
+    let z_matHeat: Finish = finish(0x5A4A44u32, 7i32, 0.55, 0.0, 0.7)
+    let z_matTrack: Finish = finish(0x2B2622u32, 7i32, 0.82, 0.0, 0.45)
+    let z_matRubber: Finish = finish(0x111111u32, 23i32, 0.9, 0.0, 0.0)
+    let z_matEmber: Finish = finish(0xFF4A10u32, 0i32, 0.8, 1.5, 0.0)
+    m.xf = z_X0
+    m.st = z_matSoot
+    mb_bbox(mut m, mut out, v(-2.1, 0.0, -3.05), v(1.9, 0.006, -1.72), 0i32)
+    mb_bbox(mut m, mut out, v(-1.6, 0.0, 1.85), v(1.05, 0.006, 3.95), 0i32)
+    mb_bbox(mut m, mut out, v(-3.95, 0.0, -1.35), v(-2.55, 0.005, 0.55), 0i32)
+    for z_i in 0i32..5i32 {
+        let z_a: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_px: f32 = draw(mut rng, -3.2, 2.6, fused)
+        let z_pz: f32 = draw(mut rng, -3.0, -1.8, fused)
+        m.xf = compose(compose(z_X0, trans(v(z_px, 0.003, z_pz)), fused), gen_rot_axis_dsTankWreck(v(0.0, 1.0, 0.0), z_a), fused)
+        m.st = z_matSoot
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(draw(mut rng, 0.22, 0.5, fused), 0.003, draw(mut rng, 0.16, 0.36, fused)), 0i32)
+    }
+    m.xf = z_X0
+    m.st = z_matPaint2
+    mb_bbox(mut m, mut out, v(-3.3, 0.42, -1.03), v(3.3, 1.02, 1.03), 0i32)
+    m.st = z_matPaint
+    mb_bbox(mut m, mut out, v(-3.15, 1.02, -1.12), v(3.15, 1.46, 1.12), 0i32)
+    m.st = z_matChar
+    let z_wl: [V3; 2] = [v(-3.08, 1.462, 1.1), v(2.36, 1.462, 1.1)]
+    let z_wr: [V3; 2] = [v(-3.08, 1.462, -1.1), v(2.36, 1.462, -1.1)]
+    mb_tube(mut m, mut out, z_wl, 0.012, 5i32)
+    mb_tube(mut m, mut out, z_wr, 0.012, 5i32)
+    m.xf = z_X0
+    m.st = z_matPaint2
+    mb_bbox(mut m, mut out, v(2.95, 0.42, -1.03), v(3.42, 0.8, 1.03), 0i32)
+    m.st = z_matChar
+    mb_box(mut m, mut out, v(3.44, 0.62, -0.65), v(0.07, 0.07, 0.09), 0i32)
+    mb_box(mut m, mut out, v(3.44, 0.62, 0.65), v(0.07, 0.07, 0.09), 0i32)
+    m.xf = compose(compose(z_X0, trans(v(2.93, 1.03, 0.0)), fused), gen_rot_axis_dsTankWreck(v(0.0, 0.0, 1.0), -0.725), fused)
+    m.st = z_matPaint
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.66, 0.07, 1.1), 0i32)
+    m.st = z_matTrack
+    for z_i_2 in 0i32..4i32 {
+        let z_lx: f32 = mad(0.24, z_i_2.to_f32(), -0.36, fused)
+        mb_box(mut m, mut out, v(z_lx, 0.115, 0.52), v(0.1, 0.045, 0.25), 0i32)
+        mb_box(mut m, mut out, v(z_lx, 0.115, -0.52), v(0.1, 0.045, 0.25), 0i32)
+    }
+    m.st = z_matChar
+    mb_cyl(mut m, mut out, v(0.0, 0.175, -0.8), v(0.0, 0.175, 0.8), 0.022, 0.022, 6i32, true)
+    m.st = z_matRust
+    mb_box(mut m, mut out, v(0.15, 0.076, -0.9), v(0.2, 0.008, 0.12), 0i32)
+    m.st = z_matSoot
+    mb_box(mut m, mut out, v(0.55, 0.076, 0.05), v(0.06, 0.008, 0.3), 0i32)
+    m.st = z_matRust2
+    mb_box(mut m, mut out, v(-0.5, 0.076, 0.85), v(0.14, 0.008, 0.18), 0i32)
+    m.xf = compose(compose(z_X0, trans(v(-3.22, 0.95, 0.0)), fused), gen_rot_axis_dsTankWreck(v(0.0, 0.0, 1.0), 1.3), fused)
+    m.st = z_matPaint2
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.55, 0.07, 1.1), 0i32)
+    m.st = z_matChar
+    mb_box(mut m, mut out, v(0.0, 0.1, 0.0), v(0.45, 0.03, 0.35), 0i32)
+    m.st = z_matRust
+    mb_box(mut m, mut out, v(0.18, 0.076, 0.55), v(0.14, 0.008, 0.2), 0i32)
+    m.st = z_matSoot
+    mb_box(mut m, mut out, v(-0.3, 0.076, -0.35), v(0.12, 0.008, 0.26), 0i32)
+    m.xf = z_X0
+    m.st = z_matChar
+    mb_cyl(mut m, mut out, v(-3.48, 1.14, 0.68), v(-3.0, 1.14, 0.68), 0.085, 0.085, 8i32, true)
+    mb_cyl(mut m, mut out, v(-3.48, 1.14, -0.68), v(-3.0, 1.14, -0.68), 0.085, 0.085, 8i32, true)
+    m.st = z_matSoot
+    mb_cyl(mut m, mut out, v(-3.5, 1.14, 0.68), v(-3.45, 1.14, 0.68), 0.1, 0.1, 8i32, true)
+    mb_cyl(mut m, mut out, v(-3.5, 1.14, -0.68), v(-3.45, 1.14, -0.68), 0.1, 0.1, 8i32, true)
+    m.st = z_matPaint2
+    mb_bbox(mut m, mut out, v(-3.02, 1.44, -1.02), v(-1.4, 1.53, 1.02), 0i32)
+    m.st = z_matSoot
+    mb_bbox(mut m, mut out, v(-2.88, 1.525, -0.86), v(-1.54, 1.535, 0.86), 0i32)
+    m.st = z_matChar
+    for z_i_3 in 0i32..9i32 {
+        let z_gx: f32 = mad(0.155, z_i_3.to_f32(), -2.8, fused)
+        mb_box(mut m, mut out, v(z_gx, 1.545, 0.0), v(0.045, 0.018, 0.82), 0i32)
+    }
+    m.st = z_matRust
+    mb_box(mut m, mut out, v(-2.21, 1.545, 0.95), v(0.6, 0.015, 0.05), 0i32)
+    mb_box(mut m, mut out, v(-2.21, 1.545, -0.95), v(0.6, 0.015, 0.05), 0i32)
+    m.st = z_matChar
+    for z_i_4 in 0i32..10i32 {
+        let z_bx: f32 = (mad(0.55, z_i_4.to_f32(), -2.6, fused) + draw(mut rng, -0.06, 0.06, fused))
+        mb_box(mut m, mut out, v(z_bx, 1.36, 1.128), v(0.025, 0.025, 0.012), 0i32)
+        mb_box(mut m, mut out, v(z_bx, 1.36, -1.128), v(0.025, 0.025, 0.012), 0i32)
+    }
+    let z_patchX: [f32; 6] = [-2.5, -1.4, -0.3, 0.8, 1.9, 2.6]
+    for z_i_5 in 0i32..6i32 {
+        let z_px_2: f32 = (z_patchX[z_i_5.to_u64()] + draw(mut rng, -0.08, 0.08, fused))
+        let z_py: f32 = draw(mut rng, 1.12, 1.34, fused)
+        let z_hw: f32 = draw(mut rng, 0.1, 0.22, fused)
+        let z_hh: f32 = draw(mut rng, 0.05, 0.12, fused)
+        m.xf = z_X0
+        m.st = (if ((z_i_5 % 2i32) != 0i32) { z_matRust } else { z_matRust2 })
+        mb_box(mut m, mut out, v(z_px_2, z_py, 1.126), v(z_hw, z_hh, 0.008), 0i32)
+        if ((z_i_5 % 3i32) != 0i32) {
+            mb_box(mut m, mut out, v((z_px_2 - 0.1), (z_py - 0.05), -1.126), v((z_hw * 0.8), z_hh, 0.008), 0i32)
+        }
+    }
+    let z_lowX: [f32; 4] = [2.55, 2.92, -3.02, -2.78]
+    for z_i_6 in 0i32..4i32 {
+        m.xf = z_X0
+        m.st = (if ((z_i_6 % 2i32) != 0i32) { z_matRust } else { z_matSoot })
+        let z_hw_2: f32 = draw(mut rng, 0.1, 0.16, fused)
+        let z_hh_2: f32 = draw(mut rng, 0.1, 0.2, fused)
+        mb_box(mut m, mut out, v(z_lowX[z_i_6.to_u64()], draw(mut rng, 0.58, 0.88, fused), 1.034), v(z_hw_2, z_hh_2, 0.008), 0i32)
+        mb_box(mut m, mut out, v(z_lowX[z_i_6.to_u64()], draw(mut rng, 0.58, 0.88, fused), -1.034), v(z_hw_2, z_hh_2, 0.008), 0i32)
+    }
+    m.xf = z_X0
+    m.st = z_matRust
+    mb_box(mut m, mut out, v(1.55, 1.463, -0.55), v(0.28, 0.008, 0.2), 0i32)
+    m.st = z_matRust2
+    mb_box(mut m, mut out, v(-1.18, 1.463, 0.6), v(0.18, 0.008, 0.28), 0i32)
+    m.st = z_matSoot
+    mb_box(mut m, mut out, v(1.25, 1.464, 0.35), v(0.32, 0.008, 0.42), 0i32)
+    mb_box(mut m, mut out, v(0.15, 1.464, 0.95), v(0.45, 0.008, 0.12), 0i32)
+    mb_box(mut m, mut out, v(0.1, 1.464, -0.93), v(0.5, 0.008, 0.14), 0i32)
+    mb_box(mut m, mut out, v(-0.88, 1.464, 0.25), v(0.14, 0.008, 0.45), 0i32)
+    mb_box(mut m, mut out, v(0.55, 1.464, -0.55), v(0.3, 0.008, 0.22), 0i32)
+    m.st = z_matPaint2
+    mb_bbox(mut m, mut out, v(-3.35, 1.04, 1.06), v(3.35, 1.1, 1.72), 0i32)
+    mb_bbox(mut m, mut out, v(-3.35, 1.04, -1.72), v(-1.75, 1.1, -1.06), 0i32)
+    mb_bbox(mut m, mut out, v(-1.7, 1.04, -1.7), v(-0.45, 1.1, -1.06), 0i32)
+    mb_bbox(mut m, mut out, v(0.65, 1.04, -1.72), v(3.35, 1.1, -1.06), 0i32)
+    m.st = z_matRust
+    mb_box(mut m, mut out, v(1.5, 1.103, 1.4), v(0.6, 0.006, 0.18), 0i32)
+    m.st = z_matSoot
+    mb_box(mut m, mut out, v(-2.2, 1.103, -1.4), v(0.5, 0.006, 0.2), 0i32)
+    m.st = z_matRust2
+    mb_box(mut m, mut out, v(2.6, 1.103, -1.42), v(0.4, 0.006, 0.16), 0i32)
+    m.xf = z_X0
+    m.st = z_matPaint
+    mb_box(mut m, mut out, v(-2.15, 0.8, 1.745), v(0.95, 0.24, 0.025), 0i32)
+    m.xf = compose(compose(z_X0, trans(v(0.0, 1.05, 1.735)), fused), gen_rot_axis_dsTankWreck(v(1.0, 0.0, 0.0), 0.14), fused)
+    mb_box(mut m, mut out, v(0.0, -0.25, 0.0), v(1.05, 0.25, 0.022), 0i32)
+    m.xf = z_X0
+    mb_box(mut m, mut out, v(2.15, 0.8, 1.745), v(0.95, 0.24, 0.025), 0i32)
+    mb_box(mut m, mut out, v(-2.55, 0.8, -1.745), v(0.78, 0.24, 0.022), 0i32)
+    m.xf = compose(compose(z_X0, trans(v(1.2, 1.05, -1.735)), fused), gen_rot_axis_dsTankWreck(v(1.0, 0.0, 0.0), 0.55), fused)
+    mb_box(mut m, mut out, v(0.0, -0.24, 0.0), v(0.46, 0.24, 0.022), 0i32)
+    m.xf = z_X0
+    m.st = z_matRubber
+    mb_box(mut m, mut out, v(3.36, 0.93, 1.4), v(0.02, 0.11, 0.28), 0i32)
+    m.xf = z_X0
+    m.st = z_matSoot
+    mb_cyl(mut m, mut out, v(2.05, 1.455, 0.45), v(2.05, 1.505, 0.45), 0.24, 0.24, 12i32, true)
+    m.xf = compose(compose(z_X0, trans(v(1.8, 1.49, 0.45)), fused), gen_rot_axis_dsTankWreck(v(0.0, 0.0, 1.0), 1.55), fused)
+    m.st = z_matPaint2
+    mb_cyl(mut m, mut out, v(0.25, -0.018, 0.0), v(0.25, 0.018, 0.0), 0.24, 0.24, 12i32, true)
+    m.xf = compose(z_X0, trans(v(1.8, 1.49, 0.45)), fused)
+    m.st = z_matChar
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.05, 0.035, 0.17), 0i32)
+    m.xf = z_X0
+    for z_i_7 in 0i32..3i32 {
+        m.st = z_matChar
+        mb_box(mut m, mut out, v(1.5, 1.487, mad(0.25, z_i_7.to_f32(), 0.2, fused)), v(0.055, 0.03, 0.06), 0i32)
+        m.st = z_matBare
+        mb_box(mut m, mut out, v(1.555, 1.492, mad(0.25, z_i_7.to_f32(), 0.2, fused)), v(0.012, 0.02, 0.05), 0i32)
+    }
+    m.st = z_matChar
+    mb_box(mut m, mut out, v(2.85, 1.16, 1.42), v(0.05, 0.06, 0.06), 0i32)
+    m.st = z_matBare
+    mb_cyl(mut m, mut out, v(2.85, 1.22, 1.42), v(3.13, 1.22, 1.42), 0.085, 0.09, 8i32, true)
+    m.st = z_matSoot
+    mb_cyl(mut m, mut out, v(3.13, 1.22, 1.42), v(3.145, 1.22, 1.42), 0.07, 0.07, 8i32, true)
+    m.st = z_matChar
+    mb_cyl(mut m, mut out, v(2.85, 0.09, 2.55), v(3.13, 0.09, 2.55), 0.09, 0.09, 8i32, true)
+    mb_box(mut m, mut out, v(2.82, 0.04, 2.55), v(0.05, 0.04, 0.05), 0i32)
+    let z_ringX: f32 = 0.15
+    let z_ringZ: f32 = 0.0
+    m.xf = z_X0
+    for z_i_8 in 0i32..14i32 {
+        let z_a_2: f32 = ((6.28318530717959f32 * z_i_8.to_f32()) / 14.0)
+        let z_ca: f32 = Geometry.cos(z_a_2)
+        let z_sa: f32 = Geometry.sin(z_a_2)
+        m.xf = compose(compose(z_X0, trans(v(mad(z_ca, 0.95, z_ringX, fused), 1.37, mad((-(z_sa)), 0.95, z_ringZ, fused))), fused), gen_rot_axis_dsTankWreck(v(0.0, 1.0, 0.0), z_a_2), fused)
+        m.st = (if ((z_i_8 % 2i32) != 0i32) { z_matSoot } else { z_matChar })
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.04, 0.1, 0.215), 0i32)
+    }
+    m.xf = z_X0
+    m.st = z_matSoot
+    mb_cyl(mut m, mut out, v(z_ringX, 1.24, z_ringZ), v(z_ringX, 1.3, z_ringZ), 0.96, 0.96, 14i32, true)
+    m.st = z_matEmber
+    for z_i_9 in 0i32..4i32 {
+        let z_a_3: f32 = ((6.28318530717959f32 * (z_i_9.to_f32() + 0.3)) / 4.0)
+        let z_rr: f32 = (if (z_i_9 == 0i32) { 0.0 } else { 0.35 })
+        mb_ball(mut m, mut out, v(mad(Geometry.cos(z_a_3), z_rr, z_ringX, fused), 1.325, mad(Geometry.sin(z_a_3), z_rr, z_ringZ, fused)), v(0.05, 0.035, 0.06), 6i32, 4i32)
+    }
+    m.xf = compose(compose(z_X0, trans(v((z_ringX - 0.25), 1.335, (z_ringZ + 0.18))), fused), gen_rot_axis_dsTankWreck(v(0.0, 1.0, 0.0), 0.6), fused)
+    m.st = z_matChar
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.22, 0.035, 0.1), 0i32)
+    m.xf = z_X0
+    for z_i_10 in 0i32..14i32 {
+        let z_a_4: f32 = ((6.28318530717959f32 * z_i_10.to_f32()) / 14.0)
+        let z_ca_2: f32 = Geometry.cos(z_a_4)
+        let z_sa_2: f32 = Geometry.sin(z_a_4)
+        m.xf = compose(compose(z_X0, trans(v(mad(z_ca_2, 1.03, z_ringX, fused), 1.51, mad((-(z_sa_2)), 1.03, z_ringZ, fused))), fused), gen_rot_axis_dsTankWreck(v(0.0, 1.0, 0.0), z_a_4), fused)
+        m.st = (if ((z_i_10 % 3i32) == 0i32) { z_matRust } else { z_matChar })
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.1, 0.085, 0.235), 0i32)
+    }
+    for z_i_11 in 0i32..6i32 {
+        let z_a_5: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_rr_2: f32 = (1.12 + draw(mut rng, -0.02, 0.05, fused))
+        m.xf = compose(compose(compose(z_X0, trans(v(mad(Geometry.cos(z_a_5), z_rr_2, z_ringX, fused), 1.52, mad((-(Geometry.sin(z_a_5))), z_rr_2, z_ringZ, fused))), fused), gen_rot_axis_dsTankWreck(v(0.0, 1.0, 0.0), z_a_5), fused), gen_rot_axis_dsTankWreck(v(0.0, 0.0, 1.0), draw(mut rng, 0.3, 0.7, fused)), fused)
+        m.st = z_matChar
+        mb_box(mut m, mut out, v(0.0, 0.11, 0.0), v(0.018, 0.13, 0.06), 0i32)
+    }
+    let z_roadX: [f32; 6] = [-2.25, -1.45, -0.65, 0.15, 0.95, 1.75]
+    for z_s in 0i32..2i32 {
+        let z_sz: f32 = (if (z_s == 0i32) { 1.35 } else { -1.35 })
+        let z_out: f32 = (if (z_s == 0i32) { 1.0 } else { -1.0 })
+        for z_i_12 in 0i32..6i32 {
+            let z_wx: f32 = (z_roadX[z_i_12.to_u64()] + draw(mut rng, -0.02, 0.02, fused))
+            let z_wy: f32 = (0.39 + draw(mut rng, -0.01, 0.01, fused))
+            m.xf = z_X0
+            m.st = z_matRubber
+            mb_cyl(mut m, mut out, v(z_wx, z_wy, (z_sz - 0.255)), v(z_wx, z_wy, (z_sz + 0.255)), 0.3, 0.29, 12i32, true)
+            m.st = z_matChar
+            mb_cyl(mut m, mut out, v(z_wx, z_wy, (z_sz - 0.265)), v(z_wx, z_wy, (z_sz + 0.265)), 0.2, 0.2, 10i32, true)
+            m.st = z_matRust
+            mb_cyl(mut m, mut out, v(z_wx, z_wy, mad(z_out, 0.265, z_sz, fused)), v(z_wx, z_wy, mad(z_out, 0.325, z_sz, fused)), 0.095, 0.085, 8i32, true)
+            m.st = z_matChar
+            mb_cyl(mut m, mut out, v((z_wx - 0.1), (z_wy + 0.16), (z_sz * 0.76)), v(z_wx, z_wy, (z_sz * 0.98)), 0.055, 0.055, 6i32, true)
+        }
+        m.xf = z_X0
+        m.st = z_matChar
+        mb_cyl(mut m, mut out, v(2.72, 0.58, (z_sz - 0.25)), v(2.72, 0.58, (z_sz + 0.25)), 0.29, 0.3, 12i32, true)
+        for z_t in 0i32..10i32 {
+            let z_a_6: f32 = ((6.28318530717959f32 * z_t.to_f32()) / 10.0)
+            m.xf = compose(compose(z_X0, trans(v(mad(Geometry.cos(z_a_6), 0.33, 2.72, fused), mad(Geometry.sin(z_a_6), 0.33, 0.58, fused), z_sz)), fused), gen_rot_axis_dsTankWreck(v(0.0, 0.0, 1.0), z_a_6), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.07, 0.035, 0.25), 0i32)
+        }
+        m.xf = z_X0
+        m.st = z_matRust
+        mb_cyl(mut m, mut out, v(2.72, 0.58, mad(z_out, 0.25, z_sz, fused)), v(2.72, 0.58, mad(z_out, 0.31, z_sz, fused)), 0.1, 0.09, 8i32, true)
+        m.st = z_matChar
+        mb_cyl(mut m, mut out, v(2.72, 0.58, (z_sz * 0.75)), v(2.72, 0.58, (z_sz * 0.93)), 0.075, 0.075, 8i32, true)
+        mb_box(mut m, mut out, v(2.72, 0.58, (z_out * 1.055)), v(0.12, 0.12, 0.05), 0i32)
+        m.st = z_matChar
+        mb_cyl(mut m, mut out, v(-2.95, 0.5, (z_sz - 0.25)), v(-2.95, 0.5, (z_sz + 0.25)), 0.3, 0.3, 12i32, true)
+        m.st = z_matRust
+        mb_cyl(mut m, mut out, v(-2.95, 0.5, mad(z_out, 0.25, z_sz, fused)), v(-2.95, 0.5, mad(z_out, 0.31, z_sz, fused)), 0.095, 0.085, 8i32, true)
+        m.st = z_matChar
+        mb_cyl(mut m, mut out, v(-2.95, 0.5, (z_sz * 0.75)), v(-2.95, 0.5, (z_sz * 0.93)), 0.07, 0.07, 8i32, true)
+        mb_box(mut m, mut out, v(-2.95, 0.5, (z_out * 1.055)), v(0.11, 0.11, 0.05), 0i32)
+    }
+    let z_rx: [f32; 2] = [-1.8, 0.6]
+    let z_ry: [f32; 2] = [0.701, 0.746]
+    for z_i_13 in 0i32..2i32 {
+        m.xf = z_X0
+        m.st = z_matRubber
+        mb_cyl(mut m, mut out, v(z_rx[z_i_13.to_u64()], z_ry[z_i_13.to_u64()], 1.22), v(z_rx[z_i_13.to_u64()], z_ry[z_i_13.to_u64()], 1.49), 0.12, 0.12, 8i32, true)
+        m.st = z_matChar
+        mb_cyl(mut m, mut out, v(z_rx[z_i_13.to_u64()], z_ry[z_i_13.to_u64()], 1.0), v(z_rx[z_i_13.to_u64()], z_ry[z_i_13.to_u64()], 1.25), 0.05, 0.05, 6i32, true)
+    }
+    m.xf = z_X0
+    m.st = z_matTrack
+    f_dsTankWreck_linkSeg0(fused, mut m, mut out, z_X0, -2.45, 0.045, 2.35, 0.045, 1.35, 23i32)
+    f_dsTankWreck_linkSeg0(fused, mut m, mut out, z_X0, 2.35, 0.045, 2.656, 0.216, 1.35, 3i32)
+    f_dsTankWreck_linkArc1(fused, mut m, mut out, z_X0, 2.72, 0.58, 0.37, -1.745, 1.571, 1.35, 6i32)
+    f_dsTankWreck_linkSeg0(fused, mut m, mut out, z_X0, 2.72, 0.95, -2.95, 0.845, 1.35, 27i32)
+    f_dsTankWreck_linkArc1(fused, mut m, mut out, z_X0, -2.95, 0.5, 0.345, 1.571, 4.712, 1.35, 5i32)
+    f_dsTankWreck_linkSeg0(fused, mut m, mut out, z_X0, -2.95, 0.155, -2.45, 0.045, 1.35, 2i32)
+    let z_A: V3 = v(2.7, 0.26, -1.42)
+    let z_B: V3 = v(2.52, 0.05, -1.86)
+    let z_d: V3 = v((z_B.x - z_A.x), (z_B.y - z_A.y), (z_B.z - z_A.z))
+    let z_hl: f32 = Geometry.sqrt(mad(z_d.x, z_d.x, (z_d.z * z_d.z), fused))
+    let z_yaw: f32 = Extra.atan((-(z_d.z)), z_d.x)
+    let z_pitch: f32 = Extra.atan(z_d.y, z_hl)
+    m.st = z_matTrack
+    for z_i_14 in 0i32..3i32 {
+        let z_t_2: f32 = mad(0.3, z_i_14.to_f32(), 0.22, fused)
+        let z_p: V3 = v(mad(z_d.x, z_t_2, z_A.x, fused), mad(z_d.y, z_t_2, z_A.y, fused), mad(z_d.z, z_t_2, z_A.z, fused))
+        m.xf = compose(compose(compose(z_X0, trans(z_p), fused), gen_rot_axis_dsTankWreck(v(0.0, 1.0, 0.0), z_yaw), fused), gen_rot_axis_dsTankWreck(v(0.0, 0.0, 1.0), z_pitch), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.105, 0.045, 0.28), 0i32)
+    }
+    let z_path: [V3; 11] = [v(2.55, -1.85, 0.0), v(2.5, -2.25, 0.0), v(1.8, -2.35, 0.0), v(0.8, -2.25, 0.0), v(-0.2, -2.2, 0.0), v(-1.2, -2.25, 0.0), v(-2.1, -2.45, 0.0), v(-2.4, -2.6, 0.0), v(-3.2, -2.3, 0.0), v(-3.9, -1.6, 0.0), v(-4.2, -0.8, 0.0)]
+    let z_sl: [f32; 512] = [0.0; 512]
+    let _len_z_sl: u64 = 0u64
+    let z_total: f32 = 0.0
+    let z_i_15: u64 = 0u64
+    while ((z_i_15 + 1u64) < 11u64) {
+        let z_dx: f32 = (z_path[(z_i_15 + 1u64)].x - z_path[z_i_15].x)
+        let z_dz: f32 = (z_path[(z_i_15 + 1u64)].y - z_path[z_i_15].y)
+        let z_l: f32 = Geometry.sqrt(mad(z_dx, z_dx, (z_dz * z_dz), fused))
+        z_sl[_len_z_sl] = z_l
+        _len_z_sl = (_len_z_sl + 1u64)
+        z_total = (z_total + z_l)
+        z_i_15 = (z_i_15 + 1u64)
+    }
+    let z_n: i32 = (((z_total / 0.21) + 0.5)).to_i32()
+    if (z_n < 2i32) {
+        z_n = 2i32
+    }
+    let z_step: f32 = (z_total / z_n.to_f32())
+    let z_seg: i32 = 0i32
+    let z_segStart: f32 = 0.0
+    m.st = z_matTrack
+    for z_i_16 in 0i32..z_n {
+        let z_s_2: f32 = ((z_i_16.to_f32() + 0.5) * z_step)
+        while ((z_seg < (_len_z_sl.to_i32() - 1i32)) && (z_s_2 > (z_segStart + z_sl[z_seg.to_u64()]))) {
+            z_segStart = (z_segStart + z_sl[z_seg.to_u64()])
+            z_seg = (z_seg + 1i32)
+        }
+        let z_t_3: f32 = ((z_s_2 - z_segStart) / z_sl[z_seg.to_u64()])
+        let z_x0: f32 = z_path[z_seg.to_u64()].x
+        let z_z0: f32 = z_path[z_seg.to_u64()].y
+        let z_x1: f32 = z_path[((z_seg + 1i32)).to_u64()].x
+        let z_z1: f32 = z_path[((z_seg + 1i32)).to_u64()].y
+        let z_dx_2: f32 = (z_x1 - z_x0)
+        let z_dz_2: f32 = (z_z1 - z_z0)
+        let z_px_3: f32 = mad(z_dx_2, z_t_3, z_x0, fused)
+        let z_pz_2: f32 = mad(z_dz_2, z_t_3, z_z0, fused)
+        let z_yaw_2: f32 = (Extra.atan((-(z_dz_2)), z_dx_2) + draw(mut rng, -0.04, 0.04, fused))
+        m.xf = compose(compose(z_X0, trans(v((z_px_3 + draw(mut rng, -0.015, 0.015, fused)), 0.045, (z_pz_2 + draw(mut rng, -0.02, 0.02, fused)))), fused), gen_rot_axis_dsTankWreck(v(0.0, 1.0, 0.0), z_yaw_2), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.105, 0.045, 0.28), 0i32)
+    }
+    for z_i_17 in 0i32..4i32 {
+        let z_ox: f32 = draw(mut rng, -0.07, 0.07, fused)
+        let z_oz: f32 = draw(mut rng, -0.07, 0.07, fused)
+        m.xf = compose(compose(z_X0, trans(v((-4.08 + z_ox), 0.135, (-0.88 + z_oz))), fused), gen_rot_axis_dsTankWreck(v(0.0, 1.0, 0.0), draw(mut rng, 0.0, 6.28318530717959f32, fused)), fused)
+        m.st = (if ((z_i_17 % 2i32) != 0i32) { z_matTrack } else { z_matChar })
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.105, 0.045, 0.28), 0i32)
+    }
+    let z_tYaw: f32 = -0.25
+    let z_tTilt: f32 = 1.25
+    let z_tPitch: f32 = -0.24
+    let z_tp: V3 = v(-0.55, 0.996, 2.95)
+    let z_TM: Transform = compose(compose(compose(compose(z_X0, trans(z_tp), fused), gen_rot_axis_dsTankWreck(v(0.0, 1.0, 0.0), z_tYaw), fused), gen_rot_axis_dsTankWreck(v(1.0, 0.0, 0.0), z_tTilt), fused), gen_rot_axis_dsTankWreck(v(0.0, 1.0, 0.0), z_tPitch), fused)
+    m.xf = z_TM
+    m.st = z_matChar
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.3, 0.0), 1.07, 1.02, 16i32, true)
+    for z_i_18 in 0i32..8i32 {
+        let z_a_7: f32 = ((6.28318530717959f32 * (z_i_18.to_f32() + 0.2)) / 8.0)
+        m.xf = compose(compose(z_TM, trans(v((Geometry.cos(z_a_7) * 1.045), 0.16, ((-(Geometry.sin(z_a_7))) * 1.045))), fused), gen_rot_axis_dsTankWreck(v(0.0, 1.0, 0.0), z_a_7), fused)
+        m.st = (if ((z_i_18 % 2i32) != 0i32) { z_matRust } else { z_matRust2 })
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.012, 0.065, 0.13), 0i32)
+    }
+    m.xf = z_TM
+    m.st = z_matPaint
+    mb_ball(mut m, mut out, v(0.0, 0.42, 0.0), v(1.02, 0.46, 0.94), 12i32, 7i32)
+    m.st = z_matRust2
+    mb_box(mut m, mut out, v(0.05, 0.866, 0.2), v(0.16, 0.018, 0.1), 0i32)
+    m.st = z_matRust
+    mb_box(mut m, mut out, v(-0.35, 0.84, -0.25), v(0.12, 0.02, 0.12), 0i32)
+    for z_i_19 in 0i32..4i32 {
+        let z_a_8: f32 = mad(1.45, z_i_19.to_f32(), 0.85, fused)
+        let z_py_2: f32 = mad(((z_i_19 % 2i32)).to_f32(), 0.11, 0.44, fused)
+        let z_dy: f32 = (z_py_2 - 0.42)
+        let z_f: f32 = Geometry.sqrt((1.0 - ((z_dy * z_dy) / (0.46 * 0.46))))
+        if (z_f < 0.05) {
+            z_f = 0.05
+        }
+        let z_sx: f32 = ((1.02 * z_f) * 0.96)
+        let z_sz_2: f32 = ((0.94 * z_f) * 0.96)
+        m.xf = compose(compose(z_TM, trans(v((Geometry.cos(z_a_8) * z_sx), z_py_2, ((-(Geometry.sin(z_a_8))) * z_sz_2))), fused), gen_rot_axis_dsTankWreck(v(0.0, 1.0, 0.0), z_a_8), fused)
+        m.st = (if ((z_i_19 % 2i32) != 0i32) { z_matRust } else { z_matChar })
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.05, 0.07, 0.11), 0i32)
+    }
+    m.xf = z_TM
+    m.st = z_matChar
+    mb_roundBox(mut m, mut out, v(0.99, 0.4, 0.0), v(0.16, 0.25, 0.33), 0.05)
+    mb_cyl(mut m, mut out, v(1.05, 0.38, 0.0), v(1.95, 0.38, 0.0), 0.115, 0.098, 10i32, true)
+    m.st = z_matHeat
+    mb_cyl(mut m, mut out, v(1.95, 0.38, 0.0), v(4.35, 0.38, 0.0), 0.085, 0.078, 10i32, true)
+    m.st = z_matChar
+    mb_cyl(mut m, mut out, v(2.4, 0.38, 0.0), v(2.78, 0.38, 0.0), 0.13, 0.13, 10i32, true)
+    m.st = z_matRust
+    mb_cyl(mut m, mut out, v(3.05, 0.38, 0.0), v(3.1, 0.38, 0.0), 0.093, 0.093, 10i32, true)
+    mb_cyl(mut m, mut out, v(3.55, 0.38, 0.0), v(3.6, 0.38, 0.0), 0.09, 0.09, 10i32, true)
+    m.st = z_matChar
+    mb_cyl(mut m, mut out, v(4.28, 0.38, 0.0), v(4.36, 0.38, 0.0), 0.095, 0.112, 10i32, true)
+    mb_cyl(mut m, mut out, v(4.36, 0.38, 0.0), v(4.55, 0.38, 0.0), 0.115, 0.112, 10i32, true)
+    m.st = z_matSoot
+    mb_cyl(mut m, mut out, v(4.55, 0.38, 0.0), v(4.565, 0.38, 0.0), 0.06, 0.06, 8i32, true)
+    let z_cupX: f32 = -0.3
+    let z_cupZ: f32 = 0.15
+    m.xf = z_TM
+    m.st = z_matPaint2
+    mb_cyl(mut m, mut out, v(z_cupX, 0.74, z_cupZ), v(z_cupX, 1.02, z_cupZ), 0.3, 0.27, 12i32, true)
+    m.st = z_matSoot
+    mb_cyl(mut m, mut out, v(z_cupX, 1.015, z_cupZ), v(z_cupX, 1.045, z_cupZ), 0.23, 0.23, 12i32, true)
+    for z_i_20 in 0i32..3i32 {
+        let z_a_9: f32 = (((6.28318530717959f32 * z_i_20.to_f32()) / 3.0) + 0.4)
+        m.xf = compose(compose(z_TM, trans(v(mad(Geometry.cos(z_a_9), 0.285, z_cupX, fused), 0.94, mad((-(Geometry.sin(z_a_9))), 0.285, z_cupZ, fused))), fused), gen_rot_axis_dsTankWreck(v(0.0, 1.0, 0.0), z_a_9), fused)
+        m.st = z_matChar
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.025, 0.03, 0.06), 0i32)
+    }
+    m.xf = compose(compose(z_TM, trans(v(z_cupX, 1.045, (z_cupZ + 0.25))), fused), gen_rot_axis_dsTankWreck(v(1.0, 0.0, 0.0), 1.45), fused)
+    m.st = z_matPaint2
+    mb_cyl(mut m, mut out, v(0.0, -0.018, -0.25), v(0.0, 0.018, -0.25), 0.25, 0.25, 12i32, true)
+    m.xf = compose(z_TM, trans(v(z_cupX, 1.045, (z_cupZ + 0.25))), fused)
+    m.st = z_matChar
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.1, 0.035, 0.04), 0i32)
+    m.xf = z_TM
+    m.st = z_matSoot
+    mb_cyl(mut m, mut out, v(-0.12, 0.815, -0.22), v(-0.12, 0.875, -0.22), 0.21, 0.21, 12i32, true)
+    m.xf = compose(compose(z_TM, trans(v(-0.12, 0.875, -0.44)), fused), gen_rot_axis_dsTankWreck(v(1.0, 0.0, 0.0), -1.35), fused)
+    m.st = z_matPaint2
+    mb_cyl(mut m, mut out, v(0.0, -0.018, 0.22), v(0.0, 0.018, 0.22), 0.21, 0.21, 12i32, true)
+    m.xf = compose(z_TM, trans(v(-0.12, 0.875, -0.44)), fused)
+    m.st = z_matChar
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.1, 0.035, 0.04), 0i32)
+    m.xf = z_TM
+    for z_side in 0i32..2i32 {
+        let z_sgn: f32 = (if (z_side == 0i32) { 1.0 } else { -1.0 })
+        let z_bx_2: [f32; 3] = [0.45, 0.6, 0.72]
+        let z_bz: [f32; 3] = [0.78, 0.72, 0.63]
+        for z_i_21 in 0i32..3i32 {
+            m.st = (if ((z_i_21 % 2i32) != 0i32) { z_matChar } else { z_matRust })
+            mb_cyl(mut m, mut out, v(z_bx_2[z_i_21.to_u64()], 0.5, (z_sgn * z_bz[z_i_21.to_u64()])), v((z_bx_2[z_i_21.to_u64()] + 0.15), 0.62, (z_sgn * (z_bz[z_i_21.to_u64()] + 0.19))), 0.045, 0.05, 6i32, true)
+        }
+    }
+    m.xf = z_TM
+    m.st = z_matRust
+    let z_rail: [V3; 5] = [v(-0.72, 0.62, 0.5), v(-1.06, 0.62, 0.42), v(-1.16, 0.52, 0.0), v(-1.06, 0.62, -0.42), v(-0.72, 0.62, -0.5)]
+    mb_tube(mut m, mut out, z_rail, 0.025, 5i32)
+    m.xf = z_TM
+    m.st = z_matChar
+    mb_cyl(mut m, mut out, v(-0.55, 0.74, 0.35), v(-0.55, 0.92, 0.35), 0.055, 0.045, 8i32, true)
+    m.st = z_matRust
+    let z_wh: [V3; 3] = [v(-0.55, 0.92, 0.35), v(-0.6, 1.12, 0.4), v(-0.72, 1.22, 0.3)]
+    mb_tube(mut m, mut out, z_wh, 0.012, 5i32)
+    m.xf = z_X0
+    m.st = z_matRust
+    m.xf = compose(compose(z_X0, trans(v(1.2, 0.035, -2.95)), fused), gen_rot_axis_dsTankWreck(v(0.0, 1.0, 0.0), 0.4), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.5, 0.035, 0.26), 0i32)
+    m.xf = z_X0
+    m.st = z_matPaint2
+    mb_box(mut m, mut out, v(1.8, 0.03, -3.15), v(0.22, 0.03, 0.18), 0i32)
+    m.st = z_matPaint2
+    mb_cyl(mut m, mut out, v(2.35, 0.0, 2.15), v(2.35, 0.045, 2.15), 0.29, 0.27, 12i32, true)
+    m.st = z_matChar
+    mb_box(mut m, mut out, v(2.08, 0.03, 2.15), v(0.05, 0.03, 0.1), 0i32)
+    m.st = z_matRubber
+    mb_cyl(mut m, mut out, v(-4.05, 0.0, 0.35), v(-4.05, 0.52, 0.35), 0.3, 0.29, 12i32, true)
+    m.st = z_matChar
+    mb_cyl(mut m, mut out, v(-4.05, 0.5, 0.35), v(-4.05, 0.545, 0.35), 0.19, 0.17, 10i32, true)
+    m.st = z_matBare
+    mb_cyl(mut m, mut out, v(-4.05, 0.54, 0.35), v(-4.05, 0.585, 0.35), 0.09, 0.085, 8i32, true)
+    let z_dp: [V3; 5] = [v(3.55, 2.72, 0.0), v(1.95, -3.05, 0.0), v(-3.35, 2.35, 0.0), v(2.2, 3.6, 0.0), v(-1.2, -3.25, 0.0)]
+    let z_dh: [f32; 5] = [0.07, 0.05, 0.06, 0.045, 0.05]
+    for z_i_22 in 0i32..5i32 {
+        let z_yaw_3: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        m.xf = compose(compose(z_X0, trans(v(z_dp[z_i_22.to_u64()].x, z_dh[z_i_22.to_u64()], z_dp[z_i_22.to_u64()].y)), fused), gen_rot_axis_dsTankWreck(v(0.0, 1.0, 0.0), z_yaw_3), fused)
+        if (z_i_22 == 0i32) {
+            m.st = z_matRust
+        } else if (z_i_22 == 1i32) {
+            m.st = z_matChar
+        } else if (z_i_22 == 2i32) {
+            m.st = z_matRust2
+        } else if (z_i_22 == 3i32) {
+            m.st = z_matSoot
+        } else {
+            m.st = z_matPaint2
+        }
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(draw(mut rng, 0.1, 0.18, fused), z_dh[z_i_22.to_u64()], draw(mut rng, 0.08, 0.13, fused)), 0i32)
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsTankWreck")
+pub fn grid_placed_dsTankWreck(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsTankWreck(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

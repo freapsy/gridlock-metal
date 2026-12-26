@@ -1,0 +1,138 @@
+namespace gridlock
+
+// Same ordering as Joint in people.h. The host shares its parent table with
+// ragdolls and replays. Only the root has no parent.
+@derive(Copy) @repr(C) pub struct PedSkeleton { j: [DynamicsVec; 23] }
+
+priv fn blend_bone(u: DynamicsVec, v: DynamicsVec, t: f32, even: bool) -> DynamicsVec
+    needs { Math, SurveyAngle, FpsTrig } {
+    let a = contact_length(u)
+    let b = contact_length(v)
+    let la = maxf(a,0.00001)
+    let lb = maxf(b,0.00001)
+    let axis = DynamicsVec { x: 0.3, y: 0.9, z: 0.2 }
+    let direction = if even {
+        // Constant angular rate, including a half turn. The cross product
+        // selects the same fallback plane as the original replay path.
+        let e = dyn_mul(u,1.0/la)
+        let f = dyn_mul(v,1.0/lb)
+        let cosine = dyn_dot(e,f)
+        let angle = SurveyAngle.acos(clamp(cosine,-1.0,1.0))
+        let tangent = dyn_sub(f,dyn_mul(e,cosine))
+        if dyn_dot(tangent,tangent) < 0.000001 { tangent = contact_cross(e,axis) }
+        let turn = FpsTrig.pair(angle*t)
+        pose_axes(e,turn.c,contact_unit(tangent),turn.s)
+    } else {
+        pose_axes(u,(1.0-t)/la,v,t/lb)
+    }
+    if dyn_dot(direction,direction) < 0.0001 { direction = contact_cross(u,axis) }
+    dyn_mul(contact_unit(direction),time_mix(a,b,t))
+}
+
+priv fn blend_skeleton(mut result: PedSkeleton, a: PedSkeleton, b: PedSkeleton,
+                       parent: [u8], t: f32, even: bool) needs { Math, SurveyAngle, FpsTrig } {
+    assert parent.len() == 23
+    result.j[0] = pose_mix(a.j[0],b.j[0],t)
+    for i in 1u64..23u64 {
+        let p = parent[i].to_u64()
+        assert p < i
+        let u = dyn_sub(a.j[i],a.j[p])
+        let v = dyn_sub(b.j[i],b.j[p])
+        result.j[i] = dyn_add(result.j[p],blend_bone(u,v,t,even))
+    }
+}
+
+// Endpoints are returned directly by the host, without crossing the FFI.
+@export("grid_ped_blend")
+pub fn ped_blend(mut result: PedSkeleton, a: PedSkeleton, b: PedSkeleton,
+                 parent: [u8], t: f32, even: bool) needs { Math, SurveyAngle, FpsTrig } {
+    blend_skeleton(mut result,a,b,parent,t,even)
+}
+
+// Rotate all joints around a single vertical axis, matching qaxis and qrot.
+// Keep the original half-angle even when the heading wraps across +/- pi.
+priv fn move_skeleton(mut k: PedSkeleton, origin: DynamicsVec, target: DynamicsVec,
+                      yaw: f32) needs { FpsTrig } {
+    let turn = FpsTrig.pair(yaw*0.5)
+    let axis = DynamicsVec { x: 0.0, y: turn.s, z: 0.0 }
+    for i in 0u64..23u64 {
+        let local = dyn_sub(k.j[i],origin)
+        let tangent = dyn_mul(contact_cross(axis,local),2.0)
+        let rotated = dyn_add(pose_offset(local,tangent,turn.c),contact_cross(axis,tangent))
+        k.j[i] = dyn_add(target,rotated)
+    }
+}
+
+@export("grid_ped_moved")
+pub fn ped_moved(mut k: PedSkeleton, origin: DynamicsVec, target: DynamicsVec,
+                 yaw: f32) needs { FpsTrig } {
+    move_skeleton(mut k,origin,target,yaw)
+}
+
+// Same two-bone reach limit as ik2. It also adjusts the ankle if the leg
+// would be overstretched, leaving the raised sole and toe at ground level.
+priv fn footing_knee(mut k: PedSkeleton, h: u64, thigh: f32, shin: f32,
+                     pole: DynamicsVec) needs { Math } {
+    let hip = k.j[h]
+    let delta = dyn_sub(k.j[h+2],hip)
+    let span = contact_length(delta)
+    let reach = (thigh + shin)*0.999
+    if span > reach {
+        k.j[h+2] = pose_offset(hip,delta,reach/span)
+        delta = dyn_sub(k.j[h+2],hip)
+        span = reach
+    }
+    if span < 0.001 {
+        k.j[h+1] = pose_offset(hip,contact_unit(pole),thigh)
+        return
+    }
+    let axis = dyn_mul(delta,1.0/span)
+    let x = (-shin).fma(shin,span.fma(span,thigh*thigh))/(2.0*span)
+    let height = Math.sqrt(maxf(0.0,thigh.fma(thigh,-(x*x))))
+    let bend = contact_unit(contact_project(pole,axis))
+    k.j[h+1] = pose_offset(pose_offset(hip,axis,x),bend,height)
+}
+
+priv fn adjust_footing(mut k: PedSkeleton, front: DynamicsVec, left: f32, right: f32)
+    needs { Math } {
+    let drop = minf(left,right)
+    for i in 0u64..23u64 { k.j[i].y += drop }
+    for q in 0u64..2u64 {
+        let level = if q == 0 { left } else { right }
+        let rise = level-drop
+        if rise < 0.004 { continue }
+        let h = 11u64 + q*3
+        let thigh = contact_length(dyn_sub(k.j[h+1],k.j[h]))
+        let shin = contact_length(dyn_sub(k.j[h+2],k.j[h+1]))
+        let midpoint = dyn_mul(dyn_add(k.j[h],k.j[h+2]),0.5)
+        let pole = pose_offset(dyn_sub(k.j[h+1],midpoint),front,0.12)
+        k.j[h+2].y += rise
+        k.j[q+19].y += rise
+        k.j[q+17].y += rise
+        footing_knee(mut k,h,thigh,shin,pole)
+    }
+}
+
+@export("grid_ped_footing")
+pub fn ped_footing(mut k: PedSkeleton, front: DynamicsVec, left: f32, right: f32) needs { Math } {
+    adjust_footing(mut k,front,left,right)
+}
+
+test "opposite bones keep their length at the midpoint" {
+    provide { Math, SurveyAngle, FpsTrig } {
+        let a = DynamicsVec {x: 1.0, y: 0.0, z: 0.0}
+        let b = DynamicsVec {x: -0.5, y: 0.0, z: 0.0}
+        let direct = blend_bone(a,b,0.5,false)
+        let even = blend_bone(a,b,0.5,true)
+        assert direct.z > 0.0 && even.z > 0.0
+        assert dyn_abs(contact_length(direct)-0.75) < 0.000001
+        assert dyn_abs(contact_length(even)-0.75) < 0.000001
+    }
+}
+
+test "two coincident bones do not move their child" {
+    provide { Math, SurveyAngle, FpsTrig } {
+        let zero = DynamicsVec {x: 0.0, y: 0.0, z: 0.0}
+        assert contact_length(blend_bone(zero,zero,0.25,true)) == 0.0
+    }
+}

@@ -1,0 +1,29 @@
+namespace gridlock
+
+// Apple Clang arm64 -O1, static f32 values from the original PadPlay formulas.
+test "stick filter rounds y squared before the fused multiply-add" {
+    provide { Math } {
+        assert response(0.553957, 0.362, 1.7) == 0.683724344f32
+    }
+}
+test "a stick exactly at the rim threshold does not accelerate" {
+    let s = Sight { push: 0.0, snap: 0.0, yaw: 0.0, pitch: 0.0, mx: 0.0, my: 0.0 }
+    provide { Math } {
+        stick_look(mut s, 0.012438, 0.919915974, 0.016, false, false, false, false, 0.0, 0.0, 0.0)
+    }
+    assert s.push == 0.0
+}
+test "stick acceleration rounds after adding the previous push" {
+    let s = Sight { push: 0.000001, snap: 0.0, yaw: 0.0, pitch: 0.0, mx: 0.0, my: 0.0 }
+    provide { Math } {
+        stick_look(mut s, 1.0, 0.0, 0.016, false, false, false, false, 0.0, 0.0, 0.0)
+    }
+    assert s.push == 0.0416010022f32
+}
+test "horizontal stick speed rounds after adding the base speed" {
+    let s = Sight { push: 0.000012, snap: 0.0, yaw: 0.0, pitch: 0.0, mx: 0.0, my: 0.0 }
+    provide { Math } {
+        stick_look(mut s, 1.0, 0.0, 0.04, false, false, false, false, 0.0, 0.0, 0.0)
+    }
+    assert s.mx == 38.4602585f32
+}

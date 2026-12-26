@@ -1,0 +1,320 @@
+namespace mesh
+
+// Generated from stump_parts.h::dsBoltsLeft
+
+@derive(Copy)
+priv struct S_dsBoltsLeft_PlateSpec {
+    f_cx: f32,
+    f_cz: f32,
+    f_yaw: f32,
+    f_tx: f32,
+    f_tz: f32,
+    f_altMetal: bool,
+    f_front: bool
+}
+
+priv fn gen_rot_x_dsBoltsLeft(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn gen_lerpf_dsBoltsLeft(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn gen_tube_count_dsBoltsLeft(mut m: Builder, mut out: [Command], pts: [V3], count: u64, r: f32, seg: i32) {
+    if count == 0 { return }
+    for i in 1u64..count {
+        mb_cyl(mut m, mut out, pts[i-1u64], pts[i], r, r, seg, false)
+    }
+    for i in 0u64..count {
+        mb_ball(mut m, mut out, pts[i], v(r,r,r), seg, 4)
+    }
+}
+
+priv fn f_dsBoltsLeft_oQuad0(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3, z_want: V3) needs { Geometry, Extra } {
+    if (dot(cross(sub(z_b, z_a), sub(z_c, z_a)), z_want) >= 0.0) {
+        mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    } else {
+        mb_quad(mut m, mut out, z_d, z_c, z_b, z_a)
+    }
+}
+
+priv fn f_dsBoltsLeft_dsQuad1(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    mb_quad(mut m, mut out, z_d, z_c, z_b, z_a)
+}
+
+priv fn f_dsBoltsLeft_chamferPlate2(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_hx: f32, z_hz: f32, z_y0: f32, z_y1: f32, z_ch: f32, z_bev: f32) needs { Geometry, Extra } {
+    let z_ix: f32 = (z_hx - z_ch)
+    let z_iz: f32 = (z_hz - z_ch)
+    let z_bx: f32 = (z_hx - z_bev)
+    let z_bz: f32 = (z_hz - z_bev)
+    let z_bix: f32 = mad((-(z_ch)), 0.85, z_bx, fused)
+    let z_biz: f32 = mad((-(z_ch)), 0.85, z_bz, fused)
+    let z_o: [V3; 8] = [v(z_ix, 0.0, (-(z_hz))), v(z_hx, 0.0, (-(z_iz))), v(z_hx, 0.0, z_iz), v(z_ix, 0.0, z_hz), v((-(z_ix)), 0.0, z_hz), v((-(z_hx)), 0.0, z_iz), v((-(z_hx)), 0.0, (-(z_iz))), v((-(z_ix)), 0.0, (-(z_hz)))]
+    let z_in: [V3; 8] = [v(z_bix, 0.0, (-(z_bz))), v(z_bx, 0.0, (-(z_biz))), v(z_bx, 0.0, z_biz), v(z_bix, 0.0, z_bz), v((-(z_bix)), 0.0, z_bz), v((-(z_bx)), 0.0, z_biz), v((-(z_bx)), 0.0, (-(z_biz))), v((-(z_bix)), 0.0, (-(z_bz)))]
+    let z_t: [V3; 8] = [zero(); 8]
+    let z_md: [V3; 8] = [zero(); 8]
+    let z_bt: [V3; 8] = [zero(); 8]
+    for z_k in 0i32..8i32 {
+        let z_jy: f32 = draw(mut rng, -0.0005, 0.0005, fused)
+        let z_jx: f32 = draw(mut rng, -0.0008, 0.0008, fused)
+        let z_jz: f32 = draw(mut rng, -0.0008, 0.0008, fused)
+        z_t[z_k.to_u64()] = v((z_in[z_k.to_u64()].x + z_jx), (z_y1 + z_jy), (z_in[z_k.to_u64()].z + z_jz))
+        z_md[z_k.to_u64()] = v((z_o[z_k.to_u64()].x + z_jx), ((z_y1 - z_bev) + z_jy), (z_o[z_k.to_u64()].z + z_jz))
+        z_bt[z_k.to_u64()] = v((z_o[z_k.to_u64()].x + z_jx), z_y0, (z_o[z_k.to_u64()].z + z_jz))
+    }
+    let z_up: V3 = v(0.0, 1.0, 0.0)
+    f_dsBoltsLeft_oQuad0(fused, mut m, mut out, z_t[0u64], z_t[1u64], z_t[2u64], z_t[3u64], z_up)
+    f_dsBoltsLeft_oQuad0(fused, mut m, mut out, z_t[0u64], z_t[3u64], z_t[4u64], z_t[5u64], z_up)
+    f_dsBoltsLeft_oQuad0(fused, mut m, mut out, z_t[0u64], z_t[5u64], z_t[6u64], z_t[7u64], z_up)
+    for z_k_2 in 0i32..8i32 {
+        let z_nk: i32 = ((z_k_2 + 1i32) & 7i32)
+        let z_edgeOut: V3 = norm(v(((z_o[z_k_2.to_u64()].x + z_o[z_nk.to_u64()].x) * 0.5), 0.0, ((z_o[z_k_2.to_u64()].z + z_o[z_nk.to_u64()].z) * 0.5)))
+        f_dsBoltsLeft_oQuad0(fused, mut m, mut out, z_md[z_k_2.to_u64()], z_md[z_nk.to_u64()], z_t[z_nk.to_u64()], z_t[z_k_2.to_u64()], norm(add(z_edgeOut, z_up)))
+        f_dsBoltsLeft_oQuad0(fused, mut m, mut out, z_bt[z_k_2.to_u64()], z_bt[z_nk.to_u64()], z_md[z_nk.to_u64()], z_md[z_k_2.to_u64()], z_edgeOut)
+    }
+}
+
+priv fn f_dsBoltsLeft_tornTab3(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_stTabIn: Finish, z_stShear: Finish, z_base: V3, z_dirXZ: V3, z_wBase: f32, z_hMax: f32, z_bend: f32, z_jagBias: f32, z_stOut: Finish) needs { Geometry, Extra } {
+    let z_dir: V3 = norm(v(z_dirXZ.x, 0.0, z_dirXZ.z))
+    let z_side: V3 = v((-(z_dir.z)), 0.0, z_dir.x)
+    let z_segs: i32 = 3i32
+    let z_th: f32 = 0.0016
+    let z_fL: [V3; 4] = [zero(); 4]
+    let z_fR: [V3; 4] = [zero(); 4]
+    let z_bL: [V3; 4] = [zero(); 4]
+    let z_bR: [V3; 4] = [zero(); 4]
+    let z_nrm: [V3; 4] = [zero(); 4]
+    let z_tangTop: V3 = v(0.0, 1.0, 0.0)
+    for z_k in 0i32..4i32 {
+        let z_u: f32 = (z_k.to_f32() / ((3i32)).to_f32())
+        let z_curve: f32 = (z_u * z_u)
+        let z_lean: f32 = (z_bend * z_curve)
+        let z_y: f32 = mad(z_hMax, mad((-((0.14 * z_curve))), z_curve, z_u, fused), (z_base.y - 0.002), fused)
+        let z_c: V3 = add(v(z_base.x, z_y, z_base.z), scale(z_dir, z_lean))
+        let z_tang: V3 = norm(v((z_dir.x * ((2.0 * z_bend) * z_u)), (z_hMax * mad((-((0.5 * z_u))), z_u, 1.0, fused)), (z_dir.z * ((2.0 * z_bend) * z_u))))
+        if (z_k == (3i32)) {
+            z_tangTop = z_tang
+        }
+        let z_n: V3 = norm(cross(z_tang, z_side))
+        z_nrm[z_k.to_u64()] = z_n
+        let z_taper: f32 = gen_lerpf_dsBoltsLeft(1.0, (0.42 + draw(mut rng, -0.1, 0.12, fused)), z_u)
+        let z_wL: f32 = mad((z_wBase * 0.5), z_taper, ((z_jagBias * z_u) * 0.005), fused)
+        let z_wR: f32 = mad((z_wBase * 0.5), z_taper, (-(((z_jagBias * z_u) * 0.004))), fused)
+        let z_jyL: f32 = (if (z_k == (3i32)) { draw(mut rng, -0.004, 0.003, fused) } else { 0.0 })
+        let z_jyR: f32 = (if (z_k == (3i32)) { draw(mut rng, -0.004, 0.004, fused) } else { 0.0 })
+        let z_pL: V3 = add(sub(z_c, scale(z_side, z_wL)), v(0.0, z_jyL, 0.0))
+        let z_pR: V3 = add(add(z_c, scale(z_side, z_wR)), v(0.0, z_jyR, 0.0))
+        z_fL[z_k.to_u64()] = add(z_pL, scale(z_n, (z_th * 0.5)))
+        z_fR[z_k.to_u64()] = add(z_pR, scale(z_n, (z_th * 0.5)))
+        z_bL[z_k.to_u64()] = sub(z_pL, scale(z_n, (z_th * 0.5)))
+        z_bR[z_k.to_u64()] = sub(z_pR, scale(z_n, (z_th * 0.5)))
+    }
+    let _hi_1: i32 = (3i32)
+    for z_k_2 in 0i32.._hi_1 {
+        let z_nMid: V3 = norm(add(z_nrm[z_k_2.to_u64()], z_nrm[((z_k_2 + 1i32)).to_u64()]))
+        m.st = z_stOut
+        f_dsBoltsLeft_oQuad0(fused, mut m, mut out, z_fL[z_k_2.to_u64()], z_fR[z_k_2.to_u64()], z_fR[((z_k_2 + 1i32)).to_u64()], z_fL[((z_k_2 + 1i32)).to_u64()], z_nMid)
+        m.st = z_stTabIn
+        f_dsBoltsLeft_oQuad0(fused, mut m, mut out, z_bL[z_k_2.to_u64()], z_bR[z_k_2.to_u64()], z_bR[((z_k_2 + 1i32)).to_u64()], z_bL[((z_k_2 + 1i32)).to_u64()], scale(z_nMid, -1.0))
+    }
+    m.st = z_stShear
+    f_dsBoltsLeft_oQuad0(fused, mut m, mut out, z_fL[((3i32)).to_u64()], z_fR[((3i32)).to_u64()], z_bR[((3i32)).to_u64()], z_bL[((3i32)).to_u64()], z_tangTop)
+}
+
+priv fn f_dsBoltsLeft_boltAssy4(fused: bool, mut m: Builder, mut out: [Command], z_stWash: Finish, z_stNut: Finish, z_stBoltB: Finish, z_stBoltA: Finish, z_stRustD: Finish, mut rng: gridlock.Rng, z_stShear: Finish, z_pos: V3, z_leanXZ: V3, z_height: f32, z_bendAmt: f32, z_shaftR: f32, z_hero: bool, z_rusty: bool, z_nRings: i32) needs { Geometry, Extra } {
+    let z_lean: V3 = norm(v(z_leanXZ.x, 0.0, z_leanXZ.z))
+    let z_washR: f32 = (z_shaftR * 2.05)
+    let z_nutR: f32 = (z_shaftR * 1.56)
+    let z_nutH: f32 = (z_shaftR * 1.42)
+    m.st = z_stWash
+    mb_cyl(mut m, mut out, v(z_pos.x, (z_pos.y - 0.0008), z_pos.z), v(z_pos.x, (z_pos.y + 0.0024), z_pos.z), z_washR, (z_washR * 0.96), 7i32, true)
+    let z_nutTilt: V3 = scale(z_lean, (z_nutH * 0.14))
+    m.st = z_stNut
+    mb_cyl(mut m, mut out, v(z_pos.x, (z_pos.y + 0.002), z_pos.z), v((z_pos.x + z_nutTilt.x), ((z_pos.y + 0.002) + z_nutH), (z_pos.z + z_nutTilt.z)), z_nutR, z_nutR, 6i32, true)
+    let z_pts: [V3; 512] = [zero(); 512]
+    let _len_z_pts: u64 = 0u64
+    let z_nPts: i32 = (if z_hero { 5i32 } else { 4i32 })
+    for z_k in 0i32..z_nPts {
+        let z_u: f32 = (z_k.to_f32() / ((z_nPts - 1i32)).to_f32())
+        let z_y0: f32 = (z_pos.y - 0.005)
+        let z_bend: f32 = 0.0
+        let z_yy: f32 = mad((z_height + 0.005), z_u, z_y0, fused)
+        if (z_u > 0.25) {
+            let z_bu: f32 = ((z_u - 0.25) / 0.75)
+            z_bend = ((z_bendAmt * z_bu) * z_bu)
+            z_yy = mad((-(((z_bendAmt * 0.16) * z_bu))), z_bu, z_yy, fused)
+        }
+        if (z_yy > 0.059) {
+            z_yy = 0.059
+        }
+        z_pts[_len_z_pts] = v(mad(z_lean.x, z_bend, z_pos.x, fused), z_yy, mad(z_lean.z, z_bend, z_pos.z, fused))
+        _len_z_pts = (_len_z_pts + 1u64)
+    }
+    m.st = (if z_rusty { z_stBoltB } else { z_stBoltA })
+    gen_tube_count_dsBoltsLeft(mut m, mut out, z_pts, _len_z_pts, z_shaftR, (if z_hero { 7i32 } else { 6i32 }))
+    for z_k_2 in 0i32..z_nRings {
+        let z_f: f32 = mad(z_k_2.to_f32(), 0.14, 0.42, fused)
+        let z_i0: i32 = (smaller(((z_nPts - 2i32)).to_f32(), larger(0.0, (z_f * ((z_nPts - 1i32)).to_f32())))).to_i32()
+        let z_ft: f32 = mad(z_f, ((z_nPts - 1i32)).to_f32(), (-(z_i0.to_f32())), fused)
+        let z_pC: V3 = blend(z_pts[z_i0.to_u64()], z_pts[((z_i0 + 1i32)).to_u64()], z_ft)
+        let z_tg: V3 = norm(sub(z_pts[((z_i0 + 1i32)).to_u64()], z_pts[z_i0.to_u64()]))
+        m.st = (if z_rusty { z_stRustD } else { z_stNut })
+        mb_cyl(mut m, mut out, sub(z_pC, scale(z_tg, 0.001)), add(z_pC, scale(z_tg, 0.001)), (z_shaftR * 1.14), (z_shaftR * 1.14), 6i32, false)
+    }
+    let z_pEnd: V3 = z_pts[(_len_z_pts - 1u64)]
+    let z_tgEnd: V3 = norm(sub(z_pEnd, z_pts[((z_nPts - 2i32)).to_u64()]))
+    let z_shearTilt: V3 = norm(add(z_tgEnd, v(draw(mut rng, -0.22, 0.22, fused), 0.0, draw(mut rng, -0.22, 0.22, fused))))
+    m.st = z_stShear
+    mb_cyl(mut m, mut out, sub(z_pEnd, scale(z_shearTilt, 0.0007)), add(z_pEnd, scale(z_shearTilt, 0.0017)), (z_shaftR * 1.01), (z_shaftR * 0.9), 6i32, true)
+}
+
+priv fn f_dsBoltsLeft_tornSkirt5(fused: bool, mut m: Builder, mut out: [Command], z_stTabIn: Finish, z_stShear: Finish, z_a: V3, z_b: V3, z_hA: f32, z_hB: f32, z_nOut: V3, z_stOut: Finish) needs { Geometry, Extra } {
+    let z_n: V3 = norm(z_nOut)
+    let z_th: f32 = 0.0016
+    let z_p0: V3 = z_a
+    let z_p1: V3 = add(blend(z_a, z_b, 0.52), scale(z_n, 0.005))
+    let z_p2: V3 = add(z_b, scale(z_n, 0.009))
+    let z_q0: V3 = add(v(z_p0.x, z_hA, z_p0.z), scale(z_n, 0.003))
+    let z_q1: V3 = add(v(z_p1.x, mad((z_hA + z_hB), 0.5, 0.004, fused), z_p1.z), scale(z_n, 0.008))
+    let z_q2: V3 = add(v(z_p2.x, z_hB, z_p2.z), scale(z_n, 0.013))
+    m.st = z_stOut
+    f_dsBoltsLeft_oQuad0(fused, mut m, mut out, add(z_p0, scale(z_n, (z_th * 0.5))), add(z_p1, scale(z_n, (z_th * 0.5))), add(z_q1, scale(z_n, (z_th * 0.5))), add(z_q0, scale(z_n, (z_th * 0.5))), z_n)
+    f_dsBoltsLeft_oQuad0(fused, mut m, mut out, add(z_p1, scale(z_n, (z_th * 0.5))), add(z_p2, scale(z_n, (z_th * 0.5))), add(z_q2, scale(z_n, (z_th * 0.5))), add(z_q1, scale(z_n, (z_th * 0.5))), z_n)
+    m.st = z_stTabIn
+    f_dsBoltsLeft_oQuad0(fused, mut m, mut out, sub(z_p0, scale(z_n, (z_th * 0.5))), sub(z_p1, scale(z_n, (z_th * 0.5))), sub(z_q1, scale(z_n, (z_th * 0.5))), sub(z_q0, scale(z_n, (z_th * 0.5))), scale(z_n, -1.0))
+    f_dsBoltsLeft_oQuad0(fused, mut m, mut out, sub(z_p1, scale(z_n, (z_th * 0.5))), sub(z_p2, scale(z_n, (z_th * 0.5))), sub(z_q2, scale(z_n, (z_th * 0.5))), sub(z_q1, scale(z_n, (z_th * 0.5))), scale(z_n, -1.0))
+    m.st = z_stShear
+    f_dsBoltsLeft_oQuad0(fused, mut m, mut out, add(z_q0, scale(z_n, (z_th * 0.5))), add(z_q1, scale(z_n, (z_th * 0.5))), sub(z_q1, scale(z_n, (z_th * 0.5))), sub(z_q0, scale(z_n, (z_th * 0.5))), v(0.0, 1.0, 0.0))
+    f_dsBoltsLeft_oQuad0(fused, mut m, mut out, add(z_q1, scale(z_n, (z_th * 0.5))), add(z_q2, scale(z_n, (z_th * 0.5))), sub(z_q2, scale(z_n, (z_th * 0.5))), sub(z_q1, scale(z_n, (z_th * 0.5))), v(0.0, 1.0, 0.0))
+}
+
+priv fn f_dsBoltsLeft_dirtStrip6(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_outN: V3, z_rTube: f32, z_yBase: f32, z_st: Finish) needs { Geometry, Extra } {
+    let z_pts: [V3; 5] = [zero(); 5]
+    let _len_z_pts: u64 = 0u64
+    for z_k in 0i32..5i32 {
+        let z_u: f32 = (z_k.to_f32() / 4.0)
+        let z_p: V3 = blend(z_a, z_b, z_u)
+        let z_wob: f32 = mad(Geometry.sin((z_u * 3.14159265358979f32)), draw(mut rng, -0.003, 0.006, fused), draw(mut rng, -0.003, 0.003, fused), fused)
+        z_p = add(z_p, scale(z_outN, z_wob))
+        z_p.y = (z_yBase + draw(mut rng, -0.0012, 0.0018, fused))
+        z_pts[_len_z_pts] = z_p
+        _len_z_pts = (_len_z_pts + 1u64)
+    }
+    m.st = z_st
+    mb_tube(mut m, mut out, z_pts, z_rTube, 6i32)
+}
+
+priv fn model_dsBoltsLeft(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(7391u32)
+    let z_stMortar: Finish = finish(0x5B5750u32, 14i32, 0.92, 0.0, 0.0)
+    let z_stMortarD: Finish = finish(0x47423Cu32, 14i32, 0.95, 0.0, 0.0)
+    let z_stPlateA: Finish = finish(0x4C4742u32, 7i32, 0.72, 0.0, 0.62)
+    let z_stPlateB: Finish = finish(0x564B41u32, 7i32, 0.78, 0.0, 0.48)
+    let z_stRustD: Finish = finish(0x53311Eu32, 7i32, 0.88, 0.0, 0.25)
+    let z_stRustW: Finish = finish(0x6D4126u32, 7i32, 0.85, 0.0, 0.2)
+    let z_stWeld: Finish = finish(0x352D28u32, 7i32, 0.84, 0.0, 0.42)
+    let z_stPaintA: Finish = finish(0x3F515Eu32, 17i32, 0.65, 0.0, 0.24)
+    let z_stPaintB: Finish = finish(0x495762u32, 17i32, 0.71, 0.0, 0.18)
+    let z_stTabIn: Finish = finish(0x553927u32, 7i32, 0.83, 0.0, 0.34)
+    let z_stShear: Finish = finish(0x8C8780u32, 7i32, 0.47, 0.0, 0.86)
+    let z_stBoltA: Finish = finish(0x58534Du32, 7i32, 0.56, 0.0, 0.8)
+    let z_stBoltB: Finish = finish(0x5C3C26u32, 7i32, 0.81, 0.0, 0.4)
+    let z_stWash: Finish = finish(0x645C52u32, 7i32, 0.65, 0.0, 0.68)
+    let z_stNut: Finish = finish(0x4B3627u32, 7i32, 0.77, 0.0, 0.46)
+    let z_stDirtD: Finish = finish(0x3D342Bu32, 26i32, 0.95, 0.0, 0.0)
+    let z_stDirtL: Finish = finish(0x574C3Fu32, 14i32, 0.93, 0.0, 0.0)
+    let z_stMoss: Finish = finish(0x454A34u32, 26i32, 0.96, 0.0, 0.0)
+    let z_stSpallA: Finish = finish(0x6C6861u32, 14i32, 0.9, 0.0, 0.0)
+    let z_stSpallB: Finish = finish(0x4E4A44u32, 14i32, 0.92, 0.0, 0.0)
+    let z_P: [S_dsBoltsLeft_PlateSpec; 4] = [S_dsBoltsLeft_PlateSpec { f_cx: -0.145, f_cz: -0.118, f_yaw: 0.045, f_tx: 0.022, f_tz: -0.028, f_altMetal: false, f_front: false }, S_dsBoltsLeft_PlateSpec { f_cx: -0.14, f_cz: 0.118, f_yaw: -0.05, f_tx: -0.026, f_tz: -0.024, f_altMetal: true, f_front: false }, S_dsBoltsLeft_PlateSpec { f_cx: 0.142, f_cz: -0.116, f_yaw: -0.04, f_tx: 0.028, f_tz: 0.036, f_altMetal: true, f_front: true }, S_dsBoltsLeft_PlateSpec { f_cx: 0.147, f_cz: 0.12, f_yaw: 0.052, f_tx: -0.024, f_tz: 0.038, f_altMetal: false, f_front: true }]
+    for z_i in 0i32..4i32 {
+        let z_ps: S_dsBoltsLeft_PlateSpec = z_P[z_i.to_u64()]
+        let z_hx: f32 = 0.048
+        let z_hz: f32 = 0.046
+        m.xf = compose(compose(z_X0, trans(v(z_ps.f_cx, 0.0005, z_ps.f_cz)), fused), rot_y(z_ps.f_yaw), fused)
+        m.st = (if ((z_i & 1i32) != 0i32) { z_stMortarD } else { z_stMortar })
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((z_hx + 0.007), 0.0045, (z_hz + 0.007)), 0i32)
+        if z_ps.f_front {
+            m.st = z_stMortarD
+            mb_box(mut m, mut out, v(-0.036, 0.0002, (if (z_i == 2i32) { -0.038 } else { 0.038 })), v(0.017, 0.0038, 0.012), 0i32)
+        }
+        m.xf = compose(compose(compose(compose(z_X0, trans(v(z_ps.f_cx, 0.0055, z_ps.f_cz)), fused), rot_y(z_ps.f_yaw), fused), rot_z(z_ps.f_tz), fused), gen_rot_x_dsBoltsLeft(z_ps.f_tx), fused)
+        m.st = (if z_ps.f_altMetal { z_stPlateB } else { z_stPlateA })
+        f_dsBoltsLeft_chamferPlate2(fused, mut rng, mut m, mut out, z_hx, z_hz, -0.004, 0.004, 0.011, 0.002)
+        m.st = (if ((z_i == 0i32) || (z_i == 3i32)) { z_stRustD } else { z_stRustW })
+        mb_box(mut m, mut out, v(0.0, 0.0044, 0.0), v(0.024, 0.0014, 0.022), 0i32)
+        m.st = z_stWeld
+        mb_box(mut m, mut out, v((if z_ps.f_front { -0.016 } else { 0.018 }), 0.0048, (if ((z_i & 1i32) != 0i32) { 0.012 } else { -0.012 })), v(0.011, 0.0022, 0.0038), 0i32)
+        if ((z_i == 0i32) || (z_i == 3i32)) {
+            mb_box(mut m, mut out, v(0.004, 0.0047, (if (z_i == 0i32) { -0.018 } else { 0.018 })), v(0.004, 0.002, 0.01), 0i32)
+        }
+        if (z_i == 0i32) {
+            f_dsBoltsLeft_tornTab3(fused, mut rng, mut m, mut out, z_stTabIn, z_stShear, v(-0.018, 0.004, -0.008), v(0.94, 0.0, 0.34), 0.028, 0.046, 0.026, -0.4, z_stPaintA)
+            f_dsBoltsLeft_tornTab3(fused, mut rng, mut m, mut out, z_stTabIn, z_stShear, v(0.006, 0.004, -0.024), v(0.82, 0.0, -0.57), 0.022, 0.032, 0.017, 0.5, z_stPaintB)
+            f_dsBoltsLeft_tornTab3(fused, mut rng, mut m, mut out, z_stTabIn, z_stShear, v(0.022, 0.004, 0.006), v(0.98, 0.0, 0.2), 0.019, 0.026, 0.016, -0.2, z_stRustW)
+            f_dsBoltsLeft_boltAssy4(fused, mut m, mut out, z_stWash, z_stNut, z_stBoltB, z_stBoltA, z_stRustD, mut rng, z_stShear, v(-0.022, 0.004, 0.021), v(0.96, 0.0, 0.28), 0.055, 0.031, 0.0056, true, false, 2i32)
+            f_dsBoltsLeft_boltAssy4(fused, mut m, mut out, z_stWash, z_stNut, z_stBoltB, z_stBoltA, z_stRustD, mut rng, z_stShear, v(0.021, 0.004, -0.021), v(0.92, 0.0, 0.39), 0.029, 0.013, 0.005, false, true, 0i32)
+        } else if (z_i == 1i32) {
+            f_dsBoltsLeft_tornTab3(fused, mut rng, mut m, mut out, z_stTabIn, z_stShear, v(-0.016, 0.004, 0.01), v(0.95, 0.0, -0.31), 0.027, 0.042, 0.024, 0.4, z_stPaintB)
+            f_dsBoltsLeft_tornTab3(fused, mut rng, mut m, mut out, z_stTabIn, z_stShear, v(0.016, 0.004, 0.02), v(0.88, 0.0, 0.47), 0.021, 0.028, 0.015, -0.3, z_stPaintA)
+            f_dsBoltsLeft_boltAssy4(fused, mut m, mut out, z_stWash, z_stNut, z_stBoltB, z_stBoltA, z_stRustD, mut rng, z_stShear, v(-0.02, 0.004, -0.022), v(0.97, 0.0, 0.24), 0.049, 0.028, 0.0055, true, true, 1i32)
+            f_dsBoltsLeft_boltAssy4(fused, mut m, mut out, z_stWash, z_stNut, z_stBoltB, z_stBoltA, z_stRustD, mut rng, z_stShear, v(0.022, 0.004, 0.02), v(0.94, 0.0, -0.34), 0.033, 0.015, 0.005, false, false, 0i32)
+        } else if (z_i == 2i32) {
+            f_dsBoltsLeft_tornTab3(fused, mut rng, mut m, mut out, z_stTabIn, z_stShear, v(-0.012, 0.004, -0.014), v(0.96, 0.0, 0.28), 0.026, 0.036, 0.022, 0.3, z_stPaintA)
+            f_dsBoltsLeft_tornTab3(fused, mut rng, mut m, mut out, z_stTabIn, z_stShear, v(0.018, 0.004, 0.008), v(0.98, 0.0, -0.2), 0.02, 0.025, 0.014, -0.5, z_stRustD)
+            f_dsBoltsLeft_boltAssy4(fused, mut m, mut out, z_stWash, z_stNut, z_stBoltB, z_stBoltA, z_stRustD, mut rng, z_stShear, v(0.014, 0.004, -0.021), v(0.95, 0.0, 0.31), 0.052, 0.027, 0.0055, true, false, 1i32)
+            f_dsBoltsLeft_boltAssy4(fused, mut m, mut out, z_stWash, z_stNut, z_stBoltB, z_stBoltA, z_stRustD, mut rng, z_stShear, v(-0.021, 0.004, 0.02), v(0.98, 0.0, 0.2), 0.026, 0.011, 0.0049, false, true, 0i32)
+        } else {
+            f_dsBoltsLeft_tornTab3(fused, mut rng, mut m, mut out, z_stTabIn, z_stShear, v(-0.015, 0.004, 0.012), v(0.94, 0.0, -0.34), 0.028, 0.044, 0.025, -0.4, z_stPaintB)
+            f_dsBoltsLeft_tornTab3(fused, mut rng, mut m, mut out, z_stTabIn, z_stShear, v(0.018, 0.004, -0.008), v(0.97, 0.0, 0.24), 0.021, 0.029, 0.016, 0.3, z_stPaintA)
+            f_dsBoltsLeft_boltAssy4(fused, mut m, mut out, z_stWash, z_stNut, z_stBoltB, z_stBoltA, z_stRustD, mut rng, z_stShear, v(0.015, 0.004, 0.019), v(0.96, 0.0, 0.28), 0.054, 0.029, 0.0056, true, true, 2i32)
+            f_dsBoltsLeft_boltAssy4(fused, mut m, mut out, z_stWash, z_stNut, z_stBoltB, z_stBoltA, z_stRustD, mut rng, z_stShear, v(-0.021, 0.004, -0.021), v(0.93, 0.0, 0.37), 0.031, 0.014, 0.005, false, false, 0i32)
+        }
+    }
+    m.xf = z_X0
+    f_dsBoltsLeft_tornSkirt5(fused, mut m, mut out, z_stTabIn, z_stShear, v(-0.175, -0.001, -0.078), v(-0.172, -0.001, -0.008), 0.019, 0.01, v(-1.0, 0.0, 0.0), z_stPaintA)
+    f_dsBoltsLeft_tornSkirt5(fused, mut m, mut out, z_stTabIn, z_stShear, v(-0.104, -0.001, -0.154), v(-0.028, -0.001, -0.152), 0.015, 0.009, v(0.0, 0.0, -1.0), z_stRustD)
+    f_dsBoltsLeft_dirtStrip6(fused, mut rng, mut m, mut out, v(-0.194, 0.0, -0.165), v(-0.19, 0.0, 0.166), v(-1.0, 0.0, 0.0), 0.016, -0.0065, z_stDirtD)
+    f_dsBoltsLeft_dirtStrip6(fused, mut rng, mut m, mut out, v(0.194, 0.0, -0.164), v(0.197, 0.0, 0.166), v(1.0, 0.0, 0.0), 0.015, -0.0072, z_stDirtL)
+    f_dsBoltsLeft_dirtStrip6(fused, mut rng, mut m, mut out, v(-0.191, 0.0, -0.168), v(0.193, 0.0, -0.166), v(0.0, 0.0, -1.0), 0.015, -0.0068, z_stDirtD)
+    f_dsBoltsLeft_dirtStrip6(fused, mut rng, mut m, mut out, v(-0.188, 0.0, 0.168), v(0.195, 0.0, 0.169), v(0.0, 0.0, 1.0), 0.015, -0.007, z_stDirtL)
+    let z_mossPts: [V3; 4] = [v(-0.186, -0.0052, -0.132), v(-0.189, -0.0046, -0.088), v(-0.187, -0.005, -0.044), v(-0.184, -0.006, -0.004)]
+    m.st = z_stMoss
+    mb_tube(mut m, mut out, z_mossPts, 0.011, 6i32)
+    let z_spalls: [V3; 6] = [v(0.084, 0.0018, -0.126), v(0.072, 0.0014, 0.132), v(-0.068, 0.0015, 0.14), v(-0.076, 0.0018, -0.118), v(0.172, 0.0016, -0.042), v(0.168, 0.0015, 0.046)]
+    for z_k in 0i32..6i32 {
+        m.xf = compose(compose(compose(z_X0, trans(z_spalls[z_k.to_u64()]), fused), rot_y(draw(mut rng, 0.0, 6.28318530717959f32, fused)), fused), gen_rot_x_dsBoltsLeft(draw(mut rng, -0.22, 0.22, fused)), fused)
+        m.st = (if ((z_k & 1i32) != 0i32) { z_stSpallB } else { z_stSpallA })
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(draw(mut rng, 0.006, 0.012, fused), draw(mut rng, 0.0038, 0.0056, fused), draw(mut rng, 0.005, 0.01, fused)), 0i32)
+    }
+    let z_flakes: [V3; 6] = [v(0.024, 0.001, 0.042), v(-0.038, 0.0009, -0.036), v(0.056, 0.0011, -0.018), v(-0.014, 0.0009, 0.092), v(0.012, 0.001, -0.088), v(0.112, 0.0012, 0.014)]
+    for z_k_2 in 0i32..6i32 {
+        m.xf = compose(compose(compose(z_X0, trans(z_flakes[z_k_2.to_u64()]), fused), rot_y(draw(mut rng, 0.0, 6.28318530717959f32, fused)), fused), rot_z(draw(mut rng, -0.06, 0.06, fused)), fused)
+        m.st = (if ((z_k_2 & 1i32) != 0i32) { z_stPaintB } else { z_stPaintA })
+        let z_fw: f32 = draw(mut rng, 0.007, 0.014, fused)
+        let z_fd: f32 = draw(mut rng, 0.005, 0.01, fused)
+        f_dsBoltsLeft_dsQuad1(fused, mut m, mut out, v((-(z_fw)), 0.0, (-(z_fd))), v(z_fw, 0.0, ((-(z_fd)) * 0.7)), v((z_fw * 0.6), 0.0, z_fd), v(((-(z_fw)) * 0.8), 0.0, (z_fd * 0.8)))
+    }
+    m.xf = compose(compose(z_X0, trans(v(0.08, 0.0046, 0.068)), fused), rot_y(0.85), fused)
+    m.st = z_stNut
+    mb_cyl(mut m, mut out, v(-0.004, 0.0, 0.0), v(0.004, 0.0, 0.0), 0.008, 0.008, 6i32, true)
+    m.xf = compose(compose(z_X0, trans(v(0.072, 0.0012, -0.072)), fused), gen_rot_x_dsBoltsLeft(0.09), fused)
+    m.st = z_stWash
+    mb_cyl(mut m, mut out, v(0.0, -0.0014, 0.0), v(0.0, 0.0014, 0.0), 0.0105, 0.0105, 7i32, true)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsBoltsLeft")
+pub fn grid_placed_dsBoltsLeft(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsBoltsLeft(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

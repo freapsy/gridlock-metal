@@ -1,0 +1,194 @@
+namespace mesh
+
+// Generated from auto_parts.h::dsExhaust
+
+priv fn f_dsExhaust_shp0(fused: bool, z_CY: f32, z_x: f32, z_th: f32) -> V3 needs { Geometry, Extra } {
+    return v(z_x, mad(0.134, Geometry.cos(z_th), z_CY, fused), (0.134 * Geometry.sin(z_th)))
+}
+
+priv fn f_dsExhaust_cP1(fused: bool, z_CR: f32, z_CY: f32, z_x: f32, z_th: f32) -> V3 needs { Geometry, Extra } {
+    let z_rr: f32 = (z_CR + 0.0015)
+    return v(z_x, mad(z_rr, Geometry.cos(z_th), z_CY, fused), (z_rr * Geometry.sin(z_th)))
+}
+
+priv fn f_dsExhaust_catPatch2(fused: bool, mut rng: gridlock.Rng, z_CR: f32, z_CY: f32, mut m: Builder, mut out: [Command], z_x: f32, z_th: f32, arg_z_hx: f32, arg_z_ht: f32) needs { Geometry, Extra } {
+    let z_hx: f32 = arg_z_hx
+    let z_ht: f32 = arg_z_ht
+    z_hx = (z_hx * draw(mut rng, 0.9, 1.1, fused))
+    z_ht = (z_ht * draw(mut rng, 0.9, 1.1, fused))
+    let z_a: V3 = f_dsExhaust_cP1(fused, z_CR, z_CY, (z_x - z_hx), (z_th - z_ht))
+    let z_b: V3 = f_dsExhaust_cP1(fused, z_CR, z_CY, (z_x + z_hx), (z_th - z_ht))
+    let z_c: V3 = f_dsExhaust_cP1(fused, z_CR, z_CY, (z_x + z_hx), (z_th + z_ht))
+    let z_d: V3 = f_dsExhaust_cP1(fused, z_CR, z_CY, (z_x - z_hx), (z_th + z_ht))
+    mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    mb_quad(mut m, mut out, z_d, z_c, z_b, z_a)
+}
+
+priv fn f_dsExhaust_ovalBand3(fused: bool, z_A: V3, z_C: V3, mut m: Builder, mut out: [Command], z_off: f32) needs { Geometry, Extra } {
+    let z_N: i32 = 10i32
+    let z_dx: f32 = (z_off / z_A.x)
+    let z_s: f32 = Geometry.sqrt(larger(0.0, mad((-(z_dx)), z_dx, 1.0, fused)))
+    let z_ry: f32 = mad(z_A.y, z_s, 0.003, fused)
+    let z_rz: f32 = mad(z_A.z, z_s, 0.003, fused)
+    let z_p: [V3; 11] = [zero(); 11]
+    let _len_z_p: u64 = 0u64
+    for z_i in 0i32..11i32 {
+        let z_a: f32 = ((6.28318530717959f32 * z_i.to_f32()) / ((10i32)).to_f32())
+        z_p[_len_z_p] = v((z_C.x + z_off), mad(z_ry, Geometry.cos(z_a), z_C.y, fused), mad(z_rz, Geometry.sin(z_a), z_C.z, fused))
+        _len_z_p = (_len_z_p + 1u64)
+    }
+    mb_tube(mut m, mut out, z_p, 0.006, 4i32)
+}
+
+priv fn f_dsExhaust_buckleAt4(fused: bool, z_A: V3, z_C: V3, mut m: Builder, mut out: [Command], z_off: f32) needs { Geometry, Extra } {
+    let z_dx: f32 = (z_off / z_A.x)
+    let z_s: f32 = Geometry.sqrt(larger(0.0, mad((-(z_dx)), z_dx, 1.0, fused)))
+    let z_yb: f32 = (mad(z_A.y, z_s, z_C.y, fused) + 0.011)
+    mb_box(mut m, mut out, v((z_C.x + z_off), z_yb, z_C.z), v(0.018, 0.011, 0.026), 0i32)
+}
+
+priv fn f_dsExhaust_surfM5(fused: bool, z_C: V3, z_A: V3, z_x: f32, z_th: f32, z_off: f32) -> V3 needs { Geometry, Extra } {
+    let z_dx: f32 = ((z_x - z_C.x) / z_A.x)
+    let z_s: f32 = Geometry.sqrt(larger(0.0, mad((-(z_dx)), z_dx, 1.0, fused)))
+    return v(z_x, mad(mad(z_A.y, z_s, z_off, fused), Geometry.cos(z_th), z_C.y, fused), mad(mad(z_A.z, z_s, z_off, fused), Geometry.sin(z_th), z_C.z, fused))
+}
+
+priv fn f_dsExhaust_rustM6(fused: bool, mut rng: gridlock.Rng, z_C: V3, z_A: V3, mut m: Builder, mut out: [Command], z_x: f32, z_th: f32, arg_z_hx: f32, arg_z_ht: f32) needs { Geometry, Extra } {
+    let z_hx: f32 = arg_z_hx
+    let z_ht: f32 = arg_z_ht
+    z_hx = (z_hx * draw(mut rng, 0.88, 1.12, fused))
+    z_ht = (z_ht * draw(mut rng, 0.88, 1.12, fused))
+    let z_a: V3 = f_dsExhaust_surfM5(fused, z_C, z_A, (z_x - z_hx), (z_th - z_ht), 0.0015)
+    let z_b: V3 = f_dsExhaust_surfM5(fused, z_C, z_A, (z_x + z_hx), (z_th - z_ht), 0.0015)
+    let z_c: V3 = f_dsExhaust_surfM5(fused, z_C, z_A, (z_x + z_hx), (z_th + z_ht), 0.0015)
+    let z_d: V3 = f_dsExhaust_surfM5(fused, z_C, z_A, (z_x - z_hx), (z_th + z_ht), 0.0015)
+    mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    mb_quad(mut m, mut out, z_d, z_c, z_b, z_a)
+}
+
+priv fn model_dsExhaust(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(14721111u32)
+    let z_Z: V3 = v(0.0, 0.0, 1.0)
+    let z_fRust: Finish = finish(0x60442Fu32, 7i32, 0.8, 0.0, 0.38)
+    let z_fDark: Finish = finish(0x35261Du32, 7i32, 0.86, 0.0, 0.3)
+    let z_fRustOre: Finish = finish(0x8A4E2Cu32, 26i32, 0.95, 0.0, 0.04)
+    let z_fRustDk: Finish = finish(0x41291Du32, 26i32, 0.97, 0.0, 0.02)
+    let z_fSteel: Finish = finish(0x686B69u32, 7i32, 0.68, 0.0, 0.55)
+    let z_fCat: Finish = finish(0x8A877Eu32, 7i32, 0.62, 0.0, 0.58)
+    let z_fShield: Finish = finish(0xA19C90u32, 7i32, 0.56, 0.0, 0.42)
+    let z_fMuff: Finish = finish(0x6A5745u32, 7i32, 0.78, 0.0, 0.36)
+    let z_fRubber: Finish = finish(0x161514u32, 23i32, 0.93, 0.0, 0.0)
+    let z_fTip: Finish = finish(0x8B8D88u32, 7i32, 0.52, 0.0, 0.72)
+    let z_fSoot: Finish = finish(0x0D0B0Au32, 0i32, 0.98, 0.0, 0.0)
+    m.st = z_fRust
+    mb_cyl(mut m, mut out, v(-1.19, 0.075, -0.085), v(-1.15, 0.075, -0.085), 0.074, 0.076, 10i32, true)
+    m.st = z_fDark
+    mb_cyl(mut m, mut out, v(-1.196, 0.05, -0.035), v(-1.18, 0.05, -0.035), 0.011, 0.011, 6i32, true)
+    mb_cyl(mut m, mut out, v(-1.196, 0.05, -0.135), v(-1.18, 0.05, -0.135), 0.011, 0.011, 6i32, true)
+    m.st = z_fRustOre
+    m.xf = compose(compose(z_X0, trans(v(-1.174, 0.151, -0.085)), fused), rot_z(0.42), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.01, 0.02, 0.022), 0i32)
+    m.xf = z_X0
+    let z_fp: [V3; 4] = [v(-1.16, 0.075, -0.085), v(-1.065, 0.069, -0.052), v(-0.965, 0.083, 0.006), v(-0.84, 0.082, 0.0)]
+    m.st = z_fRust
+    mb_tube(mut m, mut out, z_fp, 0.045, 10i32)
+    let z_CY: f32 = 0.138
+    let z_CR: f32 = 0.13
+    m.st = z_fCat
+    mb_cyl(mut m, mut out, v(-0.86, 0.082, 0.0), v(-0.735, z_CY, 0.0), 0.048, z_CR, 10i32, true)
+    mb_cyl(mut m, mut out, v(-0.735, z_CY, 0.0), v(-0.315, z_CY, 0.0), z_CR, z_CR, 12i32, true)
+    mb_cyl(mut m, mut out, v(-0.315, z_CY, 0.0), v(-0.205, 0.11, 0.0), z_CR, 0.049, 10i32, true)
+    m.st = z_fRustOre
+    let z_ribA: f32 = (-0.65 + draw(mut rng, -0.008, 0.008, fused))
+    let z_ribB: f32 = (-0.41 + draw(mut rng, -0.008, 0.008, fused))
+    mb_cyl(mut m, mut out, v((z_ribA - 0.01), z_CY, 0.0), v((z_ribA + 0.01), z_CY, 0.0), 0.137, 0.137, 8i32, true)
+    mb_cyl(mut m, mut out, v((z_ribB - 0.01), z_CY, 0.0), v((z_ribB + 0.01), z_CY, 0.0), 0.137, 0.137, 8i32, true)
+    m.st = z_fShield
+    let z_shx: [f32; 3] = [-0.7, -0.535, -0.37]
+    let z_sha: [f32; 4] = [-0.85, -0.283, 0.283, 0.85]
+    for z_i in 0i32..2i32 {
+        for z_j in 0i32..3i32 {
+            mb_quad(mut m, mut out, f_dsExhaust_shp0(fused, z_CY, z_shx[z_i.to_u64()], z_sha[z_j.to_u64()]), f_dsExhaust_shp0(fused, z_CY, z_shx[z_i.to_u64()], z_sha[((z_j + 1i32)).to_u64()]), f_dsExhaust_shp0(fused, z_CY, z_shx[((z_i + 1i32)).to_u64()], z_sha[((z_j + 1i32)).to_u64()]), f_dsExhaust_shp0(fused, z_CY, z_shx[((z_i + 1i32)).to_u64()], z_sha[z_j.to_u64()]))
+        }
+    }
+    m.st = z_fDark
+    let z_bth: f32 = 1.35
+    let z_bn: V3 = v(0.0, Geometry.cos(z_bth), Geometry.sin(z_bth))
+    let z_bp: V3 = v(-0.68, mad(z_CR, z_bn.y, z_CY, fused), (z_CR * z_bn.z))
+    mb_cyl(mut m, mut out, sub(z_bp, scale(z_bn, 0.01)), add(z_bp, scale(z_bn, 0.06)), 0.018, 0.018, 8i32, false)
+    m.st = z_fRustOre
+    mb_cyl(mut m, mut out, add(z_bp, scale(z_bn, 0.045)), add(z_bp, scale(z_bn, 0.068)), 0.028, 0.028, 6i32, true)
+    m.st = z_fRustDk
+    f_dsExhaust_catPatch2(fused, mut rng, z_CR, z_CY, mut m, mut out, -0.59, 2.15, 0.045, 0.18)
+    f_dsExhaust_catPatch2(fused, mut rng, z_CR, z_CY, mut m, mut out, -0.5, -2.1, 0.04, 0.16)
+    m.st = z_fSteel
+    let _pts_1: [V3; 3] = [v(-0.245, 0.111, 0.0), v(-0.145, 0.131, 0.03), v(-0.065, 0.153, 0.0)]
+    mb_tube(mut m, mut out, _pts_1, 0.046, 8i32)
+    let z_C: V3 = v(0.15, 0.153, 0.0)
+    let z_A: V3 = v(0.34, 0.15, 0.215)
+    m.st = z_fMuff
+    mb_ball(mut m, mut out, z_C, z_A, 16i32, 8i32)
+    let z_b1: f32 = (-0.17 + draw(mut rng, -0.006, 0.006, fused))
+    let z_b2: f32 = (0.17 + draw(mut rng, -0.006, 0.006, fused))
+    m.st = z_fRustOre
+    f_dsExhaust_ovalBand3(fused, z_A, z_C, mut m, mut out, z_b1)
+    f_dsExhaust_ovalBand3(fused, z_A, z_C, mut m, mut out, z_b2)
+    m.st = z_fDark
+    f_dsExhaust_buckleAt4(fused, z_A, z_C, mut m, mut out, z_b1)
+    f_dsExhaust_buckleAt4(fused, z_A, z_C, mut m, mut out, z_b2)
+    m.st = z_fRustDk
+    f_dsExhaust_rustM6(fused, mut rng, z_C, z_A, mut m, mut out, 0.02, 0.35, 0.05, 0.2)
+    f_dsExhaust_rustM6(fused, mut rng, z_C, z_A, mut m, mut out, -0.08, 2.35, 0.052, 0.22)
+    m.st = z_fRustOre
+    f_dsExhaust_rustM6(fused, mut rng, z_C, z_A, mut m, mut out, 0.28, 1.25, 0.042, 0.18)
+    f_dsExhaust_rustM6(fused, mut rng, z_C, z_A, mut m, mut out, 0.11, -2.15, 0.048, 0.2)
+    m.st = z_fRustDk
+    f_dsExhaust_rustM6(fused, mut rng, z_C, z_A, mut m, mut out, -0.1, 0.1, 0.045, 0.17)
+    f_dsExhaust_rustM6(fused, mut rng, z_C, z_A, mut m, mut out, 0.36, -1.15, 0.04, 0.16)
+    let z_tp: [V3; 6] = [v(0.39, 0.152, 0.0), v(0.55, 0.125, -0.018), v(0.655, 0.065, -0.036), v(0.88, 0.057, -0.036), v(1.02, 0.061, -0.005), v(1.15, 0.066, 0.055)]
+    m.st = z_fSteel
+    mb_tube(mut m, mut out, z_tp, 0.046, 10i32)
+    let z_td0: V3 = norm(sub(z_tp[1u64], z_tp[0u64]))
+    let z_pc: V3 = blend(z_tp[0u64], z_tp[1u64], 0.5)
+    m.st = z_fDark
+    mb_cyl(mut m, mut out, sub(z_pc, scale(z_td0, 0.035)), add(z_pc, scale(z_td0, 0.035)), 0.057, 0.055, 8i32, true)
+    let z_td: V3 = norm(sub(z_tp[5u64], z_tp[4u64]))
+    m.st = z_fTip
+    mb_cyl(mut m, mut out, sub(z_tp[5u64], scale(z_td, 0.095)), add(z_tp[5u64], scale(z_td, 0.025)), 0.05, 0.052, 10i32, true)
+    m.st = z_fSoot
+    mb_cyl(mut m, mut out, add(z_tp[5u64], scale(z_td, 0.02)), add(z_tp[5u64], scale(z_td, 0.027)), 0.041, 0.041, 8i32, true)
+    let z_dA: V3 = norm(sub(z_fp[2u64], z_fp[1u64]))
+    let z_cA: V3 = blend(z_fp[1u64], z_fp[2u64], 0.42)
+    m.st = z_fDark
+    mb_cyl(mut m, mut out, sub(z_cA, scale(z_dA, 0.013)), add(z_cA, scale(z_dA, 0.013)), 0.053, 0.053, 8i32, true)
+    let z_RA: V3 = add(z_cA, v(-0.02, 0.145, 0.11))
+    let z_hA: [V3; 4] = [add(z_cA, v(0.0, 0.045, 0.0)), add(z_RA, v(0.0, 0.0, -0.044)), add(z_RA, v(0.0, 0.0, 0.044)), add(z_RA, v(0.03, 0.065, 0.064))]
+    m.st = z_fSteel
+    mb_tube(mut m, mut out, z_hA, 0.009, 5i32)
+    m.st = z_fRubber
+    mb_cyl(mut m, mut out, sub(z_RA, scale(z_Z, 0.032)), add(z_RA, scale(z_Z, 0.032)), 0.031, 0.031, 10i32, true)
+    let z_dB: V3 = norm(sub(z_tp[4u64], z_tp[3u64]))
+    let z_cB: V3 = blend(z_tp[3u64], z_tp[4u64], 0.42)
+    m.st = z_fDark
+    mb_cyl(mut m, mut out, sub(z_cB, scale(z_dB, 0.013)), add(z_cB, scale(z_dB, 0.013)), 0.053, 0.053, 8i32, true)
+    let z_RB: V3 = add(z_cB, v(-0.015, 0.145, 0.108))
+    let z_hB: [V3; 4] = [add(z_cB, v(0.0, 0.045, 0.0)), add(z_RB, v(0.0, 0.0, -0.044)), add(z_RB, v(0.0, 0.0, 0.044)), add(z_RB, v(0.028, 0.062, 0.063))]
+    m.st = z_fSteel
+    mb_tube(mut m, mut out, z_hB, 0.009, 5i32)
+    m.st = z_fRubber
+    mb_cyl(mut m, mut out, sub(z_RB, scale(z_Z, 0.032)), add(z_RB, scale(z_Z, 0.032)), 0.031, 0.031, 10i32, true)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsExhaust")
+pub fn grid_placed_dsExhaust(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsExhaust(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

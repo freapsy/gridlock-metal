@@ -1,0 +1,149 @@
+namespace gridlock
+
+// Vertical continuation of foot_motion after collision and surface queries.
+// Velocities on a vehicle are relative to that vehicle, including on impact.
+@repr(C) pub struct FootSurface {
+    velocity: HealthPoint
+    slope: HealthPoint
+    deck_velocity: HealthPoint
+    previous_velocity: HealthPoint
+    dt: f32 = 0.0
+    y: f32 = 0.0
+    vertical: f32 = 0.0
+    peak: f32 = 0.0
+    offset: f32 = 0.0
+    floor_y: f32 = 0.0
+    deck_y: f32 = -1000000000.0
+    platform: i32 = -1
+    previous: i32 = -1
+    grounded: bool = true
+    ceiling: bool = false
+}
+
+@derive(Copy) @repr(C) pub struct FootLanding {
+    action: i32 = 0
+    blend: f32 = 0.0
+    duration: f32 = 0.0
+    shake: f32 = 0.0
+    dip: f32 = 0.0
+    sound: f32 = 0.0
+    damage: f32 = 0.0
+    tumble: bool = false
+}
+
+@derive(Copy) @repr(C) pub struct FootContact {
+    landing: FootLanding = FootLanding {}
+    fall: bool = false
+    touchdown: bool = false
+    attach: bool = false
+    release: bool = false
+}
+
+priv fn walk_landing(impact: f32, speed: f32) -> FootLanding {
+    let a = FootLanding { action: WALK_MOVE }
+    a.shake = clamp((impact - 5.0) / 10.0, 0.0, 1.0) * 0.4
+    if impact > 3.0 { a.sound = impact.fma(0.05, 0.25) }
+    if impact > 10.2 {
+        a.damage = (impact - 9.2) * 0.085
+        a.tumble = true
+    } else if impact > 6.4 && speed > 2.2 {
+        a.action = WALK_ROLL
+        a.blend = 0.10
+    } else if impact > 6.0 {
+        if impact > 7.6 { a.damage = 0.04 }
+        a.action = WALK_LAND
+        a.duration = 0.70
+        a.blend = 0.06
+    } else {
+        a.dip = clamp((impact - 1.5) / 5.0, 0.0, 1.0)
+        a.blend = 0.09
+    }
+    a
+}
+
+// Direct landings remain available to the animation test in host/tests/fps.cpp.
+@export("grid_foot_landing")
+pub fn foot_landing(impact: f32, speed: f32) -> FootLanding { walk_landing(impact, speed) }
+
+priv fn walk_horizontal(v: HealthPoint) -> HealthPoint { health_xyz(v.x, 0.0, v.z) }
+
+@export("grid_foot_surface")
+pub fn foot_surface(mut s: FootSurface) -> FootContact needs { Math } {
+    let result = FootContact {}
+    let floor = s.floor_y
+    if s.deck_y > floor {
+        floor = s.deck_y
+        s.slope = health_xyz(0.0, 1.0, 0.0)
+    } else {
+        s.platform = -1
+    }
+    if s.grounded {
+        let step: f32 = if s.slope.y < 0.95 { 0.5 } else { 0.30 }
+        if floor < s.y - step {
+            s.vertical = 0.0
+            result.fall = true
+            return result
+        }
+        s.offset = clamp(s.offset + s.y - floor, -0.5, 0.5)
+        s.y = floor
+        if s.slope.y < 0.72 {
+            let down = health_unit(walk_horizontal(s.slope))
+            s.velocity = health_shift(s.velocity, down, 11.0 * (1.0 - s.slope.y) * 2.2 * s.dt)
+        }
+    } else {
+        if s.ceiling && s.vertical > 0.0 { s.vertical = 0.0 }
+        s.vertical = s.dt.fma(-11.6, s.vertical)
+        s.y = s.vertical.fma(s.dt, s.y)
+        s.peak = maxf(s.peak, s.y)
+        result.touchdown = s.y <= floor
+        if result.touchdown { s.y = floor }
+    }
+    // A landing always changes the velocity frame, even when the previous
+    // platform id matches. A continuing step on the same roof does not.
+    let impact = -s.vertical
+    if s.platform >= 0 {
+        result.attach = result.touchdown || s.previous != s.platform
+        if result.attach {
+            s.velocity = health_sub(s.velocity, walk_horizontal(s.deck_velocity))
+        }
+        if result.touchdown { impact = maxf(0.0, impact + s.deck_velocity.y) }
+    } else if !result.touchdown {
+        result.release = true
+        if s.previous >= 0 {
+            s.velocity = health_add(s.velocity, walk_horizontal(s.previous_velocity))
+        }
+    }
+    if result.touchdown {
+        result.landing = walk_landing(impact, walk_length(s.velocity))
+    }
+    result
+}
+
+test "foot actions choose roll before minor damage and tumble before roll" {
+    assert walk_landing(6.4, 3.0).action == WALK_LAND
+    assert walk_landing(7.7, 2.2).damage == 0.04
+    let roll = walk_landing(10.2, 2.21)
+    assert roll.action == WALK_ROLL && roll.damage == 0.0 && !roll.tumble
+    assert walk_landing(10.21, 3.0).tumble
+}
+
+test "foot actions use relative speed when landing on a vehicle" {
+    provide { Math } {
+        let v = health_xyz(4.0, 0.0, 0.0)
+        let s = FootSurface { velocity: v, slope: health_xyz(0.0, 0.7, 0.0), deck_velocity: v,
+            previous_velocity: v, platform: 3, deck_y: 1.0, y: 1.1, dt: 0.1, vertical: -7.0, grounded: false }
+        let p = foot_surface(mut s)
+        assert p.touchdown && p.attach && s.slope.y == 1.0 && s.velocity.x == 0.0
+        assert p.landing.action == WALK_LAND && p.landing.damage == 0.04
+    }
+}
+
+test "foot actions preserve the last height on walking off a ledge" {
+    provide { Math } {
+        let v = health_xyz(0.0, 1.0, 0.0)
+        let s = FootSurface { velocity: v, slope: v, deck_velocity: v, previous_velocity: v, floor_y: -0.30 }
+        assert !foot_surface(mut s).fall
+        s.floor_y = -0.61
+        assert foot_surface(mut s).fall && s.y == -0.30
+    }
+}

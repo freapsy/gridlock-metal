@@ -1,0 +1,394 @@
+namespace mesh
+
+// Das ARM64-ABI liefert Sinus und Kosinus eines Kreiswinkels als zwei f32.
+@derive(Copy) @repr(C) pub struct PairSC { s: f32, c: f32 }
+extern service Geometry {
+    fn sc(t: f32) -> PairSC = "__sincosf_stret"
+    fn sin(x: f32) -> f32 = "sinf"
+    fn cos(x: f32) -> f32 = "cosf"
+    fn sqrt(value: f32) -> f32 = "sqrtf"
+}
+
+@derive(Copy) @repr(C) pub struct V3 { x: f32, y: f32, z: f32 }
+@derive(Copy) @repr(C) pub struct Finish { col: V3, mat: i32, rough: f32, emis: f32, param: f32 }
+// Die drei Basisvektoren und die Translation sind die gekürzten Spalten von mat4.
+@derive(Copy) @repr(C) pub struct Transform { x: V3, y: V3, z: V3, p: V3 }
+@repr(C) pub struct Command {
+    op: i32
+    skip: i32
+    a: V3
+    b: V3
+    c: V3
+    d: V3
+    st: Finish
+    xf: Transform
+}
+@derive(Copy) @repr(C) pub struct Size { code: i32, v: u64, i: u64 }
+@derive(Copy) @repr(C) pub struct Vertex {
+    p: V3
+    n: V3
+    u: f32
+    v: f32
+    red: u8
+    green: u8
+    blue: u8
+    alpha: u8
+    mat: u8
+    rough: u8
+    emis: u8
+    param: u8
+}
+
+priv fn xyz(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+priv fn add(a: V3, b: V3) -> V3 { xyz(a.x + b.x, a.y + b.y, a.z + b.z) }
+priv fn sub(a: V3, b: V3) -> V3 { xyz(a.x - b.x, a.y - b.y, a.z - b.z) }
+priv fn scale(a: V3, s: f32) -> V3 { xyz(a.x * s, a.y * s, a.z * s) }
+priv fn dot(a: V3, b: V3) -> f32 {
+    a.z.fma(b.z, a.x.fma(b.x, a.y * b.y))
+}
+priv fn cross(a: V3, b: V3) -> V3 {
+    xyz(a.y.fma(b.z, -(a.z * b.y)), a.z.fma(b.x, -(a.x * b.z)), a.x.fma(b.y, -(a.y * b.x)))
+}
+priv fn norm(a: V3) -> V3 needs { Geometry } {
+    let length = Geometry.sqrt(dot(a, a))
+    if length > 0.00000001 { scale(a, 1.0 / length) } else { xyz(0.0, 1.0, 0.0) }
+}
+priv fn xdir(xf: Transform, a: V3) -> V3 {
+    xyz(dot(xyz(xf.x.x,xf.y.x,xf.z.x), a),
+        dot(xyz(xf.x.y,xf.y.y,xf.z.y), a),
+        dot(xyz(xf.x.z,xf.y.z,xf.z.z), a))
+}
+priv fn b8(value: f32) -> u8 {
+    if !(value >= 0.0) { return 0 }
+    if value >= 1.0 { return 255 }
+    value.fma(255.0, 0.5).to_u8()
+}
+
+// Die UVs sind lokal. Der Aufrufer übergibt die normierte Weltnormale.
+priv fn vert(p: V3, normal: V3, u: f32, v: f32, st: Finish, xf: Transform) -> Vertex {
+    Vertex {
+        p: add(xdir(xf, p), xf.p)
+        n: normal
+        u
+        v
+        red: b8(st.col.x)
+        green: b8(st.col.y)
+        blue: b8(st.col.z)
+        alpha: 255
+        mat: st.mat.to_u8()
+        rough: b8(st.rough)
+        emis: b8(st.emis)
+        param: b8(st.param)
+    }
+}
+priv fn quad(a: V3, b: V3, c: V3, d: V3, st: Finish, xf: Transform, mut q: Size,
+             mut vertices: [Vertex], mut indices: [u32]) needs { Geometry } {
+    let n = norm(cross(sub(b, a), sub(c, a)))
+    let flat = n.y > 0.75 || n.y < -0.75
+    let t = if flat { norm(sub(xyz(1.0, 0.0, 0.0), scale(n, n.x))) }
+        else { norm(cross(xyz(0.0, 1.0, 0.0), n)) }
+    let w = if flat { cross(t, n) } else { cross(n, t) }
+    let normal = norm(xdir(xf, n))
+    let i = q.v
+    vertices[i] = vert(a, normal, dot(a, t), dot(a, w), st, xf)
+    vertices[i + 1] = vert(b, normal, dot(b, t), dot(b, w), st, xf)
+    vertices[i + 2] = vert(c, normal, dot(c, t), dot(c, w), st, xf)
+    vertices[i + 3] = vert(d, normal, dot(d, t), dot(d, w), st, xf)
+    let k = q.i
+    let base = i.to_u32()
+    indices[k] = base
+    indices[k + 1] = base + 1
+    indices[k + 2] = base + 2
+    indices[k + 3] = base
+    indices[k + 4] = base + 2
+    indices[k + 5] = base + 3
+    q.v += 4
+    q.i += 6
+}
+
+// MB::box schreibt die Seiten in der Reihenfolge +Z, -Z, +X, -X, +Y, -Y.
+// Wie bei rec == nullptr werden keine Raumdaten gesammelt.
+priv fn box(center: V3, half: V3, cmd: Command, mut q: Size,
+            mut vertices: [Vertex], mut indices: [u32]) needs { Geometry } {
+    let a = sub(center, half)
+    let b = add(center, half)
+    let p001 = xyz(a.x, a.y, b.z)
+    let p010 = xyz(a.x, b.y, a.z)
+    let p011 = xyz(a.x, b.y, b.z)
+    let p100 = xyz(b.x, a.y, a.z)
+    let p101 = xyz(b.x, a.y, b.z)
+    let p110 = xyz(b.x, b.y, a.z)
+    if (cmd.skip & 32) == 0 {
+        quad(p001, p101, b, p011, cmd.st, cmd.xf, mut q, mut vertices, mut indices)
+    }
+    if (cmd.skip & 16) == 0 {
+        quad(p100, a, p010, p110, cmd.st, cmd.xf, mut q, mut vertices, mut indices)
+    }
+    if (cmd.skip & 2) == 0 {
+        quad(p101, p100, p110, b, cmd.st, cmd.xf, mut q, mut vertices, mut indices)
+    }
+    if (cmd.skip & 1) == 0 {
+        quad(a, p001, p011, p010, cmd.st, cmd.xf, mut q, mut vertices, mut indices)
+    }
+    if (cmd.skip & 8) == 0 {
+        quad(p011, b, p110, p010, cmd.st, cmd.xf, mut q, mut vertices, mut indices)
+    }
+    if (cmd.skip & 4) == 0 {
+        quad(a, p100, p101, p001, cmd.st, cmd.xf, mut q, mut vertices, mut indices)
+    }
+}
+
+pub fn assemble(cmds: [Command], full: bool, mut vertices: [Vertex], mut indices: [u32]) -> Size needs { Geometry } {
+    let n = measure(cmds, full)
+    if n.code != 0 { return n }
+    if vertices.len() < n.v || indices.len() < n.i { return Size { code: -3, v: n.v, i: n.i } }
+    let q = Size { code: 0, v: 0, i: 0 }
+    for i in 0u64..cmds.len() {
+        let cmd = cmds[i]
+        if cmd.op == 1 {
+            quad(cmd.a, cmd.b, cmd.c, cmd.d, cmd.st, cmd.xf, mut q, mut vertices, mut indices)
+        } else if cmd.op == 2 {
+            box(cmd.a, cmd.b, cmd, mut q, mut vertices, mut indices)
+        } else if cmd.op == 3 {
+            box(scale(add(cmd.a, cmd.b), 0.5), scale(sub(cmd.b, cmd.a), 0.5), cmd, mut q, mut vertices, mut indices)
+        } else if cmd.op == 4 {
+            cylinder(cmd, cmd.a, cmd.b, cmd.c.x, cmd.c.y, cmd.c.z == 1.0, mut q, mut vertices, mut indices)
+        } else if cmd.op == 5 {
+            ball(cmd, cmd.a, cmd.b, cmd.c.x.to_u64(), mut q, mut vertices, mut indices)
+        } else if cmd.op == 6 {
+            round_box(cmd, mut q, mut vertices, mut indices)
+        } else {
+            let r = cmd.d.x
+            let radii = xyz(r, r, r)
+            cylinder(cmd, cmd.a, cmd.b, r, r, false, mut q, mut vertices, mut indices)
+            cylinder(cmd, cmd.b, cmd.c, r, r, false, mut q, mut vertices, mut indices)
+            ball(cmd, cmd.a, radii, 4, mut q, mut vertices, mut indices)
+            ball(cmd, cmd.b, radii, 4, mut q, mut vertices, mut indices)
+            ball(cmd, cmd.c, radii, 4, mut q, mut vertices, mut indices)
+        }
+    }
+    q
+}
+
+pub fn build(cmds: [Command], mut vertices: [Vertex], mut indices: [u32]) -> i32 needs { Geometry } {
+    let result = assemble(cmds, false, mut vertices, mut indices)
+    if result.code < 0 { result.code } else { (result.v / 4).to_i32() }
+}
+
+@export("grid_mesh_build")
+pub fn grid_mesh_build(cmds: [Command], mut vertices: [Vertex], mut indices: [u32]) -> Size needs { Geometry } {
+    assemble(cmds, true, mut vertices, mut indices)
+}
+
+@export("grid_mesh")
+pub fn grid_mesh(cmds: [Command], mut vertices: [Vertex], mut indices: [u32]) -> i32 needs { Geometry } {
+    build(cmds, mut vertices, mut indices)
+}
+
+test "byte conversion matches MB" {
+    assert b8(-0.2) == 0 && b8(0.0) == 0
+    assert b8(0.5) == 128 && b8(1.3) == 255
+    assert b8(0.45) == 115 && b8(0.3) == 77
+}
+test "normal and degenerate fallback" {
+    provide { Geometry } {
+        let n = norm(cross(xyz(2.0, 0.0, 0.0), xyz(0.0, 3.0, 0.0)))
+        assert n.x == 0.0 && n.y == 0.0 && n.z == 1.0
+        let up = norm(xyz(0.00000001, 0.0, 0.0))
+        assert up.x == 0.0 && up.y == 1.0 && up.z == 0.0
+    }
+}
+
+// Anzahl aller Vertices und Indizes vor dem ersten Schreibzugriff ermitteln.
+priv fn failure(code: i32) -> Size { Size { code, v: 0, i: 0 } }
+priv fn measure(cmds: [Command], full: bool) -> Size {
+    let q = Size { code: 0, v: 0, i: 0 }
+    for i in 0u64..cmds.len() {
+        let cmd = cmds[i]
+        if cmd.st.mat < 0 || cmd.st.mat > 255 { return failure(-2) }
+        if cmd.op == 1 {
+            q.v += 4
+            q.i += 6
+        } else if cmd.op == 2 || cmd.op == 3 {
+            let bit = 1i32
+            loop {
+                if (cmd.skip & bit) == 0 { q.v += 4; q.i += 6 }
+                if bit == 32 { break }
+                bit *= 2
+                continue
+            }
+        } else if !full { return failure(-1) }
+        else if cmd.op == 6 {
+            q.v += 96
+            q.i += 132
+        } else if cmd.op == 4 || cmd.op == 5 || cmd.op == 7 {
+            if cmd.skip <= 0 { return failure(-4) }
+            let seg = cmd.skip.to_u64()
+            if cmd.op == 4 {
+                if cmd.c.z != 0.0 && cmd.c.z != 1.0 { return failure(-4) }
+                let caps = 0u64
+                if cmd.c.z == 1.0 {
+                    if !(cmd.c.x < 0.0001) { caps += 1 }
+                    if !(cmd.c.y < 0.0001) { caps += 1 }
+                }
+                q.v += 2 * (seg + 1) + caps * (seg + 2)
+                q.i += (6 + 3 * caps) * seg
+            } else if cmd.op == 5 {
+                if !(cmd.c.x >= 1.0 && cmd.c.x < 2147483648.0) { return failure(-4) }
+                let rings = cmd.c.x.to_u64()
+                if rings.to_f32() != cmd.c.x { return failure(-4) }
+                q.v += (rings + 1) * (seg + 1)
+                if q.v > 4294967296 { return failure(-3) }
+                q.i += 6 * rings * seg
+            } else {
+                q.v += 19 * (seg + 1)
+                q.i += 84 * seg
+            }
+        } else { return failure(-1) }
+        if q.v > 4294967296 { return failure(-3) }
+    }
+    q
+}
+
+priv fn emit(cmd: Command, p: V3, n: V3, u: f32, v: f32, mut q: Size, mut vertices: [Vertex]) needs { Geometry } {
+    vertices[q.v] = vert(p, norm(xdir(cmd.xf, n)), u, v, cmd.st, cmd.xf)
+    q.v += 1
+}
+priv fn tri(a: u64, b: u64, c: u64, mut q: Size, mut indices: [u32]) {
+    indices[q.i] = a.to_u32()
+    indices[q.i + 1] = b.to_u32()
+    indices[q.i + 2] = c.to_u32()
+    q.i += 3
+}
+
+// Die Naht am Ende des Kreises braucht wie in MB einen eigenen Vertex.
+priv fn angle(i: u64, seg: u64) -> f32 { 6.28318530717959 * i.to_f32() / seg.to_f32() }
+priv fn cylinder(cmd: Command, a: V3, b: V3, r0: f32, r1: f32, caps: bool,
+                 mut q: Size, mut vertices: [Vertex], mut indices: [u32]) needs { Geometry } {
+    let seg = cmd.skip.to_u64()
+    let delta = sub(b, a)
+    let d = norm(delta)
+    let axis = if d.y > -0.9 && d.y < 0.9 { xyz(0.0, 1.0, 0.0) } else { xyz(1.0, 0.0, 0.0) }
+    let u = norm(cross(d, axis))
+    let w = cross(d, u)
+    let length = Geometry.sqrt(dot(delta, delta))
+    let slope = if length > 0.00001 { (r0 - r1) / length } else { 0.0 }
+    let base = q.v
+    for i in 0u64..=seg {
+        let t = angle(i, seg)
+        let sc = Geometry.sc(t)
+        let n = add(scale(u, sc.c), scale(w, sc.s))
+        let normal = add(n, scale(d, slope))
+        emit(cmd, add(a, scale(n, r0)), normal, t * r0, 0.0, mut q, mut vertices)
+        emit(cmd, add(b, scale(n, r1)), normal, t * r0, length, mut q, mut vertices)
+    }
+    for i in 0u64..seg {
+        let k = base + 2 * i
+        tri(k, k + 2, k + 3, mut q, mut indices)
+        tri(k, k + 3, k + 1, mut q, mut indices)
+    }
+    if !caps { return }
+    for e in 0u64..2u64 {
+        let center = if e == 1 { b } else { a }
+        let n = if e == 1 { d } else { xyz(-d.x, -d.y, -d.z) }
+        let r = if e == 1 { r1 } else { r0 }
+        if r < 0.0001 { continue }
+        let m = q.v
+        emit(cmd, center, n, 0.0, 0.0, mut q, mut vertices)
+        for i in 0u64..=seg {
+            let t = angle(i, seg)
+            let sc = Geometry.sc(t)
+            let x = sc.c
+            let y = sc.s
+            let radial = add(scale(u, x), scale(w, y))
+            emit(cmd, add(center, scale(radial, r)), n, x * r, y * r, mut q, mut vertices)
+        }
+        for i in 0u64..seg {
+            tri(m, m + 2 + i - e, m + 1 + i + e, mut q, mut indices)
+        }
+    }
+}
+
+priv fn ball(cmd: Command, center: V3, r: V3, rings: u64,
+             mut q: Size, mut vertices: [Vertex], mut indices: [u32]) needs { Geometry } {
+    let seg = cmd.skip.to_u64()
+    let pi: f32 = 3.14159265358979
+    let base = q.v
+    for j in 0u64..=rings {
+        let a = pi * j.to_f32() / rings.to_f32() - pi / 2.0
+        let lat = Geometry.sc(a)
+        let radius = lat.c
+        let y = lat.s
+        for i in 0u64..=seg {
+            let t = angle(i, seg)
+            let sc = Geometry.sc(t)
+            let x = radius * sc.c
+            let z = radius * sc.s
+            let p = add(center, xyz(x * r.x, y * r.y, z * r.z))
+            emit(cmd, p, xyz(x / r.x, y / r.y, z / r.z), t * r.x, a * r.y, mut q, mut vertices)
+        }
+    }
+    for j in 0u64..rings {
+        for i in 0u64..seg {
+            let k = base + j * (seg + 1) + i
+            tri(k, k + seg + 1, k + seg + 2, mut q, mut indices)
+            tri(k, k + seg + 2, k + 1, mut q, mut indices)
+        }
+    }
+}
+
+priv fn axis(k: i32, a: f32) -> V3 {
+    if k == 0 { xyz(a, 0.0, 0.0) } else if k == 1 { xyz(0.0, a, 0.0) } else { xyz(0.0, 0.0, a) }
+}
+priv fn component(v: V3, k: i32) -> f32 { if k == 0 { v.x } else if k == 1 { v.y } else { v.z } }
+priv fn sign(e: i32, bit: i32) -> f32 { if (e & bit) == 0 { -1.0 } else { 1.0 } }
+priv fn absolute(a: f32) -> f32 { if a < 0.0 { -a } else { a } }
+priv fn smaller(a: f32, b: f32) -> f32 { if b < a { b } else { a } }
+
+// Sechs Flächen, zwölf Fasen und acht Dreiecke mit eigenen UVs.
+priv fn round_box(cmd: Command, mut q: Size, mut vertices: [Vertex], mut indices: [u32]) needs { Geometry } {
+    let c = cmd.a
+    let h = cmd.b
+    let r = smaller(cmd.c.x, smaller(h.x, smaller(h.y, h.z)) * 0.98)
+    let inner = sub(h, xyz(r, r, r))
+    for k in 0i32..3i32 {
+        for side in 0i32..2i32 {
+            let n = axis(k, sign(side, 1))
+            let u = axis((k + 1) % 3, 1.0)
+            let w = cross(n, u)
+            let o = add(c, scale(n, component(h, k)))
+            let a = scale(u, absolute(dot(u, inner)))
+            let b = scale(w, absolute(dot(w, inner)))
+            quad(sub(sub(o, a), b), sub(add(o, a), b), add(add(o, a), b), add(sub(o, a), b),
+                 cmd.st, cmd.xf, mut q, mut vertices, mut indices)
+        }
+    }
+    for e in 0i32..12i32 {
+        let k = e / 4
+        let j = (k + 1) % 3
+        let l = (k + 2) % 3
+        let s = sign(e, 1)
+        let t = sign(e, 2)
+        let edge = axis(k, component(inner, k))
+        let a = add(add(c, axis(j, s * component(h, j))), axis(l, t * component(inner, l)))
+        let b = add(add(c, axis(j, s * component(inner, j))), axis(l, t * component(h, l)))
+        let n = add(axis(j, s), axis(l, t))
+        if dot(cross(scale(edge, 2.0), sub(b, a)), n) > 0.0 {
+            quad(sub(a, edge), add(a, edge), add(b, edge), sub(b, edge), cmd.st, cmd.xf, mut q, mut vertices, mut indices)
+        } else {
+            quad(add(a, edge), sub(a, edge), sub(b, edge), add(b, edge), cmd.st, cmd.xf, mut q, mut vertices, mut indices)
+        }
+    }
+    for k in 0i32..8i32 {
+        let x = sign(k, 1)
+        let y = sign(k, 2)
+        let z = sign(k, 4)
+        let n = norm(xyz(x, y, z))
+        let u = r * Geometry.sqrt(0.5)
+        let base = q.v
+        emit(cmd, add(c, xyz(x * h.x, y * inner.y, z * inner.z)), n, 0.0, 0.0, mut q, mut vertices)
+        emit(cmd, add(c, xyz(x * inner.x, y * h.y, z * inner.z)), n, 2.0 * u, 0.0, mut q, mut vertices)
+        emit(cmd, add(c, xyz(x * inner.x, y * inner.y, z * h.z)), n, u, u * Geometry.sqrt(3.0), mut q, mut vertices)
+        tri(base, base + 1, base + 2, mut q, mut indices)
+    }
+}

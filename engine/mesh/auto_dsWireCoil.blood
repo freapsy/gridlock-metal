@@ -1,0 +1,334 @@
+namespace mesh
+
+// Generated from war_props.h::dsWireCoil
+
+@derive(Copy)
+priv struct GenQuat_dsWireCoil {
+    w: f32,
+    x: f32,
+    y: f32,
+    z: f32
+}
+
+priv fn gen_qaxis_dsWireCoil(ax: V3, angle: f32) -> GenQuat_dsWireCoil needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    GenQuat_dsWireCoil { w: Geometry.cos(half), x: u.x * s, y: u.y * s, z: u.z * s }
+}
+
+priv fn gen_qmul_dsWireCoil(a: GenQuat_dsWireCoil, b: GenQuat_dsWireCoil) -> GenQuat_dsWireCoil {
+    GenQuat_dsWireCoil {
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+    }
+}
+
+priv fn gen_qnorm_dsWireCoil(q: GenQuat_dsWireCoil) -> GenQuat_dsWireCoil needs { Geometry } {
+    let l = Geometry.sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z)
+    if l > 0.0 {
+        let inv = 1.0 / l
+        GenQuat_dsWireCoil { w: q.w * inv, x: q.x * inv, y: q.y * inv, z: q.z * inv }
+    } else {
+        GenQuat_dsWireCoil { w: 1.0, x: 0.0, y: 0.0, z: 0.0 }
+    }
+}
+
+priv fn gen_mquat_dsWireCoil(q: GenQuat_dsWireCoil) -> Transform {
+    let x2 = q.x + q.x
+    let y2 = q.y + q.y
+    let z2 = q.z + q.z
+    let xx = q.x * x2
+    let yy = q.y * y2
+    let zz = q.z * z2
+    let xy = q.x * y2
+    let xz = q.x * z2
+    let yz = q.y * z2
+    let wx = q.w * x2
+    let wy = q.w * y2
+    let wz = q.w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn gen_rot_x_dsWireCoil(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn gen_vdiv_dsWireCoil(a: V3, s: f32) -> V3 { v(a.x / s, a.y / s, a.z / s) }
+
+priv fn gen_lerpf_dsWireCoil(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn gen_acos_dsWireCoil(x: f32) -> f32 needs { Geometry, Extra } {
+    Extra.atan(Geometry.sqrt(larger(0.0, 1.0 - x * x)), x)
+}
+
+priv fn gen_tube_count_dsWireCoil(mut m: Builder, mut out: [Command], pts: [V3], count: u64, r: f32, seg: i32) {
+    if count == 0 { return }
+    for i in 1u64..count {
+        mb_cyl(mut m, mut out, pts[i-1u64], pts[i], r, r, seg, false)
+    }
+    for i in 0u64..count {
+        mb_ball(mut m, mut out, pts[i], v(r,r,r), seg, 4)
+    }
+}
+
+priv fn f_dsWireCoil_alignX0(fused: bool, z_d: V3) -> GenQuat_dsWireCoil needs { Geometry, Extra } {
+    let z_ax: V3 = v(1.0, 0.0, 0.0)
+    let z_c: f32 = smaller(1.0, larger(-1.0, dot(z_ax, z_d)))
+    if (z_c > 0.9995) {
+        return gen_qaxis_dsWireCoil(v(0.0, 1.0, 0.0), 0.0)
+    }
+    if (z_c < -0.9995) {
+        return gen_qaxis_dsWireCoil(v(0.0, 1.0, 0.0), 3.14159265358979f32)
+    }
+    return gen_qaxis_dsWireCoil(norm(cross(z_ax, z_d)), gen_acos_dsWireCoil(z_c))
+}
+
+priv fn f_dsWireCoil_emitChunk1(fused: bool, z_pts: [V3; 253], _len_z_pts: u64, mut m: Builder, mut out: [Command], z_wireR: f32, z_i0: i32, z_i1: i32, z_fin: Finish) needs { Geometry, Extra } {
+    let z_sub: [V3; 512] = [zero(); 512]
+    let _len_z_sub: u64 = 0u64
+    let _hi_2: i32 = (z_i1 + 1i32)
+    for z_i in z_i0.._hi_2 {
+        z_sub[_len_z_sub] = z_pts[z_i.to_u64()]
+        _len_z_sub = (_len_z_sub + 1u64)
+    }
+    m.st = z_fin
+    gen_tube_count_dsWireCoil(mut m, mut out, z_sub, _len_z_sub, z_wireR, 5i32)
+}
+
+priv fn f_dsWireCoil_addStake2(fused: bool, z_wireR: f32, mut m: Builder, mut out: [Command], z_stWoodSoil: Finish, z_stWoodTop: Finish, z_stRustDark: Finish, mut rng: gridlock.Rng, z_X0: Transform, z_stRustMid: Finish, z_tiePt: V3, z_outSignX: f32, z_leanX: f32, z_leanZ: f32, z_rBot: f32, z_rTop: f32, z_aboveLen: f32, z_bowAmt: f32, z_woodFin: Finish) needs { Geometry, Extra } {
+    let z_axisDir: V3 = norm(v(z_leanX, 1.0, z_leanZ))
+    let z_rMid: f32 = gen_lerpf_dsWireCoil(z_rBot, z_rTop, 0.6)
+    let z_zIn: f32 = (if (z_tiePt.z >= 0.0) { -0.01 } else { 0.01 })
+    let z_postAtTie: V3 = add(z_tiePt, v(((-(z_outSignX)) * mad(z_wireR, 0.35, z_rMid, fused)), 0.0, z_zIn))
+    let z_tDown: f32 = ((z_tiePt.y - -0.14) / z_axisDir.y)
+    let z_basePos: V3 = sub(z_postAtTie, scale(z_axisDir, z_tDown))
+    let z_topPos: V3 = add(z_postAtTie, scale(z_axisDir, z_aboveLen))
+    let z_soilPos: V3 = add(z_basePos, scale(z_axisDir, ((0.12 - z_basePos.y) / z_axisDir.y)))
+    let z_toWire: V3 = sub(z_tiePt, z_postAtTie)
+    let z_nVec: V3 = sub(z_toWire, scale(z_axisDir, dot(z_toWire, z_axisDir)))
+    let _lv_8: V3 = z_nVec
+    if (Geometry.sqrt(dot(_lv_8, _lv_8)) < 0.0001) {
+        z_nVec = v(z_outSignX, 0.0, 0.0)
+    }
+    z_nVec = norm(z_nVec)
+    let z_bVec: V3 = norm(cross(z_axisDir, z_nVec))
+    let z_soilBow: V3 = add(z_soilPos, scale(z_bVec, (z_bowAmt * 0.45)))
+    let z_topBow: V3 = add(z_topPos, scale(z_bVec, z_bowAmt))
+    let z_neckPos: V3 = sub(z_topBow, scale(z_axisDir, 0.028))
+    let z_rSoil: f32 = gen_lerpf_dsWireCoil(z_rBot, z_rTop, 0.25)
+    let z_rNeck: f32 = (z_rTop * 1.01)
+    m.st = z_stWoodSoil
+    mb_cyl(mut m, mut out, z_basePos, z_soilBow, z_rBot, z_rSoil, 7i32, false)
+    m.st = z_woodFin
+    mb_cyl(mut m, mut out, z_soilBow, z_postAtTie, z_rSoil, z_rMid, 7i32, false)
+    mb_cyl(mut m, mut out, z_postAtTie, z_neckPos, z_rMid, z_rNeck, 7i32, false)
+    m.st = z_stWoodTop
+    mb_cyl(mut m, mut out, z_neckPos, z_topBow, z_rNeck, (z_rTop * 0.8), 7i32, true)
+    let z_bandLo: V3 = sub(z_neckPos, scale(z_axisDir, 0.036))
+    let z_bandHi: V3 = sub(z_neckPos, scale(z_axisDir, 0.008))
+    m.st = z_stRustDark
+    mb_cyl(mut m, mut out, z_bandLo, z_bandHi, (z_rTop * 1.05), (z_rTop * 1.04), 8i32, false)
+    m.st = z_stWoodSoil
+    let z_chipPos: V3 = add(sub(blend(z_soilBow, z_neckPos, draw(mut rng, 0.28, 0.68, fused)), scale(z_nVec, (z_rMid * 0.82))), scale(z_bVec, (z_rMid * 0.35)))
+    m.xf = compose(compose(z_X0, trans(z_chipPos), fused), gen_mquat_dsWireCoil(f_dsWireCoil_alignX0(fused, z_axisDir)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.075, 0.0055, 0.009), 0i32)
+    m.xf = z_X0
+    let z_rWrap: f32 = (z_rMid + 0.0045)
+    let z_wireDist: f32 = ((dot(sub(z_tiePt, z_postAtTie), z_nVec) + z_wireR) + 0.0035)
+    let z_wrapPts: [V3; 11] = [zero(); 11]
+    let _len_z_wrapPts: u64 = 0u64
+    for z_i in 0i32..11i32 {
+        let z_t: f32 = (z_i.to_f32() / 10.0)
+        let z_ang: f32 = ((z_t * 1.85) * 6.28318530717959f32)
+        let z_ca: f32 = Geometry.cos(z_ang)
+        let z_sa: f32 = Geometry.sin(z_ang)
+        let z_f: f32 = larger(0.0, z_ca)
+        let z_rad: f32 = mad((((z_wireDist - z_rWrap) * z_f) * z_f), Geometry.sqrt(z_f), z_rWrap, fused)
+        let z_uOff: f32 = ((z_t - 0.5) * 0.022)
+        z_wrapPts[_len_z_wrapPts] = add(add(add(z_postAtTie, scale(z_axisDir, z_uOff)), scale(z_nVec, (z_rad * z_ca))), scale(z_bVec, (z_rad * z_sa)))
+        _len_z_wrapPts = (_len_z_wrapPts + 1u64)
+    }
+    m.st = z_stRustMid
+    mb_tube(mut m, mut out, z_wrapPts, 0.0032, 4i32)
+    m.st = z_stRustDark
+    let z_staplePos: V3 = add(z_postAtTie, scale(z_nVec, mad(z_rMid, 0.92, (z_wireR * 0.6), fused)))
+    m.xf = compose(compose(z_X0, trans(z_staplePos), fused), gen_mquat_dsWireCoil(f_dsWireCoil_alignX0(fused, z_nVec)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.011, 0.0038, 0.01), 0i32)
+    m.xf = z_X0
+}
+
+priv fn model_dsWireCoil(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(7429u32)
+    let z_stGalv: Finish = finish(0x767873u32, 7i32, 0.56, 0.0, 0.66)
+    let z_stGalvDull: Finish = finish(0x696862u32, 7i32, 0.62, 0.0, 0.56)
+    let z_stOxid: Finish = finish(0x5E4C3Fu32, 7i32, 0.72, 0.0, 0.42)
+    let z_stRustDark: Finish = finish(0x59301Bu32, 7i32, 0.85, 0.0, 0.24)
+    let z_stRustMid: Finish = finish(0x7A4122u32, 7i32, 0.86, 0.0, 0.16)
+    let z_stBladeStl: Finish = finish(0x8D918Eu32, 7i32, 0.48, 0.0, 0.78)
+    let z_stBladeOx: Finish = finish(0x645549u32, 7i32, 0.66, 0.0, 0.48)
+    let z_stBladeRst: Finish = finish(0x7D4323u32, 7i32, 0.82, 0.0, 0.22)
+    let z_stWoodA: Finish = finish(0x62503Eu32, 8i32, 0.89, 0.0, 0.0)
+    let z_stWoodB: Finish = finish(0x544435u32, 8i32, 0.9, 0.0, 0.0)
+    let z_stWoodSoil: Finish = finish(0x3F3328u32, 8i32, 0.94, 0.0, 0.0)
+    let z_stWoodTop: Finish = finish(0x7D6850u32, 8i32, 0.88, 0.0, 0.0)
+    let z_turns: i32 = 14i32
+    let z_segPerTurn: i32 = 18i32
+    let z_totalPts: i32 = (((14i32) * (18i32)) + 1i32)
+    let z_pitch: f32 = 0.164
+    let z_waveAmp: f32 = 0.072
+    let z_wireR: f32 = 0.0052
+    let z_pts: [V3; 253] = [zero(); 253]
+    let _len_z_pts: u64 = 0u64
+    let _hi_1: i32 = (253i32)
+    for z_i in 0i32.._hi_1 {
+        let z_u: f32 = (z_i.to_f32() / ((18i32)).to_f32())
+        let z_th: f32 = (z_u * 6.28318530717959f32)
+        let z_rz: f32 = mad(0.009, Geometry.sin(mad(z_u, 1.35, 0.4, fused)), 0.382, fused)
+        let z_ry: f32 = mad(0.007, Geometry.cos(mad(z_u, 1.15, -0.3, fused)), 0.366, fused)
+        let z_yRaw: f32 = Geometry.sin(z_th)
+        let z_zRaw: f32 = Geometry.cos(z_th)
+        let z_centerY: f32 = mad(z_ry, 0.96, z_wireR, fused)
+        let z_yOff: f32 = (z_ry * z_yRaw)
+        if (z_yRaw < -0.6) {
+            let z_t: f32 = (((-(z_yRaw)) - 0.6) / 0.4)
+            z_yOff = mad(((z_ry * 0.04) * z_t), z_t, z_yOff, fused)
+        }
+        let z_sag: f32 = ((0.012 * (absolute((z_u - 7.0)) / 7.0)) * larger(0.0, z_yRaw))
+        let z_y: f32 = larger(z_wireR, ((z_centerY + z_yOff) + z_sag))
+        let z_z: f32 = (z_rz * z_zRaw)
+        let z_xJit: f32 = (0.003 * Geometry.sin(mad(z_u, 2.7, 1.1, fused)))
+        let z_x: f32 = (mad((z_u - 7.0), z_pitch, (-((z_waveAmp * Geometry.sin(((3.0 * 3.14159265358979f32) * (z_u - 7.0)))))), fused) + z_xJit)
+        z_pts[_len_z_pts] = v(z_x, z_y, z_z)
+        _len_z_pts = (_len_z_pts + 1u64)
+    }
+    f_dsWireCoil_emitChunk1(fused, z_pts, _len_z_pts, mut m, mut out, z_wireR, 0i32, 84i32, z_stGalvDull)
+    f_dsWireCoil_emitChunk1(fused, z_pts, _len_z_pts, mut m, mut out, z_wireR, 83i32, 168i32, z_stOxid)
+    f_dsWireCoil_emitChunk1(fused, z_pts, _len_z_pts, mut m, mut out, z_wireR, 167i32, ((253i32) - 1i32), z_stGalv)
+    let z_leftTiePt: V3 = z_pts[0u64]
+    let z_rightTiePt: V3 = z_pts[243u64]
+    let z_nextBladeDist: f32 = 0.045
+    let z_accumDist: f32 = 0.0
+    let z_bladeCount: i32 = 0i32
+    let z_maxBlades: i32 = 390i32
+    let z_i: i32 = 0i32
+    while ((z_i < ((253i32) - 1i32)) && (z_bladeCount < (390i32))) {
+        let z_a: V3 = z_pts[z_i.to_u64()]
+        let z_b: V3 = z_pts[((z_i + 1i32)).to_u64()]
+        let z_seg: V3 = sub(z_b, z_a)
+        let _lv_3: V3 = z_seg
+        let z_segLen: f32 = Geometry.sqrt(dot(_lv_3, _lv_3))
+        if (z_segLen < 0.00001) {
+            z_i = (z_i + 1i32)
+            continue
+        }
+        let z_tang: V3 = gen_vdiv_dsWireCoil(z_seg, z_segLen)
+        while (((z_accumDist + z_segLen) >= z_nextBladeDist) && (z_bladeCount < (390i32))) {
+            let z_t: f32 = ((z_nextBladeDist - z_accumDist) / z_segLen)
+            let z_pos: V3 = blend(z_a, z_b, smaller(1.0, larger(0.0, z_t)))
+            z_nextBladeDist = (z_nextBladeDist + 0.09)
+            let _lv_4: V3 = sub(z_pos, z_leftTiePt)
+            let _lv_5: V3 = sub(z_pos, z_rightTiePt)
+            if ((Geometry.sqrt(dot(_lv_4, _lv_4)) < 0.042) || (Geometry.sqrt(dot(_lv_5, _lv_5)) < 0.042)) {
+                continue
+            }
+            let z_radRaw: V3 = v(0.0, (z_pos.y - 0.365), z_pos.z)
+            let z_nrm: V3 = sub(z_radRaw, scale(z_tang, dot(z_radRaw, z_tang)))
+            let _lv_6: V3 = z_nrm
+            if (Geometry.sqrt(dot(_lv_6, _lv_6)) < 0.0001) {
+                z_nrm = v(0.0, 1.0, 0.0)
+            }
+            z_nrm = norm(z_nrm)
+            let z_bin: V3 = norm(cross(z_tang, z_nrm))
+            let z_roll: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+            let z_cr: f32 = Geometry.cos(z_roll)
+            let z_sr: f32 = Geometry.sin(z_roll)
+            let z_wDir: V3 = add(scale(z_nrm, z_cr), scale(z_bin, z_sr))
+            let z_fDir: V3 = sub(scale(z_bin, z_cr), scale(z_nrm, z_sr))
+            let z_halfL: f32 = draw(mut rng, 0.0175, 0.023, fused)
+            let z_halfW: f32 = draw(mut rng, 0.0085, 0.0112, fused)
+            let z_flare: f32 = draw(mut rng, 0.0018, 0.0036, fused)
+            let z_bend: f32 = draw(mut rng, -0.0022, 0.0022, fused)
+            let z_p0: V3 = add(add(add(z_pos, scale(z_tang, z_halfL)), scale(z_nrm, z_flare)), scale(z_fDir, z_bend))
+            let z_p1: V3 = add(z_pos, scale(z_wDir, z_halfW))
+            let z_p2: V3 = sub(add(sub(z_pos, scale(z_tang, z_halfL)), scale(z_nrm, z_flare)), scale(z_fDir, z_bend))
+            let z_p3: V3 = sub(z_pos, scale(z_wDir, z_halfW))
+            z_p0.y = larger(z_p0.y, 0.001)
+            z_p1.y = larger(z_p1.y, 0.001)
+            z_p2.y = larger(z_p2.y, 0.001)
+            z_p3.y = larger(z_p3.y, 0.001)
+            let z_rv: f32 = draw(mut rng, 0.0, 1.0, fused)
+            if (z_pos.y < 0.22) {
+                if (z_rv < 0.34) {
+                    m.st = z_stRustDark
+                } else if (z_rv < 0.62) {
+                    m.st = z_stBladeRst
+                } else if (z_rv < 0.86) {
+                    m.st = z_stBladeOx
+                } else {
+                    m.st = z_stBladeStl
+                }
+            } else {
+                if (z_rv < 0.2) {
+                    m.st = z_stBladeRst
+                } else if (z_rv < 0.3) {
+                    m.st = z_stRustDark
+                } else if (z_rv < 0.62) {
+                    m.st = z_stBladeOx
+                } else {
+                    m.st = z_stBladeStl
+                }
+            }
+            mb_quad(mut m, mut out, z_p0, z_p1, z_p2, z_p3)
+            mb_quad(mut m, mut out, z_p3, z_p2, z_p1, z_p0)
+            z_bladeCount = (z_bladeCount + 1i32)
+        }
+        z_accumDist = (z_accumDist + z_segLen)
+        z_i = (z_i + 1i32)
+    }
+    for z_k in 0i32..20i32 {
+        let z_iA: i32 = (3i32 + (z_k * 12i32))
+        let z_iB: i32 = (z_iA + (18i32))
+        if (z_iB >= (253i32)) {
+            break
+        }
+        let z_pA: V3 = z_pts[z_iA.to_u64()]
+        let z_pB: V3 = z_pts[z_iB.to_u64()]
+        let z_chord: V3 = sub(z_pB, z_pA)
+        let _lv_7: V3 = z_chord
+        let z_d: f32 = Geometry.sqrt(dot(_lv_7, _lv_7))
+        if (z_d < 0.0001) {
+            continue
+        }
+        let z_dir: V3 = gen_vdiv_dsWireCoil(z_chord, z_d)
+        m.st = (if ((z_pA.y < 0.26) || gridlock.rng_chance(mut rng, 0.55)) { z_stRustDark } else { z_stOxid })
+        m.xf = compose(compose(compose(z_X0, trans(scale(add(z_pA, z_pB), 0.5)), fused), gen_mquat_dsWireCoil(f_dsWireCoil_alignX0(fused, z_dir)), fused), gen_rot_x_dsWireCoil(draw(mut rng, -0.28, 0.28, fused)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(mad(z_d, 0.5, 0.008, fused), 0.0092, 0.011), 0i32)
+    }
+    m.xf = z_X0
+    f_dsWireCoil_addStake2(fused, z_wireR, mut m, mut out, z_stWoodSoil, z_stWoodTop, z_stRustDark, mut rng, z_X0, z_stRustMid, z_leftTiePt, -1.0, -0.32, 0.05, 0.032, 0.026, 0.32, 0.007, z_stWoodA)
+    f_dsWireCoil_addStake2(fused, z_wireR, mut m, mut out, z_stWoodSoil, z_stWoodTop, z_stRustDark, mut rng, z_X0, z_stRustMid, z_rightTiePt, 1.0, 0.35, -0.06, 0.034, 0.027, 0.34, -0.008, z_stWoodB)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsWireCoil")
+pub fn grid_placed_dsWireCoil(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsWireCoil(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

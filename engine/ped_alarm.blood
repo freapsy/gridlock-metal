@@ -1,0 +1,210 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct PedFear {
+    position: DynamicsVec, elapsed: f32, duration: f32, dread: f32
+    standing: bool, scripted: bool, afraid: bool, fighting: bool
+}
+@repr(C) pub struct PedEscapePlan {
+    duration: f32, lateral: f32 = 0.0, cower: bool = false, reverse: bool = false
+}
+
+// A direct order extends an existing escape more than an overheard alarm.
+// The first duration draw is still consumed when the person then ducks.
+@export("grid_ped_flee")
+pub fn pedestrian_flee(mut r: Rng, n: PedFear, source: DynamicsVec, seconds: f32, guts: f32,
+                       pram: bool, path: PedPath, back: PedPath) -> PedEscapePlan needs { Math } {
+    if n.afraid { return PedEscapePlan { duration: maxf(n.duration, seconds.fma(0.7, n.elapsed)) } }
+    let a = PedEscapePlan { duration: seconds * rng_range(mut r, 0.8, 1.3) }
+    let away = dyn_sub(n.position, source)
+    if contact_length(away) < 13.0 && guts < 0.26 && !pram {
+        a.cower = true
+        a.duration = seconds * rng_range(mut r, 0.5, 0.9)
+        return a
+    }
+    a.reverse = dyn_dot(path.direction, away) < 0.0
+    let route = if a.reverse { back } else { path }
+    let offset = dyn_dot(dyn_sub(n.position, route.origin), ped_side(route.direction))
+    a.lateral = clamp(offset, route.low, route.high)
+    a
+}
+
+@derive(Copy) @repr(C) pub struct PedScare {
+    startle: f32 = 0.0, duration: f32 = 0.0, delay: f32 = 0.0, extend: bool = false
+}
+@repr(C) pub struct PedScream {
+    slot: i32 = -1, pitch: f32 = 0.0, cooldown: f32 = 0.0
+}
+
+@export("grid_ped_alarm")
+pub fn pedestrian_alarm(mut r: Rng, source: DynamicsVec, radius: f32, seconds: f32, cooldown: f32,
+                        people: [PedFear], mut effects: [PedScare]) -> PedScream needs { Math } {
+    assert effects.len() >= people.len()
+    let nearest = 1000000000.0f32
+    let who = -1i32
+    for i in 0u64..people.len() {
+        let n = people[i]
+        effects[i] = PedScare {}
+        if !n.standing || n.scripted { continue }
+        let distance = contact_length(dyn_sub(n.position, source))
+        if distance > radius { continue }
+        if n.afraid {
+            effects[i].extend = true
+            effects[i].duration = maxf(n.duration, seconds.fma(0.5, n.elapsed))
+            continue
+        }
+        effects[i].startle = if distance < radius * 0.5 { 0.9 } else { 0.5 }
+        if n.fighting && rng_chance(mut r, 0.5) { continue }
+        if n.dread > 0.0 { continue }
+        // Consume one trial at zero radius as well. The original 0/0
+        // comparison never succeeds for a person exactly at the source.
+        let chance = if radius == 0.0 { 0.0f32 } else { 1.1 - 0.7 * distance / radius }
+        if rng_chance(mut r, chance) {
+            effects[i].delay = distance.fma(0.012, rng_range(mut r, 0.06, 0.35))
+            effects[i].duration = seconds
+            if distance < nearest {
+                nearest = distance
+                who = i.to_i32()
+            }
+        }
+    }
+    if who >= 0 && cooldown <= 0.0 {
+        return PedScream { slot: who, pitch: rng_range(mut r, 0.92, 1.12), cooldown: 0.8 }
+    }
+    PedScream { cooldown: cooldown }
+}
+
+@derive(Copy) @repr(C) pub struct PedObserver {
+    position: DynamicsVec, looking: DynamicsVec, path: PedPath
+    active: bool, standing: bool, upset: bool, watching: bool, vendor: bool, posted: bool
+    jogging: bool, scripted: bool, walking: bool, seated: bool, has_site: bool
+}
+@repr(C) pub struct PedGather {
+    source: DynamicsVec, radius: f32, share: f32, next: u64, watching: i32
+}
+@derive(Copy) @repr(C) pub struct PedGawker {
+    goal: DynamicsVec, slot: i32, duration: f32, cooldown: f32, photo: bool, police: bool
+}
+
+priv fn ped_occupied(people: [PedObserver], skip: u64, goal: DynamicsVec) -> bool needs { Math } {
+    for k in 0u64..people.len() {
+        if k != skip && people[k].active && contact_length(dyn_sub(people[k].position, goal)) < 0.55 { return true }
+    }
+    false
+}
+
+// Stay on the same pavement. Check current positions rather than previously
+// chosen goals. Unseating changes a position and therefore ends this batch.
+@export("grid_ped_gather")
+pub fn pedestrian_gather(mut r: Rng, mut state: PedGather, people: [PedObserver],
+                         mut plans: [PedGawker]) -> u64 needs { Math } {
+    if state.next == 0 {
+        state.watching = 0
+        for k in 0u64..people.len() {
+            let n = people[k]
+            if n.active && n.watching && contact_length(dyn_sub(n.looking, state.source)) < 6.0 { state.watching += 1 }
+        }
+    }
+    let count = 0u64
+    while state.next < people.len() && state.watching < 11 && count < plans.len() {
+        let i = state.next
+        state.next += 1
+        let n = people[i]
+        if !n.standing || n.upset || n.watching || n.vendor || n.posted || n.jogging || n.scripted || !n.walking { continue }
+        if n.seated && !rng_chance(mut r, 0.3) { continue }
+        if contact_length(dyn_sub(n.position, state.source)) > state.radius || !rng_chance(mut r, state.share) { continue }
+        let p = n.path
+        if p.crossing { continue }
+        let delta = dyn_sub(state.source, p.origin)
+        let along = dyn_dot(delta, p.direction) + rng_range(mut r, -3.2, 3.2)
+        if along < -9.0 || along > p.length + 9.0 { continue }
+        along = clamp(along, 0.5, p.length - 0.5)
+        let side = ped_side(p.direction)
+        let lateral = clamp(dyn_dot(delta, side), p.low, p.high)
+        lateral = clamp(lateral - dyn_sign(lateral) * rng_range(mut r, 0.0, 1.3), p.low, p.high)
+        let goal = dyn_add(dyn_add(p.origin, dyn_mul(p.direction, along)), dyn_mul(side, lateral))
+        let away = ped_flat(dyn_sub(goal, state.source))
+        let distance = contact_length(away)
+        if distance < 2.6 {
+            let direction = if distance > 0.1 { dyn_mul(away, 1.0 / distance) } else { p.direction }
+            goal = dyn_add(goal, dyn_mul(direction, 2.6 - distance))
+        }
+        if ped_occupied(people, i, goal) { continue }
+        let cool = if n.has_site { rng_range(mut r, 4.0, 20.0) } else { 0.0f32 }
+        let duration = rng_range(mut r, 9.0, 24.0)
+        let photo = rng_chance(mut r, 0.22)
+        let police = !photo && rng_chance(mut r, 0.18)
+        plans[count] = PedGawker { goal: goal, slot: i.to_i32(), duration: duration, cooldown: cool, photo: photo, police: police }
+        count += 1
+        state.watching += 1
+        if n.seated { break }
+    }
+    count
+}
+
+@derive(Copy) @repr(C) pub struct PedCaller {
+    position: DynamicsVec, standing: bool, scripted: bool, vendor: bool, cowering: bool
+    fighting: bool, seated: bool, busy: bool
+}
+@repr(C) pub struct PedCallSearch {
+    source: DynamicsVec, radius: f32, share: f32, start: u64, checked: u64
+    slot: i32, cooldown: f32, duration: f32, face: f32
+}
+
+// Stop only for a line-of-sight query. If blocked, resume immediately
+// after this slot. A successful call releases its site before the last draw.
+@export("grid_ped_report")
+pub fn pedestrian_report(mut r: Rng, mut search: PedCallSearch, people: [PedCaller], connected: bool) -> bool needs { Math } {
+    if connected {
+        let direction = dyn_sub(search.source, people[search.slot.to_u64()].position)
+        search.duration = rng_range(mut r, 6.0, 9.0)
+        search.face = Math.atan2(direction.z, direction.x)
+        search.cooldown = 12.0
+        return false
+    }
+    if search.cooldown > 0.0 || people.len() == 0 { return false }
+    if search.checked == 0 { search.start = rng_i(mut r, people.len().to_i32()).to_u64() }
+    while search.checked < people.len() {
+        let i = (search.start + search.checked) % people.len()
+        search.checked += 1
+        let n = people[i]
+        if !n.standing || n.scripted || n.vendor || n.cowering || n.fighting || n.seated || n.busy { continue }
+        let d = contact_length(dyn_sub(n.position, search.source))
+        if d > search.radius || d < 5.0 || !rng_chance(mut r, search.share) { continue }
+        search.slot = i.to_i32()
+        return true
+    }
+    false
+}
+
+test "ped alarm nearest first and no second scream during cooldown" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let n = PedFear { position: p, elapsed: 0.0, duration: 0.0, dread: 0.0,
+                          standing: true, scripted: false, afraid: false, fighting: false }
+        let people = [n, n, n]
+        people[0].position.x = 1.0
+        let r = rng_seed(88)
+        let effects = [PedScare {}; 3]
+        let result = pedestrian_alarm(mut r, p, 20.0, 5.0, 0.0, people, mut effects)
+        assert result.slot == 1 && effects[2].delay > 0.0
+        let quiet = pedestrian_alarm(mut r, p, 20.0, 5.0, 0.2, people, mut effects)
+        assert quiet.slot == -1 && quiet.cooldown == 0.2f32
+    }
+}
+test "ped alarm report resumes after a blocked sight line" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let n = PedCaller { position: DynamicsVec { x: 5.0, y: 0.0, z: 0.0 },
+                            standing: true, scripted: false, vendor: false, cowering: false,
+                            fighting: false, seated: false, busy: false }
+        let people = [n, n]
+        let r = rng_seed(85)
+        let s = PedCallSearch { source: p, radius: 5.0, share: 1.0, start: 0, checked: 0,
+                                slot: -1, cooldown: 0.0, duration: 0.0, face: 0.0 }
+        assert pedestrian_report(mut r, mut s, people, false)
+        let first = s.slot
+        assert pedestrian_report(mut r, mut s, people, false) && s.slot != first
+        assert !pedestrian_report(mut r, mut s, people, true)
+        assert s.checked == 2 && s.cooldown == 12.0 && s.duration >= 6.0 && s.duration <= 9.0
+    }
+}

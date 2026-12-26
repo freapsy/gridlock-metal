@@ -1,0 +1,80 @@
+namespace gridlock
+
+// The final row is "leave". The lift has its own handler and runs first.
+priv const GEAR_COUNT: i32 = 5
+@derive(Copy)
+@repr(C) pub struct ShopChoice { selected: i32, open: bool, buy: bool }
+priv fn shop_keys(selected: i32, hit: [bool]) -> ShopChoice {
+    let at = selected
+    if hit[K_UP] { at = (at + GEAR_COUNT) % (GEAR_COUNT + 1) }
+    if hit[K_DOWN] { at = (at + 1) % (GEAR_COUNT + 1) }
+    let confirm = hit[K_ACT] || hit[K_OK]
+    let cancel = hit[K_X] || hit[K_HELP]
+    ShopChoice {
+        selected: at,
+        open: !cancel && !(at == GEAR_COUNT && confirm),
+        buy: !cancel && at < GEAR_COUNT && confirm
+    }
+}
+@export("grid_shop_keys")
+pub fn abi_shop_keys(selected: i32, hit: [bool]) -> ShopChoice { shop_keys(selected, hit) }
+
+// Compute the proposed equipment without mutating the player's inventory.
+// The host commits it only after a required Places::spend has succeeded.
+@derive(Copy)
+@repr(C) pub struct GearPurchase {
+    owned: i32, deck: i32, wheels: i32, tape: i32, charge: bool
+}
+priv fn shop_buy(item: i32, owned: i32, deck: i32, wheels: i32, tape: i32) -> GearPurchase {
+    let bit = 1i32 << item
+    let purchase = GearPurchase {
+        owned: owned | bit, deck: deck, wheels: wheels, tape: tape,
+        charge: (owned & bit) == 0
+    }
+    if item < 2 { purchase.deck = item }
+    else if item < 4 { purchase.wheels = item - 2 }
+    else { purchase.tape = 1 }
+    purchase
+}
+@export("grid_shop_buy")
+pub fn abi_shop_buy(item: i32, owned: i32, deck: i32, wheels: i32, tape: i32) -> GearPurchase {
+    shop_buy(item, owned, deck, wheels, tape)
+}
+
+// Shared by gear, vehicles, resprays, food and shop pickups. Zero-price
+// purchases succeed and still trigger the native payment callback.
+@derive(Copy)
+@repr(C) pub struct Payment { cash: i64, spent: i64, success: bool }
+priv fn spend(cash: i64, spent: i64, price: i64) -> Payment {
+    if cash < price { return Payment { cash: cash, spent: spent, success: false } }
+    Payment { cash: cash - price, spent: spent + price, success: true }
+}
+@export("grid_spend")
+pub fn abi_spend(cash: i64, spent: i64, price: i64) -> Payment { spend(cash, spent, price) }
+
+test "counter movement precedes confirmation and cancel beats buy" {
+    let hit = Vec.filled<bool>(K_COUNT, false)
+    hit[K_UP] = true
+    hit[K_ACT] = true
+    let exit = shop_keys(0, hit)
+    assert exit.selected == 5 && !exit.open && !exit.buy
+    hit[K_DOWN] = true
+    let back = shop_keys(0, hit)
+    assert back.selected == 0 && back.open && back.buy
+    hit[K_X] = true
+    let cancel = shop_keys(0, hit)
+    assert !cancel.open && !cancel.buy
+}
+test "gear can be re-equipped without paying and preserves unrelated bits" {
+    let first = shop_buy(3, 64, 1, -1, 0)
+    assert first.charge && first.owned == 72 && first.wheels == 1 && first.deck == 1
+    let again = shop_buy(3, first.owned, 0, 0, 1)
+    assert !again.charge && again.owned == 72 && again.deck == 0 && again.wheels == 1 && again.tape == 1
+}
+test "spending keeps native 64-bit totals and permits exact payment" {
+    let denied = spend(119, 5000000000, 120)
+    assert !denied.success && denied.cash == 119 && denied.spent == 5000000000
+    let exact = spend(120, denied.spent, 120)
+    assert exact.success && exact.cash == 0 && exact.spent == 5000000120
+    assert spend(0, 0, 0).success
+}

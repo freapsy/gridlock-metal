@@ -1,0 +1,373 @@
+namespace gridlock
+
+// Hold and KitBits are checked against streetlife.h at the host boundary.
+priv const HD_CALL: i32 = 1
+priv const HD_TEXT: i32 = 2
+priv const HD_BOOTH: i32 = 3
+priv const HD_PAPER: i32 = 4
+priv const HD_SMOKE: i32 = 5
+priv const HD_CAMERA: i32 = 6
+priv const HD_EAT: i32 = 7
+priv const HD_MAP: i32 = 8
+priv const HD_HAIL: i32 = 9
+priv const HD_NOD: i32 = 10
+priv const HD_DANCE: i32 = 11
+priv const HD_TONGS: i32 = 13
+priv const HD_POINT: i32 = 14
+priv const HD_FOLD: i32 = 15
+priv const HD_LIMP: i32 = 16
+priv const HD_LEG_L: i32 = 17
+priv const HD_LEG_R: i32 = 18
+priv const HD_ARM_L: i32 = 19
+priv const HD_ARM_R: i32 = 20
+priv const HD_BRACE: i32 = 21
+priv const HD_TRUNK: i32 = 22
+
+@derive(Copy) @repr(C) pub struct PedGesture {
+    position: DynamicsVec, pet: DynamicsVec
+    chest: DynamicsVec, head: DynamicsVec, gaze_axis: DynamicsVec
+    scale: f32, time: f32, yaw: f32, gaze: f32, weight: f32
+    talk: f32, clap: f32, cheer: f32, react: f32, phase: f32, speed: f32, dance: f32
+    id: i32, hold: i32, kit: i32, loaded: bool, seated: bool
+}
+@derive(Copy) priv struct GestureAxes {
+    front: DynamicsVec, right: DynamicsVec, up: DynamicsVec, outward: DynamicsVec, hand: u64
+}
+
+priv fn gesture_raise(p: DynamicsVec, rise: f32) -> DynamicsVec {
+    DynamicsVec { x: p.x, y: p.y + rise, z: p.z }
+}
+
+// Shoulders, elbows and wrists are consecutive, just like hip/knee/ankle.
+// The same two-bone solver clamps the wrist before we place the palm.
+priv fn gesture_reach(mut k: PedSkeleton, hand: u64, scale: f32, target: DynamicsVec,
+                      weight: f32, pole: DynamicsVec, palm: DynamicsVec) needs { Math } {
+    let a = 5u64 + hand * 3
+    k.j[a+2] = pose_mix(k.j[a+2], target, weight)
+    footing_knee(mut k, a, 0.28 * scale, 0.27 * scale, pole)
+    let wrist = k.j[a+2]
+    let previous = dyn_add(dyn_sub(k.j[21u64+hand], wrist), wrist)
+    k.j[21u64+hand] = pose_mix(previous, dyn_add(wrist, palm), weight)
+}
+
+priv fn gesture_torso(mut k: PedSkeleton, delta: DynamicsVec) {
+    for i in 1u64..11u64 {
+        if i != 4 { k.j[i] = dyn_add(k.j[i], delta) }
+    }
+    for i in 21u64..23u64 { k.j[i] = dyn_add(k.j[i], delta) }
+}
+
+// A camera can still use the right hand when the other hand is preferred.
+// Paper and map follow the same grip, with a lower centre while seated.
+priv fn gesture_read(mut k: PedSkeleton, n: PedGesture, axes: GestureAxes,
+                     look: DynamicsVec) -> DynamicsVec needs { Math } {
+    let camera = n.hold == HD_CAMERA
+    let centre = if camera { gesture_raise(pose_offset(n.head, axes.front, 0.175), -0.02) }
+                 else { gesture_raise(pose_offset(n.chest, axes.front, 0.34), if n.seated { 0.02 } else { 0.06 }) }
+    let spread = if camera { 0.055f32 } else { 0.25f32 }
+    for q in 0u64..2u64 {
+        if (q == 0 && n.loaded) || (q == 1 && axes.hand == 0 && !camera) { continue }
+        let sign = motion_axis(q)
+        let side = dyn_mul(axes.right, sign)
+        let palm = if camera { dyn_mul(side, -0.06) } else { gesture_raise(dyn_mul(side, -0.03), 0.07) }
+        gesture_reach(mut k, q, n.scale, pose_offset(centre, side, spread), n.weight,
+                      gesture_raise(dyn_mul(side, 0.8), -1.0), palm)
+    }
+    if camera { return look }
+    pose_mix(look, contact_unit(pose_axes(axes.front, 0.8, axes.up, -0.45)), n.weight * 0.9)
+}
+
+priv fn gesture_object(mut k: PedSkeleton, n: PedGesture, axes: GestureAxes,
+                       look: DynamicsVec) -> DynamicsVec needs { Math, FpsTrig } {
+    let f = axes.front
+    let u = axes.up
+    let r = axes.right
+    let side = axes.outward
+    let hand = axes.hand
+    let w = n.weight
+    let id = n.id.to_f32()
+    if n.hold == HD_CALL || n.hold == HD_BOOTH {
+        let ear = gesture_raise(pose_offset(pose_offset(n.head, side, 0.145), f, 0.015), -0.065)
+        let pole = pose_offset(pose_axes(side, 0.55, u, -1.0), f, -0.1)
+        gesture_reach(mut k, hand, n.scale, ear, w, pole, dyn_mul(side, -0.075))
+    } else if n.hold == HD_TEXT {
+        let phone = pose_offset(gesture_raise(pose_offset(n.chest, f, 0.25), -0.05), side, 0.05)
+        gesture_reach(mut k, hand, n.scale, phone, w, pose_axes(side, 0.5, u, -1.0), dyn_mul(u, -0.075))
+        return pose_mix(look, contact_unit(pose_axes(f, 0.75, u, -0.7)), w)
+    } else if n.hold == HD_SMOKE {
+        let t = Math.modulo(n.time.fma(0.16, id * 0.37), 1.0)
+        let lift = smooth(0.0, 0.12, t) * smooth(0.38, 0.26, t)
+        let hip = gesture_raise(pose_offset(pose_offset(k.j[11u64+hand*3], side, 0.16), f, 0.10), -0.02)
+        let mouth = gesture_raise(pose_offset(pose_offset(n.head, f, 0.125), side, 0.02), -0.085)
+        gesture_reach(mut k, hand, n.scale, pose_mix(hip, mouth, lift), w, gesture_raise(side, -0.8), dyn_mul(f, -0.07))
+    } else if n.hold == HD_EAT {
+        let t = Math.modulo(n.time.fma(0.30, id * 0.61), 1.0)
+        let lift = smooth(0.0, 0.18, t) * smooth(0.45, 0.32, t)
+        let low = gesture_raise(pose_offset(pose_offset(n.chest, f, 0.24), side, 0.08), -0.14)
+        let mouth = gesture_raise(pose_offset(n.head, f, 0.135), -0.08)
+        gesture_reach(mut k, hand, n.scale, pose_mix(low, mouth, lift), w,
+                      pose_axes(side, 0.6, u, -1.0), pose_axes(f, -0.05, u, -0.05))
+    } else if n.hold == HD_CAMERA || n.hold == HD_PAPER || n.hold == HD_MAP {
+        return gesture_read(mut k, n, axes, look)
+    } else if n.hold == HD_HAIL {
+        let wave = Math.sin(n.time.fma(5.0, id)).fma(0.03, 0.46)
+        let target = pose_offset(pose_offset(gesture_raise(k.j[5u64+hand*3], wave), f, 0.20), side, 0.06)
+        gesture_reach(mut k, hand, n.scale, target, w, pose_offset(side, f, 0.2), dyn_mul(f, 0.07))
+    } else if n.hold == HD_POINT {
+        let direction = ped_heading(n.yaw + n.gaze)
+        let target = gesture_raise(pose_offset(k.j[5u64+hand*3], direction, 0.52), 0.10)
+        gesture_reach(mut k, hand, n.scale, target, w, gesture_raise(side, -0.4), dyn_mul(u, -0.07))
+    } else if n.hold == HD_FOLD {
+        let right = gesture_raise(pose_offset(pose_offset(n.chest, r, -0.115), f, 0.185), -0.145)
+        let left = gesture_raise(pose_offset(pose_offset(n.chest, r, 0.085), f, 0.165), -0.205)
+        gesture_reach(mut k, 1, n.scale, right, w, pose_axes(r, 0.7, u, -1.0), dyn_mul(f, -0.07))
+        gesture_reach(mut k, 0, n.scale, left, w, pose_axes(r, -0.7, u, -1.0), dyn_mul(f, -0.07))
+    } else if n.hold == HD_TONGS {
+        let t = n.time.fma(1.4, id)
+        for q in 0u64..2u64 {
+            let sign = motion_axis(q)
+            let along = Math.sin(t * (if q == 1 { 1.0 } else { 0.7 })).fma(0.05, 0.36)
+            let across = Math.sin(t * 0.6).fma(0.06, sign * 0.15)
+            let rise = Math.sin(t * 2.1).fma(0.03, -0.26)
+            let grip = gesture_raise(pose_offset(pose_offset(n.chest, f, along), r, across), rise)
+            gesture_reach(mut k, q, n.scale, grip, w, pose_axes(r, sign * 0.8, u, -1.0), dyn_mul(u, -0.07))
+        }
+        let down = contact_unit(pose_axes(f, 0.8, u, -0.5))
+        return pose_mix(look, down, w * 0.5 * (1.0 + Math.sin(t * 0.3)))
+    }
+    look
+}
+
+priv fn gesture_support(mut k: PedSkeleton, n: PedGesture, axes: GestureAxes,
+                        look: DynamicsVec) -> DynamicsVec needs { Math } {
+    let f = axes.front
+    let r = axes.right
+    let u = axes.up
+    let w = n.weight
+    if n.hold == HD_ARM_L || n.hold == HD_ARM_R {
+        let hurt = if n.hold == HD_ARM_R { 1u64 } else { 0u64 }
+        let side = dyn_mul(r, motion_axis(hurt))
+        let hand = pose_offset(gesture_raise(pose_offset(n.chest, f, 0.20), -0.22), side, -0.04)
+        gesture_reach(mut k, hurt, n.scale, hand, w, gesture_raise(side, -1.0), dyn_mul(side, -0.07))
+        // The second hand rests on the newly solved upper arm.
+        let a = 5u64 + hurt*3
+        let arm = pose_offset(pose_offset(pose_mix(k.j[a], k.j[a+1], 0.62), f, 0.075), side, -0.02)
+        gesture_reach(mut k, 1u64-hurt, n.scale, arm, w, pose_axes(side,-1.0,u,-1.0), pose_axes(side,0.06,f,-0.03))
+        return contact_unit(gesture_raise(look, -0.22 * w))
+    }
+    if n.hold == HD_LEG_L || n.hold == HD_LEG_R || n.hold == HD_LIMP {
+        let hurt = if n.hold == HD_LIMP { axes.hand } else if n.hold == HD_LEG_R { 1u64 } else { 0u64 }
+        let sign = motion_axis(hurt)
+        let side = dyn_mul(r, sign)
+        let bow = smooth(0.15, 0.5, n.speed).fma(-0.7, 1.0)
+        let phase = Math.sin(n.phase).fma(0.5 * sign, 0.5)
+        let lean = pose_axes(f, 0.1, u, phase.fma(-0.068, -0.035))
+        gesture_torso(mut k, dyn_mul(pose_offset(lean, side, phase.fma(-0.044, -0.02)), w * bow))
+        let hand = pose_offset(pose_offset(k.j[11u64+hurt*3], side, 0.11), f, 0.09)
+        gesture_reach(mut k, hurt, n.scale, hand, w, pose_offset(side, f, -0.4), dyn_mul(side, -0.07))
+        return contact_unit(gesture_raise(look, -0.35))
+    }
+    if n.hold == HD_TRUNK {
+        let sign = if (n.id & 1) != 0 { 1.0f32 } else { -1.0f32 }
+        let lean = pose_offset(pose_axes(f, 0.1, u, -0.045), r, sign * 0.025)
+        gesture_torso(mut k, dyn_mul(lean, w))
+        let torso = pose_mix(k.j[0], k.j[1], if (n.id & 2) != 0 { 0.42 } else { 0.68 })
+        let centre = pose_offset(pose_offset(torso, f, 0.15 * n.scale), r, sign * 0.06)
+        for q in 0u64..2u64 {
+            let z = motion_axis(q)
+            let hand = gesture_raise(pose_offset(centre, r, z * 0.045), if q == 1 { 0.035 } else { -0.02 })
+            if q == 1 { hand = pose_offset(hand, f, 0.025) }
+            gesture_reach(mut k, q, n.scale, hand, w, pose_axes(r,z,u,-0.5), pose_axes(f,-0.02,r,z * -0.065))
+        }
+        return contact_unit(gesture_raise(look, -0.4 * w))
+    }
+    // Both hands against the same surface. Choose sides in its frame.
+    let to = contact_unit(ped_flat(dyn_sub(n.pet, n.position)))
+    let across = ped_side(to)
+    gesture_torso(mut k, dyn_mul(pose_axes(to, 0.16, u, -0.07), w))
+    for q in 0u64..2u64 {
+        let arm = dyn_sub(k.j[5u64+q*3], k.j[1])
+        let z = if dyn_dot(arm, across) > 0.0 { 1.0f32 } else { -1.0f32 }
+        gesture_reach(mut k, q, n.scale, pose_offset(n.pet, across, z * 0.2), w,
+                      pose_axes(across,z,u,-0.3), dyn_mul(to,0.08))
+    }
+    pose_mix(look, contact_unit(gesture_raise(to, -0.5)), w)
+}
+
+priv fn gesture_dance(mut k: PedSkeleton, n: PedGesture, axes: GestureAxes) needs { Math, FpsTrig } {
+    let f = axes.front
+    let r = axes.right
+    let u = axes.up
+    let w = n.weight
+    let t = n.time * TAU * 1.5 * 0.5
+    let beat = FpsTrig.pair(t)
+    let step = pose_axes(r, 0.085 * beat.s * w, u, -0.06 * dyn_abs(beat.c) * w)
+    k.j[0] = dyn_add(k.j[0], step)
+    let sway = pose_axes(step, 1.25, f, 0.03 * Math.sin(t * 2.0) * w)
+    gesture_torso(mut k, sway)
+    let kind = (n.dance + 0.5).to_i32()
+    for q in 0u64..2u64 {
+        let z = motion_axis(q)
+        let h = 11u64 + q*3
+        k.j[h] = dyn_add(k.j[h], step)
+        let lift = maxf(0.0, z * -beat.s) * 0.10 * w
+        let foot = gesture_raise(pose_axes(r, z * 0.05 * w, f, 0.10 * z * beat.s * w), lift)
+        k.j[h+2] = dyn_add(k.j[h+2], foot)
+        k.j[q+17] = dyn_add(k.j[q+17], foot)
+        k.j[q+19] = dyn_add(k.j[q+19], foot)
+        footing_knee(mut k, h, 0.43 * n.scale, 0.42 * n.scale, pose_offset(f, r, z * 0.35))
+
+        let a = t * 2.0 + (if q == 1 { 0.0 } else { PI })
+        let shoulder = k.j[5u64+q*3]
+        let hand = shoulder
+        if kind == 0 {
+            let wave = FpsTrig.pair(a)
+            let near = pose_offset(shoulder, f, wave.s.fma(0.08,0.30))
+            hand = pose_offset(gesture_raise(near, wave.c.fma(0.16,-0.10)), r, z * 0.08)
+        } else if kind == 1 {
+            let raised = gesture_raise(shoulder, Math.sin(a).fma(0.10,0.36))
+            hand = pose_offset(pose_offset(raised, r, z * 0.20), f, 0.10)
+        } else {
+            let wide = pose_offset(shoulder, r, z * beat.s.fma(0.06,0.40))
+            hand = pose_offset(gesture_raise(wide, 0.10 * Math.sin(t + z)), f, 0.12 * beat.s * z)
+        }
+        let pole = pose_axes(r,z,u,if kind == 1 { 0.2 } else { -0.6 })
+        gesture_reach(mut k, q, n.scale, hand, w, pole, dyn_mul(u,-0.06))
+    }
+}
+
+// Conversation, applause and cheers run in that order. Never borrow a
+// loaded hand. A half-weight object prevents either arm from cheering.
+priv fn gesture_social(mut k: PedSkeleton, n: PedGesture, axes: GestureAxes,
+                       gaze: DynamicsVec) -> DynamicsVec needs { Math } {
+    let f = axes.front
+    let r = axes.right
+    let u = axes.up
+    let left = axes.hand == 0
+    let id = n.id.to_f32()
+    let look = gaze
+    if n.talk > 0.05 && n.hold != HD_PAPER && n.hold != HD_CAMERA {
+        let t = n.time.fma(2.3, id)
+        for q in 0u64..2u64 {
+            if (q == axes.hand && n.weight > 0.3) || (q == 0 && n.loaded) || (q == 1 && left) { continue }
+            let z = motion_axis(q)
+            let cycle = if q == 1 { t } else { t.fma(0.8, 2.0) }
+            let emph = n.talk * smooth(-0.2, 0.5, Math.sin(cycle))
+            let front = Math.sin(t * 2.1).fma(0.05, 0.30)
+            let rise = Math.sin(t.fma(1.7, q.to_f32())).fma(0.10, -0.20)
+            let hand = pose_offset(gesture_raise(pose_offset(k.j[5u64+q*3], f, front), rise), r, z * -0.04)
+            gesture_reach(mut k, q, n.scale, hand, emph * 0.9, pose_axes(r,z*0.6,u,-1.0), dyn_mul(u,0.07))
+        }
+        look = contact_unit(gesture_raise(look, 0.09 * n.talk * Math.sin(t * 2.7)))
+    }
+    if n.clap > 0.02 && n.cheer < 0.3 && !left && !n.loaded {
+        let weight = smooth(0.0, 0.3, n.clap)
+        let gap = dyn_abs(Math.sin(n.time.fma(13.0, id * 2.0))).fma(0.08, 0.03)
+        let centre = gesture_raise(pose_offset(n.chest, f, 0.32), 0.02)
+        for q in 0u64..2u64 {
+            let z = motion_axis(q)
+            gesture_reach(mut k, q, n.scale, pose_offset(centre, r, z * gap), weight,
+                          pose_axes(r,z*0.8,u,-1.0), dyn_mul(r,z * -0.07))
+        }
+    }
+    if n.cheer > 0.04 && n.react < 0.5 && n.weight < 0.5 {
+        let weight = smooth(0.0, 0.3, n.cheer)
+        let t = n.time.fma(9.0, id * 1.9)
+        let kind = n.id % 3
+        for q in 0u64..2u64 {
+            if (kind == 1 && q == 0) || (q == 1 && left) || (q == 0 && n.loaded) { continue }
+            let z = motion_axis(q)
+            let hand = n.head
+            if kind == 2 {
+                hand = pose_offset(pose_offset(gesture_raise(n.head, 0.10), r, z * 0.13), f, -0.02)
+            } else {
+                let rise = Math.sin(t + q.to_f32() * kind.to_f32() * 2.0).fma(0.11, 0.40)
+                let high = gesture_raise(k.j[5u64+q*3], rise)
+                hand = pose_offset(pose_offset(high, r, z * 0.13), f, 0.12)
+            }
+            let pole = gesture_raise(pose_axes(r,z,f,0.3), if kind == 2 { 0.3 } else { -0.4 })
+            gesture_reach(mut k, q, n.scale, hand, weight, pole, dyn_mul(f, 0.06))
+        }
+    }
+    look
+}
+
+// Handles and leash are the last constraints. The pram occupies both
+// hands before the leash takes the left, unless that hand holds an umbrella.
+priv fn gesture_carry(mut k: PedSkeleton, n: PedGesture, axes: GestureAxes) needs { Math } {
+    let f = axes.front
+    let r = axes.right
+    let u = axes.up
+    let umbrella = (n.kit & 1) != 0
+    if (n.kit & 4) != 0 {
+        let bar = gesture_raise(pose_offset(n.position, f, 0.46), 1.0)
+        for q in 0u64..2u64 {
+            let z = motion_axis(q)
+            gesture_reach(mut k, q, n.scale, pose_offset(bar, r, z * 0.17), 1.0,
+                          pose_axes(r,z*0.6,u,-1.0), dyn_mul(u,-0.075))
+        }
+    } else if umbrella {
+        let side = axes.outward
+        let hand = gesture_raise(pose_offset(pose_offset(n.chest, f, 0.2), side, 0.13), -0.06)
+        gesture_reach(mut k, axes.hand, n.scale, hand, 1.0, pose_axes(side,0.6,u,-1.0), dyn_mul(side,-0.08))
+    }
+    if (n.kit & 2) != 0 && !(umbrella && axes.hand == 0) {
+        let direction = contact_unit(dyn_sub(n.pet, n.position))
+        let hand = gesture_raise(pose_offset(pose_offset(k.j[11], r, -0.12), direction, 0.16), 0.05)
+        let pole = pose_offset(pose_axes(f,-1.0,u,-0.4), r, -0.4)
+        gesture_reach(mut k, 0, n.scale, hand, 1.0, pole, dyn_mul(r,0.07))
+    }
+}
+
+@export("grid_ped_gestures")
+pub fn pedestrian_gestures(mut k: PedSkeleton, n: PedGesture) needs { Math, FpsTrig } {
+    let f = ped_heading(n.yaw)
+    let r = ped_side(f)
+    let hand = if (n.kit & 8) != 0 { 0u64 } else { 1u64 }
+    let axes = GestureAxes { front: f, right: r, up: DynamicsVec { x: 0.0, y: 1.0, z: 0.0 },
+                              outward: dyn_mul(r, motion_axis(hand)), hand: hand }
+    let look = contact_unit(n.gaze_axis)
+    if dyn_abs(n.gaze) > 0.01 {
+        let angle = FpsTrig.pair(-n.gaze * 0.5)
+        look = skate_rotate(TrafficQuaternion { x: 0.0, y: angle.s, z: 0.0, w: angle.c }, look)
+    }
+    if n.weight > 0.01 {
+        if n.hold == HD_NOD {
+            let t = n.time * TAU * 1.5
+            let nod = Math.cos(t).fma(0.5, 0.5)
+            gesture_torso(mut k, dyn_mul(r, Math.sin(t * 0.5) * 0.022 * n.weight))
+            look = contact_unit(gesture_raise(look, -0.25 * nod * n.weight))
+            k.j[3] = pose_offset(k.j[3], pose_axes(f,0.018,axes.up,-0.010), nod * n.weight)
+        } else if n.hold == HD_DANCE {
+            gesture_dance(mut k, n, axes)
+        } else if n.hold >= HD_LIMP && n.hold <= HD_TRUNK {
+            look = gesture_support(mut k, n, axes, look)
+        } else {
+            look = gesture_object(mut k, n, axes, look)
+        }
+    }
+    look = gesture_social(mut k, n, axes, look)
+    gesture_carry(mut k, n, axes)
+    k.j[4] = pose_offset(k.j[3], contact_unit(look), 0.2 * n.scale)
+}
+
+test "ped gestures clamp the wrist before a full grip" {
+    provide { Math } {
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let target = DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }
+        let up = DynamicsVec { x: 0.0, y: 1.0, z: 0.0 }
+        let k = PedSkeleton { j: [zero; 23] }
+        gesture_reach(mut k, 1, 1.0, target, 1.0, up, dyn_mul(up, 0.07))
+        assert k.j[10].x > 0.549 && k.j[10].x < 0.55
+        assert k.j[22].x == k.j[10].x && k.j[22].y == 0.07
+        assert k.j[7].x == 0.0 && k.j[9].y > 0.0
+    }
+}
+
+test "ped gestures shift the torso without the hips or gaze anchor" {
+    let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    let k = PedSkeleton { j: [zero; 23] }
+    gesture_torso(mut k, DynamicsVec { x: 0.25, y: 1.0, z: -0.25 })
+    assert k.j[3].x == 0.25 && k.j[22].y == 1.0
+    assert k.j[4].x == 0.0 && k.j[11].y == 0.0 && k.j[0].y == 0.0
+}

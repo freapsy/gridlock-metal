@@ -244,87 +244,68 @@ struct CastMember {
 
 // Somebody at the wheel of a mission car. Far from the player, where the streets are not loaded, the car glides along its route instead of being simulated, and
 // one that is stuck out of sight gets free the same way.
-struct Driver {
+struct Driver : gridlock_MissionDriver {
+  Driver() : gridlock_MissionDriver{} { land = true; }
   Pilot ai;
-  std::vector<vec3> way;
-  size_t k = 0;
-  bool ghost = false;
-  float v = 0, ghostT = 0, still = 0;
-  int tick = 0;
-  bool land = true;
+  std::vector<gridlock_DynamicsVec> way;
   static bool loaded(vec3 p) {
     for (auto &t : W.tile)
       if (t->state == Tile::LIVE && t->dist(p) <= 0) return true;
     return false;
   }
   void drive(Vehicle &c, vec3 goal, vec3 goalV, float top, bool rude, float dt) {
-    if (c.wrecked) {
+    if (!c.wrecked && tick % 20 == 0) land = loaded(c.p) && loaded(c.p + c.fwd() * 12);
+    auto point = [](vec3 v) -> gridlock_DynamicsVec { return {v.x, v.y, v.z}; };
+    auto native = [](gridlock_DynamicsVec v) -> vec3 { return {v.x, v.y, v.z}; };
+    auto route = [&] {
+      const auto path = gMap.route(c.p, goal, c.fwd());
+      way.clear();
+      way.reserve(path.size());
+      for (vec3 p : path) way.push_back(point(p));
+    };
+    auto *state = static_cast<gridlock_MissionDriver *>(this);
+    gridlock_MissionDriveInput frame{point(c.p), point(hero.p), point(c.v), point(goal),
+                                     c.speed(), c.up().y, c.health, top, dt, c.wrecked, false};
+    auto evaluate = [&] {
+      const gridlock_DynamicsVec empty{};
+      return bloodCall<grid_mission_driver>(state, &frame, way.empty() ? &empty : way.data(), way.size());
+    };
+    auto motion = evaluate();
+    if (motion.wrecked) {
       c.in = VehCtl();
       return;
     }
-    float d = len(c.p - hero.p);
-    if (tick++ % 20 == 0) land = loaded(c.p) && loaded(c.p + c.fwd() * 12);
-    if (c.health < .15f) c.health = .15f;
-    if (!ghost) {
-      if (c.mode != VM_SIM) c.mode = VM_SIM;
+    c.health = motion.health;
+    if (motion.physical) {
+      c.mode = VM_SIM;
       c.engine = true;
       c.in = ai.drive(c, goal, goalV, top, rude, dt);
-      still = fabsf(c.speed()) < 1.2f && top > 3 ? still + dt : 0;
-      bool flipped = c.up().y < .3f;
-      if (d > 175 || !land || (still > 5 && d > 40) || (flipped && d > 30 && still > 2)) {
-        ghost = true;
-        ghostT = still > 2 ? 2.5f : 0;
-        way = gMap.route(c.p, goal, c.fwd());
-        k = 0;
-        v = std::max(6.f, std::min(top, len(c.v)));
-        still = 0;
+    } else {
+      c.mode = VM_PARKED;
+      c.in = VehCtl();
+      if (motion.route_before) {
+        route();
+        frame.routed = true;
+        motion = evaluate();
       }
-      return;
-    }
-    ghostT -= dt;
-    c.mode = VM_PARKED;
-    c.in = VehCtl();
-    if (way.size() < 2 || k + 1 >= way.size()) {
-      if (len(flat(goal - c.p)) > 25 && tick % 60 == 0) {
-        way = gMap.route(c.p, goal, c.fwd());
-        k = 0;
-      }
-      if (way.size() < 2) {
-        ghost = false;
-        return;
-      }
-    }
-    v = damp(v, std::min(top, 17.f) * .85f, 1, dt);
-    float go_ = v * dt;
-    while (k + 1 < way.size()) {
-      vec3 e = way[k + 1] - c.p;
-      float L = len(e);
-      if (L > go_) {
-        c.p += e * (go_ / L);
-        c.q = qlerp(c.q, qbasis(norm(e), {0, 1, 0}), 1 - expf(-8 * dt));
-        c.v = norm(e) * v;
-        break;
-      }
-      c.p = way[k + 1];
-      go_ -= L;
-      k++;
-    }
-    c.w = {0, 0, 0};
-    if (tick % 20 == 0 && d < 160 && ghostT <= 0 && land) {
-      bool room = true;
-      for (auto &o : cars.v)
-        if (o.on && o.id != c.id && len(o.p - c.p) < 5.5f) room = false;
-      if (room) {
-        ghost = false;
-        c.p.y = W.ground(c.p.x, c.p.z, c.p.y + 1).y + .05f;
-        c.mode = VM_SIM;
-        ai.reset();
+      if (!motion.settle) return;
+      c.p = native(motion.position);
+      c.v = native(motion.velocity);
+      c.w = {0, 0, 0};
+      if (motion.steering)
+        c.q = qlerp(c.q, qbasis(native(motion.direction), {0, 1, 0}), motion.blend);
+      if (motion.check_room) {
+        float nearest = 1e9f;
+        for (const auto &o : cars.v)
+          if (o.on && o.id != c.id) nearest = std::min(nearest, len(o.p - c.p));
+        if (bloodCall<grid_mission_rejoin>(state, nearest)) {
+          c.p.y = W.ground(c.p.x, c.p.z, c.p.y + 1).y + .05f;
+          c.mode = VM_SIM;
+          ai.reset();
+        }
       }
     }
-    if (tick % 400 == 0) {
-      way = gMap.route(c.p, goal, c.fwd());
-      k = 0;
-    }
+    if (motion.route_after) route();
   }
 };
 
@@ -347,7 +328,7 @@ struct Race {
   std::vector<Mark> trail;  // where the player drove, every eight meters, and the gate he was heading for
   vec3 g(int i) const { return gate[i % gate.size()]; }
   int last() const { return laps > 1 ? (int)gate.size() * laps : (int)gate.size() - 1; }
-  float along(int i, vec3 p) const { return i * 1000.f - std::min(999.f, len(flat(g(i) - p))); }  // how far somebody is who makes for gate i
+  std::vector<gridlock_RaceOpponent> rivals;  // reused across both phases of a race tick
 };
 
 struct Def {
@@ -360,7 +341,6 @@ struct Def {
   bool phone;
   const char *call;
 };
-static const vec3 PERMIT_AT{-23.5f, 1, 1.2f}, STAMP_AT{-72, 1, 1.2f};  // the errand of the first job
 // ---- the jobs: who gives them, where he stands, what must be done before ----
 static const Def DEF[] = {
     {"BLOCK PARTY", C_MINA, {-38, 1, 8.4f}, -PI / 2, {-1, -1, -1}, 100, true, nullptr},
@@ -458,8 +438,6 @@ static const int DEF_N = sizeof DEF / sizeof *DEF;
 static const vec3 AT_POUND{-184, 1, 121}, AT_MURRAY{-82.6f, 1, 26}, AT_GT{301, 1, -299.3f}, AT_COINS{-174.5f, 1, 124}, AT_OFFICE{1131, 1, -90},
     AT_BINGO{-101.5f, 1, -300}, AT_LIMO{136, 1, 117}, AT_BUS{-1651, 41, 172}, DECK_END{-698, 19, 46}, AT_TURN{-1560, 41, -440}, AT_CLIFF{-1384, 44, -440},
     AT_RIVER{-1250, 3, -440};
-static const vec3 DROPS[] = {{626.5f, 1, 40}, {781.5f, 1, -114}, {978.4f, 1, -118}, {1157, 1, -566}, {870, 1, -771}};
-static const float DROP_T[] = {145, 110, 85, 150, 135};
 // What Murray sells, one thing at a time. It waits at the barricade outside home, and there is another one whenever he comes back without it.
 static const struct {
   int kind;
@@ -725,113 +703,75 @@ struct Interiors {
     gInside = i;
   }
   // A hold-up. A gun on anybody who sells something: his hands go up, he empties the till, and under the counter he has long pressed the button.
-  struct Holdup {
-    int id = -1;
-    float t = 0, until = 0;  // how long it has been going on; when he can be robbed again
-    int given = 0;
-  } hold;
-  std::vector<std::pair<int, float>> robbed;  // whom, and until when there is nothing in his till
-  float alarmT = -1;
-  vec3 alarmP;
+  gridlock_ShopHold hold{-1, 0, 0.f, -1.f, {}};
+  struct Ledger : gridlock_ShopLedger {
+    Ledger() : gridlock_ShopLedger{} {}
+    void clear() { first = count = 0; }
+  } robbed;
   bool empty(int id) const {
-    for (auto &q : robbed) if (q.first == id && gTime < q.second) return true;
-    return false;
+    return robbed.count && bloodCall<grid_shop_empty>(static_cast<const gridlock_ShopLedger *>(&robbed), id, gTime);
   }
   void holdup() {
-    if (alarmT > 0 && (alarmT -= DT) <= 0) {
-      police.crime(1.6f, 2, alarmP, true);
+    gridlock_ShopVendor vendors[NPC_N];
+    size_t count = 0;
+    for (int i = 0; i < NPC_N; ++i) {
+      const auto &n = life.npc[i];
+      if (n.on && n.vendor && n.mode == Life::M_HANDS)
+        vendors[count++] = {i, len(n.p - hero.p), life.aimedAt(n), n.clerk};
+    }
+    if (!count && hold.id < 0 && hold.alarm <= 0) return;
+    const auto point = [](vec3 p) -> gridlock_MapPosition { return {p.x, p.y, p.z}; };
+    const gridlock_ShopFrame frame{point(hero.p), point(rooms[0].door), point(rooms[1].door), gInside, gTime, DT};
+    gridlock_Rng random{life.r.s};
+    const auto action = bloodCall<grid_shop_tick>(&hold, static_cast<gridlock_ShopLedger *>(&robbed),
+                                                  &random, &frame, vendors, count);
+    life.r.s = random.s;
+    if (action.report) {
+      const auto &p = action.alarm_at;
+      police.crime(1.6f, 2, {p.x, p.y, p.z}, true);
       gDash.hint("The silent alarm went off. Police are on the way", 4);
     }
-    const Life::Npc *v = nullptr;
-    int at = -1;
-    for (int i = 0; i < NPC_N; i++) {
-      const Life::Npc &n = life.npc[i];
-      if (n.on && n.vendor && n.mode == Life::M_HANDS && len(n.p - hero.p) < 6 && life.aimedAt(n) && !empty(i)) v = &n, at = i;
-    }
-    if (!v) {
-      hold.id = -1;
-      return;
-    }
-    const bool shop = gInside >= 0 || v->clerk;  // more in the till than in the tin of a cart
-    if (hold.id != at) {
-      hold = {};
-      hold.id = at;
-      if (alarmT <= 0) alarmT = shop ? 14.f : 9.f, alarmP = gInside >= 0 && gInside < 2 ? rooms[gInside].door : hero.p;
-      gDash.hint("Keep the gun on him. He is emptying the till", 3);
-    }
-    hold.t += DT;
-    if (hold.t > 1.6f + .9f * hold.given) {  // four handfuls
-      hold.given++;
-      const long part = (shop ? 55 : 14) + life.r.i(shop ? 60 : 16);
-      places.pay(part, hold.given == 4 ? "That was all of it" : nullptr);
-      if (hold.given < 4) return;
-      robbed.push_back({at, gTime + 600});
-      if (robbed.size() > 24) robbed.erase(robbed.begin());
-      hold.id = -1;
-    }
+    if (action.started) gDash.hint("Keep the gun on him. He is emptying the till", 3);
+    if (action.pay) places.pay(action.pay, action.last ? "That was all of it" : nullptr);
   }
   int greeted = -1;  // the open door he has just been told about
-  void doors() {  // outside: the two street doors, and the places whose doors stand open
-    int at = -1;
-    for (int i = 0; i < (int)(sizeof OPEN_DOORS / sizeof *OPEN_DOORS); i++) {
-      const OpenDoor &d = OPEN_DOORS[i];
-      if (d.beacon && len2(flat(d.p - hero.p)) < 60 * 60) beacons.add(d.p + vec3{0, .05f, 0}, .7f, OPEN_COL, false);
-      if (near2(d.p, hero.p, 7, 3)) at = i;
-    }
-    if (at >= 0 && at != greeted) gDash.hint(std::string(OPEN_DOORS[at].name) + " is open. Walk in", 3);
-    greeted = at;
-    for (int i = 0; i < 2; i++) {
-      Room &r = rooms[i];
-      const unsigned col = OPEN_COL;
-      gDash.blip(r.door, col, BI_DOOR, false, r.name);
-      if (len2(flat(r.door - hero.p)) > 110 * 110) continue;
-      beacons.add(r.door + vec3{0, .05f, 0}, 1.3f, col, false);
-      if (!near2(r.door, hero.p, 2.8f, 3)) continue;
-      if (hero.mode != PM_FOOT && hero.mode != PM_BOARD) continue;
-      gDash.hint(std::string("E: into ") + r.name, .2f);
-      if (!gKeys.act) continue;
-      gKeys.act = false;
-      places.dip([this, i] { place(i); });
+  void doors(const gridlock_AccessPlan &a) {
+    for (size_t i = 0; i < sizeof OPEN_DOORS / sizeof *OPEN_DOORS; ++i)
+      if (a.lights & (1u << i)) beacons.add(OPEN_DOORS[i].p + vec3{0, .05f, 0}, .7f, OPEN_COL, false);
+    if (a.welcome) gDash.hint(std::string(OPEN_DOORS[a.greeted].name) + " is open. Walk in", 3);
+    greeted = a.greeted;
+    for (int i = 0; i < 2; ++i) {
+      const auto &r = rooms[i];
+      gDash.blip(r.door, OPEN_COL, BI_DOOR, false, r.name);
+      if (a.signs & (1u << i)) beacons.add(r.door + vec3{0, .05f, 0}, 1.3f, OPEN_COL, false);
+      if (a.prompts & (1u << i)) gDash.hint(std::string("E: into ") + r.name, .2f);
+      if (a.enter == i) {
+        gKeys.act = false;
+        places.dip([this, i] { place(i); });
+      }
     }
   }
-  void inside() {  // in a room: the way out and everything in arm's reach
-    Room &r = rooms[gInside];
-    if(keeperSlot[gInside]<0 && len(life.me-r.p)<8) staff(gInside);
-    vec3 exitP = r.p + vec3{3.4f, .05f, 0};
+  void inside(const gridlock_AccessPlan &a, vec3 exitP) {
+    const auto &r = rooms[gInside];
     beacons.add(exitP + vec3{0, .05f, 0}, 1.f, 0x8a7a40, false);
-    if (near2(exitP, hero.p, 1.8f, 3)) {
-      gDash.hint("E: back to the street", .2f);
-      if (gKeys.act) {
-        gKeys.act = false;
-        places.dip([this] { place(-1); });
-        return;
-      }
+    if (a.exit_hint) gDash.hint("E: back to the street", .2f);
+    if (a.clerk_hint) gDash.hint(r.shop ? "E: browse the racks" : "E: talk to dispatch", .2f);
+    if (a.leave || a.browse || a.dispatch || a.scores || a.toggle || a.challenge) gKeys.act = false;
+    if (a.leave) places.dip([this] { place(-1); });
+    if (a.browse) {
+      gShopMenu = true;
+      gShopSel = 0;
     }
-    const int clerk=keeperSlot[gInside];
-    if (clerk>=0 && life.npc[clerk].vendor && Life::up(life.npc[clerk]) && life.npc[clerk].mode != Life::M_HANDS && !empty(clerk) && near2(r.p + r.keeper, hero.p, 2.7f, 3)) {
-      gDash.hint(r.shop ? "E: browse the racks" : "E: talk to dispatch", .2f);
-      if (gKeys.act) {
-        gKeys.act = false;
-        if (r.shop) {
-          gShopMenu = true;
-          gShopSel = 0;
-        } else {
-          gDash.talk(r.who, DP[sayI++ % 3]);
-        }
-      }
-    }
-    if (gKeys.act && near2(r.p + r.board, hero.p, 2.3f, 3)) {
-      gKeys.act = false;
+    if (a.dispatch) gDash.talk(r.who, DP[sayI++ % 3]);
+    if (a.scores) {
       gDash.talk(r.shop ? "SHOP BOARD" : "DEPOT BOARD", fmt("Tricks landed %s. Best combo %s", commas(gTrickTotal).c_str(), commas(sk8.best).c_str()));
       gDash.talk(r.shop ? "SHOP BOARD" : "DEPOT BOARD", fmt("Trick score %s. Cash $%s. Day %d", commas(sk8.score).c_str(), commas(hero.cash).c_str(), (int)gDay + 1));
     }
-    if (r.shop && gKeys.act && near2(r.p + r.radio, hero.p, 1.9f, 3)) {
-      gKeys.act = false;
+    if (a.toggle) {
       snd.music = !snd.music;
       gDash.hint(fmt("The radio: %s", snd.music ? "ON" : "OFF"), 2);
     }
-    if (!r.shop && gKeys.act && near2(r.p + vec3{-4.4f, 0, -1.f}, hero.p, 2.3f, 3)) {  // the challenge board by the map
-      gKeys.act = false;
+    if (a.challenge) {
       std::string cl = std::string("Today: ") + chalName(gChalKind) + (gChalDone ? ". Done - $150 taken" : gChalKind == 1 ? fmt(" (%d/3)", gChalProg) : ". $150 when it is in the bag");
       gDash.talk("CHALLENGE BOARD", cl);
     }
@@ -840,34 +780,75 @@ struct Interiors {
     holdup();
     indoors.step();
     if (gInside == Indoors::ROOM) return;
-    if(gInside>=0 && len(hero.p-rooms[gInside].p)>14) { gInside=-1; gShopMenu=false; }
-    if (gInside < 0)
-      doors();
-    else
-      inside();
+    static_assert(sizeof OPEN_DOORS / sizeof *OPEN_DOORS <= 32 && PM_FOOT == 0 && PM_BOARD == 1);
+    static const auto signs = [] {
+      std::vector<gridlock_AccessDoor> list;
+      for (const auto &d : OPEN_DOORS) list.push_back({{d.p.x, d.p.y, d.p.z}, d.beacon});
+      return list;
+    }();
+    const auto point = [](vec3 p) -> gridlock_MapPosition { return {p.x, p.y, p.z}; };
+    const bool local = gInside == 0 || gInside == 1;
+    const auto &r = rooms[local ? gInside : 0];
+    const vec3 exitP = r.p + vec3{3.4f, .05f, 0};
+    gridlock_AccessVisit visit{};
+    visit.player = point(hero.p);
+    visit.shop_door = point(rooms[0].door);
+    visit.depot_door = point(rooms[1].door);
+    visit.room = gInside;
+    visit.greeted = greeted;
+    visit.mode = hero.mode;
+    visit.key = gKeys.act;
+    if (local) {
+      visit.distance = len(hero.p - r.p);
+      visit.staff_distance = len(life.me - r.p);
+      visit.shop = r.shop;
+      visit.exit = point(exitP);
+      visit.keeper = point(r.p + r.keeper);
+      visit.board = point(r.p + r.board);
+      visit.radio = point(r.p + r.radio);
+      visit.challenge = point(r.p + vec3{-4.4f, 0, -1.f});
+    }
+    auto evaluate = [&] {
+      const int slot = local ? keeperSlot[gInside] : -1;
+      if (slot >= 0 && slot < NPC_N) {
+        const auto &clerk = life.npc[slot];
+        visit.staffed = true;
+        visit.vendor = clerk.vendor;
+        visit.upright = Life::up(clerk);
+        visit.hands = clerk.mode == Life::M_HANDS;
+        visit.empty = empty(slot);
+      }
+      return bloodCall<grid_interior_visit>(&visit, signs.data(), signs.size());
+    };
+    auto action = evaluate();
+    if (action.reset) {
+      gInside = -1;
+      gShopMenu = false;
+    }
+    if (action.outside) return doors(action);
+    if (action.staff) {
+      staff(gInside);
+      if (keeperSlot[gInside] >= 0) action = evaluate();
+    }
+    inside(action, exitP);
   }
   bool keys(const Input &in) {  // the counter menu owns the input while it is up
     if (!gShopMenu) return false;
     if (indoors.keys(in)) return true;
-    if (in.hit[K_UP]) gShopSel = (gShopSel + GEAR_N) % (GEAR_N + 1);
-    if (in.hit[K_DOWN]) gShopSel = (gShopSel + 1) % (GEAR_N + 1);
-    if (gShopSel == GEAR_N && (in.hit[K_ACT] || in.hit[K_OK])) gShopMenu = false;
-    if (in.hit[K_X] || in.hit[K_HELP]) { gShopMenu=false; return true; }
-    if (gShopSel < GEAR_N && (in.hit[K_ACT] || in.hit[K_OK])) buy(gShopSel);
+    static_assert(GEAR_N == 5 && K_COUNT == 44);
+    const auto choice = bloodCall<grid_shop_keys>(gShopSel, in.hit, K_COUNT);
+    gShopSel = choice.selected;
+    gShopMenu = choice.open;
+    if (choice.buy) buy(gShopSel);
     return true;
   }
   void buy(int i) {
-    int bit = 1 << i;
-    if (!(gGearOwned & bit)) {
-      if (!places.spend(GEAR[i].price)) return;  // spend() already explains himself
-      gGearOwned |= bit;
-    }
-    if (i < 2)
-      gGear[0] = i;  // the new deck replaces the old one
-    else if (i < 4)
-      gGear[1] = i - 2;
-    else
-      gGear[2] = 1;
+    const auto plan = bloodCall<grid_shop_buy>(i, gGearOwned, gGear[0], gGear[1], gGear[2]);
+    if (plan.charge && !places.spend(GEAR[i].price)) return;
+    gGearOwned = plan.owned;
+    gGear[0] = plan.deck;
+    gGear[1] = plan.wheels;
+    gGear[2] = plan.tape;
     gearCalc();
     snd.play(SX_CASH, .5f);
     gDash.hint(fmt("%s. %s", GEAR[i].name, GEAR[i].blurb), 2.5f);
@@ -1029,44 +1010,48 @@ struct Missions {
   }
   // Mission car k is where he should be: points him back to it when he is not aboard.
   bool atWheel(int k, const char *what) {
-    if (Vehicle *c = veh(k)) {
-      tipT = c->up().y < .35f && len(c->v) < 1.5f && c->s().cls == VC_CAR ? tipT + DT : 0;
-      if (tipT > 3) {
-        tipT = 0;
-        float w = c->yaw();
-        c->p.y = W.ground(c->p.x, c->p.z, c->p.y + 1).y + .2f;
-        c->q = qaxis({0, 1, 0}, -w);
-        c->v = c->w = {0, 0, 0};
-        snd.play(SX_THUD, .6f);
-      }
-    }  // on its roof nobody could get in: friendly New Yorkers turn it over
-    if (aboard(k)) {
+    Vehicle *c = veh(k);
+    if (!c) return false;
+    static_assert(PM_CAR == 2 && PM_BIKE == 3 && PM_ENTER == 7);
+    const gridlock_RecoveryFrame frame{
+        __builtin_bit_cast(gridlock_TrafficQuaternion, c->q), __builtin_bit_cast(gridlock_DynamicsVec, c->v),
+        tipT, stuckT, DT, hero.mode, hero.veh, car[k].i, c->s().cls == VC_CAR};
+    const auto plan = bloodCall<grid_mission_recovery>(&frame);
+    tipT = plan.tipped;
+    if (plan.turn) {
+      c->p.y = W.ground(c->p.x, c->p.z, c->p.y + 1).y + .2f;
+      c->q = __builtin_bit_cast(quat, plan.rotation);
+      c->v = c->w = {0, 0, 0};
+      snd.play(SX_THUD, .6f);
+    }
+    if (!plan.aboard) pull = c->id;
+    stuckT = plan.entering;
+    if (plan.aboard) return true;
+    if (plan.tow) {
+      float s;
+      int l = gMap.nearest(c->p, &s, {0, 0, 0}, false, 40);
       stuckT = 0;
-      return true;
+      if (l >= 0) {
+        vec3 d, q = gMap.at(l, s, &d);
+        const gridlock_RecoveryLane lane{__builtin_bit_cast(gridlock_DynamicsVec, q), __builtin_bit_cast(gridlock_DynamicsVec, d)};
+        gridlock_RecoveryCandidate rows[VEH_MAX];
+        int n = 0;
+        for (const auto &o : cars.v)
+          if (o.on) rows[n++] = {__builtin_bit_cast(gridlock_DynamicsVec, o.p), o.id, o.mission, o.driver == DR_PLAYER};
+        const auto tow = bloodCall<grid_mission_tow>(&lane, rows, n);
+        for (uint64_t i = 0; i < tow.count; ++i) cars.remove(rows[i].id);
+        c->p = __builtin_bit_cast(vec3, tow.position);
+        c->q = __builtin_bit_cast(quat, tow.rotation);
+        c->v = c->w = {0, 0, 0};
+        snd.play(SX_THUD, .5f);
+        gDash.hint("Two pigeons and a tourist pull it out onto the road", 3);
+      }
     }
-    if (Vehicle *c = veh(k)) {
-      pull = c->id;
-      if (hero.mode == PM_ENTER && (stuckT += DT) > 9) {
-        float s;
-        int l = gMap.nearest(c->p, &s, {0, 0, 0}, false, 40);
-        stuckT = 0;
-        if (l >= 0) {
-          vec3 d, q = gMap.at(l, s, &d);
-          for (auto &o : cars.v)
-            if (o.on && !o.mission && o.driver != DR_PLAYER && len2(o.p - q) < 40) cars.remove(o.id);
-          c->p = q + vec3{0, .2f, 0};
-          c->q = qaxis({0, 1, 0}, -atan2f(d.z, d.x));
-          c->v = c->w = {0, 0, 0};
-          snd.play(SX_THUD, .5f);
-          gDash.hint("Two pigeons and a tourist pull it out onto the road", 3);
-        }
-      }  // wedged where he cannot climb in
-      gDash.task = what;
-      gDash.goalOn = true;
-      gDash.goal = c->p;
-      gDash.blip(c->p, 0x4aa8ff, BI_CAR, true);
-      beacons.add(c->p, 1.4f, 0x4aa8ff);
-    }
+    gDash.task = what;
+    gDash.goalOn = true;
+    gDash.goal = c->p;
+    gDash.blip(c->p, 0x4aa8ff, BI_CAR, true);
+    beacons.add(c->p, 1.4f, 0x4aa8ff);
     return false;
   }
   void talk(int slot, std::vector<Beat> b, std::function<void()> then = nullptr) {
@@ -1245,14 +1230,13 @@ struct Missions {
   void pass(const char *last = nullptr) {
     save.m = -1;
     const Def &d = DEF[cur];
-    int m = cur;
-    bool again = done >> m & 1;
-    done |= 1u << m;
-    places.pay(again ? d.pay / 4 : d.pay);
-    gDash.say("JOB DONE", std::string(d.name) + (again ? "  (again)  $" : "  $") + commas(again ? d.pay / 4 : d.pay), 0xffc020, 5);
+    const auto award = bloodCall<grid_mission_pass>(done, cur, d.pay);
+    done = award.flags;
+    places.pay(award.pay);
+    gDash.say("JOB DONE", std::string(d.name) + (award.first ? "  $" : "  (again)  $") + commas(award.pay), 0xffc020, 5);
     snd.play(SX_PASSED, .75f);
     if (last) say(d.who, last);
-    if (m == 11 && !again) finale();
+    if (award.finale) finale();
     clean();
     cur = -1;
     story = false;
@@ -1272,13 +1256,6 @@ struct Missions {
       failT = 25;
     }
   }
-  bool open(int m) const {
-    if (m && !(done & 1)) return false;
-    for (int n : DEF[m].need)
-      if (n >= 0 && !(done >> n & 1)) return false;
-    return true;
-  }
-
   // ---- races ----
   // Gates of a street race are pulled onto the lane that leads the right way.
   void raceStart(std::vector<vec3> gates, int laps, float R, bool lanes = true) {
@@ -1327,22 +1304,52 @@ struct Missions {
   // 0 on the way, 1 finished; race.place tells how. Rivals wait for a player who falls behind and hurry after one who leads.
   int raceStep(float dt, const char *what) {
     Race &q = race;
-    if (q.count > 0) {
-      float c = q.count;
-      q.count -= dt;
-      own = true;
+    const auto point = [](vec3 p) { return gridlock_MapPosition{p.x, p.y, p.z}; };
+    if (q.count <= 0) {
+      if (const Vehicle *m = mine())
+        if (m->up().y > .9f && (q.trail.empty() || len(flat(m->p - q.trail.back().p)) > 8)) {
+          q.trail.push_back({m->p, norm(flat(q.trail.empty() ? m->fwd() : m->p - q.trail.back().p)), q.at});
+          if (q.trail.size() > 24) q.trail.erase(q.trail.begin());
+        }
+    }
+    const Race::Mark *mark = q.trail.size() > 18 ? &q.trail[q.trail.size() - 18] : nullptr;
+    const vec3 G = q.g(q.at);
+    const gridlock_RaceFrame frame{
+        point(hero.p), point(G), point(mark ? mark->p : vec3{}), point(mark ? q.g(mark->at) : vec3{}),
+        dt, q.R, q.t, q.count, q.liftT, mark ? dot(flat(mark->p - hero.p), yawDir(cam.yaw)) : 0.f,
+        q.at, q.last(), q.home, mark ? mark->at : 0, q.over};
+    // Keep a valid slice pointer on the solo motocross course.
+    auto &rivals = q.rivals;
+    rivals.resize(std::max(size_t(1), q.foe.size()));
+    for (size_t i = 0; i < q.foe.size(); ++i) {
+      const auto &f = q.foe[i];
+      const Vehicle *c = veh(f.slot);
+      auto &r = rivals[i];
+      r = {};
+      r.active = c && !c->wrecked && !f.in;
+      if (r.active) {
+        r.position = point(c->p);
+        r.goal = point(q.g(f.at));
+        r.top = f.top;
+        r.gate = f.at;
+        r.place = f.place;
+      }
+    }
+    const auto plan = bloodCall<grid_story_race>(&frame, rivals.data(), q.foe.size());
+    if (plan.starting) {
+      q.count = plan.countdown;
+      own = !plan.go;
       if (Vehicle *m = mine()) {
         m->v = vec3{0, std::min(0.f, m->v.y), 0};
         m->in = VehCtl();
         m->in.hand = true;
       }
       for (int i = 3; i >= 1; i--)
-        if (c > i && q.count <= i) {
+        if (plan.bells & (1u << i)) {
           gDash.say(std::to_string(i), "", 0xffc020, .8f);
           snd.play(SX_BELL, .5f, 0, .8f);
         }
-      if (q.count <= 0) {
-        own = false;
+      if (plan.go) {
         gDash.say("GO!", "", 0x7af08a, .9f);
         snd.play(SX_BELL, .8f, 0, 1.4f);
       }
@@ -1357,56 +1364,49 @@ struct Missions {
       gDash.task = what;
       return 0;
     }
-    q.t += dt;
-    vec3 G = q.g(q.at);
+    q.t = plan.time;
+    q.liftT = plan.cooldown;
+    q.at = plan.gate;
+    q.place = plan.place;
+    q.over = plan.finished;
     goal(G, what, q.R * .55f);
-    if (q.at < q.last()) beacons.add(onLand(q.g(q.at + 1)), q.R * .35f, 0x8a7a40, false);
-    float me = q.along(q.at, hero.p);
-    q.liftT -= dt;
-    if (const Vehicle *m = mine())
-      if (m->up().y > .9f && (q.trail.empty() || len(flat(m->p - q.trail.back().p)) > 8)) {
-        q.trail.push_back({m->p, norm(flat(q.trail.empty() ? m->fwd() : m->p - q.trail.back().p)), q.at});
-        if (q.trail.size() > 24) q.trail.erase(q.trail.begin());
-      }
-    if (near2(G, hero.p, q.R, 6)) {
-      q.at++;
-      snd.play(SX_CHECKPOINT, .6f);
-      if (q.at > q.last()) q.over = true;
-    }
-    q.place = 1 + q.home;
-    for (auto &f : q.foe) {
+    if (frame.gate < frame.last) beacons.add(onLand(q.g(frame.gate + 1)), q.R * .35f, 0x8a7a40, false);
+    if (plan.passed) snd.play(SX_CHECKPOINT, .6f);
+    bool lifted = false;
+    for (size_t i = 0; i < q.foe.size(); ++i) {
+      auto &r = rivals[i];
+      if (!r.active) continue;
+      auto &f = q.foe[i];
       Vehicle *c = veh(f.slot);
-      if (!c || c->wrecked || f.in) continue;
       if (c->driver < 0) c->driver = DR_RACER;
-      vec3 g = q.g(f.at), nx = q.g(std::min(f.at + 1, q.last()));
-      float s = q.along(f.at, c->p);
-      if (s > me && !q.over) q.place++;
-      // one who got stuck far behind and out of sight turns up again in the mirror: on the player's own trail, 140 meters back
-      if (s < me && q.liftT <= 0 && q.trail.size() > 18 && len2(flat(c->p - hero.p)) > 260 * 260) {
-        const Race::Mark &w = q.trail[q.trail.size() - 18];
-        if (dot(flat(w.p - hero.p), yawDir(cam.yaw)) < -40 && cars.nearest(w.p, 7) < 0) {
-          c->p = w.p + vec3{0, .1f, 0};
-          c->q = qaxis({0, 1, 0}, -atan2f(w.d.z, w.d.x));
-          c->v = w.d * 18;
-          c->w = {0, 0, 0};
-          f.at = w.at;
-          f.d = Driver();
-          g = q.g(f.at);
-          nx = q.g(std::min(f.at + 1, q.last()));
-          q.liftT = 9;
-        }
+      // The preceding driver may have just moved into or out of this spot.
+      if (r.lift && mark && !lifted && cars.nearest(mark->p, 7) < 0) {
+        c->p = mark->p + vec3{0, .1f, 0};
+        c->q = qaxis({0, 1, 0}, -atan2f(mark->d.z, mark->d.x));
+        c->v = mark->d * 18;
+        c->w = {0, 0, 0};
+        f.d = Driver();
+        r.gate = mark->at;
+        r.goal = frame.marker_goal;
+        r.speed = r.lifted_speed;
+        q.liftT = plan.after_lift;
+        lifted = true;
       }
-      float lead = (f.at - q.at) * 250.f + len(flat(G - hero.p)) - len(flat(g - c->p)), top = f.top * clampf(1 - lead / 400, .5f, 1.1f);
-      f.d.drive(*c, g, norm(flat(nx - g)) * 6, top, true, dt);
-      if (near2(g, c->p, std::max(9.f, q.R), 7)) {
-        if (++f.at > q.last()) {
-          f.in = true;
-          f.place = ++q.home;
-        }
-      }
+      const vec3 g = q.g(r.gate), nx = q.g(std::min(r.gate + 1, frame.last));
+      f.d.drive(*c, g, norm(flat(nx - g)) * 6, r.speed, true, dt);
+      r.position = point(c->p);
       gDash.blip(c->p, 0xff6a3a, BI_ENEMY, true);
     }
     if (!q.foe.empty()) {
+      q.home = bloodCall<grid_story_arrivals>(rivals.data(), q.foe.size(), frame.last, q.home, q.R);
+      for (size_t i = 0; i < q.foe.size(); ++i) {
+        const auto &r = rivals[i];
+        if (!r.active) continue;
+        auto &f = q.foe[i];
+        f.at = r.gate;
+        f.in = r.finished;
+        f.place = r.place;
+      }
       gDash.countName = "PLACE";
       gDash.count = q.place;
       gDash.countMax = (int)q.foe.size() + 1;
@@ -1437,7 +1437,7 @@ struct Missions {
   std::string where;
   void script(float dt);
   void side(float dt);
-  void offers(float dt);
+  bool offers(float dt);
   void idle(float dt);
   void sideBegin(int kind, int n = 0);
   void quit(const std::string &why) {
@@ -1449,28 +1449,26 @@ struct Missions {
     streak = 0;
   }
   vec3 kerb(vec3 c, float r0, float r1);
-  void taxi(float dt);
+  void dispatch(float dt);
   void vigil(float dt);
   void street(float dt);
   void cross(float dt);
   void tricks(float dt);
-  void courier(float dt);
   void yard();
   void step(float dt);
   void sceneStep(float dt) {
     if (scene.empty()) return;
     if (hero.veh >= 0) cars.v[hero.veh].v *= .96f;
-    if (gKeys.ok && beatT > .3f) beatD = 0;
-    beatT += dt;
+    const size_t bytes = beat < scene.size() ? strlen(scene[beat].text) : 0;
+    const auto cue = bloodCall<grid_mission_dialogue>(beatT, beatD, dt, gKeys.ok, beat, scene.size(), bytes);
+    beatT = cue.elapsed;
+    beatD = cue.duration;
     gKeys.ok = false;
-    if (beatD > 0 && beatT < beatD) return;
-    if (beatD > 0 || beatT > .02f + beatD) {
-      if (beatD > 0 || beat > 0) {
-        gDash.line.clear();
-        gDash.lineT = 0;
-      }
+    if (cue.clear) {
+      gDash.line.clear();
+      gDash.lineT = 0;
     }
-    if (beat >= scene.size()) {
+    if (cue.finished) {
       scene.clear();
       face = true;
       gDash.line.clear();
@@ -1481,9 +1479,8 @@ struct Missions {
       }
       return;
     }
+    if (!cue.advance) return;
     const Beat &b = scene[beat++];
-    beatT = 0;
-    beatD = 1.2f + strlen(b.text) * .048f;
     gDash.talk(CAST_NAME[b.who], b.text, beatD + .1f);
   }
   // After a scene and at the start of a second try he looks down the road he has to take.
@@ -1594,56 +1591,65 @@ static bool gStory = true;  // gStory: the first call comes by itself
 void Missions::script(float dt) {
   // How many stars a job may cost, how firmly they hold on to him, and how much of the traffic stays: races, films and errands are left alone, and a chase
   // needs some road.
-  static const float CAP[DEF_N] = {0, 1, 1, 0, 0, 0, 1, 2, 2, 0, 0, 4}, GRIP[DEF_N] = {1, 6, 5, 1, 1, 1, 3, 6, 6, 1, 1, 5},
-                     EASE[DEF_N] = {1, .45f, .5f, .45f, .4f, 1, 1, .45f, .4f, .35f, 1, .45f};
-  police.cap = (cur == 1 && st != 2) || (cur == 2 && (st < 2 || (st == 2 && t < 15))) || (cur == 7 && (st < 5 || num[2] > 0)) ||
-                       (cur == 8 && (st < 3 || num[4] > 1)) || (cur == 11 && (st < 2 || (st == 2 && num[5] == 0) || (st == 4 && num[2] > 0)))
-                   ? 0.f
-                   : CAP[cur];
-  police.grip = GRIP[cur];
-  traffic.ease = (cur == 4 && hero.p.x < -300) || (cur == 9 && hero.p.x < -60) ? .1f : EASE[cur];
+  static_assert(DEF_N == 12, "Review the Blood mission tables");
+  const auto limits = bloodCall<grid_mission_limits>(cur, st, t, num[2], num[4], num[5], hero.p.x);
+  if (!limits.valid) return;
+  police.cap = limits.cap;
+  police.grip = limits.grip;
+  traffic.ease = limits.ease;
   const vec3 yellow = rgb(0xf5c518), boot = rgb(0xe0b010);
   nurse(cur == 11 ? .18f : cur == 4 || cur == 9 ? .3f : .45f);
+  const auto point = [](vec3 p) { return gridlock_MapPosition{p.x, p.y, p.z}; };
+  const auto position = point(hero.p);
   switch (cur) {
-    case 0:  // the permit for the block party: fetch it, have it stamped, bring it back
-      if (len(flat(hero.p)) > 170) {
+    case 0: {  // the permit for the block party
+      const auto desk = point(DEF[0].at + yawDir(DEF[0].yaw) * 1.6f);
+      const auto permit = bloodCall<grid_story_permit>(st, &position, &desk, giftGone);
+      if (permit.rest > 0) {
         say(C_MINA, "Dex? DEX? He just walked off. We'll be here!");
         clean();
         cur = -1;
         story = false;
-        restT = 20;
+        restT = permit.rest;
         return;
       }
+      const vec3 target{permit.target.x, permit.target.y, permit.target.z};
       if (st == 0) {
         if (fresh) {
           phone(C_MINA, "Dex! Behind you! No, phone. The man from Permits is here with a clipboard.");
           phone(C_MINA, "I left OUR permit by the blue rail. Under a hot dog, I think. Grab it?", 5);
         }
-        goal(PERMIT_AT, "Pick up the permit by the blue rail", 1.2f);
-        if (at(PERMIT_AT, 1.8f)) {
+        goal(target, "Pick up the permit by the blue rail", permit.beacon);
+        if (permit.advance) {
           snd.play(SX_CATCH, .6f);
           next();
         }
       } else if (st == 1) {
         if (fresh) phone(C_MINA, "Now it needs a stamp. His colleague is up the street, by the other barrier. Run!");
-        goal(STAMP_AT, "Get the permit stamped up the street. Hold SHIFT to run", 1.6f);
-        if (at(STAMP_AT, 2.2f)) {
+        goal(target, "Get the permit stamped up the street. Hold SHIFT to run", permit.beacon);
+        if (permit.advance) {
           snd.play(SX_THUD, .6f);
           next();
         }
       } else {
         if (fresh) phone(C_MINA, "He's tapping his foot, Dex. Big finish!");
-        const vec3 desk = DEF[0].at + yawDir(DEF[0].yaw) * 1.6f;
-        goal(desk, "Bring the permit back to Mina", 1.4f);
-        if (at(desk, 2.2f)) {
+        goal(target, "Bring the permit back to Mina", permit.beacon);
+        if (permit.finish) {
           phone(C_MINA, "He stamped it again! He stamped my HAND, but it counts!", 1);
-          if (!giftGone) phone(C_MINA, "Oh, and somebody left a red Vesper at the barricade. Keys in it. I'm not SAYING anything.", 4.5f);
+          if (permit.mention_car) phone(C_MINA, "Oh, and somebody left a red Vesper at the barricade. Keys in it. I'm not SAYING anything.", 4.5f);
           pass();
         }
       }
       break;
+    }
 
-    case 1:  // steal back a towed cab, lose the police in the spray shop
+    case 1: {  // steal back a towed cab, lose the police in the spray shop
+      const vec3 guard = AT_POUND + vec3{3.4f, 0, 5.5f};
+      const Vehicle *cab = veh(0);
+      const gridlock_StoryCab job{
+          position, point(guard), point(AT_MURRAY), st, t, len(hero.v), hero.heat,
+          cab ? len(cab->col - rgb(0xf2b21a)) : 0.f, fresh, aboard(0), num[6] != 0};
+      const auto rescue = bloodCall<grid_story_cab>(&job);
       if (st == 0) {
         if (fresh)
           talk(0,
@@ -1656,9 +1662,8 @@ void Missions::script(float dt) {
       } else if (st == 1) {
         need(0, VK_CAB, AT_POUND, 0, rgb(0xf2b21a));
         goal(AT_POUND, "Get Murray's cab out of the Lott lot on 45th St", 2);
-        const vec3 guard = AT_POUND + vec3{3.4f, 0, 5.5f};
-        if (goons.empty() && near2(guard, hero.p, 90, 20) && Driver::loaded(guard)) goon(guard, PI / 2);
-        if (!goons.empty() && near2(guard, hero.p, 9, 3) && num[6] == 0) {
+        if (rescue.request_guard && goons.empty() && Driver::loaded(guard)) goon(guard, PI / 2);
+        if (rescue.alert && !goons.empty()) {
           num[6] = 1;
           police.rouse(goons[0], "Hey! No ticket, no taxi!");
           hint_("[J] punch, or hold [SHIFT] and run for the cab", 6);
@@ -1667,11 +1672,11 @@ void Missions::script(float dt) {
           gDash.goal = c->p;
           if (near2(c->p, hero.p, 7)) gDash.hint("F: get in", .2f);
         }
-        if (aboard(0)) next();
+        if (rescue.advance) next();
       } else if (st == 2) {
-        if (fresh) {
+        if (rescue.start_chase) {
           keep();
-          hero.heat = std::max(hero.heat, 1.f);
+          hero.heat = rescue.heat;
           snd.play(SX_BELL, 1, 0, .7f);
           places.freebie = true;
           say(C_LOTT, "Attention. A customer is leaving WITHOUT VALIDATING. Security!");
@@ -1679,10 +1684,7 @@ void Missions::script(float dt) {
         }
         if (!atWheel(0, "Get back in Doris")) break;
         goal(SPRAY[0].p, "Lose the police: drive into the spray shop on 11th Av", 2.4f);
-        if (len(veh(0)->col - rgb(0xf2b21a)) > .1f)
-          next();
-        else if (hero.heat <= 0 && t > 5)
-          next();
+        if (rescue.advance) next();
       } else if (st == 3) {
         if (fresh) {
           places.freebie = false;
@@ -1690,10 +1692,9 @@ void Missions::script(float dt) {
         }
         if (!atWheel(0, "Get back in Doris")) break;
         goal(AT_MURRAY, "Bring the cab to Murray on 10th Av", 3);
-        if (at(AT_MURRAY, 4.5f) && len(hero.v) < 2) {
-          bool pink = len(veh(0)->col - rgb(0xf2b21a)) > .1f;
+        if (rescue.deliver) {
           talk(0,
-               pink ? std::vector<Beat>{{C_MURRAY, "Doris! Baby! You're..."},
+               rescue.repainted ? std::vector<Beat>{{C_MURRAY, "Doris! Baby! You're..."},
                                         {C_MURRAY, "...is she pink?"},
                                         {C_DEX, "It's salmon."},
                                         {C_MURRAY, "Thirty-one years I drive a yellow cab. You know what? I look good next to salmon."}}
@@ -1709,6 +1710,7 @@ void Missions::script(float dt) {
       }
       if (dead(0)) fail("Doris is gone. Murray needs a minute.");
       break;
+    }
 
     case 2:  // a sports car over the bridge without a scratch
       if (st == 0) {
@@ -1725,7 +1727,7 @@ void Missions::script(float dt) {
             say(b.who, b.text);
         }
         need(0, VK_SPORT, AT_GT, 0, rgb(0xd8201a));
-        if (gKeys.ok && t > .4f) {
+        if (gKeys.ok && t > .4f && !gDash.line.empty()) {
           gDash.line.pop_front();
           gDash.lineT = 0;
           gKeys.ok = false;
@@ -1755,30 +1757,31 @@ void Missions::script(float dt) {
           return;
         }
         if (!atWheel(1, "Get back in the Vesper")) break;
-        Vehicle &c = *veh(1);
-        num[0] = std::min(num[0], c.health);
-        float shine = sat((c.health - .35f) / .65f);
-        gDash.meter = shine;
+        const gridlock_StoryVesper job{position, point(NJ_YARD), len(hero.v), hero.heat, veh(1)->health,
+                                      num[0], cnt != 0, num[1] != 0};
+        const auto sale = bloodCall<grid_story_vesper>(&job);
+        num[0] = sale.worst;
+        gDash.meter = sale.shine;
         gDash.meterName = "SHINE";
-        if (c.health > num[0] + .3f && !cnt) {
+        if (sale.repair_call) {
           cnt = 1;
           phone(C_LORRAINE, "A fresh coat of paint? You think of everything. What color? No. Surprise me.");
         }
-        if (shine <= 0) {
+        if (sale.ruined) {
           fail("\"I asked for a car, hon. You brought me an accordion.\"");
           return;
         }
-        if (hero.p.x < -900 && num[1] == 0) {
+        if (sale.checkpoint) {
           num[1] = 1;
           keep(1);
           phone(C_LORRAINE, "You're in Jersey! Boulevard East, then down the cliff road. The hairpins bite.");
         }
         goal(NJ_YARD, "Deliver the Vesper GT to the export yard in New Jersey, undamaged", 3.4f);
-        if (at(NJ_YARD, 5) && len(hero.v) < 2 && hero.heat <= 0) {
+        if (sale.deliver) {
           act[0].put(C_LORRAINE, NJ_YARD + vec3{4.6f, 1, 3.4f}, PI);
-          num[2] = shine;
+          num[2] = sale.shine;
           talk(0,
-               shine > .93f ? std::vector<Beat>{{C_LORRAINE, "Come to mama. Look at you. LOOK at you."},
+               sale.spotless ? std::vector<Beat>{{C_LORRAINE, "Come to mama. Look at you. LOOK at you."},
                                                 {C_LORRAINE, "Not a mark! Hon, I have nephews who can't bring me a SANDWICH in one piece."},
                                                 {C_DEX, "So who gets it?"},
                                                 {C_LORRAINE, "A dentist in Rotterdam. Every car on my board is wanted by somebody nice. Bring them any time."}}
@@ -1786,24 +1789,20 @@ void Missions::script(float dt) {
                                                 {C_DEX, "Potholes."},
                                                 {C_LORRAINE, "This pothole left a license plate number, hon. It comes out of the cut."},
                                                 {C_LORRAINE, "My board by the crane says what else needs a home. Any time."}},
-               [this] {
-                 long cut = (long)((1 - num[2]) * 1500);
-                 if (cut > 40) {
-                   hero.cash -= std::min(hero.cash, cut);
-                 }
+               [this, cut = long(sale.deduction)] {
+                 if (cut) hero.cash -= std::min(hero.cash, cut);
                  if (Vehicle *c = veh(1)) {
                    if (hero.veh == c->id) player.exit();
                  }
                  pass();
                });
           next();
-        } else if (at(NJ_YARD, 5) && hero.heat > 0)
+        } else if (sale.lose_police)
           gDash.hint("\"Not with THEM behind you!\" Lose the police first", .3f);
       }
       break;
 
     case 3: {  // envelopes across Midtown by BMX
-      const int N = 5;
       if (st == 0) {
         if (fresh)
           talk(0,
@@ -1813,41 +1812,46 @@ void Missions::script(float dt) {
                 {C_MO, "Bigger envelopes. GO!"}},
                [this] { next(); });
         need(0, VK_BMX, DEF[3].at + vec3{2.2f, 0, -2.4f}, PI / 2, rgb(0x1a9a4a));
-      } else if (st == 1) {
-        need(0, VK_BMX, DEF[3].at + vec3{2.2f, 0, -2.4f}, PI / 2, rgb(0x1a9a4a));
-        if (atWheel(0, "Get on the BMX: press F") || (hero.mode == PM_BIKE && driving(VK_BMX))) {
-          num[0] = DROP_T[0];
-          next();
+      } else if (st == 1 || st == 2) {
+        bool riding = false;
+        if (st == 1) {
+          need(0, VK_BMX, DEF[3].at + vec3{2.2f, 0, -2.4f}, PI / 2, rgb(0x1a9a4a));
+          riding = atWheel(0, "Get on the BMX: press F") || (hero.mode == PM_BIKE && driving(VK_BMX));
         }
-      } else if (st == 2) {
-        num[0] -= dt;
-        gDash.timer = std::max(0.f, num[0]);
+        const auto leg = bloodCall<grid_story_envelopes>(&position, st, cnt, num[0], dt, riding);
+        if (leg.invalid) {
+          fail("The delivery route is incomplete. Ask Mo for a new run.");
+          return;
+        }
+        num[0] = leg.remaining;
+        if (st == 1) {
+          if (leg.start) next();
+          break;
+        }
+        gDash.timer = leg.timer;
         gDash.countName = "ENVELOPES";
         gDash.count = cnt;
-        gDash.countMax = N;
+        gDash.countMax = leg.total;
         static const char *who[] = {"To Sixth Avenue: a man who sues pigeons", "To Fifth Avenue: a firm of eleven brothers",
                                     "To Madison Avenue: people who sell weather", "To Park Avenue: somebody's fourth divorce",
                                     "To 57th Street: this envelope is ticking. It is a watch. Probably"};
-        goal(DROPS[cnt], who[cnt], 3);
-        if (num[0] <= 0) {
+        goal({leg.target.x, leg.target.y, leg.target.z}, who[cnt], 3);
+        if (leg.expired) {
           fail("Late. The lawyers are billing you for the wait.");
           return;
         }
-        if (num[0] < 10 && num[0] + dt >= 10) say(C_MO, "Ten seconds! Pedal like it's downhill!");
-        if (at(DROPS[cnt], 4.2f)) {
-          cnt++;
+        if (leg.warn) say(C_MO, "Ten seconds! Pedal like it's downhill!");
+        if (leg.dropped) {
+          cnt = leg.delivered;
           snd.play(SX_TAPE, .8f, 0, 1.5f);
-          if (cnt < N) {
-            num[0] = std::min(num[0], 40.f) + DROP_T[cnt];
-            keep();
-          }
-          if (cnt == N) {
-            long tip = (long)num[0] * 10;
-            hero.cash += tip;
+          if (leg.complete) {
+            hero.cash += leg.tip;
             phone(C_MO, "All five! With time left! I'm putting your picture on the wall. Do you have a picture?", 1.5f);
             pass();
-          } else
-            gDash.say(fmt("%d TO GO", N - cnt), "", 0x7af08a, 1.4f);
+          } else {
+            keep();
+            gDash.say(fmt("%d TO GO", leg.total - cnt), "", 0x7af08a, 1.4f);
+          }
         }
       }
       break;
@@ -1883,16 +1887,17 @@ void Missions::script(float dt) {
           fail("Your bike is in more places than you are.");
           return;
         }
-        if (hero.veh < 0 && race.count <= 0) {
-          if ((num[1] += dt) > 14) regate();
+        const bool on = hero.veh >= 0;
+        const auto ride = bloodCall<grid_story_lookout>(dt, num[1], race.count, hero.p.x, on, hero.mode == PM_RAGDOLL, num[2] != 0);
+        num[1] = ride.away;
+        if (ride.recover) {
+          if (ride.reset_gate) regate();
           atWheel(0, "Back on the bike!");
-          if (hero.mode != PM_RAGDOLL) gDash.hint("F: pick the bike up", .2f);
-        } else
-          num[1] = 0;
-        bool on = hero.veh >= 0;
+          if (ride.hint) gDash.hint("F: pick the bike up", .2f);
+        }
         int e = raceStep(dt, "Race to the lookout in New Jersey");
         if (!on) atWheel(0, "Back on the bike!");
-        if (hero.p.x < -440 && num[2] == 0) {
+        if (ride.bridge) {
           num[2] = 1;
           say(C_CHIP, "I had the bridge closed for repairs. I own a vest and nine cones. NOBODY asks questions.");
         }
@@ -1908,7 +1913,12 @@ void Missions::script(float dt) {
       break;
     }
 
-    case 5:  // one take, one jump, and the tape as the punchline
+    case 5: {  // one take, one jump, and the tape as the punchline
+      const gridlock_StoryTake take{
+          recd.count, recd.oldest(), replay.started, st, cnt, dt, t, hero.p.x, hero.p.y,
+          num[0], num[1], num[2], num[4], fresh, st == 1 ? aboard(0) : hero.riding(),
+          st == 2 && Places::airborne(), veh(0) && veh(0)->wrecked, replay.on, hero.dead, gDash.line.empty()};
+      const auto cut = bloodCall<grid_story_take>(&take);
       if (st == 0) {
         if (fresh)
           talk(0,
@@ -1923,35 +1933,30 @@ void Missions::script(float dt) {
           car[0] = Slot();
         }
         if (!veh(0)) need(0, VK_SPORTBIKE, {-279, 1, 961}, PI, rgb(0xd8201a));
-        if (fresh) cnt++;
+        cnt = cut.attempt;
         gDash.countName = "TAKE";
         gDash.count = cnt;
         gDash.countMax = 5;
         if (atWheel(0, "Get on the red motorcycle")) {
           goal({-300, 2, 961}, "Full throttle up the ramp and over the gap. Do not steer", 2);
-          if (hero.p.x < -300 && hero.p.y > 1.6f) next();
-          if (t > 9 && t < 9.02f) hint_("Line up with the boards and hold W all the way to the top");
+          if (cut.launch) next();
+          if (cut.hint) hint_("Line up with the boards and hold W all the way to the top");
         }
       } else if (st == 2) {
-        if (fresh) {
-          say(C_VIC, "Rolling! ROLLING! Look scared! Good!");
-          num[0] = num[1] = 0;
-          num[2] = (float)recd.count;
-        }
-        bool air = Places::airborne();
-        if (air) num[0] += dt;
+        if (fresh) say(C_VIC, "Rolling! ROLLING! Look scared! Good!");
+        num[0] = cut.airtime;
+        num[1] = cut.landed;
+        num[2] = cut.mark;
         noGoal("Fly!");
-        bool down = !hero.riding() || (veh(0) && veh(0)->wrecked), good = hero.riding() && num[0] > 1 && !air && hero.p.x < -383 && hero.p.y < 6;
-        num[1] = good ? num[1] + dt : 0;
-        if (num[1] > .45f) {
+        if (cut.success) {
           next();
           return;
         }
-        if (down || t > 9 || (!air && t > 2.5f && num[0] < .8f)) {
-          if (cnt >= 5) {
-            fail("Five takes. Vic is out of film, and patience was never in the budget.");
-            return;
-          }
+        if (cut.failed) {
+          fail("Five takes. Vic is out of film, and patience was never in the budget.");
+          return;
+        }
+        if (cut.retake) {
           static const char *w[] = {"CUT! Beautiful fall. Wrong movie. Again!", "CUT! The sky was in focus and you were not in it!",
                                     "CUT! My mother jumps further, and she's in Boca!", "CUT! Last reel, Dex. LAST reel!"};
           say(C_VIC, w[(cnt - 1) & 3]);
@@ -1959,27 +1964,23 @@ void Missions::script(float dt) {
           next(4);
         }
       } else if (st == 3) {
-        if (fresh) {
+        if (cut.build_clip) {
           sk8.last = TrickRec();
           sk8.last.valid = true;
-          sk8.last.t0 = std::max(recd.oldest(), (long)num[2]);
-          sk8.last.t1 = recd.count - 30;
+          sk8.last.t0 = cut.first;
+          sk8.last.t1 = cut.last;
           sk8.last.title = "Thunder Avenue 3, take " + std::to_string(cnt);
           sk8.last.pts = 3000;
-          long a = sk8.last.t1 - (long)((num[0] + .4f) * 120);
-          sk8.last.ev = {{std::max(sk8.last.t0 + 4, a), 0}, {sk8.last.t1 - 20, 3}};
+          sk8.last.ev = {{cut.jump, 0}, {cut.landing, 3}};
           say(C_VIC, "CUT! PRINT IT! Did we get it? DID WE GET IT? Dex, roll the tape!");
-          num[4] = (float)(replay.started);
+          num[4] = cut.viewed;
         }
         noGoal("Press Z: watch the dailies");
         gDash.hint("Z: play back the stunt", .2f);
-        if ((float)replay.started != num[4] && !replay.on)
-          next(5);
-        else if (t > 25)
-          next(5);
+        if (cut.watched) next(5);
       } else if (st == 4) {
         noGoal("Back to one");
-        if (t > 2.2f && !hero.dead) {
+        if (cut.reset) {
           places.dip([this] {
             if (cur != 5) return;
             if (hero.veh >= 0) cars.v[hero.veh].driver = DR_NONE;
@@ -2001,11 +2002,12 @@ void Missions::script(float dt) {
           say(C_VIC, "No, no. The thumb is the most honest performance in the picture. We ship it.");
         }
         noGoal("The dailies are in");
-        if (gDash.line.empty() || t > 14) {
+        if (cut.finish) {
           pass();
         }
       }
       break;
+    }
 
     case 6: {  // a bus, and six parking vehicles that had it coming
       const int N = 6;
@@ -2022,72 +2024,81 @@ void Missions::script(float dt) {
       static const int kind[] = {VK_VAN, VK_TRUCK, VK_VAN, VK_SEDAN, VK_VAN, VK_SEDAN};
       for (int i = 0; i < N; i++) need(i, kind[i], FLEET[i], i < 3 ? PI / 2 : i < 5 ? -PI / 2 : PI, i & 1 ? boot : yellow);
       need(6, VK_BUS, AT_BUS, PI, rgb(0xeef0f2));
-      if (st == 1) {
-        if (atWheel(6, "Get in the bus (door on the right)") || t > 60) {
-          num[0] = 150;
-          next();
-        }
-      } else if (st == 2) {
-        if (fresh) say(C_LORRAINE, "Go on! Show them what public transport can do!");
-        num[0] -= dt;
-        gDash.timer = std::max(0.f, num[0]);
-        int n = 0, near_ = -1;
-        float nd = 1e9f;
-        for (int i = 0; i < N; i++) {
-          Vehicle *c = veh(i);
-          bool dead = car[i].i >= 0 && (!c || c->wrecked);
-          if (c && !dead) c->health = std::max(.05f, c->health - rammed(i) * .06f);
-          if (c && !dead && c->health < .5f && c->hitT > .3f) {
-            cars.explode(c->id, DR_PLAYER);
-            dead = true;
+      if (st == 1 || st == 2) {
+        if (st == 2 && fresh) say(C_LORRAINE, "Go on! Show them what public transport can do!");
+        gridlock_StoryFleet run{0, cnt, dt, num[0], hero.heat, t, st == 1, st == 1 && atWheel(6, "Get in the bus (door on the right)")};
+        gridlock_StoryTarget targets[N]{};
+        gridlock_StoryFleetPlan result{};
+        do {
+          // A blast can damage a later car. Re-read only the unprocessed suffix.
+          if (st == 2) {
+            for (int i = run.first; i < N; ++i) {
+              Vehicle *c = veh(i);
+              const bool destroyed = car[i].i >= 0 && (!c || c->wrecked);
+              targets[i] = {c ? c->health : 0.f, c && !destroyed ? rammed(i) : 0.f,
+                            c ? c->hitT : 0.f, c ? len(c->p - hero.p) : 0.f, c != nullptr, destroyed, false, false};
+            }
           }
-          if (dead) {
-            n++;
-            continue;
+          result = bloodCall<grid_story_fleet>(&run, targets, N);
+          if (st == 1) {
+            if (result.start) {
+              num[0] = result.remaining;
+              next();
+            }
+            break;
           }
-          if (!c) continue;
-          gDash.blip(c->p, 0xff5a4a, BI_ENEMY, true);
-          beacons.add(c->p, 1.2f, 0xff5a4a);
-          float d = len(c->p - hero.p);
-          if (d < nd) {
-            nd = d;
-            near_ = i;
+          if (result.end <= run.first || result.end > N) return;
+          for (int i = run.first; i < result.end; ++i) {
+            const auto &target = targets[i];
+            Vehicle *c = veh(i);
+            if (!c || c->wrecked) continue;
+            c->health = target.health;
+            if (target.explode) {
+              cars.explode(c->id, DR_PLAYER);
+              continue;
+            }
+            gDash.blip(c->p, 0xff5a4a, BI_ENEMY, true);
+            beacons.add(c->p, 1.2f, 0xff5a4a);
+            if (target.flee) {
+              c->driver = DR_GANG;
+              if (c->mode == VM_PARKED && !drv[i].ghost) c->mode = VM_SIM;
+              vec3 away{-1692 + 34 * cosf(t * .2f + i * 2.f), NJ_Y, 145 + 24 * sinf(t * .2f + i * 2.f)};
+              drv[i].drive(*c, away, {0, 0, 0}, 8.5f, true, dt);
+            }
           }
-          if (cnt >= 1 && i >= 3 && !(n >= 5 && i == 5)) {
-            c->driver = DR_GANG;
-            if (c->mode == VM_PARKED && !drv[i].ghost) c->mode = VM_SIM;
-            vec3 away{-1692 + 34 * cosf(t * .2f + i * 2.f), NJ_Y, 145 + 24 * sinf(t * .2f + i * 2.f)};
-            drv[i].drive(*c, away, {0, 0, 0}, 8.5f, true, dt);
-          }
-        }
-        if (n > cnt) {
+          run.first = result.end;
+        } while (run.first < N);
+        if (result.start || st == 1) break;
+        gDash.timer = result.timer;
+        num[0] = result.remaining;
+        const int n = result.total;
+        if (result.gained) {
           static const char *w[] = {"\"MY VAN!\" You heard that? That was a man who never paid a meter.", "That's two! Oh, I wish I had popcorn.",
                                     "Three! They're moving! Don't let them get to a parking space!",
                                     "Four! My mother is waving from the window. Wave back, hon.", "One left. Make it count. Make it ACCORDION."};
           if (n <= 5) say(C_LORRAINE, w[n - 1]);
           snd.play(SX_CHEER, .5f);
-          if (cnt == 0) hero.heat = std::max(hero.heat, 1.f);
-          num[0] += 10;
+          hero.heat = result.heat;
         }
         cnt = n;
         gDash.countName = "FLATTENED";
         gDash.count = n;
         gDash.countMax = N;
         noGoal("Wreck Lott's fleet: ram the yellow vehicles");
-        if (near_ >= 0) {
+        if (result.nearest >= 0) {
           gDash.goalOn = true;
-          gDash.goal = veh(near_)->p;
+          gDash.goal = veh(result.nearest)->p;
         }
         if (Vehicle *b = veh(6)) {
           tough(veh(6), .3f, num[5]);
           if (aboard(6) && b->contact[2] && b->contact[3] && fabsf(b->speed()) < 17) b->v += b->fwd() * (b->in.thr * 3.2f * dt);
           if (!aboard(6)) gDash.blip(b->p, 0x4aa8ff, BI_CAR, true);
         }
-        if (n == N) {
+        if (result.complete) {
           phone(C_LORRAINE, "Six for six! Mother says thank you. She also says you drive like your grandfather, and she means it romantically.", 1.5f);
           phone(C_LOTT, "This is PRESTON LOTT. I put the LOT in LOTT. You have made a very powerful enemy with very many cones.", 8);
           pass();
-        } else if (num[0] <= 0)
+        } else if (result.expired)
           fail("The rest got away. They are double-parked in Connecticut by now.");
       }
       break;
@@ -2095,10 +2106,15 @@ void Missions::script(float dt) {
 
     case 7: {  // three ladies, one cash box, two stars
       const vec3 door = AT_OFFICE + vec3{4.4f, .2f, 0};
-      auto seats = [this] {
-        Vehicle *c = mine();
-        return c && c->s().seats >= 4 && c->kind != VK_BUS;
-      };
+      const Vehicle *ride = mine();
+      const gridlock_StoryCarpool trip{
+          position, point(DEF[7].at), point(AT_OFFICE), point(AT_BINGO), st, ride ? ride->s().seats : 0,
+          len(hero.v), t, dt, hero.heat, num[0], ride ? ride->health : 0.f,
+          ride && ride->kind == VK_BUS, ride && ride->wrecked, fresh, num[2] != 0};
+      gridlock_StoryPassenger people[3]{};
+      if (st == 2 || st == 5)
+        for (int i = 0; i < 3; ++i) people[i] = {point(act[i].p), act[i].on};
+      const auto tripPlan = bloodCall<grid_story_carpool>(&trip, people, 3);
       if (st == 0) {
         if (fresh) {
           act[1].put(C_DOT, DEF[7].at + vec3{0, 0, 1.3f}, PI);
@@ -2113,23 +2129,20 @@ void Missions::script(float dt) {
         need(0, VK_SEDAN, {87, 1, -548}, PI / 2, rgb(0xc8b89a));
       } else if (st == 1) {
         need(0, VK_SEDAN, {87, 1, -548}, PI / 2, rgb(0xc8b89a));
-        if (!seats()) {
+        if (!tripPlan.seats) {
           atWheel(0, "Get a car with four seats. Fay's is right there");
           break;
         }
         goal(DEF[7].at + vec3{-11, 0, 0}, "Pull up next to the ladies", 2.4f);
-        if (near2(DEF[7].at, hero.p, 14) && len(hero.v) < 1.5f) {
+        if (tripPlan.advance) {
           for (int i = 0; i < 3; i++) act[i].walk(hero.p + mine()->right() * 1.6f, 1.5f, true);
           next();
         }
       } else if (st == 2) {
         noGoal("Hold still while they get in");
-        bool in = true;
-        for (int i = 0; i < 3; i++) {
-          if (act[i].on && near2(act[i].p, hero.p, 2.6f)) act[i].on = false;
-          in &= !act[i].on;
-        }
-        if (in || t > 9) {
+        for (int i = 0; i < 3; ++i)
+          if (tripPlan.boarded & (1u << i)) act[i].on = false;
+        if (tripPlan.advance) {
           for (int i = 0; i < 3; i++) act[i].on = false;
           snd.play(SX_DOOR);
           say(C_FAY, "Oh, it smells new! Bea, it smells NEW.");
@@ -2138,13 +2151,13 @@ void Missions::script(float dt) {
         }
       } else if (st == 3) {
         if (fresh) keep();
-        if (!seats()) {
+        if (!tripPlan.seats) {
           noGoal("Get back in a car with four seats");
           atWheel(0, "Get back to the ladies");
           break;
         }
         goal(AT_OFFICE, "Drive the ladies to Lott's office: Park Av and 48th St", 3);
-        if (at(AT_OFFICE, 5) && len(hero.v) < 1.5f) next();
+        if (tripPlan.advance) next();
       } else if (st == 4) {
         if (fresh) {
           for (int i = 0; i < 3; i++) {
@@ -2156,7 +2169,7 @@ void Missions::script(float dt) {
           say(C_FAY, "No.");
         }
         noGoal("Wait for the ladies, engine running");
-        if (t > 13) {
+        if (tripPlan.advance) {
           snd.play(SX_BELL, 1, 0, .7f);
           snd.play(SX_BELL, 1, 0, .75f);
           for (int i = 0; i < 3; i++) {
@@ -2168,51 +2181,47 @@ void Missions::script(float dt) {
         }
       } else if (st == 5) {
         noGoal("They're coming out!");
-        bool in = true;
-        for (int i = 0; i < 3; i++) {
-          if (act[i].on && near2(act[i].p, hero.p, 2.8f)) {
+        for (int i = 0; i < 3; ++i) {
+          if (tripPlan.boarded & (1u << i)) {
             act[i].on = false;
             snd.play(SX_DOOR);
           }
-          in &= !act[i].on;
         }
-        if (in || t > 9) {
+        if (tripPlan.advance) {
           for (int i = 0; i < 3; i++) act[i].on = false;
           next();
         }
       } else if (st == 6) {
         if (fresh) {
           keep();
-          hero.heat = std::max(hero.heat, 2.f);
+          hero.heat = tripPlan.heat;
           say(C_DOT, "Forty-one thousand. And he had MINTS, Bea. The good ones.");
           say(C_BEA, "Lose the policemen, dear. We tee off at bingo at four.");
-          num[0] = 0;
         }
-        if (!seats()) {
+        num[0] = tripPlan.outside;
+        if (!tripPlan.seats) {
           noGoal("Get the ladies back in a car with four seats");
-          if ((num[0] += dt) > 60) fail("The ladies took a cab. The cab driver retired on the tip.");
+          if (tripPlan.took_cab) fail("The ladies took a cab. The cab driver retired on the tip.");
           break;
         }
-        num[0] = 0;
-        if (Vehicle *c = mine())
-          if (c->wrecked || c->health < .1f) {
-            fail("Bea says it was a lovely drive, dear, but cars go on wheels.");
-            return;
-          }
-        if (num[2] == 0) {
-          if (hero.heat > 0) {
-            if (t > 14 && t - dt <= 14) say(C_FAY, "Is that a siren, or is it my ear?");
-            if (t > 30 && t - dt <= 30) say(C_DOT, "Left! LEFT! ...Your other left, dear.");
-            noGoal("Lose the police: hide, or use a spray shop");
-            gDash.goalOn = true;
-            gDash.goal = nearSpray();
-            break;
-          }
+        if (tripPlan.broken) {
+          fail("Bea says it was a lovely drive, dear, but cars go on wheels.");
+          return;
+        }
+        if (tripPlan.chase) {
+          if (tripPlan.siren) say(C_FAY, "Is that a siren, or is it my ear?");
+          if (tripPlan.left) say(C_DOT, "Left! LEFT! ...Your other left, dear.");
+          noGoal("Lose the police: hide, or use a spray shop");
+          gDash.goalOn = true;
+          gDash.goal = nearSpray();
+          break;
+        }
+        if (tripPlan.tea) {
           num[2] = 1;
           say(C_BEA, "There. They always lose interest around tea time, dear.");
         }
         goal(AT_BINGO, "Bring the ladies to bingo on 10th Av and 51st St", 3);
-        if (at(AT_BINGO, 5.5f) && len(hero.v) < 1.5f) {
+        if (tripPlan.arrive) {
           for (int i = 0; i < 3; i++) act[i].put(C_BEA + i, hero.p + mine_right() * (2.1f + .5f * (i & 1)) + vec3{0, .5f, (i - 1) * 1.3f}, PI);
           talk(0,
                {{C_BEA, "Eleven minutes early. You're a very gentle getaway, dear."},
@@ -2227,7 +2236,13 @@ void Missions::script(float dt) {
     }
 
     case 8: {  // the coin van and its escort
-      static const std::vector<vec3> loop = {{264, 1, 380}, {264, 1, 0}, {264, 1, -380}, {440, 1, -456}, {440, 1, 0}, {440, 1, 456}, {264, 1, 456}};
+      auto evaluate = [&](const Vehicle &van, float impact) {
+        const gridlock_StoryVan state{
+            position, point(van.p), point(AT_COINS), st, cnt, t, dt, len(van.p - hero.p),
+            van.health, num[1], impact, num[3], hero.heat, len(hero.v), len(van.v), num[4],
+            num[2] != 0, van.driver < 0, aboard(0)};
+        return bloodCall<grid_story_coins>(&state);
+      };
       if (st == 0) {
         if (fresh)
           talk(0,
@@ -2261,44 +2276,39 @@ void Missions::script(float dt) {
           fail("Nine tons of quarters, all over the avenue. Every kid in Midtown says thank you.");
           return;
         }
-        vec3 g = loop[cnt % loop.size()];
-        if (near2(c->p, g, 16, 9)) cnt++;
-        float d = len(c->p - hero.p);
-        tough(veh(0), .35f, num[5]);
-        if (float m = rammed(0)) {
-          c->health = num[5] = std::max(.5f, c->health - std::min(.14f, m * .012f));
+        tough(c, .35f, num[5]);
+        const auto chase = evaluate(*c, rammed(0));
+        cnt = chase.corner;
+        if (chase.hit) {
+          c->health = num[5] = chase.health;
           snd.play(SX_CASH, .5f, 0, 1.6f);
         }
-        num[1] = std::min(num[1], c->health);
-        bool hot = num[1] < .97f;
-        if (hot && num[2] == 0) {
+        num[1] = chase.worst;
+        if (chase.enlist) {
           num[2] = 1;
           for (int i = 1; i < 3; i++)
             if (veh(i) && !veh(i)->wrecked) police.enlist(car[i].i, 2);
           say(C_CHIP, "Base! We're being ROBBED! ...No, I don't want to hold!");
         }
-        drv[0].drive(*c, g, {0, 0, 0}, (hot ? 12.f : 9.f) * (d > 150 ? .6f : 1.f), hot, dt);
+        drv[0].drive(*c, {chase.target.x, chase.target.y, chase.target.z}, {0, 0, 0}, chase.top, chase.hot, dt);
         for (int i = 1; i < 3; i++)
           if (Vehicle *e = veh(i)) {
             gDash.blip(e->p, 0xff6a3a, BI_ENEMY, true);
-            if (!e->wrecked && !hot) drv[i].drive(*e, c->p + c->fwd() * (i == 1 ? 13.f : -13.f), {0, 0, 0}, 15, false, dt);
+            if (!e->wrecked && !chase.hot) drv[i].drive(*e, c->p + c->fwd() * (i == 1 ? 13.f : -13.f), {0, 0, 0}, 15, false, dt);
           }
-        gDash.meter = sat((c->health - .55f) / .45f);
+        gDash.meter = chase.meter;
         gDash.meterName = "THE VAN";
-        noGoal(hot ? "Keep ramming the coin van until the driver gives up" : "Ram the coin van off the road");
+        noGoal(chase.hot ? "Keep ramming the coin van until the driver gives up" : "Ram the coin van off the road");
         gDash.goalOn = true;
         gDash.goal = c->p;
         gDash.blip(c->p, 0xffd040, BI_GOAL, true);
         beacons.add(c->p, 1.8f, 0xffc030);
-        if (d > 420)
-          num[3] += dt;
-        else
-          num[3] = 0;
-        if (num[3] > 40) {
+        num[3] = chase.away;
+        if (chase.lost) {
           fail("The van went home. It has a home. It has a HAMMOCK.");
           return;
         }
-        if (c->health < .56f) {
+        if (chase.surrender) {
           c->health = num[5] = .75f;
           for (float &q : c->toe) q *= .3f;
           c->in = VehCtl();
@@ -2316,7 +2326,8 @@ void Missions::script(float dt) {
           fail("Nine tons of quarters, all over the avenue. Every kid in Midtown says thank you.");
           return;
         }
-        if (c->driver < 0 && !aboard(0) && len(c->v) > .3f) {
+        const auto delivery = evaluate(*c, 0);
+        if (delivery.brake) {
           c->in = VehCtl();
           c->in.brk = 1;
           c->in.hand = true;
@@ -2325,28 +2336,28 @@ void Missions::script(float dt) {
           if (Vehicle *e = veh(i)) {
             if (!e->wrecked && e->driver == DR_GANG) gDash.blip(e->p, 0xff6a3a, BI_ENEMY, true);
           }
-        if (t > 60 && t - dt <= 60) police.callOff();
+        if (delivery.recall) police.callOff();
         if (!atWheel(0, "Get in the coin van")) break;
-        if (num[4] == 0) {
+        if (delivery.checkpoint) {
           keep();
           num[4] = 1;
-          hero.heat = std::max(hero.heat, 1.f);
+          hero.heat = delivery.heat;
           say(C_MURRAY, "It JINGLES! I can hear it from here! My lot, 45th Street. Turn SLOWLY, it's nine tons!");
         }
-        gDash.meter = sat(c->health / .75f);
+        gDash.meter = delivery.meter;
         gDash.meterName = "THE VAN";
-        if (num[4] == 1) {
-          if (hero.heat > 0) {
-            noGoal("Lose the police: hide, or use a spray shop");
-            gDash.goalOn = true;
-            gDash.goal = nearSpray();
-            break;
-          }
+        if (delivery.hide) {
+          noGoal("Lose the police: hide, or use a spray shop");
+          gDash.goalOn = true;
+          gDash.goal = nearSpray();
+          break;
+        }
+        if (delivery.escaped) {
           num[4] = 2;
           say(C_MURRAY, "You lost them? In THAT? I'm telling my brother-in-law.");
         }
         goal(AT_COINS, "Drive the van to Murray's lot on 45th St", 3);
-        if (at(AT_COINS, 5.5f) && len(hero.v) < 2) {
+        if (delivery.deliver) {
           act[0].put(C_MURRAY, AT_COINS + vec3{3.4f, .4f, 3}, PI);
           talk(0,
                {{C_MURRAY, "Three hundred thousand quarters. You know what this is, kid?"},
@@ -2361,10 +2372,13 @@ void Missions::script(float dt) {
 
     case 9: {  // the crosstown race
       const vec3 &g = RUN_CARS[0];
+      gridlock_StoryRacer lineup[4]{};
       auto grid = [&] {
-        static const int kd[] = {VK_SPORT, VK_MUSCLE, VK_SPORT, VK_MUSCLE};
-        static const unsigned c[] = {0x1a4fd8, 0xf5c518, 0xe8b81a, 0xf5a818};
-        for (int i = 0; i < 4; i++) need(i, kd[i], g + vec3{(i / 2) * 7.f, 0, i & 1 ? -3.f : 1.2f}, PI, rgb(c[i]));
+        if (!bloodCall<grid_story_start_grid>(lineup, 4)) return;
+        for (int i = 0; i < 4; ++i) {
+          const auto &r = lineup[i];
+          need(i, r.muscle ? VK_MUSCLE : VK_SPORT, g + vec3{r.x, 0, r.z}, PI, rgb(r.color));
+        }
       };
       if (st == 0) {
         if (fresh)
@@ -2378,7 +2392,7 @@ void Missions::script(float dt) {
         grid();
         if (atWheel(0, "Get in the blue Vesper GT")) {
           raceStart(RUN_CARS, 1, 12);
-          for (int i = 1; i < 4; i++) raceFoe(i, 21.f + i);
+          for (int i = 1; i < 4; i++) raceFoe(i, lineup[i].speed);
           act[0].on = false;
           next();
         }
@@ -2387,11 +2401,11 @@ void Missions::script(float dt) {
           fail("Your car finished the race early. By itself. In pieces.");
           return;
         }
-        if (hero.veh < 0 && race.count <= 0) {
-          if ((num[1] += dt) > 14) regate();
-        } else
-          num[1] = 0;
-        bool on = hero.veh >= 0;
+        const bool on = hero.veh >= 0;
+        // Same gate recovery window as the bike race, without its bridge line.
+        const auto ride = bloodCall<grid_story_lookout>(dt, num[1], race.count, hero.p.x, on, false, true);
+        num[1] = ride.away;
+        if (ride.reset_gate) regate();
         int e = raceStep(dt, "Race across town to the river");
         if (!on) atWheel(0, "Back in the car!");
         if (e == 1) {
@@ -2406,7 +2420,14 @@ void Missions::script(float dt) {
       break;
     }
 
-    case 10:  // off the flight deck
+    case 10: {  // off the flight deck
+      auto evaluate = [&](const Vehicle *c) {
+        const gridlock_StoryFlight state{
+            position, DECK_END.x, st, t, dt, num[0], len(hero.v), num[2], c ? len(c->v) : 0.f, c ? c->in.thr : 0.f,
+            aboard(0), hero.veh >= 0, hero.mode == PM_SWIM, hero.mode == PM_FOOT,
+            num[1] != 0, places.busy(), gDash.line.empty(), fresh};
+        return bloodCall<grid_story_flight>(&state);
+      };
       if (st == 0) {
         if (fresh)
           talk(0,
@@ -2424,7 +2445,7 @@ void Missions::script(float dt) {
         }
         if (atWheel(0, "Get in the orange Vesper GT")) {
           goal({-606, 14, 17}, "Up the ramp to the flight deck. Slowly: it turns left at the top", 2.4f);
-          if (hero.p.y > 9 && hero.p.x < -600) next();
+          if (evaluate(veh(0)).ramp) next();
         }
       } else if (st == 2) {
         if (fresh) say(C_VIC, "Beautiful! Now WEST! Off the end! Think of your mother!");
@@ -2432,11 +2453,12 @@ void Missions::script(float dt) {
           fail("The car died in rehearsal. Vic has dedicated the film to it.");
           return;
         }
-        if (hero.p.z > 38) num[1] = 1;
         const Vehicle *g = need(0, VK_SPORT, {-625, 15.3f, 44}, PI, rgb(0xf0641a));
-        num[2] = !g || !aboard(0) || hero.p.y < 7 || len(g->v) > 1.5f ? 0.f : num[2] + (fabsf(g->in.thr) > .3f ? dt : 0.f);
-        if (num[2] > 3.5f && !places.busy()) {
-          num[2] = 0;
+        const auto flight = evaluate(g);
+        num[0] = flight.peak;
+        num[1] = flight.turned ? 1.f : 0.f;
+        num[2] = flight.stuck;
+        if (flight.reset) {
           places.dip([this] {
             if (cur != 10 || !aboard(0)) return;
             const vec3 p{-625, 15.3f, 44};
@@ -2448,24 +2470,19 @@ void Missions::script(float dt) {
             say(C_VIC, "CUT! Back to one! I have a second car. It is my cousin's. Do not tell him.");
           });
         }  // clipped the ramp and wedged in the deck
-        if (aboard(0) && hero.p.y > 7) {
-          if (num[1] == 0)
+        if (flight.guide) {
+          if (!flight.turned)
             goal({-604, 16, 34}, "Left, between the parked jets", 2.4f);
           else
             goal(DECK_END, "Full speed off the end of the flight deck", 4);
         }
-        bool wet = hero.mode == PM_SWIM || (hero.veh >= 0 && hero.p.y < 3), off = hero.p.x < DECK_END.x - 6 || hero.p.y < 5;
-        if (aboard(0) && hero.p.y > 7) num[0] = std::max(num[0], len(hero.v));
-        if (off && !wet && !aboard(0) && hero.p.y > 7) atWheel(0, "Get back in. He's still filming");
-        if (wet) {
-          if (hero.p.x < DECK_END.x + 45)
-            next();
-          else {
-            fail("Wrong end. That was the parking side of the river.");
-            return;
-          }
+        if (flight.filming) atWheel(0, "Get back in. He's still filming");
+        if (flight.wrong_end) {
+          fail("Wrong end. That was the parking side of the river.");
+          return;
         }
-        if (!aboard(0) && hero.mode == PM_FOOT) atWheel(0, "Get back in the car");
+        if (flight.splash) next();
+        if (flight.reenter) atWheel(0, "Get back in the car");
       } else if (st == 3) {
         if (fresh) {
           snd.play(SX_CHEER, .8f);
@@ -2475,14 +2492,23 @@ void Missions::script(float dt) {
           say(C_DEX, "...What camera?");
         }
         noGoal("The scene is in the can. The can is in the river");
-        if (gDash.line.empty() || t > 16) {
+        if (evaluate(nullptr).finish) {
           phone(C_VIC, "The fish are professionals. We'll use the fish footage.", 1);
           pass();
         }
       }
       break;
+    }
 
     case 11: {  // everything at once
+      auto evaluate = [&](const Vehicle *limo, const Vehicle *truck) {
+        const gridlock_StoryLimo state{
+            position, point(AT_LIMO), point(AT_TURN), BR_Z, NJ_TOP, SHORE_W, NJ_SHORE,
+            st, dt, t, hero.heat, police.cap, hero.hp, limo ? limo->health : 0.f,
+            truck ? truck->p.x : 0.f, truck ? len(truck->p - hero.p) : 0.f, num[1], num[2],
+            aboard(0), fresh, hero.mode == PM_SWIM, num[5] != 0, num[3] != 0, truck && !truck->wrecked, num[6] != 0};
+        return bloodCall<grid_story_escape>(&state);
+      };
       if (st == 0) {
         if (fresh) {
           act[1].put(C_MURRAY, DEF[11].at + vec3{1.4f, 0, .5f}, -PI / 2);
@@ -2501,16 +2527,17 @@ void Missions::script(float dt) {
         need(0, VK_LIMO, AT_LIMO, PI / 2, rgb(0x0c0d10));
         goal(AT_LIMO, "Steal Lott's limousine from the lot on 45th St", 2.4f);
         if (Vehicle *c = veh(0)) gDash.goal = c->p;
-        if (goons.empty() && near2(AT_LIMO, hero.p, 90, 20) && Driver::loaded(AT_LIMO)) {
+        const auto theft = evaluate(veh(0), nullptr);
+        if (theft.guards && goons.empty() && Driver::loaded(AT_LIMO)) {
           goon(AT_LIMO + vec3{-3, 0, 4.6f}, PI / 2);
           goon(AT_LIMO + vec3{4, 0, 10}, PI / 2);
         }
-        if (!goons.empty() && near2(AT_LIMO, hero.p, 13, 3) && num[6] == 0) {
+        if (theft.alert && !goons.empty()) {
           num[6] = 1;
           police.rouse(goons[0], "It's the skateboard guy! GET him!");
-          police.rouse(goons[1], "Mr. Lott! He's touching the MINTS!");
+          if (goons.size() > 1) police.rouse(goons[1], "Mr. Lott! He's touching the MINTS!");
         }
-        if (aboard(0)) next();
+        if (theft.advance) next();
       } else if (st >= 2 && st <= 4) {
         Vehicle *c = veh(0);
         if (!c || c->wrecked) {
@@ -2518,11 +2545,22 @@ void Missions::script(float dt) {
           return;
         }
         tough(c, .5f, num[4]);
-        if (hero.heat < police.cap) hero.heat = std::min(police.cap, hero.heat + dt * (st == 2 ? .05f : .5f));
         for (int i = 1; i < 4; i++)
           if (Vehicle *e = veh(i))
             if (!e->wrecked)
               if (e->driver == DR_GANG) gDash.blip(e->p, 0xff6a3a, BI_ENEMY, true);
+        Vehicle *truck = nullptr;
+        if (st == 3) {
+          static const vec3 tank{-900, 46, -764}, wall[] = {{-640, 46, -769}, {-643, 46, -763}, {-1180, 46, -769}, {-1184, 46, -758}};
+          for (int i = 0; i < 4; i++)
+            if (Vehicle *w = need(4 + i, VK_POLICE, wall[i], i & 1 ? 1.9f : 1.2f)) {
+              w->siren = true;
+              w->lights |= VL_SIREN;
+            }
+          truck = need(8, VK_TRUCK, tank, PI - .5f, rgb(0xd8d2c0));
+        }
+        const auto escape = evaluate(c, truck);
+        hero.heat = escape.before;
         if (st == 2) {
           if (fresh) {
             keep();
@@ -2532,10 +2570,10 @@ void Missions::script(float dt) {
           }
           need(1, VK_MUSCLE, {88, 1, 60}, -PI / 2, yellow);
           need(2, VK_VAN, {80, 1, 74}, -PI / 2, yellow);
-          if (num[5] == 0 && (!near2(AT_LIMO, hero.p, 38, 9) || t > 30)) {
+          if (escape.hunt) {
             num[5] = 1;
-            police.cap = CAP[cur];
-            hero.heat = std::max(hero.heat, 2.f);
+            police.cap = limits.base_cap;
+            hero.heat = escape.heat;
           }  // the hunt is on once he is out of the lot, whose only gate they would block
           for (int i = 1; i < 3; i++)
             if (num[5] > 0 && veh(i) && !(cnt >> i & 1)) {
@@ -2544,31 +2582,25 @@ void Missions::script(float dt) {
             }
           if (!atWheel(0, "Get back in the limousine")) break;
           goal({-150, 6, -757}, "Get the limousine to the bridge: 57th St and 10th Av", 6);
-          if (hero.p.x < -120 && fabsf(hero.p.z - BR_Z) < 14) next();
+          if (escape.advance) next();
         } else if (st == 3) {
-          static const vec3 tank{-900, 46, -764}, wall[] = {{-640, 46, -769}, {-643, 46, -763}, {-1180, 46, -769}, {-1184, 46, -758}};
           if (fresh) {
             keep();
             say(C_LOTT, "He's on the BRIDGE! Close the bridge! What do you mean, we don't OWN the bridge? BUY the bridge!");
           }
-          for (int i = 0; i < 4; i++)
-            if (Vehicle *w = need(4 + i, VK_POLICE, wall[i], i & 1 ? 1.9f : 1.2f)) {
-              w->siren = true;
-              w->lights |= VL_SIREN;
-            }
-          if (Vehicle *k = need(8, VK_TRUCK, tank, PI - .5f, rgb(0xd8d2c0))) {
-            if (len(k->p - hero.p) < 70 && !k->wrecked && num[1] == 0) {
+          if (truck) {
+            if (escape.smoke) {
               num[1] = 1;
               phone(C_MURRAY, "Kid, there's a truck on the bridge and it's SMOKING. Is it supposed to be SMOKING?");
             }
-            if (num[1] == 1 && hero.p.x < k->p.x + 34 && !k->wrecked) {
+            if (escape.explode) {
               num[1] = 2;
-              cars.explode(k->id);
+              cars.explode(truck->id);
             }
           }
           if (!atWheel(0, "Get back in the limousine")) break;
           goal({-1400, 42, -757}, "Across the bridge to New Jersey. Nothing stops for red", 6, false);
-          if (hero.p.x < NJ_TOP - 6) next();
+          if (escape.advance) next();
         } else {  // a dead end with a plywood ramp, a cliff, a road at its foot and then the river
           if (fresh) {
             keep();
@@ -2577,47 +2609,43 @@ void Missions::script(float dt) {
             say(C_LORRAINE, "Then it's a dead end with a RAMP. I built it for a dentist. Do not brake.");
             num[2] = 0;
           }
-          bool river = hero.p.x > NJ_SHORE && hero.p.x < SHORE_W && (hero.mode == PM_SWIM || hero.p.y < 0);
-          if (river) {
+          if (escape.river) {
             next(5);
             return;
           }
-          if (num[2] == 2)
-            hero.hp = std::max(hero.hp, .3f);
-          else if (!atWheel(0, "Get back in the limousine"))
-            break;
-          if (num[2] == 0 && near2(AT_TURN, hero.p, 34, 8)) {
-            num[2] = 1;
-            c->health = std::max(c->health, .4f);
+          hero.hp = escape.hp;
+          if (escape.need_car && !atWheel(0, "Get back in the limousine")) break;
+          num[2] = escape.route;
+          if (escape.checkpoint) {
+            c->health = escape.health;
             keep();
             say(C_LOTT, "It's a DEAD END! Everybody wait at the corner! He HAS to come back out!");
           }
-          if (hero.p.y < 25 && fabsf(hero.p.x - NJ_SHORE) < 130) num[2] = 2;
           if (num[2] == 0)
             goal(AT_TURN, "To Duer Place: go left on Palisade Av", 6);
           else if (num[2] == 1)
             goal(AT_CLIFF, "Floor it! Off the end of Duer Place, into the Hudson", 5);
           else {
-            if (num[3] == 0) {
+            if (escape.river_hint) {
               num[3] = 1;
               say(C_LORRAINE, "Still rolling? Good. The river is the wet thing straight ahead.");
             }
             goal(AT_RIVER, "Across River Road and into the Hudson!", 5);
           }
         }
-        if (t > 20 && t - dt <= 20 && st == 2) say(C_LOTT, "One hundred dollars to whoever boots that car! ...FIVE hundred! ...In VOUCHERS!");
+        if (escape.bounty) say(C_LOTT, "One hundred dollars to whoever boots that car! ...FIVE hundred! ...In VOUCHERS!");
       } else if (st == 5) {
+        const auto ending = evaluate(nullptr, nullptr);
+        hero.hp = ending.hp;
+        hero.heat = ending.heat;
         if (fresh) {
           own = false;
-          hero.heat = 0;
           snd.play(SX_CHEER, 1);
           gDash.say("SPLASH", "Officially, he drowned. Officially, so did the limousine.", 0xffc020, 4);
           say(C_LOTT, "He's gone. The deed is gone. It's all at the bottom of the... what do you mean, a FREEZER BAG?");
         }
-        hero.hp = std::max(hero.hp, .4f);
-        hero.heat = 0;
         noGoal("Hold your breath");
-        if (t > 7) {
+        if (ending.home) {
           places.dip([this] {
             if (cur != 11) return;
             vec3 p = onLand(DEF[11].at + vec3{0, .5f, -2.2f});
@@ -2752,7 +2780,9 @@ void Missions::sideBegin(int kind, int n) {
   for (auto &d : drv) d = Driver();
 }
 
-void Missions::taxi(float dt) {
+// Taxis and couriers share dispatch. Only map queries and visible actions
+// need the live world. Blood advances the meter once per simulated tick.
+void Missions::dispatch(float dt) {
   static const char *chat[] = {"Take the scenic route. No, the OTHER scenic route.",
                                "Is it always this fast, or am I having a stroke?",
                                "I'm late for my own surprise party.",
@@ -2765,122 +2795,182 @@ void Missions::taxi(float dt) {
                                "If you hit the pothole on Sixth, I can see my old apartment.",
                                "Follow that... never mind. It turned.",
                                "I'm a critic. Of taxis."};
+  const bool parcel = cur == COURIER;
   Vehicle *c = mine();
-  if (!c || c->kind != VK_CAB || c->wrecked) {
-    if ((num[7] += dt) > 6) {
-      quit("END OF SHIFT");
-      return;
-    }
-    noGoal("Get back in a cab, or the shift is over");
-    return;
-  }
-  num[7] = 0;
-  nurse(.6f);
-  if (gKeys.act && t > .5f) {
+  const bool usable = c && !c->wrecked && (parcel ? c->s().cls != VC_CAR : c->kind == VK_CAB);
+  if (!parcel && usable) nurse(.6f);  // the meter sees the adjusted cab health
+  CastMember &a = act[0];
+  const gridlock_ShiftFrame frame{cur, st, dt, t, num[7], 0, usable, gKeys.act};
+  gridlock_MissionRun run{num[0], num[1], num[2], num[3], streak, streakBest, shift};
+  gridlock_ShiftTrip trip{};
+  trip.fresh = fresh;
+  trip.retry = fmodf(t, 1) < dt;
+  trip.pending = routePend;
+  trip.down = hero.mode == PM_RAGDOLL || hero.dead;
+  trip.speed = len(hero.v);
+  trip.health = c ? c->health : 0;
+  auto evaluate = [&] {
+    const vec3 delta = ((st == 0 && !parcel) ? a.p : mark[0]) - hero.p;
+    trip.distance_sq = len2(flat(delta));
+    trip.distance = sqrtf(trip.distance_sq);
+    trip.height = delta.y;
+    trip.actor = a.on;
+    return bloodCall<grid_shift_trip>(&run, &frame, &trip);
+  };
+  auto plan = evaluate();
+  num[7] = plan.gate.away;
+  if (plan.gate.leave) {
     gKeys.act = false;
     quit("END OF SHIFT");
     return;
   }
-  gDash.countName = "FARES";
-  gDash.count = streak;
-  gDash.countMax = 0;
-  CastMember &a = act[0];
-  c->lights = st == 0 ? c->lights | VL_TAXI : c->lights & ~VL_TAXI;
-  if (st == 0) {  // of eight people at the kerb the one he gets to with the shortest drive: streets are one way
-    if (total < dt * 1.5f) gDash.say("ON DUTY", "Nobody in this town ever tickets a cab", 0xffc020, 3);
-    if (fresh || (!a.on && fmodf(t, 1) < dt)) {
-      vec3 p{0, -1e6f, 0};
-      float way = 1e9f;
-      for (int k = 0; k < 8; k++) {
-        const vec3 q = kerb(hero.p, 45, 125);
-        if (q.y < -1e5f) continue;
-        float l = 0;
-        const auto w = gMap.route(hero.p, q, c->fwd());
-        for (size_t i = 1; i < w.size(); i++) l += len(w[i] - w[i - 1]);
-        if (l < way) {
-          way = l;
-          p = q;
-        }
-      }
-      if (p.y > -1e5f) {
-        a.put(C_FARE, p, 0, r.next());
-        a.face = atan2f(hero.p.z - p.z, hero.p.x - p.x);
-      }
+  auto commit = [&] {
+    num[0] = run.remaining;
+    num[1] = run.fee;
+    num[2] = run.condition;
+    num[3] = run.fallen;
+    streak = run.streak;
+    streakBest = run.best;
+    shift = run.shift;
+  };
+  if (parcel && st == 1 && !routePend) {
+    if (plan.result.damage) {
+      static const char *ow[] = {"The package is not a coffee table!", "You delivered that one sideways.", "That crunch was the contents."};
+      gDash.say("DISPATCH", ow[r.i(3)], 0xffb04a, 2.5f);
     }
-    if (!a.on) {
-      noGoal("Looking for a fare... keep driving");
-      return;
-    }
-    float d = len(flat(a.p - hero.p));
-    if (d > 260) {
-      a.on = false;
-      return;
-    }
-    goal(a.home, "Pick up the fare. E: end the shift", 2);
-    if (d < 9 && len(hero.v) < 1.2f) {
-      a.walk(c->at({-.4f, 0, c->local(a.p).z > 0 ? 1.5f : -1.5f}), 2.4f);
-      if (d < 2.6f) {
-        a.on = false;
-        snd.play(SX_DOOR);
-        next();
-      }
-    }
-  } else {
-    if (fresh) {
-      const Lane *l = nullptr;
-      for (int k = 0; k < 200; k++) {
-        const Lane &q = gMap.lane[r.i((int)gMap.lane.size())];
-        vec3 p = q.p[q.p.size() / 2];
-        float d = len(flat(p - hero.p));
-        bool nj = p.x < -900, here = hero.p.x < -900;
-        if (q.link || q.len < 40 || d < 260 || d > 800 || nj != here || (p.x > -900 && p.x < -450)) continue;
-        l = &q;
-        mark[0] = p;
-        break;
-      }
-      if (!l) mark[0] = gMap.node[r.i((int)gMap.node.size())].p;
-      mark[0].y += .5f;
-      where = std::string(gMap.nameAt(mark[0])) + ", " + DS_NAME[districtAt(mark[0])];
-      const float d = len(flat(mark[0] - hero.p));
-      float way = 0;
-      const auto w = gMap.route(hero.p, mark[0], c->fwd());
-      for (size_t i = 1; i < w.size(); i++) way += len(w[i] - w[i - 1]);
-      num[0] = std::max(d * 1.25f, way) / 7 + 40;
-      num[1] = 8 + d * .045f;
-      num[2] = c->health;
-      gDash.talk("FARE", where + ". " + chat[r.i(12)]);
-    }
-    num[0] -= dt;
-    gDash.timer = std::max(0.f, num[0]);
-    goal(mark[0], "Drive to " + where, 3);
-    if (num[2] - c->health > .06f) {
-      num[2] = c->health;
-      num[1] *= .85f;
-      static const char *ow[] = {"HEY! My spine!", "That was a mailbox! With MAIL in it!", "I'm deducting that!"};
-      gDash.talk("FARE", ow[r.i(3)]);
-    }
-    if (num[0] <= 0) {
-      gDash.talk("FARE", "I could have WALKED. I'm getting out. Here's nothing.");
-      a.put(C_FARE, hero.p + c->right() * 2 + vec3{0, .4f, 0}, c->yaw(), 1);
-      a.walk(a.p + c->right() * 14, 1.6f, true);
-      streak = 0;
+    if (plan.result.expired) {
+      commit();
+      gDash.say("DISPATCH", "Too late. They gave the job to a rollerblader", 0xffb04a, 3);
       next(2);
       return;
     }
-    if (st == 1 && at(mark[0], 7) && len(hero.v) < 1.2f) {
-      streak++;
-      long d = (long)(num[1] * (1 + .15f * std::min(streak, 10)) + num[0] * .6f);
-      shift += d;
-      places.pay(d, streak > 1 ? fmt("%d fares in a row", streak).c_str() : "Keep the change");
+  }
+  if (plan.gate.waiting) {
+    commit();
+    if (parcel) noGoal("You need a bike for this. Any two wheels will do");
+    else if (!plan.gate.timeout) noGoal("Get back in a cab, or the shift is over");
+    if (plan.gate.timeout) quit(parcel ? "SHIFT DROPPED" : "END OF SHIFT");
+    return;
+  }
+  if (parcel) nurse(.5f);
+  else c->lights = st == 0 ? c->lights | VL_TAXI : c->lights & ~VL_TAXI;
+  gDash.countName = parcel ? "RUNS" : "FARES";
+  gDash.count = streak;
+  gDash.countMax = 0;
+  if (st == 0) {
+    if (!parcel && total < dt * 1.5f) gDash.say("ON DUTY", "Nobody in this town ever tickets a cab", 0xffc020, 3);
+    if (plan.search) {
+      vec3 p{0, -1e6f, 0};
+      if (parcel) p = kerb(hero.p, 35, 110);
+      else {
+        // One-way streets make the closest passenger by road the best choice.
+        float bestWay = 1e9f;
+        for (int k = 0; k < 8; ++k) {
+          const vec3 q = kerb(hero.p, 45, 125);
+          if (q.y < -1e5f) continue;
+          float way = 0;
+          const auto w = gMap.route(hero.p, q, c->fwd());
+          for (size_t i = 1; i < w.size(); ++i) way += len(w[i] - w[i - 1]);
+          if (way < bestWay) {
+            bestWay = way;
+            p = q;
+          }
+        }
+      }
+      if (p.y > -1e5f) {
+        if (parcel) mark[0] = p;
+        a.put(C_FARE, p, 0, r.next());
+        a.face = atan2f(hero.p.z - p.z, hero.p.x - p.x);
+        if (parcel && fresh) gDash.say("DISPATCH", "Package on the kerb. Ride over, pick it up, keep the rubber side down", 0xffb04a, 3);
+      }
+      trip.searched = true;
+      plan = evaluate();
+    }
+    if (!a.on) {
+      noGoal(parcel ? "Looking for a pickup... keep riding" : "Looking for a fare... keep driving");
+      return;
+    }
+    if (plan.dismiss) {
+      a.on = false;
+      return;
+    }
+    if (parcel) goal(mark[0], "Pick up the package. E: end the shift", 2);
+    else goal(a.home, "Pick up the fare. E: end the shift", 2);
+    if (plan.walk) a.walk(c->at({-.4f, 0, c->local(a.p).z > 0 ? 1.5f : -1.5f}), 2.4f);
+    if (plan.collect) {
+      a.on = false;
+      snd.play(SX_DOOR);
+      routePend = parcel;
+      next();
+    }
+    return;
+  }
+  if (plan.plan_route) {
+    // The street graph is fixed once the city has been built.
+    static const auto stops = [] {
+      std::vector<gridlock_ShiftLane> v;
+      v.reserve(gMap.lane.size());
+      for (const Lane &l : gMap.lane) {
+        const vec3 mid = l.p[l.p.size() / 2];
+        v.push_back({mid.x, mid.z, l.len, bool(l.link)});
+      }
+      return v;
+    }();
+    gridlock_Rng rng{r.s};
+    const int lane = bloodCall<grid_shift_destination>(&rng, parcel, hero.p.x, hero.p.z, stops.data(), stops.size());
+    r.s = rng.s;
+    if (lane >= 0) {
+      const auto &points = gMap.lane[lane].p;
+      mark[0] = points[points.size() / 2];
+    } else mark[0] = gMap.node[r.i((int)gMap.node.size())].p;
+    mark[0].y += .5f;
+    where = std::string(gMap.nameAt(mark[0])) + ", " + DS_NAME[districtAt(mark[0])];
+    const auto w = gMap.route(hero.p, mark[0], c->fwd());
+    for (size_t i = 1; i < w.size(); ++i) trip.route += len(w[i] - w[i - 1]);
+    trip.routed = true;
+    plan = evaluate();
+    routePend = false;
+    if (parcel) gDash.say("DISPATCH", "Run it to " + where + ". Undamaged and on time is the whole job", 0xffb04a, 3);
+    else gDash.talk("FARE", where + ". " + chat[r.i(12)]);
+  }
+  commit();
+  const auto &fare = plan.result;
+  if (parcel) {
+    if (st == 1) {
+      gDash.timer = fare.timer;
+      goal(mark[0], "Deliver to " + where, 3);
+      if (fare.delivered) {
+        chalRun(streak);
+        places.pay(fare.pay, streak > 1 ? fmt("%d runs in a row", streak).c_str() : "Signed, sealed, delivered");
+        snd.play(SX_CASH, .5f);
+        next(2);
+      }
+    }
+  } else {
+    gDash.timer = fare.timer;
+    goal(mark[0], "Drive to " + where, 3);
+    if (fare.damage) {
+      static const char *ow[] = {"HEY! My spine!", "That was a mailbox! With MAIL in it!", "I'm deducting that!"};
+      gDash.talk("FARE", ow[r.i(3)]);
+    }
+    if (fare.expired) {
+      gDash.talk("FARE", "I could have WALKED. I'm getting out. Here's nothing.");
+      a.put(C_FARE, hero.p + c->right() * 2 + vec3{0, .4f, 0}, c->yaw(), 1);
+      a.walk(a.p + c->right() * 14, 1.6f, true);
+      next(2);
+      return;
+    }
+    if (fare.delivered) {
+      places.pay(fare.pay, streak > 1 ? fmt("%d fares in a row", streak).c_str() : "Keep the change");
       a.put(C_FARE, hero.p + c->right() * 2.1f + vec3{0, .4f, 0}, c->yaw(), r.next());
       a.walk(a.p + c->right() * 16, 1.6f, true);
       snd.play(SX_DOOR);
       next(2);
     }
-    if (st == 2 && t > 3) {
-      a.on = false;
-      next(0);
-    }
+  }
+  if (plan.gate.restart) {
+    a.on = false;
+    next(0);
   }
 }
 
@@ -2894,101 +2984,129 @@ void Missions::vigil(float dt) {
                               "An usher gone bad",
                               "The Upper East Side Umbrella Thief"};
   Vehicle *c = mine();
-  if (!c || c->kind != VK_POLICE || c->wrecked) {
-    if ((num[7] += dt) > 12) {
-      quit("BADGE RETURNED");
-      return;
-    }
-    noGoal("Get back in a police car, or hand in the badge");
-    return;
-  }
-  num[7] = 0;
-  if (gKeys.act && t > .5f) {
-    gKeys.act = false;
+  const gridlock_ShiftFrame frame{cur, st, dt, t, num[7], 0, c && c->kind == VK_POLICE && !c->wrecked, gKeys.act};
+  Vehicle *target = st == 1 ? veh(0) : nullptr;
+  const auto window = bloodCall<grid_patrol_window>(&frame, level, num[0], fresh, target != nullptr);
+  const auto &gate = window.gate;
+  num[7] = gate.away;
+  if (gate.leave || gate.timeout) {
+    if (gate.leave) gKeys.act = false;
     quit("BADGE RETURNED");
     return;
   }
-  if (st == 0) {
-    if (fresh) {
-      car[0] = Slot();
-      level++;
-    }
-    if (fmodf(t, .5f) < dt) {
+  if (gate.waiting) {
+    noGoal("Get back in a police car, or hand in the badge");
+    return;
+  }
+  if (window.dispatch) {
+    level = window.level;
+    if (window.reset_slot) car[0] = Slot();
+    if (window.attempts) {
+      // As in dispatch(), these lanes belong to the immutable city graph.
+      static const auto lanes = [] {
+        std::vector<gridlock_PatrolLane> table;
+        table.reserve(gMap.lane.size());
+        for (const auto &l : gMap.lane) {
+          vec3 d, p{};
+          if (l.p.size() > 1) p = gMap.at((int)table.size(), l.len * .5f, &d);
+          else if (!l.p.empty()) p = l.p[0];
+          table.push_back({{p.x, p.y, p.z}, l.len, bool(l.link)});
+        }
+        return table;
+      }();
       static std::vector<int> ln;
       gMap.around(hero.p, 170, ln);
-      for (int k = 0; k < 30 && !ln.empty(); k++) {
-        int l = ln[r.i((int)ln.size())];
-        if (gMap.lane[l].link || gMap.lane[l].len < 30) continue;
-        vec3 d, p = gMap.at(l, gMap.lane[l].len * .5f, &d);
-        float D = len(p - hero.p);
-        if (D < 60 || D > 135 || cars.nearest(p, 6) >= 0) continue;
-        static const int kd[] = {VK_SEDAN, VK_COMPACT, VK_MUSCLE, VK_VAN, VK_SUV, VK_SPORT};
-        if (Vehicle *q = need(0, kd[r.i(6)], p + vec3{0, .5f, 0}, atan2f(d.z, d.x))) {
+      const gridlock_DynamicsVec playerPos{hero.p.x, hero.p.y, hero.p.z};
+      static std::vector<gridlock_PatrolCandidate> choices;
+      choices.resize(window.attempts);
+      int left = window.attempts;
+      while (left && !ln.empty()) {
+        gridlock_Rng random{r.s};
+        int count = bloodCall<grid_patrol_search>(&random, &playerPos, ln.data(), ln.size(),
+                                                  lanes.data(), lanes.size(), choices.data(), left);
+        // Occupied lanes consume just the lane draws. Only a failed need()
+        // changes the remaining sequence and requires another batch.
+        left = 0;
+        r.s = random.s;
+        for (int k = 0; k < count; ++k) {
+          const auto &pick = choices[k];
+          vec3 d, p = gMap.at(pick.lane, gMap.lane[pick.lane].len * .5f, &d);
+          if (cars.nearest(p, 6) >= 0) continue;
+          r.s = pick.after_kind;
+          Vehicle *q = need(0, pick.kind, p + vec3{0, .5f, 0}, atan2f(d.z, d.x));
+          if (!q) {
+            left = pick.left;
+            break;
+          }
           q->driver = DR_GANG;
           q->mode = VM_SIM;
           q->engine = true;
-          num[0] = 100;
+          num[0] = window.duration;
           drv[0] = Driver();
-          gDash.talk("DISPATCH", std::string(who[r.i(8)]) + ", " + gMap.nameAt(p) + ". Stop the car.");
+          r.s = pick.after_line;
+          gDash.talk("DISPATCH", std::string(who[pick.line]) + ", " + gMap.nameAt(p) + ". Stop the car.");
           next();
           break;
         }
       }
     }
     noGoal("Dispatch is typing with two fingers...");
-  } else if (st == 1) {
-    Vehicle *q = veh(0);
-    num[0] -= dt;
-    gDash.timer = std::max(0.f, num[0]);
+  } else if (window.chase) {
+    Vehicle *q = target;
     gDash.countName = "ARRESTS";
     gDash.count = streak;
     gDash.countMax = 0;
     if (!q) {
-      next(0);
+      num[0] = window.remaining;
+      gDash.timer = std::max(0.f, num[0]);
+      next(window.next_stage);
       return;
     }
     nurse(.5f);
-    if (float m = rammed(0)) q->health = std::max(.05f, q->health - m * .025f);
-    if (len(q->p - c->p) < q->s().half.x + c->s().half.x + 1.2f) q->health = std::max(.05f, q->health - (len(q->v) < 3 ? .12f : .05f) * dt);
-    if (q->wrecked || q->health < .5f) {
-      streak++;
-      long d = 150L * std::min(level, 12) + 100;
-      shift += d;
-      places.pay(d, fmt("Suspect %d stopped", streak).c_str());
+    vec3 fw = flat(q->p - hero.p);
+    const gridlock_MissionChase chase{
+        shift, streak, level, num[0], q->health, rammed(0), len(q->v), len(fw), dt,
+        len(q->p - c->p) < q->s().half.x + c->s().half.x + 1.2f, q->wrecked};
+    static const auto nodes = [] {
+      std::vector<gridlock_DynamicsVec> table;
+      table.reserve(gMap.node.size());
+      for (const auto &n : gMap.node) table.push_back({n.p.x, n.p.y, n.p.z});
+      return table;
+    }();
+    const gridlock_PatrolTrail trail{{hero.p.x, hero.p.y, hero.p.z}, {q->p.x, q->p.y, q->p.z},
+                                     {mark[0].x, mark[0].y, mark[0].z}, t};
+    gridlock_Rng random{r.s};
+    const auto pursuit = bloodCall<grid_patrol_pursuit>(&chase, &trail, nodes.data(), nodes.size(), &random);
+    r.s = random.s;
+    const auto &arrest = pursuit.arrest;
+    num[0] = arrest.remaining;
+    gDash.timer = std::max(0.f, num[0]);
+    q->health = arrest.health;
+    streak = arrest.streak;
+    level = arrest.level;
+    shift = arrest.shift;
+    if (arrest.stopped) {
+      places.pay(arrest.pay, fmt("Suspect %d stopped", streak).c_str());
       q->in = VehCtl();
       q->in.brk = 1;
       q->driver = DR_NONE;
       q->mission = false;
       hero.heat = 0;
-      next(2);
+      next(pursuit.next_stage);
       return;
     }
-    vec3 fw = flat(q->p - hero.p);
-    if (fmodf(t, 5) < dt || near2(mark[0], q->p, 30)) {
-      float bs = -1e9f;
-      for (auto &n : gMap.node) {
-        float D = len(n.p - q->p);
-        if (D < 90 || D > 420) continue;
-        float s = dot(norm(flat(n.p - q->p)), norm(fw)) * 200 - D * .2f + r.r(0, 80);
-        if (s > bs) {
-          bs = s;
-          mark[0] = n.p;
-        }
-      }
-    }
-    drv[0].drive(*q, mark[0], {0, 0, 0}, (14.f + std::min(level, 8) * .8f) * (len(fw) > 110 ? .55f : 1.f), true, dt);
+    if (pursuit.waypoint >= 0) mark[0] = gMap.node[pursuit.waypoint].p;
+    drv[0].drive(*q, mark[0], {0, 0, 0}, arrest.top, true, dt);
     goal(q->p, "Ram the suspect's car, or box it in. E: hand in the badge", 1.5f);
-    gDash.meter = sat((q->health - .5f) * 2);
+    gDash.meter = arrest.meter;
     gDash.meterName = "SUSPECT";
-    if (num[0] <= 0) {
+    if (arrest.escaped) {
       gDash.talk("DISPATCH", "Lost him. He just called in to say thanks.");
-      streak = 0;
-      level = 0;
       q->mission = false;
-      next(2);
+      next(pursuit.next_stage);
     }
-  } else if (t > 3)
-    next(0);
+  } else if (window.next_stage >= 0)
+    next(window.next_stage);
 }
 
 // In the dark while the grid lines up the traffic is laid out anew (last), as thin as a race wants it.
@@ -3019,21 +3137,23 @@ void Missions::street(float dt) {
     });
     return;
   }
-  if (!mine() && race.count <= 0) {
-    if ((num[0] += dt) > 25) {
+  const gridlock_ShiftFrame frame{cur, st, dt, t, num[0], race.count, mine() != nullptr, false};
+  const auto gate = bloodCall<grid_shift_gate>(&frame);
+  num[0] = gate.away;
+  if (gate.waiting) {
+    if (gate.timeout) {
       fail("You need something to drive to win a race. It's in the rules.");
       return;
     }
     noGoal("Get back in the race!");
     return;
   }
-  num[0] = 0;
   nurse(.4f);
   if (raceStep(dt, d.name)) {
-    bool first = !(raced >> cnt & 1);
-    if (race.place == 1) {
-      raced |= 1u << cnt;
-      long p = first ? d.purse : d.purse / 3;
+    const auto award = bloodCall<grid_mission_street>(raced, cnt, d.purse, race.place);
+    if (award.won) {
+      raced = award.flags;
+      const long p = award.pay;
       places.pay(p);
       gDash.say("FIRST PLACE", std::string(d.name) + "  $" + commas(p) + fmt("  in %d:%02d", (int)race.t / 60, (int)race.t % 60), 0xffc020, 4);
       snd.play(SX_CHEER, .8f);
@@ -3051,8 +3171,11 @@ void Missions::cross(float dt) {
     race.count = 0;
   }
   Vehicle *c = mine();
-  if (!c || c->s().cls == VC_CAR) {
-    if ((num[0] += dt) > 12) {
+  const gridlock_ShiftFrame frame{cur, st, dt, t, num[0], race.count, c && c->s().cls != VC_CAR, false};
+  const auto gate = bloodCall<grid_shift_gate>(&frame);
+  num[0] = gate.away;
+  if (gate.waiting) {
+    if (gate.timeout) {
       fail("The track is for things with two wheels.");
       return;
     }
@@ -3060,20 +3183,18 @@ void Missions::cross(float dt) {
     race.t += dt;
     return;
   }
-  num[0] = 0;
   int e = raceStep(dt, "One lap of the pit. Follow the gates");
   gDash.timer = race.t;
   gDash.countName = "GATE";
   gDash.count = race.at - 1;
   gDash.countMax = race.last();
   if (e) {
-    bool rec = best == 0 || race.t < best;
-    const char *m = race.t < 62 ? "GOLD" : race.t < 75 ? "SILVER" : race.t < 95 ? "BRONZE" : "FINISHED";
-    long p = race.t < 62 ? 1200 : race.t < 75 ? 600 : race.t < 95 ? 300 : 50;
-    if (!rec) p /= 4;
-    if (rec) best = race.t;
-    places.pay(p);
-    gDash.say(fmt("%s  %.2f", m, race.t), rec ? "Best lap so far. $" + commas(p) : fmt("Your best is %.2f", best), 0xffc020, 4.5f);
+    const auto lap = bloodCall<grid_mission_cross>(race.t, best);
+    static const char *const medals[] = {"GOLD", "SILVER", "BRONZE", "FINISHED"};
+    best = lap.best;
+    places.pay(lap.pay);
+    gDash.say(fmt("%s  %.2f", medals[lap.medal], race.t),
+              lap.record ? "Best lap so far. $" + commas(lap.pay) : fmt("Your best is %.2f", best), 0xffc020, 4.5f);
     snd.play(SX_CHEER, .7f);
     quit("");
   }
@@ -3087,135 +3208,30 @@ void Missions::tricks(float dt) {
     gDash.say(d.name, fmt("%s points in %.0f seconds", commas(d.score).c_str(), d.time), 0xff8ad0, 2.5f);
     sk8.recent.clear();
   }
-  num[0] -= dt;
-  long got = sk8.score - (long)num[1];
-  bool open_ = sk8.cb.on;
+  const gridlock_MissionSpot spot{sk8.score, d.score, d.pay, num[1], num[0], dt,
+                                  len(flat(hero.p - d.p)), d.r, beaten, cnt, SPOT_N, sk8.cb.on};
+  const auto result = bloodCall<grid_mission_tricks>(&spot);
+  num[0] = result.remaining;
+  const long got = result.points;
   gDash.timer = std::max(0.f, num[0]);
   gDash.countName = "POINTS";
   gDash.count = (int)got;
   gDash.countMax = (int)d.score;
   noGoal("Skate or ride: bank the points before the time is up");
   beacons.add(onLand(d.p), .6f, 0xff8ad0, false);
-  if (got >= d.score) {
-    bool first = !(beaten >> cnt & 1);
-    beaten |= 1u << cnt;
-    long p = first ? d.pay : d.pay / 4;
-    places.pay(p);
-    gDash.say("SPOT CLEARED", fmt("%s  %d/%d  $%s", d.name, __builtin_popcount(beaten), SPOT_N, commas(p).c_str()), 0xff8ad0, 4);
-    if (first && __builtin_popcount(beaten) == SPOT_N) places.pay(5000, "Every spot in two states");
+  if (result.won) {
+    beaten = result.flags;
+    places.pay(result.fee);
+    gDash.say("SPOT CLEARED", fmt("%s  %d/%d  $%s", d.name, result.cleared, SPOT_N, commas(result.fee).c_str()), 0xff8ad0, 4);
+    if (result.bonus) places.pay(result.bonus, "Every spot in two states");
     snd.play(SX_CHEER, .8f);
     quit("");
-  } else if (len(flat(hero.p - d.p)) > d.r)
+  } else if (result.outside)
     fail("You rolled off the spot.");
-  else if (num[0] <= 0 && !open_)
+  else if (result.shortfall)
     fail(fmt("%s points short. The pigeons gave you a four.", commas(d.score - got).c_str()));
-  else if (num[0] <= -12)
+  else if (result.overtime)
     fail("Time!");
-}
-
-// ---- the bicycle courier: a package at a kerb, a run across town, the clock and the potholes ----
-// Dispatch stands by Bryant Park. Pay follows the run's length, how clean the package
-// arrives and a streak of on-time runs; a wipeout dents the package, lateness pays nothing.
-void Missions::courier(float dt) {
-  // E ends the shift wherever he is: being off the bike must not trap him in the job
-  if (gKeys.act && t > .5f) {
-    gKeys.act = false;
-    quit("END OF SHIFT");
-    return;
-  }
-  Vehicle *c = mine();
-  const bool bike = c && !c->wrecked && c->s().cls != VC_CAR;  // two wheels only: a car is not a courier bike
-  if (st == 1 && !routePend) {  // the clock and the dent check run whether or not he is on the bike
-    num[0] -= dt;
-    const bool down = hero.mode == PM_RAGDOLL || hero.dead;
-    if (down && num[3] < 1 && num[2] > .55f) {  // one wipeout dents the package, not five
-      num[3] = 1;
-      num[2] = std::max(.55f, num[2] - .25f);
-      static const char *ow[] = {"The package is not a coffee table!", "You delivered that one sideways.", "That crunch was the contents."};
-      gDash.say("DISPATCH", ow[r.i(3)], 0xffb04a, 2.5f);
-    }
-    if (!down) num[3] = 0;
-    if (num[0] <= 0) {
-      gDash.say("DISPATCH", "Too late. They gave the job to a rollerblader", 0xffb04a, 3);
-      streak = 0;
-      routePend = false;
-      next(2);
-      return;
-    }
-  }
-  if (!bike) {
-    noGoal("You need a bike for this. Any two wheels will do");
-    if ((num[7] += dt) > 8) quit("SHIFT DROPPED");
-    return;
-  }
-  num[7] = 0;
-  nurse(.5f);
-  gDash.countName = "RUNS";
-  gDash.count = streak;
-  gDash.countMax = 0;
-  CastMember &a = act[0];
-  if (st == 0) {  // the package waits at a kerb, held by whoever signed for it
-    if (fresh || (!a.on && fmodf(t, 1) < dt)) {
-      vec3 p = kerb(hero.p, 35, 110);
-      if (p.y > -1e5f) {
-        mark[0] = p;
-        a.put(C_FARE, p, 0, r.next());
-        a.face = atan2f(hero.p.z - p.z, hero.p.x - p.x);
-        if (fresh) gDash.say("DISPATCH", "Package on the kerb. Ride over, pick it up, keep the rubber side down", 0xffb04a, 3);
-      }
-    }
-    if (!a.on) {
-      noGoal("Looking for a pickup... keep riding");
-      return;
-    }
-    goal(mark[0], "Pick up the package. E: end the shift", 2);
-    if (at(mark[0], 2.6f) && len(hero.v) < 1.4f) {
-      a.on = false;
-      snd.play(SX_DOOR);
-      routePend = true;  // set the route up on the first tick he rolls away with it
-      next();
-    }
-  } else if (st == 1) {
-    if (routePend) {  // one-shot setup: waits for a usable bike, runs exactly once per delivery
-      routePend = false;
-      const Lane *l = nullptr;
-      for (int k = 0; k < 200 && !l; k++) {
-        const Lane &q = gMap.lane[r.i((int)gMap.lane.size())];
-        vec3 mid = q.p[q.p.size() / 2];
-        float d = len(flat(mid - hero.p));
-        bool nj = mid.x < -900, here = hero.p.x < -900;
-        if (q.link || q.len < 40 || d < 300 || d > 900 || nj != here || (mid.x > -900 && mid.x < -450)) continue;
-        l = &q;
-        mark[0] = mid;
-      }
-      if (!l) mark[0] = gMap.node[r.i((int)gMap.node.size())].p;
-      mark[0] += vec3{0, .5f, 0};
-      where = std::string(gMap.nameAt(mark[0])) + ", " + DS_NAME[districtAt(mark[0])];
-      float way = 0;
-      const auto w = gMap.route(hero.p, mark[0], c->fwd());
-      for (size_t i = 1; i < w.size(); i++) way += len(w[i] - w[i - 1]);
-      num[0] = std::max(30.f, way / 6.2f + 28);  // the clock, in seconds
-      num[1] = (float)(90 + (int)(way * .30f));  // the base fee
-      num[2] = 1;                                // the package's condition
-      num[3] = 0;                                // was he down last tick
-      gDash.say("DISPATCH", "Run it to " + where + ". Undamaged and on time is the whole job", 0xffb04a, 3);
-    }
-    gDash.timer = std::max(0.f, num[0]);
-    goal(mark[0], "Deliver to " + where, 3);
-    if (at(mark[0], 7) && len(hero.v) < 1.4f) {
-      streak++;
-      chalRun(streak);                              // today's challenge
-      streakBest = std::max(streakBest, streak);    // stats
-      long d = (long)(num[1] * num[2] * (1 + .15f * std::min(streak, 10)) + num[0] * .8f);
-      shift += d;
-      places.pay(d, streak > 1 ? fmt("%d runs in a row", streak).c_str() : "Signed, sealed, delivered");
-      snd.play(SX_CASH, .5f);
-      next(2);
-    }
-  } else if (st == 2 && t > 3) {
-    a.on = false;
-    next(0);
-  }
 }
 
 // Lorraine takes any car that is on her list, whenever it rolls into the yellow bay.
@@ -3224,24 +3240,26 @@ void Missions::yard() {
   if (!(done >> 2 & 1)) return;
   if (wanted.empty())
     for (int i = 0; i < LIST_N; i++) wanted.push_back(LIST[i].kind);
-  std::string l;
-  for (auto &q : LIST)
-    if (std::find(wanted.begin(), wanted.end(), q.kind) != wanted.end()) l += (l.empty() ? "" : ", ") + std::string(q.what);
-  if (hero.veh < 0 && near2(onLand(WANTED.p), hero.p, 3)) gDash.hint("Still wanted: " + l, .3f);
+  if (hero.veh < 0 && near2(onLand(WANTED.p), hero.p, 3)) {
+    std::string l;
+    for (auto &q : LIST)
+      if (std::find(wanted.begin(), wanted.end(), q.kind) != wanted.end()) l += (l.empty() ? "" : ", ") + std::string(q.what);
+    gDash.hint("Still wanted: " + l, .3f);
+  }
   Vehicle *c = mine();
   if (!c) return;
-  auto it = std::find(wanted.begin(), wanted.end(), c->kind);
-  if (it == wanted.end()) return;
+  gridlock_Rng random{r.s};
+  const gridlock_YardCar car{c->kind, c->s().value, c->health, len(c->v),
+                             len2(flat(hero.p - NJ_YARD)), fabsf(hero.p.y - NJ_YARD.y), hero.heat};
+  const auto sale = bloodCall<grid_yard_sale>(&car, wanted.data(), wanted.size(), &random);
+  if (sale.index < 0) return;
   beacons.add(onLand(NJ_YARD), 3, 0x4aa8ff);
   gDash.hint("Lorraine wants this one. Park it in the yellow bay", .3f);
-  if (!at(NJ_YARD, 4.5f) || len(c->v) > 1) return;
-  if (hero.heat > 0) {
-    gDash.hint("\"Not with THEM behind you, hon!\"", .3f);
-    return;
-  }
-  long p = (long)(c->s().value * .045f * (.4f + .6f * c->health));
-  int left = (int)wanted.size() - 1;
-  wanted.erase(it);
+  if (sale.refused) gDash.hint("\"Not with THEM behind you, hon!\"", .3f);
+  if (sale.line < 0) return;
+  const long p = sale.price;
+  const int left = sale.remaining;
+  wanted.erase(wanted.begin() + sale.index);
   int i = c->id;
   player.exit();
   places.dip([i] {
@@ -3251,17 +3269,20 @@ void Missions::yard() {
   gDash.say("ADOPTED", fmt("$%s. %d left on the list", commas(p).c_str(), left), 0x4aa8ff, 4);
   static const char *w[] = {"He'll go to a good home, hon. A dentist.", "Look at those headlights. Like a puppy.",
                             "Did it cry when you started it? They do that.", "I'll tell it you said goodbye."};
-  say(C_LORRAINE, w[r.i(4)]);
-  if (left == 0) {
-    places.pay(12000, "The whole list. Lorraine is crying on a forklift");
+  r.s = random.s;
+  say(C_LORRAINE, w[sale.line]);
+  if (sale.bonus) {
+    places.pay(sale.bonus, "The whole list. Lorraine is crying on a forklift");
     wanted.clear();
   }
 }
 
 void Missions::side(float dt) {
+  static_assert(TAXI == 20 && VIGIL == 21 && STREET == 22 && CROSS == 23 && COURIER == 25);
   switch (cur) {
     case TAXI:
-      taxi(dt);
+    case COURIER:
+      dispatch(dt);
       break;
     case VIGIL:
       vigil(dt);
@@ -3275,115 +3296,153 @@ void Missions::side(float dt) {
     case TRICKS:
       tricks(dt);
       break;
-    case COURIER:
-      courier(dt);
-      break;
     default:
       break;
   }
 }
 
 // Nothing is running: people who have work stand about, phones ring, and whatever he sits in may be worth a living.
-void Missions::offers(float dt) {
+bool Missions::offers(float dt) {
+  static_assert(DEF_N <= 32);
+  gridlock_MissionListing jobs[DEF_N]{};
+  vec3 ground[DEF_N]{};
   for (int m = 0; m < DEF_N; m++) {
-    if (!open(m) || (done >> m & 1)) {
-      if (host[m].on && !(cur == m)) host[m].on = false;
-      continue;
-    }
     const Def &d = DEF[m];
-    if (m && !(told >> m & 1)) {
-      if (callT <= 0 && restT <= 0 && gDash.line.empty()) {
-        told |= 1u << m;
-        phone(m == 1 ? C_MINA : d.who, d.call);
-        callT = 14;
-      }
-      continue;
-    }
-    gDash.blip(d.at, 0xffd040, BI_MISSION, true, d.name);
-    float D = len(flat(d.at - hero.p));
-    if (D > 150) {
-      host[m].on = false;
-      continue;
-    }
-    if (!Driver::loaded(d.at)) continue;
-    vec3 p = onLand(d.at);
+    auto &j = jobs[m];
+    j.need0 = d.need[0];
+    j.need1 = d.need[1];
+    j.need2 = d.need[2];
+    j.phone = d.phone;
+    // Keep tile scans and ground queries local to announced, unfinished jobs.
+    if ((done >> m & 1) || (m && !(told >> m & 1))) continue;
+    j.distance = len(flat(d.at - hero.p));
+    j.distant = j.distance > 150;
+    if (j.distant || !Driver::loaded(d.at)) continue;
+    j.loaded = true;
+    ground[m] = onLand(d.at);
+    const vec3 spot = d.phone ? ground[m] : ground[m] + yawDir(d.yaw) * 1.5f;
+    j.spot_sq = len2(flat(spot - hero.p));
+    j.height = fabsf(spot.y - hero.p.y);
+  }
+  const gridlock_MissionVisit visit{
+      done, told, cur, dt, callT, restT, bell, awake, len(hero.v), hero.heat, gDash.line.empty(), gStory,
+      hero.mode == PM_FOOT, hero.mode == PM_BOARD && sk8.st == SK_GROUND, hero.riding(), hero.veh >= 0, gKeys.act};
+  const auto plan = bloodCall<grid_mission_invitations>(&visit, jobs, DEF_N);
+  told = plan.told;
+  callT = plan.call_wait;
+  bell = plan.bell;
+  gKeys.act = plan.act;
+  for (int m = 0; m < DEF_N; m++) {
+    const uint32_t bit = 1u << m;
+    const Def &d = DEF[m];
+    if (plan.hide & bit) host[m].on = false;
+    if (plan.caller == m) phone(m == 1 ? C_MINA : d.who, d.call);
+    if (plan.blip & bit) gDash.blip(d.at, 0xffd040, BI_MISSION, true, d.name);
+    if (!(plan.show & bit)) continue;
     if (d.phone) {
-      beacons.add(p, .9f, 0xffc030);
-      if (m && D < 60 && (bell += dt) > 3.2f) {
-        bell = 0;
-        noiseAt(SX_PHONE, p + vec3{0, 1.4f, 0}, .7f);
-      }
+      beacons.add(ground[m], .9f, 0xffc030);
+      if (plan.ring & bit) noiseAt(SX_PHONE, ground[m] + vec3{0, 1.4f, 0}, .7f);
     } else {
       if (!host[m].on) host[m].put(d.who, d.at, d.yaw);
       host[m].step(dt);
       vec3 w = hero.p - host[m].p;
-      if (D < 9) host[m].face = atan2f(w.z, w.x);
+      if (plan.face & bit) host[m].face = atan2f(w.z, w.x);
       beacons.add(host[m].p + yawDir(d.yaw) * 1.5f, .9f, 0xffc030);
     }
-    bool free_ = hero.mode == PM_FOOT || (hero.mode == PM_BOARD && sk8.st == SK_GROUND) || hero.riding();
-    vec3 spot = d.phone ? p : p + yawDir(d.yaw) * 1.5f;
-    if (!free_ || restT > 0) continue;
-    if (near2(spot, hero.p, hero.riding() ? 5.f : 1.7f) && len(hero.v) < (hero.riding() ? 1.5f : 6.f)) {
-      if (d.phone && m) {
-        gDash.hint("E: answer the phone", .2f);
-        if (!gKeys.act || hero.veh >= 0) continue;
-        gKeys.act = false;
-      }
-      if (hero.heat > 1) {
-        gDash.hint("\"Lose the police first. I'm a respectable criminal.\"", .3f);
-        continue;
-      }
+    if (plan.hint_phone & bit) gDash.hint("E: answer the phone", .2f);
+    if (plan.hint_police & bit) gDash.hint("\"Lose the police first. I'm a respectable criminal.\"", .3f);
+    if (plan.start == m) {
       begin(m, false);
-      return;
+      return false;
     }
   }
+  return plan.automatic;
 }
 void Missions::idle(float dt) {
-  offers(dt);
+  const bool automatic = offers(dt);
   if (cur >= 0) return;
-  if (gStory && awake > 2.2f && !(done & 1) && !(told & 1)) {
+  if (automatic) {
     told |= 1;
     begin(0, false);
     return;
   }
   yard();
-  auto spot = [&](vec3 p, unsigned col, int icon, const char *name, const std::string &what, bool ok, const char *need_, float R = 3.2f) {
-    gDash.blip(p, col, icon, false, name);
-    if (len2(flat(p - hero.p)) > 110 * 110) return false;
-    vec3 q = onLand(p);
-    beacons.add(q, 1, col, false);
-    if (!near2(q, hero.p, R, 3) || restT > 0) return false;
-    if (!ok) {
-      gDash.hint(std::string(name) + ": " + need_, .2f);
-      return false;
-    }
-    gDash.hint("E: " + what, .2f);
-    if (!gKeys.act) return false;
-    gKeys.act = false;
-    return true;
+  // Collect nearby ground once and preserve the original marker order.
+  static_assert(TAXI == 20 && VIGIL == 21 && STREET == 22 && CROSS == 23 && TRICKS == 24 && COURIER == 25);
+  static_assert(VK_CAB == 0 && VK_POLICE == 7 && VK_SPORTBIKE == 17 && VK_CHOPPER == 18 && VK_BMX == 20);
+  constexpr int BUY = 0, N = RACE_N + SPOT_N + 3;
+  static_assert(N <= 32);
+  struct Marker {
+    vec3 p, ground;
+    unsigned color;
+    int icon, index;
+    const char *name;
+    bool nearby;
+  } marker[N];
+  gridlock_SideSite sites[N];
+  int count = 0;
+  auto add = [&](int job, int index, vec3 p, unsigned color, int icon, const char *name, int need = -1) {
+    const float d = len2(flat(p - hero.p));
+    const bool near = d <= 110 * 110;
+    const vec3 ground = near ? onLand(p) : p;
+    marker[count] = {p, ground, color, icon, index, name, near};
+    sites[count++] = {job, need, d, fabsf(ground.y - hero.p.y), need >= 0 && quickCar(need)};
   };
-  Vehicle *c = mine();
-  if (done & 2)
-    for (int i = 0; i < RACE_N; i++) {
-      const RaceDef &d = RACES[i];
-      bool ok = c && (c->kind == d.kind || (quickCar(d.kind) && quickCar(c->kind)) ||
-                      (d.kind == VK_SPORTBIKE && c->kind == VK_CHOPPER));
-      if (spot(d.gate[0], 0xff6a3a, BI_JOB, d.name, std::string(d.name) + ", purse $" + commas(d.purse), ok,
-               (std::string("bring a ") + VEH[d.kind].name).c_str(), 6)) {
-        sideBegin(STREET, i);
-        return;
-      }
-    }
-  if ((done & 2) && bought < STOCK_N) {
-    const auto &q = STOCK[bought];
-    if (!pitched && !bought && hero.cash >= q.price && callT <= 0 && restT <= 0 && gDash.line.empty()) {
+  if (done & 2) {
+    for (int i = 0; i < RACE_N; ++i)
+      add(STREET, i, RACES[i].gate[0], 0xff6a3a, BI_JOB, RACES[i].name, RACES[i].kind);
+    if (bought < STOCK_N) add(BUY, bought, MOTORS.p, 0xf5c22a, BI_CAR, MOTORS.name);
+  }
+  add(CROSS, 0, LAP_AT, 0xff8a4a, BI_JOB, "THE PIT");
+  for (int i = 0; i < SPOT_N; ++i) add(TRICKS, i, SPOTS[i].p, 0xff8ad0, BI_SKATE, SPOTS[i].name);
+  add(COURIER, 0, {616, 1, 360}, 0xffb04a, BI_JOB, "COURIER DEPOT");
+
+  const Vehicle *c = mine();
+  const gridlock_SideVisit visit{hero.cash, STOCK[0].price, bought, c ? c->kind : -1,
+                                  restT, callT, giftT, dt, pitched, gDash.line.empty(), hero.veh < 0,
+                                  c && quickCar(c->kind), c && c->s().cls != VC_CAR, c && c->wrecked, gKeys.act};
+  const auto plan = bloodCall<grid_side_offers>(&visit, sites, count);
+  for (int i = 0; i < count; ++i) {
+    const Marker &m = marker[i];
+    const int job = sites[i].job;
+    if (job == BUY && plan.call_wait > 0) {
       pitched = true;
-      callT = 14;
+      callT = plan.call_wait;
       phone(C_MURRAY, "Kid! You have money! I can hear it! I sell cars now, one at a time. Tenth and 47th, look for the yellow sign.");
     }
-    if (spot(MOTORS.p, 0xf5c22a, BI_CAR, MOTORS.name, fmt("buy the %s, $%s", VEH[q.kind].name, commas(q.price).c_str()), hero.veh < 0,
-             "leave that outside. It lowers the tone", 1.6f) &&
-        places.spend(q.price)) {
+    gDash.blip(m.p, m.color, m.icon, false, m.name);
+    if (m.nearby) beacons.add(m.ground, 1, m.color, false);
+    const uint32_t bit = 1u << i;
+    if (!(plan.hint & bit)) continue;
+    if (plan.blocked & bit) {
+      std::string need;
+      switch (job) {
+        case STREET: need = std::string("bring a ") + VEH[sites[i].required].name; break;
+        case BUY: need = "leave that outside. It lowers the tone"; break;
+        case CROSS: need = "bring anything with two wheels"; break;
+        case TRICKS: need = "bring a BMX"; break;
+        case COURIER: need = "bring a bike, a BMX or any two wheels"; break;
+      }
+      gDash.hint(std::string(m.name) + ": " + need, .2f);
+      continue;
+    }
+    std::string what;
+    switch (job) {
+      case STREET: what = std::string(m.name) + ", purse $" + commas(RACES[m.index].purse); break;
+      case BUY: what = fmt("buy the %s, $%s", VEH[STOCK[m.index].kind].name, commas(STOCK[m.index].price).c_str()); break;
+      case CROSS: what = best > 0 ? fmt("one lap (best %.2f)", best) : "one lap against the clock"; break;
+      case TRICKS: what = fmt("%s, %s points", m.name, commas(SPOTS[m.index].score).c_str()); break;
+      case COURIER: what = "take a courier run: the longer the trip, the bigger the fee. Bring anything on two wheels"; break;
+    }
+    gDash.hint("E: " + what, .2f);
+    if (i != plan.selected) continue;
+    gKeys.act = false;
+    if (job != BUY) {
+      sideBegin(job, m.index);
+      return;
+    }
+    const auto &q = STOCK[m.index];
+    if (places.spend(q.price)) {
       park(q.kind, q.col);
       bought++;
       gDash.say("SOLD", fmt("One %s. No refunds", VEH[q.kind].name), 0xf5c22a, 3);
@@ -3391,33 +3450,13 @@ void Missions::idle(float dt) {
       return;
     }
   }
-  if (spot(LAP_AT, 0xff8a4a, BI_JOB, "THE PIT", best > 0 ? fmt("one lap (best %.2f)", best) : "one lap against the clock", c && c->s().cls != VC_CAR,
-           "bring anything with two wheels", 5)) {
-    sideBegin(CROSS);
-    return;
+  giftT = plan.gift;
+  if (plan.remind) gDash.hint(plan.shift == TAXI ? "E: start a taxi shift" : "E: answer police calls", .2f);
+  if (plan.start_shift) {
+    gKeys.act = false;
+    sideBegin(plan.shift);
+    if (cur == VIGIL) level = 0;
   }
-  for (int i = 0; i < SPOT_N; i++)
-    if (spot(SPOTS[i].p, 0xff8ad0, BI_SKATE, SPOTS[i].name, fmt("%s, %s points", SPOTS[i].name, commas(SPOTS[i].score).c_str()),
-             c && c->kind == VK_BMX, "bring a BMX", 2.2f)) {
-      sideBegin(TRICKS, i);
-      return;
-    }
-  if (spot({616, 1, 360}, 0xffb04a, BI_JOB, "COURIER DEPOT", "take a courier run: the longer the trip, the bigger the fee. Bring anything on two wheels",
-            c && c->s().cls != VC_CAR && !c->wrecked, "bring a bike, a BMX or any two wheels", 4)) {
-    sideBegin(COURIER);
-    return;
-  }
-  if (c && (c->kind == VK_CAB || c->kind == VK_POLICE) && !c->wrecked && restT <= 0) {
-    giftT = giftT < 0 ? 0 : giftT + dt;
-    if (giftT < 7) gDash.hint(c->kind == VK_CAB ? "E: start a taxi shift" : "E: answer police calls", .2f);
-    if (gKeys.act) {
-      gKeys.act = false;
-      sideBegin(c->kind == VK_CAB ? TAXI : VIGIL);
-      if (cur == VIGIL) level = 0;
-      return;
-    }
-  } else
-    giftT = -1;
 }
 
 void Missions::step(float dt) {
@@ -3428,84 +3467,80 @@ void Missions::step(float dt) {
   places.step(dt);
   sceneStep(dt);
   inter.step();  // street doors and the rooms: they work during jobs too
-  if (!call.empty()) {
-    call.front().t -= dt;
-    if (call.front().t <= 0 && gDash.line.size() < 3) {
-      if (fabsf(gTime - rangT) > 5) snd.play(SX_PAGER, .5f);
-      rangT = gTime;
-      gDash.talk(CAST_NAME[call.front().who], call.front().text);
-      call.erase(call.begin());
+  // Plan after dialogue callbacks. They can finish a job or add a new call.
+  static_assert(DEF_N == 12 && TAXI == 20 && VIGIL == 21 && STREET == 22);
+  const gridlock_MissionFrame frame{
+      gStylePay, gDash.line.size(), cur, done, dawn, (int)gEnv.hour,
+      dt, gTime, rangT, call.empty() ? 0.f : call.front().t, roll, failT,
+      !call.empty(), hero.dead, hero.busted, gKeys.retry, save.m == failed, hero.mode == PM_BOARD};
+
+  static const vec3 at_{74.5f, 1, -3.4f};
+  Vehicle *g = !giftGone && gift.i >= 0 && cars.v[gift.i].on && cars.v[gift.i].gen == gift.gen ? &cars.v[gift.i] : nullptr;
+  const Vehicle *driven = giftGone ? nullptr : mine();
+  const gridlock_MissionGarage parking{
+      owns.size(), pick, garageCol, giftGone ? 0.f : len(flat(at_ - hero.p)), g ? len(g->p - at_) : 0.f,
+      giftGone, gift.i >= 0, g != nullptr, g && g->driver >= 0, driven && driven->kind == garage, hero.mode == PM_FOOT, gKeys.act};
+  const auto plan = bloodCall<grid_mission_flow>(&frame, &parking);
+
+  if (!call.empty()) call.front().t = plan.delay;
+  if (plan.speak) {
+    if (plan.pager) snd.play(SX_PAGER, .5f);
+    rangT = gTime;
+    gDash.talk(CAST_NAME[call.front().who], call.front().text);
+    call.erase(call.begin());
+  }
+  const auto &parked = plan.garage;
+  giftGone = parked.gone;
+  if (parked.release && g) g->mission = false;
+  if (parked.forget) gift = Slot();
+  if (parked.spawn && Driver::loaded(at_)) {
+    const bool big = garage == VK_BUS || garage == VK_LIMO;
+    for (auto &c : cars.v)
+      if (c.on && c.driver < 0 && c.id != hero.veh && !c.mission && len(c.p - at_) < VEH[garage].half.x + 2.5f) cars.remove(c.id);
+    int i = cars.spawn(garage, onLand(at_), big ? PI / 2 : -.35f, VM_PARKED, rgb(garageCol));
+    if (i >= 0) {
+      cars.v[i].mission = true;
+      gift = {i, cars.v[i].gen};
     }
   }
-  // something fast at the barricade, with the keys in it: somebody's at first, later whatever he owns
-  if (!giftGone) {
-    static const vec3 at_{74.5f, 1, -3.4f};
-    const float D = len(flat(at_ - hero.p));
-    Vehicle *g = gift.i >= 0 && cars.v[gift.i].on && cars.v[gift.i].gen == gift.gen ? &cars.v[gift.i] : nullptr;
-    if (gift.i >= 0 && (!g || g->driver >= 0 || len(g->p - at_) > 6)) {
-      if (g) g->mission = false;
-      giftGone = owns.empty();
-      if (!owns.empty() && D > 130 && (!mine() || mine()->kind != garage)) gift = Slot();
-      g = nullptr;
-    } else if (gift.i < 0 && D < 130 && Driver::loaded(at_)) {
-      const bool big = garage == VK_BUS || garage == VK_LIMO;
-      for (auto &c : cars.v)
-        if (c.on && c.driver < 0 && c.id != hero.veh && !c.mission && len(c.p - at_) < VEH[garage].half.x + 2.5f) cars.remove(c.id);
-      int i = cars.spawn(garage, onLand(at_), big ? PI / 2 : -.35f, VM_PARKED, rgb(garageCol));
-      if (i >= 0) {
-        cars.v[i].mission = true;
-        gift = {i, cars.v[i].gen};
-      }
+  // Spawning can fail. Don't offer a swap or consume E without a slot.
+  if (parked.offer_swap && gift.i >= 0) {
+    gDash.hint(fmt("E: swap it for your %s", VEH[owns[parked.next_index].first].name), .2f);
+    if (parked.swap) {
+      gKeys.act = false;
+      snd.play(SX_DOOR);
+      fetch(parked.next_index);
     }
-    if (owns.size() > 1 && cur < 0 && hero.mode == PM_FOOT && D < 7 && gift.i >= 0) {
-      const size_t next = (pick + 1) % owns.size();
-      gDash.hint(fmt("E: swap it for your %s", VEH[owns[next].first].name), .2f);
-      if (gKeys.act) {
-        gKeys.act = false;
-        snd.play(SX_DOOR);
-        fetch(next);
-        g = nullptr;
-      }
-    }
-    if (g && (!owns.empty() || !(done & 2)))
-      gDash.blip(g->p, garageCol == 0x0c0d10 || garageCol == 0x17181c ? 0xc8ccd4 : garageCol, BI_CAR, false,
-                 !owns.empty() ? "Your ride" : "Somebody's Vesper GT");
   }
-  if (roll >= 0 && (roll += dt) > 90) roll = -1;
-  if (cur < 0 && (done >> 11 & 1)) {
-    const int h = (int)gEnv.hour;
-    if (h >= 8 && dawn < 8) places.pay(500, "Rent. Four parking spaces, honest work");
-    dawn = h;
-  }
-  if (cur >= 0 && (hero.dead || hero.busted)) {
+  if (parked.mark && g)
+    gDash.blip(g->p, parked.marker_color, BI_CAR, false, !owns.empty() ? "Your ride" : "Somebody's Vesper GT");
+
+  roll = plan.credits;
+  if (plan.rent) places.pay(plan.rent, "Rent. Four parking spaces, honest work");
+  dawn = plan.dawn;
+  if (plan.interrupted)
     fail(hero.dead ? "You got flattened. Clean the sidewalk later." : "You got arrested. The trial took four minutes.");
+  if (plan.offer_retry) {
+    failT = plan.retry_time;
+    gDash.hint(plan.checkpoint ? "T: try again from the last stop" : "T: try again", .2f);
+    if (plan.restart) begin(failed, true, true);
   }
-  if (failT > 0 && cur < 0 && !hero.dead && !hero.busted) {
-    failT -= dt;
-    gDash.hint(save.m == failed ? "T: try again from the last stop" : "T: try again", .2f);
-    if (gKeys.retry) {
-      failT = 0;
-      begin(failed, true, true);
-    }
-  }
-  police.cap = cur < 0 ? 5.f : 0.f;
+  police.cap = plan.cap;
   police.grip = 1;
-  traffic.ease = cur == STREET ? .2f : cur == TAXI || cur == VIGIL ? .45f : 1.f;
+  traffic.ease = plan.traffic;
   fresh = enter;
   enter = false;
   pull = -1;
-  if (gStylePay > 0) {
-    if (cur < 0 && hero.mode == PM_BOARD) {  // no job is running and the board just banked: style is worth pocket money
-      hero.cash += gStylePay / 20;
-      gDash.say("STYLE", fmt("+$%s", commas(gStylePay / 20).c_str()), 0x7ae0ff, 2.2f);
-      snd.play(SX_CASH, .4f);
-    }
-    gStylePay = 0;
+  if (plan.reward_style) {
+    hero.cash += plan.style_cash;
+    gDash.say("STYLE", fmt("+$%s", commas(plan.style_cash).c_str()), 0x7ae0ff, 2.2f);
+    snd.play(SX_CASH, .4f);
   }
-  if (cur >= 0) gDash.clearJob();
-  if (cur >= 0 && cur < DEF_N)
+  if (plan.consume_style) gStylePay = 0;
+  if (plan.clear_job) gDash.clearJob();
+  if (plan.story)
     script(dt);
-  else if (cur >= TAXI)
+  else if (plan.side)
     side(dt);
   else
     idle(dt);

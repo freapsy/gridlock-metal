@@ -1,0 +1,168 @@
+namespace gridlock
+
+// One grounded, intact wheel. Positions and speeds use the original SI units.
+@repr(C) pub struct TyreInput {
+    surface: i32
+    x: f32
+    z: f32
+    wet: f32
+    speed: f32
+    toe: f32
+    loose: bool
+    offroad: bool
+    front: bool
+    hand: bool
+    vx: f32
+    vy: f32
+    rest: f32
+    load: f32
+    grip: f32
+    axle_grip: f32
+    push: f32
+    drive: f32
+    brake: f32
+    strength: f32
+    throttle: f32
+    tc: f32
+    radius: f32
+    omega: f32
+    dt: f32
+}
+@derive(Copy) @repr(C) pub struct TyreResult {
+    fx: f32
+    fy: f32
+    omega: f32
+    slip: f32
+    swim: f32
+    over: f32
+}
+@derive(Copy) priv struct TyrePatch {
+    friction: f32
+    drag: f32
+    corner: f32
+}
+
+// Surf indices from world_base.h, checked by static_assert in the adapter.
+priv fn tyre_surface(sf: i32) -> f32 {
+    if sf == 5 { 0.62 } else if sf == 6 { 0.66 } else if sf == 2 { 0.85 }
+    else if sf == 3 { 0.82 } else if sf == 4 { 0.95 } else if sf == 7 { 0.3 }
+    else { 1.0 }
+}
+priv fn tyre_abs(x: f32) -> f32 { std.f32.copysign(x, 1.0) }
+priv fn tyre_sign(x: f32) -> f32 { if x < 0.0 { -1.0 } else { 1.0 } }
+priv fn tyre_sat(x: f32) -> f32 { clamp(x, 0.0, 1.0) }
+priv fn tyre_patch(t: TyreInput, speed: f32, soil: bool) -> TyrePatch {
+    let grass = t.surface == 5
+    let pace = smooth(3.0, 25.0, speed)
+    let toe = tyre_abs(t.toe)
+    let bent = smooth(0.025, 0.26, toe)
+    let penalty = if grass { 0.40f32 } else if soil { 0.29f32 } else { 0.26f32 }
+    let grip = tyre_surface(t.surface) * t.wet.fma(-penalty, 1.0)
+               * toe.fma(-1.10, 1.0) * (if t.loose { 0.81 } else { 1.0 })
+    let drag = 0.0f32
+    if soil {
+        let factor = if grass { 0.073f32 } else { 0.033f32 }
+        drag = factor * t.wet.fma(0.73, pace.fma(0.48, 0.66))
+        if t.offroad {
+            grip *= 1.08
+            drag *= 0.84
+        }
+    }
+    drag += bent.fma(0.052, if t.loose { 0.061 } else { 0.0 })
+    let corner = if grass { 7.3f32 } else if soil { 9.2f32 } else { 13.5f32 }
+    TyrePatch { friction: grip, drag: drag * smooth(0.0, 2.0, speed).fma(0.76, 0.24), corner: corner }
+}
+
+// RallyBench (MIT), src/physics/tyre.ts
+priv fn tyre_swim(t: TyreInput, speed: f32) -> f32 needs { Math } {
+    if t.surface != 0 || t.wet < 0.42 || speed < 11.0 { return 0.0 }
+    let a = Math.sin(t.x.fma(0.13, Math.cos(t.z * 0.11) * 1.4))
+    let b = Math.cos(t.z.fma(0.09, -Math.sin(t.x * 0.07)))
+    let p = (0.5f32 * a).fma(b, 0.5)
+    let depth = 0.024 * smooth(0.58, 0.90, p) * smooth(0.42, 1.0, t.wet)
+    tyre_sat((depth - 0.004) / 0.020) * tyre_sat((speed - 11.0) / 20.0)
+}
+
+// Komorebi (MIT, Leonxlnx/komorebi), src/game/vehicle/tyre.js
+@derive(Copy) priv struct BrushForce {
+    fx: f32
+    fy: f32
+    usage: f32
+}
+priv fn tyre_brush(longitudinal: f32, lateral: f32, force: f32, peak_lat: f32, slide: f32)
+        -> BrushForce needs { Math } {
+    let x = longitudinal / 0.16
+    let y = lateral / peak_lat
+    let k = Math.sqrt(x.fma(x, y*y))
+    if k < 0.000001 { return BrushForce { fx: 0.0, fy: 0.0, usage: 0.0 } }
+    let share = if k < 1.0 {
+        let r = 1.0f32 - k
+        (r*r).fma(-r, 1.0)
+    } else {
+        let d = 1.45f32 * (k - 1.0)
+        slide + (1.0 - slide) / d.fma(d, 1.0)
+    }
+    let inv = force * share / k
+    BrushForce { fx: inv * x, fy: inv * y, usage: k }
+}
+@export("grid_tyre")
+pub fn tyre(t: TyreInput) -> TyreResult needs { Math } {
+    let speed = tyre_abs(t.speed)
+    let soil = t.surface == 5 || t.surface == 6
+    let patch = tyre_patch(t, speed, soil)
+    let swim = tyre_swim(t, speed)
+    let hold = t.rest / 9.81 / t.dt
+    let over = t.load / t.rest
+    let mu = t.grip * t.axle_grip * patch.friction * swim.fma(-0.42, 1.0)
+             * std.f32.min(over, 3.0).fma(-0.06, 1.04)
+    let force = mu * t.load
+    let vx = t.vx
+    let vy = t.vy
+    if t.hand && !t.front {
+        let v = Math.sqrt(vx.fma(vx, vy*vy)) + 0.0001
+        let q = std.f32.min(force * (if speed > 4.0 { 0.66 } else { 1.0 }), v * hold * 0.5) / v
+        return TyreResult { fx: -vx*q, fy: -vy*q*0.82, omega: t.omega.fma(Math.exp(-26.0 * t.dt), 0.0),
+                            slip: v, swim: swim, over: over }
+    }
+    let drive = t.push * (if t.front { t.drive } else { 1.0 - t.drive }) * 0.5
+    let coast = if t.throttle < 0.05 { 0.045f32 } else { 0.012f32 }
+    let stop = ((t.brake * t.strength).fma(0.89, coast) + patch.drag) * t.load
+    let brake = std.f32.min(std.f32.min(stop, force * 0.95), tyre_abs(vx) * hold * 0.8)
+    let go = drive
+    if t.tc < 1.0 {
+        let q = tyre_sat(tyre_abs(vy) / (tyre_abs(vx) + 1.5))
+        let mx = force * t.tc * Math.sqrt(std.f32.max(0.12, (-0.72f32 * q).fma(q, 1.0)))
+        go = clamp(go, -mx, mx)
+    }
+    let spinning = tyre_abs(go) > force * 0.97
+    let req = clamp(go, -force * 0.96, force * 0.96) - tyre_sign(vx) * brake
+    let longitudinal = clamp(req / std.f32.max(force, 1.0), -1.45, 1.45) * 0.16
+    let lateral = -vy / (tyre_abs(vx) + 0.9)
+    let peak = 2.05f32 / std.f32.max(patch.corner, 4.0)
+    let brush = tyre_brush(longitudinal, lateral, force, peak, if soil { 0.78 } else { 0.73 })
+    let slow = tyre_abs(vy) * hold * 0.42
+    let fy = clamp(brush.fy * (if spinning { 0.74 } else { 1.0 }), -slow, slow)
+    let fx = clamp(brush.fx, -force * 0.96, force * 0.96)
+    if spinning { fx = clamp(fx, -force * 0.88, force * 0.88) }
+    if t.brake > 0.05 && tyre_abs(fx) < brake && brush.usage < 1.15 {
+        fx = clamp(req, -force * 0.96, force * 0.96)
+    }
+    let roll = vx / t.radius
+    let extra = if spinning { std.f32.min(tyre_abs(go) / (force + 1.0) - 0.96, t.tc - 0.9) * 26.0 } else { 0.0 }
+    if brake > force * 0.93 && speed > 6.0 { roll *= 0.8 }
+    let target = roll + tyre_sign(go) * std.f32.max(0.0, extra)
+    let decay = if spinning { 7.0f32 } else { 30.0f32 }
+    let omega = (t.omega - target).fma(Math.exp(-decay * t.dt), target)
+    let error = omega.fma(t.radius, -vx)
+    let slip = Math.sqrt(vy.fma(vy, error * error))
+    TyreResult { fx: fx, fy: fy, omega: omega, slip: slip, swim: swim, over: over }
+}
+
+test "tyre brush stays still at zero slip and reaches the force limit at peak" {
+    provide { Math } {
+        let rest = tyre_brush(0.0, 0.0, 4200.0, 0.15, 0.73)
+        assert rest.fx == 0.0 && rest.fy == 0.0 && rest.usage == 0.0
+        let peak = tyre_brush(0.16, 0.0, 4200.0, 0.15, 0.73)
+        assert peak.fx == 4200.0 && peak.usage == 1.0
+    }
+}

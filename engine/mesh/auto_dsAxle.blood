@@ -1,0 +1,142 @@
+namespace mesh
+
+// Generated from auto_parts.h::dsAxle
+
+priv fn gen_rot_x_dsAxle(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn model_dsAxle(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    m.st = finish(0x5A3C2Au32, 7i32, (0.86 + draw(mut rng, -0.03, 0.03, fused)), 0.0, 0.22)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.195, 0.185, 0.175), 14i32, 8i32)
+    m.st = finish(0x493125u32, 7i32, (0.88 + draw(mut rng, -0.03, 0.03, fused)), 0.0, 0.18)
+    mb_cyl(mut m, mut out, v(-0.115, 0.0, 0.0), v(-0.175, 0.0, 0.0), 0.142, 0.156, 14i32, true)
+    mb_cyl(mut m, mut out, v(-0.175, 0.0, 0.0), v(-0.205, 0.0, 0.0), 0.15, 0.132, 12i32, true)
+    mb_cyl(mut m, mut out, v(-0.205, 0.0, 0.0), v(-0.228, 0.0, 0.0), 0.066, 0.052, 6i32, true)
+    m.st = finish(0x4A3024u32, 7i32, (0.9 + draw(mut rng, -0.02, 0.02, fused)), 0.0, 0.15)
+    for z_i in 0i32..4i32 {
+        let z_a: f32 = mad((z_i.to_f32() * 3.14159265358979f32), 0.25, draw(mut rng, -0.07, 0.07, fused), fused)
+        m.xf = compose(compose(z_X0, trans(v(-0.209, 0.0, 0.0)), fused), gen_rot_x_dsAxle(z_a), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.009, 0.101, 0.009), 0i32)
+    }
+    m.xf = z_X0
+    m.st = finish(0x6B4B33u32, 7i32, (0.92 + draw(mut rng, -0.02, 0.02, fused)), 0.0, 0.25)
+    for z_i_2 in 0i32..6i32 {
+        let z_a_2: f32 = (((z_i_2.to_f32() * 6.28318530717959f32) / 6.0) + draw(mut rng, -0.06, 0.06, fused))
+        mb_box(mut m, mut out, v(-0.18, (Geometry.cos(z_a_2) * 0.145), (Geometry.sin(z_a_2) * 0.145)), v(0.011, 0.01, 0.01), 0i32)
+    }
+    m.st = finish(0x3D3028u32, 7i32, 0.78, 0.0, 0.4)
+    mb_cyl(mut m, mut out, v(-0.225, 0.0, 0.0), v(-0.246, 0.0, 0.0), 0.026, 0.023, 5i32, true)
+    m.st = finish(0x543828u32, 7i32, (0.85 + draw(mut rng, -0.02, 0.02, fused)), 0.0, 0.28)
+    mb_cyl(mut m, mut out, v(0.1, 0.0, 0.0), v(0.19, 0.0, 0.0), 0.108, 0.08, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.19, 0.0, 0.0), v(0.265, 0.0, 0.0), 0.07, 0.06, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.265, 0.0, 0.0), v(0.295, 0.0, 0.0), 0.092, 0.084, 10i32, true)
+    m.st = finish(0x654832u32, 7i32, 0.9, 0.0, 0.25)
+    for z_i_3 in 0i32..4i32 {
+        let z_a_3: f32 = (mad((z_i_3.to_f32() * 3.14159265358979f32), 0.5, (3.14159265358979f32 * 0.25), fused) + draw(mut rng, -0.05, 0.05, fused))
+        mb_box(mut m, mut out, v(0.291, (Geometry.cos(z_a_3) * 0.06), (Geometry.sin(z_a_3) * 0.06)), v(0.01, 0.01, 0.01), 0i32)
+    }
+    for z_i_4 in 0i32..2i32 {
+        let z_s: f32 = (if (z_i_4 == 0i32) { -1.0 } else { 1.0 })
+        m.st = finish(0x4E3425u32, 7i32, (0.86 + draw(mut rng, -0.03, 0.03, fused)), 0.0, 0.25)
+        mb_cyl(mut m, mut out, v(0.0, 0.0, (z_s * 0.115)), v(0.0, 0.0, (z_s * 0.625)), 0.066, 0.055, 10i32, false)
+        m.st = finish(0x593B28u32, 7i32, 0.88, 0.0, 0.2)
+        mb_cyl(mut m, mut out, v(0.0, 0.0, (z_s * 0.152)), v(0.0, 0.0, (z_s * 0.202)), 0.082, 0.074, 8i32, true)
+        m.st = finish(0x3F2D24u32, 7i32, 0.9, 0.0, 0.3)
+        mb_cyl(mut m, mut out, v(0.0, 0.0, (z_s * 0.212)), v(0.0, 0.0, (z_s * 0.228)), 0.072, 0.07, 6i32, false)
+    }
+    for z_i_5 in 0i32..2i32 {
+        let z_s_2: f32 = (if (z_i_5 == 0i32) { -1.0 } else { 1.0 })
+        m.st = finish(0x4D3A2Fu32, 7i32, (0.82 + draw(mut rng, -0.02, 0.02, fused)), 0.0, 0.3)
+        mb_cyl(mut m, mut out, v(0.0, 0.0, (z_s_2 * 0.59)), v(0.0, 0.0, (z_s_2 * 0.622)), 0.178, 0.17, 8i32, true)
+        m.st = finish(0x43342Du32, 7i32, (0.72 + draw(mut rng, -0.02, 0.02, fused)), 0.0, 0.45)
+        mb_cyl(mut m, mut out, v(0.0, 0.0, (z_s_2 * 0.622)), v(0.0, 0.0, (z_s_2 * 0.742)), 0.166, 0.154, 16i32, true)
+        m.st = finish(0x3A2E27u32, 7i32, 0.8, 0.0, 0.4)
+        mb_cyl(mut m, mut out, v(0.0, 0.0, (z_s_2 * 0.735)), v(0.0, 0.0, (z_s_2 * 0.75)), 0.058, 0.046, 8i32, true)
+        m.st = finish(0x6E4E35u32, 7i32, 0.92, 0.0, 0.2)
+        for z_j in 0i32..5i32 {
+            let z_a_4: f32 = (((z_j.to_f32() * 6.28318530717959f32) / 5.0) + draw(mut rng, -0.04, 0.04, fused))
+            mb_box(mut m, mut out, v((Geometry.cos(z_a_4) * 0.087), (Geometry.sin(z_a_4) * 0.087), (z_s_2 * 0.741)), v(0.009, 0.009, 0.009), 0i32)
+        }
+    }
+    for z_i_6 in 0i32..2i32 {
+        let z_s_3: f32 = (if (z_i_6 == 0i32) { -1.0 } else { 1.0 })
+        m.st = finish(0x4A3325u32, 7i32, 0.88, 0.0, 0.2)
+        mb_cyl(mut m, mut out, v(0.012, 0.048, (z_s_3 * 0.365)), v(0.012, 0.078, (z_s_3 * 0.365)), 0.088, 0.074, 6i32, true)
+        let z_pts: [V3; 28] = [zero(); 28]
+        let _len_z_pts: u64 = 0u64
+        let z_a0: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        for z_j_2 in 0i32..28i32 {
+            let z_t: f32 = (z_j_2.to_f32() / 27.0)
+            let z_a_5: f32 = mad((z_t * 3.0), 6.28318530717959f32, z_a0, fused)
+            z_pts[_len_z_pts] = v(mad(Geometry.cos(z_a_5), 0.058, 0.012, fused), mad(z_t, 0.34, 0.084, fused), mad(z_s_3, 0.365, (Geometry.sin(z_a_5) * 0.058), fused))
+            _len_z_pts = (_len_z_pts + 1u64)
+        }
+        m.st = finish(0x5A3D2Au32, 7i32, (0.9 + draw(mut rng, -0.03, 0.03, fused)), 0.0, 0.18)
+        mb_tube(mut m, mut out, z_pts, 0.011, 5i32)
+    }
+    for z_i_7 in 0i32..2i32 {
+        let z_s_4: f32 = (if (z_i_7 == 0i32) { -1.0 } else { 1.0 })
+        m.st = finish(0x4B3527u32, 7i32, 0.88, 0.0, 0.25)
+        mb_cyl(mut m, mut out, v(0.0, 0.0, (z_s_4 * 0.46)), v(0.0, 0.0, (z_s_4 * 0.516)), 0.07, 0.07, 6i32, true)
+        m.st = finish(0x2D2B28u32, 7i32, 0.65, 0.0, 0.55)
+        mb_cyl(mut m, mut out, v(-0.086, 0.012, (z_s_4 * 0.462)), v(-0.086, 0.012, (z_s_4 * 0.526)), 0.026, 0.026, 6i32, true)
+        let z_B: V3 = v(-0.092, 0.035, (z_s_4 * 0.489))
+        let z_T: V3 = v(-0.108, 0.315, (z_s_4 * 0.478))
+        let z_D: V3 = sub(z_T, z_B)
+        mb_cyl(mut m, mut out, z_B, z_T, 0.03, 0.03, 8i32, true)
+        m.st = finish(0x28211Du32, 23i32, 0.9, 0.0, 0.0)
+        mb_cyl(mut m, mut out, add(z_B, scale(z_D, 0.56)), add(z_B, scale(z_D, 0.8)), 0.043, 0.038, 6i32, false)
+        mb_cyl(mut m, mut out, add(z_B, scale(z_D, 0.76)), add(z_B, scale(z_D, 0.97)), 0.037, 0.034, 6i32, false)
+        m.st = finish(0xC8CDD4u32, 7i32, 0.28, 0.0, 0.95)
+        let z_U: V3 = v(-0.118, 0.465, (z_s_4 * 0.47))
+        mb_cyl(mut m, mut out, add(z_B, scale(z_D, 0.92)), z_U, 0.01, 0.01, 5i32, false)
+        m.st = finish(0x322E2Au32, 7i32, 0.68, 0.0, 0.45)
+        mb_cyl(mut m, mut out, v(-0.118, 0.47, (z_s_4 * 0.44)), v(-0.118, 0.47, (z_s_4 * 0.5)), 0.026, 0.026, 6i32, true)
+    }
+    m.st = finish(0x3E2E25u32, 7i32, (0.84 + draw(mut rng, -0.02, 0.02, fused)), 0.0, 0.35)
+    let z_bar: [V3; 9] = [v(-0.046, 0.022, -0.558), v(-0.088, -0.02, -0.515), v(-0.12, -0.078, -0.45), v(-0.136, -0.096, -0.3), v(-0.138, -0.1, 0.0), v(-0.136, -0.096, 0.3), v(-0.12, -0.078, 0.45), v(-0.088, -0.02, 0.515), v(-0.046, 0.022, 0.558)]
+    mb_tube(mut m, mut out, z_bar, 0.016, 5i32)
+    m.st = finish(0x4A3628u32, 7i32, 0.88, 0.0, 0.22)
+    for z_i_8 in 0i32..2i32 {
+        let z_s_5: f32 = (if (z_i_8 == 0i32) { -1.0 } else { 1.0 })
+        mb_cyl(mut m, mut out, v(0.0, 0.0, (z_s_5 * 0.533)), v(0.0, 0.0, (z_s_5 * 0.583)), 0.068, 0.068, 6i32, true)
+    }
+    m.st = finish(0x2A2622u32, 23i32, 0.88, 0.0, 0.0)
+    for z_i_9 in 0i32..2i32 {
+        let z_s_6: f32 = (if (z_i_9 == 0i32) { -1.0 } else { 1.0 })
+        mb_cyl(mut m, mut out, v(-0.138, -0.1, (z_s_6 * 0.255)), v(-0.138, -0.1, (z_s_6 * 0.305)), 0.028, 0.028, 6i32, true)
+    }
+    m.st = finish(0x4A3628u32, 7i32, 0.88, 0.0, 0.22)
+    for z_i_10 in 0i32..2i32 {
+        let z_s_7: f32 = (if (z_i_10 == 0i32) { -1.0 } else { 1.0 })
+        mb_box(mut m, mut out, v(-0.1, -0.058, (z_s_7 * 0.28)), v(0.046, 0.055, 0.025), 0i32)
+    }
+    m.st = finish(0x4C382Au32, 7i32, 0.85, 0.0, 0.3)
+    mb_box(mut m, mut out, v(-0.197, 0.06, 0.0), v(0.022, 0.024, 0.03), 0i32)
+    for z_i_11 in 0i32..2i32 {
+        let z_s_8: f32 = (if (z_i_11 == 0i32) { -1.0 } else { 1.0 })
+        let z_bp: [V3; 4] = [v(-0.192, 0.06, 0.0), v(-0.062, 0.066, (z_s_8 * 0.2)), v(-0.06, 0.064, (z_s_8 * 0.44)), v(-0.032, 0.102, (z_s_8 * 0.602))]
+        m.st = finish(0x3B302Au32, 7i32, 0.78, 0.0, 0.4)
+        mb_tube(mut m, mut out, z_bp, 0.0065, 4i32)
+        m.st = finish(0x463326u32, 7i32, 0.9, 0.0, 0.2)
+        mb_box(mut m, mut out, v(-0.06, 0.058, (z_s_8 * 0.255)), v(0.022, 0.03, 0.016), 0i32)
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsAxle")
+pub fn grid_placed_dsAxle(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsAxle(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

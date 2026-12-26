@@ -1,0 +1,143 @@
+namespace gridlock
+
+// Time since the collision and time stopped are different clocks. The second
+// stops accumulating as soon as the car starts rolling, e.g. after a shove.
+@derive(Copy) @repr(C) pub struct CrashState {
+    elapsed: f32, stopped: f32, stage: i32, limp: bool
+}
+@derive(Copy) @repr(C) pub struct CrashScene {
+    gen: u32, speed: f32, health: f32, fire: f32, up: f32, blood: f32, impact: f32
+    driver: i32, wounded: bool, wrecked: bool, wheel_lost: bool
+    targeted: bool, car: bool, bus: bool, blamed: bool
+    position: DynamicsVec, player: DynamicsVec, length: f32
+    other: DynamicsVec, heading: DynamicsVec, throttle: f32, other_length: f32
+}
+@derive(Copy) @repr(C) pub struct CrashResponse {
+    target: bool, release: bool, brake: f32, hazard: bool, leave: i32
+    shout: f32, recover: bool, expired: bool
+}
+
+priv fn crash_pushed(c: CrashScene) -> bool needs { Math } {
+    if c.throttle<=0.3 { return false }
+    let gap = dyn_sub(c.position,c.other)
+    if dyn_dot(c.heading,gap)<=0.0 { return false }
+    gap.y = 0.0
+    Math.sqrt(dyn_dot(gap,gap))<c.length+c.other_length+0.7
+}
+
+@export("grid_traffic_crash")
+pub fn traffic_crash(mut a: CrashState, c: CrashScene, dt: f32) -> CrashResponse needs { Math } {
+    let out = CrashResponse {target:c.targeted,release:false,brake:1.0,hazard:a.limp,
+                             leave:-1,shout:0.0,recover:false,expired:false}
+    a.elapsed += dt
+    if c.targeted {
+        a.elapsed = 0.0
+        return out
+    }
+    if c.driver<0 && (!c.car || c.wrecked) {
+        out.release = true
+        return out
+    }
+    if crash_pushed(c) { out.brake = 0.1 }
+    if c.wounded && c.driver>0 && c.fire<=0.0 && c.blood<0.5 { return out }
+    let disabled = c.health<0.22 || c.fire>0.0 || c.wrecked || c.up<0.5 || c.wheel_lost
+    let still = c.speed<0.4
+    if (disabled || c.wounded) && (still || c.fire>1.2) && a.elapsed>0.8 {
+        out.leave = if c.fire>0.0 || c.health<0.1 || (c.gen & 3)!=0 { 1 } else { 0 }
+        return out
+    }
+    if a.stage==1 {
+        if !still { return out }
+        a.stopped += dt
+        let base = (c.gen%13).to_f32().fma(0.16,1.0)
+        let dazed = clamp(c.impact/14.0,0.0,1.0).fma(1.5,base)
+        if a.stopped<dazed { return out }
+        let delta = dyn_sub(c.player,c.position)
+        if c.blamed && Math.sqrt(dyn_dot(delta,delta))<24.0 {
+            if c.impact>3.0 && (c.gen>>3)%100<30 && !c.bus && c.car {
+                out.leave = if (c.gen>>6)%3==0 { 1 } else { 0 }
+                return out
+            }
+            out.shout = if (c.gen & 1)!=0 { 1.6 } else { 1.0 }
+        }
+        a.stage = 2
+        a.elapsed = 0.0
+        a.stopped = 0.0
+        a.limp = c.health<0.55
+    }
+    // Even an expired driver may rejoin this tick. Only a failed attempt
+    // consumes the timeout and makes the driver leave.
+    out.recover = true
+    out.expired = a.elapsed>13.0
+    out
+}
+
+@derive(Copy) @repr(C) pub struct TrafficRejoin {
+    front: DynamicsVec, heading: DynamicsVec, lane: i32, distance: f32, lateral: f32, height: f32
+}
+
+// The map supplies an open candidate. Project the front axle onto the road
+// and validate the fit before consuming a ticket or a routing draw.
+@export("grid_traffic_rejoin")
+pub fn traffic_rejoin(mut a: TrafficRejoin, mut route: TrafficRouting, mut plan: [i32],
+                      lanes: [TrafficPath], knots: [TrafficKnot], edges: [i32],
+                      area: [BgAreaLane], road: [BgAreaPoint], lo: [i32], hi: [i32]) -> bool needs { Math } {
+    let path = lanes[a.lane.to_u64()]
+    let near = move_eval(path,a.distance,knots)
+    let step = dyn_dot(dyn_sub(a.front,near.p),near.d)
+    let s = clamp(a.distance+step,0.0,path.length)
+    let here = move_eval(path,s,knots)
+    let delta = dyn_sub(a.front,here.p)
+    let side = dyn_dot(delta,move_side(here.d))
+    if dyn_dot(here.d,a.heading)<0.62 || traffic_flow_abs(side)>4.2 ||
+       traffic_flow_abs(delta.y)>0.35 || s<0.5 || s>path.length-0.5 { return false }
+    a.distance = s
+    a.lateral = side
+    a.height = here.p.y
+    plan[0] = a.lane
+    route.invalid = network_extend(mut route.rng,route.driver,route.hour,mut plan,0,lanes,edges,area,road,lo,hi)
+    route.tickets = next_traffic_ticket(route.tickets)
+    route.ticket = route.tickets
+    route.running = 0
+    true
+}
+
+@derive(Copy) @repr(C) pub struct RecoveryView {
+    elapsed: f32, ahead: f32, behind: f32, speed: f32, yaw: f32
+    heading: DynamicsVec, road: DynamicsVec, local: DynamicsVec
+}
+@derive(Copy) @repr(C) pub struct RecoveryControl { brake: f32, throttle: f32, steer: f32 }
+
+// A correctly aligned car aims down the lane. A sideways car first turns
+// towards the tangent. Alternate directions only with room behind the car.
+@export("grid_traffic_recover")
+pub fn traffic_recover(v: RecoveryView) -> RecoveryControl needs { Math } {
+    let reverse = (Math.modulo(v.elapsed,4.6)>2.6 || v.ahead<1.2) && v.behind>1.0
+    let angle = if dyn_dot(v.heading,v.road)>0.3 { Math.atan2(v.local.z,v.local.x) }
+                else { wrap_angle(Math.atan2(v.road.z,v.road.x)-v.yaw) }
+    let out = RecoveryControl {brake:0.0,throttle:0.0,steer:clamp(angle*1.6,-1.0,1.0)}
+    if reverse {
+        out.steer = -out.steer
+        if v.speed> -2.4 { out.throttle = -0.5 }
+    } else {
+        if v.speed<2.6 && v.ahead>1.0 { out.throttle = 0.45 }
+        if v.ahead<1.0 { out.brake = 1.0 }
+    }
+    out
+}
+
+test "recovery honours blocked front and rear and both speed limits" {
+    provide { Math } {
+        let dir = DynamicsVec {x:1.0,y:0.0,z:0.0}
+        let v = RecoveryView {elapsed:0.0,ahead:0.5,behind:0.8,speed:0.0,yaw:0.0,heading:dir,road:dir,local:dir}
+        assert traffic_recover(v).brake==1.0
+        v.behind = 2.0
+        assert traffic_recover(v).throttle== -0.5
+        v.speed = -2.4
+        assert traffic_recover(v).throttle==0.0
+        v.ahead = 10.0
+        assert traffic_recover(v).throttle==0.45
+        v.speed = 2.6
+        assert traffic_recover(v).throttle==0.0
+    }
+}

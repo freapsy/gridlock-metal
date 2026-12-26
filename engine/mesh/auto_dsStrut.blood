@@ -1,0 +1,274 @@
+namespace mesh
+
+priv fn dsStrut_dsStrut_bushing(mut m: Builder, mut out: [Command], c: V3) {
+    m.st = finish(0x5a5047u32, 7, 0.72, 0.0, 0.35)
+    mb_cyl(mut m, mut out, v(c.x, c.y, c.z - 0.023), v(c.x, c.y, c.z + 0.023), 0.026, 0.026, 12, true)
+    m.st = finish(0x1c1c1eu32, 23, 0.86, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(c.x, c.y, c.z - 0.030), v(c.x, c.y, c.z + 0.030), 0.020, 0.020, 12, true)
+    m.st = finish(0x8a8580u32, 7, 0.56, 0.0, 0.65)
+    mb_cyl(mut m, mut out, v(c.x, c.y, c.z - 0.037), v(c.x, c.y, c.z + 0.037), 0.010, 0.010, 8, true)
+}
+
+priv fn model_dsStrut(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let m_plain: i32 = 0
+    let m_metal: i32 = 7
+    let m_carpaint: i32 = 17
+    let m_rubber: i32 = 23
+    let tau: f32 = 6.28318530717959
+
+    let x0 = m.xf
+    let r = gridlock.rng_seed(123u32)
+    let ay: f32 = 0.125
+
+    // Chrome damper rod
+    m.st = finish(0xcfd8dcu32, m_metal, 0.16, 0.0, 0.95)
+    mb_cyl(mut m, mut out, v(-0.333, ay, 0.0), v(-0.202, ay, 0.0), 0.0115, 0.0115, 10, true)
+
+    // Strut housing
+    m.st = finish(0x26282bu32, m_metal, 0.58, 0.0, 0.45)
+    mb_cyl(mut m, mut out, v(-0.205, ay, 0.0), v(0.145, ay, 0.0), 0.028, 0.028, 14, true)
+
+    // Rust bands on strut housing
+    m.st = finish(0x6b3a24u32, m_metal, 0.82, 0.0, 0.25)
+    let wa = draw(mut r, -0.004, 0.004, fused)
+    let wb = draw(mut r, -0.004, 0.004, fused)
+    mb_cyl(mut m, mut out, v(-0.070 + wa, ay, 0.0), v(-0.045 + wa, ay, 0.0), 0.0305, 0.0305, 14, true)
+    mb_cyl(mut m, mut out, v(0.030 + wb, ay, 0.0), v(0.052 + wb, ay, 0.0), 0.0305, 0.0305, 14, true)
+
+    // Spring perches and collars
+    m.st = finish(0x4c4038u32, m_metal, 0.72, 0.0, 0.35)
+    mb_cyl(mut m, mut out, v(-0.215, ay, 0.0), v(-0.196, ay, 0.0), 0.036, 0.034, 12, true)
+    mb_cyl(mut m, mut out, v(-0.245, ay, 0.0), v(-0.229, ay, 0.0), 0.080, 0.081, 18, true)
+    mb_cyl(mut m, mut out, v(-0.252, ay, 0.0), v(-0.228, ay, 0.0), 0.025, 0.028, 12, true)
+    mb_cyl(mut m, mut out, v(0.073, ay, 0.0), v(0.083, ay, 0.0), 0.082, 0.079, 18, true)
+    mb_cyl(mut m, mut out, v(0.082, ay, 0.0), v(0.105, ay, 0.0), 0.037, 0.033, 12, true)
+
+    // Bump stop
+    m.st = finish(0xa8842du32, m_rubber, 0.84, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.229, ay, 0.0), v(-0.200, ay, 0.0), 0.031, 0.022, 10, true)
+
+    // Coil spring (rusted ends, red painted middle)
+    let turns: f32 = 6.5
+    let n: i32 = 104
+    let i1: i32 = 13
+    let i2: i32 = 91
+    let rust_coil = finish(0x6f3b23u32, m_metal, 0.82, 0.0, 0.20)
+    let red_coil = finish(0xa8241cu32, m_carpaint, 0.50, 0.0, 0.25)
+    let coil_r: f32 = 0.0095
+    let coil_ball = v(coil_r, coil_r, coil_r)
+    let coil: [V3; 105] = [zero(); 105]
+    for i in 0i32..=n {
+        let t = i.to_f32() / n.to_f32()
+        let a = tau * turns * t + 0.7
+        let rad = 0.062 * (1.0 + draw(mut r, -0.006, 0.006, fused))
+        let cx = -0.230 + 0.304 * t + draw(mut r, -0.0007, 0.0007, fused)
+        let cy = ay + rad * Geometry.cos(a) + draw(mut r, -0.0005, 0.0005, fused)
+        let cz = rad * Geometry.sin(a) + draw(mut r, -0.0005, 0.0005, fused)
+        coil[i.to_u64()] = v(cx, cy, cz)
+    }
+    // The three finishes share their endpoints, as on the original tubing.
+    let limits = [0i32, i1, i2, n]
+    for part in 0u64..3u64 {
+        m.st = if part == 1 { red_coil } else { rust_coil }
+        let start = limits[part].to_u64()
+        let stop = limits[part + 1u64].to_u64()
+        for k in start..stop {
+            mb_cyl(mut m, mut out, coil[k], coil[k + 1u64], coil_r, coil_r, 8, false)
+        }
+        for k in start..=stop {
+            mb_ball(mut m, mut out, coil[k], coil_ball, 8, 4)
+        }
+    }
+
+    // Top mount plates, rubber isolator, and center nut
+    m.st = finish(0x594c43u32, m_metal, 0.74, 0.0, 0.35)
+    mb_cyl(mut m, mut out, v(-0.326, ay, 0.0), v(-0.317, ay, 0.0), 0.050, 0.050, 16, true)
+    mb_cyl(mut m, mut out, v(-0.300, ay, 0.0), v(-0.291, ay, 0.0), 0.043, 0.043, 14, true)
+
+    m.st = finish(0x1c1c1eu32, m_rubber, 0.88, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.317, ay, 0.0), v(-0.295, ay, 0.0), 0.038, 0.029, 12, true)
+
+    m.st = finish(0x8b8a84u32, m_metal, 0.52, 0.0, 0.75)
+    mb_cyl(mut m, mut out, v(-0.342, ay, 0.0), v(-0.331, ay, 0.0), 0.019, 0.019, 6, true)
+    mb_cyl(mut m, mut out, v(-0.331, ay, 0.0), v(-0.326, ay, 0.0), 0.026, 0.026, 12, true)
+
+    // Top mount studs (one bent)
+    let bent = gridlock.rng_i(mut r, 3)
+    for i in 0i32..3i32 {
+        let a = 1.1 + tau * i.to_f32() / 3.0 + draw(mut r, -0.04, 0.04, fused)
+        let sy = ay + 0.036 * Geometry.cos(a)
+        let sz = 0.036 * Geometry.sin(a)
+        if i == bent {
+            let stud = [
+                v(-0.324, sy, sz),
+                v(-0.333, sy - 0.004, sz + 0.003),
+                v(-0.339, sy - 0.014, sz + 0.007)
+            ]
+            m.st = finish(0x665044u32, m_metal, 0.72, 0.0, 0.45)
+            mb_tube(mut m, mut out, stud, 0.006, 6)
+        } else {
+            m.st = finish(0x7c776fu32, m_metal, 0.56, 0.0, 0.65)
+            let dy = draw(mut r, -0.0005, 0.0005, fused)
+            mb_cyl(mut m, mut out, v(-0.324, sy, sz), v(-0.340, sy + dy, sz), 0.006, 0.006, 6, true)
+            mb_cyl(mut m, mut out, v(-0.339, sy, sz), v(-0.331, sy, sz), 0.0095, 0.0095, 6, true)
+        }
+    }
+
+    // Steering knuckle and strut pinch clamp
+    m.st = finish(0x4a4742u32, m_metal, 0.72, 0.0, 0.35)
+    mb_cyl(mut m, mut out, v(0.110, ay, 0.0), v(0.178, ay, 0.0), 0.036, 0.039, 14, true)
+    mb_roundBox(mut m, mut out, v(0.185, 0.115, 0.010), v(0.055, 0.055, 0.034), 0.012)
+
+    m.st = finish(0x3c3d3fu32, m_metal, 0.66, 0.0, 0.45)
+    mb_box(mut m, mut out, v(0.145, ay - 0.018, -0.044), v(0.012, 0.008, 0.021), 0)
+    mb_box(mut m, mut out, v(0.145, ay + 0.018, -0.044), v(0.012, 0.008, 0.021), 0)
+    mb_cyl(mut m, mut out, v(0.145, 0.089, -0.044), v(0.145, 0.161, -0.044), 0.0055, 0.0055, 6, true)
+    mb_cyl(mut m, mut out, v(0.145, 0.091, -0.044), v(0.145, 0.099, -0.044), 0.009, 0.009, 6, true)
+    mb_cyl(mut m, mut out, v(0.145, 0.151, -0.044), v(0.145, 0.160, -0.044), 0.009, 0.009, 6, true)
+
+    m.st = finish(0x4a4742u32, m_metal, 0.72, 0.0, 0.35)
+    mb_cyl(mut m, mut out, v(0.168, 0.090, 0.0), v(0.156, 0.056, -0.012), 0.024, 0.018, 10, true)
+    mb_cyl(mut m, mut out, v(0.188, 0.122, -0.018), v(0.174, 0.106, -0.056), 0.022, 0.014, 10, true)
+    mb_cyl(mut m, mut out, v(0.224, 0.130, 0.018), v(0.224, 0.130, 0.051), 0.044, 0.044, 14, true)
+
+    // Lower ball joint
+    m.st = finish(0x1d1d1fu32, m_rubber, 0.86, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.156, 0.060, -0.011), v(0.155, 0.048, -0.012), 0.017, 0.024, 8, true)
+
+    m.st = finish(0x474644u32, m_metal, 0.62, 0.0, 0.55)
+    mb_ball(mut m, mut out, v(0.155, 0.038, -0.012), v(0.021, 0.021, 0.021), 8, 5)
+    mb_cyl(mut m, mut out, v(0.155, 0.024, -0.012), v(0.155, 0.040, -0.012), 0.025, 0.022, 10, true)
+
+    // Vented brake rotor and cooling vanes
+    m.st = finish(0x6f6d69u32, m_metal, 0.62, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(0.224, 0.130, 0.050), v(0.224, 0.130, 0.060), 0.118, 0.118, 24, true)
+    m.st = finish(0x8d9192u32, m_metal, 0.50, 0.0, 0.78)
+    mb_cyl(mut m, mut out, v(0.224, 0.130, 0.064), v(0.224, 0.130, 0.074), 0.118, 0.118, 24, true)
+
+    m.st = finish(0x3a332du32, m_metal, 0.80, 0.0, 0.25)
+    for i in 0i32..12i32 {
+        let a = tau * i.to_f32() / 12.0 + 0.07 + draw(mut r, -0.012, 0.012, fused)
+        let rr = 0.098 + draw(mut r, -0.0015, 0.0015, fused)
+        let p = v(0.224 + Geometry.cos(a) * rr, 0.130 + Geometry.sin(a) * rr, 0.062)
+        m.xf = compose(compose(x0, trans(p), fused), rot_z(a), fused)
+        mb_box(mut m, mut out, zero(), v(0.011, 0.0036, 0.0035), 0)
+    }
+    m.xf = x0
+
+    // Wheel hub and lug studs
+    m.st = finish(0x4c4038u32, m_metal, 0.72, 0.0, 0.35)
+    mb_cyl(mut m, mut out, v(0.224, 0.130, 0.046), v(0.224, 0.130, 0.087), 0.068, 0.062, 16, true)
+
+    m.st = finish(0x585652u32, m_metal, 0.58, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(0.224, 0.130, 0.086), v(0.224, 0.130, 0.102), 0.050, 0.047, 16, true)
+
+    m.st = finish(0x8a8782u32, m_metal, 0.50, 0.0, 0.80)
+    mb_cyl(mut m, mut out, v(0.224, 0.130, 0.098), v(0.224, 0.130, 0.114), 0.016, 0.018, 6, true)
+    for i in 0i32..5i32 {
+        let a = tau * i.to_f32() / 5.0 + 0.2
+        let sx = 0.224 + 0.034 * Geometry.cos(a)
+        let sy = 0.130 + 0.034 * Geometry.sin(a)
+        mb_cyl(mut m, mut out, v(sx, sy, 0.098), v(sx, sy, 0.122), 0.0055, 0.0055, 6, true)
+    }
+
+    // Brake pads, caliper, mounting hardware, and brake hose
+    m.st = finish(0x27231fu32, m_plain, 0.92, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.224, 0.224, 0.0755), v(0.028, 0.024, 0.0025), 0)
+    mb_box(mut m, mut out, v(0.224, 0.224, 0.0485), v(0.028, 0.024, 0.0025), 0)
+
+    m.st = finish(0x9f1c16u32, m_carpaint, 0.50, 0.0, 0.20)
+    mb_roundBox(mut m, mut out, v(0.224, 0.236, 0.090), v(0.038, 0.040, 0.012), 0.007)
+    mb_roundBox(mut m, mut out, v(0.224, 0.236, 0.034), v(0.038, 0.040, 0.012), 0.007)
+    mb_roundBox(mut m, mut out, v(0.224, 0.264, 0.062), v(0.036, 0.016, 0.040), 0.009)
+
+    m.st = finish(0x77736cu32, m_metal, 0.56, 0.0, 0.65)
+    mb_cyl(mut m, mut out, v(0.198, 0.238, 0.100), v(0.198, 0.238, 0.110), 0.008, 0.008, 6, true)
+    mb_cyl(mut m, mut out, v(0.250, 0.238, 0.100), v(0.250, 0.238, 0.110), 0.008, 0.008, 6, true)
+
+    m.st = finish(0x4a4742u32, m_metal, 0.72, 0.0, 0.35)
+    mb_cyl(mut m, mut out, v(0.196, 0.148, 0.030), v(0.200, 0.202, 0.034), 0.010, 0.012, 8, true)
+    mb_cyl(mut m, mut out, v(0.232, 0.148, 0.030), v(0.240, 0.202, 0.034), 0.010, 0.012, 8, true)
+
+    m.st = finish(0x7a756du32, m_metal, 0.58, 0.0, 0.65)
+    mb_cyl(mut m, mut out, v(0.206, 0.278, 0.062), v(0.206, 0.292, 0.062), 0.0045, 0.0045, 6, true)
+
+    m.st = finish(0x18191au32, m_rubber, 0.86, 0.0, 0.0)
+    let h0 = v(0.246, 0.226, 0.034)
+    let h1 = v(0.262, 0.212, 0.016)
+    let hose = [
+        h0,
+        h1,
+        v(0.254, 0.184, 0.010),
+        v(0.232, 0.166, 0.012),
+        v(0.212, 0.154, 0.020),
+        v(0.194, 0.150, 0.026)
+    ]
+    mb_tube(mut m, mut out, hose, 0.005, 6)
+    m.st = finish(0x7e7a72u32, m_metal, 0.56, 0.0, 0.70)
+    mb_cyl(mut m, mut out, blend(h0, h1, 0.12), blend(h0, h1, 0.42), 0.0075, 0.0075, 6, true)
+
+    // Lower control arm and bushings
+    m.st = finish(0x303236u32, m_metal, 0.68, 0.0, 0.35)
+    let ap = v(0.155, 0.038, -0.012)
+    let b1 = v(-0.208, 0.026, 0.158)
+    let b2 = v(-0.142, 0.026, -0.138)
+    mb_cyl(mut m, mut out, ap, b1, 0.013, 0.017, 8, true)
+    mb_cyl(mut m, mut out, ap, b2, 0.013, 0.017, 8, true)
+    mb_cyl(mut m, mut out, v(0.020, 0.033, 0.050), v(0.020, 0.033, -0.069), 0.008, 0.008, 8, true)
+
+    m.st = finish(0x6e3d27u32, m_metal, 0.80, 0.0, 0.25)
+    let t1 = 0.80 + draw(mut r, -0.02, 0.02, fused)
+    let t2 = 0.74 + draw(mut r, -0.02, 0.02, fused)
+    mb_cyl(mut m, mut out, blend(ap, b1, t1), blend(ap, b1, 0.90), 0.0182, 0.0185, 8, true)
+    mb_cyl(mut m, mut out, blend(ap, b2, t2), blend(ap, b2, 0.85), 0.0178, 0.0182, 8, true)
+
+    dsStrut_dsStrut_bushing(mut m, mut out, b1)
+    dsStrut_dsStrut_bushing(mut m, mut out, b2)
+
+    // Tie rod and ball ends
+    let k = v(0.172, 0.100, -0.060)
+    m.st = finish(0x474644u32, m_metal, 0.62, 0.0, 0.55)
+    mb_ball(mut m, mut out, k, v(0.021, 0.021, 0.021), 8, 5)
+
+    m.st = finish(0x1d1d1fu32, m_rubber, 0.86, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.175, 0.107, -0.055), v(0.171, 0.095, -0.063), 0.014, 0.022, 8, true)
+
+    let tie = [
+        v(0.168, 0.095, -0.068), v(0.132, 0.070, -0.088),
+        v(0.078, 0.040, -0.113), v(0.022, 0.025, -0.138),
+        v(-0.040, 0.022, -0.160), v(-0.075, 0.022, -0.170),
+        v(-0.105, 0.050, -0.178), v(-0.140, 0.060, -0.183),
+        v(-0.175, 0.036, -0.190), v(-0.215, 0.022, -0.196),
+        v(-0.248, 0.026, -0.200)
+    ]
+    m.st = finish(0x34312eu32, m_metal, 0.64, 0.0, 0.50)
+    mb_tube(mut m, mut out, tie, 0.010, 8)
+
+    let q0 = blend(tie[3], tie[4], 0.18)
+    let q1 = blend(tie[3], tie[4], 0.86)
+    m.st = finish(0x51443au32, m_metal, 0.70, 0.0, 0.40)
+    mb_cyl(mut m, mut out, q0, q1, 0.015, 0.015, 8, true)
+    m.st = finish(0x7d776eu32, m_metal, 0.56, 0.0, 0.65)
+    mb_cyl(mut m, mut out, q0, blend(q0, q1, 0.13), 0.017, 0.017, 6, true)
+    mb_cyl(mut m, mut out, blend(q0, q1, 0.87), q1, 0.017, 0.017, 6, true)
+
+    let e = v(-0.260, 0.021, -0.203)
+    m.st = finish(0x1d1d1fu32, m_rubber, 0.86, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.244, 0.026, -0.198), v(-0.254, 0.023, -0.202), 0.011, 0.021, 8, true)
+    m.st = finish(0x474644u32, m_metal, 0.62, 0.0, 0.55)
+    mb_ball(mut m, mut out, e, v(0.021, 0.021, 0.021), 8, 5)
+    mb_cyl(mut m, mut out, v(-0.262, 0.027, -0.204), v(-0.268, 0.050, -0.210), 0.008, 0.006, 6, true)
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsStrut")
+pub fn grid_placed_dsStrut(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsStrut(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

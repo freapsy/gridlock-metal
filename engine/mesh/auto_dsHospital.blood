@@ -1,0 +1,423 @@
+namespace mesh
+
+// Generated from war_props.h::dsHospital
+
+priv fn f_dsHospital_guy0(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_anchor: V3, z_pegBase: V3, z_out: V3) needs { Geometry, Extra } {
+    m.xf = z_X0
+    let z_pTop: V3 = v(mad(z_out.x, 0.07, z_pegBase.x, fused), 0.17, mad(z_out.z, 0.07, z_pegBase.z, fused))
+    m.st = finish(0x6E5A3Cu32, 0i32, 0.85, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_pegBase.x, 0.0, z_pegBase.z), z_pTop, 0.03, 0.024, 6i32, true)
+    let z_rEnd: V3 = v(mad(z_out.x, 0.045, z_pegBase.x, fused), 0.15, mad(z_out.z, 0.045, z_pegBase.z, fused))
+    let z_mid: V3 = scale(add(z_anchor, z_rEnd), 0.5)
+    z_mid.y = (z_mid.y - 0.07)
+    m.st = finish(0x8F7D58u32, 11i32, 0.95, 0.0, 0.0)
+    let _pts_7: [V3; 3] = [z_anchor, z_mid, z_rEnd]
+    mb_tube(mut m, mut out, _pts_7, 0.012, 4i32)
+}
+
+priv fn f_dsHospital_sheet1(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    mb_quad(mut m, mut out, z_a, z_d, z_c, z_b)
+}
+
+priv fn f_dsHospital_bed2(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_cx: f32, z_cz: f32, z_yaw: f32, z_bcol: i32, z_bcol2: i32) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(v(z_cx, 0.0, z_cz)), fused), rot_y(z_yaw), fused)
+    m.st = finish(0x575E4Cu32, 7i32, 0.55, 0.0, 0.5)
+    for _j_11 in 0i32..2i32 {
+        let z_ix: i32 = (-1i32 + (_j_11 * 2i32))
+        for _j_12 in 0i32..2i32 {
+            let z_iz: i32 = (-1i32 + (_j_12 * 2i32))
+            mb_cyl(mut m, mut out, v((0.8 * z_ix.to_f32()), 0.0, (0.31 * z_iz.to_f32())), v((0.8 * z_ix.to_f32()), 0.3, (0.31 * z_iz.to_f32())), 0.022, 0.022, 8i32, true)
+        }
+    }
+    mb_cyl(mut m, mut out, v(-0.88, 0.32, -0.33), v(0.88, 0.32, -0.33), 0.026, 0.026, 8i32, true)
+    mb_cyl(mut m, mut out, v(-0.88, 0.32, 0.33), v(0.88, 0.32, 0.33), 0.026, 0.026, 8i32, true)
+    mb_cyl(mut m, mut out, v(-0.88, 0.32, -0.33), v(-0.88, 0.32, 0.33), 0.023, 0.023, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.88, 0.32, -0.33), v(0.88, 0.32, 0.33), 0.023, 0.023, 8i32, true)
+    m.st = finish(0x4D5445u32, 7i32, 0.55, 0.0, 0.5)
+    mb_cyl(mut m, mut out, v(-0.8, 0.04, -0.31), v(-0.8, 0.3, 0.31), 0.012, 0.012, 6i32, true)
+    mb_cyl(mut m, mut out, v(0.8, 0.04, 0.31), v(0.8, 0.3, -0.31), 0.012, 0.012, 6i32, true)
+    m.st = finish(0x9C947Au32, 11i32, 0.95, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.4, 0.0), v(0.92, 0.055, 0.345), 0.025)
+    m.st = finish(z_bcol.to_u32(), 11i32, 0.92, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.3, 0.468, 0.0), v(0.56, 0.034, 0.365), 0.028)
+    m.st = finish(z_bcol2.to_u32(), 11i32, 0.92, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.255, 0.474, -0.35), v(-0.255, 0.474, 0.35), 0.032, 0.032, 8i32, true)
+    m.st = finish(z_bcol.to_u32(), 11i32, 0.92, 0.0, 0.0)
+    f_dsHospital_sheet1(fused, mut m, mut out, v(-0.24, 0.468, 0.362), v(0.86, 0.468, 0.362), v(0.875, 0.3, 0.378), v(-0.25, 0.315, 0.376))
+    f_dsHospital_sheet1(fused, mut m, mut out, v(-0.24, 0.468, -0.362), v(-0.25, 0.315, -0.376), v(0.875, 0.3, -0.378), v(0.86, 0.468, -0.362))
+    f_dsHospital_sheet1(fused, mut m, mut out, v(0.85, 0.468, -0.36), v(0.85, 0.468, 0.36), v(0.888, 0.305, 0.335), v(0.882, 0.315, -0.335))
+    m.st = finish(0xCFC6AEu32, 11i32, 0.95, 0.0, 0.0)
+    m.xf = compose(compose(compose(compose(z_X0, trans(v(z_cx, 0.0, z_cz)), fused), rot_y(z_yaw), fused), trans(v(-0.68, 0.488, 0.0)), fused), rot_y(0.1), fused)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.19, 0.055, 0.23), 0.05)
+}
+
+priv fn f_dsHospital_crate3(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_cx: f32, z_cz: f32, z_baseY: f32, z_hx: f32, z_hy: f32, z_hz: f32, z_yaw: f32, z_cw: i32, z_cd: i32, z_cross: bool) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(v(z_cx, z_baseY, z_cz)), fused), rot_y(z_yaw), fused)
+    m.st = finish(z_cw.to_u32(), 0i32, 0.85, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, z_hy, 0.0), v((z_hx - 0.03), (z_hy - 0.02), (z_hz - 0.03)), 0i32)
+    m.st = finish(z_cd.to_u32(), 0i32, 0.88, 0.0, 0.0)
+    for _j_13 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_13 * 2i32))
+        for _j_14 in 0i32..2i32 {
+            let z_sz: i32 = (-1i32 + (_j_14 * 2i32))
+            mb_box(mut m, mut out, v((z_sx.to_f32() * (z_hx - 0.032)), z_hy, (z_sz.to_f32() * (z_hz - 0.032))), v(0.032, z_hy, 0.032), 0i32)
+        }
+    }
+    mb_box(mut m, mut out, v(0.0, mad(2.0, z_hy, -0.022, fused), 0.0), v((z_hx + 0.012), 0.022, (z_hz + 0.012)), 0i32)
+    m.st = finish(z_cw.to_u32(), 0i32, 0.86, 0.0, 0.0)
+    for _j_15 in 0i32..2i32 {
+        let z_sz: i32 = (-1i32 + (_j_15 * 2i32))
+        mb_box(mut m, mut out, v(0.0, ((2.0 * z_hy) * 0.32), (z_sz.to_f32() * (z_hz - 0.012))), v((z_hx - 0.015), 0.032, 0.014), 0i32)
+        mb_box(mut m, mut out, v(0.0, ((2.0 * z_hy) * 0.78), (z_sz.to_f32() * (z_hz - 0.012))), v((z_hx - 0.015), 0.032, 0.014), 0i32)
+    }
+    m.st = finish(0x6A6F72u32, 7i32, 0.45, 0.0, 0.6)
+    for _j_16 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_16 * 2i32))
+        mb_box(mut m, mut out, v((z_sx.to_f32() * (z_hx + 0.004)), mad(2.0, z_hy, -0.05, fused), 0.0), v(0.006, 0.035, 0.028), 0i32)
+    }
+    m.st = finish(0x7D6A4Au32, 11i32, 0.95, 0.0, 0.0)
+    let z_y0: f32 = ((2.0 * z_hy) * 0.62)
+    for _j_17 in 0i32..2i32 {
+        let z_sz: i32 = (-1i32 + (_j_17 * 2i32))
+        let z_zf: f32 = (z_sz.to_f32() * (z_hz - 0.01))
+        let z_zo: f32 = (z_sz.to_f32() * (z_hz + 0.06))
+        let _pts_18: [V3; 5] = [v(-0.12, z_y0, z_zf), v(-0.12, (z_y0 + 0.065), mad((-(z_sz.to_f32())), 0.005, z_zo, fused)), v(0.0, (z_y0 + 0.085), z_zo), v(0.12, (z_y0 + 0.065), mad((-(z_sz.to_f32())), 0.005, z_zo, fused)), v(0.12, z_y0, z_zf)]
+        mb_tube(mut m, mut out, _pts_18, 0.013, 4i32)
+    }
+    if z_cross {
+        let z_pxp: f32 = ((-(z_hx)) - 0.004)
+        let z_pyp: f32 = (z_hy * 1.32)
+        m.st = finish(0xD8D3C4u32, 0i32, 0.8, 0.0, 0.0)
+        mb_box(mut m, mut out, v(z_pxp, z_pyp, 0.0), v(0.006, 0.11, 0.11), 0i32)
+        m.st = finish(0xB02A24u32, 0i32, 0.7, 0.0, 0.0)
+        mb_box(mut m, mut out, v((z_pxp - 0.01), z_pyp, 0.0), v(0.004, 0.075, 0.026), 0i32)
+        mb_box(mut m, mut out, v((z_pxp - 0.01), z_pyp, 0.0), v(0.004, 0.026, 0.075), 0i32)
+    }
+}
+
+priv fn f_dsHospital_bottle4(fused: bool, mut m: Builder, mut out: [Command], z_lx: f32, z_lz: f32, z_col: i32, z_capCol: i32, z_rad: f32, z_hgt: f32) needs { Geometry, Extra } {
+    m.st = finish(z_col.to_u32(), 0i32, 0.35, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_lx, 0.805, z_lz), v(z_lx, (0.805 + z_hgt), z_lz), z_rad, z_rad, 8i32, true)
+    mb_cyl(mut m, mut out, v(z_lx, (0.805 + z_hgt), z_lz), v(z_lx, ((0.805 + z_hgt) + 0.03), z_lz), (z_rad * 0.55), (z_rad * 0.5), 6i32, true)
+    m.st = finish(z_capCol.to_u32(), 0i32, 0.5, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_lx, ((0.805 + z_hgt) + 0.03), z_lz), v(z_lx, ((0.805 + z_hgt) + 0.05), z_lz), (z_rad * 0.62), (z_rad * 0.62), 6i32, true)
+}
+
+priv fn model_dsHospital(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    m.xf = z_X0
+    m.st = finish(0x9A8866u32, 14i32, 0.95, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, -0.04, 0.0), v(5.05, 0.04, 3.35), 0i32)
+    m.st = finish(0x7E745Fu32, 26i32, 0.9, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(-4.62, 0.05, 2.15), v(0.16, 0.075, 0.11), 8i32, 5i32)
+    mb_ball(mut m, mut out, v(4.6, 0.04, -2.2), v(0.13, 0.06, 0.16), 8i32, 5i32)
+    let z_NX: i32 = 10i32
+    let z_NZ: i32 = 6i32
+    let z_gx: [f32; 11] = [0.0; 11]
+    let z_gz: [f32; 7] = [0.0; 7]
+    let z_hh: [[f32; 7]; 11] = [[0.0; 7]; 11]
+    for z_i in 0i32..11i32 {
+        z_gx[z_i.to_u64()] = (-4.0 + ((8.0 * z_i.to_f32()) / ((10i32)).to_f32()))
+    }
+    for z_j in 0i32..7i32 {
+        z_gz[z_j.to_u64()] = (-2.5 + ((5.0 * z_j.to_f32()) / ((6i32)).to_f32()))
+    }
+    for z_i in 0i32..11i32 {
+        for z_j in 0i32..7i32 {
+            let z_u: f32 = (z_gx[z_i.to_u64()] / 4.0)
+            let z_v: f32 = (z_gz[z_j.to_u64()] / 2.5)
+            let z_u2: f32 = (z_u * z_u)
+            let z_v2: f32 = (z_v * z_v)
+            let z_h: f32 = mad((-((0.28 * z_u2))), (1.0 - z_u2), mad((-((0.11 * z_u2))), (1.0 - z_v2), mad((-((0.4 * (1.0 - z_u2)))), (1.0 - z_v2), mad(-0.17, z_u2, 3.12, fused), fused), fused), fused)
+            if ((((z_i > 0i32) && (z_i < (10i32))) && (z_j > 0i32)) && (z_j < (6i32))) {
+                z_h = (z_h + draw(mut rng, -0.02, 0.02, fused))
+            }
+            z_hh[z_i.to_u64()][z_j.to_u64()] = z_h
+        }
+    }
+    m.xf = z_X0
+    m.st = finish(0xD9C89Fu32, 11i32, 0.88, 0.0, 0.0)
+    let _hi_1: i32 = (10i32)
+    for z_i in 0i32.._hi_1 {
+        let _hi_2: i32 = (6i32)
+        for z_j in 0i32.._hi_2 {
+            let z_a: V3 = v(z_gx[z_i.to_u64()], z_hh[z_i.to_u64()][z_j.to_u64()], z_gz[z_j.to_u64()])
+            let z_b: V3 = v(z_gx[z_i.to_u64()], z_hh[z_i.to_u64()][((z_j + 1i32)).to_u64()], z_gz[((z_j + 1i32)).to_u64()])
+            let z_c: V3 = v(z_gx[((z_i + 1i32)).to_u64()], z_hh[((z_i + 1i32)).to_u64()][((z_j + 1i32)).to_u64()], z_gz[((z_j + 1i32)).to_u64()])
+            let z_d: V3 = v(z_gx[((z_i + 1i32)).to_u64()], z_hh[((z_i + 1i32)).to_u64()][z_j.to_u64()], z_gz[z_j.to_u64()])
+            mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+        }
+    }
+    m.st = finish(0xB3A27Au32, 11i32, 0.92, 0.0, 0.0)
+    let _hi_3: i32 = (10i32)
+    for z_i in 0i32.._hi_3 {
+        let _hi_4: i32 = (6i32)
+        for z_j in 0i32.._hi_4 {
+            let z_a: V3 = v(z_gx[z_i.to_u64()], z_hh[z_i.to_u64()][z_j.to_u64()], z_gz[z_j.to_u64()])
+            let z_b: V3 = v(z_gx[z_i.to_u64()], z_hh[z_i.to_u64()][((z_j + 1i32)).to_u64()], z_gz[((z_j + 1i32)).to_u64()])
+            let z_c: V3 = v(z_gx[((z_i + 1i32)).to_u64()], z_hh[((z_i + 1i32)).to_u64()][((z_j + 1i32)).to_u64()], z_gz[((z_j + 1i32)).to_u64()])
+            let z_d: V3 = v(z_gx[((z_i + 1i32)).to_u64()], z_hh[((z_i + 1i32)).to_u64()][z_j.to_u64()], z_gz[z_j.to_u64()])
+            mb_quad(mut m, mut out, z_a, z_d, z_c, z_b)
+        }
+    }
+    m.st = finish(0x8F7E5Au32, 11i32, 0.95, 0.0, 0.0)
+    let z_hem: [V3; 33] = [zero(); 33]
+    let _len_z_hem: u64 = 0u64
+    for z_i in 0i32..11i32 {
+        z_hem[_len_z_hem] = v(z_gx[z_i.to_u64()], (z_hh[z_i.to_u64()][0u64] - 0.006), z_gz[0u64])
+        _len_z_hem = (_len_z_hem + 1u64)
+    }
+    for z_j in 1i32..7i32 {
+        z_hem[_len_z_hem] = v(z_gx[((10i32)).to_u64()], (z_hh[((10i32)).to_u64()][z_j.to_u64()] - 0.006), z_gz[z_j.to_u64()])
+        _len_z_hem = (_len_z_hem + 1u64)
+    }
+    for _j_5 in 0i32..10i32 {
+        let z_i: i32 = (9i32 + (_j_5 * (-1i32)))
+        z_hem[_len_z_hem] = v(z_gx[z_i.to_u64()], (z_hh[z_i.to_u64()][((6i32)).to_u64()] - 0.006), z_gz[((6i32)).to_u64()])
+        _len_z_hem = (_len_z_hem + 1u64)
+    }
+    for _j_6 in 0i32..5i32 {
+        let z_j: i32 = (5i32 + (_j_6 * (-1i32)))
+        z_hem[_len_z_hem] = v(z_gx[0u64], (z_hh[0u64][z_j.to_u64()] - 0.006), z_gz[z_j.to_u64()])
+        _len_z_hem = (_len_z_hem + 1u64)
+    }
+    z_hem[_len_z_hem] = z_hem[0u64]
+    _len_z_hem = (_len_z_hem + 1u64)
+    mb_tube(mut m, mut out, z_hem, 0.016, 4i32)
+    let z_ppx: [f32; 6] = [-4.0, 4.0, -4.0, 4.0, 0.0, 0.0]
+    let z_ppz: [f32; 6] = [-2.5, -2.5, 2.5, 2.5, -2.5, 2.5]
+    let z_pph: [f32; 6] = [z_hh[0u64][0u64], z_hh[((10i32)).to_u64()][0u64], z_hh[0u64][((6i32)).to_u64()], z_hh[((10i32)).to_u64()][((6i32)).to_u64()], z_hh[5u64][0u64], z_hh[5u64][((6i32)).to_u64()]]
+    for z_k in 0i32..6i32 {
+        let z_x: f32 = z_ppx[z_k.to_u64()]
+        let z_z: f32 = z_ppz[z_k.to_u64()]
+        let z_h: f32 = z_pph[z_k.to_u64()]
+        m.xf = z_X0
+        m.st = finish(0x6F7573u32, 7i32, 0.48, 0.0, 0.55)
+        mb_cyl(mut m, mut out, v(z_x, 0.0, z_z), v(z_x, (z_h + 0.05), z_z), 0.05, 0.043, 8i32, true)
+        mb_cyl(mut m, mut out, v(z_x, (z_h - 0.09), z_z), v(z_x, (z_h + 0.025), z_z), 0.062, 0.06, 8i32, true)
+        m.st = finish(0x555A58u32, 7i32, 0.55, 0.0, 0.5)
+        mb_box(mut m, mut out, v(z_x, 0.018, z_z), v(0.13, 0.018, 0.13), 0i32)
+    }
+    for _j_8 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_8 * 2i32))
+        for _j_9 in 0i32..2i32 {
+            let z_sz: i32 = (-1i32 + (_j_9 * 2i32))
+            let z_px: f32 = (4.0 * z_sx.to_f32())
+            let z_pz: f32 = (2.5 * z_sz.to_f32())
+            let z_h: f32 = z_hh[((if (z_sx > 0i32) { (10i32) } else { 0i32 })).to_u64()][((if (z_sz > 0i32) { (6i32) } else { 0i32 })).to_u64()]
+            f_dsHospital_guy0(fused, mut m, mut out, z_X0, v(z_px, (z_h - 0.07), z_pz), v((4.7 * z_sx.to_f32()), 0.0, (2.72 * z_sz.to_f32())), norm(v((0.7 * z_sx.to_f32()), 0.0, (0.22 * z_sz.to_f32()))))
+            f_dsHospital_guy0(fused, mut m, mut out, z_X0, v(z_px, (z_h - 0.07), z_pz), v((4.32 * z_sx.to_f32()), 0.0, (3.06 * z_sz.to_f32())), norm(v((0.32 * z_sx.to_f32()), 0.0, (0.56 * z_sz.to_f32()))))
+        }
+    }
+    for _j_10 in 0i32..2i32 {
+        let z_sz: i32 = (-1i32 + (_j_10 * 2i32))
+        let z_h: f32 = z_hh[5u64][((if (z_sz > 0i32) { (6i32) } else { 0i32 })).to_u64()]
+        f_dsHospital_guy0(fused, mut m, mut out, z_X0, v(-0.03, (z_h - 0.06), (2.5 * z_sz.to_f32())), v(-0.3, 0.0, (3.12 * z_sz.to_f32())), norm(v(-0.3, 0.0, (0.62 * z_sz.to_f32()))))
+        f_dsHospital_guy0(fused, mut m, mut out, z_X0, v(0.03, (z_h - 0.06), (2.5 * z_sz.to_f32())), v(0.3, 0.0, (3.12 * z_sz.to_f32())), norm(v(0.3, 0.0, (0.62 * z_sz.to_f32()))))
+    }
+    m.st = finish(0xB3A17Du32, 11i32, 0.95, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(v(0.34, 0.1, 2.44)), fused), rot_y(0.25), fused)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.26, 0.1, 0.16), 0.075)
+    m.st = finish(0xA6926Eu32, 11i32, 0.95, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(v(0.34, 0.1, -2.44)), fused), rot_y(-0.18), fused)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.26, 0.1, 0.16), 0.075)
+    f_dsHospital_bed2(fused, mut m, mut out, z_X0, -2.7, -1.75, 0.04, 7107152i32, 6120261i32)
+    f_dsHospital_bed2(fused, mut m, mut out, z_X0, -0.6, -1.75, -0.03, 9073232i32, 7823427i32)
+    f_dsHospital_bed2(fused, mut m, mut out, z_X0, -2.7, 1.75, -0.05, 7766910i32, 6714222i32)
+    f_dsHospital_bed2(fused, mut m, mut out, z_X0, -0.6, 1.75, 0.03, 8024912i32, 6906694i32)
+    f_dsHospital_crate3(fused, mut m, mut out, z_X0, 3.35, -1.62, 0.0, 0.43, 0.36, 0.46, 0.0, 10519124i32, 8151096i32, false)
+    f_dsHospital_crate3(fused, mut m, mut out, z_X0, 3.55, 1.82, 0.0, 0.33, 0.27, 0.3, 0.1, 9729610i32, 7230514i32, true)
+    f_dsHospital_crate3(fused, mut m, mut out, z_X0, 3.54, 1.83, 0.54, 0.24, 0.17, 0.225, -0.16, 10980190i32, 8612676i32, false)
+    m.xf = compose(compose(z_X0, trans(v(3.024, 0.9154, -1.64)), fused), rot_z(1.0821), fused)
+    m.st = finish(0x9B7C52u32, 0i32, 0.72, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-1.025, 0.0, -0.235), v(1.025, 0.0, -0.235), 0.022, 0.022, 8i32, true)
+    mb_cyl(mut m, mut out, v(-1.025, 0.0, 0.235), v(1.025, 0.0, 0.235), 0.022, 0.022, 8i32, true)
+    m.st = finish(0x383836u32, 23i32, 0.9, 0.0, 0.0)
+    for _j_19 in 0i32..2i32 {
+        let z_iz: i32 = (-1i32 + (_j_19 * 2i32))
+        let z_z: f32 = (0.235 * z_iz.to_f32())
+        mb_cyl(mut m, mut out, v(-1.02, 0.0, z_z), v(-0.86, 0.0, z_z), 0.027, 0.027, 6i32, true)
+        mb_cyl(mut m, mut out, v(0.86, 0.0, z_z), v(1.02, 0.0, z_z), 0.027, 0.027, 6i32, true)
+    }
+    m.st = finish(0x6C6F6Eu32, 7i32, 0.5, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(-0.55, 0.0, -0.235), v(-0.55, 0.0, 0.235), 0.016, 0.016, 6i32, true)
+    mb_cyl(mut m, mut out, v(0.55, 0.0, -0.235), v(0.55, 0.0, 0.235), 0.016, 0.016, 6i32, true)
+    m.st = finish(0xB5A77Fu32, 11i32, 0.93, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.044, 0.0), v(0.78, 0.022, 0.245), 0.018)
+    m.st = finish(0x6E5F42u32, 11i32, 0.95, 0.0, 0.0)
+    let _lo_20: i32 = -1i32
+    for z_s in _lo_20..2i32 {
+        let z_x: f32 = (0.4 * z_s.to_f32())
+        mb_box(mut m, mut out, v(z_x, 0.073, 0.0), v(0.02, 0.007, 0.26), 0i32)
+    }
+    let z_TX: Transform = compose(z_X0, trans(v(2.82, 0.0, 0.45)), fused)
+    m.xf = z_TX
+    m.st = finish(0x8F9A86u32, 7i32, 0.5, 0.0, 0.45)
+    for _j_21 in 0i32..2i32 {
+        let z_ix: i32 = (-1i32 + (_j_21 * 2i32))
+        for _j_22 in 0i32..2i32 {
+            let z_iz: i32 = (-1i32 + (_j_22 * 2i32))
+            mb_cyl(mut m, mut out, v((0.3 * z_ix.to_f32()), 0.0, (0.74 * z_iz.to_f32())), v((0.3 * z_ix.to_f32()), 0.76, (0.74 * z_iz.to_f32())), 0.022, 0.022, 8i32, true)
+        }
+    }
+    mb_cyl(mut m, mut out, v(-0.3, 0.26, -0.74), v(-0.3, 0.26, 0.74), 0.014, 0.014, 6i32, true)
+    mb_cyl(mut m, mut out, v(0.3, 0.26, -0.74), v(0.3, 0.26, 0.74), 0.014, 0.014, 6i32, true)
+    mb_cyl(mut m, mut out, v(-0.3, 0.26, -0.74), v(0.3, 0.26, -0.74), 0.012, 0.012, 6i32, true)
+    mb_cyl(mut m, mut out, v(-0.3, 0.26, 0.74), v(0.3, 0.26, 0.74), 0.012, 0.012, 6i32, true)
+    m.st = finish(0xC3BCA6u32, 0i32, 0.65, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.785, 0.0), v(0.36, 0.025, 0.85), 0.015)
+    m.st = finish(0xB2B9BDu32, 7i32, 0.3, 0.0, 0.8)
+    mb_roundBox(mut m, mut out, v(0.03, 0.821, -0.38), v(0.21, 0.011, 0.3), 0.008)
+    m.xf = compose(compose(z_TX, trans(v(-0.09, 0.836, -0.3)), fused), rot_y(0.6), fused)
+    m.st = finish(0xC4CACDu32, 7i32, 0.28, 0.0, 0.85)
+    mb_box(mut m, mut out, v(-0.015, 0.0, 0.0), v(0.055, 0.004, 0.007), 0i32)
+    m.st = finish(0xD5D9DBu32, 7i32, 0.2, 0.0, 0.9)
+    mb_box(mut m, mut out, v(0.062, 0.0, 0.0), v(0.025, 0.002, 0.005), 0i32)
+    m.xf = z_TX
+    m.xf = compose(z_TX, trans(v(0.03, 0.836, -0.53)), fused)
+    m.st = finish(0xBFC6CAu32, 7i32, 0.25, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(-0.065, 0.0, -0.018), v(0.065, 0.0, 0.018), 0.004, 0.004, 5i32, true)
+    mb_cyl(mut m, mut out, v(-0.065, 0.0, 0.018), v(0.065, 0.0, -0.018), 0.004, 0.004, 5i32, true)
+    m.xf = z_TX
+    m.st = finish(0xC9D8DCu32, 0i32, 0.3, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.14, 0.844, -0.62), v(0.14, 0.844, -0.5), 0.012, 0.012, 8i32, true)
+    m.st = finish(0x9BA6A8u32, 0i32, 0.4, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.14, 0.844, -0.5), v(0.14, 0.844, -0.46), 0.006, 0.006, 6i32, true)
+    m.st = finish(0xC0C5C8u32, 7i32, 0.3, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(0.14, 0.844, -0.62), v(0.14, 0.844, -0.675), 0.0025, 0.0018, 4i32, true)
+    m.st = finish(0xAFB6BAu32, 7i32, 0.32, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(-0.12, 0.805, 0.12), v(-0.12, 0.862, 0.12), 0.055, 0.078, 10i32, true)
+    m.st = finish(0xE0D9C8u32, 11i32, 0.95, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(-0.12, 0.86, 0.12), v(0.062, 0.032, 0.062), 8i32, 5i32)
+    f_dsHospital_bottle4(fused, mut m, mut out, -0.14, 0.48, 11102250i32, 4078130i32, 0.028, 0.1)
+    f_dsHospital_bottle4(fused, mut m, mut out, 0.03, 0.62, 12571348i32, 4078130i32, 0.028, 0.1)
+    f_dsHospital_bottle4(fused, mut m, mut out, 0.17, 0.44, 14144194i32, 9080718i32, 0.018, 0.065)
+    m.st = finish(0xDAD3BEu32, 11i32, 0.95, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.04, 0.846, 0.74), v(0.15, 0.846, 0.74), 0.036, 0.036, 10i32, true)
+    m.xf = compose(z_X0, trans(v(0.68, 0.0, -1.9)), fused)
+    for z_k in 0i32..4i32 {
+        let z_a: f32 = mad(3.14159265358979f32, 0.25, ((z_k.to_f32() * 3.14159265358979f32) * 0.5), fused)
+        let z_dx: f32 = Geometry.cos(z_a)
+        let z_dz: f32 = Geometry.sin(z_a)
+        let z_tx: f32 = (-(z_dz))
+        let z_tz: f32 = z_dx
+        m.st = finish(0x9BA0A2u32, 7i32, 0.35, 0.0, 0.75)
+        mb_cyl(mut m, mut out, v(0.0, 0.065, 0.0), v((z_dx * 0.235), 0.058, (z_dz * 0.235)), 0.018, 0.015, 6i32, true)
+        m.st = finish(0x333333u32, 23i32, 0.85, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(mad(z_dx, 0.245, (-((z_tx * 0.011))), fused), 0.032, mad(z_dz, 0.245, (-((z_tz * 0.011))), fused)), v(mad(z_dx, 0.245, (z_tx * 0.011), fused), 0.032, mad(z_dz, 0.245, (z_tz * 0.011), fused)), 0.032, 0.032, 8i32, true)
+    }
+    m.st = finish(0x9BA0A2u32, 7i32, 0.35, 0.0, 0.75)
+    mb_cyl(mut m, mut out, v(0.0, 0.055, 0.0), v(0.0, 0.125, 0.0), 0.038, 0.034, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.1, 0.0), v(0.0, 1.22, 0.0), 0.024, 0.021, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 1.18, 0.0), v(0.0, 1.245, 0.0), 0.031, 0.031, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 1.22, 0.0), v(0.0, 1.96, 0.0), 0.019, 0.016, 8i32, true)
+    m.st = finish(0x9BA0A2u32, 7i32, 0.35, 0.0, 0.8)
+    for _j_23 in 0i32..2i32 {
+        let z_sb: i32 = (-1i32 + (_j_23 * 2i32))
+        let _pts_24: [V3; 4] = [v(0.0, 1.9, 0.0), v(0.0, 1.98, (0.05 * z_sb.to_f32())), v(0.0, 1.975, (0.11 * z_sb.to_f32())), v(0.0, 1.93, (0.125 * z_sb.to_f32()))]
+        mb_tube(mut m, mut out, _pts_24, 0.009, 5i32)
+    }
+    for _j_25 in 0i32..2i32 {
+        let z_sb: i32 = (-1i32 + (_j_25 * 2i32))
+        let z_z: f32 = (0.12 * z_sb.to_f32())
+        m.st = finish(0x8C9194u32, 7i32, 0.5, 0.0, 0.6)
+        mb_cyl(mut m, mut out, v(0.0, 1.916, z_z), v(0.0, 1.975, z_z), 0.006, 0.006, 5i32, true)
+        if (z_sb < 0i32) {
+            m.st = finish(0xD2E2DEu32, 0i32, 0.25, 0.0, 0.0)
+        } else {
+            m.st = finish(0xE4D8A9u32, 0i32, 0.3, 0.0, 0.0)
+        }
+        mb_roundBox(mut m, mut out, v(0.0, 1.775, z_z), v(0.085, 0.15, 0.03), 0.022)
+        m.st = finish(0xEBE6D8u32, 0i32, 0.8, 0.0, 0.0)
+        for _j_26 in 0i32..2i32 {
+            let z_sl: i32 = (-1i32 + (_j_26 * 2i32))
+            mb_box(mut m, mut out, v(0.0, 1.79, mad(0.033, z_sl.to_f32(), z_z, fused)), v(0.055, 0.05, 0.004), 0i32)
+        }
+        m.st = finish(0xCBD8D6u32, 0i32, 0.25, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(0.0, 1.632, z_z), v(0.0, 1.54, z_z), 0.013, 0.011, 6i32, true)
+        let z_clipY: f32 = (if (z_sb < 0i32) { 1.05 } else { 0.9 })
+        m.st = finish(0xB0B4B6u32, 7i32, 0.4, 0.0, 0.7)
+        mb_cyl(mut m, mut out, v(0.0, (z_clipY - 0.018), 0.0), v(0.0, (z_clipY + 0.018), 0.0), 0.026, 0.026, 6i32, true)
+        m.st = finish(0xCBD8D6u32, 0i32, 0.3, 0.0, 0.0)
+        let _pts_27: [V3; 4] = [v(0.0, 1.545, z_z), v(0.0, 1.3, (z_z * 0.6)), v(0.0, (z_clipY + 0.1), (0.04 * z_sb.to_f32())), v((0.012 * z_sb.to_f32()), z_clipY, 0.018)]
+        mb_tube(mut m, mut out, _pts_27, 0.005, 4i32)
+    }
+    m.xf = compose(compose(z_X0, trans(v(2.55, 0.0, 1.72)), fused), rot_y(0.26), fused)
+    m.st = finish(0x3F6F94u32, 0i32, 0.55, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.2, 0.0), v(0.16, 0.2, 0.115), 0.035)
+    m.st = finish(0x345F82u32, 0i32, 0.6, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.29, 0.0), v(0.162, 0.012, 0.117), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.11, 0.0), v(0.162, 0.012, 0.117), 0i32)
+    m.st = finish(0x2C3540u32, 0i32, 0.6, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.105, 0.385, 0.0), v(0.105, 0.445, 0.0), 0.036, 0.036, 8i32, true)
+    m.st = finish(0xD6D0BEu32, 0i32, 0.6, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.105, 0.445, 0.0), v(0.105, 0.478, 0.0), 0.042, 0.041, 8i32, true)
+    m.st = finish(0x345F82u32, 0i32, 0.55, 0.0, 0.0)
+    let _pts_28: [V3; 5] = [v(-0.135, 0.385, 0.0), v(-0.12, 0.455, 0.0), v(-0.06, 0.478, 0.0), v(0.0, 0.455, 0.0), v(0.02, 0.385, 0.0)]
+    mb_tube(mut m, mut out, _pts_28, 0.014, 6i32)
+    m.st = finish(0xD6D0BEu32, 0i32, 0.6, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.1, 0.1), v(0.0, 0.1, 0.165), 0.02, 0.018, 6i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.1, 0.155), v(0.0, 0.135, 0.155), 0.012, 0.01, 6i32, true)
+    let z_BX: Transform = compose(compose(z_X0, trans(v(1.95, 0.0, -0.45)), fused), rot_y(0.35), fused)
+    m.xf = z_BX
+    m.st = finish(0x6F7474u32, 7i32, 0.5, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.018, 0.0), 0.135, 0.135, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.012, 0.0), v(0.0, 0.3, 0.0), 0.132, 0.185, 12i32, false)
+    m.st = finish(0x4C1412u32, 0i32, 0.35, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.235, 0.0), v(0.0, 0.25, 0.0), 0.171, 0.174, 12i32, true)
+    m.st = finish(0x7E8383u32, 7i32, 0.4, 0.0, 0.6)
+    let z_rim: [V3; 13] = [zero(); 13]
+    let _len_z_rim: u64 = 0u64
+    for z_k in 0i32..12i32 {
+        let z_a: f32 = ((6.28318530717959f32 * z_k.to_f32()) / 12.0)
+        z_rim[_len_z_rim] = v((Geometry.cos(z_a) * 0.185), 0.3, (Geometry.sin(z_a) * 0.185))
+        _len_z_rim = (_len_z_rim + 1u64)
+    }
+    z_rim[_len_z_rim] = z_rim[0u64]
+    _len_z_rim = (_len_z_rim + 1u64)
+    mb_tube(mut m, mut out, z_rim, 0.012, 5i32)
+    m.st = finish(0x8A8F90u32, 7i32, 0.45, 0.0, 0.6)
+    let _pts_29: [V3; 5] = [v(0.0, 0.288, -0.185), v(0.0, 0.445, -0.155), v(0.0, 0.492, 0.0), v(0.0, 0.445, 0.155), v(0.0, 0.288, 0.185)]
+    mb_tube(mut m, mut out, _pts_29, 0.009, 5i32)
+    m.st = finish(0x7A1C18u32, 11i32, 0.8, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.03, 0.268, 0.015), v(0.105, 0.055, 0.095), 0.04)
+    m.xf = compose(compose(z_BX, trans(v(-0.06, 0.285, -0.03)), fused), rot_y(0.6), fused)
+    m.st = finish(0xC8BEA7u32, 11i32, 0.9, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.085, 0.045, 0.08), 0.035)
+    m.xf = compose(compose(z_BX, trans(v(-0.05, 0.33, -0.035)), fused), rot_y(0.2), fused)
+    m.st = finish(0x8E221Cu32, 11i32, 0.8, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.045, 0.014, 0.04), 0.01)
+    m.xf = compose(compose(z_BX, trans(v(0.2, 0.255, 0.025)), fused), rot_z(0.25), fused)
+    m.st = finish(0x6E1714u32, 11i32, 0.85, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.03, 0.085, 0.06), 0.025)
+    let z_lxh: f32 = z_gx[6u64]
+    let z_lzh: f32 = z_gz[3u64]
+    let z_ltop: f32 = z_hh[6u64][3u64]
+    m.xf = z_X0
+    m.st = finish(0x2D2D2Bu32, 23i32, 0.8, 0.0, 0.0)
+    let _pts_30: [V3; 3] = [v(z_lxh, (z_ltop - 0.02), z_lzh), v((z_lxh + 0.012), ((z_ltop + 2.28) * 0.5), (z_lzh + 0.012)), v(z_lxh, 2.27, z_lzh)]
+    mb_tube(mut m, mut out, _pts_30, 0.008, 4i32)
+    m.st = finish(0x9DA2A0u32, 7i32, 0.4, 0.0, 0.6)
+    mb_cyl(mut m, mut out, v(z_lxh, 2.285, z_lzh), v(z_lxh, 2.225, z_lzh), 0.03, 0.048, 8i32, true)
+    m.st = finish(0xCFCEC2u32, 0i32, 0.5, 0.0, 0.15)
+    mb_cyl(mut m, mut out, v(z_lxh, 2.225, z_lzh), v(z_lxh, 2.065, z_lzh), 0.058, 0.235, 14i32, true)
+    m.st = finish(0xFFE2AEu32, 0i32, 0.35, 1.5, 0.0)
+    mb_cyl(mut m, mut out, v(z_lxh, 2.068, z_lzh), v(z_lxh, 2.025, z_lzh), 0.212, 0.105, 14i32, true)
+    m.st = finish(0xFFF0CEu32, 0i32, 0.3, 2.0, 0.0)
+    mb_ball(mut m, mut out, v(z_lxh, 2.0, z_lzh), v(0.065, 0.06, 0.065), 10i32, 6i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsHospital")
+pub fn grid_placed_dsHospital(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsHospital(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

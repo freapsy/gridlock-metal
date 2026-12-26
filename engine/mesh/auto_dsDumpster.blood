@@ -1,0 +1,574 @@
+namespace mesh
+
+// Generated from street_parts.h::dsDumpster
+
+@derive(Copy)
+priv struct S_dsDumpster_Dent {
+    f_sx: f32,
+    f_sy: f32,
+    f_ru: f32,
+    f_rv: f32,
+    f_dep: f32
+}
+
+priv fn gen_rot_x_dsDumpster(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn f_dsDumpster_seg0(fused: bool, z_yKink: f32, z_yBot: f32, z_yTop: f32, z_y: f32, z_b: f32, z_mid: f32, z_top: f32) -> f32 needs { Geometry, Extra } {
+    if (z_y <= z_yKink) {
+        return (z_b + (((z_mid - z_b) * (z_y - z_yBot)) / (z_yKink - z_yBot)))
+    }
+    return (z_mid + (((z_top - z_mid) * (z_y - z_yKink)) / (z_yTop - z_yKink)))
+}
+
+priv fn f_dsDumpster_hxAt1(fused: bool, z_yKink: f32, z_yBot: f32, z_yTop: f32, z_hxBot: f32, z_hxMid: f32, z_hxTop: f32, z_y: f32) -> f32 needs { Geometry, Extra } {
+    return f_dsDumpster_seg0(fused, z_yKink, z_yBot, z_yTop, z_y, z_hxBot, z_hxMid, z_hxTop)
+}
+
+priv fn f_dsDumpster_hzAt2(fused: bool, z_yKink: f32, z_yBot: f32, z_yTop: f32, z_hzBot: f32, z_hzMid: f32, z_hzTop: f32, z_y: f32) -> f32 needs { Geometry, Extra } {
+    return f_dsDumpster_seg0(fused, z_yKink, z_yBot, z_yTop, z_y, z_hzBot, z_hzMid, z_hzTop)
+}
+
+priv fn f_dsDumpster_dentAt3(fused: bool, z_dents: [[S_dsDumpster_Dent; 512]; 4], _len_z_dents: [u64; 4], z_w: i32, z_s: f32, z_y: f32) -> f32 needs { Geometry, Extra } {
+    let z_d: f32 = 0.0
+    let _vi_3: u64 = z_w.to_u64()
+    let _rhi_4: i32 = (_len_z_dents[_vi_3]).to_i32()
+    for _ri_2 in 0i32.._rhi_4 {
+        let z_D: S_dsDumpster_Dent = z_dents[_vi_3][(_ri_2).to_u64()]
+        let z_a: f32 = ((z_s - z_D.f_sx) / z_D.f_ru)
+        let z_b: f32 = ((z_y - z_D.f_sy) / z_D.f_rv)
+        z_d = mad(z_D.f_dep, Extra.power(2.718281828459045f32, ((-(mad(z_a, z_a, (z_b * z_b), fused))) * 1.5)), z_d, fused)
+    }
+    return z_d
+}
+
+priv fn f_dsDumpster_wp4(fused: bool, z_yKink: f32, z_yBot: f32, z_yTop: f32, z_hxBot: f32, z_hxMid: f32, z_hxTop: f32, z_hzBot: f32, z_hzMid: f32, z_hzTop: f32, z_w: i32, z_lat: f32, z_y: f32, z_out: f32) -> V3 needs { Geometry, Extra } {
+    let z_hx: f32 = f_dsDumpster_hxAt1(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_y)
+    let z_hz: f32 = f_dsDumpster_hzAt2(fused, z_yKink, z_yBot, z_yTop, z_hzBot, z_hzMid, z_hzTop, z_y)
+    if (z_w == 0i32) {
+        return v(z_lat, z_y, (z_hz + z_out))
+    }
+    if (z_w == 1i32) {
+        return v((-(z_lat)), z_y, ((-(z_hz)) - z_out))
+    }
+    if (z_w == 2i32) {
+        return v((z_hx + z_out), z_y, z_lat)
+    }
+    return v(((-(z_hx)) - z_out), z_y, z_lat)
+}
+
+priv fn f_dsDumpster_wd5(fused: bool, z_yKink: f32, z_yBot: f32, z_yTop: f32, z_hxBot: f32, z_hxMid: f32, z_hxTop: f32, z_hzBot: f32, z_hzMid: f32, z_hzTop: f32, z_dents: [[S_dsDumpster_Dent; 512]; 4], _len_z_dents: [u64; 4], z_w: i32, z_lat: f32, z_y: f32, z_out: f32) -> V3 needs { Geometry, Extra } {
+    let z_half: f32 = (if (z_w < 2i32) { f_dsDumpster_hxAt1(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_y) } else { f_dsDumpster_hzAt2(fused, z_yKink, z_yBot, z_yTop, z_hzBot, z_hzMid, z_hzTop, z_y) })
+    let z_s: f32 = ((z_lat / (2.0 * z_half)) + 0.5)
+    return f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w, z_lat, z_y, (z_out - f_dsDumpster_dentAt3(fused, z_dents, _len_z_dents, z_w, z_s, z_y)))
+}
+
+priv fn f_dsDumpster_wallPt6(fused: bool, z_yKink: f32, z_yBot: f32, z_yTop: f32, z_hxBot: f32, z_hxMid: f32, z_hxTop: f32, z_hzBot: f32, z_hzMid: f32, z_hzTop: f32, z_dents: [[S_dsDumpster_Dent; 512]; 4], _len_z_dents: [u64; 4], z_w: i32, z_t: f32, z_y: f32, z_out: f32) -> V3 needs { Geometry, Extra } {
+    let z_half: f32 = (if (z_w < 2i32) { f_dsDumpster_hxAt1(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_y) } else { f_dsDumpster_hzAt2(fused, z_yKink, z_yBot, z_yTop, z_hzBot, z_hzMid, z_hzTop, z_y) })
+    return f_dsDumpster_wd5(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_dents, _len_z_dents, z_w, mad((2.0 * z_half), z_t, (-(z_half)), fused), z_y, z_out)
+}
+
+priv fn f_dsDumpster_ribSeg7(fused: bool, z_yKink: f32, z_yBot: f32, z_yTop: f32, z_hxBot: f32, z_hxMid: f32, z_hxTop: f32, z_hzBot: f32, z_hzMid: f32, z_hzTop: f32, mut m: Builder, mut out: [Command], z_w: i32, z_uc: f32, z_y0: f32, z_y1: f32, z_wb: f32, z_wo: f32, z_ob: f32, z_oo: f32) needs { Geometry, Extra } {
+    let z_oa0: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w, (z_uc - z_wo), z_y0, z_oo)
+    let z_oa1: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w, (z_uc + z_wo), z_y0, z_oo)
+    let z_ob0: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w, (z_uc - z_wo), z_y1, z_oo)
+    let z_ob1: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w, (z_uc + z_wo), z_y1, z_oo)
+    mb_quad(mut m, mut out, z_oa0, z_oa1, z_ob1, z_ob0)
+    let z_ba0: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w, (z_uc - z_wb), z_y0, z_ob)
+    let z_ba1: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w, (z_uc + z_wb), z_y0, z_ob)
+    let z_bb0: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w, (z_uc - z_wb), z_y1, z_ob)
+    let z_bb1: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w, (z_uc + z_wb), z_y1, z_ob)
+    mb_quad(mut m, mut out, z_ba0, z_oa0, z_ob0, z_bb0)
+    mb_quad(mut m, mut out, z_oa1, z_ba1, z_bb1, z_ob1)
+}
+
+priv fn f_dsDumpster_patchWall8(fused: bool, mut rng: gridlock.Rng, z_yKink: f32, z_yBot: f32, z_yTop: f32, z_hxBot: f32, z_hxMid: f32, z_hxTop: f32, z_hzBot: f32, z_hzMid: f32, z_hzTop: f32, z_dents: [[S_dsDumpster_Dent; 512]; 4], _len_z_dents: [u64; 4], mut m: Builder, mut out: [Command], z_fRust: Finish, z_fRust3: Finish, z_fPrimer: Finish, z_fSteel: Finish, z_w: i32, z_lat0: f32, z_lat1: f32, z_y0: f32, z_y1: f32, z_out: f32, z_jit: f32, z_rust: bool) needs { Geometry, Extra } {
+    let z_j0: f32 = draw(mut rng, (-(z_jit)), z_jit, fused)
+    let z_j1: f32 = draw(mut rng, (-(z_jit)), z_jit, fused)
+    let z_j2: f32 = draw(mut rng, (-(z_jit)), z_jit, fused)
+    let z_j3: f32 = draw(mut rng, (-(z_jit)), z_jit, fused)
+    let z_k0: f32 = (draw(mut rng, (-(z_jit)), z_jit, fused) * 0.6)
+    let z_k1: f32 = (draw(mut rng, (-(z_jit)), z_jit, fused) * 0.6)
+    let z_k2: f32 = (draw(mut rng, (-(z_jit)), z_jit, fused) * 0.6)
+    let z_k3: f32 = (draw(mut rng, (-(z_jit)), z_jit, fused) * 0.6)
+    let z_a: V3 = f_dsDumpster_wd5(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_dents, _len_z_dents, z_w, (z_lat0 + z_j0), (z_y0 + z_k0), z_out)
+    let z_b: V3 = f_dsDumpster_wd5(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_dents, _len_z_dents, z_w, (z_lat1 + z_j1), (z_y0 + z_k1), z_out)
+    let z_c: V3 = f_dsDumpster_wd5(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_dents, _len_z_dents, z_w, (z_lat1 + z_j2), (z_y1 + z_k2), z_out)
+    let z_d: V3 = f_dsDumpster_wd5(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_dents, _len_z_dents, z_w, (z_lat0 + z_j3), (z_y1 + z_k3), z_out)
+    m.st = (if z_rust { (if gridlock.rng_chance(mut rng, 0.5) { z_fRust } else { z_fRust3 }) } else { (if gridlock.rng_chance(mut rng, 0.45) { z_fPrimer } else { z_fSteel }) })
+    mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+}
+
+priv fn f_dsDumpster_caster9(fused: bool, mut m: Builder, mut out: [Command], z_fZinc: Finish, z_X0: Transform, z_fRubber: Finish, z_fGrip: Finish, z_fSteel: Finish, z_fRust: Finish, z_cx: f32, z_cz: f32, z_yaw: f32, z_brake: bool) needs { Geometry, Extra } {
+    let z_base: V3 = v(z_cx, 0.15, z_cz)
+    m.st = z_fZinc
+    mb_box(mut m, mut out, add(z_base, v(0.0, -0.006, 0.0)), v(0.058, 0.008, 0.058), 0i32)
+    mb_cyl(mut m, mut out, add(z_base, v(0.0, -0.01, 0.0)), add(z_base, v(0.0, -0.048, 0.0)), 0.03, 0.028, 8i32, true)
+    let z_rot: Transform = compose(trans(v(z_cx, 0.0, z_cz)), rot_y(z_yaw), fused)
+    m.xf = compose(z_X0, z_rot, fused)
+    m.st = z_fZinc
+    mb_box(mut m, mut out, v(0.0, 0.098, 0.0), v(0.05, 0.01, 0.06), 0i32)
+    for z_s in 0i32..2i32 {
+        let z_zs: f32 = (if (z_s == 0i32) { -0.037 } else { 0.037 })
+        let z_t: V3 = v(0.0, 0.092, z_zs)
+        let z_b: V3 = v(0.046, 0.058, z_zs)
+        let z_c: V3 = v(0.016, 0.03, z_zs)
+        mb_cyl(mut m, mut out, z_t, z_b, 0.026, 0.023, 6i32, true)
+        mb_cyl(mut m, mut out, z_b, z_c, 0.022, 0.021, 6i32, true)
+    }
+    m.st = z_fRubber
+    mb_cyl(mut m, mut out, v(0.0, 0.06, -0.03), v(0.0, 0.06, 0.03), 0.06, 0.06, 12i32, true)
+    m.st = z_fGrip
+    mb_cyl(mut m, mut out, v(0.0, 0.06, -0.033), v(0.0, 0.06, 0.033), 0.036, 0.036, 8i32, true)
+    m.st = z_fSteel
+    mb_cyl(mut m, mut out, v(0.0, 0.06, -0.044), v(0.0, 0.06, 0.044), 0.012, 0.012, 6i32, true)
+    if z_brake {
+        m.st = z_fSteel
+        mb_box(mut m, mut out, v(0.082, 0.074, 0.0), v(0.036, 0.007, 0.028), 0i32)
+        m.st = z_fRust
+        mb_box(mut m, mut out, v(-0.07, 0.064, 0.0), v(0.026, 0.009, 0.03), 0i32)
+    }
+    m.xf = z_X0
+}
+
+priv fn f_dsDumpster_topAt10(fused: bool, z_lx: f32, z_lz: f32) -> f32 needs { Geometry, Extra } {
+    let z_u: f32 = (z_lz / 0.725)
+    let z_t: f32 = smaller(1.0, larger(0.0, z_u))
+    let z_crown: f32 = mad((0.026 * Geometry.sin((z_t * 3.14159265358979f32))), mad(0.28, Geometry.cos((((z_lx / 1.035) * 3.14159265358979f32) * 0.5)), 0.72, fused), 0.036, fused)
+    return z_crown
+}
+
+priv fn f_dsDumpster_buildLid11(fused: bool, mut m: Builder, mut out: [Command], z_fPlast: Finish, z_X0: Transform, z_fPlast2: Finish, z_fGrip: Finish, z_fZinc: Finish, z_hinge: V3, z_ang: f32) needs { Geometry, Extra } {
+    m.st = z_fPlast
+    m.xf = compose(compose(z_X0, trans(z_hinge), fused), gen_rot_x_dsDumpster(z_ang), fused)
+    let z_lxs: [f32; 7] = [-1.035, -0.7, -0.35, 0.0, 0.35, 0.7, 1.035]
+    let z_lzs: [f32; 4] = [0.012, 0.245, 0.49, 0.725]
+    for z_i in 0i32..6i32 {
+        for z_j in 0i32..3i32 {
+            let z_x0: f32 = z_lxs[z_i.to_u64()]
+            let z_x1: f32 = z_lxs[((z_i + 1i32)).to_u64()]
+            let z_z0: f32 = z_lzs[z_j.to_u64()]
+            let z_z1: f32 = z_lzs[((z_j + 1i32)).to_u64()]
+            let z_a: V3 = v(z_x0, f_dsDumpster_topAt10(fused, z_x0, z_z0), z_z0)
+            let z_b: V3 = v(z_x1, f_dsDumpster_topAt10(fused, z_x1, z_z0), z_z0)
+            let z_c: V3 = v(z_x1, f_dsDumpster_topAt10(fused, z_x1, z_z1), z_z1)
+            let z_d: V3 = v(z_x0, f_dsDumpster_topAt10(fused, z_x0, z_z1), z_z1)
+            mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+        }
+    }
+    m.st = z_fPlast2
+    mb_quad(mut m, mut out, v(-1.03, 0.001, 0.02), v(1.03, 0.001, 0.02), v(1.03, 0.001, 0.71), v(-1.03, 0.001, 0.71))
+    m.st = z_fPlast
+    let z_xa: f32 = -1.035
+    let z_xb: f32 = 1.035
+    let z_zf: f32 = 0.725
+    mb_quad(mut m, mut out, v(z_xa, 0.0, z_zf), v(z_xb, 0.0, z_zf), v(z_xb, f_dsDumpster_topAt10(fused, z_xb, z_zf), z_zf), v(z_xa, f_dsDumpster_topAt10(fused, z_xa, z_zf), z_zf))
+    mb_quad(mut m, mut out, v(z_xa, 0.0, z_zf), v(z_xa, 0.0, 0.0), v(z_xa, f_dsDumpster_topAt10(fused, z_xa, 0.0), 0.0), v(z_xa, f_dsDumpster_topAt10(fused, z_xa, z_zf), z_zf))
+    mb_quad(mut m, mut out, v(z_xb, 0.0, 0.0), v(z_xb, 0.0, z_zf), v(z_xb, f_dsDumpster_topAt10(fused, z_xb, z_zf), z_zf), v(z_xb, f_dsDumpster_topAt10(fused, z_xb, 0.0), 0.0))
+    mb_quad(mut m, mut out, v(z_xa, 0.0, 0.0), v(z_xb, 0.0, 0.0), v(z_xb, f_dsDumpster_topAt10(fused, z_xb, 0.0), 0.0), v(z_xa, f_dsDumpster_topAt10(fused, z_xa, 0.0), 0.0))
+    m.st = z_fPlast2
+    let z_rxs: [f32; 4] = [-0.78, -0.26, 0.26, 0.78]
+    for z_k in 0i32..4i32 {
+        let z_rx: f32 = z_rxs[z_k.to_u64()]
+        let z_hw: f32 = 0.02
+        let z_ho: f32 = 0.011
+        let z_zs: [f32; 4] = [0.06, 0.26, 0.49, 0.69]
+        for z_j_2 in 0i32..3i32 {
+            let z_z0_2: f32 = z_zs[z_j_2.to_u64()]
+            let z_z1_2: f32 = z_zs[((z_j_2 + 1i32)).to_u64()]
+            let z_a_2: V3 = v((z_rx - z_hw), (f_dsDumpster_topAt10(fused, (z_rx - z_hw), z_z0_2) + 0.001), z_z0_2)
+            let z_b_2: V3 = v((z_rx + z_hw), (f_dsDumpster_topAt10(fused, (z_rx + z_hw), z_z0_2) + 0.001), z_z0_2)
+            let z_c_2: V3 = v((z_rx + z_hw), (f_dsDumpster_topAt10(fused, (z_rx + z_hw), z_z1_2) + 0.001), z_z1_2)
+            let z_d_2: V3 = v((z_rx - z_hw), (f_dsDumpster_topAt10(fused, (z_rx - z_hw), z_z1_2) + 0.001), z_z1_2)
+            let z_a2: V3 = v(mad((-(z_hw)), 0.72, z_rx, fused), ((f_dsDumpster_topAt10(fused, z_rx, z_z0_2) + 0.001) + z_ho), z_z0_2)
+            let z_b2: V3 = v(mad(z_hw, 0.72, z_rx, fused), ((f_dsDumpster_topAt10(fused, z_rx, z_z0_2) + 0.001) + z_ho), z_z0_2)
+            let z_c2: V3 = v(mad(z_hw, 0.72, z_rx, fused), ((f_dsDumpster_topAt10(fused, z_rx, z_z1_2) + 0.001) + z_ho), z_z1_2)
+            let z_d2: V3 = v(mad((-(z_hw)), 0.72, z_rx, fused), ((f_dsDumpster_topAt10(fused, z_rx, z_z1_2) + 0.001) + z_ho), z_z1_2)
+            mb_quad(mut m, mut out, z_a2, z_b2, z_c2, z_d2)
+            mb_quad(mut m, mut out, z_a_2, z_a2, z_d2, z_d_2)
+            mb_quad(mut m, mut out, z_b2, z_b_2, z_c_2, z_c2)
+        }
+    }
+    m.st = z_fGrip
+    let z_pa: V3 = v(-0.17, 0.052, 0.672)
+    let z_pb: V3 = v(0.17, 0.052, 0.672)
+    mb_cyl(mut m, mut out, z_pa, add(z_pa, v(0.0, -0.022, 0.014)), 0.013, 0.013, 6i32, true)
+    mb_cyl(mut m, mut out, z_pb, add(z_pb, v(0.0, -0.022, 0.014)), 0.013, 0.013, 6i32, true)
+    mb_cyl(mut m, mut out, z_pa, z_pb, 0.0145, 0.0145, 7i32, true)
+    m.st = z_fPlast2
+    for z_k_2 in 0i32..3i32 {
+        let z_rx_2: f32 = mad(0.62, z_k_2.to_f32(), -0.62, fused)
+        mb_box(mut m, mut out, v(z_rx_2, -0.014, 0.37), v(0.018, 0.014, 0.3), 0i32)
+    }
+    m.st = z_fZinc
+    for z_k_3 in 0i32..3i32 {
+        let z_hx0: f32 = mad(0.74, z_k_3.to_f32(), -0.74, fused)
+        mb_box(mut m, mut out, v(z_hx0, 0.012, 0.016), v(0.052, 0.024, 0.022), 0i32)
+        mb_cyl(mut m, mut out, v((z_hx0 - 0.055), 0.024, 0.004), v((z_hx0 + 0.055), 0.024, 0.004), 0.016, 0.016, 7i32, true)
+    }
+    m.xf = z_X0
+}
+
+priv fn f_dsDumpster_bag12_t0(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_c: V3, z_ra: V3, z_rot: f32, z_st: Finish, z_knotH: f32, z_knotTilt: f32) needs { Geometry, Extra } {
+    m.st = z_st
+    m.xf = compose(compose(z_X0, trans(z_c), fused), rot_y(z_rot), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), z_ra, 10i32, 7i32)
+    mb_ball(mut m, mut out, v((z_ra.x * 0.55), (z_ra.y * 0.15), ((-(z_ra.z)) * 0.45)), v((z_ra.x * 0.62), (z_ra.y * 0.82), (z_ra.z * 0.66)), 9i32, 6i32)
+    mb_ball(mut m, mut out, v(((-(z_ra.x)) * 0.5), (z_ra.y * 0.05), (z_ra.z * 0.42)), v((z_ra.x * 0.55), (z_ra.y * 0.74), (z_ra.z * 0.58)), 9i32, 6i32)
+    let z_kp: V3 = v((z_ra.x * 0.1), (z_ra.y * 0.92), (z_ra.z * 0.05))
+    let z_kd: V3 = v((z_knotTilt * 0.07), z_knotH, 0.03)
+    mb_cyl(mut m, mut out, z_kp, add(z_kp, z_kd), 0.042, 0.013, 7i32, false)
+    mb_ball(mut m, mut out, add(add(z_kp, z_kd), v(0.0, 0.022, 0.0)), v(0.03, 0.036, 0.024), 7i32, 5i32)
+    mb_ball(mut m, mut out, add(add(z_kp, z_kd), v(0.03, 0.01, 0.012)), v(0.028, 0.022, 0.02), 6i32, 4i32)
+    m.xf = z_X0
+}
+
+priv fn f_dsDumpster_box13_t0(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_fTape: Finish, z_c: V3, z_ra: V3, z_yaw: f32, z_pitch: f32, z_roll: f32, z_st: Finish, z_flaps: bool, z_tape: bool) needs { Geometry, Extra } {
+    m.st = z_st
+    m.xf = compose(compose(compose(compose(z_X0, trans(z_c), fused), rot_y(z_yaw), fused), rot_z(z_roll), fused), rot_y(z_pitch), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), z_ra, 0i32)
+    if z_tape {
+        m.st = z_fTape
+        mb_box(mut m, mut out, v(0.0, (z_ra.y + 0.003), 0.0), v((z_ra.x * 1.01), 0.004, 0.034), 0i32)
+    }
+    if z_flaps {
+        m.st = z_st
+        for z_s in 0i32..2i32 {
+            let z_sg: f32 = (if (z_s == 0i32) { -1.0 } else { 1.0 })
+            m.xf = compose(compose(compose(compose(z_X0, trans(z_c), fused), rot_y(z_yaw), fused), rot_z(z_roll), fused), rot_y(z_pitch), fused)
+            m.xf = compose(compose(m.xf, trans(v(0.0, (z_ra.y + 0.02), ((z_sg * z_ra.z) * 0.72))), fused), gen_rot_x_dsDumpster((z_sg * 0.55)), fused)
+            mb_box(mut m, mut out, v(0.0, 0.004, 0.0), v((z_ra.x * 0.99), 0.005, (z_ra.z * 0.55)), 0i32)
+        }
+        for z_s_2 in 0i32..2i32 {
+            let z_sg_2: f32 = (if (z_s_2 == 0i32) { -1.0 } else { 1.0 })
+            m.xf = compose(compose(compose(compose(z_X0, trans(z_c), fused), rot_y(z_yaw), fused), rot_z(z_roll), fused), rot_y(z_pitch), fused)
+            m.xf = compose(compose(m.xf, trans(v(((z_sg_2 * z_ra.x) * 0.74), (z_ra.y + 0.015), 0.0)), fused), rot_z(((-(z_sg_2)) * 0.7)), fused)
+            mb_box(mut m, mut out, v(0.0, 0.004, 0.0), v((z_ra.x * 0.55), 0.005, (z_ra.z * 0.99)), 0i32)
+        }
+    }
+    m.xf = z_X0
+}
+
+priv fn f_dsDumpster_bottle14_t0(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, mut rng: gridlock.Rng, z_fLabel: Finish, z_base: V3, z_tiltX: f32, z_tiltZ: f32, z_yaw: f32, z_glass: Finish, z_capSt: Finish, z_sc: f32) needs { Geometry, Extra } {
+    let _sc_10: f32 = z_sc
+    m.xf = compose(compose(compose(compose(compose(z_X0, trans(z_base), fused), rot_y(z_yaw), fused), gen_rot_x_dsDumpster(z_tiltX), fused), rot_z(z_tiltZ), fused), Transform { x: v(_sc_10, 0.0, 0.0), y: v(0.0, _sc_10, 0.0), z: v(0.0, 0.0, _sc_10), p: zero() }, fused)
+    m.st = z_glass
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.195, 0.0), 0.036, 0.036, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.195, 0.0), v(0.0, 0.245, 0.0), 0.036, 0.015, 8i32, false)
+    mb_cyl(mut m, mut out, v(0.0, 0.245, 0.0), v(0.0, 0.322, 0.0), 0.015, 0.014, 8i32, false)
+    m.st = z_capSt
+    mb_cyl(mut m, mut out, v(0.0, 0.32, 0.0), v(0.0, 0.343, 0.0), 0.017, 0.017, 8i32, true)
+    if gridlock.rng_chance(mut rng, 0.5) {
+        m.st = z_fLabel
+        mb_cyl(mut m, mut out, v(0.0, 0.072, 0.0), v(0.0, 0.138, 0.0), 0.0372, 0.0372, 8i32, false)
+    }
+    m.xf = z_X0
+}
+
+priv fn model_dsDumpster(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_paint: u32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(7411u32)
+    let z_fPaint: Finish = finish(z_paint, 7i32, 0.52, 0.0, 0.28)
+    let z_fPaintW: Finish = finish(z_paint, 7i32, 0.68, 0.0, 0.18)
+    let z_fRib: Finish = finish(z_paint, 7i32, 0.58, 0.0, 0.22)
+    let z_fRust: Finish = finish(0x7A3D1Au32, 7i32, 0.94, 0.0, 0.05)
+    let z_fRust2: Finish = finish(0x552811u32, 7i32, 0.97, 0.0, 0.02)
+    let z_fRust3: Finish = finish(0x9A5326u32, 7i32, 0.9, 0.0, 0.08)
+    let z_fPrimer: Finish = finish(0x9C9D97u32, 7i32, 0.74, 0.0, 0.18)
+    let z_fSteel: Finish = finish(0x898C8Eu32, 7i32, 0.34, 0.0, 0.86)
+    let z_fZinc: Finish = finish(0x777B7Eu32, 7i32, 0.48, 0.0, 0.7)
+    let z_fPlast: Finish = finish(0x18191Bu32, 0i32, 0.46, 0.0, 0.0)
+    let z_fPlast2: Finish = finish(0x232528u32, 0i32, 0.6, 0.0, 0.0)
+    let z_fRubber: Finish = finish(0x121213u32, 23i32, 0.94, 0.0, 0.0)
+    let z_fGrip: Finish = finish(0x1B1C1Eu32, 24i32, 0.86, 0.0, 0.0)
+    let z_fInside: Finish = finish(0x463C34u32, 7i32, 0.92, 0.0, 0.05)
+    let z_fDark: Finish = finish(0x2B2622u32, 7i32, 0.93, 0.0, 0.08)
+    let z_fBag1: Finish = finish(0x1D1E20u32, 0i32, 0.42, 0.0, 0.0)
+    let z_fBag2: Finish = finish(0x23405Eu32, 0i32, 0.48, 0.0, 0.0)
+    let z_fBag3: Finish = finish(0xB9B4A6u32, 0i32, 0.6, 0.0, 0.0)
+    let z_fBag4: Finish = finish(0x2E3B2Au32, 0i32, 0.5, 0.0, 0.0)
+    let z_fCard: Finish = finish(0xB08652u32, 0i32, 0.92, 0.0, 0.0)
+    let z_fCard2: Finish = finish(0x8E6A3Fu32, 0i32, 0.94, 0.0, 0.0)
+    let z_fTape: Finish = finish(0xC8B284u32, 0i32, 0.55, 0.0, 0.0)
+    let z_fGlassG: Finish = finish(0x2C5A2Eu32, 0i32, 0.12, 0.0, 0.25)
+    let z_fGlassB: Finish = finish(0x4A2A12u32, 0i32, 0.12, 0.0, 0.25)
+    let z_fGlassC: Finish = finish(0x86A7A9u32, 0i32, 0.15, 0.0, 0.2)
+    let z_fLabel: Finish = finish(0xD8D2C0u32, 0i32, 0.7, 0.0, 0.0)
+    let z_yBot: f32 = 0.16
+    let z_yTop: f32 = 0.975
+    let z_yKink: f32 = 0.66
+    let z_hxBot: f32 = 0.945
+    let z_hxMid: f32 = 0.985
+    let z_hxTop: f32 = 1.016
+    let z_hzBot: f32 = 0.628
+    let z_hzMid: f32 = 0.672
+    let z_hzTop: f32 = 0.716
+    let z_dents: [[S_dsDumpster_Dent; 512]; 4] = [[S_dsDumpster_Dent { f_sx: 0.0, f_sy: 0.0, f_ru: 0.0, f_rv: 0.0, f_dep: 0.0 }; 512]; 4]
+    let _len_z_dents: [u64; 4] = [0u64; 4]
+    for z_w in 0i32..4i32 {
+        let z_n: i32 = (if (z_w < 2i32) { 3i32 } else { 2i32 })
+        for z_k in 0i32..z_n {
+            let _vi_1: u64 = z_w.to_u64()
+            z_dents[_vi_1][_len_z_dents[_vi_1]] = S_dsDumpster_Dent { f_sx: draw(mut rng, 0.18, 0.82, fused), f_sy: draw(mut rng, 0.3, 0.86, fused), f_ru: draw(mut rng, 0.1, 0.21, fused), f_rv: draw(mut rng, 0.1, 0.2, fused), f_dep: draw(mut rng, 0.01, 0.022, fused) }
+            _len_z_dents[_vi_1] = (_len_z_dents[_vi_1] + 1u64)
+        }
+    }
+    let z_rows: [f32; 6] = [0.16, 0.33, 0.5, 0.66, 0.81, 0.968]
+    m.st = z_fPaint
+    for z_w_2 in 0i32..4i32 {
+        let z_cols: i32 = (if (z_w_2 < 2i32) { 10i32 } else { 7i32 })
+        for z_i in 0i32..z_cols {
+            let z_t0: f32 = (z_i.to_f32() / z_cols.to_f32())
+            let z_t1: f32 = (((z_i + 1i32)).to_f32() / z_cols.to_f32())
+            for z_j in 0i32..5i32 {
+                let z_y0: f32 = z_rows[z_j.to_u64()]
+                let z_y1: f32 = z_rows[((z_j + 1i32)).to_u64()]
+                let z_a: V3 = f_dsDumpster_wallPt6(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_dents, _len_z_dents, z_w_2, z_t0, z_y0, 0.0)
+                let z_b: V3 = f_dsDumpster_wallPt6(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_dents, _len_z_dents, z_w_2, z_t1, z_y0, 0.0)
+                let z_c: V3 = f_dsDumpster_wallPt6(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_dents, _len_z_dents, z_w_2, z_t1, z_y1, 0.0)
+                let z_d: V3 = f_dsDumpster_wallPt6(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_dents, _len_z_dents, z_w_2, z_t0, z_y1, 0.0)
+                mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+            }
+        }
+    }
+    m.st = z_fInside
+    for z_w_3 in 0i32..4i32 {
+        let z_y0_2: f32 = 0.19
+        let z_y1_2: f32 = 0.96
+        let z_hb: f32 = ((if (z_w_3 < 2i32) { f_dsDumpster_hxAt1(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_y0_2) } else { f_dsDumpster_hzAt2(fused, z_yKink, z_yBot, z_yTop, z_hzBot, z_hzMid, z_hzTop, z_y0_2) }) - 0.036)
+        let z_ht: f32 = ((if (z_w_3 < 2i32) { f_dsDumpster_hxAt1(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_y1_2) } else { f_dsDumpster_hzAt2(fused, z_yKink, z_yBot, z_yTop, z_hzBot, z_hzMid, z_hzTop, z_y1_2) }) - 0.036)
+        let z_A: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w_3, (-(z_hb)), z_y0_2, -0.036)
+        let z_B: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w_3, z_hb, z_y0_2, -0.036)
+        let z_C: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w_3, z_ht, z_y1_2, -0.036)
+        let z_D: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w_3, (-(z_ht)), z_y1_2, -0.036)
+        mb_quad(mut m, mut out, z_A, z_D, z_C, z_B)
+    }
+    let z_yf: f32 = 0.24
+    let z_fx: f32 = (f_dsDumpster_hxAt1(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_yf) - 0.045)
+    let z_fz: f32 = (f_dsDumpster_hzAt2(fused, z_yKink, z_yBot, z_yTop, z_hzBot, z_hzMid, z_hzTop, z_yf) - 0.045)
+    mb_quad(mut m, mut out, v((-(z_fx)), z_yf, z_fz), v(z_fx, z_yf, z_fz), v(z_fx, z_yf, (-(z_fz))), v((-(z_fx)), z_yf, (-(z_fz))))
+    m.st = z_fDark
+    mb_quad(mut m, mut out, v(-0.94, 0.155, -0.62), v(0.94, 0.155, -0.62), v(0.94, 0.155, 0.62), v(-0.94, 0.155, 0.62))
+    m.st = z_fPaintW
+    mb_box(mut m, mut out, v(0.0, 0.14, 0.645), v(0.966, 0.034, 0.032), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.14, -0.645), v(0.966, 0.034, 0.032), 0i32)
+    mb_box(mut m, mut out, v(0.952, 0.14, 0.0), v(0.032, 0.034, 0.616), 0i32)
+    mb_box(mut m, mut out, v(-0.952, 0.14, 0.0), v(0.032, 0.034, 0.616), 0i32)
+    m.st = z_fRust
+    mb_box(mut m, mut out, v(0.0, 0.104, 0.645), v(0.972, 0.008, 0.036), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.104, -0.645), v(0.972, 0.008, 0.036), 0i32)
+    mb_box(mut m, mut out, v(0.958, 0.104, 0.0), v(0.036, 0.008, 0.62), 0i32)
+    mb_box(mut m, mut out, v(-0.958, 0.104, 0.0), v(0.036, 0.008, 0.62), 0i32)
+    for z_sk in 0i32..2i32 {
+        let z_px: f32 = (if (z_sk == 0i32) { -0.4 } else { 0.4 })
+        m.st = z_fPaintW
+        mb_box(mut m, mut out, v(z_px, 0.149, 0.0), v(0.086, 0.007, 0.62), 0i32)
+        mb_box(mut m, mut out, v(z_px, 0.058, 0.0), v(0.086, 0.007, 0.62), 0i32)
+        mb_box(mut m, mut out, v((z_px - 0.078), 0.1035, 0.0), v(0.007, 0.045, 0.62), 0i32)
+        mb_box(mut m, mut out, v((z_px + 0.078), 0.1035, 0.0), v(0.007, 0.045, 0.62), 0i32)
+        m.st = z_fRust
+        for z_e in 0i32..2i32 {
+            let z_ze: f32 = (if (z_e == 0i32) { -0.632 } else { 0.632 })
+            mb_box(mut m, mut out, v(z_px, 0.158, z_ze), v(0.098, 0.009, 0.014), 0i32)
+            mb_box(mut m, mut out, v(z_px, 0.047, z_ze), v(0.098, 0.009, 0.014), 0i32)
+        }
+        m.st = z_fZinc
+        for z_e_2 in 0i32..2i32 {
+            let z_ze_2: f32 = (if (z_e_2 == 0i32) { -0.646 } else { 0.646 })
+            for z_k_2 in 0i32..2i32 {
+                let z_rx: f32 = (z_px + (if (z_k_2 == 0i32) { -0.072 } else { 0.072 }))
+                mb_cyl(mut m, mut out, v(z_rx, 0.158, z_ze_2), v(z_rx, 0.158, (z_ze_2 + (if (z_e_2 == 0i32) { -0.012 } else { 0.012 }))), 0.011, 0.008, 6i32, true)
+            }
+        }
+    }
+    m.st = z_fPaintW
+    for z_sx in 0i32..2i32 {
+        for z_sz in 0i32..2i32 {
+            let z_sxs: f32 = (if (z_sx == 0i32) { -1.0 } else { 1.0 })
+            let z_szs: f32 = (if (z_sz == 0i32) { -1.0 } else { 1.0 })
+            let z_pb: V3 = v((z_sxs * (z_hxBot - 0.004)), 0.15, (z_szs * (z_hzBot - 0.004)))
+            let z_pt: V3 = v((z_sxs * (z_hxTop - 0.006)), 0.972, (z_szs * (z_hzTop - 0.006)))
+            mb_cyl(mut m, mut out, z_pb, z_pt, 0.031, 0.029, 8i32, false)
+            m.st = z_fRust
+            mb_cyl(mut m, mut out, z_pb, blend(z_pb, z_pt, 0.13), 0.0335, 0.0332, 8i32, false)
+            m.st = z_fPaintW
+        }
+    }
+    m.st = z_fRust2
+    for z_sx_2 in 0i32..2i32 {
+        for z_sz_2 in 0i32..2i32 {
+            let z_sxs_2: f32 = (if (z_sx_2 == 0i32) { -1.0 } else { 1.0 })
+            let z_szs_2: f32 = (if (z_sz_2 == 0i32) { -1.0 } else { 1.0 })
+            let z_pb_2: V3 = v((z_sxs_2 * (z_hxBot - 0.004)), 0.15, (z_szs_2 * (z_hzBot - 0.004)))
+            let z_pto: V3 = v((z_sxs_2 * (z_hxTop - 0.006)), 0.972, (z_szs_2 * (z_hzTop - 0.006)))
+            let z_pm: V3 = blend(z_pb_2, z_pto, 0.92)
+            let z_pt_2: V3 = blend(z_pb_2, z_pto, 1.0)
+            mb_cyl(mut m, mut out, z_pm, z_pt_2, 0.0315, 0.031, 8i32, true)
+        }
+    }
+    m.st = z_fPaintW
+    let z_rim: [V3; 21] = [zero(); 21]
+    let _len_z_rim: u64 = 0u64
+    let z_ry: f32 = 0.985
+    let z_rx_2: f32 = (z_hxTop + 0.01)
+    let z_rz: f32 = (z_hzTop + 0.01)
+    let z_cr: f32 = 0.085
+    for z_c_2 in 0i32..4i32 {
+        let z_cx: f32 = ((if ((z_c_2 == 0i32) || (z_c_2 == 3i32)) { 1.0 } else { -1.0 }) * (z_rx_2 - z_cr))
+        let z_cz: f32 = ((if (z_c_2 < 2i32) { 1.0 } else { -1.0 }) * (z_rz - z_cr))
+        for z_k_3 in 0i32..5i32 {
+            let z_kk: f32 = z_k_3.to_f32()
+            let z_ang: f32 = 0.0
+            let z_a0: f32 = 0.0
+            if (z_c_2 == 0i32) {
+                z_a0 = 0.0
+            } else if (z_c_2 == 1i32) {
+                z_a0 = (3.14159265358979f32 * 0.5)
+            } else if (z_c_2 == 2i32) {
+                z_a0 = 3.14159265358979f32
+            } else {
+                z_a0 = (3.14159265358979f32 * 1.5)
+            }
+            z_ang = mad(((z_kk / 4.0) * 3.14159265358979f32), 0.5, z_a0, fused)
+            z_rim[_len_z_rim] = v(mad(Geometry.cos(z_ang), z_cr, z_cx, fused), z_ry, mad(Geometry.sin(z_ang), z_cr, z_cz, fused))
+            _len_z_rim = (_len_z_rim + 1u64)
+        }
+    }
+    z_rim[_len_z_rim] = z_rim[0u64]
+    _len_z_rim = (_len_z_rim + 1u64)
+    mb_tube(mut m, mut out, z_rim, 0.032, 8i32)
+    m.st = z_fRust
+    mb_cyl(mut m, mut out, v(-0.34, z_ry, z_rz), v(-0.2, z_ry, z_rz), 0.035, 0.0345, 8i32, false)
+    mb_cyl(mut m, mut out, v(0.26, z_ry, (-(z_rz))), v(0.4, z_ry, (-(z_rz))), 0.035, 0.0345, 8i32, false)
+    mb_cyl(mut m, mut out, v(z_rx_2, z_ry, 0.18), v(z_rx_2, z_ry, 0.3), 0.035, 0.0345, 8i32, false)
+    mb_cyl(mut m, mut out, v((-(z_rx_2)), z_ry, -0.28), v((-(z_rx_2)), z_ry, -0.16), 0.035, 0.0345, 8i32, false)
+    m.st = z_fRib
+    for z_w_4 in 0i32..2i32 {
+        for z_k_4 in 0i32..5i32 {
+            let z_uc: f32 = mad(0.36, z_k_4.to_f32(), -0.72, fused)
+            let z_yA: f32 = 0.205
+            let z_yB: f32 = (z_yKink - 0.003)
+            let z_yC: f32 = 0.952
+            f_dsDumpster_ribSeg7(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, mut m, mut out, z_w_4, z_uc, z_yA, z_yB, 0.037, 0.027, 0.002, 0.027)
+            f_dsDumpster_ribSeg7(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, mut m, mut out, z_w_4, z_uc, z_yB, z_yC, 0.037, 0.027, 0.002, 0.027)
+            let z_c0: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w_4, (z_uc - 0.037), z_yA, 0.002)
+            let z_c1: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w_4, (z_uc + 0.037), z_yA, 0.002)
+            let z_c2: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w_4, (z_uc + 0.027), z_yA, 0.027)
+            let z_c3: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w_4, (z_uc - 0.027), z_yA, 0.027)
+            mb_quad(mut m, mut out, z_c0, z_c1, z_c2, z_c3)
+        }
+    }
+    for z_w_5 in 2i32..4i32 {
+        for z_k_5 in 0i32..3i32 {
+            let z_uc_2: f32 = mad(0.34, z_k_5.to_f32(), -0.34, fused)
+            let z_yA_2: f32 = 0.205
+            let z_yB_2: f32 = (z_yKink - 0.003)
+            let z_yC_2: f32 = 0.952
+            f_dsDumpster_ribSeg7(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, mut m, mut out, z_w_5, z_uc_2, z_yA_2, z_yB_2, 0.035, 0.026, 0.002, 0.026)
+            f_dsDumpster_ribSeg7(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, mut m, mut out, z_w_5, z_uc_2, z_yB_2, z_yC_2, 0.035, 0.026, 0.002, 0.026)
+            let z_c0_2: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w_5, (z_uc_2 - 0.035), z_yA_2, 0.002)
+            let z_c1_2: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w_5, (z_uc_2 + 0.035), z_yA_2, 0.002)
+            let z_c2_2: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w_5, (z_uc_2 + 0.026), z_yA_2, 0.026)
+            let z_c3_2: V3 = f_dsDumpster_wp4(fused, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_w_5, (z_uc_2 - 0.026), z_yA_2, 0.026)
+            mb_quad(mut m, mut out, z_c0_2, z_c1_2, z_c2_2, z_c3_2)
+        }
+    }
+    for z_w_6 in 0i32..4i32 {
+        let z_half: f32 = (if (z_w_6 < 2i32) { z_hxTop } else { z_hzTop })
+        for z_k_6 in 0i32..3i32 {
+            let z_lat: f32 = draw(mut rng, ((-(z_half)) * 0.82), (z_half * 0.55), fused)
+            let z_wd0: f32 = draw(mut rng, 0.05, 0.16, fused)
+            let z_yt: f32 = draw(mut rng, 0.885, 0.92, fused)
+            let _eval_5: f32 = (z_yt - draw(mut rng, 0.03, 0.08, fused))
+            f_dsDumpster_patchWall8(fused, mut rng, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_dents, _len_z_dents, mut m, mut out, z_fRust, z_fRust3, z_fPrimer, z_fSteel, z_w_6, z_lat, (z_lat + z_wd0), _eval_5, z_yt, 0.01, 0.012, true)
+        }
+        let z_halfB: f32 = (if (z_w_6 < 2i32) { z_hxBot } else { z_hzBot })
+        for z_k_7 in 0i32..3i32 {
+            let z_lat_2: f32 = draw(mut rng, (-(z_halfB)), (z_halfB - 0.1), fused)
+            let z_wd0_2: f32 = draw(mut rng, 0.07, 0.2, fused)
+            let z_yb0: f32 = draw(mut rng, 0.175, 0.24, fused)
+            let _eval_6: f32 = (z_yb0 + draw(mut rng, 0.04, 0.1, fused))
+            f_dsDumpster_patchWall8(fused, mut rng, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_dents, _len_z_dents, mut m, mut out, z_fRust, z_fRust3, z_fPrimer, z_fSteel, z_w_6, z_lat_2, (z_lat_2 + z_wd0_2), z_yb0, _eval_6, 0.01, 0.012, true)
+        }
+        for z_k_8 in 0i32..2i32 {
+            let z_lat_3: f32 = draw(mut rng, ((-(z_half)) * 0.75), (z_half * 0.6), fused)
+            let z_y0_3: f32 = draw(mut rng, 0.32, 0.72, fused)
+            let z_w0: f32 = draw(mut rng, 0.06, 0.15, fused)
+            let z_h0: f32 = draw(mut rng, 0.04, 0.11, fused)
+            f_dsDumpster_patchWall8(fused, mut rng, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_dents, _len_z_dents, mut m, mut out, z_fRust, z_fRust3, z_fPrimer, z_fSteel, z_w_6, z_lat_3, (z_lat_3 + z_w0), z_y0_3, (z_y0_3 + z_h0), 0.011, 0.014, false)
+        }
+        let z_lat_4: f32 = draw(mut rng, ((-(z_half)) * 0.6), (z_half * 0.5), fused)
+        let _eval_7: f32 = (z_lat_4 + draw(mut rng, 0.08, 0.16, fused))
+        f_dsDumpster_patchWall8(fused, mut rng, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_dents, _len_z_dents, mut m, mut out, z_fRust, z_fRust3, z_fPrimer, z_fSteel, z_w_6, z_lat_4, _eval_7, 0.74, 0.84, 0.011, 0.015, false)
+    }
+    m.st = z_fRust
+    for z_w_7 in 0i32..2i32 {
+        for z_k_9 in 0i32..5i32 {
+            let z_uc_3: f32 = mad(0.36, z_k_9.to_f32(), -0.72, fused)
+            let z_y0_4: f32 = draw(mut rng, 0.2, 0.36, fused)
+            let z_sgn: f32 = (if gridlock.rng_chance(mut rng, 0.5) { 1.0 } else { -1.0 })
+            let _eval_8: f32 = (z_y0_4 + draw(mut rng, 0.08, 0.2, fused))
+            f_dsDumpster_patchWall8(fused, mut rng, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_dents, _len_z_dents, mut m, mut out, z_fRust, z_fRust3, z_fPrimer, z_fSteel, z_w_7, (mad(z_sgn, 0.01, z_uc_3, fused) - 0.028), (mad(z_sgn, 0.01, z_uc_3, fused) + 0.028), z_y0_4, _eval_8, 0.0285, 0.006, true)
+        }
+    }
+    for z_w_8 in 2i32..4i32 {
+        for z_k_10 in 0i32..3i32 {
+            let z_uc_4: f32 = mad(0.34, z_k_10.to_f32(), -0.34, fused)
+            let z_y0_5: f32 = draw(mut rng, 0.2, 0.34, fused)
+            let _eval_9: f32 = (z_y0_5 + draw(mut rng, 0.07, 0.16, fused))
+            f_dsDumpster_patchWall8(fused, mut rng, z_yKink, z_yBot, z_yTop, z_hxBot, z_hxMid, z_hxTop, z_hzBot, z_hzMid, z_hzTop, z_dents, _len_z_dents, mut m, mut out, z_fRust, z_fRust3, z_fPrimer, z_fSteel, z_w_8, (z_uc_4 - 0.026), (z_uc_4 + 0.026), z_y0_5, _eval_9, 0.0275, 0.005, true)
+        }
+    }
+    for z_sx_3 in 0i32..2i32 {
+        for z_sz_3 in 0i32..2i32 {
+            let z_sxs_3: f32 = (if (z_sx_3 == 0i32) { -1.0 } else { 1.0 })
+            let z_szs_3: f32 = (if (z_sz_3 == 0i32) { -1.0 } else { 1.0 })
+            let z_pb_3: V3 = v((z_sxs_3 * (z_hxBot - 0.004)), 0.15, (z_szs_3 * (z_hzBot - 0.004)))
+            let z_pt_3: V3 = v((z_sxs_3 * (z_hxTop - 0.006)), 0.972, (z_szs_3 * (z_hzTop - 0.006)))
+            m.st = z_fZinc
+            let z_o: V3 = norm(v(z_sxs_3, 0.0, z_szs_3))
+            for z_k_11 in 1i32..3i32 {
+                let z_c_3: V3 = blend(z_pb_3, z_pt_3, mad(0.25, z_k_11.to_f32(), 0.08, fused))
+                mb_cyl(mut m, mut out, z_c_3, add(z_c_3, scale(z_o, 0.012)), 0.011, 0.007, 6i32, true)
+            }
+        }
+    }
+    f_dsDumpster_caster9(fused, mut m, mut out, z_fZinc, z_X0, z_fRubber, z_fGrip, z_fSteel, z_fRust, -0.8, -0.485, 0.38, true)
+    f_dsDumpster_caster9(fused, mut m, mut out, z_fZinc, z_X0, z_fRubber, z_fGrip, z_fSteel, z_fRust, 0.8, -0.485, (3.14159265358979f32 - 0.22), false)
+    f_dsDumpster_caster9(fused, mut m, mut out, z_fZinc, z_X0, z_fRubber, z_fGrip, z_fSteel, z_fRust, -0.8, 0.485, 0.12, false)
+    f_dsDumpster_caster9(fused, mut m, mut out, z_fZinc, z_X0, z_fRubber, z_fGrip, z_fSteel, z_fRust, 0.8, 0.485, (3.14159265358979f32 + 0.34), true)
+    f_dsDumpster_buildLid11(fused, mut m, mut out, z_fPlast, z_X0, z_fPlast2, z_fGrip, z_fZinc, v(0.0, 1.004, -0.737), 0.4)
+    f_dsDumpster_buildLid11(fused, mut m, mut out, z_fPlast, z_X0, z_fPlast2, z_fGrip, z_fZinc, v(0.0, 1.004, 0.737), 3.14159265358979f32)
+    f_dsDumpster_bag12_t0(fused, mut m, mut out, z_X0, v(-0.36, 0.905, -0.34), v(0.34, 0.285, 0.31), 0.3, z_fBag1, 0.115, 0.8)
+    f_dsDumpster_bag12_t0(fused, mut m, mut out, z_X0, v(0.3, 0.9, -0.28), v(0.28, 0.255, 0.27), 1.1, z_fBag2, 0.1, -0.6)
+    f_dsDumpster_bag12_t0(fused, mut m, mut out, z_X0, v(-0.78, 0.925, -0.16), v(0.215, 0.205, 0.215), 2.2, z_fBag3, 0.09, 0.5)
+    f_dsDumpster_bag12_t0(fused, mut m, mut out, z_X0, v(0.72, 0.905, -0.1), v(0.24, 0.185, 0.215), 0.7, z_fBag4, 0.085, -0.4)
+    f_dsDumpster_bag12_t0(fused, mut m, mut out, z_X0, v(0.06, 0.93, -0.53), v(0.25, 0.195, 0.19), 1.6, z_fBag1, 0.08, 0.9)
+    f_dsDumpster_box13_t0(fused, mut m, mut out, z_X0, z_fTape, v(0.16, 1.045, -0.46), v(0.17, 0.135, 0.145), 0.45, 0.22, -0.16, z_fCard, true, true)
+    f_dsDumpster_box13_t0(fused, mut m, mut out, z_X0, z_fTape, v(-0.58, 1.005, -0.54), v(0.155, 0.095, 0.12), -0.35, 0.1, 0.24, z_fCard2, true, false)
+    f_dsDumpster_box13_t0(fused, mut m, mut out, z_X0, z_fTape, v(0.6, 1.015, -0.19), v(0.135, 0.075, 0.11), 0.9, -0.2, 0.35, z_fCard, false, true)
+    f_dsDumpster_bottle14_t0(fused, mut m, mut out, z_X0, mut rng, z_fLabel, v(0.68, 1.03, -0.22), 0.42, -0.28, 0.4, z_fGlassG, z_fRust, 1.05)
+    f_dsDumpster_bottle14_t0(fused, mut m, mut out, z_X0, mut rng, z_fLabel, v(-0.22, 1.06, -0.12), 0.55, 0.35, 1.2, z_fGlassB, z_fZinc, 1.0)
+    f_dsDumpster_bottle14_t0(fused, mut m, mut out, z_X0, mut rng, z_fLabel, v(-0.94, 1.0, -0.42), -0.35, 0.62, 2.1, z_fGlassC, z_fGlassG, 0.95)
+    f_dsDumpster_bottle14_t0(fused, mut m, mut out, z_X0, mut rng, z_fLabel, v(0.36, 1.07, 0.02), -0.18, -0.55, 0.8, z_fGlassB, z_fZinc, 0.98)
+    f_dsDumpster_bottle14_t0(fused, mut m, mut out, z_X0, mut rng, z_fLabel, v(-0.66, 1.01, -0.24), 0.3, 0.5, 1.7, z_fGlassG, z_fRust, 1.0)
+    m.st = z_fRust2
+    mb_box(mut m, mut out, v(-0.02, 0.99, -0.6), v(0.1, 0.03, 0.05), 0i32)
+    m.xf = z_X0
+}
+
+// Test defaults for additional parameters: paint: u32 = 0x806344u32
+@export("grid_placed_dsDumpster")
+pub fn grid_placed_dsDumpster(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement, arg_paint: u32) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsDumpster(mut m, mut out, mut rng, fused, arg_paint)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

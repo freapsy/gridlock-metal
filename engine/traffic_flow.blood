@@ -1,0 +1,561 @@
+namespace gridlock
+
+// The host supplies geometry, lane-ordered peers and the current light colours.
+// All distances, acceleration limits and clock values use the game's f32 units.
+priv fn traffic_flow_abs(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+priv fn traffic_flow_min(a: f32, b: f32) -> f32 { if b < a { b } else { a } }
+priv fn traffic_flow_max(a: f32, b: f32) -> f32 { if a < b { b } else { a } }
+priv fn traffic_flow_follow(gap: f32, lead: f32, v: f32, accel: f32, head: f32, rest: f32) -> f32 needs { Math } {
+    if gap < 0.05 { return -8.0 }
+    let closing = v * (v - lead) / (2.0 * Math.sqrt(accel * 2.6))
+    let ratio = (rest + traffic_flow_max(0.0, v.fma(head, closing))) / gap
+    traffic_flow_max(-8.0, accel * (-ratio).fma(ratio, 1.0))
+}
+
+priv fn traffic_flow_eta(d: f32, v: f32, accel: f32) -> f32 needs { Math } {
+    (Math.sqrt(v.fma(v, 2.0 * accel * traffic_flow_max(0.0, d))) - v) / accel
+}
+
+priv fn traffic_flow_halt(d: f32, v: f32) -> f32 needs { Math } {
+    if d < 0.12 { return if v > 0.05 { -5.0 } else { 0.0 } }
+    if v * v / (2.0 * d) < 1.1 && d > v.fma(1.1, 1.0) { return 99.0 }
+    traffic_flow_max(-8.0, traffic_flow_follow(d + 1.0, 0.0, v, 2.0, 0.55, 1.0))
+}
+
+// Signal codes match map.h. Reason codes match Traffic::Agent::why.
+priv const TRAFFIC_FLOW_GREEN: i32 = 0
+priv const TRAFFIC_FLOW_YELLOW: i32 = 1
+priv const TRAFFIC_FLOW_RED: i32 = 2
+priv const TRAFFIC_FLOW_LIGHT: i32 = 108
+priv const TRAFFIC_FLOW_SIREN: i32 = 115
+priv const TRAFFIC_FLOW_BLOCKED: i32 = 120
+priv const TRAFFIC_FLOW_CROSSING: i32 = 99
+priv const TRAFFIC_FLOW_YIELD: i32 = 121
+
+@derive(Copy) @repr(C) pub struct FlowJunction {
+    base: f32
+    line: f32
+    nose: f32
+    body: f32
+    v: f32
+    accel: f32
+    head: f32
+    rest: f32
+    waiting: f32
+    rude: f32
+    priority: f32
+    limit: f32
+    room: f32
+    leaving: f32
+    ticket: u32
+    colour: i32
+    turn: i32
+    before: bool
+    link: bool
+    signal: bool
+    emergency: bool
+    give: bool
+    dead_end: bool
+    running: bool
+}
+
+@derive(Copy) @repr(C) pub struct FlowConflict {
+    start: f32
+    finish: f32
+    other_start: f32
+    other_finish: f32
+    approach: f32
+    priority: f32
+    first: u32
+    incoming: u32
+    last: u32
+    merge: bool
+    different: bool
+    red: bool
+}
+
+@derive(Copy) @repr(C) pub struct FlowPeer {
+    position: f32
+    rear: f32
+    nose: f32
+    speed: f32
+    waiting: f32
+    gap: f32
+    foe: i32
+    ticket: u32
+    same: bool
+    faces_me: bool
+    crossing: bool
+}
+
+@derive(Copy) @repr(C) pub struct FlowDecision {
+    best: f32
+    hold: f32
+    why: i32
+    running: bool
+    stopped: bool
+}
+
+priv fn traffic_flow_stop(mut result: FlowDecision, line: f32, speed: f32, why: i32) needs { Math } {
+    result.why = why
+    result.best = traffic_flow_min(result.best, traffic_flow_halt(traffic_flow_max(line, -0.2), speed))
+    if why != TRAFFIC_FLOW_LIGHT { result.hold = traffic_flow_min(result.hold, traffic_flow_max(line, 0.0)) }
+    result.running = false
+    result.stopped = true
+}
+
+// Process the lane occupants first, then the approaches in front-to-back order.
+// The host preserves the original ordering even for overlapping merge zones.
+@export("grid_flow_junction")
+pub fn traffic_flow_junction(a: FlowJunction, hold: f32, queue: [f32], zones: [FlowConflict],
+                     peers: [FlowPeer]) -> FlowDecision needs { Math } {
+    let result = FlowDecision { best: 99.0, hold: hold, why: 0, running: a.running, stopped: false }
+    if a.dead_end {
+        result.best = traffic_flow_halt(a.line, a.v)
+        return result
+    }
+    let hard = a.v * a.v / (2.0 * traffic_flow_max(a.line, 0.1))
+    if a.before {
+        if a.give && !a.emergency && hard < 6.0 {
+            traffic_flow_stop(mut result, a.line, a.v, TRAFFIC_FLOW_SIREN)
+            return result
+        }
+        if a.signal && !a.emergency {
+            if a.colour == TRAFFIC_FLOW_RED && (!a.running || hard < 5.0) {
+                traffic_flow_stop(mut result, a.line, a.v, TRAFFIC_FLOW_LIGHT)
+                return result
+            }
+            if a.colour == TRAFFIC_FLOW_YELLOW && (!a.running || a.v < 3.0) {
+                if hard < (-a.rude).fma(0.8, 3.8) || (hard < 6.0 && a.line > a.v * 2.7) {
+                    traffic_flow_stop(mut result, a.line, a.v, TRAFFIC_FLOW_LIGHT)
+                    return result
+                }
+                result.running = true
+            }
+            if a.colour == TRAFFIC_FLOW_GREEN { result.running = false }
+        }
+        if a.room < 34.0 {
+            let needed = a.body + 1.2
+            for i in 0u64..queue.len() { needed += queue[i] + 1.8 }
+            if a.room + traffic_flow_min(a.leaving * 1.55, a.body) < needed && hard < 6.0 && !a.emergency {
+                traffic_flow_stop(mut result, a.line, a.v, TRAFFIC_FLOW_BLOCKED)
+                return result
+            }
+        }
+    }
+    let cross = false
+    for k in 0u64..zones.len() {
+        let c = zones[k]
+        let zone = a.base + c.start - a.nose
+        if zone < -0.4 { continue }
+        let past = zone + (c.finish - c.start) + a.body
+        let wait = false
+        let defer_to_peer = false
+        if c.priority > a.priority - 0.5 { cross = true }
+        let first = c.first.to_u64()
+        let incoming = c.incoming.to_u64()
+        let last = c.last.to_u64()
+        assert first <= incoming && incoming <= last && last <= peers.len()
+        for i in first..incoming {
+            let x = peers[i]
+            if x.position - x.rear > c.other_finish || x.same || (x.speed < 0.1 && x.waiting > 1.5 && x.faces_me) { continue }
+            let inside = x.position + x.nose > c.other_start - 0.3
+            if !inside && c.different && x.speed < 0.1 && x.waiting > 1.5 && x.foe >= 2000 && a.signal && a.colour == TRAFFIC_FLOW_GREEN { continue }
+            if c.merge && inside {
+                let gap = a.base + c.start + (x.position-c.other_start)*(c.finish-c.start)/(c.other_finish-c.other_start) - x.rear - a.nose
+                if gap > -0.5 {
+                    result.best = traffic_flow_min(result.best, traffic_flow_follow(gap, x.speed, a.v, a.accel, a.head, a.rest))
+                    result.hold = traffic_flow_min(result.hold, gap)
+                    continue
+                }
+            }
+            if x.speed > 2.0 && !c.merge && (x.foe < 0 || x.gap > 6.0) &&
+               traffic_flow_eta(c.other_finish + x.rear - x.position, x.speed, 0.5) + 0.7 < traffic_flow_eta(traffic_flow_max(0.0, zone), a.v, 3.0) { continue }
+            if inside || a.before || (x.ticket < a.ticket && !(a.waiting > 3.0 && x.speed < 0.1 && x.waiting > 3.0)) { wait = true }
+        }
+        if a.before && !wait && a.waiting < 2.5 && hard < 2.4 && incoming < last {
+            let x = peers[incoming]
+            wait = x.waiting > 5.0 && x.speed < 0.5 && x.crossing && c.approach - x.position < 5.0
+        }
+        if !wait && !c.red {
+            let mine = traffic_flow_min(a.waiting, 7.0).fma(0.5, a.priority)
+            let me = traffic_flow_max(traffic_flow_eta(past, a.v, 2.0), past / a.limit)
+            for i in incoming..last {
+                let x = peers[i]
+                let d = c.approach - x.position - x.nose + c.other_start
+                if d > 60.0 || (x.speed < 0.5 && x.waiting > 1.5) { break }
+                if !x.crossing { continue }
+                let his = traffic_flow_min(x.waiting, 7.0).fma(0.5, c.priority)
+                let brake = x.speed * x.speed / (2.0 * traffic_flow_max(0.5, d - c.other_start - 1.0))
+                if brake < 3.0 && (his < mine-0.2 || (his < mine+0.2 && d > a.base - a.nose + c.start)) { continue }
+                if traffic_flow_eta(d, x.speed, 1.5) < me + traffic_flow_max(-1.0, (-a.waiting).fma(0.12, 0.9)) {
+                    defer_to_peer = true
+                    break
+                }
+            }
+        }
+        if !wait && !defer_to_peer { continue }
+        let reason = if wait { TRAFFIC_FLOW_CROSSING } else { TRAFFIC_FLOW_YIELD }
+        if a.before && hard < 6.0 && (wait || !a.signal || a.turn != -1) {
+            traffic_flow_stop(mut result, a.line, a.v, reason)
+            return result
+        }
+        result.why = reason
+        let d = traffic_flow_max(0.0, zone - 0.5)
+        result.best = traffic_flow_min(result.best, traffic_flow_halt(d, a.v))
+        result.hold = traffic_flow_min(result.hold, d)
+    }
+    if !a.signal && !a.link && cross && a.before && a.v > 3.4 && a.line < a.v.fma(a.v, -(3.4f32 * 3.4)) / 4.4 {
+        result.best = traffic_flow_min(result.best, -2.2)
+    }
+    result
+}
+
+test "traffic emergency stop, creeping and clear road" {
+    provide { Math } {
+        assert traffic_flow_follow(0.049, 0.0, 6.0, 2.0, 1.0, 2.0) == -8.0
+        assert traffic_flow_halt(0.119, 0.05) == 0.0
+        assert traffic_flow_halt(0.119, 0.051) == -5.0
+        assert traffic_flow_halt(80.0, 4.0) == 99.0
+    }
+}
+
+@export("grid_flow_change")
+pub fn traffic_flow_change(foe: bool, lane_gap: f32, object_gap: f32, lead: f32, ahead: f32, other: f32,
+                   v: f32, accel: f32, head: f32, rest: f32, gain: f32) -> bool needs { Math } {
+    let current = if foe {
+        traffic_flow_min(traffic_flow_follow(traffic_flow_max(0.1, traffic_flow_min(lane_gap, object_gap)), lead, v, accel, head, rest), accel)
+    } else { accel }
+    let next = if ahead < 1000000000.0 {
+        traffic_flow_min(accel, traffic_flow_follow(ahead, other, v, accel, head, rest))
+    } else { accel }
+    let longer = v < 1.0 && ahead > lane_gap + 9.0
+    !(next - current < gain && !longer) && !(next < -1.5)
+}
+
+@derive(Copy) @repr(C) pub struct FlowRoad {
+    speed: f32
+    limit: f32
+    length: f32
+    straight: bool
+}
+@derive(Copy) @repr(C) pub struct FlowMerge {
+    distance: f32
+    speed: f32
+    asking: bool
+}
+@derive(Copy) @repr(C) pub struct FlowDrive {
+    v: f32
+    accel: f32
+    head: f32
+    rest: f32
+    speed: f32
+    pace: f32
+    hands: f32
+    rude: f32
+    position: f32
+    remaining: f32
+    gap: f32
+    lead: f32
+    obstacle: f32
+    other_speed: f32
+    since_back: f32
+    swing: f32
+    next_light: f32
+    junction: f32
+    hold: f32
+    stop_at: f32
+    offset: f32
+    quiet: f32
+    foe: i32
+    who: i32
+    panic: bool
+    yielding: bool
+    clear: bool
+    limp: bool
+    wet: bool
+    two: bool
+    lead_halted: bool
+    lead_quiet: bool
+    other_quiet: bool
+    stopping: bool
+}
+@derive(Copy) @repr(C) pub struct FlowTarget {
+    want: f32
+    quiet: f32
+    foe: i32
+}
+
+priv const TRAFFIC_FLOW_INF: f32 = 1000000000.0
+
+priv fn traffic_flow_speed(a: FlowDrive, distances: [f32], limits: [f32], roads: [FlowRoad]) -> f32 needs { Math } {
+    let top = a.speed * a.pace
+    let bend = 1.9f32 + a.rude
+    if a.panic { top = traffic_flow_max(top * 1.5, 14.0) }
+    if a.yielding && !a.clear { top *= 0.30 }
+    if a.limp { top = traffic_flow_min(top, 5.0) }
+    if a.wet { top *= 0.88 }
+    assert distances.len() == limits.len()
+    for i in 0u64..distances.len() {
+        let d = distances[i] - a.position
+        if d > -2.5 && d < 40.0 {
+            let square = limits[i] * limits[i] * a.hands
+            top = traffic_flow_min(top, Math.sqrt(square.fma(a.hands, 2.0 * bend * traffic_flow_max(0.0, d))))
+        }
+    }
+    let at = a.remaining
+    for i in 0u64..roads.len() {
+        if at >= 46.0 { break }
+        let road = roads[i]
+        if !road.straight {
+            let square = road.limit * road.limit * a.hands
+            top = traffic_flow_min(top, Math.sqrt(square.fma(a.hands, 2.0 * bend * traffic_flow_max(0.0, at))))
+        } else if road.speed < a.speed {
+            let square = (road.speed * a.pace) * (road.speed * a.pace)
+            top = traffic_flow_min(top, Math.sqrt((2.0f32 * bend).fma(traffic_flow_max(0.0, at), square)))
+        }
+        at += road.length
+    }
+    if a.v <= top {
+        a.accel * (1.0 - Math.pow(a.v / traffic_flow_max(0.5, top), 4.0))
+    } else { -traffic_flow_min(3.0, (a.v - top) * 1.4) }
+}
+
+// One command for the entire forward observation. Geometry probes stay with the
+// spatial index. Blood arbitrates all braking requests and stop/queue state.
+@export("grid_flow_drive")
+pub fn traffic_flow_drive(a: FlowDrive, distances: [f32], limits: [f32], roads: [FlowRoad],
+                  merges: [FlowMerge]) -> FlowTarget needs { Math } {
+    let want = traffic_flow_speed(a, distances, limits, roads)
+    let head = if a.panic { 0.5f32 } else { a.head }
+    let gap = a.gap
+    let lead = a.lead
+    let foe = a.foe
+    let quiet_lead = a.lead_quiet
+    if gap < TRAFFIC_FLOW_INF {
+        let extra = if lead < 0.1 && a.lead_halted && !a.two { 5.6f32 - a.rest } else { 0.0f32 }
+        want = traffic_flow_min(want, traffic_flow_follow(gap, lead, a.v, a.accel, head, a.rest + extra))
+    }
+    for i in 0u64..merges.len() {
+        let m = merges[i]
+        if m.asking {
+            if a.v < 6.0 && m.distance > -0.6 && m.distance < 16.0 {
+                want = traffic_flow_min(want, traffic_flow_follow(m.distance + 1.2, 0.0, a.v, a.accel, 0.8, 1.4))
+            }
+        } else if m.distance < 0.8 {
+            want = traffic_flow_min(want, if a.v > 0.6 * m.speed { -2.5 } else { 0.0 })
+        } else {
+            want = traffic_flow_min(want, traffic_flow_follow(m.distance, m.speed, a.v, a.accel, head, a.rest))
+        }
+    }
+    if a.obstacle < TRAFFIC_FLOW_INF {
+        let person = a.who >= 2000
+        let space = if a.who < 1000 { a.rest * 0.6 }
+                    else if traffic_flow_abs(a.other_speed) < 0.3 && !a.two {
+                        if a.since_back < 15.0 { a.swing } else { 5.2 }
+                    } else if person { 1.5f32 } else { 1.0f32 }
+        let time = if person { 0.5f32 } else { head * 0.8 }
+        want = traffic_flow_min(want, traffic_flow_follow(a.obstacle, traffic_flow_max(0.0, a.other_speed), a.v, a.accel, time, space))
+        if a.obstacle < gap - 0.5 {
+            gap = a.obstacle
+            lead = a.other_speed
+            foe = a.who
+            quiet_lead = a.other_quiet
+        }
+    }
+    if !a.panic && a.next_light < (a.v*a.v).fma(0.25, a.v*1.5) + 9.0 {
+        want = traffic_flow_min(want, traffic_flow_halt(a.next_light, a.v))
+    }
+    let light = a.junction < 90.0 && a.hold >= TRAFFIC_FLOW_INF
+    if a.junction < 90.0 { want = traffic_flow_min(want, a.junction) }
+    if a.stopping && a.stop_at > -2.0 { want = traffic_flow_min(want, traffic_flow_halt(traffic_flow_max(a.stop_at, 0.0), a.v)) }
+    if a.yielding && a.v < 2.2 && gap > 7.0 { want = traffic_flow_max(want, 0.3) }
+    if a.v < 0.02 && want < 0.25 { want = traffic_flow_min(want, 0.0) }
+    if a.v < 0.05 && gap < a.rest + 0.8 && lead < 0.4 && traffic_flow_abs(a.offset) < 0.3 { want = traffic_flow_min(want, 0.0) }
+    let queue = foe >= 0 && foe < 1000 && gap < 12.0 && quiet_lead
+    let quiet = if light || queue || (a.stopping && a.stop_at < 1.0) { 0.6f32 } else { a.quiet }
+    FlowTarget { want: want, quiet: quiet, foe: if gap < 14.0 { foe } else { -1 } }
+}
+
+@derive(Copy) @repr(C) pub struct FlowMotion {
+    age: f32
+    quiet: f32
+    panic: f32
+    way: f32
+    clear: f32
+    give: f32
+    honk: f32
+    signal_time: f32
+    mind: f32
+    waiting: f32
+    slow: f32
+    reverse_left: f32
+    v: f32
+    accel: f32
+    position: f32
+    odometer: f32
+}
+
+// Signed acceleration and timer integration share the actual driver cadence.
+// The return value is the reverse travel to project onto the previous lane.
+@export("grid_flow_motion")
+pub fn traffic_flow_motion(mut a: FlowMotion, dt: f32, want: f32, offset: f32, curvature: f32) -> f32 {
+    flow_motion(mut a, dt, want, offset, curvature)
+}
+
+priv fn flow_motion(mut a: FlowMotion, dt: f32, want: f32, offset: f32, curvature: f32) -> f32 {
+    a.age += dt
+    a.quiet -= dt
+    a.panic = traffic_flow_max(0.0, a.panic-dt)
+    a.way = traffic_flow_max(0.0, a.way-dt)
+    a.clear = traffic_flow_max(0.0, a.clear-dt)
+    a.give = traffic_flow_max(0.0, a.give-dt)
+    a.honk -= dt
+    a.signal_time = traffic_flow_max(0.0, a.signal_time-dt)
+    a.mind -= dt
+    if a.v < 0.4 && a.quiet <= 0.0 {
+        a.waiting += dt
+    } else if a.v > 1.5 {
+        a.waiting = traffic_flow_max(0.0, dt.fma(-6.0, a.waiting))
+    }
+    let decay = if a.v > 5.0 { -9.0f32 } else { -2.0f32 }
+    a.slow = if a.v < 1.5 { a.slow+dt } else { traffic_flow_max(0.0, dt.fma(decay, a.slow)) }
+    if a.reverse_left > 0.0 {
+        let travel = traffic_flow_min(a.reverse_left, 1.3 * dt)
+        a.reverse_left -= travel
+        a.v = 0.0
+        a.accel = 0.0
+        return travel
+    }
+    let brake = if want < -4.0 { -90.0f32 } else { -26.0f32 }
+    let thrust = if a.v < 0.1 { 9.0f32 } else { 14.0f32 }
+    a.accel += clamp(want - a.accel, brake * dt, thrust * dt)
+    a.v = traffic_flow_max(0.0, a.accel.fma(dt, a.v))
+    if a.v < 0.1 && want <= 0.0 {
+        a.v = 0.0
+        a.accel = traffic_flow_max(a.accel, 0.0)
+    }
+    a.position += a.v * dt / clamp((-offset).fma(curvature, 1.0), 0.45, 9.0)
+    a.odometer = a.v.fma(dt, a.odometer)
+    0.0
+}
+
+test "traffic reverses only by the remaining distance and never accelerates backwards" {
+    let a = FlowMotion { age: 0.0, quiet: 0.0, panic: 0.0, way: 0.0, clear: 0.0, give: 0.0,
+        honk: 0.0, signal_time: 0.0, mind: 0.0, waiting: 0.0, slow: 0.0, reverse_left: 0.03,
+        v: 0.2, accel: 1.0, position: 4.0, odometer: 1.0 }
+    let travel = traffic_flow_motion(mut a, 0.1, 1.0, 0.0, 0.0)
+    assert travel == 0.03 && a.reverse_left == 0.0 && a.v == 0.0 && a.accel == 0.0
+    let again = traffic_flow_motion(mut a, 0.1, -8.0, 0.0, 0.0)
+    assert again == 0.0 && a.v == 0.0 && a.position == 4.0 && a.quiet < 0.0
+}
+
+// Lateral guidance and lamps use the new lane after advancing the route.
+// The host projects the resulting offset onto the curved centreline.
+@derive(Copy) @repr(C) pub struct FlowGuidance {
+    position: f32
+    velocity: f32
+    target: f32
+    stop_time: f32
+    signal_time: f32
+    signal: i32
+    lights: i32
+    braking: bool
+    departed: bool
+}
+@derive(Copy) @repr(C) pub struct FlowLane {
+    dt: f32
+    speed: f32
+    accel: f32
+    wheelbase: f32
+    slope: f32
+    stop_distance: f32
+    stop_offset: f32
+    turn: i32
+    kind: i32
+    halt: i32
+    at_stop: bool
+    junction: bool
+    curved: bool
+    blocked: bool
+    indicate: bool
+    damaged: bool
+    dark: bool
+    vacant: bool
+    honk: bool
+}
+
+priv const TRAFFIC_FLOW_HEAD: i32 = 1
+priv const TRAFFIC_FLOW_BRAKE: i32 = 2
+priv const TRAFFIC_FLOW_LEFT: i32 = 4
+priv const TRAFFIC_FLOW_RIGHT: i32 = 8
+priv const TRAFFIC_FLOW_HORN: i32 = 64
+priv const TRAFFIC_FLOW_TAXI: i32 = 256
+
+@export("grid_flow_guidance")
+pub fn traffic_flow_guidance(mut a: FlowGuidance, lane: FlowLane) {
+    flow_guidance(mut a, lane)
+}
+
+priv fn flow_guidance(mut a: FlowGuidance, lane: FlowLane) {
+    let v = lane.speed
+    let dt = lane.dt
+    let car = lane.kind == 0
+    let bicycle = lane.kind == 2
+    let hazard = TRAFFIC_FLOW_LEFT | TRAFFIC_FLOW_RIGHT
+    a.departed = false
+    if lane.at_stop {
+        if lane.stop_distance < 14.0 { a.target = lane.stop_offset }
+        if v < 0.05 && lane.stop_distance < 1.2 {
+            a.stop_time -= dt
+            if a.stop_time <= 0.0 {
+                a.departed = true
+                a.target = 0.0
+                a.signal = TRAFFIC_FLOW_LEFT
+                a.signal_time = 2.5
+            }
+        }
+    }
+    let to = a.target
+    if lane.junction && lane.curved && !car { to = clamp(to, -0.8, 0.8) }
+    if lane.junction && lane.turn != 0 && lane.turn != 2 && lane.wheelbase > 4.0 {
+        to = -lane.turn.to_f32() * traffic_flow_min(1.6, (lane.wheelbase-3.0)*0.5)
+    }
+    let side = traffic_flow_min(2.2, lane.slope * v)
+    let rate = if car { 2.0f32 } else { 3.0f32 }
+    let speed = if lane.blocked { 0.0f32 } else { clamp((to-a.position)*rate, -side, side) }
+    a.velocity = clamp((speed-a.velocity).fma(traffic_flow_min(1.0, 5.5*dt), a.velocity), -side, side)
+    a.position = a.velocity.fma(dt, a.position)
+    let lamps = if a.signal_time > 0.0 { a.signal } else { 0i32 }
+    if lane.indicate && lane.turn != 0 {
+        lamps = lamps | (if lane.turn == 1 { TRAFFIC_FLOW_RIGHT } else { TRAFFIC_FLOW_LEFT })
+    }
+    if lane.halt == 1 && !a.departed {
+        lamps = TRAFFIC_FLOW_RIGHT
+    } else if lane.at_stop && !a.departed && lane.stop_distance < 16.0 {
+        lamps = hazard
+    }
+    if lane.damaged { lamps = hazard }
+    a.braking = if a.braking { lane.accel < -0.25 || v < 0.25 } else { lane.accel < -0.9 || v < 0.02 }
+    if bicycle {
+        lamps = 0
+    } else {
+        if a.braking { lamps = lamps | TRAFFIC_FLOW_BRAKE }
+        if lane.dark || lane.kind == 1 { lamps = lamps | TRAFFIC_FLOW_HEAD }
+    }
+    if lane.vacant { lamps = lamps | TRAFFIC_FLOW_TAXI }
+    if lane.honk { lamps = lamps | TRAFFIC_FLOW_HORN }
+    a.lights = lamps
+}
+
+test "traffic bus departs at timeout, requests left and retains braking at rest" {
+    let lane = FlowLane { dt: 0.1, speed: 0.0, accel: 0.0, wheelbase: 5.0, slope: 0.85,
+        stop_distance: 1.0, stop_offset: 1.5, turn: 0, kind: 0, halt: 1, at_stop: true,
+        junction: false, curved: false, blocked: false, indicate: true, damaged: false,
+        dark: false, vacant: false, honk: false }
+    let a = FlowGuidance { position: 0.8, velocity: 0.0, target: 1.0, stop_time: 0.1,
+        signal_time: 0.0, signal: 0, lights: 0, braking: false, departed: false }
+    traffic_flow_guidance(mut a, lane)
+    assert a.departed && a.target == 0.0 && a.signal_time == 2.5 && a.position == 0.8
+    assert a.braking && a.lights == (TRAFFIC_FLOW_LEFT | TRAFFIC_FLOW_BRAKE)
+}

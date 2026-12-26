@@ -1,0 +1,463 @@
+namespace mesh
+
+// Generated from war_props.h::dsDrums
+
+priv fn f_dsDrums_tint0(fused: bool, z_hex: i32, z_f: f32) -> i32 needs { Geometry, Extra } {
+    let z_cr: i32 = (smaller(255.0, larger(0.0, ((((z_hex >> 16i32) & 255i32)).to_f32() * z_f)))).to_i32()
+    let z_cg: i32 = (smaller(255.0, larger(0.0, ((((z_hex >> 8i32) & 255i32)).to_f32() * z_f)))).to_i32()
+    let z_cb: i32 = (smaller(255.0, larger(0.0, (((z_hex & 255i32)).to_f32() * z_f)))).to_i32()
+    return (((z_cr << 16i32) | (z_cg << 8i32)) | z_cb)
+}
+
+priv fn f_dsDrums_discY1(fused: bool, mut m: Builder, mut out: [Command], z_y: f32, z_rad: f32, z_seg: i32, z_up: bool) needs { Geometry, Extra } {
+    let z_c: V3 = v(0.0, z_y, 0.0)
+    let z_i: i32 = 0i32
+    while (z_i < z_seg) {
+        let z_a0: f32 = ((z_i.to_f32() * 6.28318530717959f32) / z_seg.to_f32())
+        let z_a1: f32 = ((((z_i + 1i32)).to_f32() * 6.28318530717959f32) / z_seg.to_f32())
+        let z_a2: f32 = ((((z_i + 2i32)).to_f32() * 6.28318530717959f32) / z_seg.to_f32())
+        let z_p0: V3 = v((z_rad * Geometry.cos(z_a0)), z_y, (z_rad * Geometry.sin(z_a0)))
+        let z_p1: V3 = v((z_rad * Geometry.cos(z_a1)), z_y, (z_rad * Geometry.sin(z_a1)))
+        let z_p2: V3 = v((z_rad * Geometry.cos(z_a2)), z_y, (z_rad * Geometry.sin(z_a2)))
+        if z_up {
+            mb_quad(mut m, mut out, z_c, z_p2, z_p1, z_p0)
+        } else {
+            mb_quad(mut m, mut out, z_c, z_p0, z_p1, z_p2)
+        }
+        z_i = (z_i + 2i32)
+    }
+}
+
+priv fn f_dsDrums_ringIn2(fused: bool, mut m: Builder, mut out: [Command], z_r0: f32, z_y0: f32, z_r1: f32, z_y1: f32, z_seg: i32) needs { Geometry, Extra } {
+    for z_i in 0i32..z_seg {
+        let z_a0: f32 = ((z_i.to_f32() * 6.28318530717959f32) / z_seg.to_f32())
+        let z_a1: f32 = ((((z_i + 1i32)).to_f32() * 6.28318530717959f32) / z_seg.to_f32())
+        let z_p00: V3 = v((z_r0 * Geometry.cos(z_a0)), z_y0, (z_r0 * Geometry.sin(z_a0)))
+        let z_p10: V3 = v((z_r0 * Geometry.cos(z_a1)), z_y0, (z_r0 * Geometry.sin(z_a1)))
+        let z_p11: V3 = v((z_r1 * Geometry.cos(z_a1)), z_y1, (z_r1 * Geometry.sin(z_a1)))
+        let z_p01: V3 = v((z_r1 * Geometry.cos(z_a0)), z_y1, (z_r1 * Geometry.sin(z_a0)))
+        mb_quad(mut m, mut out, z_p00, z_p10, z_p11, z_p01)
+    }
+}
+
+priv fn f_dsDrums_hump3(fused: bool, z_y: f32, z_Rh: f32, z_Rb: f32, z_c: f32) -> f32 needs { Geometry, Extra } {
+    let z_d: f32 = (absolute((z_y - z_c)) / 0.036)
+    if (z_d >= 1.0) {
+        return 0.0
+    }
+    let z_t: f32 = mad((-(z_d)), z_d, 1.0, fused)
+    return (((z_Rh - z_Rb) * z_t) * z_t)
+}
+
+priv fn f_dsDrums_hoopR4(fused: bool, z_Rh: f32, z_Rb: f32, z_y: f32) -> f32 needs { Geometry, Extra } {
+    return (z_Rb + larger(f_dsDrums_hump3(fused, z_y, z_Rh, z_Rb, 0.296), f_dsDrums_hump3(fused, z_y, z_Rh, z_Rb, 0.584)))
+}
+
+priv fn f_dsDrums_drawHoop5(fused: bool, mut m: Builder, mut out: [Command], z_Rb: f32, z_Rh: f32, z_cy: f32, z_seg: i32, z_baseCol: i32, z_wearCol: i32) needs { Geometry, Extra } {
+    m.st = finish(z_baseCol.to_u32(), 7i32, 0.72, 0.0, 0.28)
+    mb_cyl(mut m, mut out, v(0.0, (z_cy - 0.034), 0.0), v(0.0, (z_cy - 0.012), 0.0), z_Rb, z_Rh, z_seg, false)
+    mb_cyl(mut m, mut out, v(0.0, (z_cy + 0.012), 0.0), v(0.0, (z_cy + 0.034), 0.0), z_Rh, z_Rb, z_seg, false)
+    m.st = finish(z_wearCol.to_u32(), 7i32, 0.86, 0.0, 0.24)
+    mb_cyl(mut m, mut out, v(0.0, (z_cy - 0.012), 0.0), v(0.0, (z_cy + 0.012), 0.0), z_Rh, z_Rh, z_seg, false)
+}
+
+priv fn f_dsDrums_drawBung6(fused: bool, mut m: Builder, mut out: [Command], z_x: f32, z_z: f32, z_yTop: f32, z_rad: f32, z_brass: bool, z_oily: bool) needs { Geometry, Extra } {
+    if z_oily {
+        m.st = finish(0x18130Fu32, 7i32, 0.48, 0.0, 0.18)
+        let z_Xb: Transform = m.xf
+        m.xf = compose(z_Xb, trans(v(z_x, 0.0, z_z)), fused)
+        f_dsDrums_discY1(fused, mut m, mut out, (z_yTop + 0.0014), (z_rad * 1.48), 8i32, true)
+        m.xf = z_Xb
+    }
+    m.st = finish(0x494540u32, 7i32, 0.74, 0.0, 0.45)
+    mb_cyl(mut m, mut out, v(z_x, z_yTop, z_z), v(z_x, (z_yTop + 0.011), z_z), (z_rad * 1.16), (z_rad * 1.06), 8i32, false)
+    let z_Xb_2: Transform = m.xf
+    m.xf = compose(z_Xb_2, trans(v(z_x, 0.0, z_z)), fused)
+    f_dsDrums_discY1(fused, mut m, mut out, (z_yTop + 0.011), (z_rad * 1.06), 8i32, true)
+    m.st = finish(((if z_brass { 9072952i32 } else { 7566706i32 })).to_u32(), 7i32, (if z_brass { 0.54 } else { 0.58 }), 0.0, (if z_brass { 0.7 } else { 0.62 }))
+    mb_cyl(mut m, mut out, v(0.0, (z_yTop + 0.011), 0.0), v(0.0, (z_yTop + 0.022), 0.0), (z_rad * 0.72), (z_rad * 0.66), 6i32, false)
+    f_dsDrums_discY1(fused, mut m, mut out, (z_yTop + 0.022), (z_rad * 0.66), 6i32, true)
+    m.st = finish(0x3B3835u32, 7i32, 0.72, 0.0, 0.5)
+    mb_box(mut m, mut out, v(0.0, (z_yTop + 0.024), 0.0), v((z_rad * 0.46), 0.003, (z_rad * 0.14)), 0i32)
+    m.xf = z_Xb_2
+}
+
+priv fn f_dsDrums_drawChime7(fused: bool, mut m: Builder, mut out: [Command], z_H: f32, z_Rh: f32, z_Rb: f32, z_isTop: bool, z_seg: i32, z_col: i32, z_rough: f32, z_metal: f32, z_inner: bool) needs { Geometry, Extra } {
+    m.st = finish(z_col.to_u32(), 7i32, z_rough, 0.0, z_metal)
+    if z_isTop {
+        mb_cyl(mut m, mut out, v(0.0, (z_H - 0.024), 0.0), v(0.0, (z_H - 0.005), 0.0), z_Rh, z_Rh, z_seg, false)
+        mb_cyl(mut m, mut out, v(0.0, (z_H - 0.005), 0.0), v(0.0, z_H, 0.0), z_Rh, (z_Rb - 0.003), z_seg, false)
+        if z_inner {
+            f_dsDrums_ringIn2(fused, mut m, mut out, (z_Rb - 0.003), (z_H - 0.022), (z_Rb - 0.003), z_H, z_seg)
+        }
+    } else {
+        mb_cyl(mut m, mut out, v(0.0, 0.005, 0.0), v(0.0, 0.024, 0.0), z_Rh, z_Rh, z_seg, false)
+        mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.005, 0.0), (z_Rb - 0.003), z_Rh, z_seg, false)
+        if z_inner {
+            f_dsDrums_ringIn2(fused, mut m, mut out, (z_Rb - 0.003), 0.0, (z_Rb - 0.003), 0.022, z_seg)
+        }
+    }
+}
+
+priv fn f_dsDrums_peelPatch8(fused: bool, mut m: Builder, mut out: [Command], z_Rb: f32, z_H: f32, z_y0: f32, z_a0: f32, z_rY: f32, z_rA: f32, z_ph: f32, z_rust: bool, z_radOff: f32) needs { Geometry, Extra } {
+    m.st = finish(((if z_rust { 6698783i32 } else { 6183765i32 })).to_u32(), 7i32, (if z_rust { 0.92 } else { 0.78 }), 0.0, (if z_rust { 0.1 } else { 0.36 }))
+    let z_rc: f32 = (z_Rb + z_radOff)
+    let z_c: V3 = v((z_rc * Geometry.cos(z_a0)), z_y0, (z_rc * Geometry.sin(z_a0)))
+    let z_pts: [V3; 8] = [zero(); 8]
+    for z_i in 0i32..8i32 {
+        let z_t: f32 = ((z_i.to_f32() * 6.28318530717959f32) / 8.0)
+        let z_lr: f32 = mad(0.12, Geometry.cos(mad(z_t, 2.0, (-((z_ph * 1.4))), fused)), mad(0.24, Geometry.sin(mad(z_t, 3.0, z_ph, fused)), 0.78, fused), fused)
+        let z_a: f32 = mad((-((z_rA * z_lr))), Geometry.cos(z_t), z_a0, fused)
+        let z_y: f32 = smaller((z_H - 0.03), larger(0.03, mad((z_rY * z_lr), Geometry.sin(z_t), z_y0, fused)))
+        z_pts[z_i.to_u64()] = v((z_rc * Geometry.cos(z_a)), z_y, (z_rc * Geometry.sin(z_a)))
+    }
+    for _j_1 in 0i32..4i32 {
+        let z_i_2: i32 = (0i32 + (_j_1 * 2i32))
+        mb_quad(mut m, mut out, z_c, z_pts[z_i_2.to_u64()], z_pts[(((z_i_2 + 1i32) & 7i32)).to_u64()], z_pts[(((z_i_2 + 2i32) & 7i32)).to_u64()])
+    }
+}
+
+priv fn f_dsDrums_hAt9(fused: bool, z_baseH: f32, z_ph: f32, z_a: f32) -> f32 needs { Geometry, Extra } {
+    let z_h: f32 = mad(0.015, Geometry.cos(mad(z_a, 8.0, (-((z_ph * 0.8))), fused)), mad(0.026, Geometry.sin(mad(z_a, 5.0, (z_ph * 1.7), fused)), mad(0.042, Geometry.sin(mad(z_a, 2.0, z_ph, fused)), z_baseH, fused), fused), fused)
+    return smaller(0.252, larger(0.048, z_h))
+}
+
+priv fn f_dsDrums_drawRustWave10(fused: bool, mut m: Builder, mut out: [Command], z_Rb: f32, z_seg: i32, z_baseH: f32, z_ph: f32) needs { Geometry, Extra } {
+    for z_i in 0i32..z_seg {
+        let z_a0: f32 = ((z_i.to_f32() * 6.28318530717959f32) / z_seg.to_f32())
+        let z_a1: f32 = ((((z_i + 1i32)).to_f32() * 6.28318530717959f32) / z_seg.to_f32())
+        let z_h0: f32 = f_dsDrums_hAt9(fused, z_baseH, z_ph, z_a0)
+        let z_h1: f32 = f_dsDrums_hAt9(fused, z_baseH, z_ph, z_a1)
+        let z_c0: f32 = Geometry.cos(z_a0)
+        let z_s0: f32 = Geometry.sin(z_a0)
+        let z_c1: f32 = Geometry.cos(z_a1)
+        let z_s1: f32 = Geometry.sin(z_a1)
+        m.st = finish(0x463026u32, 7i32, 0.91, 0.0, 0.12)
+        let z_rt: f32 = (z_Rb + 0.001)
+        mb_quad(mut m, mut out, v((z_rt * z_c0), z_h0, (z_rt * z_s0)), v((z_rt * z_c0), (z_h0 + 0.018), (z_rt * z_s0)), v((z_rt * z_c1), (z_h1 + 0.018), (z_rt * z_s1)), v((z_rt * z_c1), z_h1, (z_rt * z_s1)))
+        m.st = finish(0x6E3B21u32, 7i32, 0.94, 0.0, 0.08)
+        let z_rm: f32 = (z_Rb + 0.0017)
+        mb_quad(mut m, mut out, v((z_rm * z_c0), 0.02, (z_rm * z_s0)), v((z_rm * z_c0), z_h0, (z_rm * z_s0)), v((z_rm * z_c1), z_h1, (z_rm * z_s1)), v((z_rm * z_c1), 0.02, (z_rm * z_s1)))
+        m.st = finish(0x4E2818u32, 7i32, 0.96, 0.0, 0.08)
+        let z_rb: f32 = (z_Rb + 0.0024)
+        let z_l0: f32 = mad(z_h0, 0.48, 0.02, fused)
+        let z_l1: f32 = mad(z_h1, 0.48, 0.02, fused)
+        mb_quad(mut m, mut out, v((z_rb * z_c0), 0.02, (z_rb * z_s0)), v((z_rb * z_c0), z_l0, (z_rb * z_s0)), v((z_rb * z_c1), z_l1, (z_rb * z_s1)), v((z_rb * z_c1), 0.02, (z_rb * z_s1)))
+    }
+}
+
+priv fn f_dsDrums_drawIntactDrum11(fused: bool, mut z_r: gridlock.Rng, mut m: Builder, mut out: [Command], z_Rb: f32, z_H: f32, z_Rh: f32, z_paintHex: i32, z_bandHex: i32, z_lying: bool, z_roll: f32, z_oilyLeak: bool) needs { Geometry, Extra } {
+    let z_seg: i32 = 20i32
+    let z_ph: f32 = draw(mut z_r, 0.0, 6.28318530717959f32, fused)
+    m.st = finish(z_paintHex.to_u32(), 7i32, 0.68, 0.0, 0.26)
+    if (z_bandHex >= 0i32) {
+        mb_cyl(mut m, mut out, v(0.0, 0.02, 0.0), v(0.0, 0.34, 0.0), z_Rb, z_Rb, (20i32), false)
+        mb_cyl(mut m, mut out, v(0.0, 0.54, 0.0), v(0.0, (z_H - 0.022), 0.0), z_Rb, z_Rb, (20i32), false)
+        m.st = finish(z_bandHex.to_u32(), 7i32, 0.72, 0.0, 0.16)
+        mb_cyl(mut m, mut out, v(0.0, 0.34, 0.0), v(0.0, 0.54, 0.0), (z_Rb + 0.0005), (z_Rb + 0.0005), (20i32), false)
+    } else {
+        mb_cyl(mut m, mut out, v(0.0, 0.02, 0.0), v(0.0, (z_H - 0.022), 0.0), z_Rb, z_Rb, (20i32), false)
+    }
+    let z_wear: i32 = f_dsDrums_tint0(fused, z_paintHex, 0.64)
+    f_dsDrums_drawHoop5(fused, mut m, mut out, z_Rb, z_Rh, 0.296, (20i32), z_paintHex, (if gridlock.rng_chance(mut z_r, 0.6) { 5650728i32 } else { z_wear }))
+    f_dsDrums_drawHoop5(fused, mut m, mut out, z_Rb, z_Rh, 0.584, (20i32), z_paintHex, z_wear)
+    f_dsDrums_drawChime7(fused, mut m, mut out, z_H, z_Rh, z_Rb, true, (20i32), 4864044i32, 0.85, 0.26, true)
+    f_dsDrums_drawChime7(fused, mut m, mut out, z_H, z_Rh, z_Rb, false, (20i32), 5057050i32, 0.94, 0.1, z_lying)
+    m.st = finish((f_dsDrums_tint0(fused, z_paintHex, 0.88)).to_u32(), 7i32, 0.72, 0.0, 0.24)
+    f_dsDrums_discY1(fused, mut m, mut out, (z_H - 0.022), (z_Rb - 0.002), (20i32), true)
+    m.st = finish(((if z_lying { f_dsDrums_tint0(fused, z_paintHex, 0.82) } else { 4597785i32 })).to_u32(), 7i32, (if z_lying { 0.78 } else { 0.95 }), 0.0, 0.12)
+    f_dsDrums_discY1(fused, mut m, mut out, 0.022, (z_Rb - 0.002), (20i32), false)
+    f_dsDrums_drawBung6(fused, mut m, mut out, 0.175, 0.0, (z_H - 0.022), 0.027, false, z_oilyLeak)
+    f_dsDrums_drawBung6(fused, mut m, mut out, -0.192, 0.0, (z_H - 0.022), 0.015, gridlock.rng_chance(mut z_r, 0.5), false)
+    if z_lying {
+        m.st = finish(0x5E3520u32, 7i32, 0.93, 0.0, 0.1)
+        let z_rm: f32 = (z_Rb + 0.0017)
+        mb_cyl(mut m, mut out, v(0.0, 0.022, 0.0), v(0.0, 0.066, 0.0), z_rm, z_rm, (20i32), false)
+        mb_cyl(mut m, mut out, v(0.0, (z_H - 0.068), 0.0), v(0.0, (z_H - 0.024), 0.0), z_rm, z_rm, (20i32), false)
+        let z_panels: [[f32; 2]; 3] = [[0.064, 0.258], [0.336, 0.544], [0.622, 0.814]]
+        for z_p in 0i32..3i32 {
+            let z_y0: f32 = z_panels[z_p.to_u64()][0u64]
+            let z_y1: f32 = z_panels[z_p.to_u64()][1u64]
+            for z_i in 0i32..6i32 {
+                let z_a0: f32 = mad(z_i.to_f32(), (1.64 / 6.0), (z_roll - 0.82), fused)
+                let z_a1: f32 = mad(((z_i + 1i32)).to_f32(), (1.64 / 6.0), (z_roll - 0.82), fused)
+                let z_rL: f32 = (z_Rb + 0.002)
+                m.st = finish(((if ((z_i == 2i32) || (z_i == 3i32)) { 5122072i32 } else { 7027233i32 })).to_u32(), 7i32, 0.95, 0.0, 0.08)
+                mb_quad(mut m, mut out, v((z_rL * Geometry.cos(z_a0)), z_y0, (z_rL * Geometry.sin(z_a0))), v((z_rL * Geometry.cos(z_a0)), z_y1, (z_rL * Geometry.sin(z_a0))), v((z_rL * Geometry.cos(z_a1)), z_y1, (z_rL * Geometry.sin(z_a1))), v((z_rL * Geometry.cos(z_a1)), z_y0, (z_rL * Geometry.sin(z_a1))))
+            }
+        }
+        if z_oilyLeak {
+            m.st = finish(0x16110Du32, 7i32, 0.46, 0.0, 0.22)
+            let z_ca: f32 = Geometry.cos(z_roll)
+            let z_sa: f32 = Geometry.sin(z_roll)
+            let z_tx: f32 = (-(z_sa))
+            let z_tz: f32 = z_ca
+            let z_ys: f32 = (z_H - 0.0205)
+            let z_p0: V3 = v(mad(-0.022, z_tx, 0.175, fused), z_ys, (-0.022 * z_tz))
+            let z_p1: V3 = v(mad(0.022, z_tx, 0.175, fused), z_ys, (0.022 * z_tz))
+            let z_p2: V3 = v(mad(0.27, z_ca, (0.017 * z_tx), fused), z_ys, mad(0.27, z_sa, (0.017 * z_tz), fused))
+            let z_p3: V3 = v(mad(0.27, z_ca, (-((0.017 * z_tx))), fused), z_ys, mad(0.27, z_sa, (-((0.017 * z_tz))), fused))
+            mb_quad(mut m, mut out, z_p0, z_p1, z_p2, z_p3)
+        }
+        f_dsDrums_peelPatch8(fused, mut m, mut out, z_Rb, z_H, 0.44, (z_roll + 2.35), 0.048, 0.22, z_ph, true, 0.002)
+        f_dsDrums_peelPatch8(fused, mut m, mut out, z_Rb, z_H, 0.71, (z_roll - 2.1), 0.036, 0.17, (z_ph + 2.1), false, 0.002)
+    } else {
+        f_dsDrums_drawRustWave10(fused, mut m, mut out, z_Rb, (20i32), draw(mut z_r, 0.11, 0.16, fused), z_ph)
+        f_dsDrums_peelPatch8(fused, mut m, mut out, z_Rb, z_H, 0.43, draw(mut z_r, 0.0, 6.28318530717959f32, fused), 0.046, 0.21, z_ph, true, 0.002)
+        f_dsDrums_peelPatch8(fused, mut m, mut out, z_Rb, z_H, 0.71, draw(mut z_r, 0.0, 6.28318530717959f32, fused), 0.038, 0.18, (z_ph + 1.9), false, 0.002)
+    }
+}
+
+priv fn f_dsDrums_angDiff12(fused: bool, z_a: f32, z_b: f32) -> f32 needs { Geometry, Extra } {
+    let z_d: f32 = (z_a - z_b)
+    while (z_d > 3.14159265358979f32) {
+        z_d = (z_d - 6.28318530717959f32)
+    }
+    while (z_d < -3.14159265358979f32) {
+        z_d = (z_d + 6.28318530717959f32)
+    }
+    return z_d
+}
+
+priv fn f_dsDrums_pt13(fused: bool, z_ys: [f32; 17], z_Rh: f32, z_Rb: f32, z_i: i32, z_j: i32) -> V3 needs { Geometry, Extra } {
+    let z_a: f32 = ((z_i.to_f32() * 6.28318530717959f32) / ((24i32)).to_f32())
+    let z_y: f32 = z_ys[z_j.to_u64()]
+    let z_rad: f32 = f_dsDrums_hoopR4(fused, z_Rh, z_Rb, z_y)
+    let z_da1: f32 = (f_dsDrums_angDiff12(fused, z_a, 1.57) / 0.44)
+    let z_dy1: f32 = ((z_y - 0.455) / 0.145)
+    let z_d1: f32 = mad(z_da1, z_da1, (z_dy1 * z_dy1), fused)
+    z_rad = mad(-0.088, Extra.power(2.718281828459045f32, (-(z_d1))), z_rad, fused)
+    if ((z_d1 > 0.7) && (z_d1 < 3.5)) {
+        z_rad = mad(0.011, Extra.power(2.718281828459045f32, ((-((z_d1 - 1.75))) * (z_d1 - 1.75))), z_rad, fused)
+    }
+    let z_da2: f32 = (f_dsDrums_angDiff12(fused, z_a, 0.96) / 0.26)
+    let z_dy2: f32 = ((z_y - 0.225) / 0.078)
+    z_rad = mad(-0.036, Extra.power(2.718281828459045f32, (-(mad(z_da2, z_da2, (z_dy2 * z_dy2), fused)))), z_rad, fused)
+    return v((z_rad * Geometry.cos(z_a)), z_y, (z_rad * Geometry.sin(z_a)))
+}
+
+priv fn f_dsDrums_isHole14(fused: bool, z_holes: [[i32; 2]; 3], z_i: i32, z_j: i32) -> bool needs { Geometry, Extra } {
+    for z_k in 0i32..3i32 {
+        if ((z_holes[z_k.to_u64()][0u64] == z_i) && (z_holes[z_k.to_u64()][1u64] == z_j)) {
+            return true
+        }
+    }
+    return false
+}
+
+priv fn f_dsDrums_drawDentedDrum15(fused: bool, z_H: f32, mut z_r: gridlock.Rng, z_Rh: f32, z_Rb: f32, mut m: Builder, mut out: [Command], z_paintHex: i32) needs { Geometry, Extra } {
+    let z_seg: i32 = 24i32
+    let z_nY: i32 = 17i32
+    let z_ys: [f32; 17] = [0.02, 0.095, 0.175, 0.26, 0.286, 0.31, 0.336, 0.388, 0.44, 0.492, 0.544, 0.57, 0.596, 0.62, 0.705, 0.785, (z_H - 0.022)]
+    let z_ph: f32 = draw(mut z_r, 0.0, 6.28318530717959f32, fused)
+    let z_holes: [[i32; 2]; 3] = [[6i32, 8i32], [5i32, 7i32], [7i32, 13i32]]
+    let _hi_2: i32 = ((17i32) - 1i32)
+    for z_j in 0i32.._hi_2 {
+        let z_ym: f32 = (0.5 * (z_ys[z_j.to_u64()] + z_ys[((z_j + 1i32)).to_u64()]))
+        let z_isCrest: bool = ((z_j == 4i32) || (z_j == 11i32))
+        let _hi_3: i32 = (24i32)
+        for z_i in 0i32.._hi_3 {
+            let z_a: f32 = (((z_i.to_f32() + 0.5) * 6.28318530717959f32) / ((24i32)).to_f32())
+            if f_dsDrums_isHole14(fused, z_holes, z_i, z_j) {
+                continue
+            }
+            let z_p00: V3 = f_dsDrums_pt13(fused, z_ys, z_Rh, z_Rb, z_i, z_j)
+            let z_p01: V3 = f_dsDrums_pt13(fused, z_ys, z_Rh, z_Rb, z_i, (z_j + 1i32))
+            let z_p11: V3 = f_dsDrums_pt13(fused, z_ys, z_Rh, z_Rb, (z_i + 1i32), (z_j + 1i32))
+            let z_p10: V3 = f_dsDrums_pt13(fused, z_ys, z_Rh, z_Rb, (z_i + 1i32), z_j)
+            let z_hRust: f32 = mad(0.024, Geometry.sin(mad(z_a, 5.0, (-(z_ph)), fused)), mad(0.045, Geometry.sin(mad(z_a, 2.0, z_ph, fused)), 0.135, fused), fused)
+            if (z_ym < (z_hRust * 0.58)) {
+                m.st = finish(0x4E2818u32, 7i32, 0.96, 0.0, 0.08)
+            } else if (z_ym < z_hRust) {
+                m.st = finish(0x6E3B21u32, 7i32, 0.94, 0.0, 0.08)
+            } else if z_isCrest {
+                m.st = finish(0x523B2Eu32, 7i32, 0.86, 0.0, 0.28)
+            } else {
+                m.st = finish(z_paintHex.to_u32(), 7i32, 0.7, 0.0, 0.26)
+            }
+            mb_quad(mut m, mut out, z_p00, z_p01, z_p11, z_p10)
+        }
+    }
+    for z_k in 0i32..3i32 {
+        let z_i_2: i32 = z_holes[z_k.to_u64()][0u64]
+        let z_j_2: i32 = z_holes[z_k.to_u64()][1u64]
+        let z_p00_2: V3 = f_dsDrums_pt13(fused, z_ys, z_Rh, z_Rb, z_i_2, z_j_2)
+        let z_p01_2: V3 = f_dsDrums_pt13(fused, z_ys, z_Rh, z_Rb, z_i_2, (z_j_2 + 1i32))
+        let z_p11_2: V3 = f_dsDrums_pt13(fused, z_ys, z_Rh, z_Rb, (z_i_2 + 1i32), (z_j_2 + 1i32))
+        let z_p10_2: V3 = f_dsDrums_pt13(fused, z_ys, z_Rh, z_Rb, (z_i_2 + 1i32), z_j_2)
+        let z_ctr: V3 = scale(add(add(add(z_p00_2, z_p01_2), z_p11_2), z_p10_2), 0.25)
+        let z_inDir: V3 = norm(v((-(z_ctr.x)), 0.0, (-(z_ctr.z))))
+        let z_q00: V3 = add(z_p00_2, scale(z_inDir, 0.036))
+        let z_q01: V3 = add(z_p01_2, scale(z_inDir, 0.036))
+        let z_q11: V3 = add(z_p11_2, scale(z_inDir, 0.036))
+        let z_q10: V3 = add(z_p10_2, scale(z_inDir, 0.036))
+        m.st = finish(0x14100Fu32, 7i32, 0.94, 0.0, 0.12)
+        mb_quad(mut m, mut out, z_q00, z_q01, z_q11, z_q10)
+        mb_quad(mut m, mut out, z_p00_2, z_q00, z_q01, z_p01_2)
+        mb_quad(mut m, mut out, z_p01_2, z_q01, z_q11, z_p11_2)
+        mb_quad(mut m, mut out, z_p11_2, z_q11, z_q10, z_p10_2)
+        mb_quad(mut m, mut out, z_p10_2, z_q10, z_q00, z_p00_2)
+        m.st = finish(0x74706Bu32, 7i32, 0.56, 0.0, 0.65)
+        let z_outDir: V3 = scale(z_inDir, -1.0)
+        let z_e0: V3 = blend(z_p00_2, z_p01_2, 0.5)
+        let z_e1: V3 = blend(z_p01_2, z_p11_2, 0.5)
+        let z_e2: V3 = blend(z_p11_2, z_p10_2, 0.5)
+        let z_e3: V3 = blend(z_p10_2, z_p00_2, 0.5)
+        mb_quad(mut m, mut out, z_p00_2, z_p01_2, add(z_e0, scale(z_inDir, 0.014)), add(blend(z_p00_2, z_ctr, 0.28), scale(z_inDir, 0.012)))
+        mb_quad(mut m, mut out, z_p01_2, z_p11_2, add(z_e1, scale(z_inDir, 0.015)), add(blend(z_p01_2, z_ctr, 0.28), scale(z_outDir, 0.004)))
+        mb_quad(mut m, mut out, z_p11_2, z_p10_2, add(z_e2, scale(z_inDir, 0.014)), add(blend(z_p11_2, z_ctr, 0.28), scale(z_inDir, 0.012)))
+        mb_quad(mut m, mut out, z_p10_2, z_p00_2, add(z_e3, scale(z_inDir, 0.015)), add(blend(z_p10_2, z_ctr, 0.28), scale(z_outDir, 0.004)))
+        m.st = finish(0x4E2B19u32, 7i32, 0.92, 0.0, 0.12)
+        for z_s in 0i32..2i32 {
+            let z_yA: f32 = z_ys[((z_j_2 - z_s)).to_u64()]
+            let z_yB: f32 = (if (z_s == 0i32) { z_ys[z_j_2.to_u64()] } else { z_ys[((z_j_2 - 1i32)).to_u64()] })
+            if (z_s == 0i32) {
+                z_yA = z_ys[z_j_2.to_u64()]
+                z_yB = (z_ys[z_j_2.to_u64()] - 0.045)
+            } else {
+                z_yA = (z_ys[z_j_2.to_u64()] - 0.045)
+                z_yB = (z_ys[z_j_2.to_u64()] - 0.105)
+            }
+            let z_w: f32 = (if (z_s == 0i32) { 0.02 } else { 0.012 })
+            let z_tang: V3 = norm(v((-(z_ctr.z)), 0.0, z_ctr.x))
+            let z_baseA: V3 = v(z_ctr.x, z_yA, z_ctr.z)
+            let z_baseB: V3 = v(z_ctr.x, z_yB, z_ctr.z)
+            let z_sO: V3 = scale(z_outDir, 0.008)
+            if (z_k == 0i32) {
+                z_baseA = add(z_ctr, scale(z_outDir, 0.004))
+                z_baseB = add(z_ctr, scale(z_outDir, 0.002))
+                z_baseA.y = z_yA
+                z_baseB.y = z_yB
+            }
+            mb_quad(mut m, mut out, add(sub(z_baseA, scale(z_tang, z_w)), z_sO), add(sub(z_baseB, scale(z_tang, (z_w * 0.7))), z_sO), add(add(z_baseB, scale(z_tang, (z_w * 0.7))), z_sO), add(add(z_baseA, scale(z_tang, z_w)), z_sO))
+        }
+    }
+    f_dsDrums_drawChime7(fused, mut m, mut out, z_H, z_Rh, z_Rb, true, (24i32), 5125158i32, 0.86, 0.26, true)
+    f_dsDrums_drawChime7(fused, mut m, mut out, z_H, z_Rh, z_Rb, false, (24i32), 5057050i32, 0.94, 0.1, false)
+    m.st = finish((f_dsDrums_tint0(fused, z_paintHex, 0.85)).to_u32(), 7i32, 0.74, 0.0, 0.24)
+    f_dsDrums_discY1(fused, mut m, mut out, (z_H - 0.022), (z_Rb - 0.002), (24i32), true)
+    m.st = finish(0x462819u32, 7i32, 0.95, 0.0, 0.1)
+    f_dsDrums_discY1(fused, mut m, mut out, 0.022, (z_Rb - 0.002), (24i32), false)
+    f_dsDrums_drawBung6(fused, mut m, mut out, 0.175, 0.0, (z_H - 0.022), 0.027, false, true)
+    f_dsDrums_drawBung6(fused, mut m, mut out, -0.192, 0.0, (z_H - 0.022), 0.015, true, false)
+    f_dsDrums_peelPatch8(fused, mut m, mut out, z_Rb, z_H, 0.71, 2.28, 0.044, 0.2, z_ph, true, 0.0022)
+    f_dsDrums_peelPatch8(fused, mut m, mut out, z_Rb, z_H, 0.41, -0.55, 0.042, 0.2, (z_ph + 1.5), false, 0.0022)
+}
+
+priv fn f_dsDrums_drawChock16(fused: bool, mut m: Builder, mut out: [Command], z_xc: f32, z_sideSign: f32) needs { Geometry, Extra } {
+    let z_Xc: Transform = m.xf
+    m.xf = compose(z_Xc, rot_y((if (z_sideSign < 0.0) { 3.14159265358979f32 } else { 0.0 })), fused)
+    m.st = finish(0x5B4733u32, 8i32, 0.9, 0.0, 0.0)
+    let z_x0: f32 = (z_xc - 0.052)
+    let z_x1: f32 = (z_xc + 0.052)
+    let z_z0: f32 = 0.075
+    let z_z1: f32 = 0.215
+    let z_z2: f32 = 0.19
+    let z_y2: f32 = 0.066
+    mb_quad(mut m, mut out, v(z_x0, 0.0, z_z0), v(z_x1, 0.0, z_z0), v(z_x1, 0.0, z_z1), v(z_x0, 0.0, z_z1))
+    mb_quad(mut m, mut out, v(z_x0, 0.0, z_z1), v(z_x1, 0.0, z_z1), v(z_x1, z_y2, z_z2), v(z_x0, z_y2, z_z2))
+    mb_quad(mut m, mut out, v(z_x1, 0.0, z_z0), v(z_x0, 0.0, z_z0), v(z_x0, z_y2, z_z2), v(z_x1, z_y2, z_z2))
+    mb_quad(mut m, mut out, v(z_x1, 0.0, z_z0), v(z_x1, 0.0, z_z1), v(z_x1, z_y2, z_z2), v(z_x1, (z_y2 * 0.5), (0.5 * (z_z0 + z_z2))))
+    mb_quad(mut m, mut out, v(z_x0, 0.0, z_z0), v(z_x0, (z_y2 * 0.5), (0.5 * (z_z0 + z_z2))), v(z_x0, z_y2, z_z2), v(z_x0, 0.0, z_z1))
+    m.xf = z_Xc
+}
+
+priv fn f_dsDrums_drawPuddle17(fused: bool, mut m: Builder, mut out: [Command], z_cx: f32, z_cz: f32, z_rx: f32, z_rz: f32, z_y0: f32, z_y1: f32, z_seg: i32, z_ph: f32, z_col: i32, z_rough: f32, z_metal: f32) needs { Geometry, Extra } {
+    m.st = finish(z_col.to_u32(), 7i32, z_rough, 0.0, z_metal)
+    let z_ct: V3 = v(z_cx, z_y1, z_cz)
+    let z_top: [V3; 512] = [zero(); 512]
+    let _len_z_top: u64 = z_seg.to_u64()
+    let z_bot: [V3; 512] = [zero(); 512]
+    let _len_z_bot: u64 = z_seg.to_u64()
+    for z_i in 0i32..z_seg {
+        let z_a: f32 = ((z_i.to_f32() * 6.28318530717959f32) / z_seg.to_f32())
+        let z_lobe: f32 = mad(0.07, Geometry.cos(mad(z_a, 5.0, (-((z_ph * 1.2))), fused)), mad(0.12, Geometry.sin(mad(z_a, 3.0, z_ph, fused)), 0.88, fused), fused)
+        let z_dx: f32 = ((z_rx * z_lobe) * Geometry.cos(z_a))
+        let z_dz: f32 = ((z_rz * z_lobe) * Geometry.sin(z_a))
+        z_top[z_i.to_u64()] = v((z_cx + z_dx), z_y1, (z_cz + z_dz))
+        z_bot[z_i.to_u64()] = v(mad(z_dx, 1.04, z_cx, fused), z_y0, mad(z_dz, 1.04, z_cz, fused))
+    }
+    let z_i_2: i32 = 0i32
+    while (z_i_2 < z_seg) {
+        mb_quad(mut m, mut out, z_ct, z_top[(((z_i_2 + 2i32) % z_seg)).to_u64()], z_top[((z_i_2 + 1i32)).to_u64()], z_top[z_i_2.to_u64()])
+        z_i_2 = (z_i_2 + 2i32)
+    }
+    for z_i_3 in 0i32..z_seg {
+        let z_n: i32 = ((z_i_3 + 1i32) % z_seg)
+        mb_quad(mut m, mut out, z_bot[z_i_3.to_u64()], z_top[z_i_3.to_u64()], z_top[z_n.to_u64()], z_bot[z_n.to_u64()])
+    }
+}
+
+priv fn f_dsDrums_placeStanding18(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_H: f32, mut z_r: gridlock.Rng, z_Rh: f32, z_Rb: f32, z_px: f32, z_pz: f32, z_yaw: f32, z_col: i32, z_band: i32, z_hero: bool) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(v(z_px, 0.0, z_pz)), fused), rot_y(z_yaw), fused)
+    if z_hero {
+        f_dsDrums_drawDentedDrum15(fused, z_H, mut z_r, z_Rh, z_Rb, mut m, mut out, z_col)
+    } else {
+        f_dsDrums_drawIntactDrum11(fused, mut z_r, mut m, mut out, z_Rb, z_H, z_Rh, z_col, z_band, false, 0.0, false)
+    }
+}
+
+priv fn f_dsDrums_placeLying19(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_Rh: f32, z_HL: f32, mut z_r: gridlock.Rng, z_Rb: f32, z_H: f32, z_px: f32, z_pz: f32, z_phi: f32, z_roll: f32, z_col: i32, z_band: i32, z_leak: bool) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(v(z_px, 0.0, z_pz)), fused), rot_y(z_phi), fused)
+    f_dsDrums_drawChock16(fused, mut m, mut out, -0.144, 1.0)
+    f_dsDrums_drawChock16(fused, mut m, mut out, 0.144, -1.0)
+    m.xf = compose(compose(compose(compose(compose(z_X0, trans(v(z_px, z_Rh, z_pz)), fused), rot_y(z_phi), fused), rot_z((-3.14159265358979f32 * 0.5)), fused), trans(v(0.0, (-(z_HL)), 0.0)), fused), rot_y(z_roll), fused)
+    f_dsDrums_drawIntactDrum11(fused, mut z_r, mut m, mut out, z_Rb, z_H, z_Rh, z_col, z_band, true, z_roll, z_leak)
+}
+
+priv fn h_dsDrums_dsFuelDrums(fused: bool, mut m: Builder, mut out: [Command], z_seed: i32) needs { Geometry, Extra } {
+    let z_r: gridlock.Rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_X0: Transform = m.xf
+    let z_Rb: f32 = 0.281
+    let z_Rh: f32 = 0.29
+    let z_H: f32 = 0.88
+    let z_HL: f32 = 0.44
+    let z_dr: f32 = draw(mut z_r, 0.92, 1.06, fused)
+    let _eval_4: f32 = draw(mut z_r, 0.0, 6.28318530717959f32, fused)
+    f_dsDrums_placeStanding18(fused, mut m, mut out, z_X0, z_H, mut z_r, z_Rh, z_Rb, -0.34, -0.35, _eval_4, f_dsDrums_tint0(fused, 4870715i32, z_dr), -1i32, false)
+    let _eval_5: f32 = draw(mut z_r, 0.0, 6.28318530717959f32, fused)
+    let _eval_6: i32 = f_dsDrums_tint0(fused, 3690336i32, draw(mut z_r, 0.92, 1.06, fused))
+    f_dsDrums_placeStanding18(fused, mut m, mut out, z_X0, z_H, mut z_r, z_Rh, z_Rb, 0.3, -0.39, _eval_5, _eval_6, f_dsDrums_tint0(fused, 10130050i32, 0.96), false)
+    let _eval_7: f32 = (0.24 + draw(mut z_r, -0.14, 0.14, fused))
+    let _eval_8: i32 = f_dsDrums_tint0(fused, 8008233i32, draw(mut z_r, 0.94, 1.06, fused))
+    f_dsDrums_placeStanding18(fused, mut m, mut out, z_X0, z_H, mut z_r, z_Rh, z_Rb, 0.0, 0.21, _eval_7, _eval_8, -1i32, true)
+    let z_l3x: f32 = -0.82
+    let z_l3z: f32 = 0.17
+    let z_l3phi: f32 = -1.25
+    let z_l3roll: f32 = 0.42
+    let _eval_9: i32 = f_dsDrums_tint0(fused, 10188848i32, draw(mut z_r, 0.92, 1.06, fused))
+    f_dsDrums_placeLying19(fused, mut m, mut out, z_X0, z_Rh, z_HL, mut z_r, z_Rb, z_H, z_l3x, z_l3z, z_l3phi, z_l3roll, _eval_9, f_dsDrums_tint0(fused, 3815219i32, 1.0), true)
+    let _eval_10: f32 = draw(mut z_r, -0.5, 0.5, fused)
+    let _eval_11: i32 = f_dsDrums_tint0(fused, 3822672i32, draw(mut z_r, 0.92, 1.06, fused))
+    f_dsDrums_placeLying19(fused, mut m, mut out, z_X0, z_Rh, z_HL, mut z_r, z_Rb, z_H, 0.74, 0.11, 1.1, _eval_10, _eval_11, -1i32, false)
+    m.xf = z_X0
+    let z_pOff: f32 = draw(mut z_r, 0.0, 6.28318530717959f32, fused)
+    f_dsDrums_drawPuddle17(fused, mut m, mut out, -0.38, 0.48, 0.58, 0.42, 0.0, 0.0022, 20i32, z_pOff, 2235414i32, 0.86, 0.04)
+    f_dsDrums_drawPuddle17(fused, mut m, mut out, -0.56, 0.55, 0.34, 0.25, 0.0018, 0.0038, 18i32, (z_pOff + 1.4), 1183758i32, 0.45, 0.24)
+    f_dsDrums_drawPuddle17(fused, mut m, mut out, -0.62, 0.55, 0.15, 0.12, 0.0034, 0.005, 14i32, (z_pOff + 2.7), 789258i32, 0.45, 0.28)
+    f_dsDrums_drawPuddle17(fused, mut m, mut out, 0.08, 0.54, 0.055, 0.045, 0.0, 0.0028, 8i32, (z_pOff + 0.5), 1446414i32, 0.46, 0.22)
+    f_dsDrums_drawPuddle17(fused, mut m, mut out, 0.24, 0.49, 0.038, 0.032, 0.0, 0.0026, 8i32, (z_pOff + 2.1), 1709329i32, 0.48, 0.2)
+    f_dsDrums_drawPuddle17(fused, mut m, mut out, -0.14, 0.72, 0.042, 0.035, 0.0, 0.0026, 8i32, (z_pOff + 3.4), 1577743i32, 0.48, 0.2)
+    let z_bx: f32 = mad((-((0.175 * Geometry.sin(z_l3roll)))), Geometry.sin(z_l3phi), mad(0.418, Geometry.cos(z_l3phi), z_l3x, fused), fused)
+    let z_by: f32 = mad(-0.175, Geometry.cos(z_l3roll), z_Rh, fused)
+    let z_bz: f32 = mad((-((0.175 * Geometry.sin(z_l3roll)))), Geometry.cos(z_l3phi), mad(-0.418, Geometry.sin(z_l3phi), z_l3z, fused), fused)
+    m.st = finish(0x14100Cu32, 7i32, 0.45, 0.0, 0.25)
+    mb_cyl(mut m, mut out, v(z_bx, (z_by - 0.014), z_bz), v(z_bx, 0.004, z_bz), 0.005, 0.0035, 6i32, false)
+    m.xf = z_X0
+}
+
+priv fn model_dsDrums(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    h_dsDrums_dsFuelDrums(fused, mut m, mut out, 3i32)
+}
+
+@export("grid_placed_dsDrums")
+pub fn grid_placed_dsDrums(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsDrums(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

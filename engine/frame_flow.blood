@@ -1,0 +1,240 @@
+namespace gridlock
+
+// The menu can end a replay before the clock runs. A replay which runs out of
+// shots during this frame also resumes the world, but consumes no elapsed time.
+@repr(C) pub struct FrameRoute {
+    mode: i32
+    photo: bool
+    playback: bool
+    world: bool
+    look: bool
+    title: bool
+    from_replay: bool
+    camera_dt: f32
+}
+priv fn frame_route(before: i32, mode: i32, photo: bool, dt: f32) -> FrameRoute {
+    let world = !photo && mode != REPLAY
+    FrameRoute {
+        mode: mode, photo: photo, playback: !photo && mode == REPLAY, world: world,
+        look: world && mode == PLAY, title: world && mode == TITLE,
+        from_replay: before == REPLAY, camera_dt: if mode == PAUSE { 0.0 } else { dt }
+    }
+}
+@export("grid_frame_route")
+pub fn abi_frame_route(before: i32, mode: i32, photo: bool, dt: f32) -> FrameRoute {
+    frame_route(before, mode, photo, dt)
+}
+
+@repr(C) pub struct FrameTape {
+    variant: i32 = 0
+    again: bool = false
+    time: f32 = 0.0
+    hour: f32 = 0.0
+    rain: f32 = 0.0
+    wet: f32 = 0.0
+    fog: f32 = 0.0
+}
+@repr(C) pub struct FrameSource { available: bool, select_clip: bool }
+@export("grid_tape_source")
+pub fn frame_tape_source(mode: i32, travel: i32, ground: bool, bail: bool) -> FrameSource {
+    let restart = mode == REPLAY
+    let allowed = restart || travel != PM_BOARD || ground || bail
+    FrameSource { available: allowed, select_clip: allowed && !restart }
+}
+
+@repr(C) pub struct FrameClip {
+    mode: i32, previous: i32, chosen: i32, found: bool, trick: bool, beat: bool
+    trick_time: i64, beat_time: i64, started: i64
+}
+@repr(C) pub struct FrameCue { playable: bool, first: i64 }
+priv fn frame_cue(mut tape: FrameTape, c: FrameClip) -> FrameCue {
+    tape.again = c.mode == REPLAY || (c.found && c.previous == c.chosen)
+    if !c.beat && !c.trick { return FrameCue { playable: false, first: 0 } }
+    // A renderer variant is signed. Wrap to the initial selection at its limit.
+    let old = if tape.again { tape.variant.to_i64() } else { c.started }
+    tape.variant = if old >= 2147483647 || old < -1 { 0 } else { (old + 1).to_i32() }
+    FrameCue { playable: true, first: if c.trick { c.trick_time } else { c.beat_time } }
+}
+@export("grid_tape_cue")
+pub fn abi_frame_cue(mut tape: FrameTape, c: FrameClip) -> FrameCue {
+    frame_cue(mut tape, c)
+}
+
+// 0 = stopped, 1 = opened successfully, 2 = renderer declined a new cut.
+// Starting a different cut while already watching must preserve the live sky.
+@repr(C) pub struct FrameTransition {
+    mode: i32, hold: bool, restore: bool, opened: bool
+}
+priv fn frame_transition(mut tape: FrameTape, mode: i32, event: i32,
+                         time: f32, hour: f32, rain: f32, wet: f32, fog: f32) -> FrameTransition {
+    let opened = event == 1
+    let restore = event == 0 || (event == 2 && mode == REPLAY)
+    if opened && mode != REPLAY {
+        tape.time = time
+        tape.hour = hour
+        tape.rain = rain
+        tape.wet = wet
+        tape.fog = fog
+    }
+    let next = if opened { REPLAY } else if restore { PLAY } else { mode }
+    FrameTransition { mode: next, hold: opened, restore: restore, opened: opened }
+}
+@export("grid_tape_transition")
+pub fn abi_frame_transition(mut tape: FrameTape, mode: i32, event: i32,
+                            time: f32, hour: f32, rain: f32, wet: f32, fog: f32) -> FrameTransition {
+    frame_transition(mut tape, mode, event, time, hour, rain, wet, fog)
+}
+
+// Validate the selected camera before applying the weapon wheel grade. A
+// replacement View starts with the renderer's default saturation and fade.
+@repr(C) pub struct FrameImage {
+    eye_x: f32, eye_y: f32, eye_z: f32, at_x: f32, at_y: f32, at_z: f32, fov: f32
+    sat: f32, fade: f32, default_sat: f32, default_fade: f32
+}
+@repr(C) pub struct FrameFinish {
+    reset: bool, stream: bool, use_focus: bool, sat: f32, fade: f32
+}
+priv fn flow_abs(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+priv fn flow_fine(x: f32, y: f32, z: f32) -> bool {
+    flow_abs(x) + flow_abs(y) + flow_abs(z) < 20000.0
+}
+priv fn frame_finish(mode: i32, wheel: f32, v: FrameImage) -> FrameFinish {
+    let valid = flow_fine(v.eye_x, v.eye_y, v.eye_z) && flow_fine(v.at_x, v.at_y, v.at_z) && flow_abs(v.fov) < 4.0
+    let sat = if valid { v.sat } else { v.default_sat }
+    let fade = if valid { v.fade } else { v.default_fade }
+    if mode == PLAY && wheel > 0.0 {
+        sat = (0.28f32 - sat).fma(wheel, sat)
+        fade *= (0.60f32 - 1.0).fma(wheel, 1.0)
+    }
+    FrameFinish { reset: !valid, stream: mode != REPLAY, use_focus: mode == TITLE, sat: sat, fade: fade }
+}
+@export("grid_frame_finish")
+pub fn abi_frame_finish(mode: i32, wheel: f32, v: FrameImage) -> FrameFinish {
+    frame_finish(mode, wheel, v)
+}
+
+test "frame flow keeps the original live world through alternate cuts and a failed restart" {
+    let tape = FrameTape {}
+    let start = frame_transition(mut tape, PLAY, 1, 25.0, 9.0, 0.5, 0.3, 0.2)
+    assert start.mode == REPLAY && start.hold && !start.restore
+    let again = frame_transition(mut tape, REPLAY, 1, 4.0, 2.0, 1.0, 0.0, 0.0)
+    assert again.opened && tape.time == 25.0 && tape.hour == 9.0 && tape.rain == 0.5
+    let failed = frame_transition(mut tape, REPLAY, 2, 0.0, 0.0, 0.0, 0.0, 0.0)
+    assert failed.restore && failed.mode == PLAY && !failed.hold
+    let next = frame_route(REPLAY, failed.mode, false, 0.05)
+    assert next.from_replay && next.world && next.look && !next.playback
+}
+test "frame flow rejects empty footage without advancing its cut" {
+    let tape = FrameTape { variant: 4 }
+    let empty = FrameClip { mode: PLAY, previous: 1, chosen: 2, found: false, trick: false,
+                            beat: false, trick_time: 44, beat_time: 5, started: 7 }
+    let none = frame_cue(mut tape, empty)
+    assert !none.playable && !tape.again && tape.variant == 4
+    empty.trick = true
+    let trick = frame_cue(mut tape, empty)
+    assert trick.playable && trick.first == 44 && tape.variant == 8
+}
+
+// Photo state survives between frames. The native camera supplies the rotated
+// vehicle nose and performs obstruction queries against the live world.
+@repr(C) pub struct FramePhoto {
+    on: bool = false, guides: bool = true, depth: bool = false, steering: bool = false
+    yaw: f32 = 0.0, pitch: f32 = 0.0, zoom: f32 = 1.0, lift: f32 = 0.0
+    shot: i32 = 0, lens: i32 = 1, focal: i32 = 50
+}
+@repr(C) pub struct PhotoInput {
+    nose_x: f32, nose_z: f32, mx: f32, my: f32, dt: f32, radius: f32
+    width: i32, height: i32, gain: i32, invert: bool
+}
+@repr(C) pub struct PhotoLens { fov: f32, target: f32, dof: f32 }
+priv fn flow_preset(mut c: FramePhoto, x: f32, z: f32, n: i32) needs { Math } {
+    c.shot = if n < 0 { 0 } else { n % 5 }
+    let degrees = match c.shot { 0 => -40.0f32, 1 => 0.0, 2 => 180.0, 3 => 138.0, _ => -90.0 }
+    c.yaw = degrees.fma(PI / 180.0, Math.atan2(z, x))
+    c.pitch = if c.shot == 0 || c.shot == 3 { 0.125 } else { 0.03 }
+    c.zoom = 1.0
+    c.lift = 0.0
+}
+@export("grid_photo_preset")
+pub fn abi_flow_preset(mut c: FramePhoto, x: f32, z: f32, n: i32) needs { Math } {
+    flow_preset(mut c, x, z, n)
+}
+priv fn flow_axis(up: bool, down: bool) -> f32 {
+    if up == down { 0.0 } else if up { 1.0 } else { -1.0 }
+}
+priv fn flow_photo(mut c: FramePhoto, s: PhotoInput, down: [bool], hit: [bool]) -> PhotoLens needs { Math } {
+    if down.len() != K_COUNT || hit.len() != K_COUNT {
+        return PhotoLens { fov: 0.0, target: 0.0, dof: 0.0 }
+    }
+    if hit[K_HELP] { c.guides = !c.guides }
+    if hit[K_CAM] { flow_preset(mut c, s.nose_x, s.nose_z, c.shot + 1) }
+    if hit[K_OLLIE] { c.lens = (c.lens + 1) % 3 }
+    if hit[K_RESET] { c.depth = !c.depth }
+    c.focal = match c.lens { 0 => 28, 1 => 50, _ => 85 }
+    let gain = mouse_gain(s.gain) * 50.0 / c.focal.to_f32()
+    let h = flow_axis(down[K_RIGHT], down[K_LEFT])
+    let z = flow_axis(down[K_DOWN], down[K_UP])
+    if z == 0.0 && h == 0.0 { c.steering = true }
+    let yaw = (s.mx * gain).fma(0.0032, c.yaw)
+    c.yaw = wrap_angle(if c.steering { (s.dt * h).fma(1.55, yaw) } else { yaw })
+    let direction = if s.invert { -0.0028f32 } else { 0.0028f32 }
+    c.pitch = clamp((s.my * gain).fma(direction, c.pitch), -1.42, 1.52)
+    if c.steering { c.zoom = clamp((s.dt * z).fma(0.68, c.zoom), 0.32, 1.8) }
+    c.lift = clamp(s.dt.fma(flow_axis(down[K_ACT], down[K_Q]), c.lift), -0.65, 1.6)
+    let fov = 2.0f32 * Math.atan(10.125 / c.focal.to_f32())
+    let w = if s.width < 1 { 1 } else { s.width }
+    let height = if s.height < 1 { 1 } else { s.height }
+    let span = clamp(w.to_f32() / height.to_f32(), 0.0, 1.78)
+    let range = s.radius * 1.17 / Math.sin(Math.atan(Math.tan(fov * 0.5) * span))
+    if c.shot == 1 || c.shot == 2 { range *= 0.78 }
+    PhotoLens { fov: fov, target: clamp(c.zoom * range, s.radius + 0.24, 30.0),
+                dof: if c.depth { 0.6 } else { 0.0 } }
+}
+@export("grid_photo_frame")
+pub fn abi_flow_photo(mut c: FramePhoto, s: PhotoInput, down: [bool], hit: [bool]) -> PhotoLens needs { Math } {
+    flow_photo(mut c, s, down, hit)
+}
+test "frame photo waits for neutral pedals and refuses short input slices" {
+    provide { Math } {
+        let c = FramePhoto {}
+        let s = PhotoInput { nose_x: 1.0, nose_z: 0.0, mx: 0.0, my: 0.0, dt: 0.05, radius: 2.0,
+                             width: 1280, height: 720, gain: 2, invert: false }
+        let down = [false; 44]
+        let hit = [false; 44]
+        down[K_UP] = true
+        let bad = flow_photo(mut c, s, down, [true; 1])
+        assert bad.fov == 0.0 && !c.steering
+        let initial = flow_photo(mut c, s, down, hit)
+        assert initial.fov > 0.0 && c.zoom == 1.0 && !c.steering
+        down[K_UP] = false
+        hit[K_OLLIE] = true
+        let narrow = flow_photo(mut c, s, down, hit)
+        assert c.steering && c.focal == 85 && narrow.fov < initial.fov
+    }
+}
+
+// Sound follows the last published camera, not necessarily the player's head.
+// A replay without an active camera falls back to the world listener.
+@derive(Copy) @repr(C) pub struct FramePoint { x: f32, y: f32, z: f32 }
+@repr(C) pub struct FrameSound {
+    mode: i32, travel: i32, replay_on: bool, photo: bool, speed: f32, yaw: f32
+    replay_eye: FramePoint, replay_at: FramePoint, board_eye: FramePoint
+    live_eye: FramePoint, live_at: FramePoint
+}
+@repr(C) pub struct FrameListener {
+    eye: FramePoint, forward: FramePoint, speed: f32, replay: bool, muted: bool, title: bool
+}
+priv fn frame_direction(target: FramePoint, eye: FramePoint) -> FramePoint {
+    FramePoint { x: target.x - eye.x, y: target.y - eye.y, z: target.z - eye.z }
+}
+@export("grid_frame_listener")
+pub fn frame_listener(s: FrameSound) -> FrameListener needs { Math } {
+    let tape = s.mode == REPLAY && s.replay_on
+    let board = s.travel == PM_BOARD
+    let eye = if tape { s.replay_eye } else if board { s.board_eye } else { s.live_eye }
+    let forward = if tape { frame_direction(s.replay_at, eye) }
+                  else if board { FramePoint { x: Math.cos(s.yaw), y: 0.0, z: Math.sin(s.yaw) } }
+                  else { frame_direction(s.live_at, eye) }
+    FrameListener { eye: eye, forward: forward, speed: if tape { s.speed } else { 1.0 },
+                    replay: tape, muted: s.mode == PAUSE || s.photo, title: s.mode == TITLE }
+}

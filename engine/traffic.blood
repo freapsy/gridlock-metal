@@ -1,0 +1,176 @@
+namespace gridlock
+
+// Indices refer to the current VehKind, District and RoadKind enums.
+priv const VK_CAB: i32 = 0
+priv const VK_SEDAN: i32 = 1
+priv const VK_LIMO: i32 = 6
+priv const VK_POLICE: i32 = 7
+priv const VK_VAN: i32 = 8
+priv const VK_TRUCK: i32 = 9
+priv const VK_BUS: i32 = 10
+priv const VK_SPORTBIKE: i32 = 17
+priv const VK_CHOPPER: i32 = 18
+priv const VK_SCOOTER: i32 = 19
+priv const VK_BMX: i32 = 20
+priv const DS_HELLS: i32 = 0
+priv const DS_THEATER: i32 = 1
+priv const DS_GARMENT: i32 = 2
+priv const DS_MIDTOWN: i32 = 3
+priv const DS_TURTLE: i32 = 5
+priv const DS_PIERS: i32 = 7
+priv const DS_JERSEY: i32 = 9
+priv const DS_BRIDGE: i32 = 10
+priv const RK_AVENUE: i32 = 0
+priv const RK_BRIDGE: i32 = 3
+priv const RK_JERSEY: i32 = 4
+
+@derive(Copy) @repr(C) pub struct TrafficLane {
+    district: i32
+    road: i32
+    right: i32
+    half_width: f32
+    speed: f32
+    hour: f32
+    heat: f32
+    east_river: bool
+}
+
+// Call once per spawn attempt, including attempts later rejected for lack of space.
+pub fn traffic_kind(mut g: Rng, lane: TrafficLane) -> i32 {
+    let ds = lane.district
+    let h = lane.hour
+    let night = h > 22.0 || h < 5.5
+    let work = h > 7.0 && h < 18.0
+    let fast = lane.speed > 16.0
+    let w = if lane.road == RK_JERSEY {
+        [3.0f32, 36.0, 17.0, 1.2, 6.0, 18.0, 0.8, 1.6, 9.0, 6.0, 0.0, 2.6, 0.9, 0.30, 2.0, 0.15, 0.65, 1.4, 2.2, 0.6, 0.0]
+    } else if ds == DS_HELLS || ds == DS_PIERS || ds == DS_BRIDGE || ds == DS_TURTLE {
+        [33.0f32, 22.0, 9.0, 0.5, 4.0, 9.0, 0.8, 1.7, 9.0, 5.0, 0.0, 2.0, 0.5, 0.15, 1.6, 0.10, 0.55, 1.4, 2.0, 1.0, 1.6]
+    } else {
+        [45.0f32, 17.0, 5.0, 0.7, 1.8, 7.0, 1.6, 1.7, 6.5, 3.4, 0.0, 1.1, 0.6, 0.35, 1.0, 0.05, 0.45, 1.4, 1.0, 1.4, 2.6]
+    }
+    if lane.right < 0 && (lane.road == RK_AVENUE || lane.half_width > 8.0) && !fast && ds != DS_JERSEY {
+        w[VK_BUS.to_u64()] = if night { 3.0 } else { 11.0 }
+    }
+    if night {
+        w[VK_CAB.to_u64()] *= 1.4
+        w[VK_BMX.to_u64()] = 0.0
+        w[VK_TRUCK.to_u64()] *= 1.3
+    }
+    if !work { w[VK_VAN.to_u64()] *= 0.5 }
+    if ds == DS_THEATER {
+        w[VK_LIMO.to_u64()] *= if h > 17.0 || h < 2.0 { 5.0 } else { 2.0 }
+        if h > 17.0 { w[VK_CAB.to_u64()] *= 1.25 }
+    }
+    if ds == DS_MIDTOWN { w[VK_LIMO.to_u64()] *= 2.2 }
+    if ds == DS_GARMENT && work {
+        w[VK_VAN.to_u64()] *= 2.0
+        w[VK_TRUCK.to_u64()] *= 2.0
+    }
+    if fast || lane.road == RK_BRIDGE {
+        w[VK_BMX.to_u64()] = 0.0
+        w[VK_SCOOTER.to_u64()] = 0.0
+        w[VK_CAB.to_u64()] *= 0.7
+        w[VK_SEDAN.to_u64()] *= 1.5
+    }
+    if lane.east_river {
+        w[VK_TRUCK.to_u64()] = 0.0
+        w[VK_BUS.to_u64()] = 0.0
+    }
+    if lane.heat > 0.0 { w[VK_POLICE.to_u64()] = 0.0 }
+    let sum = 0.0f32
+    for i in 0u64..w.len() { sum += w[i] }
+    let f = rng_f(mut g) * sum
+    for i in 0u64..w.len() {
+        f -= w[i]
+        if f < 0.0 { return i.to_i32() }
+    }
+    VK_CAB
+}
+
+@derive(Copy) @repr(C) pub struct DriverProfile {
+    rude: f32
+    pace: f32
+    head: f32
+    gap: f32
+    acceleration: f32
+    off: f32
+    speed: f32
+    odo: f32
+    mind: f32
+    vacant: bool
+}
+
+priv fn traffic_lerp(a: f32, b: f32, x: f32) -> f32 { (b - a).fma(x, a) }
+
+// The caller must pass the state AFTER Traffic::extend, which can consume draws.
+pub fn traffic_driver(mut g: Rng, kind: i32, car: bool, hour: f32, limit: f32, go: f32) -> DriverProfile {
+    let rude = if kind == VK_CAB { rng_range(mut g, 0.35, 1.0) }
+               else if kind == VK_LIMO || kind == VK_BUS { rng_range(mut g, 0.0, 0.4) }
+               else { rng_range(mut g, 0.0, 0.8) }
+    let pace = rude.fma(0.10, rng_range(mut g, 0.84, 1.08))
+    let head = traffic_lerp(1.45, 0.75, rude) * rng_range(mut g, 0.9, 1.1)
+    let gap = traffic_lerp(2.7, 1.4, rude)
+    let acceleration = traffic_lerp(1.9, 2.9, rude)
+    let off = rng_range(mut g, 0.75, 1.9)
+    let vacant = kind == VK_CAB && rng_chance(mut g, if hour > 16.0 && hour < 19.0 { 0.15 } else { 0.45 })
+    if kind == VK_BUS || kind == VK_TRUCK {
+        acceleration = 1.15
+        pace *= 0.84
+        gap += 0.5
+    }
+    if kind == VK_BMX {
+        pace = rng_range(mut g, 6.5, 8.2) / limit
+        acceleration = 1.4
+        head = 0.5
+        gap = 1.0
+    }
+    if kind == VK_SCOOTER && 11.0 / limit < pace { pace = 11.0 / limit }
+    if kind == VK_SPORTBIKE || kind == VK_CHOPPER {
+        acceleration = 3.6
+        head = 0.7
+        pace += 0.15
+    }
+    if !car { gap = 1.2 }
+    let speed = if limit * pace < go { limit * pace } else { go }
+    let odo = rng_range(mut g, 0.0, 50.0)
+    let mind = rng_f(mut g)
+    DriverProfile { rude, pace, head, gap, acceleration, off, speed, odo, mind, vacant }
+}
+
+@export("grid_traffic_kind")
+pub fn pick_traffic_kind(mut g: Rng, lane: TrafficLane) -> i32 {
+    traffic_kind(mut g, lane)
+}
+@export("grid_traffic_driver")
+pub fn make_traffic_driver(mut g: Rng, kind: i32, car: bool, hour: f32, limit: f32, go: f32) -> DriverProfile {
+    traffic_driver(mut g, kind, car, hour, limit, go)
+}
+
+test "vehicle selection consumes one draw even if the car never appears" {
+    let g = rng_seed(313)
+    let lane = TrafficLane {
+        district: DS_THEATER, road: RK_AVENUE, right: -1, half_width: 8.0,
+        speed: 12.0, hour: 17.1, heat: 1.0, east_river: true
+    }
+    let kind = traffic_kind(mut g, lane)
+    assert kind != VK_POLICE && kind != VK_TRUCK && kind != VK_BUS
+    let expected = rng_seed(313)
+    assert g.s == rng_next(mut expected)
+}
+test "cab and bicycle use an extra draw, trucks do not" {
+    let g = rng_seed(313)
+    let expected = rng_seed(313)
+    let truck = traffic_driver(mut g, VK_TRUCK, true, 17.0, 12.0, 3.0)
+    assert truck.speed == 3.0 && truck.acceleration == 1.15 && !truck.vacant
+    for _i in 0..6 { rng_next(mut expected) }
+    assert g.s == expected.s
+    let cab = traffic_driver(mut g, VK_CAB, true, 17.0, 12.0, 3.0)
+    assert cab.rude >= 0.35
+    for _i in 0..7 { rng_next(mut expected) }
+    assert g.s == expected.s
+    let bike = traffic_driver(mut g, VK_BMX, false, 17.0, 12.0, 9.0)
+    assert bike.gap == 1.2 && bike.head == 0.5
+    for _i in 0..7 { rng_next(mut expected) }
+    assert g.s == expected.s
+}

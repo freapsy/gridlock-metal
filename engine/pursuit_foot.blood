@@ -1,0 +1,164 @@
+namespace gridlock
+
+// The active branch of Police::act, after evasion, boarding and idle duty.
+// Job values are checked at the host boundary.
+priv const FOOT_HUNT: i32 = 1
+priv const FOOT_BOARD: i32 = 2
+priv const FOOT_POST: i32 = 3
+priv const FOOT_FLEE: i32 = 4
+
+@repr(C) pub struct PursuitFoot {
+    position: HealthPoint
+    hero: HealthPoint
+    velocity: HealthPoint
+    last: HealthPoint
+    door: HealthPoint
+    id: i32 = 0
+    job: i32 = 1
+    mode: i32 = 0
+    stars: i32 = 0
+    told: i32 = 0
+    elapsed: f32 = 0.0
+    dt: f32 = 0.0
+    distance: f32 = 0.0
+    speed: f32 = 0.0
+    hp: f32 = 1.0
+    hero_hp: f32 = 1.0
+    armed: f32 = 0.0
+    fought: f32 = 0.0
+    unseen: f32 = 0.0
+    grip: f32 = 1.0
+    aim: f32 = 0.0
+    hold: f32 = 0.0
+    stun: f32 = 0.0
+    speech: f32 = 0.0
+    law: bool = true
+    gun: bool = false
+    sees: bool = false
+    squad: bool = false
+    vehicle: bool = false
+}
+
+@derive(Copy) @repr(C) pub struct PursuitAction {
+    target: HealthPoint
+    elapsed: f32
+    job: i32
+    speed: f32 = 0.0
+    aim: f32 = 0.0
+    height: f32 = 0.0
+    hold: f32 = 0.0
+    release: f32 = 0.0
+    flee: bool = false
+    baton: bool = false
+    fire: bool = false
+    taunt: bool = false
+    arrest: bool = false
+    face: bool = false
+    turn: bool = false
+    warn: bool = false
+    hint: bool = false
+    bust: bool = false
+}
+
+priv fn foot_stamina(stars: i32, elapsed: f32) -> f32 needs { Math } {
+    if stars < 2 { return time_mix(0.92, 0.70, smooth(5.0, 14.0, Math.modulo(elapsed, 22.0))) }
+    if stars < 3 { return time_mix(1.0, 0.76, smooth(8.0, 14.0, Math.modulo(elapsed, 24.0))) }
+    1.0
+}
+
+priv fn foot_hold(s: PursuitFoot, mut p: PursuitAction, gap: f32) {
+    // Movement changes world height. The host chooses the outcome only after
+    // terrain and vehicle collisions, using the original pre-movement gap.
+    p.release = maxf(0.0, s.dt.fma(-2.0, s.hold))
+    let reach: f32 = if s.vehicle { 1.1 } else { 1.25 }
+    if !(gap < reach && s.stun <= 0.0) { return }
+    p.height = 1.3
+    let rate: f32 = if s.speed < 1.5 { 1.0 }
+        else if s.speed < 4.3 { if s.stars < 2 { 0.2 } else if s.speed > 3.2 { 0.3 } else { 0.6 } }
+        else { -0.8 }
+    p.hold = s.dt.fma(rate, s.hold)
+    p.hint = s.hold < 0.15 && p.hold >= 0.15 && s.told < 4
+    let limit: f32 = if s.vehicle {
+        if s.stars < 2 { 2.6 } else if s.stars < 3 { 2.0 } else { 1.5 }
+    } else if s.stars < 2 { 1.4 } else { 1.15 }
+    p.bust = p.hold > limit * s.grip
+}
+
+@export("grid_pursuit_foot")
+pub fn pursuit_foot(s: PursuitFoot) -> PursuitAction needs { Math } {
+    let moving = (s.mode == PM_CAR || s.mode == PM_BIKE) && s.speed > 5.5
+    let to = if s.sees || !s.law || s.unseen < 1.5 { s.hero } else { s.last }
+    let p = PursuitAction { target: to, elapsed: s.elapsed, job: s.job }
+    if s.squad && p.job == FOOT_HUNT && ((moving && s.distance > 14.0) || s.distance > 60.0) {
+        p.job = FOOT_BOARD
+        p.elapsed = 0.0
+    }
+    if s.law && p.job == FOOT_POST && s.distance < 9.0 && !moving { p.job = FOOT_HUNT }
+    if !s.law && s.hp < 0.22 && s.hp > 0.0 && p.job != FOOT_FLEE && (s.id & 1) != 0 {
+        p.job = FOOT_FLEE
+        p.flee = true
+    }
+    let deadly = s.gun && (!s.law || s.stars >= 3 || (s.armed > 0.0 && s.stars >= 2))
+    let down = s.mode == PM_RAGDOLL || s.hero_hp < 0.22
+    p.arrest = s.law && (!deadly || (down && s.distance < 7.0)) && !(s.fought > 0.0 && !down && s.mode != PM_CAR)
+    if !p.arrest {
+        p.baton = s.law && !deadly
+        p.fire = !p.baton && s.gun
+        p.taunt = p.fire && !p.flee && s.sees && s.speech < -4.0
+        return p
+    }
+    let lead = minf(s.distance / 8.0, 0.8)
+    let goal = if s.vehicle { s.door } else { health_shift(to, health_xyz(s.velocity.x, 0.0, s.velocity.z), lead) }
+    let delta = health_sub(goal, s.position)
+    let flat = health_xyz(delta.x, 0.0, delta.z)
+    let gap = Math.sqrt(health_dot(flat, flat))
+    let aim: f32 = if s.sees && s.distance < 12.0 && gap > 0.9 { 0.9 } else { 0.0 }
+    p.aim = time_mix(aim, s.aim, Math.exp(-6.0 * s.dt))
+    if moving && s.distance > 9.0 {
+        p.target = s.position
+        p.face = true
+    } else {
+        p.target = goal
+        p.face = gap > 1.4
+        let pace: f32 = if gap < 2.0 { 4.5 } else { 5.9 }
+        p.speed = if s.vehicle { pace } else { pace * foot_stamina(s.stars, p.elapsed) }
+    }
+    p.turn = gap < 5.0
+    p.warn = s.distance < 16.0 && s.sees && s.speech < -5.0
+    foot_hold(s, mut p, gap)
+    p
+}
+
+test "foot pursuit distinguishes a resisting driver from a rider" {
+    provide { Math } {
+        let v = health_xyz(0.0, 0.0, 0.0)
+        let s = PursuitFoot { position: v, hero: v, velocity: v, door: v, last: v,
+            gun: true, mode: PM_BIKE, stars: 2, fought: 1.0, vehicle: true }
+        assert pursuit_foot(s).baton
+        s.mode = PM_CAR
+        assert pursuit_foot(s).arrest
+        s.armed = 1.0
+        assert pursuit_foot(s).fire
+        s.hero_hp = 0.21
+        s.distance = 7.0
+        assert pursuit_foot(s).fire
+        s.distance = 6.99
+        assert pursuit_foot(s).arrest
+    }
+}
+
+test "foot pursuit holds, releases and respects mission grip" {
+    provide { Math } {
+        let v = health_xyz(0.0, 0.0, 0.0)
+        let s = PursuitFoot { position: v, hero: v, velocity: v, door: v, last: v,
+            stars: 2, dt: 0.15, grip: 2.0 }
+        let p = pursuit_foot(s)
+        assert p.hint && p.height == 1.3 && !p.bust
+        s.hold = 2.2
+        let q = pursuit_foot(s)
+        assert q.bust && q.release < 2.0
+        s.stun = 0.1
+        let w = pursuit_foot(s)
+        assert w.height == 0.0 && !w.bust && w.release == q.release
+    }
+}

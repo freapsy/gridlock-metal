@@ -1,0 +1,255 @@
+namespace gridlock
+
+// NINE TONS OF QUARTERS. The driver steers towards the current corner for
+// the whole tick, even when reaching it advances the next waypoint.
+@repr(C) pub struct StoryVan {
+    player: MapPosition, van: MapPosition, lot: MapPosition
+    stage: i32, corner: i32, elapsed: f32, dt: f32, distance: f32
+    health: f32, worst: f32, impact: f32, away: f32, heat: f32
+    speed: f32, van_speed: f32, phase: f32
+    alarmed: bool, parked: bool, aboard: bool
+}
+@repr(C) pub struct StoryVanPlan {
+    target: MapPosition, corner: i32
+    health: f32, worst: f32, away: f32, heat: f32, top: f32 = 0.0, meter: f32 = 0.0
+    hit: bool = false, hot: bool = false, enlist: bool = false, lost: bool = false
+    surrender: bool = false, brake: bool = false, recall: bool = false, checkpoint: bool = false
+    hide: bool = false, escaped: bool = false, deliver: bool = false
+}
+priv fn final_coins(s: StoryVan) -> StoryVanPlan {
+    let a = StoryVanPlan { target: s.lot, corner: s.corner, health: s.health,
+                           worst: s.worst, away: s.away, heat: s.heat }
+    if s.stage == 2 {
+        let route = [
+            MapPosition { x: 264.0, y: 1.0, z: 380.0 }, MapPosition { x: 264.0, y: 1.0, z: 0.0 },
+            MapPosition { x: 264.0, y: 1.0, z: -380.0 }, MapPosition { x: 440.0, y: 1.0, z: -456.0 },
+            MapPosition { x: 440.0, y: 1.0, z: 0.0 }, MapPosition { x: 440.0, y: 1.0, z: 456.0 },
+            MapPosition { x: 264.0, y: 1.0, z: 456.0 }
+        ]
+        let index = if s.corner < 0 { 0i32 } else { s.corner % 7 }
+        a.target = route[index.to_u64()]
+        if opening_at(s.van, a.target, 16.0, 9.0) {
+            a.corner = if s.corner == 2147483647 { (index + 1) % 7 } else { s.corner + 1 }
+        }
+        if s.impact != 0.0 {
+            a.hit = true
+            a.health = maxf(0.5, s.health - minf(0.14, s.impact * 0.012))
+        }
+        a.worst = minf(s.worst, a.health)
+        a.hot = a.worst < 0.97
+        a.enlist = a.hot && !s.alarmed
+        a.top = if a.hot { 12.0 } else { 9.0 }
+        if s.distance > 150.0 { a.top *= 0.6 }
+        a.meter = clamp((a.health - 0.55) / 0.45, 0.0, 1.0)
+        a.away = if s.distance > 420.0 { s.away + s.dt } else { 0.0 }
+        a.lost = a.away > 40.0
+        a.surrender = !a.lost && a.health < 0.56
+    } else if s.stage == 3 {
+        a.brake = s.parked && !s.aboard && s.van_speed > 0.3
+        a.recall = s.elapsed > 60.0 && s.elapsed - s.dt <= 60.0
+        if !s.aboard { return a }
+        a.checkpoint = s.phase == 0.0
+        if a.checkpoint { a.heat = maxf(s.heat, 1.0) }
+        a.meter = clamp(s.health / 0.75, 0.0, 1.0)
+        if a.checkpoint || s.phase == 1.0 {
+            a.hide = a.heat > 0.0
+            a.escaped = !a.hide
+        }
+        a.deliver = !a.hide && opening_at(s.player, s.lot, 5.5, 5.0) && s.speed < 2.0
+    }
+    a
+}
+@export("grid_story_coins")
+pub fn story_coins(s: StoryVan) -> StoryVanPlan { final_coins(s) }
+
+// CROSSTOWN. Starting order alternates sports and muscle cars by row.
+// Recovery during the race uses the existing motorcycle race clock.
+@derive(Copy) @repr(C) pub struct StoryRacer {
+    x: f32, z: f32, speed: f32, color: u32, muscle: bool
+}
+priv fn final_grid(mut cars: [StoryRacer]) -> bool {
+    if cars.len() != 4 { return false }
+    let colors = [0x1a4fd8u32, 0xf5c518, 0xe8b81a, 0xf5a818]
+    for i in 0u64..4u64 {
+        let odd = i % 2 == 1
+        cars[i] = StoryRacer {
+            x: if i < 2 { 0.0 } else { 7.0 }, z: if odd { -3.0 } else { 1.2 }
+            speed: 21.0 + i.to_f32(), color: colors[i], muscle: odd
+        }
+    }
+    true
+}
+@export("grid_story_start_grid")
+pub fn story_start_grid(mut cars: [StoryRacer]) -> bool { final_grid(mut cars) }
+
+// WATER LANDING. An idle throttle pauses the stuck timer. Moving away or
+// leaving the driver's seat resets it. Only a west-end splash counts.
+@repr(C) pub struct StoryFlight {
+    player: MapPosition, deck_end: f32, stage: i32, elapsed: f32, dt: f32
+    peak: f32, speed: f32, stuck: f32, vehicle_speed: f32, throttle: f32
+    aboard: bool, in_vehicle: bool, swimming: bool, walking: bool
+    turned: bool, busy: bool, quiet: bool, fresh: bool
+}
+@repr(C) pub struct StoryLanding {
+    peak: f32, stuck: f32, turned: bool
+    ramp: bool = false, reset: bool = false, guide: bool = false
+    filming: bool = false, reenter: bool = false, splash: bool = false
+    wrong_end: bool = false, finish: bool = false
+}
+priv fn final_flight(s: StoryFlight) -> StoryLanding {
+    let a = StoryLanding { peak: s.peak, stuck: s.stuck, turned: s.turned }
+    if s.stage == 1 {
+        a.ramp = s.aboard && s.player.y > 9.0 && s.player.x < -600.0
+    } else if s.stage == 2 {
+        if s.player.z > 38.0 { a.turned = true }
+        if !s.aboard || s.player.y < 7.0 || s.vehicle_speed > 1.5 { a.stuck = 0.0 }
+        else if s.throttle > 0.3 || s.throttle < -0.3 { a.stuck += s.dt }
+        if a.stuck > 3.5 && !s.busy {
+            a.stuck = 0.0
+            a.reset = true
+        }
+        a.guide = s.aboard && s.player.y > 7.0
+        if a.guide { a.peak = maxf(s.peak, s.speed) }
+        let wet = s.swimming || (s.in_vehicle && s.player.y < 3.0)
+        a.filming = !wet && !s.aboard && s.player.y > 7.0 && s.player.x < s.deck_end - 6.0
+        if wet {
+            a.splash = s.player.x < s.deck_end + 45.0
+            a.wrong_end = !a.splash
+        }
+        a.reenter = !a.wrong_end && !s.aboard && s.walking
+    } else if s.stage == 3 {
+        a.finish = (!s.fresh && s.quiet) || s.elapsed > 16.0
+    }
+    a
+}
+@export("grid_story_flight")
+pub fn story_flight(s: StoryFlight) -> StoryLanding { final_flight(s) }
+
+// THE LOT. Keep the checkpoint heat separate from the new pursuit. Saving
+// inside the lot must not bring the roadblock back across its only exit.
+@repr(C) pub struct StoryLimo {
+    player: MapPosition, lot: MapPosition, turn: MapPosition
+    bridge_z: f32, nj_top: f32, west: f32, shore: f32
+    stage: i32, dt: f32, elapsed: f32, heat: f32, cap: f32, hp: f32, health: f32
+    truck_x: f32, distance: f32, truck_phase: f32, route: f32
+    aboard: bool, fresh: bool, swimming: bool, pursuit: bool, warned: bool
+    truck: bool, alerted: bool
+}
+@repr(C) pub struct StoryEscape {
+    before: f32, heat: f32, hp: f32, health: f32, route: f32
+    guards: bool = false, alert: bool = false, hunt: bool = false
+    advance: bool = false, bounty: bool = false, smoke: bool = false, explode: bool = false
+    river: bool = false, need_car: bool = false, checkpoint: bool = false
+    river_hint: bool = false, home: bool = false
+}
+priv fn final_escape(s: StoryLimo) -> StoryEscape {
+    let a = StoryEscape { before: s.heat, heat: s.heat, hp: s.hp, health: s.health, route: s.route }
+    if s.stage >= 2 && s.stage <= 4 && s.heat < s.cap {
+        let rate = if s.stage == 2 { 0.05f32 } else { 0.5f32 }
+        a.before = minf(s.cap, s.dt.fma(rate, s.heat))
+        a.heat = a.before
+    }
+    if s.stage == 1 {
+        a.guards = opening_at(s.player, s.lot, 90.0, 20.0)
+        a.alert = !s.alerted && opening_at(s.player, s.lot, 13.0, 3.0)
+        a.advance = s.aboard
+    } else if s.stage == 2 {
+        a.hunt = !s.pursuit && (!opening_at(s.player, s.lot, 38.0, 9.0) || s.elapsed > 30.0)
+        if a.hunt { a.heat = maxf(a.heat, 2.0) }
+        let dz = s.player.z - s.bridge_z
+        a.advance = s.aboard && s.player.x < -120.0 && dz > -14.0 && dz < 14.0
+        a.bounty = s.aboard && !a.advance && s.elapsed > 20.0 && s.elapsed - s.dt <= 20.0
+    } else if s.stage == 3 {
+        a.smoke = s.truck && s.distance < 70.0 && s.truck_phase == 0.0
+        a.explode = s.truck && (a.smoke || s.truck_phase == 1.0) && s.player.x < s.truck_x + 34.0
+        a.advance = s.aboard && s.player.x < s.nj_top - 6.0
+    } else if s.stage == 4 {
+        if s.fresh { a.route = 0.0 }
+        a.river = s.player.x > s.shore && s.player.x < s.west && (s.swimming || s.player.y < 0.0)
+        if a.river { return a }
+        a.need_car = a.route != 2.0
+        if !a.need_car { a.hp = maxf(s.hp, 0.3) }
+        if a.need_car && !s.aboard { return a }
+        if a.route == 0.0 && opening_at(s.player, s.turn, 34.0, 8.0) {
+            a.route = 1.0
+            a.health = maxf(s.health, 0.4)
+            a.checkpoint = true
+        }
+        let dx = s.player.x - s.shore
+        if s.player.y < 25.0 && dx > -130.0 && dx < 130.0 { a.route = 2.0 }
+        a.river_hint = a.route == 2.0 && !s.warned
+    } else if s.stage == 5 {
+        a.hp = maxf(s.hp, 0.4)
+        a.heat = 0.0
+        a.home = s.elapsed > 7.0
+    }
+    a
+}
+@export("grid_story_escape")
+pub fn story_escape(s: StoryLimo) -> StoryEscape { final_escape(s) }
+
+test "last jobs coin van rounds the old corner and distance loss takes priority" {
+    let p = MapPosition { x: 264.0, y: 1.0, z: 0.0 }
+    let s = StoryVan {
+        player: p, van: p, lot: p, stage: 2, corner: 1, elapsed: 0.0, dt: 0.25, distance: 421.0
+        health: 0.65, worst: 0.65, impact: 20.0, away: 40.0, heat: 0.0
+        speed: 0.0, van_speed: 0.0, phase: 0.0, alarmed: false, parked: false, aboard: false
+    }
+    let a = final_coins(s)
+    assert a.corner == 2 && a.target.z == 0.0 && a.lost && !a.surrender && a.enlist
+    s.distance = 420.0
+    assert final_coins(s).surrender
+    s.stage = 3
+    s.aboard = true
+    assert final_coins(s).hide
+    s.phase = 1.0
+    assert final_coins(s).deliver
+}
+
+test "last jobs race grid rejects short output and orders rivals" {
+    let car = StoryRacer { x: 0.0, z: 0.0, speed: 0.0, color: 0, muscle: false }
+    let short = [car; 3]
+    assert !final_grid(mut short)
+    let grid = [car; 4]
+    assert final_grid(mut grid)
+    assert grid[0].color == 0x1a4fd8u32 && grid[3].muscle && grid[3].speed == 24.0
+}
+
+test "last jobs deck reset waits for the dip and only west splashes count" {
+    let p = MapPosition { x: -653.0, y: 12.0, z: 44.0 }
+    let s = StoryFlight {
+        player: p, deck_end: -698.0, stage: 2, elapsed: 3.0, dt: 0.25, peak: 0.0, speed: 0.0
+        stuck: 3.5, vehicle_speed: 1.5, throttle: -0.5, aboard: true, in_vehicle: true, swimming: false
+        walking: false, turned: false, busy: true, quiet: true, fresh: false
+    }
+    assert !final_flight(s).reset
+    s.busy = false
+    assert final_flight(s).reset
+    s.player.y = 2.0
+    assert final_flight(s).wrong_end
+    s.player.x = -653.1
+    assert final_flight(s).splash
+}
+
+test "last jobs pursuit threshold truck and river handoff" {
+    let p = MapPosition { x: 136.0, y: 1.0, z: 117.0 }
+    let s = StoryLimo {
+        player: p, lot: p, turn: p, bridge_z: -760.0, nj_top: -1375.0, west: -478.0, shore: -1270.0
+        stage: 2, dt: 0.25, elapsed: 30.0, heat: 0.0, cap: 0.0, hp: 0.1, health: 0.35
+        truck_x: -900.0, distance: 30.0, truck_phase: 0.0, route: 0.0
+        aboard: true, fresh: false, swimming: false, pursuit: false, warned: false, truck: true, alerted: false
+    }
+    assert !final_escape(s).hunt
+    s.elapsed = 30.1
+    let a = final_escape(s)
+    assert a.hunt && a.before == 0.0 && a.heat == 2.0
+    s.stage = 3
+    s.player.x = -870.0
+    let truck = final_escape(s)
+    assert truck.smoke && truck.explode
+    s.stage = 4
+    s.swimming = true
+    assert final_escape(s).river
+    s.stage = 5
+    assert final_escape(s).home && final_escape(s).hp == 0.4f32
+}

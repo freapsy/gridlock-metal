@@ -1,0 +1,160 @@
+namespace gridlock
+
+// The host supplies the original VehSpec, Hull::top and axleOf values.
+// Every position stays in the car's undeformed local coordinate system.
+@derive(Copy) @repr(C) pub struct PartAxle {
+    x: f32, radius: f32, width: f32, track: f32
+}
+@derive(Copy) @repr(C) pub struct PartShape {
+    half: DynamicsVec, cy: f32, door_x: f32, seat_x: f32
+    front: PartAxle, rear: PartAxle, roof: [f32; 7]
+}
+@derive(Copy) @repr(C) pub struct CarPartBox {
+    centre: DynamicsVec, half: DynamicsVec, mass: f32, present: bool
+}
+@derive(Copy) @repr(C) pub struct CarDoor {
+    hinge: DynamicsVec, edge: DynamicsVec
+}
+
+// Same order as VehPart. Glass and lamp fragments have no detached panel.
+priv const PART_FRONT: u64 = 0
+priv const PART_REAR: u64 = 1
+priv const PART_HOOD: u64 = 2
+priv const PART_TRUNK: u64 = 3
+priv const PART_DOOR: u64 = 4
+priv const PART_BACK_DOOR: u64 = 6
+priv const PART_WINDSCREEN: u64 = 8
+priv const PART_REAR_GLASS: u64 = 9
+priv const PART_SIDE_GLASS: u64 = 10
+priv const PART_WHEEL: u64 = 12
+priv const PART_REAR_WHEEL: u64 = 14
+priv const PART_LAMP: u64 = 16
+priv const PART_COUNT: u64 = 18
+
+priv fn part_point(x: f32, y: f32, z: f32) -> DynamicsVec {
+    DynamicsVec { x: x, y: y, z: z }
+}
+
+priv fn part_present(kind: i32, part: u64) -> bool {
+    if part >= PART_BACK_DOOR && part < PART_WINDSCREEN {
+        let coupe = kind >= VK_CIVIC && kind <= VK_PRELUDE_R
+        return !coupe && kind != VK_COMPACT && kind != VK_SPORT && kind != VK_MUSCLE &&
+               kind != VK_BUS && kind != VK_TRUCK && kind != VK_VAN
+    }
+    if kind == VK_BUS { return part < PART_HOOD || part >= PART_WINDSCREEN }
+    if part == PART_TRUNK || part == PART_HOOD {
+        return kind != VK_TRUCK && !(kind == VK_VAN && part == PART_TRUNK)
+    }
+    true
+}
+
+// At the nose keep a fraction before the last sample, like latticeAt.
+priv fn part_roof(s: PartShape, x: f32) -> f32 {
+    let fraction = (x / s.half.x).fma(0.5, 0.5)
+    let u = clamp(fraction * 6.0, 0.0, 7.0 - 1.001)
+    let i = u.to_u64()
+    let height = time_mix(s.roof[i], s.roof[i+1], u - i.to_f32())
+    (2.0 * s.half.y).fma(height, s.cy - s.half.y)
+}
+
+priv fn part_box(centre: DynamicsVec, half: DynamicsVec, mass: f32, present: bool) -> CarPartBox {
+    CarPartBox { centre: centre, half: half, mass: mass, present: present }
+}
+
+// Keep a box even if the model has no matching part. The callers decide
+// whether a missing panel can detach, separately from querying geometry.
+priv fn part_geometry(s: PartShape, kind: i32, part: u64) -> CarPartBox {
+    let b = s.half
+    let low = s.cy - b.y
+    let present = part_present(kind, part)
+    if part == PART_FRONT || part == PART_REAR {
+        let centre = if part == PART_FRONT { part_point(b.x-0.08, low+0.30, 0.0) }
+                     else { part_point(-b.x+0.08, low+0.32, 0.0) }
+        return part_box(centre, part_point(0.10, 0.13, b.z*0.97), 9.0, present)
+    }
+    if part == PART_HOOD {
+        let x = b.x * 0.70
+        return part_box(part_point(x, part_roof(s,x), 0.0), part_point(b.x*0.24, 0.035, b.z*0.84), 16.0, present)
+    }
+    if part == PART_TRUNK {
+        let x = -b.x * 0.82
+        return part_box(part_point(x, part_roof(s,x), 0.0), part_point(b.x*0.15, 0.035, b.z*0.82), 14.0, present)
+    }
+    let right = (part & 1u64) != 0
+    if part >= PART_DOOR && part < PART_WINDSCREEN {
+        let back = part >= PART_BACK_DOOR
+        let x = s.door_x + (if back { -1.05 } else { 0.12 })
+        let y = time_mix(low, part_roof(s,s.door_x), 0.55)
+        let z = if right { b.z - 0.03 } else { -b.z + 0.03 }
+        let mass = if back { 20.0f32 } else { 22.0f32 }
+        return part_box(part_point(x,y,z), part_point(0.52,b.y*0.82,0.05), mass, present)
+    }
+    if part >= PART_WHEEL && part < PART_LAMP {
+        // wheelHub at rest has neither a suspension delta nor a dent.
+        let axle = if part >= PART_REAR_WHEEL { s.rear } else { s.front }
+        let z = if right { axle.track } else { -axle.track }
+        let centre = part_point(axle.x, axle.radius, z)
+        return part_box(centre, part_point(axle.radius, axle.radius, axle.width*0.5), 24.0, present)
+    }
+    if part >= PART_LAMP {
+        let y = time_mix(low, part_roof(s,b.x), 0.72)
+        let z = if right { b.z*0.74 } else { -b.z*0.74 }
+        return part_box(part_point(b.x-0.05,y,z), part_point(0.06,0.08,0.16), 0.0, present)
+    }
+    let roof = part_roof(s,0.0)
+    if part == PART_WINDSCREEN || part == PART_REAR_GLASS {
+        let x = if part == PART_WINDSCREEN { s.seat_x+0.75 } else { s.seat_x-1.6 }
+        let height = if part == PART_WINDSCREEN { 0.22f32 } else { 0.20f32 }
+        return part_box(part_point(x,roof-0.28,0.0), part_point(0.25,height,b.z*0.7), 0.0, present)
+    }
+    let z = if part == PART_SIDE_GLASS { -b.z*0.86 } else { b.z*0.86 }
+    part_box(part_point(s.seat_x-0.2,roof-0.25,z), part_point(0.8,0.2,0.04), 0.0, present)
+}
+
+priv fn part_open_door(panel: CarPartBox, cosine: f32, sine: f32) -> CarDoor {
+    let c = panel.centre
+    let side = if c.z > 0.0 { 1.0f32 } else { -1.0f32 }
+    let hinge = part_point(c.x + panel.half.x, c.y, c.z + side*0.05)
+    let extent = dyn_mul(part_point(-cosine, 0.0, side*sine), 2.0 * panel.half.x)
+    CarDoor { hinge: hinge, edge: dyn_add(hinge, extent) }
+}
+
+// One immutable catalogue for all vehicles, shared by collision, debris
+// and open-door checks. The host still transforms the points into the world.
+@export("grid_car_parts")
+pub fn car_parts(shapes: [PartShape], mut pieces: [CarPartBox], mut doors: [CarDoor]) -> bool needs { FpsTrig } {
+    if pieces.len() != shapes.len() * PART_COUNT || doors.len() != shapes.len() * 4 { return false }
+    let turn = FpsTrig.pair(0.6)
+    for i in 0u64..shapes.len() {
+        for p in 0u64..PART_COUNT {
+            let piece = part_geometry(shapes[i], i.to_i32(), p)
+            pieces[i * PART_COUNT + p] = piece
+            if p >= PART_DOOR && p < PART_WINDSCREEN {
+                doors[i * 4 + p - PART_DOOR] = part_open_door(piece, turn.c, turn.s)
+            }
+        }
+    }
+    true
+}
+
+test "car parts keep asymmetric vehicle rules" {
+    assert part_present(VK_VAN, PART_HOOD) && !part_present(VK_VAN, PART_TRUNK)
+    assert !part_present(VK_CIVIC, PART_BACK_DOOR) && !part_present(VK_PRELUDE_R, PART_BACK_DOOR+1)
+    assert !part_present(VK_BUS, PART_DOOR) && part_present(VK_BUS, PART_WINDSCREEN)
+    assert part_present(VK_SEDAN, PART_BACK_DOOR) && part_present(VK_TRUCK, PART_DOOR)
+}
+
+test "car parts reject incomplete output before writing" {
+    provide { FpsTrig } {
+        let axle = PartAxle { x: 1.0, radius: 0.3, width: 0.2, track: 0.8 }
+        let b = part_point(2.0, 0.5, 1.0)
+        let s = PartShape { half: b, cy: 0.5, door_x: 0.0, seat_x: 0.0,
+                            front: axle, rear: axle, roof: [1.0f32; 7] }
+        let input = [s]
+        let short = [part_box(b,b,99.0,false); 17]
+        let doors = [CarDoor { hinge: b, edge: b }; 4]
+        assert !car_parts(input, mut short, mut doors)
+        assert !short[0].present && short[0].mass == 99.0
+        assert part_roof(s,-9.0) == 1.0 && part_roof(s,9.0) == 1.0
+    }
+}

@@ -1,0 +1,190 @@
+namespace gridlock.savepilot
+
+extern service Decimal {
+    fn format(q: f64, mode: i32, mut dst: [u8]) -> i32 = "savepilot_decimal"
+}
+
+priv fn integer(mut out: std.bytes.Bytes, key: str, n: i64) {
+    out.push_str(key)
+    out.push_byte(' ')
+    out.push_i64(n)
+    out.push_byte('\n')
+}
+
+priv fn flag(mut out: std.bytes.Bytes, key: str, on: bool) {
+    integer(mut out, key, if on { 1 } else { 0 })
+}
+
+priv fn integers(mut out: std.bytes.Bytes, key: str, values: [i32]) {
+    out.push_str(key)
+    for n in values {
+        out.push_byte(' ')
+        out.push_i64(n.to_i64())
+    }
+    out.push_byte('\n')
+}
+
+priv fn indices(mut out: std.bytes.Bytes, key: str, mask: u64, limit: u64, cars: bool) {
+    out.push_str(key)
+    for code in 0u64..limit {
+        let bit = if cars { kind(code) } else { code }
+        if (mask >> bit) & 1 != 0 {
+            out.push_byte(' ')
+            out.push_u64(code)
+        }
+    }
+    out.push_byte('\n')
+}
+
+priv fn decimal(mut out: std.bytes.Bytes, q: f64, single: bool) -> bool needs { Decimal } {
+    if !q.is_finite() { return false }
+    let mode = if single { 6i32 } else if q > -1e15 && q < 1e15 && q == q.to_i64().to_f64() { 0i32 } else { 7i32 }
+    let buf = [0u8; 32]
+    let n = Decimal.format(q, mode, mut buf)
+    if n <= 0 || n >= 32 { return false }
+    out.push_byte(' ')
+    out.push_bytes(buf[..n.to_u64()])
+    true
+}
+
+priv fn real(mut out: std.bytes.Bytes, key: str, q: f64, single: bool) -> bool needs { Decimal } {
+    out.push_str(key)
+    if !decimal(mut out, q, single) { return false }
+    out.push_byte('\n')
+    true
+}
+
+priv fn cars_line(mut out: std.bytes.Bytes, s: Progress) -> bool {
+    if s.ride_count > 32 { return false }
+    out.push_str("rides")
+    for i in 0u64..s.ride_count.to_u64() {
+        let k = s.kinds[i]
+        if k < 0 || k >= 21 || s.colors[i] > 16777215 { return false }
+        let code = if k < 11 { k } else if k == 16 { 20i32 } else if k >= 17 { k - 6 } else { k + 4 }
+        out.push_byte(' ')
+        out.push_i64(code.to_i64())
+        out.push_str(" 0x")
+        out.push_hex(s.colors[i].to_u64(), 6, .Lower)
+    }
+    out.push_byte('\n')
+    true
+}
+
+priv fn names_lines(mut out: std.bytes.Bytes, s: Progress) -> bool {
+    if s.skated_count > 200 { return false }
+    for i in 0u64..s.skated_count.to_u64() {
+        let n = s.lengths[i].to_u64()
+        if n == 0 || n > 48 { return false }
+        let name = s.names[48 * i..48 * i + n]
+        for c in name {
+            if c < 32 || c > 126 { return false }
+        }
+        out.push_str("skated ")
+        out.push_bytes(name)
+        out.push_byte('\n')
+    }
+    true
+}
+
+// Write to a private buffer first. Positive = bytes copied (no NUL), negative
+// = negative required size, zero = invalid input or conversion failure.
+pub fn write_progress(s: Progress, mut dst: [u8]) -> i64 needs { Decimal } {
+    let out = std.bytes.Bytes.with_capacity(1024)
+    out.push_str("GRIDLOCK 02 SAVE 1\n# Written by the game while it runs. Lines it does not know are skipped; without this file it starts from the beginning.\n")
+    indices(mut out, "jobs", s.jobs, 12, false)
+    integer(mut out, "cash", s.inv.cash)
+    if !real(mut out, "seconds", s.seconds, false) { return 0 }
+    if !cars_line(mut out, s) { return 0 }
+    integer(mut out, "ride", s.ride.to_i64())
+    integer(mut out, "murray", s.murray.to_i64())
+    flag(mut out, "vesper_gone", s.vesper_gone)
+    flag(mut out, "murray_rang", s.murray_rang)
+    indices(mut out, "guns", s.inv.guns, 8, false)
+    integers(mut out, "ammo", s.inv.ammo)
+    integers(mut out, "magazine", s.inv.magazine)
+    integer(mut out, "weapon", s.inv.weapon.to_i64())
+    integer(mut out, "grenades", s.inv.grenades.to_i64())
+    if !real(mut out, "armor", s.armor.to_f64(), true) { return 0 }
+    indices(mut out, "tapes", s.tapes, 60, false)
+    indices(mut out, "jumps", s.jumps, 20, false)
+    indices(mut out, "races", s.races, 4, false)
+    indices(mut out, "spots", s.spots, 8, false)
+    if !real(mut out, "lap", s.lap.to_f64(), true) { return 0 }
+    indices(mut out, "wanted", s.wanted, 21, true)
+    if !real(mut out, "hour", s.hour.to_f64(), true) { return 0 }
+    integer(mut out, "score", s.score)
+    integer(mut out, "combo", s.combo)
+    integer(mut out, "earned", s.earned)
+    out.push_str("meters")
+    for q in s.meters {
+        if !decimal(mut out, q, false) { return 0 }
+    }
+    out.push_byte('\n')
+    if !real(mut out, "air", s.air.to_f64(), true) { return 0 }
+    if !real(mut out, "top", s.top.to_f64(), true) { return 0 }
+    integer(mut out, "stolen", s.stolen.to_i64())
+    integer(mut out, "crashes", s.crashes.to_i64())
+    integer(mut out, "wrecks", s.wrecks.to_i64())
+    integer(mut out, "busted", s.busted.to_i64())
+    integer(mut out, "wiped_out", s.wiped_out.to_i64())
+    if !names_lines(mut out, s) { return 0 }
+    indices(mut out, "lessons", s.lessons, 10, false)
+    integers(mut out, "told", s.told)
+    integers(mut out, "coach", s.coach)
+    integer(mut out, "tricks", s.tricks)
+    integer(mut out, "courier_streaks", s.courier_streaks.to_i64())
+    integer(mut out, "days", s.days)
+    integer(mut out, "chal_day", s.chal_day)
+    integer(mut out, "chal_kind", s.chal_kind.to_i64())
+    integer(mut out, "chal_prog", s.chal_prog.to_i64())
+    integer(mut out, "chal_done", s.chal_done.to_i64())
+    integers(mut out, "gear", s.gear)
+    integer(mut out, "gear_owned", s.gear_owned.to_i64())
+    flag(mut out, "pinned", s.pinned)
+    out.push_str("pin")
+    for q in s.pin {
+        if !decimal(mut out, q.to_f64(), true) { return 0 }
+    }
+    out.push_byte('\n')
+    flag(mut out, "music", s.music)
+    flag(mut out, "shake", s.shake)
+    flag(mut out, "invert", s.invert)
+    integer(mut out, "mouse", s.mouse.to_i64())
+    integer(mut out, "weather", s.weather.to_i64())
+    integer(mut out, "season", s.season.to_i64())
+    integer(mut out, "leaves", s.leaves.to_i64())
+    integer(mut out, "hud_hc", s.hud_hc.to_i64())
+    integer(mut out, "graphics", s.graphics.to_i64())
+    integer(mut out, "slow_motion", s.slow_motion.to_i64())
+    integer(mut out, "clock_runs", s.clock_runs.to_i64())
+    integer(mut out, "police", s.police.to_i64())
+    flag(mut out, "radio_off", s.radio_off)
+    integers(mut out, "camera", s.camera)
+    integers(mut out, "first_person", s.first_person)
+    out.push_str("end\n")
+    let n = out.len().to_i64()
+    if dst.len() < out.len() { return -n }
+    std.slice.copy_bytes(mut dst, out).to_i64()
+}
+
+@export("grid_save_write")
+pub fn serialize(s: Progress, mut dst: [u8]) -> i64 needs { Decimal } {
+    write_progress(s, mut dst)
+}
+
+test "writer returns negative required length without partial output" {
+    provide { Decimal } {
+        let tiny = [111u8; 2]
+        let n = write_progress(Progress {}, mut tiny)
+        assert n < -2 && tiny[0] == 111 && tiny[1] == 111
+    }
+}
+
+test "writer rejects oversized lists" {
+    provide { Decimal } {
+        let tiny = [111u8; 2]
+        assert write_progress(Progress { ride_count: 33 }, mut tiny) == 0
+        assert write_progress(Progress { skated_count: 201 }, mut tiny) == 0
+        assert tiny[0] == 111 && tiny[1] == 111
+    }
+}

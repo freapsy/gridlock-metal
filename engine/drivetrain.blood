@@ -1,0 +1,100 @@
+namespace gridlock
+
+// One call per simulated car and physics tick. The wheel contacts are solved
+// in the native chassis after this sampling of the driven axles.
+@repr(C) pub struct DriveState {
+    gear: i32
+    shift: f32
+    rpm: f32
+    engine: bool
+    upshift: bool
+    limit: f32
+    push: f32
+}
+@repr(C) pub struct Driveline {
+    gears: i32
+    vmax: f32
+    power: f32
+    pull: f32
+    red: f32
+    cam: f32
+    idle: f32
+    front: f32
+    front_radius: f32
+    rear_radius: f32
+}
+priv fn gearLimit(vmax: f32, gears: i32, gear: i32) -> f32 needs { Math } {
+    vmax * 1.05 * Math.pow(0.27, (gears-gear).to_f32() / (gears-1).to_f32())
+}
+@export("grid_drive")
+pub fn driveStep(mut d: DriveState, s: Driveline, fl: f32, fr: f32, rl: f32, rr: f32,
+                 speed: f32, throttle: f32, pedal: f32, health: f32, time: f32, id: i32,
+                 dead: bool, driver: bool, dt: f32) needs { Math } {
+    let rear = 1.0f32 - s.front
+    // Preserve Clang arm64's running sum, including its rounding per axle.
+    let wheels = (fl * s.front_radius).fma(s.front, 0.0)
+    wheels = (fr * s.front_radius).fma(s.front, wheels)
+    wheels = (rl * s.rear_radius).fma(rear, wheels)
+    wheels = (rr * s.rear_radius).fma(rear, wheels)
+    let forward = wheels / (s.front + s.front + rear + rear)
+    let reverse = throttle < 0.0 || (throttle == 0.0 && speed < -0.6 && d.gear == 0)
+    if reverse { d.gear = 0 } else if d.gear < 1 { d.gear = 1 }
+    // The torque for this tick uses the ratio *before* any change of gear.
+    d.limit = if reverse { 9.5 } else { gearLimit(s.vmax, s.gears, d.gear) }
+    let x = (if forward < 0.0 { -forward } else { forward }) / d.limit
+    let a = if speed < 0.0 { -speed } else { speed }
+    d.upshift = false
+    if !reverse && d.shift <= 0.0 {
+        if x > 0.95 && d.gear < s.gears && a > d.limit * 0.7 {
+            d.gear += 1
+            d.shift = 0.17
+            d.upshift = true
+        } else if d.gear > 1 {
+            let threshold = if throttle > 0.8 { 0.72f32 } else { 0.5f32 }
+            if a < gearLimit(s.vmax, s.gears, d.gear-1) * threshold { d.gear -= 1 }
+        }
+    }
+    let fine = mix(0.5, 1.0, clamp((health-0.08)/0.45, 0.0, 1.0))
+    if health < 0.25 && Math.modulo(time.fma(1.7, id.to_f32()), 1.0) < 0.22 { fine *= 0.3 }
+    d.push = 0.0
+    if throttle != 0.0 && d.shift <= 0.0 && x < 1.03 {
+        let q = maxf(x, 0.3)
+        let torque = (-0.75f32 * q).fma(q, q.fma(0.9, 0.72))
+        d.push = s.power*s.pull*1000.0*torque/(0.87*d.limit)*throttle*fine
+        if reverse { d.push *= 0.55 }
+        if s.cam > 0.0 {
+            let cam = smooth(s.cam-200.0, s.cam+250.0, d.rpm)
+            d.push *= (1.09f32 - 0.94f32).fma(cam, 0.94)
+        }
+    }
+    let freeRev = if x < 0.35 { pedal*0.34 } else { 0.0 }
+    let rpm = if dead { 0.0 } else { (s.red - s.idle).fma(maxf(minf(x, 1.08), freeRev), s.idle) }
+    let rate = if d.shift > 0.0 { 9.0f32 } else { 16.0f32 }
+    d.rpm = (d.rpm - rpm).fma(Math.exp(-rate * dt), rpm)
+    d.engine = !dead && (driver || d.engine)
+}
+
+priv fn testDriveline() -> Driveline {
+    Driveline {
+        gears: 5, vmax: 50.0, power: 95.0, pull: 1.0, red: 6300.0, cam: 0.0,
+        idle: 850.0, front: 1.0, front_radius: 0.3, rear_radius: 0.31
+    }
+}
+test "transmission cuts torque during the shift and ignores unloaded rear wheels" {
+    provide { Math } {
+        let d = DriveState { gear: 1, shift: 0.0, rpm: 5100.0, engine: true, upshift: false, limit: 0.0, push: 0.0 }
+        driveStep(mut d,testDriveline(),46.0,46.0,0.0,0.0,14.0,1.0,1.0,1.0,0.0,7,false,true,0.008)
+        assert d.gear == 2 && d.upshift && d.shift == 0.17 && d.push == 0.0
+        driveStep(mut d,testDriveline(),10.0,10.0,0.0,0.0,3.0,1.0,1.0,1.0,0.0,7,false,true,0.008)
+        assert !d.upshift && d.gear == 2 && d.push == 0.0
+    }
+}
+test "reverse coasts until the car slows and a dead engine winds down" {
+    provide { Math } {
+        let d = DriveState { gear: 1, shift: 0.0, rpm: 950.0, engine: false, upshift: false, limit: 0.0, push: 0.0 }
+        driveStep(mut d,testDriveline(),0.0,0.0,0.0,0.0,0.0,-0.5,0.5,1.0,0.0,7,false,true,0.008)
+        assert d.gear == 0 && d.push < 0.0 && d.engine
+        driveStep(mut d,testDriveline(),0.0,0.0,0.0,0.0,-1.0,0.0,0.0,0.0,0.0,7,true,true,0.008)
+        assert d.gear == 0 && !d.engine && d.push == 0.0 && d.rpm < 950.0
+    }
+}

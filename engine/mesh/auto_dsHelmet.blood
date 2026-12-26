@@ -1,0 +1,349 @@
+namespace mesh
+
+// Generated from war_gear.h::dsHelmet
+
+priv fn gen_lerpf_dsHelmet(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn gen_asin_dsHelmet(x: f32) -> f32 needs { Geometry, Extra } {
+    Extra.atan(x, Geometry.sqrt(larger(0.0, 1.0 - x * x)))
+}
+
+priv fn f_dsHelmet_baseAt0(fused: bool, z_phi: f32, z_lat: f32, z_ax: f32, z_ay: f32, z_az: f32) -> V3 needs { Geometry, Extra } {
+    return v(((z_ax * Geometry.cos(z_lat)) * Geometry.cos(z_phi)), (z_ay * Geometry.sin(z_lat)), ((z_az * Geometry.cos(z_lat)) * Geometry.sin(z_phi)))
+}
+
+priv fn f_dsHelmet_nrmAt1(fused: bool, z_p: V3, z_ax: f32, z_ay: f32, z_az: f32) -> V3 needs { Geometry, Extra } {
+    return norm(v((z_p.x / (z_ax * z_ax)), (z_p.y / (z_ay * z_ay)), (z_p.z / (z_az * z_az))))
+}
+
+priv fn f_dsHelmet_foldVal2(fused: bool, z_ph1: f32, z_ph2: f32, z_ph3: f32, z_phi: f32, z_lat: f32) -> f32 needs { Geometry, Extra } {
+    return mad(0.15, Geometry.sin(mad(2.0, z_lat, mad(9.0, z_phi, z_ph3, fused), fused)), mad(0.55, Geometry.sin(mad(1.4, z_lat, mad(5.0, z_phi, z_ph1, fused), fused)), (0.3 * Geometry.sin(mad(-1.9, z_lat, mad(3.0, z_phi, z_ph2, fused), fused))), fused), fused)
+}
+
+priv fn f_dsHelmet_clothP3(fused: bool, z_ph1: f32, z_ph2: f32, z_ph3: f32, z_phi: f32, z_lat: f32, z_fw: f32, z_extra: f32, z_ax: f32, z_ay: f32, z_az: f32) -> V3 needs { Geometry, Extra } {
+    let z_p0: V3 = f_dsHelmet_baseAt0(fused, z_phi, z_lat, z_ax, z_ay, z_az)
+    let z_f: f32 = ((0.026 * z_fw) * f_dsHelmet_foldVal2(fused, z_ph1, z_ph2, z_ph3, z_phi, z_lat))
+    let z_p: V3 = v((z_p0.x * (1.0 + z_f)), z_p0.y, (z_p0.z * (1.0 + z_f)))
+    return add(z_p, scale(f_dsHelmet_nrmAt1(fused, z_p0, z_ax, z_ay, z_az), z_extra))
+}
+
+priv fn f_dsHelmet_yCut4(fused: bool, z_phi: f32) -> f32 needs { Geometry, Extra } {
+    let z_t: f32 = Geometry.cos(z_phi)
+    return (if (z_t >= 0.0) { gen_lerpf_dsHelmet(-0.03, 0.055, z_t) } else { gen_lerpf_dsHelmet(-0.03, -0.035, (-(z_t))) })
+}
+
+priv fn f_dsHelmet_latMinOf5(fused: bool, z_oy: f32, z_phi: f32) -> f32 needs { Geometry, Extra } {
+    return gen_asin_dsHelmet(smaller(0.9, larger(-0.9, (f_dsHelmet_yCut4(fused, z_phi) / z_oy))))
+}
+
+priv fn f_dsHelmet_gogP6(fused: bool, z_ox: f32, z_oy: f32, z_oz: f32, z_phi: f32, z_lat: f32, z_extra: f32) -> V3 needs { Geometry, Extra } {
+    let z_p0: V3 = f_dsHelmet_baseAt0(fused, z_phi, z_lat, z_ox, z_oy, z_oz)
+    return add(z_p0, scale(f_dsHelmet_nrmAt1(fused, z_p0, z_ox, z_oy, z_oz), z_extra))
+}
+
+priv fn f_dsHelmet_strapRibbon7(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3) needs { Geometry, Extra } {
+    let z_p: [V3; 4] = [z_a, z_b, z_c, z_d]
+    let z_t: [V3; 4] = [zero(); 4]
+    let z_nn: [V3; 4] = [zero(); 4]
+    let z_w: [V3; 4] = [zero(); 4]
+    z_t[0u64] = norm(sub(z_p[1u64], z_p[0u64]))
+    z_t[1u64] = norm(add(norm(sub(z_p[2u64], z_p[1u64])), norm(sub(z_p[1u64], z_p[0u64]))))
+    z_t[2u64] = norm(add(norm(sub(z_p[3u64], z_p[2u64])), norm(sub(z_p[2u64], z_p[1u64]))))
+    z_t[3u64] = norm(sub(z_p[3u64], z_p[2u64]))
+    for z_k in 0i32..4i32 {
+        let z_nr: V3 = norm(v((z_p[z_k.to_u64()].x / 0.01), (z_p[z_k.to_u64()].y / 0.015625), (z_p[z_k.to_u64()].z / 0.006724)))
+        let z_q: V3 = sub(z_nr, scale(z_t[z_k.to_u64()], dot(z_nr, z_t[z_k.to_u64()])))
+        z_nn[z_k.to_u64()] = norm(z_q)
+        z_w[z_k.to_u64()] = norm(cross(z_nn[z_k.to_u64()], z_t[z_k.to_u64()]))
+    }
+    let z_hw: f32 = 0.008
+    let z_ht: f32 = 0.0016
+    let z_Ao: [V3; 4] = [zero(); 4]
+    let z_Bo: [V3; 4] = [zero(); 4]
+    let z_Ai: [V3; 4] = [zero(); 4]
+    let z_Bi: [V3; 4] = [zero(); 4]
+    for z_k in 0i32..4i32 {
+        let z_po: V3 = add(z_p[z_k.to_u64()], scale(z_nn[z_k.to_u64()], z_ht))
+        let z_pi: V3 = sub(z_p[z_k.to_u64()], scale(z_nn[z_k.to_u64()], z_ht))
+        z_Ao[z_k.to_u64()] = sub(z_po, scale(z_w[z_k.to_u64()], z_hw))
+        z_Bo[z_k.to_u64()] = add(z_po, scale(z_w[z_k.to_u64()], z_hw))
+        z_Ai[z_k.to_u64()] = sub(z_pi, scale(z_w[z_k.to_u64()], z_hw))
+        z_Bi[z_k.to_u64()] = add(z_pi, scale(z_w[z_k.to_u64()], z_hw))
+    }
+    for z_k in 0i32..3i32 {
+        mb_quad(mut m, mut out, z_Ao[z_k.to_u64()], z_Ao[((z_k + 1i32)).to_u64()], z_Bo[((z_k + 1i32)).to_u64()], z_Bo[z_k.to_u64()])
+        mb_quad(mut m, mut out, z_Ai[z_k.to_u64()], z_Bi[z_k.to_u64()], z_Bi[((z_k + 1i32)).to_u64()], z_Ai[((z_k + 1i32)).to_u64()])
+        mb_quad(mut m, mut out, z_Ao[z_k.to_u64()], z_Ai[z_k.to_u64()], z_Ai[((z_k + 1i32)).to_u64()], z_Ao[((z_k + 1i32)).to_u64()])
+        mb_quad(mut m, mut out, z_Bo[z_k.to_u64()], z_Bo[((z_k + 1i32)).to_u64()], z_Bi[((z_k + 1i32)).to_u64()], z_Bi[z_k.to_u64()])
+    }
+}
+
+priv fn model_dsHelmet(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_cloth: u32, z_dark: u32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    let z_ox: f32 = 0.116
+    let z_oy: f32 = 0.141
+    let z_oz: f32 = 0.098
+    let z_ix: f32 = 0.112
+    let z_iy: f32 = 0.137
+    let z_iz: f32 = 0.094
+    let z_N: i32 = 24i32
+    let z_K: i32 = 8i32
+    let z_latMax: f32 = 1.45
+    let z_rimDrop: f32 = 0.004
+    let z_ph1: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    let z_ph2: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    let z_ph3: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    let z_out: [[V3; 25]; 9] = [[zero(); 25]; 9]
+    let z_inn: [[V3; 25]; 9] = [[zero(); 25]; 9]
+    let z_lip: [V3; 25] = [zero(); 25]
+    let z_latOArr: [f32; 25] = [0.0; 25]
+    for z_i in 0i32..25i32 {
+        let z_phi: f32 = ((6.28318530717959f32 * ((z_i % (24i32))).to_f32()) / ((24i32)).to_f32())
+        let z_latO: f32 = f_dsHelmet_latMinOf5(fused, z_oy, z_phi)
+        z_latOArr[z_i.to_u64()] = z_latO
+        let z_latI: f32 = gen_asin_dsHelmet(smaller(0.9, larger(-0.9, ((f_dsHelmet_yCut4(fused, z_phi) - z_rimDrop) / z_iy))))
+        for z_k in 0i32..9i32 {
+            let z_fr: f32 = (z_k.to_f32() / ((8i32)).to_f32())
+            let z_lo: f32 = mad((z_latMax - z_latO), z_fr, z_latO, fused)
+            let z_li: f32 = mad((z_latMax - z_latI), z_fr, z_latI, fused)
+            let z_w: f32 = mad(0.55, (1.0 - z_fr), 0.45, fused)
+            z_out[z_k.to_u64()][z_i.to_u64()] = f_dsHelmet_clothP3(fused, z_ph1, z_ph2, z_ph3, z_phi, z_lo, z_w, 0.0, z_ox, z_oy, z_oz)
+            z_inn[z_k.to_u64()][z_i.to_u64()] = f_dsHelmet_clothP3(fused, z_ph1, z_ph2, z_ph3, z_phi, z_li, (z_w * 0.65), 0.0, z_ix, z_iy, z_iz)
+        }
+        let z_b: V3 = z_out[0u64][z_i.to_u64()]
+        z_lip[z_i.to_u64()] = v((z_b.x * 1.04), (f_dsHelmet_yCut4(fused, z_phi) - z_rimDrop), (z_b.z * 1.04))
+    }
+    m.st = finish(z_cloth, 11i32, 0.78, 0.0, 0.0)
+    let _hi_1: i32 = (24i32)
+    for z_i in 0i32.._hi_1 {
+        let _hi_2: i32 = (8i32)
+        for z_k in 0i32.._hi_2 {
+            mb_quad(mut m, mut out, z_out[z_k.to_u64()][z_i.to_u64()], z_out[((z_k + 1i32)).to_u64()][z_i.to_u64()], z_out[((z_k + 1i32)).to_u64()][((z_i + 1i32)).to_u64()], z_out[z_k.to_u64()][((z_i + 1i32)).to_u64()])
+        }
+        mb_quad(mut m, mut out, z_lip[z_i.to_u64()], z_out[0u64][z_i.to_u64()], z_out[0u64][((z_i + 1i32)).to_u64()], z_lip[((z_i + 1i32)).to_u64()])
+    }
+    let z_poleO: V3 = v(0.0, z_oy, 0.0)
+    for _j_3 in 0i32..12i32 {
+        let z_i: i32 = (0i32 + (_j_3 * 2i32))
+        mb_quad(mut m, mut out, z_poleO, z_out[((8i32)).to_u64()][((z_i + 2i32)).to_u64()], z_out[((8i32)).to_u64()][((z_i + 1i32)).to_u64()], z_out[((8i32)).to_u64()][z_i.to_u64()])
+    }
+    m.st = finish(z_dark, 11i32, 0.86, 0.0, 0.0)
+    let _hi_4: i32 = (24i32)
+    for z_i in 0i32.._hi_4 {
+        let _hi_5: i32 = (8i32)
+        for z_k in 0i32.._hi_5 {
+            mb_quad(mut m, mut out, z_inn[z_k.to_u64()][z_i.to_u64()], z_inn[z_k.to_u64()][((z_i + 1i32)).to_u64()], z_inn[((z_k + 1i32)).to_u64()][((z_i + 1i32)).to_u64()], z_inn[((z_k + 1i32)).to_u64()][z_i.to_u64()])
+        }
+        mb_quad(mut m, mut out, z_lip[z_i.to_u64()], z_lip[((z_i + 1i32)).to_u64()], z_inn[0u64][((z_i + 1i32)).to_u64()], z_inn[0u64][z_i.to_u64()])
+    }
+    let z_poleI: V3 = v(0.0, z_iy, 0.0)
+    for _j_6 in 0i32..12i32 {
+        let z_i: i32 = (0i32 + (_j_6 * 2i32))
+        mb_quad(mut m, mut out, z_poleI, z_inn[((8i32)).to_u64()][z_i.to_u64()], z_inn[((8i32)).to_u64()][((z_i + 1i32)).to_u64()], z_inn[((8i32)).to_u64()][((z_i + 2i32)).to_u64()])
+    }
+    m.st = finish(z_dark, 23i32, 0.78, 0.0, 0.0)
+    let z_hemD: [f32; 3] = [0.022, 0.062, 0.105]
+    let z_hemR: [f32; 3] = [0.001, 0.006, 0.001]
+    let z_hem: [[V3; 25]; 3] = [[zero(); 25]; 3]
+    for z_i in 0i32..25i32 {
+        let z_phi: f32 = ((6.28318530717959f32 * ((z_i % (24i32))).to_f32()) / ((24i32)).to_f32())
+        for z_q in 0i32..3i32 {
+            z_hem[z_q.to_u64()][z_i.to_u64()] = f_dsHelmet_clothP3(fused, z_ph1, z_ph2, z_ph3, z_phi, (z_latOArr[z_i.to_u64()] + z_hemD[z_q.to_u64()]), 0.95, z_hemR[z_q.to_u64()], z_ox, z_oy, z_oz)
+        }
+    }
+    let _hi_7: i32 = (24i32)
+    for z_i in 0i32.._hi_7 {
+        for z_q in 0i32..2i32 {
+            mb_quad(mut m, mut out, z_hem[z_q.to_u64()][z_i.to_u64()], z_hem[((z_q + 1i32)).to_u64()][z_i.to_u64()], z_hem[((z_q + 1i32)).to_u64()][((z_i + 1i32)).to_u64()], z_hem[z_q.to_u64()][((z_i + 1i32)).to_u64()])
+        }
+    }
+    let z_railD: [f32; 3] = [0.135, 0.205, 0.275]
+    let z_railR: [f32; 3] = [0.001, 0.0055, 0.001]
+    m.st = finish(z_dark, 0i32, 0.56, 0.0, 0.0)
+    for z_s in 0i32..2i32 {
+        let z_ra: f32 = (if (z_s == 0i32) { 0.78 } else { -1.86 })
+        let z_rb: f32 = (if (z_s == 0i32) { 1.86 } else { -0.78 })
+        let z_rail: [[V3; 6]; 3] = [[zero(); 6]; 3]
+        for z_j in 0i32..6i32 {
+            let z_phi: f32 = gen_lerpf_dsHelmet(z_ra, z_rb, (z_j.to_f32() / 5.0))
+            let z_lm: f32 = f_dsHelmet_latMinOf5(fused, z_oy, z_phi)
+            for z_q in 0i32..3i32 {
+                z_rail[z_q.to_u64()][z_j.to_u64()] = f_dsHelmet_clothP3(fused, z_ph1, z_ph2, z_ph3, z_phi, (z_lm + z_railD[z_q.to_u64()]), 0.93, z_railR[z_q.to_u64()], z_ox, z_oy, z_oz)
+            }
+        }
+        for z_j in 0i32..5i32 {
+            for z_q in 0i32..2i32 {
+                mb_quad(mut m, mut out, z_rail[z_q.to_u64()][z_j.to_u64()], z_rail[((z_q + 1i32)).to_u64()][z_j.to_u64()], z_rail[((z_q + 1i32)).to_u64()][((z_j + 1i32)).to_u64()], z_rail[z_q.to_u64()][((z_j + 1i32)).to_u64()])
+            }
+        }
+        m.st = finish(0x9AA1A6u32, 7i32, 0.34, 0.0, 0.85)
+        for z_b in 0i32..3i32 {
+            let z_j: i32 = (if (z_b == 0i32) { 1i32 } else { (if (z_b == 1i32) { 3i32 } else { 5i32 }) })
+            let z_phi: f32 = gen_lerpf_dsHelmet(z_ra, z_rb, (z_j.to_f32() / 5.0))
+            let z_lat: f32 = (f_dsHelmet_latMinOf5(fused, z_oy, z_phi) + z_railD[1u64])
+            let z_p: V3 = z_rail[1u64][z_j.to_u64()]
+            let z_n: V3 = f_dsHelmet_nrmAt1(fused, f_dsHelmet_baseAt0(fused, z_phi, z_lat, z_ox, z_oy, z_oz), z_ox, z_oy, z_oz)
+            mb_cyl(mut m, mut out, sub(z_p, scale(z_n, 0.0008)), add(z_p, scale(z_n, 0.0042)), 0.0026, 0.0026, 6i32, true)
+        }
+        m.st = finish(z_dark, 0i32, 0.56, 0.0, 0.0)
+    }
+    m.st = finish(0x9AA1A6u32, 7i32, 0.36, 0.0, 0.82)
+    let z_rivPhi: [f32; 4] = [2.45, 2.95, -2.45, -2.95]
+    for z_q in 0i32..4i32 {
+        let z_phi: f32 = z_rivPhi[z_q.to_u64()]
+        let z_lat: f32 = (f_dsHelmet_latMinOf5(fused, z_oy, z_phi) + 0.185)
+        let z_p: V3 = f_dsHelmet_clothP3(fused, z_ph1, z_ph2, z_ph3, z_phi, z_lat, 0.92, 0.003, z_ox, z_oy, z_oz)
+        let z_n: V3 = f_dsHelmet_nrmAt1(fused, f_dsHelmet_baseAt0(fused, z_phi, z_lat, z_ox, z_oy, z_oz), z_ox, z_oy, z_oz)
+        mb_cyl(mut m, mut out, sub(z_p, scale(z_n, 0.001)), add(z_p, scale(z_n, 0.004)), 0.003, 0.003, 6i32, true)
+    }
+    m.st = finish(z_dark, 0i32, 0.48, 0.0, 0.0)
+    let z_gLat: [f32; 3] = [0.7, 0.88, 1.06]
+    let z_gf: [[V3; 9]; 3] = [[zero(); 9]; 3]
+    let z_gb: [[V3; 9]; 3] = [[zero(); 9]; 3]
+    for z_q in 0i32..3i32 {
+        for z_j in 0i32..9i32 {
+            let z_phi: f32 = gen_lerpf_dsHelmet(-1.1, 1.1, (z_j.to_f32() / 8.0))
+            z_gf[z_q.to_u64()][z_j.to_u64()] = f_dsHelmet_gogP6(fused, z_ox, z_oy, z_oz, z_phi, z_gLat[z_q.to_u64()], 0.019)
+            z_gb[z_q.to_u64()][z_j.to_u64()] = f_dsHelmet_gogP6(fused, z_ox, z_oy, z_oz, z_phi, z_gLat[z_q.to_u64()], 0.0005)
+        }
+    }
+    for z_q in 0i32..2i32 {
+        for z_j in 0i32..8i32 {
+            mb_quad(mut m, mut out, z_gf[z_q.to_u64()][z_j.to_u64()], z_gf[((z_q + 1i32)).to_u64()][z_j.to_u64()], z_gf[((z_q + 1i32)).to_u64()][((z_j + 1i32)).to_u64()], z_gf[z_q.to_u64()][((z_j + 1i32)).to_u64()])
+        }
+    }
+    for z_j in 0i32..8i32 {
+        mb_quad(mut m, mut out, z_gf[0u64][z_j.to_u64()], z_gf[0u64][((z_j + 1i32)).to_u64()], z_gb[0u64][((z_j + 1i32)).to_u64()], z_gb[0u64][z_j.to_u64()])
+        mb_quad(mut m, mut out, z_gf[2u64][z_j.to_u64()], z_gb[2u64][z_j.to_u64()], z_gb[2u64][((z_j + 1i32)).to_u64()], z_gf[2u64][((z_j + 1i32)).to_u64()])
+    }
+    for z_q in 0i32..2i32 {
+        mb_quad(mut m, mut out, z_gf[z_q.to_u64()][0u64], z_gb[z_q.to_u64()][0u64], z_gb[((z_q + 1i32)).to_u64()][0u64], z_gf[((z_q + 1i32)).to_u64()][0u64])
+        mb_quad(mut m, mut out, z_gf[z_q.to_u64()][8u64], z_gf[((z_q + 1i32)).to_u64()][8u64], z_gb[((z_q + 1i32)).to_u64()][8u64], z_gb[z_q.to_u64()][8u64])
+    }
+    m.st = finish(0x20343Fu32, 0i32, 0.09, 0.0, 0.25)
+    let z_lensLat: [f32; 3] = [0.75, 0.88, 1.01]
+    for _j_8 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_8 * 2i32))
+        let z_la: f32 = (if (z_s < 0i32) { -0.98 } else { 0.16 })
+        let z_lb: f32 = (if (z_s < 0i32) { -0.16 } else { 0.98 })
+        let z_lf: [[V3; 4]; 3] = [[zero(); 4]; 3]
+        let z_lback: [[V3; 4]; 3] = [[zero(); 4]; 3]
+        for z_q in 0i32..3i32 {
+            for z_j in 0i32..4i32 {
+                let z_phi: f32 = gen_lerpf_dsHelmet(z_la, z_lb, (z_j.to_f32() / 3.0))
+                z_lf[z_q.to_u64()][z_j.to_u64()] = f_dsHelmet_gogP6(fused, z_ox, z_oy, z_oz, z_phi, z_lensLat[z_q.to_u64()], 0.022)
+                z_lback[z_q.to_u64()][z_j.to_u64()] = f_dsHelmet_gogP6(fused, z_ox, z_oy, z_oz, z_phi, z_lensLat[z_q.to_u64()], 0.019)
+            }
+        }
+        for z_q in 0i32..2i32 {
+            for z_j in 0i32..3i32 {
+                mb_quad(mut m, mut out, z_lf[z_q.to_u64()][z_j.to_u64()], z_lf[((z_q + 1i32)).to_u64()][z_j.to_u64()], z_lf[((z_q + 1i32)).to_u64()][((z_j + 1i32)).to_u64()], z_lf[z_q.to_u64()][((z_j + 1i32)).to_u64()])
+            }
+        }
+        for z_j in 0i32..3i32 {
+            mb_quad(mut m, mut out, z_lf[0u64][z_j.to_u64()], z_lf[0u64][((z_j + 1i32)).to_u64()], z_lback[0u64][((z_j + 1i32)).to_u64()], z_lback[0u64][z_j.to_u64()])
+            mb_quad(mut m, mut out, z_lf[2u64][z_j.to_u64()], z_lback[2u64][z_j.to_u64()], z_lback[2u64][((z_j + 1i32)).to_u64()], z_lf[2u64][((z_j + 1i32)).to_u64()])
+        }
+        for z_q in 0i32..2i32 {
+            mb_quad(mut m, mut out, z_lf[z_q.to_u64()][0u64], z_lback[z_q.to_u64()][0u64], z_lback[((z_q + 1i32)).to_u64()][0u64], z_lf[((z_q + 1i32)).to_u64()][0u64])
+            mb_quad(mut m, mut out, z_lf[z_q.to_u64()][3u64], z_lf[((z_q + 1i32)).to_u64()][3u64], z_lback[((z_q + 1i32)).to_u64()][3u64], z_lback[z_q.to_u64()][3u64])
+        }
+    }
+    m.st = finish(z_dark, 23i32, 0.8, 0.0, 0.0)
+    let z_strapLat: [f32; 3] = [0.8, 0.88, 0.96]
+    let z_strapR: [f32; 3] = [0.001, 0.006, 0.001]
+    let z_gs: [[V3; 17]; 3] = [[zero(); 17]; 3]
+    let z_gsA: f32 = 1.06
+    let z_gsB: f32 = (6.28318530717959f32 - 1.06)
+    for z_j in 0i32..17i32 {
+        let z_phi: f32 = gen_lerpf_dsHelmet(z_gsA, z_gsB, (z_j.to_f32() / 16.0))
+        for z_q in 0i32..3i32 {
+            z_gs[z_q.to_u64()][z_j.to_u64()] = f_dsHelmet_clothP3(fused, z_ph1, z_ph2, z_ph3, z_phi, z_strapLat[z_q.to_u64()], 0.65, z_strapR[z_q.to_u64()], z_ox, z_oy, z_oz)
+        }
+    }
+    for z_j in 0i32..16i32 {
+        for z_q in 0i32..2i32 {
+            mb_quad(mut m, mut out, z_gs[z_q.to_u64()][z_j.to_u64()], z_gs[((z_q + 1i32)).to_u64()][z_j.to_u64()], z_gs[((z_q + 1i32)).to_u64()][((z_j + 1i32)).to_u64()], z_gs[z_q.to_u64()][((z_j + 1i32)).to_u64()])
+        }
+    }
+    let z_adjBase: V3 = f_dsHelmet_baseAt0(fused, 3.14159265358979f32, 0.88, z_ox, z_oy, z_oz)
+    let z_adjN: V3 = f_dsHelmet_nrmAt1(fused, z_adjBase, z_ox, z_oy, z_oz)
+    let z_adjC: V3 = add(add(z_adjBase, scale(z_adjN, 0.0105)), v(draw(mut rng, -0.0006, 0.0006, fused), draw(mut rng, -0.0006, 0.0006, fused), 0.0))
+    let z_adjAng: f32 = Extra.atan(z_adjN.y, z_adjN.x)
+    m.st = finish(z_dark, 0i32, 0.52, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(z_adjC), fused), rot_z(z_adjAng), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.005, 0.0095, 0.015), 0i32)
+    m.xf = z_X0
+    let z_mntLat: f32 = gen_asin_dsHelmet(smaller(0.9, larger(-0.9, (0.076 / z_oy))))
+    let z_mBase: V3 = f_dsHelmet_baseAt0(fused, 0.0, z_mntLat, z_ox, z_oy, z_oz)
+    let z_mN: V3 = f_dsHelmet_nrmAt1(fused, z_mBase, z_ox, z_oy, z_oz)
+    let z_mAng: f32 = Extra.atan(z_mN.y, z_mN.x)
+    m.st = finish(z_dark, 7i32, 0.42, 0.0, 0.55)
+    m.xf = compose(compose(z_X0, trans(z_mBase), fused), rot_z(z_mAng), fused)
+    mb_cyl(mut m, mut out, v(0.0015, 0.0, 0.0), v(0.0105, 0.0, 0.0), 0.0235, 0.0205, 10i32, true)
+    mb_box(mut m, mut out, v(0.0145, -0.002, 0.0), v(0.004, 0.01, 0.0165), 0i32)
+    mb_box(mut m, mut out, v(0.0145, -0.004, 0.021), v(0.0035, 0.009, 0.0045), 0i32)
+    mb_cyl(mut m, mut out, v(0.0135, -0.014, 0.0225), v(0.0135, 0.002, 0.0225), 0.002, 0.002, 6i32, true)
+    m.st = finish(0x9AA1A6u32, 7i32, 0.34, 0.0, 0.85)
+    for _j_9 in 0i32..2i32 {
+        let z_sy: i32 = (-1i32 + (_j_9 * 2i32))
+        for _j_10 in 0i32..2i32 {
+            let z_sz: i32 = (-1i32 + (_j_10 * 2i32))
+            let z_yy: f32 = (z_sy.to_f32() * 0.0145)
+            let z_zz: f32 = (z_sz.to_f32() * 0.0135)
+            mb_cyl(mut m, mut out, v(0.009, z_yy, z_zz), v(0.0128, z_yy, z_zz), 0.0027, 0.0027, 6i32, true)
+        }
+    }
+    m.xf = z_X0
+    for _j_11 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_11 * 2i32))
+        let z_phi: f32 = (if (z_s > 0i32) { 1.32 } else { -1.32 })
+        let z_lat: f32 = (f_dsHelmet_latMinOf5(fused, z_oy, z_phi) + 0.035)
+        let z_cp: V3 = f_dsHelmet_clothP3(fused, z_ph1, z_ph2, z_ph3, z_phi, z_lat, 0.95, 0.004, z_ox, z_oy, z_oz)
+        let z_cn: V3 = f_dsHelmet_nrmAt1(fused, f_dsHelmet_baseAt0(fused, z_phi, z_lat, z_ox, z_oy, z_oz), z_ox, z_oy, z_oz)
+        m.xf = z_X0
+        m.st = finish(z_dark, 7i32, 0.48, 0.0, 0.45)
+        mb_box(mut m, mut out, z_cp, v(0.0105, 0.0055, 0.0105), 0i32)
+        m.st = finish(0x9AA1A6u32, 7i32, 0.34, 0.0, 0.85)
+        mb_cyl(mut m, mut out, add(z_cp, scale(z_cn, 0.007)), add(z_cp, scale(z_cn, 0.0115)), 0.0028, 0.0028, 6i32, true)
+        let z_A: V3 = add(z_cp, v(0.0015, -0.0055, (z_s.to_f32() * 0.001)))
+        let z_sl: f32 = draw(mut rng, -0.0012, 0.0012, fused)
+        let z_B: V3 = v((0.046 + z_sl), -0.055, (z_s.to_f32() * 0.0725))
+        let z_C: V3 = v(mad((-(z_sl)), 0.5, 0.0635, fused), -0.0905, (z_s.to_f32() * 0.037))
+        let z_D: V3 = v(0.075, -0.115, 0.0)
+        m.st = finish(z_dark, 11i32, 0.84, 0.0, 0.0)
+        f_dsHelmet_strapRibbon7(fused, mut m, mut out, z_A, z_B, z_C, z_D)
+    }
+    m.st = finish(z_dark, 7i32, 0.42, 0.0, 0.5)
+    mb_box(mut m, mut out, v(0.075, -0.114, 0.0), v(0.0075, 0.005, 0.011), 0i32)
+    m.st = finish(z_dark, 23i32, 0.86, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.074, -0.1205, 0.0), v(0.016, 0.0055, 0.021), 0i32)
+    m.st = finish(z_cloth, 11i32, 0.8, 0.0, 0.0)
+    for _j_12 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_12 * 2i32))
+        let z_phi: f32 = (if (z_s > 0i32) { 2.35 } else { -2.35 })
+        let z_lm: f32 = f_dsHelmet_latMinOf5(fused, z_oy, z_phi)
+        let z_tp: [V3; 4] = [zero(); 4]
+        for z_k in 0i32..4i32 {
+            let z_lat: f32 = mad(z_k.to_f32(), 0.16, (z_lm + 0.24), fused)
+            z_tp[z_k.to_u64()] = f_dsHelmet_clothP3(fused, z_ph1, z_ph2, z_ph3, z_phi, z_lat, 0.85, 0.0035, z_ox, z_oy, z_oz)
+        }
+        let _pts_13: [V3; 4] = [z_tp[0u64], z_tp[1u64], z_tp[2u64], z_tp[3u64]]
+        mb_tube(mut m, mut out, _pts_13, 0.0022, 5i32)
+    }
+    m.xf = z_X0
+}
+
+// Test defaults for additional parameters: cloth: u32 = 0x806344u32, dark: u32 = 0x302a27u32
+@export("grid_placed_dsHelmet")
+pub fn grid_placed_dsHelmet(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement, arg_cloth: u32, arg_dark: u32) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsHelmet(mut m, mut out, mut rng, fused, arg_cloth, arg_dark)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

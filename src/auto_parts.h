@@ -1,6 +1,7 @@
 // What is inside a car. Drafted by DeepSeek V4.1 Flash: metres, +x ahead, origin in the middle.
 #pragma once
 static void dsEngine(MB &m) {
+  if (NightMesh::append<grid_placed_dsEngine>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng rng(123);
     const float C = 0.70710678f;
@@ -273,6 +274,7 @@ static void dsEngine(MB &m) {
     m.X = X0;
 }
 static void dsGearbox(MB &m){
+  if (NightMesh::append<grid_placed_dsGearbox>(m, 123u)) return;
     const float CY=0.43f;
     const mat4 X0=m.X;
     Rng rng(7341);
@@ -476,6 +478,7 @@ static void dsGearbox(MB &m){
     m.X=X0;
 }
 static void dsAxle(MB &m) {
+  if (NightMesh::append<grid_placed_dsAxle>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(123);
 
@@ -634,6 +637,7 @@ static void dsAxle(MB &m) {
 }
 static void dsExhaust(MB &m)
 {
+  if (NightMesh::append<grid_placed_dsExhaust>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(0xE0A057);
     const vec3 Z{0.0f, 0.0f, 1.0f};
@@ -846,6 +850,7 @@ static void dsExhaust(MB &m)
 }
 static void dsCarSeat(MB &m, unsigned cloth)
 {
+  if (NightMesh::append<grid_placed_dsCarSeat>(m, 123u, cloth)) return;
     const mat4 X0 = m.X;
     Rng r(7331);
     auto dk = [](unsigned c, int f) -> unsigned {
@@ -983,6 +988,7 @@ static void dsCarSeat(MB &m, unsigned cloth)
     m.X = X0;
 }
 static void dsRadiator2(MB &m) {
+  if (NightMesh::append<grid_placed_dsRadiator2>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng rng(123);
 
@@ -1090,6 +1096,7 @@ static void dsRadiator2(MB &m) {
     m.X = X0;
 }
 static void dsBattery(MB &m) {
+  if (NightMesh::append<grid_placed_dsBattery>(m, 123u)) return;
     const mat4 X0 = m.X;
     const auto st0 = m.st;
     Rng rng(7319);
@@ -1292,6 +1299,7 @@ static void dsBattery(MB &m) {
     m.X = X0;
 }
 static void dsFuelTank(MB &m) {
+  if (NightMesh::append<grid_placed_dsFuelTank>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng rng(123);
     const int N = 32;
@@ -1515,6 +1523,7 @@ static void dsFuelTank(MB &m) {
     m.X = X0;
 }
 static void dsSteeringWheel(MB &m) {
+  if (NightMesh::append<grid_placed_dsSteeringWheel>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(123);
 
@@ -1652,6 +1661,7 @@ static void dsSteeringWheel(MB &m) {
     m.X = X0;
 }
 static void dsDashPanel(MB &m) {
+  if (NightMesh::append<grid_placed_dsDashPanel>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng rng(4711);
     auto rust = [&](vec3 c, vec3 h) {
@@ -1861,6 +1871,7 @@ static void dsDashPanel(MB &m) {
     m.X = X0;
 }
 static void dsBikeEngine(MB &m) {
+  if (NightMesh::append<grid_placed_dsBikeEngine>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng rng(123);
     const Finish cast = S(0x8D9294, M_METAL, 0.66f, 0.0f, 0.45f);
@@ -2067,6 +2078,7 @@ static void dsBikeEngine(MB &m) {
     m.X = X0;
 }
 static void dsBikeWheel(MB &m) {
+  if (NightMesh::append<grid_placed_dsBikeWheel>(m, 123u)) return;
     const mat4 X0 = m.X;
     const float TT = (float)TAU;
     Rng rng(9173);
@@ -2192,6 +2204,7 @@ static void dsBikeWheel(MB &m) {
     m.X = X0;
 }
 static void dsBikeTank(MB &m, unsigned farbe) {
+  if (NightMesh::append<grid_placed_dsBikeTank>(m, 123u, farbe)) return;
     const mat4 X0 = m.X;
     Rng rng(123);
     const float T0 = -0.112f, T1 = 0.492f;
@@ -2462,6 +2475,7 @@ static void dsBikeTank(MB &m, unsigned farbe) {
 }
 static void dsTruckAxle(MB &m)
 {
+  if (NightMesh::append<grid_placed_dsTruckAxle>(m, 123u)) return;
     const mat4 X0 = m.X;
     const float k = 0.23f;
 
@@ -2627,6 +2641,7 @@ static void dsTruckAxle(MB &m)
     m.X = X0;
 }
 static void dsCargo(MB &m, int seed) {
+  if (NightMesh::append<grid_placed_dsCargo>(m, uint32_t(seed))) return;
     Rng r(seed);
     const mat4 X0 = m.X;
 
@@ -2833,6 +2848,7 @@ static void dsCargo(MB &m, int seed) {
     m.X = X0;
 }
 static void dsBikeFork(MB &m) {
+  if (NightMesh::append<grid_placed_dsBikeFork>(m, 123u)) return;
     const mat4 X0 = m.X;
     m.X = X0;
 
@@ -3086,6 +3102,7 @@ static void dsBikeFork(MB &m) {
 
 static void dsStrut(MB &m)
 {
+  if (NightMesh::append<grid_placed_dsStrut>(m, 123u)) return;
     const mat4 X0 = m.X;
     auto V = [](float x, float y, float z) { return vec3{x, y, z}; };
     Rng r(123);
@@ -3304,6 +3321,7 @@ static void dsStrut(MB &m)
 }
 
 static void dsBrickClump(MB &m, int seed) {
+  if (NightMesh::append<grid_placed_dsBrickClump>(m, uint32_t(seed))) return;
     const mat4 X0 = m.X;
     Rng r(seed);
     const float yaw = 0.5235988f;
@@ -3501,6 +3519,7 @@ static void dsBrickClump(MB &m, int seed) {
 }
 
 static void dsBurstTyre(MB &m, int seed){
+  if (NightMesh::append<grid_placed_dsBurstTyre>(m, uint32_t(seed))) return;
     Rng r(seed);
     const mat4 X0 = m.X;
     const float gapA = 0.72f, gapB = 1.68f;
@@ -3775,6 +3794,7 @@ static void dsBurstTyre(MB &m, int seed){
 
 static void dsDriveShaft(MB &m)
 {
+  if (NightMesh::append<grid_placed_dsDriveShaft>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng rng(0x51A7);
     const float CY = 0.082f, HX = 0.434f, SAG = 0.010f, BOW = 0.008f, TUBE_R = 0.048f;
@@ -3950,6 +3970,7 @@ static void dsDriveShaft(MB &m)
 }
 
 static void dsInlineFour(MB &m) {
+  if (NightMesh::append<grid_placed_dsInlineFour>(m, 123u)) return;
     const mat4 X0 = m.X;
 
     m.st = S(0x2A2C2F, M_METAL, 0.58f, 0.0f, 0.65f);
@@ -4137,6 +4158,7 @@ static void dsInlineFour(MB &m) {
 }
 
 static void dsRadiatorSmashed(MB &m){
+  if (NightMesh::append<grid_placed_dsRadiatorSmashed>(m, 123u)) return;
     const mat4 X0 = m.X;
     auto fx = [](float z){
         float t = clampf(fabsf(z) / 0.375f, 0.0f, 1.0f);
@@ -4351,6 +4373,7 @@ static void dsRadiatorSmashed(MB &m){
 
 static void dsCrashBeam(MB &m)
 {
+  if (NightMesh::append<grid_placed_dsCrashBeam>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng rng(0x51A7);
     const float YC = 0.45f, HW = 0.675f, TH = 0.0025f;
@@ -4592,6 +4615,7 @@ static void dsCrashBeam(MB &m)
 }
 
 static void dsHeadlampBroken(MB &m) {
+  if (NightMesh::append<grid_placed_dsHeadlampBroken>(m, 123u)) return;
     const mat4 X0 = m.X;
     const float cy = 0.090f;
     Rng rng(24317);
@@ -4787,6 +4811,7 @@ static void dsHeadlampBroken(MB &m) {
 
 static void dsAirIntake(MB &m)
 {
+  if (NightMesh::append<grid_placed_dsAirIntake>(m, 123u)) return;
     const mat4 X0 = m.X;
     const Finish fBox = S(0x141518, M_PLAIN, 0.70f, 0.0f, 0.0f);
     const Finish fRub = S(0x101112, M_RUBBER, 0.88f, 0.0f, 0.0f);

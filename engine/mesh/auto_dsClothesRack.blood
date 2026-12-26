@@ -1,0 +1,239 @@
+namespace mesh
+
+// Generated from block_parts.h::dsClothesRack
+
+priv fn gen_tube_count_dsClothesRack(mut m: Builder, mut out: [Command], pts: [V3], count: u64, r: f32, seg: i32) {
+    if count == 0 { return }
+    for i in 1u64..count {
+        mb_cyl(mut m, mut out, pts[i-1u64], pts[i], r, r, seg, false)
+    }
+    for i in 0u64..count {
+        mb_ball(mut m, mut out, pts[i], v(r,r,r), seg, 4)
+    }
+}
+
+priv fn f_dsClothesRack_wAt0(fused: bool, z_wTop: f32, z_flare: f32, z_t: f32) -> f32 needs { Geometry, Extra } {
+    return (z_wTop * mad((z_flare * z_t), z_t, mad(-0.06, Geometry.sin((3.14159265358979f32 * z_t)), 1.0, fused), fused))
+}
+
+priv fn f_dsClothesRack_cxAt1(fused: bool, z_ph: f32, z_t: f32) -> f32 needs { Geometry, Extra } {
+    return (((0.005 * Geometry.sin(mad(2.4, z_t, z_ph, fused))) * z_t) * z_t)
+}
+
+priv fn f_dsClothesRack_fz2(fused: bool, z_yTop: f32, z_L: f32, z_depth0: f32, z_ph: f32, z_amp: f32, z_xn: f32, z_y: f32) -> f32 needs { Geometry, Extra } {
+    let z_t: f32 = ((z_yTop - z_y) / z_L)
+    let z_d: f32 = (z_depth0 * mad(0.1, z_t, 0.94, fused))
+    let z_zc: f32 = ((0.002 * Geometry.sin(mad(z_ph, 1.3, (2.7 * z_t), fused))) * z_t)
+    let z_fold: f32 = ((z_amp * mad(0.62, Geometry.sin(mad(1.6, z_t, mad(2.6, z_xn, z_ph, fused), fused)), (0.38 * Geometry.sin(mad(2.4, z_t, mad(4.9, z_xn, (-((z_ph * 0.7))), fused), fused))), fused)) * mad(0.65, absolute(z_xn), 0.35, fused))
+    return ((z_zc + z_d) + z_fold)
+}
+
+priv fn model_dsClothesRack(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(9u32)
+    let z_types: [i32; 22] = [0i32, 1i32, 2i32, 0i32, 2i32, 1i32, 0i32, 1i32, 2i32, 1i32, 0i32, 1i32, 2i32, 0i32, 2i32, 1i32, 0i32, 1i32, 2i32, 0i32, 1i32, 0i32]
+    let z_pal: [i32; 22] = [2043197i32, 7020074i32, 4939066i32, 13214247i32, 14275269i32, 2829102i32, 8010542i32, 5532283i32, 9325147i32, 4090714i32, 10902834i32, 6050928i32, 12109017i32, 10235695i32, 3100495i32, 14726537i32, 4474942i32, 7568524i32, 9132587i32, 3037832i32, 12544867i32, 4865845i32]
+    m.st = finish(0xD6DADFu32, 7i32, 0.13, 0.0, 1.0)
+    mb_cyl(mut m, mut out, v(0.0, 1.525, -0.75), v(0.0, 1.525, 0.75), 0.015, 0.015, 14i32, true)
+    for _j_1 in 0i32..2i32 {
+        let z_sz: i32 = (-1i32 + (_j_1 * 2i32))
+        let z_z: f32 = (0.732 * z_sz.to_f32())
+        m.st = finish(0xD6DADFu32, 7i32, 0.13, 0.0, 1.0)
+        mb_cyl(mut m, mut out, v(0.0, 0.16, z_z), v(0.0, 1.525, z_z), 0.017, 0.017, 12i32, true)
+        mb_cyl(mut m, mut out, v(-0.31, 0.17, z_z), v(0.31, 0.17, z_z), 0.018, 0.018, 10i32, true)
+        mb_cyl(mut m, mut out, v(0.0, 1.525, (z_z - 0.016)), v(0.0, 1.525, (z_z + 0.016)), 0.0225, 0.0225, 10i32, true)
+        mb_cyl(mut m, mut out, v(-0.272, 0.184, z_z), v(0.0, 0.55, z_z), 0.01, 0.01, 8i32, true)
+        mb_cyl(mut m, mut out, v(0.272, 0.184, z_z), v(0.0, 0.55, z_z), 0.01, 0.01, 8i32, true)
+    }
+    for _j_2 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_2 * 2i32))
+        for _j_3 in 0i32..2i32 {
+            let z_sz_2: i32 = (-1i32 + (_j_3 * 2i32))
+            let z_x: f32 = (0.255 * z_sx.to_f32())
+            let z_z_2: f32 = (0.722 * z_sz_2.to_f32())
+            m.st = finish(0x1B1C1Eu32, 23i32, 0.86, 0.0, 0.0)
+            mb_cyl(mut m, mut out, v(z_x, 0.05, (z_z_2 - 0.017)), v(z_x, 0.05, (z_z_2 + 0.017)), 0.05, 0.05, 12i32, true)
+            m.st = finish(0x555A60u32, 7i32, 0.5, 0.0, 1.0)
+            mb_cyl(mut m, mut out, v(z_x, 0.05, (z_z_2 - 0.021)), v(z_x, 0.05, (z_z_2 + 0.021)), 0.013, 0.013, 6i32, true)
+            m.st = finish(0x44484Du32, 7i32, 0.55, 0.0, 0.9)
+            for _j_4 in 0i32..2i32 {
+                let z_pz: i32 = (-1i32 + (_j_4 * 2i32))
+                mb_box(mut m, mut out, v(z_x, 0.092, mad(0.022, z_pz.to_f32(), z_z_2, fused)), v(0.022, 0.036, 0.005), 0i32)
+            }
+            m.st = finish(0xD6DADFu32, 7i32, 0.13, 0.0, 1.0)
+            mb_cyl(mut m, mut out, v(z_x, 0.115, z_z_2), v(z_x, 0.17, z_z_2), 0.0105, 0.0105, 6i32, true)
+            mb_cyl(mut m, mut out, v(z_x, 0.125, z_z_2), v(z_x, 0.145, z_z_2), 0.019, 0.019, 8i32, true)
+        }
+    }
+    for z_i in 0i32..22i32 {
+        let z_gz: f32 = mad(z_i.to_f32(), (1.368 / 21.0), -0.684, fused)
+        m.xf = compose(z_X0, trans(v(0.0, 0.0, z_gz)), fused)
+        let z_type: i32 = z_types[z_i.to_u64()]
+        let z_jacket: bool = (z_type == 0i32)
+        let z_shirt: bool = (z_type == 1i32)
+        let z_dress: bool = (z_type == 2i32)
+        let z_col: i32 = z_pal[((((z_i * 7i32) + 3i32) % 22i32)).to_u64()]
+        let z_dcol: i32 = (((z_col >> 2i32) & 4144959i32) * 3i32)
+        let z_rough: f32 = (0.8 + draw(mut rng, 0.0, 0.14, fused))
+        let z_wTop: f32 = (0.203 + draw(mut rng, 0.0, 0.018, fused))
+        let z_L: f32 = 0.0
+        let z_flare: f32 = 0.0
+        if z_dress {
+            z_L = (1.02 + draw(mut rng, 0.0, 0.12, fused))
+            z_flare = (0.17 + draw(mut rng, 0.0, 0.11, fused))
+        } else if z_jacket {
+            z_L = (0.6 + draw(mut rng, 0.0, 0.1, fused))
+            z_flare = (0.04 + draw(mut rng, 0.0, 0.05, fused))
+        } else {
+            z_L = (0.69 + draw(mut rng, 0.0, 0.09, fused))
+            z_flare = (0.05 + draw(mut rng, 0.0, 0.04, fused))
+        }
+        let z_yTop: f32 = 1.462
+        let z_yBot: f32 = (z_yTop - z_L)
+        let z_depth0: f32 = (0.014 + draw(mut rng, 0.0, 0.0035, fused))
+        let z_amp: f32 = ((if z_dress { 0.006 } else { 0.0045 }) + draw(mut rng, 0.0, 0.0035, fused))
+        let z_ph: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        m.st = finish(0xD6DADFu32, 7i32, 0.13, 0.0, 1.0)
+        let _pts_5: [V3; 4] = [v(0.0, 1.455, 0.0), v(0.0175, 1.525, 0.0), v(0.0, 1.5425, 0.0), v(-0.0175, 1.525, 0.0)]
+        mb_tube(mut m, mut out, _pts_5, 0.003, 6i32)
+        if gridlock.rng_chance(mut rng, 0.65) {
+            m.st = finish(0x9A6A3Cu32, 8i32, 0.64, 0.0, 0.0)
+        } else {
+            m.st = finish(0x24262Au32, 0i32, 0.58, 0.0, 0.0)
+        }
+        mb_box(mut m, mut out, v(0.0, 1.451, 0.0), v((z_wTop + 0.004), 0.005, 0.007), 0i32)
+        let z_NP: i32 = 10i32
+        let z_NR: i32 = (if z_dress { 6i32 } else { 5i32 })
+        let z_XF: [f32; 10] = [-1.0, -0.52, 0.0, 0.52, 1.0, 1.0, 0.52, 0.0, -0.52, -1.0]
+        let z_P: [[V3; 10]; 6] = [[zero(); 10]; 6]
+        for z_rr in 0i32..z_NR {
+            let z_t: f32 = (z_rr.to_f32() / ((z_NR - 1i32)).to_f32())
+            let z_y: f32 = mad((-(z_L)), z_t, z_yTop, fused)
+            let z_w: f32 = (z_wTop * mad((z_flare * z_t), z_t, mad(-0.06, Geometry.sin((3.14159265358979f32 * z_t)), 1.0, fused), fused))
+            let z_cx: f32 = (((0.005 * Geometry.sin(mad(2.4, z_t, z_ph, fused))) * z_t) * z_t)
+            let z_d: f32 = (z_depth0 * mad(0.1, z_t, 0.94, fused))
+            let z_zc: f32 = ((0.002 * Geometry.sin(mad(z_ph, 1.3, (2.7 * z_t), fused))) * z_t)
+            let _hi_6: i32 = (10i32)
+            for z_j in 0i32.._hi_6 {
+                let z_xn: f32 = z_XF[z_j.to_u64()]
+                let z_bk: bool = (z_j >= 5i32)
+                let z_fold: f32 = 0.0
+                if (!(z_bk)) {
+                    z_fold = (z_amp * mad(0.62, Geometry.sin(mad(1.6, z_t, mad(2.6, z_xn, z_ph, fused), fused)), (0.38 * Geometry.sin(mad(2.4, z_t, mad(4.9, z_xn, (-((z_ph * 0.7))), fused), fused))), fused))
+                } else {
+                    z_fold = (z_amp * mad(0.58, Geometry.sin((mad(1.2, z_t, mad(2.5, z_xn, (-((z_ph * 1.6))), fused), fused) + 0.9)), (0.42 * Geometry.sin(mad(2.8, z_t, mad(4.7, z_xn, (z_ph * 0.9), fused), fused))), fused))
+                }
+                z_fold = (z_fold * mad(0.65, absolute(z_xn), 0.35, fused))
+                z_P[z_rr.to_u64()][z_j.to_u64()] = v(mad(z_xn, z_w, z_cx, fused), z_y, ((z_zc + (if z_bk { (-(z_d)) } else { z_d })) + z_fold))
+            }
+        }
+        m.st = finish(z_col.to_u32(), 11i32, z_rough, 0.0, 0.0)
+        let _hi_7: i32 = (z_NR - 1i32)
+        for z_rr_2 in 0i32.._hi_7 {
+            let _hi_8: i32 = (10i32)
+            for z_j_2 in 0i32.._hi_8 {
+                mb_quad(mut m, mut out, z_P[((z_rr_2 + 1i32)).to_u64()][z_j_2.to_u64()], z_P[((z_rr_2 + 1i32)).to_u64()][(((z_j_2 + 1i32) % (10i32))).to_u64()], z_P[z_rr_2.to_u64()][(((z_j_2 + 1i32) % (10i32))).to_u64()], z_P[z_rr_2.to_u64()][z_j_2.to_u64()])
+            }
+        }
+        mb_quad(mut m, mut out, z_P[((z_NR - 1i32)).to_u64()][9u64], z_P[((z_NR - 1i32)).to_u64()][5u64], z_P[((z_NR - 1i32)).to_u64()][4u64], z_P[((z_NR - 1i32)).to_u64()][0u64])
+        let z_shortS: bool = (z_dress && gridlock.rng_chance(mut rng, 0.35))
+        let z_sr: f32 = (if z_jacket { 0.03 } else { (if z_shirt { 0.027 } else { 0.025 }) })
+        for _j_9 in 0i32..2i32 {
+            let z_ss: i32 = (-1i32 + (_j_9 * 2i32))
+            let z_z1: f32 = draw(mut rng, -0.0015, 0.0015, fused)
+            let z_z2: f32 = draw(mut rng, -0.0015, 0.0015, fused)
+            let z_z3: f32 = draw(mut rng, -0.0015, 0.0015, fused)
+            let z_wob: f32 = draw(mut rng, -0.008, 0.008, fused)
+            let z_p0: V3 = v((z_ss.to_f32() * (z_wTop - 0.012)), 1.438, 0.0)
+            if z_shortS {
+                let z_sp: [V3; 512] = [z_p0, v((z_ss.to_f32() * (z_wTop + 0.04)), mad(z_wob, 0.5, 1.325, fused), 0.001), v((z_ss.to_f32() * (z_wTop + 0.03)), (1.255 + z_wob), z_z3), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero()]
+                let _len_z_sp: u64 = 3u64
+                gen_tube_count_dsClothesRack(mut m, mut out, z_sp, _len_z_sp, z_sr, 8i32)
+            } else {
+                let z_cuffY: f32 = ((if z_dress { 0.9 } else { 0.885 }) + draw(mut rng, 0.0, 0.055, fused))
+                if z_jacket {
+                    let z_sp_2: [V3; 512] = [z_p0, v((z_ss.to_f32() * (z_wTop + 0.048)), (1.225 + z_wob), z_z1), v((z_ss.to_f32() * (z_wTop + 0.04)), 1.075, z_z2), v((z_ss.to_f32() * (z_wTop + 0.028)), z_cuffY, z_z3), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero()]
+                    let _len_z_sp_2: u64 = 4u64
+                    gen_tube_count_dsClothesRack(mut m, mut out, z_sp_2, _len_z_sp_2, z_sr, 8i32)
+                } else {
+                    let z_sp_3: [V3; 512] = [z_p0, v((z_ss.to_f32() * (z_wTop + 0.047)), (1.155 + z_wob), z_z1), v((z_ss.to_f32() * (z_wTop + 0.028)), z_cuffY, z_z3), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero()]
+                    let _len_z_sp_3: u64 = 3u64
+                    gen_tube_count_dsClothesRack(mut m, mut out, z_sp_3, _len_z_sp_3, z_sr, 8i32)
+                }
+            }
+        }
+        if z_jacket {
+            m.st = finish(z_dcol.to_u32(), 11i32, z_rough, 0.0, 0.0)
+            mb_box(mut m, mut out, v(0.0, (z_yTop + 0.002), 0.0), v(0.058, 0.013, (z_depth0 + 0.014)), 0i32)
+            let z_zipTop: f32 = (z_yTop - 0.045)
+            let z_zipBot: f32 = (z_yBot + 0.015)
+            let z_zLen: f32 = (z_zipTop - z_zipBot)
+            let z_zMid: f32 = mad(-0.5, z_zLen, z_zipTop, fused)
+            m.st = finish(0xC2C6CAu32, 7i32, 0.25, 0.0, 1.0)
+            mb_box(mut m, mut out, v(0.0, z_zMid, (f_dsClothesRack_fz2(fused, z_yTop, z_L, z_depth0, z_ph, z_amp, 0.0, z_zMid) - 0.001)), v(0.007, (0.5 * z_zLen), 0.008), 0i32)
+            if gridlock.rng_chance(mut rng, 0.7) {
+                let z_yPull: f32 = (z_yTop - 0.115)
+                mb_box(mut m, mut out, v(0.0, z_yPull, (f_dsClothesRack_fz2(fused, z_yTop, z_L, z_depth0, z_ph, z_amp, 0.0, z_yPull) + 0.006)), v(0.006, 0.013, 0.004), 0i32)
+            }
+            m.st = finish(z_dcol.to_u32(), 11i32, z_rough, 0.0, 0.0)
+            let z_yP: f32 = mad(0.24, z_L, z_yBot, fused)
+            let z_tP: f32 = ((z_yTop - z_yP) / z_L)
+            for _j_10 in 0i32..2i32 {
+                let z_ss_2: i32 = (-1i32 + (_j_10 * 2i32))
+                let z_xn_2: f32 = (0.52 * z_ss_2.to_f32())
+                mb_box(mut m, mut out, v(mad(z_xn_2, f_dsClothesRack_wAt0(fused, z_wTop, z_flare, z_tP), f_dsClothesRack_cxAt1(fused, z_ph, z_tP), fused), z_yP, (f_dsClothesRack_fz2(fused, z_yTop, z_L, z_depth0, z_ph, z_amp, z_xn_2, z_yP) - 0.002)), v(0.034, 0.028, 0.008), 0i32)
+            }
+        } else if z_shirt {
+            m.st = finish(z_dcol.to_u32(), 11i32, z_rough, 0.0, 0.0)
+            mb_box(mut m, mut out, v(0.0, (z_yTop + 0.001), 0.0), v(0.052, 0.012, (z_depth0 + 0.013)), 0i32)
+            let z_pTop: f32 = (z_yTop - 0.038)
+            let z_pBot: f32 = (z_yBot + 0.018)
+            let z_pLen: f32 = (z_pTop - z_pBot)
+            let z_pMid: f32 = mad(-0.5, z_pLen, z_pTop, fused)
+            mb_box(mut m, mut out, v(0.0, z_pMid, (f_dsClothesRack_fz2(fused, z_yTop, z_L, z_depth0, z_ph, z_amp, 0.0, z_pMid) - 0.001)), v(0.011, (0.5 * z_pLen), 0.007), 0i32)
+            m.st = finish(0xEAE5DAu32, 0i32, 0.55, 0.0, 0.0)
+            for z_bi in 0i32..3i32 {
+                let z_yB: f32 = mad(-0.16, z_bi.to_f32(), (z_yTop - 0.14), fused)
+                mb_box(mut m, mut out, v(0.0, z_yB, (f_dsClothesRack_fz2(fused, z_yTop, z_L, z_depth0, z_ph, z_amp, 0.0, z_yB) + 0.006)), v(0.006, 0.006, 0.004), 0i32)
+            }
+            if gridlock.rng_chance(mut rng, 0.5) {
+                m.st = finish(z_dcol.to_u32(), 11i32, z_rough, 0.0, 0.0)
+                let z_yC: f32 = (z_yTop - 0.235)
+                let z_tC: f32 = ((z_yTop - z_yC) / z_L)
+                let z_xn_3: f32 = 0.48
+                mb_box(mut m, mut out, v(mad(z_xn_3, f_dsClothesRack_wAt0(fused, z_wTop, z_flare, z_tC), f_dsClothesRack_cxAt1(fused, z_ph, z_tC), fused), z_yC, (f_dsClothesRack_fz2(fused, z_yTop, z_L, z_depth0, z_ph, z_amp, z_xn_3, z_yC) - 0.002)), v(0.03, 0.026, 0.007), 0i32)
+            }
+        } else {
+            m.st = finish(z_dcol.to_u32(), 11i32, z_rough, 0.0, 0.0)
+            mb_box(mut m, mut out, v(0.0, (z_yTop + 0.001), 0.0), v(0.046, 0.009, (z_depth0 + 0.01)), 0i32)
+            if gridlock.rng_chance(mut rng, 0.55) {
+                let z_tW: f32 = 0.43
+                let z_yW: f32 = mad((-(z_L)), z_tW, z_yTop, fused)
+                let z_cw: f32 = f_dsClothesRack_cxAt1(fused, z_ph, z_tW)
+                let z_ww: f32 = f_dsClothesRack_wAt0(fused, z_wTop, z_flare, z_tW)
+                let z_dW: f32 = (z_depth0 * mad(0.1, z_tW, 0.94, fused))
+                let z_zcW: f32 = ((0.002 * Geometry.sin(mad(z_ph, 1.3, (2.7 * z_tW), fused))) * z_tW)
+                let z_hz: f32 = ((z_dW + z_amp) + 0.002)
+                m.st = finish(0x2C2723u32, 0i32, 0.52, 0.0, 0.0)
+                mb_box(mut m, mut out, v(z_cw, z_yW, z_zcW), v((z_ww + 0.004), 0.012, z_hz), 0i32)
+                if gridlock.rng_chance(mut rng, 0.5) {
+                    m.st = finish(0xC6CACEu32, 7i32, 0.25, 0.0, 1.0)
+                    mb_box(mut m, mut out, v(z_cw, z_yW, ((z_zcW + z_hz) + 0.001)), v(0.015, 0.013, 0.003), 0i32)
+                }
+            }
+        }
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsClothesRack")
+pub fn grid_placed_dsClothesRack(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsClothesRack(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

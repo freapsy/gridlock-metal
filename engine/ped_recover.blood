@@ -1,0 +1,101 @@
+namespace gridlock
+
+// A fallen person without a physics slot uses a separate timeout. The
+// caller has already counted down any previous limp during this tick.
+@repr(C) pub struct PedDown {
+    elapsed: f32, limp: f32, resume: bool
+}
+@export("grid_ped_down")
+pub fn ped_down(elapsed: f32, limp: f32, hp: f32, dt: f32) -> PedDown {
+    let next = elapsed + dt
+    let ready = hp > 0.0 && next > 14.0
+    PedDown { elapsed: next, limp: if ready { 15.0f32 } else { limp }, resume: ready }
+}
+
+// All times come from the physics step just completed. "eligible" preserves
+// the earlier health check, even when that step caused a second collision.
+@derive(Copy) @repr(C) pub struct PedFall {
+    elapsed: f32, down: f32, injured_delay: f32, up: f32, duration: f32
+    eligible: bool, settled: bool, shot: bool, limited: bool, exiting: bool
+}
+@derive(Copy) @repr(C) pub struct PedReturn {
+    hp: f32, slam: f32, limp: f32, guts: f32
+    player_distance: f32, car_distance: f32
+    puppet: bool, has_car: bool, car_active: bool, angry: bool, player_caused: bool
+}
+@repr(C) pub struct PedRecovery {
+    crawl: bool = false, rise: bool = false, release: bool = false
+    puppet: bool = false, chase: bool = false, report: bool = false, provoke: bool = false
+    limp: f32 = 0.0, stun: f32 = 0.0, dread: f32 = 0.0, fuss: f32 = 0.0, stop: f32 = 0.0
+}
+
+@export("grid_ped_recover")
+pub fn ped_recover(mut g: Rng, fall: PedFall, person: PedReturn) -> PedRecovery {
+    let result = PedRecovery { limp: person.limp }
+    if fall.up < 0.0 {
+        if fall.eligible {
+            let ready = if fall.shot { fall.injured_delay } else { 0.9f32 }
+            result.crawl = fall.shot && fall.limited && !fall.exiting &&
+                           fall.elapsed > fall.down + 0.7 && fall.elapsed < ready - 0.5
+            result.rise = fall.settled && fall.elapsed > ready
+        }
+        return result
+    }
+    // A rise starts on one tick and releases the slot only after the clip.
+    if fall.up <= fall.duration { return result }
+    result.release = true
+    result.stun = 0.3
+    if person.slam > 5.0 || person.hp < 0.55 {
+        result.limp = rng_range(mut g, 9.0, 24.0)
+    }
+    if person.puppet {
+        result.puppet = true
+        return result
+    }
+    if person.has_car {
+        // The limp draw still happened above, even if the car cancels it.
+        result.limp = 0.0
+        if person.car_active && person.car_distance < 45.0 && person.guts > 0.3 {
+            result.chase = true
+            result.fuss = person.guts.fma(12.0, 6.0)
+        } else {
+            result.report = true
+            result.dread = 0.25
+            result.fuss = 6.0
+        }
+        return result
+    }
+    result.provoke = person.angry && person.player_caused
+    // A successful provocation bypasses the rest. The host can determine
+    // whether the person actually resumed walking only after route lookup.
+    if person.player_caused && person.player_distance < 12.0 && result.limp <= 0.0 {
+        result.dread = 0.2
+        result.fuss = 7.0
+    }
+    result.stop = 30.0
+    result
+}
+
+test "fallback requires a living pedestrian past fourteen seconds" {
+    let edge = ped_down(13.75, -1.0, 1.0, 0.25)
+    assert !edge.resume && edge.limp == -1.0
+    let next = ped_down(edge.elapsed, edge.limp, 1.0, 0.01)
+    assert next.resume && next.limp == 15.0
+    assert !ped_down(15.0, 0.0, 0.0, 0.1).resume
+}
+
+test "chasing a car cancels the limp but preserves the draw" {
+    let g = rng_seed(7)
+    let expected = g
+    let fall = PedFall { elapsed: 3.0, down: 0.0, injured_delay: 0.0, up: 1.3, duration: 1.3,
+                         eligible: true, settled: true, shot: false, limited: false, exiting: false }
+    let person = PedReturn { hp: 1.0, slam: 5.1, limp: 0.0, guts: 0.5, player_distance: 1.0,
+                             car_distance: 44.9, puppet: false, has_car: true, car_active: true,
+                             angry: true, player_caused: true }
+    let wait = ped_recover(mut g, fall, person)
+    assert !wait.release && g.s == expected.s
+    fall.up = 1.31
+    let plan = ped_recover(mut g, fall, person)
+    rng_next(mut expected)
+    assert plan.release && plan.chase && !plan.provoke && plan.limp == 0.0 && g.s == expected.s
+}

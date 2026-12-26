@@ -1,0 +1,419 @@
+namespace mesh
+
+@derive(Copy) struct TarpPhases {
+    p0: f32
+    p1: f32
+    p2: f32
+    p3: f32
+    p4: f32
+    p5: f32
+    p6: f32
+    p7: f32
+    p8: f32
+    p9: f32
+}
+
+@derive(Copy) struct TarpDerivs {
+    pu: V3
+    pv: V3
+}
+
+@derive(Copy) struct TarpUv {
+    u: f32
+    vv: f32
+}
+
+priv fn tarp_clamp(val: f32, lo: f32, hi: f32) -> f32 {
+    if !(val >= lo) { lo } else if val > hi { hi } else { val }
+}
+
+priv fn tarp_mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn tarp_prof(xs: [f32], ys: [f32], x: f32) -> f32 {
+    let n = xs.len()
+    if x <= xs[0] { return ys[0] }
+    if x >= xs[n - 1] { return ys[n - 1] }
+    let i = 0u64
+    loop {
+        if i + 2 >= n || !(x > xs[i + 1]) { break }
+        i += 1
+    }
+    let dx = xs[i + 1] - xs[i]
+    let t = (x - xs[i]) / dx
+    let m0 = if i > 0 {
+        (ys[i + 1] - ys[i - 1]) / (xs[i + 1] - xs[i - 1])
+    } else {
+        (ys[1] - ys[0]) / (xs[1] - xs[0])
+    }
+    let m1 = if i + 2 < n {
+        (ys[i + 2] - ys[i]) / (xs[i + 2] - xs[i])
+    } else {
+        (ys[n - 1] - ys[n - 2]) / (xs[n - 1] - xs[n - 2])
+    }
+    let t2 = t * t
+    let t3 = t2 * t
+    let y0 = (2.0 * t3 - 3.0 * t2 + 1.0) * ys[i]
+    let y1 = (t3 - 2.0 * t2 + t) * dx * m0
+    let y2 = (-2.0 * t3 + 3.0 * t2) * ys[i + 1]
+    let y3 = (t3 - t2) * dx * m1
+    let y = y0 + y1 + y2 + y3
+    tarp_clamp(y, smaller(ys[i], ys[i + 1]), larger(ys[i], ys[i + 1]))
+}
+
+priv fn tarp_hc(x: f32) -> f32 {
+    let xs = [-2.30f32, -2.12, -1.85, -1.50, -1.22, -1.02, -0.74, -0.40, -0.10, 0.22, 0.40, 0.62, 0.80, 0.97, 1.25, 1.62, 1.98, 2.14, 2.30]
+    let ys = [0.700f32, 0.780, 0.855, 0.915, 0.945, 1.040, 1.298, 1.330, 1.338, 1.336, 1.316, 1.180, 1.040, 0.940, 0.900, 0.848, 0.796, 0.772, 0.700]
+    tarp_prof(xs, ys, x)
+}
+
+priv fn tarp_hs(x: f32) -> f32 {
+    let xs = [-2.30f32, -2.12, -1.85, -1.50, -1.22, -0.90, -0.50, 0.10, 0.50, 0.85, 1.10, 1.50, 1.90, 2.12, 2.30]
+    let ys = [0.600f32, 0.685, 0.775, 0.840, 0.885, 0.915, 0.925, 0.925, 0.915, 0.895, 0.855, 0.790, 0.730, 0.685, 0.600]
+    tarp_prof(xs, ys, x)
+}
+
+priv fn tarp_wb(x: f32) -> f32 {
+    let xs = [-2.30f32, -2.15, -1.95, -1.60, -1.20, -0.60, 0.00, 0.60, 1.10, 1.60, 1.95, 2.15, 2.30]
+    let ys = [0.690f32, 0.752, 0.798, 0.830, 0.840, 0.844, 0.846, 0.844, 0.838, 0.826, 0.792, 0.752, 0.690]
+    tarp_prof(xs, ys, x)
+}
+
+priv fn tarp_wr(x: f32) -> f32 {
+    let xs = [-2.30f32, -2.12, -1.60, -1.22, -0.74, -0.20, 0.30, 0.42, 0.75, 0.97, 1.50, 2.00, 2.30]
+    let ys = [0.440f32, 0.500, 0.545, 0.575, 0.600, 0.605, 0.600, 0.592, 0.552, 0.524, 0.500, 0.474, 0.440]
+    tarp_prof(xs, ys, x)
+}
+
+priv fn tarp_dc(x: f32) -> f32 {
+    let xs = [-2.30f32, -2.12, -1.60, -1.22, -0.80, -0.30, 0.30, 0.45, 0.85, 1.05, 1.60, 2.00, 2.30]
+    let ys = [0.015f32, 0.020, 0.030, 0.040, 0.060, 0.062, 0.062, 0.060, 0.048, 0.035, 0.025, 0.020, 0.015]
+    tarp_prof(xs, ys, x)
+}
+
+priv fn tarp_hem(ph: TarpPhases, x: f32, z: f32) -> f32 needs { Geometry } {
+    let w1 = 0.5 + 0.5 * Geometry.sin(5.6 * x + 1.5 * Geometry.sin(2.7 * z + ph.p4) + ph.p5)
+    let w2 = 0.5 + 0.5 * Geometry.sin(11.3 * x + 1.1 * Geometry.sin(4.9 * z + ph.p6) + ph.p7)
+    0.002 + 0.026 * w1 + 0.010 * w2
+}
+
+priv fn tarp_ridge(x: f32, z: f32, ax: f32, az: f32, bx: f32, bz: f32, amp: f32, wid: f32) -> f32 needs { Geometry, Extra } {
+    let pi: f32 = 3.14159265358979
+    let euler: f32 = 2.718281828459045
+    let dx = bx - ax
+    let dz = bz - az
+    let s = tarp_clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0.0, 1.0)
+    let ex = x - (ax + dx * s)
+    let ez = z - (az + dz * s)
+    let d2 = ex * ex + ez * ez
+    let env = Geometry.sin(pi * s)
+    amp * env * env * Extra.power(euler, -d2 / (wid * wid))
+}
+
+priv fn tarp_pat(ph: TarpPhases, xx: f32) -> f32 needs { Geometry } {
+    let a = 0.56 * Geometry.sin(18.5 * xx + ph.p0 + 0.80 * Geometry.sin(3.9 * xx + ph.p1))
+    let b = 0.26 * Geometry.sin(29.0 * xx + ph.p2 + 0.55 * Geometry.sin(6.3 * xx + ph.p3))
+    let c = 0.18 * Geometry.sin(11.5 * xx + ph.p6)
+    a + b + c
+}
+
+priv fn tarp_surf(ph: TarpPhases, u: f32, vv: f32) -> V3 needs { Geometry, Extra } {
+    let pi: f32 = 3.14159265358979
+    let len_x: f32 = 2.30
+    let uc: f32 = 0.86
+    let vs: f32 = 2.0 / 3.0
+    let ca: f32 = 1.2757
+    let cb: f32 = -0.2757
+
+    let uu = 2.0 * u - 1.0
+    let a = absolute(uu)
+    let su = if uu < 0.0 { -1.0f32 } else { 1.0f32 }
+    let x = su * len_x * (ca * a + cb * a * a * a)
+
+    let hc = tarp_hc(x)
+    let hs = tarp_hs(x)
+    let wb = tarp_wb(x)
+    let wr = tarp_wr(x)
+    let hr = hc - tarp_dc(x)
+
+    let big_v = 2.0 * vv - 1.0
+    let b = absolute(big_v)
+    let sv = if big_v < 0.0 { -1.0f32 } else { 1.0f32 }
+
+    let z = 0.0f32
+    let y = 0.0f32
+    let hem = 0.0f32
+
+    if b <= vs {
+        let q = b / vs
+        let qr = tarp_clamp(wr / wb, 0.30, 0.92)
+        z = sv * wb * q
+        let ycs = if q <= qr {
+            let t = q / qr
+            hc - (hc - hr) * t * t
+        } else {
+            let t0 = (q - qr) / (1.0 - qr)
+            let t = t0 * t0 * (3.0 - 2.0 * t0)
+            hr + (hs - hr) * t
+        }
+        let rz1 = tarp_ridge(x, z, 0.42, 0.59 * sv, 1.98, 0.65 * sv, 0.013, 0.10)
+        let rz2 = tarp_ridge(x, z, 0.40, 0.60 * sv, 0.95, 0.77 * sv, 0.011, 0.085)
+        let rz3 = tarp_ridge(x, z, -0.72, 0.59 * sv, -1.98, 0.63 * sv, 0.013, 0.10)
+        let rz4 = tarp_ridge(x, z, -0.70, 0.60 * sv, -1.22, 0.77 * sv, 0.011, 0.085)
+        let wav1 = 0.0045 * Geometry.sin(7.3 * x + 4.1 * z + ph.p8)
+        let wav2 = 0.0032 * Geometry.sin(13.7 * x - 6.2 * z + ph.p9)
+        let wav = wav1 + wav2
+        let fade = 1.0 - q * q * q * q
+        y = ycs + (rz1 + rz2 + rz3 + rz4 + wav) * fade
+        hem = tarp_hem(ph, x, z)
+        if y > 1.35 { y = 1.35 }
+    } else {
+        let t = (b - vs) / (1.0 - vs)
+        let roll = Geometry.sin(tarp_clamp(t * 2.5, 0.0, 1.0) * (pi * 0.5))
+        let out_z = 0.009 * roll + 0.005 * t * t
+        let ss_t = t * t * (3.0 - 2.0 * t)
+        let env = Extra.power(ss_t, 0.80)
+        let bias = if sv < 0.0 { 0.0f32 } else { 0.47f32 }
+        let phase_shift = if sv < 0.0 { 0.0f32 } else { 1.3f32 }
+        let mod_amp = 0.86 + 0.14 * Geometry.sin(2.1 * x + ph.p7 + phase_shift)
+        let amp = 0.043 * env * (0.72 + 0.28 * t) * mod_amp
+        z = sv * tarp_clamp(wb + out_z + amp * tarp_pat(ph, x + bias), 0.0, 0.904)
+        hem = tarp_hem(ph, x, z)
+        y = hs * (1.0 - t) + hem * t
+    }
+
+    if a > uc {
+        let tau = (a - uc) / (1.0 - uc)
+        let e = tau * tau * (3.0 - 2.0 * tau)
+        y = (1.0 - e) * y + e * hem
+    }
+
+    v(x, y, z)
+}
+
+priv fn tarp_derivs(ph: TarpPhases, u: f32, vv: f32) -> TarpDerivs needs { Geometry, Extra } {
+    let e: f32 = 0.004
+    let inv: f32 = 0.5 / e
+    let pu = scale(sub(tarp_surf(ph, u + e, vv), tarp_surf(ph, u - e, vv)), inv)
+    let pv = scale(sub(tarp_surf(ph, u, vv + e), tarp_surf(ph, u, vv - e)), inv)
+    TarpDerivs { pu, pv }
+}
+
+priv fn tarp_surf_n(ph: TarpPhases, u: f32, vv: f32) -> V3 needs { Geometry, Extra } {
+    let d = tarp_derivs(ph, u, vv)
+    norm(cross(d.pv, d.pu))
+}
+
+priv fn tarp_tape(mut m: Builder, mut out: [Command], ph: TarpPhases,
+                  u0: f32, v0: f32, u1: f32, v1: f32, width: f32) needs { Geometry, Extra } {
+    let um = 0.5 * (u0 + u1)
+    let vm = 0.5 * (v0 + v1)
+    let d = tarp_derivs(ph, um, vm)
+    let du = u1 - u0
+    let dv = v1 - v0
+    let dl = Geometry.sqrt(du * du + dv * dv)
+    let pu = -dv / dl
+    let pv = du / dl
+    let w = add(scale(d.pu, pu), scale(d.pv, pv))
+    let wlen = Geometry.sqrt(dot(w, w))
+    let sc = (width * 0.5) / larger(0.05, wlen)
+    let ou = pu * sc
+    let ov = pv * sc
+
+    let prev_a = add(tarp_surf(ph, u0 + ou, v0 + ov), scale(tarp_surf_n(ph, u0 + ou, v0 + ov), 0.0018))
+    let prev_b = add(tarp_surf(ph, u0 - ou, v0 - ov), scale(tarp_surf_n(ph, u0 - ou, v0 - ov), 0.0018))
+    for k in 1i32..6i32 {
+        let s = k.to_f32() / 5.0
+        let uu = u0 + du * s
+        let vv = v0 + dv * s
+        let cur_a = add(tarp_surf(ph, uu + ou, vv + ov), scale(tarp_surf_n(ph, uu + ou, vv + ov), 0.0018))
+        let cur_b = add(tarp_surf(ph, uu - ou, vv - ov), scale(tarp_surf_n(ph, uu - ou, vv - ov), 0.0018))
+        mb_quad(mut m, mut out, prev_a, cur_a, cur_b, prev_b)
+        mb_quad(mut m, mut out, prev_b, cur_b, cur_a, prev_a)
+        prev_a = cur_a
+        prev_b = cur_b
+    }
+}
+
+priv fn tarp_eyelet(mut m: Builder, mut out: [Command], ph: TarpPhases, u: f32, vv: f32) needs { Geometry, Extra } {
+    let tau: f32 = 6.28318530717959
+    let p = tarp_surf(ph, u, vv)
+    let d = tarp_derivs(ph, u, vv)
+    let n = norm(cross(d.pv, d.pu))
+    let t1 = norm(d.pu)
+    let t2 = norm(cross(n, t1))
+    let c = add(p, scale(n, 0.0012))
+    let ro: f32 = 0.030
+    let ri: f32 = 0.017
+    for k in 0i32..8i32 {
+        let a0 = (k.to_f32() / 8.0) * tau
+        let a1 = ((k + 1).to_f32() / 8.0) * tau
+        let d0 = add(scale(t1, Geometry.cos(a0)), scale(t2, Geometry.sin(a0)))
+        let d1 = add(scale(t1, Geometry.cos(a1)), scale(t2, Geometry.sin(a1)))
+        mb_quad(mut m, mut out,
+                add(c, scale(d0, ro)),
+                add(c, scale(d1, ro)),
+                add(c, scale(d1, ri)),
+                add(c, scale(d0, ri)))
+    }
+}
+
+priv fn tarp_root_v(ph: TarpPhases, u: f32, left: bool) -> f32 needs { Geometry, Extra } {
+    let y_rope: f32 = 0.175
+    let vs: f32 = 2.0 / 3.0
+    let v_l = 0.5 * (1.0 - vs)
+    let v_r = 1.0 - v_l
+    let lo = if left { 0.0f32 } else { v_r }
+    let hi = if left { v_l } else { 1.0f32 }
+    for k in 0i32..18i32 {
+        let md = 0.5 * (lo + hi)
+        let yy = tarp_surf(ph, u, md).y
+        if left {
+            if yy < y_rope { lo = md } else { hi = md }
+        } else {
+            if yy > y_rope { lo = md } else { hi = md }
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+priv fn tarp_root_uf(ph: TarpPhases, vv: f32) -> f32 needs { Geometry, Extra } {
+    let y_rope: f32 = 0.175
+    let uc: f32 = 0.86
+    let u_f = 0.5 * (1.0 + uc)
+    let lo = u_f
+    let hi = 1.0f32
+    for k in 0i32..18i32 {
+        let md = 0.5 * (lo + hi)
+        if tarp_surf(ph, md, vv).y > y_rope { lo = md } else { hi = md }
+    }
+    0.5 * (lo + hi)
+}
+
+priv fn tarp_root_ur(ph: TarpPhases, vv: f32) -> f32 needs { Geometry, Extra } {
+    let y_rope: f32 = 0.175
+    let uc: f32 = 0.86
+    let u_r = 1.0 - 0.5 * (1.0 + uc)
+    let lo = 0.0f32
+    let hi = u_r
+    for k in 0i32..18i32 {
+        let md = 0.5 * (lo + hi)
+        if tarp_surf(ph, md, vv).y < y_rope { lo = md } else { hi = md }
+    }
+    0.5 * (lo + hi)
+}
+
+priv fn tarp_rope_uv(ph: TarpPhases, idx: i32,
+                     u_fl: f32, u_fr: f32, u_rl: f32, u_rr: f32) -> TarpUv needs { Geometry, Extra } {
+    let vs: f32 = 2.0 / 3.0
+    let v_l = 0.5 * (1.0 - vs)
+    let v_r = 1.0 - v_l
+    if idx < 20 {
+        let s0 = idx.to_f32() / 20.0
+        let s = s0 * s0 * (3.0 - 2.0 * s0)
+        let u = tarp_mix(u_rl, u_fl, s)
+        TarpUv { u, vv: tarp_root_v(ph, u, true) }
+    } else if idx < 25 {
+        let vv = tarp_mix(v_l, v_r, (idx - 20).to_f32() / 5.0)
+        TarpUv { u: tarp_root_uf(ph, vv), vv }
+    } else if idx < 45 {
+        let s0 = (idx - 25).to_f32() / 20.0
+        let s = s0 * s0 * (3.0 - 2.0 * s0)
+        let u = tarp_mix(u_fr, u_rr, s)
+        TarpUv { u, vv: tarp_root_v(ph, u, false) }
+    } else {
+        let vv = tarp_mix(v_r, v_l, (idx - 45).to_f32() / 5.0)
+        TarpUv { u: tarp_root_ur(ph, vv), vv }
+    }
+}
+
+priv fn tarp_rope_pt(ph: TarpPhases, idx: i32,
+                     u_fl: f32, u_fr: f32, u_rl: f32, u_rr: f32) -> V3 needs { Geometry, Extra } {
+    let q = tarp_rope_uv(ph, idx, u_fl, u_fr, u_rl, u_rr)
+    let p = tarp_surf(ph, q.u, q.vv)
+    add(p, scale(tarp_surf_n(ph, q.u, q.vv), 0.0095))
+}
+
+priv fn model_dsTarpCar(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, seed: i32) needs { Geometry, Extra } {
+    let tau: f32 = 6.28318530717959
+    let r = gridlock.rng_seed(seed.to_u32())
+    let x0 = m.xf
+
+    let p0 = draw(mut r, 0.0, tau, fused)
+    let p1 = draw(mut r, 0.0, tau, fused)
+    let p2 = draw(mut r, 0.0, tau, fused)
+    let p3 = draw(mut r, 0.0, tau, fused)
+    let p4 = draw(mut r, 0.0, tau, fused)
+    let p5 = draw(mut r, 0.0, tau, fused)
+    let p6 = draw(mut r, 0.0, tau, fused)
+    let p7 = draw(mut r, 0.0, tau, fused)
+    let p8 = draw(mut r, 0.0, tau, fused)
+    let p9 = draw(mut r, 0.0, tau, fused)
+    let ph = TarpPhases { p0, p1, p2, p3, p4, p5, p6, p7, p8, p9 }
+
+    let vs: f32 = 2.0 / 3.0
+    let v_l = 0.5 * (1.0 - vs)
+    let v_r = 1.0 - v_l
+    let u_fl = tarp_root_uf(ph, v_l)
+    let u_fr = tarp_root_uf(ph, v_r)
+    let u_rl = tarp_root_ur(ph, v_l)
+    let u_rr = tarp_root_ur(ph, v_r)
+
+    m.xf = x0
+    m.st = finish(0x4F6C7Au32, 11, 0.86, 0.0, 0.0)
+    let nx: i32 = 120
+    let nv: i32 = 30
+    for i in 0i32..nx {
+        let u0 = i.to_f32() / nx.to_f32()
+        let u1 = (i + 1).to_f32() / nx.to_f32()
+        let p00 = tarp_surf(ph, u0, 0.0)
+        let p10 = tarp_surf(ph, u1, 0.0)
+        for j in 0i32..nv {
+            let v1 = (j + 1).to_f32() / nv.to_f32()
+            let p01 = tarp_surf(ph, u0, v1)
+            let p11 = tarp_surf(ph, u1, v1)
+            mb_quad(mut m, mut out, p00, p01, p11, p10)
+            p00 = p01
+            p10 = p11
+        }
+    }
+
+    m.st = finish(0xE7B62Au32, 11, 0.55, 0.0, 0.0)
+    tarp_tape(mut m, mut out, ph, 0.800, 0.560, 0.835, 0.700, 0.065)
+    tarp_tape(mut m, mut out, ph, 0.200, 0.045, 0.235, 0.105, 0.065)
+
+    m.st = finish(0x666A6Eu32, 7, 0.50, 0.0, 0.65)
+    let ei = [3i32, 8, 13, 17, 22, 27, 32, 37, 41, 47]
+    for e in 0u64..10u64 {
+        let q = tarp_rope_uv(ph, ei[e], u_fl, u_fr, u_rl, u_rr)
+        tarp_eyelet(mut m, mut out, ph, q.u, q.vv)
+    }
+
+    m.st = finish(0xC2BCAAu32, 11, 0.82, 0.0, 0.0)
+    let first = tarp_rope_pt(ph, 0, u_fl, u_fr, u_rl, u_rr)
+    let prev = first
+    for i in 1i32..50i32 {
+        let cur = tarp_rope_pt(ph, i, u_fl, u_fr, u_rl, u_rr)
+        mb_cyl(mut m, mut out, prev, cur, 0.011, 0.011, 5, false)
+        prev = cur
+    }
+    mb_cyl(mut m, mut out, prev, first, 0.011, 0.011, 5, false)
+    for i in 0i32..50i32 {
+        let pt = tarp_rope_pt(ph, i, u_fl, u_fr, u_rl, u_rr)
+        mb_ball(mut m, mut out, pt, v(0.011, 0.011, 0.011), 5, 4)
+    }
+    mb_ball(mut m, mut out, first, v(0.011, 0.011, 0.011), 5, 4)
+    m.xf = x0
+}
+
+@export("grid_placed_dsTarpCar")
+pub fn grid_placed_dsTarpCar(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsTarpCar(mut m, mut out, mut rng, false, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

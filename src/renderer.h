@@ -3915,16 +3915,12 @@ struct Renderer {
   }
 
   // ---- light and weather of this moment -----------------------------------
-  static float byHour(const float (*k)[2], int n, float h) {
-    for (int i = 1; i < n; i++)
-      if (h < k[i][0]) return lerp(k[i - 1][1], k[i][1], (h - k[i - 1][0]) / (k[i][0] - k[i - 1][0]));
-    return k[n - 1][1];
-  }
   float lampK = 1;  // strength of the lamps against the sky
   void environment() {
-    const float hr = fmodf(gEnv.hour + 48, 24.f), rain = sat(gEnv.rain), fog = sat(gEnv.fog), nt = gEnv.night(), grey = sat(rain * 1.4f);
-    vec3 s = Env::orb(hr, 15), mo = Env::orb(hr + 11, -8), c[PA_N];
-    float e = asinf(s.y) * 180 / PI, ex;
+    const auto orbit = bloodCall<grid_sky_orbits>(gEnv.hour);
+    const float hr = orbit.hour, rain = sat(gEnv.rain), fog = sat(gEnv.fog), nt = orbit.night, grey = sat(rain * 1.4f);
+    vec3 s = {orbit.solar_dir.x, orbit.solar_dir.y, orbit.solar_dir.z}, mo = {orbit.moon.x, orbit.moon.y, orbit.moon.z}, c[PA_N];
+    float e = orbit.elevation, ex;
     const int NK = (int)(sizeof SKY / sizeof *SKY);
     int k = 1;
     while (k + 1 < NK && SKY[k].e < e) k++;
@@ -3932,56 +3928,42 @@ struct Renderer {
     for (int i = 0; i < PA_N; i++) c[i] = lerp(SKY[k - 1].c[i], SKY[k].c[i], t);
     ex = lerp(SKY[k - 1].exp, SKY[k].exp, t);
     auto lum = [](vec3 v) { return v.x * .25f + v.y * .66f + v.z * .09f; };
-    float L = lum(c[PA_HOR2]) * .8f + lum(c[PA_ZEN]) * .3f;
-    vec3 g = lerp(vec3{.93f, 1, 1.09f} * L, vec3{.019f, .022f, .031f}, nt);
-    for (int i : {PA_HOR, PA_HOR2}) c[i] = lerp(c[i], g, grey * .92f);
-    for (int i : {PA_MID, PA_MID2}) c[i] = lerp(c[i], g * .82f, grey * .92f);
-    c[PA_ZEN] = lerp(c[PA_ZEN], g * .62f, grey * .92f);
-    for (int i : {PA_HAZE, PA_HAZE2}) c[i] = lerp(c[i], g * .86f, std::max(grey * .92f, fog));
-    for (int i : {PA_GLOW, PA_SIDE, PA_BACK, PA_RIM})
-      c[i] *= 1 - .93f * grey;  // an overcast flattens everything towards grey; at night it throws the light of the city back
-    c[PA_CLOUD] = lerp(c[PA_CLOUD], g * .86f, grey);
-    c[PA_CLOUD2] = lerp(c[PA_CLOUD2], g * .50f, grey);
-    c[PA_UP] = lerp(c[PA_UP], lerp(vec3{.95f, 1, 1.05f} * (lum(c[PA_UP]) * .80f), vec3{.034f, .041f, .058f}, nt), grey);
-    c[PA_DOWN] = lerp(c[PA_DOWN], vec3{1, 1, 1} * (lum(c[PA_DOWN]) * lerp(.75f, 1.2f, nt)), grey);
-    ex *= 1 + .20f * grey;
-    // Signs, windows and wet air fill a city night with blue and violet, so that shade is a colour and not a hole
-    c[PA_UP] = c[PA_UP] * lerp(vec3{1, 1, 1}, vec3{2.15f, 1.98f, 2.6f}, nt);
-    c[PA_DOWN] = c[PA_DOWN] * lerp(vec3{1, 1, 1}, vec3{1.85f, 1.6f, 2.15f}, nt);
-    for (int i : {PA_HOR, PA_HOR2, PA_MID, PA_MID2, PA_HAZE, PA_HAZE2}) c[i] = c[i] * lerp(vec3{1, 1, 1}, vec3{1.2f, 1.15f, 1.42f}, nt);
-    bool moon = e < -2.5f;
-    float mi = smooth(-3, -10, e) * smooth(.02f, .2f, mo.y) * (1 - .9f * grey);
-    sun = moon ? mo : s;
-    sunCol = moon ? vec3{.105f, .14f, .22f} * mi : c[PA_SUN] * (1.28f * smooth(-1.5f, 2.f, e) * (1 - .97f * grey) * (1 - .7f * fog));
-    if (!moon) {  // clear afternoon light is warmer than its shade, as in vorbild/ecke.metal
-      const float k = (1 - grey) * (1 - fog) * (1 - nt);
-      sunCol = sunCol * lerp(vec3{1, 1, 1}, lerp(vec3{1.12f, 1, .93f}, vec3{1.03f, 1, .97f}, smooth(12, 35, e)), k);
-      for (int i : {PA_UP, PA_SIDE, PA_BACK}) c[i] = c[i] * lerp(vec3{1, 1, 1}, lerp(vec3{.95f, 1, 1.08f}, vec3{1.02f, 1.08f, 1.30f}, smooth(4, 26, e)), k);
-    }
+    // Blend all sky bands and direct light in one call per environment update.
+    static_assert(PA_N == 16 && PA_SUN == 15);
+    gridlock_SkyMix sky{};
+    auto packSky = [](vec3 v) -> gridlock_SkyRGB { return {v.x, v.y, v.z}; };
+    auto unpackSky = [](gridlock_SkyRGB v) -> vec3 { return {v.x, v.y, v.z}; };
+    for (int i = 0; i < PA_N; ++i) sky.c[i] = packSky(c[i]);
+    sky.ex = ex;
+    sky.nt = nt;
+    sky.grey = grey;
+    sky.fog = fog;
+    sky.e = e;
+    sky.s = packSky(s);
+    sky.mo = packSky(mo);
+    bloodCall<grid_light_mix>(&sky);
+    for (int i = 0; i < PA_N; ++i) c[i] = unpackSky(sky.c[i]);
+    sun = unpackSky(sky.light_dir);
+    sunCol = unpackSky(sky.sun_col);
+    ex = sky.ex;
     exposure = ex;
-    static const float HM[][2] = {{0, .30f},  {2, .13f},     {4.5f, .06f},  {6.5f, .30f},  {8, .28f}, {10, .16f},
-                                  {15, .18f}, {17.1f, .34f}, {19.5f, .60f}, {21.5f, .62f}, {24, .30f}},
-                       OF[][2] = {{0, .17f},  {3, .10f},  {5.5f, .12f}, {8, .55f}, {16, .55f},
-                                  {18, .72f}, {20, .52f}, {22, .30f},   {24, .17f}};  // share of windows lit through the day: homes, offices
+    const auto weather = bloodCall<grid_sky_weather>(hr, gEnv.season, e, nt, grey, rain, fog, ex, mo.y);
     for (int i = 0; i < PA_SUN; i++) fr.pal[i] = {c[i].x, c[i].y, c[i].z, 0};
-    static const float LEAVES[] = {.12f, 1, .18f, .06f};
-    fr.pal[13].w = LEAVES[gEnv.season & 3];  // how many lie in the street
-    static const float CROWNS[] = {1, .92f, .15f, .8f};
-    fr.pal[14].w = CROWNS[gEnv.season & 3];  // how many are still on the trees
+    fr.pal[13].w = weather.leaves;
+    fr.pal[14].w = weather.crowns;
     vec3 d = c[PA_SUN] * 8.f * smooth(-3, 0, e);
     fr.pal[15] = {d.x, d.y, d.z, 0};
-    float day = lum(c[PA_UP]) / .70f, gain = .94f / ex * lerp(1, 1.2f, nt);
+    float day = lum(c[PA_UP]) / .70f, gain = weather.gain;
     fr.pal[16] = {.16f * day + .012f, .145f * day + .008f, .135f * day + .005f, day};
-    lampK = lerp(.38f, 1, smooth(1, -9, e));  // under a sky that still glows a street lamp is weak; signs and windows keep their strength
+    lampK = weather.lamps;  // under a sky that still glows a street lamp is weak; signs and windows keep their strength
     fr.pal[17] = {.70f * gain * lampK, .505f * gain * lampK, .325f * gain * lampK, hr};  // a warm white: under deep orange every yellow and red turns to rust
     fr.sunT = {sun.x, sun.y, sun.z, gTime};
     fr.sunC = {sunCol.x, sunCol.y, sunCol.z, ex};
-    fr.sky = {s.x, s.y, s.z, smooth(-5, -14, e) * (1 - grey)};
-    fr.moon = {mo.x, mo.y, mo.z, smooth(-1, -9, e) * smooth(-.01f, .06f, mo.y) * (1 - .97f * grey)};
-    fr.envA = {nt, sat(gEnv.wet), rain, byHour(HM, 11, hr)};
-    fr.envB = {byHour(OF, 9, hr), gain, grey, (float)std::min<int>(16, (int)pud.size())};
-    fr.fog = {.00016f + .00085f * (1 - nt) + .00005f * smooth(35, 8, fabsf(e)) + .0010f * rain * rain + .009f * fog * fog, 200,
-              .018f + .030f * smooth(45, 10, fabsf(e)) + .17f * rain + .3f * fog, sat(.35f * rain + fog)};
+    fr.sky = {s.x, s.y, s.z, weather.stars};
+    fr.moon = {mo.x, mo.y, mo.z, weather.lunar};
+    fr.envA = {nt, sat(gEnv.wet), rain, weather.homes};
+    fr.envB = {weather.offices, gain, grey, (float)std::min<int>(16, (int)pud.size())};
+    fr.fog = {weather.density, weather.distance_m, weather.haze_amount, weather.haze_mix};
     for (int i = 0; i < 16; i++) fr.pud[i] = i < (int)pud.size() ? vec4{pud[i].x, pud[i].z, pud[i].r, pud[i].sq} : vec4{};
     for (int i = 0; i < 8; i++) fr.rip[i] = rip[i];
   }

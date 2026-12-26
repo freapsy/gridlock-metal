@@ -1,0 +1,145 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct KerbBlock {
+    id: u32, district: i32, avenue: i32, previous: DynamicsVec,
+    has_previous: bool, occupied: bool
+}
+@derive(Copy) @repr(C) pub struct KerbBay {
+    p: DynamicsVec, yaw: f32, want: i32
+}
+@derive(Copy) @repr(C) pub struct KerbCar {
+    p: DynamicsVec, yaw: f32, kind: i32, locked: bool
+}
+@derive(Copy) @repr(C) pub struct KerbResult {
+    count: u64, state: u32
+}
+
+priv const VK_COMPACT: i32 = 2
+priv const VK_SPORT: i32 = 3
+priv const VK_MUSCLE: i32 = 4
+priv const VK_SUV: i32 = 5
+priv const VK_CIVIC: i32 = 11
+priv const VK_S2000: i32 = 12
+priv const VK_NSX: i32 = 13
+priv const VK_PRELUDE: i32 = 14
+priv const DS_UPPER: i32 = 6
+priv const KERB_A6: i32 = 6
+
+@overflow(wrap)
+priv fn kerb_seed(id: u32) -> Rng { rng_seed(id*977u32+131u32) }
+
+priv fn kerb_density(want: i32, district: i32) -> f32 {
+    if want==1 { 0.8 }
+    else if want==2 { 0.72 }
+    else if want==3 { 0.78 }
+    else if district==DS_PIERS { 0.6 }
+    else { 0.86 }
+}
+
+// The selection order is independent of the vehicle enum. Accumulate
+// normalized weights in the same order as the original block generator.
+priv fn kerb_model(draw: f32, posh: bool, west: bool, show: bool, lot: bool) -> i32 {
+    let kinds = [VK_SEDAN,VK_COMPACT,VK_SUV,VK_VAN,VK_CAB,VK_MUSCLE,VK_SPORT,
+                 VK_LIMO,VK_POLICE,VK_CIVIC,VK_PRELUDE,VK_S2000,VK_NSX]
+    let weights = [
+        0.40f32,
+        if west { 0.24 } else { 0.17 },
+        if posh { 0.18 } else { 0.13 },
+        if lot { 0.04 } else { 0.11 },
+        0.055,
+        if west { 0.055 } else { 0.03 },
+        if posh { 0.045 } else if lot { 0.035 } else if show { 0.016 } else { 0.006 },
+        if lot { 0.0 } else if show { 0.035 } else if posh { 0.03 } else { 0.002 },
+        0.008,
+        if west { 0.030 } else { 0.018 },
+        if west { 0.024 } else { 0.016 },
+        if posh { 0.022 } else if show { 0.014 } else { 0.007 },
+        if posh { 0.016 } else if show { 0.010 } else { 0.002 }
+    ]
+    let sum: f32 = 0.0
+    for i in 0u64..weights.len() { sum += weights[i] }
+    let at: f32 = 0.0
+    for i in 0u64..weights.len() {
+        at += weights[i]/sum
+        if draw<at { return kinds[i] }
+    }
+    VK_SEDAN
+}
+
+priv fn kerb_choose(mut g: Rng, want: i32, district: i32, posh: bool) -> i32 {
+    let west = district==DS_HELLS || district==DS_PIERS
+    if !rng_chance(mut g,kerb_density(want,district)) {
+        if want!=0 || !rng_chance(mut g,0.45) { return -1 }
+        if rng_chance(mut g,if west { 0.5 } else { 0.25 }) { return VK_CHOPPER }
+        return if rng_chance(mut g,0.5) { VK_SPORTBIKE } else { VK_SCOOTER }
+    }
+    if want==1 { return VK_CAB }
+    if want==2 { return if rng_chance(mut g,0.6) { VK_TRUCK } else { VK_VAN } }
+    kerb_model(rng_f(mut g),posh,west,district==DS_THEATER,want==3)
+}
+
+priv fn kerb_forward(yaw: f32) -> DynamicsVec needs { Math } {
+    DynamicsVec {x:Math.cos(yaw),y:0.0,z:Math.sin(yaw)}
+}
+
+@export("grid_traffic_kerb_init")
+pub fn traffic_kerb_init(block: KerbBlock, bays: [KerbBay], racks: [KerbBay],
+                         mut cars: [KerbCar]) -> KerbResult needs { Math } {
+    assert cars.len()>=bays.len()+2*racks.len()
+    let g = kerb_seed(block.id)
+    let posh = block.district==DS_MIDTOWN || (block.district==DS_UPPER && block.avenue>=KERB_A6)
+    let count: u64 = 0
+    let wide = false
+    let previous = block.previous
+    let occupied = block.occupied
+    for i in 0u64..bays.len() {
+        if wide { wide = false; continue }
+        let bay = bays[i]
+        let kind = kerb_choose(mut g,bay.want,block.district,posh)
+        // The previous entry can come from the preceding block. A wide
+        // vehicle skips a bay only within its own block.
+        if kind==VK_LIMO && (count>0 || block.has_previous) {
+            if occupied && contact_length(dyn_sub(previous,bay.p))<8.0 { kind = VK_SEDAN }
+            else { wide = true }
+        }
+        let forward = kerb_forward(bay.yaw)
+        let p = bay.p
+        let yaw = bay.yaw
+        if kind>=VK_SPORTBIKE {
+            p = dyn_add(p,dyn_mul(move_side(forward),0.15))
+            yaw += 0.95
+        } else if kind==VK_SEDAN && bay.want==0 {
+            p = dyn_add(p,dyn_mul(move_side(forward),rng_range(mut g,-0.12,0.10)))
+        }
+        // Empty bays retain their pose and lock draw for later respawns.
+        p = dyn_add(p,dyn_mul(forward,rng_range(mut g,-0.25,0.25)))
+        if bay.want!=3 { yaw += rng_range(mut g,-0.012,0.012) }
+        let locked = rng_chance(mut g,if posh { 0.5 } else { 0.34 })
+        cars[count] = KerbCar {p:p,yaw:yaw,kind:kind,locked:locked}
+        previous = p
+        occupied = kind>=0
+        count += 1
+    }
+    // Racks continue the same block random stream after all ordinary bays.
+    for i in 0u64..racks.len() {
+        let rack = racks[i]
+        for j in 0u64..2u64 {
+            if !rng_chance(mut g,0.6) { continue }
+            let offset = if j==0 { -0.75f32 } else { 0.75f32 }
+            let p = dyn_add(rack.p,dyn_mul(kerb_forward(rack.yaw),offset))
+            let yaw = rack.yaw+PI/2.0+rng_range(mut g,-0.15,0.15)
+            let kind = if rng_chance(mut g,0.8) { VK_BMX } else { VK_SCOOTER }
+            cars[count] = KerbCar {p:p,yaw:yaw,kind:kind,locked:false}
+            count += 1
+        }
+    }
+    KerbResult {count:count,state:g.s}
+}
+
+test "special bays override the district occupancy" {
+    assert kerb_density(0,DS_PIERS)==0.6
+    assert kerb_density(0,DS_MIDTOWN)==0.86
+    assert kerb_density(1,DS_PIERS)==0.8
+    assert kerb_density(2,DS_THEATER)==0.72
+    assert kerb_density(3,DS_PIERS)==0.78
+}

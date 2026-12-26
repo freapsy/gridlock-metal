@@ -5,54 +5,24 @@
 //      Everything works from the keyboard and with the mouse.
 // ============================================================================
 
-struct Tally {  // since the game was started
-  double way[4] = {};
-  int stolen = 0, crashes = 0, wrecks = 0, busts = 0, wipes = 0;
-  float air = 0, top = 0;
-  long earned = 0, cashWas = 40;
-  double secs = 0;
-  float airT = 0;
+struct Tally : gridlock_FrontTotals {
   vec3 last;
-  bool seeded = false;
-  float hitT = 9;
-  int takenVeh = -1;
-  uint32_t takenGen = 0;  // way: metres on foot, on the board, at the wheel, on two wheels
+  Tally() : gridlock_FrontTotals{} { cashWas = 40; hitT = 9; takenVeh = -1; }
   void step(float dt) {
-    secs += dt;
-    hitT += dt;
-    float d = len(flat(hero.p - last));
-    if (seeded && d < 3) way[hero.mode == PM_BOARD ? 1 : hero.mode == PM_CAR ? 2 : hero.mode == PM_BIKE ? 3 : 0] += d;
+    static_assert(EV_CRASH == 0 && EV_ENTER == 6 && EV_WRECKED == 10 && EV_WASTED == 14 && EV_BUSTED == 15);
+    const Vehicle *car = hero.riding() && hero.veh >= 0 && hero.veh < VEH_MAX ? &cars.v[hero.veh] : nullptr;
+    const gridlock_FrontMotion motion{hero.cash, hero.mode, hero.veh, dt, len(flat(hero.p - last)),
+      hero.riding() ? len(hero.v) : 0.f, car ? len(car->v) : 0.f, sk8.st == SK_AIR,
+      car && (car->contact[0] || car->contact[1] || car->contact[2] || car->contact[3])};
+    gridlock_FrontRecord events[256];
+    size_t count = 0;
+    for (const auto &e : gEvents.last) {
+      if (count == 256) std::abort();  // EventBus stores at most 256 records per bank.
+      const uint32_t gen = e.type == EV_ENTER && e.who >= 0 && e.who < VEH_MAX ? cars.v[e.who].gen : 0;
+      events[count++] = {e.type, e.who, e.by, e.mag, gen};
+    }
+    bloodCall<grid_front_tally>(this, &motion, events, count);
     last = hero.p;
-    seeded = true;
-    if (hero.cash > cashWas) earned += hero.cash - cashWas;
-    cashWas = hero.cash;
-    if (hero.riding()) top = std::max(top, len(hero.v) * 2.237f);
-    for (auto &e : gEvents.last) {
-      if (e.type == EV_ENTER && e.by == 0 && e.who >= 0 && (e.who != takenVeh || cars.v[e.who].gen != takenGen)) {
-        stolen++;
-        takenVeh = e.who;
-        takenGen = cars.v[e.who].gen;
-      }
-      if (e.type == EV_CRASH && hero.riding() && e.who == hero.veh && e.mag > 4 && hitT > .8f) {
-        crashes++;
-        hitT = 0;
-      }
-      if (e.type == EV_WRECKED && e.by == 0) wrecks++;
-      if (e.type == EV_WASTED) wipes++;
-      if (e.type == EV_BUSTED) busts++;
-    }
-    bool up = false;
-    if (hero.mode == PM_BOARD)
-      up = sk8.st == SK_AIR;
-    else if (hero.riding() && hero.veh >= 0) {
-      const Vehicle &c = cars.v[hero.veh];
-      up = !(c.contact[0] || c.contact[1] || c.contact[2] || c.contact[3]) && len(c.v) > 3;
-    }
-    if (up) {
-      airT += dt;
-      if (airT > .35f) air = std::max(air, airT);
-    } else
-      airT = 0;
   }
 };
 
@@ -63,11 +33,10 @@ static bool weakChip() {
   sysctlbyname("machdep.cpu.brand_string", s, &n, nullptr, 0);
   return !strcmp(s, "Apple M1");
 }
-struct Front {
+struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
+  Front() : gridlock_MenuSelection{}, gridlock_FrontNavigation{} { title = true; tab = GU_FOOT; }
   enum Page { HOME, KEYS, OPTIONS, STATS, CHART, PLACES } page = HOME;
-  int sel = 0, opt = 0, tab = GU_FOOT;
-  float t = 0, pageT = 0;
-  bool quit = false, title = true, direct = false, asked = false;
+  float t = 0;
   Tally tally;  // asked: QUIT in the middle of a game wants a second press. direct: the map was opened from the game and closes back into it
   bool shake = true, invert = false;
   int gain = 2, sky = 0;
@@ -75,10 +44,11 @@ struct Front {
   vec2 mouse{-1, -1};
   bool moved = false, press = false, click = false;
   float wheel = 0;  // from the window, in canvas units
-  static float gainOf(int i) {
-    static const float g[] = {.5f, .75f, 1, 1.4f, 2};
-    return g[i];
+  static const gridlock_FrontRules &rules() {
+    static const auto profile = bloodCall<grid_front_rules>();
+    return profile;
   }
+  static float gainOf(int i) { return rules().speed[i]; }
   void tick_(float p = 1.6f) { snd.play(SX_CLICK, .30f, 0, p); }
   void point(float x, float y) {
     vec2 q{x * ink.H * ink.pw / std::max(1, ink.ph), y * ink.H};
@@ -144,80 +114,52 @@ struct Front {
 
   // ---- what the options do ----
   void apply(float dt) {
-    t += dt;
-    if (!sky) return;
-    auto to = [&](float &v, float w, float k) { v = v < w ? std::min(w, v + k * dt) : std::max(w, v - k * dt); };
-    to(gEnv.rain, sky == 2 ? .85f : 0, .25f);
-    to(gEnv.wet, sky == 2 ? 1.f : 0, sky == 2 ? .10f : .03f);
-    to(gEnv.fog, sky == 3 ? .75f : 0, .15f);
+    const gridlock_FrontClimate before{t, gEnv.rain, gEnv.wet, gEnv.fog};
+    const auto now = bloodCall<grid_front_weather>(&before, sky, dt);
+    t = now.time;
+    gEnv.rain = now.rain;
+    gEnv.wet = now.wet;
+    gEnv.fog = now.fog;
   }
-  static int dayPart(float h) {
-    h = fmodf(h + 24, 24.f);
-    return h < 5 ? 6 : h < 7.5f ? 0 : h < 11 ? 1 : h < 14 ? 2 : h < 17.6f ? 3 : h < 19.6f ? 4 : h < 23 ? 5 : 6;
-  }
+  static int dayPart(float h) { return bloodCall<grid_menu_daypart>(h); }
   void option(int i, int d) {
-    static const float H[] = {6.2f, 9, 12.5f, 16, 18.4f, 21.3f, .5f};
-    if (!d) d = 1;
-    tick_(d > 0 ? 1.8f : 1.5f);
+    float &hour = title ? startHour : gEnv.hour;
+    gridlock_OptionValues values{
+        gain, sky, quality, fps.wide, fps.bodycam, gEnv.season, leaves, hour,
+        snd.music.load(), shake, invert, fx.bloodOn, fps.bob, bool(gHudHC), gPace.film, gEnv.stopped, police.off};
+    const auto effects = bloodCall<grid_menu_option>(&values, i, d);
+    tick_(effects.pitch);
+    // Write only the selected destination, especially for the audio thread's atomic flag.
     switch (i) {
-      case 0:
-        snd.music = !snd.music;
-        break;
-      case 1:
-        shake = !shake;
-        break;
-      case 2:
-        invert = !invert;
-        break;
-      case 3:
-        gain = (gain + d + 5) % 5;
-        break;
-      case 4: {
-        float &h = title ? startHour : gEnv.hour;
-        h = H[(dayPart(h) + d + 7) % 7];
-      } break;
-      case 5:
-        sky = (sky + d + 4) % 4;
-        break;
-      case 7:
-        fx.bloodOn=!fx.bloodOn;
-        break;
-      case 8:
-        fps.wide = (fps.wide + d + 9) % 9;
-        break;
-      case 11: gEnv.season=(gEnv.season+d+4)%4; break;
-      case 12: leaves=(leaves+d+4)%4; density(); break;
-      case 13: gHudHC=!gHudHC; break;
-      case 14: gPace.film=!gPace.film; break;
-      case 15: gEnv.stopped = !gEnv.stopped; break;
-      case 16:
-        if ((police.off = !police.off)) police.clear();
-        break;
-      case 10:
-        fps.bodycam = (fps.bodycam + d + 3) % 3;
-        break;
-      case 9:
-        fps.bob = !fps.bob;
-        break;
-      case 6:
-        setQuality((quality + d + 4) % 4);
-        break;
+      case 0: snd.music = values.music; break;
+      case 1: shake = values.shake; break;
+      case 2: invert = values.invert; break;
+      case 3: gain = values.gain; break;
+      case 4: hour = values.hour; break;
+      case 5: sky = values.sky; break;
+      case 7: fx.bloodOn = values.blood; break;
+      case 8: fps.wide = values.wide; break;
+      case 9: fps.bob = values.bob; break;
+      case 10: fps.bodycam = values.bodycam; break;
+      case 11: gEnv.season = values.season; break;
+      case 12: leaves = values.leaves; break;
+      case 13: gHudHC = values.contrast; break;
+      case 14: gPace.film = values.film; break;
+      case 15: gEnv.stopped = values.stopped; break;
+      case 16: police.off = values.police_off; break;
     }
+    if (effects.quality) setQuality(values.quality);
+    if (effects.density) density();
+    if (effects.clear_police) police.clear();
   }
   static const int OPT_N = 17;
-  static int row(int i) {  // the option shown in row i
-    static const int8_t O[OPT_N] = {4, 15, 16, 5, 6, 7, 8, 10, 9, 14, 11, 12, 13, 0, 1, 2, 3};
-    return O[i];
-  }
+  static int row(int i) { return rules().order[i]; }
   static float pitch(float room) { return std::min(32.f, room / OPT_N); }
   int leaves=2;
-  void density() { gLeafMul=leaves==3?1.6f:.5f*leaves; }
+  void density() { gLeafMul = rules().density[leaves]; }
   int quality = 2;  // low, medium, high, ultra
   void setQuality(int q) { R.setLevel(quality = q); }
-  int maxWidth() const {
-    static const int pixels[] = {1600, 1600, 1920, 2560};  // Low differs from Medium in its shapes, not its sharpness; Renderer::pace gives way where the chip is too slow
-    return pixels[quality];
-  }
+  int maxWidth() const { return rules().width[quality]; }
   float sceneScale(int width) const { return std::min(1.f, (float)maxWidth() / width); }
   std::string optValue(int i) const {
     static const char *D[] = {"DAWN", "MORNING", "NOON", "AFTERNOON", "GOLDEN HOUR", "NIGHT", "MIDNIGHT"}, *S[] = {"AS IT COMES", "CLEAR", "RAIN", "FOG"},
@@ -249,29 +191,27 @@ struct Front {
     int id;
   };
   std::vector<Spot> spots;  // spots: what the mouse can hit, as drawn last
-  std::vector<std::pair<const char *, int>> items() const {
-    if (!title)
-      return {{"RESUME", 0}, {"MAP", 1},     {"GO TO", 9}, {gWar ? "LEAVE THE WAR" : "WAR ZONE", 8}, {gBlock ? "LEAVE THE BLOCK" : "TEST BLOCK", 10}, {"CONTROLS", 2},
-              {"STATS", 3},  {"OPTIONS", 4}, {!asked ? "QUIT" : saves.lost ? "QUIT AND LOSE IT?" : "SAVE AND QUIT?", 5}};
-    if (saves.held.begun()) return {{"CONTINUE", 6}, {asked ? "START OVER?" : "NEW GAME", 7}, {"WAR ZONE", 8}, {"TEST BLOCK", 10}, {"START PLACE", 9}, {"CONTROLS", 2}, {"OPTIONS", 4}, {"QUIT", 5}};
-    return {{"PLAY", 0}, {"WAR ZONE", 8}, {"TEST BLOCK", 10}, {"START PLACE", 9}, {"CONTROLS", 2}, {"OPTIONS", 4}, {"QUIT", 5}};
+  gridlock_FrontContext context() const {
+    return {title, saves.held.begun(), saves.lost, missions.cur >= 0, bool(gWar), bool(gBlock)};
   }
-  // The small print under an entry of the column.
-  std::string note(int id) const {
-    if (page != HOME) return "";
-    if ((id == 8 && !gWar) || (id == 10 && !gBlock) || id == 9) return missions.cur >= 0 && !title && it_(id) ? "Finish or drop the job you are on first." : "";
-    if (id == 6) return Saves::line(saves.held);
-    if (!asked) return "";
-    if (id == 7) return "The new game takes the place of the saved one.";
-    if (id == 5 && !title)
-      return saves.lost          ? "The save file cannot be written on this Mac."
-             : missions.cur >= 0 ? "The job you are on starts over next time."
-                                 : "Next time you start at home, with all you have.";
-    return "";
+  std::vector<std::pair<const char *, int>> items(gridlock_FrontList *details = nullptr) const {
+    static const char *labels[] = {"RESUME", "MAP", "CONTROLS", "STATS", "OPTIONS", "QUIT", "CONTINUE",
+      "NEW GAME", "WAR ZONE", "GO TO", "TEST BLOCK", "PLAY", "START PLACE", "LEAVE THE WAR", "LEAVE THE BLOCK",
+      "START OVER?", "QUIT AND LOSE IT?", "SAVE AND QUIT?"};
+    const auto c = context();
+    const auto list = bloodCall<grid_front_list>(&c, page == HOME, sel, asked);
+    std::vector<std::pair<const char *, int>> out;
+    out.reserve(list.count);
+    for (int i = 0; i < list.count; ++i) out.emplace_back(labels[list.labels[i]], list.ids[i]);
+    if (details) *details = list;
+    return out;
   }
-  bool it_(int id) const {  // the entry that is chosen
-    const auto it = items();
-    return sel < (int)it.size() && it[sel].second == id;
+  // The small print and label codes are decided together, before drawing the column.
+  std::string note(int code) const {
+    static const char *lines[] = {"", "Finish or drop the job you are on first.", "",
+      "The new game takes the place of the saved one.", "The save file cannot be written on this Mac.",
+      "The job you are on starts over next time.", "Next time you start at home, with all you have."};
+    return code == 2 ? Saves::line(saves.held) : std::string(lines[code]);
   }
   // ---- where to begin ----
   struct Place {
@@ -334,29 +274,22 @@ struct Front {
     return RESUME;
   }
   bool warAt = false, blockAt = false;  // what leave() has to see to once the title is gone
-  void go(Page p) {
-    page = p;
-    pageT = 0;
-    opt = 0;
-    asked = false;
-    if (p == KEYS) tab = title ? GU_FOOT : hud.guide(hero.mode, hero.veh) % GU_N;
+  enum Arrival { PAUSE_ENTRY = -1, MAP_MENU = -2, MAP_GAME = -3 };
+  void go(int request) {
+    static_assert(GU_FOOT == 0);
+    const int guide = request == KEYS && !title ? hud.guide(hero.mode, hero.veh) : GU_FOOT;
+    const auto arrival = bloodCall<grid_front_enter>(this, this, request, guide, GU_N);
+    page = static_cast<Page>(arrival.page);
+    if (arrival.hide_help) hud.help = false;
+    if (arrival.open_map) {
+      chart.choose = false;
+      hud.book[Hud::L_MAP].done = true;
+      chart.open(hero.p);
+      mouse = {-1, -1};
+    }
   }
-  void openPause() {
-    title = false;
-    direct = false;
-    sel = 0;
-    go(HOME);
-    hud.help = false;
-  }
-  void openMap(bool fromGame) {
-    chart.choose = false;
-    hud.book[Hud::L_MAP].done = true;
-    title = false;
-    direct = fromGame;
-    go(CHART);
-    chart.open(hero.p);
-    mouse = {-1, -1};
-  }
+  void openPause() { go(PAUSE_ENTRY); }
+  void openMap(bool fromGame) { go(fromGame ? MAP_GAME : MAP_MENU); }
   int over() const {
     for (auto &s : spots)
       if (mouse.x >= s.x && mouse.x < s.x + s.w && mouse.y >= s.y && mouse.y < s.y + s.h) return s.id;
@@ -368,158 +301,63 @@ struct Front {
     const float wh = wheel;
     moved = click = false;
     wheel = 0;
-    bool ok = in.hit[K_OK] || (in.hit[K_OLLIE] && page != CHART) || in.hit[K_ACT] * (page != CHART),
-         esc = in.hit[K_PAUSE] || (page != HOME && page != CHART && in.hit[K_HELP]);
-    int dy = in.hit[K_DOWN] - in.hit[K_UP], dx = in.hit[K_RIGHT] - in.hit[K_LEFT];
-    Act act = NOTHING;
     if (in.hit[K_MUSIC]) option(0, 1);
     int at = over();
     if (page == CHART) {
-      if (esc || in.hit[K_METHOD] || in.hit[K_HELP]) {
+      const auto keys = bloodCall<grid_chart_keys>(in.down, K_COUNT, in.hit, K_COUNT, direct, chart.choose);
+      if (keys.leave) {
         tick_(1.3f);
-        if (direct) return RESUME;
-        go(chart.choose ? PLACES : HOME);
+        if (keys.resume) return RESUME;
+        go(keys.places ? PLACES : HOME);
         chart.choose = false;
         return NOTHING;
       }
-      if (in.hit[K_RESET]) {
+      if (keys.reset) {
         chart.look = {hero.p.x, hero.p.z};
         chart.cur = {ink.W * .5f, ink.H * .5f};
       }
-      vec2 m{(float)(in.down[K_RIGHT] - in.down[K_LEFT]), (float)(in.down[K_DOWN] - in.down[K_UP])};
-      int s = chart.steer(dt, m, (float)(in.down[K_ACT] - in.down[K_Q]), wh, mouse, mv, press, ck, in.hit[K_OK] || in.hit[K_OLLIE]);
+      int s = chart.steer(dt, {keys.mx, keys.my}, keys.zoom, wh, mouse, mv, press, ck, keys.ok);
       if (s) snd.play(SX_CLICK, .5f, 0, s == 1 ? 1.2f : .8f);
       if (s == 3) return chart.choose = false, begin(0, &chart.chosen);
       return NOTHING;
     }
-    if (page == HOME) {
-      auto it = items();
-      int n = (int)it.size();
-      if (dy) {
-        sel = (sel + dy + n) % n;
-        asked = false;
-        tick_();
-      }
-      if (mv && at >= 0 && at < n && at != sel) {
-        sel = at;
-        asked = false;
-        tick_();
-      }
-      sel = std::min(sel, n - 1);
-      if (ck && at >= 0 && at < n) {
-        asked = asked && at == sel;
-        sel = at;
-        ok = true;
-      }
-      if (esc && !title) return RESUME;
-      if (esc) asked = false;
-      if (ok) {
-        in.down[K_OLLIE] = false;
-        snd.play(SX_TAPE, .35f, 0, 1.5f);
-        switch (it[sel].second) {
-          case 0:
-            act = RESUME;
-            break;
-          case 1:
-            openMap(false);
-            break;
-          case 2:
-            go(KEYS);
-            break;
-          case 3:
-            go(STATS);
-            break;
-          case 4:
-            go(OPTIONS);
-            break;
-          case 8:
-            if (gWar) {
-              war.stop();
-              act = RESUME;
-            } else if (title || missions.cur < 0) {
-              if (title && saves.held.begun()) saves.resume();
-              if (!title) saves.put(false), block.stop(), war.start();
-              warAt = title;
-              act = RESUME;
-            }
-            break;
-          case 10:
-            if (gBlock) {
-              block.stop();
-              act = RESUME;
-            } else if (title || missions.cur < 0) {
-              if (title && saves.held.begun()) saves.resume();
-              if (!title) saves.put(false), block.start();
-              blockAt = title;
-              act = RESUME;
-            }
-            break;
-          case 9:
-            if (title || missions.cur < 0) go(PLACES);
-            break;
-          case 6:
-            saves.resume();
-            act = RESUME;
-            break;
-          case 7:
-            if (asked) {
-              saves.anew();
-              act = RESUME;
-            }
-            asked = true;
-            break;
-          default:
-            quit = title || asked;
-            asked = true;
-        }
-      }
-      return act;
+    static_assert(HOME == 0 && KEYS == 1 && OPTIONS == 2 && STATS == 3 && CHART == 4 && PLACES == 5 && OPT_N == 17);
+    const auto c = context();
+    const gridlock_FrontInput input{page, tab, opt, GU_N, page == PLACES ? (int)places_().size() : 0,
+                                    at, mv, ck, mouse.x < valueX, quit};
+    const auto choice = bloodCall<grid_front_flow>(this, &c, &input, in.hit, K_COUNT);
+    tab = choice.tab;
+    opt = choice.opt;
+    for (int i = 0; i < choice.ticks; ++i) tick_();
+    if (choice.choose) {
+      in.down[K_OLLIE] = false;
+      snd.play(SX_TAPE, .35f, 0, 1.5f);
     }
-    if (page == KEYS) {
-      if (dx) {
-        tab = (tab + dx + GU_N) % GU_N;
-        tick_();
-      }
-      if (ck && at >= 100 && at < 100 + GU_N) {
-        tab = at - 100;
-        tick_();
-      }
+    if (choice.map) openMap(false);
+    if (choice.restore) saves.resume();
+    if (choice.restart) saves.anew();
+    if (choice.put) saves.put(false);
+    if (choice.stop_war) war.stop();
+    if (choice.stop_block) block.stop();
+    if (choice.start_war) war.start();
+    if (choice.start_block) block.start();
+    if (choice.schedule == 8) warAt = title;
+    if (choice.schedule == 10) blockAt = title;
+    quit = choice.quit;
+    if (choice.begin_place) return begin(opt);
+    if (choice.chart) {
+      chart.choose = true;
+      page = CHART, pageT = 0;
+      chart.open(hero.p);
+      mouse = {-1, -1};
+      return NOTHING;
     }
-    if (page == PLACES) {
-      const int n = (int)places_().size();
-      if (dy) opt = (opt + dy + n) % n, tick_();
-      if (mv && at >= 200 && at < 200 + n) opt = at - 200;
-      if (ck && at >= 200 && at < 200 + n) opt = at - 200, ok = true;
-      if (ok && (!ck || at >= 200)) {
-        if (opt < n - 1) return begin(opt);
-        chart.choose = true;
-        page = CHART, pageT = 0;
-        chart.open(hero.p);
-        mouse = {-1, -1};
-        return NOTHING;
-      }
-      ok = false;
+    if (choice.delta) option(row(opt), choice.delta);
+    if (choice.go >= 0) {
+      go(static_cast<Page>(choice.go));
+      if (choice.go == HOME) tick_(1.3f);
     }
-    if (page == OPTIONS) {
-      if (dy) {
-        opt = (opt + dy + OPT_N) % OPT_N;
-        tick_();
-      }
-      if (mv && at >= 200 && at < 200 + OPT_N) opt = at - 200;
-      if (dx)
-        option(row(opt), dx);
-      else if (ok)
-        option(row(opt), 1);
-      else if (ck && at >= 200 && at < 200 + OPT_N) {
-        opt = at - 200;
-        option(row(opt), mouse.x < valueX ? -1 : 1);
-      }
-    }
-    if (esc || (ck && at == 99) || (page != OPTIONS && ok)) {
-      go(HOME);
-      tick_(1.3f);
-    }
-    return NOTHING;
+    return choice.resume ? RESUME : NOTHING;
   }
   float valueX = 0;
 
@@ -559,10 +397,11 @@ struct Front {
   }
   void column(float x, float y, float a) {
     Ink::Dim d(ink, a);
-    auto it = items();
+    gridlock_FrontList details;
+    auto it = items(&details);
     float yy = y;
     for (int i = 0; i < (int)it.size(); i++) {
-      const std::string small = note(it[i].second);
+      const std::string small = note(details.notes[i]);
       bool on = i == sel && page == HOME, here = i == sel && page != HOME;
       float w = ink.width(FN_STEN, 36, it[i].first), in = smooth(.03f * i, .18f + .03f * i, title ? t - .7f : pageT + (page == HOME ? 0 : 9)),
             xx = x - 36 * (1 - in);
@@ -905,16 +744,32 @@ void Saves::keep(SaveData &d) const {
   d.gain = front.gain;
   d.sky = front.sky;
   d.season=gEnv.season; d.leaves=front.leaves; d.hudhc=gHudHC;
-  d.graphics = front.quality;
-  d.slowmo = gPace.film;
-  d.clock = !gEnv.stopped;
-  d.cops = !police.off;
+  const gridlock_LiveSettings live{
+      front.quality, fps.bodycam, gPace.film, gEnv.stopped, police.off, fps.on, fps.bob};
+  const auto saved = grid_settings_keep(&live);
+  if (blood_last_trap_code() != 0) {
+    d.graphics = front.quality;
+    d.slowmo = gPace.film;
+    d.clock = !gEnv.stopped;
+    d.cops = !police.off;
+    d.mute = ears.mute;
+    d.view[0] = cam.mode;
+    d.view[1] = mcam.mode;
+    d.eye[0] = fps.on;
+    d.eye[1] = fps.wide;
+    d.eye[2] = int(fps.bob) | (fps.bodycam << 1);  // older files hold 0 or 1
+    return;
+  }
+  d.graphics = saved.graphics;
+  d.slowmo = saved.slowmo;
+  d.clock = saved.clock;
+  d.cops = saved.cops;
   d.mute = ears.mute;
   d.view[0] = cam.mode;
   d.view[1] = mcam.mode;
-  d.eye[0] = fps.on;
+  d.eye[0] = saved.first;
   d.eye[1] = fps.wide;
-  d.eye[2] = int(fps.bob) | (fps.bodycam << 1);  // older files hold 0 or 1
+  d.eye[2] = saved.flags;
 }
 void Saves::options() const {
   const SaveData &d = held;
@@ -924,22 +779,47 @@ void Saves::options() const {
   front.gain = d.gain;
   front.sky = d.sky;
   gEnv.season=d.season; front.leaves=d.leaves; front.density(); gHudHC=d.hudhc;
-  front.setQuality(d.graphics < 0 ? weakChip() ? 0 : 2 : d.graphics);
-  gPace.film = d.slowmo;
-  gEnv.stopped = !d.clock;
-  police.off = !d.cops;
+  const gridlock_StoredSettings saved{d.graphics, d.slowmo, d.clock, d.cops, d.eye[0], d.eye[2]};
+  const bool weakQuality = d.graphics < 0 && weakChip();
+  const auto live = grid_settings_load(&saved, weakQuality);
+  if (blood_last_trap_code() != 0) {
+    front.setQuality(d.graphics < 0 ? weakQuality ? 0 : 2 : d.graphics);
+    gPace.film = d.slowmo;
+    gEnv.stopped = !d.clock;
+    police.off = !d.cops;
+    ears.mute = d.mute;
+    cam.mode = d.view[0];
+    mcam.mode = d.view[1];
+    fps.on = d.eye[0];
+    fps.wide = d.eye[1];
+    fps.bob = d.eye[2] & 1;
+    fps.bodycam = d.eye[2] >= 0 && d.eye[2] <= 5 ? (d.eye[2] >> 1) : 0;
+    front.startHour = d.hour;
+    hud.seeded = false;
+    return;
+  }
+  front.setQuality(live.quality);
+  gPace.film = live.film;
+  gEnv.stopped = live.stopped;
+  police.off = live.police_off;
   ears.mute = d.mute;
   cam.mode = d.view[0];
   mcam.mode = d.view[1];
-  fps.on = d.eye[0];
+  fps.on = live.first;
   fps.wide = d.eye[1];
-  fps.bob = d.eye[2] & 1;
-  fps.bodycam = d.eye[2] >= 0 && d.eye[2] <= 5 ? (d.eye[2] >> 1) : 0;
+  fps.bob = live.bob;
+  fps.bodycam = live.bodycam;
   front.startHour = d.hour;
   hud.seeded = false;
 }
 void Saves::anew() {
-  if (front.startHour == held.hour) front.startHour = SaveData().hour;
+  const float selectedHour = grid_settings_new_hour(front.startHour, held.hour, SaveData().hour);
+  if (blood_last_trap_code() != 0) {
+    if (front.startHour == held.hour) front.startHour = SaveData().hour;
+    start(false);
+    return;
+  }
+  front.startHour = selectedHour;
   start(false);
 }
 std::array<long, 10> Saves::marks() const {

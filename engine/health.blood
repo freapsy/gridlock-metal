@@ -1,0 +1,338 @@
+namespace gridlock
+
+// Health indices follow Region and Joint in the C++ host.
+// All inputs to one impact, including the two existing random draws.
+@derive(Copy) @repr(C) pub struct HealthPoint { x: f32, y: f32, z: f32 }
+@repr(C) pub struct HealthShot {
+    joints: [HealthPoint; 23]
+    at: HealthPoint
+    direction: HealthPoint
+    hair: HealthPoint
+    scale: f32
+    bulk: f32
+    hp: f32
+    blood: f32
+    energy: f32
+    chance: f32
+    roll: f32
+    zone: i32
+    female: bool
+}
+@repr(C) pub struct HealthResult {
+    regions: u64 = 0
+    shock: f32 = 0.0
+    bleed: f32 = 0.0
+    part_id: i32 = 21
+    joint: i32 = 1
+    dead: bool = false
+    down: bool = false
+}
+priv const HEALTH_BRAIN: i32 = 0
+priv const HEALTH_STEM: i32 = 1
+priv const HEALTH_FACE: i32 = 2
+priv const HEALTH_JAW: i32 = 3
+priv const HEALTH_EAR: i32 = 4
+priv const HEALTH_THROAT: i32 = 5
+priv const HEALTH_CAROTID: i32 = 6
+priv const HEALTH_NAPE: i32 = 7
+priv const HEALTH_HEART: i32 = 8
+priv const HEALTH_AORTA: i32 = 9
+priv const HEALTH_SPINE_HIGH: i32 = 10
+priv const HEALTH_SPINE_LOW: i32 = 11
+priv const HEALTH_LUNG: i32 = 12
+priv const HEALTH_LIVER: i32 = 13
+priv const HEALTH_SPLEEN: i32 = 14
+priv const HEALTH_KIDNEY: i32 = 15
+priv const HEALTH_STOMACH: i32 = 16
+priv const HEALTH_BOWEL: i32 = 17
+priv const HEALTH_GROIN: i32 = 18
+priv const HEALTH_PELVIS: i32 = 19
+priv const HEALTH_RIBS: i32 = 20
+priv const HEALTH_FLANK: i32 = 21
+priv const HEALTH_COLLAR: i32 = 22
+priv const HEALTH_SHOULDER: i32 = 23
+priv const HEALTH_UPPERARM: i32 = 24
+priv const HEALTH_ARM_VESSEL: i32 = 25
+priv const HEALTH_ARM_BONE: i32 = 26
+priv const HEALTH_ELBOW: i32 = 27
+priv const HEALTH_FOREARM: i32 = 28
+priv const HEALTH_WRIST: i32 = 29
+priv const HEALTH_HAND: i32 = 30
+priv const HEALTH_HIP: i32 = 31
+priv const HEALTH_THIGH: i32 = 32
+priv const HEALTH_FEMORAL: i32 = 33
+priv const HEALTH_THIGH_BONE: i32 = 34
+priv const HEALTH_KNEE: i32 = 35
+priv const HEALTH_CALF: i32 = 36
+priv const HEALTH_SHIN_BONE: i32 = 37
+priv const HEALTH_ANKLE: i32 = 38
+priv const HEALTH_FOOT: i32 = 39
+priv const HEALTH_TOES: i32 = 40
+
+@derive(Copy) priv struct HealthRule { shock: f32, bleed: f32, down: f32, dead: f32 }
+priv fn health_rule(part_id: i32) -> HealthRule {
+    match part_id {
+        0 => HealthRule { shock: 0.9, bleed: 0.05, down: 1.0, dead: 0.95 } // brain
+        1 => HealthRule { shock: 1.0, bleed: 0.05, down: 1.0, dead: 1.0 } // brain stem
+        2 => HealthRule { shock: 0.32, bleed: 0.005, down: 0.5, dead: 0.0 } // face
+        3 => HealthRule { shock: 0.3, bleed: 0.007, down: 0.45, dead: 0.0 } // jaw
+        4 => HealthRule { shock: 0.08, bleed: 0.0008, down: 0.1, dead: 0.0 } // ear
+        5 => HealthRule { shock: 0.4, bleed: 0.016, down: 0.7, dead: 0.0 } // windpipe
+        6 => HealthRule { shock: 0.45, bleed: 0.1, down: 0.7, dead: 0.0 } // carotid
+        7 => HealthRule { shock: 0.9, bleed: 0.012, down: 1.0, dead: 0.35 } // neck bone
+        8 => HealthRule { shock: 0.8, bleed: 0.22, down: 1.0, dead: 0.1 } // heart
+        9 => HealthRule { shock: 0.6, bleed: 0.17, down: 0.9, dead: 0.0 } // great vessel
+        10 => HealthRule { shock: 0.7, bleed: 0.014, down: 1.0, dead: 0.0 } // spine, high
+        11 => HealthRule { shock: 0.5, bleed: 0.0115, down: 1.0, dead: 0.0 } // spine, low
+        12 => HealthRule { shock: 0.32, bleed: 0.014, down: 0.5, dead: 0.0 } // lung
+        13 => HealthRule { shock: 0.36, bleed: 0.022, down: 0.6, dead: 0.0 } // liver
+        14 => HealthRule { shock: 0.28, bleed: 0.018, down: 0.45, dead: 0.0 } // spleen
+        15 => HealthRule { shock: 0.38, bleed: 0.014, down: 0.6, dead: 0.0 } // kidney
+        16 => HealthRule { shock: 0.3, bleed: 0.016, down: 0.5, dead: 0.0 } // stomach
+        17 => HealthRule { shock: 0.27, bleed: 0.018, down: 0.5, dead: 0.0 } // bowel
+        18 => HealthRule { shock: 0.42, bleed: 0.01, down: 0.85, dead: 0.0 } // groin
+        19 => HealthRule { shock: 0.36, bleed: 0.008, down: 0.8, dead: 0.0 } // pelvis
+        20 => HealthRule { shock: 0.2, bleed: 0.003, down: 0.3, dead: 0.0 } // ribs
+        21 => HealthRule { shock: 0.14, bleed: 0.003, down: 0.2, dead: 0.0 } // flank
+        22 => HealthRule { shock: 0.22, bleed: 0.006, down: 0.25, dead: 0.0 } // collarbone
+        23 => HealthRule { shock: 0.2, bleed: 0.004, down: 0.2, dead: 0.0 } // shoulder
+        24 => HealthRule { shock: 0.11, bleed: 0.002, down: 0.05, dead: 0.0 } // upper arm
+        25 => HealthRule { shock: 0.16, bleed: 0.022, down: 0.1, dead: 0.0 } // arm artery
+        26 => HealthRule { shock: 0.2, bleed: 0.003, down: 0.15, dead: 0.0 } // arm bone
+        27 => HealthRule { shock: 0.22, bleed: 0.002, down: 0.15, dead: 0.0 } // elbow
+        28 => HealthRule { shock: 0.11, bleed: 0.0018, down: 0.05, dead: 0.0 } // forearm
+        29 => HealthRule { shock: 0.14, bleed: 0.0025, down: 0.05, dead: 0.0 } // wrist
+        30 => HealthRule { shock: 0.11, bleed: 0.0008, down: 0.05, dead: 0.0 } // hand
+        31 => HealthRule { shock: 0.32, bleed: 0.006, down: 0.8, dead: 0.0 } // hip joint
+        32 => HealthRule { shock: 0.2, bleed: 0.0045, down: 0.4, dead: 0.0 } // thigh
+        33 => HealthRule { shock: 0.3, bleed: 0.045, down: 0.7, dead: 0.0 } // thigh artery
+        34 => HealthRule { shock: 0.36, bleed: 0.007, down: 1.0, dead: 0.0 } // thigh bone
+        35 => HealthRule { shock: 0.32, bleed: 0.002, down: 0.95, dead: 0.0 } // knee
+        36 => HealthRule { shock: 0.14, bleed: 0.002, down: 0.3, dead: 0.0 } // calf
+        37 => HealthRule { shock: 0.27, bleed: 0.002, down: 0.85, dead: 0.0 } // shin bone
+        38 => HealthRule { shock: 0.24, bleed: 0.0012, down: 0.75, dead: 0.0 } // ankle
+        39 => HealthRule { shock: 0.16, bleed: 0.0012, down: 0.45, dead: 0.0 } // foot
+        40 => HealthRule { shock: 0.11, bleed: 0.0006, down: 0.25, dead: 0.0 } // toes
+        _ => HealthRule { shock: 0.0, bleed: 0.0, down: 0.0, dead: 0.0 }
+    }
+}
+
+@export("grid_health_calibre")
+pub fn health_calibre(damage: f32, pierces: bool, pellet: bool) -> f32 {
+    if pellet { return 0.55 * clamp(damage / 0.17, 0.0, 1.0) }
+    if pierces { return if damage > 0.5 { 3.4 } else { 2.4 } }
+    if damage > 0.5 { 3.0 } else { 1.0 }
+}
+
+priv fn health_reserve(x: HealthShot) -> f32 {
+    let high = maxf(x.hair.x, maxf(x.hair.y, x.hair.z))
+    let low = minf(x.hair.x, minf(x.hair.y, x.hair.z))
+    let old = high > 0.32 && high - low < 0.09
+    let size = x.scale * x.scale * x.scale * time_mix(0.9, 1.1, clamp(x.bulk - 0.5, 0.0, 1.0))
+    clamp(size * (if x.female { 0.88 } else { 1.0 }) * (if old { 0.72 } else { 1.0 }), 0.5, 1.5)
+}
+priv fn health_resolve(x: HealthShot, mut w: HealthResult) needs { Math } {
+    let k = Math.pow(x.energy, 0.6) / health_reserve(x)
+    let weak = (1.0f32 - clamp(x.blood, 0.0, 1.0)).fma(0.4,
+                      (1.0f32 - clamp(x.hp, 0.0, 1.0)).fma(0.5, 1.0))
+    let h = health_rule(w.part_id)
+    w.dead = x.chance < h.dead * (if x.energy < 0.8 { 0.55 } else { 1.0 })
+    w.down = x.roll < h.down * k * weak || (x.hp < 0.55 && x.roll < 0.8)
+    w.bleed *= k * time_mix(1.2, 0.8, x.roll)
+    w.shock *= minf(1.8, k) * weak
+}
+
+priv fn health_xyz(x: f32, y: f32, z: f32) -> HealthPoint { HealthPoint { x, y, z } }
+priv fn health_add(a: HealthPoint, b: HealthPoint) -> HealthPoint { health_xyz(a.x+b.x, a.y+b.y, a.z+b.z) }
+priv fn health_sub(a: HealthPoint, b: HealthPoint) -> HealthPoint { health_xyz(a.x-b.x, a.y-b.y, a.z-b.z) }
+priv fn health_scale(a: HealthPoint, s: f32) -> HealthPoint { health_xyz(a.x*s, a.y*s, a.z*s) }
+priv fn health_shift(a: HealthPoint, b: HealthPoint, s: f32) -> HealthPoint {
+    health_add(a, health_scale(b, s))
+}
+priv fn health_mix(a: HealthPoint, b: HealthPoint, s: f32) -> HealthPoint {
+    health_shift(a, health_sub(b, a), s)
+}
+priv fn health_dot(a: HealthPoint, b: HealthPoint) -> f32 {
+    a.z.fma(b.z, a.x.fma(b.x, a.y*b.y))
+}
+priv fn health_cross(a: HealthPoint, b: HealthPoint) -> HealthPoint {
+    health_xyz(a.y.fma(b.z, -(a.z*b.y)), a.z.fma(b.x, -(a.x*b.z)), a.x.fma(b.y, -(a.y*b.x)))
+}
+priv fn health_unit(v: HealthPoint) -> HealthPoint needs { Math } {
+    let length = Math.sqrt(health_dot(v, v))
+    if length > 0.00000001 { health_scale(v, 1.0/length) } else { health_xyz(0.0, 1.0, 0.0) }
+}
+priv fn health_distance(x: HealthShot, span: f32, a: HealthPoint, b: HealthPoint) -> f32 needs { Math } {
+    let best = 1000000000.0f32
+    for i in 0i32..9i32 {
+        let q = health_mix(a, b, i.to_f32()/8.0)
+        let t = clamp(health_dot(health_sub(q, x.at), x.direction), 0.0, span)
+        let delta = health_sub(health_shift(x.at, x.direction, t), q)
+        best = minf(best, Math.sqrt(health_dot(delta, delta)))
+    }
+    best
+}
+priv fn health_rank(h: HealthRule) -> i32 {
+    h.shock.fma(100.0, h.dead.fma(4000.0, h.bleed * 8000.0)).to_i32()
+}
+priv fn health_part(x: HealthShot, mut w: HealthResult, part_id: i32, joint: i32,
+                    a: HealthPoint, b: HealthPoint, radius: f32) needs { Math } {
+    let span = if x.zone == 1 { 0.42f32 } else { 0.24f32 }
+    if health_distance(x, span, a, b) > radius * x.scale { return }
+    let h = health_rule(part_id)
+    if w.regions == 0 || health_rank(h) > health_rank(health_rule(w.part_id)) {
+        w.part_id = part_id
+        w.joint = joint
+    }
+    w.regions |= 1u64 << part_id.to_u64()
+    w.shock = maxf(w.shock, h.shock)
+    w.bleed += h.bleed
+}
+priv fn health_spot(x: HealthShot, mut w: HealthResult, part_id: i32, joint: i32,
+                    p: HealthPoint, radius: f32) needs { Math } {
+    health_part(x, mut w, part_id, joint, p, p, radius)
+}
+// The order of tests is observable: the first highest rank wins a tie.
+priv fn health_limb(x: HealthShot, mut w: HealthResult) needs { Math } {
+    let leg = x.zone >= 5
+    let right = (x.zone & 1) == 0
+    let base: i32 = if leg { if right { 14 } else { 11 } } else { if right { 8 } else { 5 } }
+    let i = base.to_u64()
+    let a = x.joints[i]
+    let m = x.joints[i+1]
+    let e = x.joints[i+2]
+    let inward = health_scale(health_unit(health_sub(x.joints[11], x.joints[14])), if right { 1.0 } else { -1.0 })
+    if leg {
+        let toe = if right { x.joints[18] } else { x.joints[17] }
+        health_spot(x, mut w, HEALTH_HIP, base, a, 0.062)
+        health_spot(x, mut w, HEALTH_KNEE, base+1, m, 0.058)
+        health_spot(x, mut w, HEALTH_ANKLE, base+2, e, 0.046)
+        health_part(x, mut w, HEALTH_FEMORAL, base+1, health_shift(a, inward, 0.03), health_shift(health_mix(a, m, 0.7), inward, 0.028), 0.013)
+        health_part(x, mut w, HEALTH_THIGH_BONE, base+1, health_mix(a, m, 0.12), health_mix(a, m, 0.9), 0.019)
+        health_part(x, mut w, HEALTH_SHIN_BONE, base+2, health_mix(m, e, 0.1), health_mix(m, e, 0.92), 0.017)
+        health_part(x, mut w, HEALTH_FOOT, base+2, health_mix(e, toe, 0.2), health_mix(e, toe, 0.62), 0.042)
+        health_part(x, mut w, HEALTH_TOES, base+2, health_mix(e, toe, 0.75), toe, 0.042)
+        if (w.regions & ((1u64 << HEALTH_FEMORAL.to_u64()) | (1u64 << HEALTH_THIGH_BONE.to_u64()))) != 0 { w.bleed += health_rule(HEALTH_THIGH).bleed }
+    } else {
+        let along = health_unit(health_sub(e, m))
+        health_spot(x, mut w, HEALTH_SHOULDER, base, a, 0.052)
+        health_spot(x, mut w, HEALTH_ELBOW, base+1, m, 0.036)
+        health_spot(x, mut w, HEALTH_WRIST, base+2, health_shift(e, along, -0.02), 0.026)
+        health_part(x, mut w, HEALTH_HAND, base+2, health_shift(e, along, 0.03), health_shift(e, along, 0.14), 0.048)
+        health_part(x, mut w, HEALTH_ARM_VESSEL, base+1, health_shift(a, inward, 0.022), health_shift(m, inward, 0.016), 0.009)
+        health_part(x, mut w, HEALTH_ARM_BONE, base+1, health_mix(a, m, 0.15), health_mix(a, m, 0.9), 0.013)
+    }
+    if w.regions == 0 {
+        if health_distance(x, 0.24, a, m) < health_distance(x, 0.24, m, e) {
+            health_spot(x, mut w, if leg { HEALTH_THIGH } else { HEALTH_UPPERARM }, base+1, x.at, 1.0)
+        } else {
+            health_spot(x, mut w, if leg { HEALTH_CALF } else { HEALTH_FOREARM }, base+2, x.at, 1.0)
+        }
+    }
+}
+
+@derive(Copy) priv struct HealthFrame { r: HealthPoint, u: HealthPoint, f: HealthPoint, scale: f32 }
+priv fn health_pos(t: HealthFrame, o: HealthPoint, x: f32, y: f32, z: f32) -> HealthPoint {
+    let p = health_shift(o, t.r, x*t.scale)
+    health_shift(health_shift(p, t.u, y*t.scale), t.f, z*t.scale)
+}
+priv fn health_torso(x: HealthShot, mut w: HealthResult) needs { Math } {
+    let c = x.joints[1]
+    let p = x.joints[0]
+    let up = health_unit(health_sub(c, p))
+    let forward = health_unit(health_cross(up, health_sub(x.joints[14], x.joints[11])))
+    let t = HealthFrame { r: health_cross(forward, up), u: up, f: forward, scale: x.scale }
+    let h = x.joints[3]
+    let n = x.joints[2]
+    let axis = health_unit(health_sub(h, n))
+    let gaze = health_sub(x.joints[4], h)
+    let flat = health_shift(gaze, axis, -health_dot(gaze, axis))
+    let look = health_unit(health_shift(flat, forward, 0.001))
+    let ear = health_cross(look, axis)
+    let head = HealthFrame { r: ear, u: axis, f: look, scale: x.scale }
+    health_spot(x, mut w, HEALTH_STEM, 3, health_pos(head, h, 0.0, -0.045, -0.035), 0.022)
+    health_spot(x, mut w, HEALTH_BRAIN, 3, health_pos(head, h, 0.0, 0.035, -0.015), 0.074)
+    if x.zone == 2 || health_distance(x, 0.3, n, h) < 0.09 * x.scale {
+        health_spot(x, mut w, HEALTH_FACE, 3, health_pos(head, h, 0.0, -0.015, 0.075), 0.050)
+        health_spot(x, mut w, HEALTH_JAW, 3, health_pos(head, h, 0.0, -0.075, 0.050), 0.042)
+        let low = health_mix(c, n, 0.85)
+        let high = health_mix(n, h, 0.45)
+        health_part(x, mut w, HEALTH_THROAT, 2, health_shift(low, look, 0.045*x.scale), health_shift(high, look, 0.045*x.scale), 0.020)
+        health_part(x, mut w, HEALTH_NAPE, 2, health_shift(low, look, -0.03*x.scale), health_shift(high, look, -0.03*x.scale), 0.018)
+        for i in 0i32..2i32 {
+            let side = if i == 0 { -1.0f32 } else { 1.0f32 }
+            let a = health_shift(health_shift(low, ear, side*0.035*x.scale), look, 0.02*x.scale)
+            let b = health_shift(health_shift(high, ear, side*0.035*x.scale), look, 0.02*x.scale)
+            health_part(x, mut w, HEALTH_CAROTID, 2, a, b, 0.011)
+        }
+    }
+    if x.zone == 2 {
+        if w.regions == 0 { health_spot(x, mut w, HEALTH_EAR, 3, x.at, 1.0) }
+        return
+    }
+    health_spot(x, mut w, HEALTH_HEART, 1, health_pos(t, c, -0.025, -0.02, 0.035), 0.042)
+    health_part(x, mut w, HEALTH_AORTA, 1, health_pos(t, c, 0.0, 0.05, 0.0), health_pos(t, p, 0.0, 0.10, -0.02), 0.013)
+    health_part(x, mut w, HEALTH_SPINE_HIGH, 1, health_pos(t, c, 0.0, -0.05, -0.075), health_pos(t, c, 0.0, 0.12, -0.06), 0.017)
+    health_part(x, mut w, HEALTH_SPINE_LOW, 0, health_pos(t, p, 0.0, 0.04, -0.075), health_pos(t, c, 0.0, -0.07, -0.075), 0.017)
+    for i in 0i32..2i32 {
+        let side = if i == 0 { -1.0f32 } else { 1.0f32 }
+        let shoulder: i32 = if i == 0 { 5 } else { 8 }
+        let hip: i32 = if i == 0 { 11 } else { 14 }
+        let arm = x.joints[shoulder.to_u64()]
+        health_part(x, mut w, HEALTH_LUNG, 1, health_pos(t, c, side*0.08, -0.04, 0.0), health_pos(t, c, side*0.065, 0.07, 0.0), 0.060)
+        health_spot(x, mut w, HEALTH_KIDNEY, 0, health_pos(t, c, side*0.065, -0.20, -0.055), 0.032)
+        health_part(x, mut w, HEALTH_COLLAR, shoulder, health_pos(t, arm, -side*0.12, 0.03, 0.03), health_pos(t, arm, -side*0.03, 0.02, 0.02), 0.018)
+        health_spot(x, mut w, HEALTH_SHOULDER, shoulder, arm, 0.055)
+        health_spot(x, mut w, HEALTH_HIP, hip, x.joints[hip.to_u64()], 0.055)
+    }
+    health_spot(x, mut w, HEALTH_LIVER, 0, health_pos(t, c, 0.055, -0.145, 0.015), 0.062)
+    health_spot(x, mut w, HEALTH_SPLEEN, 0, health_pos(t, c, -0.105, -0.13, -0.035), 0.036)
+    health_spot(x, mut w, HEALTH_STOMACH, 0, health_pos(t, c, -0.045, -0.155, 0.04), 0.050)
+    health_part(x, mut w, HEALTH_BOWEL, 0, health_pos(t, p, -0.05, 0.10, 0.03), health_pos(t, p, 0.05, 0.10, 0.03), 0.072)
+    health_spot(x, mut w, HEALTH_GROIN, 0, health_pos(t, p, 0.0, -0.075, 0.07), 0.050)
+    health_part(x, mut w, HEALTH_PELVIS, 0, health_pos(t, p, -0.07, 0.0, -0.02), health_pos(t, p, 0.07, 0.0, -0.02), 0.045)
+    if w.regions == 0 {
+        if health_dot(health_sub(x.at, p), up) > 0.22 * x.scale { health_spot(x, mut w, HEALTH_RIBS, 1, x.at, 1.0) }
+        else { health_spot(x, mut w, HEALTH_FLANK, 0, x.at, 1.0) }
+    }
+}
+
+@export("grid_health_hit")
+pub fn health_hit(x: HealthShot, mut w: HealthResult) needs { Math } {
+    w = HealthResult {}
+    if x.zone >= 3 { health_limb(x, mut w) } else { health_torso(x, mut w) }
+    health_resolve(x, mut w)
+}
+
+test "health energy uses strict cutoff and pellet priority" {
+    assert health_calibre(0.5, true, false) == 2.4
+    assert health_calibre(0.50001, true, false) == 3.4
+    assert health_calibre(1.0, true, true) == 0.55
+    assert health_calibre(-0.2, true, true) == 0.0
+}
+
+test "health thresholds stay strict at low reserve and the energy cutoff" {
+    let v = health_xyz(0.0, 0.0, 0.0)
+    let x = HealthShot { joints: [v; 23], at: v, direction: v, hair: v, scale: 1.0, bulk: 1.0,
+                         hp: 0.55, blood: 1.0, energy: 0.8, chance: 0.95, roll: 0.79, zone: 2, female: false }
+    provide { Math } {
+        let w = HealthResult { part_id: HEALTH_BRAIN }
+        health_resolve(x, mut w)
+        assert !w.dead
+        x.chance = 0.9
+        health_resolve(x, mut w)
+        assert w.dead
+        x.energy = 0.7999
+        health_resolve(x, mut w)
+        assert !w.dead
+        w.part_id = HEALTH_HAND
+        health_resolve(x, mut w)
+        assert !w.down
+        x.hp = 0.5499
+        health_resolve(x, mut w)
+        assert w.down
+        x.roll = 0.8
+        health_resolve(x, mut w)
+        assert !w.down
+    }
+}

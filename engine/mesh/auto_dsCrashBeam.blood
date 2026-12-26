@@ -1,0 +1,316 @@
+namespace mesh
+
+// Generated from auto_parts.h::dsCrashBeam
+
+priv fn f_dsCrashBeam_cxRaw0(fused: bool, z_HW: f32, z_z: f32) -> f32 needs { Geometry, Extra } {
+    if (z_z <= 0.0) {
+        let z_u: f32 = (z_z / z_HW)
+        return (-0.18 * mad((-(z_u)), z_u, 1.0, fused))
+    }
+    let z_zk: f32 = 0.28
+    let z_bk: f32 = 1.15
+    let z_xk: f32 = mad((z_bk * z_zk), z_zk, -0.18, fused)
+    if (z_z <= z_zk) {
+        return mad((z_bk * z_z), z_z, -0.18, fused)
+    }
+    return mad((z_z - z_zk), ((0.0 - z_xk) / (z_HW - z_zk)), z_xk, fused)
+}
+
+priv fn f_dsCrashBeam_pinch1(fused: bool, z_z: f32) -> f32 needs { Geometry, Extra } {
+    let z_u: f32 = ((z_z - 0.28) / 0.038)
+    return Extra.power(2.718281828459045f32, ((-(z_u)) * z_u))
+}
+
+priv fn f_dsCrashBeam_bendDx2(fused: bool, z_dentA: f32, z_dentZ: f32, z_phW: f32, z_z: f32, z_dx: f32) -> f32 needs { Geometry, Extra } {
+    let z_w: f32 = smaller(1.0, larger(0.0, ((z_dx - 0.016) / 0.049)))
+    let z_d1: f32 = (z_dentA * Extra.power(2.718281828459045f32, ((-(((z_z - z_dentZ) * (z_z - z_dentZ)))) / 0.0049)))
+    return mad((0.0012 * Geometry.sin(mad(z_z, 11.0, z_phW, fused))), z_w, mad((-(z_d1)), z_w, mad((-((0.016 * f_dsCrashBeam_pinch1(fused, z_z)))), z_w, z_dx, fused), fused), fused)
+}
+
+priv fn f_dsCrashBeam_yscl3(fused: bool, z_phY: f32, z_z: f32) -> f32 needs { Geometry, Extra } {
+    return (mad(-0.055, f_dsCrashBeam_pinch1(fused, z_z), 1.0, fused) * mad(0.006, Geometry.sin(mad(z_z, 7.0, z_phY, fused)), 1.0, fused))
+}
+
+priv fn f_dsCrashBeam_P4(fused: bool, z_HW: f32, z_dentA: f32, z_dentZ: f32, z_phW: f32, z_YC: f32, z_phY: f32, z_z: f32, z_dx: f32, z_dy: f32) -> V3 needs { Geometry, Extra } {
+    return v((f_dsCrashBeam_cxRaw0(fused, z_HW, z_z) + f_dsCrashBeam_bendDx2(fused, z_dentA, z_dentZ, z_phW, z_z, z_dx)), mad(z_dy, f_dsCrashBeam_yscl3(fused, z_phY, z_z), z_YC, fused), z_z)
+}
+
+priv fn f_dsCrashBeam_crownSpot5(fused: bool, z_zs: [f32; 512], _len_z_zs: u64, z_HW: f32, z_dentA: f32, z_dentZ: f32, z_phW: f32, z_YC: f32, z_phY: f32, z_z: f32, z_dy: f32, mut z_ps: V3, mut z_nr: V3) needs { Geometry, Extra } {
+    let z_i: i32 = 0i32
+    while (((z_i + 2i32) < _len_z_zs.to_i32()) && (z_zs[((z_i + 1i32)).to_u64()] < z_z)) {
+        z_i = (z_i + 1i32)
+    }
+    let z_tt: f32 = smaller(1.0, larger(0.0, ((z_z - z_zs[z_i.to_u64()]) / (z_zs[((z_i + 1i32)).to_u64()] - z_zs[z_i.to_u64()]))))
+    let z_dxE: f32 = mad((-(absolute(z_dy))), 0.143, 0.065, fused)
+    let z_a: V3 = f_dsCrashBeam_P4(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_zs[z_i.to_u64()], z_dxE, z_dy)
+    let z_b: V3 = f_dsCrashBeam_P4(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_zs[((z_i + 1i32)).to_u64()], z_dxE, z_dy)
+    z_ps = blend(z_a, z_b, z_tt)
+    let z_tg: V3 = norm(sub(z_b, z_a))
+    z_nr = norm(v(z_tg.z, 0.0, (-(z_tg.x))))
+}
+
+priv fn f_dsCrashBeam_slab6_t0(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_ps: V3, z_nr: V3, z_rad: V3, z_off: f32, z_fin: Finish, z_seg: i32, z_rings: i32) needs { Geometry, Extra } {
+    let z_ang: f32 = Extra.atan((-(z_nr.z)), z_nr.x)
+    m.st = z_fin
+    m.xf = compose(compose(z_X0, trans(sub(z_ps, scale(z_nr, z_off))), fused), rot_y(z_ang), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), z_rad, z_seg, z_rings)
+    m.xf = z_X0
+}
+
+priv fn f_dsCrashBeam_blob7_t0(fused: bool, z_zs: [f32; 512], _len_z_zs: u64, z_HW: f32, z_dentA: f32, z_dentZ: f32, z_phW: f32, z_YC: f32, z_phY: f32, mut m: Builder, mut out: [Command], z_X0: Transform, z_z: f32, z_dy: f32, z_rad: V3, z_fin: Finish) needs { Geometry, Extra } {
+    let z_ps: V3 = zero()
+    let z_nr: V3 = zero()
+    f_dsCrashBeam_crownSpot5(fused, z_zs, _len_z_zs, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_z, z_dy, mut z_ps, mut z_nr)
+    f_dsCrashBeam_slab6_t0(fused, mut m, mut out, z_X0, z_ps, z_nr, z_rad, 0.0013, z_fin, 8i32, 3i32)
+}
+
+priv fn f_dsCrashBeam_flangeBlob8_t0(fused: bool, z_HW: f32, z_dentA: f32, z_dentZ: f32, z_phW: f32, z_YC: f32, z_phY: f32, mut m: Builder, mut out: [Command], z_X0: Transform, z_z: f32, z_rad: V3, z_fin: Finish) needs { Geometry, Extra } {
+    let z_ps: V3 = f_dsCrashBeam_P4(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_z, -0.0245, -0.055)
+    let z_pt: V3 = f_dsCrashBeam_P4(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, (z_z + 0.004), -0.0245, -0.055)
+    let z_tg: V3 = norm(sub(z_pt, z_ps))
+    let z_ang: f32 = Extra.atan((-(z_tg.z)), z_tg.x)
+    m.st = z_fin
+    m.xf = compose(compose(compose(z_X0, trans(add(z_ps, v(0.0, 0.0009, 0.0))), fused), rot_y(z_ang), fused), rot_z((-3.14159265358979f32 * 0.5)), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), z_rad, 8i32, 3i32)
+    m.xf = z_X0
+}
+
+priv fn f_dsCrashBeam_longBeam9(fused: bool, z_HW: f32, z_YC: f32, mut rng: gridlock.Rng, z_TH: f32, mut m: Builder, mut out: [Command], z_steel: Finish, z_steelIn: Finish, z_rust: Finish, z_weld: Finish, z_rust2: Finish, z_hang: bool, z_zc: f32) needs { Geometry, Extra } {
+    let z_x0: f32 = (f_dsCrashBeam_cxRaw0(fused, z_HW, z_zc) - 0.031)
+    let z_hyA: [f32; 11] = [0.036, 0.049, 0.026, 0.05, 0.027, 0.049, 0.025, 0.05, 0.028, 0.049, 0.033]
+    let z_hzA: [f32; 11] = [0.036, 0.043, 0.034, 0.045, 0.033, 0.044, 0.034, 0.045, 0.034, 0.043, 0.035]
+    let z_ctr: [V3; 11] = [zero(); 11]
+    for z_i in 0i32..11i32 {
+        let z_x: f32 = mad(-0.025, z_i.to_f32(), z_x0, fused)
+        let z_y: f32 = z_YC
+        if (z_hang && (z_i > 3i32)) {
+            let z_f: f32 = (((z_i - 3i32)).to_f32() / 7.0)
+            z_y = (z_YC * mad((-(z_f)), z_f, 1.0, fused))
+            z_x = mad((-(((z_i - 3i32)).to_f32())), 0.0202857, (z_x0 - 0.075), fused)
+        }
+        z_ctr[z_i.to_u64()] = v(z_x, z_y, z_zc)
+    }
+    let z_O: [[V3; 4]; 11] = [[zero(); 4]; 11]
+    let z_I: [[V3; 4]; 11] = [[zero(); 4]; 11]
+    for z_i in 0i32..11i32 {
+        let z_tv: V3 = (if (z_i == 0i32) { sub(z_ctr[1u64], z_ctr[0u64]) } else { (if (z_i == 10i32) { sub(z_ctr[10u64], z_ctr[9u64]) } else { sub(z_ctr[((z_i + 1i32)).to_u64()], z_ctr[((z_i - 1i32)).to_u64()]) }) })
+        z_tv = norm(z_tv)
+        let z_u: V3 = (if (z_hang && (z_i == 10i32)) { v(1.0, 0.0, 0.0) } else { norm(v((-(z_tv.y)), z_tv.x, 0.0)) })
+        let z_ez: V3 = v(0.0, 0.0, 1.0)
+        let z_c: V3 = z_ctr[z_i.to_u64()]
+        let z_hy: f32 = z_hyA[z_i.to_u64()]
+        let z_hz: f32 = z_hzA[z_i.to_u64()]
+        let z_roll: f32 = 0.0
+        if ((z_i > 0i32) && (!((z_hang && (z_i == 10i32))))) {
+            z_c.y = mad(draw(mut rng, -0.0015, 0.0015, fused), (if z_hang { 0.4 } else { 1.0 }), z_c.y, fused)
+            z_c.z = (z_c.z + draw(mut rng, -0.003, 0.003, fused))
+            z_hy = smaller(0.0505, larger(0.02, (z_hy + draw(mut rng, -0.0012, 0.0012, fused))))
+            z_hz = smaller(0.046, larger(0.02, (z_hz + draw(mut rng, -0.0012, 0.0012, fused))))
+            z_roll = draw(mut rng, -0.05, 0.05, fused)
+        }
+        let z_cr: f32 = Geometry.cos(z_roll)
+        let z_sr: f32 = Geometry.sin(z_roll)
+        let z_u2: V3 = norm(add(scale(z_u, z_cr), scale(z_ez, z_sr)))
+        let z_e2: V3 = norm(sub(scale(z_ez, z_cr), scale(z_u, z_sr)))
+        for z_k in 0i32..4i32 {
+            let z_pa: bool = (z_k < 2i32)
+            let z_pb: bool = ((z_k == 0i32) || (z_k == 3i32))
+            let z_sa: f32 = (if z_pa { z_hy } else { (-(z_hy)) })
+            let z_sb: f32 = (if z_pb { z_hz } else { (-(z_hz)) })
+            let z_ia: f32 = (if z_pa { (z_hy - z_TH) } else { (-((z_hy - z_TH))) })
+            let z_ib: f32 = (if z_pb { (z_hz - z_TH) } else { (-((z_hz - z_TH))) })
+            z_O[z_i.to_u64()][z_k.to_u64()] = add(add(z_c, scale(z_u2, z_sa)), scale(z_e2, z_sb))
+            z_I[z_i.to_u64()][z_k.to_u64()] = add(add(z_c, scale(z_u2, z_ia)), scale(z_e2, z_ib))
+        }
+    }
+    for z_i in 0i32..10i32 {
+        for z_k in 0i32..4i32 {
+            let z_k2: i32 = ((z_k + 1i32) & 3i32)
+            m.st = z_steel
+            mb_quad(mut m, mut out, z_O[z_i.to_u64()][z_k.to_u64()], z_O[((z_i + 1i32)).to_u64()][z_k.to_u64()], z_O[((z_i + 1i32)).to_u64()][z_k2.to_u64()], z_O[z_i.to_u64()][z_k2.to_u64()])
+            m.st = z_steelIn
+            mb_quad(mut m, mut out, z_I[z_i.to_u64()][z_k.to_u64()], z_I[z_i.to_u64()][z_k2.to_u64()], z_I[((z_i + 1i32)).to_u64()][z_k2.to_u64()], z_I[((z_i + 1i32)).to_u64()][z_k.to_u64()])
+        }
+    }
+    m.st = z_steel
+    for z_k in 0i32..4i32 {
+        let z_k2: i32 = ((z_k + 1i32) & 3i32)
+        mb_quad(mut m, mut out, z_O[10u64][z_k.to_u64()], z_I[10u64][z_k.to_u64()], z_I[10u64][z_k2.to_u64()], z_O[10u64][z_k2.to_u64()])
+    }
+    let z_eDir: V3 = norm(sub(z_ctr[10u64], z_ctr[9u64]))
+    for z_k in 0i32..4i32 {
+        let z_k2: i32 = ((z_k + 1i32) & 3i32)
+        let z_mid: V3 = scale(add(z_O[10u64][z_k.to_u64()], z_O[10u64][z_k2.to_u64()]), 0.5)
+        let z_outc: V3 = norm(sub(z_mid, z_ctr[10u64]))
+        let z_p: V3 = sub(add(z_mid, scale(z_outc, 0.0015)), scale(z_eDir, 0.004))
+        if ((z_k == 1i32) || (z_k == 3i32)) {
+            m.st = z_rust
+        } else {
+            m.st = z_weld
+        }
+        mb_cyl(mut m, mut out, sub(z_p, scale(z_eDir, 0.0035)), add(z_p, scale(z_eDir, 0.002)), 0.0042, 0.0032, 5i32, true)
+    }
+    for z_t in 0i32..2i32 {
+        let z_k: i32 = (if (z_t != 0i32) { 3i32 } else { 1i32 })
+        let z_k2: i32 = ((z_k + 1i32) & 3i32)
+        let z_edge: V3 = sub(z_O[10u64][z_k2.to_u64()], z_O[10u64][z_k.to_u64()])
+        let z_mid: V3 = scale(add(z_O[10u64][z_k.to_u64()], z_O[10u64][z_k2.to_u64()]), 0.5)
+        let z_outc: V3 = norm(sub(z_mid, z_ctr[10u64]))
+        let z_a: V3 = add(z_O[10u64][z_k.to_u64()], scale(z_edge, 0.3))
+        let z_b: V3 = add(z_O[10u64][z_k.to_u64()], scale(z_edge, 0.72))
+        let z_tip: V3 = scale(z_outc, draw(mut rng, 0.01, 0.016, fused))
+        if z_hang {
+            z_tip = add(z_tip, v(0.0, draw(mut rng, 0.002, 0.005, fused), 0.0))
+        } else {
+            z_tip = add(z_tip, scale(z_eDir, draw(mut rng, 0.003, 0.006, fused)))
+        }
+        let z_c1: V3 = add(z_a, z_tip)
+        let z_c2: V3 = add(z_b, scale(z_tip, 0.88))
+        if (z_t != 0i32) {
+            m.st = z_steel
+        } else {
+            m.st = z_rust2
+        }
+        mb_quad(mut m, mut out, z_a, z_b, z_c2, z_c1)
+        mb_quad(mut m, mut out, z_a, z_c1, z_c2, z_b)
+    }
+}
+
+priv fn model_dsCrashBeam(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(20903u32)
+    let z_YC: f32 = 0.45
+    let z_HW: f32 = 0.675
+    let z_TH: f32 = 0.0025
+    let z_dentZ: f32 = draw(mut rng, 0.32, 0.4, fused)
+    let z_dentA: f32 = draw(mut rng, 0.005, 0.008, fused)
+    let z_phW: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    let z_phY: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    let z_NP: i32 = 21i32
+    let z_PR: [[f32; 2]; 21] = [[-0.03, 0.055], [-0.019, 0.055], [-0.011, 0.0505], [-0.003, 0.055], [0.008, 0.055], [0.022, 0.046], [0.037, 0.035], [0.049, 0.025], [0.058, 0.016], [0.064, 0.007], [0.065, 0.0], [0.064, -0.007], [0.058, -0.016], [0.049, -0.025], [0.037, -0.035], [0.022, -0.046], [0.008, -0.055], [-0.003, -0.055], [-0.011, -0.0505], [-0.019, -0.055], [-0.03, -0.055]]
+    let z_PIN: [[f32; 2]; 21] = [[0.0; 2]; 21]
+    let _hi_1: i32 = (21i32)
+    for z_j in 0i32.._hi_1 {
+        let z_j0: i32 = (if (z_j == 0i32) { 0i32 } else { (z_j - 1i32) })
+        let z_j1: i32 = (if (z_j == ((21i32) - 1i32)) { z_j } else { (z_j + 1i32) })
+        let z_tx: f32 = (z_PR[z_j1.to_u64()][0u64] - z_PR[z_j0.to_u64()][0u64])
+        let z_ty: f32 = (z_PR[z_j1.to_u64()][1u64] - z_PR[z_j0.to_u64()][1u64])
+        let z_l: f32 = Geometry.sqrt(mad(z_tx, z_tx, (z_ty * z_ty), fused))
+        z_tx = (z_tx / z_l)
+        z_ty = (z_ty / z_l)
+        z_PIN[z_j.to_u64()][0u64] = mad(z_ty, z_TH, z_PR[z_j.to_u64()][0u64], fused)
+        z_PIN[z_j.to_u64()][1u64] = mad((-(z_tx)), z_TH, z_PR[z_j.to_u64()][1u64], fused)
+    }
+    let z_steel: Finish = finish(0x9AA2A8u32, 7i32, 0.56, 0.0, 0.85)
+    let z_steelIn: Finish = finish(0x8A9299u32, 7i32, 0.7, 0.0, 0.78)
+    let z_rust: Finish = finish(0x6B3A21u32, 0i32, 0.93, 0.0, 0.04)
+    let z_rust2: Finish = finish(0x7E4B28u32, 14i32, 0.9, 0.0, 0.0)
+    let z_dark: Finish = finish(0x101112u32, 0i32, 0.9, 0.0, 0.0)
+    let z_weld: Finish = finish(0x4A4846u32, 7i32, 0.78, 0.0, 0.55)
+    let z_zs: [f32; 512] = [0.0; 512]
+    let _len_z_zs: u64 = 0u64
+    for z_i in 0i32..13i32 {
+        z_zs[_len_z_zs] = mad(z_i.to_f32(), (z_HW / 12.0), (-(z_HW)), fused)
+        _len_z_zs = (_len_z_zs + 1u64)
+    }
+    for z_i in 1i32..7i32 {
+        z_zs[_len_z_zs] = ((0.28 * z_i.to_f32()) / 6.0)
+        _len_z_zs = (_len_z_zs + 1u64)
+    }
+    let z_zpos: [f32; 9] = [0.305, 0.345, 0.39, 0.435, 0.48, 0.525, 0.57, 0.615, 0.675]
+    for _ri_2 in 0i32..9i32 {
+        let z_z: f32 = z_zpos[(_ri_2).to_u64()]
+        z_zs[_len_z_zs] = z_z
+        _len_z_zs = (_len_z_zs + 1u64)
+    }
+    let z_NSW: i32 = (_len_z_zs.to_i32() - 1i32)
+    m.st = z_steel
+    for z_i in 0i32..z_NSW {
+        let z_z0: f32 = z_zs[z_i.to_u64()]
+        let z_z1: f32 = z_zs[((z_i + 1i32)).to_u64()]
+        let z_j: i32 = 0i32
+        while ((z_j + 1i32) < (21i32)) {
+            let z_a: V3 = f_dsCrashBeam_P4(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_z0, z_PR[z_j.to_u64()][0u64], z_PR[z_j.to_u64()][1u64])
+            let z_b: V3 = f_dsCrashBeam_P4(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_z1, z_PR[z_j.to_u64()][0u64], z_PR[z_j.to_u64()][1u64])
+            let z_c: V3 = f_dsCrashBeam_P4(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_z1, z_PR[((z_j + 1i32)).to_u64()][0u64], z_PR[((z_j + 1i32)).to_u64()][1u64])
+            let z_d: V3 = f_dsCrashBeam_P4(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_z0, z_PR[((z_j + 1i32)).to_u64()][0u64], z_PR[((z_j + 1i32)).to_u64()][1u64])
+            mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+            z_j = (z_j + 1i32)
+        }
+    }
+    m.st = z_steelIn
+    for z_i in 0i32..z_NSW {
+        let z_z0: f32 = z_zs[z_i.to_u64()]
+        let z_z1: f32 = z_zs[((z_i + 1i32)).to_u64()]
+        let z_j: i32 = 0i32
+        while ((z_j + 1i32) < (21i32)) {
+            let z_a: V3 = f_dsCrashBeam_P4(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_z0, z_PIN[z_j.to_u64()][0u64], z_PIN[z_j.to_u64()][1u64])
+            let z_b: V3 = f_dsCrashBeam_P4(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_z0, z_PIN[((z_j + 1i32)).to_u64()][0u64], z_PIN[((z_j + 1i32)).to_u64()][1u64])
+            let z_c: V3 = f_dsCrashBeam_P4(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_z1, z_PIN[((z_j + 1i32)).to_u64()][0u64], z_PIN[((z_j + 1i32)).to_u64()][1u64])
+            let z_d: V3 = f_dsCrashBeam_P4(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_z1, z_PIN[z_j.to_u64()][0u64], z_PIN[z_j.to_u64()][1u64])
+            mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+            z_j = (z_j + 1i32)
+        }
+    }
+    m.st = z_steel
+    for z_e in 0i32..2i32 {
+        let z_ze: f32 = (if (z_e != 0i32) { z_HW } else { (-(z_HW)) })
+        let z_j: i32 = 0i32
+        while ((z_j + 1i32) < (21i32)) {
+            let z_o0: V3 = f_dsCrashBeam_P4(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_ze, z_PR[z_j.to_u64()][0u64], z_PR[z_j.to_u64()][1u64])
+            let z_o1: V3 = f_dsCrashBeam_P4(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_ze, z_PR[((z_j + 1i32)).to_u64()][0u64], z_PR[((z_j + 1i32)).to_u64()][1u64])
+            let z_i0: V3 = f_dsCrashBeam_P4(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_ze, z_PIN[z_j.to_u64()][0u64], z_PIN[z_j.to_u64()][1u64])
+            let z_i1: V3 = f_dsCrashBeam_P4(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_ze, z_PIN[((z_j + 1i32)).to_u64()][0u64], z_PIN[((z_j + 1i32)).to_u64()][1u64])
+            if (z_e != 0i32) {
+                mb_quad(mut m, mut out, z_o0, z_i0, z_i1, z_o1)
+            } else {
+                mb_quad(mut m, mut out, z_o0, z_o1, z_i1, z_i0)
+            }
+            z_j = (z_j + 1i32)
+        }
+    }
+    let z_holeZ: [f32; 5] = [-0.55, -0.36, -0.17, 0.02, 0.56]
+    for _ri_3 in 0i32..5i32 {
+        let z_hz: f32 = z_holeZ[(_ri_3).to_u64()]
+        let z_ps: V3 = zero()
+        let z_nr: V3 = zero()
+        f_dsCrashBeam_crownSpot5(fused, z_zs, _len_z_zs, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, z_hz, 0.0, mut z_ps, mut z_nr)
+        f_dsCrashBeam_slab6_t0(fused, mut m, mut out, z_X0, z_ps, z_nr, v(0.0026, 0.0078, 0.0105), 0.0014, z_dark, 10i32, 4i32)
+    }
+    f_dsCrashBeam_blob7_t0(fused, z_zs, _len_z_zs, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, mut m, mut out, z_X0, 0.305, -0.003, v(0.0017, 0.0046, 0.011), z_rust)
+    f_dsCrashBeam_blob7_t0(fused, z_zs, _len_z_zs, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, mut m, mut out, z_X0, 0.345, 0.003, v(0.0018, 0.005, 0.013), z_rust)
+    f_dsCrashBeam_blob7_t0(fused, z_zs, _len_z_zs, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, mut m, mut out, z_X0, 0.39, -0.002, v(0.0015, 0.004, 0.008), z_rust2)
+    f_dsCrashBeam_blob7_t0(fused, z_zs, _len_z_zs, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, mut m, mut out, z_X0, (z_dentZ + 0.025), 0.002, v(0.0018, 0.0048, 0.012), z_rust)
+    f_dsCrashBeam_blob7_t0(fused, z_zs, _len_z_zs, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, mut m, mut out, z_X0, (z_dentZ - 0.03), -0.002, v(0.0014, 0.0036, 0.007), z_rust2)
+    f_dsCrashBeam_blob7_t0(fused, z_zs, _len_z_zs, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, mut m, mut out, z_X0, -0.6, 0.002, v(0.0017, 0.0046, 0.011), z_rust)
+    f_dsCrashBeam_flangeBlob8_t0(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, mut m, mut out, z_X0, -0.58, v(0.0014, 0.007, 0.004), z_rust)
+    f_dsCrashBeam_flangeBlob8_t0(fused, z_HW, z_dentA, z_dentZ, z_phW, z_YC, z_phY, mut m, mut out, z_X0, 0.57, v(0.0013, 0.006, 0.0036), z_rust2)
+    let z_zcLong: [f32; 2] = [-0.48, 0.48]
+    for z_si in 0i32..2i32 {
+        let z_zc: f32 = z_zcLong[z_si.to_u64()]
+        let z_px: f32 = (f_dsCrashBeam_cxRaw0(fused, z_HW, z_zc) - 0.028)
+        m.st = z_steel
+        mb_box(mut m, mut out, v(z_px, z_YC, z_zc), v(0.003, 0.0545, 0.08), 0i32)
+        m.st = z_weld
+        for z_b in 0i32..2i32 {
+            let z_sg: f32 = (if (z_b != 0i32) { -1.0 } else { 1.0 })
+            let z_p0: V3 = v((z_px - 0.0032), mad(z_sg, 0.044, z_YC, fused), mad(z_sg, 0.066, z_zc, fused))
+            mb_cyl(mut m, mut out, z_p0, add(z_p0, v(-0.0038, 0.0, 0.0)), 0.0072, 0.0056, 5i32, true)
+        }
+    }
+    f_dsCrashBeam_longBeam9(fused, z_HW, z_YC, mut rng, z_TH, mut m, mut out, z_steel, z_steelIn, z_rust, z_weld, z_rust2, false, -0.48)
+    f_dsCrashBeam_longBeam9(fused, z_HW, z_YC, mut rng, z_TH, mut m, mut out, z_steel, z_steelIn, z_rust, z_weld, z_rust2, true, 0.48)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsCrashBeam")
+pub fn grid_placed_dsCrashBeam(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsCrashBeam(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

@@ -1,0 +1,138 @@
+namespace gridlock
+
+// Opening a case must wait for the vehicle check. Returning to the car
+// after the first frame does not replay the one-shot level increment.
+@repr(C) pub struct PatrolWindow {
+    gate: ShiftGate, level: i32, remaining: f32, next_stage: i32 = -1
+    dispatch: bool = false, reset_slot: bool = false, attempts: i32 = 0
+    duration: f32 = 100.0, chase: bool = false
+}
+
+@export("grid_patrol_window")
+pub fn patrol_window(s: ShiftFrame, level: i32, remaining: f32, fresh: bool, target: bool)
+    -> PatrolWindow needs { Math } {
+    let a = PatrolWindow { gate:shift_gate(s), level, remaining }
+    if a.gate.leave || a.gate.waiting { return a }
+    if s.stage == 0 {
+        a.dispatch = true
+        a.reset_slot = fresh
+        if fresh { a.level += 1 }
+        if Math.modulo(s.elapsed,0.5) < s.dt { a.attempts = 30 }
+    } else if s.stage == 1 {
+        a.chase = true
+        if !target {
+            a.remaining -= s.dt
+            a.next_stage = 0
+        }
+    } else if a.gate.restart {
+        a.next_stage = 0
+    }
+    a
+}
+
+// A lane proved free only after a world query. Each candidate therefore
+// records the two possible continuations of the same stream. A failed
+// placement uses a car draw but no line. A blocked lane uses neither.
+@derive(Copy) @repr(C) pub struct PatrolLane {
+    centre: DynamicsVec, length: f32, link: bool
+}
+@repr(C) pub struct PatrolCandidate {
+    lane: i32, kind: i32, line: i32, left: i32
+    after_kind: u32, after_line: u32
+}
+
+@export("grid_patrol_search")
+pub fn patrol_search(mut random: Rng, player: DynamicsVec, nearby: [i32],
+                     lanes: [PatrolLane], mut choices: [PatrolCandidate]) -> i32 needs { Math } {
+    if nearby.len() == 0 { return 0 }
+    let kinds = [VK_SEDAN,VK_COMPACT,VK_MUSCLE,VK_VAN,VK_SUV,VK_SPORT]
+    let count = 0u64
+    for i in 0u64..choices.len() {
+        let id = nearby[rng_i(mut random,nearby.len().to_i32()).to_u64()]
+        let lane = lanes[id.to_u64()]
+        if lane.link || lane.length < 30.0 { continue }
+        let distance = mission_length(dyn_sub(lane.centre,player))
+        if distance < 60.0 || distance > 135.0 { continue }
+        let branch = Rng { s:random.s }
+        let kind = kinds[rng_i(mut branch,6).to_u64()]
+        let after_kind = branch.s
+        let line = rng_i(mut branch,8)
+        choices[count] = PatrolCandidate {
+            lane:id, kind, line, left:(choices.len()-i-1).to_i32(), after_kind, after_line:branch.s
+        }
+        count += 1
+    }
+    count.to_i32()
+}
+
+@repr(C) pub struct PatrolTrail {
+    player: DynamicsVec, suspect: DynamicsVec, goal: DynamicsVec, elapsed: f32
+}
+@repr(C) pub struct PatrolPursuit {
+    arrest: MissionArrest, waypoint: i32 = -1, next_stage: i32 = -1
+}
+
+// Distance is measured in 3D. The preference for fleeing away from the
+// player only uses the road plane. A vertical vector has the same fallback
+// as norm(flat(v)) in the driving code.
+priv fn patrol_heading(v: DynamicsVec) -> DynamicsVec needs { Math } {
+    contact_unit(DynamicsVec { x:v.x, y:0.0, z:v.z })
+}
+
+@export("grid_patrol_pursuit")
+pub fn patrol_pursuit(c: MissionChase, t: PatrolTrail, nodes: [DynamicsVec], mut random: Rng)
+    -> PatrolPursuit needs { Math } {
+    let out = PatrolPursuit { arrest:mission_arrest(c) }
+    if out.arrest.stopped || out.arrest.escaped { out.next_stage = 2 }
+    if out.arrest.stopped { return out }
+
+    // The final drive on expiry still selects a waypoint, even when the
+    // suspect will be released immediately after the driving update.
+    let gap = dyn_sub(t.goal,t.suspect)
+    let near = gap.z.fma(gap.z,gap.x*gap.x) < 30.0*30.0 && gap.y > -3.0 && gap.y < 3.0
+    if !near && Math.modulo(t.elapsed,5.0) >= c.dt { return out }
+    let forward = patrol_heading(dyn_sub(t.suspect,t.player))
+    let best = -1000000000.0f32
+    for i in 0u64..nodes.len() {
+        let delta = dyn_sub(nodes[i],t.suspect)
+        let distance = mission_length(delta)
+        if distance < 90.0 || distance > 420.0 { continue }
+        let alignment = dyn_dot(patrol_heading(delta),forward)
+        let score = alignment.fma(200.0,-(distance*0.2)) + rng_range(mut random,0.0,80.0)
+        if score > best {
+            best = score
+            out.waypoint = i.to_i32()
+        }
+    }
+    out
+}
+
+test "side progress first patrol frame waits for the car" {
+    let s = ShiftFrame { job:21, stage:0, dt:0.125, elapsed:0.5, away:0.0, countdown:0.0, vehicle:false, key:true }
+    provide { Math } {
+        let wait = patrol_window(s,2,9.0,true,false)
+        assert wait.gate.waiting && wait.level == 2 && !wait.dispatch
+        s.vehicle = true
+        let open = patrol_window(s,2,9.0,true,false)
+        assert open.level == 3 && open.attempts == 30 && open.reset_slot && open.dispatch
+        s.stage = 1
+        let lost = patrol_window(s,3,9.0,false,false)
+        assert lost.next_stage == 0 && lost.remaining == 8.875
+    }
+}
+
+test "side progress escape advances the route but arrest preempts it" {
+    let q = DynamicsVec { x:0.0, y:0.0, z:0.0 }
+    let trail = PatrolTrail { player:q, suspect:q, goal:q, elapsed:0.5 }
+    let nodes = [DynamicsVec { x:90.0, y:0.0, z:0.0 }]
+    let random = Rng { s:17 }
+    let c = MissionChase { shift:0, streak:0, level:1, remaining:0.1, health:0.5,
+        impact:0.0, speed:0.0, distance:0.0, dt:0.1, boxed:true, wrecked:false }
+    provide { Math } {
+        let hit = patrol_pursuit(c,trail,nodes,mut random)
+        assert hit.arrest.stopped && hit.arrest.pay == 250 && random.s == 17
+        c.boxed = false
+        let gone = patrol_pursuit(c,trail,nodes,mut random)
+        assert gone.arrest.escaped && gone.waypoint == 0 && random.s != 17
+    }
+}

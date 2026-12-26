@@ -1,0 +1,118 @@
+namespace gridlock
+
+// The inverse mass and the moment arms already include sleeping/fixed cars.
+// Slot zero denotes the world. Every other slot refers to one vehicle,
+// even when many points of its skin are in contact at once.
+@derive(Copy) @repr(C) pub struct CarImpactBody {
+    v: DynamicsVec, w: DynamicsVec, shift: DynamicsVec
+    inverse: f32, work: f32, deep: bool
+}
+@repr(C) pub struct CarImpactPoint {
+    a: u32, b: u32
+    n: DynamicsVec, an: DynamicsVec, bn: DynamicsVec, ian: DynamicsVec, ibn: DynamicsVec
+    t: DynamicsVec, at: DynamicsVec, bt: DynamicsVec, iat: DynamicsVec, ibt: DynamicsVec
+    mn: f32, mt: f32, jn: f32, jt: f32
+    closing: f32, bounce: f32, cap: f32, grip: f32, share: f32, depth: f32
+}
+
+priv fn impact_speed(bodies: [CarImpactBody], a: u64, b: u64, axis: DynamicsVec,
+                     arm_a: DynamicsVec, arm_b: DynamicsVec) -> f32 {
+    let v = dyn_dot(bodies[a].v,axis)+dyn_dot(bodies[a].w,arm_a)
+    if b != 0 { v -= dyn_dot(bodies[b].v,axis)+dyn_dot(bodies[b].w,arm_b) }
+    v
+}
+
+priv fn impact_push(mut bodies: [CarImpactBody], a: u64, b: u64, axis: DynamicsVec,
+                    spin_a: DynamicsVec, spin_b: DynamicsVec, delta: f32) {
+    bodies[a].v = dyn_add(bodies[a].v,dyn_mul(axis,delta*bodies[a].inverse))
+    bodies[a].w = dyn_add(bodies[a].w,dyn_mul(spin_a,delta))
+    if b != 0 {
+        bodies[b].v = dyn_sub(bodies[b].v,dyn_mul(axis,delta*bodies[b].inverse))
+        bodies[b].w = dyn_sub(bodies[b].w,dyn_mul(spin_b,delta))
+    }
+}
+
+// The cap limits the accumulated impulse, not the increment. Friction
+// sees the new normal velocity and the new normal impulse immediately.
+priv fn impact_point(mut bodies: [CarImpactBody], mut h: CarImpactPoint) {
+    let a = h.a.to_u64()
+    let b = h.b.to_u64()
+    let vn = impact_speed(bodies,a,b,h.n,h.an,h.bn)
+    let change = h.bounce.fma(h.closing,-vn)*h.mn
+    let jn = clamp(change.fma(0.8,h.jn),0.0,h.cap)
+    impact_push(mut bodies,a,b,h.n,h.ian,h.ibn,jn-h.jn)
+    h.jn = jn
+
+    let vt = impact_speed(bodies,a,b,h.t,h.at,h.bt)
+    let limit = h.grip*jn
+    let jt = clamp((vt*h.mt).fma(-0.8,h.jt),-limit,limit)
+    impact_push(mut bodies,a,b,h.t,h.iat,h.ibt,jt-h.jt)
+    h.jt = jt
+}
+
+priv fn impact_work(mut bodies: [CarImpactBody], points: [CarImpactPoint]) {
+    // All points use the velocities after the last sweep. Deep overlap
+    // also matters at rest, when the normal impulse is zero.
+    for i in 0u64..points.len() {
+        let a = points[i].a.to_u64()
+        let b = points[i].b.to_u64()
+        if b != 0 && points[i].depth > 0.45 {
+            bodies[a].deep = true
+            bodies[b].deep = true
+        }
+        if !(points[i].jn > 0.0 && points[i].closing > 1.6) { continue }
+        let speed = impact_speed(bodies,a,b,points[i].n,points[i].an,points[i].bn)
+        let loss = points[i].jn*maxf(0.0,points[i].closing-speed)*0.5
+        let share = points[i].share
+        bodies[a].work = (loss*share).fma(bodies[a].inverse,bodies[a].work)
+        if b != 0 {
+            bodies[b].work = (loss*(1.0-share)).fma(bodies[b].inverse,bodies[b].work)
+        }
+    }
+}
+
+priv fn impact_separate(mut bodies: [CarImpactBody], points: [CarImpactPoint]) {
+    for pass in 0u64..3u64 {
+        for i in 0u64..points.len() {
+            let a = points[i].a.to_u64()
+            let b = points[i].b.to_u64()
+            let n = points[i].n
+            let inverse = bodies[a].inverse+bodies[b].inverse
+            let depth = points[i].depth-dyn_dot(dyn_sub(bodies[a].shift,bodies[b].shift),n)
+            if depth <= 0.0 || inverse <= 0.0 { continue }
+            let d = minf(depth*0.45,0.22)/inverse
+            bodies[a].shift = dyn_add(bodies[a].shift,dyn_mul(n,d*bodies[a].inverse))
+            if b != 0 { bodies[b].shift = dyn_sub(bodies[b].shift,dyn_mul(n,d*bodies[b].inverse)) }
+        }
+    }
+}
+
+@export("grid_car_resolve")
+pub fn car_resolve(mut bodies: [CarImpactBody], mut points: [CarImpactPoint]) {
+    // Alternating direction is significant for stacks and glancing blows.
+    let count = points.len()
+    for pass in 0u64..10u64 {
+        for q in 0u64..count {
+            let i = if pass%2 == 0 { q } else { count-1-q }
+            impact_point(mut bodies,mut points[i])
+        }
+    }
+    impact_work(mut bodies,points)
+    impact_separate(mut bodies,points)
+}
+
+test "world contact caps the normal impulse before limiting friction" {
+    let zero = DynamicsVec { x:0.0, y:0.0, z:0.0 }
+    let wall = CarImpactBody { v:zero,w:zero,shift:zero,inverse:0.0,work:0.0,deep:false }
+    let car = CarImpactBody { v:DynamicsVec {x:-4.0,y:2.0,z:0.0},w:zero,shift:zero,
+                              inverse:1.0,work:0.0,deep:false }
+    let bodies = [wall,car]
+    let points = [CarImpactPoint { a:1,b:0,
+        n:DynamicsVec {x:1.0,y:0.0,z:0.0}, an:zero,bn:zero,ian:zero,ibn:zero,
+        t:DynamicsVec {x:0.0,y:1.0,z:0.0}, at:zero,bt:zero,iat:zero,ibt:zero,
+        mn:1.0,mt:1.0,jn:0.0,jt:0.0,closing:4.0,bounce:0.0,cap:2.0,grip:0.25,share:1.0,depth:0.6 }]
+    car_resolve(mut bodies,mut points)
+    assert points[0].jn == 2.0 && points[0].jt == -0.5
+    assert bodies[1].v.x == -2.0 && bodies[1].v.y == 1.5 && bodies[1].work == 6.0
+    assert bodies[1].shift.x > 0.48 && !bodies[1].deep
+}

@@ -1,0 +1,306 @@
+namespace mesh
+
+// Generated from auto_parts.h::dsBrickClump
+
+priv fn gen_rot_axis_dsBrickClump(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsBrickClump_brickTone0(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_t: i32) needs { Geometry, Extra } {
+    let z_ro: f32 = draw(mut rng, 0.82, 0.93, fused)
+    if (z_t == 0i32) {
+        m.st = finish(0x9A4B33u32, 14i32, z_ro, 0.0, 0.0)
+    } else if (z_t == 1i32) {
+        m.st = finish(0x8A3E2Bu32, 14i32, z_ro, 0.0, 0.0)
+    } else if (z_t == 2i32) {
+        m.st = finish(0xA6573Bu32, 14i32, z_ro, 0.0, 0.0)
+    } else if (z_t == 3i32) {
+        m.st = finish(0x7C3726u32, 14i32, z_ro, 0.0, 0.0)
+    } else if (z_t == 4i32) {
+        m.st = finish(0x6E3326u32, 14i32, z_ro, 0.0, 0.0)
+    } else {
+        m.st = finish(0x93452Eu32, 14i32, z_ro, 0.0, 0.0)
+    }
+}
+
+priv fn f_dsBrickClump_mortarTone1(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command]) needs { Geometry, Extra } {
+    let z_ro: f32 = draw(mut rng, 0.91, 0.98, fused)
+    let z_k: i32 = gridlock.rng_i(mut rng, 4i32)
+    if (z_k == 0i32) {
+        m.st = finish(0xA9A498u32, 14i32, z_ro, 0.0, 0.0)
+    } else if (z_k == 1i32) {
+        m.st = finish(0x989489u32, 14i32, z_ro, 0.0, 0.0)
+    } else if (z_k == 2i32) {
+        m.st = finish(0xB6B0A2u32, 14i32, z_ro, 0.0, 0.0)
+    } else {
+        m.st = finish(0x87847Bu32, 14i32, z_ro, 0.0, 0.0)
+    }
+}
+
+priv fn f_dsBrickClump_plasterTone2(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command]) needs { Geometry, Extra } {
+    let z_ro: f32 = draw(mut rng, 0.88, 0.95, fused)
+    let z_k: i32 = gridlock.rng_i(mut rng, 4i32)
+    if (z_k == 0i32) {
+        m.st = finish(0xD0C8B6u32, 0i32, z_ro, 0.0, 0.0)
+    } else if (z_k == 1i32) {
+        m.st = finish(0xC4BCA9u32, 0i32, z_ro, 0.0, 0.0)
+    } else if (z_k == 2i32) {
+        m.st = finish(0xBDB5A4u32, 14i32, z_ro, 0.0, 0.0)
+    } else {
+        m.st = finish(0x9A9488u32, 0i32, z_ro, 0.0, 0.0)
+    }
+}
+
+priv fn f_dsBrickClump_prism3(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_T: Transform, z_ax: f32, z_az: f32, z_bx: f32, z_bz: f32, z_cx: f32, z_cz: f32, z_dx: f32, z_dz: f32, z_yt: f32, z_yb: f32) needs { Geometry, Extra } {
+    m.xf = compose(z_X0, z_T, fused)
+    let z_A: V3 = v(z_ax, z_yt, z_az)
+    let z_B: V3 = v(z_bx, z_yt, z_bz)
+    let z_C: V3 = v(z_cx, z_yt, z_cz)
+    let z_D: V3 = v(z_dx, z_yt, z_dz)
+    let z_dn: V3 = v(0.0, (z_yb - z_yt), 0.0)
+    mb_quad(mut m, mut out, z_A, z_B, z_C, z_D)
+    mb_quad(mut m, mut out, add(z_D, z_dn), add(z_C, z_dn), add(z_B, z_dn), add(z_A, z_dn))
+    mb_quad(mut m, mut out, z_B, z_A, add(z_A, z_dn), add(z_B, z_dn))
+    mb_quad(mut m, mut out, z_C, z_B, add(z_B, z_dn), add(z_C, z_dn))
+    mb_quad(mut m, mut out, z_D, z_C, add(z_C, z_dn), add(z_D, z_dn))
+    mb_quad(mut m, mut out, z_A, z_D, add(z_D, z_dn), add(z_A, z_dn))
+}
+
+priv fn f_dsBrickClump_lbox4(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_T: Transform, z_cx: f32, z_cy: f32, z_cz: f32, z_hx: f32, z_hy: f32, z_hz: f32, z_rot: f32) needs { Geometry, Extra } {
+    m.xf = compose(compose(compose(z_X0, z_T, fused), trans(v(z_cx, z_cy, z_cz)), fused), gen_rot_axis_dsBrickClump(v(0.0, 1.0, 0.0), z_rot), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hx, z_hy, z_hz), 0i32)
+}
+
+priv fn f_dsBrickClump_brick5(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_X0: Transform, z_T: Transform, z_xa: f32, z_xb: f32, z_zc: f32, z_tone: i32, z_brk: i32) needs { Geometry, Extra } {
+    let z_len: f32 = (z_xb - z_xa)
+    let z_hx: f32 = (mad(z_len, 0.5, -0.0012, fused) + draw(mut rng, -0.0012, 0.0008, fused))
+    let z_hy: f32 = (0.0572 - draw(mut rng, 0.0, 0.0012, fused))
+    let z_hz: f32 = (0.0355 - draw(mut rng, 0.0002, 0.0013, fused))
+    let z_cx: f32 = mad((z_xa + z_xb), 0.5, draw(mut rng, -0.0012, 0.0012, fused), fused)
+    let z_cz: f32 = (z_zc + draw(mut rng, -0.001, 0.001, fused))
+    let z_rot: f32 = draw(mut rng, -0.014, 0.014, fused)
+    let z_fil: f32 = draw(mut rng, 0.0055, 0.0095, fused)
+    f_dsBrickClump_brickTone0(fused, mut rng, mut m, mut out, z_tone)
+    let z_Xb: Transform = compose(compose(compose(z_X0, z_T, fused), trans(v(z_cx, z_hy, z_cz)), fused), gen_rot_axis_dsBrickClump(v(0.0, 1.0, 0.0), z_rot), fused)
+    m.xf = z_Xb
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hx, z_hy, z_hz), z_fil)
+    if (z_brk != 0i32) {
+        let z_n: i32 = (1i32 + gridlock.rng_i(mut rng, 2i32))
+        for z_k in 0i32..z_n {
+            let z_chx: f32 = draw(mut rng, 0.006, 0.012, fused)
+            let z_chy: f32 = draw(mut rng, 0.011, 0.022, fused)
+            let z_chz: f32 = draw(mut rng, 0.009, 0.02, fused)
+            let z_px: f32 = (z_brk.to_f32() * ((z_hx + z_chx) - 0.009))
+            let z_pyc: f32 = draw(mut rng, (((-(z_hy)) + z_chy) + 0.004), ((z_hy - z_chy) - 0.003), fused)
+            let z_pz: f32 = draw(mut rng, (-(mad((-(z_chz)), 0.55, z_hz, fused))), mad((-(z_chz)), 0.55, z_hz, fused), fused)
+            if gridlock.rng_chance(mut rng, 0.5) {
+                m.st = finish(0x6B3125u32, 26i32, 0.94, 0.0, 0.0)
+            } else {
+                m.st = finish(0x7A3A28u32, 14i32, 0.92, 0.0, 0.0)
+            }
+            m.xf = compose(compose(compose(z_Xb, trans(v(z_px, z_pyc, z_pz)), fused), gen_rot_axis_dsBrickClump(v(0.0, 1.0, 0.0), draw(mut rng, -0.35, 0.35, fused)), fused), gen_rot_axis_dsBrickClump(v(0.0, 0.0, 1.0), draw(mut rng, -0.22, 0.22, fused)), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_chx, z_chy, z_chz), 0i32)
+        }
+    }
+}
+
+priv fn f_dsBrickClump_mortarBox6(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_X0: Transform, z_T: Transform, z_cx: f32, z_cz: f32, z_hx: f32, z_hz: f32, z_topY: f32, z_rot: f32) needs { Geometry, Extra } {
+    f_dsBrickClump_mortarTone1(fused, mut rng, mut m, mut out)
+    let z_yb: f32 = -0.002
+    let z_hy: f32 = ((z_topY - z_yb) * 0.5)
+    let z_yc: f32 = ((z_topY + z_yb) * 0.5)
+    m.xf = compose(compose(compose(z_X0, z_T, fused), trans(v(z_cx, z_yc, z_cz)), fused), gen_rot_axis_dsBrickClump(v(0.0, 1.0, 0.0), z_rot), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hx, z_hy, z_hz), 0i32)
+}
+
+priv fn model_dsBrickClump(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_yaw: f32 = 0.5235988
+    let z_tilt: f32 = 0.3676
+    let z_st: f32 = 0.359375
+    let z_ct: f32 = 0.933193
+    let z_ox: f32 = 0.0
+    let z_oz: f32 = 0.002
+    let z_py: f32 = mad(0.016, z_ct, (0.16 * z_st), fused)
+    let z_z0: f32 = -0.1245
+    let z_z1: f32 = -0.0415
+    let z_z2: f32 = 0.0415
+    let z_z3: f32 = 0.1245
+    let z_T: Transform = compose(compose(trans(v(z_ox, z_py, z_oz)), gen_rot_axis_dsBrickClump(v(0.0, 1.0, 0.0), z_yaw), fused), gen_rot_axis_dsBrickClump(v(1.0, 0.0, 0.0), z_tilt), fused)
+    f_dsBrickClump_plasterTone2(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_prism3(fused, mut m, mut out, z_X0, z_T, -0.345, 0.004, 0.352, 0.002, 0.354, -0.16, -0.338, -0.16, 0.0, -0.016)
+    f_dsBrickClump_plasterTone2(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_prism3(fused, mut m, mut out, z_X0, z_T, -0.36, 0.16, 0.354, 0.16, 0.348, 0.006, -0.352, 0.008, 0.0, -0.016)
+    f_dsBrickClump_plasterTone2(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_prism3(fused, mut m, mut out, z_X0, z_T, -0.374, 0.148, -0.324, 0.155, -0.32, 0.092, -0.366, 0.096, 0.01, -0.016)
+    f_dsBrickClump_plasterTone2(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_prism3(fused, mut m, mut out, z_X0, z_T, 0.294, -0.016, 0.371, -0.026, 0.362, -0.082, 0.286, -0.073, 0.009, -0.016)
+    f_dsBrickClump_plasterTone2(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_prism3(fused, mut m, mut out, z_X0, z_T, -0.374, -0.112, -0.304, -0.12, -0.312, -0.168, -0.368, -0.161, 0.008, -0.016)
+    f_dsBrickClump_plasterTone2(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_prism3(fused, mut m, mut out, z_X0, z_T, -0.318, 0.15, -0.252, 0.144, -0.246, 0.104, -0.306, 0.11, 0.006, -0.004)
+    f_dsBrickClump_plasterTone2(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_prism3(fused, mut m, mut out, z_X0, z_T, 0.28, -0.028, 0.334, -0.032, 0.33, -0.07, 0.278, -0.066, 0.005, -0.004)
+    f_dsBrickClump_plasterTone2(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_prism3(fused, mut m, mut out, z_X0, z_T, 0.3, -0.11, 0.36, -0.118, 0.352, -0.164, 0.306, -0.161, 0.008, -0.016)
+    f_dsBrickClump_plasterTone2(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_prism3(fused, mut m, mut out, z_X0, z_T, 0.322, 0.158, 0.372, 0.15, 0.366, 0.106, 0.318, 0.112, 0.007, -0.016)
+    f_dsBrickClump_brick5(fused, mut rng, mut m, mut out, z_X0, z_T, -0.35, -0.256, z_z0, 0i32, -1i32)
+    f_dsBrickClump_brick5(fused, mut rng, mut m, mut out, z_X0, z_T, -0.244, -0.004, z_z0, 1i32, 0i32)
+    f_dsBrickClump_brick5(fused, mut rng, mut m, mut out, z_X0, z_T, 0.008, 0.248, z_z0, 2i32, 0i32)
+    f_dsBrickClump_brick5(fused, mut rng, mut m, mut out, z_X0, z_T, 0.26, 0.35, z_z0, 3i32, 1i32)
+    f_dsBrickClump_brick5(fused, mut rng, mut m, mut out, z_X0, z_T, -0.35, -0.234, z_z1, 4i32, -1i32)
+    f_dsBrickClump_brick5(fused, mut rng, mut m, mut out, z_X0, z_T, -0.222, 0.018, z_z1, 0i32, 0i32)
+    f_dsBrickClump_brick5(fused, mut rng, mut m, mut out, z_X0, z_T, 0.03, 0.27, z_z1, 5i32, 0i32)
+    f_dsBrickClump_brick5(fused, mut rng, mut m, mut out, z_X0, z_T, -0.35, -0.26, z_z2, 1i32, -1i32)
+    f_dsBrickClump_brick5(fused, mut rng, mut m, mut out, z_X0, z_T, -0.248, -0.008, z_z2, 2i32, 0i32)
+    f_dsBrickClump_brick5(fused, mut rng, mut m, mut out, z_X0, z_T, 0.004, 0.244, z_z2, 3i32, 0i32)
+    f_dsBrickClump_brick5(fused, mut rng, mut m, mut out, z_X0, z_T, 0.256, 0.35, z_z2, 0i32, 1i32)
+    f_dsBrickClump_brick5(fused, mut rng, mut m, mut out, z_X0, z_T, -0.222, 0.018, z_z3, 5i32, 0i32)
+    f_dsBrickClump_brick5(fused, mut rng, mut m, mut out, z_X0, z_T, 0.03, 0.27, z_z3, 1i32, 0i32)
+    f_dsBrickClump_brick5(fused, mut rng, mut m, mut out, z_X0, z_T, 0.282, 0.35, z_z3, 4i32, 1i32)
+    m.st = finish(0x33251Fu32, 0i32, 0.97, 0.0, 0.0)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, -0.195, 0.1132, -0.118, 0.027, 0.0024, 0.0022, 0.45)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, -0.15, 0.1132, -0.125, 0.024, 0.0024, 0.0022, -0.38)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, -0.105, 0.1132, -0.131, 0.018, 0.0024, 0.0022, 0.28)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, 0.115, 0.1132, -0.041, 0.03, 0.0024, 0.0022, -0.32)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, 0.162, 0.1132, -0.047, 0.025, 0.0024, 0.0022, 0.42)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, 0.202, 0.1132, -0.036, 0.018, 0.0024, 0.0022, -0.22)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, 0.085, 0.1132, 0.047, 0.026, 0.0024, 0.0022, 0.35)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, 0.132, 0.1132, 0.039, 0.026, 0.0024, 0.0022, -0.45)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, 0.172, 0.1132, 0.043, 0.016, 0.0024, 0.0022, 0.2)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, 0.132, 0.1132, 0.125, 0.026, 0.0024, 0.0022, 0.22)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, 0.176, 0.1132, 0.131, 0.02, 0.0024, 0.0022, -0.3)
+    let _eval_1: f32 = draw(mut rng, 0.098, 0.103, fused)
+    let _eval_2: f32 = draw(mut rng, -0.006, 0.006, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, -0.024, -0.083, 0.324, 0.0105, _eval_1, _eval_2)
+    let _eval_3: f32 = draw(mut rng, 0.092, 0.097, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, 0.305, -0.081, 0.02, 0.008, _eval_3, 0.28)
+    let _eval_4: f32 = draw(mut rng, 0.098, 0.103, fused)
+    let _eval_5: f32 = draw(mut rng, -0.006, 0.006, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, -0.036, 0.0, 0.312, 0.0105, _eval_4, _eval_5)
+    let _eval_6: f32 = draw(mut rng, 0.092, 0.097, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, 0.282, 0.001, 0.015, 0.008, _eval_6, 0.3)
+    let _eval_7: f32 = draw(mut rng, 0.098, 0.103, fused)
+    let _eval_8: f32 = draw(mut rng, -0.006, 0.006, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, 0.063, 0.083, 0.289, 0.0105, _eval_7, _eval_8)
+    let _eval_9: f32 = draw(mut rng, 0.092, 0.097, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, -0.236, 0.081, 0.014, 0.008, _eval_9, -0.35)
+    let _eval_10: f32 = draw(mut rng, 0.098, 0.103, fused)
+    let _eval_11: f32 = draw(mut rng, -0.01, 0.01, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, -0.25, z_z0, 0.0105, 0.0368, _eval_10, _eval_11)
+    let _eval_12: f32 = draw(mut rng, 0.098, 0.103, fused)
+    let _eval_13: f32 = draw(mut rng, -0.01, 0.01, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, 0.002, z_z0, 0.0105, 0.0368, _eval_12, _eval_13)
+    let _eval_14: f32 = draw(mut rng, 0.098, 0.103, fused)
+    let _eval_15: f32 = draw(mut rng, -0.01, 0.01, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, 0.254, z_z0, 0.0105, 0.0368, _eval_14, _eval_15)
+    let _eval_16: f32 = draw(mut rng, 0.098, 0.103, fused)
+    let _eval_17: f32 = draw(mut rng, -0.01, 0.01, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, -0.228, z_z1, 0.0105, 0.0368, _eval_16, _eval_17)
+    let _eval_18: f32 = draw(mut rng, 0.098, 0.103, fused)
+    let _eval_19: f32 = draw(mut rng, -0.01, 0.01, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, 0.024, z_z1, 0.0105, 0.0368, _eval_18, _eval_19)
+    let _eval_20: f32 = draw(mut rng, 0.098, 0.103, fused)
+    let _eval_21: f32 = draw(mut rng, -0.01, 0.01, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, -0.254, z_z2, 0.0105, 0.0368, _eval_20, _eval_21)
+    let _eval_22: f32 = draw(mut rng, 0.098, 0.103, fused)
+    let _eval_23: f32 = draw(mut rng, -0.01, 0.01, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, -0.002, z_z2, 0.0105, 0.0368, _eval_22, _eval_23)
+    let _eval_24: f32 = draw(mut rng, 0.098, 0.103, fused)
+    let _eval_25: f32 = draw(mut rng, -0.01, 0.01, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, 0.25, z_z2, 0.0105, 0.0368, _eval_24, _eval_25)
+    let _eval_26: f32 = draw(mut rng, 0.098, 0.103, fused)
+    let _eval_27: f32 = draw(mut rng, -0.01, 0.01, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, 0.024, z_z3, 0.0105, 0.0368, _eval_26, _eval_27)
+    let _eval_28: f32 = draw(mut rng, 0.098, 0.103, fused)
+    let _eval_29: f32 = draw(mut rng, -0.01, 0.01, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, 0.276, z_z3, 0.0105, 0.0368, _eval_28, _eval_29)
+    let _eval_30: f32 = draw(mut rng, 0.084, 0.095, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, 0.272, z_z1, 0.007, 0.021, _eval_30, 0.1)
+    let _eval_31: f32 = draw(mut rng, 0.084, 0.095, fused)
+    f_dsBrickClump_mortarBox6(fused, mut rng, mut m, mut out, z_X0, z_T, -0.224, z_z3, 0.007, 0.02, _eval_31, -0.12)
+    f_dsBrickClump_mortarTone1(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, -0.07, 0.1105, -0.083, 0.022, 0.005, 0.01, 0.12)
+    f_dsBrickClump_mortarTone1(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, 0.06, 0.1105, 0.0, 0.018, 0.0045, 0.009, -0.18)
+    f_dsBrickClump_mortarTone1(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, 0.14, 0.1095, 0.083, 0.024, 0.005, 0.01, 0.15)
+    f_dsBrickClump_mortarTone1(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, 0.002, 0.1105, -0.1245, 0.01, 0.005, 0.015, 0.35)
+    f_dsBrickClump_mortarTone1(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, -0.002, 0.11, 0.0415, 0.011, 0.0045, 0.013, -0.4)
+    f_dsBrickClump_mortarTone1(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, 0.024, 0.1105, 0.1245, 0.01, 0.005, 0.014, 0.3)
+    f_dsBrickClump_mortarTone1(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, 0.27, 0.108, -0.0415, 0.012, 0.005, 0.012, -0.25)
+    f_dsBrickClump_brickTone0(fused, mut rng, mut m, mut out, 3i32)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, -0.282, 0.012, 0.128, 0.014, 0.006, 0.01, 0.55)
+    f_dsBrickClump_mortarTone1(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, -0.237, 0.006, 0.102, 0.008, 0.006, 0.01, 0.25)
+    f_dsBrickClump_mortarTone1(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, -0.343, 0.015, 0.134, 0.011, 0.005, 0.008, 0.3)
+    f_dsBrickClump_brickTone0(fused, mut rng, mut m, mut out, 1i32)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, 0.306, 0.01, -0.05, 0.01, 0.005, 0.008, 0.4)
+    f_dsBrickClump_mortarTone1(fused, mut rng, mut m, mut out)
+    f_dsBrickClump_lbox4(fused, mut m, mut out, z_X0, z_T, 0.336, 0.015, -0.058, 0.012, 0.006, 0.008, -0.3)
+    m.st = finish(0x8C3F2Cu32, 14i32, draw(mut rng, 0.84, 0.92, fused), 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(v(-0.24817, 0.0575, -0.06784)), fused), gen_rot_axis_dsBrickClump(v(0.0, 1.0, 0.0), z_yaw), fused)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.06, 0.0575, 0.0355), 0.006)
+    m.st = finish(0x9D5037u32, 14i32, draw(mut rng, 0.84, 0.92, fused), 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(v(0.04195, 0.0575, -0.23534)), fused), gen_rot_axis_dsBrickClump(v(0.0, 1.0, 0.0), z_yaw), fused)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.055, 0.0575, 0.0352), 0.006)
+    f_dsBrickClump_mortarTone1(fused, mut rng, mut m, mut out)
+    m.xf = compose(compose(z_X0, trans(v(0.02, 0.008, 0.19)), fused), gen_rot_axis_dsBrickClump(v(0.0, 1.0, 0.0), 0.6), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.018, 0.008, 0.012), 0i32)
+    f_dsBrickClump_brickTone0(fused, mut rng, mut m, mut out, 4i32)
+    m.xf = compose(compose(z_X0, trans(v(0.112, 0.006, 0.116)), fused), gen_rot_axis_dsBrickClump(v(0.0, 1.0, 0.0), -0.4), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.014, 0.006, 0.01), 0i32)
+    f_dsBrickClump_plasterTone2(fused, mut rng, mut m, mut out)
+    m.xf = compose(compose(z_X0, trans(v(-0.112, 0.007, 0.266)), fused), gen_rot_axis_dsBrickClump(v(0.0, 1.0, 0.0), 0.25), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.016, 0.007, 0.011), 0i32)
+    f_dsBrickClump_mortarTone1(fused, mut rng, mut m, mut out)
+    m.xf = compose(compose(z_X0, trans(v(0.225, 0.006, 0.088)), fused), gen_rot_axis_dsBrickClump(v(0.0, 1.0, 0.0), -0.55), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.013, 0.006, 0.009), 0i32)
+    f_dsBrickClump_mortarTone1(fused, mut rng, mut m, mut out)
+    m.xf = compose(compose(z_X0, trans(v(0.3, 0.005, 0.004)), fused), gen_rot_axis_dsBrickClump(v(0.0, 1.0, 0.0), 0.3), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.01, 0.005, 0.008), 0i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsBrickClump")
+pub fn grid_placed_dsBrickClump(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsBrickClump(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

@@ -1,0 +1,154 @@
+namespace gridlock
+
+@repr(C) pub struct ArmsInput {
+    weapon: i32, yaw: f32, look: HealthPoint
+    hold: f32, weight: f32, reload: f32, cooldown: f32
+    free: bool, first: bool, throwing: bool
+    lock_hit: bool, lock_down: bool, aim: bool
+    kick_hit: bool, kick_down: bool, fire_hit: bool, fire_down: bool
+}
+
+@derive(Copy) @repr(C) pub struct ArmsPlan {
+    yaw: f32, weight: f32, rate: f32, reach: f32
+    pick: bool, lock: bool, mouse: bool, gun: bool, aiming: bool
+    fire: bool, trigger: bool, keep_target: bool
+}
+
+// Weapon cycling and grenade handling precede this snapshot. Pressing the
+// trigger still selects a target during cooldown and before a dry click.
+@export("grid_arms_plan")
+pub fn arms_plan(k: ArmsInput, dt: f32) -> ArmsPlan needs { Math } {
+    let gun = k.weapon >= PISTOL
+    let lock = k.lock_down && !k.first
+    let mouse = k.aim || (k.fire_down && gun)
+    let automatic = k.weapon == SMG || k.weapon == MG
+    // A down/up pair between two frames leaves a press but no held button.
+    let pressed = k.kick_hit || k.fire_hit || (automatic && (k.kick_down || k.fire_down))
+    let fire = gun && !k.throwing && pressed
+    let enabled = k.free && !k.throwing
+    let aiming = if k.first {
+        enabled && k.aim && gun && k.reload <= 0.0 && k.cooldown < 0.3
+    } else {
+        enabled && (lock || mouse || (gun && (k.hold > 0.0 || fire)))
+    }
+    let yaw = k.yaw
+    if k.throwing && !k.first { yaw = Math.atan2(k.look.z,k.look.x) }
+    let weight = if aiming { dyn_damp(k.weight,1.0,16.0,dt) }
+                 else { dyn_damp(k.weight,0.0,9.0,dt) }
+    let reach = 0.54f32
+    if k.weapon == RPG { reach = 1.05 }
+    else if k.weapon == MG { reach = 1.02 }
+    else if k.weapon == RIFLE { reach = 1.12 }
+    else if k.weapon == SHOTGUN { reach = 0.98 }
+    else if k.weapon == SMG { reach = 0.72 }
+    ArmsPlan {
+        yaw:yaw, weight:weight, rate:if k.weight < 0.1 { 60.0 } else { 22.0 }, reach:reach,
+        pick:k.lock_hit && !k.first, lock:lock, mouse:mouse, gun:gun, aiming:aiming,
+        fire:fire, trigger:fire && k.free, keep_target:k.hold > 0.0 && !lock
+    }
+}
+
+@repr(C) pub struct ArmsSight {
+    target: HealthPoint, direction: HealthPoint, wall: f32
+}
+
+// The first-person wall probe ignores people. A closer person can still
+// intercept the shot, but must not push the weapon back toward the camera.
+@export("grid_arms_sight")
+pub fn arms_sight(p: ArmsPlan, mut s: ArmsSight, eye: HealthPoint, look: HealthPoint,
+                  first: bool, reticle: bool, barrier: f32, hit: f32, dt: f32) needs { Math } {
+    if first {
+        s.direction = look
+        s.target = health_shift(eye,look,maxf(hit,0.5))
+        let obstruction = if p.gun { smooth(p.reach+0.29,p.reach-0.085,barrier) } else { 0.0f32 }
+        s.wall = dyn_damp(s.wall,obstruction,14.0,dt)
+    } else {
+        if reticle && health_dot(health_sub(s.target,eye),look) < 2.0 {
+            s.target = health_shift(eye,look,20.0)
+        }
+        let to = health_unit(health_sub(s.target,eye))
+        s.direction = health_unit(health_mix(to,s.direction,Math.exp(-p.rate*dt)))
+    }
+}
+
+@repr(C) pub struct ArmsContact {
+    action: i32, elapsed: f32, duration: f32, hit_time: f32
+    grounded: bool, queued: bool, struck: bool, kicking: bool
+    gun: bool, throwing: bool, attack_hit: bool, heel_hit: bool
+}
+@repr(C) pub struct ArmsCombo {
+    queued: bool, impact: bool, swing: bool, kick: bool, finish: bool
+}
+
+// Evaluate after shooting. A long step may cross both hit and combo
+// thresholds. Apply the current blow before starting the following swing.
+@export("grid_arms_combo")
+pub fn arms_combo(c: ArmsContact) -> ArmsCombo {
+    let attack = !c.gun && !c.throwing && c.attack_hit
+    let queued = c.queued
+    let impact = false
+    let swing = false
+    let kick = false
+    let finish = false
+    if c.action == WALK_HIT {
+        queued = queued || attack
+        impact = !c.struck && c.elapsed > c.hit_time
+        swing = c.elapsed > c.duration*0.72 && queued && !c.kicking
+        finish = !swing && c.elapsed > c.duration
+    } else if (attack || c.heel_hit) && c.grounded &&
+              (c.action == WALK_MOVE || (c.action == WALK_LAND && c.elapsed > 0.1)) {
+        swing = true
+        kick = c.heel_hit
+    }
+    ArmsCombo { queued:queued, impact:impact, swing:swing, kick:kick, finish:finish }
+}
+
+test "arms combo checks impact before chaining, with strict timing" {
+    let c = ArmsContact {
+        action:WALK_HIT, elapsed:0.72, duration:1.0, hit_time:0.72, grounded:true,
+        queued:false, struck:false, kicking:false, gun:false, throwing:false, attack_hit:true, heel_hit:false
+    }
+    let wait = arms_combo(c)
+    assert wait.queued && !wait.impact && !wait.swing
+    c.elapsed = 1.01
+    let chain = arms_combo(c)
+    assert chain.impact && chain.swing && !chain.finish
+    c.kicking = true
+    let stop = arms_combo(c)
+    assert stop.impact && !stop.swing && stop.finish
+}
+
+test "short automatic taps survive a complete mouse press and release between steps" {
+    provide { Math } {
+        let src = Vec.filled<bool>(132, false)
+        let text = Vec.filled<bool>(132, false)
+        let buttons = Vec.filled<bool>(44, false)
+        let down = Vec.filled<bool>(44, false)
+        let hit = Vec.filled<bool>(44, false)
+        assert press(130, true, false, mut src, mut text, buttons, mut down, mut hit).any
+        assert !press(130, false, false, mut src, mut text, buttons, mut down, mut hit).any
+        assert hit[K_FIRE] && !down[K_FIRE]
+        let k = ArmsInput {
+            weapon:SMG, yaw:0.0, look:HealthPoint { x:1.0, y:0.0, z:0.0 },
+            hold:0.0, weight:0.0, reload:0.0, cooldown:0.0, free:true, first:true, throwing:false,
+            lock_hit:false, lock_down:false, aim:false, kick_hit:false, kick_down:false,
+            fire_hit:hit[K_FIRE], fire_down:down[K_FIRE]
+        }
+        let dt = 1.0f32 / 60.0
+        assert arms_plan(k,dt).trigger
+        k.weapon = MG
+        assert arms_plan(k,dt).trigger
+        k.fire_hit = false
+        assert !arms_plan(k,dt).trigger
+        k.fire_down = true
+        assert arms_plan(k,dt).trigger
+        k.weapon = PISTOL
+        assert !arms_plan(k,dt).trigger
+        k.weapon = SMG
+        k.throwing = true
+        assert !arms_plan(k,dt).trigger
+        k.throwing = false
+        k.free = false
+        assert !arms_plan(k,dt).trigger
+    }
+}

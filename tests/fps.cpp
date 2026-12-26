@@ -726,6 +726,292 @@ int main(int argc, char **argv) {
   boot(!strcmp(argv[1], "metal"));
   struct StopWorkers { ~StopWorkers() { W.shut(); } } stopWorkers;
   start();
+  if (!strcmp(argv[2], "window")) {
+    calm();
+    const int id = cars.spawn(VK_CIVIC, {-30,.1f,3}, 0, VM_SIM);
+    check(id >= 0, "spawn a right hand drive car on the test street");
+    if (id < 0) _Exit(1);
+    player.enter(id);
+    mcam.mode = cam.mode = 3;
+    hero.has[WP_SMG] = true;
+    hero.weapon = WP_SMG;
+    hero.ammo[WP_SMG] = 90;
+    fps.mag[WP_SMG] = 30;
+    step(60);
+    auto &car = cars.v[id];
+    check(hero.mode == PM_CAR && hero.veh == id && mcam.mode == 3 && car.local(player.camEye).z > .15f,
+          "cockpit eye is inside the right seat");
+    Held mouse;
+    auto tap = [&] {
+      mouse.set(SRC_LEFT, true, game.in);
+      mouse.set(SRC_LEFT, false, game.in);
+      step(1);
+    };
+    tap();
+    check(fps.mag[WP_SMG] == 30, "drive without aiming does not spend a round");
+    hold_(K_AIM,true);
+    for (int side : {1,-1}) {
+      for (int n=0; n<42; n++) {
+        mcam.freeT = 1;
+        mcam.yaw = hero.yaw + side*1.23f;
+        mcam.pitch = 0;
+        step(1);
+      }
+      check(player.aiming && player.carLeft == (side < 0) && dot(player.carView,car.right())*side > .5f,
+            "cockpit aims out of the selected window");
+      int before = hero.ammo[WP_SMG];
+      tap();
+      static Snap pose;
+      player.write(pose);
+      check(fps.mag[WP_SMG] == 29 && hero.ammo[WP_SMG] == before-1 && (pose.item & ITEM_FLASH)
+            && bool(pose.item & ITEM_LEFT) == (side < 0), "released tap fires once with a flash in the correct hand");
+      tap();
+      step(20);
+      check(fps.mag[WP_SMG] == 29, "cooldown discards the second tap");
+      press(K_RESET);
+      for (int i=0; i<180 && fps.reloadT>0 && fps.reloadU()<.4f; i++) step(1);
+      player.write(pose);
+      check(fps.reloadT>0 && dot(pose.aim-player.aimDir,car.up()) < -.25f,
+            "weapon dips during reload without moving the aim ray");
+      tap();
+      step(250);
+      player.write(pose);
+      check(fps.reloadT<=0 && fps.mag[WP_SMG]==30 && hero.ammo[WP_SMG]==before-1
+            && dot(pose.aim,player.aimDir)>.999f, "reload restores aim and never replays the tap");
+    }
+    fprintf(stderr, bad ? "%d wrong\n" : "all good\n",bad);
+    _Exit(bad ? 1 : 0);
+  }
+  if (!strcmp(argv[2], "motion")) {
+    calm();
+    const int keys[] = {K_3,K_4,K_6,K_7,K_8,K_9};
+    const int weapons[] = {WP_PISTOL,WP_SMG,WP_RIFLE,WP_SHOTGUN,WP_MG,WP_RPG};
+    for (int i=0; i<6; i++) {
+      const auto &m = viewmodel.motion;
+      const int gun = weapons[i];
+      hero.has[gun] = true;
+      hero.ammo[gun] = 100;
+      fps.mag[gun] = -1;
+      press(keys[i]);
+      step(90);
+      check(fps.active() && R.heldOn && viewmodel.shown==gun && hero.weapon==gun && fps.mag[gun]>0,
+            "selected weapon is in the first-person view");
+      mcam.pitch = -.85f;
+      step(3);
+      const int old = fps.mag[gun];
+      press(K_FIRE);
+      check(fps.mag[gun]==old-1 && m.push.offset.x<0 && m.turn.offset.x>0,
+            "a shot moves the visible weapon up and back");
+      const auto before = m;
+      const unsigned cases = viewmodel.nextBrass;
+      View v{};
+      v.eye = player.camEye;
+      v.at = v.eye + hero.look;
+      viewmodel.draw(game.shown,v,true,0);
+      check(before.turn.speed.x==m.turn.speed.x && before.push.offset.x==m.push.offset.x &&
+            viewmodel.nextBrass==cases && fps.mag[gun]==old-1,
+            "drawing a second pass does not double recoil or ejection");
+      press(K_1);
+      step(11);
+      check(m.turn.speed.x==0 && m.turn.offset.x==0 && m.push.speed.x==0 && m.push.offset.x==0,
+            "holstering clears the old recoil before the next draw");
+    }
+    fprintf(stderr,bad ? "%d wrong\n" : "all good\n",bad);
+    _Exit(bad ? 1 : 0);
+  }
+  if (!strcmp(argv[2], "cadence")) {
+    calm();
+    for (int wpn : {WP_SMG, WP_MG}) {
+      float hipPeak = 0;
+      for (bool ads : {false,true}) {
+        hero.has[wpn] = true;
+        hero.ammo[wpn] = 160;
+        const int rounds = wpn == WP_SMG ? 30 : 80;
+        const int expected = wpn == WP_SMG ? 14 : 10;
+        fps.mag[wpn] = rounds;
+        press(wpn == WP_SMG ? K_4 : K_8);
+        hold_(K_AIM, ads);
+        step(60);
+        mcam.pitch = -.55f;
+        check(fps.active() && hero.weapon == wpn && (ads ? player.aimW > .98f : player.aimW < .02f),
+              "first-person automatic weapon and aim state ready");
+        float peak = 0;
+        hold_(K_FIRE,true);
+        for (int frame = 0; frame < 60; ++frame) {
+          step(1);
+          peak = std::max(peak, fps.kickP);
+        }
+        hold_(K_FIRE,false);
+        const int fired = rounds - fps.mag[wpn];
+        fprintf(stderr, "      weapon %d ADS %d shots %d peak %.6f\n", wpn, ads, fired, peak);
+        check(fired == expected && hero.ammo[wpn] == 160 - fired, "one second of continuous fire keeps the intended tick interval");
+        check(fps.burstIndex == fired && peak > .005f, "each shot contributes to the recoil pattern");
+        if (ads) check(peak < hipPeak * .80f, "aiming reduces peak recoil within a burst");
+        else hipPeak = peak;
+        step(60);
+        check(fps.mag[wpn] == rounds - fired && fabsf(fps.kickP) < .0001f &&
+              fabsf(fps.kickY) < .0001f && fps.bloom < .0001f, "releasing the trigger stops fire and settles transient recoil");
+        press(K_FIRE);
+        check(fps.burstIndex == 1 && fps.mag[wpn] == rounds - fired - 1, "the next tap starts a fresh pattern");
+        hold_(K_AIM,false);
+        step(60);
+      }
+    }
+    fprintf(stderr, bad ? "%d wrong\n" : "all good\n", bad);
+    _Exit(bad ? 1 : 0);
+  }
+  if (!strcmp(argv[2], "response")) {
+    calm();
+    static Snap scene;
+    const auto *saved = player.lastPose;
+    for (int q = 0; q < 4; ++q) {
+      auto &n = life.npc[q];
+      n = std::decay_t<decltype(n)>();
+      n.on = true;
+      n.id = 42 + q;
+      n.p = hero.p + vec3{4,0,0};
+      n.yaw = 0;
+      life.write(scene);
+      player.lastPose = &scene;
+      const auto body = personSkel(scene.npc[q], n.look, scene);
+      const bool leg = q >= 2;
+      const int j = leg ? (q == 2 ? J_HIPL : J_HIPR) : (q == 0 ? J_SHL : J_SHR);
+      const vec3 point = leg ? lerp(body.j[j+1], body.j[j+2], .5f) : body.j[j+1];
+      const int sign = (q % 2) ? 1 : -1;
+      const vec3 direction{0,0,float(-sign)}, start = point - direction;
+      Player::Zone z = Player::MISS;
+      // The torso behind an arm takes priority. Test both the full ray and
+      // the isolated limb, stopping the latter just in front of the torso.
+      if (!leg) {
+        Player::Zone through = Player::MISS;
+        player.traceNpc(q, start, direction, 2, through);
+        fprintf(stderr, "      arm %d full ray zone %d\n", q, int(through));
+        check(through == Player::CORE, "a long side ray through an arm reaches the torso");
+      }
+      const float reach = leg ? 2.f : .97f;
+      player.traceNpc(q, start, direction, reach, z);
+      fprintf(stderr, "      limb %d isolated zone %d\n", q, int(z));
+      check(z == Player::LEFT_ARM + q, "animated limb intersected on the intended side");
+      fps.hitT = fps.killT = 9;
+      const float distance = player.bullet(start, direction, reach, .35f, DR_PLAYER, -1);
+      check(distance < reach && n.wounds == 1 && fps.hitT == 0, "the limb hit reaches the character and the HUD once");
+      check(leg ? n.legSide == sign && n.limp == 24 : n.armSide == sign && n.guarding == 60,
+            "the reaction records the matching arm or leg");
+      life.write(scene);
+      const auto &shown = scene.npc[q];
+      const int hold = leg ? (sign < 0 ? HD_LEG_L : HD_LEG_R) : (sign < 0 ? HD_ARM_L : HD_ARM_R);
+      check(n.rag >= 0 ? shown.pose == PK_RAGDOLL : (shown.hold == hold && shown.phone > .99f),
+            "the pose sent to the renderer contains the fall or the matching limb response");
+      n.on = false;
+    }
+    player.lastPose = saved;
+    fprintf(stderr, bad ? "%d wrong\n" : "all good\n", bad);
+    _Exit(bad ? 1 : 0);
+  }
+  if (!strcmp(argv[2], "trigger")) {
+    calm();
+    Held mouse;
+    auto tap = [&] {
+      mouse.set(SRC_LEFT, true, game.in);
+      mouse.set(SRC_LEFT, false, game.in);
+      check(game.in.hit[K_FIRE] && !game.in.down[K_FIRE], "mouse tap dispatched before the frame");
+      step(1);
+    };
+    for (int weapon : {WP_SMG, WP_MG}) {
+      hero.has[weapon] = true;
+      hero.ammo[weapon] = 160;
+      fps.mag[weapon] = weapon == WP_SMG ? 30 : 80;
+      press(weapon == WP_SMG ? K_4 : K_8);
+      step(45);
+      check(hero.weapon == weapon && fps.active(), "automatic weapon selected in first person");
+      const int rounds = fps.mag[weapon], ammo = hero.ammo[weapon];
+      tap();
+      check(fps.mag[weapon] == rounds - 1 && hero.ammo[weapon] == ammo - 1,
+            "a released click fires exactly once");
+      tap();
+      step(30);
+      check(fps.mag[weapon] == rounds - 1, "cooldown blocks the next tap without queuing a shot");
+      tap();
+      step(30);
+      check(fps.mag[weapon] == rounds - 2, "a later tap fires once and stops");
+      press(K_RESET);
+      step(3);
+      tap();
+      check(fps.reloadT > 0 && fps.mag[weapon] == rounds - 2, "no automatic tap during reload");
+      step(300);
+      check(fps.mag[weapon] == rounds && hero.ammo[weapon] == ammo - 2, "reload cannot replay a tap");
+    }
+    fprintf(stderr, bad ? "%d wrong\n" : "all good\n", bad);
+    _Exit(bad ? 1 : 0);
+  }
+  if (!strcmp(argv[2], "driver")) {
+    calm();
+    const int id = cars.spawn(VK_SEDAN, hero.p + vec3{5,.1f,0}, PI/2, VM_SIM);
+    check(id >= 0, "delayed driver fixture spawned");
+    if (id < 0) _Exit(1);
+    auto &c = cars.v[id];
+    for (auto &v : cars.v) if (v.id != id) v.bleed = 0;
+    for (int scenario : {0,1,2}) {
+      c.driver = DR_CIVIL;
+      c.corpse = DR_NONE;
+      c.mode = VM_RAIL;
+      c.shotAt = scenario==0 ? gTime-1 : scenario==1 ? gTime-180 : -999;
+      c.blood = .342f;
+      c.bleed = .1f;
+      fps.hitT = fps.killT = 9;
+      gBledOut = 0;
+      player.bleedInCars(.05f);
+      check(c.driver==DR_CIVIL && c.blood>.33f && !gBledOut, "driver remains active before the threshold");
+      player.bleedInCars(.10f);
+      check(c.driver==DR_NONE && c.corpse==DR_CIVIL && c.mode==VM_SIM, "driver leaves control to vehicle physics");
+      check(gBledOut==int(scenario==0), "only a recent player hit is attributed");
+      fps.step(1.f/60);
+      const auto cue = bloodCall<grid_impact_cue>(fps.hitT, fps.killT, fps.head);
+      check(!gBledOut && cue.kill==(scenario==0) && (cue.alpha>0)==(scenario==0),
+            "a delayed confirmation reaches the HUD once");
+      const float level = c.blood;
+      player.bleedInCars(.5f);
+      fps.step(.5f);
+      check(c.blood==level && !gBledOut && fps.killT>.38f, "a vacant seat cannot trigger a duplicate confirmation");
+    }
+    fprintf(stderr,bad ? "%d wrong\n" : "all good\n",bad);
+    _Exit(bad ? 1 : 0);
+  }
+  if (!strcmp(argv[2], "feedback")) {
+    calm();
+    fps.hitT = fps.killT = 9;
+    fps.hit(true, true);
+    auto cue = [] { return bloodCall<grid_impact_cue>(fps.hitT, fps.killT, fps.head); };
+    check(cue().kill, "new elimination shows confirmation");
+    fps.step(.08f);
+    fps.hit(false, false);
+    check(!cue().kill && !cue().head && cue().alpha == 1, "new ordinary hit replaces a recent elimination");
+    fps.hit(true, false);
+    for (int j = 0; j < 8; ++j) fps.hit(false, false);
+    check(cue().head && !cue().kill, "pellets in the same tick preserve the head marker");
+    fps.step(.21f);
+    check(cue().alpha == 0, "an older elimination cannot light up again");
+    const int i = cars.spawn(VK_SEDAN, hero.p + vec3{5, .1f, 0}, PI / 2, VM_SIM);
+    check(i >= 0, "driver fixture spawned");
+    if (i >= 0) {
+      auto &c = cars.v[i];
+      c.driver = DR_CIVIL;
+      step(30);
+      const auto head = [&] { return driverSkel(Player::carSnap(c)).j[J_HEAD]; };
+      const vec3 origin = head() + c.right() * (player.homeSide(c) * 4.f);
+      fps.hitT = fps.killT = 9;
+      for (int j = 0; j < 9 && c.driver > 0; ++j)
+        player.bullet(origin, norm(head() - origin), 60, .35f, DR_PLAYER, -1);
+      check(c.driver == DR_NONE && c.corpse == DR_CIVIL && cue().kill, "driver elimination is confirmed");
+      fps.step(.5f);
+      const float before = fps.hitT;
+      const float distance = player.bullet(origin, norm(head() - origin), 60, .35f, DR_PLAYER, -1);
+      check(distance > 3.5f && distance < 4.2f && fps.hitT == before && cue().alpha == 0,
+            "a further hit on the same dead driver makes no new living target marker");
+    }
+    fprintf(stderr, bad ? "%d wrong\n" : "all good\n", bad);
+    _Exit(bad ? 1 : 0);
+  }
   if (!strcmp(argv[2], "craft") || !strcmp(argv[2], "air") || !strcmp(argv[2], "bodies") || !strcmp(argv[2], "use")) {
     argv[2][0] == 'c' ? craftRules() : argv[2][0] == 'u' ? useRules() : argv[2][0] == 'b' ? (bodyRules(), optionRules(), playedRules(), leanRules(), rubbleRules(), brewRules()) : airRules();
     fprintf(stderr, bad ? "%d wrong\n" : "all good\n", bad);

@@ -1,0 +1,149 @@
+namespace gridlock
+
+// Gate races in the two story challenges, the street series and motocross.
+// The street duels in street.blood have a different clock and no gates.
+@derive(Copy) @repr(C) pub struct RaceFrame {
+    player: MapPosition, goal: MapPosition
+    marker: MapPosition, marker_goal: MapPosition
+    dt: f32, radius: f32, time: f32, countdown: f32, cooldown: f32, behind: f32
+    gate: i32, last: i32, home: i32, marker_gate: i32, finished: bool
+}
+@repr(C) pub struct RacePlan {
+    time: f32, countdown: f32, cooldown: f32, after_lift: f32 = 9.0
+    gate: i32, place: i32, bells: u32 = 0
+    starting: bool = false, go: bool = false, passed: bool = false, finished: bool
+}
+@derive(Copy) @repr(C) pub struct RaceOpponent {
+    position: MapPosition, goal: MapPosition, top: f32
+    gate: i32, place: i32, active: bool
+    finished: bool = false, lift: bool = false
+    speed: f32 = 0.0, lifted_speed: f32 = 0.0
+}
+
+priv fn race_progress(gate: i32, distance: f32) -> f32 {
+    gate.to_f32() * 1000.0 - minf(999.0, distance)
+}
+priv fn race_speed(top: f32, gates_ahead: i32, player_distance: f32, distance: f32) -> f32 {
+    let lead = gates_ahead.to_f32() * 250.0 + player_distance - distance
+    top * clamp(1.0 - lead / 400.0, 0.5, 1.1)
+}
+
+// Ranking sees the player's gate at the start of the tick. Speed matches
+// the newly reached gate. Rivals already home retain their places, but a
+// rival who crosses in this tick cannot displace the finishing player.
+priv fn race_prepare(s: RaceFrame, mut rivals: [RaceOpponent]) -> RacePlan needs { Math } {
+    let a = RacePlan {
+        time: s.time, countdown: s.countdown, cooldown: s.cooldown
+        gate: s.gate, place: s.home + 1, finished: s.finished
+    }
+    if s.countdown > 0.0 {
+        a.starting = true
+        a.countdown -= s.dt
+        for i in 1i32..=3i32 {
+            if s.countdown > i.to_f32() && a.countdown <= i.to_f32() {
+                a.bells |= 1u32 << i.to_u32()
+            }
+        }
+        a.go = a.countdown <= 0.0
+        return a
+    }
+    a.time += s.dt
+    a.cooldown -= s.dt
+    a.passed = opening_at(s.player, s.goal, s.radius, 6.0)
+    if a.passed {
+        a.gate += 1
+        if a.gate > s.last { a.finished = true }
+    }
+    let distance = Math.sqrt(opening_distance_sq(s.player, s.goal))
+    let player = race_progress(s.gate, distance)
+    let hidden = a.cooldown <= 0.0 && s.marker_gate > 0 && s.behind < -40.0
+    for i in 0u64..rivals.len() {
+        let r = rivals[i]
+        if !r.active || r.finished { continue }
+        let gap = Math.sqrt(opening_distance_sq(r.position, r.goal))
+        let rival = race_progress(r.gate, gap)
+        if rival > player && !a.finished { a.place += 1 }
+        r.speed = race_speed(r.top, r.gate - a.gate, distance, gap)
+        // The host checks real occupancy immediately before relocating a
+        // vehicle. Prepare both outcomes so no per-car call is required.
+        r.lift = hidden && rival < player && opening_distance_sq(r.position, s.player) > 260.0 * 260.0
+        if r.lift {
+            let from_marker = Math.sqrt(opening_distance_sq(s.marker, s.marker_goal))
+            r.lifted_speed = race_speed(r.top, s.marker_gate - a.gate, distance, from_marker)
+        }
+        rivals[i] = r
+    }
+    a
+}
+@export("grid_story_race")
+pub fn story_race(s: RaceFrame, mut rivals: [RaceOpponent]) -> RacePlan needs { Math } {
+    race_prepare(s, mut rivals)
+}
+
+// Driver::drive can move a car along an unloaded road during this tick.
+// Resolve all gates using those updated positions, in grid order.
+priv fn race_arrivals(mut rivals: [RaceOpponent], last: i32, home: i32, radius: f32) -> i32 {
+    let count = home
+    let range = maxf(9.0, radius)
+    for i in 0u64..rivals.len() {
+        let r = rivals[i]
+        if !r.active || r.finished || !opening_at(r.position, r.goal, range, 7.0) { continue }
+        r.gate += 1
+        if r.gate > last {
+            count += 1
+            r.place = count
+            r.finished = true
+        }
+        rivals[i] = r
+    }
+    count
+}
+@export("grid_story_arrivals")
+pub fn story_arrivals(mut rivals: [RaceOpponent], last: i32, home: i32, radius: f32) -> i32 {
+    race_arrivals(mut rivals, last, home, radius)
+}
+
+test "gate races count every crossed second and hold the grid on go" {
+    provide { Math } {
+        let p = MapPosition { x: 0.0, y: 1.0, z: 2.0 }
+        let s = RaceFrame { player: p, goal: p, marker: p, marker_goal: p, dt: 3.75, radius: 12.0,
+                            time: 0.0, countdown: 3.5, cooldown: 8.0, behind: 0.0,
+                            gate: 1, last: 2, home: 0, marker_gate: 0, finished: false }
+        let rivals = [RaceOpponent { position: p, goal: p, top: 20.0, gate: 1, place: 0, active: false }]
+        let a = race_prepare(s, mut rivals)
+        assert a.starting && a.go && a.bells == 14 && a.gate == 1 && a.time == 0.0 && a.cooldown == 8.0
+    }
+}
+test "gate races simultaneous arrivals keep the player's place" {
+    provide { Math } {
+        let p = MapPosition { x: 0.0, y: 1.0, z: 2.0 }
+        let s = RaceFrame { player: p, goal: p, marker: p, marker_goal: p, dt: 0.25, radius: 12.0,
+                            time: 0.0, countdown: 0.0, cooldown: 8.0, behind: 0.0,
+                            gate: 3, last: 3, home: 1, marker_gate: 0, finished: false }
+        s.player.x = 2.0
+        let r = RaceOpponent { position: p, goal: p, top: 20.0, gate: 3, place: 0, active: true }
+        let rivals = [r; 2]
+        let a = race_prepare(s, mut rivals)
+        assert a.finished && a.place == 2 && a.passed
+        assert race_arrivals(mut rivals, 3, 1, 12.0) == 3
+        assert rivals[0].place == 2 && rivals[1].place == 3
+        assert race_arrivals(mut rivals, 3, 3, 12.0) == 3
+    }
+}
+test "gate races out of sight and distance are strict" {
+    provide { Math } {
+        let p = MapPosition { x: 0.0, y: 0.0, z: 0.0 }
+        let s = RaceFrame { player: p, goal: p, marker: p, marker_goal: p, dt: 0.25, radius: 12.0,
+                            time: 0.0, countdown: 0.0, cooldown: 0.25, behind: -40.0,
+                            gate: 3, last: 5, home: 0, marker_gate: 2, finished: false }
+        let r = RaceOpponent { position: p, goal: p, top: 20.0, gate: 2, place: 0, active: true }
+        let rivals = [r; 2]
+        rivals[0].position.x = 260.0
+        rivals[1].position.x = 261.0
+        let a = race_prepare(s, mut rivals)
+        assert !rivals[1].lift && a.cooldown == 0.0
+        s.behind = -41.0
+        let b = race_prepare(s, mut rivals)
+        assert !rivals[0].lift && rivals[1].lift && rivals[1].lifted_speed == 22.0 && b.after_lift == 9.0
+    }
+}

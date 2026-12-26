@@ -1,0 +1,507 @@
+namespace mesh
+
+@derive(Copy) struct dsMeterStump_StumpPipeSample { pos: V3, rad: V3 }
+
+priv fn dsMeterStump_stump_clamp(x: f32, lo: f32, hi: f32) -> f32 {
+    if !(x >= lo) { lo } else if x > hi { hi } else { x }
+}
+
+priv fn dsMeterStump_stump_lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn dsMeterStump_stump_ss(x: f32) -> f32 {
+    let t = dsMeterStump_stump_clamp(x, 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn dsMeterStump_stump_exp(x: f32) -> f32 needs { Extra } {
+    Extra.power(2.718281828, x)
+}
+
+priv fn dsMeterStump_stump_cyl_pt(rad: f32, y: f32, th: f32) -> V3 needs { Geometry } {
+    v(rad * Geometry.cos(th), y, rad * Geometry.sin(th))
+}
+
+priv fn dsMeterStump_stump_collar_r(th: f32) -> f32 needs { Geometry, Extra } {
+    let base = 0.123
+        + 0.007 * Geometry.sin(th * 2.0 + 0.4)
+        + 0.005 * Geometry.cos(th * 5.0 - 0.6)
+        + 0.003 * Geometry.sin(th * 7.0 + 1.1)
+    let sh = Geometry.sin(th * 0.5)
+    let chip = dsMeterStump_stump_exp(-(sh * sh) * 18.0)
+    base - 0.011 * chip
+}
+
+priv fn dsMeterStump_stump_top_len(th: f32) -> f32 needs { Geometry } {
+    let spine = Geometry.cos(th)
+    0.212 + 0.024 * spine
+        + 0.011 * Geometry.sin(th * 3.0 + 0.4)
+        + 0.008 * Geometry.cos(th * 5.0 - 0.7)
+        + 0.005 * Geometry.sin(th * 7.0 + 1.3)
+}
+
+priv fn dsMeterStump_stump_apron_pt(i: u64, outer: bool) -> V3 needs { Geometry } {
+    let th = i.to_f32() * (6.28318530717959 / 16.0)
+    if outer {
+        let rip = 0.007 * Geometry.sin(th * 3.0 + 0.5) + 0.005 * Geometry.cos(th * 5.0 - 0.8)
+        let r1 = 0.148 + rip
+        v(r1 * Geometry.cos(th), -0.002, r1 * Geometry.sin(th))
+    } else {
+        v(0.106 * Geometry.cos(th), 0.007, 0.106 * Geometry.sin(th))
+    }
+}
+
+priv fn dsMeterStump_stump_rot_chunk(c: V3, px: f32, py: f32, pz: f32,
+                        ca: f32, sa: f32, ct: f32, st: f32, cz: f32, sz: f32) -> V3 {
+    let y1 = py * ct - pz * st
+    let z1 = py * st + pz * ct
+    let x2 = px * cz - y1 * sz
+    let y2 = px * sz + y1 * cz
+    v(c.x + x2 * ca - z1 * sa, c.y + y2, c.z + x2 * sa + z1 * ca)
+}
+
+priv fn dsMeterStump_stump_emit_chunk(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, fused: bool,
+                         c: V3, rad: f32, h: f32, yaw: f32, tx: f32, tz: f32) needs { Geometry } {
+    let z = zero()
+    let b = [z, z, z, z, z, z]
+    let t = [z, z, z, z, z, z]
+    let ca = Geometry.cos(yaw)
+    let sa = Geometry.sin(yaw)
+    let ct = Geometry.cos(tx)
+    let st = Geometry.sin(tx)
+    let cz = Geometry.cos(tz)
+    let sz = Geometry.sin(tz)
+    for i in 0u64..6u64 {
+        let a = i.to_f32() * (6.28318530717959 / 6.0) + draw(mut r, -0.18, 0.18, fused)
+        let rr = rad * draw(mut r, 0.76, 1.16, fused)
+        let lx = rr * Geometry.cos(a)
+        let lz = rr * Geometry.sin(a)
+        let ht = h * draw(mut r, 0.58, 1.12, fused)
+        let sx = draw(mut r, 0.68, 0.94, fused)
+        let sz_f = draw(mut r, 0.68, 0.94, fused)
+        b[i] = dsMeterStump_stump_rot_chunk(c, lx * 1.12, -0.004, lz * 1.12, ca, sa, ct, st, cz, sz)
+        t[i] = dsMeterStump_stump_rot_chunk(c, lx * sx, ht, lz * sz_f, ca, sa, ct, st, cz, sz)
+    }
+    for i in 0u64..6u64 {
+        let j = (i + 1) % 6
+        mb_quad(mut m, mut out, b[i], t[i], t[j], b[j])
+    }
+    mb_quad(mut m, mut out, t[0], t[3], t[2], t[1])
+    mb_quad(mut m, mut out, t[0], t[5], t[4], t[3])
+}
+
+priv fn dsMeterStump_stump_eval_pipe(lut_c: [V3], lut_a: [f32], len_s: f32, th: f32,
+                        r_off: f32) -> dsMeterStump_StumpPipeSample needs { Geometry, Extra } {
+    let d_lut: f32 = 0.264 / 48.0
+    let f = dsMeterStump_stump_clamp(len_s / d_lut, 0.0, 48.0 - 0.0001)
+    let idx = f.to_u64()
+    let t = f - idx.to_f32()
+    let c = blend(lut_c[idx], lut_c[idx + 1], t)
+    let a = dsMeterStump_stump_lerp(lut_a[idx], lut_a[idx + 1], t)
+    let n_vec = v(Geometry.cos(a), -Geometry.sin(a), 0.0)
+    let b_vec = v(0.0, 0.0, 1.0)
+    let dk = (len_s - 0.089) / 0.019
+    let k = dsMeterStump_stump_exp(-(dk * dk))
+    let d1 = (len_s - 0.072) / 0.009
+    let d2 = (len_s - 0.107) / 0.009
+    let cs = Geometry.cos(th)
+    let sn = Geometry.sin(th)
+    let c_pos = larger(0.0, cs)
+    let crease = -0.0062 * k * c_pos * c_pos * c_pos
+        + 0.0022 * (dsMeterStump_stump_exp(-(d1 * d1)) + dsMeterStump_stump_exp(-(d2 * d2))) * c_pos * c_pos
+    let rx = 0.0300 * (1.0 - 0.22 * k) + crease + r_off
+    let rz = 0.0300 * (1.0 + 0.16 * k) + r_off
+    let rad = norm(add(scale(n_vec, cs), scale(b_vec, sn)))
+    let pos = add(add(c, scale(n_vec, rx * cs)), scale(b_vec, rz * sn))
+    dsMeterStump_StumpPipeSample { pos, rad }
+}
+
+priv fn dsMeterStump_stump_pipe_pt(lut_c: [V3], lut_a: [f32], i: u64, j: u64,
+                      inner: bool) -> V3 needs { Geometry, Extra } {
+    let pi: f32 = 3.14159265358979
+    let s = i.to_f32() / 11.0
+    let ot = if i <= 6 { 0.0 } else { (i - 6).to_f32() / 5.0 }
+    let g_gap_l = if ot <= 0.0 { 0.0 } else { 0.54 * Extra.power(ot, 0.85) }
+    let g_gap_r = if ot <= 0.0 { 0.0 } else { 0.62 * Extra.power(ot, 0.92) }
+    let th0 = pi + g_gap_l
+    let th1 = 3.0 * pi - g_gap_r
+    let u = j.to_f32() / 24.0
+    let th = dsMeterStump_stump_lerp(th0, th1, u)
+    let len_s = s * dsMeterStump_stump_top_len(th)
+    let d_edge = if j < 24 - j { j } else { 24 - j }
+    let edge = dsMeterStump_stump_clamp(1.0 - d_edge.to_f32() / 4.2, 0.0, 1.0)
+    let flare = 0.0110 * ot * edge * edge
+    let dent = 0.0018 * dsMeterStump_stump_ss((s - 0.70) / 0.30) * Geometry.sin(th * 4.0 - s * 3.0)
+    let off = if inner { flare + dent - 0.0040 } else { flare + dent }
+    dsMeterStump_stump_eval_pipe(lut_c, lut_a, len_s, th, off).pos
+}
+
+priv fn dsMeterStump_stump_scab_pt(lut_c: [V3], lut_a: [f32], i: u64, j: u64) -> V3 needs { Geometry, Extra } {
+    let len_s = dsMeterStump_stump_lerp(0.075, 0.104, i.to_f32() / 3.0)
+    let th = dsMeterStump_stump_lerp(-0.68, 0.68, j.to_f32() / 5.0)
+    dsMeterStump_stump_eval_pipe(lut_c, lut_a, len_s, th, 0.0008).pos
+}
+
+priv fn dsMeterStump_stump_emit_flap(mut m: Builder, mut out: [Command], lut_c: [V3], lut_a: [f32],
+                        j_start: i32, j_step: i32, curl_sign: f32,
+                        len_scale: f32) needs { Geometry, Extra } {
+    let z = zero()
+    let f_o = [z, z, z, z, z, z, z, z, z, z, z, z]
+    let f_i = [z, z, z, z, z, z, z, z, z, z, z, z]
+    for c in 0u64..=2u64 {
+        let j = (j_start + c.to_i32() * j_step).to_u64()
+        let o_top = dsMeterStump_stump_pipe_pt(lut_c, lut_a, 11, j, false)
+        let i_top = dsMeterStump_stump_pipe_pt(lut_c, lut_a, 11, j, true)
+        let o_prev = dsMeterStump_stump_pipe_pt(lut_c, lut_a, 10, j, false)
+        f_o[c] = o_top
+        f_i[c] = i_top
+        let out_dir = norm(sub(o_top, i_top))
+        let up_dir = norm(sub(o_top, o_prev))
+        let w_fade = if c == 0 { 1.0 } else if c == 1 { 0.80 } else { 0.48 }
+        for k in 1u64..=3u64 {
+            let fk = k.to_f32() / 3.0
+            let ang = fk * 1.45 * curl_sign
+            let ca = Geometry.cos(ang)
+            let sa = Geometry.sin(ang)
+            let step_dir = norm(add(scale(up_dir, ca), scale(out_dir, sa)))
+            let step = scale(step_dir, 0.011 * len_scale * w_fade)
+            let prev_idx = (k - 1) * 3 + c
+            let mid = add(scale(add(f_o[prev_idx], f_i[prev_idx]), 0.5), step)
+            let nrm = norm(sub(scale(out_dir, ca), scale(up_dir, sa)))
+            let cur_idx = k * 3 + c
+            f_o[cur_idx] = add(mid, scale(nrm, 0.0018))
+            f_i[cur_idx] = sub(mid, scale(nrm, 0.0018))
+        }
+    }
+    m.st = finish(0x757A7Eu32, 7, 0.58, 0.0, 0.68)
+    for k in 0u64..3u64 {
+        for c in 0u64..2u64 {
+            let i00 = k * 3 + c
+            let i10 = (k + 1) * 3 + c
+            let i11 = (k + 1) * 3 + c + 1
+            let i01 = k * 3 + c + 1
+            if j_step > 0 {
+                mb_quad(mut m, mut out, f_o[i00], f_o[i10], f_o[i11], f_o[i01])
+            } else {
+                mb_quad(mut m, mut out, f_o[i00], f_o[i01], f_o[i11], f_o[i10])
+            }
+        }
+    }
+    m.st = finish(0x403128u32, 7, 0.90, 0.0, 0.25)
+    for k in 0u64..3u64 {
+        for c in 0u64..2u64 {
+            let i00 = k * 3 + c
+            let i10 = (k + 1) * 3 + c
+            let i11 = (k + 1) * 3 + c + 1
+            let i01 = k * 3 + c + 1
+            if j_step > 0 {
+                mb_quad(mut m, mut out, f_i[i00], f_i[i01], f_i[i11], f_i[i10])
+            } else {
+                mb_quad(mut m, mut out, f_i[i00], f_i[i10], f_i[i11], f_i[i01])
+            }
+        }
+    }
+    m.st = finish(0xBCC1C6u32, 7, 0.45, 0.0, 0.88)
+    for k in 0u64..3u64 {
+        let a0 = k * 3
+        let b0 = (k + 1) * 3
+        let a2 = k * 3 + 2
+        let b2 = (k + 1) * 3 + 2
+        if j_step > 0 {
+            mb_quad(mut m, mut out, f_o[a0], f_i[a0], f_i[b0], f_o[b0])
+            mb_quad(mut m, mut out, f_o[a2], f_o[b2], f_i[b2], f_i[a2])
+        } else {
+            mb_quad(mut m, mut out, f_o[a0], f_o[b0], f_i[b0], f_i[a0])
+            mb_quad(mut m, mut out, f_o[a2], f_i[a2], f_i[b2], f_o[b2])
+        }
+    }
+    for c in 0u64..2u64 {
+        let a = 9 + c
+        let b = 9 + c + 1
+        if j_step > 0 {
+            mb_quad(mut m, mut out, f_o[a], f_i[a], f_i[b], f_o[b])
+        } else {
+            mb_quad(mut m, mut out, f_o[a], f_o[b], f_i[b], f_i[a])
+        }
+    }
+}
+
+priv fn model_dsMeterStump(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng,
+                           fused: bool) needs { Geometry, Extra } {
+    let x0 = m.xf
+    m.xf = compose(x0, rot_y(0.22), fused)
+    let r = gridlock.rng_seed(4079u32)
+    let tau: f32 = 6.28318530717959
+
+    // Sub-base dark crack filler so cracks have real depth and no void
+    m.st = finish(0x3B3833u32, 26, 0.97, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, -0.025, 0.0), v(0.0, 0.023, 0.0), 0.116, 0.111, 14, true)
+
+    // Thin weathered grit/dust apron fading the collar into Y=0
+    m.st = finish(0x6D6962u32, 26, 0.96, 0.0, 0.0)
+    for i in 0u64..16u64 {
+        let j = (i + 1) % 16
+        mb_quad(mut m, mut out,
+                dsMeterStump_stump_apron_pt(i, false), dsMeterStump_stump_apron_pt(j, false),
+                dsMeterStump_stump_apron_pt(j, true), dsMeterStump_stump_apron_pt(i, true))
+    }
+
+    // Cracked concrete collar in 6 wedge segments with real physical crack gaps
+    let sp = [0.16f32, 1.12, 2.28, 3.06, 4.02, 5.26, tau + 0.16]
+    let gap_lo = [0.026f32, 0.022, 0.036, 0.046, 0.030, 0.024]
+    let gap_hi = [0.044f32, 0.038, 0.062, 0.078, 0.052, 0.040]
+    let w_lift = [-0.0025f32, 0.0005, 0.0038, 0.0045, 0.0018, -0.0018]
+    let w_col = [0x85847Fu32, 0x8E8D87u32, 0x92908Au32, 0x8A8983u32, 0x908E88u32, 0x86857Fu32]
+
+    let z = zero()
+    for w in 0u64..6u64 {
+        let wn = (w + 1) % 6
+        let t0 = sp[w] + gap_lo[w]
+        let t1 = sp[w + 1] - gap_lo[wn]
+        let o0 = sp[w] + gap_hi[w]
+        let o1 = sp[w + 1] - gap_hi[wn]
+        let lift = w_lift[w]
+        let p_in_b = [z, z, z, z, z, z]
+        let p_in_t = [z, z, z, z, z, z]
+        let p_md_t = [z, z, z, z, z, z]
+        let p_bv_t = [z, z, z, z, z, z]
+        let p_ou_t = [z, z, z, z, z, z]
+        let p_ou_b = [z, z, z, z, z, z]
+
+        for k in 0u64..=5u64 {
+            let u = k.to_f32() / 5.0
+            let thi = dsMeterStump_stump_lerp(t0, t1, u)
+            let tho = dsMeterStump_stump_lerp(o0, o1, u)
+            let pull = dsMeterStump_stump_clamp(-Geometry.cos(thi), 0.0, 1.0)
+            let r_in = 0.0315 + 0.0050 * pull * pull
+            let r_out = dsMeterStump_stump_collar_r(tho)
+            let r_bev = r_out - 0.012
+            let r_mid = dsMeterStump_stump_lerp(r_in, r_bev, 0.54)
+            let bump = draw(mut r, -0.0012, 0.0012, fused)
+            let y_in = 0.039 + lift + 0.003 * pull + bump
+            let y_mid = 0.035 + lift + 0.001 * pull + bump * 0.8
+            let y_bev = 0.027 + lift * 0.6 + bump * 0.6
+            let y_ou_t = 0.014 + lift * 0.2
+            p_in_b[k] = dsMeterStump_stump_cyl_pt(r_in, -0.025, thi)
+            p_in_t[k] = dsMeterStump_stump_cyl_pt(r_in, y_in, thi)
+            p_md_t[k] = dsMeterStump_stump_cyl_pt(r_mid, y_mid, dsMeterStump_stump_lerp(thi, tho, 0.5))
+            p_bv_t[k] = dsMeterStump_stump_cyl_pt(r_bev, y_bev, tho)
+            p_ou_t[k] = dsMeterStump_stump_cyl_pt(r_out, y_ou_t, tho)
+            p_ou_b[k] = dsMeterStump_stump_cyl_pt(r_out + 0.002, -0.025, tho)
+        }
+
+        m.st = finish(w_col[w], 14, 0.92, 0.0, 0.0)
+        for k in 0u64..5u64 {
+            mb_quad(mut m, mut out, p_in_t[k], p_in_t[k + 1], p_md_t[k + 1], p_md_t[k])
+            mb_quad(mut m, mut out, p_md_t[k], p_md_t[k + 1], p_bv_t[k + 1], p_bv_t[k])
+            mb_quad(mut m, mut out, p_bv_t[k], p_bv_t[k + 1], p_ou_t[k + 1], p_ou_t[k])
+            mb_quad(mut m, mut out, p_ou_b[k], p_ou_t[k], p_ou_t[k + 1], p_ou_b[k + 1])
+            mb_quad(mut m, mut out, p_in_b[k], p_in_b[k + 1], p_in_t[k + 1], p_in_t[k])
+        }
+
+        // Exposed dark fracture crack side walls
+        m.st = finish(0x5E5B55u32, 26, 0.96, 0.0, 0.0)
+        let m_b0 = v(p_md_t[0].x, -0.025, p_md_t[0].z)
+        let b_b0 = v(p_bv_t[0].x, -0.025, p_bv_t[0].z)
+        mb_quad(mut m, mut out, p_in_b[0], p_in_t[0], p_md_t[0], m_b0)
+        mb_quad(mut m, mut out, m_b0, p_md_t[0], p_bv_t[0], b_b0)
+        mb_quad(mut m, mut out, b_b0, p_bv_t[0], p_ou_t[0], p_ou_b[0])
+
+        let m_b1 = v(p_md_t[5].x, -0.025, p_md_t[5].z)
+        let b_b1 = v(p_bv_t[5].x, -0.025, p_bv_t[5].z)
+        mb_quad(mut m, mut out, p_in_b[5], m_b1, p_md_t[5], p_in_t[5])
+        mb_quad(mut m, mut out, m_b1, b_b1, p_bv_t[5], p_md_t[5])
+        mb_quad(mut m, mut out, b_b1, p_ou_b[5], p_ou_t[5], p_bv_t[5])
+    }
+
+    // Broken mortar/grout fillet sealing the post entry into the collar
+    let g_arc0 = [0.24f32, 1.20, 2.40, 3.22, 4.12]
+    let g_arc1 = [1.06f32, 2.18, 2.94, 3.92, 5.18]
+    for g in 0u64..5u64 {
+        let rusty = g == 0 || g == 4
+        m.st = finish(if rusty { 0x6A4E3Cu32 } else { 0x6E685Fu32 }, 14, 0.94, 0.0, 0.0)
+        let gi_t = [z, z, z, z]
+        let go_t = [z, z, z, z]
+        let go_b = [z, z, z, z]
+        let gi_b = [z, z, z, z]
+        for k in 0u64..=3u64 {
+            let th = dsMeterStump_stump_lerp(g_arc0[g], g_arc1[g], k.to_f32() / 3.0)
+            let pull = dsMeterStump_stump_clamp(-Geometry.cos(th), 0.0, 1.0)
+            let ri = 0.0298 + 0.0020 * pull
+            let ro = 0.050 + draw(mut r, -0.003, 0.004, fused)
+            gi_t[k] = dsMeterStump_stump_cyl_pt(ri, 0.050 + draw(mut r, -0.002, 0.003, fused), th)
+            go_t[k] = dsMeterStump_stump_cyl_pt(ro - 0.006, 0.041 + draw(mut r, -0.002, 0.002, fused), th)
+            go_b[k] = dsMeterStump_stump_cyl_pt(ro, 0.031, th)
+            gi_b[k] = dsMeterStump_stump_cyl_pt(ri, 0.030, th)
+        }
+        for k in 0u64..3u64 {
+            mb_quad(mut m, mut out, gi_t[k], gi_t[k + 1], go_t[k + 1], go_t[k])
+            mb_quad(mut m, mut out, go_b[k], go_t[k], go_t[k + 1], go_b[k + 1])
+        }
+        mb_quad(mut m, mut out, gi_b[0], gi_t[0], go_t[0], go_b[0])
+        mb_quad(mut m, mut out, gi_b[3], go_b[3], go_t[3], gi_t[3])
+    }
+
+    // Swollen corrosion rust-scale collar right above mortar seam
+    m.st = finish(0x593623u32, 7, 0.89, 0.0, 0.22)
+    let first_b = z
+    let first_m = z
+    let first_t = z
+    let prev_b = z
+    let prev_m = z
+    let prev_t = z
+    for i in 0u64..16u64 {
+        let th = i.to_f32() * (tau / 16.0)
+        let lump = draw(mut r, 0.0010, 0.0028, fused)
+        let cur_b = dsMeterStump_stump_cyl_pt(0.0302 + lump, 0.042, th)
+        let cur_m = dsMeterStump_stump_cyl_pt(0.0298 + lump * 0.9, 0.056 + draw(mut r, -0.004, 0.005, fused), th)
+        let cur_t = dsMeterStump_stump_cyl_pt(0.0295, 0.062 + draw(mut r, -0.003, 0.004, fused), th)
+        if i == 0 {
+            first_b = cur_b
+            first_m = cur_m
+            first_t = cur_t
+        } else {
+            mb_quad(mut m, mut out, prev_b, prev_m, cur_m, cur_b)
+            mb_quad(mut m, mut out, prev_m, prev_t, cur_t, cur_m)
+        }
+        prev_b = cur_b
+        prev_m = cur_m
+        prev_t = cur_t
+    }
+    mb_quad(mut m, mut out, prev_b, prev_m, first_m, first_b)
+    mb_quad(mut m, mut out, prev_m, prev_t, first_t, first_m)
+
+    // Centerline arc-length lookup table for bent pipe (kink at L ~ 0.089m, ~31.5 deg lean toward +X)
+    let d_lut: f32 = 0.264 / 48.0
+    let lut_c = [
+        z, z, z, z, z, z, z, z, z, z,
+        z, z, z, z, z, z, z, z, z, z,
+        z, z, z, z, z, z, z, z, z, z,
+        z, z, z, z, z, z, z, z, z, z,
+        z, z, z, z, z, z, z, z, z
+    ]
+    let lut_a = [
+        0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    ]
+    lut_c[0] = v(0.0, -0.015, 0.0)
+    for i in 1u64..=48u64 {
+        let len_s = i.to_f32() * d_lut
+        let a = 0.55 * dsMeterStump_stump_ss((len_s - 0.060) / 0.058)
+        let az = 0.045 * dsMeterStump_stump_ss((len_s - 0.072) / 0.060)
+        let am = 0.5 * (lut_a[i - 1] + a)
+        lut_a[i] = a
+        lut_c[i] = add(lut_c[i - 1], v(Geometry.sin(am) * d_lut, Geometry.cos(am) * d_lut, Geometry.sin(az) * d_lut))
+    }
+
+    // Outer galvanized weathered steel shell
+    m.st = finish(0x757A7Eu32, 7, 0.56, 0.0, 0.70)
+    for i in 0u64..11u64 {
+        for j in 0u64..24u64 {
+            mb_quad(mut m, mut out,
+                    dsMeterStump_stump_pipe_pt(lut_c, lut_a, i, j, false),
+                    dsMeterStump_stump_pipe_pt(lut_c, lut_a, i + 1, j, false),
+                    dsMeterStump_stump_pipe_pt(lut_c, lut_a, i + 1, j + 1, false),
+                    dsMeterStump_stump_pipe_pt(lut_c, lut_a, i, j + 1, false))
+        }
+    }
+
+    // Inner dark oxidized pipe cavity (starts above concrete floor)
+    m.st = finish(0x32261Fu32, 7, 0.92, 0.0, 0.22)
+    for i in 2u64..11u64 {
+        for j in 0u64..24u64 {
+            mb_quad(mut m, mut out,
+                    dsMeterStump_stump_pipe_pt(lut_c, lut_a, i, j, true),
+                    dsMeterStump_stump_pipe_pt(lut_c, lut_a, i, j + 1, true),
+                    dsMeterStump_stump_pipe_pt(lut_c, lut_a, i + 1, j + 1, true),
+                    dsMeterStump_stump_pipe_pt(lut_c, lut_a, i + 1, j, true))
+        }
+    }
+
+    // Freshly sheared bright steel rim & torn V-gash edges
+    m.st = finish(0xBCC1C6u32, 7, 0.45, 0.0, 0.88)
+    for j in 0u64..24u64 {
+        mb_quad(mut m, mut out,
+                dsMeterStump_stump_pipe_pt(lut_c, lut_a, 11, j, false),
+                dsMeterStump_stump_pipe_pt(lut_c, lut_a, 11, j, true),
+                dsMeterStump_stump_pipe_pt(lut_c, lut_a, 11, j + 1, true),
+                dsMeterStump_stump_pipe_pt(lut_c, lut_a, 11, j + 1, false))
+    }
+    for i in 6u64..11u64 {
+        mb_quad(mut m, mut out,
+                dsMeterStump_stump_pipe_pt(lut_c, lut_a, i, 0, false),
+                dsMeterStump_stump_pipe_pt(lut_c, lut_a, i, 0, true),
+                dsMeterStump_stump_pipe_pt(lut_c, lut_a, i + 1, 0, true),
+                dsMeterStump_stump_pipe_pt(lut_c, lut_a, i + 1, 0, false))
+        mb_quad(mut m, mut out,
+                dsMeterStump_stump_pipe_pt(lut_c, lut_a, i, 24, false),
+                dsMeterStump_stump_pipe_pt(lut_c, lut_a, i + 1, 24, false),
+                dsMeterStump_stump_pipe_pt(lut_c, lut_a, i + 1, 24, true),
+                dsMeterStump_stump_pipe_pt(lut_c, lut_a, i, 24, true))
+    }
+
+    // Two peeled/curled steel flaps continuing cleanly off the torn V-gash lips
+    dsMeterStump_stump_emit_flap(mut m, mut out, lut_c, lut_a, 0, 1, 1.0, 1.05)
+    dsMeterStump_stump_emit_flap(mut m, mut out, lut_c, lut_a, 24, -1, 0.88, 0.82)
+
+    // Subtle flaking rust scab nestled cleanly inside the +X compression crease
+    m.st = finish(0x5B3724u32, 7, 0.88, 0.0, 0.24)
+    for i in 0u64..3u64 {
+        for j in 0u64..5u64 {
+            mb_quad(mut m, mut out,
+                    dsMeterStump_stump_scab_pt(lut_c, lut_a, i, j),
+                    dsMeterStump_stump_scab_pt(lut_c, lut_a, i + 1, j),
+                    dsMeterStump_stump_scab_pt(lut_c, lut_a, i + 1, j + 1),
+                    dsMeterStump_stump_scab_pt(lut_c, lut_a, i, j + 1))
+        }
+    }
+
+    // Internal compacted dark debris plug at bottom of visible hollow cavity
+    m.st = finish(0x2F2A25u32, 26, 0.96, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.036, 0.0), v(0.0, 0.048, 0.0), 0.0255, 0.0246, 10, true)
+
+    // Corroded meter-head lock-pin / set-screw stud protruding through upper +Z wall
+    let pin_in = dsMeterStump_stump_eval_pipe(lut_c, lut_a, 0.156, 1.48, -0.008)
+    let pin_out = dsMeterStump_stump_eval_pipe(lut_c, lut_a, 0.156, 1.48, 0.0065)
+    let pin_dir = pin_out.rad
+    m.st = finish(0x543828u32, 7, 0.84, 0.0, 0.42)
+    mb_cyl(mut m, mut out, pin_in.pos, pin_out.pos, 0.0036, 0.0034, 8, true)
+    mb_cyl(mut m, mut out,
+           sub(pin_out.pos, scale(pin_dir, 0.0040)),
+           add(pin_out.pos, scale(pin_dir, 0.0020)),
+           0.0062, 0.0058, 6, true)
+
+    // Fractured concrete spall chunks grounded around impact side (+X) & tension crack (-X)
+    let ch_x = [0.132f32, 0.144, 0.118, 0.106, -0.134, -0.084, -0.076, 0.056, 0.048]
+    let ch_y = [0.000f32, 0.000, 0.000, 0.000, 0.000, 0.032, 0.031, 0.034, 0.036]
+    let ch_z = [0.026f32, -0.028, 0.072, -0.088, 0.040, 0.022, -0.036, -0.022, 0.042]
+    let ch_rad = [0.017f32, 0.019, 0.014, 0.016, 0.015, 0.012, 0.010, 0.009, 0.010]
+    let ch_h = [0.013f32, 0.012, 0.010, 0.011, 0.011, 0.009, 0.008, 0.008, 0.008]
+    for i in 0u64..9u64 {
+        let fresh = i == 0 || i == 5 || i == 7
+        m.st = finish(if fresh { 0xA9A69Du32 } else { 0x8B8982u32 },
+                      if fresh { 26 } else { 14 }, 0.94, 0.0, 0.0)
+        let yaw = draw(mut r, 0.0, tau, fused)
+        let tx = draw(mut r, -0.18, 0.18, fused)
+        let tz = draw(mut r, -0.18, 0.18, fused)
+        dsMeterStump_stump_emit_chunk(mut m, mut out, mut r, fused,
+                         v(ch_x[i], ch_y[i], ch_z[i]), ch_rad[i], ch_h[i], yaw, tx, tz)
+    }
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsMeterStump")
+pub fn grid_placed_dsMeterStump(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsMeterStump(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

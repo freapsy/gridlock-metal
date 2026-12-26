@@ -1,0 +1,141 @@
+namespace gridlock
+
+@derive(Copy)
+@repr(C) pub struct ChartKeys {
+    leave: bool, resume: bool, places: bool, reset: bool, ok: bool
+    mx: f32, my: f32, zoom: f32
+}
+priv fn read_chart(down: [bool], hit: [bool], direct: bool, choosing: bool) -> ChartKeys {
+    let leave = hit[K_PAUSE] || hit[K_METHOD] || hit[K_HELP]
+    ChartKeys {
+        leave: leave, resume: leave && direct, places: leave && !direct && choosing,
+        reset: !leave && hit[K_RESET], ok: hit[K_OK] || hit[K_OLLIE],
+        mx: axis(down[K_RIGHT], down[K_LEFT]).to_f32(),
+        my: axis(down[K_DOWN], down[K_UP]).to_f32(),
+        zoom: axis(down[K_ACT], down[K_Q]).to_f32()
+    }
+}
+@export("grid_chart_keys")
+pub fn chart_keys(down: [bool], hit: [bool], direct: bool, choosing: bool) -> ChartKeys {
+    read_chart(down, hit, direct, choosing)
+}
+
+@derive(Copy)
+@repr(C) pub struct ChartPosition {
+    x: f32, z: f32, cx: f32, cy: f32
+    mag: f32, target: f32, opened: f32, flash: f32
+    grab_x: f32, grab_y: f32, origin_x: f32, origin_z: f32
+    drag: bool, moved: bool
+}
+@derive(Copy)
+@repr(C) pub struct ChartMotion {
+    dt: f32, mx: f32, my: f32, zoom: f32, wheel: f32
+    mouse_x: f32, mouse_y: f32, width: f32, height: f32
+    x0: f32, x1: f32, z0: f32, z1: f32
+    mouse_moved: bool, press: bool, click: bool, ok: bool
+}
+priv fn chart_bound(v: f32, a: f32, b: f32, half: f32) -> f32 {
+    if b - a < 2.0 * half { (a + b) * 0.5 } else { clamp(v, a + half, b - half) }
+}
+priv fn chart_move(mut s: ChartPosition, p: ChartMotion) -> bool needs { Math } {
+    s.opened += p.dt
+    s.flash += p.dt
+    let min_y = p.height / (p.z1 - p.z0 + 60.0)
+    let min_x = p.width / (p.x1 - p.x0 + 260.0)
+    let minimum = if min_y < min_x { min_x } else { min_y }
+    let exponent = (p.zoom * 1.7).fma(p.dt, p.wheel * 0.12)
+    s.target = clamp(s.target * Math.exp(exponent), minimum, 2.4)
+    if p.mouse_moved {
+        s.cx = p.mouse_x
+        s.cy = p.mouse_y
+    }
+    // The full-size chart is north-up (Eye.a == 0). Preserve the two world
+    // projections separately so the cursor anchor rounds as it does in Eye.back.
+    let dx = s.cx - p.width * 0.5
+    let dy = s.cy - p.height * 0.5
+    let inverse = 1.0f32 / s.mag
+    let before_x = s.x + dx * inverse
+    let before_z = s.z + dy * inverse
+    s.mag = (s.mag - s.target).fma(Math.exp(-12.0 * p.dt), s.target)
+    let scale = 1.0f32 / s.mag
+    if s.opened > 0.4 {
+        let after_x = s.x + dx * scale
+        let after_z = s.z + dy * scale
+        s.x += before_x - after_x
+        s.z += before_z - after_z
+    }
+    if Math.sqrt(p.mx.fma(p.mx, p.my * p.my)) > 0.0 {
+        let step = p.dt * 620.0 / s.mag
+        s.x += p.mx * step
+        s.z += p.my * step
+    }
+    if p.press && !s.drag {
+        s.drag = true
+        s.moved = false
+        s.grab_x = s.cx
+        s.grab_y = s.cy
+        s.origin_x = s.x
+        s.origin_z = s.z
+    }
+    if !p.press { s.drag = false }
+    if s.drag {
+        let gx = s.cx - s.grab_x
+        let gy = s.cy - s.grab_y
+        if Math.sqrt(gx.fma(gx, gy * gy)) > 5.0 { s.moved = true }
+        if s.moved {
+            s.x = s.origin_x - gx * scale
+            s.z = s.origin_z - gy * scale
+        }
+    }
+    s.x = chart_bound(s.x, p.x0 - 130.0, p.x1 + 130.0, p.width * 0.5 / s.mag)
+    s.z = chart_bound(s.z, p.z0 - 30.0, p.z1 + 30.0, p.height * 0.5 / s.mag)
+    (p.click && !s.moved) || p.ok
+}
+@export("grid_chart_move")
+pub fn move_chart(mut s: ChartPosition, p: ChartMotion) -> bool needs { Math } {
+    chart_move(mut s, p)
+}
+
+test "the chart returns to the caller and closing has priority over reset" {
+    let hit = Vec.filled<bool>(K_COUNT, false)
+    let down = Vec.filled<bool>(K_COUNT, false)
+    hit[K_METHOD] = true
+    hit[K_RESET] = true
+    let direct = read_chart(down, hit, true, true)
+    assert direct.leave && direct.resume && !direct.reset && !direct.places
+    let places = read_chart(down, hit, false, true)
+    assert places.leave && !places.resume && !places.reset && places.places
+    hit[K_METHOD] = false
+    down[K_RIGHT] = true
+    down[K_LEFT] = true
+    down[K_Q] = true
+    let moving = read_chart(down, hit, false, false)
+    assert moving.reset && moving.mx == 0.0 && moving.zoom == -1.0
+}
+test "a drag must exceed five pixels and suppresses only the mouse click" {
+    let s = ChartPosition {
+        x: 0.0, z: 0.0, cx: 640.0, cy: 360.0, mag: 1.0, target: 1.0, opened: 1.0, flash: 0.0,
+        grab_x: 0.0, grab_y: 0.0, origin_x: 0.0, origin_z: 0.0, drag: false, moved: false
+    }
+    let p = ChartMotion {
+        dt: 0.016, mx: 0.0, my: 0.0, zoom: 0.0, wheel: 0.0, mouse_x: 640.0, mouse_y: 360.0,
+        width: 1280.0, height: 720.0, x0: -1860.0, x1: 1990.0, z0: -1410.0, z1: 1120.0,
+        mouse_moved: true, press: true, click: false, ok: false
+    }
+    provide { Math } {
+        assert !chart_move(mut s, p) && s.drag && !s.moved
+        p.mouse_x = 645.0
+        assert !chart_move(mut s, p) && !s.moved
+        p.mouse_x = 646.0
+        assert !chart_move(mut s, p) && s.moved && s.x == -6.0
+        p.press = false
+        p.click = true
+        assert !chart_move(mut s, p) && !s.drag
+        p.ok = true
+        assert chart_move(mut s, p)
+    }
+}
+test "a viewport wider than the map centers that axis" {
+    assert chart_bound(999.0, -120.0, 100.0, 150.0) == -10.0
+    assert chart_bound(999.0, -120.0, 100.0, 15.0) == 85.0
+}

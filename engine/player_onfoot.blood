@@ -1,0 +1,117 @@
+namespace gridlock
+
+@repr(C) pub struct FootChoices {
+    look: HealthPoint, car_offset: HealthPoint, craft_offset: HealthPoint
+    yaw: f32, forward: f32, side: f32, elapsed: f32
+    car: i32, craft: i32, action: i32, enter_hit: bool
+}
+@repr(C) pub struct FootIntent {
+    wish: HealthPoint, car: i32, craft: i32
+    enter_car: bool, enter_craft: bool, climb: bool
+}
+
+// Resolve equal directions in favour of the car. A vault allows entry,
+// whereas a pull-up or fence crossing keeps control of the player.
+@export("grid_foot_intent")
+pub fn foot_intent(c: FootChoices) -> FootIntent needs { Math } {
+    let look = walk_horizontal(c.look)
+    let car = c.car
+    let craft = c.craft
+    if car >= 0 && craft >= 0 {
+        let gaze = health_unit(health_shift(walk_face(c.yaw),look,0.5))
+        let a = health_dot(health_unit(walk_horizontal(c.car_offset)),gaze)
+        let b = health_dot(health_unit(walk_horizontal(c.craft_offset)),gaze)
+        if b > a { car = -1 } else { craft = -1 }
+    }
+    let occupied = c.action == CLIMB_UP || c.action == CLIMB_FENCE
+    let enter = c.enter_hit && c.elapsed > 0.2 && !occupied
+    let climb = occupied || c.action == CLIMB_VAULT
+    let wish = health_xyz(0.0,0.0,0.0)
+    if !climb && !(enter && (car >= 0 || craft >= 0)) {
+        let face = health_unit(look)
+        let right = health_xyz(-face.z,0.0,face.x)
+        wish = health_shift(health_scale(face,c.forward),right,c.side)
+        let length = walk_length(wish)
+        if length > 1.0 { wish = health_scale(wish,1.0/length) }
+    }
+    FootIntent {
+        wish:wish, car:car, craft:craft, enter_car:enter && car >= 0,
+        enter_craft:enter && craft >= 0, climb:climb
+    }
+}
+
+@derive(Copy) @repr(C) pub struct PlayerStride {
+    speed: f32, direction: f32, across: f32, shorten: f32, length: f32
+}
+
+// The pose uses the current velocity. The phase may still need the speed
+// from before world contact or the approach to a car.
+priv fn player_stride(v: HealthPoint, yaw: f32, aiming: bool,
+                      bend: f32, gait: f32) -> PlayerStride needs { Math } {
+    let speed = walk_length(v)
+    let direction = 0.0f32
+    let across = 0.0f32
+    if aiming && speed > 0.1 {
+        direction = wrap_angle(Math.atan2(v.z,v.x)-yaw)
+        across = smooth(0.35,1.3,dyn_abs(direction))*smooth(0.1,1.0,speed)
+    }
+    let shorten = clamp(maxf(bend,0.22*across),0.0,0.22)
+    let length = ped_stride_length(gait)*(1.0-shorten)
+    PlayerStride { speed:speed, direction:direction, across:across, shorten:shorten, length:length }
+}
+
+@export("grid_player_stride")
+pub fn player_stride_pose(v: HealthPoint, yaw: f32, aiming: bool,
+                          bend: f32, gait: f32) -> PlayerStride needs { Math } {
+    player_stride(v,yaw,aiming,bend,gait)
+}
+
+@repr(C) pub struct FootCycle {
+    velocity: HealthPoint, yaw: f32, bend: f32, gait: f32, phase: f32
+    dt: f32, tick: f32, height: f32
+    idle_time: f32, elapsed: f32, clip_length: f32, hold: f32
+    clip: i32, action: i32, aiming: bool, sneaking: bool
+}
+@repr(C) pub struct FootRhythm {
+    phase: f32, footfall: bool, swim_line: f32
+    idle_time: f32, elapsed: f32, clip: i32, blend: bool
+}
+
+// Advance with the actual dt but test the previous half-cycle at the
+// fixed animation tick. Only commit the idle result if still on foot.
+@export("grid_foot_rhythm")
+pub fn foot_rhythm(c: FootCycle, mut random: Rng) -> FootRhythm needs { Math } {
+    let stride = player_stride(c.velocity,c.yaw,c.aiming,c.bend,c.gait)
+    let phase = c.phase+c.gait*c.dt*TAU/stride.length
+    let a = phase/PI
+    let footfall = c.action == WALK_MOVE && c.gait > 0.8 &&
+                   Math.floor(a) != Math.floor(a-c.gait*c.tick*2.0/stride.length)
+    let active = c.gait > 0.1 || c.aiming || c.action != WALK_MOVE || c.hold > 0.0 || c.sneaking
+    let idle = if active { 0.0f32 } else { c.idle_time+c.dt }
+    let elapsed = c.elapsed
+    let clip = c.clip
+    let blend = false
+    if idle > 9.0 && clip < 0 {
+        clip = rng_i(mut random,3)
+        elapsed = 0.0
+        blend = true
+    } else if clip >= 0 && (idle == 0.0 || elapsed > c.clip_length) {
+        idle = 0.0
+        clip = -1
+        blend = true
+    }
+    FootRhythm {
+        phase:phase, footfall:footfall, swim_line:c.height+1.15,
+        idle_time:idle, elapsed:elapsed, clip:clip, blend:blend
+    }
+}
+
+test "player stride shortens lateral aim but ignores facing without aim" {
+    provide { Math } {
+        let v = health_xyz(0.0,0.0,1.6)
+        let aimed = player_stride(v,0.0,true,0.0,1.6)
+        assert aimed.across == 1.0 && aimed.shorten == 0.22
+        let walk = player_stride(v,0.0,false,-0.1,1.6)
+        assert walk.direction == 0.0 && walk.shorten == 0.0 && walk.length == 1.32
+    }
+}

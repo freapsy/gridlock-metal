@@ -1,0 +1,145 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct PhoneEnds { start: DynamicsVec, goal: DynamicsVec }
+
+// Fallback for endpoints beyond the short-range lane index. Project in
+// the horizontal plane, then rank the interpolated points in full 3D.
+priv fn nav_street(point: DynamicsVec, roads: [PilotSpan], marks: [PilotMark]) -> DynamicsVec {
+    let best = 1e30f32
+    let result = point
+    for i in 0u64..roads.len() {
+        let road = roads[i]
+        let first = road.first.to_u64()
+        for j in (first+1)..(first+road.count.to_u64()) {
+            let a = marks[j-1].p
+            let v = dyn_sub(marks[j].p,a)
+            let span = ped_flat(v)
+            let offset = ped_flat(dyn_sub(point,a))
+            let t = clamp(dyn_dot(offset,span)/maxf(0.001,dyn_dot(span,span)),0.0,1.0)
+            let at = dyn_add(a,dyn_mul(v,t))
+            let delta = dyn_sub(at,point)
+            let distance = dyn_dot(delta,delta)
+            if distance < best {
+                best = distance
+                result = at
+            }
+        }
+    }
+    result
+}
+
+@export("grid_phone_ends")
+pub fn phone_ends(q: PhoneEnds, roads: [PilotSpan], marks: [PilotMark]) -> PhoneEnds {
+    PhoneEnds { start:nav_street(q.start,roads,marks),goal:nav_street(q.goal,roads,marks) }
+}
+
+// The worker has stored the actual start and goal around the lane route.
+// The write cursor never passes the point currently being read.
+@export("grid_phone_path")
+pub fn phone_path(mut line: [DynamicsVec]) -> u64 needs { Math } {
+    assert line.len() >= 2
+    let last = line.len()-1
+    let goal = line[last]
+    let used = 1u64
+    for i in 1u64..last {
+        let p = line[i]
+        if contact_length(ped_flat(dyn_sub(p,line[used-1]))) < 1.0 { continue }
+        while used > 1 {
+            let u = ped_flat(dyn_sub(line[used-1],line[used-2]))
+            let w = ped_flat(dyn_sub(p,line[used-1]))
+            let bend = u.x.fma(w.z,-(u.z*w.x))
+            if dyn_dot(u,w) <= 0.0 || dyn_abs(bend) > 0.6*contact_length(dyn_add(u,w)) { break }
+            used -= 1
+        }
+        line[used] = p
+        used += 1
+    }
+    if used > 1 && contact_length(ped_flat(dyn_sub(goal,line[used-1]))) < 1.0 {
+        line[used-1] = goal
+        return used
+    }
+    line[used] = goal
+    used+1
+}
+
+@derive(Copy) @repr(C) pub struct PhoneTrack {
+    origin: DynamicsVec, goal: DynamicsVec, heading: DynamicsVec, riding: bool
+}
+@derive(Copy) @repr(C) pub struct PhonePoll {
+    cached: PhoneTrack, fresh: PhoneTrack
+    position: DynamicsVec, velocity: DynamicsVec, yaw: f32, x: f32, z: f32
+    riding: bool, completed: bool, pending: bool
+}
+@repr(C) pub struct PhoneGuidance {
+    heading: DynamicsVec, first: u64, replace: bool, request: bool, ready: bool, draw: bool
+}
+
+priv fn nav_match(q: PhonePoll, p: PhoneTrack) -> bool {
+    p.riding == q.riding && p.goal.x == q.x && p.goal.z == q.z
+}
+
+// The host lends the first thirteen points of each available path.
+// Only the first twelve segments can attach the player to the line.
+priv fn nav_first(position: DynamicsVec, line: [DynamicsVec]) -> u64 needs { Math } {
+    let first = 0u64
+    let best = 1000000000.0f32
+    let i = 0u64
+    while i+1 < line.len() && i < 12 {
+        let edge = ped_flat(dyn_sub(line[i+1],line[i]))
+        let offset = ped_flat(dyn_sub(position,line[i]))
+        let t = clamp(dyn_dot(offset,edge)/maxf(0.001,dyn_dot(edge,edge)),0.0,1.0)
+        let distance = contact_length(dyn_sub(offset,dyn_mul(edge,t)))
+        if distance < best {
+            best = distance
+            first = i
+        }
+        i += 1
+    }
+    first
+}
+
+@export("grid_phone_guidance")
+pub fn phone_guidance(q: PhonePoll, cached: [DynamicsVec], fresh: [DynamicsVec])
+        -> PhoneGuidance needs { Math, FpsTrig } {
+    let direction = DynamicsVec { x:0.0,y:0.0,z:0.0 }
+    if q.riding {
+        let forward = ped_flat(q.velocity)
+        if contact_length(forward) > 3.0 { direction = contact_unit(forward) }
+        else {
+            let yaw = FpsTrig.pair(q.yaw)
+            direction.x = yaw.c
+            direction.z = yaw.s
+        }
+    }
+    let replace = q.completed && nav_match(q,q.fresh)
+    let track = if replace { q.fresh } else { q.cached }
+    let same = nav_match(q,track)
+    let moved = contact_length(ped_flat(dyn_sub(q.position,track.origin)))
+    let reverse = q.riding && dyn_dot(direction,track.heading) < 0.0
+    let threshold = if q.riding { 18.0f32 } else { 8.0f32 }
+    let request = !q.pending && (!same || moved > threshold || reverse)
+    let g = PhoneGuidance { heading:direction,first:0,replace,request,ready:false,draw:false }
+    if !same || moved > 50.0 { return g }
+    let n = if replace { fresh.len() } else { cached.len() }
+    if n < 2 {
+        g.ready = !q.pending && !request
+        return g
+    }
+    g.first = if replace { nav_first(q.position,fresh) } else { nav_first(q.position,cached) }
+    g.ready = true
+    g.draw = true
+    g
+}
+
+test "phone route keeps a reversal and replaces the final short segment" {
+    provide { Math } {
+        let a = DynamicsVec { x:0.0,y:0.0,z:0.0 }
+        let b = DynamicsVec { x:5.0,y:0.0,z:0.0 }
+        let c = DynamicsVec { x:8.0,y:0.0,z:0.0 }
+        let d = DynamicsVec { x:5.5,y:2.0,z:0.0 }
+        let points = [a,a,b,c,b,d]
+        assert phone_path(mut points) == 3
+        assert points[1].x == 8.0 && points[2].x == 5.5 && points[2].y == 2.0
+        assert nav_first(b,points) == 0
+    }
+}

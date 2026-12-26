@@ -1,0 +1,169 @@
+namespace gridlock
+
+// Only the main thread touches this state. Files, strings and the worker
+// thread stay in the host. Results arrive after the host's atomic exchange.
+@repr(C) pub struct SaveFlow {
+    seen: [i64; 10] = [0; 10]
+    hour: f32 = -1.0, due: f32 = -1.0, t: f32 = 0.0, markT: f32 = 9.0
+    off: bool = true, on: bool = false, ours: bool = false
+    lost: bool = false, told: bool = false, loud: bool = false, readOnly: bool = false
+}
+@repr(C) pub struct SaveMarks { slots: [i64; 10] = [0; 10] }
+@repr(C) pub struct SaveRead { accept: bool, backup: bool }
+@repr(C) pub struct SaveStep {
+    clear: bool = false, warn_read: bool = false, warn_write: bool = false
+    request: bool = false, urgent: bool = false
+}
+@repr(C) pub struct SaveExit { allowed: bool, current: bool, retry: bool }
+
+// Missing is a new profile. Every failed load stays protected. For a
+// noncanonical file the host must first prove there is an exact backup.
+priv fn sf_open(mut s: SaveFlow, missing: bool, complete: bool, blank: bool,
+                parsed: bool, canonical: bool, begun: bool) -> SaveRead {
+    let content = complete && !blank
+    let take = content && parsed
+    let protect = content && (!parsed || !canonical)
+    s.off = false
+    s.on = false
+    s.told = false
+    s.ours = !(take && begun)
+    s.readOnly = (!missing && !complete) || protect
+    s.lost = s.readOnly
+    s.due = -1.0
+    s.t = 0.0
+    SaveRead { accept: take, backup: protect }
+}
+@export("grid_save_flow_open")
+pub fn sf_load(mut s: SaveFlow, missing: bool, complete: bool, blank: bool,
+               parsed: bool, canonical: bool, begun: bool) -> SaveRead {
+    sf_open(mut s, missing, complete, blank, parsed, canonical, begun)
+}
+@export("grid_save_flow_backup")
+pub fn sf_recovery(mut s: SaveFlow, existing_equal: bool, published: bool) {
+    s.readOnly = !existing_equal && !published
+    s.lost = s.readOnly
+}
+
+priv fn sf_begin(mut s: SaveFlow, ours: bool, marks: SaveMarks) {
+    s.on = true
+    s.ours = ours
+    s.seen = marks.slots
+    s.hour = -1.0
+    s.due = -1.0
+    s.t = 0.0
+}
+@export("grid_save_flow_start")
+pub fn sf_start(mut s: SaveFlow, ours: bool, marks: SaveMarks) { sf_begin(mut s, ours, marks) }
+
+priv fn sf_tick(mut s: SaveFlow, marks: SaveMarks, dt: f32, hour: f32, result: i32) -> SaveStep {
+    let a = SaveStep {}
+    if s.readOnly {
+        a.warn_read = !s.told
+        s.told = true
+        return a
+    }
+    if !s.on {
+        let own = s.ours
+        sf_begin(mut s, own, marks)
+    }
+    s.markT += dt
+    if result != 0 {
+        s.lost = result == 2
+        if s.lost {
+            a.clear = true
+            a.warn_write = !s.told
+            s.told = true
+        } else if s.loud { s.markT = 0.0 }
+    }
+    let delta = if s.hour < 0.0 { 0.0f32 } else if hour < s.hour { s.hour - hour } else { hour - s.hour }
+    s.hour = hour
+    let changed = delta > 0.5 && delta < 23.5
+    for i in 0u64..10u64 {
+        if s.seen[i] != marks.slots[i] { changed = true; break }
+    }
+    if changed {
+        s.seen = marks.slots
+        s.due = 0.5
+    }
+    // A scheduled save suspends the idle timer. Only a busy writer retries.
+    if s.due > 0.0 {
+        s.due -= dt
+        if s.due <= 0.0 {
+            a.request = true
+            a.urgent = true
+            s.due = -1.0
+        }
+    } else {
+        s.t += dt
+        if s.t > 60.0 {
+            a.request = true
+            s.t = 0.0
+        }
+    }
+    a
+}
+@export("grid_save_flow_step")
+pub fn sf_step(mut s: SaveFlow, marks: SaveMarks, dt: f32, hour: f32, result: i32) -> SaveStep {
+    sf_tick(mut s, marks, dt, hour, result)
+}
+@export("grid_save_flow_retry")
+pub fn sf_busy(mut s: SaveFlow, urgent: bool) {
+    if urgent { s.due = 0.05 } else { s.t = 59.0 }
+}
+
+priv fn sf_write(mut s: SaveFlow, urgent: bool, equal: bool, idle_equal: bool) -> bool {
+    if s.readOnly || equal || (!urgent && idle_equal) { return false }
+    s.ours = true
+    s.loud = urgent
+    true
+}
+@export("grid_save_flow_write")
+pub fn sf_submit(mut s: SaveFlow, urgent: bool, equal: bool, idle_equal: bool) -> bool {
+    sf_write(mut s, urgent, equal, idle_equal)
+}
+
+priv fn sf_end(mut s: SaveFlow, seconds: f64, result: i32) -> SaveExit {
+    let allowed = !s.off && !s.readOnly
+    s.off = true
+    SaveExit { allowed: allowed, current: allowed && s.on && (s.ours || seconds > 60.0),
+               retry: allowed && result == 2 }
+}
+@export("grid_save_flow_exit")
+pub fn sf_exit(mut s: SaveFlow, seconds: f64, result: i32) -> SaveExit {
+    sf_end(mut s, seconds, result)
+}
+
+test "save flow never replaces unreadable data when access returns" {
+    let s = SaveFlow {}
+    let a = sf_open(mut s, false, false, false, false, false, false)
+    assert !a.backup && !a.accept && s.readOnly && s.lost
+    assert sf_tick(mut s, SaveMarks {}, 65.0, 0.0, 0).warn_read
+    assert !sf_tick(mut s, SaveMarks {}, 65.0, 1.0, 0).warn_read
+    assert !sf_write(mut s, true, false, false)
+    assert !sf_end(mut s, 100.0, 2).allowed
+}
+test "save flow idle and exit times are strictly greater than 60 seconds" {
+    let s = SaveFlow {}
+    let a = sf_open(mut s, false, true, false, true, true, true)
+    assert a.accept && !a.backup && !s.ours
+    assert !sf_tick(mut s, SaveMarks {}, 60.0, 23.75, 0).request
+    let idle = sf_tick(mut s, SaveMarks {}, 0.1, 0.25, 0)
+    assert idle.request && !idle.urgent && s.due == -1.0
+    assert !sf_write(mut s, false, false, true)
+    assert !sf_end(mut s, 60.0, 0).current
+}
+test "save flow debounce resets on later changes and write failure clears the cache" {
+    let s = SaveFlow { off: false }
+    let m = SaveMarks {}
+    assert !sf_tick(mut s, m, 0.1, 1.0, 0).request
+    m.slots[9] = 45
+    assert !sf_tick(mut s, m, 0.4, 1.5, 0).request
+    m.slots[0] = 1
+    let a = sf_tick(mut s, m, 0.25, 1.5, 2)
+    assert a.clear && a.warn_write && !a.request
+    let b = sf_tick(mut s, m, 0.25, 1.5, 2)
+    assert b.request && b.urgent && b.clear && !b.warn_write
+    assert sf_write(mut s, true, false, true)
+    assert !sf_tick(mut s, m, 0.01, 1.5, 1).request
+    assert s.markT == 0.0 && !s.lost
+}

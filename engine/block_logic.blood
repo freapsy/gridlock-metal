@@ -1,0 +1,368 @@
+namespace gridlock
+
+// The first five layers are walls. The rest are floor slabs, then the roof.
+// A cell owns a piece index, or -1 at an opening. Multi-cell pieces own every cell they cover.
+@derive(Copy) @repr(C) pub struct BlockHouse {
+    nx: i32, nz: i32, levels: i32, front: i32, shop: bool
+}
+@derive(Copy) @repr(C) pub struct BlockLayer { start: i32, width: i32, height: i32 }
+@derive(Copy) @repr(C) pub struct BlockPiece {
+    kind: i32, part: i32, x: i32, y: i32, w: i32, h: i32,
+    hp: f32, due: f32, kick_x: f32, kick_y: f32, kick_z: f32, gone: bool, pane_open: bool
+}
+priv const BLOCK_WALLS: i32 = 5
+priv const BLOCK_ST: i32 = 9
+priv const BLOCK_BRICK: i32 = 0
+priv const BLOCK_WINDOW: i32 = 1
+priv const BLOCK_DOOR: i32 = 2
+priv const BLOCK_INNER: i32 = 3
+priv const BLOCK_FLOOR: i32 = 4
+priv const BLOCK_ROOF: i32 = 5
+priv const BLOCK_HOLDS: f32 = 3.4
+
+priv fn block_at(layer: BlockLayer, x: i32, y: i32) -> u64 {
+    (layer.start + y * layer.width + x).to_u64()
+}
+priv fn block_put(mut g: Rng, mut count: i32, mut pieces: [BlockPiece], mut cells: [i32],
+                  layer: BlockLayer, part: i32, kind: i32, x: i32, y: i32, w: i32, h: i32, hp: f32) {
+    for j in 0i32..h {
+        for i in 0i32..w { cells[block_at(layer,x+i,y+j)] = count }
+    }
+    pieces[count.to_u64()] = BlockPiece {
+        kind: kind, part: part, x: x, y: y, w: w, h: h,
+        hp: hp * rng_range(mut g,0.6,1.45), due: 0.0, kick_x: 0.0, kick_y: 0.0, kick_z: 0.0, gone: false, pane_open: false
+    }
+    count += 1
+}
+
+@export("grid_block_plan")
+pub fn block_plan(h: BlockHouse, seed: u32, mut layers: [BlockLayer], mut cells: [i32], mut pieces: [BlockPiece]) -> i32 {
+    if h.nx < 16 || h.nz < 16 || h.nx > 128 || h.nz > 128 || h.levels < 1 || h.levels > 4 ||
+       h.front < 0 || h.front > 1 || layers.len() != (BLOCK_WALLS + h.levels).to_u64() { return -1 }
+    let rows = h.levels * BLOCK_ST + 2
+    let fa = (h.nx + 1) / 2
+    let fb = (h.nz + 1) / 2
+    let size = ((3*h.nx + 2*h.nz)*rows + fa*fb*h.levels).to_u64()
+    if cells.len() != size || pieces.len() < size { return -1 }
+    for i in 0u64..size { cells[i] = -1 }
+    let g = rng_seed(seed)
+    let count = 0i32
+    let base = 0i32
+    for part in 0i32..(BLOCK_WALLS + h.levels) {
+        let wall = part < BLOCK_WALLS
+        let cols = if !wall { fa } else if part == 2 || part == 3 { h.nz } else { h.nx }
+        let height = if wall { rows } else { fb }
+        let layer = BlockLayer { start: base, width: cols, height: height }
+        layers[part.to_u64()] = layer
+        base += height * cols
+        if part < 4 {
+            for s in 0i32..h.levels {
+                let y = s * BLOCK_ST
+                if part == h.front && s == 0 && h.shop {
+                    block_put(mut g,mut count,mut pieces,mut cells,layer,part,BLOCK_DOOR,cols/2-1,y,2,7,0.8)
+                    let w = if cols/2-5 < 7 { cols/2-5 } else { 7i32 }
+                    block_put(mut g,mut count,mut pieces,mut cells,layer,part,BLOCK_WINDOW,2,y+1,w,6,0.4)
+                    block_put(mut g,mut count,mut pieces,mut cells,layer,part,BLOCK_WINDOW,cols/2+3,y+1,w,6,0.4)
+                } else {
+                    if s == 0 && (part == h.front || part == 1-h.front) {
+                        let door = if part == h.front { 3i32 } else { cols-6 }
+                        block_put(mut g,mut count,mut pieces,mut cells,layer,part,BLOCK_DOOR,door,y,2,7,0.8)
+                    }
+                    let x = 3i32
+                    while x+3 < cols {
+                        let k = block_at(layer,x,y+3)
+                        if cells[k] < 0 && cells[k+1] < 0 {
+                            block_put(mut g,mut count,mut pieces,mut cells,layer,part,BLOCK_WINDOW,x,y+3,2,5,0.4)
+                        }
+                        x += 5
+                    }
+                }
+            }
+        }
+        // -2 reserves a stairwell or doorway until the other cells are filled.
+        if part == 4 {
+            for s in 0i32..h.levels {
+                for j in 0i32..7i32 {
+                    let k = block_at(layer,cols*2/3,s*BLOCK_ST+j)
+                    cells[k] = -2
+                    cells[k+1] = -2
+                }
+            }
+        }
+        let top = part == BLOCK_WALLS+h.levels-1
+        if !wall && !top {
+            let stairs = if h.front != 0 { 1i32 } else { (h.nz+1)/4+1 }
+            for j in 0i32..3i32 {
+                let k = block_at(layer,cols-2,stairs+j)
+                cells[k] = -2
+                cells[k+1] = -2
+            }
+        }
+        let kind = if !wall { if top { BLOCK_ROOF } else { BLOCK_FLOOR } }
+                   else if part == 4 { BLOCK_INNER } else { BLOCK_BRICK }
+        let strength = if !wall { 0.8f32 } else if part == 4 { 0.35f32 } else { 1.0f32 }
+        for y in 0i32..height {
+            for x in 0i32..cols {
+                let k = block_at(layer,x,y)
+                if cells[k] == -2 { cells[k] = -1 }
+                else if cells[k] == -1 && !(part == 4 && y >= h.levels*BLOCK_ST) {
+                    block_put(mut g,mut count,mut pieces,mut cells,layer,part,kind,x,y,1,1,strength)
+                }
+            }
+        }
+    }
+    count
+}
+
+priv fn block_standing(p: BlockPiece) -> bool { !p.gone && p.due == 0.0 }
+
+// Costs are nonnegative. Every strict improvement below the support limit is
+// propagated until no path improves, before any RNG or damage decision runs.
+priv fn block_edge(mut work: Vec<i32>, mut costs: [f32], pieces: [BlockPiece], cells: [i32],
+                   layer: BlockLayer, x: i32, y: i32, cost: f32) {
+    if cost >= BLOCK_HOLDS || x < 0 || y < 0 || x >= layer.width || y >= layer.height { return }
+    let id = cells[block_at(layer,x,y)]
+    if id < 0 { return }
+    let k = id.to_u64()
+    if cost < costs[k] && block_standing(pieces[k]) {
+        costs[k] = cost
+        work.push(id)
+    }
+}
+
+priv fn block_support(layers: [BlockLayer], cells: [i32], pieces: [BlockPiece], mut costs: [f32]) {
+    let queue = Vec.with_capacity<i32>(pieces.len())
+    for i in 0u64..pieces.len() {
+        let q = pieces[i]
+        costs[i] = 1000000000.0
+        if block_standing(q) && q.part < BLOCK_WALLS && q.y == 0 {
+            costs[i] = 0.0
+            queue.push(i.to_i32())
+        }
+    }
+    let fa = layers[5].width
+    let fb = layers[5].height
+    let cursor = 0u64
+    while cursor < queue.len() {
+        let k = queue[cursor].to_u64()
+        cursor += 1
+        let q = pieces[k]
+        let p = q.part
+        let l = layers[p.to_u64()]
+        let c = costs[k]
+        if p < BLOCK_WALLS {
+            let weak = if q.kind == BLOCK_WINDOW || q.kind == BLOCK_DOOR { 0.7f32 } else { 0.0f32 }
+            for x in q.x..(q.x+q.w) {
+                block_edge(mut queue,mut costs,pieces,cells,l,x,q.y+q.h,c+weak)
+                block_edge(mut queue,mut costs,pieces,cells,l,x,q.y-1,c+2.4)
+            }
+            for y in q.y..(q.y+q.h) {
+                block_edge(mut queue,mut costs,pieces,cells,l,q.x-1,y,c+1.0)
+                block_edge(mut queue,mut costs,pieces,cells,l,q.x+q.w,y,c+1.0)
+                if p < 4 {
+                    let corner = if p < 2 { 2u64 } else { 0u64 }
+                    let col = if p == 0 || p == 2 { 0i32 } else { layers[corner].width-1 }
+                    if q.x == 0 { block_edge(mut queue,mut costs,pieces,cells,layers[corner],col,y,c+0.6) }
+                    if q.x+q.w == l.width { block_edge(mut queue,mut costs,pieces,cells,layers[corner+1],col,y,c+0.6) }
+                }
+                let f = (BLOCK_WALLS + y / BLOCK_ST).to_u64()
+                if y % BLOCK_ST != BLOCK_ST-1 || f >= layers.len() { continue }
+                for x in q.x..(q.x+q.w) {
+                    let e = x/2
+                    if p < 2 {
+                        let j = if p == 1 { fb-1 } else { 0i32 }
+                        block_edge(mut queue,mut costs,pieces,cells,layers[f],e,j,c+0.2)
+                    } else if p < 4 {
+                        let i = if p == 3 { fa-1 } else { 0i32 }
+                        block_edge(mut queue,mut costs,pieces,cells,layers[f],i,e,c+0.2)
+                    } else {
+                        block_edge(mut queue,mut costs,pieces,cells,layers[f],e,fb/2,c+0.2)
+                        block_edge(mut queue,mut costs,pieces,cells,layers[f],e,fb/2-1,c+0.2)
+                    }
+                }
+            }
+        } else {
+            block_edge(mut queue,mut costs,pieces,cells,l,q.x-1,q.y,c+0.5)
+            block_edge(mut queue,mut costs,pieces,cells,l,q.x+1,q.y,c+0.5)
+            block_edge(mut queue,mut costs,pieces,cells,l,q.x,q.y-1,c+0.5)
+            block_edge(mut queue,mut costs,pieces,cells,l,q.x,q.y+1,c+0.5)
+            let y = (p-BLOCK_WALLS+1)*BLOCK_ST-1
+            for x in 0i32..2i32 {
+                if q.y == 0 { block_edge(mut queue,mut costs,pieces,cells,layers[0],q.x*2+x,y,c+2.6) }
+                if q.y == fb-1 { block_edge(mut queue,mut costs,pieces,cells,layers[1],q.x*2+x,y,c+2.6) }
+                if q.x == 0 { block_edge(mut queue,mut costs,pieces,cells,layers[2],q.y*2+x,y,c+2.6) }
+                if q.x == fa-1 { block_edge(mut queue,mut costs,pieces,cells,layers[3],q.y*2+x,y,c+2.6) }
+            }
+        }
+    }
+}
+
+priv fn block_valid(layers: [BlockLayer], cells: [i32], pieces: [BlockPiece]) -> bool {
+    if layers.len() < 6 || layers.len() > 9 || pieces.len() > cells.len() { return false }
+    let end = 0i32
+    for i in 0u64..layers.len() {
+        let l = layers[i]
+        if l.start != end || l.width < 1 || l.width > 128 || l.height < 1 || l.height > 128 { return false }
+        if i < 5 && l.height < (layers.len().to_i32()-5)*BLOCK_ST { return false }
+        end += l.width*l.height
+    }
+    if end.to_u64() != cells.len() { return false }
+    for k in 0u64..cells.len() {
+        if cells[k] < -1 || cells[k] >= pieces.len().to_i32() { return false }
+    }
+    for k in 0u64..pieces.len() {
+        let p = pieces[k]
+        if p.part < 0 || p.part >= layers.len().to_i32() { return false }
+        let l = layers[p.part.to_u64()]
+        if p.x < 0 || p.y < 0 || p.w < 1 || p.h < 1 || p.x > l.width-p.w || p.y > l.height-p.h { return false }
+    }
+    true
+}
+
+@export("grid_block_settle")
+pub fn block_settle(layers: [BlockLayer], cells: [i32], mut pieces: [BlockPiece], time: f32, mut g: Rng) -> i32 {
+    if !block_valid(layers,cells,pieces) { return -1 }
+    let levels = layers.len().to_i32()-BLOCK_WALLS
+    let costs = Vec.filled<f32>(pieces.len(),0.0)
+    let fell = 0i32
+    for pass in 0i32..6i32 {
+        block_support(layers,cells,pieces,mut costs)
+        let now = 0i32
+        // RNG consumption follows the original piece order, independent of graph traversal.
+        for k in 0u64..pieces.len() {
+            let q = pieces[k]
+            if !block_standing(q) || costs[k] <= BLOCK_HOLDS { continue }
+            let row = if q.part < BLOCK_WALLS { q.y } else { (q.part-4)*BLOCK_ST }
+            let t = row.to_f32().fma(0.028,time+0.05)
+            pieces[k].due = t + rng_range(mut g,0.0,0.30)
+            pieces[k].kick_x = rng_range(mut g,-0.4,0.4)
+            pieces[k].kick_y = 0.0
+            pieces[k].kick_z = rng_range(mut g,-0.4,0.4)
+            now += 1
+        }
+        // An entire storey can also fail at its weakest exterior brick row.
+        for s in 0i32..levels {
+            let worst = 1.0f32
+            let row = 0i32
+            for j in (s*BLOCK_ST)..((s+1)*BLOCK_ST) {
+                let all = 0i32
+                let standing = 0i32
+                for part in 0u64..4u64 {
+                    let layer = layers[part]
+                    for i in 0i32..layer.width {
+                        let id = cells[block_at(layer,i,j)]
+                        if id < 0 { continue }
+                        let q = pieces[id.to_u64()]
+                        if q.kind == BLOCK_BRICK {
+                            all += 1
+                            if block_standing(q) { standing += 1 }
+                        }
+                    }
+                }
+                if all > 0 {
+                    let ratio = standing.to_f32()/all.to_f32()
+                    if ratio < worst { worst = ratio; row = j }
+                }
+            }
+            if worst > (levels-s).to_f32().fma(0.05,0.34) || worst <= 0.0 { continue }
+            for k in 0u64..pieces.len() {
+                let q = pieces[k]
+                if block_standing(q) && q.part < BLOCK_WALLS && q.y <= row && q.y+q.h > row {
+                    pieces[k].due = time+0.35+rng_range(mut g,0.0,0.35)
+                    now += 1
+                }
+            }
+        }
+        fell += now
+        if now == 0 { break }
+    }
+    fell
+}
+
+test "block plan checks capacity and keeps a one-storey shell on its foundation" {
+    let h = BlockHouse { nx: 16, nz: 16, levels: 1, front: 1, shop: false }
+    let empty = BlockPiece { kind: 0, part: 0, x: 0, y: 0, w: 1, h: 1,
+        hp: 0.0, due: 0.0, kick_x: 0.0, kick_y: 0.0, kick_z: 0.0, gone: false, pane_open: false }
+    let layers = [BlockLayer { start: 0, width: 0, height: 0 }; 6]
+    let cells = Vec.filled<i32>(944,-1)
+    let pieces = Vec.filled<BlockPiece>(944,empty)
+    let short = [empty; 1]
+    assert block_plan(h,300,mut layers,mut cells,mut short) == -1
+    assert block_plan(h,300,mut layers,mut cells,mut pieces) > 0
+    assert cells[block_at(layers[4],10,0)] == -1
+    let g = rng_seed(4177)
+    let state = g.s
+    assert block_settle(layers,cells,mut pieces,1.0,mut g) == 0
+    cells[0] = 944
+    assert block_settle(layers,cells,mut pieces,1.0,mut g) == -1
+    assert g.s == state
+}
+
+@derive(Copy) @repr(C) pub struct BlockRect { x: i32, y: i32, width: i32, height: i32 }
+
+// Scan right edges in original order. Ties keep the first rectangle.
+priv fn block_largest(layer: BlockLayer, occupied: [bool]) -> BlockRect {
+    let up = [0i32; 128]
+    let best = BlockRect { x: 0, y: 0, width: 0, height: 0 }
+    for j in 0i32..layer.height {
+        for i in 0i32..layer.width {
+            let k = i.to_u64()
+            if !occupied[block_at(layer,i,j)] { up[k] = 0; continue }
+            up[k] += 1
+            let h = up[k]
+            let x = i
+            while x >= 0 && h > 0 {
+                let col = up[x.to_u64()]
+                if col < h { h = col }
+                let width = i-x+1
+                if h * width > best.width * best.height {
+                    best = BlockRect { x: x, y: j-h+1, width: width, height: h }
+                }
+                x -= 1
+            }
+        }
+    }
+    best
+}
+
+// Reserve a stair wedge on each floor and the two slopes of a gable roof.
+// Return one compact collision plan per house, in the world's fixed slot order.
+@export("grid_block_fit")
+pub fn block_fit(layers: [BlockLayer], cells: [i32], pieces: [BlockPiece], gable: bool, mut boxes: [BlockRect]) -> i32 {
+    if !block_valid(layers,cells,pieces) { return -1 }
+    if boxes.len() != 200+(layers.len()-5)*28 { return -1 }
+    let occupied = Vec.filled<bool>(cells.len(),false)
+    for k in 0u64..cells.len() {
+        let id = cells[k]
+        if id < 0 { continue }
+        let p = pieces[id.to_u64()]
+        occupied[k] = !p.gone && p.kind != BLOCK_DOOR && !(p.kind == BLOCK_WINDOW && p.pane_open)
+    }
+    for j in 0u64..boxes.len() {
+        boxes[j] = BlockRect { x: 0, y: 0, width: 0, height: 0 }
+    }
+    let written = 0i32
+    let base = 0u64
+    for part in 0u64..layers.len() {
+        let layer = layers[part]
+        let n = if part < 5 { 40u64 } else if gable && part+1 == layers.len() { 25u64 } else { 27u64 }
+        for i in 0u64..n {
+            let b = block_largest(layer,occupied)
+            if b.width == 0 { break }
+            boxes[base+i] = b
+            written += 1
+            for y in b.y..(b.y+b.height) {
+                for x in b.x..(b.x+b.width) { occupied[block_at(layer,x,y)] = false }
+            }
+        }
+        base += if part < 5 { 40u64 } else { 28u64 }
+    }
+    written
+}
+
+test "equal collision rectangles keep the earlier right edge" {
+    let layer = BlockLayer { start: 0, width: 5, height: 2 }
+    let grid = [true,true,false,true,true,true,true,false,true,true]
+    let q = block_largest(layer,grid)
+    assert q.x == 0 && q.y == 0 && q.width == 2 && q.height == 2
+}

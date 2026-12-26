@@ -1,0 +1,343 @@
+namespace mesh
+
+// Local rotation around +X matching core.h mQuat(qaxis({1,0,0}, angle)).
+priv fn dsEngine_ds_engine_rot_x(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, t), z: v(0.0, -t, c), p: zero() }
+}
+
+// Sample point k (out of 20) on a pulley circle in the YZ plane at fixed x.
+priv fn dsEngine_ds_engine_belt_pt(x: f32, cy: f32, cz: f32, r: f32, k: i32) -> V3 needs { Geometry } {
+    let a = 6.28318530717959 * k.to_f32() / 20.0
+    v(x, cy + r * Geometry.cos(a), cz + r * Geometry.sin(a))
+}
+
+priv fn model_dsEngine(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+    let c45: f32 = 0.70710678
+    let xc: f32 = -0.04
+    let xs = [-0.20f32, -0.09f32, 0.02f32, 0.13f32]
+    let tip_y = 0.325 + 0.211 * c45
+    let tip_z = 0.110 + 0.235 * c45
+
+    let mat_plain: i32 = 0
+    let mat_metal: i32 = 7
+    let mat_cloth: i32 = 11
+    let mat_carpaint: i32 = 17
+    let mat_rubber: i32 = 23
+
+    let x0 = m.xf
+    let erng = gridlock.rng_seed(123u32)
+
+    m.xf = x0
+
+    // Oil pan and drain plug.
+    m.st = finish(0x24272Bu32, mat_metal, 0.58, 0.0, 0.35)
+    mb_roundBox(mut m, mut out, v(xc, 0.07, 0.0), v(0.28, 0.07, 0.135), 0.022)
+    m.st = finish(0x777B7Eu32, mat_metal, 0.5, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(-0.327, 0.034, 0.055), v(-0.314, 0.034, 0.055), 0.016, 0.016, 8, true)
+
+    // Lower engine block, freeze plugs, and side ribs.
+    m.st = finish(0x35393Du32, mat_metal, 0.62, 0.0, 0.35)
+    mb_roundBox(mut m, mut out, v(xc, 0.245, 0.0), v(0.29, 0.105, 0.155), 0.02)
+
+    for side in 0i32..2i32 {
+        let s = if side == 0 { -1.0f32 } else { 1.0f32 }
+        m.st = finish(0x4C5155u32, mat_metal, 0.55, 0.0, 0.55)
+        for i in 0i32..2i32 {
+            let xx = -0.20 + 0.24 * i.to_f32()
+            mb_cyl(mut m, mut out, v(xx, 0.19, s * 0.146), v(xx, 0.19, s * 0.160), 0.021, 0.021, 6, true)
+        }
+        m.st = finish(0x3E4246u32, mat_metal, 0.6, 0.0, 0.4)
+        for i in 0i32..2i32 {
+            let xx = -0.27 + 0.27 * i.to_f32()
+            mb_box(mut m, mut out, v(xx, 0.21, s * 0.157), v(0.012, 0.045, 0.007), 0)
+        }
+    }
+
+    // V8 cylinder banks, heads, valve covers, spark plugs, and exhaust headers.
+    for side in 0i32..2i32 {
+        let s = if side == 0 { -1.0f32 } else { 1.0f32 }
+        let bank_xf = compose(compose(x0, trans(v(xc, 0.325, s * 0.110)), fused), dsEngine_ds_engine_rot_x(s * (pi / 4.0)), fused)
+        m.xf = bank_xf
+
+        m.st = finish(0x34383Cu32, mat_metal, 0.65, 0.0, 0.35)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.275, 0.078, 0.068), 0)
+
+        m.st = finish(0x1D1D1Du32, mat_rubber, 0.82, 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.0, 0.069, 0.0), v(0.267, 0.004, 0.075), 0)
+
+        m.st = finish(0x8A8F94u32, mat_metal, 0.56, 0.0, 0.62)
+        mb_box(mut m, mut out, v(0.0, 0.093, 0.0), v(0.265, 0.028, 0.073), 0)
+
+        m.st = finish(0x7A2016u32, mat_carpaint, 0.5, 0.0, 0.22)
+        mb_roundBox(mut m, mut out, v(0.0, 0.152, 0.0), v(0.25, 0.032, 0.058), 0.014)
+        for iz in 0i32..2i32 {
+            let sz = if iz == 0 { -1.0f32 } else { 1.0f32 }
+            mb_box(mut m, mut out, v(0.0, 0.184, sz * 0.034), v(0.19, 0.006, 0.007), 0)
+        }
+
+        m.st = finish(0x8F9499u32, mat_metal, 0.55, 0.0, 0.8)
+        for ix in 0i32..2i32 {
+            let sx = if ix == 0 { -1.0f32 } else { 1.0f32 }
+            for iz in 0i32..2i32 {
+                let sz = if iz == 0 { -1.0f32 } else { 1.0f32 }
+                mb_cyl(mut m, mut out, v(sx * 0.205, 0.180, sz * 0.040), v(sx * 0.205, 0.196, sz * 0.040), 0.009, 0.008, 6, true)
+            }
+        }
+
+        if side == 1 {
+            m.st = finish(0x25292Du32, mat_metal, 0.6, 0.0, 0.5)
+            mb_cyl(mut m, mut out, v(-0.22, 0.180, 0.0), v(-0.22, 0.206, 0.0), 0.024, 0.022, 10, true)
+            m.st = finish(0x3A3E42u32, mat_metal, 0.55, 0.0, 0.6)
+            mb_box(mut m, mut out, v(-0.22, 0.208, 0.0), v(0.022, 0.004, 0.006), 0)
+        }
+
+        m.st = finish(0x555A5Eu32, mat_metal, 0.5, 0.0, 0.75)
+        for i in 0u64..4u64 {
+            let lx = xs[i] - xc
+            let lz = s * 0.012
+            mb_cyl(mut m, mut out, v(lx, 0.172, lz), v(lx, 0.198, lz), 0.010, 0.009, 6, true)
+        }
+        m.st = finish(0xE4DED0u32, mat_plain, 0.55, 0.0, 0.0)
+        for i in 0u64..4u64 {
+            let lx = xs[i] - xc
+            let lz = s * 0.012
+            mb_cyl(mut m, mut out, v(lx, 0.196, lz), v(lx, 0.225, lz), 0.007, 0.006, 6, true)
+        }
+
+        m.xf = x0
+        m.st = finish(0x4C3E35u32, mat_metal, 0.78, 0.0, 0.32)
+        for i in 0u64..4u64 {
+            let jz = draw(mut erng, -0.0012, 0.0012, fused)
+            let jy = draw(mut erng, -0.001, 0.001, fused)
+            let pts = [
+                v(xs[i], 0.348, s * 0.230),
+                v(xs[i], 0.332 + jy, s * (0.270 + jz)),
+                v(xs[i], 0.262 - jy, s * (0.278 + jz)),
+                v(xs[i], 0.185, s * 0.268)
+            ]
+            mb_tube(mut m, mut out, pts, 0.016, 6)
+        }
+    }
+
+    // Exhaust collectors and downpipes.
+    for side in 0i32..2i32 {
+        let s = if side == 0 { -1.0f32 } else { 1.0f32 }
+        m.st = finish(0x473B33u32, mat_metal, 0.82, 0.0, 0.3)
+        mb_cyl(mut m, mut out, v(-0.26, 0.16, s * 0.262), v(0.17, 0.16, s * 0.262), 0.032, 0.032, 10, true)
+        m.st = finish(0x6B625Bu32, mat_metal, 0.6, 0.0, 0.55)
+        mb_cyl(mut m, mut out, v(-0.268, 0.16, s * 0.262), v(-0.26, 0.16, s * 0.262), 0.036, 0.036, 8, true)
+        mb_cyl(mut m, mut out, v(0.17, 0.16, s * 0.262), v(0.178, 0.16, s * 0.262), 0.036, 0.036, 8, true)
+        m.st = finish(0x473B33u32, mat_metal, 0.84, 0.0, 0.3)
+        mb_cyl(mut m, mut out, v(-0.225, 0.15, s * 0.262), v(-0.225, 0.075, s * 0.253), 0.026, 0.026, 6, true)
+    }
+
+    // Intake manifold and runners.
+    m.st = finish(0x8D9296u32, mat_metal, 0.58, 0.0, 0.55)
+    mb_roundBox(mut m, mut out, v(xc, 0.478, 0.0), v(0.22, 0.034, 0.06), 0.018)
+    mb_box(mut m, mut out, v(xc, 0.510, 0.0), v(0.17, 0.008, 0.044), 0)
+
+    m.st = finish(0x92979Bu32, mat_metal, 0.55, 0.0, 0.6)
+    for side in 0i32..2i32 {
+        let s = if side == 0 { -1.0f32 } else { 1.0f32 }
+        for i in 0u64..4u64 {
+            let pts = [
+                v(xs[i], 0.480, s * 0.045),
+                v(xs[i], 0.458, s * 0.088),
+                v(xs[i], 0.442, s * 0.128)
+            ]
+            mb_tube(mut m, mut out, pts, 0.021, 6)
+        }
+    }
+
+    // Carburetor and throttle linkage.
+    m.st = finish(0x1E1E1Eu32, mat_rubber, 0.8, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.03, 0.514, 0.0), v(0.073, 0.004, 0.056), 0)
+    m.st = finish(0x757A7Eu32, mat_metal, 0.52, 0.0, 0.72)
+    mb_box(mut m, mut out, v(0.03, 0.539, 0.0), v(0.062, 0.027, 0.048), 0)
+    m.st = finish(0x9A9EA2u32, mat_metal, 0.5, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(-0.02, 0.532, 0.050), v(0.10, 0.532, 0.050), 0.006, 0.006, 6, true)
+    mb_box(mut m, mut out, v(-0.015, 0.540, 0.050), v(0.008, 0.018, 0.006), 0)
+
+    // Air cleaner base, pleated filter, lid, and wingnut.
+    m.st = finish(0x30343Au32, mat_metal, 0.55, 0.0, 0.5)
+    mb_cyl(mut m, mut out, v(0.03, 0.557, 0.0), v(0.03, 0.567, 0.0), 0.136, 0.136, 16, true)
+    m.st = finish(0x9C8A6Bu32, mat_cloth, 0.9, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.03, 0.565, 0.0), v(0.03, 0.598, 0.0), 0.126, 0.126, 16, true)
+    for k in 0i32..10i32 {
+        let a = tau * k.to_f32() / 10.0
+        m.xf = compose(compose(x0, trans(v(0.03, 0.5815, 0.0)), fused), rot_y(a), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.126), v(0.004, 0.0165, 0.003), 0)
+    }
+    m.xf = x0
+    m.st = finish(0x858B90u32, mat_metal, 0.45, 0.0, 0.9)
+    mb_ball(mut m, mut out, v(0.03, 0.592, 0.0), v(0.139, 0.022, 0.139), 14, 6)
+    m.st = finish(0x40454Au32, mat_metal, 0.55, 0.0, 0.6)
+    mb_cyl(mut m, mut out, v(0.03, 0.608, 0.0), v(0.03, 0.616, 0.0), 0.009, 0.008, 6, true)
+    mb_box(mut m, mut out, v(0.03, 0.615, 0.0), v(0.022, 0.004, 0.007), 0)
+
+    // Distributor and vacuum advance.
+    m.st = finish(0x6F7478u32, mat_metal, 0.55, 0.0, 0.65)
+    mb_cyl(mut m, mut out, v(-0.20, 0.475, 0.0), v(-0.20, 0.555, 0.0), 0.040, 0.040, 12, true)
+    m.st = finish(0x35241Cu32, mat_plain, 0.55, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.20, 0.552, 0.0), v(-0.20, 0.585, 0.0), 0.048, 0.046, 14, true)
+    m.st = finish(0x2A2420u32, mat_plain, 0.6, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.20, 0.583, 0.0), v(-0.20, 0.600, 0.0), 0.016, 0.012, 8, true)
+    m.st = finish(0x7E8387u32, mat_metal, 0.5, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(-0.17, 0.530, 0.020), v(-0.10, 0.530, 0.020), 0.016, 0.016, 8, true)
+
+    // Timing cover and bolts.
+    m.st = finish(0x484C50u32, mat_metal, 0.58, 0.0, 0.45)
+    mb_box(mut m, mut out, v(0.247, 0.250, 0.0), v(0.019, 0.114, 0.154), 0)
+    m.st = finish(0x90959Au32, mat_metal, 0.5, 0.0, 0.85)
+    for iy in 0i32..2i32 {
+        let sy = if iy == 0 { -1.0f32 } else { 1.0f32 }
+        for iz in 0i32..2i32 {
+            let sz = if iz == 0 { -1.0f32 } else { 1.0f32 }
+            mb_cyl(mut m, mut out, v(0.260, 0.25 + sy * 0.085, sz * 0.12), v(0.274, 0.25 + sy * 0.085, sz * 0.12), 0.008, 0.007, 6, true)
+        }
+    }
+
+    // Crankshaft pulley.
+    m.st = finish(0x30343Au32, mat_metal, 0.55, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(0.245, 0.19, 0.0), v(0.330, 0.19, 0.0), 0.028, 0.028, 8, true)
+    m.st = finish(0x22262Bu32, mat_metal, 0.55, 0.0, 0.5)
+    mb_cyl(mut m, mut out, v(0.282, 0.19, 0.0), v(0.323, 0.19, 0.0), 0.075, 0.075, 14, true)
+    for f in 0i32..2i32 {
+        let px = if f == 0 { 0.286f32 } else { 0.312f32 }
+        mb_cyl(mut m, mut out, v(px, 0.19, 0.0), v(px + 0.007, 0.19, 0.0), 0.090, 0.090, 12, true)
+    }
+    m.st = finish(0xA2A6AAu32, mat_metal, 0.45, 0.0, 0.9)
+    mb_cyl(mut m, mut out, v(0.321, 0.19, 0.0), v(0.331, 0.19, 0.0), 0.012, 0.011, 6, true)
+
+    // Water pump, pulley, hub, and 7-blade fan.
+    m.st = finish(0x55595Du32, mat_metal, 0.55, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(0.245, 0.375, 0.0), v(0.292, 0.375, 0.0), 0.045, 0.045, 12, true)
+    m.st = finish(0x30343Au32, mat_metal, 0.55, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(0.285, 0.375, 0.0), v(0.325, 0.375, 0.0), 0.020, 0.020, 8, true)
+    m.st = finish(0x22262Bu32, mat_metal, 0.55, 0.0, 0.5)
+    mb_cyl(mut m, mut out, v(0.282, 0.375, 0.0), v(0.323, 0.375, 0.0), 0.060, 0.060, 14, true)
+    for f in 0i32..2i32 {
+        let px = if f == 0 { 0.286f32 } else { 0.312f32 }
+        mb_cyl(mut m, mut out, v(px, 0.375, 0.0), v(px + 0.007, 0.375, 0.0), 0.075, 0.075, 12, true)
+    }
+    m.st = finish(0x8D9296u32, mat_metal, 0.55, 0.0, 0.7)
+    mb_cyl(mut m, mut out, v(0.320, 0.375, 0.0), v(0.346, 0.375, 0.0), 0.022, 0.022, 8, true)
+    mb_cyl(mut m, mut out, v(0.344, 0.375, 0.0), v(0.349, 0.375, 0.0), 0.015, 0.013, 6, true)
+
+    m.st = finish(0x2A2D30u32, mat_metal, 0.55, 0.0, 0.45)
+    for k in 0i32..7i32 {
+        let ang = tau * k.to_f32() / 7.0 + draw(mut erng, -0.03, 0.03, fused)
+        let pitch = 0.45 + draw(mut erng, -0.02, 0.02, fused)
+        let f1 = compose(x0, trans(v(0.333, 0.375, 0.0)), fused)
+        let f2 = compose(f1, dsEngine_ds_engine_rot_x(ang), fused)
+        let f3 = compose(f2, trans(v(0.0, 0.080, 0.0)), fused)
+        m.xf = compose(f3, rot_y(pitch), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0025, 0.060, 0.026), 0)
+    }
+    m.xf = x0
+
+    // Alternator, pulley, bracket, and terminal post.
+    m.st = finish(0x74797Du32, mat_metal, 0.55, 0.0, 0.65)
+    mb_cyl(mut m, mut out, v(0.215, 0.30, 0.20), v(0.290, 0.30, 0.20), 0.054, 0.054, 12, true)
+    mb_cyl(mut m, mut out, v(0.205, 0.30, 0.20), v(0.220, 0.30, 0.20), 0.058, 0.058, 12, true)
+    m.st = finish(0x30343Au32, mat_metal, 0.55, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(0.288, 0.30, 0.20), v(0.325, 0.30, 0.20), 0.017, 0.017, 8, true)
+    m.st = finish(0x22262Bu32, mat_metal, 0.55, 0.0, 0.5)
+    mb_cyl(mut m, mut out, v(0.282, 0.30, 0.20), v(0.323, 0.30, 0.20), 0.032, 0.032, 12, true)
+    for f in 0i32..2i32 {
+        let px = if f == 0 { 0.286f32 } else { 0.312f32 }
+        mb_cyl(mut m, mut out, v(px, 0.30, 0.20), v(px + 0.007, 0.30, 0.20), 0.046, 0.046, 12, true)
+    }
+    m.st = finish(0x4B5054u32, mat_metal, 0.55, 0.0, 0.55)
+    mb_box(mut m, mut out, v(0.238, 0.292, 0.155), v(0.020, 0.030, 0.022), 0)
+    m.st = finish(0x25292Du32, mat_metal, 0.6, 0.0, 0.5)
+    mb_box(mut m, mut out, v(0.245, 0.362, 0.20), v(0.018, 0.010, 0.018), 0)
+    m.st = finish(0xA2A6AAu32, mat_metal, 0.45, 0.0, 0.9)
+    mb_cyl(mut m, mut out, v(0.245, 0.368, 0.20), v(0.245, 0.382, 0.20), 0.006, 0.004, 6, true)
+
+    // Drive belt: exact 23-vertex CCW convex hull of the three 20-gon pulleys (closed to 24 points).
+    let bx: f32 = 0.3025
+    let cy0: f32 = 0.190
+    let cz0: f32 = 0.0
+    let r0: f32 = 0.0815
+    let cy1: f32 = 0.375
+    let cz1: f32 = 0.0
+    let r1: f32 = 0.0665
+    let cy2: f32 = 0.300
+    let cz2: f32 = 0.200
+    let r2: f32 = 0.0385
+
+    let belt = [
+        dsEngine_ds_engine_belt_pt(bx, cy0, cz0, r0, 10),
+        dsEngine_ds_engine_belt_pt(bx, cy0, cz0, r0, 11),
+        dsEngine_ds_engine_belt_pt(bx, cy0, cz0, r0, 12),
+        dsEngine_ds_engine_belt_pt(bx, cy0, cz0, r0, 13),
+        dsEngine_ds_engine_belt_pt(bx, cy0, cz0, r0, 14),
+        dsEngine_ds_engine_belt_pt(bx, cy0, cz0, r0, 15),
+        dsEngine_ds_engine_belt_pt(bx, cy1, cz1, r1, 15),
+        dsEngine_ds_engine_belt_pt(bx, cy1, cz1, r1, 16),
+        dsEngine_ds_engine_belt_pt(bx, cy1, cz1, r1, 17),
+        dsEngine_ds_engine_belt_pt(bx, cy1, cz1, r1, 18),
+        dsEngine_ds_engine_belt_pt(bx, cy1, cz1, r1, 19),
+        dsEngine_ds_engine_belt_pt(bx, cy1, cz1, r1, 0),
+        dsEngine_ds_engine_belt_pt(bx, cy1, cz1, r1, 1),
+        dsEngine_ds_engine_belt_pt(bx, cy1, cz1, r1, 2),
+        dsEngine_ds_engine_belt_pt(bx, cy2, cz2, r2, 2),
+        dsEngine_ds_engine_belt_pt(bx, cy2, cz2, r2, 3),
+        dsEngine_ds_engine_belt_pt(bx, cy2, cz2, r2, 4),
+        dsEngine_ds_engine_belt_pt(bx, cy2, cz2, r2, 5),
+        dsEngine_ds_engine_belt_pt(bx, cy2, cz2, r2, 6),
+        dsEngine_ds_engine_belt_pt(bx, cy2, cz2, r2, 7),
+        dsEngine_ds_engine_belt_pt(bx, cy2, cz2, r2, 8),
+        dsEngine_ds_engine_belt_pt(bx, cy0, cz0, r0, 8),
+        dsEngine_ds_engine_belt_pt(bx, cy0, cz0, r0, 9),
+        dsEngine_ds_engine_belt_pt(bx, cy0, cz0, r0, 10)
+    ]
+    m.st = finish(0x151413u32, mat_rubber, 0.82, 0.0, 0.0)
+    mb_tube(mut m, mut out, belt, 0.007, 6)
+
+    // Spark plug wires from distributor cap to each spark plug tip.
+    m.st = finish(0x1B1917u32, mat_rubber, 0.78, 0.0, 0.0)
+    for side in 0i32..2i32 {
+        let s = if side == 0 { -1.0f32 } else { 1.0f32 }
+        for kk in 0i32..4i32 {
+            let kf = kk.to_f32()
+            let base_a = if side == 1 { 0.35f32 } else { pi + 0.35 }
+            let a = base_a + 0.78 * kf
+            let p0 = v(-0.20 + 0.038 * Geometry.cos(a), 0.576, 0.038 * Geometry.sin(a))
+            let tx = if side == 1 { 0.13 - 0.11 * kf } else { -0.20 + 0.11 * kf }
+            let x1 = p0.x + (tx - p0.x) * 0.25
+            let x2 = p0.x + (tx - p0.x) * 0.68
+            let z1 = s * (0.105 + 0.012 * kf + draw(mut erng, -0.006, 0.006, fused))
+            let z2 = s * (0.198 + 0.010 * kf + draw(mut erng, -0.004, 0.004, fused))
+            let y1 = 0.545 + draw(mut erng, -0.004, 0.004, fused)
+            let y2 = 0.525 + draw(mut erng, -0.004, 0.004, fused)
+            let wire = [
+                p0,
+                v(x1, y1, z1),
+                v(x2, y2, z2),
+                v(tx, tip_y, s * tip_z)
+            ]
+            mb_tube(mut m, mut out, wire, 0.0055, 6)
+        }
+    }
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsEngine")
+pub fn grid_placed_dsEngine(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsEngine(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

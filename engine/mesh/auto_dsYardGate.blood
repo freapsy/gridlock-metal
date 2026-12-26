@@ -1,0 +1,461 @@
+namespace mesh
+
+priv fn dsYardGate_yg_clamp(x: f32, lo: f32, hi: f32) -> f32 {
+    if !(x >= lo) { lo } else if x > hi { hi } else { x }
+}
+
+priv fn dsYardGate_yg_lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn dsYardGate_yg_picket_x(i: i32) -> f32 {
+    let inner_l: f32 = 0.050
+    let bay_step: f32 = (0.958 - 0.050) / 8.0
+    inner_l + (i + 1).to_f32() * bay_step
+}
+
+priv fn dsYardGate_yg_arch_y(x: f32) -> f32 {
+    let u = dsYardGate_yg_clamp((x - 0.504) / 0.454, -1.0, 1.0)
+    0.840 + 0.165 * (1.0 - u * u)
+}
+
+priv fn dsYardGate_yg_arch_slope(x: f32) -> f32 {
+    let u = dsYardGate_yg_clamp((x - 0.504) / 0.454, -1.0, 1.0)
+    (-0.330 * u) / 0.454
+}
+
+priv fn dsYardGate_yg_bez_pt(p0: V3, p1: V3, p2: V3, p3: V3, t: f32) -> V3 {
+    let u = 1.0 - t
+    let b0 = u * u * u
+    let b1 = 3.0 * u * u * t
+    let b2 = 3.0 * u * t * t
+    let b3 = t * t * t
+    add(add(scale(p0, b0), scale(p1, b1)), add(scale(p2, b2), scale(p3, b3)))
+}
+
+priv fn dsYardGate_yg_tube_bez(mut m: Builder, mut out: [Command], p0: V3, p1: V3, p2: V3, p3: V3, n: i32, r: f32, seg: i32) {
+    assert n >= 2 && n <= 7
+    let points: [V3; 7] = [zero(); 7]
+    for i in 0i32..n {
+        let t = i.to_f32() / (n - 1).to_f32()
+        points[i.to_u64()] = dsYardGate_yg_bez_pt(p0, p1, p2, p3, t)
+    }
+    dsYardGate_yg_tube(mut m, mut out, points, n.to_u64(), r, seg)
+}
+
+priv fn dsYardGate_yg_tube(mut m: Builder, mut out: [Command], pts: [V3], count: u64, r: f32, seg: i32) {
+    for i in 1u64..count {
+        mb_cyl(mut m, mut out, pts[i-1u64], pts[i], r, r, seg, false)
+    }
+    for i in 0u64..count {
+        mb_ball(mut m, mut out, pts[i], v(r,r,r), seg, 4)
+    }
+}
+
+priv fn dsYardGate_yg_rivet(mut m: Builder, mut out: [Command], c: V3, z_dir: f32, r: f32, seg: i32) {
+    let a = v(c.x, c.y, c.z - z_dir * 0.001)
+    let b = v(c.x, c.y, c.z + z_dir * 0.004)
+    mb_cyl(mut m, mut out, a, b, r, r * 0.62, seg, true)
+}
+
+priv fn dsYardGate_yg_spear_finial(
+    mut m: Builder,
+    mut out: [Command],
+    mut rng: gridlock.Rng,
+    x0: Transform,
+    fused: bool,
+    base: V3,
+    h: f32,
+    fleur: bool,
+    tilt: f32,
+    iron_worn: Finish,
+    iron_warm: Finish,
+    rust_dark: Finish
+) needs { Geometry } {
+    m.xf = compose(compose(x0, trans(base), fused), rot_z(tilt), fused)
+
+    m.st = if gridlock.rng_chance(mut rng, 0.35) { rust_dark } else { iron_warm }
+    mb_cyl(mut m, mut out, v(0.0, -0.004, 0.0), v(0.0, 0.010, 0.0), 0.0115, 0.0092, 6, true)
+
+    let sy: f32 = if fleur { 0.032 } else { 0.026 }
+    let bw: f32 = 0.0070
+    let bd: f32 = 0.0060
+    let sw: f32 = if fleur { 0.0215 } else { 0.0185 }
+    let sd: f32 = 0.0090
+    let tw: f32 = 0.0008
+    let td: f32 = 0.0006
+
+    let b_r = v(bw, 0.006, 0.0)
+    let b_f = v(0.0, 0.006, bd)
+    let b_l = v(-bw, 0.006, 0.0)
+    let b_b = v(0.0, 0.006, -bd)
+    let s_r = v(sw, sy, 0.0)
+    let s_f = v(0.0, sy, sd)
+    let s_l = v(-sw, sy, 0.0)
+    let s_b = v(0.0, sy, -sd)
+    let t_r = v(tw, h, 0.0)
+    let t_f = v(0.0, h, td)
+    let t_l = v(-tw, h, 0.0)
+    let t_b = v(0.0, h, -td)
+
+    m.st = iron_worn
+    mb_quad(mut m, mut out, b_f, b_r, s_r, s_f)
+    mb_quad(mut m, mut out, s_f, s_r, t_r, t_f)
+    mb_quad(mut m, mut out, b_l, b_f, s_f, s_l)
+    mb_quad(mut m, mut out, s_l, s_f, t_f, t_l)
+    mb_quad(mut m, mut out, b_b, b_l, s_l, s_b)
+    mb_quad(mut m, mut out, s_b, s_l, t_l, t_b)
+    mb_quad(mut m, mut out, b_r, b_b, s_b, s_r)
+    mb_quad(mut m, mut out, s_r, s_b, t_b, t_r)
+
+    if fleur {
+        m.st = iron_warm
+        for sd_i in 0i32..2i32 {
+            let sgn: f32 = if sd_i == 0 { -1.0 } else { 1.0 }
+            dsYardGate_yg_tube_bez(
+                mut m, mut out,
+                v(sgn * 0.004, 0.012, 0.0),
+                v(sgn * 0.024, 0.010, 0.0),
+                v(sgn * 0.036, 0.048, 0.0),
+                v(sgn * 0.020, 0.056, 0.0),
+                5, 0.0038, 4
+            )
+        }
+    }
+    m.xf = x0
+}
+
+priv fn model_dsYardGate(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let x0 = m.xf
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+
+    let m_metal: i32 = 7
+    let iron_dark  = finish(0x1d1e21u32, m_metal, 0.56, 0.0, 0.78)
+    let iron_worn  = finish(0x28292cu32, m_metal, 0.62, 0.0, 0.70)
+    let iron_warm  = finish(0x2e2521u32, m_metal, 0.72, 0.0, 0.50)
+    let rust_dark  = finish(0x462516u32, m_metal, 0.86, 0.0, 0.24)
+    let rust_mid   = finish(0x5c2e18u32, m_metal, 0.90, 0.0, 0.14)
+    let rust_light = finish(0x6d381bu32, m_metal, 0.94, 0.0, 0.08)
+    let bolt_steel = finish(0x585b60u32, m_metal, 0.48, 0.0, 0.84)
+
+    let left_cx: f32  = 0.034
+    let right_cx: f32 = 0.974
+    let stile_hw: f32 = 0.016
+    let stile_hd: f32 = 0.015
+    let inner_l: f32  = left_cx + stile_hw
+    let inner_r: f32  = right_cx - stile_hw
+    let mid_x: f32    = 0.5 * (inner_l + inner_r)
+    let span_h: f32   = 0.5 * (inner_r - inner_l)
+    let bay_step: f32 = (inner_r - inner_l) / 8.0
+
+    let y_bot: f32     = 0.060
+    let y_mid_low: f32 = 0.204
+    let y_top: f32     = 0.785
+
+    // 1. Outer stiles, grounded foot shoes, and ball finials
+    for s in 0i32..2i32 {
+        let sx: f32 = if s == 0 { left_cx } else { right_cx }
+        m.st = rust_dark
+        mb_box(mut m, mut out, v(sx, 0.007, 0.0), v(0.020, 0.007, 0.018), 0)
+        m.st = iron_dark
+        mb_roundBox(mut m, mut out, v(sx, 0.454, 0.0), v(stile_hw, 0.442, stile_hd), 0.003)
+
+        m.st = iron_warm
+        mb_cyl(mut m, mut out, v(sx, 0.892, 0.0), v(sx, 0.908, 0.0), 0.0195, 0.0165, 6, true)
+        m.st = iron_dark
+        mb_cyl(mut m, mut out, v(sx, 0.906, 0.0), v(sx, 0.922, 0.0), 0.009, 0.011, 6, true)
+        m.st = if s == 0 { iron_worn } else { iron_warm }
+        mb_ball(mut m, mut out, v(sx, 0.941, 0.0), v(0.021, 0.020, 0.021), 8, 5)
+        m.st = rust_dark
+        mb_cyl(mut m, mut out, v(sx, 0.958, 0.0), v(sx, 0.972, 0.0), 0.0065, 0.0018, 6, true)
+    }
+
+    // 2. Three horizontal rails + subtle organic rust crusts
+    m.st = rust_dark
+    mb_roundBox(mut m, mut out, v(mid_x, y_bot, 0.0), v(span_h + 0.008, 0.015, 0.014), 0.0025)
+    m.st = iron_warm
+    mb_roundBox(mut m, mut out, v(mid_x, y_mid_low, 0.0), v(span_h + 0.008, 0.014, 0.014), 0.0025)
+    m.st = iron_dark
+    mb_roundBox(mut m, mut out, v(mid_x, y_top, 0.0), v(span_h + 0.008, 0.014, 0.014), 0.0025)
+
+    m.st = rust_light
+    mb_cyl(mut m, mut out, v(inner_l + 0.008, 0.075, 0.011), v(inner_l + 0.010, 0.079, 0.012), 0.014, 0.010, 6, true)
+    mb_cyl(mut m, mut out, v(inner_r - 0.010, 0.075, -0.011), v(inner_r - 0.012, 0.079, -0.012), 0.013, 0.009, 6, true)
+    m.st = rust_mid
+    mb_cyl(mut m, mut out, v(mid_x - 0.06, 0.045, 0.011), v(mid_x - 0.058, 0.049, 0.013), 0.012, 0.008, 6, true)
+
+    // 3. Arched top bar + forged stile entry collars
+    m.st = iron_dark
+    let arch_r: f32 = 0.0115
+    let arch_pts: [V3; 17] = [zero(); 17]
+    for i in 0i32..17i32 {
+        let x = dsYardGate_yg_lerp(left_cx, right_cx, i.to_f32() / 16.0)
+        let z_j = draw(mut rng, -0.0005, 0.0005, fused)
+        let cur = v(x, dsYardGate_yg_arch_y(x), z_j)
+        arch_pts[i.to_u64()] = cur
+    }
+    dsYardGate_yg_tube(mut m, mut out, arch_pts, 17u64, arch_r, 8)
+
+    for s in 0i32..2i32 {
+        let x0c: f32 = if s == 0 { inner_l - 0.002 } else { inner_r + 0.002 }
+        let x1c: f32 = if s == 0 { inner_l + 0.014 } else { inner_r - 0.014 }
+        let sl = dsYardGate_yg_arch_slope(0.5 * (x0c + x1c))
+        let a = v(x0c, dsYardGate_yg_arch_y(x0c), 0.0)
+        let b = if s == 1 { v(x1c, dsYardGate_yg_arch_y(x0c) + sl * (x1c - x0c), 0.0) } else { v(x1c, dsYardGate_yg_arch_y(x1c), 0.0) }
+        m.st = iron_warm
+        mb_cyl(mut m, mut out, a, b, 0.0145, 0.0130, 6, true)
+    }
+
+    // 4. Pickets, forged rail collars, clips, and spearhead finials
+    for i in 0i32..7i32 {
+        let x = dsYardGate_yg_picket_x(i)
+        let y_arch = dsYardGate_yg_arch_y(x)
+        let z_j = draw(mut rng, -0.0007, 0.0007, fused)
+        let tilt = draw(mut rng, -0.003, 0.003, fused)
+        let p_top = y_arch + 0.030
+
+        m.st = if (i % 3) == 0 { iron_dark } else { iron_worn }
+        m.xf = compose(compose(x0, trans(v(x, 0.5 * (0.052 + p_top), z_j)), fused), rot_z(tilt), fused)
+        mb_box(mut m, mut out, zero(), v(0.007, 0.5 * (p_top - 0.052), 0.007), 0)
+        m.xf = x0
+
+        m.st = if gridlock.rng_chance(mut rng, 0.45) { rust_dark } else { iron_warm }
+        mb_cyl(mut m, mut out, v(x, y_mid_low + 0.012, z_j), v(x, y_mid_low + 0.024, z_j), 0.0110, 0.0105, 5, true)
+        m.st = iron_warm
+        mb_box(mut m, mut out, v(x, y_top, z_j), v(0.0105, 0.0165, 0.0158), 0)
+
+        let is_fleur = i == 1 || i == 3 || i == 5
+        let fh: f32 = if is_fleur { 0.115 } else { 0.095 }
+        if i != 3 { fh = fh * draw(mut rng, 0.97, 1.02, fused) }
+        let f_tilt = draw(mut rng, -0.018, 0.018, fused)
+        dsYardGate_yg_spear_finial(
+            mut m, mut out, mut rng, x0, fused,
+            v(x, p_top, z_j), fh, is_fleur, f_tilt,
+            iron_worn, iron_warm, rust_dark
+        )
+    }
+
+    // 5. Lower decorative band: 8 forged oval rings
+    for b in 0i32..8i32 {
+        let x_l: f32 = if b == 0 { inner_l } else { dsYardGate_yg_picket_x(b - 1) + 0.007 }
+        let x_r: f32 = if b == 7 { inner_r } else { dsYardGate_yg_picket_x(b) - 0.007 }
+        let cx = 0.5 * (x_l + x_r)
+        let cy: f32 = 0.5 * (0.075 + 0.190)
+        let rx = 0.5 * (x_r - x_l) + 0.002
+        let ry: f32 = 0.5 * (0.190 - 0.075) + 0.002
+        let ring_r: f32 = 0.0046
+        let ring_pts: [V3; 10] = [zero(); 10]
+        m.st = if b == 0 || b == 7 || b == 3 { rust_dark } else { iron_warm }
+        for k in 0i32..10i32 {
+            let a = tau * k.to_f32() / 9.0
+            let cur = v(cx + Geometry.cos(a) * rx, cy + Geometry.sin(a) * ry, 0.0)
+            ring_pts[k.to_u64()] = cur
+        }
+        dsYardGate_yg_tube(mut m, mut out, ring_pts, 10u64, ring_r, 5)
+    }
+
+    // 6. Upper arch frieze scrolls (symmetric across bays 0..7)
+    for b in 0i32..8i32 {
+        let x_l: f32 = if b == 0 { inner_l } else { dsYardGate_yg_picket_x(b - 1) + 0.007 }
+        let x_r: f32 = if b == 7 { inner_r } else { dsYardGate_yg_picket_x(b) - 0.007 }
+        let cx = 0.5 * (x_l + x_r)
+        let y_b = y_top + 0.012
+        let y_l = dsYardGate_yg_arch_y(x_l) - 0.008
+        let y_r = dsYardGate_yg_arch_y(x_r) - 0.008
+        let y_c = dsYardGate_yg_arch_y(cx) - 0.008
+        let sym: i32 = if b < 4 { b } else { 7 - b }
+        let n_pts: i32 = if sym == 0 { 7 } else if sym == 1 { 7 } else if sym == 2 { 8 } else { 9 }
+
+        let p0 = zero()
+        let p1 = zero()
+        let p2 = zero()
+        let p3 = zero()
+        if sym == 0 {
+            let ctrl = y_b + (y_c - y_b) * 1.38
+            p0 = v(x_l - 0.002, y_b, 0.0)
+            p1 = v(x_l + 0.002, ctrl, 0.0)
+            p2 = v(x_r - 0.002, ctrl, 0.0)
+            p3 = v(x_r + 0.002, y_b, 0.0)
+        } else {
+            let dir_s: f32 = if b < 4 { 1.0 } else { -1.0 }
+            let x_a: f32 = if dir_s > 0.0 { x_l - 0.002 } else { x_r + 0.002 }
+            let x_b: f32 = if dir_s > 0.0 { x_r + 0.002 } else { x_l - 0.002 }
+            let y_end: f32 = if dir_s > 0.0 { y_r } else { y_l }
+            let ctrl_hi = y_b + (y_c - y_b) * 1.34
+            let c2_y: f32 = if sym == 3 { y_end + 0.015 } else { ctrl_hi * 0.99 }
+            let end_y: f32 = if sym == 3 { y_b + 0.018 } else { y_b }
+            p0 = v(x_a, y_b, 0.0)
+            p1 = v(x_a + dir_s * 0.004, ctrl_hi, 0.0)
+            p2 = v(x_b - dir_s * 0.006, c2_y, 0.0)
+            p3 = v(x_b, end_y, 0.0)
+        }
+
+        m.st = if sym == 3 { iron_worn } else { iron_dark }
+        let sc_r: f32 = 0.0046
+        let sc_pts: [V3; 9] = [zero(); 9]
+        for k in 0i32..n_pts {
+            let t = k.to_f32() / (n_pts - 1).to_f32()
+            let raw = dsYardGate_yg_bez_pt(p0, p1, p2, p3, t)
+            let y1: f32 = if sym == 1 && k == n_pts / 2 { larger(raw.y, y_c - 0.002) } else { raw.y }
+            let cur = v(raw.x, smaller(y1, dsYardGate_yg_arch_y(raw.x) - 0.007), raw.z)
+            sc_pts[k.to_u64()] = cur
+        }
+        dsYardGate_yg_tube(mut m, mut out, sc_pts, n_pts.to_u64(), sc_r, 5)
+    }
+
+    // 7. Middle field centerpiece: lyre-heart scrolls, outer C-arcs & diamond
+    for side_i in 0i32..2i32 {
+        let sgn: f32 = if side_i == 0 { -1.0 } else { 1.0 }
+        m.st = iron_worn
+        let lyre_r: f32 = 0.0052
+        let lyre_pts: [V3; 12] = [zero(); 12]
+        for i in 0i32..12i32 {
+            let t = i.to_f32() / 11.0
+            let y = dsYardGate_yg_lerp(0.315, 0.685, t)
+            let s_val = Geometry.sin(t * pi)
+            let dx = 0.1095 * Extra.power(larger(s_val, 0.0), 0.72)
+            let cur = v(mid_x + sgn * dx, y, 0.0)
+            lyre_pts[i.to_u64()] = cur
+        }
+        dsYardGate_yg_tube(mut m, mut out, lyre_pts, 12u64, lyre_r, 5)
+
+        let x_in = mid_x + sgn * (bay_step + 0.004)
+        let x_out = mid_x + sgn * (2.0 * bay_step - 0.003)
+        m.st = iron_dark
+        dsYardGate_yg_tube_bez(
+            mut m, mut out,
+            v(x_in, 0.390, 0.0),
+            v(x_out + sgn * 0.036, 0.420, 0.0),
+            v(x_out + sgn * 0.036, 0.580, 0.0),
+            v(x_in, 0.610, 0.0),
+            7, 0.0044, 5
+        )
+    }
+
+    m.xf = compose(compose(x0, trans(v(mid_x, 0.500, 0.0)), fused), rot_z(pi * 0.25), fused)
+    m.st = iron_warm
+    mb_box(mut m, mut out, zero(), v(0.025, 0.025, 0.0105), 0)
+    m.st = iron_worn
+    mb_box(mut m, mut out, zero(), v(0.017, 0.017, 0.0135), 0)
+    m.xf = x0
+    m.st = rust_mid
+    mb_cyl(mut m, mut out, v(mid_x, 0.500, -0.016), v(mid_x, 0.500, 0.016), 0.0068, 0.0068, 6, true)
+
+    // 8. Diagonal rear structural brace (Z = -0.011) + rivets
+    let ba = v(inner_l - 0.006, y_mid_low + 0.008, -0.011)
+    let bb = v(inner_r + 0.006, y_top - 0.007, -0.011)
+    let bd = sub(bb, ba)
+    let b_len = Geometry.sqrt(dot(bd, bd))
+    let b_ang = Extra.atan(bd.y, bd.x)
+    m.st = iron_warm
+    m.xf = compose(compose(x0, trans(scale(add(ba, bb), 0.5)), fused), rot_z(b_ang), fused)
+    mb_box(mut m, mut out, zero(), v(0.5 * b_len, 0.011, 0.0045), 0)
+    m.xf = x0
+
+    m.st = rust_dark
+    for r_i in 0i32..3i32 {
+        let idx = 1 + r_i * 2
+        let px_i = dsYardGate_yg_picket_x(idx)
+        let t = (px_i - ba.x) / bd.x
+        dsYardGate_yg_rivet(mut m, mut out, v(px_i, dsYardGate_yg_lerp(ba.y, bb.y, t), -0.015), -1.0, 0.0046, 5)
+    }
+
+    // 9. Two wrought-iron hinges centered on origin axis (X=0, Z=0)
+    for h in 0i32..2i32 {
+        let hy: f32 = if h == 0 { y_mid_low } else { y_top }
+        m.st = iron_dark
+        mb_cyl(mut m, mut out, v(0.0, hy - 0.032, 0.0), v(0.0, hy + 0.032, 0.0), 0.0135, 0.0135, 8, true)
+        mb_box(mut m, mut out, v(0.014, hy, 0.0), v(0.014, 0.022, 0.009), 0)
+        m.st = rust_dark
+        mb_cyl(mut m, mut out, v(0.0, hy - 0.029, 0.0), v(0.0, hy - 0.021, 0.0), 0.0155, 0.0155, 6, true)
+        mb_cyl(mut m, mut out, v(0.0, hy + 0.021, 0.0), v(0.0, hy + 0.029, 0.0), 0.0155, 0.0155, 6, true)
+        m.st = rust_mid
+        mb_cyl(mut m, mut out, v(0.0, hy - 0.044, 0.0), v(0.0, hy + 0.044, 0.0), 0.0068, 0.0068, 6, true)
+        m.st = rust_light
+        mb_cyl(mut m, mut out, v(0.0, hy + 0.044, 0.0), v(0.0, hy + 0.052, 0.0), 0.0098, 0.0042, 5, true)
+
+        m.st = iron_warm
+        mb_box(mut m, mut out, v(0.068, hy, 0.0175), v(0.064, 0.013, 0.0032), 0)
+        mb_box(mut m, mut out, v(0.068, hy, -0.0175), v(0.064, 0.013, 0.0032), 0)
+        m.st = rust_dark
+        dsYardGate_yg_rivet(mut m, mut out, v(0.072, hy, 0.020), 1.0, 0.0048, 5)
+        dsYardGate_yg_rivet(mut m, mut out, v(0.114, hy, 0.020), 1.0, 0.0048, 5)
+        dsYardGate_yg_rivet(mut m, mut out, v(0.095, hy, -0.020), -1.0, 0.0048, 5)
+    }
+
+    // 10. Riveted lock plate, sliding bolt (Riegel), handles & padlock eye
+    let ly: f32 = 0.640
+    m.st = iron_warm
+    mb_roundBox(mut m, mut out, v(0.912, ly, 0.0), v(0.076, 0.052, 0.0165), 0.0025)
+
+    m.st = rust_dark
+    dsYardGate_yg_rivet(mut m, mut out, v(0.850, ly - 0.038, 0.016), 1.0, 0.0046, 5)
+    dsYardGate_yg_rivet(mut m, mut out, v(0.972, ly - 0.038, 0.016), 1.0, 0.0046, 5)
+    dsYardGate_yg_rivet(mut m, mut out, v(0.850, ly + 0.038, 0.016), 1.0, 0.0046, 5)
+    dsYardGate_yg_rivet(mut m, mut out, v(0.972, ly + 0.038, 0.016), 1.0, 0.0046, 5)
+
+    m.st = bolt_steel
+    mb_cyl(mut m, mut out, v(0.858, ly, 0.0245), v(0.998, ly, 0.0245), 0.0075, 0.0075, 8, true)
+    m.st = rust_mid
+    mb_cyl(mut m, mut out, v(0.853, ly, 0.0245), v(0.863, ly, 0.0245), 0.0102, 0.0095, 6, true)
+    mb_cyl(mut m, mut out, v(0.992, ly, 0.0245), v(0.999, ly, 0.0245), 0.0080, 0.0052, 6, true)
+
+    m.st = iron_dark
+    for i in 0i32..2i32 {
+        let sx: f32 = if i == 0 { 0.888 } else { 0.964 }
+        let st_pts = [
+            v(sx, ly - 0.018, 0.014),
+            v(sx, ly - 0.013, 0.032),
+            v(sx, ly, 0.0355),
+            v(sx, ly + 0.013, 0.032),
+            v(sx, ly + 0.018, 0.014)
+        ]
+        mb_tube(mut m, mut out, st_pts, 0.0038, 4)
+    }
+
+    m.st = iron_worn
+    dsYardGate_yg_tube_bez(
+        mut m, mut out,
+        v(0.910, ly, 0.025),
+        v(0.910, ly + 0.006, 0.068),
+        v(0.910, ly - 0.022, 0.072),
+        v(0.910, ly - 0.048, 0.064),
+        6, 0.0050, 5
+    )
+    m.st = rust_mid
+    mb_ball(mut m, mut out, v(0.910, ly - 0.050, 0.064), v(0.010, 0.010, 0.008), 6, 3)
+
+    let r_handle = [
+        v(0.922, ly + 0.022, -0.014),
+        v(0.922, ly + 0.020, -0.046),
+        v(0.922, ly, -0.052),
+        v(0.922, ly - 0.020, -0.046),
+        v(0.922, ly - 0.022, -0.014)
+    ]
+    m.st = iron_dark
+    mb_tube(mut m, mut out, r_handle, 0.0046, 4)
+
+    let eye = [
+        v(0.936, ly - 0.026, 0.014),
+        v(0.936, ly - 0.026, 0.032),
+        v(0.936, ly - 0.017, 0.035),
+        v(0.936, ly - 0.008, 0.031),
+        v(0.936, ly - 0.007, 0.014)
+    ]
+    m.st = rust_dark
+    mb_tube(mut m, mut out, eye, 0.0035, 4)
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsYardGate")
+pub fn grid_placed_dsYardGate(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(4127u32)
+    model_dsYardGate(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

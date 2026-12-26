@@ -1,0 +1,303 @@
+namespace mesh
+
+priv fn dsFedora_dsFedora_clampf(val: f32, lo: f32, hi: f32) -> f32 {
+    if !(val >= lo) { lo } else if val > hi { hi } else { val }
+}
+
+priv fn dsFedora_dsFedora_absf(x: f32) -> f32 {
+    if x < 0.0 { -x } else { x }
+}
+
+priv fn dsFedora_dsFedora_smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = dsFedora_dsFedora_clampf((x - a) / (b - a), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn dsFedora_dsFedora_expf(x: f32) -> f32 {
+    if x <= -88.722839 { return 0.0 }
+    if x >= 88.722839 { return 3.4028235e38 }
+    let log2e: f32 = 1.4426950408889634
+    let ln2_hi: f32 = 0.693359375
+    let ln2_lo: f32 = -0.00021219444005469057
+    let scaled = x * log2e
+    let k = if scaled >= 0.0 { (scaled + 0.5).to_i32() } else { (scaled - 0.5).to_i32() }
+    let kf = k.to_f32()
+    let r = (x - kf * ln2_hi) - kf * ln2_lo
+    let p = 1.0 + r * (1.0 + r * (0.5 + r * (0.16666667 + r * (0.041666668 + r * (0.008333334 + r * (0.0013888889 + r * 0.0001984127))))))
+    let res = p
+    let rem = k
+    if rem > 0 {
+        loop {
+            if rem >= 16 { res = res * 65536.0; rem -= 16 }
+            else if rem >= 4 { res = res * 16.0; rem -= 4 }
+            else if rem > 0 { res = res * 2.0; rem -= 1 }
+            else { break }
+        }
+    } else if rem < 0 {
+        loop {
+            if rem <= -16 { res = res * 0.0000152587890625; rem += 16 }
+            else if rem <= -4 { res = res * 0.0625; rem += 4 }
+            else if rem < 0 { res = res * 0.5; rem += 1 }
+            else { break }
+        }
+    }
+    res
+}
+
+priv fn dsFedora_dsFedora_rot_x(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, t), z: v(0.0, -t, c), p: zero() }
+}
+
+priv fn dsFedora_dsFedora_ys(i: i32) -> f32 {
+    if i == 0 { 0.055 }
+    else if i == 1 { 0.075 }
+    else if i == 2 { 0.095 }
+    else if i == 3 { 0.113 }
+    else if i == 4 { 0.132 }
+    else { 0.150 }
+}
+
+priv fn dsFedora_dsFedora_rs(i: i32) -> f32 {
+    if i == 0 { 0.102 }
+    else if i == 1 { 0.1023 }
+    else if i == 2 { 0.101 }
+    else if i == 3 { 0.099 }
+    else if i == 4 { 0.0965 }
+    else { 0.0945 }
+}
+
+priv fn dsFedora_dsFedora_cap_r(k: i32) -> f32 {
+    if k == 0 { 0.0860 }
+    else if k == 1 { 0.0671 }
+    else if k == 2 { 0.0428 }
+    else { 0.0198 }
+}
+
+priv fn dsFedora_dsFedora_brim_r(k: i32) -> f32 {
+    if k == 0 { 0.096 }
+    else if k == 1 { 0.127 }
+    else { 0.155 }
+}
+
+priv fn dsFedora_dsFedora_crown_r(y: f32) -> f32 {
+    if y <= dsFedora_dsFedora_ys(0) { return dsFedora_dsFedora_rs(0) }
+    for i in 1i32..6i32 {
+        let yi = dsFedora_dsFedora_ys(i)
+        if y <= yi {
+            let yprev = dsFedora_dsFedora_ys(i - 1)
+            let rprev = dsFedora_dsFedora_rs(i - 1)
+            let ri = dsFedora_dsFedora_rs(i)
+            let t = (y - yprev) / (yi - yprev)
+            return rprev + (ri - rprev) * t
+        }
+    }
+    dsFedora_dsFedora_rs(5)
+}
+
+priv fn dsFedora_dsFedora_top_y(r: f32) -> f32 {
+    0.150 + 0.020 * (1.0 - dsFedora_dsFedora_smooth(0.072, 0.0945, r))
+}
+
+priv fn dsFedora_dsFedora_crown_pt(th: f32, rn: f32, yb: f32, crease: bool, ph1: f32, wob_a: f32, th_p: f32) -> V3 needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let ax: f32 = 1.04
+    let az: f32 = 0.99
+    let d1 = dsFedora_dsFedora_absf(th - th_p)
+    let d2 = dsFedora_dsFedora_absf(th - (tau - th_p))
+    let dt = if d1 < d2 { d1 } else { d2 }
+    let pinch_theta = dsFedora_dsFedora_expf(-(dt * dt) / (0.33 * 0.33))
+    let vw = dsFedora_dsFedora_smooth(0.085, 0.108, yb) * (1.0 - 0.32 * dsFedora_dsFedora_smooth(0.150, 0.172, yb))
+    let pinch = 1.0 - 0.105 * pinch_theta * vw
+    let wob = 1.0 + wob_a * Geometry.sin(2.0 * th + ph1) * dsFedora_dsFedora_smooth(0.075, 0.125, yb)
+    let x = rn * ax * Geometry.cos(th) * pinch * wob
+    let z = rn * az * Geometry.sin(th) * pinch * wob
+    let y = yb
+    if crease {
+        let cf = 1.0 - dsFedora_dsFedora_smooth(0.070, 0.0945, rn)
+        let zq = z / 0.0245
+        y -= 0.020 * cf * dsFedora_dsFedora_expf(-zq * zq)
+    }
+    v(x, y, z)
+}
+
+priv fn dsFedora_dsFedora_crown_ring_pt(j: i32, i: i32, ph1: f32, wob_a: f32, th_p: f32) -> V3 needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let th = i.to_f32() * tau / 48.0
+    if j < 6 {
+        dsFedora_dsFedora_crown_pt(th, dsFedora_dsFedora_rs(j), dsFedora_dsFedora_ys(j), false, ph1, wob_a, th_p)
+    } else {
+        let r = dsFedora_dsFedora_cap_r(j - 6)
+        dsFedora_dsFedora_crown_pt(th, r, dsFedora_dsFedora_top_y(r), true, ph1, wob_a, th_p)
+    }
+}
+
+priv fn dsFedora_dsFedora_brim_pt(k: i32, i: i32, is_top: bool, ph2: f32, ph3: f32, brim_a: f32) -> V3 needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let y_in: f32 = 0.0605
+    let thk: f32 = 0.0055
+    let th = i.to_f32() * tau / 48.0
+    let sin_th = Geometry.sin(th)
+    let cos_th = Geometry.cos(th)
+    let y_out = y_in - 0.016 * cos_th + 0.009 * sin_th * sin_th
+    y_out += brim_a * Geometry.sin(3.0 * th + ph2) + 0.0006 * Geometry.sin(5.0 * th + ph3)
+    let f: f32 = if k == 0 { 0.0 } else if k == 1 { 0.42 } else { 1.0 }
+    let y = y_in + (y_out - y_in) * f
+    let rr = dsFedora_dsFedora_brim_r(k)
+    let yf = if is_top { y } else { y - thk }
+    v(rr * cos_th, yf, rr * sin_th)
+}
+
+priv fn model_dsFedora(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, farbe: u32) needs { Geometry, Extra } {
+    let _ = rng
+    let tau: f32 = 6.28318530717959
+    let m_cloth: i32 = 11
+    let n: i32 = 48
+    let ax: f32 = 1.04
+    let az: f32 = 0.99
+
+    let x0 = m.xf
+    m.xf = trans(zero())
+    let local_rng = gridlock.rng_seed(123u32)
+
+    let ph1 = draw(mut local_rng, 0.0, tau, fused)
+    let ph2 = draw(mut local_rng, 0.0, tau, fused)
+    let ph3 = draw(mut local_rng, 0.0, tau, fused)
+    let wob_a = draw(mut local_rng, 0.0005, 0.0011, fused)
+    let brim_a = draw(mut local_rng, 0.0008, 0.0016, fused)
+    let th_p = 0.72 + draw(mut local_rng, -0.02, 0.02, fused)
+
+    let br = ((((farbe >> 16) & 255u32) * 40u32 + 30u32) / 100u32) + 16u32
+    let bg = ((((farbe >> 8) & 255u32) * 35u32 + 20u32) / 100u32) + 10u32
+    let bb = (((farbe & 255u32) * 30u32 + 16u32) / 100u32) + 6u32
+    let band_col = (br << 16) | (bg << 8) | bb
+
+    m.st = finish(farbe, m_cloth, 0.86, 0.0, 0.0)
+
+    for j in 0i32..9i32 {
+        for i in 0i32..n {
+            let i1 = (i + 1) % n
+            let p00 = dsFedora_dsFedora_crown_ring_pt(j, i, ph1, wob_a, th_p)
+            let p10 = dsFedora_dsFedora_crown_ring_pt(j + 1, i, ph1, wob_a, th_p)
+            let p11 = dsFedora_dsFedora_crown_ring_pt(j + 1, i1, ph1, wob_a, th_p)
+            let p01 = dsFedora_dsFedora_crown_ring_pt(j, i1, ph1, wob_a, th_p)
+            mb_quad(mut m, mut out, p00, p10, p11, p01)
+        }
+    }
+
+    let pole = v(0.0, 0.150, 0.0)
+    let ctr_bot = v(0.0, 0.055, 0.0)
+    for i in 0i32..n {
+        let i1 = (i + 1) % n
+        let pt_i = dsFedora_dsFedora_crown_ring_pt(9, i, ph1, wob_a, th_p)
+        let pt_i1 = dsFedora_dsFedora_crown_ring_pt(9, i1, ph1, wob_a, th_p)
+        mb_quad(mut m, mut out, pt_i, pole, pole, pt_i1)
+        let pb_i = dsFedora_dsFedora_crown_ring_pt(0, i, ph1, wob_a, th_p)
+        let pb_i1 = dsFedora_dsFedora_crown_ring_pt(0, i1, ph1, wob_a, th_p)
+        mb_quad(mut m, mut out, ctr_bot, pb_i, pb_i1, ctr_bot)
+    }
+
+    for k in 0i32..2i32 {
+        for i in 0i32..n {
+            let i1 = (i + 1) % n
+            let t00 = dsFedora_dsFedora_brim_pt(k, i, true, ph2, ph3, brim_a)
+            let t01 = dsFedora_dsFedora_brim_pt(k, i1, true, ph2, ph3, brim_a)
+            let t11 = dsFedora_dsFedora_brim_pt(k + 1, i1, true, ph2, ph3, brim_a)
+            let t10 = dsFedora_dsFedora_brim_pt(k + 1, i, true, ph2, ph3, brim_a)
+            mb_quad(mut m, mut out, t00, t01, t11, t10)
+
+            let b00 = dsFedora_dsFedora_brim_pt(k, i, false, ph2, ph3, brim_a)
+            let b10 = dsFedora_dsFedora_brim_pt(k + 1, i, false, ph2, ph3, brim_a)
+            let b11 = dsFedora_dsFedora_brim_pt(k + 1, i1, false, ph2, ph3, brim_a)
+            let b01 = dsFedora_dsFedora_brim_pt(k, i1, false, ph2, ph3, brim_a)
+            mb_quad(mut m, mut out, b00, b10, b11, b01)
+        }
+    }
+
+    m.st = finish(band_col, m_cloth, 0.56, 0.0, 0.0)
+    for i in 0i32..n {
+        let i1 = (i + 1) % n
+        let bo = dsFedora_dsFedora_brim_pt(2, i, false, ph2, ph3, brim_a)
+        let to = dsFedora_dsFedora_brim_pt(2, i, true, ph2, ph3, brim_a)
+        let to1 = dsFedora_dsFedora_brim_pt(2, i1, true, ph2, ph3, brim_a)
+        let bo1 = dsFedora_dsFedora_brim_pt(2, i1, false, ph2, ph3, brim_a)
+        mb_quad(mut m, mut out, bo, to, to1, bo1)
+    }
+
+    let r_lo = dsFedora_dsFedora_crown_r(0.060)
+    let r_hi = dsFedora_dsFedora_crown_r(0.089)
+    for i in 0i32..n {
+        let i1 = (i + 1) % n
+        let th = i.to_f32() * tau / 48.0
+        let th1 = i1.to_f32() * tau / 48.0
+        let c_lo_i = dsFedora_dsFedora_crown_pt(th, r_lo, 0.060, false, ph1, wob_a, th_p)
+        let c_lo_i1 = dsFedora_dsFedora_crown_pt(th1, r_lo, 0.060, false, ph1, wob_a, th_p)
+        let c_hi_i = dsFedora_dsFedora_crown_pt(th, r_hi, 0.089, false, ph1, wob_a, th_p)
+        let c_hi_i1 = dsFedora_dsFedora_crown_pt(th1, r_hi, 0.089, false, ph1, wob_a, th_p)
+        let b_lo_i = dsFedora_dsFedora_crown_pt(th, r_lo + 0.0017, 0.060, false, ph1, wob_a, th_p)
+        let b_lo_i1 = dsFedora_dsFedora_crown_pt(th1, r_lo + 0.0017, 0.060, false, ph1, wob_a, th_p)
+        let b_hi_i = dsFedora_dsFedora_crown_pt(th, r_hi + 0.0017, 0.089, false, ph1, wob_a, th_p)
+        let b_hi_i1 = dsFedora_dsFedora_crown_pt(th1, r_hi + 0.0017, 0.089, false, ph1, wob_a, th_p)
+        mb_quad(mut m, mut out, b_lo_i, b_hi_i, b_hi_i1, b_lo_i1)
+        mb_quad(mut m, mut out, c_hi_i, c_hi_i1, b_hi_i1, b_hi_i)
+        mb_quad(mut m, mut out, c_lo_i, b_lo_i, b_lo_i1, c_lo_i1)
+    }
+
+    let th_b: f32 = 1.45
+    let r_bow = dsFedora_dsFedora_crown_r(0.0745) + 0.0016
+    let bx = r_bow * ax * Geometry.cos(th_b)
+    let bz = r_bow * az * Geometry.sin(th_b)
+    let thn = Extra.atan(Geometry.sin(th_b) / az, Geometry.cos(th_b) / ax)
+    let xb = compose(compose(m.xf, trans(v(bx, 0.0745, bz)), fused), rot_y(-thn), fused)
+    m.xf = xb
+
+    mb_roundBox(mut m, mut out, v(0.0060, 0.0, 0.0), v(0.0065, 0.0096, 0.0076), 0.0022)
+    mb_box(mut m, mut out, v(0.0100, 0.0002, 0.0), v(0.0042, 0.0102, 0.0032), 0)
+
+    for k in 0i32..2i32 {
+        let sf: f32 = if k == 0 { -1.0 } else { 1.0 }
+        let xf_loop = compose(
+            compose(
+                compose(xb, trans(v(0.0062, 0.0008, sf * 0.0210)), fused),
+                rot_y(-sf * 0.20),
+                fused
+            ),
+            dsFedora_dsFedora_rot_x(sf * 0.11),
+            fused
+        )
+        m.xf = xf_loop
+        mb_roundBox(mut m, mut out, zero(), v(0.0056, 0.0072, 0.0146), 0.0022)
+    }
+
+    for k in 0i32..2i32 {
+        let sf: f32 = if k == 0 { -1.0 } else { 1.0 }
+        let xf_tail = compose(
+            compose(
+                compose(xb, trans(v(0.0048, -0.0068, sf * 0.0058)), fused),
+                dsFedora_dsFedora_rot_x(sf * 0.28),
+                fused
+            ),
+            rot_y(-sf * 0.08),
+            fused
+        )
+        m.xf = xf_tail
+        mb_box(mut m, mut out, zero(), v(0.0022, 0.0066, 0.0046), 0)
+    }
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsFedora")
+pub fn grid_placed_dsFedora(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement, arg_farbe: u32) -> i32 needs { Geometry, Extra } {
+    let _ = mode
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsFedora(mut m, mut out, mut rng, false, arg_farbe)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

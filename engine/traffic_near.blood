@@ -1,0 +1,84 @@
+namespace gridlock
+
+// Read-only view of the existing Traffic::Ob elements, shared by every
+// query in the tick. The last field links to the previous row in a cell.
+@repr(C) pub struct TrafficObstacle {
+    p: DynamicsVec, f: DynamicsVec, v: DynamicsVec
+    hx: f32, hz: f32, who: i32, next: i32
+}
+
+priv fn traffic_cell_index(x: i32, z: i32) -> u64 {
+    ((x & 31)*32+(z & 31)).to_u64()
+}
+
+// Only positions are frozen for a tick. The caller checks the current
+// driver generation, stop and quiet flags for these selected indices.
+@export("grid_traffic_near")
+pub fn traffic_near(mid: DynamicsVec, reach: f32, objects: [TrafficObstacle],
+                    heads: [i32], mut selected: [i32]) -> u64 needs { Math } {
+    assert heads.len() == 1024 && selected.len() >= objects.len()
+    let radius = reach.fma(0.5,9.0)
+    let x = Math.floor((mid.x-radius)/20.0).to_i32()
+    let right = Math.floor((mid.x+radius)/20.0).to_i32()
+    let first = Math.floor((mid.z-radius)/20.0).to_i32()
+    let last = Math.floor((mid.z+radius)/20.0).to_i32()
+    let count = 0u64
+    // Hash only after flooring. Negative coordinates wrap every 32 cells.
+    // The active range (reach <= 50 m) visits each bucket at most once.
+    while x <= right {
+        let z = first
+        while z <= last {
+            let index = heads[traffic_cell_index(x,z)]
+            while index >= 0 {
+                let i = index.to_u64()
+                let distance = radius+objects[i].hx
+                if probe_distance(objects[i].p,mid) < distance*distance &&
+                   traffic_flow_abs(objects[i].p.y-mid.y) < 9.0 {
+                    selected[count] = index
+                    count += 1
+                }
+                index = objects[i].next
+            }
+            z += 1
+        }
+        x += 1
+    }
+    count
+}
+
+@repr(C) pub struct TrafficRoom { room: f32, who: i32 }
+
+// Unlike the local path query, this uses insertion order and all rows.
+// A fast car moving toward the bumper can matter beyond the 20 m cap.
+@export("grid_traffic_space")
+pub fn traffic_space(a: TrafficView, me: i32, car: i32, way: f32, objects: [TrafficObstacle])
+    -> TrafficRoom {
+    let forward = dyn_mul(a.d,way)
+    let right = move_side(forward)
+    let best = TrafficRoom { room:20.0, who:-1 }
+    for i in 0u64..objects.len() {
+        let id = objects[i].who
+        if id == me || id == 1000+car { continue }
+        let d = dyn_sub(objects[i].p,a.p)
+        let x = dyn_dot(d,forward)
+        if x < 0.0 || traffic_flow_abs(d.y) > 3.0 { continue }
+        let cx = traffic_flow_abs(dyn_dot(objects[i].f,forward))
+        let cz = traffic_flow_abs(dyn_dot(objects[i].f,right))
+        let width = objects[i].hz.fma(cx,objects[i].hx.fma(cz,a.hz+0.25))
+        if traffic_flow_abs(dyn_dot(d,right)) > width { continue }
+        let extent = objects[i].hx.fma(cx,objects[i].hz*cz)
+        let closing = traffic_flow_min(0.0,dyn_dot(objects[i].v,forward))
+        let room = closing.fma(1.5,x-a.hx-extent)
+        if room < best.room {
+            best.room = room
+            best.who = id
+        }
+    }
+    best
+}
+
+test "negative world coordinates wrap before a lane crosses the origin" {
+    assert traffic_cell_index(-1,-1) == 1023
+    assert traffic_cell_index(-32,32) == 0
+    assert traffic_cell_index(32,-33) == 31
+}

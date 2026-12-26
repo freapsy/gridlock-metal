@@ -1,0 +1,94 @@
+namespace mesh
+
+@derive(Copy) @repr(C) pub struct RoomBox { lo: V3, hi: V3 }
+@derive(Copy) @repr(C) pub struct RoomGlow { p: V3, h: V3, col: V3, power: f32 }
+@derive(Copy) @repr(C) pub struct RoomSize { code: i32, boxes: u64, glows: u64 }
+
+// MB::note wird nur von box und roundBox aufgerufen. bbox delegiert an box.
+// Die Skip-Maske betrifft allein die sichtbaren Flächen.
+priv fn room_kind(op: i32, material: i32, emission: f32) -> i32 {
+    if op < 1 || op > 7 { return -1 }
+    if material < 0 || material > 255 { return -2 }
+    if op != 2 && op != 3 && op != 6 { return 0 }
+    if material != 16 { return 1 } // M_GLOW
+    if emission >= 0.25 { 2 } else { 0 }
+}
+
+pub fn room_measure(cmds: [Command]) -> RoomSize {
+    let count = RoomSize { code: 0, boxes: 0, glows: 0 }
+    for i in 0u64..cmds.len() {
+        let c = cmds[i]
+        let kind = room_kind(c.op, c.st.mat, c.st.emis)
+        if kind < 0 { return RoomSize { code: kind, boxes: 0, glows: 0 } }
+        if kind == 1 { count.boxes += 1 }
+        if kind == 2 { count.glows += 1 }
+    }
+    count
+}
+
+priv fn room_axis(a: f32, b: f32, c: f32, p: V3, fused: bool) -> f32 {
+    if fused { c.fma(p.z, a.fma(p.x, b * p.y)) } else { a * p.x + b * p.y + c * p.z }
+}
+priv fn room_extent(a: f32, b: f32, h: V3, fused: bool) -> f32 {
+    let x = if a == 0.0 { 0.0 } else if a < 0.0 { -a } else { a }
+    let z = if b == 0.0 { 0.0 } else if b < 0.0 { -b } else { b }
+    if fused { x.fma(h.x, z * h.z) } else { x * h.x + z * h.z }
+}
+
+// Vor dem ersten Schreibzugriff den vollständigen Platzbedarf prüfen.
+pub fn room_build(cmds: [Command], mode: i32, mut boxes: [RoomBox], mut glows: [RoomGlow]) -> RoomSize {
+    let count = room_measure(cmds)
+    if count.code != 0 { return count }
+    if count.boxes > boxes.len() || count.glows > glows.len() {
+        return RoomSize { code: -3, boxes: count.boxes, glows: count.glows }
+    }
+    let ib = 0u64
+    let ig = 0u64
+    let f = mode != 0
+    for i in 0u64..cmds.len() {
+        let cmd = cmds[i]
+        let kind = room_kind(cmd.op, cmd.st.mat, cmd.st.emis)
+        if kind == 0 { continue }
+        let a = cmd.a
+        let b = cmd.b
+        let center = if cmd.op == 3 { scale(add(a, b), 0.5) } else { a }
+        let half = if cmd.op == 3 { scale(sub(b, a), 0.5) } else { b }
+        let m = cmd.xf
+        let p = V3 {
+            x: room_axis(m.x.x, m.y.x, m.z.x, center, f) + m.p.x
+            y: room_axis(m.x.y, m.y.y, m.z.y, center, f) + m.p.y
+            z: room_axis(m.x.z, m.y.z, m.z.z, center, f) + m.p.z
+        }
+        // Wie im Original nur die X/Z-Ausdehnung drehen. Die Höhe bleibt unverändert.
+        let h = V3 {
+            x: room_extent(m.x.x, m.z.x, half, f)
+            y: half.y
+            z: room_extent(m.x.z, m.z.z, half, f)
+        }
+        if kind == 1 {
+            boxes[ib] = RoomBox { lo: sub(p,h), hi: add(p,h) }
+            ib += 1
+        } else {
+            glows[ig] = RoomGlow { p, h, col: cmd.st.col, power: cmd.st.emis }
+            ig += 1
+        }
+    }
+    count
+}
+
+@export("grid_room")
+pub fn grid_room(cmds: [Command], mode: i32, mut boxes: [RoomBox], mut glows: [RoomGlow]) -> RoomSize {
+    room_build(cmds, mode, mut boxes, mut glows)
+}
+
+test "room material and emission threshold" {
+    assert room_kind(2, 8, 0.9) == 1
+    assert room_kind(3, 16, 0.24999998) == 0
+    assert room_kind(6, 16, 0.25) == 2
+    assert room_kind(1, 16, 1.0) == 0
+    assert room_kind(4, 8, 0.0) == 0
+    assert room_kind(5, 8, 0.0) == 0
+    assert room_kind(7, 8, 0.0) == 0
+    assert room_kind(8, 8, 0.0) == -1
+    assert room_kind(6, -1, 0.0) == -2
+}

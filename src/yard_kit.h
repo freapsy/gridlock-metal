@@ -1,5 +1,6 @@
 // What stands about on the land around the small map's houses: tractor, shed, field wall, jetty, fallen tree.
 static void dsTractor(MB &m) {
+  if (NightMesh::append<grid_placed_dsTractor>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(1954);
     auto at = [&](vec3 p, quat q) { m.X = X0 * mTrans(p) * mQuat(q); };
@@ -298,6 +299,7 @@ static void dsTractor(MB &m) {
     m.X = X0;
 }
 static void dsGardenShed(MB &m, int seed) {
+  if (NightMesh::append<grid_placed_dsGardenShed>(m, uint32_t(seed))) return;
     const mat4 X0 = m.X;
     Rng r(seed);
     const float BM = 0.12f, EY = 1.885f, RY = 2.31f;
@@ -568,6 +570,7 @@ static void dsGardenShed(MB &m, int seed) {
     m.X = X0;
 }
 static void dsFieldWall(MB &m, int seed) {
+  if (NightMesh::append<grid_placed_dsFieldWall>(m, uint32_t(seed))) return;
     const mat4 X0 = m.X;
     m.X = X0;
     Rng r(seed);
@@ -771,6 +774,7 @@ static void dsFieldWall(MB &m, int seed) {
     m.X = X0;
 }
 static void dsJetty(MB &m, int seed) {
+  if (NightMesh::append<grid_placed_dsJetty>(m, uint32_t(seed))) return;
     const mat4 X0 = m.X;
     Rng r(seed);
     const float wy = 1.50f;
@@ -941,6 +945,7 @@ static void dsJetty(MB &m, int seed) {
     m.X = X0;
 }
 static void dsFallenTree(MB &m, int seed) {
+  if (NightMesh::append<grid_placed_dsFallenTree>(m, uint32_t(seed))) return;
     Rng r(seed);
     const mat4 X0 = m.X;
     const mat4 XB = X0 * mTrans(vec3{-0.25f, 0.0f, 0.0f});
@@ -1242,6 +1247,7 @@ static void dsFallenTree(MB &m, int seed) {
     m.X = X0;
 }
 static void dsReeds(MB &m, int seed) {
+  if (NightMesh::append<grid_placed_dsReeds>(m, uint32_t(seed))) return;
     const mat4 X0 = m.X;
     Rng r(seed);
     const int greens[6] = {0x6E8C3C, 0x7B9A42, 0x67843A, 0x88A24A, 0x77913F, 0x93A254};
@@ -1350,6 +1356,7 @@ static void dsReeds(MB &m, int seed) {
 }
 
 static void dsMeadow(MB &m, int seed) {
+  if (NightMesh::append<grid_placed_dsMeadow>(m, uint32_t(seed))) return;
   const mat4 X0 = m.X;
   Rng r(seed);
   auto dsq = [&](vec3 a, vec3 b, vec3 c, vec3 d) {
@@ -1569,6 +1576,7 @@ static void dsMeadow(MB &m, int seed) {
 }
 
 static void dsFern(MB &m, int seed) {
+  if (NightMesh::append<grid_placed_dsFern>(m, uint32_t(seed))) return;
     const mat4 X0 = m.X;
     Rng r(seed);
     auto mixc = [](int a, int b, float t) {
@@ -1649,6 +1657,7 @@ static void dsFern(MB &m, int seed) {
 }
 
 static void dsRowBoat(MB &m) {
+  if (NightMesh::append<grid_placed_dsRowBoat>(m, 123u)) return;
     Rng r(7319);
     const float L = 1.7f;
     const float HB = 0.608f;
@@ -2005,6 +2014,7 @@ static void dsRowBoat(MB &m) {
 }
 
 static void dsPicnic(MB &m, int seed) {
+  if (NightMesh::append<grid_placed_dsPicnic>(m, uint32_t(seed))) return;
     Rng r(seed);
     const mat4 X0 = m.X;
 
@@ -2280,6 +2290,7 @@ static void dsPicnic(MB &m, int seed) {
 }
 
 static void dsParkSign(MB &m) {
+  if (NightMesh::append<grid_placed_dsParkSign>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(4711);
     const float ang = std::atan2(0.26f, 0.27f);
@@ -2496,6 +2507,7 @@ static void dsParkSign(MB &m) {
 }
 
 static void dsWell(MB &m, int seed) {
+  if (NightMesh::append<grid_placed_dsWell>(m, uint32_t(seed))) return;
     const mat4 X0 = m.X;
     Rng r(seed);
     const unsigned sc[4] = {0x706B62u, 0x7C766Bu, 0x625E57u, 0x686B5Du};
@@ -2727,6 +2739,7 @@ static void dsWell(MB &m, int seed) {
 
 static void dsSwingSet(MB &m)
 {
+  if (NightMesh::append<grid_placed_dsSwingSet>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(123);
 
@@ -2838,6 +2851,7 @@ static void dsSwingSet(MB &m)
 }
 
 static void dsLawnMower(MB &m) {
+  if (NightMesh::append<grid_placed_dsLawnMower>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(123);
     const float wy = 0.112f;
@@ -3028,6 +3042,7 @@ static void dsLawnMower(MB &m) {
 }
 
 static void dsWheelbarrow(MB &m){
+  if (NightMesh::append<grid_placed_dsWheelbarrow>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(5147);
     const float wx = 0.535f, wy = 0.190f;
@@ -3219,6 +3234,7 @@ static void dsWheelbarrow(MB &m){
 }
 
 static void dsColdFrame(MB &m, int seed) {
+  if (NightMesh::append<grid_placed_dsColdFrame>(m, uint32_t(seed))) return;
     Rng r(seed);
     const mat4 X0 = m.X;
     const int woodCols[5] = {0x7C5B3B, 0x6C4C30, 0x896744, 0x735338, 0x80603F};
@@ -3493,6 +3509,7 @@ static void dsColdFrame(MB &m, int seed) {
 }
 
 static void dsPropaneTank(MB &m){
+  if (NightMesh::append<grid_placed_dsPropaneTank>(m, 123u)) return;
     const mat4 X0 = m.X;
     const float R = 0.475f, Cy = 1.20f, xc = 0.0f;
     Rng rr(0x5EED17);
@@ -3714,6 +3731,7 @@ static void dsPropaneTank(MB &m){
 }
 
 static void dsTrampoline(MB &m) {
+  if (NightMesh::append<grid_placed_dsTrampoline>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(123);
     const int SEC = 32;
@@ -3862,6 +3880,7 @@ static void dsTrampoline(MB &m) {
 }
 
 static void dsKidBike(MB &m) {
+  if (NightMesh::append<grid_placed_dsKidBike>(m, 123u)) return;
     const mat4 X0 = m.X;
     const float lean = 0.13f;
     const mat4 B = X0 * mQuat(qaxis(vec3{1.0f, 0.0f, 0.0f}, -lean));
@@ -4096,6 +4115,7 @@ static void dsKidBike(MB &m) {
 }
 
 static void dsPoleTop(MB &m) {
+  if (NightMesh::append<grid_placed_dsPoleTop>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng rng(123);
 
@@ -4295,6 +4315,7 @@ static void dsPoleTop(MB &m) {
 
 static void dsCondenser(MB &m)
 {
+  if (NightMesh::append<grid_placed_dsCondenser>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng rng(20261225);
 
@@ -4489,6 +4510,7 @@ static void dsCondenser(MB &m)
 }
 
 static void dsToolChest(MB &m) {
+  if (NightMesh::append<grid_placed_dsToolChest>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(123);
     auto red = S(0xB41E16, M_CARPAINT, 0.48f, 0.0f, 0.25f);
@@ -4680,6 +4702,7 @@ static void dsToolChest(MB &m) {
 
 static void dsVerandah(MB &m)
 {
+  if (NightMesh::append<grid_placed_dsVerandah>(m, 123u)) return;
     const mat4 X0 = m.X;
     const float DECK = 0.16f;
     Rng r(123);
@@ -4879,6 +4902,7 @@ static void dsVerandah(MB &m)
 }
 
 static void dsRockingChair(MB &m) {
+  if (NightMesh::append<grid_placed_dsRockingChair>(m, 123u)) return;
     const mat4 X0 = m.X;
     const float zr = 0.282f;
     auto oak = S(0x8A5A32, M_WOOD, 0.64f, 0.0f, 0.0f);
@@ -5007,6 +5031,7 @@ static void dsRockingChair(MB &m) {
 }
 
 static void dsMailPost(MB &m){
+  if (NightMesh::append<grid_placed_dsMailPost>(m, 123u)) return;
     const mat4 X0 = m.X;
     const float YS = 1.028f, HA = 0.100f, HB = 0.082f;
     Rng r(123);
@@ -5190,6 +5215,7 @@ static void dsMailPost(MB &m){
 }
 
 static void dsPicketFence(MB &m, int seed) {
+  if (NightMesh::append<grid_placed_dsPicketFence>(m, uint32_t(seed))) return;
     Rng r(seed);
     const mat4 X0 = m.X;
 
@@ -5288,6 +5314,8 @@ static void dsPicketFence(MB &m, int seed) {
     m.X = X0;
 }
 
+#include "adapter.h"
+namespace Placed::Original {
 static void dsGardenChair(MB &m) {
     const mat4 X0 = m.X;
     const Finish st0 = m.st;
@@ -5432,8 +5460,13 @@ static void dsGardenChair(MB &m) {
     m.X = X0;
     m.st = st0;
 }
+}
+static void dsGardenChair(MB &m) {
+    Placed::build<true, Placed::Original::dsGardenChair>(m);
+}
 
 static void dsPicnicTable(MB &m) {
+  if (NightMesh::append<grid_placed_dsPicnicTable>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(9187);
     const float zEnd = 0.72f;
@@ -5532,6 +5565,7 @@ static void dsPicnicTable(MB &m) {
 }
 
 static void dsHoseReel(MB &m) {
+  if (NightMesh::append<grid_placed_dsHoseReel>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(4711);
 
@@ -5666,6 +5700,7 @@ static void dsHoseReel(MB &m) {
 
 static void dsPallets(MB &m, int seed)
 {
+  if (NightMesh::append<grid_placed_dsPallets>(m, uint32_t(seed))) return;
     const mat4 X0 = m.X;
     Rng r(seed);
     const int cols[8] = {
@@ -5838,6 +5873,7 @@ static void dsPallets(MB &m, int seed)
 
 static void dsRoofAerial(MB &m)
 {
+  if (NightMesh::append<grid_placed_dsRoofAerial>(m, 123u)) return;
     Rng r(123);
 
     m.st = S(0x5E6368, M_METAL, 0.62f, 0.0f, 0.65f);

@@ -1,0 +1,419 @@
+namespace mesh
+
+// Generated from war_props.h::dsHeavyGun
+
+priv fn gen_rot_x_dsHeavyGun(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn gen_lerpf_dsHeavyGun(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn f_dsHeavyGun_cPt0(fused: bool, z_yb: f32, z_x: f32, z_ang: f32, z_rad: f32) -> V3 needs { Geometry, Extra } {
+    return v(z_x, mad(z_rad, Geometry.sin(z_ang), z_yb, fused), (z_rad * Geometry.cos(z_ang)))
+}
+
+priv fn f_dsHeavyGun_qOut1(fused: bool, mut m: Builder, mut out: [Command], z_yb: f32, z_x0: f32, z_x1: f32, z_a0: f32, z_a1: f32, z_rad: f32) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, f_dsHeavyGun_cPt0(fused, z_yb, z_x0, z_a0, z_rad), f_dsHeavyGun_cPt0(fused, z_yb, z_x1, z_a0, z_rad), f_dsHeavyGun_cPt0(fused, z_yb, z_x1, z_a1, z_rad), f_dsHeavyGun_cPt0(fused, z_yb, z_x0, z_a1, z_rad))
+}
+
+priv fn f_dsHeavyGun_qIn2(fused: bool, mut m: Builder, mut out: [Command], z_yb: f32, z_x0: f32, z_x1: f32, z_a0: f32, z_a1: f32, z_rad: f32) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, f_dsHeavyGun_cPt0(fused, z_yb, z_x0, z_a0, z_rad), f_dsHeavyGun_cPt0(fused, z_yb, z_x0, z_a1, z_rad), f_dsHeavyGun_cPt0(fused, z_yb, z_x1, z_a1, z_rad), f_dsHeavyGun_cPt0(fused, z_yb, z_x1, z_a0, z_rad))
+}
+
+priv fn f_dsHeavyGun_qCapX3(fused: bool, mut m: Builder, mut out: [Command], z_yb: f32, z_x: f32, z_a0: f32, z_a1: f32, z_r0: f32, z_r1: f32, z_posX: bool) needs { Geometry, Extra } {
+    if z_posX {
+        mb_quad(mut m, mut out, f_dsHeavyGun_cPt0(fused, z_yb, z_x, z_a0, z_r0), f_dsHeavyGun_cPt0(fused, z_yb, z_x, z_a1, z_r0), f_dsHeavyGun_cPt0(fused, z_yb, z_x, z_a1, z_r1), f_dsHeavyGun_cPt0(fused, z_yb, z_x, z_a0, z_r1))
+    } else {
+        mb_quad(mut m, mut out, f_dsHeavyGun_cPt0(fused, z_yb, z_x, z_a0, z_r0), f_dsHeavyGun_cPt0(fused, z_yb, z_x, z_a0, z_r1), f_dsHeavyGun_cPt0(fused, z_yb, z_x, z_a1, z_r1), f_dsHeavyGun_cPt0(fused, z_yb, z_x, z_a1, z_r0))
+    }
+}
+
+priv fn f_dsHeavyGun_qWallA4(fused: bool, mut m: Builder, mut out: [Command], z_yb: f32, z_x0: f32, z_x1: f32, z_a: f32, z_r0: f32, z_r1: f32, z_posA: bool) needs { Geometry, Extra } {
+    if z_posA {
+        mb_quad(mut m, mut out, f_dsHeavyGun_cPt0(fused, z_yb, z_x0, z_a, z_r0), f_dsHeavyGun_cPt0(fused, z_yb, z_x0, z_a, z_r1), f_dsHeavyGun_cPt0(fused, z_yb, z_x1, z_a, z_r1), f_dsHeavyGun_cPt0(fused, z_yb, z_x1, z_a, z_r0))
+    } else {
+        mb_quad(mut m, mut out, f_dsHeavyGun_cPt0(fused, z_yb, z_x0, z_a, z_r0), f_dsHeavyGun_cPt0(fused, z_yb, z_x1, z_a, z_r0), f_dsHeavyGun_cPt0(fused, z_yb, z_x1, z_a, z_r1), f_dsHeavyGun_cPt0(fused, z_yb, z_x0, z_a, z_r1))
+    }
+}
+
+priv fn f_dsHeavyGun_rivet5(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_p: V3, z_n: V3, z_rad: f32, z_h: f32) needs { Geometry, Extra } {
+    let z_jitter: f32 = draw(mut rng, -0.0004, 0.0005, fused)
+    mb_cyl(mut m, mut out, sub(z_p, scale(z_n, 0.0012)), add(z_p, scale(z_n, (z_h + z_jitter))), z_rad, (z_rad * 0.68), 6i32, true)
+}
+
+priv fn f_dsHeavyGun_roundAt6(fused: bool, mut m: Builder, mut out: [Command], z_brassCol: Finish, z_coppCol: Finish, z_linkBlk: Finish, z_base: V3, z_fullLink: bool) needs { Geometry, Extra } {
+    m.st = z_brassCol
+    mb_cyl(mut m, mut out, add(z_base, v(-0.068, 0.0, 0.0)), add(z_base, v(-0.064, 0.0, 0.0)), 0.0098, 0.0098, 7i32, true)
+    mb_cyl(mut m, mut out, add(z_base, v(-0.062, 0.0, 0.0)), add(z_base, v(0.015, 0.0, 0.0)), 0.0099, 0.009, 7i32, true)
+    mb_cyl(mut m, mut out, add(z_base, v(0.015, 0.0, 0.0)), add(z_base, v(0.03, 0.0, 0.0)), 0.009, 0.0067, 7i32, false)
+    m.st = z_coppCol
+    mb_cyl(mut m, mut out, add(z_base, v(0.03, 0.0, 0.0)), add(z_base, v(0.052, 0.0, 0.0)), 0.0065, 0.0044, 7i32, false)
+    mb_cyl(mut m, mut out, add(z_base, v(0.052, 0.0, 0.0)), add(z_base, v(0.068, 0.0, 0.0)), 0.0044, 0.0008, 7i32, true)
+    if z_fullLink {
+        m.st = z_linkBlk
+        mb_cyl(mut m, mut out, add(z_base, v(-0.034, 0.0, 0.0)), add(z_base, v(-0.014, 0.0, 0.0)), 0.0114, 0.0114, 7i32, false)
+        mb_cyl(mut m, mut out, add(z_base, v(-0.006, 0.0, 0.0)), add(z_base, v(0.012, 0.0, 0.0)), 0.011, 0.011, 7i32, false)
+    }
+}
+
+priv fn f_dsHeavyGun_isHole7(fused: bool, z_off: i32, z_idx: i32) -> bool needs { Geometry, Extra } {
+    return (((z_idx + z_off) % 4i32) < 2i32)
+}
+
+priv fn model_dsHeavyGun(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(1942u32)
+    let z_yb: f32 = 0.518
+    let z_gunDark: Finish = finish(0x2C3031u32, 7i32, 0.52, 0.0, 0.72)
+    let z_gunPark: Finish = finish(0x3A3F3Au32, 7i32, 0.56, 0.0, 0.58)
+    let z_gunWorn: Finish = finish(0x525758u32, 7i32, 0.46, 0.0, 0.84)
+    let z_gunHeat: Finish = finish(0x2F2B2Du32, 7i32, 0.5, 0.0, 0.82)
+    let z_boreBlk: Finish = finish(0x111214u32, 0i32, 0.94, 0.0, 0.05)
+    let z_odPaint: Finish = finish(0x444B36u32, 7i32, 0.68, 0.0, 0.24)
+    let z_odDark: Finish = finish(0x353B2Bu32, 7i32, 0.72, 0.0, 0.2)
+    let z_odBox: Finish = finish(0x3D4430u32, 7i32, 0.66, 0.0, 0.26)
+    let z_rustCol: Finish = finish(0x5A3724u32, 7i32, 0.88, 0.0, 0.18)
+    let z_dirtCol: Finish = finish(0x5C4F3Du32, 14i32, 0.9, 0.0, 0.04)
+    let z_woodGrip: Finish = finish(0x4E301Du32, 8i32, 0.68, 0.0, 0.04)
+    let z_woodDark: Finish = finish(0x3A2315u32, 8i32, 0.74, 0.0, 0.03)
+    let z_brassCol: Finish = finish(0xC9A34Au32, 7i32, 0.45, 0.0, 0.88)
+    let z_coppCol: Finish = finish(0xB56D3Cu32, 7i32, 0.46, 0.0, 0.85)
+    let z_linkBlk: Finish = finish(0x26282Cu32, 7i32, 0.6, 0.0, 0.68)
+    let z_screwStl: Finish = finish(0x74797Eu32, 7i32, 0.45, 0.0, 0.88)
+    let z_gripRub: Finish = finish(0x232426u32, 23i32, 0.86, 0.0, 0.04)
+    let z_hub: V3 = v(-0.22, 0.34, 0.0)
+    let z_feet: [V3; 3] = [v(0.36, 0.0, 0.0), v(-0.64, 0.0, -0.44), v(-0.64, 0.0, 0.44)]
+    m.st = z_odDark
+    mb_cyl(mut m, mut out, v(-0.22, 0.285, 0.0), v(-0.22, 0.305, 0.0), 0.044, 0.056, 14i32, true)
+    mb_cyl(mut m, mut out, v(-0.22, 0.305, 0.0), v(-0.22, 0.362, 0.0), 0.058, 0.055, 14i32, true)
+    m.st = z_gunWorn
+    mb_cyl(mut m, mut out, v(-0.22, 0.362, 0.0), v(-0.22, 0.376, 0.0), 0.051, 0.046, 12i32, true)
+    m.st = z_gunDark
+    mb_cyl(mut m, mut out, v(-0.22, 0.376, 0.0), v(-0.22, 0.422, 0.0), 0.026, 0.026, 12i32, true)
+    mb_cyl(mut m, mut out, v(-0.22, 0.394, 0.0), v(-0.22, 0.404, 0.0), 0.032, 0.032, 10i32, true)
+    for z_i in 0i32..3i32 {
+        let z_f: V3 = z_feet[z_i.to_u64()]
+        let z_hOff: V3 = norm(v((z_f.x - z_hub.x), 0.0, (z_f.z - z_hub.z)))
+        let z_legTop: V3 = add(v(z_hub.x, 0.324, z_hub.z), scale(z_hOff, 0.05))
+        let z_legBot: V3 = v(z_f.x, 0.052, z_f.z)
+        let z_legMid: V3 = blend(z_legTop, z_legBot, 0.56)
+        let z_side: V3 = norm(cross(v(0.0, 1.0, 0.0), z_hOff))
+        m.st = z_odDark
+        mb_cyl(mut m, mut out, add(z_legTop, scale(z_side, -0.026)), add(z_legTop, scale(z_side, 0.026)), 0.023, 0.023, 10i32, true)
+        m.st = z_gunWorn
+        mb_cyl(mut m, mut out, add(z_legTop, scale(z_side, -0.031)), add(z_legTop, scale(z_side, 0.031)), 0.009, 0.009, 8i32, true)
+        m.st = z_odPaint
+        mb_cyl(mut m, mut out, z_legTop, z_legMid, 0.0215, 0.0205, 10i32, true)
+        m.st = z_gunDark
+        mb_cyl(mut m, mut out, blend(z_legTop, z_legBot, 0.52), blend(z_legTop, z_legBot, 0.6), 0.0265, 0.0255, 10i32, true)
+        mb_cyl(mut m, mut out, add(z_legMid, scale(z_side, 0.018)), add(z_legMid, scale(z_side, 0.044)), 0.006, 0.005, 6i32, true)
+        m.st = z_odDark
+        mb_cyl(mut m, mut out, z_legMid, z_legBot, 0.0155, 0.015, 10i32, true)
+        m.st = z_gunDark
+        mb_cyl(mut m, mut out, add(z_legBot, scale(z_side, -0.018)), add(z_legBot, scale(z_side, 0.018)), 0.015, 0.015, 8i32, true)
+        m.st = z_odDark
+        mb_cyl(mut m, mut out, v(z_f.x, 0.038, z_f.z), v(z_f.x, 0.056, z_f.z), 0.024, 0.018, 10i32, true)
+        m.st = z_dirtCol
+        mb_cyl(mut m, mut out, v(z_f.x, 0.0, z_f.z), v(z_f.x, 0.019, z_f.z), 0.074, 0.069, 14i32, true)
+        m.st = z_odPaint
+        mb_cyl(mut m, mut out, v(z_f.x, 0.019, z_f.z), v(z_f.x, 0.042, z_f.z), 0.069, 0.028, 14i32, true)
+        m.st = z_rustCol
+        for z_rib in 0i32..3i32 {
+            let z_ra: f32 = (mad(z_rib.to_f32(), (6.28318530717959f32 / 3.0), (z_i.to_f32() * 0.7), fused) + draw(mut rng, -0.08, 0.08, fused))
+            let z_rd: V3 = v(Geometry.cos(z_ra), 0.0, Geometry.sin(z_ra))
+            mb_cyl(mut m, mut out, add(v(z_f.x, 0.037, z_f.z), scale(z_rd, 0.022)), add(v(z_f.x, 0.019, z_f.z), scale(z_rd, 0.064)), 0.0065, 0.0045, 6i32, true)
+        }
+    }
+    let z_tbT: f32 = 0.54
+    let z_lTop: V3 = add(v(z_hub.x, 0.324, z_hub.z), scale(norm(v((z_feet[1u64].x - z_hub.x), 0.0, (z_feet[1u64].z - z_hub.z))), 0.05))
+    let z_rTop: V3 = add(v(z_hub.x, 0.324, z_hub.z), scale(norm(v((z_feet[2u64].x - z_hub.x), 0.0, (z_feet[2u64].z - z_hub.z))), 0.05))
+    let z_lBar: V3 = blend(z_lTop, v(z_feet[1u64].x, 0.052, z_feet[1u64].z), z_tbT)
+    let z_rBar: V3 = blend(z_rTop, v(z_feet[2u64].x, 0.052, z_feet[2u64].z), z_tbT)
+    let z_barPts: [V3; 11] = [zero(); 11]
+    let _len_z_barPts: u64 = 0u64
+    for z_i in 0i32..11i32 {
+        let z_u: f32 = (z_i.to_f32() / 10.0)
+        let z_p: V3 = blend(z_lBar, z_rBar, z_u)
+        let z_arch: f32 = Geometry.sin((z_u * 3.14159265358979f32))
+        z_p.x = mad((-(z_arch)), 0.058, z_p.x, fused)
+        z_p.y = mad((-(z_arch)), 0.006, z_p.y, fused)
+        z_barPts[_len_z_barPts] = z_p
+        _len_z_barPts = (_len_z_barPts + 1u64)
+    }
+    m.st = z_odDark
+    mb_tube(mut m, mut out, z_barPts, 0.0125, 8i32)
+    m.st = z_gunDark
+    mb_cyl(mut m, mut out, add(z_lBar, v(0.0, -0.018, 0.0)), add(z_lBar, v(0.0, 0.018, 0.0)), 0.025, 0.025, 8i32, true)
+    mb_cyl(mut m, mut out, add(z_rBar, v(0.0, -0.018, 0.0)), add(z_rBar, v(0.0, 0.018, 0.0)), 0.025, 0.025, 8i32, true)
+    let z_teX: f32 = z_barPts[5u64].x
+    let z_teY: f32 = z_barPts[5u64].y
+    m.st = z_gunDark
+    mb_roundBox(mut m, mut out, v(z_teX, z_teY, 0.0), v(0.026, 0.024, 0.032), 0.004)
+    mb_cyl(mut m, mut out, v(z_teX, (z_teY + 0.012), 0.0), v(z_teX, 0.286, 0.0), 0.018, 0.018, 10i32, true)
+    m.st = z_screwStl
+    mb_cyl(mut m, mut out, v(z_teX, 0.286, 0.0), v(z_teX, 0.41, 0.0), 0.0095, 0.0095, 10i32, true)
+    m.st = z_gunWorn
+    mb_cyl(mut m, mut out, v(z_teX, 0.242, 0.0), v(z_teX, 0.258, 0.0), 0.034, 0.034, 12i32, true)
+    m.st = z_gripRub
+    mb_cyl(mut m, mut out, v(z_teX, 0.246, 0.0), v(z_teX, 0.254, 0.0), 0.0365, 0.0365, 12i32, true)
+    m.st = z_gunWorn
+    mb_cyl(mut m, mut out, v(z_teX, 0.348, 0.0), v(z_teX, 0.362, 0.0), 0.028, 0.028, 12i32, true)
+    m.st = z_screwStl
+    mb_cyl(mut m, mut out, v(z_teX, z_teY, 0.028), v(z_teX, z_teY, 0.062), 0.008, 0.008, 8i32, true)
+    m.st = z_gunDark
+    mb_cyl(mut m, mut out, v(z_teX, z_teY, 0.056), v(z_teX, z_teY, 0.068), 0.018, 0.018, 10i32, true)
+    m.st = z_gunDark
+    mb_box(mut m, mut out, v(z_teX, 0.412, 0.0), v(0.018, 0.007, 0.022), 0i32)
+    mb_box(mut m, mut out, v(z_teX, 0.427, -0.017), v(0.016, 0.018, 0.005), 0i32)
+    mb_box(mut m, mut out, v(z_teX, 0.427, 0.017), v(0.016, 0.018, 0.005), 0i32)
+    m.st = z_screwStl
+    mb_cyl(mut m, mut out, v(z_teX, 0.426, -0.026), v(z_teX, 0.426, 0.026), 0.006, 0.006, 8i32, true)
+    m.st = z_odDark
+    mb_roundBox(mut m, mut out, v(-0.22, 0.426, 0.0), v(0.078, 0.012, 0.07), 0.003)
+    mb_box(mut m, mut out, v(-0.22, 0.464, -0.062), v(0.052, 0.036, 0.008), 0i32)
+    mb_box(mut m, mut out, v(-0.22, 0.464, 0.062), v(0.052, 0.036, 0.008), 0i32)
+    m.st = z_gunWorn
+    mb_cyl(mut m, mut out, v(-0.22, 0.468, -0.08), v(-0.22, 0.468, 0.08), 0.01, 0.01, 8i32, true)
+    mb_cyl(mut m, mut out, v(-0.22, 0.468, 0.074), v(-0.22, 0.44, 0.084), 0.005, 0.004, 6i32, true)
+    m.st = z_gunPark
+    mb_roundBox(mut m, mut out, v(-0.395, 0.504, 0.0), v(0.235, 0.064, 0.054), 0.006)
+    m.st = z_gunDark
+    mb_box(mut m, mut out, v(-0.415, 0.502, -0.055), v(0.195, 0.051, 0.003), 0i32)
+    mb_box(mut m, mut out, v(-0.415, 0.502, 0.055), v(0.195, 0.051, 0.003), 0i32)
+    mb_box(mut m, mut out, v(-0.22, 0.44, 0.0), v(0.042, 0.01, 0.056), 0i32)
+    mb_box(mut m, mut out, v(z_teX, 0.428, 0.0), v(0.02, 0.02, 0.011), 0i32)
+    m.st = z_gunPark
+    mb_roundBox(mut m, mut out, v(-0.392, 0.58, 0.0), v(0.218, 0.016, 0.053), 0.005)
+    m.st = z_gunDark
+    mb_box(mut m, mut out, v(-0.39, 0.597, -0.028), v(0.155, 0.003, 0.006), 0i32)
+    mb_box(mut m, mut out, v(-0.39, 0.597, 0.028), v(0.155, 0.003, 0.006), 0i32)
+    mb_cyl(mut m, mut out, v(-0.18, 0.576, -0.058), v(-0.18, 0.576, 0.058), 0.0085, 0.0085, 8i32, true)
+    m.st = z_gunWorn
+    mb_box(mut m, mut out, v(-0.608, 0.586, 0.0), v(0.01, 0.012, 0.022), 0i32)
+    mb_cyl(mut m, mut out, v(-0.618, 0.588, -0.016), v(-0.618, 0.588, 0.016), 0.005, 0.005, 6i32, true)
+    m.st = z_boreBlk
+    mb_box(mut m, mut out, v(-0.28, 0.553, -0.054), v(0.084, 0.015, 0.006), 0i32)
+    m.st = z_gunDark
+    mb_box(mut m, mut out, v(-0.28, 0.572, -0.064), v(0.088, 0.005, 0.013), 0i32)
+    mb_box(mut m, mut out, v(-0.28, 0.533, -0.064), v(0.088, 0.005, 0.013), 0i32)
+    mb_box(mut m, mut out, v(-0.367, 0.552, -0.062), v(0.006, 0.022, 0.011), 0i32)
+    mb_box(mut m, mut out, v(-0.193, 0.552, -0.062), v(0.006, 0.022, 0.011), 0i32)
+    m.st = z_boreBlk
+    mb_box(mut m, mut out, v(-0.39, 0.518, 0.056), v(0.145, 0.009, 0.003), 0i32)
+    m.st = z_gunWorn
+    mb_cyl(mut m, mut out, v(-0.355, 0.518, 0.052), v(-0.378, 0.518, 0.104), 0.0085, 0.0075, 8i32, true)
+    m.st = z_gunDark
+    mb_cyl(mut m, mut out, v(-0.378, 0.488, 0.104), v(-0.378, 0.548, 0.104), 0.0135, 0.0135, 10i32, true)
+    m.st = z_gripRub
+    mb_cyl(mut m, mut out, v(-0.378, 0.496, 0.104), v(-0.378, 0.54, 0.104), 0.0148, 0.0148, 10i32, true)
+    m.st = z_gunDark
+    mb_box(mut m, mut out, v(-0.305, 0.438, 0.018), v(0.048, 0.008, 0.022), 0i32)
+    m.st = z_gunWorn
+    let z_rivX: [f32; 6] = [-0.59, -0.51, -0.43, -0.35, -0.27, -0.2]
+    for z_i in 0i32..6i32 {
+        f_dsHeavyGun_rivet5(fused, mut rng, mut m, mut out, v(z_rivX[z_i.to_u64()], 0.544, 0.057), v(0.0, 0.0, 1.0), 0.0046, 0.0034)
+        f_dsHeavyGun_rivet5(fused, mut rng, mut m, mut out, v(z_rivX[z_i.to_u64()], 0.46, 0.057), v(0.0, 0.0, 1.0), 0.0046, 0.0034)
+        f_dsHeavyGun_rivet5(fused, mut rng, mut m, mut out, v(z_rivX[z_i.to_u64()], 0.46, -0.057), v(0.0, 0.0, -1.0), 0.0046, 0.0034)
+        if ((z_i < 2i32) || (z_i > 4i32)) {
+            f_dsHeavyGun_rivet5(fused, mut rng, mut m, mut out, v(z_rivX[z_i.to_u64()], 0.544, -0.057), v(0.0, 0.0, -1.0), 0.0046, 0.0034)
+        }
+    }
+    for z_i in 0i32..3i32 {
+        let z_ry: f32 = mad(z_i.to_f32(), 0.036, 0.478, fused)
+        f_dsHeavyGun_rivet5(fused, mut rng, mut m, mut out, v(-0.172, z_ry, 0.057), v(0.0, 0.0, 1.0), 0.0052, 0.0038)
+        f_dsHeavyGun_rivet5(fused, mut rng, mut m, mut out, v(-0.172, z_ry, -0.057), v(0.0, 0.0, -1.0), 0.0052, 0.0038)
+    }
+    let z_trX: [f32; 3] = [-0.55, -0.39, -0.23]
+    for z_i in 0i32..3i32 {
+        f_dsHeavyGun_rivet5(fused, mut rng, mut m, mut out, v(z_trX[z_i.to_u64()], 0.596, 0.044), v(0.0, 1.0, 0.0), 0.0042, 0.0028)
+        f_dsHeavyGun_rivet5(fused, mut rng, mut m, mut out, v(z_trX[z_i.to_u64()], 0.596, -0.044), v(0.0, 1.0, 0.0), 0.0042, 0.0028)
+    }
+    m.st = z_gunDark
+    mb_roundBox(mut m, mut out, v(-0.642, 0.504, 0.0), v(0.015, 0.068, 0.057), 0.004)
+    mb_cyl(mut m, mut out, v(-0.655, z_yb, 0.0), v(-0.692, z_yb, 0.0), 0.023, 0.02, 12i32, true)
+    m.st = z_gunWorn
+    mb_cyl(mut m, mut out, v(-0.688, z_yb, 0.0), v(-0.7, z_yb, 0.0), 0.016, 0.014, 10i32, true)
+    for _j_1 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_1 * 2i32))
+        let z_zBase: f32 = (z_s.to_f32() * 0.044)
+        let z_zGrip: f32 = (z_s.to_f32() * 0.098)
+        m.st = z_gunDark
+        let _pts_2: [V3; 3] = [v(-0.652, 0.554, z_zBase), v(-0.695, 0.558, (z_zGrip * 0.82)), v(-0.778, 0.556, z_zGrip)]
+        mb_tube(mut m, mut out, _pts_2, 0.0085, 8i32)
+        let _pts_3: [V3; 3] = [v(-0.652, 0.452, z_zBase), v(-0.695, 0.448, (z_zGrip * 0.82)), v(-0.778, 0.448, z_zGrip)]
+        mb_tube(mut m, mut out, _pts_3, 0.0085, 8i32)
+        m.st = z_gunWorn
+        mb_cyl(mut m, mut out, v(-0.778, 0.542, z_zGrip), v(-0.778, 0.562, z_zGrip), 0.0145, 0.0135, 10i32, true)
+        mb_cyl(mut m, mut out, v(-0.778, 0.442, z_zGrip), v(-0.778, 0.462, z_zGrip), 0.0135, 0.0145, 10i32, true)
+        m.st = (if (z_s < 0i32) { z_woodGrip } else { z_woodDark })
+        mb_cyl(mut m, mut out, v(-0.778, 0.46, z_zGrip), v(-0.778, 0.502, z_zGrip), 0.015, 0.0195, 10i32, true)
+        mb_cyl(mut m, mut out, v(-0.778, 0.502, z_zGrip), v(-0.778, 0.544, z_zGrip), 0.0195, 0.015, 10i32, true)
+    }
+    m.st = z_gunWorn
+    mb_cyl(mut m, mut out, v(-0.698, 0.496, -0.056), v(-0.698, 0.496, 0.056), 0.0055, 0.0055, 8i32, true)
+    mb_box(mut m, mut out, v(-0.706, 0.518, 0.0), v(0.006, 0.022, 0.038), 0i32)
+    m.st = z_gunDark
+    mb_box(mut m, mut out, v(-0.712, 0.538, 0.0), v(0.008, 0.005, 0.042), 0i32)
+    mb_box(mut m, mut out, v(-0.694, 0.478, 0.0), v(0.014, 0.007, 0.026), 0i32)
+    m.st = z_gunDark
+    mb_roundBox(mut m, mut out, v(-0.145, 0.512, 0.0), v(0.022, 0.052, 0.048), 0.005)
+    mb_cyl(mut m, mut out, v(-0.128, z_yb, 0.0), v(-0.072, z_yb, 0.0), 0.045, 0.042, 16i32, true)
+    m.st = z_gunWorn
+    mb_cyl(mut m, mut out, v(-0.086, z_yb, 0.0), v(-0.072, z_yb, 0.0), 0.044, 0.044, 12i32, true)
+    m.st = z_gunDark
+    mb_cyl(mut m, mut out, v(-0.16, z_yb, 0.0), v(0.355, z_yb, 0.0), 0.0195, 0.0188, 14i32, true)
+    m.st = z_gunHeat
+    mb_cyl(mut m, mut out, v(0.355, z_yb, 0.0), v(0.505, z_yb, 0.0), 0.0182, 0.0168, 14i32, true)
+    mb_cyl(mut m, mut out, v(0.505, z_yb, 0.0), v(0.672, z_yb, 0.0), 0.0166, 0.0154, 14i32, true)
+    m.st = z_gunWorn
+    mb_cyl(mut m, mut out, v(0.496, z_yb, 0.0), v(0.51, z_yb, 0.0), 0.0185, 0.018, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.665, z_yb, 0.0), v(0.682, z_yb, 0.0), 0.0195, 0.0195, 12i32, true)
+    let z_jRin: f32 = 0.0315
+    let z_jRout: f32 = 0.0365
+    let z_jSeg: i32 = 20i32
+    let z_dA: f32 = (6.28318530717959f32 / ((20i32)).to_f32())
+    let z_ringX: [[f32; 2]; 6] = [[-0.072, -0.04], [0.008, 0.028], [0.076, 0.096], [0.144, 0.164], [0.212, 0.232], [0.28, 0.326]]
+    m.st = z_gunPark
+    for z_k in 0i32..6i32 {
+        let _hi_4: i32 = (20i32)
+        for z_s in 0i32.._hi_4 {
+            let z_a0: f32 = (z_s.to_f32() * z_dA)
+            let z_a1: f32 = (((z_s + 1i32)).to_f32() * z_dA)
+            f_dsHeavyGun_qOut1(fused, mut m, mut out, z_yb, z_ringX[z_k.to_u64()][0u64], z_ringX[z_k.to_u64()][1u64], z_a0, z_a1, z_jRout)
+            f_dsHeavyGun_qIn2(fused, mut m, mut out, z_yb, z_ringX[z_k.to_u64()][0u64], z_ringX[z_k.to_u64()][1u64], z_a0, z_a1, z_jRin)
+        }
+    }
+    for z_b in 0i32..5i32 {
+        let z_x0: f32 = z_ringX[z_b.to_u64()][1u64]
+        let z_x1: f32 = z_ringX[((z_b + 1i32)).to_u64()][0u64]
+        let z_off: i32 = ((z_b % 2i32) * 2i32)
+        let _hi_5: i32 = (20i32)
+        for z_s in 0i32.._hi_5 {
+            let z_a0: f32 = (z_s.to_f32() * z_dA)
+            let z_a1: f32 = (((z_s + 1i32)).to_f32() * z_dA)
+            if (!(f_dsHeavyGun_isHole7(fused, z_off, z_s))) {
+                f_dsHeavyGun_qOut1(fused, mut m, mut out, z_yb, z_x0, z_x1, z_a0, z_a1, z_jRout)
+                f_dsHeavyGun_qIn2(fused, mut m, mut out, z_yb, z_x0, z_x1, z_a0, z_a1, z_jRin)
+            } else {
+                f_dsHeavyGun_qCapX3(fused, mut m, mut out, z_yb, z_x0, z_a0, z_a1, z_jRin, z_jRout, true)
+                f_dsHeavyGun_qCapX3(fused, mut m, mut out, z_yb, z_x1, z_a0, z_a1, z_jRin, z_jRout, false)
+                if (!(f_dsHeavyGun_isHole7(fused, z_off, (((z_s + (20i32)) - 1i32) % (20i32))))) {
+                    f_dsHeavyGun_qWallA4(fused, mut m, mut out, z_yb, z_x0, z_x1, z_a0, z_jRin, z_jRout, true)
+                }
+                if (!(f_dsHeavyGun_isHole7(fused, z_off, ((z_s + 1i32) % (20i32))))) {
+                    f_dsHeavyGun_qWallA4(fused, mut m, mut out, z_yb, z_x0, z_x1, z_a1, z_jRin, z_jRout, false)
+                }
+            }
+        }
+    }
+    m.st = z_gunDark
+    mb_cyl(mut m, mut out, v(0.322, z_yb, 0.0), v(0.352, z_yb, 0.0), 0.0385, 0.0255, 16i32, true)
+    m.st = z_gunWorn
+    mb_cyl(mut m, mut out, v(0.35, z_yb, 0.0), v(0.362, z_yb, 0.0), 0.0235, 0.0215, 12i32, true)
+    m.st = z_gunHeat
+    mb_cyl(mut m, mut out, v(0.68, z_yb, 0.0), v(0.706, z_yb, 0.0), 0.022, 0.022, 6i32, true)
+    mb_cyl(mut m, mut out, v(0.704, z_yb, 0.0), v(0.718, z_yb, 0.0), 0.0205, 0.021, 14i32, true)
+    m.st = z_boreBlk
+    mb_cyl(mut m, mut out, v(0.682, z_yb, 0.0), v(0.728, z_yb, 0.0), 0.011, 0.011, 10i32, true)
+    m.st = z_gunHeat
+    for z_i in 0i32..6i32 {
+        let z_a: f32 = (z_i.to_f32() * (6.28318530717959f32 / 6.0))
+        let z_rad: V3 = v(0.0, Geometry.sin(z_a), Geometry.cos(z_a))
+        mb_cyl(mut m, mut out, add(v(0.714, z_yb, 0.0), scale(z_rad, 0.0185)), add(v(0.79, z_yb, 0.0), scale(z_rad, 0.028)), 0.0046, 0.0042, 6i32, true)
+    }
+    let z_fSeg: i32 = 18i32
+    let z_fdA: f32 = (6.28318530717959f32 / ((18i32)).to_f32())
+    let _hi_6: i32 = (18i32)
+    for z_s in 0i32.._hi_6 {
+        let z_a0: f32 = (z_s.to_f32() * z_fdA)
+        let z_a1: f32 = (((z_s + 1i32)).to_f32() * z_fdA)
+        f_dsHeavyGun_qOut1(fused, mut m, mut out, z_yb, 0.784, 0.8, z_a0, z_a1, 0.0315)
+        f_dsHeavyGun_qIn2(fused, mut m, mut out, z_yb, 0.784, 0.8, z_a0, z_a1, 0.0245)
+        f_dsHeavyGun_qCapX3(fused, mut m, mut out, z_yb, 0.784, z_a0, z_a1, 0.0245, 0.0315, false)
+        f_dsHeavyGun_qCapX3(fused, mut m, mut out, z_yb, 0.8, z_a0, z_a1, 0.0245, 0.0315, true)
+    }
+    m.st = z_gunDark
+    let _pts_7: [V3; 3] = [v(-0.095, (z_yb + 0.036), 0.02), v(-0.095, 0.602, 0.052), v(-0.072, 0.614, 0.056)]
+    mb_tube(mut m, mut out, _pts_7, 0.0065, 8i32)
+    m.st = z_woodGrip
+    mb_cyl(mut m, mut out, v(-0.076, 0.614, 0.056), v(0.016, 0.614, 0.056), 0.0125, 0.012, 10i32, true)
+    m.st = z_gunWorn
+    mb_cyl(mut m, mut out, v(0.015, 0.614, 0.056), v(0.023, 0.614, 0.056), 0.0105, 0.009, 8i32, true)
+    m.st = z_gunDark
+    mb_box(mut m, mut out, v(-0.548, 0.604, 0.0), v(0.028, 0.014, 0.024), 0i32)
+    mb_box(mut m, mut out, v(-0.548, 0.678, -0.018), v(0.008, 0.064, 0.0045), 0i32)
+    mb_box(mut m, mut out, v(-0.548, 0.678, 0.018), v(0.008, 0.064, 0.0045), 0i32)
+    mb_cyl(mut m, mut out, v(-0.548, 0.742, -0.023), v(-0.548, 0.742, 0.023), 0.0055, 0.0055, 8i32, true)
+    m.st = z_gunWorn
+    mb_box(mut m, mut out, v(-0.548, 0.674, 0.0), v(0.011, 0.012, 0.024), 0i32)
+    mb_cyl(mut m, mut out, v(-0.548, 0.674, 0.022), v(-0.548, 0.674, 0.044), 0.006, 0.006, 8i32, true)
+    mb_cyl(mut m, mut out, v(-0.548, 0.674, 0.036), v(-0.548, 0.674, 0.048), 0.012, 0.012, 10i32, true)
+    m.st = z_screwStl
+    mb_cyl(mut m, mut out, v(-0.548, 0.618, -0.03), v(-0.548, 0.618, 0.03), 0.006, 0.006, 8i32, true)
+    m.st = z_gunDark
+    mb_box(mut m, mut out, v(0.304, 0.56, 0.0), v(0.02, 0.016, 0.016), 0i32)
+    mb_box(mut m, mut out, v(0.304, 0.596, -0.014), v(0.012, 0.026, 0.003), 0i32)
+    mb_box(mut m, mut out, v(0.304, 0.596, 0.014), v(0.012, 0.026, 0.003), 0i32)
+    m.st = z_gunWorn
+    mb_box(mut m, mut out, v(0.304, 0.592, 0.0), v(0.004, 0.02, 0.002), 0i32)
+    m.st = z_odDark
+    mb_box(mut m, mut out, v(-0.28, 0.292, -0.244), v(0.092, 0.008, 0.118), 0i32)
+    mb_box(mut m, mut out, v(-0.28, 0.312, -0.358), v(0.088, 0.022, 0.005), 0i32)
+    mb_cyl(mut m, mut out, v(-0.22, 0.422, -0.066), v(-0.22, 0.294, -0.14), 0.009, 0.009, 6i32, true)
+    mb_cyl(mut m, mut out, v(-0.28, 0.422, -0.066), v(-0.28, 0.294, -0.34), 0.009, 0.009, 6i32, true)
+    mb_cyl(mut m, mut out, v(-0.22, 0.422, -0.066), v(-0.22, 0.294, -0.34), 0.008, 0.008, 6i32, true)
+    m.st = z_odBox
+    mb_roundBox(mut m, mut out, v(-0.28, 0.386, -0.245), v(0.085, 0.086, 0.11), 0.004)
+    m.st = z_boreBlk
+    mb_box(mut m, mut out, v(-0.28, 0.466, -0.245), v(0.077, 0.012, 0.102), 0i32)
+    m.st = z_odDark
+    mb_box(mut m, mut out, v(-0.28, 0.474, -0.133), v(0.087, 0.006, 0.004), 0i32)
+    mb_box(mut m, mut out, v(-0.28, 0.474, -0.357), v(0.087, 0.006, 0.004), 0i32)
+    mb_box(mut m, mut out, v(-0.193, 0.386, -0.245), v(0.004, 0.056, 0.01), 0i32)
+    mb_box(mut m, mut out, v(-0.367, 0.386, -0.245), v(0.004, 0.056, 0.01), 0i32)
+    m.xf = compose(compose(z_X0, trans(v(-0.28, 0.478, -0.355)), fused), gen_rot_x_dsHeavyGun(-1.92), fused)
+    m.st = z_odBox
+    mb_roundBox(mut m, mut out, v(0.0, 0.008, 0.112), v(0.089, 0.009, 0.115), 0.003)
+    m.st = z_odDark
+    mb_box(mut m, mut out, v(0.0, 0.02, 0.112), v(0.052, 0.004, 0.068), 0i32)
+    m.st = z_gunWorn
+    let _pts_8: [V3; 4] = [v(-0.036, 0.022, 0.112), v(-0.036, 0.044, 0.112), v(0.036, 0.044, 0.112), v(0.036, 0.022, 0.112)]
+    mb_tube(mut m, mut out, _pts_8, 0.004, 6i32)
+    m.xf = z_X0
+    m.st = z_gunWorn
+    mb_cyl(mut m, mut out, v(-0.34, 0.478, -0.358), v(-0.22, 0.478, -0.358), 0.0055, 0.0055, 6i32, true)
+    f_dsHeavyGun_roundAt6(fused, mut m, mut out, z_brassCol, z_coppCol, z_linkBlk, v(-0.28, 0.464, -0.32), false)
+    f_dsHeavyGun_roundAt6(fused, mut m, mut out, z_brassCol, z_coppCol, z_linkBlk, v(-0.28, 0.464, -0.294), false)
+    f_dsHeavyGun_roundAt6(fused, mut m, mut out, z_brassCol, z_coppCol, z_linkBlk, v(-0.28, 0.464, -0.268), false)
+    let z_beltPts: [V3; 12] = [zero(); 12]
+    let _len_z_beltPts: u64 = 0u64
+    let z_nRnd: i32 = 12i32
+    let _hi_9: i32 = (12i32)
+    for z_i in 0i32.._hi_9 {
+        let z_t: f32 = (z_i.to_f32() / (((12i32) - 1i32)).to_f32())
+        let z_bz: f32 = gen_lerpf_dsHeavyGun(-0.242, -0.058, z_t)
+        let z_by: f32 = mad(0.02, Geometry.sin((z_t * 3.14159265358979f32)), mad(0.092, Geometry.sin(((z_t * 3.14159265358979f32) * 0.52)), 0.466, fused), fused)
+        let z_bx: f32 = (-0.28 + draw(mut rng, -0.0015, 0.0015, fused))
+        let z_p: V3 = v(z_bx, z_by, z_bz)
+        f_dsHeavyGun_roundAt6(fused, mut m, mut out, z_brassCol, z_coppCol, z_linkBlk, z_p, true)
+        z_beltPts[_len_z_beltPts] = add(z_p, v(-0.024, 0.0, 0.0))
+        _len_z_beltPts = (_len_z_beltPts + 1u64)
+    }
+    m.st = z_linkBlk
+    mb_tube(mut m, mut out, z_beltPts, 0.0042, 6i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsHeavyGun")
+pub fn grid_placed_dsHeavyGun(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsHeavyGun(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

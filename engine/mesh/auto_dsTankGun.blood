@@ -1,0 +1,161 @@
+namespace mesh
+
+// Generated from war_gear.h::dsTankGun
+
+priv fn gen_rot_x_dsTankGun(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn f_dsTankGun_octPrism0(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_x0: f32, z_x1: f32, z_H: f32, z_W: f32, z_c: f32, z_yOff: f32) needs { Geometry, Extra } {
+    let z_cx: f32 = (0.5 * (z_x0 + z_x1))
+    let z_hx: f32 = (0.5 * (z_x1 - z_x0))
+    let z_ct: f32 = 0.03
+    m.xf = z_X0
+    mb_box(mut m, mut out, v(z_cx, z_yOff, 0.0), v(z_hx, (z_H - z_c), z_W), 0i32)
+    mb_box(mut m, mut out, v(z_cx, mad(-0.5, z_c, (z_yOff + z_H), fused), 0.0), v(z_hx, (0.5 * z_c), (z_W - z_c)), 0i32)
+    mb_box(mut m, mut out, v(z_cx, mad(0.5, z_c, (z_yOff - z_H), fused), 0.0), v(z_hx, (0.5 * z_c), (z_W - z_c)), 0i32)
+    for z_i in 0i32..4i32 {
+        let z_sy: f32 = (if ((z_i & 1i32) != 0i32) { -1.0 } else { 1.0 })
+        let z_sz: f32 = (if ((z_i & 2i32) != 0i32) { -1.0 } else { 1.0 })
+        let z_ang: f32 = (if (z_sy > 0.0) { (if (z_sz > 0.0) { (3.14159265358979f32 * 0.25) } else { (-3.14159265358979f32 * 0.25) }) } else { (if (z_sz > 0.0) { (3.14159265358979f32 * 0.75) } else { (-3.14159265358979f32 * 0.75) }) })
+        let z_ny: f32 = (z_sy * mad((-(z_ct)), 0.70710677, mad(-0.5, z_c, z_H, fused), fused))
+        let z_nz: f32 = (z_sz * mad((-(z_ct)), 0.70710677, mad(-0.5, z_c, z_W, fused), fused))
+        m.xf = compose(compose(z_X0, trans(v(z_cx, (z_yOff + z_ny), z_nz)), fused), gen_rot_x_dsTankGun(z_ang), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hx, z_ct, mad(z_c, 0.70710677, 0.002, fused)), 0i32)
+    }
+    m.xf = z_X0
+}
+
+priv fn model_dsTankGun(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_paint: u32, z_dark: u32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    let z_paintF: Finish = finish(z_paint, 17i32, 0.58, 0.0, 0.18)
+    let z_paintPanel: Finish = finish(z_paint, 17i32, 0.5, 0.0, 0.24)
+    let z_paintSleeve: Finish = finish(z_paint, 17i32, 0.68, 0.0, 0.08)
+    let z_darkMetal: Finish = finish(z_dark, 7i32, 0.5, 0.0, 0.66)
+    let z_darkPaint: Finish = finish(z_dark, 17i32, 0.62, 0.0, 0.14)
+    let z_bareSteel: Finish = finish(0x838A8Fu32, 7i32, 0.36, 0.0, 0.85)
+    let z_boreSteel: Finish = finish(0x202325u32, 7i32, 0.55, 0.0, 0.55)
+    let z_blackHole: Finish = finish(0x050505u32, 7i32, 0.96, 0.0, 0.0)
+    let z_mirrorF: Finish = finish(0xD8E6EEu32, 7i32, 0.02, 0.05, 1.0)
+    m.st = z_paintF
+    f_dsTankGun_octPrism0(fused, mut m, mut out, z_X0, -0.2, 0.39, 0.232, 0.282, 0.055, 0.0)
+    m.st = z_paintPanel
+    f_dsTankGun_octPrism0(fused, mut m, mut out, z_X0, 0.36, 0.45, 0.25, 0.3, 0.07, 0.0)
+    m.st = z_bareSteel
+    let z_boltY: [f32; 8] = [0.215, -0.215, 0.0, 0.0, 0.17, 0.17, -0.17, -0.17]
+    let z_boltZ: [f32; 8] = [0.0, 0.0, 0.265, -0.265, 0.21, -0.21, 0.21, -0.21]
+    for z_i in 0i32..8i32 {
+        mb_cyl(mut m, mut out, v(0.438, z_boltY[z_i.to_u64()], z_boltZ[z_i.to_u64()]), v(0.466, z_boltY[z_i.to_u64()], z_boltZ[z_i.to_u64()]), 0.019, 0.017, 6i32, true)
+    }
+    m.st = z_darkMetal
+    mb_cyl(mut m, mut out, v(0.0, 0.0, -0.318), v(0.0, 0.0, 0.318), 0.094, 0.094, 16i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.0, -0.335), v(0.0, 0.0, -0.3), 0.108, 0.108, 16i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.3), v(0.0, 0.0, 0.335), 0.108, 0.108, 16i32, true)
+    m.st = z_bareSteel
+    mb_cyl(mut m, mut out, v(0.0, 0.0, -0.354), v(0.0, 0.0, -0.33), 0.018, 0.02, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.33), v(0.0, 0.0, 0.354), 0.02, 0.018, 8i32, true)
+    for z_i in 0i32..4i32 {
+        let z_bx: f32 = (if ((z_i & 1i32) != 0i32) { -0.053 } else { 0.053 })
+        let z_by: f32 = (if ((z_i & 2i32) != 0i32) { -0.053 } else { 0.053 })
+        mb_cyl(mut m, mut out, v(z_bx, z_by, -0.351), v(z_bx, z_by, -0.332), 0.012, 0.014, 6i32, true)
+        mb_cyl(mut m, mut out, v(z_bx, z_by, 0.332), v(z_bx, z_by, 0.351), 0.014, 0.012, 6i32, true)
+    }
+    m.st = z_darkMetal
+    mb_cyl(mut m, mut out, v(0.43, 0.0, 0.0), v(0.545, 0.0, 0.0), 0.138, 0.114, 18i32, true)
+    mb_cyl(mut m, mut out, v(0.525, 0.0, 0.0), v(0.575, 0.0, 0.0), 0.121, 0.121, 16i32, true)
+    m.st = z_paintF
+    mb_cyl(mut m, mut out, v(0.43, 0.0, 0.0), v(4.6, 0.0, 0.0), 0.094, 0.066, 16i32, true)
+    m.st = z_bareSteel
+    for z_i in 0i32..6i32 {
+        let z_a: f32 = (((6.28318530717959f32 * z_i.to_f32()) / 6.0) + 0.35)
+        let z_cy: f32 = (0.105 * Geometry.cos(z_a))
+        let z_cz: f32 = (0.105 * Geometry.sin(z_a))
+        mb_cyl(mut m, mut out, v(0.566, z_cy, z_cz), v(0.589, z_cy, z_cz), 0.012, 0.01, 6i32, true)
+    }
+    let z_segX: [[f32; 2]; 6] = [[0.8, 1.17], [1.2, 1.57], [1.6, 1.96], [2.64, 3.2], [3.23, 3.82], [3.85, 4.4]]
+    m.st = z_paintSleeve
+    for z_i in 0i32..6i32 {
+        let z_ra: f32 = (0.104 + draw(mut rng, -0.0025, 0.0035, fused))
+        let z_rb: f32 = (0.104 + draw(mut rng, -0.0025, 0.0035, fused))
+        mb_cyl(mut m, mut out, v(z_segX[z_i.to_u64()][0u64], 0.0, 0.0), v(z_segX[z_i.to_u64()][1u64], 0.0, 0.0), z_ra, z_rb, 16i32, true)
+    }
+    let z_clampX: [f32; 8] = [0.79, 1.185, 1.585, 1.982, 2.628, 3.215, 3.825, 4.405]
+    for z_i in 0i32..8i32 {
+        let z_x: f32 = (z_clampX[z_i.to_u64()] + draw(mut rng, -0.002, 0.002, fused))
+        let z_cr: f32 = (0.1165 + draw(mut rng, -0.001, 0.0015, fused))
+        m.st = z_darkMetal
+        mb_cyl(mut m, mut out, v((z_x - 0.03), 0.0, 0.0), v((z_x + 0.03), 0.0, 0.0), z_cr, z_cr, 16i32, true)
+        let z_phi: f32 = draw(mut rng, -0.28, 0.28, fused)
+        m.xf = compose(compose(z_X0, trans(v(z_x, 0.0, 0.0)), fused), gen_rot_x_dsTankGun(z_phi), fused)
+        m.st = z_darkPaint
+        mb_box(mut m, mut out, v(0.0, (z_cr + 0.012), 0.0), v(0.025, 0.018, 0.04), 0i32)
+        m.st = z_bareSteel
+        mb_cyl(mut m, mut out, v(0.0, (z_cr + 0.02), 0.0), v(0.0, (z_cr + 0.042), 0.0), 0.01, 0.008, 6i32, true)
+        m.xf = z_X0
+    }
+    m.st = z_paintF
+    mb_cyl(mut m, mut out, v(2.0, 0.0, 0.0), v(2.09, 0.0, 0.0), 0.108, 0.15, 18i32, true)
+    mb_cyl(mut m, mut out, v(2.085, 0.0, 0.0), v(2.515, 0.0, 0.0), 0.15, 0.15, 18i32, true)
+    mb_cyl(mut m, mut out, v(2.51, 0.0, 0.0), v(2.6, 0.0, 0.0), 0.15, 0.108, 18i32, true)
+    m.st = z_darkMetal
+    mb_cyl(mut m, mut out, v(2.045, 0.0, 0.0), v(2.081, 0.0, 0.0), 0.158, 0.158, 18i32, true)
+    mb_cyl(mut m, mut out, v(2.519, 0.0, 0.0), v(2.555, 0.0, 0.0), 0.158, 0.158, 18i32, true)
+    m.st = z_blackHole
+    for z_i in 0i32..8i32 {
+        let z_a: f32 = ((6.28318530717959f32 * z_i.to_f32()) / 8.0)
+        m.xf = compose(compose(z_X0, trans(v(2.4, 0.0, 0.0)), fused), gen_rot_x_dsTankGun(z_a), fused)
+        mb_box(mut m, mut out, v(0.0, 0.15, 0.0), v(0.052, 0.006, 0.024), 0i32)
+    }
+    m.xf = z_X0
+    for _j_1 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_1 * 2i32))
+        let z_bx: f32 = (if (z_s < 0i32) { 2.063 } else { 2.537 })
+        m.st = z_darkPaint
+        mb_box(mut m, mut out, v(z_bx, 0.166, 0.0), v(0.019, 0.016, 0.036), 0i32)
+        m.st = z_bareSteel
+        mb_cyl(mut m, mut out, v(z_bx, 0.176, 0.0), v(z_bx, 0.198, 0.0), 0.011, 0.009, 6i32, true)
+    }
+    m.st = z_darkMetal
+    mb_cyl(mut m, mut out, v(4.545, 0.0, 0.0), v(4.705, 0.0, 0.0), 0.08, 0.094, 18i32, true)
+    mb_cyl(mut m, mut out, v(4.695, 0.0, 0.0), v(4.728, 0.0, 0.0), 0.096, 0.092, 18i32, true)
+    m.st = z_boreSteel
+    mb_cyl(mut m, mut out, v(4.72, 0.0, 0.0), v(4.746, 0.0, 0.0), 0.073, 0.058, 16i32, true)
+    m.st = z_blackHole
+    mb_cyl(mut m, mut out, v(4.74, 0.0, 0.0), v(4.75, 0.0, 0.0), 0.052, 0.05, 16i32, true)
+    m.st = z_darkMetal
+    mb_box(mut m, mut out, v(4.635, 0.094, 0.0), v(0.034, 0.014, 0.03), 0i32)
+    mb_cyl(mut m, mut out, v(4.635, 0.092, 0.0), v(4.635, 0.166, 0.0), 0.013, 0.011, 8i32, true)
+    mb_box(mut m, mut out, v(4.635, 0.165, 0.0), v(0.024, 0.014, 0.028), 0i32)
+    m.xf = compose(compose(z_X0, trans(v(4.66, 0.205, 0.0)), fused), rot_z((-3.14159265358979f32 * 0.25)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.014, 0.052, 0.066), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.056, 0.0), v(0.02, 0.004, 0.069), 0i32)
+    m.st = z_mirrorF
+    mb_box(mut m, mut out, v(-0.016, 0.0, 0.0), v(0.0035, 0.043, 0.057), 0i32)
+    m.xf = z_X0
+    m.st = z_darkMetal
+    mb_cyl(mut m, mut out, v(0.442, 0.075, 0.205), v(0.48, 0.075, 0.205), 0.05, 0.046, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.472, 0.075, 0.205), v(0.524, 0.075, 0.205), 0.028, 0.026, 12i32, true)
+    m.st = z_blackHole
+    mb_cyl(mut m, mut out, v(0.52, 0.075, 0.205), v(0.529, 0.075, 0.205), 0.017, 0.015, 10i32, true)
+    m.st = z_darkMetal
+    mb_cyl(mut m, mut out, v(0.444, 0.075, -0.205), v(0.472, 0.075, -0.205), 0.042, 0.038, 10i32, true)
+    m.st = z_blackHole
+    mb_cyl(mut m, mut out, v(0.468, 0.075, -0.205), v(0.478, 0.075, -0.205), 0.023, 0.021, 10i32, true)
+    m.xf = z_X0
+}
+
+// Test defaults for additional parameters: paint: u32 = 0x806344u32, dark: u32 = 0x302a27u32
+@export("grid_placed_dsTankGun")
+pub fn grid_placed_dsTankGun(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement, arg_paint: u32, arg_dark: u32) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsTankGun(mut m, mut out, mut rng, fused, arg_paint, arg_dark)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

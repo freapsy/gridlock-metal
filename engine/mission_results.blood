@@ -1,0 +1,247 @@
+namespace gridlock
+
+// A completed job is idempotent on the map, but still earns a repeat fee.
+@repr(C) pub struct MissionAward {
+    pay: i64 = 0, flags: u32, first: bool = false, won: bool = false, finale: bool = false
+}
+
+priv fn mission_award(flags: u32, index: i32, purse: i64, divisor: i64) -> MissionAward {
+    if index < 0 || index >= 32 { return MissionAward { flags: flags } }
+    let bit = 1u32 << index.to_u32()
+    let first = (flags & bit) == 0
+    MissionAward { flags: flags | bit, first: first, won: true, pay: if first { purse } else { purse / divisor } }
+}
+
+@export("grid_mission_pass")
+pub fn mission_pass(done: u32, index: i32, purse: i64) -> MissionAward {
+    let a = mission_award(done, index, purse, 4)
+    a.finale = index == 11 && a.first
+    a
+}
+
+@export("grid_mission_street")
+pub fn mission_street(raced: u32, index: i32, purse: i64, place: i32) -> MissionAward {
+    if place != 1 { return MissionAward { flags: raced } }
+    mission_award(raced, index, purse, 3)
+}
+
+@repr(C) pub struct MissionLap {
+    pay: i64, best: f32, medal: i32, record: bool
+}
+priv fn mission_lap(time: f32, best: f32) -> MissionLap {
+    let record = best == 0.0 || time < best
+    let medal = if time < 62.0 { 0i32 } else if time < 75.0 { 1i32 } else if time < 95.0 { 2i32 } else { 3i32 }
+    let fees = [1200i64, 600, 300, 50]
+    let fee = fees[medal.to_u64()]
+    MissionLap {
+        pay: if record { fee } else { fee / 4 }
+        best: if record { time } else { best }, medal: medal, record: record
+    }
+}
+@export("grid_mission_cross")
+pub fn mission_cross(time: f32, best: f32) -> MissionLap {
+    mission_lap(time, best)
+}
+
+// Success precedes leaving the spot and both timeouts. An open combo
+// extends the window by twelve seconds, but cannot override the boundary.
+@repr(C) pub struct MissionSpot {
+    score: i64, target: i64, fee: i64
+    start: f32, remaining: f32, dt: f32, distance: f32, radius: f32
+    flags: u32, index: i32, count: i32, combo: bool
+}
+@repr(C) pub struct MissionSpotResult {
+    points: i64, fee: i64 = 0, bonus: i64 = 0
+    remaining: f32, flags: u32, cleared: i32 = 0
+    won: bool = false, outside: bool = false, shortfall: bool = false, overtime: bool = false
+}
+priv fn mission_spot(s: MissionSpot) -> MissionSpotResult {
+    let a = MissionSpotResult {
+        points: s.score - s.start.to_i64(), remaining: s.remaining - s.dt, flags: s.flags
+    }
+    if a.points >= s.target {
+        let reward = mission_award(s.flags, s.index, s.fee, 4)
+        a.won = true
+        a.flags = reward.flags
+        a.fee = reward.pay
+        let bits = a.flags
+        while bits != 0 {
+            bits &= bits - 1
+            a.cleared += 1
+        }
+        if reward.first && a.cleared == s.count { a.bonus = 5000 }
+    } else if s.distance > s.radius { a.outside = true }
+    else if a.remaining <= 0.0 && !s.combo { a.shortfall = true }
+    else if a.remaining <= -12.0 { a.overtime = true }
+    a
+}
+@export("grid_mission_tricks")
+pub fn mission_tricks(s: MissionSpot) -> MissionSpotResult { mission_spot(s) }
+
+// A taxi and a courier share a streak multiplier. The taxi takes a hit to
+// its rate. A courier's parcel takes at most one hit per fall.
+@repr(C) pub struct MissionRun {
+    remaining: f32, fee: f32, condition: f32, fallen: f32
+    streak: i32, best: i32, shift: i64
+}
+@repr(C) pub struct MissionDelivery {
+    pay: i64 = 0, timer: f32 = 0.0
+    damage: bool = false, expired: bool = false, delivered: bool = false
+}
+
+priv fn mission_delivery(mut s: MissionRun, courier: bool, arrived: bool) -> MissionDelivery {
+    let a = MissionDelivery { timer: maxf(0.0, s.remaining) }
+    if s.remaining <= 0.0 {
+        a.expired = true
+        s.streak = 0
+    } else if arrived {
+        a.delivered = true
+        s.streak += 1
+        if courier && s.streak > s.best { s.best = s.streak }
+        let count = if s.streak < 10 { s.streak } else { 10i32 }
+        let multiplier = count.to_f32().fma(0.15, 1.0)
+        let base = if courier { s.fee * s.condition } else { s.fee }
+        let bonus = if courier { s.remaining * 0.8 } else { s.remaining * 0.6 }
+        a.pay = base.fma(multiplier, bonus).to_i64()
+        s.shift += a.pay
+    }
+    a
+}
+
+priv fn mission_fare(mut s: MissionRun, dt: f32, distance: f32, route: f32,
+                    health: f32, fresh: bool, at_stop: bool, speed: f32) -> MissionDelivery {
+    if fresh {
+        s.remaining = maxf(distance * 1.25, route) / 7.0 + 40.0
+        s.fee = distance.fma(0.045, 8.0)
+        s.condition = health
+    }
+    s.remaining -= dt
+    let damage = s.condition - health > 0.06
+    if damage {
+        s.condition = health
+        s.fee *= 0.85
+    }
+    let a = mission_delivery(mut s, false, at_stop && speed < 1.2)
+    a.damage = damage
+    a
+}
+
+@export("grid_mission_taxi")
+pub fn mission_taxi(mut s: MissionRun, dt: f32, distance: f32, route: f32,
+                    health: f32, fresh: bool, at_stop: bool, speed: f32) -> MissionDelivery {
+    mission_fare(mut s, dt, distance, route, health, fresh, at_stop, speed)
+}
+
+priv fn mission_package(mut s: MissionRun, dt: f32, route: f32, pending: bool,
+                        down: bool, at_stop: bool, speed: f32) -> MissionDelivery {
+    let damage = false
+    if pending {
+        // A newly planned route starts with a full clock, even on a long frame.
+        s.remaining = maxf(30.0, route / 6.2 + 28.0)
+        s.fee = (90 + (route * 0.30).to_i32()).to_f32()
+        s.condition = 1.0
+        s.fallen = 0.0
+    } else {
+        s.remaining -= dt
+        if down && s.fallen < 1.0 && s.condition > 0.55 {
+            s.fallen = 1.0
+            s.condition = maxf(0.55, s.condition - 0.25)
+            damage = true
+        }
+        if !down { s.fallen = 0.0 }
+    }
+    let a = mission_delivery(mut s, true, at_stop && speed < 1.4)
+    a.damage = damage
+    a
+}
+@export("grid_mission_courier")
+pub fn mission_courier(mut s: MissionRun, dt: f32, route: f32, pending: bool,
+                       down: bool, at_stop: bool, speed: f32) -> MissionDelivery {
+    mission_package(mut s, dt, route, pending, down, at_stop, speed)
+}
+
+// A stopped suspect counts even on the last tick. When the suspect escapes,
+// the host still runs the driver's final tick before releasing the car.
+@repr(C) pub struct MissionChase {
+    shift: i64, streak: i32, level: i32, remaining: f32, health: f32
+    impact: f32, speed: f32, distance: f32, dt: f32, boxed: bool, wrecked: bool
+}
+@repr(C) pub struct MissionArrest {
+    shift: i64, pay: i64 = 0, streak: i32, level: i32
+    remaining: f32, health: f32, top: f32 = 0.0, meter: f32 = 0.0
+    stopped: bool = false, escaped: bool = false
+}
+priv fn mission_arrest(s: MissionChase) -> MissionArrest {
+    let a = MissionArrest {
+        shift: s.shift, streak: s.streak, level: s.level, remaining: s.remaining - s.dt, health: s.health
+    }
+    if s.impact != 0.0 { a.health = maxf(0.05, s.impact.fma(-0.025, a.health)) }
+    if s.boxed {
+        let rate = if s.speed < 3.0 { -0.12f32 } else { -0.05f32 }
+        a.health = maxf(0.05, rate.fma(s.dt, a.health))
+    }
+    if s.wrecked || a.health < 0.5 {
+        a.stopped = true
+        a.streak += 1
+        a.pay = 150 * (if s.level < 12 { s.level } else { 12i32 }).to_i64() + 100
+        a.shift += a.pay
+    } else {
+        let level = if s.level < 8 { s.level } else { 8i32 }
+        a.top = level.to_f32().fma(0.8, 14.0)
+        if s.distance > 110.0 { a.top *= 0.55 }
+        a.meter = clamp((a.health - 0.5) * 2.0, 0.0, 1.0)
+        if a.remaining <= 0.0 {
+            a.escaped = true
+            a.streak = 0
+            a.level = 0
+        }
+    }
+    a
+}
+@export("grid_mission_vigil")
+pub fn mission_vigil(s: MissionChase) -> MissionArrest { mission_arrest(s) }
+
+test "mission results replay fees and medal thresholds" {
+    assert mission_award(1, 0, 401, 4).pay == 100
+    assert mission_award(1, 1, 401, 4).flags == 3
+    assert mission_lap(62.0, 62.0).pay == 150
+    assert mission_lap(95.0, 94.0).pay == 12
+}
+
+test "mission results win precedes timeout and the last spot pays once" {
+    let s = MissionSpot {
+        score: 100, target: 100, fee: 400, start: 0.0, remaining: 0.0, dt: 12.0,
+        distance: 81.0, radius: 80.0, flags: 127, index: 7, count: 8, combo: false
+    }
+    assert mission_spot(s).bonus == 5000
+    s.flags = 255
+    assert mission_spot(s).bonus == 0
+    s.score = 99
+    assert mission_spot(s).outside
+    s.distance = 80.0
+    assert mission_spot(s).shortfall
+    s.combo = true
+    assert mission_spot(s).overtime
+}
+
+test "mission results one dent per fall and no late deliveries" {
+    let s = MissionRun { remaining: 0.0, fee: 0.0, condition: 0.0, fallen: 0.0, streak: 7, best: 8, shift: 0 }
+    let setup = mission_package(mut s, 2.0, 1.0, true, false, false, 0.0)
+    assert setup.timer == 30.0 && s.fee == 90.0
+    assert mission_package(mut s, 1.0, 0.0, false, true, false, 0.0).damage
+    assert !mission_package(mut s, 1.0, 0.0, false, true, false, 0.0).damage
+    assert s.condition == 0.75
+    assert mission_package(mut s, 28.0, 0.0, false, false, true, 0.0).expired
+    assert s.streak == 0 && s.shift == 0
+}
+
+test "mission results arrest takes precedence over escape" {
+    let s = MissionChase {
+        shift: 1, streak: 2, level: 13, remaining: 0.1, health: 0.5, impact: 0.0,
+        speed: 0.0, distance: 0.0, dt: 0.1, boxed: true, wrecked: false
+    }
+    let a = mission_arrest(s)
+    assert a.stopped && !a.escaped && a.shift == 1901 && a.streak == 3
+    s.boxed = false
+    assert mission_arrest(s).escaped
+}

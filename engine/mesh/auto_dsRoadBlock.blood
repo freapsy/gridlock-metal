@@ -1,0 +1,130 @@
+namespace mesh
+
+// Generated from street_parts.h::dsRoadBlock
+
+priv fn gen_rot_axis_dsRoadBlock(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsRoadBlock_rbox0(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_c: V3, z_h: V3, z_ax: V3, z_ang: f32) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(z_c), fused), gen_rot_axis_dsRoadBlock(norm(z_ax), z_ang), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), z_h, 0i32)
+    m.xf = z_X0
+}
+
+priv fn model_dsRoadBlock(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    let z_fConc: Finish = finish(0x8F8B82u32, 14i32, 0.86, 0.0, 0.0)
+    let z_fCore: Finish = finish(0x706C64u32, 14i32, 0.92, 0.0, 0.0)
+    let z_fCore2: Finish = finish(0x5F5C55u32, 14i32, 0.93, 0.0, 0.0)
+    let z_fDark: Finish = finish(0x504D47u32, 14i32, 0.94, 0.0, 0.0)
+    let z_fMoss: Finish = finish(0x4A5230u32, 0i32, 0.97, 0.0, 0.0)
+    let z_fRub: Finish = finish(0x7E7A71u32, 14i32, 0.91, 0.0, 0.0)
+    let z_fSteel: Finish = finish(0x6E685Fu32, 7i32, 0.52, 0.0, 0.75)
+    let z_fSteelD: Finish = finish(0x56524Bu32, 7i32, 0.6, 0.0, 0.6)
+    let z_fPlug: Finish = finish(0x5E5A53u32, 14i32, 0.95, 0.0, 0.0)
+    m.xf = z_X0
+    m.st = z_fConc
+    mb_roundBox(mut m, mut out, v(0.0, 0.07, 0.0), v(0.592, 0.07, 0.293), 0.022)
+    mb_roundBox(mut m, mut out, v(0.0, 0.3425, 0.0), v(0.565, 0.2175, 0.272), 0.035)
+    mb_roundBox(mut m, mut out, v(0.0, 0.5525, 0.0), v(0.54, 0.0175, 0.25), 0.014)
+    m.st = z_fCore
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(0.521, 0.549, 0.233), v(0.014, 0.018, 0.014), v(0.3, 1.0, 0.4), draw(mut rng, 0.24, 0.34, fused))
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(0.576, 0.034, 0.278), v(0.014, 0.02, 0.011), v(0.3, 1.0, 0.4), draw(mut rng, 0.16, 0.24, fused))
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(0.55, 0.315, -0.258), v(0.012, 0.032, 0.011), v(0.2, 1.0, 0.3), draw(mut rng, 0.26, 0.36, fused))
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(-0.06, 0.55, 0.264), v(0.016, 0.009, 0.008), v(0.3, 1.0, 0.2), draw(mut rng, 0.18, 0.28, fused))
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(0.2, 0.55, 0.265), v(0.012, 0.008, 0.007), v(0.2, 1.0, 0.3), draw(mut rng, 0.16, 0.26, fused))
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(0.12, 0.55, -0.264), v(0.015, 0.009, 0.008), v(0.3, 1.0, -0.2), draw(mut rng, 0.18, 0.28, fused))
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(0.558, 0.44, -0.265), v(0.009, 0.02, 0.008), v(0.2, 1.0, 0.3), draw(mut rng, 0.24, 0.34, fused))
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(-0.3, 0.132, 0.284), v(0.018, 0.007, 0.007), v(0.2, 1.0, 0.25), draw(mut rng, 0.16, 0.24, fused))
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(-0.52, 0.548, -0.232), v(0.014, 0.019, 0.013), v(0.4, 1.0, -0.3), draw(mut rng, 0.26, 0.36, fused))
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(0.32, 0.007, -0.283), v(0.016, 0.007, 0.01), v(0.0, 1.0, 0.0), draw(mut rng, -0.33, -0.18, fused))
+    m.st = z_fCore2
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(0.548, 0.542, 0.254), v(0.012, 0.015, 0.011), v(1.0, 0.25, 0.5), draw(mut rng, 0.22, 0.32, fused))
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(-0.546, 0.541, -0.253), v(0.012, 0.014, 0.011), v(0.3, 1.0, 0.4), draw(mut rng, 0.2, 0.3, fused))
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(0.585, 0.052, 0.281), v(0.008, 0.013, 0.008), v(0.4, 1.0, 0.2), draw(mut rng, 0.18, 0.26, fused))
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(0.559, 0.288, -0.263), v(0.007, 0.017, 0.007), v(0.3, 1.0, 0.2), draw(mut rng, 0.2, 0.28, fused))
+    m.st = z_fDark
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(0.555, 0.55, 0.262), v(0.006, 0.007, 0.005), v(1.0, 0.4, 0.2), 0.3)
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(-0.552, 0.551, -0.26), v(0.006, 0.007, 0.005), v(0.2, 1.0, 0.3), 0.3)
+    m.st = z_fConc
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(0.57, 0.009, 0.13), v(0.02, 0.009, 0.014), v(0.0, 1.0, 0.0), draw(mut rng, 0.35, 0.55, fused))
+    f_dsRoadBlock_rbox0(fused, mut m, mut out, z_X0, v(-0.572, 0.008, 0.2), v(0.016, 0.008, 0.012), v(0.0, 1.0, 0.0), draw(mut rng, 0.22, 0.36, fused))
+    m.st = z_fRub
+    mb_quad(mut m, mut out, v(-0.42, 0.215, 0.2726), v(0.33, 0.195, 0.2726), v(0.42, 0.445, 0.2726), v(-0.34, 0.468, 0.2726))
+    mb_quad(mut m, mut out, v(0.36, 0.205, -0.2726), v(-0.4, 0.225, -0.2726), v(-0.34, 0.462, -0.2726), v(0.41, 0.44, -0.2726))
+    m.st = z_fMoss
+    mb_quad(mut m, mut out, v(-0.566, 0.024, 0.2935), v(-0.32, 0.024, 0.2935), v(-0.32, 0.1, 0.2935), v(-0.566, 0.066, 0.2935))
+    mb_quad(mut m, mut out, v(-0.32, 0.024, 0.2935), v(-0.04, 0.024, 0.2935), v(-0.04, 0.05, 0.2935), v(-0.32, 0.1, 0.2935))
+    mb_quad(mut m, mut out, v(-0.04, 0.024, 0.2935), v(0.28, 0.024, 0.2935), v(0.28, 0.094, 0.2935), v(-0.04, 0.05, 0.2935))
+    mb_quad(mut m, mut out, v(0.28, 0.024, 0.2935), v(0.566, 0.024, 0.2935), v(0.566, 0.06, 0.2935), v(0.28, 0.094, 0.2935))
+    mb_quad(mut m, mut out, v(-0.28, 0.024, -0.2935), v(-0.566, 0.024, -0.2935), v(-0.566, 0.056, -0.2935), v(-0.28, 0.09, -0.2935))
+    mb_quad(mut m, mut out, v(0.05, 0.024, -0.2935), v(-0.28, 0.024, -0.2935), v(-0.28, 0.09, -0.2935), v(0.05, 0.046, -0.2935))
+    mb_quad(mut m, mut out, v(0.31, 0.024, -0.2935), v(0.05, 0.024, -0.2935), v(0.05, 0.046, -0.2935), v(0.31, 0.098, -0.2935))
+    mb_quad(mut m, mut out, v(0.566, 0.024, -0.2935), v(0.31, 0.024, -0.2935), v(0.31, 0.098, -0.2935), v(0.566, 0.064, -0.2935))
+    mb_quad(mut m, mut out, v(0.5925, 0.024, -0.09), v(0.5925, 0.024, -0.266), v(0.5925, 0.07, -0.266), v(0.5925, 0.096, -0.09))
+    mb_quad(mut m, mut out, v(0.5925, 0.024, 0.07), v(0.5925, 0.024, -0.09), v(0.5925, 0.096, -0.09), v(0.5925, 0.05, 0.07))
+    mb_quad(mut m, mut out, v(0.5925, 0.024, 0.266), v(0.5925, 0.024, 0.07), v(0.5925, 0.05, 0.07), v(0.5925, 0.082, 0.266))
+    mb_quad(mut m, mut out, v(-0.5925, 0.024, -0.266), v(-0.5925, 0.024, -0.07), v(-0.5925, 0.052, -0.07), v(-0.5925, 0.078, -0.266))
+    mb_quad(mut m, mut out, v(-0.5925, 0.024, -0.07), v(-0.5925, 0.024, 0.09), v(-0.5925, 0.094, 0.09), v(-0.5925, 0.052, -0.07))
+    mb_quad(mut m, mut out, v(-0.5925, 0.024, 0.09), v(-0.5925, 0.024, 0.266), v(-0.5925, 0.062, 0.266), v(-0.5925, 0.094, 0.09))
+    m.xf = z_X0
+    for z_e in 0i32..2i32 {
+        let z_sx: f32 = (if (z_e == 0i32) { 1.0 } else { -1.0 })
+        m.xf = compose(compose(z_X0, trans(v((0.3 * z_sx), 0.0, 0.0)), fused), rot_y((0.38 * z_sx)), fused)
+        m.st = z_fSteelD
+        mb_cyl(mut m, mut out, v(0.0, 0.556, 0.0), v(0.0, 0.577, 0.0), 0.03, 0.026, 10i32, true)
+        m.st = z_fSteel
+        let z_pts: [V3; 13] = [zero(); 13]
+        let _len_z_pts: u64 = 0u64
+        for z_i in 0i32..13i32 {
+            let z_a: f32 = (-0.62 + ((4.38 * z_i.to_f32()) / 12.0))
+            z_pts[_len_z_pts] = v((0.021 * Geometry.cos(z_a)), mad(0.021, Geometry.sin(z_a), 0.572, fused), 0.0)
+            _len_z_pts = (_len_z_pts + 1u64)
+        }
+        mb_tube(mut m, mut out, z_pts, 0.0055, 6i32)
+        m.xf = z_X0
+    }
+    m.st = z_fPlug
+    mb_cyl(mut m, mut out, v(0.558, 0.335, 0.09), v(0.568, 0.335, 0.09), 0.009, 0.009, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.558, 0.335, -0.09), v(0.568, 0.335, -0.09), 0.009, 0.009, 8i32, true)
+    mb_cyl(mut m, mut out, v(-0.558, 0.335, 0.09), v(-0.568, 0.335, 0.09), 0.009, 0.009, 8i32, true)
+    mb_cyl(mut m, mut out, v(-0.558, 0.335, -0.09), v(-0.568, 0.335, -0.09), 0.009, 0.009, 8i32, true)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsRoadBlock")
+pub fn grid_placed_dsRoadBlock(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsRoadBlock(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

@@ -1,0 +1,179 @@
+namespace gridlock
+
+// Shared doorway geometry. The stage and timings come from player_entry.
+@derive(Copy) @repr(C) pub struct PedDoorFrame {
+    car: DynamicsVec, rotation: TrafficQuaternion
+    seat: DynamicsVec, half: DynamicsVec, local: DynamicsVec
+    door_x: f32, centre_y: f32, opening: f32
+    side: f32, yaw: f32, elapsed: f32, stage: i32
+}
+@derive(Copy) @repr(C) pub struct PedDoorStep {
+    position: DynamicsVec, start: DynamicsVec
+    heading: f32, floor_y: f32, duration: f32, scale: f32
+    two: bool, fem: bool
+}
+
+priv fn door_world(f: PedDoorFrame, point: DynamicsVec) -> DynamicsVec {
+    dyn_add(f.car,skate_rotate(f.rotation,point))
+}
+
+priv fn door_handle(f: PedDoorFrame) -> DynamicsVec needs { FpsTrig } {
+    let turn = FpsTrig.pair(dyn_abs(f.opening)*1.12*f.side)
+    let hinge = DynamicsVec { x: f.door_x+0.52, y: f.centre_y+0.10, z: f.side*f.half.z }
+    let z = 0.02f32*f.side
+    let offset = DynamicsVec { x: turn.c.fma(-0.92,-(z*turn.s*f.side)),
+                               y: 0.0, z: z.fma(turn.c,0.92*turn.s) }
+    door_world(f,dyn_add(hinge,offset))
+}
+
+priv fn door_reach(mut b: PedTakeBody, f: PedDoorFrame) needs { Math, FpsTrig } {
+    let t = f.elapsed
+    let hand = if f.side < 0.0 { 0u64 } else { 1u64 }
+    let sign = motion_axis(hand)
+    let up = DynamicsVec { x: 0.0, y: 1.0, z: 0.0 }
+    let front = ped_heading(f.yaw)
+    let right = contact_cross(front,up)
+    let empty = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+
+    if f.stage == ENTRY_OPEN {
+        let pull = smooth(0.20,0.55,t)
+        let lean = (1.0f32-pull).fma(0.16,-0.06*pull)
+        b.spine = contact_unit(pose_offset(b.spine,front,lean))
+        b.pelvis = dyn_sub(b.pelvis,pose_axes(front,0.09*pull,up,0.03*Math.sin(PI*pull)))
+        b.shR = contact_unit(pose_offset(b.shR,front,sign*pull.fma(-0.45,0.25)))
+        let weight = smooth(0.0,0.18,t)*(1.0-smooth(0.58,0.66,t))
+        aim_reach(mut b,hand,door_handle(f),pose_axes(up,-1.0,right,sign*0.6),empty,weight)
+        return
+    }
+
+    if f.stage == ENTRY_SMASH {
+        let wind = smooth(0.0,0.24,t)*(1.0-smooth(0.28,0.37,t))
+        let hit = smooth(0.28,0.37,t)*(1.0-smooth(0.42,0.60,t))
+        let inside = smooth(0.52,0.74,t)*(1.0-smooth(0.90,1.02,t))
+        b.shR = contact_unit(pose_offset(b.shR,front,sign*hit.fma(0.75,-0.45*wind)))
+        let lean = wind.fma(-0.10,hit.fma(0.16,0.22*inside))
+        b.spine = contact_unit(pose_offset(pose_offset(b.spine,front,lean),right,-sign*0.10*inside))
+        let shift = inside.fma(0.06,hit.fma(0.10,-0.05*wind))
+        b.pelvis = dyn_add(b.pelvis,pose_axes(front,shift,up,-0.05*(wind+hit)))
+        let offset = sign*b.width
+        let shoulder = aim_shoulder(mut b,offset)
+        let forward = pose_offset(pose_offset(shoulder,right,-sign*0.20),front,hit.fma(0.10,0.10))
+        let pole = pose_offset(pose_offset(front,up,0.15),right,sign*0.30)
+        aim_reach(mut b,hand,pose_offset(forward,up,-0.04),pole,empty,maxf(wind,hit))
+        let lock = DynamicsVec { x: f.door_x+0.05, y: f.half.y.fma(0.32,f.centre_y),
+                                 z: f.side*(f.half.z-0.10) }
+        aim_reach(mut b,hand,door_world(f,lock),pose_axes(up,0.6,right,sign),empty,inside)
+        return
+    }
+
+    // Both hands move together from the driver's seat towards the opening.
+    let reach = smooth(0.0,0.40,t)
+    let pull = smooth(0.48,0.92,t)
+    let leaned = pose_offset(b.spine,front,0.55*reach*(1.0-pull))
+    b.spine = contact_unit(pose_offset(leaned,front,-0.25*pull))
+    b.pelvis = dyn_sub(b.pelvis,pose_axes(up,0.10*reach,front,0.10*pull))
+    b.shR = contact_unit(pose_offset(b.shR,front,0.5*pull))
+    let start = door_world(f,dyn_add(f.seat,DynamicsVec { x:0.05, y:0.35, z:f.side*0.12 }))
+    let end = door_world(f,dyn_add(f.local,DynamicsVec { x:-0.70, y:1.0, z:f.side*0.40 }))
+    let target = pose_mix(start,end,pull)
+    let weight = reach*smooth(1.10,0.90,t)
+    for q in 0u64..2u64 {
+        let s = motion_axis(q)
+        aim_reach(mut b,q,pose_offset(target,right,s*0.10),pose_axes(up,-1.0,right,s*0.50),empty,weight)
+    }
+}
+
+@export("grid_ped_door_reach")
+pub fn ped_door_reach(mut b: PedTakeBody, f: PedDoorFrame) needs { Math, FpsTrig } {
+    door_reach(mut b,f)
+}
+
+// The two half-entry poses use the same channel order as ped_clip.
+// The inner leg steps into the car or swings over the saddle.
+priv fn door_pose_key(mut key: [f32], seat: f32, two: bool, mirror: bool) {
+    let pose = if two {
+        [0.0f32,0.0,seat+0.16,0.15,0.25,0.25,0.0,0.0,
+         0.0,0.0,0.08,0.0, -0.35,seat*0.55,0.30,-0.8,
+         0.30,-0.18,0.05, 0.30,-0.18,0.05, -0.30]
+    } else {
+        [0.0f32,0.0,maxf(0.60,seat+0.10),0.25,0.62,0.30,0.0,0.20,
+         -0.02,0.0,0.10,0.0, 0.42,maxf(0.05,seat-0.42),0.18,0.20,
+         0.20,0.05,0.10, 0.34,-0.10,0.16, -0.20]
+    }
+    for i in 0u64..CLIP_WIDTH { key[i] = pose[i] }
+    if mirror {
+        for i in 5u64..8u64 { key[i] = -pose[i] }
+        for i in CLIP_FOOT..CLIP_HAND {
+            key[i] = if i < 12 { pose[i+4] } else { pose[i-4] }
+        }
+        for i in CLIP_HAND..CLIP_GAZE {
+            key[i] = if i < 19 { pose[i+3] } else { pose[i-3] }
+        }
+    }
+}
+
+priv fn door_duck(mut k: PedSkeleton, f: PedDoorFrame, step: PedDoorStep) needs { Math, FpsTrig } {
+    let local = f.local
+    local.z -= f.side*(if step.two { 0.16 } else { 0.26 })
+    if !step.two { local.x += 0.22 }
+    let p = door_world(f,local)
+    p.y = if step.floor_y < f.car.y-0.5 { f.car.y } else { step.floor_y }
+    let key = [0.0f32;23]
+    door_pose_key(mut key,f.seat.y,step.two,f.side>0.0)
+    let zero = DynamicsVec { x:0.0, y:0.0, z:0.0 }
+    let b = PedTakeBody {
+        pelvis:zero, up:zero, hipR:zero, spine:zero, shR:zero, ankle:[zero;2],
+        toe:[zero;2], hand:[zero;2], look:zero, knee:[zero;2], elbow:[zero;2],
+        foot_up:[zero;2], palm:[zero;2], width:0.172, girth:1.0
+    }
+    let frame = PedClipFrame { position:p, yaw:step.heading, time:0.0, grip:0.0, fem:step.fem }
+    clip_pose(mut b,frame,key)
+    solve_skeleton(mut k,b)
+    if step.scale != 1.0 {
+        for i in 0u64..23u64 { k.j[i] = pose_mix(p,k.j[i],step.scale) }
+    }
+}
+
+priv fn door_blend(mut k: PedSkeleton, a: PedSkeleton, b: PedSkeleton, parent: [u8], t: f32)
+    needs { Math, SurveyAngle, FpsTrig } {
+    if t <= 0.0 {
+        for i in 0u64..23u64 { k.j[i] = a.j[i] }
+    } else if t >= 1.0 {
+        for i in 0u64..23u64 { k.j[i] = b.j[i] }
+    } else { blend_skeleton(mut k,a,b,parent,t,false) }
+}
+
+priv fn door_transfer(mut k: PedSkeleton, f: PedDoorFrame, step: PedDoorStep,
+                      stand: PedSkeleton, seated: PedSkeleton, parent: [u8])
+    needs { Math, SurveyAngle, FpsTrig } {
+    let duck = stand
+    door_duck(mut duck,f,step)
+    if f.stage == ENTRY_OUT {
+        let delay = if step.two { 0.0f32 } else { 0.10f32 }
+        let duration = if step.two { 0.36f32 } else { 0.60f32 }
+        let u = dyn_sat((f.elapsed-delay)/(duration-delay))
+        if u < 0.5 { door_blend(mut k,seated,duck,parent,smooth(0.0,0.5,u)) }
+        else { door_blend(mut k,duck,stand,parent,smooth(0.5,1.0,u)) }
+    } else {
+        let start = stand
+        move_skeleton(mut start,step.position,step.start,0.0)
+        let u = dyn_sat(f.elapsed/step.duration)
+        if u < 0.42 { door_blend(mut k,start,duck,parent,smooth(0.0,0.42,u)) }
+        else { door_blend(mut k,duck,seated,parent,smooth(0.42,1.0,u)) }
+    }
+}
+
+@export("grid_ped_door_transfer")
+pub fn ped_door_transfer(mut k: PedSkeleton, f: PedDoorFrame, step: PedDoorStep,
+                         stand: PedSkeleton, seated: PedSkeleton, parent: [u8])
+    needs { Math, SurveyAngle, FpsTrig } {
+    door_transfer(mut k,f,step,stand,seated,parent)
+}
+
+test "right doorway swaps the leading leg and arm and reverses the lean" {
+    let key = [0.0f32;23]
+    door_pose_key(mut key,0.60,false,true)
+    assert key[5] == -0.30 && key[7] == -0.20 && key[8] == 0.42 && key[16] == 0.34
+    door_pose_key(mut key,0.60,true,false)
+    assert key[8] == 0.0 && key[12] == -0.35 && key[15] == -0.80
+}

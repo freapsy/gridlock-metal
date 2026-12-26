@@ -1,0 +1,135 @@
+namespace gridlock
+
+// The host excludes links, single lanes and drivers still on cooldown.
+// A successful change consumes RNG in extend() and updates the lane index.
+// A failed change consumes none, so the pending signal can be prepared here.
+@derive(Copy) @repr(C) pub struct QueueLane {
+    left: i32, right: i32, kind: i32, foe: i32, leader_halt: i32
+    position: f32, remaining: f32, way: f32, lateral: f32
+    speed: f32, wait: f32, rude: f32, asked: f32, dt: f32
+    car: bool, stopping: bool
+}
+@repr(C) pub struct QueueChoice {
+    first: i32, second: i32, gain: f32, target: i32, asked: f32, request: bool
+}
+
+@export("grid_queue_lane")
+pub fn queue_lane(mut g: Rng, q: QueueLane) -> QueueChoice {
+    let choice = QueueChoice {first:-1,second:-1,gain:0.0,target:-1,asked:q.asked,request:false}
+    if q.stopping || q.remaining<=15.0 || q.position<=6.0 || q.way>0.0 ||
+       traffic_flow_abs(q.lateral)>=0.5 { return choice }
+    let stuck = q.foe>=0 && (q.foe>=1000 || q.leader_halt!=0)
+    choice.gain = if stuck || q.wait>4.0 { 0.12 } else if q.kind==VK_BUS { 3.0 }
+                else { traffic_lerp(1.5,0.5,q.rude) }
+    // Even a bus with a mandatory move to the right draws the side first.
+    choice.first = if rng_chance(mut g,0.5) { q.left } else { q.right }
+    choice.second = if choice.first==q.left { q.right } else { q.left }
+    if q.kind==VK_BUS && q.right>=0 {
+        choice.first = q.right
+        choice.second = -1
+        choice.gain = -0.6
+    }
+    if !q.car && q.kind==VK_BMX { choice.gain = 9.0 }
+    if q.wait>3.0 && stuck && q.car && q.speed<1.0 {
+        choice.request = true
+        choice.asked = if q.asked>14.0 { -8.0 } else { q.asked+q.dt }
+        if choice.asked>0.0 {
+            choice.target = if choice.first>=0 { choice.first } else { choice.second }
+        }
+    }
+    choice
+}
+
+// 'remaining' and junction flags refer to the lane at entry. The driver's
+// position, lateral offset and history already reflect a successful change.
+@derive(Copy) @repr(C) pub struct QueueStatus {
+    me: i32, slot: i32, foe: i32, hero_slot: i32, generation: u32
+    leader_halt: i32, leader_foe: i32, leader_gen: u32, leader_quiet: f32, leader_speed: f32
+    pedestrian_speed: f32, remaining: f32, position: f32, dt: f32
+    now: f32, horn_at: f32, distance: f32, honk: f32, rude: f32, wait: f32
+    quiet: f32, want: f32, push: f32, reverse_left: f32, since_reverse: f32
+    lane_gap: f32, object_gap: f32, swing: f32
+    link: bool, fork: bool, previous: bool
+}
+@repr(C) pub struct QueueEffects {
+    honk: f32, volume: f32, shout: f32, push: f32, reverse: f32
+    follower: i32, skid: bool, replan: bool
+}
+
+priv fn queue_impatient(mut g: Rng, q: QueueStatus, hero: bool) -> bool {
+    let timeout = if hero { 1.6f32 } else { 11.0f32 }
+    if q.distance>=130.0 || q.honk>= -timeout*(1.5-q.rude) { return false }
+    if !hero && !(q.now-q.horn_at>1.2 || q.now<q.horn_at) { return false }
+    let threshold = if hero { 1.0 } else { q.rude.fma(-3.0,7.0) }
+    if q.wait>threshold {
+        let hot = q.foe<0 || q.foe>=1000 || q.leader_halt!=0
+        if rng_chance(mut g,if hero { 0.5 } else if hot { 0.10 } else { 0.035 }) { return true }
+    }
+    // A second draw is possible only if the ordinary attempt failed.
+    q.quiet>0.0 && q.foe>=0 && q.foe<1000 && q.leader_quiet<=0.0 &&
+        q.leader_speed<0.3 && q.rude>0.5 && rng_chance(mut g,0.06)
+}
+
+@export("grid_traffic_queue")
+pub fn traffic_queue(mut g: Rng, q: QueueStatus, a: TrafficView, objects: [TrafficObstacle]) -> QueueEffects {
+    let result = QueueEffects {honk:q.honk,volume:0.0,shout:0.0,push:q.push-q.dt,
+                              reverse:0.0,follower:-1,skid:false,replan:false}
+    let hero = q.foe==3000 || (q.hero_slot>=0 && q.foe==1000+q.hero_slot)
+    if a.speed<1.0 && queue_impatient(mut g,q,hero) {
+        if q.honk<=0.0 {
+            result.honk = rng_range(mut g,0.35,0.75)
+            result.volume = if hero { 0.55 } else { 0.42 }
+        }
+        if hero && q.distance<16.0 && !a.two && rng_chance(mut g,0.3) {
+            result.shout = if (q.generation & 1u32)!=0 { 1.6 } else { 1.0 }
+        }
+    }
+    if q.want< -5.0 && a.speed>4.0 && q.honk< -1.0 && rng_chance(mut g,0.1) {
+        result.honk = rng_range(mut g,0.35,0.75)
+        result.volume = 0.5
+        result.skid = a.speed>8.0 && q.distance<60.0 && !a.two
+    }
+    result.replan = !q.link && q.wait>9.0 && q.remaining>8.0 && q.fork && rng_chance(mut g,0.2)
+
+    if a.speed>=0.05 || a.two || q.reverse_left>0.0 ||
+       (q.link && traffic_flow_abs(a.offset)>=2.5) { return result }
+    let pushed = result.push>0.0
+    let gap = traffic_flow_min(q.lane_gap,q.object_gap)
+    if !pushed {
+        if q.wait<=3.0 || q.since_reverse<=3.0 || gap>=q.swing-1.0 || q.foe<0 { return result }
+        if q.foe>=1000 {
+            if q.pedestrian_speed>0.3 { return result }
+        } else {
+            let ring = q.wait>5.0 && q.leader_foe==q.me && q.generation>q.leader_gen
+            if q.leader_halt!=BG_GOODS_HALT && !ring { return result }
+        }
+    }
+    let behind = traffic_space(a,q.me,q.slot,-1.0,objects)
+    let limit = if q.link || q.previous { 12.0 } else { q.position-5.0 }
+    let room = traffic_flow_min(limit,behind.room)-0.6
+    let need = if pushed { 3.0 } else { q.swing-gap }
+    if room<need && behind.who>=0 && behind.who<1000 { result.follower = behind.who }
+    if room>traffic_flow_min(need,1.0) {
+        result.reverse = traffic_flow_min(need,room)
+        result.push = 0.0
+    }
+    result
+}
+
+test "bus draws one side before the right override, threshold rejects without a draw" {
+    let q = QueueLane {left:4,right:6,kind:VK_BUS,foe:1002,leader_halt:0,position:30.0,
+                       remaining:15.0,way:0.0,lateral:0.0,speed:0.0,wait:4.0,rude:0.8,
+                       asked:14.0,dt:0.25,car:true,stopping:false}
+    let g = rng_seed(313)
+    let expected = g
+    let edge = queue_lane(mut g,q)
+    assert edge.first== -1 && edge.second== -1 && !edge.request && g.s==expected.s
+    q.remaining = 15.01
+    rng_next(mut expected)
+    let bus = queue_lane(mut g,q)
+    assert bus.first==6 && bus.second== -1 && bus.gain== -0.6 && g.s==expected.s
+    assert bus.request && bus.asked==14.25 && bus.target==6
+    q.asked = bus.asked
+    let paused = queue_lane(mut g,q)
+    assert paused.request && paused.asked== -8.0 && paused.target== -1
+}

@@ -1,0 +1,24 @@
+namespace gridlock
+
+// Keep the kill clock running for the sound debounce, but never let an
+// earlier elimination turn the next ordinary impact into a red confirmation.
+@repr(C) pub struct ImpactCue {
+    alpha: f32, kill: bool, head: bool
+}
+@export("grid_impact_cue")
+pub fn impact_cue(hit: f32, kill: f32, head: bool) -> ImpactCue {
+    let confirmed = kill <= hit && kill < 0.38
+    let age = if confirmed { kill / 0.38 } else { hit / 0.20 }
+    ImpactCue { alpha:clamp(1.0-age,0.0,1.0), kill:confirmed, head:head && !confirmed }
+}
+
+test "a later hit does not inherit or revive a previous kill" {
+    let initial = impact_cue(0.0,0.0,true)
+    assert initial.kill && !initial.head && initial.alpha == 1.0
+    let next = impact_cue(0.0,0.08,false)
+    assert !next.kill && !next.head && next.alpha == 1.0
+    let head = impact_cue(0.05,0.13,true)
+    assert !head.kill && head.head && head.alpha > 0.7
+    assert impact_cue(0.21,0.29,false).alpha == 0.0
+    assert impact_cue(0.38,0.38,false).alpha == 0.0
+}

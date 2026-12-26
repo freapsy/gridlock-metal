@@ -1,0 +1,63 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct PedContactFrame {
+    speed: f32, distance: f32, alignment: f32, side: f32, cool: f32
+    board: bool, seated: bool, pram: bool
+}
+@repr(C) pub struct PedContactPlan {
+    fall: bool = false, stagger: bool = false, graze: bool = false
+    stun: f32 = 0.0, cool: f32 = 0.0, reaction: f32 = 0.0
+    rotation: f32 = 0.0, push: f32 = 0.0, retain: f32 = 1.0, kick: f32 = 0.0
+    volume: f32 = 0.0, look: f32 = 0.0
+}
+
+// Called only for a valid shoulder contact. Geometry and world effects stay in Life.
+@export("grid_ped_contact")
+pub fn ped_contact(f: PedContactFrame) -> PedContactPlan {
+    if !f.board && f.speed > 4.2 && f.alignment > 0.35 && !f.seated && !f.pram {
+        return PedContactPlan {
+            fall: true, push: minf(4.4, 2.2 + f.speed * 0.36),
+            retain: 0.60, kick: 0.18, volume: clamp(f.speed * 0.09, 0.30, 0.62)
+        }
+    }
+    let sign = if f.side >= 0.0 { 1.0f32 } else { -1.0f32 }
+    if f.board || f.speed > 3.2 {
+        return PedContactPlan {
+            stagger: true, stun: 1.05, cool: 2.0, reaction: 1.0, rotation: sign * 0.55,
+            push: minf(4.2, 2.2 + f.speed * 0.28), retain: 0.78, kick: 0.11, volume: 0.28, look: 3.0
+        }
+    }
+    if f.distance < 0.48 && f.cool <= 0.0 && !f.seated {
+        return PedContactPlan {
+            graze: true, stun: 0.45, cool: 1.25, reaction: 0.70, rotation: sign * 0.38,
+            push: clamp(1.3 + f.speed * 0.35, 1.4, 2.3), retain: 0.86, kick: 0.055,
+            volume: 0.16, look: 2.2
+        }
+    }
+    PedContactPlan {}
+}
+
+test "fast frontal contact, glancing contact, and pram protection" {
+    let f = PedContactFrame { speed:7.0, distance:0.3, alignment:0.36, side:0.0,
+        cool:0.0, board:false, seated:false, pram:false }
+    let p = ped_contact(f)
+    assert p.fall && p.push == 4.4 && p.volume == 0.62
+    f.alignment = 0.35
+    assert ped_contact(f).stagger
+    f.alignment = 1.0
+    f.pram = true
+    assert ped_contact(f).stagger
+}
+
+test "a light graze respects cooldown, side, and the strict distance limit" {
+    let f = PedContactFrame { speed:3.2, distance:0.48, alignment:1.0, side:-0.01,
+        cool:0.0, board:false, seated:false, pram:false }
+    assert !ped_contact(f).graze
+    f.distance = 0.47
+    let p = ped_contact(f)
+    assert p.graze && p.rotation == -0.38 && p.push == 2.3
+    f.cool = 0.01
+    assert !ped_contact(f).graze
+    f.board = true
+    assert ped_contact(f).stagger
+}

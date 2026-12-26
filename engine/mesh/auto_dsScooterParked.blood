@@ -1,0 +1,280 @@
+namespace mesh
+
+// Generated from block_parts.h::dsScooterParked
+
+priv fn f_dsScooterParked_paint0(fused: bool, mut m: Builder, mut out: [Command]) needs { Geometry, Extra } {
+    m.st = finish(0x9FDCC4u32, 17i32, 0.52, 0.0, 0.05)
+}
+
+priv fn f_dsScooterParked_chrome1(fused: bool, mut m: Builder, mut out: [Command]) needs { Geometry, Extra } {
+    m.st = finish(0xDCE3E6u32, 7i32, 0.18, 0.0, 1.0)
+}
+
+priv fn f_dsScooterParked_rubber2(fused: bool, mut m: Builder, mut out: [Command]) needs { Geometry, Extra } {
+    m.st = finish(0x202221u32, 23i32, 0.85, 0.0, 0.0)
+}
+
+priv fn f_dsScooterParked_gripMat3(fused: bool, mut m: Builder, mut out: [Command]) needs { Geometry, Extra } {
+    m.st = finish(0x1F2120u32, 24i32, 0.82, 0.0, 0.0)
+}
+
+priv fn f_dsScooterParked_dark4(fused: bool, mut m: Builder, mut out: [Command]) needs { Geometry, Extra } {
+    m.st = finish(0x35383Au32, 7i32, 0.58, 0.0, 0.65)
+}
+
+priv fn f_dsScooterParked_cowlZ5(fused: bool, z_x: f32, z_y: f32, z_s: i32) -> f32 needs { Geometry, Extra } {
+    let z_dx: f32 = ((z_x + 0.405) / 0.29)
+    let z_dy: f32 = ((z_y - 0.5) / 0.18)
+    let z_q: f32 = mad((-(z_dy)), z_dy, mad((-(z_dx)), z_dx, 1.0, fused), fused)
+    return (z_s.to_f32() * mad(0.115, Geometry.sqrt((if (z_q > 0.0) { z_q } else { 0.0 })), 0.17, fused))
+}
+
+priv fn f_dsScooterParked_fr6(fused: bool, z_hw: f32, z_z: f32) -> f32 needs { Geometry, Extra } {
+    let z_q: f32 = (z_z / z_hw)
+    return mad(0.006, mad((-(z_q)), z_q, 1.0, fused), 0.24, fused)
+}
+
+priv fn f_dsScooterParked_fpt7(fused: bool, z_hw: f32, z_wf: V3, z_a: f32, z_z: f32, z_off: f32) -> V3 needs { Geometry, Extra } {
+    let z_R: f32 = (f_dsScooterParked_fr6(fused, z_hw, z_z) + z_off)
+    return v(mad(z_R, Geometry.cos(z_a), z_wf.x, fused), mad(z_R, Geometry.sin(z_a), z_wf.y, fused), z_z)
+}
+
+priv fn model_dsScooterParked(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_wc: [V3; 2] = [v(0.625, 0.215, 0.0), v(-0.56, 0.23, 0.0)]
+    f_dsScooterParked_paint0(fused, mut m, mut out)
+    mb_roundBox(mut m, mut out, v(0.15, 0.3, 0.0), v(0.3, 0.028, 0.205), 0.015)
+    mb_roundBox(mut m, mut out, v(-0.255, 0.505, 0.0), v(0.415, 0.195, 0.125), 0.075)
+    f_dsScooterParked_rubber2(fused, mut m, mut out)
+    let _lo_1: i32 = -2i32
+    for z_i in _lo_1..3i32 {
+        let z_len: f32 = (0.245 + draw(mut rng, -0.008, 0.008, fused))
+        mb_box(mut m, mut out, v(0.135, 0.332, (z_i.to_f32() * 0.064)), v(z_len, 0.007, 0.026), 0i32)
+    }
+    f_dsScooterParked_chrome1(fused, mut m, mut out)
+    for _j_2 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_2 * 2i32))
+        mb_cyl(mut m, mut out, v(-0.136, 0.304, (z_s.to_f32() * 0.207)), v(0.438, 0.304, (z_s.to_f32() * 0.207)), 0.008, 0.008, 6i32, true)
+    }
+    f_dsScooterParked_paint0(fused, mut m, mut out)
+    mb_ball(mut m, mut out, v(0.455, 0.6, 0.0), v(0.075, 0.31, 0.23), 18i32, 10i32)
+    mb_ball(mut m, mut out, v(0.495, 0.63, 0.0), v(0.06, 0.17, 0.08), 11i32, 6i32)
+    m.st = finish(0x232625u32, 7i32, 0.58, 0.0, 0.4)
+    mb_ball(mut m, mut out, v(0.547, 0.63, 0.0), v(0.016, 0.105, 0.045), 9i32, 5i32)
+    f_dsScooterParked_chrome1(fused, mut m, mut out)
+    for z_k in 0i32..4i32 {
+        let z_y: f32 = (mad(0.04, z_k.to_f32(), 0.565, fused) + draw(mut rng, -0.002, 0.002, fused))
+        mb_box(mut m, mut out, v(0.562, z_y, 0.0), v(0.004, 0.0035, 0.02), 0i32)
+    }
+    mb_ball(mut m, mut out, v(0.514, 0.82, 0.0), v(0.01, 0.026, 0.02), 7i32, 4i32)
+    m.st = finish(0x25282Au32, 7i32, 0.55, 0.0, 0.6)
+    mb_ball(mut m, mut out, v(0.521, 0.82, 0.0), v(0.004, 0.013, 0.01), 6i32, 3i32)
+    f_dsScooterParked_rubber2(fused, mut m, mut out)
+    for z_w in 0i32..2i32 {
+        mb_ball(mut m, mut out, z_wc[z_w.to_u64()], v(0.215, 0.215, 0.055), 16i32, 8i32)
+    }
+    m.st = finish(0xB8BEC2u32, 7i32, 0.45, 0.0, 0.8)
+    for z_w_2 in 0i32..2i32 {
+        mb_cyl(mut m, mut out, v(z_wc[z_w_2.to_u64()].x, z_wc[z_w_2.to_u64()].y, -0.06), v(z_wc[z_w_2.to_u64()].x, z_wc[z_w_2.to_u64()].y, 0.06), 0.131, 0.131, 18i32, true)
+    }
+    f_dsScooterParked_chrome1(fused, mut m, mut out)
+    for z_w_3 in 0i32..2i32 {
+        for _j_3 in 0i32..2i32 {
+            let z_s_2: i32 = (-1i32 + (_j_3 * 2i32))
+            mb_ball(mut m, mut out, v(z_wc[z_w_3.to_u64()].x, z_wc[z_w_3.to_u64()].y, (z_s_2.to_f32() * 0.06)), v(0.048, 0.048, 0.024), 9i32, 5i32)
+            for z_k_2 in 0i32..4i32 {
+                let z_ang: f32 = (mad(3.14159265358979f32, 0.25, ((z_k_2.to_f32() * 3.14159265358979f32) * 0.5), fused) + draw(mut rng, -0.05, 0.05, fused))
+                mb_box(mut m, mut out, v(mad(0.086, Geometry.cos(z_ang), z_wc[z_w_3.to_u64()].x, fused), mad(0.086, Geometry.sin(z_ang), z_wc[z_w_3.to_u64()].y, fused), (z_s_2.to_f32() * 0.063)), v(0.009, 0.009, 0.007), 0i32)
+            }
+        }
+    }
+    let z_wf: V3 = v(0.625, 0.215, 0.0)
+    let z_a0: f32 = ((3.0 * 3.14159265358979f32) / 180.0)
+    let z_a1: f32 = ((148.0 * 3.14159265358979f32) / 180.0)
+    let z_hw: f32 = 0.084
+    f_dsScooterParked_paint0(fused, mut m, mut out)
+    let z_AN: i32 = 40i32
+    let z_ZN: i32 = 4i32
+    let _hi_4: i32 = (40i32)
+    for z_i_2 in 0i32.._hi_4 {
+        let z_t0: f32 = (z_a0 + (((z_a1 - z_a0) * z_i_2.to_f32()) / ((40i32)).to_f32()))
+        let z_t1: f32 = (z_a0 + (((z_a1 - z_a0) * ((z_i_2 + 1i32)).to_f32()) / ((40i32)).to_f32()))
+        let _hi_5: i32 = (4i32)
+        for z_j in 0i32.._hi_5 {
+            let z_z0: f32 = ((-(z_hw)) + (((2.0 * z_hw) * z_j.to_f32()) / ((4i32)).to_f32()))
+            let z_z1: f32 = ((-(z_hw)) + (((2.0 * z_hw) * ((z_j + 1i32)).to_f32()) / ((4i32)).to_f32()))
+            mb_quad(mut m, mut out, f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_t0, z_z0, 0.0), f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_t1, z_z0, 0.0), f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_t1, z_z1, 0.0), f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_t0, z_z1, 0.0))
+            mb_quad(mut m, mut out, f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_t0, z_z0, -0.014), f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_t0, z_z1, -0.014), f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_t1, z_z1, -0.014), f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_t1, z_z0, -0.014))
+        }
+    }
+    for _j_6 in 0i32..2i32 {
+        let z_s_3: i32 = (-1i32 + (_j_6 * 2i32))
+        let z_edge: [V3; 14] = [zero(); 14]
+        let _len_z_edge: u64 = 0u64
+        for z_k_3 in 0i32..14i32 {
+            let z_t: f32 = (z_a0 + (((z_a1 - z_a0) * z_k_3.to_f32()) / 13.0))
+            z_edge[_len_z_edge] = f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_t, (z_s_3.to_f32() * z_hw), -0.007)
+            _len_z_edge = (_len_z_edge + 1u64)
+        }
+        mb_tube(mut m, mut out, z_edge, 0.007, 5i32)
+    }
+    let _pts_7: [V3; 5] = [f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_a0, (-(z_hw)), -0.007), f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_a0, ((-(z_hw)) * 0.5), -0.007), f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_a0, 0.0, -0.007), f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_a0, (z_hw * 0.5), -0.007), f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_a0, z_hw, -0.007)]
+    mb_tube(mut m, mut out, _pts_7, 0.007, 6i32)
+    let _pts_8: [V3; 5] = [f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_a1, (-(z_hw)), -0.007), f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_a1, ((-(z_hw)) * 0.5), -0.007), f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_a1, 0.0, -0.007), f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_a1, (z_hw * 0.5), -0.007), f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_a1, z_hw, -0.007)]
+    mb_tube(mut m, mut out, _pts_8, 0.007, 6i32)
+    let z_ridge: [V3; 11] = [zero(); 11]
+    let _len_z_ridge: u64 = 0u64
+    for z_k_4 in 0i32..11i32 {
+        let z_t_2: f32 = (((6.0 * 3.14159265358979f32) / 180.0) + (((((140.0 - 6.0) * 3.14159265358979f32) / 180.0) * z_k_4.to_f32()) / 10.0))
+        z_ridge[_len_z_ridge] = f_dsScooterParked_fpt7(fused, z_hw, z_wf, z_t_2, 0.0, -0.003)
+        _len_z_ridge = (_len_z_ridge + 1u64)
+    }
+    mb_tube(mut m, mut out, z_ridge, 0.006, 4i32)
+    f_dsScooterParked_paint0(fused, mut m, mut out)
+    let _pts_9: [V3; 5] = [v(0.625, 0.215, -0.08), v(0.615, 0.25, -0.095), v(0.575, 0.37, -0.095), v(0.53, 0.52, -0.085), v(0.49, 0.66, -0.07)]
+    mb_tube(mut m, mut out, _pts_9, 0.024, 8i32)
+    f_dsScooterParked_chrome1(fused, mut m, mut out)
+    let _pts_10: [V3; 3] = [v(0.585, 0.37, -0.09), v(0.7, 0.385, -0.068), f_dsScooterParked_fpt7(fused, z_hw, z_wf, ((40.0 * 3.14159265358979f32) / 180.0), -0.045, -0.011)]
+    mb_tube(mut m, mut out, _pts_10, 0.007, 5i32)
+    let _pts_11: [V3; 2] = [v(0.625, 0.215, 0.078), f_dsScooterParked_fpt7(fused, z_hw, z_wf, ((40.0 * 3.14159265358979f32) / 180.0), 0.076, -0.009)]
+    mb_tube(mut m, mut out, _pts_11, 0.006, 5i32)
+    m.st = finish(0x242627u32, 7i32, 0.6, 0.0, 0.2)
+    mb_ball(mut m, mut out, v(-0.25, 0.703, 0.0), v(0.33, 0.025, 0.155), 9i32, 4i32)
+    m.st = finish(0x4C3526u32, 0i32, 0.72, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(-0.27, 0.77, 0.0), v(0.31, 0.075, 0.165), 14i32, 8i32)
+    mb_ball(mut m, mut out, v(0.015, 0.755, 0.0), v(0.075, 0.06, 0.115), 9i32, 5i32)
+    m.st = finish(0x7A5A3Eu32, 11i32, 0.8, 0.0, 0.0)
+    let z_hem: [V3; 19] = [zero(); 19]
+    let _len_z_hem: u64 = 0u64
+    for z_i_3 in 0i32..19i32 {
+        let z_t_3: f32 = ((6.28318530717959f32 * z_i_3.to_f32()) / 18.0)
+        z_hem[_len_z_hem] = v(mad(0.31, Geometry.cos(z_t_3), -0.27, fused), (0.772 + draw(mut rng, -0.001, 0.001, fused)), (0.165 * Geometry.sin(z_t_3)))
+        _len_z_hem = (_len_z_hem + 1u64)
+    }
+    mb_tube(mut m, mut out, z_hem, 0.0055, 4i32)
+    let z_seam: [V3; 10] = [zero(); 10]
+    let _len_z_seam: u64 = 0u64
+    for z_i_4 in 0i32..10i32 {
+        let z_x: f32 = (-0.535 + ((0.535 * z_i_4.to_f32()) / 9.0))
+        let z_dx: f32 = ((z_x + 0.27) / 0.31)
+        let z_q: f32 = mad((-(z_dx)), z_dx, 1.0, fused)
+        if (z_q < 0.0) {
+            z_q = 0.0
+        }
+        z_seam[_len_z_seam] = v(z_x, (mad(0.075, Geometry.sqrt(z_q), 0.77, fused) + 0.001), draw(mut rng, -0.001, 0.001, fused))
+        _len_z_seam = (_len_z_seam + 1u64)
+    }
+    mb_tube(mut m, mut out, z_seam, 0.0045, 4i32)
+    f_dsScooterParked_chrome1(fused, mut m, mut out)
+    let _pts_12: [V3; 7] = [v(-0.44, 0.738, -0.105), v(-0.53, 0.765, -0.13), v(-0.59, 0.785, -0.09), v(-0.605, 0.79, 0.0), v(-0.59, 0.785, 0.09), v(-0.53, 0.765, 0.13), v(-0.44, 0.738, 0.105)]
+    mb_tube(mut m, mut out, _pts_12, 0.008, 6i32)
+    f_dsScooterParked_paint0(fused, mut m, mut out)
+    for _j_13 in 0i32..2i32 {
+        let z_s_4: i32 = (-1i32 + (_j_13 * 2i32))
+        mb_ball(mut m, mut out, v(-0.405, 0.5, (z_s_4.to_f32() * 0.17)), v(0.29, 0.18, 0.115), 16i32, 8i32)
+    }
+    mb_ball(mut m, mut out, v(-0.7, 0.55, 0.0), v(0.15, 0.16, 0.12), 12i32, 7i32)
+    m.st = finish(0x242625u32, 7i32, 0.55, 0.0, 0.4)
+    for _j_14 in 0i32..2i32 {
+        let z_s_5: i32 = (-1i32 + (_j_14 * 2i32))
+        for z_k_5 in 0i32..4i32 {
+            let z_y_2: f32 = mad(0.032, z_k_5.to_f32(), 0.525, fused)
+            let z_xc: f32 = (-0.405 + draw(mut rng, -0.004, 0.004, fused))
+            let z_zs: f32 = f_dsScooterParked_cowlZ5(fused, z_xc, z_y_2, z_s_5)
+            mb_box(mut m, mut out, v(z_xc, z_y_2, mad(z_s_5.to_f32(), 0.002, z_zs, fused)), v((0.048 + draw(mut rng, -0.006, 0.006, fused)), 0.007, 0.01), 0i32)
+        }
+    }
+    f_dsScooterParked_chrome1(fused, mut m, mut out)
+    let z_bx: f32 = -0.25
+    let z_by: f32 = 0.55
+    let z_bz: f32 = f_dsScooterParked_cowlZ5(fused, z_bx, z_by, 1i32)
+    mb_box(mut m, mut out, v(z_bx, z_by, (z_bz + 0.004)), v(0.035, 0.012, 0.008), 0i32)
+    m.st = finish(0x25282Au32, 7i32, 0.55, 0.0, 0.6)
+    mb_box(mut m, mut out, v(z_bx, z_by, (z_bz + 0.01)), v(0.018, 0.005, 0.003), 0i32)
+    f_dsScooterParked_chrome1(fused, mut m, mut out)
+    mb_ball(mut m, mut out, v(-0.847, 0.6, 0.0), v(0.026, 0.05, 0.062), 9i32, 5i32)
+    m.st = finish(0xA9241Eu32, 0i32, 0.45, 0.25, 0.0)
+    mb_ball(mut m, mut out, v(-0.86, 0.6, 0.0), v(0.014, 0.035, 0.046), 7i32, 3i32)
+    m.st = finish(0x3A3D3Fu32, 7i32, 0.55, 0.0, 0.65)
+    mb_box(mut m, mut out, v(-0.824, 0.43, 0.0), v(0.028, 0.028, 0.035), 0i32)
+    m.st = finish(0xE7E5DAu32, 0i32, 0.62, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.855, 0.43, 0.0), v(0.006, 0.065, 0.105), 0i32)
+    m.st = finish(0x242424u32, 0i32, 0.6, 0.0, 0.0)
+    let _lo_15: i32 = -1i32
+    for z_k_6 in _lo_15..2i32 {
+        mb_box(mut m, mut out, v(-0.863, 0.425, (z_k_6.to_f32() * 0.054)), v(0.003, 0.015, 0.019), 0i32)
+    }
+    for _j_16 in 0i32..2i32 {
+        let z_s_6: i32 = (-1i32 + (_j_16 * 2i32))
+        mb_box(mut m, mut out, v(-0.862, 0.477, (z_s_6.to_f32() * 0.075)), v(0.003, 0.008, 0.012), 0i32)
+    }
+    f_dsScooterParked_dark4(fused, mut m, mut out)
+    mb_ball(mut m, mut out, v(-0.36, 0.27, 0.155), v(0.13, 0.085, 0.075), 9i32, 5i32)
+    for z_k_7 in 0i32..3i32 {
+        let z_yy: f32 = mad(0.02, z_k_7.to_f32(), 0.24, fused)
+        let z_dy: f32 = ((z_yy - 0.27) / 0.085)
+        let z_q_2: f32 = mad((-(z_dy)), z_dy, 1.0, fused)
+        if (z_q_2 < 0.0) {
+            z_q_2 = 0.0
+        }
+        let z_ez: f32 = mad(0.075, Geometry.sqrt(z_q_2), 0.155, fused)
+        mb_box(mut m, mut out, v(-0.36, z_yy, (z_ez + 0.001)), v(0.04, 0.006, 0.008), 0i32)
+    }
+    let _pts_17: [V3; 4] = [v(-0.36, 0.26, 0.2), v(-0.48, 0.235, 0.232), v(-0.6, 0.245, 0.248), v(-0.67, 0.252, 0.252)]
+    mb_tube(mut m, mut out, _pts_17, 0.016, 7i32)
+    m.st = finish(0x493F38u32, 7i32, 0.68, 0.0, 0.45)
+    mb_cyl(mut m, mut out, v(-0.66, 0.255, 0.252), v(-0.805, 0.265, 0.258), 0.043, 0.036, 10i32, true)
+    f_dsScooterParked_chrome1(fused, mut m, mut out)
+    mb_cyl(mut m, mut out, v(-0.8, 0.265, 0.258), v(-0.832, 0.268, 0.259), 0.017, 0.014, 8i32, true)
+    f_dsScooterParked_dark4(fused, mut m, mut out)
+    let _pts_18: [V3; 2] = [v(-0.52, 0.315, 0.11), v(-0.68, 0.27, 0.245)]
+    mb_tube(mut m, mut out, _pts_18, 0.01, 4i32)
+    m.st = finish(0x3B3E40u32, 7i32, 0.55, 0.0, 0.7)
+    for _j_19 in 0i32..2i32 {
+        let z_s_7: i32 = (-1i32 + (_j_19 * 2i32))
+        let _pts_20: [V3; 5] = [v(-0.09, 0.3, (z_s_7.to_f32() * 0.16)), v(-0.16, 0.2, (z_s_7.to_f32() * 0.185)), v(-0.24, 0.08, (z_s_7.to_f32() * 0.2)), v(-0.295, 0.018, (z_s_7.to_f32() * 0.205)), v(-0.195, 0.018, (z_s_7.to_f32() * 0.205))]
+        mb_tube(mut m, mut out, _pts_20, 0.014, 6i32)
+    }
+    mb_cyl(mut m, mut out, v(-0.207, 0.13, -0.194), v(-0.207, 0.13, 0.194), 0.011, 0.011, 8i32, true)
+    f_dsScooterParked_rubber2(fused, mut m, mut out)
+    for _j_21 in 0i32..2i32 {
+        let z_s_8: i32 = (-1i32 + (_j_21 * 2i32))
+        mb_cyl(mut m, mut out, v(-0.295, 0.018, (z_s_8.to_f32() * 0.205)), v(-0.195, 0.018, (z_s_8.to_f32() * 0.205)), 0.018, 0.018, 8i32, true)
+    }
+    f_dsScooterParked_paint0(fused, mut m, mut out)
+    mb_ball(mut m, mut out, v(0.485, 0.94, 0.0), v(0.11, 0.085, 0.205), 16i32, 8i32)
+    f_dsScooterParked_chrome1(fused, mut m, mut out)
+    mb_cyl(mut m, mut out, v(0.535, 0.94, 0.0), v(0.598, 0.94, 0.0), 0.075, 0.07, 16i32, true)
+    m.st = finish(0xFFF1B8u32, 0i32, 0.12, 0.65, 0.0)
+    mb_cyl(mut m, mut out, v(0.597, 0.94, 0.0), v(0.604, 0.94, 0.0), 0.058, 0.056, 14i32, true)
+    f_dsScooterParked_chrome1(fused, mut m, mut out)
+    mb_cyl(mut m, mut out, v(0.465, 0.952, -0.22), v(0.465, 0.952, 0.22), 0.014, 0.014, 10i32, true)
+    f_dsScooterParked_gripMat3(fused, mut m, mut out)
+    for _j_22 in 0i32..2i32 {
+        let z_s_9: i32 = (-1i32 + (_j_22 * 2i32))
+        mb_cyl(mut m, mut out, v(0.465, 0.952, (z_s_9.to_f32() * 0.198)), v(0.465, 0.952, (z_s_9.to_f32() * 0.298)), 0.025, 0.022, 10i32, true)
+    }
+    f_dsScooterParked_chrome1(fused, mut m, mut out)
+    for _j_23 in 0i32..2i32 {
+        let z_s_10: i32 = (-1i32 + (_j_23 * 2i32))
+        let _pts_24: [V3; 3] = [v(0.468, 0.955, (z_s_10.to_f32() * 0.205)), v(0.505, 0.955, (z_s_10.to_f32() * 0.258)), v(0.558, 0.946, (z_s_10.to_f32() * 0.276))]
+        mb_tube(mut m, mut out, _pts_24, 0.006, 5i32)
+    }
+    let _pts_25: [V3; 4] = [v(0.46, 0.965, 0.245), v(0.445, 0.995, 0.258), v(0.425, 1.035, 0.278), v(0.414, 1.05, 0.292)]
+    mb_tube(mut m, mut out, _pts_25, 0.007, 6i32)
+    mb_ball(mut m, mut out, v(0.405, 1.053, 0.297), v(0.02, 0.038, 0.047), 10i32, 6i32)
+    m.st = finish(0x7D97A8u32, 7i32, 0.08, 0.0, 0.9)
+    mb_ball(mut m, mut out, v(0.39, 1.053, 0.297), v(0.006, 0.03, 0.039), 8i32, 4i32)
+}
+
+@export("grid_placed_dsScooterParked")
+pub fn grid_placed_dsScooterParked(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsScooterParked(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

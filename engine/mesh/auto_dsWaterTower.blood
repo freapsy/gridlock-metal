@@ -1,0 +1,517 @@
+namespace mesh
+
+// Generated from street_parts.h::dsWaterTower
+
+@derive(Copy)
+priv struct GenQuat_dsWaterTower {
+    w: f32,
+    x: f32,
+    y: f32,
+    z: f32
+}
+
+priv fn gen_qaxis_dsWaterTower(ax: V3, angle: f32) -> GenQuat_dsWaterTower needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    GenQuat_dsWaterTower { w: Geometry.cos(half), x: u.x * s, y: u.y * s, z: u.z * s }
+}
+
+priv fn gen_qmul_dsWaterTower(a: GenQuat_dsWaterTower, b: GenQuat_dsWaterTower) -> GenQuat_dsWaterTower {
+    GenQuat_dsWaterTower {
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+    }
+}
+
+priv fn gen_qnorm_dsWaterTower(q: GenQuat_dsWaterTower) -> GenQuat_dsWaterTower needs { Geometry } {
+    let l = Geometry.sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z)
+    if l > 0.0 {
+        let inv = 1.0 / l
+        GenQuat_dsWaterTower { w: q.w * inv, x: q.x * inv, y: q.y * inv, z: q.z * inv }
+    } else {
+        GenQuat_dsWaterTower { w: 1.0, x: 0.0, y: 0.0, z: 0.0 }
+    }
+}
+
+priv fn gen_mquat_dsWaterTower(q: GenQuat_dsWaterTower) -> Transform {
+    let x2 = q.x + q.x
+    let y2 = q.y + q.y
+    let z2 = q.z + q.z
+    let xx = q.x * x2
+    let yy = q.y * y2
+    let zz = q.z * z2
+    let xy = q.x * y2
+    let xz = q.x * z2
+    let yz = q.y * z2
+    let wx = q.w * x2
+    let wy = q.w * y2
+    let wz = q.w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn gen_rot_x_dsWaterTower(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn gen_vdiv_dsWaterTower(a: V3, s: f32) -> V3 { v(a.x / s, a.y / s, a.z / s) }
+
+priv fn gen_acos_dsWaterTower(x: f32) -> f32 needs { Geometry, Extra } {
+    Extra.atan(Geometry.sqrt(larger(0.0, 1.0 - x * x)), x)
+}
+
+priv fn f_dsWaterTower_reset0(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform) needs { Geometry, Extra } {
+    m.xf = z_X0
+}
+
+priv fn f_dsWaterTower_at1(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_p: V3, z_q: GenQuat_dsWaterTower) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(z_p), fused), gen_mquat_dsWaterTower(z_q), fused)
+}
+
+priv fn f_dsWaterTower_yawQ2(fused: bool, z_a: f32) -> GenQuat_dsWaterTower needs { Geometry, Extra } {
+    return gen_qaxis_dsWaterTower(v(0.0, 1.0, 0.0), z_a)
+}
+
+priv fn f_dsWaterTower_radial3(fused: bool, z_a: f32) -> V3 needs { Geometry, Extra } {
+    return v(Geometry.sin(z_a), 0.0, Geometry.cos(z_a))
+}
+
+priv fn f_dsWaterTower_bar4(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_a: V3, z_b: V3, z_w: f32, z_t: f32) needs { Geometry, Extra } {
+    let z_d: V3 = sub(z_b, z_a)
+    let _lv_1: V3 = z_d
+    let z_L: f32 = Geometry.sqrt(dot(_lv_1, _lv_1))
+    let z_dn: V3 = gen_vdiv_dsWaterTower(z_d, z_L)
+    let z_up: V3 = v(0.0, 1.0, 0.0)
+    let z_ax: V3 = cross(z_up, z_dn)
+    let _lv_2: V3 = z_ax
+    let z_s: f32 = Geometry.sqrt(dot(_lv_2, _lv_2))
+    let z_q: GenQuat_dsWaterTower = gen_qaxis_dsWaterTower(v(0.0, 0.0, 1.0), 0.0)
+    if (z_s < 0.00001) {
+        if (z_dn.y < 0.0) {
+            z_q = gen_qaxis_dsWaterTower(v(0.0, 0.0, 1.0), 3.14159265358979f32)
+        }
+    } else {
+        z_q = gen_qaxis_dsWaterTower(gen_vdiv_dsWaterTower(z_ax, z_s), gen_acos_dsWaterTower(smaller(1.0, larger(-1.0, dot(z_up, z_dn)))))
+    }
+    f_dsWaterTower_at1(fused, mut m, mut out, z_X0, scale(add(z_a, z_b), 0.5), z_q)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((z_w * 0.5), (z_L * 0.5), (z_t * 0.5)), 0i32)
+}
+
+priv fn f_dsWaterTower_roofPt5(fused: bool, z_slope: f32, z_sinPhi: f32, z_cosPhi: f32, z_a: f32, z_rad: f32, z_off: f32) -> V3 needs { Geometry, Extra } {
+    let z_n: V3 = f_dsWaterTower_radial3(fused, z_a)
+    let z_yy: f32 = mad((1.8 - z_rad), z_slope, 7.02, fused)
+    let z_nrm: V3 = add(scale(z_n, z_sinPhi), v(0.0, z_cosPhi, 0.0))
+    return add(v((z_n.x * z_rad), z_yy, (z_n.z * z_rad)), scale(z_nrm, z_off))
+}
+
+priv fn model_dsWaterTower(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(31249u32)
+    f_dsWaterTower_reset0(fused, mut m, mut out, z_X0)
+    m.st = finish(0x50545Au32, 7i32, 0.62, 0.0, 0.75)
+    for _j_3 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_3 * 2i32))
+        for _j_4 in 0i32..2i32 {
+            let z_sz: i32 = (-1i32 + (_j_4 * 2i32))
+            mb_box(mut m, mut out, v((z_sx.to_f32() * 1.3), 0.02, (z_sz.to_f32() * 1.3)), v(0.21, 0.02, 0.21), 0i32)
+        }
+    }
+    m.st = finish(0x63676Bu32, 7i32, 0.5, 0.0, 0.8)
+    for _j_5 in 0i32..2i32 {
+        let z_sx_2: i32 = (-1i32 + (_j_5 * 2i32))
+        for _j_6 in 0i32..2i32 {
+            let z_sz_2: i32 = (-1i32 + (_j_6 * 2i32))
+            mb_cyl(mut m, mut out, v((z_sx_2.to_f32() * 1.415), 0.03, (z_sz_2.to_f32() * 1.3)), v((z_sx_2.to_f32() * 1.415), 0.08, (z_sz_2.to_f32() * 1.3)), 0.026, 0.026, 6i32, true)
+            mb_cyl(mut m, mut out, v((z_sx_2.to_f32() * 1.3), 0.03, (z_sz_2.to_f32() * 1.415)), v((z_sx_2.to_f32() * 1.3), 0.08, (z_sz_2.to_f32() * 1.415)), 0.026, 0.026, 6i32, true)
+        }
+    }
+    m.st = finish(0x5A5D60u32, 7i32, 0.6, 0.0, 0.8)
+    for _j_7 in 0i32..2i32 {
+        let z_sx_3: i32 = (-1i32 + (_j_7 * 2i32))
+        for _j_8 in 0i32..2i32 {
+            let z_sz_3: i32 = (-1i32 + (_j_8 * 2i32))
+            let z_cx: f32 = (z_sx_3.to_f32() * 1.3)
+            let z_cz: f32 = (z_sz_3.to_f32() * 1.3)
+            mb_box(mut m, mut out, v(mad((-(z_sx_3.to_f32())), 0.1, z_cx, fused), 1.6375, z_cz), v(0.1, 1.6025, 0.014), 0i32)
+            mb_box(mut m, mut out, v(z_cx, 1.6375, mad((-(z_sz_3.to_f32())), 0.1, z_cz, fused)), v(0.014, 1.6025, 0.1), 0i32)
+        }
+    }
+    m.st = finish(0x777A7Cu32, 7i32, 0.45, 0.0, 0.85)
+    for _j_9 in 0i32..2i32 {
+        let z_sx_4: i32 = (-1i32 + (_j_9 * 2i32))
+        for _j_10 in 0i32..2i32 {
+            let z_sz_4: i32 = (-1i32 + (_j_10 * 2i32))
+            let z_cx_2: f32 = (z_sx_4.to_f32() * 1.3)
+            let z_cz_2: f32 = (z_sz_4.to_f32() * 1.3)
+            for z_k in 0i32..6i32 {
+                let z_y: f32 = mad(0.5, z_k.to_f32(), 0.42, fused)
+                if ((z_k & 1i32) == 0i32) {
+                    mb_box(mut m, mut out, v(mad((-(z_sx_4.to_f32())), 0.075, z_cx_2, fused), z_y, mad(z_sz_4.to_f32(), 0.014, z_cz_2, fused)), v(0.018, 0.018, 0.011), 0i32)
+                } else {
+                    mb_box(mut m, mut out, v(mad(z_sx_4.to_f32(), 0.014, z_cx_2, fused), z_y, mad((-(z_sz_4.to_f32())), 0.075, z_cz_2, fused)), v(0.011, 0.018, 0.018), 0i32)
+                }
+            }
+        }
+    }
+    let z_girtY: [f32; 3] = [1.08, 2.14, 3.2]
+    m.st = finish(0x565A5Eu32, 7i32, 0.58, 0.0, 0.8)
+    for z_li in 0i32..3i32 {
+        let z_y_2: f32 = z_girtY[z_li.to_u64()]
+        for _j_11 in 0i32..2i32 {
+            let z_sz_5: i32 = (-1i32 + (_j_11 * 2i32))
+            mb_box(mut m, mut out, v(0.0, z_y_2, (z_sz_5.to_f32() * 1.3)), v(1.3, 0.0425, 0.007), 0i32)
+            mb_box(mut m, mut out, v(0.0, (z_y_2 - 0.0355), (z_sz_5.to_f32() * (1.3 - 0.036))), v(1.3, 0.007, 0.043), 0i32)
+        }
+        for _j_12 in 0i32..2i32 {
+            let z_sx_5: i32 = (-1i32 + (_j_12 * 2i32))
+            mb_box(mut m, mut out, v((z_sx_5.to_f32() * 1.3), z_y_2, 0.0), v(0.007, 0.0425, 1.3), 0i32)
+            mb_box(mut m, mut out, v((z_sx_5.to_f32() * (1.3 - 0.036)), (z_y_2 - 0.0355), 0.0), v(0.043, 0.007, 1.3), 0i32)
+        }
+    }
+    m.st = finish(0x4E5357u32, 7i32, 0.55, 0.0, 0.78)
+    for z_li_2 in 0i32..3i32 {
+        let z_y_3: f32 = z_girtY[z_li_2.to_u64()]
+        for _j_13 in 0i32..2i32 {
+            let z_sx_6: i32 = (-1i32 + (_j_13 * 2i32))
+            for _j_14 in 0i32..2i32 {
+                let z_sz_6: i32 = (-1i32 + (_j_14 * 2i32))
+                mb_box(mut m, mut out, v((z_sx_6.to_f32() * (1.3 - 0.075)), z_y_3, (z_sz_6.to_f32() * 1.313)), v(0.075, 0.065, 0.008), 0i32)
+            }
+        }
+    }
+    m.st = finish(0x73777Au32, 7i32, 0.42, 0.0, 0.85)
+    for z_li_3 in 0i32..3i32 {
+        let z_y_4: f32 = z_girtY[z_li_3.to_u64()]
+        for _j_15 in 0i32..2i32 {
+            let z_sx_7: i32 = (-1i32 + (_j_15 * 2i32))
+            for _j_16 in 0i32..2i32 {
+                let z_sz_7: i32 = (-1i32 + (_j_16 * 2i32))
+                mb_box(mut m, mut out, v((z_sx_7.to_f32() * (1.3 - 0.075)), z_y_4, (z_sz_7.to_f32() * 1.326)), v(0.016, 0.016, 0.007), 0i32)
+            }
+        }
+    }
+    m.st = finish(0x4A4E51u32, 7i32, 0.6, 0.0, 0.8)
+    f_dsWaterTower_reset0(fused, mut m, mut out, z_X0)
+    let z_bayLo: [f32; 2] = [0.22, 1.18]
+    let z_bayHi: [f32; 2] = [1.0, 2.06]
+    for z_bi in 0i32..2i32 {
+        let z_y0: f32 = z_bayLo[z_bi.to_u64()]
+        let z_y1: f32 = z_bayHi[z_bi.to_u64()]
+        for _j_17 in 0i32..2i32 {
+            let z_sz_8: i32 = (-1i32 + (_j_17 * 2i32))
+            let z_z: f32 = (z_sz_8.to_f32() * 1.318)
+            let z_a1: V3 = v(-1.27, z_y0, z_z)
+            let z_b1: V3 = v(1.27, z_y1, z_z)
+            let z_a2: V3 = v(-1.27, z_y1, z_z)
+            let z_b2: V3 = v(1.27, z_y0, z_z)
+            f_dsWaterTower_bar4(fused, mut m, mut out, z_X0, z_a1, z_b1, 0.055, 0.012)
+            f_dsWaterTower_bar4(fused, mut m, mut out, z_X0, z_a2, z_b2, 0.055, 0.012)
+            let z_m1: V3 = scale(add(z_a1, z_b1), 0.5)
+            let z_m2: V3 = scale(add(z_a2, z_b2), 0.5)
+            let z_d1: V3 = norm(sub(z_b1, z_a1))
+            let z_d2: V3 = norm(sub(z_b2, z_a2))
+            m.st = finish(0x645E55u32, 7i32, 0.45, 0.0, 0.85)
+            f_dsWaterTower_bar4(fused, mut m, mut out, z_X0, sub(z_m1, scale(z_d1, 0.07)), add(z_m1, scale(z_d1, 0.07)), 0.085, 0.045)
+            f_dsWaterTower_bar4(fused, mut m, mut out, z_X0, sub(z_m2, scale(z_d2, 0.07)), add(z_m2, scale(z_d2, 0.07)), 0.085, 0.045)
+            m.st = finish(0x4A4E51u32, 7i32, 0.6, 0.0, 0.8)
+        }
+        for _j_18 in 0i32..2i32 {
+            let z_sx_8: i32 = (-1i32 + (_j_18 * 2i32))
+            let z_x: f32 = (z_sx_8.to_f32() * 1.318)
+            let z_a1_2: V3 = v(z_x, z_y0, -1.27)
+            let z_b1_2: V3 = v(z_x, z_y1, 1.27)
+            let z_a2_2: V3 = v(z_x, z_y1, -1.27)
+            let z_b2_2: V3 = v(z_x, z_y0, 1.27)
+            f_dsWaterTower_bar4(fused, mut m, mut out, z_X0, z_a1_2, z_b1_2, 0.012, 0.055)
+            f_dsWaterTower_bar4(fused, mut m, mut out, z_X0, z_a2_2, z_b2_2, 0.012, 0.055)
+            let z_m1_2: V3 = scale(add(z_a1_2, z_b1_2), 0.5)
+            let z_m2_2: V3 = scale(add(z_a2_2, z_b2_2), 0.5)
+            let z_d1_2: V3 = norm(sub(z_b1_2, z_a1_2))
+            let z_d2_2: V3 = norm(sub(z_b2_2, z_a2_2))
+            m.st = finish(0x645E55u32, 7i32, 0.45, 0.0, 0.85)
+            f_dsWaterTower_bar4(fused, mut m, mut out, z_X0, sub(z_m1_2, scale(z_d1_2, 0.07)), add(z_m1_2, scale(z_d1_2, 0.07)), 0.045, 0.085)
+            f_dsWaterTower_bar4(fused, mut m, mut out, z_X0, sub(z_m2_2, scale(z_d2_2, 0.07)), add(z_m2_2, scale(z_d2_2, 0.07)), 0.045, 0.085)
+            m.st = finish(0x4A4E51u32, 7i32, 0.6, 0.0, 0.8)
+        }
+    }
+    f_dsWaterTower_reset0(fused, mut m, mut out, z_X0)
+    for z_k_2 in 0i32..6i32 {
+        let z_z_2: f32 = mad(0.44, z_k_2.to_f32(), -1.1, fused)
+        mb_box(mut m, mut out, v(0.0, 3.28, z_z_2), v(1.74, 0.045, 0.028), 0i32)
+    }
+    let z_dcols: [i32; 6] = [7035719i32, 7824975i32, 6246464i32, 8351320i32, 5851705i32, 7364683i32]
+    for z_i in 0i32..26i32 {
+        let z_x_2: f32 = mad((z_i.to_f32() + 0.5), (3.44 / 26.0), -1.72, fused)
+        let z_hw: f32 = (0.0615 + draw(mut rng, -0.003, 0.001, fused))
+        let z_hz: f32 = (1.72 + draw(mut rng, -0.022, 0.018, fused))
+        m.st = finish((z_dcols[(gridlock.rng_i(mut rng, 6i32)).to_u64()]).to_u32(), 8i32, (0.85 + draw(mut rng, 0.0, 0.1, fused)), 0.0, 0.0)
+        mb_box(mut m, mut out, v((z_x_2 + draw(mut rng, -0.003, 0.003, fused)), (3.356 + draw(mut rng, -0.002, 0.002, fused)), draw(mut rng, -0.006, 0.006, fused)), v(z_hw, 0.03, z_hz), 0i32)
+    }
+    m.st = finish(0x4B3E30u32, 8i32, 0.85, 0.0, 0.0)
+    for _j_19 in 0i32..2i32 {
+        let z_sx_9: i32 = (-1i32 + (_j_19 * 2i32))
+        mb_box(mut m, mut out, v((z_sx_9.to_f32() * 1.735), 3.33, 0.0), v(0.02, 0.055, 1.735), 0i32)
+    }
+    for _j_20 in 0i32..2i32 {
+        let z_sz_9: i32 = (-1i32 + (_j_20 * 2i32))
+        mb_box(mut m, mut out, v(0.0, 3.33, (z_sz_9.to_f32() * 1.735)), v(1.735, 0.055, 0.02), 0i32)
+    }
+    m.st = finish(0x565A5Du32, 7i32, 0.58, 0.0, 0.8)
+    for z_li_4 in 0i32..3i32 {
+        for _j_21 in 0i32..2i32 {
+            let z_sz_10: i32 = (-1i32 + (_j_21 * 2i32))
+            f_dsWaterTower_bar4(fused, mut m, mut out, z_X0, v(1.29, z_girtY[z_li_4.to_u64()], (z_sz_10.to_f32() * 0.24)), v(1.88, z_girtY[z_li_4.to_u64()], (z_sz_10.to_f32() * 0.24)), 0.045, 0.045)
+        }
+    }
+    f_dsWaterTower_reset0(fused, mut m, mut out, z_X0)
+    let z_staveA: [f32; 36] = [0.0; 36]
+    let z_staveR: [f32; 36] = [0.0; 36]
+    let z_scols: [i32; 8] = [7232069i32, 8087632i32, 6180155i32, 8745818i32, 6705982i32, 5588275i32, 7561546i32, 9075814i32]
+    for z_i_2 in 0i32..36i32 {
+        let z_a: f32 = ((z_i_2.to_f32() * 6.28318530717959f32) / 36.0)
+        let z_rr: f32 = (1.6425 + draw(mut rng, -0.005, 0.005, fused))
+        let z_hw_2: f32 = (0.1435 + draw(mut rng, -0.003, 0.001, fused))
+        let z_hh: f32 = (1.815 + draw(mut rng, 0.0, 0.004, fused))
+        let z_yc: f32 = (5.2 + draw(mut rng, -0.002, 0.001, fused))
+        z_staveA[z_i_2.to_u64()] = z_a
+        z_staveR[z_i_2.to_u64()] = z_rr
+        m.st = finish((z_scols[(gridlock.rng_i(mut rng, 8i32)).to_u64()]).to_u32(), 8i32, (0.85 + draw(mut rng, 0.0, 0.12, fused)), 0.0, 0.0)
+        f_dsWaterTower_at1(fused, mut m, mut out, z_X0, add(scale(f_dsWaterTower_radial3(fused, z_a), z_rr), v(0.0, z_yc, 0.0)), f_dsWaterTower_yawQ2(fused, z_a))
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hw_2, z_hh, 0.0225), 0i32)
+    }
+    m.st = finish(0x241B12u32, 8i32, 0.95, 0.0, 0.0)
+    for z_k_3 in 0i32..12i32 {
+        let z_idx: i32 = gridlock.rng_i(mut rng, 36i32)
+        let z_a_2: f32 = z_staveA[z_idx.to_u64()]
+        let z_rr_2: f32 = ((z_staveR[z_idx.to_u64()] + 0.0225) + 0.0025)
+        let z_hl: f32 = draw(mut rng, 0.3, 0.75, fused)
+        let z_yc_2: f32 = (4.2 + draw(mut rng, 0.0, 1.8, fused))
+        if ((z_yc_2 + z_hl) > 6.95) {
+            z_yc_2 = (6.95 - z_hl)
+        }
+        let z_hw_3: f32 = draw(mut rng, 0.008, 0.016, fused)
+        f_dsWaterTower_at1(fused, mut m, mut out, z_X0, add(scale(f_dsWaterTower_radial3(fused, z_a_2), z_rr_2), v(0.0, z_yc_2, 0.0)), f_dsWaterTower_yawQ2(fused, z_a_2))
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hw_3, z_hl, 0.0025), 0i32)
+    }
+    let z_hoopCols: [i32; 4] = [4999234i32, 5788234i32, 6445646i32, 5459269i32]
+    for z_i_3 in 0i32..12i32 {
+        let z_yh: f32 = mad(0.295, z_i_3.to_f32(), 3.605, fused)
+        m.st = finish((z_hoopCols[(gridlock.rng_i(mut rng, 4i32)).to_u64()]).to_u32(), 7i32, 0.55, 0.0, 0.82)
+        f_dsWaterTower_reset0(fused, mut m, mut out, z_X0)
+        mb_cyl(mut m, mut out, v(0.0, (z_yh - 0.028), 0.0), v(0.0, (z_yh + 0.028), 0.0), 1.686, 1.686, 20i32, true)
+        let z_ta: f32 = (mad(z_i_3.to_f32(), 1.047, 0.55, fused) + draw(mut rng, -0.15, 0.15, fused))
+        m.st = finish(0x6B6156u32, 7i32, 0.42, 0.0, 0.85)
+        f_dsWaterTower_at1(fused, mut m, mut out, z_X0, add(scale(f_dsWaterTower_radial3(fused, z_ta), 1.708), v(0.0, z_yh, 0.0)), f_dsWaterTower_yawQ2(fused, z_ta))
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.062, 0.075, 0.032), 0i32)
+        f_dsWaterTower_at1(fused, mut m, mut out, z_X0, add(scale(f_dsWaterTower_radial3(fused, z_ta), 1.723), v(0.0, z_yh, 0.0)), f_dsWaterTower_yawQ2(fused, z_ta))
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.105, 0.02, 0.018), 0i32)
+    }
+    f_dsWaterTower_reset0(fused, mut m, mut out, z_X0)
+    m.st = finish(0x4F4C47u32, 7i32, 0.6, 0.0, 0.82)
+    mb_cyl(mut m, mut out, v(0.0, 3.382, 0.0), v(0.0, 3.452, 0.0), 1.688, 1.688, 20i32, true)
+    m.st = finish(0x4C3F30u32, 8i32, 0.82, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 6.975, 0.0), v(0.0, 7.025, 0.0), 1.7, 1.7, 20i32, true)
+    let z_slope: f32 = (0.9 / 1.62)
+    let z_phi: f32 = Extra.atan(0.9, 1.62)
+    let z_sinPhi: f32 = Geometry.sin(z_phi)
+    let z_cosPhi: f32 = Geometry.cos(z_phi)
+    let z_wcols: [i32; 6] = [7232841i32, 8022355i32, 6574911i32, 8614490i32, 5785910i32, 7626825i32]
+    for z_i_4 in 0i32..18i32 {
+        let z_a_3: f32 = (((z_i_4.to_f32() * 6.28318530717959f32) / 18.0) + draw(mut rng, -0.008, 0.008, fused))
+        let z_hw_4: f32 = ((((0.99 * 6.28318530717959f32) / 18.0) * 0.5) * draw(mut rng, 0.95, 0.985, fused))
+        let z_hl_2: f32 = (0.926 + draw(mut rng, -0.02, 0.015, fused))
+        let z_n: V3 = f_dsWaterTower_radial3(fused, z_a_3)
+        let z_base: V3 = add(scale(z_n, 0.99), v(0.0, 7.47, 0.0))
+        let z_nrm: V3 = add(scale(z_n, z_sinPhi), v(0.0, z_cosPhi, 0.0))
+        let z_c: V3 = sub(z_base, scale(z_nrm, (0.024 + draw(mut rng, 0.0, 0.002, fused))))
+        m.st = finish((z_wcols[(gridlock.rng_i(mut rng, 6i32)).to_u64()]).to_u32(), 8i32, (0.86 + draw(mut rng, 0.0, 0.1, fused)), 0.0, 0.0)
+        m.xf = compose(compose(compose(z_X0, trans(z_c), fused), rot_y(z_a_3), fused), gen_rot_x_dsWaterTower(mad(-3.14159265358979f32, 0.5, z_phi, fused)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hw_4, z_hl_2, 0.0225), 0i32)
+    }
+    f_dsWaterTower_reset0(fused, mut m, mut out, z_X0)
+    m.st = finish(0x232220u32, 23i32, 0.9, 0.0, 0.0)
+    for z_i_5 in 0i32..24i32 {
+        let z_a0: f32 = ((z_i_5.to_f32() * 6.28318530717959f32) / 24.0)
+        let z_a1_3: f32 = (z_a0 + (6.28318530717959f32 / 24.0))
+        mb_quad(mut m, mut out, f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_a0, 1.8, 0.0), f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_a1_3, 1.8, 0.0), f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_a1_3, 0.18, 0.0), f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_a0, 0.18, 0.0))
+    }
+    m.st = finish(0x2C2B28u32, 23i32, 0.85, 0.0, 0.0)
+    for z_i_6 in 0i32..6i32 {
+        let z_a0_2: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_a1_4: f32 = (z_a0_2 + draw(mut rng, 0.12, 0.22, fused))
+        let z_rOut: f32 = draw(mut rng, 1.1, 1.7, fused)
+        let z_rIn: f32 = (z_rOut - draw(mut rng, 0.25, 0.45, fused))
+        mb_quad(mut m, mut out, f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_a0_2, z_rOut, 0.004), f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_a1_4, z_rOut, 0.004), f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_a1_4, z_rIn, 0.004), f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_a0_2, z_rIn, 0.004))
+    }
+    m.st = finish(0x1B1A18u32, 23i32, 0.85, 0.0, 0.0)
+    for z_i_7 in 0i32..24i32 {
+        let z_a0_3: f32 = ((z_i_7.to_f32() * 6.28318530717959f32) / 24.0)
+        let z_a1_5: f32 = (z_a0_3 + (6.28318530717959f32 / 24.0))
+        let z_t0: V3 = f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_a0_3, 1.8, 0.003)
+        let z_t1: V3 = f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_a1_5, 1.8, 0.003)
+        let z_n0: V3 = f_dsWaterTower_radial3(fused, z_a0_3)
+        let z_n1: V3 = f_dsWaterTower_radial3(fused, z_a1_5)
+        let z_b0: V3 = v((z_n0.x * 1.795), 6.962, (z_n0.z * 1.795))
+        let z_b1_3: V3 = v((z_n1.x * 1.795), 6.962, (z_n1.z * 1.795))
+        mb_quad(mut m, mut out, z_t0, z_b0, z_b1_3, z_t1)
+    }
+    m.st = finish(0x4A3F32u32, 8i32, 0.88, 0.0, 0.0)
+    for z_i_8 in 0i32..24i32 {
+        let z_a0_4: f32 = ((z_i_8.to_f32() * 6.28318530717959f32) / 24.0)
+        let z_a1_6: f32 = (z_a0_4 + (6.28318530717959f32 / 24.0))
+        let z_n0_2: V3 = f_dsWaterTower_radial3(fused, z_a0_4)
+        let z_n1_2: V3 = f_dsWaterTower_radial3(fused, z_a1_6)
+        let z_i0: V3 = v((z_n0_2.x * 1.7), 7.024, (z_n0_2.z * 1.7))
+        let z_i1: V3 = v((z_n1_2.x * 1.7), 7.024, (z_n1_2.z * 1.7))
+        let z_o0: V3 = v((z_n0_2.x * 1.795), 6.962, (z_n0_2.z * 1.795))
+        let z_o1: V3 = v((z_n1_2.x * 1.795), 6.962, (z_n1_2.z * 1.795))
+        mb_quad(mut m, mut out, z_i0, z_i1, z_o1, z_o0)
+    }
+    f_dsWaterTower_reset0(fused, mut m, mut out, z_X0)
+    m.st = finish(0x5A4934u32, 8i32, 0.85, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 7.8, 0.0), v(0.0, 8.055, 0.0), 0.37, 0.37, 12i32, true)
+    m.st = finish(0x1F1E1Cu32, 0i32, 0.8, 0.0, 0.1)
+    mb_cyl(mut m, mut out, v(0.0, 8.055, 0.0), v(0.0, 8.115, 0.0), 0.43, 0.41, 12i32, true)
+    m.st = finish(0x504C46u32, 7i32, 0.5, 0.0, 0.85)
+    mb_box(mut m, mut out, v(-0.405, 8.082, 0.14), v(0.03, 0.05, 0.022), 0i32)
+    mb_box(mut m, mut out, v(-0.405, 8.082, -0.14), v(0.03, 0.05, 0.022), 0i32)
+    mb_box(mut m, mut out, v(0.06, 8.145, 0.0), v(0.018, 0.018, 0.13), 0i32)
+    mb_box(mut m, mut out, v(0.06, 8.127, 0.115), v(0.018, 0.017, 0.018), 0i32)
+    mb_box(mut m, mut out, v(0.06, 8.127, -0.115), v(0.018, 0.017, 0.018), 0i32)
+    let z_va: f32 = 4.92
+    let z_vx: f32 = (Geometry.sin(z_va) * 0.85)
+    let z_vz: f32 = (Geometry.cos(z_va) * 0.85)
+    m.st = finish(0x55595Cu32, 7i32, 0.5, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(z_vx, 7.5, z_vz), v(z_vx, 8.135, z_vz), 0.055, 0.055, 8i32, true)
+    mb_cyl(mut m, mut out, v(z_vx, 8.135, z_vz), v(z_vx, 8.2, z_vz), 0.125, 0.105, 8i32, true)
+    f_dsWaterTower_reset0(fused, mut m, mut out, z_X0)
+    m.st = finish(0x5E6164u32, 7i32, 0.55, 0.0, 0.82)
+    mb_cyl(mut m, mut out, v(1.88, 0.025, -0.24), v(1.88, 7.45, -0.24), 0.028, 0.028, 6i32, true)
+    mb_cyl(mut m, mut out, v(1.88, 0.025, 0.24), v(1.88, 7.45, 0.24), 0.028, 0.028, 6i32, true)
+    m.st = finish(0x4C4F53u32, 7i32, 0.6, 0.0, 0.75)
+    mb_box(mut m, mut out, v(1.88, 0.015, -0.24), v(0.085, 0.015, 0.06), 0i32)
+    mb_box(mut m, mut out, v(1.88, 0.015, 0.24), v(0.085, 0.015, 0.06), 0i32)
+    m.st = finish(0x666A6Cu32, 7i32, 0.5, 0.0, 0.8)
+    for z_k_4 in 0i32..23i32 {
+        let z_y_5: f32 = mad(z_k_4.to_f32(), (6.9 / 22.0), 0.35, fused)
+        mb_cyl(mut m, mut out, v(1.88, z_y_5, -0.24), v(1.88, z_y_5, 0.24), 0.021, 0.021, 6i32, true)
+    }
+    m.st = finish(0x55585Bu32, 7i32, 0.6, 0.0, 0.8)
+    for z_li_5 in 0i32..3i32 {
+        for _j_22 in 0i32..2i32 {
+            let z_sz_11: i32 = (-1i32 + (_j_22 * 2i32))
+            f_dsWaterTower_bar4(fused, mut m, mut out, z_X0, v(1.64, z_girtY[z_li_5.to_u64()], (z_sz_11.to_f32() * 0.24)), v(1.88, z_girtY[z_li_5.to_u64()], (z_sz_11.to_f32() * 0.24)), 0.045, 0.045)
+        }
+    }
+    let z_tankSup: [f32; 3] = [4.195, 5.67, 6.555]
+    for z_li_6 in 0i32..3i32 {
+        for _j_23 in 0i32..2i32 {
+            let z_sz_12: i32 = (-1i32 + (_j_23 * 2i32))
+            f_dsWaterTower_bar4(fused, mut m, mut out, z_X0, v(1.64, z_tankSup[z_li_6.to_u64()], (z_sz_12.to_f32() * 0.24)), v(1.88, z_tankSup[z_li_6.to_u64()], (z_sz_12.to_f32() * 0.24)), 0.055, 0.045)
+        }
+    }
+    f_dsWaterTower_reset0(fused, mut m, mut out, z_X0)
+    m.st = finish(0x5B5E61u32, 7i32, 0.5, 0.0, 0.82)
+    let z_cgx: f32 = (1.88 + Geometry.sqrt(mad(0.36, 0.36, (-((0.24 * 0.24))), fused)))
+    for z_i_9 in 0i32..6i32 {
+        let z_y_6: f32 = mad(0.9, z_i_9.to_f32(), 2.45, fused)
+        let z_pts: [V3; 10] = [zero(); 10]
+        let _len_z_pts: u64 = 0u64
+        for z_k_5 in 0i32..10i32 {
+            let z_tt: f32 = mad(z_k_5.to_f32(), (4.886922 / 9.0), -2.443461, fused)
+            z_pts[_len_z_pts] = v(mad(0.36, Geometry.cos(z_tt), z_cgx, fused), z_y_6, (0.36 * Geometry.sin(z_tt)))
+            _len_z_pts = (_len_z_pts + 1u64)
+        }
+        f_dsWaterTower_reset0(fused, mut m, mut out, z_X0)
+        mb_tube(mut m, mut out, z_pts, 0.019, 4i32)
+    }
+    m.st = finish(0x636668u32, 7i32, 0.5, 0.0, 0.8)
+    let z_strapAng: [f32; 5] = [-1.5708, -0.7854, 0.0, 0.7854, 1.5708]
+    for z_k_6 in 0i32..5i32 {
+        let z_x_3: f32 = mad(0.36, Geometry.cos(z_strapAng[z_k_6.to_u64()]), z_cgx, fused)
+        let z_z_3: f32 = (0.36 * Geometry.sin(z_strapAng[z_k_6.to_u64()]))
+        f_dsWaterTower_reset0(fused, mut m, mut out, z_X0)
+        mb_box(mut m, mut out, v(z_x_3, 4.715, z_z_3), v(0.012, 2.285, 0.012), 0i32)
+    }
+    f_dsWaterTower_reset0(fused, mut m, mut out, z_X0)
+    m.st = finish(0x8A8E90u32, 7i32, 0.5, 0.0, 0.75)
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.07, 0.0), 0.29, 0.29, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.05, 0.0), v(0.0, 0.42, 0.0), 0.115, 0.115, 8i32, true)
+    m.st = finish(0x9EA3A5u32, 7i32, 0.42, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(0.0, 0.4, 0.0), v(0.0, 3.385, 0.0), 0.2, 0.2, 10i32, true)
+    m.st = finish(0x7A7E80u32, 7i32, 0.5, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(0.0, 3.34, 0.0), v(0.0, 3.385, 0.0), 0.26, 0.26, 10i32, true)
+    m.st = finish(0x6B6F72u32, 7i32, 0.5, 0.0, 0.85)
+    for z_i_10 in 0i32..6i32 {
+        let z_y_7: f32 = mad(0.5, z_i_10.to_f32(), 0.62, fused)
+        mb_cyl(mut m, mut out, v(0.0, (z_y_7 - 0.02), 0.0), v(0.0, (z_y_7 + 0.02), 0.0), 0.212, 0.212, 10i32, true)
+    }
+    m.st = finish(0x868B8Du32, 7i32, 0.45, 0.0, 0.5)
+    let z_seamA: [f32; 3] = [0.6, 2.6, 4.6]
+    for z_i_11 in 0i32..3i32 {
+        f_dsWaterTower_at1(fused, mut m, mut out, z_X0, add(scale(f_dsWaterTower_radial3(fused, z_seamA[z_i_11.to_u64()]), 0.202), v(0.0, 1.9, 0.0)), f_dsWaterTower_yawQ2(fused, z_seamA[z_i_11.to_u64()]))
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.008, 1.42, 0.006), 0i32)
+    }
+    f_dsWaterTower_reset0(fused, mut m, mut out, z_X0)
+    let z_ovx: f32 = -1.88
+    let z_ovz: f32 = 0.36
+    m.st = finish(0x6E706Cu32, 7i32, 0.55, 0.0, 0.78)
+    mb_cyl(mut m, mut out, v(-1.56, 6.84, z_ovz), v(z_ovx, 6.84, z_ovz), 0.075, 0.075, 8i32, true)
+    mb_ball(mut m, mut out, v(z_ovx, 6.84, z_ovz), v(0.095, 0.095, 0.095), 8i32, 4i32)
+    mb_cyl(mut m, mut out, v(z_ovx, 6.84, z_ovz), v(z_ovx, 2.55, z_ovz), 0.075, 0.075, 8i32, true)
+    mb_cyl(mut m, mut out, v(z_ovx, 2.52, z_ovz), v(z_ovx, 2.56, z_ovz), 0.086, 0.086, 8i32, true)
+    m.st = finish(0x4F5357u32, 7i32, 0.6, 0.0, 0.8)
+    mb_box(mut m, mut out, v(-1.638, 6.84, z_ovz), v(0.024, 0.105, 0.105), 0i32)
+    f_dsWaterTower_bar4(fused, mut m, mut out, z_X0, v(z_ovx, 5.08, z_ovz), v(-1.64, 5.08, z_ovz), 0.045, 0.045)
+    f_dsWaterTower_bar4(fused, mut m, mut out, z_X0, v(z_ovx, 6.555, z_ovz), v(-1.64, 6.555, z_ovz), 0.045, 0.045)
+    f_dsWaterTower_reset0(fused, mut m, mut out, z_X0)
+    m.st = finish(0x1C2420u32, 0i32, 0.18, 0.0, 0.0)
+    let z_wIdx: [i32; 6] = [26i32, 27i32, 28i32, 29i32, 30i32, 28i32]
+    for z_k_7 in 0i32..6i32 {
+        let z_idx_2: i32 = z_wIdx[z_k_7.to_u64()]
+        let z_a_4: f32 = z_staveA[z_idx_2.to_u64()]
+        let z_rr_3: f32 = ((z_staveR[z_idx_2.to_u64()] + 0.0225) + 0.002)
+        let z_hl_3: f32 = draw(mut rng, 0.25, 0.65, fused)
+        let z_yc_3: f32 = (6.0 + draw(mut rng, 0.0, 0.75, fused))
+        if ((z_yc_3 + z_hl_3) > 6.95) {
+            z_yc_3 = (6.95 - z_hl_3)
+        }
+        let z_hw_5: f32 = draw(mut rng, 0.022, 0.055, fused)
+        f_dsWaterTower_at1(fused, mut m, mut out, z_X0, add(scale(f_dsWaterTower_radial3(fused, z_a_4), z_rr_3), v(0.0, z_yc_3, 0.0)), f_dsWaterTower_yawQ2(fused, z_a_4))
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hw_5, z_hl_3, 0.003), 0i32)
+    }
+    let z_sa0: f32 = 4.78
+    let z_sa1: f32 = 4.9
+    let z_sb0: f32 = 4.92
+    let z_sb1: f32 = 5.04
+    mb_quad(mut m, mut out, f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_sa0, 1.78, 0.005), f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_sa1, 1.78, 0.005), f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_sa1, 1.35, 0.005), f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_sa0, 1.35, 0.005))
+    mb_quad(mut m, mut out, f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_sb0, 1.7, 0.005), f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_sb1, 1.7, 0.005), f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_sb1, 1.25, 0.005), f_dsWaterTower_roofPt5(fused, z_slope, z_sinPhi, z_cosPhi, z_sb0, 1.25, 0.005))
+    f_dsWaterTower_at1(fused, mut m, mut out, z_X0, v(-1.585, 3.386, 0.36), f_dsWaterTower_yawQ2(fused, 0.25))
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.13, 0.0035, 0.075), 0i32)
+    m.st = finish(0x5E3B27u32, 7i32, 0.8, 0.0, 0.25)
+    f_dsWaterTower_reset0(fused, mut m, mut out, z_X0)
+    mb_box(mut m, mut out, v(-1.955, 5.9, z_ovz), v(0.006, 0.13, 0.035), 0i32)
+    mb_box(mut m, mut out, v(z_ovx, 4.3, (z_ovz + 0.079)), v(0.04, 0.09, 0.006), 0i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsWaterTower")
+pub fn grid_placed_dsWaterTower(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsWaterTower(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

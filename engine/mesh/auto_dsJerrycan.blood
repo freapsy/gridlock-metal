@@ -1,0 +1,150 @@
+namespace mesh
+
+// Generated from war_props.h::dsJerrycan
+
+priv fn gen_rot_x_dsJerrycan(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn model_dsJerrycan(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_X0: Transform = m.xf
+    let z_olive: Finish = finish(0x4F5A2Au32, 7i32, 0.58, 0.0, 0.25)
+    let z_rustA: Finish = finish(0x7A3B1Bu32, 7i32, 0.88, 0.0, 0.05)
+    let z_rustB: Finish = finish(0x5C2D14u32, 7i32, 0.92, 0.0, 0.0)
+    let z_steel: Finish = finish(0x8C8F8Au32, 7i32, 0.5, 0.0, 0.85)
+    let z_rubber: Finish = finish(0x181815u32, 23i32, 0.9, 0.0, 0.0)
+    m.st = z_olive
+    mb_roundBox(mut m, mut out, v(0.0, 0.212, 0.0), v(0.079, 0.212, 0.165), 0.024)
+    for z_si in 0i32..2i32 {
+        let z_sz: f32 = (if (z_si != 0i32) { 1.0 } else { -1.0 })
+        mb_box(mut m, mut out, v(0.0, 0.212, (z_sz * 0.1675)), v(0.011, 0.188, 0.006), 0i32)
+    }
+    mb_box(mut m, mut out, v(0.0, 0.424, 0.0), v(0.01, 0.006, 0.15), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.0065, 0.0), v(0.011, 0.0065, 0.16), 0i32)
+    for z_si_2 in 0i32..2i32 {
+        let z_sz_2: f32 = (if (z_si_2 != 0i32) { 1.0 } else { -1.0 })
+        for z_k in 0i32..3i32 {
+            let z_y: f32 = mad(0.1375, z_k.to_f32(), 0.075, fused)
+            mb_cyl(mut m, mut out, v(0.0, z_y, (z_sz_2 * 0.173)), v(0.0, z_y, (z_sz_2 * 0.175)), 0.0044, 0.003, 8i32, true)
+        }
+    }
+    let z_tz: [f32; 4] = [-0.115, -0.04, 0.04, 0.115]
+    for z_k_2 in 0i32..4i32 {
+        mb_cyl(mut m, mut out, v(0.0, 0.4292, z_tz[z_k_2.to_u64()]), v(0.0, 0.433, z_tz[z_k_2.to_u64()]), 0.0044, 0.003, 8i32, true)
+    }
+    for z_si_3 in 0i32..2i32 {
+        let z_sx: f32 = (if (z_si_3 != 0i32) { 1.0 } else { -1.0 })
+        for z_ai in 0i32..2i32 {
+            let z_ang: f32 = (if (z_ai != 0i32) { (-3.14159265358979f32 * 0.25) } else { (3.14159265358979f32 * 0.25) })
+            let z_thick: f32 = (if (z_ai != 0i32) { 0.0071 } else { 0.0075 })
+            let z_ha: f32 = (0.192 + draw(mut rng, -0.004, 0.003, fused))
+            let z_hb: f32 = (0.025 + draw(mut rng, -0.002, 0.002, fused))
+            m.xf = compose(compose(z_X0, trans(v((z_sx * 0.0775), 0.2125, 0.0)), fused), gen_rot_x_dsJerrycan(z_ang), fused)
+            mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(z_thick, z_ha, z_hb), 12i32, 8i32)
+        }
+    }
+    m.xf = z_X0
+    m.xf = compose(compose(z_X0, trans(v(0.079, 0.085, -0.05)), fused), gen_rot_x_dsJerrycan(draw(mut rng, -0.3, 0.3, fused)), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.004, 0.048, 0.034), 10i32, 6i32)
+    m.xf = compose(compose(z_X0, trans(v(-0.079, 0.335, 0.045)), fused), gen_rot_x_dsJerrycan(draw(mut rng, -0.3, 0.3, fused)), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.004, 0.042, 0.03), 10i32, 6i32)
+    m.xf = z_X0
+    let z_hx: [f32; 3] = [-0.062, -0.032, -0.002]
+    for z_i in 0i32..3i32 {
+        for z_si_4 in 0i32..2i32 {
+            let z_sz_3: f32 = (if (z_si_4 != 0i32) { 1.0 } else { -1.0 })
+            mb_cyl(mut m, mut out, v(z_hx[z_i.to_u64()], 0.413, (z_sz_3 * 0.136)), v(z_hx[z_i.to_u64()], 0.431, (z_sz_3 * 0.136)), 0.01, 0.01, 8i32, true)
+        }
+    }
+    for z_i_2 in 0i32..3i32 {
+        let z_x: f32 = z_hx[z_i_2.to_u64()]
+        let z_pts: [V3; 8] = [zero(); 8]
+        let _len_z_pts: u64 = 0u64
+        z_pts[_len_z_pts] = v(z_x, 0.419, -0.136)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(z_x, 0.441, -0.14)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(z_x, 0.4565, -0.137)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(z_x, 0.4625, -0.124)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(z_x, 0.4625, 0.124)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(z_x, 0.4565, 0.137)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(z_x, 0.441, 0.14)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(z_x, 0.419, 0.136)
+        _len_z_pts = (_len_z_pts + 1u64)
+        mb_tube(mut m, mut out, z_pts, 0.0075, 8i32)
+    }
+    m.st = z_olive
+    mb_cyl(mut m, mut out, v(0.044, 0.408, 0.0), v(0.044, 0.431, 0.0), 0.03, 0.03, 16i32, true)
+    mb_cyl(mut m, mut out, v(0.044, 0.43, 0.0), v(0.044, 0.444, 0.0), 0.02, 0.02, 16i32, false)
+    m.st = z_rubber
+    mb_cyl(mut m, mut out, v(0.044, 0.443, 0.0), v(0.044, 0.4465, 0.0), 0.026, 0.026, 16i32, true)
+    m.st = z_olive
+    mb_cyl(mut m, mut out, v(0.044, 0.446, 0.0), v(0.044, 0.456, 0.0), 0.0255, 0.0235, 16i32, true)
+    mb_box(mut m, mut out, v(0.0355, 0.4445, -0.024), v(0.003, 0.0175, 0.0028), 0i32)
+    mb_box(mut m, mut out, v(0.0525, 0.4445, -0.024), v(0.003, 0.0175, 0.0028), 0i32)
+    mb_box(mut m, mut out, v(0.044, 0.437, 0.026), v(0.0085, 0.01, 0.0026), 0i32)
+    m.st = z_steel
+    mb_cyl(mut m, mut out, v(0.0315, 0.459, -0.024), v(0.0565, 0.459, -0.024), 0.003, 0.003, 10i32, true)
+    mb_box(mut m, mut out, v(0.044, 0.46, 0.002), v(0.0075, 0.0045, 0.031), 0i32)
+    mb_box(mut m, mut out, v(0.044, 0.4495, 0.03), v(0.0065, 0.0065, 0.0027), 0i32)
+    mb_cyl(mut m, mut out, v(0.035, 0.4615, 0.032), v(0.053, 0.4615, 0.032), 0.0032, 0.0032, 10i32, true)
+    for z_si_5 in 0i32..2i32 {
+        let z_sx_2: f32 = (if (z_si_5 != 0i32) { 1.0 } else { -1.0 })
+        let z_py: f32 = (0.046 + draw(mut rng, 0.0, 0.006, fused))
+        let z_pz: f32 = draw(mut rng, -0.105, 0.105, fused)
+        let z_ry: f32 = (0.008 + draw(mut rng, 0.0, 0.009, fused))
+        let z_rz: f32 = (0.007 + draw(mut rng, 0.0, 0.01, fused))
+        let z_ang_2: f32 = draw(mut rng, -0.8, 0.8, fused)
+        m.st = (if gridlock.rng_chance(mut rng, 0.5) { z_rustA } else { z_rustB })
+        m.xf = compose(compose(z_X0, trans(v((z_sx_2 * 0.079), z_py, z_pz)), fused), gen_rot_x_dsJerrycan(z_ang_2), fused)
+        mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0028, z_ry, z_rz), 8i32, 4i32)
+        let z_py_2: f32 = (0.373 + draw(mut rng, 0.0, 0.005, fused))
+        let z_pz_2: f32 = draw(mut rng, -0.11, 0.11, fused)
+        let z_ry_2: f32 = (0.008 + draw(mut rng, 0.0, 0.01, fused))
+        let z_rz_2: f32 = (0.007 + draw(mut rng, 0.0, 0.009, fused))
+        let z_ang_3: f32 = draw(mut rng, -0.8, 0.8, fused)
+        m.st = (if gridlock.rng_chance(mut rng, 0.5) { z_rustA } else { z_rustB })
+        m.xf = compose(compose(z_X0, trans(v((z_sx_2 * 0.079), z_py_2, z_pz_2)), fused), gen_rot_x_dsJerrycan(z_ang_3), fused)
+        mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0028, z_ry_2, z_rz_2), 8i32, 4i32)
+        let z_py_3: f32 = (0.2125 + draw(mut rng, -0.015, 0.015, fused))
+        let z_pz_3: f32 = ((if (z_si_5 == 0i32) { -1.0 } else { 1.0 }) * (0.117 + draw(mut rng, 0.0, 0.006, fused)))
+        let z_ry_3: f32 = (0.032 + draw(mut rng, 0.0, 0.013, fused))
+        let z_rz_3: f32 = (0.004 + draw(mut rng, 0.0, 0.003, fused))
+        let z_ang_4: f32 = draw(mut rng, -0.15, 0.15, fused)
+        m.st = (if gridlock.rng_chance(mut rng, 0.5) { z_rustA } else { z_rustB })
+        m.xf = compose(compose(z_X0, trans(v((z_sx_2 * 0.079), z_py_3, z_pz_3)), fused), gen_rot_x_dsJerrycan(z_ang_4), fused)
+        mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0028, z_ry_3, z_rz_3), 8i32, 4i32)
+    }
+    for z_si_6 in 0i32..2i32 {
+        let z_sz_4: f32 = (if (z_si_6 != 0i32) { 1.0 } else { -1.0 })
+        let z_nx: f32 = ((if (gridlock.rng_i(mut rng, 2i32) != 0i32) { 1.0 } else { -1.0 }) * (0.03 + draw(mut rng, 0.0, 0.006, fused)))
+        let z_ny: f32 = (0.06 + draw(mut rng, 0.0, 0.01, fused))
+        let z_ax: f32 = (0.011 + draw(mut rng, 0.0, 0.003, fused))
+        let z_ay: f32 = (0.009 + draw(mut rng, 0.0, 0.008, fused))
+        let z_ang_5: f32 = draw(mut rng, -0.6, 0.6, fused)
+        m.st = (if gridlock.rng_chance(mut rng, 0.5) { z_rustA } else { z_rustB })
+        m.xf = compose(compose(z_X0, trans(v(z_nx, z_ny, (z_sz_4 * 0.165))), fused), rot_z(z_ang_5), fused)
+        mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(z_ax, z_ay, 0.0028), 8i32, 4i32)
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsJerrycan")
+pub fn grid_placed_dsJerrycan(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsJerrycan(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

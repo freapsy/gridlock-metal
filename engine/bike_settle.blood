@@ -1,0 +1,195 @@
+namespace gridlock
+
+// Per-frame physics summary for the final BikeSim::tumble settling decision.
+// speed and spin are magnitudes; up_y = c.dir({0,1,0}).y, side_y = c.dir({0,0,1}).y.
+@derive(Copy) @repr(C) pub struct SettleFrame {
+    dt: f32 = 0.0,
+    speed: f32 = 0.0,
+    spin: f32 = 0.0,
+    up_y: f32 = 0.0,
+    side_y: f32 = 0.0,
+    worst: f32 = 0.0,
+    touch: bool = false,
+    stuck: bool = false,
+    bmx: bool = false
+}
+
+// Settling output: kick is the signed angular impulse scalar along c.dir({1,0,0}),
+// sound is 0 none, 1 clank, 2 crash; tip indicates early return; damp scales v and w.
+@repr(C) pub struct SettleOut {
+    scrape: f32 = 0.0,
+    still: f32 = 0.0,
+    sleep: f32 = 0.0,
+    kick: f32 = 0.0,
+    volume: f32 = 0.0,
+    pitch: f32 = 0.0,
+    sparks: f32 = 0.0,
+    sound: i32 = 0,
+    tip: bool = false,
+    damp: bool = false
+}
+
+@export("grid_bike_settle")
+pub fn bike_settle(f: SettleFrame, scrape: f32, still: f32, sleep: f32) -> SettleOut {
+    let next_scrape = scrape + f.dt
+    let sound: i32 = 0
+    let volume = 0.0f32
+    let pitch = 0.0f32
+
+    if f.worst > 2.2 && next_scrape > 0.12 {
+        next_scrape = 0.0
+        sound = 1
+        if f.worst > 5.0 { sound = 2 }
+        let sat_w = f.worst / 10.0
+        if sat_w < 0.0 { sat_w = 0.0 }
+        if sat_w > 1.0 { sat_w = 1.0 }
+        volume = sat_w * 0.6 + 0.1
+        pitch = 1.0
+        if f.bmx { pitch = 1.4 }
+    }
+
+    let sparks = 0.0f32
+    if f.touch && f.speed > 3.0 && !f.bmx {
+        sparks = f.speed * 5.0
+    }
+
+    let next_still = 0.0f32
+    if f.speed < 0.5 {
+        next_still = still + f.dt
+    }
+
+    if f.touch && f.speed < 1.5 && next_still < 3.0 && f.up_y < -0.45 {
+        let sign = 1.0f32
+        if f.side_y < 0.0 { sign = -1.0 }
+        let gain = 26.0f32
+        if f.bmx { gain = 60.0 }
+        return SettleOut {
+            scrape: next_scrape,
+            still: next_still,
+            sleep: 0.0,
+            kick: sign * gain * f.dt,
+            volume: volume,
+            pitch: pitch,
+            sparks: sparks,
+            sound: sound,
+            tip: true,
+            damp: false
+        }
+    }
+
+    let next_sleep = 0.0f32
+    let damp = false
+    if next_still > 3.0 || (f.touch && !f.stuck && f.speed < 0.5 && f.spin < 0.8) {
+        next_sleep = sleep + f.dt
+        damp = true
+    }
+
+    SettleOut {
+        scrape: next_scrape,
+        still: next_still,
+        sleep: next_sleep,
+        kick: 0.0,
+        volume: volume,
+        pitch: pitch,
+        sparks: sparks,
+        sound: sound,
+        tip: false,
+        damp: damp
+    }
+}
+
+test "bike settle triggers clank, crash, volume saturation, and bmx pitch" {
+    let f_low = SettleFrame { dt: 0.25, speed: 2.0, spin: 0.0, up_y: 1.0, side_y: 0.0, worst: 2.2, touch: false, stuck: false, bmx: false }
+    let o_low = bike_settle(f_low, 0.25, 0.0, 0.0)
+    assert o_low.sound == 0
+    assert o_low.volume == 0.0
+    assert o_low.pitch == 0.0
+    assert o_low.scrape == 0.5
+
+    let f_cd = SettleFrame { dt: 0.02, speed: 2.0, spin: 0.0, up_y: 1.0, side_y: 0.0, worst: 6.0, touch: false, stuck: false, bmx: false }
+    let o_cd = bike_settle(f_cd, 0.05, 0.0, 0.0)
+    assert o_cd.sound == 0
+    assert o_cd.volume == 0.0
+    assert o_cd.pitch == 0.0
+
+    let f_clank = SettleFrame { dt: 0.25, speed: 2.0, spin: 0.0, up_y: 1.0, side_y: 0.0, worst: 5.0, touch: false, stuck: false, bmx: false }
+    let o_clank = bike_settle(f_clank, 0.0, 0.0, 0.0)
+    assert o_clank.sound == 1
+    assert o_clank.scrape == 0.0
+    assert o_clank.volume > 0.399 && o_clank.volume < 0.401
+    assert o_clank.pitch == 1.0
+
+    let f_crash = SettleFrame { dt: 0.25, speed: 2.0, spin: 0.0, up_y: 1.0, side_y: 0.0, worst: 15.0, touch: false, stuck: false, bmx: true }
+    let o_crash = bike_settle(f_crash, 0.0, 0.0, 0.0)
+    assert o_crash.sound == 2
+    assert o_crash.scrape == 0.0
+    assert o_crash.volume > 0.699 && o_crash.volume < 0.701
+    assert o_crash.pitch > 1.399 && o_crash.pitch < 1.401
+}
+
+test "bike settle emits sparks only when touching fast non-bmx" {
+    let f_ok = SettleFrame { dt: 0.25, speed: 4.0, spin: 0.0, up_y: 1.0, side_y: 0.0, worst: 0.0, touch: true, stuck: false, bmx: false }
+    let o_ok = bike_settle(f_ok, 0.0, 0.0, 0.0)
+    assert o_ok.sparks == 20.0
+
+    let f_edge = SettleFrame { dt: 0.25, speed: 3.0, spin: 0.0, up_y: 1.0, side_y: 0.0, worst: 0.0, touch: true, stuck: false, bmx: false }
+    assert bike_settle(f_edge, 0.0, 0.0, 0.0).sparks == 0.0
+
+    let f_bmx = SettleFrame { dt: 0.25, speed: 5.0, spin: 0.0, up_y: 1.0, side_y: 0.0, worst: 0.0, touch: true, stuck: false, bmx: true }
+    assert bike_settle(f_bmx, 0.0, 0.0, 0.0).sparks == 0.0
+
+    let f_air = SettleFrame { dt: 0.25, speed: 5.0, spin: 0.0, up_y: 1.0, side_y: 0.0, worst: 0.0, touch: false, stuck: false, bmx: false }
+    assert bike_settle(f_air, 0.0, 0.0, 0.0).sparks == 0.0
+}
+
+test "bike settle tips upside-down bike early and preserves prior sound" {
+    let f_pos = SettleFrame { dt: 0.25, speed: 1.0, spin: 0.0, up_y: -0.5, side_y: 0.0, worst: 0.0, touch: true, stuck: false, bmx: false }
+    let o_pos = bike_settle(f_pos, 0.0, 1.0, 0.5)
+    assert o_pos.tip
+    assert !o_pos.damp
+    assert o_pos.sleep == 0.0
+    assert o_pos.still == 0.0
+    assert o_pos.kick == 6.5
+
+    let f_bmx = SettleFrame { dt: 0.25, speed: 0.25, spin: 0.1, up_y: -0.6, side_y: -0.1, worst: 6.0, touch: true, stuck: false, bmx: true }
+    let o_bmx = bike_settle(f_bmx, 0.25, 1.0, 0.4)
+    assert o_bmx.tip
+    assert !o_bmx.damp
+    assert o_bmx.sleep == 0.0
+    assert o_bmx.still == 1.25
+    assert o_bmx.kick == -15.0
+    assert o_bmx.sound == 2
+    assert o_bmx.scrape == 0.0
+
+    let f_border = SettleFrame { dt: 0.25, speed: 0.25, spin: 0.1, up_y: -0.45, side_y: 0.1, worst: 0.0, touch: true, stuck: false, bmx: false }
+    let o_border = bike_settle(f_border, 0.0, 0.0, 0.0)
+    assert !o_border.tip
+    assert o_border.damp
+}
+
+test "bike settle handles sleep and damp conditions with exact boundaries" {
+    let f_rest = SettleFrame { dt: 0.25, speed: 0.25, spin: 0.5, up_y: 0.5, side_y: 0.0, worst: 0.0, touch: true, stuck: false, bmx: false }
+    let o_rest = bike_settle(f_rest, 0.0, 0.0, 0.25)
+    assert !o_rest.tip
+    assert o_rest.damp
+    assert o_rest.still == 0.25
+    assert o_rest.sleep == 0.5
+
+    let f_stuck = SettleFrame { dt: 0.25, speed: 0.25, spin: 0.5, up_y: 0.5, side_y: 0.0, worst: 0.0, touch: true, stuck: true, bmx: false }
+    let o_stuck = bike_settle(f_stuck, 0.0, 2.75, 0.5)
+    assert !o_stuck.damp
+    assert o_stuck.still == 3.0
+    assert o_stuck.sleep == 0.0
+
+    let f_spin = SettleFrame { dt: 0.25, speed: 0.25, spin: 0.8, up_y: 0.5, side_y: 0.0, worst: 0.0, touch: true, stuck: false, bmx: false }
+    let o_spin = bike_settle(f_spin, 0.0, 0.0, 0.5)
+    assert !o_spin.damp
+    assert o_spin.sleep == 0.0
+
+    let f_wedged = SettleFrame { dt: 0.25, speed: 0.25, spin: 2.0, up_y: -0.8, side_y: 0.2, worst: 0.0, touch: true, stuck: true, bmx: false }
+    let o_wedged = bike_settle(f_wedged, 0.0, 3.0, 0.25)
+    assert !o_wedged.tip
+    assert o_wedged.damp
+    assert o_wedged.still == 3.25
+    assert o_wedged.sleep == 0.5
+}

@@ -1,0 +1,86 @@
+namespace gridlock
+
+// The live index supplies occupancy. Map data remains read-only and is
+// shared with coverage and motion, including the original Lane::next order.
+@derive(Copy) @repr(C) pub struct TrafficRouting {
+    rng: Rng, driver: RouteDriver, hour: f32
+    tickets: u32, ticket: u32, running: i32, invalid: i32
+}
+
+@overflow(wrap)
+priv fn next_traffic_ticket(last: u32) -> u32 { last+1u32 }
+
+// Only the outgoing lane needs coordinates, for a driver fleeing a threat.
+// The junction's own curve is already held in the motion snapshot.
+priv fn network_row(path: TrafficPath, lane: BgAreaLane, cars: i32, demand: f32,
+                    points: [BgAreaPoint]) -> RouteLane {
+    let a = BgAreaPoint {x:0.0,z:0.0}
+    let b = a
+    if path.link==0 {
+        a = points[lane.first]
+        b = points[lane.end-1]
+    }
+    RouteLane {
+        first:path.edge, count:path.exits, turn:path.turn, road_kind:lane.road,
+        cars:cars, length:path.length, density:demand, ease:lane.ease,
+        start_x:a.x, start_z:a.z, end_x:b.x, end_z:b.z, link:path.link!=0, shut:lane.shut!=0
+    }
+}
+
+// Commit the entire suffix and its random draws together. As in the original
+// host adapter, a missing demand cancels just this extension, not prior ones.
+priv fn network_extend(mut rng: Rng, driver: RouteDriver, hour: f32, mut plan: [i32], start: i32,
+                       paths: [TrafficPath], edges: [i32], area: [BgAreaLane], points: [BgAreaPoint],
+                       lo: [i32], hi: [i32]) -> i32 needs { Math } {
+    assert plan.len()==4 && start>=0 && start<=3
+    let staged = rng
+    let begin = (start+1).to_u64()
+    for k in begin..4u64 {
+        let prev = plan[k-1]
+        plan[k] = -1
+        if prev<0 { continue }
+        let id = prev.to_u64()
+        let p = paths[id]
+        if p.exits==0 { continue }
+        let first = p.edge.to_u64()
+        if p.link!=0 || p.exits==1 {
+            plan[k] = edges[first]
+            continue
+        }
+        let n = if p.exits>24 { 24u64 } else { p.exits.to_u64() }
+        let weights = [0.0f32;24]
+        let sum = 0.0f32
+        for i in 0u64..n {
+            let turn = edges[first+i].to_u64()
+            let junction = paths[turn]
+            assert junction.exits>0
+            let out = edges[junction.edge.to_u64()].to_u64()
+            let l = area[out]
+            let demand = checked_demand(l.district,l.road,l.width,l.speed,hour,l.ease,l.shut!=0)
+            if demand<0.0 {
+                for j in begin..4u64 { plan[j] = -1 }
+                return out.to_i32()
+            }
+            let at = network_row(junction,area[turn],0,0.0,points)
+            let dest = network_row(paths[out],l,hi[out]-lo[out],demand,points)
+            weights[i] = route_weight(driver,area[id].road,at,dest)
+            sum += weights[i]
+        }
+        plan[k] = route_draw(mut staged,edges[first..(first+n)],weights[..n],sum)
+    }
+    rng.s = staged.s
+    -1
+}
+
+// Spawning, lane changes and return from crash physics use the same search.
+@export("grid_traffic_plan")
+pub fn network_plan(mut rng: Rng, driver: RouteDriver, hour: f32, mut plan: [i32], start: i32,
+                   paths: [TrafficPath], edges: [i32], area: [BgAreaLane], points: [BgAreaPoint],
+                   lo: [i32], hi: [i32]) -> i32 needs { Math } {
+    network_extend(mut rng,driver,hour,mut plan,start,paths,edges,area,points,lo,hi)
+}
+
+test "network ticket wraps with the unsigned simulation counter" {
+    assert next_traffic_ticket(4294967295u32)==0
+    assert next_traffic_ticket(0)==1
+}

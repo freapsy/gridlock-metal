@@ -1,10 +1,12 @@
-# GRIDLOCK Metal
+# GRIDLOCK Metal · Blood port
 
-A lightweight, native **C++17 + Apple Metal + MetalFX** open-world NYC action, driving, and first-person shooter engine for Apple Silicon Macs (macOS 13.0+), forked from Bijan Bowen's [GRIDLOCK '02](https://github.com/OminousIndustries/gridlock-02).
+**GRIDLOCK Blood replaces the previous C++ edition as the actively maintained version of this game.** New gameplay, fixes and performance work will continue here on `main`. The [previous C++ release](https://github.com/freapsy/gridlock-metal/releases/tag/v2026.12.25-4) remains available.
 
-No game engine, no 10 GB runtime: the entire playable Manhattan & Cedar Ridge open world, soft-body vehicle deformation, procedural audio, character animation, weapons, interiors, traffic, and police AI compile straight into a single native macOS app (~160 MB including 2K CC0 PBR textures and character/weapon geometry).
+This is a playable, ongoing port. Blood handles parts of the simulation, weapons, traffic, vehicle physics and procedural geometry in [engine/](engine/). The native C++17 host still runs the rest of the game, including the Apple Metal renderer and the Jolt integration. The app runs on Apple Silicon without a separate Blood installation.
 
-> **Want to help build this?** GRIDLOCK Metal is an open community playground for pushing a pure, zero-engine C++17 + Apple Metal open-world game as far as it can go. Whether you love Metal shaders, vehicle physics, weapons, AI, 3D CC0 interiors, or Apple Silicon performance tuning, **Issues and Pull Requests are very welcome!** See [Contributing](#contributing--join-the-project) below.
+GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/OminousIndustries/gridlock-02). Explore Manhattan and Cedar Ridge on foot or behind the wheel, take on missions and switch to first person. See [Credits](CREDITS.md) for the original game and community contributions.
+
+**[Download the latest build for Mac](https://github.com/freapsy/gridlock-metal/releases/latest)** · [Install or update](#install-or-update) · [Contribute](CONTRIBUTING.md)
 
 ![GRIDLOCK Metal - Hell's Kitchen Night Rain Reflections](docs/hero-night-rain.jpg)
 
@@ -53,48 +55,53 @@ No game engine, no 10 GB runtime: the entire playable Manhattan & Cedar Ridge op
 
 ## Install or Update
 
-One command in Terminal installs the newest release into `/Applications`, or updates it. Run the same command again whenever you want the latest version:
+Requires **Apple Silicon and macOS 15 or newer**. For a MacBook Air M1, start with the Low graphics preset. Download `GRIDLOCK-Blood.zip` from [Releases](https://github.com/freapsy/gridlock-metal/releases/latest), extract it and copy **GRIDLOCK Blood.app** into Applications. The app is signed ad hoc and has no Apple notarization. macOS may block a downloaded copy.
+
+To install or update from Terminal, quit the game first and run the [installer](update.sh). It checks the ZIP, app signature and executable before replacing the Blood app.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/freapsy/gridlock-metal/main/update.sh | zsh
 ```
 
-It checks the download, never touches your saves, and does nothing while the game is running. Needs Apple Silicon and macOS 13.0+. The app is signed ad hoc and not notarized. You can also get the ZIP from [Releases](https://github.com/freapsy/gridlock-metal/releases/latest).
+The previous C++ app can stay installed. This edition stores its own progress under `~/Library/Application Support/GRIDLOCK 02 FPS Blood/`. It does not import or overwrite earlier saves.
 
 ## From Code Picture to Game
 
 `vorbild/` holds small offline path tracers written in Metal. A subject (street corner, head, gun steel, tail of a car) is first drawn there as a pure code picture, then its shapes and materials are carried over into the real-time game.
 
-## Build & Run (macOS 13.0+, Apple Silicon)
+## Build & Run
 
-Requires Xcode Command Line Tools (`clang++`, Apple Metal, MetalFX, GameController, CoreHaptics).
+Install the Xcode Command Line Tools and [Blood 0.0.23 for macOS arm64](https://github.com/anomalyco/blood/releases/tag/v0.0.23). Keep the extracted `blood` executable beside its `std-store` directory. Put it on your PATH or set `BLOOD` to its absolute path. Run these commands from the repository root.
 
 ```sh
-# Syntax check
+make blood-test
 make check
-
-# Build the standalone macOS app bundle (build/GRIDLOCK '02 FPS.app)
 make -j4 app
-
-# Launch
-open "build/GRIDLOCK '02 FPS.app"
+open "build/GRIDLOCK Blood.app"
 ```
 
-### Automated Regression Tests
+The Makefile builds the Blood static library and its C header, compiles Jolt and the native host, bundles game resources and signs the app locally. Use `make -j4 dev` for a development binary.
 
-Always point `GRIDLOCK_SAVES` to a temporary directory when running tests so your personal save files are untouched:
+### Gameplay tests
+
+Use a temporary folder for test saves. The separate first-person tests cover shot confirmation, quick taps, body reactions, rate of fire and shooting from both sides of the cockpit.
 
 ```sh
-T="$(mktemp -d /tmp/gridlock-metal-test.XXXXXX)"
-mkdir -p "$T/saves"
-make -j4 build/fps build/hits build/look
-GRIDLOCK_SAVES="$T/saves" build/fps metal rules   # Gameplay & controller rules
-GRIDLOCK_SAVES="$T/saves" build/hits              # Hit zones & effects test
-GRIDLOCK_SAVES="$T/saves" build/look metal bench 1280 720
-RIDE=plane QUALITY=0 GRIDLOCK_SAVES="$T/saves" build/look metal bench 1280 800   # also: sea, air, fly, ski, heli
+make -j4 build/fps && (
+export GRIDLOCK_SAVES="$(mktemp -d)"
+test -d "$GRIDLOCK_SAVES" || exit 1
+for group in rules feedback trigger response cadence window driver motion air bodies craft use
+do
+  build/fps metal "$group" || exit 1
+done
+)
 ```
 
 ## Controls
+
+On foot, press **C** to switch between first and third person. Select the pistol with **3** or the SMG with **4**. Hold the right mouse button to aim, left-click to fire and press **R** to reload. A quick SMG tap fires one round. Hold the button for automatic fire.
+
+In a car, cycle **C** to reach the cockpit. Hold the right mouse button and look toward a side window before firing. The driver switches hands as you aim across the cabin.
 
 | Action | Keyboard / Mouse | Xbox Wireless Controller |
 |---|---|---|
@@ -116,7 +123,7 @@ RIDE=plane QUALITY=0 GRIDLOCK_SAVES="$T/saves" build/look metal bench 1280 800  
 
 ## Contributing & Join the Project
 
-We want to build **GRIDLOCK Metal** together with anyone who loves fast native C++, Apple Metal, open-world sandboxes, and classic GTA-style chaos. You do not need a giant team or a 10 GB engine to ship something wild!
+We want to build **GRIDLOCK Metal** together with anyone who enjoys Blood, C++ and Apple Metal, open-world sandboxes, and classic GTA-style chaos. Small fixes, gameplay tests and measurements on different Macs are welcome.
 
 **High-impact areas looking for contributors:**
 - **Graphics & Metal Shaders:** Wet-asphalt puddle reflections, volumetric atmosphere, explosion lighting, and M1 Air 60 FPS optimization.
@@ -127,8 +134,8 @@ We want to build **GRIDLOCK Metal** together with anyone who loves fast native C
 
 **Jump right in:**
 - Open an [Issue](https://github.com/freapsy/gridlock-metal/issues) to share an idea, bug report, or benchmark from your Mac.
-- Fork the repo and open a [Pull Request](https://github.com/freapsy/gridlock-metal/pulls) (see [CONTRIBUTING.md](CONTRIBUTING.md) for the 2-minute build & test checklist).
-- If you like the direction, leave a **Star** to help other C++ and Apple Silicon devs discover the project!
+- Fork the repo and open a [Pull Request](https://github.com/freapsy/gridlock-metal/pulls) (see [CONTRIBUTING.md](CONTRIBUTING.md) for the build and test checklist).
+- If you like the direction, leave a **Star** to help other Blood and Apple Silicon developers discover the project!
 
 ## Credits & Licensing
 

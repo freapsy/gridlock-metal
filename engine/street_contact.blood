@@ -1,0 +1,82 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct StreetWalker { p: DynamicsVec, slot: i32, body: bool }
+@repr(C) pub struct StreetStrike {
+    // Consumed prefix length, zero when no hit remains.
+    consumed: u64 = 0, slot: i32 = -1, door: i32 = -1
+    point: DynamicsVec, edge: DynamicsVec, normal: DynamicsVec
+    speed: f32 = 0.0, strength: f32 = 0.0, impulse: f32 = 0.0
+    volume: f32 = 0.0, dent: f32 = 0.0, quiet: f32 = 0.7
+}
+
+// Ignore the closed or detached doors. The hinge height is retained only
+// for the sound and debris, not for the horizontal distance to the edge.
+priv fn street_door(p: DynamicsVec, door: CarDoor) -> DynamicsVec {
+    let h = door.hinge
+    let d = ped_flat(dyn_sub(door.edge,h))
+    let t = clamp(dyn_dot(ped_flat(dyn_sub(p,h)),d)/dyn_dot(d,d),0.0,1.0)
+    dyn_add(h,dyn_mul(d,t))
+}
+
+// A real impact can bend the lattice, change velocity or remove a door.
+// Return at that boundary, never for a rejected pedestrian.
+@export("grid_street_contact")
+pub fn street_contact(frame: CarPairFrame, bent: [DynamicsVec], doors: [CarDoor],
+                      open: u32, walkers: [StreetWalker]) -> StreetStrike needs { Math } {
+    let zero = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    let hit = StreetStrike {point:zero,edge:zero,normal:zero}
+    let speed = if open!=0 { contact_length(frame.velocity) } else { 0.0f32 }
+    let heights = [0.55f32,0.95f32,0.25f32]
+    for i in 0u64..walkers.len() {
+        let w = walkers[i]
+        if open!=0 && speed>=1.5 && dyn_abs(w.p.y-frame.origin.y)<1.5 {
+            for j in 0u64..doors.len() {
+                if (open & (1u32 << j.to_u32()))==0 { continue }
+                let at = street_door(w.p,doors[j])
+                if contact_length(ped_flat(dyn_sub(w.p,at)))>0.27 { continue }
+                hit.consumed = i+1
+                hit.slot = w.slot
+                hit.door = j.to_i32()
+                hit.point = w.p
+                hit.point.y += 0.8
+                hit.edge = at
+                hit.speed = speed
+                hit.strength = speed*0.75
+                return hit
+            }
+        }
+        if !w.body { continue }
+        // The approach is measured at the feet. The push uses velocity at
+        // the first contained height, including angular motion at that point.
+        let approach = pair_turn(frame,dyn_mul(pair_velocity(frame,w.p),-1.0))
+        for j in 0u64..3u64 {
+            let at = w.p
+            at.y += heights[j]
+            let p = pair_turn(frame,dyn_sub(at,frame.origin))
+            let face = pair_probe(frame,bent,p,approach,0.0,0.0,0.24,true)
+            if face.index<0 { continue }
+            let n = if face.index<2 { frame.front } else { frame.side }
+            if face.index%2==1 { n = dyn_mul(n,-1.0) }
+            let v = dyn_dot(pair_velocity(frame,at),n)
+            if v<0.9 { break }
+            hit.consumed = i+1
+            hit.slot = w.slot
+            hit.point = at
+            hit.normal = n
+            hit.strength = v
+            hit.impulse = -70.0*v*0.8
+            hit.volume = dyn_sat(v/14.0).fma(0.6,0.25)
+            if frame.car && v>7.0 { hit.dent = clamp(v*0.004,0.02,0.09) }
+            return hit
+        }
+    }
+    return hit
+}
+
+test "the nearest point on a door retains hinge height and stops at the edge" {
+    let door = CarDoor {
+        hinge:DynamicsVec {x:1.0,y:0.6,z:2.0}, edge:DynamicsVec {x:3.0,y:0.7,z:2.0}
+    }
+    let at = street_door(DynamicsVec {x:4.0,y:0.0,z:2.0},door)
+    assert at.x==3.0 && at.y==0.6 && at.z==2.0
+}

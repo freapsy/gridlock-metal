@@ -1,0 +1,196 @@
+namespace mesh
+
+// Generated from war_props.h::dsBurntPine
+
+priv fn f_dsBurntPine_rprof0(fused: bool, z_ys: [f32; 22], z_rs: [f32; 22], z_y: f32) -> f32 needs { Geometry, Extra } {
+    if (z_y <= z_ys[0u64]) {
+        return z_rs[0u64]
+    }
+    let _hi_1: i32 = ((22i32) - 1i32)
+    for z_i in 0i32.._hi_1 {
+        if (z_y <= z_ys[((z_i + 1i32)).to_u64()]) {
+            let z_t: f32 = ((z_y - z_ys[z_i.to_u64()]) / (z_ys[((z_i + 1i32)).to_u64()] - z_ys[z_i.to_u64()]))
+            return mad((z_rs[((z_i + 1i32)).to_u64()] - z_rs[z_i.to_u64()]), z_t, z_rs[z_i.to_u64()], fused)
+        }
+    }
+    return z_rs[(((22i32) - 1i32)).to_u64()]
+}
+
+priv fn f_dsBurntPine_ctr1(fused: bool, z_y: f32) -> V3 needs { Geometry, Extra } {
+    let z_s: f32 = smaller(1.0, larger(0.0, (z_y / 0.55)))
+    let z_q: f32 = (z_y / 6.55)
+    let z_x: f32 = (mad(((0.038 * Geometry.sin(mad(z_y, 2.05, 0.8, fused))) * z_q), z_q, mad(0.115, Geometry.sin(mad(z_y, 0.82, 0.35, fused)), (-((0.115 * Geometry.sin(0.35)))), fused), fused) * z_s)
+    let z_z: f32 = (mad(((0.03 * Geometry.sin(mad(z_y, 1.8, 0.2, fused))) * z_q), z_q, mad(0.085, Geometry.sin(mad(z_y, 0.66, 1.55, fused)), (-((0.085 * Geometry.sin(1.55)))), fused), fused) * z_s)
+    return v(z_x, z_y, z_z)
+}
+
+priv fn f_dsBurntPine_barkP2(fused: bool, z_ys: [f32; 22], z_rs: [f32; 22], z_ph1: f32, z_ph2: f32, z_ph3: f32, z_ph4: f32, z_i: i32, z_j: i32) -> V3 needs { Geometry, Extra } {
+    let z_y: f32 = z_ys[z_i.to_u64()]
+    let z_th: f32 = ((6.28318530717959f32 * z_j.to_f32()) / ((30i32)).to_f32())
+    let z_base: f32 = f_dsBurntPine_rprof0(fused, z_ys, z_rs, z_y)
+    let z_fade: f32 = smaller(1.0, larger(0.0, (z_y / 0.22)))
+    let z_warp: f32 = mad(0.55, Geometry.sin(mad(z_y, 1.55, z_ph1, fused)), (0.25 * Geometry.sin(mad(z_y, 3.15, z_ph2, fused))), fused)
+    let z_crack: f32 = smaller(1.0, larger(0.0, ((Geometry.cos(mad(6.0, z_th, z_warp, fused)) - 0.55) / 0.45)))
+    z_crack = ((z_crack * z_crack) * mad(-2.0, z_crack, 3.0, fused))
+    let z_ridge: f32 = mad(0.5, Geometry.sin((mad(3.0, z_th, (z_y * 1.15), fused) + z_ph3)), 0.5, fused)
+    let z_fine: f32 = mad(0.5, Geometry.sin((mad(10.0, z_th, (z_y * 3.6), fused) + z_ph4)), 0.5, fused)
+    let z_wob: f32 = mad(0.022, Geometry.sin((mad(2.0, z_th, (z_y * 0.75), fused) + z_ph2)), (0.012 * Geometry.sin((mad(5.0, z_th, (-((z_y * 1.85))), fused) + z_ph1))), fused)
+    let z_rad: f32 = mad((z_base * (mad(0.02, z_fine, mad(-0.145, z_crack, (0.055 * z_ridge), fused), fused) + z_wob)), z_fade, z_base, fused)
+    z_rad = larger((z_base * 0.72), z_rad)
+    let z_dy: f32 = 0.0
+    if (z_i > 0i32) {
+        z_dy = mad(0.018, Geometry.sin((mad(4.0, z_th, (z_y * 1.3), fused) + z_ph4)), (0.008 * Geometry.sin((mad(9.0, z_th, (-((z_y * 2.1))), fused) + z_ph2))), fused)
+        if (z_i == ((22i32) - 1i32)) {
+            z_dy = mad(0.034, mad(0.5, Geometry.sin(mad(3.0, z_th, 0.5, fused)), 0.5, fused), z_dy, fused)
+        }
+    }
+    let z_thw: f32 = mad((0.045 * Geometry.sin((mad(2.0, z_th, (z_y * 0.9), fused) + z_ph2))), z_fade, z_th, fused)
+    let z_c: V3 = f_dsBurntPine_ctr1(fused, z_y)
+    return v(mad(Geometry.cos(z_thw), z_rad, z_c.x, fused), (z_y + z_dy), mad(Geometry.sin(z_thw), z_rad, z_c.z, fused))
+}
+
+priv fn model_dsBurntPine(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_fChar: Finish = finish(0x1B1917u32, 8i32, 0.93, 0.0, 0.0)
+    let z_fChar2: Finish = finish(0x121110u32, 8i32, 0.96, 0.0, 0.0)
+    let z_fAshD: Finish = finish(0x514D47u32, 8i32, 0.94, 0.0, 0.0)
+    let z_fAsh: Finish = finish(0x76716Au32, 8i32, 0.97, 0.0, 0.0)
+    let z_NR: i32 = 22i32
+    let z_ys: [f32; 22] = [0.0, 0.05, 0.12, 0.22, 0.36, 0.58, 0.88, 1.22, 1.6, 2.0, 2.42, 2.86, 3.3, 3.74, 4.17, 4.6, 5.02, 5.42, 5.79, 6.13, 6.4, 6.56]
+    let z_rs: [f32; 22] = [0.17, 0.176, 0.181, 0.178, 0.172, 0.168, 0.164, 0.159, 0.154, 0.148, 0.142, 0.136, 0.13, 0.124, 0.118, 0.111, 0.104, 0.097, 0.089, 0.079, 0.064, 0.049]
+    let z_ph1: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    let z_ph2: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    let z_ph3: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    let z_ph4: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    let z_NA: i32 = 30i32
+    let z_G: [[V3; 30]; 22] = [[zero(); 30]; 22]
+    let _hi_2: i32 = (22i32)
+    for z_i in 0i32.._hi_2 {
+        let _hi_3: i32 = (30i32)
+        for z_j in 0i32.._hi_3 {
+            z_G[z_i.to_u64()][z_j.to_u64()] = f_dsBurntPine_barkP2(fused, z_ys, z_rs, z_ph1, z_ph2, z_ph3, z_ph4, z_i, z_j)
+        }
+    }
+    m.st = z_fChar
+    let _hi_4: i32 = ((22i32) - 1i32)
+    for z_i_2 in 0i32.._hi_4 {
+        let _hi_5: i32 = (30i32)
+        for z_j_2 in 0i32.._hi_5 {
+            let z_j2: i32 = ((z_j_2 + 1i32) % (30i32))
+            mb_quad(mut m, mut out, z_G[z_i_2.to_u64()][z_j_2.to_u64()], z_G[((z_i_2 + 1i32)).to_u64()][z_j_2.to_u64()], z_G[((z_i_2 + 1i32)).to_u64()][z_j2.to_u64()], z_G[z_i_2.to_u64()][z_j2.to_u64()])
+        }
+    }
+    for z_k in 0i32..8i32 {
+        let z_ang: f32 = (mad(z_k.to_f32(), (6.28318530717959f32 / 8.0), 0.36, fused) + draw(mut rng, -0.16, 0.16, fused))
+        let z_dx: f32 = Geometry.cos(z_ang)
+        let z_dz: f32 = Geometry.sin(z_ang)
+        let z_sx: f32 = (-(z_dz))
+        let z_sz: f32 = z_dx
+        let z_rr: f32 = draw(mut rng, 0.042, 0.06, fused)
+        let z_rl: f32 = draw(mut rng, 0.48, 0.86, fused)
+        let z_wig: f32 = draw(mut rng, -0.1, 0.1, fused)
+        let z_b0: V3 = f_dsBurntPine_ctr1(fused, 0.18)
+        let z_b1: V3 = f_dsBurntPine_ctr1(fused, 0.11)
+        let z_p0: V3 = v(z_b0.x, 0.18, z_b0.z)
+        let z_p1: V3 = v(mad(z_dx, 0.15, z_b1.x, fused), 0.115, mad(z_dz, 0.15, z_b1.z, fused))
+        let z_p2: V3 = v(mad((z_sx * z_wig), 0.45, mad(z_dx, (z_rl * 0.4), z_b1.x, fused), fused), (z_rr + 0.02), mad((z_sz * z_wig), 0.45, mad(z_dz, (z_rl * 0.4), z_b1.z, fused), fused))
+        let z_p3: V3 = v(mad((z_sx * z_wig), 0.85, mad(z_dx, (z_rl * 0.69), z_b1.x, fused), fused), (z_rr * 0.995), mad((z_sz * z_wig), 0.85, mad(z_dz, (z_rl * 0.69), z_b1.z, fused), fused))
+        let z_p4: V3 = v(mad(z_sx, z_wig, mad(z_dx, (z_rl - 0.1), z_b1.x, fused), fused), (z_rr * 0.94), mad(z_sz, z_wig, mad(z_dz, (z_rl - 0.1), z_b1.z, fused), fused))
+        let z_pts: [V3; 5] = [zero(); 5]
+        let _len_z_pts: u64 = 0u64
+        z_pts[_len_z_pts] = z_p0
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = z_p1
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = z_p2
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = z_p3
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = z_p4
+        _len_z_pts = (_len_z_pts + 1u64)
+        m.st = z_fChar
+        mb_tube(mut m, mut out, z_pts, z_rr, 7i32)
+        let z_p5: V3 = v(mad((z_sx * z_wig), 1.05, mad(z_dx, z_rl, z_b1.x, fused), fused), 0.01, mad((z_sz * z_wig), 1.05, mad(z_dz, z_rl, z_b1.z, fused), fused))
+        m.st = z_fAshD
+        mb_cyl(mut m, mut out, z_p4, z_p5, (z_rr * 0.75), 0.016, 7i32, true)
+    }
+    let z_NB: i32 = 6i32
+    for z_i_3 in 0i32..25i32 {
+        let z_u: f32 = (z_i_3.to_f32() / 24.0)
+        let z_y0: f32 = smaller(6.08, larger(2.18, (mad(z_u, 3.76, 2.26, fused) + draw(mut rng, -0.1, 0.1, fused))))
+        let z_c0: V3 = f_dsBurntPine_ctr1(fused, z_y0)
+        let z_ang_2: f32 = (mad(z_i_3.to_f32(), 2.3999631, 0.55, fused) + draw(mut rng, -0.28, 0.28, fused))
+        let z_dx_2: f32 = Geometry.cos(z_ang_2)
+        let z_dz_2: f32 = Geometry.sin(z_ang_2)
+        let z_sx_2: f32 = (-(z_dz_2))
+        let z_sz_2: f32 = z_dx_2
+        let z_R0: f32 = f_dsBurntPine_rprof0(fused, z_ys, z_rs, z_y0)
+        let z_bl: f32 = (draw(mut rng, 0.52, 1.12, fused) * mad(-0.18, z_u, 1.0, fused))
+        let z_droop: f32 = (draw(mut rng, 0.24, 0.54, fused) * mad(0.16, z_bl, 0.92, fused))
+        let z_lift: f32 = draw(mut rng, 0.015, 0.055, fused)
+        let z_sideBend: f32 = draw(mut rng, -0.22, 0.22, fused)
+        let z_rb: f32 = (draw(mut rng, 0.015, 0.027, fused) * mad(-0.16, z_u, 1.0, fused))
+        let z_pts_2: [V3; 6] = [zero(); 6]
+        let _len_z_pts_2: u64 = 0u64
+        let _hi_6: i32 = (6i32)
+        for z_k_2 in 0i32.._hi_6 {
+            let z_t: f32 = (z_k_2.to_f32() / (((6i32) - 1i32)).to_f32())
+            let z_rad: f32 = (if (z_k_2 == 0i32) { 0.0 } else { mad(z_R0, 0.35, (z_bl * z_t), fused) })
+            let z_lat: f32 = (z_sideBend * Geometry.sin(((z_t * 3.14159265358979f32) * 0.85)))
+            let z_yy: f32 = mad((-((z_droop * z_t))), z_t, mad(z_lift, Geometry.sin((z_t * 3.14159265358979f32)), z_y0, fused), fused)
+            z_pts_2[_len_z_pts_2] = v(mad(z_sx_2, z_lat, mad(z_dx_2, z_rad, z_c0.x, fused), fused), z_yy, mad(z_sz_2, z_lat, mad(z_dz_2, z_rad, z_c0.z, fused), fused))
+            _len_z_pts_2 = (_len_z_pts_2 + 1u64)
+        }
+        m.st = (if ((z_i_3 % 7i32) == 4i32) { z_fAshD } else { z_fChar2 })
+        mb_tube(mut m, mut out, z_pts_2, z_rb, 6i32)
+    }
+    let z_ca: V3 = f_dsBurntPine_ctr1(fused, 6.3)
+    let z_cb: V3 = f_dsBurntPine_ctr1(fused, 6.66)
+    m.st = z_fAsh
+    mb_cyl(mut m, mut out, z_ca, z_cb, 0.058, 0.036, 10i32, true)
+    for z_k_3 in 0i32..12i32 {
+        let z_outer: bool = (z_k_3 < 9i32)
+        let z_ang_3: f32 = (if z_outer { (mad(z_k_3.to_f32(), (6.28318530717959f32 / 9.0), 0.42, fused) + draw(mut rng, -0.14, 0.14, fused)) } else { (mad(((z_k_3 - 9i32)).to_f32(), 2.15, 0.95, fused) + draw(mut rng, -0.35, 0.35, fused)) })
+        let z_off: f32 = (if z_outer { draw(mut rng, 0.02, 0.034, fused) } else { draw(mut rng, 0.005, 0.016, fused) })
+        let z_yb: f32 = (if z_outer { draw(mut rng, 6.38, 6.47, fused) } else { draw(mut rng, 6.42, 6.5, fused) })
+        let z_cbase: V3 = f_dsBurntPine_ctr1(fused, z_yb)
+        let z_dx_3: f32 = Geometry.cos(z_ang_3)
+        let z_dz_3: f32 = Geometry.sin(z_ang_3)
+        let z_base: V3 = v(mad(z_dx_3, z_off, z_cbase.x, fused), z_yb, mad(z_dz_3, z_off, z_cbase.z, fused))
+        let z_tipY: f32 = (if z_outer { (6.63 + draw(mut rng, 0.0, 0.27, fused)) } else { (6.76 + draw(mut rng, 0.0, 0.2, fused)) })
+        if (z_k_3 == 0i32) {
+            z_tipY = 6.985
+        }
+        if (z_k_3 == 9i32) {
+            z_tipY = 6.955
+        }
+        if (z_k_3 == 4i32) {
+            z_tipY = 6.92
+        }
+        let z_lean: f32 = (if z_outer { draw(mut rng, 0.018, 0.08, fused) } else { draw(mut rng, 0.008, 0.045, fused) })
+        let z_toff: f32 = draw(mut rng, -0.045, 0.045, fused)
+        let z_ct: V3 = f_dsBurntPine_ctr1(fused, z_tipY)
+        let z_tip: V3 = v(mad((-(z_dz_3)), z_toff, mad(z_dx_3, (z_off + z_lean), z_ct.x, fused), fused), z_tipY, mad(z_dx_3, z_toff, mad(z_dz_3, (z_off + z_lean), z_ct.z, fused), fused))
+        let z_rb_2: f32 = (if z_outer { draw(mut rng, 0.019, 0.031, fused) } else { draw(mut rng, 0.014, 0.022, fused) })
+        if z_outer {
+            m.st = (if ((z_k_3 == 2i32) || (z_k_3 == 6i32)) { z_fAshD } else { z_fChar2 })
+        } else {
+            m.st = z_fAsh
+        }
+        mb_cyl(mut m, mut out, z_base, z_tip, z_rb_2, 0.0, 5i32, true)
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsBurntPine")
+pub fn grid_placed_dsBurntPine(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsBurntPine(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

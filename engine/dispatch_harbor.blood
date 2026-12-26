@@ -1,0 +1,194 @@
+namespace gridlock
+
+// The map owns its bridge profile and runway coordinates. Model indices
+// are checked against Harbor::build in the drawing adapter.
+@derive(Copy) @repr(C) pub struct HarborView {
+    eye: DynamicsVec, time: f32, night: f32, water: f32
+    runway: f32, low: f32, start: f32, end: f32
+    bridge: f32, top: f32, tower: [f32;2], deck: [f32;2]
+}
+@derive(Copy) @repr(C) pub struct HarborRun {
+    mesh: i32, x: f32, initial: f32, speed: f32, length: f32, width: f32
+}
+@derive(Copy) @repr(C) pub struct HarborFixture {
+    p: DynamicsVec, colour: u32, radius: f32
+}
+@repr(C) pub struct HarborObject {
+    mesh: i32, p: DynamicsVec, yaw: f32, axis: DynamicsVec, angle: f32
+    direction: f32, width: f32, speed: f32, barge: bool, tow: f32, lamp_end: u64
+}
+@repr(C) pub struct HarborLamp {
+    p: DynamicsVec, colour: u32, radius: f32, energy: f32
+}
+@repr(C) pub struct HarborLight {
+    p: DynamicsVec, colour: u32, gain: f32, radius: f32, direction: DynamicsVec, cone: f32
+}
+@repr(C) pub struct HarborBatch { objects: u64, lamps: u64, before_gulls: u64, lights: u64 }
+
+priv fn harbor_lamp(mut lamps: [HarborLamp], mut n: u64, eye: DynamicsVec, p: DynamicsVec,
+                    colour: u32, radius: f32, energy: f32) needs { Math } {
+    let d = contact_length(dyn_sub(p,eye))
+    if d>2600.0 { return }
+    lamps[n] = HarborLamp {p,colour,radius:maxf(radius,d*0.0011),energy}
+    n += 1
+}
+
+priv fn harbor_ships(v: HarborView, runs: [HarborRun], mut objects: [HarborObject], mut lamps: [HarborLamp],
+                     mut batch: HarborBatch) needs { Math } {
+    for i in 0u64..runs.len() {
+        let r = runs[i]
+        let t = v.time+r.x
+        // Preserve the two additions before fmod, including negative replay times.
+        let z = Math.modulo(r.speed.fma(v.time,r.initial)+1900.0+38000.0,3800.0)-1900.0
+        let p = part_point(r.x,0.12*Math.sin(t*0.8),z)
+        if contact_length(dyn_sub(p,v.eye))>1700.0 { continue }
+        let dir = dyn_sign(r.speed)
+        let sail = r.mesh==4 || r.mesh==5
+        let roll = if sail { Math.sin(t*0.6).fma(0.05,0.09) } else { Math.sin(t*0.6)*0.012 }
+        if v.night>0.05 {
+            let mast = part_point(p.x,p.y+(if sail { 10.0f32 } else { 9.4f32 }),p.z)
+            let bow = p.z+dir*(r.length*0.3)
+            let offset = dir*(r.width*0.5)
+            harbor_lamp(mut lamps,mut batch.lamps,v.eye,mast,0xfff2d8,0.1,v.night)
+            harbor_lamp(mut lamps,mut batch.lamps,v.eye,part_point(p.x-offset,p.y+2.0,bow),0x20ff70,0.08,v.night)
+            harbor_lamp(mut lamps,mut batch.lamps,v.eye,part_point(p.x+offset,p.y+2.0,bow),0xff3020,0.08,v.night)
+        }
+        let stern = part_point(p.x,p.y,p.z-dir*r.length*0.5)
+        objects[batch.objects] = HarborObject {
+            mesh:r.mesh,p:stern,yaw:dir*(PI/2.0),axis:part_point(1.0,0.0,0.0),angle:roll,
+            direction:dir,width:r.width,speed:dyn_abs(r.speed),barge:r.mesh==2,
+            tow:p.z+dir*(r.length*0.5+0.5),lamp_end:batch.lamps
+        }
+        batch.objects += 1
+    }
+}
+
+priv fn harbor_buoys(v: HarborView, mut objects: [HarborObject], mut lamps: [HarborLamp],
+                     mut batch: HarborBatch) needs { Math, FpsTrig } {
+    for i in 0u64..14u64 {
+        let red = (i & 1u64)!=0
+        let phase = i.to_f32()
+        let x = if red { -997.0f32 } else { -835.0f32 }
+        let y = Math.sin(v.time.fma(0.9,phase)).fma(0.1,v.water)
+        let p = part_point(x,y,-1180.0+(i/2u64).to_f32()*370.0)
+        if contact_length(dyn_sub(p,v.eye))>900.0 { continue }
+        if Math.modulo(phase.fma(0.7,v.time),4.0)<0.5 {
+            let colour = if red { 0xff3020u32 } else { 0x20ff70u32 }
+            harbor_lamp(mut lamps,mut batch.lamps,v.eye,part_point(p.x,p.y+3.35,p.z),colour,0.13,v.night.fma(0.7,0.3))
+        }
+        let axis = FpsTrig.pair(phase)
+        objects[batch.objects] = HarborObject {
+            mesh:if red { 6 } else { 7 },p,yaw:0.0,axis:part_point(axis.s,0.0,axis.c),
+            angle:0.09*Math.sin(v.time.fma(1.1,phase*2.0)),direction:0.0,width:0.0,
+            speed:0.0,barge:false,tow:0.0,lamp_end:batch.lamps
+        }
+        batch.objects += 1
+    }
+}
+
+priv fn harbor_runway(v: HarborView, mut lamps: [HarborLamp], mut n: u64) needs { Math } {
+    if !(v.night>0.05 && contact_length(dyn_sub(part_point(v.runway,0.0,70.0),v.eye))<2200.0) { return }
+    let nearest = part_point(v.runway,v.low,clamp(v.eye.z,v.start,v.end))
+    let scale = clamp(contact_length(dyn_sub(nearest,v.eye))*0.0012,0.12,0.8)
+    let y = v.low+0.3
+    let z = v.start+16.0
+    while z<v.end-10.0 {
+        harbor_lamp(mut lamps,mut n,v.eye,part_point(v.runway-13.2,y,z),0xfff0cc,scale,v.night)
+        harbor_lamp(mut lamps,mut n,v.eye,part_point(v.runway+13.2,y,z),0xfff0cc,scale,v.night)
+        z += 30.0
+    }
+    let ends = [v.start+8.5,v.end-8.5]
+    for k in 0u64..9u64 {
+        for j in 0u64..2u64 {
+            let end = ends[j]
+            let colour = if (v.eye.z<end)==(end<0.0) { 0x2cff70u32 } else { 0xff2a18u32 }
+            harbor_lamp(mut lamps,mut n,v.eye,part_point(v.runway-10.0+k.to_f32()*2.5,y,end),colour,scale,v.night)
+        }
+    }
+    z = v.start+25.0
+    while z<v.end-10.0 {
+        harbor_lamp(mut lamps,mut n,v.eye,part_point(-1093.0,y,z),0x3a6cff,scale*0.8,v.night)
+        harbor_lamp(mut lamps,mut n,v.eye,part_point(-1081.0,y,z+5.0),0x3a6cff,scale*0.8,v.night)
+        z += 30.0
+    }
+    for j in 0u64..2u64 {
+        let end = if j==0 { v.start+140.0 } else { v.end-140.0 }
+        for k in 0u64..4u64 {
+            let p = part_point(k.to_f32().fma(-2.2,v.runway-20.0),y,end)
+            let delta = dyn_sub(v.eye,p)
+            let up = Math.atan2(delta.y,park_flat(delta))
+            let colour = if up>k.to_f32().fma(0.016,0.045) { 0xffffffu32 } else { 0xff2a18u32 }
+            harbor_lamp(mut lamps,mut n,v.eye,p,colour,scale*1.3,v.night)
+        }
+    }
+}
+
+priv fn harbor_bridge(v: HarborView, cables: [DynamicsVec], mut lamps: [HarborLamp], mut n: u64) needs { Math } {
+    let blink = Math.sin(v.time*2.2).fma(0.5,0.5).fma(0.65,0.35)
+    let power = blink*v.night.fma(0.65,0.35)
+    let sides = [-1.0f32,1.0]
+    for i in 0u64..2u64 {
+        for j in 0u64..2u64 {
+            let z = v.bridge+sides[j]*16.1
+            for k in 0u64..2u64 {
+                let p = part_point(v.tower[i]+sides[k]*4.0,v.top+3.0,z)
+                harbor_lamp(mut lamps,mut n,v.eye,p,0xff2818,0.28,power)
+            }
+        }
+    }
+    if v.night<0.02 { return }
+    for i in 0u64..cables.len() { harbor_lamp(mut lamps,mut n,v.eye,cables[i],0xffe6b8,0.17,v.night) }
+}
+
+priv fn harbor_pools(v: HarborView, sites: [HarborFixture], mut lights: [HarborLight]) -> u64 needs { Math } {
+    if v.night<0.02 { return 0 }
+    let n = 0u64
+    for i in 0u64..sites.len() {
+        let lamp = sites[i]
+        if contact_length(dyn_sub(lamp.p,v.eye))<190.0 {
+            lights[n] = HarborLight {p:lamp.p,colour:lamp.colour,gain:3.0*v.night,radius:lamp.radius,
+                direction:part_point(0.0,0.0,0.0),cone:0.0}
+            n += 1
+        }
+    }
+    let sides = [-1.0f32,1.0]
+    for i in 0u64..2u64 {
+        let x = v.tower[i]
+        if contact_length(dyn_sub(part_point(x,60.0,v.bridge),v.eye))<420.0 {
+            for j in 0u64..2u64 {
+                let s = sides[j]
+                let p = part_point(x+12.0,v.deck[i]-2.0,v.bridge+s*20.0)
+                lights[n] = HarborLight {p,colour:0xd8e8ff,gain:5.0*v.night,radius:90.0,
+                    direction:contact_unit(part_point(-0.14,1.0,-s*0.05)),cone:0.92}
+                n += 1
+            }
+        }
+    }
+    n
+}
+
+@export("grid_harbor_draw")
+pub fn harbor_draw(v: HarborView, runs: [HarborRun], cables: [DynamicsVec], sites: [HarborFixture],
+                   mut objects: [HarborObject], mut lamps: [HarborLamp], mut lights: [HarborLight]) -> HarborBatch needs { Math, FpsTrig } {
+    assert objects.len()>=runs.len()+14 && lights.len()>=sites.len()+4
+    let batch = HarborBatch {objects:0,lamps:0,before_gulls:0,lights:0}
+    harbor_ships(v,runs,mut objects,mut lamps,mut batch)
+    harbor_buoys(v,mut objects,mut lamps,mut batch)
+    harbor_runway(v,mut lamps,mut batch.lamps)
+    batch.before_gulls = batch.lamps
+    harbor_bridge(v,cables,mut lamps,mut batch.lamps)
+    batch.lights = harbor_pools(v,sites,mut lights)
+    batch
+}
+
+test "the harbor lamp remains visible at its exact cutoff and retains minimum size" {
+    provide { Math } {
+        let eye = part_point(0.0,0.0,0.0)
+        let lamps = [HarborLamp {p:eye,colour:0,radius:0.0,energy:0.0}]
+        let count = 0u64
+        harbor_lamp(mut lamps,mut count,eye,part_point(2600.1,0.0,0.0),0xff2818,0.28,1.0)
+        assert count==0
+        harbor_lamp(mut lamps,mut count,eye,part_point(2600.0,0.0,0.0),0xff2818,0.28,1.0)
+        assert count==1 && lamps[0].radius>2.85 && lamps[0].radius<2.87
+    }
+}

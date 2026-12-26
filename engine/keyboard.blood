@@ -1,0 +1,183 @@
+namespace gridlock
+
+// Stable ABI indices. The host checks these names and values at compile time.
+priv const K_UP: u64 = 0
+priv const K_DOWN: u64 = 1
+priv const K_LEFT: u64 = 2
+priv const K_RIGHT: u64 = 3
+priv const K_OLLIE: u64 = 4
+priv const K_KICK: u64 = 5
+priv const K_HEEL: u64 = 6
+priv const K_SHOVE: u64 = 7
+priv const K_TRE: u64 = 8
+priv const K_HARD: u64 = 9
+priv const K_IMP: u64 = 10
+priv const K_INDY: u64 = 11
+priv const K_METHOD: u64 = 12
+priv const K_MANUAL: u64 = 13
+priv const K_REPLAY: u64 = 14
+priv const K_CAM: u64 = 15
+priv const K_RESET: u64 = 16
+priv const K_MUSIC: u64 = 17
+priv const K_PAUSE: u64 = 18
+priv const K_FULL: u64 = 19
+priv const K_HELP: u64 = 20
+priv const K_ENTER: u64 = 21
+priv const K_BOARD: u64 = 22
+priv const K_HORN: u64 = 23
+priv const K_ACT: u64 = 24
+priv const K_Q: u64 = 25
+priv const K_X: u64 = 26
+priv const K_V: u64 = 27
+priv const K_T: u64 = 28
+priv const K_1: u64 = 29
+priv const K_2: u64 = 30
+priv const K_3: u64 = 31
+priv const K_4: u64 = 32
+priv const K_6: u64 = 33
+priv const K_7: u64 = 34
+priv const K_8: u64 = 35
+priv const K_9: u64 = 36
+priv const K_5: u64 = 37
+priv const K_OK: u64 = 38
+priv const K_FIRE: u64 = 39
+priv const K_AIM: u64 = 40
+priv const K_PHONE: u64 = 41
+priv const K_THROW: u64 = 42
+priv const K_KEYS: u64 = 43
+priv const K_COUNT: u64 = 44
+
+priv const PB_A: u64 = 0
+priv const PB_B: u64 = 1
+priv const PB_X: u64 = 2
+priv const PB_Y: u64 = 3
+priv const PB_LB: u64 = 4
+priv const PB_RB: u64 = 5
+priv const PB_L3: u64 = 6
+priv const PB_R3: u64 = 7
+priv const PB_UP: u64 = 8
+priv const PB_DOWN: u64 = 9
+priv const PB_LEFT: u64 = 10
+priv const PB_RIGHT: u64 = 11
+priv const PB_VIEW: u64 = 12
+priv const PB_MENU: u64 = 13
+priv const PB_N: u64 = 14
+
+priv const PM_FOOT: i32 = 0
+priv const PM_BOARD: i32 = 1
+priv const PM_CAR: i32 = 2
+priv const PM_BIKE: i32 = 3
+priv const PM_RAGDOLL: i32 = 4
+priv const PM_SWIM: i32 = 5
+priv const PM_CRAFT: i32 = 6
+priv const PM_ENTER: i32 = 7
+priv const SOURCES: i32 = 132
+
+// Key codes are hardware positions on macOS, independent of the text layout.
+priv fn action(code: i32) -> i32 {
+    let index: u64 = match code {
+        13 => K_UP, 126 => K_UP, 1 => K_DOWN, 125 => K_DOWN
+        0 => K_LEFT, 123 => K_LEFT, 2 => K_RIGHT, 124 => K_RIGHT
+        49 => K_OLLIE, 38 => K_KICK, 40 => K_HEEL, 37 => K_SHOVE
+        32 => K_TRE, 34 => K_HARD, 31 => K_IMP, 45 => K_INDY
+        120 => K_PHONE, 46 => K_METHOD, 6 => K_REPLAY, 8 => K_CAM
+        15 => K_RESET, 11 => K_MUSIC, 35 => K_PAUSE, 53 => K_PAUSE
+        48 => K_HELP, 3 => K_ENTER, 5 => K_THROW, 122 => K_KEYS
+        4 => K_HORN, 14 => K_ACT, 12 => K_Q, 7 => K_X, 9 => K_V, 17 => K_T
+        18 => K_1, 19 => K_2, 20 => K_3, 21 => K_4, 23 => K_5
+        22 => K_6, 26 => K_7, 28 => K_8, 25 => K_9
+        36 => K_OK, 76 => K_OK, 128 => K_MANUAL, 129 => K_FIRE
+        130 => K_FIRE, 131 => K_AIM
+        _ => K_COUNT
+    }
+    if index == K_COUNT { -1 } else { index.to_i32() }
+}
+priv fn character(src: i32) -> i32 {
+    // ISO key, Return, keypad Enter, Shift and the cursor keys stay distinct.
+    let ascii = [97i32, 115, 100, 102, 104, 103, 122, 120, 99, 118, 0, 98, 113, 119, 101, 114, 121, 116,
+                 49, 50, 51, 52, 54, 53, 61, 57, 55, 45, 56, 48, 93, 111, 117, 91, 105, 112,
+                 13, 108, 106, 39, 107, 59, 92, 44, 47, 110, 109, 46, 9, 32, 96, 8]
+    if src >= 0 && src < 52 { return ascii[src.to_u64()] }
+    match src { 53 => 27, 76 => 10, 123 => 256, 124 => 258, 125 => 259, 126 => 257, 128 => 260, _ => 0 }
+}
+
+priv fn refresh(index: u64, pad: [bool], sources: [bool], mut down: [bool], mut hit: [bool]) {
+    let active = pad[index]
+    if !active {
+        for i in 0u64..sources.len() {
+            if sources[i] && action(i.to_i32()) == index.to_i32() {
+                active = true
+                break
+            }
+        }
+    }
+    if active && !down[index] { hit[index] = true }
+    down[index] = active
+}
+// Keyboard and mouse share actions with the gamepad. A press can belong to the
+// phone even after focus changes, so release must consult the original owner.
+@repr(C) pub struct KeyEvent { phone: i32 = 0, any: bool = false }
+@export("grid_press")
+pub fn press(src: i32, pressed: bool, focus: bool, mut sources: [bool], mut typing: [bool],
+             pad: [bool], mut down: [bool], mut hit: [bool]) -> KeyEvent {
+    let event = KeyEvent {}
+    if src < 0 || src >= SOURCES { return event }
+    let i = src.to_u64()
+    if sources[i] == pressed { return event }
+    sources[i] = pressed
+    let taking = src < 130 && src != 99 && src != 120 && focus
+    if (if pressed { taking } else { typing[i] }) {
+        typing[i] = pressed
+        let code = character(src)
+        if !taking || code == 0 { return event }
+        for j in 0u64..130u64 {
+            if j != i && typing[j] && character(j.to_i32()) == code { return event }
+        }
+        event.phone = code
+        return event
+    }
+    if src == 120 {
+        if pressed { hit[K_PHONE] = true }
+        down[K_PHONE] = pressed
+        return event
+    }
+    event.any = pressed
+    let index = action(src)
+    if index >= 0 { refresh(index.to_u64(), pad, sources, mut down, mut hit) }
+    event
+}
+@export("grid_pad_keys")
+pub fn pad_keys(want: [bool], mut pad: [bool], sources: [bool], mut down: [bool], mut hit: [bool]) {
+    for k in 0u64..K_COUNT {
+        if want[k] == pad[k] { continue }
+        pad[k] = want[k]
+        refresh(k, pad, sources, mut down, mut hit)
+    }
+}
+test "Ctrl and left mouse can hold the fire action at the same time" {
+    let src = Vec.filled<bool>(132, false)
+    let text = Vec.filled<bool>(132, false)
+    let buttons = Vec.filled<bool>(44, false)
+    let down = Vec.filled<bool>(44, false)
+    let hit = Vec.filled<bool>(44, false)
+    assert press(129, true, false, mut src, mut text, buttons, mut down, mut hit).any
+    assert hit[K_FIRE] && down[K_FIRE]
+    hit[K_FIRE] = false
+    assert press(130, true, false, mut src, mut text, buttons, mut down, mut hit).any
+    assert !hit[K_FIRE] && down[K_FIRE]
+    assert !press(129, false, false, mut src, mut text, buttons, mut down, mut hit).any
+    assert down[K_FIRE]
+    assert !press(130, false, false, mut src, mut text, buttons, mut down, mut hit).any
+    assert !down[K_FIRE]
+}
+test "a phone press owns its release after losing focus" {
+    let src = Vec.filled<bool>(132, false)
+    let text = Vec.filled<bool>(132, false)
+    let buttons = Vec.filled<bool>(44, false)
+    let down = Vec.filled<bool>(44, false)
+    let hit = Vec.filled<bool>(44, false)
+    assert press(13, true, true, mut src, mut text, buttons, mut down, mut hit).phone == 119
+    assert !down[K_UP] && text[13]
+    assert press(13, false, false, mut src, mut text, buttons, mut down, mut hit).phone == 0
+    assert !text[13] && !down[K_UP]
+}

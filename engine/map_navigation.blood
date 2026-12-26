@@ -1,0 +1,264 @@
+namespace gridlock
+
+// The chart faces north. MapPoint stores horizontal world coordinates in metres.
+@derive(Copy) @repr(C) pub struct MapPoint { x: f32, z: f32 }
+@derive(Copy) @repr(C) pub struct MapPosition { x: f32, y: f32, z: f32 }
+@derive(Copy) @repr(C) pub struct MapMarker {
+    x: f32, z: f32, named: bool, dynamic_cop: bool
+    px: f32, py: f32, visible: bool
+}
+@derive(Copy) @repr(C) pub struct MapCursor {
+    x: f32, z: f32, scale: f32, width: f32, height: f32, cx: f32, cy: f32
+    pin_x: f32, pin_z: f32, pinned: bool, choosing: bool
+}
+@derive(Copy) @repr(C) pub struct MapFocus {
+    action: i32, x: f32, z: f32, hover: i64
+}
+
+priv fn map_distance(x: f32, z: f32) -> f32 needs { Math } {
+    Math.sqrt(x.fma(x, z * z))
+}
+priv fn map_flat(x: f32, z: f32) -> f32 needs { Math } {
+    // vec3::dot is left associative, including its middle zero term.
+    Math.sqrt(z.fma(z, x * x))
+}
+
+// Cursor, label hit test and pin preview share a projection and a stable input
+// order. Equal distances keep the first candidate. The hover and pin radii differ.
+@export("grid_map_focus")
+pub fn map_focus(v: MapCursor, mut marks: [MapMarker]) -> MapFocus needs { Math } {
+    let mx = v.width * 0.5
+    let my = v.height * 0.5
+    let inv = 1.0f32 / v.scale
+    let r = MapFocus { action: 1, x: v.x + (v.cx - mx) * inv, z: v.z + (v.cy - my) * inv, hover: -1 }
+    if v.choosing { r.action = 3 }
+    else if v.pinned {
+        let dx = mx + (v.pin_x - v.x) * v.scale - v.cx
+        let dz = my + (v.pin_z - v.z) * v.scale - v.cy
+        if map_distance(dx, dz) < 16.0 { r.action = 2 }
+    }
+    let hover = 13.0f32
+    let snap = 15.0f32
+    for i in 0u64..marks.len() {
+        let m = marks[i]
+        let x = mx + (m.x - v.x) * v.scale
+        let y = my + (m.z - v.z) * v.scale
+        let visible = !(x < -20.0 || y < -20.0 || x > v.width + 20.0 || y > v.height + 20.0)
+        marks[i].px = x
+        marks[i].py = y
+        marks[i].visible = visible
+        let d = map_distance(x - v.cx, y - v.cy)
+        if visible && m.named && d < hover {
+            hover = d
+            r.hover = i.to_i64()
+        }
+        if r.action == 1 && !m.dynamic_cop && d < snap {
+            snap = d
+            r.x = m.x
+            r.z = m.z
+        }
+    }
+    r
+}
+
+@derive(Copy) @repr(C) pub struct MapRadar {
+    zoom: f32, lead: f32, yaw: f32, moving: bool
+}
+@export("grid_map_radar")
+pub fn map_radar(mut s: MapRadar, mode: i32, dt: f32, speed: f32, dx: f32, dz: f32) needs { Math } {
+    let ride = mode == PM_CAR || mode == PM_BIKE
+    let goal = if ride { speed.fma(4.2, 135.0) }
+               else if mode == PM_BOARD { speed.fma(3.0, 105.0) }
+               else { speed.fma(3.0, 90.0) }
+    let ahead = if ride { 0.34f32 } else { 0.12f32 }
+    s.zoom = (s.zoom - goal).fma(Math.exp(-1.6 * dt), goal)
+    s.lead = (s.lead - ahead).fma(Math.exp(-2.0 * dt), ahead)
+    s.yaw = Math.atan2(dz, dx)
+    s.moving = speed > 3.0
+}
+
+@derive(Copy) @repr(C) pub struct MapRoute {
+    at: u64, age: f32, request: bool, active: bool
+    target: MapPosition, count: u64
+}
+@derive(Copy) @repr(C) pub struct MapIntent {
+    origin: MapPosition, goal: MapPosition, pin: MapPosition, previous: MapPosition
+    dt: f32, mission: bool, pinned: bool, pending: bool, riding: bool
+}
+
+// Input points are the current async result. Compact the route
+// in place. The first consumed segment leaves room for the player position.
+@export("grid_map_route")
+pub fn map_route(mut s: MapRoute, v: MapIntent, mut path: [MapPoint]) needs { Math } {
+    s.active = v.mission || v.pinned
+    s.target = if v.mission { v.goal } else { v.pin }
+    s.request = false
+    s.count = 0
+    if !s.active { s.age = 9.0; return }
+    s.age += v.dt
+    let p = v.origin
+    let goal = s.target
+    let dx = goal.x - v.previous.x
+    let dy = goal.y - v.previous.y
+    let dz = goal.z - v.previous.z
+    let changed = Math.sqrt(dz.fma(dz, dy.fma(dy, dx * dx))) > 4.0
+    let n = path.len()
+    let off = 0.0f32
+    if n > 1 {
+        off = 1e18f32
+        let start = s.at
+        let stop = if start < n - 1 && n - 1 - start > 24 { start + 24 } else { n - 1 }
+        for i in start..stop {
+            let a = path[i]
+            let b = path[i+1]
+            let ex = b.x - a.x
+            let ez = b.z - a.z
+            let fx = p.x - a.x
+            let fz = p.z - a.z
+            let l2 = ez.fma(ez, ex * ex)
+            let t = clamp(fz.fma(ez, fx * ex) / maxf(0.001, l2), 0.0, 1.0)
+            let q = map_flat(fx - ex * t, fz - ez * t)
+            if q < off { off = q; s.at = i }
+        }
+    }
+    if !v.pending && (changed || s.age > 1.6 || (off > 30.0 && s.age > 0.5)) {
+        s.request = true
+        s.age = 0.0
+    }
+    let straight = map_flat(goal.x - p.x, goal.z - p.z)
+    if n <= 1 || straight <= 14.0 || s.at >= n - 1 { return }
+    let first = path[s.at+1]
+    let used = 0u64
+    let length = 0.0f32
+    if map_distance(first.x - p.x, first.z - p.z) > 1.0 {
+        path[0] = MapPoint { x: p.x, z: p.z }
+        used = 1
+    }
+    for i in (s.at+1)..n {
+        let point = path[i]
+        if used > 0 {
+            let last = path[used-1]
+            let d = map_distance(point.x-last.x, point.z-last.z)
+            if d <= 2.5 { continue }
+            length += d
+        }
+        path[used] = point
+        used += 1
+    }
+    if !v.riding && straight < 130.0 && length > 2.0 * straight {
+        path[0] = MapPoint { x: p.x, z: p.z }
+        path[1] = MapPoint { x: goal.x, z: goal.z }
+        used = 2
+    }
+    s.count = used
+}
+
+test "map pin ignores a mobile police marker while its name may win hover" {
+    let view = MapCursor { x: 0.0, z: 0.0, scale: 1.0, width: 800.0, height: 600.0,
+        cx: 400.0, cy: 300.0, pin_x: 16.0, pin_z: 0.0, pinned: true, choosing: false }
+    let m = MapMarker { x: 1.0, z: 0.0, named: true, dynamic_cop: true, px: 0.0, py: 0.0, visible: false }
+    let a = [m, m, m]
+    a[1].dynamic_cop = false
+    a[1].x = 14.0
+    a[2].dynamic_cop = false
+    a[2].x = -14.0
+    provide { Math } {
+        let r = map_focus(view, mut a)
+        assert r.action == 1 && r.x == 14.0 && r.hover == 0
+        view.pin_x = 15.99
+        assert map_focus(view, mut a).action == 2
+        view.choosing = true
+        assert map_focus(view, mut a).action == 3
+    }
+}
+
+// Radar geometry is already projected by the host. Emit a bounded display list
+// in painter's order: static marks, live marks, police, pin, mission target.
+@derive(Copy) @repr(C) pub struct MapRadarMark {
+    px: f32, py: f32, dx: f32, dz: f32, elevation: f32
+    kind: i32, icon: i32, edge: bool
+}
+@derive(Copy) @repr(C) pub struct MapRadarDraw {
+    index: u64, x: f32, y: f32, size: f32, elevation: f32
+}
+@export("grid_map_blips")
+pub fn map_blips(cx: f32, cy: f32, radius: f32, zoom: f32, marks: [MapRadarMark], mut draws: [MapRadarDraw]) -> u64 needs { Math } {
+    if draws.len() < marks.len() { return 0 }
+    let count = 0u64
+    for layer in 0i32..2i32 {
+        for i in 0u64..marks.len() {
+            let m = marks[i]
+            let police = m.kind == 1 && m.icon == 3
+            if (police || m.kind >= 2) != (layer == 1) { continue }
+            if m.kind == 0 && map_flat(m.dx, m.dz) >= zoom * 1.5 { continue }
+            let pin = m.kind == 2
+            let size = if m.kind == 0 { 15.0f32 } else if pin { 20.0f32 }
+                       else if m.kind == 3 { 18.0f32 } else if police { 14.0f32 }
+                       else if m.icon == 0 { 13.0f32 } else { 16.0f32 }
+            let dx = m.px - cx
+            let dy = m.py - cy
+            let dist = map_distance(dx, dy)
+            let limit = if pin { radius - 5.0 } else { size.fma(-0.34, radius) }
+            let out = MapRadarDraw { index: i, x: m.px, y: m.py, size: size, elevation: m.elevation }
+            if dist > limit {
+                if !m.edge { continue }
+                if dist <= 0.0 { continue }
+                let factor = limit / dist
+                out.x = cx + dx * factor
+                out.y = cy + dy * factor
+                if !pin { out.size *= 0.88 }
+                out.elevation = 0.0
+            }
+            draws[count] = out
+            count += 1
+        }
+    }
+    count
+}
+
+test "radar skips offscreen markers and paints police above ordinary points" {
+    let m = MapRadarMark { px: 350.0, py: 0.0, dx: 0.0, dz: 0.0, elevation: 3.0,
+                            kind: 1, icon: 3, edge: true }
+    let marks = [m, m, m]
+    marks[1].icon = 0
+    marks[1].px = 0.0
+    marks[2].edge = false
+    let d = MapRadarDraw { index: 0, x: 0.0, y: 0.0, size: 0.0, elevation: 0.0 }
+    let draws = [d, d, d]
+    let tiny = [d]
+    provide { Math } {
+        assert map_blips(0.0, 0.0, 80.0, 100.0, marks, mut tiny) == 0
+        assert map_blips(0.0, 0.0, 80.0, 100.0, marks, mut draws) == 2
+        assert draws[0].index == 1 && draws[0].elevation == 3.0
+        assert draws[1].index == 0 && draws[1].elevation == 0.0 && draws[1].x < 80.0
+    }
+}
+
+test "a pending job prevents replacement, the destination wins and detours shorten only on foot" {
+    let p = MapPosition { x: 0.0, y: 0.0, z: 0.0 }
+    let goal = MapPosition { x: 20.0, y: 0.0, z: 0.0 }
+    let state = MapRoute { at: 0, age: 1.6, request: false, active: false, target: p, count: 0 }
+    let input = MapIntent { origin: p, previous: goal, goal: goal, pin: p,
+        dt: 0.0, mission: true, pinned: true, pending: false, riding: false }
+    let a = MapPoint { x: 0.0, z: 0.0 }
+    let b = MapPoint { x: 0.0, z: 60.0 }
+    let c = MapPoint { x: 20.0, z: 0.0 }
+    let path = [a,b,c]
+    provide { Math } {
+        map_route(mut state,input,mut path)
+        assert !state.request && state.active && state.count == 2 && path[1].x == 20.0
+        input.dt = 0.01
+        input.pending = true
+        input.riding = true
+        path = [a,b,c]
+        map_route(mut state,input,mut path)
+        assert !state.request && state.count == 3
+        input.pending = false
+        map_route(mut state,input,mut path)
+        assert state.request && state.age == 0.0
+        input.mission = false
+        input.pinned = false
+        map_route(mut state,input,mut path)
+        assert !state.active && !state.request && state.age == 9.0 && state.count == 0
+    }
+}

@@ -1,0 +1,117 @@
+namespace gridlock
+
+// The tick begins after external impulses, before any of the six riding modes.
+@repr(C) pub struct BikeRideState {
+    mode: i32, yaw: f32, speed: f32, lateral: f32, climb: f32,
+    sleep: f32, rest: f32, stationary: f32, bars: f32, whip: f32
+}
+@derive(Copy) @repr(C) pub struct BikeTick {
+    displacement: DynamicsVec, velocity: DynamicsVec, impulse: DynamicsVec,
+    spin: DynamicsVec, spin_change: DynamicsVec,
+    rotation: TrafficQuaternion, previous: TrafficQuaternion,
+    off: f32, fresh: bool, rider: bool, bicycle: bool, kick: bool, heel: bool
+}
+@repr(C) pub struct BikeTransition {
+    spin: DynamicsVec, impact: f32,
+    relocated: bool, knock: bool, remount: bool, recover: bool, tip: bool, asleep: bool
+}
+
+priv fn ride_length(v: DynamicsVec) -> f32 { std.f32.sqrt(dyn_dot(v,v)) }
+
+priv fn ride_yaw(q: TrafficQuaternion) -> f32 needs { Math } {
+    let v = skate_rotate(q,part_point(1.0,0.0,0.0))
+    Math.atan2(v.z,v.x)
+}
+
+priv fn ride_rotated(a: TrafficQuaternion, b: TrafficQuaternion) -> bool {
+    // q and -q denote the same orientation.
+    let xy = a.x.fma(b.x,a.y*b.y)
+    dyn_abs(a.w.fma(b.w,a.z.fma(b.z,xy))) < 0.9995
+}
+
+priv fn ride_impact(mut b: BikeRideState, f: BikeTick, mut action: BikeTransition)
+    needs { FpsTrig } {
+    let magnitude = ride_length(f.impulse)
+    let twist = ride_length(f.spin_change)
+    if !(magnitude > 0.01 || twist > 2.0) { return }
+    if b.mode == DRESS_TUMBLE {
+        b.sleep = 0.0
+        return
+    }
+
+    let front = ped_heading(b.yaw)
+    let side = dyn_dot(f.impulse,motion_side(front))
+    b.speed += dyn_dot(f.impulse,front)
+    b.lateral += side
+    b.climb += f.impulse.y
+    let limit = if f.bicycle { 3.2f32 } else { 4.5f32 }
+    if magnitude > limit || twist > 4.0 {
+        // A purely angular blow can throw a rider with zero linear impact.
+        action.knock = true
+        action.impact = magnitude
+        action.spin = if ride_length(f.spin) > 0.5 { f.spin }
+                      else { dyn_mul(front,dyn_sign(side)*4.0) }
+        b.mode = DRESS_TUMBLE
+        b.sleep = 0.0
+    }
+}
+
+@export("grid_bike_state")
+pub fn bike_state(mut b: BikeRideState, f: BikeTick, dt: f32) -> BikeTransition
+    needs { Math, FpsTrig } {
+    let action = BikeTransition {
+        spin: part_point(0.0,0.0,0.0), impact: 0.0,
+        relocated: false, knock: false, remount: false, recover: false, tip: false, asleep: false
+    }
+    let moved = ride_length(f.displacement) > 2.0 || ride_rotated(f.rotation,f.previous)
+    if f.fresh || moved { b.yaw = ride_yaw(f.rotation) }
+    if f.fresh { b.speed = dyn_dot(f.velocity,ped_heading(b.yaw)) }
+    if moved && b.mode != DRESS_TUMBLE {
+        action.relocated = true
+        b.mode = DRESS_ROLL
+    }
+
+    ride_impact(mut b,f,mut action)
+    let riding = f.rider && !action.knock
+    if b.mode == DRESS_TUMBLE && riding {
+        action.remount = true
+        if b.sleep > 0.1 || ride_length(f.velocity) < 2.0 {
+            action.recover = true
+            b.yaw = ride_yaw(f.rotation)
+            b.mode = DRESS_ROLL
+            b.speed = 0.0
+            b.lateral = 0.0
+            b.climb = 0.0
+        }
+    }
+
+    if !riding && b.mode != DRESS_TUMBLE {
+        b.rest += dt
+        if b.rest > 0.30 && (ride_length(f.velocity) > 2.2 || b.mode != DRESS_ROLL) {
+            action.tip = true
+            action.spin = dyn_mul(ped_heading(b.yaw),1.5)
+            b.mode = DRESS_TUMBLE
+            b.sleep = 0.0
+        }
+    } else { b.rest = 0.0 }
+
+    // Only the forward speed drives the stationary timer. The decision to
+    // skip physics also tests vertical speed and the timer before increment.
+    let slow = !riding && b.mode == DRESS_ROLL && dyn_abs(b.speed) < 0.05
+    action.asleep = slow && dyn_abs(b.climb) < 0.05 && (action.relocated || f.off <= 0.0) && b.stationary > 0.6
+    b.stationary = if slow { b.stationary+dt } else { 0.0 }
+    b.bars = if f.kick { 0.22 } else { b.bars-dt }
+    b.whip = if f.heel { 0.22 } else { b.whip-dt }
+    action
+}
+
+test "bike relocation ignores quaternion sign and the exact rotation threshold" {
+    let identity = TrafficQuaternion { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+    let previous = identity
+    previous.w = -1.0
+    assert !ride_rotated(identity,previous)
+    previous.w = 0.9995
+    assert !ride_rotated(identity,previous)
+    previous.w = -0.99949
+    assert ride_rotated(identity,previous)
+}

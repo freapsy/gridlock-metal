@@ -1,0 +1,344 @@
+namespace gridlock
+
+priv const WALL_BOX: i32 = 0
+priv const WALL_WEDGE: i32 = 1
+priv const WALL_QUARTER: i32 = 2
+priv const WALL_CYL: i32 = 3
+priv const WALL_POLY: i32 = 4
+
+@derive(Copy) @repr(C) pub struct CarWorldCorner { x: f32, z: f32, nx: f32, nz: f32 }
+@derive(Copy) @repr(C) pub struct CarWorldSolid {
+    id: i32, kind: i32, prop: i32, edges: u32
+    x: f32, z: f32, hx: f32, hz: f32, cs: f32, sn: f32
+    y0: f32, ya: f32, yb: f32, radius: f32, reach_x: f32, reach_z: f32
+    corner: [CarWorldCorner;6], thin: bool
+}
+@derive(Copy) @repr(C) pub struct CarGroundPoint {
+    normal: DynamicsVec, y: f32, node: i32
+}
+@repr(C) pub struct CarWorldPoint {
+    point: DynamicsVec, normal: DynamicsVec, depth: f32, grip: f32
+    width: f32, post: f32, node: i32, solid: i32
+}
+@derive(Copy) @repr(C) pub struct CarWorldBatch { count: u64, next: u64, start: u64, knock: i32 }
+@derive(Copy) priv struct WallCoord { u: f32, v: f32 }
+priv struct WallTop { y: f32, slope: f32 }
+priv struct WallExit { normal: DynamicsVec, depth: f32, cost: f32 }
+
+priv fn wall_local(q: CarWorldSolid, p: DynamicsVec) -> WallCoord {
+    let x = p.x-q.x
+    let z = p.z-q.z
+    if q.kind == WALL_POLY { return WallCoord {u:x,v:z} }
+    WallCoord { u:x.fma(q.cs,z*q.sn), v:(-x).fma(q.sn,z*q.cs) }
+}
+
+priv fn wall_distance(c: CarWorldCorner, p: WallCoord) -> f32 {
+    (p.u-c.x).fma(c.nx,(p.v-c.z)*c.nz)
+}
+
+priv fn wall_contains(q: CarWorldSolid, p: WallCoord) -> bool {
+    if q.kind == WALL_CYL { return p.u.fma(p.u,p.v*p.v) <= q.hx*q.hx }
+    if dyn_abs(p.u) > q.hx || dyn_abs(p.v) > q.hz { return false }
+    if q.kind == WALL_POLY {
+        for i in 0u64..q.edges.to_u64() {
+            if wall_distance(q.corner[i],p) > 0.0 { return false }
+        }
+    }
+    true
+}
+
+priv fn wall_top(q: CarWorldSolid, u: f32) -> WallTop needs { Math } {
+    if q.kind == WALL_WEDGE {
+        let w = 2.0f32*q.hx
+        let rise = q.yb-q.ya
+        WallTop {y:q.ya+rise*clamp(u+q.hx,0.0,w)/w,slope:rise/w}
+    } else if q.kind == WALL_QUARTER {
+        let s = clamp(u+q.hx,0.0,2.0*q.hx)
+        let h = Math.sqrt(maxf(q.radius.fma(q.radius,-(s*s)),0.0001))
+        WallTop {y:q.ya+q.radius-h,slope:s/h}
+    } else {
+        WallTop {y:q.yb,slope:0.0}
+    }
+}
+
+// A wall hidden just behind the current face makes that route expensive.
+// Include the whole ordered neighbourhood, even across a batch boundary.
+priv fn wall_buried(solids: [CarWorldSolid], id: i32, p: DynamicsVec) -> bool needs { Math } {
+    for i in 0u64..solids.len() {
+        let q = solids[i]
+        if q.id == id || p.y <= q.y0 { continue }
+        let local = wall_local(q,p)
+        if wall_contains(q,local) && p.y < wall_top(q,local.u).y { return true }
+    }
+    false
+}
+
+priv fn wall_face(mut best: WallExit, solids: [CarWorldSolid], id: i32, p: DynamicsVec,
+                  v: DynamicsVec, centre: DynamicsVec, n: DynamicsVec, depth: f32,
+                  side: bool) needs { Math } {
+    if depth < 0.0 { return }
+    let cost = depth/(maxf(-dyn_dot(v,n),0.0)+0.5)
+    if dyn_dot(dyn_sub(centre,p),n)+0.25 < depth { cost += 20.0 }
+    // The top face has already been considered when testing a side.
+    if side && wall_buried(solids,id,dyn_add(p,dyn_mul(n,depth+0.04))) { cost += 10.0 }
+    if cost < best.cost {
+        best.cost = cost
+        best.depth = depth
+        best.normal = n
+    }
+}
+
+priv fn wall_out(solids: [CarWorldSolid], index: u64, p: DynamicsVec, v: DynamicsVec,
+                 centre: DynamicsVec) -> WallExit needs { Math } {
+    let q = solids[index]
+    let up = DynamicsVec {x:0.0,y:1.0,z:0.0}
+    let best = WallExit {normal:up,depth:0.0,cost:1e9}
+    if p.y <= q.y0 { return best }
+    let local = wall_local(q,p)
+    if !wall_contains(q,local) { return best }
+    let u = local.u
+    let w = local.v
+    let top = wall_top(q,u)
+    if p.y >= top.y { return best }
+    if top.slope != 0.0 {
+        up = contact_unit(DynamicsVec {x:-top.slope*q.cs,y:1.0,z:-top.slope*q.sn})
+    }
+    let depth = (top.y-p.y)*up.y
+    if depth < 0.07 && centre.y > top.y-0.1 { return WallExit {normal:up,depth:depth,cost:0.0} }
+    wall_face(mut best,solids,q.id,p,v,centre,up,depth,false)
+    if q.y0 > 0.5 {
+        wall_face(mut best,solids,q.id,p,v,centre,DynamicsVec {x:0.0,y:-1.0,z:0.0},p.y-q.y0,false)
+    }
+    if q.kind == WALL_CYL {
+        let r = Math.sqrt(u.fma(u,w*w))
+        let n = if r > 0.01 {
+            DynamicsVec { x:u.fma(q.cs,-(w*q.sn))/r,y:0.0,z:u.fma(q.sn,w*q.cs)/r }
+        } else { contact_unit(ped_flat(dyn_sub(centre,p))) }
+        wall_face(mut best,solids,q.id,p,v,centre,n,q.hx-r,true)
+    } else if q.kind == WALL_POLY {
+        for i in 0u64..q.edges.to_u64() {
+            let c = q.corner[i]
+            let n = DynamicsVec {x:c.nx,y:0.0,z:c.nz}
+            wall_face(mut best,solids,q.id,p,v,centre,n,-wall_distance(c,local),true)
+        }
+    } else {
+        let x = DynamicsVec {x:q.cs,y:0.0,z:q.sn}
+        let z = DynamicsVec {x:-q.sn,y:0.0,z:q.cs}
+        wall_face(mut best,solids,q.id,p,v,centre,x,q.hx-u,true)
+        if q.kind == WALL_BOX { wall_face(mut best,solids,q.id,p,v,centre,dyn_mul(x,-1.0),q.hx+u,true) }
+        wall_face(mut best,solids,q.id,p,v,centre,z,q.hz-w,true)
+        wall_face(mut best,solids,q.id,p,v,centre,dyn_mul(z,-1.0),q.hz+w,true)
+    }
+    best
+}
+
+priv fn wall_point(p: DynamicsVec, n: DynamicsVec, depth: f32, node: i32,
+                   grip: f32, solid: i32) -> CarWorldPoint {
+    CarWorldPoint { point:p,normal:n,depth:depth,grip:grip,width:1.0,post:-1.0,node:node,solid:solid }
+}
+
+// Intersect the segment from a skin node to the centre with a thin wall.
+// A successful sweep replaces all ordinary tests for this obstacle.
+priv fn wall_fence(f: CarPairFrame, q: CarWorldSolid, skin: [i32], points: [DynamicsVec],
+                   mut out: [CarWorldPoint], start: u64) -> u64 needs { Math } {
+    let count = start
+    let x = q.hx < q.hz
+    let width = minf(q.hx,q.hz)
+    let span = maxf(q.hx,q.hz)
+    let centre = wall_local(q,f.centre)
+    let across = if x { centre.u } else { centre.v }
+    let along = if x { centre.v } else { centre.u }
+    if dyn_abs(across) <= width { return count }
+    let sign = dyn_sign(across)
+    let axis = if x { DynamicsVec {x:q.cs,y:0.0,z:q.sn} } else { DynamicsVec {x:-q.sn,y:0.0,z:q.cs} }
+    let n = dyn_mul(axis,sign)
+    for k in 0u64..skin.len() {
+        let node = skin[k]
+        let p = points[node.to_u64()]
+        let local = wall_local(q,p)
+        let a = (if x { local.u } else { local.v })*sign
+        let b = if x { local.v } else { local.u }
+        let d = width-a
+        if d < 0.0 || d > 1.1 { continue }
+        let ratio = d/across.fma(sign,-a)
+        let y = time_mix(p.y,f.centre.y,ratio)
+        let u = time_mix(b,along,ratio)
+        if dyn_abs(u) < span && dyn_abs(b) < span+0.3 && y > q.y0 &&
+            y < wall_top(q,if x { 0.0 } else { u }).y {
+            out[count] = wall_point(p,n,d,node,0.2,q.id)
+            count += 1
+        }
+    }
+    count
+}
+
+priv fn wall_nodes(f: CarPairFrame, throttle: f32, solids: [CarWorldSolid], index: u64,
+                   skin: [i32], points: [DynamicsVec], mut out: [CarWorldPoint], start: u64)
+                   -> u64 needs { Math } {
+    let q = solids[index]
+    let count = start
+    for k in 0u64..skin.len() {
+        let node = skin[k]
+        let p = points[node.to_u64()]
+        let x = p.x-q.x
+        let z = p.z-q.z
+        if dyn_abs(x) > q.reach_x || dyn_abs(z) > q.reach_z { continue }
+        let v = pair_velocity(f,p)
+        let face = wall_out(solids,index,p,v,f.centre)
+        if !(face.cost < 1e9) { continue }
+        let n = face.normal
+        let depth = face.depth
+        if n.y < 0.3 && q.prop < 0 && q.kind != WALL_CYL {
+            let u = clamp(x.fma(q.cs,z*q.sn),-q.hx,q.hx)
+            let lift = wall_top(q,u).y-p.y
+            if lift < 0.27 && f.centre.y+0.1 > p.y+lift &&
+                dyn_dot(n,f.front)*(dyn_dot(v,f.front)+throttle) < 0.0 {
+                n = contact_unit(dyn_add(dyn_mul(n,0.45),DynamicsVec {x:0.0,y:1.0,z:0.0}))
+                depth = lift*n.y
+            }
+        }
+        let grip = if n.y > 0.7 { 0.42f32 } else { 0.20f32 }
+        out[count] = wall_point(p,n,depth,node,grip,q.id)
+        count += 1
+    }
+    count
+}
+
+// A cut previously made by this post leaves space between skin nodes.
+priv fn wall_cut(cuts: [DynamicsVec], p: DynamicsVec, n: DynamicsVec) -> f32 needs { Math } {
+    let room = 0.0f32
+    for i in 0u64..3u64 {
+        let mark = cuts[i*2]
+        let axis = cuts[i*2+1]
+        let depth = mark.z
+        if depth <= 0.0 || dyn_abs(axis.x.fma(n.x,axis.y*n.z)) <= 0.7 { continue }
+        let b = dyn_abs((p.x-mark.x).fma(axis.y,-((p.z-mark.y)*axis.x)))
+        let r = axis.z
+        let span = r.fma(0.35,depth.fma(0.8,0.22))
+        let fall = 1.0f32-minf(b/span,1.0)
+        let lip = depth*fall*Math.sqrt(Math.sqrt(fall))
+        let core = if b < r { depth-r+Math.sqrt(r.fma(r,-(b*b))) } else { 0.0f32 }
+        room = maxf(room,maxf(lip,core))
+    }
+    room
+}
+
+// Upright edges can reach the metal without touching any of its nodes.
+priv fn wall_edges(f: CarPairFrame, q: CarWorldSolid, radius: f32, dent: [DynamicsVec],
+                   cuts: [DynamicsVec], mut out: [CarWorldPoint], start: u64) -> u64 needs { Math } {
+    let count = start
+    let edges = if q.kind == WALL_CYL { 1u64 } else if q.kind == WALL_POLY { q.edges.to_u64() } else { 4u64 }
+    for i in 0u64..edges {
+        let u = 0.0f32
+        let v = 0.0f32
+        if q.kind == WALL_POLY {
+            u = q.corner[i].x
+            v = q.corner[i].z
+        } else if edges == 4 {
+            u = if i%2 == 1 { q.hx } else { -q.hx }
+            v = if i >= 2 { q.hz } else { -q.hz }
+        }
+        let x = q.x+(if q.kind == WALL_POLY { u } else { u.fma(q.cs,-(v*q.sn)) })
+        let z = q.z+(if q.kind == WALL_POLY { v } else { u.fma(q.sn,v*q.cs) })
+        if x < f.lo.x-radius || x > f.hi.x+radius || z < f.lo.z-radius || z > f.hi.z+radius { continue }
+        let low = maxf(q.y0,f.lo.y)
+        let high = minf(wall_top(q,clamp(u,-q.hx,q.hx)).y,f.hi.y)
+        let limit = if radius > 0.0 || q.prop >= 0 { 0.03f32 } else { 0.24f32 }
+        if high < low+limit { continue }
+
+        let best = 1.0e9f32
+        let point = DynamicsVec {x:x,y:low,z:z}
+        let normal = DynamicsVec {x:0.0,y:0.0,z:0.0}
+        for j in 0u64..4u64 {
+            let y = time_mix(low,high,0.1f32+0.8f32*j.to_f32()/3.0)
+            let p = DynamicsVec {x:x,y:y,z:z}
+            let local = pair_turn(f,dyn_sub(p,f.origin))
+            let velocity = pair_turn(f,dyn_mul(pair_velocity(f,p),-1.0))
+            let face = pair_probe(f,dent,local,velocity,0.0,0.0,radius,f.up.y>0.6)
+            if face.index < 0 { continue }
+            let sign = if face.index%2 == 1 { -1.0f32 } else { 1.0f32 }
+            let axis = if face.index < 2 { DynamicsVec {x:sign,y:0.0,z:0.0} }
+                       else if face.index < 4 { DynamicsVec {x:0.0,y:0.0,z:sign} }
+                       else { DynamicsVec {x:0.0,y:sign,z:0.0} }
+            let depth = face.depth-wall_cut(cuts,local,axis)
+            if depth > 0.0 && depth < best {
+                best = depth
+                point = p
+                let world = if face.index < 2 { f.front } else if face.index < 4 { f.side } else { f.up }
+                normal = dyn_mul(world,-sign)
+            }
+        }
+        if best < 1e8 {
+            let row = wall_point(point,normal,best,-1,0.22,q.id)
+            row.width = if radius > 0.0 { 3.2 } else { 2.2 }
+            if f.car && high-low > 0.5 { row.post = maxf(radius,0.04) }
+            out[count] = row
+            count += 1
+        }
+    }
+    count
+}
+
+// Process complete solids in discovery order. A breakable prop may
+// change the car's velocity, its dents and several nearby solids at once.
+// Return that decision to the host before inspecting the next obstacle.
+@export("grid_car_world")
+pub fn car_world(f: CarPairFrame, throttle: f32, ground: f32, start: u64,
+                 skin: [i32], points: [DynamicsVec], dent: [DynamicsVec], cuts: [DynamicsVec],
+                 land: [CarGroundPoint], solids: [CarWorldSolid], mut out: [CarWorldPoint])
+                 -> CarWorldBatch needs { Math } {
+    assert start <= solids.len() && cuts.len() == 6
+    assert out.len() >= land.len()+skin.len()+6
+    let count = 0u64
+    for i in 0u64..land.len() {
+        let sample = land[i]
+        let p = points[sample.node.to_u64()]
+        let normal = sample.normal
+        let depth = (sample.y-p.y)*normal.y
+        if depth > 0.9 && ground < sample.y-0.8 {
+            normal = contact_unit(ped_flat(dyn_sub(f.centre,p)))
+            depth = 0.3
+        }
+        out[count] = wall_point(p,normal,depth,sample.node,0.42,-1)
+        count += 1
+    }
+    for i in start..solids.len() {
+        if count+skin.len()+6 > out.len() {
+            return CarWorldBatch {count:count,next:i,start:0,knock:-1}
+        }
+        let q = solids[i]
+        let before = count
+        if q.prop < 0 && (q.thin || q.yb > f.hi.y) && (q.kind == WALL_BOX || q.kind == WALL_WEDGE) &&
+            minf(q.hx,q.hz) < 0.2 && maxf(q.hx,q.hz) > 0.5 {
+            count = wall_fence(f,q,skin,points,mut out,count)
+            if count > before { continue }
+        }
+        let post = q.kind == WALL_CYL && q.prop < 0 && q.hx < 0.35 && f.car &&
+                   q.yb > f.hi.y-0.3 && q.y0 < f.centre.y
+        if !post { count = wall_nodes(f,throttle,solids,i,skin,points,mut out,count) }
+        let radius = if q.kind == WALL_CYL { q.hx } else { 0.0f32 }
+        if radius > 0.6 { continue }
+        count = wall_edges(f,q,radius,dent,cuts,mut out,count)
+        if q.prop >= 0 && count > before {
+            return CarWorldBatch {count:count,next:i+1,start:before,knock:q.id}
+        }
+    }
+    CarWorldBatch {count:count,next:solids.len(),start:0,knock:-1}
+}
+
+test "post cuts match either sign of the same axis above the strict threshold" {
+    provide { Math } {
+        let zero = DynamicsVec {x:0.0,y:0.0,z:0.0}
+        let cuts = [zero;6]
+        cuts[0].z = 0.25
+        cuts[1].x = 1.0
+        cuts[1].z = 0.125
+        assert wall_cut(cuts,zero,DynamicsVec {x:1.0,y:0.0,z:0.0}) == 0.25
+        assert wall_cut(cuts,zero,DynamicsVec {x:-1.0,y:0.0,z:0.0}) == 0.25
+        assert wall_cut(cuts,zero,DynamicsVec {x:0.0,y:0.0,z:1.0}) == 0.0
+        cuts[1].x = -0.7
+        assert wall_cut(cuts,zero,DynamicsVec {x:1.0,y:0.0,z:0.0}) == 0.0
+        cuts[1].x = -0.70001
+        assert wall_cut(cuts,zero,DynamicsVec {x:1.0,y:0.0,z:0.0}) == 0.25
+    }
+}

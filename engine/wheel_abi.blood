@@ -1,0 +1,7 @@
+namespace gridlock
+
+@export("grid_wheel_frame")
+pub fn abi_wheel_frame(mut s: Wheel, scene: MenuScene, w: i32, owned: [bool],
+                       down: [bool], mut hit: [bool], mut pointer: WheelInput, dt: f32) -> WheelPulse needs { Math } {
+    wheel_frame(mut s, scene, w, owned, down, mut hit, mut pointer, dt)
+}

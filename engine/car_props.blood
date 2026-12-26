@@ -1,0 +1,176 @@
+namespace gridlock
+
+// Host PropKind order. Mass and height remain in the world's PropDef table.
+priv const PROP_LAMP: i32 = 0
+priv const PROP_SIGNAL: i32 = 1
+priv const PROP_HYDRANT: i32 = 2
+priv const PROP_NEWSBOX: i32 = 4
+priv const PROP_PHONE: i32 = 6
+priv const PROP_SIGNAL_B: i32 = 22
+priv const PROP_SIGPOLE: i32 = 23
+priv const PROP_NEWS2: i32 = 24
+priv const PROP_NEWS4: i32 = 26
+priv const PROP_CART: i32 = 29
+priv const PROP_HGLASS: i32 = 41
+
+@derive(Copy) @repr(C) pub struct PropFixture { kind: i32, mass: f32, height: f32 }
+@repr(C) pub struct PropLimit { speed: f32, gives: bool }
+
+priv fn prop_limit(f: PropFixture, closing: f32, mass: f32) -> PropLimit needs { Math } {
+    // Minimum closing speed for a 1700 kg car, scaled by the striker's mass.
+    let need = [5.0f32,6.0,4.0,3.0,1.4,0.7,3.0,1.6,0.0,0.8,2.5,99.0,99.0,99.0,99.0,
+                5.5,99.0,2.6,2.2,0.4,0.2,2.0,6.0,4.5,1.4,1.4,1.4,6.0,99.0,2.4,
+                3.0,0.3,99.0,1.4,1.0,0.9,0.4,1.0,1.0,0.3,3.0,1.0,1.6,1.2,0.6]
+    let speed = need[f.kind.to_u64()] * Math.sqrt(1700.0/mass)
+    PropLimit { speed:speed, gives:f.mass > 0.0 && closing >= speed }
+}
+
+@export("grid_prop_gives")
+pub fn prop_gives(f: PropFixture, closing: f32, mass: f32) -> PropLimit needs { Math } {
+    prop_limit(f,closing,mass)
+}
+
+// Effects are consumed in order after the world has removed the fixture.
+// A heavy signal can spark at the impact point and at the head of the pole.
+@repr(C) pub struct PropFall {
+    at: DynamicsVec = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    debris: DynamicsVec = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    speed: f32 = 0.0, heavy: bool = false, volume: f32 = 0.0, pitch: f32 = 0.0
+    sparks: i32 = 0, geyser: bool = false
+    spark_v: DynamicsVec = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    groups: i32 = 0, shards: i32 = 0
+    shard_v: DynamicsVec = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    pane_y: [f32;5] = [0.0f32;5]
+    glass_volume: f32 = 0.0
+    electric: i32 = 0, lift: f32 = 0.0
+    electric_v: DynamicsVec = DynamicsVec {x:0.0,y:0.0,z:0.0}
+}
+
+priv fn prop_fall(f: PropFixture, at: DynamicsVec, normal: DynamicsVec, speed: f32,
+                  velocity: DynamicsVec) -> PropFall {
+    let k = f.kind
+    let heavy = f.mass > 50.0
+    let fall = PropFall { at:at, speed:speed, heavy:heavy }
+    fall.debris = dyn_add(dyn_mul(velocity,0.85),dyn_mul(normal,-speed*0.35))
+    fall.debris.y += clamp(speed*0.16,0.5,3.2)
+    fall.volume = dyn_sat(speed/16.0) * (if heavy { 0.8 } else { 0.6 })
+    fall.pitch = if heavy { 1.25 } else { 1.15 }
+    if speed > 5.0 && f.mass > 25.0 {
+        fall.sparks = 10
+        fall.spark_v = dyn_mul(velocity,0.5)
+    }
+    fall.geyser = k == PROP_HYDRANT
+    if k == PROP_PHONE || k == PROP_NEWSBOX || (k >= PROP_NEWS2 && k <= PROP_NEWS4) || k == PROP_CART {
+        fall.groups = 1
+        fall.shards = 14
+        fall.shard_v = dyn_mul(velocity,0.4)
+    }
+    if k == PROP_HGLASS {
+        fall.groups = 5
+        fall.shards = 12
+        fall.shard_v = dyn_mul(velocity,0.5)
+        for i in 0u64..5u64 { fall.pane_y[i] = i.to_f32().fma(0.6,0.4) }
+        fall.glass_volume = 0.8
+    }
+    if k == PROP_LAMP || k == PROP_SIGNAL || k == PROP_SIGNAL_B || k == PROP_SIGPOLE {
+        fall.electric = 16
+        fall.lift = f.height*0.7
+        fall.electric_v = dyn_mul(velocity,0.2)
+    }
+    fall
+}
+
+@export("grid_prop_topple")
+pub fn prop_topple(f: PropFixture, at: DynamicsVec, normal: DynamicsVec, speed: f32,
+                   velocity: DynamicsVec) -> PropFall {
+    prop_fall(f,at,normal,speed,velocity)
+}
+
+@repr(C) pub struct PropCone { id: i32, centre: DynamicsVec, base: DynamicsVec }
+@repr(C) pub struct PropKick { id: i32 = -1, fall: PropFall = PropFall {} }
+
+// Keep the first reachable cone, not the closest one. The centre of the
+// collider and the base of its visual prop need not coincide.
+@export("grid_prop_cones")
+pub fn prop_cones(f: PropFixture, p: DynamicsVec, v: DynamicsVec, cones: [PropCone])
+    -> PropKick needs { Math } {
+    if dyn_dot(v,v) < 1.0 { return PropKick {} }
+    for i in 0u64..cones.len() {
+        let d = dyn_sub(cones[i].centre,p)
+        if dyn_abs(d.y) > 0.5 { continue }
+        d.y = 0.0
+        if dyn_dot(d,d) > 0.16 || dyn_dot(d,v) < 0.0 { continue }
+        let at = cones[i].base
+        at.y += 0.35
+        let speed = contact_length(v)
+        let n = dyn_mul(v,-1.0/speed)
+        return PropKick { id:cones[i].id, fall:prop_fall(f,at,n,minf(6.0,speed),v) }
+    }
+    PropKick {}
+}
+
+@derive(Copy) @repr(C) pub struct PropBody {
+    centre: DynamicsVec, velocity: DynamicsVec, spin: DynamicsVec
+    mass: f32, work: f32, bang: f32, car: bool
+}
+@repr(C) pub struct PropContact { at: DynamicsVec, normal: DynamicsVec }
+@repr(C) pub struct PropKnock {
+    index: i32 = -1, depth: f32 = 0.0, work: f32 = 0.0, bang: f32 = 0.0, strongest: bool = false
+    impulse: DynamicsVec = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    fall: PropFall = PropFall {}
+}
+
+priv fn prop_velocity(b: PropBody, at: DynamicsVec) -> DynamicsVec {
+    dyn_add(b.velocity,contact_cross(b.spin,dyn_sub(at,b.centre)))
+}
+
+// The contact slice is the suffix added for this particular fixture.
+// On a stationary cone the limit is zero, so the first point still wins.
+@export("grid_prop_knock")
+pub fn prop_knock(f: PropFixture, b: PropBody, points: [PropContact]) -> PropKnock needs { Math } {
+    if points.len() == 0 { return PropKnock {} }
+    let speed = 0.0f32
+    let best = 0u64
+    for i in 0u64..points.len() {
+        let closing = -dyn_dot(prop_velocity(b,points[i].at),points[i].normal)
+        if closing > speed { speed = closing; best = i }
+    }
+    let limit = prop_limit(f,speed,b.mass)
+    if !limit.gives { return PropKnock {} }
+    let at = points[best].at
+    let n = points[best].normal
+    let result = PropKnock { index:best.to_i32() }
+    let transfer = speed*f.mass*b.mass/(f.mass+b.mass)
+    result.impulse = dyn_mul(n,transfer.fma(0.9,b.mass*limit.speed*0.22))
+    if speed > 4.0 && b.car && f.mass > 12.0 {
+        result.depth = clamp(speed*f.mass/b.mass*0.30,0.02,0.22)
+    }
+    result.work = b.work+speed*speed*0.5*f.mass/b.mass
+    if f.mass > 12.0 && speed > b.bang {
+        result.strongest = true
+        result.bang = minf(speed,3.0+speed*f.mass/200.0)
+    }
+    result.fall = prop_fall(f,at,n,speed,prop_velocity(b,at))
+    result
+}
+
+test "a zero threshold lets a traffic cone fall even at rest but trees never move" {
+    provide { Math } {
+        let cone = PropFixture {kind:8,mass:3.0,height:0.7}
+        let tree = PropFixture {kind:11,mass:0.0,height:7.0}
+        let still = prop_limit(cone,0.0,1700.0)
+        let fast = prop_limit(tree,120.0,1700.0)
+        assert still.gives && still.speed == 0.0
+        assert !fast.gives && fast.speed == 99.0
+    }
+}
+
+test "a hard hit on a signal adds impact sparks to the electric ones" {
+    let light = PropFixture {kind:PROP_SIGNAL,mass:120.0,height:5.0}
+    let p = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    let n = DynamicsVec {x:-1.0,y:0.0,z:0.0}
+    let low = prop_fall(light,p,n,5.0,p)
+    let high = prop_fall(light,p,n,6.0,p)
+    assert low.electric == 16 && low.lift == 3.5 && low.sparks == 0
+    assert high.electric == 16 && high.sparks == 10 && high.heavy
+}

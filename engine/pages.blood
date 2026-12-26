@@ -1,0 +1,169 @@
+namespace gridlock
+
+// The caller resolves mouse coordinates and owns the row-to-setting table.
+priv const PAGE_KEYS: i32 = 1
+priv const PAGE_OPTIONS: i32 = 2
+priv const PAGE_PLACES: i32 = 5
+@derive(Copy)
+@repr(C) pub struct PageInput {
+    page: i32, tab: i32, opt: i32, tabs: i32, count: i32
+    dx: i32, dy: i32, at: i32
+    moved: bool, click: bool, ok: bool, esc: bool, left: bool
+}
+@derive(Copy)
+@repr(C) pub struct PageAction {
+    tab: i32, opt: i32
+    ticks: i32 = 0
+    delta: i32 = 0
+    begin_place: bool = false
+    chart: bool = false
+    home: bool = false
+}
+priv fn steer_page(s: PageInput) -> PageAction {
+    let a = PageAction { tab: s.tab, opt: s.opt }
+    if s.page == PAGE_KEYS {
+        if s.dx != 0 && s.tabs > 0 {
+            a.tab = (a.tab + s.dx + s.tabs) % s.tabs
+            a.ticks += 1
+        }
+        if s.click && s.at >= 100 && s.at < 100 + s.tabs {
+            a.tab = s.at - 100
+            a.ticks += 1
+        }
+    }
+    let ok = s.ok
+    if (s.page == PAGE_PLACES || s.page == PAGE_OPTIONS) && s.count > 0 {
+        if s.dy != 0 {
+            a.opt = (a.opt + s.dy + s.count) % s.count
+            a.ticks += 1
+        }
+        let inside = s.at >= 200 && s.at < 200 + s.count
+        if s.moved && inside { a.opt = s.at - 200 }
+        if s.page == PAGE_PLACES {
+            if s.click && inside {
+                a.opt = s.at - 200
+                ok = true
+            }
+            if ok && (!s.click || s.at >= 200) {
+                a.begin_place = a.opt < s.count - 1
+                a.chart = !a.begin_place
+                return a
+            }
+            ok = false
+        } else if s.dx != 0 {
+            a.delta = s.dx
+        } else if ok {
+            a.delta = 1
+        } else if s.click && inside {
+            a.opt = s.at - 200
+            a.delta = if s.left { -1 } else { 1 }
+        }
+    }
+    // A settings change and returning Home may happen in the same frame.
+    a.home = s.esc || (s.click && s.at == 99) || (s.page != PAGE_OPTIONS && ok)
+    a
+}
+@export("grid_menu_page")
+pub fn menu_page(s: PageInput) -> PageAction { steer_page(s) }
+
+priv fn time_band(hour: f32) -> i32 needs { Math } {
+    let h = Math.modulo(hour + 24.0, 24.0)
+    if h < 5.0 { 6 } else if h < 7.5 { 0 } else if h < 11.0 { 1 }
+    else if h < 14.0 { 2 } else if h < 17.6 { 3 } else if h < 19.6 { 4 }
+    else if h < 23.0 { 5 } else { 6 }
+}
+@export("grid_menu_daypart")
+pub fn menu_daypart(hour: f32) -> i32 needs { Math } { time_band(hour) }
+
+@derive(Copy)
+@repr(C) pub struct OptionValues {
+    gain: i32, sky: i32, quality: i32, wide: i32, bodycam: i32, season: i32, leaves: i32
+    hour: f32
+    music: bool, shake: bool, invert: bool, blood: bool, bob: bool
+    contrast: bool, film: bool, stopped: bool, police_off: bool
+}
+@derive(Copy)
+@repr(C) pub struct OptionEffects {
+    pitch: f32
+    density: bool = false
+    quality: bool = false
+    clear_police: bool = false
+}
+priv fn change_option(mut s: OptionValues, item: i32, delta: i32) -> OptionEffects needs { Math } {
+    let d = if delta == 0 { 1i32 } else { delta }
+    let effects = OptionEffects { pitch: if d > 0 { 1.8 } else { 1.5 } }
+    if item == 0 { s.music = !s.music }
+    else if item == 1 { s.shake = !s.shake }
+    else if item == 2 { s.invert = !s.invert }
+    else if item == 3 { s.gain = (s.gain + d + 5) % 5 }
+    else if item == 4 {
+        let times = [6.2f32, 9.0, 12.5, 16.0, 18.4, 21.3, 0.5]
+        let index = (time_band(s.hour) + d + 7) % 7
+        s.hour = times[index.to_u64()]
+    } else if item == 5 { s.sky = (s.sky + d + 4) % 4 }
+    else if item == 6 {
+        s.quality = (s.quality + d + 4) % 4
+        effects.quality = true
+    } else if item == 7 { s.blood = !s.blood }
+    else if item == 8 { s.wide = (s.wide + d + 9) % 9 }
+    else if item == 9 { s.bob = !s.bob }
+    else if item == 10 { s.bodycam = (s.bodycam + d + 3) % 3 }
+    else if item == 11 { s.season = (s.season + d + 4) % 4 }
+    else if item == 12 {
+        s.leaves = (s.leaves + d + 4) % 4
+        effects.density = true
+    } else if item == 13 { s.contrast = !s.contrast }
+    else if item == 14 { s.film = !s.film }
+    else if item == 15 { s.stopped = !s.stopped }
+    else if item == 16 {
+        s.police_off = !s.police_off
+        effects.clear_police = s.police_off
+    }
+    effects
+}
+@export("grid_menu_option")
+pub fn menu_option(mut s: OptionValues, item: i32, delta: i32) -> OptionEffects needs { Math } {
+    change_option(mut s, item, delta)
+}
+
+test "the last place opens the map even when escape is simultaneous" {
+    let s = PageInput {
+        page: PAGE_PLACES, tab: 0, opt: 0, tabs: 9, count: 8, dx: 0, dy: -1, at: -1,
+        moved: false, click: false, ok: true, esc: true, left: false
+    }
+    let a = steer_page(s)
+    assert a.opt == 7 && a.ticks == 1 && a.chart && !a.begin_place && !a.home
+}
+test "keyboard takes priority over an option click and back still closes" {
+    let s = PageInput {
+        page: PAGE_OPTIONS, tab: 0, opt: 1, tabs: 9, count: 17, dx: -1, dy: 1, at: 205,
+        moved: false, click: true, ok: true, esc: true, left: false
+    }
+    let a = steer_page(s)
+    assert a.opt == 2 && a.ticks == 1 && a.delta == -1 && a.home
+}
+test "two key sheet selections produce two ticks" {
+    let s = PageInput {
+        page: PAGE_KEYS, tab: 0, opt: 0, tabs: 9, count: 17, dx: -1, dy: 0, at: 104,
+        moved: false, click: true, ok: false, esc: false, left: false
+    }
+    let a = steer_page(s)
+    assert a.tab == 4 && a.ticks == 2 && !a.home
+}
+test "option effects track the new value and the day wraps to dawn" {
+    let values = OptionValues {
+        gain: 2, sky: 0, quality: 0, wide: 4, bodycam: 0, season: 1, leaves: 2, hour: 23.0,
+        music: true, shake: true, invert: false, blood: true, bob: true, contrast: false,
+        film: true, stopped: false, police_off: false
+    }
+    provide { Math } {
+        let clear = change_option(mut values, 16, -1)
+        assert values.police_off && clear.clear_police
+        let enable = change_option(mut values, 16, 1)
+        assert !values.police_off && !enable.clear_police
+        let dawn = change_option(mut values, 4, 0)
+        assert values.hour == 6.2 && dawn.pitch == 1.8
+        let low = change_option(mut values, 6, -1)
+        assert values.quality == 3 && low.quality && !low.density
+    }
+}

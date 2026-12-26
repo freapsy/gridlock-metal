@@ -1,0 +1,95 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct DispatchStrip {
+    p: DynamicsVec, yaw: f32, half: f32
+}
+@repr(C) pub struct DispatchAxles {
+    hub: [DynamicsVec;4], velocity: DynamicsVec
+    slot: i32, nearby: u32, hits: u32
+}
+
+// Four wheel bits per strip, in native front-left to rear-right order.
+// Compute geometry only. Visibility, spike removal, puncture and its random
+// sound pitch must remain interleaved in the original order in Police::tyres.
+@export("grid_dispatch_strips")
+pub fn dispatch_strips(strips: [DispatchStrip], mut cars: [DispatchAxles],
+                       dt: f32) needs { Math, FpsTrig } {
+    assert strips.len()<=4
+    for j in 0u64..cars.len() { cars[j].hits = 0 }
+    for i in 0u64..strips.len() {
+        let s = strips[i]
+        if s.half<=0.0 { continue }
+        let angle = FpsTrig.pair(s.yaw)
+        let along = DynamicsVec {x:angle.c,y:0.0,z:angle.s}
+        let across = DynamicsVec {x:-angle.s,y:0.0,z:angle.c}
+        for j in 0u64..cars.len() {
+            if (cars[j].nearby & (1u32 << i.to_u32()))==0 { continue }
+            let reach = contact_length(cars[j].velocity).fma(dt,0.25)
+            for w in 0u64..4u64 {
+                let d = dyn_sub(cars[j].hub[w],s.p)
+                if dyn_abs(dyn_dot(d,along))<s.half && dyn_abs(dyn_dot(d,across))<reach {
+                    cars[j].hits |= 1u32 << (4*i+w).to_u32()
+                }
+            }
+        }
+    }
+}
+
+@repr(C) pub struct DispatchTyres {
+    velocity: DynamicsVec, steer: f32, throttle: f32, health: f32
+    slot: i32, generation: u32, damaged_generation: u32, holes: u8
+    simulated: bool, sparks: bool, scrape: bool
+}
+
+// This batch is taken after all strip hits. It also covers punctures from
+// weapons and clears stale wheel bits on repaired or reused vehicle slots.
+@export("grid_dispatch_tyres")
+pub fn dispatch_tyres(mut cars: [DispatchTyres], now: f32, dt: f32) needs { Math } {
+    for i in 0u64..cars.len() {
+        cars[i].sparks = false
+        cars[i].scrape = false
+        if cars[i].generation!=cars[i].damaged_generation || cars[i].health>0.999 {
+            cars[i].holes = 0
+            continue
+        }
+        if !cars[i].simulated { continue }
+        let v = cars[i].velocity
+        let speed = contact_length(v)
+        if speed<0.5 { continue }
+        let count = 0.0f32
+        let pull = 0.0f32
+        for w in 0u64..4u64 {
+            if ((cars[i].holes.to_u32() >> w.to_u32()) & 1u32)==0 { continue }
+            count += 1.0
+            pull += if (w & 1u64)!=0 { 1.0 } else { -1.0 }
+        }
+        let slot = cars[i].slot.to_f32()
+        let wobble = Math.sin(now.fma(11.0,slot))
+        let steer = (0.05*count).fma(wobble,pull.fma(0.07,cars[i].steer))
+        cars[i].steer = clamp(steer,-1.0,1.0)
+        if speed>28.0-3.0*count {
+            if cars[i].throttle>0.0 { cars[i].throttle = 0.0 }
+            cars[i].velocity = dyn_sub(v,dyn_mul(v,dt*1.1*count/speed))
+        } else {
+            cars[i].throttle *= count.fma(-0.08,1.0)
+        }
+        cars[i].sparks = speed>4.0 && Math.modulo(slot.fma(0.01,now),0.07)<dt
+        cars[i].scrape = Math.modulo(slot.fma(0.03,now),0.33)<dt
+    }
+}
+
+test "two flat tyres cut the throttle only above 22 metres per second" {
+    provide { Math } {
+        let rows = [DispatchTyres {velocity:DynamicsVec {x:22.0,y:0.0,z:0.0},steer:0.0,throttle:1.0,
+            health:0.97,slot:0,generation:1,damaged_generation:1,holes:3,simulated:true,sparks:false,scrape:false}]
+        dispatch_tyres(mut rows,0.0,0.01)
+        assert rows[0].steer==0.0 && rows[0].throttle>0.83 && rows[0].velocity.x==22.0
+        assert rows[0].sparks && rows[0].scrape
+        rows[0].velocity.x = 23.0
+        dispatch_tyres(mut rows,0.1,0.01)
+        assert rows[0].throttle==0.0 && rows[0].velocity.x<23.0
+        rows[0].generation = 2
+        dispatch_tyres(mut rows,0.0,0.01)
+        assert rows[0].holes==0 && !rows[0].sparks && !rows[0].scrape
+    }
+}

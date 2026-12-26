@@ -1,0 +1,74 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct PedFightFrame {
+    phase: f32, cooldown: f32, stun: f32, elapsed: f32, timeout: f32
+    distance: f32, height: f32, dt: f32, move_id: i32
+    duel: bool, on_foot: bool, dead: bool, in_vehicle: bool
+}
+@repr(C) pub struct PedFightPlan {
+    phase: f32, speed: f32 = 0.0, impact: f32 = 0.0
+    start: bool = false, recover: bool = false, leave: bool = false
+}
+
+// Hits can trigger other actors and consume randomness. The host applies impact,
+// then recovery, then the end of the encounter, even when all occur in one tick.
+@export("grid_ped_fight")
+pub fn ped_fight(f: PedFightFrame) -> PedFightPlan {
+    let reachable = f.duel || f.on_foot
+    let out = PedFightPlan {
+        phase: f.phase,
+        leave: f.elapsed > f.timeout || f.distance > 24.0 ||
+               (!f.duel && (f.dead || (f.in_vehicle && f.distance > 3.0)))
+    }
+    if f.phase < 9.0 {
+        if f.move_id < 0 || f.move_id > 3 {
+            out.phase = 9.0
+            return out
+        }
+        let timing = [0.10f32, 0.15f32, 0.21f32, 0.24f32]
+        let duration = [0.42f32, 0.50f32, 0.60f32, 0.70f32]
+        let force = [1.4f32, 1.4f32, 3.0f32, 4.2f32]
+        let k = f.move_id.to_u64()
+        out.phase += f.dt
+        if f.phase < timing[k] && out.phase >= timing[k] && reachable &&
+           f.distance < 1.25 && f.height > -1.0 && f.height < 1.0 {
+            out.impact = force[k]
+        }
+        out.recover = out.phase > duration[k] + 0.1
+    } else if f.distance > 0.98 {
+        out.speed = if f.distance > 2.0 { 4.6f32 } else { 1.5f32 }
+    } else if f.cooldown <= 0.0 && reachable && f.stun <= 0.0 {
+        out.phase = 0.0
+        out.start = true
+    }
+    out
+}
+
+test "one contact even when a tick crosses contact, recovery and timeout" {
+    let f = PedFightFrame { phase:0.0, cooldown:0.0, stun:0.0, elapsed:2.1, timeout:2.0,
+        distance:1.0, height:0.1, dt:0.9, move_id:3, duel:true, on_foot:false, dead:false, in_vehicle:false }
+    let p = ped_fight(f)
+    assert p.impact == 4.2 && p.recover && p.leave
+    f.phase = 0.24
+    assert ped_fight(f).impact == 0.0
+    f.phase = 0.0
+    f.move_id = 4
+    let invalid = ped_fight(f)
+    assert invalid.impact == 0.0 && invalid.phase == 9.0 && !invalid.start
+}
+
+test "contact boundaries and a stunned actor" {
+    let f = PedFightFrame { phase:0.0, cooldown:0.0, stun:0.0, elapsed:1.0, timeout:2.0,
+        distance:1.25, height:0.0, dt:0.1, move_id:0, duel:false, on_foot:true, dead:false, in_vehicle:false }
+    assert ped_fight(f).impact == 0.0
+    f.distance = 0.9
+    f.height = -1.0
+    assert ped_fight(f).impact == 0.0
+    f.height = 0.0
+    assert ped_fight(f).impact == 1.4
+    f.phase = 9.0
+    f.stun = 0.2
+    assert !ped_fight(f).start
+    f.stun = 0.0
+    assert ped_fight(f).start
+}

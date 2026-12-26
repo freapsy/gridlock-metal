@@ -1,0 +1,664 @@
+namespace mesh
+
+// Generated from war_props.h::dsRadioPost
+
+@derive(Copy)
+priv struct GenQuat_dsRadioPost {
+    w: f32,
+    x: f32,
+    y: f32,
+    z: f32
+}
+
+priv fn gen_qaxis_dsRadioPost(ax: V3, angle: f32) -> GenQuat_dsRadioPost needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    GenQuat_dsRadioPost { w: Geometry.cos(half), x: u.x * s, y: u.y * s, z: u.z * s }
+}
+
+priv fn gen_qmul_dsRadioPost(a: GenQuat_dsRadioPost, b: GenQuat_dsRadioPost) -> GenQuat_dsRadioPost {
+    GenQuat_dsRadioPost {
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+    }
+}
+
+priv fn gen_qnorm_dsRadioPost(q: GenQuat_dsRadioPost) -> GenQuat_dsRadioPost needs { Geometry } {
+    let l = Geometry.sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z)
+    if l > 0.0 {
+        let inv = 1.0 / l
+        GenQuat_dsRadioPost { w: q.w * inv, x: q.x * inv, y: q.y * inv, z: q.z * inv }
+    } else {
+        GenQuat_dsRadioPost { w: 1.0, x: 0.0, y: 0.0, z: 0.0 }
+    }
+}
+
+priv fn gen_mquat_dsRadioPost(q: GenQuat_dsRadioPost) -> Transform {
+    let x2 = q.x + q.x
+    let y2 = q.y + q.y
+    let z2 = q.z + q.z
+    let xx = q.x * x2
+    let yy = q.y * y2
+    let zz = q.z * z2
+    let xy = q.x * y2
+    let xz = q.x * z2
+    let yz = q.y * z2
+    let wx = q.w * x2
+    let wy = q.w * y2
+    let wz = q.w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn gen_rot_axis_dsRadioPost(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn gen_vdiv_dsRadioPost(a: V3, s: f32) -> V3 { v(a.x / s, a.y / s, a.z / s) }
+
+priv fn gen_lerpf_dsRadioPost(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn gen_acos_dsRadioPost(x: f32) -> f32 needs { Geometry, Extra } {
+    Extra.atan(Geometry.sqrt(larger(0.0, 1.0 - x * x)), x)
+}
+
+priv fn f_dsRadioPost_xfP0(fused: bool, z_o: V3, z_yaw: f32, z_p: V3) -> V3 needs { Geometry, Extra } {
+    let z_cs: f32 = Geometry.cos(z_yaw)
+    let z_sn: f32 = Geometry.sin(z_yaw)
+    return v(mad(z_p.z, z_sn, mad(z_p.x, z_cs, z_o.x, fused), fused), (z_o.y + z_p.y), mad(z_p.z, z_cs, mad((-(z_p.x)), z_sn, z_o.z, fused), fused))
+}
+
+priv fn f_dsRadioPost_drawRibbon1(fused: bool, mut m: Builder, mut out: [Command], z_pts: [V3], _len_z_pts: u64, z_w: f32, z_up: V3) needs { Geometry, Extra } {
+    let z_i: u64 = 0u64
+    while ((z_i + 1u64) < _len_z_pts) {
+        let z_d: V3 = sub(z_pts[(z_i + 1u64)], z_pts[z_i])
+        let _lv_1: V3 = z_d
+        if (Geometry.sqrt(dot(_lv_1, _lv_1)) < 0.00001) {
+            z_i = (z_i + 1u64)
+            continue
+        }
+        let z_sd: V3 = scale(norm(cross(z_d, z_up)), (z_w * 0.5))
+        let z_a: V3 = sub(z_pts[z_i], z_sd)
+        let z_b: V3 = add(z_pts[z_i], z_sd)
+        let z_c: V3 = add(z_pts[(z_i + 1u64)], z_sd)
+        let z_e: V3 = sub(z_pts[(z_i + 1u64)], z_sd)
+        mb_quad(mut m, mut out, z_a, z_b, z_c, z_e)
+        mb_quad(mut m, mut out, z_e, z_c, z_b, z_a)
+        z_i = (z_i + 1u64)
+    }
+}
+
+priv fn f_dsRadioPost_rotToUp2(fused: bool, z_up: V3) -> GenQuat_dsRadioPost needs { Geometry, Extra } {
+    let z_ax: V3 = cross(v(0.0, 1.0, 0.0), z_up)
+    let _lv_2: V3 = z_ax
+    let z_al: f32 = Geometry.sqrt(dot(_lv_2, _lv_2))
+    if (z_al < 0.0001) {
+        return (if (z_up.y < 0.0) { gen_qaxis_dsRadioPost(v(1.0, 0.0, 0.0), 3.14159265358979f32) } else { gen_qaxis_dsRadioPost(v(0.0, 1.0, 0.0), 0.0) })
+    }
+    return gen_qaxis_dsRadioPost(gen_vdiv_dsRadioPost(z_ax, z_al), gen_acos_dsRadioPost(smaller(1.0, larger(-1.0, z_up.y))))
+}
+
+priv fn f_dsRadioPost_mapH3(fused: bool, z_u: f32, z_v: f32) -> f32 needs { Geometry, Extra } {
+    let z_fold: f32 = mad(0.0014, Extra.power(2.718281828459045f32, ((-(absolute(z_u))) * 18.0)), (0.0012 * Extra.power(2.718281828459045f32, ((-(absolute(z_v))) * 16.0))), fused)
+    let z_curl: f32 = (0.007 * Extra.power(smaller(1.0, larger(0.0, (((z_u + z_v) + 0.45) * 0.7))), 3.0))
+    let z_wave: f32 = ((0.001 * Geometry.sin(mad(z_u, 9.0, 0.6, fused))) * Geometry.cos((z_v * 7.0)))
+    return (((0.002 + z_fold) + z_curl) + larger(0.0, z_wave))
+}
+
+priv fn f_dsRadioPost_seatY4(fused: bool, z_u: f32) -> f32 needs { Geometry, Extra } {
+    let z_x: f32 = (z_u * 0.148)
+    if (absolute(z_x) > 0.135) {
+        return mad((-((absolute(z_x) - 0.135))), 1.4, 0.436, fused)
+    }
+    let z_f: f32 = (z_x / 0.135)
+    return mad((0.022 * z_f), z_f, 0.422, fused)
+}
+
+priv fn model_dsRadioPost(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(1234u32)
+    let z_woodTop: Finish = finish(0x7A5E3Eu32, 8i32, 0.64, 0.0, 0.0)
+    let z_olive: Finish = finish(0x454E37u32, 17i32, 0.56, 0.0, 0.16)
+    let z_oliveDk: Finish = finish(0x2F3626u32, 7i32, 0.54, 0.0, 0.34)
+    let z_oliveLt: Finish = finish(0x5B6246u32, 0i32, 0.66, 0.0, 0.05)
+    let z_steelDk: Finish = finish(0x3A3D40u32, 7i32, 0.48, 0.0, 0.78)
+    let z_steelMd: Finish = finish(0x7C8284u32, 7i32, 0.46, 0.0, 0.82)
+    let z_chrome: Finish = finish(0xC6CACDu32, 7i32, 0.22, 0.0, 0.95)
+    let z_brass: Finish = finish(0x9E8242u32, 7i32, 0.46, 0.0, 0.84)
+    let z_rubber: Finish = finish(0x202224u32, 23i32, 0.84, 0.0, 0.0)
+    let z_bakelite: Finish = finish(0x292826u32, 0i32, 0.48, 0.0, 0.05)
+    let z_canvas: Finish = finish(0x6B654Bu32, 11i32, 0.9, 0.0, 0.0)
+    let z_sandbag: Finish = finish(0x7B6B4Fu32, 11i32, 0.92, 0.0, 0.0)
+    let z_rust: Finish = finish(0x683E26u32, 26i32, 0.86, 0.0, 0.12)
+    let z_mapPap: Finish = finish(0xC9BEA0u32, 0i32, 0.85, 0.0, 0.0)
+    let z_mapInk: Finish = finish(0x887C62u32, 0i32, 0.86, 0.0, 0.0)
+    let z_routeRd: Finish = finish(0x9E3D2Fu32, 0i32, 0.72, 0.0, 0.0)
+    let z_dialGl: Finish = finish(0x8FA878u32, 0i32, 0.18, 0.75, 0.0)
+    let z_ledRed: Finish = finish(0xD94228u32, 0i32, 0.22, 1.35, 0.0)
+    let z_bulbGl: Finish = finish(0xFFD690u32, 0i32, 0.15, 2.6, 0.0)
+    let z_shadeIn: Finish = finish(0xDACDB0u32, 0i32, 0.5, 0.2, 0.0)
+    let z_pinR: Finish = finish(0xA63529u32, 0i32, 0.52, 0.0, 0.0)
+    let z_pinB: Finish = finish(0x2F567Eu32, 0i32, 0.52, 0.0, 0.0)
+    let z_pinY: Finish = finish(0xC29A34u32, 0i32, 0.52, 0.0, 0.0)
+    let z_penYel: Finish = finish(0xBE9432u32, 0i32, 0.58, 0.0, 0.0)
+    let z_penWd: Finish = finish(0xC6A672u32, 8i32, 0.7, 0.0, 0.0)
+    let z_TY: f32 = 0.74
+    let z_PIf: f32 = 3.14159265358979f32
+    let z_TAUf: f32 = 6.28318530717959f32
+    m.xf = z_X0
+    m.st = z_woodTop
+    mb_roundBox(mut m, mut out, v(0.0, (z_TY - 0.014), 0.0), v(0.314, 0.014, 0.594), 0.004)
+    m.st = z_olive
+    mb_box(mut m, mut out, v(0.318, (z_TY - 0.016), 0.0), v(0.004, 0.016, 0.594), 0i32)
+    mb_box(mut m, mut out, v(-0.318, (z_TY - 0.016), 0.0), v(0.004, 0.016, 0.594), 0i32)
+    mb_box(mut m, mut out, v(0.0, (z_TY - 0.016), 0.598), v(0.314, 0.016, 0.004), 0i32)
+    mb_box(mut m, mut out, v(0.0, (z_TY - 0.016), -0.598), v(0.314, 0.016, 0.004), 0i32)
+    let _rarr_4: [i32; 2] = [-1i32, 1i32]
+    for _ri_3 in 0i32..2i32 {
+        let z_sx: i32 = _rarr_4[(_ri_3).to_u64()]
+        let _rarr_6: [i32; 2] = [-1i32, 1i32]
+        for _ri_5 in 0i32..2i32 {
+            let z_sz: i32 = _rarr_6[(_ri_5).to_u64()]
+            m.st = z_steelDk
+            mb_cyl(mut m, mut out, v((z_sx.to_f32() * 0.314), (z_TY - 0.032), (z_sz.to_f32() * 0.594)), v((z_sx.to_f32() * 0.314), z_TY, (z_sz.to_f32() * 0.594)), 0.01, 0.01, 6i32, true)
+            m.st = z_steelMd
+            mb_box(mut m, mut out, v((z_sx.to_f32() * 0.304), (z_TY + 0.0005), (z_sz.to_f32() * 0.584)), v(0.004, 0.0012, 0.004), 0i32)
+        }
+    }
+    m.st = z_oliveDk
+    let _rarr_8: [i32; 2] = [-1i32, 1i32]
+    for _ri_7 in 0i32..2i32 {
+        let z_sx_2: i32 = _rarr_8[(_ri_7).to_u64()]
+        mb_box(mut m, mut out, v((z_sx_2.to_f32() * 0.264), (z_TY - 0.045), 0.0), v(0.012, 0.017, 0.545), 0i32)
+    }
+    let _rarr_10: [i32; 2] = [-1i32, 1i32]
+    for _ri_9 in 0i32..2i32 {
+        let z_sz_2: i32 = _rarr_10[(_ri_9).to_u64()]
+        mb_box(mut m, mut out, v(0.0, (z_TY - 0.045), (z_sz_2.to_f32() * 0.54)), v(0.258, 0.017, 0.012), 0i32)
+    }
+    mb_box(mut m, mut out, v(0.0, (z_TY - 0.042), 0.0), v(0.258, 0.014, 0.012), 0i32)
+    let _rarr_12: [i32; 2] = [-1i32, 1i32]
+    for _ri_11 in 0i32..2i32 {
+        let z_sz_3: i32 = _rarr_12[(_ri_11).to_u64()]
+        let z_topZ: f32 = (z_sz_3.to_f32() * 0.495)
+        let z_botZ: f32 = (z_sz_3.to_f32() * 0.535)
+        let z_topY: f32 = 0.688
+        let z_botY: f32 = 0.026
+        let _rarr_14: [i32; 2] = [-1i32, 1i32]
+        for _ri_13 in 0i32..2i32 {
+            let z_sx_3: i32 = _rarr_14[(_ri_13).to_u64()]
+            let z_a: V3 = v((z_sx_3.to_f32() * 0.245), z_topY, z_topZ)
+            let z_b: V3 = v((z_sx_3.to_f32() * 0.268), z_botY, z_botZ)
+            m.st = z_olive
+            mb_cyl(mut m, mut out, z_a, z_b, 0.013, 0.013, 7i32, false)
+            m.st = z_rubber
+            mb_cyl(mut m, mut out, v(z_b.x, 0.0, z_b.z), v(z_b.x, 0.036, z_b.z), 0.021, 0.017, 6i32, true)
+            m.st = z_steelDk
+            mb_box(mut m, mut out, v((z_sx_3.to_f32() * 0.248), (z_topY + 0.008), z_topZ), v(0.018, 0.016, 0.022), 0i32)
+            let z_t: f32 = ((0.43 - z_botY) / (z_topY - z_botY))
+            let z_bl: V3 = blend(z_b, z_a, z_t)
+            let z_ba: V3 = v((z_sx_3.to_f32() * 0.254), 0.686, (z_sz_3.to_f32() * 0.285))
+            m.st = (if gridlock.rng_chance(mut rng, 0.35) { z_rust } else { z_steelMd })
+            mb_cyl(mut m, mut out, z_bl, z_ba, 0.006, 0.006, 5i32, false)
+            m.st = z_steelDk
+            mb_box(mut m, mut out, blend(z_bl, z_ba, 0.5), v(0.009, 0.01, 0.012), 0i32)
+        }
+        let z_tc: f32 = ((0.21 - z_botY) / (z_topY - z_botY))
+        let z_cx: f32 = gen_lerpf_dsRadioPost(0.268, 0.245, z_tc)
+        let z_cz: f32 = gen_lerpf_dsRadioPost(z_botZ, z_topZ, z_tc)
+        m.st = z_oliveDk
+        mb_cyl(mut m, mut out, v((-(z_cx)), 0.21, z_cz), v(z_cx, 0.21, z_cz), 0.01, 0.01, 6i32, false)
+    }
+    let z_rPos: V3 = v(-0.04, z_TY, -0.26)
+    let z_rYaw: f32 = -0.18
+    m.xf = compose(compose(z_X0, trans(z_rPos), fused), gen_rot_axis_dsRadioPost(v(0.0, 1.0, 0.0), z_rYaw), fused)
+    m.st = z_rubber
+    let _rarr_16: [i32; 2] = [-1i32, 1i32]
+    for _ri_15 in 0i32..2i32 {
+        let z_sx_4: i32 = _rarr_16[(_ri_15).to_u64()]
+        let _rarr_18: [i32; 2] = [-1i32, 1i32]
+        for _ri_17 in 0i32..2i32 {
+            let z_sz_4: i32 = _rarr_18[(_ri_17).to_u64()]
+            mb_cyl(mut m, mut out, v((z_sx_4.to_f32() * 0.102), 0.0, (z_sz_4.to_f32() * 0.158)), v((z_sx_4.to_f32() * 0.102), 0.016, (z_sz_4.to_f32() * 0.158)), 0.014, 0.012, 5i32, true)
+        }
+    }
+    m.st = z_olive
+    mb_roundBox(mut m, mut out, v(0.0, 0.116, 0.0), v(0.125, 0.102, 0.185), 0.008)
+    m.st = z_oliveDk
+    mb_box(mut m, mut out, v(0.124, 0.116, 0.0), v(0.004, 0.09, 0.172), 0i32)
+    mb_box(mut m, mut out, v(0.13, 0.21, 0.0), v(0.008, 0.006, 0.178), 0i32)
+    mb_box(mut m, mut out, v(0.13, 0.022, 0.0), v(0.008, 0.006, 0.178), 0i32)
+    mb_box(mut m, mut out, v(0.13, 0.116, 0.174), v(0.008, 0.096, 0.006), 0i32)
+    mb_box(mut m, mut out, v(0.13, 0.116, -0.174), v(0.008, 0.096, 0.006), 0i32)
+    m.st = z_steelDk
+    let _rarr_20: [i32; 2] = [-1i32, 1i32]
+    for _ri_19 in 0i32..2i32 {
+        let z_sz_5: i32 = _rarr_20[(_ri_19).to_u64()]
+        let z_hz: f32 = (z_sz_5.to_f32() * 0.168)
+        let _pts_21: [V3; 4] = [v(0.124, 0.042, z_hz), v(0.158, 0.048, z_hz), v(0.158, 0.184, z_hz), v(0.124, 0.19, z_hz)]
+        mb_tube(mut m, mut out, _pts_21, 0.0065, 4i32)
+    }
+    m.st = z_bakelite
+    mb_box(mut m, mut out, v(0.129, 0.156, 0.078), v(0.005, 0.024, 0.06), 0i32)
+    m.st = z_dialGl
+    mb_box(mut m, mut out, v(0.132, 0.156, 0.078), v(0.003, 0.017, 0.052), 0i32)
+    m.st = z_routeRd
+    mb_box(mut m, mut out, v(0.135, 0.156, 0.088), v(0.001, 0.014, 0.0018), 0i32)
+    m.st = z_bakelite
+    mb_box(mut m, mut out, v(0.129, 0.16, -0.028), v(0.005, 0.017, 0.038), 0i32)
+    m.st = z_mapPap
+    let _lo_22: i32 = -1i32
+    for z_i in _lo_22..2i32 {
+        mb_box(mut m, mut out, v(0.133, 0.16, mad(z_i.to_f32(), 0.02, -0.028, fused)), v(0.002, 0.009, 0.007), 0i32)
+    }
+    m.st = z_brass
+    mb_cyl(mut m, mut out, v(0.127, 0.165, -0.09), v(0.134, 0.165, -0.09), 0.007, 0.006, 6i32, true)
+    m.st = z_ledRed
+    mb_ball(mut m, mut out, v(0.135, 0.165, -0.09), v(0.0045, 0.0045, 0.0045), 6i32, 3i32)
+    for z_i_2 in 0i32..2i32 {
+        let z_tz: f32 = mad((-(z_i_2.to_f32())), 0.024, -0.118, fused)
+        m.st = z_steelMd
+        mb_cyl(mut m, mut out, v(0.127, 0.164, z_tz), v(0.133, 0.164, z_tz), 0.0055, 0.0045, 5i32, true)
+        m.st = z_chrome
+        mb_cyl(mut m, mut out, v(0.132, 0.164, z_tz), v(0.148, (0.164 + (if (z_i_2 == 0i32) { 0.008 } else { -0.007 })), z_tz), 0.0024, 0.002, 5i32, true)
+    }
+    m.st = z_rubber
+    mb_cyl(mut m, mut out, v(0.127, 0.08, 0.082), v(0.134, 0.08, 0.082), 0.026, 0.024, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.134, 0.08, 0.082), v(0.156, 0.08, 0.082), 0.019, 0.017, 8i32, true)
+    m.st = z_chrome
+    mb_box(mut m, mut out, v(0.156, 0.089, 0.082), v(0.003, 0.004, 0.0025), 0i32)
+    m.st = z_bakelite
+    mb_cyl(mut m, mut out, v(0.127, 0.08, 0.014), v(0.149, 0.08, 0.014), 0.017, 0.014, 7i32, true)
+    mb_box(mut m, mut out, v(0.15, 0.083, 0.014), v(0.003, 0.012, 0.003), 0i32)
+    let _rarr_24: [f32; 2] = [0.06, 0.104]
+    for _ri_23 in 0i32..2i32 {
+        let z_ky: f32 = _rarr_24[(_ri_23).to_u64()]
+        m.st = z_rubber
+        mb_cyl(mut m, mut out, v(0.127, z_ky, -0.036), v(0.146, z_ky, -0.036), 0.0115, 0.01, 6i32, true)
+    }
+    m.st = z_brass
+    mb_cyl(mut m, mut out, v(0.126, 0.064, 0.132), v(0.146, 0.064, 0.132), 0.0105, 0.0095, 6i32, true)
+    m.st = z_rubber
+    mb_box(mut m, mut out, v(0.127, 0.082, -0.112), v(0.003, 0.036, 0.042), 0i32)
+    m.st = z_oliveLt
+    for z_i_3 in 0i32..4i32 {
+        mb_box(mut m, mut out, v(0.13, mad(z_i_3.to_f32(), 0.017, 0.056, fused), -0.112), v(0.003, 0.0035, 0.04), 0i32)
+    }
+    m.st = z_steelDk
+    for z_i_4 in 0i32..5i32 {
+        mb_box(mut m, mut out, v(-0.136, 0.116, mad(z_i_4.to_f32(), 0.032, -0.06, fused)), v(0.012, 0.072, 0.0035), 0i32)
+    }
+    m.st = z_brass
+    mb_cyl(mut m, mut out, v(-0.124, 0.184, -0.115), v(-0.148, 0.184, -0.115), 0.009, 0.0075, 6i32, true)
+    m.st = z_steelDk
+    mb_cyl(mut m, mut out, v(-0.124, 0.068, 0.105), v(-0.144, 0.068, 0.105), 0.01, 0.0085, 6i32, true)
+    m.st = z_steelMd
+    let _rarr_26: [i32; 2] = [-1i32, 1i32]
+    for _ri_25 in 0i32..2i32 {
+        let z_sz_6: i32 = _rarr_26[(_ri_25).to_u64()]
+        let _rarr_28: [f32; 2] = [-0.065, 0.065]
+        for _ri_27 in 0i32..2i32 {
+            let z_lx: f32 = _rarr_28[(_ri_27).to_u64()]
+            mb_box(mut m, mut out, v(z_lx, 0.145, (z_sz_6.to_f32() * 0.187)), v(0.012, 0.024, 0.004), 0i32)
+        }
+    }
+    let _rarr_30: [i32; 2] = [-1i32, 1i32]
+    for _ri_29 in 0i32..2i32 {
+        let z_sz_7: i32 = _rarr_30[(_ri_29).to_u64()]
+        mb_box(mut m, mut out, v(-0.01, 0.222, (z_sz_7.to_f32() * 0.115)), v(0.012, 0.008, 0.01), 0i32)
+    }
+    m.st = z_rubber
+    let _pts_31: [V3; 5] = [v(-0.01, 0.224, -0.115), v(-0.01, 0.242, -0.075), v(-0.01, 0.246, 0.0), v(-0.01, 0.242, 0.075), v(-0.01, 0.224, 0.115)]
+    mb_tube(mut m, mut out, _pts_31, 0.0065, 4i32)
+    let z_hPos: V3 = v(0.205, z_TY, -0.245)
+    let z_hYaw: f32 = -0.32
+    m.xf = compose(compose(z_X0, trans(z_hPos), fused), gen_rot_axis_dsRadioPost(v(0.0, 1.0, 0.0), z_hYaw), fused)
+    m.st = z_bakelite
+    let _pts_32: [V3; 6] = [v(0.0, 0.024, -0.088), v(0.0, 0.044, -0.064), v(0.0, 0.056, -0.025), v(0.0, 0.056, 0.025), v(0.0, 0.044, 0.064), v(0.0, 0.024, 0.088)]
+    mb_tube(mut m, mut out, _pts_32, 0.013, 5i32)
+    let _rarr_34: [i32; 2] = [-1i32, 1i32]
+    for _ri_33 in 0i32..2i32 {
+        let z_sz_8: i32 = _rarr_34[(_ri_33).to_u64()]
+        mb_cyl(mut m, mut out, v(0.0, 0.008, (z_sz_8.to_f32() * 0.088)), v(0.0, 0.032, (z_sz_8.to_f32() * 0.088)), 0.024, 0.017, 7i32, true)
+        m.st = z_rubber
+        mb_cyl(mut m, mut out, v(0.0, 0.0, (z_sz_8.to_f32() * 0.088)), v(0.0, 0.009, (z_sz_8.to_f32() * 0.088)), 0.026, 0.024, 7i32, true)
+        m.st = z_bakelite
+    }
+    m.st = z_rubber
+    mb_box(mut m, mut out, v(0.014, 0.055, 0.0), v(0.004, 0.006, 0.02), 0i32)
+    mb_cyl(mut m, mut out, v(0.0, 0.021, -0.098), v(0.0, 0.021, -0.128), 0.0075, 0.0055, 5i32, true)
+    m.st = z_steelDk
+    mb_box(mut m, mut out, v(-0.002, 0.07, 0.012), v(0.009, 0.0025, 0.022), 0i32)
+    m.xf = z_X0
+    let z_cordA: V3 = f_dsRadioPost_xfP0(fused, z_rPos, z_rYaw, v(0.146, 0.064, 0.132))
+    let z_cordB: V3 = f_dsRadioPost_xfP0(fused, z_hPos, z_hYaw, v(0.0, 0.021, -0.128))
+    let z_coil: [V3; 50] = [zero(); 50]
+    let _len_z_coil: u64 = 0u64
+    let z_nPts: i32 = 50i32
+    let z_turns: f32 = 10.0
+    let _hi_35: i32 = (50i32)
+    for z_i_5 in 0i32.._hi_35 {
+        let z_t_2: f32 = (z_i_5.to_f32() / (((50i32) - 1i32)).to_f32())
+        let z_s: f32 = (1.0 - z_t_2)
+        let z_p0: V3 = z_cordA
+        let z_p1: V3 = v((z_cordA.x + 0.055), (z_TY + 0.014), (z_cordA.z + 0.03))
+        let z_p2: V3 = v((z_cordB.x - 0.02), (z_TY + 0.01), (z_cordB.z - 0.055))
+        let z_p3: V3 = z_cordB
+        let z_c: V3 = add(add(add(scale(z_p0, ((z_s * z_s) * z_s)), scale(z_p1, (((3.0 * z_s) * z_s) * z_t_2))), scale(z_p2, (((3.0 * z_s) * z_t_2) * z_t_2))), scale(z_p3, ((z_t_2 * z_t_2) * z_t_2)))
+        let z_tg: V3 = norm(add(add(scale(sub(z_p1, z_p0), ((3.0 * z_s) * z_s)), scale(sub(z_p2, z_p1), ((6.0 * z_s) * z_t_2))), scale(sub(z_p3, z_p2), ((3.0 * z_t_2) * z_t_2))))
+        let z_u: V3 = norm(cross(z_tg, v(0.0, 1.0, 0.0)))
+        let _lv_36: V3 = z_u
+        if (Geometry.sqrt(dot(_lv_36, _lv_36)) < 0.0001) {
+            z_u = v(1.0, 0.0, 0.0)
+        }
+        let z_v: V3 = norm(cross(z_tg, z_u))
+        let z_env: f32 = Geometry.sin((z_t_2 * z_PIf))
+        let z_hr: f32 = (0.0078 * smaller(1.0, larger(0.0, (z_env * 3.0))))
+        let z_ang: f32 = ((z_t_2 * z_turns) * z_TAUf)
+        let z_pt: V3 = add(add(z_c, scale(z_u, (Geometry.cos(z_ang) * z_hr))), scale(z_v, (Geometry.sin(z_ang) * z_hr)))
+        if (z_pt.y < (z_TY + 0.0024)) {
+            z_pt.y = (z_TY + 0.0024)
+        }
+        z_coil[_len_z_coil] = z_pt
+        _len_z_coil = (_len_z_coil + 1u64)
+    }
+    m.st = z_rubber
+    mb_tube(mut m, mut out, z_coil, 0.0024, 4i32)
+    let z_mPos: V3 = v(0.07, z_TY, 0.3)
+    let z_mYaw: f32 = 0.06
+    let z_mW: f32 = 0.38
+    let z_mD: f32 = 0.44
+    m.xf = compose(compose(z_X0, trans(z_mPos), fused), gen_rot_axis_dsRadioPost(v(0.0, 1.0, 0.0), z_mYaw), fused)
+    m.st = z_mapPap
+    let z_nx: i32 = 5i32
+    let z_nz: i32 = 4i32
+    let _hi_37: i32 = (5i32)
+    for z_ix in 0i32.._hi_37 {
+        let _hi_38: i32 = (4i32)
+        for z_iz in 0i32.._hi_38 {
+            let z_u0: f32 = (-0.5 + (z_ix.to_f32() / ((5i32)).to_f32()))
+            let z_u1: f32 = (-0.5 + (((z_ix + 1i32)).to_f32() / ((5i32)).to_f32()))
+            let z_v0: f32 = (-0.5 + (z_iz.to_f32() / ((4i32)).to_f32()))
+            let z_v1: f32 = (-0.5 + (((z_iz + 1i32)).to_f32() / ((4i32)).to_f32()))
+            let z_a_2: V3 = v((z_u0 * z_mW), f_dsRadioPost_mapH3(fused, z_u0, z_v0), (z_v0 * z_mD))
+            let z_b_2: V3 = v((z_u0 * z_mW), f_dsRadioPost_mapH3(fused, z_u0, z_v1), (z_v1 * z_mD))
+            let z_c_2: V3 = v((z_u1 * z_mW), f_dsRadioPost_mapH3(fused, z_u1, z_v1), (z_v1 * z_mD))
+            let z_d: V3 = v((z_u1 * z_mW), f_dsRadioPost_mapH3(fused, z_u1, z_v0), (z_v0 * z_mD))
+            mb_quad(mut m, mut out, z_a_2, z_b_2, z_c_2, z_d)
+            mb_quad(mut m, mut out, z_d, z_c_2, z_b_2, z_a_2)
+        }
+    }
+    m.st = z_mapInk
+    let _vs_39: [V3; 4] = [v(-0.16, (f_dsRadioPost_mapH3(fused, -0.42, -0.35) + 0.0008), -0.15), v(-0.06, (f_dsRadioPost_mapH3(fused, -0.16, -0.22) + 0.0008), -0.09), v(0.05, (f_dsRadioPost_mapH3(fused, 0.13, -0.1) + 0.0008), -0.04), v(0.15, (f_dsRadioPost_mapH3(fused, 0.39, 0.14) + 0.0008), 0.06)]
+    f_dsRadioPost_drawRibbon1(fused, mut m, mut out, _vs_39, 4u64, 0.003, v(0.0, 1.0, 0.0))
+    let _vs_40: [V3; 4] = [v(-0.14, (f_dsRadioPost_mapH3(fused, -0.37, 0.2) + 0.0008), 0.09), v(-0.02, (f_dsRadioPost_mapH3(fused, -0.05, 0.12) + 0.0008), 0.05), v(0.08, (f_dsRadioPost_mapH3(fused, 0.21, 0.28) + 0.0008), 0.12), v(0.16, (f_dsRadioPost_mapH3(fused, 0.42, 0.36) + 0.0008), 0.16)]
+    f_dsRadioPost_drawRibbon1(fused, mut m, mut out, _vs_40, 4u64, 0.0028, v(0.0, 1.0, 0.0))
+    let z_pinUV: [[f32; 2]; 5] = [[-0.24, -0.22], [0.06, -0.05], [0.26, 0.18], [-0.12, 0.24], [0.22, -0.28]]
+    let z_pinSt: [Finish; 5] = [z_pinR, z_pinR, z_pinB, z_pinY, z_pinR]
+    m.st = z_routeRd
+    let _vs_41: [V3; 3] = [v((z_pinUV[0u64][0u64] * z_mW), (f_dsRadioPost_mapH3(fused, z_pinUV[0u64][0u64], z_pinUV[0u64][1u64]) + 0.0012), (z_pinUV[0u64][1u64] * z_mD)), v((z_pinUV[1u64][0u64] * z_mW), (f_dsRadioPost_mapH3(fused, z_pinUV[1u64][0u64], z_pinUV[1u64][1u64]) + 0.0012), (z_pinUV[1u64][1u64] * z_mD)), v((z_pinUV[2u64][0u64] * z_mW), (f_dsRadioPost_mapH3(fused, z_pinUV[2u64][0u64], z_pinUV[2u64][1u64]) + 0.0012), (z_pinUV[2u64][1u64] * z_mD))]
+    f_dsRadioPost_drawRibbon1(fused, mut m, mut out, _vs_41, 3u64, 0.0026, v(0.0, 1.0, 0.0))
+    for z_i_6 in 0i32..5i32 {
+        let z_pu: f32 = z_pinUV[z_i_6.to_u64()][0u64]
+        let z_pv: f32 = z_pinUV[z_i_6.to_u64()][1u64]
+        let z_px: f32 = (z_pu * z_mW)
+        let z_pz: f32 = (z_pv * z_mD)
+        let z_py: f32 = f_dsRadioPost_mapH3(fused, z_pu, z_pv)
+        m.st = z_chrome
+        mb_cyl(mut m, mut out, v(z_px, 0.0, z_pz), v(z_px, (z_py + 0.014), z_pz), 0.0011, 0.0011, 4i32, false)
+        m.st = z_pinSt[z_i_6.to_u64()]
+        mb_cyl(mut m, mut out, v(z_px, (z_py + 0.011), z_pz), v(z_px, (z_py + 0.023), z_pz), 0.0055, 0.0038, 5i32, true)
+    }
+    let z_ry: f32 = f_dsRadioPost_mapH3(fused, 0.1, 0.36)
+    m.st = z_steelMd
+    mb_box(mut m, mut out, v(0.03, (z_ry + 0.002), 0.16), v(0.125, 0.0018, 0.016), 0i32)
+    let z_pa: V3 = v(-0.11, (f_dsRadioPost_mapH3(fused, -0.29, 0.34) + 0.0042), 0.15)
+    let z_pb: V3 = v(0.045, (f_dsRadioPost_mapH3(fused, 0.12, 0.25) + 0.0042), 0.11)
+    let z_pd: V3 = norm(sub(z_pb, z_pa))
+    m.st = z_penYel
+    mb_cyl(mut m, mut out, z_pa, z_pb, 0.004, 0.004, 6i32, true)
+    m.st = z_penWd
+    mb_cyl(mut m, mut out, z_pb, add(z_pb, scale(z_pd, 0.02)), 0.0039, 0.0008, 6i32, true)
+    m.st = z_chrome
+    mb_cyl(mut m, mut out, sub(z_pa, scale(z_pd, 0.01)), z_pa, 0.0042, 0.0042, 6i32, true)
+    let z_cp: V3 = v(-0.12, f_dsRadioPost_mapH3(fused, -0.32, -0.34), -0.15)
+    m.st = z_brass
+    mb_cyl(mut m, mut out, z_cp, add(z_cp, v(0.0, 0.015, 0.0)), 0.026, 0.025, 8i32, true)
+    m.st = z_dialGl
+    mb_cyl(mut m, mut out, add(z_cp, v(0.0, 0.014, 0.0)), add(z_cp, v(0.0, 0.0165, 0.0)), 0.021, 0.021, 7i32, true)
+    m.st = z_routeRd
+    mb_box(mut m, mut out, add(z_cp, v(0.004, 0.0175, 0.002)), v(0.014, 0.001, 0.0018), 0i32)
+    m.st = z_brass
+    mb_cyl(mut m, mut out, add(z_cp, v(-0.028, 0.008, 0.0)), add(z_cp, v(-0.036, 0.008, 0.0)), 0.005, 0.005, 5i32, true)
+    let z_lPos: V3 = v(-0.215, z_TY, 0.47)
+    m.xf = compose(z_X0, trans(z_lPos), fused)
+    m.st = z_oliveDk
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.022, 0.0), 0.068, 0.062, 10i32, true)
+    m.st = z_olive
+    mb_cyl(mut m, mut out, v(0.0, 0.02, 0.0), v(0.0, 0.042, 0.0), 0.048, 0.024, 8i32, true)
+    m.st = z_chrome
+    mb_cyl(mut m, mut out, v(0.036, 0.022, -0.02), v(0.042, 0.036, -0.02), 0.003, 0.0025, 5i32, true)
+    m.st = z_rubber
+    mb_cyl(mut m, mut out, v(-0.056, 0.011, 0.0), v(-0.072, 0.011, 0.0), 0.006, 0.005, 5i32, true)
+    let z_neck: [V3; 8] = [v(0.0, 0.036, 0.0), v(0.0, 0.115, -0.005), v(0.018, 0.215, -0.025), v(0.052, 0.305, -0.058), v(0.105, 0.365, -0.095), v(0.165, 0.376, -0.128), v(0.205, 0.352, -0.15), v(0.228, 0.312, -0.164)]
+    let _len_z_neck: u64 = 8u64
+    m.st = z_steelDk
+    mb_tube(mut m, mut out, z_neck, 0.0075, 5i32)
+    let z_nEnd: V3 = z_neck[(_len_z_neck - 1u64)]
+    let z_aim: V3 = norm(v(0.34, -0.88, -0.26))
+    m.xf = compose(compose(z_X0, trans(add(z_lPos, z_nEnd)), fused), gen_mquat_dsRadioPost(f_dsRadioPost_rotToUp2(fused, v((-(z_aim.x)), (-(z_aim.y)), (-(z_aim.z))))), fused)
+    m.st = z_brass
+    mb_cyl(mut m, mut out, v(0.0, -0.024, 0.0), v(0.0, 0.014, 0.0), 0.019, 0.015, 7i32, true)
+    let z_sSeg: i32 = 10i32
+    let z_sRing: i32 = 4i32
+    let z_sR: [f32; 5] = [0.018, 0.036, 0.062, 0.086, 0.096]
+    let z_sY: [f32; 5] = [-0.01, -0.022, -0.05, -0.088, -0.108]
+    let _hi_42: i32 = (4i32)
+    for z_ir in 0i32.._hi_42 {
+        let _hi_43: i32 = (10i32)
+        for z_ia in 0i32.._hi_43 {
+            let z_a0: f32 = ((z_TAUf * z_ia.to_f32()) / ((10i32)).to_f32())
+            let z_a1: f32 = ((z_TAUf * ((z_ia + 1i32)).to_f32()) / ((10i32)).to_f32())
+            let z_p00: V3 = v((Geometry.cos(z_a0) * z_sR[z_ir.to_u64()]), z_sY[z_ir.to_u64()], (Geometry.sin(z_a0) * z_sR[z_ir.to_u64()]))
+            let z_p01: V3 = v((Geometry.cos(z_a1) * z_sR[z_ir.to_u64()]), z_sY[z_ir.to_u64()], (Geometry.sin(z_a1) * z_sR[z_ir.to_u64()]))
+            let z_p11: V3 = v((Geometry.cos(z_a1) * z_sR[((z_ir + 1i32)).to_u64()]), z_sY[((z_ir + 1i32)).to_u64()], (Geometry.sin(z_a1) * z_sR[((z_ir + 1i32)).to_u64()]))
+            let z_p10: V3 = v((Geometry.cos(z_a0) * z_sR[((z_ir + 1i32)).to_u64()]), z_sY[((z_ir + 1i32)).to_u64()], (Geometry.sin(z_a0) * z_sR[((z_ir + 1i32)).to_u64()]))
+            m.st = z_olive
+            mb_quad(mut m, mut out, z_p00, z_p01, z_p11, z_p10)
+            m.st = z_shadeIn
+            mb_quad(mut m, mut out, z_p10, z_p11, z_p01, z_p00)
+        }
+    }
+    m.st = z_bulbGl
+    mb_ball(mut m, mut out, v(0.0, -0.054, 0.0), v(0.021, 0.023, 0.021), 7i32, 4i32)
+    let z_sPos: V3 = v(0.58, 0.0, 0.06)
+    let z_sYaw: f32 = -0.28
+    m.xf = compose(compose(z_X0, trans(z_sPos), fused), gen_rot_axis_dsRadioPost(v(0.0, 1.0, 0.0), z_sYaw), fused)
+    let _rarr_45: [i32; 2] = [-1i32, 1i32]
+    for _ri_44 in 0i32..2i32 {
+        let z_sz_9: i32 = _rarr_45[(_ri_44).to_u64()]
+        let z_zA: f32 = (z_sz_9.to_f32() * 0.142)
+        let z_zB: f32 = (z_sz_9.to_f32() * 0.12)
+        m.st = z_woodTop
+        mb_cyl(mut m, mut out, v(-0.155, 0.02, z_zA), v(0.135, 0.432, z_zA), 0.012, 0.012, 7i32, false)
+        mb_cyl(mut m, mut out, v(0.155, 0.02, z_zB), v(-0.135, 0.432, z_zB), 0.012, 0.012, 7i32, false)
+        m.st = z_rubber
+        mb_cyl(mut m, mut out, v(-0.155, 0.0, z_zA), v(-0.155, 0.03, z_zA), 0.015, 0.013, 6i32, true)
+        mb_cyl(mut m, mut out, v(0.155, 0.0, z_zB), v(0.155, 0.03, z_zB), 0.015, 0.013, 6i32, true)
+        m.st = z_steelMd
+        mb_cyl(mut m, mut out, v(-0.01, 0.226, (z_sz_9.to_f32() * 0.106)), v(-0.01, 0.226, (z_sz_9.to_f32() * 0.156)), 0.006, 0.006, 6i32, true)
+    }
+    m.st = z_oliveDk
+    mb_cyl(mut m, mut out, v(-0.08, 0.127, -0.144), v(-0.08, 0.127, 0.144), 0.009, 0.009, 6i32, false)
+    mb_cyl(mut m, mut out, v(0.08, 0.127, -0.122), v(0.08, 0.127, 0.122), 0.009, 0.009, 6i32, false)
+    mb_cyl(mut m, mut out, v(0.135, 0.432, -0.15), v(0.135, 0.432, 0.15), 0.011, 0.011, 6i32, false)
+    mb_cyl(mut m, mut out, v(-0.135, 0.432, -0.15), v(-0.135, 0.432, 0.15), 0.011, 0.011, 6i32, false)
+    m.st = z_canvas
+    let z_sxN: i32 = 6i32
+    let z_szN: i32 = 3i32
+    let _hi_46: i32 = (6i32)
+    for z_ix_2 in 0i32.._hi_46 {
+        let _hi_47: i32 = (3i32)
+        for z_iz_2 in 0i32.._hi_47 {
+            let z_u0_2: f32 = (-1.0 + ((2.0 * z_ix_2.to_f32()) / ((6i32)).to_f32()))
+            let z_u1_2: f32 = (-1.0 + ((2.0 * ((z_ix_2 + 1i32)).to_f32()) / ((6i32)).to_f32()))
+            let z_z0: f32 = (-0.13 + ((0.26 * z_iz_2.to_f32()) / ((3i32)).to_f32()))
+            let z_z1: f32 = (-0.13 + ((0.26 * ((z_iz_2 + 1i32)).to_f32()) / ((3i32)).to_f32()))
+            let z_a_3: V3 = v((z_u0_2 * 0.148), f_dsRadioPost_seatY4(fused, z_u0_2), z_z0)
+            let z_b_3: V3 = v((z_u0_2 * 0.148), f_dsRadioPost_seatY4(fused, z_u0_2), z_z1)
+            let z_c_3: V3 = v((z_u1_2 * 0.148), f_dsRadioPost_seatY4(fused, z_u1_2), z_z1)
+            let z_d_2: V3 = v((z_u1_2 * 0.148), f_dsRadioPost_seatY4(fused, z_u1_2), z_z0)
+            mb_quad(mut m, mut out, z_a_3, z_b_3, z_c_3, z_d_2)
+            mb_quad(mut m, mut out, z_d_2, z_c_3, z_b_3, z_a_3)
+        }
+    }
+    let z_aPos: V3 = v(-0.2, 0.0, -0.92)
+    m.xf = z_X0
+    m.st = z_oliveDk
+    mb_box(mut m, mut out, v(z_aPos.x, 0.008, z_aPos.z), v(0.115, 0.008, 0.115), 0i32)
+    mb_cyl(mut m, mut out, v(z_aPos.x, 0.016, z_aPos.z), v(z_aPos.x, 0.18, z_aPos.z), 0.036, 0.032, 8i32, true)
+    m.st = z_rust
+    let _rarr_49: [i32; 2] = [-1i32, 1i32]
+    for _ri_48 in 0i32..2i32 {
+        let z_sx_5: i32 = _rarr_49[(_ri_48).to_u64()]
+        let _rarr_51: [i32; 2] = [-1i32, 1i32]
+        for _ri_50 in 0i32..2i32 {
+            let z_sz_10: i32 = _rarr_51[(_ri_50).to_u64()]
+            mb_box(mut m, mut out, v(mad(z_sx_5.to_f32(), 0.095, z_aPos.x, fused), -0.015, mad(z_sz_10.to_f32(), 0.095, z_aPos.z, fused)), v(0.008, 0.038, 0.008), 0i32)
+        }
+    }
+    m.st = z_olive
+    mb_cyl(mut m, mut out, v(z_aPos.x, 0.33, z_aPos.z), v(z_aPos.x, 0.37, z_aPos.z), 0.035, 0.035, 7i32, true)
+    for z_i_7 in 0i32..3i32 {
+        let z_ang_2: f32 = mad(z_i_7.to_f32(), (z_TAUf / 3.0), 2.0, fused)
+        let z_foot: V3 = v(mad(Geometry.cos(z_ang_2), 0.3, z_aPos.x, fused), 0.01, mad(Geometry.sin(z_ang_2), 0.3, z_aPos.z, fused))
+        m.st = z_olive
+        mb_cyl(mut m, mut out, v(mad(Geometry.cos(z_ang_2), 0.03, z_aPos.x, fused), 0.35, mad(Geometry.sin(z_ang_2), 0.03, z_aPos.z, fused)), z_foot, 0.012, 0.011, 5i32, false)
+        m.st = z_steelDk
+        mb_box(mut m, mut out, v(z_foot.x, 0.007, z_foot.z), v(0.026, 0.007, 0.026), 0i32)
+    }
+    m.st = z_sandbag
+    m.xf = compose(compose(z_X0, trans(v((z_aPos.x - 0.14), 0.036, (z_aPos.z + 0.05))), fused), gen_rot_axis_dsRadioPost(v(0.0, 1.0, 0.0), 0.65), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.145, 0.044, 0.088), 7i32, 4i32)
+    m.xf = compose(compose(z_X0, trans(v((z_aPos.x + 0.11), 0.036, (z_aPos.z - 0.11))), fused), gen_rot_axis_dsRadioPost(v(0.0, 1.0, 0.0), -0.82), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.14, 0.042, 0.085), 7i32, 4i32)
+    m.xf = z_X0
+    let z_secY: [f32; 5] = [0.016, 0.95, 1.72, 2.38, 2.98]
+    let z_secR: [f32; 4] = [0.026, 0.021, 0.016, 0.011]
+    for z_i_8 in 0i32..4i32 {
+        m.st = (if (z_i_8 < 2i32) { z_olive } else { (if (z_i_8 == 2i32) { z_oliveDk } else { z_steelMd }) })
+        mb_cyl(mut m, mut out, v(z_aPos.x, z_secY[z_i_8.to_u64()], z_aPos.z), v(z_aPos.x, z_secY[((z_i_8 + 1i32)).to_u64()], z_aPos.z), z_secR[z_i_8.to_u64()], (if (z_i_8 == 3i32) { 0.006 } else { z_secR[z_i_8.to_u64()] }), 8i32, false)
+        if (z_i_8 < 3i32) {
+            m.st = z_steelDk
+            mb_cyl(mut m, mut out, v(z_aPos.x, (z_secY[((z_i_8 + 1i32)).to_u64()] - 0.032), z_aPos.z), v(z_aPos.x, (z_secY[((z_i_8 + 1i32)).to_u64()] + 0.026), z_aPos.z), (z_secR[z_i_8.to_u64()] + 0.007), (z_secR[z_i_8.to_u64()] + 0.007), 8i32, true)
+            m.st = z_steelMd
+            mb_box(mut m, mut out, v(((z_aPos.x + z_secR[z_i_8.to_u64()]) + 0.012), (z_secY[((z_i_8 + 1i32)).to_u64()] - 0.004), z_aPos.z), v(0.007, 0.014, 0.009), 0i32)
+        }
+    }
+    m.st = z_bakelite
+    mb_cyl(mut m, mut out, v(z_aPos.x, 2.86, z_aPos.z), v(z_aPos.x, 2.91, z_aPos.z), 0.017, 0.015, 7i32, true)
+    m.st = z_steelMd
+    mb_ball(mut m, mut out, v(z_aPos.x, 2.985, z_aPos.z), v(0.014, 0.015, 0.014), 6i32, 3i32)
+    for z_i_9 in 0i32..3i32 {
+        let z_ang_3: f32 = mad(z_i_9.to_f32(), (z_TAUf / 3.0), 0.4, fused)
+        let z_rs: V3 = v(mad(Geometry.cos(z_ang_3), 0.014, z_aPos.x, fused), 2.885, mad(Geometry.sin(z_ang_3), 0.014, z_aPos.z, fused))
+        let z_re: V3 = v(mad(Geometry.cos(z_ang_3), 0.3, z_aPos.x, fused), 2.66, mad(Geometry.sin(z_ang_3), 0.3, z_aPos.z, fused))
+        mb_cyl(mut m, mut out, z_rs, z_re, 0.0038, 0.0022, 4i32, false)
+    }
+    let z_ringY: [f32; 2] = [1.56, 2.42]
+    let z_ringR: [f32; 2] = [0.028, 0.021]
+    for z_k in 0i32..2i32 {
+        m.st = z_steelMd
+        mb_cyl(mut m, mut out, v(z_aPos.x, (z_ringY[z_k.to_u64()] - 0.012), z_aPos.z), v(z_aPos.x, (z_ringY[z_k.to_u64()] + 0.012), z_aPos.z), z_ringR[z_k.to_u64()], z_ringR[z_k.to_u64()], 8i32, true)
+    }
+    let z_stakes: [V3; 3] = [v(-0.98, 0.0, -1.36), v(0.62, 0.0, -1.32), v(-1.02, 0.0, -0.44)]
+    for z_i_10 in 0i32..3i32 {
+        let z_rad: V3 = norm(v((z_stakes[z_i_10.to_u64()].x - z_aPos.x), 0.0, (z_stakes[z_i_10.to_u64()].z - z_aPos.z)))
+        let z_stBot: V3 = v(mad((-(z_rad.x)), 0.05, z_stakes[z_i_10.to_u64()].x, fused), -0.1, mad((-(z_rad.z)), 0.05, z_stakes[z_i_10.to_u64()].z, fused))
+        let z_stTop: V3 = v(mad(z_rad.x, 0.06, z_stakes[z_i_10.to_u64()].x, fused), 0.16, mad(z_rad.z, 0.06, z_stakes[z_i_10.to_u64()].z, fused))
+        let z_stEye: V3 = blend(z_stBot, z_stTop, 0.78)
+        m.st = z_rust
+        mb_cyl(mut m, mut out, z_stBot, z_stTop, 0.012, 0.01, 5i32, true)
+        for z_k_2 in 0i32..2i32 {
+            let z_lug: V3 = v(mad(z_rad.x, z_ringR[z_k_2.to_u64()], z_aPos.x, fused), z_ringY[z_k_2.to_u64()], mad(z_rad.z, z_ringR[z_k_2.to_u64()], z_aPos.z, fused))
+            m.st = z_steelMd
+            mb_cyl(mut m, mut out, z_lug, z_stEye, 0.0022, 0.0022, 4i32, false)
+            m.st = z_brass
+            mb_cyl(mut m, mut out, blend(z_stEye, z_lug, 0.14), blend(z_stEye, z_lug, 0.21), 0.0055, 0.0055, 4i32, true)
+        }
+    }
+    m.st = z_oliveDk
+    mb_box(mut m, mut out, v((z_aPos.x + 0.032), 0.62, (z_aPos.z + 0.034)), v(0.022, 0.042, 0.024), 0i32)
+    let z_antJack: V3 = f_dsRadioPost_xfP0(fused, z_rPos, z_rYaw, v(-0.148, 0.184, -0.115))
+    m.st = z_rubber
+    let _pts_52: [V3; 8] = [v((z_aPos.x + 0.034), 0.58, (z_aPos.z + 0.042)), v((z_aPos.x + 0.01), 0.38, (z_aPos.z + 0.14)), v(-0.26, 0.44, -0.68), v(-0.32, 0.68, -0.56), v(-0.31, (z_TY - 0.004), -0.45), v(-0.26, (z_TY + 0.04), -0.37), v((z_antJack.x - 0.055), (z_antJack.y - 0.02), (z_antJack.z - 0.02)), z_antJack]
+    mb_tube(mut m, mut out, _pts_52, 0.0052, 4i32)
+    let z_bPos: V3 = v(-0.1, 0.0, -0.18)
+    m.xf = compose(compose(z_X0, trans(z_bPos), fused), gen_rot_axis_dsRadioPost(v(0.0, 1.0, 0.0), 0.1), fused)
+    m.st = z_olive
+    mb_roundBox(mut m, mut out, v(0.0, 0.098, 0.0), v(0.125, 0.098, 0.095), 0.006)
+    m.st = z_oliveDk
+    mb_box(mut m, mut out, v(0.0, 0.198, 0.0), v(0.13, 0.009, 0.1), 0i32)
+    m.st = z_steelDk
+    mb_cyl(mut m, mut out, v(-0.06, 0.218, 0.0), v(0.06, 0.218, 0.0), 0.006, 0.006, 5i32, true)
+    mb_box(mut m, mut out, v(-0.06, 0.208, 0.0), v(0.006, 0.012, 0.008), 0i32)
+    mb_box(mut m, mut out, v(0.06, 0.208, 0.0), v(0.006, 0.012, 0.008), 0i32)
+    m.st = z_brass
+    mb_cyl(mut m, mut out, v(-0.08, 0.206, -0.055), v(-0.08, 0.228, -0.055), 0.007, 0.006, 5i32, true)
+    m.st = z_routeRd
+    mb_cyl(mut m, mut out, v(-0.08, 0.206, 0.055), v(-0.08, 0.228, 0.055), 0.007, 0.006, 5i32, true)
+    m.xf = z_X0
+    let z_batA: V3 = f_dsRadioPost_xfP0(fused, z_bPos, 0.1, v(-0.08, 0.222, -0.055))
+    let z_batB: V3 = f_dsRadioPost_xfP0(fused, z_bPos, 0.1, v(-0.08, 0.222, 0.055))
+    let z_pwrJack: V3 = f_dsRadioPost_xfP0(fused, z_rPos, z_rYaw, v(-0.144, 0.068, 0.105))
+    let z_lampCord: V3 = add(z_lPos, v(-0.07, 0.011, 0.0))
+    m.st = z_rubber
+    let _pts_53: [V3; 6] = [z_batA, v(-0.29, 0.28, -0.22), v(-0.33, 0.52, -0.18), v(-0.32, 0.72, -0.14), v((z_pwrJack.x - 0.05), z_pwrJack.y, z_pwrJack.z), z_pwrJack]
+    mb_tube(mut m, mut out, _pts_53, 0.004, 4i32)
+    let _pts_54: [V3; 6] = [z_batB, v(-0.28, 0.24, 0.06), v(-0.33, 0.48, 0.26), v(-0.33, 0.69, 0.44), v(-0.31, (z_TY + 0.006), 0.47), z_lampCord]
+    mb_tube(mut m, mut out, _pts_54, 0.0036, 4i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsRadioPost")
+pub fn grid_placed_dsRadioPost(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsRadioPost(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

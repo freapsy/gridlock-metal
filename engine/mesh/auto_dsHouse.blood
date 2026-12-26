@@ -1,0 +1,659 @@
+namespace mesh
+
+priv fn dsHouse_ds_rot_x(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, t), z: v(0.0, -t, c), p: zero() }
+}
+
+priv fn dsHouse_ds_bx(mut m: Builder, mut out: [Command], x0: Transform,
+              cx: f32, cy: f32, cz: f32, hx: f32, hy: f32, hz: f32,
+              col: u32, mat: i32, rough: f32, metal: f32) {
+    m.xf = x0
+    m.st = finish(col, mat, rough, 0.0, metal)
+    mb_box(mut m, mut out, v(cx, cy, cz), v(hx, hy, hz), 0)
+}
+
+priv fn dsHouse_ds_bxr_x(mut m: Builder, mut out: [Command], x0: Transform, fused: bool,
+                 c: V3, h: V3, ang: f32, col: u32, mat: i32, rough: f32, metal: f32) needs { Geometry } {
+    m.xf = compose(compose(x0, trans(c), fused), dsHouse_ds_rot_x(ang), fused)
+    m.st = finish(col, mat, rough, 0.0, metal)
+    mb_box(mut m, mut out, zero(), h, 0)
+}
+
+priv fn dsHouse_ds_bxr_y(mut m: Builder, mut out: [Command], x0: Transform, fused: bool,
+                 c: V3, h: V3, ang: f32, col: u32, mat: i32, rough: f32, metal: f32) needs { Geometry } {
+    m.xf = compose(compose(x0, trans(c), fused), rot_y(ang), fused)
+    m.st = finish(col, mat, rough, 0.0, metal)
+    mb_box(mut m, mut out, zero(), h, 0)
+}
+
+priv fn dsHouse_ds_bxr_z(mut m: Builder, mut out: [Command], x0: Transform, fused: bool,
+                 c: V3, h: V3, ang: f32, col: u32, mat: i32, rough: f32, metal: f32) needs { Geometry } {
+    m.xf = compose(compose(x0, trans(c), fused), rot_z(ang), fused)
+    m.st = finish(col, mat, rough, 0.0, metal)
+    mb_box(mut m, mut out, zero(), h, 0)
+}
+
+priv fn dsHouse_ds_cyl(mut m: Builder, mut out: [Command], x0: Transform,
+               a: V3, b: V3, ra: f32, rb: f32, seg: i32,
+               col: u32, mat: i32, rough: f32, metal: f32, cap: bool) {
+    m.xf = x0
+    m.st = finish(col, mat, rough, 0.0, metal)
+    mb_cyl(mut m, mut out, a, b, ra, rb, seg, cap)
+}
+
+priv fn dsHouse_ds_tube(mut m: Builder, mut out: [Command], x0: Transform,
+                pts: [V3], rad: f32, seg: i32,
+                col: u32, mat: i32, rough: f32, metal: f32) {
+    m.xf = x0
+    m.st = finish(col, mat, rough, 0.0, metal)
+    mb_tube(mut m, mut out, pts, rad, seg)
+}
+
+priv fn dsHouse_ds_walls(mut m: Builder, mut out: [Command], x0: Transform) {
+    let wallc: u32 = 0x9b8c7c
+    let stone: i32 = 14
+
+    // -X Wand, EG
+    dsHouse_ds_bx(mut m, mut out, x0, -5.35, 1.45, -3.0, 0.15, 1.45, 1.0, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -5.35, 0.50, -1.3, 0.15, 0.50, 0.7, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -5.35, 2.55, -1.3, 0.15, 0.35, 0.7, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -5.35, 1.45, 0.3, 0.15, 1.45, 0.9, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -5.35, 0.50, 1.9, 0.15, 0.50, 0.7, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -5.35, 2.55, 1.9, 0.15, 0.35, 0.7, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -5.35, 1.45, 3.3, 0.15, 1.45, 0.7, wallc, stone, 0.9, 0.0)
+    // -X Wand, OG
+    dsHouse_ds_bx(mut m, mut out, x0, -5.35, 4.40, -3.0, 0.15, 1.20, 1.0, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -5.35, 3.55, -1.3, 0.15, 0.35, 0.7, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -5.35, 5.30, -1.3, 0.15, 0.30, 0.7, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -5.35, 4.40, 0.15, 0.15, 1.20, 0.75, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -5.35, 3.55, 1.6, 0.15, 0.35, 0.7, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -5.35, 5.30, 1.6, 0.15, 0.30, 0.7, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -5.35, 4.40, 3.15, 0.15, 1.20, 0.85, wallc, stone, 0.9, 0.0)
+    // -X Giebel
+    for i in 0i32..8i32 {
+        let hh = 1.9 / 8.0
+        let cy = 5.6 + (i.to_f32() + 0.5) * hh
+        let hw = 4.0 * (7.5 - cy) / 1.9
+        dsHouse_ds_bx(mut m, mut out, x0, -5.35, cy, 0.0, 0.15, hh * 0.5, hw, wallc, stone, 0.9, 0.0)
+    }
+
+    // -Z Wand, EG
+    dsHouse_ds_bx(mut m, mut out, x0, -4.65, 1.45, -3.85, 0.85, 1.45, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -3.10, 0.50, -3.85, 0.70, 0.50, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -3.10, 2.55, -3.85, 0.70, 0.35, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -1.60, 1.45, -3.85, 0.80, 1.45, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -0.10, 0.50, -3.85, 0.70, 0.50, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -0.10, 2.55, -3.85, 0.70, 0.35, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 3.05, 1.45, -3.85, 2.45, 1.45, 0.15, wallc, stone, 0.9, 0.0)
+    // -Z Wand, OG
+    dsHouse_ds_bx(mut m, mut out, x0, -4.65, 4.40, -3.85, 0.85, 1.20, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -3.10, 3.55, -3.85, 0.70, 0.35, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -3.10, 5.30, -3.85, 0.70, 0.30, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -1.60, 4.40, -3.85, 0.80, 1.20, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -0.10, 3.55, -3.85, 0.70, 0.35, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -0.10, 5.30, -3.85, 0.70, 0.30, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 1.70, 4.40, -3.85, 1.10, 1.20, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 3.50, 3.55, -3.85, 0.70, 0.35, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 3.50, 5.30, -3.85, 0.70, 0.30, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 4.85, 4.40, -3.85, 0.65, 1.20, 0.15, wallc, stone, 0.9, 0.0)
+
+    // +Z Wand, EG
+    dsHouse_ds_bx(mut m, mut out, x0, -4.85, 1.45, 3.85, 0.65, 1.45, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -3.50, 0.50, 3.85, 0.70, 0.50, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -3.50, 2.55, 3.85, 0.70, 0.35, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -1.55, 1.45, 3.85, 1.25, 1.45, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -0.05, 0.475, 3.85, 0.25, 0.475, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 0.41, 0.275, 3.85, 0.21, 0.275, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 0.785, 0.13, 3.85, 0.165, 0.13, 0.15, wallc, stone, 0.9, 0.0)
+    // +Z Wand, OG
+    dsHouse_ds_bx(mut m, mut out, x0, -4.85, 4.40, 3.85, 0.65, 1.20, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -3.50, 3.55, 3.85, 0.70, 0.35, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -3.50, 5.30, 3.85, 0.70, 0.30, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -1.55, 4.40, 3.85, 1.25, 1.20, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -0.14, 3.875, 3.85, 0.16, 0.675, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -0.21, 4.75, 3.85, 0.09, 0.20, 0.15, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 0.16, 3.35, 3.85, 0.14, 0.15, 0.15, wallc, stone, 0.9, 0.0)
+
+    // +X Wand, EG
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 1.45, -3.6, 0.15, 1.45, 0.40, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 0.50, -2.5, 0.15, 0.50, 0.70, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 2.55, -2.5, 0.15, 0.35, 0.70, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 1.45, -1.3, 0.15, 1.45, 0.50, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 0.44, -0.55, 0.15, 0.44, 0.25, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 0.25, -0.125, 0.15, 0.25, 0.175, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 0.12, 0.175, 0.15, 0.12, 0.125, wallc, stone, 0.9, 0.0)
+    // +X Wand, OG
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 4.40, -3.6, 0.15, 1.20, 0.40, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 3.55, -2.5, 0.15, 0.35, 0.70, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 5.30, -2.5, 0.15, 0.30, 0.70, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 4.40, -1.3, 0.15, 1.20, 0.50, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 4.075, -0.66, 0.15, 0.875, 0.14, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 3.475, -0.385, 0.15, 0.275, 0.135, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 3.30, -0.125, 0.15, 0.10, 0.125, wallc, stone, 0.9, 0.0)
+    // +X Giebelrest
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 5.80, -2.325, 0.15, 0.20, 1.275, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 6.20, -1.825, 0.15, 0.20, 0.625, wallc, stone, 0.9, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.35, 6.575, -1.5, 0.15, 0.175, 0.25, wallc, stone, 0.9, 0.0)
+}
+
+priv fn dsHouse_ds_win_x(mut m: Builder, mut out: [Command], x0: Transform, mut rg: gridlock.Rng, fused: bool,
+                 xw: f32, zc: f32, yc: f32, wz: f32, wy: f32) needs { Geometry } {
+    let framec: u32 = 0x5f4128
+    let glassc: u32 = 0x6d8b90
+    dsHouse_ds_bx(mut m, mut out, x0, xw, yc, zc - (wz - 0.04), 0.18, wy, 0.04, framec, 0, 0.85, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, xw, yc, zc + (wz - 0.04), 0.18, wy, 0.04, framec, 0, 0.85, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, xw, yc - wy + 0.04, zc, 0.20, 0.04, wz, framec, 0, 0.85, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, xw, yc + wy - 0.04, zc, 0.20, 0.04, wz, framec, 0, 0.85, 0.0)
+    let mh = wy * 0.55
+    let oz = draw(mut rg, -0.05, 0.05, fused)
+    let ang0 = draw(mut rg, -0.22, 0.22, fused)
+    dsHouse_ds_bxr_x(mut m, mut out, x0, fused, v(xw, yc - wy + 0.07 + mh * 0.5, zc + oz),
+             v(0.03, mh * 0.5, 0.03), ang0, framec, 0, 0.85, 0.0)
+    let ang1 = draw(mut rg, -0.35, 0.35, fused)
+    dsHouse_ds_bxr_x(mut m, mut out, x0, fused, v(xw, yc - wy + 0.13, zc - wz + 0.06),
+             v(0.012, 0.085, 0.06), ang1, glassc, 0, 0.12, 0.2)
+    let ang2 = draw(mut rg, -0.4, 0.4, fused)
+    dsHouse_ds_bxr_x(mut m, mut out, x0, fused, v(xw, yc + wy - 0.12, zc + wz - 0.06),
+             v(0.012, 0.065, 0.05), ang2, glassc, 0, 0.12, 0.2)
+}
+
+priv fn dsHouse_ds_win_z(mut m: Builder, mut out: [Command], x0: Transform, mut rg: gridlock.Rng, fused: bool,
+                 zw: f32, xc: f32, yc: f32, wx: f32, wy: f32) needs { Geometry } {
+    let framec: u32 = 0x5f4128
+    let glassc: u32 = 0x6d8b90
+    dsHouse_ds_bx(mut m, mut out, x0, xc - (wx - 0.04), yc, zw, 0.04, wy, 0.18, framec, 0, 0.85, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, xc + (wx - 0.04), yc, zw, 0.04, wy, 0.18, framec, 0, 0.85, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, xc, yc - wy + 0.04, zw, wx, 0.04, 0.20, framec, 0, 0.85, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, xc, yc + wy - 0.04, zw, wx, 0.04, 0.20, framec, 0, 0.85, 0.0)
+    let mh = wy * 0.55
+    let ox = draw(mut rg, -0.05, 0.05, fused)
+    let ang0 = draw(mut rg, -0.22, 0.22, fused)
+    dsHouse_ds_bxr_z(mut m, mut out, x0, fused, v(xc + ox, yc - wy + 0.07 + mh * 0.5, zw),
+             v(0.03, mh * 0.5, 0.03), ang0, framec, 0, 0.85, 0.0)
+    let ang1 = draw(mut rg, -0.35, 0.35, fused)
+    dsHouse_ds_bxr_z(mut m, mut out, x0, fused, v(xc - wx + 0.06, yc - wy + 0.13, zw),
+             v(0.06, 0.085, 0.012), ang1, glassc, 0, 0.12, 0.2)
+    let ang2 = draw(mut rg, -0.4, 0.4, fused)
+    dsHouse_ds_bxr_z(mut m, mut out, x0, fused, v(xc + wx - 0.06, yc + wy - 0.12, zw),
+             v(0.05, 0.065, 0.012), ang2, glassc, 0, 0.12, 0.2)
+}
+
+priv fn dsHouse_ds_windows(mut m: Builder, mut out: [Command], x0: Transform, mut rg: gridlock.Rng, fused: bool) needs { Geometry } {
+    dsHouse_ds_win_x(mut m, mut out, x0, mut rg, fused, -5.35, -1.3, 1.60, 0.70, 0.60)
+    dsHouse_ds_win_x(mut m, mut out, x0, mut rg, fused, -5.35, 1.9, 1.60, 0.70, 0.60)
+    dsHouse_ds_win_x(mut m, mut out, x0, mut rg, fused, -5.35, -1.3, 4.45, 0.70, 0.55)
+    dsHouse_ds_win_x(mut m, mut out, x0, mut rg, fused, -5.35, 1.6, 4.45, 0.70, 0.55)
+    dsHouse_ds_win_z(mut m, mut out, x0, mut rg, fused, -3.85, -3.1, 1.60, 0.70, 0.60)
+    dsHouse_ds_win_z(mut m, mut out, x0, mut rg, fused, -3.85, -0.1, 1.60, 0.70, 0.60)
+    dsHouse_ds_win_z(mut m, mut out, x0, mut rg, fused, -3.85, -3.1, 4.45, 0.70, 0.55)
+    dsHouse_ds_win_z(mut m, mut out, x0, mut rg, fused, -3.85, -0.1, 4.45, 0.70, 0.55)
+    dsHouse_ds_win_z(mut m, mut out, x0, mut rg, fused, -3.85, 3.5, 4.45, 0.70, 0.55)
+    dsHouse_ds_win_z(mut m, mut out, x0, mut rg, fused, 3.85, -3.5, 1.60, 0.70, 0.60)
+    dsHouse_ds_win_z(mut m, mut out, x0, mut rg, fused, 3.85, -3.5, 4.45, 0.70, 0.55)
+    dsHouse_ds_win_x(mut m, mut out, x0, mut rg, fused, 5.35, -2.5, 1.60, 0.70, 0.60)
+    dsHouse_ds_win_x(mut m, mut out, x0, mut rg, fused, 5.35, -2.5, 4.45, 0.70, 0.55)
+}
+
+priv fn dsHouse_ds_ceiling(mut m: Builder, mut out: [Command], x0: Transform, fused: bool) needs { Geometry } {
+    let concc: u32 = 0x8d8c84
+    let rustc: u32 = 0x4a3226
+    let stone: i32 = 14
+    let metal: i32 = 7
+    let hx0: f32 = -1.571
+    let hx1: f32 = 2.095
+    let hz0: f32 = 1.40
+    let hz1: f32 = 2.40
+
+    dsHouse_ds_bx(mut m, mut out, x0, (-5.5 + hx0) * 0.5, 3.05, 0.0, (hx0 + 5.5) * 0.5, 0.15, 4.0, concc, stone, 0.95, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, (hx0 + 3.4) * 0.5, 3.05, (-4.0 + hz0) * 0.5, (3.4 - hx0) * 0.5, 0.15, (hz0 + 4.0) * 0.5, concc, stone, 0.95, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, (hx0 + hx1) * 0.5, 3.05, (hz1 + 4.0) * 0.5, (hx1 - hx0) * 0.5, 0.15, (4.0 - hz1) * 0.5, concc, stone, 0.95, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, (hx1 + 3.4) * 0.5, 3.05, (hz0 + 4.0) * 0.5, (3.4 - hx1) * 0.5, 0.15, (4.0 - hz0) * 0.5, concc, stone, 0.95, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 4.45, 3.05, -1.2, 1.05, 0.15, 2.80, concc, stone, 0.95, 0.0)
+
+    // abgebrochene Betonkanten
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(3.55, 3.02, 1.65), v(0.16, 0.10, 0.14), 0.30, concc, stone, 0.95, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(4.02, 3.12, 1.66), v(0.12, 0.07, 0.12), -0.20, concc, stone, 0.95, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(4.55, 3.04, 1.67), v(0.18, 0.09, 0.13), 0.25, concc, stone, 0.95, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(5.12, 3.08, 1.65), v(0.12, 0.08, 0.12), -0.35, concc, stone, 0.95, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(3.45, 3.05, 2.15), v(0.14, 0.09, 0.18), 0.40, concc, stone, 0.95, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(3.46, 3.11, 2.62), v(0.12, 0.07, 0.13), -0.30, concc, stone, 0.95, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(3.45, 3.00, 3.10), v(0.16, 0.08, 0.16), 0.20, concc, stone, 0.95, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(3.46, 3.09, 3.55), v(0.11, 0.08, 0.12), -0.25, concc, stone, 0.95, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(4.12, 2.82, 1.60), v(0.16, 0.10, 0.10), 0.20, concc, stone, 0.95, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(3.38, 2.84, 2.70), v(0.10, 0.12, 0.16), -0.20, concc, stone, 0.95, 0.0)
+
+    // Bewehrung an der Deckenkante
+    let rxs = [3.58f32, 3.88, 4.18, 4.48, 4.78, 5.06]
+    for k in 0u64..6u64 {
+        let x = rxs[k]
+        let odd = (k % 2u64) != 0u64
+        let y = if odd { 3.09f32 } else { 3.00f32 }
+        let sgn = if odd { 1.0f32 } else { -1.0f32 }
+        let pts = [
+            v(x, y, 1.42),
+            v(x, y, 1.78),
+            v(x + 0.03 * sgn, y - 0.10, 1.97),
+            v(x + 0.05 * sgn, y - 0.38 - 0.04 * k.to_f32(), 2.01)
+        ]
+        dsHouse_ds_tube(mut m, mut out, x0, pts, 0.020, 6, rustc, metal, 0.62, 0.6)
+    }
+    let rzs = [1.92f32, 2.28, 2.64, 3.00, 3.36]
+    for k in 0u64..5u64 {
+        let z = rzs[k]
+        let y = if (k % 2u64) != 0u64 { 3.10f32 } else { 3.01f32 }
+        let pts = [
+            v(3.22, y, z),
+            v(3.62, y, z),
+            v(3.82, y - 0.10, z + 0.04),
+            v(3.86, y - 0.36, z + 0.06)
+        ]
+        dsHouse_ds_tube(mut m, mut out, x0, pts, 0.020, 6, rustc, metal, 0.62, 0.6)
+    }
+    let bar1 = [v(-0.22, 4.42, 3.76), v(-0.05, 4.36, 3.94), v(0.08, 4.16, 3.98)]
+    dsHouse_ds_tube(mut m, mut out, x0, bar1, 0.015, 6, rustc, metal, 0.62, 0.6)
+    let bar2 = [v(5.19, 4.80, -0.84), v(5.42, 4.74, -0.70), v(5.47, 4.48, -0.66)]
+    dsHouse_ds_tube(mut m, mut out, x0, bar2, 0.015, 6, rustc, metal, 0.62, 0.6)
+}
+
+priv fn dsHouse_ds_floors(mut m: Builder, mut out: [Command], x0: Transform, mut rg: gridlock.Rng, fused: bool) {
+    let bw = 11.0 / 42.0
+    let hz0: f32 = 1.40
+    let hz1: f32 = 2.40
+    for i in 0i32..42i32 {
+        let xc = -5.5 + (i.to_f32() + 0.5) * bw
+        let hx = bw * 0.5 - 0.004
+        let rem = i % 3
+        let col = if rem == 0 { 0x8a5a34u32 } else if rem == 1 { 0x7e5230u32 } else { 0x94633au32 }
+        let dy = draw(mut rg, -0.0015, 0.0015, fused)
+        dsHouse_ds_bx(mut m, mut out, x0, xc, 0.019 + dy, 0.0, hx, 0.021, 4.0, col, 0, 0.80, 0.0)
+    }
+    for i in 0i32..42i32 {
+        let xc = -5.5 + (i.to_f32() + 0.5) * bw
+        let hx = bw * 0.5 - 0.004
+        let rem = i % 3
+        let col = if rem == 0 { 0x8f603au32 } else if rem == 1 { 0x7a4f2eu32 } else { 0x96673eu32 }
+        if i >= 15 && i <= 28 {
+            dsHouse_ds_bx(mut m, mut out, x0, xc, 3.219, (-4.0 + hz0) * 0.5, hx, 0.021, (hz0 + 4.0) * 0.5, col, 0, 0.80, 0.0)
+            dsHouse_ds_bx(mut m, mut out, x0, xc, 3.219, (hz1 + 4.0) * 0.5, hx, 0.021, (4.0 - hz1) * 0.5, col, 0, 0.80, 0.0)
+        } else if xc + hx > 3.4 {
+            if i == 38 { continue }
+            let ze = 1.6 - draw(mut rg, 0.05, 0.38, fused)
+            dsHouse_ds_bx(mut m, mut out, x0, xc, 3.219, (-4.0 + ze) * 0.5, hx, 0.021, (ze + 4.0) * 0.5, col, 0, 0.80, 0.0)
+        } else {
+            dsHouse_ds_bx(mut m, mut out, x0, xc, 3.219, 0.0, hx, 0.021, 3.995, col, 0, 0.80, 0.0)
+        }
+    }
+}
+
+priv fn dsHouse_ds_stairs(mut m: Builder, mut out: [Command], x0: Transform, fused: bool) needs { Geometry, Extra } {
+    let woodr: u32 = 0x6b4a2c
+    let pi: f32 = 3.14159265358979
+    let ns: i32 = 13
+    let rise = 3.24 / 13.0
+    let run: f32 = 0.26
+    let topx: f32 = -1.48
+    for i in 0i32..ns {
+        let ty = rise * (i + 1).to_f32()
+        let cx = topx + (ns - 1 - i).to_f32() * run
+        let tc = if (i % 2) != 0 { 0x7a5230u32 } else { 0x825a35u32 }
+        dsHouse_ds_bx(mut m, mut out, x0, cx, ty - 0.03, 1.90, 0.14, 0.03, 0.50, tc, 0, 0.80, 0.0)
+        dsHouse_ds_bx(mut m, mut out, x0, cx + 0.13, ty - rise * 0.5, 1.90, 0.025, rise * 0.5, 0.50, 0x65401fu32, 0, 0.85, 0.0)
+    }
+    let s_ang = Extra.atan(rise, run)
+    let phi = pi - s_ang
+    dsHouse_ds_bxr_z(mut m, mut out, x0, fused, v(0.08, 1.60, 1.38), v(2.35, 0.10, 0.055), phi, 0x5d3c22u32, 0, 0.85, 0.0)
+    dsHouse_ds_bxr_z(mut m, mut out, x0, fused, v(0.08, 1.60, 2.42), v(2.35, 0.10, 0.055), phi, 0x5d3c22u32, 0, 0.85, 0.0)
+    let pidx = [0i32, 3, 6, 9, 12]
+    for k in 0u64..5u64 {
+        let i = pidx[k]
+        let ty = rise * (i + 1).to_f32()
+        let cx = topx + (ns - 1 - i).to_f32() * run
+        dsHouse_ds_bx(mut m, mut out, x0, cx, ty + 0.42, 2.42, 0.045, 0.42, 0.045, 0x5d3c22u32, 0, 0.85, 0.0)
+    }
+    dsHouse_ds_bxr_z(mut m, mut out, x0, fused, v(0.08, 2.5845, 2.42), v(2.161, 0.05, 0.055), phi, woodr, 0, 0.85, 0.0)
+}
+
+priv fn dsHouse_ds_bathtub(mut m: Builder, mut out: [Command], x0: Transform, fused: bool) needs { Geometry } {
+    let metal: i32 = 7
+    let tub_xf = compose(compose(x0, trans(v(4.35, 3.24, 0.98)), fused), rot_y(-0.22), fused)
+    m.xf = tub_xf
+    m.st = finish(0xe6e4dcu32, 0, 0.28, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.36, 0.0), v(0.80, 0.24, 0.36), 0.07)
+    mb_box(mut m, mut out, v(0.0, 0.64, 0.31), v(0.82, 0.04, 0.06), 0)
+    mb_box(mut m, mut out, v(0.0, 0.64, -0.31), v(0.82, 0.04, 0.06), 0)
+    mb_box(mut m, mut out, v(0.76, 0.64, 0.0), v(0.06, 0.04, 0.25), 0)
+    mb_box(mut m, mut out, v(-0.76, 0.64, 0.0), v(0.06, 0.04, 0.25), 0)
+    m.st = finish(0x4d4a44u32, 0, 0.55, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.612, 0.0), v(0.70, 0.014, 0.25), 0)
+    m.st = finish(0x8a7a4au32, metal, 0.42, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(0.60, 0.0, 0.26), v(0.60, 0.17, 0.26), 0.065, 0.038, 8, true)
+    mb_cyl(mut m, mut out, v(0.60, 0.0, -0.26), v(0.60, 0.17, -0.26), 0.065, 0.038, 8, true)
+    mb_cyl(mut m, mut out, v(-0.60, 0.0, 0.26), v(-0.60, 0.17, 0.26), 0.065, 0.038, 8, true)
+    mb_cyl(mut m, mut out, v(-0.60, 0.0, -0.26), v(-0.60, 0.17, -0.26), 0.065, 0.038, 8, true)
+    m.st = finish(0x9a8455u32, metal, 0.32, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(-0.76, 0.67, 0.16), v(-0.76, 0.78, 0.16), 0.035, 0.028, 8, true)
+    mb_cyl(mut m, mut out, v(-0.76, 0.67, -0.16), v(-0.76, 0.78, -0.16), 0.035, 0.028, 8, true)
+    let fp = [
+        v(-0.78, 0.64, 0.0),
+        v(-0.78, 0.86, 0.0),
+        v(-0.70, 0.94, 0.0),
+        v(-0.58, 0.92, 0.0),
+        v(-0.55, 0.85, 0.0)
+    ]
+    mb_tube(mut m, mut out, fp, 0.028, 6)
+}
+
+priv fn dsHouse_ds_bed(mut m: Builder, mut out: [Command], x0: Transform, fused: bool) needs { Geometry } {
+    let bedc: u32 = 0x3e3c38
+    let metal: i32 = 7
+    let cloth: i32 = 11
+    let leg_x = [0.15f32, 2.15]
+    let leg_z = [-0.40f32, 0.90]
+    for a in 0u64..2u64 {
+        for b in 0u64..2u64 {
+            dsHouse_ds_bx(mut m, mut out, x0, leg_x[a], 3.49, leg_z[b], 0.04, 0.25, 0.04, bedc, metal, 0.55, 0.7)
+        }
+    }
+    dsHouse_ds_bx(mut m, mut out, x0, 1.15, 3.70, -0.40, 0.98, 0.045, 0.025, bedc, metal, 0.55, 0.7)
+    dsHouse_ds_bx(mut m, mut out, x0, 1.15, 3.70, 0.90, 0.98, 0.045, 0.025, bedc, metal, 0.55, 0.7)
+    dsHouse_ds_bx(mut m, mut out, x0, 0.15, 3.70, 0.25, 0.025, 0.045, 0.65, bedc, metal, 0.55, 0.7)
+    dsHouse_ds_bx(mut m, mut out, x0, 2.15, 3.70, 0.25, 0.025, 0.045, 0.65, bedc, metal, 0.55, 0.7)
+    dsHouse_ds_bx(mut m, mut out, x0, 0.10, 3.795, -0.40, 0.04, 0.555, 0.04, bedc, metal, 0.55, 0.7)
+    dsHouse_ds_bx(mut m, mut out, x0, 0.10, 3.795, 0.90, 0.04, 0.555, 0.04, bedc, metal, 0.55, 0.7)
+    dsHouse_ds_bx(mut m, mut out, x0, 0.10, 4.30, 0.25, 0.035, 0.05, 0.65, bedc, metal, 0.55, 0.7)
+    dsHouse_ds_bx(mut m, mut out, x0, 0.10, 3.70, 0.25, 0.03, 0.045, 0.65, bedc, metal, 0.55, 0.7)
+    let spz = [-0.15f32, 0.15, 0.45, 0.75]
+    for k in 0u64..4u64 {
+        dsHouse_ds_bx(mut m, mut out, x0, 0.10, 4.00, spz[k], 0.02, 0.26, 0.02, bedc, metal, 0.55, 0.7)
+    }
+    dsHouse_ds_bx(mut m, mut out, x0, 2.17, 3.595, -0.40, 0.04, 0.355, 0.04, bedc, metal, 0.55, 0.7)
+    dsHouse_ds_bx(mut m, mut out, x0, 2.17, 3.595, 0.90, 0.04, 0.355, 0.04, bedc, metal, 0.55, 0.7)
+    dsHouse_ds_bx(mut m, mut out, x0, 2.17, 3.90, 0.25, 0.03, 0.05, 0.65, bedc, metal, 0.55, 0.7)
+    let slx = [0.55f32, 1.00, 1.45, 1.85]
+    for k in 0u64..4u64 {
+        dsHouse_ds_bx(mut m, mut out, x0, slx[k], 3.76, 0.25, 0.04, 0.015, 0.63, 0x7a5a3au32, 0, 0.85, 0.0)
+    }
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(1.55, 3.83, 0.55), v(0.45, 0.06, 0.33), 0.12, 0x948a72u32, cloth, 0.95, 0.0)
+}
+
+priv fn dsHouse_ds_interior_walls(mut m: Builder, mut out: [Command], x0: Transform, fused: bool) needs { Geometry } {
+    let doorc: u32 = 0x6b5a45
+    let stone: i32 = 14
+    dsHouse_ds_bx(mut m, mut out, x0, -2.42, 1.45, -2.425, 0.075, 1.45, 1.275, 0xa49786u32, stone, 0.88, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -2.42, 1.45, 0.975, 0.075, 1.45, 0.925, 0xa49786u32, stone, 0.88, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -2.42, 2.525, -0.55, 0.075, 0.375, 0.60, 0xa49786u32, stone, 0.88, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -2.42, 1.10, -1.10, 0.09, 1.10, 0.05, 0x5a3b22u32, 0, 0.85, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -2.42, 1.10, 0.00, 0.09, 1.10, 0.05, 0x5a3b22u32, 0, 0.85, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -2.42, 2.20, -0.55, 0.09, 0.05, 0.60, 0x5a3b22u32, 0, 0.85, 0.0)
+    let th: f32 = 0.9
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(-2.42 + 0.5 * Geometry.sin(th), 1.06, -1.05 + 0.5 * Geometry.cos(th)),
+             v(0.03, 1.02, 0.50), th, doorc, 0, 0.85, 0.0)
+
+    dsHouse_ds_bx(mut m, mut out, x0, 2.625, 4.20, 0.05, 0.275, 1.00, 0.06, 0xa49786u32, stone, 0.88, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 3.40, 5.075, 0.05, 0.50, 0.125, 0.06, 0xa49786u32, stone, 0.88, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 4.175, 4.20, 0.05, 0.275, 1.00, 0.06, 0xa49786u32, stone, 0.88, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 4.925, 3.65, 0.05, 0.475, 0.45, 0.06, 0xa49786u32, stone, 0.88, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 2.95, 4.095, 0.05, 0.05, 0.855, 0.085, 0x5a3b22u32, 0, 0.85, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 3.85, 4.095, 0.05, 0.05, 0.855, 0.085, 0x5a3b22u32, 0, 0.85, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 3.40, 4.95, 0.05, 0.50, 0.05, 0.085, 0x5a3b22u32, 0, 0.85, 0.0)
+    let th2: f32 = 0.35
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(3.80 - 0.40 * Geometry.cos(th2), 4.06, 0.05 + 0.40 * Geometry.sin(th2)),
+             v(0.40, 0.82, 0.03), th2, doorc, 0, 0.85, 0.0)
+}
+
+priv fn dsHouse_ds_peel_x(mut m: Builder, mut out: [Command], x0: Transform, fused: bool,
+                  xw: f32, sgn: f32, z0: f32, yc: f32, w: f32, h: f32, ang: f32, col: u32) needs { Geometry } {
+    let cx = xw + sgn * 0.5 * w * Geometry.sin(ang)
+    let cz = z0 + 0.5 * w * Geometry.cos(ang)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(cx, yc, cz), v(0.006, h * 0.5, w * 0.5), sgn * ang, col, 0, 0.92, 0.0)
+}
+
+priv fn dsHouse_ds_peel_z(mut m: Builder, mut out: [Command], x0: Transform, fused: bool,
+                  zw: f32, sgn: f32, x0p: f32, yc: f32, w: f32, h: f32, ang: f32, col: u32) needs { Geometry } {
+    let cx = x0p + 0.5 * w * Geometry.cos(ang)
+    let cz = zw + sgn * 0.5 * w * Geometry.sin(ang)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(cx, yc, cz), v(w * 0.5, h * 0.5, 0.006), -sgn * ang, col, 0, 0.92, 0.0)
+}
+
+priv fn dsHouse_ds_wallpaper(mut m: Builder, mut out: [Command], x0: Transform, fused: bool) needs { Geometry } {
+    dsHouse_ds_bx(mut m, mut out, x0, -5.197, 1.50, 0.30, 0.006, 1.00, 0.70, 0x7d8a74u32, 0, 0.92, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -5.189, 1.90, 0.55, 0.006, 0.45, 0.30, 0x9a8670u32, 0, 0.92, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -5.197, 1.50, -2.90, 0.006, 0.90, 0.70, 0x8a7f6eu32, 0, 0.92, 0.0)
+    dsHouse_ds_peel_x(mut m, mut out, x0, fused, -5.2, 1.0, 0.85, 1.90, 0.30, 0.60, 0.65, 0x7d8a74u32)
+    dsHouse_ds_peel_x(mut m, mut out, x0, fused, -5.2, 1.0, -3.40, 1.20, 0.25, 0.70, 0.55, 0x8a7f6eu32)
+    dsHouse_ds_bx(mut m, mut out, x0, -5.197, 4.40, 0.15, 0.006, 0.90, 0.65, 0x9a7f70u32, 0, 0.92, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -5.197, 4.30, 3.15, 0.006, 0.85, 0.55, 0x8a8a70u32, 0, 0.92, 0.0)
+    dsHouse_ds_peel_x(mut m, mut out, x0, fused, -5.2, 1.0, 0.55, 4.50, 0.32, 0.60, 0.60, 0x9a7f70u32)
+    dsHouse_ds_peel_x(mut m, mut out, x0, fused, -5.2, 1.0, 3.45, 4.00, 0.22, 0.70, 0.50, 0x8a8a70u32)
+
+    dsHouse_ds_bx(mut m, mut out, x0, -1.55, 1.55, -3.697, 0.65, 1.00, 0.006, 0x7b858au32, 0, 0.92, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 1.60, 1.50, -3.697, 0.80, 1.00, 0.006, 0x8f7d6au32, 0, 0.92, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 3.45, 1.50, -3.697, 0.65, 0.95, 0.006, 0x7f8a7au32, 0, 0.92, 0.0)
+    dsHouse_ds_peel_z(mut m, mut out, x0, fused, -3.7, 1.0, -2.05, 1.35, 0.28, 0.70, 0.55, 0x7b858au32)
+    dsHouse_ds_peel_z(mut m, mut out, x0, fused, -3.7, 1.0, 1.95, 1.70, 0.30, 0.60, 0.60, 0x8f7d6au32)
+    dsHouse_ds_bx(mut m, mut out, x0, -1.55, 4.35, -3.697, 0.70, 0.85, 0.006, 0x8f7f70u32, 0, 0.92, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 1.75, 4.35, -3.697, 1.00, 0.85, 0.006, 0x77857au32, 0, 0.92, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 4.75, 4.30, -3.697, 0.45, 0.80, 0.006, 0x9a8a72u32, 0, 0.92, 0.0)
+    dsHouse_ds_peel_z(mut m, mut out, x0, fused, -3.7, 1.0, 2.35, 4.45, 0.28, 0.60, 0.55, 0x77857au32)
+
+    dsHouse_ds_bx(mut m, mut out, x0, -1.50, 1.55, 3.697, 1.00, 1.00, 0.006, 0x8a7f6au32, 0, 0.92, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -4.85, 1.50, 3.697, 0.55, 0.95, 0.006, 0x7f8a7au32, 0, 0.92, 0.0)
+    dsHouse_ds_peel_z(mut m, mut out, x0, fused, 3.7, -1.0, -1.00, 1.50, 0.28, 0.60, 0.55, 0x8a7f6au32)
+    dsHouse_ds_bx(mut m, mut out, x0, -1.50, 4.30, 3.697, 0.98, 0.85, 0.006, 0x8a6f66u32, 0, 0.92, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -4.85, 4.30, 3.697, 0.55, 0.85, 0.006, 0x77857fu32, 0, 0.92, 0.0)
+    dsHouse_ds_peel_z(mut m, mut out, x0, fused, 3.7, -1.0, -1.05, 4.40, 0.28, 0.60, 0.55, 0x8a6f66u32)
+
+    dsHouse_ds_bx(mut m, mut out, x0, 5.197, 1.50, -1.20, 0.006, 0.95, 0.35, 0x7f8a7au32, 0, 0.92, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.197, 1.50, -3.65, 0.006, 0.95, 0.30, 0x8a7f6au32, 0, 0.92, 0.0)
+    dsHouse_ds_peel_x(mut m, mut out, x0, fused, 5.2, -1.0, -1.50, 1.40, 0.26, 0.60, 0.55, 0x7f8a7au32)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.197, 4.30, -1.25, 0.006, 0.82, 0.32, 0x9a8670u32, 0, 0.92, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 5.197, 4.30, -3.65, 0.006, 0.82, 0.30, 0x7f858au32, 0, 0.92, 0.0)
+    dsHouse_ds_peel_x(mut m, mut out, x0, fused, 5.2, -1.0, -1.45, 4.45, 0.24, 0.55, 0.50, 0x9a8670u32)
+}
+
+priv fn dsHouse_ds_wall_chips(mut m: Builder, mut out: [Command], x0: Transform, fused: bool) needs { Geometry } {
+    let wallc: u32 = 0x9b8c7c
+    let stone: i32 = 14
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(-0.05, 0.98, 3.85), v(0.16, 0.07, 0.14), 0.20, 0x8a5443u32, stone, 0.92, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(0.85, 0.29, 3.85), v(0.15, 0.06, 0.13), 0.25, wallc, stone, 0.92, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(-0.13, 4.58, 3.85), v(0.13, 0.07, 0.13), -0.20, 0x8a5443u32, stone, 0.92, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(0.10, 3.54, 3.85), v(0.17, 0.06, 0.12), 0.40, wallc, stone, 0.92, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(5.35, 0.90, -0.42), v(0.14, 0.08, 0.16), 0.30, 0x8a5443u32, stone, 0.92, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(5.35, 0.52, -0.05), v(0.13, 0.06, 0.14), -0.25, wallc, stone, 0.92, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(5.35, 5.00, -0.64), v(0.12, 0.08, 0.13), 0.25, 0x8a5443u32, stone, 0.92, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(5.35, 3.78, -0.30), v(0.14, 0.07, 0.12), -0.30, wallc, stone, 0.92, 0.0)
+}
+
+priv fn dsHouse_ds_roof(mut m: Builder, mut out: [Command], x0: Transform, fused: bool) needs { Geometry, Extra } {
+    let woodr: u32 = 0x6b4a2c
+    let stone: i32 = 14
+    let pi: f32 = 3.14159265358979
+    let sl_ang = Extra.atan(1.82, 4.2)
+    let sa = Geometry.sin(sl_ang)
+    let ca = Geometry.cos(sl_ang)
+    let phi_neg = pi - sl_ang
+    let phi_pos = sl_ang
+    let ra: f32 = 2.2885
+    let cy_r = 7.38 - sa * ra
+    let cz_n = 0.05 - ca * ra
+    let cz_p = -0.05 + ca * ra
+
+    for i in 0i32..13i32 {
+        let x = -5.1 + 0.85 * i.to_f32()
+        if i <= 10 {
+            dsHouse_ds_bxr_x(mut m, mut out, x0, fused, v(x, cy_r, cz_n), v(0.07, 0.10, ra), phi_neg, woodr, 0, 0.85, 0.0)
+        } else if i == 11 {
+            let l: f32 = 1.5
+            dsHouse_ds_bxr_x(mut m, mut out, x0, fused, v(x, 7.38 - sa * l, 0.05 - ca * l), v(0.07, 0.10, l), phi_neg, woodr, 0, 0.85, 0.0)
+        } else {
+            let l: f32 = 0.75
+            dsHouse_ds_bxr_x(mut m, mut out, x0, fused, v(x, 7.38 - sa * l, 0.05 - ca * l), v(0.07, 0.10, l), phi_neg, woodr, 0, 0.85, 0.0)
+        }
+    }
+    let pos_full = [-5.1f32, -4.25, -3.4]
+    for k in 0u64..3u64 {
+        dsHouse_ds_bxr_x(mut m, mut out, x0, fused, v(pos_full[k], cy_r, cz_p), v(0.07, 0.10, ra), phi_pos, woodr, 0, 0.85, 0.0)
+    }
+    let pos_stub = [-2.55f32, -1.7, -0.85, 0.0]
+    let pos_len = [1.4f32, 0.9, 0.6, 0.4]
+    for k in 0u64..4u64 {
+        let l = pos_len[k]
+        dsHouse_ds_bxr_x(mut m, mut out, x0, fused, v(pos_stub[k], 7.38 - sa * l, -0.05 + ca * l), v(0.07, 0.10, l), phi_pos, woodr, 0, 0.85, 0.0)
+    }
+    dsHouse_ds_bx(mut m, mut out, x0, 0.0, 7.40, 0.0, 5.45, 0.11, 0.11, woodr, 0, 0.85, 0.0)
+
+    // Dachflaechen -Z
+    let pcy = cy_r + ca * 0.148
+    let pcz = cz_n - sa * 0.148
+    dsHouse_ds_bxr_x(mut m, mut out, x0, fused, v(-3.875, pcy, pcz), v(1.575, 0.05, 2.30), phi_neg, 0x6a3f35u32, stone, 0.85, 0.0)
+    dsHouse_ds_bxr_x(mut m, mut out, x0, fused, v(-0.75, pcy, pcz), v(1.55, 0.05, 2.30), phi_neg, 0x70443au32, stone, 0.85, 0.0)
+    dsHouse_ds_bxr_x(mut m, mut out, x0, fused, v(1.225, pcy + sa * 1.10, pcz + ca * 1.10), v(0.425, 0.05, 1.20), phi_neg, 0x66403au32, stone, 0.85, 0.0)
+    dsHouse_ds_bxr_x(mut m, mut out, x0, fused, v(2.00, pcy + sa * 1.70, pcz + ca * 1.70), v(0.35, 0.05, 0.60), phi_neg, 0x5e3a32u32, stone, 0.85, 0.0)
+    dsHouse_ds_bxr_x(mut m, mut out, x0, fused, v(1.25, pcy - sa * 1.85, pcz - ca * 1.85), v(0.25, 0.05, 0.45), phi_neg, 0x66403au32, stone, 0.85, 0.0)
+
+    // Dachlattenreihen
+    let bcn = cy_r + ca * 0.218
+    let bcz = cz_n - sa * 0.218
+    for ki in 0i32..5i32 {
+        let s = 0.85 * (ki - 2).to_f32()
+        dsHouse_ds_bxr_x(mut m, mut out, x0, fused, v(-2.35, bcn - sa * s, bcz - ca * s), v(3.10, 0.024, 0.035), phi_neg, 0x5d3730u32, stone, 0.85, 0.0)
+    }
+    dsHouse_ds_bx(mut m, mut out, x0, -2.35, 7.55, 0.0, 3.15, 0.07, 0.14, 0x5a3630u32, stone, 0.85, 0.0)
+
+    // Pfetten
+    let pcy_n = cy_r - ca * 0.185
+    let pcz_n = cz_n + sa * 0.185
+    let ps = [-1.2f32, 0.2, 1.6]
+    for k in 0u64..3u64 {
+        dsHouse_ds_bx(mut m, mut out, x0, 0.0, pcy_n - sa * ps[k], pcz_n - ca * ps[k], 5.45, 0.08, 0.085, woodr, 0, 0.85, 0.0)
+    }
+    let pcy_p = cy_r - ca * 0.185
+    let pcz_p = cz_p - sa * 0.185
+    dsHouse_ds_bx(mut m, mut out, x0, -3.325, pcy_p - sa * (-0.6), pcz_p + ca * (-0.6), 2.125, 0.08, 0.085, woodr, 0, 0.85, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -3.325, pcy_p - sa * 0.8, pcz_p + ca * 0.8, 2.125, 0.08, 0.085, woodr, 0, 0.85, 0.0)
+
+    // Deckenbalken
+    dsHouse_ds_bx(mut m, mut out, x0, -4.5, 5.52, 0.0, 0.06, 0.06, 3.70, woodr, 0, 0.85, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -2.9, 5.52, 0.0, 0.06, 0.06, 3.70, woodr, 0, 0.85, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, -1.3, 5.52, 0.0, 0.06, 0.06, 3.70, woodr, 0, 0.85, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 0.3, 5.52, -1.25, 0.06, 0.06, 2.45, woodr, 0, 0.85, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 1.9, 5.52, -1.80, 0.06, 0.06, 1.90, woodr, 0, 0.85, 0.0)
+    dsHouse_ds_bx(mut m, mut out, x0, 3.5, 5.52, -2.35, 0.06, 0.06, 1.35, woodr, 0, 0.85, 0.0)
+}
+
+priv fn dsHouse_ds_rchunk(mut m: Builder, mut out: [Command], x0: Transform, mut rg: gridlock.Rng, fused: bool,
+                  c: V3, h: V3, yaw: f32) needs { Geometry } {
+    let concc: u32 = 0x8d8c84
+    let stone: i32 = 14
+    let kind = gridlock.rng_i(mut rg, 5)
+    if kind == 0 {
+        dsHouse_ds_bxr_y(mut m, mut out, x0, fused, c, h, yaw, concc, stone, 0.95, 0.0)
+    } else if kind == 1 {
+        dsHouse_ds_bxr_y(mut m, mut out, x0, fused, c, h, yaw, 0x8a5443u32, stone, 0.92, 0.0)
+    } else if kind == 2 {
+        dsHouse_ds_bxr_y(mut m, mut out, x0, fused, c, h, yaw, 0xb0a894u32, 0, 0.92, 0.0)
+    } else if kind == 3 {
+        dsHouse_ds_bxr_y(mut m, mut out, x0, fused, c, h, yaw, 0x6f4a2cu32, 0, 0.85, 0.0)
+    } else {
+        dsHouse_ds_bxr_y(mut m, mut out, x0, fused, c, h, yaw, 0x7c7a73u32, stone, 0.95, 0.0)
+    }
+}
+
+priv fn dsHouse_ds_heap(mut m: Builder, mut out: [Command], x0: Transform, mut rg: gridlock.Rng, fused: bool,
+                cx: f32, cz: f32, fy: f32, rad: f32, n0: i32, n1: i32, n2: i32) needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    for k in 0i32..n0 {
+        let a = draw(mut rg, 0.0, tau, fused)
+        let d = draw(mut rg, 0.0, rad, fused)
+        let hx = draw(mut rg, 0.12, 0.32, fused)
+        let hy = draw(mut rg, 0.06, 0.15, fused)
+        let hz = draw(mut rg, 0.10, 0.27, fused)
+        let yaw = draw(mut rg, 0.0, tau, fused)
+        dsHouse_ds_rchunk(mut m, mut out, x0, mut rg, fused,
+                  v(cx + d * Geometry.cos(a), fy + hy - 0.012, cz + d * Geometry.sin(a)),
+                  v(hx, hy, hz), yaw)
+    }
+    for k in 0i32..n1 {
+        let a = draw(mut rg, 0.0, tau, fused)
+        let d = draw(mut rg, 0.0, rad * 0.68, fused)
+        let hx = draw(mut rg, 0.10, 0.25, fused)
+        let hy = draw(mut rg, 0.06, 0.12, fused)
+        let hz = draw(mut rg, 0.09, 0.21, fused)
+        let yb = fy + 0.10 + draw(mut rg, 0.0, 0.12, fused)
+        let yaw = draw(mut rg, 0.0, tau, fused)
+        dsHouse_ds_rchunk(mut m, mut out, x0, mut rg, fused,
+                  v(cx + d * Geometry.cos(a), yb + hy, cz + d * Geometry.sin(a)),
+                  v(hx, hy, hz), yaw)
+    }
+    for k in 0i32..n2 {
+        let a = draw(mut rg, 0.0, tau, fused)
+        let d = draw(mut rg, 0.0, rad * 0.38, fused)
+        let hx = draw(mut rg, 0.10, 0.22, fused)
+        let hy = draw(mut rg, 0.055, 0.10, fused)
+        let hz = draw(mut rg, 0.09, 0.18, fused)
+        let yb = fy + 0.36 + draw(mut rg, 0.0, 0.10, fused)
+        let yaw = draw(mut rg, 0.0, tau, fused)
+        dsHouse_ds_rchunk(mut m, mut out, x0, mut rg, fused,
+                  v(cx + d * Geometry.cos(a), yb + hy, cz + d * Geometry.sin(a)),
+                  v(hx, hy, hz), yaw)
+    }
+}
+
+priv fn dsHouse_ds_rubble(mut m: Builder, mut out: [Command], x0: Transform, mut rg: gridlock.Rng, fused: bool) needs { Geometry } {
+    let concc: u32 = 0x8d8c84
+    let woodr: u32 = 0x6b4a2c
+    let rustc: u32 = 0x4a3226
+    let stone: i32 = 14
+    let metal: i32 = 7
+
+    dsHouse_ds_heap(mut m, mut out, x0, mut rg, fused, 3.75, 2.75, 0.025, 0.65, 6, 4, 2)
+    dsHouse_ds_heap(mut m, mut out, x0, mut rg, fused, 4.55, 0.45, 0.025, 0.50, 5, 3, 1)
+    dsHouse_ds_heap(mut m, mut out, x0, mut rg, fused, 2.30, 1.00, 0.025, 0.42, 4, 2, 1)
+    dsHouse_ds_heap(mut m, mut out, x0, mut rg, fused, 5.15, 1.25, 0.025, 0.42, 4, 2, 0)
+    dsHouse_ds_heap(mut m, mut out, x0, mut rg, fused, 4.75, 3.15, 0.0, 0.85, 8, 5, 3)
+    dsHouse_ds_heap(mut m, mut out, x0, mut rg, fused, 3.30, 3.45, 0.0, 0.60, 5, 3, 2)
+
+    dsHouse_ds_cyl(mut m, mut out, x0, v(2.5, 0.08, 2.1), v(4.0, 0.08, 3.1), 0.075, 0.075, 8, 0x6b4526u32, 0, 0.85, 0.0, true)
+    dsHouse_ds_cyl(mut m, mut out, x0, v(3.5, 0.08, 2.4), v(4.9, 0.08, 2.9), 0.07, 0.07, 8, 0x5d3c22u32, 0, 0.85, 0.0, true)
+    dsHouse_ds_cyl(mut m, mut out, x0, v(4.2, 0.08, 0.1), v(5.0, 0.08, 1.5), 0.06, 0.06, 8, 0x6b4526u32, 0, 0.85, 0.0, true)
+    dsHouse_ds_bxr_z(mut m, mut out, x0, fused, v(4.90, 0.145, 3.55), v(0.42, 0.09, 0.30), 0.10, concc, stone, 0.95, 0.0)
+    dsHouse_ds_bxr_z(mut m, mut out, x0, fused, v(3.40, 0.11, 3.50), v(0.28, 0.07, 0.22), -0.08, concc, stone, 0.95, 0.0)
+    dsHouse_ds_bxr_y(mut m, mut out, x0, fused, v(4.50, 0.07, 3.30), v(0.05, 0.06, 0.90), 0.70, woodr, 0, 0.85, 0.0)
+    let wire = [v(3.2, 0.06, 2.4), v(3.7, 0.10, 2.7), v(4.1, 0.06, 3.0)]
+    dsHouse_ds_tube(mut m, mut out, x0, wire, 0.018, 6, rustc, metal, 0.65, 0.6)
+}
+
+priv fn model_dsHouse(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let x0 = m.xf
+    let rg = gridlock.rng_seed(7731u32)
+
+    dsHouse_ds_walls(mut m, mut out, x0)
+    dsHouse_ds_windows(mut m, mut out, x0, mut rg, fused)
+    dsHouse_ds_ceiling(mut m, mut out, x0, fused)
+    dsHouse_ds_floors(mut m, mut out, x0, mut rg, fused)
+    dsHouse_ds_stairs(mut m, mut out, x0, fused)
+    dsHouse_ds_bathtub(mut m, mut out, x0, fused)
+    dsHouse_ds_bed(mut m, mut out, x0, fused)
+    dsHouse_ds_interior_walls(mut m, mut out, x0, fused)
+    dsHouse_ds_wallpaper(mut m, mut out, x0, fused)
+    dsHouse_ds_wall_chips(mut m, mut out, x0, fused)
+    dsHouse_ds_roof(mut m, mut out, x0, fused)
+    dsHouse_ds_rubble(mut m, mut out, x0, mut rg, fused)
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsHouse")
+pub fn grid_placed_dsHouse(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsHouse(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

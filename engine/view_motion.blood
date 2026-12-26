@@ -1,0 +1,115 @@
+namespace gridlock
+
+// The weapon produces climb in fire(). Consume it once after the mouse update.
+// high, floor_y, dip are world units. Pitch, stride and bank are radians.
+@repr(C) pub struct HeadMotion {
+    pitch: f32
+    climb: f32
+    high: f32
+    floor_y: f32
+    dip: f32
+    dip_rate: f32
+    fall_speed: f32
+    stride: f32
+    walk: f32
+    winded: f32
+    grounded: bool
+}
+@repr(C) pub struct HeadInput {
+    y: f32
+    vertical: f32
+    speed: f32
+    aim: f32
+    action: i32
+    grounded: bool
+    crouch: bool
+    sprint: bool
+    bob: bool
+}
+priv fn head_damp(value: f32, target: f32, rate: f32, dt: f32) -> f32 needs { Math } {
+    time_mix(target, value, Math.exp(-rate * dt))
+}
+priv fn head_step(mut s: HeadMotion, c: HeadInput, dt: f32) -> f32 needs { Math } {
+    s.pitch = clamp(s.pitch - s.climb, -1.45, 1.45)
+    s.climb = 0.0
+    if c.grounded {
+        s.floor_y = clamp(head_damp(s.floor_y, c.y, 15.0, dt), c.y - 0.45, c.y + 0.45)
+    } else {
+        s.floor_y = c.y + head_damp(s.floor_y - c.y, 0.0, 15.0, dt)
+    }
+    let target: f32 = match c.action {
+        3 => 0.75
+        4 => 1.40, 5 => 1.40, 6 => 1.40
+        _ => if c.crouch { 1.12 } else { 1.62 }
+    }
+    s.high = head_damp(s.high, target, 11.0, dt)
+    if !c.grounded { s.fall_speed = maxf(0.0, -c.vertical) }
+    if c.grounded && !s.grounded {
+        s.dip_rate -= minf(2.6, s.fall_speed.fma(0.22, 0.35))
+        s.fall_speed = 0.0
+    }
+    s.grounded = c.grounded
+
+    // Same semi-implicit steps as ModeCam::first, including a final partial step.
+    let remaining = dt
+    while remaining > 0.0 {
+        let h = minf(remaining, 0.008)
+        let acceleration = s.dip.fma(-170.0, s.dip_rate * -20.0)
+        s.dip_rate = acceleration.fma(h, s.dip_rate)
+        s.dip = s.dip_rate.fma(h, s.dip)
+        remaining -= 0.008
+    }
+    let walk: f32 = if c.grounded {
+        clamp(c.speed / 4.0, 0.0, 1.0) + 0.5 * clamp((c.speed - 4.0) / 3.0, 0.0, 1.0)
+    } else { 0.0 }
+    s.walk = head_damp(s.walk, walk, 8.0, dt)
+    if c.grounded && c.speed > 0.3 {
+        let rate = if c.speed > 5.0 { 10.2f32 } else { c.speed.fma(0.75, 5.6) }
+        s.stride += dt * rate
+    }
+    s.winded = if c.sprint { head_damp(s.winded, 1.0, 0.25, dt) }
+               else { head_damp(s.winded, 0.0, 0.16, dt) }
+    if c.bob { s.walk * c.aim.fma(-0.8, 1.0) } else { 0.0 }
+}
+@export("grid_head_step")
+pub fn abi_head_step(mut s: HeadMotion, c: HeadInput, dt: f32) -> f32 needs { Math } {
+    head_step(mut s, c, dt)
+}
+
+// Visual tilt only. Apply this spring after computing the lateral target.
+@repr(C) pub struct ViewBank { angle: f32, rate: f32 }
+priv fn view_bank(mut b: ViewBank, target: f32, dt: f32) needs { Math } {
+    let a = b.angle - target
+    let speed = a.fma(13.0, b.rate)
+    let decay = Math.exp(-13.0 * dt)
+    b.angle = speed.fma(dt, a).fma(decay, target)
+    b.rate = (speed * -13.0).fma(dt, b.rate) * decay
+}
+@export("grid_view_bank")
+pub fn abi_view_bank(mut b: ViewBank, target: f32, dt: f32) needs { Math } {
+    view_bank(mut b, target, dt)
+}
+
+test "landing consumes climb and fall velocity once, even on a paused frame" {
+    let s = HeadMotion { pitch: -1.4, climb: 0.1, high: 1.62, floor_y: 1.0, dip: 0.0, dip_rate: 0.0,
+                         fall_speed: 20.0, stride: 0.0, walk: 0.0, winded: 0.0, grounded: false }
+    let c = HeadInput { y: 0.0, vertical: 0.0, speed: 0.0, aim: 0.0, action: 2,
+                        grounded: true, crouch: false, sprint: false, bob: false }
+    provide { Math } {
+        assert head_step(mut s, c, 0.0) == 0.0
+        assert s.pitch == -1.45 && s.climb == 0.0 && s.dip_rate == -2.6 && s.floor_y == 0.45
+        assert head_step(mut s, c, 0.0) == 0.0
+        assert s.dip_rate == -2.6 && s.fall_speed == 0.0 && s.grounded
+        assert head_step(mut s, c, 0.012) == 0.0
+        assert s.dip < 0.0 && s.dip_rate > -2.6
+    }
+}
+test "lens bank approaches the same angle in half a second at 30 and 120 Hz" {
+    let a = ViewBank { angle: 0.0, rate: 0.0 }
+    let b = ViewBank { angle: 0.0, rate: 0.0 }
+    provide { Math } {
+        for _i in 0..15 { view_bank(mut a, 0.04, 1.0 / 30.0) }
+        for _i in 0..60 { view_bank(mut b, 0.04, 1.0 / 120.0) }
+    }
+    assert magnitude32(a.angle - b.angle) < 0.00001 && a.angle > 0.039
+}

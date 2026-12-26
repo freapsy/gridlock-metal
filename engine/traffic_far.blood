@@ -1,0 +1,147 @@
+namespace gridlock
+
+// The simulation only supplies live, unslotted drivers. The ring of compact
+// recordings is owned by the host and may be read at a much earlier time.
+@derive(Copy) @repr(C) pub struct FarDriver {
+    p: DynamicsVec, dir: DynamicsVec, colour: DynamicsVec
+    speed: f32, odometer: f32, late: i64, gen: u32, lights: i32, kind: u8
+}
+@derive(Copy) @repr(C) pub struct FarVehicle {
+    p: DynamicsVec, speed: f32, yaw: f32, pitch: f32, odometer: f32
+    gen: u32, lights: i32, kind: u8, red: u8, green: u8, blue: u8
+}
+@derive(Copy) @repr(C) pub struct FarCamera {
+    eye: DynamicsVec, at: DynamicsVec, fov: f32, time: f32, recorded: u64
+}
+@derive(Copy) @repr(C) pub struct FarFrame {
+    index: u64, time: f32, age: f32, eye: DynamicsVec, look: DynamicsVec, side: f32
+}
+@derive(Copy) @repr(C) pub struct FarParked {
+    p: DynamicsVec, colour: DynamicsVec, yaw: f32, gone: f32, gen: u32, kind: i32
+}
+@derive(Copy) @repr(C) pub struct FarModel {
+    front: f32, rear: f32, suspension: f32, two: bool, driver: i32
+}
+@derive(Copy) @repr(C) pub struct FarDraw {
+    p: DynamicsVec, rotation: TrafficQuaternion, colour: DynamicsVec
+    front: f32, rear: f32, suspension: f32, kick: f32, steer: f32
+    gen: u32, kind: i32, lights: i32, driver: i32
+}
+
+priv fn far_colour(value: f32) -> u8 { clamp(value.fma(255.0,0.5),0.0,255.0).to_u8() }
+
+// At +/-1 even a one-ULP difference can change the sign of cos(pitch)
+// and reverse the replay vehicle's transverse axis. Match the native recorder.
+extern service FarPitch {
+    fn angle(rise: f32) -> f32 = "asinf"
+}
+@export("grid_traffic_record")
+pub fn traffic_record(drivers: [FarDriver], dt: f32, mut out: [FarVehicle]) needs { Math, FarPitch } {
+    assert drivers.len()==out.len()
+    for i in 0u64..drivers.len() {
+        let a = drivers[i]
+        let elapsed = a.late.to_f32()*dt
+        let p = dyn_add(a.p,dyn_mul(a.dir,a.speed*elapsed))
+        let rise = clamp(a.dir.y,-1.0,1.0)
+        let pitch = FarPitch.angle(rise)
+        out[i] = FarVehicle {p:p,speed:a.speed,yaw:Math.atan2(a.dir.z,a.dir.x),pitch:pitch,
+            odometer:Math.modulo(a.odometer,500.0),gen:a.gen,lights:a.lights,kind:a.kind,
+            red:far_colour(a.colour.x),green:far_colour(a.colour.y),blue:far_colour(a.colour.z)}
+    }
+}
+
+// Select a logical recording before wrapping it into the physical ring.
+// The tolerance belongs to the search only. Never extrapolate backwards.
+@export("grid_traffic_frame")
+pub fn traffic_frame(camera: FarCamera, times: [f32], mut present: [u32]) -> FarFrame needs { Math } {
+    assert camera.recorded>0 && times.len()>0
+    let lo = if camera.recorded>times.len() { camera.recorded-times.len() } else { 0u64 }
+    let hi = camera.recorded-1
+    while lo<hi {
+        let m = lo+(hi-lo+1)/2
+        if times[m%times.len()]<=camera.time+0.001 { lo = m }
+        else { hi = m-1 }
+    }
+    let index = lo%times.len()
+    let age = clamp(camera.time-times[index],0.0,0.05)
+    let look = contact_unit(dyn_sub(camera.at,camera.eye))
+    let scale = Math.tan(traffic_flow_min(camera.fov,2.4)*0.5)*2.05
+    let side = 1.0/Math.sqrt(1.0+Math.pow(scale,2.0))
+    // At most the physical garage fits in this small list. Preserve
+    // repeated generations; only membership matters for the draw pass.
+    for i in 0u64..present.len() {
+        let id = present[i]
+        let j = i
+        while j>0 && present[j-1]>id {
+            present[j] = present[j-1]
+            j -= 1
+        }
+        present[j] = id
+    }
+    FarFrame {index:index,time:camera.time,age:age,eye:camera.eye,look:look,side:side}
+}
+
+priv fn far_present(ids: [u32], id: u32) -> bool {
+    let lo = 0u64
+    let hi = ids.len()
+    while lo<hi {
+        let m = (lo+hi)/2
+        if ids[m]<id { lo = m+1 } else { hi = m }
+    }
+    lo<ids.len() && ids[lo]==id
+}
+priv fn far_visible(view: FarFrame, p: DynamicsVec, radius: f32, parked: bool) -> bool needs { Math } {
+    let delta = dyn_sub(p,view.eye)
+    let distance = Math.sqrt(dyn_dot(delta,delta))
+    if parked && distance>250.0 { return false }
+    distance<14.0 || dyn_dot(delta,view.look)>distance.fma(view.side,-radius*1.6)
+}
+
+// All additional vehicles are submitted together, moving traffic first.
+// A physical vehicle wins by generation, independent of its slot number.
+@export("grid_traffic_gather")
+pub fn traffic_gather(view: FarFrame, present: [u32], drivers: [FarVehicle],
+                      parked: [FarParked], models: [FarModel], mut out: [FarDraw]) -> u64 needs { Math, FpsTrig } {
+    assert out.len()>=drivers.len()+parked.len()
+    let n = 0u64
+    for i in 0u64..drivers.len() {
+        let a = drivers[i]
+        if far_present(present,a.gen) { continue }
+        let yaw = FpsTrig.pair(a.yaw)
+        let pitch = FpsTrig.pair(a.pitch)
+        let d = DynamicsVec {x:yaw.c*pitch.c,y:pitch.s,z:yaw.s*pitch.c}
+        let p = dyn_add(a.p,dyn_mul(d,a.speed*view.age))
+        if !far_visible(view,p,6.0,false) { continue }
+        let model = models[a.kind.to_u64()]
+        let distance = a.speed.fma(view.age,a.odometer)
+        let colour = DynamicsVec {x:a.red.to_f32()/255.0,y:a.green.to_f32()/255.0,z:a.blue.to_f32()/255.0}
+        let kick = if model.two { -clamp(1.2-a.speed,0.0,1.0) } else { 0.0f32 }
+        out[n] = FarDraw {p:p,rotation:sync_basis(d),colour:colour,
+            front:Math.modulo(distance/model.front,TAU*40.0),rear:Math.modulo(distance/model.rear,TAU*40.0),
+            suspension:model.suspension,kick:kick,steer:0.0,gen:a.gen,kind:a.kind.to_i32(),
+            lights:a.lights,driver:model.driver}
+        n += 1
+    }
+    for i in 0u64..parked.len() {
+        let spot = parked[i]
+        if view.time>spot.gone && view.time-spot.gone<900.0 { continue }
+        if !far_visible(view,spot.p,4.0,true) || far_present(present,spot.gen) { continue }
+        let model = models[spot.kind.to_u64()]
+        let tilt = FpsTrig.pair(-spot.yaw*0.5)
+        let zero = 0.0*tilt.s
+        let q = TrafficQuaternion {x:zero,y:tilt.s,z:zero,w:tilt.c}
+        let kick = if model.two { 1.0f32 } else { 0.0f32 }
+        out[n] = FarDraw {p:spot.p,rotation:q,colour:spot.colour,
+            front:0.0,rear:0.0,suspension:model.suspension,kick:kick,steer:0.3*kick,
+            gen:spot.gen,kind:spot.kind,lights:0,driver: -1}
+        n += 1
+    }
+    n
+}
+
+test "far generations survive the sign bit and repeated physical slots" {
+    let ids = [1u32,1,19,2147483648,4294967295]
+    assert far_present(ids,1) && far_present(ids,4294967295)
+    assert !far_present(ids,0) && !far_present(ids,21)
+    assert far_colour(-1.0)==0 && far_colour(0.5)==128 && far_colour(1.1)==255
+}

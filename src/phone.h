@@ -701,14 +701,8 @@ enum { A_MINI = 0, A_SNAKE, A_CAM, A_MAPS, A_MAIL, A_CALC, A_SUB, A_WALLS, A_STR
 const Str APP_ID[] = {"mini", "snake", "camera", "maps", "mail", "calc", "sublevel", "walls", "strip", "guide"};
 const Str APP_NAME[] = {"Gridlock Mini", "Snake Cubed", "Camera", "OOrwell Maps", "Mail", "Calculator", "Sublevel", "Walls", "The Strip", "Read Me"};
 
-struct Ev {
-  int phase = 0;
-  num x = 0, y = 0;
-};
-struct Ptr {
-  bool down = false, hit = false, up = false, drag = false;
-  num x = 0, y = 0, sx = 0, sy = 0, dx = 0, dy = 0, t = 0, vy = 0;
-};
+using Ev = gridlock_PhoneFlowMotion;
+using Ptr = gridlock_PhoneFlowPointer;
 // Something on The Strip: sixteen numbers that any app can read, and what it was to begin with.
 struct Item {
   int kind = 0, tint = 0xf7b51c, a = 0;
@@ -718,16 +712,16 @@ struct Item {
 };
 enum { IT_PHOTO = 0, IT_BEAT, IT_PLACE, IT_NUMBER, IT_MAIL, IT_RUN, IT_SLITHER, IT_WALL };
 const Str ITEM_NAME[] = {"photo", "beat", "place", "number", "letter", "drive", "slither", "wallpaper"};
-struct Sys {
-  int app = -1, wall = 0, pal = 0, act = -1;
-  num open = 0, fold = 0, bootT = 0, unlock = 0, t = 0, wallT = 0, speed = 1, drawer = 0, sayT = 0, energy = 0, homeT = 0, shake = 0, grab = -1;
-  bool ready = false, react = true, closing = false, drawerOn = false, clockHour = true;
+struct Sys : gridlock_PhoneFlowPanel {
+  Sys() : gridlock_PhoneFlowPanel{} { app = -1; speed = 1; react = true; }
+  int wall = 0, pal = 0, act = -1;
+  num shake = 0, grab = -1;
+  bool clockHour = true;
   Str say;
   Clock clk;
-  num askClock = 0;
 };
 Sys S;
-Ptr P;
+Ptr P{};
 Vec<Ev> events;
 Vec<int> pressed;  // keys since the last frame, oldest first
 bool keyOn[16] = {};
@@ -777,7 +771,7 @@ void guideDraw();
 void blip(int id, num gain = 1) { synth().blip(id, gain); }
 void say(const Str &s) {
   S.say = s;
-  S.sayT = 2.6;
+  S.say_t = 2.6;
 }
 bool hasKey(int k) {  // takes a key press if there is one
   for (int i = 0; i < len(pressed); i++)
@@ -839,30 +833,9 @@ num knob(num v, num x, num y, num r, const Str &label, int c, num rest = .5) {  
   txt(label, x, y + r + 9, 12.5, 11, h ? c : MUTE, 0);
   return v;
 }
-struct Scroll {
-  num y = 0, v = 0;
-  bool on = false;
-};
-void scroll(Scroll &s, num x, num y, num w, num h, num total) {  // call before drawing the list
-  const num top = fmax(0, total - h);
-  if (uiOn && P.hit && within(P.x, P.y, x, y, w, h)) {
-    s.on = true;
-    s.v = 0;
-  }
-  if (!P.down) s.on = false;
-  if (s.on && P.drag) {
-    s.y -= P.dy * (s.y < 0 || s.y > top ? .4 : 1);
-    s.v = -P.vy;
-  } else if (!s.on) {
-    s.y += s.v * dtNow;
-    s.v *= exp(-3.2 * dtNow);
-    if (s.y < 0) s.y = damp(s.y, 0, 14, dtNow);
-    if (s.y > top) s.y = damp(s.y, top, 14, dtNow);
-  }
-  if (uiOn && wheelY != 0 && within(P.x, P.y, x, y, w, h)) {
-    s.y = clamp(s.y + wheelY, 0, top);
-    wheelY = 0;
-  }
+using Scroll = gridlock_PhoneFlowScroll;
+void scroll(Scroll &s, num x, num y, num w, num h, num total) {
+  wheelY = bloodCall<grid_phone_scroll>(&s, &P, uiOn && within(P.x, P.y, x, y, w, h), h, total, wheelY, dtNow);
 }
 void scrollBar(const Scroll &s, num x, num y, num h, num total) {
   if (total > h + 1) rr(x, y + h * clamp(s.y / total, 0, 1), 4, h * h / total, 2, WHITE, .22);
@@ -1162,7 +1135,7 @@ void bootMake() {  // once
   for (int i = 0; i < 8; i++) darkL.push_back(pow(BAYER[i] / 1.12, 1 / .75));
 }
 void bootDraw() {
-  const num t = S.bootT, out = ease(S.unlock), a = gA;
+  const num t = S.boot_t, out = ease(S.unlock), a = gA;
   for (int i = 0; i < DW * DH; i++) {
     dotZ[i] = -9;
     dotL[i] = 0;
@@ -1389,7 +1362,7 @@ const Str WALL_WHAT[] = {"Ribbons that fold and never end", "Head lights in, tai
 const Str PAL_NAME[] = {"Cab", "Rose", "Lagoon", "Signal", "Violet", "Bone"};
 const int PAL_A[] = {0xffb52e, 0xff7d9c, 0x4fe3c9, 0xff5a36, 0xb79bff, 0xf3e7cf}, PAL_B[] = {0x7a2f8f, 0x3a3fd0, 0x1546a0, 0x0c6b45, 0x2b1fa0, 0x7d6a58};
 num hourNow() { return S.clk.hour + S.clk.min / 60.0; }
-void wallpaper(num x, num y, num w, num h, num a = 1) { wall(S.wall, S.wallT, S.wall == 5 ? hourNow() : S.react ? S.energy : 0, PAL_A[S.pal], PAL_B[S.pal], x, y, w, h, a); }
+void wallpaper(num x, num y, num w, num h, num a = 1) { wall(S.wall, S.wall_t, S.wall == 5 ? hourNow() : S.react ? S.energy : 0, PAL_A[S.pal], PAL_B[S.pal], x, y, w, h, a); }
 void glassPanel(num x, num y, num w, num h, num r, num dark = .50) {
   shade(x, y + 6, w, h, r, 22, BLACK, .30);
   grad(x, y, w, h, r, 0x1d1a26, 0x100e16, dark + .16);
@@ -1433,7 +1406,7 @@ void ribbon3(num cx, num cy, num s, num t, const Item &it, bool any, num a = 1) 
   depthMode(false, false);
 }
 void homeDraw() {
-  const num in_ = easeOut(S.homeT / .7), k = 1 - .0 * in_;
+  const num in_ = easeOut(S.home_t / .7), k = 1 - .0 * in_;
   wallpaper(0, 0, 720, 840, k);
   grad(0, 0, 720, 200, 0, BLACK, BLACK, .10);
   const num was = gA;
@@ -1461,7 +1434,7 @@ void homeDraw() {
     S.act = A_STRIP;
   }
   for (int i = 0; i < A_N; i++) {
-    const num pop = spring((S.homeT - .10 - i * .028) / .55), s = 92 * pop, x = iconX(i) + 46, y = iconY(i) + 46;
+    const num pop = spring((S.home_t - .10 - i * .028) / .55), s = 92 * pop, x = iconX(i) + 46, y = iconY(i) + 46;
     if (s < 2) continue;
     const bool d = held(x - 60, y - 52, 120, 134);
     const num z = d ? s * .93 : s;
@@ -1544,7 +1517,7 @@ void drawerDraw() {
   uiOn = S.drawer > .95 && S.open >= 1;
   txt("THE STRIP", 24, y + 26, 17, 14, PINE, -1, 1, .06);
   txt(takes(S.app), 142, y + 26, 15.5, 10, PAPER, -1, .8);
-  if (button(650, y + 8, 56, 36, "Close", 0x34313f, PAPER, 14, 12)) S.drawerOn = false;
+  if (button(650, y + 8, 56, 36, "Close", 0x34313f, PAPER, 14, 12)) S.drawer_on = false;
   // what this app has to give
   rr(24, y + 54, 158, 162, 18, WHITE, .06);
   edge(24, y + 54, 158, 162, 18, 1.5, PINE, can ? .8 : .2);
@@ -1571,12 +1544,12 @@ void drawerDraw() {
       const Item c = cp(q);
       blip(BL_STRIP);
       say(takeNow(c));
-      if (S.app != A_CAM) S.drawerOn = false;
+      if (S.app != A_CAM) S.drawer_on = false;
       break;
     }
   }
   if (P.up && uiOn && P.y > y + 240) {
-    S.drawerOn = false;
+    S.drawer_on = false;
     P.up = false;
   }
   uiOn = was;
@@ -1602,7 +1575,7 @@ void bars() {
     if (len(strip)) txt(str(len(strip)), 404, 21.5, 14, 13, PINE, 0);
     if (tap(280, 0, 160, 46)) {
       blip(BL_STRIP, .7);
-      S.drawerOn = !S.drawerOn;
+      S.drawer_on = !S.drawer_on;
     }
   }
   for (int i = 0; i < 4; i++) rr(610 + i * 6.5, 27 - i * 3.6, 4.4, 4 + i * 3.6, 1.6, c);
@@ -1621,8 +1594,8 @@ void bars() {
   }
 }
 void toast() {
-  if (S.sayT <= 0) return;
-  const num a = fmin(1, fmin(S.sayT * 4, (2.6 - S.sayT) * 7)), w = fmin(640, tw(S.say, 17) + 44), y = 754 + (1 - a) * 14;
+  if (S.say_t <= 0) return;
+  const num a = fmin(1, fmin(S.say_t * 4, (2.6 - S.say_t) * 7)), w = fmin(640, tw(S.say, 17) + 44), y = 754 + (1 - a) * 14;
   shade(360 - w * .5, y + 5, w, 42, 21, 16, BLACK, .5 * a);
   rr(360 - w * .5, y, w, 42, 21, 0x24212d, .97 * a);
   edge(360 - w * .5, y, w, 42, 21, 1, WHITE, .16 * a);
@@ -1649,119 +1622,44 @@ void clearKeys() {
   padTyped = "";
   for (int i = 0; i < 16; i++) keyOn[i] = false;
 }
-void openApp(int a) {
-  clearKeys();
-  S.app = a;
-  S.open = 0;
-  S.closing = false;
-  S.drawerOn = false;
-  P.down = P.hit = P.up = false;
-  if (a == A_CAM) camPower(true);
-  if (a == A_MINI) miniEnter();
+static_assert(A_MINI == 0 && A_CAM == 2 && A_N == 10);
+static_assert(KEY_HOME == 8 && KEY_TAB == 11 && KEY_BACK == 7);
+void switchPhoneApp(int app) {
+  const auto change = bloodCall<grid_phone_switch>(&S, &P, app);
+  if (change.clear_keys) clearKeys();
+  if (change.silence) synth().engine(0, 0);
+  if (change.camera_on) camPower(true);
+  if (change.mini_enter) miniEnter();
 }
-void goHome() {
-  if (S.app < 0) return;
-  // Drawing continues through the close. Input belongs to neither app during that transition.
-  clearKeys();
-  S.closing = true;
-  S.drawerOn = false;
-  synth().engine(0, 0);
-}
-void sysTick(num dt) {
-  dt = clamp(dt, 0, .05);
-  dtNow = dt;
-  S.t += dt;
-  S.askClock -= dt;
-  if (S.askClock <= 0) {
-    H->clock(S.clk);
-    S.askClock = .5;
-  }
-  // pointer: at most one press or release a frame, so that quick ones are not lost
-  P.hit = P.up = false;
-  P.dx = P.dy = 0;
-  while (len(events)) {
-    const Ev e = cp(events[0]);
-    if (e.phase != 1 && (P.hit || P.up)) break;
-    cut(events, 0);
-    if (e.phase == 0) {
-      P.down = P.hit = true;
-      P.drag = false;
-      P.sx = P.x = e.x;
-      P.sy = P.y = e.y;
-      P.t = 0;
-      P.vy = 0;
-    } else {
-      P.dx += e.x - P.x;
-      P.dy += e.y - P.y;
-      P.x = e.x;
-      P.y = e.y;
-      if (P.down && hypot(P.x - P.sx, P.y - P.sy) > 11) P.drag = true;
-      if (e.phase == 2 && P.down) {
-        P.up = true;
-        P.down = false;
-      }
-      if (e.phase == 3) P.down = false;
-    }
-  }
-  if (P.down) {
-    P.t += dt;
-    if (dt > 0) P.vy = damp(P.vy, P.dy / dt, 18, dt);
-  }
-  // the hinge drives the boot; a phone that is shut starts over
-  if (S.fold <= .001) {
-    if (S.ready && S.app == A_CAM) camPower(false);
-    if (S.ready) synth().engine(0, 0);
-    S.ready = false;
-    S.bootT = S.unlock = 0;
-    S.homeT = 0;
+void openApp(int a) { switchPhoneApp(a); }
+void goHome() { switchPhoneApp(-2); }
+
+void sysTick(num elapsed) {
+  const auto boot = bloodCall<grid_phone_boot_step>(&S, &P, events.data(), events.size(), elapsed);
+  dtNow = boot.dt;
+  if (boot.read_clock) H->clock(S.clk);
+  if (boot.used) events.erase(events.begin(), events.begin() + boot.used);
+  if (boot.shut) {
+    if (boot.camera_off) camPower(false);
+    if (boot.silence) synth().engine(0, 0);
     clearKeys();
     return;
   }
-  if (!S.ready) {
-    const num cap = S.fold >= .999 ? 9 : .12 + S.fold * 2.0;
-    S.bootT = fmin(S.bootT + dt, fmax(S.bootT, cap));
-    if (S.bootT > 2.2 && S.fold >= .999) {
-      if (S.unlock <= 0) blip(BL_UNLOCK);
-      S.unlock = sat(S.unlock + dt / .25);
-      if (S.unlock >= 1) {
-        S.ready = true;
-        if (S.app == A_CAM) camPower(true);
-      }
-    }
-  }
-  S.energy = damp(S.energy, synth().level(), 12, dt);
-  S.wallT += dt * S.speed * (1 + (S.react ? S.energy * .6 : 0));
-  if (S.sayT > 0) S.sayT -= dt;
-  S.drawer = clamp(S.drawer + (S.drawerOn ? dt : -dt) / .26, 0, 1);
-  mailTick(dt);
-  if (S.unlock > 0) S.homeT += dt;
-  if (S.app >= 0) {
-    if (S.closing) {
-      S.open -= dt / .24;
-      if (S.open <= 0) {
-        if (S.app == A_CAM) camPower(false);
-        S.app = -1;
-        S.closing = false;
-        S.open = 0;
-      }
-    } else
-      S.open = fmin(1, S.open + dt / .32);
-  }
-  if (!S.ready) return;
-  if (hasKey(KEY_HOME)) goHome();
-  if (S.app >= 0 && !S.closing && !editingText() && hasKey(KEY_TAB)) S.drawerOn = !S.drawerOn;
-  const bool back = hasKey(KEY_BACK);
-  if (back) {
-    if (S.drawerOn) S.drawerOn = false;
-    else if (S.app >= 0) pressed.push_back(KEY_BACK);  // the app may use it; otherwise it leads home, below
-    else wantClose = true;
-  }
-  if (S.open >= 1 && !S.drawerOn && !S.closing) {
-    if (S.app == A_MINI) miniTick(dt);
-    if (S.app == A_SNAKE) snakeTick(dt);
-    if (S.app == A_CAM) camTick(dt);
-  } else if (S.app == A_MINI)
+  if (boot.chime) blip(BL_UNLOCK);
+  if (boot.camera_on) camPower(true);
+  // Mail can update the toast, so apply it after advancing the old toast.
+  const auto route = bloodCall<grid_phone_route>(&S, pressed.data(), pressed.size(), editingText(), synth().level(), dtNow);
+  mailTick(dtNow);
+  if (route.camera_off) camPower(false);
+  if (route.clear_keys) {
+    clearKeys();
     synth().engine(0, 0);
+  } else pressed.resize(route.remaining);
+  if (route.close) wantClose = true;
+  if (route.run_app == A_MINI) miniTick(dtNow);
+  if (route.run_app == A_SNAKE) snakeTick(dtNow);
+  if (route.run_app == A_CAM) camTick(dtNow);
+  if (route.stop_mini) synth().engine(0, 0);
 }
 void sysDraw() {
   frameBegin();
@@ -1799,9 +1697,9 @@ void sysDraw() {
           gA = sat(S.open * 3);
           clip(0, 0, 720, 840);
         }
-        uiOn = full && !S.drawerOn && S.drawer <= 0;
+        uiOn = full && !S.drawer_on && S.drawer <= 0;
         appDraw();
-        uiOn = full && !S.drawerOn;
+        uiOn = full && !S.drawer_on;
         bars();
         gA = 1;
         tX = tY = 0;
@@ -4201,26 +4099,19 @@ struct Snap {
   Shot s;
   int look = 0;
 };
-struct Lens {
-  num zoom = 1, flash = 0, ask = 0, busy = 0, t = 0, kick = 0;
-  int look = 0, view = 0, at = 0, state = 1;  // view 0 finder 1 gallery 2 one picture
-  bool grid = true, sure = false;
+struct Lens : gridlock_PhoneFlowLens {
+  Lens() : gridlock_PhoneFlowLens{} { zoom = 1; state = 1; }
+  int look = 0;
+  bool grid = true;
   Str why;
 };
 Lens L;
 Vec<Snap> shots;
-Scroll shotRoll;
+Scroll shotRoll{};
 const Str LOOKS[] = {"Plain", "Mono", "Dusk", "2002", "Neon"};
 
-int freeSlot() {
-  for (int i = 0; i < PHOTOS; i++) {
-    bool used = false;
-    for (const Snap &s : shots)
-      if (s.s.slot == i) used = true;
-    if (!used) return i;
-  }
-  return -1;
-}
+static_assert(PHOTOS == 12 && KEY_LEFT == 1 && KEY_RIGHT == 2 && KEY_UP == 3 &&
+              KEY_DOWN == 4 && KEY_A == 5 && KEY_ENTER == 9);
 void addShot(const Shot &s, int how) {
   for (int i = 0; i < len(shots); i++)
     if (shots[i].s.slot == s.slot) {
@@ -4233,17 +4124,17 @@ void addShot(const Shot &s, int how) {
   shots.push_back(q);
 }
 void shoot() {
-  if (L.busy > 0 || L.state == 0) return;
-  const int k = freeSlot();
+  bool occupied[PHOTOS] = {};
+  for (const Snap &shot : shots)
+    if (shot.s.slot >= 0 && shot.s.slot < PHOTOS) occupied[shot.s.slot] = true;
+  const int k = bloodCall<grid_phone_shoot>(&L, occupied, PHOTOS);
+  if (k == -2) return;
   if (k < 0) {
     say("Twelve pictures is all there is room for. Delete one first");
     blip(BL_FAIL, .6);
     return;
   }
   H->camShoot(k);
-  L.busy = 4;
-  L.flash = 1;
-  L.kick = 1;
   blip(BL_SHUTTER);
 }
 void camPoll() {
@@ -4260,26 +4151,15 @@ void camPoll() {
   }
 }
 void camTick(num dt) {
-  L.t += dt;
-  L.flash = fmax(0, L.flash - dt * 4.5);
-  L.kick = damp(L.kick, 0, 9, dt);
-  L.busy = fmax(0, L.busy - dt);
-  L.ask -= dt;
-  if (L.ask <= 0) {
-    L.ask = .5;
+  if (bloodCall<grid_phone_lens_clock>(&L, dt)) {
     L.state = H->camState();
     L.why = H->storage();
   }
   camPoll();
-  if (L.view == 0) {
-    if (hasKey(KEY_A) || hasKey(KEY_ENTER)) shoot();
-    const num kx = (keyOn[KEY_RIGHT] ? 1 : 0) - (keyOn[KEY_LEFT] ? 1 : 0), ky = (keyOn[KEY_DOWN] ? 1 : 0) - (keyOn[KEY_UP] ? 1 : 0);
-    if (kx != 0 || ky != 0) H->camAim(kx * 55 * dt / L.zoom, ky * 40 * dt / L.zoom, L.zoom);
-  } else if (L.view > 0) {
-    if (hasKey(KEY_BACK)) L.view--;
-    if (L.view == 2 && hasKey(KEY_RIGHT)) L.at = imin(len(shots) - 1, L.at + 1);
-    if (L.view == 2 && hasKey(KEY_LEFT)) L.at = imax(0, L.at - 1);
-  }
+  const auto action = bloodCall<grid_phone_camera_keys>(&L, pressed.data(), pressed.size(), keyOn, 16, len(shots), dt);
+  pressed.resize(action.remaining);
+  if (action.shoot) shoot();
+  if (action.aim) H->camAim(action.dx, action.dy, L.zoom);
 }
 void warnBar(num y) {  // pictures that will be lost are never a secret
   if (!len(L.why)) return;
@@ -4391,18 +4271,11 @@ void camDraw() {
     unclip();
     return;
   }
-  if (!len(shots)) {
-    L.view = 1;
-    return;
-  }
-  L.at = int(clamp(L.at, 0, len(shots) - 1));
-  Snap &q = shots[L.at];
+  const int shown = bloodCall<grid_phone_photo>(&L, &P, len(shots));
+  if (shown < 0) return;
+  Snap &q = shots[shown];
   const num pw = asp > 720 / 540.0 ? 720 : 540 * asp, ph = pw / asp;
   image(TX_PHOTO + q.s.slot, 360 - pw * .5, 330 - ph * .5, pw, ph, 6, 0, 0, 1, 1, q.look);
-  if (P.up && P.drag && within(P.sx, P.sy, 0, 60, 720, 540) && fabs(P.x - P.sx) > 60) {
-    L.at = int(clamp(L.at + (P.x < P.sx ? 1 : -1), 0, len(shots) - 1));
-    P.up = false;
-  }
   txt(len(q.s.where) ? ascii(q.s.where) : Str("Somewhere in the city"), 34, 632, 20, 12, PAPER);
   txt(len(q.s.when) ? ascii(q.s.when) : Str(""), 34, 658, 15, 10, MUTE);
   txt(q.s.saved ? "Saved on this machine" : "TEMPORARY: gone after a restart", 686, 632, 15, 12, q.s.saved ? LEAF : 0xffc23c, 1);
@@ -4462,7 +4335,7 @@ Vec<Vec<num>> areaTri;  // corners of triangles, x z
 Vec<num> areaBox, wayBox;
 Vec<Pt> route_;
 Vec<Turn> turns;
-Scroll placeRoll;
+Scroll placeRoll{};
 const int AREA_C[] = {0xa9d6ee, 0xc6e6b2, 0xe7e3da, 0xf3dcb8, 0xefece4};
 const Str SPOT_KIND[] = {"Sight", "Place", "Hospital", "Police"};
 const int SPOT_C[] = {0xe8412c, 0x7a5cff, 0xe0406a, 0x2f6fe8};
@@ -4781,7 +4654,7 @@ void mapsWidget(num x, num y, num w, num h) {
   const num r = 26;
   for (int i = 0; i < 4; i++) {
     const num cx = i & 1 ? x + w - r : x + r, cy = i > 1 ? y + h - r : y + r, a0 = i == 0 ? PI : i == 1 ? PI * 1.5 : i == 2 ? PI * .5 : 0;
-    kind(8, S.wall, S.wallT, S.wall == 5 ? hourNow() : S.react ? S.energy : 0);
+    kind(8, S.wall, S.wall_t, S.wall == 5 ? hourNow() : S.react ? S.energy : 0);
     tint(PAL_A[S.pal], 1);
     DC = PAL_B[S.pal];
     DA = 1;
@@ -5151,7 +5024,7 @@ struct Mbox {
 Mbox B;
 Vec<Letter> letters;  // newest first
 Vec<Due> due;
-Scroll mailRoll, textRoll;
+Scroll mailRoll{}, textRoll{};
 
 void post(int who, const Str &subject, const Str &text, const Str &when, bool seen = false) {
   Letter l;
@@ -5518,7 +5391,7 @@ struct Calc {
 };
 Calc C;
 Vec<Tape> tape;
-Scroll tapeRoll;
+Scroll tapeRoll{};
 // The parser works its way along `src` from `pos`.
 Str src;
 int pos = 0;
@@ -6390,7 +6263,7 @@ void wallsDraw() {
     tY = wy + (y + h * .5 - 420 * w / 720.0) * was;
     tS = was * w / 720;
     const num v0 = (840 - h / (w / 720.0)) * .5;
-    wall(i, S.wallT + i * 40, i == 5 ? hourNow() : S.react ? S.energy : 0, PAL_A[S.pal], PAL_B[S.pal], 0, v0, 720, 840 - 2 * v0);
+    wall(i, S.wall_t + i * 40, i == 5 ? hourNow() : S.react ? S.energy : 0, PAL_A[S.pal], PAL_B[S.pal], 0, v0, 720, 840 - 2 * v0);
     tS = was;
     tX = wx;
     tY = wy;
@@ -6422,7 +6295,7 @@ void wallsDraw() {
   if (chip(400, 710, 286, 36, S.react ? "Moves with the music" : "Keeps its own time", S.react)) S.react = !S.react;
   txt("Six drawings, six palettes. Take a loop from The Strip and it picks one for you.", 34, 780, 14, 10, PAPER, -1, .7);
 }
-Scroll stripRoll;
+Scroll stripRoll{};
 int stripSel = -1;
 const Str PATHS[] = {"photo  \207  bassline, garden, race, tempo", "beat  \207  garden, race course, a letter", "place  \207  bassline, garden, a letter", "number  \207  tempo, a race, a place", "drive  \207  bassline, hedges, a sum", "slither  \207  drum line, a race, a letter"};
 void stripDraw() {
@@ -6484,7 +6357,7 @@ const Str GUIDE[] = {
     "Sublevel: eight voices of the 808 and 909 family, an acid line and chords, made up sample by sample. Space starts and stops.", "Walls: six wallpapers that are formulas, not films.",
     "#How it is made", "One set of sources. In a browser it runs as JavaScript, in GRIDLOCK '02 as C++. Both hand the same triangles to the same shader. No libraries, no images, no fonts, no samples, no network.", "Ominous Industries OS\200"};
 const int GUIDE_N = 21;
-Scroll guideRoll;
+Scroll guideRoll{};
 void guideDraw() {
   grad(0, 0, 720, 840, 0, 0xfbf5e6, 0xf3e9d0);
   rr(0, 0, 720, 44, 0, 0x3a3020);
@@ -7852,7 +7725,7 @@ struct Shell : Host {
     c.date = dayLabel;
     c.h24 = h24;
   }
-  // Camera.freeSlot() can only see photos the async loader has already handed to the OS.
+  // The shutter can only see photos the async loader has already handed to the OS.
   int camState() override { return gallery.loader.valid() || gallery.restoreAt < PHOTOS ? 0 : 1; }
   num camAspect() override { return aspect; }
   void camOpen(bool on) override {
@@ -7966,9 +7839,10 @@ struct Shell : Host {
   struct PhonePath {
     vec3 from{}, to{1e9f, 0, 0}, heading{};
     bool riding = false;
-    std::vector<vec3> line;
+    std::vector<gridlock_DynamicsVec> line;
   } nav;
   std::future<PhonePath> navJob;
+  static gridlock_DynamicsVec navVec(vec3 v) { return {v.x, v.y, v.z}; }
   static vec3 navPoint(num px, num pz) {
     float x = ::clampf((float)px, MAP_X0, MAP_X1), z = ::clampf((float)pz, MAP_Z0, MAP_Z1);
     float h = W.cell.empty() ? terrainY(x, z) : W.ground(x, z, 200).y;
@@ -7979,40 +7853,21 @@ struct Shell : Host {
     PhonePath path{a, b, dir, riding, {}};
     auto p = gMap.route(a, b, dir);
     if (p.empty()) {
-      // The short-range lane index does not reach into parks, piers and the quarry.
-      // Project to the closest actual street at either end, then ask the same router.
-      auto street = [](vec3 pos) {
-        float best = 1e30f;
-        vec3 q = pos;
-        for (const auto &road : gMap.road)
-          for (size_t i = 1; i < road.p.size(); ++i) {
-            vec3 x = road.p[i-1], v = road.p[i] - x;
-            vec3 span = ::flat(v);
-            float t = ::sat(::dot(::flat(pos-x), span) / std::max(.001f, ::dot(span, span)));
-            vec3 candidate = x + v * t;
-            float d = ::dot(candidate-pos, candidate-pos);
-            if (d < best) { best = d; q = candidate; }
-          }
-        return q;
-      };
-      vec3 start = street(a), end = street(b);
-      p = gMap.route(start, end, dir);
+      // The driver graph also contains an extra skater link. Only the
+      // original roads belong to the handset's fallback search.
+      const auto &geo = streets.geometry;
+      const gridlock_PhoneEnds ends{navVec(a), navVec(b)};
+      const auto q = bloodCall<grid_phone_ends>(&ends, geo.spans.data(), gMap.road.size(),
+                                                 geo.marks.data(), geo.marks.size());
+      p = gMap.route({q.start.x, q.start.y, q.start.z}, {q.goal.x, q.goal.y, q.goal.z}, dir);
       if (p.empty()) return path;
     }
-    // Merge tiny turn samples and straight runs to keep the overlay cheap to draw.
     auto &line = path.line;
-    line.push_back(a);
-    for (vec3 v : p) {
-      if (::len(::flat(v - line.back())) < 1.f) continue;
-      while (line.size() > 1) {
-        vec3 u = ::flat(line.back() - line[line.size()-2]), w = ::flat(v - line.back());
-        if (::dot(u, w) <= 0 || fabsf(u.x*w.z - u.z*w.x) > .6f * ::len(u+w)) break;
-        line.pop_back();
-      }
-      line.push_back(v);
-    }
-    if (line.size() > 1 && ::len(::flat(b-line.back())) < 1.f) line.back() = b;
-    else line.push_back(b);
+    line.reserve(p.size() + 2);
+    line.push_back(navVec(a));
+    for (vec3 v : p) line.push_back(navVec(v));
+    line.push_back(navVec(b));
+    line.resize(bloodCall<grid_phone_path>(line.data(), line.size()));
     return path;
   }
   bool route(num x, num z, Vec<Pt> &out) override {
@@ -8021,30 +7876,30 @@ struct Shell : Host {
     // Convert once. Requests are doubles, but the lane graph uses float coordinates.
     x = ::clampf((float)x, MAP_X0, MAP_X1);
     z = ::clampf((float)z, MAP_Z0, MAP_Z1);
-    vec3 a = hero.p, dir{};
-    bool riding = hero.riding();
-    if (riding) dir = ::len(::flat(hero.v)) > 3 ? ::norm(::flat(hero.v)) : ::yawDir(hero.yaw);
-    auto matches = [&](const PhonePath &p) { return p.riding == riding && x == p.to.x && z == p.to.z; };
-    if (navJob.valid() && navJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-      auto fresh = navJob.get();
-      if (matches(fresh)) nav = std::move(fresh);  // discard a superseded request
-    }
-    bool same = matches(nav);
-    float moved = ::len(::flat(a - nav.from));
-    if (!navJob.valid() && (!same || moved > (riding ? 18.f : 8.f) || (riding && ::dot(dir, nav.heading) < 0)))
+    const vec3 a = hero.p;
+    const bool riding = hero.riding();
+    PhonePath fresh;
+    const bool completed = navJob.valid() && navJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    if (completed) fresh = navJob.get();
+    const auto track = [](const PhonePath &path) -> gridlock_PhoneTrack {
+      return {navVec(path.from), navVec(path.to), navVec(path.heading), path.riding};
+    };
+    const gridlock_PhonePoll poll{track(nav), track(fresh), navVec(a), navVec(hero.v), hero.yaw,
+                                 float(x), float(z), riding, completed, navJob.valid()};
+    const gridlock_DynamicsVec empty{};
+    const auto plan = bloodCall<grid_phone_guidance>(&poll,
+        nav.line.empty() ? &empty : nav.line.data(), std::min<size_t>(13, nav.line.size()),
+        fresh.line.empty() ? &empty : fresh.line.data(), std::min<size_t>(13, fresh.line.size()));
+    if (plan.replace) nav = std::move(fresh);
+    if (plan.request) {
+      // Publish immutable road samples on the game thread before launch.
+      streets.init();
+      const vec3 dir{plan.heading.x, plan.heading.y, plan.heading.z};
       navJob = std::async(std::launch::async, directions, a, navPoint(x, z), dir, riding);
-    if (!same || moved > 50) return false;
-    if (nav.line.size() < 2) return !navJob.valid();
-    // Keep the start attached to the live player while an updated route is pending.
-    const auto &p = nav.line;
-    size_t first = 0;
-    float best = 1e9f;
-    for (size_t i = 0; i + 1 < p.size() && i < 12; ++i) {
-      vec3 e = ::flat(p[i+1]-p[i]), v = ::flat(a-p[i]);
-      float t = ::sat(::dot(v,e) / std::max(.001f, ::dot(e,e)));
-      float d = ::len(v-e*t);
-      if (d < best) { best = d; first = i; }
     }
+    if (!plan.draw) return plan.ready;
+    const auto &p = nav.line;
+    const size_t first = plan.first;
     out.reserve(p.size() - first);
     out.push_back({a.x, a.z});
     for (size_t i = first + 1; i < p.size(); ++i) out.push_back({p[i].x, p[i].z});
@@ -8088,90 +7943,66 @@ struct Shell : Host {
     for (int &k : forwarding) k = 0;
     repeating = 0;
   }
-  bool forwarded(int code) const {
-    for (int other : forwarding)
-      if (other == code) return true;
-    return false;
-  }
   void input(int c, bool d) {
-    if (!started || c <= 0 || c > 260) return;
-    if (c == 260) shifted = d;
-    if (!d) {
-      const int previous = forwarding[c];
-      forwarding[c] = 0;
-      if (previous && !forwarded(previous)) os.key(previous, false);
-      if (repeating == c) repeating = 0;
-      return;
-    }
-    if (c == 27 && !os.ready()) { raised = false; return; }
-    if (!raised || !os.ready()) return;
-    const bool text = os.wantsText(), game = os.wantsKeys();
-    if (c >= 32 && c < 127 && text) {
-      type(c);
-      repeating = c;
-      repeatIn = .38f;
-      return;
-    }
-    int k = c == 27 ? KEY_BACK : c == 8 ? KEY_BKSP : c == 9 ? KEY_TAB : (c == '\r' || c == '\n') ? KEY_ENTER :
-            c == 256 || (game && c == 'a') ? KEY_LEFT : c == 258 || (game && c == 'd') ? KEY_RIGHT :
-            c == 257 || (game && c == 'w') ? KEY_UP : c == 259 || (game && c == 's') ? KEY_DOWN :
-            c == 32 ? KEY_A : c == 260 && !text ? KEY_B : 0;
-    if (k) {
-      if (!forwarded(k)) os.key(k, true);  // W and Up can be held at the same time
-      forwarding[c] = k;
-      if (text && c == 8) repeating = c, repeatIn = .38f;
-    } else if (c >= 32 && c < 127 && !game) type(c);
+    static_assert(KEY_LEFT == 1 && KEY_RIGHT == 2 && KEY_UP == 3 && KEY_DOWN == 4 && KEY_A == 5 &&
+                  KEY_B == 6 && KEY_BACK == 7 && KEY_ENTER == 9 && KEY_BKSP == 10 && KEY_TAB == 11);
+    static_assert(sizeof forwarding / sizeof *forwarding == 261);
+    const bool ready = started && d && os.ready();
+    const gridlock_PhoneMode mode{started, ready, raised && ready && os.wantsText(), raised && ready && os.wantsKeys()};
+    gridlock_PhoneKey state{repeating, repeatIn, shifted, raised, 0, false};
+    bloodCall<grid_phone_input>(&state, &mode, forwarding, 261, c, d);
+    shifted = state.shifted;
+    raised = state.raised;
+    if (state.button) os.key(state.button, d);
+    if (state.type_char) type(c);
+    repeating = state.repeating;
+    repeatIn = state.delay;
   }
   void frame(Input &in, float dt, bool allowed) {
-    if (in.hit[K_PHONE] && allowed) {
-      raised = !raised;
-      if (raised && !started) {
-        started = true;
-        os.boot(this, 2002);
-        gallery.start(os, saves.off ? Str() : saves.dir);
-        audioReady.store(true, std::memory_order_release);
-      }
-      if (!raised) release();
-      else cursorVisible = 0;
+    const auto toggle = bloodCall<grid_phone_toggle>(started, raised, in.hit[K_PHONE], allowed);
+    raised = toggle.raised;
+    started = toggle.started;
+    if (toggle.boot) {
+      os.boot(this, 2002);
+      gallery.start(os, saves.off ? Str() : saves.dir);
+      audioReady.store(true, std::memory_order_release);
     }
-    in.hit[K_PHONE] = false;
+    if (toggle.cancel) release();
+    if (toggle.opened) cursorVisible = 0;
+    if (in.hit[K_PHONE]) frameEdges(in, HitPhase::Phone);
     if (!started) return;
     if (gallery.finishShot(false)) saveIn = 0;
-    if (os.closeRequested || !allowed) {
-      if (raised) release();
-      raised = os.closeRequested = false;
-    }
-    bool owned = active();
+    const auto fold = bloodCall<grid_phone_fold>(raised, os.closeRequested, allowed, motion, t, dt);
+    if (fold.cancel) release();
+    raised = fold.raised;
+    os.closeRequested = false;
+    const bool owned = fold.owned;
     if (owned) {
-      t += dt;
-      motion = ::sat(motion + dt * (raised ? 1.f / 2.45f : -1.f / .88f));
+      t = fold.elapsed;
+      motion = fold.motion;
       os.power(motion);
       if (raised && os.ready()) {
-        cursorVisible -= dt;
-        touchAge = std::min(1.f, touchAge + dt);
-        if (in.mx || in.my || in.hit[K_FIRE]) {
-          cursorVisible = 2.35f;
-          cursor.x = ::clampf(cursor.x + in.mx * 1.16f, 0, 719.99f);
-          cursor.y = ::clampf(cursor.y + in.my * 1.16f, 0, 839.99f);
-          os.pointer(1, cursor.x, cursor.y);
-        }
-        if (!pressed && in.hit[K_FIRE]) {
-          os.pointer(0, cursor.x, cursor.y);
-          pressed = true;
-          touchAge = 0;
-        }
-        if (pressed && !in.down[K_FIRE]) os.pointer(2, cursor.x, cursor.y), pressed = false;
-        if (in.hit[K_AIM]) os.key(KEY_BACK, true), os.key(KEY_BACK, false);
-        if (repeating && os.wantsText() && (repeatIn -= dt) <= 0) {
-          repeatIn = .049f;
+        gridlock_PhoneCursor position{cursor.x, cursor.y, cursorVisible, touchAge, repeatIn, repeating, pressed};
+        const gridlock_PhoneEvent event{dt, in.mx, in.my, in.hit[K_FIRE], in.down[K_FIRE], in.hit[K_AIM],
+                                        repeating != 0 && os.wantsText()};
+        const auto actions = bloodCall<grid_phone_touch>(&position, &event);
+        cursor = {position.x, position.y};
+        cursorVisible = position.visible;
+        touchAge = position.age;
+        pressed = position.pressed;
+        repeatIn = position.repeat_in;
+        if (actions.moved) os.pointer(1, cursor.x, cursor.y);
+        if (actions.press) os.pointer(0, cursor.x, cursor.y);
+        if (actions.release) os.pointer(2, cursor.x, cursor.y);
+        if (actions.back) os.key(KEY_BACK, true), os.key(KEY_BACK, false);
+        if (actions.repeat) {
           if (repeating == 8) os.key(KEY_BKSP, false), os.key(KEY_BKSP, true);
           else type(repeating);
         }
       }
-      // The game still advances at 120 Hz. A held key or shutter press must not escape on close.
       in.mx = in.my = 0;
-      memset(in.hit, 0, sizeof in.hit);
-      if (!active()) {
+      frameEdges(in, HitPhase::Reset);
+      if (fold.folded) {
         release();
         stage.releaseTargets();
         in = Input();
@@ -8193,7 +8024,7 @@ struct Shell : Host {
     // even if the player never opens Camera. Warn once per opening.
     if (!raised || (!gallery.root.empty() && !gallery.indexError))
       warned = false;
-    else if (!warned && os.ready() && S.sayT <= 0) {
+    else if (!warned && os.ready() && S.say_t <= 0) {
       say("IFONE cannot save changes. They may be lost on exit.");
       warned = true;
     }

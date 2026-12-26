@@ -1,0 +1,4 @@
+namespace mesh
+
+// Wie MB übergibt der Aufrufer Transformation und Material und erhält den Endzustand.
+@repr(C) pub struct Placement { xf: Transform, st: Finish }

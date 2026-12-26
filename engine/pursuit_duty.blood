@@ -1,0 +1,86 @@
+namespace gridlock
+
+// Checked against Actor::Job at the call site.
+priv const DUTY_BEAT: i32 = 0
+priv const DUTY_HUNT: i32 = 1
+priv const DUTY_BOARD: i32 = 2
+priv const DUTY_FLEE: i32 = 4
+
+@derive(Copy) @repr(C) pub struct DutyFrame {
+    dt: f32, distance: f32, speed: f32, along: f32, lateral: f32, post_gap: f32
+    beat: f32, elapsed: f32, job: i32, id: i32
+    vehicle: bool, squad: bool, law: bool, wanted: bool, dead: bool, busted: bool
+}
+@repr(C) pub struct DutyPlan {
+    beat: f32, job: i32, speed: f32 = 0.0, dodge: f32 = 0.0
+    flee: bool = false, board: bool = false, overdue: bool = false, idle: bool = false
+    return_post: bool = false, watch: bool = false, patrol: bool = false
+}
+
+// A vehicle can interrupt any job. Neither this interruption nor fleeing or
+// explicit boarding spends the idle officer's countdown to returning to the car.
+@export("grid_pursuit_duty")
+pub fn pursuit_duty(f: DutyFrame) -> DutyPlan {
+    let p = DutyPlan { beat:f.beat, job:f.job }
+    if f.vehicle && f.speed > 6.0 && f.distance < 22.0 && (f.id & 3) != 0 &&
+       f.along > 0.0 && f.along < f.speed * 0.85 && dyn_abs(f.lateral) < 1.9 {
+        p.dodge = if f.lateral < 0.0 { -3.0f32 } else { 3.0f32 }
+        p.speed = 6.2
+        return p
+    }
+    if f.job == DUTY_FLEE {
+        p.flee = true
+        p.speed = 5.9
+        return p
+    }
+    let returning = f.law && !f.wanted && f.squad
+    if f.job != DUTY_BOARD && returning { p.beat -= f.dt }
+    if f.job == DUTY_BOARD || (returning && p.beat <= 0.0) {
+        p.board = true
+        p.speed = if f.wanted { 5.8f32 } else { 1.9f32 }
+        p.overdue = f.elapsed > 14.0
+        return p
+    }
+    if !f.wanted || f.dead || f.busted {
+        p.idle = true
+        if f.law && f.job == DUTY_HUNT { p.job = DUTY_BEAT }
+        p.return_post = f.law && f.squad && f.post_gap > 1.2 && !f.busted
+        p.patrol = f.law && !f.squad && !f.busted
+        p.watch = !p.patrol && !p.return_post && f.distance < 9.0
+        if p.return_post { p.speed = 1.7 }
+    }
+    p
+}
+
+test "evasion beats boarding without changing the return timer" {
+    let f = DutyFrame {
+        dt:0.1, distance:6.0, speed:10.0, along:5.0, lateral:-0.1, post_gap:4.0,
+        beat:0.1, elapsed:14.0, job:2, id:1, vehicle:true, squad:true,
+        law:true, wanted:false, dead:false, busted:false
+    }
+    let dodge = pursuit_duty(f)
+    assert dodge.dodge == -3.0 && !dodge.board && dodge.beat == f.beat
+    f.lateral = 1.9
+    let explicit = pursuit_duty(f)
+    assert explicit.board && !explicit.overdue && explicit.beat == f.beat
+    f.job = 1
+    let timed = pursuit_duty(f)
+    assert timed.board && timed.beat == 0.0
+    f.job = 4
+    let flee = pursuit_duty(f)
+    assert flee.flee && !flee.board && flee.beat == f.beat
+}
+
+test "an idle officer patrols without a squad and watches a nearby arrest" {
+    let f = DutyFrame {
+        dt:0.1, distance:8.0, speed:0.0, along:0.0, lateral:0.0, post_gap:4.0,
+        beat:0.8, elapsed:1.0, job:1, id:1, vehicle:false, squad:false,
+        law:true, wanted:false, dead:false, busted:false
+    }
+    let patrol = pursuit_duty(f)
+    assert patrol.patrol && patrol.job == 0 && !patrol.watch
+    f.squad = true
+    assert pursuit_duty(f).return_post
+    f.busted = true
+    assert pursuit_duty(f).watch && !pursuit_duty(f).return_post
+}

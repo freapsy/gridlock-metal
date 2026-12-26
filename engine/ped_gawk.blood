@@ -1,0 +1,78 @@
+namespace gridlock
+
+priv const GAWK_PHOTO: i32 = 7
+priv const GAWK_COPS: i32 = 16
+priv const GAWK_NONE: i32 = 0
+priv const GAWK_CALL: i32 = 1
+priv const GAWK_CAMERA: i32 = 6
+priv const GAWK_POINT: i32 = 14
+priv const GAWK_FOLD: i32 = 15
+
+@derive(Copy) @repr(C) pub struct PedGawkFrame {
+    id: i32 = 0, activity: i32 = 0
+    distance: f32 = 0.0, want: f32 = 0.0
+    time: f32 = 0.0, fuss: f32 = 0.0, dt: f32 = 0.0
+}
+
+@repr(C) pub struct PedGawkPlan {
+    speed: f32 = 0.0, arm: f32 = 0.0, talk: f32 = 0.0
+    voice: f32 = 0.0, eye_time: f32 = 0.3
+    hold: i32 = 0, turn: bool = false, resume: bool = false
+}
+
+// Only a turning pedestrian changes hold and draws for speech, even at dt = 0.
+// The host interleaves this draw with speak and resume on its shared RNG.
+@export("grid_ped_gawk")
+pub fn ped_gawk(f: PedGawkFrame) -> PedGawkPlan needs { Math } {
+    let plan = PedGawkPlan { resume: f.time > f.fuss }
+    if f.distance > 0.15 && f.time < 9.0 {
+        plan.speed = minf(f.want * 1.35, f.distance * 2.0)
+    }
+    plan.turn = plan.speed < 0.3
+    if plan.turn {
+        plan.arm = 1.0
+        plan.hold = if f.activity == GAWK_PHOTO { GAWK_CAMERA }
+                    else if f.activity == GAWK_COPS { GAWK_CALL }
+                    else if f.id % 5 == 0 && Math.modulo(f.time, 6.0) < 2.5 { GAWK_POINT }
+                    else if f.id % 3 == 0 { GAWK_FOLD }
+                    else { GAWK_NONE }
+        plan.voice = 0.05 * f.dt
+        if f.id % 4 == 1 { plan.talk = 0.8 }
+    }
+    plan
+}
+
+test "gawk limits speed by distance, desired pace and deadline" {
+    provide { Math } {
+        let near = ped_gawk(PedGawkFrame { distance: 0.15, want: 2.0, time: 1.0, fuss: 1.0 })
+        assert near.turn && near.speed == 0.0 && !near.resume
+        let walk = ped_gawk(PedGawkFrame { distance: 0.25, want: 2.0, time: 8.9, fuss: 8.0 })
+        assert walk.speed == 0.5 && !walk.turn && walk.arm == 0.0 && walk.resume
+        let slow = ped_gawk(PedGawkFrame { distance: 4.0, want: 0.1 })
+        assert slow.speed > 0.134 && slow.speed < 0.136 && slow.turn
+        let late = ped_gawk(PedGawkFrame { distance: 4.0, want: 2.0, time: 9.0 })
+        assert late.speed == 0.0 && late.turn && late.resume
+    }
+}
+
+test "gawk activity overrides point and fold, pointing repeats every six seconds" {
+    provide { Math } {
+        let photo = ped_gawk(PedGawkFrame { id: 15, activity: 7 })
+        let police = ped_gawk(PedGawkFrame { id: 15, activity: 16 })
+        let point = ped_gawk(PedGawkFrame { id: 15, time: 6.0 })
+        let fold = ped_gawk(PedGawkFrame { id: 15, time: 8.5 })
+        let idle = ped_gawk(PedGawkFrame { id: 5, time: 2.5 })
+        assert photo.hold == 6 && police.hold == 1
+        assert point.hold == 14 && fold.hold == 15 && idle.hold == 0
+    }
+}
+
+test "gawk voice draw and talk pose are independent of expiry" {
+    provide { Math } {
+        let turn = ped_gawk(PedGawkFrame { id: 1, time: 1.0, dt: 0.5 })
+        assert turn.arm == 1.0 && turn.talk == 0.8 && turn.voice == 0.025 && turn.resume
+        let walk = ped_gawk(PedGawkFrame { id: 1, distance: 1.0, want: 1.0, dt: 0.5 })
+        assert !walk.turn && walk.voice == 0.0 && walk.talk == 0.0
+        assert turn.eye_time == 0.3 && walk.eye_time == 0.3
+    }
+}

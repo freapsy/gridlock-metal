@@ -1,0 +1,160 @@
+namespace mesh
+
+// Generated from yard_kit.h::dsPallets
+
+priv fn f_dsPallets_wood0(fused: bool, mut m: Builder, mut out: [Command], z_c: i32, z_rough: f32) needs { Geometry, Extra } {
+    m.st = finish(z_c.to_u32(), 8i32, z_rough, 0.0, 0.0)
+}
+
+priv fn f_dsPallets_rustNail1(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command]) needs { Geometry, Extra } {
+    let z_c: i32 = (if gridlock.rng_chance(mut rng, 0.42) { 6965812i32 } else { 5654586i32 })
+    m.st = finish(z_c.to_u32(), 7i32, draw(mut rng, 0.62, 0.78, fused), 0.0, draw(mut rng, 0.32, 0.58, fused))
+}
+
+priv fn f_dsPallets_nailHead2(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_x: f32, z_yTop: f32, z_z: f32, z_rad: f32, z_proud: f32) needs { Geometry, Extra } {
+    f_dsPallets_rustNail1(fused, mut rng, mut m, mut out)
+    mb_cyl(mut m, mut out, v(z_x, (z_yTop - 0.0015), z_z), v(z_x, (z_yTop + z_proud), z_z), z_rad, (z_rad * 0.86), 6i32, true)
+}
+
+priv fn model_dsPallets(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_cols: [i32; 8] = [10255439i32, 11111262i32, 9136961i32, 11571552i32, 9794373i32, 8347704i32, 10453076i32, 8874566i32]
+    let z_px: [f32; 4] = [0.0, 0.006, -0.006, 0.004]
+    let z_pz: [f32; 4] = [0.0, 0.005, -0.004, 0.005]
+    let z_bx: [f32; 3] = [-0.5, 0.0, 0.5]
+    let z_bz: [f32; 3] = [-0.39, 0.0, 0.39]
+    let z_zc: [f32; 6] = [-0.413, -0.2478, -0.0826, 0.0826, 0.2478, 0.413]
+    for z_L in 0i32..4i32 {
+        let z_ox: f32 = z_px[z_L.to_u64()]
+        let z_oz: f32 = z_pz[z_L.to_u64()]
+        let z_y0: f32 = (z_L.to_f32() * 0.144)
+        let z_P: Transform = trans(v(z_ox, z_y0, z_oz))
+        let z_rz: [f32; 3] = [(z_bz[0u64] + draw(mut rng, -0.001, 0.001, fused)), (z_bz[1u64] + draw(mut rng, -0.001, 0.001, fused)), (z_bz[2u64] + draw(mut rng, -0.001, 0.001, fused))]
+        for z_k in 0i32..3i32 {
+            let z_hx: f32 = draw(mut rng, 0.58, 0.59, fused)
+            let z_hz: f32 = draw(mut rng, 0.053, 0.057, fused)
+            let z_ax: f32 = draw(mut rng, -0.0015, 0.0015, fused)
+            let z_yw: f32 = draw(mut rng, -0.004, 0.004, fused)
+            f_dsPallets_wood0(fused, mut m, mut out, z_cols[(gridlock.rng_i(mut rng, 8i32)).to_u64()], draw(mut rng, 0.78, 0.92, fused))
+            m.xf = compose(compose(compose(z_X0, z_P, fused), trans(v(z_ax, 0.011, z_rz[z_k.to_u64()])), fused), rot_y(z_yw), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hx, 0.011, z_hz), 0i32)
+        }
+        for z_j in 0i32..3i32 {
+            for z_k_2 in 0i32..3i32 {
+                let z_hx_2: f32 = draw(mut rng, 0.061, 0.067, fused)
+                let z_hz_2: f32 = draw(mut rng, 0.048, 0.051, fused)
+                let z_yw_2: f32 = draw(mut rng, -0.025, 0.025, fused)
+                let z_ci: [i32; 4] = [2i32, 5i32, 7i32, 0i32]
+                f_dsPallets_wood0(fused, mut m, mut out, z_cols[(z_ci[(gridlock.rng_i(mut rng, 4i32)).to_u64()]).to_u64()], draw(mut rng, 0.82, 0.94, fused))
+                m.xf = compose(compose(compose(z_X0, z_P, fused), trans(v((z_bx[z_j.to_u64()] + draw(mut rng, -0.002, 0.002, fused)), 0.061, (z_rz[z_k_2.to_u64()] + draw(mut rng, -0.001, 0.001, fused)))), fused), rot_y(z_yw_2), fused)
+                if (z_L >= 2i32) {
+                    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hx_2, 0.039, z_hz_2), 0.004)
+                } else {
+                    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hx_2, 0.039, z_hz_2), 0i32)
+                }
+                if (((z_j == 0i32) && (z_k_2 == 0i32)) || ((z_j == 2i32) && (z_k_2 == 2i32))) {
+                    let z_sgn: f32 = (if (z_k_2 == 0i32) { -1.0 } else { 1.0 })
+                    let z_nx: f32 = draw(mut rng, -0.02, 0.02, fused)
+                    let z_ny: f32 = draw(mut rng, -0.012, 0.012, fused)
+                    f_dsPallets_rustNail1(fused, mut rng, mut m, mut out)
+                    mb_cyl(mut m, mut out, v(z_nx, z_ny, (z_sgn * (z_hz_2 - 0.001))), v(z_nx, z_ny, (z_sgn * (z_hz_2 + 0.0025))), 0.0048, 0.0042, 6i32, true)
+                }
+            }
+        }
+        for z_j_2 in 0i32..3i32 {
+            let z_hx_3: f32 = draw(mut rng, 0.049, 0.052, fused)
+            let z_hzl: f32 = draw(mut rng, 0.478, 0.485, fused)
+            let z_zj: f32 = draw(mut rng, -0.001, 0.001, fused)
+            f_dsPallets_wood0(fused, mut m, mut out, z_cols[(gridlock.rng_i(mut rng, 8i32)).to_u64()], draw(mut rng, 0.8, 0.92, fused))
+            m.xf = compose(compose(z_X0, z_P, fused), trans(v(z_bx[z_j_2.to_u64()], 0.111, z_zj)), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hx_3, 0.011, z_hzl), 0i32)
+        }
+        for z_j_3 in 0i32..6i32 {
+            if ((z_L == 3i32) && (z_j_3 == 3i32)) {
+                let z_bcol: i32 = z_cols[(gridlock.rng_i(mut rng, 8i32)).to_u64()]
+                let z_brough: f32 = draw(mut rng, 0.76, 0.9, fused)
+                let z_bhz: f32 = draw(mut rng, 0.071, 0.073, fused)
+                let z_zpos: f32 = (z_zc[z_j_3.to_u64()] + draw(mut rng, -0.001, 0.001, fused))
+                let z_byaw: f32 = draw(mut rng, -0.006, 0.006, fused)
+                f_dsPallets_wood0(fused, mut m, mut out, z_bcol, z_brough)
+                m.xf = compose(compose(compose(z_X0, z_P, fused), trans(v(-0.2775, 0.133, z_zpos)), fused), rot_y(z_byaw), fused)
+                mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.3125, 0.011, z_bhz), 0i32)
+                let _eval_1: f32 = draw(mut rng, -0.03, 0.03, fused)
+                f_dsPallets_nailHead2(fused, mut rng, mut m, mut out, -0.2225, 0.011, _eval_1, 0.0052, 0.0024)
+                let _eval_2: f32 = draw(mut rng, -0.03, 0.03, fused)
+                f_dsPallets_nailHead2(fused, mut rng, mut m, mut out, 0.2775, 0.011, _eval_2, 0.0052, 0.0024)
+                for z_t in 0i32..3i32 {
+                    f_dsPallets_wood0(fused, mut m, mut out, 12558442i32, draw(mut rng, 0.82, 0.92, fused))
+                    let z_tl: f32 = draw(mut rng, 0.03, 0.052, fused)
+                    let z_tw: f32 = draw(mut rng, 0.007, 0.013, fused)
+                    let z_th: f32 = draw(mut rng, 0.0035, 0.006, fused)
+                    let z_ty: f32 = draw(mut rng, -0.003, 0.003, fused)
+                    let z_tz: f32 = draw(mut rng, ((-(z_bhz)) * 0.72), (z_bhz * 0.72), fused)
+                    mb_box(mut m, mut out, v((mad(z_tl, 0.5, 0.3125, fused) - 0.012), z_ty, z_tz), v(mad(z_tl, 0.5, 0.012, fused), z_th, z_tw), 0i32)
+                }
+                let z_tilt: f32 = draw(mut rng, 0.012, 0.02, fused)
+                let z_zsh: f32 = draw(mut rng, -0.003, 0.003, fused)
+                f_dsPallets_wood0(fused, mut m, mut out, z_bcol, z_brough)
+                m.xf = compose(compose(compose(compose(z_X0, z_P, fused), trans(v(0.5, 0.122, (z_zpos + z_zsh))), fused), rot_z(z_tilt), fused), trans(v(-0.12, 0.011, 0.0)), fused)
+                mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.21, 0.011, z_bhz), 0i32)
+                let _eval_3: f32 = draw(mut rng, -0.032, -0.015, fused)
+                f_dsPallets_nailHead2(fused, mut rng, mut m, mut out, 0.12, 0.011, _eval_3, 0.005, 0.0024)
+                let _eval_4: f32 = draw(mut rng, 0.015, 0.032, fused)
+                f_dsPallets_nailHead2(fused, mut rng, mut m, mut out, 0.12, 0.011, _eval_4, 0.005, 0.0024)
+                for z_t_2 in 0i32..2i32 {
+                    f_dsPallets_wood0(fused, mut m, mut out, 12558442i32, draw(mut rng, 0.82, 0.92, fused))
+                    let z_tl_2: f32 = draw(mut rng, 0.03, 0.048, fused)
+                    let z_tw_2: f32 = draw(mut rng, 0.008, 0.014, fused)
+                    let z_th_2: f32 = draw(mut rng, 0.0035, 0.006, fused)
+                    let z_ty_2: f32 = draw(mut rng, -0.003, 0.003, fused)
+                    let z_tz_2: f32 = draw(mut rng, ((-(z_bhz)) * 0.68), (z_bhz * 0.68), fused)
+                    mb_box(mut m, mut out, v((mad((-(z_tl_2)), 0.5, -0.21, fused) + 0.012), z_ty_2, z_tz_2), v(mad(z_tl_2, 0.5, 0.012, fused), z_th_2, z_tw_2), 0i32)
+                }
+                continue
+            }
+            let z_hx_4: f32 = draw(mut rng, 0.58, 0.59, fused)
+            let z_hz_3: f32 = draw(mut rng, 0.07, 0.073, fused)
+            let z_ax_2: f32 = draw(mut rng, -0.0015, 0.0015, fused)
+            let z_az: f32 = draw(mut rng, -0.001, 0.001, fused)
+            let z_yw_3: f32 = draw(mut rng, -0.005, 0.005, fused)
+            f_dsPallets_wood0(fused, mut m, mut out, z_cols[(gridlock.rng_i(mut rng, 8i32)).to_u64()], draw(mut rng, 0.74, 0.9, fused))
+            m.xf = compose(compose(compose(z_X0, z_P, fused), trans(v(z_ax_2, 0.133, (z_zc[z_j_3.to_u64()] + z_az))), fused), rot_y(z_yw_3), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hx_4, 0.011, z_hz_3), 0i32)
+            if (z_L == 3i32) {
+                let _eval_5: f32 = draw(mut rng, -0.032, 0.032, fused)
+                f_dsPallets_nailHead2(fused, mut rng, mut m, mut out, (-0.5 - z_ax_2), 0.011, _eval_5, 0.0052, 0.0024)
+                let _eval_6: f32 = draw(mut rng, -0.032, 0.032, fused)
+                f_dsPallets_nailHead2(fused, mut rng, mut m, mut out, (0.5 - z_ax_2), 0.011, _eval_6, 0.0052, 0.0024)
+                if ((z_j_3 == 1i32) || (z_j_3 == 5i32)) {
+                    let _eval_7: f32 = draw(mut rng, -0.03, 0.03, fused)
+                    f_dsPallets_nailHead2(fused, mut rng, mut m, mut out, (-(z_ax_2)), 0.011, _eval_7, 0.005, 0.0022)
+                }
+                if ((z_j_3 == 1i32) || (z_j_3 == 4i32)) {
+                    f_dsPallets_wood0(fused, mut m, mut out, 4009245i32, 0.95)
+                    let z_cx: f32 = (if (z_j_3 == 1i32) { draw(mut rng, -0.33, -0.22, fused) } else { draw(mut rng, 0.18, 0.32, fused) })
+                    mb_box(mut m, mut out, v(z_cx, 0.0112, draw(mut rng, -0.04, 0.04, fused)), v(draw(mut rng, 0.05, 0.1, fused), 0.0007, 0.0018), 0i32)
+                }
+            }
+        }
+    }
+    f_dsPallets_wood0(fused, mut m, mut out, 12755052i32, draw(mut rng, 0.82, 0.92, fused))
+    m.xf = compose(compose(z_X0, trans(v(0.125, 0.576, 0.24)), fused), rot_y(draw(mut rng, -0.5, 0.5, fused)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0016, 0.0), v(0.045, 0.0016, 0.006), 0i32)
+    f_dsPallets_wood0(fused, mut m, mut out, 12162402i32, draw(mut rng, 0.84, 0.94, fused))
+    m.xf = compose(compose(z_X0, trans(v(0.06, 0.576, 0.268)), fused), rot_y(draw(mut rng, -0.9, 0.9, fused)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0012, 0.0), v(0.028, 0.0012, 0.0045), 0i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsPallets")
+pub fn grid_placed_dsPallets(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsPallets(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

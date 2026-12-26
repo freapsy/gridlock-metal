@@ -1,0 +1,23 @@
+namespace gridlock
+
+// The caller passes the front axle's half-track, including model-specific
+// overrides, and the distance between axles. Angles are in radians.
+@export("grid_steer_at")
+pub fn steer_at(wheel: i32, centre: f32, front_track: f32, wheelbase: f32) -> f32 needs { Math } {
+    if wheel > 1 || (centre > -0.00001 && centre < 0.00001) { return 0.0 }
+    let tangent = Math.tan(centre)
+    let offset = if (wheel & 1) != 0 { front_track } else { -front_track }
+    let scale = 1.0f32 - tangent * offset / wheelbase
+    Math.atan(tangent / (if scale > 0.55 { scale } else { 0.55 }))
+}
+
+test "rear wheels and dead zone stay straight, inside front wheel turns more" {
+    provide { Math } {
+        assert steer_at(2, 0.5, 0.8, 2.5) == 0.0
+        assert steer_at(3, -0.5, 0.8, 2.5) == 0.0
+        assert steer_at(0, -0.000009, 0.8, 2.5) == 0.0
+        assert steer_at(1, 0.00001, 0.8, 2.5) > 0.0
+        assert steer_at(1, 0.4, 0.8, 2.5) > steer_at(0, 0.4, 0.8, 2.5)
+        assert steer_at(0, -0.4, 0.8, 2.5) < steer_at(1, -0.4, 0.8, 2.5)
+    }
+}

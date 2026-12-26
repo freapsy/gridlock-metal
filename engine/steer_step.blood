@@ -1,0 +1,54 @@
+namespace gridlock
+
+// Komorebi brush model and countersteer assist (MIT, Leonxlnx/komorebi).
+priv fn steer_abs(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+priv fn steer_sign(x: f32) -> f32 { if x < 0.0 { -1.0 } else { 1.0 } }
+priv fn steer_share(x: f32) -> f32 {
+    1.0f32 - std.f32.cbrt(1.0f32 - clamp(x, 0.0, 0.999))
+}
+priv fn steer_beyond(x: f32, dead: f32) -> f32 {
+    let a = steer_abs(x) - dead
+    if a <= 0.0 { 0.0 } else { steer_sign(x) * (a*a) / (a+dead) }
+}
+
+// Speed and sideslip are also used by the chassis yaw correction.
+@derive(Copy) @repr(C) pub struct Steering {
+    steer: f32
+    speed: f32
+    beta: f32
+}
+@export("grid_steer_step")
+pub fn steer_step(wb: f32, grip: f32, limit: f32, turn: f32, sp: f32, side: f32,
+                  gear: i32, previous: f32, input: f32, faint: f32, time: f32,
+                  id: i32, dt: f32) -> Steering needs { Math } {
+    let speed = Math.sqrt(sp.fma(sp, side * side))
+    let beta = if speed > 3.0 && gear > 0 {
+        Math.atan2(side, sp) * clamp((speed - 3.0) / 5.0, 0.0, 1.0)
+    } else { 0.0 }
+    let curve = Math.atan(wb * 9.81 * grip * 1.12 / std.f32.max(sp * sp, 1.0))
+    let lock = clamp(curve + 0.072, 0.048, limit)
+    let disturbance = if faint > 0.0 {
+        (0.25f32 + 0.5 * faint) * Math.sin(time.fma(2.1, id.to_f32() * 1.7))
+    } else { 0.0 }
+    let command = clamp(input + disturbance, -1.0, 1.0)
+    let share = steer_sign(command) * steer_share(0.96 * steer_abs(command)) / steer_share(0.96)
+    let linear = clamp(curve / std.f32.max(curve + 0.072, 0.0001), 0.0, 1.0)
+    let want = lock * linear.fma(command, (1.0 - linear) * share)
+    if sp > 3.0 {
+        let assist = clamp(steer_beyond(beta, 0.05) * 0.72, -0.44, 0.44)
+        want = clamp(want + assist, -limit, limit)
+    }
+    let returning = steer_abs(want) < steer_abs(previous) || want * previous < 0.0
+    let quick = (if returning { 12.0f32 } else { 7.2f32 }) * turn
+    let target = (previous - want).fma(Math.exp(-quick * dt), want)
+    let steer = previous + clamp(target - previous, -9.0 * dt, 9.0 * dt)
+    Steering { steer: steer, speed: speed, beta: beta }
+}
+
+test "steering obeys rack speed and disables sideslip assistance in reverse" {
+    provide { Math } {
+        let s = steer_step(2.5, 1.0, 0.65, 1.4, -4.0, 3.0, 0, -0.65, 1.0, 0.0, 0.0, 1, 0.01)
+        assert s.beta == 0.0 && s.speed == 5.0
+        assert s.steer >= -0.561 && s.steer <= -0.559
+    }
+}

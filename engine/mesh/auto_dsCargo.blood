@@ -1,0 +1,233 @@
+namespace mesh
+
+// Generated from auto_parts.h::dsCargo
+
+priv fn f_dsCargo_tape0(fused: bool, mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, z_c: V3, z_h: V3, z_axis: i32, z_cross: bool) needs { Geometry, Extra } {
+    m.st = finish((if gridlock.rng_chance(mut rng, 0.5) { 0xC9A772u32 } else { 0xBF9A62u32 }), 0i32, 0.5, 0.0, 0.0)
+    let z_tw: f32 = 0.052
+    let z_topY: f32 = (z_c.y + z_h.y)
+    if (z_axis == 0i32) {
+        mb_box(mut m, mut out, v(z_c.x, (z_topY + 0.0015), z_c.z), v((z_h.x + 0.0008), 0.0015, (z_tw * 0.5)), 0i32)
+        mb_box(mut m, mut out, v(((z_c.x - z_h.x) - 0.0012), (z_topY - 0.036), z_c.z), v(0.0015, 0.037, (z_tw * 0.5)), 0i32)
+        mb_box(mut m, mut out, v(((z_c.x + z_h.x) + 0.0012), (z_topY - 0.036), z_c.z), v(0.0015, 0.037, (z_tw * 0.5)), 0i32)
+        if z_cross {
+            mb_box(mut m, mut out, v((z_c.x + draw(mut rng, -0.06, 0.06, fused)), (z_topY + 0.0032), z_c.z), v((z_tw * 0.4), 0.0009, (z_h.z - 0.004)), 0i32)
+        }
+    } else {
+        mb_box(mut m, mut out, v(z_c.x, (z_topY + 0.0015), z_c.z), v((z_tw * 0.5), 0.0015, (z_h.z + 0.0008)), 0i32)
+        mb_box(mut m, mut out, v(z_c.x, (z_topY - 0.036), ((z_c.z - z_h.z) - 0.0012)), v((z_tw * 0.5), 0.037, 0.0015), 0i32)
+        mb_box(mut m, mut out, v(z_c.x, (z_topY - 0.036), ((z_c.z + z_h.z) + 0.0012)), v((z_tw * 0.5), 0.037, 0.0015), 0i32)
+        if z_cross {
+            mb_box(mut m, mut out, v(z_c.x, (z_topY + 0.0032), (z_c.z + draw(mut rng, -0.06, 0.06, fused))), v((z_h.x - 0.004), 0.0009, (z_tw * 0.4)), 0i32)
+        }
+    }
+}
+
+priv fn f_dsCargo_sticker1(fused: bool, mut m: Builder, mut out: [Command], z_p: V3, z_face: i32, z_w: f32, z_h: f32, z_col: u32, z_mark: u32) needs { Geometry, Extra } {
+    m.st = finish(0xF0ECDFu32, 0i32, 0.62, 0.0, 0.0)
+    if (z_face == 0i32) {
+        mb_box(mut m, mut out, v((z_p.x + 0.0011), z_p.y, z_p.z), v(0.0011, (z_h * 0.5), (z_w * 0.5)), 0i32)
+        m.st = finish(z_mark, 0i32, 0.64, 0.0, 0.0)
+        mb_box(mut m, mut out, v((z_p.x + 0.0025), mad(z_h, 0.24, z_p.y, fused), z_p.z), v(0.0008, (z_h * 0.16), (z_w * 0.37)), 0i32)
+        mb_box(mut m, mut out, v((z_p.x + 0.0025), mad((-(z_h)), 0.2, z_p.y, fused), z_p.z), v(0.0008, (z_h * 0.1), (z_w * 0.22)), 0i32)
+    } else if (z_face == 1i32) {
+        mb_box(mut m, mut out, v((z_p.x - 0.0011), z_p.y, z_p.z), v(0.0011, (z_h * 0.5), (z_w * 0.5)), 0i32)
+        m.st = finish(z_mark, 0i32, 0.64, 0.0, 0.0)
+        mb_box(mut m, mut out, v((z_p.x - 0.0025), mad(z_h, 0.24, z_p.y, fused), z_p.z), v(0.0008, (z_h * 0.16), (z_w * 0.37)), 0i32)
+        mb_box(mut m, mut out, v((z_p.x - 0.0025), mad((-(z_h)), 0.2, z_p.y, fused), z_p.z), v(0.0008, (z_h * 0.1), (z_w * 0.22)), 0i32)
+    } else if (z_face == 2i32) {
+        mb_box(mut m, mut out, v(z_p.x, z_p.y, (z_p.z + 0.0011)), v((z_w * 0.5), (z_h * 0.5), 0.0011), 0i32)
+        m.st = finish(z_mark, 0i32, 0.64, 0.0, 0.0)
+        mb_box(mut m, mut out, v(z_p.x, mad(z_h, 0.24, z_p.y, fused), (z_p.z + 0.0025)), v((z_w * 0.37), (z_h * 0.16), 0.0008), 0i32)
+        mb_box(mut m, mut out, v(z_p.x, mad((-(z_h)), 0.2, z_p.y, fused), (z_p.z + 0.0025)), v((z_w * 0.22), (z_h * 0.1), 0.0008), 0i32)
+    } else {
+        mb_box(mut m, mut out, v(z_p.x, z_p.y, (z_p.z - 0.0011)), v((z_w * 0.5), (z_h * 0.5), 0.0011), 0i32)
+        m.st = finish(z_mark, 0i32, 0.64, 0.0, 0.0)
+        mb_box(mut m, mut out, v(z_p.x, mad(z_h, 0.24, z_p.y, fused), (z_p.z - 0.0025)), v((z_w * 0.37), (z_h * 0.16), 0.0008), 0i32)
+        mb_box(mut m, mut out, v(z_p.x, mad((-(z_h)), 0.2, z_p.y, fused), (z_p.z - 0.0025)), v((z_w * 0.22), (z_h * 0.1), 0.0008), 0i32)
+    }
+}
+
+priv fn f_dsCargo_labelTop2(fused: bool, mut m: Builder, mut out: [Command], z_p: V3, z_w: f32, z_d: f32, z_yOff: f32, z_mark: u32) needs { Geometry, Extra } {
+    m.st = finish(0xF0ECDFu32, 0i32, 0.62, 0.0, 0.0)
+    mb_box(mut m, mut out, v(z_p.x, (z_p.y + z_yOff), z_p.z), v((z_w * 0.5), 0.0009, (z_d * 0.5)), 0i32)
+    m.st = finish(z_mark, 0i32, 0.64, 0.0, 0.0)
+    mb_box(mut m, mut out, v(z_p.x, ((z_p.y + z_yOff) + 0.0014), z_p.z), v((z_w * 0.36), 0.0008, (z_d * 0.28)), 0i32)
+    mb_box(mut m, mut out, v(z_p.x, ((z_p.y + z_yOff) + 0.0014), mad(z_d, 0.32, z_p.z, fused)), v((z_w * 0.22), 0.0008, (z_d * 0.1)), 0i32)
+}
+
+priv fn f_dsCargo_carton3(fused: bool, mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, z_X0: Transform, z_c: V3, z_h: V3, z_col: u32, z_axis: i32, z_cross: bool) needs { Geometry, Extra } {
+    m.st = finish(z_col, 0i32, (0.86 + draw(mut rng, -0.05, 0.04, fused)), 0.0, 0.0)
+    m.xf = z_X0
+    mb_roundBox(mut m, mut out, z_c, z_h, 0.007)
+    f_dsCargo_tape0(fused, mut m, mut out, mut rng, z_c, z_h, z_axis, z_cross)
+    m.xf = z_X0
+}
+
+priv fn model_dsCargo(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_X0: Transform = m.xf
+    let z_palTop: f32 = 0.146
+    let z_botCol: [u32; 3] = [0x9C7A4Fu32, 0xA9875Bu32, 0x93714Au32]
+    for z_i in 0i32..3i32 {
+        let z_zc: f32 = (mad(0.48, z_i.to_f32(), -0.48, fused) + draw(mut rng, -0.004, 0.004, fused))
+        let z_len: f32 = (0.546 + draw(mut rng, -0.004, 0.002, fused))
+        let z_yaw: f32 = draw(mut rng, -0.004, 0.004, fused)
+        m.st = finish(z_botCol[z_i.to_u64()], 8i32, 0.82, 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v(0.0, 0.013, z_zc)), fused), rot_y(z_yaw), fused)
+        mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(z_len, 0.013, 0.05), 0.0035)
+    }
+    let z_strCol: [u32; 3] = [0xA07E52u32, 0x967349u32, 0xAA885Cu32]
+    for z_i_2 in 0i32..3i32 {
+        let z_xc: f32 = (mad(0.48, z_i_2.to_f32(), -0.48, fused) + draw(mut rng, -0.003, 0.003, fused))
+        let z_len_2: f32 = (0.546 + draw(mut rng, -0.004, 0.002, fused))
+        let z_yaw_2: f32 = draw(mut rng, -0.003, 0.003, fused)
+        m.st = finish(z_strCol[z_i_2.to_u64()], 8i32, 0.8, 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v(z_xc, 0.074, 0.0)), fused), rot_y(z_yaw_2), fused)
+        mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.05, 0.048, z_len_2), 0.004)
+    }
+    let z_deckCol: [u32; 7] = [0xB08D5Eu32, 0xA58152u32, 0xBB9666u32, 0xA07C4Eu32, 0xB69263u32, 0x9E7A4Cu32, 0xB38F60u32]
+    let z_deckZ: [f32; 7] = [0.0; 7]
+    for z_i_3 in 0i32..7i32 {
+        let z_zc_2: f32 = mad(0.160833, z_i_3.to_f32(), -0.4825, fused)
+        z_deckZ[z_i_3.to_u64()] = z_zc_2
+        let z_len_3: f32 = (0.549 + draw(mut rng, -0.003, 0.001, fused))
+        let z_yaw_3: f32 = draw(mut rng, -0.003, 0.003, fused)
+        m.st = finish(z_deckCol[z_i_3.to_u64()], 8i32, (0.78 + draw(mut rng, 0.0, 0.06, fused)), 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v(0.0, 0.134, (z_zc_2 + draw(mut rng, -0.002, 0.002, fused)))), fused), rot_y(z_yaw_3), fused)
+        mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(z_len_3, 0.012, 0.0675), 0.003)
+    }
+    m.st = finish(0x5C5852u32, 7i32, 0.55, 0.0, 0.9)
+    for z_i_4 in 0i32..7i32 {
+        for z_k in 0i32..3i32 {
+            let z_nx: f32 = (mad(0.48, z_k.to_f32(), -0.48, fused) + draw(mut rng, -0.006, 0.006, fused))
+            let z_nz: f32 = (z_deckZ[z_i_4.to_u64()] + draw(mut rng, -0.02, 0.02, fused))
+            mb_cyl(mut m, mut out, v(z_nx, (z_palTop - 0.001), z_nz), v(z_nx, (z_palTop + 0.0022), z_nz), 0.0075, 0.0062, 6i32, true)
+        }
+    }
+    let z_aC: V3 = v(-0.27, 0.346, -0.27)
+    let z_aH: V3 = v(0.27, 0.2, 0.27)
+    let z_bC: V3 = v(0.27, 0.346, -0.26)
+    let z_bH: V3 = v(0.27, 0.2, 0.26)
+    let z_cC: V3 = v(-0.27, 0.346, 0.27)
+    let z_cH: V3 = v(0.26, 0.2, 0.27)
+    let z_dC: V3 = v(0.26, 0.346, 0.27)
+    let z_dH: V3 = v(0.27, 0.2, 0.27)
+    f_dsCargo_carton3(fused, mut m, mut out, mut rng, z_X0, z_aC, z_aH, 0xB38E60u32, 0i32, false)
+    f_dsCargo_carton3(fused, mut m, mut out, mut rng, z_X0, z_bC, z_bH, 0xA98252u32, 0i32, true)
+    f_dsCargo_carton3(fused, mut m, mut out, mut rng, z_X0, z_cC, z_cH, 0xBD9768u32, 1i32, false)
+    f_dsCargo_carton3(fused, mut m, mut out, mut rng, z_X0, z_dC, z_dH, 0xAD8757u32, 0i32, false)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(-0.27, 0.478, -0.54), 3i32, 0.13, 0.085, 0u32, 0xC23B2Au32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(-0.54, 0.468, -0.36), 1i32, 0.1, 0.07, 0u32, 0x2B2A28u32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(0.54, 0.47, -0.38), 0i32, 0.12, 0.08, 0u32, 0x2F5F96u32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(0.38, 0.476, -0.52), 3i32, 0.1, 0.065, 0u32, 0xD9B23Au32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(-0.53, 0.462, 0.34), 1i32, 0.11, 0.075, 0u32, 0xC23B2Au32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(-0.38, 0.474, 0.54), 2i32, 0.14, 0.085, 0u32, 0x2B2A28u32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(0.53, 0.466, 0.3), 0i32, 0.1, 0.07, 0u32, 0x2F5F96u32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(0.32, 0.472, 0.54), 2i32, 0.12, 0.08, 0u32, 0xC23B2Au32)
+    let z_eC: V3 = v(-0.24, 0.716, -0.25)
+    let z_eH: V3 = v(0.28, 0.17, 0.25)
+    let z_gC: V3 = v(-0.26, 0.716, 0.27)
+    let z_gH: V3 = v(0.26, 0.17, 0.27)
+    let z_hC: V3 = v(0.26, 0.716, 0.28)
+    let z_hH: V3 = v(0.26, 0.17, 0.26)
+    f_dsCargo_carton3(fused, mut m, mut out, mut rng, z_X0, z_eC, z_eH, 0xB08A5Au32, 0i32, true)
+    f_dsCargo_carton3(fused, mut m, mut out, mut rng, z_X0, z_gC, z_gH, 0xAA8353u32, 1i32, false)
+    f_dsCargo_carton3(fused, mut m, mut out, mut rng, z_X0, z_hC, z_hH, 0xBA9465u32, 0i32, false)
+    let z_fXlo: f32 = 0.04
+    let z_fXhi: f32 = 0.52
+    let z_fYlo: f32 = 0.546
+    let z_fYhi: f32 = 0.886
+    let z_fZlo: f32 = -0.52
+    let z_fZhi: f32 = 0.0
+    let z_fDepth: f32 = 0.06
+    let z_fCol: u32 = 0xC09A6Bu32
+    m.st = finish(z_fCol, 0i32, 0.86, 0.0, 0.0)
+    m.xf = z_X0
+    mb_roundBox(mut m, mut out, v(0.25, 0.716, -0.26), v(0.21, 0.17, 0.26), 0.007)
+    f_dsCargo_tape0(fused, mut m, mut out, mut rng, v(0.28, 0.716, -0.26), v(0.24, 0.17, 0.26), 1i32, false)
+    m.xf = z_X0
+    let z_xf: f32 = mad((-(z_fDepth)), 0.5, z_fXhi, fused)
+    m.st = finish(z_fCol, 0i32, 0.86, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(z_xf, 0.8485, -0.26), v((z_fDepth * 0.5), 0.0375, 0.26), 0.005)
+    mb_roundBox(mut m, mut out, v(z_xf, 0.5835, -0.26), v((z_fDepth * 0.5), 0.0375, 0.26), 0.005)
+    mb_roundBox(mut m, mut out, v(z_xf, 0.716, -0.0375), v((z_fDepth * 0.5), 0.095, 0.0375), 0.005)
+    mb_roundBox(mut m, mut out, v(z_xf, 0.716, -0.4825), v((z_fDepth * 0.5), 0.095, 0.0375), 0.005)
+    let z_xo: f32 = 0.52
+    let z_xi: f32 = 0.464
+    let z_oy0: f32 = 0.621
+    let z_oy1: f32 = 0.811
+    let z_oz0: f32 = -0.445
+    let z_oz1: f32 = -0.075
+    let z_iy0: f32 = 0.661
+    let z_iy1: f32 = 0.771
+    let z_iz0: f32 = -0.405
+    let z_iz1: f32 = -0.115
+    mb_quad(mut m, mut out, v(z_xo, z_oy0, z_oz1), v(z_xo, z_oy0, z_oz0), v(z_xi, z_iy0, z_iz0), v(z_xi, z_iy0, z_iz1))
+    mb_quad(mut m, mut out, v(z_xo, z_oy1, z_oz0), v(z_xo, z_oy1, z_oz1), v(z_xi, z_iy1, z_iz1), v(z_xi, z_iy1, z_iz0))
+    mb_quad(mut m, mut out, v(z_xo, z_oy1, z_oz1), v(z_xo, z_oy0, z_oz1), v(z_xi, z_iy0, z_iz1), v(z_xi, z_iy1, z_iz1))
+    mb_quad(mut m, mut out, v(z_xo, z_oy0, z_oz0), v(z_xo, z_oy1, z_oz0), v(z_xi, z_iy1, z_iz0), v(z_xi, z_iy0, z_iz0))
+    m.st = finish(0xA67F50u32, 0i32, 0.88, 0.0, 0.0)
+    mb_quad(mut m, mut out, v(z_xi, z_iy0, z_iz1), v(z_xi, z_iy0, z_iz0), v(z_xi, z_iy1, z_iz0), v(z_xi, z_iy1, z_iz1))
+    f_dsCargo_sticker1(fused, mut m, mut out, v(0.28, 0.5835, -0.26), 0i32, 0.12, 0.07, 0u32, 0xC23B2Au32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(0.3, 0.715, -0.52), 3i32, 0.1, 0.07, 0u32, 0x2B2A28u32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(-0.52, 0.742, -0.33), 1i32, 0.11, 0.075, 0u32, 0x2B2A28u32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(-0.36, 0.744, -0.5), 3i32, 0.14, 0.085, 0u32, 0x2F5F96u32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(-0.52, 0.736, 0.32), 1i32, 0.12, 0.08, 0u32, 0xD9B23Au32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(-0.3, 0.742, 0.54), 2i32, 0.1, 0.075, 0u32, 0xC23B2Au32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(0.52, 0.744, 0.42), 0i32, 0.13, 0.08, 0u32, 0x2B2A28u32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(0.28, 0.738, 0.54), 2i32, 0.14, 0.085, 0u32, 0x2F5F96u32)
+    let z_iC: V3 = v(-0.2, 1.036, -0.27)
+    let z_iH: V3 = v(0.31, 0.15, 0.22)
+    let z_jC: V3 = v(0.31, 1.036, -0.25)
+    let z_jH: V3 = v(0.2, 0.15, 0.25)
+    let z_kC: V3 = v(-0.25, 1.036, 0.28)
+    let z_kH: V3 = v(0.26, 0.15, 0.25)
+    let z_lC: V3 = v(0.265, 1.036, 0.3)
+    let z_lH: V3 = v(0.255, 0.15, 0.22)
+    f_dsCargo_carton3(fused, mut m, mut out, mut rng, z_X0, z_iC, z_iH, 0xB69062u32, 0i32, true)
+    f_dsCargo_carton3(fused, mut m, mut out, mut rng, z_X0, z_jC, z_jH, 0xA47D4Eu32, 1i32, false)
+    f_dsCargo_carton3(fused, mut m, mut out, mut rng, z_X0, z_kC, z_kH, 0xBD9768u32, 0i32, false)
+    f_dsCargo_carton3(fused, mut m, mut out, mut rng, z_X0, z_lC, z_lH, 0xB08A5Au32, 0i32, true)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(-0.51, 0.96, -0.3), 1i32, 0.12, 0.075, 0u32, 0xC23B2Au32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(-0.3, 0.966, -0.49), 3i32, 0.14, 0.085, 0u32, 0x2B2A28u32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(-0.2, 0.968, -0.05), 2i32, 0.1, 0.065, 0u32, 0x2F5F96u32)
+    f_dsCargo_labelTop2(fused, mut m, mut out, v(-0.3, 1.186, -0.33), 0.15, 0.1, 0.0019, 0x2B2A28u32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(0.51, 0.956, -0.28), 0i32, 0.12, 0.075, 0u32, 0xD9B23Au32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(0.34, 0.966, -0.5), 3i32, 0.1, 0.07, 0u32, 0xC23B2Au32)
+    f_dsCargo_labelTop2(fused, mut m, mut out, v(0.34, 1.186, -0.14), 0.13, 0.09, 0.0019, 0xC23B2Au32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(-0.25, 0.958, 0.53), 2i32, 0.14, 0.08, 0u32, 0x2B2A28u32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(-0.51, 0.966, 0.4), 1i32, 0.1, 0.07, 0u32, 0x2F5F96u32)
+    f_dsCargo_labelTop2(fused, mut m, mut out, v(-0.24, 1.186, 0.42), 0.16, 0.1, 0.0019, 0x2F5F96u32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(0.52, 0.962, 0.34), 0i32, 0.14, 0.085, 0u32, 0xC23B2Au32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(0.3, 0.958, 0.52), 2i32, 0.1, 0.07, 0u32, 0x2B2A28u32)
+    f_dsCargo_sticker1(fused, mut m, mut out, v(0.3, 0.966, 0.08), 3i32, 0.12, 0.075, 0u32, 0xD9B23Au32)
+    f_dsCargo_labelTop2(fused, mut m, mut out, v(0.3, 1.186, 0.3), 0.14, 0.09, 0.0019, 0x2B2A28u32)
+    m.st = finish(0xDBE6ECu32, 0i32, 0.48, 0.0, 0.0)
+    m.xf = z_X0
+    mb_box(mut m, mut out, v(0.5425, 0.32, 0.0), v(0.0025, 0.09, 0.5425), 0i32)
+    mb_box(mut m, mut out, v(-0.5425, 0.32, 0.0), v(0.0025, 0.09, 0.5425), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.32, 0.5425), v(0.545, 0.09, 0.0025), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.32, -0.5425), v(0.545, 0.09, 0.0025), 0i32)
+    mb_box(mut m, mut out, v(0.5215, 1.138, 0.015), v(0.0015, 0.048, 0.517), 0i32)
+    mb_box(mut m, mut out, v(-0.5115, 1.138, 0.015), v(0.0015, 0.048, 0.517), 0i32)
+    mb_box(mut m, mut out, v(0.005, 1.138, 0.5315), v(0.518, 0.048, 0.0015), 0i32)
+    mb_box(mut m, mut out, v(0.005, 1.138, -0.5015), v(0.518, 0.048, 0.0015), 0i32)
+    mb_box(mut m, mut out, v(0.4955, 1.1875, 0.015), v(0.0255, 0.0015, 0.517), 0i32)
+    mb_box(mut m, mut out, v(-0.4855, 1.1875, 0.015), v(0.0255, 0.0015, 0.517), 0i32)
+    mb_box(mut m, mut out, v(0.005, 1.1875, 0.5065), v(0.518, 0.0015, 0.0255), 0i32)
+    mb_box(mut m, mut out, v(0.005, 1.1875, -0.4765), v(0.518, 0.0015, 0.0255), 0i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsCargo")
+pub fn grid_placed_dsCargo(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsCargo(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

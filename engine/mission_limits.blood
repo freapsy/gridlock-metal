@@ -1,0 +1,74 @@
+namespace gridlock
+
+// Only story missions index these tables. Idle and side jobs use their own
+// defaults in Missions::step. An invalid result must not overwrite those.
+@derive(Copy) @repr(C) pub struct MissionLimits {
+    cap: f32
+    grip: f32
+    ease: f32
+    base_cap: f32
+    valid: bool
+}
+
+priv fn story_limits(cur: i32, st: i32, t: f32, n2: f32, n4: f32, n5: f32,
+                     hero_x: f32) -> MissionLimits {
+    if cur < 0 || cur >= 12 {
+        return MissionLimits { cap: 0.0, grip: 0.0, ease: 0.0, base_cap: 0.0, valid: false }
+    }
+    let i = cur.to_u64()
+    let caps = [0.0f32, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 0.0, 0.0, 4.0]
+    let grips = [1.0f32, 6.0, 5.0, 1.0, 1.0, 1.0, 3.0, 6.0, 6.0, 1.0, 1.0, 5.0]
+    let traffic = [1.0f32, 0.45, 0.5, 0.45, 0.4, 1.0, 1.0, 0.45, 0.4, 0.35, 1.0, 0.45]
+    let suppress = match cur {
+        1 => st != 2,
+        2 => st < 2 || (st == 2 && t < 15.0),
+        7 => st < 5 || n2 > 0.0,
+        8 => st < 3 || n4 > 1.0,
+        11 => st < 2 || (st == 2 && n5 == 0.0) || (st == 4 && n2 > 0.0),
+        _ => false
+    }
+    let clear_road = (cur == 4 && hero_x < -300.0) || (cur == 9 && hero_x < -60.0)
+    MissionLimits {
+        cap: if suppress { 0.0 } else { caps[i] },
+        grip: grips[i],
+        ease: if clear_road { 0.1 } else { traffic[i] },
+        // Mission 11 can start the pursuit later in the same tick.
+        base_cap: caps[i],
+        valid: true
+    }
+}
+
+@export("grid_mission_limits")
+pub fn mission_limits(cur: i32, st: i32, t: f32, n2: f32, n4: f32, n5: f32,
+                      hero_x: f32) -> MissionLimits {
+    story_limits(cur, st, t, n2, n4, n5, hero_x)
+}
+
+test "idle and side jobs have no story settings" {
+    for cur in [-1i32, 12, 20, 25] {
+        assert !story_limits(cur, 0, 0.0, 0.0, 0.0, 0.0, 0.0).valid
+    }
+}
+
+test "mission two releases the cap exactly at fifteen seconds" {
+    let before = story_limits(2, 2, 14.999, 0.0, 0.0, 0.0, 0.0)
+    let at = story_limits(2, 2, 15.0, 0.0, 0.0, 0.0, 0.0)
+    assert before.valid && before.cap == 0.0
+    assert at.valid && at.cap == 1.0 && at.grip == 5.0 && at.ease == 0.5
+}
+
+test "mission eleven consults different counters by stage" {
+    let waiting = story_limits(11, 2, 0.0, 0.0, 0.0, 0.0, 0.0)
+    assert waiting.cap == 0.0 && waiting.base_cap == 4.0
+    assert story_limits(11, 2, 0.0, 1.0, 0.0, 1.0, 0.0).cap == 4.0
+    assert story_limits(11, 4, 0.0, 1.0, 0.0, 1.0, 0.0).cap == 0.0
+    assert story_limits(11, 4, 0.0, 0.0, 0.0, 0.0, 0.0).cap == 4.0
+}
+
+test "traffic thresholds are strict and confined to their missions" {
+    assert story_limits(4, 0, 0.0, 0.0, 0.0, 0.0, -301.0).ease == 0.1f32
+    assert story_limits(4, 0, 0.0, 0.0, 0.0, 0.0, -300.0).ease == 0.4f32
+    assert story_limits(9, 0, 0.0, 0.0, 0.0, 0.0, -61.0).ease == 0.1f32
+    assert story_limits(9, 0, 0.0, 0.0, 0.0, 0.0, -60.0).ease == 0.35f32
+    assert story_limits(7, 5, 0.0, 0.0, 0.0, 0.0, -301.0).ease == 0.45f32
+}

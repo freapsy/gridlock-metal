@@ -1,0 +1,207 @@
+namespace gridlock
+
+// Mirrors the host's Look, including inactive features. A civilian, a
+// resident and a uniform can therefore share the same outfit in place.
+@repr(C) pub struct PedLook {
+    skin: DynamicsVec, top: DynamicsVec, pants: DynamicsVec, shoe: DynamicsVec
+    hair: DynamicsVec, hat: DynamicsVec
+    hatT: i32, topT: i32, hairT: i32, bag: i32
+    baggy: f32, scale: f32, bulk: f32
+    bagC: DynamicsVec, top2: DynamicsVec, sole: DynamicsVec, trim: DynamicsVec
+    belly: f32, shoeT: i32, beard: i32, hold: i32, wear: i32
+    body: i32, suit: i32, cut: i32
+    longS: bool, fem: bool, skirt: bool, stripes: bool, open: bool
+    glasses: bool, phones: bool, capBack: bool, hero: bool
+}
+
+priv const LOOK_ANY: i32 = 0
+priv const LOOK_COP: i32 = 1
+priv const LOOK_WORKER: i32 = 2
+priv const LOOK_TOURIST: i32 = 3
+priv const LOOK_COOK: i32 = 4
+priv const LOOK_NURSE: i32 = 5
+priv const LOOK_DOORMAN: i32 = 6
+priv const LOOK_COURIER: i32 = 7
+priv const LOOK_CLERK: i32 = 8
+
+priv const WEAR_BELT: i32 = 1
+priv const WEAR_BADGE: i32 = 2
+priv const WEAR_VEST: i32 = 4
+priv const WEAR_APRON: i32 = 8
+priv const WEAR_CAMERA: i32 = 16
+priv const WEAR_SHORTS: i32 = 64
+priv const WEAR_BRASS: i32 = 128
+priv const WEAR_POUCH: i32 = 256
+priv const WEAR_PATCH: i32 = 512
+priv const WEAR_TIE: i32 = 1024
+
+priv fn look_rgb(hex: u32) -> DynamicsVec {
+    DynamicsVec { x: ((hex >> 16) & 255).to_f32() / 255.0,
+                  y: ((hex >> 8) & 255).to_f32() / 255.0,
+                  z: (hex & 255).to_f32() / 255.0 }
+}
+
+priv fn look_pick(mut g: Rng, palette: [u32]) -> DynamicsVec {
+    let i = rng_i(mut g, palette.len().to_i32())
+    look_rgb(palette[i.to_u64()])
+}
+
+priv fn look_street(draw: f32) -> i32 {
+    if draw > 0.30 { return LOOK_ANY }
+    if draw < 0.11 { return LOOK_TOURIST }
+    if draw < 0.17 { return LOOK_CLERK }
+    if draw < 0.21 { return LOOK_WORKER }
+    if draw < 0.24 { return LOOK_COURIER }
+    if draw < 0.27 { return LOOK_NURSE }
+    if draw < 0.285 { return LOOK_COOK }
+    LOOK_DOORMAN
+}
+
+priv fn look_tourist(mut g: Rng, mut l: PedLook) {
+    l.topT = if rng_chance(mut g, 0.3) { 6 } else { 0 }
+    l.longS = false
+    l.top = look_pick(mut g, [0xc2703au32, 0x3f8aa8, 0xb84a52, 0x5a9a5e, 0xc2a83a, 0x8a5aa0, 0xb8b4a8])
+    l.pants = look_pick(mut g, [0xa8946au32, 0x8a8468, 0x5a6d8e])
+    l.baggy = 1.25
+    l.wear = WEAR_CAMERA
+    if rng_chance(mut g, 0.6) { l.wear |= WEAR_POUCH }
+    // Always draw for shorts, even if the jacket rules them out.
+    if rng_chance(mut g, 0.6) && l.topT == 0 { l.wear |= WEAR_SHORTS }
+    l.shoeT = 0
+    l.shoe = look_rgb(0xd8d4ca)
+    l.sole = look_rgb(0xd0ccc0)
+    l.hatT = if rng_chance(mut g, 0.4) { 3 } else if rng_chance(mut g, 0.5) { 2 } else { 0 }
+    l.hat = look_pick(mut g, [0xb8ac8au32, 0xb84a52, 0x3f6a9a])
+    l.bag = if rng_chance(mut g, 0.4) { 1 } else { 0 }
+    l.glasses = rng_chance(mut g, 0.4)
+    if !l.fem {
+        l.belly = rng_range(mut g, 0.2, 0.9)
+        l.bulk = rng_range(mut g, 1.0, 1.15)
+    }
+}
+
+priv fn look_uniform(mut g: Rng, mut l: PedLook, role: i32) {
+    l.bag = 0
+    l.hold = 0
+    l.hatT = 0
+    l.phones = false
+    l.open = false
+    l.stripes = false
+    l.skirt = false
+    l.capBack = false
+    l.longS = true
+    l.sole = look_rgb(0x141210)
+    if !l.fem && l.hairT == 2 { l.hairT = 0 }
+    let hair = if l.fem { 9 } else if l.hairT == 6 { 0 } else { l.hairT }
+    if role == LOOK_COP {
+        l.topT = 2
+        l.top = look_rgb(0x18213a)
+        l.pants = look_rgb(0x141a2c)
+        l.baggy = 1.14
+        l.shoeT = 1
+        l.shoe = look_rgb(0x111114)
+        l.hatT = 6
+        l.hat = l.top
+        l.wear = WEAR_BELT | WEAR_BADGE | WEAR_PATCH
+        if l.beard == 2 { l.beard = 0 }
+        l.hairT = hair
+        l.glasses = rng_chance(mut g, 0.25)
+        l.belly = if !l.fem && rng_chance(mut g, 0.3) { rng_range(mut g, 0.3, 0.8) } else { 0.0 }
+    } else if role == LOOK_WORKER {
+        l.topT = if rng_chance(mut g, 0.5) { 0 } else { 1 }
+        l.top = look_pick(mut g, [0x6a6f78u32, 0x4a5d80, 0x7a6a4a, 0x35533a])
+        l.top2 = dyn_mul(l.top, 0.8)
+        l.pants = look_pick(mut g, [0x3b4d6eu32, 0x7a5f3a, 0x4a4434])
+        l.baggy = 1.35
+        l.shoeT = 2
+        l.shoe = look_rgb(0xa8743a)
+        l.hatT = 7
+        l.hat = look_pick(mut g, [0xd8a818u32, 0xd8d8d2, 0xc8641c, 0x2f62a8])
+        l.wear = WEAR_VEST
+        l.hairT = hair
+    } else if role == LOOK_TOURIST {
+        look_tourist(mut g, mut l)
+    } else if role == LOOK_COOK {
+        l.topT = 2
+        l.top = look_rgb(0xb8b4aa)
+        l.pants = look_pick(mut g, [0x3a3d46u32, 0x26282e])
+        l.trim = look_pick(mut g, [0xd2cec4u32, 0x2a2d35, 0x5a1c20])
+        l.baggy = 1.25
+        l.shoeT = 1
+        l.shoe = look_rgb(0x17171a)
+        l.hatT = if rng_chance(mut g, 0.6) { 8 } else { 0 }
+        l.hat = look_rgb(0xc0bcb2)
+        l.wear = WEAR_APRON
+        l.hairT = hair
+    } else if role == LOOK_NURSE {
+        l.topT = 0
+        l.longS = rng_chance(mut g, 0.4)
+        l.top = look_pick(mut g, [0x3a7f86u32, 0x4a78a8, 0x8a5a86, 0x4a8a6a])
+        l.top2 = look_rgb(0xb0aca2)
+        l.pants = l.top
+        l.baggy = 1.22
+        l.shoe = look_rgb(0xc8c4ba)
+        l.sole = look_rgb(0xc0bcb2)
+        l.wear = WEAR_BADGE
+        l.hairT = hair
+    } else if role == LOOK_DOORMAN {
+        l.topT = 3
+        l.top = look_pick(mut g, [0x5a1a20u32, 0x1c2a4a, 0x23402f])
+        l.pants = look_rgb(0x17181c)
+        l.baggy = 1.1
+        l.shoeT = 1
+        l.shoe = look_rgb(0x111114)
+        l.hatT = 6
+        l.hat = l.top
+        l.wear = WEAR_BRASS
+        l.hairT = hair
+    } else if role == LOOK_COURIER {
+        l.topT = if rng_chance(mut g, 0.5) { 2 } else { 0 }
+        l.top = look_pick(mut g, [0x2f6a4au32, 0x8a3a1c, 0x3a4a7a])
+        l.top2 = l.top
+        l.pants = if l.topT != 0 { dyn_mul(l.top, 0.7) } else { look_rgb(0x26282e) }
+        l.baggy = 1.2
+        l.shoe = look_rgb(0x26262a)
+        l.hatT = 2
+        l.hat = l.top
+        l.bag = 4
+        l.bagC = look_pick(mut g, [0xc07a1cu32, 0x24262c, 0x8a2a26])
+        l.wear = if l.topT != 0 { 0 } else { WEAR_SHORTS }
+    } else {
+        // Clerk, also the original fallback for unknown roles.
+        l.topT = 0
+        l.top = look_pick(mut g, [0xb0aca2u32, 0x8aa0b8, 0xb09a9a, 0x9a9ab0])
+        l.top2 = l.top
+        l.pants = look_pick(mut g, [0x26282eu32, 0x343841, 0x4a4434])
+        l.trim = look_pick(mut g, [0x8c1f26u32, 0x1f3f7d, 0x2f5a44, 0x6a4a1c])
+        l.baggy = 1.1
+        l.shoeT = 1
+        l.shoe = look_rgb(0x1a1614)
+        l.wear = WEAR_TIE
+        l.hold = if rng_chance(mut g, 0.3) { 1 + rng_i(mut g, 2) } else { 0 }
+        l.bag = if rng_chance(mut g, 0.3) { 3 } else { 0 }
+        l.bagC = look_rgb(0x2a1a12)
+        l.hairT = hair
+    }
+}
+
+// The street draw precedes the base outfit. For an explicit role no
+// street draw was consumed, so the caller supplies -1.
+@export("grid_ped_dress")
+pub fn ped_dress(mut g: Rng, mut l: PedLook, role: i32, draw: f32) {
+    let job = if draw >= 0.0 { look_street(draw) } else { role }
+    if job != LOOK_ANY { look_uniform(mut g, mut l, job) }
+}
+
+test "street thresholds include the lower edge and keep the last doorman" {
+    assert look_street(0.0) == LOOK_TOURIST && look_street(0.11) == LOOK_CLERK
+    assert look_street(0.17) == LOOK_WORKER && look_street(0.21) == LOOK_COURIER
+    assert look_street(0.24) == LOOK_NURSE && look_street(0.27) == LOOK_COOK
+    assert look_street(0.285) == LOOK_DOORMAN && look_street(0.30) == LOOK_DOORMAN
+    assert look_street(0.30001) == LOOK_ANY
+}
+
+test "garment swatches are RGB bytes in display order" {
+    let c = look_rgb(0xff8000)
+    assert c.x == 1.0 && c.y == 128.0 / 255.0 && c.z == 0.0
+}

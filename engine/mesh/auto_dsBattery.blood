@@ -1,0 +1,217 @@
+namespace mesh
+
+// Generated from auto_parts.h::dsBattery
+
+priv fn f_dsBattery_W0(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform) needs { Geometry, Extra } {
+    m.xf = z_X0
+}
+
+priv fn f_dsBattery_qTop1(fused: bool, mut m: Builder, mut out: [Command], z_x0: f32, z_x1: f32, z_y: f32, z_z0: f32, z_z1: f32) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, v(z_x0, z_y, z_z1), v(z_x1, z_y, z_z1), v(z_x1, z_y, z_z0), v(z_x0, z_y, z_z0))
+}
+
+priv fn f_dsBattery_qzP2(fused: bool, mut m: Builder, mut out: [Command], z_x0: f32, z_x1: f32, z_y0: f32, z_y1: f32, z_z: f32) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, v(z_x0, z_y0, z_z), v(z_x1, z_y0, z_z), v(z_x1, z_y1, z_z), v(z_x0, z_y1, z_z))
+}
+
+priv fn f_dsBattery_qzN3(fused: bool, mut m: Builder, mut out: [Command], z_x0: f32, z_x1: f32, z_y0: f32, z_y1: f32, z_z: f32) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, v(z_x0, z_y0, z_z), v(z_x0, z_y1, z_z), v(z_x1, z_y1, z_z), v(z_x1, z_y0, z_z))
+}
+
+priv fn f_dsBattery_qxP4(fused: bool, mut m: Builder, mut out: [Command], z_x: f32, z_y0: f32, z_y1: f32, z_z0: f32, z_z1: f32) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, v(z_x, z_y0, z_z0), v(z_x, z_y1, z_z0), v(z_x, z_y1, z_z1), v(z_x, z_y0, z_z1))
+}
+
+priv fn f_dsBattery_qxN5(fused: bool, mut m: Builder, mut out: [Command], z_x: f32, z_y0: f32, z_y1: f32, z_z0: f32, z_z1: f32) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, v(z_x, z_y0, z_z1), v(z_x, z_y1, z_z1), v(z_x, z_y1, z_z0), v(z_x, z_y0, z_z0))
+}
+
+priv fn f_dsBattery_topPatch6(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_X0: Transform, z_x: f32, z_z: f32, z_sx: f32, z_sz: f32) needs { Geometry, Extra } {
+    let z_a: f32 = draw(mut rng, -0.5, 0.5, fused)
+    m.xf = compose(compose(z_X0, trans(v(z_x, 0.07855, z_z)), fused), rot_y(z_a), fused)
+    mb_quad(mut m, mut out, v((-(z_sx)), 0.0, z_sz), v(z_sx, 0.0, z_sz), v(z_sx, 0.0, (-(z_sz))), v((-(z_sx)), 0.0, (-(z_sz))))
+}
+
+priv fn model_dsBattery(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    let z_st0: Finish = m.st
+    rng = gridlock.rng_seed(7319u32)
+    f_dsBattery_W0(fused, mut m, mut out, z_X0)
+    m.st = finish(0x1E2124u32, 0i32, 0.66, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, -0.021, 0.0), v(0.121, 0.069, 0.078), 0.007)
+    m.st = finish(0x191C1Fu32, 0i32, 0.58, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.058, 0.0), v(0.125, 0.013, 0.081), 0.005)
+    m.st = finish(0x23262Au32, 0i32, 0.64, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0745, 0.0), v(0.082, 0.004, 0.0745), 0.0025)
+    m.st = finish(0x212428u32, 0i32, 0.66, 0.0, 0.0)
+    for z_k in 0i32..2i32 {
+        let z_ex: f32 = (if (z_k == 0i32) { 1.0 } else { -1.0 })
+        for z_l in 0i32..2i32 {
+            let z_ez: f32 = (if (z_l == 0i32) { 1.0 } else { -1.0 })
+            mb_box(mut m, mut out, v((z_ex * 0.102), 0.0745, (z_ez * 0.0585)), v(0.02, 0.004, 0.0175), 0i32)
+        }
+    }
+    m.st = finish(0x282B2Fu32, 0i32, 0.68, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.079, 0.069), v(0.078, 0.0015, 0.004), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.079, -0.069), v(0.078, 0.0015, 0.004), 0i32)
+    m.st = finish(0x111315u32, 23i32, 0.86, 0.0, 0.0)
+    for z_k in 0i32..2i32 {
+        let z_ex: f32 = (if (z_k == 0i32) { 1.0 } else { -1.0 })
+        mb_box(mut m, mut out, v((z_ex * 0.103), 0.0716, 0.0), v(0.017, 0.0009, 0.033), 0i32)
+        mb_box(mut m, mut out, v((z_ex * 0.094), 0.0732, 0.0), v(0.0022, 0.0011, 0.028), 0i32)
+        mb_box(mut m, mut out, v((z_ex * 0.112), 0.0732, 0.0), v(0.0022, 0.0011, 0.028), 0i32)
+    }
+    m.st = finish(0x202326u32, 0i32, 0.72, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.0795, 0.0), v(0.0813, 0.002, 0.018), 0i32)
+    m.st = finish(0x2D3033u32, 23i32, 0.8, 0.0, 0.0)
+    for z_i in 0i32..6i32 {
+        let z_cx: f32 = mad(0.028, z_i.to_f32(), -0.07, fused)
+        mb_cyl(mut m, mut out, v(z_cx, 0.08, 0.0), v(z_cx, 0.0865, 0.0), 0.0112, 0.01, 10i32, true)
+    }
+    m.st = finish(0x101113u32, 0i32, 0.7, 0.0, 0.0)
+    for z_i in 0i32..6i32 {
+        let z_cx: f32 = mad(0.028, z_i.to_f32(), -0.07, fused)
+        let z_a: f32 = draw(mut rng, -0.3, 0.3, fused)
+        m.xf = compose(compose(z_X0, trans(v(z_cx, 0.0867, 0.0)), fused), rot_y(z_a), fused)
+        mb_quad(mut m, mut out, v(-0.0058, 0.0, 0.0016), v(0.0058, 0.0, 0.0016), v(0.0058, 0.0, -0.0016), v(-0.0058, 0.0, -0.0016))
+    }
+    f_dsBattery_W0(fused, mut m, mut out, z_X0)
+    m.st = finish(0x2C6857u32, 0i32, 0.5, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.06, 0.0775, -0.05), v(-0.06, 0.0815, -0.05), 0.0055, 0.005, 10i32, true)
+    m.st = finish(0x131517u32, 0i32, 0.74, 0.0, 0.0)
+    for z_k in 0i32..2i32 {
+        let z_s: f32 = (if (z_k == 0i32) { 1.0 } else { -1.0 })
+        m.xf = compose(compose(z_X0, trans(v((z_s * 0.1), 0.0796, ((-(z_s)) * 0.0585))), fused), rot_y((3.14159265358979f32 * 0.25)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0052, 0.0012, 0.0052), 0i32)
+    }
+    f_dsBattery_W0(fused, mut m, mut out, z_X0)
+    for z_k in 0i32..2i32 {
+        let z_s: f32 = (if (z_k == 0i32) { 1.0 } else { -1.0 })
+        let z_px: f32 = (z_s * 0.1)
+        let z_pz: f32 = (z_s * 0.0585)
+        m.st = finish(0x989EA3u32, 7i32, 0.55, 0.0, 0.85)
+        mb_cyl(mut m, mut out, v(z_px, 0.0785, z_pz), v(z_px, 0.093, z_pz), 0.012, 0.009, 10i32, true)
+        m.st = finish(0x747A7Fu32, 7i32, 0.56, 0.0, 0.82)
+        mb_box(mut m, mut out, v(z_px, 0.0822, z_pz), v(0.014, 0.004, 0.016), 0i32)
+        m.st = finish(0x686E74u32, 7i32, 0.58, 0.0, 0.82)
+        mb_box(mut m, mut out, v((z_px - 0.0118), 0.0867, z_pz), v(0.0034, 0.0068, 0.0115), 0i32)
+        mb_box(mut m, mut out, v((z_px + 0.0118), 0.0867, z_pz), v(0.0034, 0.0068, 0.0115), 0i32)
+        m.st = finish(0x7A8085u32, 7i32, 0.56, 0.0, 0.82)
+        mb_box(mut m, mut out, v(z_px, 0.0855, mad(z_s, 0.011, z_pz, fused)), v(0.009, 0.006, 0.0058), 0i32)
+        m.st = finish(0x8D9297u32, 7i32, 0.52, 0.0, 0.9)
+        mb_cyl(mut m, mut out, v((z_px - 0.0158), 0.0865, z_pz), v((z_px + 0.0158), 0.0865, z_pz), 0.0028, 0.0028, 6i32, true)
+        m.st = finish(0x70767Bu32, 7i32, 0.56, 0.0, 0.86)
+        mb_box(mut m, mut out, v(mad(z_s, 0.0176, z_px, fused), 0.0865, z_pz), v(0.002, 0.0048, 0.0048), 0i32)
+        m.st = finish(((if (z_k == 0i32) { 11740699i32 } else { 1513498i32 })).to_u32(), 23i32, 0.72, 0.0, 0.0)
+        let z_mz: f32 = mad(z_s, 0.01, z_pz, fused)
+        mb_box(mut m, mut out, v(z_px, 0.0919, z_mz), v(0.0065, 0.0008, 0.0038), 0i32)
+        m.st = finish(0xF1ECE0u32, 0i32, 0.8, 0.0, 0.0)
+        f_dsBattery_qTop1(fused, mut m, mut out, (z_px - 0.0042), (z_px + 0.0042), 0.09275, (z_mz - 0.0008), (z_mz + 0.0008))
+        if (z_k == 0i32) {
+            f_dsBattery_qTop1(fused, mut m, mut out, (z_px - 0.0008), (z_px + 0.0008), 0.09275, (z_mz - 0.0034), (z_mz + 0.0034))
+        }
+    }
+    m.st = finish(0x8FA79Eu32, 14i32, 0.95, 0.0, 0.0)
+    for z_k in 0i32..2i32 {
+        let z_s: f32 = (if (z_k == 0i32) { 1.0 } else { -1.0 })
+        let _eval_1: f32 = draw(mut rng, 0.0013, 0.0019, fused)
+        let _eval_2: f32 = draw(mut rng, 0.001, 0.0015, fused)
+        f_dsBattery_topPatch6(fused, mut rng, mut m, mut out, z_X0, (z_s * 0.1185), (z_s * 0.067), _eval_1, _eval_2)
+        let _eval_3: f32 = draw(mut rng, 0.001, 0.0014, fused)
+        let _eval_4: f32 = draw(mut rng, 0.0009, 0.0012, fused)
+        f_dsBattery_topPatch6(fused, mut rng, mut m, mut out, z_X0, (z_s * 0.0838), (z_s * 0.05), _eval_3, _eval_4)
+    }
+    f_dsBattery_W0(fused, mut m, mut out, z_X0)
+    for z_k in 0i32..2i32 {
+        let z_s: f32 = (if (z_k == 0i32) { 1.0 } else { -1.0 })
+        m.st = finish(((if (z_k == 0i32) { 9247765i32 } else { 1513498i32 })).to_u32(), 23i32, 0.86, 0.0, 0.0)
+        let z_pts: [V3; 5] = [zero(); 5]
+        let _len_z_pts: u64 = 0u64
+        z_pts[_len_z_pts] = v((0.1 * z_s), 0.0855, (0.074 * z_s))
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v((0.1035 * z_s), 0.0872, (0.0775 * z_s))
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v((0.11 * z_s), 0.088, (0.0788 * z_s))
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v((0.117 * z_s), 0.0868, (0.0775 * z_s))
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v((0.1225 * z_s), 0.0835, (0.074 * z_s))
+        _len_z_pts = (_len_z_pts + 1u64)
+        mb_tube(mut m, mut out, z_pts, 0.005, 8i32)
+        m.st = finish(0xB26B3Au32, 7i32, 0.56, 0.0, 0.9)
+        mb_cyl(mut m, mut out, v((0.1192 * z_s), 0.086, (0.0766 * z_s)), v((0.1285 * z_s), 0.086, (0.0755 * z_s)), 0.0015, 0.0009, 5i32, true)
+        mb_cyl(mut m, mut out, v((0.119 * z_s), 0.0854, (0.0758 * z_s)), v((0.1278 * z_s), 0.0825, (0.0782 * z_s)), 0.0014, 0.0009, 5i32, true)
+        mb_cyl(mut m, mut out, v((0.1188 * z_s), 0.0858, (0.0756 * z_s)), v((0.1272 * z_s), 0.0868, (0.0725 * z_s)), 0.0014, 0.0008, 5i32, true)
+    }
+    f_dsBattery_W0(fused, mut m, mut out, z_X0)
+    m.st = finish(0xEDE2C8u32, 0i32, 0.84, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.038, -0.02, 0.0786), v(0.05, 0.02, 0.0011), 0i32)
+    m.st = finish(0xB52A1Eu32, 0i32, 0.82, 0.0, 0.0)
+    f_dsBattery_qzP2(fused, mut m, mut out, -0.086, 0.01, -0.0095, -0.0025, 0.07975)
+    m.st = finish(0xF0B429u32, 0i32, 0.82, 0.0, 0.0)
+    f_dsBattery_qzP2(fused, mut m, mut out, 0.0, 0.009, -0.036, -0.014, 0.07975)
+    m.st = finish(0x1B1C1Eu32, 0i32, 0.84, 0.0, 0.0)
+    f_dsBattery_qzP2(fused, mut m, mut out, -0.085, -0.03, -0.019, -0.0165, 0.07975)
+    f_dsBattery_qzP2(fused, mut m, mut out, -0.085, -0.048, -0.0275, -0.025, 0.07975)
+    f_dsBattery_qzP2(fused, mut m, mut out, -0.085, -0.058, -0.036, -0.0335, 0.07975)
+    m.st = finish(0xE5A11Bu32, 0i32, 0.84, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.045, -0.016, -0.0786), v(0.034, 0.026, 0.0011), 0i32)
+    m.st = finish(0x1B1C1Eu32, 0i32, 0.84, 0.0, 0.0)
+    f_dsBattery_qzN3(fused, mut m, mut out, 0.014, 0.076, 0.002, 0.008, -0.07975)
+    m.st = finish(0xEEF0E8u32, 0i32, 0.86, 0.0, 0.0)
+    f_dsBattery_qzN3(fused, mut m, mut out, 0.016, 0.056, -0.038, -0.006, -0.07975)
+    m.st = finish(0xB52A1Eu32, 0i32, 0.82, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(v(0.036, -0.022, -0.0798)), fused), rot_z((3.14159265358979f32 * 0.25)), fused)
+    mb_quad(mut m, mut out, v(-0.0085, -0.0085, 0.0), v(-0.0085, 0.0085, 0.0), v(0.0085, 0.0085, 0.0), v(0.0085, -0.0085, 0.0))
+    f_dsBattery_W0(fused, mut m, mut out, z_X0)
+    m.st = finish(0x1B1C1Eu32, 0i32, 0.84, 0.0, 0.0)
+    f_dsBattery_qzN3(fused, mut m, mut out, 0.06, 0.074, -0.034, -0.03, -0.07975)
+    f_dsBattery_qzN3(fused, mut m, mut out, 0.06, 0.07, -0.026, -0.022, -0.07975)
+    m.st = finish(0x1E4F98u32, 0i32, 0.82, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.1216, -0.022, 0.0), v(0.0011, 0.02, 0.034), 0i32)
+    m.st = finish(0xEDE8DAu32, 0i32, 0.84, 0.0, 0.0)
+    f_dsBattery_qxP4(fused, mut m, mut out, 0.12275, -0.014, -0.007, -0.028, 0.028)
+    m.st = finish(0xF0B429u32, 0i32, 0.82, 0.0, 0.0)
+    f_dsBattery_qxP4(fused, mut m, mut out, 0.12275, -0.034, -0.03, -0.028, 0.028)
+    m.st = finish(0xE7DFCEu32, 0i32, 0.84, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.1216, -0.022, 0.0), v(0.0011, 0.02, 0.034), 0i32)
+    m.st = finish(0xB52A1Eu32, 0i32, 0.82, 0.0, 0.0)
+    f_dsBattery_qxN5(fused, mut m, mut out, -0.12275, -0.036, -0.03, -0.028, 0.028)
+    m.st = finish(0x1B1C1Eu32, 0i32, 0.84, 0.0, 0.0)
+    f_dsBattery_qxN5(fused, mut m, mut out, -0.12275, -0.024, -0.019, -0.024, 0.012)
+    m.st = finish(0x272A2Eu32, 0i32, 0.68, 0.0, 0.0)
+    for z_k in 0i32..2i32 {
+        let z_sz: f32 = (if (z_k == 0i32) { 1.0 } else { -1.0 })
+        mb_box(mut m, mut out, v(-0.104, -0.018, (z_sz * 0.0792)), v(0.0032, 0.041, 0.0015), 0i32)
+        mb_box(mut m, mut out, v(0.09, -0.018, (z_sz * 0.0792)), v(0.0032, 0.041, 0.0015), 0i32)
+    }
+    for z_k in 0i32..2i32 {
+        let z_sx: f32 = (if (z_k == 0i32) { 1.0 } else { -1.0 })
+        mb_box(mut m, mut out, v((z_sx * 0.1215), -0.018, 0.06), v(0.0015, 0.041, 0.0032), 0i32)
+        mb_box(mut m, mut out, v((z_sx * 0.1215), -0.018, -0.06), v(0.0015, 0.041, 0.0032), 0i32)
+    }
+    m.st = finish(0x111214u32, 23i32, 0.88, 0.0, 0.0)
+    for z_k in 0i32..2i32 {
+        let z_sz: f32 = (if (z_k == 0i32) { 1.0 } else { -1.0 })
+        mb_box(mut m, mut out, v(0.0, -0.0925, (z_sz * 0.05)), v(0.09, 0.0025, 0.017), 0i32)
+    }
+    m.st = finish(0x1A1C1Eu32, 0i32, 0.7, 0.0, 0.0)
+    for z_k in 0i32..2i32 {
+        let z_sz: f32 = (if (z_k == 0i32) { 1.0 } else { -1.0 })
+        mb_box(mut m, mut out, v(0.0, -0.0845, (z_sz * 0.081)), v(0.06, 0.0035, 0.0035), 0i32)
+    }
+    m.st = z_st0
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsBattery")
+pub fn grid_placed_dsBattery(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsBattery(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

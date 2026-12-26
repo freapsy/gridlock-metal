@@ -1,0 +1,119 @@
+namespace gridlock
+
+extern service DisplayMath {
+    fn floor(x: f64) -> f64 = "floor"
+}
+priv fn magnitude(x: f64) -> f64 { if x < 0.0 { -x } else { x } }
+priv fn dec(x: i32) -> i32 { if x > 0 { x - 1 } else { 0 } }
+@repr(C) pub struct Display {
+    hz: f64
+    last: f64
+    owe: f64
+    flip: f64
+    off: f64
+    due: f64
+    each: i32
+    good: i32
+    bad: i32
+    rest: i32
+    slip: i32
+    loose: bool
+    easy: bool
+}
+@export("grid_screen")
+pub fn screen(mut s: Display, rate: f64) {
+    let h = if rate >= 24.0 && rate <= 500.0 { rate } else { 60.0 }
+    if magnitude(h - s.hz) < 0.5 { return }
+    s.hz = h
+    s.each = if h > 90.0 { 2 } else { 1 }
+    s.good = 0
+    s.bad = 0
+    s.rest = 0
+    s.owe = 0.0
+}
+// Quantise to display intervals and pay any rounding error back over time.
+@export("grid_frame_time")
+pub fn frame_time(mut s: Display, time: f64) -> f32 needs { DisplayMath } {
+    let dt = if s.last > 0.0 { time - s.last } else { 1.0 / s.hz }
+    if !(dt > 0.0) { dt = 0.0 }
+    s.last = time
+    if dt > 0.05 {
+        s.owe = 0.0
+        return 0.05
+    }
+    let period = 1.0f64 / s.hz
+    let frames = DisplayMath.floor(dt / period + 0.5)
+    if frames < 1.0 { frames = 1.0 }
+    let error = dt - frames * period
+    // Match the arm64 C++ filter. One rounding can change the 0.22 branch.
+    s.off = (magnitude(error) / period - s.off).fma(0.03, s.off)
+    if s.off > 0.22 { return dt.to_f32() }
+    s.owe += error
+    if magnitude(s.owe) > 2.0 * period {
+        s.owe -= error
+        return dt.to_f32()
+    }
+    let bound = (0.05 * period).to_f32()
+    let fix = clamp((s.owe * 0.05).to_f32(), -bound, bound).to_f64()
+    s.owe -= fix
+    (frames * period + fix).to_f32()
+}
+@export("grid_frame_cost")
+pub fn frame_cost(mut s: Display, ms: f32) {
+    if s.hz <= 90.0 { return }
+    s.rest = dec(s.rest)
+    let period = 1000.0f64 / s.hz
+    if s.each == 1 {
+        s.bad = if ms.to_f64() > 0.95 * period { s.bad + 3 } else { dec(s.bad) }
+        if s.bad > 60 {
+            s.each = 2
+            s.bad = 0
+            s.good = 0
+            s.rest = 1800
+        }
+    } else {
+        s.good = if ms.to_f64() < 0.7 * period { s.good + 1 } else { 0 }
+        if s.good > 120 && s.rest <= 0 {
+            s.each = 1
+            s.good = 0
+            s.bad = 0
+        }
+    }
+}
+@export("grid_frame_wait")
+pub fn frame_wait(mut s: Display, time: f64) -> f64 {
+    let n = if s.easy { s.each * 2 } else { s.each }
+    let next = time
+    if (n > 1 || s.loose) && s.flip > 0.0 {
+        let from_flip = s.flip + (n.to_f64() - 0.45) / s.hz
+        let from_due = s.due + (n.to_f64() - 0.002) / s.hz
+        next = if from_due > from_flip { from_due } else { from_flip }
+    }
+    if next < time || next - time > 0.1 { next = time }
+    s.due = next
+    next - time
+}
+@export("grid_shown")
+pub fn shown(mut s: Display, start: f64, end: f64) {
+    if s.loose {
+        s.slip = if end - start > 0.0015 { s.slip + 1 } else { 0 }
+        if s.slip > 10 { s.loose = false; s.slip = 0 }
+    } else {
+        s.slip = if end - s.flip < 0.7 / s.hz { s.slip + 1 } else { dec(s.slip) }
+        if s.slip > 30 { s.loose = true; s.slip = 0 }
+    }
+    s.flip = end
+}
+test "display needs 121 fast frames to leave half rate and 21 slow ones to fall back" {
+    let s = Display { hz: 60.0, last: 0.0, owe: 0.0, flip: 0.0, off: 0.0, due: 0.0,
+                      each: 1, good: 0, bad: 0, rest: 0, slip: 0, loose: false, easy: false }
+    screen(mut s, 120.0)
+    for _i in 0..120 { frame_cost(mut s, 3.0) }
+    assert s.each == 2
+    frame_cost(mut s, 3.0)
+    assert s.each == 1
+    for _i in 0..21 { frame_cost(mut s, 10.0) }
+    assert s.each == 2 && s.rest == 1800
+    screen(mut s, 999.0)
+    assert s.hz == 60.0 && s.each == 1 && s.rest == 0
+}

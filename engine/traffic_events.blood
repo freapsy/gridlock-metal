@@ -1,0 +1,177 @@
+namespace gridlock
+
+// Only live, lane-following drivers are packed, in agent order. A successful
+// exit between events clears active on the same row without reordering it.
+@derive(Copy) @repr(C) pub struct TrafficListener {
+    id: i32, car: i32, kind: i32, civilian: bool, active: bool
+    left: bool, right: bool, p: DynamicsVec, dir: DynamicsVec
+    speed: f32, position: f32, plan: [i32;4]
+    panic: f32, fear: DynamicsVec, halt: i32, stop_lane: i32, target: f32
+    wait: f32, mind: f32, honk: f32, give: f32, clear: f32, way: f32
+}
+@derive(Copy) @repr(C) pub struct TrafficAlert {
+    p: DynamicsVec, kind: i32, by: i32, magnitude: f32
+}
+@derive(Copy) @repr(C) pub struct TrafficSiren {
+    p: DynamicsVec, velocity: DynamicsVec, id: i32, siren: bool, chased: bool
+}
+@derive(Copy) @repr(C) pub struct TrafficHearing {
+    rng: Rng, hour: f32, heading: DynamicsVec, next: u64, count: u64, invalid: i32
+}
+@derive(Copy) @repr(C) pub struct TrafficReaction {
+    listener: u64, volume: f32, leave: bool
+}
+
+priv const ALERT_SHOT: i32 = 3
+priv const ALERT_BLAST: i32 = 11
+priv const ALERT_HORN: i32 = 8
+priv const ALERT_CRASH: i32 = 0
+
+// A horn consumes its cooldown draw immediately, before the next reaction
+// and even when the shared audio limiter later suppresses the sound.
+priv fn alert_horn(mut a: TrafficListener, i: u64, volume: f32, mut h: TrafficHearing,
+                   mut actions: [TrafficReaction]) {
+    if a.honk>0.0 { return }
+    a.honk = rng_range(mut h.rng,0.35,0.75)
+    actions[h.count] = TrafficReaction {listener:i,volume:volume,leave:false}
+    h.count += 1
+}
+
+priv fn alert_yield(mut a: TrafficListener, car: TrafficSiren, f: DynamicsVec, reach: f32,
+                    area: [BgAreaLane], road: [BgAreaPoint]) {
+    if !a.active || a.car==car.id || a.halt==3 { return }
+    let d = dyn_sub(a.p,car.p)
+    let x = dyn_dot(d,f)
+    let z = contact_cross(f,d).y
+    if x< -4.0 || x>reach || traffic_flow_abs(z)>45.0 || traffic_flow_abs(d.y)>6.0 { return }
+    let lane = area[a.plan[0].to_u64()]
+    if lane.link!=0 { return }
+    let remaining = lane.length-a.position
+    let alignment = dyn_dot(a.dir,f)
+    if traffic_flow_abs(alignment)<0.5 {
+        let last = road[lane.end-1]
+        let q = dyn_sub(DynamicsVec {x:last.x,y:0.0,z:last.z},car.p)
+        if remaining<40.0 && dyn_dot(q,f)>0.0 && traffic_flow_abs(contact_cross(f,q).y)<22.0 {
+            a.give = 0.5
+        }
+        return
+    }
+    if traffic_flow_abs(z)>9.0 || alignment<0.5 { return }
+    if remaining<48.0 { a.clear = 1.2 }
+    if remaining<14.0 { return }
+    a.way = 1.2
+    if a.left && a.right { a.target = if z<0.0 { 0.85 } else { -0.85 } }
+    else { a.target = if a.right { -0.95 } else { 1.0 } }
+}
+
+// Keep event order outside agent order. A physical exit can take several
+// ticks, so the host must resolve it before we begin the following event.
+// A driver can request at most one horn and one exit in this batch.
+@export("grid_traffic_hear")
+pub fn traffic_hear(mut h: TrafficHearing, mut drivers: [TrafficListener], alerts: [TrafficAlert],
+                    sirens: [TrafficSiren], mut actions: [TrafficReaction], paths: [TrafficPath],
+                    edges: [i32], area: [BgAreaLane], road: [BgAreaPoint], lo: [i32],
+                    hi: [i32]) -> bool needs { Math } {
+    h.count = 0
+    h.invalid = -1
+    while h.next<alerts.len() {
+        let event = alerts[h.next]
+        h.next += 1
+        let blast = event.kind==ALERT_BLAST
+        let danger = blast || event.kind==ALERT_SHOT
+        let horn = event.kind==ALERT_HORN && event.by==0
+        let crash = event.kind==ALERT_CRASH && event.magnitude>4.0
+        if !danger && !horn && !crash { continue }
+        let exiting = false
+        for i in 0u64..drivers.len() {
+            if !drivers[i].active { continue }
+            let delta = dyn_sub(drivers[i].p,event.p)
+            if danger {
+                let d = Math.sqrt(dyn_dot(delta,delta))
+                let radius = if blast { 90.0f32 } else { 55.0f32 }
+                if d>radius { continue }
+                let a = drivers[i]
+                let fresh = a.panic<=0.0
+                a.panic = traffic_flow_max(a.panic,rng_range(mut h.rng,6.0,11.0))
+                a.fear = event.p
+                if a.halt!=0 {
+                    a.halt = 0
+                    a.stop_lane = -1
+                    a.target = 0.0
+                }
+                if fresh {
+                    let driver = RouteDriver {kind:a.kind,panic:a.panic,fear_x:a.fear.x,fear_z:a.fear.z}
+                    let start = if paths[a.plan[0].to_u64()].link!=0 { 1i32 } else { 0i32 }
+                    let bad = network_extend(mut h.rng,driver,h.hour,mut a.plan,start,paths,edges,area,road,lo,hi)
+                    if bad>=0 { h.invalid = bad }
+                    if rng_chance(mut h.rng,0.25) { alert_horn(mut a,i,0.5,mut h,mut actions) }
+                    if a.car>=0 && a.speed<1.5 && d<32.0 && a.civilian {
+                        let chance = if d<14.0 { 0.22f32 } else { 0.06f32 }
+                        if rng_chance(mut h.rng,chance) {
+                            actions[h.count] = TrafficReaction {listener:i,volume:0.0,leave:true}
+                            h.count += 1
+                            exiting = true
+                        }
+                    }
+                }
+                drivers[i] = a
+            } else if horn {
+                let x = dyn_dot(delta,h.heading)
+                if x>0.0 && x<26.0 && traffic_flow_abs(contact_cross(h.heading,delta).y)<2.2 && drivers[i].halt==0 {
+                    drivers[i].wait = traffic_flow_max(drivers[i].wait,5.0)
+                    drivers[i].mind = 0.0
+                    if rng_chance(mut h.rng,0.2) { alert_horn(mut drivers[i],i,0.4,mut h,mut actions) }
+                }
+            } else if drivers[i].honk< -3.0 && Math.sqrt(dyn_dot(delta,delta))<30.0 && rng_chance(mut h.rng,0.12) {
+                alert_horn(mut drivers[i],i,0.4,mut h,mut actions)
+            }
+        }
+        if exiting && (h.next<alerts.len() || sirens.len()>0) { return false }
+    }
+    for k in 0u64..sirens.len() {
+        let s = sirens[k]
+        let speed = Math.sqrt(dyn_dot(s.velocity,s.velocity))
+        if (s.siren && speed>4.0) || (s.chased && speed>8.0) {
+            let v = s.velocity
+            v.y = 0.0
+            let dir = contact_unit(v)
+            let reach = speed.fma(2.5,35.0)
+            for i in 0u64..drivers.len() { alert_yield(mut drivers[i],s,dir,reach,area,road) }
+        }
+    }
+    true
+}
+
+@derive(Copy) @repr(C) pub struct TrafficExit {
+    door: f32, mood: i32, yaw: f32, opening: bool, waiting: bool
+}
+
+// The host checks clearance and owns the pedestrian skeleton. A driver
+// crawling through a clear door waits for the opening animation to finish.
+@export("grid_traffic_exit")
+pub fn traffic_exit(door: f32, mood: i32, injured: bool, crawl: bool, has_door: bool,
+                    dx: f32, dz: f32) -> TrafficExit needs { Math } {
+    let result = TrafficExit {door:door,mood:mood,yaw:0.0,opening:false,waiting:false}
+    if crawl && door<1.0 {
+        result.opening = door<=0.0
+        result.door = traffic_flow_min(1.0,door+1.0/60.0/0.7)
+        if result.door<1.0 {
+            result.waiting = true
+            return result
+        }
+    }
+    if injured { result.mood = 1 }
+    result.yaw = Math.atan2(dz,dx)
+    if result.mood!=0 { result.yaw += PI }
+    result.door = if has_door { 1.0 } else { 0.0 }
+    result
+}
+
+test "the injured driver waits for a clear door and runs if blocked" {
+    provide { Math } {
+        let start = traffic_exit(0.0,0,true,true,true,1.0,1.0)
+        assert start.waiting && start.opening && start.door>0.0
+        let blocked = traffic_exit(0.0,0,true,false,true,1.0,1.0)
+        assert !blocked.waiting && blocked.mood==1 && blocked.door==1.0
+    }
+}

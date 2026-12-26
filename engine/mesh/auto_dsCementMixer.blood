@@ -1,0 +1,259 @@
+namespace mesh
+
+// Generated from block_parts.h::dsCementMixer
+
+@derive(Copy)
+priv struct S_dsCementMixer_Vec_V3_512 {
+    data: [V3; 512],
+    len: u64
+}
+
+priv fn gen_rot_axis_dsCementMixer(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsCementMixer_v30(fused: bool, z_x: f32, z_y: f32, z_z: f32) -> V3 needs { Geometry, Extra } {
+    let z_v: V3 = zero()
+    z_v.x = z_x
+    z_v.y = z_y
+    z_v.z = z_z
+    return z_v
+}
+
+priv fn f_dsCementMixer_drumR1(fused: bool, z_x: f32) -> f32 needs { Geometry, Extra } {
+    if (z_x <= 0.05) {
+        let z_t: f32 = ((z_x + 0.1) / 0.3)
+        let z_q: f32 = mad((-(z_t)), z_t, 1.0, fused)
+        if (z_q < 0.0) {
+            z_q = 0.0
+        }
+        return (0.3 * Geometry.sqrt(z_q))
+    }
+    return (0.26 + (((0.215 - 0.26) * (z_x - 0.05)) / 0.31))
+}
+
+priv fn f_dsCementMixer_ringYZ2(fused: bool, z_x: f32, z_R: f32, z_n: i32) -> S_dsCementMixer_Vec_V3_512 needs { Geometry, Extra } {
+    let z_p: [V3; 512] = [zero(); 512]
+    let _len_z_p: u64 = 0u64
+    let _hi_1: i32 = (z_n + 1i32)
+    for z_i in 0i32.._hi_1 {
+        let z_a: f32 = ((6.28318530717959f32 * z_i.to_f32()) / z_n.to_f32())
+        z_p[_len_z_p] = f_dsCementMixer_v30(fused, z_x, (z_R * Geometry.cos(z_a)), (z_R * Geometry.sin(z_a)))
+        _len_z_p = (_len_z_p + 1u64)
+    }
+    return S_dsCementMixer_Vec_V3_512 { data: z_p, len: _len_z_p }
+}
+
+priv fn f_dsCementMixer_ringXY3(fused: bool, z_cx: f32, z_cy: f32, z_z: f32, z_R: f32, z_n: i32) -> S_dsCementMixer_Vec_V3_512 needs { Geometry, Extra } {
+    let z_p: [V3; 512] = [zero(); 512]
+    let _len_z_p: u64 = 0u64
+    let _hi_2: i32 = (z_n + 1i32)
+    for z_i in 0i32.._hi_2 {
+        let z_a: f32 = mad(-3.14159265358979f32, 0.5, ((6.28318530717959f32 * z_i.to_f32()) / z_n.to_f32()), fused)
+        z_p[_len_z_p] = f_dsCementMixer_v30(fused, mad(z_R, Geometry.cos(z_a), z_cx, fused), mad(z_R, Geometry.sin(z_a), z_cy, fused), z_z)
+        _len_z_p = (_len_z_p + 1u64)
+    }
+    return S_dsCementMixer_Vec_V3_512 { data: z_p, len: _len_z_p }
+}
+
+priv fn f_dsCementMixer_drumSplat4(fused: bool, mut m: Builder, mut out: [Command], z_drum: Transform, z_x: f32, z_R: f32, z_ang: f32, z_sc: f32) needs { Geometry, Extra } {
+    let z_rr: f32 = (z_R - 0.004)
+    m.xf = compose(compose(z_drum, trans(f_dsCementMixer_v30(fused, z_x, (z_rr * Geometry.cos(z_ang)), (z_rr * Geometry.sin(z_ang)))), fused), gen_rot_axis_dsCementMixer(f_dsCementMixer_v30(fused, 1.0, 0.0, 0.0), z_ang), fused)
+    mb_ball(mut m, mut out, f_dsCementMixer_v30(fused, 0.0, 0.0, 0.0), f_dsCementMixer_v30(fused, (0.03 * z_sc), (0.022 * z_sc), (0.026 * z_sc)), 8i32, 4i32)
+}
+
+priv fn model_dsCementMixer(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_X0: Transform = m.xf
+    let z_tilt: f32 = 0.42
+    let z_drum: Transform = compose(compose(z_X0, trans(f_dsCementMixer_v30(fused, 0.04, 1.0, 0.0)), fused), gen_rot_axis_dsCementMixer(f_dsCementMixer_v30(fused, 0.0, 0.0, 1.0), z_tilt), fused)
+    let z_fDrum: Finish = finish(0x2E5B4Eu32, 17i32, 0.56, 0.0, 0.2)
+    let z_fInner: Finish = finish(0x25272Au32, 7i32, 0.86, 0.0, 0.25)
+    let z_fSteel: Finish = finish(0x747A7Eu32, 7i32, 0.48, 0.0, 0.82)
+    let z_fDark: Finish = finish(0x3B4045u32, 7i32, 0.58, 0.0, 0.62)
+    let z_fFrame: Finish = finish(0x3E5664u32, 17i32, 0.64, 0.0, 0.3)
+    let z_fRubber: Finish = finish(0x1C1D1Fu32, 23i32, 0.93, 0.0, 0.0)
+    let z_fMotor: Finish = finish(0x35434Bu32, 7i32, 0.6, 0.0, 0.45)
+    let z_fRim: Finish = finish(0x7B7F80u32, 7i32, 0.56, 0.0, 0.6)
+    let z_fRed: Finish = finish(0x9C3D2Eu32, 17i32, 0.58, 0.0, 0.18)
+    let z_fRust: Finish = finish(0x6E452Cu32, 7i32, 0.88, 0.0, 0.1)
+    let z_fConc: Finish = finish(0x9B978Fu32, 14i32, 0.96, 0.0, 0.0)
+    m.xf = z_drum
+    m.st = z_fDrum
+    mb_ball(mut m, mut out, f_dsCementMixer_v30(fused, -0.1, 0.0, 0.0), f_dsCementMixer_v30(fused, 0.3, 0.3, 0.3), 24i32, 12i32)
+    mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, 0.05, 0.0, 0.0), f_dsCementMixer_v30(fused, 0.36, 0.0, 0.0), 0.26, 0.215, 24i32, false)
+    m.st = z_fDark
+    let _tp_3: S_dsCementMixer_Vec_V3_512 = f_dsCementMixer_ringYZ2(fused, 0.05, 0.266, 24i32)
+    mb_tube(mut m, mut out, _tp_3.data[0u64.._tp_3.len], 0.022, 8i32)
+    let _tp_4: S_dsCementMixer_Vec_V3_512 = f_dsCementMixer_ringYZ2(fused, 0.36, 0.213, 24i32)
+    mb_tube(mut m, mut out, _tp_4.data[0u64.._tp_4.len], 0.014, 8i32)
+    m.st = z_fInner
+    mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, 0.1, 0.0, 0.0), f_dsCementMixer_v30(fused, 0.275, 0.0, 0.0), 0.238, 0.224, 20i32, true)
+    m.st = z_fSteel
+    for z_i in 0i32..6i32 {
+        let z_a: f32 = (((6.28318530717959f32 * z_i.to_f32()) / 6.0) + 0.22)
+        m.xf = compose(z_drum, gen_rot_axis_dsCementMixer(f_dsCementMixer_v30(fused, 1.0, 0.0, 0.0), z_a), fused)
+        mb_box(mut m, mut out, f_dsCementMixer_v30(fused, 0.305, 0.175, 0.0), f_dsCementMixer_v30(fused, 0.035, 0.043, 0.011), 0i32)
+    }
+    m.xf = z_drum
+    let _tp_5: S_dsCementMixer_Vec_V3_512 = f_dsCementMixer_ringYZ2(fused, -0.16, 0.288, 20i32)
+    mb_tube(mut m, mut out, _tp_5.data[0u64.._tp_5.len], 0.03, 8i32)
+    for z_i_2 in 0i32..20i32 {
+        let z_a_2: f32 = (3.14159265358979f32 + ((6.28318530717959f32 * z_i_2.to_f32()) / 20.0))
+        m.xf = compose(compose(z_drum, trans(f_dsCementMixer_v30(fused, -0.16, 0.0, 0.0)), fused), gen_rot_axis_dsCementMixer(f_dsCementMixer_v30(fused, 1.0, 0.0, 0.0), z_a_2), fused)
+        mb_box(mut m, mut out, f_dsCementMixer_v30(fused, 0.0, 0.328, 0.0), f_dsCementMixer_v30(fused, 0.03, 0.02, 0.019), 0i32)
+    }
+    m.st = z_fDark
+    for z_i_3 in 0i32..10i32 {
+        let z_a_3: f32 = (3.14159265358979f32 + ((6.28318530717959f32 * (z_i_3.to_f32() + 0.5)) / 20.0))
+        m.xf = compose(compose(z_drum, trans(f_dsCementMixer_v30(fused, -0.16, 0.0, 0.0)), fused), gen_rot_axis_dsCementMixer(f_dsCementMixer_v30(fused, 1.0, 0.0, 0.0), z_a_3), fused)
+        mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, 0.0, 0.316, 0.0), f_dsCementMixer_v30(fused, 0.0, 0.335, 0.0), 0.011, 0.011, 6i32, true)
+    }
+    m.st = z_fSteel
+    m.xf = z_drum
+    mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, -0.205, -0.4, 0.0), f_dsCementMixer_v30(fused, -0.115, -0.4, 0.0), 0.052, 0.052, 14i32, true)
+    m.st = z_fConc
+    let z_sax: [f32; 5] = [-0.135, 0.14, 0.245, -0.275, 0.325]
+    let z_san: [f32; 5] = [1.1, 2.45, 0.55, -0.6, 0.2]
+    let z_sats: i32 = 0i32
+    for z_i_4 in 0i32..5i32 {
+        let z_x: f32 = smaller(0.34, larger(-0.34, (z_sax[z_i_4.to_u64()] + draw(mut rng, -0.018, 0.018, fused))))
+        let z_ang: f32 = (z_san[z_i_4.to_u64()] + draw(mut rng, -0.16, 0.16, fused))
+        let z_sc: f32 = draw(mut rng, 0.8, 1.18, fused)
+        f_dsCementMixer_drumSplat4(fused, mut m, mut out, z_drum, z_x, f_dsCementMixer_drumR1(fused, z_x), z_ang, z_sc)
+        if ((z_sats < 3i32) && gridlock.rng_chance(mut rng, 0.62)) {
+            z_sats = (z_sats + 1i32)
+            let z_xs: f32 = smaller(0.345, larger(-0.34, mad((if gridlock.rng_chance(mut rng, 0.5) { 1.0 } else { -1.0 }), draw(mut rng, 0.032, 0.055, fused), z_x, fused)))
+            let z_ang2: f32 = ((z_ang + draw(mut rng, -0.32, 0.32, fused)) + 0.12)
+            f_dsCementMixer_drumSplat4(fused, mut m, mut out, z_drum, z_xs, f_dsCementMixer_drumR1(fused, z_xs), z_ang2, (z_sc * draw(mut rng, 0.38, 0.55, fused)))
+        }
+    }
+    let z_a_4: f32 = -0.3
+    let z_rr: f32 = 0.225
+    m.xf = compose(compose(z_drum, trans(f_dsCementMixer_v30(fused, 0.36, (z_rr * Geometry.cos(z_a_4)), (z_rr * Geometry.sin(z_a_4)))), fused), gen_rot_axis_dsCementMixer(f_dsCementMixer_v30(fused, 1.0, 0.0, 0.0), z_a_4), fused)
+    mb_ball(mut m, mut out, f_dsCementMixer_v30(fused, 0.0, 0.0, 0.0), f_dsCementMixer_v30(fused, 0.024, 0.014, 0.022), 8i32, 4i32)
+    m.xf = z_X0
+    m.st = z_fFrame
+    for _j_6 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_6 * 2i32))
+        let z_z: f32 = z_s.to_f32()
+        mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, -0.36, 0.24, (0.275 * z_z)), f_dsCementMixer_v30(fused, 0.43, 0.62, (0.23 * z_z)), 0.024, 0.024, 10i32, true)
+        mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, 0.56, 0.03, (0.24 * z_z)), f_dsCementMixer_v30(fused, 0.43, 0.62, (0.23 * z_z)), 0.026, 0.026, 10i32, true)
+        mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, -0.36, 0.24, (0.275 * z_z)), f_dsCementMixer_v30(fused, -0.58, 0.28, (0.27 * z_z)), 0.022, 0.022, 10i32, true)
+        mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, 0.13, 0.476, (0.247 * z_z)), f_dsCementMixer_v30(fused, 0.13, 0.68, (0.205 * z_z)), 0.022, 0.022, 8i32, true)
+        mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, -0.22, 0.307, (0.267 * z_z)), f_dsCementMixer_v30(fused, -0.22, 0.66, (0.205 * z_z)), 0.022, 0.022, 8i32, true)
+    }
+    mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, 0.13, 0.68, -0.23), f_dsCementMixer_v30(fused, 0.13, 0.68, 0.23), 0.026, 0.026, 10i32, true)
+    mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, -0.22, 0.66, -0.23), f_dsCementMixer_v30(fused, -0.22, 0.66, 0.23), 0.026, 0.026, 10i32, true)
+    mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, -0.42, 0.275, -0.28), f_dsCementMixer_v30(fused, -0.42, 0.275, 0.28), 0.02, 0.02, 8i32, true)
+    mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, -0.55, 0.275, -0.28), f_dsCementMixer_v30(fused, -0.55, 0.275, 0.28), 0.02, 0.02, 8i32, true)
+    mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, 0.496, 0.32, -0.245), f_dsCementMixer_v30(fused, 0.496, 0.32, 0.245), 0.018, 0.018, 8i32, true)
+    mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, 0.26, 0.538, 0.24), f_dsCementMixer_v30(fused, 0.26, 0.88, 0.24), 0.022, 0.022, 8i32, true)
+    mb_box(mut m, mut out, f_dsCementMixer_v30(fused, -0.48, 0.3, 0.0), f_dsCementMixer_v30(fused, 0.135, 0.02, 0.19), 0i32)
+    m.st = z_fRubber
+    mb_box(mut m, mut out, f_dsCementMixer_v30(fused, 0.13, 0.7075, 0.0), f_dsCementMixer_v30(fused, 0.05, 0.0275, 0.08), 0i32)
+    mb_box(mut m, mut out, f_dsCementMixer_v30(fused, -0.22, 0.693, 0.0), f_dsCementMixer_v30(fused, 0.05, 0.03, 0.075), 0i32)
+    for _j_7 in 0i32..2i32 {
+        let z_s_2: i32 = (-1i32 + (_j_7 * 2i32))
+        let z_z_2: f32 = z_s_2.to_f32()
+        mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, 0.56, 0.0, (0.24 * z_z_2)), f_dsCementMixer_v30(fused, 0.56, 0.045, (0.24 * z_z_2)), 0.055, 0.048, 12i32, true)
+    }
+    m.st = z_fMotor
+    mb_roundBox(mut m, mut out, f_dsCementMixer_v30(fused, -0.47, 0.46, 0.0), f_dsCementMixer_v30(fused, 0.13, 0.14, 0.15), 0.02)
+    let _lo_8: i32 = -2i32
+    for z_i_5 in _lo_8..3i32 {
+        mb_box(mut m, mut out, f_dsCementMixer_v30(fused, -0.47, 0.604, (0.045 * z_i_5.to_f32())), f_dsCementMixer_v30(fused, 0.09, 0.01, 0.012), 0i32)
+    }
+    m.st = z_fDark
+    mb_box(mut m, mut out, f_dsCementMixer_v30(fused, -0.44, 0.52, 0.163), f_dsCementMixer_v30(fused, 0.04, 0.04, 0.02), 0i32)
+    mb_box(mut m, mut out, f_dsCementMixer_v30(fused, -0.163, 0.555, 0.0), f_dsCementMixer_v30(fused, 0.183, 0.032, 0.04), 0i32)
+    m.st = z_fRust
+    for z_i_6 in 0i32..4i32 {
+        let z_bx: f32 = (if (z_i_6 < 2i32) { -0.585 } else { -0.365 })
+        let z_bz: f32 = (if ((z_i_6 % 2i32) == 0i32) { -0.172 } else { 0.172 })
+        mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, z_bx, 0.32, z_bz), f_dsCementMixer_v30(fused, z_bx, 0.347, z_bz), 0.013, 0.011, 6i32, true)
+    }
+    mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, -0.36, 0.24, -0.34), f_dsCementMixer_v30(fused, -0.36, 0.24, 0.34), 0.025, 0.025, 10i32, true)
+    m.st = z_fDark
+    mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, 0.26, 0.88, 0.225), f_dsCementMixer_v30(fused, 0.26, 0.88, 0.335), 0.024, 0.024, 10i32, true)
+    let z_hx0: f32 = 0.26
+    let z_hy0: f32 = 0.88
+    let z_hz0: f32 = 0.335
+    m.st = z_fRed
+    let _tp_9: S_dsCementMixer_Vec_V3_512 = f_dsCementMixer_ringXY3(fused, z_hx0, z_hy0, z_hz0, 0.14, 18i32)
+    mb_tube(mut m, mut out, _tp_9.data[0u64.._tp_9.len], 0.018, 8i32)
+    for z_i_7 in 0i32..4i32 {
+        let z_a_5: f32 = (((6.28318530717959f32 * z_i_7.to_f32()) / 4.0) + 0.1)
+        mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, mad(0.038, Geometry.cos(z_a_5), z_hx0, fused), mad(0.038, Geometry.sin(z_a_5), z_hy0, fused), z_hz0), f_dsCementMixer_v30(fused, mad(0.128, Geometry.cos(z_a_5), z_hx0, fused), mad(0.128, Geometry.sin(z_a_5), z_hy0, fused), z_hz0), 0.011, 0.011, 6i32, true)
+    }
+    m.st = z_fDark
+    mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, z_hx0, z_hy0, (z_hz0 - 0.05)), f_dsCementMixer_v30(fused, z_hx0, z_hy0, (z_hz0 + 0.05)), 0.045, 0.045, 12i32, true)
+    m.st = z_fRubber
+    let z_ka: f32 = 0.92
+    let z_kx: f32 = mad(0.14, Geometry.cos(z_ka), z_hx0, fused)
+    let z_ky: f32 = mad(0.14, Geometry.sin(z_ka), z_hy0, fused)
+    mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, z_kx, z_ky, z_hz0), f_dsCementMixer_v30(fused, z_kx, z_ky, (z_hz0 + 0.07)), 0.016, 0.016, 6i32, true)
+    mb_ball(mut m, mut out, f_dsCementMixer_v30(fused, z_kx, z_ky, (z_hz0 + 0.075)), f_dsCementMixer_v30(fused, 0.025, 0.025, 0.028), 8i32, 4i32)
+    for _j_10 in 0i32..2i32 {
+        let z_s_3: i32 = (-1i32 + (_j_10 * 2i32))
+        let z_wx: f32 = -0.36
+        let z_wy: f32 = 0.24
+        let z_wz: f32 = (0.36 * z_s_3.to_f32())
+        m.st = z_fRubber
+        let _tp_11: S_dsCementMixer_Vec_V3_512 = f_dsCementMixer_ringXY3(fused, z_wx, z_wy, z_wz, 0.195, 20i32)
+        mb_tube(mut m, mut out, _tp_11.data[0u64.._tp_11.len], 0.045, 8i32)
+        mb_ball(mut m, mut out, f_dsCementMixer_v30(fused, z_wx, 0.024, z_wz), f_dsCementMixer_v30(fused, 0.075, 0.024, 0.048), 8i32, 4i32)
+        m.st = z_fRim
+        let _tp_12: S_dsCementMixer_Vec_V3_512 = f_dsCementMixer_ringXY3(fused, z_wx, z_wy, z_wz, 0.152, 16i32)
+        mb_tube(mut m, mut out, _tp_12.data[0u64.._tp_12.len], 0.018, 6i32)
+        for z_i_8 in 0i32..4i32 {
+            let z_a_6: f32 = (((6.28318530717959f32 * z_i_8.to_f32()) / 4.0) + 0.15)
+            mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, mad(0.036, Geometry.cos(z_a_6), z_wx, fused), mad(0.036, Geometry.sin(z_a_6), z_wy, fused), z_wz), f_dsCementMixer_v30(fused, mad(0.142, Geometry.cos(z_a_6), z_wx, fused), mad(0.142, Geometry.sin(z_a_6), z_wy, fused), z_wz), 0.012, 0.012, 6i32, true)
+        }
+        m.st = z_fDark
+        mb_cyl(mut m, mut out, f_dsCementMixer_v30(fused, z_wx, z_wy, (z_wz - 0.05)), f_dsCementMixer_v30(fused, z_wx, z_wy, (z_wz + 0.05)), 0.05, 0.05, 10i32, true)
+    }
+    m.st = z_fConc
+    mb_ball(mut m, mut out, f_dsCementMixer_v30(fused, -0.445, 0.606, 0.025), f_dsCementMixer_v30(fused, 0.05, 0.018, 0.035), 8i32, 4i32)
+    mb_ball(mut m, mut out, f_dsCementMixer_v30(fused, -0.405, 0.405, 0.153), f_dsCementMixer_v30(fused, 0.036, 0.05, 0.016), 8i32, 4i32)
+    mb_ball(mut m, mut out, f_dsCementMixer_v30(fused, 0.37, 0.007, 0.07), f_dsCementMixer_v30(fused, 0.07, 0.007, 0.045), 8i32, 4i32)
+    mb_ball(mut m, mut out, f_dsCementMixer_v30(fused, 0.32, 0.006, 0.12), f_dsCementMixer_v30(fused, 0.045, 0.006, 0.03), 8i32, 4i32)
+    mb_ball(mut m, mut out, f_dsCementMixer_v30(fused, 0.405, 0.005, 0.125), f_dsCementMixer_v30(fused, 0.028, 0.005, 0.022), 8i32, 4i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsCementMixer")
+pub fn grid_placed_dsCementMixer(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsCementMixer(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

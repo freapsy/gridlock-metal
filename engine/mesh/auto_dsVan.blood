@@ -1,0 +1,6 @@
+namespace mesh
+
+@export("grid_placed_dsVan")
+pub fn grid_placed_dsVan(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    grid_placed_dsBurntVan(mut out, mut state, 3u32, mode, mut placement)
+}

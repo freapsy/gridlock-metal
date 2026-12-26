@@ -1,0 +1,106 @@
+namespace gridlock
+
+// The host resolves reach and chooses the nearest item. The same offer
+// handles a free pickup, a purchase and the hot dog cart.
+@repr(C) pub struct PlaceOffer {
+    cash: i64, spent: i64, price: i64
+    hp: f32, armor: f32, heat: f32
+    kind: i32, weapon: i32, act: bool
+}
+@repr(C) pub struct PlaceTransfer {
+    payment: Payment, hp: f32, armor: f32, heat: f32, weapon: i32
+    wait: f32 = 0.0, full: bool = false, charge: bool = false, taken: bool = false
+}
+
+priv fn pf_weapon(w: i32, dropped: bool, selected: i32, mut owned: [bool], mut ammo: [i32]) -> i32 {
+    if w <= 0 || w >= 8 { return selected }
+    let i = w.to_u64()
+    if i >= owned.len() || i >= ammo.len() { return selected }
+    let equip = !owned[i] && (!dropped || selected == 0)
+    owned[i] = true
+    let amount = if w == 1 { 1i32 } else if w == 2 { if dropped { 12i32 } else { 34i32 } }
+                 else if dropped { 24i32 } else { 90i32 }
+    ammo[i] = if ammo[i] >= 400 - amount { 400 } else { ammo[i] + amount }
+    if equip { w } else { selected }
+}
+
+@export("grid_places_drop")
+pub fn pf_drop(w: i32, selected: i32, mut owned: [bool], mut ammo: [i32]) -> i32 {
+    pf_weapon(w, true, selected, mut owned, mut ammo)
+}
+
+priv fn pf_offer(s: PlaceOffer, mut owned: [bool], mut ammo: [i32]) -> PlaceTransfer needs { Scoring } {
+    let a = PlaceTransfer {
+        payment: Payment { cash: s.cash, spent: s.spent, success: false }
+        hp: s.hp, armor: s.armor, heat: s.heat, weapon: s.weapon
+    }
+    if s.kind < 1 || s.kind > 6 || s.price < 0 { return a }
+    a.full = (s.kind == 1 && s.hp > 0.99) || (s.kind == 2 && s.armor > 0.99) || (s.kind == 6 && s.heat <= 0.0)
+    if a.full || (s.price != 0 && !s.act) { return a }
+    let gun = s.kind >= 3 && s.kind <= 5
+    if gun && (owned.len() < 8 || ammo.len() < 8) { return a }
+    if s.price != 0 {
+        a.charge = true
+        a.payment = spend(s.cash, s.spent, s.price)
+        if !a.payment.success { return a }
+    }
+    a.taken = true
+    a.wait = if a.charge { 4.0 } else if s.kind == 6 { 180.0 } else { 120.0 }
+    if s.kind == 1 { a.hp = minf(1.0, s.hp + 0.4) }
+    else if s.kind == 2 { a.armor = 1.0 }
+    else if s.kind == 6 { a.heat = bribe(s.heat) }
+    else { a.weapon = pf_weapon(s.kind - 2, false, s.weapon, mut owned, mut ammo) }
+    a
+}
+@export("grid_places_pickup")
+pub fn pf_pickup(s: PlaceOffer, mut owned: [bool], mut ammo: [i32]) -> PlaceTransfer needs { Scoring } {
+    pf_offer(s, mut owned, mut ammo)
+}
+
+// The three payments are kept separate to preserve the original event order.
+@repr(C) pub struct PlaceReward { base: i64 = 0, milestone: i64 = 0, completion: i64 = 0 }
+priv fn pf_reward(mut flags: [bool], mut count: i32, at: i32, jump: bool) -> PlaceReward {
+    let a = PlaceReward {}
+    let n = if jump { 20i32 } else { 60i32 }
+    if at < 0 || at >= n || flags.len() != n.to_u64() || count < 0 || count >= n { return a }
+    let i = at.to_u64()
+    if flags[i] { return a }
+    flags[i] = true
+    count += 1
+    if jump {
+        a.base = 500 + 100 * count.to_i64()
+        if count == n { a.completion = 15000 }
+    } else {
+        a.base = 50 + 5 * count.to_i64()
+        if count % 10 == 0 { a.milestone = 1000 * (count / 10).to_i64() }
+        if count == n { a.completion = 20000 }
+    }
+    a
+}
+@export("grid_places_reward")
+pub fn pf_collect(mut flags: [bool], mut count: i32, at: i32, jump: bool) -> PlaceReward {
+    pf_reward(mut flags, mut count, at, jump)
+}
+
+test "places reject an unaffordable purchase without granting ammo or switching weapons" {
+    let owned = [false; 8]
+    let ammo = [0i32; 8]
+    let s = PlaceOffer { cash: 219, spent: 0, price: 220, hp: 1.0, armor: 0.0, heat: 0.0, kind: 4, weapon: 1, act: true }
+    provide { Scoring } {
+        let denied = pf_offer(s, mut owned, mut ammo)
+        assert !denied.taken && denied.charge && !owned[2] && ammo[2] == 0
+        s.cash += 1
+        let accepted = pf_offer(s, mut owned, mut ammo)
+        assert accepted.taken && accepted.payment.cash == 0 && accepted.weapon == 2 && ammo[2] == 34
+        assert pf_weapon(3, true, 2, mut owned, mut ammo) == 2 && ammo[3] == 24
+    }
+}
+test "places award the final tape bonuses once and reject invalid indexes" {
+    let seen = [false; 60]
+    let count = 59i32
+    assert pf_reward(mut seen, mut count, -1, false).base == 0
+    assert pf_reward(mut seen, mut count, 60, false).base == 0
+    let last = pf_reward(mut seen, mut count, 59, false)
+    assert last.base == 350 && last.milestone == 6000 && last.completion == 20000
+    assert pf_reward(mut seen, mut count, 59, false).base == 0 && count == 60
+}

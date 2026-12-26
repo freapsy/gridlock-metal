@@ -1,0 +1,249 @@
+namespace gridlock
+
+// The driver, steering rack and driveline sample the same pre-contact tick.
+// Brake pressure and pedal position persist even when drive torque is cut.
+priv const DYN_GRAVITY: f32 = 9.81
+priv fn dyn_abs(x: f32) -> f32 { std.f32.copysign(x, 1.0) }
+priv fn dyn_sign(x: f32) -> f32 { if x < 0.0 { -1.0 } else { 1.0 } }
+priv fn dyn_sat(x: f32) -> f32 { clamp(x, 0.0, 1.0) }
+priv fn dyn_damp(prev: f32, target: f32, rate: f32, dt: f32) -> f32 needs { Math } {
+    (prev - target).fma(Math.exp(-rate * dt), target)
+}
+
+@repr(C) pub struct DynamicsControls {
+    pedal: f32
+    pressure: f32
+    vertical: f32
+    throttle: f32
+    dead: bool
+    signals: i32
+}
+@repr(C) pub struct DynamicsInput {
+    speed: f32
+    side: f32
+    wheelbase: f32
+    grip: f32
+    lock: f32
+    turn: f32
+    previous: f32
+    steer: f32
+    throttle: f32
+    brake: f32
+    health: f32
+    wet_time: f32
+    blood: f32
+    time: f32
+    id: i32
+    driver: i32
+    wounded: bool
+    wrecked: bool
+    hand: bool
+    lamps: bool
+    horn: bool
+    stuck: f32
+}
+
+@export("grid_dynamics_drive")
+pub fn dynamics_drive(mut p: DynamicsControls, mut d: DriveState, line: Driveline, t: DynamicsInput,
+                      fl: f32, fr: f32, rl: f32, rr: f32, dt: f32) -> Steering needs { Math } {
+    p.dead = t.wrecked || t.health <= 0.0 || t.wet_time > 1.5
+    let faint = if t.wounded && t.driver > 0 { dyn_sat(1.15 - t.blood) } else { 0.0 }
+    p.throttle = (if p.dead { 0.0f32 } else { t.throttle }) * faint.fma(-0.8, 1.0)
+    let brake = if faint > 0.55 { maxf(t.brake, 0.45) } else { t.brake }
+    if (p.throttle < 0.0 && t.speed > 1.2) || (p.throttle > 0.0 && t.speed < -1.2) {
+        brake = maxf(brake, dyn_abs(p.throttle))
+        p.throttle = 0.0
+    }
+    p.pedal = dyn_damp(p.pedal, dyn_abs(p.throttle), 12.0, dt)
+    p.pressure = dyn_damp(p.pressure, brake, if brake > p.pressure { 12.0 } else { 28.0 }, dt)
+    p.vertical = (-DYN_GRAVITY).fma(dt, p.vertical)
+    d.shift = maxf(0.0, d.shift - dt)
+    // Steering uses the previous gear, before driveStep decides to shift.
+    let result = steer_step(t.wheelbase, t.grip, t.lock, t.turn, t.speed, t.side, d.gear,
+                            t.previous, t.steer, faint, t.time, t.id, dt)
+    driveStep(mut d, line, fl, fr, rl, rr, t.speed, p.throttle, p.pedal, t.health,
+              t.time, t.id, p.dead, t.driver != -1, dt)
+    // Headlights, brake, reverse and horn. The host retains indicators and siren.
+    p.signals = 0
+    if t.lamps && !p.dead && t.driver != -1 { p.signals |= 1 }
+    if p.pressure > 0.1 || t.hand { p.signals |= 2 }
+    if d.gear == 0 && t.speed < 0.0 { p.signals |= 16 }
+    if t.horn || t.stuck > 0.0 { p.signals |= 64 }
+    result
+}
+
+// The host must apply each contact impulse before measuring the next rate.
+// Coupling refers to the measured travel of both axles before any impulse.
+@repr(C) pub struct DynamicsSpring {
+    load: f32
+    travel: f32
+    impact: bool
+}
+@export("grid_dynamics_spring")
+pub fn dynamics_spring(rest: f32, travel: f32, compression: f32, neighbour: f32, other_axle: f32,
+                       rate: f32, speed: f32, geometry: f32, previous: f32, slam: f32) -> DynamicsSpring needs { Math } {
+    let load = wheel_load(rest, travel, compression, maxf(0.0, neighbour), rate, speed, geometry)
+    if other_axle > 0.0 {
+        let pitch = clamp(compression - other_axle, -0.3 * travel, 0.3 * travel)
+        let stiffness = rest / (0.42 * travel) * 0.66 * 0.5
+        load = maxf(0.0, (-stiffness).fma(pitch, load))
+    }
+    DynamicsSpring {
+        load: load, travel: clamp(compression / travel, 0.0, 1.45),
+        impact: compression > travel * 0.85 && previous < 0.8 && rate > slam
+    }
+}
+
+test "springs ignore a lifted axle and report a bottoming impact only once" {
+    provide { Math } {
+        let hard = dynamics_spring(3000.0, 0.25, 0.4, -1.0, -1.0, 8.0, 32.0, 1.19, 0.7, 6.0)
+        assert hard.load == 18000.0 && hard.travel == 1.45 && hard.impact
+        let soft = dynamics_spring(3000.0, 0.25, 0.4, -1.0, 0.1, 8.0, 32.0, 1.19, hard.travel, 6.0)
+        assert soft.load < hard.load && !soft.impact
+    }
+}
+
+// Post-contact chassis dynamics. Preserve the order of the yaw impulses:
+// their limits all refer to the angular velocity at the start of the step.
+@derive(Copy) @repr(C) pub struct DynamicsVec {
+    x: f32
+    y: f32
+    z: f32
+}
+@repr(C) pub struct DynamicsBody {
+    v: DynamicsVec
+    w: DynamicsVec
+    flip: f32
+    wet: f32
+    entry: DynamicsVec
+    submerged: bool
+    splash: bool
+}
+@repr(C) pub struct DynamicsFrame {
+    nose: DynamicsVec
+    up: DynamicsVec
+    right: DynamicsVec
+    speed: f32
+    beta: f32
+    forward: f32
+    grip: f32
+    hand_gain: f32
+    steer: f32
+    throttle: f32
+    lean: f32
+    power: f32
+    vmax: f32
+    mass: f32
+    wing: f32
+    height: f32
+    water: f32
+    half_y: f32
+    contact: i32
+    hand: bool
+    can_right: bool
+}
+priv fn dyn_add(a: DynamicsVec, b: DynamicsVec) -> DynamicsVec {
+    DynamicsVec { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }
+}
+priv fn dyn_sub(a: DynamicsVec, b: DynamicsVec) -> DynamicsVec {
+    DynamicsVec { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
+}
+priv fn dyn_mul(a: DynamicsVec, k: f32) -> DynamicsVec {
+    DynamicsVec { x: a.x * k, y: a.y * k, z: a.z * k }
+}
+priv fn dyn_dot(a: DynamicsVec, b: DynamicsVec) -> f32 {
+    a.z.fma(b.z, a.x.fma(b.x, a.y * b.y))
+}
+priv fn dyn_level(a: DynamicsVec) -> DynamicsVec {
+    DynamicsVec { x: a.y.fma(0.0, -a.z), y: a.z.fma(0.0, -(a.x * 0.0)), z: a.x - a.y * 0.0 }
+}
+priv fn dyn_yaw(w: DynamicsVec, up: DynamicsVec, amount: f32) -> DynamicsVec {
+    dyn_sub(w, dyn_mul(up, amount))
+}
+
+@export("grid_dynamics_body")
+pub fn dynamics_body(mut b: DynamicsBody, t: DynamicsFrame, dt: f32) needs { Math } {
+    let a = dyn_abs(t.forward)
+    let turn = -dyn_dot(b.w, t.up)
+    if t.contact >= 2 {
+        if t.hand && t.speed > 4.0 && turn * t.steer < 1.85 {
+            b.w = dyn_yaw(b.w, t.up, t.steer * 4.5 * t.hand_gain * dyn_sat(t.speed / 8.5) * dt)
+        }
+        if !t.hand && t.speed > 4.0 {
+            let past = dyn_abs(t.beta) > 1.68
+            let angle = if past { t.beta - dyn_sign(t.beta) * 3.14159265358979 } else { t.beta }
+            let counter = !past && t.steer * t.beta < -0.05 && t.throttle > 0.25
+            let gain = if counter { 5.2f32 } else { 4.2f32 }
+            b.w = dyn_yaw(b.w, t.up, clamp(angle, -0.85, 0.85) * gain * dyn_sat(t.speed / 12.0) * dt)
+            if !past && turn * t.beta < 0.0 {
+                let catch_gain = if counter { 13.0f32 } else { 11.0f32 }
+                let catch_up = dyn_sat((dyn_abs(t.beta) - 0.35) * 3.0) * catch_gain * dt
+                b.w = dyn_yaw(b.w, t.up, -turn * minf(1.0, catch_up))
+            }
+        }
+        let limit = DYN_GRAVITY * t.grip * 1.3 / maxf(a, 5.0) + (if t.hand { 1.3 } else { 0.15 })
+        if dyn_abs(turn) > limit {
+            b.w = dyn_yaw(b.w, t.up, -dyn_sign(turn) * minf(dyn_abs(turn) - limit, 1.0) * 7.0 * dt)
+        }
+        if dyn_abs(t.steer) < 0.05 { b.w = dyn_yaw(b.w, t.up, -turn * minf(1.0, a.fma(0.03, 0.9)) * dt) }
+    } else if t.contact == 0 {
+        b.w = dyn_add(b.w, dyn_mul(dyn_level(t.up), 2.2 * maxf(0.0, t.up.y) * dt))
+        b.w = dyn_mul(b.w, dt.fma(-0.9, 1.0))
+        b.w = dyn_yaw(b.w, t.up, t.steer * 1.3 * dt)
+        b.w = dyn_add(b.w, dyn_mul(t.right, t.lean * -1.6 * dt))
+    }
+    if t.up.y < 0.4 && Math.sqrt(dyn_dot(b.v, b.v)) < 3.0 && t.can_right {
+        b.flip += dt
+        if b.flip > (if t.throttle != 0.0 || t.steer != 0.0 { 0.5 } else { 1.4 }) {
+            let tilt = if dyn_abs(t.right.y) < 0.35 && dyn_abs(t.steer) > 0.1 { t.steer }
+                       else if t.right.y >= 0.0 { 1.0 } else { -1.0 }
+            b.w = dyn_add(b.w, dyn_mul(t.nose, tilt.fma(2.4, -dyn_dot(b.w, t.nose)) * 9.0 * dt))
+            b.v.y = (DYN_GRAVITY * 0.35).fma(dt, b.v.y)
+        }
+    } else { b.flip = maxf(0.0, dt.fma(-2.0, b.flip)) }
+    let drag = t.power * 1000.0 * 0.84 / (t.vmax * t.vmax * t.vmax * t.mass)
+    b.v = dyn_sub(b.v, dyn_mul(b.v, minf(Math.sqrt(dyn_dot(b.v, b.v)) * drag, 0.5) * dt))
+    if t.contact != 0 { b.v = dyn_sub(b.v, dyn_mul(t.up, a * a * t.wing * DYN_GRAVITY * 0.5 * dt)) }
+    b.w = dyn_mul(b.w, dt.fma(-0.25, 1.0))
+    // First impact uses the velocity before buoyancy. The water timer never
+    // resets here: the engine and damage rules sample the accumulated value.
+    b.submerged = t.height < t.water + 0.3
+    b.splash = b.submerged && b.wet == 0.0
+    if b.submerged {
+        if b.splash { b.entry = b.v }
+        b.wet += dt
+        let deep = dyn_sat((t.water + 0.35 - t.height) / (t.half_y * 1.6))
+        let full = dyn_sat((b.wet - 2.5) / 6.0)
+        let lift = (0.74f32 - 1.75f32).fma(full, 1.75)
+        let force = (DYN_GRAVITY * deep).fma(lift, -(b.v.y * (2.6 * deep)))
+        b.v.y = force.fma(dt, b.v.y)
+        b.v = dyn_mul(b.v, (-0.9 * deep).fma(dt, 1.0))
+        b.w = dyn_mul(b.w, (-1.8 * deep).fma(dt, 1.0))
+        let buoyancy = dyn_mul(dyn_level(t.up), 1.8 * deep * full.fma(-0.6, 1.0) * dt)
+        b.w = dyn_add(b.w, dyn_sub(buoyancy, dyn_mul(t.right, 0.42 * full * dt)))
+    }
+}
+
+test "reverse threshold, brake release and water cutout preserve the last live gear" {
+    provide { Math } {
+        let p = DynamicsControls { pedal: 0.0, pressure: 0.0, vertical: 0.0, throttle: 0.0, dead: false, signals: 0 }
+        let d = DriveState { gear: 1, shift: 0.0, rpm: 850.0, engine: true, upshift: false, limit: 0.0, push: 0.0 }
+        let t = DynamicsInput {
+            speed: 1.21, side: 0.0, wheelbase: 2.4, grip: 1.0, lock: 0.6, turn: 1.0,
+            previous: 0.0, steer: 0.0, throttle: -1.0, brake: 0.0, health: 1.0, wet_time: 1.5,
+            blood: 1.0, time: 0.0, id: 3, driver: 0, wounded: false, wrecked: false,
+            hand: false, lamps: true, horn: false, stuck: 0.0
+        }
+        let first = dynamics_drive(mut p, mut d, testDriveline(), t, 0.0, 0.0, 0.0, 0.0, 0.02)
+        assert !p.dead && p.throttle == 0.0 && p.signals == 3 && first.beta == 0.0
+        let peak = p.pressure
+        t.speed = 1.2
+        let second = dynamics_drive(mut p, mut d, testDriveline(), t, 0.0, 0.0, 0.0, 0.0, 0.02)
+        assert d.gear == 0 && p.pressure < peak && p.throttle < 0.0 && second.beta == 0.0
+        t.wet_time = 1.51
+        t.speed = -1.0
+        t.stuck = 0.1
+        let last = dynamics_drive(mut p, mut d, testDriveline(), t, 0.0, 0.0, 0.0, 0.0, 0.02)
+        assert p.dead && !d.engine && p.signals == 80 && last.beta == 0.0
+    }
+}

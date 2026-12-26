@@ -1,0 +1,376 @@
+namespace mesh
+
+// Generated from block_parts.h::dsMannequin
+
+@derive(Copy)
+priv struct S_dsMannequin_Rg {
+    f_y: f32,
+    f_rf: f32,
+    f_rb: f32,
+    f_rz: f32
+}
+
+priv fn gen_asin_dsMannequin(x: f32) -> f32 needs { Geometry, Extra } {
+    Extra.atan(x, Geometry.sqrt(larger(0.0, 1.0 - x * x)))
+}
+
+priv fn gen_tube_count_dsMannequin(mut m: Builder, mut out: [Command], pts: [V3], count: u64, r: f32, seg: i32) {
+    if count == 0 { return }
+    for i in 1u64..count {
+        mb_cyl(mut m, mut out, pts[i-1u64], pts[i], r, r, seg, false)
+    }
+    for i in 0u64..count {
+        mb_ball(mut m, mut out, pts[i], v(r,r,r), seg, 4)
+    }
+}
+
+priv fn f_dsMannequin_ringAt0(fused: bool, z_rg: [S_dsMannequin_Rg; 16], z_y: f32) -> S_dsMannequin_Rg needs { Geometry, Extra } {
+    let z_i: i32 = 0i32
+    while ((z_i < ((16i32) - 2i32)) && (z_y > z_rg[((z_i + 1i32)).to_u64()].f_y)) {
+        z_i = (z_i + 1i32)
+    }
+    let z_t: f32 = smaller(1.0, larger(0.0, ((z_y - z_rg[z_i.to_u64()].f_y) / (z_rg[((z_i + 1i32)).to_u64()].f_y - z_rg[z_i.to_u64()].f_y))))
+    return S_dsMannequin_Rg { f_y: z_y, f_rf: mad((z_rg[((z_i + 1i32)).to_u64()].f_rf - z_rg[z_i.to_u64()].f_rf), z_t, z_rg[z_i.to_u64()].f_rf, fused), f_rb: mad((z_rg[((z_i + 1i32)).to_u64()].f_rb - z_rg[z_i.to_u64()].f_rb), z_t, z_rg[z_i.to_u64()].f_rb, fused), f_rz: mad((z_rg[((z_i + 1i32)).to_u64()].f_rz - z_rg[z_i.to_u64()].f_rz), z_t, z_rg[z_i.to_u64()].f_rz, fused) }
+}
+
+priv fn f_dsMannequin_torsoP1(fused: bool, z_rg: [S_dsMannequin_Rg; 16], z_y: f32, z_th: f32, z_off: f32) -> V3 needs { Geometry, Extra } {
+    let z_q: S_dsMannequin_Rg = f_dsMannequin_ringAt0(fused, z_rg, z_y)
+    let z_c: f32 = Geometry.cos(z_th)
+    let z_s: f32 = Geometry.sin(z_th)
+    let z_rm: f32 = (0.5 * (z_q.f_rf + z_q.f_rb))
+    let z_rd: f32 = (0.5 * (z_q.f_rf - z_q.f_rb))
+    let z_x: f32 = (z_c * mad(z_rd, z_c, z_rm, fused))
+    let z_z: f32 = (z_q.f_rz * z_s)
+    if (z_c > 0.0) {
+        let z_dy: f32 = ((z_y - 1.205) / 0.072)
+        let z_b1: f32 = ((z_z - 0.073) / 0.052)
+        let z_b2: f32 = ((z_z + 0.073) / 0.052)
+        z_x = mad(((0.041 * Extra.power(2.718281828459045f32, ((-(z_dy)) * z_dy))) * (Extra.power(2.718281828459045f32, ((-(z_b1)) * z_b1)) + Extra.power(2.718281828459045f32, ((-(z_b2)) * z_b2)))), z_c, z_x, fused)
+        let z_cg: f32 = (z_z / 0.03)
+        z_x = mad((-(((0.006 * Extra.power(2.718281828459045f32, ((-(z_cg)) * z_cg))) * Extra.power(2.718281828459045f32, ((-(z_dy)) * z_dy))))), z_c, z_x, fused)
+    } else {
+        let z_dy_2: f32 = ((z_y - 1.3) / 0.09)
+        let z_b1_2: f32 = ((z_z - 0.085) / 0.065)
+        let z_b2_2: f32 = ((z_z + 0.085) / 0.065)
+        z_x = mad((-(((0.011 * Extra.power(2.718281828459045f32, ((-(z_dy_2)) * z_dy_2))) * (Extra.power(2.718281828459045f32, ((-(z_b1_2)) * z_b1_2)) + Extra.power(2.718281828459045f32, ((-(z_b2_2)) * z_b2_2)))))), (-(z_c)), z_x, fused)
+    }
+    let z_wob: f32 = ((0.0022 * Geometry.sin(mad(z_y, 41.0, (z_th * 3.0), fused))) * mad(0.6, Geometry.cos((z_th * 2.0)), 0.4, fused))
+    z_x = mad((z_off + z_wob), z_c, z_x, fused)
+    z_z = mad((z_off + z_wob), z_s, z_z, fused)
+    return v(z_x, z_y, z_z)
+}
+
+priv fn f_dsMannequin_topY2(fused: bool, z_th: f32) -> f32 needs { Geometry, Extra } {
+    return mad(0.012, Geometry.sin(mad(2.0, z_th, 0.3, fused)), mad(0.075, Geometry.cos((z_th - 0.85)), 1.245, fused), fused)
+}
+
+priv fn f_dsMannequin_hemY3(fused: bool, z_th: f32) -> f32 needs { Geometry, Extra } {
+    return mad(0.004, Geometry.sin(mad(7.0, z_th, 1.3, fused)), mad(0.01, Geometry.sin(mad(3.0, z_th, 0.6, fused)), 0.708, fused), fused)
+}
+
+priv fn f_dsMannequin_dressOff4(fused: bool, z_u: f32, z_th: f32) -> f32 needs { Geometry, Extra } {
+    let z_uu: f32 = (z_u * z_u)
+    let z_f1: f32 = Geometry.sin((mad(1.6, z_u, mad(8.0, z_th, (0.8 * Geometry.sin(mad(2.0, z_th, 1.1, fused))), fused), fused) + 0.6))
+    let z_f2: f32 = Geometry.sin(mad(0.5, Geometry.sin((3.0 * z_th)), mad(11.0, z_th, (-((2.1 * z_u))), fused), fused))
+    return mad((0.004 * z_uu), z_f2, mad(mad(0.014, Extra.power(z_u, 1.7), 0.002, fused), z_f1, mad(0.026, z_uu, 0.012, fused), fused), fused)
+}
+
+priv fn f_dsMannequin_seam5(fused: bool, z_rg: [S_dsMannequin_Rg; 16], mut m: Builder, mut out: [Command], z_th: f32, z_y0: f32, z_y1: f32, z_n: i32) needs { Geometry, Extra } {
+    let z_v: [V3; 512] = [zero(); 512]
+    let _len_z_v: u64 = 0u64
+    for z_i in 0i32..z_n {
+        let z_y: f32 = (z_y0 + (((z_y1 - z_y0) * z_i.to_f32()) / ((z_n - 1i32)).to_f32()))
+        z_v[_len_z_v] = f_dsMannequin_torsoP1(fused, z_rg, z_y, z_th, 0.0015)
+        _len_z_v = (_len_z_v + 1u64)
+    }
+    gen_tube_count_dsMannequin(mut m, mut out, z_v, _len_z_v, 0.003, 5i32)
+}
+
+priv fn f_dsMannequin_torsoN6(fused: bool, z_rg: [S_dsMannequin_Rg; 16], z_y: f32, z_th: f32) -> V3 needs { Geometry, Extra } {
+    let z_dy: V3 = sub(f_dsMannequin_torsoP1(fused, z_rg, (z_y + 0.007), z_th, 0.0), f_dsMannequin_torsoP1(fused, z_rg, (z_y - 0.007), z_th, 0.0))
+    let z_dt: V3 = sub(f_dsMannequin_torsoP1(fused, z_rg, z_y, (z_th + 0.03), 0.0), f_dsMannequin_torsoP1(fused, z_rg, z_y, (z_th - 0.03), 0.0))
+    return norm(cross(z_dy, z_dt))
+}
+
+priv fn f_dsMannequin_zSurf7(fused: bool, z_rg: [S_dsMannequin_Rg; 16], z_y: f32, z_zc: f32, z_off: f32, z_back: bool, mut z_thOut: f32) -> V3 needs { Geometry, Extra } {
+    let z_q: S_dsMannequin_Rg = f_dsMannequin_ringAt0(fused, z_rg, z_y)
+    let z_th: f32 = gen_asin_dsMannequin(smaller(0.95, larger(-0.95, (z_zc / z_q.f_rz))))
+    if z_back {
+        z_th = (3.14159265358979f32 - z_th)
+    }
+    z_thOut = z_th
+    return f_dsMannequin_torsoP1(fused, z_rg, z_y, z_th, z_off)
+}
+
+priv fn f_dsMannequin_pin8(fused: bool, mut m: Builder, mut out: [Command], z_tip: V3, z_head: V3, z_col: i32) needs { Geometry, Extra } {
+    m.st = finish(0xBFC2C6u32, 7i32, 0.5, 0.0, 0.9)
+    mb_cyl(mut m, mut out, z_tip, z_head, 0.0013, 0.0013, 5i32, false)
+    let z_d: V3 = norm(sub(z_head, z_tip))
+    m.st = finish(z_col.to_u32(), 0i32, 0.5, 0.0, 0.0)
+    mb_ball(mut m, mut out, add(z_head, scale(z_d, 0.0032)), v(0.0042, 0.0042, 0.0042), 6i32, 3i32)
+}
+
+priv fn f_dsMannequin_bandY9(fused: bool, z_th: f32) -> f32 needs { Geometry, Extra } {
+    return mad(-0.006, mad(0.5, Geometry.cos((z_th - 0.35)), 0.5, fused), 1.476, fused)
+}
+
+priv fn f_dsMannequin_bandR10(fused: bool, z_th: f32) -> f32 needs { Geometry, Extra } {
+    return mad(0.0009, Geometry.sin(mad(3.0, z_th, 0.8, fused)), 0.0635, fused)
+}
+
+priv fn model_dsMannequin(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    rng = gridlock.rng_seed(2601u32)
+    m.st = finish(0x6E4B2Au32, 8i32, 0.62, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(0.0, 0.19, 0.0), v(0.06, 0.056, 0.06), 12i32, 6i32)
+    let z_Lr: [f32; 10] = [0.02, 0.065, 0.105, 0.135, 0.162, 0.215, 0.25, 0.278, 0.296, 0.31]
+    let z_Ly: [f32; 10] = [0.185, 0.171, 0.157, 0.152, 0.141, 0.118, 0.099, 0.076, 0.054, 0.026]
+    let z_Lra: [f32; 10] = [0.03, 0.034, 0.042, 0.027, 0.034, 0.028, 0.044, 0.028, 0.04, 0.028]
+    for z_k in 0i32..3i32 {
+        let z_a: f32 = (((z_k.to_f32() * 6.28318530717959f32) / 3.0) + 0.12)
+        let z_d: V3 = v(Geometry.cos(z_a), 0.0, Geometry.sin(z_a))
+        for z_i in 0i32..9i32 {
+            let z_p0: V3 = v((z_d.x * z_Lr[z_i.to_u64()]), z_Ly[z_i.to_u64()], (z_d.z * z_Lr[z_i.to_u64()]))
+            let z_p1: V3 = v((z_d.x * z_Lr[((z_i + 1i32)).to_u64()]), z_Ly[((z_i + 1i32)).to_u64()], (z_d.z * z_Lr[((z_i + 1i32)).to_u64()]))
+            mb_cyl(mut m, mut out, z_p0, z_p1, z_Lra[z_i.to_u64()], z_Lra[((z_i + 1i32)).to_u64()], 10i32, true)
+        }
+        let z_pc: V3 = v((z_d.x * 0.31), 0.0, (z_d.z * 0.31))
+        mb_cyl(mut m, mut out, z_pc, v(z_pc.x, 0.038, z_pc.z), 0.05, 0.04, 12i32, true)
+    }
+    let z_Cy: [f32; 14] = [0.185, 0.225, 0.255, 0.32, 0.345, 0.375, 0.44, 0.47, 0.5, 0.55, 0.585, 0.615, 0.66, 0.72]
+    let z_Cra: [f32; 14] = [0.042, 0.06, 0.034, 0.028, 0.054, 0.03, 0.026, 0.05, 0.03, 0.024, 0.044, 0.026, 0.03, 0.048]
+    for z_i_2 in 0i32..13i32 {
+        mb_cyl(mut m, mut out, v(0.0, z_Cy[z_i_2.to_u64()], 0.0), v(0.0, z_Cy[((z_i_2 + 1i32)).to_u64()], 0.0), z_Cra[z_i_2.to_u64()], z_Cra[((z_i_2 + 1i32)).to_u64()], 12i32, true)
+    }
+    m.st = finish(0xB58A3Cu32, 7i32, 0.5, 0.0, 0.9)
+    mb_cyl(mut m, mut out, v(0.0, 0.612, 0.0), v(0.0, 0.634, 0.0), 0.036, 0.036, 14i32, true)
+    mb_cyl(mut m, mut out, v(0.02, 0.497, 0.0), v(0.086, 0.497, 0.0), 0.007, 0.006, 8i32, false)
+    mb_cyl(mut m, mut out, v(0.086, 0.497, -0.028), v(0.086, 0.497, 0.028), 0.0075, 0.0075, 8i32, true)
+    m.st = finish(0xCDB999u32, 11i32, 0.88, 0.0, 0.0)
+    let z_NR: i32 = 16i32
+    let z_rg: [S_dsMannequin_Rg; 16] = [S_dsMannequin_Rg { f_y: 0.655, f_rf: 0.05, f_rb: 0.05, f_rz: 0.062 }, S_dsMannequin_Rg { f_y: 0.675, f_rf: 0.095, f_rb: 0.1, f_rz: 0.13 }, S_dsMannequin_Rg { f_y: 0.72, f_rf: 0.12, f_rb: 0.135, f_rz: 0.172 }, S_dsMannequin_Rg { f_y: 0.79, f_rf: 0.122, f_rb: 0.146, f_rz: 0.18 }, S_dsMannequin_Rg { f_y: 0.86, f_rf: 0.112, f_rb: 0.132, f_rz: 0.172 }, S_dsMannequin_Rg { f_y: 0.93, f_rf: 0.1, f_rb: 0.112, f_rz: 0.15 }, S_dsMannequin_Rg { f_y: 0.995, f_rf: 0.088, f_rb: 0.092, f_rz: 0.126 }, S_dsMannequin_Rg { f_y: 1.05, f_rf: 0.095, f_rb: 0.095, f_rz: 0.136 }, S_dsMannequin_Rg { f_y: 1.12, f_rf: 0.11, f_rb: 0.102, f_rz: 0.152 }, S_dsMannequin_Rg { f_y: 1.2, f_rf: 0.122, f_rb: 0.104, f_rz: 0.16 }, S_dsMannequin_Rg { f_y: 1.27, f_rf: 0.12, f_rb: 0.105, f_rz: 0.162 }, S_dsMannequin_Rg { f_y: 1.335, f_rf: 0.106, f_rb: 0.102, f_rz: 0.168 }, S_dsMannequin_Rg { f_y: 1.385, f_rf: 0.094, f_rb: 0.098, f_rz: 0.178 }, S_dsMannequin_Rg { f_y: 1.415, f_rf: 0.082, f_rb: 0.086, f_rz: 0.155 }, S_dsMannequin_Rg { f_y: 1.44, f_rf: 0.068, f_rb: 0.07, f_rz: 0.11 }, S_dsMannequin_Rg { f_y: 1.455, f_rf: 0.06, f_rb: 0.062, f_rz: 0.075 }]
+    let z_TN: i32 = 28i32
+    let _hi_1: i32 = ((16i32) - 1i32)
+    for z_i_3 in 0i32.._hi_1 {
+        let _hi_2: i32 = (28i32)
+        for z_j in 0i32.._hi_2 {
+            let z_t0: f32 = ((z_j.to_f32() * 6.28318530717959f32) / ((28i32)).to_f32())
+            let z_t1: f32 = ((((z_j + 1i32)).to_f32() * 6.28318530717959f32) / ((28i32)).to_f32())
+            let z_a_2: V3 = f_dsMannequin_torsoP1(fused, z_rg, z_rg[z_i_3.to_u64()].f_y, z_t0, 0.0)
+            let z_b: V3 = f_dsMannequin_torsoP1(fused, z_rg, z_rg[((z_i_3 + 1i32)).to_u64()].f_y, z_t0, 0.0)
+            let z_c: V3 = f_dsMannequin_torsoP1(fused, z_rg, z_rg[((z_i_3 + 1i32)).to_u64()].f_y, z_t1, 0.0)
+            let z_d_2: V3 = f_dsMannequin_torsoP1(fused, z_rg, z_rg[z_i_3.to_u64()].f_y, z_t1, 0.0)
+            mb_quad(mut m, mut out, z_a_2, z_b, z_c, z_d_2)
+        }
+    }
+    mb_ball(mut m, mut out, v(0.0, 0.652, 0.0), v(0.048, 0.021, 0.06), 12i32, 5i32)
+    mb_cyl(mut m, mut out, v(0.0, 1.4445, 0.0), v(0.0, 1.5005, 0.0), 0.0615, 0.0545, 14i32, true)
+    m.st = finish(0x5A3A20u32, 8i32, 0.58, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 1.4945, 0.0), v(0.0, 1.508, 0.0), 0.064, 0.06, 16i32, true)
+    mb_ball(mut m, mut out, v(0.0, 1.522, 0.0), v(0.056, 0.028, 0.056), 14i32, 6i32)
+    m.st = finish(0x3E7379u32, 11i32, 0.82, 0.0, 0.0)
+    let z_DN: i32 = 40i32
+    let z_DR: i32 = 8i32
+    let _hi_3: i32 = (40i32)
+    for z_j_2 in 0i32.._hi_3 {
+        let z_t0_2: f32 = ((z_j_2.to_f32() * 6.28318530717959f32) / ((40i32)).to_f32())
+        let z_t1_2: f32 = ((((z_j_2 + 1i32)).to_f32() * 6.28318530717959f32) / ((40i32)).to_f32())
+        let z_yt0: f32 = f_dsMannequin_topY2(fused, z_t0_2)
+        let z_yt1: f32 = f_dsMannequin_topY2(fused, z_t1_2)
+        let z_yh0: f32 = f_dsMannequin_hemY3(fused, z_t0_2)
+        let z_yh1: f32 = f_dsMannequin_hemY3(fused, z_t1_2)
+        let _hi_4: i32 = (8i32)
+        for z_k_2 in 0i32.._hi_4 {
+            let z_u0: f32 = (z_k_2.to_f32() / ((8i32)).to_f32())
+            let z_u1: f32 = (((z_k_2 + 1i32)).to_f32() / ((8i32)).to_f32())
+            let z_a0: V3 = f_dsMannequin_torsoP1(fused, z_rg, mad((z_yh0 - z_yt0), z_u0, z_yt0, fused), z_t0_2, f_dsMannequin_dressOff4(fused, z_u0, z_t0_2))
+            let z_b0: V3 = f_dsMannequin_torsoP1(fused, z_rg, mad((z_yh0 - z_yt0), z_u1, z_yt0, fused), z_t0_2, f_dsMannequin_dressOff4(fused, z_u1, z_t0_2))
+            let z_b1: V3 = f_dsMannequin_torsoP1(fused, z_rg, mad((z_yh1 - z_yt1), z_u1, z_yt1, fused), z_t1_2, f_dsMannequin_dressOff4(fused, z_u1, z_t1_2))
+            let z_a1: V3 = f_dsMannequin_torsoP1(fused, z_rg, mad((z_yh1 - z_yt1), z_u0, z_yt1, fused), z_t1_2, f_dsMannequin_dressOff4(fused, z_u0, z_t1_2))
+            mb_quad(mut m, mut out, z_a0, z_b0, z_b1, z_a1)
+            mb_quad(mut m, mut out, z_a1, z_b1, z_b0, z_a0)
+        }
+    }
+    m.st = finish(0x9E8B6Fu32, 11i32, 0.82, 0.0, 0.0)
+    f_dsMannequin_seam5(fused, z_rg, mut m, mut out, 0.0, (f_dsMannequin_topY2(fused, 0.0) - 0.03), 1.448, 8i32)
+    f_dsMannequin_seam5(fused, z_rg, mut m, mut out, 3.14159265358979f32, (f_dsMannequin_topY2(fused, 3.14159265358979f32) - 0.03), 1.448, 8i32)
+    f_dsMannequin_seam5(fused, z_rg, mut m, mut out, 0.62, (f_dsMannequin_topY2(fused, 0.62) - 0.03), 1.435, 7i32)
+    f_dsMannequin_seam5(fused, z_rg, mut m, mut out, -0.62, (f_dsMannequin_topY2(fused, -0.62) - 0.03), 1.435, 7i32)
+    let z_nb: [V3; 23] = [zero(); 23]
+    let _len_z_nb: u64 = 0u64
+    for z_j_3 in 0i32..23i32 {
+        let z_th: f32 = ((z_j_3.to_f32() * 6.28318530717959f32) / 22.0)
+        z_nb[_len_z_nb] = f_dsMannequin_torsoP1(fused, z_rg, 1.451, z_th, 0.0025)
+        _len_z_nb = (_len_z_nb + 1u64)
+    }
+    mb_tube(mut m, mut out, z_nb, 0.0035, 5i32)
+    m.st = finish(0xD9C9A6u32, 11i32, 0.8, 0.0, 0.0)
+    for z_k_3 in 0i32..10i32 {
+        let z_tc: f32 = ((((z_k_3.to_f32() * 6.28318530717959f32) / 10.0) + 0.18) + draw(mut rng, -0.05, 0.05, fused))
+        let z_ta: f32 = (z_tc - 0.032)
+        let z_tb: f32 = (z_tc + 0.032)
+        let z_ua: f32 = (0.055 / (f_dsMannequin_topY2(fused, z_ta) - f_dsMannequin_hemY3(fused, z_ta)))
+        let z_ub: f32 = (0.055 / (f_dsMannequin_topY2(fused, z_tb) - f_dsMannequin_hemY3(fused, z_tb)))
+        let z_p0_2: V3 = f_dsMannequin_torsoP1(fused, z_rg, (f_dsMannequin_topY2(fused, z_ta) - 0.055), z_ta, (f_dsMannequin_dressOff4(fused, z_ua, z_ta) + 0.002))
+        let z_p1_2: V3 = f_dsMannequin_torsoP1(fused, z_rg, (f_dsMannequin_topY2(fused, z_tb) - 0.055), z_tb, (f_dsMannequin_dressOff4(fused, z_ub, z_tb) + 0.002))
+        let z_bv: [V3; 2] = [z_p0_2, z_p1_2]
+        mb_tube(mut m, mut out, z_bv, 0.0017, 4i32)
+    }
+    let z_syF: [f32; 5] = [1.285, 1.325, 1.365, 1.405, 1.435]
+    let z_szF: [f32; 5] = [0.114, 0.117, 0.113, 0.104, 0.092]
+    let z_soF: [f32; 5] = [0.013, 0.012, 0.011, 0.01, 0.008]
+    let z_syB: [f32; 5] = [1.435, 1.405, 1.365, 1.32, 1.277]
+    let z_szB: [f32; 5] = [0.092, 0.102, 0.112, 0.117, 0.111]
+    let z_soB: [f32; 5] = [0.008, 0.01, 0.011, 0.012, 0.013]
+    let z_sp: [V3; 11] = [zero(); 11]
+    let _len_z_sp: u64 = 0u64
+    let z_sn: [V3; 11] = [zero(); 11]
+    let _len_z_sn: u64 = 0u64
+    let z_sth: f32 = 0.0
+    for z_i_4 in 0i32..5i32 {
+        z_sp[_len_z_sp] = f_dsMannequin_zSurf7(fused, z_rg, z_syF[z_i_4.to_u64()], z_szF[z_i_4.to_u64()], z_soF[z_i_4.to_u64()], false, mut z_sth)
+        _len_z_sp = (_len_z_sp + 1u64)
+        z_sn[_len_z_sn] = f_dsMannequin_torsoN6(fused, z_rg, z_syF[z_i_4.to_u64()], z_sth)
+        _len_z_sn = (_len_z_sn + 1u64)
+    }
+    z_sp[_len_z_sp] = f_dsMannequin_torsoP1(fused, z_rg, 1.443, (3.14159265358979f32 * 0.5), 0.004)
+    _len_z_sp = (_len_z_sp + 1u64)
+    z_sn[_len_z_sn] = f_dsMannequin_torsoN6(fused, z_rg, 1.443, (3.14159265358979f32 * 0.5))
+    _len_z_sn = (_len_z_sn + 1u64)
+    for z_i_5 in 0i32..5i32 {
+        z_sp[_len_z_sp] = f_dsMannequin_zSurf7(fused, z_rg, z_syB[z_i_5.to_u64()], z_szB[z_i_5.to_u64()], z_soB[z_i_5.to_u64()], true, mut z_sth)
+        _len_z_sp = (_len_z_sp + 1u64)
+        z_sn[_len_z_sn] = f_dsMannequin_torsoN6(fused, z_rg, z_syB[z_i_5.to_u64()], z_sth)
+        _len_z_sn = (_len_z_sn + 1u64)
+    }
+    m.st = finish(0x3E7379u32, 11i32, 0.82, 0.0, 0.0)
+    let z_i_6: i32 = 0i32
+    while ((z_i_6 + 1i32) < _len_z_sp.to_i32()) {
+        let z_t0_3: V3 = norm(sub(z_sp[((z_i_6 + 1i32)).to_u64()], z_sp[((if (z_i_6 == 0i32) { 0i32 } else { (z_i_6 - 1i32) })).to_u64()]))
+        let z_t1_3: V3 = norm(sub(z_sp[((if ((z_i_6 + 2i32) < _len_z_sp.to_i32()) { (z_i_6 + 2i32) } else { (z_i_6 + 1i32) })).to_u64()], z_sp[z_i_6.to_u64()]))
+        let z_l0: V3 = scale(norm(cross(z_t0_3, z_sn[z_i_6.to_u64()])), 0.011)
+        let z_l1: V3 = scale(norm(cross(z_t1_3, z_sn[((z_i_6 + 1i32)).to_u64()])), 0.011)
+        let z_a_3: V3 = sub(z_sp[z_i_6.to_u64()], z_l0)
+        let z_b_2: V3 = sub(z_sp[((z_i_6 + 1i32)).to_u64()], z_l1)
+        let z_c_2: V3 = add(z_sp[((z_i_6 + 1i32)).to_u64()], z_l1)
+        let z_d_3: V3 = add(z_sp[z_i_6.to_u64()], z_l0)
+        mb_quad(mut m, mut out, z_a_3, z_b_2, z_c_2, z_d_3)
+        mb_quad(mut m, mut out, z_d_3, z_c_2, z_b_2, z_a_3)
+        z_i_6 = (z_i_6 + 1i32)
+    }
+    for z_k_4 in 0i32..12i32 {
+        let z_th_2: f32 = ((((z_k_4.to_f32() * 6.28318530717959f32) / 12.0) + 0.23) + draw(mut rng, -0.06, 0.06, fused))
+        let z_yt: f32 = f_dsMannequin_topY2(fused, z_th_2)
+        let z_oe: f32 = f_dsMannequin_dressOff4(fused, 0.0, z_th_2)
+        let z_tip: V3 = f_dsMannequin_torsoP1(fused, z_rg, (z_yt - 0.012), z_th_2, (z_oe - 0.004))
+        let z_head: V3 = f_dsMannequin_torsoP1(fused, z_rg, (z_yt + 0.008), (z_th_2 + draw(mut rng, -0.02, 0.02, fused)), (z_oe + 0.008))
+        f_dsMannequin_pin8(fused, mut m, mut out, z_tip, z_head, (if gridlock.rng_chance(mut rng, 0.3) { 15590610i32 } else { 12991024i32 }))
+    }
+    for z_k_5 in 0i32..2i32 {
+        let z_zc: f32 = (0.114 + (if (z_k_5 == 0i32) { -0.004 } else { 0.004 }))
+        let z_th_3: f32 = 0.0
+        let _disc_5: V3 = f_dsMannequin_zSurf7(fused, z_rg, 1.292, z_zc, 0.016, false, mut z_th_3)
+        let z_tip_2: V3 = f_dsMannequin_torsoP1(fused, z_rg, 1.279, (z_th_3 - 0.055), 0.008)
+        let z_head_2: V3 = f_dsMannequin_zSurf7(fused, z_rg, 1.311, z_zc, 0.023, false, mut z_th_3)
+        f_dsMannequin_pin8(fused, mut m, mut out, z_tip_2, z_head_2, (if (z_k_5 == 0i32) { 15590610i32 } else { 12991024i32 }))
+    }
+    let z_th_4: f32 = 0.0
+    let _disc_6: V3 = f_dsMannequin_zSurf7(fused, z_rg, 1.288, 0.112, 0.016, true, mut z_th_4)
+    let z_tip_3: V3 = f_dsMannequin_torsoP1(fused, z_rg, 1.274, (z_th_4 + 0.05), 0.008)
+    let z_head_3: V3 = f_dsMannequin_zSurf7(fused, z_rg, 1.305, 0.112, 0.023, true, mut z_th_4)
+    f_dsMannequin_pin8(fused, mut m, mut out, z_tip_3, z_head_3, 12991024i32)
+    m.st = finish(0xE5B82Bu32, 11i32, 0.74, 0.0, 0.0)
+    let z_BN: i32 = 20i32
+    let _hi_7: i32 = (20i32)
+    for z_j_4 in 0i32.._hi_7 {
+        let z_t0_4: f32 = ((z_j_4.to_f32() * 6.28318530717959f32) / ((20i32)).to_f32())
+        let z_t1_4: f32 = ((((z_j_4 + 1i32)).to_f32() * 6.28318530717959f32) / ((20i32)).to_f32())
+        let z_r0: f32 = f_dsMannequin_bandR10(fused, z_t0_4)
+        let z_r1: f32 = f_dsMannequin_bandR10(fused, z_t1_4)
+        let z_ym0: f32 = f_dsMannequin_bandY9(fused, z_t0_4)
+        let z_ym1: f32 = f_dsMannequin_bandY9(fused, z_t1_4)
+        let z_a_4: V3 = v((z_r0 * Geometry.cos(z_t0_4)), (z_ym0 - 0.0095), (z_r0 * Geometry.sin(z_t0_4)))
+        let z_b_3: V3 = v((z_r0 * Geometry.cos(z_t0_4)), (z_ym0 + 0.0095), (z_r0 * Geometry.sin(z_t0_4)))
+        let z_c_3: V3 = v((z_r1 * Geometry.cos(z_t1_4)), (z_ym1 + 0.0095), (z_r1 * Geometry.sin(z_t1_4)))
+        let z_d_4: V3 = v((z_r1 * Geometry.cos(z_t1_4)), (z_ym1 - 0.0095), (z_r1 * Geometry.sin(z_t1_4)))
+        mb_quad(mut m, mut out, z_a_4, z_b_3, z_c_3, z_d_4)
+        mb_quad(mut m, mut out, z_d_4, z_c_3, z_b_3, z_a_4)
+    }
+    let z_TN2: i32 = 13i32
+    let z_ty: [f32; 13] = [1.473, 1.448, 1.415, 1.375, 1.335, 1.305, 1.272, 1.232, 1.184, 1.136, 1.096, 1.068, 1.046]
+    let z_tp: [V3; 13] = [zero(); 13]
+    let _len_z_tp: u64 = 0u64
+    let z_tl: [V3; 13] = [zero(); 13]
+    let _len_z_tl: u64 = 0u64
+    let z_tt: [V3; 13] = [zero(); 13]
+    let _len_z_tt: u64 = 0u64
+    let z_tn: [V3; 13] = [zero(); 13]
+    let _len_z_tn: u64 = 0u64
+    let _hi_8: i32 = (13i32)
+    for z_i_7 in 0i32.._hi_8 {
+        let z_y: f32 = z_ty[z_i_7.to_u64()]
+        let z_p: V3 = zero()
+        if (z_i_7 == 0i32) {
+            let z_r: f32 = f_dsMannequin_bandR10(fused, 0.4)
+            z_p = v((z_r * Geometry.cos(0.4)), (f_dsMannequin_bandY9(fused, 0.4) - 0.003), (z_r * Geometry.sin(0.4)))
+        } else {
+            let z_th_5: f32 = mad(0.035, Geometry.sin((z_y * 23.0)), mad(0.16, (1.473 - z_y), 0.4, fused), fused)
+            let z_yt_2: f32 = f_dsMannequin_topY2(fused, z_th_5)
+            let z_off: f32 = 0.0
+            if (z_y > (z_yt_2 + 0.004)) {
+                z_off = 0.01
+            } else {
+                let z_u: f32 = smaller(1.0, larger(0.0, ((z_yt_2 - z_y) / (z_yt_2 - f_dsMannequin_hemY3(fused, z_th_5)))))
+                z_off = (f_dsMannequin_dressOff4(fused, z_u, z_th_5) + 0.005)
+            }
+            z_p = f_dsMannequin_torsoP1(fused, z_rg, z_y, z_th_5, z_off)
+        }
+        z_tp[_len_z_tp] = z_p
+        _len_z_tp = (_len_z_tp + 1u64)
+    }
+    let _hi_9: i32 = (13i32)
+    for z_i_8 in 0i32.._hi_9 {
+        let z_T: V3 = norm(sub(z_tp[((if ((z_i_8 + 1i32) < (13i32)) { (z_i_8 + 1i32) } else { z_i_8 })).to_u64()], z_tp[((if (z_i_8 > 0i32) { (z_i_8 - 1i32) } else { z_i_8 })).to_u64()]))
+        let z_N: V3 = norm(v(z_tp[z_i_8.to_u64()].x, 0.0, z_tp[z_i_8.to_u64()].z))
+        z_tt[_len_z_tt] = z_T
+        _len_z_tt = (_len_z_tt + 1u64)
+        z_tn[_len_z_tn] = z_N
+        _len_z_tn = (_len_z_tn + 1u64)
+        z_tl[_len_z_tl] = scale(norm(cross(z_T, z_N)), 0.011)
+        _len_z_tl = (_len_z_tl + 1u64)
+    }
+    let _hi_10: i32 = ((13i32) - 1i32)
+    for z_i_9 in 0i32.._hi_10 {
+        if (z_i_9 == ((13i32) - 2i32)) {
+            m.st = finish(0xB58A3Cu32, 7i32, 0.5, 0.0, 0.9)
+        }
+        let z_a_5: V3 = sub(z_tp[z_i_9.to_u64()], z_tl[z_i_9.to_u64()])
+        let z_b_4: V3 = sub(z_tp[((z_i_9 + 1i32)).to_u64()], z_tl[((z_i_9 + 1i32)).to_u64()])
+        let z_c_4: V3 = add(z_tp[((z_i_9 + 1i32)).to_u64()], z_tl[((z_i_9 + 1i32)).to_u64()])
+        let z_d_5: V3 = add(z_tp[z_i_9.to_u64()], z_tl[z_i_9.to_u64()])
+        mb_quad(mut m, mut out, z_a_5, z_b_4, z_c_4, z_d_5)
+        mb_quad(mut m, mut out, z_d_5, z_c_4, z_b_4, z_a_5)
+    }
+    m.st = finish(0x3B2F22u32, 11i32, 0.8, 0.0, 0.0)
+    for _j_11 in 0i32..5i32 {
+        let z_i_10: i32 = (1i32 + (_j_11 * 2i32))
+        let z_o: V3 = scale(z_tn[z_i_10.to_u64()], 0.0009)
+        let z_a_6: V3 = add(sub(sub(z_tp[z_i_10.to_u64()], scale(z_tl[z_i_10.to_u64()], 0.62)), scale(z_tt[z_i_10.to_u64()], 0.0026)), z_o)
+        let z_b_5: V3 = add(sub(add(z_tp[z_i_10.to_u64()], scale(z_tl[z_i_10.to_u64()], 0.62)), scale(z_tt[z_i_10.to_u64()], 0.0026)), z_o)
+        let z_c_5: V3 = add(add(add(z_tp[z_i_10.to_u64()], scale(z_tl[z_i_10.to_u64()], 0.62)), scale(z_tt[z_i_10.to_u64()], 0.0026)), z_o)
+        let z_d_6: V3 = add(add(sub(z_tp[z_i_10.to_u64()], scale(z_tl[z_i_10.to_u64()], 0.62)), scale(z_tt[z_i_10.to_u64()], 0.0026)), z_o)
+        mb_quad(mut m, mut out, z_a_6, z_b_5, z_c_5, z_d_6)
+        mb_quad(mut m, mut out, z_d_6, z_c_5, z_b_5, z_a_6)
+    }
+}
+
+@export("grid_placed_dsMannequin")
+pub fn grid_placed_dsMannequin(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsMannequin(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

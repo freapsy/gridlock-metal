@@ -1,0 +1,60 @@
+namespace gridlock
+
+// The camera ray picks the target. Each hand IK pass supplies the next
+// candidate muzzle. Reject a target behind the window instead of turning
+// the gun backwards, including the case where the two points coincide.
+@export("grid_window_direction")
+pub fn window_direction(target: HealthPoint, muzzle: HealthPoint, forward: HealthPoint) -> HealthPoint needs { Math } {
+    let v = health_sub(target,muzzle)
+    if !(health_dot(v,forward) >= 0.10) { return health_xyz(0.0,0.0,0.0) }
+    health_unit(v)
+}
+
+@repr(C) pub struct WindowPose {
+    direction: HealthPoint
+    raise: f32, pulse: f32
+}
+
+// Only the pose dips on reload. Preserve steering, the camera ray and
+// the actual shot direction when aiming over either side of the cabin.
+@export("grid_window_pose")
+pub fn window_pose(aim: HealthPoint, up: HealthPoint, weight: f32, kick: f32,
+                   compact: bool, reload: f32) -> WindowPose needs { Math } {
+    let pulse = 4.0*kick*(1.0-kick)
+    let travel = smooth(0.0,0.23,reload)*(1.0-smooth(0.68,1.0,reload))
+    let lift = if compact { 0.05f32 } else { 0.115f32 }
+    WindowPose {
+        direction: health_unit(health_shift(aim,up,pulse*lift-0.42*travel)),
+        raise: smooth(0.05,0.95,weight)*(1.0-0.62*travel), pulse: pulse
+    }
+}
+
+test "window correction rejects backward and too close targets and normalizes a side shot" {
+    provide { Math } {
+        let o = health_xyz(1.0,0.0,0.0)
+        let f = health_xyz(0.0,0.0,1.0)
+        for z in [-1.0f32,0.0f32,0.099f32] {
+            let d = window_direction(health_xyz(1.0,0.0,z),o,f)
+            assert health_dot(d,d) == 0.0
+        }
+        let d = window_direction(health_xyz(4.0,0.0,4.0),o,f)
+        assert d.x > 0.5999 && d.x < 0.6001 && d.z > 0.7999 && d.z < 0.8001
+        assert window_direction(health_xyz(1.0,0.0,0.10),o,f).z == 1.0
+    }
+}
+
+test "window aim settles after recoil and returns from reload on both sides" {
+    provide { Math } {
+        let u = health_xyz(0.0,1.0,0.0)
+        for side in [-1.0f32,1.0f32] {
+            let a = health_xyz(0.0,0.0,side)
+            let pistol = window_pose(a,u,1.0,0.5,false,0.0)
+            let smg = window_pose(a,u,1.0,0.5,true,0.0)
+            assert pistol.pulse == 1.0 && pistol.direction.y > smg.direction.y && smg.direction.y > 0.0
+            let down = window_pose(a,u,1.0,0.0,false,0.5)
+            let done = window_pose(a,u,1.0,0.0,false,1.0)
+            assert down.raise < 0.4 && down.direction.y < -0.3 && down.direction.z*side > 0.9
+            assert done.raise == 1.0 && done.direction.z == side && done.direction.y == 0.0
+        }
+    }
+}

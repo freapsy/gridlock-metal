@@ -1,0 +1,308 @@
+namespace mesh
+
+// Generated from block_parts.h::dsRoadworkSet
+
+@derive(Copy)
+priv struct GenQuat_dsRoadworkSet {
+    w: f32,
+    x: f32,
+    y: f32,
+    z: f32
+}
+
+priv fn gen_qaxis_dsRoadworkSet(ax: V3, angle: f32) -> GenQuat_dsRoadworkSet needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    GenQuat_dsRoadworkSet { w: Geometry.cos(half), x: u.x * s, y: u.y * s, z: u.z * s }
+}
+
+priv fn gen_qmul_dsRoadworkSet(a: GenQuat_dsRoadworkSet, b: GenQuat_dsRoadworkSet) -> GenQuat_dsRoadworkSet {
+    GenQuat_dsRoadworkSet {
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+    }
+}
+
+priv fn gen_qnorm_dsRoadworkSet(q: GenQuat_dsRoadworkSet) -> GenQuat_dsRoadworkSet needs { Geometry } {
+    let l = Geometry.sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z)
+    if l > 0.0 {
+        let inv = 1.0 / l
+        GenQuat_dsRoadworkSet { w: q.w * inv, x: q.x * inv, y: q.y * inv, z: q.z * inv }
+    } else {
+        GenQuat_dsRoadworkSet { w: 1.0, x: 0.0, y: 0.0, z: 0.0 }
+    }
+}
+
+priv fn gen_mquat_dsRoadworkSet(q: GenQuat_dsRoadworkSet) -> Transform {
+    let x2 = q.x + q.x
+    let y2 = q.y + q.y
+    let z2 = q.z + q.z
+    let xx = q.x * x2
+    let yy = q.y * y2
+    let zz = q.z * z2
+    let xy = q.x * y2
+    let xz = q.x * z2
+    let yz = q.y * z2
+    let wx = q.w * x2
+    let wy = q.w * y2
+    let wz = q.w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn gen_rot_axis_dsRoadworkSet(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsRoadworkSet_delineator0(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_px: f32, z_pz: f32, z_yaw: f32) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(v(z_px, 0.0, z_pz)), fused), gen_rot_axis_dsRoadworkSet(v(0.0, 1.0, 0.0), z_yaw), fused)
+    m.st = finish(0x1D1D1Eu32, 23i32, 0.92, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.038, 0.0), v(0.18, 0.038, 0.24), 0.022)
+    mb_roundBox(mut m, mut out, v(0.0, 0.083, 0.0), v(0.085, 0.018, 0.11), 0.014)
+    m.st = finish(0x53575Au32, 7i32, 0.62, 0.0, 0.65)
+    mb_box(mut m, mut out, v(0.0, 0.193, 0.0), v(0.032, 0.113, 0.045), 0i32)
+    for z_i in 0i32..7i32 {
+        m.st = (if ((z_i % 2i32) == 0i32) { finish(0xEE5A18u32, 0i32, 0.62, 0.0, 0.0) } else { finish(0xE2DCCEu32, 0i32, 0.72, 0.0, 0.0) })
+        mb_box(mut m, mut out, v(0.0, mad(z_i.to_f32(), 0.094, 0.3465, fused), 0.0), v(0.018, 0.0465, 0.16), 0i32)
+    }
+    m.st = finish(0x222223u32, 23i32, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.971, 0.0), v(0.026, 0.014, 0.17), 0i32)
+    m.st = finish(0x5B5F62u32, 7i32, 0.55, 0.0, 0.8)
+    for z_k in 0i32..2i32 {
+        for _j_1 in 0i32..2i32 {
+            let z_s: i32 = (-1i32 + (_j_1 * 2i32))
+            mb_cyl(mut m, mut out, v(-0.026, mad(z_k.to_f32(), 0.565, 0.349, fused), (z_s.to_f32() * 0.116)), v(0.026, mad(z_k.to_f32(), 0.565, 0.349, fused), (z_s.to_f32() * 0.116)), 0.013, 0.013, 6i32, true)
+        }
+    }
+    m.xf = z_X0
+}
+
+priv fn f_dsRoadworkSet_cone1(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_coneSlope: f32, z_T: Transform) needs { Geometry, Extra } {
+    m.xf = compose(z_X0, z_T, fused)
+    m.st = finish(0x1C1C1Du32, 23i32, 0.92, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.04, 0.0), 0.17, mad((-(z_coneSlope)), 0.04, 0.17, fused), 16i32, true)
+    m.st = finish(0x6A533Bu32, 0i32, 0.95, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.035, 0.0), v(0.0, 0.092, 0.0), mad((-(z_coneSlope)), 0.035, 0.17, fused), mad((-(z_coneSlope)), 0.092, 0.17, fused), 12i32, false)
+    m.st = finish(0xCF521Cu32, 0i32, 0.8, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.09, 0.0), v(0.0, 0.25, 0.0), mad((-(z_coneSlope)), 0.09, 0.17, fused), mad((-(z_coneSlope)), 0.25, 0.17, fused), 12i32, false)
+    m.st = finish(0xCEC3ACu32, 0i32, 0.84, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.25, 0.0), v(0.0, 0.38, 0.0), mad((-(z_coneSlope)), 0.25, 0.17, fused), mad((-(z_coneSlope)), 0.38, 0.17, fused), 12i32, false)
+    m.st = finish(0xC64D18u32, 0i32, 0.82, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.38, 0.0), v(0.0, 0.54, 0.0), mad((-(z_coneSlope)), 0.38, 0.17, fused), mad((-(z_coneSlope)), 0.54, 0.17, fused), 12i32, false)
+    m.st = finish(0xBFB39Bu32, 0i32, 0.86, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.54, 0.0), v(0.0, 0.635, 0.0), mad((-(z_coneSlope)), 0.54, 0.17, fused), mad((-(z_coneSlope)), 0.635, 0.17, fused), 12i32, false)
+    m.st = finish(0xC64D18u32, 0i32, 0.82, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.635, 0.0), v(0.0, 0.72, 0.0), mad((-(z_coneSlope)), 0.635, 0.17, fused), 0.032, 12i32, false)
+    mb_ball(mut m, mut out, v(0.0, 0.703, 0.0), v(0.031, 0.031, 0.031), 12i32, 7i32)
+    m.xf = z_X0
+}
+
+priv fn f_dsRoadworkSet_slab2(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_cx: f32, z_cz: f32, z_rad: f32, z_h: f32, z_n: i32, z_yaw: f32, z_tx: f32, z_tz: f32) needs { Geometry, Extra } {
+    m.st = finish(0x313437u32, 14i32, 0.93, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(v(z_cx, 0.0, z_cz)), fused), gen_rot_axis_dsRoadworkSet(v(0.0, 1.0, 0.0), z_yaw), fused)
+    mb_cyl(mut m, mut out, v(0.0, -0.012, 0.0), v(z_tx, z_h, z_tz), (z_rad * 1.02), (z_rad * 0.88), z_n, true)
+    m.xf = z_X0
+}
+
+priv fn f_dsRoadworkSet_toolTransform3(fused: bool, z_px: f32, z_pz: f32, z_topZ: f32) -> GenQuat_dsRoadworkSet needs { Geometry, Extra } {
+    let z_dy: f32 = 0.94
+    let z_dz: f32 = (z_topZ - z_pz)
+    let z_ang: f32 = Extra.atan(z_dz, z_dy)
+    return gen_qaxis_dsRoadworkSet(v(1.0, 0.0, 0.0), z_ang)
+}
+
+priv fn model_dsRoadworkSet(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_X0: Transform = m.xf
+    let z_PI2: f32 = (3.14159265358979f32 * 0.5)
+    m.st = finish(0x2E3134u32, 14i32, 0.94, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, -0.1, 0.0), v(1.6, 0.1, 0.9), 0i32)
+    m.st = finish(0x8D8B84u32, 14i32, 0.88, 0.0, 0.0)
+    for z_i in 0i32..5i32 {
+        let z_cx: f32 = mad(z_i.to_f32(), 0.631, -1.262, fused)
+        mb_roundBox(mut m, mut out, v(z_cx, 0.071, -0.804), v(0.303, 0.071, 0.083), 0.014)
+    }
+    m.st = finish(0x4B443Cu32, 14i32, 0.95, 0.0, 0.0)
+    for z_i_2 in 0i32..4i32 {
+        mb_box(mut m, mut out, v(mad(z_i_2.to_f32(), 0.631, -0.9455, fused), 0.07, -0.804), v(0.006, 0.07, 0.084), 0i32)
+    }
+    m.st = finish(0x26292Bu32, 14i32, 0.92, 0.0, 0.0)
+    for z_i_3 in 0i32..4i32 {
+        let z_cx_2: f32 = (-0.35 + draw(mut rng, -0.42, 0.42, fused))
+        let z_cz: f32 = draw(mut rng, -0.6, -0.1, fused)
+        let z_a: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        m.xf = compose(compose(z_X0, trans(v(z_cx_2, 0.003, z_cz)), fused), gen_rot_axis_dsRoadworkSet(v(0.0, 1.0, 0.0), z_a), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(draw(mut rng, 0.12, 0.32, fused), 0.003, draw(mut rng, 0.004, 0.01, fused)), 0i32)
+    }
+    m.xf = z_X0
+    f_dsRoadworkSet_delineator0(fused, mut m, mut out, z_X0, -1.29, 0.47, -0.13)
+    f_dsRoadworkSet_delineator0(fused, mut m, mut out, z_X0, 1.29, 0.43, 0.15)
+    let z_bx: f32 = -0.52
+    let z_bz: f32 = -0.3
+    m.st = finish(0x85643Fu32, 8i32, 0.84, 0.0, 0.0)
+    mb_box(mut m, mut out, v(z_bx, 0.91, z_bz), v(0.56, 0.13, 0.028), 0i32)
+    for _j_2 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_2 * 2i32))
+        let z_lx: f32 = mad(z_sx.to_f32(), 0.45, z_bx, fused)
+        for _j_3 in 0i32..2i32 {
+            let z_sg: i32 = (-1i32 + (_j_3 * 2i32))
+            let z_ang: f32 = (((-(z_sg))).to_f32() * Extra.atan(0.245, 0.99))
+            m.xf = compose(compose(z_X0, trans(v(z_lx, 0.495, mad(z_sg.to_f32(), 0.1775, z_bz, fused))), fused), gen_rot_axis_dsRoadworkSet(v(1.0, 0.0, 0.0), z_ang), fused)
+            m.st = finish(0x7B5936u32, 8i32, 0.86, 0.0, 0.0)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.032, 0.5099, 0.032), 0i32)
+            m.xf = z_X0
+        }
+        m.st = finish(0x6C4E30u32, 8i32, 0.88, 0.0, 0.0)
+        mb_box(mut m, mut out, v(z_lx, 0.343, z_bz), v(0.034, 0.165, 0.06), 0i32)
+        m.st = finish(0x55595Cu32, 7i32, 0.58, 0.0, 0.75)
+        mb_cyl(mut m, mut out, v(z_lx, 0.932, -0.286), v(z_lx, 0.932, -0.258), 0.017, 0.017, 8i32, true)
+        mb_cyl(mut m, mut out, v(z_lx, 0.932, -0.314), v(z_lx, 0.932, -0.342), 0.017, 0.017, 8i32, true)
+    }
+    m.st = finish(0x7B5936u32, 8i32, 0.86, 0.0, 0.0)
+    mb_box(mut m, mut out, v(z_bx, 0.33, (z_bz + 0.215)), v(0.45, 0.036, 0.027), 0i32)
+    mb_box(mut m, mut out, v(z_bx, 0.33, (z_bz - 0.215)), v(0.45, 0.036, 0.027), 0i32)
+    let z_yb: f32 = 0.795
+    let z_yt: f32 = 1.025
+    let z_shear: f32 = 0.12
+    let z_sw: f32 = 0.078
+    for z_i_4 in 0i32..8i32 {
+        let z_x0: f32 = mad(z_i_4.to_f32(), 0.113, (z_bx - 0.5), fused)
+        m.st = (if ((z_i_4 % 2i32) == 0i32) { finish(0xEB5716u32, 8i32, 0.66, 0.0, 0.0) } else { finish(0xE5DED0u32, 8i32, 0.73, 0.0, 0.0) })
+        mb_quad(mut m, mut out, v(z_x0, z_yb, (z_bz + 0.0315)), v((z_x0 + z_sw), z_yb, (z_bz + 0.0315)), v(((z_x0 + z_sw) + z_shear), z_yt, (z_bz + 0.0315)), v((z_x0 + z_shear), z_yt, (z_bz + 0.0315)))
+        mb_quad(mut m, mut out, v(z_x0, z_yb, (z_bz - 0.0315)), v((z_x0 + z_shear), z_yt, (z_bz - 0.0315)), v(((z_x0 + z_sw) + z_shear), z_yt, (z_bz - 0.0315)), v((z_x0 + z_sw), z_yb, (z_bz - 0.0315)))
+    }
+    m.st = finish(0x505457u32, 7i32, 0.6, 0.0, 0.7)
+    mb_cyl(mut m, mut out, v(z_bx, 1.04, z_bz), v(z_bx, 1.1, z_bz), 0.06, 0.047, 12i32, true)
+    mb_cyl(mut m, mut out, v(z_bx, 1.098, z_bz), v(z_bx, 1.124, z_bz), 0.083, 0.079, 12i32, true)
+    m.st = finish(0xFFB21Au32, 0i32, 0.48, 0.85, 0.0)
+    mb_ball(mut m, mut out, v(z_bx, 1.188, z_bz), v(0.074, 0.076, 0.074), 14i32, 8i32)
+    m.st = finish(0x4E5255u32, 7i32, 0.58, 0.0, 0.7)
+    mb_cyl(mut m, mut out, v(z_bx, 1.252, z_bz), v(z_bx, 1.272, z_bz), 0.036, 0.03, 10i32, true)
+    let z_coneSlope: f32 = ((0.17 - 0.032) / 0.72)
+    let z_coneA: f32 = Extra.atan(0.138, 0.72)
+    f_dsRoadworkSet_cone1(fused, mut m, mut out, z_X0, z_coneSlope, compose(trans(v(-0.1, 0.0, 0.34)), gen_rot_axis_dsRoadworkSet(v(0.0, 1.0, 0.0), 0.55), fused))
+    f_dsRoadworkSet_cone1(fused, mut m, mut out, z_X0, z_coneSlope, compose(trans(v(0.62, 0.0, 0.56)), gen_rot_axis_dsRoadworkSet(v(0.0, 1.0, 0.0), -0.35), fused))
+    let z_tipY: f32 = (0.17 * Geometry.cos(z_coneA))
+    f_dsRoadworkSet_cone1(fused, mut m, mut out, z_X0, z_coneSlope, compose(compose(trans(v(-0.94, z_tipY, 0.7)), gen_rot_axis_dsRoadworkSet(v(0.0, 1.0, 0.0), -0.1), fused), gen_rot_axis_dsRoadworkSet(v(0.0, 0.0, 1.0), (-((z_PI2 + z_coneA)))), fused))
+    m.st = finish(0x837A6Fu32, 14i32, 0.95, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(0.94, 0.01, -0.3), v(0.32, 0.165, 0.25), 16i32, 9i32)
+    for z_i_5 in 0i32..7i32 {
+        let z_a_2: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_rad: f32 = draw(mut rng, 0.26, 0.4, fused)
+        let z_sx_2: f32 = mad((Geometry.cos(z_a_2) * z_rad), 0.92, 0.94, fused)
+        let z_sz: f32 = mad((Geometry.sin(z_a_2) * z_rad), 0.72, -0.3, fused)
+        z_sz = smaller(-0.06, larger(-0.62, z_sz))
+        let z_rr: f32 = draw(mut rng, 0.032, 0.055, fused)
+        m.st = (if ((z_i_5 % 2i32) == 0i32) { finish(0x8D8579u32, 14i32, 0.94, 0.0, 0.0) } else { finish(0x6F675Du32, 14i32, 0.96, 0.0, 0.0) })
+        mb_ball(mut m, mut out, v(z_sx_2, (z_rr * 0.55), z_sz), v(z_rr, (z_rr * draw(mut rng, 0.65, 0.9, fused)), (z_rr * draw(mut rng, 0.8, 1.15, fused))), 6i32, 4i32)
+    }
+    m.st = finish(0x463B31u32, 14i32, 0.96, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(0.36, 0.007, -0.39), v(0.28, 0.017, 0.23), 12i32, 5i32)
+    f_dsRoadworkSet_slab2(fused, mut m, mut out, z_X0, 0.205, -0.355, 0.148, 0.058, 6i32, 0.4, 0.035, 0.018)
+    f_dsRoadworkSet_slab2(fused, mut m, mut out, z_X0, 0.455, -0.255, 0.122, 0.046, 5i32, 1.1, -0.03, 0.02)
+    f_dsRoadworkSet_slab2(fused, mut m, mut out, z_X0, 0.505, -0.475, 0.145, 0.062, 7i32, 2.0, 0.012, -0.04)
+    f_dsRoadworkSet_slab2(fused, mut m, mut out, z_X0, 0.305, -0.565, 0.126, 0.044, 5i32, 0.8, -0.022, -0.02)
+    f_dsRoadworkSet_slab2(fused, mut m, mut out, z_X0, 0.375, -0.165, 0.115, 0.041, 6i32, 2.7, 0.018, 0.03)
+    for z_i_6 in 0i32..5i32 {
+        let z_a_3: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_rad_2: f32 = draw(mut rng, 0.24, 0.34, fused)
+        let z_cx_3: f32 = mad(Geometry.cos(z_a_3), z_rad_2, 0.36, fused)
+        let z_cz_2: f32 = smaller(-0.1, larger(-0.64, mad((Geometry.sin(z_a_3) * z_rad_2), 0.78, -0.39, fused)))
+        let z_rr_2: f32 = draw(mut rng, 0.028, 0.048, fused)
+        m.st = finish(0x2B2E31u32, 14i32, 0.94, 0.0, 0.0)
+        mb_ball(mut m, mut out, v(z_cx_3, (z_rr_2 * 0.45), z_cz_2), v(z_rr_2, (z_rr_2 * 0.62), (z_rr_2 * draw(mut rng, 0.8, 1.2, fused))), 5i32, 3i32)
+    }
+    let z_px: f32 = -0.48
+    let z_pz: f32 = 0.225
+    let z_topY: f32 = 0.94
+    let z_topZ: f32 = -0.253
+    let z_dy: f32 = z_topY
+    let z_dz: f32 = (z_topZ - z_pz)
+    let z_L: f32 = Geometry.sqrt(mad(z_dy, z_dy, (z_dz * z_dz), fused))
+    let z_u: V3 = v(0.0, (z_dy / z_L), (z_dz / z_L))
+    let z_P: V3 = v(z_px, 0.0, z_pz)
+    let z_T: V3 = v(z_px, z_topY, z_topZ)
+    let z_Cb: V3 = v(z_px, mad(z_u.y, 0.14, z_P.y, fused), mad(z_u.z, 0.14, z_pz, fused))
+    m.st = finish(0x6B6F72u32, 7i32, 0.55, 0.0, 0.85)
+    m.xf = compose(compose(z_X0, trans(z_Cb), fused), gen_rot_axis_dsRoadworkSet(v(1.0, 0.0, 0.0), Extra.atan(z_dz, z_dy)), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.095, 0.145, 0.02), 12i32, 7i32)
+    mb_cyl(mut m, mut out, v(0.0, -0.095, 0.016), v(0.0, 0.105, 0.018), 0.01, 0.014, 6i32, true)
+    m.xf = z_X0
+    m.st = finish(0x505356u32, 7i32, 0.58, 0.0, 0.75)
+    mb_cyl(mut m, mut out, v(z_px, (z_u.y * 0.24), mad(z_u.z, 0.24, z_pz, fused)), v(z_px, (z_u.y * 0.31), mad(z_u.z, 0.31, z_pz, fused)), 0.03, 0.022, 10i32, true)
+    m.st = finish(0x8B6840u32, 8i32, 0.82, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_px, (z_u.y * 0.27), mad(z_u.z, 0.27, z_pz, fused)), z_T, 0.019, 0.016, 8i32, true)
+    m.st = finish(0x76603Eu32, 8i32, 0.84, 0.0, 0.0)
+    mb_cyl(mut m, mut out, add(z_T, v(-0.072, 0.0, 0.0)), add(z_T, v(0.072, 0.0, 0.0)), 0.017, 0.017, 8i32, true)
+    let z_stem: V3 = sub(z_T, scale(z_u, 0.05))
+    mb_cyl(mut m, mut out, z_stem, add(z_T, v(-0.066, 0.0, 0.0)), 0.012, 0.012, 6i32, true)
+    mb_cyl(mut m, mut out, z_stem, add(z_T, v(0.066, 0.0, 0.0)), 0.012, 0.012, 6i32, true)
+    let z_px_2: f32 = -0.87
+    let z_pz_2: f32 = 0.19
+    let z_topY_2: f32 = 0.95
+    let z_topZ_2: f32 = -0.252
+    let z_dy_2: f32 = z_topY_2
+    let z_dz_2: f32 = (z_topZ_2 - z_pz_2)
+    let z_L_2: f32 = Geometry.sqrt(mad(z_dy_2, z_dy_2, (z_dz_2 * z_dz_2), fused))
+    let z_u_2: V3 = v(0.0, (z_dy_2 / z_L_2), (z_dz_2 / z_L_2))
+    let z_T_2: V3 = v(z_px_2, z_topY_2, z_topZ_2)
+    let z_hc: V3 = v(z_px_2, (z_u_2.y * 0.11), mad(z_u_2.z, 0.11, z_pz_2, fused))
+    m.st = finish(0x8B6840u32, 8i32, 0.82, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_px_2, (z_u_2.y * 0.045), mad(z_u_2.z, 0.045, z_pz_2, fused)), z_T_2, 0.021, 0.018, 8i32, true)
+    m.st = finish(0x55595Cu32, 7i32, 0.56, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(z_px_2, (z_u_2.y * 0.068), mad(z_u_2.z, 0.068, z_pz_2, fused)), v(z_px_2, (z_u_2.y * 0.152), mad(z_u_2.z, 0.152, z_pz_2, fused)), 0.034, 0.029, 10i32, true)
+    for _j_4 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_4 * 2i32))
+        let z_p0: V3 = v(z_hc.x, z_hc.y, z_hc.z)
+        let z_p1: V3 = v(mad(z_s.to_f32(), 0.078, z_hc.x, fused), (z_hc.y + 0.02), z_hc.z)
+        let z_p2: V3 = v(mad(z_s.to_f32(), 0.148, z_hc.x, fused), (z_hc.y - 0.034), z_hc.z)
+        let z_p3: V3 = v(mad(z_s.to_f32(), 0.205, z_hc.x, fused), (z_hc.y - 0.098), z_hc.z)
+        mb_cyl(mut m, mut out, z_p0, z_p1, 0.04, 0.031, 8i32, true)
+        mb_cyl(mut m, mut out, z_p1, z_p2, 0.031, 0.021, 8i32, true)
+        mb_cyl(mut m, mut out, z_p2, z_p3, 0.021, 0.005, 8i32, true)
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsRoadworkSet")
+pub fn grid_placed_dsRoadworkSet(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsRoadworkSet(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

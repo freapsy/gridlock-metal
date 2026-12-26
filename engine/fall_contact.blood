@@ -1,0 +1,92 @@
+namespace gridlock
+
+// Leaving the seat: each joint heads to a different point beside the car.
+// The query ceiling is common to all targets. The host replaces it with the
+// measured ground height, in joint order, before continuing the motion.
+priv fn exit_arm(i: u64) -> bool {
+    i == FALL_ELL || i == FALL_HAL || i == FALL_ELR || i == FALL_HAR
+}
+
+priv fn exit_targets(mut targets: [DynamicsVec], seat: DynamicsVec, outward: DynamicsVec) {
+    let along = [1.05f32,1.45,1.62,1.76,1.92,
+                 1.52,1.72,1.95, 1.52,1.72,1.95,
+                 1.02,0.62,0.24, 1.02,0.62,0.24, 0.10,0.10]
+    let side = part_point(-outward.z,0.0,outward.x)
+    for i in 0u64..FALL_N {
+        let right = (i >= FALL_SHR && i <= FALL_HAR) ||
+                    (i >= FALL_HIPR && i <= FALL_ANR) || i == FALL_TOER
+        let width = if i <= FALL_LOOK { 0.0f32 }
+                    else if exit_arm(i) { 0.24 }
+                    else if i < FALL_HIPL { 0.17 }
+                    else { 0.11 }
+        let centre = pose_offset(ped_flat(seat),outward,along[i])
+        targets[i] = pose_offset(centre,side,if right { width } else { -width })
+        targets[i].y = seat.y+0.5
+    }
+}
+
+@export("grid_fall_exit_targets")
+pub fn fall_exit_targets(mut targets: [DynamicsVec], seat: DynamicsVec, outward: DynamicsVec) {
+    assert targets.len() == FALL_N
+    exit_targets(mut targets,seat,outward)
+}
+
+// The original left hip starts with the legs. The right hip starts with
+// the pelvis. Keep this asymmetry even when leaving by the opposite door.
+priv fn exit_delay(i: u64) -> f32 {
+    if exit_arm(i) { return 0.0 }
+    if i != FALL_PELVIS && i < FALL_HIPL { return 0.25 }
+    if i >= FALL_HIPL && i != FALL_HIPR { return 0.95 }
+    0.6
+}
+
+priv fn exit_arc(start: DynamicsVec, target: DynamicsVec, sill: f32, arm: bool, u: f32,
+                 sway: f32) -> DynamicsVec {
+    let mid = pose_mix(ped_flat(start),ped_flat(target),0.5)
+    mid.y = maxf(start.y,sill+0.55)
+    if arm { mid.y -= 0.10 }
+    let at = pose_mix(pose_mix(start,mid,u),pose_mix(mid,target,u),u)
+    at.y += sway*u*(1.0-u)*4.0
+    at
+}
+
+@export("grid_fall_exit_arc")
+pub fn fall_exit_arc(mut p: [DynamicsVec], mut q: [DynamicsVec], seated: [DynamicsVec],
+                     ground: [DynamicsVec], sill: f32, elapsed: f32) -> bool needs { Math } {
+    assert p.len() == FALL_N && q.len() == FALL_N
+    assert seated.len() == FALL_N && ground.len() == FALL_N
+    let sway = 0.02f32*Math.sin(elapsed*5.5)
+    for i in 0u64..FALL_N {
+        let u = smooth(0.0,1.0,(elapsed-exit_delay(i))/2.4)
+        let target = ground[i]
+        target.y += if i == FALL_LOOK { 0.10f32 } else { 0.09f32 }
+        let at = exit_arc(seated[i],target,sill,exit_arm(i),u,sway)
+        let prior = p[i]
+        p[i] = pose_mix(prior,at,0.35)
+        // The last update carries half of the displacement into normal
+        // integration, which resumes within this same physics step.
+        q[i] = dyn_sub(p[i],dyn_mul(dyn_sub(p[i],prior),0.5))
+    }
+    elapsed > 3.5
+}
+
+test "exit targets follow the seat and the door, even with a tilted outward axis" {
+    let p = [part_point(0.0,0.0,0.0);19]
+    exit_targets(mut p,part_point(0.0,2.0,-2.0),part_point(1.0,0.2,0.0))
+    assert p[FALL_HAL].x == 1.95 && p[FALL_HAR].y == 2.5
+    assert p[FALL_HAL].z < p[FALL_HIPL].z && p[FALL_HAR].z > p[FALL_HIPR].z
+    assert p[FALL_TOEL].x == 0.10 && p[FALL_TOEL].z < p[FALL_TOER].z
+}
+
+test "forearms start first and the right hip follows the pelvis" {
+    assert exit_delay(FALL_SHL) == 0.25 && exit_delay(FALL_ELL) == 0.0
+    assert exit_delay(FALL_HIPR) == exit_delay(FALL_PELVIS)
+    assert exit_delay(FALL_HIPL) == 0.95 && exit_delay(FALL_ANR) == 0.95
+}
+
+test "the elbow and shoulder pass above the sill at different heights" {
+    let zero = part_point(0.0,0.0,0.0)
+    let elbow = exit_arc(zero,zero,0.45,true,0.5,0.0)
+    let shoulder = exit_arc(zero,zero,0.45,false,0.5,0.0)
+    assert dyn_abs(elbow.y-0.45) < 0.000001 && shoulder.y == 0.5
+}

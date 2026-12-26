@@ -1,0 +1,15 @@
+namespace mesh
+extern service Extra {
+    fn atan(y: f32, x: f32) -> f32 = "atan2f"
+    fn power(x: f32, y: f32) -> f32 = "powf"
+}
+@derive(Copy) struct Sec { y: f32, hx: f32, hz: f32 }
+priv fn larger(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+priv fn blend(a: V3, b: V3, t: f32) -> V3 { add(a,scale(sub(b,a),t)) }
+priv fn rot_z(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(c,t,0.0), y: v(-t,c,0.0), z: v(0.0,0.0,1.0), p: zero() }
+}

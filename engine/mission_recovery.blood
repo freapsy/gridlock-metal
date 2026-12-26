@@ -1,0 +1,123 @@
+namespace gridlock
+
+// The host has verified the slot and its generation. The two clocks belong
+// to the mission, not the vehicle, and do not advance for a missing slot.
+@derive(Copy) @repr(C) pub struct RecoveryFrame {
+    rotation: TrafficQuaternion, velocity: DynamicsVec,
+    tipped: f32, entering: f32, dt: f32,
+    mode: i32, player_vehicle: i32, target: i32, automobile: bool
+}
+@repr(C) pub struct MissionRecovery {
+    rotation: TrafficQuaternion, tipped: f32, entering: f32,
+    turn: bool, aboard: bool, tow: bool
+}
+
+priv fn recovery_heading(direction: DynamicsVec) -> TrafficQuaternion needs { Math, FpsTrig } {
+    step_orientation(part_point(0.0,1.0,0.0),-Math.atan2(direction.z,direction.x))
+}
+
+priv fn recovery_plan(f: RecoveryFrame) -> MissionRecovery needs { Math, FpsTrig } {
+    // Right a stationary car even if its occupant is already aboard.
+    let tipped = 0.0f32
+    if f.automobile {
+        let up = skate_rotate(f.rotation,part_point(0.0,1.0,0.0))
+        if up.y < 0.35 && std.f32.sqrt(dyn_dot(f.velocity,f.velocity)) < 1.5 {
+            tipped = f.tipped+f.dt
+        }
+    }
+    let turn = tipped > 3.0
+    let rotation = f.rotation
+    if turn {
+        tipped = 0.0
+        rotation = recovery_heading(skate_rotate(f.rotation,part_point(1.0,0.0,0.0)))
+    }
+
+    // Walking away pauses the entry clock. Boarding this particular car
+    // clears it. During a tow the host clears it just after the map query.
+    let aboard = (f.mode == PM_CAR || f.mode == PM_BIKE) && f.player_vehicle == f.target
+    let entering = f.entering
+    if aboard { entering = 0.0 }
+    else if f.mode == PM_ENTER { entering += f.dt }
+    MissionRecovery {
+        rotation: rotation, tipped: tipped, entering: entering, turn: turn,
+        aboard: aboard, tow: f.mode == PM_ENTER && entering > 9.0
+    }
+}
+
+@export("grid_mission_recovery")
+pub fn mission_recovery(f: RecoveryFrame) -> MissionRecovery needs { Math, FpsTrig } {
+    recovery_plan(f)
+}
+
+@derive(Copy) @repr(C) pub struct RecoveryLane {
+    point: DynamicsVec, direction: DynamicsVec
+}
+@derive(Copy) @repr(C) pub struct RecoveryCandidate {
+    position: DynamicsVec, id: i32, mission: bool, player: bool
+}
+@repr(C) pub struct MissionTow {
+    position: DynamicsVec, rotation: TrafficQuaternion, count: u64
+}
+
+// Compact the IDs in garage order. Measure from the road itself, before
+// raising the vehicle. The original 40 is squared distance in three axes.
+priv fn recovery_clear(point: DynamicsVec, mut rows: [RecoveryCandidate]) -> u64 {
+    let count = 0u64
+    for i in 0u64..rows.len() {
+        let car = rows[i]
+        if car.mission || car.player { continue }
+        let delta = dyn_sub(car.position,point)
+        if dyn_dot(delta,delta) < 40.0 {
+            rows[count].id = car.id
+            count += 1
+        }
+    }
+    count
+}
+
+// A second call occurs only after the search has returned a valid lane.
+@export("grid_mission_tow")
+pub fn mission_tow(lane: RecoveryLane, mut rows: [RecoveryCandidate]) -> MissionTow
+    needs { Math, FpsTrig } {
+    let count = recovery_clear(lane.point,mut rows)
+    MissionTow {
+        position: dyn_add(lane.point,part_point(0.0,0.2,0.0)),
+        rotation: recovery_heading(lane.direction), count: count
+    }
+}
+
+test "mission recovery pauses entry on foot and still rights an occupied car" {
+    provide { Math, FpsTrig } {
+        let f = RecoveryFrame {
+            rotation: TrafficQuaternion { x: 1.0, y: 0.0, z: 0.0, w: 0.0 },
+            velocity: part_point(0.0,0.0,0.0), tipped: 2.875, entering: 8.875, dt: 0.125,
+            mode: PM_ENTER, player_vehicle: 8, target: 8, automobile: true
+        }
+        let limit = recovery_plan(f)
+        assert !limit.turn && !limit.tow && limit.tipped == 3.0 && limit.entering == 9.0
+        f.tipped = limit.tipped
+        f.entering = limit.entering
+        f.mode = PM_FOOT
+        let paused = recovery_plan(f)
+        assert paused.turn && !paused.aboard && !paused.tow && paused.entering == 9.0
+        f.mode = PM_CAR
+        let inside = recovery_plan(f)
+        assert inside.turn && inside.aboard && inside.entering == 0.0 && inside.tipped == 0.0
+        f.mode = PM_ENTER
+        let both = recovery_plan(f)
+        assert both.turn && both.tow && !both.aboard
+    }
+}
+
+test "mission tow protects player and scripts and tests distance before the lift" {
+    let p = part_point(0.0,0.0,0.0)
+    let rows = [
+        RecoveryCandidate { position:p, id:1, mission:true, player:false },
+        RecoveryCandidate { position:part_point(0.0,6.0,2.0), id:2, mission:false, player:false },
+        RecoveryCandidate { position:p, id:3, mission:false, player:false },
+        RecoveryCandidate { position:p, id:4, mission:false, player:true },
+        RecoveryCandidate { position:part_point(1.0,6.0,1.0), id:5, mission:false, player:false }
+    ]
+    let count = recovery_clear(p,mut rows)
+    assert count == 2 && rows[0].id == 3 && rows[1].id == 5
+}

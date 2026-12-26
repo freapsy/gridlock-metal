@@ -1,0 +1,219 @@
+namespace gridlock
+
+// Mission objectives use the chart's three-dimensional world positions.
+// Check horizontal distance and floor separation independently, as on ramps.
+priv fn opening_distance_sq(a: MapPosition, b: MapPosition) -> f32 {
+    let x = a.x - b.x
+    let z = a.z - b.z
+    z.fma(z, x * x)
+}
+priv fn opening_at(p: MapPosition, goal: MapPosition, radius: f32, height: f32) -> bool {
+    let dy = goal.y - p.y
+    dy > -height && dy < height && opening_distance_sq(goal, p) < radius * radius
+}
+
+// BLOCK PARTY. Leaving the block releases the player without registering
+// a failure. The returning player can still pick the job up at Mina's desk.
+@repr(C) pub struct StoryPermit {
+    target: MapPosition, beacon: f32, rest: f32 = 0.0
+    advance: bool = false, finish: bool = false, mention_car: bool = false
+}
+priv fn opening_permit(stage: i32, player: MapPosition, desk: MapPosition, gift_gone: bool) -> StoryPermit {
+    let a = StoryPermit { target: desk, beacon: 1.4 }
+    if player.z.fma(player.z, player.x * player.x) > 170.0 * 170.0 {
+        a.rest = 20.0
+        return a
+    }
+    if stage == 0 {
+        a.target = MapPosition { x: -23.5, y: 1.0, z: 1.2 }
+        a.beacon = 1.2
+        a.advance = opening_at(player, a.target, 1.8, 5.0)
+    } else if stage == 1 {
+        a.target = MapPosition { x: -72.0, y: 1.0, z: 1.2 }
+        a.beacon = 1.6
+        a.advance = opening_at(player, a.target, 2.2, 5.0)
+    } else if opening_at(player, desk, 2.2, 5.0) {
+        a.finish = true
+        a.mention_car = !gift_gone
+    }
+    a
+}
+@export("grid_story_permit")
+pub fn story_permit(stage: i32, player: MapPosition, desk: MapPosition, gift_gone: bool) -> StoryPermit {
+    opening_permit(stage, player, desk, gift_gone)
+}
+
+// MURRAY'S BIG YELLOW HEART. Guard creation can fail. The host therefore
+// checks that a guard exists before acknowledging the one-shot alarm.
+@repr(C) pub struct StoryCab {
+    player: MapPosition, guard: MapPosition, home: MapPosition
+    stage: i32, elapsed: f32, speed: f32, heat: f32, paint_delta: f32
+    fresh: bool, aboard: bool, alerted: bool
+}
+@repr(C) pub struct StoryCabPlan {
+    heat: f32
+    request_guard: bool = false, alert: bool = false, start_chase: bool = false
+    advance: bool = false, deliver: bool = false, repainted: bool = false
+}
+priv fn opening_cab(s: StoryCab) -> StoryCabPlan {
+    let a = StoryCabPlan { heat: s.heat }
+    if s.stage == 1 {
+        a.request_guard = opening_at(s.player, s.guard, 90.0, 20.0)
+        a.alert = !s.alerted && opening_at(s.player, s.guard, 9.0, 3.0)
+        a.advance = s.aboard
+    } else if s.stage == 2 {
+        a.start_chase = s.fresh
+        if a.start_chase && a.heat < 1.0 { a.heat = 1.0 }
+        // A repaint or waiting out the police both clear this stage.
+        a.advance = s.aboard && (s.paint_delta > 0.1 || (a.heat <= 0.0 && s.elapsed > 5.0))
+    } else if s.stage == 3 {
+        a.deliver = s.aboard && opening_at(s.player, s.home, 4.5, 5.0) && s.speed < 2.0
+        a.repainted = s.paint_delta > 0.1
+    }
+    a
+}
+@export("grid_story_cab")
+pub fn story_cab(s: StoryCab) -> StoryCabPlan { opening_cab(s) }
+
+// TENDER LOVING CHROME. Remember the worst condition for the first repair
+// comment. Payment and the final conversation use the current condition.
+@repr(C) pub struct StoryVesper {
+    player: MapPosition, yard: MapPosition, speed: f32, heat: f32
+    health: f32, worst: f32, repaired: bool, crossed: bool
+}
+@repr(C) pub struct StoryDelivery {
+    deduction: i64 = 0, worst: f32, shine: f32
+    repair_call: bool = false, ruined: bool = false, checkpoint: bool = false
+    lose_police: bool = false, deliver: bool = false, spotless: bool = false
+}
+priv fn opening_vesper(s: StoryVesper) -> StoryDelivery {
+    let worst = if s.health < s.worst { s.health } else { s.worst }
+    let shine = clamp((s.health - 0.35) / 0.65, 0.0, 1.0)
+    let a = StoryDelivery { worst: worst, shine: shine }
+    a.repair_call = !s.repaired && s.health > worst + 0.3
+    if shine <= 0.0 {
+        a.ruined = true
+        return a
+    }
+    a.checkpoint = !s.crossed && s.player.x < -900.0
+    if opening_at(s.player, s.yard, 5.0, 5.0) {
+        a.lose_police = s.heat > 0.0
+        if s.heat <= 0.0 && s.speed < 2.0 {
+            a.deliver = true
+            a.spotless = shine > 0.93
+            let cut = ((1.0f32 - shine) * 1500.0).to_i64()
+            if cut > 40 { a.deduction = cut }
+        }
+    }
+    a
+}
+@export("grid_story_vesper")
+pub fn story_vesper(s: StoryVesper) -> StoryDelivery { opening_vesper(s) }
+
+// ZOOM ZOOM. The display refers to this leg even on its final tick. The
+// checkpoint, on the other hand, must already contain the NEXT leg's time.
+@repr(C) pub struct StoryEnvelopes {
+    target: MapPosition, tip: i64 = 0, remaining: f32, timer: f32 = 0.0
+    delivered: i32, total: i32 = 5
+    start: bool = false, expired: bool = false, warn: bool = false
+    dropped: bool = false, complete: bool = false, invalid: bool = false
+}
+priv fn opening_envelopes(player: MapPosition, stage: i32, count: i32, time: f32,
+                          dt: f32, riding: bool) -> StoryEnvelopes {
+    let seconds = [145.0f32, 110.0, 85.0, 150.0, 135.0]
+    let drops = [
+        MapPosition { x: 626.5, y: 1.0, z: 40.0 },
+        MapPosition { x: 781.5, y: 1.0, z: -114.0 },
+        MapPosition { x: 978.4, y: 1.0, z: -118.0 },
+        MapPosition { x: 1157.0, y: 1.0, z: -566.0 },
+        MapPosition { x: 870.0, y: 1.0, z: -771.0 }
+    ]
+    let a = StoryEnvelopes { target: drops[0], remaining: time, delivered: count }
+    if stage == 1 {
+        a.start = riding
+        if riding { a.remaining = seconds[0] }
+        return a
+    }
+    if stage != 2 || count < 0 || count >= a.total {
+        a.invalid = true
+        return a
+    }
+    a.target = drops[count.to_u64()]
+    a.remaining -= dt
+    if a.remaining <= 0.0 {
+        a.expired = true
+        return a
+    }
+    a.timer = a.remaining
+    a.warn = a.remaining < 10.0 && a.remaining + dt >= 10.0
+    if opening_at(player, a.target, 4.2, 5.0) {
+        a.dropped = true
+        a.delivered += 1
+        if a.delivered == a.total {
+            a.complete = true
+            a.tip = a.remaining.to_i64() * 10
+        } else {
+            let carry = if a.remaining < 40.0 { a.remaining } else { 40.0f32 }
+            a.remaining = carry + seconds[a.delivered.to_u64()]
+        }
+    }
+    a
+}
+@export("grid_story_envelopes")
+pub fn story_envelopes(player: MapPosition, stage: i32, count: i32, time: f32,
+                       dt: f32, riding: bool) -> StoryEnvelopes {
+    opening_envelopes(player, stage, count, time, dt, riding)
+}
+
+test "opening jobs permit arrival and leaving the block" {
+    let desk = MapPosition { x: -38.0, y: 1.0, z: 6.8 }
+    assert opening_permit(2, desk, desk, false).mention_car
+    assert !opening_permit(2, desk, desk, true).mention_car
+    let p = MapPosition { x: 170.0, y: 1.0, z: 0.0 }
+    assert opening_permit(0, p, desk, false).rest == 0.0
+    p.x = 170.1
+    assert opening_permit(0, p, desk, false).rest == 20.0
+}
+
+test "opening jobs cab pursuit starts before the escape check" {
+    let p = MapPosition { x: 0.0, y: 1.0, z: 0.0 }
+    let s = StoryCab {
+        player: p, guard: p, home: p, stage: 2, elapsed: 5.1, speed: 0.0, heat: 0.0,
+        paint_delta: 0.0, fresh: true, aboard: true, alerted: false
+    }
+    assert !opening_cab(s).advance
+    s.fresh = false
+    assert opening_cab(s).advance
+    s.elapsed = 5.0
+    assert !opening_cab(s).advance
+    s.paint_delta = 0.101
+    assert opening_cab(s).advance
+}
+
+test "opening jobs Vesper escorts, checkpoint and condition" {
+    let yard = MapPosition { x: -1200.0, y: 1.0, z: 0.0 }
+    let s = StoryVesper {
+        player: yard, yard: yard, speed: 0.0, heat: 1.0, health: 1.0, worst: 0.5,
+        repaired: false, crossed: false
+    }
+    let blocked = opening_vesper(s)
+    assert blocked.lose_police && blocked.repair_call && blocked.checkpoint && !blocked.deliver
+    s.heat = 0.0
+    s.health = 0.7
+    let sale = opening_vesper(s)
+    assert sale.deliver && !sale.spotless && sale.deduction > 0
+    s.health = 0.35
+    assert opening_vesper(s).ruined
+}
+
+test "opening jobs envelopes cap carry, pay whole seconds and reject invalid indexes" {
+    let p = MapPosition { x: 626.5, y: 1.0, z: 40.0 }
+    let leg = opening_envelopes(p, 2, 0, 80.0, 0.25, false)
+    assert leg.dropped && leg.remaining == 150.0 && leg.timer == 79.75
+    p.x = 870.0
+    p.z = -771.0
+    let last = opening_envelopes(p, 2, 4, 10.1, 0.25, false)
+    assert last.warn && last.complete && last.tip == 90
+    assert opening_envelopes(p, 2, 4, 0.25, 0.25, false).expired
+    assert opening_envelopes(p, 2, 5, 0.25, 0.25, false).invalid
+}

@@ -38,3 +38,7 @@ Parts adapted from MIT-licensed projects (Komorebi, Handcraft, Stride, Motion La
 The original `OminousIndustries/gridlock-02` repository has no project-wide license file at the base revision above. See the maintainer's [reuse note (Issue #10)](https://github.com/OminousIndustries/gridlock-02/issues/10#issuecomment-7990972741) and the ongoing [licensing discussion (Issue #9)](https://github.com/OminousIndustries/gridlock-02/issues/9). This repository attributes all upstream contributors and does not assign a blanket license to the entire game.
 
 The independent Apple Silicon platform files `src/gfx.h`, `src/gfx_metal.mm`, `src/pad.h`, and `src/pad.mm` are offered under the [MIT License](LICENSES/Apple-platform-MIT.txt). That grant covers only those four files.
+
+## Blood port
+
+The game links code built with [Blood](https://github.com/anomalyco/blood) 0.0.23 from Anomaly. See the [Blood license](LICENSES/Blood/LICENSE), [third-party notices](LICENSES/Blood/THIRD-PARTY-NOTICES.md) and [Unicode license](LICENSES/Blood/UNICODE-LICENSE.txt). Existing attributions for code adapted to Blood continue to apply.

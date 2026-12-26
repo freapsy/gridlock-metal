@@ -1,0 +1,397 @@
+namespace mesh
+
+// Generated from block_parts.h::dsShopPlanters
+
+priv fn gen_rot_axis_dsShopPlanters(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsShopPlanters_V0(fused: bool, z_x: f32, z_y: f32, z_z: f32) -> V3 needs { Geometry, Extra } {
+    return v(z_x, z_y, z_z)
+}
+
+priv fn f_dsShopPlanters_mixc1(fused: bool, z_a: i32, z_b: i32, z_t: f32) -> i32 needs { Geometry, Extra } {
+    let z_ar: i32 = ((z_a >> 16i32) & 255i32)
+    let z_ag: i32 = ((z_a >> 8i32) & 255i32)
+    let z_ab: i32 = (z_a & 255i32)
+    let z_br: i32 = ((z_b >> 16i32) & 255i32)
+    let z_bg: i32 = ((z_b >> 8i32) & 255i32)
+    let z_bb: i32 = (z_b & 255i32)
+    return ((((mad(((z_br - z_ar)).to_f32(), z_t, z_ar.to_f32(), fused)).to_i32() << 16i32) | ((mad(((z_bg - z_ag)).to_f32(), z_t, z_ag.to_f32(), fused)).to_i32() << 8i32)) | (mad(((z_bb - z_ab)).to_f32(), z_t, z_ab.to_f32(), fused)).to_i32())
+}
+
+priv fn f_dsShopPlanters_leaf2(fused: bool, mut m: Builder, mut out: [Command], z_p: V3, z_f0: V3, z_n0: V3, z_L: f32, z_W: f32, z_curl: f32, z_col: i32, z_rough: f32) needs { Geometry, Extra } {
+    let z_f: V3 = norm(z_f0)
+    let z_n: V3 = sub(z_n0, scale(z_f, dot(z_n0, z_f)))
+    let _lv_1: V3 = z_n
+    if (Geometry.sqrt(dot(_lv_1, _lv_1)) < 0.01) {
+        z_n = cross(z_f, f_dsShopPlanters_V0(fused, 0.0, 0.0, 1.0))
+    }
+    let _lv_2: V3 = z_n
+    if (Geometry.sqrt(dot(_lv_2, _lv_2)) < 0.01) {
+        z_n = cross(z_f, f_dsShopPlanters_V0(fused, 1.0, 0.0, 0.0))
+    }
+    z_n = norm(z_n)
+    let z_sd: V3 = cross(z_f, z_n)
+    let z_B: V3 = z_p
+    let z_T: V3 = add(add(z_p, scale(z_f, z_L)), scale(z_n, (z_L * z_curl)))
+    let z_M1: V3 = sub(add(add(z_p, scale(z_f, (z_L * 0.45))), scale(z_sd, (z_W * 0.5))), scale(z_n, (z_W * 0.16)))
+    let z_M2: V3 = sub(sub(add(z_p, scale(z_f, (z_L * 0.45))), scale(z_sd, (z_W * 0.5))), scale(z_n, (z_W * 0.16)))
+    m.st = finish(z_col.to_u32(), 0i32, z_rough, 0.0, 0.0)
+    mb_quad(mut m, mut out, z_B, z_M1, z_T, z_M2)
+    mb_quad(mut m, mut out, z_M2, z_T, z_M1, z_B)
+}
+
+priv fn f_dsShopPlanters_ivyOn3(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_G3: [i32; 3], z_pts: [V3], _len_z_pts: u64, z_nOut: V3, z_cnt: i32) needs { Geometry, Extra } {
+    let z_th: V3 = norm(cross(f_dsShopPlanters_V0(fused, 0.0, 1.0, 0.0), z_nOut))
+    for z_i in 0i32..z_cnt {
+        let z_t: f32 = ((z_i.to_f32() + draw(mut rng, 0.15, 0.85, fused)) / z_cnt.to_f32())
+        let z_fi: f32 = (z_t * ((_len_z_pts - 1u64)).to_f32())
+        let z_k: i32 = z_fi.to_i32()
+        if (z_k > (_len_z_pts.to_i32() - 2i32)) {
+            z_k = (_len_z_pts.to_i32() - 2i32)
+        }
+        let z_p: V3 = add(blend(z_pts[z_k.to_u64()], z_pts[((z_k + 1i32)).to_u64()], (z_fi - z_k.to_f32())), f_dsShopPlanters_V0(fused, draw(mut rng, -0.003, 0.003, fused), draw(mut rng, -0.003, 0.003, fused), draw(mut rng, -0.003, 0.003, fused)))
+        let z_f0: V3 = add(add(scale(z_th, ((if gridlock.rng_chance(mut rng, 0.5) { 1.0 } else { -1.0 }) * draw(mut rng, 0.55, 1.0, fused))), f_dsShopPlanters_V0(fused, 0.0, draw(mut rng, -0.4, 0.4, fused), 0.0)), scale(z_nOut, draw(mut rng, -0.06, 0.06, fused)))
+        let z_n0: V3 = add(add(scale(z_nOut, draw(mut rng, 0.6, 1.0, fused)), scale(z_th, draw(mut rng, -0.5, 0.5, fused))), f_dsShopPlanters_V0(fused, 0.0, draw(mut rng, -0.5, 0.5, fused), 0.0))
+        f_dsShopPlanters_leaf2(fused, mut m, mut out, z_p, z_f0, z_n0, draw(mut rng, 0.024, 0.036, fused), draw(mut rng, 0.016, 0.026, fused), draw(mut rng, -0.1, 0.12, fused), z_G3[(gridlock.rng_i(mut rng, 3i32)).to_u64()], draw(mut rng, 0.6, 0.74, fused))
+    }
+}
+
+priv fn model_dsShopPlanters(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_G1: [i32; 3] = [3888688i32, 4810042i32, 5665347i32]
+    let z_G2: [i32; 3] = [4152625i32, 5073979i32, 5995078i32]
+    let z_G3: [i32; 3] = [3493932i32, 4284213i32, 5139518i32]
+    let z_RD: [i32; 3] = [10366760i32, 12074032i32, 13388603i32]
+    let z_pcx: f32 = -0.9
+    let z_pcz: f32 = 0.0
+    m.xf = z_X0
+    m.st = finish(0xA8533Au32, 14i32, 0.86, 0.0, 0.0)
+    mb_cyl(mut m, mut out, f_dsShopPlanters_V0(fused, z_pcx, 0.0, z_pcz), f_dsShopPlanters_V0(fused, z_pcx, 0.045, z_pcz), 0.222, 0.238, 16i32, true)
+    m.st = finish(0xB25A3Bu32, 14i32, 0.84, 0.0, 0.0)
+    mb_cyl(mut m, mut out, f_dsShopPlanters_V0(fused, z_pcx, 0.02, z_pcz), f_dsShopPlanters_V0(fused, z_pcx, 0.4, z_pcz), 0.195, 0.28, 24i32, false)
+    m.st = finish(0xBE6442u32, 14i32, 0.82, 0.0, 0.0)
+    mb_cyl(mut m, mut out, f_dsShopPlanters_V0(fused, z_pcx, 0.38, z_pcz), f_dsShopPlanters_V0(fused, z_pcx, 0.43, z_pcz), 0.279, 0.295, 24i32, false)
+    m.st = finish(0xBA5F3Eu32, 14i32, 0.83, 0.0, 0.0)
+    mb_cyl(mut m, mut out, f_dsShopPlanters_V0(fused, z_pcx, 0.43, z_pcz), f_dsShopPlanters_V0(fused, z_pcx, 0.48, z_pcz), 0.295, 0.29, 24i32, false)
+    m.st = finish(0x3A281Bu32, 0i32, 0.95, 0.0, 0.0)
+    mb_ball(mut m, mut out, f_dsShopPlanters_V0(fused, z_pcx, 0.482, z_pcz), f_dsShopPlanters_V0(fused, 0.291, 0.03, 0.291), 14i32, 5i32)
+    m.st = finish(0x8C8377u32, 14i32, 0.9, 0.0, 0.0)
+    mb_ball(mut m, mut out, f_dsShopPlanters_V0(fused, (z_pcx + 0.17), 0.505, (z_pcz - 0.09)), f_dsShopPlanters_V0(fused, 0.022, 0.013, 0.018), 5i32, 3i32)
+    m.st = finish(0xA39786u32, 14i32, 0.88, 0.0, 0.0)
+    mb_ball(mut m, mut out, f_dsShopPlanters_V0(fused, (z_pcx - 0.14), 0.502, (z_pcz + 0.12)), f_dsShopPlanters_V0(fused, 0.018, 0.012, 0.02), 5i32, 3i32)
+    m.st = finish(0x776F64u32, 14i32, 0.9, 0.0, 0.0)
+    mb_ball(mut m, mut out, f_dsShopPlanters_V0(fused, (z_pcx - 0.02), 0.507, (z_pcz - 0.18)), f_dsShopPlanters_V0(fused, 0.016, 0.011, 0.017), 5i32, 3i32)
+    let z_bC: V3 = f_dsShopPlanters_V0(fused, z_pcx, 0.715, z_pcz)
+    m.xf = z_X0
+    m.st = finish(0x2A1E16u32, 8i32, 0.9, 0.0, 0.0)
+    mb_cyl(mut m, mut out, f_dsShopPlanters_V0(fused, z_pcx, 0.5, z_pcz), f_dsShopPlanters_V0(fused, (z_pcx + draw(mut rng, -0.015, 0.015, fused)), 0.7, (z_pcz + draw(mut rng, -0.015, 0.015, fused))), 0.014, 0.008, 6i32, false)
+    for z_i in 0i32..10i32 {
+        let z_cy: f32 = draw(mut rng, -0.6, 0.95, fused)
+        let z_ph: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_hr: f32 = Geometry.sqrt(mad((-(z_cy)), z_cy, 1.0, fused))
+        let z_d: V3 = f_dsShopPlanters_V0(fused, (z_hr * Geometry.cos(z_ph)), z_cy, (z_hr * Geometry.sin(z_ph)))
+        let z_a: V3 = f_dsShopPlanters_V0(fused, (z_pcx + draw(mut rng, -0.006, 0.006, fused)), draw(mut rng, 0.545, 0.695, fused), (z_pcz + draw(mut rng, -0.006, 0.006, fused)))
+        let z_e: V3 = add(z_bC, scale(z_d, draw(mut rng, 0.15, 0.215, fused)))
+        mb_cyl(mut m, mut out, z_a, z_e, 0.007, 0.003, 5i32, false)
+        let z_mid: V3 = blend(z_a, z_e, draw(mut rng, 0.35, 0.75, fused))
+        let z_d2: V3 = norm(f_dsShopPlanters_V0(fused, draw(mut rng, -1.0, 1.0, fused), draw(mut rng, 0.1, 1.0, fused), draw(mut rng, -1.0, 1.0, fused)))
+        mb_cyl(mut m, mut out, z_mid, add(z_mid, scale(z_d2, draw(mut rng, 0.05, 0.09, fused))), 0.003, 0.0018, 4i32, false)
+    }
+    let z_NB: i32 = 560i32
+    let _hi_3: i32 = (560i32)
+    for z_i_2 in 0i32.._hi_3 {
+        let z_t: f32 = ((z_i_2.to_f32() + 0.5) / ((560i32)).to_f32())
+        let z_dy: f32 = mad(-1.74, z_t, 0.98, fused)
+        let z_rad: f32 = Geometry.sqrt(mad((-(z_dy)), z_dy, 1.0, fused))
+        let z_phi: f32 = mad(z_i_2.to_f32(), 2.39996, draw(mut rng, -0.3, 0.3, fused), fused)
+        let z_d_2: V3 = f_dsShopPlanters_V0(fused, (z_rad * Geometry.cos(z_phi)), z_dy, (z_rad * Geometry.sin(z_phi)))
+        let z_rr: f32 = (if ((z_i_2 % 5i32) < 3i32) { draw(mut rng, 0.212, 0.25, fused) } else { draw(mut rng, 0.16, 0.205, fused) })
+        let z_p: V3 = add(z_bC, scale(z_d_2, z_rr))
+        let z_pv: V3 = (if (absolute(z_d_2.y) < 0.93) { f_dsShopPlanters_V0(fused, 0.0, 1.0, 0.0) } else { f_dsShopPlanters_V0(fused, 1.0, 0.0, 0.0) })
+        let z_u: V3 = norm(cross(z_pv, z_d_2))
+        let z_wv: V3 = cross(z_d_2, z_u)
+        let z_ang: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_tg: V3 = add(scale(z_u, Geometry.cos(z_ang)), scale(z_wv, Geometry.sin(z_ang)))
+        let z_f0: V3 = add(z_tg, scale(z_d_2, draw(mut rng, -0.15, 0.4, fused)))
+        let z_n0: V3 = add(add(z_d_2, scale(z_tg, draw(mut rng, -0.5, 0.5, fused))), scale(cross(z_d_2, z_tg), draw(mut rng, -0.5, 0.5, fused)))
+        f_dsShopPlanters_leaf2(fused, mut m, mut out, z_p, z_f0, z_n0, draw(mut rng, 0.028, 0.04, fused), draw(mut rng, 0.018, 0.029, fused), draw(mut rng, -0.12, 0.1, fused), z_G1[(gridlock.rng_i(mut rng, 3i32)).to_u64()], draw(mut rng, 0.6, 0.76, fused))
+    }
+    m.xf = z_X0
+    for _j_4 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_4 * 2i32))
+        for _j_5 in 0i32..2i32 {
+            let z_sz: i32 = (-1i32 + (_j_5 * 2i32))
+            m.st = finish(0x6E4A2Au32, 8i32, 0.78, 0.0, 0.0)
+            m.xf = compose(z_X0, trans(f_dsShopPlanters_V0(fused, (0.455 * z_sx.to_f32()), 0.26, (0.252 * z_sz.to_f32()))), fused)
+            mb_box(mut m, mut out, f_dsShopPlanters_V0(fused, 0.0, 0.0, 0.0), f_dsShopPlanters_V0(fused, 0.025, 0.26, 0.025), 0i32)
+        }
+    }
+    for z_lvl in 0i32..4i32 {
+        let z_y: f32 = mad(0.12, z_lvl.to_f32(), 0.08, fused)
+        for _j_6 in 0i32..2i32 {
+            let z_sz_2: i32 = (-1i32 + (_j_6 * 2i32))
+            m.st = finish((f_dsShopPlanters_mixc1(fused, 9067058i32, 11039557i32, draw(mut rng, 0.0, 1.0, fused))).to_u32(), 8i32, 0.72, 0.0, 0.0)
+            m.xf = compose(compose(z_X0, trans(f_dsShopPlanters_V0(fused, draw(mut rng, -0.006, 0.006, fused), (z_y + draw(mut rng, -0.004, 0.004, fused)), (0.264 * z_sz_2.to_f32()))), fused), gen_rot_axis_dsShopPlanters(f_dsShopPlanters_V0(fused, 0.0, 1.0, 0.0), draw(mut rng, -0.012, 0.012, fused)), fused)
+            mb_box(mut m, mut out, f_dsShopPlanters_V0(fused, 0.0, 0.0, 0.0), f_dsShopPlanters_V0(fused, 0.43, 0.05, 0.012), 0i32)
+        }
+        for _j_7 in 0i32..2i32 {
+            let z_sx_2: i32 = (-1i32 + (_j_7 * 2i32))
+            m.st = finish((f_dsShopPlanters_mixc1(fused, 8540974i32, 10250814i32, draw(mut rng, 0.0, 1.0, fused))).to_u32(), 8i32, 0.74, 0.0, 0.0)
+            m.xf = compose(compose(z_X0, trans(f_dsShopPlanters_V0(fused, (0.468 * z_sx_2.to_f32()), (z_y + draw(mut rng, -0.004, 0.004, fused)), draw(mut rng, -0.006, 0.006, fused))), fused), gen_rot_axis_dsShopPlanters(f_dsShopPlanters_V0(fused, 0.0, 1.0, 0.0), draw(mut rng, -0.012, 0.012, fused)), fused)
+            mb_box(mut m, mut out, f_dsShopPlanters_V0(fused, 0.0, 0.0, 0.0), f_dsShopPlanters_V0(fused, 0.012, 0.05, 0.252), 0i32)
+        }
+    }
+    for _j_8 in 0i32..2i32 {
+        let z_sz_3: i32 = (-1i32 + (_j_8 * 2i32))
+        m.xf = z_X0
+        m.st = finish(0x5E3F24u32, 8i32, 0.8, 0.0, 0.0)
+        mb_box(mut m, mut out, f_dsShopPlanters_V0(fused, 0.0, 0.015, (0.245 * z_sz_3.to_f32())), f_dsShopPlanters_V0(fused, 0.44, 0.015, 0.025), 0i32)
+    }
+    for _j_9 in 0i32..2i32 {
+        let z_sx_3: i32 = (-1i32 + (_j_9 * 2i32))
+        m.xf = compose(compose(z_X0, trans(f_dsShopPlanters_V0(fused, (0.481 * z_sx_3.to_f32()), 0.26, 0.0)), fused), gen_rot_axis_dsShopPlanters(f_dsShopPlanters_V0(fused, 1.0, 0.0, 0.0), (0.58 * z_sx_3.to_f32())), fused)
+        m.st = finish(0x7C522Eu32, 8i32, 0.76, 0.0, 0.0)
+        mb_box(mut m, mut out, f_dsShopPlanters_V0(fused, 0.0, 0.0, 0.0), f_dsShopPlanters_V0(fused, 0.008, 0.21, 0.022), 0i32)
+    }
+    m.xf = z_X0
+    m.st = finish(0x33241Au32, 0i32, 0.95, 0.0, 0.0)
+    mb_box(mut m, mut out, f_dsShopPlanters_V0(fused, 0.0, 0.225, 0.0), f_dsShopPlanters_V0(fused, 0.44, 0.225, 0.252), 0i32)
+    m.st = finish(0x3A281Bu32, 0i32, 0.95, 0.0, 0.0)
+    mb_ball(mut m, mut out, f_dsShopPlanters_V0(fused, 0.0, 0.452, 0.0), f_dsShopPlanters_V0(fused, 0.39, 0.032, 0.222), 14i32, 5i32)
+    for _j_10 in 0i32..2i32 {
+        let z_sx_4: i32 = (-1i32 + (_j_10 * 2i32))
+        for _j_11 in 0i32..2i32 {
+            let z_sz_4: i32 = (-1i32 + (_j_11 * 2i32))
+            m.st = finish(0x55585Cu32, 7i32, 0.55, 0.0, 0.7)
+            mb_ball(mut m, mut out, f_dsShopPlanters_V0(fused, (0.4 * z_sx_4.to_f32()), 0.44, (0.274 * z_sz_4.to_f32())), f_dsShopPlanters_V0(fused, 0.008, 0.008, 0.005), 4i32, 2i32)
+            mb_ball(mut m, mut out, f_dsShopPlanters_V0(fused, (0.4 * z_sx_4.to_f32()), 0.08, (0.274 * z_sz_4.to_f32())), f_dsShopPlanters_V0(fused, 0.008, 0.008, 0.005), 4i32, 2i32)
+        }
+    }
+    m.st = finish(0x948A7Cu32, 14i32, 0.9, 0.0, 0.0)
+    mb_ball(mut m, mut out, f_dsShopPlanters_V0(fused, -0.03, 0.483, 0.15), f_dsShopPlanters_V0(fused, 0.02, 0.013, 0.018), 5i32, 3i32)
+    m.st = finish(0x7A7166u32, 14i32, 0.9, 0.0, 0.0)
+    mb_ball(mut m, mut out, f_dsShopPlanters_V0(fused, 0.3, 0.462, -0.12), f_dsShopPlanters_V0(fused, 0.017, 0.012, 0.02), 5i32, 3i32)
+    m.xf = z_X0
+    let z_gx: [f32; 4] = [-0.27, -0.09, 0.09, 0.27]
+    let z_gz: [f32; 4] = [0.05, -0.04, 0.04, -0.05]
+    for z_c in 0i32..4i32 {
+        let z_baseY: f32 = (if ((z_c == 1i32) || (z_c == 2i32)) { 0.48 } else { 0.471 })
+        for z_k in 0i32..20i32 {
+            let z_a_2: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+            let z_el: f32 = draw(mut rng, 0.1, 0.72, fused)
+            let z_f0_2: V3 = f_dsShopPlanters_V0(fused, (Geometry.cos(z_el) * Geometry.cos(z_a_2)), Geometry.sin(z_el), (Geometry.cos(z_el) * Geometry.sin(z_a_2)))
+            let z_p_2: V3 = f_dsShopPlanters_V0(fused, mad(Geometry.cos(z_a_2), draw(mut rng, 0.0, 0.028, fused), z_gx[z_c.to_u64()], fused), (z_baseY + draw(mut rng, 0.0, 0.004, fused)), mad(Geometry.sin(z_a_2), draw(mut rng, 0.0, 0.028, fused), z_gz[z_c.to_u64()], fused))
+            f_dsShopPlanters_leaf2(fused, mut m, mut out, z_p_2, z_f0_2, f_dsShopPlanters_V0(fused, draw(mut rng, -0.3, 0.3, fused), 1.0, draw(mut rng, -0.3, 0.3, fused)), draw(mut rng, 0.03, 0.042, fused), draw(mut rng, 0.024, 0.036, fused), draw(mut rng, -0.22, 0.06, fused), z_G2[(gridlock.rng_i(mut rng, 3i32)).to_u64()], draw(mut rng, 0.6, 0.76, fused))
+        }
+    }
+    for z_i_3 in 0i32..8i32 {
+        let z_c_2: i32 = (z_i_3 % 4i32)
+        let z_bx: f32 = (z_gx[z_c_2.to_u64()] + draw(mut rng, -0.03, 0.03, fused))
+        let z_bz: f32 = (z_gz[z_c_2.to_u64()] + draw(mut rng, -0.03, 0.03, fused))
+        let z_hc: V3 = f_dsShopPlanters_V0(fused, (z_bx + draw(mut rng, -0.02, 0.02, fused)), draw(mut rng, 0.585, 0.665, fused), (z_bz + draw(mut rng, -0.02, 0.02, fused)))
+        let z_base: V3 = f_dsShopPlanters_V0(fused, mad((z_bx - z_gx[z_c_2.to_u64()]), 0.4, z_gx[z_c_2.to_u64()], fused), 0.462, mad((z_bz - z_gz[z_c_2.to_u64()]), 0.4, z_gz[z_c_2.to_u64()], fused))
+        m.st = finish(0x4A5F2Cu32, 0i32, 0.82, 0.0, 0.0)
+        mb_cyl(mut m, mut out, z_base, sub(z_hc, f_dsShopPlanters_V0(fused, 0.0, 0.008, 0.0)), 0.0055, 0.0032, 5i32, false)
+        let z_rot: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        for z_k_2 in 0i32..7i32 {
+            let z_a_3: f32 = ((z_rot + ((z_k_2.to_f32() * 6.28318530717959f32) / 7.0)) + draw(mut rng, -0.12, 0.12, fused))
+            let z_el_2: f32 = draw(mut rng, 0.32, 0.8, fused)
+            let z_f0_3: V3 = f_dsShopPlanters_V0(fused, (Geometry.cos(z_el_2) * Geometry.cos(z_a_3)), Geometry.sin(z_el_2), (Geometry.cos(z_el_2) * Geometry.sin(z_a_3)))
+            let z_n0_2: V3 = f_dsShopPlanters_V0(fused, (Geometry.cos(z_a_3) * draw(mut rng, 0.15, 0.45, fused)), 1.0, (Geometry.sin(z_a_3) * draw(mut rng, 0.15, 0.45, fused)))
+            let z_pb: V3 = add(z_hc, f_dsShopPlanters_V0(fused, (Geometry.cos(z_a_3) * 0.0025), draw(mut rng, -0.008, -0.001, fused), (Geometry.sin(z_a_3) * 0.0025)))
+            f_dsShopPlanters_leaf2(fused, mut m, mut out, z_pb, z_f0_3, z_n0_2, draw(mut rng, 0.019, 0.026, fused), draw(mut rng, 0.012, 0.017, fused), draw(mut rng, 0.1, 0.28, fused), z_RD[(gridlock.rng_i(mut rng, 3i32)).to_u64()], draw(mut rng, 0.52, 0.66, fused))
+        }
+    }
+    let z_bcx: f32 = 0.905
+    let z_bcz: f32 = 0.0
+    m.xf = z_X0
+    m.st = finish(0x8A9396u32, 7i32, 0.58, 0.0, 0.65)
+    mb_cyl(mut m, mut out, f_dsShopPlanters_V0(fused, z_bcx, 0.0, z_bcz), f_dsShopPlanters_V0(fused, z_bcx, 0.42, z_bcz), 0.195, 0.25, 24i32, true)
+    m.st = finish(0x9BA4A6u32, 7i32, 0.55, 0.0, 0.68)
+    mb_cyl(mut m, mut out, f_dsShopPlanters_V0(fused, z_bcx, 0.0, z_bcz), f_dsShopPlanters_V0(fused, z_bcx, 0.03, z_bcz), 0.204, 0.204, 24i32, false)
+    mb_cyl(mut m, mut out, f_dsShopPlanters_V0(fused, z_bcx, 0.42, z_bcz), f_dsShopPlanters_V0(fused, z_bcx, 0.45, z_bcz), 0.252, 0.268, 24i32, false)
+    m.st = finish(0x939C9Eu32, 7i32, 0.57, 0.0, 0.66)
+    mb_cyl(mut m, mut out, f_dsShopPlanters_V0(fused, z_bcx, 0.45, z_bcz), f_dsShopPlanters_V0(fused, z_bcx, 0.472, z_bcz), 0.268, 0.262, 24i32, false)
+    m.st = finish(0x7E888Bu32, 7i32, 0.6, 0.0, 0.62)
+    mb_cyl(mut m, mut out, f_dsShopPlanters_V0(fused, z_bcx, 0.12, z_bcz), f_dsShopPlanters_V0(fused, z_bcx, 0.15, z_bcz), 0.213, 0.217, 24i32, false)
+    mb_cyl(mut m, mut out, f_dsShopPlanters_V0(fused, z_bcx, 0.27, z_bcz), f_dsShopPlanters_V0(fused, z_bcx, 0.3, z_bcz), 0.231, 0.235, 24i32, false)
+    m.st = finish(0x3A281Bu32, 0i32, 0.95, 0.0, 0.0)
+    mb_ball(mut m, mut out, f_dsShopPlanters_V0(fused, z_bcx, 0.466, z_bcz), f_dsShopPlanters_V0(fused, 0.268, 0.03, 0.268), 14i32, 5i32)
+    for z_i_4 in 0i32..6i32 {
+        let z_a_4: f32 = ((mad(30.0, z_i_4.to_f32(), -75.0, fused) * 3.14159265358979f32) / 180.0)
+        m.st = finish(0x6F797Cu32, 7i32, 0.58, 0.0, 0.7)
+        mb_ball(mut m, mut out, f_dsShopPlanters_V0(fused, mad(0.262, Geometry.cos(z_a_4), z_bcx, fused), 0.447, (0.262 * Geometry.sin(z_a_4))), f_dsShopPlanters_V0(fused, 0.008, 0.008, 0.008), 4i32, 2i32)
+    }
+    m.st = finish(0x8E8578u32, 14i32, 0.9, 0.0, 0.0)
+    mb_ball(mut m, mut out, f_dsShopPlanters_V0(fused, (z_bcx - 0.14), 0.494, 0.11), f_dsShopPlanters_V0(fused, 0.018, 0.012, 0.02), 5i32, 3i32)
+    m.st = finish(0x776F64u32, 14i32, 0.9, 0.0, 0.0)
+    mb_ball(mut m, mut out, f_dsShopPlanters_V0(fused, (z_bcx + 0.12), 0.492, -0.13), f_dsShopPlanters_V0(fused, 0.016, 0.011, 0.015), 5i32, 3i32)
+    m.xf = z_X0
+    let z_cr1: V3 = f_dsShopPlanters_V0(fused, (z_bcx - 0.07), 0.488, 0.05)
+    let z_cr2: V3 = f_dsShopPlanters_V0(fused, (z_bcx + 0.03), 0.488, -0.07)
+    for z_i_5 in 0i32..12i32 {
+        let z_c0: V3 = (if (z_i_5 < 6i32) { z_cr1 } else { z_cr2 })
+        let z_a_5: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_el_3: f32 = draw(mut rng, 0.35, 0.95, fused)
+        let z_f0_4: V3 = f_dsShopPlanters_V0(fused, (Geometry.cos(z_el_3) * Geometry.cos(z_a_5)), Geometry.sin(z_el_3), (Geometry.cos(z_el_3) * Geometry.sin(z_a_5)))
+        let z_p_3: V3 = add(z_c0, f_dsShopPlanters_V0(fused, draw(mut rng, -0.02, 0.02, fused), draw(mut rng, 0.0, 0.005, fused), draw(mut rng, -0.02, 0.02, fused)))
+        f_dsShopPlanters_leaf2(fused, mut m, mut out, z_p_3, z_f0_4, f_dsShopPlanters_V0(fused, draw(mut rng, -0.3, 0.3, fused), 1.0, draw(mut rng, -0.3, 0.3, fused)), draw(mut rng, 0.026, 0.036, fused), draw(mut rng, 0.017, 0.026, fused), draw(mut rng, -0.05, 0.15, fused), z_G3[(gridlock.rng_i(mut rng, 3i32)).to_u64()], draw(mut rng, 0.6, 0.74, fused))
+    }
+    let z_vA: [V3; 8] = [zero(); 8]
+    let _len_z_vA: u64 = 0u64
+    z_vA[_len_z_vA] = f_dsShopPlanters_V0(fused, (z_bcx + 0.05), 0.478, 0.04)
+    _len_z_vA = (_len_z_vA + 1u64)
+    z_vA[_len_z_vA] = f_dsShopPlanters_V0(fused, (z_bcx + 0.14), 0.482, 0.04)
+    _len_z_vA = (_len_z_vA + 1u64)
+    z_vA[_len_z_vA] = f_dsShopPlanters_V0(fused, (z_bcx + 0.21), 0.478, 0.038)
+    _len_z_vA = (_len_z_vA + 1u64)
+    z_vA[_len_z_vA] = f_dsShopPlanters_V0(fused, (z_bcx + 0.256), 0.476, 0.035)
+    _len_z_vA = (_len_z_vA + 1u64)
+    z_vA[_len_z_vA] = f_dsShopPlanters_V0(fused, (z_bcx + 0.268), 0.462, 0.032)
+    _len_z_vA = (_len_z_vA + 1u64)
+    z_vA[_len_z_vA] = f_dsShopPlanters_V0(fused, (z_bcx + 0.27), 0.38, 0.026)
+    _len_z_vA = (_len_z_vA + 1u64)
+    z_vA[_len_z_vA] = f_dsShopPlanters_V0(fused, (z_bcx + 0.263), 0.22, 0.014)
+    _len_z_vA = (_len_z_vA + 1u64)
+    z_vA[_len_z_vA] = f_dsShopPlanters_V0(fused, (z_bcx + 0.266), 0.075, 0.028)
+    _len_z_vA = (_len_z_vA + 1u64)
+    m.st = finish(0x465428u32, 0i32, 0.8, 0.0, 0.0)
+    mb_tube(mut m, mut out, z_vA, 0.005, 4i32)
+    f_dsShopPlanters_ivyOn3(fused, mut rng, mut m, mut out, z_G3, z_vA, _len_z_vA, f_dsShopPlanters_V0(fused, 1.0, 0.0, 0.0), 10i32)
+    let z_vB: [V3; 8] = [zero(); 8]
+    let _len_z_vB: u64 = 0u64
+    z_vB[_len_z_vB] = f_dsShopPlanters_V0(fused, (z_bcx - 0.04), 0.48, 0.1)
+    _len_z_vB = (_len_z_vB + 1u64)
+    z_vB[_len_z_vB] = f_dsShopPlanters_V0(fused, (z_bcx - 0.045), 0.482, 0.19)
+    _len_z_vB = (_len_z_vB + 1u64)
+    z_vB[_len_z_vB] = f_dsShopPlanters_V0(fused, (z_bcx - 0.045), 0.47, 0.245)
+    _len_z_vB = (_len_z_vB + 1u64)
+    z_vB[_len_z_vB] = f_dsShopPlanters_V0(fused, (z_bcx - 0.045), 0.474, 0.258)
+    _len_z_vB = (_len_z_vB + 1u64)
+    z_vB[_len_z_vB] = f_dsShopPlanters_V0(fused, (z_bcx - 0.045), 0.462, 0.268)
+    _len_z_vB = (_len_z_vB + 1u64)
+    z_vB[_len_z_vB] = f_dsShopPlanters_V0(fused, (z_bcx - 0.045), 0.38, 0.266)
+    _len_z_vB = (_len_z_vB + 1u64)
+    z_vB[_len_z_vB] = f_dsShopPlanters_V0(fused, (z_bcx - 0.04), 0.22, 0.262)
+    _len_z_vB = (_len_z_vB + 1u64)
+    z_vB[_len_z_vB] = f_dsShopPlanters_V0(fused, (z_bcx - 0.045), 0.075, 0.259)
+    _len_z_vB = (_len_z_vB + 1u64)
+    m.st = finish(0x465428u32, 0i32, 0.8, 0.0, 0.0)
+    mb_tube(mut m, mut out, z_vB, 0.005, 4i32)
+    f_dsShopPlanters_ivyOn3(fused, mut rng, mut m, mut out, z_G3, z_vB, _len_z_vB, f_dsShopPlanters_V0(fused, 0.0, 0.0, 1.0), 10i32)
+    let z_vC: [V3; 8] = [zero(); 8]
+    let _len_z_vC: u64 = 0u64
+    z_vC[_len_z_vC] = f_dsShopPlanters_V0(fused, (z_bcx - 0.02), 0.48, -0.1)
+    _len_z_vC = (_len_z_vC + 1u64)
+    z_vC[_len_z_vC] = f_dsShopPlanters_V0(fused, (z_bcx - 0.025), 0.482, -0.185)
+    _len_z_vC = (_len_z_vC + 1u64)
+    z_vC[_len_z_vC] = f_dsShopPlanters_V0(fused, (z_bcx - 0.025), 0.47, -0.245)
+    _len_z_vC = (_len_z_vC + 1u64)
+    z_vC[_len_z_vC] = f_dsShopPlanters_V0(fused, (z_bcx - 0.025), 0.474, -0.258)
+    _len_z_vC = (_len_z_vC + 1u64)
+    z_vC[_len_z_vC] = f_dsShopPlanters_V0(fused, (z_bcx - 0.025), 0.462, -0.268)
+    _len_z_vC = (_len_z_vC + 1u64)
+    z_vC[_len_z_vC] = f_dsShopPlanters_V0(fused, (z_bcx - 0.025), 0.38, -0.266)
+    _len_z_vC = (_len_z_vC + 1u64)
+    z_vC[_len_z_vC] = f_dsShopPlanters_V0(fused, (z_bcx - 0.02), 0.22, -0.262)
+    _len_z_vC = (_len_z_vC + 1u64)
+    z_vC[_len_z_vC] = f_dsShopPlanters_V0(fused, (z_bcx - 0.025), 0.075, -0.259)
+    _len_z_vC = (_len_z_vC + 1u64)
+    m.st = finish(0x465428u32, 0i32, 0.8, 0.0, 0.0)
+    mb_tube(mut m, mut out, z_vC, 0.005, 4i32)
+    f_dsShopPlanters_ivyOn3(fused, mut rng, mut m, mut out, z_G3, z_vC, _len_z_vC, f_dsShopPlanters_V0(fused, 0.0, 0.0, -1.0), 10i32)
+    let z_vD: [V3; 7] = [zero(); 7]
+    let _len_z_vD: u64 = 0u64
+    z_vD[_len_z_vD] = f_dsShopPlanters_V0(fused, 0.36, 0.464, -0.05)
+    _len_z_vD = (_len_z_vD + 1u64)
+    z_vD[_len_z_vD] = f_dsShopPlanters_V0(fused, 0.425, 0.453, -0.035)
+    _len_z_vD = (_len_z_vD + 1u64)
+    z_vD[_len_z_vD] = f_dsShopPlanters_V0(fused, 0.462, 0.49, -0.015)
+    _len_z_vD = (_len_z_vD + 1u64)
+    z_vD[_len_z_vD] = f_dsShopPlanters_V0(fused, 0.487, 0.478, 0.002)
+    _len_z_vD = (_len_z_vD + 1u64)
+    z_vD[_len_z_vD] = f_dsShopPlanters_V0(fused, 0.489, 0.38, 0.01)
+    _len_z_vD = (_len_z_vD + 1u64)
+    z_vD[_len_z_vD] = f_dsShopPlanters_V0(fused, 0.486, 0.22, 0.008)
+    _len_z_vD = (_len_z_vD + 1u64)
+    z_vD[_len_z_vD] = f_dsShopPlanters_V0(fused, 0.489, 0.075, 0.012)
+    _len_z_vD = (_len_z_vD + 1u64)
+    m.st = finish(0x465428u32, 0i32, 0.8, 0.0, 0.0)
+    mb_tube(mut m, mut out, z_vD, 0.005, 4i32)
+    f_dsShopPlanters_ivyOn3(fused, mut rng, mut m, mut out, z_G3, z_vD, _len_z_vD, f_dsShopPlanters_V0(fused, 1.0, 0.0, 0.0), 8i32)
+    let z_vE: [V3; 8] = [zero(); 8]
+    let _len_z_vE: u64 = 0u64
+    z_vE[_len_z_vE] = f_dsShopPlanters_V0(fused, -0.2, 0.462, -0.12)
+    _len_z_vE = (_len_z_vE + 1u64)
+    z_vE[_len_z_vE] = f_dsShopPlanters_V0(fused, -0.21, 0.456, -0.21)
+    _len_z_vE = (_len_z_vE + 1u64)
+    z_vE[_len_z_vE] = f_dsShopPlanters_V0(fused, -0.205, 0.482, -0.253)
+    _len_z_vE = (_len_z_vE + 1u64)
+    z_vE[_len_z_vE] = f_dsShopPlanters_V0(fused, -0.2, 0.492, -0.268)
+    _len_z_vE = (_len_z_vE + 1u64)
+    z_vE[_len_z_vE] = f_dsShopPlanters_V0(fused, -0.195, 0.48, -0.281)
+    _len_z_vE = (_len_z_vE + 1u64)
+    z_vE[_len_z_vE] = f_dsShopPlanters_V0(fused, -0.175, 0.38, -0.281)
+    _len_z_vE = (_len_z_vE + 1u64)
+    z_vE[_len_z_vE] = f_dsShopPlanters_V0(fused, -0.18, 0.22, -0.281)
+    _len_z_vE = (_len_z_vE + 1u64)
+    z_vE[_len_z_vE] = f_dsShopPlanters_V0(fused, -0.17, 0.075, -0.281)
+    _len_z_vE = (_len_z_vE + 1u64)
+    m.st = finish(0x465428u32, 0i32, 0.8, 0.0, 0.0)
+    mb_tube(mut m, mut out, z_vE, 0.005, 4i32)
+    f_dsShopPlanters_ivyOn3(fused, mut rng, mut m, mut out, z_G3, z_vE, _len_z_vE, f_dsShopPlanters_V0(fused, 0.0, 0.0, -1.0), 10i32)
+    let z_sX: [f32; 6] = [0.06, -0.11, 0.04, -0.03, 0.12, -0.12]
+    let z_sZ: [f32; 6] = [0.06, 0.03, -0.12, -0.07, 0.07, -0.1]
+    let z_sY: [f32; 6] = [0.492, 0.491, 0.49, 0.492, 0.489, 0.488]
+    for z_i_6 in 0i32..6i32 {
+        let z_a_6: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        f_dsShopPlanters_leaf2(fused, mut m, mut out, f_dsShopPlanters_V0(fused, (z_bcx + z_sX[z_i_6.to_u64()]), z_sY[z_i_6.to_u64()], z_sZ[z_i_6.to_u64()]), f_dsShopPlanters_V0(fused, Geometry.cos(z_a_6), draw(mut rng, 0.0, 0.16, fused), Geometry.sin(z_a_6)), f_dsShopPlanters_V0(fused, draw(mut rng, -0.25, 0.25, fused), 1.0, draw(mut rng, -0.25, 0.25, fused)), draw(mut rng, 0.026, 0.036, fused), draw(mut rng, 0.017, 0.025, fused), draw(mut rng, 0.02, 0.13, fused), z_G3[(gridlock.rng_i(mut rng, 3i32)).to_u64()], draw(mut rng, 0.6, 0.74, fused))
+    }
+    let z_bX: [f32; 4] = [-0.1, 0.06, 0.18, -0.22]
+    let z_bZ: [f32; 4] = [0.1, -0.12, 0.08, -0.09]
+    let z_bY: [f32; 4] = [0.478, 0.477, 0.476, 0.474]
+    for z_i_7 in 0i32..4i32 {
+        let z_a_7: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        f_dsShopPlanters_leaf2(fused, mut m, mut out, f_dsShopPlanters_V0(fused, z_bX[z_i_7.to_u64()], z_bY[z_i_7.to_u64()], z_bZ[z_i_7.to_u64()]), f_dsShopPlanters_V0(fused, Geometry.cos(z_a_7), draw(mut rng, 0.0, 0.16, fused), Geometry.sin(z_a_7)), f_dsShopPlanters_V0(fused, draw(mut rng, -0.25, 0.25, fused), 1.0, draw(mut rng, -0.25, 0.25, fused)), draw(mut rng, 0.026, 0.036, fused), draw(mut rng, 0.017, 0.025, fused), draw(mut rng, 0.02, 0.13, fused), z_G3[(gridlock.rng_i(mut rng, 3i32)).to_u64()], draw(mut rng, 0.6, 0.74, fused))
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsShopPlanters")
+pub fn grid_placed_dsShopPlanters(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsShopPlanters(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

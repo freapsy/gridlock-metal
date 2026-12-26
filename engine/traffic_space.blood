@@ -1,0 +1,76 @@
+namespace gridlock
+
+// Oriented box entry for Traffic::put overlap rejection.
+// Host packs active agents and active non-rail cars only.
+@derive(Copy) @repr(C) pub struct SpaceBox {
+    x: f32 = 0.0, y: f32 = 0.0, z: f32 = 0.0, hx: f32 = 0.0, hz: f32 = 0.0
+}
+
+@export("grid_traffic_spawn_clear")
+pub fn traffic_spawn_clear(x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32, hx: f32, hz: f32, boxes: [SpaceBox]) -> bool {
+    for i in 0u64..boxes.len() {
+        let o = boxes[i]
+        let ex = o.x - x
+        let ey = o.y - y
+        let ez = o.z - z
+        let along = ex * dx + ey * dy + ez * dz
+        let side = ez * dx - ex * dz
+        let lim_x = hx + o.hx + 2.2
+        let lim_z = hz + o.hz + 0.35
+        if ey > -4.0 && ey < 4.0 && along > -lim_x && along < lim_x && side > -lim_z && side < lim_z {
+            return false
+        }
+    }
+    true
+}
+
+test "traffic space checks strict boundaries on vertical longitudinal and lateral axes" {
+    let hit = [SpaceBox { x: 10.0, y: 2.0, z: 5.0, hx: 2.0, hz: 1.0 }; 1]
+    assert traffic_spawn_clear(10.0, 2.0, 5.0, 1.0, 0.0, 0.0, 2.0, 1.0, hit) == false
+
+    let exact_y_hi = [SpaceBox { x: 0.0, y: 4.0, z: 0.0, hx: 2.0, hz: 1.0 }; 1]
+    assert traffic_spawn_clear(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 1.0, exact_y_hi) == true
+    let exact_y_lo = [SpaceBox { x: 0.0, y: -4.0, z: 0.0, hx: 2.0, hz: 1.0 }; 1]
+    assert traffic_spawn_clear(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 1.0, exact_y_lo) == true
+    let inside_y = [SpaceBox { x: 0.0, y: -3.9, z: 0.0, hx: 2.0, hz: 1.0 }; 1]
+    assert traffic_spawn_clear(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 1.0, inside_y) == false
+
+    let exact_x = [SpaceBox { x: 2.2, y: 0.0, z: 0.0, hx: 0.0, hz: 1.0 }; 1]
+    assert traffic_spawn_clear(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, exact_x) == true
+    let exact_x_neg = [SpaceBox { x: -2.2, y: 0.0, z: 0.0, hx: 0.0, hz: 1.0 }; 1]
+    assert traffic_spawn_clear(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, exact_x_neg) == true
+    let inside_x = [SpaceBox { x: -2.1, y: 0.0, z: 0.0, hx: 0.0, hz: 1.0 }; 1]
+    assert traffic_spawn_clear(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, inside_x) == false
+
+    let exact_z = [SpaceBox { x: 0.0, y: 0.0, z: 0.35, hx: 2.0, hz: 0.0 }; 1]
+    assert traffic_spawn_clear(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, exact_z) == true
+    let exact_z_neg = [SpaceBox { x: 0.0, y: 0.0, z: -0.35, hx: 2.0, hz: 0.0 }; 1]
+    assert traffic_spawn_clear(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, exact_z_neg) == true
+    let inside_z = [SpaceBox { x: 0.0, y: 0.0, z: 0.34, hx: 2.0, hz: 0.0 }; 1]
+    assert traffic_spawn_clear(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, inside_z) == false
+}
+
+test "traffic space projects oriented and sloped directions and scans all boxes" {
+    let diag_hit = [SpaceBox { x: 3.0, y: 0.0, z: 4.0, hx: 2.0, hz: 1.0 }; 1]
+    assert traffic_spawn_clear(0.0, 0.0, 0.0, 0.6, 0.0, 0.8, 2.0, 1.0, diag_hit) == false
+
+    let diag_clear = [SpaceBox { x: -2.4, y: 0.0, z: 1.8, hx: 2.0, hz: 1.0 }; 1]
+    assert traffic_spawn_clear(0.0, 0.0, 0.0, 0.6, 0.0, 0.8, 2.0, 1.0, diag_clear) == true
+
+    let slope_clear = [SpaceBox { x: 6.0, y: 3.0, z: 0.0, hx: 2.0, hz: 1.0 }; 1]
+    assert traffic_spawn_clear(0.0, 0.0, 0.0, 0.8, 0.6, 0.0, 2.0, 1.0, slope_clear) == true
+
+    let slope_hit = [SpaceBox { x: 6.0, y: -3.0, z: 0.0, hx: 2.0, hz: 1.0 }; 1]
+    assert traffic_spawn_clear(0.0, 0.0, 0.0, 0.8, 0.6, 0.0, 2.0, 1.0, slope_hit) == false
+
+    let slope_side_hit = [SpaceBox { x: 0.0, y: 0.0, z: 2.8, hx: 2.0, hz: 1.0 }; 1]
+    assert traffic_spawn_clear(0.0, 0.0, 0.0, 0.8, 0.6, 0.0, 2.0, 1.0, slope_side_hit) == false
+
+    let boxes = [SpaceBox {}; 2]
+    boxes[0] = SpaceBox { x: 20.0, y: 0.0, z: 0.0, hx: 2.0, hz: 1.0 }
+    boxes[1] = SpaceBox { x: 1.0, y: 1.0, z: 0.5, hx: 2.0, hz: 1.0 }
+    assert traffic_spawn_clear(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 1.0, boxes) == false
+
+    boxes[1] = SpaceBox { x: 20.0, y: 5.0, z: 0.0, hx: 2.0, hz: 1.0 }
+    assert traffic_spawn_clear(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 1.0, boxes) == true
+}

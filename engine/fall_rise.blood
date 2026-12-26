@@ -1,0 +1,246 @@
+namespace gridlock
+
+// Each existing getups row stores 19 joints and two palm markers in mm.
+// The two sole locations are reconstructed after playback.
+priv const RISE_WIDTH: u64 = 63
+@repr(C) pub struct RiseStart { foot: DynamicsVec, yaw: f32, front: bool }
+@repr(C) pub struct RiseChoice {
+    clip: i32, row: f32, mirror: bool, scale: f32,
+    angle: f32, origin: DynamicsVec, yaw: f32, foot: DynamicsVec
+}
+@derive(Copy) @repr(C) pub struct RiseFrame {
+    row: f32, mirror: bool, scale: f32, angle: f32, origin: DynamicsVec,
+    offset: DynamicsVec, floor: f32, elapsed: f32, duration: f32
+}
+
+@export("grid_fall_rise")
+pub fn fall_rise(p: [DynamicsVec]) -> RiseStart needs { Math } {
+    assert p.len() == FALL_N
+    let up = dyn_sub(p[FALL_CHEST],p[FALL_PELVIS])
+    let facing = contact_cross(up,dyn_sub(p[FALL_HIPR],p[FALL_HIPL]))
+    let front = facing.y < 0.0
+    let h = ped_flat(up)
+    if muscle_length(h) < 0.08 { h = dyn_mul(ped_flat(facing),if front { 1.0 } else { -1.0 }) }
+    if muscle_length(h) < 0.01 { h = part_point(1.0,0.0,0.0) }
+    h = contact_unit(h)
+    let yaw = if front { Math.atan2(h.z,h.x) } else { Math.atan2(-h.z,-h.x) }
+    let foot = pose_offset(p[FALL_PELVIS],h,if front { -0.02 } else { -0.42 })
+    foot.y = p[FALL_PELVIS].y
+    RiseStart { foot:foot, yaw:yaw, front:front }
+}
+
+priv fn rise_point(data: [i16], at: u64) -> DynamicsVec {
+    part_point(data[at].to_i32().to_f32(),data[at+1].to_i32().to_f32(),data[at+2].to_i32().to_f32())
+}
+
+// Selection uses exact integer samples, playback includes the final row.
+priv fn rise_sample(mut points: [DynamicsVec], data: [i16], rows: TakePair, mirror: bool) {
+    let pair: [u64;21] = [0u64,1,2,3,4,8,9,10,5,6,7,14,15,16,11,12,13,18,17,20,19]
+    for i in 0u64..points.len() {
+        let j = if mirror { pair[i] } else { i }
+        let v = rise_point(data,rows.a+j*3)
+        if rows.t > 0.0 { v = pose_mix(v,rise_point(data,rows.b+j*3),rows.t) }
+        points[i] = dyn_mul(v,0.001)
+        if mirror { points[i].z = -points[i].z }
+    }
+}
+
+priv fn rise_turn(v: DynamicsVec, sine: f32, cosine: f32) -> DynamicsVec {
+    part_point(v.x.fma(cosine,-(v.z*sine)),v.y,v.x.fma(sine,v.z*cosine))
+}
+
+priv fn rise_weight(i: u64) -> f32 {
+    if i == FALL_PELVIS || i == FALL_CHEST { return 2.0 }
+    if i == FALL_LOOK || i == FALL_HAL || i == FALL_HAR || i >= FALL_TOEL { return 0.4 }
+    1.0
+}
+
+// Weighted yaw alignment after boris-bikes, src/ragdoll/getup.js (MIT).
+// The centre of the lying pose is independent of the candidate. Keep
+// clip, row, then mirror order and accept only a strict improvement.
+@export("grid_fall_select")
+pub fn fall_select(lie: [DynamicsVec], floor: f32, pelvis_y: f32, first: [i32], count: [i32], data: [i16])
+    -> RiseChoice needs { Math, FpsTrig } {
+    assert lie.len() == FALL_N && first.len() == count.len() && count.len() > 0
+    let thigh = muscle_length(dyn_sub(lie[FALL_HIPL],lie[FALL_KNL]))
+    let shin = muscle_length(dyn_sub(lie[FALL_KNL],lie[FALL_ANL]))
+    let scale = (thigh+shin+TAKE_ANKLE)/0.895
+    let zero = part_point(0.0,0.0,0.0)
+    let centre = zero
+    let total = 0.0f32
+    for i in 0u64..FALL_N {
+        let weight = rise_weight(i)
+        centre = pose_offset(centre,lie[i],weight)
+        total += weight
+    }
+    centre = dyn_mul(centre,1.0/total)
+    let answer = RiseChoice { clip:-1, row:0.0, mirror:false, scale:scale, angle:0.0,
+                              origin:zero, yaw:0.0, foot:zero }
+    let best = 1000000000.0f32
+    let sample = [zero;19]
+    for c in 0u64..count.len() {
+        assert first[c] >= 0 && count[c] > 0
+        let base = first[c].to_u64()
+        let size = count[c].to_u64()
+        assert (base+size)*RISE_WIDTH <= data.len()
+        let row = 0u64
+        while row < size*42/100 {
+            let at = (base+row)*RISE_WIDTH
+            let rows = TakePair { a:at, b:at, t:0.0 }
+            for m in 0u64..2u64 {
+                rise_sample(mut sample,data,rows,m == 1)
+                let pivot = zero
+                for i in 0u64..FALL_N {
+                    pivot = pose_offset(pivot,sample[i],scale*rise_weight(i))
+                }
+                pivot = dyn_mul(pivot,1.0/total)
+                let co = 0.0f32
+                let si = 0.0f32
+                for i in 0u64..FALL_N {
+                    let u = dyn_sub(dyn_mul(sample[i],scale),pivot)
+                    let v = dyn_sub(lie[i],centre)
+                    let w = rise_weight(i)
+                    co = w.fma(u.x.fma(v.x,u.z*v.z),co)
+                    si = w.fma(u.x.fma(v.z,-(u.z*v.x)),si)
+                }
+                let angle = Math.atan2(si,co)
+                let turn = FpsTrig.pair(angle)
+                let error = 0.0f32
+                for i in 0u64..FALL_N {
+                    let local = dyn_sub(dyn_mul(sample[i],scale),pivot)
+                    let rotated = rise_turn(local,turn.s,turn.c)
+                    let d = ped_flat(dyn_sub(rotated,dyn_sub(lie[i],centre)))
+                    let h = sample[i].y.fma(scale,-(lie[i].y-floor))
+                    error = rise_weight(i).fma((1.6f32*h).fma(h,dyn_dot(d,d)),error)
+                }
+                let score = row.to_f32().fma(0.0005,std.f32.sqrt(error/total))
+                if score < best {
+                    best = score
+                    answer.clip = c.to_i32()
+                    answer.mirror = m == 1
+                    answer.row = row.to_f32()
+                    answer.angle = angle
+                    answer.origin = ped_flat(dyn_sub(centre,rise_turn(pivot,turn.s,turn.c)))
+                }
+            }
+            row += 2
+        }
+    }
+
+    // Final hips and ankles set the standing orientation and desired foot.
+    assert answer.clip >= 0
+    let c = answer.clip.to_u64()
+    let last = (first[c]+count[c]-1).to_u64()*RISE_WIDTH
+    rise_sample(mut sample,data,TakePair {a:last,b:last,t:0.0},answer.mirror)
+    let turn = FpsTrig.pair(answer.angle)
+    let hips = rise_turn(dyn_sub(sample[FALL_HIPR],sample[FALL_HIPL]),turn.s,turn.c)
+    answer.yaw = Math.atan2(-hips.x,hips.z)
+    let mid = dyn_mul(dyn_add(sample[FALL_ANL],sample[FALL_ANR]),0.5*scale)
+    answer.foot = dyn_add(answer.origin,ped_flat(rise_turn(mid,turn.s,turn.c)))
+    answer.foot.y = pelvis_y
+    answer
+}
+
+priv fn rise_recording(mut world: PedSkeleton, frame: RiseFrame, data: [i16]) needs { Math, FpsTrig } {
+    let count = data.len()/RISE_WIDTH
+    let row = clamp(frame.row,0.0,count.to_f32()-1.0)
+    let a = row.to_u64()
+    let b = if a+1 < count { a+1 } else { a }
+    let rows = TakePair { a:a*RISE_WIDTH, b:b*RISE_WIDTH, t:row-a.to_f32() }
+    let sample = [part_point(0.0,0.0,0.0);21]
+    rise_sample(mut sample,data,rows,frame.mirror)
+    let turn = FpsTrig.pair(frame.angle)
+    let shift = dyn_mul(frame.offset,smooth(0.05,0.65,frame.elapsed/frame.duration))
+    for i in 0u64..21u64 {
+        let local = rise_turn(dyn_mul(sample[i],frame.scale),turn.s,turn.c)
+        let j = if i < FALL_N { i } else { i+2 }
+        world.j[j] = dyn_add(dyn_add(local,frame.origin),shift)
+        world.j[j].y += frame.floor
+    }
+    for side in 0u64..2u64 {
+        let ankle = FALL_ANL+side*3
+        let toe = contact_unit(dyn_sub(world.j[FALL_TOEL+side],world.j[ankle]))
+        let shin = dyn_sub(world.j[ankle-1],world.j[ankle])
+        let sole = contact_unit(contact_project(shin,toe))
+        world.j[19+side] = pose_offset(world.j[ankle],sole,-TAKE_ANKLE)
+    }
+}
+
+priv fn rise_hang(mut k: PedSkeleton, world: PedSkeleton, reference: PedSkeleton,
+                  parents: [u8], i: u64) {
+    let parent = parents[i].to_u64()
+    assert parent < i
+    let delta = dyn_sub(world.j[i],world.j[parent])
+    let span = muscle_length(delta)
+    let direction = if span > 0.00000001 { dyn_mul(delta,1.0/span) } else { part_point(0.0,1.0,0.0) }
+    let length = muscle_length(dyn_sub(reference.j[i],reference.j[parent]))
+    k.j[i] = pose_offset(k.j[parent],direction,length)
+}
+
+priv fn rise_limb(mut k: PedSkeleton, world: PedSkeleton, reference: PedSkeleton,
+                  floor: f32, base: u64) needs { Math } {
+    let leg = base >= FALL_HIPL
+    let target = world.j[base+2]
+    target.y = maxf(target.y,floor+(if leg { 0.06f32 } else { 0.035f32 }))
+    let middle = dyn_mul(dyn_add(world.j[base],world.j[base+2]),0.5)
+    let pole = dyn_sub(world.j[base+1],middle)
+    if leg {
+        let toe = if base == FALL_HIPL { FALL_TOEL } else { FALL_TOER }
+        pole = pose_offset(pole,contact_unit(dyn_sub(world.j[toe],world.j[base+2])),0.05)
+    }
+    let upper = muscle_length(dyn_sub(reference.j[base+1],reference.j[base]))
+    let lower = muscle_length(dyn_sub(reference.j[base+2],reference.j[base+1]))
+    k.j[base+2] = target
+    // Keep the endpoint clamped by the first solve. The second pass clears
+    // the ground without moving the hand or foot beyond the limb's reach.
+    footing_knee(mut k,base,upper,lower,pole)
+    pole = contact_unit(pole)
+    pole.y += clamp((floor+0.05-k.j[base+1].y)*8.0,0.0,0.9)
+    footing_knee(mut k,base,upper,lower,pole)
+}
+
+@export("grid_fall_play")
+pub fn fall_play(mut result: PedSkeleton, reference: PedSkeleton, parents: [u8],
+                 frame: RiseFrame, data: [i16]) needs { Math, FpsTrig, SurveyAngle } {
+    assert parents.len() == 23 && data.len() >= RISE_WIDTH && data.len()%RISE_WIDTH == 0
+    assert frame.duration > 0.0
+    let blend = smooth(frame.duration-0.45,frame.duration,frame.elapsed)
+    if blend >= 1.0 {
+        for i in 0u64..23u64 { result.j[i] = reference.j[i] }
+        return
+    }
+    let zero = part_point(0.0,0.0,0.0)
+    let world = PedSkeleton { j:[zero;23] }
+    rise_recording(mut world,frame,data)
+    result.j[0] = world.j[0]
+    for i in 1u64..23u64 { rise_hang(mut result,world,reference,parents,i) }
+    rise_limb(mut result,world,reference,frame.floor,FALL_SHL)
+    rise_limb(mut result,world,reference,frame.floor,FALL_SHR)
+    rise_limb(mut result,world,reference,frame.floor,FALL_HIPL)
+    rise_limb(mut result,world,reference,frame.floor,FALL_HIPR)
+    for i in FALL_TOEL..23u64 {
+        rise_hang(mut result,world,reference,parents,i)
+        if i <= 20 { result.j[i].y = maxf(result.j[i].y,frame.floor) }
+    }
+    if blend > 0.0 {
+        let fitted = PedSkeleton { j:result.j }
+        blend_skeleton(mut result,fitted,reference,parents,blend,false)
+    }
+}
+
+test "recorded palms swap sides, invert depth and interpolate signed millimetres" {
+    let data: [i16;126] = [0;126]
+    data[60] = -1000
+    data[62] = 100
+    data[123] = 2000
+    data[125] = 300
+    let points = [part_point(0.0,0.0,0.0);21]
+    rise_sample(mut points,data,TakePair {a:0,b:63,t:0.5},true)
+    assert dyn_abs(points[19].x-0.5) < 0.000001 && dyn_abs(points[19].z+0.2) < 0.000001
+    assert points[20].x == 0.0
+}
+
+test "the recorded pose gives the pelvis and chest priority" {
+    assert rise_weight(0) == 2.0 && rise_weight(1) == 2.0
+    assert rise_weight(7) == 0.4 && rise_weight(10) == 0.4 && rise_weight(12) == 1.0
+}

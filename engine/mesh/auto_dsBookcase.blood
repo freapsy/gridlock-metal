@@ -1,0 +1,356 @@
+namespace mesh
+
+// Generated from block_parts.h::dsBookcase
+
+priv fn gen_rot_x_dsBookcase(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn f_dsBookcase_addSpineLabel0(fused: bool, mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, z_d2: f32, z_h2: f32, z_w2: f32, z_kind: i32) needs { Geometry, Extra } {
+    if (z_kind == 1i32) {
+        m.st = finish(((if (gridlock.rng_i(mut rng, 3i32) == 0i32) { 13483670i32 } else { 12759174i32 })).to_u32(), 0i32, 0.82, 0.0, 0.0)
+        let z_lh: f32 = (z_h2 * 0.2)
+        if (z_lh < 0.01) {
+            z_lh = 0.01
+        }
+        if (z_lh > 0.032) {
+            z_lh = 0.032
+        }
+        mb_box(mut m, mut out, v((z_d2 + 0.001), (z_h2 * 0.3), 0.0), v(0.0012, z_lh, (z_w2 * 0.55)), 0i32)
+    } else if (z_kind == 2i32) {
+        m.st = finish(0x9A804Au32, 0i32, 0.6, 0.0, 0.0)
+        let z_by: f32 = (z_h2 - 0.02)
+        if (z_by > 0.012) {
+            mb_box(mut m, mut out, v((z_d2 + 0.0008), z_by, 0.0), v(0.001, 0.0055, (z_w2 * 0.72)), 0i32)
+            mb_box(mut m, mut out, v((z_d2 + 0.0008), (-(z_by)), 0.0), v(0.001, 0.0055, (z_w2 * 0.72)), 0i32)
+        }
+    }
+}
+
+priv fn f_dsBookcase_addUprightBook1(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_pal: [i32; 16], z_X0: Transform, mut z_z: f32, z_zEnd: f32, z_baseY: f32, z_hmin: f32, z_hmax: f32, z_allowThick: bool) -> bool needs { Geometry, Extra } {
+    let z_w: f32 = draw(mut rng, 0.02, 0.048, fused)
+    if (z_allowThick && gridlock.rng_chance(mut rng, 0.14)) {
+        z_w = draw(mut rng, 0.052, 0.068, fused)
+    }
+    if ((z_z + z_w) > z_zEnd) {
+        return false
+    }
+    let z_h: f32 = draw(mut rng, z_hmin, z_hmax, fused)
+    if (gridlock.rng_chance(mut rng, 0.16) && (z_h > 0.21)) {
+        z_h = draw(mut rng, 0.155, 0.195, fused)
+    }
+    let z_d: f32 = draw(mut rng, 0.145, 0.225, fused)
+    if gridlock.rng_chance(mut rng, 0.22) {
+        z_d = draw(mut rng, 0.115, 0.15, fused)
+    }
+    let z_xBack: f32 = (0.042 + draw(mut rng, 0.0, 0.014, fused))
+    let z_xc: f32 = mad(z_d, 0.5, z_xBack, fused)
+    let z_zc: f32 = mad(z_w, 0.5, z_z, fused)
+    let z_yc: f32 = (mad(z_h, 0.5, z_baseY, fused) - 0.0005)
+    let z_ci: i32 = gridlock.rng_i(mut rng, 16i32)
+    let z_rough: f32 = draw(mut rng, 0.62, 0.86, fused)
+    let z_cloth: bool = gridlock.rng_chance(mut rng, 0.62)
+    m.st = finish((z_pal[z_ci.to_u64()]).to_u32(), (if z_cloth { 11i32 } else { 0i32 }), z_rough, 0.0, 0.0)
+    m.xf = compose(z_X0, trans(v(z_xc, z_yc, z_zc)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((z_d * 0.5), (z_h * 0.5), (z_w * 0.5)), 0i32)
+    let z_lk: i32 = gridlock.rng_i(mut rng, 100i32)
+    let z_kind: i32 = (if (z_lk < 42i32) { 1i32 } else { (if (z_lk < 52i32) { 2i32 } else { 0i32 }) })
+    f_dsBookcase_addSpineLabel0(fused, mut m, mut out, mut rng, (z_d * 0.5), (z_h * 0.5), (z_w * 0.5), z_kind)
+    z_z = (z_z + (z_w + draw(mut rng, 0.0015, 0.0065, fused)))
+    return true
+}
+
+priv fn f_dsBookcase_addTiltGroup2(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_pal: [i32; 16], z_X0: Transform, mut z_z: f32, z_zEnd: f32, z_baseY: f32, z_hmin: f32, z_hmax: f32, z_dir: i32) -> bool needs { Geometry, Extra } {
+    let z_phi: f32 = draw(mut rng, 0.1, 0.2, fused)
+    let z_sn: f32 = Geometry.sin(z_phi)
+    let z_cs: f32 = Geometry.cos(z_phi)
+    let z_wt: f32 = draw(mut rng, 0.022, 0.042, fused)
+    let z_ht: f32 = draw(mut rng, z_hmin, (z_hmax - 0.025), fused)
+    if (z_ht < 0.195) {
+        z_ht = 0.195
+    }
+    let z_foot: f32 = mad(z_ht, z_sn, (z_wt * z_cs), fused)
+    let z_ws: f32 = draw(mut rng, 0.026, 0.045, fused)
+    let z_needed: f32 = ((z_foot + z_ws) + 0.012)
+    if ((z_z + z_needed) > z_zEnd) {
+        return false
+    }
+    let z_hsNeed: f32 = mad(z_ht, z_cs, 0.018, fused)
+    let z_hsMin: f32 = (if (z_hmin > z_hsNeed) { z_hmin } else { z_hsNeed })
+    if (z_hsMin > z_hmax) {
+        z_hsMin = z_hmax
+    }
+    let z_hs: f32 = draw(mut rng, z_hsMin, z_hmax, fused)
+    if (z_hs < z_hsNeed) {
+        z_hs = z_hsNeed
+    }
+    let z_dt: f32 = draw(mut rng, 0.15, 0.215, fused)
+    let z_xBackT: f32 = (0.044 + draw(mut rng, 0.0, 0.012, fused))
+    let z_xcT: f32 = mad(z_dt, 0.5, z_xBackT, fused)
+    let z_h2: f32 = (z_ht * 0.5)
+    let z_w2: f32 = (z_wt * 0.5)
+    let z_ycT: f32 = (mad(z_w2, z_sn, mad(z_h2, z_cs, z_baseY, fused), fused) - 0.0005)
+    let z_zTilt: f32 = 0.0
+    let z_zcSup: f32 = 0.0
+    let z_endZ: f32 = z_z
+    if (z_dir > 0i32) {
+        let z_supZ: f32 = ((z_z + z_foot) + 0.005)
+        z_zTilt = (z_supZ - mad(z_h2, z_sn, (z_w2 * z_cs), fused))
+        z_zcSup = mad(z_ws, 0.5, z_supZ, fused)
+        z_endZ = (z_supZ + z_ws)
+    } else {
+        let z_supZ_2: f32 = (z_z + z_ws)
+        z_zTilt = (z_supZ_2 + mad(z_h2, z_sn, (z_w2 * z_cs), fused))
+        z_zcSup = mad((-(z_ws)), 0.5, z_supZ_2, fused)
+        z_endZ = (z_supZ_2 + z_foot)
+    }
+    let z_ciT: i32 = gridlock.rng_i(mut rng, 16i32)
+    let z_roughT: f32 = draw(mut rng, 0.62, 0.86, fused)
+    m.st = finish((z_pal[z_ciT.to_u64()]).to_u32(), (if gridlock.rng_chance(mut rng, 0.6) { 11i32 } else { 0i32 }), z_roughT, 0.0, 0.0)
+    let z_ang: f32 = (if (z_dir > 0i32) { z_phi } else { (-(z_phi)) })
+    m.xf = compose(compose(z_X0, trans(v(z_xcT, z_ycT, z_zTilt)), fused), gen_rot_x_dsBookcase(z_ang), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((z_dt * 0.5), z_h2, z_w2), 0i32)
+    let z_lkT: i32 = gridlock.rng_i(mut rng, 100i32)
+    f_dsBookcase_addSpineLabel0(fused, mut m, mut out, mut rng, (z_dt * 0.5), z_h2, z_w2, (if (z_lkT < 42i32) { 1i32 } else { (if (z_lkT < 52i32) { 2i32 } else { 0i32 }) }))
+    let z_ds: f32 = draw(mut rng, 0.15, 0.22, fused)
+    let z_xBackS: f32 = (0.044 + draw(mut rng, 0.0, 0.012, fused))
+    let z_xcS: f32 = mad(z_ds, 0.5, z_xBackS, fused)
+    let z_ycS: f32 = (mad(z_hs, 0.5, z_baseY, fused) - 0.0005)
+    let z_ciS: i32 = gridlock.rng_i(mut rng, 16i32)
+    m.st = finish((z_pal[z_ciS.to_u64()]).to_u32(), (if gridlock.rng_chance(mut rng, 0.6) { 11i32 } else { 0i32 }), draw(mut rng, 0.62, 0.86, fused), 0.0, 0.0)
+    m.xf = compose(z_X0, trans(v(z_xcS, z_ycS, z_zcSup)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((z_ds * 0.5), (z_hs * 0.5), (z_ws * 0.5)), 0i32)
+    let z_lkS: i32 = gridlock.rng_i(mut rng, 100i32)
+    f_dsBookcase_addSpineLabel0(fused, mut m, mut out, mut rng, (z_ds * 0.5), (z_hs * 0.5), (z_ws * 0.5), (if (z_lkS < 42i32) { 1i32 } else { (if (z_lkS < 52i32) { 2i32 } else { 0i32 }) }))
+    z_z = (z_endZ + draw(mut rng, 0.002, 0.005, fused))
+    return true
+}
+
+priv fn f_dsBookcase_fillRow3(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_pal: [i32; 16], z_X0: Transform, z_zStart: f32, z_zEnd: f32, z_baseY: f32, z_hmin: f32, z_hmax: f32, z_tiltChance: f32, z_allowThick: bool) needs { Geometry, Extra } {
+    let z_z: f32 = z_zStart
+    while (z_z < z_zEnd) {
+        if gridlock.rng_chance(mut rng, z_tiltChance) {
+            let z_dir: i32 = (if gridlock.rng_chance(mut rng, 0.62) { 1i32 } else { -1i32 })
+            if f_dsBookcase_addTiltGroup2(fused, mut rng, mut m, mut out, z_pal, z_X0, mut z_z, z_zEnd, z_baseY, z_hmin, z_hmax, z_dir) {
+                continue
+            }
+        }
+        if (!(f_dsBookcase_addUprightBook1(fused, mut rng, mut m, mut out, z_pal, z_X0, mut z_z, z_zEnd, z_baseY, z_hmin, z_hmax, z_allowThick))) {
+            break
+        }
+    }
+}
+
+priv fn f_dsBookcase_addFrame4(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_baseY: f32, z_zc: f32, z_wZ: f32, z_hY: f32, z_lean: f32, z_xf: f32, z_gold: bool) needs { Geometry, Extra } {
+    let z_frameMat: Finish = (if z_gold { finish(0x9A824Cu32, 7i32, 0.5, 0.0, 0.62) } else { finish(0x4C3524u32, 8i32, 0.62, 0.0, 0.0) })
+    let z_backMat: Finish = finish(0x3A2A1Cu32, 8i32, 0.78, 0.0, 0.0)
+    let z_photoMat: Finish = (if z_gold { finish(0x8B968Eu32, 0i32, 0.78, 0.0, 0.0) } else { finish(0xB8A98Au32, 0i32, 0.8, 0.0, 0.0) })
+    let z_motifMat: Finish = (if z_gold { finish(0x566350u32, 0i32, 0.82, 0.0, 0.0) } else { finish(0x6E6652u32, 0i32, 0.82, 0.0, 0.0) })
+    let z_snL: f32 = Geometry.sin(z_lean)
+    let z_csL: f32 = Geometry.cos(z_lean)
+    let z_yf: f32 = (mad(0.012, z_snL, mad((z_hY * 0.5), z_csL, z_baseY, fused), fused) - 0.0005)
+    m.xf = compose(compose(z_X0, trans(v(z_xf, z_yf, z_zc)), fused), rot_z(z_lean), fused)
+    m.st = z_backMat
+    mb_box(mut m, mut out, v(-0.004, 0.0, 0.0), v(0.008, (z_hY * 0.5), (z_wZ * 0.5)), 0i32)
+    m.st = z_frameMat
+    mb_box(mut m, mut out, v(0.011, mad(z_hY, 0.5, -0.014, fused), 0.0), v(0.007, 0.014, (z_wZ * 0.5)), 0i32)
+    mb_box(mut m, mut out, v(0.011, (-(mad(z_hY, 0.5, -0.014, fused))), 0.0), v(0.007, 0.014, (z_wZ * 0.5)), 0i32)
+    let z_sideH: f32 = mad(z_hY, 0.5, -0.028, fused)
+    if (z_sideH > 0.01) {
+        mb_box(mut m, mut out, v(0.011, 0.0, mad(z_wZ, 0.5, -0.012, fused)), v(0.007, z_sideH, 0.012), 0i32)
+        mb_box(mut m, mut out, v(0.011, 0.0, (-(mad(z_wZ, 0.5, -0.012, fused)))), v(0.007, z_sideH, 0.012), 0i32)
+    }
+    m.st = z_photoMat
+    let z_phY: f32 = mad(z_hY, 0.5, -0.024, fused)
+    let z_phZ: f32 = mad(z_wZ, 0.5, -0.02, fused)
+    mb_box(mut m, mut out, v(0.0055, 0.0, 0.0), v(0.0015, z_phY, z_phZ), 0i32)
+    m.st = z_motifMat
+    mb_box(mut m, mut out, v(0.0076, ((-(z_phY)) * 0.28), (z_phZ * 0.1)), v(0.0008, (z_phY * 0.4), (z_phZ * 0.4)), 0i32)
+    if z_gold {
+        mb_box(mut m, mut out, v(0.0076, (z_phY * 0.56), ((-(z_phZ)) * 0.2)), v(0.0008, (z_phY * 0.18), (z_phZ * 0.24)), 0i32)
+    } else {
+        mb_box(mut m, mut out, v(0.0076, (z_phY * 0.56), (z_phZ * 0.25)), v(0.0008, (z_phY * 0.18), (z_phZ * 0.2)), 0i32)
+    }
+    let z_lx: f32 = -0.012
+    let z_ly: f32 = (z_hY * 0.18)
+    let z_ax: f32 = mad((-(z_ly)), z_snL, mad(z_lx, z_csL, z_xf, fused), fused)
+    let z_ay: f32 = mad(z_ly, z_csL, mad(z_lx, z_snL, z_yf, fused), fused)
+    let z_fxp: f32 = (z_xf - 0.062)
+    let z_fyp: f32 = (z_baseY + 0.002)
+    let z_vx: f32 = (z_fxp - z_ax)
+    let z_vy: f32 = (z_fyp - z_ay)
+    let z_len: f32 = Geometry.sqrt(mad(z_vx, z_vx, (z_vy * z_vy), fused))
+    if (z_len > 0.01) {
+        let z_ang: f32 = Extra.atan(z_vy, z_vx)
+        m.st = z_backMat
+        m.xf = compose(compose(z_X0, trans(v(((z_ax + z_fxp) * 0.5), ((z_ay + z_fyp) * 0.5), z_zc)), fused), rot_z(z_ang), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(mad(z_len, 0.5, 0.004, fused), 0.0035, 0.016), 0i32)
+    }
+    m.xf = z_X0
+}
+
+priv fn model_dsBookcase(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_X0: Transform = m.xf
+    let z_pal: [i32; 16] = [4150890i32, 5991253i32, 7224634i32, 10124101i32, 12035977i32, 4871520i32, 5134656i32, 9064507i32, 3162447i32, 10652770i32, 3496282i32, 5915479i32, 7039847i32, 9137742i32, 8145471i32, 5466227i32]
+    let z_wood: Finish = finish(0x6B4A2Eu32, 8i32, 0.72, 0.0, 0.0)
+    let z_woodDark: Finish = finish(0x4A3320u32, 8i32, 0.8, 0.0, 0.0)
+    let z_woodLight: Finish = finish(0x7D5A37u32, 8i32, 0.66, 0.0, 0.0)
+    let z_backWood: Finish = finish(0x45301Eu32, 8i32, 0.82, 0.0, 0.0)
+    let z_iron: Finish = finish(0x3D3832u32, 7i32, 0.55, 0.0, 0.6)
+    let z_brass: Finish = finish(0x9A8148u32, 7i32, 0.5, 0.0, 0.65)
+    m.xf = z_X0
+    m.st = z_wood
+    mb_box(mut m, mut out, v(0.17, 0.985, -0.588), v(0.158, 0.985, 0.012), 0i32)
+    mb_box(mut m, mut out, v(0.17, 0.985, 0.588), v(0.158, 0.985, 0.012), 0i32)
+    m.st = z_backWood
+    mb_box(mut m, mut out, v(0.006, 0.985, 0.0), v(0.006, 0.985, 0.6), 0i32)
+    m.st = z_woodDark
+    let _lo_1: i32 = -1i32
+    for z_i in _lo_1..2i32 {
+        let z_bz: f32 = (z_i.to_f32() * 0.3)
+        mb_box(mut m, mut out, v(0.015, 1.035, z_bz), v(0.003, 0.935, 0.018), 0i32)
+    }
+    m.st = z_woodLight
+    mb_box(mut m, mut out, v(0.333, 1.02, -0.588), v(0.005, 0.95, 0.012), 0i32)
+    mb_box(mut m, mut out, v(0.333, 1.02, 0.588), v(0.005, 0.95, 0.012), 0i32)
+    m.st = z_iron
+    for z_i_2 in 0i32..5i32 {
+        let z_ry: f32 = mad(0.38, z_i_2.to_f32(), 0.085, fused)
+        mb_cyl(mut m, mut out, v(0.334, z_ry, -0.588), v(0.34, z_ry, -0.588), 0.0042, 0.0042, 6i32, true)
+        mb_cyl(mut m, mut out, v(0.334, z_ry, 0.588), v(0.34, z_ry, 0.588), 0.0042, 0.0042, 6i32, true)
+    }
+    m.xf = z_X0
+    m.st = z_woodDark
+    mb_box(mut m, mut out, v(0.17, 0.035, 0.0), v(0.148, 0.035, 0.566), 0i32)
+    m.st = z_wood
+    mb_box(mut m, mut out, v(0.171, 0.085, 0.0), v(0.159, 0.015, 0.576), 0i32)
+    m.st = z_woodLight
+    mb_box(mut m, mut out, v(0.334, 0.0885, 0.0), v(0.004, 0.0185, 0.576), 0i32)
+    for z_i_3 in 0i32..4i32 {
+        let z_top: f32 = mad(0.38, z_i_3.to_f32(), 0.48, fused)
+        m.st = z_wood
+        m.xf = z_X0
+        mb_box(mut m, mut out, v(0.171, (z_top - 0.015), 0.0), v(0.159, 0.015, 0.576), 0i32)
+        m.st = z_woodLight
+        mb_box(mut m, mut out, v(0.334, (z_top - 0.0115), 0.0), v(0.004, 0.0185, 0.576), 0i32)
+    }
+    m.xf = z_X0
+    m.st = z_wood
+    mb_roundBox(mut m, mut out, v(0.17, 1.985, 0.0), v(0.17, 0.015, 0.6), 0.006)
+    m.st = z_woodLight
+    mb_box(mut m, mut out, v(0.331, 1.957, 0.0), v(0.005, 0.013, 0.576), 0i32)
+    m.st = z_brass
+    mb_box(mut m, mut out, v(0.339, 0.8485, -0.34), v(0.001, 0.01, 0.045), 0i32)
+    f_dsBookcase_fillRow3(fused, mut rng, mut m, mut out, z_pal, z_X0, -0.555, 0.245, 0.1, 0.215, 0.3, 0.13, true)
+    f_dsBookcase_fillRow3(fused, mut rng, mut m, mut out, z_pal, z_X0, 0.47, 0.56, 0.1, 0.2, 0.27, 0.0, false)
+    f_dsBookcase_fillRow3(fused, mut rng, mut m, mut out, z_pal, z_X0, -0.555, 0.165, 0.48, 0.2, 0.29, 0.14, true)
+    f_dsBookcase_fillRow3(fused, mut rng, mut m, mut out, z_pal, z_X0, -0.555, 0.235, 0.86, 0.19, 0.285, 0.13, false)
+    f_dsBookcase_fillRow3(fused, mut rng, mut m, mut out, z_pal, z_X0, 0.48, 0.565, 0.86, 0.19, 0.26, 0.0, false)
+    f_dsBookcase_fillRow3(fused, mut rng, mut m, mut out, z_pal, z_X0, -0.555, 0.215, 1.24, 0.21, 0.295, 0.15, true)
+    f_dsBookcase_fillRow3(fused, mut rng, mut m, mut out, z_pal, z_X0, 0.5, 0.565, 1.24, 0.2, 0.26, 0.0, false)
+    f_dsBookcase_fillRow3(fused, mut rng, mut m, mut out, z_pal, z_X0, -0.555, 0.07, 1.62, 0.2, 0.29, 0.16, true)
+    f_dsBookcase_fillRow3(fused, mut rng, mut m, mut out, z_pal, z_X0, 0.395, 0.56, 1.62, 0.2, 0.27, 0.0, false)
+    let z_stackY: f32 = 1.62
+    for z_i_4 in 0i32..3i32 {
+        let z_wY: f32 = draw(mut rng, 0.028, 0.04, fused)
+        let z_hZ: f32 = draw(mut rng, 0.215, 0.25, fused)
+        let z_dX: f32 = draw(mut rng, 0.155, 0.215, fused)
+        let z_yaw: f32 = draw(mut rng, -0.045, 0.045, fused)
+        let z_xBack: f32 = (0.05 + draw(mut rng, 0.0, 0.012, fused))
+        let z_zc: f32 = (0.232 + draw(mut rng, -0.008, 0.008, fused))
+        let z_xc: f32 = mad(z_dX, 0.5, z_xBack, fused)
+        let z_yc: f32 = (mad(z_wY, 0.5, z_stackY, fused) - 0.0005)
+        let z_ci: i32 = gridlock.rng_i(mut rng, 16i32)
+        m.st = finish((z_pal[z_ci.to_u64()]).to_u32(), (if gridlock.rng_chance(mut rng, 0.65) { 11i32 } else { 0i32 }), draw(mut rng, 0.62, 0.84, fused), 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v(z_xc, z_yc, z_zc)), fused), rot_y(z_yaw), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((z_dX * 0.5), (z_wY * 0.5), (z_hZ * 0.5)), 0i32)
+        if gridlock.rng_chance(mut rng, 0.7) {
+            m.st = finish(0xCDBE96u32, 0i32, 0.82, 0.0, 0.0)
+            let z_lz: f32 = (draw(mut rng, -0.35, 0.35, fused) * z_hZ)
+            mb_box(mut m, mut out, v(mad(z_dX, 0.5, 0.001, fused), 0.0, z_lz), v(0.0012, (z_wY * 0.3), (z_hZ * 0.13)), 0i32)
+        }
+        z_stackY = (z_stackY + z_wY)
+    }
+    m.xf = z_X0
+    f_dsBookcase_addFrame4(fused, mut m, mut out, z_X0, 0.1, 0.365, 0.15, 0.19, 0.08, 0.205, false)
+    f_dsBookcase_addFrame4(fused, mut m, mut out, z_X0, 1.24, 0.37, 0.2, 0.25, 0.085, 0.205, true)
+    let z_rX: f32 = 0.205
+    let z_rZ: f32 = 0.38
+    m.xf = z_X0
+    m.st = finish(0x5A3B26u32, 8i32, 0.6, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(z_rX, 0.6, z_rZ), v(0.08, 0.102, 0.175), 0.014)
+    m.st = finish(0x2E2A26u32, 23i32, 0.78, 0.0, 0.0)
+    let z_fxr: [f32; 2] = [0.165, 0.245]
+    let z_fzr: [f32; 2] = [0.245, 0.515]
+    for z_i_5 in 0i32..2i32 {
+        for z_j in 0i32..2i32 {
+            mb_box(mut m, mut out, v(z_fxr[z_i_5.to_u64()], 0.493, z_fzr[z_j.to_u64()]), v(0.016, 0.0135, 0.016), 0i32)
+        }
+    }
+    m.st = z_brass
+    mb_box(mut m, mut out, v(z_rX, 0.704, (z_rZ - 0.115)), v(0.012, 0.006, 0.014), 0i32)
+    mb_box(mut m, mut out, v(z_rX, 0.704, (z_rZ + 0.115)), v(0.012, 0.006, 0.014), 0i32)
+    m.st = finish(0x4A3222u32, 8i32, 0.62, 0.0, 0.0)
+    let _pts_2: [V3; 5] = [v(z_rX, 0.7, (z_rZ - 0.115)), v(z_rX, 0.741, (z_rZ - 0.09)), v(z_rX, 0.751, z_rZ), v(z_rX, 0.741, (z_rZ + 0.09)), v(z_rX, 0.7, (z_rZ + 0.115))]
+    mb_tube(mut m, mut out, _pts_2, 0.007, 6i32)
+    m.st = finish(0xB3A17Du32, 11i32, 0.92, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.283, 0.607, 0.307), v(0.291, 0.607, 0.307), 0.057, 0.057, 12i32, true)
+    m.st = z_brass
+    let z_gy: [f32; 3] = [0.577, 0.607, 0.637]
+    for z_i_6 in 0i32..3i32 {
+        mb_box(mut m, mut out, v(0.2928, z_gy[z_i_6.to_u64()], 0.307), v(0.0022, 0.0025, 0.043), 0i32)
+    }
+    mb_box(mut m, mut out, v(0.2865, 0.632, 0.467), v(0.0035, 0.043, 0.058), 0i32)
+    m.st = finish(0xD8C8A2u32, 0i32, 0.72, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.2915, 0.632, 0.467), v(0.0018, 0.035, 0.05), 0i32)
+    m.st = finish(0x8A3A32u32, 0i32, 0.7, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(v(0.2941, 0.632, 0.467)), fused), gen_rot_x_dsBookcase(0.55), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.001, 0.0018, 0.03), 0i32)
+    m.xf = z_X0
+    m.st = finish(0x2E2A26u32, 23i32, 0.78, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.283, 0.553, 0.44), v(0.304, 0.553, 0.44), 0.014, 0.014, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.283, 0.553, 0.5), v(0.304, 0.553, 0.5), 0.014, 0.014, 10i32, true)
+    let z_vx0: f32 = 0.185
+    let z_vz0: f32 = 0.37
+    let z_vy0: f32 = 0.86
+    m.xf = z_X0
+    m.st = finish(0x7E8D82u32, 0i32, 0.48, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_vx0, (z_vy0 - 0.0005), z_vz0), v(z_vx0, (z_vy0 + 0.035), z_vz0), 0.048, 0.058, 12i32, true)
+    mb_ball(mut m, mut out, v(z_vx0, (z_vy0 + 0.1), z_vz0), v(0.076, 0.085, 0.076), 12i32, 8i32)
+    mb_cyl(mut m, mut out, v(z_vx0, (z_vy0 + 0.165), z_vz0), v(z_vx0, (z_vy0 + 0.225), z_vz0), 0.042, 0.03, 10i32, true)
+    mb_cyl(mut m, mut out, v(z_vx0, (z_vy0 + 0.22), z_vz0), v(z_vx0, (z_vy0 + 0.245), z_vz0), 0.03, 0.04, 10i32, true)
+    m.st = finish(0xC6B892u32, 0i32, 0.62, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_vx0, (z_vy0 + 0.13), z_vz0), v(z_vx0, (z_vy0 + 0.142), z_vz0), 0.0735, 0.0695, 12i32, true)
+    m.st = finish(0x2C3230u32, 0i32, 0.75, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_vx0, (z_vy0 + 0.2435), z_vz0), v(z_vx0, (z_vy0 + 0.2455), z_vz0), 0.027, 0.027, 10i32, true)
+    m.st = finish(0x5E6B4Au32, 0i32, 0.86, 0.0, 0.0)
+    m.xf = z_X0
+    let _pts_3: [V3; 4] = [v((z_vx0 - 0.012), (z_vy0 + 0.2), (z_vz0 - 0.008)), v((z_vx0 - 0.02), (z_vy0 + 0.252), (z_vz0 - 0.014)), v((z_vx0 - 0.048), (z_vy0 + 0.278), (z_vz0 - 0.042)), v((z_vx0 - 0.057), (z_vy0 + 0.287), (z_vz0 - 0.054))]
+    mb_tube(mut m, mut out, _pts_3, 0.0034, 5i32)
+    let _pts_4: [V3; 4] = [v((z_vx0 + 0.006), (z_vy0 + 0.2), (z_vz0 + 0.004)), v((z_vx0 + 0.009), (z_vy0 + 0.258), (z_vz0 + 0.008)), v((z_vx0 + 0.008), (z_vy0 + 0.288), (z_vz0 + 0.014)), v((z_vx0 + 0.01), (z_vy0 + 0.298), (z_vz0 + 0.018))]
+    mb_tube(mut m, mut out, _pts_4, 0.0034, 5i32)
+    let _pts_5: [V3; 4] = [v((z_vx0 + 0.014), (z_vy0 + 0.2), (z_vz0 + 0.009)), v((z_vx0 + 0.018), (z_vy0 + 0.25), (z_vz0 + 0.016)), v((z_vx0 + 0.044), (z_vy0 + 0.276), (z_vz0 + 0.044)), v((z_vx0 + 0.053), (z_vy0 + 0.285), (z_vz0 + 0.056))]
+    mb_tube(mut m, mut out, _pts_5, 0.0034, 5i32)
+    m.st = finish(0xA36C6Au32, 11i32, 0.82, 0.0, 0.0)
+    mb_ball(mut m, mut out, v((z_vx0 - 0.058), (z_vy0 + 0.291), (z_vz0 - 0.055)), v(0.015, 0.015, 0.015), 7i32, 5i32)
+    m.st = finish(0xC8B78Eu32, 11i32, 0.84, 0.0, 0.0)
+    mb_ball(mut m, mut out, v((z_vx0 + 0.01), (z_vy0 + 0.303), (z_vz0 + 0.018)), v(0.017, 0.016, 0.017), 7i32, 5i32)
+    m.st = finish(0xB38E4Au32, 11i32, 0.8, 0.0, 0.0)
+    mb_ball(mut m, mut out, v((z_vx0 + 0.053), (z_vy0 + 0.29), (z_vz0 + 0.056)), v(0.014, 0.014, 0.014), 7i32, 5i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsBookcase")
+pub fn grid_placed_dsBookcase(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsBookcase(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

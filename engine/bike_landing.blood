@@ -1,0 +1,196 @@
+namespace gridlock
+
+// The host has already chosen the deepest wheel contact and tested the head.
+// Preserve the pre-correction pitch error for the clean-landing decision.
+@repr(C) pub struct BikeLandingContact {
+    normal: DynamicsVec
+    forward: DynamicsVec
+    velocity: DynamicsVec
+    lift: f32
+    yaw: f32
+    pitch: f32
+    pitch_at_pop: f32
+    pitch_rate: f32
+    lean: f32
+    turn: f32
+    elapsed: f32
+    drop_limit: f32
+    pose: f32
+    spin_open: bool
+    rider: bool
+    bmx: bool
+    popped: bool
+    x_up: bool
+}
+
+@repr(C) pub struct BikeTouchdown {
+    failure: i32 = 0
+    severity: f32 = 0.0
+    right_spin: f32 = 0.0
+    forward_spin: f32 = 0.0
+    impact: f32 = 0.0
+    lift: f32 = 0.0
+    pitch: f32 = 0.0
+    pitch_rate: f32 = 0.0
+    speed: f32 = 0.0
+    side: f32 = 0.0
+    realign: bool = false
+    remaining_turn: f32 = 0.0
+    clean: bool = false
+    halves: i32 = 0
+    flips: i32 = 0
+    back: bool = false
+}
+
+// The first failed test determines both the message and replay outcome.
+// 1 nose, 2 tail, 3 lean, 4 sideways, 5 backwards, 6 hands, 7 spin, 8 drop.
+priv fn bike_landing_failure(k: BikeLandingContact, error: f32, skew: f32, backward: bool,
+                             speed: f32, impact: f32) -> i32 {
+    if error < -0.95 { return 1 }
+    if error > 1.15 { return 2 }
+    if dyn_abs(k.lean) > 0.95 { return 3 }
+    if skew > 0.95 && speed > 3.0 { return 4 }
+    if backward && !k.bmx && speed > 3.0 { return 5 }
+    if k.pose > 0.62 && !k.x_up { return 6 }
+    if k.spin_open { return 7 }
+    if impact > k.drop_limit { return 8 }
+    0
+}
+
+@export("grid_bike_touchdown")
+pub fn bike_touchdown(k: BikeLandingContact) -> BikeTouchdown needs { Math, Scoring } {
+    let v = k.velocity
+    let speed = Math.sqrt(v.z.fma(v.z, v.x * v.x))
+    let heading = if speed > 0.6 { Math.atan2(v.z, v.x) } else { k.yaw }
+    let drift = wrap_angle(k.yaw - heading)
+    let backward = dyn_abs(drift) > PI / 2.0
+    let skew = if speed < 1.5 { 0.0f32 } else if backward { PI - dyn_abs(drift) } else { dyn_abs(drift) }
+    let slope = Math.atan2(-dyn_dot(k.normal, k.forward), k.normal.y)
+    let error = wrap_angle(k.pitch - slope)
+    let result = BikeTouchdown { impact: maxf(0.0, -dyn_dot(v, k.normal)) }
+    let pitch = k.pitch
+    let rate = k.pitch_rate
+    if k.rider && k.elapsed < 0.28 && !k.popped {
+        // A small unintentional hop is recoverable even at a hard angle.
+        if dyn_abs(error) > 0.9 {
+            pitch = slope + dyn_sign(error) * 0.9
+            rate *= 0.2
+        }
+    } else if k.rider {
+        result.failure = bike_landing_failure(k, error, skew, backward, speed, result.impact)
+        if result.failure != 0 {
+            result.severity = maxf(4.0, maxf(result.impact, speed * 0.5))
+            result.right_spin = if error < 0.0 { -4.0 } else { rate * 0.7 }
+            result.forward_spin = k.lean * 3.0
+            return result
+        }
+    }
+
+    result.lift = minf(k.lift, 0.25) * 0.5
+    result.flips = Scoring.round(dyn_abs(pitch - k.pitch_at_pop) / TAU).to_i32()
+    result.halves = Scoring.round(dyn_abs(k.turn) / PI).to_i32()
+    result.back = pitch > k.pitch_at_pop
+    result.pitch = wrap_angle(pitch)
+    result.pitch_rate = rate * 0.3
+    let right = DynamicsVec { x: -k.forward.z, y: 0.0, z: k.forward.x }
+    result.speed = dyn_dot(v, k.forward)
+    result.side = dyn_dot(v, right)
+    if backward && speed > 1.0 {
+        result.realign = true
+        result.remaining_turn = if k.turn >= 0.0 { Math.modulo(TAU - drift, TAU) }
+                                else { -Math.modulo(TAU + drift, TAU) }
+    }
+    result.clean = dyn_abs(error) < 0.5 && skew < 0.5 && result.impact < k.drop_limit * 0.7
+    result
+}
+
+@repr(C) pub struct BikeLandingScore {
+    elapsed: f32 = 0.0
+    impact: f32 = 0.0
+    halves: i32 = 0
+    flips: i32 = 0
+    bars: bool = false
+    whips: bool = false
+    popped: bool = false
+    vertical: bool = false
+    player: bool = false
+    bmx: bool = false
+}
+
+@repr(C) pub struct BikeLandingFeedback {
+    volume: f32 = 0.0
+    pitch: f32 = 0.0
+    dust: i32 = 0
+    thud: bool = false
+    air_event: bool = false
+    trick: i32 = 0
+    points: f32 = 0.0
+    air_bonus: f32 = 0.0
+    bank: bool = false
+}
+
+priv const LAND_FLAIR: i32 = 1
+priv const LAND_CORK: i32 = 2
+priv const LAND_FLIP: i32 = 3
+priv const LAND_TRUCK: i32 = 4
+priv const LAND_WHIP: i32 = 5
+priv const LAND_TURN: i32 = 6
+priv const LAND_AIR: i32 = 7
+
+// Both vertical ramps and ordinary contacts use this priority order. A long
+// flight can earn one additional airtime bonus outside a quarter pipe.
+@export("grid_bike_landed")
+pub fn bike_landed(k: BikeLandingScore) -> BikeLandingFeedback {
+    let e = BikeLandingFeedback {}
+    e.volume = 0.25 + 0.5 * dyn_sat(k.impact / 9.0)
+    e.pitch = if k.bmx { 1.0 } else { 0.8 }
+    if k.impact > 3.0 { e.dust = minf(14.0, k.impact).to_i32() }
+    e.thud = k.impact > 6.0
+    e.air_event = k.elapsed > 0.9
+    if !k.player { return e }
+
+    let jump = k.popped || k.elapsed > 0.45
+    let flips = k.flips.to_f32()
+    let turns = k.halves.to_f32()
+    if k.flips > 0 && k.vertical {
+        e.trick = LAND_FLAIR
+        e.points = 1100.0 * flips
+    } else if k.flips > 0 && k.halves >= 2 {
+        e.trick = LAND_CORK
+        e.points = 900.0 * flips + 250.0 * turns
+    } else if k.flips > 0 {
+        e.trick = LAND_FLIP
+        e.points = (if k.bmx { 700.0f32 } else { 900.0f32 }) * flips * flips
+    } else if k.bars && k.halves >= 2 {
+        e.trick = LAND_TRUCK
+        e.points = 500.0
+    } else if k.whips && k.halves >= 2 {
+        e.trick = LAND_WHIP
+        e.points = 250.0 * turns
+    } else if k.halves >= (if k.vertical { 2 } else { 1 }) && jump {
+        e.trick = LAND_TURN
+        e.points = if k.vertical { 180.0 * (turns - 1.0) } else { 100.0 * turns * (if k.bmx { 1.0 } else { 2.5 }) }
+    } else if k.vertical && k.elapsed > 0.7 {
+        e.trick = LAND_AIR
+        e.points = 120.0
+    }
+    if k.elapsed > 1.15 && !k.vertical { e.air_bonus = k.elapsed * 160.0 }
+    e.bank = k.vertical || jump
+    e
+}
+
+test "a double flair wins over a truckdriver and skips the flat air bonus" {
+    let k = BikeLandingScore { player: true, vertical: true, elapsed: 1.3, halves: 3, flips: 2, bars: true, whips: true }
+    let e = bike_landed(k)
+    assert e.trick == LAND_FLAIR && e.points == 2200.0 && e.air_bonus == 0.0
+    assert e.bank && e.air_event
+}
+
+test "a real jump has a strict time threshold unless the rider popped" {
+    let k = BikeLandingScore { player: true, elapsed: 0.45, halves: 1, impact: 6.0 }
+    let small = bike_landed(k)
+    assert !small.bank && small.trick == 0 && !small.thud && small.dust == 6
+    k.popped = true
+    let jump = bike_landed(k)
+    assert jump.bank && jump.trick == LAND_TURN && jump.points == 250.0
+}

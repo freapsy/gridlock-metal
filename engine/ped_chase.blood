@@ -1,0 +1,49 @@
+namespace gridlock
+
+// The host supplies the distance to the chosen door, not to the car centre.
+@derive(Copy) @repr(C) pub struct PedPursuit {
+    distance: f32, car_speed: f32, elapsed: f32, timeout: f32, dt: f32,
+    occupied: bool, driving: bool
+}
+@repr(C) pub struct PedPursuitPlan {
+    speed: f32, call_out: bool, confront: bool, give_up: bool
+}
+
+@export("grid_ped_chase")
+pub fn ped_chase(f: PedPursuit) -> PedPursuitPlan needs { Math } {
+    let confront = f.occupied && f.distance < 0.75 && f.car_speed < 2.2 &&
+                   f.driving && f.elapsed > 0.6
+    // Reaching the driver takes precedence even on the first tick past the timeout.
+    PedPursuitPlan {
+        speed: if f.distance < 0.3 { 0.0f32 } else { 5.4f32 },
+        call_out: Math.modulo(f.elapsed, 2.6) < f.dt,
+        confront: confront,
+        give_up: !confront && (f.elapsed > f.timeout || !f.occupied || f.distance > 60.0)
+    }
+}
+
+test "door contact wins over timeout and preserves a simultaneous call" {
+    provide { Math } {
+        let f = PedPursuit { distance: 0.29, car_speed: 2.1, elapsed: 2.6, timeout: 2.5,
+                             dt: 0.01, occupied: true, driving: true }
+        let p = ped_chase(f)
+        assert p.confront && !p.give_up && p.call_out && p.speed == 0.0
+        f.car_speed = 2.2
+        let moving = ped_chase(f)
+        assert !moving.confront && moving.give_up
+    }
+}
+
+test "pursuit limits are strict and loss of the car ends the chase" {
+    provide { Math } {
+        let f = PedPursuit { distance: 60.0, car_speed: 0.0, elapsed: 0.6, timeout: 0.6,
+                             dt: 0.01, occupied: true, driving: true }
+        let p = ped_chase(f)
+        assert p.speed == 5.4 && !p.give_up && !p.call_out && !p.confront
+        f.distance = 0.3
+        assert ped_chase(f).speed == 5.4
+        assert !ped_chase(f).confront
+        f.occupied = false
+        assert ped_chase(f).give_up
+    }
+}

@@ -1,0 +1,143 @@
+namespace gridlock
+
+@repr(C) pub struct DispatchSite {
+    leg: i32 = -1, along: f32 = 0.0, retry: bool = false
+    low: f32 = 0.0, width: f32 = 0.0, radius: f32 = 0.0
+}
+
+// Follow the straightest exit, preserving network order when headings tie.
+// Streets::at at the end of a leg points against its reverse start heading.
+priv fn dispatch_exit(leg: i32, roads: [StreetRoad], nodes: [StreetNode], exits: [i32]) -> i32 {
+    let q = roads[(leg >> 1).to_u64()]
+    let end = 1u64-(leg & 1).to_u64()
+    let node = nodes[q.node[end].to_u64()]
+    let d = q.heading[end]
+    let best = 0.6f32
+    let choice = -1i32
+    let first = node.first.to_u64()
+    let last = first+node.count.to_u64()
+    for i in first..last {
+        let next = exits[i]
+        let t = roads[(next >> 1).to_u64()].heading[(next & 1).to_u64()]
+        let alignment = (-d.z).fma(t.z,-d.x*t.x)
+        if alignment>best {
+            best = alignment
+            choice = next
+        }
+    }
+    choice
+}
+
+@export("grid_dispatch_site")
+pub fn dispatch_site(road: i32, along: f32, ahead: f32, velocity: DynamicsVec,
+                     roads: [StreetRoad], nodes: [StreetNode], exits: [i32],
+                     spans: [PilotSpan], marks: [PilotMark]) -> DispatchSite needs { Math } {
+    let miss = DispatchSite {leg:-1}
+    let first = road.to_u64()
+    let length = roads[first].length
+    let leg = road*2
+    let tangent = plan_at(marks,spans[first],length,leg,along).tangent
+    let alignment = dyn_dot(tangent,contact_unit(ped_flat(velocity)))
+    if dyn_abs(alignment)<0.8 { return DispatchSite {retry:true} }
+    let s = along
+    if alignment<0.0 {
+        leg += 1
+        s = length-s
+    }
+    let left = ahead
+    for step in 0u64..8u64 {
+        let i = (leg >> 1).to_u64()
+        let q = roads[i]
+        let half = spans[i].width
+        let target = s+left
+        if target<q.length-half-9.0 && target>16.0 {
+            s = target
+            left = 0.0
+            break
+        }
+        if target<q.length && q.length>45.0 {
+            s = maxf(17.0,q.length-half-14.0)
+            left = 0.0
+            break
+        }
+        left = maxf(6.0,left-(q.length-s))
+        leg = dispatch_exit(leg,roads,nodes,exits)
+        if leg<0 { return miss }
+        s = 0.0
+    }
+    if left>0.0 { return miss }
+    let i = (leg >> 1).to_u64()
+    let half = spans[i].width
+    let low = if roads[i].split { 1.5f32 } else { -half }
+    let width = half-low
+    DispatchSite {leg:leg,along:s,low:low,width:width,radius:width.fma(0.3,11.0)}
+}
+
+@repr(C) pub struct DispatchLayout {
+    cars: u64, total: u64, cones: [f32;4], strip: i32
+    negative: f32, positive: f32, narrow: bool, half: f32, cooldown: f32
+}
+
+// First output the planned vehicle offsets, then the unobstructed sawhorses.
+// Even an unsuccessful spawn reserves its planned space in the original rule.
+@export("grid_dispatch_layout")
+pub fn dispatch_layout(site: DispatchSite, high: f32, near_side: bool, stars: i32,
+                       timers: [f32], mut positions: [f32]) -> DispatchLayout {
+    let low = site.low
+    let gap = if site.width>13.0 { 4.6f32 } else { 3.4f32 }
+    let side = if near_side { 0.22f32 } else { 0.78f32 }
+    let at = side.fma(site.width,low)
+    let count = 0u64
+    let x = at-gap*0.5-2.5
+    while x>low+0.9 {
+        positions[count] = x
+        count += 1
+        x -= 5.5
+    }
+    x = at+gap*0.5+2.5
+    while x<high-0.9 {
+        positions[count] = x
+        count += 1
+        x += 5.5
+    }
+    if count==0 {
+        positions[0] = if at>low+site.width*0.5 { low+2.2 } else { high-2.2 }
+        count = 1
+    }
+    let cars = count
+    x = low+0.9
+    while x<high {
+        let blocked = false
+        for i in 0u64..cars {
+            if dyn_abs(x-positions[i])<3.2 { blocked = true }
+        }
+        if !blocked && dyn_abs(x-at)<=gap*0.5+1.4 {
+            positions[count] = x
+            count += 1
+        }
+        x += 2.7
+    }
+    assert timers.len()>0
+    let slot = 0u64
+    for i in 1u64..timers.len() {
+        if timers[i]<timers[slot] { slot = i }
+    }
+    let negative = if stars>3 { at } else { gap.fma(-0.3,at) }
+    let positive = if stars>3 { at } else { gap.fma(0.3,at) }
+    let half = if stars>3 { gap*0.5+0.9 } else { gap*0.3 }
+    let cooldown = if stars>=5 { 19.0f32 } else if stars==4 { 34.0f32 } else { 42.0f32 }
+    DispatchLayout {
+        cars:cars,total:count,cones:[low+0.5,high-0.5,at-1.5,at+1.5],strip:slot.to_i32(),
+        negative:negative,positive:positive,narrow:stars<=3,half:half,cooldown:cooldown
+    }
+}
+
+test "a divided narrow road still gets a unit and the oldest strip wins ties by index" {
+    let site = DispatchSite {low:1.5,width:3.0}
+    let positions = [0.0f32;7]
+    let timers = [10.0f32,4.0,4.0,9.0]
+    let layout = dispatch_layout(site,4.5,true,3,timers,mut positions)
+    assert layout.cars==1 && layout.strip==1 && layout.narrow && layout.positive>layout.negative && layout.cooldown==42.0
+    let full = dispatch_layout(site,4.5,false,5,timers,mut positions)
+    assert !full.narrow && full.positive==full.negative && full.half>layout.half && full.cooldown==19.0
+}

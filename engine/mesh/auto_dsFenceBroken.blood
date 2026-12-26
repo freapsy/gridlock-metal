@@ -1,0 +1,549 @@
+namespace mesh
+
+// Port of dsFenceBroken(MB &m, unsigned seed) from model.cpp.
+// Material indices from renderer.h: M_METAL = 7, M_WOOD = 8, M_ROCK = 26.
+
+priv fn dsFenceBroken_fence_clamp(val: f32, lo: f32, hi: f32) -> f32 {
+    if !(val >= lo) { lo } else if val > hi { hi } else { val }
+}
+
+priv fn dsFenceBroken_fence_lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn dsFenceBroken_fence_rot_x(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, t), z: v(0.0, -t, c), p: zero() }
+}
+
+priv fn dsFenceBroken_fence_pick_paint(mut r: gridlock.Rng, wear: f32, fused: bool) -> Finish {
+    let cols = [0xE3DEC9u32, 0xDCD6C6u32, 0xD4CEBEu32, 0xE7E2D6u32, 0xCCC5B4u32]
+    let c = cols[gridlock.rng_i(mut r, 5).to_u64()]
+    let rough = dsFenceBroken_fence_clamp(0.68 + wear * 0.12 + draw(mut r, -0.03, 0.04, fused), 0.62, 0.88)
+    finish(c, 8, rough, 0.0, 0.0)
+}
+
+priv fn dsFenceBroken_fence_pick_raw_wood(mut r: gridlock.Rng, fresh: bool, fused: bool) -> Finish {
+    let fcols = [0xB89C70u32, 0xA88C61u32, 0x997D55u32]
+    let ocols = [0x7C6B56u32, 0x6D5E4Bu32, 0x5E503Fu32]
+    let idx = gridlock.rng_i(mut r, 3).to_u64()
+    let c = if fresh { fcols[idx] } else { ocols[idx] }
+    let rough = dsFenceBroken_fence_clamp(0.86 + draw(mut r, -0.03, 0.06, fused), 0.82, 0.96)
+    finish(c, 8, rough, 0.0, 0.0)
+}
+
+priv fn dsFenceBroken_fence_pick_rust(mut r: gridlock.Rng, fused: bool) -> Finish {
+    let cols = [0x4B382Cu32, 0x5E3E26u32, 0x3D322Au32]
+    let c = cols[gridlock.rng_i(mut r, 3).to_u64()]
+    let rough = draw(mut r, 0.72, 0.88, fused)
+    let param = draw(mut r, 0.45, 0.62, fused)
+    finish(c, 7, rough, 0.0, param)
+}
+
+priv fn dsFenceBroken_fence_frustum_box(mut m: Builder, mut out: [Command],
+                          cx: f32, cz: f32, y0: f32, y1: f32,
+                          wx0: f32, wz0: f32, wx1: f32, wz1: f32) {
+    let b0 = v(cx - wx0, y0, cz + wz0)
+    let b1 = v(cx + wx0, y0, cz + wz0)
+    let b2 = v(cx + wx0, y0, cz - wz0)
+    let b3 = v(cx - wx0, y0, cz - wz0)
+    let t0 = v(cx - wx1, y1, cz + wz1)
+    let t1 = v(cx + wx1, y1, cz + wz1)
+    let t2 = v(cx + wx1, y1, cz - wz1)
+    let t3 = v(cx - wx1, y1, cz - wz1)
+    mb_quad(mut m, mut out, b0, b1, t1, t0)
+    mb_quad(mut m, mut out, b1, b2, t2, t1)
+    mb_quad(mut m, mut out, b2, b3, t3, t2)
+    mb_quad(mut m, mut out, b3, b0, t0, t3)
+    mb_quad(mut m, mut out, t0, t1, t2, t3)
+    mb_quad(mut m, mut out, b3, b2, b1, b0)
+}
+
+priv fn dsFenceBroken_fence_strip(mut m: Builder, mut out: [Command], lo: [V3], hi: [V3]) {
+    let n = lo.len()
+    for i in 0u64..n {
+        let j = (i + 1) % n
+        mb_quad(mut m, mut out, lo[i], lo[j], hi[j], hi[i])
+    }
+}
+
+priv fn dsFenceBroken_fence_bevel_box(mut m: Builder, mut out: [Command], c: V3, h: V3, bv: f32) {
+    let b = dsFenceBroken_fence_clamp(bv, 0.0005, smaller(h.x, smaller(h.y, h.z)) * 0.42)
+    let c0 = b * 0.25
+
+    let y0 = c.y - h.y
+    let ox0 = h.x - b
+    let oz0 = h.z - b
+    let x0 = ox0 - c0
+    let z0 = oz0 - c0
+    let r0 = [
+        v(c.x - x0, y0, c.z + oz0), v(c.x + x0, y0, c.z + oz0),
+        v(c.x + ox0, y0, c.z + z0), v(c.x + ox0, y0, c.z - z0),
+        v(c.x + x0, y0, c.z - oz0), v(c.x - x0, y0, c.z - oz0),
+        v(c.x - ox0, y0, c.z - z0), v(c.x - ox0, y0, c.z + z0)
+    ]
+
+    let y1 = c.y - h.y + b
+    let x1 = h.x - b
+    let z1 = h.z - b
+    let r1 = [
+        v(c.x - x1, y1, c.z + h.z), v(c.x + x1, y1, c.z + h.z),
+        v(c.x + h.x, y1, c.z + z1), v(c.x + h.x, y1, c.z - z1),
+        v(c.x + x1, y1, c.z - h.z), v(c.x - x1, y1, c.z - h.z),
+        v(c.x - h.x, y1, c.z - z1), v(c.x - h.x, y1, c.z + z1)
+    ]
+
+    let y2 = c.y + h.y - b
+    let r2 = [
+        v(c.x - x1, y2, c.z + h.z), v(c.x + x1, y2, c.z + h.z),
+        v(c.x + h.x, y2, c.z + z1), v(c.x + h.x, y2, c.z - z1),
+        v(c.x + x1, y2, c.z - h.z), v(c.x - x1, y2, c.z - h.z),
+        v(c.x - h.x, y2, c.z - z1), v(c.x - h.x, y2, c.z + z1)
+    ]
+
+    let y3 = c.y + h.y
+    let r3 = [
+        v(c.x - x0, y3, c.z + oz0), v(c.x + x0, y3, c.z + oz0),
+        v(c.x + ox0, y3, c.z + z0), v(c.x + ox0, y3, c.z - z0),
+        v(c.x + x0, y3, c.z - oz0), v(c.x - x0, y3, c.z - oz0),
+        v(c.x - ox0, y3, c.z - z0), v(c.x - ox0, y3, c.z + z0)
+    ]
+
+    dsFenceBroken_fence_strip(mut m, mut out, r0, r1)
+    dsFenceBroken_fence_strip(mut m, mut out, r1, r2)
+    dsFenceBroken_fence_strip(mut m, mut out, r2, r3)
+
+    mb_quad(mut m, mut out, r3[7], r3[0], r3[1], r3[2])
+    mb_quad(mut m, mut out, r3[7], r3[2], r3[3], r3[6])
+    mb_quad(mut m, mut out, r3[6], r3[3], r3[4], r3[5])
+    mb_quad(mut m, mut out, r0[2], r0[1], r0[0], r0[7])
+    mb_quad(mut m, mut out, r0[6], r0[3], r0[2], r0[7])
+    mb_quad(mut m, mut out, r0[5], r0[4], r0[3], r0[6])
+}
+
+priv fn dsFenceBroken_fence_extruded_hex(mut m: Builder, mut out: [Command],
+                           cx: f32, cz: f32, hw: f32, hz: f32, bv: f32,
+                           y0: f32, y_sh: f32, y_tip: f32) {
+    let b = dsFenceBroken_fence_clamp(bv, 0.0005, smaller(hw, hz) * 0.35)
+    let tip_w = 0.0045f32
+    let dy_t = b * 1.15
+
+    let z0 = cz - hz
+    let p0 = [
+        v(cx - hw + b, y0 + b, z0),
+        v(cx + hw - b, y0 + b, z0),
+        v(cx + hw - b, y_sh - b * 0.45, z0),
+        v(cx + tip_w, y_tip - dy_t, z0),
+        v(cx - tip_w, y_tip - dy_t, z0),
+        v(cx - hw + b, y_sh - b * 0.45, z0)
+    ]
+
+    let z1 = cz - hz + b
+    let p1 = [
+        v(cx - hw, y0, z1),
+        v(cx + hw, y0, z1),
+        v(cx + hw, y_sh, z1),
+        v(cx + tip_w, y_tip, z1),
+        v(cx - tip_w, y_tip, z1),
+        v(cx - hw, y_sh, z1)
+    ]
+
+    let z2 = cz + hz - b
+    let p2 = [
+        v(cx - hw, y0, z2),
+        v(cx + hw, y0, z2),
+        v(cx + hw, y_sh, z2),
+        v(cx + tip_w, y_tip, z2),
+        v(cx - tip_w, y_tip, z2),
+        v(cx - hw, y_sh, z2)
+    ]
+
+    let z3 = cz + hz
+    let p3 = [
+        v(cx - hw + b, y0 + b, z3),
+        v(cx + hw - b, y0 + b, z3),
+        v(cx + hw - b, y_sh - b * 0.45, z3),
+        v(cx + tip_w, y_tip - dy_t, z3),
+        v(cx - tip_w, y_tip - dy_t, z3),
+        v(cx - hw + b, y_sh - b * 0.45, z3)
+    ]
+
+    dsFenceBroken_fence_strip(mut m, mut out, p0, p1)
+    dsFenceBroken_fence_strip(mut m, mut out, p1, p2)
+    dsFenceBroken_fence_strip(mut m, mut out, p2, p3)
+
+    mb_quad(mut m, mut out, p3[0], p3[1], p3[2], p3[5])
+    mb_quad(mut m, mut out, p3[5], p3[2], p3[3], p3[4])
+    mb_quad(mut m, mut out, p0[5], p0[2], p0[1], p0[0])
+    mb_quad(mut m, mut out, p0[4], p0[3], p0[2], p0[5])
+}
+
+priv fn dsFenceBroken_fence_splinter_shard(mut m: Builder, mut out: [Command],
+                             root: V3, tip: V3, rx: f32, rz: f32, tx: f32, tz: f32) {
+    let up = (tip.y - root.y) >= 0.0
+    let b0 = v(root.x - rx, root.y, root.z + rz)
+    let b1 = v(root.x + rx, root.y, root.z + rz)
+    let b2 = v(root.x + rx, root.y, root.z - rz)
+    let b3 = v(root.x - rx, root.y, root.z - rz)
+    let t0 = v(tip.x - tx, tip.y, tip.z + tz)
+    let t1 = v(tip.x + tx, tip.y, tip.z + tz)
+    let t2 = v(tip.x + tx, tip.y, tip.z - tz)
+    let t3 = v(tip.x - tx, tip.y, tip.z - tz)
+    if up {
+        mb_quad(mut m, mut out, b0, b1, t1, t0)
+        mb_quad(mut m, mut out, b1, b2, t2, t1)
+        mb_quad(mut m, mut out, b2, b3, t3, t2)
+        mb_quad(mut m, mut out, b3, b0, t0, t3)
+        mb_quad(mut m, mut out, t0, t1, t2, t3)
+    } else {
+        mb_quad(mut m, mut out, t0, t1, b1, b0)
+        mb_quad(mut m, mut out, t1, t2, b2, b1)
+        mb_quad(mut m, mut out, t2, t3, b3, b2)
+        mb_quad(mut m, mut out, t3, t0, b0, b3)
+        mb_quad(mut m, mut out, t3, t2, t1, t0)
+    }
+}
+
+priv fn dsFenceBroken_fence_splinter_edge(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, fused: bool,
+                            cx: f32, cz: f32, hw: f32, hz: f32,
+                            yb: [f32], up: bool, max_len: f32) {
+    let dir = if up { 1.0f32 } else { -1.0f32 }
+    let n = yb.len().to_i32() - 1
+    for s in 0i32..13i32 {
+        let u = (s.to_f32() + draw(mut r, 0.15, 0.85, fused)) / 13.0
+        let idx_f = u * n.to_f32()
+        let idx = dsFenceBroken_fence_clamp(idx_f, 0.0, (n - 1).to_f32()).to_i32()
+        let frac = idx_f - idx.to_f32()
+        let y_edge = dsFenceBroken_fence_lerp(yb[idx.to_u64()], yb[(idx + 1).to_u64()], frac)
+        let sx = cx + dsFenceBroken_fence_lerp(-hw + 0.004, hw - 0.004, u)
+        let sz = cz + draw(mut r, -hz * 0.62, hz * 0.62, fused)
+        let ln = draw(mut r, 0.018, max_len, fused)
+        let rx = draw(mut r, 0.003, 0.0075, fused)
+        let rz = draw(mut r, 0.0018, 0.0048, fused)
+        let root = v(sx, y_edge - dir * 0.014, sz)
+        let tip = v(sx + draw(mut r, -0.007, 0.007, fused),
+                    y_edge + dir * ln,
+                    sz + draw(mut r, -0.006, 0.006, fused))
+        m.st = dsFenceBroken_fence_pick_raw_wood(mut r, (s % 3) != 0, fused)
+        dsFenceBroken_fence_splinter_shard(mut m, mut out, root, tip, rx, rz, 0.0010, 0.0007)
+    }
+    // Thin peeling painted front flakes right at break rim
+    let span = if n - 2 > 1 { n - 2 } else { 1 }
+    for k in 0i32..2i32 {
+        let idx = 1 + gridlock.rng_i(mut r, span)
+        let sx = cx + dsFenceBroken_fence_lerp(-hw + 0.01, hw - 0.01, idx.to_f32() / n.to_f32())
+        let y_e = yb[idx.to_u64()]
+        m.st = dsFenceBroken_fence_pick_paint(mut r, 0.9, fused)
+        let root = v(sx, y_e - dir * 0.016, cz + hz - 0.0018)
+        let tip = v(sx + draw(mut r, -0.004, 0.004, fused),
+                    y_e + dir * draw(mut r, 0.010, 0.024, fused),
+                    cz + hz + draw(mut r, 0.001, 0.005, fused))
+        let rx = draw(mut r, 0.005, 0.009, fused)
+        dsFenceBroken_fence_splinter_shard(mut m, mut out, root, tip, rx, 0.0016, 0.0015, 0.0008)
+    }
+}
+
+priv fn dsFenceBroken_fence_jagged_picket(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, fused: bool,
+                            cx: f32, cz: f32, hw: f32, hz: f32,
+                            y_fix: f32, yb: [f32], break_top: bool,
+                            has_tip: bool, y_sh: f32, y_tip: f32) {
+    let n = yb.len() - 1
+    let nf = n.to_f32()
+    let p_st = dsFenceBroken_fence_pick_paint(mut r, 0.55, fused)
+    let r_st = dsFenceBroken_fence_pick_raw_wood(mut r, true, fused)
+    for k in 0u64..n {
+        let x0 = cx + dsFenceBroken_fence_lerp(-hw, hw, k.to_f32() / nf)
+        let x1 = cx + dsFenceBroken_fence_lerp(-hw, hw, (k + 1).to_f32() / nf)
+        let y_a = yb[k]
+        let y_b = yb[k + 1]
+        m.st = p_st
+        if break_top {
+            mb_quad(mut m, mut out, v(x0, y_fix, cz + hz), v(x1, y_fix, cz + hz), v(x1, y_b, cz + hz), v(x0, y_a, cz + hz))
+            mb_quad(mut m, mut out, v(x1, y_fix, cz - hz), v(x0, y_fix, cz - hz), v(x0, y_a, cz - hz), v(x1, y_b, cz - hz))
+            mb_quad(mut m, mut out, v(x0, y_fix, cz - hz), v(x1, y_fix, cz - hz), v(x1, y_fix, cz + hz), v(x0, y_fix, cz + hz))
+            if k == 0 {
+                mb_quad(mut m, mut out, v(x0, y_fix, cz - hz), v(x0, y_fix, cz + hz), v(x0, y_a, cz + hz), v(x0, y_a, cz - hz))
+            }
+            if k == n - 1 {
+                mb_quad(mut m, mut out, v(x1, y_fix, cz + hz), v(x1, y_fix, cz - hz), v(x1, y_b, cz - hz), v(x1, y_b, cz + hz))
+            }
+            m.st = r_st
+            mb_quad(mut m, mut out, v(x0, y_a, cz + hz), v(x1, y_b, cz + hz), v(x1, y_b, cz - hz), v(x0, y_a, cz - hz))
+        } else {
+            mb_quad(mut m, mut out, v(x0, y_a, cz + hz), v(x1, y_b, cz + hz), v(x1, y_fix, cz + hz), v(x0, y_fix, cz + hz))
+            mb_quad(mut m, mut out, v(x1, y_b, cz - hz), v(x0, y_a, cz - hz), v(x0, y_fix, cz - hz), v(x1, y_fix, cz - hz))
+            if k == 0 {
+                mb_quad(mut m, mut out, v(x0, y_a, cz - hz), v(x0, y_a, cz + hz), v(x0, y_fix, cz + hz), v(x0, y_fix, cz - hz))
+            }
+            if k == n - 1 {
+                mb_quad(mut m, mut out, v(x1, y_b, cz + hz), v(x1, y_b, cz - hz), v(x1, y_fix, cz - hz), v(x1, y_fix, cz + hz))
+            }
+            m.st = r_st
+            mb_quad(mut m, mut out, v(x0, y_a, cz - hz), v(x1, y_b, cz - hz), v(x1, y_b, cz + hz), v(x0, y_a, cz + hz))
+        }
+    }
+    if has_tip {
+        m.st = p_st
+        dsFenceBroken_fence_extruded_hex(mut m, mut out, cx, cz, hw, hz, 0.0022, y_sh - 0.002, y_sh + 0.001, y_tip)
+    }
+}
+
+priv fn dsFenceBroken_fence_nail(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, fused: bool,
+                   face_pos: V3, out_dir: V3, pull_out: f32) {
+    m.st = dsFenceBroken_fence_pick_rust(mut r, fused)
+    let r_h = draw(mut r, 0.0036, 0.0044, fused)
+    let h_h = 0.0022f32
+    let base_p = add(face_pos, scale(out_dir, pull_out))
+    mb_cyl(mut m, mut out, add(base_p, scale(out_dir, -h_h * 0.3)), add(base_p, scale(out_dir, h_h)), r_h, r_h * 0.88, 6, true)
+    if pull_out > 0.0022 {
+        mb_cyl(mut m, mut out, add(face_pos, scale(out_dir, -0.008)), base_p, 0.0014, 0.0014, 6, false)
+    }
+}
+
+priv fn dsFenceBroken_fence_picket_nails(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, fused: bool,
+                           x_n: f32, z_front: f32, bot: bool, top: bool) {
+    let r_y = [0.250f32, 0.780f32]
+    for row in 0u64..2u64 {
+        if (row == 0 && !bot) || (row == 1 && !top) { continue }
+        let yn = r_y[row]
+        let dx = draw(mut r, 0.018, 0.025, fused)
+        let dy = draw(mut r, 0.010, 0.016, fused)
+        let p1 = if gridlock.rng_chance(mut r, 0.25) { draw(mut r, 0.003, 0.006, fused) } else { draw(mut r, 0.0004, 0.0018, fused) }
+        let p2 = if gridlock.rng_chance(mut r, 0.22) { draw(mut r, 0.0025, 0.0055, fused) } else { draw(mut r, 0.0004, 0.0018, fused) }
+        dsFenceBroken_fence_nail(mut m, mut out, mut r, fused, v(x_n - dx, yn + dy, z_front), v(0.0, 0.0, 1.0), p1)
+        dsFenceBroken_fence_nail(mut m, mut out, mut r, fused, v(x_n + dx, yn - dy, z_front), v(0.0, 0.0, 1.0), p2)
+    }
+}
+
+priv fn model_dsFenceBroken(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool,
+                            seed: u32) needs { Geometry, Extra } {
+    let x0 = m.xf
+    let r = gridlock.rng_seed(seed)
+
+    let z_post = -0.027f32
+    let z_rail = 0.035f32
+    let z_pick = 0.062f32
+    let y_bot_r = 0.250f32
+    let y_top_r = 0.780f32
+    let hz_post = 0.046f32
+    let hx_post = 0.046f32
+    let hz_rail = 0.018f32
+    let hy_rail = 0.035f32
+    let hz_pick = 0.011f32
+    let post_x = [-1.140f32, 0.000f32, 1.140f32]
+    let dcols = [0x534B3Fu32, 0x62594Bu32, 0x4A4338u32]
+    let tau = 6.28318530717959f32
+
+    // 1. Three posts with chamfered shafts, damp bases, trim collars, caps, weather cracks, soil mounds
+    for p in 0u64..3u64 {
+        let px = post_x[p]
+        let tilt_z = draw(mut r, -0.005, 0.005, fused)
+        let tilt_x = draw(mut r, -0.004, 0.004, fused)
+        let xf_p = compose(compose(compose(x0, trans(v(px, 0.0, z_post)), fused), rot_z(tilt_z), fused), dsFenceBroken_fence_rot_x(tilt_x), fused)
+        m.xf = xf_p
+
+        let p_h = 0.994 + draw(mut r, -0.006, 0.006, fused)
+        m.st = dsFenceBroken_fence_pick_paint(mut r, 0.45, fused)
+        dsFenceBroken_fence_bevel_box(mut m, mut out, v(0.0, p_h * 0.5, 0.0), v(hx_post, p_h * 0.5, hz_post), 0.004)
+
+        // Damp weathered lower rot band sitting flush on Y=0
+        m.st = finish(0x5B5247u32, 8, 0.94, 0.0, 0.0)
+        dsFenceBroken_fence_frustum_box(mut m, mut out, 0.0, 0.0, 0.0, 0.068 + draw(mut r, -0.008, 0.012, fused),
+                          hx_post + 0.0018, hz_post + 0.0018,
+                          hx_post + 0.0008, hz_post + 0.0008)
+
+        // Neck collar, flared cornice, and pyramidal post cap
+        m.st = dsFenceBroken_fence_pick_paint(mut r, 0.60, fused)
+        dsFenceBroken_fence_bevel_box(mut m, mut out, v(0.0, p_h + 0.007, 0.0), v(0.050, 0.010, 0.050), 0.0025)
+        dsFenceBroken_fence_bevel_box(mut m, mut out, v(0.0, p_h + 0.025, 0.0), v(0.056, 0.011, 0.056), 0.0025)
+        m.st = finish(0xCFCABCu32, 8, 0.80, 0.0, 0.0)
+        dsFenceBroken_fence_frustum_box(mut m, mut out, 0.0, 0.0, p_h + 0.034, p_h + 0.092, 0.058, 0.058, 0.008, 0.008)
+
+        // Subtle vertical wood weather checks
+        for c in 0i32..2i32 {
+            let cy = draw(mut r, 0.28, 0.72, fused)
+            let cl = draw(mut r, 0.11, 0.22, fused)
+            let side = if c == 0 { 1.0f32 } else { -1.0f32 }
+            let ox = if p == 0 && c == 0 { -hx_post - 0.0005 } else { draw(mut r, -0.022, 0.022, fused) }
+            let oz = if p == 0 && c == 0 { draw(mut r, -0.018, 0.018, fused) } else { side * (hz_post + 0.0004) }
+            m.st = dsFenceBroken_fence_pick_raw_wood(mut r, false, fused)
+            dsFenceBroken_fence_splinter_shard(mut m, mut out, v(ox, cy - cl * 0.5, oz), v(ox, cy + cl * 0.5, oz),
+                                 0.0022, 0.0014, 0.0008, 0.0008)
+        }
+
+        // Subtle ground soil/gravel mounds anchoring each post at Y=0
+        m.xf = x0
+        for s in 0i32..3i32 {
+            let ang = s.to_f32() * (tau / 3.0) + draw(mut r, -0.45, 0.45, fused)
+            let dist = draw(mut r, 0.030, 0.046, fused)
+            let sx0 = px + Geometry.cos(ang) * dist
+            let sz = z_post + Geometry.sin(ang) * dist
+            let rx = draw(mut r, 0.028, 0.044, fused)
+            let rz = draw(mut r, 0.024, 0.040, fused)
+            let ry = draw(mut r, 0.012, 0.024, fused)
+            let sx = dsFenceBroken_fence_clamp(sx0, -1.20 + rx, 1.20 - rx)
+            m.st = finish(dcols[gridlock.rng_i(mut r, 3).to_u64()], 26, 0.95, 0.0, 0.0)
+            mb_ball(mut m, mut out, v(sx, ry * 0.28, sz), v(rx, ry, rz), 8, 4)
+        }
+    }
+
+    // 2. Two horizontal rails split into left/right carpentry spans meeting at center post
+    let r_y = [y_bot_r, y_top_r]
+    for ry in 0u64..2u64 {
+        for sp in 0i32..2i32 {
+            let cx = if sp == 0 { -0.593f32 } else { 0.593f32 }
+            let roll = draw(mut r, -0.004, 0.004, fused)
+            m.xf = compose(compose(x0, trans(v(cx, r_y[ry], z_rail)), fused), rot_z(roll), fused)
+            m.st = dsFenceBroken_fence_pick_paint(mut r, 0.55, fused)
+            dsFenceBroken_fence_bevel_box(mut m, mut out, zero(), v(0.591, hy_rail, hz_rail), 0.0035)
+            // Subtle raw weathered wood edge chip along top/bottom of rail
+            m.st = dsFenceBroken_fence_pick_raw_wood(mut r, false, fused)
+            let chx = draw(mut r, -0.35, 0.35, fused)
+            let chy = (if gridlock.rng_chance(mut r, 0.5) { 1.0f32 } else { -1.0f32 }) * (hy_rail - 0.001)
+            dsFenceBroken_fence_splinter_shard(mut m, mut out,
+                                 v(chx - 0.03, chy, hz_rail - 0.002),
+                                 v(chx + 0.03, chy, hz_rail - 0.002),
+                                 0.0025, 0.003, 0.001, 0.0015)
+            m.xf = x0
+        }
+        // Visible rusted nails fastening rail butt-joints at center post gap and outer rail ends
+        let z_f = z_rail + hz_rail
+        let y_r = r_y[ry]
+        let nail_depth_0 = draw(mut r, 0.0008, 0.0025, fused)
+        dsFenceBroken_fence_nail(mut m, mut out, mut r, fused, v(-0.022, y_r + 0.014, z_f), v(0.0, 0.0, 1.0), nail_depth_0)
+        let nail_depth_1 = draw(mut r, 0.0005, 0.0020, fused)
+        dsFenceBroken_fence_nail(mut m, mut out, mut r, fused, v(-0.022, y_r - 0.014, z_f), v(0.0, 0.0, 1.0), nail_depth_1)
+        let nail_depth_2 = draw(mut r, 0.0008, 0.0028, fused)
+        dsFenceBroken_fence_nail(mut m, mut out, mut r, fused, v(0.022, y_r + 0.014, z_f), v(0.0, 0.0, 1.0), nail_depth_2)
+        let nail_depth_3 = draw(mut r, 0.0005, 0.0020, fused)
+        dsFenceBroken_fence_nail(mut m, mut out, mut r, fused, v(0.022, y_r - 0.014, z_f), v(0.0, 0.0, 1.0), nail_depth_3)
+        let nail_depth_4 = draw(mut r, 0.0006, 0.0022, fused)
+        dsFenceBroken_fence_nail(mut m, mut out, mut r, fused, v(-1.168, y_r + 0.015, z_f), v(0.0, 0.0, 1.0), nail_depth_4)
+        let nail_depth_5 = draw(mut r, 0.0006, 0.0022, fused)
+        dsFenceBroken_fence_nail(mut m, mut out, mut r, fused, v(-1.168, y_r - 0.015, z_f), v(0.0, 0.0, 1.0), nail_depth_5)
+        let nail_depth_6 = draw(mut r, 0.0006, 0.0022, fused)
+        dsFenceBroken_fence_nail(mut m, mut out, mut r, fused, v(1.168, y_r + 0.015, z_f), v(0.0, 0.0, 1.0), nail_depth_6)
+        let nail_depth_7 = draw(mut r, 0.0006, 0.0022, fused)
+        dsFenceBroken_fence_nail(mut m, mut out, mut r, fused, v(1.168, y_r - 0.015, z_f), v(0.0, 0.0, 1.0), nail_depth_7)
+    }
+
+    // 3. Fourteen pointed pickets (i=3 broken top + leaning tip, i=8 loose hanging, i=10 broken mid)
+    for i in 0i32..14i32 {
+        let px = dsFenceBroken_fence_lerp(-1.105, 1.105, i.to_f32() / 13.0)
+        let hw = 0.0475 + draw(mut r, -0.0014, 0.0014, fused)
+        let y_bot = 0.042 + draw(mut r, -0.006, 0.008, fused)
+        let y_sh = 0.960 + draw(mut r, -0.007, 0.007, fused)
+        let y_tip = 1.088 + draw(mut r, -0.010, 0.007, fused)
+        let pz = z_pick + draw(mut r, -0.0008, 0.0008, fused)
+
+        if i == 3 {
+            // Broken picket #1: snapped jaggedly above the top rail
+            let base_brk = 0.856f32
+            let yb = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            for k in 0u64..9u64 {
+                let slope = dsFenceBroken_fence_lerp(-0.024, 0.032, k.to_f32() / 8.0)
+                yb[k] = base_brk + slope + draw(mut r, -0.018, 0.018, fused)
+            }
+            dsFenceBroken_fence_jagged_picket(mut m, mut out, mut r, fused, px, pz, hw, hz_pick, y_bot, yb, true, false, y_sh, y_tip)
+            dsFenceBroken_fence_splinter_edge(mut m, mut out, mut r, fused, px, pz, hw, hz_pick, yb, true, 0.058)
+            dsFenceBroken_fence_picket_nails(mut m, mut out, mut r, fused, px, pz + hz_pick, true, true)
+
+            // Snapped-off pointed tip resting on ground leaning cleanly against picket 3
+            let yb_tip = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            for k in 0u64..9u64 {
+                yb_tip[k] = 0.028 + (yb[k] - base_brk) * 0.72 + draw(mut r, -0.006, 0.006, fused)
+            }
+            let alpha = 0.506f32
+            let tip_len = 0.236f32
+            let y_off = 0.026f32
+            let z_off = (pz + hz_pick) + (tip_len - 0.006) * Geometry.sin(alpha) + 0.002
+            m.xf = compose(compose(x0, trans(v(px + 0.006, y_off, z_off)), fused), dsFenceBroken_fence_rot_x(-alpha), fused)
+            dsFenceBroken_fence_jagged_picket(mut m, mut out, mut r, fused, 0.0, 0.0, hw, hz_pick, 0.112, yb_tip, false, true, 0.112, tip_len)
+            dsFenceBroken_fence_splinter_edge(mut m, mut out, mut r, fused, 0.0, 0.0, hw, hz_pick, yb_tip, false, 0.032)
+            m.xf = x0
+        } else if i == 8 {
+            // Loose hanging picket: pivoted on one bent rusted nail in the top rail
+            let ang = 0.340 + draw(mut r, -0.016, 0.016, fused)
+            let z_shift = 0.025f32
+            let xf1 = compose(x0, trans(v(px, y_top_r, pz + z_shift)), fused)
+            let xf2 = compose(xf1, rot_z(ang), fused)
+            let xf3 = compose(xf2, dsFenceBroken_fence_rot_x(0.005), fused)
+            m.xf = compose(xf3, trans(v(-px, -y_top_r, -pz)), fused)
+
+            m.st = dsFenceBroken_fence_pick_paint(mut r, 0.75, fused)
+            dsFenceBroken_fence_extruded_hex(mut m, mut out, px, pz, hw, hz_pick, 0.0026, y_bot, y_sh, y_tip)
+            // Loose torn nail protruding out the back at bottom rail level
+            dsFenceBroken_fence_nail(mut m, mut out, mut r, fused, v(px - 0.018, y_bot_r + 0.010, pz + hz_pick), v(0.0, 0.0, 1.0), 0.005)
+            m.st = dsFenceBroken_fence_pick_rust(mut r, fused)
+            mb_cyl(mut m, mut out,
+                   v(px - 0.018, y_bot_r + 0.010, pz - hz_pick - 0.016),
+                   v(px - 0.018, y_bot_r + 0.010, pz + hz_pick + 0.005),
+                   0.0014, 0.0014, 6, false)
+            m.xf = x0
+
+            // Single bent pivot nail connecting top rail solidly through the hanging picket
+            let n_start = v(px, y_top_r, z_rail - 0.004)
+            let n_end = v(px, y_top_r - 0.005, pz + z_shift + hz_pick + 0.003)
+            m.st = dsFenceBroken_fence_pick_rust(mut r, fused)
+            mb_cyl(mut m, mut out, n_start, n_end, 0.0016, 0.0016, 6, false)
+            dsFenceBroken_fence_nail(mut m, mut out, mut r, fused, n_end, norm(sub(n_end, n_start)), 0.001)
+
+            // Bent leftover nail stuck in the bottom rail where picket 8 tore away
+            let b_start = v(px + 0.020, y_bot_r - 0.011, z_rail + hz_rail - 0.006)
+            let b_end = v(px + 0.023, y_bot_r - 0.019, z_rail + hz_rail + 0.019)
+            m.st = dsFenceBroken_fence_pick_rust(mut r, fused)
+            mb_cyl(mut m, mut out, b_start, b_end, 0.0014, 0.0014, 6, false)
+            dsFenceBroken_fence_nail(mut m, mut out, mut r, fused, b_end, norm(sub(b_end, b_start)), 0.0006)
+        } else if i == 10 {
+            // Broken picket #2: snapped cleanly out in the middle between bottom and top rails
+            let y_low = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            let y_high = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            for k in 0u64..9u64 {
+                let u = k.to_f32() / 8.0
+                y_low[k] = 0.405 + dsFenceBroken_fence_lerp(-0.028, 0.024, u) + draw(mut r, -0.016, 0.016, fused)
+                y_high[k] = 0.590 + dsFenceBroken_fence_lerp(-0.022, 0.030, u) + draw(mut r, -0.016, 0.016, fused)
+            }
+            dsFenceBroken_fence_jagged_picket(mut m, mut out, mut r, fused, px, pz, hw, hz_pick, y_bot, y_low, true, false, y_sh, y_tip)
+            dsFenceBroken_fence_splinter_edge(mut m, mut out, mut r, fused, px, pz, hw, hz_pick, y_low, true, 0.056)
+            dsFenceBroken_fence_jagged_picket(mut m, mut out, mut r, fused, px, pz, hw, hz_pick, y_sh, y_high, false, true, y_sh, y_tip)
+            dsFenceBroken_fence_splinter_edge(mut m, mut out, mut r, fused, px, pz, hw, hz_pick, y_high, false, 0.054)
+            dsFenceBroken_fence_picket_nails(mut m, mut out, mut r, fused, px, pz + hz_pick, true, true)
+        } else {
+            // Intact pointed picket with slight organic twist/lean and damp lower edge
+            let tilt = draw(mut r, -0.009, 0.009, fused)
+            let xf1 = compose(x0, trans(v(px, y_bot_r, pz)), fused)
+            let xf2 = compose(xf1, rot_z(tilt), fused)
+            m.xf = compose(xf2, trans(v(-px, -y_bot_r, -pz)), fused)
+
+            let paint_mix = draw(mut r, 0.25, 0.85, fused)
+            m.st = dsFenceBroken_fence_pick_paint(mut r, paint_mix, fused)
+            dsFenceBroken_fence_extruded_hex(mut m, mut out, px, pz, hw, hz_pick, 0.0026, y_bot, y_sh, y_tip)
+            if gridlock.rng_chance(mut r, 0.45) {
+                m.st = finish(0x756B5Cu32, 8, 0.92, 0.0, 0.0)
+                dsFenceBroken_fence_frustum_box(mut m, mut out, px, pz, y_bot, y_bot + draw(mut r, 0.032, 0.055, fused),
+                                  hw + 0.0005, hz_pick + 0.0005, hw + 0.0002, hz_pick + 0.0002)
+            }
+            dsFenceBroken_fence_picket_nails(mut m, mut out, mut r, fused, px, pz + hz_pick, true, true)
+            m.xf = x0
+        }
+    }
+
+    m.xf = x0
+}
+
+// Test export for dsFenceBroken.
+// Original signature: dsFenceBroken(MB &m, unsigned seed); example call: dsFenceBroken(m, 123).
+// Uses `seed` for the original `seed` parameter; `mode` is unused.
+@export("grid_placed_dsFenceBroken")
+pub fn grid_placed_dsFenceBroken(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsFenceBroken(mut m, mut out, mut rng, false, seed)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

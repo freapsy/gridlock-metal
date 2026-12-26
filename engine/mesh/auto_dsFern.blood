@@ -1,0 +1,121 @@
+namespace mesh
+
+// Generated from yard_kit.h::dsFern
+
+priv fn gen_tube_count_dsFern(mut m: Builder, mut out: [Command], pts: [V3], count: u64, r: f32, seg: i32) {
+    if count == 0 { return }
+    for i in 1u64..count {
+        mb_cyl(mut m, mut out, pts[i-1u64], pts[i], r, r, seg, false)
+    }
+    for i in 0u64..count {
+        mb_ball(mut m, mut out, pts[i], v(r,r,r), seg, 4)
+    }
+}
+
+priv fn f_dsFern_mixc0(fused: bool, z_a: i32, z_b: i32, z_t: f32) -> i32 needs { Geometry, Extra } {
+    let z_ar: i32 = ((z_a >> 16i32) & 255i32)
+    let z_ag: i32 = ((z_a >> 8i32) & 255i32)
+    let z_ab: i32 = (z_a & 255i32)
+    let z_br: i32 = ((z_b >> 16i32) & 255i32)
+    let z_bg: i32 = ((z_b >> 8i32) & 255i32)
+    let z_bb: i32 = (z_b & 255i32)
+    let z_cr: i32 = ((mad(((z_br - z_ar)).to_f32(), z_t, z_ar.to_f32(), fused) + 0.5)).to_i32()
+    let z_cg: i32 = ((mad(((z_bg - z_ag)).to_f32(), z_t, z_ag.to_f32(), fused) + 0.5)).to_i32()
+    let z_cb: i32 = ((mad(((z_bb - z_ab)).to_f32(), z_t, z_ab.to_f32(), fused) + 0.5)).to_i32()
+    return (((z_cr << 16i32) | (z_cg << 8i32)) | z_cb)
+}
+
+priv fn f_dsFern_P_at1(fused: bool, z_th0: f32, z_span: f32, z_L: f32, z_base: V3, z_dir: V3, z_up: V3, z_side: V3, z_sway: f32, z_s: f32) -> V3 needs { Geometry, Extra } {
+    let z_th: f32 = mad((-(z_span)), z_s, z_th0, fused)
+    let z_h: f32 = ((z_L * (Geometry.sin(z_th0) - Geometry.sin(z_th))) / z_span)
+    let z_v: f32 = ((z_L * (Geometry.cos(z_th) - Geometry.cos(z_th0))) / z_span)
+    return add(add(add(z_base, scale(z_dir, z_h)), scale(z_up, z_v)), scale(z_side, ((z_sway * z_s) * z_s)))
+}
+
+priv fn f_dsFern_T_at2(fused: bool, z_th0: f32, z_span: f32, z_dir: V3, z_L: f32, z_up: V3, z_side: V3, z_sway: f32, z_s: f32) -> V3 needs { Geometry, Extra } {
+    let z_th: f32 = mad((-(z_span)), z_s, z_th0, fused)
+    return norm(add(add(scale(z_dir, (Geometry.cos(z_th) * z_L)), scale(z_up, (Geometry.sin(z_th) * z_L))), scale(z_side, ((2.0 * z_sway) * z_s))))
+}
+
+priv fn model_dsFern(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_up: V3 = v(0.0, 1.0, 0.0)
+    m.st = finish(0x5A4526u32, 11i32, 0.9, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(0.0, 0.045, 0.0), v(0.06, 0.045, 0.06), 10i32, 6i32)
+    let z_fronds: i32 = (9i32 + gridlock.rng_i(mut rng, 4i32))
+    for z_f in 0i32..z_fronds {
+        let z_ang: f32 = (((6.28318530717959f32 * z_f.to_f32()) / z_fronds.to_f32()) + draw(mut rng, -0.22, 0.22, fused))
+        let z_dir: V3 = v(Geometry.cos(z_ang), 0.0, Geometry.sin(z_ang))
+        let z_side: V3 = v((-(Geometry.sin(z_ang))), 0.0, Geometry.cos(z_ang))
+        let z_base: V3 = add(scale(z_dir, 0.03), v(0.0, 0.05, 0.0))
+        let z_L: f32 = draw(mut rng, 0.5, 0.7, fused)
+        let z_th0: f32 = draw(mut rng, 1.02, 1.36, fused)
+        let z_tip: f32 = draw(mut rng, -0.48, 0.1, fused)
+        let z_span: f32 = (z_th0 - z_tip)
+        let z_sway: f32 = draw(mut rng, -0.07, 0.07, fused)
+        let z_brown: bool = gridlock.rng_chance(mut rng, 0.4)
+        let z_autumn: f32 = (if z_brown { draw(mut rng, 0.62, 1.0, fused) } else { draw(mut rng, 0.0, 0.3, fused) })
+        let z_gcol: i32 = f_dsFern_mixc0(fused, 4090403i32, 7247412i32, draw(mut rng, 0.0, 1.0, fused))
+        let z_acol: i32 = f_dsFern_mixc0(fused, 9131552i32, 10976302i32, draw(mut rng, 0.0, 1.0, fused))
+        let z_stemCol: i32 = f_dsFern_mixc0(fused, z_gcol, 8084268i32, smaller(1.0, larger(0.0, mad(z_autumn, 0.8, 0.15, fused))))
+        m.st = finish(z_stemCol.to_u32(), 11i32, draw(mut rng, 0.78, 0.9, fused), 0.0, 0.0)
+        let z_pts: [V3; 512] = [zero(); 512]
+        let _len_z_pts: u64 = 0u64
+        for z_i in 0i32..10i32 {
+            z_pts[_len_z_pts] = f_dsFern_P_at1(fused, z_th0, z_span, z_L, z_base, z_dir, z_up, z_side, z_sway, (z_i.to_f32() / 9.0))
+            _len_z_pts = (_len_z_pts + 1u64)
+        }
+        gen_tube_count_dsFern(mut m, mut out, z_pts, _len_z_pts, draw(mut rng, 0.004, 0.006, fused), 6i32)
+        let z_pairs: i32 = (12i32 + gridlock.rng_i(mut rng, 4i32))
+        let z_lpMax: f32 = draw(mut rng, 0.1, 0.135, fused)
+        for z_k in 0i32..z_pairs {
+            let z_s: f32 = (0.11 + ((0.86 * (z_k.to_f32() + 0.5)) / z_pairs.to_f32()))
+            let z_env: f32 = Extra.power(Geometry.sin((3.14159265358979f32 * Extra.power(z_s, 0.75))), 0.8)
+            let z_len0: f32 = (z_lpMax * z_env)
+            let z_P: V3 = f_dsFern_P_at1(fused, z_th0, z_span, z_L, z_base, z_dir, z_up, z_side, z_sway, z_s)
+            let z_T: V3 = f_dsFern_T_at2(fused, z_th0, z_span, z_dir, z_L, z_up, z_side, z_sway, z_s)
+            let z_U: V3 = norm(cross(z_up, z_T))
+            for _j_1 in 0i32..2i32 {
+                let z_sd: i32 = (-1i32 + (_j_1 * 2i32))
+                if gridlock.rng_chance(mut rng, 0.05) {
+                    continue
+                }
+                let z_len: f32 = (z_len0 * draw(mut rng, 0.9, 1.08, fused))
+                if (z_len < 0.018) {
+                    continue
+                }
+                let z_out: V3 = scale(z_U, z_sd.to_f32())
+                let z_w: f32 = (z_len * 0.115)
+                let z_droop: f32 = draw(mut rng, 0.8, 1.7, fused)
+                let z_lift: f32 = (z_len * 0.055)
+                let z_dr2: f32 = (((z_droop * 0.25) * z_len) * z_len)
+                let z_dr1: f32 = ((z_droop * z_len) * z_len)
+                let z_A: V3 = add(z_P, scale(z_T, 0.002))
+                let z_B: V3 = sub(add(add(z_P, scale(z_out, (0.5 * z_len))), scale(z_T, (0.15 * z_w))), scale(z_up, z_dr2))
+                let z_C: V3 = sub(add(add(z_P, scale(z_out, z_len)), scale(z_T, (0.55 * z_w))), scale(z_up, z_dr1))
+                let z_Lp: V3 = add(add(add(z_P, scale(z_out, (0.5 * z_len))), scale(z_T, (1.15 * z_w))), scale(z_up, (z_lift - z_dr2)))
+                let z_Rp: V3 = add(add(add(z_P, scale(z_out, (0.5 * z_len))), scale(z_T, (-0.85 * z_w))), scale(z_up, (z_lift - z_dr2)))
+                let z_tt: f32 = smaller(1.0, larger(0.0, (mad(z_autumn, 0.85, (z_s * 0.35), fused) + draw(mut rng, -0.18, 0.18, fused))))
+                m.st = finish((f_dsFern_mixc0(fused, z_gcol, z_acol, z_tt)).to_u32(), 11i32, draw(mut rng, 0.72, 0.92, fused), 0.0, 0.0)
+                mb_quad(mut m, mut out, z_A, z_Lp, z_C, z_B)
+                mb_quad(mut m, mut out, z_B, z_C, z_Lp, z_A)
+                mb_quad(mut m, mut out, z_A, z_B, z_C, z_Rp)
+                mb_quad(mut m, mut out, z_Rp, z_C, z_B, z_A)
+            }
+        }
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsFern")
+pub fn grid_placed_dsFern(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsFern(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

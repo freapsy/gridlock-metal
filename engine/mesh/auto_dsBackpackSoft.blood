@@ -1,0 +1,417 @@
+namespace mesh
+
+@derive(Copy) struct dsBackpackSoft_BpProf { w: f32, d: f32 }
+
+priv fn dsBackpackSoft_bp_clamp(x: f32, a: f32, b: f32) -> f32 {
+    if !(x >= a) { a } else if x > b { b } else { x }
+}
+
+priv fn dsBackpackSoft_bp_rot_x(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, t), z: v(0.0, -t, c), p: zero() }
+}
+
+priv fn dsBackpackSoft_bp_prof(y: f32) -> dsBackpackSoft_BpProf {
+    let yl = [-0.218f32, -0.214, -0.207, -0.196, -0.180, -0.155, -0.120, -0.075, -0.022, 0.035, 0.092, 0.140, 0.176, 0.196, 0.203]
+    let wl = [0.039f32, 0.070, 0.099, 0.122, 0.134, 0.141, 0.142, 0.142, 0.141, 0.138, 0.133, 0.127, 0.120, 0.110, 0.087]
+    let dl = [0.016f32, 0.030, 0.043, 0.053, 0.061, 0.066, 0.068, 0.069, 0.069, 0.068, 0.066, 0.063, 0.059, 0.055, 0.043]
+    let i = 0u64
+    loop {
+        if !(i < 13u64 && y > yl[i + 1u64]) { break }
+        i += 1u64
+        continue
+    }
+    let f = dsBackpackSoft_bp_clamp((y - yl[i]) / (yl[i + 1u64] - yl[i]), 0.0, 1.0)
+    dsBackpackSoft_BpProf { w: wl[i] + (wl[i + 1u64] - wl[i]) * f, d: dl[i] + (dl[i + 1u64] - dl[i]) * f }
+}
+
+priv fn dsBackpackSoft_bp_lump_f(y: f32, a: f32) -> f32 needs { Geometry } {
+    0.0018 * Geometry.sin(y * 31.0 + 1.3) * (1.0 - a * a)
+}
+
+priv fn dsBackpackSoft_bp_lump_b(y: f32, a: f32) -> f32 needs { Geometry } {
+    0.0013 * Geometry.sin(y * 27.0 + 2.4) * (1.0 - a * a)
+}
+
+priv fn dsBackpackSoft_bp_front(y: f32, t: f32) -> V3 needs { Geometry, Extra } {
+    let pr = dsBackpackSoft_bp_prof(y)
+    let tt = dsBackpackSoft_bp_clamp(t, -1.0, 1.0)
+    let a = absolute(tt)
+    let cx: f32 = 0.014
+    let xf = cx - pr.d
+    let xs = cx - 0.56 * pr.d
+    let x = xf + (xs - xf) * Extra.power(a, 2.2) - dsBackpackSoft_bp_lump_f(y, a)
+    v(x, y, pr.w * tt)
+}
+
+priv fn dsBackpackSoft_bp_back(y: f32, t: f32) -> V3 needs { Geometry, Extra } {
+    let pr = dsBackpackSoft_bp_prof(y)
+    let tt = dsBackpackSoft_bp_clamp(t, -1.0, 1.0)
+    let a = absolute(tt)
+    let cx: f32 = 0.014
+    let xb = cx + pr.d
+    let xs = cx - 0.56 * pr.d
+    let x = xb + (xs - xb) * Extra.power(a, 2.0) + dsBackpackSoft_bp_lump_b(y, a)
+    v(x, y, pr.w * tt)
+}
+
+priv fn dsBackpackSoft_bp_front_z(y: f32, z: f32) -> V3 needs { Geometry, Extra } {
+    let pr = dsBackpackSoft_bp_prof(y)
+    let t = dsBackpackSoft_bp_clamp(z / pr.w, -1.0, 1.0)
+    let a = absolute(t)
+    let cx: f32 = 0.014
+    let xf = cx - pr.d
+    let xs = cx - 0.56 * pr.d
+    let x = xf + (xs - xf) * Extra.power(a, 2.2) - dsBackpackSoft_bp_lump_f(y, a)
+    v(x, y, z)
+}
+
+priv fn dsBackpackSoft_bp_back_z(y: f32, z: f32) -> V3 needs { Geometry, Extra } {
+    let pr = dsBackpackSoft_bp_prof(y)
+    let t = dsBackpackSoft_bp_clamp(z / pr.w, -1.0, 1.0)
+    let a = absolute(t)
+    let cx: f32 = 0.014
+    let xb = cx + pr.d
+    let xs = cx - 0.56 * pr.d
+    let x = xb + (xs - xb) * Extra.power(a, 2.0) + dsBackpackSoft_bp_lump_b(y, a)
+    v(x, y, z)
+}
+
+priv fn dsBackpackSoft_bp_side_z(y: f32, x: f32, sg: f32) -> V3 needs { Extra } {
+    let pr = dsBackpackSoft_bp_prof(y)
+    let cx: f32 = 0.014
+    let xf = cx - pr.d
+    let xb = cx + pr.d
+    let xs = cx - 0.56 * pr.d
+    let t = if x >= xs {
+        Extra.power(dsBackpackSoft_bp_clamp((xb - x) / (xb - xs), 0.0, 1.0), 0.5)
+    } else {
+        Extra.power(dsBackpackSoft_bp_clamp((x - xf) / (xs - xf), 0.0, 1.0), 1.0 / 2.2)
+    }
+    v(x, y, sg * pr.w * t)
+}
+
+priv fn dsBackpackSoft_bp_pock_x(y: f32, z: f32) -> V3 needs { Geometry, Extra } {
+    let b = dsBackpackSoft_bp_front_z(y, z)
+    let u = dsBackpackSoft_bp_clamp(z / 0.095, -1.0, 1.0)
+    let vv = dsBackpackSoft_bp_clamp((y + 0.067) / 0.085, -1.0, 1.0)
+    let bu = Extra.power(larger(0.0, 1.0 - u * u), 0.55)
+    let bv = Extra.power(larger(0.0, 1.0 - vv * vv), 0.50)
+    v(b.x - 0.003 - 0.024 * bu * bv, y, z)
+}
+
+priv fn dsBackpackSoft_bp_arc_base(y: f32, k: u64) -> V3 needs { Geometry, Extra } {
+    let tt = [0.62f32, 0.80, 0.94, 1.0, 0.92, 0.78, 0.62]
+    if k <= 3u64 { dsBackpackSoft_bp_front(y, tt[k]) } else { dsBackpackSoft_bp_back(y, tt[k]) }
+}
+
+priv fn dsBackpackSoft_bp_arc_p(y: f32, k: u64, sg: f32, off: f32) -> V3 needs { Geometry, Extra } {
+    let p = dsBackpackSoft_bp_arc_base(y, k)
+    let pz = p.z * sg
+    let rx = p.x - 0.014
+    let rz = pz
+    let l0 = Geometry.sqrt(rx * rx + rz * rz)
+    let l = if l0 < 0.0001 { 1.0 } else { l0 }
+    v(p.x + rx / l * off, p.y, pz + rz / l * off)
+}
+
+priv fn dsBackpackSoft_bp_mz_p(w: f32, s: f32, hw: f32) -> V3 needs { Geometry, Extra } {
+    let z = 0.104 * w
+    let y = 0.126 + 0.046 * (1.0 - w * w)
+    let dy = -0.092 * w
+    let dz: f32 = 0.104
+    let il = 1.0 / Geometry.sqrt(dy * dy + dz * dz)
+    let h = hw * s
+    dsBackpackSoft_bp_front_z(y + dz * il * h, z - dy * il * h)
+}
+
+priv fn dsBackpackSoft_bp_pz_p(w: f32, s: f32, hw: f32) -> V3 needs { Geometry, Extra } {
+    let z = 0.090 * w
+    let y = -0.004 + 0.009 * (1.0 - w * w)
+    let dy = -0.018 * w
+    let dz: f32 = 0.090
+    let il = 1.0 / Geometry.sqrt(dy * dy + dz * dz)
+    let h = hw * s
+    dsBackpackSoft_bp_pock_x(y + dz * il * h, z - dy * il * h)
+}
+
+priv fn dsBackpackSoft_bp_mesh_p(y: f32, u: f32, sg: f32) -> V3 needs { Extra } {
+    let x = -0.044 + 0.043 * (u + 1.0)
+    let b = dsBackpackSoft_bp_side_z(y, x, sg)
+    let vv = dsBackpackSoft_bp_clamp((y + 0.101) / 0.065, -1.0, 1.0)
+    let bu = Extra.power(larger(0.0, 1.0 - u * u), 0.55)
+    let bv = Extra.power(larger(0.0, 1.0 - vv * vv), 0.50)
+    v(x, y, sg * (absolute(b.z) - 0.0040 + 0.0110 * bu * bv))
+}
+
+priv fn dsBackpackSoft_bp_q4(mut m: Builder, mut out: [Command], a: V3, b: V3, c: V3, d: V3, sg: f32) {
+    if sg > 0.0 {
+        mb_quad(mut m, mut out, a, b, c, d)
+    } else {
+        mb_quad(mut m, mut out, b, a, d, c)
+    }
+}
+
+priv fn dsBackpackSoft_bp_zip_strip(mut m: Builder, mut out: [Command], pocket: bool, hw: f32, segs: i32, off: f32) needs { Geometry, Extra } {
+    let n = segs.to_f32()
+    for i in 0i32..segs {
+        let w0 = -1.0 + 2.0 * i.to_f32() / n
+        let w1 = -1.0 + 2.0 * (i + 1).to_f32() / n
+        let a = if pocket { dsBackpackSoft_bp_pz_p(w0, -1.0, hw) } else { dsBackpackSoft_bp_mz_p(w0, -1.0, hw) }
+        let b = if pocket { dsBackpackSoft_bp_pz_p(w1, -1.0, hw) } else { dsBackpackSoft_bp_mz_p(w1, -1.0, hw) }
+        let c = if pocket { dsBackpackSoft_bp_pz_p(w1, 1.0, hw) } else { dsBackpackSoft_bp_mz_p(w1, 1.0, hw) }
+        let d = if pocket { dsBackpackSoft_bp_pz_p(w0, 1.0, hw) } else { dsBackpackSoft_bp_mz_p(w0, 1.0, hw) }
+        mb_quad(mut m, mut out,
+            v(a.x - off, a.y, a.z),
+            v(b.x - off, b.y, b.z),
+            v(c.x - off, c.y, c.z),
+            v(d.x - off, d.y, d.z))
+    }
+}
+
+priv fn model_dsBackpackSoft(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let x0 = m.xf
+    let lrng = gridlock.rng_seed(123u32)
+    let cx: f32 = 0.014
+    let yl = [-0.218f32, -0.214, -0.207, -0.196, -0.180, -0.155, -0.120, -0.075, -0.022, 0.035, 0.092, 0.140, 0.176, 0.196, 0.203]
+
+    // Main soft backpack shell
+    let nc: i32 = 16
+    let ncf: f32 = 16.0
+    m.st = finish(0x586a4eu32, 11, 0.93, 0.0, 0.0)
+    for j in 0u64..14u64 {
+        let y0 = yl[j]
+        let y1 = yl[j + 1u64]
+        for i in 0i32..nc {
+            let t0 = -1.0 + 2.0 * i.to_f32() / ncf
+            let t1 = -1.0 + 2.0 * (i + 1).to_f32() / ncf
+            mb_quad(mut m, mut out, dsBackpackSoft_bp_front(y0, t0), dsBackpackSoft_bp_front(y0, t1), dsBackpackSoft_bp_front(y1, t1), dsBackpackSoft_bp_front(y1, t0))
+            mb_quad(mut m, mut out, dsBackpackSoft_bp_back(y0, t1), dsBackpackSoft_bp_back(y0, t0), dsBackpackSoft_bp_back(y1, t0), dsBackpackSoft_bp_back(y1, t1))
+        }
+    }
+    for i in 0i32..nc {
+        let t0 = -1.0 + 2.0 * i.to_f32() / ncf
+        let t1 = -1.0 + 2.0 * (i + 1).to_f32() / ncf
+        mb_quad(mut m, mut out, dsBackpackSoft_bp_front(yl[14u64], t0), dsBackpackSoft_bp_front(yl[14u64], t1), dsBackpackSoft_bp_back(yl[14u64], t1), dsBackpackSoft_bp_back(yl[14u64], t0))
+        mb_quad(mut m, mut out, dsBackpackSoft_bp_front(yl[0u64], t1), dsBackpackSoft_bp_front(yl[0u64], t0), dsBackpackSoft_bp_back(yl[0u64], t0), dsBackpackSoft_bp_back(yl[0u64], t1))
+    }
+
+    // Side gusset ribs and front/back reinforcement seams
+    m.st = finish(0x3a4a36u32, 11, 0.90, 0.0, 0.0)
+    for side in 0i32..2i32 {
+        let sg = if side == 0 { -1.0f32 } else { 1.0f32 }
+        for j in 0i32..10i32 {
+            let y0 = -0.028 + 0.0206 * j.to_f32()
+            let y1 = y0 + 0.0206
+            let f0 = dsBackpackSoft_bp_front(y0, sg * 0.92)
+            let f1 = dsBackpackSoft_bp_front(y1, sg * 0.92)
+            let b0 = dsBackpackSoft_bp_back(y0, sg * 0.92)
+            let b1 = dsBackpackSoft_bp_back(y1, sg * 0.92)
+            let p0 = dsBackpackSoft_bp_prof(y0)
+            let p1 = dsBackpackSoft_bp_prof(y1)
+            let r0 = v(cx - 0.56 * p0.d, y0, sg * (p0.w + 0.0032))
+            let r1 = v(cx - 0.56 * p1.d, y1, sg * (p1.w + 0.0032))
+            dsBackpackSoft_bp_q4(mut m, mut out, f1, f0, r0, r1, sg)
+            dsBackpackSoft_bp_q4(mut m, mut out, r1, r0, b0, b1, sg)
+        }
+    }
+    for j in 0i32..7i32 {
+        let y0 = 0.026 + 0.0183 * j.to_f32()
+        let y1 = y0 + 0.0183
+        let a = dsBackpackSoft_bp_front_z(y0, -0.0040)
+        let b = dsBackpackSoft_bp_front_z(y0, 0.0040)
+        let c = dsBackpackSoft_bp_front_z(y1, 0.0040)
+        let d = dsBackpackSoft_bp_front_z(y1, -0.0040)
+        mb_quad(mut m, mut out,
+            v(a.x - 0.0014, a.y, a.z),
+            v(b.x - 0.0014, b.y, b.z),
+            v(c.x - 0.0014, c.y, c.z),
+            v(d.x - 0.0014, d.y, d.z))
+    }
+    for side in 0i32..2i32 {
+        let zc = if side == 0 { -0.055f32 } else { 0.055f32 }
+        for j in 0i32..8i32 {
+            let y0 = -0.150 + 0.0375 * j.to_f32()
+            let y1 = y0 + 0.0375
+            let a = dsBackpackSoft_bp_back_z(y0, zc + 0.0032)
+            let b = dsBackpackSoft_bp_back_z(y0, zc - 0.0032)
+            let c = dsBackpackSoft_bp_back_z(y1, zc - 0.0032)
+            let d = dsBackpackSoft_bp_back_z(y1, zc + 0.0032)
+            mb_quad(mut m, mut out,
+                v(a.x + 0.0014, a.y, a.z),
+                v(b.x + 0.0014, b.y, b.z),
+                v(c.x + 0.0014, c.y, c.z),
+                v(d.x + 0.0014, d.y, d.z))
+        }
+    }
+
+    // Front pouch
+    m.st = finish(0x4d5f45u32, 11, 0.94, 0.0, 0.0)
+    for j in 0i32..7i32 {
+        let y0 = -0.152 + 0.170 * j.to_f32() / 7.0
+        let y1 = -0.152 + 0.170 * (j + 1).to_f32() / 7.0
+        for i in 0i32..10i32 {
+            let z0 = -0.095 + 0.190 * i.to_f32() / 10.0
+            let z1 = -0.095 + 0.190 * (i + 1).to_f32() / 10.0
+            mb_quad(mut m, mut out, dsBackpackSoft_bp_pock_x(y0, z0), dsBackpackSoft_bp_pock_x(y0, z1), dsBackpackSoft_bp_pock_x(y1, z1), dsBackpackSoft_bp_pock_x(y1, z0))
+        }
+    }
+
+    // Main zipper tape, teeth, end stops, slider, and pull tab
+    m.st = finish(0x232628u32, 11, 0.85, 0.0, 0.0)
+    dsBackpackSoft_bp_zip_strip(mut m, mut out, false, 0.0085, 14, 0.0012)
+    m.st = finish(0xb3afa4u32, 7, 0.48, 0.0, 0.55)
+    dsBackpackSoft_bp_zip_strip(mut m, mut out, false, 0.0026, 14, 0.0026)
+    let mw = [-0.92f32, -0.74, -0.56, -0.20, -0.02, 0.16, 0.34, 0.52, 0.70, 0.88]
+    for i in 0u64..10u64 {
+        let p = dsBackpackSoft_bp_mz_p(mw[i], 0.0, 0.0)
+        mb_box(mut m, mut out, v(p.x - 0.0040, p.y, p.z), v(0.0022, 0.0036, 0.0022), 0)
+    }
+    for e in 0i32..2i32 {
+        let w = if e == 0 { -1.0f32 } else { 1.0f32 }
+        let p = dsBackpackSoft_bp_mz_p(w, 0.0, 0.0)
+        mb_box(mut m, mut out, v(p.x - 0.0034, p.y, p.z), v(0.0024, 0.0072, 0.0030), 0)
+    }
+    m.st = finish(0x7c7f83u32, 7, 0.50, 0.0, 0.65)
+    let sp0 = dsBackpackSoft_bp_mz_p(-0.40, 0.0, 0.0)
+    let sp = v(sp0.x - 0.0045, sp0.y - 0.0015, sp0.z)
+    mb_roundBox(mut m, mut out, sp, v(0.0040, 0.0072, 0.0062), 0.0012)
+    let a1 = 0.20 + draw(mut lrng, -0.05, 0.05, fused)
+    m.st = finish(0x6a4526u32, 0, 0.72, 0.0, 0.0)
+    m.xf = compose(compose(x0, trans(v(sp.x - 0.0005, sp.y - 0.0135, sp.z - 0.001)), fused), dsBackpackSoft_bp_rot_x(a1), fused)
+    mb_box(mut m, mut out, zero(), v(0.0022, 0.0120, 0.0052), 0)
+    m.st = finish(0x909396u32, 7, 0.50, 0.0, 0.70)
+    mb_box(mut m, mut out, v(0.0, -0.0125, 0.0), v(0.0024, 0.0038, 0.0055), 0)
+    m.xf = x0
+
+    // Front pocket zipper tape, teeth, end stops, slider, and pull tab
+    m.st = finish(0x232628u32, 11, 0.85, 0.0, 0.0)
+    dsBackpackSoft_bp_zip_strip(mut m, mut out, true, 0.0080, 12, 0.0012)
+    m.st = finish(0xb3afa4u32, 7, 0.48, 0.0, 0.55)
+    dsBackpackSoft_bp_zip_strip(mut m, mut out, true, 0.0024, 12, 0.0024)
+    let pw = [-0.90f32, -0.70, -0.50, -0.10, 0.10, 0.55, 0.75, 0.92]
+    for i in 0u64..8u64 {
+        let p = dsBackpackSoft_bp_pz_p(pw[i], 0.0, 0.0)
+        mb_box(mut m, mut out, v(p.x - 0.0036, p.y, p.z), v(0.0018, 0.0032, 0.0018), 0)
+    }
+    for e in 0i32..2i32 {
+        let w = if e == 0 { -1.0f32 } else { 1.0f32 }
+        let p = dsBackpackSoft_bp_pz_p(w, 0.0, 0.0)
+        mb_box(mut m, mut out, v(p.x - 0.0030, p.y, p.z), v(0.0020, 0.0062, 0.0028), 0)
+    }
+    m.st = finish(0x7c7f83u32, 7, 0.50, 0.0, 0.65)
+    let pp0 = dsBackpackSoft_bp_pz_p(0.34, 0.0, 0.0)
+    let pp = v(pp0.x - 0.0045, pp0.y - 0.0010, pp0.z)
+    mb_roundBox(mut m, mut out, pp, v(0.0036, 0.0066, 0.0056), 0.0011)
+    let a2 = -0.16 + draw(mut lrng, -0.05, 0.05, fused)
+    m.st = finish(0x6a4526u32, 0, 0.72, 0.0, 0.0)
+    m.xf = compose(compose(x0, trans(v(pp.x - 0.0005, pp.y - 0.0125, pp.z - 0.001)), fused), dsBackpackSoft_bp_rot_x(a2), fused)
+    mb_box(mut m, mut out, zero(), v(0.0020, 0.0110, 0.0046), 0)
+    m.st = finish(0x909396u32, 7, 0.50, 0.0, 0.70)
+    mb_box(mut m, mut out, v(0.0, -0.0115, 0.0), v(0.0022, 0.0035, 0.0049), 0)
+    m.xf = x0
+
+    // Side mesh pockets and elastic top rims
+    m.st = finish(0x394138u32, 11, 0.95, 0.0, 0.0)
+    for side in 0i32..2i32 {
+        let sg = if side == 0 { -1.0f32 } else { 1.0f32 }
+        for j in 0i32..5i32 {
+            let y0 = -0.166 + 0.130 * j.to_f32() / 5.0
+            let y1 = -0.166 + 0.130 * (j + 1).to_f32() / 5.0
+            for i in 0i32..8i32 {
+                let u0 = -1.0 + 2.0 * i.to_f32() / 8.0
+                let u1 = -1.0 + 2.0 * (i + 1).to_f32() / 8.0
+                dsBackpackSoft_bp_q4(mut m, mut out, dsBackpackSoft_bp_mesh_p(y0, u0, sg), dsBackpackSoft_bp_mesh_p(y0, u1, sg), dsBackpackSoft_bp_mesh_p(y1, u1, sg), dsBackpackSoft_bp_mesh_p(y1, u0, sg), sg)
+            }
+        }
+    }
+    m.st = finish(0x1c1f20u32, 23, 0.80, 0.0, 0.0)
+    for side in 0i32..2i32 {
+        let sg = if side == 0 { -1.0f32 } else { 1.0f32 }
+        let tp = [
+            dsBackpackSoft_bp_arc_p(-0.041, 0u64, sg, 0.0020),
+            dsBackpackSoft_bp_arc_p(-0.041, 1u64, sg, 0.0020),
+            dsBackpackSoft_bp_arc_p(-0.041, 2u64, sg, 0.0020),
+            dsBackpackSoft_bp_arc_p(-0.041, 3u64, sg, 0.0020),
+            dsBackpackSoft_bp_arc_p(-0.041, 4u64, sg, 0.0020),
+            dsBackpackSoft_bp_arc_p(-0.041, 5u64, sg, 0.0020),
+            dsBackpackSoft_bp_arc_p(-0.041, 6u64, sg, 0.0020)
+        ]
+        mb_tube(mut m, mut out, tp, 0.0035, 20)
+    }
+
+    // Side compression straps and buckles
+    let sy = [0.030f32, 0.105]
+    m.st = finish(0x2a2d2cu32, 11, 0.90, 0.0, 0.0)
+    for side in 0i32..2i32 {
+        let sg = if side == 0 { -1.0f32 } else { 1.0f32 }
+        for h in 0u64..2u64 {
+            let ys = sy[h]
+            let ylo = ys - 0.010
+            let yhi = ys + 0.010
+            for k in 0u64..6u64 {
+                let a = dsBackpackSoft_bp_arc_p(ylo, k, sg, 0.0038)
+                let b = dsBackpackSoft_bp_arc_p(ylo, k + 1u64, sg, 0.0038)
+                let c = dsBackpackSoft_bp_arc_p(yhi, k + 1u64, sg, 0.0038)
+                let d = dsBackpackSoft_bp_arc_p(yhi, k, sg, 0.0038)
+                dsBackpackSoft_bp_q4(mut m, mut out, a, b, c, d, sg)
+                let ai = dsBackpackSoft_bp_arc_p(ylo, k, sg, -0.0040)
+                let bi = dsBackpackSoft_bp_arc_p(ylo, k + 1u64, sg, -0.0040)
+                let di = dsBackpackSoft_bp_arc_p(yhi, k, sg, -0.0040)
+                let ci = dsBackpackSoft_bp_arc_p(yhi, k + 1u64, sg, -0.0040)
+                dsBackpackSoft_bp_q4(mut m, mut out, ai, bi, b, a, sg)
+                dsBackpackSoft_bp_q4(mut m, mut out, d, c, ci, di, sg)
+            }
+        }
+    }
+    for side in 0i32..2i32 {
+        let sg = if side == 0 { -1.0f32 } else { 1.0f32 }
+        for h in 0u64..2u64 {
+            let ys = sy[h]
+            let pr = dsBackpackSoft_bp_prof(ys)
+            let xs = cx - 0.56 * pr.d
+            let zc = sg * (pr.w + 0.0055)
+            m.st = finish(0x1f2326u32, 0, 0.58, 0.0, 0.0)
+            mb_roundBox(mut m, mut out, v(xs, ys, zc), v(0.021, 0.0135, 0.0030), 0.0012)
+            mb_box(mut m, mut out, v(xs + 0.007, ys, zc), v(0.005, 0.009, 0.0033), 0)
+            m.st = finish(0x2a2d2cu32, 11, 0.90, 0.0, 0.0)
+            mb_box(mut m, mut out, v(xs + 0.010, ys - 0.025, sg * (pr.w + 0.0050)), v(0.007, 0.014, 0.0026), 0)
+        }
+    }
+
+    // Top carry handle, rubber grip, and stitched anchor patches
+    m.st = finish(0x2e3135u32, 11, 0.90, 0.0, 0.0)
+    let hp = [
+        v(0.012, 0.196, -0.052),
+        v(0.012, 0.2015, -0.048),
+        v(0.012, 0.2065, -0.034),
+        v(0.012, 0.2085, -0.012),
+        v(0.012, 0.2085, 0.012),
+        v(0.012, 0.2065, 0.034),
+        v(0.012, 0.2015, 0.048),
+        v(0.012, 0.196, 0.052)
+    ]
+    mb_tube(mut m, mut out, hp, 0.0085, 20)
+    m.st = finish(0x464a50u32, 23, 0.82, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.012, 0.2085, -0.020), v(0.012, 0.2085, 0.020), 0.0105, 0.0105, 20, true)
+    m.st = finish(0x3b3e42u32, 11, 0.88, 0.0, 0.0)
+    for side in 0i32..2i32 {
+        let e = if side == 0 { -1.0f32 } else { 1.0f32 }
+        mb_roundBox(mut m, mut out, v(0.006, 0.2005, 0.052 * e), v(0.013, 0.0045, 0.0105), 0.0012)
+    }
+    m.xf = x0
+}
+
+@export("grid_placed_dsBackpackSoft")
+pub fn grid_placed_dsBackpackSoft(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsBackpackSoft(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

@@ -1,0 +1,284 @@
+namespace mesh
+
+// Generated from yard_kit.h::dsPicnic
+
+priv fn f_dsPicnic_clothH0(fused: bool, z_x: f32, z_z: f32) -> f32 needs { Geometry, Extra } {
+    let z_a: f32 = mad(0.5, Geometry.sin(mad(0.6, Geometry.sin(mad(z_z, 4.6, (-((z_x * 1.3))), fused)), mad(z_x, 5.6, (z_z * 2.1), fused), fused)), 0.5, fused)
+    let z_b: f32 = mad(0.5, Geometry.sin(mad(0.8, Geometry.sin(mad(z_x, 3.5, (z_z * 2.2), fused)), mad(z_z, 6.4, (-((z_x * 1.8))), fused), fused)), 0.5, fused)
+    let z_h: f32 = mad((0.008 * z_a), z_a, ((0.006 * z_b) * z_b), fused)
+    let z_ex: f32 = smaller(1.0, larger(0.0, ((0.8 - absolute(z_x)) / 0.16)))
+    let z_ez: f32 = smaller(1.0, larger(0.0, ((0.7 - absolute(z_z)) / 0.16)))
+    let z_e: f32 = (if (z_ex < z_ez) { z_ex } else { z_ez })
+    return mad(z_h, z_e, 0.0035, fused)
+}
+
+priv fn f_dsPicnic_addApple1(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_stemMat: Finish, z_leafMat: Finish, z_c: V3, z_skin: Finish, z_ang: f32, z_leaf: bool) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(z_c), fused), rot_y(z_ang), fused)
+    m.st = z_skin
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.047, 0.043, 0.047), 12i32, 7i32)
+    m.st = z_stemMat
+    mb_cyl(mut m, mut out, v(0.0, 0.034, 0.0), v(0.008, 0.061, 0.004), 0.0035, 0.0025, 6i32, true)
+    if z_leaf {
+        m.st = z_leafMat
+        let z_p0: V3 = v(0.006, 0.056, 0.002)
+        let z_p1: V3 = v(0.018, 0.064, -0.004)
+        let z_p2: V3 = v(0.041, 0.061, 0.012)
+        let z_p3: V3 = v(0.024, 0.054, 0.016)
+        mb_quad(mut m, mut out, z_p0, z_p1, z_p2, z_p3)
+        mb_quad(mut m, mut out, z_p3, z_p2, z_p1, z_p0)
+    }
+}
+
+priv fn model_dsPicnic(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_X0: Transform = m.xf
+    let z_clothRed: Finish = finish(0xC84036u32, 11i32, 0.93, 0.0, 0.0)
+    let z_clothCream: Finish = finish(0xEFE3C8u32, 11i32, 0.9, 0.0, 0.0)
+    let z_wicker: Finish = finish(0xAD7742u32, 8i32, 0.86, 0.0, 0.0)
+    let z_wickerDark: Finish = finish(0x86572Au32, 8i32, 0.9, 0.0, 0.0)
+    let z_wickerLight: Finish = finish(0xCA9B5Eu32, 8i32, 0.82, 0.0, 0.0)
+    let z_leather: Finish = finish(0x6B4428u32, 8i32, 0.88, 0.0, 0.0)
+    let z_steel: Finish = finish(0xC2C7CCu32, 7i32, 0.45, 0.0, 0.85)
+    let z_darkSteel: Finish = finish(0x4F555Au32, 7i32, 0.5, 0.0, 0.75)
+    let z_whiteCeramic: Finish = finish(0xF0ECE2u32, 0i32, 0.5, 0.0, 0.0)
+    let z_woodBoard: Finish = finish(0x8E5F39u32, 8i32, 0.82, 0.0, 0.0)
+    let z_crust: Finish = finish(0xBA7030u32, 0i32, 0.86, 0.0, 0.0)
+    let z_score: Finish = finish(0x6A3F1Fu32, 0i32, 0.9, 0.0, 0.0)
+    let z_stemMat: Finish = finish(0x5B3D24u32, 8i32, 0.9, 0.0, 0.0)
+    let z_leafMat: Finish = finish(0x507B2Eu32, 0i32, 0.8, 0.0, 0.0)
+    let z_appleRed: Finish = finish(0xC33A2Fu32, 0i32, 0.48, 0.0, 0.0)
+    let z_appleGreen: Finish = finish(0x9CB33Eu32, 0i32, 0.5, 0.0, 0.0)
+    let z_grassMat: Finish = finish(0x5F8A36u32, 0i32, 0.9, 0.0, 0.0)
+    let z_grassDark: Finish = finish(0x4B7330u32, 0i32, 0.92, 0.0, 0.0)
+    let z_thermosGreen: Finish = finish(0x2D5945u32, 17i32, 0.5, 0.0, 0.0)
+    let z_rubber: Finish = finish(0x2B2E30u32, 23i32, 0.82, 0.0, 0.0)
+    let z_glassGreen: Finish = finish(0x2F5C3Eu32, 0i32, 0.16, 0.0, 0.0)
+    let z_labelCream: Finish = finish(0xE9DCC0u32, 0i32, 0.78, 0.0, 0.0)
+    let z_labelBand: Finish = finish(0x8A2F2Au32, 0i32, 0.8, 0.0, 0.0)
+    let z_corkMat: Finish = finish(0xB58A5Cu32, 8i32, 0.9, 0.0, 0.0)
+    m.xf = z_X0
+    let z_NX: i32 = 14i32
+    let z_NZ: i32 = 12i32
+    let z_gp: [[V3; 13]; 15] = [[zero(); 13]; 15]
+    for z_i in 0i32..15i32 {
+        for z_j in 0i32..13i32 {
+            let z_x: f32 = (-0.8 + ((1.6 * z_i.to_f32()) / ((14i32)).to_f32()))
+            let z_z: f32 = (-0.7 + ((1.4 * z_j.to_f32()) / ((12i32)).to_f32()))
+            let z_px: f32 = z_x
+            let z_pz: f32 = z_z
+            let z_y: f32 = 0.0
+            if ((((z_i == 0i32) || (z_i == (14i32))) || (z_j == 0i32)) || (z_j == (12i32))) {
+                z_y = 0.002
+            } else {
+                z_px = (z_px + draw(mut rng, -0.012, 0.012, fused))
+                z_pz = (z_pz + draw(mut rng, -0.012, 0.012, fused))
+                z_y = (f_dsPicnic_clothH0(fused, z_px, z_pz) + draw(mut rng, -0.0015, 0.0015, fused))
+                z_y = smaller(0.019, larger(0.0035, z_y))
+            }
+            z_gp[z_i.to_u64()][z_j.to_u64()] = v(z_px, z_y, z_pz)
+        }
+    }
+    let _hi_1: i32 = (14i32)
+    for z_i_2 in 0i32.._hi_1 {
+        let _hi_2: i32 = (12i32)
+        for z_j_2 in 0i32.._hi_2 {
+            if ((((z_i_2 == 0i32) || (z_i_2 == ((14i32) - 1i32))) || (z_j_2 == 0i32)) || (z_j_2 == ((12i32) - 1i32))) {
+                m.st = z_clothCream
+            } else {
+                m.st = z_clothRed
+            }
+            mb_quad(mut m, mut out, z_gp[z_i_2.to_u64()][z_j_2.to_u64()], z_gp[z_i_2.to_u64()][((z_j_2 + 1i32)).to_u64()], z_gp[((z_i_2 + 1i32)).to_u64()][((z_j_2 + 1i32)).to_u64()], z_gp[((z_i_2 + 1i32)).to_u64()][z_j_2.to_u64()])
+        }
+    }
+    m.xf = z_X0
+    let z_tufts: [[f32; 2]; 6] = [[-0.87, -0.76], [0.86, -0.76], [-0.86, 0.76], [0.87, 0.76], [-0.21, -0.79], [0.24, 0.79]]
+    for z_t in 0i32..6i32 {
+        for z_b in 0i32..4i32 {
+            m.st = (if ((z_b & 1i32) != 0i32) { z_grassDark } else { z_grassMat })
+            let z_bx: f32 = (z_tufts[z_t.to_u64()][0u64] + draw(mut rng, -0.025, 0.025, fused))
+            let z_bz: f32 = (z_tufts[z_t.to_u64()][1u64] + draw(mut rng, -0.025, 0.025, fused))
+            let z_th: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+            let z_h: f32 = draw(mut rng, 0.06, 0.15, fused)
+            let z_lean: f32 = draw(mut rng, 0.02, 0.055, fused)
+            let z_dir: V3 = v(Geometry.cos(z_th), 0.0, Geometry.sin(z_th))
+            let z_bend: V3 = v(((-(Geometry.sin(z_th))) * z_lean), 0.0, (Geometry.cos(z_th) * z_lean))
+            let z_base: V3 = v(z_bx, 0.0, z_bz)
+            let z_bl: V3 = sub(z_base, scale(z_dir, 0.009))
+            let z_br: V3 = add(z_base, scale(z_dir, 0.009))
+            let z_tl: V3 = add(add(add(z_base, scale(z_dir, 0.002)), z_bend), v(0.0, z_h, 0.0))
+            let z_tr: V3 = add(add(sub(z_base, scale(z_dir, 0.002)), z_bend), v(0.0, z_h, 0.0))
+            mb_quad(mut m, mut out, z_bl, z_br, z_tr, z_tl)
+            mb_quad(mut m, mut out, z_tl, z_tr, z_br, z_bl)
+        }
+    }
+    m.xf = compose(compose(z_X0, trans(v(-0.38, 0.001, -0.25)), fused), rot_y(0.35), fused)
+    m.st = z_wicker
+    mb_roundBox(mut m, mut out, v(0.0, 0.115, 0.0), v(0.235, 0.115, 0.165), 0.028)
+    m.st = z_wickerDark
+    for z_k in 0i32..2i32 {
+        let z_y_2: f32 = (if (z_k == 0i32) { 0.065 } else { 0.165 })
+        for _j_3 in 0i32..2i32 {
+            let z_s: i32 = (-1i32 + (_j_3 * 2i32))
+            mb_box(mut m, mut out, v(0.0, z_y_2, (z_s.to_f32() * 0.163)), v(0.192, 0.01, 0.008), 0i32)
+            mb_box(mut m, mut out, v((z_s.to_f32() * 0.233), z_y_2, 0.0), v(0.008, 0.01, 0.125), 0i32)
+        }
+    }
+    m.st = z_wickerLight
+    let _lo_4: i32 = -1i32
+    for z_k_2 in _lo_4..2i32 {
+        let z_x_2: f32 = (0.13 * z_k_2.to_f32())
+        for _j_5 in 0i32..2i32 {
+            let z_s_2: i32 = (-1i32 + (_j_5 * 2i32))
+            mb_box(mut m, mut out, v(z_x_2, 0.115, (z_s_2.to_f32() * 0.162)), v(0.011, 0.102, 0.007), 0i32)
+        }
+    }
+    for _j_6 in 0i32..2i32 {
+        let z_k_3: i32 = (-1i32 + (_j_6 * 2i32))
+        let z_z_2: f32 = (0.065 * z_k_3.to_f32())
+        for _j_7 in 0i32..2i32 {
+            let z_s_3: i32 = (-1i32 + (_j_7 * 2i32))
+            mb_box(mut m, mut out, v((z_s_3.to_f32() * 0.232), 0.115, z_z_2), v(0.007, 0.102, 0.011), 0i32)
+        }
+    }
+    let z_rim: [V3; 13] = [zero(); 13]
+    let _len_z_rim: u64 = 0u64
+    let z_ry: f32 = 0.233
+    let z_aa: f32 = 0.238
+    let z_bb: f32 = 0.168
+    let z_rr: f32 = 0.045
+    let z_cx: f32 = (z_aa - z_rr)
+    let z_cz: f32 = (z_bb - z_rr)
+    let z_cc: f32 = (z_rr * 0.7071)
+    z_rim[_len_z_rim] = v(z_aa, z_ry, z_cz)
+    _len_z_rim = (_len_z_rim + 1u64)
+    z_rim[_len_z_rim] = v((z_cx + z_cc), z_ry, (z_cz + z_cc))
+    _len_z_rim = (_len_z_rim + 1u64)
+    z_rim[_len_z_rim] = v(z_cx, z_ry, z_bb)
+    _len_z_rim = (_len_z_rim + 1u64)
+    z_rim[_len_z_rim] = v((-(z_cx)), z_ry, z_bb)
+    _len_z_rim = (_len_z_rim + 1u64)
+    z_rim[_len_z_rim] = v(((-(z_cx)) - z_cc), z_ry, (z_cz + z_cc))
+    _len_z_rim = (_len_z_rim + 1u64)
+    z_rim[_len_z_rim] = v((-(z_aa)), z_ry, z_cz)
+    _len_z_rim = (_len_z_rim + 1u64)
+    z_rim[_len_z_rim] = v((-(z_aa)), z_ry, (-(z_cz)))
+    _len_z_rim = (_len_z_rim + 1u64)
+    z_rim[_len_z_rim] = v(((-(z_cx)) - z_cc), z_ry, ((-(z_cz)) - z_cc))
+    _len_z_rim = (_len_z_rim + 1u64)
+    z_rim[_len_z_rim] = v((-(z_cx)), z_ry, (-(z_bb)))
+    _len_z_rim = (_len_z_rim + 1u64)
+    z_rim[_len_z_rim] = v(z_cx, z_ry, (-(z_bb)))
+    _len_z_rim = (_len_z_rim + 1u64)
+    z_rim[_len_z_rim] = v((z_cx + z_cc), z_ry, ((-(z_cz)) - z_cc))
+    _len_z_rim = (_len_z_rim + 1u64)
+    z_rim[_len_z_rim] = v(z_aa, z_ry, (-(z_cz)))
+    _len_z_rim = (_len_z_rim + 1u64)
+    z_rim[_len_z_rim] = v(z_aa, z_ry, z_cz)
+    _len_z_rim = (_len_z_rim + 1u64)
+    m.st = z_wickerLight
+    mb_tube(mut m, mut out, z_rim, 0.013, 6i32)
+    let z_handle: [V3; 11] = [zero(); 11]
+    let _len_z_handle: u64 = 0u64
+    z_handle[_len_z_handle] = v(-0.242, 0.2, 0.0)
+    _len_z_handle = (_len_z_handle + 1u64)
+    for z_k_4 in 0i32..9i32 {
+        let z_t_2: f32 = ((3.14159265358979f32 * z_k_4.to_f32()) / 8.0)
+        z_handle[_len_z_handle] = v((-0.262 * Geometry.cos(z_t_2)), mad(0.248, Geometry.sin(z_t_2), 0.252, fused), 0.0)
+        _len_z_handle = (_len_z_handle + 1u64)
+    }
+    z_handle[_len_z_handle] = v(0.242, 0.2, 0.0)
+    _len_z_handle = (_len_z_handle + 1u64)
+    m.st = z_wickerDark
+    mb_tube(mut m, mut out, z_handle, 0.0115, 6i32)
+    m.st = z_leather
+    mb_cyl(mut m, mut out, v(-0.055, 0.499, 0.0), v(0.055, 0.499, 0.0), 0.019, 0.019, 10i32, true)
+    m.st = z_wickerDark
+    for _j_8 in 0i32..2i32 {
+        let z_s_4: i32 = (-1i32 + (_j_8 * 2i32))
+        mb_box(mut m, mut out, v((z_s_4.to_f32() * 0.242), 0.2, 0.0), v(0.016, 0.032, 0.024), 0i32)
+    }
+    m.st = z_wicker
+    mb_roundBox(mut m, mut out, v(0.0, 0.269, 0.0), v(0.246, 0.026, 0.176), 0.018)
+    m.st = z_wickerLight
+    mb_roundBox(mut m, mut out, v(0.0, 0.302, 0.0), v(0.185, 0.014, 0.12), 0.012)
+    m.st = z_darkSteel
+    for _j_9 in 0i32..2i32 {
+        let z_s_5: i32 = (-1i32 + (_j_9 * 2i32))
+        mb_cyl(mut m, mut out, v((z_s_5.to_f32() * 0.155), 0.247, -0.179), v((z_s_5.to_f32() * 0.105), 0.247, -0.179), 0.008, 0.008, 8i32, true)
+    }
+    mb_box(mut m, mut out, v(0.0, 0.252, 0.178), v(0.03, 0.021, 0.006), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.213, 0.17), v(0.019, 0.022, 0.007), 0i32)
+    let z_tx: f32 = 0.3
+    let z_tz: f32 = -0.3
+    let z_ty: f32 = (f_dsPicnic_clothH0(fused, z_tx, z_tz) - 0.006)
+    m.xf = compose(compose(z_X0, trans(v(z_tx, z_ty, z_tz)), fused), rot_y(0.75), fused)
+    m.st = z_rubber
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.018, 0.0), 0.06, 0.059, 14i32, true)
+    m.st = z_thermosGreen
+    mb_cyl(mut m, mut out, v(0.0, 0.016, 0.0), v(0.0, 0.182, 0.0), 0.056, 0.056, 14i32, true)
+    m.st = z_steel
+    mb_cyl(mut m, mut out, v(0.0, 0.18, 0.0), v(0.0, 0.226, 0.0), 0.057, 0.044, 14i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.224, 0.0), v(0.0, 0.286, 0.0), 0.047, 0.045, 14i32, true)
+    m.st = z_rubber
+    mb_cyl(mut m, mut out, v(0.0, 0.282, 0.0), v(0.0, 0.292, 0.0), 0.0485, 0.0485, 14i32, true)
+    m.xf = compose(compose(z_X0, trans(v(0.04, 0.004, 0.34)), fused), rot_y(0.4), fused)
+    m.st = z_whiteCeramic
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.022, 0.0), 0.092, 0.128, 16i32, true)
+    let z_pr: [V3; 17] = [zero(); 17]
+    let _len_z_pr: u64 = 0u64
+    for z_k_5 in 0i32..17i32 {
+        let z_t_3: f32 = ((6.28318530717959f32 * z_k_5.to_f32()) / 16.0)
+        z_pr[_len_z_pr] = v((0.124 * Geometry.cos(z_t_3)), 0.023, (0.124 * Geometry.sin(z_t_3)))
+        _len_z_pr = (_len_z_pr + 1u64)
+    }
+    mb_tube(mut m, mut out, z_pr, 0.009, 5i32)
+    let z_bx_2: f32 = -0.36
+    let z_bz_2: f32 = 0.38
+    let z_by: f32 = (f_dsPicnic_clothH0(fused, z_bx_2, z_bz_2) - 0.008)
+    m.xf = compose(compose(z_X0, trans(v(z_bx_2, z_by, z_bz_2)), fused), rot_y(0.22), fused)
+    let z_XB: Transform = m.xf
+    m.st = z_woodBoard
+    mb_roundBox(mut m, mut out, v(0.0, 0.012, 0.0), v(0.175, 0.012, 0.115), 0.008)
+    m.st = z_crust
+    mb_ball(mut m, mut out, v(0.0, 0.08, 0.0), v(0.15, 0.066, 0.092), 14i32, 8i32)
+    m.st = z_score
+    for z_k_6 in 0i32..3i32 {
+        let z_sx: f32 = mad(0.078, z_k_6.to_f32(), -0.078, fused)
+        let z_u: f32 = (z_sx / 0.15)
+        let z_topY: f32 = mad(0.066, Geometry.sqrt(mad((-(z_u)), z_u, 1.0, fused)), 0.08, fused)
+        m.xf = compose(compose(z_XB, trans(v(z_sx, (z_topY - 0.006), 0.0)), fused), rot_y((0.45 + draw(mut rng, -0.08, 0.08, fused))), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.01, 0.016, 0.052), 0i32)
+    }
+    m.xf = z_XB
+    f_dsPicnic_addApple1(fused, mut m, mut out, z_X0, z_stemMat, z_leafMat, v(0.04, 0.062, 0.34), z_appleRed, draw(mut rng, 0.0, 6.28318530717959f32, fused), true)
+    f_dsPicnic_addApple1(fused, mut m, mut out, z_X0, z_stemMat, z_leafMat, v(0.36, (f_dsPicnic_clothH0(fused, 0.36, 0.52) + 0.036), 0.52), z_appleGreen, draw(mut rng, 0.0, 6.28318530717959f32, fused), true)
+    f_dsPicnic_addApple1(fused, mut m, mut out, z_X0, z_stemMat, z_leafMat, v(-0.58, (f_dsPicnic_clothH0(fused, -0.58, 0.12) + 0.036), 0.12), z_appleRed, draw(mut rng, 0.0, 6.28318530717959f32, fused), true)
+    let z_bx_3: f32 = 0.5
+    let z_bz_3: f32 = 0.1
+    let z_by_2: f32 = (f_dsPicnic_clothH0(fused, z_bx_3, z_bz_3) - 0.006)
+    m.xf = compose(compose(z_X0, trans(v(z_bx_3, z_by_2, z_bz_3)), fused), rot_y(1.1), fused)
+    m.st = z_glassGreen
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.188, 0.0), 0.05, 0.047, 14i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.186, 0.0), v(0.0, 0.252, 0.0), 0.047, 0.018, 14i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.25, 0.0), v(0.0, 0.29, 0.0), 0.018, 0.016, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.286, 0.0), v(0.0, 0.302, 0.0), 0.0205, 0.0205, 12i32, true)
+    m.st = z_labelCream
+    mb_cyl(mut m, mut out, v(0.0, 0.07, 0.0), v(0.0, 0.142, 0.0), 0.0495, 0.0495, 12i32, true)
+    m.st = z_labelBand
+    mb_cyl(mut m, mut out, v(0.0, 0.098, 0.0), v(0.0, 0.112, 0.0), 0.0502, 0.0502, 12i32, true)
+    m.st = z_corkMat
+    mb_cyl(mut m, mut out, v(0.0, 0.3, 0.0), v(0.0, 0.316, 0.0), 0.014, 0.015, 10i32, true)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsPicnic")
+pub fn grid_placed_dsPicnic(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsPicnic(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

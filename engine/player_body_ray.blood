@@ -1,0 +1,102 @@
+namespace gridlock
+
+// Player::Zone. A miss leaves the caller's previous zone untouched.
+priv const RAY_CORE: i32 = 1
+priv const RAY_HEAD: i32 = 2
+priv const RAY_LEFT_ARM: i32 = 3
+priv const RAY_RIGHT_ARM: i32 = 4
+priv const RAY_LEFT_LEG: i32 = 5
+priv const RAY_RIGHT_LEG: i32 = 6
+
+@derive(Copy) @repr(C) pub struct BodyIntersection {
+    distance: f32, zone: i32 = 0
+}
+
+priv struct SkeletonRay {
+    origin: DynamicsVec, direction: DynamicsVec, reach: f32
+    body: BodyIntersection, arm: BodyIntersection
+}
+
+priv fn ray_joint(mut s: SkeletonRay, point: DynamicsVec, radius: f32, zone: i32) needs { Math } {
+    let relative = dyn_sub(point, s.origin)
+    let along = dyn_dot(relative, s.direction)
+    if along < 0.0 || along >= s.body.distance + radius { return }
+    let perpendicular = dyn_sub(relative, dyn_mul(s.direction, along))
+    let chord = radius.fma(radius, -dyn_dot(perpendicular, perpendicular))
+    if chord <= 0.0 { return }
+    let distance = maxf(0.001, along - Math.sqrt(chord))
+    let hit = BodyIntersection { distance, zone }
+    if zone == RAY_LEFT_ARM || zone == RAY_RIGHT_ARM {
+        if distance < s.arm.distance && distance < s.reach { s.arm = hit }
+    } else if distance < s.body.distance {
+        s.body = hit
+    }
+}
+
+// Include both endpoints of each segment. Strict distance comparisons keep
+// the earlier sample at shared joints and where adjacent regions overlap.
+priv fn ray_segment(mut s: SkeletonRay, a: DynamicsVec, b: DynamicsVec, radius: f32, zone: i32) needs { Math } {
+    for i in 0u64..6u64 {
+        ray_joint(mut s, pose_mix(a, b, i.to_f32() * 0.2), radius, zone)
+    }
+}
+
+@export("grid_trace_body")
+pub fn trace_body(k: PedSkeleton, origin: DynamicsVec, direction: DynamicsVec,
+                  reach: f32) -> BodyIntersection needs { Math } {
+    let s = SkeletonRay { origin, direction, reach, body: BodyIntersection { distance: reach },
+                          arm: BodyIntersection { distance: 1000000000.0 } }
+    // Pelvis, chest, neck, shoulder line and head in Joint order.
+    ray_segment(mut s, k.j[0], k.j[1], 0.164, RAY_CORE)
+    ray_segment(mut s, k.j[1], k.j[2], 0.119, RAY_CORE)
+    ray_segment(mut s, k.j[5], k.j[8], 0.096, RAY_CORE)
+    ray_joint(mut s, k.j[3], 0.125, RAY_HEAD)
+    for side in 0u64..2u64 {
+        let shoulder = 5u64 + side * 3
+        let hip = 11u64 + side * 3
+        let arm = if side == 0 { RAY_LEFT_ARM } else { RAY_RIGHT_ARM }
+        let leg = if side == 0 { RAY_LEFT_LEG } else { RAY_RIGHT_LEG }
+        ray_segment(mut s, k.j[shoulder], k.j[shoulder + 1], 0.071, arm)
+        ray_segment(mut s, k.j[shoulder + 1], k.j[shoulder + 2], 0.055, arm)
+        ray_segment(mut s, k.j[hip], k.j[hip + 1], 0.092, leg)
+        ray_segment(mut s, k.j[hip + 1], k.j[hip + 2], 0.072, leg)
+        ray_segment(mut s, k.j[hip + 2], k.j[17 + side], 0.061, leg)
+    }
+    // A close body behind the arm takes precedence. With no body in range
+    // even an arm within the last 0.9 units of the segment still counts.
+    if s.arm.distance < s.body.distance &&
+       (s.body.distance >= reach || s.body.distance > s.arm.distance + 0.9) {
+        return s.arm
+    }
+    s.body
+}
+
+test "player body ray keeps a head exactly behind the arm threshold" {
+    provide { Math } {
+        let far = DynamicsVec { x: 8.0, y: 8.0, z: 8.0 }
+        let k = PedSkeleton { j: [far; 23] }
+        let origin = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let direction = DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }
+        k.j[6] = DynamicsVec { x: 0.555, y: 8.0, z: 0.0 }
+        k.j[7] = dyn_mul(direction, 0.555)
+        k.j[3] = dyn_mul(direction, 1.525)
+        assert trace_body(k, origin, direction, 3.0).zone == RAY_HEAD
+        k.j[3].x = 1.526
+        assert trace_body(k, origin, direction, 3.0).zone == RAY_LEFT_ARM
+        assert trace_body(k, origin, direction, 0.7).zone == RAY_LEFT_ARM
+    }
+}
+
+test "player body ray excludes a tangent and clamps a start inside the head" {
+    provide { Math } {
+        let far = DynamicsVec { x: 8.0, y: 8.0, z: 8.0 }
+        let k = PedSkeleton { j: [far; 23] }
+        let o = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let d = DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }
+        k.j[3] = DynamicsVec { x: 1.0, y: 0.125, z: 0.0 }
+        assert trace_body(k, o, d, 3.0).zone == 0
+        k.j[3] = o
+        let hit = trace_body(k, o, d, 3.0)
+        assert hit.zone == RAY_HEAD && hit.distance == 0.001f32
+    }
+}

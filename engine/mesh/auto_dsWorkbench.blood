@@ -1,0 +1,639 @@
+namespace mesh
+
+// Generated from block_parts.h::dsWorkbench
+
+priv fn gen_rot_axis_dsWorkbench(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsWorkbench_at0(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_p: V3) needs { Geometry, Extra } {
+    m.xf = compose(z_X0, trans(z_p), fused)
+}
+
+priv fn f_dsWorkbench_atR1(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_p: V3, z_ax: V3, z_a: f32) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(z_p), fused), gen_rot_axis_dsWorkbench(z_ax, z_a), fused)
+}
+
+priv fn f_dsWorkbench_qx2(fused: bool, mut m: Builder, mut out: [Command], z_x: f32, z_y0: f32, z_y1: f32, z_z0: f32, z_z1: f32) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, v(z_x, z_y0, z_z1), v(z_x, z_y0, z_z0), v(z_x, z_y1, z_z0), v(z_x, z_y1, z_z1))
+}
+
+priv fn f_dsWorkbench_wrench3(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_matSil: Finish, z_matChrome: Finish, z_matHole: Finish, z_cy: f32, z_cz: f32, z_L: f32, z_ang: f32, z_rr: f32) needs { Geometry, Extra } {
+    f_dsWorkbench_atR1(fused, mut m, mut out, z_X0, v(0.0, z_cy, z_cz), v(1.0, 0.0, 0.0), z_ang)
+    m.st = z_matSil
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, mad((-(z_L)), 0.5, -0.01, fused), mad(z_L, 0.5, -0.05, fused), -0.022, 0.022)
+    let z_ry: f32 = mad(z_L, 0.5, -0.052, fused)
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, ((z_ry - z_rr) - 0.007), ((z_ry + z_rr) + 0.007), ((-(z_rr)) - 0.008), (z_rr + 0.008))
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, mad((-(z_L)), 0.5, -0.014, fused), mad((-(z_L)), 0.5, 0.085, fused), -0.034, 0.034)
+    m.st = z_matChrome
+    let z_hy0: f32 = mad((-(z_L)), 0.5, 0.05, fused)
+    let z_hy1: f32 = mad(z_L, 0.5, -0.08, fused)
+    mb_box(mut m, mut out, v(0.044, ((z_hy0 + z_hy1) * 0.5), 0.0), v(0.007, ((z_hy1 - z_hy0) * 0.5), 0.014), 0i32)
+    mb_cyl(mut m, mut out, v(0.035, z_ry, 0.0), v(0.049, z_ry, 0.0), z_rr, z_rr, 10i32, true)
+    m.st = z_matHole
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0494, mad((-(z_rr)), 0.5, z_ry, fused), mad(z_rr, 0.5, z_ry, fused), ((-(z_rr)) * 0.5), (z_rr * 0.5))
+    m.st = z_matChrome
+    let z_jy: f32 = ((-(z_L)) * 0.5)
+    mb_box(mut m, mut out, v(0.044, (z_jy + 0.063), 0.0), v(0.007, 0.02, 0.026), 0i32)
+    mb_box(mut m, mut out, v(0.044, (z_jy + 0.027), 0.018), v(0.007, 0.025, 0.008), 0i32)
+    mb_box(mut m, mut out, v(0.044, (z_jy + 0.027), -0.018), v(0.007, 0.025, 0.008), 0i32)
+}
+
+priv fn f_dsWorkbench_screwdriver4(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_matSil: Finish, z_matRed: Finish, z_matYellow: Finish, z_matBlue: Finish, z_matRubberRed: Finish, z_matSteel: Finish, z_cy: f32, z_cz: f32, z_L: f32, z_ang: f32, z_style: i32, z_flip: bool) needs { Geometry, Extra } {
+    f_dsWorkbench_atR1(fused, mut m, mut out, z_X0, v(0.0, z_cy, z_cz), v(1.0, 0.0, 0.0), (z_ang + (if z_flip { 3.14159265358979f32 } else { 0.0 })))
+    m.st = z_matSil
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, mad(z_L, 0.5, -0.115, fused), mad(z_L, 0.5, 0.018, fused), -0.026, 0.026)
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, mad((-(z_L)), 0.5, 0.02, fused), mad(z_L, 0.5, -0.1, fused), -0.014, 0.014)
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, mad((-(z_L)), 0.5, -0.008, fused), mad((-(z_L)), 0.5, 0.032, fused), -0.02, 0.02)
+    let z_top: f32 = (z_L * 0.5)
+    let z_bot: f32 = ((-(z_L)) * 0.5)
+    if (z_style == 0i32) {
+        m.st = z_matRed
+    } else if (z_style == 1i32) {
+        m.st = z_matYellow
+    } else if (z_style == 2i32) {
+        m.st = z_matBlue
+    } else {
+        m.st = z_matRubberRed
+    }
+    mb_cyl(mut m, mut out, v(0.05, (z_top - 0.1), 0.0), v(0.05, z_top, 0.0), 0.016, 0.018, 8i32, true)
+    m.st = z_matSteel
+    mb_cyl(mut m, mut out, v(0.049, (z_bot + 0.02), 0.0), v(0.049, (z_top - 0.095), 0.0), 0.0048, 0.0048, 6i32, true)
+    mb_box(mut m, mut out, v(0.049, (z_bot + 0.013), 0.0), v(0.003, 0.016, 0.007), 0i32)
+}
+
+priv fn f_dsWorkbench_pliers5(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_matSil: Finish, z_matSteel: Finish, z_matRubberRed: Finish, z_cy: f32, z_cz: f32, z_ang: f32) needs { Geometry, Extra } {
+    f_dsWorkbench_atR1(fused, mut m, mut out, z_X0, v(0.0, z_cy, z_cz), v(1.0, 0.0, 0.0), z_ang)
+    m.st = z_matSil
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, -0.175, 0.05, -0.05, 0.05)
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, 0.05, 0.175, -0.034, 0.034)
+    m.st = z_matSteel
+    mb_box(mut m, mut out, v(0.042, 0.115, 0.011), v(0.006, 0.045, 0.01), 0i32)
+    mb_box(mut m, mut out, v(0.042, 0.115, -0.011), v(0.006, 0.045, 0.01), 0i32)
+    mb_box(mut m, mut out, v(0.042, 0.062, 0.0), v(0.006, 0.022, 0.022), 0i32)
+    mb_cyl(mut m, mut out, v(0.034, 0.055, 0.0), v(0.05, 0.055, 0.0), 0.012, 0.012, 6i32, true)
+    mb_box(mut m, mut out, v(0.042, -0.05, -0.013), v(0.007, 0.11, 0.013), 0i32)
+    mb_box(mut m, mut out, v(0.042, -0.05, 0.013), v(0.007, 0.11, 0.013), 0i32)
+    m.st = z_matRubberRed
+    mb_box(mut m, mut out, v(0.042, -0.11, -0.013), v(0.009, 0.05, 0.015), 0i32)
+    mb_box(mut m, mut out, v(0.042, -0.11, 0.013), v(0.009, 0.05, 0.015), 0i32)
+}
+
+priv fn f_dsWorkbench_fileTool6(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_matSil: Finish, z_matWoodDark: Finish, z_matSteel: Finish, z_cy: f32, z_cz: f32, z_L: f32, z_ang: f32, z_wide: f32) needs { Geometry, Extra } {
+    f_dsWorkbench_atR1(fused, mut m, mut out, z_X0, v(0.0, z_cy, z_cz), v(1.0, 0.0, 0.0), z_ang)
+    m.st = z_matSil
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, mad(z_L, 0.5, -0.1, fused), mad(z_L, 0.5, 0.014, fused), -0.026, 0.026)
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, mad((-(z_L)), 0.5, -0.008, fused), mad(z_L, 0.5, -0.09, fused), (-((z_wide + 0.01))), (z_wide + 0.01))
+    let z_top: f32 = (z_L * 0.5)
+    let z_bot: f32 = ((-(z_L)) * 0.5)
+    m.st = z_matWoodDark
+    mb_cyl(mut m, mut out, v(0.05, (z_top - 0.092), 0.0), v(0.05, z_top, 0.0), 0.015, 0.017, 8i32, true)
+    m.st = z_matSteel
+    mb_box(mut m, mut out, v(0.048, (((z_bot + z_top) - 0.1) * 0.5), 0.0), v(0.004, (((z_top - 0.1) - z_bot) * 0.5), z_wide), 0i32)
+}
+
+priv fn f_dsWorkbench_clampTool7(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_matSil: Finish, z_matSteel: Finish, z_matSteelDark: Finish, z_matRubber: Finish, z_matYellow: Finish, z_cy: f32, z_cz: f32, z_ang: f32) needs { Geometry, Extra } {
+    f_dsWorkbench_atR1(fused, mut m, mut out, z_X0, v(0.0, z_cy, z_cz), v(1.0, 0.0, 0.0), z_ang)
+    m.st = z_matSil
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, -0.175, 0.175, -0.022, 0.106)
+    m.st = z_matSteel
+    mb_box(mut m, mut out, v(0.042, 0.0, 0.0), v(0.006, 0.155, 0.011), 0i32)
+    m.st = z_matSteelDark
+    mb_box(mut m, mut out, v(0.048, 0.12, 0.036), v(0.011, 0.02, 0.044), 0i32)
+    mb_box(mut m, mut out, v(0.048, 0.015, 0.04), v(0.011, 0.024, 0.046), 0i32)
+    m.st = z_matRubber
+    mb_box(mut m, mut out, v(0.048, 0.094, 0.058), v(0.01, 0.006, 0.022), 0i32)
+    mb_box(mut m, mut out, v(0.048, 0.044, 0.058), v(0.01, 0.006, 0.022), 0i32)
+    m.st = z_matYellow
+    mb_box(mut m, mut out, v(0.042, -0.1, 0.035), v(0.01, 0.042, 0.015), 0i32)
+    m.st = z_matSteelDark
+    mb_box(mut m, mut out, v(0.042, -0.052, 0.02), v(0.008, 0.014, 0.012), 0i32)
+}
+
+priv fn model_dsWorkbench(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(7319u32)
+    let z_matWood: Finish = finish(0xA27444u32, 8i32, 0.72, 0.0, 0.0)
+    let z_matWoodDark: Finish = finish(0x6B4526u32, 8i32, 0.8, 0.0, 0.0)
+    let z_matFrame: Finish = finish(0x3D4348u32, 7i32, 0.62, 0.0, 0.35)
+    let z_matSteel: Finish = finish(0x9AA1A7u32, 7i32, 0.52, 0.0, 0.75)
+    let z_matSteelDark: Finish = finish(0x33383Du32, 7i32, 0.6, 0.0, 0.45)
+    let z_matChrome: Finish = finish(0xC6CCD1u32, 7i32, 0.28, 0.0, 0.9)
+    let z_matBlue: Finish = finish(0x2D5B7Eu32, 17i32, 0.52, 0.0, 0.25)
+    let z_matRed: Finish = finish(0x9D3028u32, 17i32, 0.52, 0.0, 0.2)
+    let z_matGreen: Finish = finish(0x2C6350u32, 17i32, 0.55, 0.0, 0.2)
+    let z_matYellow: Finish = finish(0xD1A81Fu32, 17i32, 0.55, 0.0, 0.1)
+    let z_matRubber: Finish = finish(0x27292Bu32, 23i32, 0.9, 0.0, 0.0)
+    let z_matRubberRed: Finish = finish(0x7E2D25u32, 23i32, 0.86, 0.0, 0.0)
+    let z_matClothRed: Finish = finish(0xA44A3Du32, 11i32, 0.94, 0.0, 0.0)
+    let z_matClothLight: Finish = finish(0xC0B59Cu32, 11i32, 0.95, 0.0, 0.0)
+    let z_matBoard: Finish = finish(0xBFAE8Au32, 0i32, 0.86, 0.0, 0.0)
+    let z_matHole: Finish = finish(0x2A2622u32, 0i32, 0.92, 0.0, 0.0)
+    let z_matSil: Finish = finish(0x22262Au32, 0i32, 0.9, 0.0, 0.0)
+    let z_matGlass: Finish = finish(0xA9CFCBu32, 0i32, 0.12, 0.05, 0.0)
+    let z_matVial: Finish = finish(0x86B866u32, 0i32, 0.15, 0.0, 0.0)
+    let z_matBrass: Finish = finish(0xB17A36u32, 7i32, 0.5, 0.0, 0.65)
+    let z_matCream: Finish = finish(0xDCD0B0u32, 0i32, 0.82, 0.0, 0.0)
+    let z_matBulb: Finish = finish(0xFFF0C6u32, 0i32, 0.45, 1.3, 0.0)
+    let z_matOil: Finish = finish(0x40362Au32, 0i32, 0.85, 0.0, 0.0)
+    m.xf = z_X0
+    m.st = z_matBoard
+    mb_bbox(mut m, mut out, v(0.018, 0.9, -1.18), v(0.032, 2.06, 1.18), 0i32)
+    m.st = z_matHole
+    for z_iy in 0i32..8i32 {
+        let z_y: f32 = mad(0.135, z_iy.to_f32(), 1.005, fused)
+        for z_iz in 0i32..17i32 {
+            let z_z: f32 = mad(0.135, z_iz.to_f32(), -1.08, fused)
+            f_dsWorkbench_qx2(fused, mut m, mut out, 0.0327, (z_y - 0.0065), (z_y + 0.0065), (z_z - 0.0065), (z_z + 0.0065))
+        }
+    }
+    m.st = z_matFrame
+    mb_bbox(mut m, mut out, v(0.01, 0.0, -1.195), v(0.06, 2.06, -1.135), 0i32)
+    mb_bbox(mut m, mut out, v(0.01, 0.0, 1.135), v(0.06, 2.06, 1.195), 0i32)
+    mb_bbox(mut m, mut out, v(0.012, 2.06, -1.2), v(0.058, 2.1, 1.2), 0i32)
+    m.st = z_matWoodDark
+    mb_bbox(mut m, mut out, v(0.032, 0.9, -1.18), v(0.066, 0.926, 1.18), 0i32)
+    mb_bbox(mut m, mut out, v(0.02, 0.22, -1.14), v(0.046, 0.846, 1.14), 0i32)
+    m.st = z_matWood
+    mb_bbox(mut m, mut out, v(0.04, 0.846, -1.2), v(0.742, 0.9, 1.2), 0i32)
+    m.st = z_matWoodDark
+    mb_bbox(mut m, mut out, v(0.66, 0.79, -1.16), v(0.705, 0.846, 1.16), 0i32)
+    m.st = z_matFrame
+    mb_bbox(mut m, mut out, v(0.655, 0.0, -1.15), v(0.715, 0.846, -1.09), 0i32)
+    mb_bbox(mut m, mut out, v(0.655, 0.0, 1.09), v(0.715, 0.846, 1.15), 0i32)
+    mb_bbox(mut m, mut out, v(0.06, 0.0, -1.15), v(0.12, 0.846, -1.09), 0i32)
+    mb_bbox(mut m, mut out, v(0.06, 0.0, 1.09), v(0.12, 0.846, 1.15), 0i32)
+    mb_bbox(mut m, mut out, v(0.08, 0.18, -1.12), v(0.105, 0.22, 1.12), 0i32)
+    mb_bbox(mut m, mut out, v(0.12, 0.2, -1.085), v(0.66, 0.245, -1.025), 0i32)
+    mb_bbox(mut m, mut out, v(0.12, 0.2, 0.035), v(0.66, 0.245, 0.095), 0i32)
+    m.st = z_matWoodDark
+    mb_bbox(mut m, mut out, v(0.125, 0.245, -1.09), v(0.655, 0.28, 0.1), 0i32)
+    mb_bbox(mut m, mut out, v(0.65, 0.28, -1.09), v(0.672, 0.315, 0.1), 0i32)
+    m.st = z_matRed
+    mb_box(mut m, mut out, v(0.39, 0.355, -0.55), v(0.13, 0.075, 0.19), 0i32)
+    mb_box(mut m, mut out, v(0.39, 0.442, -0.55), v(0.135, 0.018, 0.195), 0i32)
+    m.st = z_matSteel
+    mb_box(mut m, mut out, v(0.39, 0.475, -0.55), v(0.012, 0.008, 0.075), 0i32)
+    mb_box(mut m, mut out, v(0.39, 0.462, -0.63), v(0.012, 0.012, 0.012), 0i32)
+    mb_box(mut m, mut out, v(0.39, 0.462, -0.47), v(0.012, 0.012, 0.012), 0i32)
+    mb_box(mut m, mut out, v(0.53, 0.45, -0.62), v(0.006, 0.022, 0.012), 0i32)
+    mb_box(mut m, mut out, v(0.53, 0.45, -0.48), v(0.006, 0.022, 0.012), 0i32)
+    f_dsWorkbench_at0(fused, mut m, mut out, z_X0, v(0.48, 0.9, -0.7))
+    m.st = z_matBlue
+    mb_box(mut m, mut out, v(0.0, 0.012, 0.0), v(0.115, 0.012, 0.105), 0i32)
+    m.st = z_matSteel
+    for _j_1 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_1 * 2i32))
+        for _j_2 in 0i32..2i32 {
+            let z_sz: i32 = (-1i32 + (_j_2 * 2i32))
+            mb_cyl(mut m, mut out, v((0.09 * z_sx.to_f32()), 0.024, (0.082 * z_sz.to_f32())), v((0.09 * z_sx.to_f32()), 0.041, (0.082 * z_sz.to_f32())), 0.011, 0.011, 6i32, true)
+        }
+    }
+    m.st = z_matBlue
+    mb_cyl(mut m, mut out, v(0.0, 0.024, 0.0), v(0.0, 0.058, 0.0), 0.088, 0.086, 12i32, true)
+    mb_box(mut m, mut out, v(-0.025, 0.105, 0.0), v(0.075, 0.055, 0.058), 0i32)
+    mb_box(mut m, mut out, v(-0.072, 0.185, 0.0), v(0.028, 0.075, 0.08), 0i32)
+    mb_box(mut m, mut out, v(0.06, 0.185, 0.0), v(0.028, 0.075, 0.08), 0i32)
+    mb_box(mut m, mut out, v(0.03, 0.135, 0.0), v(0.1, 0.032, 0.04), 0i32)
+    mb_box(mut m, mut out, v(-0.108, 0.19, 0.0), v(0.022, 0.018, 0.055), 0i32)
+    m.st = z_matSteel
+    mb_box(mut m, mut out, v(-0.04, 0.185, 0.0), v(0.004, 0.062, 0.062), 0i32)
+    mb_box(mut m, mut out, v(0.028, 0.185, 0.0), v(0.004, 0.062, 0.062), 0i32)
+    mb_cyl(mut m, mut out, v(0.088, 0.155, 0.0), v(0.112, 0.155, 0.0), 0.033, 0.03, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.112, 0.155, 0.0), v(0.225, 0.155, 0.0), 0.017, 0.017, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.22, 0.155, 0.0), v(0.242, 0.155, 0.0), 0.024, 0.024, 8i32, true)
+    m.st = z_matSteelDark
+    mb_cyl(mut m, mut out, v(0.233, 0.155, -0.115), v(0.233, 0.155, 0.115), 0.01, 0.01, 8i32, true)
+    m.st = z_matSteel
+    mb_ball(mut m, mut out, v(0.233, 0.155, -0.115), v(0.018, 0.018, 0.018), 7i32, 4i32)
+    mb_ball(mut m, mut out, v(0.233, 0.155, 0.115), v(0.018, 0.018, 0.018), 7i32, 4i32)
+    m.xf = z_X0
+    m.st = z_matRed
+    mb_box(mut m, mut out, v(0.405, 0.4, 0.52), v(0.26, 0.3, 0.34), 0i32)
+    m.st = z_matRubber
+    mb_box(mut m, mut out, v(0.405, 0.702, 0.52), v(0.243, 0.004, 0.323), 0i32)
+    m.st = z_matRed
+    mb_box(mut m, mut out, v(0.656, 0.7175, 0.52), v(0.009, 0.0175, 0.34), 0i32)
+    mb_box(mut m, mut out, v(0.154, 0.7175, 0.52), v(0.009, 0.0175, 0.34), 0i32)
+    mb_box(mut m, mut out, v(0.405, 0.7175, 0.851), v(0.251, 0.0175, 0.009), 0i32)
+    mb_box(mut m, mut out, v(0.405, 0.7175, 0.189), v(0.251, 0.0175, 0.009), 0i32)
+    let z_dy0: [f32; 4] = [0.118, 0.284, 0.452, 0.588]
+    let z_dh: [f32; 4] = [0.152, 0.154, 0.12, 0.1]
+    for z_i in 0i32..4i32 {
+        let z_yc: f32 = mad(z_dh[z_i.to_u64()], 0.5, z_dy0[z_i.to_u64()], fused)
+        m.st = z_matRed
+        mb_box(mut m, mut out, v(0.6735, z_yc, 0.52), v(0.0085, (z_dh[z_i.to_u64()] * 0.5), 0.32), 0i32)
+        let z_hy: f32 = ((z_dy0[z_i.to_u64()] + z_dh[z_i.to_u64()]) - 0.025)
+        m.st = z_matSteel
+        mb_box(mut m, mut out, v(0.705, z_hy, 0.52), v(0.008, 0.007, 0.15), 0i32)
+        mb_box(mut m, mut out, v(0.691, z_hy, 0.395), v(0.008, 0.007, 0.007), 0i32)
+        mb_box(mut m, mut out, v(0.691, z_hy, 0.645), v(0.008, 0.007, 0.007), 0i32)
+    }
+    m.st = z_matSteelDark
+    mb_cyl(mut m, mut out, v(0.682, 0.606, 0.52), v(0.696, 0.606, 0.52), 0.013, 0.013, 8i32, true)
+    m.st = z_matSteel
+    mb_cyl(mut m, mut out, v(0.26, 0.64, 0.895), v(0.6, 0.64, 0.895), 0.012, 0.012, 8i32, true)
+    mb_box(mut m, mut out, v(0.28, 0.64, 0.88), v(0.01, 0.01, 0.025), 0i32)
+    mb_box(mut m, mut out, v(0.58, 0.64, 0.88), v(0.01, 0.01, 0.025), 0i32)
+    for z_ix in 0i32..2i32 {
+        for z_iz_2 in 0i32..2i32 {
+            let z_px: f32 = (if (z_ix != 0i32) { 0.59 } else { 0.22 })
+            let z_pz: f32 = (if (z_iz_2 != 0i32) { 0.78 } else { 0.26 })
+            m.st = z_matRubber
+            mb_cyl(mut m, mut out, v(z_px, 0.036, (z_pz - 0.016)), v(z_px, 0.036, (z_pz + 0.016)), 0.036, 0.036, 8i32, true)
+            m.st = z_matFrame
+            mb_box(mut m, mut out, v(z_px, 0.082, z_pz), v(0.024, 0.018, 0.028), 0i32)
+            mb_box(mut m, mut out, v(z_px, 0.103, z_pz), v(0.032, 0.006, 0.032), 0i32)
+        }
+    }
+    f_dsWorkbench_at0(fused, mut m, mut out, z_X0, v(0.34, 0.9, 0.78))
+    m.st = z_matGreen
+    mb_box(mut m, mut out, v(0.0, 0.014, 0.0), v(0.15, 0.014, 0.16), 0i32)
+    m.st = z_matSteel
+    mb_cyl(mut m, mut out, v(0.11, 0.028, 0.13), v(0.11, 0.042, 0.13), 0.01, 0.01, 6i32, true)
+    mb_cyl(mut m, mut out, v(0.11, 0.028, -0.13), v(0.11, 0.04, -0.13), 0.01, 0.01, 6i32, true)
+    m.st = z_matGreen
+    mb_cyl(mut m, mut out, v(-0.05, 0.028, 0.0), v(-0.05, 0.065, 0.0), 0.044, 0.042, 10i32, true)
+    m.st = z_matSteel
+    mb_cyl(mut m, mut out, v(-0.05, 0.028, 0.0), v(-0.05, 0.6, 0.0), 0.03, 0.03, 12i32, true)
+    m.st = z_matSteelDark
+    mb_box(mut m, mut out, v(-0.017, 0.34, 0.0), v(0.004, 0.25, 0.012), 0i32)
+    m.st = z_matGreen
+    mb_cyl(mut m, mut out, v(-0.05, 0.26, 0.0), v(-0.05, 0.3, 0.0), 0.042, 0.042, 12i32, true)
+    mb_box(mut m, mut out, v(-0.005, 0.285, 0.0), v(0.045, 0.02, 0.04), 0i32)
+    mb_box(mut m, mut out, v(0.035, 0.315, 0.0), v(0.115, 0.014, 0.13), 0i32)
+    m.st = z_matSteel
+    mb_box(mut m, mut out, v(0.035, 0.333, 0.0), v(0.1, 0.004, 0.115), 0i32)
+    m.st = z_matHole
+    mb_box(mut m, mut out, v(0.035, 0.338, 0.04), v(0.095, 0.001, 0.006), 0i32)
+    mb_box(mut m, mut out, v(0.035, 0.338, -0.04), v(0.095, 0.001, 0.006), 0i32)
+    m.st = z_matSteel
+    mb_cyl(mut m, mut out, v(-0.02, 0.28, 0.045), v(-0.02, 0.28, 0.072), 0.012, 0.012, 6i32, true)
+    mb_box(mut m, mut out, v(0.008, 0.28, 0.062), v(0.03, 0.01, 0.01), 0i32)
+    m.st = z_matRubber
+    mb_cyl(mut m, mut out, v(0.036, 0.247, 0.062), v(0.036, 0.287, 0.062), 0.011, 0.01, 6i32, true)
+    m.st = z_matGreen
+    mb_box(mut m, mut out, v(0.02, 0.585, 0.0), v(0.115, 0.06, 0.062), 0i32)
+    mb_box(mut m, mut out, v(0.02, 0.665, 0.0), v(0.085, 0.022, 0.052), 0i32)
+    m.st = z_matSteelDark
+    mb_cyl(mut m, mut out, v(-0.2, 0.59, 0.0), v(-0.085, 0.59, 0.0), 0.056, 0.056, 12i32, true)
+    mb_cyl(mut m, mut out, v(-0.165, 0.59, 0.0), v(-0.15, 0.59, 0.0), 0.059, 0.059, 12i32, false)
+    mb_cyl(mut m, mut out, v(-0.125, 0.59, 0.0), v(-0.11, 0.59, 0.0), 0.059, 0.059, 12i32, false)
+    mb_cyl(mut m, mut out, v(0.055, 0.575, 0.062), v(0.055, 0.575, 0.098), 0.022, 0.022, 10i32, true)
+    for z_i_2 in 0i32..3i32 {
+        let z_a: f32 = mad(z_i_2.to_f32(), ((2.0 * 3.14159265358979f32) / 3.0), 0.6, fused)
+        let z_dx: f32 = Geometry.cos(z_a)
+        let z_dy: f32 = Geometry.sin(z_a)
+        let z_p0: V3 = v(0.055, 0.575, 0.08)
+        let z_p1: V3 = v(mad(z_dx, 0.08, 0.055, fused), mad(z_dy, 0.08, 0.575, fused), 0.08)
+        m.st = z_matSteel
+        mb_cyl(mut m, mut out, z_p0, z_p1, 0.006, 0.006, 6i32, true)
+        m.st = z_matRubberRed
+        mb_cyl(mut m, mut out, v(z_p1.x, z_p1.y, 0.07), v(z_p1.x, z_p1.y, 0.092), 0.015, 0.015, 8i32, true)
+    }
+    m.st = z_matSteel
+    mb_cyl(mut m, mut out, v(0.095, 0.5, 0.0), v(0.095, 0.56, 0.0), 0.024, 0.024, 8i32, true)
+    m.st = z_matSteelDark
+    mb_cyl(mut m, mut out, v(0.095, 0.435, 0.0), v(0.095, 0.5, 0.0), 0.024, 0.032, 10i32, true)
+    m.st = z_matSteel
+    mb_cyl(mut m, mut out, v(0.095, 0.345, 0.0), v(0.095, 0.44, 0.0), 0.007, 0.007, 6i32, true)
+    m.st = z_matSteelDark
+    mb_box(mut m, mut out, v(0.138, 0.605, 0.0), v(0.012, 0.022, 0.018), 0i32)
+    m.st = z_matGreen
+    mb_box(mut m, mut out, v(0.152, 0.605, 0.0), v(0.003, 0.01, 0.008), 0i32)
+    m.xf = z_X0
+    let z_jx: f32 = 0.145
+    m.st = z_matGlass
+    mb_cyl(mut m, mut out, v(z_jx, 0.9, -0.1), v(z_jx, 0.985, -0.1), 0.06, 0.058, 12i32, false)
+    mb_cyl(mut m, mut out, v(z_jx, 0.9, -0.1), v(z_jx, 0.906, -0.1), 0.06, 0.06, 12i32, true)
+    m.st = z_matSteelDark
+    mb_cyl(mut m, mut out, v(z_jx, 0.906, -0.1), v(z_jx, 0.968, -0.1), 0.052, 0.05, 10i32, true)
+    m.st = z_matCream
+    f_dsWorkbench_qx2(fused, mut m, mut out, (z_jx + 0.059), 0.925, 0.965, -0.126, -0.074)
+    for z_i_3 in 0i32..3i32 {
+        let z_sz_2: f32 = mad(0.025, z_i_3.to_f32(), -0.125, fused)
+        let z_p: V3 = v((z_jx + draw(mut rng, -0.02, 0.02, fused)), (0.962 + draw(mut rng, 0.0, 0.01, fused)), z_sz_2)
+        let z_ax: V3 = norm(v(draw(mut rng, -0.5, 0.5, fused), 0.2, draw(mut rng, -0.4, 0.4, fused)))
+        f_dsWorkbench_atR1(fused, mut m, mut out, z_X0, z_p, z_ax, draw(mut rng, 0.15, 0.65, fused))
+        m.st = (if (z_i_3 == 1i32) { z_matBrass } else { z_matSteel })
+        mb_cyl(mut m, mut out, v(0.0, -0.022, 0.0), v(0.0, 0.022, 0.0), 0.0045, 0.0045, 5i32, true)
+        mb_cyl(mut m, mut out, v(0.0, 0.022, 0.0), v(0.0, 0.03, 0.0), 0.009, 0.009, 6i32, true)
+    }
+    m.xf = z_X0
+    m.st = z_matGlass
+    mb_cyl(mut m, mut out, v(z_jx, 0.9, 0.07), v(z_jx, 0.972, 0.07), 0.054, 0.052, 12i32, false)
+    mb_cyl(mut m, mut out, v(z_jx, 0.9, 0.07), v(z_jx, 0.905, 0.07), 0.054, 0.054, 12i32, true)
+    m.st = z_matSteelDark
+    mb_cyl(mut m, mut out, v(z_jx, 0.905, 0.07), v(z_jx, 0.955, 0.07), 0.046, 0.044, 10i32, true)
+    m.st = z_matCream
+    f_dsWorkbench_qx2(fused, mut m, mut out, (z_jx + 0.0525), 0.922, 0.958, 0.044, 0.096)
+    for z_i_4 in 0i32..2i32 {
+        let z_sz_3: f32 = mad(0.05, z_i_4.to_f32(), 0.045, fused)
+        let z_p_2: V3 = v((z_jx + draw(mut rng, -0.015, 0.015, fused)), (0.95 + draw(mut rng, 0.0, 0.006, fused)), z_sz_3)
+        let z_ax_2: V3 = norm(v(draw(mut rng, -0.4, 0.4, fused), 0.3, draw(mut rng, -0.4, 0.4, fused)))
+        f_dsWorkbench_atR1(fused, mut m, mut out, z_X0, z_p_2, z_ax_2, draw(mut rng, 0.1, 0.5, fused))
+        m.st = (if (z_i_4 == 0i32) { z_matSteel } else { z_matBrass })
+        mb_cyl(mut m, mut out, v(0.0, -0.02, 0.0), v(0.0, 0.02, 0.0), 0.0042, 0.0042, 5i32, true)
+        mb_cyl(mut m, mut out, v(0.0, 0.02, 0.0), v(0.0, 0.027, 0.0), 0.0085, 0.0085, 6i32, true)
+    }
+    m.xf = z_X0
+    m.st = z_matGlass
+    mb_cyl(mut m, mut out, v(z_jx, 0.9, 0.235), v(z_jx, 1.01, 0.235), 0.062, 0.06, 12i32, false)
+    mb_cyl(mut m, mut out, v(z_jx, 0.9, 0.235), v(z_jx, 0.907, 0.235), 0.062, 0.062, 12i32, true)
+    m.st = z_matSteel
+    mb_cyl(mut m, mut out, v(z_jx, 1.01, 0.235), v(z_jx, 1.034, 0.235), 0.064, 0.062, 12i32, true)
+    mb_cyl(mut m, mut out, v(z_jx, 1.034, 0.235), v(z_jx, 1.05, 0.235), 0.018, 0.015, 8i32, true)
+    m.st = z_matCream
+    f_dsWorkbench_qx2(fused, mut m, mut out, (z_jx + 0.0605), 0.925, 0.965, 0.209, 0.261)
+    m.st = z_matSteel
+    mb_box(mut m, mut out, v(0.53, 0.906, -0.35), v(0.115, 0.006, 0.165), 0i32)
+    mb_box(mut m, mut out, v(0.641, 0.916, -0.35), v(0.006, 0.014, 0.165), 0i32)
+    mb_box(mut m, mut out, v(0.419, 0.916, -0.35), v(0.006, 0.014, 0.165), 0i32)
+    mb_box(mut m, mut out, v(0.53, 0.916, -0.512), v(0.115, 0.014, 0.006), 0i32)
+    mb_box(mut m, mut out, v(0.53, 0.916, -0.188), v(0.115, 0.014, 0.006), 0i32)
+    f_dsWorkbench_at0(fused, mut m, mut out, z_X0, v(0.54, 0.912, -0.415))
+    m.st = z_matRed
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.014, 0.0), 0.066, 0.064, 12i32, false)
+    mb_cyl(mut m, mut out, v(0.0, 0.01, 0.0), v(0.0, 0.115, 0.0), 0.062, 0.036, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.115, 0.0), v(0.0, 0.14, 0.0), 0.022, 0.02, 8i32, true)
+    m.st = z_matBrass
+    mb_cyl(mut m, mut out, v(0.0, 0.14, 0.0), v(0.075, 0.21, 0.015), 0.011, 0.006, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.075, 0.21, 0.015), v(0.155, 0.245, 0.035), 0.006, 0.003, 8i32, true)
+    let z_hp: [V3; 4] = [zero(); 4]
+    let _len_z_hp: u64 = 0u64
+    z_hp[_len_z_hp] = v(-0.048, 0.03, 0.0)
+    _len_z_hp = (_len_z_hp + 1u64)
+    z_hp[_len_z_hp] = v(-0.1, 0.06, 0.015)
+    _len_z_hp = (_len_z_hp + 1u64)
+    z_hp[_len_z_hp] = v(-0.092, 0.108, 0.015)
+    _len_z_hp = (_len_z_hp + 1u64)
+    z_hp[_len_z_hp] = v(-0.02, 0.122, 0.0)
+    _len_z_hp = (_len_z_hp + 1u64)
+    mb_tube(mut m, mut out, z_hp, 0.007, 5i32)
+    f_dsWorkbench_at0(fused, mut m, mut out, z_X0, v(0.5, 0.912, -0.275))
+    m.st = z_matBrass
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.012, 0.0), 0.049, 0.048, 10i32, false)
+    mb_cyl(mut m, mut out, v(0.0, 0.008, 0.0), v(0.0, 0.092, 0.0), 0.046, 0.028, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.092, 0.0), v(0.0, 0.112, 0.0), 0.018, 0.016, 8i32, true)
+    m.st = z_matSteel
+    mb_cyl(mut m, mut out, v(0.0, 0.112, 0.0), v(0.062, 0.168, 0.012), 0.009, 0.005, 6i32, true)
+    mb_cyl(mut m, mut out, v(0.062, 0.168, 0.012), v(0.128, 0.2, 0.026), 0.005, 0.0025, 6i32, true)
+    let z_hp2: [V3; 4] = [zero(); 4]
+    let _len_z_hp2: u64 = 0u64
+    z_hp2[_len_z_hp2] = v(-0.038, 0.025, 0.0)
+    _len_z_hp2 = (_len_z_hp2 + 1u64)
+    z_hp2[_len_z_hp2] = v(-0.08, 0.05, 0.012)
+    _len_z_hp2 = (_len_z_hp2 + 1u64)
+    z_hp2[_len_z_hp2] = v(-0.074, 0.09, 0.012)
+    _len_z_hp2 = (_len_z_hp2 + 1u64)
+    z_hp2[_len_z_hp2] = v(-0.018, 0.098, 0.0)
+    _len_z_hp2 = (_len_z_hp2 + 1u64)
+    mb_tube(mut m, mut out, z_hp2, 0.006, 5i32)
+    m.xf = z_X0
+    m.st = z_matClothLight
+    let z_grid: [[V3; 5]; 7] = [[zero(); 5]; 7]
+    for z_it in 0i32..7i32 {
+        for z_is in 0i32..5i32 {
+            let z_u: f32 = (z_is.to_f32() / 4.0)
+            let z_z_2: f32 = mad(0.2, z_u, 0.1, fused)
+            let z_vz: f32 = (0.012 * Geometry.sin(mad(z_u, 6.0, 1.0, fused)))
+            let z_x: f32 = 0.0
+            let z_y_2: f32 = 0.0
+            if (z_it == 0i32) {
+                z_x = 0.6
+                z_y_2 = (0.903 + z_vz)
+            } else if (z_it == 1i32) {
+                z_x = 0.672
+                z_y_2 = (0.904 + z_vz)
+            } else if (z_it == 2i32) {
+                z_x = 0.735
+                z_y_2 = (0.9035 + z_vz)
+            } else if (z_it == 3i32) {
+                z_x = 0.7445
+                z_y_2 = 0.895
+            } else if (z_it == 4i32) {
+                z_x = 0.747
+                z_y_2 = mad(-0.006, Geometry.sin((z_u * 7.0)), 0.86, fused)
+            } else if (z_it == 5i32) {
+                z_x = 0.747
+                z_y_2 = mad(-0.01, Geometry.sin(mad(z_u, 7.0, 0.8, fused)), 0.8, fused)
+            } else {
+                z_x = 0.7475
+                z_y_2 = mad(-0.018, Geometry.sin(mad(z_u, 6.0, 0.3, fused)), 0.73, fused)
+            }
+            let z_wav: f32 = (0.0022 * Geometry.sin(mad(z_u, 9.5, (z_it.to_f32() * 1.15), fused)))
+            if (z_it >= 3i32) {
+                z_x = smaller(0.7495, larger(0.7445, (z_x + z_wav)))
+            }
+            z_z_2 = mad((0.008 * Geometry.sin(mad(z_it.to_f32(), 1.3, (z_u * 3.0), fused))), (if (z_it >= 3i32) { 1.6 } else { 0.5 }), z_z_2, fused)
+            z_grid[z_it.to_u64()][z_is.to_u64()] = v(z_x, z_y_2, z_z_2)
+        }
+    }
+    for z_it_2 in 0i32..6i32 {
+        for z_is_2 in 0i32..4i32 {
+            let z_a_2: V3 = z_grid[z_it_2.to_u64()][z_is_2.to_u64()]
+            let z_b: V3 = z_grid[z_it_2.to_u64()][((z_is_2 + 1i32)).to_u64()]
+            let z_c: V3 = z_grid[((z_it_2 + 1i32)).to_u64()][((z_is_2 + 1i32)).to_u64()]
+            let z_d: V3 = z_grid[((z_it_2 + 1i32)).to_u64()][z_is_2.to_u64()]
+            mb_quad(mut m, mut out, z_a_2, z_b, z_c, z_d)
+            mb_quad(mut m, mut out, z_d, z_c, z_b, z_a_2)
+        }
+    }
+    m.st = z_matClothRed
+    mb_box(mut m, mut out, v(0.505, 0.906, 0.35), v(0.085, 0.006, 0.075), 0i32)
+    mb_ball(mut m, mut out, v(0.495, 0.93, 0.335), v(0.085, 0.03, 0.072), 8i32, 5i32)
+    mb_ball(mut m, mut out, v(0.535, 0.946, 0.37), v(0.068, 0.028, 0.062), 8i32, 5i32)
+    m.st = z_matSteelDark
+    mb_cyl(mut m, mut out, v(0.15, 0.9, 0.44), v(0.15, 0.924, 0.44), 0.072, 0.066, 12i32, true)
+    m.st = z_matSteel
+    mb_cyl(mut m, mut out, v(0.15, 0.924, 0.44), v(0.15, 0.985, 0.44), 0.02, 0.018, 8i32, true)
+    m.st = z_matSteelDark
+    mb_cyl(mut m, mut out, v(0.15, 0.985, 0.412), v(0.15, 0.985, 0.468), 0.028, 0.028, 10i32, true)
+    let z_P0: V3 = v(0.15, 0.985, 0.44)
+    let z_P1: V3 = v(0.185, 1.3, 0.395)
+    let z_P2: V3 = v(0.4, 1.455, 0.33)
+    m.st = z_matSteelDark
+    mb_cyl(mut m, mut out, z_P0, z_P1, 0.013, 0.012, 8i32, true)
+    mb_cyl(mut m, mut out, z_P1, z_P2, 0.012, 0.011, 8i32, true)
+    let z_ua: V3 = norm(sub(z_P1, z_P0))
+    let z_va: V3 = norm(cross(z_ua, v(0.0, 0.0, 1.0)))
+    let z_wa: V3 = cross(z_ua, z_va)
+    let z_sp: [V3; 9] = [zero(); 9]
+    let _len_z_sp: u64 = 0u64
+    for z_i_5 in 0i32..9i32 {
+        let z_t: f32 = (0.26 + ((0.5 * z_i_5.to_f32()) / 8.0))
+        let z_th: f32 = mad(z_i_5.to_f32(), ((6.28318530717959f32 * 2.0) / 8.0), 0.5, fused)
+        let z_c_2: V3 = blend(z_P0, z_P1, z_t)
+        z_sp[_len_z_sp] = add(add(z_c_2, scale(z_va, (0.022 * Geometry.cos(z_th)))), scale(z_wa, (0.022 * Geometry.sin(z_th))))
+        _len_z_sp = (_len_z_sp + 1u64)
+    }
+    m.st = z_matSteel
+    mb_tube(mut m, mut out, z_sp, 0.0035, 4i32)
+    m.st = z_matSteelDark
+    mb_cyl(mut m, mut out, v(z_P1.x, z_P1.y, (z_P1.z - 0.03)), v(z_P1.x, z_P1.y, (z_P1.z + 0.03)), 0.028, 0.028, 10i32, true)
+    mb_cyl(mut m, mut out, v(z_P2.x, z_P2.y, (z_P2.z - 0.028)), v(z_P2.x, z_P2.y, (z_P2.z + 0.028)), 0.024, 0.024, 10i32, true)
+    let z_A: V3 = v(0.435, 1.395, 0.325)
+    let z_B: V3 = v(0.475, 1.285, 0.31)
+    let z_ax_3: V3 = norm(sub(z_B, z_A))
+    mb_cyl(mut m, mut out, z_P2, z_A, 0.012, 0.012, 8i32, true)
+    m.st = z_matRed
+    mb_cyl(mut m, mut out, z_A, z_B, 0.024, 0.098, 14i32, false)
+    m.st = z_matBrass
+    mb_cyl(mut m, mut out, sub(z_B, scale(z_ax_3, 0.01)), add(z_B, scale(z_ax_3, 0.002)), 0.101, 0.098, 14i32, false)
+    m.st = z_matCream
+    mb_cyl(mut m, mut out, sub(z_B, scale(z_ax_3, 0.004)), sub(z_A, scale(z_ax_3, 0.002)), 0.094, 0.021, 14i32, false)
+    m.st = z_matSteelDark
+    mb_cyl(mut m, mut out, sub(z_A, scale(z_ax_3, 0.01)), add(z_A, scale(z_ax_3, 0.045)), 0.02, 0.018, 8i32, true)
+    m.st = z_matBulb
+    mb_ball(mut m, mut out, sub(z_B, scale(z_ax_3, 0.055)), v(0.034, 0.036, 0.034), 10i32, 6i32)
+    m.st = z_matCream
+    mb_box(mut m, mut out, v(0.045, 1.06, 0.5), v(0.013, 0.04, 0.03), 0i32)
+    m.st = z_matHole
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0584, 1.046, 1.074, 0.482, 0.496)
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0584, 1.046, 1.074, 0.504, 0.518)
+    m.st = z_matRubber
+    mb_box(mut m, mut out, v(0.063, 1.06, 0.489), v(0.006, 0.018, 0.01), 0i32)
+    mb_box(mut m, mut out, v(0.063, 1.06, 0.511), v(0.006, 0.018, 0.01), 0i32)
+    let z_cord1: [V3; 4] = [zero(); 4]
+    let _len_z_cord1: u64 = 0u64
+    z_cord1[_len_z_cord1] = v(0.145, 0.975, 0.462)
+    _len_z_cord1 = (_len_z_cord1 + 1u64)
+    z_cord1[_len_z_cord1] = v(0.09, 0.975, 0.48)
+    _len_z_cord1 = (_len_z_cord1 + 1u64)
+    z_cord1[_len_z_cord1] = v(0.06, 1.02, 0.489)
+    _len_z_cord1 = (_len_z_cord1 + 1u64)
+    z_cord1[_len_z_cord1] = v(0.058, 1.06, 0.489)
+    _len_z_cord1 = (_len_z_cord1 + 1u64)
+    mb_tube(mut m, mut out, z_cord1, 0.005, 5i32)
+    let z_cord2: [V3; 6] = [zero(); 6]
+    let _len_z_cord2: u64 = 0u64
+    z_cord2[_len_z_cord2] = v(0.155, 1.475, 0.785)
+    _len_z_cord2 = (_len_z_cord2 + 1u64)
+    z_cord2[_len_z_cord2] = v(0.105, 1.4, 0.8)
+    _len_z_cord2 = (_len_z_cord2 + 1u64)
+    z_cord2[_len_z_cord2] = v(0.075, 1.22, 0.78)
+    _len_z_cord2 = (_len_z_cord2 + 1u64)
+    z_cord2[_len_z_cord2] = v(0.06, 1.095, 0.6)
+    _len_z_cord2 = (_len_z_cord2 + 1u64)
+    z_cord2[_len_z_cord2] = v(0.056, 1.08, 0.525)
+    _len_z_cord2 = (_len_z_cord2 + 1u64)
+    z_cord2[_len_z_cord2] = v(0.058, 1.06, 0.511)
+    _len_z_cord2 = (_len_z_cord2 + 1u64)
+    mb_tube(mut m, mut out, z_cord2, 0.005, 5i32)
+    m.st = z_matOil
+    mb_quad(mut m, mut out, v(0.7, 0.9012, -0.3), v(0.63, 0.9012, -0.3), v(0.63, 0.9012, -0.2), v(0.7, 0.9012, -0.2))
+    mb_quad(mut m, mut out, v(0.57, 0.9012, -0.52), v(0.49, 0.9012, -0.52), v(0.5, 0.9012, -0.45), v(0.58, 0.9012, -0.46))
+    let z_tilts: [f32; 3] = [(0.1 + draw(mut rng, -0.03, 0.03, fused)), (-0.05 + draw(mut rng, -0.03, 0.03, fused)), (0.06 + draw(mut rng, -0.03, 0.03, fused))]
+    f_dsWorkbench_wrench3(fused, mut m, mut out, z_X0, z_matSil, z_matChrome, z_matHole, 1.54, -1.05, 0.36, z_tilts[0u64], 0.037)
+    f_dsWorkbench_wrench3(fused, mut m, mut out, z_X0, z_matSil, z_matChrome, z_matHole, 1.555, -0.93, 0.31, z_tilts[1u64], 0.032)
+    f_dsWorkbench_wrench3(fused, mut m, mut out, z_X0, z_matSil, z_matChrome, z_matHole, 1.545, -0.81, 0.26, z_tilts[2u64], 0.028)
+    f_dsWorkbench_atR1(fused, mut m, mut out, z_X0, v(0.0, 1.62, -0.6), v(1.0, 0.0, 0.0), draw(mut rng, -0.04, 0.04, fused))
+    m.st = z_matSil
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, -0.255, 0.12, -0.03, 0.03)
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, 0.115, 0.21, -0.105, 0.12)
+    m.st = z_matWood
+    mb_cyl(mut m, mut out, v(0.05, -0.235, 0.0), v(0.05, 0.145, 0.0), 0.017, 0.015, 8i32, true)
+    m.st = z_matRubberRed
+    mb_cyl(mut m, mut out, v(0.05, -0.235, 0.0), v(0.05, -0.135, 0.0), 0.019, 0.019, 8i32, true)
+    m.st = z_matSteel
+    mb_box(mut m, mut out, v(0.06, 0.155, 0.0), v(0.026, 0.024, 0.07), 0i32)
+    mb_cyl(mut m, mut out, v(0.06, 0.155, -0.07), v(0.06, 0.155, -0.098), 0.028, 0.027, 10i32, true)
+    mb_box(mut m, mut out, v(0.06, 0.148, 0.085), v(0.022, 0.018, 0.022), 0i32)
+    mb_box(mut m, mut out, v(0.06, 0.13, 0.1), v(0.018, 0.012, 0.014), 0i32)
+    f_dsWorkbench_screwdriver4(fused, mut m, mut out, z_X0, z_matSil, z_matRed, z_matYellow, z_matBlue, z_matRubberRed, z_matSteel, 1.64, -0.44, 0.26, draw(mut rng, -0.03, 0.03, fused), 0i32, false)
+    f_dsWorkbench_screwdriver4(fused, mut m, mut out, z_X0, z_matSil, z_matRed, z_matYellow, z_matBlue, z_matRubberRed, z_matSteel, 1.61, -0.36, 0.21, (0.03 + draw(mut rng, -0.03, 0.03, fused)), 1i32, false)
+    f_dsWorkbench_screwdriver4(fused, mut m, mut out, z_X0, z_matSil, z_matRed, z_matYellow, z_matBlue, z_matRubberRed, z_matSteel, 1.67, -0.28, 0.3, (-0.02 + draw(mut rng, -0.03, 0.03, fused)), 2i32, true)
+    f_dsWorkbench_screwdriver4(fused, mut m, mut out, z_X0, z_matSil, z_matRed, z_matYellow, z_matBlue, z_matRubberRed, z_matSteel, 1.63, -0.2, 0.23, (0.04 + draw(mut rng, -0.03, 0.03, fused)), 3i32, false)
+    f_dsWorkbench_pliers5(fused, mut m, mut out, z_X0, z_matSil, z_matSteel, z_matRubberRed, 1.62, -0.08, 0.07)
+    f_dsWorkbench_pliers5(fused, mut m, mut out, z_X0, z_matSil, z_matSteel, z_matRubberRed, 1.59, 0.05, -0.08)
+    f_dsWorkbench_atR1(fused, mut m, mut out, z_X0, v(0.0, 1.93, -0.78), v(1.0, 0.0, 0.0), draw(mut rng, -0.02, 0.02, fused))
+    m.st = z_matSil
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, 0.038, 0.088, -0.228, 0.145)
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, -0.078, -0.028, -0.228, 0.175)
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, -0.068, 0.018, 0.108, 0.268)
+    m.st = z_matSteel
+    mb_box(mut m, mut out, v(0.0435, -0.045, -0.015), v(0.0035, 0.01, 0.17), 0i32)
+    m.st = z_matSteelDark
+    mb_cyl(mut m, mut out, v(0.046, 0.06, -0.19), v(0.046, 0.06, 0.115), 0.01, 0.01, 6i32, true)
+    mb_cyl(mut m, mut out, v(0.046, 0.06, -0.19), v(0.046, -0.045, -0.19), 0.01, 0.01, 6i32, true)
+    mb_cyl(mut m, mut out, v(0.046, 0.06, 0.115), v(0.046, -0.03, 0.125), 0.01, 0.01, 6i32, true)
+    m.st = z_matWood
+    mb_cyl(mut m, mut out, v(0.056, -0.03, 0.125), v(0.056, -0.03, 0.235), 0.022, 0.02, 8i32, true)
+    m.st = z_matBrass
+    mb_cyl(mut m, mut out, v(0.046, -0.045, -0.208), v(0.046, -0.045, -0.182), 0.015, 0.015, 6i32, true)
+    f_dsWorkbench_atR1(fused, mut m, mut out, z_X0, v(0.0, 1.95, -0.15), v(1.0, 0.0, 0.0), draw(mut rng, -0.015, 0.015, fused))
+    m.st = z_matSil
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, -0.034, 0.034, -0.305, 0.305)
+    m.st = z_matYellow
+    mb_box(mut m, mut out, v(0.046, 0.0, 0.0), v(0.009, 0.024, 0.272), 0i32)
+    m.st = z_matRubber
+    mb_box(mut m, mut out, v(0.046, 0.0, -0.281), v(0.011, 0.027, 0.014), 0i32)
+    mb_box(mut m, mut out, v(0.046, 0.0, 0.281), v(0.011, 0.027, 0.014), 0i32)
+    m.st = z_matVial
+    mb_box(mut m, mut out, v(0.056, 0.0, 0.0), v(0.002, 0.009, 0.055), 0i32)
+    mb_box(mut m, mut out, v(0.056, 0.0, -0.225), v(0.002, 0.013, 0.01), 0i32)
+    mb_box(mut m, mut out, v(0.056, 0.0, 0.225), v(0.002, 0.013, 0.01), 0i32)
+    f_dsWorkbench_atR1(fused, mut m, mut out, z_X0, v(0.0, 1.65, 0.2), v(1.0, 0.0, 0.0), draw(mut rng, -0.05, 0.05, fused))
+    m.st = z_matSil
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, 0.052, 0.146, -0.086, 0.086)
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, -0.215, 0.06, -0.024, 0.024)
+    m.st = z_matRubber
+    mb_cyl(mut m, mut out, v(0.07, 0.098, -0.078), v(0.07, 0.098, 0.078), 0.036, 0.036, 10i32, true)
+    m.st = z_matWood
+    mb_cyl(mut m, mut out, v(0.05, -0.205, 0.0), v(0.05, 0.105, 0.0), 0.016, 0.015, 8i32, true)
+    f_dsWorkbench_fileTool6(fused, mut m, mut out, z_X0, z_matSil, z_matWoodDark, z_matSteel, 1.57, 0.45, 0.3, 0.03, 0.011)
+    f_dsWorkbench_fileTool6(fused, mut m, mut out, z_X0, z_matSil, z_matWoodDark, z_matSteel, 1.61, 0.53, 0.26, -0.02, 0.009)
+    f_dsWorkbench_fileTool6(fused, mut m, mut out, z_X0, z_matSil, z_matWoodDark, z_matSteel, 1.55, 0.61, 0.34, 0.05, 0.016)
+    f_dsWorkbench_clampTool7(fused, mut m, mut out, z_X0, z_matSil, z_matSteel, z_matSteelDark, z_matRubber, z_matYellow, 1.78, 0.73, draw(mut rng, -0.03, 0.03, fused))
+    f_dsWorkbench_clampTool7(fused, mut m, mut out, z_X0, z_matSil, z_matSteel, z_matSteelDark, z_matRubber, z_matYellow, 1.67, 0.84, draw(mut rng, -0.03, 0.03, fused))
+    f_dsWorkbench_atR1(fused, mut m, mut out, z_X0, v(0.0, 1.45, 1.07), v(1.0, 0.0, 0.0), draw(mut rng, -0.03, 0.03, fused))
+    m.st = z_matSil
+    mb_quad(mut m, mut out, v(0.0334, -0.275, -0.005), v(0.0334, -0.275, -0.055), v(0.0334, 0.165, -0.075), v(0.0334, 0.165, 0.055))
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0334, 0.12, 0.3, -0.062, 0.062)
+    m.st = z_matSteel
+    mb_quad(mut m, mut out, v(0.049, -0.26, -0.004), v(0.049, -0.26, -0.042), v(0.049, 0.155, -0.064), v(0.049, 0.155, 0.044))
+    mb_quad(mut m, mut out, v(0.0455, 0.155, 0.044), v(0.0455, 0.155, -0.064), v(0.0455, -0.26, -0.042), v(0.0455, -0.26, -0.004))
+    m.st = z_matSteelDark
+    mb_box(mut m, mut out, v(0.0473, 0.158, -0.01), v(0.006, 0.01, 0.058), 0i32)
+    m.st = z_matWoodDark
+    mb_box(mut m, mut out, v(0.048, 0.215, -0.005), v(0.012, 0.075, 0.042), 0i32)
+    m.st = z_matHole
+    f_dsWorkbench_qx2(fused, mut m, mut out, 0.0604, 0.2, 0.255, -0.028, 0.012)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsWorkbench")
+pub fn grid_placed_dsWorkbench(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsWorkbench(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

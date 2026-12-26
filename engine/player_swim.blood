@@ -1,0 +1,146 @@
+namespace gridlock
+
+@repr(C) pub struct SwimEntry {
+    impact: f32, radius: f32, volume: f32, vertical: f32, splash: bool
+}
+@export("grid_swim_entry")
+pub fn swim_entry(vertical: f32) -> SwimEntry {
+    let v = -vertical
+    SwimEntry {
+        impact: v, splash: v > 3.0, vertical: -minf(v,9.0)*0.5,
+        radius: minf(3.5,v.fma(0.12,1.0)), volume: minf(1.0,v.fma(0.05,0.3))
+    }
+}
+
+@derive(Copy) @repr(C) pub struct SwimFrame {
+    wish: DynamicsVec, velocity: DynamicsVec
+    height: f32, water: f32, vertical: f32, yaw: f32, pitch: f32
+    stamina: f32, winded: f32, air: f32, phase: f32, clock: f32, dt: f32
+    diving: bool, sprint: bool, down: bool, rise: bool, forward: bool, dead: bool
+}
+@derive(Copy) @repr(C) pub struct SwimMotion {
+    velocity: DynamicsVec, yaw: f32, vertical: f32, depth: f32
+    stamina: f32, winded: f32, air: f32, damage: f32, phase: f32
+    min_water: f32, max_land: f32, bank_drag: f32
+    moving: bool, diving: bool, bubbles: bool
+}
+
+priv fn swim_vertical(f: SwimFrame, depth: f32, diving: bool, down: bool,
+                      moving: bool, speed: f32) -> f32 needs { Math } {
+    if !diving {
+        let v = (clamp(depth,-1.0,0.8)*14.0).fma(f.dt,f.vertical)
+        return dyn_damp(v,0.0,2.6,f.dt)
+    }
+    let target = 0.12f32
+    if down { target = -2.0 }
+    else if f.rise { target = 2.2 }
+    else if moving && f.forward { target = clamp(f.pitch*1.35,-1.0,1.0)*speed }
+    minf(dyn_damp(f.vertical,target,2.8,f.dt),depth/f.dt)
+}
+
+// The resting height is relative to the water at the start of this tick.
+// The proposed position may cross the bank or move onto a different wave.
+@export("grid_swim_motion")
+pub fn swim_motion(f: SwimFrame) -> SwimMotion needs { Math } {
+    let moving = contact_length(f.wish) > 0.1
+    let fast = f.sprint && f.winded <= 0.0 && moving
+    let stamina = f.stamina
+    let winded = f.winded
+    if fast {
+        stamina -= f.dt/10.0
+        if stamina <= 0.0 { winded = 3.0 }
+    } else { stamina = minf(1.0,stamina+f.dt/14.0) }
+
+    let offset = if moving { 1.27f32 } else { 1.36f32 }
+    let rest = Math.sin(f.clock*1.7).fma(0.03,f.water-offset)
+    let depth = rest-f.height
+    let down = f.down && !f.dead
+    let diving = down || (f.diving && !(depth < 0.16 && f.vertical >= -0.1))
+    let air = f.air
+    let damage = 0.0f32
+    let bubbles = false
+    if diving && depth > 0.20 {
+        air -= f.dt/30.0
+        if air <= 0.0 {
+            air = 0.0
+            damage = f.dt*0.16
+        }
+        bubbles = Math.modulo(f.clock,0.9) < f.dt
+    }
+
+    let yaw = f.yaw
+    let speed = if fast { 3.3f32 } else { 2.1f32 }
+    let rate = 3.0f32
+    let to = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    if moving {
+        yaw = cam_angle(yaw,Math.atan2(f.wish.z,f.wish.x),1.0-Math.exp(-4.0*f.dt))
+        to.x = Math.cos(yaw)*speed
+        to.z = Math.sin(yaw)*speed
+        rate = if fast { 7.2 } else { 5.0 }
+    }
+    let v = dyn_add(to,dyn_mul(dyn_sub(f.velocity,to),Math.exp(-2.4*f.dt)))
+    SwimMotion {
+        velocity: v, yaw: yaw, vertical: swim_vertical(f,depth,diving,down,moving,speed), depth: depth,
+        stamina: stamina, winded: winded-f.dt, air: air, damage: damage, phase: rate.fma(f.dt,f.phase),
+        min_water: -100.0, max_land: f.water+0.1, bank_drag: 0.5,
+        moving: moving, diving: diving, bubbles: bubbles
+    }
+}
+
+@repr(C) pub struct SwimSurface {
+    walk: bool, spray: bool, climb: bool, direction: DynamicsVec
+}
+
+// Cars can interrupt the stroke before this point. Use the actual ground
+// at the resolved position but the original depth for the climb gate.
+@export("grid_swim_surface")
+pub fn swim_surface(f: SwimFrame, m: SwimMotion, height: f32, ground: f32,
+                    river: bool, sea: f32, jump_hit: bool) -> SwimSurface needs { Math } {
+    let limit = if river { sea } else { sea+9.0 }
+    let walk = ground > minf(f.water,limit)-1.05 && height < ground+0.1
+    let available = !walk && !(m.diving && m.depth > 0.5)
+    let spray = available && m.moving && Math.modulo(f.clock,0.5) < f.dt
+    let climb = available && (jump_hit || (m.moving && Math.modulo(f.clock,0.2) < f.dt))
+    let dir = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    if climb {
+        if m.moving { dir = contact_unit(f.wish) }
+        else { dir.x = Math.cos(m.yaw)
+               dir.z = Math.sin(m.yaw) }
+    }
+    SwimSurface { walk: walk, spray: spray, climb: climb, direction: dir }
+}
+
+@repr(C) pub struct SwimBank {
+    directions: [DynamicsVec;5], steps: [f32;6], landings: [f32;5]
+    min_edge: f32, ceiling: f32
+}
+
+// A direct ledge wins. Otherwise search a fan ahead, alternating sides.
+// Accumulated f32 steps include a sixth sample just short of 0.95 m.
+@export("grid_swim_bank")
+pub fn swim_bank(d: DynamicsVec, height: f32) -> SwimBank needs { Math } {
+    let angles = [0.0f32,0.6,-0.6,1.2,-1.2]
+    let directions = [d,d,d,d,d]
+    for i in 0u64..5u64 {
+        let s = Math.sin(angles[i])
+        let c = Math.cos(angles[i])
+        directions[i] = DynamicsVec {
+            x: d.x.fma(c,-(d.z*s)), y: 0.0, z: d.x.fma(s,d.z*c)
+        }
+    }
+    let steps = [0.2f32,0.0,0.0,0.0,0.0,0.0]
+    for i in 1u64..6u64 { steps[i] = steps[i-1]+0.15 }
+    let landings = [0.45f32,0.0,0.0,0.0,0.0]
+    for i in 1u64..5u64 { landings[i] = landings[i-1]+0.2 }
+    SwimBank { directions: directions, steps: steps, landings: landings,
+               min_edge: height+1.3, ceiling: height+6.6 }
+}
+
+test "swim bank preserves last sample and railing reach" {
+    provide { Math } {
+        let b = swim_bank(DynamicsVec {x:1.0,y:0.0,z:0.0},0.0)
+        assert b.steps[5] < 0.95 && b.steps[5]+0.15 >= 0.95
+        assert b.landings[4] < 1.3 && b.landings[4]+0.2 >= 1.3
+        assert b.directions[1].z > 0.0 && b.directions[2].z < 0.0
+    }
+}

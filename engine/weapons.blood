@@ -1,0 +1,254 @@
+namespace gridlock
+
+// Indices are part of Hero's save format. The C++ adapter checks them at build time.
+priv const PISTOL: i32 = 2
+priv const SMG: i32 = 3
+priv const RIFLE: i32 = 4
+priv const SHOTGUN: i32 = 5
+priv const MG: i32 = 6
+priv const RPG: i32 = 7
+
+priv fn capacity(w: i32) -> i32 {
+    match w { 2 => 15, 3 => 30, 4 => 5, 5 => 6, 6 => 80, 7 => 1, _ => 0 }
+}
+priv fn smaller(a: i32, b: i32) -> i32 { if a < b { a } else { b } }
+priv fn reserve(total: i32, loaded: i32) -> i32 {
+    let count = if loaded > 0 { total - loaded } else { total }
+    if count > 0 { count } else { 0 }
+}
+@export("grid_capacity")
+pub fn gun_capacity(w: i32) -> i32 { capacity(w) }
+@export("grid_reserve")
+pub fn remaining(total: i32, loaded: i32) -> i32 { reserve(total, loaded) }
+@export("grid_optic")
+pub fn optic(w: i32) -> bool { w == RPG || w == RIFLE }
+
+@export("grid_tidy")
+pub fn tidy(owned: [bool], total: [i32], mut magazines: [i32]) {
+    for i in 2u64..8u64 {
+        let cap = capacity(i.to_i32())
+        let old = if magazines[i] < 0 { cap } else { magazines[i] }
+        magazines[i] = if owned[i] { smaller(smaller(old, cap), total[i]) } else { -1 }
+    }
+}
+
+@export("grid_refill")
+pub fn refill(owned: [bool], mut total: [i32], mut magazines: [i32]) -> bool {
+    let changed = false
+    for i in 2u64..8u64 {
+        let cap = capacity(i.to_i32())
+        let top = if i == 7 { 12i32 } else { 400i32 }
+        if owned[i] && (total[i] < top || magazines[i] < cap) {
+            total[i] = top
+            magazines[i] = cap
+            changed = true
+        }
+    }
+    changed
+}
+
+// The magazine is a subset of total ammunition. At no point does a reload add rounds.
+@export("grid_reload")
+pub fn reload(w: i32, total: i32, loaded: i32, timer: f32) -> f32 {
+    weapon_reload_time(w, total, loaded, timer)
+}
+
+priv fn weapon_reload_time(w: i32, total: i32, loaded: i32, timer: f32) -> f32 {
+    if w < PISTOL || timer > 0.0 || loaded >= capacity(w) || reserve(total, loaded) == 0 { return 0.0 }
+    let dry = if loaded <= 0 { 0.35f32 } else { 0.0f32 }
+    match w {
+        7 => 2.35
+        6 => 3.10
+        5 => 0.62
+        4 => 2.55 + dry
+        3 => 2.0 + dry
+        _ => 1.45 + dry
+    }
+}
+priv fn progress(timer: f32, duration: f32) -> f32 {
+    if timer > 0.0 { 1.0 - timer / duration } else { 0.0 }
+}
+@export("grid_progress")
+pub fn reload_progress(timer: f32, duration: f32) -> f32 { progress(timer, duration) }
+@repr(C) pub struct Reload {
+    timer: f32
+    duration: f32
+    loaded: i32
+    dry: bool
+    shell: bool = false
+    rack: bool = false
+    release: bool = false
+    insert: bool = false
+    slide: bool = false
+}
+priv fn crosses(start: f32, end: f32, mark: f32) -> bool { start < mark && end >= mark }
+@export("grid_loading")
+pub fn loading(mut r: Reload, w: i32, total: i32, dt: f32) {
+    r.shell = false
+    r.rack = false
+    r.release = false
+    r.insert = false
+    r.slide = false
+    if r.timer <= 0.0 { return }
+    let start = progress(r.timer, r.duration)
+    r.timer -= dt
+    if r.timer < 0.0 { r.timer = 0.0 }
+    let end = if r.timer > 0.0 { progress(r.timer, r.duration) } else { 1.0f32 }
+    let cap = capacity(w)
+    if w == SHOTGUN {
+        r.shell = crosses(start, end, 0.66)
+        if r.shell { r.loaded = smaller(smaller(r.loaded + 1, cap), total) }
+        if r.timer <= 0.0 {
+            if r.loaded < cap && reserve(total, r.loaded) > 0 {
+                r.timer = 0.54
+                r.duration = 0.54
+            } else { r.rack = r.dry }
+        }
+        return
+    }
+    r.release = crosses(start, end, 0.16)
+    r.insert = crosses(start, end, 0.60)
+    if r.insert { r.loaded = smaller(cap, total) }
+    r.slide = r.dry && crosses(start, end, if w == PISTOL { 0.805 } else { 0.86 })
+}
+
+test "partial magazines and absent weapons survive inventory cleanup" {
+    let has = [true, false, true, true, false, true, false, true]
+    let total = [0i32, 0, 20, 7, 9, 15, 100, 8]
+    let mag = [-1i32, -1, 3, 10, 4, -1, 80, 8]
+    tidy(has, total, mut mag)
+    assert mag[2] == 3 && mag[3] == 7 && mag[4] == -1 && mag[5] == 6 && mag[6] == -1 && mag[7] == 1
+    assert refill(has, mut total, mut mag)
+    assert total[7] == 12 && total[2] == 400 && total[6] == 100
+    assert !refill(has, mut total, mut mag)
+}
+test "a shotgun with two rounds loads one at a time and racks only at the end" {
+    let r = Reload { timer: 0.62, duration: 0.62, loaded: 0, dry: true }
+    loading(mut r, SHOTGUN, 2, 0.7)
+    assert r.shell && !r.rack && r.loaded == 1 && r.timer == 0.54
+    loading(mut r, SHOTGUN, 2, 0.6)
+    assert r.shell && r.rack && r.loaded == 2 && r.timer == 0.0
+}
+test "a long frame can cross all three reload sounds once" {
+    let r = Reload { timer: 1.8, duration: 1.8, loaded: 0, dry: true }
+    loading(mut r, PISTOL, 40, 2.0)
+    assert r.release && r.insert && r.slide && r.loaded == 15
+    loading(mut r, PISTOL, 40, 2.0)
+    assert !r.release && !r.insert && !r.slide
+}
+test "no free ammo and no double reload" {
+    assert reload(PISTOL, 8, 8, 0.0) == 0.0
+    assert reload(SMG, 12, 0, 0.1) == 0.0
+    assert reload(RPG, 1, 0, 0.0) == 2.35
+}
+
+@repr(C) pub struct Timers {
+    weapon: i32
+    reload: f32
+    fire: f32
+    hold: f32
+    flash: f32
+    kick: f32
+}
+@export("grid_weapon_timers")
+pub fn weapon_timers(mut s: Timers, keys: [bool], owned: [bool], active: bool, dt: f32) -> u32 needs { Math } {
+    let sounds = 0u32
+    for i in 0u64..keys.len() {
+        if keys[i] && owned[i] && s.weapon != i.to_i32() {
+            s.weapon = i.to_i32()
+            s.reload = 0.0
+            s.fire = maxf(s.fire, if active { 0.38 } else { 0.0 })
+            sounds |= 1u32 << i.to_u32()
+        }
+    }
+    s.fire -= dt
+    // At 120 Hz, nine ticks for the SMG leave 5.6 ns of float error.
+    // The longest cooldown (1.05 s) leaves 0.62 us. Do not lose a whole tick.
+    if dt > 0.0 && s.fire > 0.0 && s.fire < 0.000001 { s.fire = 0.0 }
+    s.hold = maxf(0.0, s.hold - dt)
+    s.flash = maxf(0.0, s.flash - dt)
+    s.kick = damp(s.kick, 0.0, 14.0, dt)
+    sounds
+}
+@repr(C) pub struct Trigger {
+    cooldown: f32
+    loading: f32
+    duration: f32
+    dry: bool
+    rack: bool = false
+    click: bool = false
+}
+// Interrupting an empty shotgun reload requires cycling the action first.
+@export("grid_trigger")
+pub fn trigger(mut s: Trigger, w: i32, total: i32, loaded: i32) -> bool {
+    weapon_trigger(mut s, w, total, loaded)
+}
+
+priv fn weapon_trigger(mut s: Trigger, w: i32, total: i32, loaded: i32) -> bool {
+    s.rack = false
+    s.click = false
+    if s.loading > 0.0 && s.cooldown <= 0.0 && w == SHOTGUN && loaded > 0 {
+        s.loading = 0.0
+        if s.dry {
+            s.rack = true
+            s.cooldown = 0.55
+        }
+    }
+    if s.cooldown > 0.0 || s.loading > 0.0 { return false }
+    if loaded > 0 { return true }
+    let duration = weapon_reload_time(w, total, loaded, s.loading)
+    if duration > 0.0 {
+        s.loading = duration
+        s.duration = duration
+        s.dry = true
+    } else { s.cooldown = 0.35 }
+    s.click = true
+    false
+}
+@repr(C) pub struct Discharge {
+    total: i32
+    loaded: i32
+    cooldown: f32
+    hold: f32
+    flash: f32
+    kick: f32
+}
+@export("grid_discharge")
+pub fn discharge(w: i32, total: i32, loaded: i32) -> Discharge {
+    Discharge {
+        total: total - 1
+        loaded: loaded - 1
+        cooldown: match w { 7 => 1.05, 5 => 0.82, 4 => 0.96, 6 => 0.095, 3 => 0.075, _ => 0.16 }
+        hold: 1.1
+        flash: 0.045
+        kick: 1.0
+    }
+}
+test "trigger during dry pump reload racks, empty pistol restarts or clicks" {
+    let s = Trigger { cooldown: 0.0, loading: 0.3, duration: 0.62, dry: true }
+    assert !trigger(mut s, SHOTGUN, 2, 1)
+    assert s.rack && s.cooldown == 0.55 && s.loading == 0.0
+    s.cooldown = 0.0
+    assert !trigger(mut s, PISTOL, 5, 0)
+    assert s.loading > 1.7 && s.click
+    s.loading = 0.0
+    assert !trigger(mut s, PISTOL, 0, 0)
+    assert s.cooldown == 0.35 && s.click
+}
+
+test "timers release on the first eligible 120 Hz step and never one earlier" {
+    provide { Math } {
+        let keys = Vec.filled<bool>(8,false)
+        let owned = Vec.filled<bool>(8,true)
+        let ticks = [0i32,0,20,9,116,99,12,126]
+        for w in 2i32..8i32 {
+            let t = Timers { weapon:w, reload:0.0, fire:discharge(w,2,2).cooldown, hold:0.0, flash:0.0, kick:0.0 }
+            let count = ticks[w.to_u64()]
+            for i in 0i32..count {
+                assert t.fire > 0.0
+                assert weapon_timers(mut t,keys,owned,true,1.0/120.0) == 0
+            }
+            assert t.fire <= 0.0
+        }
+    }
+}

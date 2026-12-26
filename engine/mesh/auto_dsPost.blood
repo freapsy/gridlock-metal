@@ -1,0 +1,26 @@
+namespace mesh
+
+// The radio table, bag and cans share a command buffer, never a running
+// transform. Their seeds are part of the arrangement in war_props.h.
+@export("grid_placed_dsPost")
+pub fn grid_placed_dsPost(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let origin = placement.xf
+    let m = Builder { st: placement.st, xf: origin, count: 0 }
+    let fused = mode != 0
+    let rng = gridlock.rng_seed(seed)
+    model_dsFieldRadio(mut m, mut out, mut rng, fused, 3)
+
+    m.xf = compose(compose(origin, trans(v(0.2, 0.0, 1.3)), fused), rot_y(0.7), fused)
+    rng = gridlock.rng_seed(3u32)
+    model_dsDuffel(mut m, mut out, mut rng, false)
+
+    for i in 0i32..2i32 {
+        let offset = trans(v(-1.25, 0.0, i.to_f32() * 0.55 - 0.2))
+        m.xf = compose(compose(origin, offset, fused), rot_y(i.to_f32() * 2.0 + 0.4), fused)
+        model_dsJerrycan(mut m, mut out, mut rng, fused, 3 + i)
+    }
+    state = rng.s
+    placement.st = m.st
+    placement.xf = origin
+    mb_count(m, out)
+}

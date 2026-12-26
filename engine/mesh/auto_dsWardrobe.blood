@@ -1,0 +1,326 @@
+namespace mesh
+
+// Generated from block_parts.h::dsWardrobe
+
+priv fn gen_rot_axis_dsWardrobe(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsWardrobe_door0(fused: bool, mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, z_pal: [i32; 6], z_zc: f32, z_xc: f32, z_handle: bool) needs { Geometry, Extra } {
+    m.st = finish(0x543620u32, 8i32, 0.62, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(z_xc, 0.955, z_zc), v(0.005, 0.825, 0.3225), 0.0025)
+    let z_fx: f32 = (z_xc + 0.008)
+    let z_hw: f32 = 0.3225
+    m.st = finish(0x603D23u32, 8i32, 0.58, 0.0, 0.0)
+    mb_box(mut m, mut out, v(z_fx, 0.955, ((z_zc - z_hw) + 0.033)), v(0.003, 0.818, 0.033), 0i32)
+    mb_box(mut m, mut out, v(z_fx, 0.955, ((z_zc + z_hw) - 0.033)), v(0.003, 0.818, 0.033), 0i32)
+    mb_box(mut m, mut out, v(z_fx, 1.739, z_zc), v(0.003, 0.039, (z_hw - 0.066)), 0i32)
+    mb_box(mut m, mut out, v(z_fx, 0.171, z_zc), v(0.003, 0.039, (z_hw - 0.066)), 0i32)
+    for z_k in 0i32..5i32 {
+        let z_zk: f32 = mad(z_k.to_f32(), 0.1026, (z_zc - 0.2052), fused)
+        let z_px: f32 = ((z_xc + 0.006) + draw(mut rng, -0.0004, 0.0005, fused))
+        m.st = finish((z_pal[(gridlock.rng_i(mut rng, 6i32)).to_u64()]).to_u32(), 8i32, (0.6 + draw(mut rng, -0.04, 0.04, fused)), 0.0, 0.0)
+        mb_box(mut m, mut out, v(z_px, 0.955, z_zk), v(0.002, 0.749, 0.0506), 0i32)
+    }
+    if z_handle {
+        m.st = finish(0xC6AA62u32, 7i32, 0.45, 0.0, 0.8)
+        let z_hz: f32 = ((z_zc + z_hw) - 0.033)
+        mb_cyl(mut m, mut out, v(0.2905, 0.93, z_hz), v(0.2905, 1.25, z_hz), 0.007, 0.007, 8i32, true)
+        mb_box(mut m, mut out, v(0.286, 0.97, z_hz), v(0.0045, 0.012, 0.01), 0i32)
+        mb_box(mut m, mut out, v(0.286, 1.21, z_hz), v(0.0045, 0.012, 0.01), 0i32)
+    }
+}
+
+priv fn f_dsWardrobe_hangerLocal1(fused: bool, mut m: Builder, mut out: [Command], z_ry: f32) needs { Geometry, Extra } {
+    m.st = finish(0xC5CACEu32, 7i32, 0.28, 0.0, 0.9)
+    let _pts_2: [V3; 5] = [v(0.0, 1.552, 0.0), v(0.0, (z_ry - 0.024), -0.013), v(0.0, (z_ry - 0.002), -0.0175), v(0.0, (z_ry + 0.017), 0.002), v(0.0, (z_ry - 0.006), 0.0175)]
+    mb_tube(mut m, mut out, _pts_2, 0.0045, 5i32)
+    m.st = finish(0xC49B66u32, 8i32, 0.55, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 1.552, 0.0), v(0.0, 1.5, -0.178), 0.0115, 0.0075, 6i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 1.552, 0.0), v(0.0, 1.5, 0.178), 0.0115, 0.0075, 6i32, true)
+}
+
+priv fn f_dsWardrobe_shirt2(fused: bool, mut m: Builder, mut out: [Command], z_ry: f32, z_zr: f32, mut rng: gridlock.Rng, z_xh: f32, z_col: i32, z_colD: i32, z_colL: i32, z_colBtn: i32, z_sway: f32, z_len: f32) needs { Geometry, Extra } {
+    let z_Xg: Transform = m.xf
+    m.xf = compose(compose(compose(z_Xg, trans(v(z_xh, z_ry, z_zr)), fused), gen_rot_axis_dsWardrobe(v(1.0, 0.0, 0.0), z_sway), fused), trans(v(0.0, (-(z_ry)), 0.0)), fused)
+    f_dsWardrobe_hangerLocal1(fused, mut m, mut out, z_ry)
+    let z_top: f32 = 1.525
+    let z_bot: f32 = (z_top - z_len)
+    let z_cy: f32 = ((z_top + z_bot) * 0.5)
+    let z_hy: f32 = ((z_top - z_bot) * 0.5)
+    m.st = finish(z_col.to_u32(), 11i32, 0.93, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, z_cy, 0.0), v(0.022, z_hy, 0.182), 0.014)
+    m.st = finish(z_colD.to_u32(), 11i32, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.008, (z_top + 0.006), 0.0), v(0.02, 0.014, 0.056), 0i32)
+    for _j_3 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_3 * 2i32))
+        let z_Xc: Transform = m.xf
+        m.xf = compose(compose(z_Xc, trans(v(0.024, (z_top + 0.004), (z_s.to_f32() * 0.057))), fused), gen_rot_axis_dsWardrobe(v(1.0, 0.0, 0.0), (((-(z_s))).to_f32() * 0.52)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.012, 0.046, 0.028), 0i32)
+        m.xf = z_Xc
+    }
+    m.st = finish(z_colL.to_u32(), 11i32, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.023, (z_cy + 0.01), 0.0), v(0.004, (z_hy * 0.86), 0.011), 0i32)
+    m.st = finish(z_colBtn.to_u32(), 0i32, 0.55, 0.0, 0.0)
+    for z_k in 0i32..3i32 {
+        let z_by: f32 = (mad((z_len - 0.26), (0.5 * z_k.to_f32()), (z_bot + 0.14), fused) + draw(mut rng, -0.008, 0.008, fused))
+        mb_box(mut m, mut out, v(0.0305, z_by, 0.0), v(0.0025, 0.0085, 0.0085), 0i32)
+    }
+    m.st = finish(z_colD.to_u32(), 11i32, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.024, (z_top - 0.205), -0.105), v(0.0035, 0.052, 0.05), 0i32)
+    m.st = finish(z_colL.to_u32(), 11i32, 0.95, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.023, (z_cy - 0.09), -0.055), v(0.003, (z_hy * 0.52), 0.012), 0i32)
+    let z_sy: f32 = ((z_top - 0.6) + draw(mut rng, -0.012, 0.012, fused))
+    for _j_4 in 0i32..2i32 {
+        let z_s_2: i32 = (-1i32 + (_j_4 * 2i32))
+        let z_sf: f32 = z_s_2.to_f32()
+        m.st = finish(z_col.to_u32(), 11i32, 0.93, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(0.0, (z_top - 0.068), (z_sf * 0.16)), v(0.012, z_sy, (z_sf * 0.166)), 0.044, 0.034, 8i32, true)
+        m.st = finish(z_colD.to_u32(), 11i32, 0.9, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(0.012, z_sy, (z_sf * 0.166)), v(0.015, (z_sy - 0.047), (z_sf * 0.167)), 0.038, 0.036, 6i32, true)
+    }
+    m.xf = z_Xg
+}
+
+priv fn f_dsWardrobe_coat3(fused: bool, mut m: Builder, mut out: [Command], z_ry: f32, z_zr: f32, mut rng: gridlock.Rng, z_xh: f32, z_col: i32, z_colD: i32, z_colBtn: i32, z_sway: f32, z_len: f32) needs { Geometry, Extra } {
+    let z_Xg: Transform = m.xf
+    m.xf = compose(compose(compose(z_Xg, trans(v(z_xh, z_ry, z_zr)), fused), gen_rot_axis_dsWardrobe(v(1.0, 0.0, 0.0), z_sway), fused), trans(v(0.0, (-(z_ry)), 0.0)), fused)
+    f_dsWardrobe_hangerLocal1(fused, mut m, mut out, z_ry)
+    let z_top: f32 = 1.53
+    let z_bot: f32 = (z_top - z_len)
+    let z_cy: f32 = ((z_top + z_bot) * 0.5)
+    let z_hy: f32 = ((z_top - z_bot) * 0.5)
+    m.st = finish(z_col.to_u32(), 11i32, 0.87, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, z_cy, 0.0), v(0.032, z_hy, 0.188), 0.022)
+    m.st = finish(z_colD.to_u32(), 11i32, 0.84, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.008, (z_top + 0.006), 0.0), v(0.03, 0.019, 0.07), 0i32)
+    for _j_5 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_5 * 2i32))
+        let z_Xc: Transform = m.xf
+        m.xf = compose(compose(z_Xc, trans(v(0.038, (z_top - 0.135), (z_s.to_f32() * 0.07))), fused), gen_rot_axis_dsWardrobe(v(1.0, 0.0, 0.0), (((-(z_s))).to_f32() * 0.42)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.007, 0.095, 0.045), 0i32)
+        m.xf = z_Xc
+    }
+    mb_box(mut m, mut out, v(0.034, (z_cy - 0.06), -0.035), v(0.004, (z_hy - 0.14), 0.018), 0i32)
+    let z_yb: f32 = (z_bot + 0.54)
+    m.st = finish(z_colBtn.to_u32(), 0i32, 0.55, 0.0, 0.0)
+    let z_bys: [f32; 4] = [(z_yb + 0.25), (z_yb + 0.12), (z_yb - 0.14), (z_yb - 0.27)]
+    for z_k in 0i32..4i32 {
+        mb_box(mut m, mut out, v(0.0415, (z_bys[z_k.to_u64()] + draw(mut rng, -0.006, 0.006, fused)), -0.035), v(0.0025, 0.011, 0.011), 0i32)
+    }
+    m.st = finish(z_colD.to_u32(), 11i32, 0.86, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.038, z_yb, 0.0), v(0.005, 0.022, 0.186), 0i32)
+    m.st = finish(0xB08A44u32, 7i32, 0.48, 0.0, 0.8)
+    mb_box(mut m, mut out, v(0.046, z_yb, -0.06), v(0.006, 0.03, 0.034), 0i32)
+    m.st = finish(z_colD.to_u32(), 11i32, 0.86, 0.0, 0.0)
+    for _j_6 in 0i32..2i32 {
+        let z_s_2: i32 = (-1i32 + (_j_6 * 2i32))
+        mb_box(mut m, mut out, v(0.035, (z_bot + 0.26), (z_s_2.to_f32() * 0.112)), v(0.005, 0.02, 0.05), 0i32)
+    }
+    let z_sy: f32 = (z_bot + 0.31)
+    for _j_7 in 0i32..2i32 {
+        let z_s_3: i32 = (-1i32 + (_j_7 * 2i32))
+        let z_sf: f32 = z_s_3.to_f32()
+        m.st = finish(z_col.to_u32(), 11i32, 0.87, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(0.0, (z_top - 0.07), (z_sf * 0.158)), v(0.014, z_sy, (z_sf * 0.166)), 0.048, 0.036, 8i32, true)
+        m.st = finish(z_colD.to_u32(), 11i32, 0.84, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(0.014, z_sy, (z_sf * 0.166)), v(0.017, (z_sy - 0.055), (z_sf * 0.166)), 0.041, 0.039, 6i32, true)
+    }
+    m.xf = z_Xg
+}
+
+priv fn model_dsWardrobe(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    let z_zr: f32 = -0.385
+    let z_ry: f32 = 1.595
+    let z_woodD: i32 = 4927516i32
+    let z_woodM: i32 = 8015404i32
+    m.st = finish(((4927516i32)).to_u32(), 8i32, 0.64, 0.0, 0.0)
+    let z_lx: [f32; 2] = [-0.245, 0.205]
+    let z_lz: [f32; 2] = [-0.565, 0.565]
+    for z_ix in 0i32..2i32 {
+        for z_iz in 0i32..2i32 {
+            let z_x: f32 = z_lx[z_ix.to_u64()]
+            let z_z: f32 = z_lz[z_iz.to_u64()]
+            mb_cyl(mut m, mut out, v(z_x, 0.0, z_z), v(z_x, 0.085, z_z), 0.024, 0.031, 8i32, true)
+        }
+    }
+    m.st = finish(0x8C6D38u32, 7i32, 0.52, 0.0, 0.75)
+    for z_ix_2 in 0i32..2i32 {
+        for z_iz_2 in 0i32..2i32 {
+            let z_x_2: f32 = z_lx[z_ix_2.to_u64()]
+            let z_z_2: f32 = z_lz[z_iz_2.to_u64()]
+            mb_cyl(mut m, mut out, v(z_x_2, 0.0, z_z_2), v(z_x_2, 0.013, z_z_2), 0.026, 0.027, 6i32, true)
+        }
+    }
+    m.st = finish(0x583820u32, 8i32, 0.62, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.209, 0.062, 0.0), v(0.022, 0.018, 0.59), 0i32)
+    mb_box(mut m, mut out, v(-0.026, 0.062, 0.585), v(0.25, 0.018, 0.012), 0i32)
+    mb_box(mut m, mut out, v(-0.026, 0.062, -0.585), v(0.25, 0.018, 0.012), 0i32)
+    m.st = finish(0x6B4326u32, 8i32, 0.6, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(-0.026, 0.095, 0.0), v(0.274, 0.015, 0.65), 0.006)
+    m.st = finish(0xB88B5Au32, 8i32, 0.68, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.015, 0.116, 0.0), v(0.254, 0.007, 0.61), 0i32)
+    m.st = finish(0x3D2818u32, 8i32, 0.68, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.294, 0.975, 0.0), v(0.006, 0.855, 0.62), 0i32)
+    let z_bp: [i32; 5] = [12094298i32, 12686691i32, 11305298i32, 12950379i32, 11568727i32]
+    for z_i in 0i32..5i32 {
+        m.st = finish((z_bp[z_i.to_u64()]).to_u32(), 8i32, mad(0.02, ((z_i % 2i32)).to_f32(), 0.66, fused), 0.0, 0.0)
+        mb_box(mut m, mut out, v(-0.283, 0.975, mad(z_i.to_f32(), 0.248, -0.496, fused)), v(0.005, 0.852, 0.122), 0i32)
+    }
+    m.st = finish(0xA97C4Eu32, 8i32, 0.67, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.015, 0.969, -0.612), v(0.254, 0.846, 0.004), 0i32)
+    m.st = finish(((8015404i32)).to_u32(), 8i32, 0.58, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(-0.026, 0.9525, 0.629), v(0.274, 0.8725, 0.013), 0.005)
+    mb_roundBox(mut m, mut out, v(-0.026, 0.9525, -0.629), v(0.274, 0.8725, 0.013), 0.005)
+    m.st = finish(0x5E3C22u32, 8i32, 0.6, 0.0, 0.0)
+    for _j_1 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_1 * 2i32))
+        let z_zc: f32 = (z_s.to_f32() * 0.646)
+        mb_box(mut m, mut out, v(-0.23, 0.96, z_zc), v(0.022, 0.7, 0.004), 0i32)
+        mb_box(mut m, mut out, v(0.175, 0.96, z_zc), v(0.022, 0.7, 0.004), 0i32)
+        mb_box(mut m, mut out, v(-0.0275, 0.3, z_zc), v(0.181, 0.022, 0.004), 0i32)
+        mb_box(mut m, mut out, v(-0.0275, 1.62, z_zc), v(0.181, 0.022, 0.004), 0i32)
+    }
+    m.st = finish(((8015404i32)).to_u32(), 8i32, 0.56, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(-0.001, 1.8375, 0.0), v(0.299, 0.0125, 0.65), 0.006)
+    m.st = finish(0x5C3B21u32, 8i32, 0.6, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.27, 1.8125, 0.0), v(0.022, 0.0125, 0.635), 0i32)
+    m.st = finish(0x34302Cu32, 7i32, 0.55, 0.0, 0.55)
+    mb_box(mut m, mut out, v(0.272, 1.785, 0.0), v(0.024, 0.015, 0.642), 0i32)
+    mb_box(mut m, mut out, v(0.271, 0.1225, 0.0), v(0.025, 0.0125, 0.642), 0i32)
+    m.st = finish(0x996B42u32, 8i32, 0.62, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.239, 0.955, -0.604), v(0.008, 0.825, 0.008), 0i32)
+    m.st = finish(0xA87B4Eu32, 8i32, 0.66, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.025, 0.963, -0.135), v(0.253, 0.862, 0.009), 0i32)
+    m.st = finish(0xB28455u32, 8i32, 0.68, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.023, 1.686, -0.3775), v(0.257, 0.011, 0.2335), 0i32)
+    mb_box(mut m, mut out, v(0.231, 1.674, -0.3775), v(0.006, 0.024, 0.2335), 0i32)
+    m.st = finish(0xCED3D8u32, 7i32, 0.22, 0.0, 0.92)
+    mb_cyl(mut m, mut out, v(-0.245, z_ry, z_zr), v(0.232, z_ry, z_zr), 0.013, 0.013, 12i32, true)
+    m.st = finish(0x9C824Fu32, 7i32, 0.5, 0.0, 0.7)
+    mb_roundBox(mut m, mut out, v(-0.262, z_ry, z_zr), v(0.018, 0.034, 0.022), 0.005)
+    mb_box(mut m, mut out, v(0.226, 1.632, z_zr), v(0.006, 0.046, 0.01), 0i32)
+    let z_swCols: [i32; 3] = [11109951i32, 8817288i32, 7224382i32]
+    for z_k in 0i32..3i32 {
+        let z_ox: f32 = draw(mut rng, -0.007, 0.007, fused)
+        let z_oz: f32 = draw(mut rng, -0.006, 0.006, fused)
+        m.st = finish((z_swCols[z_k.to_u64()]).to_u32(), 11i32, 0.92, 0.0, 0.0)
+        mb_roundBox(mut m, mut out, v((-0.155 + z_ox), mad(z_k.to_f32(), 0.04, 1.717, fused), (-0.44 + z_oz)), v(0.105, 0.02, 0.145), 0.01)
+    }
+    m.st = finish(0xE2D4BAu32, 0i32, 0.7, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.09, 1.697, -0.42), v(0.09, 1.766, -0.42), 0.108, 0.11, 12i32, true)
+    m.st = finish(0xD2BFA0u32, 0i32, 0.7, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.09, 1.766, -0.42), v(0.09, 1.782, -0.42), 0.116, 0.115, 12i32, true)
+    m.st = finish(0x8F4B52u32, 11i32, 0.8, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.09, 1.728, -0.42), v(0.09, 1.754, -0.42), 0.112, 0.112, 12i32, true)
+    let z_pal: [i32; 6] = [9067061i32, 9790783i32, 8212269i32, 9396282i32, 8672818i32, 10120004i32]
+    f_dsWardrobe_door0(fused, mut m, mut out, mut rng, z_pal, 0.3175, 0.2545, false)
+    f_dsWardrobe_door0(fused, mut m, mut out, mut rng, z_pal, 0.0225, 0.2705, true)
+    let z_sw1: f32 = draw(mut rng, -0.012, 0.012, fused)
+    let z_sw2: f32 = draw(mut rng, -0.012, 0.012, fused)
+    let z_sw3: f32 = draw(mut rng, -0.012, 0.012, fused)
+    let z_sw4: f32 = draw(mut rng, -0.012, 0.012, fused)
+    f_dsWardrobe_coat3(fused, mut m, mut out, z_ry, z_zr, mut rng, -0.165, 11108946i32, 8873277i32, 3811872i32, z_sw1, 1.01)
+    f_dsWardrobe_shirt2(fused, mut m, mut out, z_ry, z_zr, mut rng, -0.06, 11123920i32, 9545662i32, 12767712i32, 15591387i32, z_sw2, 0.75)
+    f_dsWardrobe_coat3(fused, mut m, mut out, z_ry, z_zr, mut rng, 0.045, 3424594i32, 2568511i32, 11965260i32, z_sw3, 1.075)
+    f_dsWardrobe_shirt2(fused, mut m, mut out, z_ry, z_zr, mut rng, 0.155, 15590609i32, 14141868i32, 16183523i32, 4865329i32, z_sw4, 0.73)
+    let z_shz: [f32; 2] = [-0.47, -0.36]
+    for z_i_2 in 0i32..2i32 {
+        let z_z_3: f32 = z_shz[z_i_2.to_u64()]
+        m.st = finish(0x282420u32, 23i32, 0.8, 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.11, 0.131, z_z_3), v(0.125, 0.008, 0.043), 0i32)
+        m.st = finish(0x5B3A24u32, 0i32, 0.6, 0.0, 0.0)
+        mb_roundBox(mut m, mut out, v(0.115, 0.158, z_z_3), v(0.112, 0.028, 0.038), 0.018)
+        m.st = finish(0x2B211Au32, 0i32, 0.7, 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.05, 0.184, z_z_3), v(0.045, 0.004, 0.024), 0i32)
+    }
+    let z_Xs: Transform = m.xf
+    let z_yaw: f32 = (-0.085 + draw(mut rng, -0.015, 0.015, fused))
+    m.xf = compose(compose(z_Xs, trans(v(-0.015, 1.85, 0.095)), fused), gen_rot_axis_dsWardrobe(v(0.0, 1.0, 0.0), z_yaw), fused)
+    m.st = finish(0x2E585Eu32, 17i32, 0.52, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.065, 0.0), v(0.18, 0.065, 0.31), 0.018)
+    m.st = finish(0x3E2D1Fu32, 0i32, 0.62, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.18, 0.096, 0.0), v(0.003, 0.003, 0.285), 0i32)
+    let z_zs: [f32; 2] = [-0.185, 0.185]
+    m.st = finish(0x6A4528u32, 0i32, 0.66, 0.0, 0.0)
+    for z_s_2 in 0i32..2i32 {
+        let z_z_4: f32 = z_zs[z_s_2.to_u64()]
+        mb_box(mut m, mut out, v(0.0, 0.134, z_z_4), v(0.186, 0.006, 0.028), 0i32)
+        mb_box(mut m, mut out, v(0.184, 0.067, z_z_4), v(0.006, 0.065, 0.028), 0i32)
+        mb_box(mut m, mut out, v(-0.184, 0.067, z_z_4), v(0.006, 0.065, 0.028), 0i32)
+    }
+    for z_s_3 in 0i32..2i32 {
+        let z_z_5: f32 = z_zs[z_s_3.to_u64()]
+        m.st = finish(0x9E7F42u32, 7i32, 0.5, 0.0, 0.8)
+        mb_box(mut m, mut out, v(0.193, 0.072, z_z_5), v(0.005, 0.024, 0.026), 0i32)
+        m.st = finish(0x2B2218u32, 0i32, 0.6, 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.1965, 0.072, z_z_5), v(0.0025, 0.011, 0.013), 0i32)
+    }
+    m.st = finish(0x51341Fu32, 0i32, 0.66, 0.0, 0.0)
+    let _pts_8: [V3; 5] = [v(0.186, 0.064, -0.092), v(0.208, 0.06, -0.078), v(0.218, 0.058, 0.0), v(0.208, 0.06, 0.078), v(0.186, 0.064, 0.092)]
+    mb_tube(mut m, mut out, _pts_8, 0.009, 6i32)
+    mb_box(mut m, mut out, v(0.184, 0.064, -0.094), v(0.006, 0.02, 0.012), 0i32)
+    mb_box(mut m, mut out, v(0.184, 0.064, 0.094), v(0.006, 0.02, 0.012), 0i32)
+    for _j_9 in 0i32..2i32 {
+        let z_s_4: i32 = (-1i32 + (_j_9 * 2i32))
+        let z_z_6: f32 = (z_s_4.to_f32() * 0.235)
+        m.st = finish(0xA07F42u32, 7i32, 0.5, 0.0, 0.8)
+        mb_box(mut m, mut out, v(0.185, 0.094, z_z_6), v(0.006, 0.022, 0.022), 0i32)
+        m.st = finish(0x2B2218u32, 0i32, 0.6, 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.1905, 0.088, z_z_6), v(0.003, 0.01, 0.012), 0i32)
+    }
+    m.st = finish(0x4C3220u32, 0i32, 0.66, 0.0, 0.0)
+    for _j_10 in 0i32..2i32 {
+        let z_sz: i32 = (-1i32 + (_j_10 * 2i32))
+        for z_k_2 in 0i32..2i32 {
+            let z_yy: f32 = (if (z_k_2 == 0i32) { 0.02 } else { 0.11 })
+            mb_box(mut m, mut out, v(0.18, z_yy, (z_sz.to_f32() * 0.292)), v(0.008, 0.02, 0.026), 0i32)
+        }
+    }
+    m.st = finish(0xD9CCB0u32, 0i32, 0.7, 0.0, 0.0)
+    mb_box(mut m, mut out, v((-0.05 + draw(mut rng, -0.008, 0.008, fused)), 0.1315, (0.07 + draw(mut rng, -0.008, 0.008, fused))), v(0.05, 0.0015, 0.035), 0i32)
+    m.st = finish(0xA85A45u32, 0i32, 0.7, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.18, 0.026, 0.045), v(0.002, 0.015, 0.03), 0i32)
+    m.st = finish(0xC9A24Eu32, 0i32, 0.7, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.18, 0.026, -0.045), v(0.002, 0.012, 0.022), 0i32)
+    m.xf = z_Xs
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsWardrobe")
+pub fn grid_placed_dsWardrobe(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsWardrobe(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

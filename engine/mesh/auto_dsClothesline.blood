@@ -1,0 +1,418 @@
+namespace mesh
+
+priv fn dsClothesline_cl_clamp(val: f32, lo: f32, hi: f32) -> f32 {
+    if !(val >= lo) { lo } else if val > hi { hi } else { val }
+}
+
+priv fn dsClothesline_cl_lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn dsClothesline_cl_rot_x(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, t), z: v(0.0, -t, c), p: zero() }
+}
+
+priv fn dsClothesline_cl_rope_y(z: f32) -> f32 {
+    let t = dsClothesline_cl_clamp(z / 1.84, -1.0, 1.0)
+    1.84 - 0.24 * (1.0 - t * t)
+}
+
+priv fn dsClothesline_cl_rope_pt(i: i32) -> V3 needs { Geometry } {
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+    let t = i.to_f32() / 20.0
+    let z = dsClothesline_cl_lerp(-1.84, 1.84, t)
+    let bow = Geometry.sin(pi * t)
+    let y = dsClothesline_cl_rope_y(z) + 0.0025 * bow * Geometry.sin(t * tau * 3.0 + 0.9)
+    let x = 0.0020 * bow * Geometry.sin(t * tau * 4.0 + 0.3)
+    v(x, y, z)
+}
+
+priv fn dsClothesline_cl_sheet_front_pt(u: f32, fv: f32, ph_a: f32) -> V3 needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let w = dsClothesline_cl_lerp(1.06, 1.00, fv)
+    let z = 0.10 + (u - 0.5) * w
+    let y = dsClothesline_cl_rope_y(z) + 0.002 - fv * 0.98 - 0.045 * fv * fv * Geometry.sin(u * tau * 1.2 + ph_a)
+    let x = 0.006 + fv * (0.070 * Geometry.sin(u * tau * 2.0 + ph_a + 0.5 * Geometry.sin(fv * 4.0 + ph_a))
+                        + 0.028 * Geometry.sin(u * tau * 1.25 + ph_a * 0.7))
+    v(x, y, z)
+}
+
+priv fn dsClothesline_cl_sheet_back_pt(u: f32, fv: f32, ph_b: f32) -> V3 needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let w = dsClothesline_cl_lerp(1.06, 1.00, fv)
+    let z = 0.10 + (u - 0.5) * w
+    let y = dsClothesline_cl_rope_y(z) + 0.002 - fv * 0.90 - 0.040 * fv * fv * Geometry.sin(u * tau * 1.6 + ph_b)
+    let x = -0.006 - fv * (0.062 * Geometry.sin(u * tau * 1.8 + ph_b + 0.6 * Geometry.sin(fv * 4.2 + ph_b))
+                         + 0.026 * Geometry.sin(u * tau * 1.1 + ph_b * 0.8))
+    v(x, y, z)
+}
+
+priv fn dsClothesline_cl_sheet_arch_pt(u: f32, fv: f32) -> V3 needs { Geometry } {
+    let pi: f32 = 3.14159265358979
+    let z = 0.10 + (u - 0.5) * 1.06
+    let ry = dsClothesline_cl_rope_y(z)
+    let x = dsClothesline_cl_lerp(0.006, -0.006, fv)
+    let y = ry + 0.002 + 0.0065 * Geometry.sin(pi * fv)
+    v(x, y, z)
+}
+
+priv fn dsClothesline_cl_shirt_body_pt(zc: f32, xoff: f32, ph: f32, u: f32, fv: f32) -> V3 needs { Geometry } {
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+    let w = dsClothesline_cl_lerp(0.46, 0.45, fv) - 0.026 * Geometry.sin(pi * fv)
+    let z = zc + (u - 0.5) * w
+    let y = (dsClothesline_cl_rope_y(z) - 0.004) - fv * 0.62 - 0.014 * fv * fv * Geometry.sin(u * tau * 1.5 + ph)
+    let x = xoff + fv * (0.038 * Geometry.sin(u * tau * 1.5 + ph + 0.50 * Geometry.sin(fv * 5.0 + ph))
+                       + 0.016 * Geometry.sin(u * tau * 0.75 + ph * 0.6))
+    v(x, y, z)
+}
+
+priv fn dsClothesline_cl_shirt_sleeve_pt(z_in: f32, z_out: f32, y0: f32, s: f32, xoff: f32, sph: f32, u: f32, fv: f32) -> V3 needs { Geometry } {
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+    let zt = dsClothesline_cl_lerp(z_in, z_out, u)
+    let z = zt + s * 0.022 * fv
+    let y = y0 - 0.032 * u - fv * 0.265 - 0.012 * fv * fv * Geometry.sin(u * tau * 0.8 + sph)
+    let x = xoff + fv * (0.026 * Geometry.sin(u * tau * 0.75 + sph + 0.6 * Geometry.sin(fv * 5.0 + sph))
+                       + 0.008 * Geometry.sin(u * pi + sph * 0.7))
+    v(x, y, z)
+}
+
+priv fn dsClothesline_cl_build_shirt(mut m: Builder, mut out: [Command], zc: f32, xoff: f32,
+                       c_main: u32, c_trim: u32, c_btn: u32, ph: f32) needs { Geometry } {
+    let pi: f32 = 3.14159265358979
+
+    m.st = finish(c_main, 11, 0.88, 0.0, 0.0)
+    for j in 0i32..7i32 {
+        let v0 = j.to_f32() / 7.0
+        let v1 = (j + 1).to_f32() / 7.0
+        for i in 0i32..6i32 {
+            let u0 = i.to_f32() / 6.0
+            let u1 = (i + 1).to_f32() / 6.0
+            let a = dsClothesline_cl_shirt_body_pt(zc, xoff, ph, u0, v0)
+            let b = dsClothesline_cl_shirt_body_pt(zc, xoff, ph, u1, v0)
+            let c = dsClothesline_cl_shirt_body_pt(zc, xoff, ph, u1, v1)
+            let d = dsClothesline_cl_shirt_body_pt(zc, xoff, ph, u0, v1)
+            mb_quad(mut m, mut out, a, b, c, d)
+            mb_quad(mut m, mut out, d, c, b, a)
+        }
+    }
+
+    m.st = finish(c_trim, 11, 0.90, 0.0, 0.0)
+    for i in 0i32..6i32 {
+        let u0 = i.to_f32() / 6.0
+        let u1 = (i + 1).to_f32() / 6.0
+        let pa = dsClothesline_cl_shirt_body_pt(zc, xoff, ph, u0, 0.94)
+        let pb = dsClothesline_cl_shirt_body_pt(zc, xoff, ph, u1, 0.94)
+        let pc = dsClothesline_cl_shirt_body_pt(zc, xoff, ph, u1, 1.00)
+        let pd = dsClothesline_cl_shirt_body_pt(zc, xoff, ph, u0, 1.00)
+        let dx0 = 0.0025 * Geometry.sin(0.0)
+        let dx1 = 0.0025 * Geometry.sin(pi)
+        let a = v(pa.x + dx0, pa.y, pa.z)
+        let b = v(pb.x + dx0, pb.y, pb.z)
+        let c = v(pc.x + dx1, pc.y, pc.z)
+        let d = v(pd.x + dx1, pd.y, pd.z)
+        mb_quad(mut m, mut out, a, b, c, d)
+        mb_quad(mut m, mut out, d, c, b, a)
+    }
+
+    for si in 0i32..2i32 {
+        let s: f32 = if si == 0 { -1.0 } else { 1.0 }
+        let z_in = zc + s * 0.195
+        let z_out = zc + s * 0.335
+        let y0 = dsClothesline_cl_rope_y(zc + s * 0.21) - 0.030
+        let sph = ph + s * 0.9
+
+        m.st = finish(c_main, 11, 0.88, 0.0, 0.0)
+        for j in 0i32..4i32 {
+            let v0 = j.to_f32() / 4.0
+            let v1 = (j + 1).to_f32() / 4.0
+            for i in 0i32..2i32 {
+                let u0 = i.to_f32() / 2.0
+                let u1 = (i + 1).to_f32() / 2.0
+                let a = dsClothesline_cl_shirt_sleeve_pt(z_in, z_out, y0, s, xoff, sph, u0, v0)
+                let b = dsClothesline_cl_shirt_sleeve_pt(z_in, z_out, y0, s, xoff, sph, u1, v0)
+                let c = dsClothesline_cl_shirt_sleeve_pt(z_in, z_out, y0, s, xoff, sph, u1, v1)
+                let d = dsClothesline_cl_shirt_sleeve_pt(z_in, z_out, y0, s, xoff, sph, u0, v1)
+                mb_quad(mut m, mut out, a, b, c, d)
+                mb_quad(mut m, mut out, d, c, b, a)
+            }
+        }
+
+        m.st = finish(c_trim, 11, 0.90, 0.0, 0.0)
+        for i in 0i32..2i32 {
+            let u0 = i.to_f32() / 2.0
+            let u1 = (i + 1).to_f32() / 2.0
+            let pa = dsClothesline_cl_shirt_sleeve_pt(z_in, z_out, y0, s, xoff, sph, u0, 0.86)
+            let pb = dsClothesline_cl_shirt_sleeve_pt(z_in, z_out, y0, s, xoff, sph, u1, 0.86)
+            let pc = dsClothesline_cl_shirt_sleeve_pt(z_in, z_out, y0, s, xoff, sph, u1, 1.00)
+            let pd = dsClothesline_cl_shirt_sleeve_pt(z_in, z_out, y0, s, xoff, sph, u0, 1.00)
+            let dx0 = 0.0025 * Geometry.sin(0.0)
+            let dx1 = 0.0025 * Geometry.sin(pi)
+            let a = v(pa.x + dx0, pa.y, pa.z)
+            let b = v(pb.x + dx0, pb.y, pb.z)
+            let c = v(pc.x + dx1, pc.y, pc.z)
+            let d = v(pd.x + dx1, pd.y, pd.z)
+            mb_quad(mut m, mut out, a, b, c, d)
+            mb_quad(mut m, mut out, d, c, b, a)
+        }
+    }
+
+    m.st = finish(c_trim, 11, 0.90, 0.0, 0.0)
+    for si in 0i32..2i32 {
+        let s: f32 = if si == 0 { -1.0 } else { 1.0 }
+        let z1 = zc + s * 0.008
+        let z2 = zc + s * 0.092
+        let y1 = dsClothesline_cl_rope_y(z1) - 0.004
+        let y2 = dsClothesline_cl_rope_y(z2) - 0.004
+        let a = v(xoff, y1, z1)
+        let b = v(xoff, y2, z2)
+        let c = v(xoff + 0.010, y2 - 0.085, zc + s * 0.062)
+        let d = v(xoff + 0.006, y1 - 0.050, zc + s * 0.020)
+        mb_quad(mut m, mut out, a, b, c, d)
+        mb_quad(mut m, mut out, d, c, b, a)
+    }
+
+    m.st = finish(c_btn, 0, 0.62, 0.0, 0.0)
+    for k in 0i32..3i32 {
+        let fv = 0.16 + 0.15 * k.to_f32()
+        let p = dsClothesline_cl_shirt_body_pt(zc, xoff, ph, 0.5, fv)
+        let bx = p.x - 0.002
+        mb_cyl(mut m, mut out, v(bx, p.y, p.z), v(bx + 0.008, p.y, p.z), 0.0065, 0.0065, 6, true)
+    }
+}
+
+priv fn dsClothesline_cl_pants_waist_pt(zc: f32, xoff: f32, ph: f32, u: f32, fv: f32) -> V3 needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let w = dsClothesline_cl_lerp(0.43, 0.42, fv)
+    let z = zc + (u - 0.5) * w
+    let y = (dsClothesline_cl_rope_y(z) - 0.004) - fv * 0.135
+    let x = xoff + fv * 0.003 * Geometry.sin(u * tau + ph)
+    v(x, y, z)
+}
+
+priv fn dsClothesline_cl_pants_leg_pt(z_leg: f32, s: f32, xoff: f32, lph: f32, u: f32, fv: f32) -> V3 needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let w = dsClothesline_cl_lerp(0.195, 0.175, fv)
+    let z = z_leg + (u - 0.5) * w + s * 0.012 * fv
+    let y = (dsClothesline_cl_rope_y(z) - 0.004) - 0.125 - fv * 0.72 - 0.014 * fv * fv * Geometry.sin(u * tau * 1.2 + lph)
+    let x = xoff + (1.0 - 0.65 * fv) * 0.004 * Geometry.sin(u * tau + lph)
+                 + fv * (0.034 * Geometry.sin(u * tau + lph + 0.5 * Geometry.sin(fv * 5.0 + lph))
+                       + 0.014 * Geometry.sin(u * tau * 0.5 + lph * 0.5))
+    v(x, y, z)
+}
+
+priv fn dsClothesline_cl_build_pants(mut m: Builder, mut out: [Command], zc: f32, xoff: f32,
+                       c_main: u32, c_band: u32, ph: f32) needs { Geometry } {
+    let pi: f32 = 3.14159265358979
+
+    m.st = finish(c_band, 11, 0.90, 0.0, 0.0)
+    for i in 0i32..5i32 {
+        let u0 = i.to_f32() / 5.0
+        let u1 = (i + 1).to_f32() / 5.0
+        let a = dsClothesline_cl_pants_waist_pt(zc, xoff, ph, u0, 0.0)
+        let b = dsClothesline_cl_pants_waist_pt(zc, xoff, ph, u1, 0.0)
+        let c = dsClothesline_cl_pants_waist_pt(zc, xoff, ph, u1, 1.0)
+        let d = dsClothesline_cl_pants_waist_pt(zc, xoff, ph, u0, 1.0)
+        mb_quad(mut m, mut out, a, b, c, d)
+        mb_quad(mut m, mut out, d, c, b, a)
+    }
+
+    for si in 0i32..2i32 {
+        let s: f32 = if si == 0 { -1.0 } else { 1.0 }
+        let z_leg = zc + s * 0.108
+        let lph = ph + s * 0.7
+
+        m.st = finish(c_main, 11, 0.90, 0.0, 0.0)
+        for j in 0i32..7i32 {
+            let v0 = j.to_f32() / 7.0
+            let v1 = (j + 1).to_f32() / 7.0
+            for i in 0i32..4i32 {
+                let u0 = i.to_f32() / 4.0
+                let u1 = (i + 1).to_f32() / 4.0
+                let a = dsClothesline_cl_pants_leg_pt(z_leg, s, xoff, lph, u0, v0)
+                let b = dsClothesline_cl_pants_leg_pt(z_leg, s, xoff, lph, u1, v0)
+                let c = dsClothesline_cl_pants_leg_pt(z_leg, s, xoff, lph, u1, v1)
+                let d = dsClothesline_cl_pants_leg_pt(z_leg, s, xoff, lph, u0, v1)
+                mb_quad(mut m, mut out, a, b, c, d)
+                mb_quad(mut m, mut out, d, c, b, a)
+            }
+        }
+
+        m.st = finish(c_band, 11, 0.92, 0.0, 0.0)
+        for i in 0i32..4i32 {
+            let u0 = i.to_f32() / 4.0
+            let u1 = (i + 1).to_f32() / 4.0
+            let pa = dsClothesline_cl_pants_leg_pt(z_leg, s, xoff, lph, u0, 0.93)
+            let pb = dsClothesline_cl_pants_leg_pt(z_leg, s, xoff, lph, u1, 0.93)
+            let pc = dsClothesline_cl_pants_leg_pt(z_leg, s, xoff, lph, u1, 1.00)
+            let pd = dsClothesline_cl_pants_leg_pt(z_leg, s, xoff, lph, u0, 1.00)
+            let dx0 = 0.0025 * Geometry.sin(0.0)
+            let dx1 = 0.0025 * Geometry.sin(pi)
+            let a = v(pa.x + dx0, pa.y, pa.z)
+            let b = v(pb.x + dx0, pb.y, pb.z)
+            let c = v(pc.x + dx1, pc.y, pc.z)
+            let d = v(pd.x + dx1, pd.y, pd.z)
+            mb_quad(mut m, mut out, a, b, c, d)
+            mb_quad(mut m, mut out, d, c, b, a)
+        }
+    }
+
+    m.st = finish(c_band, 11, 0.92, 0.0, 0.0)
+    for ki in 0i32..3i32 {
+        let k = (ki - 1).to_f32()
+        let zl = zc + k * 0.135
+        let yl = (dsClothesline_cl_rope_y(zl) - 0.004) - 0.065
+        mb_box(mut m, mut out, v(xoff + 0.001, yl, zl), v(0.004, 0.022, 0.007), 0)
+    }
+}
+
+priv fn dsClothesline_cl_add_peg(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, x0: Transform, fused: bool, zp: f32) needs { Geometry, Extra } {
+    let ry = dsClothesline_cl_rope_y(zp)
+    let slope = 0.48 * zp / (1.84 * 1.84)
+    let ang = -Extra.atan(slope, 1.0)
+    let wood_col = if gridlock.rng_chance(mut r, 0.5) { 0xBF9E70u32 } else { 0xC7A77Bu32 }
+    let wood_rough = draw(mut r, 0.70, 0.80, fused)
+    m.st = finish(wood_col, 8, wood_rough, 0.0, 0.0)
+    m.xf = compose(compose(x0, trans(v(0.0, ry, zp)), fused), dsClothesline_cl_rot_x(ang), fused)
+    mb_box(mut m, mut out, v(0.012, 0.005, 0.0), v(0.006, 0.036, 0.0075), 0)
+    mb_box(mut m, mut out, v(-0.012, 0.005, 0.0), v(0.006, 0.036, 0.0075), 0)
+    m.st = finish(0x85888Bu32, 7, 0.55, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(-0.0195, 0.030, 0.0), v(0.0195, 0.030, 0.0), 0.0045, 0.0045, 6, true)
+    m.xf = x0
+}
+
+priv fn model_dsClothesline(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, seed: i32) needs { Geometry, Extra } {
+    let x0 = m.xf
+    let r = gridlock.rng_seed(seed.to_u32())
+    let tau: f32 = 6.28318530717959
+
+    // End posts, footings, hardware, bark cracks, and angled side braces
+    for si in 0i32..2i32 {
+        let s: f32 = if si == 0 { -1.0 } else { 1.0 }
+        let z = s * 1.92
+        let fw = draw(mut r, 0.10, 0.12, fused)
+        let fh = draw(mut r, 0.072, 0.085, fused)
+        m.st = finish(0x8A8781u32, 14, 0.93, 0.0, 0.0)
+        mb_roundBox(mut m, mut out, v(0.0, fh, z), v(fw, fh, 0.068), 0.018)
+
+        let pw = draw(mut r, 0.046, 0.050, fused)
+        let pb = 2.0 * fh - 0.012
+        m.st = finish(0x6B4C32u32, 8, 0.84, 0.0, 0.0)
+        mb_roundBox(mut m, mut out, v(0.0, (pb + 1.90) * 0.5, z), v(pw, (1.90 - pb) * 0.5, pw), 0.012)
+
+        let zi = s * (1.92 - pw)
+        m.st = finish(0x7C7268u32, 7, 0.68, 0.0, 0.55)
+        mb_cyl(mut m, mut out, v(0.0, 1.84, zi + s * 0.006), v(0.0, 1.84, zi - s * 0.070), 0.013, 0.011, 8, true)
+        m.st = finish(0x847C72u32, 7, 0.62, 0.0, 0.65)
+        mb_cyl(mut m, mut out, v(pw - 0.002, 1.84, z), v(pw + 0.010, 1.84, z), 0.013, 0.013, 8, true)
+        mb_cyl(mut m, mut out, v(pw - 0.002, 0.50, z), v(pw + 0.010, 0.50, z), 0.012, 0.012, 8, true)
+
+        m.st = finish(0x3C2A1Bu32, 8, 0.90, 0.0, 0.0)
+        for k in 0i32..2i32 {
+            let cy = draw(mut r, 0.30, 1.45, fused)
+            let hl = draw(mut r, 0.04, 0.11, fused)
+            let cz = z + draw(mut r, -0.018, 0.018, fused)
+            mb_box(mut m, mut out, v(pw + 0.0005, cy, cz), v(0.0015, hl, 0.0022), 0)
+        }
+
+        for sxi in 0i32..2i32 {
+            let sx: f32 = if sxi == 0 { -1.0 } else { 1.0 }
+            let ty = draw(mut r, 0.48, 0.56, fused)
+            let fx = sx * draw(mut r, 0.35, 0.41, fused)
+            let fz = z + draw(mut r, -0.012, 0.012, fused)
+            m.st = finish(0x62462Du32, 8, 0.87, 0.0, 0.0)
+            mb_cyl(mut m, mut out, v(sx * 0.038, ty, z), v(fx, 0.055, fz), 0.026, 0.032, 6, true)
+            m.st = finish(0x5A4029u32, 8, 0.89, 0.0, 0.0)
+            mb_box(mut m, mut out, v(fx, 0.035, fz), v(0.058, 0.035, 0.055), 0)
+        }
+    }
+
+    // Sagging clothesline rope and end knots
+    m.st = finish(0xD2C2A6u32, 11, 0.92, 0.0, 0.0)
+    for i in 1i32..=20i32 {
+        mb_cyl(mut m, mut out, dsClothesline_cl_rope_pt(i - 1), dsClothesline_cl_rope_pt(i), 0.008, 0.008, 6, false)
+    }
+    for i in 0i32..=20i32 {
+        mb_ball(mut m, mut out, dsClothesline_cl_rope_pt(i), v(0.008, 0.008, 0.008), 6, 4)
+    }
+    mb_ball(mut m, mut out, v(0.0, 1.84, -1.845), v(0.017, 0.019, 0.021), 8, 5)
+    mb_ball(mut m, mut out, v(0.0, 1.84,  1.845), v(0.017, 0.019, 0.021), 8, 5)
+
+    // Central draped sheet (front, back, and top arch)
+    let ph_a = draw(mut r, 0.0, tau, fused)
+    let ph_b = draw(mut r, 0.0, tau, fused)
+    m.st = finish(0xECE8DDu32, 11, 0.91, 0.0, 0.0)
+    for j in 0i32..6i32 {
+        let v0 = j.to_f32() / 6.0
+        let v1 = (j + 1).to_f32() / 6.0
+        for i in 0i32..8i32 {
+            let u0 = i.to_f32() / 8.0
+            let u1 = (i + 1).to_f32() / 8.0
+            let a = dsClothesline_cl_sheet_front_pt(u0, v0, ph_a)
+            let b = dsClothesline_cl_sheet_front_pt(u1, v0, ph_a)
+            let c = dsClothesline_cl_sheet_front_pt(u1, v1, ph_a)
+            let d = dsClothesline_cl_sheet_front_pt(u0, v1, ph_a)
+            mb_quad(mut m, mut out, a, b, c, d)
+            mb_quad(mut m, mut out, d, c, b, a)
+        }
+    }
+    for j in 0i32..6i32 {
+        let v0 = j.to_f32() / 6.0
+        let v1 = (j + 1).to_f32() / 6.0
+        for i in 0i32..8i32 {
+            let u0 = i.to_f32() / 8.0
+            let u1 = (i + 1).to_f32() / 8.0
+            let a = dsClothesline_cl_sheet_back_pt(u0, v0, ph_b)
+            let b = dsClothesline_cl_sheet_back_pt(u1, v0, ph_b)
+            let c = dsClothesline_cl_sheet_back_pt(u1, v1, ph_b)
+            let d = dsClothesline_cl_sheet_back_pt(u0, v1, ph_b)
+            mb_quad(mut m, mut out, a, b, c, d)
+            mb_quad(mut m, mut out, d, c, b, a)
+        }
+    }
+    for j in 0i32..2i32 {
+        let v0 = j.to_f32() / 2.0
+        let v1 = (j + 1).to_f32() / 2.0
+        for i in 0i32..8i32 {
+            let u0 = i.to_f32() / 8.0
+            let u1 = (i + 1).to_f32() / 8.0
+            let a = dsClothesline_cl_sheet_arch_pt(u0, v0)
+            let b = dsClothesline_cl_sheet_arch_pt(u1, v0)
+            let c = dsClothesline_cl_sheet_arch_pt(u1, v1)
+            let d = dsClothesline_cl_sheet_arch_pt(u0, v1)
+            mb_quad(mut m, mut out, a, b, c, d)
+            mb_quad(mut m, mut out, d, c, b, a)
+        }
+    }
+
+    // Hanging shirts and pants
+    dsClothesline_cl_build_shirt(mut m, mut out, -1.45, 0.006, 0x8FAFC6u32, 0x7292A8u32, 0xE7E0CDu32, draw(mut r, 0.0, tau, fused))
+    dsClothesline_cl_build_pants(mut m, mut out, -0.80, -0.006, 0x3E566Eu32, 0x30455Au32, draw(mut r, 0.0, tau, fused))
+    dsClothesline_cl_build_shirt(mut m, mut out,  1.03, 0.006, 0xB0604Cu32, 0x8C4A3Bu32, 0xEDE2CCu32, draw(mut r, 0.0, tau, fused))
+    dsClothesline_cl_build_pants(mut m, mut out,  1.64, -0.006, 0x7A7355u32, 0x635C44u32, draw(mut r, 0.0, tau, fused))
+
+    // Twelve wooden clothespins with wire springs
+    let peg_z = [-1.615f32, -1.285, -0.955, -0.645, -0.300, 0.000, 0.280, 0.540, 0.865, 1.195, 1.485, 1.795]
+    for i in 0u64..peg_z.len() {
+        dsClothesline_cl_add_peg(mut m, mut out, mut r, x0, fused, peg_z[i])
+    }
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsClothesline")
+pub fn grid_placed_dsClothesline(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsClothesline(mut m, mut out, mut rng, false, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

@@ -1,0 +1,54 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct PoliceVehicle {
+    over: f32
+    dead: bool
+}
+
+// The host keeps the vehicle, its damage mask and the squad's elapsed time.
+// This function decides whether driving can continue, not whether to despawn.
+priv fn police_failure(wrecked: bool, health: f32, over: f32, up_y: f32, dt: f32,
+                       broken: u32, car: bool) -> PoliceVehicle {
+    let elapsed = if up_y < 0.35 { over + dt } else { 0.0 }
+    let dead = wrecked || health < 0.10 || elapsed > 2.0 || broken > 1 || (broken != 0 && !car)
+    PoliceVehicle { over: elapsed, dead: dead }
+}
+
+@derive(Copy) @repr(C) pub struct PoliceVehicleInput {
+    health: f32
+    over: f32
+    up_y: f32
+    dt: f32
+    broken: u32
+    wrecked: bool
+    car: bool
+}
+
+@export("grid_police_vehicle")
+pub fn police_vehicle(v: PoliceVehicleInput) -> PoliceVehicle {
+    police_failure(v.wrecked, v.health, v.over, v.up_y, v.dt, v.broken, v.car)
+}
+
+test "tilt timer is updated before testing the strict two second limit" {
+    let exact = police_failure(false, 1.0, 1.5, 0.0, 0.5, 0, true)
+    assert exact.over == 2.0 && !exact.dead
+    let past = police_failure(false, 1.0, exact.over, 0.0, 0.125, 0, true)
+    assert past.over == 2.125 && past.dead
+    let reset = police_failure(false, 1.0, past.over, 0.35, 0.125, 0, true)
+    assert reset.over == 0.0 && !reset.dead
+}
+
+test "one wheel disables a two wheeler but a car needs two missing wheels" {
+    assert !police_failure(false, 1.0, 0.0, 1.0, 0.0, 0, false).dead
+    assert police_failure(false, 1.0, 0.0, 1.0, 0.0, 1, false).dead
+    assert !police_failure(false, 1.0, 0.0, 1.0, 0.0, 1, true).dead
+    assert police_failure(false, 1.0, 0.0, 1.0, 0.0, 2, true).dead
+}
+
+test "wrecked and low health do not skip the timer update" {
+    assert !police_failure(false, 0.10, 0.0, 1.0, 0.0, 0, true).dead
+    let damaged = police_failure(false, 0.09, 1.0, 0.1, 0.25, 0, true)
+    let wreck = police_failure(true, 1.0, 1.0, 1.0, 0.25, 0, true)
+    assert damaged.dead && damaged.over == 1.25
+    assert wreck.dead && wreck.over == 0.0
+}

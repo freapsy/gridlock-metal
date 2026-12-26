@@ -1,0 +1,89 @@
+namespace gridlock
+
+@repr(C) pub struct ShotFrame {
+    barrel: HealthPoint, eye: HealthPoint, window: HealthPoint
+    target: HealthPoint, aim: HealthPoint, motion: HealthPoint, vehicle: HealthPoint
+    length: f32, clearance: f32, weight: f32, bloom: f32
+    weapon: i32, first: bool, mounted: bool, ground: bool, crouch: bool
+}
+@repr(C) pub struct ShotPath {
+    origin: HealthPoint, direction: HealthPoint
+    cone_side: HealthPoint, cone_up: HealthPoint, cone_width: f32
+    launch: HealthPoint, velocity: HealthPoint
+    reach: f32, damage: f32, pierces: bool
+}
+
+priv fn shot_origin(s: ShotFrame) -> HealthPoint needs { Math } {
+    if !s.first { return if s.mounted { s.window } else { s.barrel } }
+    // A skipped barrel probe leaves zero clearance. The shot must then
+    // start at the eye, just like a barrel that ends inside a wall.
+    if s.clearance < s.length+0.04 || walk_length(health_sub(s.target,s.eye)) < s.length+0.3
+        || (s.weapon == RIFLE && s.weight > 0.75) { return s.eye }
+    s.barrel
+}
+
+priv fn shot_width(s: ShotFrame) -> f32 needs { Math } {
+    let smg = s.weapon == SMG
+    if !s.first && s.weapon == SHOTGUN { return 0.030 }
+    if s.mounted {
+        let base = if smg { 0.014f32 } else { 0.004f32 }
+        return base*(1.0+clamp(walk_length(s.vehicle)/30.0,0.0,1.0))
+    }
+    let speed = walk_length(s.motion)
+    if s.first {
+        return weapon_spread(s.weapon,smg,speed,s.ground,s.crouch,s.weight,s.bloom)
+    }
+    let base = if smg || s.weapon == MG { 0.022f32 } else { 0.007f32 }
+    base*(if speed > 1.0 { 1.8 } else { 1.0 })
+}
+
+@export("grid_shot_path")
+pub fn shot_path(s: ShotFrame, mut g: Rng) -> ShotPath needs { Math } {
+    let origin = shot_origin(s)
+    let direction = health_unit(health_sub(s.target,origin))
+    if health_dot(direction,s.aim) < 0.5 { direction = s.aim }
+    let width = shot_width(s)
+    let zero = health_xyz(0.0,0.0,0.0)
+    let path = ShotPath {
+        origin:origin, direction:direction, cone_side:zero, cone_up:zero, cone_width:width,
+        launch:zero, velocity:zero, reach:90.0, damage:0.35, pierces:false
+    }
+    if s.weapon == SHOTGUN {
+        // Hits may consume the same RNG. Leave each radial draw immediately
+        // before its bullet in the host, after the sound and recoil draws.
+        let axis = if dyn_abs(direction.y) < 0.9 { health_xyz(0.0,1.0,0.0) } else { health_xyz(1.0,0.0,0.0) }
+        path.cone_side = health_unit(health_cross(direction,axis))
+        path.cone_up = health_cross(path.cone_side,direction)
+        path.reach = 60.0
+        path.damage = 0.17
+        return path
+    }
+
+    let jitter = rng_dir(mut g)
+    path.direction = health_unit(health_shift(direction,health_xyz(jitter.x,jitter.y,jitter.z),width))
+    if s.weapon == RPG {
+        path.launch = health_shift(origin,path.direction,0.45)
+        path.velocity = health_scale(path.direction,48.0)
+    } else if s.weapon == RIFLE || s.weapon == MG {
+        path.reach = if s.weapon == RIFLE { 200.0 } else { 130.0 }
+        path.damage = if s.weapon == RIFLE { 0.60 } else { 0.34 }
+        path.pierces = true
+    } else if s.weapon == SMG { path.damage = 0.22 }
+    path
+}
+
+test "pellet geometry defers all draws to the hit loop" {
+    provide { Math } {
+        let zero = health_xyz(0.0,0.0,0.0)
+        let s = ShotFrame {
+            barrel:zero, eye:zero, window:zero, target:health_xyz(0.0,2.0,0.0),
+            aim:health_xyz(0.0,1.0,0.0), motion:zero, vehicle:zero,
+            length:0.0, clearance:0.0, weight:0.3, bloom:0.0,
+            weapon:SHOTGUN, first:false, mounted:false, ground:true, crouch:false
+        }
+        let g = Rng { s:77 }
+        let p = shot_path(s,mut g)
+        assert p.cone_side.z == -1.0 && p.cone_up.x == 1.0
+        assert p.cone_width == 0.030 && g.s == 77
+    }
+}

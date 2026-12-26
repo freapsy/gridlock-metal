@@ -1,0 +1,206 @@
+namespace gridlock
+
+// The map snapshot carries one knot for a straight lane, or all the
+// arc-length samples and tangents of a curved lane. Geometry is read-only.
+@derive(Copy) @repr(C) pub struct TrafficKnot {
+    p: DynamicsVec, d: DynamicsVec, distance: f32
+}
+@derive(Copy) @repr(C) pub struct TrafficPath {
+    first: u64, end: u64, length: f32, turn: i32, link: i32, level: i32
+    edge: u32, exits: u32
+}
+@derive(Copy) @repr(C) pub struct TrafficMove {
+    m: FlowMotion, g: FlowGuidance
+    front: DynamicsVec, tail: DynamicsVec, centre: DynamicsVec, dir: DynamicsVec
+    steer: f32, dive: f32, dive_rate: f32, roll: f32
+    plan: [i32; 4], back: [i32; 2]
+    halt: i32, stop_lane: i32
+}
+@derive(Copy) @repr(C) pub struct TrafficStep {
+    dt: f32, want: f32, wheelbase: f32, rear: f32, lock: f32
+    stop_at: f32, stop_offset: f32, kind: i32
+    blocked: bool, indicate: bool, damaged: bool, dark: bool, vacant: bool
+}
+
+priv fn move_side(d: DynamicsVec) -> DynamicsVec {
+    DynamicsVec { x: -d.z, y: 0.0, z: d.x }
+}
+
+priv fn move_eval(l: TrafficPath, s: f32, points: [TrafficKnot]) -> TrafficKnot needs { Math } {
+    let n = l.end-l.first
+    if n==1 {
+        let start = points[l.first]
+        return TrafficKnot {p:dyn_add(start.p,dyn_mul(start.d,s)), d:start.d, distance:s}
+    }
+    // Estimate a segment by arc length. Walk in either direction to reach
+    // the actual interval, retaining the original choice at a knot.
+    let segment = 1+(s/l.length*(n-1).to_f32()).to_i32()
+    if segment<1 { segment = 1 }
+    if segment>=n.to_i32() { segment = n.to_i32()-1 }
+    let k = l.first+segment.to_u64()
+    while k>l.first+1 && points[k-1].distance>s { k -= 1 }
+    while k+1<l.end && points[k].distance<s { k += 1 }
+    let a = points[k-1]
+    let b = points[k]
+    let h = b.distance-a.distance
+    let u = (s-a.distance)/h
+    let u2 = u*u
+    let u3 = u2*u
+    let ta = dyn_mul(a.d,h)
+    let tb = dyn_mul(b.d,h)
+    // Cubic Hermite curve and its derivative.
+    let p = dyn_add(dyn_mul(a.p,2.0*u3-3.0*u2+1.0),dyn_mul(ta,u3-2.0*u2+u))
+    p = dyn_add(p,dyn_mul(b.p,u2.fma(3.0,-2.0*u3)))
+    p = dyn_add(p,dyn_mul(tb,u3-u2))
+    let d = dyn_add(dyn_mul(a.p,u2.fma(6.0,-6.0*u)),dyn_mul(ta,u2.fma(3.0,-4.0*u)+1.0))
+    d = dyn_add(d,dyn_mul(b.p,u.fma(6.0,-6.0*u2)))
+    d = dyn_add(d,dyn_mul(tb,u2.fma(3.0,-2.0*u)))
+    TrafficKnot {p:p,d:contact_unit(d),distance:s}
+}
+
+// Called after the front axle has entered its lane. The rear axle can
+// still be two short segments behind, or before the available history.
+priv fn move_along(now: TrafficPath, back: [i32], pos: f32, lanes: [TrafficPath],
+                   points: [TrafficKnot]) -> TrafficKnot needs { Math } {
+    let s = pos
+    let path = now
+    for i in 0u64..back.len() {
+        if s>=0.0 || back[i]<0 { break }
+        path = lanes[back[i].to_u64()]
+        s += path.length
+    }
+    let v = move_eval(path,traffic_flow_max(0.0,s),points)
+    if s<0.0 { v.p = dyn_add(v.p,dyn_mul(v.d,s)) }
+    v
+}
+
+priv fn move_reverse(mut a: TrafficMove, travel: f32, lanes: [TrafficPath],
+                     points: [TrafficKnot]) needs { Math } {
+    let delta = dyn_mul(a.dir,travel)
+    a.front = dyn_sub(a.front,delta)
+    a.tail = dyn_sub(a.tail,delta)
+    a.centre = dyn_sub(a.centre,delta)
+    let s = a.m.position
+    if s<0.15 && a.back[0]>=0 {
+        a.plan = [a.back[0],a.plan[0],a.plan[1],a.plan[2]]
+        a.back = [a.back[1],-1]
+        a.m.position = lanes[a.plan[0].to_u64()].length+s-travel
+        return
+    }
+    let path = lanes[a.plan[0].to_u64()]
+    let before = move_eval(path,s,points)
+    a.m.position = traffic_flow_max(0.1,s+dyn_dot(dyn_sub(a.front,before.p),before.d))
+    let after = move_eval(path,a.m.position,points)
+    a.g.position = dyn_dot(dyn_sub(a.front,after.p),move_side(after.d))
+    a.g.velocity = 0.0
+    a.m.odometer -= travel
+    let reverse = 16i32
+    a.g.lights = (a.g.lights-(a.g.lights & TRAFFIC_FLOW_BRAKE)) | reverse
+}
+
+priv fn move_guide(mut a: TrafficMove, step: TrafficStep, path: TrafficPath, lanes: [TrafficPath]) {
+    let nx = if path.link!=0 { a.plan[0] } else if path.length-a.m.position<34.0 { a.plan[1] } else { -1 }
+    let lane = FlowLane {
+        dt:step.dt, speed:a.m.v, accel:a.m.accel, wheelbase:step.wheelbase,
+        slope:traffic_lerp(0.85,0.36,smooth(2.5,7.0,a.m.v)),
+        stop_distance:step.stop_at-a.m.position, stop_offset:step.stop_offset,
+        turn:if nx>=0 { lanes[nx.to_u64()].turn } else { 0 }, kind:step.kind,
+        halt:a.halt, at_stop:a.halt!=0 && a.stop_lane==a.plan[0],
+        junction:path.link!=0, curved:path.end>path.first+1,
+        blocked:step.blocked, indicate:step.indicate, damaged:step.damaged,
+        dark:step.dark, vacant:step.vacant, honk:a.m.honk>0.0
+    }
+    flow_guidance(mut a.g,lane)
+    if a.g.departed {
+        a.halt = 0
+        a.stop_lane = -1
+    }
+}
+
+priv fn move_body(mut a: TrafficMove, step: TrafficStep, path: TrafficPath,
+                  lanes: [TrafficPath], points: [TrafficKnot]) needs { Math } {
+    let dt = step.dt
+    let wb = step.wheelbase
+    let front = move_along(path,a.back,a.m.position,lanes,points)
+    a.front = dyn_add(front.p,dyn_mul(move_side(front.d),a.g.position))
+    if path.level==0 || (a.back[0]>=0 && lanes[a.back[0].to_u64()].level==0) {
+        a.tail.y = move_along(path,a.back,a.m.position-wb,lanes,points).p.y
+    } else {
+        a.tail.y = a.front.y
+    }
+    let q = dyn_sub(a.front,a.tail)
+    let h = traffic_flow_max(0.1,Math.sqrt(q.z.fma(q.z,q.x*q.x)))
+    let slope = q.y/h
+    let r = wb/Math.sqrt(slope.fma(slope,1.0))
+    q.x = q.x/h*r
+    q.z = q.z/h*r
+    a.tail.x = a.front.x-q.x
+    a.tail.z = a.front.z-q.z
+    let was = a.dir
+    a.dir = contact_unit(q)
+    a.centre = dyn_sub(a.tail,dyn_mul(a.dir,step.rear))
+    let turn = if dt>0.0 { -contact_cross(was,a.dir).y/dt } else { 0.0f32 }
+    let v = a.m.v
+    let slip = if v>0.3 { Math.atan2(a.g.velocity,v) } else { 0.0f32 }
+    let aim = wrap_angle(Math.atan2(front.d.z,front.d.x)+slip-Math.atan2(a.dir.z,a.dir.x))
+    if v>0.05 { a.steer = dyn_damp(a.steer,clamp(aim,-step.lock,step.lock),14.0,dt) }
+    let dive = clamp(a.m.accel*0.0052,-0.024,0.014)
+    let force = (dive-a.dive).fma(110.0,-a.dive_rate*9.0)
+    a.dive_rate = force.fma(dt,a.dive_rate)
+    a.dive = a.dive_rate.fma(dt,a.dive)
+    a.roll = dyn_damp(a.roll,clamp(-turn*v*0.011,-0.035,0.035),6.0,dt)
+    if dt>0.05 {
+        a.dive = dive
+        a.dive_rate = 0.0
+    }
+}
+
+// Complete all crossings in this step before projecting the front and rear
+// axle. The two extensions on leaving a junction are deliberately distinct:
+// the second draw replaces a speculative turn in the first plan.
+@export("grid_traffic_move")
+pub fn traffic_move(mut a: TrafficMove, step: TrafficStep, mut route: TrafficRouting,
+                    lanes: [TrafficPath], points: [TrafficKnot], edges: [i32],
+                    area: [BgAreaLane], road: [BgAreaPoint], lo: [i32], hi: [i32]) -> bool needs { Math } {
+    let path = lanes[a.plan[0].to_u64()]
+    let reverse = a.m.reverse_left>0.0
+    let curve = 0.0f32
+    if !reverse && path.end>path.first+1 {
+        let d = move_eval(path,traffic_flow_max(0.0,a.m.position-0.3),points).d
+        let e = move_eval(path,traffic_flow_min(path.length,a.m.position+0.3),points).d
+        curve = -contact_cross(d,e).y/0.6
+    }
+    let travel = flow_motion(mut a.m,step.dt,step.want,a.g.position,curve)
+    a.g.signal_time = a.m.signal_time
+    if reverse {
+        move_reverse(mut a,travel,lanes,points)
+        return true
+    }
+    route.driver.panic = a.m.panic
+    while a.m.position>path.length {
+        if a.plan[1]<0 { return false }
+        a.m.position -= path.length
+        if a.stop_lane==a.plan[0] {
+            a.halt = 0
+            a.stop_lane = -1
+            a.g.target = 0.0
+        }
+        a.back = [a.plan[0],a.back[0]]
+        a.plan = [a.plan[1],a.plan[2],a.plan[3],-1]
+        path = lanes[a.plan[0].to_u64()]
+        if path.link!=0 {
+            route.tickets = next_traffic_ticket(route.tickets)
+            route.ticket = route.tickets
+        } else {
+            route.running = 0
+            let bad = network_extend(mut route.rng,route.driver,route.hour,mut a.plan,0,lanes,edges,area,road,lo,hi)
+            if bad>=0 { route.invalid = bad }
+        }
+        let start = if path.link!=0 { 1i32 } else { 2i32 }
+        let invalid = network_extend(mut route.rng,route.driver,route.hour,mut a.plan,start,lanes,edges,area,road,lo,hi)
+        if invalid>=0 { route.invalid = invalid }
+    }
+    move_guide(mut a,step,path,lanes)
+    move_body(mut a,step,path,lanes,points)
+    true
+}

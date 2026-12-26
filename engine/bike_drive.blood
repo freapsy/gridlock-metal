@@ -1,0 +1,273 @@
+namespace gridlock
+
+// Bikes share gravity with the skateboard. The car suspension uses a different value.
+priv const BIKE_GRAVITY: f32 = 11.2
+
+@repr(C) pub struct BikeDrive {
+    speed: f32
+    side: f32
+    yaw: f32
+    turn_rate: f32
+    lean: f32
+    lean_rate: f32
+    slip: f32
+    burn_time: f32
+    remaining_turn: f32
+    slope: f32
+}
+
+@repr(C) pub struct BikeRoad {
+    power: f32
+    mass: f32
+    vmax: f32
+    accel: f32
+    braking: f32
+    grip: f32
+    wheelbase: f32
+    lean_limit: f32
+    lean_rate: f32
+    steering_lock: f32
+    cornering: f32
+    throttle: f32
+    brake: f32
+    steer: f32
+    push: f32
+    wet: f32
+    front_surface: i32
+    rear_surface: i32
+    manual: i32
+    front: bool
+    rear: bool
+    rider: bool
+    hand: bool
+    bmx: bool
+}
+
+@repr(C) pub struct BikeResponse {
+    frame_yaw: f32
+    pitch_force: f32
+    burnout: bool
+    locked: bool
+    check_fall: bool
+}
+
+priv fn bike_surface(surface: i32, wet: f32) -> f32 {
+    let dry = if surface == 5 { 0.62f32 } else if surface == 6 { 0.72f32 }
+              else if surface == 3 { 0.85f32 } else { 1.0f32 }
+    dry * (-0.28f32 * wet).fma(if surface == 2 { 1.3 } else { 1.0 }, 1.0)
+}
+
+priv fn bike_acceleration(speed: f32, t: BikeRoad, friction: f32) -> f32 {
+    if !t.rear || !t.rider { return 0.0 }
+    if t.throttle < 0.0 && speed > -1.6 && speed <= 0.3 { return -2.5 }
+    if t.throttle <= 0.0 || speed > t.vmax { return 0.0 }
+    let limit = maxf(dyn_abs(speed), if t.bmx { 3.0 } else { 5.0 })
+    let motor = minf(t.power * 1000.0 / t.mass / limit, t.accel)
+    let drive = motor * t.throttle * minf(1.0, friction * 1.1)
+    if t.manual > 0 { drive * 0.45 } else { drive }
+}
+
+priv fn bike_resistance(speed: f32, pace: f32, t: BikeRoad, friction: f32, burnout: bool) -> f32 {
+    if !t.front && !t.rear { return 0.0 }
+    let coast = if t.bmx { 0.18f32 } else if t.throttle > 0.0 { 0.1f32 } else { 0.9f32 }
+    let drag = t.power * 1000.0 / t.mass / (t.vmax * t.vmax * t.vmax)
+    let decel = (drag * pace).fma(pace, coast)
+    if !burnout {
+        let reverse = if t.throttle < 0.0 && speed > 0.3 { 0.5 * t.braking * BIKE_GRAVITY } else { 0.0 }
+        let fraction = if t.manual < 0 { 0.55f32 } else if t.manual > 0 { 0.30f32 } else { 0.92f32 }
+        let hand = if t.hand { 0.42 * BIKE_GRAVITY * friction } else { 0.0 }
+        let wheel = t.brake * t.braking * BIKE_GRAVITY * friction
+        decel += wheel.fma(fraction, reverse) + hand
+    }
+    if !t.rider { decel += 2.5 }
+    decel
+}
+
+// Lean reacts before heading. Sample absolute speed at the start of the tick,
+// but use the sign of the newly driven speed to steer while going backwards.
+priv fn bike_turn(mut b: BikeDrive, t: BikeRoad, pace: f32, friction: f32, direction: f32,
+                  locked: bool, burnout: bool, dt: f32) needs { Math } {
+    let lock = Math.tan(t.steering_lock)
+    let gravity = BIKE_GRAVITY * t.cornering
+    let grip_limit = t.lean_limit * minf(1.0, friction.fma(0.55, 0.45))
+    let steer_limit = Math.atan(b.speed * b.speed * lock / (t.wheelbase * gravity))
+    let want = t.steer * minf(grip_limit, steer_limit) * direction
+    if t.hand && pace > 4.0 { want *= 0.8 }
+    if !t.rider { want = 0.0 }
+    if t.manual != 0 { want *= 0.55 }
+    want = b.slip.fma(-0.25, want)
+    let spring = (t.lean_rate * t.lean_rate).fma(want - b.lean, -(1.7 * t.lean_rate * b.lean_rate))
+    b.lean_rate = spring.fma(dt, b.lean_rate)
+    b.lean = b.lean_rate.fma(dt, b.lean)
+    let rate = gravity * Math.tan(b.lean) / maxf(pace, 0.6) * direction
+    let cap = pace * lock / t.wheelbase * 1.1
+    rate = clamp(rate, -cap, cap) * (0.22 * t.brake).fma(dyn_sat(pace / 8.0 - 0.3), 1.0)
+    if !t.front && t.manual == 0 { rate *= 0.3 }
+    if !t.front && !t.rear { rate = b.turn_rate }
+    if locked {
+        let counter = if t.steer * b.slip < 0.0 { 1.0 - dyn_sat((dyn_abs(b.slip) - 0.45) / 0.45) }
+                      else { 1.0f32 }
+        let slide = (t.steer * 1.5).fma(dyn_sat(pace / 9.0), b.lean * 0.4)
+        rate = rate.fma(counter, slide * counter)
+    }
+    if burnout {
+        rate = t.steer.fma(2.3, rate)
+        b.burn_time += dt
+    } else { b.burn_time = 0.0 }
+    if b.remaining_turn != 0.0 {
+        let step = dyn_sign(b.remaining_turn) * minf(dyn_abs(b.remaining_turn), 8.5 * dt)
+        b.remaining_turn -= step
+        rate = step / dt
+    }
+    b.yaw = rate.fma(dt, b.yaw)
+    b.turn_rate = rate
+}
+
+@export("grid_bike_roll")
+pub fn bike_roll(mut b: BikeDrive, t: BikeRoad, dt: f32) -> BikeResponse needs { Math, FpsTrig } {
+    assert dt > 0.0 && t.mass > 0.0 && t.vmax > 0.0 && t.wheelbase > 0.0
+    let grounded = t.front || t.rear
+    // Original wheel sampling takes the stronger of both probed surfaces
+    // even on one wheel. Both contacts lost means zero tyre grip.
+    let friction = if grounded { maxf(bike_surface(t.front_surface, t.wet), bike_surface(t.rear_surface, t.wet)) }
+                   else { 0.0 }
+    let pace = dyn_abs(b.speed)
+    let burnout = !t.bmx && t.rider && t.throttle > 0.5 && (t.brake > 0.3 || t.hand) && pace < 2.2 && t.rear
+    let accel = if burnout { 0.0f32 } else { bike_acceleration(b.speed, t, friction) }
+    if burnout { b.speed = dyn_damp(b.speed, 0.4, 6.0, dt) }
+    let decel = bike_resistance(b.speed, pace, t, friction, burnout)
+    b.speed = (accel + t.push).fma(dt, b.speed)
+    if !burnout || dyn_abs(b.speed) >= 0.5 {
+        b.speed -= dyn_sign(b.speed) * minf(dyn_abs(b.speed), decel * dt)
+    }
+    if grounded { b.slope = 0.0 }
+    let still = dyn_abs(b.speed) < 0.30 && t.throttle == 0.0 && dyn_abs(t.push) < 5.0
+    if still { b.speed = 0.0; b.side *= 0.8 }
+    let direction = dyn_sign(b.speed)
+    let pitch = accel - (if grounded && !still { decel } else { 0.0 }) * direction
+    let locked = grounded && pace > 3.0 && t.hand && t.manual == 0
+    bike_turn(mut b, t, pace, friction, direction, locked, burnout, dt)
+
+    // World-space movement uses the heading *before* slip recovery.
+    let frame_yaw = b.yaw
+    let pair = FpsTrig.pair(b.turn_rate * dt)
+    let along = b.speed.fma(pair.c, b.side * pair.s)
+    b.side = b.side.fma(pair.c, -(b.speed * pair.s))
+    b.speed = along
+    b.slip = if pace > 1.5 { Math.atan2(b.side, maxf(dyn_abs(b.speed), 0.1)) } else { 0.0 }
+    let slip = dyn_abs(b.slip)
+    if grounded {
+        let grip = if b.remaining_turn != 0.0 { 0.06f32 } else if locked { 0.62f32 }
+                   else if slip > 0.25 { 0.95f32 } else { 3.2f32 }
+        let recovery = grip * t.grip * friction * BIKE_GRAVITY * dt
+        b.side -= dyn_sign(b.side) * minf(dyn_abs(b.side), recovery)
+        if !locked && b.remaining_turn == 0.0 && slip > 0.06 {
+            let correction = b.slip * 3.4 * dt
+            b.yaw += correction
+        }
+    }
+    let risk = grounded && b.remaining_turn == 0.0 && t.rider && slip > (if t.bmx { 1.0 } else { 0.72 }) &&
+               Math.sqrt(b.speed.fma(b.speed, b.side * b.side)) > (if t.bmx { 5.0 } else { 9.0 })
+    BikeResponse { frame_yaw: frame_yaw, pitch_force: pitch, burnout: burnout, locked: locked, check_fall: risk }
+}
+
+// Gauges sample the final velocity after collision, balance or air logic.
+// Sports bike (0), chopper (1), scooter (2) and BMX (3) follow bikeIdx.
+@repr(C) pub struct BikeDisplay {
+    kind: i32
+    speed: f32
+    vmax: f32
+    radius: f32
+    slip: f32
+    throttle: f32
+    brake: f32
+    hand: bool
+    horn: bool
+    lamps: bool
+    rider: bool
+    player: bool
+    engine: bool
+    airborne: bool
+    burnout: bool
+    locked: bool
+}
+@repr(C) pub struct BikeGauges {
+    front: f32
+    rear: f32
+    gear: i32
+    rpm: f32
+    slip: f32
+    pedal: f32
+    lights: i32
+    shift_sound: bool
+}
+
+@export("grid_bike_gauges")
+pub fn bike_gauges(mut d: BikeGauges, t: BikeDisplay, dt: f32) needs { Math } {
+    assert t.kind >= 0 && t.kind < 4 && t.radius > 0.0 && t.vmax > 0.0
+    let bmx = t.kind == 3
+    let rolling = t.speed / t.radius
+    let air_spin = if t.airborne && !bmx { t.throttle * 20.0 } else { 0.0 }
+    let rear = if t.burnout { 45.0f32 } else if t.locked { 0.0f32 } else { rolling + air_spin }
+    d.front = rolling.fma(dt, d.front)
+    d.rear = rear.fma(dt, d.rear)
+    d.slip = if t.burnout { 1.0 } else { dyn_abs(t.slip) }
+    d.pedal = maxf(0.0, t.throttle)
+    d.shift_sound = false
+    if !bmx {
+        let ratios = [0.24f32, 0.40, 0.56, 0.72, 0.87, 1.02]
+        let first = if t.kind == 2 { 5u64 } else if t.kind == 1 { 1u64 } else { 0u64 }
+        let fraction = dyn_abs(t.speed) / t.vmax
+        if t.kind == 2 { fraction = dyn_sat(fraction) }
+        let index = first
+        while index < 5 && fraction > ratios[index] * 0.92 { index += 1 }
+        let gear = (index - first).to_i32() + 1
+        d.shift_sound = t.player && gear > d.gear
+        d.gear = gear
+        let red = if t.kind == 0 { 11500.0f32 } else if t.kind == 1 { 5600.0f32 } else { 8200.0f32 }
+        let idle = if t.kind == 1 { 850.0f32 } else { 1300.0f32 }
+        let drive = if t.kind == 2 { d.pedal.fma(0.35, fraction * 0.6) } else { fraction / ratios[index] }
+        let revs = if t.airborne { d.pedal.fma(0.6, 0.35) } else { minf(1.0, drive) }
+        let target = if t.burnout { red * 0.85 } else { (red - idle).fma(revs, idle) }
+        d.rpm = dyn_damp(d.rpm, if t.engine { target } else { 0.0 }, 9.0, dt)
+    }
+    d.lights = 0
+    if t.brake > 0.1 || (t.hand && !bmx) { d.lights |= 2 }
+    if !bmx && t.rider && (t.lamps || t.engine) { d.lights |= 1 }
+    if t.horn { d.lights |= 64 }
+}
+
+test "wet wood, grass and dirt use the two-wheel grip table" {
+    assert bike_surface(2, 1.0) < bike_surface(0, 1.0)
+    assert bike_surface(5, 0.0) == 0.62 && bike_surface(6, 0.0) == 0.72
+}
+
+test "an airborne BMX keeps its gear and has no engine or handbrake lamp" {
+    provide { Math } {
+        let d = BikeGauges { front: 0.0, rear: 0.0, gear: 1, rpm: 900.0, slip: 0.0, pedal: 0.0, lights: 0, shift_sound: false }
+        let t = BikeDisplay {
+            kind: 3, speed: 5.0, vmax: 15.0, radius: 0.25, slip: -0.3, throttle: 1.0, brake: 0.0,
+            hand: true, horn: false, lamps: true, rider: true, player: true, engine: true,
+            airborne: true, burnout: false, locked: false
+        }
+        bike_gauges(mut d, t, 0.1)
+        assert d.gear == 1 && d.rpm == 900.0 && d.front == 2.0 && d.rear == 2.0 && d.lights == 0
+    }
+}
+
+test "reverse requires rear contact and a rider, rain reduces thrust" {
+    let t = BikeRoad {
+        power: 100.0, mass: 210.0, vmax: 65.0, accel: 8.0, braking: 1.0, grip: 1.0,
+        wheelbase: 1.4, lean_limit: 0.9, lean_rate: 7.0, steering_lock: 0.5, cornering: 1.4,
+        throttle: -1.0, brake: 0.0, steer: 0.0, push: 0.0, wet: 0.0, front_surface: 0, rear_surface: 0,
+        manual: 0, front: true, rear: false, rider: true, hand: false, bmx: false
+    }
+    assert bike_acceleration(0.0, t, 1.0) == 0.0
+    t.rear = true
+    assert bike_acceleration(-1.6, t, 1.0) == 0.0 && bike_acceleration(0.3, t, 1.0) == -2.5
+    t.rider = false
+    assert bike_acceleration(0.0, t, 1.0) == 0.0
+    t.rider = true
+    t.throttle = 1.0
+    assert bike_acceleration(20.0, t, bike_surface(0, 1.0)) < bike_acceleration(20.0, t, 1.0)
+}

@@ -1,0 +1,317 @@
+namespace gridlock.savepilot
+
+// One fixed-size output, including bounded lists. The count is authoritative.
+@repr(C) pub struct Progress {
+    inv: Inventory = Inventory {}
+    jobs: u64 = 0
+    tapes: u64 = 0
+    jumps: u64 = 0
+    races: u64 = 0
+    spots: u64 = 0
+    wanted: u64 = 0
+    lessons: u64 = 0
+    seconds: f64 = 0.0
+    meters: [f64; 4] = [0.0; 4]
+    score: i64 = 0
+    combo: i64 = 0
+    earned: i64 = 0
+    tricks: i64 = 0
+    days: i64 = 0
+    chal_day: i64 = -1
+    armor: f32 = 0.0
+    lap: f32 = 0.0
+    hour: f32 = 17.1
+    air: f32 = 0.0
+    top: f32 = 0.0
+    pin: [f32; 2] = [0.0; 2]
+    ride: i32 = 0
+    murray: i32 = 0
+    stolen: i32 = 0
+    crashes: i32 = 0
+    wrecks: i32 = 0
+    busted: i32 = 0
+    wiped_out: i32 = 0
+    told: [i32; 10] = [0; 10]
+    coach: [i32; 3] = [0; 3]
+    courier_streaks: i32 = 0
+    chal_kind: i32 = 0
+    chal_prog: i32 = 0
+    chal_done: i32 = 0
+    gear: [i32; 3] = [-1, -1, 0]
+    gear_owned: i32 = 0
+    mouse: i32 = 2
+    weather: i32 = 0
+    season: i32 = 1
+    leaves: i32 = 2
+    hud_hc: i32 = 0
+    graphics: i32 = -1
+    slow_motion: i32 = 1
+    clock_runs: i32 = 1
+    police: i32 = 1
+    camera: [i32; 2] = [0; 2]
+    first_person: [i32; 3] = [1, 4, 1]
+    vesper_gone: bool = false
+    murray_rang: bool = false
+    pinned: bool = false
+    music: bool = true
+    shake: bool = true
+    invert: bool = false
+    radio_off: bool = false
+    ride_count: u32 = 0
+    kinds: [i32; 32] = [0; 32]
+    colors: [u32; 32] = [0; 32]
+    skated_count: u32 = 0
+    lengths: [u8; 200] = [0; 200]
+    names: [u8; 9600] = [0; 9600]
+}
+
+// Save codes remain stable even where newer vehicle types changed enum order.
+priv fn kind(code: u64) -> u64 {
+    if code < 11 { code } else if code == 20 { 16 } else if code < 15 { code + 6 } else { code - 4 }
+}
+
+priv fn bits(values: [u8], limit: u64, cars: bool) -> u64 needs { Numeric } {
+    let pos = 0u64
+    let mask = 0u64
+    while next(values, mut pos) is .Some(q) {
+        if q >= 0.0 && q < limit.to_f64() && q == q.to_u64().to_f64() {
+            let code = q.to_u64()
+            mask |= 1u64 << (if cars { kind(code) } else { code })
+        }
+    }
+    mask
+}
+
+priv fn rides(values: [u8], mut s: Progress) needs { Numeric } {
+    s.ride_count = 0
+    s.kinds = [0; 32]
+    s.colors = [0; 32]
+    let pos = 0u64
+    while s.ride_count < 32 {
+        let .Some(a) = next(values, mut pos) else { break }
+        let .Some(b) = next(values, mut pos) else { break }
+        if a >= 0.0 && a < 21.0 && b >= 0.0 && b <= 16777215.0 {
+            let i = s.ride_count.to_u64()
+            s.kinds[i] = kind(a.to_u64()).to_i32()
+            s.colors[i] = b.to_u32()
+            s.ride_count += 1
+        }
+    }
+}
+
+// SaveIn::names uses signed char on this target. Trim leading controls,
+// spaces and non-ASCII, then keep printable ASCII including trailing spaces.
+priv fn skated(values: [u8], mut s: Progress) {
+    if s.skated_count >= 200 { return }
+    let buf = [0u8; 48]
+    let n = 0u64
+    for c in values {
+        if c == 0 || n == 48 { break }
+        if c < 32 || c >= 127 || (c == 32 && n == 0) { continue }
+        buf[n] = c
+        n += 1
+    }
+    if n == 0 { return }
+    let count = s.skated_count.to_u64()
+    for i in 0u64..count {
+        let start = 48 * i
+        if s.lengths[i].to_u64() == n && s.names[start..start + n].eq(buf[..n]) { return }
+    }
+    s.lengths[count] = n.to_u8()
+    for j in 0u64..n { s.names[48 * count + j] = buf[j] }
+    s.skated_count += 1
+}
+
+priv fn clamp(q: f64, lo: f64, hi: f64) -> f64 {
+    if q <= lo { lo } else if q >= hi { hi } else { q }
+}
+
+// A recognized scalar still counts when the first token cannot be parsed.
+priv fn scalar(key: [u8], values: [u8], mut s: Progress) -> bool needs { Numeric } {
+    let pos = 0u64
+    let value = next(values, mut pos)
+    if key.eq("seconds") {
+        if value is .Some(q) { s.seconds = clamp(q, 0.0, 1e9) }
+    } else if key.eq("ride") {
+        if value is .Some(q) { s.ride = bound(q, 0, 31) }
+    } else if key.eq("murray") {
+        if value is .Some(q) { s.murray = bound(q, 0, 6) }
+    } else if key.eq("vesper_gone") {
+        if value is .Some(q) { s.vesper_gone = q > 0.0 }
+    } else if key.eq("murray_rang") {
+        if value is .Some(q) { s.murray_rang = q > 0.0 }
+    } else if key.eq("armor") {
+        if value is .Some(q) { s.armor = clamp(q, 0.0, 1.0).to_f32() }
+    } else if key.eq("lap") {
+        if value is .Some(q) { s.lap = clamp(q, 0.0, 3600.0).to_f32() }
+    } else if key.eq("hour") {
+        if value is .Some(q) { s.hour = clamp(q, 0.0, 23.999).to_f32() }
+    } else if key.eq("score") {
+        if value is .Some(q) { s.score = clamp(q, 0.0, 1e12).to_i64() }
+    } else if key.eq("combo") {
+        if value is .Some(q) { s.combo = clamp(q, 0.0, 1e12).to_i64() }
+    } else if key.eq("earned") {
+        if value is .Some(q) { s.earned = clamp(q, 0.0, 1e12).to_i64() }
+    } else if key.eq("air") {
+        if value is .Some(q) { s.air = clamp(q, 0.0, 999.0).to_f32() }
+    } else if key.eq("top") {
+        if value is .Some(q) { s.top = clamp(q, 0.0, 999.0).to_f32() }
+    } else if key.eq("stolen") {
+        if value is .Some(q) { s.stolen = bound(q, 0, 9999999) }
+    } else if key.eq("crashes") {
+        if value is .Some(q) { s.crashes = bound(q, 0, 9999999) }
+    } else if key.eq("wrecks") {
+        if value is .Some(q) { s.wrecks = bound(q, 0, 9999999) }
+    } else if key.eq("busted") {
+        if value is .Some(q) { s.busted = bound(q, 0, 9999999) }
+    } else if key.eq("wiped_out") {
+        if value is .Some(q) { s.wiped_out = bound(q, 0, 9999999) }
+    } else if key.eq("tricks") {
+        if value is .Some(q) { s.tricks = bound(q, 0, 9999999).to_i64() }
+    } else if key.eq("courier_streaks") {
+        if value is .Some(q) { s.courier_streaks = bound(q, 0, 9999) }
+    } else if key.eq("days") {
+        if value is .Some(q) { s.days = bound(q, 0, 99999).to_i64() }
+    } else if key.eq("chal_day") {
+        if value is .Some(q) { s.chal_day = bound(q, -1, 99999).to_i64() }
+    } else if key.eq("chal_kind") {
+        if value is .Some(q) { s.chal_kind = bound(q, 0, 2) }
+    } else if key.eq("chal_prog") {
+        if value is .Some(q) { s.chal_prog = bound(q, 0, 3) }
+    } else if key.eq("chal_done") {
+        if value is .Some(q) { s.chal_done = bound(q, 0, 1) }
+    } else if key.eq("gear_owned") {
+        if value is .Some(q) { s.gear_owned = bound(q, 0, 99) }
+    } else if key.eq("pinned") {
+        if value is .Some(q) { s.pinned = q > 0.0 }
+    } else if key.eq("music") {
+        if value is .Some(q) { s.music = q > 0.0 }
+    } else if key.eq("shake") {
+        if value is .Some(q) { s.shake = q > 0.0 }
+    } else if key.eq("invert") {
+        if value is .Some(q) { s.invert = q > 0.0 }
+    } else if key.eq("mouse") {
+        if value is .Some(q) { s.mouse = bound(q, 0, 4) }
+    } else if key.eq("weather") {
+        if value is .Some(q) { s.weather = bound(q, 0, 3) }
+    } else if key.eq("season") {
+        if value is .Some(q) { s.season = bound(q, 0, 3) }
+    } else if key.eq("leaves") {
+        if value is .Some(q) { s.leaves = bound(q, 0, 3) }
+    } else if key.eq("hud_hc") {
+        if value is .Some(q) { s.hud_hc = bound(q, 0, 1) }
+    } else if key.eq("graphics") {
+        if value is .Some(q) { s.graphics = bound(q, -1, 3) }
+    } else if key.eq("slow_motion") {
+        if value is .Some(q) { s.slow_motion = bound(q, 0, 1) }
+    } else if key.eq("clock_runs") {
+        if value is .Some(q) { s.clock_runs = bound(q, 0, 1) }
+    } else if key.eq("police") {
+        if value is .Some(q) { s.police = bound(q, 0, 1) }
+    } else if key.eq("radio_off") {
+        if value is .Some(q) { s.radio_off = q > 0.0 }
+    } else {
+        return false
+    }
+    true
+}
+
+priv fn field(key: [u8], values: [u8], mut s: Progress) -> bool needs { Numeric } {
+    let pos = 0u64
+    if key.eq("jobs") { s.jobs = bits(values, 12, false) }
+    else if key.eq("tapes") { s.tapes = bits(values, 60, false) }
+    else if key.eq("jumps") { s.jumps = bits(values, 20, false) }
+    else if key.eq("races") { s.races = bits(values, 4, false) }
+    else if key.eq("spots") { s.spots = bits(values, 8, false) }
+    else if key.eq("lessons") { s.lessons = bits(values, 10, false) }
+    else if key.eq("wanted") { s.wanted = bits(values, 21, true) }
+    else if key.eq("rides") { rides(values, mut s) }
+    else if key.eq("skated") { skated(values, mut s) }
+    else if key.eq("gear") { row(values, mut s.gear, -1, 5) }
+    else if key.eq("coach") { row(values, mut s.coach, 0, 99) }
+    else if key.eq("told") { row(values, mut s.told, 0, 9) }
+    else if key.eq("camera") { row(values, mut s.camera, 0, 2) }
+    else if key.eq("first_person") { row(values, mut s.first_person, 0, 8) }
+    else if key.eq("meters") {
+        for slot in mut s.meters {
+            let .Some(q) = next(values, mut pos) else { break }
+            slot = clamp(q, 0.0, 1e10)
+        }
+    } else if key.eq("pin") {
+        for slot in mut s.pin {
+            let .Some(q) = next(values, mut pos) else { break }
+            slot = clamp(q, -9999.0, 9999.0).to_f32()
+        }
+    } else if !inventory_field(key, values, mut s.inv) {
+        return scalar(key, values, mut s)
+    }
+    true
+}
+
+// Port of Saves::parse on a fresh SaveData. Commit only an accepted save.
+pub fn progress(data: [u8], mut dst: Progress) -> bool needs { Numeric } {
+    let state = Progress {}
+    let hits = 0u64
+    let at = 0u64
+    if data.len() >= 3 && data[..3].eq(b"\xef\xbb\xbf") { at = 3 }
+    while at < data.len() {
+        let start = at
+        while at < data.len() && data[at] != '\r' && data[at] != '\n' { at += 1 }
+        if at == data.len() { break }
+        let line = data[start..at]
+        at += 1
+        let a = 0u64
+        while a < line.len() && space(line[a]) { a += 1 }
+        if a == line.len() || line[a] == '#' { continue }
+        let b = a
+        while b < line.len() && !space(line[b]) { b += 1 }
+        let key = line[a..b]
+        if key.eq("end") { break }
+        if field(key, line[b..], mut state) { hits += 1 }
+    }
+    if hits < 3 { return false }
+    mend(mut state.inv)
+    if state.ride.to_u32() >= state.ride_count { state.ride = 0 }
+    dst = state
+    true
+}
+
+@export("grid_save_progress")
+pub fn parse_progress(data: [u8], mut dst: Progress) -> bool needs { Numeric } {
+    progress(data, mut dst)
+}
+
+test "equipment and lessons survive bad tokens and partial rows" {
+    provide { Numeric } {
+        let s = Progress {}
+        assert progress("gear 4 99 -5\ngear -2 stop 1\ngear_owned 200\nlessons 9 10\ntold 1 10 -1\n", mut s)
+        assert s.gear[0] == -1 && s.gear[1] == 5 && s.gear[2] == -1 && s.gear_owned == 99
+        assert s.lessons == 512 && s.told[1] == 9 && s.told[2] == 0
+    }
+}
+
+test "fractional bool and integer flags differ and score is 64 bit" {
+    provide { Numeric } {
+        let s = Progress {}
+        assert progress("pinned .1\nchal_done .1\nscore 1e15\ntapes 59 60\n", mut s)
+        assert s.pinned && s.chal_done == 0 && s.score == 1000000000000
+        assert s.tapes == 1u64 << 59
+    }
+}
+
+test "vehicle codes keep historical ordering" {
+    provide { Numeric } {
+        let s = Progress {}
+        assert progress("ride 2\nrides 11 0xff 15 0 20 123\nwanted 11 20\n", mut s)
+        assert s.ride == 2 && s.ride_count == 3 && s.colors[0] == 255
+        assert s.kinds[0] == 17 && s.kinds[1] == 11 && s.kinds[2] == 16 && s.wanted == 196608
+    }
+}
+
+test "cleaned names must be distinct" {
+    provide { Numeric } {
+        let s = Progress {}
+        assert progress("skated A\tB\nskated AB\nskated   AB \n", mut s)
+        assert s.skated_count == 2 && s.lengths[0] == 2 && s.lengths[1] == 3
+    }
+}

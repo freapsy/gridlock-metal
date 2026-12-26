@@ -1,0 +1,123 @@
+namespace gridlock
+
+// Life::Mode and the vendor activity are checked at the host boundary.
+priv const ROUTINE_WALK: i32 = 0
+priv const ROUTINE_STAND: i32 = 4
+priv const ROUTINE_FLEE: i32 = 5
+priv const ROUTINE_COWER: i32 = 6
+priv const ROUTINE_GAWK: i32 = 7
+priv const ROUTINE_FIGHT: i32 = 8
+priv const ROUTINE_PUPPET: i32 = 13
+priv const ROUTINE_VEND: i32 = 11
+
+@derive(Copy) @repr(C) pub struct PedRoutine {
+    position: DynamicsVec, yaw: f32, post: i32, activity: i32
+    puppet: bool, vendor: bool
+}
+@repr(C) pub struct PedResume {
+    mode: i32, activity: i32, phase: f32, stop: f32
+    search: f32, anchor: bool, reverse: bool, lateral: f32
+}
+
+// Project onto the finite segment, including the height of sloping paths.
+priv fn ped_still_near(position: DynamicsVec, path: PedPath) -> bool needs { Math } {
+    let along = clamp(dyn_dot(dyn_sub(position, path.origin), path.direction), 0.0, path.length)
+    let nearest = dyn_add(path.origin, dyn_mul(path.direction, along))
+    contact_length(dyn_sub(nearest, position)) < 6.0
+}
+
+// A positive search radius requests one lookup in the host's walk index.
+// The reply is already the best available path. Do not reapply the six
+// metre test or consume a second stop timer when the lookup returns.
+@export("grid_ped_resume")
+pub fn ped_resume(mut g: Rng, mut plan: PedResume, person: PedRoutine,
+                  found: bool, path: PedPath, back: PedPath) needs { Math, FpsTrig } {
+    if plan.search == 0.0 {
+        plan.stop = rng_range(mut g, 12.0, 50.0)
+        plan.mode = ROUTINE_STAND
+        if person.puppet {
+            plan.mode = ROUTINE_PUPPET
+            return
+        }
+        if person.vendor {
+            plan.activity = ROUTINE_VEND
+            return
+        }
+        if person.post >= 0 {
+            plan.activity = person.activity
+            plan.phase = (person.post % 3).to_f32()
+            return
+        }
+        if !found || !ped_still_near(person.position, path) {
+            plan.search = 34.0
+            return
+        }
+    }
+    plan.search = 0.0
+    if !found {
+        plan.anchor = true
+        return
+    }
+    plan.mode = ROUTINE_WALK
+    plan.reverse = dyn_dot(path.direction, ped_heading(person.yaw)) < 0.0
+    let lane = if plan.reverse { back } else { path }
+    let side = dyn_dot(dyn_sub(person.position, lane.origin), ped_side(lane.direction))
+    plan.lateral = clamp(side, lane.low, lane.high)
+}
+
+@repr(C) pub struct PedStall {
+    mode: i32, attempts: f32, lateral: f32, think: f32, time: f32, pose: f32, fuss: f32
+}
+@repr(C) pub struct PedUnstick {
+    reverse: bool = false, turn: bool = false, split: bool = false
+    home: bool = false, goal: bool = false, resume: bool = false
+}
+
+// A walking leader first tries the other side. Only the next failure
+// reverses both the link and the heading. A fleeing person keeps the heading.
+@export("grid_ped_unstick")
+pub fn ped_unstick(mut s: PedStall, linked: bool, following: bool, guts: f32) -> PedUnstick {
+    let action = PedUnstick {}
+    if s.mode == ROUTINE_WALK {
+        if linked && !following {
+            s.lateral = -s.lateral
+            s.think = 0.0
+            s.attempts += 1.0
+            if s.attempts >= 2.0 {
+                s.attempts = 0.0
+                action.reverse = true
+                action.turn = true
+            }
+        } else { action.split = true }
+    } else if s.mode == ROUTINE_FLEE {
+        action.reverse = linked
+        if guts < 0.5 {
+            s.mode = ROUTINE_COWER
+            s.time = 0.0
+            s.pose = 0.0
+            s.fuss = 4.0
+        }
+    } else if s.mode == ROUTINE_STAND { action.home = true }
+    else if s.mode == ROUTINE_GAWK { action.goal = true }
+    else if s.mode != ROUTINE_FIGHT { action.resume = true }
+    action
+}
+
+test "a pedestrian first changes sides, then reverses direction" {
+    let s = PedStall { mode: ROUTINE_WALK, attempts: 0.0, lateral: 0.4, think: 0.1, time: 3.0, pose: 0.0, fuss: 2.0 }
+    let first = ped_unstick(mut s, true, false, 0.3)
+    assert !first.reverse && s.attempts == 1.0 && s.lateral == -0.4 && s.think == 0.0
+    let second = ped_unstick(mut s, true, false, 0.3)
+    assert second.turn && second.reverse && s.attempts == 0.0 && s.lateral == 0.4
+    let follow = ped_unstick(mut s, true, true, 0.3)
+    assert follow.split && !follow.reverse && s.attempts == 0.0
+}
+
+test "the old link is kept only within six metres of its endpoints" {
+    provide { Math } {
+        let path = PedPath { origin: DynamicsVec { x: 0.0, y: 0.0, z: 0.0 },
+            direction: DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }, length: 10.0, low: -1.0, high: 1.0, crossing: false }
+        assert ped_still_near(DynamicsVec { x: 15.99, y: 0.0, z: 0.0 }, path)
+        assert !ped_still_near(DynamicsVec { x: 16.0, y: 0.0, z: 0.0 }, path)
+    }
+}

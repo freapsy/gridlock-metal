@@ -1,0 +1,73 @@
+namespace mesh
+
+// Generated from war_props.h::dsTowerBeam
+
+priv fn gen_rot_axis_dsTowerBeam(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn gen_vdiv_dsTowerBeam(a: V3, s: f32) -> V3 { v(a.x / s, a.y / s, a.z / s) }
+
+priv fn gen_acos_dsTowerBeam(x: f32) -> f32 needs { Geometry, Extra } {
+    Extra.atan(Geometry.sqrt(larger(0.0, 1.0 - x * x)), x)
+}
+
+priv fn model_dsTowerBeam(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_a: V3, z_b: V3, z_w: f32, z_h: f32) needs { Geometry, Extra } {
+    let z_d: V3 = sub(z_b, z_a)
+    let _lv_1: V3 = z_d
+    let z_L: f32 = Geometry.sqrt(dot(_lv_1, _lv_1))
+    if (z_L < 0.0001) {
+        return
+    }
+    let z_n: V3 = gen_vdiv_dsTowerBeam(z_d, z_L)
+    let z_ax: V3 = cross(v(0.0, 1.0, 0.0), z_n)
+    let _lv_2: V3 = z_ax
+    let z_sl: f32 = Geometry.sqrt(dot(_lv_2, _lv_2))
+    let z_X0: Transform = m.xf
+    if (z_sl < 0.001) {
+        m.xf = compose(z_X0, trans(scale(add(z_a, z_b), 0.5)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((z_w * 0.5), (z_L * 0.5), (z_h * 0.5)), 0i32)
+    } else {
+        let z_ang: f32 = gen_acos_dsTowerBeam(smaller(1.0, larger(-1.0, z_n.y)))
+        m.xf = compose(compose(compose(z_X0, trans(z_a), fused), gen_rot_axis_dsTowerBeam(gen_vdiv_dsTowerBeam(z_ax, z_sl), z_ang), fused), trans(v(0.0, (z_L * 0.5), 0.0)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((z_w * 0.5), (z_L * 0.5), (z_h * 0.5)), 0i32)
+    }
+    m.xf = z_X0
+}
+
+// Test defaults for additional parameters: a: V3 = zero(), b: V3 = v(1.0, 0.0, 0.0), w: f32 = 1.0, h: f32 = 1.0
+@export("grid_placed_dsTowerBeam")
+pub fn grid_placed_dsTowerBeam(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement, arg_ax: f32, arg_ay: f32, arg_az: f32, arg_bx: f32, arg_by: f32, arg_bz: f32, arg_w: f32, arg_h: f32) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsTowerBeam(mut m, mut out, mut rng, fused, v(arg_ax, arg_ay, arg_az), v(arg_bx, arg_by, arg_bz), arg_w, arg_h)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

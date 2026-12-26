@@ -1,0 +1,402 @@
+namespace mesh
+
+// Generated from block_parts.h::dsPawnCase
+
+priv fn gen_rot_axis_dsPawnCase(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsPawnCase_R0(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_FY: f32, z_px: f32, z_pz: f32, z_yaw: f32) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(v(z_px, z_FY, z_pz)), fused), gen_rot_axis_dsPawnCase(v(0.0, 1.0, 0.0), z_yaw), fused)
+}
+
+priv fn f_dsPawnCase_addWatch1(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_FY: f32, z_px: f32, z_pz: f32, z_yaw: f32, z_dial: i32, z_strap: i32) needs { Geometry, Extra } {
+    f_dsPawnCase_R0(fused, mut m, mut out, z_X0, z_FY, z_px, z_pz, z_yaw)
+    m.st = finish(0x2A1A12u32, 8i32, 0.64, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.006, 0.0), v(0.032, 0.006, 0.085), 0i32)
+    m.st = finish(0xB98F3Eu32, 7i32, 0.48, 0.0, 0.88)
+    mb_box(mut m, mut out, v(0.0325, 0.008, 0.0), v(0.0025, 0.004, 0.08), 0i32)
+    m.st = finish(z_strap.to_u32(), 11i32, 0.84, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.015, -0.048), v(0.0105, 0.003, 0.032), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.015, 0.051), v(0.0105, 0.003, 0.025), 0i32)
+    m.st = finish(0xC49A42u32, 7i32, 0.48, 0.0, 0.9)
+    mb_box(mut m, mut out, v(0.0, 0.016, -0.0235), v(0.0115, 0.004, 0.003), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.016, 0.0235), v(0.0115, 0.004, 0.003), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.016, 0.079), v(0.0125, 0.0045, 0.0045), 0i32)
+    m.st = finish(0xC8CCD0u32, 7i32, 0.38, 0.0, 1.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.012, 0.0), v(0.0, 0.024, 0.0), 0.021, 0.021, 12i32, true)
+    m.st = finish(0xD2A544u32, 7i32, 0.46, 0.0, 0.95)
+    mb_cyl(mut m, mut out, v(0.0, 0.024, 0.0), v(0.0, 0.0275, 0.0), 0.023, 0.0215, 12i32, true)
+    m.st = finish(z_dial.to_u32(), 0i32, 0.5, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.0275, 0.0), v(0.0, 0.0292, 0.0), 0.019, 0.019, 12i32, true)
+    m.st = finish(0x1A1A1Au32, 7i32, 0.5, 0.0, 0.6)
+    mb_box(mut m, mut out, v(0.0, 0.0298, 0.004), v(0.0012, 0.0007, 0.0065), 0i32)
+    mb_box(mut m, mut out, v(0.004, 0.0298, 0.0), v(0.004, 0.0007, 0.0012), 0i32)
+    m.st = finish(0xC49A42u32, 7i32, 0.48, 0.0, 0.9)
+    mb_cyl(mut m, mut out, v(0.021, 0.021, 0.0), v(0.03, 0.021, 0.0), 0.0042, 0.0042, 8i32, true)
+    m.st = finish(0x14100Cu32, 0i32, 0.84, 0.0, 0.0)
+    for z_k in 0i32..3i32 {
+        mb_box(mut m, mut out, v(0.0, 0.0182, mad(0.009, z_k.to_f32(), 0.045, fused)), v(0.003, 0.0006, 0.0012), 0i32)
+    }
+}
+
+priv fn f_dsPawnCase_addRing2(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_FY: f32, z_px: f32, z_pz: f32, z_yaw: f32, z_cush: i32, z_metal: i32, z_gem: i32) needs { Geometry, Extra } {
+    f_dsPawnCase_R0(fused, mut m, mut out, z_X0, z_FY, z_px, z_pz, z_yaw)
+    m.st = finish(z_cush.to_u32(), 11i32, 0.9, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.028, 0.0), v(0.042, 0.028, 0.05), 0.016)
+    m.st = finish(z_metal.to_u32(), 7i32, 0.48, 0.0, 0.9)
+    mb_box(mut m, mut out, v(0.0, 0.033, 0.0), v(0.0435, 0.0035, 0.0515), 0i32)
+    mb_cyl(mut m, mut out, v(0.0, 0.054, 0.0), v(0.0, 0.059, 0.0), 0.007, 0.005, 8i32, true)
+    let z_pts: [V3; 11] = [zero(); 11]
+    let _len_z_pts: u64 = 0u64
+    for z_k in 0i32..11i32 {
+        let z_a: f32 = ((6.28318530717959f32 * z_k.to_f32()) / 10.0)
+        z_pts[_len_z_pts] = v(0.002, mad(0.0145, Geometry.cos(z_a), 0.0615, fused), (0.0145 * Geometry.sin(z_a)))
+        _len_z_pts = (_len_z_pts + 1u64)
+    }
+    mb_tube(mut m, mut out, z_pts, 0.0026, 6i32)
+    m.st = finish(z_gem.to_u32(), 0i32, 0.46, 0.1, 0.0)
+    mb_ball(mut m, mut out, v(0.002, 0.079, 0.0), v(0.0045, 0.0042, 0.0042), 8i32, 5i32)
+}
+
+priv fn f_dsPawnCase_addTlr3(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_FY: f32, z_px: f32, z_pz: f32, z_yaw: f32) needs { Geometry, Extra } {
+    f_dsPawnCase_R0(fused, mut m, mut out, z_X0, z_FY, z_px, z_pz, z_yaw)
+    m.st = finish(0x222326u32, 7i32, 0.5, 0.0, 0.8)
+    mb_box(mut m, mut out, v(0.0, 0.006, 0.0), v(0.044, 0.006, 0.052), 0i32)
+    m.st = finish(0x1E1C1Au32, 11i32, 0.86, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.064, 0.0), v(0.048, 0.055, 0.056), 0.01)
+    m.st = finish(0xC8CCD0u32, 7i32, 0.36, 0.0, 1.0)
+    mb_box(mut m, mut out, v(0.0, 0.122, 0.0), v(0.0495, 0.0055, 0.058), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.133, 0.0), v(0.03, 0.007, 0.034), 0i32)
+    m.st = finish(0x12161Au32, 0i32, 0.08, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0305, 0.133, 0.0), v(0.0015, 0.0045, 0.02), 0i32)
+    m.st = finish(0xC8CCD0u32, 7i32, 0.36, 0.0, 1.0)
+    mb_cyl(mut m, mut out, v(-0.018, 0.1275, -0.04), v(-0.018, 0.145, -0.04), 0.011, 0.01, 8i32, true)
+    mb_cyl(mut m, mut out, v(-0.018, 0.1275, 0.04), v(-0.018, 0.14, 0.04), 0.009, 0.008, 8i32, true)
+    m.st = finish(0x1C1D20u32, 7i32, 0.48, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(0.046, 0.091, 0.0), v(0.067, 0.091, 0.0), 0.017, 0.017, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.046, 0.043, 0.0), v(0.072, 0.043, 0.0), 0.021, 0.021, 12i32, true)
+    m.st = finish(0xC8CCD0u32, 7i32, 0.36, 0.0, 1.0)
+    mb_cyl(mut m, mut out, v(0.067, 0.091, 0.0), v(0.07, 0.091, 0.0), 0.0195, 0.0195, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.072, 0.043, 0.0), v(0.075, 0.043, 0.0), 0.0235, 0.0235, 12i32, true)
+    m.st = finish(0x18242Cu32, 0i32, 0.06, 0.02, 0.0)
+    mb_cyl(mut m, mut out, v(0.07, 0.091, 0.0), v(0.072, 0.091, 0.0), 0.0165, 0.0165, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.075, 0.043, 0.0), v(0.077, 0.043, 0.0), 0.0205, 0.0205, 12i32, true)
+    m.st = finish(0xC8CCD0u32, 7i32, 0.36, 0.0, 1.0)
+    mb_cyl(mut m, mut out, v(0.022, 0.066, -0.056), v(0.022, 0.066, -0.074), 0.013, 0.011, 8i32, true)
+    mb_box(mut m, mut out, v(-0.005, 0.082, -0.059), v(0.004, 0.006, 0.004), 0i32)
+    mb_box(mut m, mut out, v(-0.005, 0.082, 0.059), v(0.004, 0.006, 0.004), 0i32)
+    mb_box(mut m, mut out, v(0.049, 0.111, 0.028), v(0.0015, 0.007, 0.011), 0i32)
+    m.st = finish(0x8C1B1Bu32, 0i32, 0.52, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0506, 0.111, 0.028), v(0.0012, 0.0045, 0.008), 0i32)
+    m.st = finish(0x1C1D20u32, 7i32, 0.48, 0.0, 0.85)
+    mb_box(mut m, mut out, v(0.05, 0.074, -0.034), v(0.004, 0.005, 0.011), 0i32)
+}
+
+priv fn f_dsPawnCase_addRf4(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_FY: f32, z_px: f32, z_pz: f32, z_yaw: f32) needs { Geometry, Extra } {
+    f_dsPawnCase_R0(fused, mut m, mut out, z_X0, z_FY, z_px, z_pz, z_yaw)
+    m.st = finish(0x6E5328u32, 7i32, 0.5, 0.0, 0.85)
+    mb_box(mut m, mut out, v(0.0, 0.006, 0.0), v(0.036, 0.006, 0.064), 0i32)
+    m.st = finish(0x4A2A1Au32, 11i32, 0.85, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.056, 0.0), v(0.036, 0.047, 0.064), 0.009)
+    m.st = finish(0xC8CCD0u32, 7i32, 0.36, 0.0, 1.0)
+    mb_box(mut m, mut out, v(0.0, 0.108, 0.0), v(0.038, 0.006, 0.066), 0i32)
+    mb_box(mut m, mut out, v(-0.004, 0.119, -0.026), v(0.022, 0.006, 0.022), 0i32)
+    m.st = finish(0x12161Au32, 0i32, 0.08, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0185, 0.119, -0.026), v(0.0015, 0.004, 0.014), 0i32)
+    m.st = finish(0xC8CCD0u32, 7i32, 0.36, 0.0, 1.0)
+    mb_cyl(mut m, mut out, v(-0.008, 0.114, 0.04), v(-0.008, 0.13, 0.04), 0.011, 0.011, 8i32, true)
+    mb_cyl(mut m, mut out, v(-0.008, 0.114, -0.052), v(-0.008, 0.124, -0.052), 0.0085, 0.0085, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.02, 0.114, 0.048), v(0.02, 0.121, 0.048), 0.005, 0.005, 8i32, true)
+    m.st = finish(0x1C1D20u32, 7i32, 0.48, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(0.034, 0.064, 0.0), v(0.058, 0.064, 0.0), 0.026, 0.023, 12i32, true)
+    m.st = finish(0xC8CCD0u32, 7i32, 0.36, 0.0, 1.0)
+    mb_cyl(mut m, mut out, v(0.058, 0.064, 0.0), v(0.061, 0.064, 0.0), 0.024, 0.024, 12i32, true)
+    m.st = finish(0x18242Cu32, 0i32, 0.06, 0.02, 0.0)
+    mb_cyl(mut m, mut out, v(0.061, 0.064, 0.0), v(0.063, 0.064, 0.0), 0.0205, 0.0205, 12i32, true)
+    m.st = finish(0x12161Au32, 0i32, 0.08, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0385, 0.108, -0.03), v(0.0018, 0.004, 0.01), 0i32)
+    mb_box(mut m, mut out, v(0.0385, 0.108, 0.035), v(0.0018, 0.0045, 0.006), 0i32)
+    m.st = finish(0x6E5328u32, 7i32, 0.5, 0.0, 0.85)
+    mb_box(mut m, mut out, v(0.037, 0.091, 0.03), v(0.0018, 0.005, 0.012), 0i32)
+    mb_box(mut m, mut out, v(-0.002, 0.078, -0.067), v(0.004, 0.006, 0.004), 0i32)
+    mb_box(mut m, mut out, v(-0.002, 0.078, 0.067), v(0.004, 0.006, 0.004), 0i32)
+}
+
+priv fn f_dsPawnCase_addTrumpet5(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_FY: f32, z_px: f32, z_pz: f32, z_yaw: f32) needs { Geometry, Extra } {
+    f_dsPawnCase_R0(fused, mut m, mut out, z_X0, z_FY, z_px, z_pz, z_yaw)
+    m.st = finish(0x2E1B10u32, 8i32, 0.66, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.03, -0.15), v(0.028, 0.03, 0.014), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.026, 0.135), v(0.03, 0.026, 0.01), 0i32)
+    m.st = finish(0xC49A42u32, 7i32, 0.48, 0.0, 0.9)
+    mb_box(mut m, mut out, v(0.0, 0.058, -0.15), v(0.02, 0.004, 0.014), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.05, 0.135), v(0.022, 0.004, 0.01), 0i32)
+    m.st = finish(0xD2A544u32, 7i32, 0.47, 0.0, 0.92)
+    mb_cyl(mut m, mut out, v(0.0, 0.07, -0.19), v(0.0, 0.07, 0.085), 0.0085, 0.011, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.07, -0.215), v(0.0, 0.07, -0.19), 0.0095, 0.0085, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.07, -0.236), v(0.0, 0.07, -0.215), 0.008, 0.006, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.07, 0.085), v(0.0, 0.07, 0.15), 0.012, 0.02, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.07, 0.15), v(0.0, 0.07, 0.205), 0.02, 0.058, 18i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.07, 0.205), v(0.0, 0.07, 0.22), 0.058, 0.0595, 20i32, true)
+    m.st = finish(0x2A1E0Eu32, 7i32, 0.6, 0.0, 0.6)
+    mb_cyl(mut m, mut out, v(0.0, 0.07, 0.22), v(0.0, 0.07, 0.2215), 0.05, 0.05, 16i32, true)
+    m.st = finish(0xD2A544u32, 7i32, 0.47, 0.0, 0.92)
+    let z_tp: [V3; 10] = [zero(); 10]
+    let _len_z_tp: u64 = 0u64
+    z_tp[_len_z_tp] = v(0.0, 0.07, -0.06)
+    _len_z_tp = (_len_z_tp + 1u64)
+    z_tp[_len_z_tp] = v(0.02, 0.067, -0.072)
+    _len_z_tp = (_len_z_tp + 1u64)
+    z_tp[_len_z_tp] = v(0.036, 0.054, -0.066)
+    _len_z_tp = (_len_z_tp + 1u64)
+    z_tp[_len_z_tp] = v(0.04, 0.04, -0.04)
+    _len_z_tp = (_len_z_tp + 1u64)
+    z_tp[_len_z_tp] = v(0.04, 0.034, -0.01)
+    _len_z_tp = (_len_z_tp + 1u64)
+    z_tp[_len_z_tp] = v(0.038, 0.034, 0.02)
+    _len_z_tp = (_len_z_tp + 1u64)
+    z_tp[_len_z_tp] = v(0.04, 0.042, 0.05)
+    _len_z_tp = (_len_z_tp + 1u64)
+    z_tp[_len_z_tp] = v(0.036, 0.058, 0.068)
+    _len_z_tp = (_len_z_tp + 1u64)
+    z_tp[_len_z_tp] = v(0.02, 0.069, 0.076)
+    _len_z_tp = (_len_z_tp + 1u64)
+    z_tp[_len_z_tp] = v(0.0, 0.07, 0.082)
+    _len_z_tp = (_len_z_tp + 1u64)
+    mb_tube(mut m, mut out, z_tp, 0.009, 8i32)
+    m.st = finish(0xC49A42u32, 7i32, 0.5, 0.0, 0.9)
+    let z_vz: [f32; 3] = [-0.028, 0.01, 0.048]
+    for z_i in 0i32..3i32 {
+        mb_cyl(mut m, mut out, v(0.004, 0.046, z_vz[z_i.to_u64()]), v(0.004, 0.106, z_vz[z_i.to_u64()]), 0.012, 0.012, 10i32, true)
+        m.st = finish(0xD2A544u32, 7i32, 0.47, 0.0, 0.92)
+        mb_cyl(mut m, mut out, v(0.004, 0.106, z_vz[z_i.to_u64()]), v(0.004, 0.11, z_vz[z_i.to_u64()]), 0.006, 0.006, 8i32, true)
+        m.st = finish(0xE3D8BEu32, 0i32, 0.5, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(0.004, 0.11, z_vz[z_i.to_u64()]), v(0.004, 0.116, z_vz[z_i.to_u64()]), 0.013, 0.013, 10i32, true)
+        m.st = finish(0xC49A42u32, 7i32, 0.5, 0.0, 0.9)
+    }
+    mb_box(mut m, mut out, v(0.018, 0.062, -0.064), v(0.02, 0.004, 0.005), 0i32)
+    mb_box(mut m, mut out, v(0.018, 0.063, 0.068), v(0.02, 0.004, 0.004), 0i32)
+}
+
+priv fn f_dsPawnCase_addRevolver6(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_FY: f32, z_px: f32, z_pz: f32, z_yaw: f32) needs { Geometry, Extra } {
+    f_dsPawnCase_R0(fused, mut m, mut out, z_X0, z_FY, z_px, z_pz, z_yaw)
+    m.st = finish(0x2E1B10u32, 8i32, 0.64, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.012, -0.01), v(0.019, 0.012, 0.085), 0i32)
+    m.st = finish(0xB98F3Eu32, 7i32, 0.48, 0.0, 0.88)
+    mb_box(mut m, mut out, v(0.0215, 0.012, -0.01), v(0.003, 0.007, 0.035), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.033, -0.01), v(0.016, 0.009, 0.01), 0i32)
+    m.st = finish(0x33363Cu32, 7i32, 0.46, 0.0, 0.85)
+    mb_box(mut m, mut out, v(0.0, 0.072, 0.005), v(0.013, 0.03, 0.05), 0i32)
+    mb_cyl(mut m, mut out, v(0.0, 0.077, 0.008), v(0.0, 0.077, 0.05), 0.021, 0.021, 14i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.091, 0.05), v(0.0, 0.091, 0.16), 0.012, 0.01, 12i32, true)
+    mb_box(mut m, mut out, v(0.0, 0.1045, 0.115), v(0.0045, 0.003, 0.045), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.109, 0.15), v(0.003, 0.004, 0.008), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.0785, 0.1075), v(0.008, 0.0065, 0.0525), 0i32)
+    mb_cyl(mut m, mut out, v(0.0, 0.069, 0.055), v(0.0, 0.069, 0.155), 0.0045, 0.0045, 8i32, true)
+    m.st = finish(0x0E0E10u32, 7i32, 0.55, 0.0, 0.7)
+    mb_cyl(mut m, mut out, v(0.0, 0.091, 0.16), v(0.0, 0.091, 0.162), 0.0055, 0.0055, 10i32, true)
+    m.st = finish(0x33363Cu32, 7i32, 0.46, 0.0, 0.85)
+    mb_box(mut m, mut out, v(0.0, 0.1, -0.05), v(0.005, 0.01, 0.008), 0i32)
+    let z_tg: [V3; 7] = [zero(); 7]
+    let _len_z_tg: u64 = 0u64
+    z_tg[_len_z_tg] = v(0.0, 0.046, -0.016)
+    _len_z_tg = (_len_z_tg + 1u64)
+    z_tg[_len_z_tg] = v(0.0, 0.036, -0.028)
+    _len_z_tg = (_len_z_tg + 1u64)
+    z_tg[_len_z_tg] = v(0.0, 0.029, -0.02)
+    _len_z_tg = (_len_z_tg + 1u64)
+    z_tg[_len_z_tg] = v(0.0, 0.027, 0.0)
+    _len_z_tg = (_len_z_tg + 1u64)
+    z_tg[_len_z_tg] = v(0.0, 0.03, 0.018)
+    _len_z_tg = (_len_z_tg + 1u64)
+    z_tg[_len_z_tg] = v(0.0, 0.037, 0.026)
+    _len_z_tg = (_len_z_tg + 1u64)
+    z_tg[_len_z_tg] = v(0.0, 0.046, 0.018)
+    _len_z_tg = (_len_z_tg + 1u64)
+    mb_tube(mut m, mut out, z_tg, 0.0035, 6i32)
+    m.st = finish(0x2A2C31u32, 7i32, 0.48, 0.0, 0.8)
+    mb_box(mut m, mut out, v(0.0, 0.046, -0.002), v(0.0035, 0.009, 0.003), 0i32)
+    let z_XR: Transform = m.xf
+    m.xf = compose(compose(z_XR, trans(v(0.0, 0.052, -0.0625)), fused), gen_rot_axis_dsPawnCase(v(1.0, 0.0, 0.0), 0.68), fused)
+    m.st = finish(0x4C2A17u32, 8i32, 0.58, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.014, 0.037, 0.021), 0i32)
+    m.st = finish(0xC49A42u32, 7i32, 0.48, 0.0, 0.9)
+    mb_cyl(mut m, mut out, v(0.014, 0.004, 0.0), v(0.0175, 0.004, 0.0), 0.007, 0.007, 8i32, true)
+    m.xf = z_XR
+}
+
+priv fn f_dsPawnCase_addTag7(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_FY: f32, z_px: f32, z_pz: f32, z_yaw: f32) needs { Geometry, Extra } {
+    f_dsPawnCase_R0(fused, mut m, mut out, z_X0, z_FY, z_px, z_pz, z_yaw)
+    m.st = finish(0xB98F3Eu32, 7i32, 0.5, 0.0, 0.85)
+    mb_box(mut m, mut out, v(0.0, 0.004, 0.0), v(0.018, 0.004, 0.02), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.008, 0.0), v(0.004, 0.004, 0.018), 0i32)
+    let z_XT: Transform = m.xf
+    m.xf = compose(compose(z_XT, trans(v(-0.002, 0.01, 0.0)), fused), gen_rot_axis_dsPawnCase(v(0.0, 0.0, 1.0), 0.22), fused)
+    m.st = finish(0xE7DEC8u32, 0i32, 0.85, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.024, 0.0), v(0.0012, 0.024, 0.016), 0i32)
+    m.st = finish(0x8C1B1Bu32, 0i32, 0.55, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0017, 0.03, 0.0), v(0.0005, 0.0025, 0.012), 0i32)
+    m.st = finish(0x2A2622u32, 0i32, 0.7, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0017, 0.016, 0.0), v(0.0005, 0.0012, 0.011), 0i32)
+    mb_box(mut m, mut out, v(0.0017, 0.021, 0.0), v(0.0005, 0.0012, 0.009), 0i32)
+    m.xf = z_XT
+}
+
+priv fn model_dsPawnCase(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    let z_FY: f32 = 0.768
+    rng = gridlock.rng_seed(123u32)
+    m.xf = z_X0
+    m.st = finish(0x2B1A10u32, 8i32, 0.72, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.0375, 0.0), v(0.232, 0.0375, 0.842), 0i32)
+    m.st = finish(0x3C2618u32, 8i32, 0.66, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.082, 0.0), v(0.256, 0.013, 0.868), 0i32)
+    m.st = finish(0x3A2416u32, 8i32, 0.7, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.3975, 0.0), v(0.252, 0.3025, 0.866), 0i32)
+    m.st = finish(0x4A2E1Bu32, 8i32, 0.62, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.262, 0.3975, -0.848), v(0.012, 0.3025, 0.018), 0i32)
+    mb_box(mut m, mut out, v(0.262, 0.3975, 0.848), v(0.012, 0.3025, 0.018), 0i32)
+    mb_box(mut m, mut out, v(0.262, 0.3975, -0.292), v(0.012, 0.3025, 0.017), 0i32)
+    mb_box(mut m, mut out, v(0.262, 0.3975, 0.292), v(0.012, 0.3025, 0.017), 0i32)
+    mb_box(mut m, mut out, v(0.262, 0.676, 0.0), v(0.012, 0.024, 0.83), 0i32)
+    mb_box(mut m, mut out, v(0.262, 0.115, 0.0), v(0.012, 0.02, 0.83), 0i32)
+    let z_zp: [f32; 6] = [-0.7, -0.44, -0.138, 0.138, 0.44, 0.7]
+    let z_zh: [f32; 6] = [0.1305, 0.1305, 0.1375, 0.1375, 0.1305, 0.1305]
+    let z_zc: [i32; 6] = [4993054i32, 5847072i32, 4532760i32, 5583903i32, 4664088i32, 6175780i32]
+    for z_i in 0i32..6i32 {
+        m.st = finish((z_zc[z_i.to_u64()]).to_u32(), 8i32, 0.66, 0.0, 0.0)
+        mb_box(mut m, mut out, v((0.261 + draw(mut rng, -0.0015, 0.0015, fused)), 0.3935, z_zp[z_i.to_u64()]), v(0.0085, 0.2585, z_zh[z_i.to_u64()]), 0i32)
+    }
+    m.st = finish(0x4E311Eu32, 8i32, 0.66, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.125, 0.3935, -0.873), v(0.1225, 0.2585, 0.007), 0i32)
+    mb_box(mut m, mut out, v(0.125, 0.3935, -0.873), v(0.1225, 0.2585, 0.007), 0i32)
+    mb_box(mut m, mut out, v(-0.125, 0.3935, 0.873), v(0.1225, 0.2585, 0.007), 0i32)
+    mb_box(mut m, mut out, v(0.125, 0.3935, 0.873), v(0.1225, 0.2585, 0.007), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.676, -0.872), v(0.252, 0.024, 0.008), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.676, 0.872), v(0.252, 0.024, 0.008), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.115, -0.872), v(0.252, 0.02, 0.008), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.115, 0.872), v(0.252, 0.02, 0.008), 0i32)
+    m.st = finish(0x402718u32, 8i32, 0.68, 0.0, 0.0)
+    for z_i_2 in 0i32..4i32 {
+        mb_box(mut m, mut out, v(-0.259, 0.3935, mad(0.42, z_i_2.to_f32(), -0.63, fused)), v(0.007, 0.2585, 0.209), 0i32)
+    }
+    mb_box(mut m, mut out, v(-0.26, 0.676, 0.0), v(0.008, 0.024, 0.83), 0i32)
+    mb_box(mut m, mut out, v(-0.26, 0.115, 0.0), v(0.008, 0.02, 0.83), 0i32)
+    m.st = finish(0xB98F3Eu32, 7i32, 0.48, 0.0, 0.88)
+    mb_box(mut m, mut out, v(0.266, 0.3975, -0.86), v(0.0075, 0.3025, 0.01), 0i32)
+    mb_box(mut m, mut out, v(0.266, 0.3975, 0.86), v(0.0075, 0.3025, 0.01), 0i32)
+    mb_box(mut m, mut out, v(0.2705, 0.405, -0.138), v(0.003, 0.024, 0.014), 0i32)
+    mb_box(mut m, mut out, v(0.2705, 0.405, 0.138), v(0.003, 0.024, 0.014), 0i32)
+    m.st = finish(0x17110Bu32, 7i32, 0.55, 0.0, 0.5)
+    mb_box(mut m, mut out, v(0.273, 0.4, -0.138), v(0.0015, 0.01, 0.004), 0i32)
+    mb_box(mut m, mut out, v(0.273, 0.4, 0.138), v(0.0015, 0.01, 0.004), 0i32)
+    m.st = finish(0xC49A42u32, 7i32, 0.48, 0.0, 0.9)
+    let _lo_1: i32 = -2i32
+    for z_i_3 in _lo_1..3i32 {
+        let z_z: f32 = mad(0.33, z_i_3.to_f32(), draw(mut rng, -0.012, 0.012, fused), fused)
+        let z_ya: f32 = (0.676 + draw(mut rng, -0.003, 0.003, fused))
+        let z_yb: f32 = (0.115 + draw(mut rng, -0.003, 0.003, fused))
+        mb_cyl(mut m, mut out, v(0.269, z_ya, z_z), v(0.275, z_ya, z_z), 0.0045, 0.004, 8i32, true)
+        mb_cyl(mut m, mut out, v(0.269, z_yb, z_z), v(0.275, z_yb, z_z), 0.0045, 0.004, 8i32, true)
+    }
+    m.st = finish(0x5A3A24u32, 8i32, 0.6, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.73, 0.0), v(0.268, 0.03, 0.888), 0.012)
+    m.st = finish(0xB98F3Eu32, 7i32, 0.48, 0.0, 0.88)
+    mb_box(mut m, mut out, v(0.27, 0.737, 0.0), v(0.0045, 0.017, 0.884), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.737, -0.887), v(0.266, 0.017, 0.0045), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.737, 0.887), v(0.266, 0.017, 0.0045), 0i32)
+    m.st = finish(0x24382Cu32, 11i32, 0.88, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.764, 0.0), v(0.238, 0.004, 0.856), 0i32)
+    m.st = finish(0xB98F3Eu32, 7i32, 0.48, 0.0, 0.88)
+    mb_box(mut m, mut out, v(0.254, 0.774, 0.0), v(0.01, 0.014, 0.858), 0i32)
+    mb_box(mut m, mut out, v(-0.254, 0.774, 0.0), v(0.01, 0.014, 0.858), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.774, 0.862), v(0.244, 0.014, 0.01), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.774, -0.862), v(0.244, 0.014, 0.01), 0i32)
+    let z_PX: f32 = 0.257
+    let z_PZ: f32 = 0.868
+    for _j_2 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_2 * 2i32))
+        for _j_3 in 0i32..2i32 {
+            let z_sz: i32 = (-1i32 + (_j_3 * 2i32))
+            let z_x: f32 = (z_PX * z_sx.to_f32())
+            let z_z_2: f32 = (z_PZ * z_sz.to_f32())
+            m.st = finish(0xB98F3Eu32, 7i32, 0.48, 0.0, 0.88)
+            mb_box(mut m, mut out, v(z_x, 0.782, z_z_2), v(0.016, 0.022, 0.016), 0i32)
+            mb_cyl(mut m, mut out, v(z_x, 0.804, z_z_2), v(z_x, 1.01, z_z_2), 0.0115, 0.0115, 10i32, true)
+            mb_box(mut m, mut out, v(z_x, 1.022, z_z_2), v(0.015, 0.012, 0.015), 0i32)
+            mb_cyl(mut m, mut out, v(z_x, 1.034, z_z_2), v(z_x, 1.048, z_z_2), 0.009, 0.0035, 8i32, true)
+        }
+    }
+    m.st = finish(0xC49A42u32, 7i32, 0.46, 0.0, 0.9)
+    mb_box(mut m, mut out, v(0.257, 1.022, 0.0), v(0.008, 0.01, 0.868), 0i32)
+    mb_box(mut m, mut out, v(-0.257, 1.022, 0.0), v(0.008, 0.01, 0.868), 0i32)
+    mb_box(mut m, mut out, v(0.0, 1.022, 0.868), v(0.257, 0.01, 0.008), 0i32)
+    mb_box(mut m, mut out, v(0.0, 1.022, -0.868), v(0.257, 0.01, 0.008), 0i32)
+    m.st = finish(0xB4DED6u32, 0i32, 0.07, 0.02, 0.0)
+    mb_box(mut m, mut out, v(0.246, 1.004, 0.0), v(0.005, 0.008, 0.85), 0i32)
+    mb_box(mut m, mut out, v(-0.246, 1.004, 0.0), v(0.005, 0.008, 0.85), 0i32)
+    mb_box(mut m, mut out, v(0.0, 1.004, 0.854), v(0.246, 0.008, 0.005), 0i32)
+    mb_box(mut m, mut out, v(0.0, 1.004, -0.854), v(0.246, 0.008, 0.005), 0i32)
+    mb_box(mut m, mut out, v(0.246, 0.892, -0.29), v(0.004, 0.104, 0.007), 0i32)
+    mb_box(mut m, mut out, v(0.246, 0.892, 0.29), v(0.004, 0.104, 0.007), 0i32)
+    mb_box(mut m, mut out, v(-0.246, 0.892, -0.29), v(0.004, 0.104, 0.007), 0i32)
+    mb_box(mut m, mut out, v(-0.246, 0.892, 0.29), v(0.004, 0.104, 0.007), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.892, -0.854), v(0.007, 0.104, 0.004), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.892, 0.854), v(0.007, 0.104, 0.004), 0i32)
+    mb_box(mut m, mut out, v(0.239, 0.958, 0.0), v(0.008, 0.006, 0.86), 0i32)
+    mb_box(mut m, mut out, v(-0.239, 0.958, 0.0), v(0.008, 0.006, 0.86), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.958, 0.851), v(0.24, 0.006, 0.009), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.958, -0.851), v(0.24, 0.006, 0.009), 0i32)
+    f_dsPawnCase_addWatch1(fused, mut m, mut out, z_X0, z_FY, 0.155, -0.74, (-0.35 + draw(mut rng, -0.06, 0.06, fused)), 15721672i32, 2759442i32)
+    f_dsPawnCase_addWatch1(fused, mut m, mut out, z_X0, z_FY, 0.16, -0.13, (0.25 + draw(mut rng, -0.06, 0.06, fused)), 15788242i32, 3809814i32)
+    f_dsPawnCase_addWatch1(fused, mut m, mut out, z_X0, z_FY, 0.155, 0.37, (-0.2 + draw(mut rng, -0.06, 0.06, fused)), 15261378i32, 2299664i32)
+    f_dsPawnCase_addRing2(fused, mut m, mut out, z_X0, z_FY, 0.165, -0.43, (0.18 + draw(mut rng, -0.1, 0.1, fused)), 7019563i32, 13804868i32, 14477038i32)
+    f_dsPawnCase_addRing2(fused, mut m, mut out, z_X0, z_FY, 0.165, 0.1, (-0.2 + draw(mut rng, -0.1, 0.1, fused)), 2505298i32, 13159632i32, 9051178i32)
+    f_dsPawnCase_addRing2(fused, mut m, mut out, z_X0, z_FY, 0.15, 0.63, (-0.15 + draw(mut rng, -0.1, 0.1, fused)), 2046766i32, 12614226i32, 1855082i32)
+    f_dsPawnCase_addTlr3(fused, mut m, mut out, z_X0, z_FY, -0.06, -0.64, -0.22)
+    f_dsPawnCase_addRf4(fused, mut m, mut out, z_X0, z_FY, -0.045, 0.47, 0.2)
+    f_dsPawnCase_addTrumpet5(fused, mut m, mut out, z_X0, z_FY, -0.125, -0.285, 0.06)
+    f_dsPawnCase_addRevolver6(fused, mut m, mut out, z_X0, z_FY, 0.02, 0.17, 0.12)
+    f_dsPawnCase_addTag7(fused, mut m, mut out, z_X0, z_FY, 0.195, -0.585, (-0.25 + draw(mut rng, -0.1, 0.1, fused)))
+    f_dsPawnCase_addTag7(fused, mut m, mut out, z_X0, z_FY, 0.198, -0.315, (0.3 + draw(mut rng, -0.1, 0.1, fused)))
+    f_dsPawnCase_addTag7(fused, mut m, mut out, z_X0, z_FY, 0.045, -0.315, (0.2 + draw(mut rng, -0.1, 0.1, fused)))
+    f_dsPawnCase_addTag7(fused, mut m, mut out, z_X0, z_FY, 0.17, 0.205, (-0.15 + draw(mut rng, -0.1, 0.1, fused)))
+    f_dsPawnCase_addTag7(fused, mut m, mut out, z_X0, z_FY, 0.195, 0.515, (0.2 + draw(mut rng, -0.1, 0.1, fused)))
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsPawnCase")
+pub fn grid_placed_dsPawnCase(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsPawnCase(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

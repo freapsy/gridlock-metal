@@ -1,0 +1,55 @@
+namespace mesh
+
+priv fn finish_rgb(col: V3, mat: i32, rough: f32, emis: f32, param: f32) -> Finish {
+    Finish { col, mat, rough, emis, param }
+}
+
+priv fn mb_builder() -> Builder {
+    let st = finish_rgb(v(0.8,0.8,0.8), 0, 0.7, 0.0, 0.0)
+    Builder { st, xf: trans(zero()), count: 0 }
+}
+
+priv fn mb_count(m: Builder, out: [Command]) -> i32 {
+    if m.count > out.len() || m.count > 2147483647 { return -1 }
+    m.count.to_i32()
+}
+
+priv fn mb_quad(mut m: Builder, mut out: [Command], a: V3, b: V3, c: V3, d: V3) {
+    record(mut m, mut out, 1, 0, a, b, c, d)
+}
+
+priv fn mb_box(mut m: Builder, mut out: [Command], c: V3, h: V3, skip: i32) {
+    record(mut m, mut out, 2, skip, c, h, zero(), zero())
+}
+
+priv fn mb_bbox(mut m: Builder, mut out: [Command], lo: V3, hi: V3, skip: i32) {
+    record(mut m, mut out, 3, skip, lo, hi, zero(), zero())
+}
+
+priv fn mb_cyl(mut m: Builder, mut out: [Command], a: V3, b: V3, r0: f32, r1: f32, seg: i32, caps: bool) {
+    let flag = if caps { 1.0f32 } else { 0.0f32 }
+    record(mut m, mut out, 4, seg, a, b, v(r0,r1,flag), zero())
+}
+
+priv fn mb_ball(mut m: Builder, mut out: [Command], c: V3, r: V3, seg: i32, rings: i32) {
+    record(mut m, mut out, 5, seg, c, r, v(rings.to_f32(),0.0,0.0), zero())
+}
+
+priv fn mb_roundBox(mut m: Builder, mut out: [Command], c: V3, h: V3, r: f32) {
+    record(mut m, mut out, 6, 0, c, h, v(r,0.0,0.0), zero())
+}
+
+priv fn mb_tube(mut m: Builder, mut out: [Command], points: [V3], r: f32, seg: i32) {
+    // Die vorhandene kompakte Darstellung ist auf drei Punkte festgelegt.
+    if points.len() == 3 {
+        record(mut m, mut out, 7, seg, points[0], points[1], points[2], v(r,0.0,0.0))
+        return
+    }
+    if points.len() == 0 { return }
+    for i in 1u64..points.len() {
+        mb_cyl(mut m, mut out, points[i - 1], points[i], r, r, seg, false)
+    }
+    for i in 0u64..points.len() {
+        mb_ball(mut m, mut out, points[i], v(r,r,r), seg, 4)
+    }
+}

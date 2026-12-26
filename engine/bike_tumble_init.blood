@@ -1,0 +1,183 @@
+namespace gridlock
+
+// Local contact points, linear gravity/drag, angular drag/clamp and cg height
+// for the opening of BikeSim::tumble. Host handles sleep, quaternion, I, cg and world.
+@derive(Copy) @repr(C) pub struct TumbleInput {
+    v: DynamicsVec
+    w: DynamicsVec
+    grip: DynamicsVec
+    dt: f32
+    gravity: f32
+    radius: f32
+    front: f32
+    rear: f32
+    foot_y: f32
+    half_z: f32
+    seat_x: f32
+    seat_y: f32
+    cg_y: f32
+    bmx: bool
+}
+
+@repr(C) pub struct TumbleStart {
+    v: DynamicsVec
+    w: DynamicsVec
+    cy: f32
+}
+
+@export("grid_bike_tumble_init")
+pub fn bike_tumble_init(f: TumbleInput, mut points: [DynamicsVec]) -> TumbleStart needs { Math } {
+    assert points.len() == 13
+    let r = f.radius
+    let foot_y = if f.bmx { 0.28f32 } else { f.foot_y }
+    let foot_z = if f.bmx { 0.20f32 } else { f.half_z * 0.75 }
+
+    points[0] = DynamicsVec { x: f.front, y: 0.0, z: 0.0 }
+    points[1] = DynamicsVec { x: f.front + r, y: r, z: 0.0 }
+    points[2] = DynamicsVec { x: f.front, y: 2.0 * r, z: 0.0 }
+    points[3] = DynamicsVec { x: f.rear, y: 0.0, z: 0.0 }
+    points[4] = DynamicsVec { x: f.rear - r, y: r, z: 0.0 }
+    points[5] = DynamicsVec { x: f.rear, y: 2.0 * r, z: 0.0 }
+    points[6] = DynamicsVec { x: f.grip.x, y: f.grip.y, z: f.grip.z + 0.05 }
+    points[7] = DynamicsVec { x: f.grip.x, y: f.grip.y, z: -f.grip.z - 0.05 }
+    points[8] = DynamicsVec { x: -0.15, y: foot_y, z: foot_z }
+    points[9] = DynamicsVec { x: -0.15, y: foot_y, z: -foot_z }
+    points[10] = DynamicsVec { x: f.seat_x - 0.2, y: f.seat_y, z: 0.0 }
+    points[11] = DynamicsVec { x: 0.1, y: f.seat_y + 0.05, z: 0.0 }
+    points[12] = DynamicsVec { x: 0.0, y: 0.12, z: 0.0 }
+
+    let v = dyn_mul(
+        DynamicsVec { x: f.v.x, y: f.v.y - f.gravity * f.dt, z: f.v.z },
+        Math.exp(-0.05 * f.dt)
+    )
+    let w = dyn_mul(f.w, Math.exp(-0.35 * f.dt))
+    let wl = Math.sqrt(dyn_dot(w, w))
+    if wl > 14.0 { w = dyn_mul(w, 14.0 / wl) }
+
+    TumbleStart { v: v, w: w, cy: f.cg_y * 0.9 }
+}
+
+test "bike tumble init builds all 13 standard contact points and applies gravity and drag" {
+    provide { Math } {
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let points = [zero; 13]
+        let f = TumbleInput {
+            v: DynamicsVec { x: 10.0, y: 2.0, z: -4.0 },
+            w: DynamicsVec { x: 1.0, y: -2.0, z: 3.0 },
+            grip: DynamicsVec { x: 0.4, y: 0.95, z: 0.35 },
+            dt: 0.02,
+            gravity: 9.81,
+            radius: 0.32,
+            front: 0.7,
+            rear: -0.65,
+            foot_y: 0.36,
+            half_z: 0.4,
+            seat_x: -0.2,
+            seat_y: 0.8,
+            cg_y: 0.6,
+            bmx: false
+        }
+        let out = bike_tumble_init(f, mut points)
+
+        assert points[0].x == 0.7 && points[0].y == 0.0 && points[0].z == 0.0
+        assert points[1].x > 1.0199 && points[1].x < 1.0201 && points[1].y == 0.32 && points[1].z == 0.0
+        assert points[2].x == 0.7 && points[2].y > 0.6399 && points[2].y < 0.6401 && points[2].z == 0.0
+        assert points[3].x == -0.65 && points[3].y == 0.0 && points[3].z == 0.0
+        assert points[4].x < -0.9699 && points[4].x > -0.9701 && points[4].y == 0.32 && points[4].z == 0.0
+        assert points[5].x == -0.65 && points[5].y > 0.6399 && points[5].y < 0.6401 && points[5].z == 0.0
+        assert points[6].x == 0.4 && points[6].y == 0.95 && points[6].z > 0.3999 && points[6].z < 0.4001
+        assert points[7].x == 0.4 && points[7].y == 0.95 && points[7].z < -0.3999 && points[7].z > -0.4001
+        assert points[8].x == -0.15 && points[8].y == 0.36 && points[8].z > 0.2999 && points[8].z < 0.3001
+        assert points[9].x == -0.15 && points[9].y == 0.36 && points[9].z < -0.2999 && points[9].z > -0.3001
+        assert points[10].x < -0.3999 && points[10].x > -0.4001 && points[10].y == 0.8 && points[10].z == 0.0
+        assert points[11].x == 0.1 && points[11].y > 0.8499 && points[11].y < 0.8501 && points[11].z == 0.0
+        assert points[12].x == 0.0 && points[12].y == 0.12 && points[12].z == 0.0
+
+        assert out.v.x > 9.989 && out.v.x < 9.991
+        assert out.v.y > 1.801 && out.v.y < 1.803
+        assert out.v.z < -3.995 && out.v.z > -3.997
+        assert out.w.x > 0.992 && out.w.x < 0.994
+        assert out.w.y < -1.985 && out.w.y > -1.987
+        assert out.w.z > 2.978 && out.w.z < 2.980
+        assert out.cy > 0.5399 && out.cy < 0.5401
+    }
+}
+
+test "bike tumble init uses bmx footpeg dimensions when bmx is true" {
+    provide { Math } {
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let points = [zero; 13]
+        let f = TumbleInput {
+            v: zero,
+            w: zero,
+            grip: DynamicsVec { x: 0.3, y: 0.8, z: 0.25 },
+            dt: 0.0,
+            gravity: 9.81,
+            radius: 0.25,
+            front: 0.5,
+            rear: -0.5,
+            foot_y: 0.45,
+            half_z: 0.5,
+            seat_x: -0.1,
+            seat_y: 0.6,
+            cg_y: 0.5,
+            bmx: true
+        }
+        let out = bike_tumble_init(f, mut points)
+
+        assert points[8].x == -0.15 && points[8].y == 0.28 && points[8].z == 0.20
+        assert points[9].x == -0.15 && points[9].y == 0.28 && points[9].z == -0.20
+        assert out.v.x == 0.0 && out.v.y == 0.0 && out.v.z == 0.0
+        assert out.w.x == 0.0 && out.w.y == 0.0 && out.w.z == 0.0
+        assert out.cy > 0.4499 && out.cy < 0.4501
+    }
+}
+
+test "bike tumble init applies angular drag before clamping spin speed at 14" {
+    provide { Math } {
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let points = [zero; 13]
+        let fast = TumbleInput {
+            v: zero,
+            w: DynamicsVec { x: 30.0, y: 40.0, z: 0.0 },
+            grip: zero,
+            dt: 0.0,
+            gravity: 9.81,
+            radius: 0.3,
+            front: 0.6,
+            rear: -0.6,
+            foot_y: 0.3,
+            half_z: 0.4,
+            seat_x: -0.2,
+            seat_y: 0.7,
+            cg_y: 0.5,
+            bmx: false
+        }
+        let clamped = bike_tumble_init(fast, mut points)
+        let clamped_len = Math.sqrt(dyn_dot(clamped.w, clamped.w))
+        assert clamped.w.x > 8.399 && clamped.w.x < 8.401
+        assert clamped.w.y > 11.199 && clamped.w.y < 11.201
+        assert clamped.w.z == 0.0
+        assert clamped_len > 13.999 && clamped_len < 14.001
+
+        let edge = TumbleInput {
+            v: zero,
+            w: DynamicsVec { x: 14.2, y: 0.0, z: 0.0 },
+            grip: zero,
+            dt: 0.1,
+            gravity: 9.81,
+            radius: 0.3,
+            front: 0.6,
+            rear: -0.6,
+            foot_y: 0.3,
+            half_z: 0.4,
+            seat_x: -0.2,
+            seat_y: 0.7,
+            cg_y: 0.5,
+            bmx: false
+        }
+        let damped = bike_tumble_init(edge, mut points)
+        assert damped.w.x > 13.70 && damped.w.x < 13.72
+        assert damped.w.y == 0.0 && damped.w.z == 0.0
+    }
+}

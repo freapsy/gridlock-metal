@@ -1,0 +1,240 @@
+namespace mesh
+
+// Generated from yard_kit.h::dsJetty
+
+priv fn gen_rngdir_dsJetty(mut r: gridlock.Rng) -> V3 needs { Geometry } {
+    let z = gridlock.rng_range(mut r, -1.0, 1.0)
+    let a = gridlock.rng_range(mut r, 0.0, 6.28318530717959)
+    let q = Geometry.sqrt((-z).fma(z, 1.0))
+    V3 { x: q * Geometry.cos(a), y: z, z: q * Geometry.sin(a) }
+}
+
+priv fn gen_rot_axis_dsJetty(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn model_dsJetty(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_wy: f32 = 1.5
+    let z_NP: i32 = 14i32
+    let z_xb: f32 = -2.99
+    let z_xe: f32 = 2.99
+    let z_gap: f32 = 0.018
+    let z_pl: f32 = (mad((-((((14i32) - 1i32)).to_f32())), z_gap, (z_xe - z_xb), fused) / ((14i32)).to_f32())
+    let z_ph: f32 = 0.025
+    let z_pal: [i32; 6] = [9204310i32, 8217931i32, 9730655i32, 7297346i32, 8744276i32, 10125928i32]
+    let _hi_1: i32 = (14i32)
+    for z_i in 0i32.._hi_1 {
+        let z_cx: f32 = mad(z_i.to_f32(), (z_pl + z_gap), mad(z_pl, 0.5, z_xb, fused), fused)
+        let z_top: f32 = (0.6 + draw(mut rng, -0.004, 0.004, fused))
+        let z_hz: f32 = draw(mut rng, 0.766, 0.786, fused)
+        let z_cz: f32 = draw(mut rng, -0.008, 0.008, fused)
+        let z_yaw: f32 = draw(mut rng, -0.004, 0.004, fused)
+        let z_col: i32 = z_pal[(gridlock.rng_i(mut rng, 6i32)).to_u64()]
+        if gridlock.rng_chance(mut rng, 0.16) {
+            z_col = 5654842i32
+        }
+        m.st = finish(z_col.to_u32(), 8i32, draw(mut rng, 0.78, 0.92, fused), 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v(z_cx, (z_top - z_ph), z_cz)), fused), gen_rot_axis_dsJetty(v(0.0, 1.0, 0.0), z_yaw), fused)
+        mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v((z_pl * 0.5), z_ph, z_hz), 0.009)
+        for z_k in 0i32..2i32 {
+            m.st = finish(((if gridlock.rng_chance(mut rng, 0.35) { 6966841i32 } else { 4537913i32 })).to_u32(), 7i32, 0.7, 0.0, 0.5)
+            let z_nz: f32 = ((if (z_k == 0i32) { -0.62 } else { 0.62 }) + draw(mut rng, -0.02, 0.02, fused))
+            mb_box(mut m, mut out, v(draw(mut rng, -0.09, 0.09, fused), (z_ph + 0.001), z_nz), v(0.013, 0.004, 0.013), 0i32)
+        }
+    }
+    m.xf = z_X0
+    m.st = finish(0x514334u32, 8i32, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.476, -0.62), v(2.93, 0.08, 0.065), 0i32)
+    m.st = finish(0x4A3D2Fu32, 8i32, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.476, 0.0), v(2.93, 0.08, 0.06), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.476, 0.62), v(2.93, 0.08, 0.065), 0i32)
+    m.st = finish(0x44382Cu32, 8i32, 0.9, 0.0, 0.0)
+    let z_jx: [f32; 7] = [-2.86, -1.9, -0.95, 0.0, 0.95, 1.9, 2.86]
+    for z_i_2 in 0i32..7i32 {
+        m.xf = compose(compose(z_X0, trans(v(z_jx[z_i_2.to_u64()], 0.346, 0.0)), fused), gen_rot_axis_dsJetty(v(0.0, 1.0, 0.0), draw(mut rng, -0.01, 0.01, fused)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.045, 0.05, 0.77), 0i32)
+    }
+    let z_postX: [f32; 4] = [-2.86, -0.95, 0.95, 2.86]
+    let z_sideZ: [f32; 2] = [-0.69, 0.69]
+    m.st = finish(0x4C3F30u32, 8i32, 0.88, 0.0, 0.0)
+    for z_s in 0i32..2i32 {
+        for z_i_3 in 0i32..3i32 {
+            let z_fl: bool = (z_i_3 == 1i32)
+            let z_A: V3 = v((z_postX[z_i_3.to_u64()] + 0.02), (if z_fl { 0.35 } else { 0.2 }), z_sideZ[z_s.to_u64()])
+            let z_B: V3 = v((z_postX[((z_i_3 + 1i32)).to_u64()] - 0.02), (if z_fl { 0.2 } else { 0.35 }), z_sideZ[z_s.to_u64()])
+            let z_vd: V3 = sub(z_B, z_A)
+            let z_mid: V3 = scale(add(z_A, z_B), 0.5)
+            let _lv_2: V3 = z_vd
+            let z_L: f32 = Geometry.sqrt(dot(_lv_2, _lv_2))
+            m.xf = compose(compose(z_X0, trans(z_mid), fused), gen_rot_axis_dsJetty(v(0.0, 0.0, 1.0), Extra.atan(z_vd.y, z_vd.x)), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(mad(z_L, 0.5, 0.02, fused), 0.034, 0.034), 0i32)
+        }
+    }
+    let z_plx: [f32; 8] = [0.0; 8]
+    let z_plz: [f32; 8] = [0.0; 8]
+    let z_ptop: [f32; 8] = [0.0; 8]
+    let z_whx: [f32; 8] = [0.0; 8]
+    let z_whz: [f32; 8] = [0.0; 8]
+    for z_s_2 in 0i32..2i32 {
+        for z_i_4 in 0i32..4i32 {
+            let z_k_2: i32 = ((z_s_2 * 4i32) + z_i_4)
+            let z_x: f32 = z_postX[z_i_4.to_u64()]
+            let z_z: f32 = z_sideZ[z_s_2.to_u64()]
+            let z_d: V3 = gen_rngdir_dsJetty(mut rng)
+            let z_lx: f32 = (z_d.x * 0.013)
+            let z_lz: f32 = (z_d.z * 0.012)
+            let z_top_2: f32 = draw(mut rng, 1.84, 1.94, fused)
+            z_plx[z_k_2.to_u64()] = z_lx
+            z_plz[z_k_2.to_u64()] = z_lz
+            z_ptop[z_k_2.to_u64()] = z_top_2
+            m.st = finish(((if gridlock.rng_chance(mut rng, 0.3) { 6443067i32 } else { 5785140i32 })).to_u32(), 8i32, draw(mut rng, 0.82, 0.93, fused), 0.0, 0.0)
+            m.xf = z_X0
+            mb_cyl(mut m, mut out, v(z_x, 0.0, z_z), v((z_x + z_lx), z_top_2, (z_z + z_lz)), 0.092, 0.078, 10i32, true)
+            let z_f1: f32 = (0.61 / z_top_2)
+            m.st = finish(((if gridlock.rng_chance(mut rng, 0.5) { 4931639i32 } else { 5720637i32 })).to_u32(), 7i32, 0.68, 0.0, 0.45)
+            mb_cyl(mut m, mut out, v(mad(z_lx, z_f1, z_x, fused), 0.588, mad(z_lz, z_f1, z_z, fused)), v(mad(z_lx, z_f1, z_x, fused), 0.652, mad(z_lz, z_f1, z_z, fused)), 0.104, 0.104, 10i32, true)
+            let z_f2: f32 = (z_wy / z_top_2)
+            let z_wx: f32 = mad(z_lx, z_f2, z_x, fused)
+            let z_wz: f32 = mad(z_lz, z_f2, z_z, fused)
+            z_whx[z_k_2.to_u64()] = z_wx
+            z_whz[z_k_2.to_u64()] = z_wz
+            m.st = finish(0xB39A6Bu32, 11i32, 0.92, 0.0, 0.0)
+            mb_cyl(mut m, mut out, v(z_wx, (z_wy - 0.032), z_wz), v(z_wx, (z_wy + 0.032), z_wz), 0.094, 0.094, 8i32, false)
+        }
+    }
+    for z_s_3 in 0i32..2i32 {
+        for z_i_5 in 0i32..3i32 {
+            let z_a: i32 = ((z_s_3 * 4i32) + z_i_5)
+            let z_b: i32 = (z_a + 1i32)
+            let z_sag: f32 = draw(mut rng, 0.11, 0.16, fused)
+            m.st = finish(((if gridlock.rng_chance(mut rng, 0.5) { 11770475i32 } else { 11046752i32 })).to_u32(), 11i32, 0.93, 0.0, 0.0)
+            let z_pts: [V3; 6] = [zero(); 6]
+            let _len_z_pts: u64 = 0u64
+            for z_j in 0i32..6i32 {
+                let z_t: f32 = (z_j.to_f32() / 5.0)
+                let z_y: f32 = mad((-(((z_sag * 4.0) * z_t))), (1.0 - z_t), z_wy, fused)
+                if ((z_j > 0i32) && (z_j < 5i32)) {
+                    z_y = (z_y + draw(mut rng, -0.004, 0.004, fused))
+                }
+                z_pts[_len_z_pts] = v(mad((z_whx[z_b.to_u64()] - z_whx[z_a.to_u64()]), z_t, z_whx[z_a.to_u64()], fused), z_y, mad((z_whz[z_b.to_u64()] - z_whz[z_a.to_u64()]), z_t, z_whz[z_a.to_u64()], fused))
+                _len_z_pts = (_len_z_pts + 1u64)
+            }
+            m.xf = z_X0
+            mb_tube(mut m, mut out, z_pts, 0.021, 6i32)
+        }
+    }
+    let z_rx: f32 = 2.59
+    let z_ry: f32 = 1.17
+    let z_rz: f32 = 0.565
+    let z_RR: f32 = 0.27
+    m.xf = z_X0
+    let z_ring: [V3; 19] = [zero(); 19]
+    let _len_z_ring: u64 = 0u64
+    for z_j_2 in 0i32..19i32 {
+        let z_a_2: f32 = ((z_j_2.to_f32() * 6.28318530717959f32) / 18.0)
+        z_ring[_len_z_ring] = v(mad(z_RR, Geometry.cos(z_a_2), z_rx, fused), mad(z_RR, Geometry.sin(z_a_2), z_ry, fused), z_rz)
+        _len_z_ring = (_len_z_ring + 1u64)
+    }
+    m.st = finish(0xE23B2Au32, 23i32, 0.62, 0.0, 0.0)
+    mb_tube(mut m, mut out, z_ring, 0.048, 8i32)
+    m.st = finish(0xF0ECE0u32, 0i32, 0.55, 0.0, 0.0)
+    for z_q in 0i32..4i32 {
+        let z_a0: f32 = (mad(z_q.to_f32(), (3.14159265358979f32 * 0.5), 0.42, fused) - 0.25)
+        let z_band: [V3; 4] = [zero(); 4]
+        let _len_z_band: u64 = 0u64
+        for z_j_3 in 0i32..4i32 {
+            let z_a_3: f32 = mad(z_j_3.to_f32(), 0.17, z_a0, fused)
+            z_band[_len_z_band] = v(mad(z_RR, Geometry.cos(z_a_3), z_rx, fused), mad(z_RR, Geometry.sin(z_a_3), z_ry, fused), z_rz)
+            _len_z_band = (_len_z_band + 1u64)
+        }
+        mb_tube(mut m, mut out, z_band, 0.052, 8i32)
+    }
+    m.st = finish(0x4C4035u32, 7i32, 0.68, 0.0, 0.45)
+    mb_box(mut m, mut out, v(2.86, 1.625, 0.616), v(0.032, 0.045, 0.014), 0i32)
+    m.st = finish(0xB39A6Bu32, 11i32, 0.92, 0.0, 0.0)
+    let z_hr: [V3; 5] = [v(2.59, 1.46, 0.565), v(2.65, 1.52, 0.577), v(2.72, 1.57, 0.592), v(2.79, 1.605, 0.607), v(2.845, 1.625, 0.618)]
+    mb_tube(mut m, mut out, z_hr, 0.017, 6i32)
+    let z_lt0: f32 = z_ptop[0u64]
+    let z_larmX: f32 = mad(z_plx[0u64], (1.72 / z_lt0), -2.86, fused)
+    m.st = finish(0x5B4835u32, 8i32, 0.82, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(v(z_larmX, 1.72, -0.43)), fused), gen_rot_axis_dsJetty(v(0.0, 1.0, 0.0), 0.02), fused)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.03, 0.032, 0.26), 0.008)
+    let z_lbx: f32 = mad(z_plx[0u64], (1.36 / z_lt0), -2.86, fused)
+    let z_lbz: f32 = mad(z_plz[0u64], (1.36 / z_lt0), -0.69, fused)
+    m.st = finish(0x3D3833u32, 7i32, 0.6, 0.0, 0.55)
+    m.xf = z_X0
+    mb_cyl(mut m, mut out, v(z_lbx, 1.36, z_lbz), v(z_larmX, 1.692, -0.285), 0.016, 0.016, 6i32, true)
+    let z_hx: f32 = z_larmX
+    let z_hz_2: f32 = -0.26
+    m.st = finish(0x39342Fu32, 7i32, 0.58, 0.0, 0.6)
+    mb_cyl(mut m, mut out, v(z_hx, 1.694, z_hz_2), v(z_hx, 1.636, z_hz_2), 0.009, 0.009, 6i32, true)
+    mb_cyl(mut m, mut out, v(z_hx, 1.64, z_hz_2), v(z_hx, 1.555, z_hz_2), 0.022, 0.114, 12i32, true)
+    m.st = finish(0xFFD98Au32, 0i32, 0.12, 1.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_hx, 1.556, z_hz_2), v(z_hx, 1.325, z_hz_2), 0.088, 0.083, 12i32, true)
+    m.st = finish(0x38322Du32, 7i32, 0.58, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(z_hx, 1.327, z_hz_2), v(z_hx, 1.283, z_hz_2), 0.108, 0.096, 12i32, true)
+    mb_cyl(mut m, mut out, v(z_hx, 1.285, z_hz_2), v(z_hx, 1.245, z_hz_2), 0.036, 0.022, 8i32, true)
+    mb_cyl(mut m, mut out, v(z_hx, 1.526, z_hz_2), v(z_hx, 1.539, z_hz_2), 0.094, 0.094, 12i32, false)
+    mb_cyl(mut m, mut out, v(z_hx, 1.373, z_hz_2), v(z_hx, 1.386, z_hz_2), 0.094, 0.094, 12i32, false)
+    for z_j_4 in 0i32..4i32 {
+        let z_a_4: f32 = ((z_j_4.to_f32() * 3.14159265358979f32) * 0.5)
+        mb_box(mut m, mut out, v(mad(0.093, Geometry.cos(z_a_4), z_hx, fused), 1.438, mad(0.093, Geometry.sin(z_a_4), z_hz_2, fused)), v(0.008, 0.122, 0.008), 0i32)
+    }
+    let z_qx: [f32; 4] = [-2.86, 2.86, -0.95, 0.95]
+    let z_qz: [f32; 4] = [-0.69, 0.69, 0.69, -0.69]
+    let z_ox: [f32; 4] = [0.13, -0.13, 0.12, 0.1]
+    let z_oz: [f32; 4] = [0.1, -0.11, -0.12, 0.12]
+    for z_i_6 in 0i32..4i32 {
+        let z_hxr: f32 = draw(mut rng, 0.11, 0.145, fused)
+        let z_hyr: f32 = draw(mut rng, 0.06, 0.085, fused)
+        let z_hzr: f32 = draw(mut rng, 0.085, 0.115, fused)
+        m.st = finish(((if gridlock.rng_chance(mut rng, 0.5) { 5395532i32 } else { 4672068i32 })).to_u32(), 26i32, draw(mut rng, 0.78, 0.88, fused), 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v((z_qx[z_i_6.to_u64()] + z_ox[z_i_6.to_u64()]), z_hyr, (z_qz[z_i_6.to_u64()] + z_oz[z_i_6.to_u64()]))), fused), gen_rot_axis_dsJetty(v(0.0, 1.0, 0.0), draw(mut rng, 0.0, 6.28318530717959f32, fused)), fused)
+        mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hxr, z_hyr, z_hzr), 8i32, 5i32)
+    }
+    m.st = finish(0x3E3832u32, 7i32, 0.56, 0.0, 0.65)
+    m.xf = compose(compose(z_X0, trans(v(2.25, 0.602, -0.3)), fused), gen_rot_axis_dsJetty(v(0.0, 1.0, 0.0), 0.35), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.15, 0.013, 0.055), 0i32)
+    mb_cyl(mut m, mut out, v(-0.075, 0.01, 0.0), v(-0.075, 0.095, 0.0), 0.031, 0.026, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.075, 0.01, 0.0), v(0.075, 0.095, 0.0), 0.031, 0.026, 8i32, true)
+    mb_cyl(mut m, mut out, v(-0.165, 0.085, 0.0), v(0.165, 0.085, 0.0), 0.026, 0.024, 8i32, true)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsJetty")
+pub fn grid_placed_dsJetty(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsJetty(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

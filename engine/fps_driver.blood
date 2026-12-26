@@ -1,0 +1,54 @@
+namespace gridlock
+
+@repr(C) pub struct DriverImpact {
+    health: f32, bleed: f32, shot_at: f32
+    release: bool, eject: bool, killed: bool, confirm: bool
+}
+
+// Only occupied vehicles reach this rule. The host owns the seat, hand-off
+// to the pedestrian simulation and all audio, camera and event side effects.
+@export("grid_driver_impact")
+pub fn driver_impact(health: f32, bleed: f32, shot_at: f32, now: f32, shock: f32, extra: f32,
+                     fatal: bool, down: bool, rail: bool, cabin: bool, mine: bool) -> DriverImpact {
+    let hp = if fatal { 0.0f32 } else { maxf(0.06,health-shock) }
+    DriverImpact {
+        health:hp, bleed:minf(0.30,bleed+extra), shot_at:if mine { now } else { shot_at },
+        release:down && rail, eject:down && !cabin && hp > 0.0, killed:hp <= 0.0, confirm:mine
+    }
+}
+
+@repr(C) pub struct DriverLoss {
+    level: f32, volume: f32
+    critical: bool, collapsed: bool, confirm: bool
+}
+
+// Called only while a living NPC is seated. Collapsing releases the seat,
+// so a later simulation tick cannot credit a second elimination.
+@export("grid_driver_loss")
+pub fn driver_loss(before: f32, rate: f32, dt: f32, shot_at: f32, now: f32) -> DriverLoss {
+    let level = (-rate).fma(dt,before)
+    let sound = level > 0.35 && (before*14.0).to_i32() != (level*14.0).to_i32()
+    let collapsed = level <= 0.33
+    DriverLoss {
+        level:level, volume:if sound { 0.6*level } else { 0.0 }, critical:level <= 0.6,
+        collapsed:collapsed, confirm:collapsed && shot_at > now-180.0
+    }
+}
+
+test "driver survives shock and keeps prior shot attribution" {
+    let a = driver_impact(0.25,0.22,7.0,8.0,0.7,0.18,false,true,true,true,false)
+    assert a.health == 0.06 && a.bleed == 0.30 && a.shot_at == 7.0
+    assert a.release && !a.eject && !a.killed && !a.confirm
+    let b = driver_impact(1.0,0.0,-999.0,9.0,0.1,0.0,false,true,false,false,true)
+    assert b.eject && !b.killed && b.confirm && b.shot_at == 9.0
+    let c = driver_impact(1.0,0.0,0.0,10.0,0.0,0.0,true,true,false,false,true)
+    assert c.killed && !c.eject && c.health == 0.0
+}
+
+test "driver confirmation ends exactly at the attribution deadline" {
+    assert driver_loss(0.33,0.1,0.0,10.0,189.99).confirm
+    assert !driver_loss(0.33,0.1,0.0,10.0,190.0).confirm
+    assert !driver_loss(0.34,0.1,0.0,10.0,15.0).collapsed
+    assert !driver_loss(0.31,0.1,0.0,-999.0,15.0).confirm
+    assert driver_loss(0.36,0.2,0.1,0.0,2.0).volume == 0.0
+}

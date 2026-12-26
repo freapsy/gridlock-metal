@@ -1,0 +1,188 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct CarQueryShape {
+    half: DynamicsVec, cy: f32, belt: f32, front: f32, back: f32
+}
+@repr(C) pub struct CarQueryLine { sample: [f32;49] }
+@derive(Copy) @repr(C) pub struct CarQueryPose {
+    p: DynamicsVec, q: TrafficQuaternion, kind: i32, id: i32, along: f32
+}
+@repr(C) pub struct CarQueryHit { value: f32, id: i32 }
+@repr(C) pub struct CarQueryBall { depth: f32, normal: DynamicsVec, touch: bool }
+
+// Analytic envelope before the renderer measures a model's actual outline.
+priv fn query_top(s: CarQueryShape, k: i32, x: f32) -> f32 {
+    if k >= VK_SPORTBIKE { return s.half.y.fma(0.3,s.cy) }
+    let u = x/s.half.x
+    let high = s.cy+s.half.y
+    let low = s.half.y.fma(0.27,s.cy)
+    if k == VK_BUS { return high }
+    if k == VK_TRUCK { return if u > 0.92 { low } else { high } }
+    if k == VK_VAN { return time_mix(high,low,smooth(0.62,0.84,u)) }
+    if k == VK_LIMO {
+        let front = time_mix(high,low,smooth(0.48,0.66,u))
+        return time_mix(front,low,smooth(-0.62,-0.78,u))
+    }
+    let front = time_mix(high,low,smooth(0.14,0.44,u))
+    if k == VK_SUV || k == VK_COMPACT || k == VK_CIVIC { return front }
+    time_mix(front,low,smooth(-0.46,-0.72,u))
+}
+
+// The two ray boxes depend only on VehSpec. Find the ends of the upper
+// box once per model, keeping the original 8 cm scan and strict threshold.
+@export("grid_car_query_shapes")
+pub fn car_query_shapes(mut shapes: [CarQueryShape]) {
+    for k in 0u64..shapes.len() {
+        let s = shapes[k]
+        let kind = k.to_i32()
+        s.belt = query_top(s,kind,s.half.x)
+        s.front = s.half.x
+        s.back = -s.half.x
+        let high = s.cy+s.half.y
+        if kind < VK_SPORTBIKE && high-s.belt > 0.1 {
+            while s.front > 0.0 && query_top(s,kind,s.front) < high-0.15 { s.front -= 0.08 }
+            while s.back < 0.0 && query_top(s,kind,s.back) < high-0.15 { s.back += 0.08 }
+        }
+        shapes[k] = s
+    }
+}
+
+priv fn query_body(s: CarQueryShape, k: i32, x: f32, lines: [CarQueryLine]) -> f32 {
+    let model = k.to_u64()
+    if lines[model].sample[24] <= 0.0 { return query_top(s,k,x) }
+    let u = clamp((x/s.half.x/0.985+1.0)*24.0,0.0,47.999)
+    let i = u.to_u64()
+    time_mix(lines[model].sample[i],lines[model].sample[i+1],u-i.to_f32())
+}
+
+priv fn query_inverse(q: TrafficQuaternion) -> TrafficQuaternion {
+    TrafficQuaternion { x:-q.x,y:-q.y,z:-q.z,w:q.w }
+}
+
+// An interior point exits through the nearest of the roof and the four
+// side faces. Exact ties favour the long axis, even on an overturned car.
+@export("grid_car_ball")
+pub fn car_ball(c: CarQueryPose, s: CarQueryShape, lines: [CarQueryLine], at: DynamicsVec,
+                radius: f32) -> CarQueryBall needs { Math } {
+    let p = skate_rotate(query_inverse(c.q),dyn_sub(at,c.p))
+    let h = s.half
+    let width = if c.kind < VK_SPORTBIKE { h.z } else { h.z*0.6 }
+    let x = clamp(p.x,-h.x,h.x)
+    let top = query_body(s,c.kind,x,lines)
+    let q = part_point(x,clamp(p.y,s.cy-h.y,top),clamp(p.z,-width,width))
+    let d = dyn_sub(p,q)
+    let distance = contact_length(d)
+    if distance >= radius {
+        return CarQueryBall { depth:0.0, normal:part_point(0.0,0.0,0.0), touch:false }
+    }
+    if distance > 0.0001 {
+        let n = skate_rotate(c.q,dyn_mul(d,1.0/distance))
+        return CarQueryBall { depth:radius-distance, normal:n, touch:true }
+    }
+    let px = h.x-dyn_abs(p.x)
+    let pz = width-dyn_abs(p.z)
+    let py = top-p.y
+    if py < pz && py < px {
+        return CarQueryBall { depth:py+radius, normal:skate_rotate(c.q,part_point(0.0,1.0,0.0)), touch:true }
+    }
+    if pz < px {
+        let right = skate_rotate(c.q,part_point(0.0,0.0,1.0))
+        return CarQueryBall { depth:pz+radius, normal:dyn_mul(right,dyn_sign(p.z)), touch:true }
+    }
+    let front = skate_rotate(c.q,part_point(1.0,0.0,0.0))
+    CarQueryBall { depth:px+radius, normal:dyn_mul(front,dyn_sign(p.x)), touch:true }
+}
+
+priv fn query_box(a: DynamicsVec, v: DynamicsVec, lo: DynamicsVec, hi: DynamicsVec, best: f32) -> f32 {
+    let start = [a.x,a.y,a.z]
+    let velocity = [v.x,v.y,v.z]
+    let low = [lo.x,lo.y,lo.z]
+    let high = [hi.x,hi.y,hi.z]
+    let enter = 0.0f32
+    let leave = best
+    for i in 0u64..3u64 {
+        if dyn_abs(velocity[i]) < 0.000001 {
+            if start[i] < low[i] || start[i] > high[i] { return best }
+            continue
+        }
+        let x = (low[i]-start[i])/velocity[i]
+        let y = (high[i]-start[i])/velocity[i]
+        enter = maxf(enter,minf(x,y))
+        leave = minf(leave,maxf(x,y))
+        if enter > leave { return best }
+    }
+    minf(best,enter)
+}
+
+priv fn query_ray(c: CarQueryPose, s: CarQueryShape, origin: DynamicsVec,
+                  direction: DynamicsVec, best: f32) -> f32 {
+    let inverse = query_inverse(c.q)
+    let a = skate_rotate(inverse,dyn_sub(origin,c.p))
+    let v = skate_rotate(inverse,direction)
+    let h = s.half
+    let car = c.kind < VK_SPORTBIKE
+    let width = if car { h.z } else { h.z*0.6 }
+    let high = s.cy+h.y
+    let roof = if car { s.belt } else { high }
+    let hit = query_box(a,v,part_point(-h.x,s.cy-h.y,-width),part_point(h.x,roof,width),best)
+    if !car || high-s.belt <= 0.1 { return hit }
+    let side = h.z*0.86
+    query_box(a,v,part_point(s.back,s.belt-0.05,-side),part_point(s.front,high,side),hit)
+}
+
+// Single rays and fleet rays use the same path. Candidates are still in
+// garage order. Recheck the far bound as earlier hits shorten the ray.
+@export("grid_cars_ray")
+pub fn cars_ray(rows: [CarQueryPose], shapes: [CarQueryShape], origin: DynamicsVec,
+                direction: DynamicsVec, best: f32) -> CarQueryHit {
+    let result = CarQueryHit { value:best, id:-1 }
+    for i in 0u64..rows.len() {
+        let c = rows[i]
+        let s = shapes[c.kind.to_u64()]
+        if c.along > result.value+(s.half.x+1.5) { continue }
+        let distance = query_ray(c,s,origin,direction,result.value)
+        if distance < result.value {
+            result.value = distance
+            result.id = c.id
+        }
+    }
+    result
+}
+
+@export("grid_cars_ground")
+pub fn cars_ground(rows: [CarQueryPose], shapes: [CarQueryShape], lines: [CarQueryLine],
+                   p: DynamicsVec, ceiling: f32) -> CarQueryHit {
+    let result = CarQueryHit { value:-1000000000.0, id:-1 }
+    for i in 0u64..rows.len() {
+        let c = rows[i]
+        let s = shapes[c.kind.to_u64()]
+        let origin = part_point(p.x,c.p.y+6.0,p.z)
+        let t = query_ray(c,s,origin,part_point(0.0,-1.0,0.0),12.0)
+        if t >= 12.0 { continue }
+        let y = origin.y-t
+        // Upright bodies support a foot on their painted surface. For
+        // cars on a side or roof the first box intersection is the floor.
+        let up = skate_rotate(c.q,part_point(0.0,1.0,0.0))
+        if up.y > 0.85 {
+            let at = part_point(p.x,y,p.z)
+            let local = skate_rotate(query_inverse(c.q),dyn_sub(at,c.p))
+            local.y = query_body(s,c.kind,local.x,lines)
+            y = c.p.y+skate_rotate(c.q,local).y
+        }
+        if y <= ceiling && y > result.value {
+            result.value = y
+            result.id = c.id
+        }
+    }
+    result
+}
+
+test "parallel axes keep rays on the face and reject outside origins" {
+    let lo = part_point(-2.0,0.0,-1.0)
+    let hi = part_point(2.0,1.0,1.0)
+    let d = part_point(1.0,0.0,0.0)
+    assert query_box(part_point(-4.0,0.5,1.0),d,lo,hi,7.0) == 2.0
+    assert query_box(part_point(-4.0,0.5,1.001),d,lo,hi,7.0) == 7.0
+    assert query_box(part_point(0.0,0.5,0.0),d,lo,hi,7.0) == 0.0
+    assert query_box(part_point(-4.0,0.5,0.0),d,lo,hi,1.0) == 1.0
+}

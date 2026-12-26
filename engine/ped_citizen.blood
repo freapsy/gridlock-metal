@@ -1,0 +1,208 @@
+namespace gridlock
+
+// The street palette is slightly desaturated before a profession can
+// replace any of the clothes. The rendering palette stays with the host.
+priv fn citizen_wash(c: DynamicsVec) -> DynamicsVec {
+    let grey = dyn_dot(c, DynamicsVec { x: 0.30, y: 0.59, z: 0.11 })
+    // Apple Clang fuses the dot product, but rounds the vector lerp separately.
+    DynamicsVec { x: mix(c.x, grey, 0.34), y: mix(c.y, grey, 0.34), z: mix(c.z, grey, 0.34) }
+}
+
+priv fn citizen_features(mut g: Rng, mut l: PedLook) -> bool {
+    let skin = [0xb58666u32, 0xa2714f, 0x8a5c3d, 0x6a4128, 0x503020, 0xaa7a56, 0x432a1c, 0xbd8f70, 0xb08062]
+    let k = rng_i(mut g, 9)
+    l.skin = look_rgb(skin[k.to_u64()])
+    let dark = k == 3 || k == 4 || k == 6
+    l.hair = if dark { look_pick(mut g, [0x14100eu32, 0x1c1411]) }
+             else { look_pick(mut g, [0x1a1210u32, 0x2c1c12, 0x4a2f1a, 0x8a5f2c, 0x5c2a18]) }
+    l.hat = look_pick(mut g, [0x1f3f7du32, 0xa82626, 0x202024, 0xc09a34, 0x35533a, 0x5a5e66])
+    l.trim = look_rgb(0xd8d4c8)
+    l.shoe = look_pick(mut g, [0xd8d4cau32, 0x26262a, 0x8a8c90])
+    l.bagC = look_pick(mut g, [0x24262cu32, 0x1f3a5c, 0x7a2420, 0x4a4a34])
+    l.scale = rng_range(mut g, 0.95, 1.05)
+    l.bulk = rng_range(mut g, 0.91, 1.13)
+    if dark {
+        l.hairT = if rng_chance(mut g, 0.25) { 2 } else if rng_chance(mut g, 0.3) { 7 }
+                  else if rng_chance(mut g, 0.4) { 3 } else { 0 }
+    } else {
+        l.hairT = if rng_chance(mut g, 0.25) { 6 } else { 0 }
+    }
+    l.beard = if rng_chance(mut g, 0.2) { 1 } else if rng_chance(mut g, 0.15) { 2 }
+              else if rng_chance(mut g, 0.35) { 3 } else { 0 }
+    dark
+}
+
+priv fn citizen_business(mut g: Rng, mut l: PedLook, dark: bool) {
+    l.topT = if rng_chance(mut g, 0.65) { 4 } else { 3 }
+    l.top = if l.topT == 4 { look_pick(mut g, [0x2b2f3au32, 0x5a5f6a, 0x7a6a56, 0x2c3b5a]) }
+            else { look_pick(mut g, [0xb08c5eu32, 0x34373f, 0x7c828c]) }
+    l.pants = if l.topT == 4 { l.top } else { look_rgb(0x24262c) }
+    l.trim = look_pick(mut g, [0x8c1f26u32, 0x1f3f7d, 0xb08a2c, 0x2f5a44])
+    l.baggy = 1.12
+    l.shoeT = 1
+    l.shoe = look_pick(mut g, [0x1a1614u32, 0x3a2416])
+    l.sole = look_rgb(0x120f0d)
+    l.bag = if rng_chance(mut g, 0.6) { 3 } else { 0 }
+    l.bagC = look_pick(mut g, [0x2a1a12u32, 0x15151a, 0x5a3a20])
+    l.hatT = if rng_chance(mut g, 0.25) { 4 } else { 0 }
+    l.hat = dyn_mul(l.top, 0.9)
+    l.hairT = if rng_chance(mut g, 0.4) { 8 } else if dark { 3 } else { 0 }
+    if rng_chance(mut g, 0.5) {
+        l.hair = look_pick(mut g, [0x77736cu32, 0x9a968e, 0x4a4643])
+        l.belly = rng_range(mut g, 0.3, 0.9)
+    }
+    l.glasses = rng_chance(mut g, 0.35)
+    let phone = if l.bag == 3 { rng_chance(mut g, 0.35) } else { !rng_chance(mut g, 0.4) }
+    l.hold = if phone { 1 } else { 0 }
+}
+
+priv fn citizen_coat(mut g: Rng, mut l: PedLook) {
+    l.topT = 3
+    l.fem = true
+    l.top = look_pick(mut g, [0x9c2c36u32, 0x34363f, 0xc09c6c, 0x74866a, 0x7c5474])
+    l.pants = look_pick(mut g, [0x26282eu32, 0x2a3650])
+    l.baggy = 1.1
+    l.shoeT = 2
+    l.shoe = look_pick(mut g, [0x2a1a12u32, 0x17171a])
+    l.sole = look_rgb(0x120f0d)
+    l.bag = if rng_chance(mut g, 0.5) { 2 } else { 4 }
+    l.bagC = if l.bag == 2 { look_pick(mut g, [0xb08a5au32, 0xc8c2b2, 0xa83a4c]) }
+             else { look_pick(mut g, [0x5a2a1au32, 0x17171a, 0x8a5a2c]) }
+}
+
+priv fn citizen_skirt(mut g: Rng, mut l: PedLook) {
+    l.fem = true
+    l.skirt = true
+    l.topT = if rng_chance(mut g, 0.5) { 2 } else { 0 }
+    l.longS = true
+    l.top = look_pick(mut g, [0xb84456u32, 0x4a82a8, 0xcdb890, 0xd8d4ca, 0x8c6894])
+    l.top2 = l.top
+    l.pants = look_pick(mut g, [0x26282eu32, 0x5a2a30, 0x34507a, 0x6b5a3a])
+    l.trim = if rng_chance(mut g, 0.5) { l.skin } else { look_pick(mut g, [0x1c1a1eu32, 0x3a2c2c]) }
+    l.shoeT = 1
+    l.shoe = look_pick(mut g, [0x17171au32, 0x5a2420])
+    l.sole = look_rgb(0x120f0d)
+    l.bag = if rng_chance(mut g, 0.6) { 4 } else { 2 }
+    l.bagC = look_pick(mut g, [0x6a2a20u32, 0x17171a, 0xa07a4a])
+}
+
+priv fn citizen_jeans(mut g: Rng, mut l: PedLook) {
+    l.fem = true
+    l.topT = if rng_chance(mut g, 0.4) { 1 } else if rng_chance(mut g, 0.5) { 5 } else { 0 }
+    l.top = look_pick(mut g, [0xcc7490u32, 0x62a4b0, 0xaa3a38, 0xd2d0c8, 0x7868ac, 0x30333a])
+    l.pants = look_pick(mut g, [0x7088b2u32, 0x384a6c, 0x30333a])
+    l.baggy = rng_range(mut g, 1.05, 1.3)
+    l.shoe = look_pick(mut g, [0xd8d4cau32, 0x26262a])
+    l.bag = if rng_chance(mut g, 0.35) { 1 } else if rng_chance(mut g, 0.4) { 4 } else { 0 }
+    l.hold = if l.bag != 1 && rng_chance(mut g, 0.4) { 1 + rng_i(mut g, 2) } else { 0 }
+    l.hatT = if rng_chance(mut g, 0.2) { 1 } else { 0 }
+}
+
+priv fn citizen_outfit(mut g: Rng, mut l: PedLook, dark: bool) {
+    // Jeans are picked before the style, including outfits without denim.
+    let denim = look_pick(mut g, [0x3b4d6eu32, 0x33435f, 0x5b7196, 0x7f93b0])
+    let style = rng_i(mut g, 10)
+    if style == 0 {
+        l.topT = 5
+        l.top = look_pick(mut g, [0xb0281fu32, 0x24262c, 0xc88a34, 0x2f5594, 0xb4b6b8, 0x47705a])
+        l.pants = denim
+        l.baggy = rng_range(mut g, 1.45, 1.6)
+        l.shoeT = 2
+        l.shoe = look_rgb(0xb07a3c)
+        l.sole = look_rgb(0x6a4a2c)
+        l.hatT = if rng_chance(mut g, 0.6) { 1 } else if rng_chance(mut g, 0.5) { 2 } else { 0 }
+        l.bulk += 0.04
+    } else if style == 1 {
+        l.topT = 6
+        let c = look_pick(mut g, [0x24508fu32, 0x96252f, 0x24252a, 0x2c7a52, 0x9a9ea4])
+        l.top = c
+        let spread = maxf(c.x, maxf(c.y, c.z)) - minf(c.x, minf(c.y, c.z))
+        l.pants = if rng_chance(mut g, 0.7) && spread < 0.12 { c } else { look_rgb(0x1a1a1e) }
+        l.stripes = true
+        l.baggy = 1.3
+        l.shoe = look_rgb(0xe2ded4)
+        l.phones = rng_chance(mut g, 0.4)
+        l.hatT = if l.phones { 0 } else if rng_chance(mut g, 0.5) { 2 } else { 3 }
+    } else if style == 2 || style == 3 {
+        citizen_business(mut g, mut l, dark)
+    } else if style == 4 {
+        l.topT = 1
+        l.top = look_pick(mut g, [0xa2a5aau32, 0x2a2c33, 0x9c3030, 0x3a6090, 0x5c7c58, 0xc89a48])
+        l.pants = if rng_chance(mut g, 0.5) { denim } else { look_pick(mut g, [0xa8946au32, 0x5c5f4c, 0x34363c]) }
+        l.baggy = 1.5
+        l.bag = if rng_chance(mut g, 0.6) { 1 } else { 0 }
+        l.phones = rng_chance(mut g, 0.35)
+        l.hatT = if l.phones { 0 } else if rng_chance(mut g, 0.35) { 5 }
+                 else if rng_chance(mut g, 0.4) { 2 } else { 0 }
+        if l.hatT == 5 { l.hat = l.top }
+        l.capBack = rng_chance(mut g, 0.4)
+    } else if style == 5 {
+        l.topT = 2
+        l.open = true
+        l.top = look_pick(mut g, [0x6a82acu32, 0x8a5e36, 0x26262b, 0x8c3a30, 0x747d54])
+        l.top2 = look_pick(mut g, [0xd6d2c6u32, 0xb4b2ac, 0xa83a34, 0x484c56])
+        l.pants = if rng_chance(mut g, 0.6) { look_pick(mut g, [0x3b4d6eu32, 0x34363c]) }
+                  else { look_pick(mut g, [0xb09c72u32, 0x5c5f4c]) }
+        l.baggy = rng_range(mut g, 1.15, 1.45)
+        l.hatT = if rng_chance(mut g, 0.3) { 2 } else { 0 }
+        l.hold = if rng_chance(mut g, 0.35) { 2 } else { 0 }
+    } else if style == 6 {
+        l.longS = rng_chance(mut g, 0.4)
+        l.top = look_pick(mut g, [0xb23a36u32, 0x3f6cab, 0x559068, 0xcc9a3c, 0xcfccc2, 0x7c5a92])
+        l.top2 = look_pick(mut g, [0xa8a496u32, 0x26282e])
+        l.pants = if rng_chance(mut g, 0.6) { denim } else { look_rgb(0xa8946a) }
+        l.baggy = rng_range(mut g, 1.35, 1.6)
+        l.hatT = if rng_chance(mut g, 0.5) { 2 + rng_i(mut g, 2) } else { 0 }
+        l.capBack = rng_chance(mut g, 0.5)
+        l.phones = l.hatT == 0 && rng_chance(mut g, 0.3)
+    } else if style == 7 {
+        citizen_coat(mut g, mut l)
+    } else if style == 8 {
+        citizen_skirt(mut g, mut l)
+    } else {
+        citizen_jeans(mut g, mut l)
+    }
+}
+
+priv fn citizen_fit(mut g: Rng, mut l: PedLook, dark: bool) {
+    if l.fem {
+        l.beard = 0
+        l.bulk = rng_range(mut g, 0.90, 1.04)
+        l.scale = rng_range(mut g, 0.90, 0.98)
+        l.belly = 0.0
+        let styles = [1i32, 1, 4, 5, 9, 2, 1, 5]
+        l.hairT = styles[rng_i(mut g, 8).to_u64()]
+        if l.hatT == 5 { l.hatT = 0 }
+        if l.hatT != 0 || (l.hairT == 2 && !dark) { l.hairT = 1 }
+    } else if l.topT != 4 && l.topT != 3 && rng_chance(mut g, 0.18) {
+        l.belly = rng_range(mut g, 0.6, 1.1)
+        l.bulk = rng_range(mut g, 1.12, 1.22)
+    }
+    l.top = citizen_wash(l.top)
+    l.top2 = citizen_wash(l.top2)
+    l.pants = citizen_wash(l.pants)
+    l.hat = citizen_wash(l.hat)
+    l.bagC = citizen_wash(l.bagC)
+    // The scarf was removed, but later pedestrians depend on its draw.
+    if (l.topT == 3 || (l.topT == 2 && !l.open)) && rng_chance(mut g, 0.45) {
+        let _ = rng_next(mut g)
+    }
+}
+
+// The caller starts with Look{} including its palette and all bool defaults.
+// Keep the full sequence within one call for civilians and professions alike.
+@export("grid_ped_citizen")
+pub fn ped_citizen(mut g: Rng, mut l: PedLook, role: i32, draw: f32) {
+    let dark = citizen_features(mut g, mut l)
+    citizen_outfit(mut g, mut l, dark)
+    citizen_fit(mut g, mut l, dark)
+    ped_dress(mut g, mut l, role, draw)
+}
+
+test "washing leaves a neutral dye unchanged and softens pure red" {
+    let c = citizen_wash(DynamicsVec { x: 0.5, y: 0.5, z: 0.5 })
+    assert c.x == 0.5 && c.y == c.x && c.z == c.x
+    let red = citizen_wash(look_rgb(0xff0000))
+    assert red.x > 0.76 && red.x < 0.77
+    assert red.y > 0.101 && red.y < 0.103 && red.z == red.y
+}

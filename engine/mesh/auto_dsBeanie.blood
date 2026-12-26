@@ -1,0 +1,159 @@
+namespace mesh
+
+// Generated from wear_kit.h::dsBeanie
+
+priv fn gen_floor_dsBeanie(x: f32) -> f32 {
+    let i: i32 = x.to_i32()
+    let f: f32 = i.to_f32()
+    if x < f { f - 1.0 } else { f }
+}
+
+priv fn f_dsBeanie_dimc0(fused: bool, z_c: u32, z_f: f32) -> u32 needs { Geometry, Extra } {
+    let z_rr: u32 = (((((z_c >> 16u32) & 255u32)).to_f32() * z_f)).to_u32()
+    let z_gg: u32 = (((((z_c >> 8u32) & 255u32)).to_f32() * z_f)).to_u32()
+    let z_bb: u32 = ((((z_c & 255u32)).to_f32() * z_f)).to_u32()
+    return (((z_rr << 16u32) | (z_gg << 8u32)) | z_bb)
+}
+
+priv fn f_dsBeanie_at1(fused: bool, z_P: [V3; 1080], z_CX: [f32; 18], z_CZ: [f32; 18], arg_z_kf: f32, z_jf: f32, z_off: f32) -> V3 needs { Geometry, Extra } {
+    let z_kf: f32 = arg_z_kf
+    z_kf = smaller((((18i32) - 2i32)).to_f32(), larger(0.0, z_kf))
+    let z_k0: i32 = z_kf.to_i32()
+    let z_tk: f32 = (z_kf - z_k0.to_f32())
+    let z_ji: i32 = (gen_floor_dsBeanie(z_jf)).to_i32()
+    let z_tj: f32 = (z_jf - z_ji.to_f32())
+    z_ji = (((z_ji % (60i32)) + (60i32)) % (60i32))
+    let z_ji1: i32 = ((z_ji + 1i32) % (60i32))
+    let z_b0: V3 = blend(z_P[(((z_k0 * (60i32)) + z_ji)).to_u64()], z_P[(((z_k0 * (60i32)) + z_ji1)).to_u64()], z_tj)
+    let z_b1: V3 = blend(z_P[((((z_k0 + 1i32) * (60i32)) + z_ji)).to_u64()], z_P[((((z_k0 + 1i32) * (60i32)) + z_ji1)).to_u64()], z_tj)
+    let z_p: V3 = blend(z_b0, z_b1, z_tk)
+    let z_cx: f32 = mad((z_CX[((z_k0 + 1i32)).to_u64()] - z_CX[z_k0.to_u64()]), z_tk, z_CX[z_k0.to_u64()], fused)
+    let z_cz: f32 = mad((z_CZ[((z_k0 + 1i32)).to_u64()] - z_CZ[z_k0.to_u64()]), z_tk, z_CZ[z_k0.to_u64()], fused)
+    return add(z_p, scale(norm(v((z_p.x - z_cx), 0.0, (z_p.z - z_cz))), z_off))
+}
+
+priv fn f_dsBeanie_patch2(fused: bool, mut m: Builder, mut out: [Command], z_P: [V3; 1080], z_CX: [f32; 18], z_CZ: [f32; 18], z_kA: f32, z_kB: f32, z_jA: f32, z_jB: f32, z_nk: i32, z_nj: i32, z_oT: f32, z_oB: f32) needs { Geometry, Extra } {
+    for z_a in 0i32..z_nk {
+        let z_k0: f32 = (z_kA + (((z_kB - z_kA) * z_a.to_f32()) / z_nk.to_f32()))
+        let z_k1: f32 = (z_kA + (((z_kB - z_kA) * ((z_a + 1i32)).to_f32()) / z_nk.to_f32()))
+        for z_b in 0i32..z_nj {
+            let z_j0: f32 = (z_jA + (((z_jB - z_jA) * z_b.to_f32()) / z_nj.to_f32()))
+            let z_j1: f32 = (z_jA + (((z_jB - z_jA) * ((z_b + 1i32)).to_f32()) / z_nj.to_f32()))
+            mb_quad(mut m, mut out, f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_k0, z_j0, z_oT), f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_k1, z_j0, z_oT), f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_k1, z_j1, z_oT), f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_k0, z_j1, z_oT))
+        }
+    }
+    for z_b_2 in 0i32..z_nj {
+        let z_j0_2: f32 = (z_jA + (((z_jB - z_jA) * z_b_2.to_f32()) / z_nj.to_f32()))
+        let z_j1_2: f32 = (z_jA + (((z_jB - z_jA) * ((z_b_2 + 1i32)).to_f32()) / z_nj.to_f32()))
+        mb_quad(mut m, mut out, f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_kA, z_j0_2, z_oB), f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_kA, z_j0_2, z_oT), f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_kA, z_j1_2, z_oT), f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_kA, z_j1_2, z_oB))
+        mb_quad(mut m, mut out, f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_kB, z_j0_2, z_oB), f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_kB, z_j1_2, z_oB), f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_kB, z_j1_2, z_oT), f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_kB, z_j0_2, z_oT))
+    }
+    for z_a_2 in 0i32..z_nk {
+        let z_k0_2: f32 = (z_kA + (((z_kB - z_kA) * z_a_2.to_f32()) / z_nk.to_f32()))
+        let z_k1_2: f32 = (z_kA + (((z_kB - z_kA) * ((z_a_2 + 1i32)).to_f32()) / z_nk.to_f32()))
+        mb_quad(mut m, mut out, f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_k0_2, z_jA, z_oB), f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_k1_2, z_jA, z_oB), f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_k1_2, z_jA, z_oT), f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_k0_2, z_jA, z_oT))
+        mb_quad(mut m, mut out, f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_k0_2, z_jB, z_oB), f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_k0_2, z_jB, z_oT), f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_k1_2, z_jB, z_oT), f_dsBeanie_at1(fused, z_P, z_CX, z_CZ, z_k1_2, z_jB, z_oB))
+    }
+}
+
+priv fn model_dsBeanie(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_farbe: u32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(741852u32)
+    let z_SEG: i32 = 60i32
+    let z_NRIB: i32 = 20i32
+    let z_NR: i32 = 18i32
+    let z_Y: [f32; 18] = [0.098, 0.05, 0.001, 0.0, 0.008, 0.022, 0.044, 0.063, 0.072, 0.0785, 0.081, 0.099, 0.122, 0.144, 0.163, 0.177, 0.186, 0.188]
+    let z_RB: [f32; 18] = [0.0835, 0.0898, 0.093, 0.0968, 0.0978, 0.098, 0.0982, 0.0976, 0.0968, 0.0928, 0.0918, 0.0922, 0.0902, 0.084, 0.0736, 0.0578, 0.0358, 0.006]
+    let z_CX: [f32; 18] = [-0.002, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.0005, -0.001, -0.003, -0.008, -0.016, -0.026, -0.035, -0.043, -0.047]
+    let z_CZ: [f32; 18] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0005, 0.001, 0.001, 0.002, 0.004, 0.006, 0.007, 0.008, 0.008]
+    let z_AM: [f32; 18] = [0.0, 0.15, 0.25, 0.3, 0.8, 1.0, 1.0, 1.0, 1.05, 0.55, 0.45, 1.0, 1.0, 1.0, 1.05, 1.05, 1.0, 0.4]
+    let z_YW: [f32; 18] = [0.0, 0.0, 0.0, 0.15, 0.4, 0.7, 1.0, 1.0, 0.8, 0.5, 0.4, 0.7, 0.8, 0.8, 0.8, 0.7, 0.5, 0.1]
+    let z_ph1: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    let z_ph2: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    let z_ph3: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    let z_ph4: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    let z_P: [V3; 1080] = [zero(); 1080]
+    let _hi_1: i32 = (18i32)
+    for z_k in 0i32.._hi_1 {
+        let _hi_2: i32 = (60i32)
+        for z_j in 0i32.._hi_2 {
+            let z_th: f32 = ((6.28318530717959f32 * z_j.to_f32()) / ((60i32)).to_f32())
+            let z_rib: f32 = Geometry.cos((((20i32)).to_f32() * z_th))
+            let z_rad: f32 = mad((z_AM[z_k.to_u64()] * 0.0028), z_rib, z_RB[z_k.to_u64()], fused)
+            let z_yy: f32 = z_Y[z_k.to_u64()]
+            if (z_k >= 3i32) {
+                z_rad = (z_rad + mad(0.0008, Geometry.sin(mad(3.0, z_th, z_ph1, fused)), (0.0003 * Geometry.sin(mad(5.0, z_th, z_ph2, fused))), fused))
+                z_rad = mad(z_YW[z_k.to_u64()], draw(mut rng, -0.0004, 0.0004, fused), z_rad, fused)
+                z_yy = mad(z_YW[z_k.to_u64()], mad(0.0012, Geometry.sin(mad(2.0, z_th, z_ph3, fused)), (0.0005 * Geometry.sin(mad(3.0, z_th, z_ph4, fused))), fused), z_yy, fused)
+            }
+            z_P[(((z_k * (60i32)) + z_j)).to_u64()] = v(mad(z_rad, Geometry.cos(z_th), z_CX[z_k.to_u64()], fused), z_yy, mad(z_rad, Geometry.sin(z_th), z_CZ[z_k.to_u64()], fused))
+        }
+    }
+    let z_wool: u32 = z_farbe
+    m.st = finish(f_dsBeanie_dimc0(fused, z_wool, 0.3), 11i32, 0.95, 0.0, 0.0)
+    let _hi_3: i32 = (60i32)
+    for z_j_2 in 0i32.._hi_3 {
+        let z_j1: i32 = ((z_j_2 + 1i32) % (60i32))
+        mb_quad(mut m, mut out, z_P[(((60i32) + z_j_2)).to_u64()], z_P[(((60i32) + z_j1)).to_u64()], z_P[z_j1.to_u64()], z_P[z_j_2.to_u64()])
+        mb_quad(mut m, mut out, z_P[(((2i32 * (60i32)) + z_j_2)).to_u64()], z_P[(((2i32 * (60i32)) + z_j1)).to_u64()], z_P[(((60i32) + z_j1)).to_u64()], z_P[(((60i32) + z_j_2)).to_u64()])
+    }
+    m.st = finish(f_dsBeanie_dimc0(fused, z_wool, 0.45), 11i32, 0.93, 0.0, 0.0)
+    let _hi_4: i32 = (60i32)
+    for z_j_3 in 0i32.._hi_4 {
+        let z_j1_2: i32 = ((z_j_3 + 1i32) % (60i32))
+        mb_quad(mut m, mut out, z_P[(((2i32 * (60i32)) + z_j_3)).to_u64()], z_P[(((3i32 * (60i32)) + z_j_3)).to_u64()], z_P[(((3i32 * (60i32)) + z_j1_2)).to_u64()], z_P[(((2i32 * (60i32)) + z_j1_2)).to_u64()])
+    }
+    m.st = finish(f_dsBeanie_dimc0(fused, z_wool, 0.84), 11i32, 0.91, 0.0, 0.0)
+    for z_k_2 in 3i32..10i32 {
+        let _hi_5: i32 = (60i32)
+        for z_j_4 in 0i32.._hi_5 {
+            let z_j1_3: i32 = ((z_j_4 + 1i32) % (60i32))
+            mb_quad(mut m, mut out, z_P[(((z_k_2 * (60i32)) + z_j_4)).to_u64()], z_P[((((z_k_2 + 1i32) * (60i32)) + z_j_4)).to_u64()], z_P[((((z_k_2 + 1i32) * (60i32)) + z_j1_3)).to_u64()], z_P[(((z_k_2 * (60i32)) + z_j1_3)).to_u64()])
+        }
+    }
+    m.st = finish(z_wool, 11i32, 0.9, 0.0, 0.0)
+    let _hi_6: i32 = ((18i32) - 1i32)
+    for z_k_3 in 10i32.._hi_6 {
+        let _hi_7: i32 = (60i32)
+        for z_j_5 in 0i32.._hi_7 {
+            let z_j1_4: i32 = ((z_j_5 + 1i32) % (60i32))
+            mb_quad(mut m, mut out, z_P[(((z_k_3 * (60i32)) + z_j_5)).to_u64()], z_P[((((z_k_3 + 1i32) * (60i32)) + z_j_5)).to_u64()], z_P[((((z_k_3 + 1i32) * (60i32)) + z_j1_4)).to_u64()], z_P[(((z_k_3 * (60i32)) + z_j1_4)).to_u64()])
+        }
+    }
+    m.st = finish(f_dsBeanie_dimc0(fused, z_wool, 0.3), 11i32, 0.95, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.002, 0.098, 0.0), v(-0.003, 0.128, 0.0), 0.0835, 0.034, 20i32, true)
+    m.st = finish(0x3A2A1Eu32, 11i32, 0.88, 0.0, 0.0)
+    f_dsBeanie_patch2(fused, mut m, mut out, z_P, z_CX, z_CZ, 5.6, 6.8, 55.0, 58.0, 1i32, 3i32, 0.0018, -0.0016)
+    m.st = finish(0xE6D7B8u32, 11i32, 0.84, 0.0, 0.0)
+    f_dsBeanie_patch2(fused, mut m, mut out, z_P, z_CX, z_CZ, 5.78, 6.62, 55.28, 57.72, 1i32, 3i32, 0.0024, 0.0004)
+    m.st = finish(0x33251Bu32, 11i32, 0.86, 0.0, 0.0)
+    f_dsBeanie_patch2(fused, mut m, mut out, z_P, z_CX, z_CZ, 5.86, 6.56, 56.35, 56.65, 1i32, 1i32, 0.0029, 0.0012)
+    m.st = finish(0x3A2A1Eu32, 11i32, 0.88, 0.0, 0.0)
+    f_dsBeanie_patch2(fused, mut m, mut out, z_P, z_CX, z_CZ, 5.55, 6.75, 28.5, 31.5, 1i32, 4i32, 0.0016, -0.0016)
+    m.st = finish(0xE3D4B4u32, 11i32, 0.85, 0.0, 0.0)
+    f_dsBeanie_patch2(fused, mut m, mut out, z_P, z_CX, z_CZ, 5.72, 6.58, 28.8, 31.2, 1i32, 4i32, 0.0021, 0.0002)
+    m.st = finish(0x3B2E24u32, 11i32, 0.86, 0.0, 0.0)
+    f_dsBeanie_patch2(fused, mut m, mut out, z_P, z_CX, z_CZ, 5.88, 5.98, 29.4, 30.6, 1i32, 2i32, 0.0026, 0.001)
+    f_dsBeanie_patch2(fused, mut m, mut out, z_P, z_CX, z_CZ, 6.16, 6.26, 29.4, 30.6, 1i32, 2i32, 0.0026, 0.001)
+    m.st = finish(z_wool, 11i32, 0.88, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(-0.048, 0.184, 0.008), v(0.018, 0.006, 0.016), 12i32, 6i32)
+    m.st = finish(f_dsBeanie_dimc0(fused, z_wool, 0.9), 11i32, 0.9, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(-0.0345, 0.1845, 0.0145), v(0.0085, 0.005, 0.008), 10i32, 5i32)
+    mb_ball(mut m, mut out, v(-0.058, 0.1835, 0.002), v(0.009, 0.0055, 0.008), 10i32, 5i32)
+    mb_ball(mut m, mut out, v(-0.045, 0.1845, -0.004), v(0.0075, 0.0045, 0.007), 8i32, 4i32)
+    m.st = finish(z_wool, 11i32, 0.9, 0.0, 0.0)
+    m.xf = z_X0
+}
+
+// Test defaults for additional parameters: farbe: u32 = 0x806344u32
+@export("grid_placed_dsBeanie")
+pub fn grid_placed_dsBeanie(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement, arg_farbe: u32) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsBeanie(mut m, mut out, mut rng, fused, arg_farbe)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

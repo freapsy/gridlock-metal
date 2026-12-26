@@ -1,0 +1,148 @@
+namespace gridlock
+
+// Lane IDs index this table. edges[first..first+count] preserves Lane::next order.
+@derive(Copy) @repr(C) pub struct RouteLane {
+    first: u32
+    count: u32
+    turn: i32
+    road_kind: i32
+    cars: i32
+    length: f32
+    density: f32
+    ease: f32
+    start_x: f32
+    start_z: f32
+    end_x: f32
+    end_z: f32
+    link: bool
+    shut: bool
+}
+@derive(Copy) @repr(C) pub struct RouteDriver {
+    kind: i32
+    panic: f32
+    fear_x: f32
+    fear_z: f32
+}
+
+priv const ROUTE_LIMO: i32 = 6
+priv const ROUTE_TRUCK: i32 = 9
+priv const ROUTE_BUS: i32 = 10
+priv const ROUTE_STREET: i32 = 1
+
+// core.h's norm(flat(...)) points vertically up for a degenerate vector.
+// Two degenerate directions align, whereas just one has a zero dot product.
+priv fn route_away(a: RouteDriver, lane: RouteLane) -> bool needs { Math } {
+    let x = lane.end_x - lane.start_x
+    let z = lane.end_z - lane.start_z
+    let fx = lane.start_x - a.fear_x
+    let fz = lane.start_z - a.fear_z
+    let len = Math.sqrt(z.fma(z, x * x))
+    let fear = Math.sqrt(fz.fma(fz, fx * fx))
+    if !(len > 0.00000001) || !(fear > 0.00000001) {
+        return !(len > 0.00000001) && !(fear > 0.00000001)
+    }
+    let sx = x * (1.0 / len)
+    let sz = z * (1.0 / len)
+    let dx = fx * (1.0 / fear)
+    let dz = fz * (1.0 / fear)
+    sz.fma(dz, sx * dx) > 0.3
+}
+
+pub fn route_weight(a: RouteDriver, road_kind: i32, junction: RouteLane, lane: RouteLane) -> f32 needs { Math } {
+    if junction.shut || lane.shut { return 0.000000001 }
+    let turn = junction.turn
+    let q = if turn == 0 { 1.0f32 } else if turn == 2 { 0.004f32 } else { 0.42f32 }
+    if turn != 0 {
+        if a.kind == ROUTE_BUS || a.kind == ROUTE_LIMO { q *= 0.02 }
+        if a.kind == ROUTE_TRUCK { q *= 0.4 }
+        if lane.road_kind == ROUTE_STREET && a.kind == ROUTE_BUS { q *= 0.1 }
+    }
+    let demand = lane.density * 22.0
+    q *= 0.25 + (if demand < 1.0 { demand } else { 1.0 })
+    let full = lane.cars.to_f32() * 8.0 / lane.length
+    q *= if full > 0.8 { 0.06 } else if full > 0.55 { 0.45 } else { 1.0 }
+    if a.panic > 0.0 && !route_away(a, lane) { q *= 0.1 }
+    if lane.count == 0 { q *= 0.01 }
+    q *= lane.ease
+    if turn == 0 && lane.road_kind != road_kind { q *= 0.2 }
+    q
+}
+
+pub fn traffic_pick(mut g: Rng, a: RouteDriver, id: i32, lanes: [RouteLane], edges: [i32]) -> i32 needs { Math } {
+    let origin = lanes[id.to_u64()]
+    if origin.count == 0 { return -1 }
+    let first = origin.first.to_u64()
+    if origin.count == 1 { return edges[first] }
+    let n = if origin.count > 24 { 24u64 } else { origin.count.to_u64() }
+    let weights = [0.0f32; 24]
+    let sum = 0.0f32
+    for i in 0u64..n {
+        let junction = lanes[edges[first + i].to_u64()]
+        assert junction.count > 0
+        let lane = lanes[edges[junction.first.to_u64()].to_u64()]
+        let q = route_weight(a, origin.road_kind, junction, lane)
+        weights[i] = q
+        sum += q
+    }
+    route_draw(mut g,edges[first..(first+n)],weights[..n],sum)
+}
+
+priv fn route_draw(mut g: Rng, choices: [i32], weights: [f32], sum: f32) -> i32 {
+    let f = rng_f(mut g) * sum
+    for i in 0u64..weights.len() {
+        f -= weights[i]
+        if f < 0.0 { return choices[i] }
+    }
+    choices[0]
+}
+
+pub fn traffic_extend(mut g: Rng, a: RouteDriver, mut plan: [i32], start: i32, lanes: [RouteLane], edges: [i32]) needs { Math } {
+    assert plan.len() == 4 && start >= 0 && start <= 3
+    for k in (start + 1).to_u64()..4u64 {
+        let id = plan[k - 1]
+        if id < 0 {
+            plan[k] = -1
+        } else {
+            let prev = lanes[id.to_u64()]
+            if prev.link {
+                assert prev.count > 0
+                plan[k] = edges[prev.first.to_u64()]
+            } else {
+                plan[k] = traffic_pick(mut g, a, id, lanes, edges)
+            }
+        }
+    }
+}
+
+test "terminal, deterministic and branching routes preserve the prefix and draw count" {
+    let a = RouteDriver { kind: ROUTE_BUS, panic: 0.0, fear_x: 0.0, fear_z: 0.0 }
+    let lane = RouteLane {
+        first: 0, count: 2, turn: 0, road_kind: ROUTE_STREET, cars: 1,
+        length: 10.0, density: 0.01, ease: 1.0,
+        start_x: 0.0, start_z: 0.0, end_x: 10.0, end_z: 0.0, link: false, shut: false
+    }
+    let lanes = [lane; 4]
+    lanes[1].link = true
+    lanes[1].count = 1
+    lanes[1].first = 2
+    lanes[2].link = true
+    lanes[2].count = 1
+    lanes[2].first = 3
+    lanes[3].count = 0
+    let edges = [1i32, 2, 3, 3]
+    let g = rng_seed(313)
+    let expected = g
+    let plan = [0i32, 41, 5, 6]
+    provide { Math } {
+        traffic_extend(mut g, a, mut plan, 0, lanes, edges)
+        assert plan[0] == 0 && (plan[1] == 1 || plan[1] == 2) && plan[2] == 3 && plan[3] == -1
+        assert g.s == rng_next(mut expected)
+        plan[1] = -1
+        traffic_extend(mut g, a, mut plan, 1, lanes, edges)
+        assert plan[0] == 0 && plan[1] == -1 && plan[2] == -1 && plan[3] == -1
+        lanes[0].count = 1
+        traffic_extend(mut g, a, mut plan, 0, lanes, edges)
+        assert plan[1] == 1 && plan[2] == 3 && plan[3] == -1
+        assert g.s == expected.s
+    }
+}

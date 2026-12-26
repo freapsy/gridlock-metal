@@ -1,0 +1,322 @@
+namespace mesh
+
+// Generated from street_parts.h::dsMailbox
+
+priv fn f_dsMailbox_qX0(fused: bool, mut m: Builder, mut out: [Command], z_x: f32, z_y0: f32, z_y1: f32, z_z0: f32, z_z1: f32, z_sgn: f32) needs { Geometry, Extra } {
+    if (z_sgn > 0.0) {
+        mb_quad(mut m, mut out, v(z_x, z_y0, z_z1), v(z_x, z_y0, z_z0), v(z_x, z_y1, z_z0), v(z_x, z_y1, z_z1))
+    } else {
+        mb_quad(mut m, mut out, v(z_x, z_y0, z_z0), v(z_x, z_y0, z_z1), v(z_x, z_y1, z_z1), v(z_x, z_y1, z_z0))
+    }
+}
+
+priv fn f_dsMailbox_qZ1(fused: bool, mut m: Builder, mut out: [Command], z_z: f32, z_y0: f32, z_y1: f32, z_x0: f32, z_x1: f32, z_sgn: f32) needs { Geometry, Extra } {
+    if (z_sgn > 0.0) {
+        mb_quad(mut m, mut out, v(z_x0, z_y0, z_z), v(z_x1, z_y0, z_z), v(z_x1, z_y1, z_z), v(z_x0, z_y1, z_z))
+    } else {
+        mb_quad(mut m, mut out, v(z_x1, z_y0, z_z), v(z_x0, z_y0, z_z), v(z_x0, z_y1, z_z), v(z_x1, z_y1, z_z))
+    }
+}
+
+priv fn f_dsMailbox_qY2(fused: bool, mut m: Builder, mut out: [Command], z_y: f32, z_x0: f32, z_x1: f32, z_z0: f32, z_z1: f32) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, v(z_x0, z_y, z_z0), v(z_x0, z_y, z_z1), v(z_x1, z_y, z_z1), v(z_x1, z_y, z_z0))
+}
+
+priv fn f_dsMailbox_rivet3(fused: bool, mut m: Builder, mut out: [Command], z_rivetMat: Finish, z_p: V3, z_n: V3) needs { Geometry, Extra } {
+    m.st = z_rivetMat
+    mb_cyl(mut m, mut out, sub(z_p, scale(z_n, 0.002)), add(z_p, scale(z_n, 0.006)), 0.009, 0.0056, 5i32, true)
+}
+
+priv fn f_dsMailbox_legCenter4(fused: bool, z_f_sx: f32, z_f_sz: f32, z_y: f32) -> V3 needs { Geometry, Extra } {
+    let z_t: f32 = ((0.33 - z_y) / (0.33 - 0.015))
+    if (z_t < 0.0) {
+        z_t = 0.0
+    }
+    if (z_t > 1.0) {
+        z_t = 1.0
+    }
+    return v((mad(0.011, z_t, 0.213, fused) * z_f_sx), z_y, (mad(0.012, z_t, 0.192, fused) * z_f_sz))
+}
+
+priv fn model_dsMailbox(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(2002u32)
+    let z_HX: f32 = 0.278
+    let z_HZ: f32 = 0.27
+    let z_YB: f32 = 0.55
+    let z_YT: f32 = 1.08
+    let z_blue: Finish = finish(0x1E3F7Du32, 17i32, 0.45, 0.0, 0.3)
+    let z_blueDk: Finish = finish(0x16305Eu32, 17i32, 0.5, 0.0, 0.25)
+    let z_paintChip: Finish = finish(0x2C4F8Eu32, 17i32, 0.62, 0.0, 0.15)
+    let z_rust: Finish = finish(0x76401Fu32, 26i32, 0.92, 0.0, 0.05)
+    let z_rust2: Finish = finish(0x96582Cu32, 26i32, 0.86, 0.0, 0.05)
+    let z_steel: Finish = finish(0xB8BEC4u32, 7i32, 0.28, 0.0, 0.95)
+    let z_steelDk: Finish = finish(0x4D5258u32, 7i32, 0.46, 0.0, 0.85)
+    let z_rivetMat: Finish = finish(0x6D747Bu32, 7i32, 0.42, 0.0, 0.88)
+    let z_boltMat: Finish = finish(0x554231u32, 7i32, 0.86, 0.0, 0.45)
+    let z_rubber: Finish = finish(0x111418u32, 23i32, 0.72, 0.0, 0.0)
+    let z_gasket: Finish = finish(0x1D2530u32, 23i32, 0.8, 0.0, 0.0)
+    let z_paper: Finish = finish(0xD9D2BDu32, 0i32, 0.82, 0.0, 0.0)
+    let z_paper2: Finish = finish(0xCAB983u32, 0i32, 0.86, 0.0, 0.0)
+    let z_residue: Finish = finish(0x9C9482u32, 0i32, 0.9, 0.0, 0.0)
+    let z_ink: Finish = finish(0x1A2230u32, 0i32, 0.78, 0.0, 0.0)
+    m.xf = z_X0
+    m.st = z_blue
+    mb_box(mut m, mut out, v(0.0, ((z_YB + z_YT) * 0.5), 0.0), v(z_HX, ((z_YT - z_YB) * 0.5), z_HZ), 0i32)
+    let z_N: i32 = 14i32
+    let z_pP: [V3; 15] = [zero(); 15]
+    let z_pQ: [V3; 15] = [zero(); 15]
+    let z_pM: [V3; 15] = [zero(); 15]
+    for z_i in 0i32..15i32 {
+        let z_th: f32 = ((3.14159265358979f32 * z_i.to_f32()) / ((14i32)).to_f32())
+        let z_si: f32 = Geometry.sin(z_th)
+        let z_co: f32 = Geometry.cos(z_th)
+        z_pP[z_i.to_u64()] = v(z_HX, mad(z_HZ, z_si, z_YT, fused), (z_HZ * z_co))
+        z_pQ[z_i.to_u64()] = v((-(z_HX)), mad(z_HZ, z_si, z_YT, fused), (z_HZ * z_co))
+        let z_d1: f32 = (z_th - 1.15)
+        let z_d2: f32 = (z_th - 2.2)
+        let z_rr: f32 = mad((-(((0.0022 * z_si) * z_si))), mad(0.5, Geometry.sin(mad(z_th, 8.0, 0.7, fused)), 0.5, fused), mad(-0.006, Extra.power(2.718281828459045f32, ((-((z_d2 * z_d2))) / 0.05)), mad(-0.012, Extra.power(2.718281828459045f32, ((-((z_d1 * z_d1))) / 0.03)), z_HZ, fused), fused), fused)
+        if (z_rr > z_HZ) {
+            z_rr = z_HZ
+        }
+        if (z_rr < (z_HZ - 0.02)) {
+            z_rr = (z_HZ - 0.02)
+        }
+        z_pM[z_i.to_u64()] = v(0.0, mad(z_rr, z_si, z_YT, fused), (z_rr * z_co))
+    }
+    m.st = z_blue
+    let _hi_1: i32 = (14i32)
+    for z_i_2 in 0i32.._hi_1 {
+        mb_quad(mut m, mut out, z_pQ[z_i_2.to_u64()], z_pM[z_i_2.to_u64()], z_pM[((z_i_2 + 1i32)).to_u64()], z_pQ[((z_i_2 + 1i32)).to_u64()])
+        mb_quad(mut m, mut out, z_pM[z_i_2.to_u64()], z_pP[z_i_2.to_u64()], z_pP[((z_i_2 + 1i32)).to_u64()], z_pM[((z_i_2 + 1i32)).to_u64()])
+    }
+    let z_Cp: V3 = v(z_HX, z_YT, 0.0)
+    let z_Cq: V3 = v((-(z_HX)), z_YT, 0.0)
+    for _j_2 in 0i32..7i32 {
+        let z_k: i32 = (0i32 + (_j_2 * 2i32))
+        mb_quad(mut m, mut out, z_Cp, z_pP[((z_k + 2i32)).to_u64()], z_pP[((z_k + 1i32)).to_u64()], z_pP[z_k.to_u64()])
+        mb_quad(mut m, mut out, z_Cq, z_pQ[z_k.to_u64()], z_pQ[((z_k + 1i32)).to_u64()], z_pQ[((z_k + 2i32)).to_u64()])
+    }
+    m.st = z_blueDk
+    for z_s in 0i32..2i32 {
+        let z_xr: f32 = (if (z_s == 0i32) { (z_HX + 0.006) } else { (-((z_HX + 0.006))) })
+        let z_pts: [V3; 7] = [zero(); 7]
+        let _len_z_pts: u64 = 0u64
+        for z_k_2 in 0i32..7i32 {
+            let z_th_2: f32 = ((3.14159265358979f32 * z_k_2.to_f32()) / 6.0)
+            z_pts[_len_z_pts] = v(z_xr, mad(z_HZ, Geometry.sin(z_th_2), z_YT, fused), (z_HZ * Geometry.cos(z_th_2)))
+            _len_z_pts = (_len_z_pts + 1u64)
+        }
+        mb_tube(mut m, mut out, z_pts, 0.01, 5i32)
+    }
+    m.st = z_blueDk
+    mb_box(mut m, mut out, v((z_HX + 0.004), 1.0125, 0.0), v(0.007, 0.0625, 0.276), 0i32)
+    mb_box(mut m, mut out, v((-((z_HX + 0.004))), 1.0125, 0.0), v(0.007, 0.0625, 0.276), 0i32)
+    mb_box(mut m, mut out, v(0.0, 1.0125, (z_HZ + 0.004)), v(z_HX, 0.0625, 0.007), 0i32)
+    mb_box(mut m, mut out, v(0.0, 1.0125, (-((z_HZ + 0.004)))), v(z_HX, 0.0625, 0.007), 0i32)
+    mb_box(mut m, mut out, v((z_HX + 0.0065), 0.8165, 0.252), v(0.0065, 0.2585, 0.018), 0i32)
+    mb_box(mut m, mut out, v((z_HX + 0.0065), 0.8165, -0.252), v(0.0065, 0.2585, 0.018), 0i32)
+    mb_box(mut m, mut out, v((-((z_HX + 0.0065))), 0.8165, 0.252), v(0.0065, 0.2585, 0.018), 0i32)
+    mb_box(mut m, mut out, v((-((z_HX + 0.0065))), 0.8165, -0.252), v(0.0065, 0.2585, 0.018), 0i32)
+    for z_i_3 in 0i32..5i32 {
+        let z_z: f32 = mad(0.1, z_i_3.to_f32(), -0.2, fused)
+        f_dsMailbox_rivet3(fused, mut m, mut out, z_rivetMat, v(0.289, 1.0125, z_z), v(1.0, 0.0, 0.0))
+        f_dsMailbox_rivet3(fused, mut m, mut out, z_rivetMat, v(-0.289, 1.0125, z_z), v(-1.0, 0.0, 0.0))
+    }
+    for _j_3 in 0i32..2i32 {
+        let z_sz: i32 = (-1i32 + (_j_3 * 2i32))
+        f_dsMailbox_rivet3(fused, mut m, mut out, z_rivetMat, v(-0.12, 1.0125, (z_sz.to_f32() * 0.281)), v(0.0, 0.0, z_sz.to_f32()))
+        f_dsMailbox_rivet3(fused, mut m, mut out, z_rivetMat, v(0.12, 1.0125, (z_sz.to_f32() * 0.281)), v(0.0, 0.0, z_sz.to_f32()))
+    }
+    for _j_4 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_4 * 2i32))
+        for _j_5 in 0i32..2i32 {
+            let z_sz_2: i32 = (-1i32 + (_j_5 * 2i32))
+            f_dsMailbox_rivet3(fused, mut m, mut out, z_rivetMat, v((z_sx.to_f32() * 0.291), 0.69, (z_sz_2.to_f32() * 0.252)), v(z_sx.to_f32(), 0.0, 0.0))
+            f_dsMailbox_rivet3(fused, mut m, mut out, z_rivetMat, v((z_sx.to_f32() * 0.291), 0.87, (z_sz_2.to_f32() * 0.252)), v(z_sx.to_f32(), 0.0, 0.0))
+        }
+    }
+    for _j_6 in 0i32..2i32 {
+        let z_sx_2: i32 = (-1i32 + (_j_6 * 2i32))
+        for _j_7 in 0i32..2i32 {
+            let z_sz_3: i32 = (-1i32 + (_j_7 * 2i32))
+            let z_p0: V3 = v((0.205 * z_sx_2.to_f32()), 0.548, (0.185 * z_sz_3.to_f32()))
+            let z_p1: V3 = v((0.213 * z_sx_2.to_f32()), 0.33, (0.192 * z_sz_3.to_f32()))
+            let z_p2: V3 = v((0.224 * z_sx_2.to_f32()), 0.015, (0.204 * z_sz_3.to_f32()))
+            m.xf = z_X0
+            m.st = z_blue
+            let _pts_8: [V3; 3] = [z_p0, z_p1, z_p2]
+            mb_tube(mut m, mut out, _pts_8, 0.022, 8i32)
+            m.st = z_blueDk
+            mb_box(mut m, mut out, v((0.205 * z_sx_2.to_f32()), 0.539, (0.185 * z_sz_3.to_f32())), v(0.052, 0.015, 0.052), 0i32)
+            let z_yaw: f32 = draw(mut rng, -0.06, 0.06, fused)
+            m.xf = compose(compose(z_X0, trans(v((0.226 * z_sx_2.to_f32()), 0.012, (0.206 * z_sz_3.to_f32()))), fused), rot_y(z_yaw), fused)
+            m.st = z_rust
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.065, 0.012, 0.055), 0i32)
+            m.st = z_paintChip
+            f_dsMailbox_qY2(fused, mut m, mut out, 0.0123, -0.062, -0.02, 0.01, 0.05)
+            f_dsMailbox_qY2(fused, mut m, mut out, 0.0123, -0.03, 0.008, 0.028, 0.046)
+            m.st = z_boltMat
+            mb_cyl(mut m, mut out, v(-0.044, 0.006, 0.0), v(-0.044, 0.03, 0.0), 0.014, 0.01, 6i32, true)
+            mb_cyl(mut m, mut out, v(0.044, 0.006, 0.0), v(0.044, 0.03, 0.0), 0.014, 0.01, 6i32, true)
+            m.xf = z_X0
+            let z_f_sx: f32 = z_sx_2.to_f32()
+            let z_f_sz: f32 = z_sz_3.to_f32()
+            let z_y0: f32 = (0.055 + draw(mut rng, 0.0, 0.02, fused))
+            let z_y1: f32 = (z_y0 + draw(mut rng, 0.045, 0.07, fused))
+            let z_hw: f32 = draw(mut rng, 0.011, 0.017, fused)
+            let z_c0: V3 = f_dsMailbox_legCenter4(fused, z_f_sx, z_f_sz, z_y0)
+            let z_c1: V3 = f_dsMailbox_legCenter4(fused, z_f_sx, z_f_sz, z_y1)
+            let z_xa: f32 = mad(z_f_sx, 0.0233, z_c0.x, fused)
+            let z_xb: f32 = mad(z_f_sx, 0.0233, z_c1.x, fused)
+            m.st = z_rust2
+            if (z_sx_2 > 0i32) {
+                mb_quad(mut m, mut out, v(z_xa, z_y0, (z_c0.z + z_hw)), v(z_xa, z_y0, (z_c0.z - z_hw)), v(z_xb, z_y1, (z_c1.z - z_hw)), v(z_xb, z_y1, (z_c1.z + z_hw)))
+            } else {
+                mb_quad(mut m, mut out, v(z_xa, z_y0, (z_c0.z - z_hw)), v(z_xa, z_y0, (z_c0.z + z_hw)), v(z_xb, z_y1, (z_c1.z + z_hw)), v(z_xb, z_y1, (z_c1.z - z_hw)))
+            }
+            let z_y0b: f32 = (0.05 + draw(mut rng, 0.0, 0.025, fused))
+            let z_y1b: f32 = (z_y0b + draw(mut rng, 0.035, 0.06, fused))
+            let z_hw2: f32 = draw(mut rng, 0.01, 0.015, fused)
+            let z_d0: V3 = f_dsMailbox_legCenter4(fused, z_f_sx, z_f_sz, z_y0b)
+            let z_d1_2: V3 = f_dsMailbox_legCenter4(fused, z_f_sx, z_f_sz, z_y1b)
+            let z_za: f32 = mad(z_f_sz, 0.0233, z_d0.z, fused)
+            let z_zb: f32 = mad(z_f_sz, 0.0233, z_d1_2.z, fused)
+            m.st = z_rust
+            if (z_sz_3 > 0i32) {
+                mb_quad(mut m, mut out, v((z_d0.x - z_hw2), z_y0b, z_za), v((z_d0.x + z_hw2), z_y0b, z_za), v((z_d1_2.x + z_hw2), z_y1b, z_zb), v((z_d1_2.x - z_hw2), z_y1b, z_zb))
+            } else {
+                mb_quad(mut m, mut out, v((z_d0.x + z_hw2), z_y0b, z_za), v((z_d0.x - z_hw2), z_y0b, z_za), v((z_d1_2.x - z_hw2), z_y1b, z_zb), v((z_d1_2.x + z_hw2), z_y1b, z_zb))
+            }
+        }
+    }
+    m.xf = z_X0
+    m.st = z_blueDk
+    mb_box(mut m, mut out, v(0.0, 0.514, 0.185), v(0.205, 0.015, 0.018), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.514, -0.185), v(0.205, 0.015, 0.018), 0i32)
+    mb_box(mut m, mut out, v(0.205, 0.514, 0.0), v(0.018, 0.015, 0.185), 0i32)
+    mb_box(mut m, mut out, v(-0.205, 0.514, 0.0), v(0.018, 0.015, 0.185), 0i32)
+    m.st = z_rust2
+    f_dsMailbox_qX0(fused, mut m, mut out, 0.2912, 0.56, 0.625, 0.24, 0.262, 1.0)
+    f_dsMailbox_qX0(fused, mut m, mut out, -0.2912, 0.558, 0.61, 0.24, 0.262, -1.0)
+    m.st = z_rust
+    f_dsMailbox_qX0(fused, mut m, mut out, 0.2912, 0.556, 0.606, -0.262, -0.24, 1.0)
+    f_dsMailbox_qX0(fused, mut m, mut out, -0.2912, 0.558, 0.632, -0.262, -0.24, -1.0)
+    m.st = z_rust2
+    f_dsMailbox_qX0(fused, mut m, mut out, -0.2914, 0.64, 0.7, 0.158, 0.173, -1.0)
+    m.st = z_rust
+    f_dsMailbox_qX0(fused, mut m, mut out, -0.2914, 0.638, 0.676, -0.173, -0.15, -1.0)
+    f_dsMailbox_qX0(fused, mut m, mut out, -0.2903, 0.554, 0.575, 0.12, 0.175, -1.0)
+    m.st = z_rust2
+    f_dsMailbox_qX0(fused, mut m, mut out, 0.2924, 0.59, 0.628, 0.168, 0.196, 1.0)
+    m.st = z_rust
+    f_dsMailbox_qX0(fused, mut m, mut out, 0.2924, 0.59, 0.618, -0.198, -0.172, 1.0)
+    m.st = z_blue
+    mb_box(mut m, mut out, v(0.285, 0.758, 0.0), v(0.007, 0.174, 0.212), 0i32)
+    m.st = z_blueDk
+    mb_box(mut m, mut out, v(0.28825, 0.941, 0.0), v(0.01025, 0.009, 0.226), 0i32)
+    mb_box(mut m, mut out, v(0.28825, 0.578, 0.0), v(0.01025, 0.008, 0.226), 0i32)
+    mb_box(mut m, mut out, v(0.28825, 0.758, 0.222), v(0.01025, 0.174, 0.01), 0i32)
+    mb_box(mut m, mut out, v(0.28825, 0.758, -0.222), v(0.01025, 0.174, 0.01), 0i32)
+    m.st = z_steelDk
+    mb_box(mut m, mut out, v(0.292, 0.891, 0.0), v(0.003, 0.038, 0.048), 0i32)
+    m.st = z_steel
+    mb_cyl(mut m, mut out, v(0.294, 0.891, 0.0), v(0.306, 0.891, 0.0), 0.027, 0.026, 10i32, true)
+    m.st = z_steelDk
+    mb_cyl(mut m, mut out, v(0.306, 0.891, 0.0), v(0.313, 0.891, 0.0), 0.015, 0.015, 8i32, true)
+    m.st = z_rubber
+    mb_quad(mut m, mut out, v(0.3134, 0.885, 0.003), v(0.3134, 0.885, -0.003), v(0.3134, 0.897, -0.003), v(0.3134, 0.897, 0.003))
+    m.st = z_steelDk
+    mb_box(mut m, mut out, v(0.298, 0.863, 0.07), v(0.006, 0.009, 0.024), 0i32)
+    m.st = z_paper
+    mb_box(mut m, mut out, v(0.2925, 0.7975, 0.11), v(0.0015, 0.0525, 0.07), 0i32)
+    m.st = z_ink
+    mb_quad(mut m, mut out, v(0.2944, 0.836, 0.166), v(0.2944, 0.836, 0.052), v(0.2944, 0.844, 0.052), v(0.2944, 0.844, 0.166))
+    mb_quad(mut m, mut out, v(0.2944, 0.814, 0.148), v(0.2944, 0.814, 0.052), v(0.2944, 0.822, 0.052), v(0.2944, 0.822, 0.148))
+    mb_quad(mut m, mut out, v(0.2944, 0.792, 0.116), v(0.2944, 0.792, 0.052), v(0.2944, 0.8, 0.052), v(0.2944, 0.8, 0.116))
+    m.st = z_paper
+    f_dsMailbox_qX0(fused, mut m, mut out, 0.2924, 0.6, 0.622, -0.1, -0.06, 1.0)
+    m.st = z_paper2
+    f_dsMailbox_qX0(fused, mut m, mut out, 0.2924, 0.622, 0.636, -0.088, -0.052, 1.0)
+    m.st = z_steelDk
+    mb_cyl(mut m, mut out, v(0.296, 0.57, 0.1), v(0.296, 0.57, 0.17), 0.013, 0.013, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.296, 0.57, -0.17), v(0.296, 0.57, -0.1), 0.013, 0.013, 8i32, true)
+    mb_box(mut m, mut out, v(0.2935, 0.62, 0.135), v(0.0035, 0.05, 0.016), 0i32)
+    mb_box(mut m, mut out, v(0.2935, 0.62, -0.135), v(0.0035, 0.05, 0.016), 0i32)
+    f_dsMailbox_rivet3(fused, mut m, mut out, z_rivetMat, v(0.2985, 0.941, 0.15), v(1.0, 0.0, 0.0))
+    f_dsMailbox_rivet3(fused, mut m, mut out, z_rivetMat, v(0.2985, 0.941, -0.15), v(1.0, 0.0, 0.0))
+    f_dsMailbox_rivet3(fused, mut m, mut out, z_rivetMat, v(0.2985, 0.578, 0.15), v(1.0, 0.0, 0.0))
+    f_dsMailbox_rivet3(fused, mut m, mut out, z_rivetMat, v(0.2985, 0.578, -0.15), v(1.0, 0.0, 0.0))
+    f_dsMailbox_rivet3(fused, mut m, mut out, z_rivetMat, v(0.2985, 0.76, 0.222), v(1.0, 0.0, 0.0))
+    f_dsMailbox_rivet3(fused, mut m, mut out, z_rivetMat, v(0.2985, 0.76, -0.222), v(1.0, 0.0, 0.0))
+    m.st = z_steelDk
+    mb_cyl(mut m, mut out, v(0.292, 1.29, -0.112), v(0.292, 1.29, 0.112), 0.013, 0.013, 8i32, true)
+    m.st = z_blueDk
+    mb_box(mut m, mut out, v(0.285, 1.298, 0.0), v(0.007, 0.01, 0.095), 0i32)
+    let z_FR: f32 = 0.302
+    let z_BR: f32 = 0.292
+    let z_FT: f32 = 0.29
+    let z_BT: f32 = 0.28
+    let z_FZ: f32 = 0.15
+    let z_Y0: f32 = 1.14
+    let z_Y1: f32 = 1.212
+    let z_Y2: f32 = 1.282
+    m.st = z_blue
+    mb_quad(mut m, mut out, v(z_FR, z_Y0, z_FZ), v(z_FR, z_Y0, (-(z_FZ))), v(z_FR, z_Y1, (-(z_FZ))), v(z_FR, z_Y1, z_FZ))
+    mb_quad(mut m, mut out, v(z_FR, z_Y1, z_FZ), v(z_FR, z_Y1, (-(z_FZ))), v(z_FT, z_Y2, (-(z_FZ))), v(z_FT, z_Y2, z_FZ))
+    mb_quad(mut m, mut out, v(z_FR, z_Y0, z_FZ), v(z_BR, z_Y0, z_FZ), v(z_BR, z_Y0, (-(z_FZ))), v(z_FR, z_Y0, (-(z_FZ))))
+    mb_quad(mut m, mut out, v(z_FR, z_Y0, z_FZ), v(z_FR, z_Y1, z_FZ), v(z_BR, z_Y1, z_FZ), v(z_BR, z_Y0, z_FZ))
+    mb_quad(mut m, mut out, v(z_FR, z_Y1, z_FZ), v(z_FT, z_Y2, z_FZ), v(z_BT, z_Y2, z_FZ), v(z_BR, z_Y1, z_FZ))
+    mb_quad(mut m, mut out, v(z_FR, z_Y0, (-(z_FZ))), v(z_BR, z_Y0, (-(z_FZ))), v(z_BR, z_Y1, (-(z_FZ))), v(z_FR, z_Y1, (-(z_FZ))))
+    mb_quad(mut m, mut out, v(z_FR, z_Y1, (-(z_FZ))), v(z_BR, z_Y1, (-(z_FZ))), v(z_BT, z_Y2, (-(z_FZ))), v(z_FT, z_Y2, (-(z_FZ))))
+    mb_quad(mut m, mut out, v(z_BR, z_Y0, (-(z_FZ))), v(z_BR, z_Y0, z_FZ), v(z_BR, z_Y1, z_FZ), v(z_BR, z_Y1, (-(z_FZ))))
+    mb_quad(mut m, mut out, v(z_BR, z_Y1, (-(z_FZ))), v(z_BR, z_Y1, z_FZ), v(z_BT, z_Y2, z_FZ), v(z_BT, z_Y2, (-(z_FZ))))
+    m.st = z_rubber
+    mb_box(mut m, mut out, v(0.297, 1.137, 0.0), v(0.006, 0.004, 0.152), 0i32)
+    m.st = z_gasket
+    mb_quad(mut m, mut out, v(0.2792, 1.1, 0.158), v(0.2792, 1.1, -0.158), v(0.2792, 1.136, -0.158), v(0.2792, 1.136, 0.158))
+    m.st = z_rubber
+    mb_quad(mut m, mut out, v(0.2798, 1.108, 0.148), v(0.2798, 1.108, -0.148), v(0.2798, 1.13, -0.148), v(0.2798, 1.13, 0.148))
+    m.st = z_blue
+    mb_box(mut m, mut out, v(0.284, 1.094, 0.0), v(0.006, 0.006, 0.168), 0i32)
+    m.st = z_steelDk
+    mb_box(mut m, mut out, v(0.3055, 1.166, 0.112), v(0.0035, 0.02, 0.02), 0i32)
+    mb_box(mut m, mut out, v(0.3055, 1.166, -0.112), v(0.0035, 0.02, 0.02), 0i32)
+    m.st = z_steel
+    mb_cyl(mut m, mut out, v(0.307, 1.166, 0.112), v(0.332, 1.166, 0.112), 0.009, 0.009, 6i32, true)
+    mb_cyl(mut m, mut out, v(0.307, 1.166, -0.112), v(0.332, 1.166, -0.112), 0.009, 0.009, 6i32, true)
+    mb_cyl(mut m, mut out, v(0.333, 1.166, -0.128), v(0.333, 1.166, 0.128), 0.011, 0.011, 8i32, true)
+    m.st = z_blue
+    mb_box(mut m, mut out, v(-0.2845, 0.785, 0.0), v(0.0065, 0.15, 0.175), 0i32)
+    m.st = z_blueDk
+    mb_box(mut m, mut out, v(-0.282, 0.564, 0.0), v(0.008, 0.012, 0.235), 0i32)
+    f_dsMailbox_rivet3(fused, mut m, mut out, z_rivetMat, v(-0.291, 0.66, 0.15), v(-1.0, 0.0, 0.0))
+    f_dsMailbox_rivet3(fused, mut m, mut out, z_rivetMat, v(-0.291, 0.66, -0.15), v(-1.0, 0.0, 0.0))
+    f_dsMailbox_rivet3(fused, mut m, mut out, z_rivetMat, v(-0.291, 0.91, 0.15), v(-1.0, 0.0, 0.0))
+    f_dsMailbox_rivet3(fused, mut m, mut out, z_rivetMat, v(-0.291, 0.91, -0.15), v(-1.0, 0.0, 0.0))
+    m.st = z_residue
+    f_dsMailbox_qX0(fused, mut m, mut out, -0.2913, 0.845, 0.878, 0.045, 0.15, -1.0)
+    f_dsMailbox_qX0(fused, mut m, mut out, -0.2912, 0.878, 0.902, 0.085, 0.138, -1.0)
+    m.st = z_paper
+    f_dsMailbox_qX0(fused, mut m, mut out, -0.2918, 0.855, 0.886, 0.058, 0.138, -1.0)
+    m.st = z_paper2
+    f_dsMailbox_qX0(fused, mut m, mut out, -0.2918, 0.886, 0.908, 0.07, 0.118, -1.0)
+    f_dsMailbox_qX0(fused, mut m, mut out, -0.2918, 0.862, 0.892, 0.142, 0.162, -1.0)
+    m.st = z_residue
+    f_dsMailbox_qX0(fused, mut m, mut out, -0.2914, 0.655, 0.705, -0.14, -0.078, -1.0)
+    m.st = z_paper
+    f_dsMailbox_qX0(fused, mut m, mut out, -0.2918, 0.664, 0.696, -0.132, -0.084, -1.0)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsMailbox")
+pub fn grid_placed_dsMailbox(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsMailbox(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

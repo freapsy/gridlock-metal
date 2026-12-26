@@ -1,0 +1,125 @@
+namespace mesh
+
+// Aus dem Clang-AST von dsDining erzeugt.
+priv fn turnedLeg(mut m: Builder, mut out: [Command], x: f32, z: f32) {
+    record(mut m, mut out, 4, 8, v(x, 0.0, z), v(x, 0.075, z), v(0.017,0.027,0.0), zero())
+    record(mut m, mut out, 4, 8, v(x, 0.075, z), v(x, 0.14, z), v(0.027,0.016,0.0), zero())
+    record(mut m, mut out, 4, 8, v(x, 0.14, z), v(x, 0.44, z), v(0.016,0.021,0.0), zero())
+}
+
+priv fn buildChair(mut m: Builder, mut out: [Command], base: Transform, fused: bool, cx: f32, cz: f32, yaw: f32) needs { Geometry } {
+    m.xf = compose(compose(base, trans(v(cx, 0.0, cz)), fused), rot_y(yaw), fused)
+    record(mut m, mut out, 6, 0, v(0.0, 0.45, 0.0), v(0.2, 0.018, 0.2), v(0.006,0.0,0.0), zero())
+    turnedLeg(mut m, mut out, 0.16, 0.16)
+    turnedLeg(mut m, mut out, 0.16, -0.16)
+    turnedLeg(mut m, mut out, -0.16, 0.16)
+    turnedLeg(mut m, mut out, -0.16, -0.16)
+    record(mut m, mut out, 4, 8, v(-0.16, 0.43, 0.16), v(-0.2, 0.885, 0.16), v(0.019,0.014,1.0), zero())
+    record(mut m, mut out, 4, 8, v(-0.16, 0.43, -0.16), v(-0.2, 0.885, -0.16), v(0.019,0.014,1.0), zero())
+    record(mut m, mut out, 4, 6, v(-0.16, 0.17, 0.16), v(0.16, 0.17, 0.16), v(0.011,0.011,0.0), zero())
+    record(mut m, mut out, 4, 6, v(-0.16, 0.17, -0.16), v(0.16, 0.17, -0.16), v(0.011,0.011,0.0), zero())
+    record(mut m, mut out, 4, 6, v(0.16, 0.22, -0.16), v(0.16, 0.22, 0.16), v(0.011,0.011,0.0), zero())
+    record(mut m, mut out, 4, 6, v(-0.16, 0.14, -0.16), v(-0.16, 0.14, 0.16), v(0.011,0.011,0.0), zero())
+    record(mut m, mut out, 7, 8, v(-0.198, 0.868, -0.172), v(-0.213, 0.886, 0.0), v(-0.198, 0.868, 0.172), v(0.018,0.0,0.0))
+    record(mut m, mut out, 4, 6, v(-0.162, 0.45, 0.105), v(-0.207, 0.878, 0.105), v(0.011,0.008,0.0), zero())
+    record(mut m, mut out, 4, 6, v(-0.162, 0.45, 0.0), v(-0.207, 0.878, 0.0), v(0.011,0.008,0.0), zero())
+    record(mut m, mut out, 4, 6, v(-0.162, 0.45, -0.105), v(-0.207, 0.878, -0.105), v(0.011,0.008,0.0), zero())
+}
+
+@export("grid_placed_dining")
+pub fn grid_placed_dining(mut out: [Command], mut state: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry } {
+    let fused = mode != 0
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let base: Transform = m.xf
+    let rng: gridlock.Rng = gridlock.rng_seed(123)
+    m.st = finish(0x6B4423, 8, 0.58, 0.0, 0.0)
+    record(mut m, mut out, 6, 0, v(0.0, 0.73, 0.0), v(0.75, 0.02, 0.425), v(0.006,0.0,0.0), zero())
+    record(mut m, mut out, 2, 0, v(0.0, 0.664, 0.31), v(0.59, 0.048, 0.012), zero(), zero())
+    record(mut m, mut out, 2, 0, v(0.0, 0.664, -0.31), v(0.59, 0.048, 0.012), zero(), zero())
+    record(mut m, mut out, 2, 0, v(0.635, 0.664, 0.0), v(0.012, 0.048, 0.32), zero(), zero())
+    record(mut m, mut out, 2, 0, v(-0.635, 0.664, 0.0), v(0.012, 0.048, 0.32), zero(), zero())
+    for jsx in 0i32..2i32 {
+        let sx = jsx * 2 - 1
+        for jsz in 0i32..2i32 {
+            let sz = jsz * 2 - 1
+            record(mut m, mut out, 4, 8, v((sx.to_f32() * 0.62), 0.0, (sz.to_f32() * 0.33)), v((sx.to_f32() * 0.62), 0.72, (sz.to_f32() * 0.33)), v(0.044,0.03,0.0), zero())
+        }
+    }
+    m.st = finish(0x855830, 8, 0.62, 0.0, 0.0)
+    for jsz in 0i32..2i32 {
+        let sz = jsz * 2 - 1
+        for jsx in 0i32..2i32 {
+            let sx = jsx * 2 - 1
+            let cx: f32 = ((sx.to_f32() * 0.4) + draw(mut rng, -0.015, 0.015, fused))
+            let cz: f32 = ((sz.to_f32() * 0.615) + draw(mut rng, -0.01, 0.01, fused))
+            let yaw: f32 = (((if (sz > 0) { 1.0 } else { -1.0 }) * (3.14159265358979 * 0.5)) + draw(mut rng, -0.05, 0.05, fused))
+            buildChair(mut m, mut out, base, fused, cx, cz, yaw)
+        }
+    }
+    m.xf = base
+    m.st = finish(0xEDE8DC, 0, 0.5, 0.0, 0.0)
+    for jsx in 0i32..2i32 {
+        let sx = jsx * 2 - 1
+        for jsz in 0i32..2i32 {
+            let sz = jsz * 2 - 1
+            let px: f32 = (sx.to_f32() * 0.4)
+            let pz: f32 = (sz.to_f32() * 0.27)
+            record(mut m, mut out, 4, 14, v(px, 0.75, pz), v(px, 0.758, pz), v(0.095,0.134,0.0), zero())
+            record(mut m, mut out, 4, 14, v(px, 0.758, pz), v(px, 0.763, pz), v(0.134,0.128,1.0), zero())
+        }
+    }
+    m.st = finish(0xA98660, 8, 0.88, 0.0, 0.0)
+    for jsx in 0i32..2i32 {
+        let sx = jsx * 2 - 1
+        for jsz in 0i32..2i32 {
+            let sz = jsz * 2 - 1
+            let gx: f32 = (sx.to_f32() * 0.2)
+            let gz: f32 = (sz.to_f32() * 0.33)
+            record(mut m, mut out, 4, 12, v(gx, 0.748, gz), v(gx, 0.754, gz), v(0.05,0.05,1.0), zero())
+        }
+    }
+    m.st = finish(0xC6E2EE, 0, 0.05, 0.0, 0.0)
+    for jsx in 0i32..2i32 {
+        let sx = jsx * 2 - 1
+        for jsz in 0i32..2i32 {
+            let sz = jsz * 2 - 1
+            let gx: f32 = (sx.to_f32() * 0.2)
+            let gz: f32 = (sz.to_f32() * 0.33)
+            record(mut m, mut out, 4, 12, v(gx, 0.752, gz), v(gx, 0.87, gz), v(0.027,0.038,1.0), zero())
+        }
+    }
+    m.st = finish(0x46627A, 0, 0.55, 0.0, 0.0)
+    record(mut m, mut out, 4, 14, v(0.0, 0.748, 0.0), v(0.0, 0.764, 0.0), v(0.065,0.075,0.0), zero())
+    record(mut m, mut out, 4, 14, v(0.0, 0.764, 0.0), v(0.0, 0.798, 0.0), v(0.075,0.115,0.0), zero())
+    record(mut m, mut out, 4, 14, v(0.0, 0.798, 0.0), v(0.0, 0.828, 0.0), v(0.115,0.148,1.0), zero())
+    m.st = finish(0xE08A24, 0, 0.55, 0.0, 0.0)
+    record(mut m, mut out, 5, 8, v(0.05, 0.869, 0.035), v(0.046, 0.044, 0.046), v(5.0,0.0,0.0), zero())
+    m.st = finish(0xB03020, 0, 0.5, 0.0, 0.0)
+    record(mut m, mut out, 5, 8, v(-0.05, 0.867, 0.042), v(0.044, 0.042, 0.044), v(5.0,0.0,0.0), zero())
+    m.st = finish(0x86A63C, 0, 0.5, 0.0, 0.0)
+    record(mut m, mut out, 5, 8, v(-0.02, 0.867, -0.064), v(0.043, 0.041, 0.043), v(5.0,0.0,0.0), zero())
+    m.st = finish(0xE3C33C, 0, 0.55, 0.0, 0.0)
+    record(mut m, mut out, 5, 8, v(0.062, 0.865, -0.046), v(0.045, 0.041, 0.045), v(5.0,0.0,0.0), zero())
+    m.st = finish(0xB03020, 0, 0.5, 0.0, 0.0)
+    record(mut m, mut out, 5, 8, v(0.006, 0.913, -0.002), v(0.042, 0.039, 0.042), v(5.0,0.0,0.0), zero())
+    m.st = finish(0x4A3320, 8, 0.9, 0.0, 0.0)
+    record(mut m, mut out, 4, 5, v(0.006, 0.95, -0.002), v(0.01, 0.968, -0.004), v(0.0045,0.003,1.0), zero())
+    let px: f32 = 0.635
+    let pz: f32 = 0.327
+    let pyaw: f32 = (0.11 + draw(mut rng, -0.03, 0.03, fused))
+    m.st = finish(0xDAD4C4, 0, 0.85, 0.0, 0.0)
+    m.xf = compose(compose(base, trans(v(px, 0.75, pz)), fused), rot_y(pyaw), fused)
+    record(mut m, mut out, 2, 0, v(0.0, 0.004, 0.0), v(0.09, 0.006, 0.06), zero(), zero())
+    m.xf = compose(compose(compose(compose(base, trans(v(px, 0.75, pz)), fused), rot_y(pyaw), fused), trans(v(0.0, 0.008, -0.018)), fused), rot_y(-0.07), fused)
+    record(mut m, mut out, 2, 0, v(0.0, 0.003, 0.0), v(0.086, 0.003, 0.034), zero(), zero())
+    m.st = finish(0x2E2E2C, 0, 0.8, 0.0, 0.0)
+    record(mut m, mut out, 2, 0, v(0.0, 0.0062, -0.012), v(0.072, 0.0008, 0.004), zero(), zero())
+    record(mut m, mut out, 2, 0, v(-0.015, 0.0062, -0.001), v(0.045, 0.0008, 0.0025), zero(), zero())
+    record(mut m, mut out, 2, 0, v(-0.02, 0.0062, 0.007), v(0.04, 0.0008, 0.0025), zero(), zero())
+    record(mut m, mut out, 2, 0, v(0.055, 0.0062, 0.012), v(0.026, 0.0008, 0.007), zero(), zero())
+    m.xf = base
+    if m.count > out.len() { return -1 }
+    state = rng.s
+    placement = Placement { xf: m.xf, st: m.st }
+    m.count.to_i32()
+}

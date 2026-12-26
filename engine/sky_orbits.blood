@@ -1,0 +1,77 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct OrbVec {
+    x: f32
+    y: f32
+    z: f32
+}
+
+@repr(C) pub struct OrbFrame {
+    solar_dir: OrbVec
+    moon: OrbVec
+    elevation: f32
+    night: f32
+    hour: f32
+}
+
+priv fn orb_pi() -> f32 { 3.14159265358979f32 }
+
+priv fn orb_norm(a: OrbVec) -> OrbVec needs { Math } {
+    let l = Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z)
+    if l > 0.00000001f32 {
+        let inv = 1.0f32 / l
+        OrbVec { x: a.x * inv, y: a.y * inv, z: a.z * inv }
+    } else {
+        OrbVec { x: 0.0, y: 1.0, z: 0.0 }
+    }
+}
+
+priv fn orb_night(hour: f32) -> f32 needs { Math } {
+    let h = Math.modulo(hour + 24.0, 24.0)
+    if h > 12.0 { smooth(18.6, 20.4, h) } else { 1.0 - smooth(5.2, 6.8, h) }
+}
+
+priv fn orb_dir(hour: f32, dec: f32) -> OrbVec needs { Math } {
+    let pi = orb_pi()
+    let ha = (hour - 12.9) * pi / 12.0
+    let la = 40.7 * pi / 180.0
+    let dec_rad = dec * (pi / 180.0)
+    let up = Math.sin(la) * Math.sin(dec_rad) + Math.cos(la) * Math.cos(dec_rad) * Math.cos(ha)
+    let east = -Math.cos(dec_rad) * Math.sin(ha)
+    let north = Math.cos(la) * Math.sin(dec_rad) - Math.sin(la) * Math.cos(dec_rad) * Math.cos(ha)
+    let shift = if dec_rad > 0.0 { 38.0 * smooth(12.5, 16.5, hour) * smooth(19.8, 17.3, hour) } else { 0.0 }
+    let g = (29.0 + shift) * pi / 180.0
+    let cg = Math.cos(g)
+    let sg = Math.sin(g)
+    orb_norm(OrbVec { x: east * cg - north * sg, y: up, z: -(north * cg + east * sg) })
+}
+
+@export("grid_sky_orbits")
+pub fn grid_sky_orbits(hour: f32) -> OrbFrame needs { Math, FarPitch } {
+    let hr = Math.modulo(hour + 48.0, 24.0)
+    let solar_dir = orb_dir(hr, 15.0)
+    let moon = orb_dir(hr + 11.0, -8.0)
+    let elevation = FarPitch.angle(solar_dir.y) * 180.0 / orb_pi()
+    let night = orb_night(hour)
+    OrbFrame { solar_dir: solar_dir, moon: moon, elevation: elevation, night: night, hour: hr }
+}
+
+test "sky orbits compute solar_dir, moon, elevation, night and wrapped hour" {
+    provide { Math, FarPitch } {
+        let noon = grid_sky_orbits(12.9)
+        let sun_len2 = noon.solar_dir.x * noon.solar_dir.x + noon.solar_dir.y * noon.solar_dir.y + noon.solar_dir.z * noon.solar_dir.z
+        let moon_len2 = noon.moon.x * noon.moon.x + noon.moon.y * noon.moon.y + noon.moon.z * noon.moon.z
+        assert noon.hour > 12.89 && noon.hour < 12.91
+        assert noon.elevation > 64.2 && noon.elevation < 64.4
+        assert noon.night == 0.0
+        assert noon.solar_dir.y > 0.9 && noon.moon.y < -0.8
+        assert sun_len2 > 0.999 && sun_len2 < 1.001
+        assert moon_len2 > 0.999 && moon_len2 < 1.001
+
+        let late = grid_sky_orbits(-1.0)
+        assert late.hour > 22.99 && late.hour < 23.01
+        assert late.night == 1.0
+        assert late.solar_dir.y < 0.0 && late.elevation < 0.0
+        assert late.moon.y > 0.0
+    }
+}

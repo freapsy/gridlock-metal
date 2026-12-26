@@ -1,0 +1,595 @@
+namespace mesh
+
+@derive(Copy) struct dsBoulders_RockPlane {
+    n: V3
+    d: f32
+}
+
+@derive(Copy) struct dsBoulders_RockWave {
+    dir: V3
+    freq: f32
+    phase: f32
+    amp: f32
+    ridge: bool
+}
+
+@derive(Copy) struct dsBoulders_RockBed {
+    dir: V3
+    shift: f32
+    amp: f32
+}
+
+@derive(Copy) struct dsBoulders_RockDef {
+    pos: V3
+    half: V3
+    pitch: f32
+    roll: f32
+    yaw: f32
+    pNorm: f32
+    targetMinY: f32
+    targetMaxY: f32
+    clampTop: bool
+    seg: u64
+    nOblique: u64
+    nWaves: u64
+    col: u32
+    rough: f32
+    noiseAmp: f32
+}
+
+@derive(Copy) struct dsBoulders_RockFit {
+    def: dsBoulders_RockDef
+    rng_s: u32
+    lo: V3
+    hi: V3
+    center: V3
+    sx: f32
+    sy: f32
+    sz: f32
+    ox: f32
+    oy: f32
+    oz: f32
+}
+
+@derive(Copy) struct dsBoulders_RockSeam {
+    a: u64
+    b: u64
+    zSign: f32
+}
+
+priv fn dsBoulders_rock_clamp(x: f32, lo: f32, hi: f32) -> f32 {
+    if !(x >= lo) { lo } else if x > hi { hi } else { x }
+}
+
+priv fn dsBoulders_rock_tanh(x: f32) -> f32 needs { Extra } {
+    if x >= 10.0 { return 1.0 }
+    if x <= -10.0 { return -1.0 }
+    let e = Extra.power(2.718281828459045, 2.0 * x)
+    (e - 1.0) / (e + 1.0)
+}
+
+priv fn dsBoulders_rock_mix_hex(a: u32, b: u32, t: f32) -> u32 {
+    let u = dsBoulders_rock_clamp(t, 0.0, 1.0)
+    let ar = ((a >> 16) & 255).to_f32()
+    let ag = ((a >> 8) & 255).to_f32()
+    let ab = (a & 255).to_f32()
+    let br = ((b >> 16) & 255).to_f32()
+    let bg = ((b >> 8) & 255).to_f32()
+    let bb = (b & 255).to_f32()
+    let cr = (ar + (br - ar) * u + 0.5).to_u32()
+    let cg = (ag + (bg - ag) * u + 0.5).to_u32()
+    let cb = (ab + (bb - ab) * u + 0.5).to_u32()
+    cr * 65536u32 + cg * 256u32 + cb
+}
+
+priv fn dsBoulders_rock_face_norm(f: u64) -> V3 {
+    if f == 0 { v(1.0, 0.0, 0.0) }
+    else if f == 1 { v(-1.0, 0.0, 0.0) }
+    else if f == 2 { v(0.0, 1.0, 0.0) }
+    else if f == 3 { v(0.0, -1.0, 0.0) }
+    else if f == 4 { v(0.0, 0.0, 1.0) }
+    else { v(0.0, 0.0, -1.0) }
+}
+
+priv fn dsBoulders_rock_face_u(f: u64) -> V3 {
+    if f == 0 { v(0.0, 0.0, -1.0) }
+    else if f == 1 { v(0.0, 0.0, 1.0) }
+    else if f == 2 { v(1.0, 0.0, 0.0) }
+    else if f == 3 { v(1.0, 0.0, 0.0) }
+    else if f == 4 { v(1.0, 0.0, 0.0) }
+    else { v(-1.0, 0.0, 0.0) }
+}
+
+priv fn dsBoulders_rock_face_v(f: u64) -> V3 {
+    if f == 0 { v(0.0, 1.0, 0.0) }
+    else if f == 1 { v(0.0, 1.0, 0.0) }
+    else if f == 2 { v(0.0, 0.0, -1.0) }
+    else if f == 3 { v(0.0, 0.0, 1.0) }
+    else if f == 4 { v(0.0, 1.0, 0.0) }
+    else { v(0.0, 1.0, 0.0) }
+}
+
+priv fn dsBoulders_rock_rot_axis(p: V3, ax: V3, ang: f32) -> V3 needs { Geometry } {
+    let c = Geometry.cos(ang)
+    let s = Geometry.sin(ang)
+    let t1 = add(scale(p, c), scale(cross(ax, p), s))
+    add(t1, scale(ax, dot(ax, p) * (1.0 - c)))
+}
+
+priv fn dsBoulders_rock_rot_euler(p: V3, pitch: f32, roll: f32, yaw: f32) -> V3 needs { Geometry } {
+    let p1 = dsBoulders_rock_rot_axis(p, v(1.0, 0.0, 0.0), pitch)
+    let p2 = dsBoulders_rock_rot_axis(p1, v(0.0, 0.0, 1.0), roll)
+    dsBoulders_rock_rot_axis(p2, v(0.0, 1.0, 0.0), yaw)
+}
+
+priv fn dsBoulders_rock_fill_shape(rd: dsBoulders_RockDef, mut r: gridlock.Rng, fused: bool,
+                        mut planes: [dsBoulders_RockPlane], mut waves: [dsBoulders_RockWave]) -> dsBoulders_RockBed needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    for i in 0u64..6u64 {
+        let loD = if i == 2 { 0.84f32 } else { 0.90f32 }
+        let d = draw(mut r, loD, 1.02, fused)
+        planes[i] = dsBoulders_RockPlane { n: dsBoulders_rock_face_norm(i), d }
+    }
+    for i in 0u64..rd.nOblique {
+        let rd_dir = dsBoulders_sample_direction(mut r)
+        let n = v(rd_dir.x, rd_dir.y, rd_dir.z)
+        if i < 2 && n.y < 0.25 {
+            n = norm(v(n.x, absolute(n.y) + 0.35, n.z))
+        }
+        let d = if i < 2 { draw(mut r, 0.75, 0.92, fused) } else { draw(mut r, 0.70, 0.95, fused) }
+        planes[6 + i] = dsBoulders_RockPlane { n, d }
+    }
+    for i in 0u64..rd.nWaves {
+        let band = if i < 3 { 0i32 } else if i < 6 { 1i32 } else { 2i32 }
+        let freq = if band == 0 { draw(mut r, 1.9, 3.3, fused) }
+            else if band == 1 { draw(mut r, 3.9, 6.6, fused) }
+            else { draw(mut r, 7.0, 9.5, fused) }
+        let amp = if band == 0 { draw(mut r, 0.024, 0.044, fused) }
+            else if band == 1 { draw(mut r, 0.014, 0.026, fused) }
+            else { draw(mut r, 0.006, 0.012, fused) }
+        let wd = dsBoulders_sample_direction(mut r)
+        let phase = draw(mut r, 0.0, tau, fused)
+        waves[i] = dsBoulders_RockWave { dir: v(wd.x, wd.y, wd.z), freq, phase, amp, ridge: band == 1 }
+    }
+    let bd = dsBoulders_sample_direction(mut r)
+    let bedShift = draw(mut r, -1.2, 1.2, fused)
+    let bedAmp = draw(mut r, 0.012, 0.026, fused)
+    dsBoulders_RockBed { dir: v(bd.x, bd.y, bd.z), shift: bedShift, amp: bedAmp }
+}
+
+priv fn dsBoulders_rock_eval_raw(rd: dsBoulders_RockDef, planes: [dsBoulders_RockPlane], nPlanes: u64,
+                      waves: [dsBoulders_RockWave], nWaves: u64, bed: dsBoulders_RockBed, refR: f32,
+                      f: u64, j: u64, i: u64) -> V3 needs { Geometry, Extra } {
+    let nf = rd.seg.to_f32()
+    let fv = (j.to_f32() / nf) * 2.0 - 1.0
+    let fu = (i.to_f32() / nf) * 2.0 - 1.0
+    let d = norm(add(add(dsBoulders_rock_face_norm(f), scale(dsBoulders_rock_face_u(f), fu)), scale(dsBoulders_rock_face_v(f), fv)))
+
+    let smax = 0.0f32
+    for k in 0u64..nPlanes {
+        let proj = dot(d, planes[k].n)
+        if proj > 0.0 {
+            let val = proj / planes[k].d
+            if val > smax { smax = val }
+        }
+    }
+    if smax < 0.000001 { smax = 1.0 }
+
+    let sum = 0.0f32
+    for k in 0u64..nPlanes {
+        let proj = dot(d, planes[k].n)
+        if proj > 0.0 {
+            let t = (proj / planes[k].d) / smax
+            if t > 0.000001 { sum += Extra.power(t, rd.pNorm) }
+        }
+    }
+    if sum < 0.000001 { sum = 1.0 }
+
+    let rBase = 1.0 / (smax * Extra.power(sum, 1.0 / rd.pNorm))
+    let uPt = scale(d, rBase)
+
+    let disp = 0.0f32
+    for k in 0u64..nWaves {
+        let ph = dot(uPt, waves[k].dir) * waves[k].freq + waves[k].phase
+        let wv = if waves[k].ridge { 0.6366 - absolute(Geometry.sin(ph)) } else { Geometry.sin(ph) }
+        disp += wv * waves[k].amp
+    }
+    disp += dsBoulders_rock_tanh(dot(uPt, bed.dir) * 4.5 - bed.shift) * bed.amp
+    disp = dsBoulders_rock_clamp(disp, -0.09, 0.09)
+
+    let p = v(uPt.x * rd.half.x, uPt.y * rd.half.y, uPt.z * rd.half.z)
+    let nApprox = norm(v(d.x / rd.half.x, d.y / rd.half.y, d.z / rd.half.z))
+    let q = add(p, scale(nApprox, disp * rd.noiseAmp * refR))
+    dsBoulders_rock_rot_euler(q, rd.pitch, rd.roll, rd.yaw)
+}
+
+priv fn dsBoulders_rock_measure(rd: dsBoulders_RockDef, mut r: gridlock.Rng, fused: bool) -> dsBoulders_RockFit needs { Geometry, Extra } {
+    let saved_s = r.s
+    let pz = dsBoulders_RockPlane { n: zero(), d: 1.0 }
+    let planes = [pz, pz, pz, pz, pz, pz, pz, pz, pz, pz, pz, pz, pz, pz, pz]
+    let wz = dsBoulders_RockWave { dir: zero(), freq: 0.0, phase: 0.0, amp: 0.0, ridge: false }
+    let waves = [wz, wz, wz, wz, wz, wz, wz, wz]
+    let bed = dsBoulders_rock_fill_shape(rd, mut r, fused, mut planes, mut waves)
+    let nPlanes = 6u64 + rd.nOblique
+    let refR = (rd.half.x + rd.half.y + rd.half.z) * (1.0 / 3.0)
+
+    let rawLo = v(1000000000.0, 1000000000.0, 1000000000.0)
+    let rawHi = v(-1000000000.0, -1000000000.0, -1000000000.0)
+    for f in 0u64..6u64 {
+        for j in 0u64..=rd.seg {
+            for i in 0u64..=rd.seg {
+                let p = dsBoulders_rock_eval_raw(rd, planes, nPlanes, waves, rd.nWaves, bed, refR, f, j, i)
+                if p.x < rawLo.x { rawLo.x = p.x }
+                if p.y < rawLo.y { rawLo.y = p.y }
+                if p.z < rawLo.z { rawLo.z = p.z }
+                if p.x > rawHi.x { rawHi.x = p.x }
+                if p.y > rawHi.y { rawHi.y = p.y }
+                if p.z > rawHi.z { rawHi.z = p.z }
+            }
+        }
+    }
+
+    let rawC = scale(add(rawLo, rawHi), 0.5)
+    let rawSpan = sub(rawHi, rawLo)
+    let maxHalf = larger(rd.half.x, larger(rd.half.y, rd.half.z))
+    let rawMax = larger(rawSpan.x, larger(rawSpan.y, rawSpan.z))
+    let uScale = dsBoulders_rock_clamp((2.0 * maxHalf) / larger(rawMax, 0.0001), 0.78, 1.55)
+
+    let lo1Y = (rawLo.y - rawC.y) * uScale
+    let hi1Y = (rawHi.y - rawC.y) * uScale
+    let curTop = hi1Y + (rd.targetMinY - lo1Y)
+    let yScale = if rd.clampTop && curTop > rd.targetMaxY {
+        (rd.targetMaxY - rd.targetMinY) / larger(hi1Y - lo1Y, 0.0001)
+    } else {
+        1.0f32
+    }
+
+    let sx = uScale
+    let sy = uScale * yScale
+    let sz = uScale
+    let ox = rd.pos.x - rawC.x * uScale
+    let oy = rd.targetMinY - rawLo.y * sy
+    let oz = rd.pos.z - rawC.z * uScale
+
+    let lo = v(rawLo.x * sx + ox, rd.targetMinY, rawLo.z * sz + oz)
+    let hi = v(rawHi.x * sx + ox, rawHi.y * sy + oy, rawHi.z * sz + oz)
+    let center = scale(add(lo, hi), 0.5)
+    dsBoulders_RockFit { def: rd, rng_s: saved_s, lo, hi, center, sx, sy, sz, ox, oy, oz }
+}
+
+priv fn dsBoulders_rock_xform(fit: dsBoulders_RockFit, p: V3) -> V3 {
+    v(p.x * fit.sx + fit.ox, p.y * fit.sy + fit.oy, p.z * fit.sz + fit.oz)
+}
+
+priv fn dsBoulders_rock_emit(mut m: Builder, mut out: [Command], fit: dsBoulders_RockFit, fused: bool) needs { Geometry, Extra } {
+    let rd = fit.def
+    let replay = gridlock.Rng { s: fit.rng_s }
+    let pz = dsBoulders_RockPlane { n: zero(), d: 1.0 }
+    let planes = [pz, pz, pz, pz, pz, pz, pz, pz, pz, pz, pz, pz, pz, pz, pz]
+    let wz = dsBoulders_RockWave { dir: zero(), freq: 0.0, phase: 0.0, amp: 0.0, ridge: false }
+    let waves = [wz, wz, wz, wz, wz, wz, wz, wz]
+    let bed = dsBoulders_rock_fill_shape(rd, mut replay, fused, mut planes, mut waves)
+    let nPlanes = 6u64 + rd.nOblique
+    let refR = (rd.half.x + rd.half.y + rd.half.z) * (1.0 / 3.0)
+
+    // M_ROCK = 26
+    m.st = finish(rd.col, 26, rd.rough, 0.0, 0.0)
+
+    let z = zero()
+    let prev_row = [z, z, z, z, z, z, z, z, z, z]
+    let cur_row = [z, z, z, z, z, z, z, z, z, z]
+
+    for f in 0u64..6u64 {
+        for i in 0u64..=rd.seg {
+            let p = dsBoulders_rock_eval_raw(rd, planes, nPlanes, waves, rd.nWaves, bed, refR, f, 0u64, i)
+            prev_row[i] = dsBoulders_rock_xform(fit, p)
+        }
+        for j in 0u64..rd.seg {
+            for i in 0u64..=rd.seg {
+                let p = dsBoulders_rock_eval_raw(rd, planes, nPlanes, waves, rd.nWaves, bed, refR, f, j + 1u64, i)
+                cur_row[i] = dsBoulders_rock_xform(fit, p)
+            }
+            for i in 0u64..rd.seg {
+                let a = prev_row[i]
+                let b = prev_row[i + 1u64]
+                let c = cur_row[i + 1u64]
+                let d = cur_row[i]
+                let qN = cross(sub(b, a), sub(c, a))
+                let qC = scale(add(add(a, b), add(c, d)), 0.25)
+                if dot(qN, sub(qC, fit.center)) >= 0.0 {
+                    mb_quad(mut m, mut out, a, b, c, d)
+                } else {
+                    mb_quad(mut m, mut out, a, d, c, b)
+                }
+            }
+            for i in 0u64..=rd.seg {
+                prev_row[i] = cur_row[i]
+            }
+        }
+    }
+}
+
+priv fn dsBoulders_rock_make_main_def(mut r: gridlock.Rng, fused: bool, flip: f32, colDark: u32, colLight: u32,
+                           px: f32, pxJit: f32, pz: f32, pzJit: f32,
+                           hx: f32, hxLo: f32, hxHi: f32, hy: f32, hz: f32, hzLo: f32, hzHi: f32,
+                           pitchLim: f32, rollLim: f32, pLo: f32, pHi: f32,
+                           maxY: f32, maxYIsRange: bool, maxYHi: f32,
+                           seg: u64, nOblique: u64, nWaves: u64,
+                           colLo: f32, colHi: f32, roughLo: f32, roughHi: f32) -> dsBoulders_RockDef {
+    let tau: f32 = 6.28318530717959
+    let x = px * flip + draw(mut r, -pxJit, pxJit, fused)
+    let z = pz + draw(mut r, -pzJit, pzJit, fused)
+    let rx = hx * draw(mut r, hxLo, hxHi, fused)
+    let rz = hz * draw(mut r, hzLo, hzHi, fused)
+    let pitch = draw(mut r, -pitchLim, pitchLim, fused)
+    let roll = draw(mut r, -rollLim, rollLim, fused)
+    let yaw = draw(mut r, 0.0, tau, fused)
+    let pNorm = draw(mut r, pLo, pHi, fused)
+    let targetMaxY = if maxYIsRange { draw(mut r, maxY, maxYHi, fused) } else { maxY }
+    let col = dsBoulders_rock_mix_hex(colDark, colLight, draw(mut r, colLo, colHi, fused))
+    let rough = draw(mut r, roughLo, roughHi, fused)
+    // Matches baseline C++ aggregate init where the 14th value fills `rough` and `noiseAmp` is 0.0.
+    dsBoulders_RockDef {
+        pos: v(x, 0.0, z)
+        half: v(rx, hy, rz)
+        pitch
+        roll
+        yaw
+        pNorm
+        targetMinY: -0.15
+        targetMaxY
+        clampTop: true
+        seg
+        nOblique
+        nWaves
+        col
+        rough
+        noiseAmp: 0.0
+    }
+}
+
+priv fn model_dsBoulders(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, seed: i32) needs { Geometry, Extra } {
+    let x0 = m.xf
+    let r = gridlock.rng_seed(seed.to_u32())
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+    let colDark: u32 = 0x6b6258u32
+    let colLight: u32 = 0x8a8074u32
+    let flip = if gridlock.rng_chance(mut r, 0.5) { 1.0f32 } else { -1.0f32 }
+
+    let d0 = dsBoulders_rock_make_main_def(mut r, fused, flip, colDark, colLight,
+        -0.22, 0.04, -0.06, 0.04, 0.58, 0.95, 1.03, 0.65, 0.50, 0.94, 1.04,
+        0.16, 0.16, 8.6, 11.8, 1.15, true, 1.20, 9u64, 9u64, 8u64, 0.62, 0.86, 0.95, 1.18)
+    let d1 = dsBoulders_rock_make_main_def(mut r, fused, flip, colDark, colLight,
+        0.62, 0.04, 0.08, 0.05, 0.50, 0.94, 1.04, 0.53, 0.44, 0.94, 1.05,
+        0.20, 0.18, 8.4, 12.0, 0.96, false, 0.96, 8u64, 8u64, 8u64, 0.14, 0.38, 0.95, 1.20)
+    let d2 = dsBoulders_rock_make_main_def(mut r, fused, flip, colDark, colLight,
+        -0.87, 0.03, 0.12, 0.05, 0.43, 0.94, 1.05, 0.44, 0.37, 0.94, 1.05,
+        0.22, 0.20, 8.0, 11.6, 0.78, false, 0.78, 7u64, 8u64, 8u64, 0.42, 0.62, 0.92, 1.18)
+    let d3 = dsBoulders_rock_make_main_def(mut r, fused, flip, colDark, colLight,
+        0.18, 0.05, 0.44, 0.04, 0.31, 0.94, 1.06, 0.31, 0.27, 0.94, 1.06,
+        0.24, 0.24, 7.8, 11.4, 0.54, false, 0.54, 6u64, 7u64, 7u64, 0.74, 0.96, 0.90, 1.15)
+    let d4 = dsBoulders_rock_make_main_def(mut r, fused, flip, colDark, colLight,
+        1.09, 0.03, -0.05, 0.05, 0.19, 0.92, 1.08, 0.20, 0.18, 0.92, 1.08,
+        0.26, 0.26, 7.5, 11.2, 0.36, false, 0.36, 5u64, 7u64, 6u64, 0.06, 0.28, 0.90, 1.15)
+    let defs = [d0, d1, d2, d3, d4]
+
+    let m0 = dsBoulders_rock_measure(defs[0u64], mut r, fused)
+    let m1 = dsBoulders_rock_measure(defs[1u64], mut r, fused)
+    let m2 = dsBoulders_rock_measure(defs[2u64], mut r, fused)
+    let m3 = dsBoulders_rock_measure(defs[3u64], mut r, fused)
+    let m4 = dsBoulders_rock_measure(defs[4u64], mut r, fused)
+    let mains = [m0, m1, m2, m3, m4]
+
+    let gLoX = 1000000000.0f32
+    let gHiX = -1000000000.0f32
+    let gLoZ = 1000000000.0f32
+    let gHiZ = -1000000000.0f32
+    for i in 0u64..5u64 {
+        if mains[i].lo.x < gLoX { gLoX = mains[i].lo.x }
+        if mains[i].hi.x > gHiX { gHiX = mains[i].hi.x }
+        if mains[i].lo.z < gLoZ { gLoZ = mains[i].lo.z }
+        if mains[i].hi.z > gHiZ { gHiZ = mains[i].hi.z }
+    }
+
+    let cX = 0.5 * (gLoX + gHiX)
+    let cZ = 0.5 * (gLoZ + gHiZ)
+    let rawW = larger(gHiX - gLoX, 0.0001)
+    let xFit = dsBoulders_rock_clamp(2.60 / rawW, 0.90, 1.10)
+    let heroGoalY = draw(mut r, 1.15, 1.19, fused)
+    let heroCurY = mains[0u64].hi.y
+    let heroYScale = if heroCurY < 1.13 || heroCurY > 1.20 {
+        (heroGoalY + 0.15) / larger(heroCurY + 0.15, 0.0001)
+    } else {
+        1.0f32
+    }
+
+    for i in 0u64..5u64 {
+        let fit = mains[i]
+        fit.sx = fit.sx * xFit
+        fit.ox = (fit.ox - cX) * xFit
+        fit.oz = fit.oz - cZ
+        if i == 0 {
+            fit.sy = fit.sy * heroYScale
+            fit.oy = (fit.oy + 0.15) * heroYScale - 0.15
+        }
+        let loY = if i == 0 { -0.15 + (fit.lo.y + 0.15) * heroYScale } else { fit.lo.y }
+        let hiY = if i == 0 { -0.15 + (fit.hi.y + 0.15) * heroYScale } else { fit.hi.y }
+        let newLo = v((fit.lo.x - cX) * xFit, loY, fit.lo.z - cZ)
+        let newHi = v((fit.hi.x - cX) * xFit, hiY, fit.hi.z - cZ)
+        fit.lo = newLo
+        fit.hi = newHi
+        fit.center = scale(add(newLo, newHi), 0.5)
+        mains[i] = fit
+        dsBoulders_rock_emit(mut m, mut out, fit, fused)
+    }
+
+    let seams = [
+        dsBoulders_RockSeam { a: 0u64, b: 2u64, zSign: 1.0 },
+        dsBoulders_RockSeam { a: 0u64, b: 2u64, zSign: -1.0 },
+        dsBoulders_RockSeam { a: 0u64, b: 1u64, zSign: -1.0 },
+        dsBoulders_RockSeam { a: 0u64, b: 3u64, zSign: -0.5 },
+        dsBoulders_RockSeam { a: 1u64, b: 3u64, zSign: 1.0 },
+        dsBoulders_RockSeam { a: 1u64, b: 4u64, zSign: 1.0 },
+        dsBoulders_RockSeam { a: 1u64, b: 4u64, zSign: -1.0 }
+    ]
+    for i in 0u64..7u64 {
+        let ma = mains[seams[i].a]
+        let mb = mains[seams[i].b]
+        let mid = scale(add(ma.center, mb.center), 0.5)
+        let ab = v(mb.center.x - ma.center.x, 0.0, mb.center.z - ma.center.z)
+        if Geometry.sqrt(dot(ab, ab)) < 0.0001 {
+            ab = v(1.0, 0.0, 0.0)
+        }
+        let perp = norm(v(ab.z * -1.0, 0.0, ab.x))
+        if perp.z * seams[i].zSign < 0.0 {
+            perp = scale(perp, -1.0)
+        }
+        let reachA = absolute(perp.x) * (ma.hi.x - ma.lo.x) * 0.38 + absolute(perp.z) * (ma.hi.z - ma.lo.z) * 0.38
+        let reachB = absolute(perp.x) * (mb.hi.x - mb.lo.x) * 0.38 + absolute(perp.z) * (mb.hi.z - mb.lo.z) * 0.38
+        let push = smaller(reachA, reachB) * draw(mut r, 0.72, 0.96, fused)
+        let cpX = dsBoulders_rock_clamp(mid.x + perp.x * push + draw(mut r, -0.04, 0.04, fused), -1.20, 1.20)
+        let cpZ = mid.z + perp.z * push + draw(mut r, -0.04, 0.04, fused)
+        let sz = draw(mut r, 0.085, 0.135, fused)
+        let chx = sz * draw(mut r, 0.9, 1.25, fused)
+        let chy = sz * draw(mut r, 0.68, 1.05, fused)
+        let chz = sz * draw(mut r, 0.85, 1.18, fused)
+        let cpitch = draw(mut r, -0.5, 0.5, fused)
+        let croll = draw(mut r, -0.5, 0.5, fused)
+        let cyaw = draw(mut r, 0.0, tau, fused)
+        let cpNorm = draw(mut r, 6.8, 10.6, fused)
+        let cminY = draw(mut r, -0.075, -0.03, fused)
+        let ccol = dsBoulders_rock_mix_hex(colDark, colLight, draw(mut r, 0.0, 1.0, fused))
+        let crough = draw(mut r, 0.85, 1.12, fused)
+        let cd = dsBoulders_RockDef {
+            pos: v(cpX, 0.0, cpZ)
+            half: v(chx, chy, chz)
+            pitch: cpitch
+            roll: croll
+            yaw: cyaw
+            pNorm: cpNorm
+            targetMinY: cminY
+            targetMaxY: 0.35
+            clampTop: false
+            seg: 3u64
+            nOblique: 6u64
+            nWaves: 5u64
+            col: ccol
+            rough: crough
+            noiseAmp: 0.0
+        }
+        let cfit = dsBoulders_rock_measure(cd, mut r, fused)
+        dsBoulders_rock_emit(mut m, mut out, cfit, fused)
+    }
+
+    let screeOwners = [0u64, 0u64, 0u64, 1u64, 1u64, 1u64, 2u64, 2u64, 2u64, 3u64, 3u64, 3u64, 4u64, 4u64]
+    for i in 0u64..14u64 {
+        let mp = mains[screeOwners[i]]
+        let rx = (mp.hi.x - mp.lo.x) * 0.5
+        let rz = (mp.hi.z - mp.lo.z) * 0.5
+        let ang = draw(mut r, 0.0, tau, fused)
+        let d = v(Geometry.cos(ang), 0.0, Geometry.sin(ang))
+        if mp.center.x < -0.55 && d.x < -0.35 { d.x = absolute(d.x) }
+        if mp.center.x > 0.55 && d.x > 0.35 { d.x = absolute(d.x) * -1.0 }
+        d = norm(d)
+        let baseR = 1.0 / Geometry.sqrt((d.x * d.x) / (rx * rx) + (d.z * d.z) / (rz * rz))
+        let dist = baseR * draw(mut r, 0.80, 0.96, fused)
+        let sp = v(dsBoulders_rock_clamp(mp.center.x + d.x * dist, -1.26, 1.26), 0.0, mp.center.z + d.z * dist)
+        let sz = draw(mut r, 0.042, 0.078, fused)
+        let shx = sz * draw(mut r, 0.85, 1.35, fused)
+        let shy = sz * draw(mut r, 0.55, 0.95, fused)
+        let shz = sz * draw(mut r, 0.80, 1.25, fused)
+        let spitch = draw(mut r, -0.6, 0.6, fused)
+        let sroll = draw(mut r, -0.6, 0.6, fused)
+        let syaw = draw(mut r, 0.0, tau, fused)
+        let spNorm = draw(mut r, 6.2, 10.2, fused)
+        let sminY = draw(mut r, -0.045, -0.015, fused)
+        let scol = dsBoulders_rock_mix_hex(colDark, colLight, draw(mut r, 0.0, 1.0, fused))
+        let srough = draw(mut r, 0.85, 1.10, fused)
+        let sd = dsBoulders_RockDef {
+            pos: sp
+            half: v(shx, shy, shz)
+            pitch: spitch
+            roll: sroll
+            yaw: syaw
+            pNorm: spNorm
+            targetMinY: sminY
+            targetMaxY: 0.25
+            clampTop: false
+            seg: 2u64
+            nOblique: 5u64
+            nWaves: 4u64
+            col: scol
+            rough: srough
+            noiseAmp: 0.0
+        }
+        let sfit = dsBoulders_rock_measure(sd, mut r, fused)
+        dsBoulders_rock_emit(mut m, mut out, sfit, fused)
+    }
+
+    for i in 0u64..5u64 {
+        let mp = mains[i]
+        let rx = (mp.hi.x - mp.lo.x) * 0.5
+        let rz = (mp.hi.z - mp.lo.z) * 0.5
+        let ang = draw(mut r, 0.15 * pi, 0.85 * pi, fused)
+        if i == 0 && gridlock.rng_chance(mut r, 0.5) { ang += pi }
+        let d = v(Geometry.cos(ang), 0.0, Geometry.sin(ang))
+        if mp.center.x < -0.55 && d.x < -0.25 { d.x = absolute(d.x) }
+        if mp.center.x > 0.55 && d.x > 0.25 { d.x = absolute(d.x) * -1.0 }
+        d = norm(d)
+        let baseR = 1.0 / Geometry.sqrt((d.x * d.x) / (rx * rx) + (d.z * d.z) / (rz * rz))
+        let fpX = dsBoulders_rock_clamp(mp.center.x + d.x * baseR * draw(mut r, 0.84, 0.98, fused), -1.25, 1.25)
+        let fpZ = mp.center.z + d.z * baseR * draw(mut r, 0.84, 0.98, fused)
+        let w = draw(mut r, 0.055, 0.095, fused)
+        let fhx = w * draw(mut r, 0.95, 1.35, fused)
+        let fhy = w * draw(mut r, 0.24, 0.38, fused)
+        let fhz = w * draw(mut r, 0.80, 1.20, fused)
+        let fpitch = draw(mut r, -0.28, 0.28, fused)
+        let froll = draw(mut r, -0.28, 0.28, fused)
+        let fyaw = draw(mut r, 0.0, tau, fused)
+        let fpNorm = draw(mut r, 7.5, 11.5, fused)
+        let fminY = draw(mut r, -0.032, -0.015, fused)
+        let fcol = dsBoulders_rock_mix_hex(colDark, colLight, draw(mut r, 0.05, 0.95, fused))
+        let frough = draw(mut r, 0.80, 1.05, fused)
+        let fd = dsBoulders_RockDef {
+            pos: v(fpX, 0.0, fpZ)
+            half: v(fhx, fhy, fhz)
+            pitch: fpitch
+            roll: froll
+            yaw: fyaw
+            pNorm: fpNorm
+            targetMinY: fminY
+            targetMaxY: 0.20
+            clampTop: false
+            seg: 2u64
+            nOblique: 5u64
+            nWaves: 4u64
+            col: fcol
+            rough: frough
+            noiseAmp: 0.0
+        }
+        let ffit = dsBoulders_rock_measure(fd, mut r, fused)
+        dsBoulders_rock_emit(mut m, mut out, ffit, fused)
+    }
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsBoulders")
+pub fn grid_placed_dsBoulders(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    // Test export passes `seed` as the original `seed: i32` parameter (C++ example call: dsBoulders(m, 123)).
+    model_dsBoulders(mut m, mut out, mut rng, false, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}
+
+priv fn dsBoulders_sample_direction(mut r: gridlock.Rng) -> V3 needs { Geometry } {
+    let z = gridlock.rng_range(mut r, -1.0, 1.0)
+    let a = gridlock.rng_range(mut r, 0.0, 6.28318530717959)
+    let q = Geometry.sqrt((-z).fma(z, 1.0))
+    V3 { x: q * Geometry.cos(a), y: z, z: q * Geometry.sin(a) }
+}

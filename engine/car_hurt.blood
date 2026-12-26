@@ -1,0 +1,300 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct CarStrike {
+    local: DynamicsVec, direction: DynamicsVec, cy: f32, width: f32, seat: f32
+    health: f32, amount: f32, car: bool, rail: bool, by: i32
+}
+@repr(C) pub struct CarInjury {
+    health: f32, depth: f32, sparks: DynamicsVec, pane: i32, star: bool, simulate: bool, blame: i32
+}
+
+// A light hit gets first refusal from the existing front-pane star logic.
+@export("grid_car_hurt")
+pub fn car_hurt(hit: CarStrike) -> CarInjury {
+    let pane = -1i32
+    let depth = 0.0f32
+    if hit.car {
+        depth = clamp(hit.amount*0.5,0.01,0.2)
+        if hit.local.y > hit.cy {
+            if dyn_abs(hit.local.z) > hit.width*0.7 {
+                pane = PART_SIDE_GLASS.to_i32()
+                if hit.local.z > 0.0 { pane += 1 }
+            } else if hit.local.x > hit.seat {
+                pane = PART_WINDSCREEN.to_i32()
+            } else {
+                pane = PART_REAR_GLASS.to_i32()
+            }
+        }
+    }
+    CarInjury { health: maxf(0.0,hit.health-hit.amount), depth: depth,
+                sparks: dyn_mul(hit.direction,-3.0), pane: pane,
+                star: pane == PART_WINDSCREEN.to_i32() && hit.amount <= 0.3,
+                simulate: hit.rail, blame: hit.by }
+}
+
+@repr(C) pub struct StrikeGlass {
+    loose: u32, tear: bool, crack: bool, kick: DynamicsVec
+}
+
+// The garage stream is separate from debris.r. The chance draw precedes
+// the presence and broken-bit checks, even on an already removed pane.
+@export("grid_car_strike_glass")
+pub fn car_strike_glass(mut g: Rng, hit: CarStrike, pane: i32, kind: i32,
+                        broken: u32, loose: u32) -> StrikeGlass {
+    let bit = 1u32 << pane.to_u32()
+    let tear = hit.amount > 0.3 || (loose & bit) != 0
+    let crack = !tear && rng_chance(mut g,0.8) && part_present(kind,pane.to_u64()) && (broken & bit) == 0
+    StrikeGlass { loose: if crack { loose | bit } else { loose }, tear: tear, crack: crack,
+                  kick: dyn_mul(hit.direction,2.0) }
+}
+
+@derive(Copy) @repr(C) pub struct BlastSource {
+    velocity: DynamicsVec, rotation: TrafficQuaternion
+    kind: i32, length: f32, cy: f32, mass: f32
+    car: bool, bike: bool, engine_out: bool, v8: bool
+}
+@repr(C) pub struct BlastStart {
+    wrecked: bool, health: f32, burn: f32, fire: f32, engine: bool, siren: bool, idle: f32
+    size: f32, pitch: f32, radius: f32, cargo: bool, panels: bool
+}
+
+@export("grid_car_wreck")
+pub fn car_wreck(mut g: Rng, car: BlastSource) -> BlastStart {
+    BlastStart { wrecked: true, health: 0.0, burn: 1.0, fire: 0.0, engine: false, siren: false, idle: 0.0,
+                 size: if car.mass > 4000.0 { 1.6 } else { 1.0 }, pitch: rng_range(mut g,0.9,1.05),
+                 radius: 11.0, cargo: car.bike || car.kind == VK_TRUCK, panels: car.car }
+}
+
+@derive(Copy) @repr(C) pub struct BlastGear {
+    mesh: i32, local: DynamicsVec, half: DynamicsVec, mass: f32
+    velocity: DynamicsVec, spin: DynamicsVec, seed: u32
+}
+
+priv fn blast_gear(mut g: Rng, car: BlastSource, mesh: i32, p: DynamicsVec,
+                   h: DynamicsVec, mass: f32, light: f32) -> BlastGear needs { Math } {
+    let axis = contact_unit(dyn_sub(p,part_point(0.0,car.cy*0.5,0.0)))
+    let outward = dyn_mul(axis,rng_range(mut g,2.0,6.0)*light)
+    let v = dyn_add(car.velocity,skate_rotate(car.rotation,outward))
+    v = dyn_add(v,break_spin(mut g,2.0))
+    v.y += rng_range(mut g,3.0,7.0) * light
+    let spin = break_spin(mut g,1.0)
+    spin = dyn_mul(spin,rng_range(mut g,2.0,8.0))
+    BlastGear { mesh: mesh, local: p, half: h, mass: mass, velocity: v, spin: spin, seed: g.s }
+}
+
+// Motorcycles disintegrate, the truck throws its cargo before the panels.
+priv fn blast_cargo(mut g: Rng, car: BlastSource, mut out: [BlastGear]) -> u64 needs { Math } {
+    let x = car.length
+    if car.bike {
+        out[0] = blast_gear(mut g,car,10,part_point(0.0,0.35,0.0),part_point(0.27,0.20,0.20),70.0,0.8)
+        out[1] = blast_gear(mut g,car,12,part_point(0.0,0.8,0.0),part_point(0.50,0.17,0.15),12.0,1.4)
+        out[2] = blast_gear(mut g,car,15,part_point(x*0.6,0.7,0.0),part_point(0.2,0.4,0.37),11.0,1.3)
+        for k in 0u64..2u64 {
+            let side = if k == 0 { -x } else { x }
+            out[3+k] = blast_gear(mut g,car,11,part_point(side*0.75,0.31,0.0),part_point(0.31,0.31,0.10),14.0,1.2)
+        }
+        return 5
+    }
+    if car.kind == VK_TRUCK {
+        out[0] = blast_gear(mut g,car,13,part_point(-0.6*x,0.5,0.0),part_point(0.86,0.5,1.15),700.0,0.6)
+        for k in 0u64..3u64 {
+            let p = part_point(k.to_f32().fma(-0.3,-0.2)*x,1.6,rng_range(mut g,-0.4,0.4))
+            out[1+k] = blast_gear(mut g,car,14,p,part_point(0.55,0.60,0.60),140.0,1.0)
+        }
+        return 4
+    }
+    0
+}
+
+@derive(Copy) priv struct BlastSpec {
+    mesh: i32, half: DynamicsVec, mass: f32, x: f32, chance: f32
+}
+priv fn blast_spec(mesh: i32, a: f32, b: f32, c: f32, mass: f32, x: f32, chance: f32) -> BlastSpec {
+    BlastSpec { mesh: mesh, half: part_point(a,b,c), mass: mass, x: x, chance: chance }
+}
+
+@export("grid_car_gear")
+pub fn car_gear(mut g: Rng, car: BlastSource, cargo: bool, mut out: [BlastGear]) -> u64 needs { Math } {
+    assert out.len() >= 20
+    if cargo { return blast_cargo(mut g,car,mut out) }
+    // Mesh, half extents, kilograms, longitudinal fraction and probability.
+    // Row parity picks the side of paired seats, pipes and headlamps.
+    let items = [
+        blast_spec( 0,0.34,0.30,0.28,160.0, 0.62,0.80),
+        blast_spec( 1,0.70,0.22,0.22, 60.0, 0.30,0.70),
+        blast_spec( 2,0.16,0.20,0.74, 70.0,-0.62,0.75),
+        blast_spec( 3,1.15,0.12,0.18, 18.0,-0.10,0.80),
+        blast_spec( 4,0.28,0.42,0.25, 16.0, 0.05,0.80),
+        blast_spec( 4,0.28,0.42,0.25, 16.0, 0.05,0.70),
+        blast_spec( 2,0.16,0.20,0.74, 70.0, 0.62,0.50),
+        blast_spec(20,0.11,0.22,0.38,  7.0, 0.85,0.80),
+        blast_spec( 6,0.13,0.09,0.08, 15.0, 0.70,0.70),
+        blast_spec( 7,0.27,0.12,0.37, 20.0,-0.55,0.60),
+        blast_spec( 8,0.20,0.19,0.19,  5.0, 0.15,0.80),
+        blast_spec( 9,0.20,0.17,0.67, 14.0, 0.28,0.60),
+        blast_spec(16,0.34,0.14,0.21, 24.0, 0.62,0.80),
+        blast_spec(16,0.34,0.14,0.21, 24.0, 0.60,0.70),
+        blast_spec(17,0.31,0.15,0.31, 17.0,-0.60,0.70),
+        blast_spec(18,0.65,0.08,0.08, 14.0, 0.00,0.10),
+        blast_spec(21,0.23,0.26,0.67, 12.0, 0.95,0.80),
+        blast_spec(22,0.12,0.10,0.21,  3.0, 0.92,0.70),
+        blast_spec(22,0.12,0.10,0.21,  3.0, 0.92,0.70),
+        blast_spec(23,0.45,0.21,0.22,  9.0, 0.66,0.70)
+    ]
+    let count = 0u64
+    for i in 0u64..items.len() {
+        let e = items[i]
+        if e.mesh == 0 {
+            if !car.engine_out { continue }
+        } else if !rng_chance(mut g,e.chance) { continue }
+        let z = 0.0f32
+        if e.mesh == 4 || e.mesh == 16 || e.mesh == 22 {
+            z = if i%2 == 1 { 0.38 } else { -0.38 }
+            if e.mesh != 4 { z *= 1.7 }
+        }
+        let light = if e.mass < 30.0 { 1.5f32 } else if e.mass > 100.0 { 0.7f32 } else { 1.0f32 }
+        if e.mesh == 0 && !car.v8 {
+            e.mesh = 19
+            e.half = part_point(0.22,0.28,0.30)
+            e.mass = 120.0
+        }
+        let p = part_point(e.x*car.length,car.cy,z)
+        out[count] = blast_gear(mut g,car,e.mesh,p,e.half,e.mass,light)
+        count += 1
+    }
+    count
+}
+
+// Panel removal uses the same stream for spin and glass pitch. Return at
+// each selected part, then resume after tearOff has advanced the generator.
+@repr(C) pub struct BlastPanel { next: u64, part: i32, kick: DynamicsVec }
+@export("grid_car_blast_panel")
+pub fn car_blast_panel(mut g: Rng, car: BlastSource, cursor: u64, boxes: [CarPartBox])
+    -> BlastPanel needs { Math } {
+    assert boxes.len() == PART_COUNT
+    let i = cursor
+    while i < PART_COUNT {
+        let k = i
+        i += 1
+        let wheel = k >= PART_COUNT-4
+        let p = if wheel { PART_WHEEL+k-(PART_COUNT-4) }
+                else if k >= PART_WHEEL { k+4 } else { k }
+        if wheel {
+            if !rng_chance(mut g,0.75) { continue }
+        } else if p < PART_WINDSCREEN && !rng_chance(mut g,0.96) { continue }
+        let magnitude = rng_range(mut g,4.0,9.0)
+        let kick = part_point(0.0,0.0,0.0)
+        if wheel {
+            let side = skate_rotate(car.rotation,part_point(0.0,0.0,1.0))
+            kick = dyn_mul(side,if p%2 == 1 { magnitude } else { -magnitude })
+            kick.y += rng_range(mut g,3.0,7.0)
+        } else {
+            let axis = contact_unit(dyn_sub(boxes[p].centre,part_point(0.0,0.5,0.0)))
+            kick = skate_rotate(car.rotation,dyn_mul(axis,magnitude))
+            kick.y += rng_range(mut g,3.0,8.0)
+        }
+        return BlastPanel { next: i, part: p.to_i32(), kick: kick }
+    }
+    BlastPanel { next: i, part: -1, kick: part_point(0.0,0.0,0.0) }
+}
+
+@export("grid_car_blast_nodes")
+pub fn car_blast_nodes(mut g: Rng, cy: f32, mut d: [DynamicsVec], mut dv: [DynamicsVec],
+                       rest: [DynamicsVec], lo: [DynamicsVec], hi: [DynamicsVec]) needs { Math } {
+    assert d.len() == BEND_N && dv.len() == BEND_N && rest.len() == BEND_N
+    assert lo.len() == BEND_N && hi.len() == BEND_N
+    let centre = part_point(0.0,cy*0.6,0.0)
+    for i in 0u64..BEND_N {
+        let axis = contact_unit(dyn_sub(rest[i],centre))
+        let impulse = dyn_mul(axis,rng_range(mut g,3.0,11.0))
+        dv[i] = dyn_add(dv[i],dyn_add(impulse,break_spin(mut g,4.0)))
+        let offset = dyn_add(dyn_mul(axis,0.10),break_spin(mut g,0.09))
+        d[i] = bend_limit(dyn_add(d[i],offset),lo[i],hi[i])
+    }
+}
+
+@derive(Copy) @repr(C) pub struct BlastTarget {
+    delta: DynamicsVec, local: DynamicsVec, inverse: TrafficQuaternion
+    velocity: DynamicsVec, spin: DynamicsVec, half: DynamicsVec
+    mass: f32, cy: f32, health: f32, blame: i32, lane: i32
+    source: bool, car: bool, wrecked: bool, simulated: bool
+}
+@repr(C) pub struct BlastResponse {
+    velocity: DynamicsVec, spin: DynamicsVec, lane: i32, health: f32, blame: i32
+    dent: bool = false, ignite: bool = false
+    point: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    direction: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    depth: f32 = 0.0, strength: f32 = 0.0
+    push: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+}
+
+// The source still takes its turn in garage order. At exactly the radius
+// a neighbouring vehicle wakes and consumes the spin draw even at zero force.
+@export("grid_car_blast_wave")
+pub fn car_blast_wave(mut g: Rng, t: BlastTarget, distance: f32, radius: f32, by: i32)
+    -> BlastResponse needs { Math } {
+    let a = BlastResponse { velocity:t.velocity, spin:t.spin,
+                            lane:if t.simulated { t.lane } else { -1 },
+                            health:t.health, blame:t.blame }
+    if t.source {
+        let x = rng_range(mut g,-1.0,1.0)
+        let z = rng_range(mut g,-1.0,1.0)
+        a.velocity = dyn_add(t.velocity,part_point(x,6.5,z))
+        a.spin = dyn_add(t.spin,break_spin(mut g,2.2))
+        return a
+    }
+    let k = (1.0-distance/radius) * minf(1.0,1700.0/t.mass)
+    let n = contact_unit(dyn_add(t.delta,part_point(0.0,distance*0.3,0.0)))
+    a.velocity = dyn_add(t.velocity,dyn_mul(n,radius*k))
+    let torque = dyn_mul(contact_cross(part_point(0.0,1.0,0.0),n),2.5*k)
+    a.spin = dyn_add(t.spin,dyn_add(torque,break_spin(mut g,k)))
+    if t.car {
+        let flat = ped_flat(t.delta)
+        let m = dyn_mul(flat,1.0/maxf(0.1,contact_length(flat)))
+        a.dent = true
+        a.direction = skate_rotate(t.inverse,m)
+        a.point = part_point(clamp(t.local.x,-t.half.x,t.half.x),t.cy,clamp(t.local.z,-t.half.z,t.half.z))
+        a.depth = 0.30*k
+        a.strength = 12.0*k
+        a.push = dyn_mul(n,3.0)
+    }
+    if !t.wrecked {
+        a.blame = by
+        a.health = maxf(0.0,k.fma(-0.75,t.health))
+        a.ignite = a.health <= 0.0
+    }
+    a
+}
+
+// A secondary shed may consume debris.r before this draw.
+@export("grid_car_blast_fire")
+pub fn car_blast_fire(mut g: Rng, old: f32) -> f32 {
+    maxf(old,rng_range(mut g,4.6,6.6))
+}
+
+test "car hurt keeps the glass shoulder and star threshold inclusive" {
+    let hit = CarStrike { local:part_point(0.2,0.9,0.7), direction:part_point(1.0,0.0,0.0),
+                          cy:0.6, width:1.0, seat:0.0, health:0.2, amount:0.3, car:true, rail:true, by:6 }
+    let front = car_hurt(hit)
+    assert front.star && front.health == 0.0 && front.simulate && front.blame == 6
+    hit.local.z = -0.8
+    let side = car_hurt(hit)
+    assert !side.star && side.pane == PART_SIDE_GLASS.to_i32()
+    let g = Rng { s: 910 }
+    let next = car_strike_glass(mut g,hit,side.pane,VK_SEDAN,0,1024)
+    assert next.tear && !next.crack && g.s == 910
+}
+
+test "car hurt preserves the zero-force blast draw and lane transition" {
+    provide { Math } {
+        let zero = part_point(0.0,0.0,0.0)
+        let t = BlastTarget { delta:part_point(11.0,0.0,0.0), local:zero,
+            inverse:TrafficQuaternion { x:0.0,y:0.0,z:0.0,w:1.0 }, velocity:zero, spin:zero,
+            half:part_point(1.0,1.0,1.0), mass:1700.0, cy:0.6, health:1.0, blame:0, lane:5,
+            source:false, car:true, wrecked:false, simulated:false }
+        let g = Rng { s: 318 }
+        let a = car_blast_wave(mut g,t,11.0,11.0,7)
+        assert a.health == 1.0 && a.blame == 7 && a.lane == -1 && a.dent
+        assert a.velocity.x == 0.0 && a.spin.x == 0.0 && g.s != 318
+    }
+}

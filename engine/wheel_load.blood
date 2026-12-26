@@ -1,0 +1,31 @@
+namespace gridlock
+
+// Single contact, before cross-axle pitch correction. rest is the static
+// load in N, travel is positive (m), and rate is positive on compression.
+// Match the fused multiply-adds of the arm64 Clang release build.
+@export("grid_wheel_load")
+pub fn wheel_load(rest: f32, travel: f32, compression: f32, neighbour: f32,
+                  rate: f32, speed: f32, geometry: f32) -> f32 needs { Math } {
+    let k = rest / (0.42 * travel)
+    let fade = smooth(0.6, 3.8, if rate < 0.0 { -rate } else { rate })
+    let damping = if rate > 0.0 { 0.32f32 } else { 0.475f32 }
+    let ratio = damping * std.f32.fma(-0.27, fade, 1.0)
+    let pace = smooth(11.0, 32.0, if speed < 0.0 { -speed } else { speed })
+    let control = std.f32.fma(0.09, pace, 1.0)
+    let end = clamp((compression / travel - 0.84) / 0.22, 0.0, 1.0)
+    let excess = std.f32.fma(-1.06, travel, compression)
+    let bottom = 7.0 * k * (if excess > 0.0 { excess } else { 0.0 })
+    let stop = std.f32.fma(k * travel * 0.51 * end, end, bottom)
+    let roll = k * 0.16 * geometry * (compression - neighbour)
+    let damper = 2.0 * Math.sqrt(k * rest / 9.81) * ratio * rate * control
+    clamp(std.f32.fma(k, compression, damper) + roll + stop, 0.0, rest * 6.0)
+}
+
+test "wheel load at rest and both limits" {
+    provide { Math } {
+        let level = wheel_load(3000.0, 0.25, 0.105, 0.105, 0.0, 0.0, 1.0)
+        assert level >= 2999.99 && level <= 3000.01
+        assert wheel_load(3000.0, 0.25, 0.001, 0.1, -8.0, 12.0, 1.0) == 0.0
+        assert wheel_load(3000.0, 0.25, 0.45, 0.1, 8.0, 32.0, 1.19) == 18000.0
+    }
+}

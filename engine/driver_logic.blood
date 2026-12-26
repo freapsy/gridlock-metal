@@ -1,0 +1,436 @@
+namespace gridlock
+
+// Pilot::Way. The C++ host owns vehicle lookup, road geometry and ray queries.
+priv const PILOT_GO: i32 = 0
+priv const PILOT_RAM: i32 = 1
+priv const PILOT_BESIDE: i32 = 2
+priv const PILOT_AHEAD: i32 = 3
+priv const PILOT_BEHIND: i32 = 4
+
+@repr(C) pub struct PilotState {
+    again: f32 = 0.0
+    stuck: f32 = 0.0
+    back: f32 = 0.0
+    gone: f32 = 0.0
+    wall: f32 = 0.0
+    think: f32 = 0.0
+    off: f32 = 0.0
+    swerve: f32 = 0.0
+    hold: f32 = 99.0
+    stop: f32 = 1.0e9
+    vt: f32 = 0.0
+    jams: i32 = 0
+    shut: bool = false
+    arrived: bool = false
+}
+
+@derive(Copy) @repr(C) pub struct PilotCar {
+    grip: f32
+    mass: f32
+    height: f32
+    brake: f32
+    wet: f32
+    vmax: f32
+    half: f32
+    wide: f32
+    wb: f32
+    gravity: f32
+    bike_g: f32
+    steer: f32
+    lean: f32
+    two: bool
+}
+@derive(Copy) @repr(C) pub struct PilotGuide {
+    lat: f32
+    brk: f32
+    half: f32
+    wide: f32
+    top: f32
+    lead: f32
+    across: f32
+    predict: f32
+    reach: f32
+    two: bool
+    rude: bool
+    survey: bool
+}
+
+priv fn pilot_abs(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+
+@export("grid_pilot_begin")
+pub fn pilot_begin(mut p: PilotState, c: PilotCar, id: i32, way: i32, side: f32, top: f32, speed: f32,
+                   distance: f32, along: f32, target: f32, fast: bool, dt: f32) -> PilotGuide needs { Math } {
+    let rude = fast || p.jams > 1
+    let a = pilot_abs(speed)
+    let wet = c.wet.fma(-0.24, 1.0)
+    let lat = if c.two {
+        c.bike_g * Math.tan(c.lean) * (if rude { 0.56 } else { 0.36 }) * wet
+    } else {
+        c.gravity * c.grip * (if rude { 0.70 } else { 0.46 }) * wet *
+            (if c.mass > 4000.0 { 0.72 } else if c.height > 0.7 { 0.86 } else { 1.0 })
+    }
+    let brk = c.gravity * c.brake * (if rude { 0.62 } else { 0.38 }) * wet
+    let lead = 0.0f32
+    let across = 0.0f32
+    let predict = 0.0f32
+    if way == PILOT_RAM {
+        predict = clamp(distance / std.f32.max(9.0, a), 0.0, 0.9)
+    } else if way == PILOT_BESIDE {
+        across = side * (c.wide + 1.35)
+    } else if way == PILOT_AHEAD {
+        lead = c.half * 2.0 + 5.0
+        if along > -4.0 { across = side * (c.wide + 1.5) }
+    } else if way == PILOT_BEHIND {
+        lead = -target.fma(0.2, c.half * 2.0 + 3.0)
+    }
+    p.again -= dt
+    p.wall = if p.shut && a < 7.0 { p.wall + dt } else { 0.0 }
+    p.think -= dt
+    let survey = p.think <= 0.0
+    if survey { p.think = 0.033 + 0.01 * (id & 3).to_f32() / 3.0 }
+    let reach = c.half.fma(0.4, a.fma(if c.two { 0.42 } else { 0.30 }, 3.4))
+    PilotGuide { lat, brk, half: c.half, wide: c.wide, top: std.f32.min(top, c.vmax * 0.97),
+                 lead, across, predict, reach, two: c.two, rude, survey }
+}
+
+@derive(Copy) @repr(C) pub struct PilotRoad {
+    way: i32
+    v: f32
+    distance: f32
+    target: f32
+    along: f32
+    gap: f32
+    forward: f32
+    x: f32
+    z: f32
+    limit: f32
+    dt: f32
+    near_end: bool
+    on_path: bool
+    warp: bool
+}
+@derive(Copy) @repr(C) pub struct PilotAction {
+    steer: f32 = 0.0
+    thr: f32 = 0.0
+    brk: f32 = 0.0
+    hand: bool = false
+    check_rear: bool = false
+    replan: bool = false
+    rescue: bool = false
+}
+
+priv fn pilot_steer(c: PilotCar, speed: f32, bend: f32) -> f32 needs { Math } {
+    let v = std.f32.max(1.0, speed)
+    let vv = v * v
+    if c.two {
+        let lock = Math.tan(c.steer)
+        let lim = std.f32.min(c.lean, Math.atan(vv * lock / (c.wb * c.bike_g)))
+        return clamp(Math.atan(vv * bend / c.bike_g) / std.f32.max(lim, 0.02), -1.0, 1.0)
+    }
+    let lock = std.f32.min(c.steer, Math.atan(c.wb * c.gravity * c.grip * 1.12 / std.f32.max(vv, 1.0)) + 0.055)
+    clamp(Math.atan(c.wb * bend) * vv.fma(0.0011, 1.0) / lock, -1.0, 1.0)
+}
+
+priv fn pilot_speed(p: PilotState, q: PilotGuide, r: PilotRoad, bend: f32, behind: bool) -> f32 needs { Math } {
+    let want = q.top
+    if r.way == PILOT_GO {
+        let approach = if r.near_end {
+            Math.sqrt(2.0 * q.brk * 0.55 * std.f32.max(0.0, r.distance - 2.0)) + (if r.distance > 3.0 { 0.8 } else { 0.0 })
+        } else { 99.0 }
+        want = std.f32.min(want, approach)
+    } else if r.way == PILOT_RAM {
+        if r.distance < 30.0 { want = std.f32.max(r.target + 9.0, 12.0) }
+    } else {
+        want = clamp(r.forward + clamp(r.gap * 0.75, -9.0, 11.0), if r.target < 3.0 { 2.0 } else { 0.0 }, q.top)
+        if r.way == PILOT_AHEAD && r.along < -5.0 && r.along > -22.0 { want = std.f32.max(0.0, r.forward - 6.0) }
+    }
+    want = std.f32.min(want, q.top)
+    let corner = if r.on_path { r.limit } else { Math.sqrt(q.lat / std.f32.max(0.001, pilot_abs(bend))) }
+    want = std.f32.min(want, corner)
+    if p.stop < 1.0e8 { want = std.f32.min(want, Math.sqrt(2.0 * q.brk * 0.8 * p.stop)) }
+    if behind { want = std.f32.min(want, 5.0) }
+    std.f32.min(want, p.hold)
+}
+
+// A reverse manoeuvre skips both jam detection and the distance reset.
+@export("grid_pilot_drive")
+pub fn pilot_drive(mut p: PilotState, c: PilotCar, q: PilotGuide, r: PilotRoad) -> PilotAction needs { Math } {
+    let a = pilot_abs(r.v)
+    let l2 = r.x.fma(r.x, r.z * r.z)
+    let behind = r.x < 0.0 && l2 > 6.0
+    let bend = if behind { if r.z < 0.0 { -0.5f32 } else { 0.5f32 } } else { 2.0 * r.z / std.f32.max(l2, 4.0) }
+    let want = pilot_speed(p, q, r, bend, behind)
+    p.vt = want
+    p.arrived = r.way == PILOT_GO && r.distance < 4.0
+    let k = PilotAction {}
+    if p.back > 0.0 {
+        p.back -= r.dt
+        k.steer = if r.z > 0.0 { -1.0 } else { 1.0 }
+        if r.v > 1.0 { k.brk = 1.0 } else { k.thr = if q.two { -1.0 } else { -0.75 } }
+        k.check_rear = r.v < -1.0 || p.back < 0.5
+        return k
+    }
+    k.steer = pilot_steer(c, a, bend)
+    let e = want - r.v
+    if e > 0.0 { k.thr = clamp(e.fma(0.5, 0.25), 0.0, 1.0) }
+    else if e < -0.7 { k.brk = clamp(-e * 0.22, 0.08, 1.0) }
+    if want < 0.3 && a < 1.2 { k.thr = 0.0; k.brk = 1.0 }
+    if !q.two && q.rude && behind && r.v > 7.0 { k.hand = true; k.brk = 0.0 }
+    if a < 1.1 && (want > 1.5 || (p.hold < 1.5 && p.stop > 1.0e8 && r.way == PILOT_GO)) {
+        p.stuck += if want > 1.5 || p.shut || (q.two && q.rude) { r.dt } else { r.dt * 0.3 }
+    } else { p.stuck = std.f32.max(0.0, r.dt.fma(-2.0, p.stuck)) }
+    p.gone = a.fma(r.dt, p.gone)
+    if p.gone > 40.0 { p.gone = 0.0; p.jams = 0 }
+    if p.stuck > (if q.rude { 0.9 } else { 2.2 }) {
+        p.stuck = 0.0
+        p.gone = 0.0
+        let count = if p.jams > 4 { 4 } else { p.jams }
+        p.back = count.to_f32().fma(0.35, 0.9) * (if q.two { 2.4 } else { 1.0 })
+        p.jams += 1
+        p.again = 0.0
+        p.swerve = 0.0
+        p.off = 0.0
+        k.replan = true
+        k.rescue = p.jams > 4 && r.warp
+    }
+    k
+}
+
+test "pilot waits at red, escalates fifth jam and checks behind while reversing" {
+    provide { Math } {
+        let p = PilotState { jams: 4, stuck: 0.9, stop: 0.0, hold: 0.0 }
+        let car = PilotCar { grip: 1.0, mass: 1500.0, height: 0.5, brake: 1.0, wet: 0.0, vmax: 40.0,
+                             half: 2.0, wide: 0.9, wb: 2.8, gravity: 9.81, bike_g: 0.0, steer: 0.6, lean: 0.0, two: false }
+        let q = pilot_begin(mut p, car, 3, 0, 1.0, 20.0, 0.0, 25.0, 0.0, 0.0, false, 0.01)
+        assert q.rude && q.survey
+        let r = PilotRoad { way: 0, v: 0.0, distance: 25.0, target: 0.0, along: 0.0, gap: 25.0, forward: 0.0,
+                            x: 5.0, z: 0.0, limit: 20.0, dt: 0.01, near_end: false, on_path: true, warp: true }
+        let wait = pilot_drive(mut p, car, q, r)
+        assert wait.brk == 1.0 && !wait.replan && p.stuck < 0.9
+        p.stuck = 0.9
+        p.stop = 1.0e9
+        p.hold = 99.0
+        let jam = pilot_drive(mut p, car, q, r)
+        assert jam.replan && jam.rescue && p.jams == 5 && p.back == 2.3
+        r.v = -2.0
+        let reverse = pilot_drive(mut p, car, q, r)
+        assert reverse.thr == -0.75 && reverse.check_rear && reverse.steer == 1.0 && !reverse.replan
+    }
+}
+
+// Obstacles are projected by the host onto the route. One row is a projected
+// interval at longitudinal distance s. Ties keep the earlier row and route.
+@derive(Copy) @repr(C) pub struct PilotBlock {
+    s: f32
+    lat: f32
+    half: f32
+    w: f32
+    man: bool
+}
+@derive(Copy) @repr(C) pub struct PilotView {
+    v: f32
+    far: f32
+    origin: f32
+    left: f32
+    right: f32
+}
+@derive(Copy) @repr(C) pub struct PilotSignal {
+    remaining: f32
+    speed: f32
+    lane: bool
+    green: bool
+    yellow: bool
+}
+@derive(Copy) @repr(C) pub struct PilotOptions {
+    best: f32 = 1.0e9
+    offset: f32 = 0.0
+    distance: f32 = 99.0
+    speed: f32 = 0.0
+    man: bool = false
+    wall: bool = false
+    count: u32 = 0
+    positions: [f32; 15] = [0.0f32, 1.3, -1.3, 2.6, -2.6, 4.0, -4.0, 5.5, -5.5, 0.65, -0.65, 1.9, -1.9, 3.3, -3.3]
+}
+
+priv fn pilot_separation(b: PilotBlock, start: f32, o: f32, turn: f32) -> f32 {
+    let line = (o - start).fma(smooth(0.0, turn, b.s), start)
+    pilot_abs(b.lat - line)
+}
+
+priv fn pilot_price(mut pick: PilotOptions, q: PilotGuide, eye: PilotView, rows: [PilotBlock],
+                    off: f32, o: f32, wall: f32) -> f32 {
+    let turn = clamp(eye.v * 0.9, 7.0, 26.0)
+    let s = 99.0f32
+    let w = 0.0f32
+    let man = false
+    for i in 0u64..rows.len() {
+        let b = rows[i]
+        if b.s < s && pilot_separation(b, eye.origin, o, turn) < b.half {
+            s = b.s
+            w = b.w
+            man = b.man
+        }
+    }
+    let blocked = wall < s
+    if blocked {
+        s = wall
+        w = 0.0
+        man = false
+    }
+    let outside = std.f32.max(0.0, std.f32.max(o - eye.right, eye.left - o))
+    let penalty = pilot_abs(o).fma(0.25, pilot_abs(o - off) * 0.35)
+    let cost = outside.fma(if q.rude { 1.3 } else { 6.0 }, penalty)
+    if s < 98.0 {
+        let factor = if man && q.rude { 5.0f32 } else { 16.0f32 }
+        cost += factor.fma(1.0 - s / (eye.far + 6.0), std.f32.max(0.0, eye.v - std.f32.max(0.0, w)) * 0.5)
+    }
+    if cost < pick.best {
+        pick.best = cost
+        pick.offset = o
+        pick.distance = s
+        pick.speed = w
+        pick.man = man
+        pick.wall = blocked
+    }
+    s
+}
+
+// Ask for the additional world rays only when the present line is not clear.
+@export("grid_pilot_options")
+pub fn pilot_options(q: PilotGuide, eye: PilotView, rows: [PilotBlock], off: f32, wall: f32) -> PilotOptions {
+    let pick = PilotOptions {}
+    let s = pilot_price(mut pick, q, eye, rows, off, off, wall)
+    if !(s > 98.0 && pilot_abs(off) < 0.2) { pick.count = if q.two { 15 } else { 9 } }
+    pick
+}
+
+@export("grid_pilot_scan")
+pub fn pilot_scan(mut p: PilotState, q: PilotGuide, eye: PilotView, rows: [PilotBlock],
+                  mut pick: PilotOptions, walls: [f32], signal: PilotSignal) -> bool needs { Math } {
+    if pick.count.to_u64() != walls.len() || walls.len() > pick.positions.len() { return false }
+    let ease = 99.0f32
+    if pick.count == 0 {
+        p.swerve = 0.0
+        p.shut = false
+    } else {
+        for i in 0u64..walls.len() {
+            let o = pick.positions[i]
+            pilot_price(mut pick, q, eye, rows, p.off, o, walls[i])
+        }
+        p.swerve = pick.offset
+        p.shut = pick.wall
+        let over = pilot_abs(pick.offset - p.off)
+        if over > 1.0 && eye.v > 9.0 {
+            ease = std.f32.max(8.0, over.fma(if q.two { -2.2 } else { -1.2 }, eye.v))
+        }
+    }
+    p.hold = 99.0
+    if pick.distance < 98.0 {
+        let a = std.f32.max(0.0, pick.speed)
+        let gap = std.f32.max(0.0, q.half.fma(-0.7, pick.distance) - (if q.rude { 0.8 } else { 2.4 }))
+        p.hold = Math.sqrt(a.fma(a, 2.0 * q.brk * 0.8 * gap))
+        if q.rude && !pick.man && !q.two { p.hold = std.f32.max(p.hold, 4.5) }
+        if q.rude && pick.man { p.hold = std.f32.max(p.hold, 6.0) }
+    }
+    p.hold = std.f32.min(p.hold, ease)
+    if q.two && q.rude {
+        let turn = clamp(eye.v * 0.9, 7.0, 26.0)
+        for i in 0u64..rows.len() {
+            let b = rows[i]
+            if b.s < eye.v.fma(0.9, 4.0) && !b.man {
+                let gap = pilot_separation(b, eye.origin, pick.offset, turn) - b.half
+                if gap < 0.9 {
+                    let pass = std.f32.max(0.0, gap).fma(7.0, std.f32.max(4.5, b.w + 3.5))
+                    p.hold = std.f32.min(p.hold, pass)
+                }
+            }
+        }
+    }
+    p.stop = 1.0e9
+    if !q.rude && signal.lane {
+        let left = signal.remaining - q.half - 0.6
+        let beyond = if signal.yellow { eye.v * eye.v / (2.0 * q.brk) } else { -1.5 }
+        if !signal.green && left > beyond { p.stop = std.f32.max(0.0, left) }
+        if signal.speed * 1.15 < p.hold { p.hold = signal.speed * 1.15 }
+    }
+    true
+}
+
+test "pilot does not stop at exact yellow threshold and refuses missing rays" {
+    provide { Math } {
+        let q = PilotGuide { lat: 4.0, brk: 5.0, half: 2.0, wide: 1.0, top: 20.0, lead: 0.0, across: 0.0,
+                             predict: 0.0, reach: 5.0, two: false, rude: false, survey: true }
+        let eye = PilotView { v: 10.0, far: 20.0, origin: 0.0, left: -2.0, right: 2.0 }
+        let rows = [PilotBlock { s: 14.0, lat: 0.0, half: 1.0, w: 0.0, man: true }]
+        let p = PilotState {}
+        let signal = PilotSignal { remaining: 12.6, speed: 10.0, lane: true, green: false, yellow: true }
+        let pick = pilot_options(q, eye, rows, 0.0, 99.0)
+        assert pick.count == 9
+        assert !pilot_scan(mut p, q, eye, rows, mut pick, [99.0f32; 8], signal)
+        assert p.hold == 99.0
+        assert pilot_scan(mut p, q, eye, rows, mut pick, [99.0f32; 9], signal)
+        assert p.stop == 1.0e9 && p.swerve == 1.3 && p.hold <= 11.5
+        signal.remaining = 13.0
+        assert pilot_scan(mut p, q, eye, rows, mut pick, [99.0f32; 9], signal)
+        assert p.stop > 10.0 && p.stop < 11.0
+    }
+}
+
+// The route budget is shared by all pilots. A changed simulation time opens
+// exactly two searches. Visible goals consume neither slot.
+@repr(C) pub struct PilotBudget {
+    busy: f32 = -1.0
+    left: i32 = 0
+}
+@derive(Copy) @repr(C) pub struct PilotCourse {
+    now: f32
+    way: i32
+    direct: bool
+    speed: f32
+    target: f32
+    distance: f32
+    moved: f32
+    drift: f32
+    travelled: f32
+    short_path: bool
+    at_end: bool
+}
+@derive(Copy) @repr(C) pub struct PilotRoute {
+    extend: f32
+    search: bool
+}
+
+@export("grid_pilot_route")
+pub fn pilot_route(mut budget: PilotBudget, p: PilotState, r: PilotCourse) -> PilotRoute {
+    let extend = 0.0f32
+    if r.way > PILOT_RAM && r.target > 3.0 && r.direct {
+        extend = std.f32.max(6.0, r.speed * 0.55)
+    } else if r.distance < 9.0 && r.way != PILOT_GO && r.target > 3.0 {
+        extend = 6.0
+    }
+    if budget.busy != r.now {
+        budget.busy = r.now
+        budget.left = 2
+    }
+    let lost = r.short_path || (r.at_end && r.distance > 12.0) || (r.drift > 11.0 && r.speed > 1.0)
+    let outdated = p.again < 0.0 && (pilot_abs(p.swerve) < 0.5 || p.wall > 1.2) &&
+                   (r.moved > 10.0 || r.travelled > 170.0)
+    let search = !r.direct && budget.left > 0 && (outdated || (lost && p.again < 1.3))
+    if search { budget.left -= 1 }
+    PilotRoute { extend, search }
+}
+
+test "all pilots share the same two-search budget per simulation tick" {
+    let budget = PilotBudget {}
+    let p = PilotState {}
+    let r = PilotCourse { now: 1.0, way: 3, direct: true, speed: 20.0, target: 4.0, distance: 7.0,
+                          moved: 0.0, drift: 0.0, travelled: 0.0, short_path: true, at_end: true }
+    let visible = pilot_route(mut budget, p, r)
+    assert !visible.search && visible.extend == 11.0 && budget.left == 2
+    r.direct = false
+    assert pilot_route(mut budget, p, r).search
+    assert pilot_route(mut budget, p, r).search
+    assert !pilot_route(mut budget, p, r).search
+    r.now = 1.1
+    assert pilot_route(mut budget, p, r).search && budget.left == 1
+}

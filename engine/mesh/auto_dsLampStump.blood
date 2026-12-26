@@ -1,0 +1,732 @@
+namespace mesh
+
+priv fn dsLampStump_ls_clamp(x: f32, lo: f32, hi: f32) -> f32 {
+    if !(x >= lo) { lo } else if x > hi { hi } else { x }
+}
+
+priv fn dsLampStump_ls_lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn dsLampStump_ls_exp(x: f32) -> f32 needs { Extra } {
+    Extra.power(2.718281828, x)
+}
+
+priv fn dsLampStump_ls_rot_x(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, t), z: v(0.0, -t, c), p: zero() }
+}
+
+priv fn dsLampStump_ls_rot_z_neg(p: V3, a: f32) -> V3 needs { Geometry } {
+    let c = Geometry.cos(a)
+    let s = Geometry.sin(a)
+    v(p.x * c + p.y * s, -p.x * s + p.y * c, p.z)
+}
+
+priv fn dsLampStump_ls_pier_to_imp(p: V3) -> V3 needs { Geometry } {
+    add(v(0.01, -0.045, 0.0), dsLampStump_ls_rot_z_neg(p, 0.18))
+}
+
+priv fn dsLampStump_ls_plate_to_pier(p: V3) -> V3 needs { Geometry } {
+    add(v(0.145, 0.085, 0.0), dsLampStump_ls_rot_z_neg(v(p.x - 0.145, p.y, p.z), 0.17))
+}
+
+priv fn dsLampStump_ls_plate_to_imp(p: V3) -> V3 needs { Geometry } {
+    dsLampStump_ls_pier_to_imp(dsLampStump_ls_plate_to_pier(p))
+}
+
+priv fn dsLampStump_ls_soil_y(x: f32, z: f32) -> f32 needs { Geometry } {
+    let d = Geometry.sqrt(x * x + z * z)
+    let t = dsLampStump_ls_clamp(d / 0.25, 0.0, 1.0)
+    -0.095 + 0.080 * t * t
+}
+
+priv fn dsLampStump_ls_surf_y(x: f32, z: f32) -> f32 needs { Geometry } {
+    let d = Geometry.sqrt(x * x + z * z)
+    if d < 0.205 { return dsLampStump_ls_soil_y(x, z) }
+    if d < 0.315 { return 0.015 }
+    0.002
+}
+
+priv fn dsLampStump_ls_soil_pt(mut g: gridlock.Rng, ir: i32, ia: i32, fused: bool) -> V3 needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let r_val = if ir == 0 { 0.245f32 } else if ir == 1 { 0.185f32 } else if ir == 2 { 0.115f32 } else { 0.040f32 }
+    let a = ia.to_f32() * tau / 18.0
+    let rr = r_val * (1.0 + 0.06 * Geometry.sin(a * 3.0 + 0.5))
+    let x = Geometry.cos(a) * rr
+    let z = Geometry.sin(a) * rr
+    let y = if ir == 0 {
+        -0.010f32
+    } else {
+        dsLampStump_ls_soil_y(x, z) + draw(mut g, -0.005, 0.005, fused)
+    }
+    v(x, y, z)
+}
+
+@derive(Copy) struct dsLampStump_LsSidewalkCol {
+    o_top: V3
+    i_top: V3
+    o_bot: V3
+    i_bot: V3
+}
+
+priv fn dsLampStump_ls_sidewalk_col(mut g: gridlock.Rng, i: i32, fused: bool) -> dsLampStump_LsSidewalkCol needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let a = i.to_f32() * tau / 32.0
+    let ca = Geometry.cos(a)
+    let sa = Geometry.sin(a)
+    let w1 = 0.032 * Geometry.sin(a * 3.0 + 0.4) + 0.022 * Geometry.cos(a * 5.0 - 0.8)
+    let w2 = 0.014 * Geometry.sin(a * 9.0 + 1.3) + draw(mut g, -0.014, 0.014, fused)
+    let wave = w1 + w2
+    let r_out = dsLampStump_ls_clamp(0.302 + wave, 0.24, 0.36)
+    let in_bias = if ca < 0.0 { -ca * 0.020 } else { -0.008 }
+    let r_in = dsLampStump_ls_clamp(0.194 + in_bias + draw(mut g, -0.006, 0.006, fused), 0.165, r_out - 0.042)
+    let heave = larger(0.0, ca) * 0.022
+    let y_in = 0.012 + heave + 0.003 * Geometry.sin(a * 4.0 + 0.2)
+    let y_out = 0.006 + heave * 0.18 + 0.003 * Geometry.cos(a * 3.0 - 0.5)
+    dsLampStump_LsSidewalkCol {
+        o_top: v(ca * r_out, y_out, sa * r_out)
+        i_top: v(ca * r_in, y_in, sa * r_in)
+        o_bot: v(ca * r_out, -0.024, sa * r_out)
+        i_bot: v(ca * r_in, -0.028, sa * r_in)
+    }
+}
+
+priv fn dsLampStump_ls_pier_pt(mut g: gridlock.Rng, j: i32, i: i32, fused: bool) -> V3 needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let p_y = if j == 0 { -0.125f32 } else if j == 1 { -0.030f32 } else if j == 2 { 0.055f32 } else { 0.085f32 }
+    let p_r = if j == 0 { 0.236f32 } else if j == 1 { 0.224f32 } else if j == 2 { 0.214f32 } else { 0.198f32 }
+    let a = i.to_f32() * tau / 18.0
+    let ca = Geometry.cos(a)
+    let sa = Geometry.sin(a)
+    let spall = if j >= 2 && ca < -0.35 && sa > 0.25 { 0.036 * (-ca - 0.3) } else { 0.0 }
+    let rear_chip = if j == 3 && ca < -0.55 { 0.015 * (-ca - 0.5) } else { 0.0 }
+    let rr = p_r - spall + draw(mut g, -0.008, 0.008, fused)
+    let y_jit = if j == 3 { draw(mut g, -0.003, 0.002, fused) } else { 0.0 }
+    let yy = p_y - rear_chip * 0.8 - spall * 0.45 + y_jit
+    v(ca * rr, yy, sa * rr)
+}
+
+priv fn dsLampStump_ls_chunk_pt(mut g: gridlock.Rng, rad: V3, y_val: f32, r_val: f32, i: i32, fused: bool) -> V3 needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let a = i.to_f32() * tau / 6.0 + draw(mut g, -0.18, 0.18, fused)
+    let kr = r_val * draw(mut g, 0.82, 1.18, fused)
+    let yy = y_val + draw(mut g, -0.16, 0.16, fused) * rad.y
+    v(Geometry.cos(a) * rad.x * kr, yy, Geometry.sin(a) * rad.z * kr)
+}
+
+priv fn dsLampStump_ls_add_chunk(
+    mut m: Builder,
+    mut out: [Command],
+    mut r: gridlock.Rng,
+    m_imp: Transform,
+    c: V3,
+    rad: V3,
+    rx: f32,
+    ry: f32,
+    rz: f32,
+    mat: Finish,
+    fused: bool
+) needs { Geometry } {
+    let xf0 = compose(m_imp, trans(c), fused)
+    let xf1 = compose(xf0, rot_y(ry), fused)
+    let xf2 = compose(xf1, dsLampStump_ls_rot_x(rx), fused)
+    m.xf = compose(xf2, rot_z(rz), fused)
+    m.st = mat
+
+    let y0 = -rad.y * draw(mut r, 0.82, 1.0, fused)
+    let y1 = rad.y * draw(mut r, -0.18, 0.22, fused)
+    let y2 = rad.y * draw(mut r, 0.75, 1.02, fused)
+    let r0 = draw(mut r, 0.68, 0.88, fused)
+    let r1 = draw(mut r, 0.92, 1.12, fused)
+    let r2 = draw(mut r, 0.62, 0.86, fused)
+    let ring: [[V3; 6]; 3] = [[zero(); 6]; 3]
+    let heights = [y0, y1, y2]
+    let radii = [r0, r1, r2]
+    for j in 0u64..3u64 {
+        for k in 0u64..6u64 {
+            ring[j][k] = dsLampStump_ls_chunk_pt(mut r, rad, heights[j], radii[j], k.to_i32(), fused)
+        }
+    }
+
+    for j in 0u64..2u64 {
+        for i in 0u64..6u64 {
+            let ni = (i + 1u64) % 6u64
+            mb_quad(mut m, mut out, ring[j][i], ring[j + 1u64][i],
+                    ring[j + 1u64][ni], ring[j][ni])
+        }
+    }
+
+    let t0 = ring[2][0]
+    let t1 = ring[2][1]
+    let t2 = ring[2][2]
+    let t3 = ring[2][3]
+    let t4 = ring[2][4]
+    let t5 = ring[2][5]
+    mb_quad(mut m, mut out, t0, t3, t2, t1)
+    mb_quad(mut m, mut out, t0, t5, t4, t3)
+
+    let b0 = ring[0][0]
+    let b1 = ring[0][1]
+    let b2 = ring[0][2]
+    let b3 = ring[0][3]
+    let b4 = ring[0][4]
+    let b5 = ring[0][5]
+    mb_quad(mut m, mut out, b0, b1, b2, b3)
+    mb_quad(mut m, mut out, b0, b3, b4, b5)
+}
+
+@derive(Copy) struct dsLampStump_LsFlangeCol {
+    o_top: V3
+    o_bot: V3
+    i_top: V3
+    i_bot: V3
+}
+
+priv fn dsLampStump_ls_flange_col(i: i32) -> dsLampStump_LsFlangeCol needs { Geometry } {
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+    let plate_thick: f32 = 0.020
+    let r_in: f32 = 0.060
+    let a = i.to_f32() * tau / 16.0 + pi / 16.0
+    let ca = Geometry.cos(a)
+    let sa = Geometry.sin(a)
+    let r_out = smaller(0.174 / larger(absolute(ca), absolute(sa)), 0.214)
+    let bend = if ca < -0.25 { 0.006 * (-ca - 0.25) } else { 0.0 }
+    dsLampStump_LsFlangeCol {
+        o_top: v(ca * r_out, plate_thick + bend, sa * r_out)
+        o_bot: v(ca * r_out, bend, sa * r_out)
+        i_top: v(ca * r_in, plate_thick, sa * r_in)
+        i_bot: v(ca * r_in, 0.0, sa * r_in)
+    }
+}
+
+priv fn dsLampStump_ls_pole_sample(s: f32, phi: f32, r_off: f32) -> V3 needs { Geometry, Extra } {
+    let l_pole: f32 = 0.65
+    let ds = s / 16.0
+    let ang: f32 = 0.0
+    let lat: f32 = 0.0
+    let c = v(0.0, 0.016, 0.0)
+    for j in 0i32..16i32 {
+        let sj = (j.to_f32() + 0.5) / 16.0 * s
+        let u = dsLampStump_ls_clamp((sj - 0.28) / 0.20, 0.0, 1.0)
+        let sm = u * u * (3.0 - 2.0 * u)
+        ang = 0.03 * dsLampStump_ls_clamp(sj / 0.28, 0.0, 1.0) + 0.45 * sm + 0.05 * dsLampStump_ls_clamp((sj - 0.48) / 0.52, 0.0, 1.0)
+        lat = -0.028 * sm
+        let step_dir = norm(v(Geometry.sin(ang), Geometry.cos(ang), lat))
+        c = add(c, scale(step_dir, l_pole * ds))
+    }
+    let t_vec = norm(v(Geometry.sin(ang), Geometry.cos(ang), lat))
+    let b_vec = norm(v(0.0, -t_vec.z, t_vec.y))
+    let n_vec = norm(cross(t_vec, b_vec))
+
+    let d1 = (s - 0.38) / 0.075
+    let d2 = (s - 0.44) / 0.050
+    let kink = dsLampStump_ls_exp(-(d1 * d1))
+    let kink2 = dsLampStump_ls_exp(-(d2 * d2))
+
+    let r_base = dsLampStump_ls_lerp(0.066, 0.060, s)
+    let r_n = r_base * (1.0 - 0.26 * kink - 0.07 * kink2)
+    let r_b = r_base * (1.0 + 0.18 * kink + 0.05 * kink2)
+
+    let cp = Geometry.cos(phi)
+    let sp = Geometry.sin(phi)
+    let cp_pos = if cp > 0.0 { cp * cp } else { 0.0 }
+    let fold = cp_pos * (0.017 * kink - 0.004 * kink2)
+    let ripple = 0.0018 * Geometry.sin(phi * 3.0 + s * 8.0) * dsLampStump_ls_clamp(s - 0.18, 0.0, 1.0)
+    let flare_u = dsLampStump_ls_clamp((s - 0.78) / 0.18, 0.0, 1.0)
+    let flare = flare_u * flare_u * larger(0.0, -Geometry.cos(phi - 0.5)) * 0.022
+
+    let off_n = scale(n_vec, (r_n + r_off - fold + ripple + flare) * cp)
+    let off_b = scale(b_vec, (r_b + r_off + ripple + flare * 0.6) * sp)
+    add(add(c, off_n), off_b)
+}
+
+priv fn dsLampStump_ls_s_cut(phi: f32) -> f32 needs { Geometry } {
+    let s1 = 0.90 + 0.052 * Geometry.sin(phi * 2.0 + 0.8) + 0.040 * Geometry.cos(phi * 3.0 - 0.4)
+    let s2 = 0.028 * Geometry.cos(phi * 5.0 + 1.1) - 0.042 * larger(0.0, Geometry.cos(phi))
+    s1 + s2
+}
+
+priv fn dsLampStump_ls_wire_end(
+    mut m: Builder,
+    mut out: [Command],
+    p0: V3,
+    p1: V3,
+    p2: V3,
+    p3: V3,
+    mat: Finish,
+    mat_copper: Finish,
+    copper: bool
+) needs { Geometry } {
+    m.st = mat
+    let pts = [p0, p1, p2, p3]
+    mb_tube(mut m, mut out, pts, 0.0038, 5)
+    if copper {
+        let d = norm(sub(p3, p2))
+        let s1 = norm(cross(d, v(0.0, 1.0, 0.0)))
+        let s2 = norm(cross(d, s1))
+        m.st = mat_copper
+        let strand1 = [
+            p3,
+            add(add(p3, scale(d, 0.018)), scale(s1, 0.007)),
+            add(add(p3, scale(d, 0.034)), scale(s1, 0.012))
+        ]
+        let strand2 = [
+            p3,
+            sub(add(p3, scale(d, 0.016)), scale(s2, 0.008)),
+            sub(add(p3, scale(d, 0.030)), scale(s2, 0.015))
+        ]
+        mb_tube(mut m, mut out, strand1, 0.0014, 4)
+        mb_tube(mut m, mut out, strand2, 0.0014, 4)
+    }
+}
+
+priv fn model_dsLampStump(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+    let x0 = m.xf
+    let r = gridlock.rng_seed(4109u32)
+    let yaw: f32 = 0.24
+    let m_imp = compose(x0, rot_y(-yaw), fused)
+
+    let mat_sidewalk      = finish(0xb0aa9eu32, 14, 0.87, 0.0, 0.00)
+    let mat_sidewalk_edge = finish(0x9d978bu32, 26, 0.93, 0.0, 0.00)
+    let mat_crack         = finish(0x4c4842u32, 26, 0.96, 0.0, 0.00)
+    let mat_soil          = finish(0x43372bu32, 26, 0.97, 0.0, 0.00)
+    let mat_concrete      = finish(0xa09a8eu32, 14, 0.89, 0.0, 0.00)
+    let mat_concrete_raw  = finish(0xb5afa3u32, 26, 0.93, 0.0, 0.00)
+    let mat_concrete_dark = finish(0x7c776eu32, 14, 0.92, 0.0, 0.00)
+    let mat_rebar         = finish(0x693d27u32, 7,  0.86, 0.0, 0.36)
+    let mat_bolt          = finish(0x787671u32, 7,  0.55, 0.0, 0.72)
+    let mat_bolt_rust     = finish(0x6d452bu32, 7,  0.78, 0.0, 0.45)
+    let mat_bolt_break    = finish(0x9b9892u32, 7,  0.45, 0.0, 0.85)
+    let mat_steel_galv    = finish(0x82888eu32, 7,  0.55, 0.0, 0.74)
+    let mat_steel_inner   = finish(0x2a2421u32, 7,  0.90, 0.0, 0.28)
+    let mat_steel_rim     = finish(0x96928cu32, 7,  0.45, 0.0, 0.86)
+    let mat_coat_dark     = finish(0x3b4146u32, 17, 0.64, 0.0, 0.22)
+    let mat_rust          = finish(0x6a3c22u32, 7,  0.85, 0.0, 0.32)
+    let mat_conduit       = finish(0x45484bu32, 23, 0.72, 0.0, 0.00)
+    let mat_cable_blk     = finish(0x1f2225u32, 23, 0.58, 0.0, 0.00)
+    let mat_wire_brn      = finish(0x6f3d23u32, 23, 0.55, 0.0, 0.00)
+    let mat_wire_blu      = finish(0x2b5885u32, 23, 0.55, 0.0, 0.00)
+    let mat_wire_ygn      = finish(0x8b9e30u32, 23, 0.55, 0.0, 0.00)
+    let mat_wire_gry      = finish(0x70757au32, 23, 0.55, 0.0, 0.00)
+    let mat_copper        = finish(0xba6e3cu32, 7,  0.46, 0.0, 0.86)
+    let mat_plastic       = finish(0xb8b2a5u32, 0,  0.68, 0.0, 0.00)
+
+    let pier_orig = v(0.01, -0.045, 0.0)
+    let pier_tilt: f32 = 0.18
+    let pier_top_y: f32 = 0.085
+    let plate_extra: f32 = 0.17
+    let hinge_local = v(0.145, pier_top_y, 0.0)
+
+    let m_pier = compose(compose(m_imp, trans(pier_orig), fused), rot_z(-pier_tilt), fused)
+    let m_plate = compose(
+        compose(compose(m_pier, trans(hinge_local), fused), rot_z(-plate_extra), fused),
+        trans(v(-hinge_local.x, 0.0, 0.0)),
+        fused
+    )
+
+    // Build each ring once in source order. The rubble shares this RNG stream.
+    // 1. Soil crater pit + sealed center floor (tucked inside sidewalk collar)
+    m.xf = m_imp
+    m.st = mat_soil
+    let soil: [[V3; 18]; 4] = [[zero(); 18]; 4]
+    for row in 0u64..4u64 {
+        for col in 0u64..18u64 {
+            soil[row][col] = dsLampStump_ls_soil_pt(mut r, row.to_i32(), col.to_i32(), fused)
+        }
+    }
+    for ir in 0i32..3i32 {
+        for ia in 0i32..18i32 {
+            let na = (ia + 1) % 18
+            mb_quad(
+                mut m, mut out,
+                soil[(ir).to_u64()][ia.to_u64()],
+                soil[(ir + 1).to_u64()][ia.to_u64()],
+                soil[(ir + 1).to_u64()][na.to_u64()],
+                soil[(ir).to_u64()][na.to_u64()]
+            )
+        }
+    }
+    mb_cyl(mut m, mut out, v(0.0, -0.106, 0.0), v(0.0, -0.090, 0.0), 0.046, 0.046, 10, true)
+
+    // 2. Continuous broken NY sidewalk concrete collar (32 edges, 3 cracks)
+    m.st = mat_sidewalk
+    let collar: [dsLampStump_LsSidewalkCol; 32] = [dsLampStump_LsSidewalkCol { o_top: zero(), i_top: zero(), o_bot: zero(), i_bot: zero() }; 32]
+    for k in 0u64..32u64 {
+        collar[k] = dsLampStump_ls_sidewalk_col(mut r, k.to_i32(), fused)
+    }
+    for i in 0i32..32i32 {
+        let ni = (i + 1) % 32
+        let c0 = collar[i.to_u64()]
+        let c1 = collar[ni.to_u64()]
+        mb_quad(mut m, mut out, c0.o_top, c0.i_top, c1.i_top, c1.o_top)
+    }
+    m.st = mat_sidewalk_edge
+    for i in 0i32..32i32 {
+        let ni = (i + 1) % 32
+        let c0 = collar[i.to_u64()]
+        let c1 = collar[ni.to_u64()]
+        mb_quad(mut m, mut out, c0.o_bot, c0.o_top, c1.o_top, c1.o_bot)
+        mb_quad(mut m, mut out, c0.i_bot, c1.i_bot, c1.i_top, c0.i_top)
+    }
+    m.st = mat_crack
+    let c_idx = [2i32, 13, 23]
+    let zig = [
+        0.25f32, 0.72, 0.35, 0.62,
+        0.68f32, 0.28, 0.64, 0.38,
+        0.32f32, 0.78, 0.42, 0.70
+    ]
+    for c in 0u64..3u64 {
+        let i0 = c_idx[c]
+        let i1 = (i0 + 1) % 32
+        let col0 = collar[i0.to_u64()]
+        let col1 = collar[i1.to_u64()]
+        let u0 = zig[c * 4u64]
+        let u1 = zig[c * 4u64 + 1u64]
+        let u2 = zig[c * 4u64 + 2u64]
+        let u3 = zig[c * 4u64 + 3u64]
+        let p0 = add(blend(blend(col0.i_top, col1.i_top, u0), blend(col0.o_top, col1.o_top, u0), 0.0), v(0.0, 0.0014, 0.0))
+        let p1 = add(blend(blend(col0.i_top, col1.i_top, u1), blend(col0.o_top, col1.o_top, u1), 1.0 / 3.0), v(0.0, 0.0014, 0.0))
+        let p2 = add(blend(blend(col0.i_top, col1.i_top, u2), blend(col0.o_top, col1.o_top, u2), 2.0 / 3.0), v(0.0, 0.0014, 0.0))
+        let p3 = add(blend(blend(col0.i_top, col1.i_top, u3), blend(col0.o_top, col1.o_top, u3), 1.0), v(0.0, 0.0014, 0.0))
+        let crack_pts = [p0, p1, p2, p3]
+        mb_tube(mut m, mut out, crack_pts, 0.0030, 4)
+    }
+
+    // 3. Tilted concrete foundation pier with chipped -X/+Z corner
+    m.xf = m_pier
+    let pier: [[V3; 18]; 4] = [[zero(); 18]; 4]
+    for row in 0u64..4u64 {
+        for col in 0u64..18u64 {
+            pier[row][col] = dsLampStump_ls_pier_pt(mut r, row.to_i32(), col.to_i32(), fused)
+        }
+    }
+    for j in 0i32..3i32 {
+        for i in 0i32..18i32 {
+            let ni = (i + 1) % 18
+            let mid_a = i.to_f32() * tau / 18.0
+            let raw_face = j >= 1 && Geometry.cos(mid_a) < -0.3 && Geometry.sin(mid_a) > 0.15
+            m.st = if raw_face { mat_concrete_raw } else { mat_concrete }
+            mb_quad(
+                mut m, mut out,
+                pier[(j).to_u64()][i.to_u64()],
+                pier[(j + 1).to_u64()][i.to_u64()],
+                pier[(j + 1).to_u64()][ni.to_u64()],
+                pier[(j).to_u64()][ni.to_u64()]
+            )
+        }
+    }
+    m.st = mat_concrete
+    for i in 0i32..18i32 {
+        let ni = (i + 1) % 18
+        let a0 = i.to_f32() * tau / 18.0
+        let a1 = ni.to_f32() * tau / 18.0
+        let c0 = v(Geometry.cos(a0) * 0.028, pier_top_y - 0.004, Geometry.sin(a0) * 0.028)
+        let c1 = v(Geometry.cos(a1) * 0.028, pier_top_y - 0.004, Geometry.sin(a1) * 0.028)
+        mb_quad(mut m, mut out, pier[3][i.to_u64()], c0, c1, pier[3][ni.to_u64()])
+    }
+
+    // 4. Concrete chunks & small rubble, all strictly within 0.42 m radius
+    let cx  = [-0.24f32, -0.28, -0.18,  0.22,  0.26,  0.04, -0.30,  0.31]
+    let cz  = [ 0.14f32, -0.04, -0.22,  0.19, -0.15, -0.27,  0.19,  0.05]
+    let crx = [ 0.072f32, 0.068, 0.066, 0.064, 0.066, 0.062, 0.056, 0.058]
+    let cry = [ 0.048f32, 0.046, 0.044, 0.040, 0.044, 0.038, 0.036, 0.034]
+    let crz = [ 0.060f32, 0.062, 0.056, 0.054, 0.056, 0.052, 0.048, 0.046]
+    let c_mat = [1i32, 0, 1, 2, 0, 2, 1, 0]
+    for i in 0u64..8u64 {
+        let gy = dsLampStump_ls_surf_y(cx[i], cz[i])
+        let cm = if c_mat[i] == 0 { mat_concrete } else if c_mat[i] == 1 { mat_concrete_raw } else { mat_concrete_dark }
+        let rx = draw(mut r, -0.30, 0.30, fused)
+        let ry = draw(mut r, 0.0, tau, fused)
+        let rz = draw(mut r, -0.30, 0.30, fused)
+        dsLampStump_ls_add_chunk(
+            mut m, mut out, mut r, m_imp,
+            v(cx[i], gy + cry[i] * 0.36, cz[i]),
+            v(crx[i], cry[i], crz[i]),
+            rx, ry, rz, cm, fused
+        )
+    }
+    for i in 0i32..10i32 {
+        let a = i.to_f32() * tau / 10.0 + draw(mut r, -0.22, 0.22, fused)
+        let d = draw(mut r, 0.20, 0.355, fused)
+        let x = Geometry.cos(a) * d
+        let z = Geometry.sin(a) * d
+        let s = draw(mut r, 0.020, 0.036, fused)
+        let sx = s * draw(mut r, 0.9, 1.25, fused)
+        let sz = s * draw(mut r, 0.8, 1.15, fused)
+        let rx = draw(mut r, -0.45, 0.45, fused)
+        let ry = draw(mut r, 0.0, tau, fused)
+        let rz = draw(mut r, -0.45, 0.45, fused)
+        let cm = if i % 3 == 0 { mat_concrete_raw } else { mat_concrete_dark }
+        dsLampStump_ls_add_chunk(
+            mut m, mut out, mut r, m_imp,
+            v(x, dsLampStump_ls_surf_y(x, z) + s * 0.28, z),
+            v(sx, s * 0.65, sz),
+            rx, ry, rz, cm, fused
+        )
+    }
+
+    // 5. Exposed rusty rebar stubs from torn -X pier side
+    m.xf = m_pier
+    m.st = mat_rebar
+    let rb0 = [v(-0.14, 0.00, 0.12), v(-0.22, 0.03, 0.15), v(-0.28, 0.05, 0.14), v(-0.33, 0.04, 0.11), v(-0.36, 0.02, 0.09)]
+    let rb1 = [v(-0.16, -0.02, 0.02), v(-0.23, 0.01, 0.03), v(-0.29, 0.04, 0.00), v(-0.33, 0.06, -0.03), v(-0.35, 0.05, -0.05)]
+    let rb2 = [v(-0.14, 0.01, -0.11), v(-0.20, 0.03, -0.15), v(-0.26, 0.04, -0.18), v(-0.30, 0.02, -0.20), v(-0.32, 0.00, -0.21)]
+    mb_tube(mut m, mut out, rb0, 0.0065, 5)
+    mb_tube(mut m, mut out, rb1, 0.0060, 5)
+    mb_tube(mut m, mut out, rb2, 0.0060, 5)
+
+    // 6. Anchor bolts (2 front intact, 1 rear bent/stretched, 1 rear sheared + loose nut)
+    let bx = [0.112f32, 0.112, -0.112, -0.112]
+    let bz = [-0.112f32, 0.112, -0.112, 0.112]
+    let plate_thick: f32 = 0.020
+    for i in 0u64..3u64 {
+        let p_base = v(bx[i], pier_top_y - 0.055, bz[i])
+        let p_top_plate = dsLampStump_ls_plate_to_pier(v(bx[i], plate_thick, bz[i]))
+        let p_tip = dsLampStump_ls_plate_to_pier(v(bx[i], plate_thick + 0.038, bz[i]))
+        let p_wash = dsLampStump_ls_plate_to_pier(v(bx[i], plate_thick + 0.005, bz[i]))
+        let p_nut1 = dsLampStump_ls_plate_to_pier(v(bx[i], plate_thick + 0.024, bz[i]))
+        if i == 2u64 {
+            let p_mid = v(bx[i] + 0.006, pier_top_y + 0.020, bz[i])
+            m.st = mat_bolt_rust
+            mb_cyl(mut m, mut out, p_base, p_mid, 0.0105, 0.0105, 8, false)
+            m.st = mat_bolt
+            mb_cyl(mut m, mut out, p_mid, p_tip, 0.0102, 0.0102, 8, true)
+        } else {
+            m.st = mat_bolt
+            mb_cyl(mut m, mut out, p_base, p_tip, 0.0105, 0.0105, 8, true)
+        }
+        m.st = if i == 2u64 { mat_bolt_rust } else { mat_bolt }
+        mb_cyl(mut m, mut out, p_top_plate, p_wash, 0.021, 0.020, 8, true)
+        m.st = mat_bolt_rust
+        mb_cyl(mut m, mut out, p_wash, p_nut1, 0.017, 0.017, 6, true)
+    }
+    let s0 = v(bx[3], pier_top_y - 0.055, bz[3])
+    let s1 = v(bx[3] + 0.005, pier_top_y + 0.002, bz[3] - 0.003)
+    let s2 = v(bx[3] + 0.020, pier_top_y + 0.024, bz[3] - 0.006)
+    m.st = mat_bolt_rust
+    let shear_pts = [s0, s1, s2]
+    mb_tube(mut m, mut out, shear_pts, 0.0102, 6)
+    m.st = mat_bolt_break
+    mb_cyl(mut m, mut out, sub(s2, v(0.002, 0.003, 0.0)), add(s2, v(0.002, 0.003, 0.0)), 0.010, 0.009, 6, true)
+
+    m.xf = m_imp
+    let lx: f32 = -0.22
+    let lz: f32 = 0.22
+    let ly = dsLampStump_ls_surf_y(lx, lz) + 0.006
+    m.st = mat_bolt
+    mb_cyl(mut m, mut out, v(lx, ly, lz), v(lx + 0.022, ly + 0.005, lz - 0.010), 0.020, 0.020, 8, true)
+    m.st = mat_bolt_rust
+    mb_cyl(mut m, mut out, v(lx + 0.004, ly + 0.003, lz - 0.002), v(lx + 0.021, ly + 0.012, lz - 0.009), 0.016, 0.016, 6, true)
+    m.st = mat_bolt_break
+    mb_cyl(mut m, mut out, v(lx - 0.012, ly - 0.002, lz + 0.005), v(lx + 0.026, ly + 0.010, lz - 0.012), 0.010, 0.010, 6, true)
+
+    // 7. Steel octagonal flange plate, stepped collar, 4 gussets & welds
+    m.xf = m_plate
+    m.st = mat_coat_dark
+    for i in 0i32..16i32 {
+        let ni = (i + 1) % 16
+        let c0 = dsLampStump_ls_flange_col(i)
+        let c1 = dsLampStump_ls_flange_col(ni)
+        mb_quad(mut m, mut out, c0.o_top, c0.i_top, c1.i_top, c1.o_top)
+        mb_quad(mut m, mut out, c0.o_bot, c1.o_bot, c1.i_bot, c0.i_bot)
+        mb_quad(mut m, mut out, c0.o_bot, c0.o_top, c1.o_top, c1.o_bot)
+        mb_quad(mut m, mut out, c0.i_bot, c1.i_bot, c1.i_top, c0.i_top)
+    }
+    m.st = mat_coat_dark
+    mb_cyl(mut m, mut out, v(0.0, 0.016, 0.0), v(0.0, 0.118, 0.0), 0.077, 0.072, 16, true)
+    m.st = mat_rust
+    mb_cyl(mut m, mut out, v(0.0, 0.019, 0.0), v(0.0, 0.032, 0.0), 0.083, 0.080, 16, false)
+    for k in 0i32..4i32 {
+        m.xf = compose(m_plate, rot_y(k.to_f32() * pi * 0.5), fused)
+        let hw: f32 = 0.0055
+        let gx0: f32 = 0.058
+        let gx1: f32 = 0.146
+        let gy0: f32 = 0.018
+        let gy_toe: f32 = 0.038
+        let gy1: f32 = 0.132
+        let bk = if k == 0 { 0.012f32 } else { 0.0f32 }
+        let p0 = v(gx0, gy0, hw)
+        let p1 = v(gx1, gy0, hw)
+        let p2 = v(gx1, gy_toe, hw + bk * 0.35)
+        let p3 = v(gx0 + 0.014, gy1 - bk * 0.5, hw + bk)
+        let q0 = v(gx0, gy0, -hw)
+        let q1 = v(gx1, gy0, -hw)
+        let q2 = v(gx1, gy_toe, -hw + bk * 0.35)
+        let q3 = v(gx0 + 0.014, gy1 - bk * 0.5, -hw + bk)
+        m.st = mat_coat_dark
+        mb_quad(mut m, mut out, p0, p1, p2, p3)
+        mb_quad(mut m, mut out, q0, q3, q2, q1)
+        mb_quad(mut m, mut out, p1, q1, q2, p2)
+        mb_quad(mut m, mut out, p2, q2, q3, p3)
+        mb_quad(mut m, mut out, p3, q3, v(gx0, gy1, -hw), v(gx0, gy1, hw))
+        m.st = mat_rust
+        mb_cyl(mut m, mut out, v(0.068, 0.022, 0.0), v(0.144, 0.022, 0.0), 0.008, 0.008, 6, true)
+    }
+
+    // 8. Kinked double-walled torn steel lamp pole (~0.60 m total height)
+    m.xf = m_plate
+    let wall: f32 = 0.0048
+    for ir in 0i32..17i32 {
+        m.st = if ir < 2 { mat_coat_dark } else { mat_steel_galv }
+        let t0 = ir.to_f32() / 17.0
+        let t1 = (ir + 1).to_f32() / 17.0
+        for ic in 0i32..22i32 {
+            let nc = (ic + 1) % 22
+            let phi0 = ic.to_f32() * tau / 22.0
+            let phi1 = nc.to_f32() * tau / 22.0
+            let sc0 = dsLampStump_ls_s_cut(phi0)
+            let sc1 = dsLampStump_ls_s_cut(phi1)
+            mb_quad(
+                mut m, mut out,
+                dsLampStump_ls_pole_sample(sc0 * t0, phi0, 0.0),
+                dsLampStump_ls_pole_sample(sc0 * t1, phi0, 0.0),
+                dsLampStump_ls_pole_sample(sc1 * t1, phi1, 0.0),
+                dsLampStump_ls_pole_sample(sc1 * t0, phi1, 0.0)
+            )
+        }
+    }
+    m.st = mat_steel_inner
+    for ir in 0i32..5i32 {
+        let t0 = 0.62 + 0.38 * (ir.to_f32() / 5.0)
+        let t1 = 0.62 + 0.38 * ((ir + 1).to_f32() / 5.0)
+        for ic in 0i32..22i32 {
+            let nc = (ic + 1) % 22
+            let phi0 = ic.to_f32() * tau / 22.0
+            let phi1 = nc.to_f32() * tau / 22.0
+            let sc0 = dsLampStump_ls_s_cut(phi0)
+            let sc1 = dsLampStump_ls_s_cut(phi1)
+            mb_quad(
+                mut m, mut out,
+                dsLampStump_ls_pole_sample(sc0 * t0, phi0, -wall),
+                dsLampStump_ls_pole_sample(sc1 * t0, phi1, -wall),
+                dsLampStump_ls_pole_sample(sc1 * t1, phi1, -wall),
+                dsLampStump_ls_pole_sample(sc0 * t1, phi0, -wall)
+            )
+        }
+    }
+    m.st = mat_steel_rim
+    for ic in 0i32..22i32 {
+        let nc = (ic + 1) % 22
+        let phi0 = ic.to_f32() * tau / 22.0
+        let phi1 = nc.to_f32() * tau / 22.0
+        let sc0 = dsLampStump_ls_s_cut(phi0)
+        let sc1 = dsLampStump_ls_s_cut(phi1)
+        mb_quad(
+            mut m, mut out,
+            dsLampStump_ls_pole_sample(sc0, phi0, 0.0),
+            dsLampStump_ls_pole_sample(sc0, phi0, -wall),
+            dsLampStump_ls_pole_sample(sc1, phi1, -wall),
+            dsLampStump_ls_pole_sample(sc1, phi1, 0.0)
+        )
+    }
+
+    // Torn maintenance hatch frame on +Z side & internal terminal block
+    m.st = mat_coat_dark
+    let hatch_l = [dsLampStump_ls_pole_sample(0.54, 1.32, 0.002), dsLampStump_ls_pole_sample(0.72, 1.32, 0.005), dsLampStump_ls_pole_sample(0.84, 1.36, 0.011)]
+    let hatch_r = [dsLampStump_ls_pole_sample(0.54, 1.84, 0.002), dsLampStump_ls_pole_sample(0.72, 1.84, 0.004), dsLampStump_ls_pole_sample(0.82, 1.80, 0.008)]
+    mb_tube(mut m, mut out, hatch_l, 0.0045, 5)
+    mb_tube(mut m, mut out, hatch_r, 0.0045, 5)
+    m.st = mat_rust
+    let hatch_b = [dsLampStump_ls_pole_sample(0.54, 1.32, 0.003), dsLampStump_ls_pole_sample(0.54, 1.58, 0.003), dsLampStump_ls_pole_sample(0.54, 1.84, 0.003)]
+    mb_tube(mut m, mut out, hatch_b, 0.0045, 5)
+
+    let tb_xf = compose(
+        compose(compose(m_plate, trans(dsLampStump_ls_pole_sample(0.83, 2.2, -0.025)), fused), rot_z(-0.55), fused),
+        dsLampStump_ls_rot_x(0.25),
+        fused
+    )
+    m.xf = tb_xf
+    m.st = mat_plastic
+    mb_box(mut m, mut out, zero(), v(0.018, 0.026, 0.012), 0)
+    m.st = mat_bolt
+    mb_cyl(mut m, mut out, v(-0.008, 0.010, 0.010), v(-0.008, 0.010, 0.015), 0.0035, 0.0035, 6, true)
+    mb_cyl(mut m, mut out, v(0.008, 0.010, 0.010), v(0.008, 0.010, 0.015), 0.0035, 0.0035, 6, true)
+
+    // 9. Corrugated conduit & rubber sealing grommet rising out of pier
+    m.xf = m_pier
+    m.st = mat_cable_blk
+    mb_cyl(mut m, mut out, v(0.0, 0.080, 0.0), v(0.0, 0.088, 0.0), 0.036, 0.033, 12, true)
+    m.st = mat_conduit
+    mb_cyl(mut m, mut out, v(0.0, 0.015, 0.0), v(0.0, 0.125, 0.0), 0.027, 0.027, 12, false)
+    for i in 0i32..4i32 {
+        let cy = 0.088 + i.to_f32() * 0.008
+        mb_cyl(mut m, mut out, v(0.0, cy, 0.0), v(0.0, cy + 0.0045, 0.0), 0.031, 0.031, 10, true)
+    }
+
+    // 10. Main armored cable, drooping loop, conductors, copper strands & earthing strap
+    m.xf = m_imp
+    let c_mouth = dsLampStump_ls_plate_to_imp(dsLampStump_ls_pole_sample(0.84, 0.0, -0.055))
+    let c_tip = add(c_mouth, v(0.105, 0.015, 0.028))
+    m.st = mat_cable_blk
+    let main_cable = [
+        dsLampStump_ls_pier_to_imp(v(0.0, 0.02, 0.0)),
+        dsLampStump_ls_pier_to_imp(v(0.0, 0.095, 0.0)),
+        dsLampStump_ls_plate_to_imp(dsLampStump_ls_pole_sample(0.18, 0.0, -0.045)),
+        dsLampStump_ls_plate_to_imp(dsLampStump_ls_pole_sample(0.42, 0.0, -0.032)),
+        dsLampStump_ls_plate_to_imp(dsLampStump_ls_pole_sample(0.68, 0.0, -0.050)),
+        c_mouth,
+        add(c_mouth, v(0.055, 0.022, 0.012)),
+        c_tip
+    ]
+    mb_tube(mut m, mut out, main_cable, 0.0105, 7)
+    mb_cyl(mut m, mut out, sub(c_tip, v(0.018, 0.003, 0.005)), add(c_tip, v(0.003, 0.0, 0.001)), 0.0122, 0.0118, 10, true)
+    let droop_loop = [
+        dsLampStump_ls_plate_to_imp(dsLampStump_ls_pole_sample(0.85, 0.7, -0.028)),
+        dsLampStump_ls_plate_to_imp(dsLampStump_ls_pole_sample(0.95, 0.7, 0.016)),
+        v(0.40, 0.34, 0.15),
+        v(0.35, 0.14, 0.18),
+        v(0.29, 0.020, 0.17),
+        v(0.26, 0.017, 0.21)
+    ]
+    mb_tube(mut m, mut out, droop_loop, 0.0072, 6)
+
+    dsLampStump_ls_wire_end(mut m, mut out, c_tip, add(c_tip, v(0.040, 0.018, -0.020)), add(c_tip, v(0.082, 0.006, -0.046)), add(c_tip, v(0.115, -0.026, -0.068)), mat_wire_brn, mat_copper, true)
+    dsLampStump_ls_wire_end(mut m, mut out, c_tip, add(c_tip, v(0.046, -0.008, 0.022)), add(c_tip, v(0.088, -0.040, 0.056)), add(c_tip, v(0.112, -0.082, 0.080)), mat_wire_blu, mat_copper, true)
+    dsLampStump_ls_wire_end(mut m, mut out, c_tip, add(c_tip, v(0.036, 0.038, 0.028)), add(c_tip, v(0.068, 0.062, 0.062)), add(c_tip, v(0.095, 0.052, 0.094)), mat_wire_ygn, mat_copper, true)
+    dsLampStump_ls_wire_end(mut m, mut out, c_tip, add(c_tip, v(0.042, -0.022, -0.014)), add(c_tip, v(0.072, -0.066, -0.022)), add(c_tip, v(0.084, -0.105, -0.010)), mat_wire_gry, mat_copper, false)
+    dsLampStump_ls_wire_end(mut m, mut out, c_tip, add(c_tip, v(0.032, 0.014, -0.045)), add(c_tip, v(0.052, -0.010, -0.085)), add(c_tip, v(0.058, -0.048, -0.108)), mat_cable_blk, mat_copper, false)
+    dsLampStump_ls_wire_end(
+        mut m, mut out,
+        dsLampStump_ls_plate_to_imp(dsLampStump_ls_pole_sample(0.68, 1.58, -0.022)),
+        dsLampStump_ls_plate_to_imp(dsLampStump_ls_pole_sample(0.70, 1.58, 0.020)),
+        dsLampStump_ls_plate_to_imp(dsLampStump_ls_pole_sample(0.66, 1.62, 0.056)),
+        dsLampStump_ls_plate_to_imp(dsLampStump_ls_pole_sample(0.60, 1.66, 0.072)),
+        mat_wire_blu, mat_copper, false
+    )
+
+    m.st = mat_copper
+    let e_pts = [
+        dsLampStump_ls_plate_to_imp(v(-0.065, 0.002, -0.055)),
+        dsLampStump_ls_pier_to_imp(v(-0.095, 0.088, -0.072)),
+        v(-0.18, 0.048, -0.11),
+        v(-0.22, -0.005, -0.14),
+        v(-0.24, dsLampStump_ls_soil_y(-0.24, -0.16) + 0.003, -0.16)
+    ]
+    let e_side = v(0.0, 0.0, 0.0085)
+    for i in 0u64..4u64 {
+        let a = e_pts[i]
+        let b = e_pts[i + 1u64]
+        mb_quad(mut m, mut out, sub(a, e_side), sub(b, e_side), add(b, e_side), add(a, e_side))
+        mb_quad(mut m, mut out, add(a, e_side), add(b, e_side), sub(b, e_side), sub(a, e_side))
+    }
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsLampStump")
+pub fn grid_placed_dsLampStump(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsLampStump(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

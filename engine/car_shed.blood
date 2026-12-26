@@ -1,0 +1,157 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct CarShedInput {
+    half: DynamicsVec, centre_y: f32, door_x: f32, bang: f32
+    kind: i32, gen: u32, broken: u32, stars: u32
+}
+
+// Each part can appear at most once. Apply the panel prefix first,
+// then the windscreen strikes, then glass and wheels. In particular,
+// a lamp can start the sound cooldown before a window breaks.
+@repr(C) pub struct CarShedPlan {
+    order: [i32;18], count: u64, panels: u64, loose: u32
+    cracks: u32, u: [f32;3], v: [f32;3]
+}
+
+priv fn shed_empty() -> CarShedPlan {
+    CarShedPlan { order:[0i32;18], count:0, panels:0, loose:0, cracks:0, u:[0.0f32;3], v:[0.0f32;3] }
+}
+
+priv fn shed_part(mut plan: CarShedPlan, hit: CarShedInput, part: u64,
+                  amount: f32, loose: f32, off: f32) {
+    let detached = amount > off
+    if !detached && !(amount > loose) { return }
+    let bit = 1u32 << part.to_u32()
+    if (hit.broken & bit) != 0 || !part_present(hit.kind,part) { return }
+    if !detached { plan.loose |= bit }
+    plan.order[plan.count] = part.to_i32()
+    plan.count += 1
+}
+
+priv fn shed_panels(mut plan: CarShedPlan, hit: CarShedInput, d: [DynamicsVec])
+    needs { Math, Scoring } {
+    let nose = BEND_N-BEND_ROW
+    let front = 0.0f32
+    let rear = 0.0f32
+    let hood = 0.0f32
+    let boot = 0.0f32
+    for k in 0u64..4u64 {
+        for j in 0u64..2u64 {
+            let at = j*4+k
+            front = maxf(front,-d[nose+at].x)
+            rear = maxf(rear,d[at].x)
+        }
+        let top = 8u64+k
+        hood = maxf(hood,maxf(-d[nose+top].x*0.8,d[nose-BEND_ROW+top].y*2.0))
+        boot = maxf(boot,maxf(d[top].x*0.8,d[BEND_ROW+top].y*2.0))
+    }
+    let bumper = if hit.bang > 9.0 { 0.33f32 } else { 9.0f32 }
+    shed_part(mut plan,hit,PART_FRONT,front,0.10,bumper)
+    shed_part(mut plan,hit,PART_REAR,rear,0.10,bumper)
+    shed_part(mut plan,hit,PART_HOOD,hood,0.20,if hit.bang > 17.0 { 0.52 } else { 9.0 })
+    shed_part(mut plan,hit,PART_TRUNK,boot,0.20,if hit.bang > 15.0 { 0.50 } else { 9.0 })
+    shed_part(mut plan,hit,PART_LAMP,contact_length(d[nose+4]),9.0,0.07)
+    shed_part(mut plan,hit,PART_LAMP+1,contact_length(d[nose+7]),9.0,0.07)
+
+    // The deformation probe lies 10 cm ahead of the front door origin.
+    // The centre of the visual panel lies another 2 cm farther forward.
+    let detach = if hit.bang > 11.0 { 0.30f32 } else { 9.0f32 }
+    for pair in 0u64..2u64 {
+        let x = hit.door_x + (if pair == 0 { 0.1 } else { -1.05 })
+        let t = (x/hit.half.x).fma(0.5,0.5)*6.0
+        let row = Scoring.round(clamp(t,1.0,5.0)).to_u64()*BEND_ROW+4
+        let door = PART_DOOR+pair*2
+        shed_part(mut plan,hit,door,d[row].z,0.13,detach)
+        shed_part(mut plan,hit,door+1,-d[row+3].z,0.13,detach)
+    }
+    plan.panels = plan.count
+}
+
+priv fn shed_shake(d: [DynamicsVec], dv: [DynamicsVec], n: u64) -> f32 needs { Math } {
+    contact_length(dv[n]).fma(0.012,contact_length(d[n]))
+}
+
+priv fn shed_strikes(mut plan: CarShedPlan, hit: CarShedInput, strength: f32, side: u64) {
+    let have = 0u64
+    for slot in 0u64..3u64 {
+        if ((hit.stars >> (slot.to_u32()*10)) & 1023u32) != 0 { have += 1 }
+    }
+    let across = [0.0f32,0.42f32,-0.33f32]
+    let up = [0.52f32,0.30f32,0.74f32]
+    let sign = if side < 2 { 1.0f32 } else { -1.0f32 }
+    let origin = (side.to_f32()+0.5)/4.0
+    while have < 3 {
+        let index = have.to_f32()
+        if strength <= index.fma(0.045,0.05) &&
+           (strength <= 0.012 || hit.bang <= index.fma(3.5,7.0)) { break }
+        let n = plan.cracks.to_u64()
+        let x = across[have].fma(sign,origin)
+        plan.u[n] = (dent_noise(hit.gen,have,3)-0.5).fma(0.10,x)
+        plan.v[n] = (dent_noise(hit.gen,have,5)-0.5).fma(0.20,up[have])
+        plan.cracks += 1
+        have += 1
+    }
+}
+
+priv fn shed_glass(mut plan: CarShedPlan, hit: CarShedInput, d: [DynamicsVec], dv: [DynamicsVec])
+    needs { Math } {
+    let front = 0.0f32
+    let peak = 0u64
+    let rear = 0.0f32
+    let left = 0.0f32
+    let right = 0.0f32
+    for k in 0u64..4u64 {
+        let shake = shed_shake(d,dv,4u64*BEND_ROW+8+k)
+        if shake > front { front = shake; peak = k }
+        rear = maxf(rear,shed_shake(d,dv,BEND_ROW+8+k))
+    }
+    for row in 2u64..5u64 {
+        left = maxf(left,shed_shake(d,dv,row*BEND_ROW+8))
+        right = maxf(right,shed_shake(d,dv,row*BEND_ROW+11))
+    }
+    shed_strikes(mut plan,hit,front,peak)
+    shed_part(mut plan,hit,PART_WINDSCREEN,front,9.0,0.24)
+    shed_part(mut plan,hit,PART_REAR_GLASS,rear,9.0,0.17)
+    shed_part(mut plan,hit,PART_SIDE_GLASS,left,9.0,0.11)
+    shed_part(mut plan,hit,PART_SIDE_GLASS+1,right,9.0,0.11)
+}
+
+@export("grid_car_shed")
+pub fn car_shed(hit: CarShedInput, d: [DynamicsVec], dv: [DynamicsVec], wheels: [CarPartBox])
+    -> CarShedPlan needs { Math, Scoring } {
+    assert d.len() == BEND_N && dv.len() == BEND_N && wheels.len() == 4
+    let plan = shed_empty()
+    shed_panels(mut plan,hit,d)
+    shed_glass(mut plan,hit,d,dv)
+    if hit.bang > 15.0 {
+        for w in 0u64..4u64 {
+            let hub = CarImpact { half:hit.half, point:wheels[w].centre, normal:part_point(0.0,0.0,0.0),
+                                  centre_y:hit.centre_y, depth:0.0, full:0.0 }
+            let movement = contact_length(dent_sample(dent_cell(hub),d))
+            let threshold = dent_noise(hit.gen,w,7).fma(0.16,0.34)
+            shed_part(mut plan,hit,PART_WHEEL+w,movement,threshold,threshold)
+        }
+    }
+    plan
+}
+
+test "missing panels and already broken parts cannot be loosened again" {
+    let hit = CarShedInput { half:part_point(2.0,0.5,1.0), centre_y:0.0, door_x:0.0,
+                             bang:11.0, kind:VK_BUS, gen:42, broken:1, stars:0 }
+    let plan = shed_empty()
+    shed_part(mut plan,hit,PART_FRONT,0.35,0.10,0.33)
+    shed_part(mut plan,hit,PART_DOOR,0.21,0.13,0.30)
+    shed_part(mut plan,hit,PART_REAR,0.33,0.10,0.33)
+    assert plan.count == 1 && plan.order[0] == 1 && plan.loose == 2
+}
+
+test "windshield strikes count occupied slots even with gaps" {
+    let hit = CarShedInput { half:part_point(2.0,0.5,1.0), centre_y:0.0, door_x:0.0,
+                             bang:14.0, kind:VK_BUS, gen:42, broken:0, stars:1048577 }
+    let plan = shed_empty()
+    shed_strikes(mut plan,hit,0.02,2)
+    assert plan.cracks == 0
+    hit.bang = 14.01
+    shed_strikes(mut plan,hit,0.02,2)
+    assert plan.cracks == 1
+}

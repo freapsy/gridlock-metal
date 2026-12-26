@@ -1,0 +1,91 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct ExitStart {
+    sides: [f32;2], windows: [DynamicsVec;6], roof: DynamicsVec
+    speed: f32, brake: f32, damage: f32, door_height: f32, window_height: f32
+    upright: bool, bail: bool, test_doors: bool
+}
+
+priv fn exit_fast(speed: f32, two: bool) -> bool {
+    if two { speed>4.5 } else { speed>6.5 }
+}
+
+priv fn exit_loss(speed: f32) -> f32 {
+    if speed>9.0 { (speed-9.0)*0.007 } else { 0.0 }
+}
+
+// World queries remain lazy. A successful door or window must stop the
+// search immediately, especially near walls and stacked road surfaces.
+@export("grid_exit_begin")
+pub fn exit_begin(half: DynamicsVec, velocity: DynamicsVec, home: f32, up: f32,
+                  seat: f32, centre: f32, two: bool) -> ExitStart needs { Math } {
+    let speed = contact_length(velocity)
+    let bail = exit_fast(speed,two)
+    let upright = up>0.5
+    let x = half.x+0.55
+    let z = half.z+0.5
+    let windows = [
+        DynamicsVec {x:-x,y:0.0,z:0.0},DynamicsVec {x:x,y:0.0,z:0.0},
+        DynamicsVec {x:half.x*0.5,y:0.0,z:z},DynamicsVec {x:half.x*0.5,y:0.0,z:-z},
+        DynamicsVec {x:-half.x*0.7,y:0.0,z:z},DynamicsVec {x:-half.x*0.7,y:0.0,z:-z}
+    ]
+    ExitStart {
+        sides:[home,-home],windows:windows,roof:DynamicsVec {x:seat,y:centre+half.y+0.45,z:0.0},
+        speed:speed,brake:if speed>0.5 { 1.0 } else { 0.0 },
+        damage:exit_loss(speed),
+        door_height:1.4,window_height:2.0,upright:upright,bail:bail,test_doors:upright || bail
+    }
+}
+
+@derive(Copy) @repr(C) pub struct ExitFrame {
+    origin: DynamicsVec, destination: DynamicsVec, right: DynamicsVec, velocity: DynamicsVec
+    yaw: f32, side: f32, home: f32, elapsed: f32, two: bool
+}
+@repr(C) pub struct ExitMotion {
+    position: DynamicsVec, yaw: f32, door: f32, brake: f32, close_time: f32, finished: bool
+}
+
+// Vertical motion starts slightly before the horizontal step. Heading
+// turns by only part of the shortest arc toward the side of the vehicle.
+@export("grid_exit_motion")
+pub fn exit_motion(f: ExitFrame) -> ExitMotion needs { Math } {
+    let end = if f.two { 0.36f32 } else { 0.60f32 }
+    let along = smooth(0.12,end,f.elapsed)
+    let height = smooth(0.1,end,f.elapsed)
+    let position = DynamicsVec {
+        x:time_mix(f.origin.x,f.destination.x,along),
+        y:time_mix(f.origin.y,f.destination.y,height),
+        z:time_mix(f.origin.z,f.destination.z,along)
+    }
+    let out = dyn_mul(f.right,f.side)
+    let yaw = cam_angle(f.yaw,Math.atan2(out.z,out.x),0.35*smooth(0.2,end,f.elapsed))
+    ExitMotion {
+        position:position,yaw:yaw,door:f.side*f.home*smooth(0.0,0.16,f.elapsed),
+        brake:if contact_length(f.velocity)>0.5 { 1.0 } else { 0.0 },
+        close_time:if f.two { 0.0 } else { 0.3 },finished:f.elapsed>=end
+    }
+}
+
+@repr(C) pub struct ExitImpulse { velocity: DynamicsVec, spin: DynamicsVec }
+
+// The spin axis follows horizontal travel. The escape impulse follows
+// the actual side or roof of the vehicle, including a rolled chassis.
+@export("grid_exit_impulse")
+pub fn exit_impulse(mut g: Rng, velocity: DynamicsVec, right: DynamicsVec, up: DynamicsVec,
+                    side: f32, speed: f32, two: bool) -> ExitImpulse needs { Math } {
+    let out = if side==0.0 { up } else { dyn_mul(right,side) }
+    let kick = if two { 1.8f32 } else { 3.1f32 }
+    let v = dyn_add(dyn_mul(velocity,0.94),dyn_mul(out,kick))
+    v.y += 0.8
+    let flat = DynamicsVec {x:velocity.x,y:0.0,z:velocity.z}
+    let axis = contact_cross(DynamicsVec {x:0.0,y:1.0,z:0.0},contact_unit(flat))
+    let spin = dyn_mul(axis,minf(7.0,speed*0.45))
+    spin.y += rng_range(mut g,-2.0,2.0)
+    ExitImpulse {velocity:v,spin:spin}
+}
+
+test "player exit uses strict speed and damage thresholds" {
+    assert !exit_fast(4.5,true) && exit_fast(4.501,true)
+    assert !exit_fast(6.5,false) && exit_fast(6.501,false)
+    assert exit_loss(9.0)==0.0 && exit_loss(10.0)==0.007
+}

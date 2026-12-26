@@ -1,0 +1,376 @@
+namespace mesh
+
+// Generated from street_parts.h::dsMeter
+
+@derive(Copy)
+priv struct S_dsMeter_Sec {
+    f_y: f32,
+    f_hx: f32,
+    f_hz: f32
+}
+
+priv fn f_dsMeter_hzAt0(fused: bool, z_secs: [S_dsMeter_Sec; 10], z_y: f32) -> f32 needs { Geometry, Extra } {
+    if (z_y <= z_secs[0u64].f_y) {
+        return z_secs[0u64].f_hz
+    }
+    for z_j in 0i32..9i32 {
+        if (z_y <= z_secs[((z_j + 1i32)).to_u64()].f_y) {
+            let z_t: f32 = ((z_y - z_secs[z_j.to_u64()].f_y) / (z_secs[((z_j + 1i32)).to_u64()].f_y - z_secs[z_j.to_u64()].f_y))
+            return mad((z_secs[((z_j + 1i32)).to_u64()].f_hz - z_secs[z_j.to_u64()].f_hz), z_t, z_secs[z_j.to_u64()].f_hz, fused)
+        }
+    }
+    return z_secs[9u64].f_hz
+}
+
+priv fn f_dsMeter_qZ1(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3, z_side: f32) needs { Geometry, Extra } {
+    if (z_side > 0.0) {
+        mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    } else {
+        mb_quad(mut m, mut out, v(z_a.x, z_a.y, (-(z_a.z))), v(z_d.x, z_d.y, (-(z_d.z))), v(z_c.x, z_c.y, (-(z_c.z))), v(z_b.x, z_b.y, (-(z_b.z))))
+    }
+}
+
+priv fn f_dsMeter_qSide2(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3, z_dir: f32) needs { Geometry, Extra } {
+    if (z_dir > 0.0) {
+        mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    } else {
+        mb_quad(mut m, mut out, v((-(z_a.x)), z_a.y, z_a.z), v((-(z_d.x)), z_d.y, z_d.z), v((-(z_c.x)), z_c.y, z_c.z), v((-(z_b.x)), z_b.y, z_b.z))
+    }
+}
+
+priv fn f_dsMeter_buildWindow3(fused: bool, mut m: Builder, mut out: [Command], z_rust: Finish, z_bare: Finish, z_worn: Finish, z_bezelPaint: Finish, z_glass: Finish, z_dir: f32) needs { Geometry, Extra } {
+    let z_wy: f32 = 1.235
+    let z_oy: f32 = 0.133
+    let z_oz: f32 = 0.102
+    let z_iy: f32 = 0.106
+    let z_iz: f32 = 0.078
+    let z_NS: i32 = 12i32
+    let _hi_3: i32 = (12i32)
+    for z_i in 0i32.._hi_3 {
+        let z_a0: f32 = ((z_i.to_f32() * 6.28318530717959f32) / ((12i32)).to_f32())
+        let z_a1: f32 = ((((z_i + 1i32)).to_f32() * 6.28318530717959f32) / ((12i32)).to_f32())
+        let z_ca0: f32 = Geometry.cos(z_a0)
+        let z_sa0: f32 = Geometry.sin(z_a0)
+        let z_ca1: f32 = Geometry.cos(z_a1)
+        let z_sa1: f32 = Geometry.sin(z_a1)
+        let z_A0: V3 = v(0.056, mad(z_oy, z_ca0, z_wy, fused), (z_oz * z_sa0))
+        let z_B0: V3 = v(0.082, mad(z_oy, z_ca0, z_wy, fused), (z_oz * z_sa0))
+        let z_A1: V3 = v(0.056, mad(z_oy, z_ca1, z_wy, fused), (z_oz * z_sa1))
+        let z_B1: V3 = v(0.082, mad(z_oy, z_ca1, z_wy, fused), (z_oz * z_sa1))
+        let z_sel: i32 = ((z_i + (if (z_dir > 0.0) { 0i32 } else { 3i32 })) % 6i32)
+        if ((z_sel == 1i32) || (z_sel == 4i32)) {
+            m.st = z_rust
+        } else if (z_sel == 2i32) {
+            m.st = z_bare
+        } else {
+            m.st = z_worn
+        }
+        f_dsMeter_qSide2(fused, mut m, mut out, z_A0, z_A1, z_B1, z_B0, z_dir)
+    }
+    let _hi_4: i32 = (12i32)
+    for z_i_2 in 0i32.._hi_4 {
+        let z_a0_2: f32 = ((z_i_2.to_f32() * 6.28318530717959f32) / ((12i32)).to_f32())
+        let z_a1_2: f32 = ((((z_i_2 + 1i32)).to_f32() * 6.28318530717959f32) / ((12i32)).to_f32())
+        let z_ca0_2: f32 = Geometry.cos(z_a0_2)
+        let z_sa0_2: f32 = Geometry.sin(z_a0_2)
+        let z_ca1_2: f32 = Geometry.cos(z_a1_2)
+        let z_sa1_2: f32 = Geometry.sin(z_a1_2)
+        let z_B0_2: V3 = v(0.082, mad(z_oy, z_ca0_2, z_wy, fused), (z_oz * z_sa0_2))
+        let z_C0: V3 = v(0.088, mad(z_iy, z_ca0_2, z_wy, fused), (z_iz * z_sa0_2))
+        let z_B1_2: V3 = v(0.082, mad(z_oy, z_ca1_2, z_wy, fused), (z_oz * z_sa1_2))
+        let z_C1: V3 = v(0.088, mad(z_iy, z_ca1_2, z_wy, fused), (z_iz * z_sa1_2))
+        let z_sel_2: i32 = ((z_i_2 + (if (z_dir > 0.0) { 0i32 } else { 5i32 })) % 8i32)
+        if (z_sel_2 == 3i32) {
+            m.st = z_bare
+        } else {
+            m.st = z_bezelPaint
+        }
+        f_dsMeter_qSide2(fused, mut m, mut out, z_C0, z_B0_2, z_B1_2, z_C1, z_dir)
+    }
+    let _hi_5: i32 = (12i32)
+    for z_i_3 in 0i32.._hi_5 {
+        let z_a0_3: f32 = ((z_i_3.to_f32() * 6.28318530717959f32) / ((12i32)).to_f32())
+        let z_a1_3: f32 = ((((z_i_3 + 1i32)).to_f32() * 6.28318530717959f32) / ((12i32)).to_f32())
+        let z_ca0_3: f32 = Geometry.cos(z_a0_3)
+        let z_sa0_3: f32 = Geometry.sin(z_a0_3)
+        let z_ca1_3: f32 = Geometry.cos(z_a1_3)
+        let z_sa1_3: f32 = Geometry.sin(z_a1_3)
+        let z_C0_2: V3 = v(0.088, mad(z_iy, z_ca0_3, z_wy, fused), (z_iz * z_sa0_3))
+        let z_D0: V3 = v(0.078, mad(z_iy, z_ca0_3, z_wy, fused), (z_iz * z_sa0_3))
+        let z_C1_2: V3 = v(0.088, mad(z_iy, z_ca1_3, z_wy, fused), (z_iz * z_sa1_3))
+        let z_D1: V3 = v(0.078, mad(z_iy, z_ca1_3, z_wy, fused), (z_iz * z_sa1_3))
+        if ((z_i_3 % 5i32) == 2i32) {
+            m.st = z_worn
+        } else {
+            m.st = z_bezelPaint
+        }
+        f_dsMeter_qSide2(fused, mut m, mut out, z_D0, z_C0_2, z_C1_2, z_D1, z_dir)
+    }
+    m.st = z_glass
+    let z_gs: [f32; 4] = [0.14, 0.46, 0.78, 1.0]
+    let z_G: [[V3; 12]; 4] = [[zero(); 12]; 4]
+    for z_k in 0i32..4i32 {
+        for z_i_4 in 0i32..12i32 {
+            let z_a: f32 = ((z_i_4.to_f32() * 6.28318530717959f32) / 12.0)
+            let z_s: f32 = z_gs[z_k.to_u64()]
+            let z_x: f32 = mad(0.023, Geometry.sqrt(larger(0.0, mad((-(z_s)), z_s, 1.0, fused))), 0.073, fused)
+            z_G[z_k.to_u64()][z_i_4.to_u64()] = v(z_x, mad((0.116 * z_s), Geometry.cos(z_a), z_wy, fused), ((0.088 * z_s) * Geometry.sin(z_a)))
+        }
+    }
+    for z_k_2 in 0i32..3i32 {
+        for z_i_5 in 0i32..12i32 {
+            let z_j: i32 = ((z_i_5 + 1i32) % 12i32)
+            f_dsMeter_qSide2(fused, mut m, mut out, z_G[z_k_2.to_u64()][z_i_5.to_u64()], z_G[((z_k_2 + 1i32)).to_u64()][z_i_5.to_u64()], z_G[((z_k_2 + 1i32)).to_u64()][z_j.to_u64()], z_G[z_k_2.to_u64()][z_j.to_u64()], z_dir)
+        }
+    }
+    for _j_6 in 0i32..5i32 {
+        let z_i_6: i32 = (1i32 + (_j_6 * 2i32))
+        f_dsMeter_qSide2(fused, mut m, mut out, z_G[0u64][0u64], z_G[0u64][z_i_6.to_u64()], z_G[0u64][((z_i_6 + 1i32)).to_u64()], z_G[0u64][((z_i_6 + 2i32)).to_u64()], z_dir)
+    }
+}
+
+priv fn f_dsMeter_P4(fused: bool, z_cp: f32, z_sp: f32, z_wy: f32, z_ry: f32, z_rz: f32, z_s: f32, z_w: f32) -> V3 needs { Geometry, Extra } {
+    let z_uy: f32 = mad(z_s, z_cp, (-((z_w * z_sp))), fused)
+    let z_uz: f32 = mad(z_s, z_sp, (z_w * z_cp), fused)
+    let z_r2: f32 = mad(z_uy, z_uy, (z_uz * z_uz), fused)
+    let z_x: f32 = (mad(0.023, Geometry.sqrt(larger(0.0, (1.0 - z_r2))), 0.073, fused) + 0.0026)
+    return v(z_x, mad(z_ry, z_uy, z_wy, fused), (z_rz * z_uz))
+}
+
+priv fn f_dsMeter_NP5(fused: bool, z_ncp: f32, z_nsp: f32, z_wy: f32, z_ry: f32, z_rz: f32, z_s: f32, z_w: f32) -> V3 needs { Geometry, Extra } {
+    let z_uy: f32 = mad(z_s, z_ncp, (-((z_w * z_nsp))), fused)
+    let z_uz: f32 = mad(z_s, z_nsp, (z_w * z_ncp), fused)
+    let z_r2: f32 = mad(z_uy, z_uy, (z_uz * z_uz), fused)
+    let z_x: f32 = (mad(0.023, Geometry.sqrt(larger(0.0, (1.0 - z_r2))), 0.073, fused) + 0.0028)
+    return v(z_x, mad(z_ry, z_uy, z_wy, fused), (z_rz * z_uz))
+}
+
+priv fn f_dsMeter_buildDial6(fused: bool, mut m: Builder, mut out: [Command], z_dial: Finish, mut rng: gridlock.Rng, z_needleRed: Finish, z_hubMat: Finish, z_dir: f32) needs { Geometry, Extra } {
+    let z_wy: f32 = 1.235
+    let z_ry: f32 = 0.116
+    let z_rz: f32 = 0.088
+    m.st = z_dial
+    for z_k in 0i32..7i32 {
+        let z_phi: f32 = mad(z_k.to_f32(), (2.0 / 6.0), -1.0, fused)
+        let z_cp: f32 = Geometry.cos(z_phi)
+        let z_sp: f32 = Geometry.sin(z_phi)
+        let z_r0: f32 = (if (z_k == 3i32) { 0.6 } else { 0.69 })
+        let z_r1: f32 = (if (z_k == 3i32) { 0.86 } else { (0.8 + draw(mut rng, -0.01, 0.01, fused)) })
+        let z_hw: f32 = 0.013
+        f_dsMeter_qSide2(fused, mut m, mut out, f_dsMeter_P4(fused, z_cp, z_sp, z_wy, z_ry, z_rz, z_r0, (-(z_hw))), f_dsMeter_P4(fused, z_cp, z_sp, z_wy, z_ry, z_rz, z_r1, (-(z_hw))), f_dsMeter_P4(fused, z_cp, z_sp, z_wy, z_ry, z_rz, z_r1, z_hw), f_dsMeter_P4(fused, z_cp, z_sp, z_wy, z_ry, z_rz, z_r0, z_hw), z_dir)
+    }
+    let z_na: f32 = -0.36
+    let z_ncp: f32 = Geometry.cos(z_na)
+    let z_nsp: f32 = Geometry.sin(z_na)
+    let z_ns: [f32; 4] = [0.06, 0.34, 0.62, 0.86]
+    let z_nw: [f32; 4] = [0.055, 0.045, 0.027, 0.0035]
+    for z_k_2 in 0i32..3i32 {
+        if (z_k_2 == 2i32) {
+            m.st = z_needleRed
+        } else {
+            m.st = z_dial
+        }
+        let z_s0: f32 = z_ns[z_k_2.to_u64()]
+        let z_s1: f32 = z_ns[((z_k_2 + 1i32)).to_u64()]
+        let z_w0: f32 = z_nw[z_k_2.to_u64()]
+        let z_w1: f32 = z_nw[((z_k_2 + 1i32)).to_u64()]
+        f_dsMeter_qSide2(fused, mut m, mut out, f_dsMeter_NP5(fused, z_ncp, z_nsp, z_wy, z_ry, z_rz, z_s0, (-(z_w0))), f_dsMeter_NP5(fused, z_ncp, z_nsp, z_wy, z_ry, z_rz, z_s1, (-(z_w1))), f_dsMeter_NP5(fused, z_ncp, z_nsp, z_wy, z_ry, z_rz, z_s1, z_w1), f_dsMeter_NP5(fused, z_ncp, z_nsp, z_wy, z_ry, z_rz, z_s0, z_w0), z_dir)
+    }
+    m.st = z_hubMat
+    mb_cyl(mut m, mut out, v((z_dir * 0.093), z_wy, 0.0), v((z_dir * 0.104), z_wy, 0.0), 0.0115, 0.01, 6i32, true)
+}
+
+priv fn f_dsMeter_mix37(fused: bool, z_a: V3, z_b: V3, z_t: f32) -> V3 needs { Geometry, Extra } {
+    return add(z_a, scale(sub(z_b, z_a), z_t))
+}
+
+priv fn f_dsMeter_P8(fused: bool, z_a0: V3, z_a1: V3, z_b0: V3, z_b1: V3, z_n: V3, z_off: f32, z_u: f32, z_v: f32) -> V3 needs { Geometry, Extra } {
+    let z_lo: V3 = f_dsMeter_mix37(fused, z_a0, z_a1, z_u)
+    let z_hi: V3 = f_dsMeter_mix37(fused, z_b0, z_b1, z_u)
+    return add(f_dsMeter_mix37(fused, z_lo, z_hi, z_v), scale(z_n, z_off))
+}
+
+priv fn f_dsMeter_facetPatch9_t0(fused: bool, z_R: [[V3; 12]; 10], mut m: Builder, mut out: [Command], z_j: i32, z_i: i32, z_u0: f32, z_u1: f32, z_v0: f32, z_v1: f32, z_off: f32, z_mat: Finish) needs { Geometry, Extra } {
+    let z_ip: i32 = ((z_i + 1i32) % 12i32)
+    let z_a0: V3 = z_R[z_j.to_u64()][z_i.to_u64()]
+    let z_a1: V3 = z_R[z_j.to_u64()][z_ip.to_u64()]
+    let z_b0: V3 = z_R[((z_j + 1i32)).to_u64()][z_i.to_u64()]
+    let z_b1: V3 = z_R[((z_j + 1i32)).to_u64()][z_ip.to_u64()]
+    let z_n: V3 = norm(cross(sub(z_b0, z_a0), sub(z_a1, z_a0)))
+    m.st = z_mat
+    mb_quad(mut m, mut out, f_dsMeter_P8(fused, z_a0, z_a1, z_b0, z_b1, z_n, z_off, z_u0, z_v0), f_dsMeter_P8(fused, z_a0, z_a1, z_b0, z_b1, z_n, z_off, z_u0, z_v1), f_dsMeter_P8(fused, z_a0, z_a1, z_b0, z_b1, z_n, z_off, z_u1, z_v1), f_dsMeter_P8(fused, z_a0, z_a1, z_b0, z_b1, z_n, z_off, z_u1, z_v0))
+}
+
+priv fn f_dsMeter_polePt10(fused: bool, z_y: f32, z_a: f32, z_rad: f32) -> V3 needs { Geometry, Extra } {
+    return v((z_rad * Geometry.cos(z_a)), z_y, (z_rad * Geometry.sin(z_a)))
+}
+
+priv fn f_dsMeter_poleQuad11(fused: bool, mut m: Builder, mut out: [Command], z_y0: f32, z_y1: f32, z_a0: f32, z_a1: f32, z_rad: f32) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, f_dsMeter_polePt10(fused, z_y0, z_a0, z_rad), f_dsMeter_polePt10(fused, z_y1, z_a0, z_rad), f_dsMeter_polePt10(fused, z_y1, z_a1, z_rad), f_dsMeter_polePt10(fused, z_y0, z_a1, z_rad))
+}
+
+priv fn f_dsMeter_seamBolt12(fused: bool, z_secs: [S_dsMeter_Sec; 10], mut m: Builder, mut out: [Command], z_rust: Finish, z_bare: Finish, z_y: f32, z_side: f32) needs { Geometry, Extra } {
+    let z_hz: f32 = f_dsMeter_hzAt0(fused, z_secs, z_y)
+    if (z_y < 1.2) {
+        m.st = z_rust
+    } else {
+        m.st = z_bare
+    }
+    mb_cyl(mut m, mut out, v(0.0, z_y, (z_side * (z_hz - 0.006))), v(0.0, z_y, (z_side * (z_hz + 0.021))), 0.009, 0.008, 6i32, true)
+}
+
+priv fn model_dsMeter(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(5064020u32)
+    let z_paint: Finish = finish(0x8E9692u32, 17i32, 0.62, 0.0, 0.28)
+    let z_paintDark: Finish = finish(0x6F7774u32, 17i32, 0.68, 0.0, 0.38)
+    let z_bezelPaint: Finish = finish(0x87908Cu32, 17i32, 0.56, 0.0, 0.35)
+    let z_bare: Finish = finish(0x535857u32, 7i32, 0.43, 0.0, 0.78)
+    let z_worn: Finish = finish(0x6A706Eu32, 7i32, 0.55, 0.0, 0.55)
+    let z_rust: Finish = finish(0x6F4028u32, 26i32, 0.94, 0.0, 0.0)
+    let z_glass: Finish = finish(0x0B1417u32, 7i32, 0.08, 0.0, 0.9)
+    let z_dial: Finish = finish(0xF3EAD0u32, 0i32, 0.45, 0.22, 0.0)
+    let z_needleRed: Finish = finish(0xB5422Fu32, 0i32, 0.5, 0.12, 0.0)
+    let z_hubMat: Finish = finish(0x8E918Au32, 7i32, 0.36, 0.0, 0.88)
+    let z_darkSlot: Finish = finish(0x07090Au32, 7i32, 0.5, 0.0, 0.25)
+    let z_lockMat: Finish = finish(0x757B77u32, 7i32, 0.5, 0.0, 0.72)
+    let z_brass: Finish = finish(0xA9A389u32, 7i32, 0.36, 0.0, 0.95)
+    let z_knobMat: Finish = finish(0x5E6562u32, 7i32, 0.52, 0.0, 0.55)
+    let z_labelCream: Finish = finish(0xD8CDB0u32, 0i32, 0.86, 0.0, 0.0)
+    let z_labelRed: Finish = finish(0x9F493Au32, 0i32, 0.85, 0.0, 0.0)
+    let z_labelGlue: Finish = finish(0x8D826Eu32, 0i32, 0.92, 0.0, 0.0)
+    m.xf = z_X0
+    m.st = z_paintDark
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.032, 0.0), 0.108, 0.094, 16i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.032, 0.0), v(0.0, 0.074, 0.0), 0.082, 0.055, 10i32, true)
+    m.st = z_rust
+    mb_cyl(mut m, mut out, v(0.0, 0.07, 0.0), v(0.0, 0.096, 0.0), 0.055, 0.04, 10i32, true)
+    for z_k in 0i32..4i32 {
+        let z_a: f32 = (mad(3.14159265358979f32, 0.25, ((z_k.to_f32() * 3.14159265358979f32) * 0.5), fused) + draw(mut rng, -0.06, 0.06, fused))
+        let z_rad: f32 = (0.079 + draw(mut rng, -0.0015, 0.0015, fused))
+        let z_bx: f32 = (z_rad * Geometry.cos(z_a))
+        let z_bz: f32 = (z_rad * Geometry.sin(z_a))
+        if ((z_k % 2i32) == 0i32) {
+            m.st = z_bare
+        } else {
+            m.st = z_rust
+        }
+        mb_cyl(mut m, mut out, v(z_bx, 0.03, z_bz), v(z_bx, 0.049, z_bz), 0.01, 0.0085, 6i32, true)
+    }
+    m.st = z_paintDark
+    mb_cyl(mut m, mut out, v(0.0, 0.09, 0.0), v(0.0, 0.95, 0.0), 0.03, 0.029, 10i32, false)
+    mb_cyl(mut m, mut out, v(0.0, 0.09, 0.0), v(0.0, 0.155, 0.0), 0.042, 0.036, 10i32, true)
+    m.st = z_worn
+    mb_cyl(mut m, mut out, v(0.0, 0.884, 0.0), v(0.0, 0.926, 0.0), 0.038, 0.037, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.922, 0.0), v(0.0, 1.005, 0.0), 0.046, 0.056, 12i32, true)
+    m.st = z_bare
+    mb_cyl(mut m, mut out, v(0.0, 0.962, 0.043), v(0.0, 0.962, 0.075), 0.009, 0.008, 6i32, true)
+    let z_secs: [S_dsMeter_Sec; 10] = [S_dsMeter_Sec { f_y: 0.99, f_hx: 0.043, f_hz: 0.06 }, S_dsMeter_Sec { f_y: 1.028, f_hx: 0.053, f_hz: 0.083 }, S_dsMeter_Sec { f_y: 1.075, f_hx: 0.064, f_hz: 0.109 }, S_dsMeter_Sec { f_y: 1.135, f_hx: 0.072, f_hz: 0.127 }, S_dsMeter_Sec { f_y: 1.2, f_hx: 0.076, f_hz: 0.135 }, S_dsMeter_Sec { f_y: 1.26, f_hx: 0.075, f_hz: 0.133 }, S_dsMeter_Sec { f_y: 1.315, f_hx: 0.071, f_hz: 0.123 }, S_dsMeter_Sec { f_y: 1.362, f_hx: 0.061, f_hz: 0.103 }, S_dsMeter_Sec { f_y: 1.398, f_hx: 0.046, f_hz: 0.074 }, S_dsMeter_Sec { f_y: 1.42, f_hx: 0.014, f_hz: 0.024 }]
+    let z_R: [[V3; 12]; 10] = [[zero(); 12]; 10]
+    for z_j in 0i32..10i32 {
+        for z_i in 0i32..12i32 {
+            let z_a_2: f32 = ((z_i.to_f32() * 6.28318530717959f32) / 12.0)
+            let z_c: f32 = Geometry.cos(z_a_2)
+            let z_s: f32 = Geometry.sin(z_a_2)
+            let z_px: f32 = ((if (z_c >= 0.0) { 1.0 } else { -1.0 }) * Extra.power(absolute(z_c), 0.62))
+            let z_pz: f32 = ((if (z_s >= 0.0) { 1.0 } else { -1.0 }) * Extra.power(absolute(z_s), 0.62))
+            z_R[z_j.to_u64()][z_i.to_u64()] = v((z_secs[z_j.to_u64()].f_hx * z_px), z_secs[z_j.to_u64()].f_y, (z_secs[z_j.to_u64()].f_hz * z_pz))
+        }
+    }
+    m.st = z_paint
+    for z_j_2 in 0i32..9i32 {
+        for z_i_2 in 0i32..12i32 {
+            let z_k_2: i32 = ((z_i_2 + 1i32) % 12i32)
+            mb_quad(mut m, mut out, z_R[z_j_2.to_u64()][z_i_2.to_u64()], z_R[((z_j_2 + 1i32)).to_u64()][z_i_2.to_u64()], z_R[((z_j_2 + 1i32)).to_u64()][z_k_2.to_u64()], z_R[z_j_2.to_u64()][z_k_2.to_u64()])
+        }
+    }
+    for _j_1 in 0i32..5i32 {
+        let z_i_3: i32 = (1i32 + (_j_1 * 2i32))
+        mb_quad(mut m, mut out, z_R[9u64][0u64], z_R[9u64][((z_i_3 + 2i32)).to_u64()], z_R[9u64][((z_i_3 + 1i32)).to_u64()], z_R[9u64][z_i_3.to_u64()])
+    }
+    m.st = z_worn
+    let z_xb: [f32; 10] = [0.0; 10]
+    let z_zb: [f32; 10] = [0.0; 10]
+    let z_fac: f32 = Extra.power(larger(0.0, (1.0 - Extra.power(0.55, (2.0 / 0.62)))), 0.31)
+    for z_j_3 in 0i32..10i32 {
+        z_xb[z_j_3.to_u64()] = smaller(0.02, (z_secs[z_j_3.to_u64()].f_hx * 0.6))
+        z_zb[z_j_3.to_u64()] = (z_secs[z_j_3.to_u64()].f_hz * z_fac)
+    }
+    for z_j_4 in 0i32..9i32 {
+        let z_y0: f32 = z_secs[z_j_4.to_u64()].f_y
+        let z_y1: f32 = z_secs[((z_j_4 + 1i32)).to_u64()].f_y
+        let z_z0: f32 = z_zb[z_j_4.to_u64()]
+        let z_z1: f32 = z_zb[((z_j_4 + 1i32)).to_u64()]
+        let z_r0: f32 = (z_secs[z_j_4.to_u64()].f_hz + 0.0055)
+        let z_r1: f32 = (z_secs[((z_j_4 + 1i32)).to_u64()].f_hz + 0.0055)
+        for _j_2 in 0i32..2i32 {
+            let z_si: i32 = (-1i32 + (_j_2 * 2i32))
+            let z_side: f32 = z_si.to_f32()
+            let z_pf0: V3 = v(z_xb[z_j_4.to_u64()], z_y0, z_z0)
+            let z_pf1: V3 = v(z_xb[((z_j_4 + 1i32)).to_u64()], z_y1, z_z1)
+            let z_pr0: V3 = v(0.0, z_y0, z_r0)
+            let z_pr1: V3 = v(0.0, z_y1, z_r1)
+            let z_pb0: V3 = v((-(z_xb[z_j_4.to_u64()])), z_y0, z_z0)
+            let z_pb1: V3 = v((-(z_xb[((z_j_4 + 1i32)).to_u64()])), z_y1, z_z1)
+            f_dsMeter_qZ1(fused, mut m, mut out, z_pf0, z_pf1, z_pr1, z_pr0, z_side)
+            f_dsMeter_qZ1(fused, mut m, mut out, z_pr0, z_pr1, z_pb1, z_pb0, z_side)
+        }
+    }
+    f_dsMeter_buildWindow3(fused, mut m, mut out, z_rust, z_bare, z_worn, z_bezelPaint, z_glass, 1.0)
+    f_dsMeter_buildWindow3(fused, mut m, mut out, z_rust, z_bare, z_worn, z_bezelPaint, z_glass, -1.0)
+    m.st = z_worn
+    mb_cyl(mut m, mut out, v(0.018, 1.389, 0.0), v(0.072, 1.389, 0.0), 0.023, 0.0205, 10i32, true)
+    m.st = z_darkSlot
+    mb_box(mut m, mut out, v(0.0725, 1.389, 0.0), v(0.0018, 0.0155, 0.0055), 0i32)
+    m.st = z_lockMat
+    mb_cyl(mut m, mut out, v(0.047, 1.058, 0.0), v(0.073, 1.058, 0.0), 0.024, 0.022, 8i32, true)
+    m.st = z_brass
+    mb_cyl(mut m, mut out, v(0.072, 1.058, 0.0), v(0.077, 1.058, 0.0), 0.0125, 0.0115, 6i32, true)
+    m.st = z_darkSlot
+    mb_box(mut m, mut out, v(0.0775, 1.057, 0.0), v(0.0012, 0.0068, 0.0033), 0i32)
+    m.st = z_knobMat
+    mb_cyl(mut m, mut out, v(-0.015, 1.185, 0.122), v(-0.015, 1.185, 0.164), 0.01, 0.01, 8i32, false)
+    mb_cyl(mut m, mut out, v(-0.015, 1.185, 0.158), v(-0.015, 1.185, 0.194), 0.021, 0.032, 10i32, true)
+    m.st = z_hubMat
+    mb_cyl(mut m, mut out, v(-0.015, 1.185, 0.192), v(-0.015, 1.185, 0.205), 0.032, 0.022, 8i32, true)
+    m.st = z_worn
+    mb_cyl(mut m, mut out, v(-0.015, 1.185, -0.128), v(-0.015, 1.185, -0.148), 0.028, 0.023, 8i32, true)
+    f_dsMeter_buildDial6(fused, mut m, mut out, z_dial, mut rng, z_needleRed, z_hubMat, 1.0)
+    f_dsMeter_buildDial6(fused, mut m, mut out, z_dial, mut rng, z_needleRed, z_hubMat, -1.0)
+    f_dsMeter_facetPatch9_t0(fused, z_R, mut m, mut out, 0i32, 11i32, 0.18, 0.72, 0.18, 0.82, 0.0015, z_rust)
+    f_dsMeter_facetPatch9_t0(fused, z_R, mut m, mut out, 1i32, 2i32, 0.15, 0.55, 0.15, 0.8, 0.0015, z_rust)
+    f_dsMeter_facetPatch9_t0(fused, z_R, mut m, mut out, 4i32, 3i32, 0.22, 0.58, 0.1, 0.42, 0.0015, z_bare)
+    f_dsMeter_facetPatch9_t0(fused, z_R, mut m, mut out, 7i32, 1i32, 0.18, 0.66, 0.22, 0.8, 0.0015, z_bare)
+    f_dsMeter_facetPatch9_t0(fused, z_R, mut m, mut out, 5i32, 11i32, 0.1, 0.36, 0.15, 0.75, 0.0015, z_bare)
+    f_dsMeter_facetPatch9_t0(fused, z_R, mut m, mut out, 2i32, 7i32, 0.25, 0.65, 0.1, 0.72, 0.0015, z_rust)
+    f_dsMeter_facetPatch9_t0(fused, z_R, mut m, mut out, 1i32, 6i32, 0.3, 0.7, 0.2, 0.6, 0.0015, z_bare)
+    m.st = z_rust
+    f_dsMeter_poleQuad11(fused, mut m, mut out, 0.172, 0.295, -0.22, 0.08, 0.0305)
+    f_dsMeter_facetPatch9_t0(fused, z_R, mut m, mut out, 2i32, 9i32, 0.5, 0.85, 0.08, 0.3, 0.0018, z_labelGlue)
+    f_dsMeter_facetPatch9_t0(fused, z_R, mut m, mut out, 2i32, 9i32, 0.15, 0.5, 0.08, 0.3, 0.0024, z_labelCream)
+    f_dsMeter_facetPatch9_t0(fused, z_R, mut m, mut out, 2i32, 9i32, 0.15, 0.85, 0.3, 0.88, 0.0024, z_labelCream)
+    f_dsMeter_facetPatch9_t0(fused, z_R, mut m, mut out, 2i32, 9i32, 0.22, 0.78, 0.56, 0.72, 0.0032, z_labelRed)
+    m.st = z_labelCream
+    f_dsMeter_poleQuad11(fused, mut m, mut out, 0.735, 0.82, -0.55, -0.08, 0.0307)
+    f_dsMeter_poleQuad11(fused, mut m, mut out, 0.76, 0.82, -0.08, 0.28, 0.0307)
+    f_dsMeter_poleQuad11(fused, mut m, mut out, 0.7, 0.735, -0.55, -0.35, 0.0307)
+    m.st = z_labelRed
+    f_dsMeter_poleQuad11(fused, mut m, mut out, 0.778, 0.8, -0.45, 0.18, 0.0318)
+    f_dsMeter_seamBolt12(fused, z_secs, mut m, mut out, z_rust, z_bare, 1.105, 1.0)
+    f_dsMeter_seamBolt12(fused, z_secs, mut m, mut out, z_rust, z_bare, 1.105, -1.0)
+    f_dsMeter_seamBolt12(fused, z_secs, mut m, mut out, z_rust, z_bare, 1.325, 1.0)
+    f_dsMeter_seamBolt12(fused, z_secs, mut m, mut out, z_rust, z_bare, 1.325, -1.0)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsMeter")
+pub fn grid_placed_dsMeter(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsMeter(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

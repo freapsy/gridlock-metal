@@ -1,0 +1,119 @@
+namespace mesh
+
+// Generated from auto_parts.h::dsRadiator2
+
+priv fn model_dsRadiator2(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    m.st = finish(0xAEB4BCu32, 7i32, 0.52, 0.0, 0.85)
+    mb_box(mut m, mut out, v(0.0, 0.176, 0.0), v(0.023, 0.009, 0.245), 0i32)
+    mb_box(mut m, mut out, v(0.0, -0.176, 0.0), v(0.023, 0.009, 0.245), 0i32)
+    m.st = finish(0xC6CBD2u32, 7i32, 0.48, 0.0, 0.88)
+    for _j_1 in 0i32..2i32 {
+        let z_hy: i32 = (-1i32 + (_j_1 * 2i32))
+        let _lo_2: i32 = -1i32
+        for z_k in _lo_2..2i32 {
+            let z_z: f32 = (z_k.to_f32() * 0.17)
+            mb_cyl(mut m, mut out, v(0.023, (z_hy.to_f32() * 0.176), z_z), v(0.025, (z_hy.to_f32() * 0.176), z_z), 0.004, 0.0035, 6i32, true)
+        }
+    }
+    m.st = finish(0x8E959Du32, 7i32, 0.58, 0.0, 0.8)
+    for z_i in 0i32..27i32 {
+        let z_z_2: f32 = mad(z_i.to_f32(), (0.45 / 26.0), -0.225, fused)
+        let z_ang: f32 = (if gridlock.rng_chance(mut rng, 0.27) { draw(mut rng, -0.12, 0.12, fused) } else { 0.0 })
+        let z_hx: f32 = (0.0175 + draw(mut rng, -0.001, 0.001, fused))
+        m.xf = compose(compose(z_X0, trans(v(0.0, 0.0, z_z_2)), fused), rot_y(z_ang), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hx, 0.167, 0.0018), 0i32)
+    }
+    m.xf = z_X0
+    m.st = finish(0xBBC1C9u32, 7i32, 0.5, 0.0, 0.88)
+    for z_i_2 in 0i32..17i32 {
+        let z_y: f32 = (mad(z_i_2.to_f32(), 0.019, -0.152, fused) + draw(mut rng, -0.0008, 0.0008, fused))
+        let z_rad: f32 = (0.0054 + draw(mut rng, -0.0005, 0.0005, fused))
+        mb_cyl(mut m, mut out, v(0.0, z_y, -0.245), v(0.0, z_y, 0.245), z_rad, z_rad, 8i32, false)
+    }
+    m.st = finish(0x1F2226u32, 0i32, 0.68, 0.0, 0.0)
+    for _j_3 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_3 * 2i32))
+        let z_zc: f32 = (z_s.to_f32() * 0.2975)
+        mb_roundBox(mut m, mut out, v(0.0, 0.0, z_zc), v(0.024, 0.19, 0.0525), 0.006)
+        for _j_4 in 0i32..2i32 {
+            let z_zi: i32 = (-1i32 + (_j_4 * 2i32))
+            let z_zr: f32 = mad(z_zi.to_f32(), 0.022, z_zc, fused)
+            mb_box(mut m, mut out, v(0.0265, 0.0, z_zr), v(0.0025, 0.145, 0.0045), 0i32)
+            mb_box(mut m, mut out, v(-0.0265, 0.0, z_zr), v(0.0025, 0.145, 0.0045), 0i32)
+        }
+    }
+    m.st = finish(0x181A1Du32, 0i32, 0.62, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.185, -0.2975), v(0.0, 0.193, -0.2975), 0.018, 0.016, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.191, -0.2975), v(0.0, 0.203, -0.2975), 0.0145, 0.0135, 12i32, true)
+    m.st = finish(0x2B2E33u32, 0i32, 0.55, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.201, -0.2975), v(0.0, 0.2065, -0.2975), 0.021, 0.019, 12i32, true)
+    m.st = finish(0x3A3E44u32, 0i32, 0.6, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.2075, -0.2975), v(0.0145, 0.002, 0.0032), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.2075, -0.2975), v(0.0032, 0.002, 0.0145), 0i32)
+    m.st = finish(0xA8AEB6u32, 7i32, 0.5, 0.0, 0.82)
+    mb_cyl(mut m, mut out, v(0.0, 0.185, 0.285), v(0.0, 0.192, 0.285), 0.018, 0.016, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.19, 0.285), v(0.0, 0.207, 0.285), 0.0135, 0.0125, 12i32, true)
+    m.st = finish(0xB2B8C0u32, 7i32, 0.48, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(0.0, 0.195, 0.285), v(0.0, 0.1978, 0.285), 0.0158, 0.0158, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.2005, 0.285), v(0.0, 0.2033, 0.285), 0.0158, 0.0158, 12i32, true)
+    m.st = finish(0x0C0D0Eu32, 23i32, 0.9, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 0.2069, 0.285), v(0.0, 0.2076, 0.285), 0.0105, 0.0105, 10i32, true)
+    m.st = finish(0xA8AEB6u32, 7i32, 0.5, 0.0, 0.82)
+    mb_cyl(mut m, mut out, v(0.0, -0.192, -0.285), v(0.0, -0.185, -0.285), 0.016, 0.018, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.0, -0.207, -0.285), v(0.0, -0.19, -0.285), 0.0125, 0.0135, 12i32, true)
+    m.st = finish(0xB2B8C0u32, 7i32, 0.48, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(0.0, -0.1978, -0.285), v(0.0, -0.195, -0.285), 0.0158, 0.0158, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.0, -0.2033, -0.285), v(0.0, -0.2005, -0.285), 0.0158, 0.0158, 12i32, true)
+    m.st = finish(0x0C0D0Eu32, 23i32, 0.9, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, -0.2076, -0.285), v(0.0, -0.2069, -0.285), 0.0105, 0.0105, 10i32, true)
+    m.st = finish(0x2A2D31u32, 0i32, 0.65, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, -0.186, 0.328), v(0.0, -0.199, 0.328), 0.011, 0.008, 10i32, true)
+    mb_box(mut m, mut out, v(0.0, -0.2015, 0.328), v(0.012, 0.0025, 0.0035), 0i32)
+    for _j_5 in 0i32..2i32 {
+        let z_s_2: i32 = (-1i32 + (_j_5 * 2i32))
+        let z_zc_2: f32 = (z_s_2.to_f32() * 0.2975)
+        m.st = finish(0x15171Au32, 23i32, 0.86, 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.0, -0.192, z_zc_2), v(0.019, 0.004, 0.019), 0i32)
+        m.st = finish(0x575C63u32, 7i32, 0.55, 0.0, 0.75)
+        mb_box(mut m, mut out, v(0.0, -0.199, z_zc_2), v(0.026, 0.005, 0.025), 0i32)
+        for _j_6 in 0i32..2i32 {
+            let z_sx: i32 = (-1i32 + (_j_6 * 2i32))
+            mb_box(mut m, mut out, v((z_sx.to_f32() * 0.0255), -0.171, z_zc_2), v(0.003, 0.029, 0.019), 0i32)
+            m.st = finish(0x7A8088u32, 7i32, 0.52, 0.0, 0.85)
+            mb_cyl(mut m, mut out, v((z_sx.to_f32() * 0.0285), -0.16, z_zc_2), v((z_sx.to_f32() * 0.02995), -0.16, z_zc_2), 0.0052, 0.0045, 8i32, true)
+            m.st = finish(0x575C63u32, 7i32, 0.55, 0.0, 0.75)
+        }
+        for _j_7 in 0i32..2i32 {
+            let z_zj: i32 = (-1i32 + (_j_7 * 2i32))
+            let z_zz: f32 = mad(z_zj.to_f32(), 0.013, z_zc_2, fused)
+            m.st = finish(0x676D75u32, 7i32, 0.5, 0.0, 0.85)
+            mb_cyl(mut m, mut out, v(0.0, -0.202, z_zz), v(0.0, -0.206, z_zz), 0.0055, 0.0055, 6i32, true)
+            mb_cyl(mut m, mut out, v(0.0, -0.206, z_zz), v(0.0, -0.209, z_zz), 0.008, 0.0075, 6i32, true)
+        }
+    }
+    m.st = finish(0x74452Eu32, 0i32, 0.93, 0.0, 0.0)
+    for z_i_3 in 0i32..4i32 {
+        let z_z_3: f32 = draw(mut rng, -0.2, 0.2, fused)
+        mb_box(mut m, mut out, v(0.0235, (-0.176 + draw(mut rng, -0.0015, 0.0015, fused)), z_z_3), v(0.0012, draw(mut rng, 0.004, 0.007, fused), draw(mut rng, 0.008, 0.016, fused)), 0i32)
+    }
+    for _j_8 in 0i32..2i32 {
+        let z_s_3: i32 = (-1i32 + (_j_8 * 2i32))
+        let z_zc_3: f32 = (z_s_3.to_f32() * 0.2975)
+        mb_box(mut m, mut out, v(0.0245, draw(mut rng, -0.17, -0.158, fused), (z_zc_3 + draw(mut rng, -0.015, 0.015, fused))), v(0.0012, 0.0055, draw(mut rng, 0.008, 0.013, fused)), 0i32)
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsRadiator2")
+pub fn grid_placed_dsRadiator2(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsRadiator2(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

@@ -1,0 +1,199 @@
+namespace gridlock
+
+// Poses for free climbing, fence crossings and vaults. Recorded crossings
+// still use their individual hand contacts and sampled trajectories.
+@derive(Copy) @repr(C) pub struct PedFreeClimb {
+    position: DynamicsVec, edge: DynamicsVec, yaw: f32, height: f32
+    pull: f32, scramble: f32, action: i32, fem: bool
+}
+
+priv fn standing_cross_key(mut key: [f32], f: PedFreeClimb, climb: [f32], vault: [f32], beat: f32) {
+    if f.scramble < 1.0 {
+        clip_sample(mut key,climb,0.2)
+        key[8] = 0.22
+        key[12] = 0.22
+        key[9] = beat.fma(0.20,0.16)
+        key[13] = beat.fma(-0.20,0.16)
+    } else if f.action == CLIMB_FENCE {
+        let over = [0.0f32;23]
+        clip_sample(mut key,climb,f.pull*1.25)
+        clip_sample(mut over,vault,time_mix(0.25,1.0,smooth(0.5,1.0,f.pull)))
+        let weight = smooth(0.50,0.62,f.pull)
+        for i in 0u64..CLIP_WIDTH { key[i] = time_mix(key[i],over[i],weight) }
+    } else if f.action == CLIMB_VAULT {
+        clip_sample(mut key,vault,f.pull)
+        // Mirror the original recording, including shoulder and hip twists.
+        for i in 5u64..8u64 { key[i] = -key[i] }
+        for i in 8u64..12u64 {
+            let left_value = key[i]
+            key[i] = key[i+4]
+            key[i+4] = left_value
+        }
+        for i in 16u64..19u64 {
+            let left_value = key[i]
+            key[i] = key[i+3]
+            key[i+3] = left_value
+        }
+    } else { clip_sample(mut key,climb,f.pull) }
+}
+
+priv fn standing_climb(mut b: PedTakeBody, f: PedFreeClimb, climb: [f32], vault: [f32])
+    needs { Math, FpsTrig } {
+    let beat = if f.scramble < 1.0 { Math.sin(f.height*5.5) } else { 0.0f32 }
+    let key = [0.0f32;23]
+    standing_cross_key(mut key,f,climb,vault,beat)
+    let frame = PedClipFrame { position:f.position, yaw:f.yaw, time:f.pull, grip:0.0, fem:f.fem }
+    clip_pose(mut b,frame,key)
+    let front = ped_heading(f.yaw)
+    let up = DynamicsVec { x:0.0, y:1.0, z:0.0 }
+    let right = contact_cross(front,up)
+    let weight = if f.action == CLIMB_VAULT {
+        smooth(0.05,0.20,f.pull)*smooth(0.75,0.55,f.pull)
+    } else {
+        let release = if f.action == CLIMB_FENCE { smooth(0.72,0.60,f.pull) }
+                      else { smooth(0.84,0.70,f.pull) }
+        smooth(0.02,0.14,f.pull)*release
+    }
+    for q in 0u64..2u64 {
+        let side = motion_axis(q)
+        let pole = pose_offset(pose_axes(front,-0.4,right,side*0.6),up,-0.4)
+        if f.scramble < 1.0 {
+            let hand = f.edge
+            hand.y = (side*0.2).fma(beat,f.position.y+1.66)
+            let target = pose_offset(pose_offset(hand,right,side*0.2),front,-0.02)
+            aim_reach(mut b,q,target,pole,DynamicsVec {x:0.0,y:0.0,z:0.0},1.0)
+        } else if f.action != CLIMB_VAULT || q == 1 {
+            let hand = pose_offset(pose_offset(f.edge,right,side*0.20),front,0.05)
+            aim_reach(mut b,q,pose_offset(hand,up,0.035),pole,pose_axes(front,0.02,up,-0.07),weight)
+        }
+    }
+}
+
+@export("grid_ped_free_climb")
+pub fn ped_free_climb(mut b: PedTakeBody, f: PedFreeClimb, climb: [f32], vault: [f32])
+    needs { Math, FpsTrig } {
+    standing_climb(mut b,f,climb,vault)
+}
+
+// Interpolate the jump and descent keys first. The flailing movement of
+// the limbs only sets in for vertical velocities below -6 metres/second.
+priv fn standing_air_key(mut key: [f32], vertical: f32, clock: f32) needs { FpsTrig } {
+    let rise = [0.0f32,0.0,0.93,0.08,0.10,0.0,0.1,-0.1,
+                0.20,0.20,0.09,-0.5, -0.12,0.05,0.10,-0.9,
+                0.24,-0.16,0.14, 0.10,-0.26,0.18, 0.05]
+    let drop = [0.0f32,0.0,0.94,-0.02,0.14,0.0,0.0,0.0,
+                0.16,0.10,0.13,0.1, -0.06,0.16,0.14,-0.3,
+                0.16,0.08,0.34, 0.14,0.06,0.36, -0.35]
+    let weight = smooth(2.5,-2.5,vertical)
+    for i in 0u64..CLIP_WIDTH { key[i] = time_mix(rise[i],drop[i],weight) }
+    let swing = smooth(-6.0,-11.0,vertical)
+    if swing == 0.0 { return }
+    for q in 0u64..2u64 {
+        let turn = FpsTrig.pair(clock.fma(9.0,q.to_f32()*PI))
+        let hand = CLIP_HAND+q*3
+        let foot = CLIP_FOOT+q*4
+        key[hand] = turn.c.fma(0.22*swing,key[hand])
+        key[hand+1] = turn.s.fma(0.22*swing,key[hand+1])
+        key[foot] = turn.s.fma(0.14*swing,key[foot])
+    }
+}
+
+@export("grid_ped_air_pose")
+pub fn ped_air_pose(mut b: PedTakeBody, f: PedClipFrame, vertical: f32) needs { Math, FpsTrig } {
+    let key = [0.0f32;23]
+    standing_air_key(mut key,vertical,f.time)
+    clip_pose(mut b,f,key)
+}
+
+priv fn standing_grip(mut b: PedTakeBody, hand: u64, along: DynamicsVec) needs { Math } {
+    let offset = motion_axis(hand)*b.width
+    let shoulder = aim_shoulder(mut b,offset)
+    let axis = contact_unit(dyn_sub(b.hand[hand],shoulder))
+    b.palm[hand] = dyn_mul(contact_unit(contact_cross(along,axis)),motion_axis(hand)*0.112)
+}
+
+priv fn standing_bat(mut b: PedTakeBody, yaw: f32, t: f32) needs { Math, FpsTrig } {
+    let front = ped_heading(yaw)
+    let up = DynamicsVec {x:0.0,y:1.0,z:0.0}
+    let right = contact_cross(front,up)
+    let angle = time_mix(-2.6,2.2,smooth(0.10,0.34,t))
+    let turn = FpsTrig.pair(time_mix(angle,1.2,smooth(0.36,0.6,t))+1.2)
+    let height = time_mix(0.75,0.15,smooth(0.1,0.22,t))
+    let axis = contact_unit(pose_offset(pose_axes(front,turn.s*0.9,right,-turn.c),up,height))
+    let support = pose_mix(b.hand[1],b.hand[0],0.12)
+    let pole = pose_axes(up,-1.0,right,-1.0)
+    aim_reach(mut b,0,support,pole,DynamicsVec {x:0.0,y:0.0,z:0.0},1.0)
+    standing_grip(mut b,1,axis)
+    standing_grip(mut b,0,axis)
+}
+
+@export("grid_ped_strike")
+pub fn ped_strike(mut b: PedTakeBody, f: PedClipFrame, data: [f32], bat: bool) needs { Math, FpsTrig } {
+    let key = [0.0f32;23]
+    clip_sample(mut key,data,f.time)
+    clip_pose(mut b,f,key)
+    if bat { standing_bat(mut b,f.yaw,f.time) }
+}
+
+// Each probe is a height relative to the player's feet. Platforms and
+// airborne movement supply zeros, so previous offsets decay naturally.
+@repr(C) pub struct PedStandGround {
+    feet: [f32;2], ankle: [f32;2], toe: [f32;2]
+    slope: DynamicsVec, base_y: f32, dt: f32, yaw: f32
+    weapon: i32, aim: f32, grounded: bool
+}
+
+priv fn standing_ground(mut b: PedTakeBody, mut f: PedStandGround) needs { Math, FpsTrig } {
+    for q in 0u64..2u64 {
+        let ankle = clamp(f.ankle[q],-0.30,0.36)
+        let toe = clamp(f.toe[q],-0.30,0.36)
+        let ahead = if b.ankle[q].y > f.base_y+TAKE_ANKLE+0.025 { toe*0.92 }
+                    else { toe*0.5+ankle*0.5 }
+        let offset = dyn_damp(f.feet[q],maxf(ankle,ahead),20.0,f.dt)
+        f.feet[q] = offset
+        b.ankle[q].y += offset
+        b.toe[q].y += offset
+    }
+    let shift = minf(0.0,minf(f.feet[0],f.feet[1]))
+    b.pelvis.y = shift.fma(0.85,b.pelvis.y)
+    b.hand[0].y = shift.fma(0.85,b.hand[0].y)
+    b.hand[1].y = shift.fma(0.85,b.hand[1].y)
+    let slope = f.grounded && f.slope.y < 0.72
+    let armed = f.weapon != 0 && f.aim < 0.5
+    if !slope && !armed { return }
+    let front = ped_heading(f.yaw)
+    let up = DynamicsVec {x:0.0,y:1.0,z:0.0}
+    let right = contact_cross(front,up)
+    if slope {
+        b.pelvis.y -= 0.16
+        b.spine = contact_unit(pose_offset(b.spine,ped_flat(f.slope),-0.35))
+        for q in 0u64..2u64 {
+            b.hand[q] = dyn_add(b.hand[q],pose_axes(up,0.28,right,motion_axis(q)*0.24))
+        }
+    }
+    if !armed { return }
+    if f.weapon >= SMG {
+        let h = pose_offset(pose_offset(pose_offset(b.pelvis,front,0.24),up,0.16),right,0.08)
+        let other = pose_offset(pose_offset(pose_offset(h,front,0.16),right,-0.16),up,0.05)
+        aim_reach(mut b,0,other,pose_axes(up,-1.0,right,-1.0),dyn_mul(up,0.11),1.0)
+        aim_reach(mut b,1,h,pose_axes(up,-1.0,right,1.0),dyn_mul(right,-0.112),1.0)
+    } else if contact_length(b.palm[1]) < 0.1 {
+        let tilt = if f.weapon == 1 { -0.35f32 } else { -0.9f32 }
+        standing_grip(mut b,1,contact_unit(pose_offset(front,up,tilt)))
+    }
+}
+
+@export("grid_ped_stand_ground")
+pub fn ped_stand_ground(mut b: PedTakeBody, mut f: PedStandGround) needs { Math, FpsTrig } {
+    standing_ground(mut b,mut f)
+}
+
+test "jump and descent settle at the two original vertical limits" {
+    provide { FpsTrig } {
+        let key = [0.0f32;23]
+        standing_air_key(mut key,2.5,0.4)
+        assert key[2] == 0.93 && key[16] == 0.24
+        standing_air_key(mut key,-2.5,0.4)
+        assert key[2] == 0.94 && key[16] == 0.16
+    }
+}

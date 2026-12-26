@@ -1,0 +1,120 @@
+namespace gridlock
+
+// Borrow the vector's elements for one integration pass. Colour, opacity and
+// sizes are carried through unchanged. Their layout is verified in Fx::sim.
+@repr(C) pub struct FxParticle {
+    p: DynamicsVec, v: DynamicsVec, life: f32, duration: f32, s0: f32, s1: f32,
+    c: DynamicsVec, a: f32, kind: i32, grav: f32, drag: f32, rot: f32
+}
+@derive(Copy) @repr(C) pub struct FxWake {
+    centre: DynamicsVec, rotation: TrafficQuaternion, half_length: f32,
+    speed: f32, forward: f32
+}
+
+priv const FX_VAPOUR: i32 = 1
+priv const FX_LEAF: i32 = 3
+priv const FX_FLAME: i32 = 6
+priv const FX_STREAK: i32 = 10
+
+// One byte per particle lets the host process contacts in emission order.
+// Never infer a delayed start from life after the wake has extended it.
+priv const FX_REMOVE: u8 = 0
+priv const FX_KEEP: u8 = 1
+priv const FX_FLOOR: u8 = 2
+priv const FX_SETTLE: u8 = 3
+priv const FX_MARK: u8 = 4
+
+// Komorebi wake airflow (MIT, leafsim.js). Compute the wake in the car's
+// local frame. Both vortices share the downstream envelope.
+priv fn fx_lift(mut p: FxParticle, wake: FxWake, dt: f32) needs { Math } {
+    let relative = dyn_sub(p.p,wake.centre)
+    if !(std.f32.sqrt(dyn_dot(relative,relative)) < 14.0) { return }
+    let q = skate_rotate(query_inverse(wake.rotation),relative)
+    let along = -q.x-wake.half_length
+    if !(dyn_abs(q.z) < 3.6 && q.y < 2.8 && along > -0.6 && along < 11.5) { return }
+    if p.rot >= 100.0 {
+        p.rot -= 100.0
+        p.life = maxf(p.life,2.8)
+    }
+    let s = maxf(0.0,along)
+    let wide = s.fma(0.13,0.95)
+    let tall = s.fma(0.07,0.75)
+    let height = maxf(q.y-0.35,0.0)
+    let body = Math.exp(-(q.z*q.z)/(wide*wide))*Math.exp(-height*height/(tall*tall))
+    let far = Math.exp(-s/7.5)*smooth(-0.1,0.5,s+0.2)
+    let force = DynamicsVec {
+        x: wake.forward*0.42*body*far,
+        y: wake.speed*0.24*body*Math.exp(-s/3.0),
+        z: 0.0
+    }
+    let ry = q.y-s.fma(0.05,0.52)
+    let offset = s.fma(0.05,0.72)
+    for i in 0u64..2u64 {
+        let side = if i == 0 { 1.0f32 } else { -1.0f32 }
+        let rz = q.z-side*offset
+        let r2 = rz.fma(rz,ry*ry)
+        let swirl = side*wake.speed*0.26/(r2+0.16)*Math.exp(-r2*0.9)*far
+        force.z = ry.fma(swirl,force.z)
+        force.y = (-rz).fma(swirl,force.y)
+    }
+    p.v = pose_offset(p.v,skate_rotate(wake.rotation,force),dt*4.2)
+}
+
+priv fn fx_integrate(mut p: FxParticle, wake: FxWake, dt: f32) -> u8 needs { Math } {
+    p.life -= dt
+    if p.life <= 0.0 { return FX_REMOVE }
+    if p.life > p.duration { return FX_KEEP }
+    p.v.y = (-p.grav).fma(dt,p.v.y)
+    p.v = dyn_mul(p.v,Math.exp(-p.drag*dt))
+    if p.kind == FX_LEAF {
+        if wake.speed > 4.5 { fx_lift(mut p,wake,dt) }
+        // Settled leaves accumulate gravity and drag before this early exit.
+        if p.rot >= 100.0 { return FX_KEEP }
+        let x = Math.sin(p.life.fma(3.0,p.rot))*dt
+        let z = Math.cos(p.life.fma(2.6,p.rot))*dt
+        p.v.x = x.fma(1.2,p.v.x)
+        p.v.z = z.fma(1.2,p.v.z)
+        p.v.y = maxf(p.v.y,-0.9)
+    }
+    p.p = pose_offset(p.p,p.v,dt)
+    if p.kind == FX_STREAK { return FX_MARK }
+    if p.kind == FX_LEAF { return if p.p.y < 2.0 { FX_SETTLE } else { FX_KEEP } }
+    if p.kind == FX_VAPOUR || p.kind == FX_FLAME { return FX_KEEP }
+    FX_FLOOR
+}
+
+@export("grid_fx_particles")
+pub fn fx_particles(mut particles: [FxParticle], mut actions: [u8], wake: FxWake, dt: f32)
+    needs { Math } {
+    assert particles.len() == actions.len()
+    for i in 0u64..particles.len() {
+        actions[i] = fx_integrate(mut particles[i],wake,dt)
+    }
+}
+
+test "a wake may extend life beyond duration without suppressing this step" {
+    provide { Math } {
+        let zero = part_point(0.0,0.0,0.0)
+        let car = FxWake { centre:zero, rotation:TrafficQuaternion { x:0.0,y:0.0,z:0.0,w:1.0 },
+                           half_length:2.6, speed:21.0, forward:21.0 }
+        let leaf = FxParticle { p:part_point(-3.0,0.6,0.72), v:zero, life:0.25, duration:0.25,
+                                s0:0.05, s1:0.05, c:zero, a:1.0, kind:FX_LEAF, grav:1.2, drag:0.55, rot:101.0 }
+        let action = fx_integrate(mut leaf,car,0.03125)
+        assert action == FX_SETTLE && leaf.life == 2.8 && leaf.rot == 1.0 && leaf.p.x > -3.0
+        let prior = leaf.p
+        let delayed = fx_integrate(mut leaf,car,0.03125)
+        assert delayed == FX_KEEP && leaf.p.x == prior.x && leaf.p.y == prior.y && leaf.p.z == prior.z
+    }
+}
+
+test "a stationary leaf at the speed threshold still accumulates gravity" {
+    provide { Math } {
+        let zero = part_point(0.0,0.0,0.0)
+        let car = FxWake { centre:zero, rotation:TrafficQuaternion { x:0.0,y:0.0,z:0.0,w:1.0 },
+                           half_length:2.6, speed:4.5, forward:4.5 }
+        let leaf = FxParticle { p:part_point(-3.0,0.012,0.5), v:zero, life:1.0, duration:1.0,
+                                s0:0.05, s1:0.05, c:zero, a:1.0, kind:FX_LEAF, grav:2.0, drag:0.0, rot:100.0 }
+        let action = fx_integrate(mut leaf,car,0.125)
+        assert action == FX_KEEP && leaf.v.y == -0.25 && leaf.p.y == 0.012 && leaf.rot == 100.0
+    }
+}

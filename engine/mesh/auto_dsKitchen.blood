@@ -1,0 +1,399 @@
+namespace mesh
+
+// Generated from block_parts.h::dsKitchen
+
+priv fn gen_rot_axis_dsKitchen(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsKitchen_upperCab0(fused: bool, mut m: Builder, mut out: [Command], z_z0: f32, z_z1: f32, z_y0: f32, z_y1: f32) needs { Geometry, Extra } {
+    let z_cz: f32 = ((z_z0 + z_z1) * 0.5)
+    let z_hz: f32 = ((z_z1 - z_z0) * 0.5)
+    let z_yt: f32 = (z_y1 - 0.02)
+    let z_cy: f32 = ((z_y0 + z_yt) * 0.5)
+    let z_hy: f32 = ((z_yt - z_y0) * 0.5)
+    m.st = finish(0xE3DCCBu32, 0i32, 0.5, 0.0, 0.44)
+    mb_box(mut m, mut out, v(0.165, z_cy, z_cz), v(0.165, z_hy, z_hz), 0i32)
+    m.st = finish(0xDAD2C0u32, 0i32, 0.5, 0.0, 0.44)
+    mb_box(mut m, mut out, v(0.341, z_cy, z_cz), v(0.011, z_hy, z_hz), 0i32)
+    m.st = finish(0xE7E0D2u32, 0i32, 0.5, 0.0, 0.44)
+    mb_box(mut m, mut out, v(0.3525, (z_y1 - 0.01), z_cz), v(0.0225, 0.01, z_hz), 0i32)
+}
+
+priv fn f_dsKitchen_shaker1(fused: bool, mut m: Builder, mut out: [Command], z_x0: f32, z_y0: f32, z_y1: f32, z_z0: f32, z_z1: f32, z_rw: f32, z_d: f32) needs { Geometry, Extra } {
+    let z_cy: f32 = ((z_y0 + z_y1) * 0.5)
+    let z_cz: f32 = ((z_z0 + z_z1) * 0.5)
+    let z_hy: f32 = ((z_y1 - z_y0) * 0.5)
+    let z_hz: f32 = ((z_z1 - z_z0) * 0.5)
+    m.st = finish(0xE7E0D2u32, 0i32, 0.5, 0.0, 0.44)
+    let z_xf: f32 = mad(z_d, 0.5, z_x0, fused)
+    mb_box(mut m, mut out, v(z_xf, z_cy, mad(z_rw, 0.5, z_z0, fused)), v((z_d * 0.5), z_hy, (z_rw * 0.5)), 0i32)
+    mb_box(mut m, mut out, v(z_xf, z_cy, mad((-(z_rw)), 0.5, z_z1, fused)), v((z_d * 0.5), z_hy, (z_rw * 0.5)), 0i32)
+    mb_box(mut m, mut out, v(z_xf, mad(z_rw, 0.5, z_y0, fused), z_cz), v((z_d * 0.5), (z_rw * 0.5), (z_hz - z_rw)), 0i32)
+    mb_box(mut m, mut out, v(z_xf, mad((-(z_rw)), 0.5, z_y1, fused), z_cz), v((z_d * 0.5), (z_rw * 0.5), (z_hz - z_rw)), 0i32)
+    m.st = finish(0xDBD3C2u32, 0i32, 0.5, 0.0, 0.44)
+    let z_pd: f32 = 0.009
+    mb_box(mut m, mut out, v(mad(z_pd, 0.5, z_x0, fused), z_cy, z_cz), v((z_pd * 0.5), (z_hy - z_rw), (z_hz - z_rw)), 0i32)
+}
+
+priv fn f_dsKitchen_pullV2(fused: bool, mut m: Builder, mut out: [Command], z_xd: f32, z_yc: f32, z_z: f32, z_h: f32) needs { Geometry, Extra } {
+    m.st = finish(0xC6CBD0u32, 7i32, 0.45, 0.0, 0.85)
+    let z_xb: f32 = (z_xd + 0.024)
+    mb_cyl(mut m, mut out, v(z_xb, mad((-(z_h)), 0.5, z_yc, fused), z_z), v(z_xb, mad(z_h, 0.5, z_yc, fused), z_z), 0.007, 0.007, 8i32, true)
+    mb_box(mut m, mut out, v(((z_xd + z_xb) * 0.5), (mad((-(z_h)), 0.5, z_yc, fused) + 0.014), z_z), v(0.012, 0.01, 0.008), 0i32)
+    mb_box(mut m, mut out, v(((z_xd + z_xb) * 0.5), (mad(z_h, 0.5, z_yc, fused) - 0.014), z_z), v(0.012, 0.01, 0.008), 0i32)
+}
+
+priv fn f_dsKitchen_pullH3(fused: bool, mut m: Builder, mut out: [Command], z_xd: f32, z_y: f32, z_z0: f32, z_z1: f32) needs { Geometry, Extra } {
+    m.st = finish(0xC6CBD0u32, 7i32, 0.45, 0.0, 0.85)
+    let z_xb: f32 = (z_xd + 0.024)
+    mb_cyl(mut m, mut out, v(z_xb, z_y, z_z0), v(z_xb, z_y, z_z1), 0.007, 0.007, 8i32, true)
+    mb_box(mut m, mut out, v(((z_xd + z_xb) * 0.5), z_y, (z_z0 + 0.014)), v(0.012, 0.008, 0.01), 0i32)
+    mb_box(mut m, mut out, v(((z_xd + z_xb) * 0.5), z_y, (z_z1 - 0.014)), v(0.012, 0.008, 0.01), 0i32)
+}
+
+priv fn f_dsKitchen_baseBody4(fused: bool, mut m: Builder, mut out: [Command], z_z0: f32, z_z1: f32) needs { Geometry, Extra } {
+    let z_cz: f32 = ((z_z0 + z_z1) * 0.5)
+    let z_hz: f32 = ((z_z1 - z_z0) * 0.5)
+    m.st = finish(0x2B2824u32, 8i32, 0.65, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.25, 0.05, z_cz), v(0.23, 0.05, z_hz), 0i32)
+    m.st = finish(0xE3DCCBu32, 0i32, 0.5, 0.0, 0.44)
+    mb_box(mut m, mut out, v(0.28, 0.49, z_cz), v(0.26, 0.39, z_hz), 0i32)
+    m.st = finish(0xDAD2C0u32, 0i32, 0.5, 0.0, 0.44)
+    mb_box(mut m, mut out, v(0.5525, 0.49, z_cz), v(0.0125, 0.39, z_hz), 0i32)
+}
+
+priv fn f_dsKitchen_rangeKnob5(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_ky: f32, z_kz: f32, z_ang: f32) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(v(0.168, z_ky, z_kz)), fused), gen_rot_axis_dsKitchen(v(1.0, 0.0, 0.0), z_ang), fused)
+    m.st = finish(0x1B1C1Eu32, 0i32, 0.5, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.028, 0.0, 0.0), v(0.0, 0.0, 0.0), 0.028, 0.028, 10i32, true)
+    m.st = finish(0xEAE5D8u32, 0i32, 0.55, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0015, 0.016, 0.0), v(0.0015, 0.01, 0.003), 0i32)
+    m.xf = z_X0
+}
+
+priv fn f_dsKitchen_burner6(fused: bool, mut m: Builder, mut out: [Command], z_bx: f32, z_bz: f32) needs { Geometry, Extra } {
+    m.st = finish(0x2A2B2Du32, 7i32, 0.5, 0.0, 0.5)
+    mb_cyl(mut m, mut out, v(z_bx, 0.92, z_bz), v(z_bx, 0.926, z_bz), 0.075, 0.075, 10i32, true)
+    m.st = finish(0x151617u32, 0i32, 0.55, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_bx, 0.926, z_bz), v(z_bx, 0.94, z_bz), 0.042, 0.042, 10i32, true)
+    m.st = finish(0x1B1B1Cu32, 7i32, 0.6, 0.0, 0.4)
+    mb_box(mut m, mut out, v((z_bx - 0.111), 0.954, z_bz), v(0.009, 0.006, 0.12), 0i32)
+    mb_box(mut m, mut out, v((z_bx + 0.111), 0.954, z_bz), v(0.009, 0.006, 0.12), 0i32)
+    mb_box(mut m, mut out, v(z_bx, 0.954, (z_bz - 0.111)), v(0.102, 0.006, 0.009), 0i32)
+    mb_box(mut m, mut out, v(z_bx, 0.954, (z_bz + 0.111)), v(0.102, 0.006, 0.009), 0i32)
+    mb_box(mut m, mut out, v((z_bx - 0.111), 0.934, (z_bz - 0.104)), v(0.009, 0.014, 0.01), 0i32)
+    mb_box(mut m, mut out, v((z_bx - 0.111), 0.934, (z_bz + 0.104)), v(0.009, 0.014, 0.01), 0i32)
+    mb_box(mut m, mut out, v((z_bx + 0.111), 0.934, (z_bz - 0.104)), v(0.009, 0.014, 0.01), 0i32)
+    mb_box(mut m, mut out, v((z_bx + 0.111), 0.934, (z_bz + 0.104)), v(0.009, 0.014, 0.01), 0i32)
+}
+
+priv fn f_dsKitchen_bottle7(fused: bool, mut m: Builder, mut out: [Command], z_bx: f32, z_bz: f32, z_bh: f32, z_br: f32, z_col: i32, z_lcol: i32) needs { Geometry, Extra } {
+    m.st = finish(z_col.to_u32(), 0i32, 0.24, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_bx, 0.92, z_bz), v(z_bx, mad(z_bh, 0.62, 0.92, fused), z_bz), z_br, z_br, 10i32, true)
+    mb_cyl(mut m, mut out, v(z_bx, mad(z_bh, 0.62, 0.92, fused), z_bz), v(z_bx, mad(z_bh, 0.83, 0.92, fused), z_bz), z_br, (z_br * 0.36), 10i32, true)
+    mb_cyl(mut m, mut out, v(z_bx, mad(z_bh, 0.83, 0.92, fused), z_bz), v(z_bx, mad(z_bh, 0.96, 0.92, fused), z_bz), (z_br * 0.36), (z_br * 0.36), 8i32, true)
+    m.st = finish(0x2B2A28u32, 7i32, 0.5, 0.0, 0.6)
+    mb_cyl(mut m, mut out, v(z_bx, mad(z_bh, 0.96, 0.92, fused), z_bz), v(z_bx, (0.92 + z_bh), z_bz), (z_br * 0.42), (z_br * 0.42), 8i32, true)
+    m.st = finish(z_lcol.to_u32(), 0i32, 0.62, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_bx, mad(z_bh, 0.1, 0.92, fused), z_bz), v(z_bx, mad(z_bh, 0.36, 0.92, fused), z_bz), (z_br + 0.0018), (z_br + 0.0018), 10i32, false)
+}
+
+priv fn model_dsKitchen(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    m.st = finish(0x1F2022u32, 23i32, 0.7, 0.0, 0.0)
+    let z_ftX: [f32; 2] = [0.1, 0.46]
+    let z_ftZ: [f32; 2] = [-1.28, -0.7]
+    for z_i in 0i32..2i32 {
+        for z_j in 0i32..2i32 {
+            mb_box(mut m, mut out, v(z_ftX[z_i.to_u64()], 0.02, z_ftZ[z_j.to_u64()]), v(0.026, 0.02, 0.026), 0i32)
+        }
+    }
+    m.st = finish(0xB7BBBEu32, 7i32, 0.45, 0.0, 0.75)
+    mb_roundBox(mut m, mut out, v(0.28, 0.91, -0.99), v(0.28, 0.87, 0.36), 0.02)
+    m.st = finish(0xBEC2C5u32, 7i32, 0.45, 0.0, 0.8)
+    mb_roundBox(mut m, mut out, v(0.577, 0.63, -0.99), v(0.017, 0.54, 0.35), 0.012)
+    mb_roundBox(mut m, mut out, v(0.577, 1.46, -0.99), v(0.017, 0.27, 0.35), 0.012)
+    m.st = finish(0x191A1Cu32, 23i32, 0.65, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.57, 1.18, -0.99), v(0.012, 0.01, 0.34), 0i32)
+    m.st = finish(0xC6CBD0u32, 7i32, 0.45, 0.0, 0.85)
+    let z_fhz: f32 = -0.7
+    mb_cyl(mut m, mut out, v(0.608, 0.52, z_fhz), v(0.608, 0.96, z_fhz), 0.01, 0.01, 8i32, true)
+    mb_box(mut m, mut out, v(0.601, 0.535, z_fhz), v(0.007, 0.012, 0.01), 0i32)
+    mb_box(mut m, mut out, v(0.601, 0.945, z_fhz), v(0.007, 0.012, 0.01), 0i32)
+    mb_cyl(mut m, mut out, v(0.608, 1.27, z_fhz), v(0.608, 1.62, z_fhz), 0.01, 0.01, 8i32, true)
+    mb_box(mut m, mut out, v(0.601, 1.285, z_fhz), v(0.007, 0.012, 0.01), 0i32)
+    mb_box(mut m, mut out, v(0.601, 1.605, z_fhz), v(0.007, 0.012, 0.01), 0i32)
+    m.st = finish(0xF3F0E5u32, 0i32, 0.7, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(v(0.5955, 0.8, -0.98)), fused), gen_rot_axis_dsKitchen(v(1.0, 0.0, 0.0), 0.09), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0015, 0.105, 0.075), 0i32)
+    m.xf = z_X0
+    let z_magCol: [i32; 6] = [12729134i32, 3040424i32, 14858555i32, 4099663i32, 14711338i32, 15262940i32]
+    for z_i_2 in 0i32..11i32 {
+        let z_my: f32 = draw(mut rng, 0.34, 1.02, fused)
+        let z_mz: f32 = draw(mut rng, -1.26, -0.8, fused)
+        let z_ang: f32 = draw(mut rng, -0.55, 0.55, fused)
+        let z_hh: f32 = draw(mut rng, 0.016, 0.032, fused)
+        let z_hw: f32 = draw(mut rng, 0.013, 0.028, fused)
+        m.st = finish((z_magCol[(gridlock.rng_i(mut rng, 6i32)).to_u64()]).to_u32(), 0i32, 0.58, 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v(0.5965, z_my, z_mz)), fused), gen_rot_axis_dsKitchen(v(1.0, 0.0, 0.0), z_ang), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.003, z_hh, z_hw), 0i32)
+    }
+    m.xf = z_X0
+    m.st = finish(0xE2B93Bu32, 0i32, 0.58, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.5985, 0.887, -1.012), v(0.0025, 0.02, 0.016), 0i32)
+    m.st = finish(0x2E64A8u32, 0i32, 0.58, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.5985, 0.882, -0.94), v(0.0025, 0.018, 0.014), 0i32)
+    f_dsKitchen_upperCab0(fused, mut m, mut out, -0.63, 0.27, 1.45, 2.1)
+    f_dsKitchen_shaker1(fused, mut m, mut out, 0.352, 1.468, 2.055, -0.616, -0.19, 0.045, 0.022)
+    f_dsKitchen_pullV2(fused, mut m, mut out, 0.374, 1.63, -0.215, 0.16)
+    f_dsKitchen_shaker1(fused, mut m, mut out, 0.352, 1.468, 2.055, -0.168, 0.255, 0.045, 0.022)
+    f_dsKitchen_pullV2(fused, mut m, mut out, 0.374, 1.63, -0.143, 0.16)
+    f_dsKitchen_upperCab0(fused, mut m, mut out, 0.99, 1.35, 1.45, 2.1)
+    f_dsKitchen_shaker1(fused, mut m, mut out, 0.352, 1.468, 2.055, 1.006, 1.334, 0.045, 0.022)
+    f_dsKitchen_pullV2(fused, mut m, mut out, 0.374, 1.63, 1.03, 0.16)
+    f_dsKitchen_upperCab0(fused, mut m, mut out, -1.35, -0.63, 1.78, 2.1)
+    f_dsKitchen_shaker1(fused, mut m, mut out, 0.352, 1.792, 2.055, -1.336, -1.0, 0.04, 0.022)
+    f_dsKitchen_pullV2(fused, mut m, mut out, 0.374, 1.925, -1.022, 0.1)
+    f_dsKitchen_shaker1(fused, mut m, mut out, 0.352, 1.792, 2.055, -0.98, -0.646, 0.04, 0.022)
+    f_dsKitchen_pullV2(fused, mut m, mut out, 0.374, 1.925, -0.958, 0.1)
+    f_dsKitchen_upperCab0(fused, mut m, mut out, 0.27, 0.99, 1.88, 2.1)
+    f_dsKitchen_shaker1(fused, mut m, mut out, 0.352, 1.892, 2.05, 0.284, 0.615, 0.036, 0.022)
+    f_dsKitchen_pullV2(fused, mut m, mut out, 0.374, 1.96, 0.59, 0.1)
+    f_dsKitchen_shaker1(fused, mut m, mut out, 0.352, 1.892, 2.05, 0.645, 0.975, 0.036, 0.022)
+    f_dsKitchen_pullV2(fused, mut m, mut out, 0.374, 1.96, 0.67, 0.1)
+    f_dsKitchen_baseBody4(fused, mut m, mut out, -0.63, 0.25)
+    f_dsKitchen_shaker1(fused, mut m, mut out, 0.565, 0.125, 0.845, -0.616, -0.2, 0.05, 0.022)
+    f_dsKitchen_pullV2(fused, mut m, mut out, 0.587, 0.71, -0.225, 0.18)
+    f_dsKitchen_shaker1(fused, mut m, mut out, 0.565, 0.125, 0.845, -0.172, 0.236, 0.05, 0.022)
+    f_dsKitchen_pullV2(fused, mut m, mut out, 0.587, 0.71, -0.147, 0.18)
+    f_dsKitchen_baseBody4(fused, mut m, mut out, 1.01, 1.35)
+    f_dsKitchen_shaker1(fused, mut m, mut out, 0.565, 0.125, 0.36, 1.026, 1.334, 0.04, 0.022)
+    f_dsKitchen_pullH3(fused, mut m, mut out, 0.587, 0.2425, 1.08, 1.28)
+    f_dsKitchen_shaker1(fused, mut m, mut out, 0.565, 0.385, 0.61, 1.026, 1.334, 0.04, 0.022)
+    f_dsKitchen_pullH3(fused, mut m, mut out, 0.587, 0.4975, 1.08, 1.28)
+    f_dsKitchen_shaker1(fused, mut m, mut out, 0.565, 0.635, 0.858, 1.026, 1.334, 0.04, 0.022)
+    f_dsKitchen_pullH3(fused, mut m, mut out, 0.587, 0.7465, 1.08, 1.28)
+    m.st = finish(0x5B5853u32, 14i32, 0.55, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.065, 0.9, -0.19), v(0.065, 0.02, 0.44), 0i32)
+    m.st = finish(0x5E5B56u32, 14i32, 0.52, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.555, 0.9, -0.19), v(0.065, 0.02, 0.44), 0.012)
+    m.st = finish(0x5B5853u32, 14i32, 0.55, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.31, 0.9, -0.56), v(0.18, 0.02, 0.07), 0i32)
+    mb_box(mut m, mut out, v(0.31, 0.9, 0.2), v(0.18, 0.02, 0.05), 0i32)
+    mb_roundBox(mut m, mut out, v(0.31, 0.9, 1.18), v(0.31, 0.02, 0.17), 0.012)
+    m.st = finish(0xC8CDD2u32, 7i32, 0.45, 0.0, 0.9)
+    mb_box(mut m, mut out, v(0.13, 0.923, -0.17), v(0.015, 0.003, 0.335), 0i32)
+    mb_box(mut m, mut out, v(0.49, 0.923, -0.17), v(0.015, 0.003, 0.335), 0i32)
+    mb_box(mut m, mut out, v(0.31, 0.923, -0.49), v(0.165, 0.003, 0.015), 0i32)
+    mb_box(mut m, mut out, v(0.31, 0.923, 0.15), v(0.165, 0.003, 0.015), 0i32)
+    m.st = finish(0xBFC4C8u32, 7i32, 0.45, 0.0, 0.85)
+    mb_box(mut m, mut out, v(0.31, 0.7275, -0.17), v(0.18, 0.0075, 0.32), 0i32)
+    mb_box(mut m, mut out, v(0.1375, 0.8275, -0.17), v(0.0075, 0.0925, 0.32), 0i32)
+    mb_box(mut m, mut out, v(0.4825, 0.8275, -0.17), v(0.0075, 0.0925, 0.32), 0i32)
+    mb_box(mut m, mut out, v(0.31, 0.8275, -0.4825), v(0.165, 0.0925, 0.0075), 0i32)
+    mb_box(mut m, mut out, v(0.31, 0.8275, 0.1425), v(0.165, 0.0925, 0.0075), 0i32)
+    mb_box(mut m, mut out, v(0.31, 0.8275, -0.1675), v(0.165, 0.0925, 0.0075), 0i32)
+    m.st = finish(0x202224u32, 7i32, 0.5, 0.0, 0.5)
+    mb_cyl(mut m, mut out, v(0.31, 0.735, -0.325), v(0.31, 0.738, -0.325), 0.032, 0.032, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.31, 0.735, -0.0125), v(0.31, 0.738, -0.0125), 0.032, 0.032, 10i32, true)
+    m.st = finish(0xD5D9DDu32, 7i32, 0.18, 0.0, 1.0)
+    mb_cyl(mut m, mut out, v(0.065, 0.92, -0.17), v(0.065, 0.932, -0.17), 0.036, 0.036, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.065, 0.932, -0.17), v(0.065, 1.19, -0.17), 0.02, 0.02, 12i32, true)
+    let z_spout: [V3; 7] = [v(0.065, 1.19, -0.17), v(0.095, 1.27, -0.17), v(0.165, 1.315, -0.17), v(0.255, 1.31, -0.17), v(0.325, 1.25, -0.17), v(0.36, 1.16, -0.17), v(0.365, 1.1, -0.17)]
+    mb_tube(mut m, mut out, z_spout, 0.016, 8i32)
+    mb_cyl(mut m, mut out, v(0.365, 1.1, -0.17), v(0.365, 1.075, -0.17), 0.016, 0.019, 10i32, true)
+    for z_i_3 in 0i32..2i32 {
+        let z_zc: f32 = (if (z_i_3 == 0i32) { -0.25 } else { -0.09 })
+        mb_cyl(mut m, mut out, v(0.065, 0.92, z_zc), v(0.065, 0.945, z_zc), 0.018, 0.018, 8i32, true)
+        mb_box(mut m, mut out, v(0.1, 0.952, z_zc), v(0.04, 0.008, 0.008), 0i32)
+    }
+    m.st = finish(0x9C968Cu32, 14i32, 0.7, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.01, 1.21, 0.36), v(0.01, 0.29, 0.99), 0i32)
+    let z_zp0: f32 = -0.63
+    let z_zp1: f32 = 1.35
+    let z_wt: f32 = 0.11775
+    let z_wp: f32 = 0.12375
+    let z_ytPitch: f32 = (0.58 / 9.0)
+    let z_th: f32 = 0.058
+    for z_row in 0i32..9i32 {
+        let z_y0t: f32 = mad((z_ytPitch - z_th), 0.5, mad(z_row.to_f32(), z_ytPitch, 0.92, fused), fused)
+        let z_y1t: f32 = (z_y0t + z_th)
+        let z_ncol: i32 = (if ((z_row % 2i32) == 0i32) { 16i32 } else { 17i32 })
+        for z_c in 0i32..z_ncol {
+            let z_zs: f32 = (if ((z_row % 2i32) == 0i32) { mad((z_wp - z_wt), 0.5, mad(z_c.to_f32(), z_wp, z_zp0, fused), fused) } else { mad((z_wp - z_wt), 0.5, mad(z_c.to_f32(), z_wp, mad((-(z_wp)), 0.5, z_zp0, fused), fused), fused) })
+            let z_z0t: f32 = larger(z_zs, z_zp0)
+            let z_z1t: f32 = smaller((z_zs + z_wt), z_zp1)
+            if ((z_z1t - z_z0t) < 0.025) {
+                continue
+            }
+            if ((((((z_c * 3i32) + (z_row * 5i32)) % 11i32) == 0i32) && (z_row > 0i32)) && (z_row < 8i32)) {
+                m.st = finish(0x4C6661u32, 14i32, (0.46 + draw(mut rng, 0.0, 0.06, fused)), 0.0, 0.0)
+            } else {
+                let z_rr: i32 = (242i32 + (draw(mut rng, -6.0, 6.0, fused)).to_i32())
+                let z_gg: i32 = (238i32 + (draw(mut rng, -6.0, 6.0, fused)).to_i32())
+                let z_bb: i32 = (229i32 + (draw(mut rng, -7.0, 5.0, fused)).to_i32())
+                if (z_rr < 0i32) {
+                    z_rr = 0i32
+                }
+                if (z_rr > 255i32) {
+                    z_rr = 255i32
+                }
+                if (z_gg < 0i32) {
+                    z_gg = 0i32
+                }
+                if (z_gg > 255i32) {
+                    z_gg = 255i32
+                }
+                if (z_bb < 0i32) {
+                    z_bb = 0i32
+                }
+                if (z_bb > 255i32) {
+                    z_bb = 255i32
+                }
+                let z_colv: i32 = (((z_rr << 16i32) | (z_gg << 8i32)) | z_bb)
+                m.st = finish(z_colv.to_u32(), 14i32, (0.48 + draw(mut rng, 0.0, 0.12, fused)), 0.0, 0.0)
+            }
+            mb_quad(mut m, mut out, v(0.0215, z_y0t, z_z0t), v(0.0215, z_y1t, z_z0t), v(0.0215, z_y1t, z_z1t), v(0.0215, z_y0t, z_z1t))
+        }
+    }
+    m.st = finish(0x1F2022u32, 23i32, 0.7, 0.0, 0.0)
+    for z_i_4 in 0i32..2i32 {
+        let z_fx: f32 = (if (z_i_4 == 0i32) { 0.09 } else { 0.49 })
+        mb_box(mut m, mut out, v(z_fx, 0.04, 0.31), v(0.026, 0.04, 0.026), 0i32)
+        mb_box(mut m, mut out, v(z_fx, 0.04, 0.95), v(0.026, 0.04, 0.026), 0i32)
+    }
+    m.st = finish(0x3B3D3Fu32, 7i32, 0.5, 0.0, 0.6)
+    mb_box(mut m, mut out, v(0.28, 0.48, 0.63), v(0.28, 0.4, 0.38), 0i32)
+    m.st = finish(0x232426u32, 7i32, 0.55, 0.0, 0.4)
+    mb_box(mut m, mut out, v(0.2925, 0.9, 0.63), v(0.2925, 0.02, 0.38), 0i32)
+    m.st = finish(0x3B3D3Fu32, 7i32, 0.5, 0.0, 0.6)
+    mb_box(mut m, mut out, v(0.065, 1.02, 0.63), v(0.065, 0.1, 0.36), 0i32)
+    m.st = finish(0xAEB3B8u32, 7i32, 0.45, 0.0, 0.8)
+    mb_box(mut m, mut out, v(0.135, 1.02, 0.63), v(0.005, 0.08, 0.34), 0i32)
+    m.st = finish(0x0D1316u32, 0i32, 0.12, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.143, 1.0775, 0.63), v(0.003, 0.0125, 0.13), 0i32)
+    m.st = finish(0x57C98Bu32, 0i32, 0.5, 0.8, 0.0)
+    mb_box(mut m, mut out, v(0.1465, 1.076, 0.58), v(0.001, 0.007, 0.01), 0i32)
+    mb_box(mut m, mut out, v(0.1465, 1.076, 0.615), v(0.001, 0.007, 0.01), 0i32)
+    for z_i_5 in 0i32..5i32 {
+        f_dsKitchen_rangeKnob5(fused, mut m, mut out, z_X0, 1.005, mad(z_i_5.to_f32(), 0.12, 0.36, fused), draw(mut rng, -0.9, 0.9, fused))
+    }
+    m.st = finish(0xAEB3B8u32, 7i32, 0.45, 0.0, 0.8)
+    mb_box(mut m, mut out, v(0.5725, 0.47, 0.63), v(0.0125, 0.32, 0.35), 0i32)
+    m.st = finish(0x0A0E10u32, 0i32, 0.12, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.586, 0.47, 0.63), v(0.004, 0.13, 0.22), 0i32)
+    m.st = finish(0x3B3D3Fu32, 7i32, 0.5, 0.0, 0.6)
+    mb_box(mut m, mut out, v(0.5725, 0.115, 0.63), v(0.0125, 0.035, 0.35), 0i32)
+    m.st = finish(0xC6CBD0u32, 7i32, 0.45, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(0.607, 0.735, 0.34), v(0.607, 0.735, 0.92), 0.011, 0.011, 10i32, true)
+    mb_box(mut m, mut out, v(0.596, 0.735, 0.37), v(0.011, 0.012, 0.012), 0i32)
+    mb_box(mut m, mut out, v(0.596, 0.735, 0.89), v(0.011, 0.012, 0.012), 0i32)
+    f_dsKitchen_burner6(fused, mut m, mut out, 0.17, 0.44)
+    f_dsKitchen_burner6(fused, mut m, mut out, 0.17, 0.82)
+    f_dsKitchen_burner6(fused, mut m, mut out, 0.42, 0.44)
+    f_dsKitchen_burner6(fused, mut m, mut out, 0.42, 0.82)
+    m.st = finish(0xA8322Au32, 17i32, 0.5, 0.0, 0.2)
+    mb_cyl(mut m, mut out, v(0.17, 0.96, 0.44), v(0.17, 1.07, 0.44), 0.105, 0.092, 12i32, true)
+    m.st = finish(0xB9BDC2u32, 7i32, 0.45, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(0.17, 1.07, 0.44), v(0.17, 1.09, 0.44), 0.075, 0.045, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.17, 1.09, 0.44), v(0.17, 1.11, 0.44), 0.022, 0.022, 8i32, true)
+    m.st = finish(0xA8322Au32, 17i32, 0.5, 0.0, 0.2)
+    mb_cyl(mut m, mut out, v(0.255, 1.02, 0.44), v(0.315, 1.08, 0.44), 0.026, 0.012, 10i32, true)
+    m.st = finish(0x1A1B1Cu32, 23i32, 0.6, 0.0, 0.0)
+    let z_khandle: [V3; 5] = [v(0.17, 1.05, 0.348), v(0.17, 1.14, 0.36), v(0.17, 1.18, 0.44), v(0.17, 1.14, 0.52), v(0.17, 1.05, 0.532)]
+    mb_tube(mut m, mut out, z_khandle, 0.011, 8i32)
+    m.st = finish(0xB4B8BDu32, 7i32, 0.45, 0.0, 0.8)
+    mb_box(mut m, mut out, v(0.18, 1.69, 0.63), v(0.18, 0.19, 0.36), 0i32)
+    let z_dfx: f32 = 0.3725
+    mb_box(mut m, mut out, v(z_dfx, 1.69, 0.3025), v(0.0125, 0.15, 0.0175), 0i32)
+    mb_box(mut m, mut out, v(z_dfx, 1.69, 0.7625), v(0.0125, 0.15, 0.0175), 0i32)
+    mb_box(mut m, mut out, v(z_dfx, 1.8225, 0.5325), v(0.0125, 0.0175, 0.2125), 0i32)
+    mb_box(mut m, mut out, v(z_dfx, 1.5575, 0.5325), v(0.0125, 0.0175, 0.2125), 0i32)
+    m.st = finish(0x0C1013u32, 0i32, 0.12, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.37, 1.69, 0.5325), v(0.01, 0.115, 0.2125), 0i32)
+    m.st = finish(0x18191Bu32, 0i32, 0.5, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.3725, 1.69, 0.88), v(0.0125, 0.15, 0.095), 0i32)
+    m.st = finish(0x0D1316u32, 0i32, 0.12, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.386, 1.775, 0.8775), v(0.0015, 0.025, 0.0775), 0i32)
+    m.st = finish(0x57C98Bu32, 0i32, 0.5, 0.8, 0.0)
+    mb_box(mut m, mut out, v(0.3875, 1.775, 0.835), v(0.001, 0.007, 0.01), 0i32)
+    mb_box(mut m, mut out, v(0.3875, 1.775, 0.875), v(0.001, 0.007, 0.01), 0i32)
+    m.st = finish(0xB9BDC1u32, 0i32, 0.55, 0.0, 0.0)
+    for z_i_6 in 0i32..3i32 {
+        let z_by: f32 = mad(z_i_6.to_f32(), 0.06, 1.58, fused)
+        mb_box(mut m, mut out, v(0.387, z_by, 0.84), v(0.002, 0.014, 0.022), 0i32)
+        mb_box(mut m, mut out, v(0.387, z_by, 0.915), v(0.002, 0.014, 0.022), 0i32)
+    }
+    m.st = finish(0xC6CBD0u32, 7i32, 0.45, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(0.409, 1.58, 0.755), v(0.409, 1.8, 0.755), 0.01, 0.01, 8i32, true)
+    mb_box(mut m, mut out, v(0.397, 1.594, 0.755), v(0.012, 0.01, 0.009), 0i32)
+    mb_box(mut m, mut out, v(0.397, 1.786, 0.755), v(0.012, 0.01, 0.009), 0i32)
+    m.st = finish(0x2B2C2Eu32, 7i32, 0.5, 0.0, 0.5)
+    mb_box(mut m, mut out, v(0.2, 1.494, 0.63), v(0.16, 0.006, 0.33), 0i32)
+    m.st = finish(0xB9BDC2u32, 7i32, 0.45, 0.0, 0.8)
+    mb_roundBox(mut m, mut out, v(0.16, 1.007, 1.17), v(0.075, 0.075, 0.115), 0.018)
+    m.st = finish(0x1E1F21u32, 23i32, 0.7, 0.0, 0.0)
+    for z_i_7 in 0i32..2i32 {
+        for z_j_2 in 0i32..2i32 {
+            let z_tx: f32 = (if (z_i_7 == 0i32) { 0.105 } else { 0.215 })
+            let z_tz: f32 = (if (z_j_2 == 0i32) { 1.075 } else { 1.265 })
+            mb_box(mut m, mut out, v(z_tx, 0.926, z_tz), v(0.012, 0.006, 0.012), 0i32)
+        }
+    }
+    m.st = finish(0x151617u32, 0i32, 0.5, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.135, 1.083, 1.17), v(0.013, 0.004, 0.095), 0i32)
+    mb_box(mut m, mut out, v(0.185, 1.083, 1.17), v(0.013, 0.004, 0.095), 0i32)
+    mb_box(mut m, mut out, v(0.2365, 1.0125, 1.222), v(0.0015, 0.0375, 0.007), 0i32)
+    mb_box(mut m, mut out, v(0.249, 1.022, 1.222), v(0.011, 0.012, 0.014), 0i32)
+    mb_box(mut m, mut out, v(0.2365, 0.945, 1.17), v(0.0015, 0.008, 0.09), 0i32)
+    for z_i_8 in 0i32..5i32 {
+        m.st = finish(((if (z_i_8 == 4i32) { 14804969i32 } else { 15723489i32 })).to_u32(), 14i32, 0.5, 0.0, 0.0)
+        let z_px: f32 = (0.45 + draw(mut rng, -0.003, 0.003, fused))
+        let z_pz: f32 = (1.2 + draw(mut rng, -0.003, 0.003, fused))
+        let z_pr: f32 = (0.112 + draw(mut rng, -0.004, 0.004, fused))
+        let z_yb: f32 = mad(z_i_8.to_f32(), 0.011, 0.92, fused)
+        mb_cyl(mut m, mut out, v(z_px, z_yb, z_pz), v(z_px, (z_yb + 0.011), z_pz), z_pr, z_pr, 14i32, true)
+    }
+    f_dsKitchen_bottle7(fused, mut m, mut out, 0.065, -0.58, 0.3, 0.033, 2179114i32, 15327689i32)
+    f_dsKitchen_bottle7(fused, mut m, mut out, 0.065, -0.47, 0.34, 0.03, 7225877i32, 14206090i32)
+    f_dsKitchen_bottle7(fused, mut m, mut out, 0.065, -0.36, 0.24, 0.035, 3894912i32, 15789539i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsKitchen")
+pub fn grid_placed_dsKitchen(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsKitchen(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

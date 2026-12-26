@@ -1,0 +1,386 @@
+namespace gridlock
+
+// Eine Berechnung pro eingerichteten Raum. Das Raster entspricht der Textur im Shader.
+priv const ROOM_N: u64 = 57344
+priv const ROOM_PX: u64 = 720896
+@derive(Copy) @repr(C) pub struct RoomPoint { x: f32, y: f32, z: f32 }
+@derive(Copy) @repr(C) pub struct RoomBounds { lo: RoomPoint, size: RoomPoint, open0: RoomPoint, open1: RoomPoint }
+@derive(Copy) @repr(C) pub struct RoomBlock { lo: RoomPoint, hi: RoomPoint }
+@derive(Copy) @repr(C) pub struct RoomLight { p: RoomPoint, h: RoomPoint, col: RoomPoint, power: f32 }
+@derive(Copy) priv struct RoomFlux { x: f32 = 0.0, y: f32 = 0.0, z: f32 = 0.0, w: f32 = 0.0 }
+@derive(Copy) priv struct RoomRange { first: u64, end: u64 }
+@derive(Copy) priv struct RoomHit { kind: i32, last: u64, t: f32, normal: RoomPoint }
+@derive(Copy) priv struct RoomRay { d: RoomPoint, step: RoomPoint }
+@derive(Copy) @repr(C) pub struct RoomSC { s: f32, c: f32 }
+extern service RoomMath {
+    fn sc(t: f32) -> RoomSC = "__sincosf_stret"
+}
+
+priv fn room_xyz(x: f32, y: f32, z: f32) -> RoomPoint { RoomPoint { x, y, z } }
+priv fn room_scale(a: RoomPoint, k: f32) -> RoomPoint { room_xyz(a.x*k, a.y*k, a.z*k) }
+priv fn room_len2(a: RoomPoint) -> f32 { a.z.fma(a.z, a.x.fma(a.x, a.y*a.y)) }
+priv fn room_max(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+priv fn room_abs(a: f32) -> f32 { if a < 0.0 { -a } else { a } }
+priv fn room_span(a: f32, b: f32, n: f32) -> RoomRange needs { Math } {
+    let i = -Math.floor(0.5 - a)
+    let j = Math.floor(b - 0.5)
+    if j < i {
+        i = Math.floor((a + b)*0.5)
+        j = i
+    }
+    RoomRange { first: clamp(i,0.0,n).to_u64(), end: clamp(j+1.0,0.0,n).to_u64() }
+}
+
+priv fn room_fill(lo: RoomPoint, k: RoomPoint, boxes: [RoomBlock], mut full: [u8]) needs { Math } {
+    for j in 0u64..boxes.len() {
+        let b = boxes[j]
+        let xs = room_span((b.lo.x-lo.x)*k.x,(b.hi.x-lo.x)*k.x,64.0)
+        let ys = room_span((b.lo.y-lo.y)*k.y,(b.hi.y-lo.y)*k.y,32.0)
+        let zs = room_span((b.lo.z-lo.z)*k.z,(b.hi.z-lo.z)*k.z,28.0)
+        for z in zs.first..zs.end {
+            for y in ys.first..ys.end {
+                for x in xs.first..xs.end { full[z*2048 + y*64 + x] = 255 }
+            }
+        }
+    }
+}
+
+// Start immer in der Zellmitte. Bei gleichen Abständen hat Z vor Y vor X Vorrang.
+priv fn room_inverse(d: f32) -> f32 {
+    let f = room_abs(d)
+    if f > 0.000001 { 1.0 / f } else { 1000000000.0 }
+}
+priv fn room_sign(d: f32) -> i32 { if d > 0.0 { 1 } else { -1 } }
+priv fn room_hit(idx: u64, dir: RoomPoint, far: f32, full: [u8]) -> RoomHit {
+    let x = (idx % 64).to_i32()
+    let y = ((idx / 64) % 32).to_i32()
+    let z = (idx / 2048).to_i32()
+    let ix = room_inverse(dir.x)
+    let iy = room_inverse(dir.y)
+    let iz = room_inverse(dir.z)
+    let sx = room_sign(dir.x)
+    let sy = room_sign(dir.y)
+    let sz = room_sign(dir.z)
+    let tx = ix*0.5
+    let ty = iy*0.5
+    let tz = iz*0.5
+    let h = RoomHit { kind: 0, last: idx, t: 0.0, normal: room_xyz(0.0,0.0,0.0) }
+    // Pro Schritt ändert sich genau eine Koordinate monoton.
+    for _step in 0u64..124u64 {
+        if tx < ty && tx < tz {
+            if tx >= far { return h }
+            h.t = tx
+            tx += ix
+            x += sx
+            h.normal = room_xyz(-sx.to_f32(),0.0,0.0)
+        } else if ty < tz {
+            if ty >= far { return h }
+            h.t = ty
+            ty += iy
+            y += sy
+            h.normal = room_xyz(0.0,-sy.to_f32(),0.0)
+        } else {
+            if tz >= far { return h }
+            h.t = tz
+            tz += iz
+            z += sz
+            h.normal = room_xyz(0.0,0.0,-sz.to_f32())
+        }
+        if x < 0 || x >= 64 || y < 0 || y >= 32 || z < 0 || z >= 28 {
+            h.kind = 2
+            return h
+        }
+        let j = (z*2048 + y*64 + x).to_u64()
+        if full[j] != 0 {
+            h.kind = 1
+            return h
+        }
+        h.last = j
+    }
+    h
+}
+
+priv fn room_origin(i: u64) -> RoomPoint {
+    room_xyz((i%64).to_f32()+0.5, ((i/64)%32).to_f32()+0.5, (i/2048).to_f32()+0.5)
+}
+priv fn room_world(o: RoomPoint, cell: RoomPoint, lo: RoomPoint) -> RoomPoint {
+    room_xyz(lo.x + o.x*cell.x,lo.y + o.y*cell.y,lo.z + o.z*cell.z)
+}
+priv fn room_add(f: RoomFlux, d: RoomPoint, c: f32) -> RoomFlux {
+    RoomFlux { x: d.x.fma(c,f.x), y: d.y.fma(c,f.y), z: d.z.fma(c,f.z), w: f.w+c }
+}
+priv fn room_facing(l: RoomFlux, n: RoomPoint) -> f32 {
+    let dot = l.z.fma(n.z, l.x.fma(n.x,l.y*n.y))
+    room_max(0.0, dot.fma(2.0,l.w))
+}
+
+// Die drei Proben jeder Leuchtfläche werden nur einmal angelegt.
+priv fn room_direct(r: RoomBounds, cell: RoomPoint, k: RoomPoint, lights: [RoomLight], full: [u8],
+                    mut lamp: [RoomFlux], mut color: [RoomFlux]) needs { Math } {
+    let samples = Vec.with_capacity<RoomLight>(lights.len()*3)
+    for i in 0u64..lights.len() {
+        let l = lights[i]
+        let h = l.h
+        let area = 4.0*room_max(h.x*h.z,room_max(h.x*h.y,h.y*h.z))
+        for s in 0i32..3i32 {
+            let v = (s-1).to_f32()
+            let p = l.p
+            if h.x >= h.z { p.x += h.x*v*0.7 } else { p.z += h.z*v*0.7 }
+            p.y -= h.y + 0.06
+            samples.push(RoomLight { p, h, col: l.col, power: l.power*area })
+        }
+    }
+    for i in 0u64..ROOM_N {
+        if full[i] != 0 { continue }
+        let o = room_origin(i)
+        let p = room_world(o,cell,r.lo)
+        let a = RoomFlux {}
+        let b = RoomFlux {}
+        for j in 0u64..samples.len() {
+            let l = samples[j]
+            let q = l.p
+            let d = room_xyz(q.x-p.x,q.y-p.y,q.z-p.z)
+            let r2 = room_len2(d)
+            let dir = room_scale(d,1.0/(Math.sqrt(r2)+0.0001))
+            let g = room_xyz((q.x-r.lo.x)*k.x-o.x,(q.y-r.lo.y)*k.y-o.y,(q.z-r.lo.z)*k.z-o.z)
+            let reach = Math.sqrt(room_len2(g))
+            if reach > 0.5 && room_hit(i,room_scale(g,1.0/reach),reach-0.5,full).kind != 0 { continue }
+            let c = l.power * 6.0 * room_max(0.18,dir.y) / (r2+0.12) / 3.0
+            a.x = (dir.x*c).fma(0.25,a.x)
+            a.y = (dir.y*c).fma(0.25,a.y)
+            a.z = (dir.z*c).fma(0.25,a.z)
+            a.w = c.fma(0.25,a.w)
+            b = room_add(b,l.col,c*0.25)
+        }
+        lamp[i] = a
+        color[i] = b
+    }
+}
+
+// Nur 16 verschiedene Drehwinkel pro Raster. Die Strahlrichtungen hängen
+// innerhalb eines Raums sonst nur von der Probennummer ab.
+priv fn room_ray(j: u64, count: f32, turn: f32, k: RoomPoint) -> RoomRay needs { Math, RoomMath } {
+    let u = 1.0f32 - (j.to_f32()+0.5)*2.0/count
+    let r = Math.sqrt((-u).fma(u,1.0))
+    let sc = RoomMath.sc(j.to_f32().fma(2.399963,turn))
+    let d = room_xyz(r*sc.c,u,r*sc.s)
+    let g = room_xyz(d.x*k.x,d.y*k.y,d.z*k.z)
+    RoomRay { d, step: room_scale(g,1.0/Math.sqrt(room_len2(g))) }
+}
+priv fn room_window(r: RoomBounds, p: RoomPoint) -> bool {
+    p.x > r.open0.x && p.y > r.open0.y && p.z > r.open0.z &&
+    p.x < r.open1.x && p.y < r.open1.y && p.z < r.open1.z
+}
+priv fn room_reflect(r: RoomBounds, cell: RoomPoint, k: RoomPoint, full: [u8],
+                     first: [RoomFlux], hues: [RoomFlux], mut lamp: [RoomFlux],
+                     mut color: [RoomFlux], mut day: [RoomFlux]) needs { Math, RoomMath } {
+    let rays = Vec.with_capacity<RoomRay>(1024)
+    for t in 0u64..16u64 {
+        for j in 0u64..64u64 { rays.push(room_ray(j,64.0,t.to_f32()*0.39,k)) }
+    }
+    for i in 0u64..ROOM_N {
+        if full[i] != 0 { continue }
+        let o = room_origin(i)
+        let base = ((i%64*7 + (i/64)%32*13 + i/2048*5) % 16)*64
+        let a = first[i]
+        let b = hues[i]
+        let sun = RoomFlux {}
+        for j in base..base+64 {
+            let ray = rays[j]
+            let h = room_hit(i,ray.step,1000000.0,full)
+            if h.kind == 2 {
+                let w = room_xyz(o.x+ray.step.x*h.t,o.y+ray.step.y*h.t,o.z+ray.step.z*h.t)
+                if room_window(r,room_world(w,cell,r.lo)) {
+                    sun = room_add(sun,ray.d,if ray.d.y > -0.1 { 0.015625 } else { 0.0078125 })
+                    continue
+                }
+            }
+            let c = room_facing(first[h.last],h.normal)*0.62/64.0
+            a = room_add(a,ray.d,c)
+            let m = hues[h.last]
+            if m.w > 0.0 { b = room_add(b,room_scale(room_xyz(m.x,m.y,m.z),1.0/m.w),c) }
+        }
+        lamp[i] = a
+        color[i] = b
+        day[i] = sun
+    }
+}
+priv fn room_daylight(k: RoomPoint, full: [u8], day: [RoomFlux], mut result: [RoomFlux]) needs { Math, RoomMath } {
+    let rays = Vec.with_capacity<RoomRay>(32)
+    for j in 0u64..32u64 { rays.push(room_ray(j,32.0,0.0,k)) }
+    for i in 0u64..ROOM_N {
+        if full[i] != 0 { result[i] = RoomFlux {}; continue }
+        let sun = day[i]
+        for j in 0u64..32u64 {
+            let ray = rays[j]
+            let h = room_hit(i,ray.step,1000000.0,full)
+            if h.kind == 1 { sun = room_add(sun,ray.d,room_facing(day[h.last],h.normal)*0.5/32.0) }
+        }
+        result[i] = sun
+    }
+}
+
+priv fn room_neighbor(mut sum: RoomFlux, mut count: f32, a: RoomFlux) {
+    sum.x += a.x
+    sum.y += a.y
+    sum.z += a.z
+    sum.w += a.w
+    count += 1.0
+}
+priv fn room_filter(i: u64, pass: u8, mask: [u8], values: [RoomFlux], mut found: bool) -> RoomFlux {
+    let sum = RoomFlux {}
+    let n = 0.0f32
+    if pass == 0 { sum = values[i]; n = 1.0 }
+    let limit = if pass == 0 { 1u8 } else { pass }
+    if i%64 > 0 && mask[i-1] < limit { room_neighbor(mut sum,mut n,values[i-1]) }
+    if i%64 < 63 && mask[i+1] < limit { room_neighbor(mut sum,mut n,values[i+1]) }
+    if (i/64)%32 > 0 && mask[i-64] < limit { room_neighbor(mut sum,mut n,values[i-64]) }
+    if (i/64)%32 < 31 && mask[i+64] < limit { room_neighbor(mut sum,mut n,values[i+64]) }
+    if i >= 2048 && mask[i-2048] < limit { room_neighbor(mut sum,mut n,values[i-2048]) }
+    if i < 55296 && mask[i+2048] < limit { room_neighbor(mut sum,mut n,values[i+2048]) }
+    found = n > 0.0
+    if n == 0.0 { return sum }
+    RoomFlux { x: sum.x/n, y: sum.y/n, z: sum.z/n, w: sum.w/n }
+}
+priv fn room_byte(v: f32) -> u8 { clamp(v,0.0,1.0).fma(254.0,0.5).to_u8() }
+priv fn room_finish(set: u64, full: [u8], mut values: [RoomFlux],
+                    mut scratch: [RoomFlux], mut px: [u8]) needs { Math } {
+    let found = false
+    for i in 0u64..ROOM_N {
+        if full[i] == 0 { scratch[i] = room_filter(i,0,full,values,mut found) }
+    }
+    let depth = Vec.filled<u8>(ROOM_N,255)
+    for i in 0u64..ROOM_N {
+        if full[i] == 0 {
+            values[i] = room_filter(i,0,full,scratch,mut found)
+            depth[i] = 0
+        }
+    }
+    // Drei Durchgänge. Neu erreichte Zellen gelten erst im nächsten Durchgang.
+    for pass in 1u64..4u64 {
+        for i in 0u64..ROOM_N {
+            if depth[i] != 255 { continue }
+            let v = room_filter(i,pass.to_u8(),depth,values,mut found)
+            if found {
+                values[i] = v
+                depth[i] = pass.to_u8()
+            }
+        }
+    }
+    for i in 0u64..ROOM_N {
+        let v = values[i]
+        let s = set*28 + i/2048
+        let j = ((s/8)*16384 + ((s%8)/2*32 + (i/64)%32)*128 + (s%2)*64 + i%64)*4
+        let w = v.w + 0.000001
+        if set == 2 {
+            px[j] = room_byte(Math.sqrt(v.x/w))
+            px[j+1] = room_byte(Math.sqrt(v.y/w))
+            px[j+2] = room_byte(Math.sqrt(v.z/w))
+            px[j+3] = 255
+        } else {
+            px[j] = room_byte(Math.sqrt(v.w*0.25))
+            px[j+1] = room_byte((v.x/w).fma(0.5,0.5))
+            px[j+2] = room_byte((v.y/w).fma(0.5,0.5))
+            px[j+3] = room_byte((v.z/w).fma(0.5,0.5))
+        }
+    }
+}
+
+@export("grid_room_bake")
+pub fn grid_room_bake(r: RoomBounds, boxes: [RoomBlock], lights: [RoomLight], mut px: [u8]) -> i32 needs { Math, RoomMath } {
+    if px.len() < ROOM_PX { return -1 }
+    if !(r.size.x > 0.0 && r.size.y > 0.0 && r.size.z > 0.0) { return -2 }
+    let k = room_xyz(64.0/r.size.x,32.0/r.size.y,28.0/r.size.z)
+    let cell = room_xyz(r.size.x/64.0,r.size.y/32.0,r.size.z/28.0)
+    let full = Vec.filled<u8>(ROOM_N,0)
+    room_fill(r.lo,k,boxes,mut full)
+    let first = Vec.filled<RoomFlux>(ROOM_N,RoomFlux {})
+    let hues = Vec.filled<RoomFlux>(ROOM_N,RoomFlux {})
+    let lamp = Vec.filled<RoomFlux>(ROOM_N,RoomFlux {})
+    let color = Vec.filled<RoomFlux>(ROOM_N,RoomFlux {})
+    let day = Vec.filled<RoomFlux>(ROOM_N,RoomFlux {})
+    room_direct(r,cell,k,lights,full,mut first,mut hues)
+    room_reflect(r,cell,k,full,first,hues,mut lamp,mut color,mut day)
+    for j in 0u64..ROOM_PX { px[j] = 0 }
+    room_finish(0,full,mut lamp,mut first,mut px)
+    room_daylight(k,full,day,mut lamp)
+    room_finish(1,full,mut lamp,mut first,mut px)
+    room_finish(2,full,mut color,mut first,mut px)
+    0
+}
+
+test "room bake thin spans and clipping" {
+    provide { Math } {
+        let a = room_span(0.8,1.1,64.0)
+        assert a.first == 0 && a.end == 1
+        let b = room_span(-3.1,-1.0,64.0)
+        assert b.first == 0 && b.end == 0
+    }
+}
+test "room bake ray tie and exact endpoint" {
+    let full = Vec.filled<u8>(ROOM_N,0)
+    full[2048] = 1
+    let d = room_xyz(1.0,1.0,1.0)
+    assert room_hit(0,d,0.5,full).kind == 0
+    let h = room_hit(0,d,1.0,full)
+    assert h.kind == 1 && h.last == 0 && h.normal.z == -1.0
+}
+
+// Innenräume werden vor den dauerhaft gespeicherten Gebäuden eingeordnet.
+// Nur bereits laufende Aufträge für letztere belegen den normalen Arbeitsplatz.
+@derive(Copy) @repr(C) pub struct RoomSlot {
+    lo: RoomPoint
+    size: RoomPoint
+    state: i32
+    guest: i32
+    near: i32 = 0
+    start: i32 = 0
+    inv: RoomPoint = RoomPoint { x: 0.0, y: 0.0, z: 0.0 }
+}
+@export("grid_room_plan")
+pub fn grid_room_plan(eye: RoomPoint, mut rooms: [RoomSlot]) -> i32 needs { Math } {
+    let busy = false
+    let ready = 1i32
+    for i in 0u64..rooms.len() {
+        let q = rooms[i]
+        if q.guest == 0 && q.state == 1 { busy = true }
+        if q.state != 3 && (q.guest != 0 ||
+            (eye.x > q.lo.x && eye.z > q.lo.z && eye.x < q.lo.x+q.size.x && eye.z < q.lo.z+q.size.z)) {
+            ready = 0
+        }
+    }
+    for i in 0u64..rooms.len() {
+        let q = rooms[i]
+        q.near = 0
+        q.start = 0
+        let x = q.lo.x + q.size.x*0.5 - eye.x
+        let z = q.lo.z + q.size.z*0.5 - eye.z
+        if !(Math.sqrt(room_len2(room_xyz(x,0.0,z))) > 45.0) {
+            q.near = 1
+            q.inv = room_xyz(1.0/q.size.x,1.0/q.size.y,1.0/q.size.z)
+            if q.state == 0 && (!busy || q.guest != 0) {
+                q.start = 1
+                busy = true
+            }
+        }
+        rooms[i] = q
+    }
+    ready
+}
+
+test "room bake guest priority and exact radius" {
+    let origin = room_xyz(0.0,0.0,0.0)
+    let size = room_xyz(2.0,2.0,2.0)
+    let q = RoomSlot { lo: room_xyz(44.0,0.0,-1.0), size, state: 0, guest: 0 }
+    let slots = Vec.filled<RoomSlot>(2,q)
+    slots[0].guest = 1
+    slots[1].state = 1
+    provide { Math } {
+        assert grid_room_plan(origin,mut slots) == 0
+        assert slots[0].start == 1 && slots[1].start == 0
+        slots[0].state = 3
+        slots[1].state = 0
+        assert grid_room_plan(origin,mut slots) == 1
+        assert slots[0].start == 0 && slots[1].start == 1
+    }
+}

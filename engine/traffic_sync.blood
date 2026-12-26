@@ -1,0 +1,129 @@
+namespace gridlock
+
+// Wheel radii can differ between the front and rear of the same model.
+@derive(Copy) @repr(C) pub struct TrafficChassis {
+    front: f32, rear: f32, track: f32, travel: f32, rest: f32
+    front_radius: f32, rear_radius: f32, car: bool, heavy: bool
+}
+@derive(Copy) @repr(C) pub struct TrafficPose {
+    front: DynamicsVec, tail: DynamicsVec, front_ground: f32, rear_ground: f32
+    dive: f32, roll: f32, position: f32, speed: f32, reverse_left: f32
+    accel: f32, capacity: f32, halt: i32, hold: f32, driver: i32
+}
+@derive(Copy) @repr(C) pub struct TrafficQuaternion { x: f32, y: f32, z: f32, w: f32 }
+@derive(Copy) @repr(C) pub struct TrafficBody {
+    spin: [f32;4], rpm: f32
+    centre: DynamicsVec, velocity: DynamicsVec, rotation: TrafficQuaternion
+    lane_position: f32, throttle: f32, driver: i32, gear: i32
+    suspension: [f32;4], wheel_speed: [f32;4]
+}
+
+priv fn sync_normalize(q: TrafficQuaternion) -> TrafficQuaternion needs { Math } {
+    let xy = q.x.fma(q.x,q.y*q.y)
+    let length = Math.sqrt(q.w.fma(q.w,q.z.fma(q.z,xy)))
+    TrafficQuaternion {x:q.x/length,y:q.y/length,z:q.z/length,w:q.w/length}
+}
+
+// Local +x follows the road. Project the vertical onto the remaining
+// plane, then convert the three orthonormal columns to a rotation.
+priv fn sync_basis(direction: DynamicsVec) -> TrafficQuaternion needs { Math } {
+    let f = contact_unit(direction)
+    let r = contact_unit(contact_cross(f,DynamicsVec {x:0.0,y:1.0,z:0.0}))
+    let u = contact_cross(r,f)
+    let trace = f.x+u.y+r.z
+    let q = TrafficQuaternion {x:0.0,y:0.0,z:0.0,w:1.0}
+    if trace>0.0 {
+        let s = Math.sqrt(trace+1.0)*2.0
+        q = TrafficQuaternion {x:(u.z-r.y)/s,y:(r.x-f.z)/s,z:(f.y-u.x)/s,w:0.25*s}
+    } else if f.x>u.y && f.x>r.z {
+        let s = Math.sqrt(1.0+f.x-u.y-r.z)*2.0
+        q = TrafficQuaternion {x:0.25*s,y:(u.x+f.y)/s,z:(r.x+f.z)/s,w:(u.z-r.y)/s}
+    } else if u.y>r.z {
+        let s = Math.sqrt(1.0+u.y-f.x-r.z)*2.0
+        q = TrafficQuaternion {x:(u.x+f.y)/s,y:0.25*s,z:(r.y+u.z)/s,w:(r.x-f.z)/s}
+    } else {
+        let s = Math.sqrt(1.0+r.z-f.x-u.y)*2.0
+        q = TrafficQuaternion {x:(r.x+f.z)/s,y:(r.y+u.z)/s,z:0.25*s,w:(f.y-u.x)/s}
+    }
+    sync_normalize(q)
+}
+
+// The order of the four products follows the vehicle's arm64 pose math.
+priv fn sync_compose(a: TrafficQuaternion, b: TrafficQuaternion) -> TrafficQuaternion {
+    let x = a.w.fma(b.x,a.x*b.w)
+    let y = a.w.fma(b.y,-a.x*b.z)
+    let z = a.w.fma(b.z,a.x*b.y)
+    let w = a.w.fma(b.w,-a.x*b.x)
+    TrafficQuaternion {
+        x:(-a.z).fma(b.y,a.y.fma(b.z,x)),
+        y:a.z.fma(b.x,a.y.fma(b.w,y)),
+        z:a.z.fma(b.w,(-a.y).fma(b.x,z)),
+        w:(-a.z).fma(b.z,(-a.y).fma(b.y,w))
+    }
+}
+
+priv fn sync_tilt(q: TrafficQuaternion, dive: f32, roll: f32) -> TrafficQuaternion needs { FpsTrig } {
+    // Match the arm64 paired trigonometry used by the wheel contacts.
+    let d = FpsTrig.pair(dive*0.5)
+    let r = FpsTrig.pair(roll*0.5)
+    let pitch = TrafficQuaternion {x:0.0*d.s,y:0.0*d.s,z:d.s,w:d.c}
+    let bank = TrafficQuaternion {x:r.s,y:0.0*r.s,z:0.0*r.s,w:r.c}
+    sync_compose(q,sync_compose(pitch,bank))
+}
+
+@derive(Copy) struct TrafficBand { gear: i32, low: f32, high: f32 }
+priv fn sync_band(speed: f32) -> TrafficBand {
+    let limits = [0.0f32,5.5,11.0,17.0,25.0,60.0]
+    let k = 1u64
+    while k<5 && speed>limits[k] { k += 1 }
+    TrafficBand {gear:k.to_i32(),low:limits[k-1],high:limits[k]}
+}
+
+@export("grid_traffic_sync")
+pub fn traffic_sync(mut body: TrafficBody, a: TrafficPose, model: TrafficChassis, dt: f32) needs { Math, FpsTrig } {
+    let front = a.front
+    let tail = a.tail
+    // A ground hit on another deck must not pull the axle off the road.
+    if traffic_flow_abs(a.front_ground-front.y)<0.4 { front.y = a.front_ground }
+    if traffic_flow_abs(a.rear_ground-tail.y)<0.4 { tail.y = a.rear_ground }
+    let heading = contact_unit(dyn_sub(front,tail))
+    body.centre = dyn_sub(tail,dyn_mul(heading,model.rear))
+    body.rotation = sync_basis(heading)
+    if model.car { body.rotation = sync_tilt(body.rotation,a.dive,a.roll) }
+    let go = if a.reverse_left>0.0 { -1.3f32 } else { a.speed }
+    body.velocity = dyn_mul(heading,go)
+    body.lane_position = a.position-model.front
+    body.driver = a.driver
+    if a.halt==3 && a.speed<0.1 && a.hold>4.0 { body.driver = -1 }
+    body.throttle = 0.0
+    if a.accel>0.3 { body.throttle = clamp(a.accel/a.capacity,0.0,1.0) }
+
+    for i in 0u64..4u64 {
+        body.suspension[i] = model.rest
+        if model.car {
+            let x = if i<2 { model.front } else { model.rear }
+            let z = if (i & 1)!=0 { model.track } else { -model.track }
+            let displacement = z.fma(a.roll,-x*a.dive)
+            body.suspension[i] = clamp(model.rest+displacement/model.travel,0.0,1.0)
+        }
+        let radius = if i<2 { model.front_radius } else { model.rear_radius }
+        let omega = go/radius
+        body.wheel_speed[i] = omega
+        body.spin[i] = Math.modulo(omega.fma(dt,body.spin[i]),TAU*40.0)
+    }
+
+    // The automatic uses the agent's road speed even during a short reverse.
+    let band = sync_band(a.speed)
+    body.gear = band.gear
+    let revs = 880.0+2300.0*(a.speed-band.low)/(band.high-band.low)
+    let rate = if model.heavy { 0.6f32 } else { 1.0f32 }
+    body.rpm = dyn_damp(body.rpm,rate*body.throttle.fma(500.0,revs),7.0,dt)
+}
+
+test "traffic stays in the lower gear at the shift threshold" {
+    assert sync_band(5.5).gear==1
+    assert sync_band(11.0).gear==2
+    assert sync_band(17.0).gear==3
+    assert sync_band(25.0).gear==4
+    assert sync_band(60.0).gear==5
+}

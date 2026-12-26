@@ -1,0 +1,145 @@
+namespace gridlock
+
+// PoseKind is shared with the snapshot. Patrol is an output only.
+// All timed clips share a single host table, including the two unarmed ones.
+priv const NPC_WALK: i32 = 0
+priv const NPC_RAG: i32 = 1
+priv const NPC_COWER: i32 = 2
+priv const NPC_RUN: i32 = 3
+priv const NPC_AIM: i32 = 4
+priv const NPC_HIT: i32 = 5
+priv const NPC_SIT: i32 = 6
+priv const NPC_HANDS: i32 = 8
+priv const NPC_FALLEN: i32 = 9
+priv const NPC_PATROL: i32 = 11
+
+@repr(C) pub struct PedSnapshot {
+    pose: i32, id: i32, item: i32
+    yaw: f32, phase: f32, speed: f32, cheer: f32, a: f32, b: f32, clock: f32
+}
+
+@repr(C) pub struct PedSelection {
+    mode: i32, index: i32, gun: i32
+    speed: f32, time: f32, grip: f32, crouch: f32, down: f32, sway: f32
+    direction: DynamicsVec, left: DynamicsVec, right: DynamicsVec, drop: f32
+    seated: bool, long_gun: bool
+}
+
+priv fn npc_index(x: f32) -> i32 { (x+0.5).to_i32() }
+
+@export("grid_ped_select")
+pub fn ped_select(mut out: PedSelection, n: PedSnapshot, slots: i32) needs { Math, FpsTrig } {
+    out.mode = NPC_WALK
+    out.speed = n.speed
+    out.seated = n.pose == NPC_SIT
+    out.gun = n.item & 15
+    out.long_gun = out.gun >= SMG
+    if n.pose == NPC_RAG {
+        // A missing ragdoll falls straight through to an ordinary walk,
+        // even for someone carrying a rifle.
+        out.index = npc_index(n.a)
+        if out.index >= 0 && out.index < slots { out.mode = NPC_RAG }
+    } else if n.pose == NPC_COWER || n.pose == NPC_RUN {
+        out.mode = n.pose
+    } else if n.pose == NPC_SIT {
+        out.speed = 0.0
+    } else if n.pose == NPC_HIT || n.pose == NPC_HANDS || n.pose == NPC_FALLEN {
+        out.mode = NPC_HIT
+        out.time = n.a
+        out.grip = 0.0
+        if n.pose == NPC_HIT {
+            out.index = npc_index(clamp(n.b,0.0,4.0))
+            out.grip = 1.0
+        } else if n.pose == NPC_HANDS {
+            out.index = 5
+            out.time = Math.sin(n.clock.fma(0.9,n.id.to_f32())).fma(0.5,0.5)
+        } else {
+            out.index = 6
+        }
+    } else if n.pose == NPC_AIM {
+        out.mode = NPC_AIM
+        out.down = smooth(0.30,1.0,n.cheer)
+        out.crouch = n.cheer*(1.0-out.down)
+        let front = ped_heading(n.yaw)
+        let pitch = FpsTrig.pair(n.a)
+        out.direction = dyn_mul(front,pitch.c)
+        out.direction.y = pitch.s
+        if out.long_gun {
+            let still = 1.0f32-dyn_sat(n.speed*2.0)
+            out.left = dyn_mul(front,0.13*still)
+            out.right = dyn_mul(front,-0.15*still)
+            out.drop = 0.025*still
+        }
+    } else if out.long_gun {
+        out.mode = NPC_PATROL
+        out.sway = Math.sin(n.phase*2.0)*dyn_sat(n.speed)
+    }
+}
+
+// Both arms use the shoulders of the same running pose. Finish the IK
+// here so the host can use this in place of its usual solveBody pass.
+@export("grid_ped_flee_pose")
+pub fn ped_flee_pose(mut k: PedSkeleton, mut b: PedTakeBody, n: PedSnapshot) needs { Math, FpsTrig } {
+    if n.b > 0.05 {
+        let front = ped_heading(n.yaw)
+        let up = DynamicsVec { x:0.0,y:1.0,z:0.0 }
+        let empty = DynamicsVec { x:0.0,y:0.0,z:0.0 }
+        for q in 0u64..2u64 {
+            let sign = motion_axis(q)
+            let side = dyn_mul(contact_cross(front,up),sign)
+            let offset = sign*b.width
+            let shoulder = aim_shoulder(mut b,offset)
+            let phase = n.clock.fma(14.0,q.to_f32()*2.0)+n.id.to_f32()
+            let target = pose_offset(shoulder,front,0.16)
+            target.y += Math.sin(phase).fma(0.05,0.34)
+            aim_reach(mut b,q,pose_offset(target,side,0.10),pose_offset(side,up,-0.5),empty,n.b)
+        }
+    }
+    solve_skeleton(mut k,b)
+}
+
+// Three recorded variants, each with a mirrored counterpart. The same
+// helper handles the direct street-life call and the replay snapshot.
+@export("grid_ped_cower")
+pub fn ped_cower(mut k: PedSkeleton, f: PedClipFrame, id: i32, clock: f32,
+                 base: [f32], variants: [f32]) needs { Math, FpsTrig } {
+    assert base.len() == CLIP_WIDTH && variants.len() == CLIP_WIDTH*3
+    let person = if id < 0 { 0u64 } else { id.to_u64() }
+    let start = (person%3)*CLIP_WIDTH
+    let mirror = (person/3)%2 == 1
+    let blend = smooth(0.0,1.0,f.time)
+    let key = [0.0f32;23]
+    for i in 0u64..CLIP_WIDTH {
+        let channel = i
+        if mirror && i >= CLIP_FOOT && i < CLIP_HAND {
+            channel = if i < 12 { i+4 } else { i-4 }
+        } else if mirror && i >= CLIP_HAND && i < CLIP_GAZE {
+            channel = if i < 19 { i+3 } else { i-3 }
+        }
+        let v = time_mix(base[channel],variants[start+channel],blend)
+        key[i] = if mirror && i >= 5 && i < 8 { -v } else { v }
+    }
+    key[2] = Math.sin(clock.fma(17.0,id.to_f32())).fma(0.005,key[2])
+    let zero = DynamicsVec { x:0.0,y:0.0,z:0.0 }
+    let b = PedTakeBody {
+        pelvis:zero, up:zero, hipR:zero, spine:zero, shR:zero,
+        ankle:[zero;2], toe:[zero;2], hand:[zero;2], look:zero,
+        knee:[zero;2], elbow:[zero;2], foot_up:[zero;2], palm:[zero;2],
+        width:0.172, girth:1.0
+    }
+    let front = ped_heading(f.yaw)
+    let weight = smooth(0.2,0.8,f.time)
+    clip_pose(mut b,f,key)
+    let normal = contact_unit(contact_cross(b.spine,b.shR))
+    let facing = if dyn_dot(normal,front)-normal.y > 0.0 { normal } else { dyn_mul(normal,-1.0) }
+    for q in 0u64..2u64 {
+        let elbow = pose_offset(pose_axes(facing,0.95,b.spine,0.25),b.shR,motion_axis(q)*0.22)
+        b.elbow[q] = pose_mix(b.elbow[q],elbow,weight)
+    }
+    solve_skeleton(mut k,b)
+}
+
+test "NPC indices add half and truncate toward zero" {
+    assert npc_index(-1.5) == -1 && npc_index(-1.49) == 0
+    assert npc_index(0.499) == 0 && npc_index(0.5) == 1
+}

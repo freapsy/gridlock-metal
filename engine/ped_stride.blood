@@ -1,0 +1,237 @@
+namespace gridlock
+
+@repr(C) pub struct PedMotion {
+    position: DynamicsVec
+    velocity: DynamicsVec
+    slide: DynamicsVec
+}
+
+@repr(C) pub struct PedIntent {
+    direction: DynamicsVec
+    speed: f32
+    slow: f32
+    stunned: bool
+    fleeing: bool
+    diving: bool
+    seated: bool
+}
+
+priv fn ped_flat(v: DynamicsVec) -> DynamicsVec {
+    DynamicsVec { x: v.x, y: 0.0, z: v.z }
+}
+
+// Steering has already chosen the direction. Integrate first, then let the
+// host resolve collisions before measuring how far the person actually moved.
+@export("grid_ped_motion")
+pub fn ped_motion(mut b: PedMotion, k: PedIntent, dt: f32) -> bool needs { Math } {
+    if !k.diving {
+        let speed = if k.speed <= 0.05 { 0.0f32 } else { k.speed * k.slow }
+        let target = dyn_mul(k.direction, speed)
+        let rate = if k.stunned { 5.0f32 } else if k.fleeing { 4.0f32 } else { 6.5f32 }
+        b.velocity = dyn_add(target, dyn_mul(dyn_sub(b.velocity, target), Math.exp(-rate * dt)))
+    }
+    b.slide = dyn_mul(b.slide, Math.exp(-5.2 * dt))
+    if k.seated { return false }
+    b.position = dyn_add(b.position, dyn_mul(dyn_add(b.velocity, b.slide), dt))
+    dyn_dot(b.velocity, b.velocity) + dyn_dot(b.slide, b.slide) > 0.01
+}
+
+// Metres per two steps, using the same cubic Hermite curve as people.h.
+// The first two points share a height but both influence the next tangent.
+priv fn ped_stride_length(speed: f32) -> f32 {
+    if speed < 1.6 { return 1.32 }
+    let x = [0.0f32, 1.6, 2.4, 3.9, 5.5, 7.2, 9.0]
+    let y = [1.32f32, 1.32, 1.72, 2.45, 3.2, 3.9, 4.5]
+    for i in 1u64..7u64 {
+        if speed > x[i] { continue }
+        let h = x[i] - x[i-1]
+        let u = (speed - x[i-1]) / h
+        let a = y[i-1]
+        let b = y[i]
+        let ma = if i == 1 { (b-a) / h } else { (b - y[i-2]) / (x[i] - x[i-2]) }
+        let mb = if i == 6 { (b-a) / h } else { (y[i+1] - a) / (x[i+1] - x[i-1]) }
+        let u2 = u * u
+        let u3 = u2 * u
+        let left = a * (2.0 * u3 - 3.0 * u2 + 1.0)
+        let first = (ma * h).fma(u3 - 2.0 * u2 + u, left)
+        let second = b.fma(u2.fma(3.0, -2.0 * u3), first)
+        return (mb * h).fma(u3 - u2, second)
+    }
+    4.5
+}
+
+priv fn ped_phase(phase: f32, speed: f32, scale: f32, leg: f32, limp: bool, fleeing: bool, dt: f32)
+        -> f32 needs { Math } {
+    let v = speed
+    if limp { v *= (0.22 * Math.cos(phase)).fma(leg, 1.0) }
+    let walk = v < 2.1 && (!fleeing || v < 2.0)
+    let step = if walk { v * dt * (if limp { 6.2 } else { 4.75 }) / scale }
+               else { v * dt * TAU / (ped_stride_length(v) * scale) }
+    let next = phase + step
+    if next > 1000.0 * TAU { next - 1000.0 * TAU } else { next }
+}
+
+@repr(C) pub struct PedStride {
+    height: f32
+    speed: f32
+    phase: f32
+    stuck: f32
+    reset: bool = false
+    unstick: bool = false
+}
+
+@repr(C) pub struct PedStep {
+    velocity: DynamicsVec
+    displacement: DynamicsVec
+    slide: DynamicsVec
+    progress: DynamicsVec
+    ground: f32
+    intended: f32
+    scale: f32
+    leg: f32
+    limp: bool
+    fleeing: bool
+    seated: bool
+    diving: bool
+    fighting: bool
+    puppet: bool
+}
+
+@export("grid_ped_stride")
+pub fn ped_stride(mut b: PedStride, k: PedStep, dt: f32) needs { Math } {
+    b.reset = false
+    b.unstick = false
+    if k.puppet {
+        b.speed = contact_length(ped_flat(k.velocity))
+    } else {
+        if !k.seated {
+            if b.height < k.ground { b.height = dyn_damp(b.height, k.ground, 16.0, dt) }
+            else {
+                let drop = maxf(0.4, (b.height - k.ground) * 9.0)
+                b.height = maxf(k.ground, (-drop).fma(dt, b.height))
+            }
+        }
+        // Exclude the displacement of an external shove and ignore teleports.
+        let travel = ped_flat(dyn_sub(k.displacement, dyn_mul(k.slide, dt)))
+        let speed = contact_length(travel) / dt
+        if k.seated || k.diving { b.speed = 0.0 }
+        else { b.speed = dyn_damp(b.speed, if speed > 12.0 { 0.0 } else { speed }, 14.0, dt) }
+        if b.speed < 0.04 { b.speed = 0.0 }
+        if k.intended > 0.5 && !k.fighting {
+            b.stuck += dt
+            if b.stuck > 2.2 {
+                b.unstick = contact_length(ped_flat(k.progress)) < 0.45
+                b.reset = true
+            }
+        } else { b.reset = true }
+    }
+    b.phase = ped_phase(b.phase, b.speed, k.scale, k.leg, k.limp, k.fleeing, dt)
+}
+
+@repr(C) pub struct PedDog {
+    position: DynamicsVec
+    speed: f32
+    yaw: f32
+    phase: f32
+}
+
+@repr(C) pub struct PedLeash {
+    owner: DynamicsVec
+    yaw: f32
+    speed: f32
+    size: f32
+}
+
+// The dog follows the old heading until the owner's next turn. Ground and
+// collision checks still run on the host's staggered four-tick schedule.
+@export("grid_ped_heel")
+pub fn ped_heel(mut dog: PedDog, k: PedLeash, dt: f32) needs { Math, FpsTrig } {
+    let pair = FpsTrig.pair(k.yaw)
+    let forward = DynamicsVec { x: pair.c, y: 0.0, z: pair.s }
+    let right = DynamicsVec { x: -pair.s, y: 0.0, z: pair.c }
+    let ahead = if k.speed > 0.3 { 0.95f32 } else { 0.5f32 }
+    let goal = dyn_sub(dyn_add(k.owner, dyn_mul(forward, ahead)), dyn_mul(right, 0.55))
+    let delta = ped_flat(dyn_sub(goal, dog.position))
+    let distance = contact_length(delta)
+    if contact_length(dyn_sub(dog.position, k.owner)) > 4.0 {
+        dog.position = goal
+        dog.speed = 0.0
+    }
+    let sniff = k.speed < 0.3 && distance < 0.7
+    let pace = if sniff { 0.0f32 } else { clamp(distance * 2.6, 0.0, maxf(1.6, k.speed * 1.5)) }
+    dog.speed = dyn_damp(dog.speed, pace, 6.0, dt)
+    if distance > 0.02 {
+        dog.position = dyn_add(dog.position, dyn_mul(delta, minf(dog.speed * dt, distance) / distance))
+    }
+    if distance > 0.15 && dog.speed > 0.1 {
+        let angle = wrap_angle(Math.atan2(delta.z, delta.x) - dog.yaw)
+        dog.yaw = angle.fma(1.0 - Math.exp(-6.0 * dt), dog.yaw)
+    }
+    dog.phase += dog.speed * dt * 7.6 / k.size
+    if dog.speed < 0.05 { dog.phase = dt.fma(0.4, dog.phase) }
+}
+
+@repr(C) pub struct PedTurn {
+    face: f32
+    yaw: f32
+    push: f32
+    bank: f32
+}
+
+@repr(C) pub struct PedFacing {
+    velocity: DynamicsVec
+    away: DynamicsVec
+    speed: f32
+    previous: f32
+    cooldown: f32
+    directed: bool
+    fleeing: bool
+    fighting: bool
+    still: bool
+}
+
+// Recovery may have changed the mode. Use its result, not the pre-collision one.
+@export("grid_ped_turn")
+pub fn ped_turn(mut b: PedTurn, k: PedFacing, dt: f32) needs { Math } {
+    if k.still {
+        b.push = 0.0
+        b.bank = 0.0
+        return
+    }
+    let v = ped_flat(k.velocity)
+    if dyn_dot(v, v) > 0.06 && !k.directed { b.face = Math.atan2(v.z, v.x) }
+    else if k.cooldown > 0.1 && !k.fleeing { b.face = Math.atan2(-k.away.z, -k.away.x) }
+    else if !k.directed { b.face = b.yaw }
+    let cap = if k.fleeing || k.fighting { 9.0f32 } else { 4.5f32 }
+    let angle = wrap_angle(b.face - b.yaw)
+    let turn = clamp(angle * (1.0 - Math.exp(-(cap + 2.5) * dt)), -cap * dt, cap * dt)
+    b.yaw = wrap_angle(b.yaw + turn)
+    let push = clamp((k.speed - k.previous) / dt * 0.35, -1.0, 1.0)
+    let bank = clamp(k.speed * turn / dt / 9.81, -0.24, 0.24)
+    let response = if dyn_abs(push) > dyn_abs(b.push) { 11.0f32 } else { 3.2f32 }
+    b.push = dyn_damp(b.push, push, response, dt)
+    b.bank = dyn_damp(b.bank, bank, 6.0, dt)
+}
+
+test "stride curve and phase keep their endpoints across gait changes" {
+    provide { Math } {
+        assert ped_stride_length(1.6) == 1.32
+        assert ped_stride_length(5.5) == 3.2
+        assert ped_stride_length(12.0) == 4.5
+        assert ped_phase(2.0, 0.0, 1.0, -1.0, true, false, 0.02) == 2.0
+        let walk = ped_phase(0.0, 2.0, 1.0, 1.0, false, false, 0.02)
+        let run = ped_phase(0.0, 2.0, 1.0, 1.0, false, true, 0.02)
+        assert walk != run
+    }
+}
+
+test "turn chooses the short path across the angle boundary" {
+    provide { Math } {
+        let v = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let b = PedTurn { face: -3.1, yaw: 3.1, push: 0.4, bank: 0.1 }
+        let k = PedFacing { velocity: v, away: v, speed: 0.0, previous: 0.0, cooldown: 0.0,
+                            directed: true, fleeing: false, fighting: false, still: false }
+        ped_turn(mut b, k, 0.01)
+        assert b.yaw > 3.1 && b.yaw < PI
+    }
+}

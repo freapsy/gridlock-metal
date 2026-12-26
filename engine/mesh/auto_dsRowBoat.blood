@@ -1,0 +1,394 @@
+namespace mesh
+
+// Generated from yard_kit.h::dsRowBoat
+
+priv fn gen_lerpf_dsRowBoat(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn f_dsRowBoat_q20(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    mb_quad(mut m, mut out, z_d, z_c, z_b, z_a)
+}
+
+priv fn f_dsRowBoat_hw1(fused: bool, z_L: f32, z_HB: f32, z_x: f32) -> f32 needs { Geometry, Extra } {
+    let z_u: f32 = smaller(1.0, larger(0.0, (absolute(z_x) / z_L)))
+    let z_b: f32 = (z_HB * Extra.power(larger(0.0, (1.0 - Extra.power(z_u, 2.7))), 0.52))
+    if (z_x < -1.45) {
+        let z_s: f32 = smaller(1.0, larger(0.0, ((-1.45 - z_x) / 0.25)))
+        let z_e: f32 = ((z_s * z_s) * mad(-2.0, z_s, 3.0, fused))
+        let z_b0: f32 = (z_HB * Extra.power(larger(0.0, (1.0 - Extra.power((1.45 / z_L), 2.7))), 0.52))
+        return gen_lerpf_dsRowBoat(z_b0, 0.175, z_e)
+    }
+    if (z_x > 1.5) {
+        let z_s_2: f32 = smaller(1.0, larger(0.0, ((z_x - 1.5) / 0.2)))
+        let z_e_2: f32 = ((z_s_2 * z_s_2) * mad(-2.0, z_s_2, 3.0, fused))
+        let z_b0_2: f32 = (z_HB * Extra.power(larger(0.0, (1.0 - Extra.power((1.5 / z_L), 2.7))), 0.52))
+        return gen_lerpf_dsRowBoat(z_b0_2, 0.028, z_e_2)
+    }
+    return z_b
+}
+
+priv fn f_dsRowBoat_topY2(fused: bool, z_L: f32, z_x: f32) -> f32 needs { Geometry, Extra } {
+    let z_u: f32 = (absolute(z_x) / z_L)
+    return mad((0.025 * z_u), z_u, 0.455, fused)
+}
+
+priv fn f_dsRowBoat_w03(fused: bool, z_L: f32, z_HB: f32, z_x: f32) -> f32 needs { Geometry, Extra } {
+    return mad(0.052, (f_dsRowBoat_hw1(fused, z_L, z_HB, z_x) / z_HB), 0.02, fused)
+}
+
+priv fn f_dsRowBoat_widthAt4(fused: bool, z_L: f32, z_HB: f32, z_x: f32, z_t: f32) -> f32 needs { Geometry, Extra } {
+    return mad((f_dsRowBoat_hw1(fused, z_L, z_HB, z_x) - f_dsRowBoat_w03(fused, z_L, z_HB, z_x)), Extra.power(smaller(1.0, larger(0.0, z_t)), 0.68), f_dsRowBoat_w03(fused, z_L, z_HB, z_x), fused)
+}
+
+priv fn f_dsRowBoat_outerP5(fused: bool, z_botY: f32, z_L: f32, z_HB: f32, z_x: f32, z_t: f32, z_off: f32, z_s: i32) -> V3 needs { Geometry, Extra } {
+    return v(z_x, mad((f_dsRowBoat_topY2(fused, z_L, z_x) - z_botY), z_t, z_botY, fused), (z_s.to_f32() * (f_dsRowBoat_widthAt4(fused, z_L, z_HB, z_x, z_t) + z_off)))
+}
+
+priv fn f_dsRowBoat_innerP6(fused: bool, z_botY: f32, z_thick: f32, z_L: f32, z_HB: f32, z_x: f32, z_t: f32, z_s: i32) -> V3 needs { Geometry, Extra } {
+    return v(z_x, mad(((f_dsRowBoat_topY2(fused, z_L, z_x) - z_botY) - z_thick), z_t, (z_botY + z_thick), fused), (z_s.to_f32() * (f_dsRowBoat_widthAt4(fused, z_L, z_HB, z_x, z_t) - z_thick)))
+}
+
+priv fn f_dsRowBoat_faceOut7(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3, z_s: i32) needs { Geometry, Extra } {
+    if (z_s > 0i32) {
+        mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    } else {
+        mb_quad(mut m, mut out, z_a, z_d, z_c, z_b)
+    }
+}
+
+priv fn f_dsRowBoat_faceIn8(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3, z_s: i32) needs { Geometry, Extra } {
+    if (z_s > 0i32) {
+        mb_quad(mut m, mut out, z_a, z_d, z_c, z_b)
+    } else {
+        mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    }
+}
+
+priv fn f_dsRowBoat_innerHalf9(fused: bool, z_botY: f32, z_L: f32, z_HB: f32, z_thick: f32, z_x: f32, z_y: f32) -> f32 needs { Geometry, Extra } {
+    let z_ty: f32 = smaller(1.0, larger(0.0, ((z_y - z_botY) / (f_dsRowBoat_topY2(fused, z_L, z_x) - z_botY))))
+    return (f_dsRowBoat_widthAt4(fused, z_L, z_HB, z_x, z_ty) - z_thick)
+}
+
+priv fn f_dsRowBoat_floorY10(fused: bool, z_L: f32, z_HB: f32, z_thick: f32, z_botY: f32, z_x: f32, z_z: f32) -> f32 needs { Geometry, Extra } {
+    let z_az: f32 = absolute(z_z)
+    let z_w0i: f32 = (f_dsRowBoat_w03(fused, z_L, z_HB, z_x) - z_thick)
+    if (z_az <= z_w0i) {
+        return (z_botY + z_thick)
+    }
+    let z_f: f32 = smaller(1.0, larger(0.0, (((z_az + z_thick) - f_dsRowBoat_w03(fused, z_L, z_HB, z_x)) / (f_dsRowBoat_hw1(fused, z_L, z_HB, z_x) - f_dsRowBoat_w03(fused, z_L, z_HB, z_x)))))
+    let z_t: f32 = Extra.power(z_f, (1.0 / 0.68))
+    return mad(((f_dsRowBoat_topY2(fused, z_L, z_x) - z_botY) - z_thick), z_t, (z_botY + z_thick), fused)
+}
+
+priv fn f_dsRowBoat_transW11(fused: bool, z_botY: f32, z_L: f32, z_HB: f32, z_y: f32) -> f32 needs { Geometry, Extra } {
+    let z_sy: f32 = smaller(1.0, larger(0.0, ((z_y - z_botY) / (f_dsRowBoat_topY2(fused, z_L, -1.68) - z_botY))))
+    return (f_dsRowBoat_widthAt4(fused, z_L, z_HB, -1.68, z_sy) + 0.007)
+}
+
+priv fn f_dsRowBoat_thwart12(fused: bool, z_botY: f32, z_L: f32, z_HB: f32, z_thick: f32, mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, z_sides: [i32; 2], z_xc: f32) needs { Geometry, Extra } {
+    let z_hx: f32 = 0.11
+    let z_yt: f32 = 0.355
+    let z_th: f32 = 0.036
+    let z_c: f32 = 0.012
+    let z_yb: f32 = (z_yt - z_th)
+    let z_ym: f32 = (z_yt - z_c)
+    let z_wt: f32 = (f_dsRowBoat_innerHalf9(fused, z_botY, z_L, z_HB, z_thick, z_xc, z_yt) + 0.006)
+    let z_wm: f32 = (f_dsRowBoat_innerHalf9(fused, z_botY, z_L, z_HB, z_thick, z_xc, z_ym) + 0.006)
+    let z_wb: f32 = (f_dsRowBoat_innerHalf9(fused, z_botY, z_L, z_HB, z_thick, z_xc, z_yb) + 0.006)
+    let z_x0: f32 = (z_xc - z_hx)
+    let z_x1: f32 = (z_xc + z_hx)
+    let z_xa: f32 = (z_x0 + z_c)
+    let z_xb: f32 = (z_x1 - z_c)
+    m.st = finish(((if gridlock.rng_chance(mut rng, 0.5) { 8874051i32 } else { 8084799i32 })).to_u32(), 8i32, 0.68, 0.0, 0.0)
+    f_dsRowBoat_q20(fused, mut m, mut out, v(z_xa, z_yt, (-(z_wt))), v(z_xa, z_yt, z_wt), v(z_xb, z_yt, z_wt), v(z_xb, z_yt, (-(z_wt))))
+    f_dsRowBoat_q20(fused, mut m, mut out, v(z_x0, z_ym, (-(z_wm))), v(z_x0, z_ym, z_wm), v(z_xa, z_yt, z_wt), v(z_xa, z_yt, (-(z_wt))))
+    f_dsRowBoat_q20(fused, mut m, mut out, v(z_x1, z_ym, z_wm), v(z_x1, z_ym, (-(z_wm))), v(z_xb, z_yt, (-(z_wt))), v(z_xb, z_yt, z_wt))
+    f_dsRowBoat_q20(fused, mut m, mut out, v(z_x0, z_ym, (-(z_wm))), v(z_x1, z_ym, (-(z_wm))), v(z_xb, z_yt, (-(z_wt))), v(z_xa, z_yt, (-(z_wt))))
+    f_dsRowBoat_q20(fused, mut m, mut out, v(z_x0, z_ym, z_wm), v(z_x1, z_ym, z_wm), v(z_xb, z_yt, z_wt), v(z_xa, z_yt, z_wt))
+    f_dsRowBoat_q20(fused, mut m, mut out, v(z_x0, z_yb, (-(z_wb))), v(z_x1, z_yb, (-(z_wb))), v(z_x1, z_yb, z_wb), v(z_x0, z_yb, z_wb))
+    f_dsRowBoat_q20(fused, mut m, mut out, v(z_x0, z_yb, (-(z_wb))), v(z_x1, z_yb, (-(z_wb))), v(z_x1, z_ym, (-(z_wm))), v(z_x0, z_ym, (-(z_wm))))
+    f_dsRowBoat_q20(fused, mut m, mut out, v(z_x0, z_yb, z_wb), v(z_x1, z_yb, z_wb), v(z_x1, z_ym, z_wm), v(z_x0, z_ym, z_wm))
+    f_dsRowBoat_q20(fused, mut m, mut out, v(z_x0, z_yb, (-(z_wb))), v(z_x0, z_yb, z_wb), v(z_x0, z_ym, z_wm), v(z_x0, z_ym, (-(z_wm))))
+    f_dsRowBoat_q20(fused, mut m, mut out, v(z_x1, z_yb, (-(z_wb))), v(z_x1, z_yb, z_wb), v(z_x1, z_ym, z_wm), v(z_x1, z_ym, (-(z_wm))))
+    m.st = finish(0x5C4733u32, 8i32, 0.82, 0.0, 0.0)
+    for z_si in 0i32..2i32 {
+        let z_s: i32 = z_sides[z_si.to_u64()]
+        mb_box(mut m, mut out, v(z_xc, 0.298, (z_s.to_f32() * (z_wt - 0.065))), v(0.082, 0.021, 0.026), 0i32)
+    }
+}
+
+priv fn model_dsRowBoat(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    rng = gridlock.rng_seed(7319u32)
+    let z_L: f32 = 1.7
+    let z_HB: f32 = 0.608
+    let z_botY: f32 = 0.06
+    let z_thick: f32 = 0.013
+    let z_xs: [f32; 13] = [-1.68, -1.55, -1.38, -1.1, -0.75, -0.35, 0.05, 0.45, 0.85, 1.2, 1.45, 1.6, 1.68]
+    let z_sides: [i32; 2] = [-1i32, 1i32]
+    let z_pcol: [u32; 5] = [0x6C3B2Eu32, 0x7E4935u32, 0x54786Fu32, 0x78968Au32, 0xB7AE90u32]
+    let z_prough: [f32; 5] = [0.8, 0.79, 0.76, 0.75, 0.73]
+    for z_si in 0i32..2i32 {
+        let z_s: i32 = z_sides[z_si.to_u64()]
+        for z_i in 0i32..5i32 {
+            let z_t0: f32 = (0.2 * z_i.to_f32())
+            let z_t1: f32 = (0.2 * ((z_i + 1i32)).to_f32())
+            let z_lo: f32 = 0.016
+            let z_hi: f32 = 0.004
+            for z_k in 0i32..12i32 {
+                let z_x0: f32 = z_xs[z_k.to_u64()]
+                let z_x1: f32 = z_xs[((z_k + 1i32)).to_u64()]
+                let z_bareChance: f32 = (if (z_i == 0i32) { 0.34 } else { (if (z_i == 1i32) { 0.38 } else { (if (z_i == 2i32) { 0.31 } else { (if (z_i == 3i32) { 0.27 } else { 0.22 }) }) }) })
+                let z_bare: bool = gridlock.rng_chance(mut rng, z_bareChance)
+                if z_bare {
+                    m.st = finish(((if gridlock.rng_chance(mut rng, 0.5) { 8939590i32 } else { 7362107i32 })).to_u32(), 8i32, 0.88, 0.0, 0.0)
+                } else {
+                    m.st = finish(z_pcol[z_i.to_u64()], 8i32, z_prough[z_i.to_u64()], 0.0, 0.0)
+                }
+                let z_a: V3 = f_dsRowBoat_outerP5(fused, z_botY, z_L, z_HB, z_x0, z_t0, z_lo, z_s)
+                let z_b: V3 = f_dsRowBoat_outerP5(fused, z_botY, z_L, z_HB, z_x1, z_t0, z_lo, z_s)
+                let z_c: V3 = f_dsRowBoat_outerP5(fused, z_botY, z_L, z_HB, z_x1, z_t1, z_hi, z_s)
+                let z_d: V3 = f_dsRowBoat_outerP5(fused, z_botY, z_L, z_HB, z_x0, z_t1, z_hi, z_s)
+                f_dsRowBoat_faceOut7(fused, mut m, mut out, z_a, z_b, z_c, z_d, z_s)
+                if (z_bare && gridlock.rng_chance(mut rng, 0.55)) {
+                    let z_xl: f32 = gen_lerpf_dsRowBoat(z_x0, z_x1, draw(mut rng, 0.1, 0.38, fused))
+                    let z_xr: f32 = gen_lerpf_dsRowBoat(z_x0, z_x1, draw(mut rng, 0.52, 0.9, fused))
+                    let z_tb0: f32 = mad((z_t1 - z_t0), draw(mut rng, 0.08, 0.28, fused), z_t0, fused)
+                    let z_tb1: f32 = mad((z_t1 - z_t0), draw(mut rng, 0.07, 0.28, fused), z_t0, fused)
+                    let z_tt0: f32 = mad((z_t1 - z_t0), draw(mut rng, 0.62, 0.9, fused), z_t0, fused)
+                    let z_tt1: f32 = mad((z_t1 - z_t0), draw(mut rng, 0.62, 0.9, fused), z_t0, fused)
+                    let z_o0: f32 = (gen_lerpf_dsRowBoat(z_lo, z_hi, ((z_tb0 - z_t0) / (z_t1 - z_t0))) + 0.0012)
+                    let z_o1: f32 = (gen_lerpf_dsRowBoat(z_lo, z_hi, ((z_tb1 - z_t0) / (z_t1 - z_t0))) + 0.0012)
+                    let z_o2: f32 = (gen_lerpf_dsRowBoat(z_lo, z_hi, ((z_tt1 - z_t0) / (z_t1 - z_t0))) + 0.0012)
+                    let z_o3: f32 = (gen_lerpf_dsRowBoat(z_lo, z_hi, ((z_tt0 - z_t0) / (z_t1 - z_t0))) + 0.0012)
+                    m.st = finish(z_pcol[z_i.to_u64()], 8i32, z_prough[z_i.to_u64()], 0.0, 0.0)
+                    let z_p0: V3 = f_dsRowBoat_outerP5(fused, z_botY, z_L, z_HB, z_xl, z_tb0, z_o0, z_s)
+                    let z_p1: V3 = f_dsRowBoat_outerP5(fused, z_botY, z_L, z_HB, z_xr, z_tb1, z_o1, z_s)
+                    let z_p2: V3 = f_dsRowBoat_outerP5(fused, z_botY, z_L, z_HB, z_xr, z_tt1, z_o2, z_s)
+                    let z_p3: V3 = f_dsRowBoat_outerP5(fused, z_botY, z_L, z_HB, z_xl, z_tt0, z_o3, z_s)
+                    f_dsRowBoat_faceOut7(fused, mut m, mut out, z_p0, z_p1, z_p2, z_p3, z_s)
+                }
+            }
+        }
+    }
+    for z_si_2 in 0i32..2i32 {
+        let z_s_2: i32 = z_sides[z_si_2.to_u64()]
+        for z_i_2 in 0i32..5i32 {
+            let z_t0_2: f32 = (0.2 * z_i_2.to_f32())
+            let z_t1_2: f32 = (0.2 * ((z_i_2 + 1i32)).to_f32())
+            for z_k_2 in 0i32..12i32 {
+                let z_x0_2: f32 = z_xs[z_k_2.to_u64()]
+                let z_x1_2: f32 = z_xs[((z_k_2 + 1i32)).to_u64()]
+                m.st = finish(((if gridlock.rng_chance(mut rng, 0.5) { 9071433i32 } else { 7756606i32 })).to_u32(), 8i32, mad(0.05, draw(mut rng, 0.0, 1.0, fused), 0.79, fused), 0.0, 0.0)
+                let z_a_2: V3 = f_dsRowBoat_innerP6(fused, z_botY, z_thick, z_L, z_HB, z_x0_2, z_t0_2, z_s_2)
+                let z_b_2: V3 = f_dsRowBoat_innerP6(fused, z_botY, z_thick, z_L, z_HB, z_x1_2, z_t0_2, z_s_2)
+                let z_c_2: V3 = f_dsRowBoat_innerP6(fused, z_botY, z_thick, z_L, z_HB, z_x1_2, z_t1_2, z_s_2)
+                let z_d_2: V3 = f_dsRowBoat_innerP6(fused, z_botY, z_thick, z_L, z_HB, z_x0_2, z_t1_2, z_s_2)
+                f_dsRowBoat_faceIn8(fused, mut m, mut out, z_a_2, z_b_2, z_c_2, z_d_2, z_s_2)
+            }
+        }
+    }
+    m.st = finish(0x6A3B2Eu32, 8i32, 0.82, 0.0, 0.0)
+    for z_k_3 in 0i32..12i32 {
+        let z_x0_3: f32 = z_xs[z_k_3.to_u64()]
+        let z_x1_3: f32 = z_xs[((z_k_3 + 1i32)).to_u64()]
+        let z_wa: f32 = (f_dsRowBoat_w03(fused, z_L, z_HB, z_x0_3) + 0.016)
+        let z_wb: f32 = (f_dsRowBoat_w03(fused, z_L, z_HB, z_x1_3) + 0.016)
+        mb_quad(mut m, mut out, v(z_x0_3, z_botY, (-(z_wa))), v(z_x1_3, z_botY, (-(z_wb))), v(z_x1_3, z_botY, z_wb), v(z_x0_3, z_botY, z_wa))
+    }
+    for z_k_4 in 0i32..12i32 {
+        let z_x0_4: f32 = z_xs[z_k_4.to_u64()]
+        let z_x1_4: f32 = z_xs[((z_k_4 + 1i32)).to_u64()]
+        let z_wa_2: f32 = (f_dsRowBoat_w03(fused, z_L, z_HB, z_x0_4) - z_thick)
+        let z_wb_2: f32 = (f_dsRowBoat_w03(fused, z_L, z_HB, z_x1_4) - z_thick)
+        m.st = finish(((if gridlock.rng_chance(mut rng, 0.5) { 8479556i32 } else { 7099192i32 })).to_u32(), 8i32, 0.83, 0.0, 0.0)
+        mb_quad(mut m, mut out, v(z_x0_4, (z_botY + z_thick), z_wa_2), v(z_x1_4, (z_botY + z_thick), z_wb_2), v(z_x1_4, (z_botY + z_thick), (-(z_wb_2))), v(z_x0_4, (z_botY + z_thick), (-(z_wa_2))))
+    }
+    m.st = finish(0x594534u32, 8i32, 0.88, 0.0, 0.0)
+    for z_si_3 in 0i32..2i32 {
+        let z_s_3: i32 = z_sides[z_si_3.to_u64()]
+        for z_b_3 in 1i32..5i32 {
+            let z_tb: f32 = (0.2 * z_b_3.to_f32())
+            for z_k_5 in 0i32..12i32 {
+                let z_x0_5: f32 = z_xs[z_k_5.to_u64()]
+                let z_x1_5: f32 = z_xs[((z_k_5 + 1i32)).to_u64()]
+                let z_p0_2: V3 = f_dsRowBoat_outerP5(fused, z_botY, z_L, z_HB, z_x0_5, z_tb, 0.004, z_s_3)
+                let z_p1_2: V3 = f_dsRowBoat_outerP5(fused, z_botY, z_L, z_HB, z_x1_5, z_tb, 0.004, z_s_3)
+                let z_p2_2: V3 = f_dsRowBoat_outerP5(fused, z_botY, z_L, z_HB, z_x1_5, z_tb, 0.016, z_s_3)
+                let z_p3_2: V3 = f_dsRowBoat_outerP5(fused, z_botY, z_L, z_HB, z_x0_5, z_tb, 0.016, z_s_3)
+                f_dsRowBoat_q20(fused, mut m, mut out, z_p0_2, z_p1_2, z_p2_2, z_p3_2)
+            }
+        }
+    }
+    m.st = finish(0x5D4631u32, 8i32, 0.64, 0.0, 0.0)
+    for z_si_4 in 0i32..2i32 {
+        let z_s_4: i32 = z_sides[z_si_4.to_u64()]
+        let z_gw: [V3; 13] = [zero(); 13]
+        let _len_z_gw: u64 = 0u64
+        for z_k_6 in 0i32..13i32 {
+            let z_x: f32 = z_xs[z_k_6.to_u64()]
+            z_gw[_len_z_gw] = v(z_x, (f_dsRowBoat_topY2(fused, z_L, z_x) - 0.002), (z_s_4.to_f32() * (f_dsRowBoat_hw1(fused, z_L, z_HB, z_x) - 0.006)))
+            _len_z_gw = (_len_z_gw + 1u64)
+        }
+        mb_tube(mut m, mut out, z_gw, 0.018, 8i32)
+    }
+    m.st = finish(0x55402Du32, 8i32, 0.82, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(-0.01, 0.034, 0.0), v(1.66, 0.034, 0.036), 0.015)
+    m.st = finish(0x3F3A36u32, 7i32, 0.62, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.006, 0.0), v(1.18, 0.006, 0.038), 0i32)
+    m.st = finish(0x5A4432u32, 8i32, 0.8, 0.0, 0.0)
+    let z_bxo: f32 = 1.682
+    let z_bxi: f32 = 1.65
+    let z_bwb: f32 = 0.041
+    let z_bwt: f32 = 0.044
+    let z_byb: f32 = 0.06
+    let z_byt: f32 = 0.472
+    f_dsRowBoat_q20(fused, mut m, mut out, v(z_bxo, z_byb, (-(z_bwb))), v(z_bxo, z_byb, z_bwb), v(z_bxo, z_byt, z_bwt), v(z_bxo, z_byt, (-(z_bwt))))
+    f_dsRowBoat_q20(fused, mut m, mut out, v(z_bxi, z_byb, (-(z_bwb))), v(z_bxi, z_byb, z_bwb), v(z_bxi, z_byt, z_bwt), v(z_bxi, z_byt, (-(z_bwt))))
+    f_dsRowBoat_q20(fused, mut m, mut out, v(z_bxo, z_byb, (-(z_bwb))), v(z_bxo, z_byb, z_bwb), v(z_bxi, z_byb, z_bwb), v(z_bxi, z_byb, (-(z_bwb))))
+    f_dsRowBoat_q20(fused, mut m, mut out, v(z_bxo, z_byt, (-(z_bwt))), v(z_bxo, z_byt, z_bwt), v(z_bxi, z_byt, z_bwt), v(z_bxi, z_byt, (-(z_bwt))))
+    f_dsRowBoat_q20(fused, mut m, mut out, v(z_bxo, z_byb, (-(z_bwb))), v(z_bxo, z_byt, (-(z_bwt))), v(z_bxi, z_byt, (-(z_bwt))), v(z_bxi, z_byb, (-(z_bwb))))
+    f_dsRowBoat_q20(fused, mut m, mut out, v(z_bxo, z_byb, z_bwb), v(z_bxo, z_byt, z_bwt), v(z_bxi, z_byt, z_bwt), v(z_bxi, z_byb, z_bwb))
+    let z_stem: [V3; 5] = [v(1.646, 0.06, 0.0), v(1.66, 0.15, 0.0), v(1.669, 0.27, 0.0), v(1.674, 0.38, 0.0), v(1.674, 0.47, 0.0)]
+    mb_tube(mut m, mut out, z_stem, 0.019, 8i32)
+    let z_xo: f32 = -1.695
+    let z_xi: f32 = -1.668
+    let z_ty: [f32; 5] = [0.06, 0.168, 0.281, 0.394, 0.47]
+    let z_tcol: [u32; 4] = [0x6C3B2Eu32, 0x886947u32, 0x78968Au32, 0xB7AE90u32]
+    let z_trough: [f32; 4] = [0.8, 0.87, 0.76, 0.73]
+    for z_i_3 in 0i32..4i32 {
+        let z_yb: f32 = z_ty[z_i_3.to_u64()]
+        let z_yt: f32 = z_ty[((z_i_3 + 1i32)).to_u64()]
+        let z_wb_3: f32 = f_dsRowBoat_transW11(fused, z_botY, z_L, z_HB, z_yb)
+        let z_wt: f32 = f_dsRowBoat_transW11(fused, z_botY, z_L, z_HB, z_yt)
+        m.st = finish(z_tcol[z_i_3.to_u64()], 8i32, z_trough[z_i_3.to_u64()], 0.0, 0.0)
+        f_dsRowBoat_q20(fused, mut m, mut out, v(z_xo, z_yb, (-(z_wb_3))), v(z_xo, z_yb, z_wb_3), v(z_xo, z_yt, z_wt), v(z_xo, z_yt, (-(z_wt))))
+        f_dsRowBoat_q20(fused, mut m, mut out, v(z_xi, z_yb, (-(z_wb_3))), v(z_xi, z_yb, z_wb_3), v(z_xi, z_yt, z_wt), v(z_xi, z_yt, (-(z_wt))))
+        f_dsRowBoat_q20(fused, mut m, mut out, v(z_xo, z_yb, (-(z_wb_3))), v(z_xo, z_yb, z_wb_3), v(z_xi, z_yb, z_wb_3), v(z_xi, z_yb, (-(z_wb_3))))
+        f_dsRowBoat_q20(fused, mut m, mut out, v(z_xo, z_yt, (-(z_wt))), v(z_xo, z_yt, z_wt), v(z_xi, z_yt, z_wt), v(z_xi, z_yt, (-(z_wt))))
+        f_dsRowBoat_q20(fused, mut m, mut out, v(z_xo, z_yb, (-(z_wb_3))), v(z_xo, z_yt, (-(z_wt))), v(z_xi, z_yt, (-(z_wt))), v(z_xi, z_yb, (-(z_wb_3))))
+        f_dsRowBoat_q20(fused, mut m, mut out, v(z_xo, z_yb, z_wb_3), v(z_xo, z_yt, z_wt), v(z_xi, z_yt, z_wt), v(z_xi, z_yb, z_wb_3))
+    }
+    m.st = finish(0x57412Eu32, 8i32, 0.78, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-1.692, 0.27, 0.0), v(0.007, 0.17, 0.03), 0i32)
+    mb_box(mut m, mut out, v(-1.653, 0.27, 0.0), v(0.015, 0.17, 0.032), 0i32)
+    m.st = finish(0x5D4631u32, 8i32, 0.64, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-1.675, 0.477, 0.0), v(0.024, 0.018, 0.184), 0i32)
+    m.st = finish(0x5A4432u32, 8i32, 0.8, 0.0, 0.0)
+    for z_si_5 in 0i32..2i32 {
+        let z_s_5: i32 = z_sides[z_si_5.to_u64()]
+        mb_box(mut m, mut out, v(-1.646, 0.4, (z_s_5.to_f32() * 0.135)), v(0.024, 0.035, 0.033), 0i32)
+    }
+    let z_ribX: [f32; 7] = [-1.3, -0.96, -0.62, -0.03, 0.62, 0.96, 1.3]
+    let z_ribT: [f32; 6] = [0.98, 0.82, 0.64, 0.46, 0.28, 0.1]
+    let z_rr: f32 = 0.0135
+    for z_q in 0i32..7i32 {
+        let z_x_2: f32 = z_ribX[z_q.to_u64()]
+        let z_w0i: f32 = (f_dsRowBoat_w03(fused, z_L, z_HB, z_x_2) - z_thick)
+        let z_yc: f32 = mad(z_rr, 0.9, (z_botY + z_thick), fused)
+        let z_pts: [V3; 15] = [zero(); 15]
+        let _len_z_pts: u64 = 0u64
+        for z_j in 0i32..6i32 {
+            let z_t: f32 = z_ribT[z_j.to_u64()]
+            let z_y: f32 = (mad(((f_dsRowBoat_topY2(fused, z_L, z_x_2) - z_botY) - z_thick), z_t, (z_botY + z_thick), fused) - 0.004)
+            let z_z: f32 = ((-((f_dsRowBoat_widthAt4(fused, z_L, z_HB, z_x_2, z_t) - z_thick))) + 0.01)
+            z_pts[_len_z_pts] = v(z_x_2, z_y, z_z)
+            _len_z_pts = (_len_z_pts + 1u64)
+        }
+        z_pts[_len_z_pts] = v(z_x_2, z_yc, mad(z_rr, 0.75, (-(z_w0i)), fused))
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(z_x_2, z_yc, 0.0)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(z_x_2, z_yc, mad((-(z_rr)), 0.75, z_w0i, fused))
+        _len_z_pts = (_len_z_pts + 1u64)
+        for _j_1 in 0i32..6i32 {
+            let z_j_2: i32 = (5i32 + (_j_1 * (-1i32)))
+            let z_t_2: f32 = z_ribT[z_j_2.to_u64()]
+            let z_y_2: f32 = (mad(((f_dsRowBoat_topY2(fused, z_L, z_x_2) - z_botY) - z_thick), z_t_2, (z_botY + z_thick), fused) - 0.004)
+            let z_z_2: f32 = ((f_dsRowBoat_widthAt4(fused, z_L, z_HB, z_x_2, z_t_2) - z_thick) - 0.01)
+            z_pts[_len_z_pts] = v(z_x_2, z_y_2, z_z_2)
+            _len_z_pts = (_len_z_pts + 1u64)
+        }
+        m.st = finish(((if gridlock.rng_chance(mut rng, 0.5) { 9663052i32 } else { 8611137i32 })).to_u32(), 8i32, mad(0.06, draw(mut rng, 0.0, 1.0, fused), 0.75, fused), 0.0, 0.0)
+        mb_tube(mut m, mut out, z_pts, z_rr, 6i32)
+    }
+    f_dsRowBoat_thwart12(fused, z_botY, z_L, z_HB, z_thick, mut m, mut out, mut rng, z_sides, -0.62)
+    f_dsRowBoat_thwart12(fused, z_botY, z_L, z_HB, z_thick, mut m, mut out, mut rng, z_sides, 0.62)
+    let z_oy: f32 = 0.378
+    let z_oz: f32 = 0.295
+    for z_si_6 in 0i32..2i32 {
+        let z_s_6: i32 = z_sides[z_si_6.to_u64()]
+        let z_z_3: f32 = (z_s_6.to_f32() * z_oz)
+        m.st = finish(0x9D7B51u32, 8i32, 0.62, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(-0.7, z_oy, z_z_3), v(1.33, z_oy, z_z_3), 0.023, 0.023, 10i32, true)
+        m.st = finish(0x694A30u32, 8i32, 0.68, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(0.99, z_oy, z_z_3), v(1.33, z_oy, z_z_3), 0.027, 0.028, 10i32, true)
+        m.st = finish(0x493728u32, 11i32, 0.86, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(-0.1, z_oy, z_z_3), v(0.14, z_oy, z_z_3), 0.0255, 0.0255, 8i32, true)
+        m.st = finish(0xB4A780u32, 8i32, 0.68, 0.0, 0.0)
+        mb_ball(mut m, mut out, v(-0.89, 0.3675, z_z_3), v(0.36, 0.0125, 0.07), 12i32, 6i32)
+    }
+    m.st = finish(0x46413Cu32, 7i32, 0.56, 0.0, 0.0)
+    for z_si_7 in 0i32..2i32 {
+        let z_s_7: i32 = z_sides[z_si_7.to_u64()]
+        let z_z_4: f32 = (z_s_7.to_f32() * (f_dsRowBoat_hw1(fused, z_L, z_HB, 0.1) - 0.006))
+        let z_lock: [V3; 4] = [v(0.068, 0.46, z_z_4), v(0.068, 0.487, z_z_4), v(0.132, 0.487, z_z_4), v(0.132, 0.46, z_z_4)]
+        mb_tube(mut m, mut out, z_lock, 0.0065, 6i32)
+    }
+    m.st = finish(0xB49A6Cu32, 11i32, 0.9, 0.0, 0.0)
+    let z_rope: [V3; 36] = [zero(); 36]
+    let _len_z_rope: u64 = 0u64
+    let z_rn: i32 = 23i32
+    for z_i_4 in 0i32..24i32 {
+        let z_f: f32 = (z_i_4.to_f32() / ((23i32)).to_f32())
+        let z_a_3: f32 = ((6.28318530717959f32 * 2.2) * z_f)
+        let z_rad: f32 = mad(0.055, z_f, 0.052, fused)
+        let z_px: f32 = mad(z_rad, Geometry.cos(z_a_3), 1.02, fused)
+        let z_pz: f32 = (z_rad * Geometry.sin(z_a_3))
+        z_rope[_len_z_rope] = v(z_px, (f_dsRowBoat_floorY10(fused, z_L, z_HB, z_thick, z_botY, z_px, z_pz) + 0.011), z_pz)
+        _len_z_rope = (_len_z_rope + 1u64)
+    }
+    let z_lx: [f32; 4] = [1.16, 1.3, 1.42, 1.5]
+    let z_lz: [f32; 4] = [0.082, 0.05, 0.02, 0.0]
+    for z_i_5 in 0i32..4i32 {
+        z_rope[_len_z_rope] = v(z_lx[z_i_5.to_u64()], (f_dsRowBoat_floorY10(fused, z_L, z_HB, z_thick, z_botY, z_lx[z_i_5.to_u64()], z_lz[z_i_5.to_u64()]) + 0.011), z_lz[z_i_5.to_u64()])
+        _len_z_rope = (_len_z_rope + 1u64)
+    }
+    z_rope[_len_z_rope] = v(1.585, (f_dsRowBoat_floorY10(fused, z_L, z_HB, z_thick, z_botY, 1.585, 0.0) + 0.011), 0.0)
+    _len_z_rope = (_len_z_rope + 1u64)
+    z_rope[_len_z_rope] = v(1.63, 0.15, 0.0)
+    _len_z_rope = (_len_z_rope + 1u64)
+    z_rope[_len_z_rope] = v(1.638, 0.28, 0.0)
+    _len_z_rope = (_len_z_rope + 1u64)
+    z_rope[_len_z_rope] = v(1.643, 0.405, 0.0)
+    _len_z_rope = (_len_z_rope + 1u64)
+    z_rope[_len_z_rope] = v(1.655, 0.478, 0.0)
+    _len_z_rope = (_len_z_rope + 1u64)
+    z_rope[_len_z_rope] = v(1.676, 0.467, 0.0)
+    _len_z_rope = (_len_z_rope + 1u64)
+    z_rope[_len_z_rope] = v(1.687, 0.45, 0.0)
+    _len_z_rope = (_len_z_rope + 1u64)
+    let _pts_2: [V3; 35] = [z_rope[0u64], z_rope[1u64], z_rope[2u64], z_rope[3u64], z_rope[4u64], z_rope[5u64], z_rope[6u64], z_rope[7u64], z_rope[8u64], z_rope[9u64], z_rope[10u64], z_rope[11u64], z_rope[12u64], z_rope[13u64], z_rope[14u64], z_rope[15u64], z_rope[16u64], z_rope[17u64], z_rope[18u64], z_rope[19u64], z_rope[20u64], z_rope[21u64], z_rope[22u64], z_rope[23u64], z_rope[24u64], z_rope[25u64], z_rope[26u64], z_rope[27u64], z_rope[28u64], z_rope[29u64], z_rope[30u64], z_rope[31u64], z_rope[32u64], z_rope[33u64], z_rope[34u64]]
+    mb_tube(mut m, mut out, _pts_2, 0.011, 8i32)
+    m.st = finish(0x443E38u32, 7i32, 0.55, 0.0, 0.0)
+    let z_ring: [V3; 14] = [zero(); 14]
+    let _len_z_ring: u64 = 0u64
+    for z_i_6 in 0i32..13i32 {
+        let z_a_4: f32 = ((6.28318530717959f32 * z_i_6.to_f32()) / 12.0)
+        z_ring[_len_z_ring] = v(1.693, mad(0.025, Geometry.cos(z_a_4), 0.43, fused), (0.025 * Geometry.sin(z_a_4)))
+        _len_z_ring = (_len_z_ring + 1u64)
+    }
+    let _pts_3: [V3; 13] = [z_ring[0u64], z_ring[1u64], z_ring[2u64], z_ring[3u64], z_ring[4u64], z_ring[5u64], z_ring[6u64], z_ring[7u64], z_ring[8u64], z_ring[9u64], z_ring[10u64], z_ring[11u64], z_ring[12u64]]
+    mb_tube(mut m, mut out, _pts_3, 0.005, 6i32)
+}
+
+@export("grid_placed_dsRowBoat")
+pub fn grid_placed_dsRowBoat(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsRowBoat(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

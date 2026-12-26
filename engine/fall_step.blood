@@ -1,0 +1,122 @@
+namespace gridlock
+
+// The host also uses gravity * dt² for ground friction later in the step.
+@derive(Copy) @repr(C) pub struct FallFrame {
+    dt: f32, gravity_step: f32, time: f32, down: f32, contacts: i32,
+    raised: bool, shot: bool
+}
+
+// A zero trace_length means the motion is too short to query the world.
+// hit is overwritten only for requested traces.
+@derive(Copy) @repr(C) pub struct FallTravel {
+    delta: DynamicsVec, trace_length: f32, vertical: f32, hit: f32
+}
+
+priv fn fall_damping(frame: FallFrame) -> f32 {
+    if frame.contacts >= 4 && !frame.raised && frame.time > frame.down+0.8 { return 0.97 }
+    if frame.shot { 0.9975 } else { 0.9988 }
+}
+
+// The trace length comes from the original damped motion, even when the
+// direction is subsequently shortened by the speed cap or water drag.
+priv fn fall_prepare(p: [DynamicsVec], q: [DynamicsVec], water: [f32], radius: [f32],
+                     frame: FallFrame, mut moves: [FallTravel]) -> bool {
+    let drag = fall_damping(frame)
+    let cap = frame.dt*45.0
+    let gravity = frame.gravity_step
+    let wet = false
+    for i in 0u64..FALL_N {
+        let v = dyn_mul(dyn_sub(p[i],q[i]),drag)
+        let span = std.f32.sqrt(dyn_dot(v,v))
+        if span > cap { v = dyn_mul(v,cap/span) }
+        let vertical = -gravity
+        if p[i].y < water[i] {
+            v = dyn_mul(v,0.955)
+            wet = true
+            let immersion = dyn_sat((water[i]-p[i].y)*3.0)
+            vertical = (gravity*immersion).fma(0.8,-(gravity*0.35))
+        }
+        let trace = if span > radius[i]*0.8 && span > 0.02 { span } else { 0.0f32 }
+        moves[i] = FallTravel { delta:v, trace_length:trace, vertical:vertical, hit:trace }
+    }
+    wet
+}
+
+@export("grid_fall_prepare")
+pub fn fall_prepare_batch(p: [DynamicsVec], q: [DynamicsVec], water: [f32], radius: [f32],
+                          frame: FallFrame, mut moves: [FallTravel]) -> bool {
+    assert p.len() == FALL_N && q.len() == FALL_N && moves.len() == FALL_N
+    assert water.len() == FALL_N && radius.len() == FALL_N
+    fall_prepare(p,q,water,radius,frame,mut moves)
+}
+
+// Apply buoyancy or gravity after the swept motion has been clipped.
+priv fn fall_advance(mut p: [DynamicsVec], moves: [FallTravel], radius: [f32]) {
+    for i in 0u64..FALL_N {
+        let m = moves[i]
+        let delta = m.delta
+        if m.trace_length > 0.0 && m.hit < m.trace_length {
+            let free = maxf(0.0,m.hit-radius[i]*0.5)
+            delta = dyn_mul(delta,free/m.trace_length)
+        }
+        delta.y += m.vertical
+        p[i] = dyn_add(p[i],delta)
+    }
+}
+
+@export("grid_fall_advance")
+pub fn fall_advance_batch(mut p: [DynamicsVec], moves: [FallTravel], radius: [f32]) {
+    assert p.len() == FALL_N && moves.len() == FALL_N && radius.len() == FALL_N
+    fall_advance(mut p,moves,radius)
+}
+
+test "resting damping needs four contacts, a lowered pelvis and elapsed time" {
+    let f = FallFrame { dt:0.01, gravity_step:0.00112, time:0.8, down:0.0, contacts:4, raised:false, shot:true }
+    assert fall_damping(f) == 0.9975
+    f.time = 0.81
+    assert fall_damping(f) == 0.97
+    f.raised = true
+    assert fall_damping(f) == 0.9975
+    f.raised = false
+    f.shot = false
+    f.contacts = 3
+    assert fall_damping(f) == 0.9988
+}
+
+test "a capped wet trace uses the long span and gravity survives a blocked trace" {
+    let f = FallFrame { dt:0.01, gravity_step:0.00112, time:0.0, down:0.0, contacts:0, raised:false, shot:false }
+    let zero = part_point(0.0,0.0,0.0)
+    let p = [zero;19]
+    let q = [zero;19]
+    q[0].x = -2.0
+    let water = [0.0f32;19]
+    water[0] = 0.5
+    let radius = [0.1f32;19]
+    let moves = [FallTravel {delta:zero,trace_length:0.0,vertical:0.0,hit:0.0};19]
+    let wet = fall_prepare(p,q,water,radius,f,mut moves)
+    assert wet && moves[0].trace_length > 1.99 && moves[1].trace_length == 0.0
+    assert dyn_abs(moves[0].delta.x-0.42975) < 0.000001
+    moves[0].hit = 0.049
+    fall_advance(mut p,moves,radius)
+    assert p[0].x == 0.0 && p[0].y > 0.0 && p[1].y == -f.gravity_step
+}
+
+test "the two trace cutoffs and a hit at the end of travel are strict" {
+    let f = FallFrame { dt:0.01, gravity_step:0.0, time:0.0, down:0.0, contacts:0, raised:false, shot:false }
+    let zero = part_point(0.0,0.0,0.0)
+    let p = [zero;19]
+    let q = [zero;19]
+    let radius = [0.125f32;19]
+    let moves = [FallTravel {delta:zero,trace_length:0.0,vertical:0.0,hit:0.0};19]
+    // 0.125 * 0.8 is the exact f32 representation of 0.1.
+    q[0].x = -0.1f32/0.9988
+    q[1].x = -0.101
+    q[2].x = -0.019
+    radius[2] = 0.01
+    let wet = fall_prepare(p,q,[0.0f32;19],radius,f,mut moves)
+    assert !wet && moves[0].trace_length == 0.0 && moves[1].trace_length > 0.1
+    assert moves[2].trace_length == 0.0
+    moves[1].hit = moves[1].trace_length
+    fall_advance(mut p,moves,radius)
+    assert p[1].x == moves[1].delta.x
+}

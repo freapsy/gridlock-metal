@@ -1,0 +1,288 @@
+namespace mesh
+
+// Generated from block_parts.h::dsVegetableBed
+
+priv fn f_dsVegetableBed_shade0(fused: bool, z_c: i32, z_k: f32) -> i32 needs { Geometry, Extra } {
+    let z_cr: i32 = ((z_c >> 16i32) & 255i32)
+    let z_cg: i32 = ((z_c >> 8i32) & 255i32)
+    let z_cb: i32 = (z_c & 255i32)
+    let z_nr: i32 = ((z_cr.to_f32() * z_k)).to_i32()
+    let z_ng: i32 = ((z_cg.to_f32() * z_k)).to_i32()
+    let z_nb: i32 = ((z_cb.to_f32() * z_k)).to_i32()
+    z_nr = (if (z_nr < 0i32) { 0i32 } else { (if (z_nr > 255i32) { 255i32 } else { z_nr }) })
+    z_ng = (if (z_ng < 0i32) { 0i32 } else { (if (z_ng > 255i32) { 255i32 } else { z_ng }) })
+    z_nb = (if (z_nb < 0i32) { 0i32 } else { (if (z_nb > 255i32) { 255i32 } else { z_nb }) })
+    return (((z_nr << 16i32) | (z_ng << 8i32)) | z_nb)
+}
+
+priv fn f_dsVegetableBed_leaf21(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    mb_quad(mut m, mut out, z_a, z_d, z_c, z_b)
+}
+
+priv fn f_dsVegetableBed_leafAt2(fused: bool, mut m: Builder, mut out: [Command], z_base: V3, z_d: V3, z_L: f32, z_W: f32, z_droop: f32) needs { Geometry, Extra } {
+    let z_dn: V3 = norm(z_d)
+    let z_side: V3 = cross(z_dn, v(0.0, 1.0, 0.0))
+    let _lv_1: V3 = z_side
+    z_side = (if (Geometry.sqrt(dot(_lv_1, _lv_1)) < 0.05) { v(1.0, 0.0, 0.0) } else { norm(z_side) })
+    let z_tip: V3 = add(add(z_base, scale(z_dn, z_L)), v(0.0, ((-(z_droop)) * z_L), 0.0))
+    let z_ml: V3 = add(add(add(z_base, scale(z_dn, (z_L * 0.55))), scale(z_side, (z_W * 0.5))), v(0.0, (((-(z_droop)) * z_L) * 0.25), 0.0))
+    let z_mr: V3 = add(sub(add(z_base, scale(z_dn, (z_L * 0.55))), scale(z_side, (z_W * 0.5))), v(0.0, (((-(z_droop)) * z_L) * 0.25), 0.0))
+    f_dsVegetableBed_leaf21(fused, mut m, mut out, z_base, z_ml, z_tip, z_mr)
+}
+
+priv fn f_dsVegetableBed_pumpkin3(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, mut rng: gridlock.Rng, z_cx: f32, z_cz: f32, z_rad: f32, z_hgt: f32, z_yaw: f32) needs { Geometry, Extra } {
+    let z_cy: f32 = ((0.355 + z_hgt) - 0.012)
+    m.xf = z_X0
+    m.st = finish(0xCB6A1Du32, 0i32, 0.62, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(z_cx, z_cy, z_cz), v((z_rad * 0.86), (z_hgt * 0.97), (z_rad * 0.86)), 10i32, 5i32)
+    for z_k in 0i32..5i32 {
+        let z_a: f32 = ((z_yaw + ((z_k.to_f32() * 6.28318530717959f32) / 5.0)) + draw(mut rng, -0.05, 0.05, fused))
+        m.st = finish((f_dsVegetableBed_shade0(fused, 13330973i32, draw(mut rng, 0.86, 1.08, fused))).to_u32(), 0i32, 0.62, 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v(mad((Geometry.cos(z_a) * z_rad), 0.45, z_cx, fused), z_cy, mad((Geometry.sin(z_a) * z_rad), 0.45, z_cz, fused))), fused), rot_y((-(z_a))), fused)
+        mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v((z_rad * 0.55), z_hgt, (z_rad * 0.34)), 7i32, 4i32)
+    }
+    m.xf = z_X0
+    m.st = finish((f_dsVegetableBed_shade0(fused, 6188078i32, draw(mut rng, 0.9, 1.1, fused))).to_u32(), 0i32, 0.8, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_cx, mad(z_hgt, 0.86, z_cy, fused), z_cz), v((z_cx + draw(mut rng, -0.012, 0.012, fused)), mad(z_hgt, 1.32, z_cy, fused), (z_cz + draw(mut rng, -0.012, 0.012, fused))), 0.021, 0.012, 8i32, true)
+}
+
+priv fn model_dsVegetableBed(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_wcol: i32 = 9202504i32
+    m.xf = z_X0
+    for _j_2 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_2 * 2i32))
+        for _j_3 in 0i32..2i32 {
+            let z_sz: i32 = (-1i32 + (_j_3 * 2i32))
+            let z_px: f32 = (z_sx.to_f32() * 0.454)
+            let z_pz: f32 = (z_sz.to_f32() * 0.95)
+            let z_ph: f32 = (0.4 + draw(mut rng, 0.0, 0.004, fused))
+            m.st = finish((f_dsVegetableBed_shade0(fused, (9202504i32), (0.76 + draw(mut rng, 0.0, 0.07, fused)))).to_u32(), 8i32, 0.82, 0.0, 0.0)
+            mb_box(mut m, mut out, v(z_px, (z_ph * 0.5), z_pz), v(0.036, (z_ph * 0.5), 0.04), 0i32)
+            mb_box(mut m, mut out, v(z_px, (z_ph + 0.003), z_pz), v(0.043, 0.006, 0.047), 0i32)
+        }
+    }
+    let z_rowY: [f32; 3] = [0.07, 0.2, 0.332]
+    for _j_4 in 0i32..2i32 {
+        let z_sx_2: i32 = (-1i32 + (_j_4 * 2i32))
+        for z_row in 0i32..3i32 {
+            let z_yc: f32 = (z_rowY[z_row.to_u64()] + draw(mut rng, -0.002, 0.003, fused))
+            let z_hh: f32 = (0.057 + draw(mut rng, 0.0, 0.003, fused))
+            m.st = finish((f_dsVegetableBed_shade0(fused, (9202504i32), (mad(z_row.to_f32(), 0.045, 0.8, fused) + draw(mut rng, -0.05, 0.07, fused)))).to_u32(), 8i32, 0.8, 0.0, 0.0)
+            mb_box(mut m, mut out, v((z_sx_2.to_f32() * 0.483), z_yc, 0.0), v(0.013, z_hh, 0.996), 0i32)
+        }
+    }
+    for _j_5 in 0i32..2i32 {
+        let z_sz_2: i32 = (-1i32 + (_j_5 * 2i32))
+        for z_row_2 in 0i32..3i32 {
+            let z_yc_2: f32 = (z_rowY[z_row_2.to_u64()] + draw(mut rng, -0.002, 0.003, fused))
+            let z_hh_2: f32 = (0.057 + draw(mut rng, 0.0, 0.003, fused))
+            m.st = finish((f_dsVegetableBed_shade0(fused, (9202504i32), (mad(z_row_2.to_f32(), 0.045, 0.8, fused) + draw(mut rng, -0.05, 0.07, fused)))).to_u32(), 8i32, 0.8, 0.0, 0.0)
+            mb_box(mut m, mut out, v(0.0, z_yc_2, (z_sz_2.to_f32() * 0.983)), v(0.47, z_hh_2, 0.013), 0i32)
+        }
+    }
+    m.st = finish(0x3A3A3Eu32, 7i32, 0.52, 0.0, 0.8)
+    let z_boltZ: [f32; 4] = [-0.78, -0.26, 0.26, 0.78]
+    for _j_6 in 0i32..2i32 {
+        let z_sx_3: i32 = (-1i32 + (_j_6 * 2i32))
+        for z_row_3 in 0i32..3i32 {
+            for z_i in 0i32..4i32 {
+                mb_cyl(mut m, mut out, v((z_sx_3.to_f32() * 0.476), z_rowY[z_row_3.to_u64()], z_boltZ[z_i.to_u64()]), v((z_sx_3.to_f32() * 0.4995), z_rowY[z_row_3.to_u64()], z_boltZ[z_i.to_u64()]), 0.0085, 0.0085, 6i32, true)
+            }
+        }
+    }
+    for _j_7 in 0i32..2i32 {
+        let z_sz_3: i32 = (-1i32 + (_j_7 * 2i32))
+        for z_row_4 in 0i32..3i32 {
+            for z_i_2 in 0i32..2i32 {
+                let z_bx: f32 = (if (z_i_2 == 0i32) { -0.27 } else { 0.27 })
+                mb_cyl(mut m, mut out, v(z_bx, z_rowY[z_row_4.to_u64()], (z_sz_3.to_f32() * 0.974)), v(z_bx, z_rowY[z_row_4.to_u64()], (z_sz_3.to_f32() * 0.9995)), 0.0085, 0.0085, 6i32, true)
+            }
+        }
+    }
+    m.st = finish(0x46311Fu32, 0i32, 0.96, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.1775, 0.0), v(0.468, 0.1775, 0.968), 0i32)
+    for z_i_3 in 0i32..10i32 {
+        let z_cx: f32 = draw(mut rng, -0.385, 0.385, fused)
+        let z_cz: f32 = draw(mut rng, -0.88, 0.88, fused)
+        let z_rx: f32 = draw(mut rng, 0.035, 0.08, fused)
+        let z_rz: f32 = draw(mut rng, 0.035, 0.08, fused)
+        let z_ry: f32 = draw(mut rng, 0.012, 0.024, fused)
+        m.st = finish((f_dsVegetableBed_shade0(fused, 4665887i32, draw(mut rng, 0.85, 1.15, fused))).to_u32(), 0i32, 0.96, 0.0, 0.0)
+        mb_ball(mut m, mut out, v(z_cx, mad(z_ry, 0.3, 0.355, fused), z_cz), v(z_rx, z_ry, z_rz), 7i32, 4i32)
+    }
+    for z_i_4 in 0i32..5i32 {
+        let z_cx_2: f32 = draw(mut rng, -0.42, 0.42, fused)
+        let z_cz_2: f32 = draw(mut rng, -0.92, 0.92, fused)
+        let z_rx_2: f32 = draw(mut rng, 0.012, 0.026, fused)
+        let z_ry_2: f32 = draw(mut rng, 0.009, 0.017, fused)
+        let z_rz_2: f32 = draw(mut rng, 0.012, 0.026, fused)
+        m.st = finish((f_dsVegetableBed_shade0(fused, 9144186i32, draw(mut rng, 0.85, 1.1, fused))).to_u32(), 14i32, 0.72, 0.0, 0.0)
+        mb_ball(mut m, mut out, v(z_cx_2, mad(z_ry_2, 0.45, 0.355, fused), z_cz_2), v(z_rx_2, z_ry_2, z_rz_2), 6i32, 4i32)
+    }
+    let _eval_8: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    f_dsVegetableBed_pumpkin3(fused, mut m, mut out, z_X0, mut rng, -0.12, -0.62, 0.135, 0.105, _eval_8)
+    let _eval_9: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    f_dsVegetableBed_pumpkin3(fused, mut m, mut out, z_X0, mut rng, 0.23, -0.79, 0.105, 0.082, _eval_9)
+    let _eval_10: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    f_dsVegetableBed_pumpkin3(fused, mut m, mut out, z_X0, mut rng, 0.17, -0.4, 0.082, 0.066, _eval_10)
+    m.st = finish((f_dsVegetableBed_shade0(fused, 5796922i32, draw(mut rng, 0.9, 1.08, fused))).to_u32(), 0i32, 0.8, 0.0, 0.0)
+    let _pts_11: [V3; 4] = [v(-0.04, 0.36, -0.56), v(0.03, 0.366, -0.48), v(0.08, 0.363, -0.4), v(0.14, 0.366, -0.38)]
+    mb_tube(mut m, mut out, _pts_11, 0.011, 5i32)
+    let _pts_12: [V3; 4] = [v(0.28, 0.36, -0.74), v(0.35, 0.366, -0.66), v(0.36, 0.362, -0.55), v(0.29, 0.364, -0.47)]
+    mb_tube(mut m, mut out, _pts_12, 0.011, 5i32)
+    let _pts_13: [V3; 4] = [v(-0.2, 0.36, -0.66), v(-0.29, 0.366, -0.63), v(-0.36, 0.362, -0.56), v(-0.34, 0.364, -0.46)]
+    mb_tube(mut m, mut out, _pts_13, 0.011, 5i32)
+    let z_pcx: [f32; 3] = [-0.12, 0.23, 0.17]
+    let z_pcz: [f32; 3] = [-0.62, -0.79, -0.4]
+    let z_prad: [f32; 3] = [0.135, 0.105, 0.082]
+    for z_i_5 in 0i32..3i32 {
+        for z_k in 0i32..4i32 {
+            let z_a: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+            let z_dist: f32 = mad(z_prad[z_i_5.to_u64()], draw(mut rng, 1.08, 1.4, fused), 0.028, fused)
+            let z_lx: f32 = smaller(0.305, larger(-0.305, mad(Geometry.cos(z_a), z_dist, z_pcx[z_i_5.to_u64()], fused)))
+            let z_lz: f32 = smaller(-0.37, larger(-0.79, mad(Geometry.sin(z_a), z_dist, z_pcz[z_i_5.to_u64()], fused)))
+            let z_base: V3 = v(z_lx, (0.353 + draw(mut rng, 0.0, 0.006, fused)), z_lz)
+            let z_dv: V3 = v((Geometry.cos(z_a) * draw(mut rng, 0.8, 1.15, fused)), draw(mut rng, 0.25, 0.55, fused), (Geometry.sin(z_a) * draw(mut rng, 0.8, 1.15, fused)))
+            m.st = finish((f_dsVegetableBed_shade0(fused, 4156971i32, draw(mut rng, 0.85, 1.12, fused))).to_u32(), 0i32, 0.76, 0.0, 0.0)
+            f_dsVegetableBed_leafAt2(fused, mut m, mut out, z_base, z_dv, draw(mut rng, 0.085, 0.125, fused), draw(mut rng, 0.075, 0.11, fused), draw(mut rng, 0.05, 0.18, fused))
+        }
+    }
+    for z_k_2 in 0i32..2i32 {
+        let z_lx_2: f32 = draw(mut rng, -0.28, 0.28, fused)
+        let z_lz_2: f32 = draw(mut rng, -0.76, -0.4, fused)
+        let z_base_2: V3 = v(z_lx_2, (0.353 + draw(mut rng, 0.0, 0.006, fused)), z_lz_2)
+        let z_a_2: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_dv_2: V3 = v(Geometry.cos(z_a_2), draw(mut rng, 0.25, 0.55, fused), Geometry.sin(z_a_2))
+        m.st = finish((f_dsVegetableBed_shade0(fused, 4156971i32, draw(mut rng, 0.85, 1.12, fused))).to_u32(), 0i32, 0.76, 0.0, 0.0)
+        f_dsVegetableBed_leafAt2(fused, mut m, mut out, z_base_2, z_dv_2, draw(mut rng, 0.085, 0.12, fused), draw(mut rng, 0.075, 0.105, fused), draw(mut rng, 0.05, 0.18, fused))
+    }
+    for z_k_3 in 0i32..2i32 {
+        let z_bx_2: f32 = (if (z_k_3 == 0i32) { 0.29 } else { -0.34 })
+        let z_bz: f32 = (if (z_k_3 == 0i32) { -0.47 } else { -0.46 })
+        m.st = finish(0x5A763Au32, 0i32, 0.8, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(z_bx_2, 0.35, z_bz), v(z_bx_2, 0.435, z_bz), 0.007, 0.0055, 5i32, true)
+        m.st = finish(0xDDB42Au32, 0i32, 0.6, 0.0, 0.0)
+        let z_t: V3 = v(z_bx_2, 0.435, z_bz)
+        f_dsVegetableBed_leaf21(fused, mut m, mut out, add(z_t, v(-0.045, -0.003, 0.0)), add(z_t, v(0.0, 0.004, 0.045)), add(z_t, v(0.045, -0.003, 0.0)), add(z_t, v(0.0, 0.004, -0.045)))
+        f_dsVegetableBed_leaf21(fused, mut m, mut out, add(z_t, v(-0.032, -0.004, -0.032)), add(z_t, v(0.032, -0.004, -0.032)), add(z_t, v(0.032, 0.004, 0.032)), add(z_t, v(-0.032, 0.004, 0.032)))
+    }
+    let z_lcx: [f32; 4] = [-0.25, 0.25, -0.24, 0.26]
+    let z_lcz: [f32; 4] = [-0.15, -0.1, 0.13, 0.18]
+    for z_i_6 in 0i32..4i32 {
+        let z_rad: f32 = (0.078 + draw(mut rng, -0.006, 0.008, fused))
+        let z_hgt: f32 = (0.066 + draw(mut rng, -0.005, 0.008, fused))
+        let z_cy: f32 = ((0.355 + z_hgt) - 0.012)
+        m.xf = z_X0
+        m.st = finish((f_dsVegetableBed_shade0(fused, 6196283i32, draw(mut rng, 0.9, 1.08, fused))).to_u32(), 0i32, 0.72, 0.0, 0.0)
+        mb_ball(mut m, mut out, v(z_lcx[z_i_6.to_u64()], z_cy, z_lcz[z_i_6.to_u64()]), v(z_rad, z_hgt, z_rad), 10i32, 5i32)
+        m.st = finish((f_dsVegetableBed_shade0(fused, 10404193i32, draw(mut rng, 0.94, 1.06, fused))).to_u32(), 0i32, 0.7, 0.0, 0.0)
+        mb_ball(mut m, mut out, v((z_lcx[z_i_6.to_u64()] + draw(mut rng, -0.01, 0.01, fused)), mad(z_hgt, 0.5, z_cy, fused), (z_lcz[z_i_6.to_u64()] + draw(mut rng, -0.01, 0.01, fused))), v((z_rad * 0.6), (z_hgt * 0.62), (z_rad * 0.6)), 8i32, 4i32)
+        let z_a0: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        for z_k_4 in 0i32..12i32 {
+            let z_a_3: f32 = ((z_a0 + ((z_k_4.to_f32() * 6.28318530717959f32) / 12.0)) + draw(mut rng, -0.14, 0.14, fused))
+            let z_br: f32 = (z_rad * draw(mut rng, 0.45, 0.65, fused))
+            let z_base_3: V3 = v(mad(Geometry.cos(z_a_3), z_br, z_lcx[z_i_6.to_u64()], fused), mad(draw(mut rng, -0.55, 0.55, fused), z_hgt, z_cy, fused), mad(Geometry.sin(z_a_3), z_br, z_lcz[z_i_6.to_u64()], fused))
+            let z_dv_3: V3 = v((Geometry.cos(z_a_3) * draw(mut rng, 0.85, 1.15, fused)), draw(mut rng, 0.25, 0.7, fused), (Geometry.sin(z_a_3) * draw(mut rng, 0.85, 1.15, fused)))
+            m.st = finish((f_dsVegetableBed_shade0(fused, 5144369i32, draw(mut rng, 0.86, 1.12, fused))).to_u32(), 0i32, 0.72, 0.0, 0.0)
+            f_dsVegetableBed_leafAt2(fused, mut m, mut out, z_base_3, z_dv_3, draw(mut rng, 0.085, 0.12, fused), draw(mut rng, 0.07, 0.1, fused), draw(mut rng, 0.08, 0.28, fused))
+        }
+    }
+    let z_tcx: [f32; 4] = [-0.2, 0.2, -0.19, 0.2]
+    let z_tcz: [f32; 4] = [0.44, 0.52, 0.74, 0.79]
+    for z_i_7 in 0i32..4i32 {
+        let z_bx_3: f32 = z_tcx[z_i_7.to_u64()]
+        let z_bz_2: f32 = z_tcz[z_i_7.to_u64()]
+        let z_lx_3: f32 = draw(mut rng, -0.026, 0.026, fused)
+        let z_lz_3: f32 = draw(mut rng, -0.026, 0.026, fused)
+        m.xf = z_X0
+        m.st = finish((f_dsVegetableBed_shade0(fused, 10255440i32, draw(mut rng, 0.88, 1.06, fused))).to_u32(), 8i32, 0.78, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(z_bx_3, 0.3, z_bz_2), v((z_bx_3 + z_lx_3), (1.02 + draw(mut rng, -0.025, 0.025, fused)), (z_bz_2 + z_lz_3)), 0.014, 0.011, 7i32, true)
+        let z_sp: [V3; 6] = [zero(); 6]
+        let _len_z_sp: u64 = 0u64
+        for z_k_5 in 0i32..6i32 {
+            let z_t_2: f32 = (z_k_5.to_f32() / 5.0)
+            let z_wob: f32 = (0.022 * (0.4 + z_t_2))
+            z_sp[_len_z_sp] = v((mad(z_lx_3, z_t_2, z_bx_3, fused) + draw(mut rng, (-(z_wob)), z_wob, fused)), mad(z_t_2, 0.64, 0.345, fused), (mad(z_lz_3, z_t_2, z_bz_2, fused) + draw(mut rng, (-(z_wob)), z_wob, fused)))
+            _len_z_sp = (_len_z_sp + 1u64)
+        }
+        m.st = finish((f_dsVegetableBed_shade0(fused, 4878896i32, draw(mut rng, 0.9, 1.06, fused))).to_u32(), 0i32, 0.76, 0.0, 0.0)
+        mb_tube(mut m, mut out, z_sp, 0.011, 6i32)
+        for z_b in 0i32..2i32 {
+            let z_k_6: i32 = (1i32 + gridlock.rng_i(mut rng, 4i32))
+            let z_p: V3 = blend(z_sp[z_k_6.to_u64()], z_sp[((z_k_6 + 1i32)).to_u64()], draw(mut rng, 0.1, 0.9, fused))
+            let z_a_4: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+            let z_q1: V3 = add(z_p, scale(norm(v(Geometry.cos(z_a_4), draw(mut rng, 0.15, 0.45, fused), Geometry.sin(z_a_4))), 0.03))
+            let z_a2: f32 = (z_a_4 + draw(mut rng, -0.5, 0.5, fused))
+            let z_q2: V3 = add(z_q1, scale(norm(v(Geometry.cos(z_a2), draw(mut rng, 0.05, 0.4, fused), Geometry.sin(z_a2))), 0.045))
+            m.st = finish((f_dsVegetableBed_shade0(fused, 4878896i32, draw(mut rng, 0.9, 1.06, fused))).to_u32(), 0i32, 0.76, 0.0, 0.0)
+            let _pts_14: [V3; 3] = [z_p, z_q1, z_q2]
+            mb_tube(mut m, mut out, _pts_14, 0.006, 5i32)
+            m.st = finish((f_dsVegetableBed_shade0(fused, 4160046i32, draw(mut rng, 0.85, 1.1, fused))).to_u32(), 0i32, 0.75, 0.0, 0.0)
+            f_dsVegetableBed_leafAt2(fused, mut m, mut out, z_q2, v((Geometry.cos(z_a2) * 0.8), draw(mut rng, 0.1, 0.4, fused), (Geometry.sin(z_a2) * 0.8)), draw(mut rng, 0.075, 0.095, fused), draw(mut rng, 0.04, 0.055, fused), draw(mut rng, 0.12, 0.32, fused))
+        }
+        for z_k_7 in 0i32..16i32 {
+            let z_j: i32 = (1i32 + gridlock.rng_i(mut rng, 4i32))
+            let z_p_2: V3 = blend(z_sp[z_j.to_u64()], z_sp[((z_j + 1i32)).to_u64()], draw(mut rng, 0.05, 0.95, fused))
+            let z_a_5: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+            let z_out: V3 = v(Geometry.cos(z_a_5), 0.0, Geometry.sin(z_a_5))
+            let z_dv_4: V3 = v((Geometry.cos(z_a_5) * draw(mut rng, 0.75, 1.1, fused)), draw(mut rng, 0.0, 0.45, fused), (Geometry.sin(z_a_5) * draw(mut rng, 0.75, 1.1, fused)))
+            m.st = finish((f_dsVegetableBed_shade0(fused, 4160046i32, draw(mut rng, 0.85, 1.1, fused))).to_u32(), 0i32, 0.75, 0.0, 0.0)
+            f_dsVegetableBed_leafAt2(fused, mut m, mut out, add(z_p_2, scale(z_out, 0.008)), z_dv_4, draw(mut rng, 0.07, 0.098, fused), draw(mut rng, 0.04, 0.06, fused), draw(mut rng, 0.12, 0.35, fused))
+        }
+        for z_f in 0i32..3i32 {
+            let z_k_8: i32 = (1i32 + gridlock.rng_i(mut rng, 4i32))
+            let z_p_3: V3 = blend(z_sp[z_k_8.to_u64()], z_sp[((z_k_8 + 1i32)).to_u64()], draw(mut rng, 0.15, 0.85, fused))
+            let z_a_6: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+            let z_rad_2: f32 = draw(mut rng, 0.032, 0.045, fused)
+            let z_fc: V3 = add(z_p_3, scale(norm(v(Geometry.cos(z_a_6), draw(mut rng, -0.25, 0.1, fused), Geometry.sin(z_a_6))), (z_rad_2 + 0.004)))
+            let z_fcol: i32 = (if gridlock.rng_chance(mut rng, 0.18) { 14583334i32 } else { (if gridlock.rng_chance(mut rng, 0.18) { 8365372i32 } else { 12986910i32 }) })
+            m.st = finish((f_dsVegetableBed_shade0(fused, z_fcol, draw(mut rng, 0.9, 1.1, fused))).to_u32(), 0i32, 0.55, 0.0, 0.0)
+            mb_ball(mut m, mut out, z_fc, v(z_rad_2, (z_rad_2 * 0.9), z_rad_2), 8i32, 5i32)
+            let z_ft: V3 = v(z_fc.x, mad(z_rad_2, 0.84, z_fc.y, fused), z_fc.z)
+            m.st = finish(0x4C7A2Eu32, 0i32, 0.75, 0.0, 0.0)
+            f_dsVegetableBed_leaf21(fused, mut m, mut out, add(z_ft, v(((-(z_rad_2)) * 0.42), 0.0, 0.0)), add(z_ft, v(0.0, 0.005, (z_rad_2 * 0.42))), add(z_ft, v((z_rad_2 * 0.42), 0.0, 0.0)), add(z_ft, v(0.0, 0.005, ((-(z_rad_2)) * 0.42))))
+        }
+    }
+    let z_scx: [f32; 3] = [-0.37, 0.4, -0.375]
+    let z_scz: [f32; 3] = [-0.88, 0.02, 0.36]
+    let z_syaw: [f32; 3] = [0.45, 0.9, -0.55]
+    for z_i_8 in 0i32..3i32 {
+        let z_sx_4: f32 = z_scx[z_i_8.to_u64()]
+        let z_sz_4: f32 = z_scz[z_i_8.to_u64()]
+        let z_tilt: f32 = draw(mut rng, -0.05, 0.05, fused)
+        m.xf = compose(compose(compose(z_X0, trans(v(z_sx_4, 0.355, z_sz_4)), fused), rot_y((z_syaw[z_i_8.to_u64()] + draw(mut rng, -0.08, 0.08, fused))), fused), rot_z(z_tilt), fused)
+        m.st = finish((f_dsVegetableBed_shade0(fused, 8018746i32, draw(mut rng, 0.9, 1.08, fused))).to_u32(), 8i32, 0.8, 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.0, 0.14, 0.0), v(0.011, 0.18, 0.011), 0i32)
+        m.st = finish((f_dsVegetableBed_shade0(fused, 13018732i32, draw(mut rng, 0.9, 1.06, fused))).to_u32(), 8i32, 0.7, 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.0, 0.265, 0.0), v(0.075, 0.043, 0.008), 0i32)
+        m.st = finish(0xE6DCC4u32, 0i32, 0.6, 0.0, 0.0)
+        for _j_15 in 0i32..2i32 {
+            let z_f_2: i32 = (-1i32 + (_j_15 * 2i32))
+            let z_zf: f32 = (z_f_2.to_f32() * 0.0092)
+            f_dsVegetableBed_leaf21(fused, mut m, mut out, v(-0.06, 0.237, z_zf), v(0.06, 0.237, z_zf), v(0.06, 0.293, z_zf), v(-0.06, 0.293, z_zf))
+        }
+        m.st = finish(0x3B4A34u32, 0i32, 0.62, 0.0, 0.0)
+        for _j_16 in 0i32..2i32 {
+            let z_f_3: i32 = (-1i32 + (_j_16 * 2i32))
+            let z_zf_2: f32 = (z_f_3.to_f32() * 0.0098)
+            f_dsVegetableBed_leaf21(fused, mut m, mut out, v(-0.046, 0.276, z_zf_2), v(0.046, 0.276, z_zf_2), v(0.046, 0.284, z_zf_2), v(-0.046, 0.284, z_zf_2))
+            f_dsVegetableBed_leaf21(fused, mut m, mut out, v(-0.036, 0.256, z_zf_2), v(0.036, 0.256, z_zf_2), v(0.036, 0.262, z_zf_2), v(-0.036, 0.262, z_zf_2))
+        }
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsVegetableBed")
+pub fn grid_placed_dsVegetableBed(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsVegetableBed(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

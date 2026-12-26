@@ -1,0 +1,158 @@
+namespace gridlock
+
+// Other street fixture numbers are shared with car_props.
+priv const PROP_METER: i32 = 7
+priv const PROP_HOTDOG: i32 = 18
+priv const PROP_TOLLARM: i32 = 31
+
+@derive(Copy) @repr(C) pub struct StreetCoin {
+    p: DynamicsVec, v: DynamicsVec, amt: i64, t: f32 = 0.0
+}
+@derive(Copy) @repr(C) pub struct CoinImpact {
+    position: DynamicsVec, distance_sq: f32, kind: i32, player: bool, wreck: bool
+}
+@repr(C) pub struct DamageChain {
+    sum: i64, pieces: i32, remaining: f32
+}
+@repr(C) pub struct CoinBonus {
+    pay: i64 = 0, drops: u64 = 0
+}
+
+priv fn fixture_coins(kind: i32) -> i32 {
+    if kind == PROP_PHONE { return 4 }
+    if kind == PROP_METER || kind == PROP_HOTDOG || kind == PROP_CART { return 3 }
+    if kind == PROP_TOLLARM { return 2 }
+    if kind == PROP_NEWSBOX || (kind >= PROP_NEWS2 && kind <= PROP_NEWS4) { return 1 }
+    0
+}
+
+// Settle the old chain first. A full coin pool still counts every hit,
+// but never draws a velocity or an amount for an unavailable slot.
+@export("grid_places_breakage")
+pub fn places_breakage(mut chain: DamageChain, dt: f32, hits: [CoinImpact],
+                       mut drops: [StreetCoin], mut random: Rng) -> CoinBonus {
+    let bonus = CoinBonus {}
+    chain.remaining = maxf(0.0,chain.remaining-dt)
+    if chain.remaining <= 0.0 && chain.pieces != 0 {
+        if chain.sum >= 400 { bonus.pay = chain.sum/2 }
+        chain.pieces = 0
+        chain.sum = 0
+    }
+
+    for hit in hits {
+        if hit.wreck {
+            if hit.player {
+                chain.pieces += 1
+                chain.sum += 200
+                chain.remaining = 8.0
+            }
+            continue
+        }
+        if !hit.player && !(hit.distance_sq < 100.0) { continue }
+
+        let count = fixture_coins(hit.kind)
+        for i in 0i32..count {
+            if bonus.drops >= drops.len() { break }
+            let x = rng_range(mut random,-1.6,1.6)
+            let y = rng_range(mut random,2.0,4.0)
+            let z = rng_range(mut random,-1.6,1.6)
+            let base = if hit.kind == PROP_PHONE { 4i64 } else { 2i64 }
+            let amount = rng_i(mut random,6).to_i64()+base
+            let position = hit.position
+            position.y += 0.9
+            drops[bonus.drops] = StreetCoin { p:position, v:DynamicsVec { x, y, z }, amt:amount }
+            bonus.drops += 1
+        }
+        chain.pieces += 1
+        let n = if chain.pieces < 20 { chain.pieces } else { 20i32 }
+        chain.sum += (15+5*n).to_i64()
+        chain.remaining = 6.0
+    }
+    bonus
+}
+
+// Coins use the original 9.8 acceleration, independently of car physics.
+// The city samples ground only after every coin has advanced.
+@export("grid_places_coin_flight")
+pub fn places_coin_flight(mut coins: [StreetCoin], dt: f32) {
+    for i in 0u64..coins.len() {
+        let c = coins[i]
+        c.t += dt
+        c.v.y = (-9.8f32).fma(dt,c.v.y)
+        c.p = dyn_add(c.p,dyn_mul(c.v,dt))
+        coins[i] = c
+    }
+}
+
+@repr(C) pub struct CoinPlayer {
+    cash: i64, earned: i64, p: DynamicsVec, reach: f32, up: bool
+}
+@repr(C) pub struct CoinBalance { cash: i64, earned: i64 }
+@repr(C) pub struct CoinTotals { left: u64, taken: u64 = 0 }
+
+// Swapping the last item into a hole changes the order in which the
+// remaining coins can pay. Move its ground sample with it. Record the
+// intermediate balances before each cash sound, even on the expiry tick.
+@export("grid_places_coin_collect")
+pub fn places_coin_collect(mut coins: [StreetCoin], mut ground: [f32], hero: CoinPlayer,
+                           mut balances: [CoinBalance]) -> CoinTotals {
+    assert ground.len() == coins.len() && balances.len() >= coins.len()
+    let result = CoinTotals { left:coins.len() }
+    let cash = hero.cash
+    let earned = hero.earned
+    let radius = hero.reach+0.3
+    let i = 0u64
+    while i < result.left {
+        let c = coins[i]
+        let floor_y = ground[i]+0.12
+        if c.p.y < floor_y {
+            c.p.y = floor_y
+            c.v.x *= 0.4
+            c.v.y = if c.v.y < -1.5 { -c.v.y*0.35 } else { 0.0 }
+            c.v.z *= 0.4
+        }
+        let d = dyn_sub(c.p,hero.p)
+        let taken = hero.up && c.t > 0.35 && d.z.fma(d.z,d.x*d.x) < radius*radius &&
+                    d.y > -2.0 && d.y < 2.0
+        if taken {
+            cash += c.amt
+            earned += c.amt
+            balances[result.taken] = CoinBalance { cash, earned }
+            result.taken += 1
+        }
+        if taken || c.t > 45.0 {
+            result.left -= 1
+            coins[i] = coins[result.left]
+            ground[i] = ground[result.left]
+        } else {
+            coins[i] = c
+            i += 1
+        }
+    }
+    result
+}
+
+test "side delivery pays a completed chain and limits draws to real drops" {
+    let p = DynamicsVec { x:1.0, y:0.0, z:0.0 }
+    let events = [CoinImpact { position:p, distance_sq:0.0, kind:PROP_PHONE, player:true, wreck:false }]
+    let coins = [StreetCoin { p, v:p, amt:0 }]
+    let chain = DamageChain { sum:401, pieces:2, remaining:0.25 }
+    let g = Rng { s:17 }
+    let expected = Rng { s:17 }
+    for i in 0i32..4i32 { rng_next(mut expected) }
+    let award = places_breakage(mut chain,0.25,events,mut coins,mut g)
+    assert award.pay == 200 && award.drops == 1 && g.s == expected.s
+    assert chain.pieces == 1 && chain.sum == 20 && chain.remaining == 6.0
+    assert coins[0].amt >= 4 && coins[0].amt <= 9 && coins[0].p.y == 0.9
+}
+
+test "side delivery swaps the floor and pays coins before expiry" {
+    let p = DynamicsVec { x:0.0, y:0.0, z:0.0 }
+    let coins = [StreetCoin { p, v:p, amt:4, t:46.0 }, StreetCoin { p, v:p, amt:7, t:1.0 }]
+    let ground = [0.0f32,3.0]
+    let balances = [CoinBalance { cash:0, earned:0 }, CoinBalance { cash:0, earned:0 }]
+    let hero = CoinPlayer { cash:20, earned:5, p, reach:1.5, up:true }
+    let result = places_coin_collect(mut coins,mut ground,hero,mut balances)
+    assert result.taken == 1 && result.left == 1 && coins[0].amt == 7
+    assert balances[0].cash == 24 && balances[0].earned == 9
+}

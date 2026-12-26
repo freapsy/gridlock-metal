@@ -1,0 +1,61 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct PedWalkFrame {
+    want: f32 = 0.0, distance: f32 = 0.0, stop: f32 = 0.0, dt: f32 = 0.0
+    limp: bool = false, crossing: bool = false, late: bool = false
+    go: bool = true, excited: bool = false
+}
+
+@repr(C) pub struct PedWalkPlan {
+    pace: f32, stop: f32, halted: bool, watch: bool, pause: bool = false
+}
+
+// Preserve the approach speed until the host has looked towards the next link.
+// Excitement can then override that heading without erasing a pending slowdown.
+@export("grid_ped_walk_step")
+pub fn ped_walk_step(f: PedWalkFrame) -> PedWalkPlan {
+    let pace = f.want * (if f.limp { 0.56f32 } else { 1.0f32 })
+    if f.crossing {
+        let minimum = if f.late { 2.05f32 } else { 1.35f32 }
+        if pace < minimum { pace = minimum }
+        if f.limp { pace = 1.0 }
+    }
+    if !f.go {
+        let limit = f.distance * 1.8
+        if f.distance < 0.35 { pace = 0.0 }
+        else if limit < pace { pace = limit }
+    }
+    let plan = PedWalkPlan {
+        pace: pace, stop: f.stop, halted: pace == 0.0, watch: f.excited && !f.crossing
+    }
+    if !f.crossing && f.go && !plan.watch {
+        plan.stop -= f.dt
+        plan.pause = plan.stop < 0.0
+    }
+    plan
+}
+
+test "ped walk crossing overrides limp and suppresses watch and pause" {
+    let late = ped_walk_step(PedWalkFrame { want: 1.0, crossing: true, late: true, excited: true, stop: -1.0, dt: 0.1 })
+    assert late.pace == 2.05 && !late.watch && !late.pause && late.stop == -1.0
+    let green = ped_walk_step(PedWalkFrame { want: 1.0, crossing: true })
+    assert green.pace == 1.35
+    let hurt = ped_walk_step(PedWalkFrame { want: 4.0, crossing: true, late: true, limp: true })
+    assert hurt.pace == 1.0
+}
+
+test "ped walk approach uses the strict stop radius before the excited turn" {
+    let edge = ped_walk_step(PedWalkFrame { want: 2.0, go: false, distance: 0.35, excited: true })
+    assert edge.watch && !edge.halted && edge.pace > 0.629 && edge.pace < 0.631
+    let close = ped_walk_step(PedWalkFrame { want: 2.0, go: false, distance: 0.349, excited: true })
+    assert close.watch && close.halted && close.pace == 0.0
+}
+
+test "ped walk only pauses after crossing zero during ordinary walking" {
+    let edge = ped_walk_step(PedWalkFrame { want: 1.0, limp: true, stop: 0.1, dt: 0.1 })
+    assert edge.stop == 0.0 && !edge.pause && edge.pace == 0.56
+    let overdue = ped_walk_step(PedWalkFrame { stop: 0.0, dt: 0.1 })
+    assert overdue.stop < 0.0 && overdue.pause
+    let watching = ped_walk_step(PedWalkFrame { stop: 0.0, dt: 0.1, excited: true })
+    assert watching.stop == 0.0 && !watching.pause && watching.watch
+}

@@ -1,0 +1,139 @@
+namespace gridlock
+
+// The role selects the host's existing look generator. Even when a role
+// replaces it, the random base look consumes its normal draws first.
+priv const CAST_TOURIST: i32 = 1
+priv const CAST_CLERK: i32 = 2
+priv const CAST_RUNNER: i32 = 3
+priv const CAST_DOG: i32 = 4
+priv const CAST_PRAM: i32 = 5
+priv const CAST_PATH: i32 = 2
+
+@derive(Copy) @repr(C) pub struct PedDistrict {
+    district: i32, kind: i32, x: f32, hour: f32
+    lateral: f32, low: f32, high: f32, block: bool
+}
+@derive(Copy) @repr(C) pub struct PedCast {
+    town: i32 = -1, role: i32 = 0, speed: f32, lateral: f32
+}
+
+priv fn ped_town(mut g: Rng, occupied: [bool], lateral: f32) -> PedCast {
+    let count = occupied.len().to_i32()
+    let k = rng_i(mut g, count)
+    // At most one lap, including the original fallback for a full block.
+    for i in 0u64..occupied.len() {
+        if !occupied[k.to_u64()] { break }
+        k = (k + 1) % count
+    }
+    let speed = if k == 8 { 2.9f32 } else if k < 2 { 0.82f32 }
+                else if k == 4 { 1.1f32 } else { rng_range(mut g, 1.25, 1.55) }
+    PedCast { town: k, speed: speed, lateral: lateral }
+}
+
+priv fn ped_role(k: PedDistrict, draw: f32) -> i32 {
+    let light = k.hour > 6.2 && k.hour < 20.0
+    let bridge = k.district == DS_BRIDGE
+    let times = k.district == DS_THEATER && k.x > 200.0
+    if (times || bridge) && draw < 0.34 { return CAST_TOURIST }
+    if !light { return 0 }
+    if k.district == DS_MIDTOWN && draw < 0.30 { return CAST_CLERK }
+    let green = k.kind == CAST_PATH || k.kind == POLL_DRIVE || k.kind == POLL_PIER
+    let home = k.kind == POLL_TOWN || k.district == DS_HELLS || k.district == DS_TURTLE || k.district == POLL_UPPER
+    let jog = if k.kind == POLL_DRIVE { 0.55f32 } else if green { 0.20f32 }
+              else if home { 0.05f32 } else if bridge { 0.5f32 } else { 0.012f32 }
+    if draw < jog { return CAST_RUNNER }
+    if draw > (if green || home { 0.84f32 } else { 0.965f32 }) { return CAST_DOG }
+    if draw > (if green || home { 0.74f32 } else { 0.945f32 }) { return CAST_PRAM }
+    0
+}
+
+@export("grid_ped_cast")
+pub fn ped_cast(mut g: Rng, k: PedDistrict, occupied: [bool]) -> PedCast {
+    let draw = rng_f(mut g)
+    if k.block {
+        assert occupied.len() == 10
+        return ped_town(mut g, occupied, k.lateral)
+    }
+    PedCast { role: ped_role(k, draw), speed: rng_range(mut g, 1.05, 1.62),
+              lateral: clamp(k.lateral, k.low, k.high) }
+}
+
+priv const CAST_KIT_DOG: i32 = 2
+priv const CAST_KIT_PRAM: i32 = 4
+priv const CAST_KIT_LEFT: i32 = 8
+
+@repr(C) pub struct PedClothes {
+    bag: i32, held: i32, kit: i32, bulk: f32, rain: f32, jogging: bool
+}
+@repr(C) pub struct PedTraits {
+    bag: i32, held: i32, kit: i32, bulk: f32, speed: f32
+    guts: f32 = 0.0, stop: f32 = 0.0, phase: f32 = 0.0, call: f32 = 0.0
+    jog: bool = false, jay: bool = false, shelter: bool = false, smoke: bool = false
+    tracksuit: bool = false, shorts: bool = false, cap: bool = false, phones: bool = false
+}
+
+@export("grid_ped_traits")
+pub fn ped_traits(mut g: Rng, plan: PedCast, k: PedClothes) -> PedTraits {
+    let t = PedTraits { bag: k.bag, held: k.held, kit: k.kit, bulk: k.bulk, speed: plan.speed, jog: k.jogging }
+    if plan.town >= 0 {
+        t.jog = plan.town == 8
+        t.guts = rng_f(mut g)
+        t.stop = rng_range(mut g, 6.0, 40.0)
+        t.phase = rng_range(mut g, 0.0, 6.0)
+        if t.bag == 3 { t.kit |= CAST_KIT_LEFT }
+        return t
+    }
+    if plan.role == CAST_RUNNER {
+        t.tracksuit = rng_chance(mut g, 0.5) == false
+        t.shorts = rng_chance(mut g, 0.65)
+        t.cap = rng_chance(mut g, 0.25)
+        t.phones = !t.cap && rng_chance(mut g, 0.6)
+        t.bag = 0
+        t.held = 0
+        t.bulk = minf(t.bulk, 1.02)
+        t.jog = true
+        t.speed = rng_range(mut g, 2.7, 3.5)
+    } else if plan.role == CAST_DOG || plan.role == CAST_PRAM {
+        let dog = plan.role == CAST_DOG
+        t.kit = if dog { CAST_KIT_DOG } else { CAST_KIT_PRAM }
+        if !dog || t.bag > 1 { t.bag = 0 }
+        t.held = 0
+        t.speed = rng_range(mut g, 0.95, 1.2)
+    }
+    t.guts = rng_f(mut g)
+    t.jay = rng_chance(mut g, 0.42)
+    t.stop = rng_range(mut g, 3.0, 38.0)
+    t.phase = rng_range(mut g, 0.0, 6.0)
+    if t.bag == 2 || t.bag == 3 { t.kit |= CAST_KIT_LEFT }
+    // A failed umbrella draw quickens the pace. Occupied hands still
+    // consume this draw, but cannot take an umbrella.
+    if k.rain > 0.3 && !t.jog {
+        if rng_chance(mut g, 0.68) { t.shelter = t.kit == 0 }
+        else { t.speed = minf(2.05, t.speed * 1.4) }
+    }
+    if t.kit == 0 && !t.shelter && t.held == 0 {
+        if rng_chance(mut g, 0.07) { t.call = rng_range(mut g, 15.0, 60.0) }
+        else { t.smoke = rng_chance(mut g, 0.03) }
+    }
+    t
+}
+
+test "tourists precede daylight and bridge joggers" {
+    let k = PedDistrict { district: DS_BRIDGE, kind: CAST_PATH, x: 0.0, hour: 5.0,
+                          lateral: 0.0, low: -1.0, high: 1.0, block: false }
+    assert ped_role(k, 0.339) == CAST_TOURIST && ped_role(k, 0.34) == 0
+    k.kind = POLL_DRIVE
+    k.hour = 6.2
+    assert ped_role(k, 0.45) == 0
+    k.hour = 6.21
+    assert ped_role(k, 0.45) == CAST_RUNNER
+    k.hour = 20.0
+    assert ped_role(k, 0.45) == 0
+}
+
+test "the only free resident is found after wrapping around the list" {
+    let g = rng_seed(43)
+    let occupied = [true, true, true, true, false, true, true, true, true, true]
+    let plan = ped_town(mut g, occupied, 1.4)
+    assert plan.town == 4 && plan.speed == 1.1 && plan.lateral == 1.4
+}

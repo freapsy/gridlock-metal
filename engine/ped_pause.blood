@@ -1,0 +1,217 @@
+namespace gridlock
+
+// SiteKind and Act are checked against the host at the call site.
+priv const PAUSE_SEAT: i32 = 0
+priv const PAUSE_PICNIC: i32 = 1
+priv const PAUSE_BOOTH: i32 = 2
+priv const PAUSE_COUNTER: i32 = 4
+priv const PAUSE_NEWS: i32 = 5
+priv const PAUSE_BUS: i32 = 6
+priv const PAUSE_BUS_SEAT: i32 = 7
+priv const PAUSE_LEDGE: i32 = 8
+
+priv const PAUSE_SHOP: i32 = 1
+priv const PAUSE_TEXT: i32 = 2
+priv const PAUSE_CALL: i32 = 3
+priv const PAUSE_PHONE_BOOTH: i32 = 4
+priv const PAUSE_SMOKE: i32 = 5
+priv const PAUSE_PAPER: i32 = 6
+priv const PAUSE_PHOTO: i32 = 7
+priv const PAUSE_CHAT: i32 = 8
+priv const PAUSE_HAIL: i32 = 9
+priv const PAUSE_BUY: i32 = 10
+priv const PAUSE_WAIT_BUS: i32 = 12
+priv const PAUSE_WATCH: i32 = 15
+priv const PAUSE_MAP: i32 = 17
+priv const PAUSE_REST: i32 = 18
+
+@derive(Copy) @repr(C) pub struct PauseSite {
+    position: DynamicsVec, yaw: f32, kind: i32, index: i32, staffed: bool
+}
+@derive(Copy) @repr(C) pub struct PauseStreet {
+    position: DynamicsVec, player: DynamicsVec, origin: DynamicsVec, direction: DynamicsVec
+    length: f32, kerb: f32, rain: f32
+    street: bool, crossing: bool, park: bool, jogging: bool, limping: bool
+    alone: bool, lead: bool, occupied: bool, carrying: bool, holding: bool
+    tourist: bool, odd: bool, board: bool
+}
+@repr(C) pub struct PausePlan {
+    goal: DynamicsVec, ray: DynamicsVec
+    yaw: f32, duration: f32, stop: f32
+    activity: i32, site: i32
+    request: i32, draw: f32, width: f32, clear: bool
+}
+
+// Resume at the world query that interrupted this choice. A zero request
+// gives the host a final answer, including the case of continuing to walk.
+priv const PAUSE_SCAN: i32 = 1
+priv const PAUSE_TAXI: i32 = 2
+priv const PAUSE_RAY: i32 = 3
+priv const PAUSE_WINDOW: i32 = 4
+priv const PAUSE_SPACE: i32 = 5
+
+priv fn pause_probability(kind: i32, carrying: bool, rain: f32) -> f32 {
+    if kind == PAUSE_BUS { return 0.25 }
+    if carrying || kind == PAUSE_PICNIC { return 0.0 }
+    if kind == PAUSE_COUNTER { return 0.5 }
+    if kind == PAUSE_NEWS || kind == PAUSE_BOOTH { return 0.3 }
+    if rain > 0.3 { 0.0 } else { 0.22 }
+}
+
+priv fn pause_visit(mut g: Rng, mut plan: PausePlan, k: PauseStreet, sites: [PauseSite])
+        -> bool needs { FpsTrig } {
+    for i in 0u64..sites.len() {
+        let s = sites[i]
+        // A zero chance or a closed counter still consumes the draw.
+        if !rng_chance(mut g, pause_probability(s.kind, k.carrying, k.rain)) { continue }
+        if s.kind == PAUSE_COUNTER && !s.staffed { continue }
+        plan.site = s.index
+        plan.goal = s.position
+        plan.yaw = s.yaw
+        if s.kind == PAUSE_COUNTER {
+            plan.activity = PAUSE_BUY
+            plan.duration = rng_range(mut g, 7.0, 12.0)
+        } else if s.kind == PAUSE_BOOTH {
+            plan.activity = PAUSE_PHONE_BOOTH
+            plan.duration = rng_range(mut g, 14.0, 40.0)
+        } else if s.kind == PAUSE_NEWS {
+            plan.activity = PAUSE_SHOP
+            plan.duration = rng_range(mut g, 5.0, 12.0)
+        } else if s.kind == PAUSE_BUS {
+            plan.activity = PAUSE_WAIT_BUS
+            plan.duration = rng_range(mut g, 20.0, 60.0)
+        } else {
+            let seat = s.kind == PAUSE_SEAT || s.kind == PAUSE_BUS_SEAT || s.kind == PAUSE_LEDGE
+            if seat { plan.goal = dyn_add(s.position, dyn_mul(ped_heading(s.yaw), 0.55)) }
+            plan.activity = if rng_chance(mut g, 0.4) && !k.holding { PAUSE_PAPER } else { PAUSE_REST }
+            plan.duration = if seat { rng_range(mut g, 25.0, 90.0) } else { rng_range(mut g, 5.0, 12.0) }
+        }
+        return true
+    }
+    false
+}
+
+priv fn pause_yaw(direction: DynamicsVec) -> f32 needs { Math } {
+    Math.atan2(direction.z, direction.x)
+}
+
+priv fn pause_by_wall(mut g: Rng, mut plan: PausePlan, k: PauseStreet, free: bool) needs { Math } {
+    let shop = plan.draw < 0.4 || !k.alone
+    let facing = dyn_mul(ped_side(k.direction), if shop { -k.kerb } else { k.kerb })
+    plan.yaw = pause_yaw(facing) + rng_range(mut g, -0.15, 0.15)
+    if shop {
+        plan.activity = PAUSE_SHOP
+        plan.duration = rng_range(mut g, 4.0, 11.0)
+        return
+    }
+    if !free { plan.activity = PAUSE_REST }
+    else if rng_chance(mut g, 0.5) { plan.activity = PAUSE_SMOKE }
+    else if rng_chance(mut g, 0.5) { plan.activity = PAUSE_PAPER }
+    else { plan.activity = PAUSE_CALL }
+    plan.duration = rng_range(mut g, 12.0, 40.0)
+}
+
+priv fn pause_in_open(mut g: Rng, mut plan: PausePlan, k: PauseStreet, free: bool) needs { Math } {
+    // Even a pair or a person with full hands draws the tentative heading.
+    let inward = dyn_mul(ped_side(k.direction), if k.street { k.kerb } else { -1.0f32 })
+    let yaw = pause_yaw(inward) + rng_range(mut g, -0.6, 0.6)
+    if !k.alone {
+        plan.yaw = pause_yaw(k.direction)
+        plan.activity = PAUSE_CHAT
+        plan.duration = rng_range(mut g, 6.0, 18.0)
+    } else if free {
+        if k.tourist {
+            plan.yaw = rng_range(mut g, 0.0, TAU)
+            plan.activity = if rng_chance(mut g, 0.7) { PAUSE_PHOTO } else { PAUSE_MAP }
+            plan.duration = rng_range(mut g, 5.0, 13.0)
+        } else {
+            plan.yaw = yaw
+            if rng_chance(mut g, 0.4) { plan.activity = PAUSE_TEXT }
+            else if rng_chance(mut g, 0.5) { plan.activity = PAUSE_CALL }
+            else { plan.activity = PAUSE_SMOKE }
+            plan.duration = rng_range(mut g, 6.0, 18.0)
+        }
+    }
+}
+
+@export("grid_ped_pause")
+pub fn ped_pause(mut g: Rng, mut plan: PausePlan, k: PauseStreet, sites: [PauseSite]) needs { Math, FpsTrig } {
+    let reply = plan.request
+    plan.request = 0
+    let along = dyn_dot(dyn_sub(k.position, k.origin), k.direction)
+    if reply == 0 {
+        plan.stop = rng_range(mut g, 7.0, 26.0)
+        plan.site = -1
+        plan.activity = 0
+        if k.crossing || k.jogging || k.limping || (!k.alone && !k.lead) { return }
+        if !k.park && (along < 5.0 || along > k.length - 5.0) { return }
+        if k.alone && !k.occupied {
+            plan.request = PAUSE_SCAN
+            return
+        }
+    }
+    if reply == PAUSE_SCAN && pause_visit(mut g, mut plan, k, sites) { return }
+
+    let right = ped_side(k.direction)
+    let free = !k.carrying && !k.holding
+    if reply == 0 || reply == PAUSE_SCAN {
+        plan.draw = rng_f(mut g)
+        let to = dyn_sub(k.player, k.position)
+        if k.board && contact_length(to) < 17.0 && rng_chance(mut g, 0.6) {
+            plan.goal = dyn_add(k.position, dyn_mul(k.direction, 0.8))
+            plan.yaw = pause_yaw(to)
+            plan.activity = PAUSE_WATCH
+            plan.duration = rng_range(mut g, 5.0, 14.0)
+            return
+        }
+        if k.street && k.alone && free && plan.draw < 0.1 {
+            let forward = dyn_add(k.origin, dyn_mul(k.direction, along + 2.0))
+            plan.goal = dyn_add(forward, dyn_mul(right, k.kerb * 1.75))
+            plan.request = PAUSE_TAXI
+            return
+        }
+    }
+    if reply == PAUSE_TAXI && plan.clear {
+        plan.yaw = pause_yaw(dyn_mul(right, k.kerb))
+        plan.activity = PAUSE_HAIL
+        plan.duration = rng_range(mut g, 7.0, 18.0)
+        return
+    }
+
+    if reply <= PAUSE_TAXI && k.street && plan.draw < 0.62 && k.origin.y < 1.0 {
+        let distance = along + rng_range(mut g, 1.5, 3.0)
+        plan.goal = dyn_add(k.origin, dyn_mul(k.direction, distance))
+        plan.goal.y += 1.2
+        plan.ray = dyn_mul(right, -k.kerb)
+        plan.request = PAUSE_RAY
+        return
+    }
+    if reply == PAUSE_RAY && plan.width > 0.9 && plan.width < 5.0 {
+        let gap = if plan.draw < 0.4 { 0.75f32 } else { 0.42f32 }
+        plan.goal = dyn_add(plan.goal, dyn_mul(right, -k.kerb * (plan.width - gap)))
+        plan.goal.y -= 1.2
+        plan.request = PAUSE_WINDOW
+        return
+    }
+    if reply == PAUSE_WINDOW && plan.clear {
+        pause_by_wall(mut g, mut plan, k, free)
+        return
+    }
+    if reply != PAUSE_SPACE {
+        let side = if k.street { -k.kerb } else if k.odd { 1.0f32 } else { -1.0f32 }
+        let forward = dyn_add(k.position, dyn_mul(k.direction, 1.1))
+        plan.goal = dyn_add(forward, dyn_mul(right, side * 0.7))
+        plan.request = PAUSE_SPACE
+        return
+    }
+    if plan.clear { pause_in_open(mut g, mut plan, k, free) }
+}
+
+test "rain and occupied hands change the site probabilities" {
+    assert pause_probability(PAUSE_SEAT, false, 0.3) == 0.22
+    assert pause_probability(PAUSE_LEDGE, false, 0.31) == 0.0
+    assert pause_probability(PAUSE_COUNTER, false, 0.8) == 0.5
+    assert pause_probability(PAUSE_COUNTER, true, 0.0) == 0.0
+    assert pause_probability(PAUSE_BUS, true, 0.8) == 0.25
+    assert pause_probability(PAUSE_PICNIC, false, 0.0) == 0.0
+}

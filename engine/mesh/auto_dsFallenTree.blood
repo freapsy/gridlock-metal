@@ -1,0 +1,282 @@
+namespace mesh
+
+// Generated from yard_kit.h::dsFallenTree
+
+priv fn gen_rot_axis_dsFallenTree(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn gen_lerpf_dsFallenTree(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn f_dsFallenTree_at0(fused: bool, z_P: [V3; 8], z_R: [f32; 8], z_x: f32, mut z_rad: f32) -> V3 needs { Geometry, Extra } {
+    for z_i in 0i32..7i32 {
+        if ((z_x <= z_P[((z_i + 1i32)).to_u64()].x) || (z_i == 6i32)) {
+            let z_t: f32 = smaller(1.0, larger(0.0, ((z_x - z_P[z_i.to_u64()].x) / (z_P[((z_i + 1i32)).to_u64()].x - z_P[z_i.to_u64()].x))))
+            z_rad = gen_lerpf_dsFallenTree(z_R[z_i.to_u64()], z_R[((z_i + 1i32)).to_u64()], z_t)
+            return blend(z_P[z_i.to_u64()], z_P[((z_i + 1i32)).to_u64()], z_t)
+        }
+    }
+    z_rad = z_R[7u64]
+    return z_P[7u64]
+}
+
+priv fn model_dsFallenTree(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_X0: Transform = m.xf
+    let z_XB: Transform = compose(z_X0, trans(v(-0.25, 0.0, 0.0)), fused)
+    let z_P: [V3; 8] = [v(-2.0, 0.284, 0.0), v(-1.3, 0.291, -0.016), v(-0.5, 0.288, 0.022), v(0.3, 0.276, 0.006), v(1.05, 0.256, -0.024), v(1.78, 0.214, -0.012), v(2.3, 0.168, 0.014), v(2.44, 0.138, 0.018)]
+    let z_R: [f32; 8] = [0.28, 0.28, 0.279, 0.27, 0.25, 0.214, 0.166, 0.102]
+    let z_BC: [i32; 6] = [4798248i32, 5653039i32, 6310710i32, 5193004i32, 6968380i32, 4338212i32]
+    m.xf = z_XB
+    for z_i in 0i32..7i32 {
+        m.st = finish(((5521970i32 + (gridlock.rng_i(mut rng, 3i32) * 460035i32))).to_u32(), 8i32, draw(mut rng, 0.86, 0.95, fused), 0.0, 0.0)
+        mb_cyl(mut m, mut out, z_P[z_i.to_u64()], z_P[((z_i + 1i32)).to_u64()], z_R[z_i.to_u64()], z_R[((z_i + 1i32)).to_u64()], 12i32, true)
+    }
+    for z_k in 0i32..7i32 {
+        let z_xa: f32 = draw(mut rng, -1.8, 1.3, fused)
+        let z_xb: f32 = (z_xa + draw(mut rng, 0.4, 0.95, fused))
+        if (z_xb > 2.36) {
+            z_xb = 2.36
+        }
+        let z_a0: f32 = draw(mut rng, -1.35, 1.35, fused)
+        let z_pts: [V3; 4] = [zero(); 4]
+        let _len_z_pts: u64 = 0u64
+        for z_j in 0i32..4i32 {
+            let z_x: f32 = gen_lerpf_dsFallenTree(z_xa, z_xb, (z_j.to_f32() / 3.0))
+            let z_rad: f32 = 0.0
+            let z_c: V3 = f_dsFallenTree_at0(fused, z_P, z_R, z_x, mut z_rad)
+            let z_a: f32 = mad(0.1, Geometry.sin(mad(z_j.to_f32(), 1.9, (z_k.to_f32() * 1.3), fused)), z_a0, fused)
+            let z_d: V3 = v(0.0, Geometry.cos(z_a), Geometry.sin(z_a))
+            z_pts[_len_z_pts] = add(z_c, scale(z_d, (z_rad * mad(0.015, (((z_k + z_j) % 2i32)).to_f32(), 0.945, fused))))
+            _len_z_pts = (_len_z_pts + 1u64)
+        }
+        m.st = finish((z_BC[(gridlock.rng_i(mut rng, 6i32)).to_u64()]).to_u32(), 8i32, draw(mut rng, 0.84, 0.96, fused), 0.0, 0.0)
+        mb_tube(mut m, mut out, z_pts, draw(mut rng, 0.02, 0.034, fused), 5i32)
+    }
+    for z_k_2 in 0i32..6i32 {
+        let z_a_2: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_rr: f32 = draw(mut rng, 0.012, 0.06, fused)
+        let z_s: V3 = v((2.36 + draw(mut rng, -0.03, 0.03, fused)), mad((Geometry.cos(z_a_2) * z_rr), 0.4, 0.14, fused), mad((Geometry.sin(z_a_2) * z_rr), 0.4, 0.018, fused))
+        let z_e: V3 = v(2.5, mad((Geometry.cos(z_a_2) * z_rr), 1.8, 0.14, fused), mad((Geometry.sin(z_a_2) * z_rr), 1.8, 0.018, fused))
+        m.st = finish(((if ((z_k_2 % 2i32) != 0i32) { 10125400i32 } else { 9073232i32 })).to_u32(), 8i32, draw(mut rng, 0.78, 0.86, fused), 0.0, 0.0)
+        mb_cyl(mut m, mut out, z_s, z_e, draw(mut rng, 0.022, 0.036, fused), 0.006, 5i32, true)
+    }
+    for z_k_3 in 0i32..3i32 {
+        let z_x_2: f32 = (if (z_k_3 == 0i32) { -1.45 } else { (if (z_k_3 == 1i32) { -0.15 } else { 1.22 }) })
+        let z_a_3: f32 = (if (z_k_3 == 0i32) { 0.65 } else { (if (z_k_3 == 1i32) { -0.45 } else { 0.35 }) })
+        let z_rad_2: f32 = 0.0
+        let z_c_2: V3 = f_dsFallenTree_at0(fused, z_P, z_R, z_x_2, mut z_rad_2)
+        let z_d_2: V3 = v(0.0, Geometry.cos(z_a_3), Geometry.sin(z_a_3))
+        m.xf = compose(compose(z_XB, trans(add(z_c_2, scale(z_d_2, (z_rad_2 + 0.006)))), fused), gen_rot_axis_dsFallenTree(v(1.0, 0.0, 0.0), z_a_3), fused)
+        m.st = finish(((if ((z_k_3 % 2i32) != 0i32) { 4075297i32 } else { 4864040i32 })).to_u32(), 8i32, draw(mut rng, 0.91, 0.96, fused), 0.0, 0.0)
+        mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(draw(mut rng, 0.14, 0.22, fused), 0.034, draw(mut rng, 0.06, 0.1, fused)), 6i32, 4i32)
+    }
+    m.xf = z_XB
+    m.st = finish(0x4C3A2Au32, 8i32, 0.92, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-1.99, 0.56, 0.0), v(-1.87, 0.56, 0.0), 0.5, 0.56, 12i32, true)
+    let z_RA: [f32; 8] = [-2.52, -1.88, -1.18, -0.48, 0.18, 0.82, 1.62, 2.38]
+    for z_k_4 in 0i32..8i32 {
+        let z_a_4: f32 = (z_RA[z_k_4.to_u64()] + draw(mut rng, -0.1, 0.1, fused))
+        let z_L: f32 = (if ((z_k_4 % 3i32) == 0i32) { draw(mut rng, 0.56, 0.66, fused) } else { draw(mut rng, 0.62, 0.74, fused) })
+        let z_d_3: V3 = v(0.0, Geometry.cos(z_a_4), Geometry.sin(z_a_4))
+        let z_s_2: V3 = v((-1.93 + draw(mut rng, -0.02, 0.02, fused)), mad(z_d_3.y, 0.22, 0.56, fused), (z_d_3.z * 0.22))
+        let z_e_2: V3 = v((-1.92 + draw(mut rng, -0.03, 0.02, fused)), mad(z_d_3.y, z_L, 0.56, fused), (z_d_3.z * z_L))
+        m.st = finish(((4864041i32 + (gridlock.rng_i(mut rng, 3i32) * 394500i32))).to_u32(), 8i32, draw(mut rng, 0.86, 0.96, fused), 0.0, 0.0)
+        mb_cyl(mut m, mut out, z_s_2, z_e_2, draw(mut rng, 0.075, 0.112, fused), draw(mut rng, 0.02, 0.042, fused), 7i32, true)
+        if ((z_k_4 == 1i32) || (z_k_4 == 5i32)) {
+            let z_dir: V3 = norm(sub(z_e_2, z_s_2))
+            for z_j_2 in 0i32..2i32 {
+                let z_a2: f32 = (z_a_4 + (if (z_j_2 != 0i32) { -0.12 } else { 0.12 }))
+                let z_off: V3 = scale(v(0.0, Geometry.cos(z_a2), Geometry.sin(z_a2)), 0.025)
+                m.st = finish(0x9C8258u32, 8i32, 0.8, 0.0, 0.0)
+                mb_cyl(mut m, mut out, add(sub(z_e_2, scale(z_dir, 0.07)), scale(z_off, 0.3)), add(add(z_e_2, z_off), scale(z_dir, draw(mut rng, 0.05, 0.1, fused))), 0.018, 0.005, 5i32, true)
+            }
+        }
+    }
+    for z_k_5 in 0i32..3i32 {
+        let z_a_5: f32 = (if (z_k_5 == 0i32) { 1.92 } else { (if (z_k_5 == 1i32) { -1.78 } else { 0.92 }) })
+        let z_rr_2: f32 = (if (z_k_5 == 2i32) { 0.45 } else { 0.4 })
+        let z_d_4: V3 = v(0.0, Geometry.cos(z_a_5), Geometry.sin(z_a_5))
+        let z_s_3: V3 = v(-1.89, mad(z_d_4.y, z_rr_2, 0.56, fused), (z_d_4.z * z_rr_2))
+        let z_e_3: V3 = v((-1.74 + draw(mut rng, -0.02, 0.0, fused)), (mad(z_d_4.y, (z_rr_2 + 0.07), 0.56, fused) + draw(mut rng, -0.02, 0.02, fused)), (z_d_4.z * (z_rr_2 + 0.07)))
+        m.st = finish(0x4D3A2Au32, 8i32, 0.9, 0.0, 0.0)
+        mb_cyl(mut m, mut out, z_s_3, z_e_3, draw(mut rng, 0.055, 0.075, fused), draw(mut rng, 0.022, 0.035, fused), 7i32, true)
+        let z_dir_2: V3 = norm(sub(z_e_3, z_s_3))
+        m.st = finish(0x9D8259u32, 8i32, 0.8, 0.0, 0.0)
+        mb_cyl(mut m, mut out, sub(z_e_3, scale(z_dir_2, 0.05)), add(add(z_e_3, scale(z_dir_2, draw(mut rng, 0.04, 0.07, fused))), scale(z_d_4, 0.012)), 0.016, 0.005, 5i32, true)
+    }
+    for z_k_6 in 0i32..4i32 {
+        let z_a0_2: f32 = draw(mut rng, -2.25, 2.25, fused)
+        let z_pts_2: [V3; 3] = [zero(); 3]
+        let _len_z_pts_2: u64 = 0u64
+        for z_j_3 in 0i32..3i32 {
+            let z_rr_3: f32 = (mad(0.16, z_j_3.to_f32(), 0.16, fused) + draw(mut rng, -0.02, 0.02, fused))
+            let z_a_6: f32 = (z_a0_2 + draw(mut rng, -0.12, 0.12, fused))
+            z_pts_2[_len_z_pts_2] = v(draw(mut rng, -1.876, -1.866, fused), mad(Geometry.cos(z_a_6), z_rr_3, 0.56, fused), (Geometry.sin(z_a_6) * z_rr_3))
+            _len_z_pts_2 = (_len_z_pts_2 + 1u64)
+        }
+        m.st = finish((z_BC[((((z_k_6 * 2i32) + 1i32) % 6i32)).to_u64()]).to_u32(), 8i32, draw(mut rng, 0.84, 0.94, fused), 0.0, 0.0)
+        mb_tube(mut m, mut out, z_pts_2, draw(mut rng, 0.024, 0.036, fused), 5i32)
+    }
+    let z_EC: [V3; 6] = [v(-1.86, 0.44, 0.22), v(-1.85, 0.72, -0.26), v(-1.86, 0.94, 0.16), v(-1.85, 0.13, -0.22), v(-1.84, 0.3, 0.36), v(-1.86, 1.02, -0.1)]
+    for z_k_7 in 0i32..6i32 {
+        m.st = finish(((if ((z_k_7 % 3i32) == 0i32) { 3351834i32 } else { 3943711i32 })).to_u32(), 26i32, draw(mut rng, 0.9, 0.98, fused), 0.0, 0.0)
+        mb_ball(mut m, mut out, z_EC[z_k_7.to_u64()], v(draw(mut rng, 0.055, 0.08, fused), draw(mut rng, 0.07, 0.11, fused), draw(mut rng, 0.08, 0.13, fused)), 6i32, 4i32)
+    }
+    let z_ES: [V3; 3] = [v(-1.845, 0.86, 0.26), v(-1.84, 0.21, 0.15), v(-1.74, 0.045, 0.1)]
+    for z_k_8 in 0i32..3i32 {
+        m.st = finish(((if (z_k_8 == 1i32) { 4469540i32 } else { 3615004i32 })).to_u32(), 26i32, draw(mut rng, 0.92, 0.98, fused), 0.0, 0.0)
+        mb_ball(mut m, mut out, z_ES[z_k_8.to_u64()], v(draw(mut rng, 0.04, 0.055, fused), (if (z_k_8 == 2i32) { 0.05 } else { draw(mut rng, 0.045, 0.065, fused) }), draw(mut rng, 0.05, 0.075, fused)), 6i32, 4i32)
+    }
+    let z_MP: [[f32; 5]; 5] = [[-1.55, 0.1, 0.3, 0.055, 0.17], [-0.9, -0.45, 0.27, 0.05, 0.16], [-0.25, 0.4, 0.32, 0.058, 0.18], [0.55, 0.12, 0.3, 0.052, 0.18], [1.35, -0.25, 0.28, 0.05, 0.16]]
+    for z_k_9 in 0i32..5i32 {
+        let z_rad_3: f32 = 0.0
+        let z_c_3: V3 = f_dsFallenTree_at0(fused, z_P, z_R, z_MP[z_k_9.to_u64()][0u64], mut z_rad_3)
+        let z_a_7: f32 = z_MP[z_k_9.to_u64()][1u64]
+        let z_d_5: V3 = v(0.0, Geometry.cos(z_a_7), Geometry.sin(z_a_7))
+        m.xf = compose(compose(z_XB, trans(add(z_c_3, scale(z_d_5, (z_rad_3 + 0.008)))), fused), gen_rot_axis_dsFallenTree(v(1.0, 0.0, 0.0), z_a_7), fused)
+        m.st = finish(((2239255i32 + ((z_k_9 % 3i32) * 264195i32))).to_u32(), 11i32, draw(mut rng, 0.9, 0.97, fused), 0.0, 0.0)
+        mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(z_MP[z_k_9.to_u64()][2u64], z_MP[z_k_9.to_u64()][3u64], z_MP[z_k_9.to_u64()][4u64]), 8i32, 4i32)
+    }
+    let z_MT: [[f32; 3]; 3] = [[-1.22, 0.22, 0.12], [0.38, -0.36, 0.11], [1.18, 0.42, 0.1]]
+    for z_k_10 in 0i32..3i32 {
+        let z_rad_4: f32 = 0.0
+        let z_c_4: V3 = f_dsFallenTree_at0(fused, z_P, z_R, z_MT[z_k_10.to_u64()][0u64], mut z_rad_4)
+        let z_a_8: f32 = z_MT[z_k_10.to_u64()][1u64]
+        let z_d_6: V3 = v(0.0, Geometry.cos(z_a_8), Geometry.sin(z_a_8))
+        let z_sc: f32 = z_MT[z_k_10.to_u64()][2u64]
+        m.xf = compose(compose(z_XB, trans(add(z_c_4, scale(z_d_6, (z_rad_4 + 0.02)))), fused), gen_rot_axis_dsFallenTree(v(1.0, 0.0, 0.0), z_a_8), fused)
+        m.st = finish(((if (z_k_10 == 1i32) { 2897184i32 } else { 2634012i32 })).to_u32(), 11i32, draw(mut rng, 0.91, 0.96, fused), 0.0, 0.0)
+        mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v((z_sc * 1.2), 0.04, (z_sc * 0.85)), 6i32, 4i32)
+    }
+    m.xf = z_XB
+    m.st = finish(0x232C18u32, 11i32, 0.94, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(-1.83, 0.97, 0.1), v(0.07, 0.1, 0.13), 7i32, 4i32)
+    m.st = finish(0x27301Bu32, 11i32, 0.93, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(-1.84, 0.26, -0.28), v(0.06, 0.085, 0.11), 7i32, 4i32)
+    m.st = finish(0x212A16u32, 11i32, 0.96, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(-1.78, 0.035, 0.33), v(0.19, 0.045, 0.13), 7i32, 4i32)
+    m.st = finish(0x252E1Au32, 11i32, 0.95, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(-1.74, 0.03, -0.31), v(0.16, 0.04, 0.11), 7i32, 4i32)
+    let z_BS: [V3; 4] = [v(-0.85, 0.32, 0.06), v(0.6, 0.32, 0.05), v(1.3, 0.3, -0.06), v(1.72, 0.23, -0.06)]
+    let z_BT: [V3; 4] = [v(-1.02, 0.86, 0.16), v(0.7, 0.7, 0.54), v(1.36, 0.55, -0.1), v(1.86, 0.36, -0.52)]
+    let z_BR0: [f32; 4] = [0.105, 0.085, 0.085, 0.07]
+    let z_BR1: [f32; 4] = [0.06, 0.05, 0.068, 0.04]
+    let z_SPL: [i32; 4] = [5i32, 4i32, 3i32, 2i32]
+    for z_k_11 in 0i32..4i32 {
+        m.st = finish(((5192747i32 + ((z_k_11 % 2i32) * 525828i32))).to_u32(), 8i32, draw(mut rng, 0.88, 0.95, fused), 0.0, 0.0)
+        mb_cyl(mut m, mut out, z_BS[z_k_11.to_u64()], z_BT[z_k_11.to_u64()], z_BR0[z_k_11.to_u64()], z_BR1[z_k_11.to_u64()], 8i32, true)
+        let z_dir_3: V3 = norm(sub(z_BT[z_k_11.to_u64()], z_BS[z_k_11.to_u64()]))
+        let _hi_1: i32 = z_SPL[z_k_11.to_u64()]
+        for z_j_4 in 0i32.._hi_1 {
+            let z_sa: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+            let z_side: V3 = v(0.0, Geometry.cos(z_sa), Geometry.sin(z_sa))
+            let z_tdir: V3 = norm(add(z_dir_3, v(draw(mut rng, -0.28, 0.28, fused), draw(mut rng, -0.28, 0.28, fused), draw(mut rng, -0.28, 0.28, fused))))
+            let z_s0: V3 = add(sub(z_BT[z_k_11.to_u64()], scale(z_dir_3, draw(mut rng, 0.05, 0.09, fused))), scale(z_side, (z_BR1[z_k_11.to_u64()] * draw(mut rng, 0.1, 0.55, fused))))
+            let z_s1: V3 = add(add(z_BT[z_k_11.to_u64()], scale(z_tdir, draw(mut rng, 0.07, 0.17, fused))), scale(z_side, (z_BR1[z_k_11.to_u64()] * draw(mut rng, 0.2, 0.9, fused))))
+            m.st = finish(((if ((z_j_4 % 2i32) != 0i32) { 11046241i32 } else { 9664591i32 })).to_u32(), 8i32, draw(mut rng, 0.76, 0.86, fused), 0.0, 0.0)
+            mb_cyl(mut m, mut out, z_s0, z_s1, draw(mut rng, 0.014, 0.026, fused), 0.005, 5i32, true)
+        }
+    }
+    let z_CP: [V3; 4] = [v(-0.9, 0.53, 0.1), v(0.64, 0.42, 0.22), v(1.32, 0.47, -0.07), v(1.76, 0.235, -0.2)]
+    let z_CH: [V3; 4] = [v(0.13, 0.11, 0.12), v(0.12, 0.13, 0.12), v(0.12, 0.055, 0.1), v(0.1, 0.09, 0.1)]
+    for z_k_12 in 0i32..4i32 {
+        m.st = finish(((4403491i32 + ((z_k_12 % 2i32) * 394500i32))).to_u32(), 8i32, draw(mut rng, 0.91, 0.96, fused), 0.0, 0.0)
+        mb_ball(mut m, mut out, z_CP[z_k_12.to_u64()], z_CH[z_k_12.to_u64()], 6i32, 4i32)
+    }
+    m.st = finish(0x51402Eu32, 8i32, 0.92, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(1.86, 0.068, 0.6), v(1.28, 0.3, 0.42), 0.074, 0.058, 8i32, true)
+    m.st = finish(0x4B3A29u32, 8i32, 0.9, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(1.28, 0.3, 0.42), v(0.72, 0.458, 0.174), 0.058, 0.042, 8i32, true)
+    m.st = finish(0x5A4632u32, 8i32, 0.9, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(1.25, 0.31, 0.424), v(1.18, 0.47, 0.56), 0.027, 0.01, 6i32, true)
+    mb_cyl(mut m, mut out, v(1.55, 0.188, 0.505), v(1.58, 0.33, 0.575), 0.025, 0.009, 6i32, true)
+    for z_j_5 in 0i32..2i32 {
+        m.st = finish(0x9B8057u32, 8i32, draw(mut rng, 0.78, 0.85, fused), 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(1.83, (0.072 + draw(mut rng, -0.02, 0.02, fused)), 0.585), v((1.94 + draw(mut rng, 0.0, 0.04, fused)), mad(z_j_5.to_f32(), 0.02, 0.045, fused), (0.63 + draw(mut rng, -0.02, 0.03, fused))), draw(mut rng, 0.016, 0.024, fused), 0.005, 5i32, true)
+    }
+    m.st = finish(0x5D4935u32, 8i32, 0.9, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.35, 0.016, 0.52), v(-0.15, 0.4, 0.255), 0.032, 0.026, 7i32, true)
+    m.st = finish(0xA58A5Eu32, 8i32, 0.8, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.345, 0.033, 0.525), v(-0.43, 0.032, 0.565), 0.015, 0.005, 5i32, true)
+    for z_k_13 in 0i32..4i32 {
+        let z_x_3: f32 = draw(mut rng, -1.55, 2.05, fused)
+        let z_z: f32 = ((if ((z_k_13 % 2i32) != 0i32) { 1.0 } else { -1.0 }) * draw(mut rng, 0.36, 0.52, fused))
+        let z_yaw: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        m.xf = compose(compose(z_XB, trans(v(z_x_3, 0.013, z_z)), fused), gen_rot_axis_dsFallenTree(v(0.0, 1.0, 0.0), z_yaw), fused)
+        m.st = finish((z_BC[((z_k_13 % 4i32)).to_u64()]).to_u32(), 8i32, draw(mut rng, 0.92, 0.97, fused), 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(draw(mut rng, 0.06, 0.11, fused), 0.013, draw(mut rng, 0.025, 0.045, fused)), 0i32)
+    }
+    m.xf = z_XB
+    let z_SFX: [f32; 4] = [-1.42, -0.55, 0.18, 1.02]
+    let z_SFA: [f32; 4] = [1.25, 1.38, -1.36, -1.05]
+    for z_k_14 in 0i32..4i32 {
+        let z_rad_5: f32 = 0.0
+        let z_c_5: V3 = f_dsFallenTree_at0(fused, z_P, z_R, z_SFX[z_k_14.to_u64()], mut z_rad_5)
+        let z_a_9: f32 = z_SFA[z_k_14.to_u64()]
+        let z_d_7: V3 = v(0.0, Geometry.cos(z_a_9), Geometry.sin(z_a_9))
+        m.xf = compose(compose(z_XB, trans(add(z_c_5, scale(z_d_7, mad(z_rad_5, 0.97, 0.032, fused)))), fused), gen_rot_axis_dsFallenTree(v(1.0, 0.0, 0.0), z_a_9), fused)
+        m.st = finish(((if ((z_k_14 % 2i32) != 0i32) { 12749650i32 } else { 11827778i32 })).to_u32(), 0i32, draw(mut rng, 0.66, 0.82, fused), 0.0, 0.0)
+        mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(draw(mut rng, 0.11, 0.16, fused), draw(mut rng, 0.052, 0.062, fused), draw(mut rng, 0.075, 0.095, fused)), 8i32, 4i32)
+    }
+    m.xf = z_XB
+    let z_GMX: [f32; 4] = [-1.22, -1.06, 0.95, 1.08]
+    let z_GMZ: [f32; 4] = [-0.43, -0.55, 0.48, 0.6]
+    for z_k_15 in 0i32..4i32 {
+        let z_bx: f32 = z_GMX[z_k_15.to_u64()]
+        let z_bz: f32 = z_GMZ[z_k_15.to_u64()]
+        let z_h: f32 = draw(mut rng, 0.065, 0.13, fused)
+        let z_top: V3 = v((z_bx + draw(mut rng, -0.025, 0.025, fused)), z_h, (z_bz + draw(mut rng, -0.025, 0.025, fused)))
+        m.st = finish(((if ((z_k_15 % 2i32) != 0i32) { 13878184i32 } else { 13219996i32 })).to_u32(), 0i32, draw(mut rng, 0.78, 0.86, fused), 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(z_bx, 0.0, z_bz), z_top, draw(mut rng, 0.018, 0.024, fused), draw(mut rng, 0.011, 0.016, fused), 6i32, true)
+        let z_cr: f32 = draw(mut rng, 0.05, 0.08, fused)
+        m.st = finish(((if (z_k_15 == 0i32) { 11886650i32 } else { (if (z_k_15 == 1i32) { 13205323i32 } else { (if (z_k_15 == 2i32) { 10504752i32 } else { 14202244i32 }) }) })).to_u32(), 0i32, draw(mut rng, 0.68, 0.8, fused), 0.0, 0.0)
+        mb_ball(mut m, mut out, v(z_top.x, (z_top.y + draw(mut rng, 0.0, 0.008, fused)), z_top.z), v(z_cr, draw(mut rng, 0.022, 0.028, fused), (z_cr * draw(mut rng, 0.82, 0.98, fused))), 7i32, 4i32)
+    }
+    m.st = finish(0xB87348u32, 0i32, 0.78, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(-1.31, 0.024, -0.35), v(0.035, 0.028, 0.03), 6i32, 4i32)
+    m.st = finish(0xD1BDA0u32, 0i32, 0.84, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.18, 0.5, 0.04), v(0.2, 0.66, 0.05), 0.017, 0.011, 6i32, true)
+    mb_cyl(mut m, mut out, v(0.38, 0.49, -0.08), v(0.36, 0.63, -0.1), 0.015, 0.01, 6i32, true)
+    m.st = finish(0xC0764Au32, 0i32, 0.74, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(0.2, 0.664, 0.05), v(0.062, 0.026, 0.052), 7i32, 4i32)
+    m.st = finish(0xD19A63u32, 0i32, 0.72, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(0.36, 0.634, -0.1), v(0.052, 0.023, 0.046), 7i32, 4i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsFallenTree")
+pub fn grid_placed_dsFallenTree(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsFallenTree(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

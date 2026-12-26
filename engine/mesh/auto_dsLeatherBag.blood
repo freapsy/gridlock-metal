@@ -1,0 +1,372 @@
+namespace mesh
+
+// Generated from wear_kit.h::dsLeatherBag
+
+@derive(Copy)
+priv struct GenQuat_dsLeatherBag {
+    w: f32,
+    x: f32,
+    y: f32,
+    z: f32
+}
+
+priv fn gen_qaxis_dsLeatherBag(ax: V3, angle: f32) -> GenQuat_dsLeatherBag needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    GenQuat_dsLeatherBag { w: Geometry.cos(half), x: u.x * s, y: u.y * s, z: u.z * s }
+}
+
+priv fn gen_qmul_dsLeatherBag(a: GenQuat_dsLeatherBag, b: GenQuat_dsLeatherBag) -> GenQuat_dsLeatherBag {
+    GenQuat_dsLeatherBag {
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+    }
+}
+
+priv fn gen_qnorm_dsLeatherBag(q: GenQuat_dsLeatherBag) -> GenQuat_dsLeatherBag needs { Geometry } {
+    let l = Geometry.sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z)
+    if l > 0.0 {
+        let inv = 1.0 / l
+        GenQuat_dsLeatherBag { w: q.w * inv, x: q.x * inv, y: q.y * inv, z: q.z * inv }
+    } else {
+        GenQuat_dsLeatherBag { w: 1.0, x: 0.0, y: 0.0, z: 0.0 }
+    }
+}
+
+priv fn gen_mquat_dsLeatherBag(q: GenQuat_dsLeatherBag) -> Transform {
+    let x2 = q.x + q.x
+    let y2 = q.y + q.y
+    let z2 = q.z + q.z
+    let xx = q.x * x2
+    let yy = q.y * y2
+    let zz = q.z * z2
+    let xy = q.x * y2
+    let xz = q.x * z2
+    let yz = q.y * z2
+    let wx = q.w * x2
+    let wy = q.w * y2
+    let wz = q.w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn gen_lerpf_dsLeatherBag(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn gen_acos_dsLeatherBag(x: f32) -> f32 needs { Geometry, Extra } {
+    Extra.atan(Geometry.sqrt(larger(0.0, 1.0 - x * x)), x)
+}
+
+priv fn f_dsLeatherBag_yBot0(fused: bool, z_u: f32) -> f32 needs { Geometry, Extra } {
+    return mad((0.006 * z_u), z_u, -0.105, fused)
+}
+
+priv fn f_dsLeatherBag_yTop1(fused: bool, z_u: f32) -> f32 needs { Geometry, Extra } {
+    return mad((-((0.016 * z_u))), z_u, 0.105, fused)
+}
+
+priv fn f_dsLeatherBag_bulge2(fused: bool, z_P: f32, z_u: f32, z_v: f32) -> f32 needs { Geometry, Extra } {
+    let z_a: f32 = larger(0.0, mad((-(z_u)), z_u, 1.0, fused))
+    let z_b: f32 = larger(0.0, mad((-(z_v)), z_v, 1.0, fused))
+    return (Extra.power(z_a, z_P) * Extra.power(z_b, z_P))
+}
+
+priv fn f_dsLeatherBag_bagPt3(fused: bool, z_A: f32, z_D: f32, z_P: f32, z_u: f32, z_v: f32, z_side: f32) -> V3 needs { Geometry, Extra } {
+    let z_x: f32 = (z_A * z_u)
+    let z_y: f32 = gen_lerpf_dsLeatherBag(f_dsLeatherBag_yBot0(fused, z_u), f_dsLeatherBag_yTop1(fused, z_u), (0.5 * (z_v + 1.0)))
+    let z_z: f32 = ((z_side * z_D) * f_dsLeatherBag_bulge2(fused, z_P, z_u, z_v))
+    return v(z_x, z_y, z_z)
+}
+
+priv fn f_dsLeatherBag_frontNormal4(fused: bool, z_A: f32, z_D: f32, z_P: f32, z_u: f32, z_v: f32) -> V3 needs { Geometry, Extra } {
+    let z_e: f32 = 0.002
+    let z_uc: f32 = smaller(0.999, larger(-0.999, z_u))
+    let z_vc: f32 = smaller(0.999, larger(-0.999, z_v))
+    let z_pu: V3 = sub(f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, (z_uc + z_e), z_vc, 1.0), f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, (z_uc - z_e), z_vc, 1.0))
+    let z_pv: V3 = sub(f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, z_uc, (z_vc + z_e), 1.0), f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, z_uc, (z_vc - z_e), 1.0))
+    let z_n: V3 = norm(cross(z_pu, z_pv))
+    if (z_n.z < 0.0) {
+        z_n = scale(z_n, -1.0)
+    }
+    return z_n
+}
+
+priv fn f_dsLeatherBag_vEnd5(fused: bool, z_u: f32) -> f32 needs { Geometry, Extra } {
+    return mad(0.008, Geometry.sin(((z_u * 3.14159265358979f32) * 5.0)), mad(0.035, Geometry.cos(((z_u * 3.14159265358979f32) * 2.0)), -0.32, fused), fused)
+}
+
+priv fn model_dsLeatherBag(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(20261225u32)
+    let z_A: f32 = 0.135
+    let z_D: f32 = 0.0405
+    let z_P: f32 = 0.42
+    let z_NU: i32 = 12i32
+    let z_NV: i32 = 10i32
+    let z_bodyF: [[V3; 11]; 13] = [[zero(); 11]; 13]
+    let z_bodyB: [[V3; 11]; 13] = [[zero(); 11]; 13]
+    for z_i in 0i32..13i32 {
+        let z_u: f32 = (-1.0 + ((2.0 * z_i.to_f32()) / ((12i32)).to_f32()))
+        for z_j in 0i32..11i32 {
+            let z_v: f32 = (-1.0 + ((2.0 * z_j.to_f32()) / ((10i32)).to_f32()))
+            let z_pf: V3 = f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, z_u, z_v, 1.0)
+            let z_pb: V3 = f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, z_u, z_v, -1.0)
+            if ((((z_i > 0i32) && (z_i < (12i32))) && (z_j > 0i32)) && (z_j < (10i32))) {
+                let z_n: f32 = draw(mut rng, -0.0012, 0.0012, fused)
+                z_pf.z = (z_pf.z + z_n)
+                z_pb.z = (z_pb.z - z_n)
+            }
+            z_bodyF[z_i.to_u64()][z_j.to_u64()] = z_pf
+            z_bodyB[z_i.to_u64()][z_j.to_u64()] = z_pb
+        }
+    }
+    m.st = finish(0x6B4226u32, 11i32, 0.72, 0.0, 0.0)
+    let _hi_1: i32 = (12i32)
+    for z_i_2 in 0i32.._hi_1 {
+        let _hi_2: i32 = (10i32)
+        for z_j_2 in 0i32.._hi_2 {
+            mb_quad(mut m, mut out, z_bodyF[z_i_2.to_u64()][z_j_2.to_u64()], z_bodyF[((z_i_2 + 1i32)).to_u64()][z_j_2.to_u64()], z_bodyF[((z_i_2 + 1i32)).to_u64()][((z_j_2 + 1i32)).to_u64()], z_bodyF[z_i_2.to_u64()][((z_j_2 + 1i32)).to_u64()])
+            mb_quad(mut m, mut out, z_bodyB[z_i_2.to_u64()][z_j_2.to_u64()], z_bodyB[z_i_2.to_u64()][((z_j_2 + 1i32)).to_u64()], z_bodyB[((z_i_2 + 1i32)).to_u64()][((z_j_2 + 1i32)).to_u64()], z_bodyB[((z_i_2 + 1i32)).to_u64()][z_j_2.to_u64()])
+        }
+    }
+    let z_NUF: i32 = 12i32
+    let z_NT: i32 = 8i32
+    let z_Pg: [[V3; 9]; 13] = [[zero(); 9]; 13]
+    let z_Ng: [[V3; 9]; 13] = [[zero(); 9]; 13]
+    let z_FO: [[V3; 9]; 13] = [[zero(); 9]; 13]
+    let z_FI: [[V3; 9]; 13] = [[zero(); 9]; 13]
+    let z_vBack: [f32; 4] = [0.35, 0.6, 0.85, 1.0]
+    for z_i_3 in 0i32..13i32 {
+        let z_u_2: f32 = (-0.96 + ((1.92 * z_i_3.to_f32()) / ((12i32)).to_f32()))
+        for z_j_3 in 0i32..9i32 {
+            let z_v_2: f32 = 0.0
+            let z_side: f32 = 0.0
+            if (z_j_3 <= 3i32) {
+                z_v_2 = z_vBack[z_j_3.to_u64()]
+                z_side = -1.0
+            } else {
+                if (z_j_3 == 4i32) {
+                    z_v_2 = 0.85
+                } else if (z_j_3 == 5i32) {
+                    z_v_2 = 0.55
+                } else if (z_j_3 == 6i32) {
+                    z_v_2 = 0.25
+                } else if (z_j_3 == 7i32) {
+                    z_v_2 = -0.05
+                } else {
+                    z_v_2 = f_dsLeatherBag_vEnd5(fused, z_u_2)
+                }
+                z_side = 1.0
+            }
+            z_Pg[z_i_3.to_u64()][z_j_3.to_u64()] = f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, z_u_2, z_v_2, z_side)
+        }
+    }
+    for z_i_4 in 0i32..13i32 {
+        for z_j_4 in 0i32..9i32 {
+            let z_tu: V3 = zero()
+            if (z_i_4 == 0i32) {
+                z_tu = sub(z_Pg[1u64][z_j_4.to_u64()], z_Pg[0u64][z_j_4.to_u64()])
+            } else if (z_i_4 == (12i32)) {
+                z_tu = sub(z_Pg[((12i32)).to_u64()][z_j_4.to_u64()], z_Pg[(((12i32) - 1i32)).to_u64()][z_j_4.to_u64()])
+            } else {
+                z_tu = sub(z_Pg[((z_i_4 + 1i32)).to_u64()][z_j_4.to_u64()], z_Pg[((z_i_4 - 1i32)).to_u64()][z_j_4.to_u64()])
+            }
+            let z_tt: V3 = zero()
+            if (z_j_4 == 0i32) {
+                z_tt = sub(z_Pg[z_i_4.to_u64()][1u64], z_Pg[z_i_4.to_u64()][0u64])
+            } else if (z_j_4 == (8i32)) {
+                z_tt = sub(z_Pg[z_i_4.to_u64()][((8i32)).to_u64()], z_Pg[z_i_4.to_u64()][(((8i32) - 1i32)).to_u64()])
+            } else {
+                z_tt = sub(z_Pg[z_i_4.to_u64()][((z_j_4 + 1i32)).to_u64()], z_Pg[z_i_4.to_u64()][((z_j_4 - 1i32)).to_u64()])
+            }
+            let z_n_2: V3 = norm(cross(z_tu, z_tt))
+            if (dot(z_n_2, z_Pg[z_i_4.to_u64()][z_j_4.to_u64()]) < 0.0) {
+                z_n_2 = scale(z_n_2, -1.0)
+            }
+            z_Ng[z_i_4.to_u64()][z_j_4.to_u64()] = z_n_2
+            let z_bump: f32 = mad(0.0004, Geometry.sin(mad(z_i_4.to_f32(), 1.3, (z_j_4.to_f32() * 0.8), fused)), draw(mut rng, -0.0002, 0.0002, fused), fused)
+            z_FO[z_i_4.to_u64()][z_j_4.to_u64()] = add(z_Pg[z_i_4.to_u64()][z_j_4.to_u64()], scale(z_n_2, (0.0035 + z_bump)))
+            z_FI[z_i_4.to_u64()][z_j_4.to_u64()] = add(z_Pg[z_i_4.to_u64()][z_j_4.to_u64()], scale(z_n_2, 0.0001))
+        }
+    }
+    m.st = finish(0x7A4A2Au32, 11i32, 0.68, 0.0, 0.0)
+    let _hi_3: i32 = (12i32)
+    for z_i_5 in 0i32.._hi_3 {
+        let _hi_4: i32 = (8i32)
+        for z_j_5 in 0i32.._hi_4 {
+            mb_quad(mut m, mut out, z_FO[z_i_5.to_u64()][z_j_5.to_u64()], z_FO[z_i_5.to_u64()][((z_j_5 + 1i32)).to_u64()], z_FO[((z_i_5 + 1i32)).to_u64()][((z_j_5 + 1i32)).to_u64()], z_FO[((z_i_5 + 1i32)).to_u64()][z_j_5.to_u64()])
+            mb_quad(mut m, mut out, z_FI[z_i_5.to_u64()][z_j_5.to_u64()], z_FI[((z_i_5 + 1i32)).to_u64()][z_j_5.to_u64()], z_FI[((z_i_5 + 1i32)).to_u64()][((z_j_5 + 1i32)).to_u64()], z_FI[z_i_5.to_u64()][((z_j_5 + 1i32)).to_u64()])
+        }
+    }
+    let _hi_5: i32 = (12i32)
+    for z_i_6 in 0i32.._hi_5 {
+        mb_quad(mut m, mut out, z_FO[z_i_6.to_u64()][0u64], z_FO[((z_i_6 + 1i32)).to_u64()][0u64], z_FI[((z_i_6 + 1i32)).to_u64()][0u64], z_FI[z_i_6.to_u64()][0u64])
+        mb_quad(mut m, mut out, z_FO[z_i_6.to_u64()][((8i32)).to_u64()], z_FI[z_i_6.to_u64()][((8i32)).to_u64()], z_FI[((z_i_6 + 1i32)).to_u64()][((8i32)).to_u64()], z_FO[((z_i_6 + 1i32)).to_u64()][((8i32)).to_u64()])
+    }
+    let _hi_6: i32 = (8i32)
+    for z_j_6 in 0i32.._hi_6 {
+        mb_quad(mut m, mut out, z_FO[0u64][z_j_6.to_u64()], z_FI[0u64][z_j_6.to_u64()], z_FI[0u64][((z_j_6 + 1i32)).to_u64()], z_FO[0u64][((z_j_6 + 1i32)).to_u64()])
+        mb_quad(mut m, mut out, z_FO[((12i32)).to_u64()][z_j_6.to_u64()], z_FO[((12i32)).to_u64()][((z_j_6 + 1i32)).to_u64()], z_FI[((12i32)).to_u64()][((z_j_6 + 1i32)).to_u64()], z_FI[((12i32)).to_u64()][z_j_6.to_u64()])
+    }
+    let z_NS: i32 = 7i32
+    let z_du: f32 = 0.085
+    for _j_7 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_7 * 2i32))
+        let z_us: f32 = (0.5 * z_s.to_f32())
+        let z_SP: [[V3; 7]; 2] = [[zero(); 7]; 2]
+        let z_SN: [[V3; 7]; 2] = [[zero(); 7]; 2]
+        let z_SO: [[V3; 7]; 2] = [[zero(); 7]; 2]
+        let z_SI: [[V3; 7]; 2] = [[zero(); 7]; 2]
+        for z_i_7 in 0i32..2i32 {
+            let z_u_3: f32 = (z_us + (if (z_i_7 == 0i32) { (-(z_du)) } else { z_du }))
+            let _hi_8: i32 = (7i32)
+            for z_j_7 in 0i32.._hi_8 {
+                let z_v_3: f32 = (-0.85 + ((0.52 * z_j_7.to_f32()) / (((7i32) - 1i32)).to_f32()))
+                z_SP[z_i_7.to_u64()][z_j_7.to_u64()] = f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, z_u_3, z_v_3, 1.0)
+                z_SN[z_i_7.to_u64()][z_j_7.to_u64()] = f_dsLeatherBag_frontNormal4(fused, z_A, z_D, z_P, z_u_3, z_v_3)
+                z_SO[z_i_7.to_u64()][z_j_7.to_u64()] = add(z_SP[z_i_7.to_u64()][z_j_7.to_u64()], scale(z_SN[z_i_7.to_u64()][z_j_7.to_u64()], 0.0028))
+                z_SI[z_i_7.to_u64()][z_j_7.to_u64()] = add(z_SP[z_i_7.to_u64()][z_j_7.to_u64()], scale(z_SN[z_i_7.to_u64()][z_j_7.to_u64()], 0.0002))
+            }
+        }
+        m.st = finish(0x5A3520u32, 11i32, 0.75, 0.0, 0.0)
+        let _hi_9: i32 = ((7i32) - 1i32)
+        for z_j_8 in 0i32.._hi_9 {
+            mb_quad(mut m, mut out, z_SO[0u64][z_j_8.to_u64()], z_SO[1u64][z_j_8.to_u64()], z_SO[1u64][((z_j_8 + 1i32)).to_u64()], z_SO[0u64][((z_j_8 + 1i32)).to_u64()])
+            mb_quad(mut m, mut out, z_SI[0u64][z_j_8.to_u64()], z_SI[0u64][((z_j_8 + 1i32)).to_u64()], z_SI[1u64][((z_j_8 + 1i32)).to_u64()], z_SI[1u64][z_j_8.to_u64()])
+        }
+        mb_quad(mut m, mut out, z_SO[0u64][0u64], z_SI[0u64][0u64], z_SI[1u64][0u64], z_SO[1u64][0u64])
+        mb_quad(mut m, mut out, z_SO[0u64][(((7i32) - 1i32)).to_u64()], z_SO[1u64][(((7i32) - 1i32)).to_u64()], z_SI[1u64][(((7i32) - 1i32)).to_u64()], z_SI[0u64][(((7i32) - 1i32)).to_u64()])
+        let _hi_10: i32 = ((7i32) - 1i32)
+        for z_j_9 in 0i32.._hi_10 {
+            mb_quad(mut m, mut out, z_SO[0u64][z_j_9.to_u64()], z_SO[0u64][((z_j_9 + 1i32)).to_u64()], z_SI[0u64][((z_j_9 + 1i32)).to_u64()], z_SI[0u64][z_j_9.to_u64()])
+            mb_quad(mut m, mut out, z_SO[1u64][z_j_9.to_u64()], z_SI[1u64][z_j_9.to_u64()], z_SI[1u64][((z_j_9 + 1i32)).to_u64()], z_SO[1u64][((z_j_9 + 1i32)).to_u64()])
+        }
+    }
+    for _j_11 in 0i32..2i32 {
+        let z_s_2: i32 = (-1i32 + (_j_11 * 2i32))
+        let z_us_2: f32 = (0.5 * z_s_2.to_f32())
+        let z_vb: f32 = -0.52
+        let z_Pb: V3 = f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, z_us_2, z_vb, 1.0)
+        let z_Nb: V3 = f_dsLeatherBag_frontNormal4(fused, z_A, z_D, z_P, z_us_2, z_vb)
+        let z_center: V3 = add(z_Pb, scale(z_Nb, 0.0043))
+        let z_zAxis: V3 = v(0.0, 0.0, 1.0)
+        let z_ax: V3 = cross(z_zAxis, z_Nb)
+        let _lv_12: V3 = z_ax
+        let z_al: f32 = Geometry.sqrt(dot(_lv_12, _lv_12))
+        let z_q: GenQuat_dsLeatherBag = gen_qaxis_dsLeatherBag(v(0.0, 1.0, 0.0), 0.0)
+        if (z_al >= 0.000001) {
+            z_q = gen_qaxis_dsLeatherBag(norm(z_ax), gen_acos_dsLeatherBag(smaller(1.0, larger(-1.0, dot(z_zAxis, z_Nb)))))
+        }
+        m.xf = compose(compose(z_X0, trans(z_center), fused), gen_mquat_dsLeatherBag(z_q), fused)
+        m.st = finish(0x8A7A5Au32, 7i32, 0.55, 0.0, 0.8)
+        mb_box(mut m, mut out, v(-0.015, 0.0, 0.0), v(0.002, 0.014, 0.0015), 0i32)
+        mb_box(mut m, mut out, v(0.015, 0.0, 0.0), v(0.002, 0.014, 0.0015), 0i32)
+        mb_box(mut m, mut out, v(0.0, 0.012, 0.0), v(0.015, 0.002, 0.0015), 0i32)
+        mb_box(mut m, mut out, v(0.0, -0.012, 0.0), v(0.015, 0.002, 0.0015), 0i32)
+        mb_cyl(mut m, mut out, v(0.0, 0.011, 0.002), v(0.0, -0.011, 0.002), 0.0018, 0.0012, 20i32, true)
+        m.xf = z_X0
+    }
+    for _j_13 in 0i32..2i32 {
+        let z_s_3: i32 = (-1i32 + (_j_13 * 2i32))
+        let z_sf: f32 = z_s_3.to_f32()
+        m.st = finish(0x5A3520u32, 11i32, 0.75, 0.0, 0.0)
+        mb_box(mut m, mut out, v((z_sf * 0.1405), 0.03, 0.0), v(0.0065, 0.01, 0.005), 0i32)
+        let z_ring: [V3; 8] = [zero(); 8]
+        let _len_z_ring: u64 = 0u64
+        z_ring[_len_z_ring] = v((z_sf * 0.144), 0.01, 0.0)
+        _len_z_ring = (_len_z_ring + 1u64)
+        z_ring[_len_z_ring] = v((z_sf * 0.144), 0.05, 0.0)
+        _len_z_ring = (_len_z_ring + 1u64)
+        for z_k in 1i32..7i32 {
+            let z_th: f32 = ((3.14159265358979f32 * z_k.to_f32()) / 6.0)
+            z_ring[_len_z_ring] = v((z_sf * 0.144), mad(0.02, Geometry.cos(z_th), 0.03, fused), (0.02 * Geometry.sin(z_th)))
+            _len_z_ring = (_len_z_ring + 1u64)
+        }
+        m.st = finish(0x8A7A5Au32, 7i32, 0.55, 0.0, 0.8)
+        mb_tube(mut m, mut out, z_ring, 0.003, 20i32)
+        mb_cyl(mut m, mut out, v((z_sf * 0.146), 0.03, 0.0), v((z_sf * 0.149), 0.03, 0.0), 0.003, 0.003, 20i32, true)
+    }
+    m.st = finish(0x4A2A18u32, 11i32, 0.78, 0.0, 0.0)
+    for _j_14 in 0i32..2i32 {
+        let z_s_4: i32 = (-1i32 + (_j_14 * 2i32))
+        let z_sf_2: f32 = z_s_4.to_f32()
+        let z_sidePath: [V3; 2] = [zero(); 2]
+        let _len_z_sidePath: u64 = 0u64
+        z_sidePath[_len_z_sidePath] = v((z_sf_2 * z_A), f_dsLeatherBag_yBot0(fused, 1.0), 0.0)
+        _len_z_sidePath = (_len_z_sidePath + 1u64)
+        z_sidePath[_len_z_sidePath] = v((z_sf_2 * z_A), f_dsLeatherBag_yTop1(fused, 1.0), 0.0)
+        _len_z_sidePath = (_len_z_sidePath + 1u64)
+        mb_tube(mut m, mut out, z_sidePath, 0.004, 20i32)
+    }
+    let z_bottomPath: [V3; 7] = [zero(); 7]
+    let _len_z_bottomPath: u64 = 0u64
+    for z_k_2 in 0i32..7i32 {
+        let z_u_4: f32 = (-1.0 + ((2.0 * z_k_2.to_f32()) / 6.0))
+        z_bottomPath[_len_z_bottomPath] = v((z_A * z_u_4), f_dsLeatherBag_yBot0(fused, z_u_4), 0.0)
+        _len_z_bottomPath = (_len_z_bottomPath + 1u64)
+    }
+    mb_tube(mut m, mut out, z_bottomPath, 0.004, 20i32)
+    let z_flapEdge: [V3; 7] = [zero(); 7]
+    let _len_z_flapEdge: u64 = 0u64
+    for z_k_3 in 0i32..7i32 {
+        let z_u_5: f32 = (-0.96 + ((1.92 * z_k_3.to_f32()) / 6.0))
+        let z_v_4: f32 = f_dsLeatherBag_vEnd5(fused, z_u_5)
+        let z_P_2: V3 = f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, z_u_5, z_v_4, 1.0)
+        let z_N: V3 = f_dsLeatherBag_frontNormal4(fused, z_A, z_D, z_P, z_u_5, z_v_4)
+        z_flapEdge[_len_z_flapEdge] = add(z_P_2, scale(z_N, 0.0018))
+        _len_z_flapEdge = (_len_z_flapEdge + 1u64)
+    }
+    mb_tube(mut m, mut out, z_flapEdge, 0.0018, 20i32)
+    m.st = finish(0xC8A878u32, 11i32, 0.85, 0.0, 0.0)
+    for z_k_4 in 0i32..16i32 {
+        let z_u_6: f32 = (-0.88 + ((1.76 * z_k_4.to_f32()) / 15.0))
+        let z_v_5: f32 = (f_dsLeatherBag_vEnd5(fused, z_u_6) + 0.13)
+        let z_P_3: V3 = f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, z_u_6, z_v_5, 1.0)
+        let z_N_2: V3 = f_dsLeatherBag_frontNormal4(fused, z_A, z_D, z_P, z_u_6, z_v_5)
+        let z_Pu: V3 = sub(f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, (z_u_6 + 0.01), z_v_5, 1.0), f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, (z_u_6 - 0.01), z_v_5, 1.0))
+        let z_Pv: V3 = sub(f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, z_u_6, (z_v_5 + 0.01), 1.0), f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, z_u_6, (z_v_5 - 0.01), 1.0))
+        let z_tu_2: V3 = norm(z_Pu)
+        let z_tv: V3 = norm(z_Pv)
+        let z_C: V3 = add(z_P_3, scale(z_N_2, 0.0043))
+        let z_a: V3 = sub(sub(z_C, scale(z_tu_2, 0.003)), scale(z_tv, 0.0008))
+        let z_b: V3 = sub(add(z_C, scale(z_tu_2, 0.003)), scale(z_tv, 0.0008))
+        let z_c: V3 = add(add(z_C, scale(z_tu_2, 0.003)), scale(z_tv, 0.0008))
+        let z_d: V3 = add(sub(z_C, scale(z_tu_2, 0.003)), scale(z_tv, 0.0008))
+        mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+        mb_quad(mut m, mut out, z_a, z_d, z_c, z_b)
+    }
+    m.st = finish(0x8A7A5Au32, 7i32, 0.55, 0.0, 0.8)
+    for _j_15 in 0i32..2i32 {
+        let z_s_5: i32 = (-1i32 + (_j_15 * 2i32))
+        let z_us_3: f32 = (0.5 * z_s_5.to_f32())
+        let z_P_4: V3 = f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, z_us_3, -0.78, 1.0)
+        let z_N_3: V3 = f_dsLeatherBag_frontNormal4(fused, z_A, z_D, z_P, z_us_3, -0.78)
+        mb_cyl(mut m, mut out, add(z_P_4, scale(z_N_3, 0.0023)), add(z_P_4, scale(z_N_3, 0.005)), 0.003, 0.003, 20i32, true)
+    }
+    for _j_16 in 0i32..2i32 {
+        let z_s_6: i32 = (-1i32 + (_j_16 * 2i32))
+        let z_us_4: f32 = (0.7 * z_s_6.to_f32())
+        let z_P_5: V3 = f_dsLeatherBag_bagPt3(fused, z_A, z_D, z_P, z_us_4, 0.35, -1.0)
+        let z_N_4: V3 = scale(f_dsLeatherBag_frontNormal4(fused, z_A, z_D, z_P, z_us_4, 0.35), -1.0)
+        mb_cyl(mut m, mut out, add(z_P_5, scale(z_N_4, 0.003)), add(z_P_5, scale(z_N_4, 0.0055)), 0.003, 0.003, 20i32, true)
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsLeatherBag")
+pub fn grid_placed_dsLeatherBag(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsLeatherBag(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

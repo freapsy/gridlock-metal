@@ -1,0 +1,207 @@
+namespace gridlock
+
+// Additional polyline data for Streets. The legal directions, medians and
+// lengths already live in the search graph and are shared unchanged.
+@derive(Copy) @repr(C) pub struct PilotSpan { first: u32, count: u32, width: f32 }
+@derive(Copy) @repr(C) pub struct PilotMark { p: DynamicsVec, distance: f32 }
+@derive(Copy) @repr(C) pub struct PilotPlan {
+    origin: DynamicsVec, forward: DynamicsVec, goal: DynamicsVec
+    speed: f32, wide: f32, start: f32, stop: f32, rude: bool
+}
+@repr(C) pub struct PilotRange { first: u64, end: u64 }
+priv struct PlanLine { end: u64, last: DynamicsVec }
+priv struct PlanPoint { p: DynamicsVec, tangent: DynamicsVec }
+
+priv fn plan_side(d: DynamicsVec) -> DynamicsVec {
+    DynamicsVec { x:-d.z, y:0.0, z:d.x }
+}
+
+// Match Streets::at, including the preceding tangent at an exact vertex.
+priv fn plan_at(points: [PilotMark], span: PilotSpan, length: f32, leg: i32, distance: f32)
+        -> PlanPoint needs { Math } {
+    let reverse = (leg & 1) != 0
+    let u = clamp(if reverse { length-distance } else { distance },0.0,length)
+    let end = span.first.to_u64()+span.count.to_u64()
+    let i = span.first.to_u64()+1
+    while i+1 < end && points[i].distance < u { i += 1 }
+    let a = points[i-1]
+    let edge = dyn_sub(points[i].p,a.p)
+    let scale = (u-a.distance)/maxf(0.0001,points[i].distance-a.distance)
+    let tangent = contact_unit(if reverse { dyn_mul(edge,-1.0) } else { edge })
+    PlanPoint { p:dyn_add(a.p,dyn_mul(edge,scale)), tangent:tangent }
+}
+
+// Keep counting after the host buffer fills. Only the leading six knots
+// and the final position are needed to determine the exact storage size.
+priv fn plan_append(mut line: PlanLine, mut out: [PilotKnot], k: PilotKnot) {
+    if line.end < out.len() { out[line.end] = k }
+    line.end += 1
+    line.last = k.p
+}
+
+priv fn plan_corner(p: DynamicsVec, d: DynamicsVec, e: DynamicsVec, width: f32,
+                    next: f32, edge: f32, divided: bool) -> PilotKnot needs { Math } {
+    let axis = dyn_add(plan_side(d),plan_side(e))
+    if contact_length(axis) < 0.5 { axis = plan_side(d) }
+    let right = contact_cross(ped_flat(d),ped_flat(e)).y < 0.0
+    let room = (-edge).fma(1.5,Math.sqrt(width.fma(width,next*next)))
+    let k = PilotKnot { p:p, normal:contact_unit(axis),
+        lo:if right { -4.0 } else { -room }, hi:if right { room } else { 4.0 },
+        offset:if right { room*0.5 } else { -room*0.5 } }
+    if divided && !right { k.lo = -0.5; k.offset = 1.0 }
+    if dyn_dot(ped_flat(d),ped_flat(e)) < -0.5 {
+        k.p = dyn_add(p,dyn_mul(d,5.0))
+        k.lo = -1.0
+        k.hi = 1.0
+        k.offset = 0.0
+    }
+    k
+}
+
+priv fn plan_streets(q: PilotPlan, legs: [i32], roads: [StreetRoad], spans: [PilotSpan],
+                     points: [PilotMark], mut line: PlanLine, mut out: [PilotKnot]) needs { Math } {
+    let edge = q.wide+0.75
+    let bend_in = false
+    let radius = 0.0f32
+    for i in 0u64..legs.len() {
+        let leg = legs[i]
+        let index = (leg >> 1).to_u64()
+        let road = roads[index]
+        let span = spans[index]
+        let a = if i == 0 { q.start } else { 0.0 }
+        let b = if i+1 == legs.len() { q.stop } else { road.length }
+        if bend_in { a = minf(b,maxf(a,radius)) }
+
+        let bend_out = false
+        let corner = PilotKnot { p:q.origin, normal:q.forward, lo:0.0, hi:0.0, offset:0.0 }
+        if i+1 < legs.len() {
+            let next = legs[i+1]
+            let j = (next >> 1).to_u64()
+            let d = plan_at(points,span,road.length,leg,road.length)
+            let e = plan_at(points,spans[j],roads[j].length,next,0.0)
+            if dyn_dot(ped_flat(d.tangent),ped_flat(e.tangent)) <= 0.82 {
+                bend_out = true
+                radius = maxf(span.width,spans[j].width)+1.0
+                b = maxf(a,minf(b,road.length-radius))
+                corner = plan_corner(e.p,d.tangent,e.tangent,span.width,spans[j].width,
+                                     edge,road.split || roads[j].split)
+            }
+        }
+
+        let both = road.legal[0] && road.legal[1]
+        let room = maxf(0.3,span.width-edge)
+        let low = if !both { -room } else if road.split { minf(room-0.3,edge) } else { -room*0.45 }
+        let high = room
+        let wrong = false
+        let n = maxf(1.0,-Math.floor(-((b-a)/6.0))).to_u64()
+        let first = if i != 0 && !bend_in { 1u64 } else { 0u64 }
+        for j in first..(n+1) {
+            let sample = plan_at(points,span,road.length,leg,a+(b-a)*j.to_f32()/n.to_f32())
+            let side = plan_side(sample.tangent)
+            // Stay on the entered carriageway until the first junction.
+            if i == 0 && j == 0 && road.split && dyn_dot(dyn_sub(q.origin,sample.p),side) < 0.0 {
+                wrong = true
+                high = -low
+                low = -room
+            }
+            let shift = span.width*(if wrong { -0.45 } else { 0.45 })
+            let offset = if both { clamp(shift,low,high) } else { 0.0 }
+            plan_append(mut line,mut out,PilotKnot { p:sample.p, normal:side, lo:low, hi:high, offset:offset })
+        }
+        if bend_out { plan_append(mut line,mut out,corner) }
+        bend_in = bend_out
+    }
+}
+
+priv fn plan_segment(mut line: PlanLine, mut out: [PilotKnot], a: DynamicsVec,
+                     edge: DynamicsVec, length: f32, side: DynamicsVec, width: f32) {
+    let n = maxf(1.0,length/6.0).to_u64()
+    for j in 1u64..(n+1) {
+        let p = dyn_add(a,dyn_mul(edge,j.to_f32()/n.to_f32()))
+        plan_append(mut line,mut out,PilotKnot { p:p, normal:side, lo:-width, hi:width, offset:0.0 })
+    }
+}
+
+priv fn plan_lanes(q: PilotPlan, lanes: [DynamicsVec], mut line: PlanLine, mut out: [PilotKnot]) needs { Math } {
+    let last = q.origin
+    let direction = q.forward
+    for i in 0u64..lanes.len() {
+        let delta = dyn_sub(lanes[i],last)
+        let length = contact_length(delta)
+        if length < 1.5 { continue }
+        if i+1 < lanes.len() && length < 60.0 && dyn_dot(ped_flat(delta),direction) < length*(-0.05) { continue }
+        direction = contact_unit(ped_flat(delta))
+        plan_segment(mut line,mut out,last,delta,length,plan_side(direction),1.2)
+        last = lanes[i]
+    }
+}
+
+// Reserve two leading slots. Trimming a prefix and adding the vehicle's
+// anchor points then needs neither a shift nor a second copy of the path.
+@export("grid_pilot_plan")
+pub fn pilot_plan(q: PilotPlan, legs: [i32], roads: [StreetRoad], spans: [PilotSpan],
+                  points: [PilotMark], lanes: [DynamicsVec], mut out: [PilotKnot]) -> PilotRange needs { Math } {
+    assert out.len() >= 8
+    let line = PlanLine { end:2, last:q.origin }
+    if q.rude { plan_streets(q,legs,roads,spans,points,mut line,mut out) }
+    else { plan_lanes(q,lanes,mut line,mut out) }
+
+    let threshold = if q.speed > 4.0 { 7.0f32 } else { 3.0f32 }
+    let first = 2u64
+    while first < 7 && first+1 < line.end {
+        let point = out[first].p
+        if dyn_dot(ped_flat(dyn_sub(point,q.origin)),q.forward) >= threshold { break }
+        if dyn_dot(ped_flat(dyn_sub(out[first+1].p,point)),q.forward) <= 0.0 { break }
+        first += 1
+    }
+    let lead = if q.speed > 3.0 { 2u64 } else { 1u64 }
+    let start = first-lead
+    let side = plan_side(q.forward)
+    let anchor = PilotKnot { p:q.origin, normal:side, lo:0.0, hi:0.0, offset:0.0 }
+    out[start] = anchor
+    if lead == 2 {
+        anchor.p = dyn_add(q.origin,dyn_mul(q.forward,4.0))
+        out[start+1] = anchor
+    }
+    if line.end == first { line.last = anchor.p }
+    else if q.rude && line.end <= out.len() {
+        let k = out[first]
+        let offset = clamp(dyn_dot(dyn_sub(q.origin,k.p),k.normal),k.lo,k.hi)
+        let count = 3u64+(pilot_abs(q.speed)*0.22).to_u64()
+        for i in first..line.end {
+            if i-first >= count { break }
+            let v = out[i]
+            let shift = time_mix(offset,v.offset,(i-first).to_f32()/count.to_f32())
+            out[i].offset = clamp(shift,v.lo,v.hi)
+        }
+    }
+
+    let p = line.last
+    let delta = dyn_sub(q.goal,p)
+    let length = contact_length(ped_flat(delta))
+    if line.end-start < 3 || length > 6.0 {
+        plan_segment(mut line,mut out,p,delta,length,plan_side(contact_unit(ped_flat(delta))),1.5)
+    }
+    PilotRange { first:start, end:line.end }
+}
+
+test "no lane route still gets a forward anchor and an approach to the goal" {
+    provide { Math } {
+        let start = DynamicsVec { x:0.0, y:0.0, z:0.0 }
+        let forward = DynamicsVec { x:1.0, y:0.0, z:0.0 }
+        let goal = DynamicsVec { x:22.0, y:9.0, z:0.0 }
+        let q = PilotPlan { origin:start, forward:forward, goal:goal,
+            speed:4.0, wide:1.0, start:0.0, stop:0.0, rude:false }
+        let k = PilotKnot { p:start, normal:forward, lo:0.0, hi:0.0, offset:0.0 }
+        let out = [k; 8]
+        let legs = Vec.with_capacity<i32>(1)
+        let roads = Vec.with_capacity<StreetRoad>(1)
+        let spans = Vec.with_capacity<PilotSpan>(1)
+        let points = Vec.with_capacity<PilotMark>(1)
+        let lanes = Vec.with_capacity<DynamicsVec>(1)
+        let result = pilot_plan(q,legs,roads,spans,points,lanes,mut out)
+        assert result.first == 0 && result.end == 5
+        assert out[1].p.x == 4.0 && out[2].p.x == 10.0 && out[4].p.y == 9.0
+        assert out[3].lo == -1.5 && out[3].hi == 1.5
+    }
+}

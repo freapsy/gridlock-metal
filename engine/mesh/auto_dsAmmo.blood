@@ -1,0 +1,379 @@
+namespace mesh
+
+// Generated from war_props.h::dsAmmo
+
+priv fn gen_rot_axis_dsAmmo(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn gen_lerpf_dsAmmo(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn f_dsAmmo_dquad0(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    mb_quad(mut m, mut out, z_a, z_d, z_c, z_b)
+}
+
+priv fn f_dsAmmo_pallet1(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, mut rng: gridlock.Rng, z_pos: V3, z_yaw: f32) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(z_pos), fused), gen_rot_axis_dsAmmo(v(0.0, 1.0, 0.0), z_yaw), fused)
+    let z_t: f32 = draw(mut rng, 0.0, 1.0, fused)
+    let z_col: i32 = (if (z_t < 0.35) { 9335112i32 } else { (if (z_t < 0.7) { 10124368i32 } else { 8283200i32 }) })
+    m.st = finish(z_col.to_u32(), 0i32, 0.88, 0.0, 0.0)
+    for z_i in 0i32..3i32 {
+        mb_box(mut m, mut out, v(0.0, 0.012, mad(0.49, z_i.to_f32(), -0.49, fused)), v(0.5, 0.012, 0.055), 0i32)
+    }
+    m.st = finish(z_col.to_u32(), 0i32, 0.85, 0.0, 0.0)
+    for z_ix in 0i32..2i32 {
+        for z_iz in 0i32..3i32 {
+            mb_box(mut m, mut out, v((if (z_ix != 0i32) { 0.39 } else { -0.39 }), 0.065, mad(0.49, z_iz.to_f32(), -0.49, fused)), v(0.06, 0.041, 0.05), 0i32)
+        }
+    }
+    m.st = finish(z_col.to_u32(), 0i32, 0.9, 0.0, 0.0)
+    for z_i_2 in 0i32..5i32 {
+        mb_box(mut m, mut out, v(0.0, 0.123, mad(0.25, z_i_2.to_f32(), -0.5, fused)), v(0.5, 0.017, 0.048), 0i32)
+    }
+}
+
+priv fn f_dsAmmo_crate2(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, mut rng: gridlock.Rng, z_base: V3, z_yaw: f32, z_sx: f32, z_sy: f32, z_sz: f32) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(z_base), fused), gen_rot_axis_dsAmmo(v(0.0, 1.0, 0.0), z_yaw), fused)
+    let z_hx: f32 = (z_sx * 0.5)
+    let z_hy: f32 = (z_sy * 0.5)
+    let z_hz: f32 = (z_sz * 0.5)
+    let z_t: f32 = draw(mut rng, 0.0, 1.0, fused)
+    let z_wood: i32 = (if (z_t < 0.34) { 10518610i32 } else { (if (z_t < 0.67) { 9597256i32 } else { 11373147i32 }) })
+    m.st = finish(z_wood.to_u32(), 0i32, 0.82, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, z_hy, 0.0), v((z_hx - 0.016), (z_hy - 0.014), (z_hz - 0.016)), 0i32)
+    mb_box(mut m, mut out, v(0.0, (z_sy - 0.012), 0.0), v((z_hx - 0.03), 0.012, (z_hz - 0.03)), 0i32)
+    for z_ix in 0i32..2i32 {
+        for z_iz in 0i32..2i32 {
+            mb_box(mut m, mut out, v((if (z_ix != 0i32) { (z_hx - 0.032) } else { (-((z_hx - 0.032))) }), z_hy, (if (z_iz != 0i32) { (z_hz - 0.036) } else { (-((z_hz - 0.036))) })), v(0.032, z_hy, 0.036), 0i32)
+        }
+    }
+    for z_ix_2 in 0i32..2i32 {
+        let z_px: f32 = ((if (z_ix_2 != 0i32) { 1.0 } else { -1.0 }) * (z_hx - 0.022))
+        mb_box(mut m, mut out, v(z_px, 0.045, 0.0), v(0.022, 0.026, (z_hz - 0.065)), 0i32)
+        mb_box(mut m, mut out, v(z_px, (z_sy - 0.045), 0.0), v(0.022, 0.026, (z_hz - 0.065)), 0i32)
+    }
+    for z_b in 0i32..2i32 {
+        let z_by: f32 = (if (z_b == 0i32) { (z_sy * 0.31) } else { (z_sy * 0.69) })
+        let z_tt: f32 = draw(mut rng, 0.0, 1.0, fused)
+        let z_bc: i32 = (if (z_tt < 0.68) { 5791075i32 } else { 7096624i32 })
+        m.st = finish(z_bc.to_u32(), 7i32, 0.55, 0.0, 0.65)
+        mb_box(mut m, mut out, v(0.0, z_by, 0.0), v((z_hx + 0.004), 0.019, (z_hz + 0.004)), 0i32)
+    }
+    m.st = finish(0x53575Bu32, 7i32, 0.5, 0.0, 0.7)
+    let z_yh: f32 = (z_sy * 0.6)
+    for z_s in 0i32..2i32 {
+        let z_sg: f32 = (if (z_s != 0i32) { 1.0 } else { -1.0 })
+        mb_box(mut m, mut out, v((z_sg * (z_hx + 0.042)), z_yh, 0.0), v(0.014, 0.014, 0.112), 0i32)
+        for z_e in 0i32..2i32 {
+            let z_ez: f32 = ((if (z_e != 0i32) { 1.0 } else { -1.0 }) * 0.102)
+            mb_box(mut m, mut out, v((z_sg * (z_hx + 0.02)), z_yh, z_ez), v(0.034, 0.016, 0.02), 0i32)
+        }
+    }
+}
+
+priv fn f_dsAmmo_bag3(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, mut rng: gridlock.Rng, z_px: f32, z_py: f32, z_pz: f32, z_yaw: f32, z_len: f32, z_hh: f32, z_roll: f32) needs { Geometry, Extra } {
+    m.xf = compose(compose(compose(z_X0, trans(v(z_px, z_py, z_pz)), fused), gen_rot_axis_dsAmmo(v(0.0, 1.0, 0.0), z_yaw), fused), gen_rot_axis_dsAmmo(v(1.0, 0.0, 0.0), z_roll), fused)
+    let z_t: f32 = draw(mut rng, 0.0, 1.0, fused)
+    let z_col: i32 = (if (z_t < 0.25) { 10588003i32 } else { (if (z_t < 0.5) { 9206354i32 } else { (if (z_t < 0.78) { 10193248i32 } else { 8088137i32 }) }) })
+    m.st = finish(z_col.to_u32(), 11i32, 0.93, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(z_len, z_hh, (0.17 + draw(mut rng, -0.012, 0.012, fused))), 7i32, 4i32)
+}
+
+priv fn f_dsAmmo_jerry4(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_pos: V3, z_yaw: f32, z_lying: bool, z_colorIdx: i32) needs { Geometry, Extra } {
+    if (!(z_lying)) {
+        m.xf = compose(compose(z_X0, trans(z_pos), fused), gen_rot_axis_dsAmmo(v(0.0, 1.0, 0.0), z_yaw), fused)
+    } else {
+        m.xf = compose(compose(compose(z_X0, trans(z_pos), fused), gen_rot_axis_dsAmmo(v(0.0, 1.0, 0.0), z_yaw), fused), gen_rot_axis_dsAmmo(v(1.0, 0.0, 0.0), (3.14159265358979f32 * 0.5)), fused)
+    }
+    let z_col: i32 = (if (z_colorIdx == 0i32) { 5003832i32 } else { (if (z_colorIdx == 1i32) { 9189932i32 } else { (if (z_colorIdx == 2i32) { 3820888i32 } else { 7035699i32 }) }) })
+    m.st = finish(z_col.to_u32(), 7i32, 0.56, 0.0, 0.45)
+    mb_box(mut m, mut out, v(0.0, 0.17, 0.0), v(0.172, 0.17, 0.082), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.405, 0.0), v(0.155, 0.065, 0.074), 0i32)
+    m.st = finish(z_col.to_u32(), 7i32, 0.62, 0.0, 0.4)
+    mb_box(mut m, mut out, v(0.0, 0.185, 0.084), v(0.118, 0.108, 0.006), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.185, -0.084), v(0.118, 0.108, 0.006), 0i32)
+    m.st = finish(z_col.to_u32(), 7i32, 0.52, 0.0, 0.5)
+    mb_box(mut m, mut out, v(-0.086, 0.486, 0.0), v(0.016, 0.016, 0.08), 0i32)
+    mb_box(mut m, mut out, v(0.004, 0.486, 0.0), v(0.016, 0.016, 0.08), 0i32)
+    mb_box(mut m, mut out, v(0.094, 0.486, 0.0), v(0.016, 0.016, 0.08), 0i32)
+    m.st = finish(0x3C3F42u32, 7i32, 0.45, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(0.134, 0.465, 0.036), v(0.134, 0.505, 0.036), 0.023, 0.023, 6i32, true)
+}
+
+priv fn f_dsAmmo_drumStand5(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_px: f32, z_pz: f32, z_yaw: f32, z_colorIdx: i32, z_rust: bool) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(v(z_px, 0.0, z_pz)), fused), gen_rot_axis_dsAmmo(v(0.0, 1.0, 0.0), z_yaw), fused)
+    let z_col: i32 = (if (z_colorIdx == 0i32) { 5530683i32 } else { (if (z_colorIdx == 1i32) { 8014643i32 } else { (if (z_colorIdx == 2i32) { 4150883i32 } else { (if (z_colorIdx == 3i32) { 9059884i32 } else { 5001272i32 }) }) }) })
+    m.st = finish(z_col.to_u32(), 7i32, 0.58, 0.0, 0.6)
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.88, 0.0), 0.29, 0.29, 12i32, true)
+    m.st = finish(z_col.to_u32(), 7i32, 0.5, 0.0, 0.7)
+    mb_cyl(mut m, mut out, v(0.0, 0.28, 0.0), v(0.0, 0.32, 0.0), 0.302, 0.302, 12i32, false)
+    mb_cyl(mut m, mut out, v(0.0, 0.56, 0.0), v(0.0, 0.6, 0.0), 0.302, 0.302, 12i32, false)
+    if z_rust {
+        m.st = finish(0x74492Bu32, 7i32, 0.86, 0.0, 0.15)
+        mb_cyl(mut m, mut out, v(0.0, 0.09, 0.0), v(0.0, 0.21, 0.0), 0.292, 0.292, 12i32, false)
+    }
+    m.st = finish(0x3F4347u32, 7i32, 0.48, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(0.17, 0.878, 0.06), v(0.17, 0.915, 0.06), 0.027, 0.027, 6i32, true)
+}
+
+priv fn f_dsAmmo_drumLying6(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_c: V3, z_yawZ: f32, z_colorIdx: i32, z_rust: bool) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(z_c), fused), gen_rot_axis_dsAmmo(v(0.0, 1.0, 0.0), z_yawZ), fused)
+    let z_col: i32 = (if (z_colorIdx == 0i32) { 5530683i32 } else { (if (z_colorIdx == 1i32) { 8014643i32 } else { (if (z_colorIdx == 2i32) { 4150883i32 } else { (if (z_colorIdx == 3i32) { 9059884i32 } else { 5001272i32 }) }) }) })
+    m.st = finish(z_col.to_u32(), 7i32, 0.58, 0.0, 0.6)
+    mb_cyl(mut m, mut out, v(-0.44, 0.0, 0.0), v(0.44, 0.0, 0.0), 0.29, 0.29, 12i32, true)
+    m.st = finish(z_col.to_u32(), 7i32, 0.5, 0.0, 0.7)
+    mb_cyl(mut m, mut out, v(-0.17, 0.0, 0.0), v(-0.13, 0.0, 0.0), 0.302, 0.302, 12i32, false)
+    mb_cyl(mut m, mut out, v(0.13, 0.0, 0.0), v(0.17, 0.0, 0.0), 0.302, 0.302, 12i32, false)
+    if z_rust {
+        m.st = finish(0x74492Bu32, 7i32, 0.86, 0.0, 0.15)
+        mb_cyl(mut m, mut out, v(-0.35, 0.0, 0.0), v(-0.23, 0.0, 0.0), 0.292, 0.292, 12i32, false)
+    }
+    m.st = finish(0x3F4347u32, 7i32, 0.48, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(0.432, 0.16, 0.06), v(0.468, 0.16, 0.06), 0.024, 0.024, 6i32, true)
+}
+
+priv fn f_dsAmmo_tarpPt7(fused: bool, z_i: i32, z_j: i32) -> V3 needs { Geometry, Extra } {
+    let z_u: f32 = (z_i.to_f32() / 4.0)
+    let z_v: f32 = (z_j.to_f32() / 6.0)
+    let z_x: f32 = gen_lerpf_dsAmmo(-2.598, -2.326, z_u)
+    let z_z: f32 = mad(0.012, Geometry.sin(mad(z_u, 5.5, (z_v * 2.6), fused)), gen_lerpf_dsAmmo(-1.525, -1.075, z_v), fused)
+    let z_y: f32 = mad(0.0045, Geometry.sin(mad(z_u, 9.0, (-((z_v * 5.0))), fused)), mad(0.006, Geometry.sin(mad(z_v, 11.0, (z_u * 2.2), fused)), 1.466, fused), fused)
+    return v(z_x, z_y, z_z)
+}
+
+priv fn f_dsAmmo_shell8(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_x: f32, z_y: f32, z_z: f32) needs { Geometry, Extra } {
+    m.xf = compose(z_X0, trans(v(z_x, z_y, z_z)), fused)
+    m.st = finish(0x4F5B37u32, 7i32, 0.6, 0.0, 0.35)
+    mb_cyl(mut m, mut out, v(-0.26, 0.0, 0.0), v(0.12, 0.0, 0.0), 0.045, 0.045, 8i32, true)
+    m.st = finish(0x8B7645u32, 7i32, 0.45, 0.0, 0.6)
+    mb_cyl(mut m, mut out, v(0.12, 0.0, 0.0), v(0.26, 0.0, 0.0), 0.045, 0.012, 8i32, true)
+}
+
+priv fn model_dsAmmo(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(91827u32)
+    f_dsAmmo_pallet1(fused, mut m, mut out, z_X0, mut rng, v(-2.35, 0.0, -1.3), 0.0)
+    f_dsAmmo_crate2(fused, mut m, mut out, z_X0, mut rng, v(-2.35, 0.14, -1.575), 0.032, 0.5, 0.44, 0.54)
+    f_dsAmmo_crate2(fused, mut m, mut out, z_X0, mut rng, v(-2.35, 0.14, -1.025), -0.022, 0.5, 0.44, 0.54)
+    f_dsAmmo_crate2(fused, mut m, mut out, z_X0, mut rng, v(-2.36, 0.58, -1.57), -0.04, 0.5, 0.44, 0.54)
+    f_dsAmmo_crate2(fused, mut m, mut out, z_X0, mut rng, v(-2.34, 0.58, -1.025), 0.036, 0.5, 0.44, 0.54)
+    f_dsAmmo_crate2(fused, mut m, mut out, z_X0, mut rng, v(-2.36, 1.02, -1.3), 0.0, 0.46, 0.44, 0.5)
+    m.xf = z_X0
+    m.st = finish(0x596142u32, 11i32, 0.94, 0.0, 0.0)
+    for z_i in 0i32..4i32 {
+        for z_j in 0i32..6i32 {
+            f_dsAmmo_dquad0(fused, mut m, mut out, f_dsAmmo_tarpPt7(fused, z_i, z_j), f_dsAmmo_tarpPt7(fused, (z_i + 1i32), z_j), f_dsAmmo_tarpPt7(fused, (z_i + 1i32), (z_j + 1i32)), f_dsAmmo_tarpPt7(fused, z_i, (z_j + 1i32)))
+        }
+    }
+    let z_sk: [[V3; 7]; 4] = [[zero(); 7]; 4]
+    for z_j_2 in 0i32..7i32 {
+        let z_top: V3 = f_dsAmmo_tarpPt7(fused, 0i32, z_j_2)
+        let z_v: f32 = (z_j_2.to_f32() / 6.0)
+        for z_s in 0i32..4i32 {
+            let z_u: f32 = (z_s.to_f32() / 3.0)
+            let z_yy: f32 = gen_lerpf_dsAmmo(z_top.y, 0.96, z_u)
+            let z_xx: f32 = mad((0.01 * Geometry.sin(mad(z_v, 8.0, (z_u * 3.0), fused))), z_u, mad(-0.03, z_u, z_top.x, fused), fused)
+            let z_zz: f32 = mad((0.02 * z_u), Geometry.sin(mad(z_v, 7.0, 1.0, fused)), z_top.z, fused)
+            z_sk[z_s.to_u64()][z_j_2.to_u64()] = v(z_xx, z_yy, z_zz)
+        }
+    }
+    for z_s_2 in 0i32..3i32 {
+        for z_j_3 in 0i32..6i32 {
+            f_dsAmmo_dquad0(fused, mut m, mut out, z_sk[z_s_2.to_u64()][z_j_3.to_u64()], z_sk[((z_s_2 + 1i32)).to_u64()][z_j_3.to_u64()], z_sk[((z_s_2 + 1i32)).to_u64()][((z_j_3 + 1i32)).to_u64()], z_sk[z_s_2.to_u64()][((z_j_3 + 1i32)).to_u64()])
+        }
+    }
+    m.st = finish(0x596142u32, 11i32, 0.94, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-2.3, 1.535, -1.535), v(-2.3, 1.535, -1.065), 0.075, 0.075, 10i32, true)
+    m.st = finish(0x3A3A32u32, 11i32, 0.9, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-2.3, 1.535, -1.465), v(-2.3, 1.535, -1.435), 0.079, 0.079, 10i32, true)
+    mb_cyl(mut m, mut out, v(-2.3, 1.535, -1.175), v(-2.3, 1.535, -1.145), 0.079, 0.079, 10i32, true)
+    f_dsAmmo_pallet1(fused, mut m, mut out, z_X0, mut rng, v(-1.15, 0.0, -1.35), 0.0)
+    for z_k in 0i32..5i32 {
+        f_dsAmmo_shell8(fused, mut m, mut out, z_X0, -1.12, 0.185, mad(((z_k - 2i32)).to_f32(), 0.091, -1.36, fused))
+    }
+    for z_k_2 in 0i32..4i32 {
+        f_dsAmmo_shell8(fused, mut m, mut out, z_X0, -1.12, 0.2638, mad((z_k_2.to_f32() - 1.5), 0.091, -1.36, fused))
+    }
+    for z_k_3 in 0i32..3i32 {
+        f_dsAmmo_shell8(fused, mut m, mut out, z_X0, -1.12, 0.3426, mad(((z_k_3 - 1i32)).to_f32(), 0.091, -1.36, fused))
+    }
+    f_dsAmmo_pallet1(fused, mut m, mut out, z_X0, mut rng, v(1.35, 0.0, -1.55), 0.1)
+    f_dsAmmo_pallet1(fused, mut m, mut out, z_X0, mut rng, v(1.36, 0.14, -1.56), -0.07)
+    f_dsAmmo_jerry4(fused, mut m, mut out, z_X0, v(2.23, 0.0, -1.63), 0.05, false, 0i32)
+    f_dsAmmo_jerry4(fused, mut m, mut out, z_X0, v(2.585, 0.0, -1.63), -0.04, false, 1i32)
+    f_dsAmmo_jerry4(fused, mut m, mut out, z_X0, v(2.94, 0.0, -1.63), 0.07, false, 2i32)
+    f_dsAmmo_jerry4(fused, mut m, mut out, z_X0, v(2.26, 0.0, -1.22), 1.52, false, 0i32)
+    f_dsAmmo_jerry4(fused, mut m, mut out, z_X0, v(1.306, 0.37, -1.762), 0.26, true, 1i32)
+    f_dsAmmo_drumStand5(fused, mut m, mut out, z_X0, -2.55, 1.84, 0.06, 1i32, true)
+    f_dsAmmo_drumStand5(fused, mut m, mut out, z_X0, -1.94, 1.84, -0.04, 0i32, false)
+    f_dsAmmo_drumStand5(fused, mut m, mut out, z_X0, -1.33, 1.84, 0.05, 2i32, true)
+    f_dsAmmo_drumStand5(fused, mut m, mut out, z_X0, -0.72, 1.84, -0.06, 0i32, false)
+    f_dsAmmo_drumStand5(fused, mut m, mut out, z_X0, -0.11, 1.84, 0.03, 3i32, true)
+    f_dsAmmo_drumLying6(fused, mut m, mut out, z_X0, v(1.52, 0.29, 0.94), 0.0, 0i32, false)
+    f_dsAmmo_drumLying6(fused, mut m, mut out, z_X0, v(1.52, 0.29, 1.52), 0.0, 1i32, true)
+    f_dsAmmo_drumLying6(fused, mut m, mut out, z_X0, v(1.52, 0.7923, 1.23), 0.0, 2i32, false)
+    f_dsAmmo_drumLying6(fused, mut m, mut out, z_X0, v(0.72, 0.29, 1.3), (3.14159265358979f32 * 0.5), 3i32, false)
+    m.xf = z_X0
+    m.st = finish(0x5E6469u32, 7i32, 0.5, 0.0, 0.75)
+    mb_box(mut m, mut out, v(2.52, 0.095, 0.17), v(0.53, 0.024, 0.075), 0i32)
+    mb_box(mut m, mut out, v(2.52, 0.095, 0.53), v(0.53, 0.024, 0.075), 0i32)
+    mb_box(mut m, mut out, v(2.02, 0.095, 0.35), v(0.04, 0.028, 0.235), 0i32)
+    m.st = finish(0x1C1D1Eu32, 23i32, 0.85, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(2.99, 0.045, 0.138), v(2.99, 0.045, 0.202), 0.045, 0.045, 8i32, true)
+    mb_cyl(mut m, mut out, v(2.99, 0.045, 0.498), v(2.99, 0.045, 0.562), 0.045, 0.045, 8i32, true)
+    mb_cyl(mut m, mut out, v(1.95, 0.07, 0.25), v(1.95, 0.07, 0.3), 0.07, 0.07, 8i32, true)
+    mb_cyl(mut m, mut out, v(1.95, 0.07, 0.4), v(1.95, 0.07, 0.45), 0.07, 0.07, 8i32, true)
+    m.st = finish(0xCC5522u32, 17i32, 0.42, 0.0, 0.25)
+    mb_box(mut m, mut out, v(1.94, 0.21, 0.35), v(0.075, 0.11, 0.1), 0i32)
+    m.st = finish(0x484C50u32, 7i32, 0.5, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(1.86, 0.29, 0.288), v(1.86, 0.29, 0.412), 0.042, 0.042, 8i32, true)
+    m.st = finish(0xCC5522u32, 17i32, 0.42, 0.0, 0.25)
+    let z_pts: [V3; 4] = [v(1.9, 0.3, 0.35), v(1.82, 0.48, 0.35), v(1.73, 0.74, 0.35), v(1.66, 0.98, 0.35)]
+    mb_tube(mut m, mut out, z_pts, 0.022, 6i32)
+    m.st = finish(0x1D1E1Fu32, 23i32, 0.85, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(1.66, 0.98, 0.14), v(1.66, 0.98, 0.56), 0.026, 0.026, 8i32, true)
+    m.st = finish(0x33363Au32, 7i32, 0.5, 0.0, 0.8)
+    for z_i_2 in 0i32..2i32 {
+        for z_j_4 in 0i32..2i32 {
+            mb_box(mut m, mut out, v(2.017, mad(0.12, z_i_2.to_f32(), 0.15, fused), mad(0.12, z_j_4.to_f32(), 0.29, fused)), v(0.006, 0.012, 0.012), 0i32)
+        }
+    }
+    for z_k_4 in 0i32..7i32 {
+        let z_z: f32 = (mad(0.705, z_k_4.to_f32(), -2.115, fused) + draw(mut rng, -0.012, 0.012, fused))
+        let z_hh: f32 = (0.1 + draw(mut rng, -0.005, 0.005, fused))
+        let _eval_1: f32 = (-3.32 + draw(mut rng, -0.008, 0.008, fused))
+        let _eval_2: f32 = mad(3.14159265358979f32, 0.5, draw(mut rng, -0.045, 0.045, fused), fused)
+        let _eval_3: f32 = (0.355 + draw(mut rng, -0.018, 0.02, fused))
+        f_dsAmmo_bag3(fused, mut m, mut out, z_X0, mut rng, _eval_1, z_hh, z_z, _eval_2, _eval_3, z_hh, 0.0)
+    }
+    for z_k_5 in 0i32..7i32 {
+        let z_z_2: f32 = (mad(0.705, z_k_5.to_f32(), -2.115, fused) + draw(mut rng, -0.04, 0.04, fused))
+        let _eval_4: f32 = (-3.315 + draw(mut rng, -0.01, 0.01, fused))
+        let _eval_5: f32 = mad(3.14159265358979f32, 0.5, draw(mut rng, -0.07, 0.07, fused), fused)
+        let _eval_6: f32 = (0.355 + draw(mut rng, -0.02, 0.02, fused))
+        let _eval_7: f32 = draw(mut rng, -0.055, 0.055, fused)
+        f_dsAmmo_bag3(fused, mut m, mut out, z_X0, mut rng, _eval_4, 0.292, z_z_2, _eval_5, _eval_6, 0.1, _eval_7)
+    }
+    let z_bz: [f32; 4] = [-1.93, -0.56, 0.74, 2.0]
+    for z_k_6 in 0i32..4i32 {
+        let _eval_8: f32 = (-3.31 + draw(mut rng, -0.015, 0.015, fused))
+        let _eval_9: f32 = (z_bz[z_k_6.to_u64()] + draw(mut rng, -0.04, 0.04, fused))
+        let _eval_10: f32 = mad(3.14159265358979f32, 0.5, draw(mut rng, -0.09, 0.09, fused), fused)
+        let _eval_11: f32 = (0.35 + draw(mut rng, -0.02, 0.02, fused))
+        let _eval_12: f32 = draw(mut rng, -0.05, 0.05, fused)
+        f_dsAmmo_bag3(fused, mut m, mut out, z_X0, mut rng, _eval_8, 0.485, _eval_9, _eval_10, _eval_11, 0.1, _eval_12)
+    }
+    for z_k_7 in 0i32..9i32 {
+        let z_x: f32 = (mad(0.7, z_k_7.to_f32(), -2.8, fused) + draw(mut rng, -0.015, 0.015, fused))
+        let z_hh_2: f32 = (0.1 + draw(mut rng, -0.005, 0.005, fused))
+        let _eval_13: f32 = (-2.32 + draw(mut rng, -0.008, 0.008, fused))
+        let _eval_14: f32 = draw(mut rng, -0.045, 0.045, fused)
+        let _eval_15: f32 = (0.35 + draw(mut rng, -0.015, 0.02, fused))
+        f_dsAmmo_bag3(fused, mut m, mut out, z_X0, mut rng, z_x, z_hh_2, _eval_13, _eval_14, _eval_15, z_hh_2, 0.0)
+    }
+    for z_k_8 in 0i32..9i32 {
+        let z_x_2: f32 = (mad(0.7, z_k_8.to_f32(), -2.79, fused) + draw(mut rng, -0.05, 0.05, fused))
+        let _eval_16: f32 = (-2.315 + draw(mut rng, -0.01, 0.01, fused))
+        let _eval_17: f32 = draw(mut rng, -0.07, 0.07, fused)
+        let _eval_18: f32 = (0.35 + draw(mut rng, -0.02, 0.02, fused))
+        let _eval_19: f32 = draw(mut rng, -0.055, 0.055, fused)
+        f_dsAmmo_bag3(fused, mut m, mut out, z_X0, mut rng, z_x_2, 0.292, _eval_16, _eval_17, _eval_18, 0.1, _eval_19)
+    }
+    let z_lx: [f32; 2] = [-2.28, 1.72]
+    for z_k_9 in 0i32..2i32 {
+        let _eval_20: f32 = (z_lx[z_k_9.to_u64()] + draw(mut rng, -0.04, 0.04, fused))
+        let _eval_21: f32 = (-2.31 + draw(mut rng, -0.015, 0.015, fused))
+        let _eval_22: f32 = draw(mut rng, -0.09, 0.09, fused)
+        let _eval_23: f32 = (0.35 + draw(mut rng, -0.02, 0.02, fused))
+        let _eval_24: f32 = draw(mut rng, -0.05, 0.05, fused)
+        f_dsAmmo_bag3(fused, mut m, mut out, z_X0, mut rng, _eval_20, 0.485, _eval_21, _eval_22, _eval_23, 0.1, _eval_24)
+    }
+    for z_k_10 in 0i32..9i32 {
+        let z_x_3: f32 = (mad(0.7, z_k_10.to_f32(), -2.8, fused) + draw(mut rng, -0.015, 0.015, fused))
+        let z_hh_3: f32 = (0.1 + draw(mut rng, -0.005, 0.005, fused))
+        let _eval_25: f32 = (2.32 + draw(mut rng, -0.008, 0.008, fused))
+        let _eval_26: f32 = draw(mut rng, -0.045, 0.045, fused)
+        let _eval_27: f32 = (0.35 + draw(mut rng, -0.015, 0.02, fused))
+        f_dsAmmo_bag3(fused, mut m, mut out, z_X0, mut rng, z_x_3, z_hh_3, _eval_25, _eval_26, _eval_27, z_hh_3, 0.0)
+    }
+    for z_k_11 in 0i32..9i32 {
+        let z_x_4: f32 = (mad(0.7, z_k_11.to_f32(), -2.79, fused) + draw(mut rng, -0.05, 0.05, fused))
+        let _eval_28: f32 = (2.315 + draw(mut rng, -0.01, 0.01, fused))
+        let _eval_29: f32 = draw(mut rng, -0.07, 0.07, fused)
+        let _eval_30: f32 = (0.35 + draw(mut rng, -0.02, 0.02, fused))
+        let _eval_31: f32 = draw(mut rng, -0.055, 0.055, fused)
+        f_dsAmmo_bag3(fused, mut m, mut out, z_X0, mut rng, z_x_4, 0.292, _eval_28, _eval_29, _eval_30, 0.1, _eval_31)
+    }
+    let z_rx: [f32; 2] = [-2.05, 0.9]
+    for z_k_12 in 0i32..2i32 {
+        let _eval_32: f32 = (z_rx[z_k_12.to_u64()] + draw(mut rng, -0.04, 0.04, fused))
+        let _eval_33: f32 = (2.31 + draw(mut rng, -0.015, 0.015, fused))
+        let _eval_34: f32 = draw(mut rng, -0.09, 0.09, fused)
+        let _eval_35: f32 = (0.35 + draw(mut rng, -0.02, 0.02, fused))
+        let _eval_36: f32 = draw(mut rng, -0.05, 0.05, fused)
+        f_dsAmmo_bag3(fused, mut m, mut out, z_X0, mut rng, _eval_32, 0.485, _eval_33, _eval_34, _eval_35, 0.1, _eval_36)
+    }
+    let z_flz: [f32; 3] = [-2.13, -1.42, -0.71]
+    for z_k_13 in 0i32..3i32 {
+        let z_z_3: f32 = (z_flz[z_k_13.to_u64()] + draw(mut rng, -0.015, 0.015, fused))
+        let z_hh_4: f32 = (0.1 + draw(mut rng, -0.005, 0.005, fused))
+        let _eval_37: f32 = (3.32 + draw(mut rng, -0.008, 0.008, fused))
+        let _eval_38: f32 = mad(3.14159265358979f32, 0.5, draw(mut rng, -0.045, 0.045, fused), fused)
+        let _eval_39: f32 = (0.35 + draw(mut rng, -0.015, 0.02, fused))
+        f_dsAmmo_bag3(fused, mut m, mut out, z_X0, mut rng, _eval_37, z_hh_4, z_z_3, _eval_38, _eval_39, z_hh_4, 0.0)
+    }
+    for z_k_14 in 0i32..3i32 {
+        let z_z_4: f32 = (z_flz[z_k_14.to_u64()] + draw(mut rng, -0.04, 0.04, fused))
+        let _eval_40: f32 = (3.315 + draw(mut rng, -0.01, 0.01, fused))
+        let _eval_41: f32 = mad(3.14159265358979f32, 0.5, draw(mut rng, -0.07, 0.07, fused), fused)
+        let _eval_42: f32 = (0.35 + draw(mut rng, -0.02, 0.02, fused))
+        let _eval_43: f32 = draw(mut rng, -0.055, 0.055, fused)
+        f_dsAmmo_bag3(fused, mut m, mut out, z_X0, mut rng, _eval_40, 0.292, z_z_4, _eval_41, _eval_42, 0.1, _eval_43)
+    }
+    let _eval_44: f32 = (3.31 + draw(mut rng, -0.015, 0.015, fused))
+    let _eval_45: f32 = (-1.42 + draw(mut rng, -0.04, 0.04, fused))
+    let _eval_46: f32 = mad(3.14159265358979f32, 0.5, draw(mut rng, -0.09, 0.09, fused), fused)
+    let _eval_47: f32 = (0.35 + draw(mut rng, -0.02, 0.02, fused))
+    let _eval_48: f32 = draw(mut rng, -0.05, 0.05, fused)
+    f_dsAmmo_bag3(fused, mut m, mut out, z_X0, mut rng, _eval_44, 0.485, _eval_45, _eval_46, _eval_47, 0.1, _eval_48)
+    f_dsAmmo_bag3(fused, mut m, mut out, z_X0, mut rng, 3.32, 0.1, 2.02, mad(3.14159265358979f32, 0.5, 0.02, fused), 0.465, 0.1, 0.0)
+    f_dsAmmo_bag3(fused, mut m, mut out, z_X0, mut rng, 3.315, 0.292, 2.015, mad(3.14159265358979f32, 0.5, -0.03, fused), 0.46, 0.1, 0.03)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsAmmo")
+pub fn grid_placed_dsAmmo(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsAmmo(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

@@ -1,0 +1,217 @@
+namespace mesh
+
+// Generated from war_props.h::dsGrassB
+
+@derive(Copy)
+priv struct S_dsGrassB_SubClump {
+    f_x: f32,
+    f_z: f32
+}
+
+priv fn gen_vdiv_dsGrassB(a: V3, s: f32) -> V3 { v(a.x / s, a.y / s, a.z / s) }
+
+priv fn gen_lerpf_dsGrassB(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn f_dsGrassB_makeCol0(fused: bool, z_mixT: f32, z_shade: f32) -> i32 needs { Geometry, Extra } {
+    let z_cr: f32 = smaller(255.0, larger(0.0, (gen_lerpf_dsGrassB(125.0, 184.0, z_mixT) * z_shade)))
+    let z_cg: f32 = smaller(255.0, larger(0.0, (gen_lerpf_dsGrassB(127.0, 162.0, z_mixT) * z_shade)))
+    let z_cb: f32 = smaller(255.0, larger(0.0, (gen_lerpf_dsGrassB(78.0, 106.0, z_mixT) * z_shade)))
+    return (((z_cr.to_i32() << 16i32) | (z_cg.to_i32() << 8i32)) | z_cb.to_i32())
+}
+
+priv fn h_dsGrassB_dsDryGrass(fused: bool, mut m: Builder, mut out: [Command], z_seed: i32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    let z_r: gridlock.Rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_nClumps: i32 = 4i32
+    let z_clumps: [S_dsGrassB_SubClump; 4] = [S_dsGrassB_SubClump { f_x: 0.0, f_z: 0.0 }; 4]
+    z_clumps[0u64] = S_dsGrassB_SubClump { f_x: draw(mut z_r, -0.025, 0.025, fused), f_z: draw(mut z_r, -0.025, 0.025, fused) }
+    let z_clumpBaseAz: f32 = draw(mut z_r, 0.0, 6.28318530717959f32, fused)
+    let _hi_1: i32 = (4i32)
+    for z_c in 1i32.._hi_1 {
+        let z_ca: f32 = (mad(((z_c - 1i32)).to_f32(), (6.28318530717959f32 / 3.0), z_clumpBaseAz, fused) + draw(mut z_r, -0.45, 0.45, fused))
+        let z_cd: f32 = draw(mut z_r, 0.052, 0.092, fused)
+        z_clumps[z_c.to_u64()] = S_dsGrassB_SubClump { f_x: (Geometry.cos(z_ca) * z_cd), f_z: (Geometry.sin(z_ca) * z_cd) }
+    }
+    let z_windAz: f32 = draw(mut z_r, 0.0, 6.28318530717959f32, fused)
+    let z_windDir: V3 = v(Geometry.cos(z_windAz), 0.0, Geometry.sin(z_windAz))
+    let z_windPull: f32 = draw(mut z_r, 0.035, 0.085, fused)
+    let z_tierCount: [i32; 3] = [56i32, 72i32, 52i32]
+    let z_tierSegs: [i32; 3] = [4i32, 5i32, 5i32]
+    let z_maxR: f32 = 0.44
+    let z_maxY: f32 = 0.596
+    let z_seedHeadsUsed: i32 = 0i32
+    for z_tier in 0i32..3i32 {
+        let z_count: i32 = z_tierCount[z_tier.to_u64()]
+        let z_nSeg: i32 = z_tierSegs[z_tier.to_u64()]
+        for z_b in 0i32..z_count {
+            let z_cl: S_dsGrassB_SubClump = z_clumps[(gridlock.rng_i(mut z_r, (4i32))).to_u64()]
+            let z_localAz: f32 = draw(mut z_r, 0.0, 6.28318530717959f32, fused)
+            let z_localR: f32 = 0.0
+            let z_bladeLen: f32 = 0.0
+            let z_tilt0: f32 = 0.0
+            let z_droopBase: f32 = 0.0
+            let z_droopGain: f32 = 0.0
+            let z_baseHW: f32 = 0.0
+            let z_kinkChance: f32 = 0.0
+            let z_colorMix: f32 = 0.0
+            let z_shade: f32 = 1.0
+            if (z_tier == 0i32) {
+                z_localR = (Geometry.sqrt(draw(mut z_r, 0.04, 1.0, fused)) * 0.115)
+                z_bladeLen = draw(mut z_r, 0.19, 0.33, fused)
+                z_tilt0 = draw(mut z_r, 0.46, 1.1, fused)
+                z_droopBase = draw(mut z_r, 0.08, 0.18, fused)
+                z_droopGain = draw(mut z_r, 0.04, 0.09, fused)
+                z_baseHW = draw(mut z_r, 0.0048, 0.0082, fused)
+                z_kinkChance = 0.2
+                z_colorMix = draw(mut z_r, 0.0, 0.72, fused)
+                z_shade = draw(mut z_r, 0.78, 0.94, fused)
+            } else if (z_tier == 1i32) {
+                z_localR = (Geometry.sqrt(draw(mut z_r, 0.02, 1.0, fused)) * 0.095)
+                z_bladeLen = draw(mut z_r, 0.34, 0.5, fused)
+                z_tilt0 = draw(mut z_r, 0.24, 0.64, fused)
+                z_droopBase = draw(mut z_r, 0.06, 0.15, fused)
+                z_droopGain = draw(mut z_r, 0.04, 0.08, fused)
+                z_baseHW = draw(mut z_r, 0.0058, 0.0096, fused)
+                z_kinkChance = 0.3
+                z_colorMix = draw(mut z_r, 0.08, 0.94, fused)
+                z_shade = draw(mut z_r, 0.86, 1.0, fused)
+            } else {
+                z_localR = (Geometry.sqrt(draw(mut z_r, 0.0, 1.0, fused)) * 0.072)
+                z_bladeLen = draw(mut z_r, 0.5, 0.64, fused)
+                z_tilt0 = draw(mut z_r, 0.08, 0.34, fused)
+                z_droopBase = draw(mut z_r, 0.04, 0.11, fused)
+                z_droopGain = draw(mut z_r, 0.03, 0.07, fused)
+                z_baseHW = draw(mut z_r, 0.0064, 0.0102, fused)
+                z_kinkChance = 0.36
+                z_colorMix = draw(mut z_r, 0.28, 1.0, fused)
+                z_shade = draw(mut z_r, 0.92, 1.04, fused)
+            }
+            let z_root: V3 = v(mad(Geometry.cos(z_localAz), z_localR, z_cl.f_x, fused), -0.005, mad(Geometry.sin(z_localAz), z_localR, z_cl.f_z, fused))
+            let z_rootLen: f32 = Geometry.sqrt(mad(z_root.x, z_root.x, (z_root.z * z_root.z), fused))
+            if (z_rootLen > 0.165) {
+                let z_rs: f32 = (0.165 / z_rootLen)
+                z_root.x = (z_root.x * z_rs)
+                z_root.z = (z_root.z * z_rs)
+            }
+            let z_azim: f32 = (if (z_rootLen > 0.006) { Extra.atan(z_root.z, z_root.x) } else { draw(mut z_r, 0.0, 6.28318530717959f32, fused) })
+            z_azim = (z_azim + draw(mut z_r, -0.62, 0.62, fused))
+            let z_kinked: bool = gridlock.rng_chance(mut z_r, z_kinkChance)
+            let z_kinkSeg: i32 = (if z_kinked { (1i32 + gridlock.rng_i(mut z_r, (z_nSeg - 2i32))) } else { -1i32 })
+            let z_roll0: f32 = draw(mut z_r, -0.85, 0.85, fused)
+            let z_twistRate: f32 = draw(mut z_r, -0.65, 0.65, fused)
+            let z_segLen: f32 = (z_bladeLen / z_nSeg.to_f32())
+            let z_rough: f32 = draw(mut z_r, 0.76, 0.94, fused)
+            let z_col: i32 = f_dsGrassB_makeCol0(fused, z_colorMix, z_shade)
+            let z_pts: [V3; 512] = [zero(); 512]
+            let _len_z_pts: u64 = ((z_nSeg + 1i32)).to_u64()
+            let z_dirs: [V3; 512] = [zero(); 512]
+            let _len_z_dirs: u64 = ((z_nSeg + 1i32)).to_u64()
+            let z_lPts: [V3; 512] = [zero(); 512]
+            let _len_z_lPts: u64 = ((z_nSeg + 1i32)).to_u64()
+            let z_rPts: [V3; 512] = [zero(); 512]
+            let _len_z_rPts: u64 = ((z_nSeg + 1i32)).to_u64()
+            let z_pos: V3 = z_root
+            let z_tilt: f32 = z_tilt0
+            let z_prevSide: V3 = v((-(Geometry.sin(z_azim))), 0.0, Geometry.cos(z_azim))
+            let _hi_2: i32 = (z_nSeg + 1i32)
+            for z_i in 0i32.._hi_2 {
+                let z_u: f32 = (z_i.to_f32() / z_nSeg.to_f32())
+                let z_dir: V3 = v((Geometry.sin(z_tilt) * Geometry.cos(z_azim)), Geometry.cos(z_tilt), (Geometry.sin(z_tilt) * Geometry.sin(z_azim)))
+                if (z_i > 0i32) {
+                    z_dir = norm(add(z_dir, scale(z_windDir, (z_windPull * z_u))))
+                }
+                let z_side0: V3 = v((-(Geometry.sin(z_azim))), 0.0, Geometry.cos(z_azim))
+                let z_fwd0: V3 = cross(z_side0, z_dir)
+                let _lv_3: V3 = z_fwd0
+                let z_fl: f32 = Geometry.sqrt(dot(_lv_3, _lv_3))
+                z_fwd0 = (if (z_fl > 0.0001) { gen_vdiv_dsGrassB(z_fwd0, z_fl) } else { v(1.0, 0.0, 0.0) })
+                let z_ang: f32 = mad(z_twistRate, z_u, z_roll0, fused)
+                let z_side: V3 = norm(add(scale(z_side0, Geometry.cos(z_ang)), scale(z_fwd0, Geometry.sin(z_ang))))
+                if ((z_i > 0i32) && (dot(z_side, z_prevSide) < 0.0)) {
+                    z_side = scale(z_side, -1.0)
+                }
+                z_prevSide = z_side
+                let z_taper: f32 = mad(mad((-(z_u)), z_u, 1.0, fused), 0.72, ((1.0 - z_u) * 0.28), fused)
+                if (z_i == z_kinkSeg) {
+                    z_taper = (z_taper * 0.62)
+                }
+                let z_hw: f32 = larger(0.0007, (z_baseHW * z_taper))
+                let z_clPos: V3 = z_pos
+                if (z_i > 0i32) {
+                    z_clPos.y = smaller(z_maxY, larger(0.003, z_clPos.y))
+                    let z_pr: f32 = Geometry.sqrt(mad(z_clPos.x, z_clPos.x, (z_clPos.z * z_clPos.z), fused))
+                    if (z_pr > z_maxR) {
+                        let z_ps: f32 = (z_maxR / z_pr)
+                        z_clPos.x = (z_clPos.x * z_ps)
+                        z_clPos.z = (z_clPos.z * z_ps)
+                    }
+                }
+                z_pts[z_i.to_u64()] = z_clPos
+                z_dirs[z_i.to_u64()] = z_dir
+                z_lPts[z_i.to_u64()] = sub(z_clPos, scale(z_side, z_hw))
+                z_rPts[z_i.to_u64()] = add(z_clPos, scale(z_side, z_hw))
+                if (z_i < z_nSeg) {
+                    if (z_i == z_kinkSeg) {
+                        z_tilt = smaller((z_tilt + draw(mut z_r, 0.75, 1.38, fused)), 2.3)
+                        z_azim = (z_azim + draw(mut z_r, -0.55, 0.55, fused))
+                        z_dir = v((Geometry.sin(z_tilt) * Geometry.cos(z_azim)), Geometry.cos(z_tilt), (Geometry.sin(z_tilt) * Geometry.sin(z_azim)))
+                    }
+                    let z_stepScale: f32 = (if (z_kinked && (z_i >= z_kinkSeg)) { draw(mut z_r, 0.85, 1.05, fused) } else { 1.0 })
+                    z_pos = add(z_clPos, scale(z_dir, (z_segLen * z_stepScale)))
+                    z_tilt = smaller(mad(z_droopGain, z_i.to_f32(), (z_tilt + z_droopBase), fused), 2.28)
+                }
+            }
+            m.st = finish(z_col.to_u32(), 0i32, z_rough, 0.0, 0.0)
+            for z_i_2 in 0i32..z_nSeg {
+                mb_quad(mut m, mut out, z_lPts[z_i_2.to_u64()], z_rPts[z_i_2.to_u64()], z_rPts[((z_i_2 + 1i32)).to_u64()], z_lPts[((z_i_2 + 1i32)).to_u64()])
+                mb_quad(mut m, mut out, z_lPts[((z_i_2 + 1i32)).to_u64()], z_rPts[((z_i_2 + 1i32)).to_u64()], z_rPts[z_i_2.to_u64()], z_lPts[z_i_2.to_u64()])
+            }
+            if ((((z_tier == 2i32) && (!(z_kinked))) && (z_seedHeadsUsed < 16i32)) && gridlock.rng_chance(mut z_r, 0.45)) {
+                z_seedHeadsUsed = (z_seedHeadsUsed + 1i32)
+                let z_seedCol: i32 = f_dsGrassB_makeCol0(fused, smaller(1.0, larger(0.55, (z_colorMix + draw(mut z_r, 0.1, 0.25, fused)))), draw(mut z_r, 0.95, 1.03, fused))
+                m.st = finish(z_seedCol.to_u32(), 0i32, draw(mut z_r, 0.8, 0.94, fused), 0.0, 0.0)
+                for z_s in 0i32..2i32 {
+                    let z_node: i32 = ((z_nSeg - 2i32) + z_s)
+                    let z_sign: f32 = (if (z_s == 0i32) { 1.0 } else { -1.0 })
+                    let z_anchor: V3 = z_pts[z_node.to_u64()]
+                    let z_hSide: V3 = norm(sub(z_rPts[z_node.to_u64()], z_lPts[z_node.to_u64()]))
+                    let z_hDir: V3 = norm(add(add(z_dirs[z_node.to_u64()], scale(z_hSide, (z_sign * draw(mut z_r, 0.32, 0.55, fused)))), v(0.0, 0.08, 0.0)))
+                    let z_hTip: V3 = add(z_anchor, scale(z_hDir, draw(mut z_r, 0.032, 0.05, fused)))
+                    z_hTip.y = smaller(z_maxY, larger(0.01, z_hTip.y))
+                    let z_tr: f32 = Geometry.sqrt(mad(z_hTip.x, z_hTip.x, (z_hTip.z * z_hTip.z), fused))
+                    if (z_tr > z_maxR) {
+                        let z_ts: f32 = (z_maxR / z_tr)
+                        z_hTip.x = (z_hTip.x * z_ts)
+                        z_hTip.z = (z_hTip.z * z_ts)
+                    }
+                    let z_wVec: V3 = norm(cross(z_hDir, z_hSide))
+                    let z_wBase: f32 = draw(mut z_r, 0.0028, 0.0044, fused)
+                    let z_wTip: f32 = 0.0007
+                    let z_bL: V3 = sub(z_anchor, scale(z_wVec, z_wBase))
+                    let z_bR: V3 = add(z_anchor, scale(z_wVec, z_wBase))
+                    let z_tL: V3 = sub(z_hTip, scale(z_wVec, z_wTip))
+                    let z_tR: V3 = add(z_hTip, scale(z_wVec, z_wTip))
+                    mb_quad(mut m, mut out, z_bL, z_bR, z_tR, z_tL)
+                    mb_quad(mut m, mut out, z_tL, z_tR, z_bR, z_bL)
+                }
+            }
+        }
+    }
+    m.xf = z_X0
+}
+
+priv fn model_dsGrassB(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    h_dsGrassB_dsDryGrass(fused, mut m, mut out, 11i32)
+}
+
+@export("grid_placed_dsGrassB")
+pub fn grid_placed_dsGrassB(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsGrassB(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

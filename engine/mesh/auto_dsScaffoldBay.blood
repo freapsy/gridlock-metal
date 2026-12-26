@@ -1,0 +1,182 @@
+namespace mesh
+
+// Generated from block_parts.h::dsScaffoldBay
+
+priv fn f_dsScaffoldBay_railX0(fused: bool, mut m: Builder, mut out: [Command], z_y: f32, z_z: f32, z_x0: f32, z_x1: f32, z_rad: f32) needs { Geometry, Extra } {
+    mb_cyl(mut m, mut out, v(z_x0, z_y, z_z), v(z_x1, z_y, z_z), z_rad, z_rad, 10i32, true)
+}
+
+priv fn f_dsScaffoldBay_railZ1(fused: bool, mut m: Builder, mut out: [Command], z_x: f32, z_y: f32, z_z0: f32, z_z1: f32, z_rad: f32) needs { Geometry, Extra } {
+    mb_cyl(mut m, mut out, v(z_x, z_y, z_z0), v(z_x, z_y, z_z1), z_rad, z_rad, 10i32, true)
+}
+
+priv fn model_dsScaffoldBay(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_PX: f32 = 1.14
+    let z_PZ: f32 = 0.37
+    let z_PR: f32 = 0.025
+    for _j_1 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_1 * 2i32))
+        for _j_2 in 0i32..2i32 {
+            let z_sz: i32 = (-1i32 + (_j_2 * 2i32))
+            let z_x: f32 = (z_sx.to_f32() * z_PX)
+            let z_z: f32 = (z_sz.to_f32() * z_PZ)
+            m.st = finish(((4673623i32 + (gridlock.rng_i(mut rng, 2i32) * 197637i32))).to_u32(), 7i32, draw(mut rng, 0.62, 0.78, fused), 0.0, 0.52)
+            mb_box(mut m, mut out, v(z_x, 0.014, z_z), v(0.1, 0.014, 0.075), 0i32)
+            m.st = finish(0x7C8388u32, 7i32, 0.55, 0.0, 0.75)
+            mb_cyl(mut m, mut out, v((z_x - 0.065), 0.026, mad(z_sz.to_f32(), 0.047, z_z, fused)), v((z_x - 0.065), 0.04, mad(z_sz.to_f32(), 0.047, z_z, fused)), 0.008, 0.008, 6i32, true)
+            mb_cyl(mut m, mut out, v((z_x + 0.065), 0.026, mad(z_sz.to_f32(), 0.047, z_z, fused)), v((z_x + 0.065), 0.04, mad(z_sz.to_f32(), 0.047, z_z, fused)), 0.008, 0.008, 6i32, true)
+            m.st = finish(0x9A9DA0u32, 7i32, 0.5, 0.0, 0.68)
+            mb_cyl(mut m, mut out, v(z_x, 0.026, z_z), v(z_x, 0.235, z_z), 0.016, 0.016, 10i32, true)
+            m.st = finish(0x565C62u32, 7i32, 0.58, 0.0, 0.66)
+            mb_cyl(mut m, mut out, v(z_x, 0.026, z_z), v(z_x, 0.086, z_z), 0.031, 0.031, 10i32, true)
+            mb_cyl(mut m, mut out, v(z_x, 0.115, z_z), v(z_x, 0.155, z_z), 0.023, 0.023, 8i32, true)
+            m.st = finish(0x72787Du32, 7i32, 0.54, 0.0, 0.72)
+            mb_cyl(mut m, mut out, v((z_x - 0.092), 0.178, z_z), v((z_x + 0.092), 0.178, z_z), 0.007, 0.007, 8i32, true)
+            m.st = finish(0x8D9499u32, 7i32, 0.54, 0.0, 0.78)
+            mb_cyl(mut m, mut out, v(z_x, 0.2, z_z), v(z_x, 3.976, z_z), z_PR, z_PR, 12i32, true)
+        }
+    }
+    let z_collarY: [f32; 7] = [0.42, 1.5, 2.07, 2.57, 2.95, 3.47, 3.91]
+    m.st = finish(0x596168u32, 7i32, 0.56, 0.0, 0.68)
+    for _j_3 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_3 * 2i32))
+        for _j_4 in 0i32..2i32 {
+            let z_sz: i32 = (-1i32 + (_j_4 * 2i32))
+            let z_x: f32 = (z_sx.to_f32() * z_PX)
+            let z_z: f32 = (z_sz.to_f32() * z_PZ)
+            for z_j in 0i32..7i32 {
+                let z_y: f32 = z_collarY[z_j.to_u64()]
+                mb_cyl(mut m, mut out, v(z_x, (z_y - 0.048), z_z), v(z_x, (z_y + 0.048), z_z), 0.034, 0.034, 8i32, true)
+            }
+        }
+    }
+    m.st = finish(0x8F969Bu32, 7i32, 0.54, 0.0, 0.8)
+    let z_fullY: [f32; 3] = [0.42, 1.5, 2.95]
+    for z_i in 0i32..3i32 {
+        f_dsScaffoldBay_railX0(fused, mut m, mut out, z_fullY[z_i.to_u64()], (-(z_PZ)), -1.15, 1.15, 0.024)
+        f_dsScaffoldBay_railX0(fused, mut m, mut out, z_fullY[z_i.to_u64()], z_PZ, -1.15, 1.15, 0.024)
+    }
+    let z_guardY: [f32; 4] = [2.07, 2.57, 3.47, 3.976]
+    for z_i in 0i32..4i32 {
+        f_dsScaffoldBay_railX0(fused, mut m, mut out, z_guardY[z_i.to_u64()], (-(z_PZ)), -1.15, 1.15, 0.024)
+        f_dsScaffoldBay_railX0(fused, mut m, mut out, z_guardY[z_i.to_u64()], z_PZ, -1.15, -0.34, 0.024)
+        f_dsScaffoldBay_railX0(fused, mut m, mut out, z_guardY[z_i.to_u64()], z_PZ, 0.34, 1.15, 0.024)
+    }
+    f_dsScaffoldBay_railZ1(fused, mut m, mut out, (-(z_PX)), 0.42, -0.395, 0.395, 0.024)
+    f_dsScaffoldBay_railZ1(fused, mut m, mut out, z_PX, 0.42, -0.395, 0.395, 0.024)
+    let z_deckY: [f32; 2] = [1.5, 2.95]
+    for z_i in 0i32..2i32 {
+        f_dsScaffoldBay_railZ1(fused, mut m, mut out, (-(z_PX)), z_deckY[z_i.to_u64()], -0.395, 0.395, 0.024)
+        f_dsScaffoldBay_railZ1(fused, mut m, mut out, 0.0, z_deckY[z_i.to_u64()], -0.395, 0.395, 0.024)
+        f_dsScaffoldBay_railZ1(fused, mut m, mut out, z_PX, z_deckY[z_i.to_u64()], -0.395, 0.395, 0.024)
+    }
+    for z_i in 0i32..4i32 {
+        f_dsScaffoldBay_railZ1(fused, mut m, mut out, (-(z_PX)), z_guardY[z_i.to_u64()], -0.395, 0.395, 0.024)
+        f_dsScaffoldBay_railZ1(fused, mut m, mut out, z_PX, z_guardY[z_i.to_u64()], -0.395, 0.395, 0.024)
+    }
+    m.st = finish(0x596168u32, 7i32, 0.56, 0.0, 0.68)
+    for z_i in 0i32..2i32 {
+        for _j_5 in 0i32..2i32 {
+            let z_sz: i32 = (-1i32 + (_j_5 * 2i32))
+            let z_z: f32 = (z_sz.to_f32() * z_PZ)
+            mb_cyl(mut m, mut out, v(0.0, (z_deckY[z_i.to_u64()] - 0.045), z_z), v(0.0, (z_deckY[z_i.to_u64()] + 0.045), z_z), 0.033, 0.033, 8i32, true)
+        }
+    }
+    m.st = finish(0x8F969Bu32, 7i32, 0.54, 0.0, 0.78)
+    for _j_6 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_6 * 2i32))
+        let z_x: f32 = (z_sx.to_f32() * 0.34)
+        mb_cyl(mut m, mut out, v(z_x, 1.5, z_PZ), v(z_x, 3.976, z_PZ), 0.022, 0.022, 10i32, true)
+    }
+    m.st = finish(0x596168u32, 7i32, 0.56, 0.0, 0.68)
+    for _j_7 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_7 * 2i32))
+        let z_x: f32 = (z_sx.to_f32() * 0.34)
+        for z_i in 0i32..2i32 {
+            let z_y: f32 = z_deckY[z_i.to_u64()]
+            mb_cyl(mut m, mut out, v(z_x, (z_y - 0.045), z_PZ), v(z_x, (z_y + 0.045), z_PZ), 0.032, 0.032, 8i32, true)
+        }
+    }
+    m.st = finish(((8152406i32 + (gridlock.rng_i(mut rng, 2i32) * 328707i32))).to_u32(), 7i32, draw(mut rng, 0.72, 0.86, fused), 0.0, 0.4)
+    let z_bz: f32 = -0.428
+    mb_cyl(mut m, mut out, v((-(z_PX)), 0.42, z_bz), v(z_PX, 1.5, z_bz), 0.015, 0.015, 8i32, true)
+    mb_cyl(mut m, mut out, v(z_PX, 1.5, z_bz), v((-(z_PX)), 2.95, z_bz), 0.015, 0.015, 8i32, true)
+    m.st = finish(0x4E555Bu32, 7i32, 0.58, 0.0, 0.62)
+    mb_cyl(mut m, mut out, v((-(z_PX)), 0.42, (-(z_PZ))), v((-(z_PX)), 0.42, z_bz), 0.018, 0.018, 8i32, true)
+    mb_cyl(mut m, mut out, v(z_PX, 1.5, (-(z_PZ))), v(z_PX, 1.5, z_bz), 0.018, 0.018, 8i32, true)
+    mb_cyl(mut m, mut out, v((-(z_PX)), 2.95, (-(z_PZ))), v((-(z_PX)), 2.95, z_bz), 0.018, 0.018, 8i32, true)
+    m.st = finish(((8152406i32 + (gridlock.rng_i(mut rng, 2i32) * 328707i32))).to_u32(), 7i32, draw(mut rng, 0.72, 0.86, fused), 0.0, 0.4)
+    mb_cyl(mut m, mut out, v(-1.177, 0.42, (-(z_PZ))), v(-1.177, 1.5, z_PZ), 0.015, 0.015, 8i32, true)
+    mb_cyl(mut m, mut out, v(1.177, 0.42, z_PZ), v(1.177, 1.5, (-(z_PZ))), 0.015, 0.015, 8i32, true)
+    let z_zc: [f32; 4] = [-0.255, -0.085, 0.085, 0.255]
+    for z_lvl in 0i32..2i32 {
+        let z_ysup: f32 = z_deckY[z_lvl.to_u64()]
+        let z_yc: f32 = ((z_ysup + 0.024) + 0.0225)
+        let z_ytop: f32 = ((z_ysup + 0.024) + 0.045)
+        for z_i in 0i32..4i32 {
+            let z_ovL: f32 = draw(mut rng, 0.025, 0.105, fused)
+            let z_ovR: f32 = draw(mut rng, 0.025, 0.105, fused)
+            let z_xl: f32 = ((-(z_PX)) - z_ovL)
+            let z_xr: f32 = (z_PX + z_ovR)
+            let z_ox: f32 = ((z_xl + z_xr) * 0.5)
+            let z_hl: f32 = ((z_xr - z_xl) * 0.5)
+            m.st = finish(((10121798i32 + (gridlock.rng_i(mut rng, 3i32) * 262914i32))).to_u32(), 8i32, draw(mut rng, 0.72, 0.86, fused), 0.0, 0.0)
+            mb_roundBox(mut m, mut out, v(z_ox, z_yc, z_zc[z_i.to_u64()]), v(z_hl, 0.0225, 0.08), 0.004)
+            m.st = finish(0x3C4145u32, 7i32, 0.62, 0.0, 0.66)
+            let _lo_8: i32 = -1i32
+            for z_xi in _lo_8..2i32 {
+                let z_xn: f32 = (z_xi.to_f32() * z_PX)
+                mb_cyl(mut m, mut out, v(z_xn, (z_ytop - 0.003), z_zc[z_i.to_u64()]), v(z_xn, (z_ytop + 0.008), z_zc[z_i.to_u64()]), 0.009, 0.008, 6i32, true)
+            }
+        }
+    }
+    m.st = finish(0x92999Du32, 7i32, 0.52, 0.0, 0.78)
+    for _j_9 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_9 * 2i32))
+        let z_x: f32 = (z_sx.to_f32() * 0.27)
+        mb_cyl(mut m, mut out, v(z_x, 0.035, 0.43), v(z_x, 3.86, 0.43), 0.014, 0.014, 10i32, true)
+    }
+    m.st = finish(0x1F2021u32, 23i32, 0.92, 0.0, 0.0)
+    for _j_10 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_10 * 2i32))
+        let z_x: f32 = (z_sx.to_f32() * 0.27)
+        mb_box(mut m, mut out, v(z_x, 0.02, 0.43), v(0.028, 0.02, 0.018), 0i32)
+    }
+    m.st = finish(0x8A9195u32, 7i32, 0.55, 0.0, 0.74)
+    for z_i in 0i32..13i32 {
+        let z_y: f32 = mad(z_i.to_f32(), 0.27, 0.3, fused)
+        mb_cyl(mut m, mut out, v(-0.27, z_y, 0.43), v(0.27, z_y, 0.43), 0.011, 0.011, 8i32, true)
+    }
+    m.st = finish(0x4F565Cu32, 7i32, 0.58, 0.0, 0.62)
+    for _j_11 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_11 * 2i32))
+        let z_x: f32 = (z_sx.to_f32() * 0.27)
+        for z_i in 0i32..2i32 {
+            let z_y: f32 = z_deckY[z_i.to_u64()]
+            mb_cyl(mut m, mut out, v(z_x, z_y, 0.365), v(z_x, z_y, 0.43), 0.012, 0.012, 8i32, true)
+        }
+    }
+    m.st = finish(0x8A9195u32, 7i32, 0.55, 0.0, 0.74)
+    for _j_12 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_12 * 2i32))
+        let z_x: f32 = (z_sx.to_f32() * 0.27)
+        let z_xg: f32 = (z_sx.to_f32() * 0.34)
+        let _pts_13: [V3; 4] = [v(z_x, 3.82, 0.43), v(z_x, 3.92, 0.43), v(z_xg, 3.94, 0.4), v(z_xg, 3.95, 0.37)]
+        mb_tube(mut m, mut out, _pts_13, 0.011, 8i32)
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsScaffoldBay")
+pub fn grid_placed_dsScaffoldBay(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsScaffoldBay(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

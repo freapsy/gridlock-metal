@@ -1,0 +1,137 @@
+namespace gridlock
+
+// The two 256-entry banks live in a single caller-owned, zero-initialized block.
+// Blood alone mutates the block. The bank bit identifies the current tick.
+@derive(Copy) @repr(C) pub struct BusEvent {
+    kind: i32 = 0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    z: f32 = 0.0
+    mag: f32 = 0.0
+    who: i32 = -1
+    by: i32 = -1
+    nx: f32 = 0.0
+    ny: f32 = 0.0
+    nz: f32 = 0.0
+}
+@repr(C) pub struct EventBus {
+    bank: u32 = 0
+    now: u32 = 0
+    last: u32 = 0
+    entries: [BusEvent; 512] = [BusEvent {}; 512]
+}
+@derive(Copy) @repr(C) pub struct EventResult {
+    status: i32
+    count: u32
+}
+
+priv const EVENT_LIMIT: u32 = 256
+priv const READ_LAST: i32 = 0
+priv const READ_NOW: i32 = 1
+priv const READ_BOTH: i32 = 2
+priv const EVENT_OK: i32 = 0
+priv const EVENT_FULL: i32 = 1
+priv const EVENT_CORRUPT: i32 = -1
+priv const EVENT_SHORT: i32 = -2
+priv const EVENT_VIEW: i32 = -3
+
+priv fn valid_events(bus: EventBus) -> bool {
+    bus.bank <= 1 && bus.now <= EVENT_LIMIT && bus.last <= EVENT_LIMIT
+}
+
+priv fn append_events(mut bus: EventBus, incoming: [BusEvent]) -> EventResult {
+    if !valid_events(bus) { return EventResult { status: EVENT_CORRUPT, count: 0 } }
+    let base = (bus.bank * EVENT_LIMIT + bus.now).to_u64()
+    let room = (EVENT_LIMIT - bus.now).to_u64()
+    let full = incoming.len() > room
+    let accepted = if full { room } else { incoming.len() }
+    for i in 0u64..accepted { bus.entries[base + i] = incoming[i] }
+    bus.now += accepted.to_u32()
+    EventResult { status: if full { EVENT_FULL } else { EVENT_OK }, count: accepted.to_u32() }
+}
+
+priv fn flip_events(mut bus: EventBus) -> EventResult {
+    if !valid_events(bus) { return EventResult { status: EVENT_CORRUPT, count: 0 } }
+    bus.bank = 1 - bus.bank
+    bus.last = bus.now
+    bus.now = 0
+    EventResult { status: EVENT_OK, count: bus.last }
+}
+
+// Check the whole request before writing. READ_BOTH is last followed by now,
+// the order used by camera.h when explaining why the hero left a vehicle.
+priv fn read_events(bus: EventBus, view: i32, mut out: [BusEvent]) -> EventResult {
+    if !valid_events(bus) { return EventResult { status: EVENT_CORRUPT, count: 0 } }
+    if view != READ_LAST && view != READ_NOW && view != READ_BOTH {
+        return EventResult { status: EVENT_VIEW, count: 0 }
+    }
+    let last = if view == READ_NOW { 0u32 } else { bus.last }
+    let now = if view == READ_LAST { 0u32 } else { bus.now }
+    let n = last + now
+    if n.to_u64() > out.len() { return EventResult { status: EVENT_SHORT, count: n } }
+    let old = ((1u32 - bus.bank) * EVENT_LIMIT).to_u64()
+    let current = (bus.bank * EVENT_LIMIT).to_u64()
+    for i in 0u64..last.to_u64() { out[i] = bus.entries[old + i] }
+    for i in 0u64..now.to_u64() { out[last.to_u64() + i] = bus.entries[current + i] }
+    EventResult { status: EVENT_OK, count: n }
+}
+
+@export("grid_events_push")
+pub fn abi_events_push(mut bus: EventBus, incoming: [BusEvent]) -> EventResult {
+    append_events(mut bus, incoming)
+}
+@export("grid_events_flip")
+pub fn abi_events_flip(mut bus: EventBus) -> EventResult {
+    flip_events(mut bus)
+}
+@export("grid_events_read")
+pub fn abi_events_read(bus: EventBus, view: i32, mut out: [BusEvent]) -> EventResult {
+    read_events(bus, view, mut out)
+}
+
+test "flip publishes one tick, preserving duplicates and the wall normal" {
+    let bus = EventBus {}
+    let first = BusEvent { kind: 0, mag: 24.0, who: 3, by: 0 }
+    let wall = BusEvent { kind: 22, mag: 24.0, who: 3, by: 0, nz: -1.0 }
+    let out = [BusEvent {}; 4]
+    assert append_events(mut bus, [first, wall, first]).count == 3
+    assert read_events(bus, READ_LAST, mut out).count == 0
+    assert flip_events(mut bus).count == 3
+    assert append_events(mut bus, [BusEvent { kind: 15 }]).count == 1
+    assert read_events(bus, READ_BOTH, mut out).count == 4
+    assert out[0].kind == 0 && out[1].nz == -1.0 && out[2].mag == 24.0
+    assert out[3].kind == 15 && out[3].who == -1 && out[3].by == -1
+    assert flip_events(mut bus).count == 1
+    assert flip_events(mut bus).count == 0
+    assert read_events(bus, READ_BOTH, mut out).count == 0
+}
+
+test "each bank holds 256, overflow never evicts and short reads write nothing" {
+    let bus = EventBus {}
+    let inputs = [BusEvent { kind: 3 }; 257]
+    inputs[255].who = 50
+    inputs[256].who = 51
+    let pushed = append_events(mut bus, inputs)
+    assert pushed.status == EVENT_FULL && pushed.count == 256
+    assert append_events(mut bus, inputs).count == 0
+    assert flip_events(mut bus).count == 256
+    assert append_events(mut bus, inputs).count == 256
+    let small = [BusEvent { kind: 99 }; 511]
+    let result = read_events(bus, READ_BOTH, mut small)
+    assert result.status == EVENT_SHORT && result.count == 512
+    assert small[0].kind == 99 && small[510].kind == 99
+    let both = [BusEvent {}; 512]
+    assert read_events(bus, READ_BOTH, mut both).count == 512
+    assert both[255].who == 50 && both[511].who == 50
+}
+
+test "invalid state and view fail before mutation" {
+    let bus = EventBus {}
+    let out = [BusEvent { kind: 7 }]
+    assert read_events(bus, -1, mut out).status == EVENT_VIEW
+    bus.now = 257
+    assert flip_events(mut bus).status == EVENT_CORRUPT
+    assert append_events(mut bus, out).status == EVENT_CORRUPT
+    assert read_events(bus, READ_NOW, mut out).status == EVENT_CORRUPT
+    assert bus.bank == 0 && bus.now == 257 && out[0].kind == 7
+}

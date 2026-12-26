@@ -1,0 +1,62 @@
+namespace gridlock
+
+// The host already has each person's position in the final row. Only the
+// heading and walking speed are extra. Slot -1 identifies the player, whose
+// velocity is measured independently of the direction they face.
+@derive(Copy) @repr(C) pub struct StreetHeading { yaw: f32, speed: f32, slot: i32 }
+
+// The leading rows belong to the lane index. Garage vehicles follow in
+// slot order, then recorded pedestrians and finally the player on foot.
+@export("grid_street_obstacles")
+pub fn street_obstacles(mut rows: [TrafficObstacle], drivers: u64, people: [StreetHeading],
+                        mut heads: [i32]) needs { Math, FpsTrig } {
+    assert heads.len()==1024 && drivers+people.len()<=rows.len()
+    let pedestrians = rows.len()-people.len()
+    for i in 0u64..heads.len() { heads[i] = -1 }
+    for i in 0u64..rows.len() {
+        if i>=pedestrians {
+            let person = people[i-pedestrians]
+            let angle = FpsTrig.pair(person.yaw)
+            let forward = DynamicsVec {x:angle.c,y:0.0,z:angle.s}
+            rows[i].f = forward
+            if person.slot<0 {
+                rows[i].hx = 0.32
+                rows[i].hz = 0.32
+                rows[i].who = 3000
+            } else {
+                rows[i].v = dyn_mul(forward,person.speed)
+                rows[i].hx = 0.3
+                rows[i].hz = 0.3
+                rows[i].who = 2000+person.slot
+            }
+        } else if i>=drivers {
+            let forward = rows[i].f
+            forward.y = 0.0
+            rows[i].f = contact_unit(forward)
+            rows[i].who += 1000
+        }
+
+        // Match traffic_near: floor before wrapping, newest row at the head.
+        let x = Math.floor(rows[i].p.x/20.0).to_i32()
+        let z = Math.floor(rows[i].p.z/20.0).to_i32()
+        let cell = traffic_cell_index(x,z)
+        rows[i].next = heads[cell]
+        heads[cell] = i.to_i32()
+    }
+}
+
+test "a repeated cell keeps both rows and the player keeps their velocity" {
+    provide { Math, FpsTrig } {
+        let p = DynamicsVec {x:-0.1,y:0.0,z:0.0}
+        let up = DynamicsVec {x:0.0,y:1.0,z:0.0}
+        let rows = [TrafficObstacle {p:p,f:up,v:up,hx:1.0,hz:0.5,who:7,next:99},
+                    TrafficObstacle {p:p,f:p,v:up,hx:0.0,hz:0.0,who:0,next:99}]
+        rows[1].p.x = 639.9
+        let people = [StreetHeading {yaw:0.0,speed:0.0,slot:-1}]
+        let cells = [99i32;1024]
+        street_obstacles(mut rows,0,people,mut cells)
+        assert cells[992]==1 && cells[0]==-1 && rows[1].next==0 && rows[0].next== -1
+        assert rows[0].who==1007 && rows[0].f.y==1.0
+        assert rows[1].who==3000 && rows[1].f.x==1.0 && rows[1].v.y==1.0
+    }
+}

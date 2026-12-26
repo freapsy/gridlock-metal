@@ -568,65 +568,44 @@ struct CraftArt {
   void init() {
     if (!body[0].n) jetski(), boat(), heli(), plane(), jet();
   }
-  void draw(MB &b, const CraftS &c, const CraftS &, vec3 tint, vec3 eye, bool own, float t) {
+  void draw(MB &b, const CraftS &c, const mat4 &world, vec3 tint, vec3 eye, bool own, float t) {
     const float L = len(c.p - eye);
     if (L > (c.kind >= CK_HELI ? 1500.f : 700.f)) return;
     init();
-    const mat4 X = mTrans(c.p) * mQuat(c.q) * mTrans({0, -CRAFT[c.kind].cy, 0});
-    const bool wreck = c.flags & CF_WRECK;
-    const vec4 col = wreck ? vec4{.05f, .045f, .04f, 1} : vec4{tint.x, tint.y, tint.z, 1};
-    R.inst(&body[c.kind], X, col);
-    if (glass[c.kind].n && !wreck) R.inst(&glass[c.kind], X);
-    const float n = gEnv.night();
-    auto lamp = [&](vec3 l, vec3 k, float r) {
-      const vec3 p = xform(X, l), d = p - eye;
-      const float D = len(d), z = std::max(r, D * .0012f);
-      const vec3 s = norm(cross(d, vec3{0, 1, 0})) * z, u = norm(cross(s, d)) * z;
-      b.st = S(k, M_GLOW, .5f, 3);
-      b.quad(p - u, p + s, p + u, p - s);
-    };
-    if (c.kind == CK_HELI) {
-      const float fast = smooth(.45f, .8f, c.rotor);
-      if (fast < .95f || own) R.inst(&fan[1], X * mTrans({0, 3.20f, 0}) * mQuat(qaxis({0, 1, 0}, c.spin)), {1, 1, 1, 0});
-      else R.inst(&fan[1], X * mTrans({0, 3.20f, 0}) * mQuat(qaxis({0, 1, 0}, c.spin)));
-      if (fast > .3f) R.inst(&disc[0], X * mTrans({0, 3.20f, 0})), R.inst(&disc[1], X * mTrans({-6.98f, 2.62f, .33f}));
-      R.inst(&tail, X * mTrans({-6.98f, 2.62f, .33f}) * mQuat(qaxis({0, 0, 1}, c.spin * 3.7f)));
-      if (c.flags & CF_ON && !wreck) {
-        lamp({.1f, 1.0f, -1.09f}, {1, .06f, .03f}, .05f), lamp({.1f, 1.0f, 1.09f}, {.05f, 1, .25f}, .05f);
-        const float bl = fmodf(t, 1.2f);
-        if (bl < .08f) lamp({-7.02f, 3.32f, 0}, {1, 1, 1}, .10f), R.light(xform(X, {-7.0f, 3.5f, 0}), {3, 3, 3}, 12);
-        if (bl > .6f && bl < .68f) lamp({-.9f, 2.68f, 0}, {1, .10f, .06f}, .08f), R.light(xform(X, {-.9f, 3.0f, 0}), {3.4f, .3f, .2f}, 12);
-        if (n > .1f) R.light(xform(X, {2.42f, .5f, 0}), vec3{1, .95f, .84f} * (26 * n), 80, norm(xdir(X, {1, -.42f, 0})), .955f);
-        if (n > .1f && own) R.light(xform(X, {1.6f, 1.55f, 0}), vec3{.25f, .34f, .45f} * n, 1.6f);
-      }
-    } else if (c.kind == CK_JET) {
-      if (c.flags & CF_ON && !wreck) {
-        if (c.rotor > .4f) {
-          const float k = smooth(.4f, 1, c.rotor) * (.85f + .15f * sinf(t * 71));
-          lamp({-7.0f, 2.05f, 0}, vec3{1, .45f, .14f} * k, .34f), R.light(xform(X, {-8.2f, 2.05f, 0}), vec3{9, 4.2f, 1.4f} * k, 16);
-        }
-        lamp({-2.4f, 1.95f, -5.45f}, {1, .06f, .03f}, .06f), lamp({-2.4f, 1.95f, 5.45f}, {.05f, 1, .25f}, .06f);
-        if (n > .1f) R.light(xform(X, {5.4f, 1.0f, 0}), vec3{1, .95f, .84f} * (34 * n), 120, norm(xdir(X, {1, -.14f, 0})), .97f);
-      }
-    } else if (c.kind == CK_PLANE) {
-      const mat4 P = X * mTrans({2.36f, 1.09f, 0});
-      R.inst(&prop, P * mQuat(qaxis({1, 0, 0}, c.spin)));
-      if (c.rotor > .35f) R.inst(&blur, P);
-      if (c.flags & CF_COP && !wreck) {  // red and blue under the wings
-        const bool red = fmodf(t, .5f) < .25f;
-        const vec3 q{.1f, 2.2f, red ? -3.2f : 3.2f}, col = red ? vec3{1, .05f, .03f} : vec3{.05f, .15f, 1};
-        lamp(q, col, .12f), R.light(xform(X, q - vec3{0, .3f, 0}), col * 5.f, 14);
-      }
-      if (c.flags & CF_ON && !wreck) {
-        lamp({.32f, 2.42f, -5.68f}, {1, .06f, .03f}, .06f), lamp({.32f, 2.42f, 5.68f}, {.05f, 1, .25f}, .06f);
-        if (fmodf(t, 1.3f) < .08f) lamp({-5.6f, 3.16f, 0}, {1, 1, 1}, .10f), R.light(xform(X, {-5.6f, 3.4f, 0}), {3, 3, 3}, 12);
-        if (n > .1f) R.light(xform(X, {2.0f, .8f, 0}), vec3{1, .95f, .84f} * (30 * n), 110, norm(xdir(X, {1, -.18f, 0})), .97f);
-      }
-    } else if (c.flags & CF_ON && n > .1f) {
-      const float y = c.kind == CK_BOAT ? 1.52f : .8f, x = c.kind == CK_BOAT ? 3.1f : 1.3f;
-      lamp({x, y, -.12f}, {1, .06f, .03f}, .03f), lamp({x, y, .12f}, {.05f, 1, .25f}, .03f);
-      R.light(xform(X, {x + .3f, y, 0}), vec3{1, .95f, .84f} * (12 * n), 45, norm(xdir(X, {1, -.10f, 0})), .92f);
+    static_assert(CK_JETSKI == 0 && CK_BOAT == 1 && CK_HELI == 2 && CK_PLANE == 3 && CK_JET == 4 && CK_N == 5);
+    static_assert(CF_ON == 1 && CF_WRECK == 2 && CF_COP == 16);
+    using Matrix = gridlock_CraftDrawMatrix;
+    static_assert(sizeof(Matrix) == sizeof(mat4) && alignof(Matrix) == alignof(mat4) && offsetof(mat4, m) == 0);
+    static_assert(offsetof(Matrix, front) == 0 && offsetof(Matrix, up) == 16 &&
+                  offsetof(Matrix, right) == 32 && offsetof(Matrix, origin) == 48);
+    const gridlock_CraftDrawFrame frame{__builtin_bit_cast(Matrix, world), {eye.x, eye.y, eye.z}, {tint.x, tint.y, tint.z},
+                                        CRAFT[c.kind].cy, c.spin, c.rotor, t, gEnv.night(), c.kind, c.flags, own};
+    gridlock_CraftDrawPlan plan{};
+    bloodCall<grid_craft_display>(&plan, &frame);
+    const auto X = __builtin_bit_cast(mat4, plan.hull);
+    R.inst(&body[c.kind], X, {plan.tint.x, plan.tint.y, plan.tint.z, 1});
+    if (glass[c.kind].n && plan.glass) R.inst(&glass[c.kind], X);
+    const GpuMesh *attachments[] = {&fan[1], &disc[0], &disc[1], &tail, &prop, &blur};
+    for (uint64_t i = 0; i < plan.part_count; ++i) {
+      const auto &p = plan.parts[i];
+      R.inst(attachments[p.mesh], __builtin_bit_cast(mat4, p.model));
     }
+    auto vec = [](gridlock_DynamicsVec v) -> vec3 { return {v.x, v.y, v.z}; };
+    uint64_t next = 0;
+    auto emit = [&](uint64_t stop) {
+      while (next < stop) {
+        const auto &g = plan.beacons[next++];
+        const vec3 p = vec(g.centre), s = vec(g.side), u = vec(g.up);
+        b.st = S(vec(g.colour), M_GLOW, .5f, 3);
+        b.quad(p - u, p + s, p + u, p - s);
+      }
+    };
+    for (uint64_t i = 0; i < plan.light_count; ++i) {
+      const auto &l = plan.lights[i];
+      emit(l.after);
+      R.light(vec(l.position), vec(l.colour), l.radius, vec(l.direction), l.cone);
+    }
+    emit(plan.beacon_count);
   }
 };
 static CraftArt craftArt;
@@ -674,46 +653,39 @@ struct Crafts {
     k.q = qaxis({0, 1, 0}, -yaw);
   }
   void reset(int i) { put(i, c[i].kind, c[i].home - vec3{0, c[i].floats() ? .05f : c[i].s().cy, 0}, c[i].yaw0, c[i].tint); }
+  static gridlock_CraftCandidate queryPose(const Craft &k, int slot) {
+    static_assert(CK_JETSKI == 0 && CK_BOAT == 1 && CK_HELI == 2 && CK_PLANE == 3 && CK_JET == 4 && CK_N == 5);
+    const auto &s = k.s();
+    return {{k.p.x, k.p.y, k.p.z}, {k.q.x, k.q.y, k.q.z, k.q.w},
+            {s.half.x, s.half.y, s.half.z}, s.cy, k.kind, slot};
+  }
   // The one he could climb into from p.
   int near_(vec3 p) const {
-    int best = -1;
-    float bd = 2.9f;
+    gridlock_CraftCandidate rows[CRAFT_N];
+    int count = 0;
     for (int i = 0; i < CRAFT_N; i++) {
       const Craft &k = c[i];
       if (k.kind < 0 || k.wreck || len(k.p - p) > 12 || len(k.v) > 4.5f) continue;
-      const vec3 l = k.local(p + vec3{0, .4f, 0}), h = k.s().half;
-      const float d = len(vec3{std::max(0.f, fabsf(l.x) - h.x), std::max(0.f, fabsf(l.y - k.s().cy) - h.y) * (k.floats() ? .7f : 1.f), std::max(0.f, fabsf(l.z) - h.z)});
-      if (d < bd) bd = d, best = i;
+      rows[count++] = queryPose(k, i);
     }
-    return best;
+    if (!count) return -1;
+    const gridlock_DynamicsVec at{p.x, p.y, p.z};
+    return bloodCall<grid_craft_near>(rows, count, &at);
   }
-  // Where a shot meets one of them: a box for the hull or the cabin and one for the tail.
+  // Where a shot meets one of them: keep wrecks and preserve slot order.
   float ray(vec3 o, vec3 d, float best, int *who, int skip = -1) const {
+    gridlock_CraftCandidate rows[CRAFT_N];
+    int count = 0;
     for (int i = 0; i < CRAFT_N; i++) {
       const Craft &k = c[i];
       if (k.kind < 0 || i == skip || len(cross(k.p - o, d)) > 8) continue;
-      const vec3 a = k.local(o), e = qrot(qconj(k.q), d);
-      auto box = [&](vec3 m, vec3 h) {
-        float t0 = 0, t1 = best;
-        const float A[3] = {a.x - m.x, a.y - m.y, a.z - m.z}, D[3] = {e.x, e.y, e.z}, H[3] = {h.x, h.y, h.z};
-        for (int q = 0; q < 3; q++) {
-          if (fabsf(D[q]) < 1e-6f) {
-            if (fabsf(A[q]) > H[q]) return;
-            continue;
-          }
-          float u = (-H[q] - A[q]) / D[q], v = (H[q] - A[q]) / D[q];
-          if (u > v) std::swap(u, v);
-          t0 = std::max(t0, u), t1 = std::min(t1, v);
-          if (t0 > t1) return;
-        }
-        best = t0, *who = i;
-      };
-      box({0, k.floats() ? k.s().half.y : k.s().cy, 0}, k.s().half);
-      if (k.kind == CK_HELI) box({-4.6f, 2.0f, 0}, {2.4f, .35f, .25f});
-      if (k.kind == CK_JET) box({-1.8f, 1.95f, 0}, {1.6f, .12f, 5.2f});
-      if (k.kind == CK_PLANE) box({-3.8f, 1.5f, 0}, {1.8f, .4f, .3f}), box({-.25f, 2.3f, 0}, {.8f, .12f, 5.5f});
+      rows[count++] = queryPose(k, i);
     }
-    return best;
+    if (!count) return best;
+    const gridlock_DynamicsVec at{o.x, o.y, o.z}, dir{d.x, d.y, d.z};
+    const auto hit = bloodCall<grid_craft_ray>(rows, count, &at, &dir, best);
+    if (hit.id >= 0) *who = hit.id;
+    return hit.value;
   }
   void hurt(int i, float a) {
     Craft &k = c[i];
@@ -749,49 +721,67 @@ struct Crafts {
     auto spin = [&](vec3 t) {  // a torque, through the inertia of the body, to an angular acceleration
       return F * (dot(t, F) * J.x) + U * (dot(t, U) * J.y) + Rt * (dot(t, Rt) * J.z);
     };
-    auto push = [&](vec3 x, vec3 f) { a += f, al += spin(cross(x - k.p, f)); };
     auto velAt = [&](vec3 x) { return k.v + cross(k.w, x - k.p); };
     const bool alive = k.on && !k.wreck && k.hp > 0;
     const float sp = dot(k.v, F), side = dot(k.v, Rt), pitch = asinf(clampf(F.y, -1, 1)), roll = asinf(clampf(-Rt.y, -1, 1));
     const float wy = waterY(k.p.x, k.p.z);
-    float wet = 0;
     // ---- water ----
+    static_assert(CK_JETSKI == 0 && CK_BOAT == 1 && CK_HELI == 2 && CK_PLANE == 3 && CK_JET == 4 && CK_N == 5);
+    auto craftVec = [](vec3 v) -> gridlock_CraftVec { return {v.x, v.y, v.z}; };
+    gridlock_CraftFrame frame{k.kind, alive, k.wreck, k.touch == 0, false,
+        k.hp, k.p.y, 0, sp, side, pitch, roll, k.in.pitch, k.in.roll, k.in.yaw, k.in.lift,
+        k.yaw0, craftVec(k.home - k.p), craftVec(F), craftVec(U), craftVec(Rt), craftVec(k.v), craftVec(k.w)};
+    gridlock_CraftMotion motion{craftVec(a), craftVec(al), k.thr, k.rotor, k.spin, 0};
     if (k.floats()) {
-      const float sink = k.wreck ? sat(k.away * .12f) : 0;
+      gridlock_HullContact hull{};
+      hull.inverse = craftVec(J);
+      hull.height = s.cy;
+      hull.away = k.away;
+      hull.noise = k.noise;
+      vec3 points[4];
+      float level[4];
       for (int q = 0; q < 4; q++) {
         const vec3 x = k.at({(q & 1 ? .78f : -.78f) * s.half.x, .12f, (q & 2 ? .8f : -.8f) * s.half.z});
-        const float d = std::min(waterY(x.x, x.z) - x.y, 1.2f);
-        if (d <= 0) continue;
-        wet += .25f;
-        const vec3 vx = velAt(x);
-        push(x, up * ((9.81f / 4 / (s.cy - .12f)) * d * (1 - .72f * sink) - vx.y * 1.7f));
-        if (vx.y < -3.2f && k.noise <= 0) {
-          fx.splash({x.x, waterY(x.x, x.z), x.z}, clampf(-vx.y * .22f, .5f, 2.2f), k.v * .4f);
-          noiseAt(SX_SPLASH, x, sat(-vx.y * .09f), r.r(.9f, 1.15f));
-          k.noise = .4f;
-          if (i == mine) kick = std::max(kick, sat(-vx.y * .045f));
-        }
+        points[q] = x;
+        level[q] = waterY(x.x, x.z);
+        hull.arm[q] = craftVec(x - k.p);
+        hull.depth[q] = level[q] - x.y;
       }
-      if (!alive && !k.wreck && len(flat(k.home - k.p)) < 6) {  // moored
-        a += flat(k.home - k.p) * .9f - flat(k.v) * .6f;
-        al += up * (sinf(k.heading() - k.yaw0) * 1.2f - dot(k.w, up) * .8f);
+      const auto wave = bloodCall<grid_hull_water>(&frame, &motion, &hull);
+      frame.wet = wave.wet;
+      if (wave.corner >= 0) {
+        const vec3 x = points[wave.corner];
+        fx.splash({x.x, level[wave.corner], x.z}, wave.splash, k.v * .4f);
+        noiseAt(SX_SPLASH, x, wave.volume, r.r(.9f, 1.15f));
+        k.noise = wave.cooldown;
+        if (i == mine) kick = std::max(kick, wave.kick);
       }
-      const float T = k.kind == CK_JETSKI ? 9.5f : 7.0f, top = k.kind == CK_JETSKI ? 25.f : 29.f, plane = sat((fabsf(sp) - 4) / 12);
-      k.thr = damp(k.thr, alive ? k.in.lift : 0, 3.5f, dt);
-      const vec3 fl = norm(flat(F));
-      if (wet > .2f) {
-        a += fl * (T * (k.thr >= 0 ? k.thr : k.thr * .45f) * std::min(1.f, wet * 1.4f));
-        a += up * (std::min(4.4f, sp * sp * .011f) * wet);  // she climbs out of the water and rides on it
-        const float rate = k.in.yaw * (k.kind == CK_JETSKI ? 1.45f : 1.0f) * lerp(1.f, .72f, plane) * std::max(sat(fabsf(sp) / 5), .35f * fabsf(k.thr)) * (sp < -.5f ? -1.f : 1.f);
-        al += up * ((-rate - dot(k.w, up)) * 4.5f * wet);
-        const float lean = k.in.yaw * (k.kind == CK_JETSKI ? .52f : .34f) * plane;
-        al += F * (((lean - roll) * 16 - dot(k.w, F) * 4.5f) * wet);
-        al += Rt * ((k.thr * .10f * (1 - plane) + .045f * plane - pitch) * 5 * wet - dot(k.w, Rt) * 2.2f * wet);
-        a -= Rt * (side * lerp(1.6f, 2.6f, plane) * wet) + fl * (sp * T / top * wet) + fl * (sp * (1 - plane) * .25f * wet);
+    } else if (const float low = k.at({0, .1f, 0}).y; low < wy) {
+      const auto entry = bloodCall<grid_aircraft_water>(&frame, &motion, wy - low, k.wetT, dt);
+      frame.wet = entry.wet;
+      if (entry.splash > 0) {
+        fx.splash({k.p.x, wy, k.p.z}, entry.splash, flat(k.v));
+        noiseAt(SX_SPLASH, k.p, 1, .75f);
+        if (entry.damage > 0) hurt(i, entry.damage);
       }
-      if (U.y < .4f && wet > 0) al += cross(U, up) * 7.f;
-      a -= k.v * .02f;
-      k.rotor = damp(k.rotor, alive ? .25f + .75f * fabsf(k.thr) : 0, 4, dt);
+      k.wetT = entry.elapsed;
+      if (entry.shutdown) k.on = false;
+      if (entry.foam && r.chance(dt * 9)) fx.foam(vec3{k.p.x, wy, k.p.z} + vec3{r.r(-2.f, 2.f), 0, r.r(-2.f, 2.f)}, r.r(.2f, .6f), .5f);
+    } else
+      k.wetT = 0;
+    // ---- propulsion and flight controls ----
+    // Keep the pre-impact alive flag but use the updated health and immersion.
+    frame.health = k.hp;
+    frame.submerged = k.wetT != 0;
+    const float wet = frame.wet;
+    bloodCall<grid_craft_controls>(&frame, &motion, dt);
+    k.thr = motion.throttle;
+    k.rotor = motion.rotor;
+    k.spin = motion.spin;
+    a = {motion.accel.x, motion.accel.y, motion.accel.z};
+    al = {motion.angular.x, motion.angular.y, motion.angular.z};
+    // ---- wake, rotor wash and blade impacts ----
+    if (k.floats()) {
       if (wet > .2f && len(k.v) > 2.5f) {
         const vec3 st = k.at({-s.half.x, .1f, 0});
         const float y = waterY(st.x, st.z);
@@ -803,38 +793,9 @@ struct Crafts {
         }
         if (k.kind == CK_JETSKI && k.thr > .4f && r.chance(dt * 40)) fx.burst({st.x, y + .1f, st.z}, F * (-4.f * k.thr) + up * 3.4f, 5, .9f, {.88f, .94f, 1}, .6f, .03f, Fx::DROP, 9.8f, .8f);
       }
-    } else if (const float low = k.at({0, .1f, 0}).y; low < wy) {  // an aircraft in the river floats for a moment and goes down
-      if (k.wetT == 0) {
-        fx.splash({k.p.x, wy, k.p.z}, clampf(len(k.v) * .12f + 1, 1.f, 3.5f), flat(k.v));
-        noiseAt(SX_SPLASH, k.p, 1, .75f);
-        if (len(k.v) > 16) hurt(i, (len(k.v) - 16) * .03f);
-      }
-      k.wetT += dt;
-      wet = sat((wy - low) / 1.6f);
-      a += up * (9.81f * wet * lerp(1.7f, .72f, sat((k.wetT - 3) / 7)) - k.v.y * 2.6f * wet) - k.v * (.9f * wet);
-      al += -k.w * (1.8f * wet) + cross(U, up) * (1.5f * wet * (1 - sat((k.wetT - 3) / 7))) - Rt * (.25f * sat((k.wetT - 4) / 4) * wet);
-      if (k.wetT > 1.2f) k.on = false;
-      if (k.wetT < 14 && r.chance(dt * 9)) fx.foam(vec3{k.p.x, wy, k.p.z} + vec3{r.r(-2.f, 2.f), 0, r.r(-2.f, 2.f)}, r.r(.2f, .6f), .5f);
-    } else
-      k.wetT = 0;
-    // ---- air ----
-    if (k.kind == CK_HELI) {
-      k.rotor = clampf(k.rotor + (alive && k.wetT == 0 ? dt / 3.2f : -dt / 7), 0, 1);
-      if (k.wreck) k.rotor = 0;
-      k.spin = fmodf(k.spin + k.rotor * 34 * dt, TAU);
-      const float P = k.rotor * k.rotor;
+    } else if (k.kind == CK_HELI) {
+      const float P = motion.power;
       if (P > .02f && !k.wreck) {
-        const bool air = k.touch == 0, sick = k.hp < .22f;  // the tail rotor has gone: round and round
-        const float vf = dot(k.v, norm(flat(F))), vs = dot(k.v, norm(flat(Rt)));
-        const float tp = air ? (fabsf(k.in.pitch) > .06f ? -k.in.pitch * .40f : clampf(vf * .030f, -.20f, .24f)) : 0,
-                    tr = air ? (fabsf(k.in.roll) > .06f ? k.in.roll * .46f : clampf(-vs * .035f, -.24f, .24f)) : 0,
-                    ty = air ? k.in.yaw * 1.35f + k.in.roll * sat(vf / 24) * .60f : k.in.yaw * .15f;
-        al += Rt * (((tp - pitch) * 8 - dot(k.w, Rt) * 4.6f) * P) + F * (((tr - roll) * 8 - dot(k.w, F) * 4.6f) * P);
-        al += U * ((-ty - dot(k.w, U)) * 3.4f * P * (sick ? 0 : 1));
-        if (sick) al += U * (4.5f * P) - U * (dot(k.w, U) * .8f);
-        const float climb = k.in.lift * (k.in.lift > 0 ? 9.f : 7.5f) * smooth(330, 290, k.p.y) - (sick ? 5.f : 0) - (alive ? 0 : 6.f),
-                    want = air || k.in.lift > .05f ? 9.81f + (climb - k.v.y) * 1.7f : 4.f;
-        a += U * (clampf(want / std::max(.72f, U.y), 0, 19) * (P > .9f ? 1.f : P * .92f));
         const float over = k.p.y - s.cy - std::max(W.ground(k.p.x, k.p.z, k.p.y).y, wy);  // what the wind of the blades does to the ground
         if (over < 9 && r.chance(dt * 26 * P)) {
           const float g = r.r(0, TAU);
@@ -860,32 +821,6 @@ struct Crafts {
       }
       a -= flat(k.v) * .095f + up * (k.v.y * .02f);
       al -= k.w * .5f;
-    } else if (k.kind >= CK_PLANE) {
-      const bool jet = k.kind == CK_JET;
-      if (alive) k.thr = clampf(k.thr + k.in.lift * dt * (k.in.lift > 0 ? .75f : 1.1f), 0, 1);
-      else k.thr = 0;
-      k.rotor = damp(k.rotor, alive ? .22f + .78f * k.thr : 0, alive ? 2.2f : .7f, dt);
-      k.spin = fmodf(k.spin + k.rotor * 60 * dt, TAU);
-      const float u = std::max(0.f, sp), al_ = len(k.v) > 3 ? atan2f(-dot(k.v, U), std::max(1.f, sp)) : 0, eff = sat(u / 30);
-      const float stall = smooth(.30f, .46f, fabsf(al_)), cl = clampf(.34f + 4.4f * al_, -1.1f, 1.62f) * (1 - .72f * stall), q = .0142f * ((jet ? std::min(u * u, 1500.f) : u * u) + side * side * .2f);  // the jet trims itself: no more lift from more speed
-      if (!k.wreck) {
-        a += U * std::min(34.f, q * cl) - F * (q * (.034f + .052f * cl * cl + .55f * stall)) + F * ((jet ? 15.f : 6.4f) * k.rotor * (alive ? k.thr : 0) * std::max(0.f, 1 - u / (jet ? 105.f : 92.f)));
-        a -= Rt * (side * (.35f + 1.1f * eff));
-        const float rate = eff * (1 - .55f * stall);
-        // hands off, she comes level by herself
-        const float idle = fabsf(k.in.roll) < .06f && k.touch == 0 ? clampf(-roll, -.6f, .6f) * .9f : 0;
-        al += F * ((k.in.roll * 1.9f * rate + idle * eff - dot(k.w, F)) * 4.2f * std::max(eff, .05f));
-        const float trim = k.touch == 0 && fabsf(k.in.pitch) < .06f ? clampf(-(pitch - al_ * .5f), -.4f, .4f) * .55f : 0;
-        // the stick alone cannot pull her into a stall: it gives way as the wing nears it
-        const float ease = k.in.pitch < 0 ? smooth(.27f, .15f, al_) : smooth(-.24f, -.12f, al_), shy = std::max(0.f, al_ - .25f) * 2.f;
-        al += Rt * ((-k.in.pitch * 1.05f * rate * ease - shy * eff + trim * eff - dot(k.w, Rt)) * 4.6f * std::max(eff, .05f)) - Rt * (stall * eff * 1.5f);
-        const float turn = k.touch ? k.in.yaw * .9f * sat(u / 5) * smooth(45, 14, u) + k.in.yaw * .25f * eff : k.in.yaw * .5f * eff + sinf(clampf(roll, -1.3f, 1.3f)) * 9.81f / std::max(20.f, u) * eff;
-        al += up * ((-turn - dot(k.w, up)) * 3.0f * (k.touch ? 1.f : std::max(eff, .05f)));
-        if (len(k.v) > 6) al += cross(F, norm(k.v)) * (1.3f * eff);  // the tail keeps her pointing where she goes
-        if (k.touch == 0) al += (cross(F, vec3{0, -1, 0}) * 2.2f - projPlane(k.w, F) * 1.1f) * (1 - sat(u / 22));  // out of speed: the heavy nose drops and brings it back
-      }
-      a -= k.v * .006f;
-      al -= k.w * .25f;
     }
     // ---- ground under skids, wheels and keels ----
     static const vec3 PT[CK_N][7] = {{{1.1f, .05f, 0}, {-1.3f, .05f, .4f}, {-1.3f, .05f, -.4f}, {0, 1.2f, 0}, {0, .4f, .55f}, {0, .4f, -.55f}, {-1.3f, .9f, 0}},
@@ -893,28 +828,34 @@ struct Crafts {
                                      {{1.7f, 0, 1.16f}, {1.7f, 0, -1.16f}, {-1.6f, 0, 1.16f}, {-1.6f, 0, -1.16f}, {-7.3f, 1.2f, 0}, {0, 3.2f, 0}, {2.6f, .6f, 0}},
                                      {{1.72f, 0, 0}, {-.40f, 0, 1.27f}, {-.40f, 0, -1.27f}, {-5.6f, 1.3f, 0}, {.2f, 2.4f, 5.5f}, {.2f, 2.4f, -5.5f}, {2.3f, .75f, 0}},
                                      {{5.0f, 0, 0}, {-1.4f, 0, 1.15f}, {-1.4f, 0, -1.15f}, {-6.8f, 1.6f, 0}, {-2.6f, 1.9f, 5.4f}, {-2.6f, 1.9f, -5.4f}, {8.2f, 1.8f, 0}}};
+    // Ground probes are read-only. Keep their order so impact audio and
+    // scrape sparks consume the same random draws when contacts overlap.
+    gridlock_CraftGroundPoint contacts[7];
+    int count = 0;
     k.touch = 0;
-    const int gear = k.kind == CK_HELI ? 4 : 3;
     for (int q = 0; q < 7; q++) {
       const vec3 x = k.at(PT[k.kind][q]);
       const Ground g = W.ground(x.x, x.z, x.y + 1.1f);
       const float d = g.y - x.y;
       if (d <= 0) continue;
-      const vec3 vx = velAt(x);
-      const float vn = dot(vx, g.n);
-      k.touch++;
-      if (vn < -2.6f) hit(i, x, g.n, -vn * (q < gear ? .8f : 1.5f));
-      const float N = std::max(0.f, std::min(d, .45f) * 9.81f / gear / .05f - vn * 5.5f);
-      push(x, g.n * N);
-      if (!k.floats() && q < gear && k.kind >= CK_PLANE && !k.wreck) {  // wheels roll along and hold across
-        const vec3 f = norm(projPlane(F, g.n)), z = cross(f, g.n);
-        const float brake = k.thr < .04f && k.in.lift < -.1f ? 3.2f : k.on ? .12f : .8f;
-        push(x, f * clampf(-dot(vx, f) * 4, -brake / 3 - .02f * N, brake / 3 + .02f * N) - z * clampf(dot(vx, z) * 5, -.8f * N, .8f * N));
-      } else {
-        const vec3 t = projPlane(vx, g.n);
-        const float l = len(t);
-        if (l > 1e-3f) push(x, t * (-std::min(l * 6, (k.floats() ? .55f : .75f) * N) / l));
-        if (l > 4 && q >= gear && r.chance(dt * 40)) fx.burst(x, t * -.3f + up, 5, 2.5f, {8, 5, 2}, 1, .010f, Fx::SPARK, 9.8f, .5f);
+      contacts[count++] = {craftVec(x), craftVec(g.n), d, q};
+    }
+    if (count) {
+      const auto centre = craftVec(k.p), inverse = craftVec(J);
+      gridlock_CraftGroundEffect effects[7]{};
+      // Rotor impacts may have changed both accelerations after propulsion.
+      motion.accel = craftVec(a);
+      motion.angular = craftVec(al);
+      bloodCall<grid_craft_ground>(&frame, &motion, &centre, &inverse, k.on, contacts, count, effects, count);
+      a = {motion.accel.x, motion.accel.y, motion.accel.z};
+      al = {motion.angular.x, motion.angular.y, motion.angular.z};
+      auto point = [](gridlock_CraftVec v) -> vec3 { return {v.x, v.y, v.z}; };
+      for (int j = 0; j < count; ++j) {
+        const auto &e = effects[j];
+        const vec3 x = point(contacts[j].point);
+        ++k.touch;
+        if (e.hit > 0) hit(i, x, point(contacts[j].normal), e.hit);
+        if (e.sparks && r.chance(dt * 40)) fx.burst(x, point(e.direction), 5, 2.5f, {8, 5, 2}, 1, .010f, Fx::SPARK, 9.8f, .5f);
       }
     }
     // ---- walls ----
@@ -959,13 +900,14 @@ struct Crafts {
         gEvents.push(EV_PED_HIT, n.p, len(k.v), j, 0);
       }
     // ---- and on with it ----
-    k.v += a * dt;
-    k.w += al * dt;
-    if (const float l = len(k.v); l > 95) k.v *= 95 / l;
-    if (const float l = len(k.w); l > 7) k.w *= 7 / l;
-    k.p += k.v * dt;
+    gridlock_CraftBody body{craftVec(k.p), craftVec(k.v), craftVec(k.w)};
+    const auto linearAccel = craftVec(a), angularAccel = craftVec(al);
+    bloodCall<grid_craft_integrate>(&body, &linearAccel, &angularAccel, dt);
+    k.p = {body.position.x, body.position.y, body.position.z};
+    k.v = {body.velocity.x, body.velocity.y, body.velocity.z};
+    k.w = {body.omega.x, body.omega.y, body.omega.z};
+    // Keep qaxis here to preserve the platform's paired sine/cosine rounding.
     if (const float l = len(k.w); l > 1e-5f) k.q = qnorm(qmul(qaxis(k.w / l, l * dt), k.q));
-    k.p.x = clampf(k.p.x, -1840, 1985), k.p.z = clampf(k.p.z, -1390, 1100);
     if (const float b = terrainY(k.p.x, k.p.z) + .3f; k.p.y < b) k.p.y = b, k.v.y = std::max(0.f, k.v.y);
     if (!std::isfinite(len(k.p) + len(k.v) + len(k.w))) reset(i);
     if (!k.wreck && k.hp < .45f && r.chance(dt * 24)) fx.smoke(k.at({k.floats() ? -s.half.x : -.8f, s.cy + .8f, 0}), k.v * .3f + up, k.hp < .2f ? 1.0f : .6f, k.hp < .2f ? 1 : .5f, 1.8f);
@@ -990,37 +932,45 @@ struct Crafts {
   void run(float dt, vec3 hero_) {
     if (c[0].kind < 0) init();
     kick = damp(kick, 0, 7, dt);
-    for (const Event &e : gEvents.last)
-      if (e.type == EV_EXPLODE)
-        for (int i = 0; i < CRAFT_N; i++) {
-          Craft &k = c[i];
-          const vec3 d = k.p - e.p;
-          const float l = len(d);
-          if (k.kind < 0 || k.wreck || l > 9) continue;
-          const vec3 n = norm(d + vec3{0, .4f * l + .1f, 0});
-          k.v += n * (9 - l) * .9f, k.w += cross(vec3{0, 1, 0}, n) * (.25f * (9 - l)), k.still = 0;
-          hurt(i, 1.25f - l * .13f);
-        }
-    for (int i = 0; i < CRAFT_N; i++) {
+    static_assert(CK_JETSKI == 0 && CK_BOAT == 1 && CK_HELI == 2 && CK_PLANE == 3 && CK_JET == 4);
+    static_assert(BI_HELI == BI_BOAT + 1 && BI_PLANE == BI_BOAT + 2);
+    auto point = [](vec3 v) -> gridlock_CraftVec { return {v.x, v.y, v.z}; };
+    gridlock_CraftWatch fleet[CRAFT_N];
+    for (int i = 0; i < CRAFT_N; ++i) {
+      const Craft &k = c[i];
+      fleet[i] = {point(k.p), point(k.home), k.kind, k.touch, k.away, k.wetT, k.still, i == mine, k.cop, k.wreck, k.on};
+    }
+    // A hit can wake a parked aircraft in this very tick.
+    for (const Event &e : gEvents.last) {
+      if (e.type != EV_EXPLODE) continue;
+      const auto source = point(e.p);
+      gridlock_CraftImpact hits[CRAFT_N]{};
+      const auto n = bloodCall<grid_craft_blast>(fleet, CRAFT_N, &source, hits, CRAFT_N);
+      for (size_t j = 0; j < n; ++j) {
+        const auto &h = hits[j];
+        Craft &k = c[h.slot];
+        k.v += vec3{h.impulse.x, h.impulse.y, h.impulse.z};
+        k.w += vec3{h.spin.x, h.spin.y, h.spin.z};
+        hurt(h.slot, h.damage);
+        fleet[h.slot].still = k.still;
+      }
+    }
+    const auto observer = point(hero_);
+    gridlock_CraftDuty duties[CRAFT_N]{};
+    bloodCall<grid_craft_duties>(fleet, CRAFT_N, &observer, dt, duties, CRAFT_N);
+    for (int i = 0; i < CRAFT_N; ++i) {
       Craft &k = c[i];
       if (k.kind < 0) continue;
-      const float D = len(k.p - hero_);
-      if (k.cop && ((k.wreck && k.away > 9) || D > 1500)) {
+      const auto &a = duties[i];
+      if (a.retire) {
         k = Craft();
         continue;
       }
-      if (i != mine && !k.wreck) gDash.blips.push_back({k.p, k.cop ? 0xff4a3cu : k.floats() ? 0x4fb8e8u : 0xe8a23cu, k.kind == CK_HELI ? BI_HELI : k.kind >= CK_PLANE ? BI_PLANE : BI_BOAT, false, CRAFT[k.kind].name});
-      if (i != mine && !k.cop) k.in = CraftCtl(), k.on = k.on && k.kind >= CK_PLANE && k.touch == 0;
-      if (i != mine && !k.cop && ((D > 230 && k.touch + (int)k.floats() > 0) || (k.still > 1.f && !k.floats()))) {
-        if ((k.wreck || len(k.p - k.home) > 6 || k.wetT > 0) && D > 230) {
-          k.away += dt;
-          if (k.away > 12 && len(k.home - hero_) > 150) reset(i);
-        }
-        continue;
-      }
-      if (k.wreck) k.away += dt;
-      if (i != mine && k.p.y < 70 && !solid_(k.p)) continue;  // no ground there yet to stand on
-      step(i, dt);
+      if (a.colour) gDash.blips.push_back({k.p, a.colour, BI_BOAT + a.icon, false, CRAFT[k.kind].name});
+      if (a.release) k.in = CraftCtl(), k.on = a.powered;
+      k.away = a.away;
+      if (a.reset) reset(i);
+      else if (a.advance && (!a.probe || solid_(k.p))) step(i, dt);
     }
   }
   // Keeps somebody on his feet, or swimming, out of the hulls. shortcut: nobody can stand on a deck, needed once boats carry passengers
@@ -1065,7 +1015,7 @@ struct Crafts {
         R.movers.push_back({x, w.x, {-tail, .25f, 0}, q.half * 1.05f + vec3{tail + .1f, .45f, .1f}});
       }
       w = {x, o.kind, R.tick};
-      craftArt.draw(b, o, o, c[i].tint, v.eye, i == s.ride, s.t);
+      craftArt.draw(b, o, x, c[i].tint, v.eye, i == s.ride, s.t);
     }
   }
   // What a hand holds at the controls, as it is modelled in CraftArt: the middle of the handle, along: towards the left hand's side of a bar (see holdBar),
@@ -1074,63 +1024,28 @@ struct Crafts {
     vec3 p, along, back;
     float R;
   };
-  static Handle handle(const CraftS &c, int side) {
-    const CraftSpec &s = CRAFT[c.kind];
-    const float z = side ? 1.f : -1.f;
-    Handle h{{0, 0, 0}, {0, z, 0}, {-1, 0, 0}, .022f};
-    if (c.kind == CK_JETSKI)
-      h.p = {.283f, 1.27f, z * .34f}, h.along = norm(vec3{z * .055f, 0, -.12f}), h.R = .023f;
-    else if (c.kind == CK_BOAT) {
-      const float g = (side ? 1.05f : -1.05f) + c.yaw * 1.1f;
-      h.p = {-.10f - .06f * cosf(g), 1.30f + .175f * cosf(g), .34f + .185f * sinf(g)}, h.along = norm(vec3{.06f * sinf(g), -.175f * sinf(g), .185f * cosf(g)}) * -1.f, h.R = .016f;
-    } else if (c.kind == CK_PLANE)
-      h.p = {.47f, 1.38f, s.seat.z + z * .141f}, h.along = norm(vec3{0, z * .09f, .02f}), h.R = .014f;
-    else if (c.kind == CK_JET)
-      h.p = side ? vec3{4.17f, 2.10f, 0} : vec3{4.10f, 2.08f, -.34f};
-    else if (side)
-      h.p = {1.497f, 1.28f, s.seat.z};
-    else {  // the lever beside the seat, from above
-      h.p = {1.33f, 1.028f, s.seat.z - .29f}, h.along = norm(vec3{-.12f, -.10f, 0});
-      h.back = cross(norm(projPlane(vec3{0, .8f, -.5f}, h.along)), h.along);
-    }
-    h.back = norm(projPlane(h.back, h.along));
-    return {c.p + qrot(c.q, h.p - vec3{0, s.cy, 0}), qrot(c.q, h.along), qrot(c.q, h.back), h.R};
+  struct Handles { Handle side[2]; };
+  static gridlock_PedCockpitFrame cockpitFrame(const CraftS &c) {
+    static_assert(CK_JETSKI == 0 && CK_BOAT == 1 && CK_HELI == 2 && CK_PLANE == 3 && CK_JET == 4 && CK_N == 5);
+    const auto &s = CRAFT[c.kind];
+    return {__builtin_bit_cast(gridlock_DynamicsVec, c.p), __builtin_bit_cast(gridlock_TrafficQuaternion, c.q),
+            __builtin_bit_cast(gridlock_DynamicsVec, s.seat), s.cy, c.yaw, c.roll, c.kind};
   }
+  static Handles handles(const CraftS &c) {
+    using Grip = gridlock_PedPilotGrip;
+    static_assert(sizeof(Grip) == sizeof(Handle) && alignof(Grip) == alignof(Handle));
+    static_assert(offsetof(Grip, point) == offsetof(Handle, p) && offsetof(Grip, along) == offsetof(Handle, along) &&
+                  offsetof(Grip, back) == offsetof(Handle, back) && offsetof(Grip, radius) == offsetof(Handle, R));
+    const auto frame = cockpitFrame(c);
+    return __builtin_bit_cast(Handles, bloodCall<grid_ped_pilot_grips>(&frame));
+  }
+  static Handle handle(const CraftS &c, int side) { return handles(c).side[side != 0]; }
   // Whoever sits at the controls.
   static BodyIn pilot(const CraftS &c, const Look &L) {
-    const CraftSpec &s = CRAFT[c.kind];
-    auto at = [&](vec3 l) { return c.p + qrot(c.q, l - vec3{0, s.cy, 0}); };
-    auto dir = [&](vec3 d) { return qrot(c.q, d); };
-    const vec3 fw = dir({1, 0, 0}), up = dir({0, 1, 0}), rt = dir({0, 0, 1}), h = s.seat;
-    BodyIn b;
-    const bool ski = c.kind == CK_JETSKI;
-    b.pelvis = at(h + vec3{0, ski ? .06f : .09f, 0});
-    b.spine = norm(up + fw * (ski ? .34f : c.kind == CK_BOAT ? .02f : -.08f) + rt * (c.yaw * (ski ? .22f : .05f)));
-    b.up = up, b.hipR = b.shR = rt;
-    b.look = norm(fw + rt * (c.yaw * .45f + c.roll * .25f) - up * .04f);
-    if (L.fem) b.shW = .165f;
-    for (int q = 0; q < 2; q++) {
-      const float z = q ? 1.f : -1.f;
-      vec3 a, pm = rt * (z * -.07f) + up * -.05f;
-      if (ski)
-        a = {h.x + .34f, .56f, z * .40f}, pm = up * -.09f;
-      else if (c.kind == CK_BOAT) {
-        a = {h.x + .52f, .47f + ANKLE, h.z + z * .14f}, pm = fw * .09f;
-      } else if (c.kind == CK_HELI)
-        a = {h.x + .72f, .62f + ANKLE, h.z + z * .10f}, pm = q ? rt * -.09f : up * -.09f;
-      else if (c.kind == CK_JET)
-        a = {h.x + .74f, 1.56f + ANKLE, h.z + z * .10f}, pm = rt * (z * -.09f);
-      else
-        a = {h.x + .74f, .70f + ANKLE, h.z + z * .10f}, pm = rt * (z * -.09f);
-      (q ? b.anR : b.anL) = at(a);
-      (q ? b.toeR : b.toeL) = at(a) + fw * .14f + up * (ski ? -.02f : .05f);
-      (q ? b.upR : b.upL) = up;
-      (q ? b.kneeR : b.kneeL) = ski ? up * .8f + rt * (z * .7f) + fw * .4f : up + fw * .35f + rt * (z * .15f);
-      (q ? b.elbR : b.elbL) = up * -.8f + rt * (z * .6f) - fw * .3f;
-      (q ? b.haR : b.haL) = handle(c, q).p - fw * .02f;
-      (q ? b.pmR : b.pmL) = pm;
-    }
-    return b;
+    const auto frame = cockpitFrame(c);
+    gridlock_PedTakeBody body{};
+    bloodCall<grid_ped_pilot>(&body, &frame, L.fem);
+    return __builtin_bit_cast(BodyIn, body);
   }
 };
 static Crafts crafts;

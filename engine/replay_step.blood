@@ -1,0 +1,90 @@
+namespace gridlock
+
+// The edit owns the two ramp lists and a single ordered list of impacts.
+// Keep recorded ticks at double precision, but compute each frame's
+// increment in single precision just as the particle clock does.
+@derive(Copy) @repr(C) pub struct ReplayImpact {
+    tick: i64, strength: f32
+}
+@repr(C) pub struct ReplayStepInput {
+    tick: f64, end_tick: f64, next_start: f64
+    pace: f32, next_pace: f32, elapsed: f32, total: f32
+    jolt: f32, strength: f32, back: f32
+    has_next: bool, next_whip: bool
+}
+@repr(C) pub struct ReplayAdvance {
+    tick: f64, elapsed: f32, total: f32, jolt: f32, strength: f32, back: f32
+    speed: f32, next_speed: f32, particles: f32
+    advance: bool, whoosh: bool, sample: bool
+}
+
+@export("grid_replay_step")
+pub fn replay_step(s: ReplayStepInput, dt: f32, ramps: [ReplayRamp],
+                   next_ramps: [ReplayRamp], impacts: [ReplayImpact]) -> ReplayAdvance needs { ReplayMath } {
+    let speed = replay_time_speed(s.tick,ramps,s.pace)
+    let tick = s.tick+(dt*120.0*speed).to_f64()
+    let out = ReplayAdvance {
+        tick, elapsed:s.elapsed+dt, total:s.total+dt, jolt:s.jolt+dt,
+        strength:s.strength, back:s.back, speed, next_speed:0.0, particles:dt*speed,
+        advance:false, whoosh:false, sample:true
+    }
+
+    // Test the travelled interval before clamping or jumping to a new shot.
+    // Later entries in the edit take precedence, even for equal ticks.
+    for hit in impacts {
+        let impact_tick = hit.tick.to_f64()
+        if s.tick < impact_tick && tick >= impact_tick {
+            out.jolt = 0.0
+            out.strength = hit.strength
+        }
+    }
+    if tick < s.end_tick { return out }
+    if !s.has_next {
+        out.tick = s.end_tick
+        out.back = 0.0
+        out.sample = false
+        return out
+    }
+
+    // Only one cut per displayed frame. A sub-tick seam keeps the
+    // overshoot. A discontinuous edit starts at its own recorded time.
+    if magnitude(s.next_start-s.end_tick) >= 1.0 { out.tick = s.next_start }
+    out.elapsed = 0.0
+    out.advance = true
+    out.next_speed = replay_time_speed(out.tick,next_ramps,s.next_pace)
+    out.whoosh = s.next_whip
+    out
+}
+
+test "replay step uses the outgoing speed for particles and hits before a cut" {
+    let s = ReplayStepInput {
+        tick:20.0, end_tick:21.0, next_start:100.0, pace:1.0, next_pace:0.5,
+        elapsed:0.2, total:0.5, jolt:1.0, strength:0.6, back:0.2, has_next:true, next_whip:true
+    }
+    let ramps = [ReplayRamp { a:0.0, b:40.0, speed:0.25, fade_in:8.0, fade_out:8.0 }]
+    let incoming = [ReplayRamp { a:80.0, b:120.0, speed:0.25, fade_in:8.0, fade_out:8.0 }]
+    let impacts = [ReplayImpact { tick:21, strength:1.1 }, ReplayImpact { tick:20, strength:2.0 },
+                   ReplayImpact { tick:21, strength:1.4 }, ReplayImpact { tick:50, strength:3.0 }]
+    provide { ReplayMath } {
+        let step = replay_step(s,0.0625,ramps,incoming,impacts)
+        assert step.advance && step.sample && step.whoosh && step.elapsed == 0.0
+        assert step.tick == 100.0 && step.speed == 0.25 && step.next_speed == 0.5
+        assert step.particles == 0.015625 && step.jolt == 0.0 && step.strength == 1.4
+    }
+}
+
+test "replay step carries sub-tick overshoot and ends without sampling" {
+    let ramps: [ReplayRamp] = []
+    let impacts: [ReplayImpact] = []
+    let s = ReplayStepInput {
+        tick:16777216.0, end_tick:16777217.0, next_start:16777217.5, pace:1.0, next_pace:1.0,
+        elapsed:0.2, total:0.5, jolt:1.0, strength:0.6, back:0.2, has_next:true, next_whip:false
+    }
+    provide { ReplayMath } {
+        let cut = replay_step(s,0.03125,ramps,ramps,impacts)
+        assert cut.tick == 16777219.75 && cut.advance && cut.sample && !cut.whoosh
+        s.has_next = false
+        let last = replay_step(s,0.03125,ramps,ramps,impacts)
+        assert last.tick == 16777217.0 && !last.advance && !last.sample && last.back == 0.0
+    }
+}

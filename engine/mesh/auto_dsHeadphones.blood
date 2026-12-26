@@ -1,0 +1,233 @@
+namespace mesh
+
+// Generated from wear_kit.h::dsHeadphones
+
+@derive(Copy)
+priv struct GenQuat_dsHeadphones {
+    w: f32,
+    x: f32,
+    y: f32,
+    z: f32
+}
+
+priv fn gen_qaxis_dsHeadphones(ax: V3, angle: f32) -> GenQuat_dsHeadphones needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    GenQuat_dsHeadphones { w: Geometry.cos(half), x: u.x * s, y: u.y * s, z: u.z * s }
+}
+
+priv fn gen_qmul_dsHeadphones(a: GenQuat_dsHeadphones, b: GenQuat_dsHeadphones) -> GenQuat_dsHeadphones {
+    GenQuat_dsHeadphones {
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+    }
+}
+
+priv fn gen_qnorm_dsHeadphones(q: GenQuat_dsHeadphones) -> GenQuat_dsHeadphones needs { Geometry } {
+    let l = Geometry.sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z)
+    if l > 0.0 {
+        let inv = 1.0 / l
+        GenQuat_dsHeadphones { w: q.w * inv, x: q.x * inv, y: q.y * inv, z: q.z * inv }
+    } else {
+        GenQuat_dsHeadphones { w: 1.0, x: 0.0, y: 0.0, z: 0.0 }
+    }
+}
+
+priv fn gen_mquat_dsHeadphones(q: GenQuat_dsHeadphones) -> Transform {
+    let x2 = q.x + q.x
+    let y2 = q.y + q.y
+    let z2 = q.z + q.z
+    let xx = q.x * x2
+    let yy = q.y * y2
+    let zz = q.z * z2
+    let xy = q.x * y2
+    let xz = q.x * z2
+    let yz = q.y * z2
+    let wx = q.w * x2
+    let wy = q.w * y2
+    let wz = q.w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn gen_rot_x_dsHeadphones(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn gen_acos_dsHeadphones(x: f32) -> f32 needs { Geometry, Extra } {
+    Extra.atan(Geometry.sqrt(larger(0.0, 1.0 - x * x)), x)
+}
+
+priv fn model_dsHeadphones(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    let z_cy: f32 = -0.002
+    let z_Rp: f32 = 0.094
+    let z_Rb: f32 = 0.104
+    m.st = finish(0x1E1C1Bu32, 11i32, 0.88, 0.0, 0.0)
+    for z_i in 0i32..7i32 {
+        let z_ph: f32 = (((-50.0 + (((z_i.to_f32() + 0.5) * 100.0) / 7.0)) * 3.14159265358979f32) / 180.0)
+        let z_hl: f32 = mad(0.002, (if ((z_i & 1i32) != 0i32) { 1.0 } else { 0.0 }), 0.0142, fused)
+        m.xf = compose(compose(z_X0, trans(v(0.0, (z_Rp * Geometry.cos(z_ph)), (z_Rp * Geometry.sin(z_ph)))), fused), gen_rot_x_dsHeadphones(z_ph), fused)
+        mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0175, 0.009, z_hl), 0.0035)
+    }
+    m.xf = z_X0
+    m.st = finish(0x2B3036u32, 7i32, 0.46, 0.0, 0.85)
+    for z_i in 0i32..9i32 {
+        let z_ph: f32 = (((-53.0 + (((z_i.to_f32() + 0.5) * 106.0) / 9.0)) * 3.14159265358979f32) / 180.0)
+        m.xf = compose(compose(z_X0, trans(v(0.0, (z_Rb * Geometry.cos(z_ph)), (z_Rb * Geometry.sin(z_ph)))), fused), gen_rot_x_dsHeadphones(z_ph), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.012, 0.0022, 0.0108), 0i32)
+    }
+    m.xf = z_X0
+    for _j_1 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_1 * 2i32))
+        let z_sg: f32 = z_s.to_f32()
+        let z_A: V3 = v(0.011, 0.065, (z_sg * 0.083))
+        let z_B: V3 = v(0.011, 0.057, (z_sg * 0.104))
+        let z_D: V3 = sub(z_B, z_A)
+        let _lv_2: V3 = z_D
+        let z_L: f32 = Geometry.sqrt(dot(_lv_2, _lv_2))
+        let z_al: f32 = gen_acos_dsHeadphones(smaller(1.0, larger(-1.0, (z_D.y / z_L))))
+        if (z_D.z < 0.0) {
+            z_al = (-(z_al))
+        }
+        let z_qs: GenQuat_dsHeadphones = gen_qaxis_dsHeadphones(v(1.0, 0.0, 0.0), z_al)
+        m.st = finish(0x8A9098u32, 7i32, 0.45, 0.0, 0.9)
+        for _j_3 in 0i32..2i32 {
+            let z_k: i32 = (-1i32 + (_j_3 * 2i32))
+            let z_kx: f32 = (z_k.to_f32() * 0.011)
+            m.xf = compose(compose(z_X0, trans(v(z_kx, ((z_A.y + z_B.y) * 0.5), ((z_A.z + z_B.z) * 0.5))), fused), gen_mquat_dsHeadphones(z_qs), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0024, (z_L * 0.5), 0.0048), 0i32)
+        }
+        m.xf = z_X0
+        m.st = finish(0x4D535Bu32, 7i32, 0.47, 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v(0.0, 0.0625, (z_sg * 0.0838))), fused), rot_z((3.14159265358979f32 * 0.5)), fused)
+        mb_cyl(mut m, mut out, v(-0.018, 0.0, 0.0), v(0.018, 0.0, 0.0), 0.0128, 0.0128, 12i32, true)
+        m.xf = z_X0
+        let z_mid: V3 = add(z_A, scale(z_D, 0.55))
+        m.st = finish(0x26292Eu32, 23i32, 0.85, 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v(0.0, z_mid.y, z_mid.z)), fused), gen_mquat_dsHeadphones(z_qs), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.019, 0.0032, 0.0055), 0i32)
+        m.xf = z_X0
+    }
+    for _j_4 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_4 * 2i32))
+        let z_sg: f32 = z_s.to_f32()
+        let z_cz: f32 = (z_sg * 0.0875)
+        m.st = finish(0x1E1C1Bu32, 11i32, 0.86, 0.0, 0.0)
+        let z_pad: [V3; 15] = [zero(); 15]
+        let _len_z_pad: u64 = 0u64
+        for z_i in 0i32..15i32 {
+            let z_a: f32 = ((6.28318530717959f32 * z_i.to_f32()) / 14.0)
+            z_pad[_len_z_pad] = v((0.041 * Geometry.cos(z_a)), mad(0.046, Geometry.sin(z_a), z_cy, fused), z_cz)
+            _len_z_pad = (_len_z_pad + 1u64)
+        }
+        mb_tube(mut m, mut out, z_pad, 0.0125, 8i32)
+        m.st = finish(0x8A5A3Au32, 11i32, 0.88, 0.0, 0.0)
+        let z_seam: [V3; 11] = [zero(); 11]
+        let _len_z_seam: u64 = 0u64
+        for z_i in 0i32..11i32 {
+            let z_a: f32 = ((6.28318530717959f32 * z_i.to_f32()) / 10.0)
+            z_seam[_len_z_seam] = v((0.0535 * Geometry.cos(z_a)), mad(0.0585, Geometry.sin(z_a), z_cy, fused), z_cz)
+            _len_z_seam = (_len_z_seam + 1u64)
+        }
+        mb_tube(mut m, mut out, z_seam, 0.0018, 4i32)
+        m.st = finish(0x20242Au32, 17i32, 0.5, 0.0, 0.2)
+        mb_cyl(mut m, mut out, v(0.0, z_cy, (z_sg * 0.098)), v(0.0, z_cy, (z_sg * 0.1095)), 0.0475, 0.0505, 16i32, true)
+        mb_cyl(mut m, mut out, v(0.0, z_cy, (z_sg * 0.1095)), v(0.0, z_cy, (z_sg * 0.121)), 0.0505, 0.0435, 16i32, true)
+        m.st = finish(0x9C6B4Au32, 7i32, 0.48, 0.0, 0.85)
+        mb_cyl(mut m, mut out, v(0.0, z_cy, (z_sg * 0.121)), v(0.0, z_cy, (z_sg * 0.126)), 0.044, 0.0365, 16i32, true)
+        m.st = finish(0x121417u32, 0i32, 0.82, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(0.0, z_cy, (z_sg * 0.1255)), v(0.0, z_cy, (z_sg * 0.128)), 0.0295, 0.0295, 14i32, true)
+        m.st = finish(0x4B5058u32, 7i32, 0.45, 0.0, 0.9)
+        for z_i in 0i32..6i32 {
+            let z_a: f32 = (((z_i.to_f32() * 6.28318530717959f32) / 6.0) + 0.3)
+            m.xf = compose(compose(z_X0, trans(v((0.0152 * Geometry.cos(z_a)), mad(0.0152, Geometry.sin(z_a), z_cy, fused), (z_sg * 0.1288))), fused), rot_z(z_a), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.015, 0.0016, 0.0016), 0i32)
+        }
+        m.xf = z_X0
+        mb_cyl(mut m, mut out, v(0.0, z_cy, (z_sg * 0.1272)), v(0.0, z_cy, (z_sg * 0.1314)), 0.0068, 0.0052, 8i32, true)
+        m.st = finish(0x33373Du32, 7i32, 0.47, 0.0, 0.85)
+        for z_i in 0i32..2i32 {
+            let z_a: f32 = ((mad(110.0, z_i.to_f32(), 35.0, fused) * 3.14159265358979f32) / 180.0)
+            let z_sx: f32 = (0.0332 * Geometry.cos(z_a))
+            let z_sy: f32 = mad(0.0332, Geometry.sin(z_a), z_cy, fused)
+            mb_cyl(mut m, mut out, v(z_sx, z_sy, (z_sg * 0.1255)), v(z_sx, z_sy, (z_sg * 0.1282)), 0.0022, 0.0022, 6i32, true)
+        }
+        m.st = finish(0x4B4F55u32, 11i32, 0.92, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(0.0, z_cy, (z_sg * 0.095)), v(0.0, z_cy, (z_sg * 0.0985)), 0.0305, 0.0305, 12i32, true)
+        m.st = finish(0x5B616Au32, 7i32, 0.46, 0.0, 0.85)
+        let _lo_5: i32 = -1i32
+        for z_i in _lo_5..2i32 {
+            mb_box(mut m, mut out, v(0.0, mad(0.013, z_i.to_f32(), z_cy, fused), (z_sg * 0.0938)), v(0.0265, 0.0015, 0.0016), 0i32)
+        }
+        mb_box(mut m, mut out, v(0.0, z_cy, (z_sg * 0.0938)), v(0.0015, 0.0265, 0.0016), 0i32)
+        m.st = finish(0x3F444Cu32, 7i32, 0.46, 0.0, 0.85)
+        let z_arch: [V3; 5] = [zero(); 5]
+        let _len_z_arch: u64 = 0u64
+        for z_i in 0i32..5i32 {
+            let z_a: f32 = (((158.0 - ((136.0 * z_i.to_f32()) / 4.0)) * 3.14159265358979f32) / 180.0)
+            z_arch[_len_z_arch] = v((0.052 * Geometry.cos(z_a)), mad(0.052, Geometry.sin(z_a), z_cy, fused), (z_sg * 0.107))
+            _len_z_arch = (_len_z_arch + 1u64)
+        }
+        mb_tube(mut m, mut out, z_arch, 0.0028, 6i32)
+        m.st = finish(0x444A52u32, 7i32, 0.47, 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v(0.0, 0.056, (z_sg * 0.108))), fused), rot_z((3.14159265358979f32 * 0.5)), fused)
+        mb_cyl(mut m, mut out, v(-0.017, 0.0, 0.0), v(0.017, 0.0, 0.0), 0.0105, 0.0105, 12i32, true)
+        m.xf = z_X0
+    }
+    m.st = finish(0x26292Eu32, 23i32, 0.86, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.016, -0.0508, 0.113), v(0.012, 0.004, 0.006), 0i32)
+    mb_box(mut m, mut out, v(-0.018, -0.0508, 0.113), v(0.005, 0.004, 0.006), 0i32)
+    m.st = finish(0x23262Bu32, 23i32, 0.88, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, -0.047, -0.108), v(0.0, -0.073, -0.108), 0.0072, 0.0042, 8i32, true)
+    m.st = finish(0x16181Bu32, 23i32, 0.82, 0.0, 0.0)
+    let z_cab: [V3; 9] = [zero(); 9]
+    let _len_z_cab: u64 = 0u64
+    z_cab[_len_z_cab] = v(0.0, -0.068, -0.108)
+    _len_z_cab = (_len_z_cab + 1u64)
+    z_cab[_len_z_cab] = v(0.01, -0.104, -0.104)
+    _len_z_cab = (_len_z_cab + 1u64)
+    z_cab[_len_z_cab] = v(0.016, -0.128, -0.097)
+    _len_z_cab = (_len_z_cab + 1u64)
+    z_cab[_len_z_cab] = v(0.01, -0.153, -0.09)
+    _len_z_cab = (_len_z_cab + 1u64)
+    z_cab[_len_z_cab] = v(-0.005, -0.177, -0.093)
+    _len_z_cab = (_len_z_cab + 1u64)
+    z_cab[_len_z_cab] = v(-0.014, -0.202, -0.101)
+    _len_z_cab = (_len_z_cab + 1u64)
+    z_cab[_len_z_cab] = v(-0.011, -0.227, -0.11)
+    _len_z_cab = (_len_z_cab + 1u64)
+    z_cab[_len_z_cab] = v(-0.001, -0.25, -0.112)
+    _len_z_cab = (_len_z_cab + 1u64)
+    z_cab[_len_z_cab] = v(0.004, -0.268, -0.1)
+    _len_z_cab = (_len_z_cab + 1u64)
+    mb_tube(mut m, mut out, z_cab, 0.0024, 6i32)
+    m.st = finish(0x7D848Cu32, 7i32, 0.45, 0.0, 0.9)
+    mb_cyl(mut m, mut out, v(0.004, -0.262, -0.1), v(0.004, -0.279, -0.1), 0.0034, 0.0034, 8i32, true)
+    m.st = finish(0x23262Bu32, 23i32, 0.88, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.004, -0.279, -0.1), v(0.004, -0.287, -0.1), 0.0048, 0.0048, 6i32, true)
+    m.st = finish(0xB8BDC4u32, 7i32, 0.45, 0.0, 0.95)
+    mb_cyl(mut m, mut out, v(0.004, -0.287, -0.1), v(0.004, -0.295, -0.1), 0.0026, 0.002, 6i32, true)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsHeadphones")
+pub fn grid_placed_dsHeadphones(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsHeadphones(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

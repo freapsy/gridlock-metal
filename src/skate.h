@@ -5,7 +5,7 @@
 //     from projecting gravity and velocity onto whatever is underneath.
 // ============================================================================
 
-static const float DT = 1.f / 120, GRAV = 11.2f, PUSH_MAX = 8.6f, SPIN_RATE = 7.6f, COMBO_T = 1.0f;
+static const float DT = 1.f / 120, GRAV = 11.2f, COMBO_T = 1.0f;
 static const float STEP_UP = .16f, BUMP_UP = .26f, AIR_STEP = .24f,
                    SLAM = 6.0f;  // rolls over curbs, bumps up low pads, clips onto edges in the air, bails above this wall speed
 
@@ -103,11 +103,13 @@ static const GearDef GEAR[] = {
 static const int GEAR_N = (int)(sizeof GEAR / sizeof GEAR[0]);
 static float gGearPush = 1, gGearRail = 1, gGearGrip = 1, gGearSpin = 1, gGearWet = 1;
 static void gearCalc() {
-  gGearPush = gGear[1] == 0 ? 1.05f : 1.f;
-  gGearRail = gGear[1] == 1 ? 1.12f : 1.f;
-  gGearGrip = gGear[0] == 0 ? .85f : 1.f;
-  gGearSpin = gGear[0] == 1 ? 1.08f : 1.f;
-  gGearWet = gGear[2] ? .6f : 1.f;
+
+  const auto modifiers = bloodCall<grid_gear>(gGear[0], gGear[1], gGear[2] != 0);
+  gGearPush = modifiers.push;
+  gGearRail = modifiers.rail;
+  gGearGrip = modifiers.grip;
+  gGearSpin = modifiers.spin;
+  gGearWet = modifiers.wet;
 }
 struct TrickRec {
   bool valid = false, bail = false;
@@ -213,12 +215,14 @@ struct Skater {
     const bool sw = hero.mode == PM_BOARD && stance < 0 && name.compare(0, 7, "Switch ") != 0;
     // stance outlives the board - without the mode check a car NEAR MISS would ride switch
     const std::string nm = sw ? "Switch " + name : name;
-    float k = std::max(.4f, powf(.82f, (float)std::count(recent.begin(), recent.end(), nm)));
+
+    const auto trickScore = bloodCall<grid_trick>(pts, std::count(recent.begin(), recent.end(), nm),
+                                                std::count(cb.names.begin(), cb.names.end(), nm), fresh, sw);
     recent.push_back(nm);
     if (recent.size() > 14) recent.erase(recent.begin());
-    int p = std::max(5, (int)lroundf(pts * k * (sw ? 1.1f : 1.f) / 5) * 5);
+    const int p = trickScore.points;
     cb.base += p;
-    if (fresh && std::count(cb.names.begin(), cb.names.end(), nm) < 2) cb.mult++;
+    cb.mult += trickScore.multiplier;
     cb.names.push_back(nm);
     cb.timer = COMBO_T;
     gTrickTotal++;  // stats: every trick, anywhere
@@ -227,24 +231,28 @@ struct Skater {
   }
   void bank() {
     if (!cb.on) return;
-    long v = (long)cb.base * std::max(1, cb.mult);
+
+    const auto reward = bloodCall<grid_bank>(cb.base, cb.mult);
+    const long v = reward.score;
     score += v;
     best = std::max(best, v);
     chalBank(v);  // today's challenge
-    if (v >= 500) gStylePay = v;  // Missions::step pays it as style cash when nothing else is going on
+    if (reward.style_cash) gStylePay = v;  // Missions::step pays it as style cash when nothing else is going on
     int m = cb.mult;
     lastBankT = 0;
     last.title = rec.title = comboTitle();
     last.pts = rec.pts = v;
     if (v >= 100) {
-      const char *w = v >= 20000 ? "LEGENDARY!  " : v >= 8000 ? "UNREAL!  " : v >= 2500 ? "SICK!  " : v >= 900 ? "SOLID!  " : v >= 300 ? "NICE!  " : "";
+
+      static const char *tiers[] = {"", "NICE!  ", "SOLID!  ", "SICK!  ", "UNREAL!  ", "LEGENDARY!  "};
+      const char *w = tiers[reward.tier];
       banner = m > 1 ? fmt("%s%s x %d = %s", w, commas((long)cb.base).c_str(), m, commas(v).c_str()) : fmt("%s+%s", w, commas(v).c_str());
       bannerT = 0;
       bannerKind = v >= 2500 ? 2 : 1;
     }
     if (v >= 300) snd.play(SX_BANK, .5f, 0, v >= 2500 ? 1.19f : 1);
-    if (v >= 1500)
-      life.cheer(pos, sat(v / 6000.f + .3f));
+    if (reward.cheer > 0)
+      life.cheer(pos, reward.cheer);
     else if (v >= 100)
       life.admire(pos);
     cb = Combo();
@@ -390,32 +398,20 @@ struct Skater {
     event(1);
     snd.play(SX_WHOOSH, .5f);
   }
-  void flipKey(const FlipDef &f) {  // airborne key press: start, extend to a double or triple, or keep it for the next pop
-    if (grab) {
-      flipBuf = nullptr;
-      return;
-    }  // a held grab owns the air: flip presses wait, and a buffered one is dropped
-    if (!flip) {
-      if (tl < f.dur * .40f) {
-        flipBuf = &f;
-        flipBufT = .3f;
-      } else
-        startFlip(f);
-      return;
-    }
-    float ext = f.dur * .62f;
-    if (flip == &f && flipN < 3 && flipT < flipDur * .75f && flipDur + ext - flipT < tl * 1.3f) {
-      flipN++;
-      flipDur += ext;
-      event(1);
-      snd.play(SX_WHOOSH, .5f, 0, 1.15f);
-    }
+  static int flipIndex(const FlipDef *f) {
+    for (size_t i = 0; i < std::size(FLIPS); ++i) if (f == &FLIPS[i]) return int(i);
+    return -1;
+  }
+  static const FlipDef *flipAt(int index) {
+    return index >= 0 && size_t(index) < std::size(FLIPS) ? &FLIPS[index] : nullptr;
   }
   void endFlip() {
     if (!flip) return;
-    if (fmodf(fabsf(flip->shove) * flipN * 2, 2) > .5f) boardRev = !boardRev;
+    const auto award = bloodCall<grid_board_catch>(flip->shove, flipN, flip->pts, boardRev);
+    boardRev = award.reverse;
     const char *mul[] = {"", "", "Double ", "Triple "};
-    trick(std::string(mul[flipN]) + flip->name, flip->pts * (flipN == 1 ? 1.f : flipN == 2 ? 2.4f : 4.2f));
+    if (unsigned(flipN) >= std::size(mul)) std::abort();
+    trick(std::string(mul[flipN]) + flip->name, award.points);
     airTricks++;
     flip = nullptr;
     catchT = 0;
@@ -866,14 +862,13 @@ struct Skater {
     snapO = pos - c;
     charging = false;
     crouch = 0;
-    bool slide = fabsf(a) > .72f;
     static const char *nm[] = {"50-50 Grind", "5-0 Grind", "Nosegrind", "Boardslide", "Lipslide", "Noseslide"};
-    static const float pt[] = {100, 150, 150, 160, 220, 180};
-    gType = slide ? (wantMod < 0 ? 4 : wantMod > 0 ? 5 : 3) : (wantMod < 0 ? 1 : wantMod > 0 ? 2 : 0);
-    gYaw = slide ? sgn(a) * PI / 2 : 0;
+    const auto entry = bloodCall<grid_board_rail_entry>(a, wantMod, cb.on && cb.rail == bi, cb.mult);
+    if (unsigned(entry.kind) >= std::size(nm)) std::abort();
+    gType = entry.kind;
+    gYaw = entry.yaw;
     visY += seat(gType);
-    const bool again = cb.on && cb.rail == bi;
-    trick(nm[gType], pt[gType] * (again ? .5f : 1), !again || !cb.mult);
+    trick(nm[gType], entry.points, entry.fresh);
     cb.rail = bi;
     airTricks++;
     event(2);
@@ -933,16 +928,42 @@ struct Skater {
     snd.play(SX_POP, .7f);
   }
   int scoreSpin() {
-    float deg = fabsf(spin) * 180 / PI;
-    int k = (int)((deg + 60) / 180) * 180;
-    if (k >= 180) {
-      static const float pt[] = {0, 100, 350, 800, 1400, 2200, 3200};
-      bool fs = (spin < 0) == (stance > 0);
-      trick(fmt("%s %d", fs ? "Frontside" : "Backside", k), pt[std::min(6, k / 180)]);
+    const auto award = bloodCall<grid_board_spin>(spin, stance);
+    if (award.degrees >= 180) {
+      trick(fmt("%s %d", award.front ? "Frontside" : "Backside", award.degrees), award.points);
       airTricks++;
     }
     spin = 0;
-    return k;
+    return award.degrees;
+  }
+  void boardGaps(float normalY) {
+    static_assert(std::size(GAPS) <= 32 && VK_LIMO==6 && VK_VAN==8 && VK_TRUCK==9 && VK_BUS==10);
+    static const auto bounds = [] {
+      std::array<gridlock_BoardGap,std::size(GAPS)> data{};
+      auto point = [](vec3 p) -> gridlock_BoardPoint { return {p.x,p.y,p.z}; };
+      for (size_t i=0; i<data.size(); ++i) {
+        const auto &q = GAPS[i];
+        data[i] = {point(q.a0),point(q.a1),point(q.b0),point(q.b1)};
+      }
+      return data;
+    }();
+    const float above = vert && airTricks == 0 && unsigned(vertQ)<W.sol.size() ? airTop-W.sol[vertQ].yb : 0;
+    const gridlock_BoardFlight flight{{takeoff.x,takeoff.y,takeoff.z},{pos.x,pos.y,pos.z},
+      normalY,above,airT,airTricks,over,hops,vert,popped};
+    const auto b = bloodCall<grid_board_gaps>(&flight,bounds.data(),bounds.size());
+    for (size_t i=0; i<bounds.size(); ++i) if (b.named & (1u << i)) {
+      trick(GAPS[i].name,float(GAPS[i].pts));
+      airTricks++;
+    }
+    if (b.drop) trick(b.drop==600 ? "Leap of Faith" : "Big Drop",float(b.drop)), airTricks++;
+    if (b.distance) trick(b.distance==500 ? "Airmail" : "Long Haul",float(b.distance)), airTricks++;
+    if (b.vehicle && unsigned(over)<VK_N) {
+      trick(std::string("Over a ") + VEH[over].name,float(b.vehicle));
+      airTricks++;
+    }
+    over = -1;
+    static const char *names[] = {"","Big Air","Lip Air","Big Ollie","Ollie"};
+    if (b.simple>0 && unsigned(b.simple)<std::size(names)) trick(names[b.simple],float(b.points));
   }
   void land(const Ground &g) {
     vec3 nn = g.n;
@@ -974,49 +995,20 @@ struct Skater {
     int sp = scoreSpin();
     if (fak) fakie();
     if (ts > 1.3f) yaw += wrapPi(yawOn(tv, nn) - yaw);
-    bool sketchy = off > .60f, named = false;
-    auto in = [](vec3 p, vec3 a, vec3 b) { return p.x >= a.x && p.x <= b.x && p.y >= a.y && p.y <= b.y && p.z >= a.z && p.z <= b.z; };
-    for (auto &q : GAPS)
-      if (in(takeoff, q.a0, q.a1) && in(pos, q.b0, q.b1)) {
-        trick(q.name, (float)q.pts);
-        airTricks++;
-        named = true;
-      }
-    if (const float drop = takeoff.y - pos.y, far_ = len(flat(pos - takeoff)); !named && !vert && !hops && g.n.y > .9f) {
-      if (drop > 1.8f) trick(drop > 3.4f ? "Leap of Faith" : "Big Drop", drop > 3.4f ? 600.f : 250.f), airTricks++;
-      if (popped && far_ > 9) trick(far_ > 13 ? "Airmail" : "Long Haul", far_ > 13 ? 500.f : 200.f), airTricks++;
-    }  // no name, still worth something
-    if (over >= 0 && !hops) {
-      trick(std::string("Over a ") + VEH[over].name, over == VK_BUS || over == VK_TRUCK ? 1000.f : over == VK_LIMO || over == VK_VAN ? 500.f : 300.f);
-      airTricks++;
-    }
-    over = -1;
-    if (airTricks == 0) {
-      float over = vert ? airTop - W.sol[vertQ].yb : 0;
-      if (over > .9f)
-        trick("Big Air", 120);
-      else if (over > .25f)
-        trick("Lip Air", 50);
-      else if (popped && airT > .3f)
-        trick(airT > 1.25f ? "Big Ollie" : "Ollie", airT > 1.25f ? 120.f : 25.f);
-    }
-    if (cb.on) {
-      cb.timer = std::max(.35f, COMBO_T - .18f * bare++);
-      if (sketchy) /* hopping from trick to trick gets tighter; a grind or manual resets it */ {
-        cb.base *= .8f;
-        popup("Sketchy", {1, .7f, .3f, 1}, 20, 1);
-      } else if (off < .16f && (sp >= 360 || cb.base - before >= 400)) {
-        cb.base += 50;
-        popup("Clean landing  +50", {.55f, 1, .7f, 1}, 20, 1);
-      }
-    }
+    boardGaps(g.n.y);
+    const auto landing = bloodCall<grid_board_landing>(cb.base, cb.timer, bare, cb.on, before, sp, off, ts, imp, shake);
+    cb.base = landing.base;
+    cb.timer = landing.timer;
+    bare = landing.bare;
+    if (landing.badge < 0) popup("Sketchy", {1, .7f, .3f, 1}, 20, 1);
+    if (landing.badge > 0) popup("Clean landing  +50", {.55f, 1, .7f, 1}, 20, 1);
     n = up = nn;
     st = SK_GROUND;
-    vel = norm(projPlane(yawDir(yaw), nn)) * (ts * (sketchy ? .72f : .985f));
+    vel = norm(projPlane(yawDir(yaw), nn)) * landing.speed;
     landT = 0;
-    landAmt = sat(imp / 7);
+    landAmt = landing.amount;
     snd.play(SX_LAND, .35f + .5f * landAmt, 0, r.r(.95f, 1.05f));
-    shake = std::max(shake, landAmt * .12f);
+    shake = landing.shake;
     event(3);
     if (cb.on) saveRec(false);
     vert = false;
@@ -1191,7 +1183,6 @@ struct Skater {
     float s = dot(vel, F);
     if (s < -.25f) {
       fakie();
-      F = -F;
       s = -s;
     }
     if (n.y < .985f && s < 2.2f) {
@@ -1208,110 +1199,9 @@ struct Skater {
     else if (tow >= 0)
       towed(in);
     const bool held = tow >= 0;
-    if (held) {
-      F = fwd();
-      s = len(vel);
-    }
-    bool brake = in.down[K_DOWN] && !manual;
-    float rate = lerp(3.0f, 1.65f, sat(s / 9)) * (manual ? .6f : brake ? 1.35f : 1.f);
-    if (!held) yaw += steer * rate * DT;
-    F = fwd();
-    bool wantPush = in.down[K_UP] && !charging && !manual && !held;
-    if (wantPush && s < PUSH_MAX && n.y > .8f) {
-      if (pushT < 0 || pushT > .78f) pushT = pushT < 0 ? .10f : 0;
-      float w = pushT > .18f && pushT < .48f ? 1.f : 0;
-      if (pushT >= .18f && pushT - DT < .18f) snd.play(SX_PUSH, .35f, 0, r.r(.9f, 1.1f));
-      s += (1.6f + 13.f * w) * (1 - s / PUSH_MAX) * DT * (1 - .12f * sat(gEnv.wet) * gGearWet) * gGearPush;
-      // wet pavement: the push bites less; cruiser wheels help
-    }
-    if (pushT >= 0) {
-      pushT += DT;
-      if (pushT > .78f && !wantPush) pushT = -1;
-    }
-    float drag = .16f + .0055f * s * s + (manual ? .25f : 0) + (wet > .5f ? .6f : 0) + .25f * sat(gEnv.wet) * gGearWet;
-    if (brake) {
-      drag += 8.5f * (1 - .35f * sat(gEnv.wet) * gGearWet);  // braking slips on a wet street
-      brakeT = .1f;
-      pushT = -1;
-    }
-    brakeT -= DT;
-    if (!held) {
-      s = fabsf(s) > drag * DT ? s - sgn(s) * drag * DT : 0;
-      vel = F * s;
-    }
-    // charge and pop
-    if (in.down[K_OLLIE]) {
-      charging = true;
-      crouch = std::min(1.f, crouch + DT / .38f);
-      pushT = -1;
-    }
-    flipBufT -= DT;
-    const FlipDef *fl = flipBufT > 0 ? flipBuf : nullptr;
-    flipBuf = nullptr;
-    for (auto &f : FLIPS)
-      if (in.hit[f.k]) fl = &f;
-    if (fl) {
-      pop(std::max(crouch, .62f));
-      startFlip(*fl);
-      return;
-    }
-    if (charging && !in.down[K_OLLIE]) {
-      pop(crouch);
-      return;
-    }
-    if (popBufT > 0) {
-      pop(.4f);
-      return;
-    }
-    // manual
-    if (!in.down[K_MANUAL]) manDead = false;
-    if (in.down[K_MANUAL] && !manDead && !held && s > 1.2f) {
-      if (!manual) {
-        manual = true;
-        mBalV = 0;
-        mT = tired * .6f;
-        bare = 0;
-        mBal = r.r(-.06f, .06f);
-        manW = in.down[K_UP];
-        manS = in.down[K_DOWN];
-        manNose = in.down[K_UP] && !in.down[K_DOWN];  // W as it starts: nose manual, the harder one
-        if (manNew) {
-          beginRec();
-          trick(manNose ? "Nose Manual" : "Manual", manNose ? 100 : 80);
-          event(2);
-          manNew = false;
-        }
-      }
-    } else if (manual) {
-      manual = false;
-      if (cb.on) {
-        cb.timer = COMBO_T;
-        saveRec(false);
-      }
-    }
-    if (manual) {
-      manW = manW && in.down[K_UP];
-      manS = manS && in.down[K_DOWN];
-      mT += DT;
-      tired += DT;
-      float in_ = (in.down[K_UP] && !manW ? 1.f : 0) - (in.down[K_DOWN] && !manS ? 1.f : 0);
-      mBalV = damp(mBalV, wobble(mBal, mT, manNose ? 3.7f : 3.1f) * (manNose ? 1.16f : 1) * gGearGrip, 6, DT);
-      mBal += (mBalV + in_ * 2.1f) * DT;
-      if (cb.on) {
-        cb.base += (manNose ? 130.f : 110.f) * stale() * DT;
-        cb.timer = COMBO_T;
-      }
-      if (fabsf(mBal) > 1) {
-        manual = false;
-        manDead = true;
-        vel *= .7f;
-        popup(manNose ? "Lost the nose manual" : "Lost the manual", {1, .7f, .3f, 1}, 20, 1);
-        if (cb.on) {
-          cb.timer = .4f;
-          saveRec(false);
-        }
-      }
-    }
+    if (held) s = len(vel);
+    bool wantPush = false;
+    if (boardRoll(in, held, s, wantPush)) return;
     // move: roll over curbs, bump up single low steps, slide along or bounce off walls (pushing against one turns the board around), slam when too fast
     vec3 p = pos + vel * DT, dir = norm(flat(vel)), a = p + dir * .27f, wn;
     float step = STEP_UP;
@@ -1388,10 +1278,115 @@ struct Skater {
     }
   }
   float stale() const { return std::min(1.f, 5 / std::max(tired, 5.f)); }  // balancing on and on pays less and less
-  // Balance drift: nearly calm for the first two seconds, a real fight after four.
-  float wobble(float b, float t, float ph) const {
-    float k = std::max(0.f, t - 1.2f);
-    return b * (.45f + .34f * k) + (sinf(t * 2.7f + ph) * .55f + sinf(t * 5.9f + ph * 2) * .35f) * (.16f + .17f * k);
+  // Keep the host effect order. In particular, push sound pitch consumes one draw
+  // before manual balance is initialized, and trick() may clear tired.
+  bool boardRoll(const Input &in, bool held, float &s, bool &wantPush) {
+    int pressed = -1;
+    for (size_t i=0; i<std::size(FLIPS); ++i) if (in.hit[FLIPS[i].k]) pressed = int(i);
+    gridlock_BoardRoll roll{s, yaw, pushT, brakeT, crouch, flipBufT, charging, manDead};
+    const gridlock_BoardGroundKeys keys{in.down[K_UP], in.down[K_DOWN], in.down[K_OLLIE], in.down[K_MANUAL],
+      pressed, flipIndex(flipBuf), popBufT, steer, n.y, wet, gEnv.wet, gGearWet, gGearPush, held, manual};
+    bloodCall<grid_board_roll>(&roll,&keys);
+    yaw = roll.yaw;
+    s = roll.speed;
+    pushT = roll.push;
+    brakeT = roll.brake;
+    charging = roll.charging;
+    crouch = roll.crouch;
+    flipBufT = roll.flip_buffer;
+    flipBuf = nullptr;
+    manDead = roll.manual_dead;
+    wantPush = roll.wants_push;
+    if (roll.push_sound) snd.play(SX_PUSH, .35f, 0, r.r(.9f, 1.1f));
+    if (!held) vel = fwd() * s;
+    if (roll.pop >= 0) {
+      pop(roll.pop);
+      if (const auto *f = flipAt(roll.flip)) startFlip(*f);
+      return true;
+    }
+    if (roll.manual_action > 0) {
+      manual = true;
+      mBalV = 0;
+      mT = tired * .6f;
+      bare = 0;
+      mBal = r.r(-.06f, .06f);
+      manW = in.down[K_UP];
+      manS = in.down[K_DOWN];
+      manNose = roll.manual_action == 2;
+      if (manNew) {
+        beginRec();
+        trick(manNose ? "Nose Manual" : "Manual", manNose ? 100 : 80);
+        event(2);
+        manNew = false;
+      }
+    } else if (roll.manual_action < 0) {
+      manual = false;
+      if (cb.on) {
+        cb.timer = COMBO_T;
+        saveRec(false);
+      }
+    }
+    if (manual && boardBalance(in,false)) {
+      manual = false;
+      manDead = true;
+      vel *= .7f;
+      popup(manNose ? "Lost the nose manual" : "Lost the manual", {1, .7f, .3f, 1}, 20, 1);
+      if (cb.on) {
+        cb.timer = .4f;
+        saveRec(false);
+      }
+    }
+    return false;
+  }
+  bool boardBalance(const Input &in, bool grinding) {
+    float &angle = grinding ? bal : mBal, &rate = grinding ? balV : mBalV, &elapsed = grinding ? gT : mT;
+    gridlock_BoardBalance b{angle,rate,elapsed,tired,cb.base,cb.timer,manW,manS};
+    const bool lost = bloodCall<grid_board_balance>(&b,grinding?rail:-1,gType>=3,steer,gGearGrip,
+                                                       in.down[K_UP],in.down[K_DOWN],manNose,grinding || cb.on);
+    angle = b.value;
+    rate = b.velocity;
+    elapsed = b.time;
+    tired = b.tired;
+    cb.base = b.base;
+    cb.timer = b.timer;
+    manW = b.lock_up;
+    manS = b.lock_down;
+    return lost;
+  }
+  void boardAir(const Input &in) {
+    gridlock_BoardFlipKey keys[std::size(FLIPS)];
+    for (size_t i=0; i<std::size(FLIPS); ++i) keys[i] = {FLIPS[i].dur, in.hit[FLIPS[i].k]};
+    gridlock_BoardAir a{yaw,spin,spinV,aimYaw,steer,gGearSpin,len(vel),tl,airT,align,charging,
+      flipIndex(flip),flipIndex(flipBuf),flipN,flipT,flipDur,flipBufT,popBufT,grab,grabT,grabScored,catchT};
+    bloodCall<grid_board_air>(&a,keys,std::size(keys),in.down[K_OLLIE],in.down[K_INDY],in.down[K_METHOD],wantMod);
+    yaw = a.yaw;
+    spin = a.spin;
+    spinV = a.spin_v;
+    align = a.align;
+    charging = a.charging;
+    flip = flipAt(a.flip);
+    flipBuf = flipAt(a.buffered);
+    flipN = a.turns;
+    flipT = a.flip_time;
+    flipDur = a.duration;
+    flipBufT = a.buffer_time;
+    popBufT = a.pop_time;
+    if (a.sound) {
+      event(1);
+      snd.play(SX_WHOOSH, .5f, 0, a.sound == 1 ? 1.f : 1.15f);
+    }
+    if (a.complete) endFlip();
+    catchT = a.catch_time;
+    grab = a.grab;
+    grabT = a.held;
+    grabScored = a.scored;
+    if (a.award) {
+      static const char *gn[] = {"", "Indy Grab", "Method", "Nosegrab", "Tailgrab", "Crail Grab", "Stalefish"};
+      if (unsigned(a.award) >= std::size(gn)) std::abort();
+      trick(gn[a.award], a.points);
+      airTricks++;
+    }
+    if (a.extra != 0) cb.base += a.extra;
   }
   void air_(const Input &in) {
     airT += DT;
@@ -1401,55 +1396,7 @@ struct Skater {
     if (vert) vertPath(in.down[K_DOWN]);
     wantMod = in.down[K_UP] ? 1 : in.down[K_DOWN] ? -1 : 0;
     float rt = vert ? 9 : seekRail();
-    // spin with A / D; let go and the board lines itself up for the landing
-    spinV = damp(spinV, steer * SPIN_RATE * gGearSpin, 11, DT);
-    yaw += spinV * DT;
-    spin += spinV * DT;
-    bool idle_ = fabsf(steer) < .3f;
-    if (!idle_)
-      align = false;
-    else if ((align || tl < .45f) && len(vel) > .8f) {
-      float d = wrapPi(aimYaw - yaw);
-      if (fabsf(d) > PI * (align ? .55f : .5f)) d = wrapPi(d + PI);
-      d *= 1 - expf(-6.5f * DT);
-      yaw += d;
-      if (!align) spin += d;
-    }
-    // flips and grabs
-    flipBufT -= DT;
-    popBufT -= DT;
-    if (in.down[K_OLLIE])
-      charging = true;
-    else if (charging) {
-      charging = false;
-      popBufT = .16f;
-    }
-    if (!grab)
-      for (auto &f : FLIPS)
-        if (in.hit[f.k]) flipKey(f);
-    if (flip) {
-      flipT += DT * clampf((flipDur - flipT) / std::max(tl - .03f, .05f), 1, 1.35f);
-      if (flipT >= flipDur) endFlip();
-    }
-    catchT += DT;
-    // The lean keys pick which end of the board the hand takes: W nose, S tail.
-    int gk = in.down[K_INDY] ? (wantMod > 0 ? 3 : wantMod < 0 ? 4 : 1)
-                             : in.down[K_METHOD] ? (wantMod > 0 ? 5 : wantMod < 0 ? 6 : 2) : 0;
-    if (gk && !flip && airT > .06f && (tl > .16f || grab)) {
-      if (!grab) grabT = 0;
-      grab = gk;  // the lean keys steer the hand while the grab is held
-      grabT += DT;
-      if (!grabScored && grabT > .12f) {
-        grabScored = true;
-        static const char *gn[] = {"", "Indy Grab", "Method", "Nosegrab", "Tailgrab", "Crail Grab", "Stalefish"};
-        static const float gp[] = {0, 120.f, 160.f, 150.f, 150.f, 200.f, 200.f};
-        trick(gn[grab], gp[grab]);
-        airTricks++;
-      }
-      if (grabScored) cb.base += 260 * DT;
-      if (tl < .10f) grab = 0;
-    } else
-      grab = 0;
+    boardAir(in);
     // move
     vec3 p = pos + vel * DT, wn;
     int qi = vert ? vertQ : quarterAt(p);
@@ -1501,24 +1448,18 @@ struct Skater {
       toAir(false);
       return;
     }  // a car has knocked it over
-    gT += DT;
-    tired += DT;
     q.at(gs, &d);
     d = d * gdir;
-    gv += -GRAV * d.y * DT - (q.surf == SF_METAL ? .45f : 1.0f) * DT * (1 - .3f * sat(gEnv.wet)) / gGearRail;
-    // wet rails run fast; hard wheels faster still
-    gs += gv * gdir * DT;
+    const auto travel = bloodCall<grid_board_rail>(gs,gv,d.y,gdir,q.surf == SF_METAL,gEnv.wet,gGearRail);
+    gs = travel.position;
+    gv = travel.speed;
     snapO = damp(snapO, {0, 0, 0}, 16, DT);
     pos = q.at(gs, &d) + snapO;
     d = d * gdir;
     vel = d * gv;
     yaw += wrapPi(atan2f(d.z, d.x) + gYaw - yaw) * (1 - expf(-16 * DT));
     n = up = norm(cross(cross(d, vec3{0, 1, 0}), d));
-    cb.base += (gType >= 3 ? 190 : 150) * stale() * DT;
-    cb.timer = COMBO_T;
-    balV = damp(balV, wobble(bal, gT, (float)rail), 6, DT);
-    bal += (balV + steer * 2.4f) * DT;
-    if (fabsf(bal) > 1) {
+    if (boardBalance(in,true)) {
       vel += norm(cross(d, vec3{0, 1, 0})) * sgn(bal) * 2.f;
       bail("Lost balance!");
       return;
@@ -1546,22 +1487,25 @@ struct Skater {
   }
   void step(const Input &in) {
     tick++;
-    float want = (in.down[K_RIGHT] ? 1.f : 0) - (in.down[K_LEFT] ? 1.f : 0);
-    steer = damp(steer, want, 13, DT);
-    landT += DT;
-    bannerT += DT;
-    lastBankT += DT;
-    visY = damp(visY, 0, 16, DT);
-    shake = damp(shake, 0, 5, DT);
-    fade = std::min(1.f, fade + DT * 3.2f);
-    pitchV = damp(pitchV, 0, 7.5f, DT);
+    bool getUp = false;
+    if (st == SK_BAIL) for (int k=K_UP; k<=K_MANUAL; ++k) getUp |= in.hit[k];
+    gridlock_BoardTick clock{steer,landT,bannerT,lastBankT,visY,shake,fade,pitchV,resetT,bailT};
+    bloodCall<grid_board_tick>(&clock,in.down[K_RIGHT],in.down[K_LEFT],in.hit[K_RESET],st==SK_BAIL,getUp);
+    steer = clock.steer;
+    landT = clock.landed;
+    bannerT = clock.banner;
+    lastBankT = clock.banked;
+    visY = clock.visual;
+    shake = clock.shake;
+    fade = clock.fade;
+    pitchV = clock.pitch;
+    resetT = clock.reset;
     for (auto &p : pops) p.t += DT;
     while (!pops.empty() && pops[0].t > pops[0].life) pops.erase(pops.begin());
-    resetT += DT;
     if (in.hit[K_RESET]) {
       vec3 p = pos;
       float y = yaw;
-      if (resetT < 2.5f && sidewalk(p, y))
+      if (clock.sidewalk && sidewalk(p, y))
         respawn(p, y);
       else
         respawnNear();
@@ -1569,14 +1513,11 @@ struct Skater {
       return;
     }                     // R: back a second; twice: to the street
     if (st == SK_BAIL) {  // the recording follows the tumble; any skate key gets up early
-      bailT += DT;
+      bailT = clock.tumble;
       ragdoll();
-      if (bailT < 1.3f && last.bail) last.t1 = tick;
-      if (bailT > .9f && bailT < 1.9f)
-        for (int k = K_UP; k <= K_MANUAL; k++)
-          if (in.hit[k]) bailT = 1.9f;
-      if (bailT > 1.9f) fade = std::max(0.f, fade - DT * 8);
-      if (bailT > 2.2f) respawnNear();
+      if (clock.recording && last.bail) last.t1 = tick;
+      bailT = clock.bail;
+      if (clock.respawn) respawnNear();
       return;
     }
     if (st == SK_GROUND)

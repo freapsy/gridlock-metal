@@ -1,0 +1,160 @@
+namespace gridlock
+
+// Player::driving. Keep the existing keyboard/stick arbitration in the input
+// layer. The direction selects a pedal, trigger travel scales its strength.
+@repr(C) pub struct VehicleIntent {
+    speed: f32 = 0.0
+    direction: f32 = 0.0
+    steering: f32 = 0.0
+    gas: f32 = 0.0
+    brake: f32 = 0.0
+    ignition: f32 = 0.0
+    door: f32 = 0.0
+    dead: bool = false
+    handbrake: bool = false
+    horn_down: bool = false
+    horn_hit: bool = false
+    police: bool = false
+}
+@repr(C) pub struct VehicleCommand {
+    ignition: f32
+    door: f32
+    throttle: f32
+    brake: f32
+    steer: f32
+    hand: bool
+    jump: bool
+    horn: bool
+    beep: bool
+    toggle_siren: bool
+}
+@export("grid_vehicle_input")
+pub fn vehicle_input(t: VehicleIntent, dt: f32) -> VehicleCommand {
+    vehicle_command(t, dt)
+}
+
+priv fn vehicle_command(t: VehicleIntent, dt: f32) -> VehicleCommand {
+    let ignition = maxf(0.0, t.ignition - dt)
+    let door = dyn_sign(t.door) * maxf(0.0, dt.fma(-3.6, dyn_abs(t.door)))
+    let blocked = ignition > 0.0 || t.dead
+    let throttle = 0.0f32
+    let brake = 0.0f32
+    if !blocked && t.direction > 0.0 {
+        // The accelerator first stops a car rolling backwards. Positive
+        // trigger travel affects propulsion only, not this braking action.
+        if t.speed < -1.5 { brake = 1.0 }
+        else { throttle = if t.gas > 0.0 { t.gas } else { 1.0 } }
+    } else if !blocked && t.direction < 0.0 {
+        let amount = if t.brake > 0.0 { t.brake } else { 1.0 }
+        if t.speed > 1.2 { brake = amount } else { throttle = -amount }
+    }
+    let horn = t.horn_down && !t.police
+    VehicleCommand {
+        ignition: ignition, door: door, throttle: throttle, brake: brake, steer: t.steering,
+        hand: blocked || t.handbrake, jump: t.handbrake,
+        horn: horn, beep: horn && t.horn_hit, toggle_siren: t.police && t.horn_hit
+    }
+}
+
+// Garage::step, after upkeep. Only simulated cars can fall asleep. Two-
+// wheelers still update the idle clock and discard stale driver input.
+@repr(C) pub struct VehicleActivity {
+    velocity: DynamicsVec
+    angular: DynamicsVec
+    up_y: f32 = 1.0
+    driver: i32 = 0
+    throttle: f32 = 0.0
+    brake: f32 = 0.0
+    steering: f32 = 0.0
+    idle: f32 = 0.0
+    rpm: f32 = 0.0
+    lights: i32 = 0
+    stuck: f32 = 0.0
+    horn: bool = false
+    jump: bool = false
+    soft: bool = false
+    supported: bool = false
+    car: bool = true
+    engine: bool = false
+    lamps: bool = false
+}
+@repr(C) pub struct VehicleRest {
+    idle: f32
+    rpm: f32
+    lights: i32
+    clear_input: bool
+    sleeping: bool
+    park: bool
+}
+@export("grid_vehicle_rest")
+pub fn vehicle_rest(t: VehicleActivity, dt: f32) -> VehicleRest needs { Math } {
+    let empty = t.driver == -1
+    let requested = t.soft || (!empty && (dyn_abs(t.throttle) > 0.02 || t.jump ||
+                    (t.driver == 0 && dyn_abs(t.steering) > 0.02)))
+    let idle = 0.0f32
+    if !requested && (t.idle > 0.0 || t.supported || t.up_y < 0.5 || !t.car) &&
+       Math.sqrt(dyn_dot(t.velocity, t.velocity)) < 0.09 &&
+       Math.sqrt(dyn_dot(t.angular, t.angular)) < 0.09 {
+        idle = t.idle + dt
+    }
+    let sleeping = t.car && idle > 0.8
+    let rpm = t.rpm
+    let lights = t.lights
+    if sleeping {
+        rpm = dyn_damp(rpm, if t.engine { 850.0 } else { 0.0 }, 8.0, dt)
+        // Retain every other lamp. A driverless car has already released
+        // the pedals and horn, but a stuck horn remains audible.
+        lights = lights & ~67
+        if !empty && t.brake > 0.1 { lights |= 2 }
+        if (!empty && t.horn) || t.stuck > 0.0 { lights |= 64 }
+        if t.lamps && t.engine { lights |= 1 }
+    }
+    VehicleRest { idle: idle, rpm: rpm, lights: lights, clear_input: empty,
+                  sleeping: sleeping, park: sleeping && empty }
+}
+
+test "direction changes apply the right pedal and preserve analog travel" {
+    let t = VehicleIntent { direction: -1.0, brake: 0.4, speed: 1.21 }
+    let stop = vehicle_input(t, 0.01)
+    assert stop.throttle == 0.0 && stop.brake == 0.4
+    t.speed = 1.2
+    let reverse = vehicle_input(t, 0.01)
+    assert reverse.throttle == -0.4 && reverse.brake == 0.0
+    t.direction = 1.0
+    t.speed = -1.51
+    t.gas = 0.3
+    assert vehicle_input(t, 0.01).brake == 1.0
+    t.speed = -1.5
+    assert vehicle_input(t, 0.01).throttle == 0.3
+}
+
+test "ignition and siren respect held input and rising edges" {
+    let t = VehicleIntent { direction: 1.0, ignition: 0.5, police: true, horn_hit: true, horn_down: true }
+    let locked = vehicle_input(t, 0.25)
+    assert locked.hand && !locked.jump && locked.throttle == 0.0 && locked.toggle_siren && !locked.beep
+    t.ignition = locked.ignition
+    t.horn_hit = false
+    let start = vehicle_input(t, 0.25)
+    assert !start.hand && start.throttle == 1.0 && !start.toggle_siren && !start.horn
+}
+
+test "steering wakes a player car and empty vehicles discard stale controls" {
+    provide { Math } {
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let t = VehicleActivity { velocity: zero, angular: zero, idle: 0.8, steering: 0.03, horn: true, brake: 1.0, lights: 255 }
+        assert !vehicle_rest(t, 0.01).sleeping
+        t.driver = 1
+        let npc = vehicle_rest(t, 0.01)
+        assert npc.sleeping && !npc.park && npc.lights == 254
+        t.driver = -1
+        t.throttle = 1.0
+        let parked = vehicle_rest(t, 0.01)
+        assert parked.park && parked.clear_input && parked.lights == 188
+        t.soft = true
+        assert vehicle_rest(t, 0.01).idle == 0.0
+        t.soft = false
+        t.car = false
+        let bike = vehicle_rest(t, 0.01)
+        assert !bike.sleeping && bike.clear_input
+    }
+}

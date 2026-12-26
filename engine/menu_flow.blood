@@ -1,0 +1,334 @@
+namespace gridlock
+
+// The title and pause screens share action IDs. Captions change with context
+// while the ID remains stable for keyboard, pointer and controller input.
+@derive(Copy)
+@repr(C) pub struct FrontContext {
+    title: bool, saved: bool, lost: bool, job: bool, war: bool, block: bool
+}
+@derive(Copy)
+@repr(C) pub struct FrontList {
+    count: i32 = 0
+    ids: [i32; 9] = [0; 9]
+    labels: [i32; 9] = [0; 9]
+    notes: [i32; 9] = [0; 9]
+}
+priv fn front_entries(c: FrontContext) -> FrontList {
+    if !c.title { return FrontList { count: 9, ids: [0, 1, 9, 8, 10, 2, 3, 4, 5] } }
+    if c.saved { return FrontList { count: 8, ids: [6, 7, 8, 10, 9, 2, 4, 5, 0] } }
+    FrontList { count: 7, ids: [0, 8, 10, 9, 2, 4, 5, 0, 0] }
+}
+priv fn front_listing(c: FrontContext, home: bool, selected: i32, asked: bool) -> FrontList {
+    let list = front_entries(c)
+    for i in 0u64..list.count.to_u64() {
+        let id = list.ids[i]
+        let label = id
+        if id == 0 && c.title { label = 11 }
+        if id == 9 && c.title { label = 12 }
+        if id == 8 && c.war && !c.title { label = 13 }
+        if id == 10 && c.block && !c.title { label = 14 }
+        if id == 7 && asked { label = 15 }
+        if id == 5 && !c.title && asked { label = if c.lost { 16 } else { 17 } }
+        list.labels[i] = label
+        if home {
+            let restricted = (id == 8 && !c.war) || (id == 10 && !c.block) || id == 9
+            if restricted && !c.title && c.job && i.to_i32() == selected { list.notes[i] = 1 }
+            else if id == 6 { list.notes[i] = 2 }
+            else if asked && id == 7 { list.notes[i] = 3 }
+            else if asked && id == 5 && !c.title {
+                list.notes[i] = if c.lost { 4 } else if c.job { 5 } else { 6 }
+            }
+        }
+    }
+    list
+}
+@export("grid_front_list")
+pub fn front_list(c: FrontContext, home: bool, selected: i32, asked: bool) -> FrontList {
+    front_listing(c, home, selected, asked)
+}
+
+// One decision per non-map frame. The host performs ordered callbacks only
+// after this completes. A quit prompt and a request to quit are distinct.
+@derive(Copy)
+@repr(C) pub struct FrontInput {
+    page: i32, tab: i32, opt: i32, tabs: i32, places: i32, at: i32
+    moved: bool, click: bool, left: bool, quit: bool
+}
+@derive(Copy)
+@repr(C) pub struct FrontAction {
+    tab: i32, opt: i32, quit: bool
+    ticks: i32 = 0
+    go: i32 = -1
+    delta: i32 = 0
+    schedule: i32 = 0
+    choose: bool = false
+    resume: bool = false
+    restore: bool = false
+    restart: bool = false
+    put: bool = false
+    stop_war: bool = false
+    stop_block: bool = false
+    start_war: bool = false
+    start_block: bool = false
+    map: bool = false
+    begin_place: bool = false
+    chart: bool = false
+}
+priv fn front_flow(mut cursor: MenuSelection, c: FrontContext, p: FrontInput, hit: [bool]) -> FrontAction {
+    let a = FrontAction { tab: p.tab, opt: p.opt, quit: p.quit }
+    if hit.len() < K_COUNT || p.page == 4 { return a }
+    let ok = hit[K_OK] || hit[K_OLLIE] || hit[K_ACT]
+    let esc = hit[K_PAUSE] || (p.page != 0 && hit[K_HELP])
+    let dy = axis(hit[K_DOWN], hit[K_UP])
+    if p.page != 0 {
+        let page = steer_page(PageInput {
+            page: p.page, tab: p.tab, opt: p.opt, tabs: p.tabs,
+            count: if p.page == PAGE_PLACES { p.places } else { 17 },
+            dx: axis(hit[K_RIGHT], hit[K_LEFT]), dy: dy, at: p.at,
+            moved: p.moved, click: p.click, ok: ok, esc: esc, left: p.left
+        })
+        a.tab = page.tab
+        a.opt = page.opt
+        a.ticks = page.ticks
+        a.begin_place = page.begin_place
+        a.chart = page.chart
+        a.delta = page.delta
+        if page.home { a.go = 0 }
+        return a
+    }
+
+    let list = front_entries(c)
+    if cursor.sel < 0 { cursor.sel = 0 }
+    let pick = home_pick(mut cursor, list.count, c.title, dy, p.at, p.moved, p.click, ok, esc)
+    a.ticks = pick.ticks
+    a.choose = pick.choose
+    a.resume = pick.resume
+    if !pick.choose { return a }
+    let id = list.ids[cursor.sel.to_u64()]
+    if id == 0 { a.resume = true }
+    else if id == 1 { a.map = true }
+    else if id == 2 { a.go = PAGE_KEYS }
+    else if id == 3 { a.go = 3 }
+    else if id == 4 { a.go = PAGE_OPTIONS }
+    else if id == 6 {
+        a.restore = true
+        a.resume = true
+    } else if id == 7 {
+        a.restart = cursor.asked
+        a.resume = cursor.asked
+        cursor.asked = true
+    } else if id == 5 {
+        a.quit = c.title || cursor.asked
+        cursor.asked = true
+    } else if id == 9 {
+        if c.title || !c.job { a.go = PAGE_PLACES }
+    } else if id == 8 || id == 10 {
+        let war = id == 8
+        if (war && c.war) || (!war && c.block) {
+            a.stop_war = war
+            a.stop_block = !war
+            a.resume = true
+        } else if c.title || !c.job {
+            a.restore = c.title && c.saved
+            a.put = !c.title
+            a.start_war = !c.title && war
+            a.stop_block = a.start_war
+            a.start_block = !c.title && !war
+            a.schedule = id
+            a.resume = true
+        }
+    }
+    a
+}
+@export("grid_front_flow")
+pub fn front_step(mut cursor: MenuSelection, c: FrontContext, p: FrontInput, hit: [bool]) -> FrontAction {
+    front_flow(mut cursor, c, p, hit)
+}
+
+// Load once, so drawing seventeen rows does not cross the ABI seventeen times.
+@repr(C) pub struct FrontRules {
+    order: [i32; 17] = [4, 15, 16, 5, 6, 7, 8, 10, 9, 14, 11, 12, 13, 0, 1, 2, 3]
+    speed: [f32; 5] = [0.5, 0.75, 1.0, 1.4, 2.0]
+    width: [i32; 4] = [1600, 1600, 1920, 2560]
+    density: [f32; 4] = [0.0, 0.5, 1.0, 1.6]
+}
+@export("grid_front_rules")
+pub fn front_rules() -> FrontRules { FrontRules {} }
+
+@derive(Copy)
+@repr(C) pub struct FrontClimate {
+    time: f32, rain: f32, wet: f32, fog: f32
+}
+priv fn front_toward(value: f32, target: f32, rate: f32, dt: f32) -> f32 {
+    if value < target {
+        let next = rate.fma(dt, value)
+        if target < next { target } else { next }
+    } else {
+        let next = (-rate).fma(dt, value)
+        if target > next { target } else { next }
+    }
+}
+priv fn front_weather(s: FrontClimate, sky: i32, dt: f32) -> FrontClimate {
+    let out = s
+    out.time += dt
+    if sky != 0 {
+        out.rain = front_toward(s.rain, if sky == 2 { 0.85 } else { 0.0 }, 0.25, dt)
+        out.wet = front_toward(s.wet, if sky == 2 { 1.0 } else { 0.0 }, if sky == 2 { 0.1 } else { 0.03 }, dt)
+        out.fog = front_toward(s.fog, if sky == 3 { 0.75 } else { 0.0 }, 0.15, dt)
+    }
+    out
+}
+@export("grid_front_weather")
+pub fn front_climate(s: FrontClimate, sky: i32, dt: f32) -> FrontClimate {
+    front_weather(s, sky, dt)
+}
+
+test "front pauses cannot start a second activity during a job" {
+    let cursor = MenuSelection { sel: 3, asked: false }
+    let c = FrontContext { title: false, saved: true, lost: false, job: true, war: false, block: true }
+    let p = FrontInput { page: 0, tab: 0, opt: 0, tabs: 9, places: 8, at: -1,
+                         moved: false, click: false, left: false, quit: false }
+    let hit = [false; 44]
+    hit[K_OK] = true
+    let blocked = front_flow(mut cursor, c, p, hit)
+    assert blocked.choose && !blocked.resume && !blocked.put && !blocked.start_war
+    cursor.sel = 4
+    let stop = front_flow(mut cursor, c, p, hit)
+    assert stop.stop_block && stop.resume && !stop.put
+    cursor.sel = 8
+    let first = front_flow(mut cursor, c, p, hit)
+    assert cursor.asked && !first.quit
+    hit[K_PAUSE] = true
+    let exit = front_flow(mut cursor, c, p, hit)
+    assert !exit.quit && exit.resume && !exit.choose
+}
+test "front weather stays manual at sky zero and stops at target" {
+    let s = FrontClimate { time: 1.0, rain: 0.2, wet: 0.9, fog: 0.2 }
+    let hold = front_weather(s, 0, 30.0)
+    assert hold.time == 31.0 && hold.rain == s.rain && hold.fog == s.fog
+    let storm = front_weather(s, 2, 30.0)
+    assert storm.rain == 0.85 && storm.wet == 1.0 && storm.fog == 0.0
+}
+
+// Tally storage survives the frame. The host resolves cars while they are
+// valid and passes one event slice per tick, never one call per event.
+@repr(C) pub struct FrontTotals {
+    way: [f64; 4] = [0.0; 4]
+    stolen: i32 = 0, crashes: i32 = 0, wrecks: i32 = 0, busts: i32 = 0, wipes: i32 = 0
+    air: f32 = 0.0, top: f32 = 0.0
+    earned: i64 = 0, cashWas: i64 = 40
+    secs: f64 = 0.0
+    airT: f32 = 0.0, hitT: f32 = 9.0
+    takenVeh: i32 = -1, takenGen: u32 = 0
+    seeded: bool = false
+}
+@derive(Copy)
+@repr(C) pub struct FrontMotion {
+    cash: i64, mode: i32, vehicle: i32
+    dt: f32, distance: f32, speed: f32, vehicle_speed: f32
+    board_air: bool, contact: bool
+}
+@derive(Copy)
+@repr(C) pub struct FrontRecord {
+    kind: i32, who: i32, by: i32, mag: f32, generation: u32
+}
+priv fn front_tally_step(mut q: FrontTotals, m: FrontMotion, events: [FrontRecord]) {
+    q.secs += m.dt.to_f64()
+    q.hitT += m.dt
+    if q.seeded && m.distance < 3.0 {
+        let i = if m.mode == PM_BOARD { 1u64 } else if m.mode == PM_CAR { 2u64 }
+                else if m.mode == PM_BIKE { 3u64 } else { 0u64 }
+        q.way[i] += m.distance.to_f64()
+    }
+    q.seeded = true
+    if m.cash > q.cashWas { q.earned += m.cash - q.cashWas }
+    q.cashWas = m.cash
+    let riding = m.mode == PM_CAR || m.mode == PM_BIKE
+    let mph = m.speed * 2.237
+    if riding && mph > q.top { q.top = mph }
+    for i in 0u64..events.len() {
+        let e = events[i]
+        if e.kind == 6 && e.by == 0 && e.who >= 0 && (e.who != q.takenVeh || e.generation != q.takenGen) {
+            q.stolen += 1
+            q.takenVeh = e.who
+            q.takenGen = e.generation
+        }
+        if e.kind == 0 && riding && e.who == m.vehicle && e.mag > 4.0 && q.hitT > 0.8 {
+            q.crashes += 1
+            q.hitT = 0.0
+        }
+        if e.kind == 10 && e.by == 0 { q.wrecks += 1 }
+        if e.kind == 14 { q.wipes += 1 }
+        if e.kind == 15 { q.busts += 1 }
+    }
+    let air = if m.mode == PM_BOARD { m.board_air }
+              else { riding && m.vehicle >= 0 && !m.contact && m.vehicle_speed > 3.0 }
+    if air {
+        q.airT += m.dt
+        if q.airT > 0.35 && q.airT > q.air { q.air = q.airT }
+    } else { q.airT = 0.0 }
+}
+@export("grid_front_tally")
+pub fn front_tally(mut q: FrontTotals, m: FrontMotion, events: [FrontRecord]) {
+    front_tally_step(mut q, m, events)
+}
+
+test "front tally ignores teleports and repeated entry into the same generation" {
+    let q = FrontTotals {}
+    let m = FrontMotion { cash: 60, mode: PM_BIKE, vehicle: 1, dt: 0.35, distance: 3.0,
+                          speed: 10.0, vehicle_speed: 4.0, board_air: false, contact: false }
+    let e = FrontRecord { kind: 6, who: 1, by: 0, mag: 0.0, generation: 1 }
+    front_tally_step(mut q, m, [e, e])
+    assert q.stolen == 1 && q.air == 0.0 && q.earned == 20
+    e.generation = 2
+    front_tally_step(mut q, m, [e])
+    assert q.air == 0.7 && q.way[3] == 0.0 && q.earned == 20 && q.stolen == 2
+}
+
+// Front storage shared with the host. A fresh pause clears the highlighted
+// row. Opening the map must instead retain the row for the return path.
+@repr(C) pub struct FrontNavigation {
+    opt: i32 = 0, tab: i32 = 0, pageT: f32 = 0.0
+    title: bool = true, direct: bool = false, quit: bool = false
+}
+@repr(C) pub struct FrontArrival {
+    page: i32, hide_help: bool = false, open_map: bool = false
+}
+priv fn front_arrive(mut s: FrontNavigation, mut cursor: MenuSelection, request: i32, guide: i32, tabs: i32) -> FrontArrival {
+    let a = FrontArrival { page: request }
+    if request < 0 {
+        s.title = false
+        s.direct = request == -3
+        if request == -1 {
+            cursor.sel = 0
+            a.page = 0
+            a.hide_help = true
+        } else {
+            a.page = 4
+            a.open_map = true
+        }
+    }
+    s.pageT = 0.0
+    s.opt = 0
+    cursor.asked = false
+    if a.page == PAGE_KEYS {
+        s.tab = if s.title || tabs <= 0 { 0 } else { guide % tabs }
+    }
+    a
+}
+@export("grid_front_enter")
+pub fn front_enter(mut s: FrontNavigation, mut cursor: MenuSelection,
+                   request: i32, guide: i32, tabs: i32) -> FrontArrival {
+    front_arrive(mut s, mut cursor, request, guide, tabs)
+}
+test "direct map retains selection but fresh pause starts at resume" {
+    let cursor = MenuSelection { sel: 4, asked: true }
+    let s = FrontNavigation { opt: 10, tab: 3, pageT: 1.5 }
+    let map = front_arrive(mut s, mut cursor, -3, 0, 9)
+    assert map.page == 4 && map.open_map && s.direct && !s.title
+    assert cursor.sel == 4 && !cursor.asked && s.opt == 0 && s.pageT == 0.0
+    let pause = front_arrive(mut s, mut cursor, -1, 0, 9)
+    assert pause.hide_help && pause.page == 0 && cursor.sel == 0 && !s.direct
+    let help = front_arrive(mut s, mut cursor, 1, 13, 9)
+    assert help.page == 1 && s.tab == 4
+}

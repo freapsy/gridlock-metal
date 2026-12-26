@@ -203,15 +203,17 @@ struct SaveIn {
   }
 };
 
+#include "save_adapter.h"
 namespace IFone { static void savePhone(); }
-struct Saves {
+struct Saves : gridlock_SaveFlow {
   static const int VERSION = 1;
-  bool off = true, on = false, ours = false, lost = false, told = false, loud = false;
+  Saves() : gridlock_SaveFlow{} {
+    off = true;
+    hour = due = -1;
+    markT = 9;
+  }
   std::string dir, last, lastIdle;
   SaveData held;
-  float hour = -1, t = 0, due = -1, markT = 9;
-  std::array<long, 10> seen{};  // off: nothing is read or written, as in every test that does not ask for it. on: a game is running. held: the last game that
-                                // is safe. ours: that is this one, or there was none. lost: the last try to write has failed
   std::thread pen;
   std::atomic<bool> busy{false};
   std::atomic<int> result{0};
@@ -227,22 +229,31 @@ struct Saves {
       const passwd *w = getpwuid(getuid());
       h = w ? w->pw_dir : nullptr;
     }
-    return h && *h == '/' ? std::string(h) + "/Library/Application Support/GRIDLOCK 02 FPS" : "";
+    return h && *h == '/' ? std::string(h) + "/Library/Application Support/GRIDLOCK 02 FPS Blood" : "";
+  }
+  enum class Load { missing, complete, failed };
+  static Load load(const std::string &path, std::string &s) {
+    struct stat st;
+    if (lstat(path.c_str(), &st)) return errno == ENOENT ? Load::missing : Load::failed;
+    if (!S_ISREG(st.st_mode) || st.st_size < 0 || st.st_size >= (1 << 18)) return Load::failed;
+    FILE *q = fopen(path.c_str(), "rb");
+    if (!q) return Load::failed;
+    s.resize((size_t)st.st_size);
+    const bool full = fread(s.data(), 1, s.size(), q) == s.size() && fgetc(q) == EOF && !ferror(q);
+    return !fclose(q) && full ? Load::complete : Load::failed;
   }
   // The first start takes over the progress of the version without first person; its own file stays as it is.
   static void adopt(const std::string &to) {
     const std::string from = to.substr(0, to.size() - 4) + "/save.txt", here = to + "/save.txt";
     struct stat st;
-    if (to.size() < 4 || to.compare(to.size() - 4, 4, " FPS") || !stat(here.c_str(), &st) || stat(from.c_str(), &st) || st.st_size > 1 << 18) return;
-    if (FILE *q = fopen(from.c_str(), "rb")) {
-      std::string s((size_t)st.st_size, 0);
-      s.resize(fread(&s[0], 1, s.size(), q));
-      fclose(q);
-      SaveData d;
-      if (parse(s, d)) write(to, "save.txt", s);
-    }
+    if (to.size() < 4 || to.compare(to.size() - 4, 4, " FPS") || !lstat(here.c_str(), &st) || errno != ENOENT) return;
+    std::string s;
+    SaveData d;
+    if (load(from, s) == Load::complete && parse(s, d)) write(to, "save.txt", s, true);
   }
   static std::string text(SaveData d) {
+    std::string encoded;
+    if (GridSave::text(d, encoded)) return encoded;
     SaveOut o;
     o.s = fmt("GRIDLOCK 02 SAVE %d\n# Written by the game while it runs. Lines it does not know are skipped; without this file it starts from the beginning.\n",
               VERSION);
@@ -251,6 +262,11 @@ struct Saves {
   }
   // False when this is no save at all.
   static bool parse(const std::string &s, SaveData &d) {
+    switch (GridSave::parse(s, d)) {
+      case GridSave::Read::accepted: return true;
+      case GridSave::Read::rejected: return false;
+      case GridSave::Read::fallback: break;
+    }
     int known = 0;
     bool end = false;
     for (size_t i = s.compare(0, 3, "\xef\xbb\xbf") ? 0 : 3; i < s.size() && !end;) {
@@ -272,7 +288,7 @@ struct Saves {
     d.mend();
     return known >= 3;
   }
-  static bool write(const std::string &dir, const char *name, const std::string &s) {
+  static bool write(const std::string &dir, const char *name, const std::string &s, bool exclusive = false) {
     if (dir.empty()) return false;
     for (size_t i = 1; i <= dir.size(); i++)
       if (i == dir.size() || dir[i] == '/') mkdir(dir.substr(0, i).c_str(), 0755);
@@ -288,42 +304,30 @@ struct Saves {
         break;
     }
     bool ok = n == s.size() && !fsync(f);
-    ok = !close(f) && ok && !rename(tmp.c_str(), to.c_str());
-    if (!ok) unlink(tmp.c_str());
+    ok = !close(f) && ok;
+    // Publish a recovery copy only if its name is still free. Never replace a previous backup.
+    if (ok) ok = exclusive ? !link(tmp.c_str(), to.c_str()) : !rename(tmp.c_str(), to.c_str());
+    if (!ok || exclusive) unlink(tmp.c_str());
     return ok;
   }
-  // At the start: looks for a game to go on with and takes over its options. A file that is no save is put aside, and of one that does not come back word for
-  // word (damaged, edited, from another version) there is a copy.
+  // Only a missing slot is a fresh start. Preserve any noncanonical input before replacing it.
   void open(const std::string &d) {
-    off = false;
     dir = d;
-    held = SaveData();
     const std::string f = dir + "/save.txt", aside = dir + "/save.bad.txt";
-    struct stat st;
-    if (!dir.empty() && !stat(f.c_str(), &st)) {
-      std::string s;
-      bool ok = S_ISREG(st.st_mode) && st.st_size < 1 << 18;
-      if (ok) {
-        if (FILE *q = fopen(f.c_str(), "rb")) {
-          s.resize((size_t)st.st_size);
-          s.resize(fread(&s[0], 1, s.size(), q));
-          fclose(q);
-        } else
-          ok = false;
-      }
-      SaveData q;
-      const bool blank = ok && s.find_first_not_of(" \t\r\n") == std::string::npos;
-      if (!ok || (!blank && !parse(s, q)))
-        rename(f.c_str(), aside.c_str());
-      else if (!blank) {
-        held = q;
-        if (text(q) != s) write(dir, "save.bad.txt", s);
-      }
+    std::string s;
+    const Load state = dir.empty() ? Load::failed : load(f, s);
+    const bool blank = s.find_first_not_of(" \t\r\n") == std::string::npos;
+    SaveData q;
+    const bool parsed = state == Load::complete && !blank && parse(s, q);
+    const auto plan = bloodCall<grid_save_flow_open>(this, state == Load::missing, state == Load::complete,
+                                                     blank, parsed, parsed && text(q) == s, q.begun());
+    held = plan.accept ? q : SaveData();
+    if (plan.backup) {
+      std::string copy;
+      const Load backup = load(aside, copy);
+      const bool published = backup == Load::missing && write(dir, "save.bad.txt", s, true);
+      bloodCall<grid_save_flow_backup>(this, backup == Load::complete && copy == s, published);
     }
-    ours = !held.begun();
-    on = lost = told = false;
-    due = -1;
-    t = 0;
     last = text(held);
     lastIdle.clear();
     options();
@@ -338,30 +342,32 @@ struct Saves {
     start(true);
   }
   void anew();
+  gridlock_SaveMarks sample() const {
+    gridlock_SaveMarks data;
+    const auto values = marks();
+    static_assert(std::size(gridlock_SaveMarks{}.slots) == std::tuple_size_v<decltype(values)>);
+    std::copy(values.begin(), values.end(), data.slots);
+    return data;
+  }
   void start(bool o) {
-    on = true;
-    ours = o;
-    seen = marks();
-    hour = -1;
-    due = -1;
-    t = 0;
+    const auto data = sample();
+    bloodCall<grid_save_flow_start>(this, o, &data);
   }
 
   // Hands a new text to the pen unless nothing has changed; false while the pen is still busy. Time that passes is no change.
   bool put(bool loud_) {
-    if (busy) return false;
+    if (readOnly || busy) return false;
     const SaveData d = take();
     SaveData i = d;
     i.secs = 0;
     i.hour = 0;
     const std::string s = text(d), idle = text(i);
-    if (s == last || (!loud_ && idle == lastIdle)) return true;
+    if (!bloodCall<grid_save_flow_write>(this, loud_, s == last, idle == lastIdle)) return true;
     if (pen.joinable()) pen.join();
     last = s;
     lastIdle = idle;
-    loud = loud_;
     held = d;
-    ours = busy = true;
+    busy = true;
     writes++;
     pen = std::thread([this, s, to = dir] {
       result = write(to, "save.txt", s) ? 1 : 2;
@@ -372,42 +378,28 @@ struct Saves {
   // Once a picture while he plays: anything worth telling is written half a second later, the rest once a minute.
   void step(float dt) {
     if (off || apart()) return;  // the war is no part of the story
-    if (!on) start(ours);
-    markT += dt;
-    if (const int r = result.exchange(0)) {
-      lost = r == 2;
-      if (!lost) {
-        if (loud) markT = 0;
-      } else {
-        last.clear();
-        lastIdle.clear();
-        if (!told) gDash.say("NOT SAVED", "Your progress is not being kept.", 0xff5a4a, 6);
-        told = true;
-      }
+    const auto data = readOnly ? gridlock_SaveMarks{} : sample();
+    const auto plan = bloodCall<grid_save_flow_step>(this, &data, dt, gEnv.hour, readOnly ? 0 : result.exchange(0));
+    if (plan.clear) {
+      last.clear();
+      lastIdle.clear();
     }
-    const float h = hour < 0 ? 0 : fabsf(gEnv.hour - hour);
-    hour = gEnv.hour;
-    if (const auto m = marks(); m != seen || (h > .5f && h < 23.5f)) {
-      seen = m;
-      due = .5f;
-    }
-    if (due > 0) {
-      if ((due -= dt) <= 0) due = put(true) ? -1 : .05f;
-    } else if ((t += dt) > 60)
-      t = put(false) ? 0 : 59;
+    if (plan.warn_read) gDash.say("NOT SAVED", "Check your save file and restart.", 0xff5a4a, 6);
+    if (plan.warn_write) gDash.say("NOT SAVED", "Your progress is not being kept.", 0xff5a4a, 6);
+    if (plan.request && !put(plan.urgent)) bloodCall<grid_save_flow_retry>(this, plan.urgent);
   }
-  // The last word, on every way out. A new game that has hardly begun leaves the old one alone.
   void quit() {
     IFone::savePhone();
     if (off) return;
     if (pen.joinable()) pen.join();
-    if (result.exchange(0) == 2) last.clear();
-    SaveData d = held;
-    if (on && (ours || take().secs > 60)) d = take();
+    SaveData d = on && !readOnly ? take() : held;
+    const auto plan = bloodCall<grid_save_flow_exit>(this, d.secs, readOnly ? 0 : result.exchange(0));
+    if (!plan.allowed) return;
+    if (plan.retry) last.clear();
+    if (!plan.current) d = held;
     keep(d);
     const std::string s = text(d);
     if (s != last && write(dir, "save.txt", s)) last = s;
-    off = true;
   }
 
   // ---- what the player sees of it ----

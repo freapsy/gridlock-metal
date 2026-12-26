@@ -1,0 +1,226 @@
+namespace mesh
+
+// Generated from yard_kit.h::dsCondenser
+
+priv fn gen_rot_x_dsCondenser(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn f_dsCondenser_pipeLine0(fused: bool, mut m: Builder, mut out: [Command], z_fCopper: Finish, z_X0: Transform, z_fFoam: Finish, z_fRubber: Finish, z_px: f32, z_py0: f32, z_rcu: f32, z_rins: f32, z_rboot: f32) needs { Geometry, Extra } {
+    let z_path: [V3; 7] = [zero(); 7]
+    let _len_z_path: u64 = 0u64
+    for z_i in 0i32..5i32 {
+        let z_a: f32 = ((z_i.to_f32() * (3.14159265358979f32 * 0.5)) / 4.0)
+        z_path[_len_z_path] = v(z_px, mad(0.008, Geometry.cos(z_a), (z_py0 - 0.008), fused), mad(0.008, Geometry.sin(z_a), 0.372, fused))
+        _len_z_path = (_len_z_path + 1u64)
+    }
+    z_path[_len_z_path] = v(z_px, (z_py0 - 0.03), 0.38)
+    _len_z_path = (_len_z_path + 1u64)
+    z_path[_len_z_path] = v(z_px, (z_py0 - 0.08), 0.38)
+    _len_z_path = (_len_z_path + 1u64)
+    m.st = z_fCopper
+    m.xf = z_X0
+    mb_tube(mut m, mut out, z_path, z_rcu, 8i32)
+    m.st = z_fFoam
+    mb_cyl(mut m, mut out, v(z_px, (z_py0 - 0.075), 0.38), v(z_px, 0.095, 0.38), z_rins, z_rins, 10i32, true)
+    m.st = z_fRubber
+    mb_cyl(mut m, mut out, v(z_px, (z_py0 - 0.079), 0.38), v(z_px, (z_py0 - 0.062), 0.38), (z_rins + 0.003), (z_rins + 0.003), 10i32, true)
+    mb_cyl(mut m, mut out, v(z_px, 0.055, 0.38), v(z_px, 0.112, 0.38), z_rboot, (z_rboot * 0.85), 10i32, true)
+    m.st = z_fCopper
+    mb_cyl(mut m, mut out, v(z_px, z_py0, 0.356), v(z_px, z_py0, 0.374), (z_rcu + 0.007), (z_rcu + 0.007), 8i32, true)
+}
+
+priv fn model_dsCondenser(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(20261225u32)
+    let z_fPaint: Finish = finish(0xCFCBC0u32, 17i32, 0.52, 0.0, 0.15)
+    let z_fPaint2: Finish = finish(0xC9C5BAu32, 17i32, 0.55, 0.0, 0.12)
+    let z_fDark: Finish = finish(0x25292Cu32, 7i32, 0.6, 0.0, 0.35)
+    let z_fBlack: Finish = finish(0x141618u32, 7i32, 0.66, 0.0, 0.2)
+    let z_fBlade: Finish = finish(0x1C1F22u32, 0i32, 0.55, 0.0, 0.0)
+    let z_fRubber: Finish = finish(0x1A1A1Cu32, 23i32, 0.92, 0.0, 0.0)
+    let z_fStone: Finish = finish(0x8B8A82u32, 14i32, 0.93, 0.0, 0.0)
+    let z_fGalv: Finish = finish(0x8E9294u32, 7i32, 0.56, 0.0, 0.5)
+    let z_fSteel: Finish = finish(0xB6B7B5u32, 7i32, 0.52, 0.0, 0.8)
+    let z_fCopper: Finish = finish(0xB87333u32, 7i32, 0.48, 0.0, 0.9)
+    let z_fFoam: Finish = finish(0xE3E0D6u32, 0i32, 0.88, 0.0, 0.0)
+    let z_fRust: Finish = finish(0x7A4B2Bu32, 7i32, 0.92, 0.0, 0.08)
+    let z_fName: Finish = finish(0xAEB0AEu32, 7i32, 0.5, 0.0, 0.85)
+    let z_fEtch: Finish = finish(0x5D6265u32, 7i32, 0.58, 0.0, 0.4)
+    m.st = z_fStone
+    m.xf = compose(z_X0, trans(v(0.0, 0.0325, 0.0)), fused)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.4, 0.0325, 0.4), 0.01)
+    m.st = z_fRubber
+    for _j_1 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_1 * 2i32))
+        for _j_2 in 0i32..2i32 {
+            let z_sz: i32 = (-1i32 + (_j_2 * 2i32))
+            m.xf = z_X0
+            mb_cyl(mut m, mut out, v((0.285 * z_sx.to_f32()), 0.065, (0.285 * z_sz.to_f32())), v((0.285 * z_sx.to_f32()), 0.085, (0.285 * z_sz.to_f32())), 0.045, 0.04, 8i32, true)
+        }
+    }
+    m.st = z_fDark
+    m.xf = compose(z_X0, trans(v(0.0, 0.1, 0.0)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.34, 0.015, 0.34), 0i32)
+    m.st = z_fPaint
+    for _j_3 in 0i32..2i32 {
+        let z_sx_2: i32 = (-1i32 + (_j_3 * 2i32))
+        for _j_4 in 0i32..2i32 {
+            let z_sz_2: i32 = (-1i32 + (_j_4 * 2i32))
+            m.xf = z_X0
+            mb_cyl(mut m, mut out, v((0.34 * z_sx_2.to_f32()), 0.09, (0.34 * z_sz_2.to_f32())), v((0.34 * z_sx_2.to_f32()), 0.79, (0.34 * z_sz_2.to_f32())), 0.02, 0.02, 10i32, true)
+        }
+    }
+    m.st = z_fDark
+    m.xf = compose(z_X0, trans(v(0.0, 0.385, 0.0)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.315, 0.275, 0.315), 0i32)
+    for z_s in 0i32..4i32 {
+        let z_R: Transform = compose(z_X0, rot_y(((z_s.to_f32() * 3.14159265358979f32) * 0.5)), fused)
+        m.st = z_fPaint
+        m.xf = compose(z_R, trans(v(0.0, 0.695, 0.35)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.322, 0.07, 0.01), 0i32)
+        m.xf = compose(z_R, trans(v(0.0, 0.135, 0.35)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.322, 0.02, 0.011), 0i32)
+        m.xf = compose(z_R, trans(v(0.0, 0.608, 0.35)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.322, 0.02, 0.011), 0i32)
+        m.st = z_fDark
+        for _j_5 in 0i32..2i32 {
+            let z_j: i32 = (-1i32 + (_j_5 * 2i32))
+            m.xf = compose(z_R, trans(v((0.105 * z_j.to_f32()), 0.38, 0.32)), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.011, 0.245, 0.007), 0i32)
+        }
+        m.st = z_fPaint
+        for z_i in 0i32..11i32 {
+            let z_y: f32 = mad(z_i.to_f32(), 0.041, 0.167, fused)
+            m.xf = compose(compose(z_R, trans(v(0.0, z_y, 0.342)), fused), gen_rot_x_dsCondenser((0.56 + draw(mut rng, -0.025, 0.025, fused))), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.322, 0.0016, 0.02), 0i32)
+        }
+        m.st = z_fGalv
+        m.xf = z_R
+        for _j_6 in 0i32..2i32 {
+            let z_j_2: i32 = (-1i32 + (_j_6 * 2i32))
+            mb_cyl(mut m, mut out, v((0.26 * z_j_2.to_f32()), 0.735, 0.359), v((0.26 * z_j_2.to_f32()), 0.735, 0.365), 0.0055, 0.0055, 6i32, true)
+        }
+    }
+    m.st = z_fPaint2
+    m.xf = compose(z_X0, trans(v(0.0, 0.78, 0.0)), fused)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.36, 0.015, 0.36), 0.008)
+    m.st = z_fPaint
+    m.xf = z_X0
+    mb_cyl(mut m, mut out, v(0.0, 0.79, 0.0), v(0.0, 0.808, 0.0), 0.3, 0.288, 28i32, true)
+    m.st = z_fBlack
+    mb_cyl(mut m, mut out, v(0.0, 0.808, 0.0), v(0.0, 0.811, 0.0), 0.264, 0.264, 20i32, true)
+    m.st = z_fDark
+    mb_cyl(mut m, mut out, v(0.0, 0.807, 0.0), v(0.0, 0.846, 0.0), 0.043, 0.034, 14i32, true)
+    m.st = z_fBlade
+    for z_b in 0i32..5i32 {
+        let z_ya: f32 = (0.35 + ((z_b.to_f32() * 6.28318530717959f32) / 5.0))
+        m.xf = compose(compose(compose(compose(z_X0, trans(v(0.0, 0.827, 0.0)), fused), rot_y(z_ya), fused), gen_rot_x_dsCondenser(0.2), fused), trans(v(0.072, 0.0, 0.0)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.042, 0.0022, 0.04), 0i32)
+        m.xf = compose(compose(compose(compose(z_X0, trans(v(0.0, 0.827, 0.0)), fused), rot_y(z_ya), fused), gen_rot_x_dsCondenser(0.28), fused), trans(v(0.175, 0.0, 0.0)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.07, 0.002, 0.04), 0i32)
+    }
+    m.st = z_fGalv
+    m.xf = z_X0
+    let z_ring: [V3; 19] = [zero(); 19]
+    let _len_z_ring: u64 = 0u64
+    for z_i_2 in 0i32..18i32 {
+        let z_a: f32 = ((z_i_2.to_f32() * 6.28318530717959f32) / 18.0)
+        z_ring[_len_z_ring] = v((Geometry.cos(z_a) * 0.286), 0.8425, (Geometry.sin(z_a) * 0.286))
+        _len_z_ring = (_len_z_ring + 1u64)
+    }
+    z_ring[_len_z_ring] = z_ring[0u64]
+    _len_z_ring = (_len_z_ring + 1u64)
+    mb_tube(mut m, mut out, z_ring, 0.0045, 5i32)
+    _len_z_ring = 0u64
+    for z_i_3 in 0i32..14i32 {
+        let z_a_2: f32 = ((z_i_3.to_f32() * 6.28318530717959f32) / 14.0)
+        z_ring[_len_z_ring] = v((Geometry.cos(z_a_2) * 0.175), 0.8455, (Geometry.sin(z_a_2) * 0.175))
+        _len_z_ring = (_len_z_ring + 1u64)
+    }
+    z_ring[_len_z_ring] = z_ring[0u64]
+    _len_z_ring = (_len_z_ring + 1u64)
+    let _pts_7: [V3; 15] = [z_ring[0u64], z_ring[1u64], z_ring[2u64], z_ring[3u64], z_ring[4u64], z_ring[5u64], z_ring[6u64], z_ring[7u64], z_ring[8u64], z_ring[9u64], z_ring[10u64], z_ring[11u64], z_ring[12u64], z_ring[13u64], z_ring[14u64]]
+    mb_tube(mut m, mut out, _pts_7, 0.0032, 5i32)
+    for z_i_4 in 0i32..10i32 {
+        let z_a_3: f32 = (((z_i_4.to_f32() + 0.5) * 6.28318530717959f32) / 10.0)
+        m.xf = compose(compose(z_X0, trans(v(0.0, 0.8455, 0.0)), fused), rot_y(z_a_3), fused)
+        mb_box(mut m, mut out, v(0.166, 0.0, 0.0), v(0.122, 0.0025, 0.0035), 0i32)
+    }
+    m.st = z_fDark
+    m.xf = z_X0
+    mb_cyl(mut m, mut out, v(0.0, 0.845, 0.0), v(0.0, 0.8495, 0.0), 0.049, 0.04, 14i32, true)
+    m.st = z_fGalv
+    m.xf = compose(z_X0, trans(v(0.16, 0.38, 0.355)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.12, 0.075, 0.005), 0i32)
+    m.xf = compose(z_X0, trans(v(0.16, 0.38, 0.361)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.085, 0.048, 0.0015), 0i32)
+    m.st = z_fSteel
+    m.xf = z_X0
+    for _j_8 in 0i32..2i32 {
+        let z_ix: i32 = (-1i32 + (_j_8 * 2i32))
+        for _j_9 in 0i32..2i32 {
+            let z_iy: i32 = (-1i32 + (_j_9 * 2i32))
+            mb_cyl(mut m, mut out, v(mad(0.095, z_ix.to_f32(), 0.16, fused), mad(0.055, z_iy.to_f32(), 0.38, fused), 0.358), v(mad(0.095, z_ix.to_f32(), 0.16, fused), mad(0.055, z_iy.to_f32(), 0.38, fused), 0.364), 0.0045, 0.0045, 6i32, true)
+        }
+    }
+    f_dsCondenser_pipeLine0(fused, mut m, mut out, z_fCopper, z_X0, z_fFoam, z_fRubber, 0.225, 0.425, 0.0075, 0.016, 0.019)
+    f_dsCondenser_pipeLine0(fused, mut m, mut out, z_fCopper, z_X0, z_fFoam, z_fRubber, 0.155, 0.365, 0.0055, 0.012, 0.016)
+    m.st = z_fDark
+    m.xf = z_X0
+    for z_c in 0i32..2i32 {
+        let z_yy: f32 = (if (z_c == 0i32) { 0.215 } else { 0.555 })
+        for z_p in 0i32..2i32 {
+            let z_px: f32 = (if (z_p == 0i32) { 0.225 } else { 0.155 })
+            m.xf = compose(z_X0, trans(v(z_px, z_yy, 0.36)), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.023, 0.0075, 0.01), 0i32)
+        }
+    }
+    m.st = z_fName
+    m.xf = compose(z_X0, trans(v(0.362, 0.705, -0.06)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.003, 0.033, 0.072), 0i32)
+    m.st = z_fSteel
+    m.xf = z_X0
+    for _j_10 in 0i32..2i32 {
+        let z_iy_2: i32 = (-1i32 + (_j_10 * 2i32))
+        for _j_11 in 0i32..2i32 {
+            let z_iz: i32 = (-1i32 + (_j_11 * 2i32))
+            mb_cyl(mut m, mut out, v(0.363, mad(0.024, z_iy_2.to_f32(), 0.705, fused), mad(0.055, z_iz.to_f32(), -0.06, fused)), v(0.368, mad(0.024, z_iy_2.to_f32(), 0.705, fused), mad(0.055, z_iz.to_f32(), -0.06, fused)), 0.0045, 0.0045, 6i32, true)
+        }
+    }
+    m.st = z_fEtch
+    m.xf = z_X0
+    mb_box(mut m, mut out, v(0.3655, 0.718, -0.06), v(0.001, 0.003, 0.05), 0i32)
+    mb_box(mut m, mut out, v(0.3655, 0.706, -0.068), v(0.001, 0.0022, 0.04), 0i32)
+    mb_box(mut m, mut out, v(0.3655, 0.696, -0.064), v(0.001, 0.0022, 0.044), 0i32)
+    m.st = z_fPaint
+    m.xf = compose(z_X0, trans(v(0.353, 0.712, 0.16)), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.013, (0.034 + draw(mut rng, -0.004, 0.004, fused)), 0.052), 10i32, 6i32)
+    m.xf = compose(z_X0, trans(v(-0.17, 0.7, 0.353)), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.058, 0.03, (0.012 + draw(mut rng, 0.0, 0.003, fused))), 10i32, 6i32)
+    m.st = z_fPaint2
+    m.xf = compose(z_X0, trans(v(-0.285, 0.787, -0.275)), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.05, 0.013, 0.042), 10i32, 6i32)
+    m.st = z_fRust
+    m.xf = compose(z_X0, trans(v((0.339 + draw(mut rng, -0.002, 0.002, fused)), 0.098, -0.275)), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.006, 0.014, 0.045), 8i32, 5i32)
+    m.xf = compose(z_X0, trans(v((0.356 + draw(mut rng, -0.003, 0.003, fused)), 0.135, (-0.21 + draw(mut rng, -0.01, 0.01, fused)))), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.008, 0.012, 0.038), 8i32, 5i32)
+    m.xf = compose(z_X0, trans(v(0.376, 0.063, (0.12 + draw(mut rng, -0.02, 0.02, fused)))), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.017, 0.0035, 0.04), 8i32, 5i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsCondenser")
+pub fn grid_placed_dsCondenser(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsCondenser(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

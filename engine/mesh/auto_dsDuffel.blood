@@ -1,0 +1,455 @@
+namespace mesh
+
+@derive(Copy) struct dsDuffel_DuffelShape {
+    p1: f32
+    p2: f32
+    p3: f32
+    fA: f32
+    fB: f32
+    sagK: f32
+}
+
+@derive(Copy) struct dsDuffel_DuffelFrame {
+    p: V3
+    n: V3
+}
+
+priv fn dsDuffel_duffel_clamp(x: f32, lo: f32, hi: f32) -> f32 {
+    if !(x >= lo) { lo } else if x > hi { hi } else { x }
+}
+
+priv fn dsDuffel_duffel_surf(d: dsDuffel_DuffelShape, u_in: f32, th: f32) -> V3 needs { Geometry, Extra } {
+    let pi: f32 = 3.14159265358979
+    let hl: f32 = 0.335
+    let yc: f32 = 0.128
+    let hy: f32 = 0.128
+    let hz: f32 = 0.150
+
+    let u = dsDuffel_duffel_clamp(u_in, -1.0, 1.0)
+    let au = absolute(u)
+    let au2 = au * au
+    let rad = Geometry.sqrt(larger(0.0, 1.0 - au2 * au2))
+    let mid = 1.0 - u * u
+
+    let cs = Geometry.cos(th)
+    let sn = Geometry.sin(th)
+    let y_sign = if cs >= 0.0 { 1.0f32 } else { -1.0f32 }
+    let y_exp = if cs >= 0.0 { 0.78f32 } else { 0.66f32 }
+    let ysb = y_sign * Extra.power(absolute(cs), y_exp)
+    let z_sign = if sn >= 0.0 { 1.0f32 } else { -1.0f32 }
+    let zsb = z_sign * Extra.power(absolute(sn), 0.76)
+
+    let ath = absolute(th)
+    let zip_w = dsDuffel_duffel_clamp((ath - 0.085) / 0.14, 0.0, 1.0)
+    let du = absolute(au - 0.40)
+    let dt = absolute(ath - 0.38)
+    let anc_m = dsDuffel_duffel_clamp(Geometry.sqrt(du * du + 0.16 * dt * dt) / 0.12, 0.0, 1.0)
+    let d_pk_u = larger(au - 0.44, 0.0)
+    let d_pk_t = larger(absolute(ath - pi * 0.5) - 0.63, 0.0)
+    let pk_m = dsDuffel_duffel_clamp(Geometry.sqrt(d_pk_u * d_pk_u + 0.10 * d_pk_t * d_pk_t) / 0.12, 0.0, 1.0)
+
+    let wr_m = (0.16 + 0.84 * zip_w) * (0.16 + 0.84 * anc_m) * (0.16 + 0.84 * pk_m)
+    let wr_f = wr_m * (0.35 + 0.65 * (0.5 + 0.5 * ysb))
+
+    let wr0 = d.fA * Geometry.sin(7.0 * pi * u + 0.9 * Geometry.sin(2.0 * th + d.p1) + d.p2)
+    let wr1 = d.fB * Geometry.sin(10.0 * pi * u + 1.3 * Geometry.cos(th + d.p3))
+    let wr2 = 0.0020 * Geometry.sin(4.0 * th + 9.0 * u + d.p1) * Geometry.cos(3.0 * th - 7.0 * u + d.p2)
+    let d_end = (au - 0.84) / 0.13
+    let g_end = Extra.power(2.718281828, -(d_end * d_end))
+    let wr3 = 0.0042 * g_end * Geometry.sin(5.0 * th + 6.0 * u + d.p3)
+    let wr = (wr0 + wr1 + wr2 + wr3) * wr_f * (0.35 + 0.65 * rad)
+
+    let rl = Geometry.sqrt(ysb * ysb + zsb * zsb) + 0.00001
+    let sag = d.sagK * Extra.power(larger(mid, 0.0), 1.5)
+    let yy = yc + ysb * hy * rad - sag * larger(ysb, 0.0) + wr * (ysb / rl)
+    let zz = zsb * hz * rad * (1.0 + 0.07 * mid) + wr * (zsb / rl)
+    v(hl * u, larger(yy, 0.0), zz)
+}
+
+priv fn dsDuffel_duffel_frame(d: dsDuffel_DuffelShape, u: f32, th: f32) -> dsDuffel_DuffelFrame needs { Geometry, Extra } {
+    let p = dsDuffel_duffel_surf(d, u, th)
+    let tu = sub(dsDuffel_duffel_surf(d, u + 0.008, th), dsDuffel_duffel_surf(d, u - 0.008, th))
+    let tt = sub(dsDuffel_duffel_surf(d, u, th + 0.01), dsDuffel_duffel_surf(d, u, th - 0.01))
+    let cr = cross(tt, tu)
+    let cr_len = Geometry.sqrt(dot(cr, cr))
+    let n = if cr_len > 0.0000001 { scale(cr, 1.0 / cr_len) } else { v(0.0, 1.0, 0.0) }
+    dsDuffel_DuffelFrame { p, n }
+}
+
+priv fn dsDuffel_duffel_zip_pt(d: dsDuffel_DuffelShape, u: f32, c: i32) -> V3 needs { Geometry, Extra } {
+    let th = -0.075 + 0.15 * c.to_f32() / 4.0
+    let q = th / 0.075
+    let off = 0.0040 * (1.0 - q * q) - 0.0010
+    add(dsDuffel_duffel_surf(d, u, th), v(0.0, off, 0.0))
+}
+
+priv fn dsDuffel_duffel_handle_pt(a: V3, b: V3, lift: f32, bow: f32, i: i32) -> V3 needs { Geometry, Extra } {
+    let pi: f32 = 3.14159265358979
+    let t = i.to_f32() / 14.0
+    let st = Geometry.sin(pi * t)
+    let x = a.x + (b.x - a.x) * t
+    let y = a.y + (b.y - a.y) * t + lift * Extra.power(larger(st, 0.0), 0.85)
+    let z = a.z + (b.z - a.z) * t + bow * st
+    v(x, y, z)
+}
+
+priv fn dsDuffel_duffel_anchor(d: dsDuffel_DuffelShape, su: f32, st2: f32, a: i32, b: i32) -> dsDuffel_DuffelFrame needs { Geometry, Extra } {
+    let af = a.to_f32() - 1.0
+    let bf = b.to_f32() - 1.0
+    let u = su * 0.40 + af * 0.075
+    let th = st2 * 0.38 + bf * 0.075
+    let fr = dsDuffel_duffel_frame(d, u, th)
+    let off = 0.0006 + 0.0040 * (1.0 - larger(absolute(af), absolute(bf)))
+    dsDuffel_DuffelFrame { p: add(fr.p, scale(fr.n, off)), n: fr.n }
+}
+
+priv fn dsDuffel_duffel_pocket_pt(d: dsDuffel_DuffelShape, thc: f32, i: i32, j: i32) -> V3 needs { Geometry, Extra } {
+    let a = 2.0 * i.to_f32() / 8.0 - 1.0
+    let b = 2.0 * j.to_f32() / 5.0 - 1.0
+    let a2 = a * a
+    let b2 = b * b
+    let s = a2 * a2 + b2 * b2
+    let sc = if s > 1.0 { Extra.power(s, -0.25) } else { 1.0 }
+    let aa = a * sc
+    let bb = b * sc
+    let aa2 = aa * aa
+    let bb2 = bb * bb
+    let ss = aa2 * aa2 + bb2 * bb2
+    let fr = dsDuffel_duffel_frame(d, 0.36 * aa, thc + 0.55 * bb)
+    let off = 0.0042 * Extra.power(larger(0.0, 1.0 - ss), 0.6)
+    add(fr.p, scale(fr.n, off))
+}
+
+priv fn dsDuffel_duffel_pocket_outline_pt(d: dsDuffel_DuffelShape, thc: f32, k: i32) -> V3 needs { Geometry, Extra } {
+    let tau: f32 = 6.28318530717959
+    let t = tau * (k % 18).to_f32() / 18.0
+    let c = Geometry.cos(t)
+    let s2 = Geometry.sin(t)
+    let sgn_c = if c >= 0.0 { 1.0f32 } else { -1.0f32 }
+    let sgn_s = if s2 >= 0.0 { 1.0f32 } else { -1.0f32 }
+    let a = sgn_c * Geometry.sqrt(absolute(c))
+    let b = sgn_s * Geometry.sqrt(absolute(s2))
+    let fr = dsDuffel_duffel_frame(d, 0.36 * a, thc + 0.55 * b)
+    add(fr.p, scale(fr.n, 0.0012))
+}
+
+priv fn dsDuffel_duffel_pocket_flap_pt(d: dsDuffel_DuffelShape, thc: f32, k: i32) -> V3 needs { Geometry, Extra } {
+    let dir_s = if thc > 0.0 { 1.0f32 } else { -1.0f32 }
+    let aa = -0.78 + 1.56 * k.to_f32() / 8.0
+    let bb = -0.35 * dir_s
+    let aa2 = aa * aa
+    let bb2 = bb * bb
+    let ss = aa2 * aa2 + bb2 * bb2
+    let fr = dsDuffel_duffel_frame(d, 0.36 * aa, thc + 0.55 * bb)
+    let off = 0.0042 * Extra.power(larger(0.0, 1.0 - ss), 0.6) + 0.0007
+    add(fr.p, scale(fr.n, off))
+}
+
+priv fn dsDuffel_duffel_pocket(mut m: Builder, mut out: [Command], d: dsDuffel_DuffelShape, thc: f32) needs { Geometry, Extra } {
+    m.st = finish(0x474631u32, 11, 0.88, 0.0, 0.0)
+    for i in 0i32..8i32 {
+        let p00 = dsDuffel_duffel_pocket_pt(d, thc, i, 0)
+        let p10 = dsDuffel_duffel_pocket_pt(d, thc, i + 1, 0)
+        for j in 0i32..5i32 {
+            let p01 = dsDuffel_duffel_pocket_pt(d, thc, i, j + 1)
+            let p11 = dsDuffel_duffel_pocket_pt(d, thc, i + 1, j + 1)
+            mb_quad(mut m, mut out, p00, p01, p11, p10)
+            p00 = p01
+            p10 = p11
+        }
+    }
+
+    m.st = finish(0x3E3D2Bu32, 11, 0.85, 0.0, 0.0)
+    let prev = dsDuffel_duffel_pocket_outline_pt(d, thc, 0)
+    for k in 1i32..19i32 {
+        let cur = dsDuffel_duffel_pocket_outline_pt(d, thc, k)
+        mb_cyl(mut m, mut out, prev, cur, 0.0022, 0.0022, 4, false)
+        prev = cur
+    }
+    for k in 0i32..19i32 {
+        let pt = dsDuffel_duffel_pocket_outline_pt(d, thc, k)
+        mb_ball(mut m, mut out, pt, v(0.0022, 0.0022, 0.0022), 4, 4)
+    }
+
+    let fprev = dsDuffel_duffel_pocket_flap_pt(d, thc, 0)
+    for k in 1i32..9i32 {
+        let fcur = dsDuffel_duffel_pocket_flap_pt(d, thc, k)
+        mb_cyl(mut m, mut out, fprev, fcur, 0.0018, 0.0018, 4, false)
+        fprev = fcur
+    }
+    for k in 0i32..9i32 {
+        let pt = dsDuffel_duffel_pocket_flap_pt(d, thc, k)
+        mb_ball(mut m, mut out, pt, v(0.0018, 0.0018, 0.0018), 4, 4)
+    }
+}
+
+priv fn dsDuffel_duffel_dring(mut m: Builder, mut out: [Command], d: dsDuffel_DuffelShape, e: f32) -> V3 needs { Geometry, Extra } {
+    let tau: f32 = 6.28318530717959
+    let fr = dsDuffel_duffel_frame(d, e * 0.975, 0.0)
+    let t1 = norm(cross(fr.n, v(0.0, 1.0, 0.0)))
+    let t2 = norm(cross(fr.n, t1))
+    let c = add(fr.p, scale(fr.n, 0.001))
+
+    let first = add(c, scale(t1, 0.016))
+    let prev = first
+    for i in 1i32..10i32 {
+        let a = tau * i.to_f32() / 10.0
+        let cur = add(c, scale(add(scale(t1, Geometry.cos(a)), scale(t2, Geometry.sin(a))), 0.016))
+        mb_cyl(mut m, mut out, prev, cur, 0.0036, 0.0036, 5, false)
+        prev = cur
+    }
+    mb_cyl(mut m, mut out, prev, first, 0.0036, 0.0036, 5, false)
+    for i in 0i32..11i32 {
+        let a = tau * (i % 10).to_f32() / 10.0
+        let pt = add(c, scale(add(scale(t1, Geometry.cos(a)), scale(t2, Geometry.sin(a))), 0.016))
+        mb_ball(mut m, mut out, pt, v(0.0036, 0.0036, 0.0036), 5, 4)
+    }
+
+    add(c, scale(t2, 0.0192))
+}
+
+priv fn dsDuffel_duffel_strap_half(k: i32) -> V3 {
+    if k == 1 {
+        v(-0.342, 0.112, 0.020)
+    } else if k == 2 {
+        v(-0.347, 0.072, 0.052)
+    } else if k == 3 {
+        v(-0.346, 0.034, 0.088)
+    } else if k == 4 {
+        v(-0.330, 0.006, 0.125)
+    } else if k == 5 {
+        v(-0.235, 0.0015, 0.145)
+    } else {
+        v(-0.110, 0.0015, 0.147)
+    }
+}
+
+priv fn dsDuffel_duffel_strap_ctrl(k: i32, att0: V3, att1: V3) -> V3 {
+    if k == 0 {
+        att0
+    } else if k <= 6 {
+        dsDuffel_duffel_strap_half(k)
+    } else if k <= 12 {
+        let q = dsDuffel_duffel_strap_half(13 - k)
+        v(-q.x, q.y, q.z)
+    } else {
+        att1
+    }
+}
+
+priv fn dsDuffel_duffel_strap_ch1(k: i32, att0: V3, att1: V3) -> V3 {
+    if k == 0 { return dsDuffel_duffel_strap_ctrl(0, att0, att1) }
+    if k == 27 { return dsDuffel_duffel_strap_ctrl(13, att0, att1) }
+    let i = (k - 1) / 2
+    let t = if ((k - 1) % 2) == 0 { 0.25f32 } else { 0.75f32 }
+    blend(dsDuffel_duffel_strap_ctrl(i, att0, att1), dsDuffel_duffel_strap_ctrl(i + 1, att0, att1), t)
+}
+
+priv fn dsDuffel_duffel_strap_ch2(k: i32, att0: V3, att1: V3) -> V3 {
+    if k == 0 { return dsDuffel_duffel_strap_ch1(0, att0, att1) }
+    if k == 55 { return dsDuffel_duffel_strap_ch1(27, att0, att1) }
+    let i = (k - 1) / 2
+    let t = if ((k - 1) % 2) == 0 { 0.25f32 } else { 0.75f32 }
+    blend(dsDuffel_duffel_strap_ch1(i, att0, att1), dsDuffel_duffel_strap_ch1(i + 1, att0, att1), t)
+}
+
+priv fn model_dsDuffel(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+    let x0 = m.xf
+
+    let p1 = draw(mut rng, 0.0, tau, fused)
+    let p2 = draw(mut rng, 0.0, tau, fused)
+    let p3 = draw(mut rng, 0.0, tau, fused)
+    let fA = draw(mut rng, 0.0060, 0.0074, fused)
+    let fB = draw(mut rng, 0.0026, 0.0034, fused)
+    let sagK = draw(mut rng, 0.040, 0.048, fused)
+    let d = dsDuffel_DuffelShape { p1, p2, p3, fA, fB, sagK }
+
+    // Main canvas body
+    m.st = finish(0x4B4A36u32, 11, 0.90, 0.0, 0.0)
+    for i in 0i32..32i32 {
+        let u0 = -1.0 + 2.0 * i.to_f32() / 32.0
+        let u1 = -1.0 + 2.0 * (i + 1).to_f32() / 32.0
+        let p00 = dsDuffel_duffel_surf(d, u0, 0.0)
+        let p10 = dsDuffel_duffel_surf(d, u1, 0.0)
+        for j in 0i32..26i32 {
+            let th1 = tau * (j + 1).to_f32() / 26.0
+            let p01 = dsDuffel_duffel_surf(d, u0, th1)
+            let p11 = dsDuffel_duffel_surf(d, u1, th1)
+            mb_quad(mut m, mut out, p00, p01, p11, p10)
+            p00 = p01
+            p10 = p11
+        }
+    }
+
+    // End piping rings
+    m.st = finish(0x3E3D2Bu32, 11, 0.85, 0.0, 0.0)
+    for side in 0i32..2i32 {
+        let ue = if side == 0 { -0.80f32 } else { 0.80f32 }
+        let fr0 = dsDuffel_duffel_frame(d, ue, 0.0)
+        let first = add(fr0.p, scale(fr0.n, 0.0012))
+        let prev = first
+        for i in 1i32..10i32 {
+            let th = tau * i.to_f32() / 10.0
+            let fr = dsDuffel_duffel_frame(d, ue, th)
+            let cur = add(fr.p, scale(fr.n, 0.0012))
+            mb_cyl(mut m, mut out, prev, cur, 0.0045, 0.0045, 5, false)
+            prev = cur
+        }
+        mb_cyl(mut m, mut out, prev, first, 0.0045, 0.0045, 5, false)
+        for i in 0i32..11i32 {
+            let th = tau * (i % 10).to_f32() / 10.0
+            let fr = dsDuffel_duffel_frame(d, ue, th)
+            let pt = add(fr.p, scale(fr.n, 0.0012))
+            mb_ball(mut m, mut out, pt, v(0.0045, 0.0045, 0.0045), 5, 4)
+        }
+    }
+
+    // Zipper tape
+    m.st = finish(0x3A392Au32, 11, 0.85, 0.0, 0.0)
+    for i in 0i32..15i32 {
+        let u0 = -0.62 + 1.24 * i.to_f32() / 15.0
+        let u1 = -0.62 + 1.24 * (i + 1).to_f32() / 15.0
+        let p00 = dsDuffel_duffel_zip_pt(d, u0, 0)
+        let p10 = dsDuffel_duffel_zip_pt(d, u1, 0)
+        for c in 0i32..4i32 {
+            let p01 = dsDuffel_duffel_zip_pt(d, u0, c + 1)
+            let p11 = dsDuffel_duffel_zip_pt(d, u1, c + 1)
+            mb_quad(mut m, mut out, p00, p01, p11, p10)
+            p00 = p01
+            p10 = p11
+        }
+    }
+
+    // Brass zipper teeth
+    m.st = finish(0xA88B4Au32, 7, 0.5, 0.0, 0.9)
+    let zprev = add(dsDuffel_duffel_surf(d, -0.62, 0.0), v(0.0, 0.0070, 0.0))
+    for i in 1i32..16i32 {
+        let u = -0.62 + 1.24 * i.to_f32() / 15.0
+        let zcur = add(dsDuffel_duffel_surf(d, u, 0.0), v(0.0, 0.0070, 0.0))
+        mb_cyl(mut m, mut out, zprev, zcur, 0.0055, 0.0055, 5, false)
+        zprev = zcur
+    }
+    for i in 0i32..16i32 {
+        let u = -0.62 + 1.24 * i.to_f32() / 15.0
+        let pt = add(dsDuffel_duffel_surf(d, u, 0.0), v(0.0, 0.0070, 0.0))
+        mb_ball(mut m, mut out, pt, v(0.0055, 0.0055, 0.0055), 5, 4)
+    }
+
+    // Zipper sliders and pulls
+    m.st = finish(0x4C4A42u32, 7, 0.55, 0.0, 0.85)
+    for side in 0i32..2i32 {
+        let sg = if side == 0 { -1.0f32 } else { 1.0f32 }
+        let x = 0.036 * sg
+        let tp = dsDuffel_duffel_surf(d, x / 0.335, 0.0)
+        mb_roundBox(mut m, mut out, v(x, tp.y + 0.0115, 0.0), v(0.015, 0.0085, 0.011), 0.0045)
+        let xp = 0.064 * sg
+        let tq = dsDuffel_duffel_surf(d, xp / 0.335, 0.0)
+        mb_box(mut m, mut out, v(xp, tq.y + 0.0062, 0.0), v(0.016, 0.0038, 0.0072), 0)
+    }
+
+    // Carry handles and grip sleeves
+    let lift0 = 0.0635 + draw(mut rng, 0.0, 0.0025, fused)
+    let lift1 = 0.0605 + draw(mut rng, 0.0, 0.0025, fused)
+    let bow0 = -0.0065 + draw(mut rng, -0.001, 0.001, fused)
+    let bow1 = 0.0045 + draw(mut rng, -0.001, 0.001, fused)
+    for h in 0i32..2i32 {
+        let thh = if h == 0 { -0.38f32 } else { 0.38f32 }
+        let lift = if h == 0 { lift0 } else { lift1 }
+        let bow = if h == 0 { bow0 } else { bow1 }
+        let ha = dsDuffel_duffel_surf(d, -0.40, thh)
+        let hb = dsDuffel_duffel_surf(d, 0.40, thh)
+
+        m.st = finish(0x44422Fu32, 11, 0.8, 0.0, 0.0)
+        let hprev = dsDuffel_duffel_handle_pt(ha, hb, lift, bow, 0)
+        for i in 1i32..15i32 {
+            let hcur = dsDuffel_duffel_handle_pt(ha, hb, lift, bow, i)
+            mb_cyl(mut m, mut out, hprev, hcur, 0.0115, 0.0115, 7, false)
+            hprev = hcur
+        }
+        for i in 0i32..15i32 {
+            let pt = dsDuffel_duffel_handle_pt(ha, hb, lift, bow, i)
+            mb_ball(mut m, mut out, pt, v(0.0115, 0.0115, 0.0115), 7, 4)
+        }
+
+        m.st = finish(0x38372Au32, 11, 0.82, 0.0, 0.0)
+        let gprev = dsDuffel_duffel_handle_pt(ha, hb, lift, bow, 4)
+        for i in 5i32..11i32 {
+            let gcur = dsDuffel_duffel_handle_pt(ha, hb, lift, bow, i)
+            mb_cyl(mut m, mut out, gprev, gcur, 0.0150, 0.0150, 7, false)
+            gprev = gcur
+        }
+        for i in 4i32..11i32 {
+            let pt = dsDuffel_duffel_handle_pt(ha, hb, lift, bow, i)
+            mb_ball(mut m, mut out, pt, v(0.0150, 0.0150, 0.0150), 7, 4)
+        }
+    }
+
+    // Handle anchor patches and brass rivets
+    for su_i in 0i32..2i32 {
+        let su = if su_i == 0 { -1.0f32 } else { 1.0f32 }
+        let ao = if su_i == 0 { 0i32 } else { 2i32 }
+        for st_i in 0i32..2i32 {
+            let st2 = if st_i == 0 { -1.0f32 } else { 1.0f32 }
+            m.st = finish(0x454430u32, 11, 0.82, 0.0, 0.0)
+            for a in 0i32..2i32 {
+                for b in 0i32..2i32 {
+                    let p00 = dsDuffel_duffel_anchor(d, su, st2, a, b).p
+                    let p01 = dsDuffel_duffel_anchor(d, su, st2, a, b + 1).p
+                    let p11 = dsDuffel_duffel_anchor(d, su, st2, a + 1, b + 1).p
+                    let p10 = dsDuffel_duffel_anchor(d, su, st2, a + 1, b).p
+                    mb_quad(mut m, mut out, p00, p01, p11, p10)
+                }
+            }
+            let rv = dsDuffel_duffel_anchor(d, su, st2, ao, 1)
+            m.st = finish(0xA88B4Au32, 7, 0.5, 0.0, 0.9)
+            mb_ball(mut m, mut out, add(rv.p, scale(rv.n, 0.0030)), v(0.0042, 0.0042, 0.0042), 6, 4)
+        }
+    }
+
+    // Side pockets
+    dsDuffel_duffel_pocket(mut m, mut out, d, pi * 0.5)
+    dsDuffel_duffel_pocket(mut m, mut out, d, -(pi * 0.5))
+
+    // End D-rings
+    m.st = finish(0xA88B4Au32, 7, 0.5, 0.0, 0.9)
+    let att0 = dsDuffel_duffel_dring(mut m, mut out, d, -1.0)
+    let att1 = dsDuffel_duffel_dring(mut m, mut out, d, 1.0)
+
+    // Shoulder strap ribbon (2-step Chaikin smoothed)
+    m.st = finish(0x44422Fu32, 11, 0.8, 0.0, 0.0)
+    let dz = v(0.0, 0.0, 0.015)
+    let sp_prev = dsDuffel_duffel_strap_ch2(0, att0, att1)
+    for i in 1i32..56i32 {
+        let sp_cur = dsDuffel_duffel_strap_ch2(i, att0, att1)
+        let a0 = sub(sp_prev, dz)
+        let b0 = add(sp_prev, dz)
+        let a1 = sub(sp_cur, dz)
+        let b1 = add(sp_cur, dz)
+        mb_quad(mut m, mut out, a0, b0, b1, a1)
+        mb_quad(mut m, mut out, a1, b1, b0, a0)
+        sp_prev = sp_cur
+    }
+
+    // Shoulder pad and strap buckle
+    m.st = finish(0x38372Au32, 11, 0.82, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, 0.014, 0.147), v(0.078, 0.014, 0.023), 0.009)
+    m.st = finish(0x54524Au32, 7, 0.55, 0.0, 0.75)
+    mb_roundBox(mut m, mut out, v(0.190, 0.0085, 0.1455), v(0.020, 0.0085, 0.021), 0.006)
+
+    m.xf = x0
+}
+
+// Test export for dsDuffel(MB &m, int seed).
+// Uses seed directly for RNG seeding (example C++ call: dsDuffel(m, 123)).
+@export("grid_placed_dsDuffel")
+pub fn grid_placed_dsDuffel(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsDuffel(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

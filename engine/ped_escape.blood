@@ -1,0 +1,177 @@
+namespace gridlock
+
+// Per-tick decision snapshot for Ped flee (5), cower (6), and hands-up (12) modes.
+// Host handles follow/retreat goal before call, look/turn/aimedAt before hands,
+// and applies velocity brake, react, resume, guts, and flee side effects after.
+@derive(Copy) @repr(C) pub struct EscapeFrame {
+    mode: i32 = 0
+    id: i32 = 0
+    t: f32 = 0.0
+    fuss: f32 = 0.0
+    a: f32 = 0.0
+    distance: f32 = 0.0
+    dt: f32 = 0.0
+    linked: bool = false
+    limp: bool = false
+    thief: bool = false
+    pram: bool = false
+    aimed: bool = false
+}
+
+@repr(C) pub struct EscapePlan {
+    speed: f32 = 0.0
+    a: f32 = 0.0
+    fuss: f32 = 0.0
+    keep: bool = false
+    resume: bool = false
+    brake: bool = false
+    flee: i32 = 0
+}
+
+@export("grid_ped_escape")
+pub fn ped_escape(f: EscapeFrame) -> EscapePlan needs { Math } {
+    let plan = EscapePlan {
+        speed: 0.0,
+        a: f.a,
+        fuss: f.fuss,
+        keep: false,
+        resume: false,
+        brake: false,
+        flee: 0
+    }
+
+    if f.mode == 5 {
+        // M_FLEE
+        if f.linked {
+            plan.speed = if f.limp {
+                1.4
+            } else if f.thief {
+                5.6
+            } else if f.pram {
+                3.0
+            } else {
+                let base = mix(3.6, 5.3, Math.modulo(f.id.to_f32() * 0.377, 1.0))
+                let fade = mix(1.0, 0.72, smooth(6.0, 14.0, f.t))
+                base * fade
+            }
+            plan.keep = f.t > 1.2
+        } else {
+            plan.speed = 4.0
+        }
+
+        if f.t > f.fuss && f.distance > 13.0 {
+            plan.brake = true
+            plan.resume = true
+        } else if f.t > f.fuss + 6.0 {
+            plan.resume = true
+        }
+    } else if f.mode == 6 {
+        // M_COWER
+        let delta = if f.t > f.fuss { -f.dt * 2.0 } else { f.dt * 4.0 }
+        plan.a = clamp(f.a + delta, 0.0, 1.0)
+        if f.t > f.fuss && plan.a <= 0.0 {
+            plan.resume = true
+            if f.distance < 15.0 { plan.flee = 6 }
+        }
+    } else if f.mode == 12 {
+        // M_HANDS
+        if f.aimed {
+            let hold = f.t + 0.7
+            if hold > plan.fuss { plan.fuss = hold }
+        }
+        if f.t > plan.fuss { plan.flee = 10 }
+    }
+
+    plan
+}
+
+test "flee speed priority, fatigue curve, keep threshold, and unlinked fallback" {
+    provide { Math } {
+        let limp = ped_escape(EscapeFrame {
+            mode: 5, t: 1.2, fuss: 10.0, a: 0.4, linked: true, limp: true, thief: true, pram: true
+        })
+        assert limp.speed == 1.4 && !limp.keep && limp.a == 0.4 && limp.fuss == 10.0
+
+        let thief = ped_escape(EscapeFrame {
+            mode: 5, t: 1.3, fuss: 10.0, linked: true, thief: true, pram: true
+        })
+        assert thief.speed == 5.6 && thief.keep
+
+        let pram = ped_escape(EscapeFrame {
+            mode: 5, t: 2.0, fuss: 10.0, linked: true, pram: true
+        })
+        assert pram.speed == 3.0 && pram.keep
+
+        let fresh = ped_escape(EscapeFrame { mode: 5, id: 0, t: 6.0, fuss: 20.0, linked: true })
+        assert fresh.speed > 3.599 && fresh.speed < 3.601 && fresh.keep
+
+        let mid = ped_escape(EscapeFrame { mode: 5, id: 0, t: 10.0, fuss: 20.0, linked: true })
+        assert mid.speed > 3.095 && mid.speed < 3.097
+
+        let tired = ped_escape(EscapeFrame { mode: 5, id: 1, t: 14.0, fuss: 20.0, linked: true })
+        assert tired.speed > 3.053 && tired.speed < 3.054
+
+        let unlinked = ped_escape(EscapeFrame {
+            mode: 5, t: 5.0, fuss: 10.0, linked: false, limp: true, thief: true, pram: true
+        })
+        assert unlinked.speed == 4.0 && !unlinked.keep
+    }
+}
+
+test "flee brakes past 13m after fuss and resumes without brake after fuss plus 6" {
+    provide { Math } {
+        let at_fuss = ped_escape(EscapeFrame { mode: 5, t: 4.0, fuss: 4.0, distance: 20.0, linked: true })
+        assert !at_fuss.resume && !at_fuss.brake
+
+        let at_dist = ped_escape(EscapeFrame { mode: 5, t: 5.0, fuss: 4.0, distance: 13.0, linked: true })
+        assert !at_dist.resume && !at_dist.brake
+
+        let braked = ped_escape(EscapeFrame { mode: 5, t: 4.1, fuss: 4.0, distance: 13.1, linked: true })
+        assert braked.resume && braked.brake && braked.flee == 0
+
+        let at_timeout = ped_escape(EscapeFrame { mode: 5, t: 10.0, fuss: 4.0, distance: 5.0 })
+        assert !at_timeout.resume && !at_timeout.brake
+
+        let timed_out = ped_escape(EscapeFrame { mode: 5, t: 10.1, fuss: 4.0, distance: 5.0 })
+        assert timed_out.resume && !timed_out.brake && timed_out.flee == 0
+
+        let both = ped_escape(EscapeFrame { mode: 5, t: 12.0, fuss: 4.0, distance: 14.0 })
+        assert both.resume && both.brake
+    }
+}
+
+test "cower ramps a up and down and resumes with conditional flee when standing up" {
+    provide { Math } {
+        let ducking = ped_escape(EscapeFrame { mode: 6, t: 2.0, fuss: 2.0, a: 0.7, dt: 0.1, distance: 5.0 })
+        assert ducking.a == 1.0 && !ducking.resume && ducking.flee == 0 && ducking.speed == 0.0
+
+        let rising = ped_escape(EscapeFrame { mode: 6, t: 2.5, fuss: 2.0, a: 0.5, dt: 0.1, distance: 5.0 })
+        assert rising.a > 0.299 && rising.a < 0.301 && !rising.resume && rising.flee == 0
+
+        let close_up = ped_escape(EscapeFrame { mode: 6, t: 2.5, fuss: 2.0, a: 0.2, dt: 0.1, distance: 14.9 })
+        assert close_up.a == 0.0 && close_up.resume && !close_up.brake && close_up.flee == 6
+
+        let far_up = ped_escape(EscapeFrame { mode: 6, t: 2.5, fuss: 2.0, a: 0.1, dt: 0.1, distance: 15.0 })
+        assert far_up.a == 0.0 && far_up.resume && !far_up.brake && far_up.flee == 0
+    }
+}
+
+test "hands extends fuss while aimed, flees past fuss, and ignores other modes" {
+    provide { Math } {
+        let held = ped_escape(EscapeFrame { mode: 12, t: 3.0, fuss: 3.2, a: 0.5, aimed: true })
+        assert held.fuss > 3.699 && held.fuss < 3.701 && held.flee == 0 && held.a == 0.5 && !held.resume
+
+        let kept_longer = ped_escape(EscapeFrame { mode: 12, t: 3.0, fuss: 5.0, aimed: true })
+        assert kept_longer.fuss == 5.0 && kept_longer.flee == 0
+
+        let at_edge = ped_escape(EscapeFrame { mode: 12, t: 5.0, fuss: 5.0, aimed: false })
+        assert at_edge.fuss == 5.0 && at_edge.flee == 0
+
+        let bolted = ped_escape(EscapeFrame { mode: 12, t: 5.1, fuss: 5.0, aimed: false })
+        assert bolted.fuss == 5.0 && bolted.flee == 10 && !bolted.resume && !bolted.brake
+
+        let other = ped_escape(EscapeFrame { mode: 0, t: 9.0, fuss: 1.5, a: 0.25, distance: 20.0, linked: true })
+        assert other.speed == 0.0 && other.a == 0.25 && other.fuss == 1.5
+        assert !other.keep && !other.resume && !other.brake && other.flee == 0
+    }
+}

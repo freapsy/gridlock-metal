@@ -1,0 +1,274 @@
+namespace mesh
+
+// Generated from war_props.h::dsTrackLinks
+
+priv fn gen_rot_axis_dsTrackLinks(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsTrackLinks_mixCol0(fused: bool, z_a: i32, z_b: i32, arg_z_t: f32) -> i32 needs { Geometry, Extra } {
+    let z_t: f32 = arg_z_t
+    z_t = smaller(1.0, larger(0.0, z_t))
+    let z_ar: i32 = ((z_a >> 16i32) & 255i32)
+    let z_ag: i32 = ((z_a >> 8i32) & 255i32)
+    let z_ab: i32 = (z_a & 255i32)
+    let z_br: i32 = ((z_b >> 16i32) & 255i32)
+    let z_bg: i32 = ((z_b >> 8i32) & 255i32)
+    let z_bb: i32 = (z_b & 255i32)
+    let z_rr: i32 = ((mad(((z_br - z_ar)).to_f32(), z_t, z_ar.to_f32(), fused) + 0.5)).to_i32()
+    let z_rg: i32 = ((mad(((z_bg - z_ag)).to_f32(), z_t, z_ag.to_f32(), fused) + 0.5)).to_i32()
+    let z_rb: i32 = ((mad(((z_bb - z_ab)).to_f32(), z_t, z_ab.to_f32(), fused) + 0.5)).to_i32()
+    return (((z_rr << 16i32) | (z_rg << 8i32)) | z_rb)
+}
+
+priv fn f_dsTrackLinks_rotYP1(fused: bool, z_v: V3, z_yaw: f32, z_pitch: f32) -> V3 needs { Geometry, Extra } {
+    let z_cp: f32 = Geometry.cos(z_pitch)
+    let z_sp: f32 = Geometry.sin(z_pitch)
+    let z_cy: f32 = Geometry.cos(z_yaw)
+    let z_sy: f32 = Geometry.sin(z_yaw)
+    let z_x1: f32 = mad(z_v.x, z_cp, (-((z_v.y * z_sp))), fused)
+    let z_y1: f32 = mad(z_v.x, z_sp, (z_v.y * z_cp), fused)
+    return v(mad(z_x1, z_cy, (z_v.z * z_sy), fused), z_y1, mad((-(z_x1)), z_sy, (z_v.z * z_cy), fused))
+}
+
+priv fn f_dsTrackLinks_v2(fused: bool, z_p: [V3; 8], z_k: i32, z_z: f32) -> V3 needs { Geometry, Extra } {
+    return v(z_p[z_k.to_u64()].x, z_p[z_k.to_u64()].y, z_z)
+}
+
+priv fn f_dsTrackLinks_extrudeZChamfer3(fused: bool, mut m: Builder, mut out: [Command], z_hx: f32, z_hy: f32, z_ch: f32, z_z0: f32, z_z1: f32, z_bodyCol: i32, z_bodyR: f32, z_bodyM: f32, z_edgeCol: i32, z_edgeR: f32, z_edgeM: f32) needs { Geometry, Extra } {
+    let z_p: [V3; 8] = [v((z_hx - z_ch), (-(z_hy)), 0.0), v(z_hx, ((-(z_hy)) + z_ch), 0.0), v(z_hx, (z_hy - z_ch), 0.0), v((z_hx - z_ch), z_hy, 0.0), v(((-(z_hx)) + z_ch), z_hy, 0.0), v((-(z_hx)), (z_hy - z_ch), 0.0), v((-(z_hx)), ((-(z_hy)) + z_ch), 0.0), v(((-(z_hx)) + z_ch), (-(z_hy)), 0.0)]
+    for z_i in 0i32..8i32 {
+        let z_j: i32 = ((z_i + 1i32) & 7i32)
+        let z_isBevel: bool = ((z_i % 2i32) == 0i32)
+        m.st = (if z_isBevel { finish(z_edgeCol.to_u32(), 7i32, z_edgeR, 0.0, z_edgeM) } else { finish(z_bodyCol.to_u32(), 7i32, z_bodyR, 0.0, z_bodyM) })
+        mb_quad(mut m, mut out, v(z_p[z_i.to_u64()].x, z_p[z_i.to_u64()].y, z_z0), v(z_p[z_j.to_u64()].x, z_p[z_j.to_u64()].y, z_z0), v(z_p[z_j.to_u64()].x, z_p[z_j.to_u64()].y, z_z1), v(z_p[z_i.to_u64()].x, z_p[z_i.to_u64()].y, z_z1))
+    }
+    m.st = finish(z_bodyCol.to_u32(), 7i32, z_bodyR, 0.0, z_bodyM)
+    mb_quad(mut m, mut out, f_dsTrackLinks_v2(fused, z_p, 7i32, z_z1), f_dsTrackLinks_v2(fused, z_p, 0i32, z_z1), f_dsTrackLinks_v2(fused, z_p, 1i32, z_z1), f_dsTrackLinks_v2(fused, z_p, 6i32, z_z1))
+    mb_quad(mut m, mut out, f_dsTrackLinks_v2(fused, z_p, 6i32, z_z1), f_dsTrackLinks_v2(fused, z_p, 1i32, z_z1), f_dsTrackLinks_v2(fused, z_p, 2i32, z_z1), f_dsTrackLinks_v2(fused, z_p, 5i32, z_z1))
+    mb_quad(mut m, mut out, f_dsTrackLinks_v2(fused, z_p, 5i32, z_z1), f_dsTrackLinks_v2(fused, z_p, 2i32, z_z1), f_dsTrackLinks_v2(fused, z_p, 3i32, z_z1), f_dsTrackLinks_v2(fused, z_p, 4i32, z_z1))
+    mb_quad(mut m, mut out, f_dsTrackLinks_v2(fused, z_p, 6i32, z_z0), f_dsTrackLinks_v2(fused, z_p, 1i32, z_z0), f_dsTrackLinks_v2(fused, z_p, 0i32, z_z0), f_dsTrackLinks_v2(fused, z_p, 7i32, z_z0))
+    mb_quad(mut m, mut out, f_dsTrackLinks_v2(fused, z_p, 5i32, z_z0), f_dsTrackLinks_v2(fused, z_p, 2i32, z_z0), f_dsTrackLinks_v2(fused, z_p, 1i32, z_z0), f_dsTrackLinks_v2(fused, z_p, 6i32, z_z0))
+    mb_quad(mut m, mut out, f_dsTrackLinks_v2(fused, z_p, 4i32, z_z0), f_dsTrackLinks_v2(fused, z_p, 3i32, z_z0), f_dsTrackLinks_v2(fused, z_p, 2i32, z_z0), f_dsTrackLinks_v2(fused, z_p, 5i32, z_z0))
+}
+
+priv fn f_dsTrackLinks_frust44(fused: bool, mut m: Builder, mut out: [Command], z_cx: f32, z_cz: f32, z_hx0: f32, z_hz0: f32, z_hx1: f32, z_hz1: f32, z_y0: f32, z_y1: f32, z_drawTop: bool, z_drawBot: bool) needs { Geometry, Extra } {
+    let z_b: [V3; 4] = [v((z_cx - z_hx0), z_y0, (z_cz - z_hz0)), v((z_cx - z_hx0), z_y0, (z_cz + z_hz0)), v((z_cx + z_hx0), z_y0, (z_cz + z_hz0)), v((z_cx + z_hx0), z_y0, (z_cz - z_hz0))]
+    let z_t: [V3; 4] = [v((z_cx - z_hx1), z_y1, (z_cz - z_hz1)), v((z_cx - z_hx1), z_y1, (z_cz + z_hz1)), v((z_cx + z_hx1), z_y1, (z_cz + z_hz1)), v((z_cx + z_hx1), z_y1, (z_cz - z_hz1))]
+    for z_i in 0i32..4i32 {
+        let z_j: i32 = ((z_i + 1i32) & 3i32)
+        mb_quad(mut m, mut out, z_b[z_i.to_u64()], z_b[z_j.to_u64()], z_t[z_j.to_u64()], z_t[z_i.to_u64()])
+    }
+    if z_drawTop {
+        mb_quad(mut m, mut out, z_t[0u64], z_t[1u64], z_t[2u64], z_t[3u64])
+    }
+    if z_drawBot {
+        mb_quad(mut m, mut out, z_b[3u64], z_b[2u64], z_b[1u64], z_b[0u64])
+    }
+}
+
+priv fn f_dsTrackLinks_octPad5(fused: bool, mut m: Builder, mut out: [Command], z_cx: f32, z_cz: f32, z_hx: f32, z_hz: f32, z_ch: f32, z_yBot: f32, z_yTop: f32, z_shrink: f32) needs { Geometry, Extra } {
+    let z_bx: f32 = (z_hx - z_shrink)
+    let z_bz: f32 = (z_hz - z_shrink)
+    let z_bc: f32 = larger(0.004, mad((-(z_shrink)), 0.4, z_ch, fused))
+    let z_b: [V3; 8] = [v((z_cx - z_bx), z_yBot, ((z_cz - z_bz) + z_bc)), v((z_cx - z_bx), z_yBot, ((z_cz + z_bz) - z_bc)), v(((z_cx - z_bx) + z_bc), z_yBot, (z_cz + z_bz)), v(((z_cx + z_bx) - z_bc), z_yBot, (z_cz + z_bz)), v((z_cx + z_bx), z_yBot, ((z_cz + z_bz) - z_bc)), v((z_cx + z_bx), z_yBot, ((z_cz - z_bz) + z_bc)), v(((z_cx + z_bx) - z_bc), z_yBot, (z_cz - z_bz)), v(((z_cx - z_bx) + z_bc), z_yBot, (z_cz - z_bz))]
+    let z_t: [V3; 8] = [v((z_cx - z_hx), z_yTop, ((z_cz - z_hz) + z_ch)), v((z_cx - z_hx), z_yTop, ((z_cz + z_hz) - z_ch)), v(((z_cx - z_hx) + z_ch), z_yTop, (z_cz + z_hz)), v(((z_cx + z_hx) - z_ch), z_yTop, (z_cz + z_hz)), v((z_cx + z_hx), z_yTop, ((z_cz + z_hz) - z_ch)), v((z_cx + z_hx), z_yTop, ((z_cz - z_hz) + z_ch)), v(((z_cx + z_hx) - z_ch), z_yTop, (z_cz - z_hz)), v(((z_cx - z_hx) + z_ch), z_yTop, (z_cz - z_hz))]
+    for z_i in 0i32..8i32 {
+        let z_j: i32 = ((z_i + 1i32) & 7i32)
+        mb_quad(mut m, mut out, z_b[z_i.to_u64()], z_b[z_j.to_u64()], z_t[z_j.to_u64()], z_t[z_i.to_u64()])
+    }
+    mb_quad(mut m, mut out, z_b[5u64], z_b[4u64], z_b[1u64], z_b[0u64])
+    mb_quad(mut m, mut out, z_b[4u64], z_b[3u64], z_b[2u64], z_b[1u64])
+    mb_quad(mut m, mut out, z_b[6u64], z_b[5u64], z_b[0u64], z_b[7u64])
+}
+
+priv fn f_dsTrackLinks_guideHorn6(fused: bool, mut m: Builder, mut out: [Command], z_tiltX: f32, z_hScale: f32, z_baseCol: i32, z_rustCol: i32, z_bareCol: i32) needs { Geometry, Extra } {
+    m.st = finish(z_baseCol.to_u32(), 7i32, 0.72, 0.0, 0.48)
+    f_dsTrackLinks_frust44(fused, mut m, mut out, 0.0, 0.0, 0.051, 0.036, 0.044, 0.025, 0.015, 0.034, true, false)
+    let z_y0: f32 = 0.028
+    let z_y1: f32 = (0.118 * z_hScale)
+    let z_bx: f32 = 0.044
+    let z_bz: f32 = 0.025
+    let z_bcx: f32 = 0.01
+    let z_bcz: f32 = 0.007
+    let z_tx: f32 = 0.021
+    let z_tz: f32 = 0.0095
+    let z_tcx: f32 = 0.005
+    let z_tcz: f32 = 0.003
+    let z_b: [V3; 8] = [v((-(z_bx)), z_y0, ((-(z_bz)) + z_bcz)), v((-(z_bx)), z_y0, (z_bz - z_bcz)), v(((-(z_bx)) + z_bcx), z_y0, z_bz), v((z_bx - z_bcx), z_y0, z_bz), v(z_bx, z_y0, (z_bz - z_bcz)), v(z_bx, z_y0, ((-(z_bz)) + z_bcz)), v((z_bx - z_bcx), z_y0, (-(z_bz))), v(((-(z_bx)) + z_bcx), z_y0, (-(z_bz)))]
+    let z_t: [V3; 8] = [v((z_tiltX - z_tx), z_y1, ((-(z_tz)) + z_tcz)), v((z_tiltX - z_tx), z_y1, (z_tz - z_tcz)), v(((z_tiltX - z_tx) + z_tcx), z_y1, z_tz), v(((z_tiltX + z_tx) - z_tcx), z_y1, z_tz), v((z_tiltX + z_tx), z_y1, (z_tz - z_tcz)), v((z_tiltX + z_tx), z_y1, ((-(z_tz)) + z_tcz)), v(((z_tiltX + z_tx) - z_tcx), z_y1, (-(z_tz))), v(((z_tiltX - z_tx) + z_tcx), z_y1, (-(z_tz)))]
+    for z_i in 0i32..8i32 {
+        let z_j: i32 = ((z_i + 1i32) & 7i32)
+        if ((z_i == 2i32) || (z_i == 6i32)) {
+            m.st = finish(z_bareCol.to_u32(), 7i32, 0.46, 0.0, 0.87)
+        } else if ((z_i == 0i32) || (z_i == 4i32)) {
+            m.st = finish(z_rustCol.to_u32(), 7i32, 0.84, 0.0, 0.18)
+        } else {
+            m.st = finish((f_dsTrackLinks_mixCol0(fused, z_baseCol, z_bareCol, 0.55)).to_u32(), 7i32, 0.52, 0.0, 0.78)
+        }
+        mb_quad(mut m, mut out, z_b[z_i.to_u64()], z_b[z_j.to_u64()], z_t[z_j.to_u64()], z_t[z_i.to_u64()])
+    }
+    m.st = finish(z_bareCol.to_u32(), 7i32, 0.45, 0.0, 0.9)
+    mb_cyl(mut m, mut out, v((z_tiltX - 0.0205), z_y1, 0.0), v((z_tiltX + 0.0205), z_y1, 0.0), 0.0098, 0.0098, 6i32, true)
+}
+
+priv fn model_dsTrackLinks(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(74291u32)
+    let z_N: i32 = 16i32
+    let z_L: f32 = 0.155
+    let z_HL: f32 = (z_L * 0.5)
+    let z_alphaDeg: [f32; 16] = [-2.0, 0.5, 5.5, 9.5, 7.5, 1.5, -5.0, -9.5, -6.0, -0.5, 7.5, 17.5, 30.0, 46.0, 64.0, 82.0]
+    let z_pins: [V3; 17] = [zero(); 17]
+    z_pins[0u64] = v(0.0, 0.0, 0.0)
+    let z_yaw: [f32; 16] = [0.0; 16]
+    let z_pitch: [f32; 16] = [0.0; 16]
+    let z_padDepthL: [f32; 16] = [0.0; 16]
+    let z_padDepthR: [f32; 16] = [0.0; 16]
+    let _hi_1: i32 = (16i32)
+    for z_i in 0i32.._hi_1 {
+        z_pitch[z_i.to_u64()] = ((z_alphaDeg[z_i.to_u64()] + draw(mut rng, -0.7, 0.7, fused)) * (3.14159265358979f32 / 180.0))
+        z_yaw[z_i.to_u64()] = mad(0.018, Geometry.sin((z_i.to_f32() * 0.44)), draw(mut rng, -0.002, 0.002, fused), fused)
+        let z_d: V3 = f_dsTrackLinks_rotYP1(fused, v(1.0, 0.0, 0.0), z_yaw[z_i.to_u64()], z_pitch[z_i.to_u64()])
+        z_pins[((z_i + 1i32)).to_u64()] = add(z_pins[z_i.to_u64()], scale(z_d, z_L))
+        z_padDepthL[z_i.to_u64()] = (0.026 + draw(mut rng, -0.004, 0.002, fused))
+        z_padDepthR[z_i.to_u64()] = (0.026 + draw(mut rng, -0.004, 0.002, fused))
+    }
+    z_padDepthL[4u64] = 0.019
+    z_padDepthR[11u64] = 0.02
+    let z_minX: f32 = 1000000000.0
+    let z_maxX: f32 = -1000000000.0
+    let z_minY: f32 = 1000000000.0
+    let z_minZ: f32 = 1000000000.0
+    let z_maxZ: f32 = -1000000000.0
+    let _hi_2: i32 = (16i32)
+    for z_i_2 in 0i32.._hi_2 {
+        let z_c: V3 = scale(add(z_pins[z_i_2.to_u64()], z_pins[((z_i_2 + 1i32)).to_u64()]), 0.5)
+        let z_xs: [f32; 2] = [-0.0775, 0.0775]
+        let z_ys: [f32; 4] = [(-0.019 - z_padDepthL[z_i_2.to_u64()]), (-0.019 - z_padDepthR[z_i_2.to_u64()]), -0.027, 0.022]
+        let z_zs: [f32; 2] = [-0.268, 0.268]
+        for z_ix in 0i32..2i32 {
+            for z_iy in 0i32..4i32 {
+                for z_iz in 0i32..2i32 {
+                    let z_lx: f32 = (if (z_iy >= 2i32) { z_xs[z_ix.to_u64()] } else { (z_xs[z_ix.to_u64()] * 0.7) })
+                    let z_lz: f32 = (if (z_iy >= 2i32) { z_zs[z_iz.to_u64()] } else { (z_zs[z_iz.to_u64()] * 0.76) })
+                    let z_w: V3 = add(z_c, f_dsTrackLinks_rotYP1(fused, v(z_lx, z_ys[z_iy.to_u64()], z_lz), z_yaw[z_i_2.to_u64()], z_pitch[z_i_2.to_u64()]))
+                    z_minX = smaller(z_minX, z_w.x)
+                    z_maxX = larger(z_maxX, z_w.x)
+                    z_minY = smaller(z_minY, z_w.y)
+                    z_minZ = smaller(z_minZ, z_w.z)
+                    z_maxZ = larger(z_maxZ, z_w.z)
+                }
+            }
+        }
+    }
+    let z_shift: V3 = v(((-((z_minX + z_maxX))) * 0.5), (-(z_minY)), ((-((z_minZ + z_maxZ))) * 0.5))
+    for z_k in 0i32..17i32 {
+        z_pins[z_k.to_u64()] = add(z_pins[z_k.to_u64()], z_shift)
+    }
+    let z_rBands: [[f32; 2]; 3] = [[-0.24, -0.156], [-0.053, 0.053], [0.156, 0.24]]
+    let z_fBands: [[f32; 2]; 2] = [[-0.153, -0.056], [0.056, 0.153]]
+    let _hi_3: i32 = (16i32)
+    for z_i_3 in 0i32.._hi_3 {
+        let z_c_2: V3 = scale(add(z_pins[z_i_3.to_u64()], z_pins[((z_i_3 + 1i32)).to_u64()]), 0.5)
+        m.xf = compose(compose(compose(z_X0, trans(z_c_2), fused), gen_rot_axis_dsTrackLinks(v(0.0, 1.0, 0.0), z_yaw[z_i_3.to_u64()]), fused), gen_rot_axis_dsTrackLinks(v(0.0, 0.0, 1.0), z_pitch[z_i_3.to_u64()]), fused)
+        let z_rustT: f32 = smaller(1.0, larger(0.0, (mad(0.55, draw(mut rng, 0.0, 1.0, fused), 0.18, fused) + (if (z_i_3 > 11i32) { 0.15 } else { 0.0 }))))
+        let z_steelDark: i32 = f_dsTrackLinks_mixCol0(fused, 4012342i32, 5130306i32, draw(mut rng, 0.0, 1.0, fused))
+        let z_rustMid: i32 = f_dsTrackLinks_mixCol0(fused, 5977636i32, 8276782i32, z_rustT)
+        let z_bodyCol: i32 = f_dsTrackLinks_mixCol0(fused, z_steelDark, z_rustMid, mad(0.35, z_rustT, 0.35, fused))
+        let z_bareCol: i32 = f_dsTrackLinks_mixCol0(fused, 7762798i32, 9407363i32, draw(mut rng, 0.0, 1.0, fused))
+        let z_rubColL: i32 = f_dsTrackLinks_mixCol0(fused, 2302496i32, 3485739i32, draw(mut rng, 0.0, 1.0, fused))
+        let z_rubColR: i32 = f_dsTrackLinks_mixCol0(fused, 2302496i32, 3485739i32, draw(mut rng, 0.0, 1.0, fused))
+        f_dsTrackLinks_extrudeZChamfer3(fused, mut m, mut out, 0.068, 0.019, 0.0055, -0.238, 0.238, z_bodyCol, smaller(0.94, larger(0.45, mad(z_rustT, 0.16, 0.68, fused))), smaller(0.72, larger(0.16, mad((-(z_rustT)), 0.28, 0.54, fused))), f_dsTrackLinks_mixCol0(fused, z_bodyCol, z_bareCol, 0.62), 0.48, 0.78)
+        for z_k_2 in 0i32..3i32 {
+            let z_kCol: i32 = f_dsTrackLinks_mixCol0(fused, z_steelDark, z_rustMid, draw(mut rng, 0.25, 0.8, fused))
+            m.st = finish(z_kCol.to_u32(), 7i32, draw(mut rng, 0.68, 0.88, fused), 0.0, draw(mut rng, 0.2, 0.48, fused))
+            mb_cyl(mut m, mut out, v((-(z_HL)), 0.0, z_rBands[z_k_2.to_u64()][0u64]), v((-(z_HL)), 0.0, z_rBands[z_k_2.to_u64()][1u64]), 0.0205, 0.0205, 8i32, (z_i_3 == 0i32))
+        }
+        for z_k_3 in 0i32..2i32 {
+            let z_kCol_2: i32 = f_dsTrackLinks_mixCol0(fused, z_steelDark, z_rustMid, draw(mut rng, 0.25, 0.8, fused))
+            m.st = finish(z_kCol_2.to_u32(), 7i32, draw(mut rng, 0.68, 0.88, fused), 0.0, draw(mut rng, 0.2, 0.48, fused))
+            mb_cyl(mut m, mut out, v(z_HL, 0.0, z_fBands[z_k_3.to_u64()][0u64]), v(z_HL, 0.0, z_fBands[z_k_3.to_u64()][1u64]), 0.0205, 0.0205, 8i32, (z_i_3 == ((16i32) - 1i32)))
+        }
+        for _j_4 in 0i32..2i32 {
+            let z_s: i32 = (-1i32 + (_j_4 * 2i32))
+            let z_zc: f32 = (z_s.to_f32() * 0.114)
+            m.st = finish((f_dsTrackLinks_mixCol0(fused, z_bareCol, z_rustMid, 0.12)).to_u32(), 7i32, 0.46, 0.0, 0.86)
+            f_dsTrackLinks_frust44(fused, mut m, mut out, 0.0, z_zc, 0.056, 0.065, 0.049, 0.059, 0.017, 0.0255, true, false)
+        }
+        for _j_5 in 0i32..2i32 {
+            let z_s_2: i32 = (-1i32 + (_j_5 * 2i32))
+            let z_zc_2: f32 = (z_s_2.to_f32() * 0.214)
+            m.st = finish((f_dsTrackLinks_mixCol0(fused, z_bodyCol, z_rustMid, 0.48)).to_u32(), 7i32, 0.78, 0.0, 0.34)
+            f_dsTrackLinks_frust44(fused, mut m, mut out, 0.0, z_zc_2, 0.052, 0.02, 0.045, 0.015, 0.017, 0.028, true, false)
+            m.st = finish((f_dsTrackLinks_mixCol0(fused, z_steelDark, z_bareCol, 0.45)).to_u32(), 7i32, 0.5, 0.0, 0.78)
+            f_dsTrackLinks_frust44(fused, mut m, mut out, draw(mut rng, -0.008, 0.008, fused), z_zc_2, 0.012, 0.01, 0.009, 0.008, 0.025, 0.036, true, false)
+        }
+        f_dsTrackLinks_guideHorn6(fused, mut m, mut out, draw(mut rng, -0.002, 0.002, fused), draw(mut rng, 0.96, 1.03, fused), z_bodyCol, z_rustMid, z_bareCol)
+        m.st = finish(z_rubColL.to_u32(), 23i32, draw(mut rng, 0.87, 0.94, fused), 0.0, 0.0)
+        f_dsTrackLinks_octPad5(fused, mut m, mut out, 0.0, -0.125, 0.048, 0.078, 0.014, (-0.019 - z_padDepthL[z_i_3.to_u64()]), -0.015, (if (z_i_3 == 4i32) { 0.01 } else { 0.006 }))
+        m.st = finish(z_rubColR.to_u32(), 23i32, draw(mut rng, 0.87, 0.94, fused), 0.0, 0.0)
+        f_dsTrackLinks_octPad5(fused, mut m, mut out, 0.0, 0.125, 0.048, 0.078, 0.014, (-0.019 - z_padDepthR[z_i_3.to_u64()]), -0.015, (if (z_i_3 == 11i32) { 0.01 } else { 0.006 }))
+        for _j_6 in 0i32..2i32 {
+            let z_s_3: i32 = (-1i32 + (_j_6 * 2i32))
+            let z_xc: f32 = (z_s_3.to_f32() * 0.056)
+            m.st = finish((f_dsTrackLinks_mixCol0(fused, z_bodyCol, z_bareCol, 0.5)).to_u32(), 7i32, 0.52, 0.0, 0.72)
+            f_dsTrackLinks_frust44(fused, mut m, mut out, z_xc, 0.0, 0.01, 0.228, 0.008, 0.222, -0.027, -0.015, false, true)
+        }
+    }
+    for z_k_4 in 0i32..17i32 {
+        let z_pyaw: f32 = (if (z_k_4 == 0i32) { z_yaw[0u64] } else { (if (z_k_4 == (16i32)) { z_yaw[(((16i32) - 1i32)).to_u64()] } else { (0.5 * (z_yaw[((z_k_4 - 1i32)).to_u64()] + z_yaw[z_k_4.to_u64()])) }) })
+        m.xf = compose(compose(z_X0, trans(z_pins[z_k_4.to_u64()]), fused), gen_rot_axis_dsTrackLinks(v(0.0, 1.0, 0.0), z_pyaw), fused)
+        let z_zOff: f32 = (if (z_k_4 == (16i32)) { 0.01 } else { draw(mut rng, -0.0018, 0.0018, fused) })
+        let z_pinCol: i32 = f_dsTrackLinks_mixCol0(fused, 4604736i32, 8288883i32, (if ((z_k_4 == 0i32) || (z_k_4 == (16i32))) { 0.55 } else { draw(mut rng, 0.15, 0.45, fused) }))
+        m.st = finish(z_pinCol.to_u32(), 7i32, 0.47, 0.0, 0.84)
+        mb_cyl(mut m, mut out, v(0.0, 0.0, (-0.268 + z_zOff)), v(0.0, 0.0, (0.268 + z_zOff)), 0.0115, 0.0115, 8i32, true)
+        for _j_7 in 0i32..2i32 {
+            let z_side: i32 = (-1i32 + (_j_7 * 2i32))
+            if ((z_k_4 == (16i32)) && (z_side == -1i32)) {
+                continue
+            }
+            let z_cCol: i32 = f_dsTrackLinks_mixCol0(fused, 4864560i32, 7488811i32, draw(mut rng, 0.25, 0.85, fused))
+            m.st = finish(z_cCol.to_u32(), 7i32, draw(mut rng, 0.68, 0.86, fused), 0.0, draw(mut rng, 0.22, 0.5, fused))
+            let z_zc_3: f32 = mad(z_side.to_f32(), 0.2525, (z_zOff * 0.35), fused)
+            f_dsTrackLinks_frust44(fused, mut m, mut out, 0.0, z_zc_3, 0.0195, 0.0115, 0.017, 0.0105, -0.019, 0.019, true, true)
+        }
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsTrackLinks")
+pub fn grid_placed_dsTrackLinks(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsTrackLinks(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

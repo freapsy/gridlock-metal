@@ -1,0 +1,191 @@
+namespace mesh
+
+// Generated from war_props.h::dsNest
+
+priv fn gen_vdiv_dsNest(a: V3, s: f32) -> V3 { v(a.x / s, a.y / s, a.z / s) }
+
+priv fn f_dsNest_safeNorm0(fused: bool, z_v: V3, z_fb: V3) -> V3 needs { Geometry, Extra } {
+    let _lv_2: V3 = z_v
+    let z_l: f32 = Geometry.sqrt(dot(_lv_2, _lv_2))
+    return (if (z_l > 0.00001) { gen_vdiv_dsNest(z_v, z_l) } else { z_fb })
+}
+
+priv fn f_dsNest_sOf1(fused: bool, z_t: f32) -> f32 needs { Geometry, Extra } {
+    let z_at: f32 = smaller(1.0, larger(0.0, absolute(z_t)))
+    let z_t2: f32 = (z_at * z_at)
+    let z_t6: f32 = ((z_t2 * z_t2) * z_t2)
+    let z_b: f32 = smaller(1.0, larger(0.0, (1.0 - z_t6)))
+    let z_s: f32 = Extra.power(larger(z_b, 0.0001), 0.35)
+    return larger(0.28, z_s)
+}
+
+priv fn f_dsNest_frame2(fused: bool, z_L: f32, z_th: f32, z_cw: f32, z_Rc: f32, z_sw: f32, z_droop: f32, z_UP: V3, z_baseY: f32, z_HH: f32, z_t: f32, mut z_C: V3, mut z_dirv: V3, mut z_side: V3, mut z_upv: V3) needs { Geometry, Extra } {
+    let z_u: f32 = ((z_t * z_L) * 0.5)
+    let z_phi0: f32 = (z_th + ((z_u * z_cw) / z_Rc))
+    let z_rad0: f32 = mad(z_u, z_sw, z_Rc, fused)
+    let z_nr: V3 = v(Geometry.cos(z_phi0), 0.0, Geometry.sin(z_phi0))
+    let z_tg: V3 = v((-(Geometry.sin(z_phi0))), 0.0, Geometry.cos(z_phi0))
+    let z_dydu: f32 = (((2.0 * z_droop) * z_t) / (z_L * 0.5))
+    let z_d: V3 = f_dsNest_safeNorm0(fused, add(add(scale(z_nr, z_sw), scale(z_tg, ((z_rad0 * z_cw) / z_Rc))), v(0.0, z_dydu, 0.0)), z_tg)
+    z_dirv = z_d
+    z_side = f_dsNest_safeNorm0(fused, cross(z_UP, z_d), z_nr)
+    z_upv = f_dsNest_safeNorm0(fused, cross(z_d, z_side), z_UP)
+    let z_drift: f32 = (z_droop * mad((-(z_t)), z_t, 1.0, fused))
+    z_C = v((z_rad0 * Geometry.cos(z_phi0)), ((z_baseY + z_HH) - z_drift), (z_rad0 * Geometry.sin(z_phi0)))
+}
+
+priv fn f_dsNest_SPt3(fused: bool, z_L: f32, z_th: f32, z_cw: f32, z_Rc: f32, z_sw: f32, z_droop: f32, z_UP: V3, z_baseY: f32, z_HH: f32, z_HD: f32, z_t: f32, z_a: f32) -> V3 needs { Geometry, Extra } {
+    let z_C: V3 = zero()
+    let z_d: V3 = zero()
+    let z_sd: V3 = zero()
+    let z_uv: V3 = zero()
+    f_dsNest_frame2(fused, z_L, z_th, z_cw, z_Rc, z_sw, z_droop, z_UP, z_baseY, z_HH, z_t, mut z_C, mut z_d, mut z_sd, mut z_uv)
+    let z_s: f32 = f_dsNest_sOf1(fused, z_t)
+    let z_p: V3 = add(add(z_C, scale(z_sd, ((z_HD * z_s) * Geometry.cos(z_a)))), scale(z_uv, ((z_HH * z_s) * Geometry.sin(z_a))))
+    z_p.y = smaller(0.9495, larger(0.0, z_p.y))
+    return z_p
+}
+
+priv fn f_dsNest_flap4(fused: bool, z_L: f32, z_th: f32, z_cw: f32, z_Rc: f32, z_sw: f32, z_droop: f32, z_UP: V3, z_baseY: f32, z_HH: f32, z_HD: f32, z_lift: V3, mut m: Builder, mut out: [Command], z_a0: f32) needs { Geometry, Extra } {
+    let z_A: V3 = f_dsNest_SPt3(fused, z_L, z_th, z_cw, z_Rc, z_sw, z_droop, z_UP, z_baseY, z_HH, z_HD, -0.1, z_a0)
+    let z_B: V3 = f_dsNest_SPt3(fused, z_L, z_th, z_cw, z_Rc, z_sw, z_droop, z_UP, z_baseY, z_HH, z_HD, 0.1, z_a0)
+    let z_M: V3 = scale(add(z_A, z_B), 0.5)
+    let z_E: V3 = sub(z_B, z_A)
+    let z_T1: V3 = sub(add(z_M, z_lift), scale(z_E, 0.1))
+    let z_T2: V3 = add(add(z_M, z_lift), scale(z_E, 0.1))
+    z_T1.y = smaller(z_T1.y, 0.9495)
+    z_T2.y = smaller(z_T2.y, 0.9495)
+    mb_quad(mut m, mut out, z_A, z_B, z_T2, z_T1)
+    mb_quad(mut m, mut out, z_T1, z_T2, z_B, z_A)
+}
+
+priv fn h_dsNest_dsSandbagNest(fused: bool, mut m: Builder, mut out: [Command], z_seed: i32) needs { Geometry, Extra } {
+    let z_r: gridlock.Rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_X0: Transform = m.xf
+    let z_NR: i32 = 8i32
+    let z_NC: i32 = 10i32
+    let z_ringT: [f32; 8] = [-1.0, -0.88, -0.62, -0.22, 0.22, 0.62, 0.88, 1.0]
+    let z_L: f32 = 0.5
+    let z_HD: f32 = 0.14
+    let z_HH: f32 = 0.0685
+    let z_PITCH: f32 = 0.136
+    let z_UP: V3 = v(0.0, 1.0, 0.0)
+    let z_cols: [i32; 5] = [9272670i32, 9009498i32, 9601376i32, 8877912i32, 9338462i32]
+    let z_cosA: [f32; 10] = [0.0; 10]
+    let z_sinA: [f32; 10] = [0.0; 10]
+    let _hi_1: i32 = (10i32)
+    for z_j in 0i32.._hi_1 {
+        let z_a: f32 = ((6.28318530717959f32 * z_j.to_f32()) / ((10i32)).to_f32())
+        z_cosA[z_j.to_u64()] = Geometry.cos(z_a)
+        z_sinA[z_j.to_u64()] = Geometry.sin(z_a)
+    }
+    for z_layer in 0i32..7i32 {
+        let z_even: bool = ((z_layer % 2i32) == 0i32)
+        let z_n: i32 = (if z_even { 8i32 } else { 7i32 })
+        let z_Rc: f32 = mad(-0.005, z_layer.to_f32(), 1.15, fused)
+        let z_baseY: f32 = (z_layer.to_f32() * z_PITCH)
+        let z_stepDeg: f32 = (if z_even { 22.0 } else { (((0.494 / z_Rc) * 180.0) / 3.14159265358979f32) })
+        for z_bi in 0i32..z_n {
+            let z_ang: f32 = (if z_even { mad(z_bi.to_f32(), 22.0, -77.0, fused) } else { ((z_bi.to_f32() - 3.0) * z_stepDeg) })
+            z_ang = (z_ang + draw(mut z_r, -0.08, 0.08, fused))
+            let z_th: f32 = ((z_ang * 3.14159265358979f32) / 180.0)
+            let z_torn: bool = (((z_layer == 6i32) && z_even) && (z_bi == 3i32))
+            let z_tw: f32 = ((if z_even { 1.0 } else { -1.0 }) * draw(mut z_r, 0.008, 0.032, fused))
+            let z_cw: f32 = Geometry.cos(z_tw)
+            let z_sw: f32 = Geometry.sin(z_tw)
+            let z_droop: f32 = (if (z_layer == 0i32) { 0.0 } else { (0.0045 + draw(mut z_r, -0.0003, 0.0003, fused)) })
+            let z_col: i32 = z_cols[(gridlock.rng_i(mut z_r, 5i32)).to_u64()]
+            let z_rough: f32 = (0.87 + draw(mut z_r, 0.0, 0.06, fused))
+            let z_P: [[V3; 10]; 8] = [[zero(); 10]; 8]
+            let _hi_3: i32 = (8i32)
+            for z_k in 0i32.._hi_3 {
+                let z_t: f32 = z_ringT[z_k.to_u64()]
+                let z_s: f32 = f_dsNest_sOf1(fused, z_t)
+                let z_C: V3 = zero()
+                let z_d: V3 = zero()
+                let z_sd: V3 = zero()
+                let z_uv: V3 = zero()
+                f_dsNest_frame2(fused, z_L, z_th, z_cw, z_Rc, z_sw, z_droop, z_UP, z_baseY, z_HH, z_t, mut z_C, mut z_d, mut z_sd, mut z_uv)
+                let _hi_4: i32 = (10i32)
+                for z_j_2 in 0i32.._hi_4 {
+                    let z_p: V3 = add(add(z_C, scale(z_sd, ((z_HD * z_s) * z_cosA[z_j_2.to_u64()]))), scale(z_uv, ((z_HH * z_s) * z_sinA[z_j_2.to_u64()])))
+                    z_p.y = smaller(0.9495, larger(0.0, z_p.y))
+                    z_P[z_k.to_u64()][z_j_2.to_u64()] = z_p
+                }
+            }
+            m.xf = z_X0
+            m.st = finish(z_col.to_u32(), 11i32, z_rough, 0.0, 0.0)
+            let _hi_5: i32 = ((8i32) - 1i32)
+            for z_k_2 in 0i32.._hi_5 {
+                let _hi_6: i32 = (10i32)
+                for z_j_3 in 0i32.._hi_6 {
+                    let z_jn: i32 = ((z_j_3 + 1i32) % (10i32))
+                    mb_quad(mut m, mut out, z_P[z_k_2.to_u64()][z_j_3.to_u64()], z_P[z_k_2.to_u64()][z_jn.to_u64()], z_P[((z_k_2 + 1i32)).to_u64()][z_jn.to_u64()], z_P[((z_k_2 + 1i32)).to_u64()][z_j_3.to_u64()])
+                }
+            }
+            mb_quad(mut m, mut out, z_P[(((8i32) - 1i32)).to_u64()][9u64], z_P[(((8i32) - 1i32)).to_u64()][0u64], z_P[(((8i32) - 1i32)).to_u64()][1u64], z_P[(((8i32) - 1i32)).to_u64()][2u64])
+            mb_quad(mut m, mut out, z_P[(((8i32) - 1i32)).to_u64()][8u64], z_P[(((8i32) - 1i32)).to_u64()][9u64], z_P[(((8i32) - 1i32)).to_u64()][2u64], z_P[(((8i32) - 1i32)).to_u64()][3u64])
+            mb_quad(mut m, mut out, z_P[(((8i32) - 1i32)).to_u64()][7u64], z_P[(((8i32) - 1i32)).to_u64()][8u64], z_P[(((8i32) - 1i32)).to_u64()][3u64], z_P[(((8i32) - 1i32)).to_u64()][4u64])
+            mb_quad(mut m, mut out, z_P[(((8i32) - 1i32)).to_u64()][6u64], z_P[(((8i32) - 1i32)).to_u64()][7u64], z_P[(((8i32) - 1i32)).to_u64()][4u64], z_P[(((8i32) - 1i32)).to_u64()][5u64])
+            mb_quad(mut m, mut out, z_P[0u64][2u64], z_P[0u64][1u64], z_P[0u64][0u64], z_P[0u64][9u64])
+            mb_quad(mut m, mut out, z_P[0u64][3u64], z_P[0u64][2u64], z_P[0u64][9u64], z_P[0u64][8u64])
+            mb_quad(mut m, mut out, z_P[0u64][4u64], z_P[0u64][3u64], z_P[0u64][8u64], z_P[0u64][7u64])
+            mb_quad(mut m, mut out, z_P[0u64][5u64], z_P[0u64][4u64], z_P[0u64][7u64], z_P[0u64][6u64])
+            let z_seamT: [f32; 3] = [-0.62, 0.0, 0.62]
+            let z_sp: [[V3; 2]; 3] = [[zero(); 2]; 3]
+            for z_k_3 in 0i32..3i32 {
+                z_sp[z_k_3.to_u64()][0u64] = f_dsNest_SPt3(fused, z_L, z_th, z_cw, z_Rc, z_sw, z_droop, z_UP, z_baseY, z_HH, z_HD, z_seamT[z_k_3.to_u64()], mad(3.14159265358979f32, 0.5, 0.22, fused))
+                z_sp[z_k_3.to_u64()][1u64] = f_dsNest_SPt3(fused, z_L, z_th, z_cw, z_Rc, z_sw, z_droop, z_UP, z_baseY, z_HH, z_HD, z_seamT[z_k_3.to_u64()], mad(3.14159265358979f32, 0.5, -0.22, fused))
+                z_sp[z_k_3.to_u64()][0u64].y = smaller((z_sp[z_k_3.to_u64()][0u64].y + 0.0018), 0.9495)
+                z_sp[z_k_3.to_u64()][1u64].y = smaller((z_sp[z_k_3.to_u64()][1u64].y + 0.0018), 0.9495)
+            }
+            m.st = finish(0x75664Bu32, 11i32, 0.9, 0.0, 0.0)
+            for z_k_4 in 0i32..2i32 {
+                mb_quad(mut m, mut out, z_sp[z_k_4.to_u64()][0u64], z_sp[((z_k_4 + 1i32)).to_u64()][0u64], z_sp[((z_k_4 + 1i32)).to_u64()][1u64], z_sp[z_k_4.to_u64()][1u64])
+            }
+            if z_torn {
+                let z_C0: V3 = zero()
+                let z_d0: V3 = zero()
+                let z_sd0: V3 = zero()
+                let z_uv0: V3 = zero()
+                f_dsNest_frame2(fused, z_L, z_th, z_cw, z_Rc, z_sw, z_droop, z_UP, z_baseY, z_HH, 0.0, mut z_C0, mut z_d0, mut z_sd0, mut z_uv0)
+                let z_aS: f32 = 0.95
+                let z_Pt: V3 = add(add(z_C0, scale(z_sd0, (z_HD * Geometry.cos(z_aS)))), scale(z_uv0, (z_HH * Geometry.sin(z_aS))))
+                let z_rdir: V3 = f_dsNest_safeNorm0(fused, v(z_sd0.x, 0.0, z_sd0.z), v(1.0, 0.0, 0.0))
+                m.st = finish(0xCBB48Cu32, 0i32, 0.94, 0.0, 0.0)
+                let z_moundC: V3 = add(z_Pt, v(0.0, -0.003, 0.0))
+                mb_ball(mut m, mut out, z_moundC, v(0.07, 0.016, 0.07), 8i32, 4i32)
+                let z_Qt: V3 = add(add(z_C0, scale(z_sd0, (z_HD * Geometry.cos(-0.35)))), scale(z_uv0, (z_HH * Geometry.sin(-0.35))))
+                let z_flowC: V3 = add(add(z_Qt, scale(z_rdir, 0.018)), v(0.0, 0.014, 0.0))
+                mb_ball(mut m, mut out, z_flowC, v(0.045, 0.055, 0.045), 8i32, 4i32)
+                let z_pileC: V3 = v(mad(z_rdir.x, 0.105, z_C0.x, fused), ((mad(2.0, z_HH, (z_baseY - z_PITCH), fused) - z_droop) + 0.008), mad(z_rdir.z, 0.105, z_C0.z, fused))
+                mb_ball(mut m, mut out, z_pileC, v(0.055, 0.016, 0.055), 6i32, 4i32)
+                for z_g in 0i32..4i32 {
+                    let z_gp: V3 = add(z_pileC, v(draw(mut z_r, -0.028, 0.028, fused), draw(mut z_r, 0.005, 0.012, fused), draw(mut z_r, -0.028, 0.028, fused)))
+                    mb_box(mut m, mut out, z_gp, v(draw(mut z_r, 0.006, 0.01, fused), draw(mut z_r, 0.005, 0.008, fused), draw(mut z_r, 0.006, 0.01, fused)), 0i32)
+                }
+                m.st = finish(0x9C8B6Au32, 11i32, 0.92, 0.0, 0.0)
+                let z_lift: V3 = add(scale(z_sd0, 0.016), scale(z_uv0, 0.01))
+                f_dsNest_flap4(fused, z_L, z_th, z_cw, z_Rc, z_sw, z_droop, z_UP, z_baseY, z_HH, z_HD, z_lift, mut m, mut out, (z_aS - 0.18))
+                f_dsNest_flap4(fused, z_L, z_th, z_cw, z_Rc, z_sw, z_droop, z_UP, z_baseY, z_HH, z_HD, z_lift, mut m, mut out, (z_aS + 0.16))
+            }
+        }
+    }
+    m.xf = z_X0
+}
+
+priv fn model_dsNest(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    h_dsNest_dsSandbagNest(fused, mut m, mut out, 3i32)
+}
+
+@export("grid_placed_dsNest")
+pub fn grid_placed_dsNest(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsNest(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

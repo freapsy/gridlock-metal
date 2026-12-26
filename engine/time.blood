@@ -1,0 +1,241 @@
+namespace gridlock
+
+// Use the original single-precision libm functions, including for device input.
+extern service Math {
+    fn sin(x: f32) -> f32 = "sinf"
+    fn cos(x: f32) -> f32 = "cosf"
+    fn atan2(y: f32, x: f32) -> f32 = "atan2f"
+    fn atan(x: f32) -> f32 = "atanf"
+    fn tan(x: f32) -> f32 = "tanf"
+    fn exp(x: f32) -> f32 = "expf"
+    fn sqrt(x: f32) -> f32 = "sqrtf"
+    fn floor(x: f32) -> f32 = "floorf"
+    fn modulo(x: f32, base: f32) -> f32 = "fmodf"
+    fn pow(base: f32, exponent: f32) -> f32 = "powf"
+}
+priv fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+priv fn clamp(x: f32, low: f32, high: f32) -> f32 {
+    if !(x >= low) { low } else if x > high { high } else { x }
+}
+priv fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = clamp((x - a) / (b - a), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+priv fn damp(a: f32, b: f32, k: f32, dt: f32) -> f32 needs { Math } {
+    mix(b, a, Math.exp(-k * dt))
+}
+
+// Match Apple Clang's arm64 lerp in Pace::step and Game::tick only.
+priv fn time_mix(a: f32, b: f32, t: f32) -> f32 { (b - a).fma(t, a) }
+
+@repr(C) pub struct Pace {
+    hold: f32
+    slow: f32
+    wheel: f32
+}
+priv fn pace(mut p: Pace, seconds: f32) -> f32 {
+    let dt = seconds * time_mix(1.0, 0.2, p.wheel)
+    if p.hold > 0.0 {
+        p.hold -= dt
+        return 0.0
+    }
+    if p.slow <= 0.0 { return dt }
+    p.slow -= dt
+    dt * time_mix(0.28, 1.0, smooth(0.12, 0.0, p.slow))
+}
+@export("grid_pace")
+pub fn abi_pace(mut p: Pace, seconds: f32) -> f32 {
+    pace(mut p, seconds)
+}
+
+@repr(C) pub struct Clock {
+    precise: f64
+    time: f32
+    last_hour: f32
+    hour: f32
+    day: i64
+}
+// The stop flag freezes the hour only. A paused game normally receives no ticks.
+priv fn tick_clock(mut c: Clock, rate: f32, stopped: bool, dt: f32) needs { Math } {
+    // The host may have restored time from a replay or a save.
+    if c.precise.to_f32() != c.time { c.precise = c.time.to_f64() }
+    c.precise += dt.to_f64()
+    c.time = c.precise.to_f32()
+    if !stopped { c.hour = Math.modulo(c.hour + rate * dt / 60.0, 24.0) }
+    if c.last_hour > 20.0 && c.hour < 6.0 { c.day += 1 }
+    c.last_hour = c.hour
+}
+@export("grid_clock")
+pub fn abi_tick_clock(mut c: Clock, rate: f32, stopped: bool, dt: f32) needs { Math } {
+    tick_clock(mut c, rate, stopped, dt)
+}
+priv fn sea(swell: f32, rain: f32, dt: f32) -> f32 needs { Math } {
+    let target = rain.fma(0.60, 0.32)
+    time_mix(target, swell, Math.exp(-0.06 * dt))
+}
+@export("grid_sea")
+pub fn abi_sea(swell: f32, rain: f32, dt: f32) -> f32 needs { Math } {
+    sea(swell, rain, dt)
+}
+
+@repr(C) pub struct Schedule {
+    accumulator: f64
+    ticks: i32
+    blend: f32
+}
+// steps[0] is the value visible at the first tick. steps[n] is the raw
+// remainder before the eight-tick/fixed reset, even when n == 0.
+@repr(C) pub struct Advance {
+    steps: [f64; 9] = [0.0; 9]
+    accumulator: f64 = 0.0
+    ticks: i32 = 0
+    blend: f32 = 0.0
+}
+
+priv fn ordered_ticks(accumulator: f64, elapsed: f32, interval: f32, fixed: bool) -> Advance {
+    let plan = Advance {}
+    let period = interval.to_f64()
+    let acc = accumulator + elapsed.to_f64()
+    plan.steps[0] = acc
+    for i in 1u64..9u64 {
+        if acc < period * 0.999 { break }
+        acc -= period
+        plan.steps[i] = acc
+        plan.ticks += 1
+    }
+    if fixed || plan.ticks == 8 { acc = 0.0 }
+    plan.accumulator = acc
+    plan.blend = if fixed { 1.0 } else { (acc / period).to_f32() }
+    plan
+}
+
+// Compatibility path for grid_schedule. Both paths use the same recurrence.
+priv fn schedule(accumulator: f64, elapsed: f32, interval: f32, fixed: bool) -> Schedule {
+    let plan = ordered_ticks(accumulator, elapsed, interval, fixed)
+    Schedule { accumulator: plan.accumulator, ticks: plan.ticks, blend: plan.blend }
+}
+
+// Called after the menu, replay handoff, wheel and look updates.
+priv fn advance_frame(mut p: Pace, acc: f64, mode: i32, was_replay: bool,
+                      dt: f32, interval: f32, fixed: bool) -> Advance {
+    let elapsed = if mode == PAUSE || was_replay { 0.0f32 } else { pace(mut p, dt) }
+    ordered_ticks(acc, elapsed, interval, fixed)
+}
+@export("grid_advance_frame")
+pub fn abi_advance_frame(mut p: Pace, acc: f64, mode: i32, was_replay: bool,
+                         dt: f32, interval: f32, fixed: bool) -> Advance {
+    advance_frame(mut p, acc, mode, was_replay, dt, interval, fixed)
+}
+
+test "paused and just-finished replay frames leave the pace timers untouched" {
+    let p = Pace { hold: 0.25, slow: 0.5, wheel: 0.0 }
+    let paused = advance_frame(mut p, 0.5, PAUSE, false, 1.0, 1.0, false)
+    assert paused.ticks == 0 && paused.blend == 0.5 && p.hold == 0.25
+    let replay = advance_frame(mut p, 0.5, PLAY, true, 1.0, 1.0, false)
+    assert replay.ticks == 0 && replay.accumulator == 0.5 && p.hold == 0.25
+    let resumed = advance_frame(mut p, 0.5, PLAY, false, 0.25, 1.0, false)
+    assert resumed.ticks == 0 && p.hold == 0.0 && p.slow == 0.5
+}
+
+test "fixed and capped frames expose each subtraction before discarding the remainder" {
+    let early = ordered_ticks(0.999, 0.0, 1.0, false)
+    assert early.steps[0] == 0.999 && early.steps[1] < 0.0 && early.steps[1] == early.accumulator
+    let fixed = ordered_ticks(0.5, 2.75, 1.0, true)
+    assert fixed.ticks == 3 && fixed.steps[0] == 3.25 && fixed.steps[3] == 0.25
+    assert fixed.accumulator == 0.0 && fixed.blend == 1.0
+    let capped = ordered_ticks(0.25, 9.0, 1.0, false)
+    assert capped.ticks == 8 && capped.steps[7] == 2.25 && capped.steps[8] == 1.25
+    assert capped.accumulator == 0.0 && capped.blend == 0.0
+}
+
+@export("grid_schedule")
+pub fn abi_schedule(accumulator: f64, elapsed: f32, interval: f32, fixed: bool) -> Schedule {
+    schedule(accumulator, elapsed, interval, fixed)
+}
+
+test "a freeze takes priority over slow motion" {
+    let p = Pace { hold: 0.01, slow: 0.5, wheel: 0.0 }
+    assert pace(mut p, 0.02) == 0.0
+    assert p.slow == 0.5
+    assert pace(mut p, 0.02) < 0.006
+}
+test "midnight increments once even if the clock freezes" {
+    let c = Clock { precise: 2.0, time: 12.0, last_hour: 23.9, hour: 23.9, day: 1 }
+    provide { Math } {
+        tick_clock(mut c, 60.0, false, 0.2)
+        tick_clock(mut c, 60.0, true, 0.1)
+    }
+    assert c.day == 2 && c.time > 12.29 && c.hour < 0.11
+}
+
+test "world updates cannot spiral beyond eight ticks and fixed frames discard debt" {
+    let dt = 1.0f32 / 120.0
+    let frame = schedule(0.0, dt * 2.5, dt, false)
+    assert frame.ticks == 2 && frame.blend > 0.49 && frame.blend < 0.51
+    let slow = schedule(0.0, 1.5, dt, false)
+    assert slow.ticks == 8 && slow.accumulator == 0.0
+    let photo = schedule(0.0, dt * 0.25, dt, true)
+    assert photo.ticks == 0 && photo.blend == 1.0 && photo.accumulator == 0.0
+}
+
+test "paused frames retain fractional time and only resume adds elapsed time" {
+    let dt = 1.0f32 / 120.0
+    let partial = schedule(0.0, dt * 0.5, dt, false)
+    let acc = partial.accumulator
+    for _i in 0..120 {
+        let paused = schedule(acc, 0.0, dt, false)
+        assert paused.ticks == 0 && paused.blend == 0.5
+        assert paused.accumulator == partial.accumulator
+        acc = paused.accumulator
+    }
+    let resumed = schedule(acc, dt * 0.5, dt, false)
+    assert resumed.ticks == 1 && resumed.accumulator == 0.0 && resumed.blend == 0.0
+}
+
+test "a stopped hour preserves the precise world clock across multiple ticks" {
+    let dt = 1.0f32 / 120.0
+    let c = Clock { precise: 0.0, time: 1048576.0, last_hour: 23.5, hour: 23.5, day: 7 }
+    let frame = schedule(0.0, dt * 8.0, dt, false)
+    assert frame.ticks == 8
+    provide { Math } {
+        for _i in 0..frame.ticks { tick_clock(mut c, 60.0, true, dt) }
+    }
+    assert c.precise == 1048576.0 + 8.0 * dt.to_f64()
+    assert c.time == 1048576.125
+    assert c.hour == 23.5 && c.last_hour == 23.5 && c.day == 7
+}
+
+test "the midnight window excludes both endpoints and counts an external hour jump once" {
+    let c = Clock { precise: 0.0, time: 0.0, last_hour: 20.0, hour: 1.0, day: 3 }
+    provide { Math } {
+        tick_clock(mut c, 0.0, true, 0.0)
+        assert c.day == 3 && c.last_hour == 1.0
+        c.last_hour = 21.0
+        c.hour = 6.0
+        tick_clock(mut c, 0.0, true, 0.0)
+        assert c.day == 3 && c.last_hour == 6.0
+        c.last_hour = 21.0
+        c.hour = 5.0
+        tick_clock(mut c, 0.0, true, 0.0)
+        tick_clock(mut c, 0.0, true, 0.0)
+    }
+    assert c.day == 4 && c.last_hour == 5.0
+}
+
+test "an early tick borrows from the next frame and a fixed frame still runs due ticks" {
+    let early = schedule(0.999, 0.0, 1.0, false)
+    assert early.ticks == 1 && early.accumulator < 0.0 && early.blend < 0.0
+    let next = schedule(early.accumulator, 0.999, 1.0, false)
+    assert next.ticks == 0 && next.accumulator < 0.999
+    let fixed = schedule(0.75, 2.5, 1.0, true)
+    assert fixed.ticks == 3 && fixed.accumulator == 0.0 && fixed.blend == 1.0
+}
+
+test "the sea approaches the rain target from either side" {
+    provide { Math } {
+        let wet = sea(0.5, 1.0, 1.0)
+        let dry = sea(0.5, 0.0, 1.0)
+        assert wet > 0.5 && wet < 0.92
+        assert dry < 0.5 && dry > 0.32
+    }
+}

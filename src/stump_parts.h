@@ -1,6 +1,7 @@
 // What stays in the pavement of street furniture that a car has knocked down.
 #pragma once
 static void dsLampStump(MB &m) {
+  if (NightMesh::append<grid_placed_dsLampStump>(m, 123u)) return;
   const mat4 X0 = m.X;
   Rng r(4109);
   const float yaw = 0.24f;
@@ -442,6 +443,7 @@ static void dsLampStump(MB &m) {
 }
 
 static void dsHydrantStump(MB &m) {
+  if (NightMesh::append<grid_placed_dsHydrantStump>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(4173);
 
@@ -875,6 +877,7 @@ static void dsHydrantStump(MB &m) {
 }
 
 static void dsSignStump(MB &m) {
+  if (NightMesh::append<grid_placed_dsSignStump>(m, 123u)) return;
   const mat4 X0 = m.X;
   Rng rng(7319);
 
@@ -1353,6 +1356,7 @@ static void dsSignStump(MB &m) {
 }
 
 static void dsMeterStump(MB &m) {
+  if (NightMesh::append<grid_placed_dsMeterStump>(m, 123u)) return;
   const mat4 X0 = m.X;
   m.X = X0 * mQuat(qaxis({0.0f, 1.0f, 0.0f}, 0.22f));
   Rng r(4079);
@@ -1727,6 +1731,7 @@ static void dsMeterStump(MB &m) {
 }
 
 static void dsBoltsLeft(MB &m) {
+  if (NightMesh::append<grid_placed_dsBoltsLeft>(m, 123u)) return;
   const mat4 X0 = m.X;
   Rng rng(7391);
 

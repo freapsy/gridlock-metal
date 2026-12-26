@@ -1,0 +1,97 @@
+namespace gridlock
+
+// The host stores these directly, with colour still packed. Only a visible
+// target needs an output slot, a palette conversion or an animation phase.
+@derive(Copy) @repr(C) pub struct BeaconTarget {
+    p: DynamicsVec, radius: f32, colour: u32, arrow: u32
+}
+@derive(Copy) @repr(C) pub struct BeaconDraw {
+    slot: u32 = 0, segments: i32 = 0, outer: f32 = 0.0, glow: f32 = 0.0
+    size: f32 = 0.0, height: f32 = 0.0, yaw: f32 = 0.0
+}
+
+@export("grid_beacon_targets")
+pub fn beacon_targets(targets: [BeaconTarget], eye: DynamicsVec, time: f32, mut draws: [BeaconDraw])
+        -> u64 needs { Math } {
+    assert draws.len() >= targets.len()
+    let count = 0u64
+    let glow = -1.0f32
+    let bob = -2.0f32
+    for i in 0u64..targets.len() {
+        let d = contact_length(dyn_sub(targets[i].p,eye))
+        if d > 420.0 || (d >= 160.0 && targets[i].arrow == 0) { continue }
+        let a = BeaconDraw { slot:i.to_u32() }
+        if d < 160.0 {
+            if glow < 0.0 {
+                let beat = Math.sin(time*3.4).fma(0.5,0.5)
+                glow = beat.fma(0.25,0.55)
+            }
+            let r = targets[i].radius
+            a.segments = if d < 50.0 { 32i32 } else { 16i32 }
+            a.outer = r.fma(0.02,r+0.09)
+            a.glow = glow
+        }
+        if targets[i].arrow != 0 {
+            if bob < -1.0 { bob = Math.sin(time*3.0) }
+            a.size = std.f32.max(0.34,d*0.011)
+            a.height = bob.fma(0.16,2.6+a.size*2.0)
+            a.yaw = time*1.6
+        }
+        draws[count] = a
+        count += 1
+    }
+    count
+}
+
+// The pickup availability, coarse range, and actual ground height are
+// already known. Use the grounded position for the final 40 m glint test.
+@derive(Copy) @repr(C) pub struct BeaconItem {
+    p: DynamicsVec, kind: i32, phase: f32, lying: bool
+    gun: i32 = -1, scale: f32 = 0.0, height: f32 = 0.0, yaw: f32 = 0.0, glint: f32 = 0.0
+}
+priv const BEACON_TAPE: i32 = 0
+priv const BEACON_BAT: i32 = 3
+priv const BEACON_SMG: i32 = 5
+
+@export("grid_beacon_items")
+pub fn beacon_items(mut items: [BeaconItem], eye: DynamicsVec) needs { Math } {
+    for i in 0u64..items.len() {
+        let a = items[i]
+        let weapon = a.kind >= BEACON_BAT && a.kind <= BEACON_SMG
+        a.gun = if weapon { a.kind - BEACON_BAT } else { -1i32 }
+        a.scale = if weapon { 1.5f32 } else if a.kind == BEACON_TAPE { 1.25f32 } else { 1.35f32 }
+        a.glint = 0.0
+        if a.lying {
+            a.height = 1.02
+            a.yaw = 0.0
+        } else {
+            a.height = Math.sin(a.phase*2.2).fma(0.07,0.85)
+            a.yaw = a.phase*1.9
+            let d = dyn_sub(a.p,eye)
+            if dyn_dot(d,d) < 1600.0 { a.glint = Math.sin(a.phase*3.0).fma(0.08,0.30) }
+        }
+        items[i] = a
+    }
+}
+
+test "side beacons retain distant arrows but no distant ring" {
+    provide { Math } {
+        let eye = DynamicsVec { x:0.0, y:0.0, z:0.0 }
+        let q = [BeaconTarget { p:DynamicsVec { x:160.0, y:0.0, z:0.0 }, radius:2.0, colour:0, arrow:0 },
+                 BeaconTarget { p:DynamicsVec { x:420.0, y:0.0, z:0.0 }, radius:2.0, colour:0, arrow:1 }]
+        let draws = [BeaconDraw {};2]
+        let n = beacon_targets(q,eye,0.0,mut draws)
+        assert n == 1 && draws[0].slot == 1 && draws[0].segments == 0 && draws[0].size > 4.6
+    }
+}
+
+test "side beacons keep paid guns still and exclude glints at forty metres" {
+    provide { Math } {
+        let eye = DynamicsVec { x:0.0, y:0.0, z:0.0 }
+        let items = [BeaconItem { p:eye, kind:4, phase:3.0, lying:true },
+                     BeaconItem { p:DynamicsVec { x:0.0, y:40.0, z:0.0 }, kind:0, phase:3.0, lying:false }]
+        beacon_items(mut items,eye)
+        assert items[0].gun == 1 && items[0].height == 1.02 && items[0].yaw == 0.0 && items[0].glint == 0.0
+        assert items[1].gun == -1 && items[1].scale == 1.25 && items[1].glint == 0.0
+    }
+}

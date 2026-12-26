@@ -1,0 +1,151 @@
+namespace gridlock
+
+@repr(C) pub struct DriveStep {
+    controls: VehicleCommand
+    heading: DynamicsVec
+    lost: bool, leave: bool, upright: bool
+}
+
+// No floor query for a missing vehicle, on exit, or when moving too fast.
+// The caller only applies the pedal command if the driver stays aboard.
+@export("grid_drive_step")
+pub fn drive_step(keys: VehicleIntent, velocity: DynamicsVec, forward: DynamicsVec, up: f32,
+                  present: bool, enter: bool, reset: bool, elapsed: f32, dt: f32) -> DriveStep needs { Math } {
+    let leave = present && enter && elapsed > 0.3
+    let upright = present && !leave && reset && contact_length(velocity) < 3.0 && up < 0.7
+    let heading = DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }
+    if upright {
+        let flat = DynamicsVec { x: forward.x, y: 0.0, z: forward.z }
+        if contact_length(flat) >= 0.1 { heading = contact_unit(flat) }
+    }
+    DriveStep {
+        controls: vehicle_command(keys,dt), heading: heading,
+        lost: !present, leave: leave, upright: upright
+    }
+}
+
+@repr(C) pub struct DriveWater {
+    depth_y: f32, impulse: DynamicsVec
+    eject: bool, swim: bool, ignore_time: f32
+}
+
+// Sample the actual pose after righting the vehicle and resolving the shot.
+// Only the rider is thrown. Immersion of a cabin moves the driver underwater.
+@export("grid_drive_water")
+pub fn drive_water(velocity: DynamicsVec, two: bool, height: f32,
+                  surface: f32, centre: f32, half_height: f32) -> DriveWater {
+    let eject = two && surface > height + 0.4
+    let swim = !eject && surface > half_height.fma(0.9,height + centre)
+    DriveWater {
+        depth_y: surface - 1.3, impulse: dyn_mul(velocity,0.6),
+        eject: eject, swim: swim, ignore_time: if swim { 3.0 } else { 0.0 }
+    }
+}
+
+@repr(C) pub struct CarAimInput {
+    weapon: i32, weight: f32, across: f32
+    allowed: bool, aim: bool, back: bool, throwing: bool
+    has_pistol: bool, has_smg: bool, left_driver: bool, left: bool
+    reload_hit: bool, fire_hit: bool, fire_down: bool
+}
+@repr(C) pub struct CarAim {
+    weapon: i32, weight: f32
+    aiming: bool, left: bool, track: bool, fire: bool
+}
+
+// Weapon cycling, refill and pulling the pin have already run. A hand
+// change waits for retraction unless the trigger actually releases a shot.
+@export("grid_car_aim")
+pub fn car_aim(a: CarAimInput, mut t: Trigger, ammo: [i32], mag: [i32], dt: f32) -> CarAim needs { Math } {
+    let want = a.allowed && a.aim && !a.back && !a.throwing
+    let w = a.weapon
+    if want && (w < PISTOL || w > SMG) && (a.has_pistol || a.has_smg) {
+        w = if a.has_pistol { PISTOL } else { SMG }
+        t.loading = 0.0
+    }
+    let aiming = want && w >= PISTOL && w <= SMG
+    let left = a.left
+    let fire = false
+    let track = false
+    let weight = a.weight
+    if aiming {
+        let limit = if a.left_driver {
+            if left { 0.53f32 } else { 0.34f32 }
+        } else {
+            if left { -0.34f32 } else { -0.53f32 }
+        }
+        let next_left = a.across < limit
+        let i = w.to_u64()
+        if a.reload_hit {
+            let duration = weapon_reload_time(w, ammo[i], mag[i], t.loading)
+            if duration > 0.0 {
+                t.loading = duration
+                t.duration = duration
+                t.dry = mag[i] <= 0
+            }
+        }
+        let pressed = a.fire_hit || (w == SMG && a.fire_down)
+        if pressed { fire = weapon_trigger(mut t, w, ammo[i], mag[i]) }
+        if next_left != left && weight > 0.18 && !fire {
+            weight = dyn_damp(weight,0.0,20.0,dt)
+        } else {
+            left = next_left
+            track = true
+            weight = dyn_damp(weight,1.0,14.0,dt)
+        }
+    } else {
+        weight = dyn_damp(weight,0.0,14.0,dt)
+    }
+    CarAim { weapon: w, weight: weight, aiming: aiming, left: left, track: track, fire: fire }
+}
+
+test "player driving exit priority and upright thresholds" {
+    provide { Math } {
+        let v = DynamicsVec { x: 0.0, y: 2.99, z: 0.0 }
+        let stay = drive_step(VehicleIntent { direction: 1.0 },v,v,0.69,true,true,true,0.3,0.0)
+        assert stay.upright && stay.heading.x == 1.0 && stay.controls.throttle == 1.0
+        let leave = drive_step(VehicleIntent { direction: 1.0 },v,v,0.69,true,true,true,0.31,0.0)
+        assert leave.leave && !leave.upright
+        assert !drive_step(VehicleIntent { direction: 1.0 },v,v,0.7,true,false,true,0.0,0.0).upright
+        v.y = 3.0
+        assert !drive_step(VehicleIntent { direction: 1.0 },v,v,0.69,true,false,true,0.0,0.0).upright
+    }
+}
+
+test "player driving waterline distinguishes bike and cabin" {
+    let b = DynamicsVec { x: 1.0, y: 0.0, z: 2.0 }
+    assert !drive_water(b,true,b.y,0.4,0.8,0.5).eject
+    let fall = drive_water(b,true,b.y,1.5,0.8,0.5)
+    assert fall.eject && !fall.swim && fall.impulse.x == 0.6
+    assert drive_water(b,false,b.y,1.5,0.8,0.5).swim
+}
+
+test "drive by SMG taps still respect cooldown, reload and aim" {
+    provide { Math } {
+        let a = CarAimInput {
+            weapon:SMG, weight:0.9, across:0.8, allowed:true, aim:true, back:false, throwing:false,
+            has_pistol:true, has_smg:true, left_driver:true, left:false,
+            reload_hit:false, fire_hit:true, fire_down:false
+        }
+        let t = Trigger { cooldown:0.0, loading:0.0, duration:0.0, dry:false }
+        let ammo = [0i32, 0, 60, 90, 0, 0, 0, 0]
+        let mag = [0i32, 0, 15, 30, 0, 0, 0, 0]
+        let dt = 1.0f32 / 30.0
+        assert car_aim(a,mut t,ammo,mag,dt).fire
+        t.cooldown = 0.1
+        assert !car_aim(a,mut t,ammo,mag,dt).fire
+        t.cooldown = 0.0
+        t.loading = 0.4
+        assert !car_aim(a,mut t,ammo,mag,dt).fire
+        t.loading = 0.0
+        a.aim = false
+        assert !car_aim(a,mut t,ammo,mag,dt).fire
+        a.aim = true
+        a.fire_hit = false
+        assert !car_aim(a,mut t,ammo,mag,dt).fire
+        a.fire_down = true
+        assert car_aim(a,mut t,ammo,mag,dt).fire
+        a.weapon = PISTOL
+        assert !car_aim(a,mut t,ammo,mag,dt).fire
+    }
+}

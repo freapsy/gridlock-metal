@@ -1,0 +1,635 @@
+namespace mesh
+
+@derive(Copy) struct PtSample { p: V3, dir: V3 }
+@derive(Copy) struct PtBasis { u: V3, w: V3 }
+@derive(Copy) struct PtPalette {
+    drain: Finish
+    muffe: Finish
+    rubber: Finish
+    bore: Finish
+    cu1: Finish
+    cu2: Finish
+    solder: Finish
+    patina: Finish
+    brass: Finish
+    chrome: Finish
+    th_head: Finish
+    th_ring: Finish
+    th_red: Finish
+    rail: Finish
+    clamp: Finish
+    rust: Finish
+    dowel: Finish
+    plast_a: Finish
+    plast_b: Finish
+    brick: Finish
+    cab_blk: Finish
+    cab_gry: Finish
+    wire_br: Finish
+    wire_bl: Finish
+    wire_yg: Finish
+    cu_bare: Finish
+}
+
+priv fn dsPipesTorn_pt_palette() -> PtPalette {
+    PtPalette {
+        drain:   finish(0x6C7278u32,  0, 0.56, 0.0, 0.05)
+        muffe:   finish(0x63696Fu32,  0, 0.54, 0.0, 0.06)
+        rubber:  finish(0x222528u32, 23, 0.82, 0.0, 0.00)
+        bore:    finish(0x141618u32,  0, 0.92, 0.0, 0.00)
+        cu1:     finish(0xA46241u32,  7, 0.46, 0.0, 0.86)
+        cu2:     finish(0x94583Bu32,  7, 0.49, 0.0, 0.82)
+        solder:  finish(0x6F4632u32,  7, 0.54, 0.0, 0.78)
+        patina:  finish(0x587B6Cu32, 14, 0.84, 0.0, 0.04)
+        brass:   finish(0x9E8043u32,  7, 0.46, 0.0, 0.85)
+        chrome:  finish(0xBCC2C7u32,  7, 0.34, 0.0, 0.92)
+        th_head: finish(0xCFC8B6u32,  0, 0.56, 0.0, 0.00)
+        th_ring: finish(0x46494Du32,  0, 0.64, 0.0, 0.05)
+        th_red:  finish(0xA83B29u32,  0, 0.60, 0.0, 0.00)
+        rail:    finish(0x6B7075u32,  7, 0.58, 0.0, 0.72)
+        clamp:   finish(0x7C8186u32,  7, 0.52, 0.0, 0.78)
+        rust:    finish(0x6D452Fu32,  7, 0.78, 0.0, 0.32)
+        dowel:   finish(0x9A4E40u32,  0, 0.74, 0.0, 0.00)
+        plast_a: finish(0xBEB9ADu32, 14, 0.90, 0.0, 0.00)
+        plast_b: finish(0xA59E92u32, 14, 0.93, 0.0, 0.00)
+        brick:   finish(0x8B5542u32, 14, 0.92, 0.0, 0.00)
+        cab_blk: finish(0x23262Au32, 23, 0.72, 0.0, 0.00)
+        cab_gry: finish(0x787D82u32, 23, 0.66, 0.0, 0.00)
+        wire_br: finish(0x653B22u32, 23, 0.66, 0.0, 0.00)
+        wire_bl: finish(0x254B85u32, 23, 0.66, 0.0, 0.00)
+        wire_yg: finish(0x758534u32, 23, 0.66, 0.0, 0.00)
+        cu_bare: finish(0xC67C4Cu32,  7, 0.45, 0.0, 0.92)
+    }
+}
+
+priv fn dsPipesTorn_pt_clampf(x: f32, lo: f32, hi: f32) -> f32 {
+    if !(x >= lo) { lo } else if x > hi { hi } else { x }
+}
+
+priv fn dsPipesTorn_pt_clamp_box(p: V3) -> V3 {
+    v(dsPipesTorn_pt_clampf(p.x, -0.58, 0.58), dsPipesTorn_pt_clampf(p.y, 0.0, 1.38), dsPipesTorn_pt_clampf(p.z, -0.142, 0.142))
+}
+
+priv fn dsPipesTorn_pt_len(a: V3) -> f32 needs { Geometry } {
+    Geometry.sqrt(dot(a, a))
+}
+
+priv fn dsPipesTorn_pt_rot_x(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, t), z: v(0.0, -t, c), p: zero() }
+}
+
+priv fn dsPipesTorn_pt_sample_y(pts: [V3], y: f32) -> PtSample needs { Geometry } {
+    let n = pts.len()
+    let last = n - 1u64
+    for i in 0u64..last {
+        let y0 = pts[i].y
+        let y1 = pts[i + 1u64].y
+        if (y >= y0 && y <= y1) || i + 2u64 == n {
+            let d = y1 - y0
+            let t = if absolute(d) > 0.00001 { dsPipesTorn_pt_clampf((y - y0) / d, 0.0, 1.0) } else { 0.0 }
+            return PtSample { p: blend(pts[i], pts[i + 1u64], t), dir: norm(sub(pts[i + 1u64], pts[i])) }
+        }
+    }
+    PtSample { p: pts[last], dir: v(0.0, 1.0, 0.0) }
+}
+
+priv fn dsPipesTorn_pt_sample_x(pts: [V3], x: f32) -> V3 {
+    let n = pts.len()
+    let last = n - 1u64
+    for i in 0u64..last {
+        let x0 = pts[i].x
+        let x1 = pts[i + 1u64].x
+        if (x >= x0 && x <= x1) || i + 2u64 == n {
+            let d = x1 - x0
+            let t = if absolute(d) > 0.00001 { dsPipesTorn_pt_clampf((x - x0) / d, 0.0, 1.0) } else { 0.0 }
+            return blend(pts[i], pts[i + 1u64], t)
+        }
+    }
+    pts[last]
+}
+
+priv fn dsPipesTorn_pt_basis(d: V3) -> PtBasis needs { Geometry } {
+    let r = if absolute(d.y) < 0.85 { v(0.0, 1.0, 0.0) } else { v(1.0, 0.0, 0.0) }
+    let u = norm(cross(r, d))
+    let w = norm(cross(d, u))
+    PtBasis { u, w }
+}
+
+priv fn dsPipesTorn_pt_yaw(d: V3) -> f32 needs { Extra } {
+    Extra.atan(-d.z, d.x)
+}
+
+priv fn dsPipesTorn_pt_jagged_rim(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool,
+                      pal: PtPalette, c: V3, d: V3, rad: f32, h_max: f32, segs: i32) needs { Geometry } {
+    let b = dsPipesTorn_pt_basis(d)
+    m.st = pal.bore
+    mb_cyl(mut m, mut out, sub(c, scale(d, 0.022)), sub(c, scale(d, 0.008)), rad * 0.85, rad * 0.85, 10, true)
+    m.st = pal.drain
+    let tau: f32 = 6.28318530717959
+    let segs_f = segs.to_f32()
+    for i in 0i32..segs {
+        let a0 = (tau * i.to_f32()) / segs_f
+        let a1 = (tau * (i + 1).to_f32()) / segs_f
+        let r0 = add(scale(b.u, Geometry.cos(a0)), scale(b.w, Geometry.sin(a0)))
+        let r1 = add(scale(b.u, Geometry.cos(a1)), scale(b.w, Geometry.sin(a1)))
+        let h0 = draw(mut rng, 0.004, h_max, fused)
+        let h1 = draw(mut rng, 0.004, h_max, fused)
+        let flare0 = draw(mut rng, 0.96, 1.06, fused)
+        let flare1 = draw(mut rng, 0.96, 1.06, fused)
+        let base_c = sub(c, scale(d, 0.006))
+        let p0 = add(base_c, scale(r0, rad))
+        let p1 = add(base_c, scale(r1, rad))
+        let p2_raw = add(add(c, scale(d, h1)), scale(r1, rad * flare1))
+        let p3_raw = add(add(c, scale(d, h0)), scale(r0, rad * flare0))
+        let p2 = v(p2_raw.x, smaller(p2_raw.y, 1.39), p2_raw.z)
+        let p3 = v(p3_raw.x, smaller(p3_raw.y, 1.39), p3_raw.z)
+        mb_quad(mut m, mut out, p0, p1, p2, p3)
+        mb_quad(mut m, mut out, p3, p2, p1, p0)
+    }
+}
+
+priv fn dsPipesTorn_pt_plaster_chunk(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool,
+                         x0: Transform, pal: PtPalette, pos: V3, hs: V3, dark: bool, grounded: bool) needs { Geometry } {
+    let py = if grounded { larger(pos.y, hs.y * 0.96) } else { pos.y }
+    let pz = dsPipesTorn_pt_clampf(pos.z, -0.144 + hs.z, 0.144 - hs.z)
+    m.st = if dark { pal.plast_b } else { pal.plast_a }
+    let ry = draw(mut rng, 0.0, 6.28318530717959, fused)
+    let rx = if grounded { 0.0 } else { draw(mut rng, -0.35, 0.35, fused) }
+    m.xf = compose(compose(compose(x0, trans(v(pos.x, py, pz)), fused), rot_y(ry), fused), dsPipesTorn_pt_rot_x(rx), fused)
+    mb_ball(mut m, mut out, zero(), hs, 6, 4)
+    m.xf = x0
+}
+
+priv fn dsPipesTorn_pt_plaster_chip(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool,
+                        x0: Transform, pal: PtPalette, pos: V3, hs: V3, brick: bool, flat: bool) needs { Geometry } {
+    let py = if flat { hs.y } else { pos.y }
+    m.st = if brick { pal.brick } else if gridlock.rng_chance(mut rng, 0.5) { pal.plast_a } else { pal.plast_b }
+    let ry = draw(mut rng, 0.0, 6.28318530717959, fused)
+    let rx = if flat { 0.0 } else { draw(mut rng, -0.6, 0.6, fused) }
+    m.xf = compose(compose(compose(x0, trans(v(pos.x, py, pos.z)), fused), rot_y(ry), fused), dsPipesTorn_pt_rot_x(rx), fused)
+    mb_box(mut m, mut out, zero(), hs, 0)
+    m.xf = x0
+}
+
+priv fn dsPipesTorn_pt_cable_end(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool,
+                     pal: PtPalette, p: V3, d: V3, is_grey: bool) needs { Geometry } {
+    let b = dsPipesTorn_pt_basis(d)
+    m.st = if is_grey { pal.cab_gry } else { pal.cab_blk }
+    let r0 = if is_grey { 0.0070 } else { 0.0084 }
+    let r1 = if is_grey { 0.0066 } else { 0.0078 }
+    mb_cyl(mut m, mut out, sub(p, scale(d, 0.012)), add(p, scale(d, 0.004)), r0, r1, 8, true)
+    let cols = [pal.wire_br, pal.wire_bl, pal.wire_yg]
+    for i in 0u64..3u64 {
+        let ang = (6.28318530717959 * i.to_f32()) / 3.0 + draw(mut rng, -0.35, 0.35, fused)
+        let splay = add(scale(b.u, Geometry.cos(ang)), scale(b.w, Geometry.sin(ang)))
+        let w0 = add(p, scale(splay, 0.0022))
+        let w1_len = draw(mut rng, 0.030, 0.046, fused)
+        let w1_sp = draw(mut rng, 0.009, 0.017, fused)
+        let w1 = dsPipesTorn_pt_clamp_box(add(add(p, scale(d, w1_len)), scale(splay, w1_sp)))
+        let w2_sp = draw(mut rng, 0.1, 0.9, fused)
+        let w2_len = draw(mut rng, 0.022, 0.034, fused)
+        let w2_dir = norm(add(add(d, scale(splay, w2_sp)), v(0.0, -0.3, 0.0)))
+        let w2 = dsPipesTorn_pt_clamp_box(add(w1, scale(w2_dir, w2_len)))
+        m.st = cols[i]
+        mb_cyl(mut m, mut out, w0, w1, 0.0023, 0.0022, 5, false)
+        m.st = pal.cu_bare
+        mb_cyl(mut m, mut out, w1, w2, 0.0014, 0.0012, 5, true)
+    }
+}
+
+priv fn dsPipesTorn_pt_rail(mut m: Builder, mut out: [Command], fused: bool,
+                x0: Transform, pal: PtPalette, rp: [V3], rusty_end: bool) needs { Geometry, Extra } {
+    let last = rp.len() - 1u64
+    for i in 0u64..last {
+        let a = rp[i]
+        let b = rp[i + 1u64]
+        let dv = sub(b, a)
+        let seg_len = dsPipesTorn_pt_len(dv)
+        if seg_len < 0.0001 { continue }
+        let d = scale(dv, 1.0 / seg_len)
+        let yaw = dsPipesTorn_pt_yaw(d)
+        let pitch = Extra.atan(d.y, Geometry.sqrt(d.x * d.x + d.z * d.z))
+        m.st = if rusty_end && i == 0u64 { pal.rust } else { pal.rail }
+        let mid = scale(add(a, b), 0.5)
+        m.xf = compose(compose(compose(x0, trans(mid), fused), rot_y(yaw), fused), rot_z(pitch), fused)
+        let hl = seg_len * 0.5 + 0.003
+        mb_box(mut m, mut out, v(0.0,  0.0,   -0.006), v(hl, 0.015,  0.003), 0)
+        mb_box(mut m, mut out, v(0.0,  0.013,  0.002), v(hl, 0.0028, 0.009), 0)
+        mb_box(mut m, mut out, v(0.0, -0.013,  0.002), v(hl, 0.0028, 0.009), 0)
+        m.xf = x0
+    }
+}
+
+priv fn dsPipesTorn_pt_pipe_clamp(mut m: Builder, mut out: [Command], fused: bool,
+                      x0: Transform, pal: PtPalette, p: V3, pipe_dir: V3,
+                      rad: f32, half_w: f32, rail_pt: V3, seg: i32, rusty: bool) needs { Geometry, Extra } {
+    let h_vec = v(rail_pt.x - p.x, 0.0, rail_pt.z - p.z)
+    let back_dir = if dsPipesTorn_pt_len(h_vec) > 0.0001 { norm(h_vec) } else { v(0.0, 0.0, -1.0) }
+    let side_dir = norm(cross(v(0.0, 1.0, 0.0), back_dir))
+    let yaw = dsPipesTorn_pt_yaw(back_dir)
+    // Rubber liner & steel strap
+    m.st = pal.rubber
+    mb_cyl(mut m, mut out, sub(p, scale(pipe_dir, half_w + 0.002)), add(p, scale(pipe_dir, half_w + 0.002)),
+           rad + 0.0032, rad + 0.0032, seg, false)
+    m.st = if rusty { pal.rust } else { pal.clamp }
+    mb_cyl(mut m, mut out, sub(p, scale(pipe_dir, half_w)), add(p, scale(pipe_dir, half_w)),
+           rad + 0.0062, rad + 0.0062, seg, false)
+    // Side ear flanges & hex bolts
+    let sides = [-1.0f32, 1.0f32]
+    for si in 0u64..2u64 {
+        let s = sides[si]
+        let ep = add(p, scale(side_dir, (rad + 0.012) * s))
+        m.st = if rusty { pal.rust } else { pal.clamp }
+        m.xf = compose(compose(x0, trans(ep), fused), rot_y(yaw), fused)
+        mb_box(mut m, mut out, zero(), v(0.009, 0.009, 0.0065), 0)
+        m.xf = x0
+        let b0 = sub(ep, scale(back_dir, 0.011))
+        let b1 = add(ep, scale(back_dir, 0.012))
+        m.st = pal.rail
+        mb_cyl(mut m, mut out, b0, b1, 0.0035, 0.0035, 6, true)
+    }
+    // Threaded rod to rail + lock nut + rear wall plug
+    let r_start = add(p, scale(back_dir, rad + 0.004))
+    let r_end = v(rail_pt.x, p.y, rail_pt.z - 0.004)
+    m.st = if rusty { pal.rust } else { pal.rail }
+    mb_cyl(mut m, mut out, r_start, r_end, 0.0042, 0.0042, 6, false)
+    mb_cyl(mut m, mut out, add(r_start, scale(back_dir, 0.002)), add(r_start, scale(back_dir, 0.010)),
+           0.0075, 0.0075, 6, true)
+    m.xf = compose(compose(x0, trans(v(rail_pt.x, p.y, rail_pt.z + 0.006)), fused), rot_y(yaw), fused)
+    mb_box(mut m, mut out, zero(), v(0.003, 0.014, 0.012), 0)
+    m.xf = x0
+    m.st = pal.dowel
+    mb_cyl(mut m, mut out, v(rail_pt.x, p.y, rail_pt.z - 0.008),
+           v(rail_pt.x, p.y, larger(-0.138, rail_pt.z - 0.028)), 0.006, 0.005, 6, true)
+}
+
+priv fn model_dsPipesTorn(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let x0 = m.xf
+    let pal = dsPipesTorn_pt_palette()
+
+    // 1. Thick grey drain pipe (HT DN110) pulled forward near the top
+    let r_drain: f32 = 0.052
+    let jx = draw(mut rng, -0.012, 0.012, fused)
+    let drain_pts = [
+        v(-0.26,             0.00, -0.028),
+        v(-0.26,             0.16, -0.028),
+        v(-0.26,             0.30, -0.028),
+        v(-0.258,            0.44, -0.026),
+        v(-0.255,            0.58, -0.022),
+        v(-0.252,            0.72, -0.016),
+        v(-0.246,            0.88, -0.002),
+        v(-0.238,            1.01,  0.018),
+        v(-0.228 + jx * 0.4, 1.13,  0.042),
+        v(-0.214 + jx * 0.7, 1.24,  0.064),
+        v(-0.200 + jx,       1.33,  0.076)
+    ]
+    m.st = pal.drain
+    mb_tube(mut m, mut out, drain_pts, r_drain, 14)
+
+    // Drain pipe Muffe (socket collar with rubber seal lip)
+    let ms0 = dsPipesTorn_pt_sample_y(drain_pts, 0.590)
+    let ms1 = dsPipesTorn_pt_sample_y(drain_pts, 0.625)
+    let ms2 = dsPipesTorn_pt_sample_y(drain_pts, 0.706)
+    let ms3 = dsPipesTorn_pt_sample_y(drain_pts, 0.722)
+    let ms4 = dsPipesTorn_pt_sample_y(drain_pts, 0.748)
+    let ms5 = dsPipesTorn_pt_sample_y(drain_pts, 0.760)
+    m.st = pal.muffe
+    mb_cyl(mut m, mut out, ms0.p, ms1.p, r_drain, 0.062, 14, false)
+    mb_cyl(mut m, mut out, ms1.p, ms2.p, 0.062, 0.062, 14, false)
+    mb_cyl(mut m, mut out, ms2.p, ms3.p, 0.062, 0.067, 14, true)
+    mb_cyl(mut m, mut out, ms3.p, ms4.p, 0.067, 0.067, 14, true)
+    mb_cyl(mut m, mut out, ms4.p, ms5.p, 0.066, 0.059, 14, false)
+    m.st = pal.rubber
+    mb_cyl(mut m, mut out, sub(ms4.p, scale(ms4.dir, 0.004)), add(ms5.p, scale(ms5.dir, 0.002)),
+           0.057, 0.056, 14, false)
+
+    // Jagged torn open top of drain pipe
+    let d_top = drain_pts[10u64]
+    let d_top_dir = norm(sub(d_top, drain_pts[9u64]))
+    dsPipesTorn_pt_jagged_rim(mut m, mut out, mut rng, fused, pal, d_top, d_top_dir, r_drain * 0.99, 0.036, 7)
+
+    // 45-degree drain Y-branch stub going left
+    let y_root = dsPipesTorn_pt_sample_y(drain_pts, 0.44).p
+    let y_branch = [
+        add(y_root, v(-0.01, -0.01, 0.0)),
+        v(-0.33,  0.47, -0.020),
+        v(-0.40,  0.52, -0.008),
+        v(-0.47,  0.57,  0.010),
+        v(-0.525, 0.61,  0.024)
+    ]
+    m.st = pal.drain
+    mb_tube(mut m, mut out, y_branch, 0.034, 12)
+    let yb_end = y_branch[4u64]
+    let yb_dir = norm(sub(yb_end, y_branch[3u64]))
+    m.st = pal.muffe
+    mb_cyl(mut m, mut out, y_branch[0u64], y_branch[1u64], 0.042, 0.038, 12, false)
+    mb_cyl(mut m, mut out, y_branch[3u64], sub(yb_end, scale(yb_dir, 0.012)), 0.038, 0.042, 12, false)
+    mb_cyl(mut m, mut out, sub(yb_end, scale(yb_dir, 0.014)), add(yb_end, scale(yb_dir, 0.004)), 0.042, 0.041, 12, true)
+    m.st = pal.rubber
+    mb_cyl(mut m, mut out, sub(yb_end, scale(yb_dir, 0.002)), add(yb_end, scale(yb_dir, 0.005)), 0.036, 0.035, 12, false)
+    dsPipesTorn_pt_jagged_rim(mut m, mut out, mut rng, fused, pal, yb_end, yb_dir, 0.034, 0.022, 5)
+
+    // 2. Copper Pipe 1 (Vorlauf, thicker)
+    let r_cu1: f32 = 0.0155
+    let cu1_j0 = draw(mut rng, -0.01, 0.01, fused)
+    let cu1_j1 = draw(mut rng, -0.01, 0.01, fused)
+    let cu1_pts = [
+        v(-0.020,          0.00, -0.056),
+        v(-0.020,          0.16, -0.056),
+        v(-0.020,          0.30, -0.056),
+        v(-0.018,          0.50, -0.054),
+        v(-0.012,          0.68, -0.046),
+        v( 0.002,          0.80, -0.032),
+        v( 0.018,          0.92, -0.016),
+        v( 0.030,          1.01, -0.004),
+        v( 0.044,          1.12,  0.028),
+        v( 0.068 + cu1_j0, 1.21,  0.068),
+        v( 0.098 + cu1_j1, 1.27,  0.094)
+    ]
+    m.st = pal.cu1
+    mb_tube(mut m, mut out, cu1_pts, r_cu1, 10)
+    // Solder sleeves, patina & torn upper crimp
+    let cu1_sy = [0.20f32, 0.58f32, 1.09f32]
+    for i in 0u64..3u64 {
+        let sy = cu1_sy[i]
+        let s = dsPipesTorn_pt_sample_y(cu1_pts, sy)
+        m.st = pal.solder
+        mb_cyl(mut m, mut out, sub(s.p, scale(s.dir, 0.022)), add(s.p, scale(s.dir, 0.022)),
+               r_cu1 + 0.003, r_cu1 + 0.003, 10, false)
+        if sy < 0.8 {
+            m.st = pal.patina
+            mb_cyl(mut m, mut out, add(s.p, scale(s.dir, 0.020)), add(s.p, scale(s.dir, 0.038)),
+                   r_cu1 + 0.0012, r_cu1 + 0.0008, 10, false)
+        }
+    }
+    let c1_top = cu1_pts[10u64]
+    let c1_end = norm(sub(c1_top, cu1_pts[9u64]))
+    m.st = pal.cu1
+    mb_cyl(mut m, mut out, sub(c1_top, scale(c1_end, 0.008)), add(c1_top, scale(c1_end, 0.018)),
+           r_cu1, r_cu1 * 0.72, 10, true)
+    m.st = pal.bore
+    mb_cyl(mut m, mut out, add(c1_top, scale(c1_end, 0.006)), add(c1_top, scale(c1_end, 0.019)),
+           r_cu1 * 0.50, r_cu1 * 0.50, 8, true)
+
+    // Horizontal branch to radiator valve
+    let t1 = dsPipesTorn_pt_sample_y(cu1_pts, 0.80)
+    let val_branch = [
+        t1.p,
+        v(0.10, 0.805, -0.022),
+        v(0.20, 0.802, -0.004),
+        v(0.29, 0.794,  0.018),
+        v(0.36, 0.788,  0.032)
+    ]
+    m.st = pal.cu1
+    mb_tube(mut m, mut out, val_branch, 0.013, 10)
+    m.st = pal.solder
+    mb_cyl(mut m, mut out, sub(t1.p, scale(t1.dir, 0.026)), add(t1.p, scale(t1.dir, 0.026)),
+           r_cu1 + 0.0032, r_cu1 + 0.0032, 10, false)
+    mb_cyl(mut m, mut out, t1.p, add(t1.p, scale(norm(sub(val_branch[1u64], t1.p)), 0.026)),
+           0.0165, 0.0165, 10, false)
+
+    // 3. Copper Pipe 2 (Ruecklauf, slightly thinner)
+    let r_cu2: f32 = 0.0135
+    let cu2_j = draw(mut rng, -0.01, 0.01, fused)
+    let cu2_pts = [
+        v(0.110,         0.00, -0.062),
+        v(0.110,         0.16, -0.062),
+        v(0.110,         0.30, -0.062),
+        v(0.112,         0.38, -0.060),
+        v(0.118,         0.54, -0.058),
+        v(0.128,         0.72, -0.056),
+        v(0.138,         0.84, -0.054),
+        v(0.146,         0.96, -0.036),
+        v(0.150,         1.01, -0.020),
+        v(0.172,         1.11,  0.016),
+        v(0.228 + cu2_j, 1.19,  0.070)
+    ]
+    m.st = pal.cu2
+    mb_tube(mut m, mut out, cu2_pts, r_cu2, 10)
+    let cu2_sy = [0.22f32, 0.68f32]
+    for i in 0u64..2u64 {
+        let sy = cu2_sy[i]
+        let s = dsPipesTorn_pt_sample_y(cu2_pts, sy)
+        m.st = pal.solder
+        mb_cyl(mut m, mut out, sub(s.p, scale(s.dir, 0.019)), add(s.p, scale(s.dir, 0.019)),
+               r_cu2 + 0.0028, r_cu2 + 0.0028, 10, false)
+        if sy > 0.5 {
+            m.st = pal.patina
+            mb_cyl(mut m, mut out, sub(s.p, scale(s.dir, 0.034)), sub(s.p, scale(s.dir, 0.019)),
+                   r_cu2 + 0.0012, r_cu2 + 0.0010, 10, false)
+        }
+    }
+    let c2_top = cu2_pts[10u64]
+    let c2_end = norm(sub(c2_top, cu2_pts[9u64]))
+    m.st = pal.cu2
+    mb_cyl(mut m, mut out, sub(c2_top, scale(c2_end, 0.008)), add(c2_top, scale(c2_end, 0.018)),
+           r_cu2, r_cu2 * 0.70, 10, true)
+    m.st = pal.bore
+    mb_cyl(mut m, mut out, add(c2_top, scale(c2_end, 0.006)), add(c2_top, scale(c2_end, 0.019)),
+           r_cu2 * 0.48, r_cu2 * 0.48, 8, true)
+
+    // Lower return branch stub with brass compression nut
+    let t2 = dsPipesTorn_pt_sample_y(cu2_pts, 0.38)
+    let ret_branch = [
+        t2.p,
+        v(0.21, 0.375, -0.048),
+        v(0.31, 0.362, -0.026),
+        v(0.39, 0.350, -0.006),
+        v(0.44, 0.345,  0.010)
+    ]
+    m.st = pal.cu2
+    mb_tube(mut m, mut out, ret_branch, 0.012, 10)
+    m.st = pal.solder
+    mb_cyl(mut m, mut out, sub(t2.p, scale(t2.dir, 0.022)), add(t2.p, scale(t2.dir, 0.022)),
+           r_cu2 + 0.0028, r_cu2 + 0.0028, 10, false)
+    let ret_end = ret_branch[4u64]
+    let r_end_dir = norm(sub(ret_end, ret_branch[3u64]))
+    m.st = pal.brass
+    mb_cyl(mut m, mut out, sub(ret_end, scale(r_end_dir, 0.022)), sub(ret_end, scale(r_end_dir, 0.002)),
+           0.019, 0.019, 6, true)
+    mb_cyl(mut m, mut out, sub(ret_end, scale(r_end_dir, 0.004)), add(ret_end, scale(r_end_dir, 0.014)),
+           0.014, 0.013, 8, false)
+    m.st = pal.bore
+    mb_cyl(mut m, mut out, add(ret_end, scale(r_end_dir, 0.004)), add(ret_end, scale(r_end_dir, 0.015)),
+           0.009, 0.009, 8, true)
+
+    // 4. Radiator valve (Heizkoerperventil) with thermostatic head
+    let v_pos = val_branch[4u64]
+    let v_xf = compose(compose(x0, trans(v_pos), fused), rot_y(-0.30), fused)
+    m.xf = v_xf
+    m.st = pal.brass
+    mb_cyl(mut m, mut out, v(-0.012, 0.0, 0.0), v(0.010, 0.0, 0.0), 0.020,  0.020,  6, true)
+    mb_cyl(mut m, mut out, v( 0.008, 0.0, 0.0), v(0.068, 0.0, 0.0), 0.017,  0.017, 10, true)
+    mb_cyl(mut m, mut out, v( 0.068, 0.0, 0.0), v(0.090, 0.0, 0.0), 0.021,  0.021,  6, true)
+    mb_cyl(mut m, mut out, v( 0.088, 0.0, 0.0), v(0.106, 0.0, 0.0), 0.0145, 0.0135, 8, true)
+    m.st = pal.bore
+    mb_cyl(mut m, mut out, v( 0.096, 0.0, 0.0), v(0.107, 0.0, 0.0), 0.0095, 0.0095, 8, true)
+    // Vertical bonnet & chrome ring
+    m.st = pal.brass
+    mb_cyl(mut m, mut out, v(0.038, 0.000, 0.0), v(0.038, 0.052, 0.0), 0.014, 0.014, 10, true)
+    mb_cyl(mut m, mut out, v(0.038, 0.038, 0.0), v(0.038, 0.050, 0.0), 0.017, 0.017,  6, true)
+    m.st = pal.chrome
+    mb_cyl(mut m, mut out, v(0.038, 0.050, 0.0), v(0.038, 0.068, 0.0), 0.0155, 0.0155, 10, false)
+    // Thermostat head
+    m.st = pal.th_ring
+    mb_cyl(mut m, mut out, v(0.038, 0.066, 0.0), v(0.038, 0.077, 0.0), 0.021, 0.021, 12, true)
+    m.st = pal.th_head
+    mb_cyl(mut m, mut out, v(0.038, 0.077, 0.0), v(0.038, 0.095, 0.0), 0.020,  0.0245, 12, true)
+    mb_cyl(mut m, mut out, v(0.038, 0.095, 0.0), v(0.038, 0.144, 0.0), 0.0245, 0.0245, 14, true)
+    mb_cyl(mut m, mut out, v(0.038, 0.144, 0.0), v(0.038, 0.155, 0.0), 0.0238, 0.0165, 12, true)
+    for i in 0i32..8i32 {
+        let a = (6.28318530717959 * i.to_f32()) / 8.0
+        let rp = v(0.038 + Geometry.cos(a) * 0.0242, 0.119, Geometry.sin(a) * 0.0242)
+        m.xf = compose(compose(v_xf, trans(rp), fused), rot_y(-a), fused)
+        mb_box(mut m, mut out, zero(), v(0.0022, 0.021, 0.0032), 0)
+    }
+    m.xf = v_xf
+    m.st = pal.th_red
+    mb_box(mut m, mut out, v(0.038, 0.072, 0.021), v(0.0032, 0.0042, 0.0018), 0)
+    m.xf = x0
+
+    // 5. Bent galvanized steel mounting rails
+    let low_j0 = draw(mut rng, -0.008, 0.008, fused)
+    let low_j1 = draw(mut rng, -0.008, 0.008, fused)
+    let low_rail = [
+        v(-0.43, 0.308 + low_j0, -0.112),
+        v(-0.26, 0.300,          -0.105),
+        v(-0.02, 0.296,          -0.102),
+        v( 0.21, 0.290 + low_j1, -0.108)
+    ]
+    let up_j0 = draw(mut rng, -0.008, 0.008, fused)
+    let up_j1 = draw(mut rng, -0.008, 0.008, fused)
+    let up_rail = [
+        v(-0.36,  1.022 + up_j0, -0.106),
+        v(-0.238, 1.012,         -0.090),
+        v( 0.090, 1.005,         -0.082),
+        v( 0.36,  0.992 + up_j1, -0.102)
+    ]
+    dsPipesTorn_pt_rail(mut m, mut out, fused, x0, pal, low_rail, true)
+    dsPipesTorn_pt_rail(mut m, mut out, fused, x0, pal, up_rail, false)
+
+    // 6. Pipe clamps with rubber liners, threaded rods & wall plugs
+    let d_low = dsPipesTorn_pt_sample_y(drain_pts, 0.300)
+    let d_up  = dsPipesTorn_pt_sample_y(drain_pts, 1.012)
+    dsPipesTorn_pt_pipe_clamp(mut m, mut out, fused, x0, pal, d_low.p, d_low.dir, r_drain, 0.011, dsPipesTorn_pt_sample_x(low_rail, d_low.p.x), 12, true)
+    dsPipesTorn_pt_pipe_clamp(mut m, mut out, fused, x0, pal, d_up.p,  d_up.dir,  r_drain, 0.011, dsPipesTorn_pt_sample_x(up_rail,  d_up.p.x),  12, false)
+
+    let c1_l = dsPipesTorn_pt_sample_y(cu1_pts, 0.296)
+    let c2_l = dsPipesTorn_pt_sample_y(cu2_pts, 0.294)
+    let c1_u = dsPipesTorn_pt_sample_y(cu1_pts, 1.006)
+    let c2_u = dsPipesTorn_pt_sample_y(cu2_pts, 1.004)
+    dsPipesTorn_pt_pipe_clamp(mut m, mut out, fused, x0, pal, c1_l.p, c1_l.dir, r_cu1, 0.008, dsPipesTorn_pt_sample_x(low_rail, c1_l.p.x), 8, false)
+    dsPipesTorn_pt_pipe_clamp(mut m, mut out, fused, x0, pal, c2_l.p, c2_l.dir, r_cu2, 0.008, dsPipesTorn_pt_sample_x(low_rail, c2_l.p.x), 8, true)
+    dsPipesTorn_pt_pipe_clamp(mut m, mut out, fused, x0, pal, c1_u.p, c1_u.dir, r_cu1, 0.008, dsPipesTorn_pt_sample_x(up_rail,  c1_u.p.x), 8, false)
+    dsPipesTorn_pt_pipe_clamp(mut m, mut out, fused, x0, pal, c2_u.p, c2_u.dir, r_cu2, 0.008, dsPipesTorn_pt_sample_x(up_rail,  c2_u.p.x), 8, false)
+
+    // Extra clamp on drain Y-branch connected down to left end of lower rail
+    let yb_clamp_p = blend(y_branch[2u64], y_branch[3u64], 0.25)
+    m.st = pal.rubber
+    mb_cyl(mut m, mut out, sub(yb_clamp_p, scale(yb_dir, 0.010)), add(yb_clamp_p, scale(yb_dir, 0.010)),
+           0.0365, 0.0365, 10, false)
+    m.st = pal.clamp
+    mb_cyl(mut m, mut out, sub(yb_clamp_p, scale(yb_dir, 0.008)), add(yb_clamp_p, scale(yb_dir, 0.008)),
+           0.0392, 0.0392, 10, false)
+    m.st = pal.rail
+    mb_cyl(mut m, mut out, add(yb_clamp_p, v(0.0, -0.036, -0.014)), add(low_rail[0u64], v(0.015, 0.012, 0.004)),
+           0.0045, 0.0045, 6, false)
+
+    // 7. Two hanging cables clamped to upper rail with bare stripped ends
+    let clip1 = dsPipesTorn_pt_sample_x(up_rail, -0.105)
+    let clip2 = dsPipesTorn_pt_sample_x(up_rail,  0.310)
+    let clips = [clip1, clip2]
+    for i in 0u64..2u64 {
+        let cp = clips[i]
+        m.st = pal.clamp
+        mb_box(mut m, mut out, add(cp, v(0.0, 0.002, 0.012)), v(0.012, 0.012, 0.008), 0)
+        m.st = pal.rail
+        mb_cyl(mut m, mut out, add(cp, v(0.0, 0.002, 0.004)), add(cp, v(0.0, 0.002, 0.023)),
+               0.0032, 0.0032, 6, true)
+    }
+
+    let cab1_j = draw(mut rng, -0.01, 0.01, fused)
+    let cab1 = [
+        add(clip1, v(0.0, 0.002, 0.012)),
+        v(-0.118,          1.09, -0.064),
+        v(-0.135,          1.14, -0.024),
+        v(-0.128,          1.01,  0.026),
+        v(-0.110,          0.84,  0.044),
+        v(-0.098,          0.66,  0.034),
+        v(-0.126,          0.50,  0.044),
+        v(-0.142,          0.36,  0.058),
+        v(-0.122 + cab1_j, 0.24,  0.050)
+    ]
+    m.st = pal.cab_blk
+    mb_tube(mut m, mut out, cab1, 0.0076, 8)
+    dsPipesTorn_pt_cable_end(mut m, mut out, mut rng, fused, pal, cab1[8u64], norm(sub(cab1[8u64], cab1[7u64])), false)
+
+    let cab2_j = draw(mut rng, -0.01, 0.01, fused)
+    let cab2 = [
+        add(clip2, v(0.0, 0.002, 0.012)),
+        v(0.375,          1.06, -0.068),
+        v(0.460,          1.02, -0.016),
+        v(0.504,          0.88,  0.028),
+        v(0.514,          0.72,  0.052),
+        v(0.495,          0.56,  0.044),
+        v(0.478,          0.43,  0.054),
+        v(0.468 + cab2_j, 0.35,  0.058)
+    ]
+    m.st = pal.cab_gry
+    mb_tube(mut m, mut out, cab2, 0.0062, 8)
+    dsPipesTorn_pt_cable_end(mut m, mut out, mut rng, fused, pal, cab2[7u64], norm(sub(cab2[7u64], cab2[6u64])), true)
+
+    // 8. Broken plaster remnants around rail anchors & grounded floor base
+    dsPipesTorn_pt_plaster_chunk(mut m, mut out, mut rng, fused, x0, pal, add(low_rail[0u64], v( 0.02, -0.006, -0.018)), v(0.056, 0.044, 0.022), false, false)
+    dsPipesTorn_pt_plaster_chunk(mut m, mut out, mut rng, fused, x0, pal, add(low_rail[1u64], v( 0.01,  0.008, -0.018)), v(0.066, 0.048, 0.024), true,  false)
+    dsPipesTorn_pt_plaster_chunk(mut m, mut out, mut rng, fused, x0, pal, add(low_rail[2u64], v( 0.03, -0.004, -0.020)), v(0.062, 0.044, 0.022), false, false)
+    dsPipesTorn_pt_plaster_chunk(mut m, mut out, mut rng, fused, x0, pal, add(up_rail[1u64],  v(-0.01,  0.010, -0.022)), v(0.072, 0.054, 0.026), false, false)
+    dsPipesTorn_pt_plaster_chunk(mut m, mut out, mut rng, fused, x0, pal, add(up_rail[2u64],  v( 0.02, -0.006, -0.022)), v(0.068, 0.048, 0.024), true,  false)
+    dsPipesTorn_pt_plaster_chunk(mut m, mut out, mut rng, fused, x0, pal, add(up_rail[3u64],  v(-0.02,  0.004, -0.020)), v(0.054, 0.042, 0.022), false, false)
+
+    // Grounded plaster & rubble base tying all three pipe bottoms cleanly to Y=0
+    dsPipesTorn_pt_plaster_chunk(mut m, mut out, mut rng, fused, x0, pal, v(-0.26, 0.024, -0.028), v(0.095, 0.026, 0.078), true,  true)
+    dsPipesTorn_pt_plaster_chunk(mut m, mut out, mut rng, fused, x0, pal, v(-0.13, 0.020, -0.046), v(0.092, 0.022, 0.060), false, true)
+    dsPipesTorn_pt_plaster_chunk(mut m, mut out, mut rng, fused, x0, pal, v( 0.04, 0.022, -0.058), v(0.105, 0.024, 0.056), true,  true)
+    dsPipesTorn_pt_plaster_chunk(mut m, mut out, mut rng, fused, x0, pal, v( 0.14, 0.016, -0.052), v(0.056, 0.018, 0.044), false, true)
+
+    // Small angular mortar & brick crumbs on anchors and floor
+    let chip_pts = [
+        v(-0.33, 0.00,  0.02), v(-0.18, 0.00,  0.03), v(-0.05, 0.00,  0.01),
+        v( 0.08, 0.00, -0.01), v( 0.19, 0.00, -0.02), v(-0.38, 0.31, -0.10),
+        v(-0.20, 1.03, -0.08), v( 0.01, 0.99, -0.08), v( 0.18, 0.29, -0.10),
+        v( 0.32, 1.01, -0.09)
+    ]
+    for i in 0u64..10u64 {
+        let flat = i < 5u64
+        let hs = if flat {
+            let hx = draw(mut rng, 0.014, 0.032, fused)
+            let hy = draw(mut rng, 0.006, 0.013, fused)
+            let hz = draw(mut rng, 0.012, 0.026, fused)
+            v(hx, hy, hz)
+        } else {
+            let hx = draw(mut rng, 0.012, 0.026, fused)
+            let hy = draw(mut rng, 0.010, 0.020, fused)
+            let hz = draw(mut rng, 0.008, 0.016, fused)
+            v(hx, hy, hz)
+        }
+        dsPipesTorn_pt_plaster_chip(mut m, mut out, mut rng, fused, x0, pal, chip_pts[i], hs, i == 1u64 || i == 6u64, flat)
+    }
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsPipesTorn")
+pub fn grid_placed_dsPipesTorn(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsPipesTorn(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

@@ -2,6 +2,7 @@
 #pragma once
 static void dsTankHull(MB &m, unsigned paint, unsigned dark)
 {
+  if (NightMesh::append<grid_placed_dsTankHull>(m, 123u, paint, dark)) return;
     const mat4 X0 = m.X;
     const auto st0 = m.st;
     Rng r(0x5A17);
@@ -616,6 +617,7 @@ static void dsTankHull(MB &m, unsigned paint, unsigned dark)
 }
 static void dsTankTurret(MB &m, unsigned paint, unsigned dark)
 {
+  if (NightMesh::append<grid_placed_dsTankTurret>(m, 123u, paint, dark)) return;
     const mat4 X0 = m.X;
     Rng r(123);
 
@@ -1017,6 +1019,7 @@ static void dsTankTurret(MB &m, unsigned paint, unsigned dark)
 }
 static void dsTankGun(MB &m, unsigned paint, unsigned dark)
 {
+  if (NightMesh::append<grid_placed_dsTankGun>(m, 123u, paint, dark)) return;
     const mat4 X0 = m.X;
     Rng r(123);
 
@@ -1177,6 +1180,7 @@ static void dsTankGun(MB &m, unsigned paint, unsigned dark)
     m.X = X0;
 }
 static void dsJet(MB &m, unsigned paint, unsigned belly){
+  if (NightMesh::append<grid_placed_dsJet>(m, 123u, paint, belly)) return;
     const mat4 X0 = m.X;
     const auto st0 = m.st;
     Rng rg(4711);
@@ -1665,6 +1669,7 @@ static void dsJet(MB &m, unsigned paint, unsigned belly){
 }
 static void dsVest(MB &m, unsigned cloth, unsigned dark)
 {
+  if (NightMesh::append<grid_placed_dsVest>(m, 123u, cloth, dark)) return;
     const mat4 X0 = m.X;
     Rng rng(123);
 
@@ -1922,6 +1927,7 @@ static void dsVest(MB &m, unsigned cloth, unsigned dark)
 }
 static void dsHelmet(MB &m, unsigned cloth, unsigned dark)
 {
+  if (NightMesh::append<grid_placed_dsHelmet>(m, 123u, cloth, dark)) return;
     const mat4 X0 = m.X;
     Rng r(123);
     const float ox = 0.116f, oy = 0.141f, oz = 0.098f;
@@ -2230,6 +2236,7 @@ static void dsHelmet(MB &m, unsigned cloth, unsigned dark)
     m.X = X0;
 }
 static void dsPack(MB &m, unsigned cloth, unsigned dark) {
+  if (NightMesh::append<grid_placed_dsPack>(m, 123u, cloth, dark)) return;
     const mat4 X0 = m.X;
     auto V = [](float x, float y, float z) -> vec3 { return vec3{x, y, z}; };
     const vec3 Z3 = V(0.0f, 0.0f, 0.0f);

@@ -1,0 +1,201 @@
+namespace gridlock
+
+extern service CurveMath {
+    fn floor(x: f64) -> f64 = "floor"
+}
+
+@derive(Copy)
+@repr(C)
+pub struct ReplayPoint {
+    x: f32
+    y: f32
+    z: f32
+}
+
+priv fn replay_curve_zero() -> ReplayPoint {
+    ReplayPoint { x: 0.0f32, y: 0.0f32, z: 0.0f32 }
+}
+
+priv fn replay_curve_add(a: ReplayPoint, b: ReplayPoint) -> ReplayPoint {
+    ReplayPoint { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }
+}
+
+priv fn replay_curve_scale(v: ReplayPoint, s: f32) -> ReplayPoint {
+    ReplayPoint { x: v.x * s, y: v.y * s, z: v.z * s }
+}
+
+priv fn replay_curve_clamp_index(idx: i64, len: u64) -> u64 {
+    let last = (len - 1u64).to_i64()
+    if idx < 0i64 {
+        0u64
+    } else if idx > last {
+        len - 1u64
+    } else {
+        idx.to_u64()
+    }
+}
+
+priv fn replay_curve_at_index(points: [ReplayPoint], idx: i64) -> ReplayPoint {
+    points[replay_curve_clamp_index(idx, points.len())]
+}
+
+priv fn replay_curve_sample(points: [ReplayPoint], t0: f64, t: f64) -> ReplayPoint needs { CurveMath } {
+    let len = points.len()
+    if len == 0u64 {
+        return replay_curve_zero()
+    }
+
+    let step = 6.0
+    let x = (t - t0) / step
+    let floored = CurveMath.floor(x)
+    let f = (x - floored).to_f32()
+    let g = 1.0f32 - f
+
+    let max_idx = (len - 1u64).to_i64() + 2i64
+    let i = if !(floored >= -2.0) {
+        -2i64
+    } else if floored > max_idx.to_f64() {
+        max_idx
+    } else {
+        floored.to_i64()
+    }
+
+    let w0 = g * g * g
+    let w1 = 3.0f32 * f * f * f - 6.0f32 * f * f + 4.0f32
+    let w2 = 3.0f32 * g * g * g - 6.0f32 * g * g + 4.0f32
+    let w3 = f * f * f
+
+    let p0 = replay_curve_scale(replay_curve_at_index(points, i - 1i64), w0)
+    let p1 = replay_curve_scale(replay_curve_at_index(points, i), w1)
+    let p2 = replay_curve_scale(replay_curve_at_index(points, i + 1i64), w2)
+    let p3 = replay_curve_scale(replay_curve_at_index(points, i + 2i64), w3)
+
+    let sum = replay_curve_add(replay_curve_add(replay_curve_add(p0, p1), p2), p3)
+    replay_curve_scale(sum, 1.0f32 / 6.0f32)
+}
+
+@export("grid_curve_sample")
+pub fn grid_curve_sample(points: [ReplayPoint], t0: f64, t: f64) -> ReplayPoint needs { CurveMath } {
+    replay_curve_sample(points, t0, t)
+}
+
+priv fn replay_curve_soften(mut points: [ReplayPoint], mut scratch: [ReplayPoint], radius: i32, passes: i32) -> bool {
+    let len = points.len()
+    if radius < 0 || passes < 0 || scratch.len() < len {
+        return false
+    }
+    if len == 0u64 || passes == 0 || radius == 0 {
+        return true
+    }
+
+    let r = radius.to_i64()
+    let span = radius.to_u64() * 2u64 + 1u64
+    let inv = 1.0f32 / (2.0f32 * radius.to_f32() + 1.0f32)
+
+    for _pass in 0..passes {
+        for i in 0u64..len {
+            scratch[i] = points[i]
+        }
+        for i in 0u64..len {
+            let sum = replay_curve_zero()
+            let center = i.to_i64()
+            for step in 0u64..span {
+                let idx = replay_curve_clamp_index(center + step.to_i64() - r, len)
+                sum = replay_curve_add(sum, scratch[idx])
+            }
+            points[i] = replay_curve_scale(sum, inv)
+        }
+    }
+    true
+}
+
+@export("grid_curve_soften")
+pub fn grid_curve_soften(mut points: [ReplayPoint], mut scratch: [ReplayPoint], radius: i32, passes: i32) -> bool {
+    replay_curve_soften(mut points, mut scratch, radius, passes)
+}
+
+priv fn replay_curve_near(a: f32, b: f32, eps: f32) -> bool {
+    let diff = a - b
+    diff >= -eps && diff <= eps
+}
+
+test "empty curve samples to zero and single point stays constant" {
+    let z0 = replay_curve_zero()
+    let empty: [ReplayPoint] = []
+    let single = [ReplayPoint { x: 3.0f32, y: -2.0f32, z: 5.0f32 }]
+    provide { CurveMath } {
+        let z = grid_curve_sample(empty, 0.0, 12.0)
+        assert z.x == 0.0f32 && z.y == 0.0f32 && z.z == 0.0f32
+
+        let a = grid_curve_sample(single, 10.0, -50.0)
+        let b = grid_curve_sample(single, 10.0, 10.0)
+        let c = grid_curve_sample(single, 10.0, 99.0)
+        assert replay_curve_near(a.x, 3.0f32, 0.00001f32) && replay_curve_near(a.y, -2.0f32, 0.00001f32) && replay_curve_near(a.z, 5.0f32, 0.00001f32)
+        assert replay_curve_near(b.x, 3.0f32, 0.00001f32) && replay_curve_near(b.y, -2.0f32, 0.00001f32) && replay_curve_near(b.z, 5.0f32, 0.00001f32)
+        assert replay_curve_near(c.x, 3.0f32, 0.00001f32) && replay_curve_near(c.y, -2.0f32, 0.00001f32) && replay_curve_near(c.z, 5.0f32, 0.00001f32)
+    }
+}
+
+test "curve sampling matches cubic b-spline weights, clamping, and tick precision" {
+    let pts = [
+        ReplayPoint { x: 0.0f32, y: 0.0f32, z: 0.0f32 },
+        ReplayPoint { x: 6.0f32, y: 12.0f32, z: 0.0f32 },
+        ReplayPoint { x: 12.0f32, y: 24.0f32, z: 6.0f32 },
+        ReplayPoint { x: 18.0f32, y: 36.0f32, z: 12.0f32 }
+    ]
+    provide { CurveMath } {
+        let knot = grid_curve_sample(pts, 1000000.0, 1000006.0)
+        assert replay_curve_near(knot.x, 6.0f32, 0.00001f32)
+        assert replay_curve_near(knot.y, 12.0f32, 0.00001f32)
+        assert replay_curve_near(knot.z, 1.0f32, 0.00001f32)
+
+        let mid = grid_curve_sample(pts, 1048576.0, 1048585.0)
+        assert replay_curve_near(mid.x, 9.0f32, 0.00001f32)
+        assert replay_curve_near(mid.y, 18.0f32, 0.00001f32)
+        assert replay_curve_near(mid.z, 3.125f32, 0.00001f32)
+
+        let before = grid_curve_sample(pts, 1000000.0, 999997.0)
+        assert replay_curve_near(before.x, 0.125f32, 0.00001f32)
+        assert replay_curve_near(before.y, 0.25f32, 0.00001f32)
+        assert replay_curve_near(before.z, 0.0f32, 0.00001f32)
+    }
+}
+
+test "soften rejects invalid inputs without modifying points" {
+    let pts = [
+        ReplayPoint { x: 1.0f32, y: 2.0f32, z: 3.0f32 },
+        ReplayPoint { x: 4.0f32, y: 5.0f32, z: 6.0f32 }
+    ]
+    let z0 = replay_curve_zero()
+    let short = [z0; 1]
+    let scratch = [z0; 2]
+    assert !grid_curve_soften(mut pts, mut short, 1, 1)
+    assert !grid_curve_soften(mut pts, mut scratch, -1, 1)
+    assert !grid_curve_soften(mut pts, mut scratch, 1, -1)
+    assert pts[0].x == 1.0f32 && pts[0].y == 2.0f32 && pts[0].z == 3.0f32
+    assert pts[1].x == 4.0f32 && pts[1].y == 5.0f32 && pts[1].z == 6.0f32
+}
+
+test "soften averages clamped windows across passes without allocation" {
+    let pts = [
+        ReplayPoint { x: 0.0f32, y: 0.0f32, z: 0.0f32 },
+        ReplayPoint { x: 3.0f32, y: 0.0f32, z: 0.0f32 },
+        ReplayPoint { x: 9.0f32, y: 6.0f32, z: 0.0f32 }
+    ]
+    let z0 = replay_curve_zero()
+    let scratch = [z0; 4]
+    // Empty mutable slices are tested via the exported ABI in probe.cpp.
+    assert grid_curve_soften(mut pts, mut scratch, 1, 0)
+    assert grid_curve_soften(mut pts, mut scratch, 0, 2)
+    assert pts[1].x == 3.0f32 && pts[2].y == 6.0f32
+
+    assert grid_curve_soften(mut pts, mut scratch, 1, 1)
+    assert replay_curve_near(pts[0].x, 1.0f32, 0.00001f32) && replay_curve_near(pts[0].y, 0.0f32, 0.00001f32)
+    assert replay_curve_near(pts[1].x, 4.0f32, 0.00001f32) && replay_curve_near(pts[1].y, 2.0f32, 0.00001f32)
+    assert replay_curve_near(pts[2].x, 7.0f32, 0.00001f32) && replay_curve_near(pts[2].y, 4.0f32, 0.00001f32)
+
+    assert grid_curve_soften(mut pts, mut scratch, 1, 1)
+    assert replay_curve_near(pts[0].x, 2.0f32, 0.00001f32) && replay_curve_near(pts[0].y, 2.0f32 / 3.0f32, 0.00001f32)
+    assert replay_curve_near(pts[1].x, 4.0f32, 0.00001f32) && replay_curve_near(pts[1].y, 2.0f32, 0.00001f32)
+    assert replay_curve_near(pts[2].x, 6.0f32, 0.00001f32) && replay_curve_near(pts[2].y, 10.0f32 / 3.0f32, 0.00001f32)
+}

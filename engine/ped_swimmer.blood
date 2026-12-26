@@ -1,0 +1,140 @@
+namespace gridlock
+
+// Use the resolved velocity and the original tick's depth. The movement
+// and bank logic in player_swim has already decided whether to dive.
+@derive(Copy) @repr(C) pub struct PedSwimPose {
+    position: DynamicsVec, velocity: DynamicsVec
+    yaw: f32, phase: f32, clock: f32, vertical: f32, depth: f32
+    diving: bool, fem: bool
+}
+
+// At rest the arms tread water by the game clock. At speed the two
+// strokes are half a cycle apart, with the original forward recovery.
+priv fn swim_surface_arm(mut key: [f32], hand: u64, angle: f32, tread: f32, speed: f32)
+    needs { Math, FpsTrig } {
+    let stroke = FpsTrig.pair(angle)
+    // Blend only near the waterline. The hard switch moved the wrist
+    // by 26 cm even for two adjacent representable stroke angles.
+    let pull = stroke.s.fma(-0.30,0.16)
+    let recovery = stroke.s.fma(-0.22,-0.10)
+    let reach = if stroke.s <= -0.36 { pull } else if stroke.s >= 0.36 { recovery }
+                else { time_mix(pull,recovery,smooth(-0.36,0.36,stroke.s)) }
+    let idle = Math.sin(tread.fma(1.3,hand.to_f32())).fma(0.06,0.26)
+    key[hand] = time_mix(idle,reach,speed)
+    key[hand+1] = time_mix(-0.16,stroke.c.fma(0.42,0.12),speed)
+    let width = Math.cos(tread*1.3).fma(0.10,0.30)
+    key[hand+2] = time_mix(width,maxf(0.0,stroke.s).fma(0.12,0.10),speed)
+}
+
+priv fn swim_pose_key(mut key: [f32], f: PedSwimPose) needs { Math, FpsTrig } {
+    let speed = dyn_sat(contact_length(ped_flat(f.velocity))/1.2)
+    let stroke = FpsTrig.pair(f.phase)
+    let tread = f.clock*4.0
+    key[1] = -0.10*speed
+    key[2] = time_mix(0.88,1.26,speed)
+    key[3] = time_mix(0.12,1.38,speed)
+    key[4] = time_mix(0.05,-0.14,speed)
+    key[6] = 0.16*stroke.s*speed
+    key[7] = -0.42*stroke.c*speed
+    key[CLIP_GAZE] = time_mix(0.05,-0.25,speed)
+
+    // The leg kick runs at three times the arm frequency. At rest the
+    // feet alternate around the floating position, even with no velocity.
+    let kick = Math.sin(f.phase*3.0)*0.13
+    let weight = Math.sin(tread).fma(0.5,0.5)
+    let left = CLIP_FOOT
+    let right = left+4
+    key[left] = time_mix(weight.fma(-0.16,0.08),-0.86,speed)
+    key[left+1] = time_mix(weight.fma(0.16,0.10),1.10+kick,speed)
+    key[left+2] = time_mix(weight.fma(0.12,0.16),0.09,speed)
+    key[left+3] = time_mix(-0.4,-2.7,speed)
+    key[right] = time_mix((1.0f32-weight).fma(-0.16,0.08),-0.86,speed)
+    key[right+1] = time_mix(weight.fma(-0.16,0.26),1.10-kick,speed)
+    key[right+2] = time_mix(weight.fma(-0.12,0.28),0.10,speed)
+    key[right+3] = key[left+3]
+
+    if f.diving && f.depth > 0.1 {
+        // Below the surface both arms pull together. Account for vertical
+        // motion separately from the horizontal blend above.
+        let travel = contact_length(f.velocity)
+        let along = dyn_sat(travel/1.2 + dyn_abs(f.vertical)/1.6)
+        let pitch = Math.atan2(f.vertical,travel+0.4)
+        let stretch = stroke.s.fma(0.5,0.5)
+        key[3] = time_mix(0.35,pitch.fma(-0.85,1.45),along)
+        key[4] = -0.10
+        key[6] = 0.0
+        key[7] = 0.0
+        for q in 0u64..2u64 {
+            let hand = CLIP_HAND+q*3
+            key[hand] = time_mix(0.05,-0.20,stretch)
+            key[hand+1] = time_mix(-0.10,0.60,stretch)
+            key[hand+2] = time_mix(0.52,0.12,stretch)
+        }
+    } else {
+        swim_surface_arm(mut key,CLIP_HAND,f.phase,tread,speed)
+        swim_surface_arm(mut key,CLIP_HAND+3,f.phase+PI,tread,speed)
+    }
+}
+
+priv fn swim_pose_body(f: PedSwimPose) -> PedTakeBody needs { Math, FpsTrig } {
+    let key = [0.0f32;23]
+    swim_pose_key(mut key,f)
+    let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    let body = PedTakeBody {
+        pelvis: zero, up: zero, hipR: zero, spine: zero, shR: zero,
+        ankle: [zero;2], toe: [zero;2], hand: [zero;2], look: zero,
+        knee: [zero;2], elbow: [zero;2], foot_up: [zero;2], palm: [zero;2],
+        width: 0.172, girth: 1.0
+    }
+    let frame = PedClipFrame { position:f.position, yaw:f.yaw, time:0.0, grip:0.0, fem:f.fem }
+    clip_pose(mut body,frame,key)
+    body
+}
+
+@export("grid_ped_swimmer")
+pub fn ped_swimmer(mut k: PedSkeleton, f: PedSwimPose) needs { Math, FpsTrig } {
+    let b = swim_pose_body(f)
+    solve_skeleton(mut k,b)
+}
+
+test "dive stroke starts below the ten centimetre boundary" {
+    provide { Math, FpsTrig } {
+        let v = DynamicsVec { x: 1.2, y: 0.0, z: 0.0 }
+        let f = PedSwimPose { position:v, velocity:v, yaw:0.0, phase:0.0, clock:0.0,
+                              vertical:0.0, depth:0.1, diving:true, fem:false }
+        let key = [0.0f32;23]
+        swim_pose_key(mut key,f)
+        assert key[7] < -0.4
+        f.depth = 0.100001
+        swim_pose_key(mut key,f)
+        assert key[7] == 0.0 && key[16] == key[19] && key[17] == key[20]
+    }
+}
+
+test "stationary tread uses time even with frozen phase" {
+    provide { Math, FpsTrig } {
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let f = PedSwimPose { position:zero, velocity:zero, yaw:0.0, phase:0.0, clock:0.0,
+                              vertical:0.0, depth:0.0, diving:false, fem:false }
+        let key = [0.0f32;23]
+        swim_pose_key(mut key,f)
+        let left = key[9]
+        let right = key[13]
+        f.clock = PI/8.0
+        swim_pose_key(mut key,f)
+        assert key[9] > left && key[13] < right
+    }
+}
+
+test "swim recovery stays continuous through both crossings" {
+    provide { Math, FpsTrig } {
+        let a = [0.0f32;23]
+        let b = [0.0f32;23]
+        for q in 0u64..2u64 {
+            let angle = q.to_f32()*PI
+            swim_surface_arm(mut a,CLIP_HAND,angle-0.00001,0.0,1.0)
+            swim_surface_arm(mut b,CLIP_HAND,angle+0.00001,0.0,1.0)
+            assert dyn_abs(a[CLIP_HAND]-b[CLIP_HAND]) < 0.0001
+        }
+    }
+}

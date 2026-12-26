@@ -1,0 +1,545 @@
+namespace mesh
+
+priv fn dsFridgeWreck_fw_lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn dsFridgeWreck_fw_clamp(x: f32, a: f32, b: f32) -> f32 {
+    if !(x >= a) { a } else if x > b { b } else { x }
+}
+
+priv fn dsFridgeWreck_fw_soft_dent(da: f32, db: f32, rad: f32, depth: f32) -> f32 needs { Geometry } {
+    let d = Geometry.sqrt(da * da + db * db)
+    if d >= rad { return 0.0 }
+    let w = 0.5 * (1.0 + Geometry.cos(3.14159265358979 * d / rad))
+    -depth * w * w
+}
+
+priv fn dsFridgeWreck_fw_edge_fade(a: f32, a0: f32, a1: f32, b: f32, b0: f32, b1: f32, margin: f32) -> f32 {
+    let d = smaller(smaller(a - a0, a1 - a), smaller(b - b0, b1 - b))
+    let t = dsFridgeWreck_fw_clamp(d / margin, 0.0, 1.0)
+    t * t
+}
+
+priv fn dsFridgeWreck_fw_quad_dir(mut m: Builder, mut out: [Command], a: V3, b: V3, c: V3, d: V3, want_dir: V3) {
+    if dot(cross(sub(b, a), sub(c, a)), want_dir) >= 0.0 {
+        mb_quad(mut m, mut out, a, b, c, d)
+    } else {
+        mb_quad(mut m, mut out, d, c, b, a)
+    }
+}
+
+priv fn dsFridgeWreck_fw_arc_strip(mut m: Builder, mut out: [Command], seg: i32,
+                     p0: V3, p1: V3, cos_dir: V3, sin_dir: V3, want_dir: V3) needs { Geometry } {
+    let half_pi = 1.5707963267948966f32
+    let seg_f = seg.to_f32()
+    for j in 0i32..seg {
+        let a0 = (j.to_f32() / seg_f) * half_pi
+        let a1 = ((j + 1).to_f32() / seg_f) * half_pi
+        let off0 = add(scale(cos_dir, Geometry.cos(a0)), scale(sin_dir, Geometry.sin(a0)))
+        let off1 = add(scale(cos_dir, Geometry.cos(a1)), scale(sin_dir, Geometry.sin(a1)))
+        let pa = add(p0, off0)
+        let pb = add(p1, off0)
+        let pc = add(p1, off1)
+        let pd = add(p0, off1)
+        dsFridgeWreck_fw_quad_dir(mut m, mut out, pa, pb, pc, pd, want_dir)
+    }
+}
+
+priv fn dsFridgeWreck_fw_cab_side_pt(hw: f32, r: f32, yb: f32, yt: f32, zb: f32, zf: f32, u: f32, v_t: f32) -> V3 needs { Geometry } {
+    let y = dsFridgeWreck_fw_lerp(yb + r, yt - r, u)
+    let z = dsFridgeWreck_fw_lerp(zb + r, zf, v_t)
+    let raw_dent = dsFridgeWreck_fw_soft_dent(y - 0.86, z - 0.02, 0.28, 0.040)
+    let fade = dsFridgeWreck_fw_edge_fade(y, yb + r, yt - r, z, zb + r, zf, 0.06)
+    v(hw + raw_dent * fade, y, z)
+}
+
+priv fn dsFridgeWreck_fw_door_front_pt(x0: f32, x1: f32, y0: f32, y1: f32, r: f32, dt: f32, u: f32, v_t: f32) -> V3 needs { Geometry } {
+    let x = dsFridgeWreck_fw_lerp(x0 + r, x1 - r, u)
+    let y = dsFridgeWreck_fw_lerp(y0 + r, y1 - r, v_t)
+    let raw_dent = dsFridgeWreck_fw_soft_dent(x - 0.42, y + 0.56, 0.27, 0.036)
+    let fade = dsFridgeWreck_fw_edge_fade(x, x0 + r, x1 - r, y, y0 + r, y1 - r, 0.055)
+    v(x, y, dt + raw_dent * fade)
+}
+
+priv fn dsFridgeWreck_fw_rust_seam(mut m: Builder, mut out: [Command], a: V3, b: V3, w: f32, h: f32,
+                     dark: bool, rust: Finish, rust_dark: Finish) {
+    m.st = if dark { rust_dark } else { rust }
+    let c = scale(add(a, b), 0.5)
+    let d = sub(b, a)
+    mb_box(mut m, mut out, c,
+           v(larger(absolute(d.x) * 0.5, w), larger(absolute(d.y) * 0.5, h), larger(absolute(d.z) * 0.5, w)),
+           0)
+}
+
+priv fn dsFridgeWreck_fw_wire_shelf(mut m: Builder, mut out: [Command], y_pos: f32, chrome: Finish) {
+    m.st = chrome
+    mb_cyl(mut m, mut out, v(-0.318, y_pos, -0.250), v(0.318, y_pos, -0.250), 0.0055, 0.0055, 6, false)
+    mb_cyl(mut m, mut out, v(-0.318, y_pos, 0.245), v(0.318, y_pos, 0.245), 0.0062, 0.0062, 6, false)
+    for i in 0i32..9i32 {
+        let xw = dsFridgeWreck_fw_lerp(-0.295, 0.295, i.to_f32() / 8.0)
+        mb_cyl(mut m, mut out, v(xw, y_pos, -0.250), v(xw, y_pos, 0.245), 0.0030, 0.0030, 4, false)
+    }
+    mb_cyl(mut m, mut out, v(-0.318, y_pos - 0.004, -0.09), v(0.318, y_pos - 0.004, -0.09), 0.0034, 0.0034, 4, false)
+    mb_cyl(mut m, mut out, v(-0.318, y_pos - 0.004, 0.09), v(0.318, y_pos - 0.004, 0.09), 0.0034, 0.0034, 4, false)
+}
+
+priv fn dsFridgeWreck_fw_rounded_door(mut m: Builder, mut out: [Command], x0: f32, x1: f32, y0: f32, y1: f32,
+                        r: f32, dt: f32, dented: bool, paint: Finish, liner: Finish) needs { Geometry } {
+    m.st = paint
+    if dented {
+        let nu = 16i32
+        let nv = 8i32
+        let nu_f = nu.to_f32()
+        let nv_f = nv.to_f32()
+        for j in 0i32..nv {
+            let v0 = j.to_f32() / nv_f
+            let v1 = (j + 1).to_f32() / nv_f
+            for i in 0i32..nu {
+                let u0 = i.to_f32() / nu_f
+                let u1 = (i + 1).to_f32() / nu_f
+                let a = dsFridgeWreck_fw_door_front_pt(x0, x1, y0, y1, r, dt, u0, v0)
+                let b = dsFridgeWreck_fw_door_front_pt(x0, x1, y0, y1, r, dt, u1, v0)
+                let c = dsFridgeWreck_fw_door_front_pt(x0, x1, y0, y1, r, dt, u1, v1)
+                let d = dsFridgeWreck_fw_door_front_pt(x0, x1, y0, y1, r, dt, u0, v1)
+                dsFridgeWreck_fw_quad_dir(mut m, mut out, a, b, c, d, v(0.0, 0.0, 1.0))
+            }
+        }
+    } else {
+        mb_quad(mut m, mut out, v(x0 + r, y0 + r, dt), v(x1 - r, y0 + r, dt),
+                v(x1 - r, y1 - r, dt), v(x0 + r, y1 - r, dt))
+    }
+    let z_s = dt - r
+    mb_bbox(mut m, mut out, v(x0, y0 + r, 0.0), v(x0 + 0.012, y1 - r, z_s), 0)
+    mb_bbox(mut m, mut out, v(x1 - 0.012, y0 + r, 0.0), v(x1, y1 - r, z_s), 0)
+    mb_bbox(mut m, mut out, v(x0 + r, y0, 0.0), v(x1 - r, y0 + 0.012, z_s), 0)
+    mb_bbox(mut m, mut out, v(x0 + r, y1 - 0.012, 0.0), v(x1 - r, y1, z_s), 0)
+    mb_bbox(mut m, mut out, v(x0 + 0.012, y0 + 0.012, 0.0), v(x1 - 0.012, y1 - 0.012, z_s), 0)
+    dsFridgeWreck_fw_arc_strip(mut m, mut out, 4, v(x0 + r, y0 + r, z_s), v(x0 + r, y1 - r, z_s),
+                 v(0.0, 0.0, r), v(-r, 0.0, 0.0), v(-1.0, 0.0, 1.0))
+    dsFridgeWreck_fw_arc_strip(mut m, mut out, 4, v(x1 - r, y0 + r, z_s), v(x1 - r, y1 - r, z_s),
+                 v(0.0, 0.0, r), v(r, 0.0, 0.0), v(1.0, 0.0, 1.0))
+    dsFridgeWreck_fw_arc_strip(mut m, mut out, 4, v(x0 + r, y0 + r, z_s), v(x1 - r, y0 + r, z_s),
+                 v(0.0, 0.0, r), v(0.0, -r, 0.0), v(0.0, -1.0, 1.0))
+    dsFridgeWreck_fw_arc_strip(mut m, mut out, 4, v(x0 + r, y1 - r, z_s), v(x1 - r, y1 - r, z_s),
+                 v(0.0, 0.0, r), v(0.0, r, 0.0), v(0.0, 1.0, 1.0))
+    mb_ball(mut m, mut out, v(x0 + r, y0 + r, z_s), v(r, r, r), 6, 4)
+    mb_ball(mut m, mut out, v(x0 + r, y1 - r, z_s), v(r, r, r), 6, 4)
+    mb_ball(mut m, mut out, v(x1 - r, y0 + r, z_s), v(r, r, r), 6, 4)
+    mb_ball(mut m, mut out, v(x1 - r, y1 - r, z_s), v(r, r, r), 6, 4)
+    m.st = liner
+    mb_bbox(mut m, mut out, v(x0 + 0.014, y0 + 0.014, -0.004), v(x1 - 0.014, y1 - 0.014, 0.006), 0)
+}
+
+priv fn dsFridgeWreck_fw_handle(mut m: Builder, mut out: [Command], x_h: f32, y_a: f32, y_b: f32, dt: f32,
+                  dark_iron: Finish, chrome: Finish) {
+    let ym = (y_a + y_b) * 0.5
+    m.st = dark_iron
+    mb_cyl(mut m, mut out, v(x_h, y_a, dt + 0.002), v(x_h, y_a, dt + 0.042), 0.014, 0.012, 6, true)
+    mb_cyl(mut m, mut out, v(x_h, y_b, dt + 0.002), v(x_h, y_b, dt + 0.042), 0.014, 0.012, 6, true)
+    m.st = chrome
+    let pts = [
+        v(x_h, y_a - 0.016, dt + 0.038),
+        v(x_h, y_a + 0.032, dt + 0.056),
+        v(x_h, ym, dt + 0.062),
+        v(x_h, y_b - 0.032, dt + 0.056),
+        v(x_h, y_b + 0.016, dt + 0.038)
+    ]
+    mb_tube(mut m, mut out, pts, 0.010, 6)
+}
+
+priv fn dsFridgeWreck_fw_cab_hinge(mut m: Builder, mut out: [Command], hw: f32, yh: f32, broken: bool) {
+    mb_box(mut m, mut out, v(-hw - 0.004, yh, 0.258), v(0.004, 0.022, 0.032), 0)
+    mb_box(mut m, mut out, v(-hw + 0.008, yh, 0.288), v(0.016, 0.022, 0.004), 0)
+    if broken {
+        mb_cyl(mut m, mut out, v(-hw, yh - 0.010, 0.297), v(-hw - 0.006, yh + 0.008, 0.302), 0.008, 0.007, 6, true)
+    } else {
+        mb_cyl(mut m, mut out, v(-hw, yh - 0.024, 0.295), v(-hw, yh + 0.024, 0.295), 0.009, 0.009, 6, true)
+    }
+}
+
+priv fn dsFridgeWreck_fw_door_bin(mut m: Builder, mut out: [Command], dx0: f32, dx1: f32,
+                    y_bot: f32, y_top: f32, depth: f32, two_rails: bool,
+                    liner: Finish, chrome: Finish) {
+    m.st = liner
+    mb_bbox(mut m, mut out, v(dx0, y_bot, -depth), v(dx1, y_bot + 0.012, 0.0), 0)
+    mb_bbox(mut m, mut out, v(dx0, y_bot, -depth), v(dx0 + 0.012, y_top, 0.0), 0)
+    mb_bbox(mut m, mut out, v(dx1 - 0.012, y_bot, -depth), v(dx1, y_top, 0.0), 0)
+    mb_bbox(mut m, mut out, v(dx0, y_bot, -depth), v(dx1, y_bot + 0.040, -depth + 0.011), 0)
+    m.st = chrome
+    mb_cyl(mut m, mut out, v(dx0 + 0.008, y_top - 0.022, -depth + 0.006),
+           v(dx1 - 0.008, y_top - 0.022, -depth + 0.006), 0.0042, 0.0042, 5, false)
+    if two_rails {
+        mb_cyl(mut m, mut out, v(dx0 + 0.008, y_top + 0.036, -depth + 0.006),
+               v(dx1 - 0.008, y_top + 0.036, -depth + 0.006), 0.0042, 0.0042, 5, false)
+    }
+}
+
+priv fn dsFridgeWreck_fw_bottle(mut m: Builder, mut out: [Command], base: V3, h: f32, rad: f32, tilt: f32,
+                  g_col: Finish, l_col: Finish, rust: Finish, fused: bool) needs { Geometry } {
+    m.xf = compose(compose(m.xf, trans(base), fused), rot_z(tilt), fused)
+    let s = h / 0.255
+    m.st = g_col
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.008 * s, 0.0), rad * 0.85, rad, 10, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.008 * s, 0.0), v(0.0, 0.136 * s, 0.0), rad, rad, 10, false)
+    mb_cyl(mut m, mut out, v(0.0, 0.136 * s, 0.0), v(0.0, 0.178 * s, 0.0), rad, rad * 0.65, 10, false)
+    mb_cyl(mut m, mut out, v(0.0, 0.178 * s, 0.0), v(0.0, 0.208 * s, 0.0), rad * 0.65, rad * 0.40, 10, false)
+    mb_cyl(mut m, mut out, v(0.0, 0.208 * s, 0.0), v(0.0, 0.246 * s, 0.0), rad * 0.40, rad * 0.37, 10, false)
+    mb_cyl(mut m, mut out, v(0.0, 0.246 * s, 0.0), v(0.0, 0.255 * s, 0.0), rad * 0.44, rad * 0.42, 10, true)
+    m.st = l_col
+    mb_cyl(mut m, mut out, v(0.0, 0.048 * s, 0.0), v(0.0, 0.112 * s, 0.0), rad * 1.02, rad * 1.02, 10, false)
+    m.st = rust
+    mb_cyl(mut m, mut out, v(0.0, 0.253 * s, 0.0), v(0.0, 0.261 * s, 0.0), rad * 0.42, rad * 0.40, 8, true)
+}
+
+priv fn dsFridgeWreck_fw_can(mut m: Builder, mut out: [Command], x0: Transform, pos: V3, yaw: f32,
+               lying: bool, dented: bool, col: Finish, alu: Finish, chrome: Finish,
+               fused: bool) needs { Geometry } {
+    let t = compose(compose(x0, trans(pos), fused), rot_y(yaw), fused)
+    let xf = if lying {
+        compose(compose(t, rot_z(1.5707963267948966), fused), trans(v(0.0, -0.059, 0.0)), fused)
+    } else {
+        t
+    }
+    m.xf = xf
+    m.st = alu
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.012, 0.0), 0.026, 0.033, 10, true)
+    m.st = col
+    if dented {
+        mb_cyl(mut m, mut out, v(0.0, 0.012, 0.0), v(0.004, 0.058, -0.002), 0.033, 0.0285, 10, false)
+        mb_cyl(mut m, mut out, v(0.004, 0.058, -0.002), v(0.0, 0.102, 0.0), 0.0285, 0.033, 10, false)
+    } else {
+        mb_cyl(mut m, mut out, v(0.0, 0.012, 0.0), v(0.0, 0.102, 0.0), 0.033, 0.033, 10, false)
+    }
+    m.st = alu
+    mb_cyl(mut m, mut out, v(0.0, 0.102, 0.0), v(0.0, 0.114, 0.0), 0.033, 0.027, 10, false)
+    mb_cyl(mut m, mut out, v(0.0, 0.114, 0.0), v(0.0, 0.119, 0.0), 0.0285, 0.0285, 10, true)
+    m.st = chrome
+    mb_box(mut m, mut out, v(0.006, 0.120, 0.0), v(0.010, 0.0015, 0.006), 0)
+    m.xf = x0
+}
+
+priv fn model_dsFridgeWreck(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let x0 = m.xf
+    let pi = 3.14159265358979f32
+
+    let paint = finish(0xd9d6ccu32, 17, 0.52, 0.0, 0.06)
+    let liner = finish(0xcbc5b5u32, 0, 0.52, 0.0, 0.0)
+    let liner_grime = finish(0x8a7e64u32, 0, 0.80, 0.0, 0.0)
+    let rust = finish(0x6c381fu32, 7, 0.90, 0.0, 0.14)
+    let rust_dark = finish(0x472414u32, 7, 0.94, 0.0, 0.10)
+    let steel = finish(0x767b80u32, 7, 0.48, 0.0, 0.84)
+    let chrome = finish(0xb8bec3u32, 7, 0.24, 0.0, 0.92)
+    let dark_iron = finish(0x232528u32, 7, 0.64, 0.0, 0.68)
+    let copper = finish(0x9c5936u32, 7, 0.47, 0.0, 0.84)
+    let rubber = finish(0x202124u32, 23, 0.87, 0.0, 0.0)
+    let glass_green = finish(0x364e26u32, 0, 0.14, 0.0, 0.06)
+    let glass_amber = finish(0x6a4318u32, 0, 0.14, 0.0, 0.06)
+    let glass_clear = finish(0x9eb2b6u32, 0, 0.15, 0.0, 0.08)
+    let label_col = finish(0xc8bc9du32, 0, 0.86, 0.0, 0.0)
+    let label_alt = finish(0x475966u32, 0, 0.86, 0.0, 0.0)
+    let alu = finish(0xa4aab0u32, 7, 0.46, 0.0, 0.80)
+    let can_red = finish(0x8a302au32, 7, 0.47, 0.0, 0.46)
+    let can_blue = finish(0x32506au32, 7, 0.48, 0.0, 0.48)
+
+    // Upright dimensions: 0.75 m wide (X), 1.75 m tall (Y), 0.70 m deep (Z), doors at +Z
+    let hw = 0.375f32
+    let r = 0.030f32
+    let wt = 0.048f32
+    let yb = 0.045f32
+    let yt = 1.750f32
+    let yin = 0.093f32
+    let zb = -0.316f32
+    let zf = 0.288f32
+    let zin = -0.268f32
+    let dt = 0.062f32
+    let bayy = 0.305f32
+    let bayz = -0.055f32
+
+    // Adjustable leveling feet (y = 0.000 .. 0.048)
+    let fx_x = [-0.315f32, 0.315, -0.315, 0.315]
+    let fx_z = [-0.255f32, -0.255, 0.235, 0.235]
+    for i in 0u64..4u64 {
+        m.st = rubber
+        mb_cyl(mut m, mut out, v(fx_x[i], 0.0, fx_z[i]), v(fx_x[i], 0.024, fx_z[i]), 0.026, 0.024, 8, true)
+        m.st = steel
+        mb_cyl(mut m, mut out, v(fx_x[i], 0.024, fx_z[i]), v(fx_x[i], yb + 0.006, fx_z[i]), 0.009, 0.009, 6, false)
+    }
+
+    // Upright cabinet shell: single paint color 0xd9d6cc, 3 cm rounded edges, deep soft dent on +X
+    m.st = paint
+    let cab_nu = 18i32
+    let cab_nv = 8i32
+    for j in 0i32..cab_nv {
+        let v0 = j.to_f32() / 8.0
+        let v1 = (j + 1).to_f32() / 8.0
+        for i in 0i32..cab_nu {
+            let u0 = i.to_f32() / 18.0
+            let u1 = (i + 1).to_f32() / 18.0
+            let a = dsFridgeWreck_fw_cab_side_pt(hw, r, yb, yt, zb, zf, u0, v0)
+            let b = dsFridgeWreck_fw_cab_side_pt(hw, r, yb, yt, zb, zf, u1, v0)
+            let c = dsFridgeWreck_fw_cab_side_pt(hw, r, yb, yt, zb, zf, u1, v1)
+            let d = dsFridgeWreck_fw_cab_side_pt(hw, r, yb, yt, zb, zf, u0, v1)
+            dsFridgeWreck_fw_quad_dir(mut m, mut out, a, b, c, d, v(1.0, 0.0, 0.0))
+        }
+    }
+    mb_quad(mut m, mut out, v(-hw, yb + r, zb + r), v(-hw, yt - r, zb + r), v(-hw, yt - r, zf), v(-hw, yb + r, zf))
+    mb_quad(mut m, mut out, v(-hw + r, yt, zb + r), v(hw - r, yt, zb + r), v(hw - r, yt, zf), v(-hw + r, yt, zf))
+    mb_quad(mut m, mut out, v(-hw + r, yb, bayz), v(-hw + r, yb, zf), v(hw - r, yb, zf), v(hw - r, yb, bayz))
+    mb_quad(mut m, mut out, v(-hw + r, bayy, zb), v(-hw + r, yt - r, zb), v(hw - r, yt - r, zb), v(hw - r, bayy, zb))
+
+    // 3 cm rounded cabinet edge fillets and top corners
+    dsFridgeWreck_fw_arc_strip(mut m, mut out, 5, v(-hw + r, yb + r, zb + r), v(-hw + r, yt - r, zb + r),
+                 v(0.0, 0.0, -r), v(-r, 0.0, 0.0), v(-1.0, 0.0, -1.0))
+    dsFridgeWreck_fw_arc_strip(mut m, mut out, 5, v(hw - r, yb + r, zb + r), v(hw - r, yt - r, zb + r),
+                 v(0.0, 0.0, -r), v(r, 0.0, 0.0), v(1.0, 0.0, -1.0))
+    dsFridgeWreck_fw_arc_strip(mut m, mut out, 5, v(-hw + r, yt - r, zb + r), v(-hw + r, yt - r, zf),
+                 v(0.0, r, 0.0), v(-r, 0.0, 0.0), v(-1.0, 1.0, 0.0))
+    dsFridgeWreck_fw_arc_strip(mut m, mut out, 5, v(hw - r, yt - r, zb + r), v(hw - r, yt - r, zf),
+                 v(0.0, r, 0.0), v(r, 0.0, 0.0), v(1.0, 1.0, 0.0))
+    dsFridgeWreck_fw_arc_strip(mut m, mut out, 5, v(-hw + r, yt - r, zb + r), v(hw - r, yt - r, zb + r),
+                 v(0.0, r, 0.0), v(0.0, 0.0, -r), v(0.0, 1.0, -1.0))
+    dsFridgeWreck_fw_arc_strip(mut m, mut out, 5, v(-hw + r, yb + r, bayz), v(-hw + r, yb + r, zf),
+                 v(0.0, -r, 0.0), v(-r, 0.0, 0.0), v(-1.0, -1.0, 0.0))
+    dsFridgeWreck_fw_arc_strip(mut m, mut out, 5, v(hw - r, yb + r, bayz), v(hw - r, yb + r, zf),
+                 v(0.0, -r, 0.0), v(r, 0.0, 0.0), v(1.0, -1.0, 0.0))
+    mb_ball(mut m, mut out, v(-hw + r, yt - r, zb + r), v(r, r, r), 6, 4)
+    mb_ball(mut m, mut out, v(hw - r, yt - r, zb + r), v(r, r, r), 6, 4)
+    mb_ball(mut m, mut out, v(-hw + r, yb + r, bayz), v(r, r, r), 6, 4)
+    mb_ball(mut m, mut out, v(hw - r, yb + r, bayz), v(r, r, r), 6, 4)
+
+    // Narrow edge-only rust seams
+    dsFridgeWreck_fw_rust_seam(mut m, mut out, v(-0.33, yb + 0.008, zf - 0.004), v(0.31, yb + 0.008, zf - 0.004), 0.004, 0.004, true, rust, rust_dark)
+    dsFridgeWreck_fw_rust_seam(mut m, mut out, v(hw - 0.003, 0.08, zf - 0.004), v(hw - 0.003, 0.56, zf - 0.004), 0.003, 0.003, false, rust, rust_dark)
+    dsFridgeWreck_fw_rust_seam(mut m, mut out, v(hw - 0.003, 0.14, zb + 0.008), v(hw - 0.003, 0.42, zb + 0.008), 0.003, 0.003, true, rust, rust_dark)
+    dsFridgeWreck_fw_rust_seam(mut m, mut out, v(-hw + 0.003, 0.07, zf - 0.004), v(-hw + 0.003, 0.28, zf - 0.004), 0.003, 0.003, false, rust, rust_dark)
+    dsFridgeWreck_fw_rust_seam(mut m, mut out, v(-0.30, bayy + 0.004, zb + 0.003), v(0.28, bayy + 0.004, zb + 0.003), 0.003, 0.004, false, rust, rust_dark)
+    dsFridgeWreck_fw_rust_seam(mut m, mut out, v(-0.28, yt - 0.004, zf - 0.004), v(0.18, yt - 0.004, zf - 0.004), 0.003, 0.003, true, rust, rust_dark)
+
+    // Front rim & upright two-compartment interior liner
+    let xi0 = -hw + wt
+    let xi1 = hw - wt
+    m.st = liner
+    mb_bbox(mut m, mut out, v(-hw, yb, zf - 0.014), v(xi0, yt, zf), 0)
+    mb_bbox(mut m, mut out, v(xi1, yb, zf - 0.014), v(hw, yt, zf), 0)
+    mb_bbox(mut m, mut out, v(-hw, yt - wt, zf - 0.014), v(hw, yt, zf), 0)
+    mb_bbox(mut m, mut out, v(-hw, yb, zf - 0.014), v(hw, yin, zf), 0)
+    mb_bbox(mut m, mut out, v(xi0 - 0.008, yin, zin), v(xi0 + 0.004, yt - wt, zf - 0.010), 0)
+    mb_bbox(mut m, mut out, v(xi1 - 0.004, yin, zin), v(xi1 + 0.008, yt - wt, zf - 0.010), 0)
+    mb_bbox(mut m, mut out, v(xi0, yb, bayz), v(xi1, yin, zf - 0.010), 0)
+    mb_bbox(mut m, mut out, v(xi0, yin, zin - 0.008), v(xi1, bayy, bayz), 0)
+    mb_cyl(mut m, mut out, v(xi0, bayy - 0.020, bayz - 0.020), v(xi1, bayy - 0.020, bayz - 0.020), 0.020, 0.020, 6, false)
+    mb_bbox(mut m, mut out, v(xi0, bayy - 0.010, zin - 0.008), v(xi1, yt - wt, zin + 0.004), 0)
+    mb_bbox(mut m, mut out, v(xi0, yt - wt - 0.004, zin), v(xi1, yt - wt + 0.008, zf - 0.010), 0)
+    // Insulated horizontal divider between freezer (top) & fridge (bottom)
+    mb_bbox(mut m, mut out, v(-hw, 1.205, zin), v(hw, 1.245, zf), 0)
+    m.st = alu
+    mb_bbox(mut m, mut out, v(xi0 + 0.004, 1.245, zin + 0.004), v(xi1 - 0.004, 1.260, zf - 0.020), 0)
+    m.st = liner_grime
+    mb_cyl(mut m, mut out, v(0.0, 0.34, zin + 0.006), v(0.0, 0.34, zin + 0.012), 0.014, 0.014, 6, true)
+
+    // Thermostat & light housing on right interior wall
+    m.st = liner
+    mb_box(mut m, mut out, v(xi1 - 0.024, 1.11, 0.04), v(0.022, 0.075, 0.048), 0)
+    m.st = glass_clear
+    mb_box(mut m, mut out, v(xi1 - 0.046, 1.07, 0.04), v(0.007, 0.032, 0.034), 0)
+    m.st = dark_iron
+    mb_cyl(mut m, mut out, v(xi1 - 0.044, 1.15, 0.04), v(xi1 - 0.056, 1.15, 0.04), 0.015, 0.013, 8, true)
+
+    // Interior shelf support ribs & 3 wire shelves (middle one broken loose)
+    let shelf_y = [0.380f32, 0.655, 0.940]
+    m.st = liner
+    for i in 0u64..3u64 {
+        mb_box(mut m, mut out, v(xi0 + 0.008, shelf_y[i] - 0.010, 0.005), v(0.009, 0.008, 0.255), 0)
+        mb_box(mut m, mut out, v(xi1 - 0.008, shelf_y[i] - 0.010, 0.005), v(0.009, 0.008, 0.255), 0)
+    }
+    dsFridgeWreck_fw_wire_shelf(mut m, mut out, 0.380, chrome)
+    dsFridgeWreck_fw_wire_shelf(mut m, mut out, 0.940, chrome)
+    m.xf = compose(compose(compose(x0, trans(v(-0.316, 0.655, 0.0)), fused), rot_z(-0.44), fused),
+                   trans(v(0.316, -0.655, 0.0)), fused)
+    dsFridgeWreck_fw_wire_shelf(mut m, mut out, 0.655, chrome)
+    m.xf = x0
+
+    // Rear full-height condenser grille (Kuehlgitter) at z = -0.342
+    m.st = dark_iron
+    let signs = [-1.0f32, 1.0]
+    for si in 0u64..2u64 {
+        let sx = signs[si]
+        mb_box(mut m, mut out, v(sx * 0.295, 0.42, -0.329), v(0.009, 0.012, 0.014), 0)
+        mb_box(mut m, mut out, v(sx * 0.295, 1.56, -0.329), v(0.009, 0.012, 0.014), 0)
+    }
+    // 28-point serpentine condenser coil tube (emitted as segments + joint balls matching mb_tube)
+    let coil_r = 0.0052f32
+    let coil_rad = v(coil_r, coil_r, coil_r)
+    let prev_end = zero()
+    for i in 0i32..14i32 {
+        let yc = dsFridgeWreck_fw_lerp(0.36, 1.66, i.to_f32() / 13.0)
+        let x_a = if (i % 2) == 0 { -0.305f32 } else { 0.305f32 }
+        let p0 = v(x_a, yc, -0.342)
+        let p1 = v(-x_a, yc, -0.342)
+        if i > 0 {
+            mb_cyl(mut m, mut out, prev_end, p0, coil_r, coil_r, 5, false)
+        }
+        mb_cyl(mut m, mut out, p0, p1, coil_r, coil_r, 5, false)
+        prev_end = p1
+    }
+    for i in 0i32..14i32 {
+        let yc = dsFridgeWreck_fw_lerp(0.36, 1.66, i.to_f32() / 13.0)
+        let x_a = if (i % 2) == 0 { -0.305f32 } else { 0.305f32 }
+        mb_ball(mut m, mut out, v(x_a, yc, -0.342), coil_rad, 5, 4)
+        mb_ball(mut m, mut out, v(-x_a, yc, -0.342), coil_rad, 5, 4)
+    }
+    for i in 0i32..8i32 {
+        let xf_w = dsFridgeWreck_fw_lerp(-0.27, 0.27, i.to_f32() / 7.0)
+        mb_cyl(mut m, mut out, v(xf_w, 0.345, -0.336), v(xf_w, 1.675, -0.336), 0.0023, 0.0023, 4, false)
+    }
+
+    // Rear bottom motor bay (y = 0.045 .. 0.305, z = -0.316 .. -0.055)
+    m.st = paint
+    mb_bbox(mut m, mut out, v(-hw, yb, zb + r), v(-0.332, bayy, bayz), 0)
+    mb_bbox(mut m, mut out, v(0.332, yb, zb + r), v(hw, bayy, bayz), 0)
+    mb_bbox(mut m, mut out, v(-hw, bayy - 0.012, zb), v(hw, bayy, bayz), 0)
+    m.st = dark_iron
+    mb_bbox(mut m, mut out, v(-0.332, yb, zb), v(0.332, yb + 0.013, bayz), 0)
+    mb_bbox(mut m, mut out, v(-0.332, yb, bayz - 0.012), v(0.332, bayy, bayz), 0)
+
+    let cmp_c = v(-0.06, 0.0, -0.185)
+    m.st = rubber
+    for si in 0u64..2u64 {
+        let sx = signs[si]
+        for sj in 0u64..2u64 {
+            let sz = signs[sj]
+            mb_cyl(mut m, mut out,
+                   v(cmp_c.x + sx * 0.065, yb + 0.013, cmp_c.z + sz * 0.065),
+                   v(cmp_c.x + sx * 0.065, yb + 0.034, cmp_c.z + sz * 0.065),
+                   0.014, 0.012, 6, true)
+        }
+    }
+    m.st = dark_iron
+    mb_cyl(mut m, mut out, v(cmp_c.x, 0.095, cmp_c.z), v(cmp_c.x, 0.205, cmp_c.z), 0.082, 0.082, 10, false)
+    mb_ball(mut m, mut out, v(cmp_c.x, 0.095, cmp_c.z), v(0.082, 0.034, 0.082), 10, 3)
+    mb_ball(mut m, mut out, v(cmp_c.x, 0.205, cmp_c.z), v(0.082, 0.042, 0.082), 10, 3)
+    mb_cyl(mut m, mut out, v(cmp_c.x, 0.145, cmp_c.z), v(cmp_c.x, 0.155, cmp_c.z), 0.088, 0.088, 10, false)
+    mb_box(mut m, mut out, v(cmp_c.x + 0.088, 0.130, cmp_c.z - 0.01), v(0.022, 0.032, 0.028), 0)
+    m.st = liner_grime
+    mb_bbox(mut m, mut out, v(0.125, yb + 0.013, -0.255), v(0.295, yb + 0.072, -0.115), 0)
+
+    m.st = copper
+    let tube_cu1 = [
+        v(cmp_c.x - 0.06, 0.185, cmp_c.z - 0.045),
+        v(-0.22, 0.195, -0.28),
+        v(-0.28, 0.27, -0.335),
+        v(-0.305, 0.36, -0.342)
+    ]
+    mb_tube(mut m, mut out, tube_cu1, 0.0058, 5)
+    let tube_cu2 = [
+        v(cmp_c.x + 0.04, 0.225, cmp_c.z + 0.03),
+        v(0.08, 0.255, -0.12),
+        v(0.14, 0.255, -0.07),
+        v(0.14, 0.20, -0.055)
+    ]
+    mb_tube(mut m, mut out, tube_cu2, 0.0055, 5)
+
+    // Protective rear motor-bay louver grille (slightly skewed open on one screw)
+    m.st = steel
+    m.xf = compose(compose(x0, trans(v(-0.32, 0.28, zb - 0.005)), fused), rot_y(0.16), fused)
+    for i in 0i32..5i32 {
+        mb_box(mut m, mut out, v(0.31, -0.035 - i.to_f32() * 0.042, 0.0), v(0.31, 0.011, 0.004), 0)
+    }
+    mb_box(mut m, mut out, v(0.01, -0.12, 0.0), v(0.009, 0.115, 0.006), 0)
+    mb_box(mut m, mut out, v(0.61, -0.12, 0.0), v(0.009, 0.115, 0.006), 0)
+    m.xf = x0
+
+    // Power cord & plug behind right corner
+    m.st = rubber
+    let cord_pts = [
+        v(cmp_c.x + 0.105, 0.12, cmp_c.z - 0.01),
+        v(0.24, 0.075, -0.29),
+        v(0.34, 0.045, -0.33),
+        v(0.40, 0.009, -0.34),
+        v(0.46, 0.008, -0.26),
+        v(0.44, 0.014, -0.16)
+    ]
+    mb_tube(mut m, mut out, cord_pts, 0.0065, 5)
+    mb_roundBox(mut m, mut out, v(0.43, 0.016, -0.135), v(0.019, 0.015, 0.024), 0.004)
+    m.st = steel
+    mb_box(mut m, mut out, v(0.422, 0.016, -0.102), v(0.0025, 0.0025, 0.010), 0)
+    mb_box(mut m, mut out, v(0.438, 0.016, -0.102), v(0.0025, 0.0025, 0.010), 0)
+
+    // Hinges on LEFT side (x = -hw): 2 intact for freezer door, 1 intact upper + 1 broken lower for main door
+    m.st = steel
+    dsFridgeWreck_fw_cab_hinge(mut m, mut out, hw, 1.695, false)
+    dsFridgeWreck_fw_cab_hinge(mut m, mut out, hw, 1.290, false)
+    dsFridgeWreck_fw_cab_hinge(mut m, mut out, hw, 1.175, false)
+    dsFridgeWreck_fw_cab_hinge(mut m, mut out, hw, 0.095, true)
+
+    // 1) Small TOP freezer door (0.50 m tall: y in [1.245, 1.745]), slightly ajar 5 deg
+    m.xf = compose(compose(x0, trans(v(-hw, 1.495, 0.295)), fused), rot_y(-0.09), fused)
+    dsFridgeWreck_fw_rounded_door(mut m, mut out, 0.0, 0.750, -0.250, 0.250, r, dt, false, paint, liner)
+    dsFridgeWreck_fw_handle(mut m, mut out, 0.688, -0.155, 0.145, dt, dark_iron, chrome)
+    m.st = steel
+    mb_box(mut m, mut out, v(0.024, 0.200, dt - 0.016), v(0.028, 0.020, 0.005), 0)
+    mb_box(mut m, mut out, v(0.024, -0.205, dt - 0.016), v(0.028, 0.020, 0.005), 0)
+    dsFridgeWreck_fw_rust_seam(mut m, mut out, v(0.04, -0.246, dt - 0.006), v(0.68, -0.246, dt - 0.006), 0.003, 0.003, false, rust, rust_dark)
+    m.st = rubber
+    mb_bbox(mut m, mut out, v(0.026, -0.224, -0.015), v(0.046, 0.224, 0.0), 0)
+    mb_bbox(mut m, mut out, v(0.704, -0.224, -0.015), v(0.724, 0.224, 0.0), 0)
+    mb_bbox(mut m, mut out, v(0.026, -0.224, -0.015), v(0.724, -0.204, 0.0), 0)
+    mb_bbox(mut m, mut out, v(0.026, 0.204, -0.015), v(0.724, 0.224, 0.0), 0)
+    m.xf = x0
+
+    // 2) Big LOWER main door (1.15 m tall: y in [0.060, 1.210]): 25 deg open, sagging crooked on top hinge
+    m.xf = compose(compose(compose(x0, trans(v(-hw, 1.175, 0.295)), fused),
+                           rot_y(-25.0 * pi / 180.0), fused),
+                   rot_z(-0.065), fused)
+    dsFridgeWreck_fw_rounded_door(mut m, mut out, 0.0, 0.750, -1.115, 0.035, r, dt, true, paint, liner)
+    dsFridgeWreck_fw_handle(mut m, mut out, 0.688, -0.58, -0.06, dt, dark_iron, chrome)
+    m.st = steel
+    mb_box(mut m, mut out, v(0.024, 0.0, dt - 0.016), v(0.028, 0.022, 0.005), 0)
+    mb_box(mut m, mut out, v(0.024, -1.080, dt - 0.016), v(0.028, 0.022, 0.005), 0)
+    m.st = alu
+    mb_box(mut m, mut out, v(0.375, -0.085, dt + 0.003), v(0.10, 0.012, 0.003), 0)
+    dsFridgeWreck_fw_rust_seam(mut m, mut out, v(0.04, -1.111, dt - 0.006), v(0.70, -1.111, dt - 0.006), 0.003, 0.003, true, rust, rust_dark)
+    dsFridgeWreck_fw_rust_seam(mut m, mut out, v(0.745, -1.04, dt - 0.014), v(0.745, -0.10, dt - 0.014), 0.003, 0.003, false, rust, rust_dark)
+
+    m.st = rubber
+    mb_bbox(mut m, mut out, v(0.026, -0.92, -0.015), v(0.046, 0.012, 0.0), 0)
+    mb_bbox(mut m, mut out, v(0.704, -1.090, -0.015), v(0.724, 0.012, 0.0), 0)
+    mb_bbox(mut m, mut out, v(0.026, -0.008, -0.015), v(0.724, 0.012, 0.0), 0)
+    mb_bbox(mut m, mut out, v(0.20, -1.090, -0.015), v(0.724, -1.070, 0.0), 0)
+    let gasket_pts = [
+        v(0.036, -0.92, -0.008),
+        v(0.024, -1.03, -0.026),
+        v(0.055, -1.095, -0.034),
+        v(0.20, -1.080, -0.008)
+    ]
+    mb_tube(mut m, mut out, gasket_pts, 0.009, 5)
+
+    // Door racks (Faecher) with 2 upright glass bottles in bottom rack
+    let dx0 = 0.125f32
+    let dx1 = 0.655f32
+    dsFridgeWreck_fw_door_bin(mut m, mut out, dx0, dx1, -0.260, -0.175, 0.092, false, liner, chrome)
+    dsFridgeWreck_fw_door_bin(mut m, mut out, dx0, dx1, -0.610, -0.520, 0.098, false, liner, chrome)
+    dsFridgeWreck_fw_door_bin(mut m, mut out, dx0, dx1, -0.985, -0.875, 0.110, true, liner, chrome)
+
+    let x_door = m.xf
+    dsFridgeWreck_fw_bottle(mut m, mut out, v(0.27, -0.973, -0.056), 0.255, 0.036, 0.0, glass_green, label_col, rust, fused)
+    m.xf = x_door
+    dsFridgeWreck_fw_bottle(mut m, mut out, v(0.48, -0.973, -0.056), 0.235, 0.034, -0.07, glass_amber, label_alt, rust, fused)
+    m.xf = x0
+
+    // Two spilled cans on floor near front right corner
+    dsFridgeWreck_fw_can(mut m, mut out, x0, v(0.46, 0.033, 0.44), 0.55, true, true, can_red, alu, chrome, fused)
+    dsFridgeWreck_fw_can(mut m, mut out, x0, v(0.56, 0.0, 0.34), 1.1, false, false, can_blue, alu, chrome, fused)
+}
+
+@export("grid_placed_dsFridgeWreck")
+pub fn grid_placed_dsFridgeWreck(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsFridgeWreck(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

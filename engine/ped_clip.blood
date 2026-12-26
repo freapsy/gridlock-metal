@@ -1,0 +1,148 @@
+namespace gridlock
+
+// PoseKey in people.h. The clip tables are borrowed without conversion.
+// Time, pelvis, tilt and twists, two feet, two hands, gaze.
+priv const CLIP_WIDTH: u64 = 23
+priv const CLIP_FOOT: u64 = 8
+priv const CLIP_HAND: u64 = 16
+priv const CLIP_GAZE: u64 = 22
+
+@repr(C) pub struct PedClipFrame {
+    position: DynamicsVec, yaw: f32, time: f32, grip: f32, fem: bool
+}
+
+// A slope that changes sign at a key would overshoot a planted foot or
+// a held hand. Flatten that tangent, as well as both ends of the clip.
+priv fn clip_slope(a: f32, b: f32, c: f32, span: f32) -> f32 {
+    if (b-a)*(c-b) <= 0.0 { 0.0 } else { (c-a)/span }
+}
+
+@export("grid_ped_key")
+pub fn ped_key_at(mut out: [f32], data: [f32], t: f32) {
+    clip_sample(mut out,data,t)
+}
+
+priv fn clip_sample(mut out: [f32], data: [f32], t: f32) {
+    assert out.len() == CLIP_WIDTH && data.len() >= CLIP_WIDTH && data.len()%CLIP_WIDTH == 0
+    let last = data.len()-CLIP_WIDTH
+    if last == 0 || t <= data[0] || t >= data[last] {
+        let start = if t <= data[0] { 0u64 } else { last }
+        for j in 0u64..CLIP_WIDTH { out[j] = data[start+j] }
+        return
+    }
+    let right = CLIP_WIDTH
+    while data[right] < t { right += CLIP_WIDTH }
+    let left = right - CLIP_WIDTH
+    let h = data[right] - data[left]
+    let u = (t-data[left])/h
+    let u2 = u*u
+    let u3 = u2*u
+    let ca = 2.0f32*u3 - 3.0*u2 + 1.0
+    let da = u3 - 2.0*u2 + u
+    let cb = u2.fma(3.0, -2.0*u3)
+    let db = u3-u2
+    out[0] = t
+    for j in 1u64..CLIP_WIDTH {
+        let a = data[left+j]
+        let b = data[right+j]
+        let ma = if left > 0 {
+            let prev = left-CLIP_WIDTH
+            clip_slope(data[prev+j], a, b, data[right]-data[prev])
+        } else { 0.0f32 }
+        let mb = if right < last {
+            let next = right+CLIP_WIDTH
+            clip_slope(a, b, data[next+j], data[next]-data[left])
+        } else { 0.0f32 }
+        let first = (ma*h).fma(da, a*ca)
+        out[j] = (mb*h).fma(db, b.fma(cb,first))
+    }
+}
+
+// For transitions that the host edits further, including mirrored clips.
+@export("grid_ped_mix_key")
+pub fn ped_mix_key(mut out: [f32], a: [f32], b: [f32], t: f32) {
+    assert out.len() == CLIP_WIDTH && a.len() == CLIP_WIDTH && b.len() == CLIP_WIDTH
+    for j in 0u64..CLIP_WIDTH { out[j] = time_mix(a[j], b[j], t) }
+}
+
+priv fn clip_pose(mut b: PedTakeBody, frame: PedClipFrame, key: [f32]) needs { Math, FpsTrig } {
+    let f = ped_heading(frame.yaw)
+    let u = DynamicsVec { x: 0.0, y: 1.0, z: 0.0 }
+    let r = contact_cross(f,u)
+    let tilt = FpsTrig.pair(key[3])
+    let bend = FpsTrig.pair(key[3]+key[4])
+    let hips = FpsTrig.pair(key[6])
+    let arms = FpsTrig.pair(key[7])
+    let gaze = FpsTrig.pair(key[CLIP_GAZE])
+    let feet_front = pose_axes(f,tilt.c,u,-tilt.s)
+    let upper_front = pose_axes(f,bend.c,u,-bend.s)
+    b.width = if frame.fem { 0.152 } else { 0.172 }
+    b.up = contact_unit(pose_offset(pose_axes(u,tilt.c,f,tilt.s),r,key[5]))
+    b.spine = contact_unit(pose_offset(pose_axes(u,bend.c,f,bend.s),r,key[5]*1.4))
+    b.hipR = contact_unit(contact_project(pose_axes(r,hips.c,feet_front,hips.s),b.up))
+    b.shR = contact_unit(contact_project(pose_axes(r,arms.c,upper_front,arms.s),b.spine))
+    let chest = contact_unit(contact_project(upper_front,b.spine))
+    b.pelvis = pose_offset(pose_offset(frame.position,f,key[1]),u,key[2])
+    b.look = pose_axes(f,gaze.c,u,gaze.s)
+    for q in 0u64..2u64 {
+        let side = if q == 0 { -1.0f32 } else { 1.0f32 }
+        let foot = CLIP_FOOT + q*4
+        let hand = CLIP_HAND + q*3
+        let pitch = FpsTrig.pair(key[foot+3])
+        // Switch the pivot between toe and heel as the foot rolls.
+        let pivot = if pitch.s < 0.0 { 0.13f32 } else { -0.06f32 }
+        let outward = contact_unit(pose_offset(f,r,side*0.14))
+        let d = pose_axes(outward,pitch.c,u,pitch.s)
+        let up = pose_axes(u,pitch.c,outward,-pitch.s)
+        let origin = pose_offset(pose_offset(frame.position,f,key[foot]),outward,pivot)
+        let at = pose_offset(pose_offset(origin,u,key[foot+1]),r,side*key[foot+2])
+        b.ankle[q] = pose_offset(pose_offset(at,d,-pivot),up,TAKE_ANKLE)
+        b.toe[q] = pose_offset(b.ankle[q],d,0.15)
+        b.foot_up[q] = up
+        b.knee[q] = pose_offset(feet_front,r,side*0.14)
+
+        let offset = side*b.width
+        let shoulder = aim_shoulder(mut b,offset)
+        let reach = pose_offset(pose_offset(shoulder,chest,key[hand]),b.spine,key[hand+1])
+        b.hand[q] = pose_offset(reach,b.shR,side*key[hand+2])
+        b.elbow[q] = pose_offset(pose_axes(chest,-0.75,b.spine,-0.55),b.shR,side*0.55)
+        if frame.grip > 0.0 {
+            let fd = contact_unit(pose_offset(dyn_sub(b.hand[q],shoulder),chest,0.1))
+            let thumb = contact_unit(contact_project(pose_offset(chest,b.spine,0.45),fd))
+            let palm = if q == 1 { contact_cross(thumb,fd) } else { contact_cross(fd,thumb) }
+            b.palm[q] = dyn_mul(palm,time_mix(0.07,0.112,frame.grip))
+        }
+    }
+}
+
+// A host-edited single key and a sampled clip share one body transform.
+// For an entire clip the intermediate key stays in Blood.
+@export("grid_ped_clip")
+pub fn ped_clip(mut b: PedTakeBody, frame: PedClipFrame, data: [f32]) needs { Math, FpsTrig } {
+    if data.len() == CLIP_WIDTH {
+        clip_pose(mut b,frame,data)
+    } else {
+        let key = [0.0f32; 23]
+        clip_sample(mut key,data,frame.time)
+        clip_pose(mut b,frame,key)
+    }
+}
+
+test "clip extrema and plateaus have flat tangents" {
+    assert clip_slope(0.1,0.5,0.2,0.4) == 0.0
+    assert clip_slope(0.1,0.1,0.2,0.4) == 0.0
+    assert clip_slope(0.0,0.25,0.5,0.25) == 2.0
+}
+
+test "two keys hold outside the clip and ease between endpoints" {
+    let data = [0.0f32; 46]
+    data[23] = 2.0
+    data[24] = 1.0
+    let out = [0.0f32; 23]
+    ped_key_at(mut out,data,-0.5)
+    assert out[0] == 0.0 && out[1] == 0.0
+    ped_key_at(mut out,data,0.5)
+    assert out[0] == 0.5 && out[1] == 0.15625
+    ped_key_at(mut out,data,3.0)
+    assert out[0] == 2.0 && out[1] == 1.0
+}

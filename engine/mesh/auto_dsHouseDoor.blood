@@ -1,0 +1,756 @@
+namespace mesh
+
+@derive(Copy) struct dsHouseDoor_HdV2 { x: f32, y: f32 }
+
+priv fn dsHouseDoor_hd_v2(x: f32, y: f32) -> dsHouseDoor_HdV2 { dsHouseDoor_HdV2 { x, y } }
+
+priv fn dsHouseDoor_hd_clamp(val: f32, lo: f32, hi: f32) -> f32 {
+    if !(val >= lo) { lo } else if val > hi { hi } else { val }
+}
+
+priv fn dsHouseDoor_hd_rot_x(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, t), z: v(0.0, -t, c), p: zero() }
+}
+
+priv fn dsHouseDoor_hd_quad_s(mut m: Builder, mut out: [Command], a: V3, b: V3, c: V3, d: V3, flip: bool) {
+    if flip {
+        mb_quad(mut m, mut out, d, c, b, a)
+    } else {
+        mb_quad(mut m, mut out, a, b, c, d)
+    }
+}
+
+priv fn dsHouseDoor_hd_cap_z(mut m: Builder, mut out: [Command], pts: [dsHouseDoor_HdV2], ctr: dsHouseDoor_HdV2, z: f32, flip: bool) {
+    let n = pts.len()
+    let half = n / 2u64
+    for k in 0u64..half {
+        let i = k * 2u64
+        let p0 = pts[i]
+        let p1 = pts[(i + 1u64) % n]
+        let p2 = pts[(i + 2u64) % n]
+        dsHouseDoor_hd_quad_s(
+            mut m, mut out,
+            v(ctr.x, ctr.y, z),
+            v(p0.x, p0.y, z),
+            v(p1.x, p1.y, z),
+            v(p2.x, p2.y, z),
+            flip
+        )
+    }
+}
+
+priv fn dsHouseDoor_hd_frame_step(mut m: Builder, mut out: [Command], x0: f32, y0: f32, x1: f32, y1: f32, s: f32, a: dsHouseDoor_HdV2, b: dsHouseDoor_HdV2) {
+    let z0 = s * a.y
+    let z1 = s * b.y
+    let f = s < 0.0
+    let o0 = v(x0 + a.x, y0 + a.x, z0)
+    let o1 = v(x1 - a.x, y0 + a.x, z0)
+    let o2 = v(x1 - a.x, y1 - a.x, z0)
+    let o3 = v(x0 + a.x, y1 - a.x, z0)
+    let i0 = v(x0 + b.x, y0 + b.x, z1)
+    let i1 = v(x1 - b.x, y0 + b.x, z1)
+    let i2 = v(x1 - b.x, y1 - b.x, z1)
+    let i3 = v(x0 + b.x, y1 - b.x, z1)
+    dsHouseDoor_hd_quad_s(mut m, mut out, o0, o1, i1, i0, f)
+    dsHouseDoor_hd_quad_s(mut m, mut out, o1, o2, i2, i1, f)
+    dsHouseDoor_hd_quad_s(mut m, mut out, o2, o3, i3, i2, f)
+    dsHouseDoor_hd_quad_s(mut m, mut out, o3, o0, i0, i3, f)
+}
+
+priv fn dsHouseDoor_hd_lathe_z(mut m: Builder, mut out: [Command], cx: f32, cy: f32, z0: f32, s: f32, prof: [dsHouseDoor_HdV2], seg: i32) needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let f = s < 0.0
+    let seg_f = seg.to_f32()
+    for k in 0u64..(prof.len() - 1u64) {
+        let r0 = prof[k].x
+        let r1 = prof[k + 1u64].x
+        let za = z0 + s * prof[k].y
+        let zb = z0 + s * prof[k + 1u64].y
+        for i in 0i32..seg {
+            let a0 = tau * i.to_f32() / seg_f
+            let a1 = tau * ((i + 1) % seg).to_f32() / seg_f
+            let c0 = Geometry.cos(a0)
+            let s0 = Geometry.sin(a0)
+            let c1 = Geometry.cos(a1)
+            let s1 = Geometry.sin(a1)
+            dsHouseDoor_hd_quad_s(
+                mut m, mut out,
+                v(cx + c0 * r0, cy + s0 * r0, za),
+                v(cx + c1 * r0, cy + s1 * r0, za),
+                v(cx + c1 * r1, cy + s1 * r1, zb),
+                v(cx + c0 * r1, cy + s0 * r1, zb),
+                f
+            )
+        }
+    }
+    let last = prof[prof.len() - 1u64]
+    let re = last.x
+    let ze = z0 + s * last.y
+    if re > 0.0005 {
+        let half = seg / 2
+        for k in 0i32..half {
+            let i0 = k * 2
+            let i1 = (i0 + 1) % seg
+            let i2 = (i0 + 2) % seg
+            let a0 = tau * i0.to_f32() / seg_f
+            let a1 = tau * i1.to_f32() / seg_f
+            let a2 = tau * i2.to_f32() / seg_f
+            dsHouseDoor_hd_quad_s(
+                mut m, mut out,
+                v(cx, cy, ze),
+                v(cx + Geometry.cos(a0) * re, cy + Geometry.sin(a0) * re, ze),
+                v(cx + Geometry.cos(a1) * re, cy + Geometry.sin(a1) * re, ze),
+                v(cx + Geometry.cos(a2) * re, cy + Geometry.sin(a2) * re, ze),
+                f
+            )
+        }
+    }
+}
+
+priv fn dsHouseDoor_hd_stadium_pt(cx: f32, cy: f32, hw: f32, hh: f32, half_seg: i32, idx: i32) -> dsHouseDoor_HdV2 needs { Geometry } {
+    let pi: f32 = 3.14159265358979
+    let sh = larger(0.0, hh - hw)
+    let denom = (half_seg - 1).to_f32()
+    if idx < half_seg {
+        let a = pi * idx.to_f32() / denom
+        dsHouseDoor_hd_v2(cx + Geometry.cos(a) * hw, cy + sh + Geometry.sin(a) * hw)
+    } else {
+        let j = idx - half_seg
+        let a = pi + pi * j.to_f32() / denom
+        dsHouseDoor_hd_v2(cx + Geometry.cos(a) * hw, cy - sh + Geometry.sin(a) * hw)
+    }
+}
+
+priv fn dsHouseDoor_hd_stadium_prism_z(
+    mut m: Builder, mut out: [Command],
+    cx: f32, cy: f32, hw: f32, hh: f32, half_seg: i32,
+    z0: f32, z1: f32, cap0: bool, cap1: bool
+) needs { Geometry } {
+    let n = half_seg * 2
+    let sx = 0.0f32
+    let sy = 0.0f32
+    for i in 0i32..n {
+        let p = dsHouseDoor_hd_stadium_pt(cx, cy, hw, hh, half_seg, i)
+        sx += p.x
+        sy += p.y
+    }
+    let ctrx = sx / n.to_f32()
+    let ctry = sy / n.to_f32()
+    for i in 0i32..n {
+        let a = dsHouseDoor_hd_stadium_pt(cx, cy, hw, hh, half_seg, i)
+        let b = dsHouseDoor_hd_stadium_pt(cx, cy, hw, hh, half_seg, (i + 1) % n)
+        mb_quad(mut m, mut out, v(a.x, a.y, z0), v(b.x, b.y, z0), v(b.x, b.y, z1), v(a.x, a.y, z1))
+    }
+    if cap0 {
+        for k in 0i32..half_seg {
+            let i = k * 2
+            let p0 = dsHouseDoor_hd_stadium_pt(cx, cy, hw, hh, half_seg, i)
+            let p1 = dsHouseDoor_hd_stadium_pt(cx, cy, hw, hh, half_seg, (i + 1) % n)
+            let p2 = dsHouseDoor_hd_stadium_pt(cx, cy, hw, hh, half_seg, (i + 2) % n)
+            dsHouseDoor_hd_quad_s(mut m, mut out, v(ctrx, ctry, z0), v(p0.x, p0.y, z0), v(p1.x, p1.y, z0), v(p2.x, p2.y, z0), true)
+        }
+    }
+    if cap1 {
+        for k in 0i32..half_seg {
+            let i = k * 2
+            let p0 = dsHouseDoor_hd_stadium_pt(cx, cy, hw, hh, half_seg, i)
+            let p1 = dsHouseDoor_hd_stadium_pt(cx, cy, hw, hh, half_seg, (i + 1) % n)
+            let p2 = dsHouseDoor_hd_stadium_pt(cx, cy, hw, hh, half_seg, (i + 2) % n)
+            dsHouseDoor_hd_quad_s(mut m, mut out, v(ctrx, ctry, z1), v(p0.x, p0.y, z1), v(p1.x, p1.y, z1), v(p2.x, p2.y, z1), false)
+        }
+    }
+}
+
+priv fn dsHouseDoor_hd_euro_pt(cx: f32, cy: f32, sc: f32, idx: i32) -> dsHouseDoor_HdV2 needs { Geometry } {
+    let pi: f32 = 3.14159265358979
+    let r_t = 0.0086 * sc
+    let r_b = 0.0050 * sc
+    let dy_b = -0.0195 * sc
+    if idx < 12 {
+        let a0: f32 = -0.951
+        let a1: f32 = 3.763
+        let a = a0 + (a1 - a0) * (idx.to_f32() / 11.0)
+        dsHouseDoor_hd_v2(cx + Geometry.cos(a) * r_t, cy + Geometry.sin(a) * r_t)
+    } else {
+        let j = idx - 12
+        let a = pi + pi * j.to_f32() / 5.0
+        dsHouseDoor_hd_v2(cx + Geometry.cos(a) * r_b, cy + dy_b + Geometry.sin(a) * r_b)
+    }
+}
+
+priv fn dsHouseDoor_hd_euro_prism_z(
+    mut m: Builder, mut out: [Command],
+    cx: f32, cy: f32, sc: f32,
+    z0: f32, z1: f32, cap0: bool, cap1: bool
+) needs { Geometry } {
+    let n = 18i32
+    let sx = 0.0f32
+    let sy = 0.0f32
+    for i in 0i32..n {
+        let p = dsHouseDoor_hd_euro_pt(cx, cy, sc, i)
+        sx += p.x
+        sy += p.y
+    }
+    let ctrx = sx / 18.0
+    let ctry = sy / 18.0
+    for i in 0i32..n {
+        let a = dsHouseDoor_hd_euro_pt(cx, cy, sc, i)
+        let b = dsHouseDoor_hd_euro_pt(cx, cy, sc, (i + 1) % n)
+        mb_quad(mut m, mut out, v(a.x, a.y, z0), v(b.x, b.y, z0), v(b.x, b.y, z1), v(a.x, a.y, z1))
+    }
+    if cap0 {
+        for k in 0i32..9i32 {
+            let i = k * 2
+            let p0 = dsHouseDoor_hd_euro_pt(cx, cy, sc, i)
+            let p1 = dsHouseDoor_hd_euro_pt(cx, cy, sc, (i + 1) % n)
+            let p2 = dsHouseDoor_hd_euro_pt(cx, cy, sc, (i + 2) % n)
+            dsHouseDoor_hd_quad_s(mut m, mut out, v(ctrx, ctry, z0), v(p0.x, p0.y, z0), v(p1.x, p1.y, z0), v(p2.x, p2.y, z0), true)
+        }
+    }
+    if cap1 {
+        for k in 0i32..9i32 {
+            let i = k * 2
+            let p0 = dsHouseDoor_hd_euro_pt(cx, cy, sc, i)
+            let p1 = dsHouseDoor_hd_euro_pt(cx, cy, sc, (i + 1) % n)
+            let p2 = dsHouseDoor_hd_euro_pt(cx, cy, sc, (i + 2) % n)
+            dsHouseDoor_hd_quad_s(mut m, mut out, v(ctrx, ctry, z1), v(p0.x, p0.y, z1), v(p1.x, p1.y, z1), v(p2.x, p2.y, z1), false)
+        }
+    }
+}
+
+priv fn dsHouseDoor_hd_screw(
+    mut m: Builder, mut out: [Command],
+    p: V3, nrm: V3, r: f32, h: f32, slot: bool,
+    st_brass_dk: Finish, st_dark: Finish
+) needs { Geometry } {
+    m.st = st_brass_dk
+    mb_cyl(mut m, mut out, p, add(p, scale(nrm, h)), r, r * 0.76, 6, true)
+    if slot {
+        m.st = st_dark
+        let t = if absolute(nrm.y) < 0.8 {
+            norm(cross(nrm, v(0.0, 1.0, 0.0)))
+        } else {
+            norm(cross(nrm, v(1.0, 0.0, 0.0)))
+        }
+        let b = norm(cross(nrm, t))
+        let c = add(p, scale(nrm, h + 0.00025))
+        let sl = r * 0.72
+        let sw = r * 0.14
+        let ts = scale(t, sl)
+        let bs = scale(b, sw)
+        mb_quad(
+            mut m, mut out,
+            sub(sub(c, ts), bs),
+            sub(add(c, ts), bs),
+            add(add(c, ts), bs),
+            add(sub(c, ts), bs)
+        )
+    }
+}
+
+priv fn dsHouseDoor_hd_wear_pt(mut rng: gridlock.Rng, fused: bool, w: f32, cx: f32, cy: f32, rx: f32, ry: f32, i: i32) -> dsHouseDoor_HdV2 needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let a = tau * i.to_f32() / 8.0
+    let k = draw(mut rng, 0.72, 1.18, fused)
+    dsHouseDoor_hd_v2(
+        dsHouseDoor_hd_clamp(cx + Geometry.cos(a) * rx * k, 0.003, w - 0.003),
+        dsHouseDoor_hd_clamp(cy + Geometry.sin(a) * ry * k, 0.0095, 0.188)
+    )
+}
+
+priv fn dsHouseDoor_hd_wear_blob(
+    mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool,
+    w: f32, ht: f32, cx: f32, cy: f32, rx: f32, ry: f32, s: f32, dz: f32, st: Finish
+) needs { Geometry } {
+    m.st = st
+    let p0 = dsHouseDoor_hd_wear_pt(mut rng, fused, w, cx, cy, rx, ry, 0)
+    let p1 = dsHouseDoor_hd_wear_pt(mut rng, fused, w, cx, cy, rx, ry, 1)
+    let p2 = dsHouseDoor_hd_wear_pt(mut rng, fused, w, cx, cy, rx, ry, 2)
+    let p3 = dsHouseDoor_hd_wear_pt(mut rng, fused, w, cx, cy, rx, ry, 3)
+    let p4 = dsHouseDoor_hd_wear_pt(mut rng, fused, w, cx, cy, rx, ry, 4)
+    let p5 = dsHouseDoor_hd_wear_pt(mut rng, fused, w, cx, cy, rx, ry, 5)
+    let p6 = dsHouseDoor_hd_wear_pt(mut rng, fused, w, cx, cy, rx, ry, 6)
+    let p7 = dsHouseDoor_hd_wear_pt(mut rng, fused, w, cx, cy, rx, ry, 7)
+    let pts = [p0, p1, p2, p3, p4, p5, p6, p7]
+    dsHouseDoor_hd_cap_z(mut m, mut out, pts, dsHouseDoor_hd_v2(cx, cy), s * (ht + dz), s < 0.0)
+}
+
+priv fn dsHouseDoor_hd_lever_ring_pt(sp: [V3], ry: [f32], rz: [f32], k: u64, i: i32) -> V3 needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let up = v(0.0, 1.0, 0.0)
+    let tan = if k == 0u64 {
+        norm(sub(sp[1u64], sp[0u64]))
+    } else if k == 7u64 {
+        norm(sub(sp[7u64], sp[6u64]))
+    } else {
+        norm(sub(sp[k + 1u64], sp[k - 1u64]))
+    }
+    let right = norm(cross(tan, up))
+    let a = tau * i.to_f32() / 8.0
+    add(add(sp[k], scale(up, Geometry.cos(a) * ry[k])), scale(right, Geometry.sin(a) * rz[k]))
+}
+
+priv fn model_dsHouseDoor(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let x0_xf = m.xf
+    let local_rng = gridlock.rng_seed(4242u32)
+
+    let w: f32 = 0.92
+    let h: f32 = 2.05
+    let ht: f32 = 0.0225
+
+    // Materials (M_PLAIN=0, M_METAL=7, M_WOOD=8, M_RUBBER=23)
+    let st_door = finish(0x2f4a3cu32, 8, 0.48, 0.0, 0.0)
+    let st_recess = finish(0x203429u32, 8, 0.58, 0.0, 0.0)
+    let st_panel = finish(0x2b4537u32, 8, 0.50, 0.0, 0.0)
+    let st_drip = finish(0x2d473au32, 8, 0.52, 0.0, 0.0)
+    let st_wear_fade = finish(0x3b5345u32, 8, 0.70, 0.0, 0.0)
+    let st_wear_prim = finish(0x696559u32, 8, 0.80, 0.0, 0.0)
+    let st_wear_wood = finish(0x785f45u32, 8, 0.84, 0.0, 0.0)
+    let st_scuff = finish(0x242925u32, 8, 0.76, 0.0, 0.0)
+    let st_rubber = finish(0x1f2220u32, 23, 0.84, 0.0, 0.0)
+    let st_brush = finish(0x181a19u32, 23, 0.90, 0.0, 0.0)
+    let st_brass = finish(0xb6954cu32, 7, 0.46, 0.0, 0.92)
+    let st_brass_dk = finish(0x8c7036u32, 7, 0.52, 0.0, 0.88)
+    let st_steel = finish(0x9ea3a6u32, 7, 0.46, 0.0, 0.90)
+    let st_dark = finish(0x1d1f20u32, 7, 0.72, 0.0, 0.35)
+    let st_chrome = finish(0xd2d6d8u32, 7, 0.22, 0.0, 0.98)
+    let st_glass = finish(0x12232bu32, 0, 0.06, 0.0, 0.05)
+
+    // Bottom weatherstrip seal (y = 0..0.011)
+    m.st = st_rubber
+    mb_bbox(mut m, mut out, v(0.003, 0.0, -0.0175), v(w - 0.003, 0.011, 0.0175), 0)
+
+    // Main timber door frame (stiles, rails, mullions; exact joinery around mail opening)
+    m.st = st_recess
+    mb_bbox(mut m, mut out, v(0.120, 0.011, -0.019), v(0.130, h - 0.004, 0.019), 0)
+    mb_bbox(mut m, mut out, v(0.790, 0.011, -0.019), v(0.800, h - 0.004, 0.019), 0)
+
+    m.st = st_door
+    let bevel: f32 = 0.0020
+    mb_roundBox(mut m, mut out, v(0.0625, 1.0295, 0.0), v(0.0625, 1.0205, ht), bevel)
+    mb_roundBox(mut m, mut out, v(0.8575, 1.0295, 0.0), v(0.0625, 1.0205, ht), bevel)
+    mb_roundBox(mut m, mut out, v(0.460, 0.102, 0.0), v(0.335, 0.093, ht), bevel)
+    mb_roundBox(mut m, mut out, v(0.460, 1.620, 0.0), v(0.335, 0.055, ht), bevel)
+    mb_roundBox(mut m, mut out, v(0.460, 1.9875, 0.0), v(0.335, 0.0625, ht), bevel)
+    // Lock rail split cleanly around mail slot through-hole x[0.338..0.582], y[0.836..0.884]
+    mb_bbox(mut m, mut out, v(0.125, 0.755, -ht), v(0.338, 0.965, ht), 0)
+    mb_bbox(mut m, mut out, v(0.582, 0.755, -ht), v(0.795, 0.965, ht), 0)
+    mb_bbox(mut m, mut out, v(0.338, 0.755, -ht), v(0.582, 0.836, ht), 0)
+    mb_bbox(mut m, mut out, v(0.338, 0.884, -ht), v(0.582, 0.965, ht), 0)
+    // Center mullions
+    mb_roundBox(mut m, mut out, v(0.460, 0.475, 0.0), v(0.055, 0.280, ht), bevel)
+    mb_roundBox(mut m, mut out, v(0.460, 1.265, 0.0), v(0.055, 0.300, ht), bevel)
+    mb_roundBox(mut m, mut out, v(0.460, 1.800, 0.0), v(0.055, 0.125, ht), bevel)
+
+    // Six recessed cassettes on both faces (mitered ogee moulding + shadow channel + raised field)
+    let p_prof = [
+        dsHouseDoor_hd_v2(0.000, ht),
+        dsHouseDoor_hd_v2(0.006, ht),
+        dsHouseDoor_hd_v2(0.012, 0.0252),
+        dsHouseDoor_hd_v2(0.019, 0.0202),
+        dsHouseDoor_hd_v2(0.026, 0.0108),
+        dsHouseDoor_hd_v2(0.036, 0.0108),
+        dsHouseDoor_hd_v2(0.061, 0.0172)
+    ]
+    for row in 0i32..3i32 {
+        let y0 = if row == 0 { 0.195f32 } else if row == 1 { 0.965f32 } else { 1.675f32 }
+        let y1 = if row == 0 { 0.755f32 } else if row == 1 { 1.565f32 } else { 1.925f32 }
+        for col in 0i32..2i32 {
+            let x0 = if col == 0 { 0.125f32 } else { 0.515f32 }
+            let x1 = if col == 0 { 0.405f32 } else { 0.795f32 }
+            for si in 0i32..2i32 {
+                let s = if si == 0 { -1.0f32 } else { 1.0f32 }
+                let f = s < 0.0
+                m.st = st_door
+                for k in 0u64..4u64 {
+                    dsHouseDoor_hd_frame_step(mut m, mut out, x0, y0, x1, y1, s, p_prof[k], p_prof[k + 1u64])
+                }
+                m.st = st_recess
+                dsHouseDoor_hd_frame_step(mut m, mut out, x0, y0, x1, y1, s, p_prof[4u64], p_prof[5u64])
+                m.st = st_panel
+                dsHouseDoor_hd_frame_step(mut m, mut out, x0, y0, x1, y1, s, p_prof[5u64], p_prof[6u64])
+                let ins = p_prof[6u64].x
+                let zc = s * p_prof[6u64].y
+                dsHouseDoor_hd_quad_s(
+                    mut m, mut out,
+                    v(x0 + ins, y0 + ins, zc),
+                    v(x1 - ins, y0 + ins, zc),
+                    v(x1 - ins, y1 - ins, zc),
+                    v(x0 + ins, y1 - ins, zc),
+                    f
+                )
+            }
+        }
+    }
+
+    // Exterior bottom rain drip moulding (Wetterschenkel)
+    m.st = st_drip
+    let dx0: f32 = 0.030
+    let dx1 = w - 0.030
+    let d_prof = [
+        dsHouseDoor_hd_v2(0.0220, 0.074),
+        dsHouseDoor_hd_v2(0.0445, 0.056),
+        dsHouseDoor_hd_v2(0.0445, 0.043),
+        dsHouseDoor_hd_v2(0.0405, 0.039),
+        dsHouseDoor_hd_v2(0.0320, 0.042),
+        dsHouseDoor_hd_v2(0.0220, 0.038)
+    ]
+    for k in 0u64..5u64 {
+        let za = d_prof[k].x
+        let ya = d_prof[k].y
+        let zb = d_prof[k + 1u64].x
+        let yb = d_prof[k + 1u64].y
+        mb_quad(mut m, mut out, v(dx0, ya, za), v(dx0, yb, zb), v(dx1, yb, zb), v(dx1, ya, za))
+    }
+    let drip_cap = [
+        d_prof[0u64],
+        d_prof[5u64],
+        d_prof[4u64],
+        d_prof[3u64],
+        d_prof[2u64],
+        d_prof[1u64]
+    ]
+    let dcx: f32 = 0.033
+    let dcy: f32 = 0.052
+    for k in 0u64..3u64 {
+        let i = k * 2u64
+        let a = drip_cap[i]
+        let b = drip_cap[(i + 1u64) % 6u64]
+        let d = drip_cap[(i + 2u64) % 6u64]
+        mb_quad(mut m, mut out, v(dx0, dcy, dcx), v(dx0, a.y, a.x), v(dx0, b.y, b.x), v(dx0, d.y, d.x))
+        mb_quad(mut m, mut out, v(dx1, dcy, dcx), v(dx1, d.y, d.x), v(dx1, b.y, b.x), v(dx1, a.y, a.x))
+    }
+    m.st = st_wear_fade
+    mb_quad(
+        mut m, mut out,
+        v(dx0 + 0.01, 0.0566, 0.0447),
+        v(dx1 - 0.01, 0.0566, 0.0447),
+        v(dx1 - 0.02, 0.0620, 0.0382),
+        v(dx0 + 0.02, 0.0620, 0.0382)
+    )
+
+    // Subtle organic bottom wear patches (faded lacquer, primer slivers, bare wood edge, shoe scuffs)
+    for i in 0i32..6i32 {
+        let cx = 0.08 + i.to_f32() * 0.155 + draw(mut local_rng, -0.02, 0.02, fused)
+        let rx = draw(mut local_rng, 0.055, 0.085, fused)
+        let ry = draw(mut local_rng, 0.009, 0.014, fused)
+        dsHouseDoor_hd_wear_blob(mut m, mut out, mut local_rng, fused, w, ht, cx, 0.021, rx, ry, 1.0, 0.00045, st_wear_fade)
+    }
+    for i in 0i32..5i32 {
+        let cx = 0.11 + i.to_f32() * 0.175 + draw(mut local_rng, -0.03, 0.03, fused)
+        let rx = draw(mut local_rng, 0.050, 0.080, fused)
+        let ry = draw(mut local_rng, 0.010, 0.015, fused)
+        dsHouseDoor_hd_wear_blob(mut m, mut out, mut local_rng, fused, w, ht, cx, 0.022, rx, ry, -1.0, 0.00045, st_wear_fade)
+    }
+    dsHouseDoor_hd_wear_blob(mut m, mut out, mut local_rng, fused, w, ht, 0.84, 0.072, 0.052, 0.038, 1.0, 0.00045, st_wear_fade)
+    dsHouseDoor_hd_wear_blob(mut m, mut out, mut local_rng, fused, w, ht, 0.86, 0.048, 0.042, 0.028, -1.0, 0.00045, st_wear_fade)
+    for i in 0i32..4i32 {
+        let cx = 0.06 + i.to_f32() * 0.25 + draw(mut local_rng, -0.02, 0.02, fused)
+        let rx = draw(mut local_rng, 0.024, 0.042, fused)
+        let ry = draw(mut local_rng, 0.004, 0.007, fused)
+        dsHouseDoor_hd_wear_blob(mut m, mut out, mut local_rng, fused, w, ht, cx, 0.015, rx, ry, 1.0, 0.00070, st_wear_prim)
+    }
+    dsHouseDoor_hd_wear_blob(mut m, mut out, mut local_rng, fused, w, ht, 0.89, 0.022, 0.026, 0.011, 1.0, 0.00070, st_wear_prim)
+    dsHouseDoor_hd_wear_blob(mut m, mut out, mut local_rng, fused, w, ht, 0.035, 0.016, 0.025, 0.007, -1.0, 0.00070, st_wear_prim)
+    dsHouseDoor_hd_wear_blob(mut m, mut out, mut local_rng, fused, w, ht, 0.885, 0.018, 0.028, 0.008, -1.0, 0.00070, st_wear_prim)
+    dsHouseDoor_hd_wear_blob(mut m, mut out, mut local_rng, fused, w, ht, 0.898, 0.013, 0.018, 0.0045, 1.0, 0.00090, st_wear_wood)
+    dsHouseDoor_hd_wear_blob(mut m, mut out, mut local_rng, fused, w, ht, 0.022, 0.013, 0.016, 0.0040, 1.0, 0.00090, st_wear_wood)
+    dsHouseDoor_hd_wear_blob(mut m, mut out, mut local_rng, fused, w, ht, 0.49, 0.013, 0.024, 0.0038, 1.0, 0.00090, st_wear_wood)
+    dsHouseDoor_hd_wear_blob(mut m, mut out, mut local_rng, fused, w, ht, 0.66, 0.112, 0.055, 0.008, 1.0, 0.00055, st_scuff)
+    dsHouseDoor_hd_wear_blob(mut m, mut out, mut local_rng, fused, w, ht, 0.76, 0.138, 0.038, 0.007, 1.0, 0.00055, st_scuff)
+    dsHouseDoor_hd_wear_blob(mut m, mut out, mut local_rng, fused, w, ht, 0.24, 0.105, 0.046, 0.006, 1.0, 0.00055, st_scuff)
+    // Subtle latch-edge wear from contact (+X outward)
+    m.st = st_wear_wood
+    mb_quad(
+        mut m, mut out,
+        v(w + 0.0005, 0.016, 0.012),
+        v(w + 0.0005, 0.088, 0.010),
+        v(w + 0.0005, 0.092, 0.020),
+        v(w + 0.0005, 0.016, 0.021)
+    )
+
+    // Three heavy butt/barrel hinges on x = 0 hinge edge
+    let hy_list = [0.260f32, 1.025, 1.790]
+    for hi in 0u64..3u64 {
+        let hy = hy_list[hi]
+        let bx: f32 = -0.0068
+        let bz: f32 = -0.0205
+        let br: f32 = 0.0072
+        m.st = st_brass
+        mb_roundBox(mut m, mut out, v(-0.0012, hy, -0.001), v(0.0016, 0.052, 0.0185), 0.0005)
+        for k in 0i32..5i32 {
+            let ky0 = hy - 0.052 + k.to_f32() * 0.0208
+            let ky1 = ky0 + 0.0200
+            m.st = if (k % 2) == 0 { st_brass } else { st_brass_dk }
+            mb_cyl(mut m, mut out, v(bx, ky0, bz), v(bx, ky1, bz), br, br, 10, true)
+            if (k % 2) == 0 {
+                mb_bbox(mut m, mut out, v(bx, ky0 + 0.001, -0.0226), v(0.0004, ky1 - 0.001, -0.0170), 0)
+            }
+        }
+        m.st = st_steel
+        mb_cyl(mut m, mut out, v(bx, hy - 0.056, bz), v(bx, hy + 0.056, bz), 0.0040, 0.0040, 8, false)
+        for ei in 0i32..2i32 {
+            let e = if ei == 0 { -1.0f32 } else { 1.0f32 }
+            m.st = st_brass_dk
+            mb_cyl(mut m, mut out, v(bx, hy + e * 0.052, bz), v(bx, hy + e * 0.055, bz), 0.0068, 0.0050, 10, true)
+            m.st = st_brass
+            mb_ball(mut m, mut out, v(bx, hy + e * 0.0585, bz), v(0.0054, 0.0060, 0.0054), 8, 5)
+        }
+        dsHouseDoor_hd_screw(mut m, mut out, v(-0.0028, hy - 0.032, -0.008), v(-1.0, 0.0, 0.0), 0.0033, 0.0014, true, st_brass_dk, st_dark)
+        dsHouseDoor_hd_screw(mut m, mut out, v(-0.0028, hy - 0.010, 0.009), v(-1.0, 0.0, 0.0), 0.0033, 0.0014, true, st_brass_dk, st_dark)
+        dsHouseDoor_hd_screw(mut m, mut out, v(-0.0028, hy + 0.012, -0.008), v(-1.0, 0.0, 0.0), 0.0033, 0.0014, true, st_brass_dk, st_dark)
+        dsHouseDoor_hd_screw(mut m, mut out, v(-0.0028, hy + 0.033, 0.009), v(-1.0, 0.0, 0.0), 0.0033, 0.0014, true, st_brass_dk, st_dark)
+    }
+
+    // Mail slot (Briefschlitz) centered at (0.460, 0.860) through lock rail
+    let mx0: f32 = 0.338
+    let mx1: f32 = 0.582
+    let my0: f32 = 0.836
+    let my1: f32 = 0.884
+    m.st = st_dark
+    mb_quad(mut m, mut out, v(mx0, my0, ht), v(mx1, my0, ht), v(mx1, my0, -ht), v(mx0, my0, -ht))
+    mb_quad(mut m, mut out, v(mx0, my1, -ht), v(mx1, my1, -ht), v(mx1, my1, ht), v(mx0, my1, ht))
+    mb_quad(mut m, mut out, v(mx0, my0, ht), v(mx0, my0, -ht), v(mx0, my1, -ht), v(mx0, my1, ht))
+    mb_quad(mut m, mut out, v(mx1, my0, -ht), v(mx1, my0, ht), v(mx1, my1, ht), v(mx1, my1, -ht))
+    m.st = st_brush
+    mb_bbox(mut m, mut out, v(mx0 + 0.003, my0 + 0.001, -0.007), v(mx1 - 0.003, my0 + 0.017, 0.007), 0)
+    mb_bbox(mut m, mut out, v(mx0 + 0.003, my1 - 0.017, -0.007), v(mx1 - 0.003, my1 - 0.001, 0.007), 0)
+    let m_prof = [
+        dsHouseDoor_hd_v2(0.000, 0.0220),
+        dsHouseDoor_hd_v2(0.007, 0.0308),
+        dsHouseDoor_hd_v2(0.024, 0.0308),
+        dsHouseDoor_hd_v2(0.028, 0.0220)
+    ]
+    for si in 0i32..2i32 {
+        let s = if si == 0 { -1.0f32 } else { 1.0f32 }
+        m.st = st_brass
+        for k in 0u64..3u64 {
+            dsHouseDoor_hd_frame_step(mut m, mut out, mx0 - 0.028, my0 - 0.022, mx1 + 0.028, my1 + 0.022, s, m_prof[k], m_prof[k + 1u64])
+        }
+        dsHouseDoor_hd_screw(mut m, mut out, v(mx0 - 0.014, 0.860, s * 0.0308), v(0.0, 0.0, s), 0.0038, 0.0020, true, st_brass_dk, st_dark)
+        dsHouseDoor_hd_screw(mut m, mut out, v(mx1 + 0.014, 0.860, s * 0.0308), v(0.0, 0.0, s), 0.0038, 0.0020, true, st_brass_dk, st_dark)
+        let tilt = if si > 0 { -0.045f32 } else { 0.025f32 }
+        m.xf = compose(compose(x0_xf, trans(v(0.460, my1 - 0.001, s * 0.0278)), fused), dsHouseDoor_hd_rot_x(tilt), fused)
+        m.st = st_brass
+        mb_roundBox(mut m, mut out, v(0.0, -0.023, s * 0.0022), v(0.121, 0.023, 0.0026), 0.0008)
+        m.st = st_brass_dk
+        mb_roundBox(mut m, mut out, v(0.0, -0.043, s * 0.0052), v(0.118, 0.0035, 0.0024), 0.0008)
+        if si == 0 {
+            m.st = st_brass
+            mb_cyl(mut m, mut out, v(0.0, -0.025, -0.0045), v(0.0, -0.025, -0.0105), 0.0048, 0.0058, 10, true)
+        }
+        m.xf = x0_xf
+    }
+
+    // Peephole (Tuerspion) at eye level centered on middle mullion (0.460, 1.500)
+    let px_h: f32 = 0.460
+    let py_h: f32 = 1.500
+    let pe_ext = [
+        dsHouseDoor_hd_v2(0.0155, 0.0),
+        dsHouseDoor_hd_v2(0.0148, 0.0025),
+        dsHouseDoor_hd_v2(0.0122, 0.0040),
+        dsHouseDoor_hd_v2(0.0112, 0.0082),
+        dsHouseDoor_hd_v2(0.0088, 0.0092)
+    ]
+    let pe_chr = [
+        dsHouseDoor_hd_v2(0.0088, 0.0086),
+        dsHouseDoor_hd_v2(0.0082, 0.0098),
+        dsHouseDoor_hd_v2(0.0072, 0.0092)
+    ]
+    m.st = st_brass
+    dsHouseDoor_hd_lathe_z(mut m, mut out, px_h, py_h, 0.0220, 1.0, pe_ext, 14)
+    m.st = st_chrome
+    dsHouseDoor_hd_lathe_z(mut m, mut out, px_h, py_h, 0.0220, 1.0, pe_chr, 12)
+    m.st = st_glass
+    mb_ball(mut m, mut out, v(px_h, py_h, 0.0285), v(0.0073, 0.0073, 0.0045), 12, 5)
+
+    let pe_int = [
+        dsHouseDoor_hd_v2(0.0165, 0.0),
+        dsHouseDoor_hd_v2(0.0158, 0.0028),
+        dsHouseDoor_hd_v2(0.0126, 0.0048),
+        dsHouseDoor_hd_v2(0.0118, 0.0108),
+        dsHouseDoor_hd_v2(0.0094, 0.0120)
+    ]
+    let pe_int_chr = [
+        dsHouseDoor_hd_v2(0.0094, 0.0112),
+        dsHouseDoor_hd_v2(0.0085, 0.0124),
+        dsHouseDoor_hd_v2(0.0070, 0.0114)
+    ]
+    m.st = st_brass
+    dsHouseDoor_hd_lathe_z(mut m, mut out, px_h, py_h, -0.0220, -1.0, pe_int, 14)
+    m.st = st_chrome
+    dsHouseDoor_hd_lathe_z(mut m, mut out, px_h, py_h, -0.0220, -1.0, pe_int_chr, 12)
+    m.st = st_glass
+    mb_cyl(mut m, mut out, v(px_h, py_h, -0.0320), v(px_h, py_h, -0.0332), 0.0070, 0.0068, 10, true)
+
+    // Hinged teardrop privacy cover swung slightly aside on interior
+    m.xf = compose(compose(x0_xf, trans(v(px_h, py_h + 0.0145, -0.0342)), fused), rot_z(-0.48), fused)
+    m.st = st_brass
+    dsHouseDoor_hd_stadium_prism_z(mut m, mut out, 0.0, -0.0125, 0.0112, 0.0165, 6, -0.0022, 0.0005, true, true)
+    dsHouseDoor_hd_screw(mut m, mut out, v(0.0, 0.0, -0.0022), v(0.0, 0.0, -1.0), 0.0028, 0.0018, false, st_brass_dk, st_dark)
+    m.xf = x0_xf
+
+    // Handle & Euro-profile lock on both sides (PZ92 spacing: handle y=1.050, lock y=0.958)
+    let lx: f32 = 0.858
+    let hy_h: f32 = 1.050
+    let ky_h: f32 = 0.958
+    let rose_prof = [
+        dsHouseDoor_hd_v2(0.0178, 0.0),
+        dsHouseDoor_hd_v2(0.0170, 0.0045),
+        dsHouseDoor_hd_v2(0.0128, 0.0082),
+        dsHouseDoor_hd_v2(0.0112, 0.0125),
+        dsHouseDoor_hd_v2(0.0092, 0.0155),
+        dsHouseDoor_hd_v2(0.0088, 0.0365)
+    ]
+    let lever_ry = [0.0092f32, 0.0098, 0.0102, 0.0112, 0.0106, 0.0096, 0.0088, 0.0076]
+    let lever_rz = [0.0076f32, 0.0072, 0.0068, 0.0070, 0.0068, 0.0064, 0.0060, 0.0052]
+
+    for si in 0i32..2i32 {
+        let s = if si == 0 { -1.0f32 } else { 1.0f32 }
+        let f = s < 0.0
+        m.st = st_brass
+        let z0 = s * 0.0220
+        let z1 = s * 0.0290
+        let z2 = s * 0.0315
+        let esc_n = 16i32
+        for i in 0i32..esc_n {
+            let j = (i + 1) % esc_n
+            let a = dsHouseDoor_hd_stadium_pt(lx, 1.004, 0.026, 0.124, 8, i)
+            let b = dsHouseDoor_hd_stadium_pt(lx, 1.004, 0.026, 0.124, 8, j)
+            let c = dsHouseDoor_hd_stadium_pt(lx, 1.004, 0.0225, 0.1205, 8, j)
+            let d = dsHouseDoor_hd_stadium_pt(lx, 1.004, 0.0225, 0.1205, 8, i)
+            dsHouseDoor_hd_quad_s(mut m, mut out, v(a.x, a.y, z0), v(b.x, b.y, z0), v(b.x, b.y, z1), v(a.x, a.y, z1), f)
+            dsHouseDoor_hd_quad_s(mut m, mut out, v(a.x, a.y, z1), v(b.x, b.y, z1), v(c.x, c.y, z2), v(d.x, d.y, z2), f)
+        }
+        for k in 0i32..8i32 {
+            let i = k * 2
+            let p0 = dsHouseDoor_hd_stadium_pt(lx, 1.004, 0.0225, 0.1205, 8, i)
+            let p1 = dsHouseDoor_hd_stadium_pt(lx, 1.004, 0.0225, 0.1205, 8, (i + 1) % esc_n)
+            let p2 = dsHouseDoor_hd_stadium_pt(lx, 1.004, 0.0225, 0.1205, 8, (i + 2) % esc_n)
+            dsHouseDoor_hd_quad_s(mut m, mut out, v(lx, 1.004, z2), v(p0.x, p0.y, z2), v(p1.x, p1.y, z2), v(p2.x, p2.y, z2), f)
+        }
+        if si == 0 {
+            dsHouseDoor_hd_screw(mut m, mut out, v(lx, 1.104, z2), v(0.0, 0.0, -1.0), 0.0036, 0.0018, true, st_brass_dk, st_dark)
+            dsHouseDoor_hd_screw(mut m, mut out, v(lx, 0.904, z2), v(0.0, 0.0, -1.0), 0.0036, 0.0018, true, st_brass_dk, st_dark)
+        } else {
+            m.st = st_brass_dk
+            mb_cyl(mut m, mut out, v(lx, 1.104, z2), v(lx, 1.104, z2 + 0.0008), 0.0032, 0.0028, 8, true)
+            mb_cyl(mut m, mut out, v(lx, 0.904, z2), v(lx, 0.904, z2 + 0.0008), 0.0032, 0.0028, 8, true)
+        }
+
+        // Turned bearing rose & spindle neck
+        m.st = st_brass
+        dsHouseDoor_hd_lathe_z(mut m, mut out, lx, hy_h, z2 - s * 0.001, s, rose_prof, 14)
+
+        // Swept ergonomic U-return lever handle
+        let sp = [
+            v(lx, hy_h, s * 0.064),
+            v(lx - 0.006, hy_h, s * 0.0725),
+            v(lx - 0.020, hy_h, s * 0.0760),
+            v(lx - 0.056, hy_h, s * 0.0768),
+            v(lx - 0.095, hy_h, s * 0.0762),
+            v(lx - 0.118, hy_h, s * 0.0750),
+            v(lx - 0.132, hy_h, s * 0.0690),
+            v(lx - 0.136, hy_h, s * 0.0575)
+        ]
+        for k in 0u64..7u64 {
+            for i in 0i32..8i32 {
+                let j = (i + 1) % 8
+                let q00 = dsHouseDoor_hd_lever_ring_pt(sp, lever_ry, lever_rz, k, i)
+                let q01 = dsHouseDoor_hd_lever_ring_pt(sp, lever_ry, lever_rz, k, j)
+                let q11 = dsHouseDoor_hd_lever_ring_pt(sp, lever_ry, lever_rz, k + 1u64, j)
+                let q10 = dsHouseDoor_hd_lever_ring_pt(sp, lever_ry, lever_rz, k + 1u64, i)
+                mb_quad(mut m, mut out, q00, q01, q11, q10)
+            }
+        }
+        for c in 0i32..4i32 {
+            let i = c * 2
+            let p0 = dsHouseDoor_hd_lever_ring_pt(sp, lever_ry, lever_rz, 7u64, i)
+            let p1 = dsHouseDoor_hd_lever_ring_pt(sp, lever_ry, lever_rz, 7u64, (i + 1) % 8)
+            let p2 = dsHouseDoor_hd_lever_ring_pt(sp, lever_ry, lever_rz, 7u64, (i + 2) % 8)
+            mb_quad(mut m, mut out, sp[7u64], p0, p1, p2)
+        }
+
+        // Euro-profile lock cylinder + anti-drill bezel + keyway slot
+        let zp0 = if si > 0 { 0.0305f32 } else { -0.0355f32 }
+        let zp1 = if si > 0 { 0.0355f32 } else { -0.0305f32 }
+        m.st = if si > 0 { st_steel } else { st_brass_dk }
+        dsHouseDoor_hd_euro_prism_z(mut m, mut out, lx, ky_h, 1.18, zp0, zp1, si == 0, si > 0)
+        let zc0 = if si > 0 { 0.0335f32 } else { -0.0375f32 }
+        let zc1 = if si > 0 { 0.0375f32 } else { -0.0335f32 }
+        m.st = st_brass_dk
+        dsHouseDoor_hd_euro_prism_z(mut m, mut out, lx, ky_h, 0.98, zc0, zc1, si == 0, si > 0)
+        m.st = st_dark
+        let zk = s * 0.0378
+        dsHouseDoor_hd_quad_s(
+            mut m, mut out,
+            v(lx - 0.0010, ky_h - 0.0072, zk),
+            v(lx + 0.0010, ky_h - 0.0072, zk),
+            v(lx + 0.0010, ky_h + 0.0068, zk),
+            v(lx - 0.0010, ky_h + 0.0068, zk),
+            f
+        )
+    }
+
+    // Mortise lock faceplate (Stulp), angled spring latch, and stepped deadbolt on latch edge x = 0.920
+    m.st = st_steel
+    let stulp_n = 12i32
+    for i in 0i32..stulp_n {
+        let a = dsHouseDoor_hd_stadium_pt(0.0, 1.004, 0.012, 0.123, 6, i)
+        let b = dsHouseDoor_hd_stadium_pt(0.0, 1.004, 0.012, 0.123, 6, (i + 1) % stulp_n)
+        mb_quad(
+            mut m, mut out,
+            v(w - 0.0005, a.y, -a.x),
+            v(w - 0.0005, b.y, -b.x),
+            v(w + 0.0024, b.y, -b.x),
+            v(w + 0.0024, a.y, -a.x)
+        )
+    }
+    for k in 0i32..6i32 {
+        let i = k * 2
+        let p0 = dsHouseDoor_hd_stadium_pt(0.0, 1.004, 0.012, 0.123, 6, i)
+        let p1 = dsHouseDoor_hd_stadium_pt(0.0, 1.004, 0.012, 0.123, 6, (i + 1) % stulp_n)
+        let p2 = dsHouseDoor_hd_stadium_pt(0.0, 1.004, 0.012, 0.123, 6, (i + 2) % stulp_n)
+        mb_quad(
+            mut m, mut out,
+            v(w + 0.0024, 1.004, 0.0),
+            v(w + 0.0024, p0.y, -p0.x),
+            v(w + 0.0024, p1.y, -p1.x),
+            v(w + 0.0024, p2.y, -p2.x)
+        )
+    }
+    dsHouseDoor_hd_screw(mut m, mut out, v(w + 0.0024, 1.112, 0.0), v(1.0, 0.0, 0.0), 0.0036, 0.0012, true, st_brass_dk, st_dark)
+    dsHouseDoor_hd_screw(mut m, mut out, v(w + 0.0024, 0.896, 0.0), v(1.0, 0.0, 0.0), 0.0036, 0.0012, true, st_brass_dk, st_dark)
+
+    // Slanted spring latch (Falle)
+    m.st = st_steel
+    let ly0: f32 = 1.032
+    let ly1: f32 = 1.058
+    mb_quad(mut m, mut out, v(w + 0.002, ly0, -0.006), v(w + 0.002, ly1, -0.006), v(w + 0.013, ly1, 0.005), v(w + 0.013, ly0, 0.005))
+    mb_quad(mut m, mut out, v(w + 0.013, ly0, 0.005), v(w + 0.013, ly1, 0.005), v(w + 0.013, ly1, 0.007), v(w + 0.013, ly0, 0.007))
+    mb_quad(mut m, mut out, v(w + 0.013, ly0, 0.007), v(w + 0.013, ly1, 0.007), v(w + 0.002, ly1, 0.007), v(w + 0.002, ly0, 0.007))
+    mb_quad(mut m, mut out, v(w + 0.002, ly1, -0.006), v(w + 0.002, ly1, 0.007), v(w + 0.013, ly1, 0.007), v(w + 0.013, ly1, 0.005))
+    mb_quad(mut m, mut out, v(w + 0.002, ly0, -0.006), v(w + 0.013, ly0, 0.005), v(w + 0.013, ly0, 0.007), v(w + 0.002, ly0, 0.007))
+
+    // Stepped deadbolt (Riegel)
+    mb_roundBox(mut m, mut out, v(w + 0.010, 0.956, 0.0), v(0.0085, 0.017, 0.0052), 0.0012)
+    m.st = st_dark
+    mb_bbox(mut m, mut out, v(w + 0.002, 0.9553, -0.0055), v(w + 0.017, 0.9567, 0.0055), 0)
+
+    m.xf = x0_xf
+}
+
+@export("grid_placed_dsHouseDoor")
+pub fn grid_placed_dsHouseDoor(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsHouseDoor(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

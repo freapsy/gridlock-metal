@@ -7741,77 +7741,12 @@ struct CarArt {
   // Joints of someone sitting in a car, in body axes. steer: angle of the steering wheel; ride: a passenger, hands in the lap.
   static Skel sit(const Info &f, vec3 hip, float steer, bool ride, vec3 sight = {}, float raise = 0,
                   float width = 0, bool left = true, float recoil = 0) {
-    float rec = .30f;
-    while (rec < .54f && hip.y + .36f * cosf(rec) + .45f > f.roofY) rec += .04f;
-    hip.y = std::min(hip.y, f.roofY - .36f * cosf(rec) - .45f);
-    BodyIn b;
-    b.up = norm(vec3{-.25f, 1, 0});
-    b.hipR = b.shR = {0, 0, 1};
-    b.spine = {-sinf(rec), cosf(rec), 0};
-    if (!ride)
-      for (int i = 0; i < 4; i++) {
-        const vec3 rim = f.helm + vec3{sinf(f.helmTilt) * .32f * f.helmR - .03f, cosf(f.helmTilt) * .32f * f.helmR, f.helmR},
-                   sh = hip + b.spine * .36f + norm(b.spine + b.up * .5f) * .085f + vec3{0, 0, .172f};
-        hip.x += clampf(len(rim - sh) - .49f, 0, .08f);
-      }
-    b.pelvis = hip;  // near enough to hold the wheel
-    b.look = norm(vec3{1, -.06f, ride ? .3f : 0});
-    float fx = ride ? hip.x + .52f : f.helm.x + .20f, fy = ride ? hip.y - .30f : f.floorY + ANKLE + .02f;
-    vec3 e1{sinf(f.helmTilt), cosf(f.helmTilt), 0}, ax{cosf(f.helmTilt), -sinf(f.helmTilt), 0};
-    for (int q = 0; q < 2; q++) {
-      float o = q ? 1.f : -1.f;
-      vec3 an{fx - (q ? 0 : .04f), fy, hip.z + o * .12f};
-      (q ? b.anR : b.anL) = an;
-      (q ? b.toeR : b.toeL) = an + norm(vec3{1, .25f, o * .15f}) * .15f;
-      (q ? b.upR : b.upL) = norm(vec3{-.25f, 1, 0});
-      (q ? b.kneeR : b.kneeL) = {.35f, 1, o * .22f};
-      float a = o * 1.10f + clampf(steer, -.55f, .55f);
-      vec3 h = ride ? hip + vec3{.26f, .11f, o * .08f} : f.helm + (e1 * cosf(a) + vec3{0, 0, sinf(a)}) * f.helmR - ax * .035f;
-      (q ? b.haR : b.haL) = h;
-      (q ? b.pmR : b.pmL) = ride ? vec3{0, -.07f, 0} : ax * .108f;
-      (q ? b.elbR : b.elbL) = {-.3f, -1, o * .7f};
-    }
-    const bool outside = left == (hip.z < 0);
-    if (raise > 0) {
-      // Work in the cabin frame. Hips stay in the seat, the free hand keeps its steering target.
-      const float sign = left ? -1.f : 1.f;
-      float angle = clampf(atan2f(sight.z * sign, sight.x), -.45f, 2.85f);
-      const float turn = sign * angle * raise, twist = turn * .35f;
-      b.spine = norm(lerp(b.spine, vec3{-.08f, .94f, sign * (outside ? .40f : .26f)}, raise));
-      b.shR = norm(projPlane({-sinf(twist), 0, cosf(twist)}, b.spine));
-      const float glance = turn * .82f;
-      b.look = norm(vec3{cosf(glance), lerp(-.06f, sight.y, raise), sinf(glance)});
-      // Clear the B pillar before swinging back. For the opposite window keep the arm inside.
-      const float out = outside ? sign*(width + .105f + std::max(0.f,sign*sight.z) * .245f) : hip.z + sign*.71f;
-      const float y = std::min(f.roofY - .18f, hip.y + .535f);
-      vec3 goal{hip.x + .055f + sight.x * (outside ? .285f : .32f), y + sight.y * .12f, out};
-      goal += (vec3{0,.032f,0} - sight * .048f) * recoil;
-      vec3 &hand = left ? b.haL : b.haR, &pm = left ? b.pmL : b.pmR;
-      hand = lerp(hand, goal, raise);
-      (left ? b.elbL : b.elbR) = lerp(left ? b.elbL : b.elbR, vec3{-.94f * sight.x,-.23f,sign * .64f}, raise);
-      pm = lerp(pm, norm(cross(sight, vec3{0,1,0})) * (-sign * .11f), raise);
-    }
-    Skel k = solveBody(b);
-    if (raise <= 0) return k;
-    auto *j = k.j;
-    // Keep the head inside the curved edge of the roof as the shoulder rolls out.
-    // Counter-lean at the neck and duck under the headliner, reserving room for headwear.
-    const vec3 hd = j[J_HEAD];
-    const float z = clampf(hd.z, -fabsf(hip.z)-.045f, fabsf(hip.z)+.045f);
-    const float duck = clampf(hd.y - (f.roofY - .232f), 0.f, .125f);
-    const vec3 shift = vec3{-.072f, -duck, z - hd.z} * raise;
-    j[J_NECK] += shift * .65f;
-    j[J_HEAD] += shift;
-    j[J_LOOK] += shift;
-    // Anchor the gripping fingers to the turning rim.
-    int shoulder = left ? J_SHR : J_SHL, palm = left ? J_PMR : J_PML;
-    vec3 &elbow = j[shoulder+1], &wrist = j[shoulder+2];
-    const vec3 rim = (left ? b.haR : b.haL) + ax * .035f;
-    const vec3 target = rim - norm(wrist-elbow) * .056f - ax * .024f;
-    wrist = lerp(wrist,target,raise);
-    elbow = ik2(j[shoulder],wrist,UARM,FARM,left ? b.elbR : b.elbL);
-    j[palm] = wrist + ax * .108f;
-    return k;
+    const gridlock_PedCabin frame{{hip.x,hip.y,hip.z}, {f.helm.x,f.helm.y,f.helm.z},
+                                  {sight.x,sight.y,sight.z}, f.helmR, f.helmTilt, f.floorY, f.roofY,
+                                  steer, raise, width, recoil, ride, left};
+    gridlock_PedSkeleton pose{};
+    bloodCall<grid_ped_passenger>(&pose,&frame);
+    return __builtin_bit_cast(Skel,pose);
   }
   static Look crewLook(uint32_t gen, int driver) {  // who drives this one: nothing that would not fit under a roof
     Rng r(gen * 7 + 3);
@@ -7926,24 +7861,12 @@ struct Garage {
   void remove(int i) {
     if (i >= 0) v[i].on = false;
   }
-  vec3 paintFor(int kind) {  // as in any street of 2002: silver, graphite, black and dark colours, a white one now and then
-    static const unsigned c[] = {0x1f3329, 0x9a9ea2, 0x1b2436, 0xbcbdba, 0x15161a, 0x5e1a1e, 0x34495f, 0x857d6e, 0x3f4347, 0x74797e},
-                          hot[] = {0xd8201a, 0xf2b01a, 0x1a4fd8, 0x101214, 0xf0f0ec, 0xf0641a, 0x1a9a4a};
-    if (kind == VK_CAB) return rgb(0xf2b21a);
-    if (kind == VK_POLICE || kind == VK_BUS) return rgb(0xeef0f2);
-    if (kind == VK_LIMO) return rgb(0x0c0d10);
-    if (honda(kind)) {  // half Milano Red, half model-specific colours
-      static const unsigned h[5][5] = {{0xececdc, 0xececdc, 0x101216, 0xb4b9be, 0xe9b70c},
-                                       {0xa4aaaf, 0xececec, 0x0d0f12, 0x173f9c, 0xf0bc0e},
-                                       {0xb2b7bb, 0x0c0d0f, 0xeceeec, 0xf0b60a, 0x1c2f5e},
-                                       {0xa9b4bf, 0xece8e4, 0x0e1013, 0x1a4a94, 0xa9b4bf},
-                                       {0x586e96, 0x586e96, 0x586e96, 0x26374c, 0x8e9eb8}};
-      const int c1 = r.i(10);
-      return rgb(c1 < 5 ? HONDA_RED : h[kind - VK_CIVIC][c1 - 5]);
-    }
-    if (kind == VK_CLASSIC) return rgb(0xffcc12);  // iconic GTA 6 sunburst golden yellow (paired with pearl-white lower flank)
-    if (kind == VK_SPORT || kind == VK_MUSCLE || kind >= VK_SPORTBIKE) return rgb(hot[r.i(7)]);
-    return rgb(c[r.i(10)]);
+  vec3 paintFor(int kind) {
+    static_assert(VK_PRELUDE_R == 15 && VK_CLASSIC == 16 && VK_SPORTBIKE == 17 && HONDA_RED == 0xc8160c);
+    gridlock_Rng state{r.s};
+    const auto paint = bloodCall<grid_traffic_paint>(&state, kind);
+    r.s = state.s;
+    return {paint.x, paint.y, paint.z};
   }
   int nearest(vec3 p, float maxD, const std::function<bool(const Vehicle &)> &ok = nullptr) const {  // by the distance to the body box
     int b = -1;
@@ -8239,7 +8162,10 @@ struct Fx {
   enum { DROP, VAPOUR, SPARK, LEAF, JET, SHEET, FLAME, MARK, SHADE, CRUMBS, BLOOD, STAIN };  // matches the particle shader
   std::vector<Particle> ps;
   Rng r{321};
+  // Channels 0..15 retain the original timing. High winter density computes
+  // channel 19, so give seasonal overflow its own fractional remainder.
   float acc[16] = {};
+  float extraSeason = 0;
   int ripI = 0;
   float trail = 0;
   struct Quad {
@@ -8276,6 +8202,7 @@ struct Fx {
   float live = -1, shown = -1, at = 0;
   bool past = false;
   std::vector<Particle> kept;  // live: newest moment simulated; at: the moment being simulated; past: a replay is running and the live particles are kept aside
+  static constexpr size_t glowLimit = 24;
   struct Glow {
     vec3 p, c;
     float r, t, life;
@@ -8544,7 +8471,7 @@ struct Fx {
         g = {lerp(g.p, p, .2f), lerp(g.c, c, .3f), std::max(g.r, rad), 0, life};
         return;
       }
-    if (glow.size() < 24) glow.push_back({p, c, rad, 0, life});
+    if (glow.size() < glowLimit) glow.push_back({p, c, rad, 0, life});
   }
 
   // ---- marks on the ground: tyre rubber, ruts, scorched road and foam. They carry their time, so a replay of the past does not show marks made later ----
@@ -8665,9 +8592,10 @@ struct Fx {
   }
 
   int rate(int k, float perSec, float dt) {
-    acc[k] += perSec * dt;
-    int n = (int)acc[k];
-    acc[k] -= n;
+    float &fraction = (unsigned(k) < 16) ? acc[k] : extraSeason;
+    fraction += perSec * dt;
+    int n = (int)fraction;
+    fraction -= n;
     return n;
   }
 
@@ -8748,16 +8676,20 @@ struct Fx {
     }
   }
   void sim(const Snap &s, float dt) {
-    for (auto &q : R.rip)
-      if (q.w > 0) {
-        q.z += dt;
-        q.w -= dt * .55f;
-      }
-    size_t ng = 0;
-    for (Glow &g : glow) {
-      g.t += dt;
-      if (g.t < g.life) glow[ng++] = g;
-    }
+    // One update for both the eight renderer ripples and the bounded fire-light list.
+    static_assert(sizeof(vec4) == sizeof(gridlock_FxRip) && sizeof(R.rip) == sizeof(gridlock_FxRip[8]));
+    static_assert(sizeof(Glow) == sizeof(gridlock_FxGlow) && offsetof(Glow, c) == offsetof(gridlock_FxGlow, cx)
+                  && offsetof(Glow, t) == offsetof(gridlock_FxGlow, t) && offsetof(Glow, life) == offsetof(gridlock_FxGlow, life));
+    static_assert(std::is_trivially_copyable_v<Glow> && std::is_trivially_copyable_v<vec4>);
+    gridlock_FxRip rings[8];
+    gridlock_FxGlow lights[glowLimit];
+    if (glow.size() > glowLimit) std::abort();
+    std::memcpy(rings, R.rip, sizeof rings);
+    if (!glow.empty()) std::memcpy(lights, glow.data(), glow.size() * sizeof(Glow));
+    const auto ng = bloodCall<grid_fx_glow>(rings, 8, lights, glow.size(), dt);
+    if (ng > glow.size()) std::abort();
+    std::memcpy(R.rip, rings, sizeof rings);
+    if (ng) std::memcpy(glow.data(), lights, ng * sizeof(Glow));
     glow.resize(ng);
     for (const Spout &q : spout)
       if (s.t > q.t && s.t < q.t + 45 && len(q.p - s.pos) < 110) {  // the main under a broken hydrant blows for a while
@@ -8863,82 +8795,72 @@ struct Fx {
     }
     if ((s.flags & SNF_BRAKE) && sp > 2)
       for (int i = rate(12, 30, dt); i > 0; i--) add(s.boardP, s.vel * .2f + r.dir() * .3f, .6f, .05f, .32f, {.72f, .68f, .62f}, .18f, VAPOUR, -.1f, 2);
+    if (ps.empty()) return;
+    using Row = gridlock_FxParticle;
+    using V = gridlock_DynamicsVec;
+    static_assert(VAPOUR == 1 && LEAF == 3 && FLAME == 6 && BLOOD == 10);
+    static_assert(std::is_standard_layout_v<Particle> && std::is_standard_layout_v<Row> &&
+                  std::is_trivially_copyable_v<Particle> && std::is_trivially_copyable_v<Row>);
+    static_assert(sizeof(vec3) == sizeof(V) && alignof(vec3) == alignof(V) && sizeof(vec3) == 3*sizeof(float) &&
+                  offsetof(vec3,x) == offsetof(V,x) && offsetof(vec3,y) == offsetof(V,y) && offsetof(vec3,z) == offsetof(V,z));
+    static_assert(sizeof(Particle) == sizeof(Row) && alignof(Particle) == alignof(Row) &&
+                  offsetof(Particle,p) == offsetof(Row,p) && offsetof(Particle,v) == offsetof(Row,v) &&
+                  offsetof(Particle,life) == offsetof(Row,life) && offsetof(Particle,max) == offsetof(Row,duration) &&
+                  offsetof(Particle,s0) == offsetof(Row,s0) && offsetof(Particle,s1) == offsetof(Row,s1) &&
+                  offsetof(Particle,c) == offsetof(Row,c) && offsetof(Particle,a) == offsetof(Row,a) &&
+                  offsetof(Particle,kind) == offsetof(Row,kind) && offsetof(Particle,grav) == offsetof(Row,grav) &&
+                  offsetof(Particle,drag) == offsetof(Row,drag) && offsetof(Particle,rot) == offsetof(Row,rot));
+    gridlock_FxWake wake{};
+    if (hero.veh >= 0 && hero.veh < VEH_MAX) {
+      const Vehicle &car = cars.v[hero.veh];
+      if (car.on && car.s().cls == VC_CAR)
+        wake = {{car.p.x,car.p.y,car.p.z}, {car.q.x,car.q.y,car.q.z,car.q.w}, car.s().half.x, len(car.v), dot(car.v,car.fwd())};
+    }
+    // Process contacts and compact in emission order. Beacons may extend ps beyond add()'s cap.
+    enum : uint8_t { Discard, Keep, Floor, Settle, Streak };
+    uint8_t action[5200];
     size_t n = 0;
-    for (auto &p : ps) {
-      p.life -= dt;
-      if (p.life <= 0) continue;
-      if (p.life > p.max) {
-        ps[n++] = p;
-        continue;
-      }
-      p.v.y -= p.grav * dt;
-      p.v *= expf(-p.drag * dt);
-      if (p.kind == LEAF) {
-        // Komorebi wake airflow (MIT, leafsim.js): passing fast cars lift settled leaves into dual counter-rotating trailing vortices.
-        const Vehicle *wakeCar = hero.veh >= 0 && cars.v[hero.veh].on ? &cars.v[hero.veh] : nullptr;
-        if (wakeCar && wakeCar->s().cls == VC_CAR) {
-          const float V = len(wakeCar->v);
-          if (V > 4.5f && len(p.p - wakeCar->p) < 14.f) {
-            const vec3 q = wakeCar->local(p.p);
-            const vec3 half = wakeCar->s().half;
-            const float s = -q.x - half.x;
-            if (fabsf(q.z) < 3.6f && q.y < 2.8f && s > -.6f && s < 11.5f) {
-              if (p.rot >= 100) p.rot -= 100, p.life = std::max(p.life, 2.8f);
-              const float ss = std::max(0.f, s), wide = .95f + .13f * ss, tall = .75f + .07f * ss;
-              const float body = expf(-(q.z * q.z) / (wide * wide)) * expf(-std::max(q.y - .35f, 0.f) * std::max(q.y - .35f, 0.f) / (tall * tall));
-              const float far = expf(-ss / 7.5f) * smooth(-.1f, .5f, ss + .2f);
-              const float fwd = dot(wakeCar->v, wakeCar->fwd());
-              vec3 a{fwd * .42f * body * far, V * .24f * body * expf(-ss / 3.f), 0.f};
-              for (int vi = 0; vi < 2; vi++) {
-                const float sd = vi ? -1.f : 1.f;
-                const float rz = q.z - sd * (.72f + .05f * ss), ry = q.y - (.52f + .05f * ss), r2 = rz * rz + ry * ry;
-                const float swirl = sd * V * .26f / (r2 + .16f) * expf(-r2 * .9f) * far;
-                a.z += ry * swirl;
-                a.y -= rz * swirl;
+    for (size_t base = 0; base < ps.size(); base += sizeof(action)) {
+      const size_t count = std::min(sizeof(action), ps.size() - base);
+      bloodCall<grid_fx_particles>(reinterpret_cast<Row *>(ps.data() + base), count, action, count, &wake, dt);
+      for (size_t i = 0; i < count; ++i) {
+        Particle &p = ps[base + i];
+        switch (action[i]) {
+          case Discard: continue;
+          case Keep: break;
+          case Streak:
+            if (!bloodOn || p.p.y < waterY(p.p.x,p.p.z)) continue;
+            if (p.v.y < 0) {
+              float h = W.ground(p.p.x,p.p.z,p.p.y+.10f-p.v.y*dt).y;
+              if (p.p.y <= h+.01f) {
+                if (!past && p.rot<2.f) stain({p.p.x,h,p.p.z},p.s0*(1.5f+p.rot),1,p.v);
+                continue;
               }
-              p.v += wakeCar->dir(a) * (dt * 4.2f);
             }
+            break;
+          case Settle: {
+            float g = W.ground(p.p.x, p.p.z, p.p.y + .1f).y + .012f;
+            if (p.p.y < g) {
+              p.p.y = g;
+              p.v = {0, 0, 0};
+              p.rot += 100;
+              p.life = std::min(p.life, 6.f);
+            }
+            break;
+          }
+          case Floor: {
+            float g = terrainY(p.p.x, p.p.z) + .02f;
+            if (p.p.y < g || p.p.y < waterY(p.p.x, p.p.z)) {
+              if (p.kind != SPARK) continue;
+              p.v.y = fabsf(p.v.y) * .4f;
+              p.p.y = std::max(p.p.y, g);
+            }
+            break;
           }
         }
-        if (p.rot >= 100) {
-          ps[n++] = p;
-          continue;
-        }
-        p.v.x += sinf(p.life * 3 + p.rot) * dt * 1.2f;
-        p.v.z += cosf(p.life * 2.6f + p.rot) * dt * 1.2f;
-        p.v.y = std::max(p.v.y, -.9f);
+        if (n != base + i) ps[n] = p;
+        ++n;
       }
-      p.p += p.v * dt;
-      if (p.kind == BLOOD) {
-        if (!bloodOn || p.p.y < waterY(p.p.x,p.p.z)) continue;
-        if (p.v.y < 0) {
-          float h=W.ground(p.p.x,p.p.z,p.p.y+.10f-p.v.y*dt).y;
-          if (p.p.y <= h+.01f) {
-            if (!past && p.rot<2.f) stain({p.p.x,h,p.p.z},p.s0*(1.5f+p.rot),1,p.v);
-            continue;
-          }
-        }
-        ps[n++]=p;
-        continue;
-      }
-      if (p.kind == LEAF && p.p.y < 2) {
-        float g = W.ground(p.p.x, p.p.z, p.p.y + .1f).y + .012f;
-        if (p.p.y < g) {
-          p.p.y = g;
-          p.v = {0, 0, 0};
-          p.rot += 100;
-          p.life = std::min(p.life, 6.f);
-        }
-      }  // settled leaves lie flat
-      if (p.kind != VAPOUR && p.kind != LEAF && p.kind != FLAME) {
-        float g = terrainY(p.p.x, p.p.z) + .02f;
-        if (p.p.y < g || p.p.y < waterY(p.p.x, p.p.z)) {
-          if (p.kind != SPARK) continue;
-          p.v.y = fabsf(p.v.y) * .4f;
-          p.p.y = std::max(p.p.y, g);
-        }
-      }
-      ps[n++] = p;
     }
     ps.resize(n);
   }
@@ -10974,90 +10896,76 @@ static bool carNear(const Vehicle &c, vec3 p, float r) {
   return c.on && fabsf(d.x) < R && fabsf(d.z) < R && fabsf(d.y) < R + 1;
 }
 static vec3 carVel(const Vehicle &c, vec3 at) { return c.v + cross(c.w, at - c.cg()); }
-// Pushes a ball out of a body. Returns the depth, 0 when it does not touch; n is the way out in the world.
-static float carBall(const Vehicle &c, vec3 at, float r, vec3 &n) {
-  const VehSpec &s = c.s();
-  vec3 l = c.local(at), h = s.half;
-  float top = bodyTop(c.kind, clampf(l.x, -h.x, h.x)), bot = s.cy - h.y, hz = s.cls == VC_CAR ? h.z : h.z * .6f;
-  vec3 q{clampf(l.x, -h.x, h.x), clampf(l.y, bot, top), clampf(l.z, -hz, hz)}, d = l - q;
-  float e = len(d);
-  if (e >= r) return 0;
-  if (e > 1e-4f) {
-    n = c.dir(d / e);
-    return r - e;
-  }
-  float px = h.x - fabsf(l.x), pz = hz - fabsf(l.z), py = top - l.y;
-  if (py < pz && py < px) {
-    n = c.up();
-    return py + r;
-  }
-  if (pz < px) {
-    n = c.right() * sgn(l.z);
-    return pz + r;
-  }
-  n = c.fwd() * sgn(l.x);
-  return px + r;
-}
-static float carRay(const Vehicle &c, vec3 o, vec3 d, float best) {  // distance along a ray to a body, or best
-  const VehSpec &s = c.s();
-  vec3 a = c.local(o), v = qrot(qconj(c.q), d), h = s.half;
-  bool car = s.cls == VC_CAR;
-  float belt = boxTop(c.kind, h.x), hi = s.cy + h.y, bot = s.cy - h.y;
-  auto box = [&](vec3 lo, vec3 up) {
-    float t0 = 0, t1 = best;
-    const float A[] = {a.x, a.y, a.z}, V[] = {v.x, v.y, v.z}, L[] = {lo.x, lo.y, lo.z}, U[] = {up.x, up.y, up.z};
-    for (int i = 0; i < 3; i++) {
-      if (fabsf(V[i]) < 1e-6f) {
-        if (A[i] < L[i] || A[i] > U[i]) return;
-        continue;
-      }
-      float x = (L[i] - A[i]) / V[i], y = (U[i] - A[i]) / V[i];
-      if (x > y) std::swap(x, y);
-      t0 = std::max(t0, x);
-      t1 = std::min(t1, y);
+// Ray boxes are immutable per model. The outline measured by CarArt can
+// arrive later, so ball and floor tests borrow it at the time of the query.
+struct CarQueryCatalog {
+  gridlock_CarQueryShape shape[VK_N]{};
+  CarQueryCatalog() {
+    static_assert(VK_N == 21 && VK_SPORTBIKE == 17 && VK_BUS == 10 && VK_TRUCK == 9 && VK_VAN == 8 &&
+                  VK_LIMO == 6 && VK_SUV == 5 && VK_COMPACT == 2 && VK_CIVIC == 11);
+    for (int k = 0; k < VK_N; ++k) {
+      const auto &s = VEH[k];
+      shape[k].half = {s.half.x,s.half.y,s.half.z};
+      shape[k].cy = s.cy;
     }
-    if (t0 <= t1) best = std::min(best, t0);
-  };
-  box({-h.x, bot, car ? -h.z : -h.z * .6f}, {h.x, car ? belt : hi, car ? h.z : h.z * .6f});
-  if (car && hi - belt > .1f) {
-    float f = h.x, b = -h.x;
-    while (f > 0 && boxTop(c.kind, f) < hi - .15f) f -= .08f;
-    while (b < 0 && boxTop(c.kind, b) < hi - .15f) b += .08f;
-    box({b, belt - .05f, -h.z * .86f}, {f, hi, h.z * .86f});
+    bloodCall<grid_car_query_shapes>(shape, VK_N);
   }
-  return best;
+  static const gridlock_CarQueryShape *models() {
+    static const CarQueryCatalog catalog;
+    return catalog.shape;
+  }
+  static const gridlock_CarQueryLine *lines() {
+    using Line = gridlock_CarQueryLine;
+    static_assert(std::is_standard_layout_v<Line> && std::is_trivially_copyable_v<Line>);
+    static_assert(sizeof(Line) == sizeof(carLine[0]) && alignof(Line) == alignof(float) && offsetof(Line, sample) == 0);
+    return reinterpret_cast<const Line *>(carLine);
+  }
+  static gridlock_CarQueryPose pose(const Vehicle &c, float along = 0) {
+    return {{c.p.x,c.p.y,c.p.z}, {c.q.x,c.q.y,c.q.z,c.q.w}, c.kind, c.id, along};
+  }
+  static gridlock_CarQueryHit ray(const gridlock_CarQueryPose *rows, int count, vec3 o, vec3 d, float best) {
+    const gridlock_DynamicsVec at{o.x,o.y,o.z}, dir{d.x,d.y,d.z};
+    return bloodCall<grid_cars_ray>(rows, count, models(), VK_N, &at, &dir, best);
+  }
+};
+// Pushes a ball out of a body. A miss leaves the caller's normal untouched.
+static float carBall(const Vehicle &c, vec3 at, float r, vec3 &n) {
+  const auto body = CarQueryCatalog::pose(c);
+  const gridlock_DynamicsVec p{at.x,at.y,at.z};
+  const auto hit = bloodCall<grid_car_ball>(&body, CarQueryCatalog::models()+c.kind, CarQueryCatalog::lines(), VK_N, &p, r);
+  if (hit.touch) n = {hit.normal.x,hit.normal.y,hit.normal.z};
+  return hit.depth;
+}
+static float carRay(const Vehicle &c, vec3 o, vec3 d, float best) {
+  const auto body = CarQueryCatalog::pose(c);
+  return CarQueryCatalog::ray(&body, 1, o, d, best).value;
 }
 static float carsRay(vec3 o, vec3 d, float best, int *who = nullptr, int skip = -1) {
-  for (auto &c : cars.v) {
+  gridlock_CarQueryPose rows[VEH_MAX];
+  int count = 0;
+  for (const auto &c : cars.v) {
     if (!c.on || c.id == skip) continue;
     vec3 e = c.p - o;
     float t = dot(e, d), R = c.s().half.x + 1.5f;
     if (t < -R || t > best + R || dot(e, e) - t * t > R * R) continue;
-    float h = carRay(c, o, d, best);
-    if (h < best) {
-      best = h;
-      if (who) *who = c.id;
-    }
+    rows[count++] = CarQueryCatalog::pose(c, t);
   }
-  return best;
+  if (!count) return best;
+  const auto hit = CarQueryCatalog::ray(rows, count, o, d, best);
+  if (who && hit.value < best) *who = hit.id;
+  return hit.value;
 }
-static float carsGround(vec3 p, float yMax, int *who, int skip = -1) {  // top of the highest body under a point and not above yMax, else far below
-  float y = -1e9f;
-  for (auto &c : cars.v)
-    if (c.id != skip && carNear(c, p, .1f) && c.s().cls == VC_CAR) {
-      float o = c.p.y + 6, t = carRay(c, {p.x, o, p.z}, {0, -1, 0}, 12), h;
-      if (t >= 12) continue;
-      if (c.up().y > .85f) {
-        vec3 l = c.local({p.x, o - t, p.z});
-        h = c.at({l.x, bodyTop(c.kind, l.x), l.z}).y;
-      } else
-        h = o - t;
-      if (h <= yMax && h > y) {
-        y = h;
-        if (who) *who = c.id;
-      }
-    }
-  return y;
+static float carsGround(vec3 p, float yMax, int *who, int skip = -1) {
+  gridlock_CarQueryPose rows[VEH_MAX];
+  int count = 0;
+  for (const auto &c : cars.v)
+    if (c.id != skip && carNear(c, p, .1f) && c.s().cls == VC_CAR)
+      rows[count++] = CarQueryCatalog::pose(c);
+  if (!count) return -1e9f;
+  const gridlock_DynamicsVec at{p.x,p.y,p.z};
+  const auto hit = bloodCall<grid_cars_ground>(rows, count, CarQueryCatalog::models(), VK_N, CarQueryCatalog::lines(), VK_N, &at, yMax);
+  if (who && hit.value > -1e9f) *who = hit.id;
+  return hit.value;
 }
 
 // What the trunk and the arms do between the hit and the fall, three ways for every place a bullet can strike. After Vibe (fall_reaction.h, MIT).
@@ -11216,28 +11124,6 @@ struct Ragdoll {
     }
     if (len(wall) > .5f) wallD = dot(p[J_CHEST], wall) - near_, poise = std::max(poise, .9f), kneel = 0, style = DIE_KNEES;
   }
-  // Against the wall: the trunk leans on it and slips down slowly, until he sits.
-  void slump() {
-    static const struct { int j; float gap; } T[] = {{J_CHEST, .16f}, {J_NECK, .15f}, {J_PELVIS, .20f}, {J_HIPL, .20f}, {J_HIPR, .20f}};
-    if (t > .9f && (p[J_CHEST].y - p[J_PELVIS].y < .03f || fabsf(dot(p[J_CHEST], wall) - wallD - .16f) > .30f)) {  // slipped off: from here on he just lies there
-      wall = {0, 0, 0}, slipT = t;
-      return;
-    }
-    const float k = smooth(.10f, .6f, t) * lerp(1.f, .22f, smooth(2.2f, 3.6f, t));  // once he sits he just stays leaning there: left alone he would fold over his legs and roll on over the head
-    for (const auto &o : T) {
-      const float off = dot(p[o.j], wall) - wallD - o.gap;
-      const vec3 d = wall * (-clampf(off, -.3f, .3f) * .07f * k);
-      p[o.j] += d, q[o.j] += d * .85f;
-      const float fall = q[o.j].y - p[o.j].y;
-      if (fall > 0 && off < .12f) q[o.j].y -= fall * .16f * k;  // cloth on brick
-    }
-    auto draw = [&](int j, vec3 to, float s) { const vec3 d = (to - p[j]) * (s * k); p[j] += d, q[j] += d * .85f; };
-    const vec3 along{-wall.z, 0, wall.x};
-    for (int i = 0; i < J_SOL; i++) q[i] += along * (dot(p[i] - q[i], along) * .22f * k);
-    draw(J_CHEST, p[J_CHEST] + along * dot(p[J_PELVIS] - p[J_CHEST], along) + vec3{0, p[J_PELVIS].y + L[0] * .96f - p[J_CHEST].y, 0}, .09f);
-    draw(J_NECK, p[J_NECK] + along * dot(p[J_CHEST] - p[J_NECK], along) + vec3{0, p[J_CHEST].y + L[1] * .9f - p[J_NECK].y, 0}, .08f);
-    if (t < 3.f) for (int h : {(int)J_HIPL, (int)J_HIPR}) draw(h + 1, p[h] + wall * .40f + vec3{0, .10f, 0}, .012f), draw(h + 2, p[h] + wall * .72f + vec3{0, -.2f, 0}, .012f);  // his feet slide away from it
-  }
   void stand(float dt) {
     const float e = t / poise, firm = 1 - smooth(.60f, 1.f, e);
     const FallTake &how = FALLS[take];
@@ -11388,80 +11274,7 @@ struct Ragdoll {
       for (int j : {(int)J_CHEST, (int)J_NECK, (int)J_HEAD, (int)J_SHL, (int)J_SHR})
         if (const float vy = p[j].y - q[j].y; vy < 0) q[j].y += vy * (.09f * held);
   }
-  // On the ground pain draws him together before the strength leaves him: over on his side, knees up, back bent round the wound. Two in three do so,
-  // the others stay as they came down; a shot in the head leaves nothing to do it with.
-  bool curls() const { return shot && t > down() && manner == MN_NONE && tone > .25f && poise > 0 && fmodf(weak[0] * 13 + weak[1] * 5, 1) < .66f; }
-  float curled() const { const float s = t - down(); return curls() ? smooth(.7f, 1.5f, s) * (1 - smooth(4.2f, 5.6f, s)) : 0.f; }
   float drawn = 0;  // how far he is drawn together just now
-  void curl() {
-    drawn = 0;
-    float low_ = 1e9f;
-    for (int i = 0; i < J_SOL; i++) low_ = std::min(low_, p[i].y);
-    const float k = curled() * (1 - smooth(.17f, .26f, p[J_PELVIS].y - low_));  // with his seat still up, knees drawn in would keep it there
-    if (k <= 0 || lies < 3) return;
-    drawn = k;
-    still = 0;  // he is not done yet
-    vec3 was;
-    for (int i = 0; i < J_SOL; i++) was += p[i] * (1.f / J_SOL);
-    vec3 r, u, f;
-    axes(r, u, f);
-    const float low = r.y < -.15f ? 1.f : r.y > .15f ? -1.f : weak[0] < weak[1] ? 1.f : -1.f;  // 1: onto his right side
-    auto draw = [&](int j, vec3 to, float m) { const vec3 d = to - p[j]; const float l = len(d); const vec3 e = d * (m * k * std::min(1.f, .15f / std::max(l, .01f))); p[j] += e, q[j] += e * .93f; };
-    for (int l : {(int)J_SHL, (int)J_HIPL}) {
-      const float d = (len(p[l] - p[l + 3]) * .92f * low - (p[l].y - p[l + 3].y)) * .05f * k;
-      p[l].y += d, q[l].y += d * .93f, p[l + 3].y -= d, q[l + 3].y -= d * .93f;
-    }
-    for (int h = 0; h < 2; h++) {
-      const int hip = h ? J_HIPR : J_HIPL;
-      const bool top = (h == 0) == (low > 0);
-      const vec3 fw = norm(flat(f) + vec3{1e-4f, 0, 0}), kn = p[hip] + norm(fw * (top ? .95f : .62f) - u * (top ? .45f : .75f)) * L[17];
-      draw(hip + 1, {kn.x, std::min(kn.y, p[hip].y + .02f), kn.z}, .020f);
-      const vec3 an = p[hip + 1] - norm(fw * (top ? .55f : .75f) + u * .75f) * L[17];
-      draw(hip + 2, {an.x, std::min(an.y, p[hip + 1].y), an.z}, .016f);
-    }
-    draw(J_NECK, p[J_CHEST] + norm(u + f * .42f) * L[1], .020f);
-    draw(J_HEAD, p[J_NECK] + norm(u + f * .75f) * len(p[J_HEAD] - p[J_NECK]), .012f);
-    for (int i = 0; i < J_SOL; i++) was -= p[i] * (1.f / J_SOL);
-    for (int i = 0; i < J_SOL; i++) p[i] += flat(was), q[i] += flat(was);  // drawing himself together takes him nowhere
-  }
-  // How the limbs come to lie: thrown wide, bent under, one leg across, never twice the same. Angles in degrees in the plane of the ground.
-  struct Sprawl {
-    float arm[2], elbow[2], leg[2], knee[2];  // arm: from the feet outwards up to the head, leg: outwards; elbow and knee: how far they are bent; slack side first
-  };
-  void sprawl(float since) {
-    static const Sprawl HOW[] = {
-        {{150, 40}, {70, 35}, {38, 4}, {85, 8}},    // one arm over the head, one knee fallen outwards
-        {{88, 100}, {15, 75}, {14, 24}, {12, 55}},  // arms flung out
-        {{35, 128}, {95, 20}, {-12, 16}, {30, 5}},  // one leg across the other
-        {{112, 62}, {100, 60}, {46, 20}, {110, 45}},  // both knees out
-        {{20, 75}, {25, 110}, {8, 34}, {5, 95}},    // half on one arm
-    };
-    if (lies < 2 || since > 2.2f || curls() || len(wall) > .5f) return;
-    const float k = smooth(.05f, .35f, since) * (1 - smooth(1.3f, 2.2f, since));
-    if (k <= 0) return;
-    const Sprawl &w = HOW[std::min(4, (int)(fmodf(weak[0] * 17 + weak[1] * 29, 1.f) * 5))];
-    vec3 r, u, f;
-    axes(r, u, f);
-    const vec3 U0 = norm(flat(u) + vec3{1e-4f, 0, 0}), R0 = norm(flat(p[J_SHR] - p[J_SHL]) + flat(r) * .01f);
-    if (fabsf(u.y) > .6f || fabsf(dot(U0, R0)) > .7f || len(flat(p[J_SHR] - p[J_SHL])) < .16f) return;  // still upright, or on edge
-    const int clutch = soreT >= 0 && tone > .25f ? (len(p[J_HAL] - p[J_CHEST]) < len(p[J_HAR] - p[J_CHEST]) ? 0 : 1) : -1;
-    auto lay = [&](int j, vec3 to, float m) {
-      vec3 d = flat(to - p[j]);
-      if (const float l = len(d); l > .20f) d *= .20f / l;
-      p[j] += d * (m * k), q[j] += d * (m * k * .9f);  // moved, not thrown
-    };
-    for (int h = 0; h < 2; h++) {
-      const int e = slack(h) ? 0 : 1, sh = h ? J_SHR : J_SHL, hip = h ? J_HIPR : J_HIPL;
-      const vec3 out = R0 * (h ? 1.f : -1.f);
-      auto at = [&](float deg) { return U0 * -cosf(deg * PI / 180) + out * sinf(deg * PI / 180); };
-      if (h != clutch) {
-        const vec3 el = p[sh] + at(w.arm[e]) * len(p[sh + 1] - p[sh]);
-        lay(sh + 1, el, .045f), lay(sh + 2, el + at(w.arm[e] + w.elbow[e]) * len(p[sh + 2] - p[sh + 1]), .045f);
-      }
-      const vec3 kn = p[hip] + at(w.leg[e]) * len(p[hip + 1] - p[hip]);
-      lay(hip + 1, kn, .030f), lay(hip + 2, kn + at(w.leg[e] - w.knee[e]) * len(p[hip + 2] - p[hip + 1]), .030f);
-    }
-  }
   static int above(int i) {  // the joint a limb hangs from, -1: part of the trunk
     static const int8_t A[J_SOL] = {-1, -1, -1, J_NECK, J_HEAD, -1, J_SHL, J_ELL, -1, J_SHR, J_ELR, -1, J_HIPL, J_KNL, -1, J_HIPR, J_KNR, J_ANL, J_ANR};
     return A[i];
@@ -11494,58 +11307,34 @@ struct Ragdoll {
           }
       }
     }
-    if (sits) slump();
-    else {
-      guard();
-      curl();
-      if (shot && t > down()) sprawl(lain);
-    }
-    const float legs = (t > poise && (sits || t < down()) ? 0.f : .017f) * tone * expf(-since * 1.1f), arms = .015f * tone * expf(-since * .8f), neck = .036f * tone * expf(-since * .7f);
-    vec3 r, u, f;
-    axes(r, u, f);
-    if (shot)  // a leg without strength is heavy: it does not kick into the air when he lands
-      for (int i : {(int)J_KNL, (int)J_KNR, (int)J_ANL, (int)J_ANR, (int)J_TOEL, (int)J_TOER})
-        if (p[i].y > q[i].y && p[i].y > p[J_PELVIS].y + .02f) q[i].y = p[i].y;
-    if (const float since = lain; since > .95f && !sits) {  // nobody limp stays on his knees: he tips over to his weaker side
-      float low = 1e9f;
-      for (int i = 0; i < J_SOL; i++) low = std::min(low, p[i].y);
-      if (p[J_PELVIS].y - low > .19f) {
-        heap = true;
-        const bool turn = (int)((since - .95f) / 1.4f) & 1;  // a wall on that side: after a while the other one
-        const vec3 over_ = norm(flat(r)) * ((weak[0] < weak[1]) != turn ? -1.f : 1.f), d = over_ * (.0013f * (1 + std::min(3.f, since - .95f)) * (1 - smooth(.25f, .7f, dot(vel(), over_))));  // tipped over, not pushed along the street
-        for (int i : {(int)J_PELVIS, (int)J_HIPL, (int)J_HIPR}) p[i] += d;
-        for (int i : {(int)J_KNL, (int)J_KNR, (int)J_ANL, (int)J_ANR}) p[i] -= d * .75f;
-      }
-    }
-    for (int i = 0; i < J_SOL; i++) {
-      const int a = above(i);
-      if (a < 0) continue;
-      const bool leg = i >= J_HIPL;
-      const float k = leg ? legs * weak[i == J_KNR || i == J_ANR || i == J_TOER] : i < J_SHL ? neck : arms;
-      const vec3 d = p[a] + r * keep[i].x + u * keep[i].y + f * keep[i].z - p[i];
-      p[i] += d * (k * .6f), q[i] += d * (k * .25f);  // part of it does not turn into speed: muscles brake as well
-      p[a] -= d * (k * .4f), q[a] -= d * (k * .15f);
-    }
-    const float hurts = bleed >= .010f ? 40.f : 1.f + down() + 2 * tone;  // bleeding out: keeps clutching the wound until consciousness fades
-    const float bleedStrength = bleed >= .010f ? smooth(.06f, .36f, blood) : 1.f;
-    if (soreT >= 0 && t - soreT < hurts && tone > .25f && bleedStrength > .05f) {
-      const bool limbWound = woundJ >= J_SHL && woundJ < J_SOL;
-      const vec3 at = limbWound ? p[woundJ] : (p[J_CHEST] + r * sore.x + u * sore.y + f * sore.z);
-      const bool rightArmHit = woundJ == J_SHR || woundJ == J_ELR || woundJ == J_HAR;
-      const bool leftArmHit = woundJ == J_SHL || woundJ == J_ELL || woundJ == J_HAL;
-      const int h = rightArmHit ? J_HAL : leftArmHit ? J_HAR : (len(p[J_HAL] - at) < len(p[J_HAR] - at) ? J_HAL : J_HAR);
-      vec3 d = at - p[h];
-      if (const float l = len(d); l > .32f) d *= .32f / l;
-      const float fl = flinchT >= 0 ? expf(-std::max(0.f, t - flinchT) * 4.5f) : 0.f;
-      const float wReach = bleed >= .010f ? bleedStrength * (.65f + .35f * fl) : (1 - (t - soreT) / hurts);
-      d *= wReach;
-      p[h] += d * .026f, q[h] += d * .012f, p[J_CHEST] -= d * .005f;
-      if (woundJ >= J_HIPL && woundJ < J_SOL) {  // leg/foot wound: draw the injured knee slightly up in pain
-        const int kn = (woundJ == J_HIPL || woundJ == J_KNL || woundJ == J_ANL || woundJ == J_TOEL) ? J_KNL : J_KNR;
-        vec3 pull = (p[J_CHEST] - p[kn]) * (.010f * wReach * (.45f + .55f * fl));
-        p[kn] += pull, q[kn] += pull * .4f;
-      }
-    }
+    if (!sits) guard();
+    // The remaining posture updates share the same 19 positions and history.
+    // The weaker side uses the first set of angles in each resting pose.
+    static const gridlock_FallRest HOW[] = {
+        {{150, 40}, {70, 35}, {38, 4}, {85, 8}},    // one arm over the head, one knee fallen outwards
+        {{88, 100}, {15, 75}, {14, 24}, {12, 55}},  // arms flung out
+        {{35, 128}, {95, 20}, {-12, 16}, {30, 5}},  // one leg across the other
+        {{112, 62}, {100, 60}, {46, 20}, {110, 45}},  // both knees out
+        {{20, 75}, {25, 110}, {8, 34}, {5, 95}},    // half on one arm
+    };
+    static const auto parents = [] {
+      std::array<int, J_SOL> ids{};
+      for (int i = 0; i < J_SOL; ++i) ids[i] = above(i);
+      return ids;
+    }();
+    using Point = gridlock_DynamicsVec;  // layout checked in step()
+    const gridlock_FallMuscleFrame frame{t, since, lain, down(), poise, wallD, tone,
+        {weak[0], weak[1]}, lies, __builtin_bit_cast(Point, sore), soreT, flinchT, blood,
+        bleed, woundJ, shot, sits, manner == MN_NONE};
+    gridlock_FallAttitude state{__builtin_bit_cast(Point, wall), slipT, drawn, still, heap};
+    bloodCall<grid_fall_muscles>(reinterpret_cast<Point *>(p), J_SOL, reinterpret_cast<Point *>(q), J_SOL,
+        reinterpret_cast<const Point *>(keep), J_SOL, parents.data(), parents.size(), L, 33,
+        HOW, sizeof(HOW) / sizeof(*HOW), &frame, &state);
+    wall = __builtin_bit_cast(vec3, state.wall);
+    slipT = state.slip;
+    drawn = state.drawn;
+    still = state.still;
+    heap = state.raised;
   }
   Skel lie;  // slam: hardest knock so far, m/s. skip: a vehicle that is ignored for the first moments. foot, yaw: where he stands up
   static const int (*bones())[2] {
@@ -11669,23 +11458,18 @@ struct Ragdoll {
     broken = manner == MN_LEG;
   }
   void climb(float dt) {
-    static const float ALONG[J_SOL] = {1.05f, 1.45f, 1.62f, 1.76f, 1.92f, 1.52f, 1.72f, 1.95f, 1.52f, 1.72f, 1.95f, 1.02f, .62f, .24f, 1.02f, .62f, .24f, .10f, .10f};
-    const vec3 side{-out_.z, 0, out_.x}, seat = from_[J_PELVIS];
+    using Point = gridlock_DynamicsVec;
+    const auto seat = __builtin_bit_cast(Point, from_[J_PELVIS]);
+    const auto outward = __builtin_bit_cast(Point, out_);
     exitT += dt;
-    for (int i = 0; i < J_SOL; i++) {
-      const bool arm = i == J_ELL || i == J_HAL || i == J_ELR || i == J_HAR, leg = i >= J_HIPL && i != J_HIPR;
-      const float late = arm ? 0.f : i < J_HIPL && i != J_PELVIS ? .25f : leg ? .95f : .6f, u = smooth(0, 1, (exitT - late) / 2.4f);
-      const bool right = i == J_SHR || i == J_ELR || i == J_HAR || i == J_HIPR || i == J_KNR || i == J_ANR || i == J_TOER;
-      const float wide = i <= J_LOOK ? 0.f : (right ? 1.f : -1.f) * (arm ? .24f : i < J_HIPL ? .17f : .11f);
-      vec3 to = flat(seat) + out_ * ALONG[i] + side * wide;
-      to.y = W.ground(to.x, to.z, seat.y + .5f).y + (i == J_LOOK ? .10f : .09f);
-      vec3 mid = lerp(flat(from_[i]), flat(to), .5f);
-      mid.y = std::max(from_[i].y, sillY + .55f) - (arm ? .10f : 0.f);  // over the sill, not through it
-      const vec3 at = lerp(lerp(from_[i], mid, u), lerp(mid, to, u), u) + vec3{0, .02f * sinf(exitT * 5.5f) * u * (1 - u) * 4, 0};
-      q[i] = p[i], p[i] = lerp(p[i], at, .35f);
-      q[i] = p[i] - (p[i] - q[i]) * .5f;
+    Point targets[J_SOL];
+    bloodCall<grid_fall_exit_targets>(targets, J_SOL, &seat, &outward);
+    for (auto &point : targets) point.y = W.ground(point.x, point.z, point.y).y;
+    if (bloodCall<grid_fall_exit_arc>(reinterpret_cast<Point *>(p), J_SOL, reinterpret_cast<Point *>(q), J_SOL,
+                                      reinterpret_cast<const Point *>(from_), J_SOL, targets, J_SOL, sillY, exitT)) {
+      exitT = -1;
+      lastShot = t;
     }
-    if (exitT > 3.5f) exitT = -1, lastShot = t;
   }
   static vec3 neckTurn(const vec3 *p, float l) {  // no head turns further than a neck allows, whatever pulls at it: at most 82 degrees off the way the chest faces, as when one lies on his belly with a cheek on the road
     const vec3 f = norm(cross(p[J_NECK] - p[J_CHEST], p[J_SHR] - p[J_SHL])), d = norm(p[J_LOOK] - p[J_HEAD]);
@@ -11694,10 +11478,6 @@ struct Ragdoll {
     vec3 s = d - f * c;
     if (len(s) < .05f) s = norm(p[J_SHR] - p[J_SHL]);
     return p[J_HEAD] + (f * .139f + norm(s) * .990f) * l - p[J_LOOK];
-  }
-  void neck() {
-    const vec3 go = neckTurn(p, L[3]);
-    p[J_LOOK] += go, q[J_LOOK] += go;
   }
   void draw(int j, vec3 to, float k) {
     const Ground g = W.ground(to.x, to.z, p[j].y + .3f);
@@ -11826,80 +11606,24 @@ struct Ragdoll {
   static constexpr float TAPE_V = 15 * 1.3f;  // rows a second
   float upFor() const { return tape < 0 ? 1.30f : (getups::COUNT[tape] - 1 - tapeAt) / TAPE_V + .25f; }
   bool standing() const { return upT > upFor(); }
-  static void takeUp(int c, bool mirror, float row, vec3 *o) {
-    row = clampf(row, 0, (float)getups::COUNT[c] - 1);
-    const int a = (int)row, b = std::min(a + 1, getups::COUNT[c] - 1);
-    static const int M[21] = {0, 1, 2, 3, 4, 8, 9, 10, 5, 6, 7, 14, 15, 16, 11, 12, 13, 18, 17, 20, 19};
-    const short *u = getups::DATA[getups::FIRST[c] + a], *v = getups::DATA[getups::FIRST[c] + b];
-    for (int i = 0; i < 21; i++) {
-      const int j = (mirror ? M[i] : i) * 3;
-      o[i] = lerp(vec3{(float)u[j], (float)u[j + 1], (float)u[j + 2]}, vec3{(float)v[j], (float)v[j + 1], (float)v[j + 2]}, row - a) * .001f;
-      if (mirror) o[i].z = -o[i].z;
-    }
-  }
-  static vec3 turnBy(vec3 v, float a) { return {v.x * cosf(a) - v.z * sinf(a), v.y, v.x * sinf(a) + v.z * cosf(a)}; }
   void pickTape(float floor) {
-    float best = 1e9f;
-    tapeK = (len(lie.j[J_HIPL] - lie.j[J_KNL]) + len(lie.j[J_KNL] - lie.j[J_ANL]) + ANKLE) / .895f;
-    auto heavy = [](int i) { return i == J_PELVIS || i == J_CHEST ? 2.f : i == J_LOOK || i == J_HAL || i == J_HAR || i >= J_TOEL ? .4f : 1.f; };
-    vec3 o[21];
-    for (int c = 0; c < getups::CLIPS; c++)
-      for (int row = 0; row < getups::COUNT[c] * 42 / 100; row += 2)
-        for (int m = 0; m < 2; m++) {
-          takeUp(c, m, (float)row, o);
-          vec3 a, b;
-          float n = 0, co = 0, si = 0, e = 0;
-          for (int i = 0; i <= J_TOER; i++) a += o[i] * (tapeK * heavy(i)), b += lie.j[i] * heavy(i), n += heavy(i);
-          a = a / n, b = b / n;
-          for (int i = 0; i <= J_TOER; i++) {
-            const vec3 u = o[i] * tapeK - a, v = lie.j[i] - b;
-            co += heavy(i) * (u.x * v.x + u.z * v.z), si += heavy(i) * (u.x * v.z - u.z * v.x);
-          }
-          const float w = atan2f(si, co);
-          for (int i = 0; i <= J_TOER; i++) {
-            const vec3 u = turnBy(o[i] * tapeK - a, w) - flat(lie.j[i] - b);
-            const float h = o[i].y * tapeK - (lie.j[i].y - floor);
-            e += heavy(i) * (dot(flat(u), flat(u)) + 1.6f * h * h);
-          }
-          e = sqrtf(e / n) + row * .0005f;
-          if (e < best) best = e, tape = c, flip = m, tapeAt = (float)row, tapeYaw = w, tapeP = flat(b) - flat(turnBy(a, w));
-        }
-    takeUp(tape, flip, 1e6f, o);
-    const vec3 r = turnBy(o[J_HIPR] - o[J_HIPL], tapeYaw);
-    yaw = atan2f(-r.x, r.z);
-    foot = tapeP + flat(turnBy((o[J_ANL] + o[J_ANR]) * (.5f * tapeK), tapeYaw)), foot.y = p[J_PELVIS].y;
+    static_assert(getups::ROW == 63 && sizeof(short) == 2);
+    const auto picked = bloodCall<grid_fall_select>(
+        reinterpret_cast<const gridlock_DynamicsVec *>(lie.j), J_SOL, floor, p[J_PELVIS].y,
+        getups::FIRST, getups::CLIPS, getups::COUNT, getups::CLIPS,
+        getups::DATA[0], sizeof(getups::DATA) / sizeof(short));
+    tape = picked.clip, flip = picked.mirror, tapeAt = picked.row, tapeYaw = picked.angle, tapeK = picked.scale;
+    tapeP = __builtin_bit_cast(vec3, picked.origin);
+    foot = __builtin_bit_cast(vec3, picked.foot), yaw = picked.yaw;
   }
   Skel tapeSkel(const Look &l) const {
-    const Skel ref = clipSkel(foot, yaw, CL_UPFRONT, 9, l);
-    vec3 o[21];
-    takeUp(tape, flip, tapeAt + upT * TAPE_V, o);
-    Skel w, k;
-    const float go = smooth(.05f, .65f, upT / upFor());
-    for (int i = 0; i < 21; i++) (i < 19 ? w.j[i] : w.j[i == 19 ? J_PML : J_PMR]) = turnBy(o[i] * tapeK, tapeYaw) + tapeP + aside_ * go + vec3{0, foot.y, 0};
-    for (int s = 0; s < 2; s++) {
-      const int a = s ? J_ANR : J_ANL;
-      const vec3 t = norm(w.j[s ? J_TOER : J_TOEL] - w.j[a]);
-      w.j[s ? J_SOR : J_SOL] = w.j[a] - norm(projPlane(w.j[a - 1] - w.j[a], t)) * ANKLE;
-    }
-    k.j[0] = w.j[0];
-    auto hang = [&](int i) { k.j[i] = k.j[PARENT[i]] + norm(w.j[i] - w.j[PARENT[i]]) * len(ref.j[i] - ref.j[PARENT[i]]); };
-    for (int i = 1; i < J_N; i++) hang(i);
-    for (int h : {(int)J_SHL, (int)J_SHR, (int)J_HIPL, (int)J_HIPR}) {  // hands and feet where they were recorded, on limbs of his own length
-      vec3 to = w.j[h + 2];
-      to.y = std::max(to.y, foot.y + (h < J_HIPL ? .035f : .06f));
-      vec3 pole = w.j[h + 1] - (w.j[h] + w.j[h + 2]) * .5f;
-      if (h >= J_HIPL) pole += norm(w.j[h == J_HIPL ? J_TOEL : J_TOER] - w.j[h + 2]) * .05f;  // a straight leg: the knee is on the side of the toes
-      const float a = len(ref.j[h + 1] - ref.j[h]), b = len(ref.j[h + 2] - ref.j[h + 1]), floor = foot.y + .05f;
-      const vec3 mid = ik2(k.j[h], to, a, b, pole);
-      pole = norm(pole), pole.y += clampf((floor - mid.y) * 8, 0, .9f);  // not into the road
-      k.j[h + 1] = ik2(k.j[h], to, a, b, pole);
-      k.j[h + 2] = to;
-    }
-    for (int i : {(int)J_TOEL, (int)J_TOER, (int)J_SOL, (int)J_SOR, (int)J_PML, (int)J_PMR}) {
-      hang(i);
-      if (i <= J_SOR) k.j[i].y = std::max(k.j[i].y, foot.y);
-    }
-    return blendSkel(k, ref, smooth(upFor() - .45f, upFor(), upT));
+    const auto ref = __builtin_bit_cast(gridlock_PedSkeleton, clipSkel(foot, yaw, CL_UPFRONT, 9, l));
+    const gridlock_RiseFrame frame{tapeAt + upT * TAPE_V, flip, tapeK, tapeYaw,
+        __builtin_bit_cast(gridlock_DynamicsVec, tapeP), __builtin_bit_cast(gridlock_DynamicsVec, aside_), foot.y, upT, upFor()};
+    gridlock_PedSkeleton pose{};
+    bloodCall<grid_fall_play>(&pose, &ref, reinterpret_cast<const uint8_t *>(PARENT), J_N, &frame,
+                              getups::DATA[getups::FIRST[tape]], size_t(getups::COUNT[tape]) * getups::ROW);
+    return __builtin_bit_cast(Skel, pose);
   }
   struct Bump {  // the hardest touch of a car in this step, for the marks it leaves there
     const Vehicle *c = nullptr;
@@ -11925,154 +11649,47 @@ struct Ragdoll {
     const int(*C)[2] = bones();
     exitT >= 0 ? climb(dt) : muscles();
     static const float RAD[J_SOL] = {.13f, .14f, .07f, .11f, .06f, .07f, .05f, .04f, .07f, .05f, .04f, .10f, .07f, .06f, .10f, .07f, .06f, .035f, .035f};
-    const float g2 = 11.2f * dt * dt, vmax = 45 * dt;
-    wet = false;
-    for (int i = 0; i < J_SOL; i++) {
-      vec3 v = (p[i] - q[i]) * (lies >= 4 && !heap && t > down() + .8f ? .97f : shot ? .9975f : .9988f);  // resting on several parts he comes to a stop
-      float l = len(v), wy = waterY(p[i].x, p[i].z);
-      if (l > vmax) v *= vmax / l;
-      bool w = p[i].y < wy;
-      if (w) {
-        v *= .955f;
-        wet = true;
-      }
-      if (l > RAD[i] * .8f && l > .02f) {
-        float r = W.ray(p[i], v / l, l + RAD[i], true);
-        if (r < l) v *= std::max(0.f, r - RAD[i] * .5f) / l;
+    const float g2 = 11.2f * dt * dt;
+    // The following constraint bridge checks the same joint layout.
+    float water[J_SOL];
+    for (int i = 0; i < J_SOL; ++i) water[i] = waterY(p[i].x, p[i].z);
+    const gridlock_FallFrame frame{dt, g2, t, down(), lies, heap, shot};
+    gridlock_FallTravel moves[J_SOL];
+    auto *positions = reinterpret_cast<gridlock_DynamicsVec *>(p);
+    wet = bloodCall<grid_fall_prepare>(positions, J_SOL, reinterpret_cast<const gridlock_DynamicsVec *>(q), J_SOL,
+                                       water, J_SOL, RAD, J_SOL, &frame, moves, J_SOL);
+    for (int i = 0; i < J_SOL; ++i) {
+      auto &move = moves[i];
+      if (move.trace_length > 0) {
+        const vec3 direction = __builtin_bit_cast(vec3, move.delta) / move.trace_length;
+        move.hit = W.ray(p[i], direction, move.trace_length + RAD[i], true);
       }
       q[i] = p[i];
-      if (exitT < 0) p[i] += v + vec3{0, w ? g2 * sat((wy - p[i].y) * 3) * .8f - g2 * .35f : -g2, 0};  // else climb() has moved it
     }
-    auto stir = [&](vec3 &mean) {  // how fast the parts move against each other
-      mean = {0, 0, 0};
-      for (int i = 0; i < J_SOL; i++) mean += (p[i] - q[i]) * (1.f / J_SOL);
-      float e = 0;
-      for (int i = 0; i < J_SOL; i++) e += dot(p[i] - q[i] - mean, p[i] - q[i] - mean);
-      return e;
-    };
-    vec3 drift;
-    const float before = stir(drift);
-    auto apart = [&](int a, int b, float m) {
-      vec3 d = p[b] - p[a];
-      float l = len(d);
-      if (l < m && l > 1e-5f) {
-        d *= .5f * (l - m) / l;
-        p[a] += d;
-        p[b] -= d;
-      }
-    };
-    auto hinge = [&](int a, int k, int c, vec3 f, float lim) {
-      float e = lim - dot(p[k] - (p[a] + p[c]) * .5f, f);
-      if (e > 0) {
-        p[k] += f * (e * .4f);
-        p[a] -= f * (e * .2f);
-        p[c] -= f * (e * .2f);
-      }
-    };  // knees bend forward, elbows back
-    auto within = [&](int a, int b, float m) {
-      vec3 d = p[b] - p[a];
-      const float l = len(d);
-      if (l > m) d *= .25f * (l - m) / l, p[a] += d, p[b] -= d;
-    };
-    // Limbs are round and solid along their whole length, not only at the joints: two of them that come too close are pushed apart where they touch.
-    auto give = [&](int i, vec3 d) { p[i] += d; };
-    auto limbs = [&](int a, int b, int c, int d, float m) {
-      const vec3 u = p[b] - p[a], v = p[d] - p[c], w = p[a] - p[c];
-      const float A = dot(u, u) + 1e-8f, B = dot(u, v), C_ = dot(v, v) + 1e-8f, D = dot(u, w), E = dot(v, w), det = A * C_ - B * B;
-      float s_ = det > 1e-8f ? sat((B * E - C_ * D) / det) : .5f, k = sat((B * s_ + E) / C_);
-      s_ = sat((B * k - D) / A);
-      vec3 n = w + u * s_ - v * k;
-      const float l = len(n);
-      if (l >= m) return;
-      n = l > 1e-4f ? n / l : norm(cross(u, v) + vec3{0, 1e-4f, 0});
-      const float a0 = 1 - s_, c0 = 1 - k, push = (m - l) / (a0 * a0 + s_ * s_ + c0 * c0 + k * k);
-      give(a, n * (push * a0)), give(b, n * (push * s_)), give(c, n * (-push * c0)), give(d, n * (-push * k));
-    };
+    // climb() already set the positions. It still needs fresh history and wetness.
+    if (exitT < 0) {
+      bloodCall<grid_fall_advance>(positions, J_SOL, moves, J_SOL, RAD, J_SOL);
+    }
     const float flat_ = shot && len(wall) < .5f ? smooth(folded ? .7f : .15f, folded ? 1.8f : 1.1f, t - std::max(down(), slipT)) * (1 - act * smooth(.12f, .4f, blood)) * (aside() != 0 ? .35f : 1.f) * (1 - .75f * drawn) : 0;  // nobody dead stays folded up: hips and knees come open
     const float held = brace(), stoop = kneel > 0 && t > down() ? .9f * (1 - smooth(.5f, 1.f, t - down())) : 0;  // off his knees the trunk goes over in one piece
-    for (int it = 0; it < 9; it++) {
-      for (int i = 0; i < 33; i++) {
-        vec3 &a = p[C[i][0]], &b = p[C[i][1]];
-        vec3 d = b - a;
-        float l = len(d);
-        if (l < 1e-5f) continue;
-        d *= .5f * (l - L[i]) / l;
-        a += d;
-        b -= d;
-      }
-      vec3 up = p[J_CHEST] - p[J_PELVIS], f = norm(cross(up, p[J_HIPR] - p[J_HIPL])), fc = norm(cross(p[J_NECK] - p[J_CHEST], p[J_SHR] - p[J_SHL]));
-      hinge(J_HIPL, J_KNL, J_ANL, f, .01f);
-      hinge(J_HIPR, J_KNR, J_ANR, f, .01f);
-      hinge(J_SHL, J_ELL, J_HAL, -fc, -.04f);
-      hinge(J_SHR, J_ELR, J_HAR, -fc, -.04f);
-      for (int q_ : {(int)J_HIPL, (int)J_HIPR}) {
-        float e = -.17f - dot(p[q_ + 1] - p[q_], f);
-        if (e > 0) {
-          p[q_ + 1] += f * (e * .4f);
-          p[J_PELVIS] -= f * (e * .4f);
-        }
-      }  // hips do not fold backwards
-      apart(J_HIPL, J_ANL, std::max(lerp(.36f, .50f + .22f * weak[0], flat_), reach[0] * held * (style == DIE_BACK && shot && slack(0) ? .80f : .86f + .12f * weak[0])));
-      apart(J_HIPR, J_ANR, std::max(lerp(.36f, .50f + .22f * weak[1], flat_), reach[1] * held * (style == DIE_BACK && shot && slack(1) ? .80f : .86f + .12f * weak[1])));
-      apart(J_CHEST, J_KNL, std::max(lerp(.37f, .56f + .14f * weak[0], flat_), open_[0] * std::max(held, stoop) * (style == DIE_BACK && shot ? .82f : .93f)));
-      apart(J_CHEST, J_KNR, std::max(lerp(.37f, .56f + .14f * weak[1], flat_), open_[1] * std::max(held, stoop) * (style == DIE_BACK && shot ? .82f : .93f)));
-      apart(J_PELVIS, J_HEAD, (L[0] + L[1]) * .97f);  // a back is no rope
-      apart(J_CHEST, J_HEAD, (L[1] + L[2]) * .93f);  // nor is a neck
-      apart(J_CHEST, J_ANL, .50f);
-      apart(J_CHEST, J_ANR, .50f);
-      apart(J_ANL, J_ANR, .16f);
-      within(J_ANL, J_ANR, .92f);
-      within(J_KNL, J_KNR, .56f);
-      apart(J_KNL, J_KNR, .16f);
-      apart(J_SHL, J_HAL, .22f);
-      apart(J_SHR, J_HAR, .22f);
-      apart(J_HEAD, J_HAL, .17f);
-      apart(J_HEAD, J_HAR, .17f);
-      apart(J_CHEST, J_HAL, .19f);
-      apart(J_CHEST, J_HAR, .19f);
-      apart(J_PELVIS, J_HAL, .2f);
-      apart(J_PELVIS, J_HAR, .2f);
-      apart(J_HEAD, J_KNL, .24f);
-      apart(J_HEAD, J_KNR, .24f);
-      const vec3 rh = norm(p[J_HIPR] - p[J_HIPL]);
-      for (int h : {(int)J_HIPL, (int)J_HIPR}) {
-        const int kn = h + 1, an = h + 2, toe = h == J_HIPL ? J_TOEL : J_TOER;
-        // A knee points ahead, give or take the turn of the hip, never out to the side.
-        const vec3 off = p[kn] - (p[h] + p[an]) * .5f;
-        const float side = dot(off, rh), most = .04f + .75f * len(off - rh * side), e = fabsf(side) - most;
-        if (e > 0) {
-          const vec3 d = rh * (side > 0 ? -e : e);
-          give(kn, d * .4f), give(h, d * -.2f), give(an, d * -.2f);
-        }
-        // Legs neither cross far over the middle nor do the splits.
-        const float out = dot(p[kn] - p[h], rh) * (h == J_HIPL ? -1.f : 1.f), over_ = out < -.10f ? -.10f - out : out > .30f ? .30f - out : 0;
-        if (const vec3 d = rh * ((h == J_HIPL ? -1.f : 1.f) * over_ * .2f); over_ != 0) give(kn, d), give(h, d * -1.f);
-        // The foot points where the knee does.
-        const vec3 th = p[kn] - p[h], s_ = norm(p[an] - p[kn]), ahead_ = norm((th - s_ * dot(th, s_)) * 2 + (f - s_ * dot(f, s_)) * .3f);
-        if (const float m = .075f - dot(p[toe] - p[an], ahead_); m > 0) give(toe, ahead_ * (m * .5f)), give(an, ahead_ * (m * -.5f));
-      }
-      limbs(J_KNL, J_ANL, J_KNR, J_ANR, .125f);
-      limbs(J_HIPL, J_KNL, J_KNR, J_ANR, .145f);
-      limbs(J_KNL, J_ANL, J_HIPR, J_KNR, .145f);
-      if (it & 1)  // arms: against each other, the trunk and the legs
-        for (int el : {(int)J_ELL, (int)J_ELR}) {
-          limbs(el, el + 1, J_PELVIS, J_CHEST, .165f);
-          for (int leg : {(int)J_HIPL, (int)J_KNL, (int)J_HIPR, (int)J_KNR}) limbs(el, el + 1, leg, leg + 1, .115f);
-        }
-      if (it & 1) limbs(J_ELL, J_HAL, J_ELR, J_HAR, .09f);
-    }
-    neck();
-    for (int it = 0; it < 6; it++)  // bones have the last word
-      for (int i = 0; i < 25; i++) {
-        vec3 &a = p[C[i][0]], &b = p[C[i][1]], d = b - a;
-        d *= .5f * (1 - L[i] / std::max(len(d), 1e-5f));
-        a += d, b -= d;
-      }
-    neck();
-    if (const float after = stir(drift); after > before) {  // joints hold a body together, they never set it going
-      const float k = sqrtf(before / after);
-      for (int i = 0; i < J_SOL; i++) q[i] = p[i] - drift - (p[i] - q[i] - drift) * k;
-    }
+    // One in-place constraint solve between integration and world contacts.
+    using Point = gridlock_DynamicsVec;
+    using Link = gridlock_FallLink;
+    static_assert(J_PELVIS == 0 && J_CHEST == 1 && J_NECK == 2 && J_HEAD == 3 && J_LOOK == 4);
+    static_assert(J_SHL == 5 && J_ELL == 6 && J_HAL == 7 && J_SHR == 8 && J_ELR == 9 && J_HAR == 10);
+    static_assert(J_HIPL == 11 && J_KNL == 12 && J_ANL == 13 && J_HIPR == 14 && J_KNR == 15 && J_ANR == 16);
+    static_assert(J_TOEL == 17 && J_TOER == 18 && J_SOL == 19 && sizeof(L) == 33*sizeof(float));
+    static_assert(std::is_standard_layout_v<Point> && std::is_standard_layout_v<vec3> &&
+                  std::is_trivially_copyable_v<Point> && std::is_trivially_copyable_v<vec3>);
+    static_assert(sizeof(vec3) == sizeof(Point) && alignof(vec3) == alignof(Point) &&
+                  offsetof(vec3,x) == offsetof(Point,x) && offsetof(vec3,y) == offsetof(Point,y) && offsetof(vec3,z) == offsetof(Point,z));
+    static_assert(std::is_standard_layout_v<Link> && std::is_trivially_copyable_v<Link> &&
+                  sizeof(Link) == sizeof(*C) && alignof(Link) == alignof(int) &&
+                  offsetof(Link,a) == 0 && offsetof(Link,b) == sizeof(int));
+    const gridlock_FallPosture posture{flat_, held, stoop, {weak[0], weak[1]}, {reach[0], reach[1]},
+                                       {open_[0], open_[1]}, style == DIE_BACK && shot};
+    bloodCall<grid_fall_constraints>(reinterpret_cast<Point *>(p), J_SOL, reinterpret_cast<Point *>(q), J_SOL,
+                                     reinterpret_cast<const Link *>(C), 33, L, 33, &posture);
     lies = 0;
     const Vehicle *near[4];
     int nn = 0;
@@ -12131,14 +11748,8 @@ struct Ragdoll {
   void rise(bool taped = false) {  // on his back he sits up towards his feet, on his face he pushes himself up
     lie = raw();
     upT = 0;
-    vec3 up = p[J_CHEST] - p[J_PELVIS], f = cross(up, p[J_HIPR] - p[J_HIPL]), h = flat(up);
-    front = f.y < 0;
-    if (len(h) < .08f) h = flat(front ? f : -f);
-    if (len(h) < .01f) h = {1, 0, 0};
-    h = norm(h);
-    yaw = front ? atan2f(h.z, h.x) : atan2f(-h.z, -h.x);
-    foot = p[J_PELVIS] + (front ? h * -.02f : h * -.42f);
-    foot.y = p[J_PELVIS].y;
+    const auto start = bloodCall<grid_fall_rise>(reinterpret_cast<const gridlock_DynamicsVec *>(p), J_SOL);
+    front = start.front, yaw = start.yaw, foot = __builtin_bit_cast(vec3, start.foot);
     if (taped) pickTape(W.ground(foot.x, foot.z, foot.y + .45f).y);
     const vec3 want = foot;
     vec3 n;
@@ -12149,69 +11760,36 @@ struct Ragdoll {
     foot.y = std::max(W.ground(foot.x, foot.z, p[J_PELVIS].y + .45f).y, carsGround(foot, p[J_PELVIS].y + .25f, nullptr));
     aside_ = flat(foot - want);
   }
-  Skel raw() const {
-    Skel k;
-    memcpy(k.j, p, sizeof k.j);
-    // Ground and walls press on the points one by one and may leave a limb a few centimetres long or short. What is seen has its true length, from the trunk outwards;
-    // the solver itself keeps its points, or every step would set the body crawling.
-    for (int i : {10, 11, 12, 13, 17, 18, 21, 19, 20, 22}) {
-      const int u = bones()[i][0], v = bones()[i][1];
-      const vec3 d = p[v] - p[u], h = flat(d);
-      if (const float l = len(d), f = len(h), out = sqrtf(std::max(L[i] * L[i] - d.y * d.y, 0.f)); i > 20 && f > .01f && out > 0) k.j[v] = k.j[u] + h * (out / f) + vec3{0, d.y, 0};  // a foot stays flat on the ground
-      else if (l > 1e-4f && L[i] > 0) k.j[v] = k.j[u] + d * (L[i] / l);
-    }
-    k.j[J_LOOK] += neckTurn(k.j, L[3]);
-    k.j[J_SOL] = k.j[J_ANL], k.j[J_SOR] = k.j[J_ANR], k.j[J_PML] = k.j[J_HAL], k.j[J_PMR] = k.j[J_HAR];
-    return k;
+  Skel raw() const { return displayed(false, 0); }
+  Skel displayed(bool moving, float hp) const {
+    // The neck reads only head, chest, neck and shoulders. Limb fitting never changes these inputs.
+    const gridlock_FallVisual frame{
+        __builtin_bit_cast(gridlock_DynamicsVec, neckTurn(p, L[3])),
+        t, 1.25f + down(), hp > 0 ? recoverAt(hp) : dieAt, hp, blood, bleed, flinchT, sore.x, woundJ, moving};
+    gridlock_PedSkeleton pose{};
+    bloodCall<grid_fall_display>(&pose, reinterpret_cast<const gridlock_DynamicsVec *>(p), J_SOL,
+                                 reinterpret_cast<const gridlock_FallLink *>(bones()), 33, L, 33, &frame);
+    return __builtin_bit_cast(Skel, pose);
   }
   float lastShot = 0;
   float recoverAt(float hp) const { return lastShot + kneel + 3.f + 6.f * (1.f - sat(hp)); }
   Skel skel(const Look &l, float hp = 0) const {
-    if (upT < 0) {
-      Skel k = raw();
-      // Small movements on the displayed skeleton only. Never wake the solver or slide the body.
-      const bool bleeding = hp > 0 && bleed >= .010f && blood > .04f;
-      const float end = bleeding ? t + 5.f : (hp > 0 ? recoverAt(hp) : dieAt), from = 1.25f + down();
-      if (shot && t > from && t < end) {
-        const float fade = bleeding ? smooth(.04f, .35f, blood) : (hp > 0 ? sat((end - t) * 2) : .8f * sat((end - t) * .35f));
-        const float fl = flinchT >= 0 ? expf(-std::max(0.f, t - flinchT) * 4.5f) : 0.f;
-        float a = smooth(from, from + .75f, t) * fade;  // dying or bleeding out, it ebbs away slowly
-        float breath = .5f + .5f * sinf(t * (bleeding ? 4.8f * (.5f + .5f * blood) : 3.9f) + .45f * sinf(t * 2.7f));
-        float curl = a * (powf(.5f + .5f * sinf(t * 2.8f + sore.x * 8), 3) + .55f * fl);
-        for (int j : {J_CHEST, J_NECK, J_SHL, J_SHR, J_HEAD, J_LOOK})
-          k.j[j].y += (bleeding ? .026f : .018f) * a * breath + (j == J_HEAD || j == J_LOOK ? .085f : .035f) * curl;
-        const bool legHit = woundJ >= J_HIPL && woundJ < J_SOL;
-        const int knee = legHit ? ((woundJ == J_HIPL || woundJ == J_KNL || woundJ == J_ANL || woundJ == J_TOEL) ? J_KNL : J_KNR) : (sore.x < 0 ? J_KNL : J_KNR);
-        k.j[knee].y += (legHit ? .115f : .065f) * curl;
-        const vec3 target = (woundJ >= J_SHL && woundJ < J_SOL) ? p[woundJ] : p[J_CHEST];
-        const bool rightArmHit = woundJ == J_SHR || woundJ == J_ELR || woundJ == J_HAR;
-        const bool leftArmHit = woundJ == J_SHL || woundJ == J_ELL || woundJ == J_HAL;
-        const int hand = rightArmHit ? J_HAL : leftArmHit ? J_HAR : (len(p[J_HAL] - target) < len(p[J_HAR] - target) ? J_HAL : J_HAR);
-        vec3 pull = (target - p[hand]) * ((legHit ? .32f : .18f) * std::min(1.3f, curl + .35f * a));
-        k.j[hand] += pull;
-        k.j[hand - 1] += pull * .5f;
-        k.j[hand == J_HAL ? J_PML : J_PMR] += pull;
+    if (upT < 0) return displayed(shot, hp);
+    const bool recorded = tape >= 0;
+    const auto target = recorded ? tapeSkel(l) : clipSkel(foot, yaw, front ? CL_UPFRONT : CL_UPBACK, upT + .06f, l);
+    auto pose = __builtin_bit_cast(gridlock_PedSkeleton,
+        blendSkel(lie, target, smooth(0, recorded ? .9f : .52f, upT), recorded));
+    float lift[2] = {};
+    if (upT > .28f) {
+      for (int side = 0; side < 2; ++side) {
+        const auto &sole = pose.j[J_SOL + side];
+        const float y = recorded ? std::max(sole.y, foot.y) : sole.y;
+        lift[side] = W.ground(sole.x, sole.z, y + .19f).y - y;
       }
-      return k;
     }
-    // Take weight through the feet as they plant. Refit the shin on uneven pavement.
-    Skel k=blendSkel(lie,tape>=0?tapeSkel(l):clipSkel(foot,yaw,front?CL_UPFRONT:CL_UPBACK,upT+.06f,l),smooth(0,tape>=0?.9f:.52f,upT),tape>=0);
-    if (tape >= 0)
-      for (int i = 0; i <= J_SOR; i++)
-        if (i != J_LOOK) k.j[i].y = std::max(k.j[i].y, foot.y + (i >= J_TOEL ? 0.f : .03f));
-    if(upT>.28f) for(int r=0;r<2;r++) {
-      int h=r?J_HIPR:J_HIPL,a=h+2,sole=r?J_SOR:J_SOL,toe=r?J_TOER:J_TOEL;
-      vec3 base=k.j[sole],old=k.j[a];
-      float dy=W.ground(base.x,base.z,base.y+.19f).y-base.y;
-      if(dy<=.001f || dy>.18f) continue;
-      k.j[a].y+=dy*smooth(.28f,.58f,upT);
-      vec3 pole=k.j[h+1]-(old+k.j[h])*.5f+yawDir(yaw)*.12f;
-      float upper=len(k.j[h+1]-k.j[h]),lower=len(k.j[h+1]-old);
-      k.j[h+1]=ik2(k.j[h],k.j[a],upper,lower,pole);
-      k.j[sole]+=k.j[a]-old;
-      k.j[toe]+=k.j[a]-old;
-    }
-    return k;
+    if (recorded || lift[0] > .001f || lift[1] > .001f)
+      bloodCall<grid_fall_plant>(&pose, foot.y, recorded, upT, yaw, lift[0], lift[1]);
+    return __builtin_bit_cast(Skel, pose);
   }
 };
 
@@ -12224,71 +11802,50 @@ static Skel cowerSkel(vec3 p, float yaw, float a, int id, float t, const Look &l
       {{1, -.02f, .43f, .30f, .74f, .06f, .10f, .22f, .20f, 0, .14f, 0, -.30f, 0, .11f, -1.05f, .03f, .27f, -.15f, .13f, .20f, -.19f, -1.0f}},
       {{1, -.12f, .33f, .34f, .82f, -.10f, -.06f, -.20f, -.42f, 0, .10f, -1.15f, -.50f, 0, .15f, -1.25f, .10f, .22f, -.17f, .00f, .28f, -.13f, -1.1f}},
       {{1, -.08f, .31f, .26f, .84f, .08f, .16f, .28f, .12f, 0, .17f, 0, -.12f, 0, .13f, -.55f, .02f, .28f, -.14f, .15f, .15f, -.21f, -1.0f}}};
-  PoseKey k = mixKey(CK_COWER[0], K[id % 3], smooth(0, 1, a));
-  if (id / 3 & 1) {
-    for (int i = 0; i < 4; i++) std::swap(k.v[KP_LX + i], k.v[KP_RX + i]);
-    for (int i = 0; i < 3; i++) std::swap(k.v[KP_AX + i], k.v[KP_BX + i]);
-    for (int i : {(int)KP_SIDE, (int)KP_HTW, (int)KP_STW}) k.v[i] = -k.v[i];
-  }
-  k.v[KP_Y] += .005f * sinf(t * 17 + id);
-  BodyIn b = poseBody(p, yaw, k, l);
-  const vec3 sf = norm(cross(b.spine, b.shR)), f = dot(sf, yawDir(yaw)) + dot(sf, vec3{0, -1, 0}) > 0 ? sf : sf * -1;
-  for (int q = 0; q < 2; q++) (q ? b.elbR : b.elbL) = lerp(q ? b.elbR : b.elbL, f * .95f + b.spine * .25f + b.shR * (q ? .22f : -.22f), smooth(.2f, .8f, a));
-  return sized(solveBody(b), p, l.scale);
+  const gridlock_PedClipFrame frame{{p.x,p.y,p.z},yaw,a,0,l.fem};
+  gridlock_PedSkeleton pose{};
+  bloodCall<grid_ped_cower>(&pose, &frame, id, t, CK_COWER[0].v, KP_N, K[0].v, 3 * KP_N);
+  return sized(__builtin_bit_cast(Skel,pose), p, l.scale);
 }
 static Skel npcSkel(const NpcS &n, const Look &l, const Snap &s) {
-  static const Clip *hits[] = {&CL_JAB, &CL_CROSS, &CL_HOOK, &CL_KICK, &CL_BAT};
+  static_assert(PK_NONE == 0 && PK_RAGDOLL == 1 && PK_COWER == 2 && PK_RUN == 3 && PK_AIM == 4 && PK_PUNCH == 5 && PK_SIT == 6);
+  static_assert(PK_DRIVE == 7 && PK_HANDSUP == 8 && PK_FALLEN == 9 && PK_ENTER == 10 && WP_SMG == 3);
+  static const Clip *clips[] = {&CL_JAB, &CL_CROSS, &CL_HOOK, &CL_KICK, &CL_BAT, &CL_HANDSUP, &CL_FALLEN};
+  const gridlock_PedSnapshot frame{n.pose,n.id,n.item,n.yaw,n.phase,n.speed,n.cheer,n.a,n.b,s.t};
+  gridlock_PedSelection pose{};
+  bloodCall<grid_ped_select>(&pose, &frame, RAG_ALL);
+  switch (pose.mode) {
+    case PK_RAGDOLL: return s.rag[pose.index].k;
+    case PK_COWER: return cowerSkel(n.p, n.yaw, n.a, n.id, s.t, l);
+    case PK_PUNCH: return clipSkel(n.p, n.yaw, *clips[pose.index], pose.time, l, pose.grip);
+    case PK_NONE: return walkSkel(n.p, n.yaw, n.phase, pose.speed, n.react, n.cheer, pose.seated, l, n.id);
+  }
+
   Move m;
   m.phase = n.phase;
-  m.speed = n.speed;
-  switch (n.pose) {
-    case PK_RAGDOLL: {
-      int i = (int)(n.a + .5f);
-      if (i >= 0 && i < RAG_ALL) return s.rag[i].k;
-      break;
-    }
-    case PK_COWER:
-      return cowerSkel(n.p, n.yaw, n.a, n.id, s.t, l);
-    case PK_HANDSUP:
-      return clipSkel(n.p, n.yaw, CL_HANDSUP, .5f + .5f * sinf(s.t * .9f + n.id), l);
-    case PK_FALLEN:
-      return clipSkel(n.p, n.yaw, CL_FALLEN, n.a, l);
-    case PK_PUNCH:
-      return clipSkel(n.p, n.yaw, *hits[std::max(0, std::min(4, (int)(n.b + .5f)))], n.a, l, 1);
-    case PK_SIT:
-      return walkSkel(n.p, n.yaw, n.phase, 0, n.react, n.cheer, true, l, n.id);
-    case PK_RUN: {
-      BodyIn b = moveBody(n.p, n.yaw, m, l, s.t);
-      if (n.b > .05f)
-        for (int q = 0; q < 2; q++) {
-          vec3 f = yawDir(n.yaw), o = cross(f, vec3{0, 1, 0}) * (q ? 1.f : -1.f), sh = shoulderAt(b, q);
-          reachTo(b, q, sh + f * .16f + vec3{0, .34f + .05f * sinf(s.t * 14 + q * 2 + n.id), 0} + o * .10f, o - vec3{0, .5f, 0}, n.b);
-        }
-      return sized(solveBody(b), n.p, l.scale);
-    }
-    case PK_AIM: {
-      const float down = smooth(.30f, 1, n.cheer), still = 1 - sat(n.speed * 2);
-      const int gun = n.item & 15;
-      m.crouch = n.cheer * (1 - down);
-      memcpy(m.foot, n.foot, sizeof m.foot), memcpy(m.lift, n.lift, sizeof m.lift);
-      BodyIn b = moveBody(n.p, n.yaw, m, l, s.t);
-      vec3 f = yawDir(n.yaw);
-      if (gun >= WP_SMG) b.anL += f * (.13f * still), b.toeL += f * (.13f * still), b.anR -= f * (.15f * still), b.toeR -= f * (.15f * still), b.pelvis.y -= .025f * still;
-      if (down > 0) kneel(b, n.p, n.yaw, down);
-      const vec3 to = f * cosf(n.a) + vec3{0, sinf(n.a), 0};
-      if (gun >= WP_SMG)
-        shoulderGun(b, to, stockOf(gun), 1, n.b);
-      else
-        aimPose(b, to, false, 1, n.b);
-      return sized(solveBody(b), n.p, l.scale);
-    }
-    default:
-      if ((n.item & 15) >= WP_SMG) {  // on patrol
-        BodyIn b = moveBody(n.p, n.yaw, m, l, s.t);
-        carryGun(b, n.yaw, stockOf(n.item & 15), sinf(n.phase * 2) * sat(n.speed));
-        return sized(solveBody(b), n.p, l.scale);
-      }
-      break;
+  m.speed = pose.speed;
+  if (pose.mode == PK_AIM) {
+    m.crouch = pose.crouch;
+    memcpy(m.foot, n.foot, sizeof m.foot), memcpy(m.lift, n.lift, sizeof m.lift);
   }
-  return walkSkel(n.p, n.yaw, n.phase, n.speed, n.react, n.cheer, false, l, n.id);
+  BodyIn b = moveBody(n.p, n.yaw, m, l, s.t);
+  if (pose.mode == PK_RUN) {
+    auto body = __builtin_bit_cast(gridlock_PedTakeBody,b);
+    gridlock_PedSkeleton result{};
+    bloodCall<grid_ped_flee_pose>(&result, &body, &frame);
+    return sized(__builtin_bit_cast(Skel,result), n.p, l.scale);
+  }
+  if (pose.mode == PK_AIM) {
+    if (pose.long_gun) {
+      const auto left = __builtin_bit_cast(vec3,pose.left), right = __builtin_bit_cast(vec3,pose.right);
+      b.anL += left, b.toeL += left, b.anR += right, b.toeR += right, b.pelvis.y -= pose.drop;
+    }
+    if (pose.down > 0) kneel(b, n.p, n.yaw, pose.down);
+    const auto to = __builtin_bit_cast(vec3,pose.direction);
+    if (pose.long_gun) shoulderGun(b, to, stockOf(pose.gun), 1, n.b);
+    else aimPose(b, to, false, 1, n.b);
+  } else {
+    carryGun(b, n.yaw, stockOf(pose.gun), pose.sway);
+  }
+  return sized(solveBody(b), n.p, l.scale);
 }

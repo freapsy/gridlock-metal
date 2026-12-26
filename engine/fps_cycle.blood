@@ -1,0 +1,88 @@
+namespace gridlock
+
+// Time for the weapon in the image. A fresh discharge is consumed once,
+// even when a second render pass draws the same simulation frame.
+@repr(C) pub struct CycleInput {
+    shown: i32, selected: i32, last: i32
+    dt: f32, previous: f32, rest: f32, rack_previous: f32, rack: f32, load: f32
+    reload: f32, duration: f32
+    changed: bool, spent: bool, dry: bool, empty_pistol: bool, cooldown: bool
+}
+@repr(C) pub struct CyclePose {
+    age: f32, slide: f32, load: f32, lever: f32, lift: f32, travel: f32, hand: f32
+    back: f32, cock: f32, pull: f32, phase: f32, lower: f32, seat: f32
+    along: f32, fetch: f32, magazine: bool, fired: bool, eject: bool
+}
+priv fn cycle_pulse(t: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
+    smooth(a,b,t) * (1.0-smooth(c,d,t))
+}
+@export("grid_weapon_cycle")
+pub fn weapon_cycle(k: CycleInput) -> CyclePose {
+    let pistol = k.shown == PISTOL
+    let pump = k.shown == SHOTGUN
+    let rifle = k.shown == RIFLE
+    let loading_now = k.reload > 0.0
+    let rl = progress(k.reload,k.duration)
+    let fired = k.changed && k.rest < 0.06 && k.shown >= PISTOL && k.shown <= RPG && k.selected == k.last
+    let age = if fired { 0.0f32 } else { k.previous + k.dt }
+    let cycling = rifle && k.selected == RIFLE && k.last == RIFLE && age < 0.84
+    let eject = (cycling && crosses(k.previous,age,0.335)) ||
+                (pump && k.spent && crosses(k.rack_previous,k.rack,0.32)) ||
+                (fired && !rifle && !pump && k.shown != RPG)
+    let slide = if pump { cycle_pulse(k.rack,0.20,0.315,0.40,0.53) } else { 0.0f32 }
+    let load = if pump { clamp((if loading_now { k.dt } else { -k.dt }).fma(5.5,k.load),0.0,1.0) } else { 0.0f32 }
+    let lever = if cycling { cycle_pulse(age,0.07,0.20,0.645,0.82) } else { 0.0f32 }
+    let lift = if cycling { cycle_pulse(age,0.19,0.29,0.53,0.65) } else { 0.0f32 }
+    let travel = if cycling { cycle_pulse(age,0.27,0.395,0.435,0.56) } else { 0.0f32 }
+    let hand = lever
+    if rifle && loading_now {
+        lift = cycle_pulse(rl,0.06,0.11,0.80,0.86)
+        travel = cycle_pulse(rl,0.11,0.19,0.70,0.79)
+        hand = cycle_pulse(rl,0.0,0.05,0.22,0.30) + cycle_pulse(rl,0.60,0.69,0.88,0.96)
+    }
+    let racking = pistol && loading_now && k.dry
+    let open_slide = if racking { rl < 0.80 } else { pistol && k.empty_pistol }
+    let back = if open_slide { 1.0f32 + (if racking { 0.16 * smooth(0.75,0.79,rl) } else { 0.0 }) }
+               else if age < 0.1 { smooth(0.075,0.025,dyn_abs(age-0.03)) } else { 0.0f32 }
+    let cock = if k.shown == SMG && loading_now && k.dry { cycle_pulse(rl,0.74,0.81,0.85,0.88) } else { 0.0f32 }
+    let pull = if k.cooldown { 1.0f32-smooth(0.045,0.118,age) } else { 0.0f32 }
+    let lower = if pump { 0.72f32*smooth(0.0,1.0,load) } else { cycle_pulse(rl,0.0,0.16,0.80,1.0) }
+    let seat = cycle_pulse(rl,0.51,0.575,0.575,0.665)*(if pump { 0.45 } else { 1.0 })
+    let magazine = true
+    let along = 0.0f32
+    let fetch = 0.0f32
+    if loading_now {
+        if rl < 0.27 {
+            let fall = maxf(0.0,rl-0.15)*k.duration
+            along = minf(0.6,0.12*clamp(fall/0.10,0.0,1.0)+3.2*fall*fall)
+            magazine = fall < 0.32
+        } else {
+            along = 0.150*(1.0-smooth(0.44,0.555,rl))
+            fetch = 1.0-smooth(0.27,0.45,rl)
+        }
+    }
+    CyclePose { age, slide, load, lever, lift, travel, hand, back, cock, pull, phase:rl, lower, seat,
+                along, fetch, magazine, fired, eject }
+}
+
+test "case ejection crosses the bolt or pump threshold just once" {
+    let k = CycleInput {
+        shown:RIFLE, selected:RIFLE, last:RIFLE, dt:0.02, previous:0.33, rest:0.35,
+        rack_previous:9.0, rack:9.0, load:0.0, reload:0.0, duration:1.0,
+        changed:false, spent:false, dry:false, empty_pistol:false, cooldown:true
+    }
+    assert weapon_cycle(k).eject
+    k.previous = 0.35
+    k.dt = 0.0
+    assert !weapon_cycle(k).eject
+    k.shown = SHOTGUN
+    k.selected = SHOTGUN
+    k.last = SHOTGUN
+    k.rack_previous = 0.31
+    k.rack = 0.32
+    assert !weapon_cycle(k).eject
+    k.spent = true
+    assert weapon_cycle(k).eject
+    k.rack_previous = 0.32
+    assert !weapon_cycle(k).eject
+}

@@ -1,0 +1,107 @@
+namespace gridlock
+
+// Life::poll accumulates positive path weights in survey order.
+@derive(Copy) @repr(C) pub struct PedPoolRow {
+    cumulative: f32, link: i32
+}
+@repr(C) pub struct PedDraw {
+    link: i32 = -1, reverse: bool = false
+}
+
+@export("grid_ped_pick")
+pub fn ped_pick(mut g: Rng, pool: [PedPoolRow]) -> PedDraw {
+    if pool.len() == 0 { return PedDraw {} }
+    let draw = rng_f(mut g) * pool[pool.len() - 1].cumulative
+    // First row whose cumulative weight reaches the draw. Rounding can
+    // create equal adjacent weights. Their original order breaks the tie.
+    let low = 0u64
+    let high = pool.len()
+    while low < high {
+        let middle = low + (high - low) / 2
+        if pool[middle].cumulative < draw { low = middle + 1 }
+        else { high = middle }
+    }
+    if low == pool.len() { return PedDraw {} }
+    let forward = rng_chance(mut g, 0.5)
+    PedDraw { link: pool[low].link, reverse: !forward }
+}
+
+@repr(C) pub struct PedSpawnPoint {
+    point: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    along: f32 = 0.0, lateral: f32 = 0.0
+    sampled: bool = false, accepted: bool = false
+}
+
+// Both nearby people and distant figures take one sample per attempt.
+// Rejecting a sample must not redraw from another stretch of pavement.
+@export("grid_ped_place")
+pub fn ped_place(mut g: Rng, path: PedPath, player: DynamicsVec, inner: f32, outer: f32)
+        -> PedSpawnPoint needs { Math } {
+    let centre = dyn_dot(dyn_sub(player, path.origin), path.direction)
+    let low = maxf(0.0, centre - outer)
+    let high = minf(path.length, centre + outer)
+    if high <= low { return PedSpawnPoint {} }
+    let s = rng_range(mut g, low, high)
+    let offset = rng_range(mut g, path.low, path.high) * 0.85
+    let centreline = dyn_add(path.origin, dyn_mul(path.direction, s))
+    let point = dyn_add(centreline, dyn_mul(ped_side(path.direction), offset))
+    let distance = contact_length(dyn_sub(point, player))
+    PedSpawnPoint { point: point, along: s, lateral: offset, sampled: true,
+                    accepted: distance >= inner && distance <= outer }
+}
+
+@repr(C) pub struct PedArrival {
+    position: DynamicsVec, direction: DynamicsVec
+    wanted: f32, lateral: f32
+    jogging: bool, carrying: bool, tourist: bool
+}
+@repr(C) pub struct PedCompany {
+    velocity: DynamicsVec, partner: DynamicsVec, lateral: f32, together: bool
+}
+
+// Use the sampled side before cast adjusts the person's lateral offset.
+// A companion stands a little farther away than the eventual walking gap.
+@export("grid_ped_arrive")
+pub fn ped_arrive(mut g: Rng, a: PedArrival) -> PedCompany {
+    let eligible = !a.jogging && !a.carrying && !a.tourist
+    let together = eligible && rng_chance(mut g, 0.34)
+    let side = if a.lateral > 0.0 { -1.0f32 } else { 1.0f32 }
+    let other = dyn_add(a.position, dyn_mul(ped_side(a.direction), side * 0.72))
+    PedCompany { velocity: dyn_mul(a.direction, a.wanted), partner: other,
+                 lateral: side * 0.68, together: together }
+}
+
+@repr(C) pub struct PedPairStyle {
+    wanted: f32, bag: i32, guts: f32, shelter: bool
+}
+
+// Called only when a second slot and a clear spot were actually found.
+// Far figures promoted together keep their prior pace, kit and look.
+@export("grid_ped_pair")
+pub fn ped_pair(mut g: Rng, wanted: f32, bag: i32, rain: f32) -> PedPairStyle {
+    let guts = rng_f(mut g)
+    let umbrella = rain > 0.3 && rng_chance(mut g, 0.6)
+    PedPairStyle { wanted: minf(wanted, 1.25), bag: if bag > 1 { 0 } else { bag },
+                   guts: guts, shelter: umbrella }
+}
+
+test "equal weights keep the earliest row and use one direction draw" {
+    let g = rng_seed(7)
+    let expected = g
+    let edge = rng_f(mut expected)
+    let forward = rng_chance(mut expected, 0.5)
+    let rows = [PedPoolRow { cumulative: edge, link: 7 }, PedPoolRow { cumulative: edge, link: 2 },
+                PedPoolRow { cumulative: 1.0, link: 0 }]
+    let pick = ped_pick(mut g, rows)
+    assert pick.link == 7 && pick.reverse != forward && g.s == expected.s
+}
+
+test "a tourist does not roll a companion or change the initial pace" {
+    let g = rng_seed(22)
+    let before = g.s
+    let input = PedArrival { position: DynamicsVec { x: 0.0, y: 0.0, z: 0.0 },
+        direction: DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }, wanted: 1.55, lateral: 0.0,
+        jogging: false, carrying: false, tourist: true }
+    let plan = ped_arrive(mut g, input)
+    assert !plan.together && g.s == before && plan.velocity.x == 1.55
+}

@@ -1,0 +1,183 @@
+namespace mesh
+
+// Generated from auto_parts.h::dsDriveShaft
+
+priv fn gen_rot_x_dsDriveShaft(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn f_dsDriveShaft_tubePt0(fused: bool, z_HX: f32, z_CY: f32, z_SAG: f32, z_BOW: f32, z_t: f32) -> V3 needs { Geometry, Extra } {
+    let z_w: f32 = mad((-(z_t)), z_t, 1.0, fused)
+    return v((z_HX * z_t), mad((-(z_SAG)), z_w, z_CY, fused), (z_BOW * z_w))
+}
+
+priv fn f_dsDriveShaft_tubeTan1(fused: bool, z_HX: f32, z_SAG: f32, z_BOW: f32, z_t: f32) -> V3 needs { Geometry, Extra } {
+    return norm(v(z_HX, ((2.0 * z_SAG) * z_t), ((-2.0 * z_BOW) * z_t)))
+}
+
+priv fn model_dsDriveShaft(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(20903u32)
+    let z_CY: f32 = 0.082
+    let z_HX: f32 = 0.434
+    let z_SAG: f32 = 0.01
+    let z_BOW: f32 = 0.008
+    let z_TUBE_R: f32 = 0.048
+    m.st = finish(0x45444Au32, 7i32, 0.62, 0.0, 0.85)
+    for z_k in 0i32..2i32 {
+        let z_sd: f32 = (if (z_k != 0i32) { 1.0 } else { -1.0 })
+        mb_cyl(mut m, mut out, v((z_sd * 0.65), z_CY, 0.0), v((z_sd * 0.632), z_CY, 0.0), 0.084, 0.0815, 16i32, true)
+    }
+    m.st = finish(0x7E3F1Au32, 7i32, 0.92, 0.0, 0.15)
+    for z_k_2 in 0i32..2i32 {
+        let z_sd_2: f32 = (if (z_k_2 != 0i32) { 1.0 } else { -1.0 })
+        mb_cyl(mut m, mut out, v((z_sd_2 * 0.647), z_CY, 0.0), v((z_sd_2 * 0.643), z_CY, 0.0), 0.08, 0.0848, 12i32, false)
+        mb_cyl(mut m, mut out, v((z_sd_2 * 0.643), z_CY, 0.0), v((z_sd_2 * 0.639), z_CY, 0.0), 0.0848, 0.08, 12i32, false)
+    }
+    m.st = finish(0x49484Eu32, 7i32, 0.68, 0.0, 0.78)
+    for z_k_3 in 0i32..2i32 {
+        let z_sd_3: f32 = (if (z_k_3 != 0i32) { 1.0 } else { -1.0 })
+        mb_cyl(mut m, mut out, v((z_sd_3 * 0.634), z_CY, 0.0), v((z_sd_3 * 0.592), z_CY, 0.0), 0.043, 0.036, 12i32, true)
+    }
+    m.st = finish(0x4C4B51u32, 7i32, 0.66, 0.0, 0.75)
+    for z_k_4 in 0i32..2i32 {
+        let z_sd_4: f32 = (if (z_k_4 != 0i32) { 1.0 } else { -1.0 })
+        mb_cyl(mut m, mut out, v((z_sd_4 * 0.47), z_CY, 0.0), v((z_sd_4 * 0.425), z_CY, 0.0), 0.049, 0.049, 12i32, true)
+    }
+    m.st = finish(0x48474Du32, 7i32, 0.7, 0.0, 0.76)
+    for z_k_5 in 0i32..2i32 {
+        let z_sd_5: f32 = (if (z_k_5 != 0i32) { 1.0 } else { -1.0 })
+        for z_j in 0i32..2i32 {
+            let z_q: f32 = (if (z_j != 0i32) { 1.0 } else { -1.0 })
+            mb_roundBox(mut m, mut out, v((z_sd_5 * 0.5525), mad(z_q, 0.0365, z_CY, fused), 0.0), v(0.0435, 0.0075, 0.019), 0.003)
+            mb_roundBox(mut m, mut out, v((z_sd_5 * 0.5075), z_CY, (z_q * 0.0365)), v(0.0415, 0.019, 0.0075), 0.003)
+        }
+    }
+    m.st = finish(0x535259u32, 7i32, 0.58, 0.0, 0.82)
+    let z_tp: [V3; 9] = [zero(); 9]
+    let _len_z_tp: u64 = 0u64
+    for z_i in 0i32..9i32 {
+        let z_t: f32 = mad(0.25, z_i.to_f32(), -1.0, fused)
+        z_tp[_len_z_tp] = f_dsDriveShaft_tubePt0(fused, z_HX, z_CY, z_SAG, z_BOW, z_t)
+        _len_z_tp = (_len_z_tp + 1u64)
+    }
+    mb_tube(mut m, mut out, z_tp, z_TUBE_R, 12i32)
+    m.st = finish(0x5D4B3Eu32, 7i32, 0.85, 0.0, 0.45)
+    let z_ws: [V3; 6] = [zero(); 6]
+    let _len_z_ws: u64 = 0u64
+    for z_i_2 in 0i32..6i32 {
+        let z_t_2: f32 = (-0.92 + ((1.84 * z_i_2.to_f32()) / 5.0))
+        let z_tg: V3 = f_dsDriveShaft_tubeTan1(fused, z_HX, z_SAG, z_BOW, z_t_2)
+        let z_up: V3 = norm(cross(v(0.0, 0.0, 1.0), z_tg))
+        let z_side: V3 = norm(cross(z_tg, z_up))
+        let z_dir: V3 = norm(add(scale(z_up, 0.8), scale(z_side, 0.6)))
+        z_ws[_len_z_ws] = add(f_dsDriveShaft_tubePt0(fused, z_HX, z_CY, z_SAG, z_BOW, z_t_2), scale(z_dir, 0.0465))
+        _len_z_ws = (_len_z_ws + 1u64)
+    }
+    mb_tube(mut m, mut out, z_ws, 0.0034, 6i32)
+    m.st = finish(0x59463Au32, 7i32, 0.84, 0.0, 0.42)
+    for z_k_6 in 0i32..2i32 {
+        let z_sd_6: f32 = (if (z_k_6 != 0i32) { 1.0 } else { -1.0 })
+        mb_cyl(mut m, mut out, v((z_sd_6 * 0.436), z_CY, 0.0), v((z_sd_6 * 0.428), z_CY, 0.0), 0.0445, 0.0525, 12i32, false)
+        mb_cyl(mut m, mut out, v((z_sd_6 * 0.428), z_CY, 0.0), v((z_sd_6 * 0.42), z_CY, 0.0), 0.0525, 0.0445, 12i32, false)
+    }
+    mb_cyl(mut m, mut out, v(-0.008, (z_CY - z_SAG), z_BOW), v(0.0, (z_CY - z_SAG), z_BOW), 0.0445, 0.0515, 12i32, false)
+    mb_cyl(mut m, mut out, v(0.0, (z_CY - z_SAG), z_BOW), v(0.008, (z_CY - z_SAG), z_BOW), 0.0515, 0.0445, 12i32, false)
+    let z_bandT: [f32; 4] = [-0.84, -0.44, 0.14, 0.63]
+    for z_i_3 in 0i32..4i32 {
+        let z_w: f32 = draw(mut rng, 0.018, 0.03, fused)
+        let z_dt: f32 = (z_w / (2.0 * z_HX))
+        let z_tc: f32 = z_bandT[z_i_3.to_u64()]
+        let z_pA: V3 = f_dsDriveShaft_tubePt0(fused, z_HX, z_CY, z_SAG, z_BOW, (z_tc - z_dt))
+        let z_pM: V3 = f_dsDriveShaft_tubePt0(fused, z_HX, z_CY, z_SAG, z_BOW, z_tc)
+        let z_pB: V3 = f_dsDriveShaft_tubePt0(fused, z_HX, z_CY, z_SAG, z_BOW, (z_tc + z_dt))
+        if (z_i_3 == 1i32) {
+            m.st = finish(0x975427u32, 7i32, 0.9, 0.0, 0.12)
+        } else if (z_i_3 == 3i32) {
+            m.st = finish(0x78401Au32, 7i32, 0.94, 0.0, 0.1)
+        } else {
+            m.st = finish(0x86441Cu32, 7i32, 0.93, 0.0, 0.14)
+        }
+        mb_cyl(mut m, mut out, z_pA, z_pM, 0.0445, 0.05, 12i32, false)
+        mb_cyl(mut m, mut out, z_pM, z_pB, 0.05, 0.0445, 12i32, false)
+    }
+    m.st = finish(0x74747Cu32, 7i32, 0.5, 0.0, 0.92)
+    for z_k_7 in 0i32..2i32 {
+        let z_sd_7: f32 = (if (z_k_7 != 0i32) { 1.0 } else { -1.0 })
+        let z_xc: f32 = (z_sd_7 * 0.529)
+        mb_cyl(mut m, mut out, v(z_xc, (z_CY - 0.048), 0.0), v(z_xc, (z_CY + 0.048), 0.0), 0.0115, 0.0115, 8i32, false)
+        mb_cyl(mut m, mut out, v(z_xc, z_CY, -0.048), v(z_xc, z_CY, 0.048), 0.0115, 0.0115, 8i32, false)
+        mb_box(mut m, mut out, v(z_xc, z_CY, 0.0), v(0.018, 0.015, 0.015), 0i32)
+    }
+    m.st = finish(0x37363Du32, 7i32, 0.56, 0.0, 0.8)
+    for z_k_8 in 0i32..2i32 {
+        let z_sd_8: f32 = (if (z_k_8 != 0i32) { 1.0 } else { -1.0 })
+        let z_xc_2: f32 = (z_sd_8 * 0.529)
+        for z_j_2 in 0i32..2i32 {
+            let z_q_2: f32 = (if (z_j_2 != 0i32) { 1.0 } else { -1.0 })
+            mb_cyl(mut m, mut out, v(z_xc_2, mad(z_q_2, 0.043, z_CY, fused), 0.0), v(z_xc_2, mad(z_q_2, 0.056, z_CY, fused), 0.0), 0.0155, 0.0145, 10i32, true)
+            mb_cyl(mut m, mut out, v(z_xc_2, z_CY, (z_q_2 * 0.043)), v(z_xc_2, z_CY, (z_q_2 * 0.056)), 0.0155, 0.0145, 10i32, true)
+        }
+    }
+    m.st = finish(0x221A13u32, 0i32, 0.45, 0.0, 0.0)
+    for z_k_9 in 0i32..2i32 {
+        let z_sd_9: f32 = (if (z_k_9 != 0i32) { 1.0 } else { -1.0 })
+        let z_xc_3: f32 = (z_sd_9 * 0.529)
+        for z_j_3 in 0i32..2i32 {
+            let z_q_3: f32 = (if (z_j_3 != 0i32) { 1.0 } else { -1.0 })
+            mb_cyl(mut m, mut out, v(z_xc_3, mad(z_q_3, 0.026, z_CY, fused), 0.0), v(z_xc_3, mad(z_q_3, 0.0305, z_CY, fused), 0.0), 0.011, 0.0158, 8i32, false)
+            mb_cyl(mut m, mut out, v(z_xc_3, z_CY, (z_q_3 * 0.026)), v(z_xc_3, z_CY, (z_q_3 * 0.0305)), 0.011, 0.0158, 8i32, false)
+        }
+    }
+    for z_k_10 in 0i32..2i32 {
+        let z_sd_10: f32 = (if (z_k_10 != 0i32) { 1.0 } else { -1.0 })
+        let z_xf: f32 = (z_sd_10 * 0.632)
+        let z_inw: f32 = (if (z_sd_10 < 0.0) { 1.0 } else { -1.0 })
+        let z_base: f32 = (0.7854 + (if (z_k_10 != 0i32) { 0.38 } else { 0.0 }))
+        for z_b in 0i32..4i32 {
+            let z_ang: f32 = (mad(z_b.to_f32(), 1.5708, z_base, fused) + draw(mut rng, -0.05, 0.05, fused))
+            if gridlock.rng_chance(mut rng, 0.35) {
+                m.st = finish(0x89471Fu32, 7i32, 0.9, 0.0, 0.2)
+            } else {
+                m.st = finish(0x6C6C74u32, 7i32, 0.54, 0.0, 0.86)
+            }
+            m.xf = compose(compose(z_X0, trans(v(z_xf, z_CY, 0.0)), fused), gen_rot_x_dsDriveShaft(z_ang), fused)
+            mb_cyl(mut m, mut out, v(0.0, 0.062, 0.0), v((z_inw * 0.0025), 0.062, 0.0), 0.0145, 0.0145, 8i32, true)
+            mb_cyl(mut m, mut out, v((z_inw * 0.0015), 0.062, 0.0), v((z_inw * 0.0145), 0.062, 0.0), 0.011, 0.011, 6i32, true)
+        }
+    }
+    m.xf = z_X0
+    m.st = finish(0x59422Eu32, 7i32, 0.82, 0.0, 0.45)
+    let z_wt: [f32; 2] = [-0.55, 0.36]
+    for z_i_4 in 0i32..2i32 {
+        let z_t_3: f32 = (z_wt[z_i_4.to_u64()] + draw(mut rng, -0.02, 0.02, fused))
+        let z_p: V3 = f_dsDriveShaft_tubePt0(fused, z_HX, z_CY, z_SAG, z_BOW, z_t_3)
+        let z_up_2: V3 = norm(cross(v(0.0, 0.0, 1.0), f_dsDriveShaft_tubeTan1(fused, z_HX, z_SAG, z_BOW, z_t_3)))
+        mb_box(mut m, mut out, add(z_p, scale(z_up_2, 0.0465)), v(0.022, 0.0035, 0.01), 0i32)
+    }
+    m.st = finish(0x6E6E76u32, 7i32, 0.5, 0.0, 0.9)
+    for z_k_11 in 0i32..2i32 {
+        let z_sd_11: f32 = (if (z_k_11 != 0i32) { 1.0 } else { -1.0 })
+        mb_cyl(mut m, mut out, v((z_sd_11 * 0.448), (z_CY + 0.046), 0.0), v((z_sd_11 * 0.448), (z_CY + 0.06), 0.0), 0.0045, 0.0035, 6i32, true)
+    }
+    m.st = finish(0x241B14u32, 0i32, 0.45, 0.0, 0.0)
+    for z_k_12 in 0i32..2i32 {
+        let z_sd_12: f32 = (if (z_k_12 != 0i32) { 1.0 } else { -1.0 })
+        mb_ball(mut m, mut out, v((z_sd_12 * 0.448), (z_CY + 0.061), 0.0), v(0.006, 0.005, 0.006), 6i32, 4i32)
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsDriveShaft")
+pub fn grid_placed_dsDriveShaft(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsDriveShaft(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

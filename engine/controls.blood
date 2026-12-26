@@ -1,0 +1,143 @@
+namespace gridlock
+
+priv const PI: f32 = 3.14159265358979
+priv const TAU: f32 = 6.28318530717959
+@repr(C) pub struct Wheel {
+    down: bool
+    open: bool
+    held: f32
+    selected: i32
+    previous: i32
+    current: i32
+    x: f32
+    y: f32
+    fade: f32
+    changed: bool = false
+}
+priv fn fits(w: i32, owned: [bool], driving: bool) -> bool {
+    w >= 0 && w < 8 && owned[w.to_u64()] && (!driving || w <= SMG)
+}
+@export("grid_fits")
+pub fn can_equip(w: i32, owned: [bool], driving: bool) -> bool { fits(w, owned, driving) }
+priv fn sector(x: f32, y: f32) -> i32 needs { Math } {
+    let v = Math.floor((Math.atan2(y, x) + PI * 0.5) / (TAU / 8.0) + 0.5)
+    (v.to_i32() + 8) % 8
+}
+
+// Returns a simulated number key, or -1. Hold and fade always use real time.
+priv fn wheel(mut s: Wheel, w: i32, owned: [bool], driving: bool, enabled: bool,
+             pressed: bool, held: bool, dx: f32, dy: f32, dt: f32) -> i32 needs { Math } {
+    let choice = -1i32
+    s.changed = false
+    if s.current < 0 { s.current = w }
+    if w != s.current {
+        s.previous = s.current
+        s.current = w
+    }
+    if !enabled {
+        s.down = false
+        s.open = false
+    } else if !s.down && pressed {
+        s.down = true
+        s.held = 0.0
+        s.x = 0.0
+        s.y = 0.0
+        s.selected = w
+    }
+    if s.down {
+        if held {
+            s.held += dt
+            s.open = s.held > 0.16
+        } else {
+            let next = if s.open { s.selected } else { s.previous }
+            if next != w && fits(next, owned, driving) { choice = next }
+            s.down = false
+            s.open = false
+        }
+    }
+    if s.open {
+        s.x += dx * (1.0f32 / 90.0)
+        s.y += dy * (1.0f32 / 90.0)
+        let length = Math.sqrt(s.x.fma(s.x, s.y * s.y))
+        if length > 1.0 {
+            let inv = 1.0f32 / length
+            s.x *= inv
+            s.y *= inv
+        }
+        let index = sector(s.x, s.y)
+        if length > 0.45 && index != s.selected {
+            s.selected = index
+            s.changed = true
+        }
+    }
+    let travel = if s.open { dt } else { -dt }
+    s.fade = clamp(s.fade + travel / 0.12, 0.0, 1.0)
+    choice
+}
+
+@repr(C) pub struct Zoom {
+    lens: i32
+    power: f32
+    told: bool
+    hint: bool = false
+    click: bool = false
+}
+@export("grid_zoom")
+pub fn zoom(mut z: Zoom, scoped: bool, aiming: bool, pad: bool, phone: bool,
+            camera: bool, scroll: f32, dt: f32) needs { Math } {
+    z.hint = false
+    z.click = false
+    if scoped && aiming {
+        z.hint = !z.told
+        z.told = true
+        let up = scroll > 0.4 || (pad && phone)
+        let delta = if up { 1i32 } else if scroll < -0.4 { -1i32 } else { 0i32 }
+        if camera { delta = if pad { -1 } else if z.lens == 2 { -2 } else { 1 } }
+        let old = z.lens
+        z.lens += delta
+        if z.lens < 0 { z.lens = 0 }
+        if z.lens > 2 { z.lens = 2 }
+        z.click = old != z.lens
+    }
+    if !aiming { z.told = false }
+    let target = match z.lens { 0 => 6.0f32, 1 => 12.0f32, _ => 24.0f32 }
+    z.power = (z.power - target).fma(Math.exp(-14.0 * dt), target)
+}
+@export("grid_fov")
+pub fn field_of_view(wide: i32) -> f32 needs { Math } {
+    2.0 * Math.atan(Math.tan((70 + 5 * wide).to_f32() * PI / 360.0) * 0.5625)
+}
+@export("grid_sound_delay")
+pub fn sound_delay(distance: f32) -> f32 { distance / 420.0 + distance / 343.0 }
+
+test "clockwise wheel begins at twelve and respects vehicle restrictions" {
+    let has = [true, true, true, true, true, true, true, true]
+    provide { Math } {
+        assert sector(0.0, -1.0) == 0
+        assert sector(1.0, 0.0) == 2
+        assert sector(0.0, 1.0) == 4
+        assert sector(-1.0, 0.0) == 6
+    }
+    assert !fits(4, has, true) && fits(4, has, false) && !fits(-1, has, false)
+}
+test "tap swaps to previous, hold selects a sector" {
+    let s = Wheel { down: false, open: false, held: 0.0, selected: 0, previous: 2, current: 3,
+                    x: 0.0, y: 0.0, fade: 0.0 }
+    let has = [true, true, true, true, true, true, true, true]
+    provide { Math } {
+        assert wheel(mut s, 3, has, false, true, true, true, 0.0, 0.0, 0.16) == -1
+        assert wheel(mut s, 3, has, false, true, false, false, 0.0, 0.0, 0.01) == 2
+        assert wheel(mut s, 3, has, false, true, true, true, 0.0, 100.0, 0.20) == -1
+        assert s.open && s.selected == 4 && s.changed
+        assert wheel(mut s, 3, has, false, true, false, false, 0.0, 0.0, 0.01) == 4
+    }
+}
+test "keyboard cycles zoom while pad clamps" {
+    let z = Zoom { lens: 2, power: 24.0, told: false }
+    provide { Math } {
+        zoom(mut z, true, true, false, false, true, 0.0, 0.1)
+        assert z.lens == 0 && z.hint && z.click && z.power < 24.0
+        zoom(mut z, true, true, true, false, true, 0.0, 0.1)
+        assert z.lens == 0 && !z.hint && !z.click
+    }
+}

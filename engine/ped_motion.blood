@@ -1,0 +1,285 @@
+namespace gridlock
+
+// Blend sampled gait vectors into world-space body targets. The caller
+// initializes BodyIn defaults, including the neutral palms and foot normals.
+@derive(Copy) @repr(C) pub struct PedMotionStyle {
+    weight: f32, stance: f32, bounce: f32, sway: f32, twist: f32
+    posture: f32, swing: f32, elbow: f32, carriage: f32, expression: f32
+}
+@derive(Copy) @repr(C) pub struct PedActor {
+    p: DynamicsVec, yaw: f32, time: f32, blend: f32, bulk: f32, belly: f32
+    seed: i32, top: i32, bag: i32, hold: i32, fem: bool
+}
+@derive(Copy) @repr(C) pub struct PedTravel {
+    dir: f32, run: f32, low: f32, crouch: f32, lean: f32, acc: f32, shorten: f32, gaze: f32
+    foot: [f32; 2], lift: [f32; 2]
+}
+@derive(Copy) @repr(C) pub struct PedStroll {
+    swing: f32, react: f32, cheer: f32, ground: f32, sit: bool
+}
+
+priv fn motion_way(a: DynamicsVec, right: DynamicsVec, front: DynamicsVec) -> DynamicsVec {
+    let v = dyn_mul(right, a.x)
+    v.y += a.y
+    pose_offset(v, front, a.z)
+}
+priv fn motion_side(front: DynamicsVec) -> DynamicsVec {
+    DynamicsVec { x: -front.z, y: 0.0, z: front.x }
+}
+priv fn motion_room(k: PedActor) -> f32 {
+    let coat = if k.top == 5 { 0.05f32 } else if k.top == 3 { 0.025f32 } else { 0.0f32 }
+    (0.06f32).fma(k.bulk-1.0, 0.02) + coat + (if k.fem { 0.015 } else { 0.0 })
+}
+priv fn motion_axis(s: u64) -> f32 { if s == 0 { -1.0 } else { 1.0 } }
+
+@export("grid_ped_move")
+pub fn ped_move_body(mut b: PedTakeBody, k: PedActor, m: PedTravel, style: PedMotionStyle,
+                     g: PedGaitPose) needs { Math, FpsTrig } {
+    let st = k.blend
+    let u = DynamicsVec { x: 0.0, y: 1.0, z: 0.0 }
+    let f = ped_heading(k.yaw)
+    let right = motion_side(f)
+    let travel = ped_heading(k.yaw + m.dir)
+    let hip_yaw = m.dir.fma(0.55, k.yaw)
+    let hip = ped_heading(hip_yaw)
+    let lateral = motion_side(hip)
+    let cr = m.crouch
+    let low = m.low
+    let rn = m.run
+    b.width = if k.fem { 0.152 } else { 0.172 }
+
+    // Torso heading follows only part of the travel angle. Reversing the
+    // cycle and choosing the recorded gait are handled by the host.
+    let breath = Math.sin(k.time * 1.6)
+    let bounce = style.weight.fma(-0.12, style.bounce.fma(0.26, 1.0))
+    let sway = style.sway.fma(0.38, 1.0)
+    let twist = style.twist.fma(0.32, 1.0)
+    let bank = (0.024f32).fma(m.lean*m.lean*8.0, 0.045*m.shorten)
+    let mid = time_mix(time_mix(0.926, 0.925, rn), 0.555, low)
+    let root = g.joints[0]
+    let height = time_mix(low.fma(-0.36, 0.950), (root.y-mid).fma(bounce, mid), st)
+    height = maxf(0.0, style.weight).fma(-0.012, height) - bank
+    height = maxf(0.0, -m.acc).fma(-0.05, cr.fma(-0.26, height))
+    let up = pose_mix(u, motion_way(g.joints[1], lateral, hip), st)
+    b.up = contact_unit(pose_offset(pose_offset(up, f, m.acc.fma(0.12, 0.10*cr)), right, m.lean*0.7))
+    let pelvis = pose_offset(pose_offset(k.p, u, height), lateral, root.x*sway*st)
+    let push = cr.fma(-0.06, root.z.fma(st, 0.05*m.acc))
+    b.pelvis = pose_offset(pose_offset(pelvis, f, push), right, m.lean*0.24)
+    let tilt = pose_axes(hip, g.joints[2].z*twist, u, g.joints[2].y*sway)
+    b.hipR = contact_unit(pose_offset(lateral, tilt, st))
+    let bend = pose_axes(lateral, g.joints[4].x, f, g.joints[4].z-0.02)
+    let lean = (1.5f32*low).fma(1.0-st, 0.045)
+    lean = cr.fma(0.42, m.acc.fma(0.22, lean))
+    lean = style.posture.fma(0.055, k.belly.fma(-0.03, lean))
+    let spine = pose_offset(pose_offset(u, bend, st), f, lean)
+    b.spine = contact_unit(pose_offset(pose_offset(spine, right, m.lean*0.92), f, 0.004*breath*(1.0-st)))
+    b.shR = contact_unit(pose_offset(right, pose_axes(f, g.joints[3].z*twist, u, g.joints[3].y), st))
+    let pitch = style.posture.fma(-0.03, cr.fma(0.05, (g.joints[5].y+0.03).fma(st, -0.06)))
+    let glance = g.joints[5].x.fma(st, m.lean*0.3) + m.gaze
+    b.look = contact_unit(pose_offset(pose_offset(f, u, pitch), right, glance))
+
+    // Stationary feet may pivot independently. As speed rises the
+    // sampled contacts take over from the planted foot placements.
+    let spread = if k.fem { -0.008f32 } else { 0.010f32 }
+    let lat = spread.fma(1.0-rn, 0.018 * style.stance * (1.0-0.5*rn))
+    let chest = pose_offset(pose_offset(b.pelvis, b.spine, 0.36), contact_unit(pose_offset(b.spine, b.up, 0.5)), 0.085)
+    let room = style.carriage.fma(0.022, motion_room(k))
+    for q in 0u64..2u64 {
+        let o = motion_axis(q)
+        let turn = ped_heading(k.yaw + m.foot[q])
+        let planted = if m.foot[q] != 0.0 { 1.0f32 } else { 0.0f32 }
+        let edge = pose_mix(lateral, motion_side(turn), planted)
+        let heel = pose_offset(k.p, pose_mix(travel, turn, planted), if q == 1 { -0.05 } else { 0.06 })
+        let rest = pose_offset(pose_offset(heel, edge, o*0.105), u, TAKE_ANKLE + m.lift[q])
+        let outward = contact_unit(pose_offset(pose_mix(hip, turn, planted), edge, o*0.26))
+        let toe = contact_unit(pose_mix(outward, motion_way(g.joints[GAIT_TOE+q], lateral, hip), st))
+        let a = g.joints[GAIT_ANKLE+q]
+        let step = pose_offset(pose_offset(pose_offset(k.p, travel, a.z), lateral, a.x+o*lat), u, a.y)
+        b.ankle[q] = pose_mix(rest, step, st)
+        b.toe[q] = pose_offset(b.ankle[q], toe, 0.15)
+        b.foot_up[q] = contact_unit(pose_mix(u, motion_way(g.joints[GAIT_UP+q], lateral, hip), st))
+        let knee = pose_offset(ped_heading(m.foot[q].fma(0.6, hip_yaw)), lateral, o*0.10)
+        b.knee[q] = contact_unit(pose_mix(knee, motion_way(g.joints[GAIT_KNEE+q], lateral, hip), st))
+
+        let shoulder = pose_offset(chest, b.shR, o*b.width)
+        let out = dyn_mul(right, o)
+        let arm = g.joints[GAIT_HAND+q]
+        let pivot = 0.02f32 * (1.0-rn)
+        arm.z = (arm.z+pivot).fma(style.swing.fma(0.26, 1.0), -pivot)
+        let drop = maxf(0.0, style.elbow).fma(-0.022, breath.fma(-0.004, 0.525))
+        let idle = pose_offset(pose_axes(f, cr.fma(0.06,0.055), u, -drop), out, 0.045+room)
+        let hand = pose_axes(motion_way(arm, right, f), 0.28+0.27-0.004, out, room*(1.0-0.5*rn))
+        let reach = pose_mix(idle, pose_offset(hand, f, 0.06*cr), st)
+        b.hand[q] = dyn_add(shoulder, reach)
+        let pole = pose_offset(pose_axes(f, -1.0, u, -0.35), out, 0.35)
+        let elbow = pose_mix(pole, motion_way(g.joints[GAIT_ELBOW+q], right, f), st)
+        b.elbow[q] = contact_unit(pose_offset(elbow, out, 0.12*style.carriage))
+        if rn > 0.5 || low > 0.3 {
+            let fd = contact_unit(pose_offset(reach, f, 0.3))
+            let thumb = contact_unit(contact_project(pose_offset(f, b.spine, 0.45), fd))
+            let palm = if q == 1 { contact_cross(thumb,fd) } else { contact_cross(fd,thumb) }
+            b.palm[q] = dyn_mul(palm, 0.105)
+        }
+    }
+}
+
+// Walking and standing share the same upper-body recording. The feet
+// shift weight when idle, or follow the ground below the seat.
+@export("grid_ped_walk")
+pub fn ped_walk_body(mut b: PedTakeBody, k: PedActor, m: PedStroll, style: PedMotionStyle,
+                     g: PedGaitPose) needs { Math, FpsTrig } {
+    let st = k.blend
+    let idle = 1.0f32-st
+    let u = DynamicsVec { x: 0.0, y: 1.0, z: 0.0 }
+    let f = ped_heading(k.yaw)
+    let r = motion_side(f)
+    let kind = k.seed % 5
+    let n = kind.to_f32()
+    let tm = k.time
+    let react = m.react
+    let cheer = dyn_sat(m.cheer*1.8)
+    let beat = Math.sin(tm*8.5)
+    let bounce = style.weight.fma(-0.12, style.bounce.fma(0.28, 1.0))
+    let sway = style.sway.fma(0.44, 1.0)
+    let twist = style.twist.fma(0.36, 1.0)
+    let lat = style.stance.fma(0.020, if k.fem { -0.008 } else { 0.010 })
+    let root = g.joints[0]
+    let base = maxf(0.0, style.weight).fma(-0.012, 0.926)
+    let height = time_mix(0.950, (root.y-0.926).fma(bounce, base), st)
+    height = react.fma(-0.085, height)
+    height = (-cheer).fma(beat.fma(0.035,0.045), height)
+    let turn = 4.0f32 * Math.sin(tm * n.fma(0.03,0.26))
+    let weight = idle * turn / Math.sqrt(turn.fma(turn,1.0))
+    let shift = 0.009f32 * style.expression.fma(0.4,1.0) * Math.sin(tm*0.9) * idle
+    let rock = 0.008f32 * Math.sin(tm.fma(0.63,n)) * idle
+    b.width = if k.fem { 0.152 } else { 0.172 }
+    b.up = contact_unit(pose_offset(u, pose_axes(r,g.joints[1].x,f,g.joints[1].z),st))
+    let glance = (0.32f32).fma(Math.sin(tm*0.37),0.12*Math.sin(tm*1.1))*style.expression.fma(0.22,1.0)
+    let look = pose_offset(f,u,react.fma(0.05,style.posture.fma(-0.03,-0.06)))
+    b.look = contact_unit(pose_offset(look,r,glance*st.fma(-0.75,1.0)*(1.0-react)))
+    if m.sit {
+        b.pelvis = pose_offset(pose_offset(k.p,u,0.115),f,-0.02)
+        b.spine = contact_unit(pose_offset(u,f,0.22))
+        b.hipR = r
+        b.shR = r
+    } else {
+        let lateral = (root.x*sway).fma(st,0.062*weight*(1.0-cheer)) + shift
+        let travel = root.z.fma(st,-react*0.10) + rock
+        b.pelvis = pose_offset(pose_offset(pose_offset(k.p,u,height),r,lateral),f,travel)
+        let hip_f = (g.joints[2].z*twist).fma(st,0.16*weight)
+        let hip_u = (g.joints[2].y*sway).fma(st,0.105*weight)
+        b.hipR = contact_unit(pose_offset(pose_offset(r,f,hip_f),u,hip_u))
+        let spine = pose_offset(u, pose_axes(r,g.joints[4].x,f,g.joints[4].z-0.02), st)
+        let lean = k.belly.fma(-0.03,style.posture.fma(0.052,0.035))
+        spine = pose_offset(spine,f,cheer.fma(0.02,react.fma(-0.22,lean)))
+        b.spine = contact_unit(pose_offset(pose_offset(spine,r,-0.085*weight*(1.0-cheer)),f,-rock*1.6))
+        let shoulder = pose_offset(r,f,(g.joints[3].z*twist).fma(st,-0.07*weight))
+        b.shR = contact_unit(pose_offset(shoulder,u,g.joints[3].y.fma(st,-0.055*weight)))
+    }
+
+    let chest = pose_offset(b.pelvis,b.spine,0.36)
+    let collar = pose_offset(chest,contact_unit(pose_offset(b.spine,u,0.5)),0.085)
+    let head = pose_offset(pose_offset(chest,u,0.305),f,0.03)
+    let room = style.carriage.fma(0.024,motion_room(k))
+    let pocket = k.bag == 0 && k.hold == 0 && (k.top == 1 || k.top == 5) && kind < 3
+    let free = idle > 0.5 && !m.sit && k.hold == 0 && k.bag < 2
+    for q in 0u64..2u64 {
+        let o = motion_axis(q)
+        let out = dyn_mul(r,o)
+        if m.sit {
+            let foot = pose_offset(pose_offset(k.p,f,if q == 0 { 0.44 } else { 0.38 }),out,0.13)
+            b.ankle[q] = pose_offset(foot,u,m.ground+TAKE_ANKLE)
+            b.toe[q] = pose_offset(b.ankle[q],contact_unit(pose_offset(f,out,0.25)),0.15)
+            b.knee[q] = pose_offset(pose_offset(u,f,0.4),out,0.15)
+        } else {
+            let rx = if q == 1 { -0.10f32*react } else { 0.03f32*react }
+            let loose = smooth(0.1,0.95,-o*weight)*(1.0-cheer)*(1.0-react)
+            let ahead = if q.to_i32() == (kind & 1) { -0.005f32 } else { 0.035f32 }
+            let width = if k.fem { 0.085f32 } else { 0.105f32 }
+            let heel = pose_offset(k.p,f,n.fma(0.012,0.055).fma(loose,ahead+rx*2.0))
+            let rest = pose_offset(pose_offset(heel,out,loose.fma(0.035,width)),u,(0.10f32*loose).fma(1.0-loose,TAKE_ANKLE))
+            let step = pose_offset(dyn_add(k.p,motion_way(g.joints[GAIT_ANKLE+q],r,f)),out,lat)
+            b.ankle[q] = pose_mix(rest,step,st)
+            let away = contact_unit(pose_offset(f,out,loose.fma(0.30,0.24)))
+            let toe = contact_unit(pose_mix(away,motion_way(g.joints[GAIT_TOE+q],r,f),st))
+            b.toe[q] = pose_offset(b.ankle[q],toe,0.15)
+            b.foot_up[q] = contact_unit(pose_mix(u,motion_way(g.joints[GAIT_UP+q],r,f),st))
+            let knee = pose_offset(f,out,loose.fma(0.22,0.10))
+            b.knee[q] = contact_unit(pose_mix(knee,motion_way(g.joints[GAIT_KNEE+q],r,f),st))
+        }
+
+        // Start from the recorded arm swing, then apply standing gestures,
+        // occupied hands, reactions and finally cheering in that order.
+        let shoulder = pose_offset(collar,b.shR,o*b.width)
+        let load = q == 1 && (k.bag == 2 || k.bag == 3)
+        let swing = style.swing.fma(0.28,1.0)
+        let phase = -o*m.swing*st*swing
+        let arm = g.joints[GAIT_HAND+q]
+        arm.z = (arm.z+0.02).fma(swing,-0.02)
+        let drop = if q.to_i32() == ((k.seed / 5) & 1) { 0.034f32 } else { 0.008f32 }
+        let length = maxf(0.0,style.elbow).fma(-0.022,0.525-drop)
+        let rest = pose_offset(pose_axes(f,0.055,u,-length),out,0.045+room)
+        let moving = pose_axes(motion_way(arm,r,f),0.28+0.27-0.004,out,room)
+        let hand = dyn_add(shoulder,pose_mix(rest,moving,st))
+        let pole = pose_offset(pose_axes(f,-1.0,u,-0.35),out,style.carriage.fma(0.12,0.35))
+        let elbow = contact_unit(pose_mix(pole,pose_offset(motion_way(g.joints[GAIT_ELBOW+q],r,f),out,0.12*style.carriage),st))
+        let palm = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        if m.sit {
+            hand = pose_offset(pose_offset(pose_offset(b.pelvis,f,0.33),out,0.11),u,0.10)
+            elbow = pose_offset(pose_axes(f,-0.3,u,-1.0),out,0.5)
+            palm = dyn_mul(u,-0.07)
+        }
+        if pocket || (free && (kind == 2 || (kind == 1 && q == 1))) {
+            hand = pose_offset(pose_offset(pose_offset(b.pelvis,out,0.125),f,0.065),u,-0.055)
+            elbow = pose_axes(f,-1.0,out,0.8)
+            palm = dyn_mul(out,-0.07)
+        } else if free && kind == 4 {
+            hand = pose_offset(pose_offset(pose_offset(b.pelvis,out,0.19),u,0.07),f,0.04)
+            elbow = pose_offset(out,f,-0.5)
+            palm = dyn_mul(out,-0.07)
+        }
+        if k.hold == 1 && q == 0 {
+            hand = pose_offset(pose_offset(pose_offset(head,r,-0.150),f,0.015),u,-0.060)
+            palm = pose_axes(r,0.075,u,-0.01)
+            elbow = pose_offset(pose_axes(u,-1.0,r,-0.55),f,0.2)
+        } else if k.hold == 2 && q == 0 {
+            hand = pose_offset(pose_offset(pose_offset(collar,r,-0.13),f,(0.01f32*m.swing).fma(st,0.20)),u,-0.16)
+            palm = dyn_mul(r,0.07)
+            elbow = pose_offset(pose_axes(u,-1.0,r,-0.3),f,-0.3)
+        }
+        if load {
+            hand = pose_offset(pose_offset(pose_offset(shoulder,out,0.075+room),u,-0.535),f,phase.fma(0.06,0.03))
+        }
+        if react > 0.02 {
+            let amount = smooth(0.0,0.8,react)*(if load { 0.25 } else { 1.0 })
+            let target = pose_offset(pose_offset(pose_offset(shoulder,f,0.33),u,0.06+0.05*o),out,0.06)
+            hand = pose_mix(hand,target,amount)
+            if amount > 0.5 { palm = dyn_mul(contact_unit(pose_offset(f,u,0.25)),0.07) }
+            elbow = pose_mix(elbow,pose_axes(u,-1.0,out,0.8),amount)
+        }
+        if cheer > 0.02 {
+            let variant = k.seed % 3
+            let target = hand
+            if load {
+                palm = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+            } else if variant == 0 {
+                target = pose_offset(pose_offset(pose_offset(shoulder,u,beat.fma(0.05,0.44)),out,beat.fma(0.04,0.16)),f,0.10)
+                if cheer > 0.5 { palm = dyn_mul(f,0.07) }
+            } else if variant == 1 {
+                let clap = dyn_sat(Math.sin(tm*21.0).fma(0.8,0.4))
+                target = pose_offset(pose_offset(pose_offset(collar,f,0.33),u,-0.03),out,clap.fma(0.10,0.035))
+                if cheer > 0.5 { palm = dyn_mul(out,-0.07) }
+            } else if q == 1 {
+                target = pose_offset(pose_offset(pose_offset(shoulder,u,beat.fma(0.08,0.42)),f,0.14),out,0.05)
+                if cheer > 0.5 { palm = dyn_mul(out,-0.12) }
+            } else {
+                target = pose_mix(hand,pose_offset(pose_offset(shoulder,f,0.20),u,-0.30),0.6)
+            }
+            hand = pose_mix(hand,target,cheer)
+            elbow = pose_mix(elbow,pose_offset(dyn_add(dyn_mul(f,0.25),out),u,-0.4),cheer)
+        }
+        b.hand[q] = hand
+        b.elbow[q] = elbow
+        b.palm[q] = palm
+    }
+}

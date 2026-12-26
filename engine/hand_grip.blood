@@ -1,0 +1,108 @@
+namespace gridlock
+
+// The rim frame points out of the hub, along the rim and back at the
+// driver. For a bar, the first axis points off the grip and the second
+// towards the left hand. Keep the two vertices at the profile seam.
+@derive(Copy) @repr(C) pub struct GripLocal {
+    crease: DynamicsVec, fingers: DynamicsVec, palm: DynamicsVec
+}
+@repr(C) pub struct GripGuide {
+    start: GripLocal, fit_side: i32, rows: u32, columns: u32
+}
+
+priv fn grip_surface(radius: f32, bar: bool, rows: u64, columns: u64, mut points: [DynamicsVec])
+    needs { FpsTrig } {
+    let stride = columns+1
+    assert points.len() >= (rows+1)*stride
+    let profile = [DynamicsVec { x:0.0, y:0.0, z:0.0 }; 15]
+    let thickness = if bar { radius } else { radius*0.075 }
+    for j in 0u64..stride {
+        let arc = FpsTrig.pair(j.to_f32()*TAU/columns.to_f32())
+        let x = if bar { radius*arc.c } else { thickness.fma(arc.c,radius) }
+        profile[j] = DynamicsVec { x:x, y:0.0, z:thickness*arc.s }
+    }
+    for i in 0u64..(rows+1) {
+        if bar {
+            let y = i.to_f32().fma(0.018,-0.09)
+            for j in 0u64..stride {
+                let p = profile[j]
+                points[i*stride+j] = DynamicsVec { x:p.x, y:y, z:p.z }
+            }
+        } else {
+            let arc = FpsTrig.pair((i.to_f32()-16.0)*0.05)
+            for j in 0u64..stride {
+                let p = profile[j]
+                points[i*stride+j] = DynamicsVec { x:p.x.fma(arc.c,-radius), y:p.x*arc.s, z:p.z }
+            }
+        }
+    }
+}
+
+// One call on a cache miss. The shared mesh fitter uses the local palm
+// orientation to close the four fingers and thumb against this surface.
+@export("grid_hand_grip_guide")
+pub fn hand_grip_guide(radius: f32, bar: bool, right: bool,
+                       outward: f32, back: f32, inset: f32, mut points: [DynamicsVec])
+    -> GripGuide needs { Math, FpsTrig } {
+    let rows = if bar { 10u64 } else { 32u64 }
+    let columns = if bar { 14u64 } else { 12u64 }
+    grip_surface(radius,bar,rows,columns,mut points)
+
+    let palm = contact_unit(DynamicsVec { x:outward, y:0.0, z:back })
+    let fingers = contact_cross(DynamicsVec { x:0.0, y:1.0, z:0.0 },palm)
+    let offset = if bar { radius+0.0145 } else { 0.030f32 }
+    let crease = dyn_sub(dyn_mul(palm,offset),dyn_mul(fingers,inset))
+    let x = contact_unit(fingers)
+    let start = GripLocal { crease:crease, fingers:x, palm:contact_unit(contact_project(palm,x)) }
+    // Both sides of the rim use the right-hand mesh in its local frame.
+    GripGuide { start:start, fit_side:if bar && !right { -1 } else { 1 },
+                rows:rows.to_u32(), columns:columns.to_u32() }
+}
+
+@derive(Copy) @repr(C) pub struct GripFrame {
+    contact: DynamicsVec, outward: DynamicsVec, along: DynamicsVec, back: DynamicsVec
+}
+@repr(C) pub struct GripPose {
+    wrist: DynamicsVec, fingers: DynamicsVec, palm: DynamicsVec, thumb: DynamicsVec
+}
+priv fn grip_direction(frame: GripFrame, v: DynamicsVec) -> DynamicsVec {
+    let xy = dyn_add(dyn_mul(frame.outward,v.x),dyn_mul(frame.along,v.y))
+    dyn_add(xy,dyn_mul(frame.back,v.z))
+}
+
+// Each frame moves only the fitted palm. Joint angles and the five thumb
+// points remain in finger-local coordinates for Bodies::arm.
+@export("grid_hand_grip_pose")
+pub fn hand_grip_pose(frame: GripFrame, fit: GripLocal, right: bool, crease: f32) -> GripPose {
+    let x = grip_direction(frame,fit.fingers)
+    let y = grip_direction(frame,fit.palm)
+    let wrist = dyn_sub(fit.crease,dyn_mul(fit.fingers,crease))
+    let z = dyn_mul(contact_cross(x,y),if right { -1.0 } else { 1.0 })
+    GripPose { wrist:dyn_add(frame.contact,grip_direction(frame,wrist)), fingers:x, palm:y, thumb:z }
+}
+
+test "hand grip keeps the centre of the rim and both bar ends" {
+    provide { Math, FpsTrig } {
+        let zero = DynamicsVec { x:0.0, y:0.0, z:0.0 }
+        let samples = [zero;429]
+        let rim = hand_grip_guide(0.2,false,false,0.7,0.7,0.062,mut samples)
+        assert rim.fit_side == 1 && rim.rows == 32 && rim.columns == 12
+        assert dyn_abs(samples[208].x-0.015) < 0.000001 && samples[208].y == 0.0
+        let bar = hand_grip_guide(0.0175,true,false,1.0,-0.35,0.066,mut samples)
+        assert bar.fit_side == -1 && bar.rows == 10 && bar.columns == 14
+        assert samples[0].y == -0.09 && dyn_abs(samples[150].y-0.09) < 0.000001
+    }
+}
+
+test "hand grip puts the wrist behind the crease and mirrors the thumb axis" {
+    let zero = DynamicsVec { x:0.0, y:0.0, z:0.0 }
+    let x = DynamicsVec { x:1.0, y:0.0, z:0.0 }
+    let y = DynamicsVec { x:0.0, y:1.0, z:0.0 }
+    let z = DynamicsVec { x:0.0, y:0.0, z:1.0 }
+    let frame = GripFrame { contact:zero, outward:x, along:y, back:z }
+    let fit = GripLocal { crease:zero, fingers:x, palm:y }
+    let left = hand_grip_pose(frame,fit,false,0.024)
+    let right = hand_grip_pose(frame,fit,true,0.024)
+    assert left.wrist.x == -0.024 && right.wrist.x == left.wrist.x
+    assert left.thumb.z == 1.0 && right.thumb.z == -1.0
+}

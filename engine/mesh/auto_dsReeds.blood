@@ -1,0 +1,138 @@
+namespace mesh
+
+// Generated from yard_kit.h::dsReeds
+
+priv fn f_dsReeds_blade0(fused: bool, mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, z_root: V3, z_ang: f32, z_len: f32, z_w: f32, z_col: i32) needs { Geometry, Extra } {
+    let z_d: V3 = v(Geometry.cos(z_ang), 0.0, Geometry.sin(z_ang))
+    let z_s: V3 = v((-(z_d.z)), 0.0, z_d.x)
+    m.st = finish(z_col.to_u32(), 11i32, draw(mut rng, 0.76, 0.9, fused), 0.0, 0.0)
+    let z_ts: [f32; 4] = [0.0, 0.34, 0.7, 1.0]
+    let z_ctr: [V3; 4] = [zero(); 4]
+    let z_hw: [f32; 4] = [0.0; 4]
+    for z_k in 0i32..4i32 {
+        let z_t: f32 = z_ts[z_k.to_u64()]
+        let z_hx: f32 = (z_len * mad(0.55, z_t, ((0.3 * z_t) * z_t), fused))
+        let z_hy: f32 = (z_len * mad(1.0, z_t, (-((((0.92 * z_t) * z_t) * z_t))), fused))
+        z_ctr[z_k.to_u64()] = v(mad(z_d.x, z_hx, z_root.x, fused), (z_root.y + z_hy), mad(z_d.z, z_hx, z_root.z, fused))
+        z_hw[z_k.to_u64()] = ((z_w * mad(0.55, Geometry.sin((3.14159265358979f32 * z_t)), 0.45, fused)) * mad((-((0.8 * z_t))), z_t, 1.0, fused))
+    }
+    z_hw[3u64] = (z_w * 0.04)
+    for z_k_2 in 0i32..3i32 {
+        let z_a: V3 = v(mad((-(z_s.x)), z_hw[z_k_2.to_u64()], z_ctr[z_k_2.to_u64()].x, fused), z_ctr[z_k_2.to_u64()].y, mad((-(z_s.z)), z_hw[z_k_2.to_u64()], z_ctr[z_k_2.to_u64()].z, fused))
+        let z_b: V3 = v(mad(z_s.x, z_hw[z_k_2.to_u64()], z_ctr[z_k_2.to_u64()].x, fused), z_ctr[z_k_2.to_u64()].y, mad(z_s.z, z_hw[z_k_2.to_u64()], z_ctr[z_k_2.to_u64()].z, fused))
+        let z_c: V3 = v(mad(z_s.x, z_hw[((z_k_2 + 1i32)).to_u64()], z_ctr[((z_k_2 + 1i32)).to_u64()].x, fused), z_ctr[((z_k_2 + 1i32)).to_u64()].y, mad(z_s.z, z_hw[((z_k_2 + 1i32)).to_u64()], z_ctr[((z_k_2 + 1i32)).to_u64()].z, fused))
+        let z_e: V3 = v(mad((-(z_s.x)), z_hw[((z_k_2 + 1i32)).to_u64()], z_ctr[((z_k_2 + 1i32)).to_u64()].x, fused), z_ctr[((z_k_2 + 1i32)).to_u64()].y, mad((-(z_s.z)), z_hw[((z_k_2 + 1i32)).to_u64()], z_ctr[((z_k_2 + 1i32)).to_u64()].z, fused))
+        mb_quad(mut m, mut out, z_a, z_b, z_c, z_e)
+        mb_quad(mut m, mut out, z_a, z_e, z_c, z_b)
+    }
+}
+
+priv fn f_dsReeds_room1(fused: bool, z_rb: V3, z_c: f32, z_s: f32) -> f32 needs { Geometry, Extra } {
+    let z_rx: f32 = ((if (z_c > 0.0) { (0.675 - z_rb.x) } else { (z_rb.x + 0.675) }) / (if (absolute(z_c) > 0.0001) { absolute(z_c) } else { 1.0 }))
+    let z_rz: f32 = ((if (z_s > 0.0) { (0.475 - z_rb.z) } else { (z_rb.z + 0.475) }) / (if (absolute(z_s) > 0.0001) { absolute(z_s) } else { 1.0 }))
+    return ((if (z_rx < z_rz) { z_rx } else { z_rz }) / 0.85)
+}
+
+priv fn f_dsReeds_sprout2(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_rb: V3, z_maxLen: f32, z_w: f32, z_col: i32) needs { Geometry, Extra } {
+    let z_ang: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    let z_ca: f32 = Geometry.cos(z_ang)
+    let z_sa: f32 = Geometry.sin(z_ang)
+    let z_lim: f32 = f_dsReeds_room1(fused, z_rb, z_ca, z_sa)
+    if (z_lim < 0.18) {
+        z_ang = (z_ang + 3.14159265358979f32)
+        z_ca = Geometry.cos(z_ang)
+        z_sa = Geometry.sin(z_ang)
+        z_lim = f_dsReeds_room1(fused, z_rb, z_ca, z_sa)
+    }
+    let z_len: f32 = draw(mut rng, 0.22, z_maxLen, fused)
+    if (z_len > z_lim) {
+        z_len = z_lim
+    }
+    if (z_len < 0.05) {
+        z_len = 0.05
+    }
+    f_dsReeds_blade0(fused, mut m, mut out, mut rng, v(mad(z_ca, 0.003, z_rb.x, fused), z_rb.y, mad(z_sa, 0.003, z_rb.z, fused)), z_ang, z_len, z_w, z_col)
+}
+
+priv fn f_dsReeds_ax3(fused: bool, z_topY: f32, z_bx: f32, z_lx: f32, z_bz: f32, z_lz: f32, z_y: f32) -> V3 needs { Geometry, Extra } {
+    let z_t: f32 = (z_y / z_topY)
+    return v(mad((z_lx * z_t), z_t, z_bx, fused), z_y, mad((z_lz * z_t), z_t, z_bz, fused))
+}
+
+priv fn model_dsReeds(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_greens: [i32; 6] = [7244860i32, 8100418i32, 6784058i32, 8954442i32, 7835967i32, 9675348i32]
+    let z_drys: [i32; 3] = [10721884i32, 10128207i32, 11576168i32]
+    let z_leafCols: [i32; 5] = [6064176i32, 7051576i32, 8037443i32, 8957518i32, 5208620i32]
+    let z_leafDry: [i32; 3] = [10984014i32, 10260298i32, 11773020i32]
+    let z_browns: [i32; 4] = [5453086i32, 6176036i32, 4861465i32, 6833192i32]
+    for z_i in 0i32..60i32 {
+        let z_cat: bool = (z_i < 9i32)
+        let z_bx: f32 = (if z_cat { draw(mut rng, -0.5, 0.5, fused) } else { draw(mut rng, -0.57, 0.57, fused) })
+        let z_bz: f32 = (if z_cat { draw(mut rng, -0.34, 0.34, fused) } else { draw(mut rng, -0.4, 0.4, fused) })
+        let z_lx: f32 = (draw(mut rng, -1.0, 1.0, fused) * (if z_cat { 0.04 } else { 0.055 }))
+        let z_lz: f32 = (draw(mut rng, -1.0, 1.0, fused) * (if z_cat { 0.03 } else { 0.04 }))
+        let z_topY: f32 = 0.0
+        let z_h1: f32 = 0.0
+        let z_h2: f32 = 0.0
+        let z_hMid: f32 = 0.0
+        if z_cat {
+            let z_hl: f32 = draw(mut rng, 0.16, 0.23, fused)
+            z_h2 = draw(mut rng, 1.5, 1.77, fused)
+            z_h1 = (z_h2 - z_hl)
+            z_hMid = mad(z_hl, draw(mut rng, 0.45, 0.6, fused), z_h1, fused)
+            z_topY = (z_h1 + 0.025)
+        } else {
+            z_topY = draw(mut rng, 0.95, 1.86, fused)
+        }
+        let z_dry: bool = gridlock.rng_chance(mut rng, 0.18)
+        let z_sc: i32 = (if z_dry { z_drys[(gridlock.rng_i(mut rng, 3i32)).to_u64()] } else { z_greens[(gridlock.rng_i(mut rng, 6i32)).to_u64()] })
+        m.st = finish(z_sc.to_u32(), 11i32, draw(mut rng, 0.78, 0.9, fused), 0.0, 0.0)
+        let z_pts: [V3; 4] = [zero(); 4]
+        let _len_z_pts: u64 = 0u64
+        for z_k in 0i32..4i32 {
+            z_pts[_len_z_pts] = f_dsReeds_ax3(fused, z_topY, z_bx, z_lx, z_bz, z_lz, (z_topY * (z_k.to_f32() / 3.0)))
+            _len_z_pts = (_len_z_pts + 1u64)
+        }
+        mb_tube(mut m, mut out, z_pts, (if z_cat { draw(mut rng, 0.0062, 0.0078, fused) } else { draw(mut rng, 0.0068, 0.0095, fused) }), 5i32)
+        if z_cat {
+            let z_hr: f32 = draw(mut rng, 0.0145, 0.0205, fused)
+            m.st = finish((z_browns[(gridlock.rng_i(mut rng, 4i32)).to_u64()]).to_u32(), 11i32, draw(mut rng, 0.88, 0.96, fused), 0.0, 0.0)
+            mb_cyl(mut m, mut out, f_dsReeds_ax3(fused, z_topY, z_bx, z_lx, z_bz, z_lz, z_h1), f_dsReeds_ax3(fused, z_topY, z_bx, z_lx, z_bz, z_lz, z_hMid), (z_hr * 0.86), z_hr, 8i32, true)
+            mb_cyl(mut m, mut out, f_dsReeds_ax3(fused, z_topY, z_bx, z_lx, z_bz, z_lz, (z_hMid - 0.004)), f_dsReeds_ax3(fused, z_topY, z_bx, z_lx, z_bz, z_lz, z_h2), z_hr, (z_hr * 0.8), 8i32, true)
+            let z_sy: f32 = (z_h2 + draw(mut rng, 0.07, 0.11, fused))
+            if (z_sy > 1.895) {
+                z_sy = 1.895
+            }
+            mb_cyl(mut m, mut out, f_dsReeds_ax3(fused, z_topY, z_bx, z_lx, z_bz, z_lz, (z_h2 - 0.012)), f_dsReeds_ax3(fused, z_topY, z_bx, z_lx, z_bz, z_lz, z_sy), 0.0075, 0.0016, 5i32, true)
+        }
+        let z_nl: i32 = (1i32 + gridlock.rng_i(mut rng, 2i32))
+        for z_j in 0i32..z_nl {
+            let z_tt: f32 = draw(mut rng, 0.14, (if z_cat { 0.84 } else { 0.78 }), fused)
+            let z_rb: V3 = f_dsReeds_ax3(fused, z_topY, z_bx, z_lx, z_bz, z_lz, (z_topY * z_tt))
+            let z_lc: i32 = (if gridlock.rng_chance(mut rng, 0.14) { z_leafDry[(gridlock.rng_i(mut rng, 3i32)).to_u64()] } else { z_leafCols[(gridlock.rng_i(mut rng, 5i32)).to_u64()] })
+            let _eval_1: f32 = draw(mut rng, 0.011, 0.017, fused)
+            f_dsReeds_sprout2(fused, mut rng, mut m, mut out, z_rb, (if z_cat { 0.44 } else { 0.4 }), _eval_1, z_lc)
+        }
+    }
+    for z_i_2 in 0i32..12i32 {
+        let z_rb_2: V3 = v(draw(mut rng, -0.5, 0.5, fused), 0.0, draw(mut rng, -0.34, 0.34, fused))
+        let z_lc_2: i32 = (if gridlock.rng_chance(mut rng, 0.5) { z_leafDry[(gridlock.rng_i(mut rng, 3i32)).to_u64()] } else { z_leafCols[(gridlock.rng_i(mut rng, 5i32)).to_u64()] })
+        let _eval_2: f32 = draw(mut rng, 0.012, 0.017, fused)
+        f_dsReeds_sprout2(fused, mut rng, mut m, mut out, z_rb_2, 0.3, _eval_2, z_lc_2)
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsReeds")
+pub fn grid_placed_dsReeds(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsReeds(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

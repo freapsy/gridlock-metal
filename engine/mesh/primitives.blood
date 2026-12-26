@@ -1,0 +1,38 @@
+namespace mesh
+
+struct Builder { st: Finish, xf: Transform, count: u64 }
+priv fn v(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+priv fn zero() -> V3 { v(0.0, 0.0, 0.0) }
+priv fn finish(hex: u32, mat: i32, rough: f32, emis: f32, param: f32) -> Finish {
+    let col = v(((hex >> 16) & 255).to_f32() / 255.0, ((hex >> 8) & 255).to_f32() / 255.0, (hex & 255).to_f32() / 255.0)
+    Finish { col, mat, rough, emis, param }
+}
+priv fn trans(p: V3) -> Transform {
+    Transform { x: v(1.0,0.0,0.0), y: v(0.0,1.0,0.0), z: v(0.0,0.0,1.0), p }
+}
+priv fn mad(a: f32, b: f32, c: f32, fused: bool) -> f32 {
+    if fused { a.fma(b, c) } else { a * b + c }
+}
+priv fn draw(mut rng: gridlock.Rng, a: f32, b: f32, fused: bool) -> f32 {
+    mad(b - a, gridlock.rng_f(mut rng), a, fused)
+}
+priv fn rot_y(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(c,0.0,-t), y: v(0.0,1.0,0.0), z: v(t,0.0,c), p: zero() }
+}
+priv fn dir(m: Transform, a: V3, f: bool) -> V3 {
+    v(mad(m.z.x,a.z,mad(m.y.x,a.y,m.x.x*a.x,f),f),
+      mad(m.z.y,a.z,mad(m.y.y,a.y,m.x.y*a.x,f),f),
+      mad(m.z.z,a.z,mad(m.y.z,a.y,m.x.z*a.x,f),f))
+}
+priv fn compose(a: Transform, b: Transform, f: bool) -> Transform {
+    let p = dir(a, b.p, f)
+    Transform { x: dir(a,b.x,f), y: dir(a,b.y,f), z: dir(a,b.z,f), p: v(p.x+a.p.x,p.y+a.p.y,p.z+a.p.z) }
+}
+priv fn record(mut m: Builder, mut out: [Command], op: i32, skip: i32, a: V3, b: V3, c: V3, d: V3) {
+    if m.count < out.len() { out[m.count] = Command { op,skip,a,b,c,d,st: m.st,xf: m.xf } }
+    m.count += 1
+}

@@ -1,0 +1,103 @@
+namespace gridlock
+
+// The host lends the civilian part of Life::npc in its original order.
+@derive(Copy) @repr(C) pub struct TrafficWalker {
+    id: i32, mode: i32, p: DynamicsVec, goal: DynamicsVec
+    time: f32, pace: f32, rag: i32, mate: i32, car: i32, kit: i32
+    puppet: bool, vendor: bool
+}
+@derive(Copy) @repr(C) pub struct TrafficPickup {
+    walker: i32, enter: bool, right_vehicle: bool
+    goal: DynamicsVec, time: f32, pace: f32, fuss: f32
+    rotation: TrafficQuaternion, height: f32
+}
+
+priv fn pickup_distance(a: DynamicsVec, b: DynamicsVec) -> f32 needs { Math } {
+    let d = dyn_sub(a,b)
+    d.y = 0.0
+    Math.sqrt(dyn_dot(d,d))
+}
+
+@export("grid_traffic_fetch")
+pub fn traffic_fetch(p: DynamicsVec, yaw: f32, up: f32, half_width: f32,
+                     walkers: [TrafficWalker]) -> TrafficPickup needs { Math, FpsTrig } {
+    let heading = FpsTrig.pair(yaw)
+    let offset = if up<0.6 { 1.3f32 } else { half_width+0.45 }
+    let side = DynamicsVec {x:heading.s,y:0.0,z: -heading.c}
+    let goal = dyn_add(p,dyn_mul(side,offset))
+    let result = TrafficPickup {walker: -1,enter:false,right_vehicle:false,goal:goal,
+        time:0.0,pace:0.0,fuss:3.0,rotation:TrafficQuaternion {x:0.0,y:0.0,z:0.0,w:1.0},height:p.y}
+    let nearest = 26.0f32
+    for i in 0u64..walkers.len() {
+        let n = walkers[i]
+        if n.rag>=0 || n.puppet || n.vendor || n.kit!=0 || n.car>=0 { continue }
+        let d = pickup_distance(n.p,goal)
+        // Someone heading here or already at the door owns the attempt.
+        // Do not redirect a nearer walker while that person is still coming.
+        if (n.mode==1 || n.mode==2) && pickup_distance(n.goal,goal)<0.5 {
+            if d>0.8 && (n.time<0.0 || d>2.6) {
+                result.walker = -1
+                return result
+            }
+            result.walker = n.id
+            result.enter = true
+            if up<0.9 {
+                let upright = FpsTrig.pair(-yaw*0.5)
+                let zero = 0.0*upright.s
+                result.rotation = TrafficQuaternion {x:zero,y:upright.s,z:zero,w:upright.c}
+                result.height = p.y+0.3
+                result.right_vehicle = true
+            }
+            return result
+        }
+        if n.mode==0 && n.mate<0 && traffic_flow_abs(n.p.y-p.y)<1.5 && d<nearest {
+            nearest = d
+            result.walker = n.id
+            result.time = -d/2.0
+            result.pace = traffic_flow_max(n.pace,1.9)
+        }
+    }
+    result
+}
+
+@derive(Copy) @repr(C) pub struct TrafficOffer {
+    on: bool, driver: i32, owner: u32, available: i32, steer: bool, forward: DynamicsVec
+}
+@derive(Copy) @repr(C) pub struct TrafficAdmission {
+    agent: i32, offset: f32, rude: f32, fallback: i32, direction: DynamicsVec
+}
+
+// An actual assignment consumes its spacing draw, including when a later
+// strict rejoin fails. Rejections before an assignment consume nothing.
+@export("grid_traffic_adopt")
+pub fn traffic_adopt(mut rng: Rng, offer: TrafficOffer) -> TrafficAdmission needs { Math } {
+    let plan = TrafficAdmission {agent: -1,offset:0.0,rude:0.3,fallback: -1,direction:offer.forward}
+    if !offer.on || offer.driver<1 || offer.owner!=0 || offer.available<0 { return plan }
+    plan.agent = offer.available
+    plan.offset = rng_range(mut rng,0.8,1.8)
+    if offer.steer {
+        plan.fallback = 2
+        let flat = offer.forward
+        flat.y = 0.0
+        plan.direction = contact_unit(flat)
+    }
+    plan
+}
+
+test "a claimed car and a full driver pool preserve the traffic RNG" {
+    provide { Math } {
+        let rng = rng_seed(33)
+        let expected = rng
+        let offer = TrafficOffer {on:true,driver:1,owner:91,available:7,steer:true,
+                                  forward:DynamicsVec {x:1.0,y:0.0,z:0.0}}
+        assert traffic_adopt(mut rng,offer).agent<0
+        offer.owner = 0
+        offer.available = -1
+        assert traffic_adopt(mut rng,offer).agent<0
+        assert rng.s==expected.s
+        offer.available = 5
+        let admit = traffic_adopt(mut rng,offer)
+        assert admit.agent==5 && admit.fallback==2
+        assert admit.offset==rng_range(mut expected,0.8,1.8) && rng.s==expected.s
+    }
+}

@@ -1,0 +1,126 @@
+namespace mesh
+
+// Generated from yard_kit.h::dsSwingSet
+
+priv fn gen_lerpf_dsSwingSet(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn model_dsSwingSet(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    let z_zFrame: f32 = 1.14
+    let z_footX: f32 = 0.88
+    let z_footY: f32 = 0.05
+    let z_apexY: f32 = 1.985
+    let z_beamY: f32 = 2.03
+    let z_seatY: f32 = 0.54
+    m.st = finish(0x3C7A63u32, 17i32, 0.52, 0.0, 0.25)
+    mb_cyl(mut m, mut out, v(0.0, z_beamY, -1.265), v(0.0, z_beamY, 1.265), 0.048, 0.048, 12i32, true)
+    m.st = finish(0x5C6467u32, 7i32, 0.55, 0.0, 0.65)
+    for _j_1 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_1 * 2i32))
+        mb_cyl(mut m, mut out, v(0.0, z_beamY, (z_s.to_f32() * 1.262)), v(0.0, z_beamY, (z_s.to_f32() * 1.296)), 0.057, 0.05, 10i32, true)
+    }
+    for _j_2 in 0i32..2i32 {
+        let z_sz: i32 = (-1i32 + (_j_2 * 2i32))
+        let z_zf: f32 = (z_sz.to_f32() * z_zFrame)
+        let z_apex: V3 = v(0.0, z_apexY, z_zf)
+        m.st = finish(0x4A5357u32, 7i32, 0.6, 0.0, 0.4)
+        mb_cyl(mut m, mut out, v((-(z_footX)), 0.045, z_zf), v(z_footX, 0.045, z_zf), 0.026, 0.026, 8i32, true)
+        m.st = finish(0x33695Au32, 17i32, 0.62, 0.0, 0.12)
+        for z_bi in 0i32..2i32 {
+            let z_y: f32 = (if (z_bi == 0i32) { 0.5 } else { 1.0 })
+            let z_t: f32 = ((z_y - z_footY) / (z_apexY - z_footY))
+            let z_xb: f32 = mad(z_footX, (1.0 - z_t), 0.01, fused)
+            let z_br: f32 = (if (z_bi == 0i32) { 0.028 } else { 0.024 })
+            mb_cyl(mut m, mut out, v((-(z_xb)), z_y, z_zf), v(z_xb, z_y, z_zf), z_br, z_br, 8i32, true)
+        }
+        for _j_3 in 0i32..2i32 {
+            let z_sx: i32 = (-1i32 + (_j_3 * 2i32))
+            let z_foot: V3 = v((z_sx.to_f32() * z_footX), z_footY, z_zf)
+            m.st = finish(0x3C7A63u32, 17i32, 0.52, 0.0, 0.25)
+            mb_cyl(mut m, mut out, z_foot, z_apex, 0.046, 0.038, 10i32, true)
+            m.st = finish(0x26282Au32, 23i32, 0.88, 0.0, 0.0)
+            let z_pr: f32 = (0.07 + draw(mut rng, -0.004, 0.004, fused))
+            mb_cyl(mut m, mut out, v(z_foot.x, 0.0, z_zf), v(z_foot.x, 0.06, z_zf), z_pr, (z_pr * 0.93), 8i32, true)
+            m.st = finish(0x7A4A2Cu32, 7i32, 0.82, 0.0, 0.25)
+            let z_tb: f32 = draw(mut rng, 0.06, 0.22, fused)
+            let z_pa: V3 = blend(z_foot, z_apex, z_tb)
+            let z_pb: V3 = blend(z_foot, z_apex, (z_tb + 0.03))
+            let z_rb: f32 = (gen_lerpf_dsSwingSet(0.046, 0.038, z_tb) + 0.005)
+            mb_cyl(mut m, mut out, z_pa, z_pb, z_rb, z_rb, 8i32, true)
+        }
+        m.st = finish(0x4E585Bu32, 7i32, 0.58, 0.0, 0.55)
+        mb_cyl(mut m, mut out, v(0.0, z_beamY, (z_zf - 0.058)), v(0.0, z_beamY, (z_zf + 0.058)), 0.064, 0.064, 10i32, true)
+        m.st = finish(0x3F4548u32, 7i32, 0.6, 0.0, 0.6)
+        mb_cyl(mut m, mut out, v(-0.072, z_beamY, z_zf), v(0.072, z_beamY, z_zf), 0.011, 0.011, 6i32, true)
+    }
+    let z_cz: [f32; 4] = [-0.83, -0.41, 0.41, 0.83]
+    for z_i in 0i32..4i32 {
+        let z_zc: f32 = z_cz[z_i.to_u64()]
+        let z_hl: f32 = (0.05 + draw(mut rng, -0.004, 0.004, fused))
+        m.st = finish(0x7E868Bu32, 7i32, 0.52, 0.0, 0.72)
+        mb_cyl(mut m, mut out, v(0.0, z_beamY, (z_zc - z_hl)), v(0.0, z_beamY, (z_zc + z_hl)), 0.058, 0.058, 8i32, true)
+        m.st = finish(0x3F4548u32, 7i32, 0.6, 0.0, 0.6)
+        mb_cyl(mut m, mut out, v(-0.064, z_beamY, z_zc), v(0.064, z_beamY, z_zc), 0.011, 0.011, 6i32, true)
+    }
+    m.st = finish(0x80888Du32, 7i32, 0.5, 0.0, 0.75)
+    for z_ci in 0i32..4i32 {
+        let z_zc: f32 = z_cz[z_ci.to_u64()]
+        for z_li in 0i32..9i32 {
+            let z_cy: f32 = mad((-(z_li.to_f32())), 0.155, 1.896, fused)
+            let z_alongX: bool = ((z_li % 2i32) == 0i32)
+            let z_pts: [V3; 7] = [zero(); 7]
+            let _len_z_pts: u64 = 0u64
+            for z_k in 0i32..7i32 {
+                let z_a: f32 = ((z_k.to_f32() * 6.28318530717959f32) / 6.0)
+                let z_ly: f32 = (0.0695 * Geometry.cos(z_a))
+                let z_lw: f32 = (0.022 * Geometry.sin(z_a))
+                if z_alongX {
+                    z_pts[_len_z_pts] = v(z_lw, (z_cy + z_ly), z_zc)
+                    _len_z_pts = (_len_z_pts + 1u64)
+                } else {
+                    z_pts[_len_z_pts] = v(0.0, (z_cy + z_ly), (z_zc + z_lw))
+                    _len_z_pts = (_len_z_pts + 1u64)
+                }
+            }
+            mb_tube(mut m, mut out, z_pts, 0.0105, 5i32)
+        }
+    }
+    for _j_4 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_4 * 2i32))
+        let z_sZ: f32 = (z_s.to_f32() * 0.62)
+        m.st = finish(0x9A6B40u32, 8i32, 0.7, 0.0, 0.0)
+        let _lo_5: i32 = -1i32
+        for z_j in _lo_5..2i32 {
+            let z_pz: f32 = mad(z_j.to_f32(), 0.14, z_sZ, fused)
+            let z_hw: f32 = (0.068 + draw(mut rng, -0.003, 0.003, fused))
+            let z_hx: f32 = (0.115 + draw(mut rng, -0.004, 0.004, fused))
+            let z_py: f32 = (z_seatY + draw(mut rng, -0.002, 0.002, fused))
+            mb_box(mut m, mut out, v(0.0, z_py, z_pz), v(z_hx, 0.018, z_hw), 0i32)
+        }
+        m.st = finish(0x7E868Bu32, 7i32, 0.52, 0.0, 0.72)
+        for _j_6 in 0i32..2i32 {
+            let z_j: i32 = (-1i32 + (_j_6 * 2i32))
+            mb_box(mut m, mut out, v(0.0, 0.545, mad(z_j.to_f32(), 0.215, z_sZ, fused)), v(0.118, 0.012, 0.022), 0i32)
+        }
+        m.st = finish(0x4A5154u32, 7i32, 0.58, 0.0, 0.6)
+        for _j_7 in 0i32..2i32 {
+            let z_j: i32 = (-1i32 + (_j_7 * 2i32))
+            let z_bz: f32 = mad(z_j.to_f32(), 0.21, z_sZ, fused)
+            mb_cyl(mut m, mut out, v(-0.036, 0.563, z_bz), v(0.036, 0.563, z_bz), 0.015, 0.015, 6i32, true)
+        }
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsSwingSet")
+pub fn grid_placed_dsSwingSet(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsSwingSet(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

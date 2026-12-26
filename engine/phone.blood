@@ -1,0 +1,204 @@
+namespace gridlock
+
+// The first open boots the device. Native boot and gallery callbacks take
+// place between this decision and the ownership check.
+@derive(Copy)
+@repr(C) pub struct PhoneToggle {
+    started: bool, raised: bool, boot: bool, cancel: bool, opened: bool
+}
+priv fn phone_toggle(started: bool, raised: bool, hit: bool, allowed: bool) -> PhoneToggle {
+    let toggle = hit && allowed
+    let open = toggle && !raised
+    PhoneToggle {
+        started: started || open, raised: if toggle { !raised } else { raised },
+        boot: open && !started, cancel: toggle && raised, opened: open
+    }
+}
+@export("grid_phone_toggle")
+pub fn abi_phone_toggle(started: bool, raised: bool, hit: bool, allowed: bool) -> PhoneToggle {
+    phone_toggle(started, raised, hit, allowed)
+}
+
+@derive(Copy)
+@repr(C) pub struct PhoneFold {
+    motion: f32, elapsed: f32, raised: bool, cancel: bool, owned: bool, folded: bool
+}
+// A closing frame still owns all game input, including the final frame on
+// which the hinge reaches zero. That last frame also releases render targets.
+priv fn phone_fold(raised: bool, close: bool, allowed: bool, motion: f32, elapsed: f32, dt: f32) -> PhoneFold {
+    let open = raised && !close && allowed
+    let owned = open || motion > 0.0
+    let amount = motion
+    let time = elapsed
+    if owned {
+        time += dt
+        let velocity = if open { 1.0f32 / 2.45 } else { -1.0f32 / 0.88 }
+        amount = clamp(dt.fma(velocity, motion), 0.0, 1.0)
+    }
+    PhoneFold { motion: amount, elapsed: time, raised: open, cancel: raised && !open,
+                owned: owned, folded: owned && !open && !(amount > 0.0) }
+}
+@export("grid_phone_fold")
+pub fn abi_phone_fold(raised: bool, close: bool, allowed: bool, motion: f32, elapsed: f32, dt: f32) -> PhoneFold {
+    phone_fold(raised, close, allowed, motion, elapsed, dt)
+}
+
+// IFone::KEY_* is a separate namespace from the game's K_* indices.
+priv const PHONE_LEFT: i32 = 1
+priv const PHONE_RIGHT: i32 = 2
+priv const PHONE_UP: i32 = 3
+priv const PHONE_DOWN: i32 = 4
+priv const PHONE_A: i32 = 5
+priv const PHONE_B: i32 = 6
+priv const PHONE_BACK: i32 = 7
+priv const PHONE_ENTER: i32 = 9
+priv const PHONE_BKSP: i32 = 10
+priv const PHONE_TAB: i32 = 11
+priv fn phone_button(c: i32, text: bool, game: bool) -> i32 {
+    if c == 27 { PHONE_BACK }
+    else if c == 8 { PHONE_BKSP }
+    else if c == 9 { PHONE_TAB }
+    else if c == 13 || c == 10 { PHONE_ENTER }
+    else if c == 256 || (game && c == 97) { PHONE_LEFT }
+    else if c == 258 || (game && c == 100) { PHONE_RIGHT }
+    else if c == 257 || (game && c == 119) { PHONE_UP }
+    else if c == 259 || (game && c == 115) { PHONE_DOWN }
+    else if c == 32 { PHONE_A }
+    else if c == 260 && !text { PHONE_B }
+    else { 0 }
+}
+priv fn phone_held(keys: [i32], button: i32) -> bool {
+    for i in 0u64..keys.len() {
+        if keys[i] == button { return true }
+    }
+    false
+}
+@derive(Copy)
+@repr(C) pub struct PhoneKey {
+    repeating: i32, delay: f32, shifted: bool, raised: bool
+    button: i32 = 0
+    type_char: bool = false
+}
+@derive(Copy)
+@repr(C) pub struct PhoneMode { started: bool, ready: bool, text: bool, game: bool }
+priv fn phone_input(mut s: PhoneKey, mode: PhoneMode, mut keys: [i32], c: i32, down: bool) {
+    s.button = 0
+    s.type_char = false
+    if !mode.started || c <= 0 || c > 260 || keys.len() != 261 { return }
+    let i = c.to_u64()
+    if c == 260 { s.shifted = down }
+    if !down {
+        let previous = keys[i]
+        keys[i] = 0
+        if previous != 0 && !phone_held(keys, previous) { s.button = previous }
+        if s.repeating == c { s.repeating = 0 }
+        return
+    }
+    if c == 27 && !mode.ready { s.raised = false; return }
+    if !s.raised || !mode.ready { return }
+    let printable = c >= 32 && c < 127
+    if printable && mode.text {
+        s.type_char = true
+        s.repeating = c
+        s.delay = 0.38
+        return
+    }
+    let button = phone_button(c, mode.text, mode.game)
+    if button != 0 {
+        if !phone_held(keys, button) { s.button = button }
+        keys[i] = button
+        if mode.text && c == 8 { s.repeating = c; s.delay = 0.38 }
+    } else if printable && !mode.game { s.type_char = true }
+}
+@export("grid_phone_input")
+pub fn abi_phone_input(mut s: PhoneKey, mode: PhoneMode, mut keys: [i32], c: i32, down: bool) {
+    phone_input(mut s, mode, mut keys, c, down)
+}
+
+@derive(Copy)
+@repr(C) pub struct PhoneCursor {
+    x: f32, y: f32, visible: f32, age: f32
+    repeat_in: f32, repeating: i32, pressed: bool
+}
+@derive(Copy)
+@repr(C) pub struct PhoneEvent {
+    dt: f32, mx: f32, my: f32
+    fire_hit: bool, fire_down: bool, aim: bool, text: bool
+}
+@derive(Copy)
+@repr(C) pub struct PhoneActions { moved: bool, press: bool, release: bool, back: bool, repeat: bool }
+priv fn phone_touch(mut s: PhoneCursor, e: PhoneEvent) -> PhoneActions {
+    s.visible -= e.dt
+    let age = s.age + e.dt
+    s.age = if age < 1.0 { age } else { 1.0 }
+    let moved = e.mx != 0.0 || e.my != 0.0 || e.fire_hit
+    if moved {
+        s.visible = 2.35
+        s.x = clamp(e.mx.fma(1.16, s.x), 0.0, 719.99)
+        s.y = clamp(e.my.fma(1.16, s.y), 0.0, 839.99)
+    }
+    let press = !s.pressed && e.fire_hit
+    if press { s.pressed = true; s.age = 0.0 }
+    let release = s.pressed && !e.fire_down
+    if release { s.pressed = false }
+    let again = false
+    if s.repeating != 0 && e.text {
+        s.repeat_in -= e.dt
+        if s.repeat_in <= 0.0 {
+            s.repeat_in = 0.049
+            again = true
+        }
+    }
+    PhoneActions { moved: moved, press: press, release: release, back: e.aim, repeat: again }
+}
+@export("grid_phone_touch")
+pub fn abi_phone_touch(mut s: PhoneCursor, e: PhoneEvent) -> PhoneActions {
+    phone_touch(mut s, e)
+}
+
+test "the first allowed phone press boots once and reopening keeps the old device" {
+    let blocked = phone_toggle(false, false, true, false)
+    assert !blocked.started && !blocked.boot
+    let first = phone_toggle(false, false, true, true)
+    assert first.started && first.boot && first.opened && first.raised
+    let close = phone_toggle(true, true, true, true)
+    assert close.cancel && !close.raised && close.started
+    let again = phone_toggle(true, false, true, true)
+    assert !again.boot && again.opened
+}
+test "a forced fold consumes the last frame and no frame after it" {
+    let last = phone_fold(true, false, false, 0.01, 2.0, 0.05)
+    assert last.owned && last.cancel && last.folded && last.motion == 0.0
+    let idle = phone_fold(false, false, true, last.motion, last.elapsed, 0.05)
+    assert !idle.owned && !idle.folded && idle.elapsed == last.elapsed
+}
+test "a phone action is released only after the last physical alias" {
+    let state = PhoneKey { repeating: 0, delay: 0.0, shifted: false, raised: true }
+    let mode = PhoneMode { started: true, ready: true, text: false, game: true }
+    let aliases = Vec.filled<i32>(261, 0)
+    phone_input(mut state, mode, mut aliases, 119, true)
+    assert state.button == PHONE_UP && aliases[119] == PHONE_UP
+    phone_input(mut state, mode, mut aliases, 257, true)
+    assert state.button == 0 && aliases[257] == PHONE_UP
+    phone_input(mut state, mode, mut aliases, 119, false)
+    assert state.button == 0
+    phone_input(mut state, mode, mut aliases, 257, false)
+    assert state.button == PHONE_UP
+    mode.text = true
+    phone_input(mut state, mode, mut aliases, 119, true)
+    assert state.type_char && state.repeating == 119 && state.button == 0
+    mode.ready = false
+    phone_input(mut state, mode, mut aliases, 27, true)
+    assert !state.raised
+}
+test "a quick touch delivers movement, down and up in the same frame" {
+    let s = PhoneCursor {
+        x: 360.0, y: 420.0, visible: 0.0, age: 1.0, repeat_in: 0.01, repeating: 8, pressed: false
+    }
+    let event = PhoneEvent {
+        dt: 0.02, mx: 1000.0, my: -1000.0, fire_hit: true, fire_down: false, aim: false, text: true
+    }
+    let action = phone_touch(mut s, event)
+    assert action.moved && action.press && action.release && !s.pressed
+    assert s.x == 719.99 && s.y == 0.0 && action.repeat && s.repeat_in == 0.049
+}

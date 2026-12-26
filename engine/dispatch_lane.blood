@@ -1,0 +1,61 @@
+namespace gridlock
+
+// The map stores its cell contents in insertion order. A long lane can
+// occur in several cells, but all occurrences share the same 3D points.
+@derive(Copy) @repr(C) pub struct LaneWindow { first: u32, end: u32 }
+@derive(Copy) @repr(C) pub struct LaneVisit { first: u32, end: u32, lane: i32, link: i32 }
+@derive(Copy) @repr(C) pub struct LaneRequest {
+    point: DynamicsVec, direction: DynamicsVec, limit: f32, links: bool
+}
+@repr(C) pub struct LaneMatch { lane: i32, along: f32 }
+
+@export("grid_lane_nearest")
+pub fn lane_nearest(q: LaneRequest, windows: [LaneWindow], visits: [LaneVisit], points: [PilotMark])
+        -> LaneMatch needs { Math } {
+    let hit = LaneMatch { lane:-1, along:0.0 }
+    let best = q.limit
+    let directed = dyn_dot(q.direction,q.direction) > 0.0
+    for cell in 0u64..windows.len() {
+        let span = windows[cell]
+        for j in span.first.to_u64()..span.end.to_u64() {
+            let item = visits[j]
+            if item.link != 0 && !q.links { continue }
+            for i in (item.first.to_u64()+1)..item.end.to_u64() {
+                let a = points[i-1]
+                let edge = dyn_sub(points[i].p,a.p)
+                let squared = dyn_dot(edge,edge)
+                if squared < 0.000001 { continue }
+                let t = clamp(dyn_dot(dyn_sub(q.point,a.p),edge)/squared,0.0,1.0)
+                // World-coordinate rounding differs from StreetProjection.
+                let at = dyn_add(a.p,dyn_mul(edge,t))
+                let distance = contact_length(dyn_sub(q.point,at))
+                if directed && dyn_dot(contact_unit(edge),q.direction) < 0.2 { distance += 14.0 }
+                if distance < best {
+                    best = distance
+                    hit.lane = item.lane
+                    hit.along = Math.sqrt(squared).fma(t,a.distance)
+                }
+            }
+        }
+    }
+    hit
+}
+
+test "lane query preserves cell order and accepts links only when requested" {
+    provide { Math } {
+        let a = DynamicsVec { x:0.0,y:0.0,z:0.0 }
+        let b = DynamicsVec { x:8.0,y:0.0,z:0.0 }
+        let points = [PilotMark { p:a,distance:0.0 },PilotMark { p:b,distance:8.0 }]
+        let cells = [LaneWindow { first:0,end:1 },LaneWindow { first:1,end:2 }]
+        let visits = [LaneVisit { first:0,end:2,lane:9,link:1 },LaneVisit { first:0,end:2,lane:3,link:0 }]
+        let q = LaneRequest { point:b,direction:a,limit:10.0,links:true }
+        let hit = lane_nearest(q,cells,visits,points)
+        assert hit.lane == 9 && hit.along == 8.0
+        q.links = false
+        assert lane_nearest(q,cells,visits,points).lane == 3
+        q.direction.x = -1.0
+        q.limit = 14.0
+        let miss = lane_nearest(q,cells,visits,points)
+        assert miss.lane == -1 && miss.along == 0.0
+    }
+}

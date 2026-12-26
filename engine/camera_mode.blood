@@ -1,0 +1,145 @@
+namespace gridlock
+
+// The craft axes and velocity are already in world space.
+// The pivot and the last camera shown are supplied through CamScene.
+@repr(C) pub struct CamCraft {
+    velocity: CamVector, forward: CamVector, right: CamVector, up: CamVector
+    reach: f32, roll: f32, shake: f32, rotor: f32
+    flying: bool, wings: bool, aim: bool, rear: bool
+}
+@repr(C) pub struct CamCraftView {
+    origin: CamVector, direction: CamVector, up: CamVector
+    eye_shake: CamVector, aim_shake: CamVector
+    range: f32, roll: f32, cockpit: bool
+}
+
+// A return from another camera uses the last visible eye. An immediate
+// mode change instead blends from the previous unshaken craft picture.
+priv fn craft_orbit(mut s: CamOrbit, c: CamScene, reach: f32, dt: f32) needs { Math } {
+    let kind = if c.mode >= 2 { 42i32 } else { 40+c.mode }
+    let reset = c.now-s.seen > 0.2 || !s.ready
+    s.seen = c.now
+    s.clock += dt
+    s.free_time -= dt
+    s.over = 0.0
+    s.pivot = c.origin
+    if !reset && kind == s.previous { return }
+    if reset {
+        s.old_eye = c.eye
+        s.old_at = cam_add(c.eye,cam_vec(Math.cos(s.yaw),0.0,Math.sin(s.yaw)))
+        s.dist = reach
+    }
+    s.rel_eye = cam_sub(s.old_eye,c.origin)
+    s.rel_at = cam_sub(s.old_at,c.origin)
+    s.old_fov = s.fov
+    s.previous = kind
+    s.ready = true
+    s.blend = if cam_length(s.rel_eye) < 25.0 { 0.0 } else { 1.0 }
+    if s.blend == 1.0 {
+        s.yaw = c.heading
+        s.pitch = 0.16
+        s.dist = reach
+    }
+}
+
+priv fn craft_cockpit(mut s: CamOrbit, heading: f32, u: CamCraft, dt: f32) -> CamVector needs { Math } {
+    if s.free_time < 0.0 {
+        s.yaw = cam_angle(s.yaw,heading,1.0-Math.exp(-5.5*dt))
+        s.pitch = head_damp(s.pitch,0.06,4.5,dt)
+    }
+    let a = if u.rear { PI } else { clamp(wrap_angle(s.yaw-heading),-2.2,2.2) }
+    let down = if u.wings { 0.13f32 } else { 0.22f32 }
+    let p = down + (if s.free_time > 0.0 { clamp(s.pitch-0.06,-0.7,0.8) } else { 0.0 })
+    let front = cam_scale(u.forward,Math.cos(a)*Math.cos(p))
+    let side = cam_scale(u.right,Math.sin(a)*Math.cos(p))
+    cam_unit(cam_sub(cam_add(front,side),cam_scale(u.up,Math.sin(p))))
+}
+
+priv fn craft_follow(mut s: CamOrbit, heading: f32, u: CamCraft, dt: f32) needs { Math } {
+    if s.free_time >= 0.0 { return }
+    let v = u.velocity
+    let speed = cam_length(cam_vec(v.x,0.0,v.z))
+    let rise = if u.flying { Math.atan2(v.y,maxf(12.0,speed)) } else { 0.0 }
+    let forward = if speed > 6.0 { cam_angle(heading,Math.atan2(v.z,v.x),0.4) } else { heading }
+    s.yaw = cam_angle(s.yaw,forward,1.0-Math.exp(-2.8*dt))
+    let tilt = if u.flying && !u.wings { 0.27f32 } else { 0.17f32 }
+    s.pitch = head_damp(s.pitch,rise.fma(-0.75,tilt),2.2,dt)
+}
+
+// Return the exterior sight line for the host's terrain and water tests,
+// or the cockpit axis for the native seat transform. Shake is applied only
+// after grid_cam_blend, never to the saved interpolation endpoints.
+@export("grid_cam_aboard")
+pub fn cam_aboard(mut s: CamOrbit, c: CamScene, u: CamCraft, dt: f32) -> CamCraftView needs { Math, FarPitch } {
+    craft_orbit(mut s,c,u.reach,dt)
+    if u.aim { s.free_time = 0.5 }
+    let speed = cam_length(u.velocity)
+    let fast = smooth(10.0,60.0,speed)
+    let cockpit = c.mode >= 2
+    let origin = c.origin
+    let direction = cam_vec(0.0,0.0,0.0)
+    let up = cam_vec(0.0,1.0,0.0)
+    let roll = u.roll
+    let reach = 0.0f32
+    let want = fast.fma(0.24,1.02)
+    if cockpit {
+        direction = craft_cockpit(mut s,c.heading,u,dt)
+        up = cam_unit(cam_mix(up,u.up,0.92))
+        want = if u.aim { 0.92 } else { fast.fma(0.08,1.16) }
+    } else {
+        craft_follow(mut s,c.heading,u,dt)
+        let yaw = if u.rear { c.heading+PI } else { s.yaw }
+        let x = Math.cos(yaw)
+        let z = Math.sin(yaw)
+        let level = Math.cos(s.pitch)
+        direction = cam_vec(-x*level,Math.sin(s.pitch),-z*level)
+        if u.aim {
+            origin = cam_add(origin,cam_scale(cam_vec(-z,0.0,x),0.8))
+            reach = u.reach*0.62
+            want = 0.80
+        } else {
+            let far = if c.mode == 1 { 1.6f32 } else { 1.0f32 }
+            reach = u.reach*far*fast.fma(0.16,1.0)
+        }
+        let bank = FarPitch.angle(clamp(-u.right.y,-1.0,1.0))
+        roll = head_damp(roll,bank*(if u.wings { 0.30 } else { 0.12 }),4.0,dt)
+    }
+    s.fov = head_damp(s.fov,want,6.0,dt)
+
+    let motor = if u.flying { 0.003f32*u.rotor } else { 0.006f32*smooth(12.0,28.0,speed) }
+    let shake = (u.shake*u.shake).fma(0.4,u.shake*0.10)+motor
+    let t = s.clock
+    let wave = cam_vec(Math.sin(t*61.0)+Math.sin(t*37.0),
+                       Math.sin(t.fma(53.0,1.0))+Math.sin(t*31.0),Math.sin(t.fma(47.0,2.0)))
+    let eye_shake = cam_scale(wave,shake*(if cockpit { 0.04 } else { 0.13 }))
+    let aim_shake = cam_scale(cam_vec(wave.z,wave.x,wave.y),shake*(if cockpit { 0.07 } else { 0.10 }))
+    CamCraftView { origin, direction, up, eye_shake, aim_shake, range:reach, roll, cockpit }
+}
+
+test "craft camera keeps the angle across a wrap and stops following during free look" {
+    let zero = cam_vec(0.0,0.0,0.0)
+    let s = CamOrbit { yaw:3.1, pitch:0.2, free_time:0.0, clock:0.0, over:0.0, seen:0.0, dist:4.0, fov:1.0,
+                       lift:0.0, blend:1.0, old_fov:1.0, pivot:zero, rel_eye:zero, rel_at:zero,
+                       old_eye:zero, old_at:zero, previous:40, ready:true }
+    let u = CamCraft { velocity:zero, forward:zero, right:zero, up:zero, reach:4.0, roll:0.0, shake:0.0,
+                       rotor:0.0, flying:false, wings:false, aim:false, rear:false }
+    provide { Math } {
+        craft_follow(mut s,-3.1,u,0.02)
+        assert s.yaw == 3.1 && s.pitch == 0.2
+        s.free_time = -1.0
+        craft_follow(mut s,-3.1,u,0.02)
+        assert s.yaw > 3.1 && s.yaw < 3.2
+    }
+}
+
+test "craft camera resets at twenty five metres and shares cockpit modes" {
+    let zero = cam_vec(0.0,0.0,0.0)
+    let s = CamOrbit { yaw:0.0, pitch:0.2, free_time:0.0, clock:0.0, over:0.0, seen:0.0, dist:4.0, fov:1.0,
+                       lift:0.0, blend:1.0, old_fov:1.0, pivot:zero, rel_eye:zero, rel_at:zero,
+                       old_eye:zero, old_at:zero, previous:40, ready:false }
+    let c = CamScene { origin:zero, eye:cam_vec(25.0,0.0,0.0), fov:1.0, now:1.0, heading:0.8, mode:3 }
+    provide { Math } {
+        craft_orbit(mut s,c,12.0,0.02)
+        assert s.blend == 1.0 && s.yaw == 0.8 && s.previous == 42 && s.dist == 12.0
+    }
+}

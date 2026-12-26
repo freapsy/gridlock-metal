@@ -1,0 +1,123 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct PedFightEffect {
+    guts: f32, alert: f32 = 0.0, dread: f32 = 0.0
+}
+@repr(C) pub struct PedFightResponse {
+    cooldown: f32, gather: f32 = 0.0, report: f32 = 0.0
+}
+
+// Work in slot order. A voice that starts here affects both the distance
+// test and the recent-phrase ring for every later spectator in this event.
+@export("grid_ped_brawl")
+pub fn ped_brawl(mut r: Rng, centre: DynamicsVec, listener: DynamicsVec, cooldown: f32,
+                 victim: i32, history: u32, mut people: [PedSpectator], mut effects: [PedFightEffect],
+                 mut phrases: [PedPhrase], mut memory: [PedRecall]) -> PedFightResponse needs { Math } {
+    assert people.len() <= 72 && people.len() == effects.len() && phrases.len() == memory.len()
+    let cursor = history & 31u32
+    for i in 0u64..people.len() {
+        let n = people[i]
+        if i.to_i32() == victim || !n.eligible { continue }
+        let d = contact_length(dyn_sub(n.position, centre))
+        if d > 13.0 { continue }
+        effects[i].alert = if d < 5.0 { 0.7 } else { 0.3 }
+        if cooldown > 0.0 { continue }
+        if effects[i].guts < 0.34 && d < 9.0 {
+            effects[i].dread = rng_range(mut r, 0.1, 0.6)
+        } else if rng_chance(mut r, 0.25) {
+            let speech = try_gasp(mut r, people, i, listener, phrases)
+            if speech.index >= 0 {
+                people[i].choice = speech.index
+                people[i].speaking = speech.duration
+                people[i].talking = true
+                remember_phrase(speech.index, cursor, mut phrases, mut memory)
+                cursor = (cursor + 1u32) & 31u32
+            }
+        }
+    }
+    if cooldown > 0.0 { return PedFightResponse { cooldown: cooldown } }
+    PedFightResponse { cooldown: 3.0, gather: 14.0, report: 40.0 }
+}
+
+@derive(Copy) @repr(C) pub struct PedImpactCar {
+    position: DynamicsVec, velocity: DynamicsVec
+    local_x: f32, local_z: f32, half_x: f32, half_z: f32, slot: i32, driver: i32
+}
+@repr(C) pub struct PedImpact {
+    impulse: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    velocity: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    height: f32 = 0.0, damage: f32 = 0.0, stun: f32 = 0.0, brace: f32 = 0.0
+    dread: f32 = 0.0, fuss: f32 = 0.0, alert: f32 = 0.0, gather: f32 = 0.0, report: f32 = 0.0
+    car: i32 = -1, driver: i32 = -1
+}
+
+// Distance is to the car's oriented footprint, not to its centre. Check
+// total velocity for eligibility but use only horizontal speed for damage.
+priv fn closest_impact(cars: [PedImpactCar]) -> i32 needs { Math } {
+    let best = -1i32
+    let nearest = 6.0f32
+    for i in 0u64..cars.len() {
+        let c = cars[i]
+        if contact_length(c.velocity) <= 0.7 { continue }
+        let x = maxf(0.0, dyn_abs(c.local_x) - c.half_x)
+        let z = maxf(0.0, dyn_abs(c.local_z) - c.half_z)
+        let d = contact_length(DynamicsVec { x: x, y: 0.0, z: z })
+        if d < nearest {
+            nearest = d
+            best = i.to_i32()
+        }
+    }
+    best
+}
+
+@export("grid_ped_impact")
+pub fn ped_impact(mut r: Rng, position: DynamicsVec, magnitude: f32, upset: bool,
+                  cars: [PedImpactCar]) -> PedImpact needs { Math } {
+    let slot = closest_impact(cars)
+    if slot < 0 { return PedImpact {} }
+    let c = cars[slot.to_u64()]
+    let velocity = DynamicsVec { x: c.velocity.x, y: 0.0, z: c.velocity.z }
+    let offset = DynamicsVec { x: position.x - c.position.x, y: 0.0, z: position.z - c.position.z }
+    let heading = contact_unit(velocity)
+    let along = dyn_mul(heading, dyn_dot(offset, heading))
+    let away = contact_unit(dyn_sub(offset, dyn_mul(along, 0.4)))
+    if magnitude < 2.4 {
+        let slide = dyn_mul(away, magnitude.fma(0.5, 1.2))
+        return PedImpact { car: c.slot, impulse: slide, stun: 0.5, brace: 1.1,
+                           dread: if upset { 0.0 } else { 0.4 }, fuss: 4.0 }
+    }
+    let speed = minf(contact_length(velocity), 24.0)
+    let horizontal = dyn_add(dyn_mul(velocity, 0.85), dyn_mul(away, speed.fma(0.1, 1.0)))
+    let impulse = dyn_add(horizontal, DynamicsVec { x: 0.0, y: speed.fma(0.13, 1.2), z: 0.0 })
+    let height = 0.7 + rng_range(mut r, -0.2, 0.2)
+    let damage = dyn_sat((speed - 4.0) / 13.0) * rng_range(mut r, 0.8, 1.2)
+    PedImpact { car: c.slot, driver: c.driver, impulse: impulse, velocity: velocity,
+                height: height, damage: damage, alert: 20.0, gather: 26.0,
+                report: if c.driver == 0 { 60.0 } else { 0.0 } }
+}
+
+test "ped incidents reject cars at either strict boundary" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let cars = [PedImpactCar { position: p, velocity: DynamicsVec { x: 0.7, y: 0.0, z: 0.0 },
+                                    local_x: 0.0, local_z: 0.0, half_x: 1.0, half_z: 2.0, slot: 1, driver: 0 }]
+        assert closest_impact(cars) == -1
+        cars[0].velocity.x = 1.0
+        cars[0].local_x = 7.0
+        assert closest_impact(cars) == -1
+        cars[0].local_x = -6.99
+        assert closest_impact(cars) == 0
+    }
+}
+
+test "ped incidents light contact leaves random draws for speech" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let cars = [PedImpactCar { position: p, velocity: DynamicsVec { x: 1.0, y: 0.0, z: 0.0 },
+                                    local_x: 0.0, local_z: 0.0, half_x: 1.0, half_z: 2.0, slot: 3, driver: 0 }]
+        let r = rng_seed(7)
+        let before = r.s
+        let impact = ped_impact(mut r, p, 2.399, true, cars)
+        assert r.s == before && impact.car == 3 && impact.brace == 1.1 && impact.dread == 0.0
+    }
+}

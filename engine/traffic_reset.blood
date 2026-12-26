@@ -1,0 +1,61 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct ResetClaim {
+    index: i32, car: i32, parked: bool, present: bool, keep: bool, remove: bool
+}
+@derive(Copy) @repr(C) pub struct WarmDemand {
+    lane: i32, whole: i32, extra: f32, start: f32, finish: f32
+}
+@derive(Copy) @repr(C) pub struct WarmFrame { clock: f32, group: i32 }
+@derive(Copy) @repr(C) pub struct WarmPlan {
+    passes: i32, dt: f32, ponder_dt: f32, wait_cap: f32
+}
+
+// Moving claims precede parked ones. Any release clears the slot for
+// subsequent claims, even if a stale generation prevented removal.
+@export("grid_traffic_reset")
+pub fn traffic_reset(player: i32, owners: [u32], mut claims: [ResetClaim]) {
+    let released = Vec.filled<bool>(owners.len(),false)
+    for i in 0u64..claims.len() {
+        let c = claims[i]
+        c.keep = c.car>=0 && c.car==player
+        c.remove = false
+        if c.car>=0 {
+            let id = c.car.to_u64()
+            c.remove = c.parked && !c.keep && c.present && owners[id]!=0 && !released[id]
+            released[id] = true
+        }
+        claims[i] = c
+    }
+}
+
+// put() can consume a different number of draws on every attempt. Prepare
+// the probabilities only. Draws must remain interleaved with actual spawns.
+@export("grid_traffic_warm")
+pub fn traffic_warm(active: [BgDemand], paths: [TrafficPath], share: f32, ease: f32, now: f32,
+                    mut rows: [WarmDemand], mut frames: [WarmFrame]) -> WarmPlan {
+    assert rows.len()==active.len()
+    let plan = WarmPlan {passes:3,dt:0.1,ponder_dt:0.3,wait_cap:3.0}
+    for i in 0u64..active.len() {
+        let a = active[i]
+        let length = paths[a.lane.to_u64()].length
+        let expected = a.want*share*ease*length/plan.passes.to_f32()
+        let whole = expected.to_i32()
+        rows[i] = WarmDemand {lane:a.lane,whole:whole,extra:expected-whole.to_f32(),start:4.0,finish:length-4.0}
+    }
+    for i in 0u64..frames.len() {
+        let k = i.to_i32()
+        frames[i] = WarmFrame {clock:(-k.to_f32()).fma(plan.dt,now),group:(3-k%3)%3}
+    }
+    plan
+}
+
+test "reset clears stale claims before testing parked ownership" {
+    let owners = [42u32,33,1]
+    let claims = [ResetClaim {index:0,car:0,parked:true,present:true,keep:false,remove:false};4]
+    claims[0].parked = false
+    claims[2].car = 1
+    claims[3].car = 2
+    traffic_reset(1,owners,mut claims)
+    assert !claims[1].remove && claims[2].keep && !claims[2].remove && claims[3].remove
+}

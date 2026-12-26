@@ -1,0 +1,48 @@
+namespace gridlock
+
+priv fn route_smooth(a: f32, b: f32, hour: f32) -> f32 {
+    let fraction = (hour - a) / (b - a)
+    let t = if !(fraction >= 0.0) { 0.0f32 } else if fraction > 1.0 { 1.0f32 } else { fraction }
+    t * t * (3.0 - 2.0 * t)
+}
+priv fn route_peak(hour: f32, at: f32, wide: f32) -> f32 needs { Math } {
+    let pi = 3.14159265358979f32
+    let x = Math.modulo((hour - at) * pi / 12.0 + pi, 2.0 * pi)
+    if x < 0.0 { x += 2.0 * pi }
+    let distance = (if x < pi { pi - x } else { x - pi }) * 12.0 / pi
+    let value = 1.0 - distance * distance / (wide * wide)
+    if value > 0.0 { value } else { 0.0 }
+}
+
+// Evaluate once for each outgoing lane when refreshing the route snapshot.
+// districtAt and the lane inventory remain the map provider's responsibility.
+pub fn traffic_density(district: i32, road_kind: i32, half_width: f32, speed: f32,
+                       hour: f32, ease: f32, shut: bool) -> f32 needs { Math } {
+    if shut { return 0.0 }
+    let base = [4.0f32, 5.4, 5.2, 5.2, 5.0, 4.2, 4.0, 3.7, 0.0, 2.0, 3.0, 0.0]
+    assert district >= 0 && district.to_u64() < base.len()
+    let k = base[district.to_u64()]
+    if road_kind == 1 {
+        k *= if half_width > 6.0 { 0.85 } else if district == 0 || district == 5 { 0.55 } else { 0.72 }
+    }
+    if road_kind == 2 { k *= 1.05 }
+    if speed > 16.0 && k > 3.4 { k = 3.4 }
+    let morning = 0.42f32 * route_smooth(5.5, 7.5, hour)
+    let day = morning.fma(route_smooth(24.5, 20.0, hour), 0.30)
+    day = route_peak(hour, 8.6, 2.4).fma(0.28, day)
+    day = route_peak(hour, 17.6, 3.2).fma(0.34, day)
+    if district == 1 {
+        let theater = route_smooth(17.0, 19.0, hour).fma(0.85, 0.9 * route_smooth(1.8, 0.3, hour))
+        if theater > day { day = theater }
+    }
+    k * day * 0.01 * ease
+}
+
+test "closed lanes have zero demand and rush hour increases traffic" {
+    provide { Math } {
+        assert traffic_density(3, 1, 9.0, 12.0, 8.6, 1.0, true) == 0.0
+        let rush = traffic_density(3, 1, 9.0, 12.0, 8.6, 1.0, false)
+        assert rush > traffic_density(3, 1, 9.0, 12.0, 12.0, 1.0, false)
+        assert rush > traffic_density(3, 1, 9.0, 20.0, 8.6, 1.0, false)
+    }
+}

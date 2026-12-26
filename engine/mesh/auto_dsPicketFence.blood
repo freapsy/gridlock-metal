@@ -1,0 +1,104 @@
+namespace mesh
+
+// Generated from yard_kit.h::dsPicketFence
+
+priv fn gen_rot_x_dsPicketFence(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn model_dsPicketFence(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_X0: Transform = m.xf
+    for z_i in 0i32..2i32 {
+        let z_ry: f32 = ((if (z_i == 0i32) { 0.3 } else { 0.76 }) + draw(mut rng, -0.004, 0.004, fused))
+        m.st = finish(((if (z_i == 0i32) { 15131093i32 } else { 15328730i32 })).to_u32(), 8i32, 0.7, 0.0, 0.0)
+        m.xf = compose(z_X0, trans(v(-0.005, z_ry, 0.0)), fused)
+        mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.02, 0.045, 1.14), 0.006)
+    }
+    for _j_1 in 0i32..2i32 {
+        let z_side: i32 = (-1i32 + (_j_1 * 2i32))
+        let z_pz: f32 = (1.144 * z_side.to_f32())
+        let z_footH: f32 = draw(mut rng, 0.1, 0.17, fused)
+        m.xf = compose(z_X0, trans(v(0.0, 0.0, z_pz)), fused)
+        m.st = finish(((if (z_side < 0i32) { 8748141i32 } else { 8353640i32 })).to_u32(), 8i32, 0.9, 0.0, 0.0)
+        mb_roundBox(mut m, mut out, v(0.0, (z_footH * 0.5), 0.0), v(0.045, (z_footH * 0.5), 0.045), 0.008)
+        m.st = finish(0xEDE9DEu32, 8i32, 0.62, 0.0, 0.0)
+        mb_roundBox(mut m, mut out, v(0.0, ((z_footH + 0.92) * 0.5), 0.0), v(0.045, ((0.92 - z_footH) * 0.5), 0.045), 0.008)
+        m.st = finish(0xE8E3D6u32, 8i32, 0.65, 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.0, 0.925, 0.0), v(0.054, 0.015, 0.054), 0i32)
+        m.st = finish(0xF0ECE2u32, 0i32, 0.55, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v(0.0, 0.998, 0.0), v(0.0, 0.938, 0.0), 0.005, 0.054, 4i32, true)
+        m.st = finish(0x6E6A62u32, 7i32, 0.62, 0.0, 0.0)
+        for z_ri in 0i32..2i32 {
+            let z_by: f32 = (if (z_ri == 0i32) { 0.3 } else { 0.76 })
+            m.xf = compose(z_X0, trans(v(0.0, 0.0, z_pz)), fused)
+            mb_cyl(mut m, mut out, v(0.04, z_by, 0.0), v(0.052, z_by, 0.0), 0.008, 0.007, 6i32, true)
+        }
+        m.st = finish(0xE2DDD0u32, 8i32, 0.72, 0.0, 0.0)
+        let z_sgn: f32 = ((-(z_side))).to_f32()
+        let z_inner: f32 = (1.099 * z_side.to_f32())
+        for z_ri_2 in 0i32..2i32 {
+            let z_ry_2: f32 = (if (z_ri_2 == 0i32) { 0.3 } else { 0.76 })
+            m.xf = compose(compose(z_X0, trans(v(-0.005, (z_ry_2 - 0.072), mad(z_sgn, 0.03, z_inner, fused))), fused), gen_rot_x_dsPicketFence((0.6435 * z_sgn)), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.014, 0.05, 0.012), 0i32)
+        }
+    }
+    let z_nP: i32 = 16i32
+    let _hi_2: i32 = (16i32)
+    for z_i_2 in 0i32.._hi_2 {
+        let z_pz_2: f32 = mad((z_i_2.to_f32() - 7.5), 0.141, draw(mut rng, -0.0015, 0.0015, fused), fused)
+        let z_tilt: f32 = draw(mut rng, -0.007, 0.007, fused)
+        let z_yaw: f32 = draw(mut rng, -0.015, 0.015, fused)
+        let z_py: f32 = -0.002
+        if (z_i_2 == 10i32) {
+            z_tilt = 0.062
+            z_yaw = -0.012
+            z_py = -0.005
+        }
+        let z_pickX: Transform = compose(compose(compose(z_X0, trans(v(0.022, z_py, z_pz_2)), fused), gen_rot_x_dsPicketFence(z_tilt), fused), rot_y(z_yaw), fused)
+        let z_topH: f32 = (0.88 + draw(mut rng, -0.006, 0.006, fused))
+        let z_h1: f32 = draw(mut rng, 0.1, 0.2, fused)
+        let z_d: f32 = draw(mut rng, 0.025, 0.075, fused)
+        let z_h2: f32 = smaller(0.24, larger(0.085, (if gridlock.rng_chance(mut rng, 0.5) { (z_h1 + z_d) } else { (z_h1 - z_d) })))
+        let z_hMax: f32 = (if (z_h1 > z_h2) { z_h1 } else { z_h2 })
+        let z_woodCol: i32 = (if gridlock.rng_chance(mut rng, 0.5) { 8682348i32 } else { 8156261i32 })
+        let z_whiteCol: i32 = (if gridlock.rng_chance(mut rng, 0.3) { 15723489i32 } else { 15986918i32 })
+        m.xf = z_pickX
+        m.st = finish(z_woodCol.to_u32(), 8i32, 0.88, 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.0, (z_h1 * 0.5), -0.0225), v(0.011, (z_h1 * 0.5), 0.0225), 0i32)
+        mb_box(mut m, mut out, v(0.0, (z_h2 * 0.5), 0.0225), v(0.011, (z_h2 * 0.5), 0.0225), 0i32)
+        m.st = finish(z_whiteCol.to_u32(), 8i32, 0.58, 0.0, 0.0)
+        if (z_h1 < z_h2) {
+            mb_box(mut m, mut out, v(0.0, ((z_h1 + z_hMax) * 0.5), -0.0225), v(0.011, ((z_hMax - z_h1) * 0.5), 0.0225), 0i32)
+        } else {
+            mb_box(mut m, mut out, v(0.0, ((z_h2 + z_hMax) * 0.5), 0.0225), v(0.011, ((z_hMax - z_h2) * 0.5), 0.0225), 0i32)
+        }
+        mb_box(mut m, mut out, v(0.0, ((z_hMax + z_topH) * 0.5), 0.0), v(0.011, ((z_topH - z_hMax) * 0.5), 0.045), 0i32)
+        for _j_3 in 0i32..2i32 {
+            let z_s: i32 = (-1i32 + (_j_3 * 2i32))
+            m.xf = compose(compose(z_pickX, trans(v(0.0, (z_topH + 0.045), (0.0225 * z_s.to_f32()))), fused), gen_rot_x_dsPicketFence((-0.4636 * z_s.to_f32())), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0112, 0.0533, 0.0095), 0i32)
+        }
+        m.st = finish(0x6E6A62u32, 7i32, 0.65, 0.0, 0.0)
+        for z_ri_3 in 0i32..2i32 {
+            let z_ny: f32 = ((if (z_ri_3 == 0i32) { 0.3 } else { 0.76 }) + draw(mut rng, -0.002, 0.002, fused))
+            m.xf = compose(z_pickX, trans(v(0.0, z_ny, 0.0)), fused)
+            mb_cyl(mut m, mut out, v(-0.01, 0.0, 0.0), v(0.019, 0.0, 0.0), 0.0068, 0.0058, 6i32, true)
+        }
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsPicketFence")
+pub fn grid_placed_dsPicketFence(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsPicketFence(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

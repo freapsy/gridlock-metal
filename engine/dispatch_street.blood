@@ -1,0 +1,74 @@
+namespace gridlock
+
+// The map can identify a road, a junction, or neither. Along is a distance
+// on the undirected road, independent of the driver's chosen direction.
+@derive(Copy) @repr(C) pub struct StreetProjection {
+    point: DynamicsVec, road: i32, junction: i32, along: f32
+}
+
+priv fn street_project(mut q: StreetProjection, mut closest: f32, road: i32,
+                       span: PilotSpan, points: [PilotMark]) needs { Math } {
+    let first = span.first.to_u64()
+    let stop = first+span.count.to_u64()
+    for i in (first+1)..stop {
+        let a = points[i-1]
+        let b = points[i]
+        let edge = dyn_sub(b.p,a.p)
+        let offset = dyn_sub(q.point,a.p)
+        let t = clamp(dyn_dot(offset,edge)/maxf(dyn_dot(edge,edge),0.0001),0.0,1.0)
+        // Keep the square root before strict comparison. Equidistant
+        // segments, including those at the same vertex, keep the first.
+        let distance = contact_length(dyn_sub(offset,dyn_mul(edge,t)))
+        if distance < closest {
+            closest = distance
+            q.road = road
+            q.along = (b.distance-a.distance).fma(t,a.distance)
+        }
+    }
+}
+
+@export("grid_street_nearest")
+pub fn street_nearest(mut queries: [StreetProjection], spans: [PilotSpan], points: [PilotMark],
+                      nodes: [StreetNode], exits: [i32]) needs { Math } {
+    for k in 0u64..queries.len() {
+        let q = queries[k]
+        let closest = 1000000000.0f32
+        if q.road >= 0 {
+            let road = q.road
+            street_project(mut q,mut closest,road,spans[road.to_u64()],points)
+        } else if q.junction >= 0 {
+            let node = nodes[q.junction.to_u64()]
+            let first = node.first.to_u64()
+            for i in first..(first+node.count.to_u64()) {
+                let road = exits[i] >> 1
+                street_project(mut q,mut closest,road,spans[road.to_u64()],points)
+            }
+        } else {
+            for i in 0u64..spans.len() {
+                street_project(mut q,mut closest,i.to_i32(),spans[i],points)
+            }
+        }
+        queries[k] = q
+    }
+}
+
+test "street ties respect junction order and height breaks a tie in plan view" {
+    provide { Math } {
+        let a = DynamicsVec { x:0.0,y:0.0,z:0.0 }
+        let b = DynamicsVec { x:8.0,y:0.0,z:0.0 }
+        let up = DynamicsVec { x:0.0,y:6.0,z:0.0 }
+        let points = [PilotMark { p:a,distance:0.0 },PilotMark { p:b,distance:8.0 },
+                      PilotMark { p:dyn_add(b,up),distance:0.0 },PilotMark { p:up,distance:8.0 }]
+        let spans = [PilotSpan { first:0,count:2,width:3.0 },PilotSpan { first:2,count:2,width:3.0 }]
+        let nodes = [StreetNode { position:a,rx:0.0,rz:0.0,first:0,count:2 }]
+        let exits = [3i32,0i32]
+        let mid = DynamicsVec { x:2.0,y:3.0,z:0.0 }
+        let rows = [StreetProjection { point:mid,road:-1,junction:0,along:0.0 },
+                    StreetProjection { point:mid,road:-1,junction:-1,along:0.0 },
+                    StreetProjection { point:up,road:-1,junction:-1,along:0.0 }]
+        street_nearest(mut rows,spans,points,nodes,exits)
+        assert rows[0].road == 1 && rows[0].along == 6.0
+        assert rows[1].road == 0 && rows[1].along == 2.0
+        assert rows[2].road == 1 && rows[2].along == 8.0
+    }
+}

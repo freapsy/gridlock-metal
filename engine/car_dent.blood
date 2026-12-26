@@ -1,0 +1,218 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct CarImpact {
+    half: DynamicsVec, point: DynamicsVec, normal: DynamicsVec
+    centre_y: f32, depth: f32, full: f32
+}
+@repr(C) pub struct CarDentResult { taken: f32, full: f32 }
+
+// Unsigned arithmetic is intentionally modulo 2^32, like the vehicle's
+// original deterministic noise. This doesn't consume the game's RNG.
+@overflow(wrap)
+priv fn dent_noise(gen: u32, node: u64, channel: u32) -> f32 {
+    let h = (gen*73856093u32) ^ (node.to_u32()*19349663u32) ^ (channel*83492791u32)
+    h ^= h >> 13
+    h *= 0x5bd1e995u32
+    h ^= h >> 15
+    (h & 0xffffu32).to_f32()/32768.0-1.0
+}
+
+// Trilinear weights of the undeformed 7 x 3 x 4 grid. The same eight
+// nodes are sampled before, between and after the two passes.
+priv struct DentCell { node: [u64;8], weight: [f32;8] }
+priv fn dent_coordinate(position: f32, radius: f32, count: f32) -> f32 {
+    clamp((position/radius).fma(0.5,0.5)*(count-1.0),0.0,count-1.001)
+}
+priv fn dent_cell(hit: CarImpact) -> DentCell {
+    let x = dent_coordinate(hit.point.x,hit.half.x,7.0)
+    let y = dent_coordinate(hit.point.y-hit.centre_y,hit.half.y,3.0)
+    let z = dent_coordinate(hit.point.z,hit.half.z,4.0)
+    let i = x.to_u64()
+    let j = y.to_u64()
+    let k = z.to_u64()
+    x -= i.to_f32()
+    y -= j.to_f32()
+    z -= k.to_f32()
+    let cell = DentCell { node:[0u64;8], weight:[0.0f32;8] }
+    for c in 0u64..8u64 {
+        let a = c%2
+        let b = (c/2)%2
+        let e = c/4
+        cell.node[c] = (i+a)*BEND_ROW+(j+b)*4+k+e
+        let wx = if a == 1 { x } else { 1.0-x }
+        let wy = if b == 1 { y } else { 1.0-y }
+        let wz = if e == 1 { z } else { 1.0-z }
+        cell.weight[c] = wx*wy*wz
+    }
+    cell
+}
+
+priv fn dent_sample(cell: DentCell, d: [DynamicsVec]) -> DynamicsVec {
+    let total = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    for c in 0u64..8u64 {
+        total = dyn_add(total,dyn_mul(d[cell.node[c]],cell.weight[c]))
+    }
+    total
+}
+
+priv fn dent_used(d: DynamicsVec, m: DynamicsVec, lo: DynamicsVec, hi: DynamicsVec) -> f32 {
+    let travel = DynamicsVec {
+        x:if m.x > 0.0 { hi.x } else { -lo.x },
+        y:if m.y > 0.0 { hi.y } else { -lo.y },
+        z:if m.z > 0.0 { hi.z } else { -lo.z }
+    }
+    let direction = DynamicsVec {x:dyn_abs(m.x),y:dyn_abs(m.y),z:dyn_abs(m.z)}
+    dyn_dot(d,m)/maxf(0.05,dyn_dot(direction,travel))
+}
+
+// End impacts fold the next row up and out. A downward roof impact
+// spreads the two sides. An end without a neighbouring row stops here.
+priv fn dent_fold(mut d: [DynamicsVec], lo: [DynamicsVec], hi: [DynamicsVec],
+                  gen: u32, n: u64, m: DynamicsVec, amount: f32) {
+    let top = n%BEND_ROW >= 8
+    let across = n%4
+    if dyn_abs(m.x) > 0.6 {
+        let forward = m.x > 0.0
+        if (forward && n >= BEND_N-BEND_ROW) || (!forward && n < BEND_ROW) { return }
+        let b = if forward { n+BEND_ROW } else { n-BEND_ROW }
+        let scale = dent_noise(gen,b,1).fma(0.30,0.70)
+        let side = across == 0 || across == 3
+        let v = d[b]
+        if top {
+            let taper = if side { 0.55f32 } else { 1.0f32 }
+            v.y = (amount*0.66*scale).fma(taper,v.y)
+        }
+        if side {
+            let push = if across == 0 { -amount } else { amount }
+            v.z = (push*0.20).fma(scale,v.z)
+        }
+        d[b] = bend_limit(v,lo[b],hi[b])
+    } else if m.y < -0.6 && top {
+        let row = (n/BEND_ROW)*BEND_ROW+4
+        for side in 0u64..2u64 {
+            let b = row+side*3
+            let v = d[b]
+            let push = if side == 0 { -amount } else { amount }
+            v.z = push.fma(0.16,v.z)
+            d[b] = bend_limit(v,lo[b],hi[b])
+        }
+    }
+    let t = DynamicsVec {x:0.0,y:dent_noise(gen,n,2),z:dent_noise(gen,n,3)}
+    let folded = dyn_add(d[n],dyn_mul(contact_project(t,m),amount*0.20))
+    d[n] = bend_limit(folded,lo[n],hi[n])
+}
+
+// Compute the normal response at the point without materialising a
+// second field of 84 vectors. Only eight weights enter the interpolation.
+priv fn dent_response(cell: DentCell, weights: [f32], m: DynamicsVec) -> f32 {
+    let total = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    for c in 0u64..8u64 {
+        let delta = dyn_mul(m,weights[cell.node[c]])
+        total = dyn_add(total,dyn_mul(delta,cell.weight[c]))
+    }
+    maxf(0.12,dyn_dot(total,m))
+}
+
+priv fn dent_spread(hit: CarImpact, gen: u32, mut d: [DynamicsVec], mut pin: [u8],
+                    lo: [DynamicsVec], hi: [DynamicsVec], shape: [DynamicsVec], skin: [i32])
+    -> CarDentResult needs { Math } {
+    let m = hit.normal
+    let cell = dent_cell(hit)
+    let initial = dent_sample(cell,d)
+    let weights = [0.0f32;84]
+    for k in 0u64..skin.len() {
+        let n = skin[k].to_u64()
+        let delta = dyn_sub(shape[n],hit.point)
+        delta.y *= 0.45
+        if dyn_dot(delta,m) > 0.50 { continue }
+        weights[n] = Math.exp(-dyn_dot(delta,delta)/0.30)
+    }
+    let response = dent_response(cell,weights,m)
+    let full = hit.full
+    for pass in 0u64..2u64 {
+        let taken = dyn_dot(dyn_sub(dent_sample(cell,d),initial),m)
+        let left = hit.depth-taken
+        if left < 0.002 { break }
+        for k in 0u64..skin.len() {
+            let n = skin[k].to_u64()
+            let w = weights[n]
+            if w < 0.02 { continue }
+            let amount = minf(left*w/response,hit.depth*1.6)
+            d[n] = bend_limit(dyn_add(d[n],dyn_mul(m,amount)),lo[n],hi[n])
+            if w > 0.5 { pin[n] = 1 }
+            if w > 0.35 && pass == 0 {
+                dent_fold(mut d,lo,hi,gen,n,m,amount*0.70)
+                full = maxf(full,dent_used(d[n],m,lo[n],hi[n])*w)
+            }
+        }
+    }
+    let moved = dyn_dot(dyn_sub(dent_sample(cell,d),initial),m)
+    CarDentResult { taken:maxf(0.0,moved), full:full }
+}
+
+@export("grid_car_dent")
+pub fn car_dent(hit: CarImpact, gen: u32, node: i32, mut d: [DynamicsVec], mut pin: [u8],
+                lo: [DynamicsVec], hi: [DynamicsVec], shape: [DynamicsVec], skin: [i32])
+    -> CarDentResult needs { Math } {
+    assert d.len() == BEND_SHAPE && pin.len() == BEND_N
+    assert lo.len() == BEND_N && hi.len() == BEND_N && shape.len() == BEND_N
+    if hit.depth <= 0.0 { return CarDentResult {taken:0.0,full:hit.full} }
+    if node < 0 { return dent_spread(hit,gen,mut d,mut pin,lo,hi,shape,skin) }
+
+    let n = node.to_u64()
+    let m = hit.normal
+    let old = d[n]
+    d[n] = bend_limit(dyn_add(old,dyn_mul(m,hit.depth)),lo[n],hi[n])
+    pin[n] = 1
+    // Measure the initial displacement before folding, but travel after it.
+    let taken = dyn_dot(dyn_sub(d[n],old),m)
+    dent_fold(mut d,lo,hi,gen,n,m,taken)
+    CarDentResult {taken:taken,full:maxf(hit.full,dent_used(d[n],m,lo[n],hi[n]))}
+}
+
+// Three pairs of entries hold a narrow cut's centre/depth and normal/radius.
+// A repeat at the same post deepens the first matching cut.
+@export("grid_car_notch")
+pub fn car_notch(hit: CarImpact, radius: f32, mut d: [DynamicsVec]) -> CarDentResult needs { Geometry } {
+    assert d.len() == BEND_SHAPE
+    let none = CarDentResult {taken:0.0,full:hit.full}
+    let length = Geometry.hypot(hit.normal.x,hit.normal.z)
+    if length < 0.85 || hit.depth <= 0.0 { return none }
+    let m = dyn_mul(DynamicsVec {x:hit.normal.x,y:0.0,z:hit.normal.z},1.0/length)
+    let most = time_mix(0.17,0.46,m.x*m.x)
+    for i in 0u64..3u64 {
+        let n = BEND_N+i*2
+        let mark = d[n]
+        if mark.z <= 0.0 {
+            let offset = dent_sample(dent_cell(hit),d)
+            let skin = dyn_sub(dyn_add(hit.point,dyn_mul(m,radius-hit.depth)),offset)
+            mark = DynamicsVec {x:skin.x,y:skin.z,z:0.0}
+            d[n+1] = DynamicsVec {x:m.x,y:m.z,z:radius}
+        } else {
+            let axis = d[n+1]
+            let facing = axis.x.fma(m.x,axis.y*m.z)
+            let side = (hit.point.x-mark.x).fma(axis.y,-((hit.point.z-mark.y)*axis.x))
+            if facing <= 0.8 || dyn_abs(side) >= 0.22 { continue }
+        }
+        let was = mark.z
+        mark.z = maxf(was,minf(most,hit.depth.fma(0.7,was)))
+        d[n] = mark
+        return CarDentResult {taken:mark.z-was,full:maxf(hit.full,mark.z/most)}
+    }
+    none
+}
+
+test "the vehicle seed wraps at 32 bits" {
+    assert dent_noise(0,0,1)*32768.0 == -4344.0
+    assert dent_noise(4294967295u32,83,3)*32768.0 == 20325.0
+    assert dent_noise(2147483648u32,6,2)*32768.0 == 19967.0
+}
+
+test "an impact at the body centre shares its weight across the two middle columns" {
+    let v = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    let hit = CarImpact {half:DynamicsVec {x:2.0,y:0.5,z:1.0}, point:v, normal:v,
+                         centre_y:0.0, depth:0.0, full:0.0}
+    let cell = dent_cell(hit)
+    assert cell.node[0] == 41 && cell.node[4] == 42
+    assert cell.weight[0] == 0.5 && cell.weight[4] == 0.5
+}

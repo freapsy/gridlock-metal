@@ -1,0 +1,109 @@
+namespace gridlock
+
+// The compact array is sorted by the original NPC slot. Slots identify
+// partners and provide a stable direction when two positions coincide.
+@derive(Copy) @repr(C) pub struct PedSpace {
+    position: DynamicsVec
+    slot: i32
+    mate: i32
+    fixed: bool
+}
+
+priv fn ped_heading(yaw: f32) -> DynamicsVec needs { FpsTrig } {
+    let v = FpsTrig.pair(yaw)
+    DynamicsVec { x: v.c, y: 0.0, z: v.s }
+}
+
+@export("grid_ped_apart")
+pub fn ped_apart(mut crowd: [PedSpace], dt: f32) needs { Math, FpsTrig } {
+    let response = minf(1.0, 9.0 * dt)
+    for i in 0u64..crowd.len() {
+        let p = crowd[i]
+        // Each correction changes the input for the next pair.
+        for j in (i + 1)..crowd.len() {
+            let q = crowd[j]
+            let delta = dyn_sub(q.position, p.position)
+            let squared = delta.x.fma(delta.x, delta.z * delta.z)
+            if squared > 0.3 || dyn_abs(delta.y) > 1.2 || (p.fixed && q.fixed) { continue }
+            let distance = Math.sqrt(squared)
+            let radius = if p.mate == q.slot { 0.46f32 } else { 0.54f32 }
+            if distance >= radius { continue }
+            let normal = if distance > 0.01 {
+                DynamicsVec { x: delta.x / distance, y: 0.0, z: delta.z / distance }
+            } else { ped_heading(p.slot.to_f32()) }
+            let shift = (radius - distance) * response
+            let share = if p.fixed || q.fixed { shift } else { shift * 0.5 }
+            let offset = dyn_mul(normal, share)
+            if !p.fixed { p.position = dyn_sub(p.position, offset) }
+            if !q.fixed { crowd[j].position = dyn_add(q.position, offset) }
+        }
+        crowd[i].position = p.position
+    }
+}
+
+@derive(Copy) @repr(C) pub struct PedPartner {
+    position: DynamicsVec
+    velocity: DynamicsVec
+    goal: DynamicsVec
+    yaw: f32
+    face: f32
+    speed: f32
+    walking: bool
+    chatting: bool
+}
+
+@repr(C) pub struct PedCompanion {
+    goal: DynamicsVec
+    speed: f32
+    face: f32
+    turn: bool
+    separate: bool
+}
+
+// A walking leader sets the pace along the path. At a stop, approach the
+// leader's destination and face the speaker during a conversation.
+@export("grid_ped_companion")
+pub fn ped_companion(leader: PedPartner, position: DynamicsVec, lateral: f32, wanted: f32)
+        -> PedCompanion needs { Math, FpsTrig } {
+    let gap = dyn_sub(leader.position, position)
+    let distance = contact_length(gap)
+    if leader.walking {
+        let direction = if contact_length(leader.velocity) > 0.2 { contact_unit(leader.velocity) }
+                        else { ped_heading(leader.yaw) }
+        let ahead = dyn_add(leader.position, dyn_mul(direction, 0.9))
+        let goal = dyn_add(ahead, dyn_mul(ped_side(direction), lateral))
+        let speed = clamp(dyn_dot(gap, direction).fma(1.3, leader.speed), 0.0, 2.0)
+        if leader.speed < 0.1 && distance < 1.3 { speed = 0.0 }
+        return PedCompanion { goal: goal, speed: speed, face: leader.yaw, turn: speed < 0.05, separate: distance > 9.0 }
+    }
+    let goal = dyn_add(leader.goal, dyn_mul(ped_heading(leader.face), 0.85))
+    let speed = minf(wanted, contact_length(ped_flat(dyn_sub(goal, position))) * 2.0)
+    if speed < 0.25 { speed = 0.0 }
+    let face = if leader.chatting { leader.face + PI } else { leader.face }
+    PedCompanion { goal: goal, speed: speed, face: face, turn: true, separate: distance > 9.0 }
+}
+
+test "a fixed partner leaves the moving walker the whole correction" {
+    provide { Math, FpsTrig } {
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let crowd = [PedSpace { position: zero, slot: 0, mate: 13, fixed: true },
+                     PedSpace { position: zero, slot: 13, mate: 0, fixed: false }]
+        ped_apart(mut crowd, 0.25)
+        assert crowd[0].position.x == 0.0 && crowd[1].position.x == 0.46
+        assert crowd[1].position.z == 0.0
+    }
+}
+
+test "companions retain their side at rest and face a stopped speaker" {
+    provide { Math, FpsTrig } {
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let leader = PedPartner { position: zero, velocity: zero, goal: zero, yaw: 0.0, face: 0.0,
+                                  speed: 0.0, walking: true, chatting: false }
+        let walk = ped_companion(leader, zero, -0.68, 1.3)
+        assert walk.speed == 0.0 && walk.turn && walk.goal.z == -0.68
+        leader.walking = false
+        leader.chatting = true
+        let talk = ped_companion(leader, zero, -0.68, 1.3)
+        assert talk.turn && talk.face == PI && talk.speed == 1.3
+    }
+}

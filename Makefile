@@ -1,32 +1,42 @@
-# make -j check   syntax only, 3 s: the first thing after an edit
-# make -j dev     quick build (-O1) at build/dev; run it with GRIDLOCK_SAVES=/tmp/x to leave the real save alone
-# make -j app     builds build/GRIDLOCK '02 FPS.app (-O2)
-# make -j tests   builds the programs in tests/
-CXX = clang++ -std=c++17 -arch arm64 -mmacosx-version-min=13.0
+# Apple Silicon, macOS 15+. See README.md for Blood 0.0.23.
+CXX = clang++ -std=c++17 -arch arm64 -mmacosx-version-min=15.0
+BLOOD ?= blood
 FW = -framework Cocoa -framework OpenGL -framework CoreText -framework CoreGraphics -framework AudioToolbox -framework Metal -framework MetalFX \
      -framework QuartzCore -framework ImageIO -framework GameController -framework CoreHaptics -framework IOKit -lcompression
-GAME = gridlock.cpp $(wildcard src/*.h)
-SYS = build/gfx_metal.o build/pad.o build/rubble.o build/libJolt.a
+GAME = gridlock.cpp $(wildcard *.h src/*.h src/*.inc)
+HOST = -iquote build -iquote . -iquote src -include runtime.h
+SYS = build/gfx_metal.o build/pad.o build/rubble.o build/libJolt.a build/grid.a
 TESTS = $(patsubst tests/%.cpp,build/%,$(wildcard tests/*.cpp))
-APP = build/GRIDLOCK '02 FPS.app
+APP = build/GRIDLOCK Blood.app
+ENGINE = $(shell find engine -type f \( -name '*.blood' -o -name '*.c' -o -name '*.h' \))
 $(shell mkdir -p build)
 
 app: build/game
-	rm -rf "$(APP)"
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
 	cp build/game "$(APP)/Contents/MacOS/gridlock"
 	cp Info.plist "$(APP)/Contents/Info.plist"
 	cp Gridlock.icns assets/*.bin assets/*.jpg "$(APP)/Contents/Resources/"
+	mkdir -p "$(APP)/Contents/Resources/rooms"
+	cp assets/rooms/*.json "$(APP)/Contents/Resources/rooms/"
+	ditto LICENSES "$(APP)/Contents/Resources/LICENSES"
+	cp CREDITS.md THIRD_PARTY.md "$(APP)/Contents/Resources/"
 	codesign -s - --force "$(APP)"
-	vtool -show-build "$(APP)/Contents/MacOS/gridlock"
+	codesign --verify --strict --deep "$(APP)"
+
 dev: build/dev
-check:
-	$(CXX) -fsyntax-only gridlock.cpp
+check: build/grid.h
+	$(CXX) $(HOST) -fsyntax-only gridlock.cpp
+blood-test:
+	cd engine && "$(BLOOD)" test --release
 tests: $(TESTS)
-build/game.o: $(GAME)
-	$(CXX) -O2 -c gridlock.cpp -o $@
-build/dev.o: $(GAME)
-	$(CXX) -O1 -c gridlock.cpp -o $@
+build/grid.h: $(ENGINE)
+	cd engine && "$(BLOOD)" build gridlock --release --emit staticlib --emit-header ../build/grid.h -o ../build/grid.a
+build/grid.a: build/grid.h
+	@test -f $@ || { echo "Remove build/grid.h and rebuild to regenerate the archive"; exit 1; }
+build/game.o: $(GAME) build/grid.h
+	$(CXX) $(HOST) -O2 -c gridlock.cpp -o $@
+build/dev.o: $(GAME) build/grid.h
+	$(CXX) $(HOST) -O1 -c gridlock.cpp -o $@
 build/game build/dev: build/%: build/%.o $(SYS)
 	$(CXX) $^ -o $@ $(FW)
 JOLT = $(shell find third_party/jolt/Jolt -name '*.cpp')
@@ -39,9 +49,9 @@ build/rubble.o: src/rubble.cpp src/rubble.h
 	$(CXX) -O2 -DNDEBUG -Ithird_party/jolt -c $< -o $@
 build/%.o: src/%.mm src/gfx.h src/pad.h
 	$(CXX) -O2 -fobjc-arc -c $< -o $@
-build/%.o: tests/%.cpp $(GAME)
-	$(CXX) -O1 -c $< -o $@
+build/%.o: tests/%.cpp $(GAME) $(wildcard tests/*.h) build/grid.h
+	$(CXX) $(HOST) -O1 -c $< -o $@
 $(TESTS): build/%: build/%.o $(SYS)
 	$(CXX) $^ -o $@ $(FW)
 .PRECIOUS: build/%.o
-.PHONY: tests app dev check
+.PHONY: tests app dev check blood-test

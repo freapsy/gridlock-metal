@@ -1,0 +1,165 @@
+namespace gridlock
+
+// The cab meter pauses without a cab. A parcel clock keeps ticking even
+// while its rider is looking for a new bike. Only a courier can end a shift
+// by key while on foot. Races do not consume the action key.
+@derive(Copy) @repr(C) pub struct ShiftFrame {
+    job: i32, stage: i32, dt: f32, elapsed: f32, away: f32, countdown: f32
+    vehicle: bool, key: bool
+}
+@repr(C) pub struct ShiftGate {
+    away: f32, waiting: bool = false, timeout: bool = false
+    leave: bool = false, restart: bool = false
+}
+priv fn shift_gate(s: ShiftFrame) -> ShiftGate {
+    let a = ShiftGate { away: s.away }
+    let taxi = s.job == 20
+    let patrol = s.job == 21
+    let street = s.job == 22
+    let courier = s.job == 25
+    let end_shift = s.key && s.elapsed > 0.5
+    if courier && end_shift {
+        a.leave = true
+        return a
+    }
+    if !s.vehicle && !(street && s.countdown > 0.0) {
+        let grace = if taxi { 6.0f32 } else if courier { 8.0f32 } else if street { 25.0f32 } else { 12.0f32 }
+        a.away += s.dt
+        a.waiting = true
+        a.timeout = a.away > grace
+        return a
+    }
+    a.away = 0.0
+    a.leave = (taxi || patrol) && end_shift
+    a.restart = !a.leave && s.stage == 2 && s.elapsed > 3.0
+    a
+}
+@export("grid_shift_gate")
+pub fn shift_gate_step(s: ShiftFrame) -> ShiftGate { shift_gate(s) }
+
+// A single immutable table per city. Draw in the original order and stop
+// as soon as a usable lane is found, preserving the next dialogue draw.
+@derive(Copy) @repr(C) pub struct ShiftLane {
+    x: f32, z: f32, length: f32, link: bool
+}
+priv fn shift_destination(mut rng: Rng, courier: bool, x: f32, z: f32, lanes: [ShiftLane]) -> i32 needs { Math } {
+    if lanes.len() == 0 { return -1 }
+    let first = if courier { 300.0f32 } else { 260.0f32 }
+    let last = if courier { 900.0f32 } else { 800.0f32 }
+    for attempt in 0i32..200i32 {
+        let i = rng_i(mut rng, lanes.len().to_i32())
+        let lane = lanes[i.to_u64()]
+        if lane.link || lane.length < 40.0 { continue }
+        if (lane.x < -900.0) != (x < -900.0) || (lane.x > -900.0 && lane.x < -450.0) { continue }
+        let dx = lane.x - x
+        let dz = lane.z - z
+        let distance = Math.sqrt(dz.fma(dz, dx * dx))
+        if distance >= first && distance <= last { return i }
+    }
+    -1
+}
+@export("grid_shift_destination")
+pub fn shift_stop(mut rng: Rng, courier: bool, x: f32, z: f32, lanes: [ShiftLane]) -> i32 needs { Math } {
+    shift_destination(mut rng, courier, x, z, lanes)
+}
+
+@derive(Copy) @repr(C) pub struct ShiftTrip {
+    distance: f32, route: f32, speed: f32, health: f32, height: f32, distance_sq: f32 = 0.0
+    fresh: bool, retry: bool, actor: bool, pending: bool, down: bool
+    searched: bool = false, routed: bool = false
+}
+@repr(C) pub struct ShiftAction {
+    gate: ShiftGate, result: MissionDelivery
+    search: bool = false, plan_route: bool = false
+    dismiss: bool = false, walk: bool = false, collect: bool = false
+}
+
+// A search and a route are requests for world data. In both cases the
+// caller supplies the new data before a clock, dent or payment is applied.
+priv fn shift_trip(mut run: MissionRun, s: ShiftFrame, trip: ShiftTrip) -> ShiftAction {
+    let a = ShiftAction { gate: shift_gate(s), result: MissionDelivery {} }
+    let courier = s.job == 25
+    if a.gate.leave { return a }
+    let speed_limit = if courier { 1.4f32 } else { 1.2f32 }
+    let same_floor = trip.height > -5.0 && trip.height < 5.0
+    let arrived = s.stage == 1 && s.vehicle && same_floor && trip.distance_sq < 49.0
+
+    // A package can expire before the eight-second bicycle grace period.
+    // In that case the game returns to the intermission without advancing
+    // the absent-vehicle clock on the same tick.
+    if courier && s.stage == 1 && !trip.pending {
+        a.result = mission_package(mut run, s.dt, 0.0, false, trip.down, arrived, trip.speed)
+        if a.result.expired { a.gate = ShiftGate { away: s.away } }
+        return a
+    }
+    if a.gate.waiting { return a }
+    if s.stage == 0 {
+        a.search = !trip.searched && (trip.fresh || (!trip.actor && trip.retry))
+        if a.search || !trip.actor { return a }
+        if courier {
+            a.collect = same_floor && trip.distance_sq < 2.6f32 * 2.6f32 && trip.speed < speed_limit
+        } else {
+            a.dismiss = trip.distance > 260.0
+            a.walk = trip.distance < 9.0 && trip.speed < speed_limit
+            a.collect = a.walk && trip.distance < 2.6
+        }
+        return a
+    }
+    if courier && s.stage != 1 { return a }
+    let setup = if courier { trip.pending } else { trip.fresh }
+    if setup && !trip.routed {
+        a.plan_route = true
+        return a
+    }
+    // Preserve the original cab intermission. Its meter continues, but a
+    // passenger who already paid cannot pay twice.
+    if courier {
+        a.result = mission_package(mut run, s.dt, trip.route, true, trip.down, arrived, trip.speed)
+    } else {
+        a.result = mission_fare(mut run, s.dt, trip.distance, trip.route, trip.health, setup, arrived, trip.speed)
+    }
+    a
+}
+@export("grid_shift_trip")
+pub fn shift_dispatch(mut run: MissionRun, s: ShiftFrame, trip: ShiftTrip) -> ShiftAction {
+    shift_trip(mut run, s, trip)
+}
+
+test "side jobs waiting windows and actions" {
+    let s = ShiftFrame { job: 20, stage: 1, dt: 0.25, elapsed: 2.0, away: 5.75, countdown: 0.0, vehicle: false, key: true }
+    let a = shift_gate(s)
+    assert a.waiting && !a.timeout && !a.leave
+    s.away = a.away
+    assert shift_gate(s).timeout
+    s.job = 25
+    assert shift_gate(s).leave
+    s.job = 22
+    s.countdown = 1.0
+    assert shift_gate(s).away == 0.0 && !shift_gate(s).waiting
+    s.job = 23
+    s.away = 12.0
+    assert shift_gate(s).timeout
+}
+
+test "side jobs parcel expires before vehicle timeout" {
+    let run = MissionRun { remaining: 0.25, fee: 100.0, condition: 1.0, fallen: 0.0, streak: 3, best: 4, shift: 2 }
+    let s = ShiftFrame { job: 25, stage: 1, dt: 0.25, elapsed: 2.0, away: 8.0, countdown: 0.0, vehicle: false, key: false }
+    let trip = ShiftTrip { distance: 0.0, route: 0.0, speed: 0.0, health: 1.0, height: 0.0,
+                           fresh: false, retry: false, actor: false, pending: false, down: true }
+    let a = shift_trip(mut run, s, trip)
+    assert a.result.expired && a.result.damage && !a.gate.timeout && a.gate.away == 8.0
+    assert run.streak == 0 && run.shift == 2 && run.condition == 0.75
+}
+
+test "side jobs route resumes only once with a bicycle" {
+    let run = MissionRun { remaining: 0.0, fee: 0.0, condition: 1.0, fallen: 0.0, streak: 4, best: 4, shift: 100 }
+    let s = ShiftFrame { job: 25, stage: 1, dt: 0.25, elapsed: 2.0, away: 1.0, countdown: 0.0, vehicle: false, key: false }
+    let trip = ShiftTrip { distance: 2.0, distance_sq: 4.0, route: 0.0, speed: 0.0, health: 1.0, height: 0.0,
+                           fresh: false, retry: false, actor: false, pending: true, down: false }
+    assert !shift_trip(mut run, s, trip).plan_route
+    s.vehicle = true
+    assert shift_trip(mut run, s, trip).plan_route && run.shift == 100
+    trip.routed = true
+    let a = shift_trip(mut run, s, trip)
+    assert a.result.delivered && run.remaining == 30.0 && run.best == 5 && run.shift == 100 + a.result.pay
+}

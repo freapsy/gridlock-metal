@@ -1,0 +1,164 @@
+namespace gridlock
+
+// The remaining event numbers are shared with traffic and pursuit.
+// The host verifies them against EvType at compile time.
+priv const CROWD_PUNCH: i32 = 4
+priv const CROWD_TRICK: i32 = 12
+priv const CROWD_BAIL: i32 = 13
+priv const CROWD_WASTED: i32 = 14
+priv const CROWD_SPLASH: i32 = 16
+priv const CROWD_AIR: i32 = 18
+priv const CROWD_HERO: i32 = 1000
+
+@repr(C) pub struct PedHearing {
+    calling: f32, watching: f32, bailed: bool
+}
+@derive(Copy) @repr(C) pub struct PedCue {
+    kind: i32 = -1, reach: f32 = 0.0, amount: f32 = 0.0
+    gather: f32 = 0.0, share: f32 = 0.0
+    report: f32 = 0.0, probability: f32 = 0.0
+}
+
+// Plan one published event in queue order. A crash can reserve a new
+// gathering only after the previous five-second interval has elapsed.
+priv fn ped_cue(mut h: PedHearing, e: BusEvent) -> PedCue {
+    let own = e.by == 0
+    if e.kind == HEAR_SHOT {
+        let q = PedCue { kind: HEAR_SHOT, reach: 44.0, amount: 11.0 }
+        if own { q.report = 60.0; q.probability = 0.3 }
+        return q
+    }
+    if e.kind == HEAR_BLAST {
+        return PedCue { kind: HEAR_BLAST, reach: 62.0, amount: 14.0, report: 90.0, probability: 0.5 }
+    }
+    if e.kind == HEAR_WRECK { return PedCue { gather: 30.0, share: 0.3 } }
+    if e.kind == CROWD_PUNCH && e.who >= 0 && e.who < CROWD_HERO { return PedCue { kind: CROWD_PUNCH } }
+    if e.kind == HEAR_JACK && own {
+        return PedCue { kind: HEAR_JACK, reach: 16.0, amount: 0.5, report: 45.0, probability: 0.5 }
+    }
+    if e.kind == HEAR_CRASH && e.mag > 4.5 {
+        let q = PedCue { kind: HEAR_CRASH, reach: e.mag.fma(1.4, 12.0) }
+        if e.mag > 8.0 && h.watching <= 0.0 {
+            h.watching = 5.0
+            q.gather = 26.0
+            q.share = 0.4
+            if own { q.report = 40.0; q.probability = 0.25 }
+        }
+        return q
+    }
+    if e.kind == HEAR_HIT { return PedCue { kind: HEAR_HIT } }
+    if e.kind == ALERT_HORN { return PedCue { kind: ALERT_HORN, reach: 9.0 } }
+    if e.kind == CROWD_TRICK { return PedCue { kind: CROWD_TRICK, reach: 30.0, amount: dyn_sat(e.mag / 4000.0 + 0.35) } }
+    if e.kind == CROWD_AIR && own && e.mag > 0.8 {
+        return PedCue { kind: CROWD_AIR, reach: 34.0, amount: dyn_sat(e.mag * 0.45) }
+    }
+    if e.kind == CROWD_BAIL && own { return PedCue { kind: CROWD_BAIL } }
+    if e.kind == CROWD_SPLASH {
+        if e.mag > 3.0 { return PedCue { kind: CROWD_SPLASH, gather: 30.0, share: 0.3 } }
+        return PedCue { kind: CROWD_SPLASH }
+    }
+    if e.kind == CROWD_WASTED { return PedCue { gather: 24.0, share: 0.4 } }
+    PedCue {}
+}
+
+@export("grid_ped_hearing")
+pub fn pedestrian_hearing(mut h: PedHearing, dt: f32, bailed: bool, events: [BusEvent], mut cues: [PedCue]) -> bool {
+    assert cues.len() >= events.len()
+    let gasp = bailed && !h.bailed
+    h.bailed = bailed
+    h.calling -= dt
+    for i in 0u64..events.len() { cues[i] = ped_cue(mut h, events[i]) }
+    h.watching -= dt
+    gasp
+}
+
+@derive(Copy) @repr(C) pub struct PedListener {
+    position: DynamicsVec, active: bool, standing: bool, upset: bool, crossing: bool
+}
+@derive(Copy) @repr(C) pub struct PedPulse {
+    force: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    level: f32 = 0.0, voice: f32 = 0.0
+}
+
+priv fn ped_blast(position: DynamicsVec, at: DynamicsVec) -> PedPulse needs { Math } {
+    let centre = position
+    centre.y += 0.9
+    let d = dyn_sub(centre, at)
+    let distance = contact_length(d)
+    if distance >= 9.0 { return PedPulse {} }
+    let power = 1.0 - distance / 9.0
+    let force = dyn_mul(contact_unit(d), power.fma(11.0, 3.0))
+    force.y += power.fma(4.0, 2.0)
+    PedPulse { force: force, level: power * 1.2 }
+}
+
+// Pack the listeners just before applying this event. Earlier hits, calls
+// or gatherings may have moved somebody or changed who is standing.
+@export("grid_ped_listen")
+pub fn pedestrian_listen(mut r: Rng, q: PedCue, at: DynamicsVec, people: [PedListener],
+                         mut pulses: [PedPulse]) needs { Math } {
+    assert pulses.len() >= people.len()
+    let first = true
+    let horns = 0i32
+    for i in 0u64..people.len() {
+        let n = people[i]
+        pulses[i] = PedPulse {}
+        if !n.active { continue }
+        if q.kind == HEAR_BLAST {
+            pulses[i] = ped_blast(n.position, at)
+            continue
+        }
+        if !n.standing { continue }
+        let distance = contact_length(dyn_sub(n.position, at))
+        if q.kind == HEAR_JACK {
+            if distance < q.reach { pulses[i].level = q.amount }
+        } else if !n.upset && q.kind == HEAR_CRASH && distance <= q.reach {
+            pulses[i].level = if distance < 9.0 { 0.8 } else { 0.35 }
+            if first && distance < 22.0 && rng_chance(mut r, 0.3) {
+                pulses[i].voice = 1.0
+                first = false
+            }
+        } else if !n.upset && q.kind == ALERT_HORN && distance < q.reach && horns < 4 {
+            horns += 1
+            pulses[i].level = if distance < 5.0 { 0.6 } else { 0.2 }
+            // A successful call to speak consumes random draws before the
+            // next horn reaction. Defer this draw to ordered playback.
+            if n.crossing { pulses[i].voice = 0.3 }
+        }
+    }
+}
+
+test "ped hearing reserves only the first major crash and updates both clocks" {
+    let h = PedHearing { calling: 0.25, watching: 0.0, bailed: false }
+    let crash = BusEvent { kind: HEAR_CRASH, mag: 9.0, by: 0 }
+    let events = [crash, crash]
+    let cues = [PedCue {}; 2]
+    assert pedestrian_hearing(mut h, 0.25, true, events, mut cues)
+    assert h.calling == 0.0 && h.watching == 4.75 && h.bailed
+    assert cues[0].gather == 26.0 && cues[0].report == 40.0
+    assert cues[1].gather == 0.0 && cues[1].report == 0.0
+    assert !pedestrian_hearing(mut h, 0.25, true, events, mut cues)
+}
+test "ped hearing horn considers exactly four eligible listeners" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let n = PedListener { position: p, active: true, standing: true, upset: false, crossing: true }
+        let people = [n; 6]
+        people[0].upset = true
+        let pulses = [PedPulse {}; 6]
+        let r = rng_seed(7)
+        pedestrian_listen(mut r, PedCue { kind: ALERT_HORN, reach: 9.0 }, p, people, mut pulses)
+        assert pulses[0].level == 0.0 && pulses[5].level == 0.0
+        assert pulses[1].voice == 0.3f32 && pulses[4].level == 0.6f32
+    }
+}
+test "ped hearing blast uses the torso centre and excludes nine metres" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let centre = DynamicsVec { x: 0.0, y: 0.9, z: 0.0 }
+        let hit = ped_blast(p, centre)
+        assert hit.force.y == 20.0 && hit.level == 1.2f32
+        centre.x = 9.0
+        assert ped_blast(p, centre).level == 0.0
+    }
+}

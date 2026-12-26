@@ -1,0 +1,669 @@
+namespace mesh
+
+@derive(Copy) struct dsPlayground_DspRing { x: f32, hw: f32, belt: f32, rh: f32, rw: f32, yb: f32 }
+@derive(Copy) struct dsPlayground_DspRoof { x: f32, rh: f32, rw: f32, sag: f32 }
+
+priv fn dsPlayground_dsp_rot_x(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, t), z: v(0.0, -t, c), p: zero() }
+}
+
+priv fn dsPlayground_dsp_paint() -> Finish { finish(0x6d2b24u32, 17, 0.74, 0.0, 0.28) }
+priv fn dsPlayground_dsp_burn() -> Finish { finish(0x231d1au32, 17, 0.96, 0.0, 0.05) }
+priv fn dsPlayground_dsp_rust() -> Finish { finish(0x7c4524u32, 7, 0.93, 0.0, 0.12) }
+priv fn dsPlayground_dsp_dark_metal() -> Finish { finish(0x2c2824u32, 7, 0.88, 0.0, 0.35) }
+
+priv fn dsPlayground_dsp_ring_pt(r: dsPlayground_DspRing, idx: i32) -> V3 {
+    let s = if idx > 9 { -1.0 } else { 1.0 }
+    let k = if idx > 9 { 18 - idx } else { idx }
+    if k == 0 { return v(r.x, r.yb, 0.0) }
+    if k == 1 { return v(r.x, r.yb + 0.02, s * r.hw * 0.62) }
+    if k == 2 { return v(r.x, r.yb + 0.09, s * r.hw * 0.93) }
+    if k == 3 { return v(r.x, r.yb + 0.22, s * r.hw) }
+    if k == 4 { return v(r.x, r.belt - 0.13, s * r.hw * 0.995) }
+    if k == 5 { return v(r.x, r.belt - 0.02, s * r.hw * 0.95) }
+    if k == 6 { return v(r.x, r.belt + (r.rh - r.belt) * 0.5, s * r.hw * 0.86) }
+    if k == 7 { return v(r.x, r.rh - 0.02, s * r.rw) }
+    if k == 8 { return v(r.x, r.rh, s * r.rw * 0.55) }
+    v(r.x, r.rh + 0.025, 0.0)
+}
+
+priv fn dsPlayground_dsp_roof_pt(r: dsPlayground_DspRoof, idx: i32) -> V3 {
+    if idx == 0 { return v(r.x, r.rh - 0.035 + r.sag, r.rw) }
+    if idx == 1 { return v(r.x, r.rh - 0.002 + r.sag * 0.6, r.rw * 0.58) }
+    if idx == 2 { return v(r.x, r.rh + 0.022 + r.sag * 0.3, 0.0) }
+    if idx == 3 { return v(r.x, r.rh - 0.002 + r.sag * 0.6, -r.rw * 0.58) }
+    v(r.x, r.rh - 0.035 + r.sag, -r.rw)
+}
+
+priv fn dsPlayground_dsp_emit_full(mut m: Builder, mut out: [Command], a: dsPlayground_DspRing, b: dsPlayground_DspRing) {
+    for i in 1i32..17i32 {
+        mb_quad(mut m, mut out, dsPlayground_dsp_ring_pt(a, i), dsPlayground_dsp_ring_pt(b, i), dsPlayground_dsp_ring_pt(b, i + 1), dsPlayground_dsp_ring_pt(a, i + 1))
+    }
+}
+
+priv fn dsPlayground_dsp_emit_cabin(mut m: Builder, mut out: [Command], a: dsPlayground_DspRing, b: dsPlayground_DspRing, door_right: bool) {
+    mb_quad(mut m, mut out, dsPlayground_dsp_ring_pt(a, 1), dsPlayground_dsp_ring_pt(b, 1), dsPlayground_dsp_ring_pt(b, 2), dsPlayground_dsp_ring_pt(a, 2))
+    if !door_right {
+        for i in 2i32..5i32 {
+            mb_quad(mut m, mut out, dsPlayground_dsp_ring_pt(a, i), dsPlayground_dsp_ring_pt(b, i), dsPlayground_dsp_ring_pt(b, i + 1), dsPlayground_dsp_ring_pt(a, i + 1))
+        }
+    }
+    for i in 13i32..17i32 {
+        mb_quad(mut m, mut out, dsPlayground_dsp_ring_pt(a, i), dsPlayground_dsp_ring_pt(b, i), dsPlayground_dsp_ring_pt(b, i + 1), dsPlayground_dsp_ring_pt(a, i + 1))
+    }
+}
+
+priv fn dsPlayground_dsp_emit_front(mut m: Builder, mut out: [Command], a: dsPlayground_DspRing, b: dsPlayground_DspRing) {
+    for i in 1i32..7i32 {
+        mb_quad(mut m, mut out, dsPlayground_dsp_ring_pt(a, i), dsPlayground_dsp_ring_pt(b, i), dsPlayground_dsp_ring_pt(b, i + 1), dsPlayground_dsp_ring_pt(a, i + 1))
+    }
+    for i in 11i32..17i32 {
+        mb_quad(mut m, mut out, dsPlayground_dsp_ring_pt(a, i), dsPlayground_dsp_ring_pt(b, i), dsPlayground_dsp_ring_pt(b, i + 1), dsPlayground_dsp_ring_pt(a, i + 1))
+    }
+    for k in 0i32..4i32 {
+        let i = if k == 0 { 5 } else if k == 1 { 6 } else if k == 2 { 11 } else { 12 }
+        mb_quad(mut m, mut out, dsPlayground_dsp_ring_pt(a, i + 1), dsPlayground_dsp_ring_pt(b, i + 1), dsPlayground_dsp_ring_pt(b, i), dsPlayground_dsp_ring_pt(a, i))
+    }
+}
+
+priv fn dsPlayground_dsp_closed_tube(mut m: Builder, mut out: [Command], center: V3, u_ax: V3, v_ax: V3,
+                        radius: f32, n: i32, tube_r: f32, seg: i32) needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let nf = n.to_f32()
+    for k in 0i32..n {
+        let a0 = tau * k.to_f32() / nf
+        let k1 = if k + 1 == n { 0 } else { k + 1 }
+        let a1 = tau * k1.to_f32() / nf
+        let p0 = add(center, add(scale(u_ax, Geometry.cos(a0) * radius), scale(v_ax, Geometry.sin(a0) * radius)))
+        let p1 = add(center, add(scale(u_ax, Geometry.cos(a1) * radius), scale(v_ax, Geometry.sin(a1) * radius)))
+        mb_cyl(mut m, mut out, p0, p1, tube_r, tube_r, seg, false)
+    }
+    for k in 0i32..(n + 1) {
+        let a = tau * (k % n).to_f32() / nf
+        let p = add(center, add(scale(u_ax, Geometry.cos(a) * radius), scale(v_ax, Geometry.sin(a) * radius)))
+        mb_ball(mut m, mut out, p, v(tube_r, tube_r, tube_r), seg, 4)
+    }
+}
+
+priv fn dsPlayground_dsp_patch_rust(mut m: Builder, mut out: [Command], x0: f32, x1: f32, y0: f32, y1: f32, z: f32, right: bool) {
+    if right {
+        mb_quad(mut m, mut out, v(x0, y0, z), v(x1, y0, z), v(x1, y1, z), v(x0, y1, z))
+    } else {
+        mb_quad(mut m, mut out, v(x1, y0, z), v(x0, y0, z), v(x0, y1, z), v(x1, y1, z))
+    }
+}
+
+priv fn dsPlayground_dsp_body_shell(mut m: Builder, mut out: [Command]) {
+    let r0 = dsPlayground_DspRing { x: -2.28, hw: 0.74, belt: 0.81, rh: 0.83, rw: 0.61, yb: 0.47 }
+    let r1 = dsPlayground_DspRing { x: -2.12, hw: 0.85, belt: 0.855, rh: 0.875, rw: 0.73, yb: 0.37 }
+    let r2 = dsPlayground_DspRing { x: -1.83, hw: 0.875, belt: 0.875, rh: 0.895, rw: 0.75, yb: 0.34 }
+    let r3 = dsPlayground_DspRing { x: -1.58, hw: 0.875, belt: 0.88, rh: 0.90, rw: 0.74, yb: 0.34 }
+
+    m.st = dsPlayground_dsp_burn()
+    dsPlayground_dsp_emit_full(mut m, mut out, r0, r1)
+    m.st = dsPlayground_dsp_paint()
+    dsPlayground_dsp_emit_full(mut m, mut out, r1, r2)
+    dsPlayground_dsp_emit_full(mut m, mut out, r2, r3)
+
+    let cab = [
+        r3,
+        dsPlayground_DspRing { x: -1.22, hw: 0.875, belt: 0.885, rh: 0.885, rw: 0.72, yb: 0.34 },
+        dsPlayground_DspRing { x: -0.84, hw: 0.875, belt: 0.89, rh: 0.89, rw: 0.72, yb: 0.34 },
+        dsPlayground_DspRing { x: -0.42, hw: 0.875, belt: 0.895, rh: 0.895, rw: 0.72, yb: 0.34 },
+        dsPlayground_DspRing { x: -0.06, hw: 0.875, belt: 0.90, rh: 0.90, rw: 0.72, yb: 0.34 },
+        dsPlayground_DspRing { x: 0.20, hw: 0.875, belt: 0.90, rh: 0.90, rw: 0.72, yb: 0.34 },
+        dsPlayground_DspRing { x: 0.58, hw: 0.875, belt: 0.91, rh: 0.91, rw: 0.72, yb: 0.34 },
+        dsPlayground_DspRing { x: 0.94, hw: 0.875, belt: 0.915, rh: 0.965, rw: 0.74, yb: 0.34 }
+    ]
+    for i in 0u64..7u64 {
+        m.st = if i == 1 { dsPlayground_dsp_burn() } else { dsPlayground_dsp_paint() }
+        dsPlayground_dsp_emit_cabin(mut m, mut out, cab[i], cab[i + 1], i >= 5)
+    }
+
+    let fr0 = cab[7]
+    let fr1 = dsPlayground_DspRing { x: 1.38, hw: 0.875, belt: 0.875, rh: 0.93, rw: 0.735, yb: 0.34 }
+    let fr2 = dsPlayground_DspRing { x: 1.82, hw: 0.855, belt: 0.845, rh: 0.895, rw: 0.70, yb: 0.35 }
+    let fr3 = dsPlayground_DspRing { x: 2.16, hw: 0.815, belt: 0.80, rh: 0.85, rw: 0.66, yb: 0.38 }
+    let fr4 = dsPlayground_DspRing { x: 2.26, hw: 0.73, belt: 0.735, rh: 0.785, rw: 0.58, yb: 0.45 }
+
+    m.st = dsPlayground_dsp_paint()
+    dsPlayground_dsp_emit_front(mut m, mut out, fr0, fr1)
+    dsPlayground_dsp_emit_front(mut m, mut out, fr1, fr2)
+    m.st = dsPlayground_dsp_rust()
+    dsPlayground_dsp_emit_front(mut m, mut out, fr2, fr3)
+    m.st = dsPlayground_dsp_burn()
+    dsPlayground_dsp_emit_front(mut m, mut out, fr3, fr4)
+
+    let rf = [
+        dsPlayground_DspRoof { x: -1.18, rh: 1.30, rw: 0.63, sag: -0.005 },
+        dsPlayground_DspRoof { x: -0.78, rh: 1.36, rw: 0.70, sag: -0.02 },
+        dsPlayground_DspRoof { x: -0.30, rh: 1.39, rw: 0.72, sag: -0.04 },
+        dsPlayground_DspRoof { x: 0.14, rh: 1.39, rw: 0.715, sag: -0.015 },
+        dsPlayground_DspRoof { x: 0.53, rh: 1.35, rw: 0.66, sag: 0.0 }
+    ]
+    for i in 0u64..4u64 {
+        m.st = if i == 2 { dsPlayground_dsp_burn() } else { dsPlayground_dsp_paint() }
+        for j in 0i32..4i32 {
+            if i == 2 && j == 1 { continue }
+            mb_quad(mut m, mut out, dsPlayground_dsp_roof_pt(rf[i], j), dsPlayground_dsp_roof_pt(rf[i + 1], j),
+                    dsPlayground_dsp_roof_pt(rf[i + 1], j + 1), dsPlayground_dsp_roof_pt(rf[i], j + 1))
+        }
+    }
+}
+
+priv fn dsPlayground_dsp_chassis_and_trim(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, fused: bool) {
+    m.st = dsPlayground_dsp_dark_metal()
+    mb_box(mut m, mut out, v(0.0, 0.365, 0.0), v(2.10, 0.05, 0.685), 0)
+    mb_box(mut m, mut out, v(1.08, 0.56, 0.0), v(0.11, 0.10, 0.17), 0)
+    mb_box(mut m, mut out, v(1.55, 0.46, 0.62), v(0.62, 0.05, 0.045), 0)
+    mb_box(mut m, mut out, v(1.55, 0.46, -0.62), v(0.62, 0.05, 0.045), 0)
+    mb_box(mut m, mut out, v(2.17, 0.58, 0.60), v(0.03, 0.14, 0.04), 0)
+    mb_box(mut m, mut out, v(2.17, 0.58, -0.60), v(0.03, 0.14, 0.04), 0)
+
+    m.st = dsPlayground_dsp_burn()
+    mb_box(mut m, mut out, v(0.955, 0.68, 0.0), v(0.03, 0.245, 0.74), 0)
+    mb_box(mut m, mut out, v(1.50, 0.63, 0.735), v(0.56, 0.21, 0.018), 0)
+    mb_box(mut m, mut out, v(1.50, 0.63, -0.735), v(0.56, 0.21, 0.018), 0)
+
+    m.st = finish(0x30251fu32, 7, 0.9, 0.0, 0.2)
+    mb_box(mut m, mut out, v(-0.29, 0.455, 0.0), v(1.27, 0.028, 0.72), 0)
+    mb_box(mut m, mut out, v(-1.555, 0.66, 0.0), v(0.02, 0.20, 0.79), 0)
+
+    m.st = finish(0x1f1c1au32, 23, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.31, 0.885, 0.82), v(1.27, 0.012, 0.055), 0)
+    mb_box(mut m, mut out, v(-0.31, 0.885, -0.82), v(1.27, 0.012, 0.055), 0)
+
+    m.st = finish(0x2b2622u32, 0, 0.95, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.30, 0.67, -0.79), v(1.26, 0.20, 0.02), 0)
+    mb_box(mut m, mut out, v(-0.69, 0.67, 0.79), v(0.87, 0.20, 0.02), 0)
+    mb_box(mut m, mut out, v(-1.41, 0.795, 0.0), v(0.14, 0.018, 0.68), 0)
+
+    m.st = finish(0x2a2521u32, 11, 0.95, 0.0, 0.0)
+    mb_quad(mut m, mut out, v(-1.08, 1.25, -0.52), v(0.40, 1.25, -0.52),
+            v(0.40, 1.25, 0.52), v(-1.08, 1.25, 0.52))
+
+    m.st = finish(0x1c1917u32, 23, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.94, 0.89, 0.0), v(0.04, 0.028, 0.80), 0)
+    let wiper = [v(0.91, 0.915, 0.20), v(0.86, 0.965, 0.24), v(0.80, 0.975, 0.27)]
+    mb_tube(mut m, mut out, wiper, 0.011, 5)
+
+    m.st = finish(0x33241fu32, 17, 0.9, 0.0, 0.1)
+    for si in 0i32..2i32 {
+        let s = if si == 0 { -1.0 } else { 1.0 }
+        let ap = [v(0.93, 0.90, s * 0.80), v(0.77, 1.12, s * 0.73), v(0.56, 1.275, s * 0.66)]
+        let bp = [v(0.09, 0.895, s * 0.82), v(0.08, 1.10, s * 0.77), v(0.08, 1.30, s * 0.71)]
+        let cp = [v(-1.56, 0.885, s * 0.80), v(-1.40, 1.04, s * 0.72), v(-1.16, 1.20, s * 0.62)]
+        mb_tube(mut m, mut out, ap, 0.033, 7)
+        mb_tube(mut m, mut out, bp, 0.042, 7)
+        mb_tube(mut m, mut out, cp, 0.056, 8)
+    }
+    mb_cyl(mut m, mut out, v(0.545, 1.305, -0.65), v(0.545, 1.305, 0.65), 0.028, 0.028, 8, true)
+    mb_cyl(mut m, mut out, v(-1.17, 1.258, -0.625), v(-1.17, 1.258, 0.625), 0.028, 0.028, 8, true)
+
+    m.st = dsPlayground_dsp_dark_metal()
+    mb_box(mut m, mut out, v(0.89, 0.90, -0.845), v(0.035, 0.02, 0.025), 0)
+    mb_box(mut m, mut out, v(0.925, 0.66, 0.85), v(0.025, 0.24, 0.035), 0)
+    mb_box(mut m, mut out, v(0.215, 0.66, 0.85), v(0.025, 0.24, 0.035), 0)
+    mb_cyl(mut m, mut out, v(0.92, 0.53, 0.86), v(0.92, 0.91, 0.86), 0.026, 0.026, 8, true)
+
+    m.st = finish(0x161514u32, 23, 0.85, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-1.95 * 0.5 - 0.47, 0.62, -0.878), v(1.48, 0.028, 0.012), 0)
+    mb_box(mut m, mut out, v(-0.875, 0.62, 0.878), v(1.075, 0.028, 0.012), 0)
+
+    m.st = dsPlayground_dsp_dark_metal()
+    mb_box(mut m, mut out, v(0.22, 0.79, -0.872), v(0.06, 0.013, 0.012), 0)
+    mb_box(mut m, mut out, v(-0.46, 0.79, -0.872), v(0.06, 0.013, 0.012), 0)
+    mb_box(mut m, mut out, v(-0.46, 0.79, 0.872), v(0.06, 0.013, 0.012), 0)
+    mb_cyl(mut m, mut out, v(-1.78, 0.82, -0.845), v(-1.78, 0.82, -0.895), 0.058, 0.058, 10, true)
+    let ant = [v(-1.95, 0.88, -0.78), v(-1.91, 1.05, -0.79), v(-1.87, 1.13, -0.76)]
+    mb_tube(mut m, mut out, ant, 0.006, 5)
+
+    m.st = dsPlayground_dsp_rust()
+    for k in 0i32..7i32 {
+        let px0 = draw(mut r, -1.92, -0.32, fused)
+        let pw = draw(mut r, 0.10, 0.28, fused)
+        let py0 = draw(mut r, 0.56, 0.65, fused)
+        let ph = draw(mut r, 0.05, 0.10, fused)
+        dsPlayground_dsp_patch_rust(mut m, mut out, px0, px0 + pw, py0, py0 + ph, 0.882, true)
+    }
+    for k in 0i32..4i32 {
+        let px0 = draw(mut r, 0.99, 1.28, fused)
+        let pw = draw(mut r, 0.10, 0.22, fused)
+        let py0 = draw(mut r, 0.56, 0.65, fused)
+        let ph = draw(mut r, 0.05, 0.09, fused)
+        dsPlayground_dsp_patch_rust(mut m, mut out, px0, px0 + pw, py0, py0 + ph, 0.882, true)
+    }
+    for k in 0i32..12i32 {
+        let px0 = draw(mut r, -1.92, 1.28, fused)
+        let pw = draw(mut r, 0.10, 0.26, fused)
+        let py0 = draw(mut r, 0.56, 0.65, fused)
+        let ph = draw(mut r, 0.05, 0.10, fused)
+        dsPlayground_dsp_patch_rust(mut m, mut out, px0, px0 + pw, py0, py0 + ph, -0.882, false)
+    }
+
+    m.st = finish(0x1b1715u32, 17, 0.97, 0.0, 0.05)
+    dsPlayground_dsp_patch_rust(mut m, mut out, -1.42, -1.05, 0.57, 0.72, 0.883, true)
+    dsPlayground_dsp_patch_rust(mut m, mut out, -0.85, -0.50, 0.58, 0.70, -0.883, false)
+    dsPlayground_dsp_patch_rust(mut m, mut out, 1.05, 1.35, 0.57, 0.70, -0.883, false)
+
+    m.st = dsPlayground_dsp_rust()
+    mb_box(mut m, mut out, v(-2.02, 0.905, 0.16), v(0.16, 0.007, 0.10), 0)
+    mb_box(mut m, mut out, v(-1.78, 0.914, -0.18), v(0.13, 0.007, 0.09), 0)
+    mb_box(mut m, mut out, v(-1.68, 0.916, 0.22), v(0.10, 0.007, 0.08), 0)
+
+    m.st = dsPlayground_dsp_burn()
+    mb_box(mut m, mut out, v(-2.27, 0.65, 0.0), v(0.025, 0.17, 0.66), 0)
+}
+
+priv fn dsPlayground_dsp_open_door(mut m: Builder, mut out: [Command], x0: Transform, fused: bool) needs { Geometry } {
+    m.st = finish(0x6d2b24u32, 17, 0.80, 0.0, 0.25)
+    m.xf = compose(compose(x0, trans(v(0.92, 0.90, 0.845)), fused), rot_y(1.16), fused)
+    mb_box(mut m, mut out, v(-0.34, -0.25, 0.0), v(0.34, 0.25, 0.025), 0)
+    m.st = dsPlayground_dsp_rust()
+    mb_box(mut m, mut out, v(-0.50, -0.13, 0.028), v(0.13, 0.075, 0.006), 0)
+    mb_box(mut m, mut out, v(-0.15, -0.33, 0.028), v(0.11, 0.06, 0.006), 0)
+    m.st = finish(0x2c2723u32, 11, 0.95, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.34, -0.23, -0.031), v(0.30, 0.19, 0.008), 0)
+    mb_box(mut m, mut out, v(-0.30, -0.13, -0.055), v(0.18, 0.032, 0.022), 0)
+    m.st = dsPlayground_dsp_dark_metal()
+    mb_box(mut m, mut out, v(-0.60, -0.07, 0.035), v(0.055, 0.014, 0.012), 0)
+    m.st = finish(0x2a2420u32, 17, 0.90, 0.0, 0.1)
+    mb_box(mut m, mut out, v(-0.345, 0.44, 0.0), v(0.355, 0.022, 0.022), 0)
+    mb_box(mut m, mut out, v(-0.015, 0.23, 0.0), v(0.022, 0.23, 0.022), 0)
+    mb_box(mut m, mut out, v(-0.675, 0.23, 0.0), v(0.022, 0.23, 0.022), 0)
+    m.st = dsPlayground_dsp_dark_metal()
+    mb_box(mut m, mut out, v(-0.03, 0.02, 0.10), v(0.045, 0.028, 0.035), 0)
+    m.st = finish(0x8b8a80u32, 0, 0.2, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.03, 0.03, 0.137), v(0.035, 0.02, 0.004), 0)
+    m.xf = x0
+}
+
+priv fn dsPlayground_dsp_front_seat(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, x0: Transform,
+                       fused: bool, sx: f32, sz: f32) needs { Geometry } {
+    m.xf = x0
+    m.st = finish(0x2e2925u32, 11, 0.95, 0.0, 0.0)
+    mb_box(mut m, mut out, v(sx, 0.555, sz), v(0.24, 0.085, 0.21), 0)
+    m.xf = compose(compose(x0, trans(v(sx - 0.21, 0.63, sz)), fused), rot_z(0.24), fused)
+    mb_box(mut m, mut out, v(0.0, 0.23, 0.0), v(0.07, 0.23, 0.21), 0)
+    mb_box(mut m, mut out, v(0.0, 0.525, 0.0), v(0.055, 0.062, 0.095), 0)
+    m.st = finish(0x8d816cu32, 11, 0.92, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.05, 0.36, draw(mut r, -0.13, 0.13, fused)), v(0.04, 0.06, 0.055), 0)
+    mb_box(mut m, mut out, v(-0.04, 0.14, draw(mut r, -0.16, 0.16, fused)), v(0.045, 0.045, 0.065), 0)
+    m.st = finish(0x3a332du32, 11, 0.95, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.05, -0.02, draw(mut r, -0.15, 0.15, fused)), v(0.03, 0.09, 0.045), 0)
+    m.xf = x0
+    m.st = finish(0x8d816cu32, 11, 0.92, 0.0, 0.0)
+    for k in 0i32..4i32 {
+        let fx = sx + draw(mut r, -0.18, 0.18, fused)
+        let fy = 0.642 + draw(mut r, -0.005, 0.02, fused)
+        let fz = sz + draw(mut r, -0.14, 0.14, fused)
+        let hx = draw(mut r, 0.035, 0.07, fused)
+        let hy = draw(mut r, 0.02, 0.045, fused)
+        let hz = draw(mut r, 0.035, 0.065, fused)
+        mb_box(mut m, mut out, v(fx, fy, fz), v(hx, hy, hz), 0)
+    }
+    m.st = finish(0x5a4a3au32, 7, 0.7, 0.0, 0.6)
+    mb_cyl(mut m, mut out, v(sx + 0.18, 0.48, sz - 0.12), v(sx + 0.17, 0.66, sz - 0.13), 0.016, 0.016, 6, false)
+    let spr = [v(sx + 0.14, 0.60, sz + 0.13), v(sx + 0.18, 0.70, sz + 0.17), v(sx + 0.15, 0.74, sz + 0.10)]
+    mb_tube(mut m, mut out, spr, 0.008, 5)
+}
+
+priv fn dsPlayground_dsp_rear_seat(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, x0: Transform, fused: bool) needs { Geometry } {
+    m.xf = x0
+    m.st = finish(0x2e2925u32, 11, 0.95, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.86, 0.555, 0.0), v(0.29, 0.085, 0.68), 0)
+    m.xf = compose(compose(x0, trans(v(-1.18, 0.63, 0.0)), fused), rot_z(0.22), fused)
+    mb_box(mut m, mut out, v(0.0, 0.23, 0.0), v(0.07, 0.23, 0.68), 0)
+    m.st = finish(0x8d816cu32, 11, 0.92, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.05, 0.36, 0.30), v(0.04, 0.06, 0.10), 0)
+    mb_box(mut m, mut out, v(-0.04, 0.12, -0.34), v(0.045, 0.05, 0.12), 0)
+    m.xf = x0
+    for k in 0i32..5i32 {
+        let fx = -0.90 + draw(mut r, -0.14, 0.14, fused)
+        let fy = 0.642 + draw(mut r, -0.005, 0.02, fused)
+        let fz = draw(mut r, -0.58, 0.58, fused)
+        let hx = draw(mut r, 0.045, 0.09, fused)
+        let hy = draw(mut r, 0.025, 0.05, fused)
+        let hz = draw(mut r, 0.04, 0.08, fused)
+        mb_box(mut m, mut out, v(fx, fy, fz), v(hx, hy, hz), 0)
+    }
+    m.st = finish(0x5a4a3au32, 7, 0.7, 0.0, 0.6)
+    for k in 0i32..4i32 {
+        let z = -0.48 + 0.32 * k.to_f32()
+        mb_cyl(mut m, mut out, v(-0.60, 0.48, z), v(-0.61, 0.66, z + 0.03), 0.017, 0.017, 6, false)
+    }
+    m.xf = x0
+}
+
+priv fn dsPlayground_dsp_cockpit(mut m: Builder, mut out: [Command]) needs { Geometry } {
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+
+    m.st = finish(0x1b1918u32, 23, 0.78, 0.0, 0.0)
+    let swc = v(0.60, 0.84, -0.36)
+    let nrm = norm(v(-1.0, 0.40, 0.0))
+    let u2 = v(0.0, 0.0, 1.0)
+    let v2 = norm(cross(nrm, u2))
+    dsPlayground_dsp_closed_tube(mut m, mut out, swc, u2, v2, 0.185, 18, 0.022, 6)
+
+    m.st = dsPlayground_dsp_dark_metal()
+    for k in 0i32..3i32 {
+        let a = if k == 0 { 0.0 } else if k == 1 { pi } else { tau * 0.75 }
+        let e = add(swc, scale(add(scale(u2, Geometry.cos(a)), scale(v2, Geometry.sin(a))), 0.17))
+        mb_cyl(mut m, mut out, swc, e, 0.015, 0.015, 6, false)
+    }
+    mb_cyl(mut m, mut out, sub(swc, scale(nrm, 0.02)), add(swc, scale(nrm, 0.025)), 0.045, 0.04, 8, true)
+    mb_cyl(mut m, mut out, swc, sub(swc, scale(nrm, 0.38)), 0.032, 0.038, 8, true)
+
+    m.st = finish(0x24201du32, 0, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.83, 0.80, 0.0), v(0.11, 0.09, 0.70), 0)
+    m.st = finish(0x1e1b19u32, 23, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.83, 0.895, 0.0), v(0.095, 0.018, 0.68), 0)
+    m.st = finish(0x1a1817u32, 0, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.725, 0.855, -0.37), v(0.02, 0.05, 0.11), 0)
+    m.st = finish(0x8c8a7eu32, 0, 0.35, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.70, 0.86, -0.42), v(0.708, 0.86, -0.42), 0.035, 0.035, 10, true)
+    mb_cyl(mut m, mut out, v(0.70, 0.86, -0.32), v(0.708, 0.86, -0.32), 0.035, 0.035, 10, true)
+    m.st = finish(0x2a2522u32, 0, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.715, 0.79, 0.38), v(0.02, 0.075, 0.16), 0)
+    m.st = dsPlayground_dsp_dark_metal()
+    mb_box(mut m, mut out, v(0.695, 0.75, 0.38), v(0.012, 0.012, 0.05), 0)
+    mb_box(mut m, mut out, v(0.36, 0.53, 0.0), v(0.26, 0.08, 0.10), 0)
+    mb_cyl(mut m, mut out, v(0.32, 0.58, 0.0), v(0.28, 0.73, 0.01), 0.011, 0.011, 6, true)
+    mb_cyl(mut m, mut out, v(0.46, 0.60, 0.06), v(0.52, 0.66, 0.06), 0.014, 0.014, 6, true)
+    m.st = finish(0x151413u32, 23, 0.6, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(0.28, 0.74, 0.01), v(0.03, 0.03, 0.03), 8, 6)
+}
+
+priv fn dsPlayground_dsp_engine_and_bumpers(mut m: Builder, mut out: [Command], x0: Transform, fused: bool) needs { Geometry } {
+    m.st = dsPlayground_dsp_dark_metal()
+    mb_box(mut m, mut out, v(1.50, 0.64, 0.0), v(0.34, 0.145, 0.24), 0)
+    mb_box(mut m, mut out, v(1.86, 0.66, 0.0), v(0.03, 0.13, 0.17), 0)
+    m.st = finish(0x7c4526u32, 7, 0.9, 0.0, 0.3)
+    mb_box(mut m, mut out, v(1.50, 0.81, 0.0), v(0.33, 0.045, 0.20), 0)
+    for k in 0i32..3i32 {
+        mb_box(mut m, mut out, v(1.50, 0.86, -0.10 + 0.10 * k.to_f32()), v(0.30, 0.006, 0.015), 0)
+    }
+    m.st = dsPlayground_dsp_dark_metal()
+    for k in 0i32..4i32 {
+        let sx = 1.20 + 0.20 * k.to_f32()
+        mb_cyl(mut m, mut out, v(sx, 0.855, 0.15), v(sx, 0.868, 0.15), 0.012, 0.012, 6, true)
+    }
+    m.st = finish(0x2d241eu32, 7, 0.9, 0.0, 0.2)
+    mb_box(mut m, mut out, v(1.50, 0.455, 0.0), v(0.28, 0.055, 0.17), 0)
+    m.st = dsPlayground_dsp_dark_metal()
+    mb_cyl(mut m, mut out, v(1.89, 0.62, 0.0), v(1.96, 0.62, 0.0), 0.105, 0.09, 12, true)
+    mb_cyl(mut m, mut out, v(1.96, 0.62, 0.0), v(1.99, 0.62, 0.0), 0.045, 0.045, 8, true)
+    mb_cyl(mut m, mut out, v(1.88, 0.74, 0.13), v(1.94, 0.74, 0.13), 0.075, 0.075, 10, true)
+    mb_cyl(mut m, mut out, v(1.84, 0.78, -0.16), v(1.92, 0.78, -0.16), 0.07, 0.07, 10, true)
+    mb_cyl(mut m, mut out, v(1.87, 0.78, -0.14), v(1.93, 0.78, -0.14), 0.06, 0.06, 10, true)
+    m.st = finish(0x161514u32, 23, 0.85, 0.0, 0.0)
+    let belt = [v(1.95, 0.74, 0.13), v(1.93, 0.66, 0.22), v(1.88, 0.52, 0.26)]
+    mb_tube(mut m, mut out, belt, 0.012, 6)
+    m.st = dsPlayground_dsp_dark_metal()
+    mb_cyl(mut m, mut out, v(1.24, 0.74, 0.31), v(1.78, 0.74, 0.31), 0.045, 0.05, 8, true)
+    for k in 0i32..4i32 {
+        let x = 1.30 + 0.14 * k.to_f32()
+        mb_cyl(mut m, mut out, v(x, 0.72, 0.22), v(x, 0.75, 0.31), 0.022, 0.022, 6, true)
+    }
+    m.st = finish(0x2c2a28u32, 0, 0.8, 0.0, 0.0)
+    mb_box(mut m, mut out, v(1.42, 0.87, 0.27), v(0.13, 0.05, 0.09), 0)
+    m.st = finish(0x161514u32, 23, 0.85, 0.0, 0.0)
+    let intake = [v(1.42, 0.86, 0.27), v(1.58, 0.80, 0.34), v(1.70, 0.78, 0.33)]
+    mb_tube(mut m, mut out, intake, 0.035, 7)
+    m.st = finish(0x6a3a20u32, 7, 0.92, 0.0, 0.2)
+    for k in 0i32..4i32 {
+        let x = 1.28 + 0.14 * k.to_f32()
+        let hdr = [v(x, 0.73, -0.22), v(x, 0.62, -0.33), v(x - 0.02, 0.50, -0.32)]
+        mb_tube(mut m, mut out, hdr, 0.022, 6)
+    }
+    let exh = [v(1.70, 0.50, -0.32), v(1.55, 0.44, -0.32), v(1.30, 0.44, -0.30)]
+    mb_tube(mut m, mut out, exh, 0.03, 6)
+    m.st = finish(0x3a3633u32, 7, 0.85, 0.0, 0.4)
+    mb_box(mut m, mut out, v(2.14, 0.62, 0.0), v(0.025, 0.17, 0.38), 0)
+    mb_cyl(mut m, mut out, v(2.14, 0.79, -0.36), v(2.14, 0.79, 0.36), 0.028, 0.028, 8, true)
+    mb_cyl(mut m, mut out, v(2.14, 0.46, -0.36), v(2.14, 0.46, 0.36), 0.028, 0.028, 8, true)
+    m.st = finish(0x2a201cu32, 7, 0.9, 0.0, 0.35)
+    mb_box(mut m, mut out, v(2.19, 0.70, 0.0), v(0.035, 0.045, 0.68), 0)
+    mb_box(mut m, mut out, v(1.42, 0.50, 0.43), v(0.10, 0.04, 0.19), 0)
+    mb_box(mut m, mut out, v(1.42, 0.50, -0.43), v(0.10, 0.04, 0.19), 0)
+    m.st = finish(0x161514u32, 23, 0.85, 0.0, 0.0)
+    let hose1 = [v(2.12, 0.79, 0.20), v(1.95, 0.82, 0.18), v(1.82, 0.80, 0.10)]
+    let hose2 = [v(2.13, 0.47, -0.20), v(1.98, 0.42, -0.15), v(1.90, 0.34, -0.12)]
+    mb_tube(mut m, mut out, hose1, 0.026, 7)
+    mb_tube(mut m, mut out, hose2, 0.028, 7)
+    m.st = dsPlayground_dsp_dark_metal()
+    mb_cyl(mut m, mut out, v(2.06, 0.64, 0.0), v(2.10, 0.64, 0.0), 0.04, 0.04, 8, true)
+    m.xf = compose(compose(x0, trans(v(2.09, 0.72, 0.02)), fused), dsPlayground_dsp_rot_x(0.45), fused)
+    mb_box(mut m, mut out, zero(), v(0.006, 0.075, 0.028), 0)
+    m.xf = x0
+    m.st = finish(0x2a2420u32, 7, 0.9, 0.0, 0.25)
+    mb_box(mut m, mut out, v(2.20, 0.70, 0.58), v(0.05, 0.065, 0.11), 0)
+    mb_box(mut m, mut out, v(2.20, 0.70, -0.58), v(0.05, 0.065, 0.11), 0)
+    m.st = finish(0xb0a98au32, 0, 0.2, 0.0, 0.0)
+    mb_box(mut m, mut out, v(2.252, 0.70, 0.58), v(0.006, 0.05, 0.09), 0)
+    m.st = finish(0x121110u32, 0, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(2.252, 0.70, -0.58), v(0.008, 0.05, 0.09), 0)
+    m.st = dsPlayground_dsp_dark_metal()
+    for k in 0i32..3i32 {
+        mb_box(mut m, mut out, v(2.22, 0.60 + 0.045 * k.to_f32(), 0.0), v(0.012, 0.01, 0.30), 0)
+    }
+
+    m.st = finish(0x6e665cu32, 7, 0.85, 0.0, 0.45)
+    m.xf = compose(compose(x0, trans(v(2.24, 0.53, 0.0)), fused), dsPlayground_dsp_rot_x(0.05), fused)
+    mb_roundBox(mut m, mut out, zero(), v(0.055, 0.10, 0.82), 0.035)
+    m.xf = x0
+    m.st = finish(0x584438u32, 7, 0.9, 0.0, 0.3)
+    m.xf = compose(compose(x0, trans(v(-2.26, 0.52, 0.0)), fused), dsPlayground_dsp_rot_x(-0.07), fused)
+    mb_roundBox(mut m, mut out, zero(), v(0.055, 0.10, 0.83), 0.035)
+    m.xf = x0
+    m.st = finish(0x5a1410u32, 0, 0.35, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-2.30, 0.73, 0.52), v(0.025, 0.045, 0.13), 0)
+    m.st = finish(0x1b1614u32, 0, 0.8, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-2.30, 0.73, -0.52), v(0.025, 0.045, 0.13), 0)
+    m.st = finish(0xb8ad8au32, 0, 0.75, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-2.31, 0.58, 0.0), v(0.008, 0.06, 0.17), 0)
+}
+
+priv fn dsPlayground_dsp_brick(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, x0: Transform, fused: bool,
+                  cx: f32, cy: f32, cz: f32, ry: f32, tz: f32) needs { Geometry } {
+    let ci = gridlock.rng_i(mut r, 4)
+    let col = if ci == 1 { 0x9c5c44u32 } else if ci == 2 { 0x7a4636u32 } else if ci == 3 { 0x8a5a4au32 } else { 0x8f4a35u32 }
+    m.st = finish(col, 14, 0.92, 0.0, 0.0)
+    m.xf = compose(compose(compose(x0, trans(v(cx, cy, cz)), fused), rot_z(tz), fused), rot_y(ry), fused)
+    mb_box(mut m, mut out, zero(), v(0.12, 0.0425, 0.0575), 0)
+}
+
+priv fn dsPlayground_dsp_bricks(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, x0: Transform, fused: bool) needs { Geometry } {
+    let bx = [1.48f32, 1.48, -1.42, -1.42]
+    let bz = [0.67f32, -0.67, 0.67, -0.67]
+    for si in 0u64..4u64 {
+        for layer in 0i32..4i32 {
+            let y = 0.0425 + layer.to_f32() * 0.085
+            if (layer % 2) == 0 {
+                for k in 0i32..2i32 {
+                    let off = if k == 0 { -0.062 } else { 0.062 }
+                    let cx = bx[si] + draw(mut r, -0.004, 0.004, fused)
+                    let cz = bz[si] + off + draw(mut r, -0.006, 0.006, fused)
+                    let ry = draw(mut r, -0.05, 0.05, fused)
+                    let tz = draw(mut r, -0.012, 0.012, fused)
+                    dsPlayground_dsp_brick(mut m, mut out, mut r, x0, fused, cx, y, cz, ry, tz)
+                }
+            } else {
+                for k in 0i32..2i32 {
+                    let off = if k == 0 { -0.062 } else { 0.062 }
+                    let cx = bx[si] + off + draw(mut r, -0.006, 0.006, fused)
+                    let cz = bz[si] + draw(mut r, -0.004, 0.004, fused)
+                    let ry = 1.5708 + draw(mut r, -0.05, 0.05, fused)
+                    let tz = draw(mut r, -0.012, 0.012, fused)
+                    dsPlayground_dsp_brick(mut m, mut out, mut r, x0, fused, cx, y, cz, ry, tz)
+                }
+            }
+        }
+    }
+    dsPlayground_dsp_brick(mut m, mut out, mut r, x0, fused, 1.85, 0.05, 1.05, 0.6, 0.02)
+    dsPlayground_dsp_brick(mut m, mut out, mut r, x0, fused, 1.95, 0.05, 0.95, 1.2, -0.02)
+    dsPlayground_dsp_brick(mut m, mut out, mut r, x0, fused, -1.85, 0.05, 1.15, 0.4, 0.02)
+    dsPlayground_dsp_brick(mut m, mut out, mut r, x0, fused, -1.55, 0.05, 1.25, 2.2, 0.0)
+    dsPlayground_dsp_brick(mut m, mut out, mut r, x0, fused, 1.15, 0.05, 1.20, 1.0, -0.02)
+    dsPlayground_dsp_brick(mut m, mut out, mut r, x0, fused, -0.25, 0.05, 1.55, 0.2, 0.02)
+    m.xf = x0
+}
+
+priv fn dsPlayground_dsp_bag(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, x0: Transform, fused: bool,
+                x: f32, z: f32, sc: f32, col: u32) {
+    m.xf = x0
+    m.st = finish(col, 0, 0.55, 0.0, 0.0)
+    let a = draw(mut r, 0.18, 0.24, fused) * sc
+    let b = draw(mut r, 0.14, 0.18, fused) * sc
+    let c = draw(mut r, 0.16, 0.22, fused) * sc
+    mb_ball(mut m, mut out, v(x, b, z), v(a, b, c), 10, 7)
+    let nx = x + draw(mut r, -0.03, 0.03, fused)
+    let nz = z + draw(mut r, -0.03, 0.03, fused)
+    mb_cyl(mut m, mut out, v(x, b * 1.95, z), v(nx, b * 1.95 + 0.09 * sc, nz), 0.045 * sc, 0.018 * sc, 6, true)
+}
+
+priv fn dsPlayground_dsp_bottle(mut m: Builder, mut out: [Command], x0: Transform, fused: bool,
+                   x: f32, z: f32, ry: f32, lying: bool, col: u32) needs { Geometry } {
+    m.st = finish(col, 0, 0.18, 0.0, 0.0)
+    if !lying {
+        m.xf = compose(compose(x0, trans(v(x, 0.0, z)), fused), rot_y(ry), fused)
+    } else {
+        m.xf = compose(compose(compose(x0, trans(v(x, 0.038, z)), fused), rot_y(ry), fused), dsPlayground_dsp_rot_x(1.5708), fused)
+    }
+    mb_cyl(mut m, mut out, zero(), v(0.0, 0.19, 0.0), 0.037, 0.037, 10, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.19, 0.0), v(0.0, 0.255, 0.0), 0.037, 0.016, 10, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.255, 0.0), v(0.0, 0.315, 0.0), 0.016, 0.014, 8, true)
+    m.st = finish(0xb0a890u32, 7, 0.4, 0.0, 0.6)
+    mb_cyl(mut m, mut out, v(0.0, 0.315, 0.0), v(0.0, 0.335, 0.0), 0.018, 0.018, 8, true)
+}
+
+priv fn dsPlayground_dsp_props(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, x0: Transform, fused: bool) needs { Geometry } {
+    dsPlayground_dsp_bag(mut m, mut out, mut r, x0, fused, -0.35, 1.95, 1.18, 0x1a1b1fu32)
+    dsPlayground_dsp_bag(mut m, mut out, mut r, x0, fused, 0.10, 2.16, 0.98, 0x223026u32)
+    dsPlayground_dsp_bag(mut m, mut out, mut r, x0, fused, 0.62, 1.93, 1.05, 0x25272du32)
+    dsPlayground_dsp_bag(mut m, mut out, mut r, x0, fused, 1.12, 2.22, 0.88, 0x2f2620u32)
+    dsPlayground_dsp_bag(mut m, mut out, mut r, x0, fused, -1.95, -1.35, 1.10, 0x1c1d21u32)
+
+    m.xf = x0
+    m.st = finish(0x777d7au32, 7, 0.6, 0.0, 0.7)
+    let ca = v(0.70, 0.235, 1.90)
+    let cb = v(1.20, 0.20, 1.80)
+    mb_cyl(mut m, mut out, ca, cb, 0.225, 0.19, 12, true)
+    let cdir = norm(sub(cb, ca))
+    m.st = finish(0x0e0e0eu32, 0, 1.0, 0.0, 0.0)
+    mb_cyl(mut m, mut out, sub(ca, scale(cdir, 0.012)), add(ca, scale(cdir, 0.005)), 0.207, 0.207, 12, true)
+    m.st = finish(0x777d7au32, 7, 0.6, 0.0, 0.7)
+    let cu = norm(cross(cdir, v(0.0, 1.0, 0.0)))
+    let cv = norm(cross(cdir, cu))
+    dsPlayground_dsp_closed_tube(mut m, mut out, sub(ca, scale(cdir, 0.006)), cu, cv, 0.222, 12, 0.012, 5)
+    mb_cyl(mut m, mut out, v(0.60, 0.006, 2.10), v(0.60, 0.032, 2.10), 0.225, 0.235, 12, true)
+    m.st = finish(0x2c2b29u32, 0, 0.7, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.60, 0.04, 2.10), v(0.04, 0.012, 0.03), 0)
+
+    m.st = finish(0x9a7448u32, 0, 0.9, 0.0, 0.0)
+    m.xf = compose(compose(compose(x0, trans(v(-0.82, 0.135, 1.78)), fused), rot_y(0.5), fused), rot_z(0.06), fused)
+    mb_box(mut m, mut out, zero(), v(0.19, 0.135, 0.16), 0)
+    m.st = finish(0x6e5a3eu32, 0, 0.8, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.137, 0.0), v(0.19, 0.004, 0.035), 0)
+
+    let box_base = compose(compose(x0, trans(v(0.36, 0.0, 2.33)), fused), rot_y(-0.3), fused)
+    m.xf = box_base
+    m.st = finish(0x9a7448u32, 0, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.105, 0.0), v(0.19, 0.105, 0.15), 0)
+    m.st = finish(0x3a2f22u32, 0, 0.95, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.20, 0.0), v(0.17, 0.012, 0.13), 0)
+    m.st = finish(0xd6d0c2u32, 0, 0.95, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(0.02, 0.215, 0.01), v(0.075, 0.035, 0.06), 8, 5)
+    m.st = finish(0x9a7448u32, 0, 0.9, 0.0, 0.0)
+    m.xf = compose(compose(box_base, trans(v(0.19, 0.21, 0.0)), fused), rot_z(-0.85), fused)
+    mb_box(mut m, mut out, v(0.09, 0.0, 0.0), v(0.09, 0.008, 0.15), 0)
+    m.xf = compose(compose(box_base, trans(v(-0.19, 0.21, 0.0)), fused), rot_z(0.85), fused)
+    mb_box(mut m, mut out, v(-0.09, 0.0, 0.0), v(0.09, 0.008, 0.15), 0)
+    m.xf = compose(compose(box_base, trans(v(0.0, 0.21, 0.15)), fused), dsPlayground_dsp_rot_x(0.75), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.07), v(0.188, 0.008, 0.07), 0)
+    m.xf = compose(compose(box_base, trans(v(0.0, 0.21, -0.15)), fused), dsPlayground_dsp_rot_x(-0.75), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, -0.07), v(0.188, 0.008, 0.07), 0)
+    m.xf = x0
+
+    dsPlayground_dsp_bottle(mut m, mut out, x0, fused, 1.42, 2.08, 0.3, false, 0x2d5a38u32)
+    dsPlayground_dsp_bottle(mut m, mut out, x0, fused, 1.50, 1.98, 0.9, false, 0x5a3a1cu32)
+    dsPlayground_dsp_bottle(mut m, mut out, x0, fused, 0.78, 2.20, 0.5, true, 0x5a3a1cu32)
+    dsPlayground_dsp_bottle(mut m, mut out, x0, fused, -0.15, 2.05, 1.1, true, 0x2d5a38u32)
+    dsPlayground_dsp_bottle(mut m, mut out, x0, fused, -1.65, -1.55, -0.4, true, 0x2d5a38u32)
+    m.xf = x0
+
+    m.st = finish(0xb0382cu32, 7, 0.45, 0.0, 0.65)
+    mb_cyl(mut m, mut out, v(1.05, 0.0, 2.05), v(1.05, 0.115, 2.05), 0.033, 0.033, 10, true)
+    m.st = finish(0xb8bcc0u32, 7, 0.35, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(1.08, 0.0, 2.10), v(1.08, 0.115, 2.10), 0.033, 0.033, 10, true)
+    m.st = finish(0x3d5a78u32, 7, 0.45, 0.0, 0.65)
+    mb_cyl(mut m, mut out, v(0.55, 0.033, 2.22), v(0.665, 0.033, 2.24), 0.033, 0.033, 10, true)
+    m.st = finish(0xa03028u32, 7, 0.5, 0.0, 0.55)
+    mb_ball(mut m, mut out, v(-0.55, 0.032, 1.62), v(0.055, 0.03, 0.036), 8, 5)
+    mb_ball(mut m, mut out, v(-1.70, 0.03, -1.20), v(0.05, 0.028, 0.035), 8, 5)
+
+    m.st = finish(0xc9c4b6u32, 0, 0.95, 0.0, 0.0)
+    m.xf = compose(compose(x0, trans(v(0.25, 0.004, 1.62)), fused), rot_y(0.35), fused)
+    mb_quad(mut m, mut out, v(-0.16, 0.0, -0.11), v(-0.16, 0.0, 0.11), v(0.16, 0.0, 0.11), v(0.16, 0.0, -0.11))
+    m.xf = compose(compose(x0, trans(v(-0.50, 0.004, 1.55)), fused), rot_y(-0.7), fused)
+    mb_quad(mut m, mut out, v(-0.14, 0.0, -0.10), v(-0.14, 0.0, 0.10), v(0.14, 0.0, 0.10), v(0.14, 0.0, -0.10))
+    m.xf = x0
+    m.st = finish(0xd2ccbdu32, 0, 0.95, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(1.25, 0.045, 1.70), v(0.07, 0.045, 0.06), 8, 5)
+    mb_ball(mut m, mut out, v(-1.55, 0.04, -1.25), v(0.06, 0.04, 0.07), 8, 5)
+
+    m.st = finish(0x1b1b1cu32, 23, 0.92, 0.0, 0.0)
+    dsPlayground_dsp_closed_tube(mut m, mut out, v(1.85, 0.075, 1.42), v(1.0, 0.0, 0.0), v(0.0, 0.0, 1.0), 0.27, 18, 0.075, 8)
+
+    m.st = finish(0x8fa39au32, 0, 0.1, 0.0, 0.0)
+    for k in 0i32..12i32 {
+        let sx = draw(mut r, 0.22, 1.05, fused)
+        let sz = draw(mut r, 0.98, 1.42, fused)
+        let sw = draw(mut r, 0.02, 0.055, fused)
+        let sl = draw(mut r, 0.02, 0.07, fused)
+        mb_quad(mut m, mut out, v(sx, 0.005, sz), v(sx, 0.005, sz + sl), v(sx + sw, 0.005, sz + sl), v(sx + sw, 0.005, sz))
+    }
+    m.st = finish(0x356a44u32, 0, 0.08, 0.0, 0.0)
+    for k in 0i32..4i32 {
+        let sx = draw(mut r, 0.85, 1.6, fused)
+        let sz = draw(mut r, 1.85, 2.25, fused)
+        let sw = draw(mut r, 0.025, 0.05, fused)
+        let sl = draw(mut r, 0.025, 0.06, fused)
+        mb_quad(mut m, mut out, v(sx, 0.005, sz), v(sx, 0.005, sz + sl), v(sx + sw, 0.005, sz + sl), v(sx + sw, 0.005, sz))
+    }
+    m.xf = x0
+}
+
+priv fn model_dsPlayground(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let x0 = m.xf
+    let r = gridlock.rng_seed(7741u32)
+
+    dsPlayground_dsp_body_shell(mut m, mut out)
+    dsPlayground_dsp_chassis_and_trim(mut m, mut out, mut r, fused)
+    dsPlayground_dsp_open_door(mut m, mut out, x0, fused)
+    dsPlayground_dsp_front_seat(mut m, mut out, mut r, x0, fused, 0.18, -0.36)
+    dsPlayground_dsp_front_seat(mut m, mut out, mut r, x0, fused, 0.18, 0.36)
+    dsPlayground_dsp_rear_seat(mut m, mut out, mut r, x0, fused)
+    dsPlayground_dsp_cockpit(mut m, mut out)
+    dsPlayground_dsp_engine_and_bumpers(mut m, mut out, x0, fused)
+    dsPlayground_dsp_bricks(mut m, mut out, mut r, x0, fused)
+    dsPlayground_dsp_props(mut m, mut out, mut r, x0, fused)
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsPlayground")
+pub fn grid_placed_dsPlayground(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsPlayground(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

@@ -1,0 +1,167 @@
+namespace gridlock
+
+// The garage can remember a slot after the vehicle has been taken, scrapped
+// or replaced. Keep the handle and the identity check separate.
+@derive(Copy) @repr(C) pub struct MissionGarage {
+    count: u64 = 0, selected: u64 = 0, color: u32 = 0
+    distance: f32 = 0.0, displacement: f32 = 0.0
+    gone: bool = false, assigned: bool = false, exists: bool = false
+    driven: bool = false, same_model: bool = false, walking: bool = false, use_key: bool = false
+}
+
+@repr(C) pub struct MissionGaragePlan {
+    next_index: u64 = 0, marker_color: u32 = 0
+    gone: bool = false, release: bool = false, forget: bool = false, spawn: bool = false
+    offer_swap: bool = false, swap: bool = false, mark: bool = false
+}
+
+priv fn mission_garage(g: MissionGarage, current: i32, done: u32) -> MissionGaragePlan {
+    let a = MissionGaragePlan { gone: g.gone }
+    if g.gone { return a }
+    if g.assigned {
+        if !g.exists || g.driven || g.displacement > 6.0 {
+            a.release = g.exists
+            a.gone = g.count == 0
+            // The owned replacement only returns after leaving the block.
+            a.forget = g.count > 0 && g.distance > 130.0 && !g.same_model
+        } else if g.count > 0 || (done & 2) == 0 {
+            a.mark = true
+            a.marker_color = if g.color == 0x0c0d10 || g.color == 0x17181c { 0xc8ccd4u32 } else { g.color }
+        }
+    } else {
+        a.spawn = g.distance < 130.0
+    }
+    // A replacement may be requested immediately after a successful spawn.
+    // The host checks that a slot actually exists before consuming the key.
+    if g.count > 1 && current < 0 && g.walking && g.distance < 7.0 {
+        a.offer_swap = true
+        a.next_index = (g.selected % g.count + 1) % g.count
+        a.swap = g.use_key
+        if a.swap { a.mark = false }
+    }
+    a
+}
+
+@repr(C) pub struct MissionFrame {
+    style: i64 = 0, lines: u64 = 0
+    current: i32 = -1, done: u32 = 0, dawn: i32 = 24, hour: i32 = 0
+    dt: f32 = 0.0, now: f32 = 0.0, rang: f32 = -9.0, delay: f32 = 0.0
+    credits: f32 = -1.0, retry_time: f32 = 0.0
+    pending: bool = false, dead: bool = false, arrested: bool = false
+    retry: bool = false, checkpoint: bool = false, board: bool = false
+}
+
+@repr(C) pub struct MissionFramePlan {
+    garage: MissionGaragePlan
+    rent: i64 = 0, style_cash: i64 = 0
+    dawn: i32, delay: f32, credits: f32, retry_time: f32
+    cap: f32 = 0.0, traffic: f32 = 1.0
+    speak: bool = false, pager: bool = false, interrupted: bool = false
+    offer_retry: bool = false, checkpoint: bool = false, restart: bool = false
+    consume_style: bool = false, reward_style: bool = false
+    clear_job: bool = false, story: bool = false, side: bool = false
+}
+
+priv fn mission_frame(s: MissionFrame, g: MissionGarage) -> MissionFramePlan {
+    let a = MissionFramePlan {
+        garage: mission_garage(g, s.current, s.done), dawn: s.dawn, delay: s.delay
+        credits: s.credits, retry_time: s.retry_time
+    }
+    // Only the first call ages. A full subtitle queue delays delivery but
+    // must not start counting down the next call.
+    if s.pending {
+        a.delay -= s.dt
+        if a.delay <= 0.0 && s.lines < 3 {
+            a.speak = true
+            let gap = s.now - s.rang
+            a.pager = gap > 5.0 || gap < -5.0
+        }
+    }
+    if a.credits >= 0.0 {
+        a.credits += s.dt
+        if a.credits > 90.0 { a.credits = -1.0 }
+    }
+    // The garage and the rent see the job that was active on entry, even
+    // when an arrest interrupts it and the same frame continues in free play.
+    if s.current < 0 && (s.done & (1u32 << 11)) != 0 {
+        if s.hour >= 8 && s.dawn < 8 { a.rent = 500 }
+        a.dawn = s.hour
+    }
+
+    let unavailable = s.dead || s.arrested
+    a.interrupted = s.current >= 0 && unavailable
+    let current = if a.interrupted { -1i32 } else { s.current }
+    if current < 0 && !unavailable && s.retry_time > 0.0 {
+        a.offer_retry = true
+        a.checkpoint = s.checkpoint
+        a.restart = s.retry
+        a.retry_time = if s.retry { 0.0 } else { s.retry_time - s.dt }
+    }
+
+    // IDs match Missions::{TAXI,VIGIL,STREET}. Story limits are applied by
+    // script() after dispatch. The host checks these constants at compile time.
+    a.cap = if current < 0 { 5.0 } else { 0.0 }
+    if current == 22 { a.traffic = 0.2 }
+    else if current == 20 || current == 21 { a.traffic = 0.45 }
+    a.consume_style = s.style > 0
+    a.reward_style = a.consume_style && current < 0 && s.board
+    if a.reward_style { a.style_cash = s.style / 20 }
+    a.clear_job = current >= 0
+    a.story = current >= 0 && current < 12
+    a.side = current >= 20
+    a
+}
+
+@export("grid_mission_flow")
+pub fn mission_flow(s: MissionFrame, g: MissionGarage) -> MissionFramePlan {
+    mission_frame(s, g)
+}
+
+test "mission flow handles the last retry tick and suspends the window while arrested" {
+    let s = MissionFrame { dt: 0.25, retry_time: 0.01, checkpoint: true, retry: true, arrested: true }
+    let g = MissionGarage {}
+    let blocked = mission_frame(s, g)
+    assert !blocked.offer_retry && blocked.retry_time == 0.01f32
+    s.arrested = false
+    let retry = mission_frame(s, g)
+    assert retry.offer_retry && retry.restart && retry.checkpoint && retry.retry_time == 0.0
+}
+
+test "mission flow uses entry state for rent and the post-failure state for style" {
+    let s = MissionFrame { current: 3, done: 2048, dawn: 7, hour: 8, dead: true, board: true, style: 119 }
+    let g = MissionGarage {}
+    let failed = mission_frame(s, g)
+    assert failed.interrupted && !failed.story && failed.cap == 5.0 && failed.style_cash == 5 && failed.rent == 0
+    s.current = -1
+    let next = mission_frame(s, g)
+    assert next.rent == 500 && next.dawn == 8
+    s.dawn = next.dawn
+    assert mission_frame(s, g).rent == 0
+}
+
+test "mission flow handles delayed calls, clock rewinds and credits" {
+    let s = MissionFrame { pending: true, dt: 0.5, delay: 0.5, lines: 3, now: 1.0, rang: 6.0, credits: 89.5 }
+    let g = MissionGarage {}
+    let waiting = mission_frame(s, g)
+    assert !waiting.speak && waiting.delay == 0.0 && waiting.credits == 90.0
+    s.lines = 2
+    let due = mission_frame(s, g)
+    assert due.speak && !due.pager
+    s.rang = 6.1
+    s.credits = 90.0
+    let rewind = mission_frame(s, g)
+    assert rewind.pager && rewind.credits == -1.0
+}
+
+test "mission flow protects the selected car and never marks a replacement on its spawn tick" {
+    let g = MissionGarage { assigned: true, count: 2, selected: 1, same_model: true, distance: 131.0 }
+    assert !mission_garage(g, -1, 0).forget
+    g.same_model = false
+    assert mission_garage(g, -1, 0).forget
+    g.assigned = false
+    g.distance = 6.0
+    g.use_key = true
+    g.walking = true
+    let swap = mission_garage(g, -1, 0)
+    assert swap.spawn && !swap.mark && swap.swap && swap.next_index == 0
+}

@@ -1,0 +1,73 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct PickQuery {
+    origin: HealthPoint, direction: HealthPoint
+    distance: f32, cone: f32
+}
+@derive(Copy) @repr(C) pub struct PickTarget {
+    point: HealthPoint, id: i32, score: f32
+}
+
+// The direction comes from the caller. It can be a projected look or an
+// already smoothed aim ray. Do not normalize it a second time.
+@export("grid_pick_score")
+pub fn pick_score(q: PickQuery, mut targets: [PickTarget], people: bool) -> i32 needs { Math } {
+    let best = 1000000000.0f32
+    let choice = -1i32
+    for i in 0u64..targets.len() {
+        let delta = health_sub(targets[i].point,q.origin)
+        let distance = walk_length(delta)
+        // A vehicle centre exactly at the origin has no direction. The
+        // native 0/0 score could never improve the current minimum.
+        if distance > q.distance || distance == 0.0 || (people && distance < 0.1) {
+            if people { targets[i].id = -1 }
+            continue
+        }
+        let cosine = health_dot(health_scale(delta,1.0/distance),q.direction)
+        if cosine < q.cone {
+            if people { targets[i].id = -1 }
+            continue
+        }
+        let score = distance.fma(0.04,(1.0-cosine)*4.0)
+        if people { targets[i].score = score }
+        if score < best {
+            best = score
+            choice = targets[i].id
+        }
+    }
+    choice
+}
+
+// Only needed when the geometric winner was hidden. The host marks
+// blocked slots in place, keeping ties in their original traversal order.
+@export("grid_pick_visible")
+pub fn pick_visible(targets: [PickTarget]) -> i32 {
+    let best = 1000000000.0f32
+    let choice = -1i32
+    for i in 0u64..targets.len() {
+        if targets[i].id >= 0 && targets[i].score < best {
+            best = targets[i].score
+            choice = targets[i].id
+        }
+    }
+    choice
+}
+
+test "player targets keep the earlier equal score after occlusion" {
+    provide { Math } {
+        let q = PickQuery {
+            origin:health_xyz(0.0,0.0,0.0), direction:health_xyz(1.0,0.0,0.0),
+            distance:42.0, cone:0.55
+        }
+        let t = [
+            PickTarget { point:health_xyz(2.0,0.0,0.0), id:4, score:0.0 },
+            PickTarget { point:health_xyz(4.0,0.0,0.0), id:7, score:0.0 },
+            PickTarget { point:health_xyz(4.0,0.0,0.0), id:9, score:0.0 },
+            PickTarget { point:health_xyz(-1.0,0.0,0.0), id:12, score:0.0 }
+        ]
+        assert pick_score(q,mut t,true) == 4
+        assert t[3].id == -1
+        t[0].id = -1
+        assert pick_visible(t) == 7
+    }
+}

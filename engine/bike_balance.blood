@@ -1,0 +1,248 @@
+namespace gridlock
+
+// Positive mode rides on the rear wheel, negative mode on the front.
+// The two key latches remember inputs already held when the trick began.
+@repr(C) pub struct BikeBalance {
+    mode: i32 = 0
+    seconds: f32 = 0.0
+    distance: f32 = 0.0
+    offset: f32 = 0.0
+    rate: f32 = 0.0
+    pitch_rate: f32 = 0.0
+    speed: f32 = 0.0
+    latched: bool = false
+    old_up: bool = false
+    old_down: bool = false
+}
+
+@derive(Copy) @repr(C) pub struct BikeBalanceInput {
+    pitch: f32 = 0.0
+    wheelie_pitch: f32 = 0.0
+    phase: f32 = 0.0
+    lean: f32 = 0.0
+    brake: f32 = 0.0
+    reversing: bool = false
+    front: bool = false
+    rear: bool = false
+    rider: bool = false
+    player: bool = false
+    bmx: bool = false
+    up: bool = false
+    down: bool = false
+}
+
+@repr(C) pub struct BikeBalanceEvents {
+    direction: i32 = 0
+    start_points: f32 = 0.0
+    hold_rate: f32 = 0.0
+    distance_points: f32 = 0.0
+    severity: f32 = 0.0
+    lost: bool = false
+}
+
+priv fn bike_shift_weight(mut b: BikeBalance, k: BikeBalanceInput) -> f32 {
+    b.old_up = b.old_up && k.up
+    b.old_down = b.old_down && k.down
+    if b.mode < 0 {
+        if k.up { return -1.0 }
+        return if k.down && !b.old_down { 1.0 } else { 0.0 }
+    }
+    if !k.player { return -b.offset * 2.0 }
+    let up = if k.up && !b.old_up { 1.0f32 } else { 0.0f32 }
+    let down = if k.down && !b.old_down { 1.0f32 } else { 0.0f32 }
+    if k.bmx { down - up } else { up - down }
+}
+
+priv fn bike_balance_pitch(mut b: BikeBalance, k: BikeBalanceInput, dt: f32) needs { Math } {
+    let move_by = bike_shift_weight(mut b, k)
+    let difficulty = b.seconds.fma(0.16, 0.9)
+    let drift = Math.sin(b.seconds.fma(2.1, k.phase)).fma(0.5, Math.sin(b.seconds.fma(3.7, 1.0)) * 0.35)
+    let target_rate = b.offset.fma(1.5, drift * 0.55) * difficulty
+    b.rate = dyn_damp(b.rate, target_rate, 6.0, dt)
+    b.offset = move_by.fma(2.2, b.rate).fma(dt, b.offset)
+    if b.seconds < 0.35 { b.offset *= 0.97 }
+    let target = if b.mode > 0 { b.offset.fma(0.36, k.wheelie_pitch) }
+                 else { b.offset.fma(-0.34, if k.bmx { -0.48 } else { -0.56 }) }
+    let torque = (target - k.pitch).fma(62.0, -14.5 * b.pitch_rate)
+    b.pitch_rate = torque.fma(dt, b.pitch_rate)
+}
+
+@export("grid_bike_balance")
+pub fn bike_balance(mut b: BikeBalance, k: BikeBalanceInput, dt: f32) -> BikeBalanceEvents needs { Math } {
+    let events = BikeBalanceEvents {}
+    let key = k.lean > 0.5 && k.rider
+    if !key { b.latched = false }
+    let start = if k.bmx { 1.5f32 } else { 2.5f32 }
+    if key && !b.latched && b.mode == 0 && k.rear && b.speed > start && !k.reversing {
+        b.latched = true
+        b.mode = if k.brake > 0.5 { -1 } else { 1 }
+        b.seconds = 0.0
+        b.distance = 0.0
+        b.offset = 0.0
+        b.rate = 0.0
+        b.old_up = k.up
+        b.old_down = k.down
+        if k.player { events.start_points = if k.bmx { 80.0 } else { 100.0 } }
+    }
+    if b.mode == 0 { return events }
+    events.direction = b.mode
+    let speed = dyn_abs(b.speed)
+    b.seconds += dt
+    b.distance = speed.fma(dt, b.distance)
+    bike_balance_pitch(mut b, k, dt)
+    if b.mode < 0 && !k.bmx { b.speed -= minf(b.speed, 2.6 * dt) }
+    if k.player { events.hold_rate = if k.bmx { 110.0 } else { speed.fma(7.0, 60.0) } }
+
+    // Going over the top throws the rider. Falling short simply ends the trick.
+    if b.offset > 1.0 {
+        b.pitch_rate = if b.mode > 0 { 3.5 } else { -3.5 }
+        events.severity = speed.fma(0.5, 3.0)
+        return events
+    }
+    let lost = b.offset < -1.0
+    let slow = speed < (if b.mode < 0 || k.bmx { 0.8 } else { 1.8 })
+    let support = if b.mode > 0 { k.rear } else { k.front }
+    if !key || lost || slow || !support {
+        // A brief loss of rear contact during take-off is allowed.
+        if b.mode > 0 && !k.rear && b.seconds < 0.3 { return events }
+        if k.player && !k.bmx && b.distance > 12.0 { events.distance_points = b.distance * 4.0 }
+        events.lost = k.player && lost
+        b.mode = 0
+    }
+    events
+}
+
+// Ground tricks are evaluated after collisions. A hop consumes the whole tick.
+@repr(C) pub struct BikeGroundState {
+    crouch: f32 = 0.0
+    skid_timer: f32 = 0.0
+    scrape_timer: f32 = 0.0
+    slide_distance: f32 = 0.0
+    named: bool = false
+}
+
+@derive(Copy) @repr(C) pub struct BikeGroundInput {
+    speed: f32 = 0.0
+    side: f32 = 0.0
+    slip: f32 = 0.0
+    brake: f32 = 0.0
+    burn_time: f32 = 0.0
+    lean: f32 = 0.0
+    lean_limit: f32 = 0.0
+    bmx: bool = false
+    player: bool = false
+    manual: bool = false
+    jump: bool = false
+    grounded: bool = false
+    burnout: bool = false
+    locked: bool = false
+    near: bool = false
+    grass: bool = false
+    dirt: bool = false
+}
+
+@repr(C) pub struct BikeGroundEvents {
+    hop: f32 = 0.0
+    skid_sound: bool = false
+    smoke_rate: f32 = 0.0
+    dust_rate: f32 = 0.0
+    burn_sound: bool = false
+    burn_start: f32 = 0.0
+    burn_hold: f32 = 0.0
+    slide_start: f32 = 0.0
+    slide_hold: f32 = 0.0
+    slide_end: f32 = 0.0
+    sparks: bool = false
+    scrape_sound: bool = false
+}
+
+@export("grid_bike_ground_tricks")
+pub fn bike_ground_tricks(mut b: BikeGroundState, k: BikeGroundInput, dt: f32) -> BikeGroundEvents needs { Math } {
+    let events = BikeGroundEvents {}
+    if k.bmx {
+        if k.jump { b.crouch = minf(1.0, b.crouch + dt / 0.32) }
+        else if b.crouch > 0.0 {
+            if k.grounded {
+                events.hop = b.crouch
+                return events
+            }
+            b.crouch = 0.0
+        }
+    }
+
+    let speed = dyn_abs(k.speed)
+    b.skid_timer += dt
+    let skid = ((k.locked || dyn_abs(k.slip) > 0.22) && speed > 3.0) ||
+               (k.brake > 0.9 && speed > 9.0 && !k.manual)
+    if skid && b.skid_timer > 0.34 {
+        b.skid_timer = 0.0
+        events.skid_sound = true
+    }
+    if !k.bmx && k.near && (k.burnout || (skid && !k.grass)) {
+        events.smoke_rate = if k.burnout { 55.0 } else { 34.0 }
+    }
+    if (k.grass || k.dirt) && speed > 4.0 && k.near { events.dust_rate = speed * 1.2 }
+
+    if k.burnout {
+        if b.skid_timer > 0.3 {
+            b.skid_timer = 0.0
+            events.burn_sound = true
+        }
+        if k.player && k.burn_time > 0.5 {
+            if k.burn_time - dt <= 0.5 { events.burn_start = 100.0 }
+            events.burn_hold = 90.0
+        }
+    }
+    if k.locked && dyn_abs(k.slip) > 0.18 {
+        let travel = Math.sqrt(k.speed.fma(k.speed, k.side * k.side))
+        b.slide_distance = travel.fma(dt, b.slide_distance)
+        if k.player && b.slide_distance > 6.0 {
+            if !b.named {
+                b.named = true
+                events.slide_start = 80.0
+            }
+            events.slide_hold = 70.0
+        }
+    } else {
+        if k.player && b.named && b.slide_distance > 14.0 { events.slide_end = b.slide_distance * 5.0 }
+        b.slide_distance = 0.0
+        b.named = false
+    }
+    if !k.bmx && speed > 7.0 && dyn_abs(k.lean) > k.lean_limit * 0.93 && k.near {
+        events.sparks = true
+        b.scrape_timer += dt
+        if b.scrape_timer > 0.25 {
+            b.scrape_timer = 0.0
+            events.scrape_sound = true
+        }
+    }
+    events
+}
+
+test "manual keeps the initial up press latched and tolerates a short hop" {
+    provide { Math } {
+        let b = BikeBalance { speed: 4.0 }
+        let k = BikeBalanceInput { rear: true, rider: true, player: true, lean: 1.0, up: true, bmx: true }
+        let start = bike_balance(mut b, k, 0.01)
+        assert start.start_points == 80.0 && b.old_up && b.mode == 1
+        k.rear = false
+        let grace = bike_balance(mut b, k, 0.01)
+        assert grace.start_points == 0.0 && b.mode == 1
+        b.seconds = 0.3
+        let end = bike_balance(mut b, k, 0.01)
+        assert b.mode == 0 && end.direction == 1
+    }
+}
+
+test "a BMX hop preempts drifting, and an ended powerslide pays once" {
+    provide { Math } {
+        let b = BikeGroundState { crouch: 0.5, slide_distance: 16.0, named: true }
+        let k = BikeGroundInput { bmx: true, player: true, grounded: true }
+        let jump = bike_ground_tricks(mut b, k, 0.01)
+        assert jump.hop == 0.5 && b.slide_distance == 16.0
+        b.crouch = 0.0
+        let end = bike_ground_tricks(mut b, k, 0.01)
+        let again = bike_ground_tricks(mut b, k, 0.01)
+        assert end.slide_end == 80.0 && again.slide_end == 0.0
+    }
+}

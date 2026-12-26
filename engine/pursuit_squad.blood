@@ -1,0 +1,154 @@
+namespace gridlock
+
+// One call per valid squad. The host resolves generation, world queries,
+// seat creation and pilot execution. Reuse the damage and driving rules.
+priv const SQUAD_BLOCK: i32 = 2
+
+@derive(Copy) @repr(C) pub struct PursuitSquad {
+    phase: i64 = 0
+    crew: i32 = 2
+    foe: i32 = -1
+    driverless: bool = false
+    outside: bool = false
+    siren: bool = false
+    foe_active: bool = false
+    foe_driving: bool = false
+}
+
+@derive(Copy) @repr(C) pub struct PursuitOrder {
+    status: PoliceVehicle
+    plan: PursuitPlan
+    task: i32
+    foe: i32
+    siren: bool
+    inspect: bool = false
+    far: bool = false
+    retire: bool = false
+    park: bool = false
+    wait: bool = false
+    restart: bool = false
+    clear_roll: bool = false
+}
+
+// A parked getaway car gets a five second grace period. A vanished car
+// or a fresh wanted level releases the squad without changing its timer.
+priv fn squad_foe(mut order: PursuitOrder, team: PursuitSquad, s: PursuitDrive) {
+    if !team.foe_active || (s.law && s.stars > 0) {
+        order.foe = -1
+    } else if !team.foe_driving {
+        order.clear_roll = true
+        order.plan.target_time -= s.dt
+        if s.distance > 40.0 || order.plan.target_time < -5.0 {
+            order.foe = -1
+            order.plan.target_time = 0.0
+        } else {
+            order.plan.brake = true
+        }
+    } else {
+        order.plan.way = PUR_BEHIND
+        order.plan.top = 27.0
+    }
+}
+
+@export("grid_pursuit_squad")
+pub fn pursuit_squad(team: PursuitSquad, vehicle: PoliceVehicleInput, drive: PursuitDrive) -> PursuitOrder needs { Math } {
+    let s = drive
+    let status = police_failure(vehicle.wrecked, vehicle.health, vehicle.over, vehicle.up_y,
+        vehicle.dt, vehicle.broken, vehicle.car)
+    let order = PursuitOrder { status, task: s.task, foe: team.foe, siren: team.siren,
+        plan: PursuitPlan { still: s.still, target_time: s.target_time, fire: s.fire } }
+    // Before any change of task or crew, the host may retire this unit.
+    // Preserve short-circuit evaluation of tileReady() and unseen().
+    order.inspect = team.phase % 30 == 0
+    if order.inspect {
+        let block = s.task == SQUAD_BLOCK
+        let radius: f32 = if block { 420.0 } else if s.hero_speed > 10.0 && s.law { 145.0 } else { 215.0 }
+        let idle = if block { s.elapsed > 60.0 } else {
+            team.crew == 0 || status.dead || s.task == PUR_LEAVE || (s.law && team.foe < 0 && s.stars == 0)
+        }
+        order.far = s.distance > radius
+        order.retire = idle && s.distance > 70.0
+    }
+    if status.dead {
+        order.plan.exit = team.crew > 0 && !vehicle.wrecked
+        return order
+    }
+    if team.crew <= 0 {
+        order.park = true
+        order.plan.still = 0.0
+        return order
+    }
+    if team.driverless {
+        if team.outside && s.still < 5.0 && s.distance > 12.0 {
+            order.wait = true
+            order.plan.still += s.dt
+            return order
+        }
+        order.restart = true
+        s.still = 0.0
+        s.jams = 0
+        if s.task == SQUAD_BLOCK { s.task = PUR_CHASE }
+    }
+    if s.task == SQUAD_BLOCK {
+        order.wait = true
+        return order
+    }
+    if !s.law { s.stars = 3 }
+    s.foe = team.foe >= 0
+    s.passenger_gun = s.passenger_gun && team.crew > 1
+    s.cruiser = s.cruiser && vehicle.health > 0.8
+    order.task = s.task
+    order.plan = pursuit_drive(s)
+    order.plan.check_sight = order.plan.check_sight && team.phase % 26 == 0
+    if order.plan.chase {
+        order.task = PUR_CHASE
+        if s.task != PUR_ANSWER { order.siren = true }
+    } else if order.plan.leave || order.plan.depart {
+        order.task = PUR_LEAVE
+        order.siren = false
+    } else if s.task == PUR_ANSWER && order.plan.brake {
+        order.siren = false
+    } else if s.task == PUR_CHASE && s.foe {
+        squad_foe(mut order, team, s)
+    }
+    order
+}
+
+test "squad restart resets jams before planning and leaves the roadblock" {
+    provide { Math } {
+        let vehicle = PoliceVehicleInput { health: 1.0, over: 0.0, up_y: 1.0, dt: 0.1, broken: 0, wrecked: false, car: true }
+        let s = PursuitDrive { task: SQUAD_BLOCK, stars: 2, distance: 18.0, still: 4.9, dt: 0.1, jams: 5, unseen: 1.2 }
+        let team = PursuitSquad { driverless: true, outside: true }
+        let q = pursuit_squad(team, vehicle, s)
+        assert q.wait && !q.restart && q.plan.still == 5.0
+        s.still = q.plan.still
+        let p = pursuit_squad(team, vehicle, s)
+        assert p.restart && p.task == PUR_CHASE && p.plan.searching && !p.plan.check_jam
+    }
+}
+
+test "squad keeps a stopped rival at the exact grace boundary" {
+    provide { Math } {
+        let vehicle = PoliceVehicleInput { health: 1.0, over: 0.0, up_y: 1.0, dt: 0.5, broken: 0, wrecked: false, car: true }
+        let s = PursuitDrive { target_time: -4.5, distance: 40.0, dt: 0.5 }
+        let team = PursuitSquad { foe: 1, foe_active: true }
+        let a = pursuit_squad(team, vehicle, s)
+        assert a.foe == 1 && a.plan.brake && a.plan.target_time == -5.0
+        s.target_time = a.plan.target_time
+        let b = pursuit_squad(team, vehicle, s)
+        assert b.foe == -1 && b.plan.target_time == 0.0 && !b.plan.brake
+    }
+}
+
+test "squad retirement keeps the longer radius for an active barricade" {
+    provide { Math } {
+        let vehicle = PoliceVehicleInput { health: 1.0, over: 0.0, up_y: 1.0, dt: 0.1, broken: 0, wrecked: false, car: true }
+        let team = PursuitSquad { phase: 30, crew: 0 }
+        let s = PursuitDrive { task: SQUAD_BLOCK, distance: 300.0, elapsed: 60.0 }
+        assert !pursuit_squad(team, vehicle, s).retire
+        s.elapsed = 60.1
+        assert pursuit_squad(team, vehicle, s).retire
+        team.phase = 31
+        assert !pursuit_squad(team, vehicle, s).inspect
+    }
+}

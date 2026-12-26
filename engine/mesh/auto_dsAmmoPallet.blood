@@ -1,0 +1,385 @@
+namespace mesh
+
+// Generated from war_props.h::dsAmmoPallet
+
+@derive(Copy)
+priv struct GenQuat_dsAmmoPallet {
+    w: f32,
+    x: f32,
+    y: f32,
+    z: f32
+}
+
+priv fn gen_qaxis_dsAmmoPallet(ax: V3, angle: f32) -> GenQuat_dsAmmoPallet needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    GenQuat_dsAmmoPallet { w: Geometry.cos(half), x: u.x * s, y: u.y * s, z: u.z * s }
+}
+
+priv fn gen_qmul_dsAmmoPallet(a: GenQuat_dsAmmoPallet, b: GenQuat_dsAmmoPallet) -> GenQuat_dsAmmoPallet {
+    GenQuat_dsAmmoPallet {
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+    }
+}
+
+priv fn gen_qnorm_dsAmmoPallet(q: GenQuat_dsAmmoPallet) -> GenQuat_dsAmmoPallet needs { Geometry } {
+    let l = Geometry.sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z)
+    if l > 0.0 {
+        let inv = 1.0 / l
+        GenQuat_dsAmmoPallet { w: q.w * inv, x: q.x * inv, y: q.y * inv, z: q.z * inv }
+    } else {
+        GenQuat_dsAmmoPallet { w: 1.0, x: 0.0, y: 0.0, z: 0.0 }
+    }
+}
+
+priv fn gen_mquat_dsAmmoPallet(q: GenQuat_dsAmmoPallet) -> Transform {
+    let x2 = q.x + q.x
+    let y2 = q.y + q.y
+    let z2 = q.z + q.z
+    let xx = q.x * x2
+    let yy = q.y * y2
+    let zz = q.z * z2
+    let xy = q.x * y2
+    let xz = q.x * z2
+    let yz = q.y * z2
+    let wx = q.w * x2
+    let wy = q.w * y2
+    let wz = q.w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn gen_rot_axis_dsAmmoPallet(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn gen_vdiv_dsAmmoPallet(a: V3, s: f32) -> V3 { v(a.x / s, a.y / s, a.z / s) }
+
+priv fn gen_lerpf_dsAmmoPallet(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn gen_acos_dsAmmoPallet(x: f32) -> f32 needs { Geometry, Extra } {
+    Extra.atan(Geometry.sqrt(larger(0.0, 1.0 - x * x)), x)
+}
+
+priv fn f_dsAmmoPallet_varyCol0(fused: bool, z_hex: i32, z_f: f32) -> i32 needs { Geometry, Extra } {
+    let z_r: i32 = (smaller(255.0, larger(0.0, ((((z_hex >> 16i32) & 255i32)).to_f32() * z_f)))).to_i32()
+    let z_g: i32 = (smaller(255.0, larger(0.0, ((((z_hex >> 8i32) & 255i32)).to_f32() * z_f)))).to_i32()
+    let z_b: i32 = (smaller(255.0, larger(0.0, (((z_hex & 255i32)).to_f32() * z_f)))).to_i32()
+    return (((z_r << 16i32) | (z_g << 8i32)) | z_b)
+}
+
+priv fn f_dsAmmoPallet_orientSeg1(fused: bool, z_a: V3, z_b: V3) -> Transform needs { Geometry, Extra } {
+    let z_d: V3 = sub(z_b, z_a)
+    let _lv_1: V3 = z_d
+    let z_L: f32 = Geometry.sqrt(dot(_lv_1, _lv_1))
+    let z_u: V3 = (if (z_L > 0.00001) { gen_vdiv_dsAmmoPallet(z_d, z_L) } else { v(1.0, 0.0, 0.0) })
+    let z_up: V3 = (if (absolute(z_u.y) < 0.9) { v(0.0, 1.0, 0.0) } else { v(0.0, 0.0, 1.0) })
+    let z_ax: V3 = cross(v(0.0, 1.0, 0.0), z_u)
+    let _lv_2: V3 = z_ax
+    let z_al: f32 = Geometry.sqrt(dot(_lv_2, _lv_2))
+    let z_q: GenQuat_dsAmmoPallet = (if (z_al > 0.00001) { gen_qaxis_dsAmmoPallet(gen_vdiv_dsAmmoPallet(z_ax, z_al), gen_acos_dsAmmoPallet(smaller(1.0, larger(-1.0, z_u.y)))) } else { (if (z_u.y < 0.0) { gen_qaxis_dsAmmoPallet(z_up, 3.14159265358979f32) } else { gen_qaxis_dsAmmoPallet(v(0.0, 1.0, 0.0), 0.0) }) })
+    return compose(trans(scale(add(z_a, z_b), 0.5)), gen_mquat_dsAmmoPallet(z_q), fused)
+}
+
+priv fn f_dsAmmoPallet_addRibbonQuad2(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    mb_quad(mut m, mut out, z_d, z_c, z_b, z_a)
+}
+
+priv fn f_dsAmmoPallet_addCartridge3(fused: bool, mut m: Builder, mut out: [Command], z_p: V3, z_dir: V3) needs { Geometry, Extra } {
+    let z_u: V3 = norm(z_dir)
+    let z_a: V3 = sub(z_p, scale(z_u, 0.064))
+    let z_b: V3 = add(z_p, scale(z_u, 0.026))
+    let z_c: V3 = add(z_p, scale(z_u, 0.066))
+    m.st = finish(0xC29A45u32, 7i32, 0.45, 0.0, 0.88)
+    mb_cyl(mut m, mut out, z_a, z_b, 0.0098, 0.0086, 8i32, true)
+    m.st = finish(0xAE673Bu32, 7i32, 0.46, 0.0, 0.85)
+    mb_cyl(mut m, mut out, z_b, z_c, 0.0066, 0.001, 8i32, false)
+}
+
+priv fn f_dsAmmoPallet_drawCrate4(fused: bool, z_lidPlateT: f32, z_lidBatT: f32, z_skidH: f32, z_X0: Transform, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_lidOvh: f32, z_pos: V3, z_yaw: f32, z_dim: V3, z_baseCol: i32, z_trimCol: i32, z_isOpen: bool, z_lidAngle: f32) needs { Geometry, Extra } {
+    let z_L: f32 = z_dim.x
+    let z_H: f32 = z_dim.y
+    let z_W: f32 = z_dim.z
+    let z_bodyTop: f32 = ((z_H - z_lidPlateT) - z_lidBatT)
+    let z_bodyH: f32 = (z_bodyTop - z_skidH)
+    let z_skidOff: f32 = mad(z_L, 0.5, -0.075, fused)
+    let z_C: Transform = compose(compose(z_X0, trans(z_pos), fused), gen_rot_axis_dsAmmoPallet(v(0.0, 1.0, 0.0), z_yaw), fused)
+    let z_hwCol: i32 = (if gridlock.rng_chance(mut rng, 0.32) { 5651756i32 } else { 3816759i32 })
+    let z_hwRough: f32 = (if (z_hwCol == 5651756i32) { 0.76 } else { 0.56 })
+    let z_hwMetal: f32 = (if (z_hwCol == 5651756i32) { 0.38 } else { 0.8 })
+    m.xf = z_C
+    m.st = finish((f_dsAmmoPallet_varyCol0(fused, z_trimCol, 0.86)).to_u32(), 8i32, 0.88, 0.0, 0.0)
+    for _j_4 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_4 * 2i32))
+        mb_box(mut m, mut out, v((z_sx.to_f32() * z_skidOff), (z_skidH * 0.5), 0.0), v(0.024, (z_skidH * 0.5), mad(z_W, 0.5, -0.004, fused)), 0i32)
+    }
+    if (!(z_isOpen)) {
+        m.st = finish((f_dsAmmoPallet_varyCol0(fused, z_baseCol, draw(mut rng, 0.94, 1.05, fused))).to_u32(), 8i32, draw(mut rng, 0.79, 0.87, fused), 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.0, mad(z_bodyH, 0.5, z_skidH, fused), 0.0), v((z_L * 0.5), (z_bodyH * 0.5), (z_W * 0.5)), 0i32)
+    } else {
+        let z_wt: f32 = 0.018
+        m.st = finish((f_dsAmmoPallet_varyCol0(fused, z_baseCol, 0.98)).to_u32(), 8i32, 0.82, 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.0, mad(z_wt, 0.5, z_skidH, fused), 0.0), v((z_L * 0.5), (z_wt * 0.5), (z_W * 0.5)), 0i32)
+        mb_box(mut m, mut out, v(0.0, mad(z_bodyH, 0.5, z_skidH, fused), mad(z_W, 0.5, (-((z_wt * 0.5))), fused)), v((z_L * 0.5), (z_bodyH * 0.5), (z_wt * 0.5)), 0i32)
+        mb_box(mut m, mut out, v(0.0, mad(z_bodyH, 0.5, z_skidH, fused), mad((-(z_W)), 0.5, (z_wt * 0.5), fused)), v((z_L * 0.5), (z_bodyH * 0.5), (z_wt * 0.5)), 0i32)
+        mb_box(mut m, mut out, v(mad(z_L, 0.5, (-((z_wt * 0.5))), fused), mad(z_bodyH, 0.5, z_skidH, fused), 0.0), v((z_wt * 0.5), (z_bodyH * 0.5), mad(z_W, 0.5, (-(z_wt)), fused)), 0i32)
+        mb_box(mut m, mut out, v(mad((-(z_L)), 0.5, (z_wt * 0.5), fused), mad(z_bodyH, 0.5, z_skidH, fused), 0.0), v((z_wt * 0.5), (z_bodyH * 0.5), mad(z_W, 0.5, (-(z_wt)), fused)), 0i32)
+        m.st = finish(0x373B2Eu32, 7i32, 0.64, 0.0, 0.6)
+        mb_box(mut m, mut out, v(0.0, ((z_skidH + z_wt) + 0.064), 0.0), v((mad(z_L, 0.5, (-(z_wt)), fused) - 0.002), 0.064, (mad(z_W, 0.5, (-(z_wt)), fused) - 0.002)), 0i32)
+    }
+    m.st = finish((f_dsAmmoPallet_varyCol0(fused, z_trimCol, draw(mut rng, 0.92, 1.04, fused))).to_u32(), 8i32, 0.85, 0.0, 0.0)
+    for _j_5 in 0i32..2i32 {
+        let z_sx_2: i32 = (-1i32 + (_j_5 * 2i32))
+        mb_box(mut m, mut out, v((z_sx_2.to_f32() * mad(z_L, 0.5, 0.005, fused)), (z_bodyTop - 0.022), 0.0), v(0.006, 0.016, mad(z_W, 0.5, -0.008, fused)), 0i32)
+    }
+    m.st = finish(z_hwCol.to_u32(), 7i32, z_hwRough, 0.0, z_hwMetal)
+    for _j_6 in 0i32..2i32 {
+        let z_sx_3: i32 = (-1i32 + (_j_6 * 2i32))
+        for _j_7 in 0i32..2i32 {
+            let z_sz: i32 = (-1i32 + (_j_7 * 2i32))
+            mb_box(mut m, mut out, v((z_sx_3.to_f32() * mad(z_L, 0.5, -0.014, fused)), (z_skidH + 0.016), (z_sz.to_f32() * mad(z_W, 0.5, -0.014, fused))), v(0.0165, 0.015, 0.0165), 0i32)
+            mb_box(mut m, mut out, v((z_sx_3.to_f32() * mad(z_L, 0.5, -0.014, fused)), (z_bodyTop - 0.016), (z_sz.to_f32() * mad(z_W, 0.5, -0.014, fused))), v(0.0165, 0.015, 0.0165), 0i32)
+        }
+    }
+    let z_ropeCol: i32 = f_dsAmmoPallet_varyCol0(fused, 9864031i32, draw(mut rng, 0.92, 1.06, fused))
+    m.st = finish(z_ropeCol.to_u32(), 11i32, 0.94, 0.0, 0.0)
+    for _j_8 in 0i32..2i32 {
+        let z_sx_4: i32 = (-1i32 + (_j_8 * 2i32))
+        let z_fx: f32 = (z_sx_4.to_f32() * mad(z_L, 0.5, 0.005, fused))
+        let z_ox: f32 = (z_sx_4.to_f32() * mad(z_L, 0.5, 0.026, fused))
+        let z_ry: f32 = (z_bodyTop - 0.022)
+        let z_pts: [V3; 5] = [v(z_fx, z_ry, -0.068), v(z_ox, (z_ry - 0.028), -0.056), v(mad(z_sx_4.to_f32(), 0.004, z_ox, fused), (z_ry - 0.05), 0.0), v(z_ox, (z_ry - 0.028), 0.056), v(z_fx, z_ry, 0.068)]
+        mb_tube(mut m, mut out, z_pts, 0.0085, 6i32)
+    }
+    m.st = finish(0x363933u32, 7i32, 0.58, 0.0, 0.78)
+    let z_hx: [f32; 2] = [-0.14, 0.14]
+    for z_i in 0i32..2i32 {
+        mb_box(mut m, mut out, v(z_hx[z_i.to_u64()], (z_bodyTop - 0.018), mad((-(z_W)), 0.5, -0.002, fused)), v(0.016, 0.022, 0.003), 0i32)
+        mb_box(mut m, mut out, v(z_hx[z_i.to_u64()], (z_bodyTop + 0.002), (mad((-(z_W)), 0.5, (-(z_lidOvh)), fused) - 0.002)), v(0.019, 0.005, 0.005), 0i32)
+    }
+    for z_i_2 in 0i32..2i32 {
+        mb_box(mut m, mut out, v(z_hx[z_i_2.to_u64()], (z_bodyTop - 0.026), mad(z_W, 0.5, 0.002, fused)), v(0.014, 0.02, 0.003), 0i32)
+        mb_box(mut m, mut out, v(z_hx[z_i_2.to_u64()], (z_bodyTop - 0.014), mad(z_W, 0.5, 0.007, fused)), v(0.009, 0.004, 0.006), 0i32)
+    }
+    let z_hingeP: V3 = v(0.0, z_bodyTop, mad((-(z_W)), 0.5, (-(z_lidOvh)), fused))
+    let z_LM: Transform = compose(compose(z_C, trans(z_hingeP), fused), gen_rot_axis_dsAmmoPallet(v(1.0, 0.0, 0.0), (-(z_lidAngle))), fused)
+    m.xf = z_LM
+    m.st = finish((f_dsAmmoPallet_varyCol0(fused, z_baseCol, draw(mut rng, 0.95, 1.07, fused))).to_u32(), 8i32, draw(mut rng, 0.77, 0.85, fused), 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, (z_lidPlateT * 0.5), (mad(z_lidOvh, 2.0, z_W, fused) * 0.5)), v(mad(z_L, 0.5, z_lidOvh, fused), (z_lidPlateT * 0.5), mad(z_W, 0.5, z_lidOvh, fused)), 0.0025)
+    m.st = finish((f_dsAmmoPallet_varyCol0(fused, z_trimCol, draw(mut rng, 0.94, 1.04, fused))).to_u32(), 8i32, 0.84, 0.0, 0.0)
+    for _j_9 in 0i32..2i32 {
+        let z_sx_5: i32 = (-1i32 + (_j_9 * 2i32))
+        mb_box(mut m, mut out, v((z_sx_5.to_f32() * z_skidOff), mad(z_lidBatT, 0.5, z_lidPlateT, fused), (mad(z_lidOvh, 2.0, z_W, fused) * 0.5)), v(0.036, (z_lidBatT * 0.5), (mad(z_W, 0.5, z_lidOvh, fused) - 0.002)), 0i32)
+    }
+    m.st = finish(0x363933u32, 7i32, 0.56, 0.0, 0.8)
+    for z_i_3 in 0i32..2i32 {
+        let z_zFront: f32 = (mad(z_lidOvh, 2.0, z_W, fused) + 0.002)
+        mb_box(mut m, mut out, v(z_hx[z_i_3.to_u64()], (if z_isOpen { -0.012 } else { -0.016 }), z_zFront), v(0.012, 0.022, 0.003), 0i32)
+        mb_box(mut m, mut out, v(z_hx[z_i_3.to_u64()], 0.004, (z_zFront - 0.002)), v(0.012, 0.004, 0.005), 0i32)
+    }
+    if z_isOpen {
+        m.st = finish(0x463B2Cu32, 8i32, 0.9, 0.0, 0.0)
+        let z_zMid: f32 = (mad(z_lidOvh, 2.0, z_W, fused) * 0.5)
+        let z_rW: f32 = mad(z_W, 0.5, -0.016, fused)
+        let z_rL: f32 = mad(z_L, 0.5, -0.016, fused)
+        mb_box(mut m, mut out, v(0.0, -0.004, (z_zMid + z_rW)), v(z_rL, 0.004, 0.009), 0i32)
+        mb_box(mut m, mut out, v(0.0, -0.004, (z_zMid - z_rW)), v(z_rL, 0.004, 0.009), 0i32)
+        mb_box(mut m, mut out, v((-(z_rL)), -0.004, z_zMid), v(0.009, 0.004, z_rW), 0i32)
+        mb_box(mut m, mut out, v(z_rL, -0.004, z_zMid), v(0.009, 0.004, z_rW), 0i32)
+        m.xf = z_C
+        m.st = finish(0x3E413Bu32, 7i32, 0.54, 0.0, 0.82)
+        let z_stayA: V3 = v(mad((-(z_L)), 0.5, 0.024, fused), (z_bodyTop - 0.036), -0.045)
+        let z_stayLen: f32 = 0.145
+        let z_stayB: V3 = v(mad((-(z_L)), 0.5, 0.024, fused), mad(z_stayLen, Geometry.sin(z_lidAngle), z_hingeP.y, fused), mad(z_stayLen, Geometry.cos(z_lidAngle), z_hingeP.z, fused))
+        mb_cyl(mut m, mut out, z_stayA, z_stayB, 0.004, 0.004, 5i32, true)
+    }
+    if z_isOpen {
+        let z_trayTop: f32 = ((z_skidH + 0.018) + 0.128)
+        m.xf = z_C
+        m.st = finish(0x313428u32, 7i32, 0.68, 0.0, 0.55)
+        mb_box(mut m, mut out, v(0.0, (z_trayTop + 0.008), -0.095), v(0.205, 0.008, 0.022), 0i32)
+        let z_n1: i32 = 10i32
+        let z_prevL1: V3 = v(0.0, 0.0, 0.0)
+        let z_prevR1: V3 = v(0.0, 0.0, 0.0)
+        let _hi_10: i32 = (10i32)
+        for z_i_4 in 0i32.._hi_10 {
+            let z_t: f32 = (z_i_4.to_f32() / (((10i32) - 1i32)).to_f32())
+            let z_cx: f32 = gen_lerpf_dsAmmoPallet(-0.188, 0.182, z_t)
+            let z_cz: f32 = mad(Geometry.sin((z_t * 3.14159265358979f32)), 0.018, -0.058, fused)
+            let z_cy: f32 = ((z_trayTop + 0.019) + (if ((z_i_4 % 2i32) == 0i32) { 0.0 } else { 0.001 }))
+            let z_dir: V3 = v(draw(mut rng, -0.025, 0.025, fused), -0.11, 0.994)
+            let z_p: V3 = v(z_cx, z_cy, z_cz)
+            f_dsAmmoPallet_addCartridge3(fused, mut m, mut out, z_p, z_dir)
+            let z_linkA: V3 = add(sub(z_p, scale(norm(z_dir), 0.018)), v(0.0, 0.009, 0.0))
+            let z_linkB: V3 = add(add(z_p, scale(norm(z_dir), 0.008)), v(0.0, 0.008, 0.0))
+            if (z_i_4 > 0i32) {
+                m.st = finish(0x2C2F2Cu32, 7i32, 0.58, 0.0, 0.78)
+                f_dsAmmoPallet_addRibbonQuad2(fused, mut m, mut out, z_prevL1, z_linkA, z_linkB, z_prevR1)
+            }
+            z_prevL1 = z_linkA
+            z_prevR1 = z_linkB
+        }
+        let z_path: [V3; 8] = [v(0.0, (z_trayTop + 0.018), 0.042), v(0.0, (z_trayTop + 0.021), 0.075), v(0.0, (z_trayTop + 0.032), 0.11), v(0.0, (z_bodyTop + 0.007), 0.145), v(0.0, (z_bodyTop + 0.011), 0.18), v(0.0, (z_bodyTop - 0.006), 0.194), v(0.0, (z_bodyTop - 0.04), 0.195), v(0.0, (z_bodyTop - 0.074), 0.194)]
+        let z_pL2: V3 = v(0.0, 0.0, 0.0)
+        let z_pR2: V3 = v(0.0, 0.0, 0.0)
+        for z_i_5 in 0i32..8i32 {
+            let z_p_2: V3 = z_path[z_i_5.to_u64()]
+            let z_dir_2: V3 = v(1.0, draw(mut rng, -0.02, 0.02, fused), draw(mut rng, -0.03, 0.03, fused))
+            f_dsAmmoPallet_addCartridge3(fused, mut m, mut out, z_p_2, z_dir_2)
+            let z_nOff: V3 = (if (z_i_5 < 5i32) { v(0.0, 0.01, 0.0) } else { v(0.0, 0.0, 0.01) })
+            let z_a: V3 = add(add(z_p_2, v(-0.016, 0.0, 0.0)), z_nOff)
+            let z_b: V3 = add(add(z_p_2, v(0.016, 0.0, 0.0)), z_nOff)
+            if (z_i_5 > 0i32) {
+                m.st = finish(0x2C2F2Cu32, 7i32, 0.58, 0.0, 0.78)
+                f_dsAmmoPallet_addRibbonQuad2(fused, mut m, mut out, z_pL2, z_a, z_b, z_pR2)
+            }
+            z_pL2 = z_a
+            z_pR2 = z_b
+        }
+    }
+}
+
+priv fn f_dsAmmoPallet_addStrapSpan5(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_sw: f32, z_st: f32, z_a: V3, z_b: V3) needs { Geometry, Extra } {
+    let _lv_11: V3 = sub(z_b, z_a)
+    let z_L: f32 = Geometry.sqrt(dot(_lv_11, _lv_11))
+    m.xf = compose(z_X0, f_dsAmmoPallet_orientSeg1(fused, z_a, z_b), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((z_sw * 0.5), (z_L * 0.5), (z_st * 0.5)), 0i32)
+}
+
+priv fn model_dsAmmoPallet(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(4077u32)
+    let z_pL: f32 = 1.2
+    let z_pW: f32 = 0.8
+    let z_botH: f32 = 0.022
+    let z_blkH: f32 = 0.078
+    let z_strH: f32 = 0.022
+    let z_topH: f32 = 0.022
+    let z_blkY: f32 = mad(z_blkH, 0.5, z_botH, fused)
+    let z_strY: f32 = mad(z_strH, 0.5, (z_botH + z_blkH), fused)
+    let z_topY: f32 = mad(z_topH, 0.5, ((z_botH + z_blkH) + z_strH), fused)
+    let z_deckTop: f32 = (((z_botH + z_blkH) + z_strH) + z_topH)
+    let z_bxPos: [f32; 3] = [-0.5275, 0.0, 0.5275]
+    let z_bzPos: [f32; 3] = [-0.35, 0.0, 0.35]
+    let z_bzWid: [f32; 3] = [0.1, 0.145, 0.1]
+    m.xf = z_X0
+    for z_i in 0i32..3i32 {
+        m.st = finish((f_dsAmmoPallet_varyCol0(fused, 8087633i32, draw(mut rng, 0.9, 1.08, fused))).to_u32(), 8i32, draw(mut rng, 0.86, 0.94, fused), 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.0, (z_botH * 0.5), z_bzPos[z_i.to_u64()]), v((z_pL * 0.5), (z_botH * 0.5), (z_bzWid[z_i.to_u64()] * 0.5)), 0i32)
+    }
+    for z_ix in 0i32..3i32 {
+        for z_iz in 0i32..3i32 {
+            m.st = finish((f_dsAmmoPallet_varyCol0(fused, 7364169i32, draw(mut rng, 0.88, 1.06, fused))).to_u32(), 8i32, draw(mut rng, 0.88, 0.95, fused), 0.0, 0.0)
+            mb_box(mut m, mut out, v(z_bxPos[z_ix.to_u64()], z_blkY, z_bzPos[z_iz.to_u64()]), v(0.0725, (z_blkH * 0.5), (z_bzWid[z_iz.to_u64()] * 0.5)), 0i32)
+        }
+    }
+    for z_ix_2 in 0i32..3i32 {
+        m.st = finish((f_dsAmmoPallet_varyCol0(fused, 8219218i32, draw(mut rng, 0.9, 1.08, fused))).to_u32(), 8i32, draw(mut rng, 0.86, 0.93, fused), 0.0, 0.0)
+        mb_box(mut m, mut out, v(z_bxPos[z_ix_2.to_u64()], z_strY, 0.0), v(0.0725, (z_strH * 0.5), (z_pW * 0.5)), 0i32)
+    }
+    let z_dzPos: [f32; 5] = [-0.3275, -0.16375, 0.0, 0.16375, 0.3275]
+    let z_dzWid: [f32; 5] = [0.145, 0.1, 0.145, 0.1, 0.145]
+    for z_iz_2 in 0i32..5i32 {
+        m.st = finish((f_dsAmmoPallet_varyCol0(fused, 8942682i32, draw(mut rng, 0.9, 1.08, fused))).to_u32(), 8i32, draw(mut rng, 0.84, 0.92, fused), 0.0, 0.0)
+        mb_roundBox(mut m, mut out, v(0.0, z_topY, z_dzPos[z_iz_2.to_u64()]), v((z_pL * 0.5), (z_topH * 0.5), (z_dzWid[z_iz_2.to_u64()] * 0.5)), 0.003)
+    }
+    m.st = finish(0x4A3A2Eu32, 7i32, 0.78, 0.0, 0.42)
+    for z_ix_3 in 0i32..3i32 {
+        for _j_3 in 0i32..3i32 {
+            let z_iz_3: i32 = (0i32 + (_j_3 * 2i32))
+            let z_ox: f32 = draw(mut rng, -0.004, 0.004, fused)
+            let z_oz: f32 = ((if (z_iz_3 == 0i32) { -0.025 } else { (if (z_iz_3 == 4i32) { 0.025 } else { 0.0 }) }) + draw(mut rng, -0.005, 0.005, fused))
+            mb_box(mut m, mut out, v((z_bxPos[z_ix_3.to_u64()] + z_ox), (z_deckTop + 0.0008), (z_dzPos[z_iz_3.to_u64()] + z_oz)), v(0.0045, 0.0014, 0.0045), 0i32)
+        }
+    }
+    let z_lidOvh: f32 = 0.009
+    let z_lidPlateT: f32 = 0.016
+    let z_lidBatT: f32 = 0.012
+    let z_skidH: f32 = 0.016
+    let z_botH_crate: f32 = 0.24
+    let z_topY_botLayer: f32 = (z_deckTop + z_botH_crate)
+    let z_topH_crate: f32 = 0.236
+    f_dsAmmoPallet_drawCrate4(fused, z_lidPlateT, z_lidBatT, z_skidH, z_X0, mut rng, mut m, mut out, z_lidOvh, v(-0.305, z_deckTop, -0.195), 0.004, v(0.5, z_botH_crate, 0.35), 5594692i32, 4870715i32, false, 0.0)
+    f_dsAmmoPallet_drawCrate4(fused, z_lidPlateT, z_lidBatT, z_skidH, z_X0, mut rng, mut m, mut out, z_lidOvh, v(0.305, z_deckTop, -0.195), -0.012, v(0.5, z_botH_crate, 0.35), 9531982i32, 8151361i32, false, 0.0)
+    f_dsAmmoPallet_drawCrate4(fused, z_lidPlateT, z_lidBatT, z_skidH, z_X0, mut rng, mut m, mut out, z_lidOvh, v(-0.305, z_deckTop, 0.195), -0.003, v(0.5, z_botH_crate, 0.35), 9729617i32, 8085568i32, false, 0.0)
+    f_dsAmmoPallet_drawCrate4(fused, z_lidPlateT, z_lidBatT, z_skidH, z_X0, mut rng, mut m, mut out, z_lidOvh, v(0.305, z_deckTop, 0.195), 0.014, v(0.5, z_botH_crate, 0.35), 5199935i32, 4541751i32, false, 0.0)
+    f_dsAmmoPallet_drawCrate4(fused, z_lidPlateT, z_lidBatT, z_skidH, z_X0, mut rng, mut m, mut out, z_lidOvh, v(-0.305, z_topY_botLayer, 0.0), 0.002, v(0.5, z_topH_crate, 0.35), 5923400i32, 4936508i32, false, 0.0)
+    f_dsAmmoPallet_drawCrate4(fused, z_lidPlateT, z_lidBatT, z_skidH, z_X0, mut rng, mut m, mut out, z_lidOvh, v(0.305, z_topY_botLayer, 0.0), (3.14159265358979f32 * 0.5), v(0.5, z_topH_crate, 0.36), 9400396i32, 8019518i32, true, 1.8326)
+    let z_sx: f32 = -0.305
+    let z_sw: f32 = 0.048
+    let z_st: f32 = 0.005
+    let z_zPalletOut: f32 = mad(z_pW, 0.5, 0.0035, fused)
+    let z_zBotOut: f32 = (((0.195 + 0.175) + z_lidOvh) + 0.0035)
+    let z_zTopOut: f32 = ((0.175 + z_lidOvh) + 0.0035)
+    let z_yUnder: f32 = (((z_botH + z_blkH) + z_strH) - 0.0025)
+    let z_yDeckC: f32 = (z_deckTop + 0.0025)
+    let z_yMidC: f32 = (z_topY_botLayer + 0.003)
+    let z_yTopC: f32 = ((z_topY_botLayer + z_topH_crate) + 0.003)
+    m.st = finish(0x6E6648u32, 11i32, 0.92, 0.0, 0.0)
+    f_dsAmmoPallet_addStrapSpan5(fused, mut m, mut out, z_X0, z_sw, z_st, v(z_sx, z_yUnder, (-(z_zPalletOut))), v(z_sx, z_yUnder, z_zPalletOut))
+    for _j_12 in 0i32..2i32 {
+        let z_sz: i32 = (-1i32 + (_j_12 * 2i32))
+        f_dsAmmoPallet_addStrapSpan5(fused, mut m, mut out, z_X0, z_sw, z_st, v(z_sx, z_yUnder, (z_sz.to_f32() * z_zPalletOut)), v(z_sx, z_yDeckC, (z_sz.to_f32() * z_zPalletOut)))
+        f_dsAmmoPallet_addStrapSpan5(fused, mut m, mut out, z_X0, z_sw, z_st, v(z_sx, z_yDeckC, (z_sz.to_f32() * z_zPalletOut)), v(z_sx, (z_yDeckC + 0.014), (z_sz.to_f32() * z_zBotOut)))
+        f_dsAmmoPallet_addStrapSpan5(fused, mut m, mut out, z_X0, z_sw, z_st, v(z_sx, (z_yDeckC + 0.014), (z_sz.to_f32() * z_zBotOut)), v(z_sx, z_yMidC, (z_sz.to_f32() * z_zBotOut)))
+        f_dsAmmoPallet_addStrapSpan5(fused, mut m, mut out, z_X0, z_sw, z_st, v(z_sx, z_yMidC, (z_sz.to_f32() * z_zBotOut)), v(z_sx, z_yMidC, (z_sz.to_f32() * z_zTopOut)))
+        f_dsAmmoPallet_addStrapSpan5(fused, mut m, mut out, z_X0, z_sw, z_st, v(z_sx, z_yMidC, (z_sz.to_f32() * z_zTopOut)), v(z_sx, z_yTopC, (z_sz.to_f32() * z_zTopOut)))
+    }
+    f_dsAmmoPallet_addStrapSpan5(fused, mut m, mut out, z_X0, z_sw, z_st, v(z_sx, z_yTopC, (-(z_zTopOut))), v(z_sx, z_yTopC, z_zTopOut))
+    f_dsAmmoPallet_addStrapSpan5(fused, mut m, mut out, z_X0, z_sw, z_st, v(z_sx, 0.24, (z_zBotOut + 0.008)), v(z_sx, 0.165, (z_zBotOut + 0.014)))
+    m.xf = compose(z_X0, trans(v(z_sx, 0.278, (z_zBotOut + 0.01))), fused)
+    m.st = finish(0x565955u32, 7i32, 0.52, 0.0, 0.82)
+    mb_box(mut m, mut out, v(0.0, 0.0, -0.005), v(0.03, 0.044, 0.004), 0i32)
+    mb_box(mut m, mut out, v(-0.028, 0.0, 0.01), v(0.004, 0.04, 0.014), 0i32)
+    mb_box(mut m, mut out, v(0.028, 0.0, 0.01), v(0.004, 0.04, 0.014), 0i32)
+    mb_cyl(mut m, mut out, v(-0.03, 0.008, 0.01), v(0.03, 0.008, 0.01), 0.013, 0.013, 8i32, true)
+    m.xf = compose(compose(z_X0, trans(v(z_sx, 0.268, (z_zBotOut + 0.024))), fused), gen_rot_axis_dsAmmoPallet(v(1.0, 0.0, 0.0), -0.32), fused)
+    m.st = finish(0x7E522Du32, 7i32, 0.62, 0.0, 0.45)
+    mb_box(mut m, mut out, v(0.0, -0.026, 0.008), v(0.024, 0.03, 0.006), 0i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsAmmoPallet")
+pub fn grid_placed_dsAmmoPallet(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsAmmoPallet(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

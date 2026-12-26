@@ -1,0 +1,47 @@
+namespace gridlock
+
+// The native frame passes a fresh scene after menus and phone have run.
+// Feed the controller cursor into s.x/s.y before calling this function.
+// A key hit requests a weapon change. The player confirms it on a later tick.
+@repr(C) pub struct WheelInput {
+    mx: f32
+    my: f32
+    pad: bool
+}
+@repr(C) pub struct WheelPulse {
+    low: f32 = 0.0
+    high: f32 = 0.0
+    seconds: f32 = 0.0
+}
+priv fn wheel_frame(mut s: Wheel, scene: MenuScene, w: i32, owned: [bool],
+                    down: [bool], mut hit: [bool], mut pointer: WheelInput, dt: f32) -> WheelPulse needs { Math } {
+    if scene.mode == REPLAY { return WheelPulse {} }
+    let driving = scene.travel == PM_CAR
+    let may = scene.mode == PLAY && (scene.travel == PM_FOOT || driving) &&
+              !scene.dead && !scene.busted && !scene.shop && !scene.phone && !scene.talking && !scene.busy
+    let next = wheel(mut s, w, owned, driving, may, hit[K_HELP], down[K_HELP], pointer.mx, pointer.my, dt)
+    if next >= 0 { hit[K_1 + next.to_u64()] = true }
+    if s.open { pointer.mx = 0.0; pointer.my = 0.0 }
+    if s.changed && pointer.pad { return WheelPulse { high: 0.22, seconds: 0.03 } }
+    WheelPulse {}
+}
+
+test "wheel ignores replay, cancels on pause and preserves unrelated hits" {
+    let s = Wheel { down: true, open: true, held: 0.23, selected: 5, previous: 2, current: 3,
+                    x: 1.0, y: 0.0, fade: 1.0 }
+    let scene = MenuScene { mode: REPLAY, travel: PM_FOOT, photo: false, phone: false, talking: false,
+                            busy: false, shop: false, dead: false, busted: false, car: false }
+    let p = WheelInput { mx: 11.0, my: -5.0, pad: true }
+    let owned = [true; 8]
+    let down = [false; 44]
+    let hit = [false; 44]
+    hit[K_PHONE] = true
+    provide { Math } {
+        let silent = wheel_frame(mut s, scene, 4, owned, down, mut hit, mut p, 0.06)
+        assert s.open && s.current == 3 && s.fade == 1.0 && silent.seconds == 0.0
+        scene.mode = PAUSE
+        let cancel = wheel_frame(mut s, scene, 4, owned, down, mut hit, mut p, 0.06)
+        assert !s.open && !s.down && s.fade == 0.5 && s.previous == 3 && s.current == 4
+        assert p.mx == 11.0 && p.my == -5.0 && hit[K_PHONE] && !hit[K_7] && cancel.seconds == 0.0
+    }
+}

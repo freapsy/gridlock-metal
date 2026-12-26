@@ -1,0 +1,69 @@
+namespace gridlock
+
+// The caller excludes links, existing stops, panic, yielding, and lane ends.
+// Host stops are already in block order. The CPU tick walks linked entries
+// instead, and shares the same predicates, random draws and visit parameters.
+@repr(C) @derive(Copy) pub struct BgKerb {
+    kind: i32, pos: f32, v: f32, age: f32, dt: f32, hour: f32,
+    length: f32, speed: f32, left: i32, right: i32, road: i32, phase: i32,
+    axle: f32, width: f32, mid: f32
+}
+@repr(C) @derive(Copy) pub struct BgVisit {
+    halt: i32, at: f32, duration: f32, offset: f32
+}
+priv const BG_BUS_HALT: i32 = 1
+priv const BG_FARE_HALT: i32 = 2
+priv const BG_GOODS_HALT: i32 = 3
+
+priv fn bg_no_visit() -> BgVisit {
+    BgVisit {halt:-1,at:0.0,duration:0.0,offset:0.0}
+}
+priv fn bg_bus_roll(mut g: Rng, pos: f32, stop: f32) -> bool {
+    stop>pos+6.0 && stop-pos<45.0 && rng_chance(mut g,0.55)
+}
+priv fn bg_bus_visit(mut g: Rng, k: BgKerb, stop: f32) -> BgVisit {
+    let pos = k.axle.fma(0.6,stop)
+    let side = k.width-k.mid-1.27-0.45
+    BgVisit {halt:BG_BUS_HALT,at:if pos<k.length-7.0 { pos } else { k.length-7.0 },
+             duration:rng_range(mut g,7.0,13.0),offset:if side>0.0 { side } else { 0.0 }}
+}
+priv fn bg_goods_possible(k: BgKerb) -> bool {
+    (k.kind==VK_VAN || k.kind==VK_TRUCK) && k.right<0 && k.left>=0 && k.speed<16.0 &&
+        k.age>5.0 && k.hour>6.0 && k.hour<21.0
+}
+// A rejected attempt still changes haltS in Traffic::ponder. Only halt=-1
+// leaves every field unchanged. Taxi vacancy toggles on an accepted fare.
+priv fn bg_local_visit(mut g: Rng,k: BgKerb,goods: i32) -> BgVisit {
+    let visit = bg_no_visit()
+    if k.kind==VK_CAB && k.right<0 && k.pos>8.0 && k.length-k.pos>34.0 && k.age>6.0 &&
+       rng_chance(mut g,if k.road==RK_BRIDGE || k.speed>16.0 { 0.0 } else { 0.035*k.dt/0.27 }) {
+        visit.halt = 0
+        visit.at = k.pos+k.v*k.v/3.5+rng_range(mut g,5.0,14.0)
+        if visit.at<=k.length-15.0 {
+            visit.halt = BG_FARE_HALT
+            visit.duration = rng_range(mut g,4.0,9.0)
+            visit.offset = if k.phase==1 { 0.32 } else { 0.9 }
+        }
+    } else if bg_goods_possible(k) && rng_chance(mut g,0.028*k.dt/0.27) {
+        visit.halt = 0
+        visit.at = k.pos+k.v*k.v/3.5+rng_range(mut g,4.0,20.0)
+        if goods<6 && visit.at<k.length-20.0 {
+            visit.halt = BG_GOODS_HALT
+            visit.duration = rng_range(mut g,25.0,80.0)
+            visit.offset = if k.kind==VK_TRUCK { if k.phase==1 { 0.05 } else { 0.75 } }
+                else if k.phase==1 { 0.3 } else { 0.85 }
+        }
+    }
+    visit
+}
+
+@export("grid_traffic_kerb")
+pub fn traffic_kerb(mut g: Rng,k: BgKerb,stops: [f32],goods: i32) -> BgVisit {
+    if k.kind==VK_BUS {
+        for j in 0u64..stops.len() {
+            if bg_bus_roll(mut g,k.pos,stops[j]) { return bg_bus_visit(mut g,k,stops[j]) }
+        }
+        return bg_no_visit()
+    }
+    bg_local_visit(mut g,k,goods)
+}

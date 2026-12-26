@@ -1,0 +1,163 @@
+namespace gridlock
+
+// Display only. The physical points and the solver's history are read-only.
+@derive(Copy) @repr(C) pub struct FallVisual {
+    neck_delta: DynamicsVec, time: f32, start: f32, stop: f32, hp: f32,
+    blood: f32, bleed: f32, flinch: f32, side: f32, joint: i32, moving: bool
+}
+
+// Restore a segment from its already fitted parent using the measured
+// direction. Keep the vertical toe offset when the foot can remain flat.
+priv fn visual_segment(parent: DynamicsVec, measured: DynamicsVec,
+                       length: f32, toe: bool, fallback: DynamicsVec) -> DynamicsVec {
+    if toe {
+        let horizontal = ped_flat(measured)
+        let span = muscle_length(horizontal)
+        let reach = std.f32.sqrt(maxf(length.fma(length,-(measured.y*measured.y)),0.0))
+        if span > 0.01 && reach > 0.0 {
+            let at = pose_offset(parent,horizontal,reach/span)
+            at.y += measured.y
+            return at
+        }
+    }
+    let span = muscle_length(measured)
+    if span > 0.0001 && length > 0.0 { return pose_offset(parent,measured,length/span) }
+    fallback
+}
+
+priv fn visual_limb_pose(mut k: PedSkeleton, p: [DynamicsVec], links: [FallLink],
+                         length: [f32], neck: DynamicsVec) {
+    for i in 0u64..FALL_N { k.j[i] = p[i] }
+    let order = [10u64,11,12,13,17,18,21,19,20,22]
+    for i in 0u64..10u64 {
+        let edge = order[i]
+        let parent = links[edge].a.to_u64()
+        let child = links[edge].b.to_u64()
+        let delta = dyn_sub(p[child],p[parent])
+        k.j[child] = visual_segment(k.j[parent],delta,length[edge],edge > 20,p[child])
+    }
+    k.j[FALL_LOOK] = dyn_add(p[FALL_LOOK],neck)
+    k.j[19] = k.j[FALL_ANL]
+    k.j[20] = k.j[FALL_ANR]
+    k.j[21] = k.j[FALL_HAL]
+    k.j[22] = k.j[FALL_HAR]
+}
+
+priv fn visual_target(joint: i32) -> u64 {
+    if joint < FALL_SHL.to_i32() || joint >= FALL_N.to_i32() { return FALL_CHEST }
+    joint.to_u64()
+}
+
+priv fn visual_knee(j: u64, side: f32) -> u64 {
+    if j >= FALL_HIPL {
+        if j <= FALL_ANL || j == FALL_TOEL { return FALL_KNL }
+        return FALL_KNR
+    }
+    if side < 0.0 { FALL_KNL } else { FALL_KNR }
+}
+
+priv fn visual_hand(p: [DynamicsVec], target: DynamicsVec, joint: u64) -> u64 {
+    if joint >= FALL_SHR && joint <= FALL_HAR { return FALL_HAL }
+    if joint >= FALL_SHL && joint <= FALL_HAL { return FALL_HAR }
+    let left = muscle_length(dyn_sub(p[FALL_HAL],target))
+    let right = muscle_length(dyn_sub(p[FALL_HAR],target))
+    if left < right { FALL_HAL } else { FALL_HAR }
+}
+
+// Keep the original display envelope and hand choice. The pull uses the
+// physical positions, then shifts the fitted hand and palm by the same amount.
+priv fn visual_motion(mut k: PedSkeleton, p: [DynamicsVec], f: FallVisual) needs { Math } {
+    let t = f.time
+    let bleeding = f.hp > 0.0 && f.bleed >= 0.010 && f.blood > 0.04
+    let stop = if bleeding { t+5.0 } else { f.stop }
+    if !(t > f.start && t < stop) { return }
+    let fade = if bleeding { smooth(0.04,0.35,f.blood) }
+               else if f.hp > 0.0 { dyn_sat((stop-t)*2.0) }
+               else { 0.8f32*dyn_sat((stop-t)*0.35) }
+    let flinch = if f.flinch >= 0.0 { Math.exp(-maxf(0.0,t-f.flinch)*4.5) } else { 0.0f32 }
+    let amplitude = smooth(f.start,f.start+0.75,t)*fade
+    let rate = if bleeding { 4.8f32*f.blood.fma(0.5,0.5) } else { 3.9f32 }
+    let breath = Math.sin(t.fma(rate,0.45*Math.sin(t*2.7))).fma(0.5,0.5)
+    let pulse = Math.sin(t.fma(2.8,f.side*8.0)).fma(0.5,0.5)
+    let curl = amplitude*flinch.fma(0.55,Math.pow(pulse,3.0))
+    let lift = (if bleeding { 0.026f32 } else { 0.018f32 })*amplitude
+    let upper = [FALL_CHEST,FALL_NECK,FALL_SHL,FALL_SHR,FALL_HEAD,FALL_LOOK]
+    for i in 0u64..6u64 {
+        let bend = if i >= 4 { 0.085f32 } else { 0.035f32 }
+        k.j[upper[i]].y += lift.fma(breath,bend*curl)
+    }
+    let at = visual_target(f.joint)
+    let leg = at >= FALL_HIPL
+    let knee = visual_knee(at,f.side)
+    k.j[knee].y += (if leg { 0.115f32 } else { 0.065f32 })*curl
+    let hand = visual_hand(p,p[at],at)
+    let gain = (if leg { 0.32f32 } else { 0.18f32 })*minf(1.3,amplitude.fma(0.35,curl))
+    let pull = dyn_mul(dyn_sub(p[at],p[hand]),gain)
+    let palm = if hand == FALL_HAL { 21u64 } else { 22u64 }
+    k.j[hand] = dyn_add(k.j[hand],pull)
+    k.j[hand-1] = pose_offset(k.j[hand-1],pull,0.5)
+    k.j[palm] = dyn_add(k.j[palm],pull)
+}
+
+@export("grid_fall_display")
+pub fn fall_display(mut k: PedSkeleton, p: [DynamicsVec], links: [FallLink],
+                    length: [f32], frame: FallVisual) needs { Math } {
+    assert p.len() == FALL_N && links.len() == 33 && length.len() == 33
+    visual_limb_pose(mut k,p,links,length,frame.neck_delta)
+    if frame.moving { visual_motion(mut k,p,frame) }
+}
+
+priv fn visual_step(rise: f32) -> bool { rise > 0.001 && rise <= 0.18 }
+
+// Once the feet take weight, raise the ankle on a small step and refit
+// the shin. The sole and toe follow the reachable ankle, not the request.
+@export("grid_fall_plant")
+pub fn fall_plant(mut k: PedSkeleton, floor: f32, recorded: bool, elapsed: f32,
+                  yaw: f32, left: f32, right: f32) needs { Math, FpsTrig } {
+    if recorded {
+        for i in 0u64..21u64 {
+            if i == FALL_LOOK { continue }
+            let level = if i >= FALL_TOEL { floor } else { floor+0.03 }
+            k.j[i].y = maxf(k.j[i].y,level)
+        }
+    }
+    if elapsed <= 0.28 || !(visual_step(left) || visual_step(right)) { return }
+    let turn = FpsTrig.pair(yaw)
+    let forward = part_point(turn.c,0.0,turn.s)
+    let weight = smooth(0.28,0.58,elapsed)
+    for side in 0u64..2u64 {
+        let rise = if side == 0 { left } else { right }
+        if !visual_step(rise) { continue }
+        let hip = FALL_HIPL+3*side
+        let ankle = hip+2
+        let old = k.j[ankle]
+        let centre = dyn_mul(dyn_add(old,k.j[hip]),0.5)
+        let pole = pose_offset(dyn_sub(k.j[hip+1],centre),forward,0.12)
+        let upper = muscle_length(dyn_sub(k.j[hip+1],k.j[hip]))
+        let lower = muscle_length(dyn_sub(k.j[hip+1],old))
+        k.j[ankle].y = rise.fma(weight,old.y)
+        footing_knee(mut k,hip,upper,lower,pole)
+        let shift = dyn_sub(k.j[ankle],old)
+        k.j[19+side] = dyn_add(k.j[19+side],shift)
+        k.j[FALL_TOEL+side] = dyn_add(k.j[FALL_TOEL+side],shift)
+    }
+}
+
+test "a flat toe follows the fitted parent and preserves the measured height" {
+    let zero = part_point(0.0,0.0,0.0)
+    let toe = visual_segment(zero,part_point(0.6,0.3,0.0),0.5,true,zero)
+    assert dyn_abs(toe.x-0.4) < 0.000001 && toe.y == 0.3
+    let keep = visual_segment(zero,zero,0.5,false,toe)
+    assert keep.x == toe.x
+}
+
+test "the lower step limit is open and the upper limit is inclusive" {
+    assert !visual_step(0.001) && visual_step(0.00101)
+    assert visual_step(0.18) && !visual_step(0.18001)
+}
+
+test "toe sides override the default knee selection" {
+    assert visual_target(19) == FALL_CHEST && visual_target(4) == FALL_CHEST
+    assert visual_knee(17,1.0) == FALL_KNL && visual_knee(18,-1.0) == FALL_KNR
+    assert visual_knee(visual_target(-1),-0.01) == FALL_KNL && visual_knee(5,0.0) == FALL_KNR
+}

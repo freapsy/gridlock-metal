@@ -1,0 +1,633 @@
+namespace mesh
+
+// Port of dsSignStump from model.cpp (bent galvanized U-profile sign post stump
+// in a cracked concrete collar with rubble chips, loose washer, and M10 bolt).
+
+@derive(Copy) struct dsSignStump_StumpFrame { p: V3, f: V3, r: V3, u: V3 }
+@derive(Copy) struct dsSignStump_StumpFlangeNode { p: V3, n: V3 }
+
+priv fn dsSignStump_stump_clamp(x: f32, lo: f32, hi: f32) -> f32 {
+    if !(x >= lo) { lo } else if x > hi { hi } else { x }
+}
+
+priv fn dsSignStump_stump_lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn dsSignStump_stump_abs(x: f32) -> f32 {
+    if x < 0.0 { -x } else { x }
+}
+
+priv fn dsSignStump_stump_min(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+priv fn dsSignStump_stump_max(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+priv fn dsSignStump_stump_exp(x: f32) -> f32 needs { Extra } {
+    Extra.power(2.71828183, x)
+}
+
+priv fn dsSignStump_stump_rot_y(p: V3, a: f32) -> V3 needs { Geometry } {
+    let c = Geometry.cos(a)
+    let s = Geometry.sin(a)
+    v(p.x * c + p.z * s, p.y, -p.x * s + p.z * c)
+}
+
+priv fn dsSignStump_stump_quad_n(mut m: Builder, mut out: [Command], a: V3, b: V3, c: V3, d: V3, wn: V3) {
+    if dot(cross(sub(b, a), sub(c, a)), wn) < 0.0 {
+        mb_quad(mut m, mut out, a, d, c, b)
+    } else {
+        mb_quad(mut m, mut out, a, b, c, d)
+    }
+}
+
+priv fn dsSignStump_stump_strip_cap(mut m: Builder, mut out: [Command], p0: V3, n0: V3, p1: V3, n1: V3, t: f32, wn: V3) {
+    let ht = t * 0.5
+    dsSignStump_stump_quad_n(
+        mut m, mut out,
+        add(p0, scale(n0, ht)),
+        add(p1, scale(n1, ht)),
+        sub(p1, scale(n1, ht)),
+        sub(p0, scale(n0, ht)),
+        wn
+    )
+}
+
+priv fn dsSignStump_stump_thick_quad(mut m: Builder, mut out: [Command], a: V3, b: V3, c: V3, d: V3, n: V3, t: f32) {
+    let ht = t * 0.5
+    let off = scale(n, ht)
+    dsSignStump_stump_quad_n(mut m, mut out, add(a, off), add(b, off), add(c, off), add(d, off), n)
+    dsSignStump_stump_quad_n(mut m, mut out, sub(a, off), sub(b, off), sub(c, off), sub(d, off), scale(n, -1.0))
+}
+
+// Materials matching model.cpp (M_METAL=7, M_STONE=14, M_ROCK=26).
+priv fn dsSignStump_stump_conc_main() -> Finish { finish(0x8e8c85u32, 14, 0.90, 0.0, 0.0) }
+priv fn dsSignStump_stump_conc_top()  -> Finish { finish(0x9a9890u32, 14, 0.88, 0.0, 0.0) }
+priv fn dsSignStump_stump_conc_dark() -> Finish { finish(0x74726bu32, 26, 0.94, 0.0, 0.0) }
+priv fn dsSignStump_stump_conc_core() -> Finish { finish(0x49453eu32, 26, 0.96, 0.0, 0.0) }
+priv fn dsSignStump_stump_dirt()      -> Finish { finish(0x5b4432u32, 26, 0.94, 0.0, 0.06) }
+priv fn dsSignStump_stump_galv()      -> Finish { finish(0x7d8389u32,  7, 0.56, 0.0, 0.78) }
+priv fn dsSignStump_stump_galv_dark() -> Finish { finish(0x676d73u32,  7, 0.62, 0.0, 0.72) }
+priv fn dsSignStump_stump_rust()      -> Finish { finish(0x633c23u32,  7, 0.84, 0.0, 0.28) }
+priv fn dsSignStump_stump_rust_lite() -> Finish { finish(0x7b4c2bu32,  7, 0.78, 0.0, 0.35) }
+priv fn dsSignStump_stump_shear()     -> Finish { finish(0xa2a8aeu32,  7, 0.46, 0.0, 0.88) }
+priv fn dsSignStump_stump_bolt()      -> Finish { finish(0x6d7277u32,  7, 0.52, 0.0, 0.80) }
+
+// Evaluates the 64-step bent U-profile spine LUT at arc-length s in [0.004, 0.246].
+priv fn dsSignStump_stump_eval_frame(s: f32) -> dsSignStump_StumpFrame needs { Geometry } {
+    let impact_yaw: f32 = 0.22
+    let s_min: f32 = 0.004
+    let s_max: f32 = 0.246
+    let lut_n: i32 = 64
+    let t = dsSignStump_stump_clamp((s - s_min) / (s_max - s_min), 0.0, 1.0) * 64.0
+    let i0 = t.to_i32()
+    if i0 < 0 { i0 = 0 }
+    if i0 > lut_n - 1 { i0 = lut_n - 1 }
+    let i1 = i0 + 1
+    let frac = t - i0.to_f32()
+
+    let pos = dsSignStump_stump_rot_y(v(-0.015, s_min, 0.0), impact_yaw)
+    let ds = (s_max - s_min) / 64.0
+    let fr0 = dsSignStump_StumpFrame { p: pos, f: v(1.0, 0.0, 0.0), r: v(0.0, 0.0, 1.0), u: v(0.0, 1.0, 0.0) }
+    let fr1 = fr0
+
+    for i in 0i32..=i1 {
+        let si = s_min + ds * i.to_f32()
+        let u_t = dsSignStump_stump_clamp((si - 0.042) / 0.195, 0.0, 1.0)
+        let sm = u_t * u_t * (3.0 - 2.0 * u_t)
+        let bend = 0.04 + 0.70 * (sm * 0.65 + u_t * 0.35)
+        let yaw = impact_yaw + 0.24 * u_t * u_t
+        let u0 = v(Geometry.sin(bend), Geometry.cos(bend), 0.0)
+        let f0 = v(Geometry.cos(bend), -Geometry.sin(bend), 0.0)
+        let r0 = v(0.0, 0.0, 1.0)
+        let fr = dsSignStump_StumpFrame {
+            p: pos,
+            f: norm(dsSignStump_stump_rot_y(f0, yaw)),
+            r: norm(dsSignStump_stump_rot_y(r0, yaw)),
+            u: norm(dsSignStump_stump_rot_y(u0, yaw))
+        }
+        if i == i0 { fr0 = fr }
+        if i == i1 { fr1 = fr }
+        if i < lut_n { pos = add(pos, scale(fr.u, ds)) }
+    }
+
+    let u = norm(blend(fr0.u, fr1.u, frac))
+    let r_raw = norm(blend(fr0.r, fr1.r, frac))
+    let fwd = norm(cross(u, r_raw))
+    let r = norm(cross(fwd, u))
+    dsSignStump_StumpFrame { p: blend(fr0.p, fr1.p, frac), f: fwd, r, u }
+}
+
+priv fn dsSignStump_stump_web_pos(s: f32, r_off: f32) -> V3 needs { Geometry, Extra } {
+    let fr = dsSignStump_stump_eval_frame(s)
+    let nr = r_off / 0.028
+    let ds = s - 0.115
+    let dent = 0.0018 * dsSignStump_stump_exp(-(ds * ds) / 0.0018) * (1.0 - nr * nr)
+    add(add(fr.p, scale(fr.r, r_off)), scale(fr.f, dent))
+}
+
+priv fn dsSignStump_stump_web_steel(s: f32, inner: bool) -> Finish {
+    if s < 0.064 { return dsSignStump_stump_rust() }
+    if s < 0.078 {
+        if inner { return dsSignStump_stump_rust_lite() } else { return dsSignStump_stump_galv() }
+    }
+    if s > 0.105 && s < 0.132 && !inner { return dsSignStump_stump_rust_lite() }
+    if inner { dsSignStump_stump_galv_dark() } else { dsSignStump_stump_galv() }
+}
+
+priv fn dsSignStump_stump_collar_rad(a: f32) -> f32 needs { Geometry } {
+    0.126 + 0.011 * Geometry.sin(a * 3.0 + 0.4) + 0.007 * Geometry.cos(a * 5.0 - 0.8)
+}
+
+priv fn dsSignStump_stump_collar_top_y(a: f32, rad: f32) -> f32 needs { Geometry } {
+    let r_out = dsSignStump_stump_collar_rad(a)
+    let t = dsSignStump_stump_clamp((rad - 0.028) / (r_out - 0.028), 0.0, 1.0)
+    let bump = 0.0025 * Geometry.sin(a * 4.0 + 1.1)
+    dsSignStump_stump_lerp(0.047, 0.024, t) + bump
+}
+
+priv fn dsSignStump_stump_emit_chip(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool,
+                        c: V3, rx: f32, ry: f32, rz: f32, yaw: f32) needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let top_c = add(c, v(0.0, ry * 1.05, 0.0))
+    let bt0 = zero()
+    let tp0 = zero()
+    let prev_bt = zero()
+    let prev_tp = zero()
+
+    for i in 0i32..6i32 {
+        let a = i.to_f32() * (tau / 6.0) + draw(mut rng, -0.18, 0.18, fused)
+        let sc = draw(mut rng, 0.76, 1.18, fused)
+        let lx = Geometry.cos(a) * rx * sc
+        let lz = Geometry.sin(a) * rz * sc
+        let cur_bt = add(c, dsSignStump_stump_rot_y(v(lx, -0.002, lz), yaw))
+        let tx = lx * draw(mut rng, 0.58, 0.86, fused)
+        let ty = ry * draw(mut rng, 0.72, 1.10, fused)
+        let tz = lz * draw(mut rng, 0.58, 0.86, fused)
+        let cur_tp = add(c, dsSignStump_stump_rot_y(v(tx, ty, tz), yaw))
+        if i == 0 {
+            bt0 = cur_bt
+            tp0 = cur_tp
+        } else {
+            let nm = norm(sub(scale(add(prev_bt, cur_bt), 0.5), c))
+            dsSignStump_stump_quad_n(mut m, mut out, prev_bt, cur_bt, cur_tp, prev_tp, nm)
+            dsSignStump_stump_quad_n(mut m, mut out, prev_tp, cur_tp, top_c, top_c, v(0.0, 1.0, 0.0))
+        }
+        prev_bt = cur_bt
+        prev_tp = cur_tp
+    }
+
+    let nm_last = norm(sub(scale(add(prev_bt, bt0), 0.5), c))
+    dsSignStump_stump_quad_n(mut m, mut out, prev_bt, bt0, tp0, prev_tp, nm_last)
+    dsSignStump_stump_quad_n(mut m, mut out, prev_tp, tp0, top_c, top_c, v(0.0, 1.0, 0.0))
+}
+
+priv fn dsSignStump_stump_draw_solid_band(mut m: Builder, mut out: [Command], s0: f32, s1: f32) needs { Geometry, Extra } {
+    let ht: f32 = 0.0020
+    let sm = (s0 + s1) * 0.5
+    let f0 = dsSignStump_stump_eval_frame(s0)
+    let f1 = dsSignStump_stump_eval_frame(s1)
+    let wn = norm(scale(add(f0.f, f1.f), 0.5))
+    let r_stops = [-0.028f32, -0.012, 0.012, 0.028]
+    for k in 0u64..3u64 {
+        let a = dsSignStump_stump_web_pos(s0, r_stops[k])
+        let b = dsSignStump_stump_web_pos(s0, r_stops[k + 1])
+        let c = dsSignStump_stump_web_pos(s1, r_stops[k + 1])
+        let d = dsSignStump_stump_web_pos(s1, r_stops[k])
+        m.st = dsSignStump_stump_web_steel(sm, false)
+        dsSignStump_stump_quad_n(mut m, mut out, add(a, scale(f0.f, ht)), add(b, scale(f0.f, ht)),
+                     add(c, scale(f1.f, ht)), add(d, scale(f1.f, ht)), wn)
+        m.st = dsSignStump_stump_web_steel(sm, true)
+        dsSignStump_stump_quad_n(mut m, mut out, sub(a, scale(f0.f, ht)), sub(b, scale(f0.f, ht)),
+                     sub(c, scale(f1.f, ht)), sub(d, scale(f1.f, ht)), scale(wn, -1.0))
+    }
+}
+
+priv fn dsSignStump_stump_draw_hole_band(mut m: Builder, mut out: [Command], s0: f32, s1: f32,
+                             stretch_y: f32, torn_top: bool) needs { Geometry, Extra } {
+    let t_thick: f32 = 0.0040
+    let ht: f32 = 0.0020
+    let half_w: f32 = 0.028
+    let hole_box_w: f32 = 0.012
+    let hole_rad: f32 = 0.0056
+    let tau: f32 = 6.28318530717959
+
+    let s_mid = (s0 + s1) * 0.5
+    let hh = (s1 - s0) * 0.5
+    let fm = dsSignStump_stump_eval_frame(s_mid)
+
+    // Side cheeks matching hole band height
+    for side_idx in 0i32..2i32 {
+        let is_left = side_idx == 0
+        let ra = if is_left { -half_w } else { hole_box_w }
+        let rb = if is_left { -hole_box_w } else { half_w }
+        if !torn_top {
+            let f0 = dsSignStump_stump_eval_frame(s0)
+            let f1 = dsSignStump_stump_eval_frame(s1)
+            let p0 = dsSignStump_stump_web_pos(s0, ra)
+            let p1 = dsSignStump_stump_web_pos(s0, rb)
+            let p2 = dsSignStump_stump_web_pos(s1, rb)
+            let p3 = dsSignStump_stump_web_pos(s1, ra)
+            m.st = dsSignStump_stump_web_steel(s_mid, false)
+            dsSignStump_stump_quad_n(mut m, mut out, add(p0, scale(f0.f, ht)), add(p1, scale(f0.f, ht)),
+                         add(p2, scale(f1.f, ht)), add(p3, scale(f1.f, ht)), fm.f)
+            m.st = dsSignStump_stump_web_steel(s_mid, true)
+            dsSignStump_stump_quad_n(mut m, mut out, sub(p0, scale(f0.f, ht)), sub(p1, scale(f0.f, ht)),
+                         sub(p2, scale(f1.f, ht)), sub(p3, scale(f1.f, ht)), scale(fm.f, -1.0))
+        } else {
+            let s_top_a: f32 = if is_left { 0.232 } else { 0.214 }
+            let s_top_b: f32 = if is_left { 0.222 } else { 0.200 }
+            let s_top_m: f32 = if is_left { 0.239 } else { 0.208 }
+            let r_mid = (ra + rb) * 0.5
+            let rs = [ra, r_mid, rb]
+            let stp = [s_top_a, s_top_m, s_top_b]
+            let f0 = dsSignStump_stump_eval_frame(s0)
+            for q in 0u64..2u64 {
+                let fa = dsSignStump_stump_eval_frame(stp[q])
+                let fb = dsSignStump_stump_eval_frame(stp[q + 1])
+                let p0 = dsSignStump_stump_web_pos(s0, rs[q])
+                let p1 = dsSignStump_stump_web_pos(s0, rs[q + 1])
+                let p2 = dsSignStump_stump_web_pos(stp[q + 1], rs[q + 1])
+                let p3 = dsSignStump_stump_web_pos(stp[q], rs[q])
+                m.st = dsSignStump_stump_galv()
+                dsSignStump_stump_quad_n(mut m, mut out, add(p0, scale(f0.f, ht)), add(p1, scale(f0.f, ht)),
+                             add(p2, scale(fb.f, ht)), add(p3, scale(fa.f, ht)), fm.f)
+                m.st = dsSignStump_stump_galv_dark()
+                dsSignStump_stump_quad_n(mut m, mut out, sub(p0, scale(f0.f, ht)), sub(p1, scale(f0.f, ht)),
+                             sub(p2, scale(fb.f, ht)), sub(p3, scale(fa.f, ht)), scale(fm.f, -1.0))
+                m.st = dsSignStump_stump_shear()
+                dsSignStump_stump_strip_cap(mut m, mut out, p3, fa.f, p2, fb.f, t_thick, scale(add(fa.u, fb.u), 0.5))
+            }
+        }
+    }
+
+    // Center punched hole (16 segments aligned to box corners)
+    let k_start = if torn_top { 7i32 } else { 0i32 }
+    for k in k_start..16i32 {
+        let a0 = (k % 16).to_f32() * (tau / 16.0)
+        let a1 = ((k + 1) % 16).to_f32() * (tau / 16.0)
+        let c0 = Geometry.cos(a0)
+        let sn0 = Geometry.sin(a0)
+        let c1 = Geometry.cos(a1)
+        let sn1 = Geometry.sin(a1)
+        let d0 = dsSignStump_stump_max(dsSignStump_stump_abs(c0), dsSignStump_stump_abs(sn0))
+        let d1 = dsSignStump_stump_max(dsSignStump_stump_abs(c1), dsSignStump_stump_abs(sn1))
+        let s_o0 = s_mid + (sn0 / d0) * hh
+        let r_o0 = (c0 / d0) * hole_box_w
+        let s_o1 = s_mid + (sn1 / d1) * hh
+        let r_o1 = (c1 / d1) * hole_box_w
+        let s_i0 = s_mid + sn0 * hole_rad * stretch_y
+        let r_i0 = c0 * hole_rad
+        let s_i1 = s_mid + sn1 * hole_rad * stretch_y
+        let r_i1 = c1 * hole_rad
+        if torn_top && k == 7 { s_o0 = 0.222 }
+        if torn_top && k == 15 { s_o1 = 0.214 }
+        let fo0 = dsSignStump_stump_eval_frame(s_o0)
+        let fo1 = dsSignStump_stump_eval_frame(s_o1)
+        let fi0 = dsSignStump_stump_eval_frame(s_i0)
+        let fi1 = dsSignStump_stump_eval_frame(s_i1)
+        let o0 = dsSignStump_stump_web_pos(s_o0, r_o0)
+        let o1 = dsSignStump_stump_web_pos(s_o1, r_o1)
+        let i0 = dsSignStump_stump_web_pos(s_i0, r_i0)
+        let i1 = dsSignStump_stump_web_pos(s_i1, r_i1)
+        m.st = dsSignStump_stump_web_steel(s_mid, false)
+        dsSignStump_stump_quad_n(mut m, mut out, add(o0, scale(fo0.f, ht)), add(o1, scale(fo1.f, ht)),
+                     add(i1, scale(fi1.f, ht)), add(i0, scale(fi0.f, ht)), fm.f)
+        m.st = dsSignStump_stump_web_steel(s_mid, true)
+        dsSignStump_stump_quad_n(mut m, mut out, sub(o0, scale(fo0.f, ht)), sub(o1, scale(fo1.f, ht)),
+                     sub(i1, scale(fi1.f, ht)), sub(i0, scale(fi0.f, ht)), scale(fm.f, -1.0))
+        let rim_n = norm(scale(add(scale(fm.r, c0 + c1), scale(fm.u, sn0 + sn1)), -1.0))
+        m.st = if torn_top { dsSignStump_stump_shear() } else { dsSignStump_stump_rust_lite() }
+        dsSignStump_stump_quad_n(mut m, mut out, add(i0, scale(fi0.f, ht)), add(i1, scale(fi1.f, ht)),
+                     sub(i1, scale(fi1.f, ht)), sub(i0, scale(fi0.f, ht)), rim_n)
+        if torn_top && k == 7 {
+            m.st = dsSignStump_stump_shear()
+            dsSignStump_stump_strip_cap(mut m, mut out, o0, fo0.f, i0, fi0.f, t_thick, fm.u)
+        }
+        if torn_top && k == 15 {
+            m.st = dsSignStump_stump_shear()
+            dsSignStump_stump_strip_cap(mut m, mut out, i1, fi1.f, o1, fo1.f, t_thick, fm.u)
+        }
+    }
+}
+
+priv fn dsSignStump_stump_flange_node(si: i32, s: f32, j: u64) -> dsSignStump_StumpFlangeNode needs { Geometry, Extra } {
+    let is_left = si == 0
+    let sd: f32 = if is_left { -1.0 } else { 1.0 }
+    let s_tear: f32 = if is_left { 0.148 } else { 0.172 }
+    let s_top_base: f32 = if is_left { 0.228 } else { 0.200 }
+    let half_w: f32 = 0.028
+    let flange_d: f32 = 0.038
+    let lip_w: f32 = 0.010
+
+    let fr = dsSignStump_stump_eval_frame(s)
+    let tear_t = dsSignStump_stump_clamp((s - s_tear) / (s_top_base - s_tear), 0.0, 1.0)
+    let buckle_s: f32 = if is_left { 0.108 } else { 0.118 }
+    let buckle_amp: f32 = if is_left { 0.0055 } else { 0.0042 }
+    let peel_amp: f32 = if is_left { 0.88 } else { 0.44 }
+    let gap_amp: f32 = if is_left { 0.011 } else { 0.006 }
+    let sb = s - buckle_s
+    let buckle = buckle_amp * dsSignStump_stump_exp(-(sb * sb) / 0.0009)
+    let peel = peel_amp * tear_t * tear_t
+    let gap = gap_amp * tear_t * tear_t
+
+    let lr = [0.0f32, 0.0032, 0.0032 + buckle, 0.0032 + buckle + lip_w]
+    let lf = [0.0f32, 0.0032, flange_d, flange_d]
+    let lnr = [0.0f32, sd * 0.72, sd * 0.82, sd * 0.18]
+    let lnf = [-1.0f32, -0.69, -0.57, -0.98]
+
+    let r_rel = lr[j] * sd
+    let f_rel = lf[j]
+    let cp = Geometry.cos(peel)
+    let sp = Geometry.sin(peel)
+    let rr = r_rel * cp + f_rel * sd * sp
+    let ff = -r_rel * sd * sp + f_rel * cp
+    let nr = lnr[j] * cp + lnf[j] * sd * sp
+    let nf = -lnr[j] * sd * sp + lnf[j] * cp
+
+    let p = add(add(fr.p, scale(fr.r, sd * (half_w + gap) + rr)), scale(fr.f, ff))
+    let n = norm(add(scale(fr.r, nr), scale(fr.f, nf)))
+    dsSignStump_StumpFlangeNode { p, n }
+}
+
+priv fn model_dsSignStump(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let x0 = m.xf
+    // Original dsSignStump(MB &m) creates a local gridlock.Rng(7319) independent of caller RNG.
+    let local_rng = gridlock.rng_seed(7319)
+
+    let impact_yaw: f32 = 0.22
+    let t_thick: f32 = 0.0040
+    let ht: f32 = 0.0020
+    let half_w: f32 = 0.028
+    let s_min: f32 = 0.004
+    let tau: f32 = 6.28318530717959
+
+    // --- Concrete collar (Betonkranz) with impact cracks & rubble ---
+    m.st = dsSignStump_stump_conc_core()
+    mb_cyl(mut m, mut out, v(0.0, -0.012, 0.0), v(0.0, 0.022, 0.0), 0.106, 0.088, 12, true)
+
+    // Concrete plug poured inside the U-channel at ground exit
+    let fb0 = dsSignStump_stump_eval_frame(0.006)
+    let fb1 = dsSignStump_stump_eval_frame(0.044)
+    let pa2 = add(add(fb0.p, scale(fb0.r,  0.025)), scale(fb0.f, 0.036))
+    let pa3 = add(add(fb0.p, scale(fb0.r, -0.025)), scale(fb0.f, 0.036))
+    let pb0 = add(add(fb1.p, scale(fb1.r, -0.025)), scale(fb1.f, 0.003))
+    let pb1 = add(add(fb1.p, scale(fb1.r,  0.025)), scale(fb1.f, 0.003))
+    let pb2 = add(add(fb1.p, scale(fb1.r,  0.024)), scale(fb1.f, 0.033))
+    let pb3 = add(add(fb1.p, scale(fb1.r, -0.024)), scale(fb1.f, 0.033))
+    m.st = dsSignStump_stump_conc_dark()
+    dsSignStump_stump_quad_n(mut m, mut out, pb0, pb1, pb2, pb3, fb1.u)
+    dsSignStump_stump_quad_n(mut m, mut out, pa2, pa3, pb3, pb2, fb0.f)
+
+    // Five cracked concrete collar wedges
+    let w_a0   = [0.05f32, 1.34, 2.67, 3.90, 5.14]
+    let w_a1   = [1.29f32, 2.63, 3.86, 5.06, 6.23]
+    let w_push = [0.007f32, 0.002, 0.000, 0.002, 0.006]
+    let w_lift = [0.003f32, 0.000, 0.000, 0.000, 0.002]
+    let r_in: f32 = 0.018
+    let y_bot: f32 = -0.006
+
+    for wi in 0u64..5u64 {
+        let a_start = w_a0[wi]
+        let a_end = w_a1[wi]
+        let mid_a = (a_start + a_end) * 0.5 + impact_yaw
+        let shift = v(Geometry.cos(mid_a) * w_push[wi], w_lift[wi], -Geometry.sin(mid_a) * w_push[wi])
+        for k in 0i32..3i32 {
+            let aa = dsSignStump_stump_lerp(a_start, a_end, k.to_f32() / 3.0)
+            let ab = dsSignStump_stump_lerp(a_start, a_end, (k + 1).to_f32() / 3.0)
+            let ca = Geometry.cos(aa + impact_yaw)
+            let sa = Geometry.sin(aa + impact_yaw)
+            let cb = Geometry.cos(ab + impact_yaw)
+            let sb = Geometry.sin(ab + impact_yaw)
+            let r_out_a = dsSignStump_stump_collar_rad(aa)
+            let r_out_b = dsSignStump_stump_collar_rad(ab)
+            let r_mid_a = r_out_a - 0.016
+            let r_mid_b = r_out_b - 0.016
+
+            let ia = add(v(ca * r_in, dsSignStump_stump_collar_top_y(aa, r_in), -sa * r_in), shift)
+            let ib = add(v(cb * r_in, dsSignStump_stump_collar_top_y(ab, r_in), -sb * r_in), shift)
+            let ma = add(v(ca * r_mid_a, dsSignStump_stump_collar_top_y(aa, r_mid_a), -sa * r_mid_a), shift)
+            let mb = add(v(cb * r_mid_b, dsSignStump_stump_collar_top_y(ab, r_mid_b), -sb * r_mid_b), shift)
+            let oa = add(v(ca * r_out_a, dsSignStump_stump_collar_top_y(aa, r_out_a) - 0.008, -sa * r_out_a), shift)
+            let ob = add(v(cb * r_out_b, dsSignStump_stump_collar_top_y(ab, r_out_b) - 0.008, -sb * r_out_b), shift)
+            let ba = add(v(ca * (r_out_a + 0.004), y_bot, -sa * (r_out_a + 0.004)), shift)
+            let bb = add(v(cb * (r_out_b + 0.004), y_bot, -sb * (r_out_b + 0.004)), shift)
+            let bia = add(v(ca * r_in, y_bot, -sa * r_in), shift)
+            let bib = add(v(cb * r_in, y_bot, -sb * r_in), shift)
+
+            let am = (aa + ab) * 0.5 + impact_yaw
+            let rad_n = v(Geometry.cos(am), 0.0, -Geometry.sin(am))
+            m.st = if wi == 0 || wi == 4 { dsSignStump_stump_conc_main() } else { dsSignStump_stump_conc_top() }
+            dsSignStump_stump_quad_n(mut m, mut out, ia, ib, mb, ma, v(0.0, 1.0, 0.0))
+            m.st = dsSignStump_stump_conc_main()
+            dsSignStump_stump_quad_n(mut m, mut out, ma, mb, ob, oa, norm(add(scale(rad_n, 0.7), v(0.0, 0.7, 0.0))))
+            m.st = dsSignStump_stump_conc_dark()
+            dsSignStump_stump_quad_n(mut m, mut out, oa, ob, bb, ba, rad_n)
+
+            if k == 0 {
+                let wn = v(sa, 0.0, ca)
+                let bma = add(v(ca * r_mid_a, y_bot, -sa * r_mid_a), shift)
+                m.st = dsSignStump_stump_conc_core()
+                dsSignStump_stump_quad_n(mut m, mut out, bia, ia, ma, bma, wn)
+                dsSignStump_stump_quad_n(mut m, mut out, bma, ma, oa, ba, wn)
+            }
+            if k == 2 {
+                let wn = v(-sb, 0.0, -cb)
+                let bmb = add(v(cb * r_mid_b, y_bot, -sb * r_mid_b), shift)
+                m.st = dsSignStump_stump_conc_core()
+                dsSignStump_stump_quad_n(mut m, mut out, bib, ib, mb, bmb, wn)
+                dsSignStump_stump_quad_n(mut m, mut out, bmb, mb, ob, bb, wn)
+            }
+        }
+    }
+
+    // Irregular fractured concrete rubble chips & flakes resting on ground
+    let chip_ang  = [0.18f32, -0.25, 0.65, -0.78, 2.05, 4.35]
+    let chip_dist = [0.148f32, 0.156, 0.142, 0.165, 0.144, 0.149]
+    for i in 0u64..6u64 {
+        let a = chip_ang[i] + impact_yaw
+        let cp = v(Geometry.cos(a) * chip_dist[i], 0.0, -Geometry.sin(a) * chip_dist[i])
+        m.st = if i < 2 { dsSignStump_stump_conc_main() } else { dsSignStump_stump_conc_dark() }
+        let rx = draw(mut local_rng, 0.012, 0.022, fused)
+        let ry = draw(mut local_rng, 0.011, 0.019, fused)
+        let rz = draw(mut local_rng, 0.009, 0.016, fused)
+        let yaw = draw(mut local_rng, 0.0, tau, fused)
+        dsSignStump_stump_emit_chip(mut m, mut out, mut local_rng, fused, cp, rx, ry, rz, yaw)
+    }
+
+    // Rust-stained grit flakes right at the collar-to-steel seam
+    m.st = dsSignStump_stump_dirt()
+    dsSignStump_stump_emit_chip(mut m, mut out, mut local_rng, fused, dsSignStump_stump_rot_y(v( 0.044, 0.032,  0.016), impact_yaw), 0.016, 0.011, 0.012, 0.5)
+    dsSignStump_stump_emit_chip(mut m, mut out, mut local_rng, fused, dsSignStump_stump_rot_y(v( 0.042, 0.031, -0.018), impact_yaw), 0.015, 0.010, 0.012, 1.8)
+    dsSignStump_stump_emit_chip(mut m, mut out, mut local_rng, fused, dsSignStump_stump_rot_y(v(-0.038, 0.036,  0.010), impact_yaw), 0.013, 0.009, 0.015, 2.4)
+
+    // Loose galvanized washer lying flush on concrete Wedge 1 top slope
+    let wa: f32 = 1.92
+    let wr: f32 = 0.072
+    let mid_a1 = (w_a0[1] + w_a1[1]) * 0.5 + impact_yaw
+    let w_sh = v(Geometry.cos(mid_a1) * w_push[1], w_lift[1], -Geometry.sin(mid_a1) * w_push[1])
+    let wc = add(v(Geometry.cos(wa + impact_yaw) * wr, dsSignStump_stump_collar_top_y(wa, wr), -Geometry.sin(wa + impact_yaw) * wr), w_sh)
+    let rad_dir = v(Geometry.cos(wa + impact_yaw), 0.0, -Geometry.sin(wa + impact_yaw))
+    let w_n = norm(add(v(0.0, 1.0, 0.0), scale(rad_dir, 0.22)))
+    let w_u = norm(cross(v(0.0, 1.0, 0.0), w_n))
+    let w_v = norm(cross(w_n, w_u))
+    let w_ro: f32 = 0.0105
+    let w_ri: f32 = 0.0052
+    let w_t0 = scale(w_n, 0.0020)
+    m.st = dsSignStump_stump_bolt()
+    for i in 0i32..10i32 {
+        let a0 = i.to_f32() * (tau / 10.0)
+        let a1 = (i + 1).to_f32() * (tau / 10.0)
+        let d0 = add(scale(w_u, Geometry.cos(a0)), scale(w_v, Geometry.sin(a0)))
+        let d1 = add(scale(w_u, Geometry.cos(a1)), scale(w_v, Geometry.sin(a1)))
+        let o0 = add(wc, scale(d0, w_ro))
+        let o1 = add(wc, scale(d1, w_ro))
+        let i0 = add(wc, scale(d0, w_ri))
+        let i1 = add(wc, scale(d1, w_ri))
+        let rim = norm(add(d0, d1))
+        dsSignStump_stump_quad_n(mut m, mut out, add(o0, w_t0), add(o1, w_t0), add(i1, w_t0), add(i0, w_t0), w_n)
+        dsSignStump_stump_quad_n(mut m, mut out, o0, o1, add(o1, w_t0), add(o0, w_t0), rim)
+        dsSignStump_stump_quad_n(mut m, mut out, i0, i1, add(i1, w_t0), add(i0, w_t0), scale(rim, -1.0))
+    }
+
+    // --- Bent U-profile steel post: web with punched hole row ---
+    dsSignStump_stump_draw_solid_band(mut m, mut out, 0.004, 0.036)
+    dsSignStump_stump_draw_solid_band(mut m, mut out, 0.036, 0.052)
+    dsSignStump_stump_draw_solid_band(mut m, mut out, 0.052, 0.062)
+    dsSignStump_stump_draw_hole_band(mut m, mut out, 0.062, 0.078, 1.00, false)
+    dsSignStump_stump_draw_solid_band(mut m, mut out, 0.078, 0.088)
+    dsSignStump_stump_draw_solid_band(mut m, mut out, 0.088, 0.098)
+    dsSignStump_stump_draw_hole_band(mut m, mut out, 0.098, 0.114, 1.02, false)
+    dsSignStump_stump_draw_solid_band(mut m, mut out, 0.114, 0.124)
+    dsSignStump_stump_draw_solid_band(mut m, mut out, 0.124, 0.134)
+    dsSignStump_stump_draw_hole_band(mut m, mut out, 0.134, 0.150, 1.18, false)
+    dsSignStump_stump_draw_solid_band(mut m, mut out, 0.150, 0.160)
+    dsSignStump_stump_draw_solid_band(mut m, mut out, 0.160, 0.170)
+    dsSignStump_stump_draw_hole_band(mut m, mut out, 0.170, 0.186, 1.06, false)
+    dsSignStump_stump_draw_solid_band(mut m, mut out, 0.186, 0.196)
+    dsSignStump_stump_draw_solid_band(mut m, mut out, 0.196, 0.206)
+    dsSignStump_stump_draw_hole_band(mut m, mut out, 0.206, 0.222, 1.04, true)
+
+    // --- Side flanges & outer return lips (buckled & asymmetrically torn) ---
+    for si in 0i32..2i32 {
+        let is_left = si == 0
+        let sd: f32 = if is_left { -1.0 } else { 1.0 }
+        let s_tear: f32 = if is_left { 0.148 } else { 0.172 }
+        let s_top_base: f32 = if is_left { 0.228 } else { 0.200 }
+        let d2: f32 = if is_left { 0.016 } else { 0.014 }
+        let d3: f32 = if is_left { 0.028 } else { 0.024 }
+        let j_top = [
+            s_top_base,
+            s_top_base - 0.004,
+            s_top_base - d2,
+            s_top_base - d3
+        ]
+        for j in 0u64..3u64 {
+            let s_end = dsSignStump_stump_min(j_top[j], j_top[j + 1])
+            let s_end_max = dsSignStump_stump_max(j_top[j], j_top[j + 1])
+            for bi in 0i32..14i32 {
+                let s0 = dsSignStump_stump_lerp(s_min, s_end_max, bi.to_f32() / 14.0)
+                let s1 = dsSignStump_stump_lerp(s_min, s_end_max, (bi + 1).to_f32() / 14.0)
+                let sm = (s0 + s1) * 0.5
+                let sa1 = dsSignStump_stump_min(s1, j_top[j])
+                let sb1 = dsSignStump_stump_min(s1, j_top[j + 1])
+                let sa0 = dsSignStump_stump_min(s0, j_top[j])
+                let sb0 = dsSignStump_stump_min(s0, j_top[j + 1])
+                if sa1 <= sa0 && sb1 <= sb0 { continue }
+                let na0 = dsSignStump_stump_flange_node(si, sa0, j)
+                let nb0 = dsSignStump_stump_flange_node(si, sb0, j + 1)
+                let na1 = dsSignStump_stump_flange_node(si, sa1, j)
+                let nb1 = dsSignStump_stump_flange_node(si, sb1, j + 1)
+                let wn = norm(add(add(na0.n, nb0.n), add(na1.n, nb1.n)))
+                m.st = if sm < 0.064 { dsSignStump_stump_rust() }
+                    else if j == 0 && sm > s_tear { dsSignStump_stump_rust_lite() }
+                    else { dsSignStump_stump_galv() }
+                dsSignStump_stump_quad_n(mut m, mut out, add(na0.p, scale(na0.n, ht)), add(nb0.p, scale(nb0.n, ht)),
+                             add(nb1.p, scale(nb1.n, ht)), add(na1.p, scale(na1.n, ht)), wn)
+                m.st = if sm < 0.064 { dsSignStump_stump_rust() } else { dsSignStump_stump_galv_dark() }
+                dsSignStump_stump_quad_n(mut m, mut out, sub(na0.p, scale(na0.n, ht)), sub(nb0.p, scale(nb0.n, ht)),
+                             sub(nb1.p, scale(nb1.n, ht)), sub(na1.p, scale(na1.n, ht)), scale(wn, -1.0))
+                if j == 2 {
+                    let fm = dsSignStump_stump_eval_frame(sm)
+                    m.st = dsSignStump_stump_galv_dark()
+                    dsSignStump_stump_strip_cap(mut m, mut out, nb0.p, nb0.n, nb1.p, nb1.n, t_thick, scale(fm.r, sd))
+                }
+                if j == 0 && sm >= s_tear {
+                    let fm = dsSignStump_stump_eval_frame(sm)
+                    m.st = dsSignStump_stump_shear()
+                    dsSignStump_stump_strip_cap(mut m, mut out, na0.p, na0.n, na1.p, na1.n, t_thick, scale(fm.r, -sd))
+                    let w0 = dsSignStump_stump_web_pos(s0, sd * half_w)
+                    let w1 = dsSignStump_stump_web_pos(s1, sd * half_w)
+                    let f0 = dsSignStump_stump_eval_frame(s0)
+                    let f1 = dsSignStump_stump_eval_frame(s1)
+                    dsSignStump_stump_strip_cap(mut m, mut out, w0, f0.f, w1, f1.f, t_thick, scale(fm.r, sd))
+                }
+            }
+            let ta = dsSignStump_stump_flange_node(si, j_top[j], j)
+            let tb = dsSignStump_stump_flange_node(si, j_top[j + 1], j + 1)
+            m.st = dsSignStump_stump_shear()
+            dsSignStump_stump_strip_cap(mut m, mut out, ta.p, ta.n, tb.p, tb.n, t_thick, dsSignStump_stump_eval_frame(s_end).u)
+        }
+    }
+
+    // Curled jagged metal tongue peeling forward at the top left peak
+    let ft0 = dsSignStump_stump_eval_frame(0.228)
+    let ft1 = dsSignStump_stump_eval_frame(0.244)
+    let c0 = dsSignStump_stump_web_pos(0.228, -0.025)
+    let c1 = dsSignStump_stump_web_pos(0.228, -0.013)
+    let c2 = add(add(ft1.p, scale(ft1.r, -0.016)), scale(ft1.f, 0.008))
+    let c3 = add(add(ft1.p, scale(ft1.r, -0.027)), scale(ft1.f, 0.011))
+    m.st = dsSignStump_stump_shear()
+    dsSignStump_stump_thick_quad(mut m, mut out, c0, c1, c2, c3, norm(add(scale(ft0.f, 0.85), scale(ft0.u, 0.52))), t_thick * 0.9)
+
+    // Small torn steel burrs at the flange rip roots
+    m.st = dsSignStump_stump_shear()
+    let fl = dsSignStump_stump_eval_frame(0.150)
+    let bp = add(add(fl.p, scale(fl.r, -0.030)), scale(fl.f, 0.002))
+    dsSignStump_stump_thick_quad(
+        mut m, mut out,
+        bp,
+        add(bp, scale(fl.u, 0.011)),
+        add(add(add(bp, scale(fl.u, 0.014)), scale(fl.r, -0.009)), scale(fl.f, 0.006)),
+        add(add(bp, scale(fl.r, -0.004)), scale(fl.f, 0.004)),
+        fl.f, 0.0022
+    )
+    let fr = dsSignStump_stump_eval_frame(0.175)
+    let br = add(add(fr.p, scale(fr.r, 0.030)), scale(fr.f, 0.002))
+    dsSignStump_stump_thick_quad(
+        mut m, mut out,
+        br,
+        add(br, scale(fr.u, 0.008)),
+        add(add(add(br, scale(fr.u, 0.010)), scale(fr.r, 0.007)), scale(fr.f, 0.005)),
+        add(add(br, scale(fr.r, 0.003)), scale(fr.f, 0.003)),
+        fr.f, 0.0022
+    )
+
+    // --- Corroded M10 bolt, washers & hex nut remaining in Hole 1 ---
+    let fb = dsSignStump_stump_eval_frame(0.106)
+    let hc = dsSignStump_stump_web_pos(0.106, 0.0)
+    let ax = norm(add(fb.f, scale(fb.r, 0.08)))
+    m.st = dsSignStump_stump_bolt()
+    mb_cyl(mut m, mut out, sub(hc, scale(ax, 0.009)),  add(hc, scale(ax, 0.013)),  0.0042, 0.0042,  8, true)
+    mb_cyl(mut m, mut out, sub(hc, scale(ax, 0.0042)), sub(hc, scale(ax, 0.0020)), 0.0105, 0.0105, 10, true)
+    mb_cyl(mut m, mut out, sub(hc, scale(ax, 0.0098)), sub(hc, scale(ax, 0.0042)), 0.0080, 0.0078,  6, true)
+    mb_cyl(mut m, mut out, add(hc, scale(ax, 0.0020)), add(hc, scale(ax, 0.0042)), 0.0105, 0.0105, 10, true)
+    m.st = dsSignStump_stump_rust_lite()
+    mb_cyl(mut m, mut out, add(hc, scale(ax, 0.0042)), add(hc, scale(ax, 0.0110)), 0.0082, 0.0082,  6, true)
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsSignStump")
+pub fn grid_placed_dsSignStump(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsSignStump(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

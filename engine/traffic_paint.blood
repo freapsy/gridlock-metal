@@ -1,0 +1,85 @@
+namespace gridlock
+
+priv const VK_PRELUDE_R: i32 = 15
+priv const VK_CLASSIC: i32 = 16
+
+// Fixed paint never advances the stream. Each other vehicle uses one
+// draw, including the red half of each model-specific Honda palette.
+priv fn paint_vehicle(mut g: Rng, kind: i32) -> DynamicsVec {
+    if kind==VK_CAB { return look_rgb(0xf2b21a) }
+    if kind==VK_POLICE || kind==VK_BUS { return look_rgb(0xeef0f2) }
+    if kind==VK_LIMO { return look_rgb(0x0c0d10) }
+    if kind>=VK_CIVIC && kind<=VK_PRELUDE_R {
+        let draw = rng_i(mut g,10)
+        if draw<5 { return look_rgb(0xc8160c) }
+        let honda = [
+            0xececdcu32,0xececdc,0x101216,0xb4b9be,0xe9b70c,
+            0xa4aaaf,0xececec,0x0d0f12,0x173f9c,0xf0bc0e,
+            0xb2b7bb,0x0c0d0f,0xeceeec,0xf0b60a,0x1c2f5e,
+            0xa9b4bf,0xece8e4,0x0e1013,0x1a4a94,0xa9b4bf,
+            0x586e96,0x586e96,0x586e96,0x26374c,0x8e9eb8
+        ]
+        return look_rgb(honda[((kind-VK_CIVIC)*5+draw-5).to_u64()])
+    }
+    if kind==VK_CLASSIC { return look_rgb(0xffcc12) }
+    if kind==VK_SPORT || kind==VK_MUSCLE || kind>=VK_SPORTBIKE {
+        let bright = [0xd8201au32,0xf2b01a,0x1a4fd8,0x101214,0xf0f0ec,0xf0641a,0x1a9a4a]
+        return look_pick(mut g,bright)
+    }
+    let street = [0x1f3329u32,0x9a9ea2,0x1b2436,0xbcbdba,0x15161a,
+                  0x5e1a1e,0x34495f,0x857d6e,0x3f4347,0x74797e]
+    look_pick(mut g,street)
+}
+
+@export("grid_traffic_paint")
+pub fn traffic_paint(mut g: Rng, kind: i32) -> DynamicsVec {
+    paint_vehicle(mut g,kind)
+}
+
+@derive(Copy) @repr(C) pub struct PaintSite {
+    avenue: f32, street: f32, homes: [f32;3], top: f32, front: f32
+}
+@derive(Copy) @repr(C) pub struct PaintSpot {
+    car: KerbCar, colour: DynamicsVec
+}
+
+// The last three entries are reserved for the homes on Cedar Ridge.
+// Use a private stream so the garage's next dynamic colour stays unchanged.
+@export("grid_traffic_lineup")
+pub fn traffic_lineup(site: PaintSite, mut rows: [PaintSpot]) -> u32 {
+    let meet = [VK_S2000,VK_PRELUDE,VK_NSX,VK_PRELUDE_R,VK_CIVIC]
+    let homes = [VK_CIVIC,VK_SUV,VK_S2000]
+    assert rows.len()>=homes.len()
+    let count = rows.len()-homes.len()
+    let member: u64 = 0
+    for i in 0u64..count {
+        if member==meet.len() { break }
+        let car = rows[i].car
+        if car.kind<0 || car.kind>=VK_SPORTBIKE { continue }
+        if traffic_flow_abs(car.p.z-site.street-4.85)>=0.5 { continue }
+        if car.p.x<=site.avenue+28.0 || car.p.x>=site.avenue+57.0 { continue }
+        rows[i].car.kind = meet[member]
+        rows[i].car.locked = false
+        member += 1
+    }
+    for i in 0u64..homes.len() {
+        let p = DynamicsVec {x:site.homes[i]+1.02,y:site.top,z:site.front+13.0}
+        rows[count+i].car = KerbCar {p:p,yaw:PI/2.0,kind:homes[i],locked:false}
+    }
+    let g = rng_seed(5150)
+    for i in 0u64..rows.len() {
+        let kind = rows[i].car.kind
+        if kind>=0 { rows[i].colour = paint_vehicle(mut g,kind) }
+    }
+    g.s
+}
+
+test "fixed paint preserves the stream and model colours consume one draw" {
+    let g = rng_seed(808)
+    let other = g
+    let taxi = paint_vehicle(mut g,VK_CAB)
+    assert g.s==other.s && taxi.x==242.0/255.0
+    let honda = paint_vehicle(mut g,VK_PRELUDE_R)
+    rng_next(mut other)
+    assert g.s==other.s && honda.x>0.0
+}

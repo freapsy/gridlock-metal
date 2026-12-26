@@ -1,0 +1,184 @@
+namespace gridlock
+
+// The two rotations can run concurrently. A press immediately before take-off
+// is still buffered by BikeSim::run when the rider becomes eligible.
+@derive(Copy) @repr(C) pub struct TrickRotation {
+    angle: f32 = 0.0
+    goal: f32 = 0.0
+    request: f32 = 0.0
+    catches: i32 = 0
+}
+
+@repr(C) pub struct BikeAirState {
+    bar: TrickRotation = TrickRotation {}
+    whip: TrickRotation = TrickRotation {}
+    pose: i32 = 0
+    blend: f32 = 0.0
+    hold: i32 = 0
+    seconds: f32 = 0.0
+    named: bool = false
+}
+
+@derive(Copy) @repr(C) pub struct BikeAirInput {
+    player: bool = false
+    bmx: bool = false
+    elapsed: f32 = 0.0
+    remaining: f32 = 0.0
+    shove: bool = false
+    tre: bool = false
+    hard: bool = false
+    imp: bool = false
+    indy: bool = false
+    method: bool = false
+    kick: bool = false
+    heel: bool = false
+}
+
+// The host plays sounds, names tricks and notifies the existing combo system.
+// Start, catch and hold can all be observed on the same tick.
+@repr(C) pub struct BikeAirFeedback {
+    start_bar: bool = false
+    start_whip: bool = false
+    start_pose: bool = false
+    bar_points: f32 = 0.0
+    whip_points: f32 = 0.0
+    pose_points: f32 = 0.0
+    hold_rate: f32 = 0.0
+}
+
+@export("grid_bike_trick_open")
+pub fn bike_trick_open(bar_left: f32, whip_left: f32) -> bool {
+    dyn_abs(bar_left) > 0.7 || dyn_abs(whip_left) > 0.7
+}
+
+priv fn bike_trick_start(mut s: TrickRotation, remaining: f32, minimum: f32) -> bool {
+    if s.request <= 0.0 || s.goal - s.angle >= 3.0 || remaining <= minimum { return false }
+    s.request = 0.0
+    s.goal += TAU
+    true
+}
+
+priv fn bike_trick_spin(mut s: TrickRotation, remaining: f32, period: f32, points: f32, dt: f32)
+        -> f32 needs { Math } {
+    let left = s.goal - s.angle
+    if left < 0.001 { return 0.0 }
+    let time = maxf(0.05, remaining - 0.04)
+    let pace = TAU / period * clamp(left / TAU * period / time, 1.0, 1.4)
+    let previous = Math.floor(s.angle / TAU + 0.001)
+    s.angle = minf(s.goal, pace.fma(dt, s.angle))
+    if Math.floor(s.angle / TAU + 0.001) <= previous { return 0.0 }
+    s.catches += 1
+    points * s.catches.to_f32()
+}
+
+priv const AIR_SUPERMAN: i32 = 1
+priv const AIR_CANCAN: i32 = 2
+priv const AIR_NOHAND: i32 = 3
+priv const AIR_NOFOOT: i32 = 4
+priv const AIR_XUP: i32 = 5
+priv const AIR_HEEL: i32 = 6
+priv const AIR_NACNAC: i32 = 7
+priv const AIR_CLIFF: i32 = 8
+priv const AIR_LAZY: i32 = 9
+priv const AIR_TABLE: i32 = 10
+
+priv struct BikeAirPose { id: i32 = 0, points: f32 = 0.0 }
+
+// Earlier keys win ties. A held pose keeps priority until its key is released.
+priv fn bike_trick_pose(k: BikeAirInput, hold: i32) -> BikeAirPose {
+    if k.shove && (hold == 0 || hold == AIR_TABLE) {
+        return BikeAirPose { id: AIR_TABLE, points: 200.0 }
+    }
+    if k.tre && (hold == 0 || hold == AIR_SUPERMAN) {
+        return BikeAirPose { id: AIR_SUPERMAN, points: 350.0 }
+    }
+    if k.hard && (hold == 0 || hold == AIR_CANCAN) {
+        return BikeAirPose { id: AIR_CANCAN, points: 220.0 }
+    }
+    if k.imp && (hold == 0 || hold == AIR_NOHAND) {
+        return BikeAirPose { id: AIR_NOHAND, points: 260.0 }
+    }
+    let indy = if k.bmx { AIR_XUP } else { AIR_CLIFF }
+    if k.indy && (hold == 0 || hold == indy) {
+        return BikeAirPose { id: indy, points: if k.bmx { 200.0 } else { 420.0 } }
+    }
+    let method = if k.bmx { AIR_NOFOOT } else { AIR_LAZY }
+    if k.method && (hold == 0 || hold == method) {
+        return BikeAirPose { id: method, points: if k.bmx { 200.0 } else { 450.0 } }
+    }
+    if !k.bmx && k.kick && (hold == 0 || hold == AIR_HEEL) {
+        return BikeAirPose { id: AIR_HEEL, points: 300.0 }
+    }
+    if !k.bmx && k.heel && (hold == 0 || hold == AIR_NACNAC) {
+        return BikeAirPose { id: AIR_NACNAC, points: 250.0 }
+    }
+    BikeAirPose {}
+}
+
+@export("grid_bike_air_tricks")
+pub fn bike_air_tricks(mut b: BikeAirState, k: BikeAirInput, dt: f32) -> BikeAirFeedback needs { Math } {
+    let events = BikeAirFeedback {}
+    if !k.player || k.elapsed < 0.04 { return events }
+    if k.bmx {
+        if b.blend < 0.5 {
+            events.start_bar = bike_trick_start(mut b.bar, k.remaining, 0.29)
+            events.start_whip = bike_trick_start(mut b.whip, k.remaining, 0.40)
+        }
+        events.bar_points = bike_trick_spin(mut b.bar, k.remaining, 0.36, 200.0, dt)
+        events.whip_points = bike_trick_spin(mut b.whip, k.remaining, 0.50, 300.0, dt)
+    }
+
+    let free = b.bar.goal - b.bar.angle < 0.1 && b.whip.goal - b.whip.angle < 0.1 &&
+               (k.remaining > 0.13 || k.elapsed + k.remaining > 1.1)
+    let pose = if free { bike_trick_pose(k, b.hold) } else { BikeAirPose {} }
+    if pose.id == 0 {
+        b.hold = 0
+        b.blend = clamp(b.blend - dt / 0.17, 0.0, 1.0)
+        return events
+    }
+    if b.hold != pose.id {
+        b.hold = pose.id
+        b.seconds = 0.0
+        b.named = false
+        events.start_pose = true
+    }
+    b.pose = pose.id
+    b.seconds += dt
+    if !b.named && b.seconds > 0.16 {
+        b.named = true
+        events.pose_points = pose.points
+    }
+    if b.named { events.hold_rate = 220.0 }
+    b.blend = clamp(b.blend + dt / 0.20, 0.0, 1.0)
+    events
+}
+
+test "bike tap survives takeoff and only starts with enough airtime" {
+    provide { Math } {
+        let b = BikeAirState { bar: TrickRotation { request: 0.2 }, whip: TrickRotation { request: 0.2 } }
+        let k = BikeAirInput { player: true, bmx: true, elapsed: 0.039, remaining: 0.6 }
+        let early = bike_air_tricks(mut b, k, 0.01)
+        assert !early.start_bar && b.bar.request == 0.2
+        k.elapsed = 0.04
+        k.remaining = 0.40
+        let now = bike_air_tricks(mut b, k, 0.01)
+        assert now.start_bar && !now.start_whip
+        assert b.bar.request == 0.0 && b.whip.request == 0.2
+        assert bike_trick_open(b.bar.goal - b.bar.angle, 0.0)
+    }
+}
+
+test "a double catch scores once and a held trick keeps its priority" {
+    provide { Math } {
+        let b = BikeAirState { bar: TrickRotation { angle: 2.0 * TAU - 0.1, goal: 2.0 * TAU, catches: 1 } }
+        let k = BikeAirInput { player: true, bmx: true, elapsed: 0.1, remaining: 0.7, indy: true }
+        let catch_tick = bike_air_tricks(mut b, k, 0.01)
+        assert catch_tick.bar_points == 400.0 && catch_tick.start_pose && b.pose == AIR_XUP
+        k.shove = true
+        let held = bike_air_tricks(mut b, k, 0.16)
+        assert held.bar_points == 0.0 && held.pose_points == 200.0 && b.pose == AIR_XUP
+        let later = bike_air_tricks(mut b, k, 0.01)
+        assert later.pose_points == 0.0 && later.hold_rate == 220.0
+        assert !bike_trick_open(-0.7, 0.7) && bike_trick_open(0.0, -0.71)
+    }
+}

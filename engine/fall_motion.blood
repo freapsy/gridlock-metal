@@ -1,0 +1,289 @@
+namespace gridlock
+
+// The first 19 entries in Joint have physical positions. Soles and palms
+// are derived by the host after collision response.
+priv const FALL_N: u64 = 19
+priv const FALL_PELVIS: u64 = 0
+priv const FALL_CHEST: u64 = 1
+priv const FALL_NECK: u64 = 2
+priv const FALL_HEAD: u64 = 3
+priv const FALL_LOOK: u64 = 4
+priv const FALL_SHL: u64 = 5
+priv const FALL_ELL: u64 = 6
+priv const FALL_HAL: u64 = 7
+priv const FALL_SHR: u64 = 8
+priv const FALL_ELR: u64 = 9
+priv const FALL_HAR: u64 = 10
+priv const FALL_HIPL: u64 = 11
+priv const FALL_KNL: u64 = 12
+priv const FALL_ANL: u64 = 13
+priv const FALL_HIPR: u64 = 14
+priv const FALL_KNR: u64 = 15
+priv const FALL_ANR: u64 = 16
+priv const FALL_TOEL: u64 = 17
+priv const FALL_TOER: u64 = 18
+
+@derive(Copy) @repr(C) pub struct FallLink { a: i32, b: i32 }
+@derive(Copy) @repr(C) pub struct FallPosture {
+    flat: f32, held: f32, stoop: f32, weak: [f32; 2],
+    reach: [f32; 2], opening: [f32; 2], back: bool
+}
+@derive(Copy) priv struct FallLeg { span: f32, chest: f32 }
+@derive(Copy) priv struct FallMotion { drift: DynamicsVec, energy: f32 }
+
+priv fn fall_leg(posture: FallPosture, side: u64) -> FallLeg {
+    let weak = posture.weak[side]
+    let slack = if side == 0 { weak <= posture.weak[1] } else { weak < posture.weak[0] }
+    let extended = if posture.back && slack { 0.80f32 } else { weak.fma(0.12,0.86) }
+    let opened = if posture.back { 0.82f32 } else { 0.93f32 }
+    FallLeg {
+        span: maxf(time_mix(0.36,weak.fma(0.22,0.50),posture.flat),
+                   posture.reach[side]*posture.held*extended),
+        chest: maxf(time_mix(0.37,weak.fma(0.14,0.56),posture.flat),
+                    posture.opening[side]*maxf(posture.held,posture.stoop)*opened)
+    }
+}
+
+// Measure only relative movement. A common translation is not dissipated.
+priv fn fall_motion(p: [DynamicsVec], q: [DynamicsVec]) -> FallMotion {
+    let drift = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    for i in 0u64..FALL_N {
+        drift = pose_offset(drift,dyn_sub(p[i],q[i]),1.0f32/19.0)
+    }
+    let energy = 0.0f32
+    for i in 0u64..FALL_N {
+        let v = dyn_sub(dyn_sub(p[i],q[i]),drift)
+        energy += dyn_dot(v,v)
+    }
+    FallMotion { drift: drift, energy: energy }
+}
+
+priv fn fall_shift(mut p: [DynamicsVec], a: u64, b: u64, v: DynamicsVec) {
+    p[a] = dyn_add(p[a],v)
+    p[b] = dyn_sub(p[b],v)
+}
+
+priv fn fall_bones(mut p: [DynamicsVec], links: [FallLink], length: [f32], finish: bool) {
+    let count = if finish { 25u64 } else { 33u64 }
+    for i in 0u64..count {
+        let a = links[i].a.to_u64()
+        let b = links[i].b.to_u64()
+        let d = dyn_sub(p[b],p[a])
+        let span = std.f32.sqrt(dyn_dot(d,d))
+        if !finish && span < 0.00001 { continue }
+        let amount = if finish { 0.5f32*(1.0-length[i]/maxf(span,0.00001)) }
+                     else { 0.5f32*(span-length[i])/span }
+        fall_shift(mut p,a,b,dyn_mul(d,amount))
+    }
+}
+
+priv fn fall_gap(mut p: [DynamicsVec], a: u64, b: u64, minimum: f32) {
+    let d = dyn_sub(p[b],p[a])
+    let span = std.f32.sqrt(dyn_dot(d,d))
+    if span < minimum && span > 0.00001 {
+        fall_shift(mut p,a,b,dyn_mul(d,0.5f32*(span-minimum)/span))
+    }
+}
+
+priv fn fall_limit(mut p: [DynamicsVec], a: u64, b: u64, maximum: f32) {
+    let d = dyn_sub(p[b],p[a])
+    let span = std.f32.sqrt(dyn_dot(d,d))
+    if span > maximum {
+        fall_shift(mut p,a,b,dyn_mul(d,0.25f32*(span-maximum)/span))
+    }
+}
+
+priv fn fall_spacing(mut p: [DynamicsVec], left: FallLeg, right: FallLeg, length: [f32]) {
+    fall_gap(mut p,FALL_HIPL,FALL_ANL,left.span)
+    fall_gap(mut p,FALL_HIPR,FALL_ANR,right.span)
+    fall_gap(mut p,FALL_CHEST,FALL_KNL,left.chest)
+    fall_gap(mut p,FALL_CHEST,FALL_KNR,right.chest)
+    fall_gap(mut p,FALL_PELVIS,FALL_HEAD,(length[0]+length[1])*0.97)
+    fall_gap(mut p,FALL_CHEST,FALL_HEAD,(length[1]+length[2])*0.93)
+    fall_gap(mut p,FALL_CHEST,FALL_ANL,0.50)
+    fall_gap(mut p,FALL_CHEST,FALL_ANR,0.50)
+    fall_gap(mut p,FALL_ANL,FALL_ANR,0.16)
+    fall_limit(mut p,FALL_ANL,FALL_ANR,0.92)
+    fall_limit(mut p,FALL_KNL,FALL_KNR,0.56)
+    fall_gap(mut p,FALL_KNL,FALL_KNR,0.16)
+    fall_gap(mut p,FALL_SHL,FALL_HAL,0.22)
+    fall_gap(mut p,FALL_SHR,FALL_HAR,0.22)
+    fall_gap(mut p,FALL_HEAD,FALL_HAL,0.17)
+    fall_gap(mut p,FALL_HEAD,FALL_HAR,0.17)
+    fall_gap(mut p,FALL_CHEST,FALL_HAL,0.19)
+    fall_gap(mut p,FALL_CHEST,FALL_HAR,0.19)
+    fall_gap(mut p,FALL_PELVIS,FALL_HAL,0.20)
+    fall_gap(mut p,FALL_PELVIS,FALL_HAR,0.20)
+    fall_gap(mut p,FALL_HEAD,FALL_KNL,0.24)
+    fall_gap(mut p,FALL_HEAD,FALL_KNR,0.24)
+}
+
+priv fn fall_forward(p: [DynamicsVec]) -> DynamicsVec needs { Math } {
+    contact_unit(contact_cross(dyn_sub(p[FALL_NECK],p[FALL_CHEST]),dyn_sub(p[FALL_SHR],p[FALL_SHL])))
+}
+
+priv fn fall_hinge(mut p: [DynamicsVec], a: u64, axis: DynamicsVec, limit: f32) {
+    let midpoint = dyn_mul(dyn_add(p[a],p[a+2]),0.5)
+    let e = limit-dyn_dot(dyn_sub(p[a+1],midpoint),axis)
+    if e > 0.0 {
+        p[a+1] = pose_offset(p[a+1],axis,e*0.4)
+        let d = dyn_mul(axis,e*0.2)
+        p[a] = dyn_sub(p[a],d)
+        p[a+2] = dyn_sub(p[a+2],d)
+    }
+}
+
+// Constrain the knee in the hip frame and align the toe in the shin plane.
+priv fn fall_knee(mut p: [DynamicsVec], hip: u64, toe: u64, sign: f32,
+                  right: DynamicsVec, front: DynamicsVec) needs { Math } {
+    let knee = hip+1
+    let ankle = hip+2
+    let off = dyn_sub(p[knee],dyn_mul(dyn_add(p[hip],p[ankle]),0.5))
+    let side = dyn_dot(off,right)
+    let most = contact_length(dyn_sub(off,dyn_mul(right,side))).fma(0.75,0.04)
+    let e = dyn_abs(side)-most
+    if e > 0.0 {
+        let d = dyn_mul(right,if side > 0.0 { -e } else { e })
+        p[knee] = pose_offset(p[knee],d,0.4)
+        p[hip] = pose_offset(p[hip],d,-0.2)
+        p[ankle] = pose_offset(p[ankle],d,-0.2)
+    }
+    let lateral = dyn_dot(dyn_sub(p[knee],p[hip]),right)*sign
+    let over = clamp(lateral,-0.10,0.30)-lateral
+    if over != 0.0 { fall_shift(mut p,knee,hip,dyn_mul(right,sign*over*0.2)) }
+    let thigh = dyn_sub(p[knee],p[hip])
+    let shin = contact_unit(dyn_sub(p[ankle],p[knee]))
+    let ahead = contact_unit(pose_axes(contact_project(thigh,shin),2.0,contact_project(front,shin),0.3))
+    let gap = 0.075f32-dyn_dot(dyn_sub(p[toe],p[ankle]),ahead)
+    if gap > 0.0 { fall_shift(mut p,toe,ankle,dyn_mul(ahead,gap*0.5)) }
+}
+
+// Closest points on two segments. Clamp the second parameter before
+// recomputing the first so that end contacts have the correct weights.
+priv fn fall_segments(mut p: [DynamicsVec], a: u64, b: u64, c: u64, d: u64, radius: f32) needs { Math } {
+    let u = dyn_sub(p[b],p[a])
+    let v = dyn_sub(p[d],p[c])
+    let w = dyn_sub(p[a],p[c])
+    let uu = dyn_dot(u,u)+0.00000001
+    let uv = dyn_dot(u,v)
+    let vv = dyn_dot(v,v)+0.00000001
+    let uw = dyn_dot(u,w)
+    let vw = dyn_dot(v,w)
+    let det = uu.fma(vv,-(uv*uv))
+    let s = if det > 0.00000001 { dyn_sat(uv.fma(vw,-(vv*uw))/det) } else { 0.5f32 }
+    let k = dyn_sat(uv.fma(s,vw)/vv)
+    s = dyn_sat(uv.fma(k,-uw)/uu)
+    let n = dyn_sub(pose_offset(w,u,s),dyn_mul(v,k))
+    let span = std.f32.sqrt(dyn_dot(n,n))
+    if span >= radius { return }
+    if span > 0.0001 {
+        n = dyn_mul(n,1.0f32/span)
+    } else {
+        n = contact_unit(dyn_add(contact_cross(u,v),DynamicsVec { x: 0.0, y: 0.0001, z: 0.0 }))
+    }
+    let a0 = 1.0f32-s
+    let c0 = 1.0f32-k
+    let weight = k.fma(k,c0.fma(c0,a0.fma(a0,s*s)))
+    let push = (radius-span)/weight
+    p[a] = pose_offset(p[a],n,push*a0)
+    p[b] = pose_offset(p[b],n,push*s)
+    p[c] = pose_offset(p[c],n,-push*c0)
+    p[d] = pose_offset(p[d],n,-push*k)
+}
+
+priv fn fall_contacts(mut p: [DynamicsVec], arms: bool) needs { Math } {
+    fall_segments(mut p,FALL_KNL,FALL_ANL,FALL_KNR,FALL_ANR,0.125)
+    fall_segments(mut p,FALL_HIPL,FALL_KNL,FALL_KNR,FALL_ANR,0.145)
+    fall_segments(mut p,FALL_KNL,FALL_ANL,FALL_HIPR,FALL_KNR,0.145)
+    if !arms { return }
+    for side in 0u64..2u64 {
+        let el = FALL_ELL+side*3
+        fall_segments(mut p,el,el+1,FALL_PELVIS,FALL_CHEST,0.165)
+        fall_segments(mut p,el,el+1,FALL_HIPL,FALL_KNL,0.115)
+        fall_segments(mut p,el,el+1,FALL_KNL,FALL_ANL,0.115)
+        fall_segments(mut p,el,el+1,FALL_HIPR,FALL_KNR,0.115)
+        fall_segments(mut p,el,el+1,FALL_KNR,FALL_ANR,0.115)
+    }
+    fall_segments(mut p,FALL_ELL,FALL_HAL,FALL_ELR,FALL_HAR,0.09)
+}
+
+// Adjust the previous look position as well so the head turn adds no speed.
+priv fn fall_neck(mut p: [DynamicsVec], mut q: [DynamicsVec], length: f32) needs { Math } {
+    let f = fall_forward(p)
+    let d = contact_unit(dyn_sub(p[FALL_LOOK],p[FALL_HEAD]))
+    let cosine = dyn_dot(d,f)
+    if cosine > 0.139 { return }
+    let side = dyn_sub(d,dyn_mul(f,cosine))
+    if contact_length(side) < 0.05 {
+        side = contact_unit(dyn_sub(p[FALL_SHR],p[FALL_SHL]))
+    }
+    let aim = pose_axes(f,0.139,contact_unit(side),0.990)
+    let delta = dyn_sub(pose_offset(p[FALL_HEAD],aim,length),p[FALL_LOOK])
+    p[FALL_LOOK] = dyn_add(p[FALL_LOOK],delta)
+    q[FALL_LOOK] = dyn_add(q[FALL_LOOK],delta)
+}
+
+priv fn fall_solve(mut p: [DynamicsVec], mut q: [DynamicsVec], links: [FallLink],
+                   length: [f32], posture: FallPosture) needs { Math } {
+    let before = fall_motion(p,q)
+    let left = fall_leg(posture,0)
+    let right = fall_leg(posture,1)
+    // All corrections are immediately visible to subsequent constraints.
+    for pass in 0u64..9u64 {
+        fall_bones(mut p,links,length,false)
+        let up = dyn_sub(p[FALL_CHEST],p[FALL_PELVIS])
+        let f = contact_unit(contact_cross(up,dyn_sub(p[FALL_HIPR],p[FALL_HIPL])))
+        let back = dyn_mul(fall_forward(p),-1.0)
+        fall_hinge(mut p,FALL_HIPL,f,0.01)
+        fall_hinge(mut p,FALL_HIPR,f,0.01)
+        fall_hinge(mut p,FALL_SHL,back,-0.04)
+        fall_hinge(mut p,FALL_SHR,back,-0.04)
+        for side in 0u64..2u64 {
+            let hip = FALL_HIPL+side*3
+            let e = -0.17f32-dyn_dot(dyn_sub(p[hip+1],p[hip]),f)
+            if e > 0.0 { fall_shift(mut p,hip+1,FALL_PELVIS,dyn_mul(f,e*0.4)) }
+        }
+        fall_spacing(mut p,left,right,length)
+        let lateral = contact_unit(dyn_sub(p[FALL_HIPR],p[FALL_HIPL]))
+        fall_knee(mut p,FALL_HIPL,FALL_TOEL,-1.0,lateral,f)
+        fall_knee(mut p,FALL_HIPR,FALL_TOER,1.0,lateral,f)
+        fall_contacts(mut p,(pass & 1) != 0)
+    }
+    fall_neck(mut p,mut q,length[3])
+    for pass in 0u64..6u64 { fall_bones(mut p,links,length,true) }
+    fall_neck(mut p,mut q,length[3])
+    let after = fall_motion(p,q)
+    if after.energy > before.energy {
+        let scale = Math.sqrt(before.energy/after.energy)
+        for i in 0u64..FALL_N {
+            let relative = dyn_sub(dyn_sub(p[i],q[i]),after.drift)
+            q[i] = dyn_sub(dyn_sub(p[i],after.drift),dyn_mul(relative,scale))
+        }
+    }
+}
+
+@export("grid_fall_constraints")
+pub fn fall_constraints(mut p: [DynamicsVec], mut q: [DynamicsVec], links: [FallLink],
+                        length: [f32], posture: FallPosture) needs { Math } {
+    assert p.len() == FALL_N && q.len() == FALL_N
+    assert links.len() == 33 && length.len() == 33
+    fall_solve(mut p,mut q,links,length,posture)
+}
+
+test "parallel touching limbs use a finite fallback direction" {
+    provide { Math } {
+        let p = [DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }; 4]
+        fall_segments(mut p,0,1,2,3,0.12)
+        assert p[0].y > 0.0 && p[2].y < 0.0
+        assert dyn_abs(p[0].y+p[1].y+p[2].y+p[3].y) < 0.000001
+    }
+}
+
+test "equal leg strengths choose the left leg first" {
+    let pose = FallPosture { flat: 0.0, held: 1.0, stoop: 0.0, weak: [1.0; 2],
+                            reach: [1.0; 2], opening: [1.0; 2], back: true }
+    let left = fall_leg(pose,0)
+    let right = fall_leg(pose,1)
+    assert left.span == 0.80 && dyn_abs(right.span-0.98) < 0.000001
+    assert left.chest == 0.82 && left.chest == right.chest
+}

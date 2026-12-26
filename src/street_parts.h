@@ -1,6 +1,7 @@
 // Street furniture seen from close by. Drafted by DeepSeek V4.1 Flash, one function a piece: metres, +x ahead, ground at 0.
 #pragma once
 static void dsMailbox(MB &m) {
+  if (NightMesh::append<grid_placed_dsMailbox>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng rng(2002);
 
@@ -328,6 +329,7 @@ static void dsMailbox(MB &m) {
     m.X = X0;
 }
 static void dsPayphone(MB &m) {
+  if (NightMesh::append<grid_placed_dsPayphone>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng rng(2002);
 
@@ -754,6 +756,7 @@ static void dsPayphone(MB &m) {
 }
 static void dsDumpster(MB &m, unsigned paint)
 {
+  if (NightMesh::append<grid_placed_dsDumpster>(m, 123u, paint)) return;
     const mat4 X0 = m.X;
     Rng rng(7411);
 
@@ -1272,6 +1275,7 @@ static void dsDumpster(MB &m, unsigned paint)
     m.X = X0;
 }
 static void dsMeter(MB &m) {
+  if (NightMesh::append<grid_placed_dsMeter>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(0x4d4554);
 
@@ -1622,6 +1626,7 @@ static void dsMeter(MB &m) {
     m.X = X0;
 }
 static void dsNewsstand(MB &m) {
+  if (NightMesh::append<grid_placed_dsNewsstand>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(20020517);
 
@@ -2224,6 +2229,7 @@ static void dsNewsstand(MB &m) {
     m.X = X0;
 }
 static void dsWaterTower(MB &m) {
+  if (NightMesh::append<grid_placed_dsWaterTower>(m, 123u)) return;
     const mat4 X0 = m.X;
     Rng r(0x7A11);
     auto reset = [&]() { m.X = X0; };
@@ -2616,6 +2622,7 @@ static void dsWaterTower(MB &m) {
 }
 // Drafted by Gemini 4 Helium High and DeepSeek.
 static void dsTreeStumpG(MB &m, unsigned seed) {
+  if (NightMesh::append<grid_placed_dsTreeStumpG>(m, uint32_t(seed))) return;
     const mat4 X0 = m.X;
     Rng r(seed);
 
@@ -3054,6 +3061,7 @@ static void dsTreeStumpG(MB &m, unsigned seed) {
     m.X = X0;
 }
 static void dsParkBenchOld(MB &m, unsigned seed) {
+  if (NightMesh::append<grid_placed_dsParkBenchOld>(m, uint32_t(seed))) return;
   const mat4 X0 = m.X;
   Rng r(seed);
 
@@ -3518,6 +3526,7 @@ static void dsParkBenchOld(MB &m, unsigned seed) {
   m.X = X0;
 }
 static void dsFenceBroken(MB &m, unsigned seed) {
+  if (NightMesh::append<grid_placed_dsFenceBroken>(m, uint32_t(seed))) return;
     const mat4 X0 = m.X;
     Rng r(seed);
 
@@ -3908,6 +3917,7 @@ static void dsFenceBroken(MB &m, unsigned seed) {
     m.X = X0;
 }
 static void dsRoadBlock(MB &m, unsigned seed) {
+  if (NightMesh::append<grid_placed_dsRoadBlock>(m, uint32_t(seed))) return;
     Rng r(seed);
     const mat4 X0 = m.X;
 
@@ -4005,6 +4015,7 @@ static void dsRoadBlock(MB &m, unsigned seed) {
     m.X = X0;
 }
 static void dsFirewood(MB &m, unsigned seed) {
+  if (NightMesh::append<grid_placed_dsFirewood>(m, uint32_t(seed))) return;
   const mat4 X0 = m.X;
   Rng r(seed);
 

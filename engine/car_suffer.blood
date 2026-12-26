@@ -1,0 +1,120 @@
+namespace gridlock
+
+// The shell axes describe the contact frame at the start of the tick.
+// The vehicle position already includes the solver's separating motion.
+@derive(Copy) @repr(C) pub struct CarImpactFrame {
+    origin: DynamicsVec, front: DynamicsVec, up: DynamicsVec, side: DynamicsVec
+    contact: DynamicsVec, away: DynamicsVec, lo: DynamicsVec, hi: DynamicsVec
+    velocity: DynamicsVec, sliding: DynamicsVec, position: DynamicsVec
+    work: f32, bang: f32, slide: f32, mass: f32, health: f32
+    hit_time: f32, hit_speed: f32, crush_time: f32, sound_time: f32
+    kind: i32, car: bool, player: bool, wrecked: bool, soft: bool
+}
+@derive(Copy) @repr(C) pub struct CarImpactEdge {
+    point: DynamicsVec, sparks: DynamicsVec, dust: DynamicsVec, fragments: DynamicsVec
+}
+@repr(C) pub struct CarImpactEffects {
+    damage: bool, health: f32, reset: bool, hit_speed: f32
+    announce: bool, check_wall: bool, normal: DynamicsVec
+    heavy: bool, volume: f32, pitch: f32, sound_hold: f32
+    edges: [CarImpactEdge;2], spark_count: i32, dust: f32, scatter: f32
+    pane: i32, kick: DynamicsVec
+    scrape_count: i32, scrape_velocity: DynamicsVec, scrape_volume: f32, scrape_hold: f32, scrape_chance: f32
+    shed: bool, strength: f32, outward: DynamicsVec
+}
+
+priv fn suffer_health(kind: i32, health: f32, work: f32) -> f32 {
+    let factor = if kind == VK_BUS || kind == VK_TRUCK { 0.55f32 } else { 1.0f32 }
+    maxf(0.0,(-work/760.0).fma(factor,health))
+}
+
+priv fn suffer_impact(mut out: CarImpactEffects, f: CarImpactFrame) needs { Math } {
+    out.announce = true
+    out.check_wall = f.bang > 21.0 && f.player && dyn_abs(f.away.y) < 0.25
+    if out.check_wall { out.normal = contact_unit(ped_flat(f.away)) }
+    if f.sound_time <= 0.0 {
+        out.heavy = f.bang > 5.0
+        out.volume = if out.heavy { dyn_sat(f.bang/24.0).fma(0.85,0.35) }
+                     else { f.bang.fma(0.09,0.15) }
+        out.pitch = if f.mass > 4000.0 { 0.78 } else { 1.0 }
+        out.sound_hold = 0.16
+    }
+    if f.bang <= 4.0 { return }
+
+    // Expose sparks and dust at the two ends of the contact patch.
+    // On a flank the limits run nose to tail, otherwise left to right.
+    let side = dyn_dot(f.away,f.side)
+    let flank = dyn_abs(side) > 0.7
+    let delta = dyn_sub(f.contact,f.origin)
+    let axis = if flank { f.front } else { f.side }
+    let base = dyn_add(f.velocity,dyn_mul(f.away,f.bang*0.8))
+    out.spark_count = (3.0f32+f.bang).to_i32()
+    out.dust = dyn_sat(f.bang/18.0)
+    if f.car && f.bang > 5.5 { out.scatter = f.bang*0.8 }
+    for i in 0u64..2u64 {
+        let extent = if i == 0 { f.lo } else { f.hi }
+        let sign = if i == 0 { -1.0f32 } else { 1.0f32 }
+        let x = if flank { extent.x+sign*0.10 } else { dyn_dot(delta,f.front) }
+        let z = if flank { dyn_dot(delta,f.side) } else { extent.z+sign*0.10 }
+        let y = time_mix(f.lo.y,f.hi.y,0.6)
+        let at = dyn_add(f.origin,dyn_mul(f.front,x))
+        at = dyn_add(at,dyn_mul(f.up,y))
+        at = dyn_add(at,dyn_mul(f.side,z))
+        let q = dyn_mul(axis,sign*f.bang.fma(0.13,1.0))
+        let sparks = dyn_add(dyn_mul(base,0.6),dyn_mul(q,1.6))
+        let dust = dyn_add(dyn_mul(base,0.25),dyn_mul(q,0.5))
+        out.edges[i] = CarImpactEdge {
+            point:dyn_add(at,dyn_mul(f.away,0.1)),
+            sparks:dyn_add(sparks,dyn_mul(f.away,f.bang*0.2)),
+            dust:dyn_add(dust,dyn_mul(f.away,0.5)),
+            fragments:dyn_add(dyn_mul(base,0.5),q)
+        }
+    }
+    if f.kind == VK_BUS && f.bang > 13.0 && flank {
+        out.pane = PART_SIDE_GLASS.to_i32()
+        if side < 0.0 { out.pane += 1 }
+        out.kick = dyn_mul(f.away,-1.0)
+    }
+}
+
+// The host supplies a fresh zeroed result. The scrape is conditional:
+// glass breakage can claim the shared sound timer before it is played.
+@export("grid_car_suffer")
+pub fn car_suffer(mut out: CarImpactEffects, f: CarImpactFrame) needs { Math } {
+    out.damage = f.work > 0.02 && !f.wrecked
+    if out.damage { out.health = suffer_health(f.kind,f.health,f.work) }
+
+    let age = f.hit_time
+    let speed = f.hit_speed
+    if f.bang > 1.6 {
+        let fresh = age > 0.3
+        if f.bang > 2.4 && fresh { suffer_impact(mut out,f) }
+        if fresh { speed = f.bang }
+        else if f.bang > 2.4 { speed = maxf(speed,f.bang) }
+        age = 0.0
+        out.reset = true
+        out.hit_speed = speed
+    }
+    if f.slide > 2.6 {
+        let k = dyn_sat(f.slide/18.0)
+        out.scrape_velocity = dyn_mul(f.sliding,0.75)
+        out.scrape_count = 3+(k*14.0).to_i32()
+        out.scrape_chance = 0.35
+        out.scrape_volume = k.fma(0.5,0.22)
+        out.scrape_hold = 0.035
+    }
+    out.shed = f.soft && (f.work > 0.05 || f.crush_time < 0.3)
+    if out.shed {
+        out.strength = maxf(f.bang,if age < 0.2 { speed } else { 0.0 })
+        let centre = f.position
+        centre.y += 0.8
+        out.outward = dyn_mul(contact_unit(dyn_sub(centre,f.contact)),-2.0)
+        out.outward.y += 1.5
+    }
+}
+
+test "heavy bodies lose less health but can still be destroyed" {
+    assert suffer_health(VK_BUS,1.0,760.0) == 1.0f32-0.55
+    assert suffer_health(VK_TRUCK,1.0,1520.0) == 0.0
+    assert suffer_health(0,0.5,380.0) == 0.0
+}

@@ -481,39 +481,32 @@ struct Chart {
   float wayT = 9;
   vec3 wayTo{1e9f, 0, 0}, wayAsk{1e9f, 0, 0};
   size_t wayAt = 0;
+  std::vector<gridlock_MapPoint> routeScratch;
   void routing(float dt, vec3 from, vec3 head) {
-    bool on = gDash.goalOn || gDash.pinOn;
-    vec3 to = gDash.goalOn ? gDash.goal : gDash.pin;
-    wayT += dt;
     if (job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
       way = job.get();
       wayTo = wayAsk;
       wayAt = 0;
     }
-    if (!on) {
+    const auto position = [](vec3 p) { return gridlock_MapPosition{p.x, p.y, p.z}; };
+    const gridlock_MapIntent intent{position(from), position(gDash.goal), position(gDash.pin), position(wayTo),
+        dt, gDash.goalOn, gDash.pinOn, job.valid(), hero.riding()};
+    gridlock_MapRoute state{wayAt, wayT, false, false, {}, 0};
+    routeScratch.clear();
+    routeScratch.reserve(way.size());
+    for (const auto &point : way) routeScratch.push_back({point.x, point.z});
+    gridlock_MapPoint empty{};
+    bloodCall<grid_map_route>(&state, &intent, routeScratch.empty() ? &empty : routeScratch.data(), routeScratch.size());
+    wayAt = state.at;
+    wayT = state.age;
+    if (!state.active) {
       way.clear();
       rn = 0;
       wayTo.x = 1e9f;
-      wayT = 9;
       return;
     }
-    float off = 0;
-    if (way.size() > 1) {
-      float best = 1e18f;
-      size_t at = wayAt;
-      for (size_t i = wayAt; i + 1 < way.size() && i < wayAt + 24; i++) {
-        vec3 e = flat(way[i + 1] - way[i]), d = flat(from - way[i]);
-        float t = sat(dot(d, e) / std::max(1e-3f, dot(e, e))), q = len(d - e * t);
-        if (q < best) {
-          best = q;
-          at = i;
-        }
-      }
-      wayAt = at;
-      off = best;
-    }
-    if (!job.valid() && (len(to - wayTo) > 4 || wayT > 1.6f || (off > 30 && wayT > .5f))) {
-      wayT = 0;
+    if (state.request) {
+      const vec3 to{state.target.x, state.target.y, state.target.z};
       wayAsk = to;
       job = std::async(std::launch::async, [from, to, head] {
         auto w = gMap.route(from, to, head);
@@ -529,18 +522,9 @@ struct Chart {
       });
     }
     std::vector<vec2> p;
-    if (len(flat(to - from)) > 14 && way.size() > 1) {
-      for (size_t i = wayAt + 1; i < way.size(); i++) p.push_back({way[i].x, way[i].z});
-      vec2 me{from.x, from.z};
-      if (!p.empty() && len(p[0] - me) > 1) p.insert(p.begin(), me);
-      std::vector<vec2> q;
-      for (vec2 v : p)
-        if (q.empty() || len(v - q.back()) > 2.5f) q.push_back(v);
-      p.swap(q);
-      float L = 0, straight = len(flat(to - from));
-      for (size_t i = 0; i + 1 < p.size(); i++) L += len(p[i + 1] - p[i]);
-      if (!hero.riding() && straight < 130 && L > 2 * straight) p = {me, {to.x, to.z}};
-    }  // on foot nobody walks round the block for the traffic's sake
+    if (state.count > routeScratch.size()) std::abort();
+    p.reserve(state.count);
+    for (size_t i = 0; i < state.count; ++i) p.push_back({routeScratch[i].x, routeScratch[i].z});
     vb.clear();
     if (p.size() > 1) {
       band(p, 3.4f, 3.1f, Ink::C(0x1b1403));
@@ -588,24 +572,26 @@ struct Chart {
     }
   }
   float zoom = 150, lead = 0;
+  std::vector<gridlock_MapRadarMark> radarMarks;
+  std::vector<gridlock_MapRadarDraw> radarDraws;
   double clock = 0;
   // The round window at the lower left: up is where the camera looks.
   void radar(const Snap &s, const View &v, float dt, float cx, float cy, float r, float a) {
     clock += dt;
     const float t = (float)clock;
     float sp = len(flat(s.vel));
-    bool ride = s.mode == PM_CAR || s.mode == PM_BIKE;
-    zoom = damp(zoom, ride ? 135 + 4.2f * sp : s.mode == PM_BOARD ? 105 + 3 * sp : 90 + 3 * sp, 1.6f, dt);
-    lead = damp(lead, ride ? .34f : .12f, 2, dt);
+    static_assert(PM_FOOT == 0 && PM_BOARD == 1 && PM_CAR == 2 && PM_BIKE == 3);
     vec3 f = v.at - v.eye;
-    float yaw = atan2f(f.z, f.x);
-    vec3 to = flat(f);
-    routing(dt, s.pos, sp > 3 ? norm(flat(s.vel)) : norm(to));
+    gridlock_MapRadar radarView{zoom, lead, 0, false};
+    bloodCall<grid_map_radar>(&radarView, s.mode, dt, sp, f.x, f.z);
+    zoom = radarView.zoom;
+    lead = radarView.lead;
+    routing(dt, s.pos, radarView.moving ? norm(flat(s.vel)) : norm(flat(f)));
     Eye e;
     e.k = r / zoom;
-    e.a = -PI / 2 - yaw;
+    e.a = -PI / 2 - radarView.yaw;
     e.mid = {cx, cy};
-    vec2 fw{cosf(yaw), sinf(yaw)};
+    const vec2 fw{cosf(radarView.yaw), sinf(radarView.yaw)};
     e.at = vec2{s.pos.x, s.pos.z} + fw * (lead * zoom);
     if (a < .02f) return;
     ink.shade(cx - r - 5, cy - r - 2, 2 * r + 10, 2 * r + 12, r + 6, 9, Ink::C(0, .45f));
@@ -627,29 +613,36 @@ struct Chart {
     ink.ring(cx, cy, r - 1, 5, Ink::C(0, .20f));
     ink.ring(cx, cy, r + 2.2f, 4.6f, Ink::C(Ink::NIGHT));
     ink.ring(cx, cy, r + 3.4f, 1.3f, Ink::C(Ink::CAB, .95f));
-    auto show = [&](const Blip &b, bool rim, float sz) {
-      vec2 q = e.to({b.p.x, b.p.z}), d = q - e.mid;
-      float L = len(d), R_ = r - sz * .34f;
-      if (L > R_) {
-        if (!rim) return;
-        q = e.mid + d * (R_ / L);
-      }
-      blip(q.x, q.y, b, t, sz * (L > R_ ? .88f : 1), L > R_ ? 0 : b.p.y - s.pos.y);
+    static_assert(BI_DOT == 0 && BI_COP == 3);
+    // The source index in each emitted draw addresses this exact staging order.
+    radarMarks.clear();
+    radarMarks.reserve(fixed.size() + gDash.blips.size() + 2);
+    auto project = [&](vec3 p, int kind, int icon, bool edge) {
+      const auto q = e.to({p.x, p.z});
+      radarMarks.push_back({q.x, q.y, p.x - s.pos.x, p.z - s.pos.z, p.y - s.pos.y, kind, icon, edge});
     };
-    for (auto &b : fixed)
-      if (len(flat(b.p - s.pos)) < zoom * 1.5f) show(b, b.edge, 15);
-    for (auto &b : gDash.blips)
-      if (b.icon != BI_COP) show(b, b.edge, b.icon == BI_DOT ? 13 : 16);
-    for (auto &b : gDash.blips)
-      if (b.icon == BI_COP) show(b, b.edge, 14);
-    if (gDash.pinOn) {
-      vec2 q = e.to({gDash.pin.x, gDash.pin.z}), d = q - e.mid;
-      if (len(d) > r - 5) q = e.mid + d * ((r - 5) / len(d));
-      Ink::Fx k;
-      k.ol = 1.8f;
-      ink.icon(IC_PIN, q.x, q.y - 7, 20, Ink::C(0xff5fa8), k);
+    for (const auto &b : fixed) project(b.p, 0, b.icon, b.edge);
+    for (const auto &b : gDash.blips) project(b.p, 1, b.icon, b.edge);
+    if (gDash.pinOn) project(gDash.pin, 2, 0, true);
+    if (gDash.goalOn) project(gDash.goal, 3, BI_GOAL, true);
+    if (!radarMarks.empty()) {
+      radarDraws.resize(radarMarks.size());
+      const auto count = bloodCall<grid_map_blips>(cx, cy, r, zoom, radarMarks.data(), radarMarks.size(),
+          radarDraws.data(), radarDraws.size());
+      if (count > radarDraws.size()) std::abort();
+      for (size_t i = 0; i < count; ++i) {
+        const auto &d = radarDraws[i];
+        if (d.index >= radarMarks.size()) std::abort();
+        const int kind = radarMarks[d.index].kind;
+        if (kind == 2) {
+          Ink::Fx k;
+          k.ol = 1.8f;
+          ink.icon(IC_PIN, d.x, d.y - 7, d.size, Ink::C(0xff5fa8), k);
+        } else if (kind == 3) {
+          blip(d.x, d.y, {gDash.goal, 0xffc531, BI_GOAL, true, nullptr}, t, d.size, d.elevation);
+        } else blip(d.x, d.y, mapMark(d.index), t, d.size, d.elevation);
+      }
     }
-    if (gDash.goalOn) show({gDash.goal, 0xffc531, BI_GOAL, true, nullptr}, true, 18);
     vec2 n_ = norm(vec2{-cosf(-PI / 2 - e.a), sinf(-PI / 2 - e.a)});
     float na = -PI / 2 + e.a;
     n_ = {cosf(na), sinf(na)};
@@ -693,63 +686,53 @@ struct Chart {
   // Returns true when a sound should tick.
   bool choose = false;  // a click picks the place to start from (3) instead of setting a pin
   vec3 chosen;
+  std::vector<gridlock_MapMarker> markScratch;
+  gridlock_MapFocus focus() {
+    const gridlock_MapCursor c{look.x, look.y, mag, ink.W, ink.H, cur.x, cur.y,
+        gDash.pin.x, gDash.pin.z, gDash.pinOn, choose};
+    markScratch.clear();
+    markScratch.reserve(fixed.size() + gDash.blips.size());
+    for (const auto &b : fixed) markScratch.push_back({b.p.x, b.p.z, b.name != nullptr, false, 0, 0, false});
+    for (const auto &b : gDash.blips) markScratch.push_back({b.p.x, b.p.z, b.name != nullptr, b.icon == BI_COP, 0, 0, false});
+    gridlock_MapMarker empty{};
+    return bloodCall<grid_map_focus>(&c, markScratch.empty() ? &empty : markScratch.data(), markScratch.size());
+  }
+  const Blip &mapMark(size_t i) const {
+    return i < fixed.size() ? fixed[i] : gDash.blips[i - fixed.size()];
+  }
   int steer(float dt, vec2 mv, float zm, float wheel, vec2 mouse, bool mouseMoved, bool press, bool click, bool ok) {
-    openT += dt;
-    flashT += dt;
-    int snd_ = 0;
-    magTo = clampf(magTo * expf(zm * 1.7f * dt + wheel * .12f), least(), 2.4f);
-    if (mouseMoved) cur = mouse;
-    vec2 before = view().back(cur);
-    mag = damp(mag, magTo, 12, dt);
-    vec2 after = view().back(cur);
-    if (openT > .4f) look = look + (before - after);  // zooms about the cursor
-    if (len(mv) > 0) {
-      look = look + mv * (dt * 620 / mag);
+    gridlock_ChartPosition state{
+        look.x, look.y, cur.x, cur.y, mag, magTo, openT, flashT,
+        grabAt.x, grabAt.y, grabLook.x, grabLook.y, drag, moved};
+    const gridlock_ChartMotion motion{
+        dt, mv.x, mv.y, zm, wheel, mouse.x, mouse.y, ink.W, ink.H,
+        MAP_X0, MAP_X1, MAP_Z0, MAP_Z1, mouseMoved, press, click, ok};
+    const bool pick = bloodCall<grid_chart_move>(&state, &motion);
+    look = {state.x, state.z};
+    cur = {state.cx, state.cy};
+    mag = state.mag;
+    magTo = state.target;
+    openT = state.opened;
+    flashT = state.flash;
+    grabAt = {state.grab_x, state.grab_y};
+    grabLook = {state.origin_x, state.origin_z};
+    drag = state.drag;
+    moved = state.moved;
+    if (!pick) return 0;
+    const auto selection = focus();
+    if (selection.action == 3) {
+      chosen = {selection.x, 0, selection.z};
+      return selection.action;
     }
-    if (press && !drag) {
-      drag = true;
-      moved = false;
-      grabAt = cur;
-      grabLook = look;
-    }
-    if (!press) drag = false;
-    if (drag) {
-      if (len(cur - grabAt) > 5) moved = true;
-      if (moved) look = grabLook - (cur - grabAt) * (1 / mag);
-    }
-    float hx = ink.W * .5f / mag, hz = ink.H * .5f / mag, x0 = MAP_X0 - 130, x1 = MAP_X1 + 130, z0 = MAP_Z0 - 30, z1 = MAP_Z1 + 30;
-    look.x = x1 - x0 < 2 * hx ? (x0 + x1) * .5f : clampf(look.x, x0 + hx, x1 - hx);
-    look.y = z1 - z0 < 2 * hz ? (z0 + z1) * .5f : clampf(look.y, z0 + hz, z1 - hz);
-    if ((click && !moved) || ok) {
-      vec2 w = view().back(cur);
-      if (choose) return chosen = {w.x, 0, w.y}, 3;
-      if (gDash.pinOn && len(view().to({gDash.pin.x, gDash.pin.z}) - cur) < 16) {
-        gDash.pinOn = false;
-        flash = "PIN REMOVED";
-        snd_ = 2;
-      } else {
-        vec3 p{w.x, 0, w.y};
-        float bd = 15;
-        auto near = [&](const Blip &b) {
-          float d = len(view().to({b.p.x, b.p.z}) - cur);
-          if (d < bd) {
-            bd = d;
-            p = b.p;
-          }
-        };
-        for (auto &b : fixed) near(b);
-        for (auto &b : gDash.blips)
-          if (b.icon != BI_COP) near(b);
-        p.y = std::max(0.f, W.ground(p.x, p.z, 200).y);
-        gDash.pin = p;
-        gDash.pinOn = true;
-        flash = "PIN SET";
-        snd_ = 1;
-      }
-      flashT = 0;
-      wayT = 9;
-    }
-    return snd_;
+    gDash.pinOn = selection.action == 1;
+    if (gDash.pinOn) {
+      const float y = W.ground(selection.x, selection.z, 200).y;
+      gDash.pin = {selection.x, std::max(0.f, y), selection.z};
+      flash = "PIN SET";
+    } else flash = "PIN REMOVED";
+    flashT = 0;
+    wayT = 9;
+    return selection.action;
   }
   Eye view() const {
     Eye e;
@@ -860,21 +843,18 @@ struct Chart {
       ink.disc(q.x, q.y, gDash.searchR * k, Ink::C(0xff4b3a, .13f));
       ink.ring(q.x, q.y, gDash.searchR * k, 2, Ink::C(fmodf(t, 1) < .5f ? 0xff4b3a : 0x4b86ff, .9f));
     }
-    const Blip *hover = nullptr;
-    float hd = 13;
-    auto show = [&](const Blip &b, float z) {
-      vec2 q = eye.to({b.p.x, b.p.z});
-      if (q.x < -20 || q.y < -20 || q.x > W_ + 20 || q.y > H + 20) return;
-      blip(q.x, q.y, b, t, z);
-      float d = len(q - cur);
-      if (b.name && d < hd) {
-        hd = d;
-        hover = &b;
-      }
-    };
-    for (auto &b : fixed) show(b, 18);
-    for (auto &b : gDash.blips) show(b, 18);
-    if (gDash.goalOn) show({gDash.goal, 0xffc531, BI_GOAL, true, nullptr}, 21);
+    const auto selection = focus();
+    const Blip *hover = selection.hover >= 0 && size_t(selection.hover) < markScratch.size()
+        ? &mapMark(size_t(selection.hover)) : nullptr;
+    for (size_t i = 0; i < markScratch.size(); ++i) {
+      const auto &m = markScratch[i];
+      if (m.visible) blip(m.px, m.py, mapMark(i), t, 18);
+    }
+    if (gDash.goalOn) {
+      const vec2 q = eye.to({gDash.goal.x, gDash.goal.z});
+      if (!(q.x < -20 || q.y < -20 || q.x > W_ + 20 || q.y > H + 20))
+        blip(q.x, q.y, {gDash.goal, 0xffc531, BI_GOAL, true, nullptr}, t, 21);
+    }
     if (gDash.pinOn) {
       vec2 q = eye.to({gDash.pin.x, gDash.pin.z});
       Ink::Fx f;
@@ -935,7 +915,7 @@ struct Chart {
       const char *k, *d;
     };
     for (auto &e :
-         {K{"W A S D", "Move"}, K{"Q E", "Zoom"}, K{"ENTER", choose ? "Start here" : gDash.pinOn && len(eye.to({gDash.pin.x, gDash.pin.z}) - cur) < 16 ? "Remove pin" : "Set a pin"},
+         {K{"W A S D", "Move"}, K{"Q E", "Zoom"}, K{"ENTER", selection.action == 3 ? "Start here" : selection.action == 2 ? "Remove pin" : "Set a pin"},
           K{"R", "Find me"}, K{"M", "Back"}}) {
       x += ink.keys(x, y, e.k, 13) + 8;
       ink.text(FN_BODY, 16, x, y, Ink::C(Ink::PAPER), e.d);

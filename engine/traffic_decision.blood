@@ -1,0 +1,208 @@
+namespace gridlock
+
+// The host selects nearby objects in spatial hash order. Geometry comes from
+// the tick snapshot, but stopped and quiet are live at each driver's turn.
+@derive(Copy) @repr(C) pub struct TrafficObject {
+    p: DynamicsVec, d: DynamicsVec, v: DynamicsVec
+    hx: f32, hz: f32, who: i32, stopped: i32, quiet: i32
+}
+@derive(Copy) @repr(C) pub struct TrafficLook { p: DynamicsVec, d: DynamicsVec }
+@derive(Copy) @repr(C) pub struct TrafficView {
+    p: DynamicsVec, d: DynamicsVec
+    hx: f32, hz: f32, nose: f32, lag: f32, speed: f32, offset: f32, stride: f32
+    two: bool
+}
+@derive(Copy) @repr(C) pub struct TrafficAvoid {
+    target: f32, mind: f32, wait: f32, gap: f32, middle: f32, curb: f32
+    left: bool, right: bool, opposed: bool, crossable: bool, stopping: bool, blocked: bool
+}
+@derive(Copy) @repr(C) pub struct TrafficShift {
+    p: DynamicsVec, d: DynamicsVec
+    side: f32, rear: f32, lane_gap: f32, object_gap: f32, lead: f32, ahead: f32, other: f32
+    accel: f32, head: f32, rest: f32, gain: f32, foe: bool
+}
+@derive(Copy) struct TrafficHit { gap:f32, speed:f32, who:i32, stopped:bool, quiet:bool }
+
+priv fn probe_offset(x: f32, a: TrafficView, delta: f32, rate: f32, turn: f32) -> f32 needs { Math } {
+    let fraction = 1.0-Math.exp(-rate*a.speed.fma(-0.18,x))
+    let progress = traffic_flow_max(0.0,traffic_flow_min(fraction,(x-0.3)*turn))
+    delta.fma(progress,a.offset)
+}
+
+// For a box, sample the long axis and the four corners. Pedestrians instead
+// contribute successive positions, spaced by 0.8 seconds along their motion.
+priv fn probe_centre(o: TrafficObject, n: i32, k: i32, r: f32) -> DynamicsVec {
+    if o.who>=2000 { return dyn_add(o.p,dyn_mul(o.v,k.to_f32()*0.8)) }
+    if k>=n {
+        let x = if (k & 1)!=0 { o.hx-r } else { r-o.hx }
+        let z = if k-n<2 { o.hz-r } else { r-o.hz }
+        return dyn_add(dyn_add(o.p,dyn_mul(o.d,x)),dyn_mul(move_side(o.d),z))
+    }
+    if n==1 { return o.p }
+    let fraction = 2.0*k.to_f32()/(n-1).to_f32()-1.0
+    dyn_add(o.p,dyn_mul(o.d,(o.hx-o.hz)*fraction))
+}
+
+priv fn probe_distance(p: DynamicsVec, q: DynamicsVec) -> f32 {
+    let x = p.x-q.x
+    let z = p.z-q.z
+    x.fma(x,z*z)
+}
+
+priv fn traffic_probe(a: TrafficView, target: f32, margin: f32, objects: [TrafficObject],
+                      path: [TrafficLook]) -> TrafficHit needs { Math } {
+    let hit = TrafficHit {gap:TRAFFIC_FLOW_INF,speed:0.0,who:-1,stopped:false,quiet:false}
+    let delta = target-a.offset
+    let angle = traffic_lerp(0.85,0.36,smooth(2.5,7.0,a.speed))
+    let turn = if traffic_flow_abs(delta)<0.05 { 99.0f32 } else { angle/traffic_flow_abs(delta) }
+    let rate = (if a.two { 3.0f32 } else { 2.0f32 })/traffic_flow_max(a.speed,0.5)
+    for i in 0u64..objects.len() {
+        let o = objects[i]
+        let big = o.hx+a.hz+traffic_flow_abs(target)+3.5
+        let close = false
+        for j in 0u64..path.len() {
+            if probe_distance(o.p,path[j].p)<big*big {
+                close = true
+                break
+            }
+        }
+        if !close { continue }
+        let walks = o.who>=2000
+        let n = if walks { 2i32 } else { clamp(o.hx/o.hz+0.6,1.0,5.0).to_i32() }
+        let count = if n>1 { n+4 } else { n }
+        for k in 0i32..count {
+            let r = if k>=n { 0.06f32 } else { o.hz }
+            let radius = r+a.hz+(if walks { margin+0.22 } else { margin })
+            let centre = probe_centre(o,n,k,r)
+            let best = 0u64
+            let distance = TRAFFIC_FLOW_INF
+            for j in 0u64..path.len() {
+                let d = probe_distance(centre,path[j].p)
+                if d<distance {
+                    distance = d
+                    best = j
+                }
+            }
+            let pose = path[best]
+            let e = dyn_sub(centre,pose.p)
+            if traffic_flow_abs(e.y)>2.6 { continue }
+            let x = best.to_f32().fma(a.stride,dyn_dot(e,pose.d))
+            if x<a.nose-0.4 || (best+1==path.len() && x>best.to_f32().fma(a.stride,1.5)) { continue }
+            let z = (-e.x).fma(pose.d.z,e.z*pose.d.x)
+            let at_front = traffic_flow_abs(z-probe_offset(x,a,delta,rate,turn))
+            let at_rear = traffic_flow_abs(z-probe_offset(x-a.lag,a,delta,rate,turn))
+            let deviation = traffic_flow_min(at_front,at_rear)
+            if deviation>radius { continue }
+            let q = clamp((deviation-a.hz)/r,0.0,1.0)
+            let gap = (-r).fma(Math.sqrt((-q).fma(q,1.0)),x)-a.nose
+            if gap<hit.gap {
+                hit = TrafficHit {gap:gap,speed:dyn_dot(o.v,pose.d),who:o.who,stopped:o.stopped!=0,quiet:o.quiet!=0}
+            }
+        }
+    }
+    hit
+}
+
+priv fn traffic_beside(a: TrafficView, target: f32, objects: [TrafficObject]) -> bool {
+    let right = dyn_mul(move_side(a.d),if target>a.offset { 1.0 } else { -1.0 })
+    let reach = a.hz+traffic_flow_min(0.9,traffic_flow_abs(target-a.offset))+0.12
+    for i in 0u64..objects.len() {
+        let o = objects[i]
+        let d = dyn_sub(o.p,a.p)
+        let z = dyn_dot(d,right)
+        if traffic_flow_abs(d.y)>2.5 || z<=0.0 { continue }
+        let cx = traffic_flow_abs(dyn_dot(o.d,a.d))
+        let cz = traffic_flow_abs(dyn_dot(o.d,right))
+        let width = o.hz.fma(cx,o.hx*cz)
+        let length = o.hz.fma(cz,o.hx.fma(cx,a.hx+0.5))
+        if z-width<reach && traffic_flow_abs(dyn_dot(d,a.d))<length { return true }
+    }
+    false
+}
+
+priv fn traffic_avoid(mut m: TrafficAvoid, a: TrafficView, foe: i32, yielding: bool,
+                      objects: [TrafficObject], path: [TrafficLook]) -> TrafficHit needs { Math } {
+    let hit = traffic_probe(a,m.target,clamp(m.wait.fma(-0.04,0.36),0.0,0.2),objects,path)
+    let threshold = traffic_flow_min(a.speed*a.speed/7.0+5.0+9.0,26.0)
+    if hit.gap<threshold && hit.who!=foe && (hit.who>=1000 || hit.stopped || a.two || m.wait>4.0) {
+        let right = if m.right { 2.1f32 } else { traffic_flow_max(0.0,m.curb-m.middle-a.hz) }
+        let left = if m.left { 2.1f32 } else if !m.opposed { traffic_flow_max(0.0,m.curb+m.middle-a.hz) }
+                   else { traffic_flow_max(0.0,m.middle-a.hz-0.2) }
+        let wide = traffic_flow_max(1.75,a.hz+0.9)
+        let choices = [0.55f32,-0.55,1.05,-1.05,wide,-wide]
+        let best = hit.gap+5.0
+        let target = m.target
+        for k in 0u64..choices.len() {
+            let q = choices[k]
+            if q>right || -q>left || (!a.two && m.wait<1.2 && a.speed>1.0 && traffic_flow_abs(q)>1.3) { continue }
+            let other = traffic_probe(a,q,if m.wait>8.0 { 0.08 } else { 0.16 },objects,path)
+            if other.gap>best+traffic_flow_abs(q)*2.0 {
+                hit = other
+                best = other.gap
+                target = q
+            }
+        }
+        if m.opposed && !m.left && m.wait>6.0 && m.crossable {
+            let q = -2.0*m.middle
+            let other = traffic_probe(a,q,0.2,objects,path)
+            if other.gap>best+14.0 {
+                hit = other
+                target = q
+            }
+        }
+        if !traffic_beside(a,target,objects) { m.target = target }
+        m.mind = traffic_flow_min(m.mind,0.0)
+    } else if m.target!=0.0 && !m.stopping && !yielding && m.mind<=0.0 && hit.gap>9.0 &&
+              traffic_probe(a,0.0,0.2,objects,path).gap>threshold {
+        m.target = 0.0
+    }
+    m.blocked = traffic_flow_abs(m.target-a.offset)>0.12 && traffic_beside(a,m.target,objects)
+    m.gap = hit.gap
+    hit
+}
+
+@export("grid_traffic_decide")
+pub fn traffic_decide(mut m: TrafficAvoid, a: TrafficView, objects: [TrafficObject], path: [TrafficLook],
+                     drive: FlowDrive, distances: [f32], limits: [f32], roads: [FlowRoad],
+                     merges: [FlowMerge]) -> FlowTarget needs { Math } {
+    let hit = traffic_avoid(mut m,a,drive.foe,drive.yielding,objects,path)
+    let observation = drive
+    observation.obstacle = hit.gap
+    observation.other_speed = hit.speed
+    observation.who = hit.who
+    observation.other_quiet = hit.quiet
+    observation.offset = m.target-a.offset
+    traffic_flow_drive(observation,distances,limits,roads,merges)
+}
+
+@export("grid_traffic_shift")
+pub fn traffic_shift(t: TrafficShift, a: TrafficView, objects: [TrafficObject],
+                    path: [TrafficLook]) -> bool needs { Math } {
+    if !traffic_flow_change(t.foe,t.lane_gap,t.object_gap,t.lead,t.ahead,t.other,a.speed,t.accel,t.head,t.rest,t.gain) {
+        return false
+    }
+    let hit = traffic_probe(a,-t.side,0.15,objects,path)
+    if hit.gap<a.speed.fma(0.8,6.0) && hit.who>=1000 { return false }
+    for i in 0u64..objects.len() {
+        let o = objects[i]
+        if o.who<1000 { continue }
+        let q = dyn_sub(o.p,t.p)
+        let x = dyn_dot(q,t.d)
+        let z = dyn_dot(q,move_side(t.d))
+        let closing = traffic_flow_max(0.0,dyn_dot(o.v,t.d)-a.speed)
+        if traffic_flow_abs(z)<a.hz+o.hz+0.2 && x>closing.fma(-1.5,-t.rear-o.hx-1.5) &&
+           x<a.nose+o.hx+1.0 { return false }
+    }
+    true
+}
+
+test "long obstacles have four corner samples, walkers advance with velocity" {
+    let dir = DynamicsVec {x:1.0,y:0.0,z:0.0}
+    let o = TrafficObject {p:DynamicsVec {x:0.0,y:0.0,z:0.0}, d:dir, v:dir,
+                           hx:3.0,hz:1.0,who:1000,stopped:0,quiet:0}
+    let near = probe_centre(o,3,3,0.06)
+    let far = probe_centre(o,3,6,0.06)
+    assert near.x>0.0 && near.z>0.0 && far.x<0.0 && far.z<0.0
+    o.who = 2000
+    assert probe_centre(o,2,5,0.06).x==4.0
+}

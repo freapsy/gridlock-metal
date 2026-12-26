@@ -1,0 +1,144 @@
+namespace gridlock
+
+// The snapshot origin is the centre of gravity. All cockpit points are
+// measured from the underside of the craft, as in CraftArt and CraftSpec.
+priv const COCKPIT_SKI: i32 = 0
+priv const COCKPIT_BOAT: i32 = 1
+priv const COCKPIT_HELI: i32 = 2
+priv const COCKPIT_PLANE: i32 = 3
+priv const COCKPIT_JET: i32 = 4
+
+@derive(Copy) @repr(C) pub struct PedCockpitFrame {
+    centre: DynamicsVec, rotation: TrafficQuaternion, seat: DynamicsVec,
+    height: f32, yaw: f32, roll: f32, kind: i32
+}
+@derive(Copy) @repr(C) pub struct PedPilotGrip {
+    point: DynamicsVec, along: DynamicsVec, back: DynamicsVec, radius: f32
+}
+@repr(C) pub struct PedPilotGrips { side: [PedPilotGrip; 2] }
+
+priv fn cockpit_world(f: PedCockpitFrame, point: DynamicsVec) -> DynamicsVec {
+    let local = part_point(point.x,point.y-f.height,point.z)
+    dyn_add(f.centre,skate_rotate(f.rotation,local))
+}
+
+// The body solver only needs the centre of a grip. The first-person
+// renderer also needs the tangent and the direction towards the forearm.
+priv fn cockpit_local(f: PedCockpitFrame, side: u64) -> PedPilotGrip needs { FpsTrig } {
+    let z = motion_axis(side)
+    let h = PedPilotGrip {
+        point:part_point(0.0,0.0,0.0), along:part_point(0.0,z,0.0),
+        back:part_point(-1.0,0.0,0.0), radius:0.022
+    }
+    if f.kind == COCKPIT_SKI {
+        h.point = part_point(0.283,1.27,z*0.34)
+        h.along = part_point(z*0.055,0.0,-0.12)
+        h.radius = 0.023
+    } else if f.kind == COCKPIT_BOAT {
+        let turn = FpsTrig.pair(f.yaw.fma(1.1,z*1.05))
+        h.point = part_point(turn.c.fma(-0.06,-0.10),turn.c.fma(0.175,1.30),turn.s.fma(0.185,0.34))
+        h.along = part_point(-0.06*turn.s,0.175*turn.s,-0.185*turn.c)
+        h.radius = 0.016
+    } else if f.kind == COCKPIT_PLANE {
+        h.point = part_point(0.47,1.38,z.fma(0.141,f.seat.z))
+        h.along = part_point(0.0,z*0.09,0.02)
+        h.radius = 0.014
+    } else if f.kind == COCKPIT_JET {
+        h.point = if side == 1 { part_point(4.17,2.10,0.0) } else { part_point(4.10,2.08,-0.34) }
+    } else if side == 1 {
+        h.point = part_point(1.497,1.28,f.seat.z)
+    } else {
+        h.point = part_point(1.33,1.028,f.seat.z-0.29)
+        h.along = part_point(-0.12,-0.10,0.0)
+    }
+    h
+}
+
+priv fn cockpit_grip(f: PedCockpitFrame, side: u64) -> PedPilotGrip needs { Math, FpsTrig } {
+    let h = cockpit_local(f,side)
+    let along = contact_unit(h.along)
+    if f.kind == COCKPIT_HELI && side == 0 {
+        // The left lever is held from above, unlike the stick on the right.
+        let top = contact_project(part_point(0.0,0.8,-0.5),along)
+        h.back = contact_cross(contact_unit(top),along)
+    }
+    let back = contact_unit(contact_project(h.back,along))
+    h.point = cockpit_world(f,h.point)
+    h.along = skate_rotate(f.rotation,along)
+    h.back = skate_rotate(f.rotation,back)
+    h
+}
+
+@export("grid_ped_pilot_grips")
+pub fn ped_pilot_grips(f: PedCockpitFrame) -> PedPilotGrips needs { Math, FpsTrig } {
+    assert f.kind >= COCKPIT_SKI && f.kind <= COCKPIT_JET
+    PedPilotGrips { side:[cockpit_grip(f,0),cockpit_grip(f,1)] }
+}
+
+// Full seated pose. The player may still aim with the right arm before
+// the shared two-bone solver applies the normal reach limits.
+priv fn cockpit_ankle(f: PedCockpitFrame, z: f32) -> DynamicsVec {
+    let h = f.seat
+    if f.kind == COCKPIT_SKI { return part_point(h.x+0.34,0.56,z*0.40) }
+    if f.kind == COCKPIT_BOAT { return part_point(h.x+0.52,0.47+TAKE_ANKLE,z.fma(0.14,h.z)) }
+    let forward = if f.kind == COCKPIT_HELI { 0.72f32 } else { 0.74f32 }
+    let floor = if f.kind == COCKPIT_HELI { 0.62f32 } else if f.kind == COCKPIT_JET { 1.56f32 } else { 0.70f32 }
+    part_point(h.x+forward,floor+TAKE_ANKLE,z.fma(0.10,h.z))
+}
+
+priv fn cockpit_palm(kind: i32, z: f32, fw: DynamicsVec, up: DynamicsVec, rt: DynamicsVec) -> DynamicsVec {
+    if kind == COCKPIT_SKI || (kind == COCKPIT_HELI && z < 0.0) { return dyn_mul(up,-0.09) }
+    if kind == COCKPIT_BOAT { return dyn_mul(fw,0.09) }
+    dyn_mul(rt,z*(-0.09))
+}
+
+@export("grid_ped_pilot")
+pub fn ped_pilot(mut b: PedTakeBody, f: PedCockpitFrame, fem: bool) needs { Math, FpsTrig } {
+    assert f.kind >= COCKPIT_SKI && f.kind <= COCKPIT_JET
+    let fw = skate_rotate(f.rotation,part_point(1.0,0.0,0.0))
+    let up = skate_rotate(f.rotation,part_point(0.0,1.0,0.0))
+    let rt = skate_rotate(f.rotation,part_point(0.0,0.0,1.0))
+    let ski = f.kind == COCKPIT_SKI
+    let seat = f.seat
+    seat.y += if ski { 0.06 } else { 0.09 }
+    let lean = if ski { 0.34f32 } else if f.kind == COCKPIT_BOAT { 0.02f32 } else { -0.08f32 }
+    // Let the low hand follow the wheel without straightening the arm past its reach.
+    if f.kind == COCKPIT_BOAT { lean += 0.145*dyn_abs(f.yaw) }
+    let turn = f.yaw*(if ski { 0.22f32 } else { 0.05f32 })
+    b.pelvis = cockpit_world(f,seat)
+    b.spine = contact_unit(pose_offset(pose_offset(up,fw,lean),rt,turn))
+    b.look = contact_unit(pose_offset(pose_offset(fw,rt,f.yaw.fma(0.45,f.roll*0.25)),up,-0.04))
+    b.up = up
+    b.hipR = rt
+    b.shR = rt
+    if f.kind == COCKPIT_BOAT {
+        b.shR = contact_unit(contact_project(pose_offset(rt,fw,0.60*f.yaw),b.spine))
+    }
+    b.width = if fem { 0.165 } else { 0.172 }
+    b.girth = 1.0
+    for side in 0u64..2u64 {
+        let z = motion_axis(side)
+        let ankle = cockpit_world(f,cockpit_ankle(f,z))
+        b.ankle[side] = ankle
+        b.toe[side] = pose_offset(pose_offset(ankle,fw,0.14),up,if ski { -0.02 } else { 0.05 })
+        b.foot_up[side] = up
+        b.knee[side] = if ski { pose_offset(pose_axes(up,0.8,rt,z*0.7),fw,0.4) }
+                       else { pose_offset(pose_offset(up,fw,0.35),rt,z*0.15) }
+        b.elbow[side] = pose_offset(pose_axes(up,-0.8,rt,z*0.6),fw,-0.3)
+        let grip = cockpit_local(f,side)
+        b.hand[side] = pose_offset(cockpit_world(f,grip.point),fw,-0.02)
+        b.palm[side] = cockpit_palm(f.kind,z,fw,up,rt)
+    }
+}
+
+test "boat wheel keeps opposite grips and orthogonal approach directions" {
+    provide { Math, FpsTrig } {
+        let zero = part_point(0.0,0.0,0.0)
+        let f = PedCockpitFrame { centre:zero, rotation:TrafficQuaternion{x:0.0,y:0.0,z:0.0,w:1.0},
+                                  seat:zero,height:0.6,yaw:0.0,roll:0.0,kind:COCKPIT_BOAT }
+        let left = cockpit_grip(f,0)
+        let right = cockpit_grip(f,1)
+        assert left.point.z < 0.34 && right.point.z > 0.34 && left.radius == 0.016
+        assert dyn_abs(dyn_dot(right.along,right.back)) < 0.000001
+    }
+}

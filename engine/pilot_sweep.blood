@@ -1,0 +1,181 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct PilotTrack {
+    position: DynamicsVec, forward: DynamicsVec, fork: DynamicsVec
+    at: u64, frac: f32, stride: f32, direct: bool
+}
+@derive(Copy) @repr(C) pub struct PilotSpot {
+    p: DynamicsVec, normal: DynamicsVec
+}
+@derive(Copy) @repr(C) pub struct PilotRisk {
+    p: DynamicsVec, velocity: DynamicsVec, radius: f32, man: bool
+}
+@derive(Copy) @repr(C) pub struct PilotSweep {
+    eye: PilotView, start: DynamicsVec, bend: PilotSpot, end: PilotSpot
+    turn: f32, reach: f32, width: f32, rows: u64
+}
+@derive(Copy) @repr(C) pub struct PilotSection {
+    origins: [DynamicsVec; 5], direction: DynamicsVec
+    length: f32, distance: f32, count: u32
+}
+@derive(Copy) @repr(C) pub struct PilotFan {
+    first: PilotSection, second: PilotSection
+}
+
+// Follow the last segment beyond its endpoint. The interpolation fraction
+// may also be negative when the car has just backed past the first knot.
+priv fn pilot_spot(t: PilotTrack, path: [DynamicsVec], s: f32) -> PilotSpot needs { Math } {
+    if t.direct || path.len() < 2 {
+        let delta = ped_flat(dyn_sub(t.fork, t.position))
+        let length = contact_length(delta)
+        let d = if length > 0.3 { dyn_mul(delta, 1.0 / length) } else { ped_flat(t.forward) }
+        let p = dyn_add(t.position, dyn_mul(d, s))
+        p.y += (t.fork.y - t.position.y) * clamp(s / maxf(1.0, length), 0.0, 1.0)
+        return PilotSpot { p: p, normal: ped_side(d) }
+    }
+    let u = t.at.to_f32() + t.frac + s / t.stride
+    let i = maxf(0.0, u).to_u64()
+    if i > path.len() - 2 { i = path.len() - 2 }
+    let edge = dyn_sub(path[i+1], path[i])
+    let cap = if i + 2 == path.len() { 31.0f32 } else { 1.0f32 }
+    let p = dyn_add(path[i], dyn_mul(edge, minf(u - i.to_f32(), cap)))
+    PilotSpot { p: p, normal: ped_side(contact_unit(ped_flat(edge))) }
+}
+
+@export("grid_pilot_line")
+pub fn pilot_line(t: PilotTrack, path: [DynamicsVec], s: f32) -> PilotSpot needs { Math } {
+    pilot_spot(t, path, s)
+}
+
+// Sample the centre line once for all moving obstacles. Preserve both the
+// order of candidates and the two different accumulation rules for distance.
+priv fn pilot_intervals(t: PilotTrack, path: [DynamicsVec], q: PilotGuide, eye: PilotView,
+                        risks: [PilotRisk], mut rows: [PilotBlock]) -> u64 needs { Math } {
+    if risks.len() == 0 { return 0 }
+    let first = q.half * 0.6
+    let step = maxf(1.8, eye.far / 30.0)
+    let empty = PilotSpot { p: t.position, normal: t.forward }
+    let spots = [empty; 32]
+    let m = 0u64
+    let s = first
+    while s < eye.far && m < spots.len() {
+        spots[m] = pilot_spot(t, path, s)
+        m += 1
+        s += step
+    }
+    let used = 0u64
+    for j in 0u64..risks.len() {
+        let r = risks[j]
+        let w = r.velocity
+        let margin = if r.man { 0.35f32 } else if q.two { 0.55f32 } else { 0.28f32 }
+        let radius = r.radius + q.wide + margin
+        let bias = if r.man { 0.1f32 } else if q.two { 0.3f32 } else { 0.17f32 }
+        for i in 0u64..m {
+            if used == rows.len() { return used }
+            let distance = i.to_f32().fma(step, first)
+            let future = dyn_add(r.p, dyn_mul(w, distance / maxf(eye.v, 5.0)))
+            let d = dyn_sub(future, spots[i].p)
+            if pilot_abs(d.y) > 3.0 { continue }
+            let n = spots[i].normal
+            let along = d.x.fma(n.z, -(d.z * n.x))
+            let chord = radius.fma(radius, -(along * along))
+            if chord <= 0.0 { continue }
+            let shift = dyn_dot(w, n) * bias
+            rows[used] = PilotBlock { s: distance, lat: dyn_dot(d,n) + shift,
+                                      half: Math.sqrt(chord) + pilot_abs(shift),
+                                      w: w.x.fma(n.z, -(w.z * n.x)), man: r.man }
+            used += 1
+        }
+    }
+    used
+}
+
+priv fn pilot_shift(spot: PilotSpot, offset: f32) -> DynamicsVec {
+    dyn_add(spot.p, dyn_mul(spot.normal, offset))
+}
+
+// A section shares direction and length among three or five parallel rays.
+// The host can skip the second section as soon as the first one is blocked.
+priv fn pilot_section(a: DynamicsVec, b: DynamicsVec, n: DynamicsVec,
+                      start: f32, end: f32, width: f32) -> PilotSection needs { Math } {
+    let edge = dyn_sub(b,a)
+    let length = contact_length(edge)
+    let part = PilotSection { origins: [a; 5], direction: edge, length: length, distance: start, count: 0 }
+    if end - start < 1.0 || length < 1.0 { return part }
+    part.direction = dyn_mul(edge, 1.0 / length)
+    let spread = if width > 0.6 { 2i32 } else { 1i32 }
+    part.count = (2 * spread + 1).to_u32()
+    for i in 0u64..part.count.to_u64() {
+        let offset = (i.to_i32() - spread).to_f32() * width * 1.02 / spread.to_f32()
+        let p = dyn_add(a, dyn_mul(n, offset))
+        p.y += 0.42
+        part.origins[i] = p
+    }
+    part
+}
+
+priv fn pilot_fan(g: PilotSweep, offset: f32) -> PilotFan needs { Math } {
+    let middle = pilot_shift(g.bend, offset)
+    let last = pilot_shift(g.end, offset)
+    let first = pilot_section(g.start, middle, g.bend.normal, 0.0, g.turn, g.width)
+    let second = pilot_section(middle, last, g.end.normal, g.turn, g.reach, g.width)
+    PilotFan { first: first, second: second }
+}
+
+@export("grid_pilot_watch")
+pub fn pilot_watch(t: PilotTrack, path: [DynamicsVec], lo: [f32], hi: [f32],
+                   q: PilotGuide, speed: f32, far: f32, off: f32, risks: [PilotRisk],
+                   mut rows: [PilotBlock], mut primary: PilotFan) -> PilotSweep needs { Math } {
+    let here = pilot_spot(t, path, 0.0)
+    let origin = clamp(dyn_dot(dyn_sub(t.position,here.p), here.normal), -6.0, 6.0)
+    let eye = PilotView { v: speed, far: far, origin: origin, left: -2.4, right: 2.4 }
+    if !t.direct && t.at < lo.len() && lo.len() == hi.len() {
+        let i = t.at + (clamp(speed * 0.6, 4.0, 16.0) / t.stride).to_u64()
+        if i >= lo.len() { i = lo.len() - 1 }
+        eye.left = lo[i]
+        eye.right = hi[i]
+    }
+    let turn = clamp(speed * 0.55, 5.0, 16.0)
+    let reach = maxf(turn, far * 0.8)
+    let count = pilot_intervals(t, path, q, eye, risks, mut rows)
+    let sweep = PilotSweep { eye: eye, start: pilot_shift(here, origin),
+                              bend: pilot_spot(t, path, turn), end: pilot_spot(t, path, reach),
+                              turn: turn, reach: reach, width: q.wide, rows: count }
+    primary = pilot_fan(sweep, off)
+    sweep
+}
+
+@export("grid_pilot_fans")
+pub fn pilot_fans(g: PilotSweep, pick: PilotOptions, mut fans: [PilotFan]) -> bool needs { Math } {
+    let n = pick.count.to_u64()
+    if n > pick.positions.len() || n > fans.len() { return false }
+    for i in 0u64..n { fans[i] = pilot_fan(g, pick.positions[i]) }
+    true
+}
+
+test "pilot sweep preserves the exact one metre and width boundaries" {
+    provide { Math } {
+        let a = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let b = DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }
+        let n = ped_side(b)
+        let narrow = pilot_section(a,b,n,0.0,1.0,0.6)
+        assert narrow.count == 3 && narrow.origins[1].y == 0.42
+        let wide = pilot_section(a,b,n,0.0,1.0,0.601)
+        assert wide.count == 5 && wide.origins[0].z < 0.0 && wide.origins[4].z > 0.0
+        assert pilot_section(a,b,n,0.0,0.999,0.8).count == 0
+        assert pilot_section(a,a,n,0.0,1.0,0.8).count == 0
+    }
+}
+
+test "pilot sweep caps extrapolation and preserves negative fractions" {
+    provide { Math } {
+        let a = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let b = DynamicsVec { x: 4.0, y: 1.0, z: 0.0 }
+        let path = [a,b]
+        let t = PilotTrack { position: a, forward: b, fork: a, at: 0, frac: -0.5, stride: 4.0, direct: false }
+        let near = pilot_spot(t, path, 0.0)
+        let far = pilot_spot(t, path, 500.0)
+        assert near.p.x == -2.0 && near.p.y == -0.5
+        assert far.p.x == 124.0 && far.normal.z == 1.0
+    }
+}

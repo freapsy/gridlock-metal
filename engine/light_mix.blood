@@ -1,0 +1,215 @@
+namespace gridlock
+
+priv const sky_mix_PA_HOR: u64 = 0
+priv const sky_mix_PA_HOR2: u64 = 1
+priv const sky_mix_PA_MID: u64 = 2
+priv const sky_mix_PA_MID2: u64 = 3
+priv const sky_mix_PA_ZEN: u64 = 4
+priv const sky_mix_PA_GLOW: u64 = 5
+priv const sky_mix_PA_HAZE: u64 = 6
+priv const sky_mix_PA_HAZE2: u64 = 7
+priv const sky_mix_PA_UP: u64 = 8
+priv const sky_mix_PA_DOWN: u64 = 9
+priv const sky_mix_PA_SIDE: u64 = 10
+priv const sky_mix_PA_BACK: u64 = 11
+priv const sky_mix_PA_CLOUD: u64 = 12
+priv const sky_mix_PA_CLOUD2: u64 = 13
+priv const sky_mix_PA_RIM: u64 = 14
+priv const sky_mix_PA_SUN: u64 = 15
+
+@derive(Copy) @repr(C) pub struct SkyRGB {
+    x: f32
+    y: f32
+    z: f32
+}
+
+@repr(C) pub struct SkyMix {
+    c: [SkyRGB; 16]
+    ex: f32
+    nt: f32
+    grey: f32
+    fog: f32
+    e: f32
+    s: SkyRGB
+    mo: SkyRGB
+    light_dir: SkyRGB
+    sun_col: SkyRGB
+}
+
+priv fn sky_mix_rgb(x: f32, y: f32, z: f32) -> SkyRGB {
+    SkyRGB { x: x, y: y, z: z }
+}
+
+priv fn sky_mix_lum(v: SkyRGB) -> f32 {
+    v.x * 0.25 + v.y * 0.66 + v.z * 0.09
+}
+
+priv fn sky_mix_scale(v: SkyRGB, s: f32) -> SkyRGB {
+    SkyRGB { x: v.x * s, y: v.y * s, z: v.z * s }
+}
+
+priv fn sky_mix_mul(a: SkyRGB, b: SkyRGB) -> SkyRGB {
+    SkyRGB { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z }
+}
+
+priv fn sky_mix_lerp(a: SkyRGB, b: SkyRGB, t: f32) -> SkyRGB {
+    SkyRGB { x: mix(a.x, b.x, t), y: mix(a.y, b.y, t), z: mix(a.z, b.z, t) }
+}
+
+priv fn sky_mix_max(a: f32, b: f32) -> f32 {
+    if a < b { b } else { a }
+}
+
+// Daylight and night palette mixing after key interpolation.
+@export("grid_light_mix")
+pub fn grid_light_mix(mut sky: SkyMix) {
+    let l = sky_mix_lum(sky.c[sky_mix_PA_HOR2]) * 0.8 + sky_mix_lum(sky.c[sky_mix_PA_ZEN]) * 0.3
+    let g = sky_mix_lerp(
+        sky_mix_scale(sky_mix_rgb(0.93, 1.0, 1.09), l),
+        sky_mix_rgb(0.019, 0.022, 0.031),
+        sky.nt
+    )
+    let grey92 = sky.grey * 0.92
+    sky.c[sky_mix_PA_HOR] = sky_mix_lerp(sky.c[sky_mix_PA_HOR], g, grey92)
+    sky.c[sky_mix_PA_HOR2] = sky_mix_lerp(sky.c[sky_mix_PA_HOR2], g, grey92)
+
+    let g82 = sky_mix_scale(g, 0.82)
+    sky.c[sky_mix_PA_MID] = sky_mix_lerp(sky.c[sky_mix_PA_MID], g82, grey92)
+    sky.c[sky_mix_PA_MID2] = sky_mix_lerp(sky.c[sky_mix_PA_MID2], g82, grey92)
+
+    sky.c[sky_mix_PA_ZEN] = sky_mix_lerp(sky.c[sky_mix_PA_ZEN], sky_mix_scale(g, 0.62), grey92)
+
+    let g86 = sky_mix_scale(g, 0.86)
+    let haze_t = sky_mix_max(grey92, sky.fog)
+    sky.c[sky_mix_PA_HAZE] = sky_mix_lerp(sky.c[sky_mix_PA_HAZE], g86, haze_t)
+    sky.c[sky_mix_PA_HAZE2] = sky_mix_lerp(sky.c[sky_mix_PA_HAZE2], g86, haze_t)
+
+    let damp_grey = 1.0 - 0.93 * sky.grey
+    sky.c[sky_mix_PA_GLOW] = sky_mix_scale(sky.c[sky_mix_PA_GLOW], damp_grey)
+    sky.c[sky_mix_PA_SIDE] = sky_mix_scale(sky.c[sky_mix_PA_SIDE], damp_grey)
+    sky.c[sky_mix_PA_BACK] = sky_mix_scale(sky.c[sky_mix_PA_BACK], damp_grey)
+    sky.c[sky_mix_PA_RIM] = sky_mix_scale(sky.c[sky_mix_PA_RIM], damp_grey)
+
+    sky.c[sky_mix_PA_CLOUD] = sky_mix_lerp(sky.c[sky_mix_PA_CLOUD], g86, sky.grey)
+    sky.c[sky_mix_PA_CLOUD2] = sky_mix_lerp(sky.c[sky_mix_PA_CLOUD2], sky_mix_scale(g, 0.50), sky.grey)
+
+    let up_grey = sky_mix_lerp(
+        sky_mix_scale(sky_mix_rgb(0.95, 1.0, 1.05), sky_mix_lum(sky.c[sky_mix_PA_UP]) * 0.80),
+        sky_mix_rgb(0.034, 0.041, 0.058),
+        sky.nt
+    )
+    sky.c[sky_mix_PA_UP] = sky_mix_lerp(sky.c[sky_mix_PA_UP], up_grey, sky.grey)
+
+    let one = sky_mix_rgb(1.0, 1.0, 1.0)
+    let down_grey = sky_mix_scale(one, sky_mix_lum(sky.c[sky_mix_PA_DOWN]) * mix(0.75, 1.2, sky.nt))
+    sky.c[sky_mix_PA_DOWN] = sky_mix_lerp(sky.c[sky_mix_PA_DOWN], down_grey, sky.grey)
+
+    sky.ex *= 1.0 + 0.20 * sky.grey
+
+    sky.c[sky_mix_PA_UP] = sky_mix_mul(sky.c[sky_mix_PA_UP], sky_mix_lerp(one, sky_mix_rgb(2.15, 1.98, 2.6), sky.nt))
+    sky.c[sky_mix_PA_DOWN] = sky_mix_mul(sky.c[sky_mix_PA_DOWN], sky_mix_lerp(one, sky_mix_rgb(1.85, 1.6, 2.15), sky.nt))
+    let night_sky = sky_mix_lerp(one, sky_mix_rgb(1.2, 1.15, 1.42), sky.nt)
+    sky.c[sky_mix_PA_HOR] = sky_mix_mul(sky.c[sky_mix_PA_HOR], night_sky)
+    sky.c[sky_mix_PA_HOR2] = sky_mix_mul(sky.c[sky_mix_PA_HOR2], night_sky)
+    sky.c[sky_mix_PA_MID] = sky_mix_mul(sky.c[sky_mix_PA_MID], night_sky)
+    sky.c[sky_mix_PA_MID2] = sky_mix_mul(sky.c[sky_mix_PA_MID2], night_sky)
+    sky.c[sky_mix_PA_HAZE] = sky_mix_mul(sky.c[sky_mix_PA_HAZE], night_sky)
+    sky.c[sky_mix_PA_HAZE2] = sky_mix_mul(sky.c[sky_mix_PA_HAZE2], night_sky)
+
+    let moon = sky.e < -2.5
+    let mi = smooth(-3.0, -10.0, sky.e) * smooth(0.02, 0.2, sky.mo.y) * (1.0 - 0.9 * sky.grey)
+    sky.light_dir = if moon { sky.mo } else { sky.s }
+    sky.sun_col = if moon {
+        sky_mix_scale(sky_mix_rgb(0.105, 0.14, 0.22), mi)
+    } else {
+        sky_mix_scale(
+            sky.c[sky_mix_PA_SUN],
+            1.28 * smooth(-1.5, 2.0, sky.e) * (1.0 - 0.97 * sky.grey) * (1.0 - 0.7 * sky.fog)
+        )
+    }
+
+    if !moon {
+        let k = (1.0 - sky.grey) * (1.0 - sky.fog) * (1.0 - sky.nt)
+        let sun_tint = sky_mix_lerp(
+            one,
+            sky_mix_lerp(sky_mix_rgb(1.12, 1.0, 0.93), sky_mix_rgb(1.03, 1.0, 0.97), smooth(12.0, 35.0, sky.e)),
+            k
+        )
+        sky.sun_col = sky_mix_mul(sky.sun_col, sun_tint)
+        let shade_tint = sky_mix_lerp(
+            one,
+            sky_mix_lerp(sky_mix_rgb(0.95, 1.0, 1.08), sky_mix_rgb(1.02, 1.08, 1.30), smooth(4.0, 26.0, sky.e)),
+            k
+        )
+        sky.c[sky_mix_PA_UP] = sky_mix_mul(sky.c[sky_mix_PA_UP], shade_tint)
+        sky.c[sky_mix_PA_SIDE] = sky_mix_mul(sky.c[sky_mix_PA_SIDE], shade_tint)
+        sky.c[sky_mix_PA_BACK] = sky_mix_mul(sky.c[sky_mix_PA_BACK], shade_tint)
+    }
+}
+
+test "light mix warms clear daylight and selects moon at deep night" {
+    let white = sky_mix_rgb(1.0, 1.0, 1.0)
+    let zero = sky_mix_rgb(0.0, 0.0, 0.0)
+
+    let day = SkyMix {
+        c: [white; 16],
+        ex: 1.0,
+        nt: 0.0,
+        grey: 0.0,
+        fog: 0.0,
+        e: 40.0,
+        s: sky_mix_rgb(0.0, 0.8, 0.6),
+        mo: sky_mix_rgb(0.0, -0.8, -0.6),
+        light_dir: zero,
+        sun_col: zero
+    }
+    grid_light_mix(mut day)
+    assert day.ex == 1.0
+    assert day.light_dir.y == 0.8 && day.light_dir.z == 0.6
+    assert day.sun_col.x > 1.318 && day.sun_col.x < 1.319
+    assert day.sun_col.y > 1.279 && day.sun_col.y < 1.281
+    assert day.sun_col.z > 1.241 && day.sun_col.z < 1.242
+    assert day.c[sky_mix_PA_UP].z > 1.299 && day.c[sky_mix_PA_UP].z < 1.301
+    assert day.c[sky_mix_PA_SIDE].x > 1.019 && day.c[sky_mix_PA_SIDE].x < 1.021
+    assert day.c[sky_mix_PA_BACK].y > 1.079 && day.c[sky_mix_PA_BACK].y < 1.081
+    assert day.c[sky_mix_PA_SUN].x == 1.0
+
+    let night = SkyMix {
+        c: [white; 16],
+        ex: 1.0,
+        nt: 1.0,
+        grey: 0.0,
+        fog: 0.0,
+        e: -12.0,
+        s: sky_mix_rgb(0.0, -0.2, 0.9),
+        mo: sky_mix_rgb(0.0, 0.5, 0.86),
+        light_dir: zero,
+        sun_col: zero
+    }
+    grid_light_mix(mut night)
+    assert night.light_dir.y == 0.5 && night.light_dir.z == 0.86
+    assert night.sun_col.x > 0.104 && night.sun_col.x < 0.106
+    assert night.sun_col.y > 0.139 && night.sun_col.y < 0.141
+    assert night.sun_col.z > 0.219 && night.sun_col.z < 0.221
+    assert night.c[sky_mix_PA_UP].z > 2.59 && night.c[sky_mix_PA_UP].z < 2.61
+    assert night.c[sky_mix_PA_DOWN].x > 1.84 && night.c[sky_mix_PA_DOWN].x < 1.86
+    assert night.c[sky_mix_PA_HOR].z > 1.41 && night.c[sky_mix_PA_HOR].z < 1.43
+    assert night.c[sky_mix_PA_SIDE].x == 1.0
+
+    let overcast = SkyMix {
+        c: [white; 16],
+        ex: 1.0,
+        nt: 0.0,
+        grey: 1.0,
+        fog: 0.5,
+        e: 20.0,
+        s: sky_mix_rgb(0.0, 0.34, 0.94),
+        mo: sky_mix_rgb(0.0, -0.34, -0.94),
+        light_dir: zero,
+        sun_col: zero
+    }
+    grid_light_mix(mut overcast)
+    assert overcast.ex > 1.199 && overcast.ex < 1.201
+    assert overcast.c[sky_mix_PA_GLOW].x > 0.069 && overcast.c[sky_mix_PA_GLOW].x < 0.071
+    assert overcast.sun_col.x > 0.024 && overcast.sun_col.x < 0.026
+}

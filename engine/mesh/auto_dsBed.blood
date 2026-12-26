@@ -1,0 +1,498 @@
+namespace mesh
+
+priv fn bed_clamp(val: f32, lo: f32, hi: f32) -> f32 {
+    if !(val >= lo) { lo } else if val > hi { hi } else { val }
+}
+
+priv fn bed_smooth(t: f32) -> f32 {
+    let s = bed_clamp(t, 0.0, 1.0)
+    s * s * (3.0 - 2.0 * s)
+}
+
+priv fn bed_rect_mask(d: f32, a: f32, b: f32) -> f32 {
+    1.0 - bed_smooth((d - a) / (b - a))
+}
+
+priv fn bed_exp(x: f32) -> f32 needs { Extra } {
+    Extra.power(2.718281828459045, x)
+}
+
+priv fn bed_sheet_h(x: f32, z: f32, ph: [f32]) -> f32 needs { Geometry } {
+    let mx = bed_rect_mask(absolute(x + 0.690), 0.200, 0.290)
+    let mz1 = bed_rect_mask(absolute(z + 0.325), 0.300, 0.420)
+    let mz2 = bed_rect_mask(absolute(z - 0.325), 0.300, 0.420)
+    let pm = mx * larger(mz1, mz2)
+    let amp = 0.010 * (1.0 - 0.90 * pm)
+    let wv = 0.50
+    wv += 0.24 * Geometry.sin(10.5 * x + 2.7 * z + ph[0])
+    wv += 0.18 * Geometry.sin(7.2 * z - 5.3 * x + ph[1])
+    wv += 0.08 * Geometry.sin(21.0 * x + 13.0 * z + ph[2])
+    0.6335 + amp * wv
+}
+
+priv fn bed_pillow_h(pu: f32, pv: f32, id: u64, ph: [f32]) -> f32 needs { Geometry, Extra } {
+    let eu = larger(0.0, 1.0 - pu * pu)
+    let ev = larger(0.0, 1.0 - pv * pv)
+    let dome = Extra.power(eu, 0.36) * Extra.power(ev, 0.42)
+    let h = 0.0030 + 0.105 * dome
+    let bias = if id == 0u64 { 0.35 } else { -0.25 }
+    let dent = bed_exp(-(pu * pu * 3.2 + pv * pv * 1.9 + bias * pu))
+    h -= 0.016 * dent * dome
+    let au = absolute(pu) - 0.93
+    let av = absolute(pv) - 0.93
+    h += 0.020 * bed_exp(-(au * au) / 0.018 - (av * av) / 0.030)
+    let cr1 = Geometry.sin(5.4 * pu + 2.7 * pv + ph[5u64 + id * 2u64])
+    let cr2 = Geometry.sin(4.2 * pv - 2.6 * pu + ph[6u64 + id * 2u64])
+    h += 0.009 * cr1 * cr2 * eu * ev
+    h += 0.005 * Geometry.sin(8.0 * pu - 3.0 * pv + ph[9]) * Geometry.sqrt(eu * ev)
+    larger(h, 0.0028)
+}
+
+priv fn bed_head_wave(z: f32, ph: [f32]) -> f32 needs { Geometry } {
+    0.026 * Geometry.sin(4.1 * z + ph[10]) + 0.012 * Geometry.sin(9.7 * z + ph[11])
+}
+
+priv fn bed_duvet_top(x: f32, z: f32, ph: [f32]) -> f32 needs { Geometry, Extra } {
+    let h = 0.664
+    h += 0.032 * (0.5 + 0.5 * Geometry.sin(6.6 * x + 2.1 * Geometry.sin(2.4 * z + ph[12]) + ph[13]))
+    h += 0.026 * (0.5 + 0.5 * Geometry.sin(9.2 * z + 3.0 * x + ph[14]))
+    h += 0.019 * (0.5 + 0.5 * Geometry.sin(16.5 * x - 5.2 * z + ph[15]))
+    h += 0.010 * (0.5 + 0.5 * Geometry.sin(27.0 * x + 12.0 * z + ph[16]))
+    let bx = (x + 0.100) / 0.240
+    let bunch = bed_exp(-bx * bx) * (0.55 + 0.45 * Geometry.sin(10.0 * z + 5.0 * x + ph[17]))
+    h += 0.036 * bunch
+    let dd = z - 0.36 * Geometry.sin(2.6 * x + ph[18]) - 0.060
+    let ridge = bed_exp(-(dd * dd) / (0.11 * 0.11))
+    h += 0.042 * ridge * (0.30 + 0.70 * (0.50 + 0.50 * Geometry.sin(9.0 * x + ph[19])))
+    h
+}
+
+priv fn bed_duvet_point(x0: f32, z0: f32, ph: [f32], mut r: gridlock.Rng, fused: bool) -> V3 needs { Geometry, Extra } {
+    let pi: f32 = 3.14159265358979
+    let x_h: f32 = -0.405
+    let x_f: f32 = 0.945
+    let x_mx: f32 = 1.023
+    let z_s: f32 = 0.660
+    let z_mx: f32 = 0.748
+
+    let dx = bed_clamp((x0 - x_f) / (x_mx - x_f), 0.0, 1.0)
+    let dz = bed_clamp((absolute(z0) - z_s) / (z_mx - z_s), 0.0, 1.0)
+
+    let xw = if dx > 0.00001 {
+        let qv = Extra.power(1.0 - dx, 1.6)
+        let x_cur = x_f + (x_mx - x_f) * (1.0 - qv)
+        x_cur += 0.007 * Geometry.sin(18.0 * z0 + ph[20]) * Geometry.sin(pi * dx)
+        smaller(x_cur, 1.024)
+    } else {
+        x0 + bed_head_wave(z0, ph) * bed_exp(-larger(0.0, x0 - x_h) / 0.22)
+    }
+
+    let zw = if dz > 0.00001 {
+        let sgz = if z0 < 0.0 { -1.0 } else { 1.0 }
+        let qv = Extra.power(1.0 - dz, 1.6)
+        let za = z_s + (z_mx - z_s) * (1.0 - qv)
+        za += 0.0065 * Geometry.sin(17.0 * x0 + ph[21]) * Geometry.sin(pi * dz)
+        sgz * smaller(za, 0.749)
+    } else {
+        z0
+    }
+
+    let top_h = bed_duvet_top(xw, zw, ph)
+    let y = if dx <= 0.00001 && dz <= 0.00001 {
+        top_h + draw(mut r, -0.004, 0.004, fused)
+    } else {
+        let d = larger(dx, dz)
+        let s = bed_smooth(d)
+        let hem_s = 0.392
+        hem_s += 0.030 * Geometry.sin(4.4 * x0 + ph[22])
+        hem_s += 0.013 * Geometry.sin(11.0 * x0 + ph[23])
+        hem_s += 0.006 * Geometry.sin(23.0 * x0 + ph[24])
+        let hem_f = 0.405
+        hem_f += 0.025 * Geometry.sin(5.8 * z0 + ph[25])
+        hem_f += 0.012 * Geometry.sin(13.0 * z0 + ph[26])
+        let wsum = dx + dz + 0.00001
+        let hem = (dx * hem_f + dz * hem_s) / wsum
+        let y_cur = top_h + (hem - top_h) * s
+        y_cur += 0.011 * Geometry.sin(14.0 * x0 + 8.0 * z0 + ph[27]) * Geometry.sin(pi * d)
+        bed_clamp(y_cur, 0.335, 0.860)
+    }
+    v(xw, y, zw)
+}
+
+priv fn model_dsBed(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, cloth: u32) needs { Geometry, Extra } {
+    let x0 = m.xf
+    let r = gridlock.rng_seed(417u32)
+    let tau: f32 = 6.28318530717959
+
+    let ph = [
+        0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    ]
+    for i in 0u64..28u64 {
+        ph[i] = draw(mut r, 0.0, tau, fused)
+    }
+
+    let scheme = cloth & 3u32
+    let duvet_col = if scheme == 0u32 { 0x2f5368u32 }
+        else if scheme == 1u32 { 0x964a36u32 }
+        else if scheme == 2u32 { 0x566e57u32 }
+        else { 0xad8337u32 }
+    let sham_col = if scheme == 0u32 { 0xcfd8dbu32 }
+        else if scheme == 1u32 { 0xe6d2c5u32 }
+        else if scheme == 2u32 { 0xdfe2d0u32 }
+        else { 0xe9dec7u32 }
+
+    // Headboard posts, finials, pegs, and paneling
+    m.xf = x0
+    m.st = finish(0x553725u32, 8, 0.72, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.985, 0.035, -0.705), v(0.040, 0.035, 0.043), 0)
+    mb_box(mut m, mut out, v(-0.985, 0.035,  0.705), v(0.040, 0.035, 0.043), 0)
+
+    m.st = finish(0x6b462cu32, 8, 0.66, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(-0.985, 0.520, -0.705), v(0.040, 0.480, 0.036), 0.010)
+    mb_roundBox(mut m, mut out, v(-0.985, 0.520,  0.705), v(0.040, 0.480, 0.036), 0.010)
+
+    m.st = finish(0x70492du32, 8, 0.61, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(-0.985, 1.011, -0.705), v(0.036, 0.039, 0.036), 8, 5)
+    mb_ball(mut m, mut out, v(-0.985, 1.011,  0.705), v(0.036, 0.039, 0.036), 8, 5)
+
+    m.st = finish(0x8a5c37u32, 8, 0.62, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.947, 0.795, -0.705), v(-0.916, 0.795, -0.705), 0.012, 0.009, 6, true)
+    mb_cyl(mut m, mut out, v(-0.947, 0.795,  0.705), v(-0.916, 0.795,  0.705), 0.012, 0.009, 6, true)
+    mb_cyl(mut m, mut out, v(-0.947, 0.160, -0.705), v(-0.916, 0.160, -0.705), 0.012, 0.009, 6, true)
+    mb_cyl(mut m, mut out, v(-0.947, 0.160,  0.705), v(-0.916, 0.160,  0.705), 0.012, 0.009, 6, true)
+
+    m.st = finish(0x2e1d13u32, 8, 0.78, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-1.000, 0.490, 0.0), v(0.010, 0.244, 0.672), 0)
+
+    let plank_cols = [0x744b2eu32, 0x694127u32, 0x7a5030u32, 0x70472bu32, 0x674028u32]
+    for k in 0u64..5u64 {
+        let zc = -0.5408 + 0.2704 * k.to_f32()
+        let xo = if (k % 2u64) == 1u64 { 0.0015 } else { -0.0010 }
+        let yo = if k == 2u64 { -0.0015 } else if k == 3u64 { 0.0020 } else { 0.0 }
+        m.st = finish(plank_cols[k], 8, 0.66, 0.0, 0.0)
+        mb_box(mut m, mut out, v(-0.978 + xo, 0.490 + yo, zc), v(0.018, 0.238, 0.1312), 0)
+    }
+
+    m.st = finish(0x80583au32, 8, 0.62, 0.0, 0.0)
+    for idx in 0i32..7i32 {
+        let k = idx - 3
+        let zc = 0.2 * k.to_f32()
+        let xo = if (idx % 2) == 0 { 0.0020 } else { -0.0010 }
+        mb_box(mut m, mut out, v(-0.976 + xo, 0.846, zc), v(0.014, 0.118, 0.032), 0)
+    }
+
+    m.st = finish(0x5f3e27u32, 8, 0.66, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.977, 0.722, 0.0), v(0.023, 0.020, 0.672), 0)
+    m.st = finish(0x553724u32, 8, 0.70, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.977, 0.248, 0.0), v(0.023, 0.020, 0.672), 0)
+
+    m.st = finish(0x6e482du32, 8, 0.62, 0.0, 0.0)
+    let tr = [zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero()]
+    for i in 0u64..9u64 {
+        let u = i.to_f32() / 8.0
+        let z = -0.675 + 1.350 * u
+        let t = z / 0.675
+        let y = 0.976 + 0.040 * (1.0 - t * t)
+        tr[i] = v(-0.975, y, z)
+    }
+    mb_tube(mut m, mut out, tr, 0.028, 8)
+
+    // Bed frame, legs, and brass corner brackets
+    m.xf = x0
+    m.st = finish(0x5b3b26u32, 8, 0.68, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.014, 0.315, -0.711), v(0.965, 0.085, 0.026), 0.018)
+    mb_roundBox(mut m, mut out, v(0.014, 0.315,  0.711), v(0.965, 0.085, 0.026), 0.018)
+
+    m.st = finish(0x64412au32, 8, 0.66, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.975, 0.310, 0.0), v(0.020, 0.065, 0.690), 0.012)
+
+    m.st = finish(0x473023u32, 8, 0.78, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.012, 0.300, 0.0), v(0.955, 0.060, 0.680), 0)
+
+    m.st = finish(0x4d3120u32, 8, 0.72, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.952, 0.0, -0.711), v(0.952, 0.242, -0.711), 0.020, 0.033, 10, true)
+    mb_cyl(mut m, mut out, v(0.952, 0.0,  0.711), v(0.952, 0.242,  0.711), 0.020, 0.033, 10, true)
+    m.st = finish(0x4a2f1eu32, 8, 0.74, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.020, 0.0, -0.711), v(0.020, 0.242, -0.711), 0.024, 0.030, 8, true)
+    mb_cyl(mut m, mut out, v(0.020, 0.0,  0.711), v(0.020, 0.242,  0.711), 0.024, 0.030, 8, true)
+
+    m.st = finish(0xb38c4bu32, 7, 0.50, 0.0, 0.82)
+    mb_box(mut m, mut out, v(-0.922, 0.315, -0.7415), v(0.060, 0.052, 0.006), 0)
+    mb_box(mut m, mut out, v(-0.922, 0.315,  0.7415), v(0.060, 0.052, 0.006), 0)
+    mb_box(mut m, mut out, v( 0.925, 0.315, -0.7415), v(0.055, 0.052, 0.006), 0)
+    mb_box(mut m, mut out, v( 0.925, 0.315,  0.7415), v(0.055, 0.052, 0.006), 0)
+
+    m.st = finish(0xcaa45cu32, 7, 0.46, 0.0, 0.88)
+    let rivx = [-0.962f32, -0.882, 0.887, 0.963]
+    for i in 0u64..4u64 {
+        mb_box(mut m, mut out, v(rivx[i], 0.315, -0.747), v(0.006, 0.006, 0.003), 0)
+        mb_box(mut m, mut out, v(rivx[i], 0.315,  0.747), v(0.006, 0.006, 0.003), 0)
+    }
+
+    // Mattress, piping, and exposed fitted sheet
+    m.st = finish(0xe6dfd1u32, 11, 0.92, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.010, 0.495, 0.0), v(0.955, 0.135, 0.680), 0.032)
+
+    m.st = finish(0xd0c7b5u32, 11, 0.90, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.905, 0.604, -0.678), v(-0.365, 0.604, -0.678), 0.010, 0.010, 8, true)
+    mb_cyl(mut m, mut out, v(-0.905, 0.604,  0.678), v(-0.365, 0.604,  0.678), 0.010, 0.010, 8, true)
+
+    m.st = finish(0xe9e2d5u32, 11, 0.91, 0.0, 0.0)
+    let sx0: f32 = -0.910
+    let sx1: f32 = -0.335
+    let szh: f32 = 0.642
+    for i in 0i32..8i32 {
+        let xa = sx0 + (sx1 - sx0) * i.to_f32() / 8.0
+        let xb = sx0 + (sx1 - sx0) * (i + 1).to_f32() / 8.0
+        for j in 0i32..9i32 {
+            let za = -szh + 2.0 * szh * j.to_f32() / 9.0
+            let zb = -szh + 2.0 * szh * (j + 1).to_f32() / 9.0
+            mb_quad(
+                mut m, mut out,
+                v(xa, bed_sheet_h(xa, za, ph), za),
+                v(xa, bed_sheet_h(xa, zb, ph), zb),
+                v(xb, bed_sheet_h(xb, zb, ph), zb),
+                v(xb, bed_sheet_h(xb, za, ph), za)
+            )
+        }
+    }
+
+    // Two pillows
+    for id in 0u64..2u64 {
+        let pz = if id == 0u64 { -0.325 } else { 0.325 }
+        let yaw = if id == 0u64 { -0.075 } else { 0.110 }
+        m.xf = compose(compose(x0, trans(v(-0.688, 0.633, pz)), fused), rot_y(yaw), fused)
+        m.st = finish(sham_col, 11, 0.90, 0.0, 0.0)
+        let hx: f32 = 0.198
+        let hz: f32 = 0.305
+        for i in 0i32..7i32 {
+            let u0 = -1.0 + 2.0 * i.to_f32() / 7.0
+            let u1 = -1.0 + 2.0 * (i + 1).to_f32() / 7.0
+            for j in 0i32..11i32 {
+                let v0 = -1.0 + 2.0 * j.to_f32() / 11.0
+                let v1 = -1.0 + 2.0 * (j + 1).to_f32() / 11.0
+                let pa = v(u0 * hx, bed_pillow_h(u0, v0, id, ph), v0 * hz)
+                let pb = v(u0 * hx, bed_pillow_h(u0, v1, id, ph), v1 * hz)
+                let pc = v(u1 * hx, bed_pillow_h(u1, v1, id, ph), v1 * hz)
+                let pd = v(u1 * hx, bed_pillow_h(u1, v0, id, ph), v0 * hz)
+                mb_quad(mut m, mut out, pa, pb, pc, pd)
+            }
+        }
+    }
+
+    // Draped duvet surface and rolled head edge
+    m.xf = x0
+    m.st = finish(duvet_col, 11, 0.88, 0.0, 0.0)
+
+    let x_h: f32 = -0.405
+    let x_f: f32 = 0.945
+    let x_mx: f32 = 1.023
+    let z_s: f32 = 0.660
+    let z_mx: f32 = 0.748
+
+    let xs = [
+        0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    ]
+    for i in 0u64..13u64 {
+        xs[i] = x_h + (x_f - x_h) * i.to_f32() / 12.0
+    }
+    for i in 1u64..4u64 {
+        xs[12u64 + i] = x_f + (x_mx - x_f) * i.to_f32() / 3.0
+    }
+
+    let zs = [
+        0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    ]
+    for i in 0u64..3u64 {
+        let step = (3u64 - i).to_f32() / 3.0
+        zs[i] = -(z_s + (z_mx - z_s) * step)
+    }
+    for i in 0u64..12u64 {
+        zs[3u64 + i] = -z_s + 2.0 * z_s * i.to_f32() / 11.0
+    }
+    for i in 1u64..4u64 {
+        zs[14u64 + i] = z_s + (z_mx - z_s) * i.to_f32() / 3.0
+    }
+
+    let prev = [
+        zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(),
+        zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero()
+    ]
+    let curr = [
+        zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(),
+        zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero()
+    ]
+    for j in 0u64..18u64 {
+        prev[j] = bed_duvet_point(xs[0], zs[j], ph, mut r, fused)
+    }
+    for i in 1u64..16u64 {
+        for j in 0u64..18u64 {
+            curr[j] = bed_duvet_point(xs[i], zs[j], ph, mut r, fused)
+        }
+        for j in 0u64..17u64 {
+            mb_quad(mut m, mut out, prev[j], prev[j + 1u64], curr[j + 1u64], curr[j])
+        }
+        for j in 0u64..18u64 {
+            prev[j] = curr[j]
+        }
+    }
+
+    let edge = [zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero(), zero()]
+    for k in 0u64..9u64 {
+        let z = -z_s + 2.0 * z_s * k.to_f32() / 8.0
+        let xw = x_h + bed_head_wave(z, ph)
+        let yt = bed_duvet_top(xw, z, ph)
+        edge[k] = v(xw, yt - 0.014, z)
+    }
+    mb_tube(mut m, mut out, edge, 0.022, 8)
+
+    // Nightstand
+    m.xf = x0
+    m.st = finish(0x4b3121u32, 8, 0.74, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.795, 0.112, 0.987), v(0.160, 0.011, 0.172), 0)
+
+    m.st = finish(0x533723u32, 8, 0.72, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.955, 0.0, 0.820), v(-0.955, 0.215, 0.820), 0.016, 0.027, 8, true)
+    mb_cyl(mut m, mut out, v(-0.955, 0.0, 1.154), v(-0.955, 0.215, 1.154), 0.016, 0.027, 8, true)
+    mb_cyl(mut m, mut out, v(-0.635, 0.0, 0.820), v(-0.635, 0.215, 0.820), 0.016, 0.027, 8, true)
+    mb_cyl(mut m, mut out, v(-0.635, 0.0, 1.154), v(-0.635, 0.215, 1.154), 0.016, 0.027, 8, true)
+
+    m.st = finish(0x5d3d27u32, 8, 0.67, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(-0.795, 0.356, 0.987), v(0.185, 0.147, 0.200), 0.010)
+    m.st = finish(0x6d472du32, 8, 0.62, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(-0.795, 0.523, 0.987), v(0.205, 0.022, 0.225), 0.012)
+    m.st = finish(0x7a5234u32, 8, 0.64, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(-0.602, 0.360, 0.987), v(0.011, 0.102, 0.166), 0.007)
+    m.st = finish(0xb28b4du32, 7, 0.47, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(-0.592, 0.360, 0.987), v(-0.563, 0.360, 0.987), 0.022, 0.016, 10, true)
+
+    // Bedside lamp
+    let lx: f32 = -0.872
+    let lz: f32 = 1.086
+    m.st = finish(0xba9555u32, 7, 0.46, 0.0, 0.86)
+    mb_cyl(mut m, mut out, v(lx, 0.545, lz), v(lx, 0.562, lz), 0.083, 0.068, 12, true)
+
+    m.st = finish(0x35574fu32, 0, 0.48, 0.0, 0.08)
+    mb_cyl(mut m, mut out, v(lx, 0.560, lz), v(lx, 0.615, lz), 0.048, 0.065, 10, true)
+    mb_cyl(mut m, mut out, v(lx, 0.614, lz), v(lx, 0.690, lz), 0.065, 0.032, 10, true)
+
+    m.st = finish(0xba9555u32, 7, 0.46, 0.0, 0.86)
+    mb_cyl(mut m, mut out, v(lx, 0.688, lz), v(lx, 0.712, lz), 0.030, 0.023, 8, true)
+    mb_cyl(mut m, mut out, v(lx, 0.710, lz), v(lx, 0.842, lz), 0.0105, 0.0105, 8, true)
+    m.st = finish(0x5c5146u32, 7, 0.55, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(lx, 0.800, lz), v(lx, 0.848, lz), 0.020, 0.026, 10, true)
+
+    m.st = finish(0xfff0c8u32, 0, 0.50, 1.0, 0.0)
+    mb_ball(mut m, mut out, v(lx, 0.892, lz), v(0.034, 0.047, 0.034), 8, 5)
+
+    m.st = finish(0xba9555u32, 7, 0.50, 0.0, 0.82)
+    for k in 0i32..3i32 {
+        let a = tau * k.to_f32() / 3.0 + 0.35
+        let ca = Geometry.cos(a)
+        let sa = Geometry.sin(a)
+        let pa = v(lx + 0.024 * ca, 0.842, lz + 0.024 * sa)
+        let pb = v(lx + 0.132 * ca, 0.866, lz + 0.132 * sa)
+        mb_cyl(mut m, mut out, pa, pb, 0.0035, 0.0035, 5, true)
+    }
+
+    let sy0: f32 = 0.830
+    let sy1: f32 = 1.000
+    let ro0: f32 = 0.142
+    let ro1: f32 = 0.092
+    let ri0: f32 = 0.1375
+    let ri1: f32 = 0.0875
+
+    m.st = finish(0xf1e1c2u32, 11, 0.78, 0.55, 0.0)
+    for i in 0i32..16i32 {
+        let a0 = tau * i.to_f32() / 16.0
+        let a1 = tau * (i + 1).to_f32() / 16.0
+        let c0 = Geometry.cos(a0)
+        let s0 = Geometry.sin(a0)
+        let c1 = Geometry.cos(a1)
+        let s1 = Geometry.sin(a1)
+        let ob0 = v(lx + ro0 * c0, sy0, lz + ro0 * s0)
+        let ob1 = v(lx + ro0 * c1, sy0, lz + ro0 * s1)
+        let ot0 = v(lx + ro1 * c0, sy1, lz + ro1 * s0)
+        let ot1 = v(lx + ro1 * c1, sy1, lz + ro1 * s1)
+        mb_quad(mut m, mut out, ob0, ot0, ot1, ob1)
+    }
+
+    m.st = finish(0xffe4adu32, 11, 0.80, 0.95, 0.0)
+    for i in 0i32..16i32 {
+        let a0 = tau * i.to_f32() / 16.0
+        let a1 = tau * (i + 1).to_f32() / 16.0
+        let c0 = Geometry.cos(a0)
+        let s0 = Geometry.sin(a0)
+        let c1 = Geometry.cos(a1)
+        let s1 = Geometry.sin(a1)
+        let ib0 = v(lx + ri0 * c0, sy0, lz + ri0 * s0)
+        let ib1 = v(lx + ri0 * c1, sy0, lz + ri0 * s1)
+        let it0 = v(lx + ri1 * c0, sy1, lz + ri1 * s0)
+        let it1 = v(lx + ri1 * c1, sy1, lz + ri1 * s1)
+        mb_quad(mut m, mut out, ib0, ib1, it1, it0)
+    }
+
+    m.st = finish(0xba9555u32, 7, 0.46, 0.0, 0.86)
+    for i in 0i32..16i32 {
+        let a0 = tau * i.to_f32() / 16.0
+        let a1 = tau * (i + 1).to_f32() / 16.0
+        let c0 = Geometry.cos(a0)
+        let s0 = Geometry.sin(a0)
+        let c1 = Geometry.cos(a1)
+        let s1 = Geometry.sin(a1)
+        let ob0 = v(lx + ro0 * c0, sy0, lz + ro0 * s0)
+        let ob1 = v(lx + ro0 * c1, sy0, lz + ro0 * s1)
+        let ot0 = v(lx + ro1 * c0, sy1, lz + ro1 * s0)
+        let ot1 = v(lx + ro1 * c1, sy1, lz + ro1 * s1)
+        let ib0 = v(lx + ri0 * c0, sy0, lz + ri0 * s0)
+        let ib1 = v(lx + ri0 * c1, sy0, lz + ri0 * s1)
+        let it0 = v(lx + ri1 * c0, sy1, lz + ri1 * s0)
+        let it1 = v(lx + ri1 * c1, sy1, lz + ri1 * s1)
+        mb_quad(mut m, mut out, ob0, ob1, ib1, ib0)
+        mb_quad(mut m, mut out, ot0, it0, it1, ot1)
+    }
+
+    m.st = finish(0xba9555u32, 7, 0.50, 0.0, 0.82)
+    for k in 0i32..3i32 {
+        let a = tau * k.to_f32() / 3.0 + 0.90
+        let ca = Geometry.cos(a)
+        let sa = Geometry.sin(a)
+        let pa = v(lx + 0.091 * ca, 0.997, lz + 0.091 * sa)
+        let pb = v(lx + 0.011 * ca, 1.003, lz + 0.011 * sa)
+        mb_cyl(mut m, mut out, pa, pb, 0.0032, 0.0032, 5, true)
+    }
+
+    m.st = finish(0xba9555u32, 7, 0.46, 0.0, 0.86)
+    mb_cyl(mut m, mut out, v(lx, 0.995, lz), v(lx, 1.038, lz), 0.017, 0.008, 8, true)
+
+    // Book on nightstand
+    m.xf = compose(compose(x0, trans(v(-0.710, 0.545, 0.895)), fused), rot_y(0.30), fused)
+    m.st = finish(0x6a2730u32, 11, 0.72, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.002, 0.0), v(0.075, 0.002, 0.108), 0)
+    mb_box(mut m, mut out, v(0.0, 0.032, 0.0), v(0.075, 0.002, 0.108), 0)
+    m.st = finish(0x5b2128u32, 11, 0.75, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.075, 0.0165, -0.108), v(-0.075, 0.0165, 0.108), 0.0165, 0.0165, 8, true)
+    m.st = finish(0xe5dbc4u32, 0, 0.90, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0005, 0.017, 0.0), v(0.0705, 0.013, 0.104), 0)
+    m.st = finish(0xc7a252u32, 7, 0.46, 0.0, 0.80)
+    mb_box(mut m, mut out, v(-0.006, 0.0343, 0.0), v(0.038, 0.0013, 0.056), 0)
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsBed")
+pub fn grid_placed_dsBed(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement, arg_cloth: u32) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let default_cloth: u32 = 0x806344u32
+    model_dsBed(mut m, mut out, mut rng, false, arg_cloth)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

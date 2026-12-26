@@ -1,0 +1,258 @@
+namespace gridlock
+
+// The host owns the storage, including the cursor that survives between frames.
+// This is the HOME page. Other pages have their own input and confirmation rules.
+@repr(C) pub struct MenuSelection { sel: i32, asked: bool }
+@repr(C) pub struct MenuPick { ticks: i32, resume: bool, choose: bool }
+priv fn home_pick(mut s: MenuSelection, count: i32, title: bool, dy: i32, at: i32,
+                  moved: bool, click: bool, ok: bool, esc: bool) -> MenuPick {
+    let ticks = 0i32
+    let choose = ok
+    if count <= 0 { return MenuPick { ticks: 0, resume: false, choose: false } }
+    if dy != 0 {
+        s.sel = (s.sel + dy + count) % count
+        s.asked = false
+        ticks += 1
+    }
+    let inside = at >= 0 && at < count
+    if moved && inside && at != s.sel {
+        s.sel = at
+        s.asked = false
+        ticks += 1
+    }
+    if s.sel >= count { s.sel = count - 1 }
+    if click && inside {
+        s.asked = s.asked && at == s.sel
+        s.sel = at
+        choose = true
+    }
+    let resume = esc && !title
+    if esc && title { s.asked = false }
+    MenuPick { ticks: ticks, resume: resume, choose: choose && !resume }
+}
+@export("grid_menu_select")
+pub fn menu_select(mut s: MenuSelection, count: i32, title: bool, dy: i32, at: i32,
+                   moved: bool, click: bool, ok: bool, esc: bool) -> MenuPick {
+    home_pick(mut s, count, title, dy, at, moved, click, ok, esc)
+}
+
+@repr(C) pub struct MenuScene {
+    mode: i32
+    travel: i32
+    photo: bool
+    phone: bool
+    talking: bool
+    busy: bool
+    shop: bool
+    dead: bool
+    busted: bool
+    car: bool
+}
+@repr(C) pub struct MenuEntry {
+    photo: bool = false
+    preset: bool = false
+    clear: bool = false
+    stop: bool = false
+    zoom: bool = false
+    allow_phone: bool = false
+    steer: bool = false
+}
+priv fn enter_menu(s: MenuScene, down: [bool], hit: [bool]) -> MenuEntry {
+    let out = MenuEntry {}
+    let playing = s.mode == PLAY
+    let compose = !s.phone && hit[K_CAM] && down[K_MANUAL]
+    if playing && s.photo {
+        out.clear = compose || hit[K_PAUSE]
+        out.photo = !out.clear
+        out.stop = true
+        return out
+    }
+    let free = playing && !s.talking && !s.busy && !s.dead && !s.busted
+    if free && compose && s.car {
+        out.photo = true
+        out.preset = true
+        out.clear = true
+        out.stop = true
+        return out
+    }
+    out.zoom = playing
+    out.allow_phone = free && !s.shop && s.travel != PM_RAGDOLL
+    out.steer = s.mode == TITLE || s.mode == PAUSE
+    out
+}
+@export("grid_menu_entry")
+pub fn menu_entry(s: MenuScene, down: [bool], hit: [bool]) -> MenuEntry {
+    enter_menu(s, down, hit)
+}
+@repr(C) pub struct MenuResume { mode: i32, start: bool }
+priv fn resume_menu(mode: i32, resume: bool) -> MenuResume {
+    MenuResume { mode: if resume { PLAY } else { mode }, start: resume && mode == TITLE }
+}
+@export("grid_menu_resume")
+pub fn menu_resume(mode: i32, resume: bool) -> MenuResume {
+    resume_menu(mode, resume)
+}
+@repr(C) pub struct MenuAction {
+    mode: i32
+    cam: i32
+    mcam: i32
+    first: bool
+    help: bool
+    map: bool = false
+    music: bool = false
+    pause: bool = false
+    finish: bool = false
+    replay: bool = false
+    request: bool = false
+}
+priv fn take_press(mut hit: [bool], key: u64) -> bool {
+    let pressed = hit[key]
+    hit[key] = false
+    pressed
+}
+// Zoom, the phone and front.apply may already have consumed input. Read the
+// current frame here, including when there won't be a simulation tick.
+priv fn menu_keys(mode: i32, travel: i32, dead: bool, busted: bool,
+                  ground: bool, charging: bool, bike_air: bool,
+                  cam: i32, mcam: i32, first: bool, help: bool,
+                  down: [bool], mut hit: [bool]) -> MenuAction {
+    let out = MenuAction { mode: mode, cam: cam, mcam: mcam, first: first, help: help }
+    let stunt = down[K_OLLIE] || (travel == PM_BOARD && (!ground || charging)) || (travel == PM_BIKE && bike_air)
+    if mode == PLAY && hit[K_METHOD] && !stunt && !dead && !busted {
+        hit[K_METHOD] = false
+        out.mode = PAUSE
+        out.map = true
+        return out
+    }
+    out.music = take_press(mut hit, K_MUSIC)
+    if take_press(mut hit, K_KEYS) { out.help = !help }
+    hit[K_FULL] = false
+    let camera = take_press(mut hit, K_CAM)
+    let pause = take_press(mut hit, K_PAUSE)
+    let rep = take_press(mut hit, K_REPLAY)
+    if mode == REPLAY {
+        out.finish = pause || hit[K_OLLIE] || hit[K_OK] || hit[K_ENTER]
+        out.replay = !out.finish && (camera || rep)
+    } else if mode == PLAY {
+        if pause {
+            out.mode = PAUSE
+            out.pause = true
+        } else if rep {
+            out.replay = true
+            out.request = true
+        } else if camera {
+            if travel == PM_FOOT {
+                out.first = !first
+            } else {
+                let modes = if travel == PM_CAR || travel == PM_BIKE { 4i32 } else { 3i32 }
+                out.cam = (cam + 1) % modes
+                out.mcam = (mcam + 1) % modes
+            }
+        }
+    }
+    out
+}
+@export("grid_menu_action")
+pub fn menu_action(mode: i32, travel: i32, dead: bool, busted: bool,
+                   ground: bool, charging: bool, bike_air: bool,
+                   cam: i32, mcam: i32, first: bool, help: bool,
+                   down: [bool], mut hit: [bool]) -> MenuAction {
+    menu_keys(mode, travel, dead, busted, ground, charging, bike_air, cam, mcam, first, help, down, mut hit)
+}
+
+// startReplay can fail, or finish a previous replay. Test the mode *after*
+// that call. The original checks the timer before subtracting this frame.
+@repr(C) pub struct MenuRetry { remaining: f32, start: bool }
+priv fn replay_retry(mode: i32, requested: bool, previous: f32, dt: f32,
+                     travel: i32, ground: bool, landed: f32) -> MenuRetry {
+    let wait = if requested && mode != REPLAY { 1.8f32 } else { previous }
+    if mode == PLAY && wait > 0.0 {
+        wait -= dt
+        if travel != PM_BOARD || (ground && landed > 0.35) {
+            return MenuRetry { remaining: 0.0, start: true }
+        }
+    }
+    MenuRetry { remaining: wait, start: false }
+}
+@export("grid_menu_retry")
+pub fn menu_retry(mode: i32, requested: bool, previous: f32, dt: f32,
+                  travel: i32, ground: bool, landed: f32) -> MenuRetry {
+    replay_retry(mode, requested, previous, dt, travel, ground, landed)
+}
+priv fn pause_away(mode: i32, ready: bool) -> bool { ready && mode == PLAY }
+@export("grid_pause_away")
+pub fn menu_away(mode: i32, ready: bool) -> bool { pause_away(mode, ready) }
+
+test "HOME remembers confirmation only on the same row, and Escape wins in pause" {
+    let s = MenuSelection { sel: 0, asked: true }
+    let same = home_pick(mut s, 5, true, 0, 0, false, true, false, false)
+    assert same.choose && s.asked
+    let both = home_pick(mut s, 5, true, -1, 2, true, true, false, false)
+    assert both.ticks == 2 && s.sel == 2 && !s.asked && both.choose
+    s.asked = true
+    let back = home_pick(mut s, 5, false, 0, 2, false, true, false, true)
+    assert back.resume && !back.choose && s.asked
+}
+test "only title starts a new session and focus loss pauses ready gameplay" {
+    let title = resume_menu(TITLE, true)
+    let resume = resume_menu(PAUSE, true)
+    let stay = resume_menu(PAUSE, false)
+    assert title.mode == PLAY && title.start
+    assert resume.mode == PLAY && !resume.start && stay.mode == PAUSE
+    assert pause_away(PLAY, true) && !pause_away(PLAY, false)
+    assert !pause_away(TITLE, true) && !pause_away(PAUSE, true) && !pause_away(REPLAY, true)
+}
+test "the phone blocks photo composition and Escape closes the photo before pause" {
+    let down = Vec.filled<bool>(K_COUNT, false)
+    let hit = Vec.filled<bool>(K_COUNT, false)
+    down[K_MANUAL] = true
+    hit[K_CAM] = true
+    let scene = MenuScene { mode: PLAY, travel: PM_CAR, photo: false, phone: true, talking: false,
+                            busy: false, shop: false, dead: false, busted: false, car: true }
+    let blocked = enter_menu(scene, down, hit)
+    assert blocked.zoom && blocked.allow_phone && !blocked.photo
+    scene.phone = false
+    let open = enter_menu(scene, down, hit)
+    assert open.photo && open.preset && open.clear && open.stop
+    scene.photo = true
+    hit[K_CAM] = false
+    hit[K_PAUSE] = true
+    let close = enter_menu(scene, down, hit)
+    assert !close.photo && close.clear && close.stop && !close.steer
+}
+test "a trick keeps Method for the simulation, a map consumes only Method" {
+    let down = Vec.filled<bool>(K_COUNT, false)
+    let hit = Vec.filled<bool>(K_COUNT, false)
+    hit[K_METHOD] = true
+    let grab = menu_keys(PLAY, PM_BOARD, false, false, false, false, false, 0, 0, false, false, down, mut hit)
+    assert !grab.map && hit[K_METHOD]
+    hit[K_PAUSE] = true
+    let map = menu_keys(PLAY, PM_BOARD, false, false, true, false, false, 0, 0, false, false, down, mut hit)
+    assert map.mode == PAUSE && map.map && !map.pause && !hit[K_METHOD] && hit[K_PAUSE]
+}
+test "pause beats replay and camera and consumed presses cannot repeat" {
+    let down = Vec.filled<bool>(K_COUNT, false)
+    let hit = Vec.filled<bool>(K_COUNT, false)
+    hit[K_PAUSE] = true
+    hit[K_REPLAY] = true
+    hit[K_CAM] = true
+    hit[K_KEYS] = true
+    let pause = menu_keys(PLAY, PM_CAR, false, false, true, false, false, 3, 2, false, false, down, mut hit)
+    assert pause.mode == PAUSE && pause.pause && !pause.replay && pause.cam == 3 && pause.help
+    assert !hit[K_PAUSE] && !hit[K_REPLAY] && !hit[K_CAM] && !hit[K_KEYS]
+    hit[K_CAM] = true
+    let car = menu_keys(PLAY, PM_CAR, false, false, true, false, false, 3, 2, false, true, down, mut hit)
+    assert car.cam == 0 && car.mcam == 3 && car.help
+    hit[K_CAM] = true
+    hit[K_ENTER] = true
+    let end = menu_keys(REPLAY, PM_FOOT, false, false, true, false, false, 0, 0, false, false, down, mut hit)
+    assert end.finish && !end.replay && !end.first
+}
+test "the replay timer survives pause and checks the landing before expiry" {
+    let wait = replay_retry(PLAY, true, 0.0, 0.05, PM_BOARD, true, 0.35)
+    assert wait.remaining == 1.75 && !wait.start
+    let pause = replay_retry(PAUSE, false, wait.remaining, 0.05, PM_BOARD, true, 0.36)
+    assert pause.remaining == wait.remaining && !pause.start
+    let land = replay_retry(PLAY, false, 0.01, 0.05, PM_BOARD, true, 0.36)
+    assert land.start && land.remaining == 0.0
+}

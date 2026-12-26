@@ -1,0 +1,406 @@
+namespace mesh
+
+// Generated from war_props.h::dsApc
+
+priv fn gen_rot_axis_dsApc(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsApc_V0(fused: bool, z_x: f32, z_y: f32, z_z: f32) -> V3 needs { Geometry, Extra } {
+    let z_v: V3 = zero()
+    z_v.x = z_x
+    z_v.y = z_y
+    z_v.z = z_z
+    return z_v
+}
+
+priv fn f_dsApc_hw1(fused: bool, z_hb: f32, z_ht: f32, z_yb: f32, z_yt: f32, z_y: f32) -> f32 needs { Geometry, Extra } {
+    return (z_hb - (((z_hb - z_ht) * (z_y - z_yb)) / (z_yt - z_yb)))
+}
+
+priv fn f_dsApc_HP2(fused: bool, z_hb: f32, z_ht: f32, z_yb: f32, z_yt: f32, z_p: V3, z_s: f32) -> V3 needs { Geometry, Extra } {
+    return f_dsApc_V0(fused, z_p.x, z_p.y, (z_s * f_dsApc_hw1(fused, z_hb, z_ht, z_yb, z_yt, z_p.y)))
+}
+
+priv fn model_dsApc(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(6221079u32)
+    let z_oliv: Finish = finish(0x4E5A38u32, 0i32, 0.74, 0.0, 0.12)
+    let z_olivL: Finish = finish(0x57633Fu32, 0i32, 0.78, 0.0, 0.1)
+    let z_olivD: Finish = finish(0x3D482Du32, 0i32, 0.8, 0.0, 0.16)
+    let z_dust: Finish = finish(0x9B8A68u32, 0i32, 0.96, 0.0, 0.0)
+    let z_dust2: Finish = finish(0x877756u32, 0i32, 0.95, 0.0, 0.0)
+    let z_steel: Finish = finish(0x3B3E3Cu32, 7i32, 0.48, 0.0, 0.65)
+    let z_dark: Finish = finish(0x242725u32, 7i32, 0.6, 0.0, 0.55)
+    let z_tire: Finish = finish(0x1D1E1Bu32, 23i32, 0.9, 0.0, 0.0)
+    let z_tireD: Finish = finish(0x3A372Eu32, 23i32, 0.95, 0.0, 0.0)
+    let z_hub: Finish = finish(0x5A5C4Au32, 7i32, 0.58, 0.0, 0.45)
+    let z_rope: Finish = finish(0x9C8C69u32, 11i32, 0.95, 0.0, 0.0)
+    let z_cloth: Finish = finish(0x6E6B4Au32, 11i32, 0.95, 0.0, 0.0)
+    let z_glass: Finish = finish(0x0E1A20u32, 0i32, 0.12, 0.0, 0.35)
+    let z_lamp: Finish = finish(0xFFF1C4u32, 0i32, 0.18, 1.6, 0.0)
+    let z_wood: Finish = finish(0x6B5233u32, 0i32, 0.85, 0.0, 0.0)
+    let z_hb: f32 = 1.0
+    let z_ht: f32 = 0.92
+    let z_yb: f32 = 0.68
+    let z_yt: f32 = 1.62
+    let z_q0: V3 = f_dsApc_V0(fused, -3.45, 0.68, 0.0)
+    let z_q1: V3 = f_dsApc_V0(fused, 3.35, 0.68, 0.0)
+    let z_q2: V3 = f_dsApc_V0(fused, 3.6, 0.94, 0.0)
+    let z_q3: V3 = f_dsApc_V0(fused, 2.3, 1.62, 0.0)
+    let z_q4: V3 = f_dsApc_V0(fused, -3.36, 1.62, 0.0)
+    let z_q5: V3 = f_dsApc_V0(fused, -3.6, 1.05, 0.0)
+    m.st = z_oliv
+    mb_quad(mut m, mut out, f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q0, 1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q1, 1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q2, 1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q3, 1.0))
+    mb_quad(mut m, mut out, f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q0, 1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q3, 1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q4, 1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q5, 1.0))
+    mb_quad(mut m, mut out, f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q3, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q2, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q1, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q0, -1.0))
+    mb_quad(mut m, mut out, f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q5, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q4, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q3, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q0, -1.0))
+    mb_quad(mut m, mut out, f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q0, 1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q0, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q1, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q1, 1.0))
+    mb_quad(mut m, mut out, f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q1, 1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q1, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q2, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q2, 1.0))
+    mb_quad(mut m, mut out, f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q2, 1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q2, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q3, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q3, 1.0))
+    mb_quad(mut m, mut out, f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q3, 1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q3, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q4, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q4, 1.0))
+    mb_quad(mut m, mut out, f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q4, 1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q4, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q5, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q5, 1.0))
+    mb_quad(mut m, mut out, f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q5, 1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q5, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q0, -1.0), f_dsApc_HP2(fused, z_hb, z_ht, z_yb, z_yt, z_q0, 1.0))
+    let z_glAng: f32 = (-(Extra.atan(0.68, 1.3)))
+    m.xf = compose(compose(z_X0, trans(f_dsApc_V0(fused, 2.962, 1.303, 0.0)), fused), gen_rot_axis_dsApc(f_dsApc_V0(fused, 0.0, 0.0, 1.0), z_glAng), fused)
+    m.st = z_olivL
+    mb_box(mut m, mut out, f_dsApc_V0(fused, 0.0, 0.0, 0.0), f_dsApc_V0(fused, 0.52, 0.027, 0.74), 0i32)
+    m.st = z_olivD
+    for z_k in 0i32..4i32 {
+        let z_rz: f32 = mad(0.3333, z_k.to_f32(), -0.5, fused)
+        mb_box(mut m, mut out, f_dsApc_V0(fused, 0.0, 0.038, z_rz), f_dsApc_V0(fused, 0.43, 0.016, 0.022), 0i32)
+    }
+    m.st = z_steel
+    for _j_1 in 0i32..2i32 {
+        let z_ix: i32 = (-1i32 + (_j_1 * 2i32))
+        for _j_2 in 0i32..2i32 {
+            let z_iz: i32 = (-1i32 + (_j_2 * 2i32))
+            mb_box(mut m, mut out, f_dsApc_V0(fused, (z_ix.to_f32() * 0.43), 0.04, (z_iz.to_f32() * 0.62)), f_dsApc_V0(fused, 0.028, 0.02, 0.028), 0i32)
+        }
+    }
+    mb_box(mut m, mut out, f_dsApc_V0(fused, 0.0, 0.04, -0.62), f_dsApc_V0(fused, 0.028, 0.02, 0.028), 0i32)
+    mb_box(mut m, mut out, f_dsApc_V0(fused, 0.0, 0.04, 0.62), f_dsApc_V0(fused, 0.028, 0.02, 0.028), 0i32)
+    mb_cyl(mut m, mut out, f_dsApc_V0(fused, 0.47, 0.0, -0.56), f_dsApc_V0(fused, 0.47, 0.0, -0.4), 0.035, 0.035, 8i32, true)
+    mb_cyl(mut m, mut out, f_dsApc_V0(fused, 0.47, 0.0, 0.4), f_dsApc_V0(fused, 0.47, 0.0, 0.56), 0.035, 0.035, 8i32, true)
+    m.xf = z_X0
+    for _j_3 in 0i32..2i32 {
+        let z_side: i32 = (-1i32 + (_j_3 * 2i32))
+        let z_hz: f32 = (z_side.to_f32() * 0.44)
+        m.st = z_olivL
+        mb_cyl(mut m, mut out, f_dsApc_V0(fused, 1.95, 1.62, z_hz), f_dsApc_V0(fused, 1.95, 1.655, z_hz), 0.275, 0.27, 10i32, true)
+        m.st = z_oliv
+        mb_cyl(mut m, mut out, f_dsApc_V0(fused, 1.95, 1.65, z_hz), f_dsApc_V0(fused, 1.95, 1.7, z_hz), 0.235, 0.23, 10i32, true)
+        m.st = z_dark
+        mb_box(mut m, mut out, f_dsApc_V0(fused, 1.95, 1.715, z_hz), f_dsApc_V0(fused, 0.1, 0.014, 0.032), 0i32)
+        mb_box(mut m, mut out, f_dsApc_V0(fused, 1.95, 1.7, z_hz), f_dsApc_V0(fused, 0.028, 0.02, 0.028), 0i32)
+        mb_box(mut m, mut out, f_dsApc_V0(fused, 1.7, 1.675, z_hz), f_dsApc_V0(fused, 0.035, 0.032, 0.055), 0i32)
+        let _lo_4: i32 = -1i32
+        for z_p in _lo_4..2i32 {
+            let z_pz: f32 = mad(z_p.to_f32(), 0.13, z_hz, fused)
+            m.st = z_olivD
+            mb_box(mut m, mut out, f_dsApc_V0(fused, 2.16, 1.685, z_pz), f_dsApc_V0(fused, 0.075, 0.065, 0.048), 0i32)
+            m.st = z_glass
+            let z_xg: f32 = 2.237
+            mb_quad(mut m, mut out, f_dsApc_V0(fused, z_xg, 1.635, (z_pz + 0.035)), f_dsApc_V0(fused, z_xg, 1.635, (z_pz - 0.035)), f_dsApc_V0(fused, z_xg, 1.725, (z_pz - 0.035)), f_dsApc_V0(fused, z_xg, 1.725, (z_pz + 0.035)))
+        }
+    }
+    m.st = z_olivD
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -2.68, 1.632, 0.0), f_dsApc_V0(fused, 0.42, 0.022, 0.56), 0i32)
+    m.st = z_dark
+    for z_k_2 in 0i32..5i32 {
+        let z_gx: f32 = mad(0.16, z_k_2.to_f32(), -2.98, fused)
+        mb_box(mut m, mut out, f_dsApc_V0(fused, z_gx, 1.658, 0.0), f_dsApc_V0(fused, 0.045, 0.014, 0.5), 0i32)
+    }
+    let z_rearAng: f32 = Extra.atan(0.57, 0.24)
+    m.xf = compose(compose(z_X0, trans(f_dsApc_V0(fused, -3.5, 1.344, 0.0)), fused), gen_rot_axis_dsApc(f_dsApc_V0(fused, 0.0, 0.0, 1.0), z_rearAng), fused)
+    m.st = z_olivL
+    mb_box(mut m, mut out, f_dsApc_V0(fused, 0.0, 0.0, 0.0), f_dsApc_V0(fused, 0.2, 0.024, 0.42), 0i32)
+    m.st = z_dark
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -0.12, 0.04, 0.0), f_dsApc_V0(fused, 0.022, 0.016, 0.11), 0i32)
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -0.12, 0.034, -0.09), f_dsApc_V0(fused, 0.024, 0.02, 0.022), 0i32)
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -0.12, 0.034, 0.09), f_dsApc_V0(fused, 0.024, 0.02, 0.022), 0i32)
+    for _j_5 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_5 * 2i32))
+        mb_box(mut m, mut out, f_dsApc_V0(fused, 0.17, 0.022, (z_s.to_f32() * 0.31)), f_dsApc_V0(fused, 0.032, 0.026, 0.055), 0i32)
+    }
+    m.xf = z_X0
+    m.st = z_dark
+    mb_cyl(mut m, mut out, f_dsApc_V0(fused, -3.12, 1.731, 0.68), f_dsApc_V0(fused, -2.38, 1.731, 0.68), 0.11, 0.11, 10i32, true)
+    m.st = z_steel
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -3.0, 1.731, 0.68), f_dsApc_V0(fused, 0.026, 0.12, 0.12), 0i32)
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -2.53, 1.731, 0.68), f_dsApc_V0(fused, 0.026, 0.12, 0.12), 0i32)
+    m.st = z_dark
+    let z_ep: [V3; 5] = [zero(); 5]
+    let _len_z_ep: u64 = 0u64
+    z_ep[_len_z_ep] = f_dsApc_V0(fused, -3.1, 1.72, 0.68)
+    _len_z_ep = (_len_z_ep + 1u64)
+    z_ep[_len_z_ep] = f_dsApc_V0(fused, -3.22, 1.66, 0.68)
+    _len_z_ep = (_len_z_ep + 1u64)
+    z_ep[_len_z_ep] = f_dsApc_V0(fused, -3.38, 1.54, 0.68)
+    _len_z_ep = (_len_z_ep + 1u64)
+    z_ep[_len_z_ep] = f_dsApc_V0(fused, -3.5, 1.35, 0.68)
+    _len_z_ep = (_len_z_ep + 1u64)
+    z_ep[_len_z_ep] = f_dsApc_V0(fused, -3.545, 1.2, 0.68)
+    _len_z_ep = (_len_z_ep + 1u64)
+    mb_tube(mut m, mut out, z_ep, 0.052, 8i32)
+    for _j_6 in 0i32..2i32 {
+        let z_side_2: i32 = (-1i32 + (_j_6 * 2i32))
+        let z_s_2: f32 = z_side_2.to_f32()
+        m.st = z_oliv
+        mb_roundBox(mut m, mut out, f_dsApc_V0(fused, -0.2, 1.17, (z_s_2 * 1.2)), f_dsApc_V0(fused, 3.05, 0.03, 0.25), 0.018)
+        m.st = z_olivD
+        for z_k_3 in 0i32..4i32 {
+            let z_bx: f32 = mad(1.3, z_k_3.to_f32(), -2.0, fused)
+            mb_box(mut m, mut out, f_dsApc_V0(fused, z_bx, 1.11, (z_s_2 * 1.02)), f_dsApc_V0(fused, 0.075, 0.04, 0.11), 0i32)
+        }
+        m.st = z_olivL
+        mb_box(mut m, mut out, f_dsApc_V0(fused, -0.125, 1.22, (z_s_2 * 1.2)), f_dsApc_V0(fused, 0.975, 0.02, 0.18), 0i32)
+        m.st = z_tireD
+        for z_k_4 in 0i32..5i32 {
+            let z_rx: f32 = mad(0.41, z_k_4.to_f32(), -0.95, fused)
+            mb_box(mut m, mut out, f_dsApc_V0(fused, z_rx, 1.246, (z_s_2 * 1.2)), f_dsApc_V0(fused, 0.035, 0.018, 0.165), 0i32)
+        }
+        m.st = z_dust
+        mb_box(mut m, mut out, f_dsApc_V0(fused, -0.16, 1.205, (z_s_2 * 1.34)), f_dsApc_V0(fused, 2.87, 0.012, 0.1), 0i32)
+        m.st = z_olivL
+        mb_box(mut m, mut out, f_dsApc_V0(fused, -1.75, 1.41, (z_s_2 * 0.947)), f_dsApc_V0(fused, 1.15, 0.16, 0.033), 0i32)
+        mb_box(mut m, mut out, f_dsApc_V0(fused, 0.85, 1.41, (z_s_2 * 0.947)), f_dsApc_V0(fused, 1.25, 0.16, 0.033), 0i32)
+        m.st = z_steel
+        for z_pl in 0i32..2i32 {
+            let z_cx: f32 = (if (z_pl == 0i32) { -1.75 } else { 0.85 })
+            let z_hx: f32 = (if (z_pl == 0i32) { 1.15 } else { 1.25 })
+            for _j_7 in 0i32..2i32 {
+                let z_a: i32 = (-1i32 + (_j_7 * 2i32))
+                for _j_8 in 0i32..2i32 {
+                    let z_b: i32 = (-1i32 + (_j_8 * 2i32))
+                    mb_box(mut m, mut out, f_dsApc_V0(fused, mad(z_a.to_f32(), (z_hx - 0.14), z_cx, fused), mad(z_b.to_f32(), 0.11, 1.41, fused), (z_s_2 * 0.984)), f_dsApc_V0(fused, 0.03, 0.03, 0.014), 0i32)
+                }
+            }
+        }
+        for z_k_5 in 0i32..4i32 {
+            let z_px: f32 = (if ((z_k_5 % 2i32) == 0i32) { draw(mut rng, -2.6, -0.9, fused) } else { draw(mut rng, -0.15, 1.75, fused) })
+            let z_py: f32 = draw(mut rng, 1.33, 1.49, fused)
+            let z_hxp: f32 = draw(mut rng, 0.1, 0.24, fused)
+            let z_hyp: f32 = draw(mut rng, 0.03, 0.065, fused)
+            m.st = (if ((z_k_5 % 2i32) == 0i32) { z_dust } else { z_dust2 })
+            mb_box(mut m, mut out, f_dsApc_V0(fused, z_px, z_py, (z_s_2 * 0.978)), f_dsApc_V0(fused, z_hxp, z_hyp, 0.018), 0i32)
+        }
+        m.st = z_dust2
+        mb_box(mut m, mut out, f_dsApc_V0(fused, -0.1, 0.77, (z_s_2 * 0.995)), f_dsApc_V0(fused, 3.2, 0.09, 0.014), 0i32)
+    }
+    m.st = z_wood
+    let _pts_9: [V3; 2] = [f_dsApc_V0(fused, -2.72, 1.42, -1.02), f_dsApc_V0(fused, -1.9, 1.42, -1.02)]
+    mb_tube(mut m, mut out, _pts_9, 0.026, 6i32)
+    m.st = z_steel
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -1.74, 1.42, -1.005), f_dsApc_V0(fused, 0.17, 0.14, 0.022), 0i32)
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -1.74, 1.48, -1.033), f_dsApc_V0(fused, 0.15, 0.012, 0.012), 0i32)
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -1.74, 1.36, -1.033), f_dsApc_V0(fused, 0.15, 0.012, 0.012), 0i32)
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -2.735, 1.42, -1.02), f_dsApc_V0(fused, 0.022, 0.085, 0.022), 0i32)
+    m.st = z_dark
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -2.42, 1.42, -1.0), f_dsApc_V0(fused, 0.04, 0.055, 0.045), 0i32)
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -2.02, 1.42, -1.0), f_dsApc_V0(fused, 0.04, 0.055, 0.045), 0i32)
+    m.st = z_rope
+    let z_rp: [V3; 16] = [zero(); 16]
+    let _len_z_rp: u64 = 0u64
+    for z_k_6 in 0i32..16i32 {
+        let z_t: f32 = (z_k_6.to_f32() / 15.0)
+        let z_a_2: f32 = ((z_t * 6.28318530717959f32) * 1.75)
+        let z_rad: f32 = mad(0.03, z_t, 0.09, fused)
+        z_rp[_len_z_rp] = f_dsApc_V0(fused, mad(z_rad, Geometry.cos(z_a_2), -1.62, fused), mad(z_rad, Geometry.sin(z_a_2), 1.41, fused), mad(0.003, z_t, 1.01, fused))
+        _len_z_rp = (_len_z_rp + 1u64)
+    }
+    mb_tube(mut m, mut out, z_rp, 0.034, 6i32)
+    m.st = z_dark
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -1.7, 1.545, 0.995), f_dsApc_V0(fused, 0.04, 0.028, 0.045), 0i32)
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -1.54, 1.545, 0.995), f_dsApc_V0(fused, 0.04, 0.028, 0.045), 0i32)
+    let z_wx: [f32; 4] = [-2.65, -1.35, -0.05, 1.25]
+    for _j_10 in 0i32..2i32 {
+        let z_side_3: i32 = (-1i32 + (_j_10 * 2i32))
+        let z_s_3: f32 = z_side_3.to_f32()
+        let z_wz: f32 = (z_s_3 * 1.17)
+        for z_w in 0i32..4i32 {
+            let z_cx_2: f32 = z_wx[z_w.to_u64()]
+            m.st = z_tire
+            mb_cyl(mut m, mut out, f_dsApc_V0(fused, z_cx_2, 0.55, (z_wz - 0.23)), f_dsApc_V0(fused, z_cx_2, 0.55, (z_wz + 0.23)), 0.52, 0.52, 16i32, true)
+            m.st = z_dust2
+            let z_zf: f32 = mad(z_s_3, 0.23, z_wz, fused)
+            mb_cyl(mut m, mut out, f_dsApc_V0(fused, z_cx_2, 0.55, mad((-(z_s_3)), 0.012, z_zf, fused)), f_dsApc_V0(fused, z_cx_2, 0.55, mad(z_s_3, 0.015, z_zf, fused)), 0.47, 0.47, 12i32, true)
+            m.st = z_tireD
+            let z_ph: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+            for z_k_7 in 0i32..12i32 {
+                let z_ang: f32 = (z_ph + ((6.28318530717959f32 * z_k_7.to_f32()) / 12.0))
+                let z_lw: f32 = draw(mut rng, 0.19, 0.215, fused)
+                m.xf = compose(compose(z_X0, trans(f_dsApc_V0(fused, z_cx_2, 0.55, z_wz)), fused), gen_rot_axis_dsApc(f_dsApc_V0(fused, 0.0, 0.0, 1.0), z_ang), fused)
+                mb_box(mut m, mut out, f_dsApc_V0(fused, 0.51, 0.0, 0.0), f_dsApc_V0(fused, 0.04, 0.083, z_lw), 0i32)
+            }
+            m.xf = z_X0
+            m.st = z_hub
+            mb_cyl(mut m, mut out, f_dsApc_V0(fused, z_cx_2, 0.55, mad(z_s_3, 0.2, z_wz, fused)), f_dsApc_V0(fused, z_cx_2, 0.55, mad(z_s_3, 0.25, z_wz, fused)), 0.24, 0.235, 10i32, true)
+            m.st = z_steel
+            mb_cyl(mut m, mut out, f_dsApc_V0(fused, z_cx_2, 0.55, mad(z_s_3, 0.25, z_wz, fused)), f_dsApc_V0(fused, z_cx_2, 0.55, mad(z_s_3, 0.28, z_wz, fused)), 0.09, 0.085, 8i32, true)
+            m.st = z_dark
+            for z_b_2 in 0i32..6i32 {
+                let z_ba: f32 = ((6.28318530717959f32 * z_b_2.to_f32()) / 6.0)
+                m.xf = compose(compose(z_X0, trans(f_dsApc_V0(fused, z_cx_2, 0.55, z_wz)), fused), gen_rot_axis_dsApc(f_dsApc_V0(fused, 0.0, 0.0, 1.0), z_ba), fused)
+                mb_box(mut m, mut out, f_dsApc_V0(fused, 0.16, 0.0, (z_s_3 * 0.258)), f_dsApc_V0(fused, 0.026, 0.026, 0.012), 0i32)
+            }
+            m.xf = z_X0
+        }
+    }
+    for _j_11 in 0i32..2i32 {
+        let z_side_4: i32 = (-1i32 + (_j_11 * 2i32))
+        let z_s_4: f32 = z_side_4.to_f32()
+        let z_hz_2: f32 = (z_s_4 * 0.68)
+        m.st = z_olivD
+        mb_box(mut m, mut out, f_dsApc_V0(fused, 2.84, 1.34, z_hz_2), f_dsApc_V0(fused, 0.2, 0.12, 0.11), 0i32)
+        mb_cyl(mut m, mut out, f_dsApc_V0(fused, 2.98, 1.33, z_hz_2), f_dsApc_V0(fused, 3.2, 1.33, z_hz_2), 0.13, 0.125, 10i32, true)
+        m.st = z_steel
+        mb_cyl(mut m, mut out, f_dsApc_V0(fused, 3.19, 1.33, z_hz_2), f_dsApc_V0(fused, 3.25, 1.33, z_hz_2), 0.15, 0.145, 10i32, true)
+        m.st = z_lamp
+        mb_cyl(mut m, mut out, f_dsApc_V0(fused, 3.24, 1.33, z_hz_2), f_dsApc_V0(fused, 3.265, 1.33, z_hz_2), 0.11, 0.105, 10i32, true)
+        m.st = z_dark
+        mb_box(mut m, mut out, f_dsApc_V0(fused, 3.264, 1.405, z_hz_2), f_dsApc_V0(fused, 0.016, 0.012, 0.155), 0i32)
+        mb_box(mut m, mut out, f_dsApc_V0(fused, 3.264, 1.255, z_hz_2), f_dsApc_V0(fused, 0.016, 0.012, 0.155), 0i32)
+        mb_box(mut m, mut out, f_dsApc_V0(fused, 3.264, 1.33, (z_hz_2 - 0.075)), f_dsApc_V0(fused, 0.016, 0.145, 0.012), 0i32)
+        mb_box(mut m, mut out, f_dsApc_V0(fused, 3.264, 1.33, z_hz_2), f_dsApc_V0(fused, 0.016, 0.145, 0.012), 0i32)
+        mb_box(mut m, mut out, f_dsApc_V0(fused, 3.264, 1.33, (z_hz_2 + 0.075)), f_dsApc_V0(fused, 0.016, 0.145, 0.012), 0i32)
+    }
+    m.st = z_steel
+    mb_box(mut m, mut out, f_dsApc_V0(fused, 3.43, 0.75, 0.55), f_dsApc_V0(fused, 0.09, 0.05, 0.045), 0i32)
+    mb_box(mut m, mut out, f_dsApc_V0(fused, 3.43, 0.75, -0.55), f_dsApc_V0(fused, 0.09, 0.05, 0.045), 0i32)
+    let z_tx: f32 = 0.25
+    m.st = z_olivD
+    mb_cyl(mut m, mut out, f_dsApc_V0(fused, z_tx, 1.62, 0.0), f_dsApc_V0(fused, z_tx, 1.685, 0.0), 0.74, 0.72, 14i32, true)
+    let z_tb: [V3; 8] = [zero(); 8]
+    let z_tt: [V3; 8] = [zero(); 8]
+    for z_k_8 in 0i32..8i32 {
+        let z_a_3: f32 = mad(z_k_8.to_f32(), (6.28318530717959f32 / 8.0), (6.28318530717959f32 / 16.0), fused)
+        z_tb[z_k_8.to_u64()] = f_dsApc_V0(fused, mad(0.72, Geometry.cos(z_a_3), z_tx, fused), 1.665, (0.6 * Geometry.sin(z_a_3)))
+        z_tt[z_k_8.to_u64()] = f_dsApc_V0(fused, mad(0.56, Geometry.cos(z_a_3), z_tx, fused), 2.06, (0.5 * Geometry.sin(z_a_3)))
+    }
+    m.st = z_oliv
+    for z_k_9 in 0i32..8i32 {
+        let z_n: i32 = ((z_k_9 + 1i32) % 8i32)
+        mb_quad(mut m, mut out, z_tb[z_n.to_u64()], z_tb[z_k_9.to_u64()], z_tt[z_k_9.to_u64()], z_tt[z_n.to_u64()])
+    }
+    mb_quad(mut m, mut out, z_tt[3u64], z_tt[2u64], z_tt[1u64], z_tt[0u64])
+    mb_quad(mut m, mut out, z_tt[3u64], z_tt[0u64], z_tt[7u64], z_tt[6u64])
+    mb_quad(mut m, mut out, z_tt[3u64], z_tt[6u64], z_tt[5u64], z_tt[4u64])
+    m.st = z_olivD
+    mb_cyl(mut m, mut out, f_dsApc_V0(fused, z_tx, 2.06, 0.0), f_dsApc_V0(fused, z_tx, 2.095, 0.0), 0.48, 0.47, 12i32, true)
+    for _j_12 in 0i32..2i32 {
+        let z_side_5: i32 = (-1i32 + (_j_12 * 2i32))
+        let z_hz_3: f32 = (z_side_5.to_f32() * 0.22)
+        m.st = z_olivL
+        mb_cyl(mut m, mut out, f_dsApc_V0(fused, 0.08, 2.09, z_hz_3), f_dsApc_V0(fused, 0.08, 2.115, z_hz_3), 0.205, 0.2, 10i32, true)
+        m.st = z_oliv
+        mb_cyl(mut m, mut out, f_dsApc_V0(fused, 0.08, 2.11, z_hz_3), f_dsApc_V0(fused, 0.08, 2.155, z_hz_3), 0.18, 0.175, 10i32, true)
+        m.st = z_dark
+        mb_box(mut m, mut out, f_dsApc_V0(fused, 0.08, 2.165, z_hz_3), f_dsApc_V0(fused, 0.1, 0.012, 0.03), 0i32)
+        mb_box(mut m, mut out, f_dsApc_V0(fused, 0.08, 2.152, z_hz_3), f_dsApc_V0(fused, 0.025, 0.018, 0.025), 0i32)
+        mb_box(mut m, mut out, f_dsApc_V0(fused, -0.12, 2.13, z_hz_3), f_dsApc_V0(fused, 0.035, 0.03, 0.06), 0i32)
+    }
+    let z_pAng: [f32; 4] = [0.5236, -0.5236, 1.3963, -1.3963]
+    for z_k_10 in 0i32..4i32 {
+        let z_a_4: f32 = z_pAng[z_k_10.to_u64()]
+        let z_px_2: f32 = mad((0.56 * 0.85), Geometry.cos(z_a_4), z_tx, fused)
+        let z_pz_2: f32 = ((0.5 * 0.85) * Geometry.sin(z_a_4))
+        m.xf = compose(compose(z_X0, trans(f_dsApc_V0(fused, z_px_2, 2.06, z_pz_2)), fused), gen_rot_axis_dsApc(f_dsApc_V0(fused, 0.0, 1.0, 0.0), (-(z_a_4))), fused)
+        m.st = z_olivD
+        mb_box(mut m, mut out, f_dsApc_V0(fused, 0.0, 0.07, 0.0), f_dsApc_V0(fused, 0.06, 0.07, 0.085), 0i32)
+        m.st = z_glass
+        mb_quad(mut m, mut out, f_dsApc_V0(fused, 0.061, 0.01, 0.075), f_dsApc_V0(fused, 0.061, 0.01, -0.075), f_dsApc_V0(fused, 0.061, 0.13, -0.075), f_dsApc_V0(fused, 0.061, 0.13, 0.075))
+    }
+    m.xf = z_X0
+    m.st = z_olivL
+    mb_box(mut m, mut out, f_dsApc_V0(fused, 0.56, 2.165, 0.0), f_dsApc_V0(fused, 0.1, 0.105, 0.085), 0i32)
+    m.st = z_glass
+    mb_quad(mut m, mut out, f_dsApc_V0(fused, 0.662, 2.1, 0.06), f_dsApc_V0(fused, 0.662, 2.1, -0.06), f_dsApc_V0(fused, 0.662, 2.225, -0.06), f_dsApc_V0(fused, 0.662, 2.225, 0.06))
+    m.st = z_dark
+    mb_box(mut m, mut out, f_dsApc_V0(fused, 0.56, 2.28, 0.0), f_dsApc_V0(fused, 0.06, 0.016, 0.06), 0i32)
+    m.st = z_steel
+    mb_cyl(mut m, mut out, f_dsApc_V0(fused, -0.18, 2.06, 0.15), f_dsApc_V0(fused, -0.18, 2.15, 0.15), 0.036, 0.028, 8i32, true)
+    m.st = z_dark
+    let z_ap: [V3; 3] = [zero(); 3]
+    let _len_z_ap: u64 = 0u64
+    z_ap[_len_z_ap] = f_dsApc_V0(fused, -0.18, 2.1, 0.15)
+    _len_z_ap = (_len_z_ap + 1u64)
+    z_ap[_len_z_ap] = f_dsApc_V0(fused, -0.21, 2.34, 0.16)
+    _len_z_ap = (_len_z_ap + 1u64)
+    z_ap[_len_z_ap] = f_dsApc_V0(fused, -0.25, 2.6, 0.18)
+    _len_z_ap = (_len_z_ap + 1u64)
+    mb_tube(mut m, mut out, z_ap, 0.011, 5i32)
+    m.st = z_olivD
+    mb_roundBox(mut m, mut out, f_dsApc_V0(fused, 0.98, 1.86, 0.0), f_dsApc_V0(fused, 0.21, 0.17, 0.23), 0.035)
+    m.st = z_dark
+    mb_cyl(mut m, mut out, f_dsApc_V0(fused, 1.16, 1.86, 0.0), f_dsApc_V0(fused, 1.58, 1.86, 0.0), 0.075, 0.06, 10i32, true)
+    mb_cyl(mut m, mut out, f_dsApc_V0(fused, 1.54, 1.86, 0.0), f_dsApc_V0(fused, 2.92, 1.86, 0.0), 0.05, 0.042, 10i32, true)
+    m.st = z_steel
+    mb_cyl(mut m, mut out, f_dsApc_V0(fused, 2.9, 1.86, 0.0), f_dsApc_V0(fused, 3.1, 1.86, 0.0), 0.085, 0.08, 10i32, true)
+    m.st = z_dark
+    mb_box(mut m, mut out, f_dsApc_V0(fused, 3.0, 1.86, 0.078), f_dsApc_V0(fused, 0.045, 0.026, 0.022), 0i32)
+    mb_box(mut m, mut out, f_dsApc_V0(fused, 3.0, 1.86, -0.078), f_dsApc_V0(fused, 0.045, 0.026, 0.022), 0i32)
+    mb_cyl(mut m, mut out, f_dsApc_V0(fused, 1.16, 1.96, 0.13), f_dsApc_V0(fused, 1.78, 1.96, 0.13), 0.022, 0.02, 6i32, true)
+    for _j_13 in 0i32..2i32 {
+        let z_side_6: i32 = (-1i32 + (_j_13 * 2i32))
+        let z_s_5: f32 = z_side_6.to_f32()
+        m.st = z_olivD
+        mb_box(mut m, mut out, f_dsApc_V0(fused, 0.64, 1.9, (z_s_5 * 0.44)), f_dsApc_V0(fused, 0.14, 0.15, 0.06), 0i32)
+        let z_d: V3 = norm(f_dsApc_V0(fused, 0.72, 0.34, (z_s_5 * 0.62)))
+        m.st = z_steel
+        let _lo_14: i32 = -1i32
+        for z_k_11 in _lo_14..2i32 {
+            let z_b0: V3 = f_dsApc_V0(fused, 0.66, mad(z_k_11.to_f32(), 0.105, 1.9, fused), (z_s_5 * 0.44))
+            let z_b1: V3 = add(z_b0, scale(z_d, 0.3))
+            mb_cyl(mut m, mut out, z_b0, z_b1, 0.052, 0.055, 8i32, true)
+        }
+    }
+    m.st = z_olivD
+    mb_roundBox(mut m, mut out, f_dsApc_V0(fused, -0.48, 1.86, 0.0), f_dsApc_V0(fused, 0.16, 0.14, 0.4), 0.025)
+    m.st = z_dark
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -0.31, 1.94, 0.24), f_dsApc_V0(fused, 0.06, 0.045, 0.045), 0i32)
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -0.31, 1.94, -0.24), f_dsApc_V0(fused, 0.06, 0.045, 0.045), 0i32)
+    m.st = z_cloth
+    mb_cyl(mut m, mut out, f_dsApc_V0(fused, -0.48, 2.04, -0.33), f_dsApc_V0(fused, -0.48, 2.04, 0.33), 0.065, 0.065, 8i32, true)
+    m.st = z_dark
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -0.48, 2.04, 0.17), f_dsApc_V0(fused, 0.072, 0.072, 0.018), 0i32)
+    mb_box(mut m, mut out, f_dsApc_V0(fused, -0.48, 2.04, -0.17), f_dsApc_V0(fused, 0.072, 0.072, 0.018), 0i32)
+    m.xf = z_X0
+    m.st = z_oliv
+}
+
+@export("grid_placed_dsApc")
+pub fn grid_placed_dsApc(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsApc(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

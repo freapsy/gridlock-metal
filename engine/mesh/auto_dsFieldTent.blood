@@ -1,0 +1,571 @@
+namespace mesh
+
+// Generated from war_props.h::dsFieldTent
+
+@derive(Copy)
+priv struct GenQuat_dsFieldTent {
+    w: f32,
+    x: f32,
+    y: f32,
+    z: f32
+}
+
+priv fn gen_qaxis_dsFieldTent(ax: V3, angle: f32) -> GenQuat_dsFieldTent needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    GenQuat_dsFieldTent { w: Geometry.cos(half), x: u.x * s, y: u.y * s, z: u.z * s }
+}
+
+priv fn gen_qmul_dsFieldTent(a: GenQuat_dsFieldTent, b: GenQuat_dsFieldTent) -> GenQuat_dsFieldTent {
+    GenQuat_dsFieldTent {
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+    }
+}
+
+priv fn gen_qnorm_dsFieldTent(q: GenQuat_dsFieldTent) -> GenQuat_dsFieldTent needs { Geometry } {
+    let l = Geometry.sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z)
+    if l > 0.0 {
+        let inv = 1.0 / l
+        GenQuat_dsFieldTent { w: q.w * inv, x: q.x * inv, y: q.y * inv, z: q.z * inv }
+    } else {
+        GenQuat_dsFieldTent { w: 1.0, x: 0.0, y: 0.0, z: 0.0 }
+    }
+}
+
+priv fn gen_mquat_dsFieldTent(q: GenQuat_dsFieldTent) -> Transform {
+    let x2 = q.x + q.x
+    let y2 = q.y + q.y
+    let z2 = q.z + q.z
+    let xx = q.x * x2
+    let yy = q.y * y2
+    let zz = q.z * z2
+    let xy = q.x * y2
+    let xz = q.x * z2
+    let yz = q.y * z2
+    let wx = q.w * x2
+    let wy = q.w * y2
+    let wz = q.w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn gen_rot_x_dsFieldTent(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn gen_vdiv_dsFieldTent(a: V3, s: f32) -> V3 { v(a.x / s, a.y / s, a.z / s) }
+
+priv fn gen_lerpf_dsFieldTent(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn gen_acos_dsFieldTent(x: f32) -> f32 needs { Geometry, Extra } {
+    Extra.atan(Geometry.sqrt(larger(0.0, 1.0 - x * x)), x)
+}
+
+priv fn f_dsFieldTent_qf0(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3, z_nrm: V3) needs { Geometry, Extra } {
+    if (dot(cross(sub(z_b, z_a), sub(z_c, z_a)), z_nrm) >= 0.0) {
+        mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    } else {
+        mb_quad(mut m, mut out, z_d, z_c, z_b, z_a)
+    }
+}
+
+priv fn f_dsFieldTent_alignY1(fused: bool, mut m: Builder, mut out: [Command], z_base: Transform, z_pos: V3, z_dir: V3) needs { Geometry, Extra } {
+    let z_u: V3 = norm(z_dir)
+    let z_ax: V3 = cross(v(0.0, 1.0, 0.0), z_u)
+    let _lv_1: V3 = z_ax
+    let z_la: f32 = Geometry.sqrt(dot(_lv_1, _lv_1))
+    let z_q: GenQuat_dsFieldTent = (if (z_la > 0.0001) { gen_qaxis_dsFieldTent(gen_vdiv_dsFieldTent(z_ax, z_la), gen_acos_dsFieldTent(smaller(1.0, larger(-1.0, z_u.y)))) } else { (if (z_u.y >= 0.0) { gen_qaxis_dsFieldTent(v(1.0, 0.0, 0.0), 0.0) } else { gen_qaxis_dsFieldTent(v(1.0, 0.0, 0.0), 3.14159265358979f32) }) })
+    m.xf = compose(compose(z_base, trans(z_pos), fused), gen_mquat_dsFieldTent(z_q), fused)
+}
+
+priv fn f_dsFieldTent_bayInfo2(fused: bool, z_px: [f32; 4], z_bayVar: [f32; 3], z_x: f32, mut z_sag: f32, mut z_wrinkle: f32) needs { Geometry, Extra } {
+    if (z_x <= z_px[0u64]) {
+        let z_d: f32 = smaller(1.0, larger(0.0, ((z_px[0u64] - z_x) / 0.13)))
+        z_sag = ((0.22 * z_d) * z_d)
+        z_wrinkle = 0.0
+        return
+    }
+    if (z_x >= z_px[3u64]) {
+        let z_d_2: f32 = smaller(1.0, larger(0.0, ((z_x - z_px[3u64]) / 0.13)))
+        z_sag = ((0.22 * z_d_2) * z_d_2)
+        z_wrinkle = 0.0
+        return
+    }
+    let z_k: i32 = (if (z_x < z_px[1u64]) { 0i32 } else { (if (z_x < z_px[2u64]) { 1i32 } else { 2i32 }) })
+    let z_t: f32 = ((z_x - z_px[z_k.to_u64()]) / (z_px[((z_k + 1i32)).to_u64()] - z_px[z_k.to_u64()]))
+    let z_s: f32 = Geometry.sin((z_t * 3.14159265358979f32))
+    z_sag = (z_s * z_bayVar[z_k.to_u64()])
+    z_wrinkle = ((Geometry.sin(((z_t * 3.14159265358979f32) * 3.0)) * z_s) * 0.011)
+}
+
+priv fn f_dsFieldTent_roofPt3(fused: bool, z_px: [f32; 4], z_bayVar: [f32; 3], z_rx0: f32, z_ridgeY: f32, z_eaveY: f32, z_eaveZ: f32, z_cosA: f32, z_sinA: f32, z_x: f32, z_sgn: f32, z_u: f32, z_thick: f32) -> V3 needs { Geometry, Extra } {
+    let z_sag: f32 = 0.0
+    let z_wrk: f32 = 0.0
+    f_dsFieldTent_bayInfo2(fused, z_px, z_bayVar, z_x, mut z_sag, mut z_wrk)
+    let z_su: f32 = Geometry.sin((z_u * 3.14159265358979f32))
+    let z_drop: f32 = mad(z_sag, mad(0.01, z_u, mad(0.068, z_su, 0.014, fused), fused), (-((z_wrk * mad(0.7, z_su, 0.3, fused)))), fused)
+    if (z_u > 0.85) {
+        z_drop = mad((0.008 * Geometry.sin(mad((z_x - z_rx0), 8.2, z_sgn, fused))), ((z_u - 0.85) / 0.15), z_drop, fused)
+    }
+    let z_y: f32 = (gen_lerpf_dsFieldTent(z_ridgeY, z_eaveY, z_u) - z_drop)
+    let z_z: f32 = (z_sgn * (z_u * z_eaveZ))
+    let z_n: V3 = v(0.0, z_cosA, (z_sgn * z_sinA))
+    return add(v(z_x, z_y, z_z), scale(z_n, z_thick))
+}
+
+priv fn f_dsFieldTent_valDrop4(fused: bool, z_px: [f32; 4], z_x: f32) -> f32 needs { Geometry, Extra } {
+    return mad(0.026, mad(0.5, Geometry.cos(((((z_x - z_px[0u64]) / 1.5667) * 6.28318530717959f32) * 4.0)), 0.5, fused), 0.105, fused)
+}
+
+priv fn f_dsFieldTent_wallPt5(fused: bool, z_px: [f32; 4], z_bayVar: [f32; 3], z_rx0: f32, z_ridgeY: f32, z_eaveY: f32, z_eaveZ: f32, z_cosA: f32, z_sinA: f32, z_wallZ: f32, z_x: f32, z_sgn: f32, z_v: f32, z_thick: f32) -> V3 needs { Geometry, Extra } {
+    let z_sag: f32 = 0.0
+    let z_wrk: f32 = 0.0
+    f_dsFieldTent_bayInfo2(fused, z_px, z_bayVar, z_x, mut z_sag, mut z_wrk)
+    let z_topY: f32 = (f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_x, z_sgn, 0.98, 0.0).y + 0.005)
+    let z_y: f32 = gen_lerpf_dsFieldTent(0.004, z_topY, z_v)
+    let z_flare: f32 = (if (z_v < 0.06) { ((1.0 - (z_v / 0.06)) * 0.055) } else { 0.0 })
+    let z_billow: f32 = mad((-0.032 * z_sag), Geometry.sin((z_v * 3.14159265358979f32)), ((0.009 * Geometry.sin(mad(z_x, 7.2, (z_sgn * 1.3), fused))) * mad((-(z_v)), 0.4, 1.0, fused)), fused)
+    return v(z_x, z_y, (z_sgn * (((z_wallZ + z_flare) + z_billow) + z_thick)))
+}
+
+priv fn f_dsFieldTent_backPt6(fused: bool, z_eaveZ: f32, z_px: [f32; 4], z_bayVar: [f32; 3], z_rx0: f32, z_ridgeY: f32, z_eaveY: f32, z_cosA: f32, z_sinA: f32, z_bx: f32, z_z: f32, z_v: f32, z_thick: f32) -> V3 needs { Geometry, Extra } {
+    let z_u: f32 = (absolute(z_z) / z_eaveZ)
+    let z_sgn: f32 = (if (z_z < 0.0) { -1.0 } else { 1.0 })
+    let z_topY: f32 = f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_bx, z_sgn, smaller(1.0, larger(0.0, z_u)), -0.004).y
+    let z_y: f32 = gen_lerpf_dsFieldTent(0.004, z_topY, z_v)
+    let z_flare: f32 = (if (z_v < 0.06) { ((1.0 - (z_v / 0.06)) * 0.045) } else { 0.0 })
+    let z_sag: f32 = mad((0.026 * Geometry.sin((z_u * 3.14159265358979f32))), Geometry.sin((z_v * 3.14159265358979f32)), ((0.007 * Geometry.sin((z_z * 6.5))) * mad((-(z_v)), 0.3, 1.0, fused)), fused)
+    return v((((z_bx - z_flare) + z_sag) - z_thick), z_y, z_z)
+}
+
+priv fn f_dsFieldTent_curtPt7(fused: bool, z_sgn_4: f32, z_fx: f32, z_s: f32, z_t: f32, z_off: f32) -> V3 needs { Geometry, Extra } {
+    let z_zOut: f32 = (z_sgn_4 * gen_lerpf_dsFieldTent(1.86, 1.8, z_s))
+    let z_yOut: f32 = gen_lerpf_dsFieldTent(1.56, 0.06, z_s)
+    let z_zIn: f32 = (z_sgn_4 * gen_lerpf_dsFieldTent(0.14, 1.66, Extra.power(z_s, 0.62)))
+    let z_yIn: f32 = mad(-0.1, Geometry.sin((z_s * 3.14159265358979f32)), gen_lerpf_dsFieldTent(2.48, 0.06, z_s), fused)
+    let z_fold: f32 = ((0.032 * Geometry.sin(((z_t * 3.14159265358979f32) * 2.0))) * mad((-(z_s)), 0.4, 1.0, fused))
+    return v((((z_fx - 0.02) + z_fold) + z_off), gen_lerpf_dsFieldTent(z_yIn, z_yOut, z_t), gen_lerpf_dsFieldTent(z_zIn, z_zOut, z_t))
+}
+
+priv fn f_dsFieldTent_addGuy8(fused: bool, mut m: Builder, mut out: [Command], z_sBrass: Finish, z_sRope: Finish, z_sCotW: Finish, z_X0: Transform, z_sRust: Finish, z_sIron: Finish, z_gPos: V3, z_sBase: V3) needs { Geometry, Extra } {
+    let z_dXZ: V3 = norm(v((z_sBase.x - z_gPos.x), 0.0, (z_sBase.z - z_gPos.z)))
+    let z_sBot: V3 = add(sub(z_sBase, scale(z_dXZ, 0.04)), v(0.0, -0.09, 0.0))
+    let z_sTop: V3 = add(add(z_sBase, scale(z_dXZ, 0.088)), v(0.0, 0.22, 0.0))
+    let z_rEnd: V3 = add(add(z_sBase, scale(z_dXZ, 0.052)), v(0.0, 0.135, 0.0))
+    m.st = z_sBrass
+    mb_cyl(mut m, mut out, sub(z_gPos, scale(z_dXZ, 0.012)), add(z_gPos, scale(z_dXZ, 0.012)), 0.018, 0.018, 6i32, false)
+    m.st = z_sRope
+    let z_pts: [V3; 4] = [zero(); 4]
+    for z_i in 0i32..4i32 {
+        let z_t: f32 = (z_i.to_f32() / 3.0)
+        z_pts[z_i.to_u64()] = sub(blend(z_gPos, z_rEnd, z_t), v(0.0, (0.026 * Geometry.sin((z_t * 3.14159265358979f32))), 0.0))
+    }
+    mb_tube(mut m, mut out, z_pts, 0.0075, 4i32)
+    let z_rDir: V3 = norm(sub(z_rEnd, z_gPos))
+    m.st = z_sCotW
+    f_dsFieldTent_alignY1(fused, mut m, mut out, z_X0, blend(z_gPos, z_rEnd, 0.62), z_rDir)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.016, 0.044, 0.012), 0i32)
+    m.xf = z_X0
+    m.st = z_sRust
+    mb_cyl(mut m, mut out, z_sBot, z_sTop, 0.011, 0.015, 5i32, true)
+    m.st = z_sIron
+    f_dsFieldTent_alignY1(fused, mut m, mut out, z_X0, sub(z_sTop, scale(z_dXZ, 0.01)), add(z_dXZ, v(0.0, 0.25, 0.0)))
+    mb_box(mut m, mut out, v(0.0, 0.02, 0.0), v(0.014, 0.028, 0.01), 0i32)
+    m.xf = z_X0
+}
+
+priv fn f_dsFieldTent_deckPt9(fused: bool, z_u: f32, z_v: f32, z_off: f32) -> V3 needs { Geometry, Extra } {
+    let z_x: f32 = gen_lerpf_dsFieldTent(-0.94, 0.94, z_u)
+    let z_z: f32 = gen_lerpf_dsFieldTent(-0.342, 0.342, z_v)
+    let z_sag: f32 = ((0.02 * Geometry.sin((z_v * 3.14159265358979f32))) * mad(0.65, Geometry.sin((z_u * 3.14159265358979f32)), 0.35, fused))
+    return v(z_x, ((0.448 - z_sag) + z_off), z_z)
+}
+
+priv fn f_dsFieldTent_blkPt10(fused: bool, z_bShift: f32, z_u: f32, z_v: f32, z_off: f32) -> V3 needs { Geometry, Extra } {
+    let z_x: f32 = gen_lerpf_dsFieldTent((-0.88 + z_bShift), (-0.18 + z_bShift), z_u)
+    let z_a: f32 = gen_lerpf_dsFieldTent(-0.46, 0.46, z_v)
+    let z_z: f32 = (if (z_v < 0.15) { -0.362 } else { (if (z_v > 0.85) { 0.362 } else { gen_lerpf_dsFieldTent(-0.345, 0.345, ((z_v - 0.15) / 0.7)) }) })
+    let z_drape: f32 = (if (z_v < 0.15) { ((1.0 - (z_v / 0.15)) * 0.07) } else { (if (z_v > 0.85) { (((z_v - 0.85) / 0.15) * 0.07) } else { 0.0 }) })
+    let z_fold: f32 = ((0.008 * Geometry.sin(mad((z_u * 3.14159265358979f32), 3.0, (z_a * 2.0), fused))) * Geometry.sin((z_v * 3.14159265358979f32)))
+    let z_y: f32 = (((mad(-0.014, Geometry.sin((z_v * 3.14159265358979f32)), 0.47, fused) - z_drape) + z_fold) + z_off)
+    return v(z_x, z_y, z_z)
+}
+
+priv fn f_dsFieldTent_drawCot11(fused: bool, z_X0: Transform, mut m: Builder, mut out: [Command], z_sCotW: Finish, z_sIron: Finish, z_sCot: Finish, z_sDark: Finish, z_sBlk: Finish, z_sPil: Finish, mut rng: gridlock.Rng, z_cx: f32, z_cz: f32, z_yaw: f32, z_bShift: f32) needs { Geometry, Extra } {
+    let z_XC: Transform = compose(compose(z_X0, trans(v(z_cx, 0.0, z_cz)), fused), rot_y(z_yaw), fused)
+    m.xf = z_XC
+    let z_lx: [f32; 3] = [-0.8, 0.0, 0.8]
+    let z_legAng: f32 = Extra.atan(0.66, 0.388)
+    for z_i in 0i32..3i32 {
+        for z_l in 0i32..2i32 {
+            let z_ox: f32 = (z_lx[z_i.to_u64()] + (if (z_l == 0i32) { -0.016 } else { 0.016 }))
+            let z_sg: f32 = (if (z_l == 0i32) { 1.0 } else { -1.0 })
+            m.st = z_sCotW
+            m.xf = compose(compose(z_XC, trans(v(z_ox, 0.212, -0.01)), fused), gen_rot_x_dsFieldTent((z_sg * z_legAng)), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.013, 0.383, 0.017), 0i32)
+            m.xf = z_XC
+            m.st = z_sIron
+            mb_box(mut m, mut out, v(z_ox, 0.016, ((-(z_sg)) * 0.34)), v(0.02, 0.016, 0.024), 0i32)
+        }
+        m.st = z_sIron
+        mb_cyl(mut m, mut out, v((z_lx[z_i.to_u64()] - 0.034), 0.212, -0.01), v((z_lx[z_i.to_u64()] + 0.034), 0.212, -0.01), 0.01, 0.01, 5i32, false)
+    }
+    m.st = z_sCotW
+    for _j_18 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_18 * 2i32))
+        mb_box(mut m, mut out, v(0.0, 0.425, (z_s.to_f32() * 0.33)), v(0.98, 0.021, 0.017), 0i32)
+    }
+    for _j_19 in 0i32..2i32 {
+        let z_e: i32 = (-1i32 + (_j_19 * 2i32))
+        mb_box(mut m, mut out, v((z_e.to_f32() * 0.96), 0.428, 0.0), v(0.016, 0.018, 0.35), 0i32)
+    }
+    m.st = z_sIron
+    for _j_20 in 0i32..2i32 {
+        let z_e_2: i32 = (-1i32 + (_j_20 * 2i32))
+        for _j_21 in 0i32..2i32 {
+            let z_s_2: i32 = (-1i32 + (_j_21 * 2i32))
+            mb_box(mut m, mut out, v((z_e_2.to_f32() * 0.96), 0.426, (z_s_2.to_f32() * 0.33)), v(0.032, 0.026, 0.025), 0i32)
+        }
+    }
+    for z_f in 0i32..2i32 {
+        let z_off: f32 = (if (z_f == 0i32) { 0.0 } else { -0.005 })
+        m.st = (if (z_f == 0i32) { z_sCot } else { z_sDark })
+        let z_nrm: V3 = v(0.0, (if (z_f == 0i32) { 1.0 } else { -1.0 }), 0.0)
+        for z_i_2 in 0i32..6i32 {
+            for z_j in 0i32..3i32 {
+                f_dsFieldTent_qf0(fused, mut m, mut out, f_dsFieldTent_deckPt9(fused, (z_i_2.to_f32() / 6.0), (z_j.to_f32() / 3.0), z_off), f_dsFieldTent_deckPt9(fused, (((z_i_2 + 1i32)).to_f32() / 6.0), (z_j.to_f32() / 3.0), z_off), f_dsFieldTent_deckPt9(fused, (((z_i_2 + 1i32)).to_f32() / 6.0), (((z_j + 1i32)).to_f32() / 3.0), z_off), f_dsFieldTent_deckPt9(fused, (z_i_2.to_f32() / 6.0), (((z_j + 1i32)).to_f32() / 3.0), z_off), z_nrm)
+            }
+        }
+    }
+    for z_f_2 in 0i32..2i32 {
+        let z_off_2: f32 = (if (z_f_2 == 0i32) { 0.0 } else { -0.006 })
+        m.st = z_sBlk
+        let z_nrm_2: V3 = v(0.0, (if (z_f_2 == 0i32) { 1.0 } else { -1.0 }), 0.0)
+        for z_i_3 in 0i32..4i32 {
+            for z_j_2 in 0i32..4i32 {
+                f_dsFieldTent_qf0(fused, mut m, mut out, f_dsFieldTent_blkPt10(fused, z_bShift, (z_i_3.to_f32() / 4.0), (z_j_2.to_f32() / 4.0), z_off_2), f_dsFieldTent_blkPt10(fused, z_bShift, (((z_i_3 + 1i32)).to_f32() / 4.0), (z_j_2.to_f32() / 4.0), z_off_2), f_dsFieldTent_blkPt10(fused, z_bShift, (((z_i_3 + 1i32)).to_f32() / 4.0), (((z_j_2 + 1i32)).to_f32() / 4.0), z_off_2), f_dsFieldTent_blkPt10(fused, z_bShift, (z_i_3.to_f32() / 4.0), (((z_j_2 + 1i32)).to_f32() / 4.0), z_off_2), z_nrm_2)
+            }
+        }
+    }
+    m.st = z_sPil
+    m.xf = compose(compose(z_XC, trans(v(0.73, 0.48, draw(mut rng, -0.02, 0.02, fused))), fused), rot_y(draw(mut rng, -0.09, 0.09, fused)), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.165, 0.058, 0.245), 8i32, 5i32)
+    m.xf = z_X0
+}
+
+priv fn model_dsFieldTent(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(194406u32)
+    let z_sOut: Finish = finish(0x5A5A3Cu32, 11i32, 0.92, 0.0, 0.0)
+    let z_sDark: Finish = finish(0x4B4B31u32, 11i32, 0.94, 0.0, 0.0)
+    let z_sIn: Finish = finish(0x4D4D34u32, 11i32, 0.95, 0.0, 0.0)
+    let z_sCot: Finish = finish(0x6B674Bu32, 11i32, 0.94, 0.0, 0.0)
+    let z_sBlk: Finish = finish(0x484A3Fu32, 11i32, 0.98, 0.0, 0.0)
+    let z_sPil: Finish = finish(0xA9A18Bu32, 11i32, 0.95, 0.0, 0.0)
+    let z_sRope: Finish = finish(0x9B8A69u32, 11i32, 0.96, 0.0, 0.0)
+    let z_sWood: Finish = finish(0x6E5539u32, 8i32, 0.8, 0.0, 0.0)
+    let z_sCotW: Finish = finish(0x7A5F3Eu32, 8i32, 0.78, 0.0, 0.0)
+    let z_sDuck: Finish = finish(0x61523Fu32, 8i32, 0.89, 0.0, 0.0)
+    let z_sCrate: Finish = finish(0x584933u32, 8i32, 0.85, 0.0, 0.0)
+    let z_sIron: Finish = finish(0x373834u32, 7i32, 0.56, 0.0, 0.78)
+    let z_sRust: Finish = finish(0x66402Bu32, 7i32, 0.78, 0.0, 0.35)
+    let z_sBrass: Finish = finish(0x8E7542u32, 7i32, 0.48, 0.0, 0.72)
+    let z_sTin: Finish = finish(0xC0BAB0u32, 7i32, 0.48, 0.0, 0.22)
+    let z_sCross: Finish = finish(0x7C2F2Au32, 17i32, 0.56, 0.0, 0.0)
+    let z_sGlow: Finish = finish(0xFFD28Cu32, 0i32, 0.18, 0.88, 0.0)
+    let z_px: [f32; 4] = [-2.35, -0.78, 0.78, 2.35]
+    let z_bayVar: [f32; 3] = [draw(mut rng, 0.92, 1.08, fused), draw(mut rng, 0.94, 1.12, fused), draw(mut rng, 0.9, 1.06, fused)]
+    let z_rx0: f32 = -2.48
+    let z_rx1: f32 = 2.48
+    let z_eaveZ: f32 = 1.92
+    let z_wallZ: f32 = 1.885
+    let z_poleZ: f32 = 1.855
+    let z_ridgeY: f32 = 2.6
+    let z_eaveY: f32 = 1.62
+    let z_alpha: f32 = Extra.atan((z_ridgeY - z_eaveY), z_eaveZ)
+    let z_cosA: f32 = Geometry.cos(z_alpha)
+    let z_sinA: f32 = Geometry.sin(z_alpha)
+    let z_NX: i32 = 24i32
+    let z_NZ: i32 = 5i32
+    for _j_2 in 0i32..2i32 {
+        let z_side: i32 = (-1i32 + (_j_2 * 2i32))
+        let z_sgn: f32 = z_side.to_f32()
+        let z_nOut: V3 = v(0.0, z_cosA, (z_sgn * z_sinA))
+        for z_face in 0i32..2i32 {
+            let z_off: f32 = (if (z_face == 0i32) { 0.0 } else { -0.007 })
+            m.st = (if (z_face == 0i32) { z_sOut } else { z_sIn })
+            let z_nrm: V3 = (if (z_face == 0i32) { z_nOut } else { scale(z_nOut, -1.0) })
+            let _hi_3: i32 = (24i32)
+            for z_i in 0i32.._hi_3 {
+                let z_x0: f32 = gen_lerpf_dsFieldTent(z_rx0, z_rx1, (z_i.to_f32() / ((24i32)).to_f32()))
+                let z_x1: f32 = gen_lerpf_dsFieldTent(z_rx0, z_rx1, (((z_i + 1i32)).to_f32() / ((24i32)).to_f32()))
+                let _hi_4: i32 = (5i32)
+                for z_j in 0i32.._hi_4 {
+                    let z_u0: f32 = (z_j.to_f32() / ((5i32)).to_f32())
+                    let z_u1: f32 = (((z_j + 1i32)).to_f32() / ((5i32)).to_f32())
+                    f_dsFieldTent_qf0(fused, mut m, mut out, f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_x0, z_sgn, z_u0, z_off), f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_x1, z_sgn, z_u0, z_off), f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_x1, z_sgn, z_u1, z_off), f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_x0, z_sgn, z_u1, z_off), z_nrm)
+                }
+            }
+        }
+    }
+    m.st = z_sDark
+    let _hi_5: i32 = (24i32)
+    for z_i_2 in 0i32.._hi_5 {
+        let z_x0_2: f32 = gen_lerpf_dsFieldTent(z_rx0, z_rx1, (z_i_2.to_f32() / ((24i32)).to_f32()))
+        let z_x1_2: f32 = gen_lerpf_dsFieldTent(z_rx0, z_rx1, (((z_i_2 + 1i32)).to_f32() / ((24i32)).to_f32()))
+        let z_a: V3 = f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_x0_2, -1.0, 0.06, 0.008)
+        let z_b: V3 = f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_x1_2, -1.0, 0.06, 0.008)
+        let z_c: V3 = v(z_x1_2, (f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_x1_2, 1.0, 0.0, 0.0).y + 0.009), 0.0)
+        let z_d: V3 = v(z_x0_2, (f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_x0_2, 1.0, 0.0, 0.0).y + 0.009), 0.0)
+        let z_e: V3 = f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_x1_2, 1.0, 0.06, 0.008)
+        let z_f: V3 = f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_x0_2, 1.0, 0.06, 0.008)
+        f_dsFieldTent_qf0(fused, mut m, mut out, z_a, z_b, z_c, z_d, v(0.0, z_cosA, (-(z_sinA))))
+        f_dsFieldTent_qf0(fused, mut m, mut out, z_d, z_c, z_e, z_f, v(0.0, z_cosA, z_sinA))
+    }
+    for _j_6 in 0i32..2i32 {
+        let z_side_2: i32 = (-1i32 + (_j_6 * 2i32))
+        let z_sgn_2: f32 = z_side_2.to_f32()
+        for z_face_2 in 0i32..2i32 {
+            let z_off_2: f32 = (if (z_face_2 == 0i32) { 0.004 } else { -0.002 })
+            m.st = (if (z_face_2 == 0i32) { z_sDark } else { z_sIn })
+            let z_nrm_2: V3 = v(0.0, 0.0, (if (z_face_2 == 0i32) { z_sgn_2 } else { (-(z_sgn_2)) }))
+            let _hi_7: i32 = (24i32)
+            for z_i_3 in 0i32.._hi_7 {
+                let z_x0_3: f32 = gen_lerpf_dsFieldTent(z_rx0, z_rx1, (z_i_3.to_f32() / ((24i32)).to_f32()))
+                let z_x1_3: f32 = gen_lerpf_dsFieldTent(z_rx0, z_rx1, (((z_i_3 + 1i32)).to_f32() / ((24i32)).to_f32()))
+                let z_t0: V3 = add(f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_x0_3, z_sgn_2, 1.0, 0.0), v(0.0, 0.0, (z_sgn_2 * z_off_2)))
+                let z_t1: V3 = add(f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_x1_3, z_sgn_2, 1.0, 0.0), v(0.0, 0.0, (z_sgn_2 * z_off_2)))
+                let z_b0: V3 = v(z_x0_3, (z_t0.y - f_dsFieldTent_valDrop4(fused, z_px, z_x0_3)), mad(z_sgn_2, 0.012, z_t0.z, fused))
+                let z_b1: V3 = v(z_x1_3, (z_t1.y - f_dsFieldTent_valDrop4(fused, z_px, z_x1_3)), mad(z_sgn_2, 0.012, z_t1.z, fused))
+                f_dsFieldTent_qf0(fused, mut m, mut out, z_t0, z_t1, z_b1, z_b0, z_nrm_2)
+            }
+        }
+    }
+    let z_WY: i32 = 3i32
+    let z_wv: [f32; 4] = [0.0, 0.06, 0.52, 1.0]
+    for _j_8 in 0i32..2i32 {
+        let z_side_3: i32 = (-1i32 + (_j_8 * 2i32))
+        let z_sgn_3: f32 = z_side_3.to_f32()
+        for z_face_3 in 0i32..2i32 {
+            let z_off_3: f32 = (if (z_face_3 == 0i32) { 0.0 } else { -0.006 })
+            m.st = (if (z_face_3 == 0i32) { z_sOut } else { z_sIn })
+            let z_nrm_3: V3 = v(0.0, 0.0, (if (z_face_3 == 0i32) { z_sgn_3 } else { (-(z_sgn_3)) }))
+            let _hi_9: i32 = (24i32)
+            for z_i_4 in 0i32.._hi_9 {
+                let z_x0_4: f32 = gen_lerpf_dsFieldTent(-2.44, 2.44, (z_i_4.to_f32() / ((24i32)).to_f32()))
+                let z_x1_4: f32 = gen_lerpf_dsFieldTent(-2.44, 2.44, (((z_i_4 + 1i32)).to_f32() / ((24i32)).to_f32()))
+                let _hi_10: i32 = (3i32)
+                for z_j_2 in 0i32.._hi_10 {
+                    f_dsFieldTent_qf0(fused, mut m, mut out, f_dsFieldTent_wallPt5(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_wallZ, z_x0_4, z_sgn_3, z_wv[z_j_2.to_u64()], z_off_3), f_dsFieldTent_wallPt5(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_wallZ, z_x1_4, z_sgn_3, z_wv[z_j_2.to_u64()], z_off_3), f_dsFieldTent_wallPt5(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_wallZ, z_x1_4, z_sgn_3, z_wv[((z_j_2 + 1i32)).to_u64()], z_off_3), f_dsFieldTent_wallPt5(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_wallZ, z_x0_4, z_sgn_3, z_wv[((z_j_2 + 1i32)).to_u64()], z_off_3), z_nrm_3)
+                }
+            }
+        }
+        m.st = z_sDark
+        for z_b_2 in 0i32..2i32 {
+            let z_cx: f32 = (if (z_b_2 == 0i32) { -1.56 } else { 1.56 })
+            mb_cyl(mut m, mut out, v((z_cx - 0.36), 1.3, (z_sgn_3 * (z_wallZ + 0.036))), v((z_cx + 0.36), 1.3, (z_sgn_3 * (z_wallZ + 0.036))), 0.036, 0.036, 6i32, true)
+            for _j_11 in 0i32..2i32 {
+                let z_k: i32 = (-1i32 + (_j_11 * 2i32))
+                mb_box(mut m, mut out, v(mad(z_k.to_f32(), 0.22, z_cx, fused), 1.39, (z_sgn_3 * (z_wallZ + 0.044))), v(0.015, 0.11, 0.038), 0i32)
+            }
+        }
+    }
+    let z_BZ: i32 = 12i32
+    let z_BY: i32 = 4i32
+    let z_bx: f32 = -2.42
+    for z_face_4 in 0i32..2i32 {
+        let z_off_4: f32 = (if (z_face_4 == 0i32) { 0.0 } else { -0.007 })
+        m.st = (if (z_face_4 == 0i32) { z_sOut } else { z_sIn })
+        let z_nrm_4: V3 = v((if (z_face_4 == 0i32) { -1.0 } else { 1.0 }), 0.0, 0.0)
+        let _hi_12: i32 = (12i32)
+        for z_i_5 in 0i32.._hi_12 {
+            let z_z0: f32 = gen_lerpf_dsFieldTent((-(z_wallZ)), z_wallZ, (z_i_5.to_f32() / ((12i32)).to_f32()))
+            let z_z1: f32 = gen_lerpf_dsFieldTent((-(z_wallZ)), z_wallZ, (((z_i_5 + 1i32)).to_f32() / ((12i32)).to_f32()))
+            let _hi_13: i32 = (4i32)
+            for z_j_3 in 0i32.._hi_13 {
+                let z_v0: f32 = (z_j_3.to_f32() / ((4i32)).to_f32())
+                let z_v1: f32 = (((z_j_3 + 1i32)).to_f32() / ((4i32)).to_f32())
+                f_dsFieldTent_qf0(fused, mut m, mut out, f_dsFieldTent_backPt6(fused, z_eaveZ, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_cosA, z_sinA, z_bx, z_z0, z_v0, z_off_4), f_dsFieldTent_backPt6(fused, z_eaveZ, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_cosA, z_sinA, z_bx, z_z1, z_v0, z_off_4), f_dsFieldTent_backPt6(fused, z_eaveZ, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_cosA, z_sinA, z_bx, z_z1, z_v1, z_off_4), f_dsFieldTent_backPt6(fused, z_eaveZ, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_cosA, z_sinA, z_bx, z_z0, z_v1, z_off_4), z_nrm_4)
+            }
+        }
+    }
+    m.st = z_sDark
+    mb_box(mut m, mut out, v((z_bx - 0.012), 1.15, 0.0), v(0.01, 1.14, 0.042), 0i32)
+    for z_k_2 in 0i32..3i32 {
+        let z_ty: f32 = mad(z_k_2.to_f32(), 0.56, 0.45, fused)
+        mb_box(mut m, mut out, v((z_bx - 0.022), z_ty, 0.0), v(0.008, 0.018, 0.075), 0i32)
+    }
+    let z_fx: f32 = 2.41
+    for z_face_5 in 0i32..2i32 {
+        let z_off_5: f32 = (if (z_face_5 == 0i32) { 0.004 } else { -0.003 })
+        m.st = (if (z_face_5 == 0i32) { z_sDark } else { z_sIn })
+        let z_nrm_5: V3 = v((if (z_face_5 == 0i32) { 1.0 } else { -1.0 }), 0.0, 0.0)
+        for z_i_6 in 0i32..12i32 {
+            let z_z0_2: f32 = gen_lerpf_dsFieldTent((-(z_wallZ)), z_wallZ, (z_i_6.to_f32() / 12.0))
+            let z_z1_2: f32 = gen_lerpf_dsFieldTent((-(z_wallZ)), z_wallZ, (((z_i_6 + 1i32)).to_f32() / 12.0))
+            let z_y0: f32 = f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_fx, (if (z_z0_2 < 0.0) { -1.0 } else { 1.0 }), (absolute(z_z0_2) / z_eaveZ), 0.0).y
+            let z_y1: f32 = f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_fx, (if (z_z1_2 < 0.0) { -1.0 } else { 1.0 }), (absolute(z_z1_2) / z_eaveZ), 0.0).y
+            f_dsFieldTent_qf0(fused, mut m, mut out, v((z_fx + z_off_5), z_y0, z_z0_2), v((z_fx + z_off_5), z_y1, z_z1_2), v((z_fx + z_off_5), (z_y1 - 0.11), z_z1_2), v((z_fx + z_off_5), (z_y0 - 0.11), z_z0_2), z_nrm_5)
+        }
+    }
+    for _j_14 in 0i32..2i32 {
+        let z_side_4: i32 = (-1i32 + (_j_14 * 2i32))
+        let z_sgn_4: f32 = z_side_4.to_f32()
+        for z_face_6 in 0i32..2i32 {
+            let z_off_6: f32 = (if (z_face_6 == 0i32) { 0.005 } else { -0.005 })
+            m.st = (if (z_face_6 == 0i32) { z_sOut } else { z_sIn })
+            let z_nrm_6: V3 = v((if (z_face_6 == 0i32) { 1.0 } else { -1.0 }), 0.0, 0.0)
+            for z_i_7 in 0i32..5i32 {
+                let z_s0: f32 = (z_i_7.to_f32() / 5.0)
+                let z_s1: f32 = (((z_i_7 + 1i32)).to_f32() / 5.0)
+                for z_j_4 in 0i32..3i32 {
+                    let z_t0_2: f32 = (z_j_4.to_f32() / 3.0)
+                    let z_t1_2: f32 = (((z_j_4 + 1i32)).to_f32() / 3.0)
+                    f_dsFieldTent_qf0(fused, mut m, mut out, f_dsFieldTent_curtPt7(fused, z_sgn_4, z_fx, z_s0, z_t0_2, z_off_6), f_dsFieldTent_curtPt7(fused, z_sgn_4, z_fx, z_s0, z_t1_2, z_off_6), f_dsFieldTent_curtPt7(fused, z_sgn_4, z_fx, z_s1, z_t1_2, z_off_6), f_dsFieldTent_curtPt7(fused, z_sgn_4, z_fx, z_s1, z_t0_2, z_off_6), z_nrm_6)
+                }
+            }
+        }
+        m.st = z_sDark
+        mb_cyl(mut m, mut out, v((z_fx - 0.04), 0.04, (z_sgn_4 * 1.72)), v((z_fx - 0.04), 1.56, (z_sgn_4 * 1.78)), 0.082, 0.064, 7i32, false)
+        for z_k_3 in 0i32..2i32 {
+            let z_ty_2: f32 = (if (z_k_3 == 0i32) { 0.62 } else { 1.18 })
+            mb_box(mut m, mut out, v((z_fx - 0.05), z_ty_2, (z_sgn_4 * 1.77)), v(0.095, 0.022, 0.105), 0i32)
+        }
+    }
+    let z_rOff: f32 = 0.036
+    m.st = z_sWood
+    mb_cyl(mut m, mut out, v(-2.43, (z_ridgeY - z_rOff), 0.0), v(2.43, (z_ridgeY - z_rOff), 0.0), 0.034, 0.034, 8i32, true)
+    for _j_15 in 0i32..2i32 {
+        let z_side_5: i32 = (-1i32 + (_j_15 * 2i32))
+        mb_cyl(mut m, mut out, v(-2.42, (z_eaveY - 0.05), (z_side_5.to_f32() * z_poleZ)), v(2.42, (z_eaveY - 0.05), (z_side_5.to_f32() * z_poleZ)), 0.024, 0.024, 6i32, true)
+    }
+    mb_cyl(mut m, mut out, v(z_px[0u64], 0.022, 0.0), v(z_px[0u64], (z_ridgeY - z_rOff), 0.0), 0.036, 0.036, 8i32, false)
+    m.st = z_sIron
+    mb_box(mut m, mut out, v(z_px[0u64], 0.011, 0.0), v(0.075, 0.011, 0.075), 0i32)
+    for z_k_4 in 0i32..4i32 {
+        let z_x: f32 = z_px[z_k_4.to_u64()]
+        let z_yTop: f32 = (z_ridgeY - z_rOff)
+        let z_yEav: f32 = mad((1.0 - (z_poleZ / z_eaveZ)), (z_ridgeY - z_eaveY), (z_eaveY - 0.05), fused)
+        for _j_16 in 0i32..2i32 {
+            let z_side_6: i32 = (-1i32 + (_j_16 * 2i32))
+            let z_sgn_5: f32 = z_side_6.to_f32()
+            m.st = z_sWood
+            mb_cyl(mut m, mut out, v(z_x, 0.022, (z_sgn_5 * z_poleZ)), v(z_x, z_yEav, (z_sgn_5 * z_poleZ)), 0.026, 0.025, 8i32, false)
+            mb_cyl(mut m, mut out, v(z_x, z_yEav, (z_sgn_5 * z_poleZ)), v(z_x, z_yTop, 0.0), 0.025, 0.025, 8i32, false)
+            m.st = (if ((z_k_4 % 2i32) == 0i32) { z_sRust } else { z_sIron })
+            mb_box(mut m, mut out, v(z_x, 0.011, (z_sgn_5 * z_poleZ)), v(0.062, 0.011, 0.062), 0i32)
+            m.st = z_sIron
+            mb_box(mut m, mut out, v(z_x, (z_yEav - 0.008), (z_sgn_5 * (z_poleZ - 0.006))), v(0.034, 0.044, 0.038), 0i32)
+        }
+        m.st = z_sIron
+        mb_box(mut m, mut out, v(z_x, (z_yTop - 0.022), 0.0), v(0.04, 0.046, 0.052), 0i32)
+        let z_tz: f32 = ((z_yTop - 2.18) / ((z_ridgeY - z_eaveY) / z_eaveZ))
+        m.st = z_sWood
+        mb_cyl(mut m, mut out, v(z_x, 2.18, (-(z_tz))), v(z_x, 2.18, z_tz), 0.021, 0.021, 6i32, false)
+    }
+    for _j_17 in 0i32..2i32 {
+        let z_side_7: i32 = (-1i32 + (_j_17 * 2i32))
+        let z_sgn_6: f32 = z_side_7.to_f32()
+        for z_k_5 in 0i32..4i32 {
+            let z_gx: f32 = z_px[z_k_5.to_u64()]
+            let z_gPos: V3 = add(f_dsFieldTent_roofPt3(fused, z_px, z_bayVar, z_rx0, z_ridgeY, z_eaveY, z_eaveZ, z_cosA, z_sinA, z_gx, z_sgn_6, 1.0, 0.0), v(0.0, -0.018, ((-(z_sgn_6)) * 0.005)))
+            let z_sBase: V3 = v((z_gx + draw(mut rng, -0.03, 0.03, fused)), 0.0, (z_sgn_6 * (2.56 + draw(mut rng, -0.04, 0.04, fused))))
+            f_dsFieldTent_addGuy8(fused, mut m, mut out, z_sBrass, z_sRope, z_sCotW, z_X0, z_sRust, z_sIron, z_gPos, z_sBase)
+        }
+    }
+    f_dsFieldTent_addGuy8(fused, mut m, mut out, z_sBrass, z_sRope, z_sCotW, z_X0, z_sRust, z_sIron, v(-2.46, (z_ridgeY - 0.03), 0.0), v(-3.18, 0.0, 0.0))
+    f_dsFieldTent_drawCot11(fused, z_X0, mut m, mut out, z_sCotW, z_sIron, z_sCot, z_sDark, z_sBlk, z_sPil, mut rng, -0.32, -1.09, 0.03, 0.0)
+    f_dsFieldTent_drawCot11(fused, z_X0, mut m, mut out, z_sCotW, z_sIron, z_sCot, z_sDark, z_sBlk, z_sPil, mut rng, -0.14, 1.09, -0.026, 0.06)
+    m.st = z_sDuck
+    for _j_22 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_22 * 2i32))
+        mb_box(mut m, mut out, v(0.36, 0.009, (z_s.to_f32() * 0.34)), v(1.88, 0.009, 0.038), 0i32)
+    }
+    for z_i_8 in 0i32..14i32 {
+        let z_sx: f32 = gen_lerpf_dsFieldTent(-1.46, 2.18, (z_i_8.to_f32() / 13.0))
+        m.xf = compose(compose(z_X0, trans(v(z_sx, 0.027, draw(mut rng, -0.012, 0.012, fused))), fused), rot_y(draw(mut rng, -0.018, 0.018, fused)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.105, 0.009, 0.46), 0i32)
+    }
+    m.xf = z_X0
+    let z_crX: f32 = -1.88
+    let z_crZ: f32 = 0.0
+    m.st = z_sCrate
+    for _j_23 in 0i32..2i32 {
+        let z_s_2: i32 = (-1i32 + (_j_23 * 2i32))
+        mb_box(mut m, mut out, v(z_crX, 0.015, mad(z_s_2.to_f32(), 0.26, z_crZ, fused)), v(0.22, 0.015, 0.035), 0i32)
+    }
+    mb_box(mut m, mut out, v(z_crX, 0.225, z_crZ), v(0.21, 0.195, 0.33), 0i32)
+    mb_box(mut m, mut out, v(z_crX, 0.432, z_crZ), v(0.225, 0.013, 0.348), 0i32)
+    for _j_24 in 0i32..2i32 {
+        let z_a_2: i32 = (-1i32 + (_j_24 * 2i32))
+        for _j_25 in 0i32..2i32 {
+            let z_b_3: i32 = (-1i32 + (_j_25 * 2i32))
+            mb_box(mut m, mut out, v(mad(z_a_2.to_f32(), 0.212, z_crX, fused), 0.225, mad(z_b_3.to_f32(), 0.332, z_crZ, fused)), v(0.018, 0.198, 0.018), 0i32)
+        }
+    }
+    m.st = z_sIron
+    for _j_26 in 0i32..2i32 {
+        let z_b_4: i32 = (-1i32 + (_j_26 * 2i32))
+        mb_box(mut m, mut out, v((z_crX + 0.22), 0.408, mad(z_b_4.to_f32(), 0.18, z_crZ, fused)), v(0.012, 0.036, 0.018), 0i32)
+    }
+    m.st = z_sRope
+    for _j_27 in 0i32..2i32 {
+        let z_b_5: i32 = (-1i32 + (_j_27 * 2i32))
+        let z_hp: [V3; 4] = [v((z_crX - 0.08), 0.34, mad(z_b_5.to_f32(), 0.34, z_crZ, fused)), v((z_crX - 0.05), 0.29, mad(z_b_5.to_f32(), 0.365, z_crZ, fused)), v((z_crX + 0.05), 0.29, mad(z_b_5.to_f32(), 0.365, z_crZ, fused)), v((z_crX + 0.08), 0.34, mad(z_b_5.to_f32(), 0.34, z_crZ, fused))]
+        mb_tube(mut m, mut out, z_hp, 0.009, 4i32)
+    }
+    let z_XT: Transform = compose(compose(z_X0, trans(v(z_crX, 0.445, (z_crZ + 0.06))), fused), rot_y(0.09), fused)
+    m.xf = z_XT
+    m.st = z_sTin
+    mb_box(mut m, mut out, v(0.0, 0.052, 0.0), v(0.105, 0.052, 0.145), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.106, 0.0), v(0.11, 0.008, 0.15), 0i32)
+    m.st = z_sCross
+    mb_box(mut m, mut out, v(0.0, 0.115, 0.0), v(0.042, 0.002, 0.014), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.115, 0.0), v(0.014, 0.002, 0.042), 0i32)
+    mb_box(mut m, mut out, v(0.106, 0.052, 0.0), v(0.002, 0.03, 0.01), 0i32)
+    mb_box(mut m, mut out, v(0.106, 0.052, 0.0), v(0.002, 0.01, 0.03), 0i32)
+    m.st = z_sIron
+    mb_box(mut m, mut out, v(0.0, 0.122, 0.0), v(0.01, 0.01, 0.045), 0i32)
+    m.xf = z_X0
+    m.st = z_sIron
+    mb_cyl(mut m, mut out, v(0.0, ((z_ridgeY - z_rOff) - 0.018), 0.0), v(0.0, 2.22, 0.0), 0.006, 0.006, 5i32, false)
+    m.st = z_sBrass
+    mb_cyl(mut m, mut out, v(0.0, 2.135, 0.0), v(0.0, 2.215, 0.0), 0.092, 0.044, 7i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 1.93, 0.0), v(0.0, 2.005, 0.0), 0.088, 0.072, 7i32, true)
+    m.st = z_sGlow
+    mb_ball(mut m, mut out, v(0.0, 2.07, 0.0), v(0.064, 0.072, 0.064), 7i32, 4i32)
+    m.st = z_sIron
+    for z_k_6 in 0i32..2i32 {
+        let z_ang: f32 = ((z_k_6.to_f32() * 3.14159265358979f32) * 0.5)
+        let z_ca: f32 = Geometry.cos(z_ang)
+        let z_sa: f32 = Geometry.sin(z_ang)
+        for _j_28 in 0i32..2i32 {
+            let z_s_3: i32 = (-1i32 + (_j_28 * 2i32))
+            let z_guard: [V3; 4] = [v(((z_s_3.to_f32() * z_ca) * 0.072), 2.0, ((z_s_3.to_f32() * z_sa) * 0.072)), v(((z_s_3.to_f32() * z_ca) * 0.082), 2.045, ((z_s_3.to_f32() * z_sa) * 0.082)), v(((z_s_3.to_f32() * z_ca) * 0.082), 2.095, ((z_s_3.to_f32() * z_sa) * 0.082)), v(((z_s_3.to_f32() * z_ca) * 0.076), 2.14, ((z_s_3.to_f32() * z_sa) * 0.076))]
+            mb_tube(mut m, mut out, z_guard, 0.0045, 4i32)
+        }
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsFieldTent")
+pub fn grid_placed_dsFieldTent(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsFieldTent(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

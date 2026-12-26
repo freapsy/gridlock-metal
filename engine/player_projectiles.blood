@@ -1,0 +1,209 @@
+namespace gridlock
+
+@repr(C) pub struct ThrowState {
+    time: f32, stock: i32, tossed: bool, pin: bool = false, empty: bool = false, release: bool = false
+}
+
+// A throw in progress still finishes if the player loses control or changes
+// seats. Decrement inventory when pulling the pin, not at the release frame.
+@export("grid_throw_step")
+pub fn throw_step(mut s: ThrowState, can: bool, pressed: bool, dt: f32) {
+    s.pin = false
+    s.empty = false
+    if s.tossed && can && pressed && s.time > 0.66f32 + 0.10f32 {
+        if s.stock > 0 {
+            s.time = 0.0
+            s.tossed = false
+            s.stock -= 1
+            s.pin = true
+        } else {
+            s.time = 0.66
+            s.empty = true
+        }
+    }
+    let before = s.time
+    s.time = minf(9.0, s.time + dt)
+    s.release = !s.tossed && before < 0.30 && s.time >= 0.30
+    if s.release { s.tossed = true }
+}
+
+@repr(C) pub struct ThrowOrigin {
+    eye: HealthPoint, view: HealthPoint, velocity: HealthPoint, right: HealthPoint, seat: HealthPoint
+    width: f32, vehicle: bool, left: bool
+}
+@repr(C) pub struct ThrowLaunch {
+    position: HealthPoint, velocity: HealthPoint
+    sight: HealthPoint = HealthPoint { x: 0.0, y: 0.0, z: 0.0 }
+    elapsed: f32 = 0.0
+}
+
+@export("grid_throw_launch")
+pub fn throw_launch(s: ThrowOrigin) -> ThrowLaunch needs { Math } {
+    if s.vehicle {
+        let side = if s.left { -1.0f32 } else { 1.0f32 }
+        let out = health_scale(s.right, side)
+        let d = health_unit(health_shift(walk_horizontal(s.view), out, 0.001))
+        let across = health_dot(d, out)
+        let roof = across < -0.2
+        let lift = if roof { 1.30f32 } else { 0.64f32 }
+        let local = health_xyz(s.seat.x + 0.10, s.seat.y + lift, side * (s.width + 0.20))
+        let up = clamp(s.view.y, -0.3, 0.6).fma(7.0, 4.4)
+        let push = if roof { 0.0f32 } else { maxf(0.0, across.fma(-12.5, 1.5)) }
+        let v = health_add(health_shift(s.velocity, d, 12.5), health_xyz(0.0, up, 0.0))
+        return ThrowLaunch { position: local, velocity: health_shift(v, out, push), elapsed: 0.9 }
+    }
+    let right = health_unit(health_cross(s.view, health_xyz(0.0, 1.0, 0.0)))
+    let point = health_sub(health_shift(s.eye, s.view, 0.42), health_scale(right, 0.12))
+    let speed = health_add(health_scale(s.view, 15.5), health_xyz(0.0, 3.1, 0.0))
+    ThrowLaunch { position: point, velocity: health_shift(speed, s.velocity, 0.7),
+                  sight: health_unit(health_sub(point, s.eye)) }
+}
+
+@repr(C) pub struct Projectile {
+    position: HealthPoint, velocity: HealthPoint, elapsed: f32, spin: f32, bounces: i32, source: i32, wet: bool
+}
+@repr(C) pub struct FlightPath {
+    direction: HealthPoint = HealthPoint { x: 0.0, y: 0.0, z: 0.0 }
+    destination: HealthPoint, length: f32 = 0.0, reach: f32 = 0.0, skip: i32 = -1
+    expired: bool = false, trace: bool = false, glass: bool = false
+}
+
+// The host samples the world along this path. Shells and guided rockets
+// arrive here after guidance. A wet grenade slows before its sweep.
+@export("grid_projectile_flight")
+pub fn projectile_flight(mut s: Projectile, rocket: bool, dt: f32) -> FlightPath needs { Math } {
+    s.elapsed += dt
+    let a = FlightPath { destination: s.position }
+    if rocket {
+        s.velocity.y = dt.fma(-3.0, s.velocity.y)
+    } else {
+        if s.elapsed >= 2.4 {
+            a.expired = true
+            a.destination.y += 0.10
+            return a
+        }
+        let gravity = if s.wet { 0.2f32 } else { 1.0f32 }
+        s.velocity.y = (-9.81f32 * dt).fma(gravity, s.velocity.y)
+        if s.wet { s.velocity = health_scale(s.velocity, Math.exp(-3.0 * dt)) }
+    }
+    let speed = walk_length(s.velocity)
+    a.length = speed * dt
+    if rocket {
+        a.direction = health_scale(s.velocity, 1.0 / maxf(0.0001, speed))
+        a.reach = a.length + 0.15
+        a.trace = true
+        if s.elapsed < 0.3 { a.skip = s.source }
+    } else {
+        s.spin = dt.fma(minf(16.0, speed * 1.7), s.spin)
+        if a.length <= 0.0001 { return a }
+        a.direction = health_scale(s.velocity, 1.0 / speed)
+        a.reach = a.length + 0.05
+        a.trace = true
+        a.glass = speed > 4.0
+        if s.elapsed < 1.25 { a.skip = s.source }
+    }
+    a.destination = health_shift(s.position, s.velocity, dt)
+    a
+}
+
+@repr(C) pub struct BounceCue {
+    casing: f32 = 0.0, thud: f32 = 0.0, first: bool = false
+}
+priv fn grenade_knock(mut s: Projectile, n: HealthPoint, keep: f32, slow: f32, hard: f32) -> BounceCue {
+    let incoming = health_dot(s.velocity, n)
+    let tangent = health_sub(s.velocity, health_scale(n, incoming))
+    s.velocity = health_sub(health_scale(tangent, slow), health_scale(n, incoming * keep))
+    let sound = BounceCue { first: s.bounces == 0 }
+    s.bounces += 1
+    if hard > 1.1 {
+        sound.casing = minf(0.8, 0.12 * hard)
+        sound.thud = minf(0.3, 0.04 * hard)
+    }
+    sound
+}
+
+@repr(C) pub struct GrenadeContact {
+    direction: HealthPoint, normal: HealthPoint, centre: HealthPoint, speed: HealthPoint
+    distance: f32, thickness: f32, vehicle: bool, pane: bool
+}
+@export("grid_grenade_contact")
+pub fn grenade_contact(mut s: Projectile, c: GrenadeContact) -> BounceCue needs { Math } {
+    if c.vehicle {
+        let offset = health_sub(s.position, c.centre)
+        let n = health_unit(health_sub(offset, health_scale(c.direction, 0.5)))
+        s.velocity = health_sub(s.velocity, c.speed)
+        let hard = -health_dot(s.velocity, n)
+        let cue = grenade_knock(mut s, n, 0.28, 0.6, hard)
+        s.velocity = health_add(s.velocity, c.speed)
+        return cue
+    }
+    if c.pane {
+        s.position = health_shift(s.position, c.direction, c.distance + c.thickness + 0.06)
+        s.velocity = health_scale(s.velocity, 0.72)
+        return BounceCue {}
+    }
+    s.position = health_shift(s.position, c.direction, maxf(0.0, c.distance - 0.05))
+    let hard = -health_dot(s.velocity, c.normal)
+    grenade_knock(mut s, c.normal, 0.22, 0.60, hard)
+}
+
+@export("grid_grenade_ground")
+pub fn grenade_ground(mut s: Projectile, floor_y: f32, n: HealthPoint, entering: bool, dt: f32) -> BounceCue needs { Math } {
+    if entering {
+        s.wet = true
+        s.velocity = health_scale(s.velocity, 0.25)
+    }
+    let height = floor_y + 0.035
+    if s.position.y < height && s.velocity.y < 0.05 {
+        s.position.y = height
+        let hard = -s.velocity.y
+        if hard > 0.7 { return grenade_knock(mut s, n, 0.32, 0.74, hard) }
+        let tangent = health_sub(s.velocity, health_scale(n, health_dot(s.velocity, n)))
+        s.velocity = health_scale(tangent, Math.exp(-2.6 * dt))
+    }
+    BounceCue {}
+}
+
+@repr(C) pub struct RocketImpact {
+    position: HealthPoint, hit: bool, expired: bool
+}
+@export("grid_rocket_impact")
+pub fn rocket_impact(s: Projectile, path: FlightPath, distance: f32, floor_y: f32,
+                     helicopter: HealthPoint, airborne: bool) -> RocketImpact needs { Math } {
+    let ground = path.destination.y <= floor_y + 0.06
+    let direct = distance <= path.length + 0.05
+    let centre = health_add(helicopter, health_xyz(0.0, 1.4, 0.0))
+    let rotor = airborne && walk_length(health_sub(centre, s.position)) < 3.2
+    let at = path.destination
+    if ground && !direct { at.y = floor_y + 0.08 }
+    else { at = health_shift(s.position, path.direction, maxf(0.0, minf(distance, path.length) - 0.06)) }
+    RocketImpact { position: at, hit: direct || ground || rotor, expired: s.elapsed > 5.5 }
+}
+
+test "player projectiles release only once even when control changes" {
+    let arm = ThrowState { time: 9.0, stock: 1, tossed: true }
+    throw_step(mut arm, true, true, 0.25)
+    assert arm.pin && !arm.release && arm.stock == 0
+    throw_step(mut arm, false, false, 0.05)
+    assert arm.release && arm.tossed
+    throw_step(mut arm, false, false, 0.05)
+    assert !arm.release
+}
+
+test "player projectiles gentle floor contact preserves the first bounce" {
+    provide { Math } {
+        let up = health_xyz(0.0, 1.0, 0.0)
+        let s = Projectile { position: health_xyz(0.0, 0.0, 0.0), velocity: health_scale(up, -0.7),
+            elapsed: 0.0, spin: 0.0, bounces: 0, source: -1, wet: false }
+        let cue = grenade_ground(mut s, 0.0, up, false, 0.1)
+        assert s.bounces == 0 && !cue.first && s.position.y == 0.035f32
+        // At the exact resting height the reference requires a new downward
+        // displacement before another ground contact can occur.
+        s.velocity.y = -2.0
+        let resting = grenade_ground(mut s, 0.0, up, false, 0.1)
+        assert !resting.first && s.bounces == 0 && s.velocity.y == -2.0f32
+        s.position.y -= 0.001
+        let impact = grenade_ground(mut s, 0.0, up, false, 0.1)
+        assert impact.first && s.bounces == 1 && s.position.y == 0.035f32
+    }
+}

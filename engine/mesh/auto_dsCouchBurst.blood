@@ -1,0 +1,606 @@
+namespace mesh
+
+priv fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn exp_f(x: f32) -> f32 needs { Extra } {
+    Extra.power(2.718281828459045, x)
+}
+
+priv fn rot_x(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, t), z: v(0.0, -t, c), p: zero() }
+}
+
+priv fn quad_out(mut m: Builder, mut out: [Command], a: V3, b: V3, c: V3, d: V3, n: V3) {
+    if dot(cross(sub(b, a), sub(c, a)), n) >= 0.0 {
+        mb_quad(mut m, mut out, a, b, c, d)
+    } else {
+        mb_quad(mut m, mut out, a, d, c, b)
+    }
+}
+
+priv fn quad_two(mut m: Builder, mut out: [Command], a: V3, b: V3, c: V3, d: V3) {
+    mb_quad(mut m, mut out, a, b, c, d)
+    mb_quad(mut m, mut out, a, d, c, b)
+}
+
+priv fn pillow_tear_dist(u: f32, vv: f32, ph: f32) -> f32 needs { Geometry, Extra } {
+    let du = (u - 0.04) / 0.58
+    let dv = (vv - 0.30) / 0.58
+    let ang = Extra.atan(dv, du)
+    Geometry.sqrt(du * du + dv * dv) + 0.14 * Geometry.sin(ang * 3.0 + ph) + 0.07 * Geometry.cos(ang * 5.0 - ph)
+}
+
+priv fn pillow_surf_pt(half: V3, puff: f32, fold_amt: f32, ph: f32, dimples: bool, burst_top: bool,
+                       face: i32, u: f32, vv: f32) -> V3 needs { Geometry, Extra } {
+    let au = absolute(u)
+    let av = absolute(vv)
+    let ex = 1.0 - Extra.power(au, 3.6) * 0.14
+    let ez = 1.0 - Extra.power(av, 3.6) * 0.14
+    let r2 = smaller(1.0, Extra.power(au, 4.2) + Extra.power(av, 4.2))
+    let dome = Extra.power(larger(0.0, 1.0 - r2), 0.36)
+    let wr = Geometry.sin(u * 6.5 + ph) * Geometry.cos(vv * 4.2 - ph * 0.6) * fold_amt
+    let vp = vv + 0.58
+    let fold_band = Geometry.sin(vv * 11.0 + u * 2.2 + ph) * exp_f(-(vp * vp) * 14.0) * fold_amt * 1.4
+    let dmp = if dimples {
+        let d1 = (u + 0.40) * (u + 0.40) * 14.0 + (vv - 0.10) * (vv - 0.10) * 12.0
+        let d2 = (u - 0.40) * (u - 0.40) * 14.0 + (vv - 0.10) * (vv - 0.10) * 12.0
+        0.032 * (exp_f(-d1) + exp_f(-d2))
+    } else {
+        0.0
+    }
+    let slump = if vv < 0.0 { (0.0 - vv) * 0.012 * fold_amt * 35.0 } else { 0.0 }
+    let x = u * half.x * ez
+    let z = vv * half.z * ex
+    let y: f32 = 0.0
+    if face == 0 {
+        y = half.y * (0.76 + 0.24 * dome + puff * dome) + wr + fold_band - dmp
+        z += slump * 0.35
+        if burst_top {
+            let du = (u - 0.04) / 0.58
+            let dv = (vv - 0.30) / 0.58
+            let ang = Extra.atan(dv, du)
+            let rad = Geometry.sqrt(du * du + dv * dv) + 0.14 * Geometry.sin(ang * 3.0 + ph) + 0.07 * Geometry.cos(ang * 5.0 - ph)
+            if rad >= 0.85 && rad <= 1.38 {
+                let curl = larger(0.0, 1.0 - (rad - 0.85) / 0.53)
+                y += curl * (0.038 + 0.016 * Geometry.sin(ang * 4.0 + ph))
+                x += Geometry.cos(ang) * curl * 0.018
+                z += Geometry.sin(ang) * curl * 0.022
+            }
+            if vv > 0.65 && au < 0.52 {
+                y -= 0.026 * (vv - 0.65) / 0.35 * (1.0 - au / 0.52)
+            }
+        }
+    } else {
+        y = (0.0 - half.y) * (0.82 + 0.18 * dome) - wr * 0.3
+    }
+    v(x, y, z)
+}
+
+priv fn pillow_side_ring(mut m: Builder, mut out: [Command], half: V3, puff: f32, fold_amt: f32,
+                         ph: f32, dimples: bool, burst_top: bool, side: i32, segs: i32) needs { Geometry, Extra } {
+    let bulge = smaller(half.x, half.z) * 0.08 + 0.012
+    for i in 0i32..segs {
+        let t0 = -1.0 + 2.0 * i.to_f32() / segs.to_f32()
+        let t1 = -1.0 + 2.0 * (i + 1).to_f32() / segs.to_f32()
+        let u0: f32 = 0.0
+        let v0: f32 = 0.0
+        let u1: f32 = 0.0
+        let v1: f32 = 0.0
+        let out_n = zero()
+        if side == 0 {
+            u0 = t0; u1 = t1; v0 = 1.0; v1 = 1.0; out_n = v(0.0, 0.0, 1.0)
+        } else if side == 1 {
+            u0 = t0; u1 = t1; v0 = -1.0; v1 = -1.0; out_n = v(0.0, 0.0, -1.0)
+        } else if side == 2 {
+            v0 = t0; v1 = t1; u0 = 1.0; u1 = 1.0; out_n = v(1.0, 0.0, 0.0)
+        } else {
+            v0 = t0; v1 = t1; u0 = -1.0; u1 = -1.0; out_n = v(-1.0, 0.0, 0.0)
+        }
+        let top0 = pillow_surf_pt(half, puff, fold_amt, ph, dimples, burst_top, 0, u0, v0)
+        let top1 = pillow_surf_pt(half, puff, fold_amt, ph, dimples, burst_top, 0, u1, v1)
+        let bot0 = pillow_surf_pt(half, puff, fold_amt, ph, dimples, burst_top, 1, u0, v0)
+        let bot1 = pillow_surf_pt(half, puff, fold_amt, ph, dimples, burst_top, 1, u1, v1)
+        let mid0 = add(blend(top0, bot0, 0.5), scale(out_n, bulge))
+        let mid1 = add(blend(top1, bot1, 0.5), scale(out_n, bulge))
+        if burst_top && side == 0 && absolute((t0 + t1) * 0.5) < 0.42 {
+            let t0d = v(top0.x, top0.y - 0.022, top0.z)
+            let t1d = v(top1.x, top1.y - 0.022, top1.z)
+            quad_two(mut m, mut out, t0d, t1d, mid1, mid0)
+        } else {
+            quad_out(mut m, mut out, top0, top1, mid1, mid0, out_n)
+        }
+        quad_out(mut m, mut out, mid0, mid1, bot1, bot0, out_n)
+    }
+}
+
+priv fn emit_pillow(mut m: Builder, mut out: [Command], half: V3, nu: i32, nv: i32, puff: f32,
+                    fold_amt: f32, ph: f32, dimples: bool, burst_top: bool, skip_back_detail: bool) needs { Geometry, Extra } {
+    for i in 0i32..nu {
+        let u0 = -1.0 + 2.0 * i.to_f32() / nu.to_f32()
+        let u1 = -1.0 + 2.0 * (i + 1).to_f32() / nu.to_f32()
+        for j in 0i32..nv {
+            let v0 = -1.0 + 2.0 * j.to_f32() / nv.to_f32()
+            let v1 = -1.0 + 2.0 * (j + 1).to_f32() / nv.to_f32()
+            let uc = (u0 + u1) * 0.5
+            let vc = (v0 + v1) * 0.5
+            let td = if burst_top { pillow_tear_dist(uc, vc, ph) } else { 2.0 }
+            if burst_top && td < 0.96 { continue }
+            let a = pillow_surf_pt(half, puff, fold_amt, ph, dimples, burst_top, 0, u0, v0)
+            let b = pillow_surf_pt(half, puff, fold_amt, ph, dimples, burst_top, 0, u1, v0)
+            let c = pillow_surf_pt(half, puff, fold_amt, ph, dimples, burst_top, 0, u1, v1)
+            let d = pillow_surf_pt(half, puff, fold_amt, ph, dimples, burst_top, 0, u0, v1)
+            if burst_top && td < 1.38 {
+                quad_two(mut m, mut out, a, b, c, d)
+            } else {
+                quad_out(mut m, mut out, a, b, c, d, v(0.0, 1.0, 0.0))
+            }
+        }
+    }
+    let bnu = if skip_back_detail { 4 } else if nu - 2 > 4 { nu - 2 } else { 4 }
+    let bnv = if skip_back_detail { 3 } else if nv - 2 > 3 { nv - 2 } else { 3 }
+    for i in 0i32..bnu {
+        let u0 = -1.0 + 2.0 * i.to_f32() / bnu.to_f32()
+        let u1 = -1.0 + 2.0 * (i + 1).to_f32() / bnu.to_f32()
+        for j in 0i32..bnv {
+            let v0 = -1.0 + 2.0 * j.to_f32() / bnv.to_f32()
+            let v1 = -1.0 + 2.0 * (j + 1).to_f32() / bnv.to_f32()
+            let a = pillow_surf_pt(half, puff, fold_amt, ph, dimples, burst_top, 1, u0, v0)
+            let b = pillow_surf_pt(half, puff, fold_amt, ph, dimples, burst_top, 1, u1, v0)
+            let c = pillow_surf_pt(half, puff, fold_amt, ph, dimples, burst_top, 1, u1, v1)
+            let d = pillow_surf_pt(half, puff, fold_amt, ph, dimples, burst_top, 1, u0, v1)
+            quad_out(mut m, mut out, a, b, c, d, v(0.0, -1.0, 0.0))
+        }
+    }
+    pillow_side_ring(mut m, mut out, half, puff, fold_amt, ph, dimples, burst_top, 0, nu)
+    pillow_side_ring(mut m, mut out, half, puff, fold_amt, ph, dimples, burst_top, 1, nu)
+    pillow_side_ring(mut m, mut out, half, puff, fold_amt, ph, dimples, burst_top, 2, nv)
+    pillow_side_ring(mut m, mut out, half, puff, fold_amt, ph, dimples, burst_top, 3, nv)
+}
+
+priv fn soot_ring_pt(center: V3, t1: V3, t2: V3, rx: f32, rz: f32, sc: f32, ph: f32, idx: i32) -> V3 needs { Geometry } {
+    let a = 6.28318530717959 * (idx % 10).to_f32() / 10.0
+    let wob = 1.0 + 0.24 * Geometry.sin(a * 3.0 + ph) + 0.14 * Geometry.cos(a * 5.0 - ph * 1.3)
+    add(add(center, scale(t1, Geometry.cos(a) * rx * sc * wob)), scale(t2, Geometry.sin(a) * rz * sc * wob))
+}
+
+priv fn soot_disc(mut m: Builder, mut out: [Command], c: V3, n: V3, t1: V3, t2: V3,
+                  rx: f32, rz: f32, ph: f32, sc: f32, off: f32) needs { Geometry } {
+    let center = add(c, scale(n, off))
+    for step in 0i32..5i32 {
+        let i = step * 2
+        let p0 = soot_ring_pt(center, t1, t2, rx, rz, sc, ph, i)
+        let p1 = soot_ring_pt(center, t1, t2, rx, rz, sc, ph, i + 1)
+        let p2 = soot_ring_pt(center, t1, t2, rx, rz, sc, ph, i + 2)
+        quad_out(mut m, mut out, center, p0, p1, p2, n)
+    }
+}
+
+priv fn emit_soot(mut m: Builder, mut out: [Command], c: V3, n: V3, t1: V3, t2: V3,
+                  rx: f32, rz: f32, ph: f32, two_layer: bool) needs { Geometry } {
+    m.st = finish(0x3B3530u32, 11, 0.97, 0.0, 0.0)
+    soot_disc(mut m, mut out, c, n, t1, t2, rx, rz, ph, 1.0, 0.0025)
+    if two_layer {
+        m.st = finish(0x1F1B18u32, 11, 0.98, 0.0, 0.0)
+        soot_disc(mut m, mut out, c, n, t1, t2, rx, rz, ph, 0.56, 0.0040)
+    }
+}
+
+priv fn coil_pt(base: V3, top: V3, u: V3, vv: V3, rad: f32, turns: f32, ph: f32, idx: i32) -> V3 needs { Geometry } {
+    let t = idx.to_f32() / 19.0
+    let ang = ph + t * turns * 6.28318530717959
+    let rr = rad * (0.80 + 0.28 * Geometry.sin(t * 3.14159265358979) + 0.10 * t)
+    let p = add(add(blend(base, top, t), scale(u, Geometry.cos(ang) * rr)), scale(vv, Geometry.sin(ang) * rr))
+    v(p.x + t * t * 0.015 * Geometry.cos(ph * 1.7), p.y, p.z + t * t * 0.025 * Geometry.sin(ph))
+}
+
+priv fn emit_coil(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, base: V3, top: V3,
+                  rad: f32, turns: f32, ph: f32, wire_r: f32) needs { Geometry } {
+    let axis = norm(sub(top, base))
+    let ref_v = if absolute(axis.x) < 0.8 { v(1.0, 0.0, 0.0) } else { v(0.0, 0.0, 1.0) }
+    let u = norm(cross(axis, ref_v))
+    let vv = norm(cross(axis, u))
+    let rust_hi = finish(0x70452Du32, 7, 0.78, 0.0, 0.45)
+    let rust_lo = finish(0x523424u32, 7, 0.84, 0.0, 0.38)
+    m.st = if gridlock.rng_chance(mut r, 0.5) { rust_hi } else { rust_lo }
+    for i in 1i32..20i32 {
+        let p0 = coil_pt(base, top, u, vv, rad, turns, ph, i - 1)
+        let p1 = coil_pt(base, top, u, vv, rad, turns, ph, i)
+        mb_cyl(mut m, mut out, p0, p1, wire_r, wire_r, 4, false)
+    }
+    let br = v(wire_r, wire_r, wire_r)
+    for i in 0i32..20i32 {
+        let p = coil_pt(base, top, u, vv, rad, turns, ph, i)
+        mb_ball(mut m, mut out, p, br, 4, 4)
+    }
+}
+
+priv fn add_leg(mut m: Builder, mut out: [Command], bot: V3, top: V3, rb: f32, rt: f32, ferrule: bool) {
+    m.st = finish(0x443020u32, 8, 0.62, 0.0, 0.0)
+    mb_cyl(mut m, mut out, bot, top, rb, rt, 8, true)
+    if ferrule {
+        let f_top = blend(bot, top, 0.18)
+        m.st = finish(0x9E8248u32, 7, 0.48, 0.0, 0.82)
+        mb_cyl(mut m, mut out, bot, f_top, rb + 0.0018, lerp_f(rb, rt, 0.18) + 0.0015, 8, true)
+    }
+    m.st = finish(0x3C3835u32, 7, 0.68, 0.0, 0.70)
+    mb_box(mut m, mut out, v(top.x, 0.138, top.z), v(0.036, 0.005, 0.036), 0)
+}
+
+priv fn arm_pipe_pt(i: i32) -> V3 needs { Geometry } {
+    if i == 0 { return v(-0.935, 0.155, 0.381) }
+    if i == 1 { return v(-0.935, 0.515, 0.384) }
+    if i == 11 { return v(-0.762, 0.515, 0.384) }
+    if i == 12 { return v(-0.762, 0.255, 0.381) }
+    let a = 3.14159265358979 * (i - 2).to_f32() / 8.0
+    v(-0.8485 - Geometry.cos(a) * 0.095, 0.516 + Geometry.sin(a) * 0.084, 0.384)
+}
+
+priv fn add_splinter(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, a: V3, b: V3, ra: f32) {
+    let wood_char = finish(0x2A231Eu32, 8, 0.95, 0.0, 0.0)
+    let wood_raw = finish(0xA47E52u32, 8, 0.87, 0.0, 0.0)
+    m.st = if gridlock.rng_chance(mut r, 0.3) { wood_char } else { wood_raw }
+    mb_cyl(mut m, mut out, a, b, ra, 0.002, 5, true)
+}
+
+priv fn outer_flap_pt(i: i32, j: i32) -> V3 needs { Geometry } {
+    let u = i.to_f32() / 6.0
+    let vv = j.to_f32() / 4.0
+    let z = lerp_f(-0.352, 0.240, u)
+    let y = lerp_f(0.285, 0.545 - u * 0.24, vv)
+    let curl = u * vv * 0.018 + 0.006 * Geometry.sin(u * 9.0 + vv * 5.0)
+    let x = 0.928 + smaller(0.018, curl)
+    v(x, y, z)
+}
+
+priv fn front_flap_pt(i: i32, j: i32) -> V3 needs { Geometry } {
+    let u = i.to_f32() / 4.0
+    let vv = j.to_f32() / 2.0
+    let x = lerp_f(0.768, 0.925, u)
+    let y = lerp_f(0.215 + 0.04 * Geometry.sin(u * 3.14159265358979), 0.340 - u * 0.03, vv)
+    let z = 0.366 + (1.0 - vv) * 0.024 + 0.005 * Geometry.cos(u * 8.0)
+    v(x, y, z)
+}
+
+priv fn add_back_cushion(mut m: Builder, mut out: [Command], x0: Transform, fused: bool,
+                         pos: V3, half: V3, rx: f32, ry: f32, rz: f32, ph: f32, torn_corner: bool) needs { Geometry, Extra } {
+    let t1 = compose(x0, trans(pos), fused)
+    let t2 = compose(t1, rot_z(rz), fused)
+    let t3 = compose(t2, rot_y(ry), fused)
+    m.xf = compose(t3, rot_x(1.5707963267948966 + rx), fused)
+    m.st = finish(0x6D655Cu32, 11, 0.93, 0.0, 0.0)
+    emit_pillow(mut m, mut out, half, 8, 6, 0.22, 0.009, ph, true, false, true)
+    m.st = finish(0x554D45u32, 11, 0.94, 0.0, 0.0)
+    let bx = half.x * 0.40
+    let bz = half.z * 0.10
+    let by = half.y * 0.72
+    mb_ball(mut m, mut out, v(-bx, by, bz), v(0.015, 0.010, 0.015), 6, 3)
+    mb_ball(mut m, mut out, v(bx, by, bz), v(0.015, 0.010, 0.015), 6, 3)
+    if torn_corner {
+        m.st = finish(0xC6AE6Au32, 11, 0.97, 0.0, 0.0)
+        mb_ball(mut m, mut out, v(half.x * 0.58, half.y * 0.62, half.z * 0.56), v(0.028, 0.022, 0.024), 5, 3)
+        m.st = finish(0xCBC3B4u32, 11, 0.96, 0.0, 0.0)
+        mb_ball(mut m, mut out, v(half.x * 0.64, half.y * 0.68, half.z * 0.62), v(0.022, 0.018, 0.020), 5, 3)
+    }
+    m.xf = x0
+}
+
+priv fn model_dsCouchBurst(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, seed: u32) needs { Geometry, Extra } {
+    let x0 = m.xf
+    let r = gridlock.rng_seed(seed)
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+
+    let fabric_main = finish(0x6D655Cu32, 11, 0.93, 0.0, 0.0)
+    let fabric_welt = finish(0x554D45u32, 11, 0.94, 0.0, 0.0)
+    let fabric_lining = finish(0x88765Au32, 11, 0.97, 0.0, 0.0)
+    let fabric_dark = finish(0x3B342Bu32, 11, 0.96, 0.0, 0.0)
+    let fabric_pillow = finish(0x495863u32, 11, 0.93, 0.0, 0.0)
+    let foam_hi = finish(0xC6AE6Au32, 11, 0.97, 0.0, 0.0)
+    let foam_lo = finish(0xAA904Eu32, 11, 0.98, 0.0, 0.0)
+    let batting_mat = finish(0xCBC3B4u32, 11, 0.96, 0.0, 0.0)
+    let wood_raw = finish(0xA47E52u32, 8, 0.87, 0.0, 0.0)
+    let wood_dark = finish(0x85623Cu32, 8, 0.89, 0.0, 0.0)
+    let wood_leg = finish(0x443020u32, 8, 0.62, 0.0, 0.0)
+    let wood_char = finish(0x2A231Eu32, 8, 0.95, 0.0, 0.0)
+    let brass_mat = finish(0x9E8248u32, 7, 0.48, 0.0, 0.82)
+    let iron_dark = finish(0x3C3835u32, 7, 0.68, 0.0, 0.70)
+    let rust_lo = finish(0x523424u32, 7, 0.84, 0.0, 0.38)
+
+    // 1. Legs (4 tapered outer + 1 center support) + brass ferrules + plates
+    add_leg(mut m, mut out, v(-0.82, 0.0, 0.30), v(-0.82, 0.145, 0.30), 0.017, 0.028, true)
+    add_leg(mut m, mut out, v(-0.82, 0.0, -0.31), v(-0.82, 0.145, -0.31), 0.017, 0.028, true)
+    add_leg(mut m, mut out, v(0.835, 0.0, 0.31), v(0.805, 0.145, 0.29), 0.017, 0.028, true)
+    add_leg(mut m, mut out, v(0.82, 0.0, -0.31), v(0.82, 0.145, -0.31), 0.017, 0.028, true)
+    add_leg(mut m, mut out, v(0.00, 0.0, 0.02), v(0.00, 0.145, 0.02), 0.014, 0.020, false)
+
+    // 2. Lower base plinth, recessed wooden frame & jute webbing under center bay
+    m.st = wood_leg
+    mb_bbox(mut m, mut out, v(-0.90, 0.135, -0.355), v(0.90, 0.155, 0.365), 0)
+    m.st = fabric_dark
+    mb_bbox(mut m, mut out, v(-0.76, 0.150, -0.34), v(0.76, 0.162, 0.34), 0)
+    m.st = wood_dark
+    mb_bbox(mut m, mut out, v(-0.76, 0.155, 0.315), v(0.76, 0.252, 0.350), 0)
+    mb_bbox(mut m, mut out, v(-0.76, 0.155, -0.335), v(0.76, 0.252, -0.275), 0)
+    mb_bbox(mut m, mut out, v(-0.265, 0.155, -0.30), v(-0.235, 0.252, 0.33), 0)
+    mb_bbox(mut m, mut out, v(0.235, 0.155, -0.30), v(0.265, 0.252, 0.33), 0)
+    m.st = fabric_lining
+    mb_bbox(mut m, mut out, v(-0.76, 0.238, -0.30), v(-0.25, 0.256, 0.345), 0)
+    mb_bbox(mut m, mut out, v(0.25, 0.238, -0.30), v(0.76, 0.256, 0.345), 0)
+    m.st = fabric_dark
+    for i in 0i32..3i32 {
+        let wx = -0.14 + 0.14 * i.to_f32()
+        mb_bbox(mut m, mut out, v(wx - 0.028, 0.242, -0.29), v(wx + 0.028, 0.250, 0.33), 0)
+    }
+    mb_bbox(mut m, mut out, v(-0.25, 0.239, -0.09), v(0.25, 0.247, -0.03), 0)
+    mb_bbox(mut m, mut out, v(-0.25, 0.239, 0.11), v(0.25, 0.247, 0.17), 0)
+
+    // Upholstered front apron with rounded curve + welt piping
+    m.st = fabric_main
+    mb_bbox(mut m, mut out, v(-0.76, 0.155, 0.345), v(0.76, 0.260, 0.398), 0)
+    for i in 0i32..10i32 {
+        let x_a = -0.76 + 1.52 * i.to_f32() / 10.0
+        let x_b = -0.76 + 1.52 * (i + 1).to_f32() / 10.0
+        for j in 0i32..4i32 {
+            let t0 = j.to_f32() / 4.0
+            let t1 = (j + 1).to_f32() / 4.0
+            let y0 = lerp_f(0.155, 0.260, t0)
+            let y1 = lerp_f(0.155, 0.260, t1)
+            let z0 = 0.398 + 0.014 * Geometry.sin(t0 * pi)
+            let z1 = 0.398 + 0.014 * Geometry.sin(t1 * pi)
+            quad_out(mut m, mut out, v(x_a, y0, z0), v(x_b, y0, z0), v(x_b, y1, z1), v(x_a, y1, z1), v(0.0, 0.0, 1.0))
+        }
+    }
+    m.st = fabric_welt
+    for i in 1i32..=10i32 {
+        let p0 = v(-0.76 + 1.52 * (i - 1).to_f32() / 10.0, 0.258, 0.401)
+        let p1 = v(-0.76 + 1.52 * i.to_f32() / 10.0, 0.258, 0.401)
+        mb_cyl(mut m, mut out, p0, p1, 0.006, 0.006, 4, false)
+    }
+    for i in 0i32..=10i32 {
+        let p = v(-0.76 + 1.52 * i.to_f32() / 10.0, 0.258, 0.401)
+        mb_ball(mut m, mut out, p, v(0.006, 0.006, 0.006), 4, 4)
+    }
+
+    // 3. Backrest shell (tilted slightly backward around bottom pivot)
+    m.xf = compose(compose(x0, trans(v(0.0, 0.15, -0.29)), fused), rot_x(-0.125), fused)
+    m.st = fabric_main
+    mb_bbox(mut m, mut out, v(-0.90, 0.00, -0.050), v(0.90, 0.545, 0.050), 0)
+    for i in 0i32..9i32 {
+        let x_a = -0.90 + 1.80 * i.to_f32() / 9.0
+        let x_b = -0.90 + 1.80 * (i + 1).to_f32() / 9.0
+        for j in 0i32..3i32 {
+            let t0 = j.to_f32() / 3.0
+            let t1 = (j + 1).to_f32() / 3.0
+            let y0 = lerp_f(0.540, 0.568, t0)
+            let y1 = lerp_f(0.540, 0.568, t1)
+            let c0 = Geometry.cos(t0 * pi * 0.5) * 0.050
+            let c1 = Geometry.cos(t1 * pi * 0.5) * 0.050
+            quad_out(mut m, mut out, v(x_a, y0, c0), v(x_b, y0, c0), v(x_b, y1, c1), v(x_a, y1, c1), v(0.0, 1.0, 0.2))
+            quad_out(mut m, mut out, v(x_a, y0, -c0), v(x_b, y0, -c0), v(x_b, y1, -c1), v(x_a, y1, -c1), v(0.0, 1.0, -0.2))
+        }
+    }
+    m.st = fabric_welt
+    for i in 1i32..=10i32 {
+        let p0 = v(-0.88 + 1.76 * (i - 1).to_f32() / 10.0, 0.566, 0.0)
+        let p1 = v(-0.88 + 1.76 * i.to_f32() / 10.0, 0.566, 0.0)
+        mb_cyl(mut m, mut out, p0, p1, 0.0055, 0.0055, 4, false)
+    }
+    for i in 0i32..=10i32 {
+        let p = v(-0.88 + 1.76 * i.to_f32() / 10.0, 0.566, 0.0)
+        mb_ball(mut m, mut out, p, v(0.0055, 0.0055, 0.0055), 4, 4)
+    }
+    m.xf = x0
+
+    // 4. Left armrest (INTACT, smoothly rolled top + U-piping + brass nailheads)
+    m.st = fabric_main
+    mb_bbox(mut m, mut out, v(-0.935, 0.140, -0.355), v(-0.762, 0.520, 0.378), 0)
+    for i in 0i32..10i32 {
+        let a0 = pi * i.to_f32() / 10.0
+        let a1 = pi * (i + 1).to_f32() / 10.0
+        let x_a = -0.8485 - Geometry.cos(a0) * 0.095
+        let y_a = 0.516 + Geometry.sin(a0) * 0.084
+        let x_b = -0.8485 - Geometry.cos(a1) * 0.095
+        let y_b = 0.516 + Geometry.sin(a1) * 0.084
+        let nrm = v(-Geometry.cos((a0 + a1) * 0.5), Geometry.sin((a0 + a1) * 0.5), 0.0)
+        for j in 0i32..5i32 {
+            let z0 = lerp_f(-0.355, 0.382, j.to_f32() / 5.0)
+            let z1 = lerp_f(-0.355, 0.382, (j + 1).to_f32() / 5.0)
+            let w0 = 0.003 * Geometry.sin(z0 * 17.0 + i.to_f32() * 0.9)
+            let w1 = 0.003 * Geometry.sin(z1 * 17.0 + i.to_f32() * 0.9)
+            quad_out(mut m, mut out, v(x_a, y_a + w0, z0), v(x_b, y_b + w0, z0),
+                     v(x_b, y_b + w1, z1), v(x_a, y_a + w1, z1), nrm)
+        }
+        let fc = v(-0.8485, 0.516, 0.386)
+        quad_out(mut m, mut out, fc, v(x_a, y_a, 0.382), v(x_b, y_b, 0.382), fc, v(0.0, 0.0, 1.0))
+        let bc = v(-0.8485, 0.516, -0.355)
+        quad_out(mut m, mut out, bc, v(x_b, y_b, -0.355), v(x_a, y_a, -0.355), bc, v(0.0, 0.0, -1.0))
+    }
+    m.st = fabric_welt
+    for i in 1i32..13i32 {
+        mb_cyl(mut m, mut out, arm_pipe_pt(i - 1), arm_pipe_pt(i), 0.0055, 0.0055, 4, false)
+    }
+    for i in 0i32..13i32 {
+        mb_ball(mut m, mut out, arm_pipe_pt(i), v(0.0055, 0.0055, 0.0055), 4, 4)
+    }
+    m.st = brass_mat
+    for i in 0i32..6i32 {
+        let ty = 0.20 + 0.058 * i.to_f32()
+        mb_cyl(mut m, mut out, v(-0.922, ty, 0.376), v(-0.922, ty, 0.386), 0.0055, 0.005, 5, true)
+    }
+
+    // 5. Right armrest (BROKEN with exposed wooden frame, splinters, torn fabric & foam)
+    m.st = fabric_main
+    mb_bbox(mut m, mut out, v(0.760, 0.140, -0.355), v(0.932, 0.335, 0.365), 0)
+    m.st = wood_raw
+    mb_bbox(mut m, mut out, v(0.782, 0.155, -0.328), v(0.834, 0.562, -0.270), 0)
+    mb_bbox(mut m, mut out, v(0.870, 0.155, -0.328), v(0.918, 0.558, -0.270), 0)
+    mb_bbox(mut m, mut out, v(0.782, 0.155, 0.288), v(0.834, 0.440, 0.342), 0)
+    mb_bbox(mut m, mut out, v(0.870, 0.155, 0.288), v(0.914, 0.392, 0.340), 0)
+    mb_bbox(mut m, mut out, v(0.772, 0.322, -0.320), v(0.822, 0.365, 0.338), 0)
+    mb_bbox(mut m, mut out, v(0.880, 0.312, -0.320), v(0.918, 0.352, 0.332), 0)
+    mb_bbox(mut m, mut out, v(0.782, 0.525, -0.328), v(0.912, 0.568, -0.025), 0)
+    m.st = wood_char
+    mb_bbox(mut m, mut out, v(0.782, 0.525, -0.030), v(0.912, 0.568, -0.008), 0)
+    m.st = wood_dark
+    mb_cyl(mut m, mut out, v(0.840, 0.350, -0.295), v(0.840, 0.535, -0.075), 0.020, 0.020, 4, true)
+    mb_bbox(mut m, mut out, v(0.764, 0.250, -0.340), v(0.780, 0.515, -0.060), 0)
+    mb_bbox(mut m, mut out, v(0.764, 0.250, -0.060), v(0.780, 0.395, 0.240), 0)
+
+    m.xf = compose(compose(x0, trans(v(0.845, 0.486, 0.145)), fused), rot_x(0.32), fused)
+    m.st = wood_raw
+    mb_box(mut m, mut out, zero(), v(0.056, 0.020, 0.190), 0)
+    m.xf = x0
+
+    m.xf = compose(compose(compose(x0, trans(v(0.835, 0.368, 0.155)), fused), rot_y(-0.45), fused), rot_z(0.16), fused)
+    m.st = wood_dark
+    mb_box(mut m, mut out, zero(), v(0.022, 0.010, 0.135), 0)
+    m.xf = x0
+
+    add_splinter(mut m, mut out, mut r, v(0.796, 0.435, 0.308), v(0.790, 0.488, 0.320), 0.010)
+    add_splinter(mut m, mut out, mut r, v(0.822, 0.432, 0.328), v(0.830, 0.476, 0.338), 0.008)
+    add_splinter(mut m, mut out, mut r, v(0.884, 0.388, 0.308), v(0.892, 0.434, 0.302), 0.009)
+    add_splinter(mut m, mut out, mut r, v(0.905, 0.388, 0.330), v(0.912, 0.422, 0.342), 0.007)
+    add_splinter(mut m, mut out, mut r, v(0.805, 0.548, -0.015), v(0.798, 0.556, 0.048), 0.011)
+    add_splinter(mut m, mut out, mut r, v(0.875, 0.540, -0.015), v(0.888, 0.530, 0.040), 0.010)
+    add_splinter(mut m, mut out, mut r, v(0.840, 0.558, -0.015), v(0.836, 0.570, 0.032), 0.008)
+
+    m.st = rust_lo
+    for i in 0i32..5i32 {
+        let nz = -0.26 + 0.055 * i.to_f32()
+        let side_off = (i % 2).to_f32()
+        let dz = draw(mut r, -0.012, 0.012, fused)
+        mb_cyl(mut m, mut out, v(0.80 + side_off * 0.08, 0.566, nz),
+               v(0.81 + side_off * 0.075, 0.588, nz + dz), 0.0022, 0.0018, 4, true)
+    }
+
+    m.st = foam_hi
+    mb_ball(mut m, mut out, v(0.848, 0.576, -0.22), v(0.068, 0.022, 0.085), 6, 4)
+    m.st = foam_lo
+    mb_ball(mut m, mut out, v(0.865, 0.570, -0.10), v(0.056, 0.020, 0.068), 6, 4)
+    m.st = foam_hi
+    mb_ball(mut m, mut out, v(0.842, 0.365, 0.04), v(0.044, 0.018, 0.052), 6, 4)
+
+    m.st = fabric_main
+    for i in 0i32..6i32 {
+        for j in 0i32..4i32 {
+            quad_two(mut m, mut out, outer_flap_pt(i, j), outer_flap_pt(i + 1, j),
+                     outer_flap_pt(i + 1, j + 1), outer_flap_pt(i, j + 1))
+        }
+    }
+    for i in 0i32..4i32 {
+        for j in 0i32..2i32 {
+            quad_two(mut m, mut out, front_flap_pt(i, j), front_flap_pt(i + 1, j),
+                     front_flap_pt(i + 1, j + 1), front_flap_pt(i, j + 1))
+        }
+    }
+
+    // 6. Seat Cushions: Left intact, Right slightly shifted/tilted, Center BURST
+    m.st = fabric_main
+    m.xf = compose(compose(x0, trans(v(-0.505, 0.328, 0.075)), fused), rot_y(-0.02), fused)
+    let ph_s0 = draw(mut r, 0.0, tau, fused)
+    emit_pillow(mut m, mut out, v(0.248, 0.074, 0.335), 8, 6, 0.14, 0.007, ph_s0, false, false, true)
+    m.xf = x0
+
+    m.xf = compose(compose(compose(x0, trans(v(0.502, 0.326, 0.098)), fused), rot_y(0.04), fused), rot_z(-0.04), fused)
+    let ph_s1 = draw(mut r, 0.0, tau, fused)
+    emit_pillow(mut m, mut out, v(0.245, 0.073, 0.318), 8, 6, 0.13, 0.008, ph_s1, false, false, true)
+    m.xf = x0
+
+    m.xf = compose(x0, trans(v(0.00, 0.328, 0.078)), fused)
+    let ph_s2 = draw(mut r, 0.0, tau, fused)
+    emit_pillow(mut m, mut out, v(0.252, 0.076, 0.334), 10, 8, 0.10, 0.009, ph_s2, false, true, true)
+    m.xf = x0
+
+    // Inner dark cavity lining under burst center cushion
+    m.st = fabric_dark
+    mb_bbox(mut m, mut out, v(-0.18, 0.252, -0.06), v(0.19, 0.268, 0.31), 0)
+    m.st = foam_hi
+    mb_ball(mut m, mut out, v(-0.04, 0.305, 0.08), v(0.135, 0.048, 0.125), 7, 4)
+    m.st = foam_lo
+    mb_ball(mut m, mut out, v(0.08, 0.315, 0.14), v(0.110, 0.052, 0.108), 7, 4)
+    m.st = foam_hi
+    mb_ball(mut m, mut out, v(-0.02, 0.345, 0.28), v(0.088, 0.046, 0.078), 6, 4)
+    mb_ball(mut m, mut out, v(0.09, 0.365, 0.25), v(0.068, 0.044, 0.065), 6, 4)
+    m.st = foam_lo
+    mb_ball(mut m, mut out, v(-0.11, 0.372, 0.19), v(0.062, 0.040, 0.058), 6, 4)
+    m.st = foam_hi
+    mb_ball(mut m, mut out, v(0.01, 0.398, 0.16), v(0.055, 0.036, 0.052), 6, 4)
+    m.st = batting_mat
+    mb_ball(mut m, mut out, v(-0.07, 0.405, 0.06), v(0.048, 0.032, 0.045), 6, 4)
+    mb_ball(mut m, mut out, v(0.05, 0.415, 0.12), v(0.054, 0.030, 0.046), 6, 4)
+    mb_ball(mut m, mut out, v(-0.01, 0.388, 0.33), v(0.044, 0.026, 0.042), 6, 4)
+    mb_ball(mut m, mut out, v(0.12, 0.390, 0.02), v(0.040, 0.028, 0.038), 6, 4)
+    m.st = foam_hi
+    mb_ball(mut m, mut out, v(-0.29, 0.408, 0.22), v(0.018, 0.012, 0.016), 5, 3)
+    mb_ball(mut m, mut out, v(0.28, 0.402, 0.28), v(0.016, 0.011, 0.015), 5, 3)
+    m.st = foam_lo
+    mb_ball(mut m, mut out, v(-0.08, 0.270, 0.39), v(0.019, 0.012, 0.014), 5, 3)
+    mb_ball(mut m, mut out, v(0.06, 0.268, 0.392), v(0.015, 0.010, 0.014), 5, 3)
+    mb_ball(mut m, mut out, v(-0.18, 0.398, 0.32), v(0.017, 0.012, 0.015), 5, 3)
+
+    // 4 rusted helical coil springs anchored on webbing inside burst seat
+    let ph_c0 = draw(mut r, 0.0, tau, fused)
+    emit_coil(mut m, mut out, mut r, v(-0.085, 0.248, 0.04), v(-0.125, 0.505, 0.095), 0.044, 3.2, ph_c0, 0.0045)
+    let ph_c1 = draw(mut r, 0.0, tau, fused)
+    emit_coil(mut m, mut out, mut r, v(0.015, 0.248, 0.11), v(0.042, 0.548, 0.195), 0.048, 3.5, ph_c1, 0.0046)
+    let ph_c2 = draw(mut r, 0.0, tau, fused)
+    emit_coil(mut m, mut out, mut r, v(0.105, 0.248, -0.02), v(0.145, 0.460, 0.010), 0.042, 2.8, ph_c2, 0.0043)
+    let ph_c3 = draw(mut r, 0.0, tau, fused)
+    emit_coil(mut m, mut out, mut r, v(-0.035, 0.248, 0.22), v(-0.055, 0.422, 0.358), 0.040, 2.6, ph_c3, 0.0042)
+
+    m.st = iron_dark
+    let tie = [
+        v(-0.095, 0.365, 0.05),
+        v(-0.045, 0.392, 0.09),
+        v(0.015, 0.415, 0.13),
+        v(0.080, 0.388, 0.08),
+        v(0.120, 0.365, 0.00)
+    ]
+    mb_tube(mut m, mut out, tie, 0.0028, 4)
+
+    // 7. Three Soft Back Cushions (tilted back against backrest, folded & tufted)
+    let ph_b0 = draw(mut r, 0.0, tau, fused)
+    add_back_cushion(mut m, mut out, x0, fused, v(-0.505, 0.560, -0.225), v(0.246, 0.080, 0.215), -0.145, 0.02, 0.04, ph_b0, false)
+    let ph_b1 = draw(mut r, 0.0, tau, fused)
+    add_back_cushion(mut m, mut out, x0, fused, v(0.000, 0.528, -0.220), v(0.248, 0.078, 0.205), -0.165, 0.04, -0.04, ph_b1, true)
+    let ph_b2 = draw(mut r, 0.0, tau, fused)
+    add_back_cushion(mut m, mut out, x0, fused, v(0.502, 0.554, -0.216), v(0.244, 0.078, 0.210), -0.140, -0.03, -0.11, ph_b2, false)
+
+    // 8. Accent throw pillow tucked against intact left armrest
+    let t_p1 = compose(x0, trans(v(-0.635, 0.500, -0.055)), fused)
+    let t_p2 = compose(t_p1, rot_y(0.55), fused)
+    let t_p3 = compose(t_p2, rot_z(0.26), fused)
+    m.xf = compose(t_p3, rot_x(1.5707963267948966 - 0.34), fused)
+    m.st = fabric_pillow
+    let ph_tp = draw(mut r, 0.0, tau, fused)
+    emit_pillow(mut m, mut out, v(0.155, 0.056, 0.148), 6, 5, 0.28, 0.008, ph_tp, false, false, false)
+    m.xf = x0
+
+    // 9. Contoured Organic Soot / Scorch Marks
+    emit_soot(mut m, mut out, v(0.08, 0.485, -0.145), v(0.0, 0.16, 0.987), v(1.0, 0.0, 0.0), v(0.0, 0.987, -0.16), 0.125, 0.105, 1.2, true)
+    emit_soot(mut m, mut out, v(-0.06, 0.435, -0.138), v(0.0, 0.16, 0.987), v(1.0, 0.0, 0.0), v(0.0, 0.987, -0.16), 0.085, 0.072, 2.7, true)
+    emit_soot(mut m, mut out, v(-0.33, 0.402, 0.09), v(0.0, 1.0, 0.0), v(1.0, 0.0, 0.0), v(0.0, 0.0, 1.0), 0.075, 0.110, 0.8, false)
+    emit_soot(mut m, mut out, v(0.34, 0.401, 0.05), v(0.0, 1.0, 0.0), v(1.0, 0.0, 0.0), v(0.0, 0.0, 1.0), 0.080, 0.095, 3.4, true)
+    emit_soot(mut m, mut out, v(-0.15, 0.404, -0.12), v(0.0, 1.0, 0.0), v(1.0, 0.0, 0.0), v(0.0, 0.0, 1.0), 0.070, 0.068, 4.1, true)
+    emit_soot(mut m, mut out, v(-0.761, 0.445, 0.08), v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0), v(0.0, 0.0, 1.0), 0.075, 0.105, 1.9, false)
+    emit_soot(mut m, mut out, v(0.02, 0.228, 0.411), v(0.0, 0.0, 1.0), v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0), 0.115, 0.036, 2.2, false)
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsCouchBurst")
+pub fn grid_placed_dsCouchBurst(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsCouchBurst(mut m, mut out, mut rng, false, seed)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

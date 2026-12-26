@@ -1,0 +1,162 @@
+namespace gridlock
+
+// The host supplies the live job definitions and resolves terrain only for
+// nearby, announced jobs. No duplicate copy of the story graph lives here.
+@derive(Copy) @repr(C) pub struct MissionListing {
+    need0: i32 = -1, need1: i32 = -1, need2: i32 = -1
+    distance: f32 = 0.0, spot_sq: f32 = 0.0, height: f32 = 0.0
+    phone: bool = false, distant: bool = false, loaded: bool = false
+}
+@repr(C) pub struct MissionVisit {
+    done: u32 = 0, told: u32 = 0, current: i32 = -1
+    dt: f32 = 0.0, call_wait: f32 = 0.0, rest: f32 = 0.0, bell: f32 = 0.0, awake: f32 = -1.0
+    speed: f32 = 0.0, heat: f32 = 0.0
+    quiet: bool = false, auto_story: bool = false, walking: bool = false, skating: bool = false
+    riding: bool = false, in_vehicle: bool = false, act: bool = false
+}
+
+// One bit per job preserves the order of markers, actors and sound cues.
+// Jobs after the first successful interaction must have no effects at all.
+@repr(C) pub struct MissionInvitations {
+    told: u32, hide: u32 = 0, blip: u32 = 0, show: u32 = 0, ring: u32 = 0, face: u32 = 0
+    hint_phone: u32 = 0, hint_police: u32 = 0
+    caller: i32 = -1, start: i32 = -1, call_wait: f32, bell: f32, act: bool
+    automatic: bool = false
+}
+
+priv fn mission_requirement(done: u32, job: i32) -> bool {
+    job < 0 || (job < 32 && (done & (1u32 << job.to_u32())) != 0)
+}
+priv fn mission_invite(s: MissionVisit, listings: [MissionListing]) -> MissionInvitations {
+    let a = MissionInvitations { told: s.told, call_wait: s.call_wait, bell: s.bell, act: s.act }
+    if listings.len() == 0 || listings.len() > 32 { return a }
+    let radius = if s.riding { 5.0f32 } else { 1.7f32 }
+    let speed_limit = if s.riding { 1.5f32 } else { 6.0f32 }
+    let free = (s.walking || s.skating || s.riding) && s.rest <= 0.0 && s.speed < speed_limit
+    for i in 0u64..listings.len() {
+        let job = listings[i]
+        let bit = 1u32 << i.to_u32()
+        if (s.done & bit) != 0 || (i != 0 && (s.done & 1) == 0)
+            || !mission_requirement(s.done, job.need0) || !mission_requirement(s.done, job.need1)
+            || !mission_requirement(s.done, job.need2) {
+            if s.current != i.to_i32() { a.hide |= bit }
+            continue
+        }
+        if i != 0 && (a.told & bit) == 0 {
+            if a.call_wait <= 0.0 && s.rest <= 0.0 && s.quiet {
+                a.caller = i.to_i32()
+                a.told |= bit
+                a.call_wait = 14.0
+            }
+            // Even the job just announced appears on the map only next tick.
+            continue
+        }
+        a.blip |= bit
+        if job.distant {
+            a.hide |= bit
+            continue
+        }
+        if !job.loaded { continue }
+        a.show |= bit
+        if job.phone {
+            if i != 0 && job.distance < 60.0 {
+                a.bell += s.dt
+                if a.bell > 3.2 {
+                    a.bell = 0.0
+                    a.ring |= bit
+                }
+            }
+        } else if job.distance < 9.0 { a.face |= bit }
+        if !free || !(job.spot_sq < radius * radius && job.height < 3.0) { continue }
+        if job.phone && i != 0 {
+            a.hint_phone |= bit
+            if !a.act || s.in_vehicle { continue }
+            // Answering spends E even if the wanted level then blocks the job.
+            a.act = false
+        }
+        if s.heat > 1.0 {
+            a.hint_police |= bit
+            continue
+        }
+        a.start = i.to_i32()
+        return a
+    }
+    a.automatic = s.current < 0 && s.auto_story && s.awake > 2.2 && ((s.done | a.told) & 1) == 0
+    a
+}
+
+@export("grid_mission_invitations")
+pub fn mission_invitations(s: MissionVisit, listings: [MissionListing]) -> MissionInvitations {
+    mission_invite(s, listings)
+}
+
+@repr(C) pub struct MissionDialogue {
+    elapsed: f32, duration: f32, advance: bool = false, clear: bool = false, finished: bool = false
+}
+
+// The skip gate observes the old clock. Natural expiry observes the new one.
+// The special first-beat case preserves a subtitle queued just before play.
+priv fn mission_dialogue_tick(elapsed: f32, duration: f32, dt: f32, skip: bool,
+                              index: u64, count: u64, bytes: u64) -> MissionDialogue {
+    let a = MissionDialogue { elapsed: elapsed + dt, duration: duration }
+    if skip && elapsed > 0.3 { a.duration = 0.0 }
+    if a.duration > 0.0 && a.elapsed < a.duration { return a }
+    a.clear = a.duration > 0.0 || (a.elapsed > 0.02 + a.duration && index > 0)
+    if index >= count {
+        a.finished = true
+    } else {
+        a.advance = true
+        a.elapsed = 0.0
+        a.duration = bytes.to_f32().fma(0.048, 1.2)
+    }
+    a
+}
+
+@export("grid_mission_dialogue")
+pub fn mission_dialogue(elapsed: f32, duration: f32, dt: f32, skip: bool,
+                         index: u64, count: u64, bytes: u64) -> MissionDialogue {
+    mission_dialogue_tick(elapsed, duration, dt, skip, index, count, bytes)
+}
+
+test "mission progress announces only the first ready job before showing its marker" {
+    let jobs = [MissionListing {}; 4]
+    jobs[1].need0 = 3
+    let s = MissionVisit { done: 1, quiet: true }
+    let first = mission_invite(s, jobs)
+    assert first.caller == 2 && first.told == 4 && first.blip == 0 && first.call_wait == 14.0
+    s.told = first.told
+    s.call_wait = 0.01
+    let second = mission_invite(s, jobs)
+    assert second.caller == -1 && second.blip == 4
+}
+
+test "mission progress stops at the first contact and spends answer before checking police" {
+    let jobs = [MissionListing { phone: true, loaded: true }; 3]
+    let s = MissionVisit { done: 1, told: 6, walking: true, act: true, heat: 1.0 }
+    let ok = mission_invite(s, jobs)
+    assert ok.start == 1 && ok.show == 2 && !ok.act
+    s.heat = 1.01
+    let blocked = mission_invite(s, jobs)
+    assert blocked.start == -1 && blocked.hint_police == 2 && !blocked.act && blocked.hint_phone == 6
+}
+
+test "mission progress first call and ringing use strict thresholds" {
+    let jobs = [MissionListing { phone: true, loaded: true }; 2]
+    let s = MissionVisit { auto_story: true, awake: 2.2 }
+    assert !mission_invite(s, jobs).automatic
+    s.awake = 2.201
+    assert mission_invite(s, jobs).automatic
+    s.done = 1
+    s.told = 2
+    s.dt = 3.2
+    assert mission_invite(s, jobs).ring == 0
+    s.dt = 3.201
+    assert mission_invite(s, jobs).ring == 2
+}
+
+test "mission progress skip tests the clock before the tick" {
+    assert !mission_dialogue_tick(0.3, 5.0, 0.1, true, 1, 2, 8).advance
+    assert mission_dialogue_tick(0.301, 5.0, 0.1, true, 1, 2, 8).advance
+    let end = mission_dialogue_tick(0.5, 1.0, 0.5, false, 2, 2, 0)
+    assert end.finished && end.clear && !end.advance
+}

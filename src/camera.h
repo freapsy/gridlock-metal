@@ -183,21 +183,20 @@ struct Curve {
   double t0 = 0;
   std::vector<vec3> v;
   vec3 k(int i) const { return v[std::max(0, std::min(i, (int)v.size() - 1))]; }
+  using Point = gridlock_ReplayPoint;
+  static_assert(STEP == 6 && sizeof(Point) == sizeof(vec3) && alignof(Point) == alignof(vec3) &&
+                std::is_standard_layout_v<vec3> && std::is_trivially_copyable_v<vec3> &&
+                offsetof(Point,x) == offsetof(vec3,x) && offsetof(Point,y) == offsetof(vec3,y) &&
+                offsetof(Point,z) == offsetof(vec3,z));
   vec3 at(double t) const {
-    double x = (t - t0) / STEP;
-    int i = (int)floor(x);
-    float f = (float)(x - i), g = 1 - f;
-    return (k(i - 1) * (g * g * g) + k(i) * (3 * f * f * f - 6 * f * f + 4) + k(i + 1) * (3 * g * g * g - 6 * g * g + 4) + k(i + 2) * (f * f * f)) / 6.f;
+    const auto p = bloodCall<grid_curve_sample>(reinterpret_cast<const Point *>(v.data()), v.size(), t0, t);
+    return {p.x, p.y, p.z};
   }
   void soften(int r, int passes) {
-    while (passes--) {
-      std::vector<vec3> o = v;
-      for (int i = 0; i < (int)v.size(); i++) {
-        vec3 s;
-        for (int j = -r; j <= r; j++) s += o[std::max(0, std::min(i + j, (int)o.size() - 1))];
-        v[i] = s / (2.f * r + 1);
-      }
-    }
+    if (v.empty() || !r || !passes) return;
+    std::vector<Point> scratch(v.size());
+    if (!bloodCall<grid_curve_soften>(reinterpret_cast<Point *>(v.data()), v.size(), scratch.data(), scratch.size(), r, passes))
+      std::abort();
   }
 };
 
@@ -304,10 +303,11 @@ enum ShotT {
   SH_WHEEL,
   SH_CABIN
 };  // the last three are bolted to a vehicle
-struct Ramp {
-  double a, b;
-  float s, in = 18, out = 20;
-};  // time runs at speed s between two ticks, easing in before and out after
+// Keep the replay's owning vector in ABI layout. Each edit supplies its own easing.
+using Ramp = gridlock_ReplayRamp;
+static Ramp replayRamp(double a, double b, float speed, float fadeIn = 18, float fadeOut = 20) {
+  return {a, b, speed, fadeIn, fadeOut};
+}
 struct Shot {
   ShotT type;
   int who = 0;
@@ -335,20 +335,16 @@ struct Replay {
   bool film = false;  // film: action rather than skate video, so less tape and more lens
   std::vector<Ramp> slow;
   std::deque<Motion> cast;
-  std::vector<std::pair<long, float>> bump;
+  std::vector<gridlock_ReplayImpact> bump;
   bool wide = false;
   float worn[12][9] = {};  // worn: how often each move was used on this moment already, so that asking again shows it anew
 
   // ---- time ----
   static float rate(double q, const std::vector<Ramp> &r, float pace = 1) {
-    float v = 1;
-    for (auto &w : r) v = std::min(v, lerp(1, w.s, smooth(-w.in, w.in * .45f, (float)(q - w.a)) * (1 - smooth(-w.out * .4f, w.out, (float)(q - w.b)))));
-    return powf(v, pace);
+    return bloodCall<grid_replay_speed>(q, r.data(), r.size(), pace);
   }
   static float playLen(double a, double b, const std::vector<Ramp> &r, float pace = 1) {
-    float s = 0;
-    for (double q = a; q < b; q += 3) s += (float)std::min(3.0, b - q) / (120 * rate(q, r, pace));
-    return s;
+    return bloodCall<grid_replay_length>(a, b, r.data(), r.size(), pace);
   }
   float playLen(double a, double b) const { return playLen(a, b, slow); }
 
@@ -926,14 +922,14 @@ struct Replay {
     bool solo = airs == 1 && !held && !tr.bail, lip = len(flat(mo.body.at(air0) - mo.body.at(air1))) < 1.6f;  // lip: straight up and down a quarter pipe
     for (auto &s : sg) {
       float T = (float)(s.b - s.a) / 120;
-      if (s.k == 1 && T > .28f) slow.push_back({s.a + 4, s.b - 3, solo ? T / clampf(T * 3.8f, 2.f, 4.4f) : T > .6f ? .38f : .55f});
-      if (s.k == 2) slow.push_back({s.a - 4, s.a + 12, .42f});
-      if (s.k == 2 || s.k == 3) slow.push_back({s.a, s.b, held == 1 && T < 4 ? .62f : .85f});
+      if (s.k == 1 && T > .28f) slow.push_back(replayRamp(s.a + 4, s.b - 3, solo ? T / clampf(T * 3.8f, 2.f, 4.4f) : T > .6f ? .38f : .55f));
+      if (s.k == 2) slow.push_back(replayRamp(s.a - 4, s.a + 12, .42f));
+      if (s.k == 2 || s.k == 3) slow.push_back(replayRamp(s.a, s.b, held == 1 && T < 4 ? .62f : .85f));
     }
     if (tr.bail)
-      slow.push_back({p1 - 10, p1 + 62, .30f});
+      slow.push_back(replayRamp(p1 - 10, p1 + 62, .30f));
     else if (b - p1 < 150)
-      slow.push_back({p1 + 14, b + 60, clampf((float)(b - p1) / 170, .3f, 1)});  // little footage after the landing: let it breathe
+      slow.push_back(replayRamp(p1 + 14, b + 60, clampf((float)(b - p1) / 170, .3f, 1)));  // little footage after the landing: let it breathe
     static const ShotT LIST[7][4] = {{SH_FOLLOW, SH_LEAD, SH_DOLLY, SH_LONG}, {SH_ORBIT, SH_KERB, SH_LEAD, SH_DOLLY},  {SH_DOLLY, SH_LEAD, SH_LONG, SH_ORBIT},
                                      {SH_DOLLY, SH_FOLLOW, SH_LEAD, SH_LONG}, {SH_KERB, SH_ORBIT, SH_DOLLY, SH_CRANE}, {SH_LONG, SH_KERB, SH_CRANE, SH_DOLLY},
                                      {SH_FOLLOW, SH_LONG, SH_LEAD, SH_DOLLY}};
@@ -970,7 +966,7 @@ struct Replay {
       std::vector<double> end;
       for (size_t i = 0; i + 1 < c.size(); i++) end.push_back(c[i + 1].t);
       for (int it = 0; it < 12 && playLen(a, b) < 5.4f; it++)
-        for (auto &s : slow) s.s = std::max(.2f, s.s * .93f);  // short tricks: savour them
+        for (auto &s : slow) s.speed = std::max(.2f, s.speed * .93f);  // short tricks: savour them
       for (int it = 0; it < 40; it++) {
         over = -14.5;
         size_t w = 0;
@@ -984,7 +980,7 @@ struct Replay {
           }
         }
         if (over <= 0 || wl < 1.5f) break;
-        for (auto &s : slow) s.s = std::min(1.f, s.s * 1.03f);
+        for (auto &s : slow) s.speed = std::min(1.f, s.speed * 1.03f);
         if (it > 5) end[w] -= std::min(24.0, end[w] - c[w].t - 60);
       }  // long combos: less slow motion, then jump cuts
       for (size_t i = 0; i < end.size(); i++) {
@@ -1047,60 +1043,60 @@ struct Replay {
         case BT_LEAP: {
           double A = (double)q.a, B = (double)q.b, L = B - A;
           float s = clampf((float)(L / 120 / clampf((float)L / 120 * 2.3f, 1.9f, 4.2f)), .25f, 1);
-          if (!close) shoot(me, {SH_KERB, SH_WHEEL, SH_FOLLOW, SH_NOSE}, std::max(from, A - 130), A + std::min(26.0, L * .2), A + 4, {{A - 8, A + 60, .5f}});
-          shoot(me, {SH_ORBIT, SH_LONG, SH_HELI, SH_DOLLY}, std::max(from, A + 4), B - 12, T, {{A, B, s}, {T - 12, T + 12, s * .3f, 22, 22}});
+          if (!close) shoot(me, {SH_KERB, SH_WHEEL, SH_FOLLOW, SH_NOSE}, std::max(from, A - 130), A + std::min(26.0, L * .2), A + 4, {replayRamp(A - 8, A + 60, .5f)});
+          shoot(me, {SH_ORBIT, SH_LONG, SH_HELI, SH_DOLLY}, std::max(from, A + 4), B - 12, T, {replayRamp(A, B, s), replayRamp(T - 12, T + 12, s * .3f, 22, 22)});
           bump.push_back({q.b, 1.3f});
-          shoot(me, {SH_KERB, SH_CRANE, SH_LONG, SH_DOLLY}, B - 30, std::min(next, B + 150), B + 10, {{B - 14, B + 22, .32f}});
+          shoot(me, {SH_KERB, SH_CRANE, SH_LONG, SH_DOLLY}, B - 30, std::min(next, B + 150), B + 10, {replayRamp(B - 14, B + 22, .32f)});
         } break;
         case BT_HIT: {
           vec3 d = flat(bodyAt(cast[me].who, q.t - 5).v);
           int spot = actor(a, b, {-2, q.p + vec3{0, .1f, 0}, len(d) > 1 ? norm(d) : vec3{1, 0, 0}, 1.7f, flung ? -1 : q.veh});
           bump.push_back({q.t, 1 + q.mag / 14});
           bool big = q.mag > 11;
-          if (!close) shoot(me, {SH_DOLLY, SH_CABIN, SH_LEAD, SH_NOSE, SH_WHEEL}, std::max(from, T - 150), T, T - 10, {{T - 16, T + 9, .6f}});
+          if (!close) shoot(me, {SH_DOLLY, SH_CABIN, SH_LEAD, SH_NOSE, SH_WHEEL}, std::max(from, T - 150), T, T - 10, {replayRamp(T - 16, T + 9, .6f)});
           if (big) {
-            shoot(spot, {SH_ORBIT, SH_KERB, SH_ORBIT, SH_CRANE}, T - 6, T + (flung ? 24 : 46), T, {{T - 5, T + 15, .075f, 5, 16}, {T + 12, T + 60, .30f}},
+            shoot(spot, {SH_ORBIT, SH_KERB, SH_ORBIT, SH_CRANE}, T - 6, T + (flung ? 24 : 46), T, {replayRamp(T - 5, T + 15, .075f, 5, 16), replayRamp(T + 12, T + 60, .30f)},
                   true);
-            if (!flung) shoot(me, {SH_HELI, SH_CRANE, SH_LONG, SH_TOP}, T - 44, std::min(next, std::max((double)q.b, T + 190)), T + 14, {{T - 4, T + 46, .5f}});
+            if (!flung) shoot(me, {SH_HELI, SH_CRANE, SH_LONG, SH_TOP}, T - 44, std::min(next, std::max((double)q.b, T + 190)), T + 14, {replayRamp(T - 4, T + 46, .5f)});
           } else if (!flung)
-            shoot(me, {SH_KERB, SH_CRANE, SH_LONG, SH_DOLLY}, T - 8, std::min(next, T + 150), T + 6, {{T - 5, T + 34, .28f, 8}}, true);
+            shoot(me, {SH_KERB, SH_CRANE, SH_LONG, SH_DOLLY}, T - 8, std::min(next, T + 150), T + 6, {replayRamp(T - 5, T + 34, .28f, 8)}, true);
         } break;
         case BT_MISS:
           if (!close) shoot(me, {SH_LEAD, SH_CABIN, SH_DOLLY, SH_WHEEL, SH_NOSE}, std::max(from, T - 190), T - 20, T - 20, {});
           shoot(me, {SH_ORBIT, SH_KERB, SH_LONG, SH_HELI, SH_CRANE}, T - 26, std::min(next, T + 110), T,
-                {{T - 10, T + 12, .16f, 14, 16}, {T - 26, T + 40, .6f}});
+                {replayRamp(T - 10, T + 12, .16f, 14, 16), replayRamp(T - 26, T + 40, .6f)});
           break;
         case BT_SLIDE: {
           double A = (double)q.a, B = (double)q.b;
-          if (!close) shoot(me, {SH_KERB, SH_LONG, SH_FOLLOW}, std::max(from, A - 70), lerp((float)A, (float)B, .32f), A + 10, {{A, B, .75f}});
-          shoot(me, {SH_WHEEL, SH_DOLLY, SH_ORBIT}, from, lerp((float)A, (float)B, .7f), T, {{A, B, .5f}});
-          shoot(me, {SH_HELI, SH_LEAD, SH_LONG}, from, std::min(next, B + 80), B, {{A, B, .7f}});
+          if (!close) shoot(me, {SH_KERB, SH_LONG, SH_FOLLOW}, std::max(from, A - 70), lerp((float)A, (float)B, .32f), A + 10, {replayRamp(A, B, .75f)});
+          shoot(me, {SH_WHEEL, SH_DOLLY, SH_ORBIT}, from, lerp((float)A, (float)B, .7f), T, {replayRamp(A, B, .5f)});
+          shoot(me, {SH_HELI, SH_LEAD, SH_LONG}, from, std::min(next, B + 80), B, {replayRamp(A, B, .7f)});
         } break;
         case BT_BOOM: {
           int spot = actor(a, b, {-2, q.p + vec3{0, .5f, 0}, norm(flat(q.p - recd.head(q.t).pos) + vec3{.01f, 0, 0}), 4.3f});
           bump.push_back({q.t, 2.4f});
           if (!close) shoot(spot, {SH_LONG, SH_CRANE, SH_KERB}, std::max(from, T - 130), T - 3, T - 20, {});
-          shoot(spot, {SH_KERB, SH_ORBIT, SH_LONG}, T - 4, T + 80, T + 6, {{T - 2, T + 16, .10f, 4, 18}, {T + 10, T + 90, .34f}}, true);
-          shoot(spot, {SH_HELI, SH_CRANE, SH_LONG}, T - 24, std::min(next, T + 220), T + 40, {{T, T + 60, .7f}});
+          shoot(spot, {SH_KERB, SH_ORBIT, SH_LONG}, T - 4, T + 80, T + 6, {replayRamp(T - 2, T + 16, .10f, 4, 18), replayRamp(T + 10, T + 90, .34f)}, true);
+          shoot(spot, {SH_HELI, SH_CRANE, SH_LONG}, T - 24, std::min(next, T + 220), T + 40, {replayRamp(T, T + 60, .7f)});
         } break;
         case BT_THROWN:
           bump.push_back({q.t, 1.5f});
-          if (!close) shoot(me, {SH_FOLLOW, SH_DOLLY, SH_LEAD, SH_WHEEL}, std::max(from, T - 140), T, T, {{T - 14, T + 9, .6f}});
+          if (!close) shoot(me, {SH_FOLLOW, SH_DOLLY, SH_LEAD, SH_WHEEL}, std::max(from, T - 140), T, T, {replayRamp(T - 14, T + 9, .6f)});
           shoot(me, {SH_ORBIT, SH_KERB, SH_LONG, SH_CRANE}, was ? T + 6 : T - 6, T + 66, T + 24,
-                {{T - 4, T + 20, was ? .2f : .10f, 6, 18}, {T + 14, T + 80, .32f}}, true);
-          shoot(me, {SH_LONG, SH_KERB, SH_CRANE, SH_HELI}, from, std::min(next, T + 270), T + 90, {{T + 40, T + 120, .55f}});
+                {replayRamp(T - 4, T + 20, was ? .2f : .10f, 6, 18), replayRamp(T + 14, T + 80, .32f)}, true);
+          shoot(me, {SH_LONG, SH_KERB, SH_CRANE, SH_HELI}, from, std::min(next, T + 270), T + 90, {replayRamp(T + 40, T + 120, .55f)});
           break;
         case BT_FALL: {
           double A = (double)q.a, B = (double)q.b, L = B - A;
-          if (!close) shoot(me, {SH_HELI, SH_TOP, SH_FOLLOW}, std::max(from, A - 90), A + L * .4, A, {{A - 6, A + 40, .5f}});
-          shoot(me, {SH_LONG, SH_ORBIT, SH_KERB}, from, B - 10, lerp((float)A, (float)B, .7f), {{A, B, .4f}});
+          if (!close) shoot(me, {SH_HELI, SH_TOP, SH_FOLLOW}, std::max(from, A - 90), A + L * .4, A, {replayRamp(A - 6, A + 40, .5f)});
+          shoot(me, {SH_LONG, SH_ORBIT, SH_KERB}, from, B - 10, lerp((float)A, (float)B, .7f), {replayRamp(A, B, .4f)});
           bump.push_back({q.b, 1.6f});
-          shoot(me, {SH_KERB, SH_CRANE, SH_LONG}, B - 26, std::min(next, B + 170), B + 8, {{B - 8, B + 24, .22f}});
+          shoot(me, {SH_KERB, SH_CRANE, SH_LONG}, B - 26, std::min(next, B + 170), B + 8, {replayRamp(B - 8, B + 24, .22f)});
         } break;
         case BT_SPLASH:
           if (!close) shoot(me, {SH_HELI, SH_LONG, SH_FOLLOW}, std::max(from, T - 110), T + 4, T, {});
           bump.push_back({q.t, 1.2f});
-          shoot(me, {SH_LONG, SH_CRANE, SH_HELI}, T - 16, std::min(next, T + 230), T + 20, {{T - 6, T + 50, .32f}});
+          shoot(me, {SH_LONG, SH_CRANE, SH_HELI}, T - 16, std::min(next, T + 230), T + 20, {replayRamp(T - 6, T + 50, .32f)});
           break;
         default: {
           double A = std::max(from, (double)q.a), n = std::max(2.0, floor((q.b - A) / 230));
@@ -1111,13 +1107,13 @@ struct Replay {
     }
     if (shots.empty()) return false;
     if (Shot &z = shots.back(); z.b - z.a < 150)
-      z.ramp.push_back({z.a + 20, z.b + 99, clampf((float)(z.b - z.a) / 170, .3f, 1)});  // little was recorded after it: make it last
+      z.ramp.push_back(replayRamp(z.a + 20, z.b + 99, clampf((float)(z.b - z.a) / 170, .3f, 1)));  // little was recorded after it: make it last
     for (int it = 0; it < 30; it++) {
       float L = 0;
       for (auto &s : shots) L += playLen(s.a, s.b, s.ramp);
       if (L < 15.5f) break;
       for (auto &s : shots)
-        for (auto &r : s.ramp) r.s = std::min(1.f, r.s * 1.05f);
+        for (auto &r : s.ramp) r.speed = std::min(1.f, r.speed * 1.05f);
     }
     return true;
   }
@@ -1125,29 +1121,22 @@ struct Replay {
   // Advances playback; returns false when the edit is over. sdt receives the slowed-down time step for particles.
   bool step(float dt, float &sdt) {
     Shot &s = shots[cur];
-    total += dt;
-    shotT += dt;
-    jolt += dt;
-    s.speed = rate(t, s.ramp, s.pace);
-    double t0 = t;
-    t += dt * 120 * s.speed;
-    sdt = dt * s.speed;
-    for (auto &e : bump)
-      if (t0 < e.first && t >= e.first) jolt = 0, joltK = e.second;
-    bool cut = t >= s.b;
-    if (cut) {
-      if (cur + 1 >= shots.size()) {
-        t = s.b;
-        back = 0;
-        return false;
-      }
-      double c = shots[cur + 1].a;
-      t = fabs(c - s.b) < 1 ? t : c;
-      cur++;
-      shotT = 0;
-      shots[cur].speed = rate(t, shots[cur].ramp, shots[cur].pace);
-      if (shots[cur].whip) snd.play(SX_WHOOSH, .5f, 0, .8f);
-    }
+    const Shot *next = cur + 1 < shots.size() ? &shots[cur + 1] : nullptr;
+    const gridlock_ReplayStepInput frame{t, s.b, next ? next->a : 0., s.pace, next ? next->pace : 1.f,
+                                         shotT, total, jolt, joltK, back, next != nullptr, next && next->whip};
+    const auto step = bloodCall<grid_replay_step>(&frame, dt, s.ramp.data(), s.ramp.size(),
+        next ? next->ramp.data() : nullptr, next ? next->ramp.size() : 0, bump.data(), bump.size());
+    t = step.tick;
+    shotT = step.elapsed;
+    total = step.total;
+    jolt = step.jolt;
+    joltK = step.strength;
+    back = step.back;
+    s.speed = step.speed;
+    sdt = step.particles;
+    if (!step.sample) return false;
+    if (step.advance) shots[++cur].speed = step.next_speed;
+    if (step.whoosh) snd.play(SX_WHOOSH, .5f, 0, .8f);
     recd.sample(t, snap);
     return true;
   }
@@ -1262,46 +1251,27 @@ struct ChaseCam {
     return best;
   }
   View update(const Snap &s, const Skater &k, float dt, bool title) {
-    float sp = len(flat(s.vel));
-    bool bail = s.flags & SNF_BAIL;
-    vec3 o = bail ? s.sk.j[J_PELVIS] + vec3{0, .3f, 0} : s.pos + vec3{0, .95f, 0};
-    if (init && len(o - tgt) > 3) init = false;
+    auto pack = [](vec3 p) -> gridlock_CamVector { return {p.x, p.y, p.z}; };
+    auto unpack = [](gridlock_CamVector p) -> vec3 { return {p.x, p.y, p.z}; };
+    const bool bail = s.flags & SNF_BAIL;
+    const vec3 o = bail ? s.sk.j[J_PELVIS] + vec3{0, .3f, 0} : s.pos + vec3{0, .95f, 0};
+    vec3 ld = flat(s.vel) * .10f;
+    const float ll = len(ld);
+    if (ll > .01f) ld = ld * (std::max(0.f, std::min(ll, W.ray(o, ld / ll, ll + .3f) - .3f)) / ll);
+    const gridlock_ChaseInput follow{pack(o), pack(s.vel), pack(ld), pack(tgt), s.heading, yaw, yawV, dist, dodge, mode,
+                                    init, bail, k.vert, k.st == SK_AIR};
+    const auto motion = bloodCall<grid_chase_follow>(&follow, dt);
+    init = motion.ready;
     if (!init) {
-      yaw = s.heading;
-      yawV = lift = dodge = dodgeTo = 0;
+      lift = dodge = dodgeTo = 0;
       boom = 9;
     }
-    // heading: a damped spring towards the direction of travel, held still over the lip of a quarter pipe
-    float want = sp > 1.2f && !bail ? atan2f(s.vel.z, s.vel.x) : s.heading,
-          w = bail || k.vert   ? 0
-              : k.st == SK_AIR ? 3.f
-                               : lerp(4.4f, 6.4f, sat(sp / 6)),
-          dd = wrapPi(want - yaw);
-    if (fabsf(dd) > 2.6f && fabsf(yawV) > .1f) dd = fabsf(dd) * sgn(yawV);
-    if (w > 0)
-      yawV += (w * w * clampf(dd, mode == 1 ? -.7f : -.9f, mode == 1 ? .7f : .9f) - 2 * w * yawV) * dt;
-    else
-      yawV = damp(yawV, 0, 6, dt);
-    yaw = wrapPi(yaw + yawV * dt);
-    vec3 ld = flat(s.vel) * .10f;
-    float ll = len(ld);
-    if (ll > .01f) ld = ld * (std::max(0.f, std::min(ll, W.ray(o, ld / ll, ll + .3f) - .3f)) / ll);
-    vec3 q = o + ld;
-    tgt =
-        init ? vec3{damp(tgt.x, q.x, 14, dt), damp(tgt.y, q.y, k.st == SK_AIR ? 6.f + std::max(0.f, -s.vel.y) * 1.5f : 9.f, dt), damp(tgt.z, q.z, 14, dt)} : q;
-    float D = mode == 0   ? 4.1f + sp * .11f
-              : mode == 1 ? 6.4f + sp * .12f
-                          : 2.9f,
-          H = (mode == 0   ? 1.12f
-               : mode == 1 ? 2.2f
-                           : -.35f) +
-              (k.st == SK_AIR ? .22f : 0);
-    if (bail) H = std::max(H, .7f);
-    {
-      vec3 q2 = o - yawDir(yaw + dodge) * D;
-      H = std::min(H, std::min(W.ray(o, {0, 1, 0}, 5), W.ray({q2.x, o.y, q2.z}, {0, 1, 0}, 5)) - .45f);
-    }  // duck under scaffolds
-    dist = init ? damp(dist, D, 4, dt) : D;
+    yaw = motion.yaw;
+    yawV = motion.rate;
+    tgt = unpack(motion.target);
+    dist = motion.distance;
+    const float ceiling = std::min(W.ray(o, {0, 1, 0}, 5), W.ray(unpack(motion.ceiling), {0, 1, 0}, 5));
+    const float H = std::min(motion.height, ceiling - .45f);
     height = init ? damp(height, H, 4, dt) : H;
     // step sideways when something slim hides the skater for more than a moment
     vec3 hip = s.sk.j[J_PELVIS] + vec3{0, .12f, 0};
@@ -1357,45 +1327,33 @@ struct ChaseCam {
     }
     need = std::min(need, 2.3f);
     lift = init ? damp(lift, need, need > lift ? 9.f : 2.5f, dt) : need;
-    vec3 e = e0 + vec3{0, lift, 0}, d = e - o;
-    float L = len(d), lim = std::max(room(e), .30f);
-    boom = !init ? lim : lim < boom ? damp(boom, lim, 26, dt) : damp(boom, lim, boom < 2 ? 7.f : 3.2f, dt);
-    boom = std::min(boom, lim + .12f);
-    if (boom < L) e = o + d * (boom / L) + vec3{0, 1.05f * (1 - boom / L) * (1 - boom / L), 0};
-    e.y = std::max(e.y, W.ground(e.x, e.z, std::min(e.y + .4f, o.y + 1.1f)).y + .28f);
+    vec3 e = e0 + vec3{0, lift, 0};
+    const auto anchor = pack(o), raised = pack(e);
+    const auto clipped = bloodCall<grid_chase_boom>(&anchor, &raised, room(e), boom, init, dt);
+    boom = clipped.length;
+    e = unpack(clipped.eye);
+    e.y = std::max(e.y, W.ground(e.x, e.z, clipped.ground_limit).y + .28f);
     init = true;
     aside(e, b, rt);
     {
       vec3 q = e - vec3{0, .35f, 0}, no;
       if (W.collide(q, .42f, 0, .7f, no)) e.x = q.x, e.z = q.z;
     }  // not with the lens along a wall
-    fov = damp(fov, (mode == 2 ? 1.36f : 1.0f) + sp * .021f, 4, dt);
-    vec3 a = tgt + b * 1.2f + vec3{0, -.05f, 0};
-    float n = gTime * 41, sh = k.shake > .01f ? k.shake * .09f : 0;
-    if (k.st == SK_GROUND) sh += .004f * sat((sp - 5) / 4);
-    e += vec3{sinf(n), sinf(n * 1.3f + 1), sinf(n * 1.1f + 2)} * sh;
+    const gridlock_ChaseLens lens{pack(e), pack(tgt), pack(b), pack(s.pos), motion.speed, yawV, fov, k.shake, k.fade, gTime,
+                                  titleT, blend, replay.back, title || blend > .002f ? ui.W / ui.H : 1.f, mode, k.st == SK_GROUND, title};
+    const auto result = bloodCall<grid_chase_view>(&lens, dt);
+    titleT = result.title_time;
+    blend = result.blend;
+    replay.back = result.back;
     View v;
-    v.roll = -clampf(yawV, -2, 2) * .012f * sat(sp / 5);
-    titleT += dt;
-    blend = damp(blend, title ? 1 : 0, title ? 60 : 3.2f, dt);
-    if (blend > .002f) {  // title: low three-quarter view, skater on the right third, lettering room on the left
-      float q = .52f + sinf(titleT * .13f) * .10f, asp = ui.W / ui.H;
-      vec3 c = s.pos + vec3{0, .98f, 0}, te = c + vec3{cosf(q), 0, -sinf(q)} * 3.7f + vec3{0, -.42f + .10f * sinf(titleT * .17f), 0}, tf = norm(c - te);
-      vec3 ta = c - rightOf(norm(flat(tf))) * (3.7f * tanf(.5f) * asp * .40f) + vec3{0, .10f, 0};
-      float m = smooth(0, 1, blend);
-      e = lerp(e, te, m);
-      a = lerp(a, ta, m);
-      fov = lerp(fov, 1.f, m);
-    }
-    replay.back += dt;
-    eye = e;
-    v.eye = e;
-    v.at = a;
-    v.fov = fov;
-    v.fade = k.fade * smooth(0, .2f, replay.back + .02f);
+    eye = v.eye = unpack(result.picture.eye);
+    v.at = unpack(result.picture.at);
+    fov = v.fov = result.picture.fov;
+    v.roll = result.picture.roll;
+    v.fade = result.fade;
     v.focus = 5;
     v.keep = o;
-    v.live = blend < .5f;
+    v.live = result.live;
     return v;
   }
 };
@@ -1408,22 +1366,63 @@ struct ModeCam {
   float push = 0;
   bool jolts = true;  // the option Camera shake
   vec3 velWas, knock, knockV;
-  void sway(vec3 vel, vec3 F, float dt) {
-    if (dt < 1e-4f) return;
-    const vec3 dv = vel - velWas;
-    velWas = vel;
-    push = damp(push, clampf(dot(dv, F) / dt * .036f, -.30f, .36f), 4.5f, dt);
-    if (const float j = len(dv); j > 2.5f && j < 60) knockV -= dv * (std::min(j * .30f, 5.5f) / j);
-    const float w = 15, e = expf(-w * dt);  // critically damped
-    const vec3 b = knockV + knock * w;
-    knock = (knock + b * dt) * e;
-    knockV = (knockV - b * (w * dt)) * e;
+  static gridlock_CamVector pack(vec3 v) { return {v.x, v.y, v.z}; }
+  static vec3 unpack(gridlock_CamVector v) { return {v.x, v.y, v.z}; }
+  gridlock_CamOrbit orbit() const {
+    return {yaw, pitch, freeT, clock, over, seen, dist, fov, lift, blend, oldFov,
+            pack(piv), pack(relEye), pack(relAt), pack(oldEye), pack(oldAt), was, init};
   }
-  // Closed-form critically damped spring. Movement rolls the lens, never the aim ray.
+  gridlock_CamScene scene(vec3 o, float heading) const {
+    return {pack(o), pack(cam.eye), cam.fov, gTime, heading, mode};
+  }
+  void applyOrbit(const gridlock_CamOrbit &state) {
+    yaw = state.yaw;
+    pitch = state.pitch;
+    freeT = state.free_time;
+    clock = state.clock;
+    over = state.over;
+    seen = state.seen;
+    dist = state.dist;
+    fov = state.fov;
+    lift = state.lift;
+    blend = state.blend;
+    oldFov = state.old_fov;
+    piv = unpack(state.pivot);
+    relEye = unpack(state.rel_eye);
+    relAt = unpack(state.rel_at);
+    oldEye = unpack(state.old_eye);
+    oldAt = unpack(state.old_at);
+    was = state.previous;
+    init = state.ready;
+  }
+  // The standalone probes and the combined camera step share the same Blood rules.
+  static float driftShare(float slip) { return bloodCall<grid_cam_drift>(slip); }
+  void sway(vec3 velocity, vec3 forward, float dt) {
+    gridlock_CamRide ride{seat, revT, back, push, spin, hd0, roll, pack(velWas), pack(knock), pack(knockV)};
+    const auto v = pack(velocity), f = pack(forward);
+    bloodCall<grid_cam_sway>(&ride, &v, &f, dt);
+    push = ride.push;
+    velWas = unpack(ride.velocity);
+    knock = unpack(ride.knock);
+    knockV = unpack(ride.kick);
+  }
   void bankTowards(float target, float dt) {
-    const float freq=13.f, a=bank-target, b=bankRate+freq*a, decay=expf(-freq*dt);
-    bank=target+(a+b*dt)*decay;
-    bankRate=(bankRate-freq*b*dt)*decay;
+    gridlock_ViewBank lens{bank, bankRate};
+    bloodCall<grid_view_bank>(&lens, target, dt);
+    bank = lens.angle;
+    bankRate = lens.rate;
+  }
+  bool blendView(View &v, vec3 origin, bool cockpit, bool craft, float dt) {
+    if (blend >= 1) return false;
+    auto state = orbit();
+    const auto anchor = pack(origin);
+    gridlock_CamPicture picture{pack(v.eye), pack(v.at), v.fov, v.roll};
+    const bool active = bloodCall<grid_cam_blend>(&state, &picture, &anchor, cockpit, craft, dt);
+    blend = state.blend;
+    v.eye = unpack(picture.eye);
+    v.at = unpack(picture.at);
+    v.fov = picture.fov;
+    return active;
   }
   float climb = 0, tightT = 0, dodge = 0, dodgeTo = 0, hid = 0, yaw = 0, pitch = .14f, dist = 4, fov = 1.05f, freeT = 0, roll = 0, side = .34f, revT = 0,
         back = 0, over = 0, lift = 0, blend = 1, clock = 0;
@@ -1433,18 +1432,13 @@ struct ModeCam {
   bool through = false;
   int mode = 0, was = -1;  // mode: C key, 0 normal 1 far 2 close. lift: looking down on him when his back is to a wall. climb: looking over the car behind his.
                            // dodge: a step sideways when something slim hides him. over: seconds since it all ended
-  void look(float mx, float my) {
-    if (mx == 0 && my == 0) return;
-    if (fps.active() || hero.inTank) {  // straight from the hand to the picture; aiming slows it by as much as it enlarges
-      const float k = tanf(fov * .5f) / tanf(fps.fovBase() * .5f);
-      yaw = wrapPi(yaw + mx * .0026f * k);
-      pitch = clampf(pitch + my * .0026f * k, -1.45f, 1.45f);
-      return;
-    }
-    float k = player.aimW > .5f ? .6f : 1;
-    yaw = wrapPi(yaw + mx * .0032f * k);
-    pitch = clampf(pitch + my * .0028f * k, player.aimW > .5f ? -1.15f : std::min(-.75f, pitch), 1.25f);
-    freeT = 1.6f;
+  void look(float mx, float my, int gain, bool invert) {
+    gridlock_MouseView state{yaw, pitch, freeT};
+    const gridlock_MouseSettings settings{gain, fps.wide, invert, fps.active(), hero.inTank, fov, player.aimW};
+    bloodCall<grid_mouse_look>(&state, &settings, mx, my);
+    yaw = state.yaw;
+    pitch = state.pitch;
+    freeT = state.free_time;
   }
   // How far the camera may stand from o towards d: feelers to the four sides keep the near plane out of walls, and samples along the way out of quays.
   static float room(vec3 o, vec3 d, float L) {
@@ -1473,56 +1467,37 @@ struct ModeCam {
     return std::max(t, .2f);
   }
   // ---- through his own eyes ----
-  enum { FIRST = 200 };
   float high = 1.62f, stepY = 0, dip = 0, dipV = 0, fallV = 0, stride = 0, walk_ = 0, winded = 0;
   bool wasUp = true;
   View first(const Snap &s, float dt) {
-    clock += dt;
-    if (was != FIRST || gTime - seen > .2f) {
-      if (gTime - seen > .2f) relEye = cam.eye - s.pos, relAt = cam.eye - s.pos + yawDir(yaw) * 3.f, oldFov = cam.fov;
-      else relEye = oldEye - s.pos, relAt = oldAt - s.pos, oldFov = fov;
-      blend = init && len(relEye) < 9 ? 0 : 1;
-      was = FIRST;
-      stepY = s.pos.y;
-      high = 1.62f;
-      dip = dipV = fallV = 0;
-      pitch = clampf(pitch, -.35f, .35f);
-      dodge = dodgeTo = lift = climb = 0;
-      init = true;
-    }
-    seen = gTime;
-    freeT = 1.6f;
-    over = 0;
-    piv = s.pos + vec3{0, 1.52f, 0};
-    pitch = clampf(pitch - fps.climb, -1.45f, 1.45f);
-    fps.climb = 0;
-    const bool up = s.flags & SNF_GROUND;
-    const float sp = len(flat(s.vel));
-    // kerbs and stairs are smoothed, a jump is not
-    stepY = up ? clampf(damp(stepY, s.pos.y, 15, dt), s.pos.y - .45f, s.pos.y + .45f) : s.pos.y + damp(stepY - s.pos.y, 0, 15, dt);
-    const int act = player.act;
-    high = damp(high, act == Player::A_ROLL ? .75f : act == Player::A_CLIMB || act == Player::A_VAULT || act == Player::A_FENCE ? 1.40f : player.sneaking ? 1.12f : 1.62f, 11, dt);
-    if (!up) fallV = std::max(0.f, -s.vel.y);
-    if (up && !wasUp) dipV -= std::min(2.6f, .35f + fallV * .22f), fallV = 0;
-    wasUp = up;
-    for (float t = dt; t > 0; t -= .008f) {  // the knees give way on landing
-      const float h = std::min(t, .008f);
-      dipV += (-dip * 170 - dipV * 20) * h;
-      dip += dipV * h;
-    }
+    auto state = orbit();
+    const auto frame = scene(s.pos, s.heading);
+    static_assert(Player::A_ROLL == 3 && Player::A_CLIMB == 4 && Player::A_VAULT == 5 && Player::A_FENCE == 6);
     const float ads = player.aimW;
-    walk_ = damp(walk_, up ? sat(sp / 4.f) + .5f * sat((sp - 4) / 3) : 0, 8, dt);
-    stride += dt * (sp > 5 ? 10.2f : 5.6f + sp * .75f) * (up && sp > .3f ? 1 : 0);
-    const float bob = fps.bob ? walk_ * (1 - .8f * ads) : 0;
-    winded = damp(winded, player.sprinting ? 1.f : 0.f, player.sprinting ? .25f : .16f, dt);  // he breathes deeper after a run. Only the head moves, never the aim (after Claude-of-Duty, player/camera.js, MIT)
-    const vec3 rt{-sinf(yaw), 0, cosf(yaw)};
-    const float chest = fps.bodycam ? 1.f - smooth(0,1,ads) : 0.f;
-    eye = vec3{s.pos.x, stepY + high + dip - .145f*chest + .011f * bob * sinf(stride * 2) + (fps.bob ? .0035f * (1 + 1.6f * winded) * (1 - .7f * ads) * (.7f * sinf(gTime * (1.7f + 1.5f * winded)) + .3f * sinf(gTime * 2.9f + 1.7f)) : 0), s.pos.z} + rt * (.009f * bob * sinf(stride));
+    gridlock_HeadMotion head{pitch, fps.climb, high, stepY, dip, dipV, fallV, stride, walk_, winded, wasUp};
+    const gridlock_HeadInput motion{s.pos.y, s.vel.y, len(flat(s.vel)), ads, player.act,
+                                    bool(s.flags & SNF_GROUND), player.sneaking, player.sprinting, fps.bob};
+    const gridlock_CamOptics optics{pack(s.vel), fps.fovBase(), fps.power, bool(fps.bodycam), fps.optic(hero.weapon),
+                                     hero.weapon == WP_SMG, hero.weapon == WP_RPG, hero.weapon == WP_FISTS || hero.weapon == WP_BAT};
+    gridlock_ViewBank lens{bank, bankRate};
+    const auto step = bloodCall<grid_cam_first>(&state, &frame, &head, &motion, &lens, &optics, dt);
+    applyOrbit(state);
+    if (step.reset) dodge = dodgeTo = climb = 0;
+    bank = lens.angle;
+    bankRate = lens.rate;
+    fps.climb = head.climb;
+    high = head.high;
+    stepY = head.floor_y;
+    dip = head.dip;
+    dipV = head.dip_rate;
+    fallV = head.fall_speed;
+    stride = head.stride;
+    walk_ = head.walk;
+    winded = head.winded;
+    wasUp = head.grounded;
+    const vec3 rt = unpack(step.right);
+    eye = unpack(step.eye);
     if (const float r_ = W.ray(eye - vec3{0, .3f, 0}, {0, 1, 0}, .5f); r_ < .5f) eye.y = std::min(eye.y, eye.y - .3f + r_ - .2f);
-    const bool smg = hero.weapon == WP_SMG;
-    const float base = fps.fovBase();
-    const float lens = fps.optic(hero.weapon) ? 2.f*atanf(tanf(base*.5f)/(hero.weapon == WP_RPG ? 2.7f : fps.power)) : base*(smg?.70f:.78f);
-    fov = damp(fov, lerp(base + (fps.bodycam ? .255f : 0.f),lens,smooth(0,1,ads)) * (1 + .06f * (player.sprinting ? 1 : 0)), 12, dt);
     fps.rel = vec3{0, eye.y - s.pos.y, 0};
     replay.back += dt;
     View v;
@@ -1530,28 +1505,12 @@ struct ModeCam {
     v.eye = eye;
     v.at = eye + fps.dir(yaw, pitch);
     v.fov = fov;
-    v.roll = .0035f * bob * sinf(stride);
-    v.held = hero.weapon == WP_FISTS || hero.weapon == WP_BAT ? 0 : smooth(.4f, 1, player.aimW);
-    if (fps.bodycam) {
-      v.bodyLens = fps.optic(hero.weapon) ? chest : .28f+.72f*chest;
-      v.sat = .90f;
-      if (fps.bob) {
-        bankTowards(-.042f*clampf(dot(s.vel,rt)/5,-1,1) + .008f*bob*sinf(stride),dt);
-        v.roll += bank*chest;
-      } else bank=bankRate=0;
-    } else if (fps.bob) {
-      bankTowards(-.014f * clampf(dot(s.vel, rt) / 5, -1, 1) * (1 - .8f * ads), dt);  // under a degree into a side step
-      v.roll += bank;
-    } else bank=bankRate=0;
+    v.roll = step.roll;
+    v.held = step.held;
+    v.bodyLens = step.lens;
+    if (fps.bodycam) v.sat = .90f;
     if (player.lookBack) v.at = eye + yawDir(yaw + PI);
-    if (blend < 1) {
-      blend = std::min(1.f, blend + dt / .30f);
-      const float w = smooth(0, 1, blend);
-      v.eye = lerp(s.pos + relEye, eye, w);
-      const vec3 far_ = s.pos + relAt - (s.pos + relEye);
-      v.at = v.eye + norm(lerp(norm(far_), v.at - eye, w));
-      v.fov = lerp(oldFov, fov, w);
-    }
+    blendView(v, s.pos, false, false, dt);
     fps.inside = blend >= 1;
     if (float k = s.shake * s.shake * .5f + s.shake * .10f; k > .0005f) v.roll += sinf(clock * 43) * k * .10f, v.at += rt * (sinf(clock * 37) * k * .10f) + vec3{0, sinf(clock * 53) * k * .10f, 0};
     oldEye = v.eye;
@@ -1585,72 +1544,44 @@ struct ModeCam {
   View aboard(const Snap &s, float dt) {
     const CraftS &c = s.craft[s.ride];
     const CraftSpec &q = CRAFT[c.kind];
-    const vec3 F = qrot(c.q, {1, 0, 0}), U = qrot(c.q, {0, 1, 0}), Rt = qrot(c.q, {0, 0, 1}), o = c.p + vec3{0, q.half.y * .6f + .45f, 0};
-    const bool cockpit = mode >= 2;
-    const int kind = 40 + (cockpit ? 2 : mode);
-    const float gap = gTime - seen, sp = len(c.v);
-    seen = gTime, clock += dt, freeT -= dt, over = 0, bank = bankRate = 0;
+    const vec3 o = c.p + vec3{0, q.half.y * .6f + .45f, 0};
+    auto state = orbit();
+    const auto frame = scene(o, s.heading);
+    const gridlock_CamCraft craft{pack(c.v), pack(qrot(c.q, {1, 0, 0})), pack(qrot(c.q, {0, 0, 1})), pack(qrot(c.q, {0, 1, 0})),
+                                  q.reach, roll, s.shake, c.rotor, c.kind >= CK_HELI, c.kind >= CK_PLANE, player.aiming, player.lookBack};
+    const auto plan = bloodCall<grid_cam_aboard>(&state, &frame, &craft, dt);
+    applyOrbit(state);
+    bank = bankRate = 0;
     fps.inside = false;
-    if (kind != was || gap > .2f || !init) {
-      if (gap > .2f || !init) oldEye = cam.eye, oldAt = cam.eye + yawDir(yaw), dist = q.reach;
-      blend = len(oldEye - o) < 25 ? 0 : 1;
-      relEye = oldEye - o, relAt = oldAt - o, oldFov = fov, was = kind, init = true;
-      if (blend == 1) yaw = s.heading, pitch = .16f, dist = q.reach;
-    }
-    piv = o;
     replay.back += dt;
     View v;
     v.fade = (1 - player.black()) * smooth(0, .2f, replay.back + .02f);
-    const bool aim = player.aiming;
-    if (aim) freeT = .5f;
-    float want = 1.02f + .24f * smooth(10, 60, sp);
+    const vec3 d = unpack(plan.direction);
     vec3 at;
-    if (cockpit) {
-      if (freeT < 0) yaw = lerpAng(yaw, s.heading, 1 - expf(-5.5f * dt)), pitch = damp(pitch, .06f, 4.5f, dt);
-      float a = clampf(wrapPi(yaw - s.heading), -2.2f, 2.2f), p = (freeT > 0 ? clampf(pitch - .06f, -.7f, .8f) : 0) + (c.kind >= CK_PLANE ? .13f : .22f);
-      if (player.lookBack) a = PI;
+    roll = plan.roll;
+    if (plan.cockpit) {
       eye = c.p + qrot(c.q, q.eye - vec3{0, q.cy, 0});
-      at = eye + norm(F * (cosf(a) * cosf(p)) + Rt * (sinf(a) * cosf(p)) - U * sinf(p)) * 8.f;
-      v.up = norm(lerp(vec3{0, 1, 0}, U, .92f));
-      want = aim ? .92f : 1.16f + .08f * smooth(10, 60, sp);
+      at = eye + d * 8.f;
+      v.up = unpack(plan.up);
     } else {
-      const float vh = len(flat(c.v)), rise = c.kind >= CK_HELI ? atan2f(c.v.y, std::max(12.f, vh)) : 0;
-      if (freeT < 0) {
-        yaw = lerpAng(yaw, vh > 6 ? lerpAng(s.heading, atan2f(c.v.z, c.v.x), .4f) : s.heading, 1 - expf(-2.8f * dt));
-        pitch = damp(pitch, (c.kind == CK_HELI ? .27f : .17f) - rise * .75f, 2.2f, dt);
-      }
-      float D = q.reach * (mode == 1 ? 1.6f : 1.f) * (1 + .16f * smooth(10, 60, sp));
-      if (aim) D = q.reach * .62f, want = .80f;
-      const float vy = player.lookBack ? s.heading + PI : yaw;
-      const vec3 d{-cosf(vy) * cosf(pitch), sinf(pitch), -sinf(vy) * cosf(pitch)}, rt{-sinf(vy), 0, cosf(vy)};
-      const vec3 p0 = piv + rt * (aim ? .8f : 0.f);
-      const float R = room(p0, d, D);
+      const vec3 p0 = unpack(plan.origin);
+      const float R = room(p0, d, plan.range);
       dist = R < dist ? damp(dist, R, 26, dt) : damp(dist, R, 3, dt);
       eye = p0 + d * std::min(dist, R);
       eye.y = std::max(eye.y, std::max(std::max(W.ground(eye.x, eye.z, eye.y + .5f).y, terrainY(eye.x, eye.z)) + .3f, waterY(eye.x, eye.z) + .4f));
       at = p0 + vec3{0, .3f, 0} - d * .5f;
-      roll = damp(roll, asinf(clampf(-Rt.y, -1, 1)) * (c.kind >= CK_PLANE ? .30f : .12f), 4, dt);
       v.roll = roll;
     }
-    fov = damp(fov, want, 6, dt);
     oldEye = eye, oldAt = at;
     v.eye = eye, v.at = at, v.fov = fov;
-    if (cockpit) blend = 1;
-    if (blend < 1) {
-      blend = std::min(1.f, blend + dt / .7f);
-      const float w = smooth(0, 1, blend);
-      v.eye = lerp(piv + relEye, eye, w), v.at = lerp(piv + relAt, at, w), v.fov = lerp(oldFov, fov, w);
-      oldEye = v.eye, oldAt = v.at;
-    }
-    const float k = s.shake * s.shake * .4f + s.shake * .10f + (c.kind >= CK_HELI ? .003f * c.rotor : .006f * smooth(12, 28, sp));
-    const vec3 j{sinf(clock * 61) + sinf(clock * 37.f), sinf(clock * 53 + 1) + sinf(clock * 31.f), sinf(clock * 47 + 2)};
-    v.eye += j * (k * (cockpit ? .04f : .13f)), v.at += vec3{j.z, j.x, j.y} * (k * (cockpit ? .07f : .10f));
+    if (blendView(v, piv, plan.cockpit, true, dt)) oldEye = v.eye, oldAt = v.at;
+    v.eye += unpack(plan.eye_shake);
+    v.at += unpack(plan.aim_shake);
     player.camEye = v.eye;
     player.carView = norm(v.at - v.eye);
-    v.keep = piv, v.low = q.half.y, v.live = !cockpit;
+    v.keep = piv, v.low = q.half.y, v.live = !plan.cockpit;
     return v;
   }
-  static float driftShare(float slip) { return slip * lerp(.60f, .80f, smooth(.35f, .9f, fabsf(slip))); }  // how far it swings round to the flank in a slide: 11 degrees at 18, 46 at 57
   View update(const Snap &s, float dt) {
     if (s.mode == PM_CRAFT && s.ride >= 0) return aboard(s, dt);
     if (hero.inTank) return behindTank(s, dt);
@@ -1659,164 +1590,45 @@ struct ModeCam {
     fps.inside = false;
     const VehS *vs = (s.mode == PM_CAR || s.mode == PM_BIKE) && s.veh >= 0 && s.veh_[s.veh].kind >= 0 ? &s.veh_[s.veh] : nullptr;
     const bool ended = hero.dead || hero.busted;
-    clock += dt;
-    freeT -= dt;
-    over = ended ? over + dt : 0;
     const float sp = len(flat(s.vel)), big = vs ? VEH[vs->kind].half.x : 0, tall = vs ? VEH[vs->kind].half.y : 0;
     const bool bike = vs && VEH[vs->kind].cls != VC_CAR;
     vec3 o = vs                     ? vs->p + vec3{0, VEH[vs->kind].cy + tall * .55f + (bike ? .55f : .25f), 0}
              : s.mode == PM_RAGDOLL ? lerp(s.sk.j[J_PELVIS] + vec3{0, .55f, 0}, s.sk.j[J_HEAD] + vec3{0, .1f, 0}, .5f)
              : s.mode == PM_SWIM    ? s.pos + vec3{0, 1.75f, 0}
                                     : s.pos + vec3{0, 1.52f, 0};
-    const int kind = (vs ? 1 + mode : s.mode == PM_ENTER ? 0 : 10 + mode) + (ended ? 100 : 0);
-    const float gap = gTime - seen;
-    seen = gTime;
-    if (!init || len(o - piv) > 8 + sp * dt * 2) {
-      piv = o;
-      init = true;
-      if (gap < .2f || len(cam.eye - o) > 14) {
-        blend = 1;
-        yaw = s.heading;
-        pitch = .15f;
-        lift = 0;
-        dist = 3.5f;
-      } else
-        blend = 0, relEye = cam.eye - o, relAt = {0, 0, 0}, oldFov = cam.fov;
-      was = kind;
-    }
-    if (gap > .2f && blend >= 1 && len(cam.eye - o) < 14) {
-      piv = o;
-      blend = 0;
-      relEye = cam.eye - o;
-      relAt = {0, 0, 0};
-      oldFov = cam.fov;
-      was = kind;
-    }
-    if (kind != was) {
-      blend = 0;
-      relEye = oldEye - piv;
-      relAt = oldAt - piv;
-      oldFov = fov;
-      was = kind;
-      velWas = s.vel;
-    }  // coming from the skate camera, or from another of these
-    const float fall = 2 * std::max(0.f, -s.vel.y - 6);
-    piv = vs ? vec3{damp(piv.x, o.x, 34, dt), damp(piv.y, o.y, 13 + fall, dt), damp(piv.z, o.z, 34, dt)}
-             : vec3{damp(piv.x, o.x, 20, dt), damp(piv.y, o.y, 11 + fall, dt), damp(piv.z, o.z, 20, dt)};
+    auto state = orbit();
+    const auto frame = scene(o, s.heading);
+    gridlock_CamRide ride{seat, revT, back, push, spin, hd0, roll, pack(velWas), pack(knock), pack(knockV)};
+    const gridlock_CamTrack track{
+        pack(s.vel), pack(yawDir(s.heading)), pack(player.aimAt), sp, big, vs ? VEH[vs->kind].half.z : 0.f,
+        vs ? qrot(vs->q, {0, 1, 0}).y : 1.f, bike ? vs->lean : 0.f, vs && !bike ? driverSide(vs->kind) : 0.f,
+        player.turn, vs != nullptr, bike, s.mode == PM_FOOT, s.mode == PM_SWIM, s.mode == PM_RAGDOLL,
+        s.mode == PM_ENTER, ended, hero.busted, player.aiming, player.aiming && s.mode == PM_FOOT && player.gunOut(),
+        player.lockNpc >= 0 || player.lockCar >= 0, player.lookBack};
+    auto goal = bloodCall<grid_cam_track>(&state, &frame, &ride, &track, dt);
+    applyOrbit(state);
+    seat = ride.seat;
+    revT = ride.reverse;
+    back = ride.back;
+    push = ride.push;
+    spin = ride.spin;
+    hd0 = ride.heading;
+    roll = ride.roll;
+    velWas = unpack(ride.velocity);
+    knock = unpack(ride.knock);
+    knockV = unpack(ride.kick);
     replay.back += dt;
     View v;
     v.fade = (1 - player.black()) * smooth(0, .2f, replay.back + .02f);
-    vec3 F = yawDir(s.heading);
-    float D, wantFov = 1.05f, wantSide = 0, wantRoll = 0, vy = yaw;
-    bool hood = false, cockpit = false;
-    if (vs) {
-      seat += dt;
-      if (player.aiming && !bike) freeT = .5f;
-      if (seat < 4 && freeT < 0 && sp <= 1.2f && !ended)
-        yaw = wrapPi(yaw + clampf(wrapPi(s.heading - yaw) * (1 - expf(-2.6f * dt)), -2.4f * dt, 2.4f * dt) *
-                               smooth(0, .5f, seat));  // just got in: round to the back of it
-      const float up = qrot(vs->q, {0, 1, 0}).y, fw = dot(s.vel, F);
-      spin = damp(spin, fabsf(wrapPi(s.heading - hd0)) / std::max(dt, 1e-3f), 6, dt);
-      hd0 = s.heading;
-      const bool tumble = up < .55f || spin > 3.2f;
-      revT = fw < -2.2f && !tumble ? revT + dt : fw > .5f || sp < .3f ? 0 : revT;
-      back = damp(back, revT > .8f ? 1 : 0, 5, dt);
-      if (freeT < 0 && sp > (tumble ? 4.f : 1.2f) && !ended) {
-        // Komorebi drift flank framing (MIT, game/camera.js): follows a smooth mix of nose and travel heading so slides show the flank.
-        const float travel = atan2f(s.vel.z, s.vel.x);
-        const float slipA = clampf(wrapPi(travel - s.heading), -1.f, 1.f);
-        float a = revT > .8f ? s.heading + PI
-                : tumble     ? travel
-                             : wrapPi(s.heading + driftShare(slipA) * sat(sp / 14.f));
-        float d = wrapPi(a - yaw), q = 3.2f * dt;
-        yaw = wrapPi(yaw + clampf(d * (1 - expf(-(tumble ? 1.8f : 2.6f + std::min(4.2f, sp * .12f)) * dt)), -q, q));
-        pitch = damp(pitch, bike ? .15f : .13f + big * .012f, 2, dt);
-      }
-      D = (bike ? 3.3f : 3.0f + big * 1.25f) * (mode == 1 ? 1.65f : 1);
-      if (big > 3.5f) D += (big - 3.5f) * .6f;
-      wantFov = 1.02f + .30f * smooth(8, 48, sp);
-      D *= 1 - .10f * smooth(8, 48, sp);
-      if (bike) wantRoll = vs->lean * .38f;
-      sway(s.vel, F, dt);
-      D += push;
-      if (!bike) {  // sliding, it moves out to the side he is going and leans a little with it
-        const float slide = dot(s.vel, vec3{-F.z, 0, F.x});
-        wantSide = clampf(slide * .045f, -.5f, .5f);
-        wantRoll = clampf(slide * -.006f, -.05f, .05f);
-      }
-      vy = yaw;
-      if (player.lookBack) vy = s.heading + (revT > .8f ? 0 : PI);
-      hood = mode == 2 && !ended;
-      cockpit = mode == 3 && !ended;
-      if (!bike && player.aiming && !cockpit) {
-        hood = false;
-        // Look along the driver's door both forward and back, easing through broadside views.
-        const float along = cosf(vy - s.heading);
-        D = big + 1.65f;
-        wantFov = .78f;
-        wantSide = driverSide(vs->kind) * (VEH[vs->kind].half.z + .54f) * along;
-      }
-    } else {
-      seat = back = revT = push = 0;
-      knock = knockV = {};
-      const bool aim = player.aiming && s.mode == PM_FOOT;
-      D = mode == 1 ? 5.4f : mode == 2 ? 2.3f : 3.5f;
-      wantSide = mode == 1 ? .1f : .32f;
-      if (sp > 5 && s.mode == PM_FOOT) {
-        D += .35f;
-        wantFov = 1.12f;
-      }
-      if (s.mode == PM_SWIM) {
-        D += .6f;
-        if (freeT < 0 && !ended) pitch = damp(pitch, .30f, 1.5f, dt);
-      }
-      if (s.mode == PM_RAGDOLL) {
-        D = std::max(D, 4.2f);
-        wantSide = 0;
-      }
-      if (s.mode == PM_ENTER) {
-        D = 4.6f;
-        wantSide = 0;
-      }
-      if (aim) {
-        D = player.gunOut() ? 1.9f : 2.9f;
-        wantSide = .52f;
-        wantFov = player.gunOut() ? .88f : 1.0f;
-        yaw = wrapPi(yaw + player.turn * 2.0f * dt);
-        if (player.lockNpc >= 0 || player.lockCar >= 0) {
-          vec3 d = player.aimAt - piv;
-          yaw = lerpAng(yaw, atan2f(d.z, d.x) - .10f, 1 - expf(-7 * dt));
-          pitch = damp(pitch, clampf(.10f - d.y / std::max(1.f, len(flat(d))), -.5f, .7f), 6, dt);
-          freeT = -1;
-        }
-      } else if (freeT < 0 && !ended && sp > .5f && s.mode != PM_RAGDOLL) {
-        float d = wrapPi(atan2f(s.vel.z, s.vel.x) - yaw);
-        yaw = wrapPi(yaw + sinf(d) * smooth(-.97f, -.3f, cosf(d)) * 1.45f * sat(sp / 3.5f) * dt);
-        pitch = damp(pitch, .15f, .8f, dt);
-      }
-      vy = yaw;
-      if (player.lookBack) vy = s.heading + PI;
-      vec3 rt{-sinf(vy), 0, cosf(vy)};
-      vec3 hip = piv - vec3{0, .75f, 0};
-      if (!aim && wantSide > .2f && parked(hip, rt, 1.6f, -1) < 1.5f && parked(hip, rt * -1.f, 1.6f, -1) > 1.5f)
-        wantSide = -.75f;  // beside a car it looks over the other shoulder. Walking towards the camera leaves it alone, walking across it brings it round
+    v.sat = goal.saturation;
+    const bool cockpit = goal.cockpit, hood = goal.hood;
+    const float D = goal.range;
+    float vy = goal.yaw;
+    if (goal.shoulder) {
+      const vec3 rt{-sinf(vy), 0, cosf(vy)}, hip = piv - vec3{0, .75f, 0};
+      if (parked(hip, rt, 1.6f, -1) < 1.5f && parked(hip, rt * -1.f, 1.6f, -1) > 1.5f) goal.side = -.75f;
     }
-    if (ended) {
-      yaw = wrapPi(yaw + .22f * dt);
-      pitch = damp(pitch, hero.busted ? .22f : .62f, .9f, dt);
-      D = (vs ? 5 + big * 1.6f : hero.busted ? 3.4f : 3.6f) + over * .45f;
-      wantSide = 0;
-      wantFov = .95f;
-      vy = yaw;
-      v.sat = lerp(1.04f, .12f, smooth(.1f, 1.6f, over));
-      hood = cockpit = false;
-    }
-    if (cockpit) {
-      wantFov = !bike && player.aiming ? .92f : 1.12f + .10f * smooth(12, 48, sp);
-    }
-    fov = damp(fov, wantFov, 6, dt);
-    side = damp(side, wantSide, 6, dt);
-    roll = damp(roll, wantRoll, 5, dt);
+    side = damp(side, goal.side, 6, dt);
     vec3 at;
     if (cockpit) {  // true GTA-style first-person driver cockpit (LHD & RHD), or rider helmet view on bikes
       const VehSpec &q = VEH[vs->kind];
@@ -1835,26 +1647,20 @@ struct ModeCam {
       }
       // Subtle G-force head inertia inside the cabin (accel back, brake forward, corner lean)
       const float latSpd = dot(s.vel, carR);
-      const vec3 inertia = {-clampf(push * .065f, -.045f, .038f), clampf(-fabsf(latSpd) * .0015f, -.018f, 0.f), clampf(latSpd * .0035f, -.032f, .032f)};
+      const auto cabin = bloodCall<grid_cam_cabin>(&state, &frame, &track, push, latSpd, vs->steer,
+                                                   bike && !player.lookBack ? tune("bike.down", .17f) : 0.f, dt);
+      yaw = state.yaw;
+      pitch = state.pitch;
+      dist = state.dist;
+      const vec3 inertia = unpack(cabin.inertia);
       if (vs->dent >= 0) locEye += latticeAt(q, gDents.d[vs->dent].d, locEye) * .5f;
       eye = vs->p + qrot(vs->q, locEye + inertia);
       if (jolts) eye += knock * .25f;
-      float relYaw = freeT > 0 ? clampf(wrapPi(yaw - s.heading), -1.95f, 1.95f) : 0.f;
-      float relPitch = freeT > 0 ? clampf(pitch - .06f, -.40f, .52f) + .07f : .07f;
-      if (bike && !player.lookBack) relPitch += tune("bike.down", .17f);
-      if (player.lookBack) relYaw = PI, relPitch = -.02f;
-      if (freeT < 0 && !player.lookBack) {
-        yaw = lerpAng(yaw, s.heading, 1 - expf(-5.5f * dt));
-        pitch = damp(pitch, .06f, 4.5f, dt);
-        relYaw = clampf(wrapPi(yaw - s.heading), -1.95f, 1.95f);
-        // Komorebi cockpit turn-look: gently glance into steering input when cruising (disabled while aiming).
-        if (!bike && !player.aiming) relYaw += clampf(vs->steer * .18f, -.16f, .16f) * sat(sp / 8.f);
-      }
+      const float relYaw = cabin.yaw, relPitch = cabin.pitch;
       vec3 lookD = norm(carF * (cosf(relYaw) * cosf(relPitch)) + carR * (sinf(relYaw) * cosf(relPitch)) - carU * sinf(relPitch));
       at = eye + lookD * 8.f;
       v.up = norm(lerp(vec3{0, 1, 0}, carU, bike ? .55f : .90f));
-      v.roll = bike ? vs->lean * .26f : clampf(-latSpd * .0028f, -.045f, .045f);
-      dist = 1.f;
+      v.roll = cabin.roll;
     } else if (hood) {  // on the bonnet, or over the bars; looks out of the back with V
       const VehSpec &q = VEH[vs->kind];
       float x = bike ? .30f : q.half.x * .30f, y = bike ? q.seat.y + .78f : bodyTop(vs->kind, x) + .24f;
@@ -1960,13 +1766,7 @@ struct ModeCam {
     v.eye = eye;
     v.at = at;
     v.fov = fov;
-    if (cockpit) blend = 1;  // snap cleanly into the driver's eyes instead of dragging through the trunk and headrest
-    if (blend < 1) {
-      blend = std::min(1.f, blend + dt / .55f);
-      float w = smooth(0, 1, blend);
-      v.eye = lerp(piv + relEye, eye, w);
-      v.at = lerp(piv + relAt, at, w);
-      v.fov = lerp(oldFov, fov, w);
+    if (blendView(v, piv, cockpit, false, dt)) {
       vec3 e = v.eye - piv;
       float l = len(e);
       if (l > .3f && !hood && !cockpit) v.eye = piv + e * (std::min(l, std::max(.3f, W.ray(piv, e / l, l + .2f) - .2f)) / l);
@@ -2010,47 +1810,73 @@ inline void Garage::people(float dt) {
     Shell &c = crash.sh[i];
     if (len(c.c->v) < .8f || !c.c->on) continue;
     c.pose(*c.c);
-    auto test = [&](int slot, int who, vec3 p) {
-      if (quiet[slot] <= 0 && c.c->loose >> VP_DOOR_FL & 15u && c.c->s().cls == VC_CAR && fabsf(p.y - c.c->p.y) < 1.5f)
-        for (int q = VP_DOOR_FL; q <= VP_DOOR_RR; q++)
-          if (vec3 h, e; doorOut(*c.c, q, h, e)) {  // an open door sweeps along the pavement
-            const vec3 d = flat(e - h), at = flat(h) + d * clampf(dot(flat(p - h), d) / dot(d, d), 0, 1);
-            const float v = len(c.c->v);
-            if (len(flat(p) - at) > .27f || v < 1.5f) continue;
-            quiet[slot] = .7f;
-            gEvents.push(EV_PED_HIT, p + vec3{0, .8f, 0}, v * .75f, who, c.c->driver);
-            doorStruck(*c.c, q, vec3{at.x, h.y, at.z}, v, .25f);
-            return;
+    using Point = gridlock_DynamicsVec;
+    auto point = [](vec3 p) -> Point { return {p.x, p.y, p.z}; };
+    auto xyz = [](Point p) -> vec3 { return {p.x, p.y, p.z}; };
+    Vehicle &car = *c.c;
+    const auto &spec = car.s();
+    const auto loose = [&]() { return spec.cls == VC_CAR ? ((car.loose & ~car.broken) >> VP_DOOR_FL) & 15u : 0u; };
+    const bool doorsOut = loose() != 0;
+    static_assert(VP_DOOR_RR == VP_DOOR_FL + 3 && LX == 7 && LN == 84);
+    gridlock_CarDoor doors[4]{};
+    // A loose door reaches beyond the shell. Bound the extended area once
+    // so distant pedestrians never need to be packed for the exact test.
+    vec3 lo = c.lo, hi = c.hi;
+    if (doorsOut)
+      for (int q = VP_DOOR_FL; q <= VP_DOOR_RR; ++q)
+        if (vec3 h, e; doorOut(car, q, h, e)) {
+          doors[q - VP_DOOR_FL] = {point(h), point(e)};
+          for (vec3 p : {h, e}) {
+            lo.x = std::min(lo.x, p.x); lo.z = std::min(lo.z, p.z);
+            hi.x = std::max(hi.x, p.x); hi.z = std::max(hi.z, p.z);
           }
-      if (quiet[slot] > 0 || p.x < c.lo.x - .4f || p.x > c.hi.x + .4f || p.z < c.lo.z - .4f || p.z > c.hi.z + .4f || p.y > c.hi.y || p.y + 1.7f < c.lo.y)
-        return;
-      vec3 n;
-      float d;
-      bool in = false;
-      for (float h : {.55f, .95f, .25f})
-        if ((in = c.inside(c.local(p + vec3{0, h, 0}), c.turnIn(c.vel(p) * -1.f), .24f, n, d, true))) {
-          p.y += h;
-          break;
         }
-      if (!in) return;
-      n = c.X * n.x + c.Y * n.y + c.Z * n.z;
-      float v = dot(c.vel(p), n);
-      if (v < .9f) return;
-      quiet[slot] = .7f;
-      gEvents.push(EV_PED_HIT, p, v, who, c.c->driver);
-      c.push(p, n * (-70 * v * .8f));
-      noiseAt(SX_THUD, p, .25f + .6f * sat(v / 14), .85f);
-      if (v > 7 && c.c->s().cls == VC_CAR) {
-        float full = 0;
-        dent(*c.c, -1, c.local(p), c.turnIn(-n), clampf(v * .004f, .02f, .09f), full);
-      }
+    gridlock_StreetWalker walkers[NPC_ALL + 1];
+    size_t count = 0;
+    auto collect = [&](int slot, vec3 p) {
+      if (quiet[slot] > 0) return;
+      const bool body = !(p.x < c.lo.x - .4f || p.x > c.hi.x + .4f || p.z < c.lo.z - .4f ||
+                          p.z > c.hi.z + .4f || p.y > c.hi.y || p.y + 1.7f < c.lo.y);
+      if (!body && (!doorsOut || fabsf(p.y - car.p.y) >= 1.5f || p.x < lo.x - .4f ||
+                    p.x > hi.x + .4f || p.z < lo.z - .4f || p.z > hi.z + .4f)) return;
+      walkers[count++] = {point(p), slot, body};
     };
     for (int k = 0; k < NPC_ALL; k++) {
       const NpcS &n = s.npc[k];
       if (n.id < 0 || n.pose == PK_RAGDOLL || n.pose == PK_FALLEN || n.pose == PK_DRIVE || n.pose == PK_ENTER) continue;
-      test(k, k, n.p);
+      collect(k, n.p);
     }
-    if (walking && hero.veh != i) test(NPC_ALL, PED_HERO, hero.p);
+    if (walking && hero.veh != i) collect(NPC_ALL, hero.p);
+    if (!count) continue;
+
+    gridlock_CarPairFrame frame{point(c.lo), point(c.hi), point(c.O), point(c.G), point(c.X), point(c.Y), point(c.Z),
+                                {}, {}, point(spec.half), spec.cy, c.h->low, c.h->tuck, spec.mass, {}, spec.cls == VC_CAR};
+    memcpy(frame.roof, c.h->top, sizeof frame.roof);
+    // The pair adapter verifies the layout of the borrowed lattice. Only
+    // real hits interrupt the scan, since they change the next contact.
+    size_t first = 0;
+    while (first < count) {
+      frame.velocity = point(car.v);
+      frame.spin = point(car.w);
+      const auto hit = bloodCall<grid_street_contact>(&frame, reinterpret_cast<const Point *>(car.d),
+          car.dent >= 0 || car.soft ? LN : 0, doors, 4, loose(), walkers + first, count - first);
+      if (!hit.consumed) break;
+      first += hit.consumed;
+      quiet[hit.slot] = hit.quiet;
+      const vec3 p = xyz(hit.point);
+      gEvents.push(EV_PED_HIT, p, hit.strength, hit.slot == NPC_ALL ? PED_HERO : hit.slot, car.driver);
+      if (hit.door >= 0) {
+        doorStruck(car, VP_DOOR_FL + hit.door, xyz(hit.edge), hit.speed, .25f);
+        continue;
+      }
+      const vec3 n = xyz(hit.normal);
+      c.push(p, n * hit.impulse);
+      noiseAt(SX_THUD, p, hit.volume, .85f);
+      if (hit.dent > 0) {
+        float full = 0;
+        dent(car, -1, c.local(p), c.turnIn(-n), hit.dent, full);
+      }
+    }
   }
 }
 // ---- tricks on two wheels ----------------------------------------------------

@@ -1,0 +1,555 @@
+namespace mesh
+
+// Generated from war_props.h::dsChimneyFallen
+
+@derive(Copy)
+priv struct S_dsChimneyFallen_BrickSpec {
+    f_c0: f32,
+    f_len: f32,
+    f_wall: i32
+}
+
+priv fn gen_rngdir_dsChimneyFallen(mut r: gridlock.Rng) -> V3 needs { Geometry } {
+    let z = gridlock.rng_range(mut r, -1.0, 1.0)
+    let a = gridlock.rng_range(mut r, 0.0, 6.28318530717959)
+    let q = Geometry.sqrt((-z).fma(z, 1.0))
+    V3 { x: q * Geometry.cos(a), y: z, z: q * Geometry.sin(a) }
+}
+
+priv fn gen_rot_axis_dsChimneyFallen(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsChimneyFallen_rotAxis0(fused: bool, z_v: V3, z_ax: V3, z_a: f32) -> V3 needs { Geometry, Extra } {
+    let z_c: f32 = Geometry.cos(z_a)
+    let z_s: f32 = Geometry.sin(z_a)
+    return add(add(scale(z_v, z_c), scale(cross(z_ax, z_v), z_s)), scale(z_ax, (dot(z_ax, z_v) * (1.0 - z_c))))
+}
+
+priv fn f_dsChimneyFallen_rotYPR1(fused: bool, arg_z_v: V3, z_yaw: f32, z_pitch: f32, z_roll: f32) -> V3 needs { Geometry, Extra } {
+    let z_v: V3 = arg_z_v
+    z_v = f_dsChimneyFallen_rotAxis0(fused, z_v, v(1.0, 0.0, 0.0), z_roll)
+    z_v = f_dsChimneyFallen_rotAxis0(fused, z_v, v(0.0, 0.0, 1.0), z_pitch)
+    z_v = f_dsChimneyFallen_rotAxis0(fused, z_v, v(0.0, 1.0, 0.0), z_yaw)
+    return z_v
+}
+
+priv fn f_dsChimneyFallen_minCornerY2(fused: bool, z_hx: f32, z_hy: f32, z_hz: f32, z_yaw: f32, z_pitch: f32, z_roll: f32) -> f32 needs { Geometry, Extra } {
+    let z_lo: f32 = 1000000000.0
+    for _j_1 in 0i32..2i32 {
+        let z_ix: i32 = (-1i32 + (_j_1 * 2i32))
+        for _j_2 in 0i32..2i32 {
+            let z_iy: i32 = (-1i32 + (_j_2 * 2i32))
+            for _j_3 in 0i32..2i32 {
+                let z_iz: i32 = (-1i32 + (_j_3 * 2i32))
+                z_lo = smaller(z_lo, f_dsChimneyFallen_rotYPR1(fused, v((z_ix.to_f32() * z_hx), (z_iy.to_f32() * z_hy), (z_iz.to_f32() * z_hz)), z_yaw, z_pitch, z_roll).y)
+            }
+        }
+    }
+    return z_lo
+}
+
+priv fn f_dsChimneyFallen_eQuad3(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3, z_n: V3) needs { Geometry, Extra } {
+    if (dot(cross(sub(z_b, z_a), sub(z_c, z_a)), z_n) < 0.0) {
+        mb_quad(mut m, mut out, z_a, z_d, z_c, z_b)
+    } else {
+        mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    }
+}
+
+priv fn f_dsChimneyFallen_eTri4(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_n: V3) needs { Geometry, Extra } {
+    if (dot(cross(sub(z_b, z_a), sub(z_c, z_a)), z_n) < 0.0) {
+        mb_quad(mut m, mut out, z_a, z_c, z_b, z_b)
+    } else {
+        mb_quad(mut m, mut out, z_a, z_b, z_c, z_c)
+    }
+}
+
+priv fn f_dsChimneyFallen_chBox5(fused: bool, mut m: Builder, mut out: [Command], z_hx: f32, z_hy: f32, z_hz: f32, arg_z_bv: f32) needs { Geometry, Extra } {
+    let z_bv: f32 = arg_z_bv
+    z_bv = smaller((smaller(z_hx, smaller(z_hy, z_hz)) * 0.4), larger(0.002, z_bv))
+    let z_x: f32 = (z_hx - z_bv)
+    let z_y: f32 = (z_hy - z_bv)
+    let z_z: f32 = (z_hz - z_bv)
+    f_dsChimneyFallen_eQuad3(fused, mut m, mut out, v(z_hx, (-(z_y)), (-(z_z))), v(z_hx, z_y, (-(z_z))), v(z_hx, z_y, z_z), v(z_hx, (-(z_y)), z_z), v(1.0, 0.0, 0.0))
+    f_dsChimneyFallen_eQuad3(fused, mut m, mut out, v((-(z_hx)), (-(z_y)), z_z), v((-(z_hx)), z_y, z_z), v((-(z_hx)), z_y, (-(z_z))), v((-(z_hx)), (-(z_y)), (-(z_z))), v(-1.0, 0.0, 0.0))
+    f_dsChimneyFallen_eQuad3(fused, mut m, mut out, v((-(z_x)), z_hy, (-(z_z))), v((-(z_x)), z_hy, z_z), v(z_x, z_hy, z_z), v(z_x, z_hy, (-(z_z))), v(0.0, 1.0, 0.0))
+    f_dsChimneyFallen_eQuad3(fused, mut m, mut out, v((-(z_x)), (-(z_hy)), z_z), v((-(z_x)), (-(z_hy)), (-(z_z))), v(z_x, (-(z_hy)), (-(z_z))), v(z_x, (-(z_hy)), z_z), v(0.0, -1.0, 0.0))
+    f_dsChimneyFallen_eQuad3(fused, mut m, mut out, v((-(z_x)), (-(z_y)), z_hz), v(z_x, (-(z_y)), z_hz), v(z_x, z_y, z_hz), v((-(z_x)), z_y, z_hz), v(0.0, 0.0, 1.0))
+    f_dsChimneyFallen_eQuad3(fused, mut m, mut out, v(z_x, (-(z_y)), (-(z_hz))), v((-(z_x)), (-(z_y)), (-(z_hz))), v((-(z_x)), z_y, (-(z_hz))), v(z_x, z_y, (-(z_hz))), v(0.0, 0.0, -1.0))
+    for _j_4 in 0i32..2i32 {
+        let z_sy: i32 = (-1i32 + (_j_4 * 2i32))
+        for _j_5 in 0i32..2i32 {
+            let z_sz: i32 = (-1i32 + (_j_5 * 2i32))
+            f_dsChimneyFallen_eQuad3(fused, mut m, mut out, v((-(z_x)), (z_sy.to_f32() * z_hy), (z_sz.to_f32() * z_z)), v(z_x, (z_sy.to_f32() * z_hy), (z_sz.to_f32() * z_z)), v(z_x, (z_sy.to_f32() * z_y), (z_sz.to_f32() * z_hz)), v((-(z_x)), (z_sy.to_f32() * z_y), (z_sz.to_f32() * z_hz)), v(0.0, z_sy.to_f32(), z_sz.to_f32()))
+        }
+    }
+    for _j_6 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_6 * 2i32))
+        for _j_7 in 0i32..2i32 {
+            let z_sz: i32 = (-1i32 + (_j_7 * 2i32))
+            f_dsChimneyFallen_eQuad3(fused, mut m, mut out, v((z_sx.to_f32() * z_hx), (-(z_y)), (z_sz.to_f32() * z_z)), v((z_sx.to_f32() * z_hx), z_y, (z_sz.to_f32() * z_z)), v((z_sx.to_f32() * z_x), z_y, (z_sz.to_f32() * z_hz)), v((z_sx.to_f32() * z_x), (-(z_y)), (z_sz.to_f32() * z_hz)), v(z_sx.to_f32(), 0.0, z_sz.to_f32()))
+        }
+    }
+    for _j_8 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_8 * 2i32))
+        for _j_9 in 0i32..2i32 {
+            let z_sy: i32 = (-1i32 + (_j_9 * 2i32))
+            f_dsChimneyFallen_eQuad3(fused, mut m, mut out, v((z_sx.to_f32() * z_hx), (z_sy.to_f32() * z_y), (-(z_z))), v((z_sx.to_f32() * z_hx), (z_sy.to_f32() * z_y), z_z), v((z_sx.to_f32() * z_x), (z_sy.to_f32() * z_hy), z_z), v((z_sx.to_f32() * z_x), (z_sy.to_f32() * z_hy), (-(z_z))), v(z_sx.to_f32(), z_sy.to_f32(), 0.0))
+        }
+    }
+    for _j_10 in 0i32..2i32 {
+        let z_sx: i32 = (-1i32 + (_j_10 * 2i32))
+        for _j_11 in 0i32..2i32 {
+            let z_sy: i32 = (-1i32 + (_j_11 * 2i32))
+            for _j_12 in 0i32..2i32 {
+                let z_sz: i32 = (-1i32 + (_j_12 * 2i32))
+                f_dsChimneyFallen_eTri4(fused, mut m, mut out, v((z_sx.to_f32() * z_hx), (z_sy.to_f32() * z_y), (z_sz.to_f32() * z_z)), v((z_sx.to_f32() * z_x), (z_sy.to_f32() * z_hy), (z_sz.to_f32() * z_z)), v((z_sx.to_f32() * z_x), (z_sy.to_f32() * z_y), (z_sz.to_f32() * z_hz)), v(z_sx.to_f32(), z_sy.to_f32(), z_sz.to_f32()))
+            }
+        }
+    }
+}
+
+priv fn f_dsChimneyFallen_setBrick6(fused: bool, mut rng: gridlock.Rng, z_sootPal: [u32; 4], z_brickPal: [u32; 8], mut m: Builder, mut out: [Command], z_soot: f32) needs { Geometry, Extra } {
+    let z_c: u32 = (if ((z_soot > 0.35) && gridlock.rng_chance(mut rng, z_soot)) { z_sootPal[(gridlock.rng_i(mut rng, 4i32)).to_u64()] } else { z_brickPal[(gridlock.rng_i(mut rng, 8i32)).to_u64()] })
+    m.st = finish(z_c, 14i32, draw(mut rng, 0.84, 0.94, fused), 0.0, 0.0)
+}
+
+priv fn f_dsChimneyFallen_setMortar7(fused: bool, mut m: Builder, mut out: [Command], z_mortarPal: [u32; 3], mut rng: gridlock.Rng, z_dark: bool) needs { Geometry, Extra } {
+    m.st = finish((if z_dark { 0x777066u32 } else { z_mortarPal[(gridlock.rng_i(mut rng, 3i32)).to_u64()] }), 26i32, draw(mut rng, 0.92, 0.97, fused), 0.0, 0.0)
+}
+
+priv fn f_dsChimneyFallen_emitCourse8(fused: bool, mut rng: gridlock.Rng, z_BH: f32, z_WALL_C: f32, z_WALL_HALF: f32, z_sootPal: [u32; 4], z_brickPal: [u32; 8], mut m: Builder, mut out: [Command], z_mortarPal: [u32; 3], z_JNT: f32, z_XP: Transform, z_cx: f32, z_cIdx: i32, z_edgeDir: i32, z_soot: f32) needs { Geometry, Extra } {
+    let z_rot: bool = ((z_cIdx & 1i32) != 0i32)
+    let z_altFull: bool = (((z_cIdx / 2i32) & 1i32) != 0i32)
+    let z_flipIn: bool = (((z_cIdx / 2i32) & 1i32) != 0i32)
+    let z_list: [S_dsChimneyFallen_BrickSpec; 10] = [S_dsChimneyFallen_BrickSpec { f_c0: 0.0, f_len: 0.0, f_wall: 0i32 }; 10]
+    let z_n: i32 = 0i32
+    for _j_13 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_13 * 2i32))
+        let z_wFull: i32 = (if z_rot { (if (z_s > 0i32) { 2i32 } else { 3i32 }) } else { (if (z_s > 0i32) { 0i32 } else { 1i32 }) })
+        if (!(z_altFull)) {
+            let _post_14: i32 = z_n
+            z_n = (z_n + 1i32)
+            z_list[_post_14.to_u64()] = S_dsChimneyFallen_BrickSpec { f_c0: -0.184, f_len: 0.116, f_wall: z_wFull }
+            let _post_15: i32 = z_n
+            z_n = (z_n + 1i32)
+            z_list[_post_15.to_u64()] = S_dsChimneyFallen_BrickSpec { f_c0: 0.0, f_len: 0.056, f_wall: z_wFull }
+            let _post_16: i32 = z_n
+            z_n = (z_n + 1i32)
+            z_list[_post_16.to_u64()] = S_dsChimneyFallen_BrickSpec { f_c0: 0.184, f_len: 0.116, f_wall: z_wFull }
+        } else {
+            let _post_17: i32 = z_n
+            z_n = (z_n + 1i32)
+            z_list[_post_17.to_u64()] = S_dsChimneyFallen_BrickSpec { f_c0: -0.214, f_len: 0.086, f_wall: z_wFull }
+            let _post_18: i32 = z_n
+            z_n = (z_n + 1i32)
+            z_list[_post_18.to_u64()] = S_dsChimneyFallen_BrickSpec { f_c0: 0.0, f_len: 0.116, f_wall: z_wFull }
+            let _post_19: i32 = z_n
+            z_n = (z_n + 1i32)
+            z_list[_post_19.to_u64()] = S_dsChimneyFallen_BrickSpec { f_c0: 0.214, f_len: 0.086, f_wall: z_wFull }
+        }
+        let z_wIn: i32 = (if z_rot { (if (z_s > 0i32) { 0i32 } else { 1i32 }) } else { (if (z_s > 0i32) { 2i32 } else { 3i32 }) })
+        if (!(z_flipIn)) {
+            let _post_20: i32 = z_n
+            z_n = (z_n + 1i32)
+            z_list[_post_20.to_u64()] = S_dsChimneyFallen_BrickSpec { f_c0: -0.118, f_len: 0.056, f_wall: z_wIn }
+            let _post_21: i32 = z_n
+            z_n = (z_n + 1i32)
+            z_list[_post_21.to_u64()] = S_dsChimneyFallen_BrickSpec { f_c0: 0.062, f_len: 0.112, f_wall: z_wIn }
+        } else {
+            let _post_22: i32 = z_n
+            z_n = (z_n + 1i32)
+            z_list[_post_22.to_u64()] = S_dsChimneyFallen_BrickSpec { f_c0: -0.062, f_len: 0.112, f_wall: z_wIn }
+            let _post_23: i32 = z_n
+            z_n = (z_n + 1i32)
+            z_list[_post_23.to_u64()] = S_dsChimneyFallen_BrickSpec { f_c0: 0.118, f_len: 0.056, f_wall: z_wIn }
+        }
+    }
+    let z_bevelLeft: i32 = (if (z_edgeDir != 0i32) { 2i32 } else { 0i32 })
+    for z_i in 0i32..z_n {
+        if ((z_edgeDir != 0i32) && gridlock.rng_chance(mut rng, 0.28)) {
+            continue
+        }
+        let z_hx: f32 = (z_BH * 0.5)
+        let z_c0: f32 = z_list[z_i.to_u64()].f_c0
+        let z_hl: f32 = z_list[z_i.to_u64()].f_len
+        let z_dx: f32 = draw(mut rng, -0.0014, 0.0014, fused)
+        let z_dOut: f32 = draw(mut rng, -0.0022, 0.0026, fused)
+        let z_tooth: bool = false
+        if (z_edgeDir != 0i32) {
+            if gridlock.rng_chance(mut rng, 0.32) {
+                z_hl = (z_hl * draw(mut rng, 0.55, 0.85, fused))
+            }
+            if gridlock.rng_chance(mut rng, 0.4) {
+                z_dx = mad(z_edgeDir.to_f32(), draw(mut rng, 0.004, 0.018, fused), z_dx, fused)
+                z_tooth = true
+            }
+        }
+        let z_pos: V3 = zero()
+        let z_hsz: V3 = zero()
+        let z_w: i32 = z_list[z_i.to_u64()].f_wall
+        if (z_w == 0i32) {
+            z_pos = v((z_cx + z_dx), (z_WALL_C + z_dOut), z_c0)
+            z_hsz = v(z_hx, z_WALL_HALF, z_hl)
+        } else if (z_w == 1i32) {
+            z_pos = v((z_cx + z_dx), ((-(z_WALL_C)) - z_dOut), z_c0)
+            z_hsz = v(z_hx, z_WALL_HALF, z_hl)
+        } else if (z_w == 2i32) {
+            z_pos = v((z_cx + z_dx), z_c0, (z_WALL_C + z_dOut))
+            z_hsz = v(z_hx, z_hl, z_WALL_HALF)
+        } else {
+            z_pos = v((z_cx + z_dx), z_c0, ((-(z_WALL_C)) - z_dOut))
+            z_hsz = v(z_hx, z_hl, z_WALL_HALF)
+        }
+        f_dsChimneyFallen_setBrick6(fused, mut rng, z_sootPal, z_brickPal, mut m, mut out, z_soot)
+        m.xf = compose(compose(compose(z_XP, trans(z_pos), fused), gen_rot_axis_dsChimneyFallen(v(1.0, 0.0, 0.0), draw(mut rng, -0.01, 0.01, fused)), fused), gen_rot_axis_dsChimneyFallen(v(0.0, 1.0, 0.0), draw(mut rng, -0.01, 0.01, fused)), fused)
+        if (z_tooth && (z_bevelLeft > 0i32)) {
+            f_dsChimneyFallen_chBox5(fused, mut m, mut out, z_hsz.x, z_hsz.y, z_hsz.z, 0.008)
+            z_bevelLeft = (z_bevelLeft - 1i32)
+        } else {
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), z_hsz, 0i32)
+        }
+        if (z_edgeDir != 0i32) {
+            f_dsChimneyFallen_setMortar7(fused, mut m, mut out, z_mortarPal, mut rng, false)
+            m.xf = compose(z_XP, trans(add(z_pos, v((((-(z_edgeDir))).to_f32() * mad(z_JNT, 0.42, z_hx, fused)), 0.0, 0.0))), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((z_JNT * 0.44), (z_hsz.y * 0.9), (z_hsz.z * 0.9)), 0i32)
+        }
+    }
+    m.xf = z_XP
+}
+
+priv fn f_dsChimneyFallen_emitMortarCore9(fused: bool, mut m: Builder, mut out: [Command], z_mortarPal: [u32; 3], mut rng: gridlock.Rng, z_XP: Transform, z_xA: f32, z_xB: f32) needs { Geometry, Extra } {
+    let z_cx: f32 = ((z_xA + z_xB) * 0.5)
+    let z_hl: f32 = ((z_xB - z_xA) * 0.5)
+    let z_o: f32 = 0.293
+    let z_in: f32 = 0.193
+    let z_t: f32 = ((z_o - z_in) * 0.5)
+    let z_wc: f32 = ((z_o + z_in) * 0.5)
+    f_dsChimneyFallen_setMortar7(fused, mut m, mut out, z_mortarPal, mut rng, false)
+    m.xf = z_XP
+    mb_box(mut m, mut out, v(z_cx, z_wc, 0.0), v(z_hl, z_t, z_o), 0i32)
+    mb_box(mut m, mut out, v(z_cx, (-(z_wc)), 0.0), v(z_hl, z_t, z_o), 0i32)
+    mb_box(mut m, mut out, v(z_cx, 0.0, z_wc), v(z_hl, z_in, z_t), 0i32)
+    mb_box(mut m, mut out, v(z_cx, 0.0, (-(z_wc))), v(z_hl, z_in, z_t), 0i32)
+}
+
+priv fn f_dsChimneyFallen_emitClumps10(fused: bool, mut rng: gridlock.Rng, z_WALL_C: f32, mut m: Builder, mut out: [Command], z_mortarPal: [u32; 3], z_XP: Transform, z_xEdge: f32, z_dir: f32, z_count: i32) needs { Geometry, Extra } {
+    for z_i in 0i32..z_count {
+        let z_w: i32 = gridlock.rng_i(mut rng, 4i32)
+        let z_s: f32 = draw(mut rng, -0.22, 0.22, fused)
+        let z_d: f32 = (z_WALL_C + draw(mut rng, -0.032, 0.03, fused))
+        let z_p: V3 = (if (z_w == 0i32) { v(z_xEdge, z_d, z_s) } else { (if (z_w == 1i32) { v(z_xEdge, (-(z_d)), z_s) } else { (if (z_w == 2i32) { v(z_xEdge, z_s, z_d) } else { v(z_xEdge, z_s, (-(z_d))) }) }) })
+        z_p.x = mad(z_dir, draw(mut rng, 0.002, 0.015, fused), z_p.x, fused)
+        let _eval_24: bool = gridlock.rng_chance(mut rng, 0.35)
+        f_dsChimneyFallen_setMortar7(fused, mut m, mut out, z_mortarPal, mut rng, _eval_24)
+        m.xf = compose(compose(z_XP, trans(z_p), fused), gen_rot_axis_dsChimneyFallen(gen_rngdir_dsChimneyFallen(mut rng), draw(mut rng, 0.0, 3.14159265358979f32, fused)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(draw(mut rng, 0.01, 0.022, fused), draw(mut rng, 0.01, 0.024, fused), draw(mut rng, 0.014, 0.03, fused)), 0i32)
+    }
+    m.xf = z_XP
+}
+
+priv fn f_dsChimneyFallen_emitFlue11(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_mortarPal: [u32; 3], z_XP: Transform, z_xA: f32, z_xB: f32, z_jagA: bool, z_jagB: bool, z_collarB: bool) needs { Geometry, Extra } {
+    let z_N: i32 = 18i32
+    let z_rOut: f32 = 0.132
+    let z_rIn: f32 = 0.109
+    let z_xsA: [f32; 18] = [0.0; 18]
+    let z_xsB: [f32; 18] = [0.0; 18]
+    let z_smA: f32 = z_xA
+    let z_smB: f32 = z_xB
+    let z_pA: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    let z_pB: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    let _hi_25: i32 = (18i32)
+    for z_i in 0i32.._hi_25 {
+        let z_a: f32 = ((z_i.to_f32() * 6.28318530717959f32) / ((18i32)).to_f32())
+        let z_j0: f32 = (if z_jagA { mad(0.01, draw(mut rng, -1.0, 1.0, fused), mad(0.014, Geometry.sin(mad(z_a, 3.0, z_pA, fused)), 0.018, fused), fused) } else { 0.0 })
+        let z_j1: f32 = (if z_jagB { mad(0.01, draw(mut rng, -1.0, 1.0, fused), mad(0.014, Geometry.sin(mad(z_a, 3.0, z_pB, fused)), 0.018, fused), fused) } else { 0.0 })
+        z_xsA[z_i.to_u64()] = (z_xA - smaller(0.042, larger(0.0, z_j0)))
+        z_xsB[z_i.to_u64()] = (z_xB + smaller(0.042, larger(0.0, z_j1)))
+    }
+    m.xf = z_XP
+    m.st = finish(0xB35E3Au32, 14i32, 0.78, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_smA, 0.0, 0.0), v(z_smB, 0.0, 0.0), z_rOut, z_rOut, (18i32), false)
+    if z_collarB {
+        m.st = finish(0xA45333u32, 14i32, 0.8, 0.0, 0.0)
+        mb_cyl(mut m, mut out, v((z_smB - 0.034), 0.0, 0.0), v((z_smB - 0.004), 0.0, 0.0), (z_rOut + 0.013), (z_rOut + 0.011), (18i32), false)
+    }
+    let _hi_26: i32 = (18i32)
+    for z_i in 0i32.._hi_26 {
+        let z_j: i32 = ((z_i + 1i32) % (18i32))
+        let z_a0: f32 = ((z_i.to_f32() * 6.28318530717959f32) / ((18i32)).to_f32())
+        let z_a1: f32 = ((z_j.to_f32() * 6.28318530717959f32) / ((18i32)).to_f32())
+        let z_sa0: f32 = Geometry.sin(z_a0)
+        let z_ca0: f32 = Geometry.cos(z_a0)
+        let z_sa1: f32 = Geometry.sin(z_a1)
+        let z_ca1: f32 = Geometry.cos(z_a1)
+        let z_nOut: V3 = norm(v(0.0, (z_sa0 + z_sa1), (z_ca0 + z_ca1)))
+        let z_nIn: V3 = scale(z_nOut, -1.0)
+        if z_jagA {
+            m.st = finish(0xA85735u32, 14i32, 0.82, 0.0, 0.0)
+            f_dsChimneyFallen_eQuad3(fused, mut m, mut out, v(z_xsA[z_i.to_u64()], (z_rOut * z_sa0), (z_rOut * z_ca0)), v(z_smA, (z_rOut * z_sa0), (z_rOut * z_ca0)), v(z_smA, (z_rOut * z_sa1), (z_rOut * z_ca1)), v(z_xsA[z_j.to_u64()], (z_rOut * z_sa1), (z_rOut * z_ca1)), z_nOut)
+        }
+        if z_jagB {
+            m.st = finish(0xA85735u32, 14i32, 0.82, 0.0, 0.0)
+            f_dsChimneyFallen_eQuad3(fused, mut m, mut out, v(z_smB, (z_rOut * z_sa0), (z_rOut * z_ca0)), v(z_xsB[z_i.to_u64()], (z_rOut * z_sa0), (z_rOut * z_ca0)), v(z_xsB[z_j.to_u64()], (z_rOut * z_sa1), (z_rOut * z_ca1)), v(z_smB, (z_rOut * z_sa1), (z_rOut * z_ca1)), z_nOut)
+        }
+        m.st = finish(0x261E1Au32, 26i32, 0.95, 0.0, 0.0)
+        f_dsChimneyFallen_eQuad3(fused, mut m, mut out, v(z_xsA[z_i.to_u64()], (z_rIn * z_sa0), (z_rIn * z_ca0)), v(z_xsA[z_j.to_u64()], (z_rIn * z_sa1), (z_rIn * z_ca1)), v(z_xsB[z_j.to_u64()], (z_rIn * z_sa1), (z_rIn * z_ca1)), v(z_xsB[z_i.to_u64()], (z_rIn * z_sa0), (z_rIn * z_ca0)), z_nIn)
+        m.st = finish((if z_jagA { 0xC67B56u32 } else { 0xB86A45u32 }), 14i32, 0.88, 0.0, 0.0)
+        f_dsChimneyFallen_eQuad3(fused, mut m, mut out, v(z_xsA[z_i.to_u64()], (z_rOut * z_sa0), (z_rOut * z_ca0)), v(z_xsA[z_j.to_u64()], (z_rOut * z_sa1), (z_rOut * z_ca1)), v(z_xsA[z_j.to_u64()], (z_rIn * z_sa1), (z_rIn * z_ca1)), v(z_xsA[z_i.to_u64()], (z_rIn * z_sa0), (z_rIn * z_ca0)), v(-1.0, 0.0, 0.0))
+        m.st = finish((if z_jagB { 0xC67B56u32 } else { 0xB86A45u32 }), 14i32, 0.88, 0.0, 0.0)
+        f_dsChimneyFallen_eQuad3(fused, mut m, mut out, v(z_xsB[z_i.to_u64()], (z_rOut * z_sa0), (z_rOut * z_ca0)), v(z_xsB[z_i.to_u64()], (z_rIn * z_sa0), (z_rIn * z_ca0)), v(z_xsB[z_j.to_u64()], (z_rIn * z_sa1), (z_rIn * z_ca1)), v(z_xsB[z_j.to_u64()], (z_rOut * z_sa1), (z_rOut * z_ca1)), v(1.0, 0.0, 0.0))
+    }
+    let z_xm: f32 = ((z_xA + z_xB) * 0.5)
+    m.st = finish(0x181311u32, 26i32, 0.96, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v((z_xm - 0.025), 0.0, 0.0), v((z_xm + 0.025), 0.0, 0.0), (z_rIn - 0.002), (z_rIn - 0.002), 14i32, true)
+    f_dsChimneyFallen_setMortar7(fused, mut m, mut out, z_mortarPal, mut rng, true)
+    for z_k in 0i32..4i32 {
+        let z_ang: f32 = ((z_k.to_f32() * 3.14159265358979f32) * 0.5)
+        let z_sy: f32 = Geometry.sin(z_ang)
+        let z_cz: f32 = Geometry.cos(z_ang)
+        let z_mid: f32 = ((z_rOut + 0.193) * 0.5)
+        let z_hr: f32 = ((0.193 - z_rOut) * 0.52)
+        m.xf = compose(z_XP, trans(v(z_xm, (z_sy * z_mid), (z_cz * z_mid))), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(((z_xB - z_xA) * 0.24), (if (absolute(z_sy) > 0.5) { z_hr } else { 0.045 }), (if (absolute(z_cz) > 0.5) { z_hr } else { 0.045 })), 0i32)
+    }
+    m.xf = z_XP
+}
+
+priv fn f_dsChimneyFallen_canPlace12(fused: bool, z_used: [V3; 24], _len_z_used: u64, z_x: f32, z_z: f32, z_minD: f32) -> bool needs { Geometry, Extra } {
+    if ((absolute(z_x) < 1.18) && (absolute(z_z) < 0.44)) {
+        return false
+    }
+    let _rhi_28: i32 = (_len_z_used).to_i32()
+    for _ri_27 in 0i32.._rhi_28 {
+        let z_u: V3 = z_used[(_ri_27).to_u64()]
+        let z_dx: f32 = (z_x - z_u.x)
+        let z_dz: f32 = (z_z - z_u.y)
+        if (mad(z_dx, z_dx, (z_dz * z_dz), fused) < (z_minD * z_minD)) {
+            return false
+        }
+    }
+    return true
+}
+
+priv fn f_dsChimneyFallen_drawLooseBrick13(fused: bool, mut rng: gridlock.Rng, z_X0: Transform, z_sootPal: [u32; 4], z_brickPal: [u32; 8], mut m: Builder, mut out: [Command], z_mortarPal: [u32; 3], z_x: f32, z_z: f32, z_yOff: f32, z_yaw: f32, z_pitch: f32, z_roll: f32, z_broken: bool, z_useBevel: bool) needs { Geometry, Extra } {
+    let z_hx: f32 = (if z_broken { draw(mut rng, 0.056, 0.088, fused) } else { 0.116 })
+    let z_hy: f32 = 0.033
+    let z_hz: f32 = 0.057
+    let z_my: f32 = f_dsChimneyFallen_minCornerY2(fused, z_hx, z_hy, z_hz, z_yaw, z_pitch, z_roll)
+    let z_y: f32 = (if (z_yOff >= 0.0) { (z_yOff - z_my) } else { ((-(z_my)) - 0.003) })
+    let z_XB: Transform = compose(compose(compose(compose(z_X0, trans(v(z_x, z_y, z_z)), fused), gen_rot_axis_dsChimneyFallen(v(0.0, 1.0, 0.0), z_yaw), fused), gen_rot_axis_dsChimneyFallen(v(0.0, 0.0, 1.0), z_pitch), fused), gen_rot_axis_dsChimneyFallen(v(1.0, 0.0, 0.0), z_roll), fused)
+    let _eval_29: f32 = draw(mut rng, 0.0, 0.3, fused)
+    f_dsChimneyFallen_setBrick6(fused, mut rng, z_sootPal, z_brickPal, mut m, mut out, _eval_29)
+    m.xf = z_XB
+    if z_useBevel {
+        f_dsChimneyFallen_chBox5(fused, mut m, mut out, z_hx, z_hy, z_hz, 0.007)
+    } else {
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hx, z_hy, z_hz), 0i32)
+    }
+    if z_broken {
+        f_dsChimneyFallen_setMortar7(fused, mut m, mut out, z_mortarPal, mut rng, false)
+        m.xf = compose(compose(z_XB, trans(v((z_hx + 0.005), draw(mut rng, -0.006, 0.006, fused), draw(mut rng, -0.01, 0.01, fused))), fused), gen_rot_axis_dsChimneyFallen(v(0.0, 1.0, 0.0), draw(mut rng, -0.14, 0.14, fused)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.009, (z_hy * 0.78), (z_hz * 0.78)), 0i32)
+    }
+    m.xf = z_X0
+}
+
+priv fn model_dsChimneyFallen(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    let z_brickPal: [u32; 8] = [0x8F4030u32, 0x84382Au32, 0x9A4834u32, 0x7A3428u32, 0x914D3Au32, 0x6E3228u32, 0xA0543Bu32, 0x7D3D31u32]
+    let z_sootPal: [u32; 4] = [0x5A352Cu32, 0x4E2F28u32, 0x653A2Fu32, 0x452C26u32]
+    let z_mortarPal: [u32; 3] = [0x9E9588u32, 0x928A7Eu32, 0xAAA193u32]
+    let z_BH: f32 = 0.066
+    let z_PITCH: f32 = 0.078
+    let z_WALL_C: f32 = 0.243
+    let z_WALL_HALF: f32 = 0.057
+    let z_JNT: f32 = 0.012
+    let z_p0Yaw: f32 = draw(mut rng, -0.032, 0.032, fused)
+    let z_p0Pitch: f32 = draw(mut rng, -0.01, 0.01, fused)
+    let z_p0Roll: f32 = draw(mut rng, -0.022, 0.022, fused)
+    let z_p0Z: f32 = draw(mut rng, -0.025, 0.025, fused)
+    let z_p0Y: f32 = ((-(f_dsChimneyFallen_minCornerY2(fused, 0.39, 0.3, 0.3, z_p0Yaw, z_p0Pitch, z_p0Roll))) - 0.006)
+    let z_p0Pos: V3 = v(-0.71, z_p0Y, z_p0Z)
+    let z_XP0: Transform = compose(compose(compose(compose(z_X0, trans(z_p0Pos), fused), gen_rot_axis_dsChimneyFallen(v(0.0, 1.0, 0.0), z_p0Yaw), fused), gen_rot_axis_dsChimneyFallen(v(0.0, 0.0, 1.0), z_p0Pitch), fused), gen_rot_axis_dsChimneyFallen(v(1.0, 0.0, 0.0), z_p0Roll), fused)
+    for z_c in 0i32..10i32 {
+        f_dsChimneyFallen_emitCourse8(fused, mut rng, z_BH, z_WALL_C, z_WALL_HALF, z_sootPal, z_brickPal, mut m, mut out, z_mortarPal, z_JNT, z_XP0, mad((z_c.to_f32() + 0.5), z_PITCH, -0.39, fused), z_c, (if (z_c == 9i32) { 1i32 } else { 0i32 }), 0.1)
+    }
+    f_dsChimneyFallen_emitMortarCore9(fused, mut m, mut out, z_mortarPal, mut rng, z_XP0, -0.386, 0.312)
+    f_dsChimneyFallen_emitClumps10(fused, mut rng, z_WALL_C, mut m, mut out, z_mortarPal, z_XP0, 0.318, 1.0, 6i32)
+    f_dsChimneyFallen_emitFlue11(fused, mut rng, mut m, mut out, z_mortarPal, z_XP0, -0.375, 0.422, false, true, false)
+    let z_sx: f32 = -0.215
+    let z_bw: f32 = 0.024
+    let z_bt: f32 = 0.005
+    let z_hw: f32 = 0.306
+    m.st = finish(0x5C3A29u32, 7i32, 0.7, 0.0, 0.48)
+    m.xf = z_XP0
+    mb_box(mut m, mut out, v(z_sx, z_hw, 0.0), v(z_bw, z_bt, (z_hw + z_bt)), 0i32)
+    mb_box(mut m, mut out, v(z_sx, (-(z_hw)), 0.0), v(z_bw, z_bt, (z_hw + z_bt)), 0i32)
+    mb_box(mut m, mut out, v(z_sx, 0.0, z_hw), v(z_bw, (z_hw + z_bt), z_bt), 0i32)
+    mb_box(mut m, mut out, v(z_sx, 0.0, (-(z_hw))), v(z_bw, (z_hw + z_bt), z_bt), 0i32)
+    mb_box(mut m, mut out, v(z_sx, 0.08, (z_hw + 0.016)), v(0.014, 0.018, 0.016), 0i32)
+    mb_box(mut m, mut out, v(z_sx, 0.04, (z_hw + 0.016)), v(0.014, 0.018, 0.016), 0i32)
+    m.st = finish(0x463126u32, 7i32, 0.65, 0.0, 0.58)
+    mb_cyl(mut m, mut out, v(z_sx, 0.012, (z_hw + 0.02)), v(z_sx, 0.108, (z_hw + 0.02)), 0.006, 0.006, 8i32, true)
+    let z_p1Yaw: f32 = draw(mut rng, -0.065, 0.065, fused)
+    let z_p1Pitch: f32 = draw(mut rng, -0.014, 0.014, fused)
+    let z_p1Roll: f32 = draw(mut rng, -0.036, 0.036, fused)
+    let z_p1Z: f32 = ((if gridlock.rng_chance(mut rng, 0.5) { 1.0 } else { -1.0 }) * draw(mut rng, 0.026, 0.056, fused))
+    let z_p1Y: f32 = ((-(f_dsChimneyFallen_minCornerY2(fused, 0.312, 0.3, 0.3, z_p1Yaw, z_p1Pitch, z_p1Roll))) - 0.006)
+    let z_XP1: Transform = compose(compose(compose(compose(z_X0, trans(v(0.082, z_p1Y, z_p1Z)), fused), gen_rot_axis_dsChimneyFallen(v(0.0, 1.0, 0.0), z_p1Yaw), fused), gen_rot_axis_dsChimneyFallen(v(0.0, 0.0, 1.0), z_p1Pitch), fused), gen_rot_axis_dsChimneyFallen(v(1.0, 0.0, 0.0), z_p1Roll), fused)
+    for z_c in 0i32..8i32 {
+        f_dsChimneyFallen_emitCourse8(fused, mut rng, z_BH, z_WALL_C, z_WALL_HALF, z_sootPal, z_brickPal, mut m, mut out, z_mortarPal, z_JNT, z_XP1, mad((z_c.to_f32() + 0.5), z_PITCH, -0.312, fused), (z_c + 11i32), (if (z_c == 0i32) { -1i32 } else { (if (z_c == 7i32) { 1i32 } else { 0i32 }) }), 0.25)
+    }
+    f_dsChimneyFallen_emitMortarCore9(fused, mut m, mut out, z_mortarPal, mut rng, z_XP1, -0.234, 0.234)
+    f_dsChimneyFallen_emitClumps10(fused, mut rng, z_WALL_C, mut m, mut out, z_mortarPal, z_XP1, -0.24, -1.0, 4i32)
+    f_dsChimneyFallen_emitClumps10(fused, mut rng, z_WALL_C, mut m, mut out, z_mortarPal, z_XP1, 0.24, 1.0, 4i32)
+    f_dsChimneyFallen_emitFlue11(fused, mut rng, mut m, mut out, z_mortarPal, z_XP1, -0.326, 0.326, true, true, false)
+    let z_p2Yaw: f32 = draw(mut rng, -0.048, 0.048, fused)
+    let z_p2Pitch: f32 = 0.036
+    let z_p2Roll: f32 = draw(mut rng, -0.025, 0.025, fused)
+    let z_p2Z: f32 = draw(mut rng, -0.035, 0.035, fused)
+    let z_p2Y: f32 = ((-(f_dsChimneyFallen_minCornerY2(fused, 0.226, 0.32, 0.32, z_p2Yaw, z_p2Pitch, z_p2Roll))) - 0.006)
+    let z_XP2: Transform = compose(compose(compose(compose(z_X0, trans(v(0.79, z_p2Y, z_p2Z)), fused), gen_rot_axis_dsChimneyFallen(v(0.0, 1.0, 0.0), z_p2Yaw), fused), gen_rot_axis_dsChimneyFallen(v(0.0, 0.0, 1.0), z_p2Pitch), fused), gen_rot_axis_dsChimneyFallen(v(1.0, 0.0, 0.0), z_p2Roll), fused)
+    for z_c in 0i32..6i32 {
+        f_dsChimneyFallen_emitCourse8(fused, mut rng, z_BH, z_WALL_C, z_WALL_HALF, z_sootPal, z_brickPal, mut m, mut out, z_mortarPal, z_JNT, z_XP2, mad((z_c.to_f32() + 0.5), z_PITCH, -0.31, fused), (z_c + 20i32), (if (z_c == 0i32) { -1i32 } else { 0i32 }), 0.45)
+    }
+    f_dsChimneyFallen_emitMortarCore9(fused, mut m, mut out, z_mortarPal, mut rng, z_XP2, -0.232, 0.158)
+    f_dsChimneyFallen_emitClumps10(fused, mut rng, z_WALL_C, mut m, mut out, z_mortarPal, z_XP2, -0.238, -1.0, 5i32)
+    let z_cx: f32 = 0.192
+    let z_hx: f32 = 0.034
+    let z_o: f32 = 0.32
+    let z_in: f32 = 0.165
+    let z_t: f32 = ((z_o - z_in) * 0.5)
+    let z_wc: f32 = ((z_o + z_in) * 0.5)
+    m.st = finish(0x88837Au32, 14i32, 0.87, 0.0, 0.0)
+    m.xf = compose(z_XP2, trans(v(z_cx, z_wc, 0.0)), fused)
+    f_dsChimneyFallen_chBox5(fused, mut m, mut out, z_hx, z_t, z_o, 0.01)
+    m.xf = compose(z_XP2, trans(v(z_cx, (-(z_wc)), 0.0)), fused)
+    f_dsChimneyFallen_chBox5(fused, mut m, mut out, z_hx, z_t, z_o, 0.01)
+    m.xf = compose(z_XP2, trans(v(z_cx, 0.0, z_wc)), fused)
+    f_dsChimneyFallen_chBox5(fused, mut m, mut out, z_hx, z_in, z_t, 0.01)
+    m.xf = compose(z_XP2, trans(v(z_cx, 0.0, (-(z_wc)))), fused)
+    f_dsChimneyFallen_chBox5(fused, mut m, mut out, z_hx, z_in, z_t, 0.01)
+    m.st = finish(0x69625Bu32, 26i32, 0.91, 0.0, 0.0)
+    m.xf = z_XP2
+    mb_cyl(mut m, mut out, v(0.224, 0.0, 0.0), v(0.272, 0.0, 0.0), 0.212, 0.143, 16i32, false)
+    f_dsChimneyFallen_emitFlue11(fused, mut rng, mut m, mut out, z_mortarPal, z_XP2, -0.324, 0.308, true, false, true)
+    let z_used: [V3; 24] = [zero(); 24]
+    let _len_z_used: u64 = 0u64
+    let z_stSide: f32 = (if gridlock.rng_chance(mut rng, 0.5) { 1.0 } else { -1.0 })
+    let z_stX: f32 = (0.45 + draw(mut rng, -0.08, 0.08, fused))
+    let z_stZ: f32 = (z_stSide * draw(mut rng, 0.52, 0.64, fused))
+    let z_stYaw: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    f_dsChimneyFallen_drawLooseBrick13(fused, mut rng, z_X0, z_sootPal, z_brickPal, mut m, mut out, z_mortarPal, z_stX, z_stZ, -1.0, z_stYaw, 0.0, 0.0, false, true)
+    let _eval_30: f32 = (z_stX + draw(mut rng, -0.025, 0.025, fused))
+    let _eval_31: f32 = (z_stZ + draw(mut rng, -0.02, 0.02, fused))
+    let _eval_32: f32 = (z_stYaw + draw(mut rng, -0.65, 0.65, fused))
+    f_dsChimneyFallen_drawLooseBrick13(fused, mut rng, z_X0, z_sootPal, z_brickPal, mut m, mut out, z_mortarPal, _eval_30, _eval_31, 0.061, _eval_32, 0.0, 0.0, true, true)
+    z_used[_len_z_used] = v(z_stX, z_stZ, 0.0)
+    _len_z_used = (_len_z_used + 1u64)
+    let z_lnSide: f32 = (-(z_stSide))
+    let z_lnLX: f32 = draw(mut rng, -0.18, 0.18, fused)
+    let z_wallPt: V3 = add(z_p0Pos, f_dsChimneyFallen_rotYPR1(fused, v(z_lnLX, 0.0, (z_lnSide * 0.3)), z_p0Yaw, z_p0Pitch, z_p0Roll))
+    let z_lnPitch: f32 = 0.62
+    let z_lnOff: f32 = mad(0.116, Geometry.cos(z_lnPitch), (-((0.033 * Geometry.sin(z_lnPitch)))), fused)
+    let z_lnYaw: f32 = ((if (z_lnSide > 0.0) { (3.14159265358979f32 * 0.5) } else { (-3.14159265358979f32 * 0.5) }) + z_p0Yaw)
+    let z_lnX: f32 = mad(Geometry.sin(z_p0Yaw), (z_lnSide * z_lnOff), z_wallPt.x, fused)
+    let z_lnZ: f32 = mad(Geometry.cos(z_p0Yaw), (z_lnSide * z_lnOff), z_wallPt.z, fused)
+    f_dsChimneyFallen_drawLooseBrick13(fused, mut rng, z_X0, z_sootPal, z_brickPal, mut m, mut out, z_mortarPal, z_lnX, z_lnZ, -1.0, z_lnYaw, z_lnPitch, 0.0, false, true)
+    z_used[_len_z_used] = v(z_lnX, z_lnZ, 0.0)
+    _len_z_used = (_len_z_used + 1u64)
+    for z_i in 0i32..22i32 {
+        let z_px: f32 = 0.0
+        let z_pz: f32 = 0.0
+        let z_ok: bool = false
+        for z_tries in 0i32..24i32 {
+            let z_s: f32 = (if gridlock.rng_chance(mut rng, 0.5) { 1.0 } else { -1.0 })
+            if (z_i < 7i32) {
+                z_px = draw(mut rng, -0.56, 0.02, fused)
+                z_pz = (z_s * draw(mut rng, 0.46, 0.96, fused))
+            } else if (z_i < 14i32) {
+                z_px = draw(mut rng, 0.18, 0.76, fused)
+                z_pz = (z_s * draw(mut rng, 0.46, 0.98, fused))
+            } else if (z_i < 18i32) {
+                z_px = ((if (z_i < 16i32) { -1.0 } else { 1.0 }) * draw(mut rng, 1.24, 1.5, fused))
+                z_pz = draw(mut rng, -0.58, 0.58, fused)
+            } else {
+                z_px = draw(mut rng, -0.98, 0.95, fused)
+                z_pz = (z_s * draw(mut rng, 0.58, 1.16, fused))
+            }
+            if f_dsChimneyFallen_canPlace12(fused, z_used, _len_z_used, z_px, z_pz, 0.22) {
+                z_ok = true
+                break
+            }
+        }
+        if (!(z_ok)) {
+            let z_s: f32 = (if ((z_i & 1i32) != 0i32) { 1.0 } else { -1.0 })
+            z_px = mad(((z_i / 2i32)).to_f32(), 0.22, -1.1, fused)
+            z_pz = (z_s * mad(((z_i % 3i32)).to_f32(), 0.14, 0.98, fused))
+        }
+        z_used[_len_z_used] = v(z_px, z_pz, 0.0)
+        _len_z_used = (_len_z_used + 1u64)
+        let z_broken: bool = ((z_i % 3i32) == 1i32)
+        let z_roll: f32 = (if ((z_i % 5i32) == 0i32) { (if gridlock.rng_chance(mut rng, 0.5) { 1.57 } else { -1.57 }) } else { 0.0 })
+        let _eval_33: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let _eval_34: f32 = draw(mut rng, -0.02, 0.02, fused)
+        f_dsChimneyFallen_drawLooseBrick13(fused, mut rng, z_X0, z_sootPal, z_brickPal, mut m, mut out, z_mortarPal, z_px, z_pz, -1.0, _eval_33, _eval_34, z_roll, z_broken, ((!(z_broken)) || (z_i < 12i32)))
+    }
+    for z_i in 0i32..18i32 {
+        let z_x: f32 = (if (z_i < 7i32) { draw(mut rng, -0.46, -0.1, fused) } else { (if (z_i < 14i32) { draw(mut rng, 0.28, 0.62, fused) } else { (if (z_i < 16i32) { draw(mut rng, -1.26, -1.05, fused) } else { draw(mut rng, 1.04, 1.28, fused) }) }) })
+        let z_z: f32 = (if (z_i < 14i32) { ((if gridlock.rng_chance(mut rng, 0.5) { 1.0 } else { -1.0 }) * draw(mut rng, 0.32, 0.72, fused)) } else { draw(mut rng, -0.42, 0.42, fused) })
+        let z_hx: f32 = draw(mut rng, 0.014, 0.036, fused)
+        let z_hy: f32 = draw(mut rng, 0.009, 0.022, fused)
+        let z_hz: f32 = draw(mut rng, 0.014, 0.034, fused)
+        let z_yaw: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_pit: f32 = draw(mut rng, -0.25, 0.25, fused)
+        let z_rol: f32 = draw(mut rng, -0.25, 0.25, fused)
+        let z_y: f32 = ((-(f_dsChimneyFallen_minCornerY2(fused, z_hx, z_hy, z_hz, z_yaw, z_pit, z_rol))) - 0.002)
+        if gridlock.rng_chance(mut rng, 0.35) {
+            f_dsChimneyFallen_setBrick6(fused, mut rng, z_sootPal, z_brickPal, mut m, mut out, 0.15)
+        } else {
+            let _eval_35: bool = gridlock.rng_chance(mut rng, 0.3)
+            f_dsChimneyFallen_setMortar7(fused, mut m, mut out, z_mortarPal, mut rng, _eval_35)
+        }
+        m.xf = compose(compose(compose(compose(z_X0, trans(v(z_x, z_y, z_z)), fused), gen_rot_axis_dsChimneyFallen(v(0.0, 1.0, 0.0), z_yaw), fused), gen_rot_axis_dsChimneyFallen(v(0.0, 0.0, 1.0), z_pit), fused), gen_rot_axis_dsChimneyFallen(v(1.0, 0.0, 0.0), z_rol), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hx, z_hy, z_hz), 0i32)
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsChimneyFallen")
+pub fn grid_placed_dsChimneyFallen(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsChimneyFallen(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

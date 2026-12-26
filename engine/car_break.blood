@@ -1,0 +1,132 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct CarDamage {
+    broken: u32, loose: u32, stars: u32
+}
+
+// Each star occupies ten bits. Zero is reserved for an empty slot.
+// The ray overload supplies body-space z and y instead of normalized UVs.
+@export("grid_car_glass")
+pub fn car_glass(mut damage: CarDamage, pane: CarPartBox, a: f32, b: f32, local: bool) -> bool {
+    let windscreen = 1u32 << PART_WINDSCREEN.to_u32()
+    if !pane.present || (damage.broken & windscreen) != 0 { return false }
+    for slot in 0u64..3u64 {
+        let shift = slot.to_u32() * 10u32
+        if ((damage.stars >> shift) & 1023u32) != 0 { continue }
+        let u = a
+        let v = b
+        if local {
+            u = ((a - pane.centre.z) / maxf(pane.half.z,0.1)).fma(0.5,0.5)
+            v = ((b - pane.centre.y) / maxf(pane.half.y,0.1)).fma(0.5,0.5)
+        }
+        // lroundf on the positive, already rounded products.
+        let x = (clamp(u,0.04,0.96) * 31.0 + 0.5).to_u32()
+        let y = (clamp(v,0.06,0.94) * 30.0 + 0.5).to_u32()
+        damage.stars |= (1u32 + x + 32u32 * y) << shift
+        damage.loose |= windscreen
+        return true
+    }
+    false
+}
+
+@derive(Copy) @repr(C) pub struct CarBreakInput {
+    velocity: DynamicsVec, spin: DynamicsVec, arm: DynamicsVec, kick: DynamicsVec
+    mesh_centre: DynamicsVec, mesh_half: DynamicsVec
+    timer: f32, car: bool, wrecked: bool
+}
+
+@repr(C) pub struct CarBreakEffects {
+    groups: i32 = 0, shards: i32 = 0, spread: f32 = 0.0
+    shard_velocity: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    volume: f32 = 0.0, pitch: f32 = 0.0, sound_seed: u32 = 0, cooldown: f32 = 0.0
+    debris: bool = false, housing: bool = false, advance: f32 = 0.0
+    centre: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    half: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    mass: f32 = 0.0
+    velocity: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    spin: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+}
+
+priv fn break_spin(mut g: Rng, scale: f32) -> DynamicsVec needs { Math } {
+    let d = rng_dir(mut g)
+    dyn_mul(part_point(d.x,d.y,d.z),scale)
+}
+
+// The host supplies the lever arm at the dented point. The mesh bounds
+// only affect detached metal, never the point used to transfer momentum.
+@export("grid_car_break")
+pub fn car_break(mut damage: CarDamage, mut g: Rng, part: u64, shape: CarPartBox,
+                 hit: CarBreakInput) -> CarBreakEffects needs { Math } {
+    let fx = CarBreakEffects {}
+    if part >= PART_COUNT || !shape.present { return fx }
+    let bit = 1u32 << part.to_u32()
+    if (damage.broken & bit) != 0 { return fx }
+    damage.broken |= bit
+    damage.loose = damage.loose & (bit ^ 0xFFFFFFFFu32)
+    let speed = dyn_add(hit.velocity,contact_cross(hit.spin,hit.arm))
+    let glass = part >= PART_WINDSCREEN && part < PART_WHEEL
+    let lamp = part >= PART_LAMP
+    if glass || lamp {
+        fx.groups = if glass { 3 } else { 1 }
+        fx.shards = if glass { 16 } else { 14 }
+        if glass { fx.spread = shape.half.z * 0.6 }
+        fx.shard_velocity = dyn_add(speed,dyn_mul(hit.kick,if glass { 0.5 } else { 0.4 }))
+        if hit.timer <= 0.0 {
+            fx.volume = if glass { 0.8 } else { 0.35 }
+            fx.pitch = if glass { rng_range(mut g,0.92,1.1) } else { 1.35 }
+            fx.sound_seed = g.s
+            fx.cooldown = 0.12
+        }
+        // The housing draws its spin after the sound, even when silenced.
+        if lamp && hit.car && !hit.wrecked && contact_length(hit.kick) > 2.0 {
+            fx.debris = true
+            fx.housing = true
+            fx.advance = 0.1
+            fx.half = part_point(0.12,0.10,0.21)
+            fx.mass = 3.0
+            fx.velocity = dyn_add(speed,dyn_mul(hit.kick,0.6))
+            fx.spin = break_spin(mut g,5.0)
+        }
+        return fx
+    }
+    fx.debris = true
+    fx.centre = shape.centre
+    fx.half = shape.half
+    let h = hit.mesh_half
+    if h.x > 0.0 {
+        fx.centre = hit.mesh_centre
+        fx.half = part_point(maxf(h.x,0.03),maxf(h.y,0.03),maxf(h.z,0.03))
+    }
+    fx.mass = shape.mass
+    fx.velocity = dyn_add(speed,hit.kick)
+    fx.spin = dyn_add(hit.spin,break_spin(mut g,2.0 + contact_length(hit.kick)))
+    fx
+}
+
+test "car break keeps the first free star slot and ignores a missing pane" {
+    let damage = CarDamage { broken: 0, loose: 2, stars: 1048577 }
+    let point = part_point(0.0,0.5,0.0)
+    let pane = part_box(point,point,0.0,false)
+    assert !car_glass(mut damage,pane,0.0,0.5,true)
+    assert damage.stars == 1048577 && damage.loose == 2
+    pane.present = true
+    assert car_glass(mut damage,pane,0.0,0.5,true)
+    assert damage.stars == 1048577 + 497 * 1024 && damage.loose == 258
+    assert !car_glass(mut damage,pane,0.5,0.5,false)
+}
+
+test "car break keeps a silent pane out of the random sequence" {
+    provide { Math } {
+        let damage = CarDamage { broken: 0, loose: 257, stars: 1 }
+        let zero = part_point(0.0,0.0,0.0)
+        let hit = CarBreakInput { velocity: zero, spin: zero, arm: zero, kick: zero,
+                                  mesh_centre: zero, mesh_half: zero, timer: 0.01, car: true, wrecked: false }
+        let pane = part_box(zero,zero,0.0,true)
+        let g = Rng { s: 606 }
+        let first = car_break(mut damage,mut g,PART_WINDSCREEN,pane,hit)
+        assert first.groups == 3 && first.shards == 16 && first.volume == 0.0
+        assert damage.broken == 256 && damage.loose == 1 && damage.stars == 1
+        let again = car_break(mut damage,mut g,PART_WINDSCREEN,pane,hit)
+        assert again.groups == 0 && !again.debris && g.s == 606
+    }
+}

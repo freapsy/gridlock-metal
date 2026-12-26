@@ -1,0 +1,229 @@
+namespace gridlock
+
+// Body axes: forward, up and right. All accelerations are per unit mass.
+@derive(Copy) @repr(C) pub struct CraftVec { x: f32 = 0.0, y: f32 = 0.0, z: f32 = 0.0 }
+@derive(Copy) @repr(C) pub struct CraftMotion {
+    accel: CraftVec = CraftVec {}
+    angular: CraftVec = CraftVec {}
+    throttle: f32 = 0.0
+    rotor: f32 = 0.0
+    spin: f32 = 0.0
+    power: f32 = 0.0
+}
+@repr(C) pub struct CraftFrame {
+    kind: i32 = 0
+    alive: bool = false
+    wreck: bool = false
+    airborne: bool = false
+    submerged: bool = false
+    health: f32 = 1.0
+    altitude: f32 = 0.0
+    wet: f32 = 0.0
+    speed: f32 = 0.0
+    side: f32 = 0.0
+    pitch: f32 = 0.0
+    roll: f32 = 0.0
+    stick: f32 = 0.0
+    bank: f32 = 0.0
+    yaw: f32 = 0.0
+    lift: f32 = 0.0
+    heading: f32 = 0.0
+    home: CraftVec = CraftVec {}
+    forward: CraftVec = CraftVec { x: 1.0 }
+    up: CraftVec = CraftVec { y: 1.0 }
+    right: CraftVec = CraftVec { z: 1.0 }
+    velocity: CraftVec = CraftVec {}
+    omega: CraftVec = CraftVec {}
+}
+
+priv fn craft_abs(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+priv fn craft_sat(x: f32) -> f32 { clamp(x, 0.0, 1.0) }
+priv fn craft_damp(x: f32, target: f32, k: f32, dt: f32) -> f32 needs { Math } {
+    (x - target).fma(Math.exp(-k * dt), target)
+}
+priv fn craft_add(a: CraftVec, b: CraftVec) -> CraftVec {
+    CraftVec { x:a.x+b.x, y:a.y+b.y, z:a.z+b.z }
+}
+priv fn craft_sub(a: CraftVec, b: CraftVec) -> CraftVec {
+    CraftVec { x:a.x-b.x, y:a.y-b.y, z:a.z-b.z }
+}
+priv fn craft_scale(a: CraftVec, k: f32) -> CraftVec {
+    CraftVec { x:a.x*k, y:a.y*k, z:a.z*k }
+}
+priv fn craft_dot(a: CraftVec, b: CraftVec) -> f32 {
+    a.z.fma(b.z, a.x.fma(b.x, a.y*b.y))
+}
+priv fn craft_cross(a: CraftVec, b: CraftVec) -> CraftVec {
+    CraftVec { x:a.y.fma(b.z,-a.z*b.y), y:a.z.fma(b.x,-a.x*b.z), z:a.x.fma(b.y,-a.y*b.x) }
+}
+priv fn craft_flat(a: CraftVec) -> CraftVec { CraftVec { x:a.x, z:a.z } }
+priv fn craft_len(a: CraftVec) -> f32 needs { Math } { Math.sqrt(craft_dot(a,a)) }
+priv fn craft_unit(a: CraftVec) -> CraftVec needs { Math } {
+    let n = craft_len(a)
+    if n > 0.00000001 { craft_scale(a,1.0/n) } else { CraftVec { y:1.0 } }
+}
+
+priv fn craft_boat(s: CraftFrame, mut m: CraftMotion, dt: f32) needs { Math } {
+    let up = CraftVec { y:1.0 }
+    if !s.alive && !s.wreck && craft_len(craft_flat(s.home)) < 6.0 {
+        m.accel = craft_add(m.accel,craft_sub(craft_scale(craft_flat(s.home),0.9),craft_scale(craft_flat(s.velocity),0.6)))
+        m.angular.y += Math.sin(Math.atan2(s.forward.z,s.forward.x)-s.heading).fma(1.2,-s.omega.y*0.8)
+    }
+    let ski = s.kind == 0
+    let thrust = if ski { 9.5f32 } else { 7.0f32 }
+    let top = if ski { 25.0f32 } else { 29.0f32 }
+    let plane = craft_sat((craft_abs(s.speed)-4.0)/12.0)
+    m.throttle = craft_damp(m.throttle, if s.alive { s.lift } else { 0.0 }, 3.5, dt)
+    if s.wet > 0.2 {
+        let f = craft_unit(craft_flat(s.forward))
+        let gas = if m.throttle >= 0.0 { m.throttle } else { m.throttle*0.45 }
+        m.accel = craft_add(m.accel,craft_scale(f,thrust*gas*std.f32.min(1.0,s.wet*1.4)))
+        m.accel.y += std.f32.min(4.4,s.speed*s.speed*0.011)*s.wet
+        let rudder = std.f32.max(craft_sat(craft_abs(s.speed)/5.0),0.35*craft_abs(m.throttle))
+        let rate = s.yaw*(if ski { 1.45f32 } else { 1.0f32 })*time_mix(1.0,0.72,plane)*rudder*(if s.speed < -0.5 { -1.0f32 } else { 1.0f32 })
+        m.angular.y += (-rate-s.omega.y)*4.5*s.wet
+        let lean = s.yaw*(if ski { 0.52f32 } else { 0.34f32 })*plane
+        let bank = (lean-s.roll).fma(16.0,-craft_dot(s.omega,s.forward)*4.5)*s.wet
+        m.angular = craft_add(m.angular,craft_scale(s.forward,bank))
+        let trim = (m.throttle*0.10).fma(1.0-plane,0.045*plane)-s.pitch
+        let pitch = (trim*5.0).fma(s.wet,-craft_dot(s.omega,s.right)*2.2*s.wet)
+        m.angular = craft_add(m.angular,craft_scale(s.right,pitch))
+        let drag = craft_add(craft_scale(s.right,s.side*time_mix(1.6,2.6,plane)*s.wet),craft_scale(f,s.speed*thrust/top*s.wet))
+        m.accel = craft_sub(m.accel,craft_add(drag,craft_scale(f,s.speed*(1.0-plane)*0.25*s.wet)))
+    }
+    if s.up.y < 0.4 && s.wet > 0.0 { m.angular = craft_add(m.angular,craft_scale(craft_cross(s.up,up),7.0)) }
+    m.accel = craft_sub(m.accel,craft_scale(s.velocity,0.02))
+    m.rotor = craft_damp(m.rotor,if s.alive { craft_abs(m.throttle).fma(0.75,0.25) } else { 0.0 },4.0,dt)
+}
+
+priv fn craft_heli(s: CraftFrame, mut m: CraftMotion, dt: f32) needs { Math } {
+    let delta = if s.alive && !s.submerged { dt/3.2 } else { -dt/7.0 }
+    m.rotor = if s.wreck { 0.0 } else { clamp(m.rotor+delta,0.0,1.0) }
+    m.spin = Math.modulo((m.rotor*34.0).fma(dt,m.spin),6.28318530717959)
+    let p = m.rotor*m.rotor
+    m.power = p
+    if p <= 0.02 || s.wreck { return }
+    let damaged = s.health < 0.22
+    let vf = craft_dot(s.velocity,craft_unit(craft_flat(s.forward)))
+    let vs = craft_dot(s.velocity,craft_unit(craft_flat(s.right)))
+    let tp = if !s.airborne { 0.0f32 } else if craft_abs(s.stick) > 0.06 { -s.stick*0.40 } else { clamp(vf*0.030,-0.20,0.24) }
+    let tr = if !s.airborne { 0.0f32 } else if craft_abs(s.bank) > 0.06 { s.bank*0.46 } else { clamp(-vs*0.035,-0.24,0.24) }
+    let ty = if s.airborne { s.yaw.fma(1.35,s.bank*craft_sat(vf/24.0)*0.60) } else { s.yaw*0.15 }
+    let pitch = (tp-s.pitch).fma(8.0,-craft_dot(s.omega,s.right)*4.6)*p
+    let bank = (tr-s.roll).fma(8.0,-craft_dot(s.omega,s.forward)*4.6)*p
+    m.angular = craft_add(m.angular,craft_add(craft_scale(s.right,pitch),craft_scale(s.forward,bank)))
+    let spin = craft_dot(s.omega,s.up)
+    m.angular = craft_add(m.angular,craft_scale(s.up,(-ty-spin)*3.4*p*(if damaged { 0.0f32 } else { 1.0f32 })))
+    if damaged { m.angular = craft_add(m.angular,craft_sub(craft_scale(s.up,4.5*p),craft_scale(s.up,spin*0.8))) }
+    let lift = s.lift*(if s.lift > 0.0 { 9.0f32 } else { 7.5f32 })
+    let climb = lift.fma(smooth(330.0,290.0,s.altitude),if damaged { -5.0 } else { 0.0 })-(if s.alive { 0.0f32 } else { 6.0f32 })
+    let want = if s.airborne || s.lift > 0.05 { (climb-s.velocity.y).fma(1.7,9.81) } else { 4.0f32 }
+    let force = clamp(want/std.f32.max(0.72,s.up.y),0.0,19.0)*(if p > 0.9 { 1.0f32 } else { p*0.92 })
+    m.accel = craft_add(m.accel,craft_scale(s.up,force))
+}
+
+priv fn craft_plane(s: CraftFrame, mut m: CraftMotion, dt: f32) needs { Math } {
+    let jet = s.kind == 4
+    m.throttle = if s.alive { clamp((s.lift*dt).fma(if s.lift > 0.0 { 0.75 } else { 1.1 },m.throttle),0.0,1.0) } else { 0.0 }
+    m.rotor = craft_damp(m.rotor,if s.alive { m.throttle.fma(0.78,0.22) } else { 0.0 },if s.alive { 2.2 } else { 0.7 },dt)
+    m.spin = Math.modulo((m.rotor*60.0).fma(dt,m.spin),6.28318530717959)
+    if !s.wreck {
+        let u = std.f32.max(0.0,s.speed)
+        let speed = craft_len(s.velocity)
+        let alpha = if speed > 3.0 { Math.atan2(-craft_dot(s.velocity,s.up),std.f32.max(1.0,s.speed)) } else { 0.0f32 }
+        let eff = craft_sat(u/30.0)
+        let authority = std.f32.max(eff,0.05)
+        let stall = smooth(0.30,0.46,craft_abs(alpha))
+        let cl = clamp(alpha.fma(4.4,0.34),-1.1,1.62)*stall.fma(-0.72,1.0)
+        let square = if jet { std.f32.min(u*u,1500.0) } else { u*u }
+        let q = 0.0142f32*(s.side*s.side).fma(0.2,square)
+        let drag = q*stall.fma(0.55,(0.052f32*cl).fma(cl,0.034))
+        let top = if jet { 105.0f32 } else { 92.0f32 }
+        let thrust = (if jet { 15.0f32 } else { 6.4f32 })*m.rotor*m.throttle*std.f32.max(0.0,1.0-u/top)
+        let wing = craft_sub(craft_scale(s.up,std.f32.min(34.0,q*cl)),craft_scale(s.forward,drag))
+        m.accel = craft_add(m.accel,craft_add(wing,craft_scale(s.forward,thrust)))
+        m.accel = craft_sub(m.accel,craft_scale(s.right,s.side*eff.fma(1.1,0.35)))
+        let rate = eff*stall.fma(-0.55,1.0)
+        let idle = if craft_abs(s.bank) < 0.06 && s.airborne { clamp(-s.roll,-0.6,0.6)*0.9 } else { 0.0f32 }
+        let bank = ((s.bank*1.9).fma(rate,idle*eff)-craft_dot(s.omega,s.forward))*4.2*authority
+        m.angular = craft_add(m.angular,craft_scale(s.forward,bank))
+        let trim = if s.airborne && craft_abs(s.stick) < 0.06 { clamp(-(s.pitch-alpha*0.5),-0.4,0.4)*0.55 } else { 0.0f32 }
+        let ease = if s.stick < 0.0 { smooth(0.27,0.15,alpha) } else { smooth(-0.24,-0.12,alpha) }
+        let shy = std.f32.max(0.0,alpha-0.25)*2.0
+        let elevator = (-s.stick*1.05*rate).fma(ease,-shy*eff)
+        let pitch = (trim.fma(eff,elevator)-craft_dot(s.omega,s.right))*4.6*authority
+        m.angular = craft_add(m.angular,craft_sub(craft_scale(s.right,pitch),craft_scale(s.right,stall*eff*1.5)))
+        let turn = if !s.airborne {
+            (s.yaw*0.9*craft_sat(u/5.0)).fma(smooth(45.0,14.0,u),s.yaw*0.25*eff)
+        } else {
+            (s.yaw*0.5).fma(eff,Math.sin(clamp(s.roll,-1.3,1.3))*9.81/std.f32.max(20.0,u)*eff)
+        }
+        m.angular.y += (-turn-s.omega.y)*3.0*(if s.airborne { authority } else { 1.0f32 })
+        if speed > 6.0 { m.angular = craft_add(m.angular,craft_scale(craft_cross(s.forward,craft_unit(s.velocity)),1.3*eff)) }
+        if s.airborne {
+            let projected = craft_sub(s.omega,craft_scale(s.forward,craft_dot(s.omega,s.forward)))
+            let nose = craft_scale(craft_cross(s.forward,CraftVec { y:-1.0 }),2.2)
+            m.angular = craft_add(m.angular,craft_scale(craft_sub(nose,craft_scale(projected,1.1)),1.0-craft_sat(u/22.0)))
+        }
+    }
+    m.accel = craft_sub(m.accel,craft_scale(s.velocity,0.006))
+    m.angular = craft_sub(m.angular,craft_scale(s.omega,0.25))
+}
+
+@export("grid_craft_controls")
+pub fn craft_controls(s: CraftFrame, mut m: CraftMotion, dt: f32) needs { Math } {
+    if s.kind < 2 { craft_boat(s,mut m,dt) }
+    else if s.kind == 2 { craft_heli(s,mut m,dt) }
+    else { craft_plane(s,mut m,dt) }
+}
+
+test "wrecked rotor stops while an idle submerged helicopter coasts" {
+    provide { Math } {
+        let frame = CraftFrame { kind:2, alive:true, submerged:true }
+        let m = CraftMotion { rotor:0.5 }
+        craft_controls(frame,mut m,0.7)
+        assert m.rotor > 0.399 && m.rotor < 0.401
+        frame.wreck = true
+        craft_controls(frame,mut m,0.7)
+        assert m.rotor == 0.0 && m.power == 0.0
+    }
+}
+test "aircraft throttle saturates and a disabled plane loses thrust" {
+    provide { Math } {
+        let frame = CraftFrame { kind:4, alive:true, lift:1.0 }
+        let m = CraftMotion { throttle:0.99 }
+        craft_controls(frame,mut m,0.1)
+        assert m.throttle == 1.0
+        frame.alive = false
+        craft_controls(frame,mut m,0.1)
+        assert m.throttle == 0.0
+    }
+}
+
+// Integrate after collision impulses, using the updated velocities and position.
+// The host queries the terrain only once the new horizontal coordinates exist.
+@repr(C) pub struct CraftBody {
+    position: CraftVec = CraftVec {}
+    velocity: CraftVec = CraftVec {}
+    omega: CraftVec = CraftVec {}
+}
+priv fn craft_limit(v: CraftVec, cap: f32) -> CraftVec needs { Math } {
+    let speed = craft_len(v)
+    if speed > cap { craft_scale(v,cap/speed) } else { v }
+}
+@export("grid_craft_integrate")
+pub fn craft_integrate(mut body: CraftBody, accel: CraftVec, angular: CraftVec, dt: f32) needs { Math } {
+    body.velocity = craft_limit(craft_add(body.velocity,craft_scale(accel,dt)),95.0)
+    body.omega = craft_limit(craft_add(body.omega,craft_scale(angular,dt)),7.0)
+    body.position = craft_add(body.position,craft_scale(body.velocity,dt))
+    body.position.x = clamp(body.position.x,-1840.0,1985.0)
+    body.position.z = clamp(body.position.z,-1390.0,1100.0)
+}
+test "craft speed and map limits apply before the terrain query" {
+    provide { Math } {
+        let body = CraftBody { position:CraftVec { x:1984.0, z:-1500.0 }, velocity:CraftVec { x:190.0 } }
+        craft_integrate(mut body,CraftVec {},CraftVec {},1.0)
+        assert body.position.x == 1985.0 && body.position.z == -1390.0
+        assert body.velocity.x == 95.0 && body.omega.y == 0.0
+    }
+}

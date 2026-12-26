@@ -1,0 +1,39 @@
+namespace gridlock
+
+// The host resolves each hit before taking the next radial sample.
+// Traces, reactions and effects can all consume the shared game RNG.
+@export("grid_pellet_direction")
+pub fn pellet_direction(axis: HealthPoint, side: HealthPoint, up: HealthPoint, width: f32,
+                        rotation: f32, index: i32, sample: f32) -> HealthPoint needs { Math } {
+    let i = index.to_f32()
+    let angle = rotation + i*2.39996
+    let radius = width*Math.sqrt((i+sample)/9.0)
+    let offset = health_shift(axis,side,Math.cos(angle)*radius)
+    health_unit(health_shift(offset,up,Math.sin(angle)*radius))
+}
+
+@export("grid_pellet_damage")
+pub fn pellet_damage(damage: f32, distance: f32) -> f32 {
+    damage*mix(1.0,0.22,smooth(9.0,38.0,distance))
+}
+
+test "all nine pellet directions lie in successive rings of a unit cone" {
+    provide { Math } {
+        let f = health_xyz(1.0,0.0,0.0)
+        let s = health_xyz(0.0,0.0,1.0)
+        let u = health_xyz(0.0,1.0,0.0)
+        for i in 0i32..9i32 {
+            let d = pellet_direction(f,s,u,0.03,1.4,i,0.5)
+            let r = 9.0*(d.y*d.y+d.z*d.z)/(d.x*d.x*0.03*0.03)
+            assert d.x > 0.99 && dyn_abs(health_dot(d,d)-1.0) < 0.000001
+            assert dyn_abs(r-i.to_f32()-0.5) < 0.00001
+        }
+    }
+}
+
+test "pellet falloff stays flat outside its transition" {
+    assert pellet_damage(0.17,0.0) == pellet_damage(0.17,9.0)
+    assert pellet_damage(0.17,38.0) == pellet_damage(0.17,60.0)
+    assert pellet_damage(0.17,23.5) > pellet_damage(0.17,38.0)
+    assert pellet_damage(0.17,23.5) < pellet_damage(0.17,9.0)
+}

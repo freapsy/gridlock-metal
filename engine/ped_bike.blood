@@ -1,0 +1,303 @@
+namespace gridlock
+
+// BikeRig owns the visible model. Grip and peg contacts are world points,
+// even while a table or tail whip moves the bike underneath the rider.
+@derive(Copy) @repr(C) pub struct PedBikeFrame {
+    position: DynamicsVec, rider: TrafficQuaternion, body: TrafficQuaternion, bars: TrafficQuaternion
+    grip: [DynamicsVec;2], foot: [DynamicsVec;2]
+    handle: DynamicsVec, hub: DynamicsVec, radius: f32, steer: f32, lean: f32, effort: f32
+    spin: f32, whip: f32, crank: f32, blend: f32, crouch: f32
+    rise: f32, back: f32, tuck: f32, kick: f32, kind: i32, pose: i32, fem: bool
+}
+priv const AIR_BARSPIN: i32 = 11
+priv const AIR_WHIP: i32 = 12
+
+priv fn rider_vec(x: f32, y: f32, z: f32) -> DynamicsVec { DynamicsVec { x, y, z } }
+priv fn rider_at(f: PedBikeFrame, p: DynamicsVec) -> DynamicsVec {
+    dyn_add(f.position,skate_rotate(f.rider,p))
+}
+
+@derive(Copy) priv struct RiderAxes { front: DynamicsVec, up: DynamicsVec, right: DynamicsVec }
+priv fn rider_axes(q: TrafficQuaternion) -> RiderAxes {
+    RiderAxes {
+        front: skate_rotate(q,rider_vec(1.0,0.0,0.0)),
+        up: skate_rotate(q,rider_vec(0.0,1.0,0.0)),
+        right: skate_rotate(q,rider_vec(0.0,0.0,1.0))
+    }
+}
+priv fn rider_dir(r: RiderAxes, v: DynamicsVec) -> DynamicsVec {
+    pose_offset(pose_axes(r.front,v.x,r.up,v.y),r.right,v.z)
+}
+
+@derive(Copy) priv struct RiderSeat { hip: DynamicsVec, back: f32, knee: DynamicsVec, gaze: f32 }
+priv fn rider_seat(x: f32, y: f32, back: f32, knee: DynamicsVec, gaze: f32) -> RiderSeat {
+    RiderSeat { hip:rider_vec(x,y,0.0), back:back, knee:knee, gaze:gaze }
+}
+priv fn rider_mix(a: RiderSeat, b: RiderSeat, t: f32) -> RiderSeat {
+    RiderSeat { hip:pose_mix(a.hip,b.hip,t), back:time_mix(a.back,b.back,t),
+                knee:pose_mix(a.knee,b.knee,t), gaze:time_mix(a.gaze,b.gaze,t) }
+}
+
+// Each model has its own sitting, standing and tucked reference poses.
+priv fn rider_fit(f: PedBikeFrame) -> RiderSeat {
+    let sit = [
+        rider_seat(-0.245,0.905,0.80,rider_vec(0.95,0.30,0.42),-0.05),
+        rider_seat(-0.345,0.770,0.10,rider_vec(0.35,0.90,0.42),0.0),
+        rider_seat(-0.270,0.865,0.16,rider_vec(0.80,0.60,0.20),0.0),
+        rider_seat(-0.225,0.765,0.50,rider_vec(0.95,0.35,0.30),0.0)
+    ]
+    let stand = [
+        rider_seat(-0.200,1.060,0.82,rider_vec(0.95,0.20,0.50),0.0),
+        rider_seat(-0.260,0.930,0.28,rider_vec(0.60,0.70,0.50),0.0),
+        rider_seat(-0.180,1.020,0.40,rider_vec(0.90,0.40,0.30),0.0),
+        rider_seat(-0.170,0.985,0.66,rider_vec(0.95,0.25,0.42),0.0)
+    ]
+    let tucked = [
+        rider_seat(-0.300,0.895,1.20,rider_vec(0.95,0.20,0.30),0.10),
+        rider_seat(-0.340,0.770,0.34,rider_vec(0.40,0.90,0.30),0.0),
+        rider_seat(-0.300,0.865,0.52,rider_vec(0.80,0.60,0.10),0.0),
+        rider_seat(-0.200,0.960,0.95,rider_vec(0.95,0.25,0.30),0.0)
+    ]
+    let i = f.kind.to_u64()
+    let bmx = f.kind == 3
+    let effort = f.effort*(if bmx { 0.30 } else { 0.60 })
+    let p = rider_mix(sit[i],stand[i],dyn_sat(f.rise))
+    p = rider_mix(p,tucked[i],maxf(f.tuck,effort))
+    p.hip.y -= f.crouch*(if bmx { 0.17 } else { 0.06 })
+    p.hip.x -= f.crouch*0.05
+    p.back += f.crouch*(if bmx { 0.30 } else { 0.10 })
+    if f.back > 0.0 {
+        let rear = if bmx { rider_seat(-0.50,0.86,0.62,rider_vec(0.9,0.3,0.4),0.05) }
+                   else { rider_seat(p.hip.x-0.10,p.hip.y+0.06,p.back.fma(0.55,0.12),p.knee,0.10) }
+        p = rider_mix(p,rear,f.back)
+    } else {
+        p.hip.x -= f.back*0.10
+        p.hip.y -= f.back*0.10
+        p.back -= f.back*0.12
+    }
+    p
+}
+
+priv struct RiderPose {
+    hip: DynamicsVec, back: f32, toe: f32
+    knee: [DynamicsVec;2], foot: [DynamicsVec;2], grip: [DynamicsVec;2]
+    on_peg: [bool;2], on_bar: [bool;2]
+}
+priv fn rider_shift(mut p: RiderPose, hip: DynamicsVec, back: f32, t: f32) {
+    p.hip = pose_mix(p.hip,hip,t)
+    p.back = time_mix(p.back,back,t)
+}
+priv fn rider_step(mut p: RiderPose, f: PedBikeFrame, q: u64, foot: DynamicsVec, knee: DynamicsVec, t: f32) {
+    p.foot[q] = pose_mix(p.foot[q],rider_at(f,foot),t)
+    p.knee[q] = pose_mix(p.knee[q],knee,t)
+    if t > 0.30 { p.on_peg[q] = false }
+}
+priv fn rider_release(mut p: RiderPose, f: PedBikeFrame, target: DynamicsVec, t: f32) {
+    for q in 0u64..2u64 {
+        let goal = rider_vec(target.x,target.y,motion_axis(q)*target.z)
+        p.grip[q] = pose_mix(p.grip[q],rider_at(f,goal),t)
+        if t > 0.30 { p.on_bar[q] = false }
+    }
+}
+
+// Spins continue even after the ordinary pose weight has returned to zero.
+priv fn rider_cycle(angle: f32, start: f32, end: f32) -> f32 needs { Math } {
+    let turns = angle/TAU
+    let u = turns-Math.floor(turns)
+    smooth(0.0,start,u)*smooth(1.0,end,u)
+}
+priv fn rider_whip(mut p: RiderPose, f: PedBikeFrame) needs { Math, FpsTrig } {
+    let a = rider_cycle(f.whip,0.14,0.84)
+    rider_shift(mut p,rider_vec(-0.22,1.18,0.0),0.85,a)
+    let half = FpsTrig.pair(-f.crank*0.5)
+    let turn = TrafficQuaternion {x:0.0,y:0.0,z:half.s,w:half.c}
+    for q in 0u64..2u64 {
+        let sign = motion_axis(q)
+        let crank = skate_rotate(turn,rider_vec(sign*f.radius,0.0,0.0))
+        let pedal = dyn_add(dyn_add(crank,f.hub),rider_vec(0.0,0.0,sign*0.135))
+        if q == 0 && f.kind != 3 { pedal = rider_vec(0.0,0.0,0.0) }
+        let goal = if q == 0 { rider_vec(-0.16,0.86,-0.17) } else { rider_vec(-0.10,0.84,0.17) }
+        p.foot[q] = pose_mix(rider_at(f,pedal),rider_at(f,goal),a)
+    }
+}
+
+priv fn rider_trick(mut p: RiderPose, f: PedBikeFrame, w: f32) needs { Math, FpsTrig } {
+    let z = f.pose
+    if z == AIR_BARSPIN {
+        let a = rider_cycle(f.spin,0.16,0.86)
+        p.back -= 0.25*a
+        rider_release(mut p,f,rider_vec(0.08,1.16,0.36),a)
+    } else if z == AIR_WHIP {
+        rider_whip(mut p,f)
+    } else if w <= 0.0 {
+        return
+    } else if z == AIR_SUPERMAN {
+        rider_shift(mut p,rider_vec(-0.62,1.22,0.0),1.42,w)
+        rider_step(mut p,f,0,rider_vec(-1.42,1.30,-0.12),rider_vec(0.0,-1.0,-0.10),w)
+        rider_step(mut p,f,1,rider_vec(-1.38,1.22,0.14),rider_vec(0.0,-1.0,0.10),w)
+        p.toe = -1.20*w
+    } else if z == AIR_CANCAN {
+        let arch = Math.sin(w*PI*0.5)
+        let y = if f.kind == 3 { 1.02f32 } else { 1.06f32 }
+        let lift = if f.kind == 3 { 0.98f32 } else { 1.08f32 }
+        rider_shift(mut p,rider_vec(-0.22,y,0.05),0.42,w)
+        rider_step(mut p,f,0,rider_vec(0.18,lift,arch.fma(0.58,0.05)),rider_vec(0.3,1.0,0.2),w)
+        p.toe = 0.40*w
+    } else if z == AIR_NACNAC {
+        let arch = Math.sin(w*PI*0.5)
+        rider_shift(mut p,rider_vec(-0.20,1.12,-0.06),0.52,w)
+        rider_step(mut p,f,1,rider_vec(-0.86,0.98,-0.44*arch),rider_vec(-0.4,-0.6,0.5),w)
+        p.toe = -0.60*w
+    } else if z == AIR_NOHAND {
+        let hip = if f.kind == 3 { rider_vec(-0.26,0.96,0.0) } else { rider_vec(-0.30,1.0,0.0) }
+        rider_shift(mut p,hip,-0.06,w)
+        rider_release(mut p,f,rider_vec(-0.12,1.62,0.74),w)
+    } else if z == AIR_NOFOOT || z == AIR_HEEL {
+        let heel = z == AIR_HEEL
+        let hip = if heel { rider_vec(-0.30,1.16,0.0) } else { rider_vec(-0.20,1.04,0.0) }
+        rider_shift(mut p,hip,if heel { 0.25 } else { 0.50 },w)
+        for q in 0u64..2u64 {
+            let sign = motion_axis(q)
+            let foot = if heel { rider_vec(0.42,1.24,sign*0.10) } else { rider_vec(-0.05,0.62,sign*0.66) }
+            let knee = if heel { rider_vec(0.2,0.6,sign*1.2) } else { rider_vec(0.5,1.0,sign*0.4) }
+            rider_step(mut p,f,q,foot,knee,w)
+        }
+        if heel { p.toe = 0.70*w }
+    } else if z == AIR_CLIFF || z == AIR_LAZY {
+        let cliff = z == AIR_CLIFF
+        if cliff { rider_shift(mut p,rider_vec(-0.02,1.62,0.0),-0.10,w) }
+        else { rider_shift(mut p,rider_vec(-0.36,0.93,0.0),-1.10,w) }
+        let x = f.handle.x-(if cliff { 0.02f32 } else { 0.10f32 })
+        let y = f.handle.y-(if cliff { 0.05f32 } else { 0.02f32 })
+        for q in 0u64..2u64 {
+            let sign = motion_axis(q)
+            let knee = if cliff { rider_vec(1.0,0.3,sign*0.3) } else { rider_vec(0.0,1.0,sign*0.4) }
+            rider_step(mut p,f,q,rider_vec(x,y,sign*0.20),knee,w)
+        }
+        let hands = if cliff { rider_vec(-0.10,2.62,0.34) } else { rider_vec(-0.86,1.30,0.10) }
+        rider_release(mut p,f,hands,w)
+    }
+}
+
+// At rest the left foot reaches for the road after all other poses.
+priv fn rider_support(mut p: RiderPose, f: PedBikeFrame) {
+    let t = dyn_sat(-f.kick)
+    if t <= 0.0 { return }
+    let bmx = f.kind == 3
+    let offset = if bmx { rider_vec(0.02,0.0,-0.24) } else { rider_vec(-0.06,0.0,-0.36) }
+    let ground = rider_at(f,offset)
+    ground.y = f.position.y+0.01
+    p.foot[0] = pose_mix(p.foot[0],ground,t)
+    if t > 0.50 { p.on_peg[0] = false }
+    p.hip.z -= 0.035*t
+    p.back *= 1.0-0.35*t
+    p.knee[0] = pose_mix(p.knee[0],rider_vec(0.9,0.2,-0.35),t)
+    if f.kind == 0 { p.hip.x += 0.02*t }
+    if bmx { rider_shift(mut p,rider_vec(-0.12,0.82,-0.05),0.30,t) }
+}
+
+priv fn rider_pitch(f: PedBikeFrame, q: u64) -> f32 needs { Math } {
+    if f.kind == 0 { return -0.40 }
+    if f.kind == 1 { return 0.55 }
+    if f.kind == 3 {
+        let phase = if q == 0 { f.crank+PI } else { f.crank }
+        return -0.10-0.20*Math.sin(phase)*(1.0-dyn_sat(f.rise))
+    }
+    0.0
+}
+
+priv fn rider_foot(mut b: PedTakeBody, f: PedBikeFrame, p: RiderPose, q: u64,
+                   rider: RiderAxes, bike: RiderAxes) needs { Math, FpsTrig } {
+    let peg = p.on_peg[q]
+    let axes = if peg { bike } else { rider }
+    let pitch = if peg { rider_pitch(f,q) } else { p.toe }
+    if q == 0 && f.kick < -0.5 { pitch = 0.0 }
+    let tilt = FpsTrig.pair(pitch)
+    let along = pose_axes(axes.front,tilt.c,axes.up,tilt.s)
+    let forward = contact_unit(pose_offset(along,axes.right,motion_axis(q)*0.14))
+    let up = pose_axes(axes.up,tilt.c,axes.front,-tilt.s)
+    let heel = if f.kind == 1 && peg { -0.02f32 } else { -0.075f32 }
+    let ankle = pose_offset(pose_offset(p.foot[q],forward,heel),up,TAKE_ANKLE+0.012)
+    b.ankle[q] = ankle
+    b.toe[q] = pose_offset(ankle,forward,0.15)
+    b.foot_up[q] = up
+}
+
+priv fn rider_hand(mut b: PedTakeBody, f: PedBikeFrame, p: RiderPose, q: u64) needs { Math } {
+    if p.on_bar[q] {
+        let x = if f.kind == 1 { 0.35f32 } else { 0.30f32 }
+        let palm = contact_unit(skate_rotate(f.bars,rider_vec(x,-0.95,0.0)))
+        let offset = skate_rotate(f.bars,rider_vec(0.035,0.0,0.0))
+        b.palm[q] = dyn_mul(palm,0.125)
+        b.hand[q] = dyn_sub(pose_offset(p.grip[q],palm,-0.055),offset)
+    } else {
+        let palm = contact_unit(skate_rotate(f.rider,rider_vec(0.1,0.2,motion_axis(q))))
+        b.palm[q] = dyn_mul(palm,0.08)
+        b.hand[q] = p.grip[q]
+    }
+}
+
+priv fn rider_pose(mut b: PedTakeBody, f: PedBikeFrame) needs { Math, FpsTrig } {
+    let k = f.kind
+    let bmx = k == 3
+    let side = clamp(f.lean/0.90,-1.0,1.0)
+    let hang = if bmx { 0.03f32 } else if k == 0 { 0.13f32 } else { 0.05f32 }
+    let roll = side*(if bmx { -0.18 } else if k == 0 { 0.28 } else { 0.08 })
+    let seat = rider_fit(f)
+    seat.hip.z += side*hang
+    if bmx { seat.hip.z += Math.sin(f.crank)*(1.0-dyn_sat(f.rise))*0.015 }
+    // The head follows the turn before leg or hand tricks alter the back.
+    let look = rider_vec(1.0,seat.gaze-0.10-0.10*seat.back,f.steer*0.55+side*0.30)
+    let left = rider_vec(seat.knee.x,seat.knee.y,-seat.knee.z)
+    let p = RiderPose {
+        hip:seat.hip, back:seat.back, toe:0.0, knee:[left,seat.knee],
+        foot:f.foot, grip:f.grip, on_peg:[true;2], on_bar:[true;2]
+    }
+    let w = smooth(0.0,1.0,f.blend)
+    rider_trick(mut p,f,w)
+    rider_support(mut p,f)
+
+    let rider = rider_axes(f.rider)
+    let bike = rider_axes(f.body)
+    let bend = FpsTrig.pair(p.back)
+    let hip = FpsTrig.pair(p.back*0.55)
+    let cross_up = if f.pose == AIR_XUP { w*0.35 } else { 0.0f32 }
+    b.pelvis = rider_at(f,p.hip)
+    b.spine = rider_dir(rider,contact_unit(rider_vec(bend.s,bend.c,Math.sin(roll))))
+    b.up = contact_unit(rider_dir(rider,rider_vec(hip.s,hip.c,roll*0.5)))
+    b.hipR = rider.right
+    b.shR = contact_unit(pose_offset(rider.right,rider.front,-f.steer*0.30-cross_up))
+    b.look = contact_unit(rider_dir(rider,look))
+    b.width = if f.fem { 0.165 } else { 0.172 }
+    let elbow = if k == 1 { rider_vec(-0.20,-0.75,0.50) }
+                else if k == 2 { rider_vec(-0.35,-0.80,0.45) }
+                else { rider_vec(-0.35,-0.55,0.75) }
+    for q in 0u64..2u64 {
+        b.knee[q] = rider_dir(rider,p.knee[q])
+        b.elbow[q] = rider_dir(rider,rider_vec(elbow.x,elbow.y,motion_axis(q)*elbow.z))
+        rider_foot(mut b,f,p,q,rider,bike)
+        rider_hand(mut b,f,p,q)
+    }
+}
+
+@export("grid_ped_bike")
+pub fn ped_bike(mut k: PedSkeleton, f: PedBikeFrame) needs { Math, FpsTrig } {
+    let zero = rider_vec(0.0,0.0,0.0)
+    let b = PedTakeBody {
+        pelvis:zero, up:zero, hipR:zero, spine:zero, shR:zero,
+        ankle:[zero;2], toe:[zero;2], hand:[zero;2], look:zero,
+        knee:[zero;2], elbow:[zero;2], foot_up:[zero;2], palm:[zero;2],
+        width:0.172, girth:1.0
+    }
+    rider_pose(mut b,f)
+    solve_skeleton(mut k,b)
+}
+
+test "bar turns wrap in either direction" {
+    provide { Math } {
+        assert rider_cycle(0.0,0.16,0.86) == 0.0
+        assert rider_cycle(TAU,0.16,0.86) == 0.0
+        assert rider_cycle(PI,0.16,0.86) == 1.0
+        assert rider_cycle(-PI,0.16,0.86) == 1.0
+    }
+}

@@ -1,0 +1,162 @@
+namespace gridlock
+
+// The host owns all text. These are indices into the context table in
+// Life::chatter, not IDs for individual sentences.
+priv const TALK_WALK: i32 = 0
+priv const TALK_STARE: i32 = 1
+priv const TALK_THANKS: i32 = 2
+priv const TALK_COPS: i32 = 3
+priv const TALK_PHONE: i32 = 4
+priv const TALK_DECK: i32 = 5
+priv const TALK_DISPATCH: i32 = 6
+priv const TALK_VEND: i32 = 7
+priv const TALK_HAIL: i32 = 8
+priv const TALK_BUY: i32 = 9
+priv const TALK_PAPER: i32 = 10
+priv const TALK_LOOK: i32 = 11
+priv const TALK_PIC: i32 = 12
+priv const TALK_DANCE: i32 = 13
+priv const TALK_WATCH: i32 = 14
+priv const TALK_CHAT: i32 = 15
+priv const TALK_DOG: i32 = 16
+priv const TALK_JOG: i32 = 17
+priv const TALK_BRIDGE: i32 = 18
+priv const TALK_TOURIST: i32 = 19
+priv const TALK_RAIN: i32 = 20
+priv const TALK_ROAD: i32 = 21
+priv const TALK_JERSEY: i32 = 22
+priv const TALK_PARK: i32 = 23
+priv const TALK_NIGHT: i32 = 24
+priv const TALK_BIZ: i32 = 25
+
+@derive(Copy) @repr(C) pub struct PedAudience {
+    speed: f32, rain: f32, night: f32, interior: i32
+    in_car: bool, on_foot: bool, boarding: bool
+}
+@derive(Copy) @repr(C) pub struct PedTalker {
+    distance: f32 = 0.0, speed: f32 = 0.0, speaking: f32 = 0.0, pace: f32 = 1.0
+    up: bool = false, upset: bool = false, puppet: bool = false
+    police: bool = false, phone: bool = false, vendor: bool = false, hail: bool = false
+    buying: bool = false, paper: bool = false, photo: bool = false, gawking: bool = false
+    dancing: bool = false, fan: bool = false, companion: bool = false, dog: bool = false
+    jogging: bool = false, tourist: bool = false, bridge: bool = false, crosswalk: bool = false
+    town: bool = false, park: bool = false, business: bool = false
+}
+@repr(C) pub struct PedConversation {
+    wait: f32, slot: i32 = -1, topic: i32 = 0
+}
+
+// Conditions are in priority order. Additional random draws belong only
+// to the companion, weather and night branches that were actually reached.
+priv fn ped_topic(mut r: Rng, s: PedAudience, n: PedTalker) -> i32 {
+    if n.distance < 1.5 && s.speed < 0.3 && !s.in_car && n.speed < 0.3 { return TALK_STARE }
+    if n.distance < 1.8 && s.speed > 0.5 && n.speed > 0.5 && s.on_foot { return TALK_THANKS }
+    if n.police { return TALK_COPS }
+    if n.phone { return TALK_PHONE }
+    if n.vendor {
+        if s.interior == 0 { return TALK_DECK }
+        if s.interior == 1 { return TALK_DISPATCH }
+        return TALK_VEND
+    }
+    if n.hail { return TALK_HAIL }
+    if n.buying { return TALK_BUY }
+    if n.paper { return TALK_PAPER }
+    if n.photo { return if n.gawking { TALK_LOOK } else { TALK_PIC } }
+    if n.dancing { return TALK_DANCE }
+    if n.fan && s.boarding { return TALK_WATCH }
+    if n.gawking { return TALK_LOOK }
+    if n.companion && rng_chance(mut r, 0.75) { return TALK_CHAT }
+    if n.dog { return TALK_DOG }
+    if n.jogging { return TALK_JOG }
+    if n.tourist { return if n.bridge { TALK_BRIDGE } else { TALK_TOURIST } }
+    if s.rain > 0.3 && rng_chance(mut r, 0.5) { return TALK_RAIN }
+    if n.pace == 0.0 && n.crosswalk { return TALK_ROAD }
+    if n.bridge { return TALK_BRIDGE }
+    if n.town { return TALK_JERSEY }
+    if n.park { return TALK_PARK }
+    if s.night > 0.6 && rng_chance(mut r, 0.4) { return TALK_NIGHT }
+    if n.business { return TALK_BIZ }
+    TALK_WALK
+}
+
+@export("grid_ped_chatter")
+pub fn pedestrian_chatter(mut r: Rng, s: PedAudience, people: [PedTalker]) -> PedConversation {
+    let result = PedConversation { wait: rng_range(mut r, 1.6, 4.2) }
+    if people.len() == 0 { return result }
+    let start = rng_i(mut r, people.len().to_i32()).to_u64()
+    for k in 0u64..people.len() {
+        let i = (start + k) % people.len()
+        let n = people[i]
+        if !n.up || n.upset || n.speaking > 0.0 || n.puppet || n.distance > 17.0 { continue }
+        result.slot = i.to_i32()
+        result.topic = ped_topic(mut r, s, n)
+        break
+    }
+    result
+}
+
+@derive(Copy) @repr(C) pub struct PedVoice {
+    listener: f32, speaker: f32, remaining: f32
+}
+@derive(Copy) @repr(C) pub struct PedPhrase {
+    bytes: u32, recent: bool
+}
+@repr(C) pub struct PedSpeech {
+    index: i32 = -1, duration: f32 = 0.0
+}
+
+// A busy group or nine failed draws silence the selected speaker. This
+// does not start a search for another one. Loud reactions may interrupt.
+priv fn ped_choose_line(mut r: Rng, distance: f32, remaining: f32, loud: bool,
+                        voices: [PedVoice], phrases: [PedPhrase]) -> PedSpeech {
+    if (remaining > 0.0 && !loud) || distance > 24.0 || phrases.len() == 0 { return PedSpeech {} }
+    let near = 0i32
+    for i in 0u64..voices.len() {
+        let v = voices[i]
+        if v.remaining <= 0.3 { continue }
+        if v.listener < 22.0 { near += 1 }
+        if !loud && v.speaker < 4.5 { return PedSpeech {} }
+    }
+    let limit = if loud { 6i32 } else { 4i32 }
+    if near >= limit { return PedSpeech {} }
+    for k in 0u64..9u64 {
+        let index = rng_i(mut r, phrases.len().to_i32())
+        let phrase = phrases[index.to_u64()]
+        if !phrase.recent {
+            return PedSpeech { index: index, duration: phrase.bytes.to_f32().fma(0.034, 1.5) }
+        }
+    }
+    PedSpeech {}
+}
+
+@export("grid_ped_speak")
+pub fn pedestrian_speak(mut r: Rng, distance: f32, remaining: f32, loud: bool,
+                        voices: [PedVoice], phrases: [PedPhrase]) -> PedSpeech {
+    ped_choose_line(mut r, distance, remaining, loud, voices, phrases)
+}
+
+test "ped chatter immediate encounters precede all other topics" {
+    let s = PedAudience { speed: 0.0, rain: 1.0, night: 1.0, interior: 0,
+                          in_car: false, on_foot: true, boarding: false }
+    let n = PedTalker { up: true, police: true, vendor: true, companion: true }
+    let r = rng_seed(44)
+    let before = r.s
+    assert ped_topic(mut r, s, n) == TALK_STARE
+    n.distance = 1.5
+    assert ped_topic(mut r, s, n) == TALK_COPS
+    s.speed = 1.0
+    n.speed = 1.0
+    assert ped_topic(mut r, s, n) == TALK_THANKS
+    assert r.s == before
+}
+test "ped chatter blocked voice consumes no draws and history stops after nine" {
+    let r = rng_seed(94)
+    let reference = r
+    let voices = [PedVoice { listener: 12.0, speaker: 1.0, remaining: 0.31 }]
+    let phrases = [PedPhrase { bytes: 14, recent: true }]
+    assert pedestrian_speak(mut r, 10.0, 0.0, false, voices, phrases).index == -1
+    assert r.s == reference.s
+    assert pedestrian_speak(mut r, 10.0, 0.0, true, voices, phrases).index == -1
+    for k in 0u64..9u64 { rng_next(mut reference) }
+    assert r.s == reference.s
+}

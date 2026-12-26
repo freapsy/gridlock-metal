@@ -1,0 +1,317 @@
+namespace mesh
+
+// Generated from yard_kit.h::dsColdFrame
+
+priv fn gen_rot_x_dsColdFrame(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn f_dsColdFrame_nailX0(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, mut rng: gridlock.Rng, z_p: V3) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(z_p), fused), gen_rot_x_dsColdFrame(draw(mut rng, 0.35, 0.75, fused)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0024, 0.0062, 0.0062), 0i32)
+}
+
+priv fn f_dsColdFrame_nailZ1(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, mut rng: gridlock.Rng, z_p: V3) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(z_p), fused), rot_z(draw(mut rng, 0.35, 0.75, fused)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0062, 0.0062, 0.0024), 0i32)
+}
+
+priv fn f_dsColdFrame_leaf2(fused: bool, mut m: Builder, mut out: [Command], z_base: V3, z_dir: V3, z_side: V3, z_L: f32, z_W: f32, z_lift: f32, z_droop: f32) needs { Geometry, Extra } {
+    let z_w0: f32 = (z_W * 0.16)
+    let z_mid: V3 = add(add(z_base, scale(z_dir, (z_L * 0.55))), v(0.0, (z_lift * 0.85), 0.0))
+    let z_tip: V3 = add(add(z_base, scale(z_dir, z_L)), v(0.0, (z_lift - z_droop), 0.0))
+    let z_bL: V3 = sub(z_base, scale(z_side, z_w0))
+    let z_bR: V3 = add(z_base, scale(z_side, z_w0))
+    let z_mL: V3 = sub(z_mid, scale(z_side, z_W))
+    let z_mR: V3 = add(z_mid, scale(z_side, z_W))
+    let z_tL: V3 = sub(z_tip, scale(z_side, (z_W * 0.2)))
+    let z_tR: V3 = add(z_tip, scale(z_side, (z_W * 0.2)))
+    mb_quad(mut m, mut out, z_bL, z_bR, z_mR, z_mL)
+    mb_quad(mut m, mut out, z_mL, z_mR, z_tR, z_tL)
+    mb_quad(mut m, mut out, z_mL, z_mR, z_bR, z_bL)
+    mb_quad(mut m, mut out, z_tL, z_tR, z_mR, z_mL)
+}
+
+priv fn f_dsColdFrame_plant3(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_leafCols: [i32; 5], z_base: V3, z_h: f32, z_nLeaf: i32, z_size: f32, z_ci: i32) needs { Geometry, Extra } {
+    let z_lx: f32 = draw(mut rng, -0.022, 0.022, fused)
+    let z_lz: f32 = draw(mut rng, -0.022, 0.022, fused)
+    let z_p0: V3 = z_base
+    let z_p2: V3 = add(z_base, v(z_lx, z_h, z_lz))
+    m.st = finish(0x7FA458u32, 0i32, draw(mut rng, 0.66, 0.8, fused), 0.0, 0.0)
+    mb_cyl(mut m, mut out, z_p0, z_p2, draw(mut rng, 0.0055, 0.0075, fused), draw(mut rng, 0.003, 0.0045, fused), 5i32, false)
+    let z_az0: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+    for z_k in 0i32..z_nLeaf {
+        let z_t: f32 = (0.3 + ((0.66 * z_k.to_f32()) / ((z_nLeaf - 1i32)).to_f32()))
+        let z_pn: V3 = blend(z_p0, z_p2, z_t)
+        let z_az: f32 = (mad((6.28318530717959f32 / z_nLeaf.to_f32()), z_k.to_f32(), z_az0, fused) + draw(mut rng, -0.22, 0.22, fused))
+        let z_dir: V3 = v(Geometry.cos(z_az), 0.0, Geometry.sin(z_az))
+        let z_side: V3 = v((-(Geometry.sin(z_az))), 0.0, Geometry.cos(z_az))
+        let z_L: f32 = (z_size * draw(mut rng, 0.78, 1.16, fused))
+        m.st = finish((z_leafCols[(((z_ci + z_k) % 5i32)).to_u64()]).to_u32(), 0i32, draw(mut rng, 0.62, 0.82, fused), 0.0, 0.0)
+        f_dsColdFrame_leaf2(fused, mut m, mut out, z_pn, z_dir, z_side, z_L, (z_L * draw(mut rng, 0.25, 0.33, fused)), draw(mut rng, 0.022, 0.048, fused), draw(mut rng, 0.004, 0.028, fused))
+    }
+}
+
+priv fn model_dsColdFrame(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_X0: Transform = m.xf
+    let z_woodCols: [i32; 5] = [8149819i32, 7097392i32, 9004868i32, 7557944i32, 8413247i32]
+    let z_soilCols: [i32; 4] = [3811355i32, 4600354i32, 3154198i32, 4929060i32]
+    let z_leafCols: [i32; 5] = [5016114i32, 6004285i32, 4093225i32, 6925642i32, 4489006i32]
+    let z_tagCols: [i32; 4] = [15327688i32, 14931888i32, 14278852i32, 15392712i32]
+    let z_bandCols: [i32; 4] = [12080443i32, 7113786i32, 13081141i32, 7821966i32]
+    for z_i in 0i32..3i32 {
+        let z_z: f32 = mad(0.76, z_i.to_f32(), -0.76, fused)
+        m.st = finish((z_woodCols[(((z_i + 1i32) % 5i32)).to_u64()]).to_u32(), 8i32, draw(mut rng, 0.78, 0.9, fused), 0.0, 0.0)
+        mb_roundBox(mut m, mut out, v(0.0, 0.021, z_z), v(0.424, 0.021, 0.034), 0.007)
+    }
+    for _j_1 in 0i32..2i32 {
+        let z_i_2: i32 = (-1i32 + (_j_1 * 2i32))
+        m.st = finish((z_woodCols[((if (z_i_2 > 0i32) { 0i32 } else { 3i32 })).to_u64()]).to_u32(), 8i32, draw(mut rng, 0.8, 0.9, fused), 0.0, 0.0)
+        mb_box(mut m, mut out, v((0.424 * z_i_2.to_f32()), 0.057, 0.0), v(0.026, 0.015, 0.8), 0i32)
+        mb_box(mut m, mut out, v(0.0, 0.057, (0.773 * z_i_2.to_f32())), v(0.398, 0.015, 0.026), 0i32)
+    }
+    for z_i_3 in 0i32..5i32 {
+        m.st = finish((z_woodCols[(((z_i_3 + 2i32) % 5i32)).to_u64()]).to_u32(), 8i32, 0.88, 0.0, 0.0)
+        mb_box(mut m, mut out, v(mad(0.159, z_i_3.to_f32(), -0.318, fused), 0.055, 0.0), v(0.079, 0.013, 0.768), 0i32)
+    }
+    for _j_2 in 0i32..2i32 {
+        let z_ix: i32 = (-1i32 + (_j_2 * 2i32))
+        for _j_3 in 0i32..2i32 {
+            let z_iz: i32 = (-1i32 + (_j_3 * 2i32))
+            m.st = finish((z_woodCols[(((if (z_ix > 0i32) { 0i32 } else { 2i32 }) + (if (z_iz > 0i32) { 1i32 } else { 0i32 }))).to_u64()]).to_u32(), 8i32, draw(mut rng, 0.78, 0.88, fused), 0.0, 0.0)
+            mb_roundBox(mut m, mut out, v((0.422 * z_ix.to_f32()), 0.261, (0.772 * z_iz.to_f32())), v(0.025, 0.189, 0.025), 0.006)
+        }
+    }
+    let z_py: [f32; 3] = [0.129, 0.2485, 0.368]
+    for _j_4 in 0i32..2i32 {
+        let z_ix_2: i32 = (-1i32 + (_j_4 * 2i32))
+        for z_row in 0i32..3i32 {
+            let z_yc: f32 = (z_py[z_row.to_u64()] + draw(mut rng, -0.0006, 0.0006, fused))
+            m.st = finish((z_woodCols[(((z_row + (if (z_ix_2 > 0i32) { 0i32 } else { 2i32 })) % 5i32)).to_u64()]).to_u32(), 8i32, draw(mut rng, 0.74, 0.89, fused), 0.0, 0.0)
+            mb_box(mut m, mut out, v((z_ix_2.to_f32() * (0.433 + draw(mut rng, -0.001, 0.001, fused))), z_yc, draw(mut rng, -0.0015, 0.0015, fused)), v(0.012, 0.0575, 0.756), 0i32)
+        }
+    }
+    for _j_5 in 0i32..2i32 {
+        let z_iz_2: i32 = (-1i32 + (_j_5 * 2i32))
+        for z_row_2 in 0i32..3i32 {
+            let z_yc_2: f32 = (z_py[z_row_2.to_u64()] + draw(mut rng, -0.0006, 0.0006, fused))
+            m.st = finish((z_woodCols[(((z_row_2 + (if (z_iz_2 > 0i32) { 3i32 } else { 1i32 })) % 5i32)).to_u64()]).to_u32(), 8i32, draw(mut rng, 0.74, 0.89, fused), 0.0, 0.0)
+            mb_box(mut m, mut out, v(draw(mut rng, -0.002, 0.002, fused), z_yc_2, (z_iz_2.to_f32() * (0.783 + draw(mut rng, -0.001, 0.001, fused)))), v(0.402, 0.0575, 0.012), 0i32)
+        }
+    }
+    for _j_6 in 0i32..2i32 {
+        let z_ix_3: i32 = (-1i32 + (_j_6 * 2i32))
+        m.st = finish((z_woodCols[((if (z_ix_3 > 0i32) { 4i32 } else { 2i32 })).to_u64()]).to_u32(), 8i32, draw(mut rng, 0.78, 0.86, fused), 0.0, 0.0)
+        mb_roundBox(mut m, mut out, v((0.428 * z_ix_3.to_f32()), 0.4375, 0.0), v(0.022, 0.0125, 0.8), 0.004)
+    }
+    for _j_7 in 0i32..2i32 {
+        let z_iz_3: i32 = (-1i32 + (_j_7 * 2i32))
+        m.st = finish((z_woodCols[((if (z_iz_3 > 0i32) { 0i32 } else { 3i32 })).to_u64()]).to_u32(), 8i32, draw(mut rng, 0.78, 0.86, fused), 0.0, 0.0)
+        mb_roundBox(mut m, mut out, v(0.0, 0.4375, (0.778 * z_iz_3.to_f32())), v(0.406, 0.0125, 0.022), 0.004)
+    }
+    for _j_8 in 0i32..2i32 {
+        let z_ix_4: i32 = (-1i32 + (_j_8 * 2i32))
+        m.st = finish((z_woodCols[((if (z_ix_4 > 0i32) { 1i32 } else { 0i32 })).to_u64()]).to_u32(), 8i32, draw(mut rng, 0.8, 0.9, fused), 0.0, 0.0)
+        mb_box(mut m, mut out, v((0.4425 * z_ix_4.to_f32()), 0.247, 0.0), v(0.0045, 0.178, 0.03), 0i32)
+    }
+    for _j_9 in 0i32..2i32 {
+        let z_iz_4: i32 = (-1i32 + (_j_9 * 2i32))
+        m.st = finish((z_woodCols[((if (z_iz_4 > 0i32) { 3i32 } else { 1i32 })).to_u64()]).to_u32(), 8i32, draw(mut rng, 0.8, 0.9, fused), 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.0, 0.247, (0.793 * z_iz_4.to_f32())), v(0.03, 0.178, 0.0045), 0i32)
+    }
+    m.st = finish(0x50565Au32, 7i32, 0.62, 0.0, 0.78)
+    for _j_10 in 0i32..2i32 {
+        let z_ix_5: i32 = (-1i32 + (_j_10 * 2i32))
+        for _j_11 in 0i32..2i32 {
+            let z_iz_5: i32 = (-1i32 + (_j_11 * 2i32))
+            for z_k in 0i32..3i32 {
+                f_dsColdFrame_nailX0(fused, mut m, mut out, z_X0, mut rng, v((0.4475 * z_ix_5.to_f32()), mad(0.1, z_k.to_f32(), 0.118, fused), (0.772 * z_iz_5.to_f32())))
+            }
+        }
+    }
+    for _j_12 in 0i32..2i32 {
+        let z_ix_6: i32 = (-1i32 + (_j_12 * 2i32))
+        for z_k_2 in 0i32..3i32 {
+            f_dsColdFrame_nailX0(fused, mut m, mut out, z_X0, mut rng, v((0.4475 * z_ix_6.to_f32()), mad(0.13, z_k_2.to_f32(), 0.12, fused), 0.0))
+        }
+    }
+    for _j_13 in 0i32..2i32 {
+        let z_iz_6: i32 = (-1i32 + (_j_13 * 2i32))
+        f_dsColdFrame_nailZ1(fused, mut m, mut out, z_X0, mut rng, v(0.0, 0.15, (0.7975 * z_iz_6.to_f32())))
+        f_dsColdFrame_nailZ1(fused, mut m, mut out, z_X0, mut rng, v(0.0, 0.34, (0.7975 * z_iz_6.to_f32())))
+    }
+    m.xf = z_X0
+    for _j_14 in 0i32..2i32 {
+        let z_ix_7: i32 = (-1i32 + (_j_14 * 2i32))
+        for _j_15 in 0i32..2i32 {
+            let z_iz_7: i32 = (-1i32 + (_j_15 * 2i32))
+            m.st = finish(0x858A8Cu32, 7i32, 0.55, 0.0, 0.85)
+            mb_box(mut m, mut out, v((0.4475 * z_ix_7.to_f32()), 0.38, (0.772 * z_iz_7.to_f32())), v(0.002, 0.038, 0.024), 0i32)
+            mb_box(mut m, mut out, v((0.424 * z_ix_7.to_f32()), 0.38, (0.7965 * z_iz_7.to_f32())), v(0.024, 0.038, 0.002), 0i32)
+            m.st = finish(0x5A5F62u32, 7i32, 0.6, 0.0, 0.8)
+            mb_box(mut m, mut out, v((0.449 * z_ix_7.to_f32()), 0.385, (0.772 * z_iz_7.to_f32())), v(0.001, 0.005, 0.005), 0i32)
+            mb_box(mut m, mut out, v((0.424 * z_ix_7.to_f32()), 0.385, (0.7988 * z_iz_7.to_f32())), v(0.005, 0.005, 0.001), 0i32)
+        }
+    }
+    for z_k_3 in 0i32..2i32 {
+        let z_hz: f32 = (if (z_k_3 == 0i32) { -0.51 } else { 0.51 })
+        m.st = finish(0x7C8285u32, 7i32, 0.55, 0.0, 0.86)
+        mb_box(mut m, mut out, v(-0.428, 0.4522, z_hz), v(0.02, 0.0022, 0.036), 0i32)
+        m.st = finish(0x754128u32, 7i32, 0.86, 0.0, 0.25)
+        mb_box(mut m, mut out, v(-0.439, 0.4541, (z_hz + 0.022)), v(0.007, 0.0008, 0.01), 0i32)
+        m.st = finish(0x565C5Fu32, 7i32, 0.6, 0.0, 0.8)
+        mb_box(mut m, mut out, v(-0.428, 0.455, (z_hz - 0.021)), v(0.0052, 0.0012, 0.0052), 0i32)
+        mb_box(mut m, mut out, v(-0.428, 0.455, (z_hz + 0.014)), v(0.0052, 0.0012, 0.0052), 0i32)
+    }
+    let z_ang: f32 = 0.5
+    let z_cs: f32 = Geometry.cos(z_ang)
+    let z_sn: f32 = Geometry.sin(z_ang)
+    let z_Xs: Transform = compose(compose(z_X0, trans(v(-0.43, 0.455, 0.0)), fused), rot_z(z_ang), fused)
+    let z_cream: [i32; 3] = [14537656i32, 14076848i32, 13682088i32]
+    m.xf = z_Xs
+    m.st = finish((z_cream[0u64]).to_u32(), 8i32, draw(mut rng, 0.66, 0.76, fused), 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.035, 0.0, 0.0), v(0.035, 0.02, 0.79), 0.0045)
+    m.st = finish((z_cream[1u64]).to_u32(), 8i32, draw(mut rng, 0.66, 0.76, fused), 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.845, 0.0, 0.0), v(0.035, 0.02, 0.79), 0.0045)
+    for _j_16 in 0i32..2i32 {
+        let z_iz_8: i32 = (-1i32 + (_j_16 * 2i32))
+        m.st = finish((z_cream[((if (z_iz_8 > 0i32) { 2i32 } else { 1i32 })).to_u64()]).to_u32(), 8i32, draw(mut rng, 0.68, 0.78, fused), 0.0, 0.0)
+        mb_roundBox(mut m, mut out, v(0.44, 0.0, (0.755 * z_iz_8.to_f32())), v(0.37, 0.02, 0.035), 0.0045)
+    }
+    m.st = finish((z_cream[0u64]).to_u32(), 8i32, 0.72, 0.0, 0.0)
+    for _j_17 in 0i32..2i32 {
+        let z_iz_9: i32 = (-1i32 + (_j_17 * 2i32))
+        mb_box(mut m, mut out, v(0.44, -0.002, (0.263 * z_iz_9.to_f32())), v(0.37, 0.018, 0.014), 0i32)
+    }
+    m.st = finish(0xB9DEE6u32, 0i32, 0.1, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.44, -0.004, 0.0), v(0.37, 0.003, 0.249), 0i32)
+    for _j_18 in 0i32..2i32 {
+        let z_iz_10: i32 = (-1i32 + (_j_18 * 2i32))
+        mb_box(mut m, mut out, v(0.44, -0.004, (0.4985 * z_iz_10.to_f32())), v(0.37, 0.003, 0.2215), 0i32)
+    }
+    m.st = finish(0xD8CEB3u32, 8i32, 0.74, 0.0, 0.0)
+    for _j_19 in 0i32..2i32 {
+        let z_iz_11: i32 = (-1i32 + (_j_19 * 2i32))
+        mb_box(mut m, mut out, v(0.44, 0.0055, (0.708 * z_iz_11.to_f32())), v(0.37, 0.0065, 0.014), 0i32)
+    }
+    mb_box(mut m, mut out, v(0.084, 0.0055, 0.0), v(0.014, 0.0065, 0.694), 0i32)
+    mb_box(mut m, mut out, v(0.796, 0.0055, 0.0), v(0.014, 0.0065, 0.694), 0i32)
+    m.st = finish(0x8B6A46u32, 8i32, 0.86, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.63, 0.0205, 0.744), v(0.042, 0.0015, 0.014), 0i32)
+    mb_box(mut m, mut out, v(0.846, 0.0205, 0.54), v(0.022, 0.0015, 0.032), 0i32)
+    m.st = finish(0x858A8Du32, 7i32, 0.55, 0.0, 0.85)
+    mb_box(mut m, mut out, v(0.845, 0.022, 0.0), v(0.02, 0.002, 0.045), 0i32)
+    let _pts_20: [V3; 4] = [v(0.845, 0.024, -0.03), v(0.845, 0.052, -0.03), v(0.845, 0.052, 0.03), v(0.845, 0.024, 0.03)]
+    mb_tube(mut m, mut out, _pts_20, 0.005, 6i32)
+    m.st = finish(0x8F6E4Bu32, 8i32, 0.82, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.715, -0.019, 0.42), v(0.032, 0.012, 0.05), 0i32)
+    for z_k_4 in 0i32..2i32 {
+        let z_z0: f32 = (if (z_k_4 == 0i32) { -0.51 } else { 0.51 })
+        m.st = finish(0x7C8285u32, 7i32, 0.55, 0.0, 0.86)
+        mb_box(mut m, mut out, v(0.004, 0.0, z_z0), v(0.006, 0.02, 0.034), 0i32)
+        mb_box(mut m, mut out, v(0.036, 0.0215, z_z0), v(0.032, 0.0023, 0.032), 0i32)
+        mb_cyl(mut m, mut out, v(0.0, 0.0, (z_z0 - 0.04)), v(0.0, 0.0, (z_z0 + 0.04)), 0.008, 0.008, 8i32, true)
+        m.st = finish(0x565C5Fu32, 7i32, 0.6, 0.0, 0.8)
+        mb_box(mut m, mut out, v(0.024, 0.0248, z_z0), v(0.0052, 0.0012, 0.0052), 0i32)
+        mb_box(mut m, mut out, v(0.05, 0.0248, z_z0), v(0.0052, 0.0012, 0.0052), 0i32)
+        m.st = finish(0x754128u32, 7i32, 0.86, 0.0, 0.25)
+        mb_box(mut m, mut out, v(0.01, 0.024, (z_z0 + 0.018)), v(0.007, 0.0008, 0.009), 0i32)
+    }
+    m.xf = z_X0
+    let z_sx0: f32 = 0.43
+    let z_sy0: f32 = 0.444
+    let z_tx: f32 = mad(0.031, z_sn, mad(0.715, z_cs, -0.43, fused), fused)
+    let z_ty: f32 = mad(-0.031, z_cs, mad(0.715, z_sn, 0.455, fused), fused)
+    let z_stickPts: [V3; 4] = [zero(); 4]
+    let _len_z_stickPts: u64 = 0u64
+    z_stickPts[_len_z_stickPts] = v(z_sx0, z_sy0, 0.42)
+    _len_z_stickPts = (_len_z_stickPts + 1u64)
+    z_stickPts[_len_z_stickPts] = v((mad((z_tx - z_sx0), 0.34, z_sx0, fused) + 0.008), mad((z_ty - z_sy0), 0.34, z_sy0, fused), 0.415)
+    _len_z_stickPts = (_len_z_stickPts + 1u64)
+    z_stickPts[_len_z_stickPts] = v((mad((z_tx - z_sx0), 0.67, z_sx0, fused) - 0.004), mad((z_ty - z_sy0), 0.67, z_sy0, fused), 0.424)
+    _len_z_stickPts = (_len_z_stickPts + 1u64)
+    z_stickPts[_len_z_stickPts] = v((z_tx + 0.002), (z_ty + 0.003), 0.42)
+    _len_z_stickPts = (_len_z_stickPts + 1u64)
+    m.st = finish(0x9B7A50u32, 8i32, draw(mut rng, 0.74, 0.84, fused), 0.0, 0.0)
+    mb_tube(mut m, mut out, z_stickPts, 0.011, 8i32)
+    m.st = finish((z_woodCols[0u64]).to_u32(), 8i32, 0.82, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.43, 0.455, 0.42), v(0.02, 0.006, 0.024), 0.003)
+    m.st = finish(0x3A281Bu32, 0i32, 0.95, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.198, 0.0), v(0.4215, 0.132, 0.7715), 0i32)
+    for z_ix_8 in 0i32..3i32 {
+        for z_iz_12 in 0i32..3i32 {
+            let z_hx: f32 = draw(mut rng, 0.105, 0.15, fused)
+            let z_hz_2: f32 = draw(mut rng, 0.17, 0.22, fused)
+            let z_cx: f32 = (mad(0.28, z_ix_8.to_f32(), -0.28, fused) + draw(mut rng, -0.025, 0.025, fused))
+            let z_cz: f32 = (mad(0.52, z_iz_12.to_f32(), -0.52, fused) + draw(mut rng, -0.03, 0.03, fused))
+            z_cx = smaller((0.402 - z_hx), larger((-0.402 + z_hx), z_cx))
+            z_cz = smaller((0.74 - z_hz_2), larger((-0.74 + z_hz_2), z_cz))
+            m.st = finish((z_soilCols[(((z_ix_8 + z_iz_12) % 4i32)).to_u64()]).to_u32(), 0i32, draw(mut rng, 0.9, 0.97, fused), 0.0, 0.0)
+            mb_ball(mut m, mut out, v(z_cx, (0.329 + draw(mut rng, -0.003, 0.006, fused)), z_cz), v(z_hx, draw(mut rng, 0.02, 0.034, fused), z_hz_2), 9i32, 5i32)
+        }
+    }
+    for z_i_4 in 0i32..12i32 {
+        let z_h: f32 = draw(mut rng, 0.018, 0.042, fused)
+        let z_cx_2: f32 = smaller((0.385 - z_h), larger((-0.385 + z_h), draw(mut rng, -0.35, 0.35, fused)))
+        let z_cz_2: f32 = smaller(mad((-(z_h)), 1.25, 0.715, fused), larger(mad(z_h, 1.25, -0.715, fused), draw(mut rng, -0.68, 0.68, fused)))
+        m.st = finish((z_soilCols[(((z_i_4 + 1i32) % 4i32)).to_u64()]).to_u32(), 0i32, draw(mut rng, 0.89, 0.97, fused), 0.0, 0.0)
+        mb_ball(mut m, mut out, v(z_cx_2, (0.336 + draw(mut rng, 0.0, 0.014, fused)), z_cz_2), v(z_h, (z_h * draw(mut rng, 0.5, 0.78, fused)), (z_h * draw(mut rng, 0.8, 1.22, fused))), 6i32, 4i32)
+    }
+    for z_row_3 in 0i32..3i32 {
+        let z_rx: f32 = mad(z_row_3.to_f32(), 0.24, -0.27, fused)
+        let z_nl: i32 = (if (z_row_3 == 0i32) { 6i32 } else { (if (z_row_3 == 1i32) { 5i32 } else { 4i32 }) })
+        let z_sz: f32 = (if (z_row_3 == 0i32) { 0.108 } else { (if (z_row_3 == 1i32) { 0.1 } else { 0.088 }) })
+        for z_col in 0i32..5i32 {
+            let z_pz: f32 = (mad(z_col.to_f32(), 0.31, -0.62, fused) + draw(mut rng, -0.015, 0.015, fused))
+            let z_px: f32 = (z_rx + draw(mut rng, -0.018, 0.018, fused))
+            let z_h_2: f32 = (draw(mut rng, 0.052, 0.078, fused) + (if (z_row_3 == 2i32) { 0.015 } else { 0.0 }))
+            let _eval_21: f32 = (z_sz * draw(mut rng, 0.92, 1.08, fused))
+            f_dsColdFrame_plant3(fused, mut rng, mut m, mut out, z_leafCols, v(z_px, 0.318, z_pz), z_h_2, z_nl, _eval_21, (((z_row_3 * 2i32) + z_col) % 5i32))
+        }
+    }
+    for z_i_5 in 0i32..4i32 {
+        let z_px_2: f32 = ((if (z_i_5 < 2i32) { -0.345 } else { 0.06 }) + draw(mut rng, -0.015, 0.015, fused))
+        let z_pz_2: f32 = ((if ((z_i_5 % 2i32) == 0i32) { -0.52 } else { 0.5 }) + draw(mut rng, -0.03, 0.03, fused))
+        let _eval_22: f32 = draw(mut rng, 0.026, 0.038, fused)
+        f_dsColdFrame_plant3(fused, mut rng, mut m, mut out, z_leafCols, v(z_px_2, 0.322, z_pz_2), _eval_22, 2i32, 0.045, (z_i_5 + 1i32))
+    }
+    m.st = finish(0x4A3321u32, 8i32, 0.9, 0.0, 0.0)
+    for z_i_6 in 0i32..4i32 {
+        let z_kz: f32 = (mad(0.36, z_i_6.to_f32(), -0.58, fused) + draw(mut rng, -0.04, 0.04, fused))
+        let z_ky: f32 = (mad(0.08, ((z_i_6 % 3i32)).to_f32(), 0.15, fused) + draw(mut rng, -0.01, 0.01, fused))
+        mb_ball(mut m, mut out, v(0.4455, z_ky, z_kz), v(0.0045, draw(mut rng, 0.006, 0.011, fused), draw(mut rng, 0.01, 0.018, fused)), 6i32, 3i32)
+    }
+    for z_i_7 in 0i32..4i32 {
+        let z_lz: f32 = mad(0.3, z_i_7.to_f32(), -0.45, fused)
+        let z_lean: f32 = draw(mut rng, -0.13, 0.11, fused)
+        let z_roll: f32 = draw(mut rng, -0.1, 0.1, fused)
+        let z_yaw: f32 = draw(mut rng, -0.22, 0.22, fused)
+        let z_bp: V3 = v((0.365 + draw(mut rng, -0.008, 0.008, fused)), 0.322, (z_lz + draw(mut rng, -0.012, 0.012, fused)))
+        m.xf = compose(compose(compose(compose(z_X0, trans(z_bp), fused), rot_z(z_lean), fused), gen_rot_x_dsColdFrame(z_roll), fused), rot_y(z_yaw), fused)
+        m.st = finish(0x9A7B53u32, 8i32, draw(mut rng, 0.74, 0.86, fused), 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.0, 0.055, 0.0), v(0.0042, 0.061, 0.011), 0i32)
+        m.st = finish((z_tagCols[z_i_7.to_u64()]).to_u32(), 0i32, draw(mut rng, 0.58, 0.7, fused), 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.001, 0.097, 0.0), v(0.0046, 0.024, 0.036), 0i32)
+        m.st = finish(0x2B2B28u32, 0i32, 0.7, 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.006, 0.104, 0.0), v(0.0008, 0.0032, 0.026), 0i32)
+        mb_box(mut m, mut out, v(0.006, 0.092, 0.004), v(0.0008, 0.0032, 0.02), 0i32)
+        m.st = finish((z_bandCols[z_i_7.to_u64()]).to_u32(), 0i32, draw(mut rng, 0.55, 0.68, fused), 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.006, 0.08, 0.0), v(0.0009, 0.0028, 0.027), 0i32)
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsColdFrame")
+pub fn grid_placed_dsColdFrame(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsColdFrame(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

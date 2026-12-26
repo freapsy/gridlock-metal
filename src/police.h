@@ -32,7 +32,7 @@ struct Actor {  // slot k is person NPC_N + k for everybody else (life.npc, Snap
   uint32_t coverGen=0;
   vec3 parked{};
   bool sheltered() const {
-    if (cover<0) return false;
+    if (cover < 0 || cover >= VEH_MAX) return false;
     const auto &c=cars.v[cover];
     return c.on && c.gen==coverGen && !c.wrecked && len(c.v)<.9f && len(c.p-parked)<.6f;
   }
@@ -110,11 +110,14 @@ struct Police {
       float stars, int least, vec3 p,
       bool certain = false);  // something the law minds: adds stars (fewer the more there are), at least `least`, if anybody saw it; certain: no witness needed
   bool off = false;  // the option Police
-  void raise(float stars, int least) { if (!off && !apart()) hero.heat = std::max(hero.heat, std::min(cap, std::max(hero.heat + stars / (1 + .45f * hero.heat), least - .7f))); }
+
+  void raise(float stars, int least) {
+    hero.heat = bloodCall<grid_heat>(hero.heat, stars, least, cap, off || apart());
+  }
   void clear();  // resprayed, changed, forgiven: nobody looks for him any more
   void bribe() {
     if (hero.heat > 0) {
-      hero.heat = std::max(0.f, ceilf(hero.heat - .01f) - 1);
+      hero.heat = bloodCall<grid_bribe>(hero.heat);
       shown = hero.heat;
       if (hero.heat <= 0) clear();
     }

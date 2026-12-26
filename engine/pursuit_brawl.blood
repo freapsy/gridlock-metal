@@ -1,0 +1,70 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct BrawlFrame {
+    dt: f32, distance: f32, swing: f32, fire: f32, stun: f32
+    blow: i32, melee: i32, bat: bool, gang: bool
+}
+@repr(C) pub struct BrawlPlan {
+    swing: f32, fire: f32, blow: i32, speed: f32, radius: f32
+    damage: f32 = 0.0, finish: bool = false, chain: bool = false
+    chase: bool = false, reserve: bool = false, start: bool = false
+}
+
+// Height and collision are known only after movement. Damage is a candidate,
+// evaluated once when crossing the hit frame, before the recovery roll.
+@export("grid_pursuit_brawl")
+pub fn pursuit_brawl(f: BrawlFrame) -> BrawlPlan {
+    let reach = if f.bat { 1.35f32 } else { 1.0f32 }
+    if f.swing >= 0.0 {
+        let at = if f.blow == 0 { 0.09f32 } else if f.blow == 1 { 0.13f32 }
+                 else if f.blow == 2 { 0.19f32 } else { 0.26f32 }
+        let length = if f.bat { 0.62f32 } else if f.blow == 2 { 0.48f32 } else { 0.34f32 }
+        let progress = f.swing + f.dt
+        let p = BrawlPlan {
+            swing:progress, fire:f.fire, blow:f.blow, speed:2.4, radius:maxf(0.0,f.distance - 0.8),
+            finish:progress > length, chain:!f.bat && f.blow < 2
+        }
+        if f.swing < at && progress >= at && f.distance < reach + 0.45 {
+            let hit = if f.bat { 0.085f32 } else if f.blow == 2 { 0.06f32 } else { 0.035f32 }
+            p.damage = if f.gang { hit } else { hit * 0.8 }
+        }
+        return p
+    }
+    let mine = f.melee < 2
+    let far = f.distance > 4.0
+    let chase_speed = if f.gang { 5.4f32 } else { 5.7f32 }
+    let p = BrawlPlan {
+        swing:f.swing, fire:f.fire, blow:f.blow, chase:far, reserve:mine && f.distance < 6.0,
+        radius:if mine { reach * 0.85 } else { 2.7f32 },
+        speed:if far { chase_speed } else if mine { 3.0f32 } else { 1.8f32 }
+    }
+    if f.distance < 3.0 { p.fire -= f.dt }
+    if mine && f.distance < reach + 0.3 && p.fire <= 0.0 && f.stun <= 0.0 {
+        p.start = true
+        p.swing = 0.0
+        if f.bat { p.blow = 4 } else if f.blow > 2 { p.blow = 0 }
+    }
+    p
+}
+
+test "only two actors can close in, no cooldown while out of range" {
+    let f = BrawlFrame { dt:0.1, distance:0.9, swing:-1.0, fire:0.1, stun:0.0,
+        blow:0, melee:2, bat:false, gang:false }
+    let wait = pursuit_brawl(f)
+    assert !wait.reserve && !wait.start && wait.speed == 1.8
+    f.melee = 1
+    let go = pursuit_brawl(f)
+    assert go.start && go.reserve && go.swing == 0.0
+    f.distance = 6.0
+    let chase = pursuit_brawl(f)
+    assert chase.chase && !chase.reserve && chase.fire == f.fire
+}
+
+test "long step resolves contact before recovery and never repeats the same hit" {
+    let f = BrawlFrame { dt:0.7, distance:0.9, swing:0.0, fire:0.0, stun:0.0,
+        blow:4, melee:1, bat:true, gang:true }
+    let hit = pursuit_brawl(f)
+    assert hit.finish && !hit.chain && hit.damage == 0.085
+    f.swing = 0.26
+    assert pursuit_brawl(f).damage == 0.0
+}

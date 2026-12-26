@@ -1,0 +1,657 @@
+namespace mesh
+
+priv fn bv_clamp(val: f32, lo: f32, hi: f32) -> f32 {
+    if !(val >= lo) { lo } else if val > hi { hi } else { val }
+}
+
+priv fn bv_lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn bv_zs(y: f32) -> f32 needs { Geometry } {
+    let t = bv_clamp((y - 0.44) / 1.545, 0.0, 1.0)
+    0.900 + 0.060 * Geometry.sin(3.14159265358979 * t)
+}
+
+priv fn bv_ybot(x: f32) -> f32 needs { Geometry } {
+    let d1 = x + 1.52
+    if absolute(d1) < 0.39 {
+        return 0.29 + Geometry.sqrt(larger(0.0, 0.1764 - d1 * d1))
+    }
+    let d2 = x - 1.88
+    if absolute(d2) < 0.39 {
+        return 0.29 + Geometry.sqrt(larger(0.0, 0.1764 - d2 * d2))
+    }
+    0.445
+}
+
+priv fn bv_wb(t: f32) -> f32 {
+    let c = bv_clamp(absolute(t), 0.0, 1.0)
+    let q = 1.0 - c * c
+    q * q
+}
+
+priv fn bv_roof_y(x: f32, z: f32) -> f32 {
+    let zz = z / 0.895
+    1.99 + 0.06 * (1.0 - zz * zz) - 0.21 * bv_wb((x + 0.25) / 1.60) * bv_wb(z / 0.80)
+}
+
+priv fn bv_xa(y: f32) -> f32 {
+    2.13 - 0.2342 * (y - 1.17)
+}
+
+priv fn bv_quad(mut m: Builder, mut out: [Command], a: V3, b: V3, c: V3, d: V3, flip: bool) {
+    if flip {
+        mb_quad(mut m, mut out, a, d, c, b)
+    } else {
+        mb_quad(mut m, mut out, a, b, c, d)
+    }
+}
+
+priv fn bv_side_pt(s: f32, x0: f32, x1: f32, yt: f32, zoff: f32, u: f32, vv: f32) -> V3 needs { Geometry } {
+    let x = bv_lerp(x0, x1, u)
+    let yb = bv_ybot(x)
+    let y = yb + (yt - yb) * vv
+    v(x, y, s * (bv_zs(y) + zoff))
+}
+
+priv fn bv_side_panel(mut m: Builder, mut out: [Command], s: f32, x0: f32, x1: f32, yt: f32,
+                      nu: i32, nv: i32, zoff: f32, flip: bool) needs { Geometry } {
+    let nuf = nu.to_f32()
+    let nvf = nv.to_f32()
+    for i in 0i32..nu {
+        let u0 = i.to_f32() / nuf
+        let u1 = (i + 1).to_f32() / nuf
+        for j in 0i32..nv {
+            let v0 = j.to_f32() / nvf
+            let v1 = (j + 1).to_f32() / nvf
+            let a = bv_side_pt(s, x0, x1, yt, zoff, u0, v0)
+            let b = bv_side_pt(s, x0, x1, yt, zoff, u1, v0)
+            let c = bv_side_pt(s, x0, x1, yt, zoff, u1, v1)
+            let d = bv_side_pt(s, x0, x1, yt, zoff, u0, v1)
+            bv_quad(mut m, mut out, a, b, c, d, flip)
+        }
+    }
+}
+
+priv fn bv_fend_pt(s: f32, x0: f32, x1: f32, zoff: f32, u: f32, vv: f32) -> V3 needs { Geometry } {
+    let x = bv_lerp(x0, x1, u)
+    let yb = bv_ybot(x)
+    let yt = bv_lerp(1.16, 0.905, (x - 2.14) / 0.36)
+    let y = yb + (yt - yb) * vv
+    let zi = bv_lerp(bv_zs(yb), 0.875, vv)
+    v(x, y, s * (zi + zoff))
+}
+
+priv fn bv_fend_panel(mut m: Builder, mut out: [Command], s: f32, x0: f32, x1: f32,
+                      nu: i32, nv: i32, zoff: f32, flip: bool) needs { Geometry } {
+    let nuf = nu.to_f32()
+    let nvf = nv.to_f32()
+    for i in 0i32..nu {
+        let u0 = i.to_f32() / nuf
+        let u1 = (i + 1).to_f32() / nuf
+        for j in 0i32..nv {
+            let v0 = j.to_f32() / nvf
+            let v1 = (j + 1).to_f32() / nvf
+            let a = bv_fend_pt(s, x0, x1, zoff, u0, v0)
+            let b = bv_fend_pt(s, x0, x1, zoff, u1, v0)
+            let c = bv_fend_pt(s, x0, x1, zoff, u1, v1)
+            let d = bv_fend_pt(s, x0, x1, zoff, u0, v1)
+            bv_quad(mut m, mut out, a, b, c, d, flip)
+        }
+    }
+}
+
+priv fn bv_sh_pt(s: f32, zoff: f32, u: f32, vv: f32) -> V3 needs { Geometry } {
+    let y = bv_lerp(1.74, 1.985, vv)
+    let x = bv_lerp(0.98, bv_xa(y), u)
+    v(x, y, s * (bv_zs(y) + zoff))
+}
+
+priv fn bv_sh_panel(mut m: Builder, mut out: [Command], s: f32,
+                    nu: i32, nv: i32, zoff: f32, flip: bool) needs { Geometry } {
+    let nuf = nu.to_f32()
+    let nvf = nv.to_f32()
+    for i in 0i32..nu {
+        let u0 = i.to_f32() / nuf
+        let u1 = (i + 1).to_f32() / nuf
+        for j in 0i32..nv {
+            let v0 = j.to_f32() / nvf
+            let v1 = (j + 1).to_f32() / nvf
+            let a = bv_sh_pt(s, zoff, u0, v0)
+            let b = bv_sh_pt(s, zoff, u1, v0)
+            let c = bv_sh_pt(s, zoff, u1, v1)
+            let d = bv_sh_pt(s, zoff, u0, v1)
+            bv_quad(mut m, mut out, a, b, c, d, flip)
+        }
+    }
+}
+
+priv fn bv_roof_pt(u: f32, vv: f32, dy: f32) -> V3 {
+    let z = bv_lerp(-0.895, 0.895, u)
+    let x = bv_lerp(-2.56, 1.93, vv)
+    v(x, bv_roof_y(x, z) + dy, z)
+}
+
+priv fn bv_hood_pt(u: f32, vv: f32, dy: f32) -> V3 {
+    let x = bv_lerp(2.145, 2.505, u)
+    let z = bv_lerp(-0.875, 0.875, vv)
+    let zq = z / 0.875
+    let y0 = bv_lerp(1.16, 0.905, u) + 0.030 * (1.0 - zq * zq) * (1.0 - 0.45 * u)
+    let y = y0 - 0.028 * bv_wb((x - 2.34) / 0.16) * bv_wb(z / 0.38)
+    v(x, y + dy, z)
+}
+
+priv fn bv_hood_panel(mut m: Builder, mut out: [Command], dy: f32, flip: bool) {
+    for i in 0i32..4i32 {
+        let u0 = i.to_f32() / 4.0
+        let u1 = (i + 1).to_f32() / 4.0
+        for j in 0i32..6i32 {
+            let v0 = j.to_f32() / 6.0
+            let v1 = (j + 1).to_f32() / 6.0
+            bv_quad(mut m, mut out, bv_hood_pt(u0, v0, dy), bv_hood_pt(u1, v0, dy),
+                    bv_hood_pt(u1, v1, dy), bv_hood_pt(u0, v1, dy), flip)
+        }
+    }
+}
+
+priv fn bv_front_pt(u: f32, vv: f32, dx: f32) -> V3 {
+    let z = bv_lerp(-0.88, 0.88, vv)
+    let zq = z / 0.875
+    let s2 = zq * zq
+    let bump = larger(0.0, 1.0 - s2)
+    let yt = 0.905 + 0.0165 * bump
+    let y = bv_lerp(0.475, yt, u)
+    let x = 2.505 + 0.035 * (1.0 - u) * (1.0 - 0.35 * s2)
+    v(x + dx, y, z)
+}
+
+priv fn bv_front_panel(mut m: Builder, mut out: [Command], dx: f32, flip: bool) {
+    for i in 0i32..3i32 {
+        let u0 = i.to_f32() / 3.0
+        let u1 = (i + 1).to_f32() / 3.0
+        for j in 0i32..8i32 {
+            let v0 = j.to_f32() / 8.0
+            let v1 = (j + 1).to_f32() / 8.0
+            bv_quad(mut m, mut out, bv_front_pt(u0, v0, dx), bv_front_pt(u1, v0, dx),
+                    bv_front_pt(u1, v1, dx), bv_front_pt(u0, v1, dx), flip)
+        }
+    }
+}
+
+priv fn bv_dash_pt(u: f32, vv: f32, dx: f32) -> V3 {
+    let z = bv_lerp(-0.86, 0.86, u)
+    let zq = z / 0.86
+    let yt = 1.14 - 0.05 * zq * zq
+    let y = bv_lerp(0.78, yt, vv)
+    let x = 2.135 - 0.03 * (1.0 - vv) - 0.012 * zq * zq * vv
+    v(x + dx, y, z)
+}
+
+priv fn bv_dash_panel(mut m: Builder, mut out: [Command], dx: f32, flip: bool) {
+    for i in 0i32..6i32 {
+        let u0 = i.to_f32() / 6.0
+        let u1 = (i + 1).to_f32() / 6.0
+        for j in 0i32..3i32 {
+            let v0 = j.to_f32() / 3.0
+            let v1 = (j + 1).to_f32() / 3.0
+            bv_quad(mut m, mut out, bv_dash_pt(u0, v0, dx), bv_dash_pt(u1, v0, dx),
+                    bv_dash_pt(u1, v1, dx), bv_dash_pt(u0, v1, dx), flip)
+        }
+    }
+}
+
+priv fn bv_rd_pt(u: f32, vv: f32, dx: f32, y0: f32, y1: f32) -> V3 {
+    let z = bv_lerp(-0.86, -0.02, u)
+    let q = (z + 0.44) / 0.42
+    let x = -2.575 - 0.012 * (1.0 - q * q) + dx
+    v(x, bv_lerp(y0, y1, vv), z)
+}
+
+priv fn bv_rd_panel(mut m: Builder, mut out: [Command], dx: f32, y0: f32, y1: f32,
+                    nu: i32, nv: i32, flip: bool) {
+    let nuf = nu.to_f32()
+    let nvf = nv.to_f32()
+    for i in 0i32..nu {
+        let u0 = i.to_f32() / nuf
+        let u1 = (i + 1).to_f32() / nuf
+        for j in 0i32..nv {
+            let v0 = j.to_f32() / nvf
+            let v1 = (j + 1).to_f32() / nvf
+            bv_quad(mut m, mut out, bv_rd_pt(u0, v0, dx, y0, y1), bv_rd_pt(u1, v0, dx, y0, y1),
+                    bv_rd_pt(u1, v1, dx, y0, y1), bv_rd_pt(u0, v1, dx, y0, y1), flip)
+        }
+    }
+}
+
+priv fn bv_td(u: f32, vv: f32, ca: f32, sa: f32) -> V3 {
+    v(-2.555 + 0.12 * (vv / 1.34) + 0.015 * u,
+      1.84 - vv * ca + u * sa,
+      0.86 - vv * sa - u * ca)
+}
+
+priv fn bv_td_panel(mut m: Builder, mut out: [Command], ca: f32, sa: f32,
+                    v_off: f32, v_span: f32, dx: f32, nu: i32, nv: i32, flip: bool) {
+    let nuf = nu.to_f32()
+    let nvf = nv.to_f32()
+    for i in 0i32..nu {
+        let u0 = i.to_f32() / nuf
+        let u1 = (i + 1).to_f32() / nuf
+        for j in 0i32..nv {
+            let v0 = j.to_f32() / nvf
+            let v1 = (j + 1).to_f32() / nvf
+            let pa = bv_td(0.01 + 0.80 * u0, v_off + v_span * v0, ca, sa)
+            let pb = bv_td(0.01 + 0.80 * u1, v_off + v_span * v0, ca, sa)
+            let pc = bv_td(0.01 + 0.80 * u1, v_off + v_span * v1, ca, sa)
+            let pd = bv_td(0.01 + 0.80 * u0, v_off + v_span * v1, ca, sa)
+            bv_quad(mut m, mut out,
+                    v(pa.x + dx, pa.y, pa.z), v(pb.x + dx, pb.y, pb.z),
+                    v(pc.x + dx, pc.y, pc.z), v(pd.x + dx, pd.y, pd.z), flip)
+        }
+    }
+}
+
+priv fn bv_wheel_arch_pt(xw: f32, s: f32, k: i32) -> V3 needs { Geometry } {
+    let th = 0.378 + 2.3855 * k.to_f32() / 6.0
+    let px = xw + 0.42 * Geometry.cos(th)
+    let py = 0.29 + 0.42 * Geometry.sin(th)
+    v(px, py, s * (bv_zs(py) - 0.004))
+}
+
+priv fn bv_steer_pt(sc: V3, a: f32) -> V3 needs { Geometry } {
+    let sa = Geometry.sin(a)
+    let ca = Geometry.cos(a)
+    v(sc.x + 0.17 * sa * 0.287, sc.y - 0.17 * sa * 0.958, sc.z + 0.17 * ca)
+}
+
+priv fn model_dsBurntVan(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, seed: i32) needs { Geometry, Extra } {
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+    let x0 = m.xf
+    let r = gridlock.rng_seed(seed.to_u32())
+
+    let cFloor = finish(0x26221Eu32, 7, 0.95, 0.0, 0.10)
+    let cRail  = finish(0x3A2A20u32, 7, 0.88, 0.0, 0.25)
+    let cIron  = finish(0x3B332Cu32, 7, 0.72, 0.0, 0.45)
+    let cRim   = finish(0x6E4A34u32, 7, 0.82, 0.0, 0.35)
+    let cLug   = finish(0x8A5133u32, 7, 0.80, 0.0, 0.40)
+    let cEng   = finish(0x2D2723u32, 7, 0.86, 0.0, 0.40)
+    let cRust  = finish(0x6B3B24u32, 7, 0.86, 0.0, 0.20)
+    let cRustD = finish(0x4C2C1Du32, 7, 0.90, 0.0, 0.15)
+    let cRustL = finish(0x83492Au32, 7, 0.84, 0.0, 0.20)
+    let cDoor  = finish(0x7A4226u32, 7, 0.87, 0.0, 0.20)
+    let cSoot  = finish(0x1D1B19u32, 7, 0.95, 0.0, 0.08)
+    let cRoof  = finish(0x3F3028u32, 7, 0.88, 0.0, 0.22)
+    let cAsh   = finish(0xCFC8BAu32, 14, 0.95, 0.0, 0.00)
+    let cAshD  = finish(0xB3AB9Cu32, 14, 0.94, 0.0, 0.00)
+    let cSeat  = finish(0x5B4231u32, 7, 0.78, 0.0, 0.35)
+    let cCloth = finish(0x1A1817u32, 11, 0.97, 0.0, 0.00)
+    let cBump  = finish(0x4C4239u32, 7, 0.58, 0.0, 0.65)
+    let cDark  = finish(0x1A1715u32, 7, 0.75, 0.0, 0.15)
+    let cDash  = finish(0x231F1Cu32, 0, 0.93, 0.0, 0.05)
+    let cWheel = finish(0x262220u32, 0, 0.90, 0.0, 0.00)
+
+    // Floor, chassis rails, axles, engine
+    m.xf = x0
+    m.st = cFloor
+    mb_box(mut m, mut out, v(-0.17, 0.42, 0.0), v(2.39, 0.025, 0.89), 0)
+    m.st = cRail
+    for ki in 0i32..3i32 {
+        let kf = (ki - 1).to_f32()
+        mb_box(mut m, mut out, v(-0.25, 0.457, kf * 0.45), v(2.10, 0.012, 0.035), 0)
+    }
+    for ki in 0i32..2i32 {
+        let kf = if ki == 0 { -1.0 } else { 1.0 }
+        mb_box(mut m, mut out, v(0.02, 0.40, kf * 0.45), v(2.42, 0.05, 0.05), 0)
+    }
+    mb_box(mut m, mut out, v(2.46, 0.44, 0.0), v(0.07, 0.05, 0.84), 0)
+    m.st = cIron
+    mb_cyl(mut m, mut out, v(-1.52, 0.29, -0.78), v(-1.52, 0.29, 0.78), 0.035, 0.035, 8, true)
+    mb_cyl(mut m, mut out, v(1.88, 0.29, -0.78), v(1.88, 0.29, 0.78), 0.035, 0.035, 8, true)
+    m.st = cRail
+    for ki in 0i32..2i32 {
+        let kf = if ki == 0 { -1.0 } else { 1.0 }
+        mb_box(mut m, mut out, v(-1.52, 0.355, kf * 0.42), v(0.06, 0.065, 0.05), 0)
+        mb_box(mut m, mut out, v(1.88, 0.355, kf * 0.42), v(0.06, 0.065, 0.05), 0)
+    }
+    m.st = cEng
+    mb_box(mut m, mut out, v(2.32, 0.555, 0.0), v(0.20, 0.115, 0.46), 0)
+    mb_cyl(mut m, mut out, v(2.14, 0.70, 0.0), v(2.48, 0.70, 0.0), 0.115, 0.115, 10, true)
+
+    // Wheels (rims without tires)
+    for wi in 0i32..4i32 {
+        let xw = if wi < 2 { -1.52 } else { 1.88 }
+        let s = if (wi & 1) == 0 { -1.0 } else { 1.0 }
+        m.xf = compose(x0, trans(v(xw, 0.29, 0.0)), fused)
+        m.st = cIron
+        mb_cyl(mut m, mut out, v(0.0, 0.0, s * 0.68), v(0.0, 0.0, s * 0.845), 0.29, 0.29, 14, true)
+        m.st = cRim
+        mb_cyl(mut m, mut out, v(0.0, 0.0, s * 0.845), v(0.0, 0.0, s * 0.90), 0.285, 0.10, 14, true)
+        m.st = cIron
+        mb_cyl(mut m, mut out, v(0.0, 0.0, s * 0.90), v(0.0, 0.0, s * 0.925), 0.055, 0.045, 8, true)
+        m.st = cLug
+        for k in 0i32..5i32 {
+            let a = 0.4 + k.to_f32() * tau / 5.0
+            let lx = 0.125 * Geometry.cos(a)
+            let ly = 0.125 * Geometry.sin(a)
+            mb_cyl(mut m, mut out, v(lx, ly, s * 0.885), v(lx, ly, s * 0.905), 0.012, 0.012, 5, true)
+        }
+        m.xf = x0
+    }
+
+    // Left and right body sides
+    for si in 0i32..2i32 {
+        let s = if si == 0 { -1.0 } else { 1.0 }
+        let fo = s < 0.0
+        let fi = s > 0.0
+
+        m.st = cRust
+        bv_side_panel(mut m, mut out, s, -2.56, -1.92, 1.985, 2, 4, 0.0, fo)
+        bv_side_panel(mut m, mut out, s, -1.92, -1.14, 1.985, 6, 4, 0.0, fo)
+        bv_side_panel(mut m, mut out, s, -1.14, 0.98, 1.985, 5, 4, 0.0, fo)
+        m.st = cDoor
+        bv_side_panel(mut m, mut out, s, 0.98, 1.49, 1.16, 2, 3, 0.0, fo)
+        bv_side_panel(mut m, mut out, s, 1.49, 2.14, 1.16, 5, 3, 0.0, fo)
+        m.st = cRustD
+        bv_fend_panel(mut m, mut out, s, 2.14, 2.27, 2, 3, 0.0, fo)
+        bv_fend_panel(mut m, mut out, s, 2.27, 2.50, 2, 3, 0.0, fo)
+        m.st = cRust
+        bv_sh_panel(mut m, mut out, s, 4, 2, 0.0, fo)
+
+        m.st = cSoot
+        bv_side_panel(mut m, mut out, s, -2.56, -1.92, 1.985, 2, 4, -0.02, fi)
+        bv_side_panel(mut m, mut out, s, -1.92, -1.14, 1.985, 6, 4, -0.02, fi)
+        bv_side_panel(mut m, mut out, s, -1.14, 0.98, 1.985, 5, 4, -0.02, fi)
+        bv_side_panel(mut m, mut out, s, 0.98, 1.49, 1.16, 2, 3, -0.02, fi)
+        bv_side_panel(mut m, mut out, s, 1.49, 2.14, 1.16, 5, 3, -0.02, fi)
+        bv_fend_panel(mut m, mut out, s, 2.14, 2.27, 2, 3, -0.02, fi)
+        bv_fend_panel(mut m, mut out, s, 2.27, 2.50, 2, 3, -0.02, fi)
+        bv_sh_panel(mut m, mut out, s, 4, 2, -0.02, fi)
+
+        m.st = cRustL
+        let p_bp_u = [v(0.99, 1.16, s * (bv_zs(1.16) - 0.02)),
+                      v(0.99, 1.57, s * (bv_zs(1.57) - 0.02)),
+                      v(0.99, 1.985, s * 0.895)]
+        mb_tube(mut m, mut out, p_bp_u, 0.032, 6)
+
+        let p_ap = [v(2.13, 1.17, s * (bv_zs(1.17) - 0.03)),
+                    v(2.04, 1.57, s * (bv_zs(1.57) - 0.03)),
+                    v(1.945, 1.96, s * 0.89)]
+        mb_tube(mut m, mut out, p_ap, 0.036, 6)
+
+        let z_sill = s * (bv_zs(1.16) - 0.018)
+        let p_sill = [v(0.99, 1.16, z_sill), v(1.275, 1.16, z_sill), v(1.56, 1.16, z_sill),
+                      v(1.845, 1.16, z_sill), v(2.13, 1.16, z_sill)]
+        mb_tube(mut m, mut out, p_sill, 0.028, 6)
+
+        let z_hdr = s * (bv_zs(1.74) - 0.02)
+        let p_whdr = [v(0.99, 1.74, z_hdr), v(1.325, 1.74, z_hdr),
+                      v(1.66, 1.74, z_hdr), v(1.995, 1.74, z_hdr)]
+        mb_tube(mut m, mut out, p_whdr, 0.026, 5)
+
+        let p_bp_l = [v(0.99, 0.46, s * (bv_zs(0.46) - 0.02)),
+                      v(0.99, 0.81, s * (bv_zs(0.81) - 0.02)),
+                      v(0.99, 1.16, s * (bv_zs(1.16) - 0.02))]
+        mb_tube(mut m, mut out, p_bp_l, 0.022, 5)
+
+        let p_rp = [v(-2.545, 0.50, s * 0.885), v(-2.545, 1.20, s * 0.930), v(-2.545, 1.93, s * 0.885)]
+        mb_tube(mut m, mut out, p_rp, 0.036, 6)
+
+        let p_drip = [v(-2.54, 1.975, s * 0.903), v(-1.65, 1.975, s * 0.903),
+                      v(-0.75, 1.975, s * 0.903), v(0.15, 1.975, s * 0.903),
+                      v(1.05, 1.975, s * 0.903), v(1.935, 1.975, s * 0.903)]
+        mb_tube(mut m, mut out, p_drip, 0.026, 6)
+
+        for aw in 0i32..2i32 {
+            let xw = if aw == 0 { -1.52 } else { 1.88 }
+            for k in 1i32..7i32 {
+                mb_cyl(mut m, mut out, bv_wheel_arch_pt(xw, s, k - 1), bv_wheel_arch_pt(xw, s, k), 0.026, 0.026, 6, false)
+            }
+            for k in 0i32..7i32 {
+                mb_ball(mut m, mut out, bv_wheel_arch_pt(xw, s, k), v(0.026, 0.026, 0.026), 6, 4)
+            }
+        }
+
+        m.st = cRustD
+        for k in 0i32..2i32 {
+            let y = 0.82 + 0.20 * k.to_f32()
+            mb_box(mut m, mut out, v(-0.80, y, s * (bv_zs(y) + 0.003)), v(1.66, 0.014, 0.008), 0)
+        }
+        m.st = cDark
+        mb_box(mut m, mut out, v(1.28, 0.98, s * (bv_zs(0.98) + 0.002)), v(0.065, 0.015, 0.010), 0)
+        m.st = cRustL
+        for k in 0i32..5i32 {
+            mb_box(mut m, mut out, v(-2.30 + 0.79 * k.to_f32(), 1.66, s * (bv_zs(1.66) + 0.004)), v(0.014, 0.014, 0.008), 0)
+        }
+    }
+
+    // Roof with burn-through hole and interior ribs
+    m.st = cRoof
+    let hu = 2 + gridlock.rng_i(mut r, 2)
+    let hv = 3 + gridlock.rng_i(mut r, 2)
+    for pass in 0i32..2i32 {
+        if pass == 1 { m.st = cSoot }
+        let dy = if pass == 0 { 0.0 } else { -0.018 }
+        let flip = pass != 0
+        for i in 0i32..8i32 {
+            let u0 = i.to_f32() / 8.0
+            let u1 = (i + 1).to_f32() / 8.0
+            for j in 0i32..10i32 {
+                if i == hu && j == hv { continue }
+                let v0 = j.to_f32() / 10.0
+                let v1 = (j + 1).to_f32() / 10.0
+                bv_quad(mut m, mut out, bv_roof_pt(u0, v0, dy), bv_roof_pt(u1, v0, dy),
+                        bv_roof_pt(u1, v1, dy), bv_roof_pt(u0, v1, dy), flip)
+            }
+        }
+    }
+    m.st = cRustD
+    for k in 0i32..3i32 {
+        let xr = if k == 0 { -1.70 } else if k == 1 { -0.30 } else { 1.10 }
+        for q in 1i32..7i32 {
+            let z0 = bv_lerp(-0.84, 0.84, (q - 1).to_f32() / 6.0)
+            let z1 = bv_lerp(-0.84, 0.84, q.to_f32() / 6.0)
+            mb_cyl(mut m, mut out, v(xr, bv_roof_y(xr, z0) - 0.03, z0),
+                   v(xr, bv_roof_y(xr, z1) - 0.03, z1), 0.018, 0.018, 6, false)
+        }
+        for q in 0i32..7i32 {
+            let z = bv_lerp(-0.84, 0.84, q.to_f32() / 6.0)
+            mb_ball(mut m, mut out, v(xr, bv_roof_y(xr, z) - 0.03, z), v(0.018, 0.018, 0.018), 6, 4)
+        }
+    }
+    for q in 1i32..8i32 {
+        let x0r = bv_lerp(-2.45, 1.85, (q - 1).to_f32() / 7.0)
+        let x1r = bv_lerp(-2.45, 1.85, q.to_f32() / 7.0)
+        mb_cyl(mut m, mut out, v(x0r, bv_roof_y(x0r, 0.40) - 0.03, 0.40),
+               v(x1r, bv_roof_y(x1r, 0.40) - 0.03, 0.40), 0.018, 0.018, 6, false)
+    }
+    for q in 0i32..8i32 {
+        let xr = bv_lerp(-2.45, 1.85, q.to_f32() / 7.0)
+        mb_ball(mut m, mut out, v(xr, bv_roof_y(xr, 0.40) - 0.03, 0.40), v(0.018, 0.018, 0.018), 6, 4)
+    }
+
+    // Hood, front fascia, grille, headlights, bumper, windshield frame, wipers
+    m.st = cRust
+    bv_hood_panel(mut m, mut out, 0.0, true)
+    m.st = cSoot
+    bv_hood_panel(mut m, mut out, -0.018, false)
+
+    m.st = cRustD
+    bv_front_panel(mut m, mut out, 0.0, false)
+    m.st = cSoot
+    bv_front_panel(mut m, mut out, -0.018, true)
+
+    m.st = cDark
+    for k in 0i32..3i32 {
+        mb_box(mut m, mut out, v(2.522, 0.64 + 0.08 * k.to_f32(), 0.0), v(0.020, 0.016, 0.40), 0)
+    }
+    for ki in 0i32..2i32 {
+        let kf = if ki == 0 { -1.0 } else { 1.0 }
+        m.st = cRustD
+        mb_cyl(mut m, mut out, v(2.495, 0.78, kf * 0.64), v(2.545, 0.78, kf * 0.64), 0.115, 0.095, 12, true)
+        m.st = cDark
+        mb_cyl(mut m, mut out, v(2.545, 0.78, kf * 0.64), v(2.556, 0.78, kf * 0.64), 0.075, 0.075, 10, true)
+    }
+    m.st = cBump
+    mb_roundBox(mut m, mut out, v(2.565, 0.545, 0.0), v(0.035, 0.065, 0.90), 0.018)
+    m.st = cRail
+    for ki in 0i32..2i32 {
+        let kf = if ki == 0 { -1.0 } else { 1.0 }
+        mb_box(mut m, mut out, v(2.525, 0.545, kf * 0.55), v(0.040, 0.035, 0.050), 0)
+    }
+    m.st = cRustL
+    let p_cowl = [v(2.145, 1.15, -0.925), v(2.145, 1.15, -0.4625), v(2.145, 1.15, 0.0),
+                  v(2.145, 1.15, 0.4625), v(2.145, 1.15, 0.925)]
+    mb_tube(mut m, mut out, p_cowl, 0.04, 6)
+
+    let p_fhdr = [v(1.945, bv_roof_y(1.93, -0.86) - 0.024, -0.86),
+                  v(1.945, bv_roof_y(1.93, -0.43) - 0.024, -0.43),
+                  v(1.945, bv_roof_y(1.93, 0.0) - 0.024, 0.0),
+                  v(1.945, bv_roof_y(1.93, 0.43) - 0.024, 0.43),
+                  v(1.945, bv_roof_y(1.93, 0.86) - 0.024, 0.86)]
+    mb_tube(mut m, mut out, p_fhdr, 0.03, 6)
+
+    m.st = cDark
+    for ki in 0i32..2i32 {
+        let kf = if ki == 0 { -1.0 } else { 1.0 }
+        let p_wip = [v(2.17, 1.18, kf * 0.28), v(2.24, 1.11, kf * 0.08)]
+        mb_tube(mut m, mut out, p_wip, 0.011, 4)
+    }
+
+    // Dashboard, steering wheel, seats, ash piles
+    m.st = cDash
+    bv_dash_panel(mut m, mut out, 0.0, false)
+    m.st = cSoot
+    bv_dash_panel(mut m, mut out, 0.02, true)
+    m.st = cRail
+    for ki in 0i32..2i32 {
+        let kf = if ki == 0 { -1.0 } else { 1.0 }
+        mb_box(mut m, mut out, v(2.09, 0.61, kf * 0.55), v(0.025, 0.17, 0.025), 0)
+    }
+    m.st = cDash
+    mb_box(mut m, mut out, v(2.06, 1.075, -0.42), v(0.07, 0.035, 0.16), 0)
+    m.st = cAsh
+    mb_ball(mut m, mut out, v(2.055, 1.12, -0.32), v(0.10, 0.022, 0.09), 8, 4)
+
+    m.st = cWheel
+    let sc = v(1.90, 1.00, -0.42)
+    mb_cyl(mut m, mut out, v(1.88, 0.994, -0.42), v(1.943, 1.013, -0.42), 0.045, 0.035, 8, true)
+    mb_cyl(mut m, mut out, sc, v(2.149, 1.075, -0.42), 0.028, 0.024, 8, true)
+    for k in 1i32..=10i32 {
+        let p0 = bv_steer_pt(sc, (k - 1).to_f32() * tau / 10.0)
+        let p1 = bv_steer_pt(sc, k.to_f32() * tau / 10.0)
+        mb_cyl(mut m, mut out, p0, p1, 0.016, 0.016, 5, false)
+    }
+    for k in 0i32..=10i32 {
+        let pk = bv_steer_pt(sc, k.to_f32() * tau / 10.0)
+        mb_ball(mut m, mut out, pk, v(0.016, 0.016, 0.016), 5, 4)
+    }
+    for k in 0i32..3i32 {
+        let ep = bv_steer_pt(sc, k.to_f32() * tau / 3.0)
+        let p_sp = [sc, ep]
+        mb_tube(mut m, mut out, p_sp, 0.012, 4)
+    }
+
+    for si in 0i32..2i32 {
+        let z0 = (if si == 0 { -1.0 } else { 1.0 }) * 0.42
+        m.st = cSeat
+        let p_base = [v(1.30, 0.70, z0 - 0.26), v(1.70, 0.70, z0 - 0.26),
+                      v(1.70, 0.70, z0 + 0.26), v(1.30, 0.70, z0 + 0.26),
+                      v(1.30, 0.70, z0 - 0.26)]
+        mb_tube(mut m, mut out, p_base, 0.02, 6)
+        for a in 0i32..2i32 {
+            let xl = if a == 0 { 1.32 } else { 1.68 }
+            for bi in 0i32..2i32 {
+                let bf = if bi == 0 { -1.0 } else { 1.0 }
+                mb_box(mut m, mut out, v(xl, 0.575, z0 + bf * 0.24), v(0.02, 0.13, 0.02), 0)
+            }
+        }
+        for bi in 0i32..2i32 {
+            let bf = if bi == 0 { -1.0 } else { 1.0 }
+            let p_post = [v(1.30, 0.70, z0 + bf * 0.25), v(1.20, 1.17, z0 + bf * 0.25)]
+            mb_tube(mut m, mut out, p_post, 0.02, 5)
+        }
+        let p_top = [v(1.20, 1.17, z0 - 0.25), v(1.20, 1.17, z0), v(1.20, 1.17, z0 + 0.25)]
+        mb_tube(mut m, mut out, p_top, 0.018, 5)
+        let p_mid = [v(1.247, 0.95, z0 - 0.25), v(1.247, 0.95, z0), v(1.247, 0.95, z0 + 0.25)]
+        mb_tube(mut m, mut out, p_mid, 0.018, 5)
+        m.st = cCloth
+        mb_ball(mut m, mut out, v(1.50, 0.725, z0), v(0.20, 0.035, 0.23), 10, 6)
+        mb_ball(mut m, mut out, v(1.248, 0.95, z0), v(0.03, 0.19, 0.21), 10, 6)
+    }
+
+    m.st = cAsh
+    mb_ball(mut m, mut out, v(-1.30, 0.475, 0.30), v(0.42, 0.045, 0.28), 10, 5)
+    m.st = cAshD
+    mb_ball(mut m, mut out, v(0.25, 0.470, -0.35), v(0.50, 0.04, 0.30), 10, 5)
+    m.st = cAsh
+    mb_ball(mut m, mut out, v(-0.50, 0.462, -0.12), v(0.30, 0.03, 0.22), 8, 4)
+
+    // Rear left door and rear frame
+    m.st = cRustD
+    bv_rd_panel(mut m, mut out, 0.0, 0.50, 1.32, 4, 3, false)
+    bv_rd_panel(mut m, mut out, 0.0, 1.80, 1.93, 4, 1, false)
+    m.st = cSoot
+    bv_rd_panel(mut m, mut out, 0.016, 0.50, 1.32, 4, 3, true)
+    bv_rd_panel(mut m, mut out, 0.016, 1.80, 1.93, 4, 1, true)
+
+    m.st = cRustL
+    let p_rd1 = [v(-2.575, 1.32, -0.86), v(-2.586, 1.32, -0.44), v(-2.575, 1.32, -0.02)]
+    mb_tube(mut m, mut out, p_rd1, 0.024, 5)
+    let p_rd2 = [v(-2.575, 1.80, -0.86), v(-2.586, 1.80, -0.44), v(-2.575, 1.80, -0.02)]
+    mb_tube(mut m, mut out, p_rd2, 0.024, 5)
+
+    let p_rhdr = [v(-2.55, bv_roof_y(-2.56, -0.86) - 0.026, -0.86),
+                  v(-2.55, bv_roof_y(-2.56, -0.43) - 0.026, -0.43),
+                  v(-2.55, bv_roof_y(-2.56, 0.0) - 0.026, 0.0),
+                  v(-2.55, bv_roof_y(-2.56, 0.43) - 0.026, 0.43),
+                  v(-2.55, bv_roof_y(-2.56, 0.86) - 0.026, 0.86)]
+    mb_tube(mut m, mut out, p_rhdr, 0.03, 6)
+
+    let p_rsill = [v(-2.55, 0.49, -0.86), v(-2.555, 0.49, 0.0), v(-2.55, 0.49, 0.86)]
+    mb_tube(mut m, mut out, p_rsill, 0.045, 6)
+    let p_rpost = [v(-2.548, 0.50, 0.0), v(-2.56, 1.20, 0.0), v(-2.555, 1.985, 0.0)]
+    mb_tube(mut m, mut out, p_rpost, 0.035, 6)
+
+    // Hinged rear right door
+    let ang = draw(mut r, 10.0, 15.0, fused) * pi / 180.0
+    let ca = Geometry.cos(ang)
+    let sa = Geometry.sin(ang)
+
+    m.st = cDoor
+    bv_td_panel(mut m, mut out, ca, sa, 0.86, 0.48, 0.0, 3, 2, false)
+    bv_td_panel(mut m, mut out, ca, sa, 0.0, 0.12, 0.0, 3, 1, false)
+    m.st = cSoot
+    bv_td_panel(mut m, mut out, ca, sa, 0.86, 0.48, 0.016, 3, 2, true)
+    bv_td_panel(mut m, mut out, ca, sa, 0.0, 0.12, 0.016, 3, 1, true)
+
+    m.st = cRustL
+    let p_td1 = [bv_td(0.012, 0.0, ca, sa), bv_td(0.012, 0.67, ca, sa), bv_td(0.012, 1.34, ca, sa)]
+    mb_tube(mut m, mut out, p_td1, 0.024, 5)
+    let p_td2 = [bv_td(0.808, 0.0, ca, sa), bv_td(0.808, 0.67, ca, sa), bv_td(0.808, 1.34, ca, sa)]
+    mb_tube(mut m, mut out, p_td2, 0.024, 5)
+    let p_td3 = [bv_td(0.02, 0.12, ca, sa), bv_td(0.41, 0.12, ca, sa), bv_td(0.80, 0.12, ca, sa)]
+    mb_tube(mut m, mut out, p_td3, 0.022, 5)
+    let p_td4 = [bv_td(0.02, 0.86, ca, sa), bv_td(0.41, 0.86, ca, sa), bv_td(0.80, 0.86, ca, sa)]
+    mb_tube(mut m, mut out, p_td4, 0.022, 5)
+
+    m.st = cIron
+    mb_cyl(mut m, mut out, v(-2.585, 1.855, 0.86), v(-2.515, 1.855, 0.86), 0.03, 0.03, 8, true)
+    m.st = cDark
+    let dh = bv_td(0.62, 0.55, ca, sa)
+    mb_box(mut m, mut out, v(dh.x - 0.02, dh.y, dh.z), v(0.03, 0.018, 0.055), 0)
+    mb_box(mut m, mut out, v(-2.582, 1.12, -0.10), v(0.014, 0.03, 0.075), 0)
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsBurntVan")
+pub fn grid_placed_dsBurntVan(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsBurntVan(mut m, mut out, mut rng, false, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

@@ -1,0 +1,83 @@
+namespace gridlock
+
+// The simpler cylinder is used for the player and for a newly spawned
+// character whose last animated pose cannot be reused.
+priv fn trace_cylinder(o: HealthPoint, d: HealthPoint, p: HealthPoint, height: f32) -> f32 needs { Math } {
+    let a = d.x.fma(d.x, d.z * d.z)
+    let x = o.x - p.x
+    let z = o.z - p.z
+    let b = x.fma(d.x, z * d.z)
+    let radial = x.fma(x, z * z) - 0.27f32 * 0.27f32
+    let q = b.fma(b, -(a * radial))
+    if a < 0.000001 || q < 0.0 { return 1000000000.0 }
+    let distance = (-b - Math.sqrt(q)) / a
+    let y = d.y.fma(distance, o.y)
+    if distance > 0.0 && y > p.y && y < p.y + height { distance } else { 1000000000.0 }
+}
+
+@export("grid_person_ray")
+pub fn person_ray(o: HealthPoint, d: HealthPoint, p: HealthPoint, height: f32) -> f32 needs { Math } {
+    trace_cylinder(o, d, p, height)
+}
+
+@derive(Copy) @repr(C) pub struct TracePerson {
+    position: HealthPoint, previous: HealthPoint
+    slot: i32, id: i32, previous_id: i32
+    live: bool, fallen: bool, previous_rag: bool, officer: bool
+}
+@repr(C) pub struct TraceQuery {
+    origin: HealthPoint, direction: HealthPoint
+    limit: f32, distance: f32, cursor: u64
+}
+
+// The closest hit shortens the segment before testing the next slot.
+// Stop only for a live or retained skeleton. The host resolves that pose,
+// updates the limit, and resumes at the following entry.
+@export("grid_trace_people")
+pub fn trace_people(mut q: TraceQuery, people: [TracePerson]) -> i32 needs { Math } {
+    while q.cursor < people.len() {
+        let n = people[q.cursor]
+        q.cursor += 1
+        if n.live { return n.slot }
+        let centre = health_add(n.position, health_xyz(0.0, 0.92, 0.0))
+        let offset = health_sub(centre, q.origin)
+        let along = clamp(health_dot(offset, q.direction), 0.0, q.limit)
+        let separation = health_sub(offset, health_scale(q.direction, along))
+        q.distance = q.limit
+        if health_dot(separation, separation) > 2.56 { continue }
+        if n.previous_id >= 0 && !n.previous_rag && (n.officer || n.id == n.previous_id) &&
+           walk_length(health_sub(n.previous, n.position)) < 0.22 {
+            return n.slot
+        }
+        let height = if n.fallen { 0.45f32 } else { 1.8f32 }
+        // traceNpc returns the raw cylinder distance even past the segment.
+        // peopleRay only retains distances closer than the current limit.
+        q.distance = trace_cylinder(q.origin, q.direction, n.position, height)
+        if q.distance < q.limit { q.limit = q.distance }
+    }
+    -1
+}
+
+test "player trace cylinder excludes both vertical boundaries" {
+    provide { Math } {
+        let p = health_xyz(1.0, 0.0, 0.0)
+        let d = health_xyz(1.0, 0.0, 0.0)
+        assert trace_cylinder(health_xyz(0.0, 0.0, 0.0), d, p, 1.8) == 1000000000.0f32
+        assert trace_cylinder(health_xyz(0.0, 1.8, 0.0), d, p, 1.8) == 1000000000.0f32
+        assert trace_cylinder(health_xyz(0.0, 0.9, 0.0), d, p, 1.8) < 1.0
+    }
+}
+
+test "player trace resumes after a pose and honors the shorter segment" {
+    provide { Math } {
+        let p = health_xyz(3.0, 0.0, 0.0)
+        let row = TracePerson { position: p, previous: p, slot: 1, id: 8, previous_id: 8,
+                                live: false, fallen: false, previous_rag: false, officer: false }
+        let q = TraceQuery { origin: health_xyz(0.0, 0.92, 0.0), direction: health_xyz(1.0, 0.0, 0.0),
+                             limit: 6.0, distance: 6.0, cursor: 0 }
+        let rows = [row, row]
+        assert trace_people(mut q, rows) == 1 && q.cursor == 1
+        q.limit = 1.0
+        assert trace_people(mut q, rows) == -1 && q.limit == 1.0 && q.cursor == 2
+    }
+}

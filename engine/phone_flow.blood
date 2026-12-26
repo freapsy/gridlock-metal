@@ -1,0 +1,482 @@
+namespace gridlock
+
+// The handset uses double precision for its logical screen and its clocks.
+extern service PhoneFlowMath {
+    fn hypot(x: f64, y: f64) -> f64 = "hypot"
+    fn exp(x: f64) -> f64 = "exp"
+}
+
+priv const PHONE_FLOW_MINI: i32 = 0
+priv const PHONE_FLOW_CAM: i32 = 2
+priv const PHONE_FLOW_HOME: i32 = 8
+priv const PHONE_FLOW_BACK: i32 = 7
+priv const PHONE_FLOW_TAB: i32 = 11
+
+@derive(Copy) @repr(C) pub struct PhoneFlowMotion {
+    phase: i32 = 0
+    x: f64 = 0.0
+    y: f64 = 0.0
+}
+@derive(Copy) @repr(C) pub struct PhoneFlowPointer {
+    down: bool = false
+    hit: bool = false
+    up: bool = false
+    drag: bool = false
+    x: f64 = 0.0
+    y: f64 = 0.0
+    sx: f64 = 0.0
+    sy: f64 = 0.0
+    dx: f64 = 0.0
+    dy: f64 = 0.0
+    t: f64 = 0.0
+    vy: f64 = 0.0
+}
+@derive(Copy) @repr(C) pub struct PhoneFlowPanel {
+    app: i32 = -1
+    open: f64 = 0.0
+    fold: f64 = 0.0
+    boot_t: f64 = 0.0
+    unlock: f64 = 0.0
+    t: f64 = 0.0
+    wall_t: f64 = 0.0
+    speed: f64 = 1.0
+    drawer: f64 = 0.0
+    say_t: f64 = 0.0
+    energy: f64 = 0.0
+    home_t: f64 = 0.0
+    ask_clock: f64 = 0.0
+    ready: bool = false
+    react: bool = true
+    closing: bool = false
+    drawer_on: bool = false
+}
+priv fn phone_flow_bound(x: f64, hi: f64) -> f64 {
+    if x < 0.0 { 0.0 } else if x > hi { hi } else { x }
+}
+priv fn phone_flow_damp(v: f64, to: f64, k: f64, dt: f64) -> f64 needs { PhoneFlowMath } {
+    (v - to).fma(PhoneFlowMath.exp(-k * dt), to)
+}
+
+// Consume a complete prefix, never two press/release edges in the same frame.
+priv fn phone_flow_pointer(mut p: PhoneFlowPointer, queue: [PhoneFlowMotion], dt: f64) -> u64 needs { PhoneFlowMath } {
+    p.hit = false
+    p.up = false
+    p.dx = 0.0
+    p.dy = 0.0
+    let used = 0u64
+    for i in 0u64..queue.len() {
+        let e = queue[i]
+        if e.phase != 1 && (p.hit || p.up) { break }
+        used += 1
+        if e.phase == 0 {
+            p.down = true
+            p.hit = true
+            p.drag = false
+            p.sx = e.x
+            p.x = e.x
+            p.sy = e.y
+            p.y = e.y
+            p.t = 0.0
+            p.vy = 0.0
+        } else {
+            p.dx += e.x - p.x
+            p.dy += e.y - p.y
+            p.x = e.x
+            p.y = e.y
+            if p.down && PhoneFlowMath.hypot(p.x - p.sx, p.y - p.sy) > 11.0 { p.drag = true }
+            if e.phase == 2 && p.down { p.up = true; p.down = false }
+            if e.phase == 3 { p.down = false }
+        }
+    }
+    if p.down {
+        p.t += dt
+        if dt > 0.0 { p.vy = phone_flow_damp(p.vy, p.dy / dt, 18.0, dt) }
+    }
+    used
+}
+
+@derive(Copy) @repr(C) pub struct PhoneFlowBoot {
+    dt: f64, used: u64, read_clock: bool
+    shut: bool = false
+    silence: bool = false
+    camera_off: bool = false
+    camera_on: bool = false
+    chime: bool = false
+}
+priv fn phone_flow_boot(mut s: PhoneFlowPanel, mut p: PhoneFlowPointer, queue: [PhoneFlowMotion], elapsed: f64) -> PhoneFlowBoot needs { PhoneFlowMath } {
+    let dt = phone_flow_bound(elapsed, 0.05)
+    s.t += dt
+    s.ask_clock -= dt
+    let state = PhoneFlowBoot { dt: dt, used: phone_flow_pointer(mut p, queue, dt), read_clock: s.ask_clock <= 0.0 }
+    if state.read_clock { s.ask_clock = 0.5 }
+    if s.fold <= 0.001 {
+        state.shut = true
+        state.silence = s.ready
+        state.camera_off = s.ready && s.app == PHONE_FLOW_CAM
+        s.ready = false
+        s.boot_t = 0.0
+        s.unlock = 0.0
+        s.home_t = 0.0
+    } else if !s.ready {
+        let cap = if s.fold >= 0.999 { 9.0f64 } else { s.fold.fma(2.0, 0.12) }
+        let ceiling = if s.boot_t > cap { s.boot_t } else { cap }
+        s.boot_t += dt
+        if s.boot_t > ceiling { s.boot_t = ceiling }
+        if s.boot_t > 2.2 && s.fold >= 0.999 {
+            state.chime = s.unlock <= 0.0
+            s.unlock = phone_flow_bound(s.unlock + dt / 0.25, 1.0)
+            if s.unlock >= 1.0 {
+                s.ready = true
+                state.camera_on = s.app == PHONE_FLOW_CAM
+            }
+        }
+    }
+    state
+}
+@export("grid_phone_boot_step")
+pub fn abi_phone_flow_boot(mut s: PhoneFlowPanel, mut p: PhoneFlowPointer, queue: [PhoneFlowMotion], dt: f64) -> PhoneFlowBoot needs { PhoneFlowMath } {
+    phone_flow_boot(mut s, mut p, queue, dt)
+}
+
+@derive(Copy) @repr(C) pub struct PhoneFlowSwitch {
+    clear_keys: bool = false
+    silence: bool = false
+    camera_on: bool = false
+    mini_enter: bool = false
+}
+priv fn phone_flow_home(mut s: PhoneFlowPanel) -> bool {
+    if s.app < 0 { return false }
+    s.closing = true
+    s.drawer_on = false
+    true
+}
+priv fn phone_flow_switch(mut s: PhoneFlowPanel, mut p: PhoneFlowPointer, app: i32) -> PhoneFlowSwitch {
+    if app == -2 {
+        let home = phone_flow_home(mut s)
+        return PhoneFlowSwitch { clear_keys: home, silence: home }
+    }
+    if app < 0 || app >= 10 { return PhoneFlowSwitch {} }
+    s.app = app
+    s.open = 0.0
+    s.closing = false
+    s.drawer_on = false
+    p.down = false
+    p.hit = false
+    p.up = false
+    PhoneFlowSwitch { clear_keys: true, camera_on: app == PHONE_FLOW_CAM, mini_enter: app == PHONE_FLOW_MINI }
+}
+@export("grid_phone_switch")
+pub fn abi_phone_flow_switch(mut s: PhoneFlowPanel, mut p: PhoneFlowPointer, app: i32) -> PhoneFlowSwitch {
+    phone_flow_switch(mut s, mut p, app)
+}
+
+priv fn phone_flow_key(keys: [i32], n: u64, key: i32) -> u64 {
+    for i in 0u64..n { if keys[i] == key { return i } }
+    n
+}
+priv fn phone_flow_remove(mut keys: [i32], n: u64, at: u64) {
+    for i in (at + 1)..n { keys[i - 1] = keys[i] }
+}
+
+@derive(Copy) @repr(C) pub struct PhoneFlowRoute {
+    remaining: u64
+    camera_off: bool = false
+    clear_keys: bool = false
+    close: bool = false
+    run_app: i32 = -1
+    stop_mini: bool = false
+}
+priv fn phone_flow_route(mut s: PhoneFlowPanel, mut keys: [i32], editing: bool, level: f64, dt: f64) -> PhoneFlowRoute needs { PhoneFlowMath } {
+    s.energy = phone_flow_damp(s.energy, level, 12.0, dt)
+    let factor = if s.react { s.energy.fma(0.6, 1.0) } else { 1.0f64 }
+    s.wall_t = (dt * s.speed).fma(factor, s.wall_t)
+    if s.say_t > 0.0 { s.say_t -= dt }
+    let step = if s.drawer_on { dt } else { -dt }
+    s.drawer = phone_flow_bound(s.drawer + step / 0.26, 1.0)
+    if s.unlock > 0.0 { s.home_t += dt }
+    let route = PhoneFlowRoute { remaining: keys.len() }
+    if s.app >= 0 {
+        if s.closing {
+            s.open -= dt / 0.24
+            if s.open <= 0.0 {
+                route.camera_off = s.app == PHONE_FLOW_CAM
+                s.app = -1
+                s.closing = false
+                s.open = 0.0
+            }
+        } else {
+            s.open += dt / 0.32
+            if s.open > 1.0 { s.open = 1.0 }
+        }
+    }
+    if !s.ready { return route }
+    let home = phone_flow_key(keys, route.remaining, PHONE_FLOW_HOME)
+    if home < route.remaining {
+        phone_flow_remove(mut keys, route.remaining, home)
+        route.remaining -= 1
+        route.clear_keys = phone_flow_home(mut s)
+        if route.clear_keys { route.remaining = 0 }
+    }
+    if s.app >= 0 && !s.closing && !editing {
+        let tab = phone_flow_key(keys, route.remaining, PHONE_FLOW_TAB)
+        if tab < route.remaining {
+            phone_flow_remove(mut keys, route.remaining, tab)
+            route.remaining -= 1
+            s.drawer_on = !s.drawer_on
+        }
+    }
+    let back = phone_flow_key(keys, route.remaining, PHONE_FLOW_BACK)
+    if back < route.remaining {
+        phone_flow_remove(mut keys, route.remaining, back)
+        route.remaining -= 1
+        if s.drawer_on { s.drawer_on = false }
+        else if s.app >= 0 {
+            // Let the active app consume it first. sysDraw handles an unused Back.
+            keys[route.remaining] = PHONE_FLOW_BACK
+            route.remaining += 1
+        } else { route.close = true }
+    }
+    if s.open >= 1.0 && !s.drawer_on && !s.closing { route.run_app = s.app }
+    else if s.app == PHONE_FLOW_MINI { route.stop_mini = true }
+    route
+}
+@export("grid_phone_route")
+pub fn abi_phone_flow_route(mut s: PhoneFlowPanel, mut keys: [i32], editing: bool, level: f64, dt: f64) -> PhoneFlowRoute needs { PhoneFlowMath } {
+    phone_flow_route(mut s, mut keys, editing, level, dt)
+}
+
+@derive(Copy) @repr(C) pub struct PhoneFlowScroll {
+    y: f64 = 0.0
+    v: f64 = 0.0
+    on: bool = false
+}
+priv fn phone_flow_scroll(mut s: PhoneFlowScroll, p: PhoneFlowPointer, inside: bool, height: f64,
+                    total: f64, wheel: f64, dt: f64) -> f64 needs { PhoneFlowMath } {
+    let top = if total > height { total - height } else { 0.0f64 }
+    if inside && p.hit { s.on = true; s.v = 0.0 }
+    if !p.down { s.on = false }
+    if s.on && p.drag {
+        let friction = if s.y < 0.0 || s.y > top { 0.4f64 } else { 1.0f64 }
+        s.y = (-p.dy).fma(friction, s.y)
+        s.v = -p.vy
+    } else if !s.on {
+        s.y = s.v.fma(dt, s.y)
+        s.v *= PhoneFlowMath.exp(-3.2 * dt)
+        if s.y < 0.0 { s.y = phone_flow_damp(s.y, 0.0, 14.0, dt) }
+        if s.y > top { s.y = phone_flow_damp(s.y, top, 14.0, dt) }
+    }
+    if inside && wheel != 0.0 {
+        s.y = phone_flow_bound(s.y + wheel, top)
+        return 0.0
+    }
+    wheel
+}
+@export("grid_phone_scroll")
+pub fn abi_phone_flow_scroll(mut s: PhoneFlowScroll, p: PhoneFlowPointer, inside: bool, height: f64,
+                       total: f64, wheel: f64, dt: f64) -> f64 needs { PhoneFlowMath } {
+    phone_flow_scroll(mut s, p, inside, height, total, wheel, dt)
+}
+
+test "the phone keeps the release queued after the down and tolerates exactly eleven pixels" {
+    let p = PhoneFlowPointer {}
+    let queue = [PhoneFlowMotion {}, PhoneFlowMotion {phase: 1, x: 11.0}, PhoneFlowMotion {phase: 2, x: 12.0}]
+    provide { PhoneFlowMath } {
+        assert phone_flow_pointer(mut p, queue, 0.0) == 2
+        assert p.hit && p.down && !p.up && !p.drag
+        assert phone_flow_pointer(mut p, [queue[2]], 0.0) == 1
+        assert p.up && !p.hit && !p.down && p.drag
+    }
+}
+test "the phone only unlocks past the exact boot threshold and remembers the camera" {
+    let s = PhoneFlowPanel { app: PHONE_FLOW_CAM, fold: 0.999, boot_t: 2.2, unlock: 0.99 }
+    let p = PhoneFlowPointer {}
+    provide { PhoneFlowMath } {
+        let start = phone_flow_boot(mut s, mut p, [], 0.0)
+        assert start.read_clock && !start.camera_on && !s.ready
+        let awake = phone_flow_boot(mut s, mut p, [], 0.1)
+        assert awake.dt == 0.05 && awake.camera_on && s.ready
+        s.fold = 0.001
+        let shut = phone_flow_boot(mut s, mut p, [], 0.1)
+        assert shut.shut && shut.camera_off && shut.silence && !s.ready && s.unlock == 0.0
+    }
+}
+test "phone Home suppresses a simultaneous Tab and Back only inside an app" {
+    let s = PhoneFlowPanel { app: PHONE_FLOW_MINI, ready: true, open: 1.0 }
+    let keys = [PHONE_FLOW_BACK, PHONE_FLOW_HOME, PHONE_FLOW_TAB]
+    provide { PhoneFlowMath } {
+        let action = phone_flow_route(mut s, mut keys, false, 0.0, 0.0)
+        assert action.clear_keys && action.remaining == 0 && s.closing && action.stop_mini
+        s.app = -1
+        let other = [PHONE_FLOW_HOME, PHONE_FLOW_BACK]
+        assert phone_flow_route(mut s, mut other, false, 0.0, 0.0).close
+    }
+}
+test "scroll preserves a wheel event outside the panel and clamps at the last row" {
+    let s = PhoneFlowScroll {}
+    let p = PhoneFlowPointer {}
+    provide { PhoneFlowMath } {
+        assert phone_flow_scroll(mut s, p, false, 90.0, 100.0, 70.0, 0.0) == 70.0
+        assert phone_flow_scroll(mut s, p, true, 90.0, 100.0, 70.0, 0.0) == 0.0
+        assert s.y == 10.0
+    }
+}
+
+// Camera state remains live during the transition from the preview to the gallery.
+// The native host owns the photos, the storage messages and the capture device.
+@derive(Copy) @repr(C) pub struct PhoneFlowLens {
+    zoom: f64 = 1.0
+    flash: f64 = 0.0
+    ask: f64 = 0.0
+    busy: f64 = 0.0
+    t: f64 = 0.0
+    kick: f64 = 0.0
+    view: i32 = 0
+    at: i32 = 0
+    state: i32 = 1
+    sure: bool = false
+}
+priv fn phone_flow_lens_clock(mut s: PhoneFlowLens, dt: f64) -> bool needs { PhoneFlowMath } {
+    s.t += dt
+    s.flash = (-dt).fma(4.5, s.flash)
+    if s.flash < 0.0 { s.flash = 0.0 }
+    s.kick = phone_flow_damp(s.kick, 0.0, 9.0, dt)
+    s.busy -= dt
+    if s.busy < 0.0 { s.busy = 0.0 }
+    s.ask -= dt
+    if s.ask > 0.0 { return false }
+    s.ask = 0.5
+    true
+}
+@export("grid_phone_lens_clock")
+pub fn abi_phone_flow_lens_clock(mut s: PhoneFlowLens, dt: f64) -> bool needs { PhoneFlowMath } {
+    phone_flow_lens_clock(mut s, dt)
+}
+
+// -2: shutter not ready. -1: gallery full. Otherwise return the first free slot.
+priv fn phone_flow_shoot(mut s: PhoneFlowLens, occupied: [bool]) -> i32 {
+    if s.busy > 0.0 || s.state == 0 || occupied.len() != 12 { return -2 }
+    for i in 0u64..occupied.len() {
+        if !occupied[i] {
+            s.busy = 4.0
+            s.flash = 1.0
+            s.kick = 1.0
+            return i.to_i32()
+        }
+    }
+    -1
+}
+@export("grid_phone_shoot")
+pub fn abi_phone_flow_shoot(mut s: PhoneFlowLens, occupied: [bool]) -> i32 {
+    phone_flow_shoot(mut s, occupied)
+}
+
+priv const PHONE_FLOW_LEFT: i32 = 1
+priv const PHONE_FLOW_RIGHT: i32 = 2
+priv const PHONE_FLOW_UP: i32 = 3
+priv const PHONE_FLOW_DOWN: i32 = 4
+priv const PHONE_FLOW_A: i32 = 5
+priv const PHONE_FLOW_ENTER: i32 = 9
+
+@derive(Copy) @repr(C) pub struct PhoneFlowAim {
+    remaining: u64
+    shoot: bool = false
+    aim: bool = false
+    dx: f64 = 0.0
+    dy: f64 = 0.0
+}
+
+priv fn phone_flow_take(mut keys: [i32], n: u64, code: i32) -> bool {
+    let at = phone_flow_key(keys, n, code)
+    if at == n { return false }
+    phone_flow_remove(mut keys, n, at)
+    true
+}
+
+priv fn phone_flow_axis(up: bool, down: bool) -> f64 {
+    if up == down { 0.0 } else if up { 1.0 } else { -1.0 }
+}
+priv fn phone_flow_camera_keys(mut s: PhoneFlowLens, mut keys: [i32], held: [bool], count: i32, dt: f64) -> PhoneFlowAim {
+    let action = PhoneFlowAim { remaining: keys.len() }
+    if held.len() != 16 || count < 0 || count > 12 { return action }
+    if s.view == 0 {
+        if phone_flow_take(mut keys, action.remaining, PHONE_FLOW_A) || phone_flow_take(mut keys, action.remaining, PHONE_FLOW_ENTER) {
+            action.shoot = true
+            action.remaining -= 1
+        }
+        let x = phone_flow_axis(held[PHONE_FLOW_RIGHT.to_u64()], held[PHONE_FLOW_LEFT.to_u64()])
+        let y = phone_flow_axis(held[PHONE_FLOW_DOWN.to_u64()], held[PHONE_FLOW_UP.to_u64()])
+        if (x != 0.0 || y != 0.0) && s.zoom > 0.0 {
+            action.aim = true
+            action.dx = x * 55.0 * dt / s.zoom
+            action.dy = y * 40.0 * dt / s.zoom
+        }
+    } else if s.view > 0 {
+        if phone_flow_take(mut keys, action.remaining, PHONE_FLOW_BACK) {
+            s.view -= 1
+            action.remaining -= 1
+        }
+        if s.view == 2 && phone_flow_take(mut keys, action.remaining, PHONE_FLOW_RIGHT) {
+            s.at = if s.at >= count - 1 { count - 1 } else { s.at + 1 }
+            action.remaining -= 1
+        }
+        if s.view == 2 && phone_flow_take(mut keys, action.remaining, PHONE_FLOW_LEFT) {
+            s.at = if s.at <= 0 { 0 } else { s.at - 1 }
+            action.remaining -= 1
+        }
+    }
+    action
+}
+@export("grid_phone_camera_keys")
+pub fn abi_phone_flow_camera_keys(mut s: PhoneFlowLens, mut keys: [i32], held: [bool], count: i32, dt: f64) -> PhoneFlowAim {
+    phone_flow_camera_keys(mut s, mut keys, held, count, dt)
+}
+
+// Keep the old photo on screen during the swipe. Only the next frame uses the new index.
+priv fn phone_flow_photo(mut s: PhoneFlowLens, mut p: PhoneFlowPointer, count: i32) -> i32 {
+    if count <= 0 || count > 12 { s.view = 1; return -1 }
+    if s.at < 0 { s.at = 0 }
+    if s.at >= count { s.at = count - 1 }
+    let shown = s.at
+    if p.up && p.drag && p.sx >= 0.0 && p.sy >= 60.0 && p.sx < 720.0 && p.sy < 600.0 {
+        let dx = p.x - p.sx
+        if dx < -60.0 || dx > 60.0 {
+            if dx < 0.0 && s.at < count - 1 { s.at += 1 }
+            if dx > 0.0 && s.at > 0 { s.at -= 1 }
+            p.up = false
+        }
+    }
+    shown
+}
+@export("grid_phone_photo")
+pub fn abi_phone_flow_photo(mut s: PhoneFlowLens, mut p: PhoneFlowPointer, count: i32) -> i32 {
+    phone_flow_photo(mut s, mut p, count)
+}
+
+test "an incomplete camera slot list or busy shutter cannot take a second photo" {
+    let s = PhoneFlowLens {}
+    let slots = [true; 12]
+    assert phone_flow_shoot(mut s, [false]) == -2
+    assert phone_flow_shoot(mut s, slots) == -1
+    slots[7] = false
+    assert phone_flow_shoot(mut s, slots) == 7
+    assert s.flash == 1.0 && s.busy == 4.0 && phone_flow_shoot(mut s, slots) == -2
+}
+test "a shutter input consumes A before Enter and Back leaves arrows in the gallery" {
+    let s = PhoneFlowLens {}
+    let keys = [PHONE_FLOW_ENTER, PHONE_FLOW_A, PHONE_FLOW_LEFT, PHONE_FLOW_BACK]
+    let held = [false; 16]
+    let shot = phone_flow_camera_keys(mut s, mut keys, held, 2, 0.0)
+    assert shot.shoot && shot.remaining == 3 && keys[0] == PHONE_FLOW_ENTER && keys[1] == PHONE_FLOW_LEFT
+    s.view = 2
+    let gallery = [PHONE_FLOW_RIGHT, PHONE_FLOW_BACK]
+    let back = phone_flow_camera_keys(mut s, mut gallery, held, 2, 0.0)
+    assert back.remaining == 1 && s.view == 1 && s.at == 0 && gallery[0] == PHONE_FLOW_RIGHT
+}
+test "a sixty pixel photo swipe is not enough and a larger swipe advances next frame" {
+    let s = PhoneFlowLens {view: 2}
+    let p = PhoneFlowPointer {up: true, drag: true, sx: 100.0, sy: 60.0, x: 40.0}
+    assert phone_flow_photo(mut s, mut p, 2) == 0 && p.up && s.at == 0
+    p.x = 39.9
+    assert phone_flow_photo(mut s, mut p, 2) == 0 && !p.up && s.at == 1
+    assert phone_flow_photo(mut s, mut p, 0) == -1 && s.view == 1
+}

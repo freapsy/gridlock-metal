@@ -1,0 +1,253 @@
+namespace mesh
+
+// Generated from auto_parts.h::dsRadiatorSmashed
+
+priv fn gen_rot_axis_dsRadiatorSmashed(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsRadiatorSmashed_fx0(fused: bool, z_z: f32) -> f32 needs { Geometry, Extra } {
+    let z_t: f32 = smaller(1.0, larger(0.0, (absolute(z_z) / 0.375)))
+    let z_k: f32 = 0.07
+    let z_u: f32 = (if (z_t < z_k) { ((z_t * z_t) / (2.0 * z_k)) } else { mad(-0.5, z_k, z_t, fused) })
+    z_u = (z_u / mad(-0.5, z_k, 1.0, fused))
+    return (-0.12 * (1.0 - z_u))
+}
+
+priv fn f_dsRadiatorSmashed_bentBox1(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_yc: f32, z_xoff: f32, z_hy: f32, z_hx: f32, z_z0: f32, z_z1: f32, z_jit: f32) needs { Geometry, Extra } {
+    let z_x0: f32 = (f_dsRadiatorSmashed_fx0(fused, z_z0) + z_xoff)
+    let z_x1: f32 = (f_dsRadiatorSmashed_fx0(fused, z_z1) + z_xoff)
+    let z_dx: f32 = (z_x1 - z_x0)
+    let z_dz: f32 = (z_z1 - z_z0)
+    let z_len: f32 = Geometry.sqrt(mad(z_dx, z_dx, (z_dz * z_dz), fused))
+    let z_ang: f32 = Extra.atan(z_dx, z_dz)
+    let z_c: V3 = v(((z_x0 + z_x1) * 0.5), (z_yc + z_jit), ((z_z0 + z_z1) * 0.5))
+    m.xf = compose(compose(z_X0, trans(z_c), fused), gen_rot_axis_dsRadiatorSmashed(v(0.0, 1.0, 0.0), z_ang), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hx, z_hy, mad(z_len, 0.5, 0.0015, fused)), 0i32)
+    m.xf = z_X0
+}
+
+priv fn f_dsRadiatorSmashed_dblQuad2(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    mb_quad(mut m, mut out, z_d, z_c, z_b, z_a)
+}
+
+priv fn f_dsRadiatorSmashed_bp3(fused: bool, z_ang: f32, z_rad: f32, z_tang: f32, z_xc: f32) -> V3 needs { Geometry, Extra } {
+    let z_u: V3 = v(0.0, Geometry.cos(z_ang), Geometry.sin(z_ang))
+    let z_v: V3 = v(0.0, (-(Geometry.sin(z_ang))), Geometry.cos(z_ang))
+    return v(mad(z_tang, 0.55, z_xc, fused), mad(z_v.y, z_tang, mad(z_u.y, z_rad, 0.22, fused), fused), mad(z_u.z, z_rad, (z_v.z * z_tang), fused))
+}
+
+priv fn f_dsRadiatorSmashed_blade4(fused: bool, mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, z_ang: f32, z_broken: bool, z_rEnd: f32) needs { Geometry, Extra } {
+    let z_xr: f32 = -0.176
+    let z_c0: f32 = 0.023
+    let z_r1: f32 = (if z_broken { z_rEnd } else { 0.168 })
+    let z_c1: f32 = (if z_broken { 0.018 } else { 0.018 })
+    let z_x1: f32 = (if z_broken { -0.178 } else { -0.184 })
+    f_dsRadiatorSmashed_dblQuad2(fused, mut m, mut out, f_dsRadiatorSmashed_bp3(fused, z_ang, 0.032, (-(z_c0)), z_xr), f_dsRadiatorSmashed_bp3(fused, z_ang, 0.032, z_c0, z_xr), f_dsRadiatorSmashed_bp3(fused, z_ang, z_r1, (z_c0 * 0.9), (z_x1 - 0.006)), f_dsRadiatorSmashed_bp3(fused, z_ang, z_r1, ((-(z_c0)) * 0.9), (z_x1 - 0.006)))
+    if z_broken {
+        f_dsRadiatorSmashed_dblQuad2(fused, mut m, mut out, f_dsRadiatorSmashed_bp3(fused, z_ang, z_r1, ((-(z_c0)) * 0.9), (z_x1 - 0.006)), f_dsRadiatorSmashed_bp3(fused, z_ang, z_r1, (z_c0 * 0.9), (z_x1 - 0.006)), f_dsRadiatorSmashed_bp3(fused, z_ang, (z_r1 + draw(mut rng, 0.01, 0.024, fused)), 0.004, z_x1), f_dsRadiatorSmashed_bp3(fused, z_ang, (z_r1 + draw(mut rng, 0.001, 0.008, fused)), -0.01, z_x1))
+    } else {
+        f_dsRadiatorSmashed_dblQuad2(fused, mut m, mut out, f_dsRadiatorSmashed_bp3(fused, z_ang, 0.032, -0.03, -0.18), f_dsRadiatorSmashed_bp3(fused, z_ang, 0.032, 0.03, -0.18), f_dsRadiatorSmashed_bp3(fused, z_ang, 0.1, (z_c1 * 0.9), (z_x1 - 0.005)), f_dsRadiatorSmashed_bp3(fused, z_ang, 0.1, ((-(z_c1)) * 0.9), (z_x1 - 0.005)))
+        f_dsRadiatorSmashed_dblQuad2(fused, mut m, mut out, f_dsRadiatorSmashed_bp3(fused, z_ang, 0.1, ((-(z_c1)) * 0.9), (z_x1 - 0.005)), f_dsRadiatorSmashed_bp3(fused, z_ang, 0.1, (z_c1 * 0.9), (z_x1 - 0.005)), f_dsRadiatorSmashed_bp3(fused, z_ang, z_r1, z_c1, z_x1), f_dsRadiatorSmashed_bp3(fused, z_ang, z_r1, (-(z_c1)), z_x1))
+    }
+}
+
+priv fn model_dsRadiatorSmashed(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    let z_zb: [f32; 13] = [-0.342, -0.26, -0.18, -0.12, -0.07, -0.035, 0.0, 0.035, 0.07, 0.12, 0.18, 0.26, 0.342]
+    rng = gridlock.rng_seed(731u32)
+    m.st = finish(0x8C9195u32, 7i32, 0.55, 0.0, 0.7)
+    for z_i in 0i32..14i32 {
+        let z_y: f32 = (mad(0.02846, z_i.to_f32(), 0.04, fused) + draw(mut rng, -0.0008, 0.0008, fused))
+        for z_s in 0i32..12i32 {
+            f_dsRadiatorSmashed_bentBox1(fused, mut m, mut out, z_X0, z_y, 0.0, 0.0045, 0.0095, z_zb[z_s.to_u64()], z_zb[((z_s + 1i32)).to_u64()], draw(mut rng, -0.0005, 0.0005, fused))
+        }
+    }
+    m.st = finish(0x53575Bu32, 7i32, 0.62, 0.0, 0.45)
+    for z_i in 0i32..17i32 {
+        let z_z: f32 = mad(0.04, z_i.to_f32(), -0.32, fused)
+        let z_x: f32 = (f_dsRadiatorSmashed_fx0(fused, z_z) + draw(mut rng, -0.0008, 0.0008, fused))
+        m.xf = compose(z_X0, trans(v(z_x, (0.223 + draw(mut rng, -0.001, 0.001, fused)), z_z)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.008, 0.205, 0.0012), 0i32)
+        m.xf = z_X0
+    }
+    m.st = finish(0x2B2F33u32, 7i32, 0.6, 0.0, 0.35)
+    for z_s in 0i32..12i32 {
+        f_dsRadiatorSmashed_bentBox1(fused, mut m, mut out, z_X0, 0.428, 0.0, 0.0075, 0.018, z_zb[z_s.to_u64()], z_zb[((z_s + 1i32)).to_u64()], 0.0)
+        f_dsRadiatorSmashed_bentBox1(fused, mut m, mut out, z_X0, 0.016, 0.0, 0.0075, 0.018, z_zb[z_s.to_u64()], z_zb[((z_s + 1i32)).to_u64()], 0.0)
+    }
+    m.st = finish(0x24272Au32, 0i32, 0.68, 0.0, 0.0)
+    m.xf = compose(z_X0, trans(v(0.0, 0.216, -0.357)), fused)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.028, 0.216, 0.018), 0.007)
+    m.xf = z_X0
+    m.st = finish(0x24272Au32, 0i32, 0.64, 0.0, 0.0)
+    let z_ribY: [f32; 4] = [0.09, 0.16, 0.28, 0.38]
+    for z_i in 0i32..4i32 {
+        m.xf = compose(z_X0, trans(v(0.028, z_ribY[z_i.to_u64()], -0.357)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.002, 0.006, 0.012), 0i32)
+        m.xf = z_X0
+    }
+    m.st = finish(0xA2A7ACu32, 7i32, 0.5, 0.0, 0.75)
+    mb_cyl(mut m, mut out, v(0.0, 0.426, -0.357), v(0.0, 0.439, -0.357), 0.02, 0.02, 14i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.435, -0.357), v(0.0, 0.446, -0.357), 0.025, 0.025, 16i32, true)
+    m.xf = compose(z_X0, trans(v(0.0, 0.446, -0.357)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.014, 0.002, 0.005), 0i32)
+    m.xf = z_X0
+    m.st = finish(0x24272Au32, 0i32, 0.68, 0.0, 0.0)
+    m.xf = compose(z_X0, trans(v(-0.001, 0.0925, 0.357)), fused)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.028, 0.0925, 0.018), 0.006)
+    m.xf = z_X0
+    m.xf = compose(z_X0, trans(v(-0.004, 0.316, 0.357)), fused)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.028, 0.116, 0.018), 0.006)
+    m.xf = z_X0
+    m.st = finish(0x0A0B0Cu32, 23i32, 0.9, 0.0, 0.0)
+    m.xf = compose(z_X0, trans(v(-0.002, 0.192, 0.357)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.022, 0.012, 0.016), 0i32)
+    m.xf = z_X0
+    m.st = finish(0x24272Au32, 0i32, 0.64, 0.0, 0.0)
+    let z_ribYr: [f32; 4] = [0.09, 0.16, 0.29, 0.39]
+    for z_i in 0i32..4i32 {
+        let z_rx: f32 = (if (z_i < 2i32) { 0.028 } else { 0.025 })
+        let z_ry: f32 = (if (z_i < 2i32) { z_ribYr[z_i.to_u64()] } else { (z_ribYr[z_i.to_u64()] - 0.003) })
+        m.xf = compose(z_X0, trans(v(z_rx, z_ry, 0.357)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.002, 0.006, 0.012), 0i32)
+        m.xf = z_X0
+    }
+    m.st = finish(0x0B0C0Du32, 23i32, 0.9, 0.0, 0.0)
+    let z_cr: [[f32; 2]; 5] = [[0.135, 0.35], [0.17, 0.356], [0.2, 0.349], [0.23, 0.358], [0.265, 0.353]]
+    for z_i in 0i32..4i32 {
+        let z_x: f32 = (if (z_i < 2i32) { 0.0282 } else { 0.0242 })
+        let z_y0: f32 = z_cr[z_i.to_u64()][0u64]
+        let z_z0: f32 = z_cr[z_i.to_u64()][1u64]
+        let z_y1: f32 = z_cr[((z_i + 1i32)).to_u64()][0u64]
+        let z_z1: f32 = z_cr[((z_i + 1i32)).to_u64()][1u64]
+        mb_quad(mut m, mut out, v(z_x, z_y0, (z_z0 - 0.003)), v(z_x, z_y1, (z_z1 - 0.003)), v(z_x, z_y1, (z_z1 + 0.003)), v(z_x, z_y0, (z_z0 + 0.003)))
+    }
+    m.st = finish(0x2A2D31u32, 0i32, 0.7, 0.0, 0.0)
+    f_dsRadiatorSmashed_dblQuad2(fused, mut m, mut out, v(0.028, 0.238, 0.349), v(0.027, 0.302, 0.352), v(0.031, 0.296, 0.36), v(0.028, 0.246, 0.357))
+    f_dsRadiatorSmashed_dblQuad2(fused, mut m, mut out, v(0.026, 0.2, 0.344), v(0.026, 0.176, 0.348), v(0.03, 0.181, 0.356), v(0.029, 0.201, 0.352))
+    f_dsRadiatorSmashed_dblQuad2(fused, mut m, mut out, v(0.024, 0.193, 0.366), v(0.024, 0.206, 0.369), v(0.031, 0.203, 0.373), v(0.031, 0.19, 0.371))
+    m.st = finish(0x9DA2A7u32, 7i32, 0.48, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(-0.02, 0.385, -0.35), v(-0.07, 0.385, -0.35), 0.019, 0.019, 12i32, true)
+    let z_hose: [V3; 6] = [zero(); 6]
+    let _len_z_hose: u64 = 0u64
+    z_hose[_len_z_hose] = v(-0.062, 0.385, -0.35)
+    _len_z_hose = (_len_z_hose + 1u64)
+    z_hose[_len_z_hose] = v(-0.086, 0.393, -0.349)
+    _len_z_hose = (_len_z_hose + 1u64)
+    z_hose[_len_z_hose] = v(-0.112, 0.398, -0.342)
+    _len_z_hose = (_len_z_hose + 1u64)
+    z_hose[_len_z_hose] = v(-0.139, 0.397, -0.328)
+    _len_z_hose = (_len_z_hose + 1u64)
+    z_hose[_len_z_hose] = v(-0.16, 0.391, -0.312)
+    _len_z_hose = (_len_z_hose + 1u64)
+    z_hose[_len_z_hose] = v(-0.176, 0.382, -0.296)
+    _len_z_hose = (_len_z_hose + 1u64)
+    m.st = finish(0x121315u32, 23i32, 0.88, 0.0, 0.0)
+    mb_tube(mut m, mut out, z_hose, 0.021, 10i32)
+    let z_pe: V3 = z_hose[5u64]
+    let z_pd: V3 = z_hose[4u64]
+    let z_tt: V3 = norm(sub(z_pe, z_pd))
+    let z_s1: V3 = norm(cross(z_tt, v(0.0, 1.0, 0.0)))
+    let z_s2: V3 = cross(z_tt, z_s1)
+    for z_i in 0i32..6i32 {
+        let z_a0: f32 = ((6.28318530717959f32 * z_i.to_f32()) / 6.0)
+        let z_a1: f32 = ((6.28318530717959f32 * ((z_i + 1i32)).to_f32()) / 6.0)
+        let z_d0: V3 = add(scale(z_s1, Geometry.cos(z_a0)), scale(z_s2, Geometry.sin(z_a0)))
+        let z_d1: V3 = add(scale(z_s1, Geometry.cos(z_a1)), scale(z_s2, Geometry.sin(z_a1)))
+        let z_l0: f32 = draw(mut rng, 0.005, 0.014, fused)
+        let z_l1: f32 = draw(mut rng, 0.005, 0.014, fused)
+        f_dsRadiatorSmashed_dblQuad2(fused, mut m, mut out, add(z_pe, scale(z_d0, 0.021)), add(z_pe, scale(z_d1, 0.021)), add(add(z_pe, scale(z_d1, 0.026)), scale(z_tt, z_l1)), add(add(z_pe, scale(z_d0, 0.026)), scale(z_tt, z_l0)))
+    }
+    m.st = finish(0xA8ADB2u32, 7i32, 0.5, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(-0.058, 0.386, -0.35), v(-0.042, 0.386, -0.35), 0.0245, 0.0245, 14i32, false)
+    m.xf = compose(z_X0, trans(v(-0.05, 0.411, -0.35)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.007, 0.004, 0.007), 0i32)
+    m.xf = z_X0
+    let z_ct: V3 = norm(sub(z_hose[5u64], z_hose[3u64]))
+    let z_c0: V3 = v(-0.17, 0.3855, -0.3025)
+    mb_cyl(mut m, mut out, sub(z_c0, scale(z_ct, 0.009)), add(z_c0, scale(z_ct, 0.009)), 0.0245, 0.0245, 14i32, false)
+    m.xf = compose(z_X0, trans(v(-0.17, 0.41, -0.3025)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.006, 0.004, 0.008), 0i32)
+    m.xf = z_X0
+    m.st = finish(0x9DA2A7u32, 7i32, 0.48, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(-0.02, 0.075, -0.35), v(-0.058, 0.075, -0.35), 0.016, 0.016, 10i32, true)
+    let z_lh: [V3; 4] = [zero(); 4]
+    let _len_z_lh: u64 = 0u64
+    z_lh[_len_z_lh] = v(-0.052, 0.075, -0.35)
+    _len_z_lh = (_len_z_lh + 1u64)
+    z_lh[_len_z_lh] = v(-0.078, 0.066, -0.35)
+    _len_z_lh = (_len_z_lh + 1u64)
+    z_lh[_len_z_lh] = v(-0.1, 0.052, -0.348)
+    _len_z_lh = (_len_z_lh + 1u64)
+    z_lh[_len_z_lh] = v(-0.114, 0.04, -0.346)
+    _len_z_lh = (_len_z_lh + 1u64)
+    m.st = finish(0x121315u32, 23i32, 0.88, 0.0, 0.0)
+    mb_tube(mut m, mut out, z_lh, 0.017, 8i32)
+    m.st = finish(0xA8ADB2u32, 7i32, 0.5, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(-0.062, 0.072, -0.35), v(-0.048, 0.072, -0.35), 0.0205, 0.0205, 12i32, false)
+    m.st = finish(0x1B1D20u32, 0i32, 0.72, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.158, 0.22, 0.0), v(-0.198, 0.22, 0.0), 0.192, 0.18, 24i32, false)
+    let z_lip: [V3; 25] = [zero(); 25]
+    let _len_z_lip: u64 = 0u64
+    for z_i in 0i32..24i32 {
+        let z_a: f32 = ((6.28318530717959f32 * z_i.to_f32()) / 24.0)
+        z_lip[_len_z_lip] = v(-0.158, mad(0.194, Geometry.cos(z_a), 0.22, fused), (0.194 * Geometry.sin(z_a)))
+        _len_z_lip = (_len_z_lip + 1u64)
+    }
+    z_lip[_len_z_lip] = z_lip[0u64]
+    _len_z_lip = (_len_z_lip + 1u64)
+    mb_tube(mut m, mut out, z_lip, 0.013, 8i32)
+    m.st = finish(0x26292Du32, 7i32, 0.62, 0.0, 0.35)
+    for z_i in 0i32..4i32 {
+        let z_sy: f32 = (if (z_i < 2i32) { 0.316 } else { 0.124 })
+        let z_sz: f32 = (if ((z_i % 2i32) == 0i32) { 0.166 } else { -0.166 })
+        mb_cyl(mut m, mut out, v(-0.175, z_sy, z_sz), v(-0.07, z_sy, z_sz), 0.011, 0.011, 10i32, true)
+    }
+    m.st = finish(0x6E7377u32, 7i32, 0.55, 0.0, 0.65)
+    mb_cyl(mut m, mut out, v(-0.126, 0.22, 0.0), v(-0.186, 0.22, 0.0), 0.048, 0.044, 16i32, true)
+    m.st = finish(0x191C1Fu32, 0i32, 0.62, 0.0, 0.0)
+    f_dsRadiatorSmashed_blade4(fused, mut m, mut out, mut rng, 0.35, false, 0.0)
+    f_dsRadiatorSmashed_blade4(fused, mut m, mut out, mut rng, 1.61, false, 0.0)
+    f_dsRadiatorSmashed_blade4(fused, mut m, mut out, mut rng, 2.87, false, 0.0)
+    f_dsRadiatorSmashed_blade4(fused, mut m, mut out, mut rng, 4.13, true, 0.088)
+    f_dsRadiatorSmashed_blade4(fused, mut m, mut out, mut rng, 5.39, true, 0.058)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsRadiatorSmashed")
+pub fn grid_placed_dsRadiatorSmashed(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsRadiatorSmashed(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

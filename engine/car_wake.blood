@@ -1,0 +1,92 @@
+namespace gridlock
+
+// The slot number is the vehicle id. A processed source is no longer
+// eligible as a target. Its radius and origin stay fixed until solve.
+@derive(Copy) @repr(C) pub struct WakeBounds {
+    origin: DynamicsVec, radius: f32, car: bool, available: bool
+}
+@derive(Copy) @repr(C) pub struct WakePair {
+    source: u8, target: u8
+}
+
+// Emit pairs in garage order for the current prefix of the active queue.
+// Equal ids mark the subsequent world contact pass for that source.
+// Newly woken vehicles enter the next batch, retaining queue order.
+@export("grid_car_wake_pairs")
+pub fn car_wake_pairs(mut fleet: [WakeBounds], active: [i32], mut work: [WakePair]) -> u64 {
+    assert fleet.len() <= 256
+    assert work.len() >= (fleet.len() * (fleet.len()+1)) / 2
+    let count = 0u64
+    for i in 0u64..active.len() {
+        let id = active[i].to_u64()
+        let a = fleet[id]
+        fleet[id].available = false
+        for j in 0u64..fleet.len() {
+            if !fleet[j].available { continue }
+            let radius = a.radius + fleet[j].radius
+            let d = dyn_sub(fleet[j].origin,a.origin)
+            if dyn_dot(d,d) > radius*radius { continue }
+            work[count] = WakePair { source: id.to_u8(), target: j.to_u8() }
+            count += 1
+        }
+        if a.car {
+            work[count] = WakePair { source: id.to_u8(), target: id.to_u8() }
+            count += 1
+        }
+    }
+    count
+}
+
+@repr(C) pub struct WakeAction {
+    activate: bool = false, reset_input: bool = false
+    lane: i32 = -1, brake: f32 = 0.0, idle: f32 = 0.0
+}
+
+// Only the new contacts of this stationary target take part. Independent
+// of their order, one point above the threshold is sufficient. The moving
+// shell contributes its spin. The fixed shell contributes translation only.
+@export("grid_car_wake_contact")
+pub fn car_wake_contact(a: PropBody, velocity: DynamicsVec, rail: bool, lane: i32,
+                        points: [PropContact]) -> WakeAction {
+    for k in 0u64..points.len() {
+        let relative = dyn_sub(prop_velocity(a,points[k].at),velocity)
+        let closing = -dyn_dot(relative,points[k].normal)
+        if closing > 0.22 {
+            return WakeAction { activate: true, reset_input: rail,
+                                lane: if rail { -1 } else { lane },
+                                brake: if rail { 1.0 } else { 0.0 } }
+        }
+    }
+    WakeAction {}
+}
+
+test "car wake orders world checks after pairs and excludes finished rows" {
+    let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    let fleet = [WakeBounds { origin:zero, radius:1.0, car:true, available:true }; 4]
+    fleet[0].origin.x = 2.0
+    fleet[1].available = false
+    fleet[2].car = false
+    let work = [WakePair { source:0, target:0 }; 10]
+    let first = [3i32,2]
+    let n = car_wake_pairs(mut fleet,first,mut work)
+    assert n == 4 && work[0].source == 3 && work[0].target == 0
+    assert work[1].target == 2 && work[2].target == 3 && work[3].source == 2 && work[3].target == 0
+    let next = [0i32]
+    let m = car_wake_pairs(mut fleet,next,mut work)
+    assert m == 1 && work[0].source == 0 && work[0].target == 0
+}
+
+test "car wake needs more than the exact contact threshold" {
+    let zero = DynamicsVec { x:0.0, y:0.0, z:0.0 }
+    let a = PropBody { centre:zero, velocity:zero, spin:zero, mass:1.0, work:0.0, bang:0.0, car:true }
+    a.velocity.x = 0.22
+    let n = DynamicsVec { x:-1.0, y:0.0, z:0.0 }
+    let p = [PropContact { at:zero, normal:n }]
+    let wall = car_wake_contact(a,zero,true,39,p)
+    assert !wall.activate
+    a.velocity.x = 0.221
+    let rail = car_wake_contact(a,zero,true,39,p)
+    assert rail.activate && rail.reset_input && rail.lane == -1 && rail.brake == 1.0
+    let parked = car_wake_contact(a,zero,false,39,p)
+    assert parked.activate && !parked.reset_input && parked.lane == 39
+}

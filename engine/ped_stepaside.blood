@@ -1,0 +1,41 @@
+namespace gridlock
+
+@repr(C) pub struct PedAvoidance {
+    cool: f32, step: bool = false, outward: f32 = 0.0, inward: f32 = 0.0
+}
+
+// The 3.6 m/s push and 1.7 s cooldown after rising prevent a second impulse this tick.
+@export("grid_ped_ledge")
+pub fn ped_ledge(speed: f32, ahead: f32, offset: f32) -> bool {
+    ahead > 0.0 && ahead < speed * 1.25 + 1.0 && offset < 1.1
+}
+
+@export("grid_ped_stepaside")
+pub fn ped_stepaside(speed: f32, ahead: f32, width: f32, slide: f32, cool: f32) -> PedAvoidance {
+    let hold = if cool > 0.0 && ahead > -0.3 && ahead < 6.0 { maxf(cool, 0.7) } else { cool }
+    let urgent = width < 0.5 && slide < 1.0
+    if ahead > 1.8 && ahead < speed * 0.72 + 0.4 && width < 0.72 && (hold < 0.55 || urgent) {
+        return PedAvoidance {
+            cool: 1.5, step: true, outward: maxf(0.30, 1.0 - width) * 2.2, inward: (1.0 + width) * 2.2
+        }
+    }
+    PedAvoidance { cool:hold }
+}
+
+test "a seated pedestrian gets up before a board reaches the ledge" {
+    assert ped_ledge(4.0, 5.99, 1.09)
+    assert !ped_ledge(4.0, 6.0, 1.09)
+    assert !ped_ledge(4.0, 1.0, 1.1)
+    assert !ped_ledge(4.0, 0.0, 0.0)
+    let rising = ped_stepaside(6.0, 3.0, 0.0, 3.6, 1.7)
+    assert !rising.step && rising.cool == 1.7
+}
+
+test "hold while passing, allow urgent evasions, never sidestep behind the board" {
+    let wait = ped_stepaside(5.0, 2.5, 0.5, 0.0, 0.1)
+    assert !wait.step && wait.cool == 0.7
+    let urgent = ped_stepaside(5.0, 2.5, 0.4, 0.99, 0.1)
+    assert urgent.step && urgent.cool == 1.5 && urgent.inward > urgent.outward
+    assert !ped_stepaside(5.0, 2.5, 0.4, 1.0, 0.1).step
+    assert !ped_stepaside(5.0, -0.1, 0.1, 0.0, 0.0).step
+}

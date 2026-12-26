@@ -1,0 +1,367 @@
+namespace mesh
+
+// Generated from auto_parts.h::dsBikeTank
+
+priv fn f_dsBikeTank_profAt0(fused: bool, z_KX: [f32; 9], z_KW: [f32; 9], z_KH: [f32; 9], z_KY: [f32; 9], z_x: f32, mut z_w: f32, mut z_h: f32, mut z_yc: f32) needs { Geometry, Extra } {
+    let z_k: i32 = 0i32
+    while ((z_k < 7i32) && (z_x > z_KX[((z_k + 1i32)).to_u64()])) {
+        z_k = (z_k + 1i32)
+    }
+    let z_t: f32 = smaller(1.0, larger(0.0, ((z_x - z_KX[z_k.to_u64()]) / (z_KX[((z_k + 1i32)).to_u64()] - z_KX[z_k.to_u64()]))))
+    z_t = ((z_t * z_t) * mad(-2.0, z_t, 3.0, fused))
+    z_w = mad((z_KW[((z_k + 1i32)).to_u64()] - z_KW[z_k.to_u64()]), z_t, z_KW[z_k.to_u64()], fused)
+    z_h = mad((z_KH[((z_k + 1i32)).to_u64()] - z_KH[z_k.to_u64()]), z_t, z_KH[z_k.to_u64()], fused)
+    z_yc = mad((z_KY[((z_k + 1i32)).to_u64()] - z_KY[z_k.to_u64()]), z_t, z_KY[z_k.to_u64()], fused)
+}
+
+priv fn f_dsBikeTank_tankPt1(fused: bool, z_KX: [f32; 9], z_KW: [f32; 9], z_KH: [f32; 9], z_KY: [f32; 9], z_T0: f32, z_T1: f32, z_dentX: f32, z_dentA: f32, z_x: f32, z_th: f32, z_off: f32) -> V3 needs { Geometry, Extra } {
+    let z_w: f32 = 0.0
+    let z_h: f32 = 0.0
+    let z_yc: f32 = 0.0
+    f_dsBikeTank_profAt0(fused, z_KX, z_KW, z_KH, z_KY, z_x, mut z_w, mut z_h, mut z_yc)
+    let z_ct: f32 = Geometry.cos(z_th)
+    let z_st: f32 = Geometry.sin(z_th)
+    let z_u: f32 = smaller(1.0, larger(0.0, ((z_x - z_T0) / (z_T1 - z_T0))))
+    let z_edge: f32 = smaller(1.0, larger(0.0, (smaller(z_u, (1.0 - z_u)) / 0.1)))
+    z_edge = ((z_edge * z_edge) * mad(-2.0, z_edge, 3.0, fused))
+    let z_sgnS: f32 = (if (z_st < 0.0) { -1.0 } else { 1.0 })
+    let z_sgnC: f32 = (if (z_ct < 0.0) { -1.0 } else { 1.0 })
+    let z_zE: f32 = (z_w * z_st)
+    let z_yE: f32 = mad(z_h, z_ct, z_yc, fused)
+    let z_zS: f32 = ((z_w * z_sgnS) * Extra.power(absolute(z_st), 0.88))
+    let z_yS: f32 = mad((z_h * z_sgnC), Extra.power(absolute(z_ct), 0.88), z_yc, fused)
+    let z_zz: f32 = mad((z_zS - z_zE), z_edge, z_zE, fused)
+    let z_yy: f32 = mad((z_yS - z_yE), z_edge, z_yE, fused)
+    let z_ddx: f32 = ((z_x - z_dentX) / 0.055)
+    let z_ddt: f32 = ((z_th + 1.15) / 0.32)
+    let z_dent: f32 = (Extra.power(2.718281828459045f32, mad((-(z_ddx)), z_ddx, (-((z_ddt * z_ddt))), fused)) * z_edge)
+    z_zz = (z_zz * mad((-(z_dentA)), z_dent, 1.0, fused))
+    z_yy = mad((z_yy - z_yc), mad((-((z_dentA * 0.4))), z_dent, 1.0, fused), z_yc, fused)
+    let z_kx: f32 = ((z_x - 0.02) / 0.095)
+    let z_ky: f32 = ((z_yy - (z_yc - 0.042)) / 0.06)
+    let z_ind: f32 = (Extra.power(2.718281828459045f32, mad((-(z_kx)), z_kx, (-((z_ky * z_ky))), fused)) * z_edge)
+    let z_sa: f32 = smaller(1.0, larger(0.0, ((absolute(z_zz) - 0.045) / 0.06)))
+    z_zz = mad((-((((if (z_zz < 0.0) { -1.0 } else { 1.0 }) * 0.026) * z_ind))), z_sa, z_zz, fused)
+    if (z_off != 0.0) {
+        let z_oy: f32 = (z_yy - z_yc)
+        let z_oz: f32 = z_zz
+        let z_l: f32 = Geometry.sqrt(mad(z_oy, z_oy, (z_oz * z_oz), fused))
+        if (z_l > 0.0001) {
+            z_yy = mad((z_oy / z_l), z_off, z_yy, fused)
+            z_zz = mad((z_oz / z_l), z_off, z_zz, fused)
+        }
+    }
+    return v(z_x, z_yy, z_zz)
+}
+
+priv fn f_dsBikeTank_seatProf2(fused: bool, z_SKX: [f32; 9], z_SKW: [f32; 9], z_SKH: [f32; 9], z_SKY: [f32; 9], z_x: f32, mut z_w: f32, mut z_h: f32, mut z_yc: f32) needs { Geometry, Extra } {
+    let z_k: i32 = 0i32
+    while ((z_k < 7i32) && (z_x > z_SKX[((z_k + 1i32)).to_u64()])) {
+        z_k = (z_k + 1i32)
+    }
+    let z_t: f32 = smaller(1.0, larger(0.0, ((z_x - z_SKX[z_k.to_u64()]) / (z_SKX[((z_k + 1i32)).to_u64()] - z_SKX[z_k.to_u64()]))))
+    z_t = ((z_t * z_t) * mad(-2.0, z_t, 3.0, fused))
+    z_w = mad((z_SKW[((z_k + 1i32)).to_u64()] - z_SKW[z_k.to_u64()]), z_t, z_SKW[z_k.to_u64()], fused)
+    z_h = mad((z_SKH[((z_k + 1i32)).to_u64()] - z_SKH[z_k.to_u64()]), z_t, z_SKH[z_k.to_u64()], fused)
+    z_yc = mad((z_SKY[((z_k + 1i32)).to_u64()] - z_SKY[z_k.to_u64()]), z_t, z_SKY[z_k.to_u64()], fused)
+}
+
+priv fn f_dsBikeTank_seatPt3(fused: bool, z_SKX: [f32; 9], z_SKW: [f32; 9], z_SKH: [f32; 9], z_SKY: [f32; 9], z_S0: f32, z_S1: f32, z_x: f32, z_th: f32, z_off: f32) -> V3 needs { Geometry, Extra } {
+    let z_w: f32 = 0.0
+    let z_h: f32 = 0.0
+    let z_yc: f32 = 0.0
+    f_dsBikeTank_seatProf2(fused, z_SKX, z_SKW, z_SKH, z_SKY, z_x, mut z_w, mut z_h, mut z_yc)
+    let z_ct: f32 = Geometry.cos(z_th)
+    let z_st: f32 = Geometry.sin(z_th)
+    let z_u: f32 = smaller(1.0, larger(0.0, ((z_x - z_S0) / (z_S1 - z_S0))))
+    let z_edge: f32 = smaller(1.0, larger(0.0, (smaller(z_u, (1.0 - z_u)) / 0.12)))
+    z_edge = ((z_edge * z_edge) * mad(-2.0, z_edge, 3.0, fused))
+    let z_sgnS: f32 = (if (z_st < 0.0) { -1.0 } else { 1.0 })
+    let z_sgnC: f32 = (if (z_ct < 0.0) { -1.0 } else { 1.0 })
+    let z_zE: f32 = (z_w * z_st)
+    let z_yE: f32 = mad(z_h, z_ct, z_yc, fused)
+    let z_zS: f32 = ((z_w * z_sgnS) * Extra.power(absolute(z_st), 0.86))
+    let z_yS: f32 = mad((z_h * z_sgnC), Extra.power(absolute(z_ct), 0.86), z_yc, fused)
+    let z_zz: f32 = mad((z_zS - z_zE), z_edge, z_zE, fused)
+    let z_yy: f32 = mad((z_yS - z_yE), z_edge, z_yE, fused)
+    if (z_off != 0.0) {
+        let z_oy: f32 = (z_yy - z_yc)
+        let z_oz: f32 = z_zz
+        let z_l: f32 = Geometry.sqrt(mad(z_oy, z_oy, (z_oz * z_oz), fused))
+        if (z_l > 0.0001) {
+            z_yy = mad((z_oy / z_l), z_off, z_yy, fused)
+            z_zz = mad((z_oz / z_l), z_off, z_zz, fused)
+        }
+    }
+    return v(z_x, z_yy, z_zz)
+}
+
+priv fn model_dsBikeTank(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_farbe: u32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    let z_T0: f32 = -0.112
+    let z_T1: f32 = 0.492
+    let z_KX: [f32; 9] = [-0.112, -0.07, -0.015, 0.045, 0.11, 0.19, 0.28, 0.39, 0.492]
+    let z_KW: [f32; 9] = [0.072, 0.12, 0.148, 0.155, 0.156, 0.151, 0.13, 0.091, 0.036]
+    let z_KH: [f32; 9] = [0.072, 0.108, 0.126, 0.134, 0.132, 0.124, 0.107, 0.082, 0.036]
+    let z_KY: [f32; 9] = [0.05, 0.037, 0.029, 0.023, 0.021, 0.023, 0.027, 0.034, 0.041]
+    let z_dentX: f32 = draw(mut rng, 0.3, 0.37, fused)
+    let z_dentA: f32 = draw(mut rng, 0.05, 0.072, fused)
+    let z_NX: i32 = 17i32
+    let z_NT: i32 = 24i32
+    let z_TH: [f32; 24] = [0.0; 24]
+    z_TH[0u64] = 0.0
+    z_TH[1u64] = 0.145
+    for z_k in 2i32..13i32 {
+        z_TH[z_k.to_u64()] = (0.145 + (((3.14159265358979f32 - 0.145) * ((z_k - 1i32)).to_f32()) / 11.0))
+    }
+    for z_k_2 in 1i32..12i32 {
+        z_TH[(((24i32) - z_k_2)).to_u64()] = (6.28318530717959f32 - z_TH[z_k_2.to_u64()])
+    }
+    let z_P: [[V3; 24]; 17] = [[zero(); 24]; 17]
+    let _hi_1: i32 = (17i32)
+    for z_i in 0i32.._hi_1 {
+        let z_x: f32 = (z_T0 + (((z_T1 - z_T0) * z_i.to_f32()) / (((17i32) - 1i32)).to_f32()))
+        let _hi_2: i32 = (24i32)
+        for z_j in 0i32.._hi_2 {
+            z_P[z_i.to_u64()][z_j.to_u64()] = f_dsBikeTank_tankPt1(fused, z_KX, z_KW, z_KH, z_KY, z_T0, z_T1, z_dentX, z_dentA, z_x, z_TH[z_j.to_u64()], 0.0)
+        }
+    }
+    let _hi_3: i32 = ((17i32) - 1i32)
+    for z_i_2 in 0i32.._hi_3 {
+        let _hi_4: i32 = (24i32)
+        for z_j_2 in 0i32.._hi_4 {
+            let z_pad: bool = (((z_i_2 >= 2i32) && (z_i_2 <= 4i32)) && (((z_j_2 >= 6i32) && (z_j_2 <= 7i32)) || ((z_j_2 >= 16i32) && (z_j_2 <= 17i32))))
+            let z_stripe: bool = ((z_j_2 == 0i32) || (z_j_2 == ((24i32) - 1i32)))
+            let z_under: bool = ((z_j_2 == 11i32) || (z_j_2 == 12i32))
+            let z_rustF: bool = (((z_i_2 == 5i32) && (z_j_2 == 9i32)) || ((z_i_2 == 11i32) && (z_j_2 == 14i32)))
+            if z_pad {
+                m.st = finish(0x17181Au32, 23i32, 0.86, 0.0, 0.0)
+            } else if z_stripe {
+                m.st = finish(0xEFE3C8u32, 17i32, 0.52, 0.0, 0.18)
+            } else if z_under {
+                m.st = finish(0x15171Au32, 0i32, 0.68, 0.0, 0.0)
+            } else if z_rustF {
+                m.st = finish(0x7B4322u32, 7i32, 0.9, 0.0, 0.15)
+            } else {
+                m.st = finish(z_farbe, 17i32, 0.47, 0.0, 0.3)
+            }
+            mb_quad(mut m, mut out, z_P[z_i_2.to_u64()][z_j_2.to_u64()], z_P[z_i_2.to_u64()][(((z_j_2 + 1i32) % (24i32))).to_u64()], z_P[((z_i_2 + 1i32)).to_u64()][(((z_j_2 + 1i32) % (24i32))).to_u64()], z_P[((z_i_2 + 1i32)).to_u64()][z_j_2.to_u64()])
+        }
+    }
+    let z_tw0: f32 = 0.0
+    let z_th0: f32 = 0.0
+    let z_ty0: f32 = 0.0
+    let z_tw1: f32 = 0.0
+    let z_th1: f32 = 0.0
+    let z_ty1: f32 = 0.0
+    f_dsBikeTank_profAt0(fused, z_KX, z_KW, z_KH, z_KY, z_T0, mut z_tw0, mut z_th0, mut z_ty0)
+    f_dsBikeTank_profAt0(fused, z_KX, z_KW, z_KH, z_KY, z_T1, mut z_tw1, mut z_th1, mut z_ty1)
+    m.st = finish(z_farbe, 17i32, 0.47, 0.0, 0.3)
+    mb_cyl(mut m, mut out, v(z_T0, z_ty0, 0.0), v(-0.119, z_ty0, 0.0), (z_th0 + 0.0015), 0.038, 20i32, true)
+    mb_cyl(mut m, mut out, v(z_T1, z_ty1, 0.0), v(0.499, z_ty1, 0.0), (z_th1 + 0.0015), 0.019, 20i32, true)
+    m.st = finish(0x161616u32, 23i32, 0.86, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.115, 0.145, 0.0), v(0.115, 0.155, 0.0), 0.044, 0.042, 18i32, true)
+    m.st = finish(0xD9E0E6u32, 7i32, 0.16, 0.0, 1.0)
+    mb_cyl(mut m, mut out, v(0.115, 0.154, 0.0), v(0.115, 0.164, 0.0), 0.0385, 0.034, 18i32, true)
+    m.st = finish(0x2A2D31u32, 7i32, 0.55, 0.0, 0.75)
+    mb_cyl(mut m, mut out, v(0.115, 0.163, 0.0), v(0.115, 0.169, 0.0), 0.028, 0.024, 16i32, true)
+    m.st = finish(0xD9E0E6u32, 7i32, 0.16, 0.0, 1.0)
+    mb_cyl(mut m, mut out, v(0.115, 0.168, 0.0), v(0.115, 0.1725, 0.0), 0.011, 0.0095, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.101, 0.1696, -0.019), v(0.111, 0.171, 0.021), 0.003, 0.003, 6i32, true)
+    m.st = finish(0x2E3236u32, 7i32, 0.58, 0.0, 0.65)
+    let z_seamX: [f32; 8] = [-0.068, 0.006, 0.078, 0.15, 0.222, 0.294, 0.366, 0.442]
+    for _j_5 in 0i32..2i32 {
+        let z_side: i32 = (-1i32 + (_j_5 * 2i32))
+        let z_sp: [V3; 8] = [zero(); 8]
+        let _len_z_sp: u64 = 0u64
+        for z_k_3 in 0i32..8i32 {
+            z_sp[_len_z_sp] = f_dsBikeTank_tankPt1(fused, z_KX, z_KW, z_KH, z_KY, z_T0, z_T1, z_dentX, z_dentA, z_seamX[z_k_3.to_u64()], (z_side.to_f32() * 2.32), 0.0012)
+            _len_z_sp = (_len_z_sp + 1u64)
+        }
+        mb_tube(mut m, mut out, z_sp, 0.003, 5i32)
+    }
+    let z_rivX: [f32; 3] = [-0.04, 0.14, 0.31]
+    for _j_6 in 0i32..2i32 {
+        let z_side_2: i32 = (-1i32 + (_j_6 * 2i32))
+        for z_k_4 in 0i32..3i32 {
+            let z_rx: f32 = (z_rivX[z_k_4.to_u64()] + draw(mut rng, -0.004, 0.004, fused))
+            let z_p0: V3 = f_dsBikeTank_tankPt1(fused, z_KX, z_KW, z_KH, z_KY, z_T0, z_T1, z_dentX, z_dentA, z_rx, (z_side_2.to_f32() * 2.32), 0.0)
+            let z_p1: V3 = f_dsBikeTank_tankPt1(fused, z_KX, z_KW, z_KH, z_KY, z_T0, z_T1, z_dentX, z_dentA, z_rx, (z_side_2.to_f32() * 2.32), 0.01)
+            let z_n: V3 = norm(sub(z_p1, z_p0))
+            mb_cyl(mut m, mut out, add(z_p0, scale(z_n, 0.0015)), add(z_p0, scale(z_n, 0.0078)), 0.0045, 0.0032, 6i32, true)
+        }
+    }
+    m.st = finish(0x17181Au32, 23i32, 0.86, 0.0, 0.0)
+    let z_ribT: [f32; 3] = [1.7, 1.86, 2.02]
+    let z_ribX: [f32; 4] = [-0.027, -0.001, 0.029, 0.063]
+    for _j_7 in 0i32..2i32 {
+        let z_side_3: i32 = (-1i32 + (_j_7 * 2i32))
+        for z_q in 0i32..3i32 {
+            let z_rp: [V3; 4] = [zero(); 4]
+            let _len_z_rp: u64 = 0u64
+            for z_k_5 in 0i32..4i32 {
+                z_rp[_len_z_rp] = f_dsBikeTank_tankPt1(fused, z_KX, z_KW, z_KH, z_KY, z_T0, z_T1, z_dentX, z_dentA, z_ribX[z_k_5.to_u64()], (z_side_3.to_f32() * z_ribT[z_q.to_u64()]), 0.001)
+                _len_z_rp = (_len_z_rp + 1u64)
+            }
+            mb_tube(mut m, mut out, z_rp, 0.0024, 4i32)
+        }
+    }
+    let z_bx: f32 = 0.258
+    let z_halfPi: f32 = (3.14159265358979f32 * 0.5)
+    for _j_8 in 0i32..2i32 {
+        let z_side_4: i32 = (-1i32 + (_j_8 * 2i32))
+        let z_th: f32 = (z_side_4.to_f32() * z_halfPi)
+        m.st = finish(0xD9E0E6u32, 7i32, 0.16, 0.0, 1.0)
+        mb_cyl(mut m, mut out, f_dsBikeTank_tankPt1(fused, z_KX, z_KW, z_KH, z_KY, z_T0, z_T1, z_dentX, z_dentA, z_bx, z_th, -0.01), f_dsBikeTank_tankPt1(fused, z_KX, z_KW, z_KH, z_KY, z_T0, z_T1, z_dentX, z_dentA, z_bx, z_th, 0.0035), 0.0185, 0.0175, 14i32, true)
+        m.st = finish(0xEFE3C8u32, 17i32, 0.52, 0.0, 0.18)
+        mb_cyl(mut m, mut out, f_dsBikeTank_tankPt1(fused, z_KX, z_KW, z_KH, z_KY, z_T0, z_T1, z_dentX, z_dentA, z_bx, z_th, 0.0025), f_dsBikeTank_tankPt1(fused, z_KX, z_KW, z_KH, z_KY, z_T0, z_T1, z_dentX, z_dentA, z_bx, z_th, 0.005), 0.01, 0.009, 8i32, true)
+    }
+    let z_mntX: [f32; 2] = [-0.018, 0.225]
+    m.st = finish(0x4C5157u32, 7i32, 0.62, 0.0, 0.75)
+    for z_s in 0i32..2i32 {
+        for _j_9 in 0i32..2i32 {
+            let z_sgn: i32 = (-1i32 + (_j_9 * 2i32))
+            mb_box(mut m, mut out, v(z_mntX[z_s.to_u64()], -0.107, (z_sgn.to_f32() * 0.07)), v(0.024, 0.041, 0.006), 0i32)
+        }
+        mb_cyl(mut m, mut out, v(z_mntX[z_s.to_u64()], -0.106, -0.078), v(z_mntX[z_s.to_u64()], -0.106, 0.078), 0.0075, 0.0075, 6i32, true)
+    }
+    for z_s_2 in 0i32..2i32 {
+        for _j_10 in 0i32..2i32 {
+            let z_sgn_2: i32 = (-1i32 + (_j_10 * 2i32))
+            let z_torn: bool = (((z_s_2 == 1i32) && (z_sgn_2 == -1i32)) || ((z_s_2 == 0i32) && (z_sgn_2 == 1i32)))
+            if (!(z_torn)) {
+                m.st = finish(0x18191Bu32, 23i32, 0.86, 0.0, 0.0)
+                mb_cyl(mut m, mut out, v(z_mntX[z_s_2.to_u64()], -0.146, (z_sgn_2.to_f32() * 0.07)), v(z_mntX[z_s_2.to_u64()], -0.16, (z_sgn_2.to_f32() * 0.07)), 0.014, 0.012, 6i32, true)
+                m.st = finish(0x595E64u32, 7i32, 0.6, 0.0, 0.75)
+                mb_cyl(mut m, mut out, v(z_mntX[z_s_2.to_u64()], -0.159, (z_sgn_2.to_f32() * 0.07)), v(z_mntX[z_s_2.to_u64()], -0.169, (z_sgn_2.to_f32() * 0.07)), 0.009, 0.007, 6i32, true)
+            } else {
+                m.st = finish(0x74401Fu32, 7i32, 0.9, 0.0, 0.15)
+                for z_q_2 in 0i32..3i32 {
+                    let z_xa: f32 = (mad(z_q_2.to_f32(), 0.014, -0.022, fused) + draw(mut rng, -0.0015, 0.0015, fused))
+                    let z_xb: f32 = ((z_xa + 0.011) + draw(mut rng, 0.0, 0.003, fused))
+                    let z_len: f32 = draw(mut rng, 0.011, 0.02, fused)
+                    let z_zt: f32 = mad(z_sgn_2.to_f32(), 0.07, draw(mut rng, -0.004, 0.004, fused), fused)
+                    let z_a: V3 = v((z_mntX[z_s_2.to_u64()] + z_xa), -0.147, (z_sgn_2.to_f32() * 0.07))
+                    let z_b: V3 = v((z_mntX[z_s_2.to_u64()] + z_xb), -0.147, (z_sgn_2.to_f32() * 0.07))
+                    let z_c: V3 = v(mad(z_xa, 0.35, mad(z_xb, 0.65, z_mntX[z_s_2.to_u64()], fused), fused), (-0.147 - z_len), z_zt)
+                    let z_d: V3 = v(mad(z_xb, 0.45, mad(z_xa, 0.55, z_mntX[z_s_2.to_u64()], fused), fused), mad((-(z_len)), 0.72, -0.147, fused), mad(z_sgn_2.to_f32(), 0.0015, z_zt, fused))
+                    mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+                    mb_quad(mut m, mut out, z_d, z_c, z_b, z_a)
+                }
+            }
+        }
+    }
+    let z_S0: f32 = -0.492
+    let z_S1: f32 = -0.072
+    let z_SKX: [f32; 9] = [-0.492, -0.462, -0.42, -0.35, -0.275, -0.2, -0.14, -0.1, -0.072]
+    let z_SKW: [f32; 9] = [0.04, 0.085, 0.102, 0.11, 0.108, 0.1, 0.085, 0.065, 0.05]
+    let z_SKH: [f32; 9] = [0.04, 0.036, 0.036, 0.034, 0.032, 0.032, 0.033, 0.035, 0.05]
+    let z_SKY: [f32; 9] = [0.066, 0.068, 0.068, 0.064, 0.06, 0.061, 0.064, 0.066, 0.066]
+    let z_NXS: i32 = 15i32
+    let z_NTS: i32 = 18i32
+    let z_Q: [[V3; 18]; 15] = [[zero(); 18]; 15]
+    let _hi_11: i32 = (15i32)
+    for z_i_3 in 0i32.._hi_11 {
+        let z_x_2: f32 = (z_S0 + (((z_S1 - z_S0) * z_i_3.to_f32()) / (((15i32) - 1i32)).to_f32()))
+        let _hi_12: i32 = (18i32)
+        for z_j_3 in 0i32.._hi_12 {
+            let z_th_2: f32 = ((6.28318530717959f32 * z_j_3.to_f32()) / ((18i32)).to_f32())
+            z_Q[z_i_3.to_u64()][z_j_3.to_u64()] = f_dsBikeTank_seatPt3(fused, z_SKX, z_SKW, z_SKH, z_SKY, z_S0, z_S1, z_x_2, z_th_2, 0.0)
+        }
+    }
+    m.st = finish(0x5A3321u32, 11i32, 0.66, 0.0, 0.0)
+    let _hi_13: i32 = ((15i32) - 1i32)
+    for z_i_4 in 0i32.._hi_13 {
+        let _hi_14: i32 = (18i32)
+        for z_j_4 in 0i32.._hi_14 {
+            mb_quad(mut m, mut out, z_Q[z_i_4.to_u64()][z_j_4.to_u64()], z_Q[z_i_4.to_u64()][(((z_j_4 + 1i32) % (18i32))).to_u64()], z_Q[((z_i_4 + 1i32)).to_u64()][(((z_j_4 + 1i32) % (18i32))).to_u64()], z_Q[((z_i_4 + 1i32)).to_u64()][z_j_4.to_u64()])
+        }
+    }
+    let z_sw0: f32 = 0.0
+    let z_sh0: f32 = 0.0
+    let z_sy0: f32 = 0.0
+    let z_sw1: f32 = 0.0
+    let z_sh1: f32 = 0.0
+    let z_sy1: f32 = 0.0
+    f_dsBikeTank_seatProf2(fused, z_SKX, z_SKW, z_SKH, z_SKY, z_S0, mut z_sw0, mut z_sh0, mut z_sy0)
+    f_dsBikeTank_seatProf2(fused, z_SKX, z_SKW, z_SKH, z_SKY, z_S1, mut z_sw1, mut z_sh1, mut z_sy1)
+    m.st = finish(0x5A3321u32, 11i32, 0.66, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_S0, z_sy0, 0.0), v(-0.498, z_sy0, 0.0), (z_sh0 + 0.0015), 0.018, 18i32, true)
+    mb_cyl(mut m, mut out, v(z_S1, z_sy1, 0.0), v(-0.064, z_sy1, 0.0), (z_sh1 + 0.0015), 0.026, 18i32, true)
+    m.st = finish(0x2A1710u32, 11i32, 0.78, 0.0, 0.0)
+    let z_tuckX: [f32; 4] = [-0.43, -0.355, -0.28, -0.205]
+    let z_tuckT: [f32; 5] = [-1.35, -0.675, 0.0, 0.675, 1.35]
+    for z_q_3 in 0i32..4i32 {
+        let z_sx: f32 = (z_tuckX[z_q_3.to_u64()] + draw(mut rng, -0.002, 0.002, fused))
+        let z_tp: [V3; 5] = [zero(); 5]
+        let _len_z_tp: u64 = 0u64
+        for z_k_6 in 0i32..5i32 {
+            z_tp[_len_z_tp] = f_dsBikeTank_seatPt3(fused, z_SKX, z_SKW, z_SKH, z_SKY, z_S0, z_S1, z_sx, z_tuckT[z_k_6.to_u64()], 0.0012)
+            _len_z_tp = (_len_z_tp + 1u64)
+        }
+        mb_tube(mut m, mut out, z_tp, 0.003, 5i32)
+    }
+    let z_pipeX: [f32; 7] = [-0.445, -0.395, -0.34, -0.285, -0.23, -0.175, -0.12]
+    for _j_15 in 0i32..2i32 {
+        let z_side_5: i32 = (-1i32 + (_j_15 * 2i32))
+        let z_pp: [V3; 7] = [zero(); 7]
+        let _len_z_pp: u64 = 0u64
+        for z_k_7 in 0i32..7i32 {
+            z_pp[_len_z_pp] = f_dsBikeTank_seatPt3(fused, z_SKX, z_SKW, z_SKH, z_SKY, z_S0, z_S1, z_pipeX[z_k_7.to_u64()], (z_side_5.to_f32() * 2.02), 0.0015)
+            _len_z_pp = (_len_z_pp + 1u64)
+        }
+        mb_tube(mut m, mut out, z_pp, 0.0028, 4i32)
+    }
+    m.st = finish(0x1B1D20u32, 7i32, 0.64, 0.0, 0.45)
+    mb_box(mut m, mut out, v(-0.2725, 0.035, 0.0), v(0.1775, 0.012, 0.082), 0i32)
+    let z_seatX: [f32; 2] = [-0.17, -0.385]
+    m.st = finish(0x4C5157u32, 7i32, 0.62, 0.0, 0.75)
+    for z_s_3 in 0i32..2i32 {
+        for _j_16 in 0i32..2i32 {
+            let z_sgn_3: i32 = (-1i32 + (_j_16 * 2i32))
+            mb_box(mut m, mut out, v(z_seatX[z_s_3.to_u64()], -0.0165, (z_sgn_3.to_f32() * 0.06)), v(0.021, 0.0465, 0.006), 0i32)
+        }
+        mb_box(mut m, mut out, v(z_seatX[z_s_3.to_u64()], -0.049, 0.0), v(0.011, 0.008, 0.067), 0i32)
+    }
+    for z_s_4 in 0i32..2i32 {
+        for _j_17 in 0i32..2i32 {
+            let z_sgn_4: i32 = (-1i32 + (_j_17 * 2i32))
+            let z_torn_2: bool = ((z_s_4 == 1i32) && (z_sgn_4 == 1i32))
+            if (!(z_torn_2)) {
+                m.st = finish(0x18191Bu32, 23i32, 0.86, 0.0, 0.0)
+                mb_cyl(mut m, mut out, v(z_seatX[z_s_4.to_u64()], -0.061, (z_sgn_4.to_f32() * 0.06)), v(z_seatX[z_s_4.to_u64()], -0.074, (z_sgn_4.to_f32() * 0.06)), 0.012, 0.01, 6i32, true)
+                m.st = finish(0x595E64u32, 7i32, 0.6, 0.0, 0.75)
+                mb_cyl(mut m, mut out, v(z_seatX[z_s_4.to_u64()], -0.073, (z_sgn_4.to_f32() * 0.06)), v(z_seatX[z_s_4.to_u64()], -0.081, (z_sgn_4.to_f32() * 0.06)), 0.008, 0.0065, 6i32, true)
+            } else {
+                m.st = finish(0x74401Fu32, 7i32, 0.9, 0.0, 0.15)
+                for z_q_4 in 0i32..3i32 {
+                    let z_xa_2: f32 = (mad(z_q_4.to_f32(), 0.012, -0.018, fused) + draw(mut rng, -0.0012, 0.0012, fused))
+                    let z_xb_2: f32 = ((z_xa_2 + 0.01) + draw(mut rng, 0.0, 0.002, fused))
+                    let z_len_2: f32 = draw(mut rng, 0.01, 0.018, fused)
+                    let z_zt_2: f32 = (0.06 + draw(mut rng, -0.003, 0.003, fused))
+                    let z_a_2: V3 = v((z_seatX[1u64] + z_xa_2), -0.062, 0.06)
+                    let z_b_2: V3 = v((z_seatX[1u64] + z_xb_2), -0.062, 0.06)
+                    let z_c_2: V3 = v(mad(z_xa_2, 0.35, mad(z_xb_2, 0.65, z_seatX[1u64], fused), fused), (-0.062 - z_len_2), z_zt_2)
+                    let z_d_2: V3 = v(mad(z_xb_2, 0.45, mad(z_xa_2, 0.55, z_seatX[1u64], fused), fused), mad((-(z_len_2)), 0.75, -0.062, fused), (z_zt_2 + 0.0015))
+                    mb_quad(mut m, mut out, z_a_2, z_b_2, z_c_2, z_d_2)
+                    mb_quad(mut m, mut out, z_d_2, z_c_2, z_b_2, z_a_2)
+                }
+            }
+        }
+    }
+    m.xf = z_X0
+}
+
+// Test defaults for additional parameters: farbe: u32 = 0x806344u32
+@export("grid_placed_dsBikeTank")
+pub fn grid_placed_dsBikeTank(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement, arg_farbe: u32) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsBikeTank(mut m, mut out, mut rng, fused, arg_farbe)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

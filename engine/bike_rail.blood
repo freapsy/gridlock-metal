@@ -1,0 +1,177 @@
+namespace gridlock
+
+// Ends of one segment and its distance from the start of the polyline.
+// Each record is independent, so adjacent rails can never form a new edge.
+@derive(Copy) @repr(C) pub struct BikeRailEdge {
+    rail: i32
+    start: f32
+    a: DynamicsVec
+    b: DynamicsVec
+}
+
+@repr(C) pub struct BikeRailQuery {
+    at: DynamicsVec
+    velocity: DynamicsVec
+    wheel: f32
+    previous: i32 = -1
+    cooldown: f32 = 0.0
+    radius: f32 = 0.0
+    low: f32 = 0.0
+    high: f32 = 0.0
+    seek: bool = false
+    dt: f32 = 0.0
+}
+
+@derive(Copy) @repr(C) pub struct BikeRailChoice {
+    rail: i32 = -1
+    distance: f32 = 0.0
+    point: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    direction: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    velocity: DynamicsVec
+    matched: bool = false
+    assisted: bool = false
+}
+
+priv fn bike_rail_flat(v: DynamicsVec) -> DynamicsVec {
+    DynamicsVec { x: v.x, y: 0.0, z: v.z }
+}
+
+priv fn bike_rail_window(dx: f32, dy: f32, radius: f32, low: f32, high: f32) -> bool {
+    dx <= radius && dy >= low && dy <= high
+}
+
+// A normal query predicts the closest rail below the pegs. A seek query
+// checks both windows in one pass. Direct contact always outranks assistance,
+// even if an assist-only candidate has a smaller horizontal + vertical gap.
+@export("grid_bike_rail_query")
+pub fn bike_rail_query(k: BikeRailQuery, edges: [BikeRailEdge]) -> BikeRailChoice needs { Math } {
+    let choice = BikeRailChoice { velocity: k.velocity }
+    if k.seek && k.velocity.y >= 1.0 { return choice }
+    let heading = contact_unit(bike_rail_flat(k.velocity))
+    let best = 100000000.0f32
+    let assist = 100000000.0f32
+    for i in 0u64..edges.len() {
+        let edge = edges[i]
+        if edge.rail == k.previous && k.cooldown > 0.0 { continue }
+        let delta = dyn_sub(edge.b, edge.a)
+        let length = contact_length(delta)
+        if length < 0.05 { continue }
+        let dir = dyn_mul(delta, 1.0 / length)
+        let flat = bike_rail_flat(dir)
+        if contact_length(flat) < 0.5 || dyn_abs(dyn_dot(contact_unit(flat), heading)) < 0.35 { continue }
+        let along = clamp(dyn_dot(dyn_sub(k.at, edge.a), dir), 0.0, length)
+        let point = dyn_add(edge.a, dyn_mul(dir, along))
+        let dy = k.at.y + k.wheel - point.y
+        let dx = contact_length(bike_rail_flat(dyn_sub(k.at, point)))
+        let gap = dx + dyn_abs(dy)
+        let direct = if k.seek {
+            k.velocity.y < 0.6 && bike_rail_window(dx, dy, 0.46, -0.26, 0.10)
+        } else {
+            bike_rail_window(dx, dy, k.radius, k.low, k.high)
+        }
+        // Strict comparisons preserve the world and point order on a tie.
+        if direct && gap < best {
+            best = gap
+            choice = BikeRailChoice { rail: edge.rail, distance: edge.start + along, point: point,
+                                      direction: dir, velocity: k.velocity, matched: true }
+        } else if k.seek && !choice.matched && gap < assist && bike_rail_window(dx, dy, 0.95, -0.05, 1.1) {
+            assist = gap
+            choice = BikeRailChoice { rail: edge.rail, distance: edge.start + along, point: point,
+                                      direction: dir, velocity: k.velocity, assisted: true }
+        }
+    }
+    if choice.assisted {
+        let offset = bike_rail_flat(dyn_sub(choice.point, k.at))
+        let normal = contact_unit(bike_rail_flat(choice.direction))
+        let correction = contact_project(offset, normal)
+        choice.velocity = dyn_add(k.velocity, dyn_mul(correction, 9.0 * k.dt))
+        choice.velocity.y = (-11.0f32).fma(k.dt, choice.velocity.y)
+    }
+    choice
+}
+
+@repr(C) pub struct BikeGrindEntry {
+    at: DynamicsVec
+    velocity: DynamicsVec
+    point: DynamicsVec
+    direction: DynamicsVec
+    side: i32
+    yaw: f32
+    steer: f32
+    up: bool
+    down: bool
+    old_up: bool
+    turn: f32
+    elapsed: f32
+}
+
+@repr(C) pub struct BikeGrindStart {
+    side: f32
+    speed: f32
+    style: i32
+    points: f32
+    half_turns: i32 = 0
+}
+
+// Style order matches the host names: Double Peg, Icepick, Toothpick,
+// Feeble, Smith, Sprocket Slide. Partial steering input truncates to zero.
+priv fn bike_grind_style(angle: f32, k: BikeGrindEntry, side: f32) -> i32 {
+    if dyn_abs(angle) > 0.8 { return 5 }
+    if k.down { return 1 }
+    if k.up && !k.old_up { return 2 }
+    let steer = k.steer.to_i32()
+    if steer == 0 { return 0 }
+    if steer.to_f32() * side < 0.0 { 3 } else { 4 }
+}
+
+@export("grid_bike_grind_on")
+pub fn bike_grind_on(k: BikeGrindEntry) -> BikeGrindStart needs { Math, Scoring } {
+    let along = dyn_dot(k.velocity, k.direction)
+    let sign = dyn_sign(along)
+    let dir = dyn_mul(k.direction, sign)
+    let right = DynamicsVec { x: -dir.z, y: 0.0, z: dir.x }
+    let angle = wrap_angle(k.yaw - Math.atan2(dir.z, dir.x))
+    if dyn_abs(angle) > PI / 2.0 { angle = wrap_angle(angle + PI) }
+    let offset = dyn_dot(dyn_sub(k.at, k.point), right)
+    let side = if k.side != 0 {
+        if k.side.to_f32() * sign > 0.0 { -1.0f32 } else { 1.0f32 }
+    } else { if offset >= 0.0 { 1.0f32 } else { -1.0f32 } }
+    let style = bike_grind_style(angle, k, side)
+    let awards = [120.0f32, 220.0, 260.0, 200.0, 220.0, 240.0]
+    let entry = BikeGrindStart { side: side, speed: maxf(2.8, dyn_abs(along)), style: style,
+                                 points: awards[style.to_u64()] }
+    if k.elapsed > 0.2 { entry.half_turns = Scoring.round(dyn_abs(k.turn) / PI).to_i32() }
+    entry
+}
+
+test "equal gaps keep input order and a cooled rail is skipped" {
+    provide { Math } {
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let x = DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }
+        let a = BikeRailEdge { rail: 8, start: 5.0, a: zero, b: x }
+        let b = BikeRailEdge { rail: 3, start: 3.0, a: zero, b: x }
+        let k = BikeRailQuery { at: zero, velocity: x, wheel: 0.0, seek: true }
+        let first = bike_rail_query(k, [a,b])
+        assert first.matched && first.rail == 8 && first.distance == 5.0
+        k.previous = 8
+        k.cooldown = 0.1
+        let second = bike_rail_query(k, [a,b])
+        assert second.matched && second.rail == 3
+    }
+}
+
+test "assist is lateral, capped by upward velocity and never a direct catch" {
+    provide { Math } {
+        let a = DynamicsVec { x: 0.0, y: 0.0, z: 0.5 }
+        let b = DynamicsVec { x: 1.0, y: 0.0, z: 0.5 }
+        let edge = BikeRailEdge { rail: 4, start: 0.0, a: a, b: b }
+        let k = BikeRailQuery { at: DynamicsVec { x: 0.0, y: 0.0, z: 0.0 },
+                                velocity: DynamicsVec { x: 5.0, y: 0.0, z: 0.0 },
+                                wheel: 0.0, seek: true, dt: 0.01 }
+        let snap = bike_rail_query(k, [edge])
+        assert !snap.matched && snap.assisted && snap.velocity.z > 0.0 && snap.velocity.x == 5.0
+        k.velocity.y = 1.0
+        let rising = bike_rail_query(k, [edge])
+        assert !rising.matched && !rising.assisted
+    }
+}

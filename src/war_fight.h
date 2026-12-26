@@ -38,33 +38,15 @@ struct WarWays {
       shut[c] = len(flat(p - was)) > .04f;
     }
   }
+
   void find(int k, vec3 from, vec3 to) {
     if (shut.empty()) survey();
-    way[k].clear();
-    const int a = cell(from), b = cell(to);
-    static std::vector<float> d;
-    static std::vector<int> back;
-    d.assign(NX * NZ, 1e9f), back.assign(NX * NZ, -1);
-    std::priority_queue<std::pair<float, int>, std::vector<std::pair<float, int>>, std::greater<>> q;
-    auto rest = [&](int c) { return hypotf(c % NX - b % NX, c / NX - b / NX); };
-    d[a] = 0, q.push({rest(a), a});
-    while (!q.empty()) {
-      const auto [f, c] = q.top();
-      q.pop();
-      if (c == b) break;
-      if (f > d[c] + rest(c) + 1e-3f) continue;
-      const int x = c % NX, z = c / NX;
-      auto open = [&](int u, int v) { return u >= 0 && v >= 0 && u < NX && v < NZ && (!shut[v * NX + u] || v * NX + u == b || d[c] < 2); };  // out of a tight spot in any direction
-      for (int i = -1; i < 2; i++)
-        for (int j = -1; j < 2; j++) {
-          if (!(i || j) || !open(x + i, z + j) || (i && j && !(open(x + i, z) && open(x, z + j)))) continue;
-          const int o = c + j * NX + i;
-          const float g = d[c] + (i && j ? 1.414f : 1.f);
-          if (g < d[o]) d[o] = g, back[o] = c, q.push({g + rest(o), o});
-        }
-    }
-    if (back[b] < 0) return;
-    for (int c = b; c != a; c = back[c]) way[k].push_back(c);
+    static thread_local std::vector<float> costs(NX * NZ);
+    static thread_local std::vector<int> parents(NX * NZ), path(NX * NZ);
+    const auto n = bloodCall<grid_route>(shut.data(), shut.size(), NX, NZ, cell(from), cell(to),
+                                         costs.data(), costs.size(), parents.data(), parents.size(),
+                                         path.data(), path.size());
+    way[k].assign(path.begin(), path.begin() + n);
   }
   bool line(vec3 a, vec3 b) const {
     const int n = 1 + (int)(len(flat(b - a)) * 3);

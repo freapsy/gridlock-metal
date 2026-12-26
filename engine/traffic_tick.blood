@@ -1,0 +1,55 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct TickDriver {
+    at: i64, agent: i32, driving: bool, physical: bool
+    generation: u32, vehicle_gen: u32, present: bool, player: bool
+    stolen: bool, mission: bool, rail: bool
+}
+@derive(Copy) @repr(C) pub struct TickTask {
+    agent: i32, dt: f32, release: bool, stray: bool, hit: bool,
+    crash: bool, think: bool, sync: bool, due: bool, ponder: bool
+}
+@derive(Copy) @repr(C) pub struct TickPlan {
+    count: u64, ponder_dt: f32, changes: bool, promote: bool, parked: bool
+}
+
+// Resolve stale slots before ownership changes, then plan the active work
+// in agent order. Only the host knows whether a move removed its vehicle.
+@export("grid_traffic_tick")
+pub fn traffic_tick(tick: i64, dt: f32, drivers: [TickDriver], mut tasks: [TickTask]) -> TickPlan {
+    assert tasks.len()>=drivers.len()
+    let plan = TickPlan {count:0,ponder_dt:32.0*dt,changes:false,promote:(tick & 3)==0,parked:tick%5==0}
+    for j in 0u64..drivers.len() {
+        let d = drivers[j]
+        let phase = (tick & 31)+d.agent.to_i64()
+        let due = (phase & 3)==0
+        if d.driving && !d.physical && !due { continue }
+        let lost = d.physical && (!d.present || d.generation!=d.vehicle_gen)
+        let stray = d.physical && !lost && (d.player || d.stolen || d.mission)
+        let release = lost || stray
+        let hit = d.physical && !release && d.driving && !d.rail
+        let crash = hit || !d.driving
+        let step = if d.physical || crash { dt } else { (tick-d.at).to_f32()*dt }
+        tasks[plan.count] = TickTask {
+            agent:d.agent,dt:step,release:release,stray:stray,hit:hit,crash:crash,
+            think:!d.physical || (phase & 1)!=0,sync:d.physical,due:due,ponder:(phase & 31)==0
+        }
+        plan.count += 1
+        if release || hit { plan.changes = true }
+    }
+    plan
+}
+
+test "vehicle loss wins over theft and sleeping background drivers emit no work" {
+    let drivers = [TickDriver {at:28,agent:0,driving:true,physical:false,generation:4,vehicle_gen:3,
+                               present:true,player:false,stolen:true,mission:false,rail:false};3]
+    drivers[1].agent = 1
+    drivers[2].agent = 2
+    drivers[2].physical = true
+    let tasks = [TickTask {agent:0,dt:0.0,release:false,stray:false,hit:false,crash:false,
+                           think:false,sync:false,due:false,ponder:false};3]
+    let plan = traffic_tick(32,0.125,drivers,mut tasks)
+    assert plan.count==2 && plan.changes && plan.promote && !plan.parked
+    assert tasks[0].dt==0.5 && tasks[0].ponder && !tasks[0].sync
+    assert tasks[1].agent==2 && tasks[1].release && !tasks[1].stray && !tasks[1].hit
+}

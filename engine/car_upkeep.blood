@@ -1,0 +1,182 @@
+namespace gridlock
+
+priv const UPKEEP_HORN: i32 = 64
+priv const UPKEEP_FIRE: i32 = 128
+
+@derive(Copy) @repr(C) pub struct UpkeepTick {
+    hit: f32, sounds: [f32; 3], impact: f32, speed: f32, dt: f32, now: f32
+    health: f32, boil: f32, fire: f32, stuck: f32
+    dent_age: i64, dent_limit: i64, id: i32, loose: u32
+    dented: bool, wrecked: bool, simulated: bool, car: bool, contact: bool
+}
+@repr(C) pub struct UpkeepActions {
+    refresh: bool = false, panels: bool = false, doors: bool = false
+    scrape: bool = false, aftermath: bool = false, service: bool = false
+    volume: f32 = 0.0, pitch: f32 = 0.0, sparks: i32 = 0, side: f32 = 0.0
+}
+
+// Decide which host work is necessary. Loose parts may still come off
+// before the door and scrape checks, so the host rechecks those bits.
+@export("grid_car_upkeep")
+pub fn car_upkeep(mut t: UpkeepTick) -> UpkeepActions needs { Math } {
+    t.hit += t.dt
+    for i in 0u64..3u64 { t.sounds[i] = maxf(0.0, t.sounds[i] - t.dt) }
+    let a = UpkeepActions {}
+    a.refresh = t.dented && t.dent_age > t.dent_limit
+    a.panels = (t.loose & 255u32) != 0 && t.speed > 9.0 && t.simulated
+    a.doors = (t.loose & 240u32) != 0 && t.speed > 2.0 && t.simulated && t.car
+    if (t.loose & 3u32) != 0 && t.speed > 2.5 && t.contact &&
+       Math.modulo(t.id.to_f32().fma(0.07, t.now), 0.3) < t.dt {
+        a.scrape = true
+        a.volume = dyn_sat(t.speed / 18.0).fma(0.3, 0.12)
+        a.pitch = dyn_sat(t.speed / 25.0).fma(0.25, 0.8)
+        if t.speed > 4.5 {
+            a.sparks = clamp(t.speed * 0.45, 3.0, 9.0).to_i32()
+            a.side = if (t.id & 1) != 0 { 0.45 } else { -0.45 }
+        }
+    }
+    // Use the rounded post-step timer for both comparisons.
+    a.aftermath = t.hit >= 0.35 && t.hit - t.dt < 0.35 && t.impact > 6.5 && !t.wrecked && t.car
+    a.service = a.aftermath || t.stuck > 0.0 || !(t.health > 0.4 && !t.wrecked && t.fire <= 0.0 && t.boil <= 0.0)
+    a
+}
+
+@repr(C) pub struct UpkeepCursor {
+    index: u64 = 0, tested_bumper: bool = false
+}
+@repr(C) pub struct UpkeepPanel {
+    part: i32 = -1, sparks: bool = false, offset: f32 = 0.0, kick: f32 = 0.0
+}
+
+// A tear may consume the same random stream. Yield only at a real effect,
+// then continue with the host's current generator and remaining loose bits.
+@export("grid_car_upkeep_panel")
+pub fn upkeep_panel(mut cursor: UpkeepCursor, mut g: Rng, loose: u32, t: UpkeepTick) -> UpkeepPanel {
+    let order = [PART_HOOD, PART_FRONT, PART_REAR, PART_TRUNK, PART_DOOR,
+                 PART_DOOR+1, PART_BACK_DOOR, PART_BACK_DOOR+1]
+    while cursor.index < order.len() {
+        let part = order[cursor.index]
+        if (loose & (1u32 << part.to_u32())) == 0 {
+            cursor.index += 1
+            cursor.tested_bumper = false
+            continue
+        }
+        if !cursor.tested_bumper && (part == PART_FRONT || part == PART_REAR) {
+            cursor.tested_bumper = true
+            if rng_chance(mut g, 0.12) && t.contact {
+                return UpkeepPanel { part: part.to_i32(), sparks: true, offset: rng_range(mut g,-0.6,0.6) }
+            }
+        }
+        cursor.tested_bumper = false
+        cursor.index += 1
+        let hood = part == PART_HOOD
+        let rate = if hood { dyn_sat((t.speed-20.0) / 25.0) * 1.2 } else { 0.10 * dyn_sat(t.speed / 30.0) }
+        if rng_chance(mut g, rate * t.dt) {
+            return UpkeepPanel { part: part.to_i32(), kick: if hood { 6.0 } else { 1.0 } }
+        }
+    }
+    UpkeepPanel {}
+}
+
+@derive(Copy) @repr(C) pub struct UpkeepHeat {
+    half: DynamicsVec, cy: f32, health: f32, stuck: f32, boil: f32, fire: f32, burn: f32
+    lights: i32, kind: i32, wrecked: bool, engine: bool, car: bool, abandoned_bike: bool
+}
+@repr(C) pub struct UpkeepEffects {
+    active: bool = false, remove: bool = false, explode: bool = false
+    wreck_fire: bool = false, smoke: bool = false
+    origin: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    radiator_rate: f32 = 0.0, radiator_lift: f32 = 0.0
+    flame_rate: f32 = 0.0, flame_size: f32 = 0.0
+    smoke_rate: f32 = 0.0, size: f32 = 0.0, dark: f32 = 0.0, rise: f32 = 0.0, life: f32 = 0.0
+}
+
+priv fn upkeep_smoke(mut fx: UpkeepEffects, rate: f32, size: f32, dark: f32, rise: f32, life: f32) {
+    // Even a non-positive rate consumes a chance draw when nearby.
+    fx.smoke = true
+    fx.smoke_rate = rate
+    fx.size = size
+    fx.dark = dark
+    fx.rise = rise
+    fx.life = life
+}
+
+// Run after the collision callbacks. They can start the horn or burst
+// the radiator in this very frame. The host samples only emitted particles.
+@export("grid_car_upkeep_heat")
+pub fn upkeep_heat(mut h: UpkeepHeat, dt: f32) -> UpkeepEffects {
+    let fx = UpkeepEffects {}
+    if h.stuck > 0.0 {
+        h.stuck -= dt
+        if h.wrecked { h.stuck = 0.0 }
+        h.lights -= (h.lights & UPKEEP_HORN)
+        if h.stuck > 0.0 { h.lights |= UPKEEP_HORN }
+    }
+    if h.health > 0.4 && !h.wrecked && h.fire <= 0.0 && h.boil <= 0.0 { return fx }
+    fx.active = true
+    let rear = h.kind == VK_BUS
+    fx.origin.x = h.half.x * (if rear { -0.85 } else { 0.68 })
+    fx.origin.y = if rear || h.car { h.half.y.fma(0.2, h.cy) } else { h.cy }
+    if h.boil > 0.0 && !h.wrecked {
+        h.boil = if h.boil > dt { h.boil - dt } else { -1.0 }
+        let k = dyn_sat(h.boil / 9.0)
+        fx.radiator_rate = k.fma(14.0, 4.0)
+        fx.radiator_lift = k.fma(0.5, 0.5)
+        if h.health > 0.4 && h.fire <= 0.0 { return fx }
+    }
+    h.lights -= (h.lights & UPKEEP_FIRE)
+    if h.wrecked {
+        h.fire += dt
+        if h.abandoned_bike && h.fire > 0.03 {
+            fx.remove = true
+            return fx
+        }
+        if h.fire < 16.0 {
+            let k = 1.0 - h.fire / 16.0
+            h.lights |= UPKEEP_FIRE
+            fx.wreck_fire = true
+            fx.flame_rate = k.fma(46.0, 12.0)
+            fx.flame_size = time_mix(0.5, 0.9, k)
+            upkeep_smoke(mut fx, 9.0, 1.7, 2.0, 3.2, 5.5)
+        } else if h.fire < 60.0 {
+            let dark = if h.fire < 30.0 { 2.0f32 } else { 0.7f32 }
+            upkeep_smoke(mut fx, 5.0 * (1.0 - h.fire / 60.0), 1.5, dark, 1.8, 4.0)
+        }
+        return fx
+    }
+    if h.health <= 0.0 {
+        h.fire += dt
+        h.burn = dyn_sat(h.fire / 7.6)
+        h.lights |= UPKEEP_FIRE
+        fx.flame_rate = time_mix(45.0, 65.0, h.burn)
+        fx.flame_size = time_mix(0.42, 0.95, h.burn)
+        upkeep_smoke(mut fx, time_mix(6.0, 11.0, h.burn), 1.2, 2.0, 2.6, 4.0)
+        fx.explode = h.fire > 7.2
+    } else if h.engine {
+        let k = 1.0 - h.health / 0.4
+        upkeep_smoke(mut fx, time_mix(3.0,17.0,k), time_mix(0.5,1.1,k),
+                     time_mix(0.12,0.9,dyn_sat(k.fma(1.3,-0.2))), 1.3, 1.8)
+    }
+    fx
+}
+
+test "car upkeep preserves the early radiator exit and independent light bits" {
+    let h = UpkeepHeat { half: DynamicsVec { x: 2.0, y: 1.0, z: 0.9 }, cy: 0.7,
+                          health: 0.8, stuck: 0.1, boil: 0.1, fire: 0.0, burn: 0.0,
+                          lights: 224, kind: 1, wrecked: false, engine: true, car: true, abandoned_bike: false }
+    let fx = upkeep_heat(mut h, 0.1)
+    assert h.boil == -1.0 && h.stuck == 0.0 && h.lights == 160
+    assert fx.active && fx.radiator_rate == 4.0 && !fx.smoke && !fx.explode
+    let idle = upkeep_heat(mut h, 0.1)
+    assert !idle.active && h.lights == 160
+}
+
+test "car upkeep crosses the ignition threshold only after the last flame frame" {
+    let h = UpkeepHeat { half: DynamicsVec { x: 2.0, y: 1.0, z: 0.9 }, cy: 0.7,
+                          health: 0.0, stuck: 0.0, boil: 0.0, fire: 7.2, burn: 0.0,
+                          lights: 32, kind: 1, wrecked: false, engine: false, car: true, abandoned_bike: false }
+    let last = upkeep_heat(mut h, 0.0)
+    assert !last.explode && last.smoke && h.lights == 160
+    let next = upkeep_heat(mut h, 0.01)
+    assert next.explode && next.smoke && next.flame_rate > 45.0
+}

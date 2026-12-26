@@ -1,0 +1,96 @@
+namespace gridlock
+
+// Standing turns and curved running, after Stride (MIT, jakey/stride).
+// These are simulation states. The renderer may sample the feet repeatedly
+// and with a different body angle before the next simulation step.
+@derive(Copy) @repr(C) pub struct PedFootTurn {
+    yaw: [f32; 2], from: f32, t: f32, q: i32
+}
+@repr(C) pub struct PedFootPose {
+    foot: [f32; 2], lift: [f32; 2]
+}
+
+@export("grid_ped_foot_turn")
+pub fn ped_foot_turn(mut s: PedFootTurn, body: f32, speed: f32, dt: f32) needs { Math } {
+    if speed > 0.5 {
+        s.yaw[0] = body
+        s.yaw[1] = body
+        s.q = -1
+        return
+    }
+
+    if s.q >= 0 {
+        let turn = wrap_angle(body-s.from)
+        let duration = if dyn_abs(turn) > 1.2 { 0.15f32 } else { 0.24f32 }
+        s.t = minf(1.0,s.t+dt/duration)
+        s.yaw[s.q.to_u64()] = wrap_angle(turn.fma(smooth(0.0,1.0,s.t),s.from))
+        if s.t < 1.0 { return }
+        // Complete this step before testing the other foot. Any excess
+        // time is discarded so the trailing foot starts exactly at t=0.
+        let other = 1i32-s.q
+        let lag = wrap_angle(body-s.yaw[other.to_u64()])
+        s.q = if dyn_abs(lag) > 0.10 { other } else { -1 }
+    } else {
+        let left = wrap_angle(body-s.yaw[0])
+        let right = wrap_angle(body-s.yaw[1])
+        let turn = if dyn_abs(left) > dyn_abs(right) { left } else { right }
+        if dyn_abs(turn) > 0.50 { s.q = if turn > 0.0 { 0 } else { 1 } }
+    }
+    if s.q >= 0 {
+        s.from = s.yaw[s.q.to_u64()]
+        s.t = 0.0
+    }
+}
+
+@export("grid_ped_foot_pose")
+pub fn ped_foot_pose(s: PedFootTurn, body: f32) -> PedFootPose needs { Math } {
+    let pose = PedFootPose { foot:[0.0; 2], lift:[0.0; 2] }
+    for i in 0u64..2u64 {
+        pose.foot[i] = clamp(wrap_angle(s.yaw[i]-body),-1.3,1.3)
+        if i.to_i32() == s.q { pose.lift[i] = 0.055*Math.sin(PI*s.t) }
+    }
+    pose
+}
+
+@repr(C) pub struct PedBend {
+    press: f32, shorter: f32, lateral: f32, balance: f32
+    roll: f32, gaze: f32
+}
+
+// Each second filter consumes the just-updated first filter. Preserve the
+// asymmetric attack and release of the runner's shortened stride.
+@export("grid_ped_bend")
+pub fn ped_bend(mut b: PedBend, dt: f32, rate: f32, speed: f32, active: bool) needs { Math } {
+    if dt <= 0.0 { return }
+    let moving = if active { smooth(2.2,4.2,speed) } else { 0.0 }
+    let fast = smooth(4.6,7.1,speed)
+    let angular = fast.fma(1.06,9.47)/maxf(1.0,speed)
+    let effort = dyn_abs(rate)/angular
+    let load = moving*smooth(0.39,1.42,effort)
+    let want = fast.fma(0.074,0.139)*load
+    let response = if want > b.press { 21.0f32 } else { 9.0f32 }
+    b.press = time_mix(b.press,want,1.0-Math.exp(-dt*response))
+    b.shorter = time_mix(b.shorter,b.press,1.0-Math.exp(-dt*16.0))
+
+    let force = moving*speed*clamp(rate,-angular*1.15,angular*1.15)
+    let lean = Math.atan(force/9.81)
+    b.lateral = time_mix(b.lateral,lean,1.0-Math.exp(-dt*14.0))
+    b.balance = time_mix(b.balance,b.lateral,1.0-Math.exp(-dt*13.0))
+    b.roll = 0.34*b.balance
+    b.gaze = 0.25*b.lateral
+}
+
+test "outer foot first, then the trailing foot, then running cancels the turn" {
+    provide { Math } {
+        let s = PedFootTurn { yaw:[0.0; 2], from:0.0, t:1.0, q:-1 }
+        ped_foot_turn(mut s,1.0,0.5,0.25)
+        assert s.q == 0 && s.t == 0.0
+        ped_foot_turn(mut s,1.0,0.0,0.12)
+        let pose = ped_foot_pose(s,1.0)
+        assert pose.lift[0] == 0.055 && pose.lift[1] == 0.0
+        ped_foot_turn(mut s,1.0,0.0,0.20)
+        assert s.q == 1 && s.t == 0.0
+        ped_foot_turn(mut s,1.7,0.51,0.0)
+        assert s.q == -1 && s.yaw[0] == 1.7 && s.yaw[1] == 1.7
+    }
+}

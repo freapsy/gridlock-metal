@@ -1,0 +1,102 @@
+namespace gridlock
+
+// The turning angle controls the actual speed limit and junction decisions.
+// Match the road planner's single-precision inverse cosine on the target.
+extern service SurveyAngle {
+    fn acos(value: f32) -> f32 = "acosf"
+}
+
+@derive(Copy) @repr(C) pub struct SurveyLane {
+    first: u64, end: u64, speed: f32, incoming: i32, outgoing: i32, turn: i32
+    direction: DynamicsVec, priority: f32, minimum: f32, line: bool, level: bool
+}
+@derive(Copy) @repr(C) pub struct SurveyPoint {
+    knot: TrafficKnot, limit: f32
+}
+
+priv fn survey_edge(points: [SurveyPoint], at: u64) -> DynamicsVec needs { Math } {
+    contact_unit(dyn_sub(points[at+1].knot.p,points[at].knot.p))
+}
+priv fn survey_horizontal(v: DynamicsVec) -> DynamicsVec needs { Math } {
+    contact_unit(DynamicsVec {x:v.x,y:0.0,z:v.z})
+}
+priv fn survey_priority(speed: f32, turn: i32) -> f32 {
+    if turn==0 { speed+1.0 }
+    else if turn==1 { speed+0.4 }
+    else if turn==2 { speed-3.0 }
+    else { speed }
+}
+
+// Only grade changes the level flag. Straightness is measured in 3D,
+// independently of how high the road runs above the original street.
+priv fn survey_shape(mut lane: SurveyLane, mut points: [SurveyPoint]) needs { Math } {
+    let first = lane.first
+    let last = lane.end-1
+    let origin = points[first].knot.p
+    lane.direction = contact_unit(dyn_sub(points[last].knot.p,origin))
+    lane.line = true
+    lane.level = true
+    lane.minimum = 99.0
+    lane.priority = lane.speed
+    let previous = survey_edge(points,first)
+    for k in first..lane.end {
+        let delta = dyn_sub(points[k].knot.p,origin)
+        if contact_length(contact_cross(delta,lane.direction))>=0.012 { lane.line = false }
+        if traffic_flow_abs(delta.y)>=0.004 { lane.level = false }
+        points[k].limit = 99.0
+        if k==first || k==last {
+            points[k].knot.d = previous
+        } else {
+            // Average unit edges, so a short segment counts as much as a long one.
+            let following = survey_edge(points,k)
+            points[k].knot.d = contact_unit(dyn_add(previous,following))
+            previous = following
+        }
+    }
+}
+
+priv fn survey_limits(mut lane: SurveyLane, mut points: [SurveyPoint]) needs { Math, SurveyAngle } {
+    let first = lane.first
+    let last = lane.end-1
+    for k in first..lane.end {
+        let a = if k>first { k-1 } else { first }
+        let b = if k<last { k+1 } else { last }
+        let start = points[a].knot
+        let finish = points[b].knot
+        let cosine = dyn_dot(survey_horizontal(start.d),survey_horizontal(finish.d))
+        let angle = SurveyAngle.acos(clamp(cosine,-1.0,1.0))
+        let bend = angle/traffic_flow_max(0.1,finish.distance-start.distance)
+        let limit = Math.sqrt(2.7/traffic_flow_max(bend,0.001))
+        points[k].limit = limit
+        lane.minimum = traffic_flow_min(lane.minimum,limit)
+    }
+}
+
+@export("grid_traffic_survey")
+pub fn traffic_survey(mut lanes: [SurveyLane], mut points: [SurveyPoint]) needs { Math, SurveyAngle } {
+    for i in 0u64..lanes.len() {
+        let lane = lanes[i]
+        assert lane.end>=lane.first+2 && lane.end<=points.len()
+        survey_shape(mut lane,mut points)
+        if lane.incoming>=0 {
+            // Join the adjacent roads along their own edges, even when the
+            // connector is straight. They can occur later in map order.
+            let entry = lanes[lane.incoming.to_u64()]
+            let exit = lanes[lane.outgoing.to_u64()]
+            lane.priority = survey_priority(entry.speed,lane.turn)
+            let start = survey_edge(points,entry.end-2)
+            let finish = survey_edge(points,exit.first)
+            points[lane.first].knot.d = start
+            points[lane.end-1].knot.d = finish
+        }
+        if !lane.line { survey_limits(mut lane,mut points) }
+        lanes[i] = lane
+    }
+}
+
+test "turn priorities are relative to the speed of the incoming road" {
+    assert survey_priority(12.0,0)==13.0
+    assert survey_priority(12.0,1)==12.4
+    assert survey_priority(12.0,2)==9.0
+    assert survey_priority(12.0,-1)==12.0
+}

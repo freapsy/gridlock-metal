@@ -1,0 +1,67 @@
+namespace gridlock
+
+// These are the fixed lot sites, not the traffic system's kerb parking.
+// The first six values come from the city catalogue, the rest are cached.
+@repr(C) pub struct LotSpot {
+    kind: i32, x: f32, z: f32, y: f32, yaw: f32, step: f32
+    tile_x: f32, fx: f32, fz: f32, count: i32, stalls: [f32;7]
+}
+@derive(Copy) @repr(C) pub struct LotHeld {
+    car: i32, gen: u32, gone: bool
+}
+@derive(Copy) @repr(C) pub struct LotCar {
+    gen: u32, driver: i32, on: bool, parked: bool, stolen: bool
+}
+@repr(C) pub struct LotJob { index: u64, release: i32 }
+@repr(C) pub struct LotRun { count: u64, room: i32 }
+
+@export("grid_lots_init")
+pub fn lots_init(mut sites: [LotSpot], bridge: f32) needs { FpsTrig } {
+    for i in 0u64..sites.len() {
+        let x = sites[i].x
+        sites[i].tile_x = if dyn_abs(sites[i].z-bridge)<20.0 { x }
+            else if x< -900.0 { minf(x,-1262.0) } else { maxf(x,-566.0) }
+        let axis = FpsTrig.pair(sites[i].yaw)
+        sites[i].fx = axis.c
+        sites[i].fz = axis.s
+        let spacing = sites[i].step
+        let n = if spacing>0.0 { 7u64 } else { 1u64 }
+        sites[i].count = n.to_i32()
+        for k in 0u64..n { sites[i].stalls[k] = k.to_f32().fma(spacing,x) }
+    }
+}
+
+// Removing a far car frees its ID but does not increase this pass's budget.
+// Only actual spawns consume the budget. A blocked site leaves it intact.
+@export("grid_lots_step")
+pub fn lots_step(x: f32, z: f32, sites: [LotSpot], mut held: [LotHeld],
+                 mut cars: [LotCar], mut jobs: [LotJob]) -> LotRun needs { Math } {
+    assert sites.len()==held.len() && jobs.len()>=sites.len()
+    let room = cars.len().to_i32()-12
+    for j in 0u64..cars.len() {
+        if cars[j].on { room -= 1 }
+    }
+    let count = 0u64
+    for i in 0u64..sites.len() {
+        let d = park_flat(DynamicsVec {x:sites[i].x-x,y:0.0,z:sites[i].z-z})
+        let h = held[i]
+        if h.car>=0 {
+            let id = h.car.to_u64()
+            let v = cars[id]
+            if !v.on || v.gen!=h.gen || v.stolen || !v.parked || v.driver>=0 {
+                held[i] = LotHeld {car:-1,gen:0,gone:true}
+            } else if d>190.0 {
+                jobs[count] = LotJob {index:i,release:h.car}
+                count += 1
+                cars[id].on = false
+                held[i].car = -1
+            }
+        } else if h.gone {
+            if d>320.0 { held[i].gone = false }
+        } else if d<125.0 && room>0 {
+            jobs[count] = LotJob {index:i,release:-1}
+            count += 1
+        }
+    }
+    LotRun {count,room}
+}

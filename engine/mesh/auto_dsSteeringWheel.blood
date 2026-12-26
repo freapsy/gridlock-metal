@@ -1,0 +1,202 @@
+namespace mesh
+
+// Generated from auto_parts.h::dsSteeringWheel
+
+@derive(Copy)
+priv struct GenQuat_dsSteeringWheel {
+    w: f32,
+    x: f32,
+    y: f32,
+    z: f32
+}
+
+priv fn gen_qaxis_dsSteeringWheel(ax: V3, angle: f32) -> GenQuat_dsSteeringWheel needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    GenQuat_dsSteeringWheel { w: Geometry.cos(half), x: u.x * s, y: u.y * s, z: u.z * s }
+}
+
+priv fn gen_qmul_dsSteeringWheel(a: GenQuat_dsSteeringWheel, b: GenQuat_dsSteeringWheel) -> GenQuat_dsSteeringWheel {
+    GenQuat_dsSteeringWheel {
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+    }
+}
+
+priv fn gen_qnorm_dsSteeringWheel(q: GenQuat_dsSteeringWheel) -> GenQuat_dsSteeringWheel needs { Geometry } {
+    let l = Geometry.sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z)
+    if l > 0.0 {
+        let inv = 1.0 / l
+        GenQuat_dsSteeringWheel { w: q.w * inv, x: q.x * inv, y: q.y * inv, z: q.z * inv }
+    } else {
+        GenQuat_dsSteeringWheel { w: 1.0, x: 0.0, y: 0.0, z: 0.0 }
+    }
+}
+
+priv fn gen_mquat_dsSteeringWheel(q: GenQuat_dsSteeringWheel) -> Transform {
+    let x2 = q.x + q.x
+    let y2 = q.y + q.y
+    let z2 = q.z + q.z
+    let xx = q.x * x2
+    let yy = q.y * y2
+    let zz = q.z * z2
+    let xy = q.x * y2
+    let xz = q.x * z2
+    let yz = q.y * z2
+    let wx = q.w * x2
+    let wy = q.w * y2
+    let wz = q.w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn gen_rot_x_dsSteeringWheel(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn gen_acos_dsSteeringWheel(x: f32) -> f32 needs { Geometry, Extra } {
+    Extra.atan(Geometry.sqrt(larger(0.0, 1.0 - x * x)), x)
+}
+
+priv fn model_dsSteeringWheel(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    let z_rimN: i32 = 28i32
+    let z_rimRc: f32 = 0.172
+    let z_rimTube: f32 = 0.018
+    let z_rim: [V3; 29] = [zero(); 29]
+    let _len_z_rim: u64 = 0u64
+    let _hi_1: i32 = (28i32)
+    for z_i in 0i32.._hi_1 {
+        let z_a: f32 = ((z_i.to_f32() * 6.28318530717959f32) / ((28i32)).to_f32())
+        let z_rad: f32 = (z_rimRc + draw(mut rng, -0.00035, 0.00035, fused))
+        z_rim[_len_z_rim] = v(0.0, (Geometry.cos(z_a) * z_rad), (Geometry.sin(z_a) * z_rad))
+        _len_z_rim = (_len_z_rim + 1u64)
+    }
+    z_rim[_len_z_rim] = z_rim[0u64]
+    _len_z_rim = (_len_z_rim + 1u64)
+    m.st = finish(0x6B3B1Cu32, 8i32, 0.52, 0.0, 0.0)
+    mb_tube(mut m, mut out, z_rim, z_rimTube, 8i32)
+    let z_spokeCenter: f32 = 0.109
+    let z_spokeAng: [f32; 3] = [(3.14159265358979f32 * 0.5), 3.14159265358979f32, (3.14159265358979f32 * 1.5)]
+    for z_s in 0i32..3i32 {
+        let z_phi: f32 = z_spokeAng[z_s.to_u64()]
+        let z_d: V3 = v(0.0, Geometry.cos(z_phi), Geometry.sin(z_phi))
+        m.xf = compose(compose(z_X0, trans(v(-0.0015, (z_d.y * z_spokeCenter), (z_d.z * z_spokeCenter))), fused), gen_rot_x_dsSteeringWheel(z_phi), fused)
+        m.st = finish(0xB6BABDu32, 7i32, 0.46, 0.0, 0.85)
+        mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0075, 0.058, 0.0155), 0.0035)
+        m.st = finish(0x2F3236u32, 7i32, 0.55, 0.0, 0.62)
+        mb_cyl(mut m, mut out, v(-0.012, -0.05, 0.0), v(0.008, -0.05, 0.0), 0.023, 0.021, 10i32, true)
+        m.st = finish(0x050505u32, 0i32, 0.85, 0.0, 0.0)
+        for z_h in 0i32..2i32 {
+            let z_y: f32 = ((if (z_h == 0i32) { -0.012 } else { 0.024 }) + draw(mut rng, -0.0012, 0.0012, fused))
+            let z_hr: f32 = (0.006 + draw(mut rng, -0.0004, 0.0004, fused))
+            mb_cyl(mut m, mut out, v(-0.0086, z_y, 0.0), v(-0.0068, z_y, 0.0), z_hr, z_hr, 6i32, true)
+        }
+    }
+    m.xf = z_X0
+    m.st = finish(0x33373Bu32, 7i32, 0.57, 0.0, 0.62)
+    mb_cyl(mut m, mut out, v(-0.026, 0.0, 0.0), v(0.02, 0.0, 0.0), 0.06, 0.054, 16i32, true)
+    m.st = finish(0x3A3E42u32, 7i32, 0.58, 0.0, 0.58)
+    mb_cyl(mut m, mut out, v(0.016, 0.0, 0.0), v(0.046, 0.0, 0.0), 0.042, 0.028, 12i32, true)
+    m.st = finish(0xB9BDC0u32, 7i32, 0.47, 0.0, 0.85)
+    for z_i_2 in 0i32..3i32 {
+        let z_a_2: f32 = (((z_i_2.to_f32() * 6.28318530717959f32) / 3.0) + draw(mut rng, -0.06, 0.06, fused))
+        let z_rad_2: f32 = (0.0525 + draw(mut rng, -0.0006, 0.0006, fused))
+        let z_br: f32 = (0.0064 + draw(mut rng, -0.0004, 0.0004, fused))
+        let z_by: f32 = (Geometry.cos(z_a_2) * z_rad_2)
+        let z_bz: f32 = (Geometry.sin(z_a_2) * z_rad_2)
+        mb_cyl(mut m, mut out, v(-0.0295, z_by, z_bz), v(-0.0235, z_by, z_bz), z_br, z_br, 6i32, true)
+    }
+    m.st = finish(0xC1C5C8u32, 7i32, 0.47, 0.0, 0.88)
+    mb_cyl(mut m, mut out, v(-0.034, 0.0, 0.0), v(-0.023, 0.0, 0.0), 0.045, 0.043, 16i32, true)
+    m.st = finish(0x141517u32, 23i32, 0.78, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.046, 0.0, 0.0), v(-0.03, 0.0, 0.0), 0.036, 0.038, 12i32, true)
+    mb_ball(mut m, mut out, v(-0.042, 0.0, 0.0), v(0.02, 0.034, 0.034), 12i32, 7i32)
+    m.st = finish(0xD0D4D7u32, 7i32, 0.46, 0.0, 0.9)
+    mb_cyl(mut m, mut out, v(-0.0635, 0.0, 0.0), v(-0.06, 0.0, 0.0), 0.0085, 0.008, 8i32, true)
+    m.st = finish(0x54585Cu32, 7i32, 0.58, 0.0, 0.7)
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.4, 0.0, 0.0), 0.026, 0.021, 12i32, true)
+    m.st = finish(0x404448u32, 7i32, 0.62, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(0.06, 0.0, 0.0), v(0.098, 0.0, 0.0), 0.034, 0.032, 16i32, true)
+    m.st = finish(0xB9BDC0u32, 7i32, 0.47, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(0.079, 0.03, 0.0), v(0.079, 0.041, 0.0), 0.0075, 0.007, 6i32, true)
+    m.st = finish(0x111213u32, 23i32, 0.85, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.288, 0.0, 0.0), v(0.304, 0.0, 0.0), 0.032, 0.042, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.304, 0.0, 0.0), v(0.32, 0.0, 0.0), 0.042, 0.03, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.32, 0.0, 0.0), v(0.336, 0.0, 0.0), 0.03, 0.042, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.336, 0.0, 0.0), v(0.352, 0.0, 0.0), 0.042, 0.032, 10i32, true)
+    m.st = finish(0x3B3F43u32, 7i32, 0.6, 0.0, 0.62)
+    mb_cyl(mut m, mut out, v(0.384, 0.0, 0.0), v(0.4, 0.0, 0.0), 0.05, 0.048, 14i32, true)
+    m.st = finish(0xB9BDC0u32, 7i32, 0.47, 0.0, 0.85)
+    for z_i_3 in 0i32..4i32 {
+        let z_a_3: f32 = (mad(3.14159265358979f32, 0.25, ((z_i_3.to_f32() * 6.28318530717959f32) / 4.0), fused) + draw(mut rng, -0.05, 0.05, fused))
+        let z_rad_3: f32 = (0.0385 + draw(mut rng, -0.0005, 0.0005, fused))
+        let z_by_2: f32 = (Geometry.cos(z_a_3) * z_rad_3)
+        let z_bz_2: f32 = (Geometry.sin(z_a_3) * z_rad_3)
+        mb_cyl(mut m, mut out, v(0.377, z_by_2, z_bz_2), v(0.39, z_by_2, z_bz_2), 0.0075, 0.0072, 6i32, true)
+    }
+    let z_stalkRoot: V3 = v(0.082, 0.002, -0.03)
+    let z_stalkTip: V3 = v(0.018, 0.032, -0.122)
+    let z_su: V3 = norm(sub(z_stalkTip, z_stalkRoot))
+    m.st = finish(0x141518u32, 23i32, 0.8, 0.0, 0.0)
+    mb_cyl(mut m, mut out, sub(z_stalkRoot, scale(z_su, 0.01)), add(z_stalkRoot, scale(z_su, 0.03)), 0.016, 0.011, 10i32, true)
+    m.st = finish(0x202226u32, 0i32, 0.62, 0.0, 0.05)
+    mb_cyl(mut m, mut out, z_stalkRoot, z_stalkTip, 0.01, 0.0075, 10i32, true)
+    let z_bandC: V3 = sub(z_stalkTip, scale(z_su, 0.018))
+    m.st = finish(0xD9D3C3u32, 0i32, 0.58, 0.0, 0.0)
+    mb_cyl(mut m, mut out, sub(z_bandC, scale(z_su, 0.0045)), add(z_bandC, scale(z_su, 0.0045)), 0.009, 0.0088, 10i32, true)
+    m.st = finish(0x141518u32, 23i32, 0.8, 0.0, 0.0)
+    mb_ball(mut m, mut out, add(z_stalkTip, scale(z_su, 0.004)), v(0.0125, 0.0125, 0.0125), 10i32, 6i32)
+    m.st = finish(0x42464Au32, 7i32, 0.62, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(0.088, -0.016, 0.022), v(0.118, -0.0173, 0.0612), 0.026, 0.021, 12i32, true)
+    let z_lockL: V3 = v(0.105, -0.016, 0.068)
+    let z_ax: V3 = norm(v(-0.88, 0.09, 0.46))
+    let z_lockFace: V3 = add(z_lockL, scale(z_ax, 0.026))
+    let z_xAxis: V3 = v(1.0, 0.0, 0.0)
+    let z_cAx: V3 = cross(z_xAxis, z_ax)
+    let z_qKey: GenQuat_dsSteeringWheel = gen_qaxis_dsSteeringWheel(norm(z_cAx), gen_acos_dsSteeringWheel(smaller(1.0, larger(-1.0, dot(z_xAxis, z_ax)))))
+    m.xf = compose(compose(z_X0, trans(z_lockFace), fused), gen_mquat_dsSteeringWheel(z_qKey), fused)
+    m.st = finish(0x54585Cu32, 7i32, 0.6, 0.0, 0.6)
+    mb_cyl(mut m, mut out, v(-0.054, 0.0, 0.0), v(0.0, 0.0, 0.0), 0.023, 0.02, 12i32, true)
+    m.st = finish(0xC6CACDu32, 7i32, 0.46, 0.0, 0.9)
+    mb_cyl(mut m, mut out, v(-0.004, 0.0, 0.0), v(0.005, 0.0, 0.0), 0.03, 0.029, 14i32, true)
+    m.st = finish(0x282A2Du32, 7i32, 0.55, 0.0, 0.5)
+    mb_cyl(mut m, mut out, v(0.004, 0.0, 0.0), v(0.01, 0.0, 0.0), 0.019, 0.0185, 12i32, true)
+    m.st = finish(0x070708u32, 0i32, 0.9, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0095, 0.0, 0.0), v(0.0115, 0.0, 0.0), 0.0068, 0.0068, 6i32, true)
+    m.st = finish(0xB58E4Cu32, 7i32, 0.5, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(0.008, 0.0, 0.0), v(0.035, 0.0, 0.0), 0.0042, 0.0042, 6i32, true)
+    let z_bow: [V3; 11] = [zero(); 11]
+    let _len_z_bow: u64 = 0u64
+    for z_i_4 in 0i32..10i32 {
+        let z_a_4: f32 = ((z_i_4.to_f32() * 6.28318530717959f32) / 10.0)
+        z_bow[_len_z_bow] = v(mad(Geometry.cos(z_a_4), 0.016, 0.05, fused), mad(Geometry.sin(z_a_4), 0.012, draw(mut rng, -0.00025, 0.00025, fused), fused), draw(mut rng, -0.00035, 0.00035, fused))
+        _len_z_bow = (_len_z_bow + 1u64)
+    }
+    z_bow[_len_z_bow] = z_bow[0u64]
+    _len_z_bow = (_len_z_bow + 1u64)
+    mb_tube(mut m, mut out, z_bow, 0.0032, 6i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsSteeringWheel")
+pub fn grid_placed_dsSteeringWheel(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsSteeringWheel(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

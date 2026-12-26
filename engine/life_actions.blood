@@ -1,0 +1,127 @@
+namespace gridlock
+
+// Life::Mode and the activities not selected by ped_pause.
+priv const ACTION_GO: i32 = 1
+priv const ACTION_DO: i32 = 2
+priv const ACTION_NOD: i32 = 13
+priv const ACTION_DANCE: i32 = 14
+priv const ACTION_COPS: i32 = 16
+
+@derive(Copy) @repr(C) pub struct PedActivity {
+    tick: i64, slot: i32, mode: i32, activity: i32, hold: i32
+    elapsed: f32, duration: f32, blend: f32, gap: f32, want: f32, stun: f32, cool: f32
+    distance: f32, player_speed: f32, guts: f32, time: f32
+    excited: bool, fan: bool, vendor: bool, clerk: bool, guest: bool
+    has_site: bool, on_path: bool, outside_car: bool, board: bool
+}
+
+@repr(C) pub struct PedActivityPlan {
+    hold: i32, carry: i32 = 0, duration: f32, blend: f32
+    speed: f32 = 0.0, arm: f32 = 0.0, talk: f32 = 0.0
+    arrive: bool = false, snap: bool = false, approach: bool = false
+    turn: bool = false, face_player: bool = false, check_seats: bool = false
+    smoke: bool = false, call_police: bool = false, watch: bool = false
+    watch_high: bool = false, watch_bus: bool = false
+    finish: bool = false, resume: bool = false
+}
+
+// A late arrival wins over the timeout. Only a close arrival snaps to the target.
+priv fn action_arrival(n: PedActivity, mut p: PedActivityPlan) {
+    p.speed = minf(n.want, n.gap.fma(2.4, 0.1))
+    p.snap = n.gap < 0.10
+    p.arrive = p.snap || (n.elapsed > 5.0 && n.gap < 0.4)
+    p.resume = !p.arrive && n.elapsed > 9.0
+}
+
+priv fn action_seated(n: PedActivity, dt: f32, mut p: PedActivityPlan) {
+    let leaving = n.elapsed > n.duration && !n.vendor && n.duration > 0.0
+    let amount = if leaving { -dt } else { dt }
+    p.blend = clamp(amount.fma(1.5, n.blend), 0.0, 1.0)
+    p.turn = true
+    if n.activity == PAUSE_PAPER || n.activity == PAUSE_BUY {
+        p.hold = if n.activity == PAUSE_BUY { HD_EAT } else { HD_PAPER }
+        if p.blend > 0.95 { p.arm = 1.0 }
+    }
+    // A vanished seat schedules departure for a subsequent tick.
+    if !n.has_site && !leaving && !n.guest { p.duration = 0.01 }
+    p.check_seats = (n.tick + n.slot.to_i64()) % 90 == 0
+    p.resume = leaving && p.blend <= 0.0
+}
+
+// Decide the gesture and its event before ending the action. In particular
+// the emergency call still arrives if cheering postpones a return to walking.
+priv fn action_stationary(n: PedActivity, mut p: PedActivityPlan) needs { Math } {
+    let stand = n.mode == STAFF_STAND
+    let radius = if stand { 0.14f32 } else { 0.35f32 }
+    p.approach = n.gap > radius && n.stun <= 0.0 && n.cool < 0.3 && n.want > 0.0
+    if p.approach { p.speed = minf(1.3, n.gap * 1.9) }
+    p.turn = p.speed < 0.3
+    p.face_player = n.excited || (n.fan && n.distance < 26.0 && n.outside_car &&
+                                  (n.player_speed > 1.0 || n.distance < 7.0))
+    if !n.excited { p.arm = 1.0 }
+    let a = n.activity
+    if a == PAUSE_TEXT { p.hold = HD_TEXT }
+    else if a == PAUSE_CALL { p.hold = HD_CALL }
+    else if a == PAUSE_PHONE_BOOTH { p.hold = HD_BOOTH }
+    else if a == PAUSE_SMOKE {
+        p.hold = HD_SMOKE
+        p.smoke = n.distance < 38.0 && (n.tick + n.slot.to_i64() * 5) % 300 == 0
+    } else if a == PAUSE_PAPER { p.hold = HD_PAPER }
+    else if a == PAUSE_PHOTO { p.hold = HD_CAMERA }
+    else if a == PAUSE_MAP { p.hold = HD_MAP }
+    else if a == PAUSE_HAIL {
+        p.hold = HD_HAIL
+        p.arm = if Math.sin(n.time.fma(0.8, n.slot.to_f32())) > -0.45 { 1.0 } else { 0.0 }
+    } else if a == PAUSE_BUY {
+        p.hold = if n.elapsed > n.duration * 0.55 { HD_EAT } else { 0 }
+        if n.elapsed < n.duration * 0.5 { p.talk = 1.0 }
+    } else if a == STAFF_VEND {
+        p.hold = if n.clerk { 0 } else { HD_TONGS }
+        let reach = if n.clerk { 6.0f32 } else { 3.0f32 }
+        p.watch = n.distance < reach && n.outside_car
+    } else if a == ACTION_NOD { p.hold = HD_NOD }
+    else if a == ACTION_DANCE { p.hold = HD_DANCE }
+    else if a == ACTION_COPS {
+        p.hold = HD_CALL
+        p.talk = 0.5
+        p.call_police = n.elapsed > n.duration
+    } else if a == PAUSE_CHAT { p.talk = 1.0 }
+    else if a == PAUSE_WATCH && (n.fan || n.board) {
+        p.hold = if n.guts > 0.5 { HD_FOLD } else { 0 }
+        p.watch_high = n.distance < 30.0
+    } else if a == PAUSE_WAIT_BUS { p.watch_bus = n.on_path }
+    p.finish = n.mode == ACTION_DO && n.elapsed > n.duration && !n.excited
+    if p.finish && a == PAUSE_BUY { p.carry = HD_EAT }
+}
+
+@export("grid_ped_activity")
+pub fn pedestrian_activity(n: PedActivity, dt: f32) -> PedActivityPlan needs { Math } {
+    let plan = PedActivityPlan { hold: n.hold, duration: n.duration, blend: n.blend }
+    if n.mode == ACTION_GO { action_arrival(n, mut plan) }
+    else if n.mode == STAFF_SIT { action_seated(n, dt, mut plan) }
+    else { action_stationary(n, mut plan) }
+    plan
+}
+
+test "life actions arrival first, purchase and interrupted exit" {
+    provide { Math } {
+        let n = PedActivity {
+            tick: 89, slot: 1, mode: ACTION_GO, activity: PAUSE_BUY, hold: 0,
+            elapsed: 10.0, duration: 4.0, blend: 0.125, gap: 0.35, want: 1.0, stun: 0.0, cool: 0.0,
+            distance: 5.0, player_speed: 0.0, guts: 0.5, time: 0.0, excited: false, fan: false,
+            vendor: false, clerk: false, guest: false, has_site: true, on_path: true, outside_car: true, board: false
+        }
+        let go = pedestrian_activity(n, 0.125)
+        assert go.arrive && !go.snap && !go.resume
+        n.mode = ACTION_DO
+        n.excited = true
+        let wait = pedestrian_activity(n, 0.125)
+        assert !wait.finish && wait.hold == HD_EAT && wait.arm == 0.0
+        n.excited = false
+        let done = pedestrian_activity(n, 0.125)
+        assert done.finish && done.carry == HD_EAT
+        n.mode = STAFF_SIT
+        let stand = pedestrian_activity(n, 0.125)
+        assert stand.resume && stand.check_seats && stand.blend == 0.0
+    }
+}

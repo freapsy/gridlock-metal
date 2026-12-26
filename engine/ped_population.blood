@@ -1,0 +1,109 @@
+namespace gridlock
+
+priv const POP_RETAIN: i32 = 0
+priv const POP_DEMOTE: i32 = 1
+priv const POP_DROP: i32 = 2
+priv const POP_SHELTER: i32 = 3
+priv const POP_FOLD: i32 = 4
+
+@derive(Copy) @repr(C) pub struct PedPopulation {
+    inner: f32, outer: f32, wanted: f32, distant: f32, speed: f32, rain: f32
+    count: i32, figures: i32, capacity: i32
+}
+@derive(Copy) @repr(C) pub struct PedSurvey {
+    distance: f32 = 0.0, height: f32 = 0.0, down: f32 = 0.0
+    active: bool = false, hidden: bool = false, walking: bool = false
+    equipped: bool = false, jogging: bool = false, holding: bool = false
+}
+@repr(C) pub struct PedSupply {
+    count: i32, action: i32 = 0, arrivals: i32 = 0, attempts: i32 = 0
+    inner: f32, visibility: f32 = 0.0, exclude: f32 = 0.0
+}
+
+// Conversion goes through the existing distance module. It can release a
+// pair and change the figure count, as well as consume RNG when leaving a
+// site. Do not draw the shelter chance until the outcome is known.
+priv fn survey_person(mut r: Rng, city: PedPopulation, n: PedSurvey, tried: bool) -> i32 {
+    if !n.active { return POP_RETAIN }
+    if !tried && n.distance > city.inner + 5.0 { return POP_DEMOTE }
+    if n.distance > city.inner + 45.0 || dyn_abs(n.height) > 40.0 { return POP_DROP }
+    if n.hidden && (n.distance > city.inner + 8.0 || (city.speed > 7.0 && n.distance > 45.0) ||
+                    city.count.to_f32() > city.wanted + 14.0 || n.down > 40.0) { return POP_DROP }
+    if city.rain > 0.3 && !n.equipped && !n.jogging && n.walking && !n.holding &&
+       rng_chance(mut r, 0.08) { return POP_SHELTER }
+    if city.rain < 0.1 { return POP_FOLD }
+    POP_RETAIN
+}
+
+// One decision per tick. The distant quota is checked once per batch in
+// motion, but after every attempt during initial population.
+@export("grid_ped_population")
+pub fn ped_population(mut r: Rng, city: PedPopulation, n: PedSurvey,
+                      first: bool, attempted: bool, transferred: bool) -> PedSupply {
+    let a = PedSupply { count: city.count, inner: city.inner }
+    if first {
+        a.arrivals = 900
+        a.attempts = 2400
+        return a
+    }
+    if transferred {
+        a.count -= 1
+    } else {
+        a.action = survey_person(mut r, city, n, attempted)
+        if a.action == POP_DEMOTE { return a }
+        if a.action == POP_DROP { a.count -= 1 }
+    }
+    if a.count.to_f32() < city.wanted * 0.7 && a.count < city.capacity - 4 { a.arrivals = 1 }
+    if city.figures.to_f32() < city.distant {
+        a.attempts = if city.speed > 8.0 { 4 } else { 2 }
+        if city.speed > 6.0 { a.inner += 25.0 }
+        a.visibility = city.outer - 9.0
+        if city.speed > 8.0 { a.exclude = 80.0 }
+    }
+    a
+}
+
+@export("grid_ped_stagger")
+pub fn ped_stagger(mut r: Rng, mut timers: [f32]) {
+    for k in 0u64..timers.len() { timers[k] *= rng_f(mut r) }
+}
+
+@repr(C) pub struct PedNewcomer {
+    wanted: f32, paired: f32, lateral: f32, kit: i32, companion_kit: i32, together: bool
+}
+
+// This draw comes after cast and before checking the second vacancy. The
+// wardrobe then consumes its own draws only when a companion actually fits.
+@export("grid_ped_newcomer")
+pub fn ped_newcomer(mut r: Rng, wanted: f32, lateral: f32, kit: i32,
+                     jog: bool, tourist: bool, rain: f32) -> PedNewcomer {
+    let bits = kit
+    if jog { bits |= DETAIL_JOG }
+    if tourist { bits |= DETAIL_TOUR }
+    let together = bits == 0 && rng_chance(mut r, 0.24)
+    let offset = if lateral > 0.0 { -0.68f32 } else { 0.68f32 }
+    PedNewcomer {
+        wanted: if jog { 3.1 } else { wanted }, paired: minf(wanted, 1.25),
+        lateral: lateral + offset, kit: bits, companion_kit: if rain > 0.3 { 1 } else { 0 },
+        together: together
+    }
+}
+
+test "ped population waits for conversion before sampling weather" {
+    let city = PedPopulation { inner: 60.0, outer: 130.0, wanted: 30.0, distant: 50.0,
+                               speed: 8.0, rain: 0.8, count: 21, figures: 49, capacity: 72 }
+    let n = PedSurvey { active: true, walking: true, distance: 66.0 }
+    let r = rng_seed(5)
+    let before = r.s
+    assert ped_population(mut r, city, n, false, false, false).action == POP_DEMOTE
+    city.figures += 1
+    let a = ped_population(mut r, city, n, false, true, true)
+    assert a.count == 20 && a.attempts == 0 && a.arrivals == 1 && r.s == before
+}
+
+test "ped population tourists carry their gear without a pairing draw" {
+    let r = rng_seed(8)
+    let before = r.s
+    let n = ped_newcomer(mut r, 1.7, 0.0, 2, false, true, 0.9)
+    assert n.kit == 66 && !n.together && n.wanted == 1.7 && r.s == before
+}

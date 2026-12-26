@@ -1,0 +1,254 @@
+namespace mesh
+
+// Generated from war_props.h::dsShells
+
+@derive(Copy)
+priv struct S_dsShells_LayoutSpec {
+    f_cx: f32,
+    f_cz: f32,
+    f_yaw: f32
+}
+
+@derive(Copy)
+priv struct S_dsShells_Placed {
+    f_a: V3,
+    f_b: V3,
+    f_roll: f32
+}
+
+priv fn gen_rot_x_dsShells(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn gen_lerpf_dsShells(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn gen_asin_dsShells(x: f32) -> f32 needs { Geometry, Extra } {
+    Extra.atan(x, Geometry.sqrt(larger(0.0, 1.0 - x * x)))
+}
+
+priv fn f_dsShells_shellRad0(fused: bool, z_rRim: f32, z_rBody0: f32, z_rBody1: f32, arg_z_t: f32) -> f32 needs { Geometry, Extra } {
+    let z_t: f32 = arg_z_t
+    z_t = smaller(1.0, larger(0.0, z_t))
+    if (z_t < 0.03) {
+        return z_rRim
+    }
+    if (z_t < 0.052) {
+        return gen_lerpf_dsShells(z_rRim, z_rBody0, ((z_t - 0.03) / 0.022))
+    }
+    return gen_lerpf_dsShells(z_rBody0, z_rBody1, ((z_t - 0.052) / 0.948))
+}
+
+priv fn f_dsShells_tintHex1(fused: bool, z_hex: i32, z_kr: f32, z_kg: f32, z_kb: f32) -> i32 needs { Geometry, Extra } {
+    let z_cr: i32 = (smaller(255.0, larger(0.0, ((((z_hex >> 16i32) & 255i32)).to_f32() * z_kr)))).to_i32()
+    let z_cg: i32 = (smaller(255.0, larger(0.0, ((((z_hex >> 8i32) & 255i32)).to_f32() * z_kg)))).to_i32()
+    let z_cb: i32 = (smaller(255.0, larger(0.0, (((z_hex & 255i32)).to_f32() * z_kb)))).to_i32()
+    return (((z_cr << 16i32) | (z_cg << 8i32)) | z_cb)
+}
+
+priv fn f_dsShells_quadAnnulusPosX2(fused: bool, mut m: Builder, mut out: [Command], z_x: f32, z_rIn: f32, z_rOut: f32, z_seg: i32) needs { Geometry, Extra } {
+    for z_i in 0i32..z_seg {
+        let z_a0: f32 = ((6.28318530717959f32 * z_i.to_f32()) / z_seg.to_f32())
+        let z_a1: f32 = ((6.28318530717959f32 * ((z_i + 1i32)).to_f32()) / z_seg.to_f32())
+        let z_c0: f32 = Geometry.cos(z_a0)
+        let z_s0: f32 = Geometry.sin(z_a0)
+        let z_c1: f32 = Geometry.cos(z_a1)
+        let z_s1: f32 = Geometry.sin(z_a1)
+        mb_quad(mut m, mut out, v(z_x, (z_rIn * z_c0), (z_rIn * z_s0)), v(z_x, (z_rOut * z_c0), (z_rOut * z_s0)), v(z_x, (z_rOut * z_c1), (z_rOut * z_s1)), v(z_x, (z_rIn * z_c1), (z_rIn * z_s1)))
+    }
+}
+
+priv fn f_dsShells_quadAnnulusNegX3(fused: bool, mut m: Builder, mut out: [Command], z_x: f32, z_rIn: f32, z_rOut: f32, z_seg: i32) needs { Geometry, Extra } {
+    for z_i in 0i32..z_seg {
+        let z_a0: f32 = ((6.28318530717959f32 * z_i.to_f32()) / z_seg.to_f32())
+        let z_a1: f32 = ((6.28318530717959f32 * ((z_i + 1i32)).to_f32()) / z_seg.to_f32())
+        let z_c0: f32 = Geometry.cos(z_a0)
+        let z_s0: f32 = Geometry.sin(z_a0)
+        let z_c1: f32 = Geometry.cos(z_a1)
+        let z_s1: f32 = Geometry.sin(z_a1)
+        mb_quad(mut m, mut out, v(z_x, (z_rIn * z_c0), (z_rIn * z_s0)), v(z_x, (z_rIn * z_c1), (z_rIn * z_s1)), v(z_x, (z_rOut * z_c1), (z_rOut * z_s1)), v(z_x, (z_rOut * z_c0), (z_rOut * z_s0)))
+    }
+}
+
+priv fn f_dsShells_quadInnerTube4(fused: bool, mut m: Builder, mut out: [Command], z_x0: f32, z_x1: f32, z_r0: f32, z_r1: f32, z_seg: i32) needs { Geometry, Extra } {
+    for z_i in 0i32..z_seg {
+        let z_a0: f32 = ((6.28318530717959f32 * z_i.to_f32()) / z_seg.to_f32())
+        let z_a1: f32 = ((6.28318530717959f32 * ((z_i + 1i32)).to_f32()) / z_seg.to_f32())
+        let z_c0: f32 = Geometry.cos(z_a0)
+        let z_s0: f32 = Geometry.sin(z_a0)
+        let z_c1: f32 = Geometry.cos(z_a1)
+        let z_s1: f32 = Geometry.sin(z_a1)
+        mb_quad(mut m, mut out, v(z_x0, (z_r0 * z_c0), (z_r0 * z_s0)), v(z_x1, (z_r1 * z_c0), (z_r1 * z_s0)), v(z_x1, (z_r1 * z_c1), (z_r1 * z_s1)), v(z_x0, (z_r0 * z_c1), (z_r0 * z_s1)))
+    }
+}
+
+priv fn f_dsShells_bodyR5(fused: bool, z_rBody0: f32, z_rBody1: f32, z_L: f32, z_x: f32) -> f32 needs { Geometry, Extra } {
+    return gen_lerpf_dsShells(z_rBody0, z_rBody1, ((z_x - 0.028) / (z_L - 0.028)))
+}
+
+priv fn h_dsShells_dsShellCases(fused: bool, mut m: Builder, mut out: [Command], z_seed: i32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    let z_r: gridlock.Rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_L: f32 = 0.55
+    let z_rRim: f32 = 0.0655
+    let z_rChamfer: f32 = 0.0615
+    let z_rGroove: f32 = 0.0578
+    let z_rBody0: f32 = 0.0602
+    let z_rBody1: f32 = 0.0548
+    let z_rLipOut: f32 = 0.053
+    let z_rLipIn: f32 = 0.0488
+    let z_rInnerBack: f32 = 0.05
+    let z_nOuter: i32 = 14i32
+    let z_nPrimer: i32 = 8i32
+    let z_specs: [S_dsShells_LayoutSpec; 11] = [S_dsShells_LayoutSpec { f_cx: -0.25, f_cz: -0.26, f_yaw: 0.22 }, S_dsShells_LayoutSpec { f_cx: -0.26, f_cz: -0.05, f_yaw: 3.04 }, S_dsShells_LayoutSpec { f_cx: -0.18, f_cz: 0.16, f_yaw: -0.18 }, S_dsShells_LayoutSpec { f_cx: 0.34, f_cz: -0.05, f_yaw: 1.48 }, S_dsShells_LayoutSpec { f_cx: 0.14, f_cz: 0.43, f_yaw: 2.92 }, S_dsShells_LayoutSpec { f_cx: 0.16, f_cz: -0.44, f_yaw: -0.18 }, S_dsShells_LayoutSpec { f_cx: -0.24, f_cz: -0.02, f_yaw: 1.18 }, S_dsShells_LayoutSpec { f_cx: 0.26, f_cz: 0.04, f_yaw: -0.52 }, S_dsShells_LayoutSpec { f_cx: 0.06, f_cz: -0.36, f_yaw: -0.78 }, S_dsShells_LayoutSpec { f_cx: 0.335, f_cz: 0.31, f_yaw: -1.05 }, S_dsShells_LayoutSpec { f_cx: -0.2, f_cz: 0.44, f_yaw: 0.24 }]
+    let z_placed: [S_dsShells_Placed; 11] = [S_dsShells_Placed { f_a: zero(), f_b: zero(), f_roll: 0.0 }; 11]
+    let _len_z_placed: u64 = 0u64
+    let z_nT: i32 = 28i32
+    let z_nU: i32 = 16i32
+    let z_tCm: f32 = 0.4
+    let z_fH: [f32; 29] = [0.0; 29]
+    for z_idx in 0i32..11i32 {
+        let z_cx: f32 = (z_specs[z_idx.to_u64()].f_cx + draw(mut z_r, -0.012, 0.012, fused))
+        let z_cz: f32 = (z_specs[z_idx.to_u64()].f_cz + draw(mut z_r, -0.012, 0.012, fused))
+        let z_ang: f32 = (z_specs[z_idx.to_u64()].f_yaw + draw(mut z_r, -0.04, 0.04, fused))
+        let z_dxDir: f32 = (Geometry.cos(z_ang) * (z_L * 0.5))
+        let z_dzDir: f32 = (Geometry.sin(z_ang) * (z_L * 0.5))
+        let z_ax: f32 = (z_cx - z_dxDir)
+        let z_az: f32 = (z_cz - z_dzDir)
+        let z_bx: f32 = (z_cx + z_dxDir)
+        let z_bz: f32 = (z_cz + z_dzDir)
+        for z_i in 0i32..29i32 {
+            let z_t: f32 = (z_i.to_f32() / ((28i32)).to_f32())
+            let z_px: f32 = gen_lerpf_dsShells(z_ax, z_bx, z_t)
+            let z_pz: f32 = gen_lerpf_dsShells(z_az, z_bz, z_t)
+            let z_rt: f32 = f_dsShells_shellRad0(fused, z_rRim, z_rBody0, z_rBody1, z_t)
+            let z_best: f32 = z_rt
+            let _rhi_2: i32 = (_len_z_placed).to_i32()
+            for _ri_1 in 0i32.._rhi_2 {
+                let z_p: S_dsShells_Placed = z_placed[(_ri_1).to_u64()]
+                for z_j in 0i32..17i32 {
+                    let z_u: f32 = (z_j.to_f32() / ((16i32)).to_f32())
+                    let z_qx: f32 = gen_lerpf_dsShells(z_p.f_a.x, z_p.f_b.x, z_u)
+                    let z_qy: f32 = gen_lerpf_dsShells(z_p.f_a.y, z_p.f_b.y, z_u)
+                    let z_qz: f32 = gen_lerpf_dsShells(z_p.f_a.z, z_p.f_b.z, z_u)
+                    let z_dx: f32 = (z_px - z_qx)
+                    let z_dz: f32 = (z_pz - z_qz)
+                    let z_d2: f32 = mad(z_dx, z_dx, (z_dz * z_dz), fused)
+                    let z_rs: f32 = (z_rt + f_dsShells_shellRad0(fused, z_rRim, z_rBody0, z_rBody1, z_u))
+                    if (z_d2 < (z_rs * z_rs)) {
+                        let z_yr: f32 = (z_qy + Geometry.sqrt(mad(z_rs, z_rs, (-(z_d2)), fused)))
+                        if (z_yr > z_best) {
+                            z_best = z_yr
+                        }
+                    }
+                }
+            }
+            z_fH[z_i.to_u64()] = z_best
+        }
+        let z_ya: f32 = z_fH[0u64]
+        let z_yb: f32 = z_fH[((28i32)).to_u64()]
+        let z_bestMid: f32 = 1000000000.0
+        for z_i_2 in 0i32..29i32 {
+            let z_ti: f32 = (z_i_2.to_f32() / ((28i32)).to_f32())
+            if (z_ti > z_tCm) {
+                break
+            }
+            let _lo_3: i32 = (z_i_2 + 1i32)
+            for z_j_2 in _lo_3..29i32 {
+                let z_tj: f32 = (z_j_2.to_f32() / ((28i32)).to_f32())
+                if (z_tj < z_tCm) {
+                    continue
+                }
+                let z_slope: f32 = ((z_fH[z_j_2.to_u64()] - z_fH[z_i_2.to_u64()]) / (z_tj - z_ti))
+                let z_ok: bool = true
+                for z_k in 0i32..29i32 {
+                    let z_tk: f32 = (z_k.to_f32() / ((28i32)).to_f32())
+                    let z_yk: f32 = mad(z_slope, (z_tk - z_ti), z_fH[z_i_2.to_u64()], fused)
+                    if (z_yk < (z_fH[z_k.to_u64()] - 0.0005)) {
+                        z_ok = false
+                        break
+                    }
+                }
+                if z_ok {
+                    let z_yMid: f32 = mad(z_slope, (z_tCm - z_ti), z_fH[z_i_2.to_u64()], fused)
+                    if (z_yMid < z_bestMid) {
+                        z_bestMid = z_yMid
+                        z_ya = mad((-(z_slope)), z_ti, z_fH[z_i_2.to_u64()], fused)
+                        z_yb = mad(z_slope, (1.0 - z_ti), z_fH[z_i_2.to_u64()], fused)
+                    }
+                }
+            }
+        }
+        z_placed[_len_z_placed] = S_dsShells_Placed { f_a: v(z_ax, z_ya, z_az), f_b: v(z_bx, z_yb, z_bz), f_roll: draw(mut z_r, 0.0, 6.28318530717959f32, fused) }
+        _len_z_placed = (_len_z_placed + 1u64)
+    }
+    let z_pileYaw: f32 = draw(mut z_r, 0.0, 6.28318530717959f32, fused)
+    let z_XPile: Transform = compose(z_X0, rot_y(z_pileYaw), fused)
+    let z_idx_2: u64 = 0u64
+    while (z_idx_2 < _len_z_placed) {
+        let z_p_2: S_dsShells_Placed = z_placed[z_idx_2]
+        let z_dir: V3 = norm(sub(z_p_2.f_b, z_p_2.f_a))
+        let z_yaw: f32 = Extra.atan((-(z_dir.z)), z_dir.x)
+        let z_pitch: f32 = gen_asin_dsShells(smaller(1.0, larger(-1.0, z_dir.y)))
+        m.xf = compose(compose(compose(compose(z_XPile, trans(z_p_2.f_a), fused), rot_y(z_yaw), fused), rot_z(z_pitch), fused), gen_rot_x_dsShells(z_p_2.f_roll), fused)
+        let z_pat: f32 = draw(mut z_r, 0.84, 1.12, fused)
+        let z_warm: f32 = draw(mut z_r, 0.95, 1.05, fused)
+        let z_rough: f32 = draw(mut z_r, 0.45, 0.54, fused)
+        let z_metal: f32 = draw(mut z_r, 0.82, 0.9, fused)
+        let z_cBrass: i32 = f_dsShells_tintHex1(fused, 12095800i32, (z_pat * z_warm), z_pat, ((z_pat * (2.0 - z_warm)) * 0.96))
+        let z_cRim: i32 = f_dsShells_tintHex1(fused, 10386224i32, (z_pat * z_warm), z_pat, (z_pat * 0.95))
+        let z_cTarnish: i32 = f_dsShells_tintHex1(fused, 7756075i32, (z_pat * 0.95), (z_pat * 0.92), (z_pat * 0.88))
+        let z_cScorch: i32 = f_dsShells_tintHex1(fused, 4207396i32, draw(mut z_r, 0.86, 1.1, fused), draw(mut z_r, 0.85, 1.08, fused), draw(mut z_r, 0.84, 1.06, fused))
+        let z_cLip: i32 = f_dsShells_tintHex1(fused, 13214795i32, draw(mut z_r, 0.92, 1.06, fused), draw(mut z_r, 0.92, 1.04, fused), draw(mut z_r, 0.9, 1.04, fused))
+        let z_cPrimer: i32 = (if gridlock.rng_chance(mut z_r, 0.45) { f_dsShells_tintHex1(fused, 9263677i32, draw(mut z_r, 0.9, 1.1, fused), draw(mut z_r, 0.9, 1.06, fused), draw(mut z_r, 0.88, 1.05, fused)) } else { f_dsShells_tintHex1(fused, 8156002i32, draw(mut z_r, 0.88, 1.1, fused), draw(mut z_r, 0.88, 1.1, fused), draw(mut z_r, 0.86, 1.08, fused)) })
+        let z_scorchLen: f32 = draw(mut z_r, 0.05, 0.072, fused)
+        let z_tarnishLen: f32 = draw(mut z_r, 0.048, 0.078, fused)
+        let z_xScorch: f32 = (z_L - z_scorchLen)
+        let z_xTarnish: f32 = (z_xScorch - z_tarnishLen)
+        m.st = finish(z_cRim.to_u32(), 7i32, smaller(0.62, larger(0.46, (z_rough + 0.05))), 0.0, smaller(0.86, larger(0.72, (z_metal - 0.04))))
+        mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0035, 0.0, 0.0), z_rChamfer, z_rRim, (14i32), true)
+        mb_cyl(mut m, mut out, v(0.0035, 0.0, 0.0), v(0.014, 0.0, 0.0), z_rRim, z_rRim, (14i32), false)
+        m.st = finish(z_cTarnish.to_u32(), 7i32, smaller(0.7, larger(0.56, (z_rough + 0.14))), 0.0, smaller(0.74, larger(0.55, (z_metal - 0.18))))
+        mb_cyl(mut m, mut out, v(0.014, 0.0, 0.0), v(0.019, 0.0, 0.0), z_rRim, z_rGroove, (14i32), false)
+        mb_cyl(mut m, mut out, v(0.019, 0.0, 0.0), v(0.028, 0.0, 0.0), z_rGroove, z_rBody0, (14i32), false)
+        m.st = finish(z_cBrass.to_u32(), 7i32, z_rough, 0.0, z_metal)
+        mb_cyl(mut m, mut out, v(0.028, 0.0, 0.0), v(z_xTarnish, 0.0, 0.0), z_rBody0, f_dsShells_bodyR5(fused, z_rBody0, z_rBody1, z_L, z_xTarnish), (14i32), false)
+        m.st = finish(z_cTarnish.to_u32(), 7i32, draw(mut z_r, 0.56, 0.66, fused), 0.0, draw(mut z_r, 0.62, 0.72, fused))
+        mb_cyl(mut m, mut out, v(z_xTarnish, 0.0, 0.0), v(z_xScorch, 0.0, 0.0), f_dsShells_bodyR5(fused, z_rBody0, z_rBody1, z_L, z_xTarnish), f_dsShells_bodyR5(fused, z_rBody0, z_rBody1, z_L, z_xScorch), (14i32), false)
+        m.st = finish(z_cScorch.to_u32(), 7i32, draw(mut z_r, 0.72, 0.84, fused), 0.0, draw(mut z_r, 0.3, 0.42, fused))
+        mb_cyl(mut m, mut out, v(z_xScorch, 0.0, 0.0), v(z_L, 0.0, 0.0), f_dsShells_bodyR5(fused, z_rBody0, z_rBody1, z_L, z_xScorch), z_rBody1, (14i32), false)
+        m.st = finish(z_cLip.to_u32(), 7i32, 0.46, 0.0, 0.88)
+        f_dsShells_quadAnnulusPosX2(fused, mut m, mut out, (z_L - 0.0006), z_rLipIn, z_rLipOut, (14i32))
+        m.st = finish(0x1E1915u32, 0i32, 0.94, 0.0, 0.04)
+        f_dsShells_quadInnerTube4(fused, mut m, mut out, (z_L - 0.0006), 0.058, z_rLipIn, z_rInnerBack, (14i32))
+        m.st = finish(0x100E0Cu32, 0i32, 0.97, 0.0, 0.02)
+        f_dsShells_quadAnnulusPosX2(fused, mut m, mut out, 0.058, 0.004, z_rInnerBack, (14i32))
+        mb_quad(mut m, mut out, v(0.056, -0.007, -0.007), v(0.056, 0.007, -0.007), v(0.056, 0.007, 0.007), v(0.056, -0.007, 0.007))
+        m.st = finish(0x211B15u32, 0i32, 0.9, 0.0, 0.08)
+        f_dsShells_quadAnnulusNegX3(fused, mut m, mut out, -0.0008, 0.0138, 0.02, (8i32))
+        m.st = finish(z_cPrimer.to_u32(), 7i32, draw(mut z_r, 0.48, 0.58, fused), 0.0, draw(mut z_r, 0.72, 0.82, fused))
+        mb_cyl(mut m, mut out, v(-0.0022, 0.0, 0.0), v(-0.0008, 0.0, 0.0), 0.0156, 0.0156, (8i32), false)
+        f_dsShells_quadAnnulusNegX3(fused, mut m, mut out, -0.0022, 0.005, 0.0142, (8i32))
+        m.st = finish(0x0E0C0Au32, 0i32, 0.96, 0.0, 0.02)
+        mb_quad(mut m, mut out, v(-0.0014, -0.007, -0.007), v(-0.0014, -0.007, 0.007), v(-0.0014, 0.007, 0.007), v(-0.0014, 0.007, -0.007))
+        z_idx_2 = (z_idx_2 + 1u64)
+    }
+    m.xf = z_X0
+}
+
+priv fn model_dsShells(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    h_dsShells_dsShellCases(fused, mut m, mut out, 3i32)
+}
+
+@export("grid_placed_dsShells")
+pub fn grid_placed_dsShells(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsShells(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

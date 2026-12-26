@@ -1,0 +1,456 @@
+namespace mesh
+
+// Generated from war_props.h::dsTower
+
+priv fn gen_rot_x_dsTower(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn gen_rot_axis_dsTower(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn gen_vdiv_dsTower(a: V3, s: f32) -> V3 { v(a.x / s, a.y / s, a.z / s) }
+
+priv fn gen_acos_dsTower(x: f32) -> f32 needs { Geometry, Extra } {
+    Extra.atan(Geometry.sqrt(larger(0.0, 1.0 - x * x)), x)
+}
+
+priv fn f_dsTower_kAt0(fused: bool, z_y: f32) -> f32 needs { Geometry, Extra } {
+    return (1.42 - ((0.4 * (smaller(6.55, larger(0.22, z_y)) - 0.22)) / 6.33))
+}
+
+priv fn f_dsTower_postPt1(fused: bool, z_sx: f32, z_sz: f32, z_y: f32) -> V3 needs { Geometry, Extra } {
+    let z_k: f32 = f_dsTower_kAt0(fused, z_y)
+    return v((z_sx * z_k), z_y, (z_sz * z_k))
+}
+
+priv fn f_dsTower_roofY2(fused: bool, z_x: f32) -> f32 needs { Geometry, Extra } {
+    return mad((-((z_x + 1.65))), (0.7 / 3.3), 7.95, fused)
+}
+
+priv fn f_dsTower_rotBox3(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_c: V3, z_half: V3, z_axis: V3, z_ang: f32) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(z_c), fused), gen_rot_axis_dsTower(z_axis, z_ang), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), z_half, 0i32)
+    m.xf = z_X0
+}
+
+priv fn f_dsTower_bag4(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_up: V3, z_c: V3, z_half: V3, z_yaw: f32, z_roll: f32) needs { Geometry, Extra } {
+    m.xf = compose(compose(compose(z_X0, trans(z_c), fused), gen_rot_axis_dsTower(z_up, z_yaw), fused), gen_rot_x_dsTower(z_roll), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), z_half, 10i32, 6i32)
+    m.xf = z_X0
+}
+
+priv fn f_dsTower_bagFinish5(fused: bool, mut rng: gridlock.Rng, z_cloth1: Finish, z_cloth2: Finish, z_cloth3: Finish) -> Finish needs { Geometry, Extra } {
+    let z_q: f32 = draw(mut rng, 0.0, 1.0, fused)
+    if (z_q < 0.34) {
+        return z_cloth1
+    }
+    if (z_q < 0.67) {
+        return z_cloth2
+    }
+    return z_cloth3
+}
+
+priv fn h_dsTower_dsTowerBeam(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_w: f32, z_h: f32) needs { Geometry, Extra } {
+    let z_d: V3 = sub(z_b, z_a)
+    let _lv_1: V3 = z_d
+    let z_L: f32 = Geometry.sqrt(dot(_lv_1, _lv_1))
+    if (z_L < 0.0001) {
+        return
+    }
+    let z_n: V3 = gen_vdiv_dsTower(z_d, z_L)
+    let z_ax: V3 = cross(v(0.0, 1.0, 0.0), z_n)
+    let _lv_2: V3 = z_ax
+    let z_sl: f32 = Geometry.sqrt(dot(_lv_2, _lv_2))
+    let z_X0: Transform = m.xf
+    if (z_sl < 0.001) {
+        m.xf = compose(z_X0, trans(scale(add(z_a, z_b), 0.5)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((z_w * 0.5), (z_L * 0.5), (z_h * 0.5)), 0i32)
+    } else {
+        let z_ang: f32 = gen_acos_dsTower(smaller(1.0, larger(-1.0, z_n.y)))
+        m.xf = compose(compose(compose(z_X0, trans(z_a), fused), gen_rot_axis_dsTower(gen_vdiv_dsTower(z_ax, z_sl), z_ang), fused), trans(v(0.0, (z_L * 0.5), 0.0)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((z_w * 0.5), (z_L * 0.5), (z_h * 0.5)), 0i32)
+    }
+    m.xf = z_X0
+}
+
+priv fn f_dsTower_railPost7(fused: bool, mut m: Builder, mut out: [Command], z_rpBot: f32, z_rpTop: f32, z_x: f32, z_z: f32) needs { Geometry, Extra } {
+    mb_box(mut m, mut out, v(z_x, (0.5 * (z_rpBot + z_rpTop)), z_z), v(0.04, (0.5 * (z_rpTop - z_rpBot)), 0.04), 0i32)
+}
+
+priv fn f_dsTower_lx8(fused: bool, z_y: f32) -> f32 needs { Geometry, Extra } {
+    return (-1.84 + ((0.48 * z_y) / 6.2))
+}
+
+priv fn model_dsTower(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    let z_st0: Finish = m.st
+    rng = gridlock.rng_seed(20903u32)
+    let z_up: V3 = v(0.0, 1.0, 0.0)
+    let z_wPost: Finish = finish(0x5F4A32u32, 0i32, 0.86, 0.0, 0.0)
+    let z_wDark: Finish = finish(0x6B5437u32, 0i32, 0.84, 0.0, 0.0)
+    let z_wMid: Finish = finish(0x7C6344u32, 0i32, 0.86, 0.0, 0.0)
+    let z_wGray: Finish = finish(0x766A55u32, 0i32, 0.9, 0.0, 0.0)
+    let z_wFresh: Finish = finish(0x9B7C52u32, 0i32, 0.8, 0.0, 0.0)
+    let z_steel: Finish = finish(0x3E4640u32, 7i32, 0.48, 0.0, 0.85)
+    let z_steelW: Finish = finish(0x6F746Cu32, 7i32, 0.42, 0.0, 0.88)
+    let z_rust: Finish = finish(0x7B5133u32, 7i32, 0.85, 0.0, 0.3)
+    let z_iron: Finish = finish(0x2D302Cu32, 7i32, 0.55, 0.0, 0.7)
+    let z_zinc: Finish = finish(0x6C746Cu32, 7i32, 0.56, 0.0, 0.62)
+    let z_zinc2: Finish = finish(0x7E857Bu32, 7i32, 0.5, 0.0, 0.68)
+    let z_roofRust: Finish = finish(0x795B43u32, 7i32, 0.82, 0.0, 0.32)
+    let z_stone: Finish = finish(0x898578u32, 14i32, 0.93, 0.0, 0.0)
+    let z_stone2: Finish = finish(0x7B7568u32, 26i32, 0.95, 0.0, 0.0)
+    let z_cloth1: Finish = finish(0xB39C72u32, 11i32, 0.97, 0.0, 0.0)
+    let z_cloth2: Finish = finish(0xA48B62u32, 11i32, 0.96, 0.0, 0.0)
+    let z_cloth3: Finish = finish(0xC1AD84u32, 11i32, 0.95, 0.0, 0.0)
+    let z_lampBody: Finish = finish(0x46513Fu32, 17i32, 0.42, 0.0, 0.3)
+    let z_lens: Finish = finish(0xFFF0B0u32, 0i32, 0.12, 1.0, 0.0)
+    for z_ix in 0i32..2i32 {
+        for z_iz in 0i32..2i32 {
+            let z_sx: f32 = (if (z_ix != 0i32) { 1.0 } else { -1.0 })
+            let z_sz: f32 = (if (z_iz != 0i32) { 1.0 } else { -1.0 })
+            m.st = (if gridlock.rng_chance(mut rng, 0.35) { z_stone2 } else { z_stone })
+            let z_c: V3 = v((z_sx * 1.42), 0.16, (z_sz * 1.42))
+            let z_yaw: f32 = draw(mut rng, -0.11, 0.11, fused)
+            m.xf = compose(compose(z_X0, trans(z_c), fused), gen_rot_axis_dsTower(z_up, z_yaw), fused)
+            mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.26, 0.16, 0.26), 0.035)
+        }
+    }
+    m.xf = z_X0
+    for z_ix_2 in 0i32..2i32 {
+        for z_iz_2 in 0i32..2i32 {
+            let z_sx_2: f32 = (if (z_ix_2 != 0i32) { 1.0 } else { -1.0 })
+            let z_sz_2: f32 = (if (z_iz_2 != 0i32) { 1.0 } else { -1.0 })
+            m.st = (if gridlock.rng_chance(mut rng, 0.35) { z_wPost } else { z_wDark })
+            h_dsTower_dsTowerBeam(fused, mut m, mut out, f_dsTower_postPt1(fused, z_sx_2, z_sz_2, 0.22), f_dsTower_postPt1(fused, z_sx_2, z_sz_2, 6.55), 0.2, 0.2)
+        }
+    }
+    m.st = z_steel
+    for _j_3 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_3 * 2i32))
+        let z_sf: f32 = z_s.to_f32()
+        let z_kc: f32 = f_dsTower_kAt0(fused, 0.37)
+        mb_box(mut m, mut out, v((z_sf * z_kc), 0.37, (z_sf * z_kc)), v(0.115, 0.075, 0.115), 0i32)
+        mb_box(mut m, mut out, v((z_sf * 1.02), 6.56, (z_sf * 1.02)), v(0.135, 0.095, 0.135), 0i32)
+    }
+    let z_by1: f32 = 0.7
+    let z_by2: f32 = 4.9
+    let z_bk1: f32 = f_dsTower_kAt0(fused, z_by1)
+    let z_bk2: f32 = f_dsTower_kAt0(fused, z_by2)
+    let z_yc: f32 = mad((z_by2 - z_by1), (z_bk1 / (z_bk1 + z_bk2)), z_by1, fused)
+    let z_km: f32 = f_dsTower_kAt0(fused, z_yc)
+    for _j_4 in 0i32..2i32 {
+        let z_s_2: i32 = (-1i32 + (_j_4 * 2i32))
+        let z_sf_2: f32 = z_s_2.to_f32()
+        m.st = z_steel
+        h_dsTower_dsTowerBeam(fused, mut m, mut out, v((-(z_bk1)), z_by1, (z_sf_2 * (z_bk1 + 0.1175))), v(z_bk2, z_by2, (z_sf_2 * (z_bk2 + 0.1175))), 0.11, 0.035)
+        h_dsTower_dsTowerBeam(fused, mut m, mut out, v(z_bk1, z_by1, (z_sf_2 * (z_bk1 + 0.155))), v((-(z_bk2)), z_by2, (z_sf_2 * (z_bk2 + 0.155))), 0.11, 0.035)
+        m.st = z_steelW
+        mb_box(mut m, mut out, v((-(z_bk1)), z_by1, (z_sf_2 * (z_bk1 + 0.14))), v(0.043, 0.043, 0.046), 0i32)
+        mb_box(mut m, mut out, v(z_bk1, z_by1, (z_sf_2 * (z_bk1 + 0.14))), v(0.043, 0.043, 0.046), 0i32)
+        mb_box(mut m, mut out, v((-(z_bk2)), z_by2, (z_sf_2 * (z_bk2 + 0.14))), v(0.043, 0.043, 0.046), 0i32)
+        mb_box(mut m, mut out, v(z_bk2, z_by2, (z_sf_2 * (z_bk2 + 0.14))), v(0.043, 0.043, 0.046), 0i32)
+        m.st = z_iron
+        mb_box(mut m, mut out, v(0.0, z_yc, (z_sf_2 * (z_km + 0.136))), v(0.1, 0.115, 0.05), 0i32)
+    }
+    for _j_5 in 0i32..2i32 {
+        let z_s_3: i32 = (-1i32 + (_j_5 * 2i32))
+        let z_sf_3: f32 = z_s_3.to_f32()
+        m.st = z_steel
+        h_dsTower_dsTowerBeam(fused, mut m, mut out, v((z_sf_3 * (z_bk1 + 0.1175)), z_by1, (-(z_bk1))), v((z_sf_3 * (z_bk2 + 0.1175)), z_by2, z_bk2), 0.035, 0.11)
+        h_dsTower_dsTowerBeam(fused, mut m, mut out, v((z_sf_3 * (z_bk1 + 0.155)), z_by1, z_bk1), v((z_sf_3 * (z_bk2 + 0.155)), z_by2, (-(z_bk2))), 0.035, 0.11)
+        m.st = z_steelW
+        mb_box(mut m, mut out, v((z_sf_3 * (z_bk1 + 0.14)), z_by1, (-(z_bk1))), v(0.046, 0.043, 0.043), 0i32)
+        mb_box(mut m, mut out, v((z_sf_3 * (z_bk1 + 0.14)), z_by1, z_bk1), v(0.046, 0.043, 0.043), 0i32)
+        mb_box(mut m, mut out, v((z_sf_3 * (z_bk2 + 0.14)), z_by2, (-(z_bk2))), v(0.046, 0.043, 0.043), 0i32)
+        mb_box(mut m, mut out, v((z_sf_3 * (z_bk2 + 0.14)), z_by2, z_bk2), v(0.046, 0.043, 0.043), 0i32)
+        m.st = z_iron
+        mb_box(mut m, mut out, v((z_sf_3 * (z_km + 0.136)), z_yc, 0.0), v(0.05, 0.115, 0.1), 0i32)
+    }
+    let z_yG: f32 = 3.55
+    let z_kG: f32 = f_dsTower_kAt0(fused, z_yG)
+    m.st = z_wMid
+    for _j_6 in 0i32..2i32 {
+        let z_s_4: i32 = (-1i32 + (_j_6 * 2i32))
+        let z_sf_4: f32 = z_s_4.to_f32()
+        h_dsTower_dsTowerBeam(fused, mut m, mut out, v((-(z_kG)), z_yG, (z_sf_4 * (z_kG + 0.13))), v(z_kG, z_yG, (z_sf_4 * (z_kG + 0.13))), 0.1, 0.06)
+        h_dsTower_dsTowerBeam(fused, mut m, mut out, v((z_sf_4 * (z_kG + 0.13)), z_yG, (-(z_kG))), v((z_sf_4 * (z_kG + 0.13)), z_yG, z_kG), 0.06, 0.1)
+    }
+    m.st = z_wDark
+    mb_box(mut m, mut out, v(0.0, 5.19, 0.0), v(1.35, 0.085, 0.06), 0i32)
+    for _j_7 in 0i32..2i32 {
+        let z_s_5: i32 = (-1i32 + (_j_7 * 2i32))
+        let z_sf_5: f32 = z_s_5.to_f32()
+        let z_zf: f32 = (z_sf_5 * f_dsTower_kAt0(fused, 5.19))
+        mb_box(mut m, mut out, v(0.0, 5.19, z_zf), v(1.35, 0.085, 0.06), 0i32)
+        mb_box(mut m, mut out, v((z_sf_5 * 1.29), 5.19, 0.0), v(0.06, 0.085, 1.35), 0i32)
+    }
+    let z_pitch: f32 = (2.72 / 13.0)
+    for z_i in 0i32..13i32 {
+        let z_cx: f32 = mad((z_i.to_f32() + 0.5), z_pitch, -1.36, fused)
+        let z_hz: f32 = draw(mut rng, 1.31, 1.36, fused)
+        let z_cy: f32 = (5.3 + draw(mut rng, -0.006, 0.003, fused))
+        let z_cz: f32 = draw(mut rng, -0.015, 0.015, fused)
+        let z_yaw_2: f32 = draw(mut rng, -0.02, 0.02, fused)
+        let z_pick: f32 = draw(mut rng, 0.0, 1.0, fused)
+        if (z_pick < 0.3) {
+            m.st = z_wMid
+        } else if (z_pick < 0.55) {
+            m.st = z_wGray
+        } else if (z_pick < 0.78) {
+            m.st = z_wDark
+        } else {
+            m.st = z_wPost
+        }
+        m.xf = compose(compose(z_X0, trans(v(z_cx, z_cy, z_cz)), fused), gen_rot_axis_dsTower(z_up, z_yaw_2), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.092, 0.03, z_hz), 0i32)
+    }
+    m.xf = z_X0
+    let z_R: f32 = 1.29
+    let z_rpBot: f32 = 5.29
+    let z_rpTop: f32 = 6.34
+    m.st = z_wMid
+    f_dsTower_railPost7(fused, mut m, mut out, z_rpBot, z_rpTop, (-(z_R)), (-(z_R)))
+    f_dsTower_railPost7(fused, mut m, mut out, z_rpBot, z_rpTop, (-(z_R)), z_R)
+    f_dsTower_railPost7(fused, mut m, mut out, z_rpBot, z_rpTop, z_R, (-(z_R)))
+    f_dsTower_railPost7(fused, mut m, mut out, z_rpBot, z_rpTop, z_R, z_R)
+    for _j_8 in 0i32..2i32 {
+        let z_s_6: i32 = (-1i32 + (_j_8 * 2i32))
+        let z_sf_6: f32 = z_s_6.to_f32()
+        f_dsTower_railPost7(fused, mut m, mut out, z_rpBot, z_rpTop, (z_sf_6 * 0.43), (-(z_R)))
+        f_dsTower_railPost7(fused, mut m, mut out, z_rpBot, z_rpTop, (z_sf_6 * 0.43), z_R)
+        f_dsTower_railPost7(fused, mut m, mut out, z_rpBot, z_rpTop, z_R, (z_sf_6 * 0.43))
+        f_dsTower_railPost7(fused, mut m, mut out, z_rpBot, z_rpTop, (-(z_R)), (z_sf_6 * 0.46))
+    }
+    for _j_9 in 0i32..2i32 {
+        let z_s_7: i32 = (-1i32 + (_j_9 * 2i32))
+        let z_sf_7: f32 = z_s_7.to_f32()
+        let z_z: f32 = (z_sf_7 * z_R)
+        h_dsTower_dsTowerBeam(fused, mut m, mut out, v((-(z_R)), 6.25, z_z), v(z_R, 6.25, z_z), 0.07, 0.07)
+        h_dsTower_dsTowerBeam(fused, mut m, mut out, v((-(z_R)), 5.8, z_z), v(z_R, 5.8, z_z), 0.054, 0.05)
+    }
+    h_dsTower_dsTowerBeam(fused, mut m, mut out, v(z_R, 6.25, (-(z_R))), v(z_R, 6.25, z_R), 0.07, 0.07)
+    h_dsTower_dsTowerBeam(fused, mut m, mut out, v(z_R, 5.8, (-(z_R))), v(z_R, 5.8, z_R), 0.05, 0.054)
+    for _j_10 in 0i32..2i32 {
+        let z_s_8: i32 = (-1i32 + (_j_10 * 2i32))
+        let z_z0: f32 = (if (z_s_8 < 0i32) { (-(z_R)) } else { 0.46 })
+        let z_z1: f32 = (if (z_s_8 < 0i32) { -0.46 } else { z_R })
+        h_dsTower_dsTowerBeam(fused, mut m, mut out, v((-(z_R)), 6.25, z_z0), v((-(z_R)), 6.25, z_z1), 0.07, 0.07)
+        h_dsTower_dsTowerBeam(fused, mut m, mut out, v((-(z_R)), 5.8, z_z0), v((-(z_R)), 5.8, z_z1), 0.05, 0.054)
+    }
+    m.st = z_wDark
+    for _j_11 in 0i32..2i32 {
+        let z_s_9: i32 = (-1i32 + (_j_11 * 2i32))
+        let z_z_2: f32 = (z_s_9.to_f32() * 0.3)
+        h_dsTower_dsTowerBeam(fused, mut m, mut out, v(-1.84, 0.0, z_z_2), v(-1.36, 6.2, z_z_2), 0.085, 0.08)
+    }
+    let z_nR: i32 = 15i32
+    let _hi_12: i32 = (15i32)
+    for z_i_2 in 0i32.._hi_12 {
+        let z_y: f32 = (0.38 + ((z_i_2.to_f32() * (5.12 - 0.38)) / (((15i32) - 1i32)).to_f32()))
+        let z_x: f32 = f_dsTower_lx8(fused, z_y)
+        m.st = (if gridlock.rng_chance(mut rng, 0.22) { z_rust } else { z_steelW })
+        mb_cyl(mut m, mut out, v(z_x, z_y, -0.3), v(z_x, z_y, 0.3), 0.021, 0.021, 6i32, true)
+    }
+    m.st = z_steel
+    for _j_13 in 0i32..2i32 {
+        let z_s_10: i32 = (-1i32 + (_j_13 * 2i32))
+        let z_z_3: f32 = (z_s_10.to_f32() * 0.3)
+        mb_box(mut m, mut out, v(-1.39, 5.28, z_z_3), v(0.1, 0.05, 0.036), 0i32)
+    }
+    m.st = z_wPost
+    for z_ix_3 in 0i32..2i32 {
+        for z_iz_3 in 0i32..2i32 {
+            let z_sx_3: f32 = (if (z_ix_3 != 0i32) { 1.0 } else { -1.0 })
+            let z_sz_3: f32 = (if (z_iz_3 != 0i32) { 1.0 } else { -1.0 })
+            let z_x_2: f32 = (z_sx_3 * 1.02)
+            let z_z_4: f32 = (z_sz_3 * 1.02)
+            let z_bot: f32 = 6.48
+            let z_top: f32 = ((f_dsTower_roofY2(fused, z_x_2) - 0.216) + 0.025)
+            mb_box(mut m, mut out, v(z_x_2, (0.5 * (z_bot + z_top)), z_z_4), v(0.07, (0.5 * (z_top - z_bot)), 0.07), 0i32)
+        }
+    }
+    m.st = z_wDark
+    for _j_14 in 0i32..2i32 {
+        let z_sx_4: i32 = (-1i32 + (_j_14 * 2i32))
+        for _j_15 in 0i32..2i32 {
+            let z_sz_4: i32 = (-1i32 + (_j_15 * 2i32))
+            let z_fx: f32 = z_sx_4.to_f32()
+            let z_fz: f32 = z_sz_4.to_f32()
+            h_dsTower_dsTowerBeam(fused, mut m, mut out, v((z_fx * 1.29), 6.2, (z_fz * 1.29)), v((z_fx * 1.02), 6.86, (z_fz * 1.02)), 0.06, 0.06)
+        }
+    }
+    m.st = z_wMid
+    for _j_16 in 0i32..2i32 {
+        let z_sx_5: i32 = (-1i32 + (_j_16 * 2i32))
+        for _j_17 in 0i32..2i32 {
+            let z_sz_5: i32 = (-1i32 + (_j_17 * 2i32))
+            let z_fx_2: f32 = z_sx_5.to_f32()
+            let z_fz_2: f32 = z_sz_5.to_f32()
+            let z_a: V3 = v((z_fx_2 * 1.02), 6.82, (z_fz_2 * 1.1))
+            let z_b: V3 = v((z_fx_2 * 0.48), ((f_dsTower_roofY2(fused, (z_fx_2 * 0.48)) - 0.216) + 0.012), (z_fz_2 * 1.1))
+            h_dsTower_dsTowerBeam(fused, mut m, mut out, z_a, z_b, 0.07, 0.07)
+        }
+    }
+    m.st = z_wDark
+    for _j_18 in 0i32..2i32 {
+        let z_s_11: i32 = (-1i32 + (_j_18 * 2i32))
+        let z_z_5: f32 = (z_s_11.to_f32() * 1.02)
+        h_dsTower_dsTowerBeam(fused, mut m, mut out, v(-1.58, (f_dsTower_roofY2(fused, -1.58) - 0.171), z_z_5), v(1.58, (f_dsTower_roofY2(fused, 1.58) - 0.171), z_z_5), 0.09, 0.1)
+    }
+    m.st = z_wMid
+    let z_px: [f32; 4] = [-1.2, -0.4, 0.4, 1.2]
+    for z_i_3 in 0i32..4i32 {
+        let z_x_3: f32 = z_px[z_i_3.to_u64()]
+        let z_a_2: V3 = v((z_x_3 - 0.05), (f_dsTower_roofY2(fused, (z_x_3 - 0.05)) - 0.076), -1.6)
+        let z_b_2: V3 = v((z_x_3 + 0.05), (f_dsTower_roofY2(fused, (z_x_3 + 0.05)) - 0.076), 1.6)
+        h_dsTower_dsTowerBeam(fused, mut m, mut out, z_a_2, z_b_2, 0.1, 0.1)
+    }
+    let z_cols: i32 = 72i32
+    let z_z0r: f32 = -1.62
+    let z_z1r: f32 = 1.62
+    let z_dz: f32 = ((z_z1r - z_z0r) / ((72i32)).to_f32())
+    let z_amp: f32 = 0.026
+    let z_xa: f32 = -1.65
+    let z_xb: f32 = 1.65
+    let _hi_19: i32 = (72i32)
+    for z_i_4 in 0i32.._hi_19 {
+        let z_za: f32 = mad(z_i_4.to_f32(), z_dz, z_z0r, fused)
+        let z_zb: f32 = (z_za + z_dz)
+        let z_oa: f32 = (if ((z_i_4 & 1i32) != 0i32) { (-(z_amp)) } else { z_amp })
+        let z_ob: f32 = (if ((z_i_4 & 1i32) != 0i32) { z_amp } else { (-(z_amp)) })
+        if ((z_i_4 & 1i32) == 0i32) {
+            let z_q: f32 = draw(mut rng, 0.0, 1.0, fused)
+            if (z_q < 0.16) {
+                m.st = z_roofRust
+            } else if (z_q < 0.48) {
+                m.st = z_zinc2
+            } else {
+                m.st = z_zinc
+            }
+        }
+        let z_qa: V3 = v(z_xa, (f_dsTower_roofY2(fused, z_xa) + z_oa), z_za)
+        let z_qb: V3 = v(z_xa, (f_dsTower_roofY2(fused, z_xa) + z_ob), z_zb)
+        let z_qc: V3 = v(z_xb, (f_dsTower_roofY2(fused, z_xb) + z_ob), z_zb)
+        let z_qd: V3 = v(z_xb, (f_dsTower_roofY2(fused, z_xb) + z_oa), z_za)
+        mb_quad(mut m, mut out, z_qa, z_qb, z_qc, z_qd)
+        mb_quad(mut m, mut out, z_qd, z_qc, z_qb, z_qa)
+    }
+    let z_kb0: f32 = f_dsTower_kAt0(fused, 4.5)
+    let z_p0: V3 = v(z_kb0, 4.5, z_kb0)
+    let z_p1: V3 = v(2.02, 4.92, 1.72)
+    let z_bd: V3 = norm(sub(z_p1, z_p0))
+    m.st = z_wMid
+    h_dsTower_dsTowerBeam(fused, mut m, mut out, z_p0, z_p1, 0.17, 0.17)
+    m.st = z_steel
+    let z_rp: V3 = add(z_p0, scale(z_bd, 0.3))
+    h_dsTower_dsTowerBeam(fused, mut m, mut out, sub(z_rp, scale(z_bd, 0.035)), add(z_rp, scale(z_bd, 0.04)), 0.2, 0.2)
+    let z_sd1: V3 = norm(add(z_bd, v(0.3, 0.32, -0.18)))
+    let z_sd2: V3 = norm(add(z_bd, v(-0.22, 0.4, 0.28)))
+    let z_sd3: V3 = norm(add(z_bd, v(0.18, -0.34, 0.36)))
+    m.st = z_wFresh
+    h_dsTower_dsTowerBeam(fused, mut m, mut out, sub(z_p1, scale(z_bd, 0.16)), add(z_p1, scale(z_sd1, 0.3)), 0.075, 0.085)
+    h_dsTower_dsTowerBeam(fused, mut m, mut out, sub(z_p1, scale(z_bd, 0.14)), add(z_p1, scale(z_sd2, 0.36)), 0.065, 0.075)
+    m.st = z_wMid
+    h_dsTower_dsTowerBeam(fused, mut m, mut out, sub(z_p1, scale(z_bd, 0.12)), add(z_p1, scale(z_sd3, 0.24)), 0.06, 0.065)
+    let z_P: V3 = v(0.55, 6.17, 0.55)
+    let z_dirL: V3 = norm(v(0.84, -0.05, -0.42))
+    let z_sL: V3 = norm(cross(z_dirL, z_up))
+    m.st = z_steel
+    mb_cyl(mut m, mut out, v(z_P.x, 5.325, z_P.z), v(z_P.x, 5.395, z_P.z), 0.21, 0.19, 12i32, true)
+    mb_cyl(mut m, mut out, v(z_P.x, 5.39, z_P.z), v(z_P.x, 6.02, z_P.z), 0.058, 0.045, 8i32, true)
+    h_dsTower_dsTowerBeam(fused, mut m, mut out, v(mad((-(z_sL.x)), 0.235, z_P.x, fused), 6.0, mad((-(z_sL.z)), 0.235, z_P.z, fused)), v(mad(z_sL.x, 0.235, z_P.x, fused), 6.0, mad(z_sL.z, 0.235, z_P.z, fused)), 0.07, 0.07)
+    let z_angArm: f32 = (-(Extra.atan(z_sL.z, z_sL.x)))
+    for _j_20 in 0i32..2i32 {
+        let z_s_12: i32 = (-1i32 + (_j_20 * 2i32))
+        let z_sf_8: f32 = z_s_12.to_f32()
+        let z_c_2: V3 = v(mad((z_sf_8 * z_sL.x), 0.205, z_P.x, fused), 6.135, mad((z_sf_8 * z_sL.z), 0.205, z_P.z, fused))
+        f_dsTower_rotBox3(fused, mut m, mut out, z_X0, z_c_2, v(0.03, 0.145, 0.036), z_up, z_angArm)
+    }
+    mb_cyl(mut m, mut out, sub(z_P, scale(z_sL, 0.245)), add(z_P, scale(z_sL, 0.245)), 0.032, 0.032, 8i32, true)
+    m.st = z_lampBody
+    mb_cyl(mut m, mut out, sub(z_P, scale(z_dirL, 0.16)), add(z_P, scale(z_dirL, 0.2)), 0.155, 0.205, 14i32, true)
+    m.st = z_steel
+    mb_cyl(mut m, mut out, sub(z_P, scale(z_dirL, 0.05)), sub(z_P, scale(z_dirL, 0.015)), 0.212, 0.212, 14i32, true)
+    mb_cyl(mut m, mut out, sub(z_P, scale(z_dirL, 0.215)), sub(z_P, scale(z_dirL, 0.15)), 0.135, 0.155, 12i32, true)
+    let z_bf: V3 = add(z_P, scale(z_dirL, 0.2))
+    mb_cyl(mut m, mut out, sub(z_bf, scale(z_dirL, 0.03)), add(z_bf, scale(z_dirL, 0.016)), 0.222, 0.222, 16i32, true)
+    m.st = z_lens
+    mb_cyl(mut m, mut out, add(z_bf, scale(z_dirL, 0.012)), add(z_bf, scale(z_dirL, 0.03)), 0.178, 0.178, 16i32, true)
+    m.st = z_iron
+    let z_cab: [V3; 4] = [zero(); 4]
+    let _len_z_cab: u64 = 0u64
+    z_cab[_len_z_cab] = add(sub(z_P, scale(z_dirL, 0.1)), v(0.0, -0.165, 0.0))
+    _len_z_cab = (_len_z_cab + 1u64)
+    z_cab[_len_z_cab] = v((z_P.x - 0.05), 5.72, (z_P.z + 0.06))
+    _len_z_cab = (_len_z_cab + 1u64)
+    z_cab[_len_z_cab] = v(z_P.x, 5.52, (z_P.z + 0.03))
+    _len_z_cab = (_len_z_cab + 1u64)
+    z_cab[_len_z_cab] = v((z_P.x + 0.03), 5.4, z_P.z)
+    _len_z_cab = (_len_z_cab + 1u64)
+    mb_tube(mut m, mut out, z_cab, 0.017, 6i32)
+    let z_bz: [f32; 4] = [-0.8, -0.22, 0.36, 0.92]
+    for z_i_5 in 0i32..4i32 {
+        m.st = f_dsTower_bagFinish5(fused, mut rng, z_cloth1, z_cloth2, z_cloth3)
+        let z_c_3: V3 = v((1.0 + draw(mut rng, -0.015, 0.015, fused)), 5.43, (z_bz[z_i_5.to_u64()] + draw(mut rng, -0.02, 0.02, fused)))
+        f_dsTower_bag4(fused, mut m, mut out, z_X0, z_up, z_c_3, v(0.25, 0.105, 0.165), draw(mut rng, -0.16, 0.16, fused), draw(mut rng, -0.04, 0.04, fused))
+    }
+    let z_tz: [f32; 3] = [-0.51, 0.07, 0.65]
+    for z_i_6 in 0i32..3i32 {
+        m.st = f_dsTower_bagFinish5(fused, mut rng, z_cloth1, z_cloth2, z_cloth3)
+        let z_c_4: V3 = v((1.0 + draw(mut rng, -0.02, 0.02, fused)), 5.585, (z_tz[z_i_6.to_u64()] + draw(mut rng, -0.02, 0.02, fused)))
+        f_dsTower_bag4(fused, mut m, mut out, z_X0, z_up, z_c_4, v(0.225, 0.1, 0.16), draw(mut rng, -0.2, 0.2, fused), draw(mut rng, -0.04, 0.04, fused))
+    }
+    let z_bxz: [f32; 2] = [0.22, -0.52]
+    for z_i_7 in 0i32..2i32 {
+        m.st = f_dsTower_bagFinish5(fused, mut rng, z_cloth1, z_cloth2, z_cloth3)
+        f_dsTower_bag4(fused, mut m, mut out, z_X0, z_up, v((z_bxz[z_i_7.to_u64()] + draw(mut rng, -0.02, 0.02, fused)), 5.43, (1.09 + draw(mut rng, -0.015, 0.015, fused))), v(0.24, 0.105, 0.155), draw(mut rng, -0.22, 0.22, fused), draw(mut rng, -0.03, 0.03, fused))
+    }
+    let z_bxz2: [f32; 2] = [0.62, -0.28]
+    for z_i_8 in 0i32..2i32 {
+        m.st = f_dsTower_bagFinish5(fused, mut rng, z_cloth1, z_cloth2, z_cloth3)
+        f_dsTower_bag4(fused, mut m, mut out, z_X0, z_up, v((z_bxz2[z_i_8.to_u64()] + draw(mut rng, -0.02, 0.02, fused)), 5.43, (-1.09 + draw(mut rng, -0.015, 0.015, fused))), v(0.24, 0.105, 0.155), draw(mut rng, -0.22, 0.22, fused), draw(mut rng, -0.03, 0.03, fused))
+    }
+    m.xf = z_X0
+    m.st = z_st0
+}
+
+@export("grid_placed_dsTower")
+pub fn grid_placed_dsTower(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsTower(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

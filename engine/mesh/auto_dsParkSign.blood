@@ -1,0 +1,274 @@
+namespace mesh
+
+// Generated from yard_kit.h::dsParkSign
+
+priv fn gen_rot_axis_dsParkSign(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsParkSign_mapBlob0(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_X0: Transform, z_y: f32, z_z: f32, z_ry: f32, z_rz: f32, z_col: i32, z_seg: i32, z_rings: i32, z_rough: f32) needs { Geometry, Extra } {
+    let z_jx: f32 = draw(mut rng, 0.0, 0.0005, fused)
+    m.st = finish(z_col.to_u32(), 0i32, z_rough, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(v((0.1136 + z_jx), z_y, z_z)), fused), gen_rot_axis_dsParkSign(v(1.0, 0.0, 0.0), draw(mut rng, -0.18, 0.18, fused)), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v((0.0014 + z_jx), z_ry, z_rz), z_seg, z_rings)
+}
+
+priv fn f_dsParkSign_mapStrip1(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_x: f32, z_y0: f32, z_z0: f32, z_y1: f32, z_z1: f32, z_w: f32, z_th: f32, z_col: i32, z_rough: f32) needs { Geometry, Extra } {
+    let z_dy: f32 = (z_y1 - z_y0)
+    let z_dz: f32 = (z_z1 - z_z0)
+    let z_len: f32 = Geometry.sqrt(mad(z_dy, z_dy, (z_dz * z_dz), fused))
+    m.st = finish(z_col.to_u32(), 0i32, z_rough, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(v(z_x, ((z_y0 + z_y1) * 0.5), ((z_z0 + z_z1) * 0.5))), fused), gen_rot_axis_dsParkSign(v(1.0, 0.0, 0.0), Extra.atan(z_dz, z_dy)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((z_th * 0.5), mad(z_len, 0.5, (z_w * 0.35), fused), (z_w * 0.5)), 0i32)
+}
+
+priv fn f_dsParkSign_stone2(fused: bool, mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, z_X0: Transform, z_x: f32, z_y: f32, z_z: f32, z_rx: f32, z_ry: f32, z_rz: f32, z_col: i32, z_seg: i32, z_rings: i32, z_yaw: f32, z_tilt: f32) needs { Geometry, Extra } {
+    m.st = finish(z_col.to_u32(), 14i32, (0.84 + draw(mut rng, 0.0, 0.1, fused)), 0.0, 0.0)
+    m.xf = compose(compose(compose(z_X0, trans(v(z_x, z_y, z_z)), fused), gen_rot_axis_dsParkSign(v(0.0, 1.0, 0.0), z_yaw), fused), gen_rot_axis_dsParkSign(v(1.0, 0.0, 0.0), z_tilt), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(z_rx, z_ry, z_rz), z_seg, z_rings)
+}
+
+priv fn model_dsParkSign(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(4711u32)
+    let z_ang: f32 = Extra.atan(0.26, 0.27)
+    let z_ca: f32 = Geometry.cos(z_ang)
+    let z_sa: f32 = Geometry.sin(z_ang)
+    let z_postCols: [i32; 4] = [7099712i32, 7823434i32, 6310454i32, 8415827i32]
+    let z_boardCols: [i32; 4] = [8149562i32, 8873282i32, 7491887i32, 9399109i32]
+    let z_shingleCols: [i32; 5] = [7032117i32, 8084801i32, 6177837i32, 8675911i32, 7235405i32]
+    let z_stoneCols: [i32; 5] = [8749689i32, 7631210i32, 9407618i32, 7039073i32, 8225140i32]
+    let z_segY: [f32; 3] = [0.275, 0.77, 1.16]
+    let z_segH: [f32; 3] = [0.275, 0.23, 0.17]
+    for _j_1 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_1 * 2i32))
+        let z_pz: f32 = (0.62 * z_s.to_f32())
+        for z_i in 0i32..3i32 {
+            m.st = finish((z_postCols[(gridlock.rng_i(mut rng, 4i32)).to_u64()]).to_u32(), 8i32, (0.86 + draw(mut rng, 0.0, 0.08, fused)), 0.0, 0.0)
+            m.xf = compose(compose(z_X0, trans(v(-0.005, z_segY[z_i.to_u64()], (z_pz + draw(mut rng, -0.004, 0.004, fused)))), fused), gen_rot_axis_dsParkSign(v(0.0, 1.0, 0.0), draw(mut rng, -0.02, 0.02, fused)), fused)
+            mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.057, z_segH[z_i.to_u64()], (0.066 + draw(mut rng, -0.003, 0.003, fused))), 0.012)
+        }
+        m.st = finish((z_postCols[(gridlock.rng_i(mut rng, 4i32)).to_u64()]).to_u32(), 8i32, 0.86, 0.0, 0.0)
+        m.xf = compose(z_X0, trans(v(-0.005, 1.35, z_pz)), fused)
+        mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.064, 0.035, 0.075), 0.01)
+        m.st = finish((z_postCols[(gridlock.rng_i(mut rng, 4i32)).to_u64()]).to_u32(), 8i32, 0.88, 0.0, 0.0)
+        m.xf = compose(z_X0, trans(v(-0.005, 1.446, z_pz)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.024, 0.076, 0.05), 0i32)
+        m.st = finish(0x2C231Bu32, 8i32, 0.95, 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v(0.053, 0.3, (z_pz + draw(mut rng, -0.015, 0.015, fused)))), fused), gen_rot_axis_dsParkSign(v(1.0, 0.0, 0.0), draw(mut rng, -0.18, 0.18, fused)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.004, 0.1, 0.004), 0i32)
+    }
+    for _j_2 in 0i32..2i32 {
+        let z_s_2: i32 = (-1i32 + (_j_2 * 2i32))
+        m.st = finish((z_boardCols[(gridlock.rng_i(mut rng, 4i32)).to_u64()]).to_u32(), 8i32, 0.87, 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v(0.06, 0.5025, (0.51 * z_s_2.to_f32()))), fused), gen_rot_axis_dsParkSign(v(1.0, 0.0, 0.0), (-0.82 * z_s_2.to_f32())), fused)
+        mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.026, 0.158, 0.024), 0.006)
+    }
+    for _j_3 in 0i32..2i32 {
+        let z_s_3: i32 = (-1i32 + (_j_3 * 2i32))
+        for z_b in 0i32..2i32 {
+            let z_by: f32 = (if (z_b == 0i32) { 0.28 } else { 1.25 })
+            m.st = finish(0x3B3734u32, 7i32, 0.56, 0.0, 0.7)
+            m.xf = compose(z_X0, trans(v(-0.005, z_by, (0.62 * z_s_3.to_f32()))), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.064, 0.018, 0.073), 0i32)
+            m.st = finish(0x6A4F38u32, 7i32, 0.6, 0.0, 0.4)
+            m.xf = compose(compose(z_X0, trans(v(0.058, z_by, (0.62 * z_s_3.to_f32()))), fused), gen_rot_axis_dsParkSign(v(1.0, 0.0, 0.0), 0.785), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.006, 0.008, 0.008), 0i32)
+        }
+    }
+    let z_plankY: [f32; 4] = [0.6775, 0.8325, 0.9875, 1.1425]
+    for z_i_2 in 0i32..4i32 {
+        m.st = finish((z_boardCols[(gridlock.rng_i(mut rng, 4i32)).to_u64()]).to_u32(), 8i32, (0.84 + draw(mut rng, 0.0, 0.06, fused)), 0.0, 0.0)
+        m.xf = compose(z_X0, trans(v(0.08, z_plankY[z_i_2.to_u64()], draw(mut rng, -0.003, 0.003, fused))), fused)
+        mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.032, 0.0775, (0.765 + draw(mut rng, -0.004, 0.004, fused))), 0.006)
+    }
+    m.st = finish(0x2B2018u32, 8i32, 0.95, 0.0, 0.0)
+    for z_i_3 in 0i32..3i32 {
+        for _j_4 in 0i32..2i32 {
+            let z_s_4: i32 = (-1i32 + (_j_4 * 2i32))
+            m.xf = compose(z_X0, trans(v(0.1105, mad(0.155, z_i_3.to_f32(), 0.755, fused), (0.65 * z_s_4.to_f32()))), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.003, 0.0035, 0.1), 0i32)
+        }
+    }
+    for _j_5 in 0i32..2i32 {
+        let z_s_5: i32 = (-1i32 + (_j_5 * 2i32))
+        for z_b_2 in 0i32..2i32 {
+            let z_by_2: f32 = (if (z_b_2 == 0i32) { 0.672 } else { 1.148 })
+            let z_bz: f32 = (0.632 * z_s_5.to_f32())
+            m.st = finish(0x6E5844u32, 7i32, 0.6, 0.0, 0.45)
+            m.xf = compose(compose(z_X0, trans(v(0.1135, z_by_2, z_bz)), fused), gen_rot_axis_dsParkSign(v(1.0, 0.0, 0.0), 0.785), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.003, 0.027, 0.027), 0i32)
+            m.st = finish(0x38352Fu32, 7i32, 0.5, 0.0, 0.72)
+            m.xf = z_X0
+            mb_cyl(mut m, mut out, v(0.108, z_by_2, z_bz), v(0.127, z_by_2, z_bz), 0.018, 0.014, 6i32, true)
+        }
+    }
+    for _j_6 in 0i32..2i32 {
+        let z_s_6: i32 = (-1i32 + (_j_6 * 2i32))
+        m.st = finish(0x4A3425u32, 8i32, (0.76 + draw(mut rng, 0.0, 0.06, fused)), 0.0, 0.0)
+        m.xf = compose(z_X0, trans(v(0.13, (if (z_s_6 > 0i32) { 1.15 } else { 0.65 }), 0.0)), fused)
+        mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.021, 0.025, 0.53), 0.006)
+        m.xf = compose(z_X0, trans(v(0.13, 0.9, (0.505 * z_s_6.to_f32()))), fused)
+        mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.021, 0.225, 0.025), 0.006)
+        m.st = finish(0x3A3632u32, 7i32, 0.52, 0.0, 0.7)
+        m.xf = compose(compose(z_X0, trans(v(0.1505, 1.15, (0.505 * z_s_6.to_f32()))), fused), gen_rot_axis_dsParkSign(v(1.0, 0.0, 0.0), 0.785), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0035, 0.008, 0.008), 0i32)
+        m.xf = compose(compose(z_X0, trans(v(0.1505, 0.65, (0.505 * z_s_6.to_f32()))), fused), gen_rot_axis_dsParkSign(v(1.0, 0.0, 0.0), 0.785), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0035, 0.008, 0.008), 0i32)
+    }
+    m.st = finish(0xE6D7B0u32, 0i32, 0.9, 0.0, 0.0)
+    m.xf = z_X0
+    mb_quad(mut m, mut out, v(0.1122, 0.676, 0.478), v(0.1122, 0.676, -0.478), v(0.1122, 1.124, -0.478), v(0.1122, 1.124, 0.478))
+    m.st = finish(0xC7B489u32, 0i32, 0.9, 0.0, 0.0)
+    for _j_7 in 0i32..2i32 {
+        let z_s_7: i32 = (-1i32 + (_j_7 * 2i32))
+        m.xf = compose(z_X0, trans(v(0.113, 0.9, (0.16 * z_s_7.to_f32()))), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.001, 0.222, 0.002), 0i32)
+    }
+    f_dsParkSign_mapBlob0(fused, mut rng, mut m, mut out, z_X0, 0.89, 0.2, 0.075, 0.115, 6721440i32, 10i32, 4i32, 0.55)
+    f_dsParkSign_mapBlob0(fused, mut rng, mut m, mut out, z_X0, 0.83, 0.105, 0.045, 0.06, 6721440i32, 8i32, 3i32, 0.55)
+    f_dsParkSign_mapBlob0(fused, mut rng, mut m, mut out, z_X0, 1.045, -0.31, 0.057, 0.105, 7902293i32, 8i32, 3i32, 0.85)
+    f_dsParkSign_mapBlob0(fused, mut rng, mut m, mut out, z_X0, 0.965, -0.385, 0.046, 0.068, 7047760i32, 7i32, 3i32, 0.85)
+    f_dsParkSign_mapBlob0(fused, mut rng, mut m, mut out, z_X0, 0.775, -0.285, 0.052, 0.095, 8626272i32, 8i32, 3i32, 0.85)
+    f_dsParkSign_mapBlob0(fused, mut rng, mut m, mut out, z_X0, 1.055, 0.365, 0.044, 0.085, 7902293i32, 7i32, 3i32, 0.85)
+    m.st = finish(0xE6D7B0u32, 0i32, 0.9, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(v(0.115, 0.905, 0.215)), fused), gen_rot_axis_dsParkSign(v(1.0, 0.0, 0.0), 0.15), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0016, 0.02, 0.03), 7i32, 3i32)
+    f_dsParkSign_mapStrip1(fused, mut m, mut out, z_X0, 0.1162, 0.676, 0.06, 0.755, 0.0, 0.02, 0.008, 12884828i32, 0.78)
+    f_dsParkSign_mapStrip1(fused, mut m, mut out, z_X0, 0.1162, 0.755, 0.0, 0.845, -0.075, 0.02, 0.008, 12884828i32, 0.78)
+    f_dsParkSign_mapStrip1(fused, mut m, mut out, z_X0, 0.1162, 0.845, -0.075, 0.955, -0.18, 0.018, 0.008, 12884828i32, 0.78)
+    f_dsParkSign_mapStrip1(fused, mut m, mut out, z_X0, 0.1162, 0.955, -0.18, 1.035, -0.27, 0.018, 0.008, 12884828i32, 0.78)
+    f_dsParkSign_mapStrip1(fused, mut m, mut out, z_X0, 0.1162, 0.755, 0.0, 0.835, 0.075, 0.017, 0.008, 12884828i32, 0.78)
+    f_dsParkSign_mapStrip1(fused, mut m, mut out, z_X0, 0.1162, 0.845, -0.075, 0.93, 0.02, 0.017, 0.008, 12884828i32, 0.78)
+    f_dsParkSign_mapStrip1(fused, mut m, mut out, z_X0, 0.1162, 0.93, 0.02, 0.96, 0.115, 0.017, 0.008, 12884828i32, 0.78)
+    f_dsParkSign_mapStrip1(fused, mut m, mut out, z_X0, 0.1162, 0.96, 0.115, 1.05, 0.32, 0.017, 0.008, 12884828i32, 0.78)
+    f_dsParkSign_mapStrip1(fused, mut m, mut out, z_X0, 0.1162, 0.87, 0.29, 0.78, 0.375, 0.028, 0.008, 6721440i32, 0.55)
+    f_dsParkSign_mapStrip1(fused, mut m, mut out, z_X0, 0.1162, 0.78, 0.375, 0.685, 0.45, 0.028, 0.008, 6721440i32, 0.55)
+    f_dsParkSign_mapStrip1(fused, mut m, mut out, z_X0, 0.1208, 0.683, 0.013, 0.727, 0.057, 0.013, 0.004, 11680045i32, 0.62)
+    f_dsParkSign_mapStrip1(fused, mut m, mut out, z_X0, 0.1208, 0.683, 0.057, 0.727, 0.013, 0.013, 0.004, 11680045i32, 0.62)
+    f_dsParkSign_mapStrip1(fused, mut m, mut out, z_X0, 0.1162, 1.033, -0.415, 1.117, -0.415, 0.011, 0.008, 4864554i32, 0.75)
+    f_dsParkSign_mapStrip1(fused, mut m, mut out, z_X0, 0.1162, 1.075, -0.459, 1.075, -0.371, 0.011, 0.008, 4864554i32, 0.75)
+    f_dsParkSign_mapStrip1(fused, mut m, mut out, z_X0, 0.1162, 1.049, -0.441, 1.101, -0.389, 0.009, 0.008, 4864554i32, 0.75)
+    f_dsParkSign_mapStrip1(fused, mut m, mut out, z_X0, 0.1162, 1.049, -0.389, 1.101, -0.441, 0.009, 0.008, 4864554i32, 0.75)
+    m.st = finish(0xB2392Du32, 0i32, 0.62, 0.0, 0.0)
+    m.xf = compose(z_X0, trans(v(0.121, 1.075, -0.415)), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0025, 0.008, 0.008), 6i32, 3i32)
+    m.st = finish(0xA9CFC7u32, 0i32, 0.07, 0.0, 0.0)
+    m.xf = compose(z_X0, trans(v(0.14, 1.116, 0.0)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.004, 0.009, 0.48), 0i32)
+    m.xf = compose(z_X0, trans(v(0.14, 0.684, 0.0)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.004, 0.009, 0.48), 0i32)
+    for _j_8 in 0i32..2i32 {
+        let z_s_8: i32 = (-1i32 + (_j_8 * 2i32))
+        m.xf = compose(z_X0, trans(v(0.14, 0.9, (0.471 * z_s_8.to_f32()))), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.004, 0.216, 0.009), 0i32)
+    }
+    m.st = finish(0xD8EEEAu32, 0i32, 0.05, 0.0, 0.0)
+    m.xf = z_X0
+    mb_quad(mut m, mut out, v(0.1408, 1.0, 0.345), v(0.1408, 1.0, 0.3), v(0.1408, 1.118, 0.21), v(0.1408, 1.118, 0.255))
+    mb_quad(mut m, mut out, v(0.1408, 1.03, 0.145), v(0.1408, 1.03, 0.1), v(0.1408, 1.118, 0.035), v(0.1408, 1.118, 0.08))
+    m.st = finish(0x4A3525u32, 8i32, 0.9, 0.0, 0.0)
+    for _j_9 in 0i32..2i32 {
+        let z_s_9: i32 = (-1i32 + (_j_9 * 2i32))
+        m.xf = compose(compose(z_X0, trans(v((0.1246 * z_s_9.to_f32()), 1.3942, 0.0)), fused), gen_rot_axis_dsParkSign(v(0.0, 0.0, 1.0), (if (z_s_9 > 0i32) { (-(z_ang)) } else { (3.14159265358979f32 + z_ang) })), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.19, 0.015, 0.895), 0i32)
+    }
+    let z_sRow: [f32; 4] = [0.06, 0.148, 0.236, 0.324]
+    let z_liftRow: [f32; 4] = [0.024, 0.017, 0.011, 0.006]
+    for _j_10 in 0i32..2i32 {
+        let z_side: i32 = (-1i32 + (_j_10 * 2i32))
+        let z_sx: f32 = z_side.to_f32()
+        for z_row in 0i32..4i32 {
+            for z_j in 0i32..7i32 {
+                let z_edge: bool = ((z_j == 0i32) || (z_j == 6i32))
+                let z_hw: f32 = (if z_edge { 0.1285 } else { (0.135 + draw(mut rng, -0.001, 0.001, fused)) })
+                let z_zc: f32 = mad(0.25714, z_j.to_f32(), -0.77143, fused)
+                if (!(z_edge)) {
+                    z_zc = (z_zc + draw(mut rng, -0.0015, 0.0015, fused))
+                }
+                let z_s_10: f32 = (z_sRow[z_row.to_u64()] + draw(mut rng, -0.004, 0.004, fused))
+                let z_lift: f32 = (z_liftRow[z_row.to_u64()] + draw(mut rng, -0.001, 0.001, fused))
+                let z_tilt: f32 = draw(mut rng, 0.02, 0.065, fused)
+                let z_len: f32 = draw(mut rng, 0.068, 0.074, fused)
+                let z_yaw: f32 = draw(mut rng, -0.018, 0.018, fused)
+                let z_pos: V3 = v((z_sx * mad(z_s_10, z_ca, (z_lift * z_sa), fused)), mad(z_lift, z_ca, mad((-(z_s_10)), z_sa, 1.535, fused), fused), z_zc)
+                let z_rot: f32 = (if (z_side > 0i32) { ((-(z_ang)) + z_tilt) } else { ((3.14159265358979f32 + z_ang) - z_tilt) })
+                m.st = finish((z_shingleCols[(gridlock.rng_i(mut rng, 5i32)).to_u64()]).to_u32(), 8i32, (0.82 + draw(mut rng, 0.0, 0.12, fused)), 0.0, 0.0)
+                m.xf = compose(compose(compose(z_X0, trans(z_pos), fused), gen_rot_axis_dsParkSign(v(0.0, 0.0, 1.0), z_rot), fused), gen_rot_axis_dsParkSign(v(0.0, 1.0, 0.0), z_yaw), fused)
+                mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_len, 0.008, z_hw), 0i32)
+            }
+        }
+    }
+    m.st = finish(0x5E4430u32, 8i32, 0.88, 0.0, 0.0)
+    m.xf = z_X0
+    let _pts_11: [V3; 3] = [v(-0.002, 1.548, -0.89), v(0.002, 1.55, 0.0), v(-0.002, 1.548, 0.89)]
+    mb_tube(mut m, mut out, _pts_11, 0.034, 8i32)
+    for _j_12 in 0i32..2i32 {
+        let z_s_11: i32 = (-1i32 + (_j_12 * 2i32))
+        m.st = finish(0x654A34u32, 8i32, 0.86, 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v(0.0, 1.548, (0.862 * z_s_11.to_f32()))), fused), gen_rot_axis_dsParkSign(v(0.0, 1.0, 0.0), draw(mut rng, -0.1, 0.1, fused)), fused)
+        mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.04, 0.04, 0.036), 7i32, 4i32)
+        m.st = finish(0x3A3632u32, 7i32, 0.55, 0.0, 0.7)
+        m.xf = compose(z_X0, trans(v(0.0, 1.572, (0.3 * z_s_11.to_f32()))), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.03, 0.016, 0.022), 0i32)
+    }
+    let _eval_13: i32 = z_stoneCols[(gridlock.rng_i(mut rng, 5i32)).to_u64()]
+    f_dsParkSign_stone2(fused, mut m, mut out, mut rng, z_X0, 0.135, 0.064, 0.735, 0.105, 0.082, 0.115, _eval_13, 8i32, 4i32, 0.5, 0.15)
+    let _eval_14: i32 = z_stoneCols[(gridlock.rng_i(mut rng, 5i32)).to_u64()]
+    f_dsParkSign_stone2(fused, mut m, mut out, mut rng, z_X0, -0.118, 0.066, 0.72, 0.108, 0.085, 0.1, _eval_14, 8i32, 4i32, -0.6, 0.18)
+    let _eval_15: i32 = z_stoneCols[(gridlock.rng_i(mut rng, 5i32)).to_u64()]
+    f_dsParkSign_stone2(fused, mut m, mut out, mut rng, z_X0, 0.112, 0.058, 0.565, 0.082, 0.07, 0.072, _eval_15, 7i32, 4i32, 1.1, -0.15)
+    let _eval_16: i32 = z_stoneCols[(gridlock.rng_i(mut rng, 5i32)).to_u64()]
+    f_dsParkSign_stone2(fused, mut m, mut out, mut rng, z_X0, 0.128, 0.068, -0.725, 0.1, 0.088, 0.105, _eval_16, 8i32, 4i32, -0.4, 0.18)
+    let _eval_17: i32 = z_stoneCols[(gridlock.rng_i(mut rng, 5i32)).to_u64()]
+    f_dsParkSign_stone2(fused, mut m, mut out, mut rng, z_X0, -0.118, 0.062, -0.73, 0.106, 0.08, 0.112, _eval_17, 8i32, 4i32, 0.8, -0.18)
+    let _eval_18: i32 = z_stoneCols[(gridlock.rng_i(mut rng, 5i32)).to_u64()]
+    f_dsParkSign_stone2(fused, mut m, mut out, mut rng, z_X0, 0.105, 0.05, -0.575, 0.078, 0.062, 0.075, _eval_18, 7i32, 4i32, -1.0, 0.15)
+    let _eval_19: i32 = z_stoneCols[(gridlock.rng_i(mut rng, 5i32)).to_u64()]
+    f_dsParkSign_stone2(fused, mut m, mut out, mut rng, z_X0, 0.1, 0.042, 0.015, 0.072, 0.052, 0.085, _eval_19, 7i32, 4i32, 0.3, 0.12)
+    let _eval_20: i32 = z_stoneCols[(gridlock.rng_i(mut rng, 5i32)).to_u64()]
+    f_dsParkSign_stone2(fused, mut m, mut out, mut rng, z_X0, 0.045, 0.023, 0.815, 0.034, 0.028, 0.038, _eval_20, 6i32, 3i32, 0.6, 0.1)
+    let _eval_21: i32 = z_stoneCols[(gridlock.rng_i(mut rng, 5i32)).to_u64()]
+    f_dsParkSign_stone2(fused, mut m, mut out, mut rng, z_X0, -0.205, 0.024, 0.7, 0.03, 0.027, 0.034, _eval_21, 6i32, 3i32, -0.4, 0.12)
+    let _eval_22: i32 = z_stoneCols[(gridlock.rng_i(mut rng, 5i32)).to_u64()]
+    f_dsParkSign_stone2(fused, mut m, mut out, mut rng, z_X0, -0.03, 0.022, -0.805, 0.035, 0.025, 0.038, _eval_22, 6i32, 3i32, 0.9, 0.1)
+    let _eval_23: i32 = z_stoneCols[(gridlock.rng_i(mut rng, 5i32)).to_u64()]
+    f_dsParkSign_stone2(fused, mut m, mut out, mut rng, z_X0, 0.222, 0.02, -0.68, 0.03, 0.023, 0.032, _eval_23, 6i32, 3i32, -0.7, 0.12)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsParkSign")
+pub fn grid_placed_dsParkSign(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsParkSign(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

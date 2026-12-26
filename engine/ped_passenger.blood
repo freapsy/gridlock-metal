@@ -1,0 +1,168 @@
+namespace gridlock
+
+// The host supplies model geometry in cabin space. The same pose serves
+// traffic, the player's snapshot and the passenger meshes baked at startup.
+@derive(Copy) @repr(C) pub struct PedCabin {
+    hip: DynamicsVec, wheel: DynamicsVec, sight: DynamicsVec
+    radius: f32, tilt: f32, floor_y: f32, roof_y: f32
+    steer: f32, weight: f32, half_width: f32, recoil: f32
+    passenger: bool, left: bool
+}
+
+// Recline first, then lower the seat only if the head still hits the roof.
+priv fn cabin_recline(hip_y: f32, roof_y: f32) -> f32 needs { Math } {
+    let recline = 0.30f32
+    while recline < 0.54 {
+        // The C++ cabin calculation rounds the spine height before
+        // adding the hip. Fusing these steps can change the recline.
+        let height = Math.cos(recline)*0.36
+        if hip_y+height+0.45 <= roof_y { break }
+        recline += 0.04
+    }
+    recline
+}
+
+// Four short corrections bring the driver's shoulder within reach of the rim.
+priv fn cabin_seat(mut b: PedTakeBody, f: PedCabin, upright: DynamicsVec) needs { Math, FpsTrig } {
+    let recline = cabin_recline(f.hip.y,f.roof_y)
+    let tilt = FpsTrig.pair(recline)
+    b.pelvis = f.hip
+    b.pelvis.y = minf(f.hip.y,f.roof_y-0.36*tilt.c-0.45)
+    b.up = contact_unit(DynamicsVec {x:-0.25,y:1.0,z:0.0})
+    b.spine = DynamicsVec {x:-tilt.s,y:tilt.c,z:0.0}
+    b.hipR = DynamicsVec {x:0.0,y:0.0,z:1.0}
+    b.shR = b.hipR
+    let gaze = if f.passenger { 0.30f32 } else { 0.0f32 }
+    b.look = contact_unit(DynamicsVec {x:1.0,y:-0.06,z:gaze})
+    if f.passenger { return }
+
+    let rim = dyn_add(f.wheel,DynamicsVec {
+        x:(upright.x*0.32).fma(f.radius,-0.03), y:upright.y*0.32*f.radius, z:f.radius
+    })
+    for i in 0u64..4u64 {
+        let shoulder = aim_shoulder(mut b,0.172)
+        b.pelvis.x += clamp(contact_length(dyn_sub(rim,shoulder))-0.49,0.0,0.08)
+    }
+}
+
+priv fn cabin_limbs(mut b: PedTakeBody, f: PedCabin, upright: DynamicsVec, axis: DynamicsVec)
+    needs { Math, FpsTrig } {
+    let x = if f.passenger { b.pelvis.x+0.52 } else { f.wheel.x+0.20 }
+    let y = if f.passenger { b.pelvis.y-0.30 } else { f.floor_y+TAKE_ANKLE+0.02 }
+    let turn = clamp(f.steer,-0.55,0.55)
+    for q in 0u64..2u64 {
+        let side = motion_axis(q)
+        let back = if q == 0 { 0.04f32 } else { 0.0f32 }
+        let ankle = DynamicsVec {x:x-back,y:y,z:side.fma(0.12,b.pelvis.z)}
+        b.ankle[q] = ankle
+        let toe = contact_unit(DynamicsVec {x:1.0,y:0.25,z:side*0.15})
+        b.toe[q] = pose_offset(ankle,toe,0.15)
+        b.foot_up[q] = b.up
+        b.knee[q] = DynamicsVec {x:0.35,y:1.0,z:side*0.22}
+        b.elbow[q] = DynamicsVec {x:-0.30,y:-1.0,z:side*0.70}
+        if f.passenger {
+            b.hand[q] = dyn_add(b.pelvis,DynamicsVec {x:0.26,y:0.11,z:side*0.08})
+            b.palm[q] = DynamicsVec {x:0.0,y:-0.07,z:0.0}
+        } else {
+            let angle = FpsTrig.pair(side.fma(1.10,turn))
+            let spoke = pose_axes(upright,angle.c,b.hipR,angle.s)
+            b.hand[q] = pose_offset(pose_offset(f.wheel,spoke,f.radius),axis,-0.035)
+            b.palm[q] = dyn_mul(axis,0.108)
+        }
+    }
+}
+
+// One arm rises towards the window. Keep the opposite target on the rim.
+priv fn cabin_window(mut b: PedTakeBody, f: PedCabin) needs { Math, FpsTrig } {
+    let q = if f.left { 0u64 } else { 1u64 }
+    let sign = motion_axis(q)
+    let outside = f.left == (b.pelvis.z < 0.0)
+    let yaw = clamp(Math.atan2(f.sight.z*sign,f.sight.x),-0.45,2.85)
+    let turn = sign*yaw*f.weight
+    let twist = FpsTrig.pair(turn*0.35)
+    let lean = if outside { 0.40f32 } else { 0.26f32 }
+    let target = DynamicsVec {x:-0.08,y:0.94,z:sign*lean}
+    b.spine = contact_unit(pose_mix(b.spine,target,f.weight))
+    let shoulder = DynamicsVec {x:-twist.s,y:0.0,z:twist.c}
+    b.shR = contact_unit(contact_project(shoulder,b.spine))
+    let glance = FpsTrig.pair(turn*0.82)
+    b.look = contact_unit(DynamicsVec {x:glance.c,y:time_mix(-0.06,f.sight.y,f.weight),z:glance.s})
+
+    let span = if outside { 0.285f32 } else { 0.32f32 }
+    let z = if outside {
+        sign*maxf(0.0,sign*f.sight.z).fma(0.245,f.half_width+0.105)
+    } else { sign.fma(0.71,b.pelvis.z) }
+    let y = minf(f.roof_y-0.18,b.pelvis.y+0.535)
+    let goal = DynamicsVec {x:f.sight.x.fma(span,b.pelvis.x+0.055),y:f.sight.y.fma(0.12,y),z:z}
+    let kick = pose_offset(DynamicsVec {x:0.0,y:0.032,z:0.0},f.sight,-0.048)
+    let pole = DynamicsVec {x:-0.94*f.sight.x,y:-0.23,z:sign*0.64}
+    let palm = contact_unit(contact_cross(f.sight,DynamicsVec {x:0.0,y:1.0,z:0.0}))
+    b.hand[q] = pose_mix(b.hand[q],pose_offset(goal,kick,f.recoil),f.weight)
+    b.elbow[q] = pose_mix(b.elbow[q],pole,f.weight)
+    b.palm[q] = pose_mix(b.palm[q],dyn_mul(palm,-sign*0.11),f.weight)
+}
+
+priv fn cabin_pose(mut b: PedTakeBody, f: PedCabin) -> DynamicsVec needs { Math, FpsTrig } {
+    let tilt = FpsTrig.pair(f.tilt)
+    let upright = DynamicsVec {x:tilt.s,y:tilt.c,z:0.0}
+    let axis = DynamicsVec {x:tilt.c,y:-tilt.s,z:0.0}
+    cabin_seat(mut b,f,upright)
+    cabin_limbs(mut b,f,upright,axis)
+    if f.weight > 0.0 { cabin_window(mut b,f) }
+    axis
+}
+
+// After the full solve, keep the head inside the roof and the free wrist
+// against the wheel. The second arm solve also clamps an unreachable wrist.
+priv fn cabin_anchor(mut k: PedSkeleton, b: PedTakeBody, f: PedCabin, axis: DynamicsVec)
+    needs { Math } {
+    let head = k.j[3]
+    let edge = dyn_abs(b.pelvis.z)+0.045
+    let duck = clamp(head.y-(f.roof_y-0.232),0.0,0.125)
+    let shift = dyn_mul(DynamicsVec {x:-0.072,y:-duck,z:clamp(head.z,-edge,edge)-head.z},f.weight)
+    k.j[2] = pose_offset(k.j[2],shift,0.65)
+    k.j[3] = dyn_add(head,shift)
+    k.j[4] = dyn_add(k.j[4],shift)
+    let q = if f.left { 1u64 } else { 0u64 }
+    let arm = 5u64+q*3
+    let wrist = k.j[arm+2]
+    let forearm = contact_unit(dyn_sub(wrist,k.j[arm+1]))
+    let rim = pose_offset(b.hand[q],axis,0.035)
+    let target = pose_offset(pose_offset(rim,forearm,-0.056),axis,-0.024)
+    k.j[arm+2] = pose_mix(wrist,target,f.weight)
+    footing_knee(mut k,arm,0.28,0.27,b.elbow[q])
+    k.j[q+21] = pose_offset(k.j[arm+2],axis,0.108)
+}
+
+@export("grid_ped_passenger")
+pub fn ped_passenger(mut k: PedSkeleton, f: PedCabin) needs { Math, FpsTrig } {
+    let zero = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    let b = PedTakeBody {
+        pelvis:zero, up:zero, hipR:zero, spine:zero, shR:zero,
+        ankle:[zero;2], toe:[zero;2], hand:[zero;2], look:zero,
+        knee:[zero;2], elbow:[zero;2], foot_up:[zero;2], palm:[zero;2],
+        width:0.172, girth:1.0
+    }
+    let axis = cabin_pose(mut b,f)
+    solve_skeleton(mut k,b)
+    if f.weight > 0.0 { cabin_anchor(mut k,b,f,axis) }
+}
+
+
+test "a low roof reclines the seat in bounded steps" {
+    provide { Math } {
+        assert cabin_recline(0.60,1.50) == 0.30
+        // Six C++ float increments land one ULP below 0.54f. A low
+        // enough roof therefore still triggers a seventh increment.
+        assert cabin_recline(0.60,1.36) == 0.53999996f32
+        assert cabin_recline(0.60,1.20) == 0.58f32
+    }
+}
+
+
+test "cab roof at the fifth incline separates adjacent float heights" {
+    provide { Math } {
+        assert cabin_recline(0.62,1.3859297) == 0.53999996f32
+        assert cabin_recline(0.62,1.3859298) == 0.49999997f32
+    }
+}

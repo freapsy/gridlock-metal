@@ -1,0 +1,90 @@
+namespace gridlock
+
+// Exact C ABI mirror of R.rip (vec4[8]) and std::vector<Glow> from glow.h.
+@derive(Copy) @repr(C) pub struct FxRip {
+    x: f32, y: f32, z: f32, w: f32
+}
+@derive(Copy) @repr(C) pub struct FxGlow {
+    px: f32, py: f32, pz: f32
+    cx: f32, cy: f32, cz: f32
+    r: f32, t: f32, life: f32
+}
+
+// Advance active ripples and compact surviving fire glow lights in place.
+// Returns the survivor count for the host to resize its glow vector.
+@export("grid_fx_glow")
+pub fn fx_glow(mut rip: [FxRip], mut glow: [FxGlow], dt: f32) -> u64 {
+    let i: u64 = 0
+    while i < rip.len() {
+        let q = rip[i]
+        if q.w > 0.0 {
+            rip[i] = FxRip {x: q.x, y: q.y, z: q.z + dt, w: (-dt).fma(0.55f32, q.w)}
+        }
+        i += 1
+    }
+    let ng: u64 = 0
+    let j: u64 = 0
+    while j < glow.len() {
+        let g = glow[j]
+        let t = g.t + dt
+        if t < g.life {
+            glow[ng] = FxGlow {px: g.px, py: g.py, pz: g.pz,
+                cx: g.cx, cy: g.cy, cz: g.cz,
+                r: g.r, t: t, life: g.life}
+            ng += 1
+        }
+        j += 1
+    }
+    ng
+}
+
+priv fn fx_glow_near(a: f32, b: f32) -> bool {
+    let d = a - b
+    d > -0.0001 && d < 0.0001
+}
+
+test "ripples decay without clamping and glow compacts stably in place" {
+    let rip = [
+        FxRip {x: 1.0, y: 2.0, z: 0.5, w: 1.0},
+        FxRip {x: 3.0, y: 4.0, z: 1.0, w: 0.2},
+        FxRip {x: 5.0, y: 6.0, z: 2.0, w: 0.0},
+        FxRip {x: 7.0, y: 8.0, z: 3.0, w: -0.5},
+        FxRip {x: 0.0, y: 0.0, z: 0.0, w: 0.0},
+        FxRip {x: 0.0, y: 0.0, z: 0.0, w: 0.0},
+        FxRip {x: 0.0, y: 0.0, z: 0.0, w: 0.0},
+        FxRip {x: 9.0, y: 10.0, z: 0.25, w: 0.5}
+    ]
+    let glow = [
+        FxGlow {px: 1.0, py: 0.0, pz: 0.0, cx: 1.0, cy: 0.5, cz: 0.0, r: 2.0, t: 0.75, life: 1.0},
+        FxGlow {px: 2.0, py: 3.0, pz: 4.0, cx: 0.5, cy: 0.25, cz: 0.125, r: 5.0, t: 0.25, life: 1.5},
+        FxGlow {px: 3.0, py: 0.0, pz: 0.0, cx: 1.0, cy: 1.0, cz: 1.0, r: 3.0, t: 0.5, life: 1.0},
+        FxGlow {px: 4.0, py: 5.0, pz: 6.0, cx: 0.25, cy: 0.5, cz: 0.75, r: 6.0, t: 0.0, life: 1.0},
+        FxGlow {px: 5.0, py: 0.0, pz: 0.0, cx: 0.0, cy: 0.0, cz: 0.0, r: 1.0, t: 2.0, life: 1.0}
+    ]
+
+    let ng = fx_glow(mut rip, mut glow, 0.5)
+    assert ng == 2
+
+    // Active ripples advance z and decay w (including past zero).
+    assert rip[0].x == 1.0 && rip[0].y == 2.0 && rip[0].z == 1.0 && fx_glow_near(rip[0].w, 0.725)
+    assert rip[1].x == 3.0 && rip[1].y == 4.0 && rip[1].z == 1.5 && fx_glow_near(rip[1].w, -0.075)
+    assert rip[7].x == 9.0 && rip[7].y == 10.0 && rip[7].z == 0.75 && fx_glow_near(rip[7].w, 0.225)
+    // Inactive ripples (w <= 0) remain untouched.
+    assert rip[2].z == 2.0 && rip[2].w == 0.0
+    assert rip[3].z == 3.0 && rip[3].w == -0.5
+
+    // Survivors keep exact relative order, updated t, and all other fields.
+    assert glow[0].px == 2.0 && glow[0].py == 3.0 && glow[0].pz == 4.0
+    assert glow[0].cx == 0.5 && glow[0].cy == 0.25 && glow[0].cz == 0.125
+    assert glow[0].r == 5.0 && glow[0].t == 0.75 && glow[0].life == 1.5
+    assert glow[1].px == 4.0 && glow[1].py == 5.0 && glow[1].pz == 6.0
+    assert glow[1].cx == 0.25 && glow[1].cy == 0.5 && glow[1].cz == 0.75
+    assert glow[1].r == 6.0 && glow[1].t == 0.5 && glow[1].life == 1.0
+
+    // All-expired glow returns 0 and previously decayed negative ripple stays untouched.
+    let dead = [
+        FxGlow {px: 1.0, py: 1.0, pz: 1.0, cx: 1.0, cy: 1.0, cz: 1.0, r: 1.0, t: 0.5, life: 1.0}
+    ]
+    assert fx_glow(mut rip, mut dead, 0.5) == 0
+    assert rip[1].z == 1.5 && fx_glow_near(rip[1].w, -0.075)
+}

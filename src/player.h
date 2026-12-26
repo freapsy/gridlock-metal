@@ -326,37 +326,24 @@ struct Player {
     }
     return true;
   }
-  // Up to TALL he gets his hands on the edge straight away; higher things are scrambled up first. Returns how far the pull over the edge is, and in k the
-  // scramble, 1 when that is done.
-  static constexpr float TALL = 2.6f, SCR = .40f;
-  float climbT(float &k) const {
-    float u = std::min(1.f, actT / actD);
-    if (lg.ladder) {
-      if (lg.down) u=1-u;
-      k=sat(u/.78f);
-      return k<1 ? 0 : lerp(.22f,1.f,sat((u-.78f)/.22f));
-    }
-    k = 1;
-    if (lg.h <= TALL || act == A_VAULT) return u;
-    k = std::min(1.f, u / SCR);
-    return k < 1 ? 0 : lerp(act == A_CLIMB ? .22f : .18f, 1.f, (u - SCR) / (1 - SCR));
-  }
   void startClimb(const Ledge &l) {
     lg = l;
     climb0 = hero.p;
-    hero.yaw = atan2f(-l.n.z, -l.n.x);
+    static_assert(A_CLIMB == 4 && A_VAULT == 5 && A_FENCE == 6);
+    const gridlock_DynamicsVec normal{l.n.x,l.n.y,l.n.z}, velocity{hero.v.x,hero.v.y,hero.v.z};
+    const auto plan = bloodCall<grid_climb_start>(&normal, &velocity, l.h, l.over, l.ladder, hero.mode == PM_FOOT);
+    hero.yaw = plan.yaw;
     if (l.car >= 0) {
       const Vehicle &c = cars.v[l.car];
       lg.edge = c.local(l.edge);
       lg.land = c.local(l.land);
       climb0 = c.local(climb0);
     }
-    float v = len(flat(hero.v));
     vy = 0;
     ground = false;
     plat = -1;
-    // Low walls and ledges the way they were recorded. shortcut: above 1.55 m the pull-up is still drawn by hand, until there is a recording of one.
-    recorded = !l.ladder && l.h > .5f && l.h < 1.55f && hero.mode == PM_FOOT && (l.over ? l.h < 1.35f : true);
+    recorded = plan.recorded;
+    float duration = plan.duration;
     if (recorded) {
       const vec3 F = l.n * -1.f;
       cx.over = l.over, cx.left = !cx.left, cx.h = l.h;
@@ -368,106 +355,63 @@ struct Player {
       const vec3 end = l.car >= 0 ? cars.v[l.car].at(lg.land) : lg.land;
       cx.from = cx.frameAt(dot(hero.p - l.edge, F)), cx.to = std::max(cx.from + 10, l.over ? cx.frameAt(dot(end - l.edge, F)) : 34.f);
       cx.to = std::min(cx.to, cx.n() - 1.f);
-      go(l.over ? A_VAULT : A_CLIMB, (cx.to - cx.from) / (l.over ? 33.f : 38.f), .10f);
-      hv = F * std::max(2.2f, std::min(v, 5.f));
-      snd.play(SX_CURB, .3f);
-      return;
+      duration = (cx.to - cx.from) / plan.frame_rate;
     }
-    if (l.over && l.h < 1.35f)
-      go(A_VAULT, .46f + .10f * l.h - .02f * std::min(v, 4.f), .10f);
-    else if (l.over)
-      go(A_FENCE, .75f + .28f * l.h + (l.h > TALL ? .35f : 0), .12f);
-    else
-      go(A_CLIMB, .46f + .29f * l.h + (l.h > TALL ? .3f : 0), .12f);
-    hv = yawDir(hero.yaw) * std::max(2.2f, std::min(v, 5.f));
+    go(static_cast<Act>(plan.action), duration, plan.blend);
+    hv = {plan.velocity.x, plan.velocity.y, plan.velocity.z};
     snd.play(SX_CURB, .3f);
   }
-  int ladderEnd() const {
-    if (hero.mode!=PM_FOOT || act!=A_MOVE || !ground || fabsf(hero.p.x-Deli::ladderX)>.86f) return 0;
-    if (fabsf(hero.p.y-CURB)<.45f && hero.p.z>=Deli::ladderZ-.24f && hero.p.z<Deli::ladderZ+1.32f) return 1;
-    return fabsf(hero.p.y-Deli::roof)<.45f && hero.p.z>Deli::front-2.15f && hero.p.z<Deli::front ? -1 : 0;
+  gridlock_ClimbLadder ladderPlan() const {
+    if (hero.mode != PM_FOOT || act != A_MOVE || !ground) return {};
+    const gridlock_DynamicsVec at{hero.p.x, hero.p.y, hero.p.z};
+    return bloodCall<grid_climb_ladder>(&at, Deli::ladderX, Deli::ladderZ, CURB, Deli::deck, Deli::roof, Deli::front);
   }
-  void useLadder(bool down) {
+  int ladderEnd() const { return ladderPlan().direction; }
+  void useLadder(const gridlock_ClimbLadder &ladder) {
     Ledge l;
-    l.ladder=true; l.down=down;
-    l.n={0,0,1}; l.edge={Deli::ladderX,Deli::deck,Deli::ladderZ};
-    l.land={Deli::ladderX,Deli::roof,Deli::front-1.10f};
-    l.h=Deli::deck-CURB;
+    l.ladder = true;
+    l.down = ladder.direction < 0;
+    l.n = {0, 0, 1};
+    l.edge = {ladder.edge.x, ladder.edge.y, ladder.edge.z};
+    l.land = {ladder.roof.x, ladder.roof.y, ladder.roof.z};
+    l.h = ladder.height;
     startClimb(l);
-    if (down) {
-      lg.land=hero.p;
-      climb0={Deli::ladderX,CURB,Deli::ladderZ+.57f};
+    if (l.down) {
+      lg.land = hero.p;
+      climb0 = {ladder.foot.x, ladder.foot.y, ladder.foot.z};
     }
-    actD=9.4f;
-    aiming=sprinting=false; aimW=holdT=0;
-    hv=hero.v={};
+    actD = ladder.duration;
+    aiming = sprinting = false;
+    aimW = holdT = 0;
+    hv = hero.v = {};
   }
-  vec3 axes(vec3 v) const { const vec3 F = yawDir(hero.yaw); return cross(F, {0, 1, 0}) * v.x + vec3{0, v.y, 0} + F * v.z; }
-  // The ground under the lip, moved so that the recording starts where he stands and ends where he is to land.
-  vec3 crossLip(float u) const {
-    vec3 e = lg.edge, l = lg.land, o = climb0;
-    if (lg.car >= 0) { const Vehicle &c = cars.v[lg.car]; e = c.at(e), l = c.at(l), o = c.at(o); }
-    const float top = e.y, down = act == A_VAULT ? std::max(l.y, top - 1.35f) - o.y : l.y - top;
-    e.y = o.y;
-    const vec3 a = flat(o - e - axes(cx.hips(cx.from))), b = flat(l - e - axes(cx.hips(cx.to)));
-    return e + a * (1 - smooth(0, .45f, u)) + b * smooth(.5f, 1, u) + vec3{0, down * smooth(.55f, 1, u), 0};
+  // Body pose and movement sample the same path, at their respective clocks.
+  gridlock_ClimbPath climbPath(float dt, bool pose) const {
+    const auto world = [&](vec3 p) -> gridlock_DynamicsVec {
+      if (lg.car >= 0) p = cars.v[lg.car].at(p);
+      return {p.x, p.y, p.z};
+    };
+    const gridlock_ClimbFrame frame{
+        world(climb0), world(lg.edge), world(lg.land), {lg.n.x, lg.n.y, lg.n.z},
+        lg.h, Deli::front, hero.yaw, actT, actD, cx.from, cx.to, cx.high(),
+        act, lg.ladder, lg.down, recorded, cx.over, cx.left};
+    const auto take = cx.take();
+    return bloodCall<grid_climb_path>(&frame, &take.rows[0][0], take.size(), dt, pose);
   }
   void climbing(float dt) {
-    float sc;
-    const float u = climbT(sc);
-    vec3 e = lg.edge, l = lg.land, o = climb0;
     if (lg.car >= 0) {
       const Vehicle &c = cars.v[lg.car];
       if (!c.on || c.up().y < .6f) {
         fall();
         return;
       }
-      e = c.at(e);
-      l = c.at(l);
-      o = c.at(o);
     }
-    const float top = e.y;
-    vec3 h = e + lg.n * .31f, p;
-    h.y = std::max(o.y, top - 1.98f);
-    if (recorded) {
-      const vec3 q = crossLip(u) + axes(cx.hips(lerp(cx.from, cx.to, u)));
-      p = {q.x, std::max(q.y - .96f, std::min(o.y, l.y)), q.z};
-      p.y = lerp(p.y, act == A_VAULT ? std::max(l.y, top - 1.35f) : l.y, smooth(.8f, 1, u));
-    } else if (sc < 1) {
-      p = lerp(o, h, smooth(0, lg.ladder?.045f:.3f, sc));
-      p.y = lerp(o.y, h.y, sc);
-    } else if (act == A_VAULT) {
-      p = lerp(o, l, u);
-      float peak = top - .42f, end = std::max(l.y, top - .95f);
-      p.y = u < .5f ? lerp(o.y, peak, smooth(0, .5f, u)) : lerp(peak, end, smooth(.5f, 1, u));
-    } else if (act == A_CLIMB) {
-      p = u < .22f ? lerp(o, h, smooth(0, .22f, u)) : h;
-      if (u > .22f) {
-        float a = smooth(.22f, .70f, u), b = smooth(.66f, 1, u);
-        p.y = lerp(h.y, top - .80f, a);
-        p = lerp(p, l, b);
-        p.y = lerp(lerp(h.y, top - .80f, a), l.y, smooth(.66f, .92f, u));
-      }
-    } else {
-      p = u < .18f ? lerp(o, h, smooth(0, .18f, u)) : h;
-      if (u > .18f) {
-        float b = smooth(.55f, .92f, u);
-        p = lerp(h, l, b);
-        p.y = lerp(lerp(h.y, top - .72f, smooth(.18f, .56f, u)), std::max(l.y, top - 1.05f), smooth(.72f, 1, u));
-      }
-    }
-    if (lg.ladder && sc>=1) {
-      vec3 deck=e+vec3{0,.02f,-.22f}, lip=deck;
-      lip.z=Deli::front-.36f;
-      if(u<.5f) p=lerp(h,deck,smooth(.22f,.50f,u));
-      else if(u<.81f) p=lerp(deck,lip,smooth(.50f,.81f,u));
-      else p=lerp(lip,l,smooth(.81f,1,u));
-    }
+    const auto path = climbPath(dt, false);
+    const vec3 p{path.position.x, path.position.y, path.position.z};
     hero.v = (p - hero.p) / dt;
     hero.p = p;
-    actT += dt;
-    if (lg.ladder ? actT>actD+dt : u>=1) {
-      Act was = act;
+    actT = path.next_time;
+    if (path.finished) {
       ground = false;
       vy = 0;
       airTop = hero.p.y;
@@ -476,11 +420,11 @@ struct Player {
         hero.p.y = g;
         ground = true;
         go(A_MOVE, 0, .14f);
-        if (was != A_VAULT) hv *= .3f;
+        hv *= path.ground_scale;
       } else {
         go(A_AIR, 0, .16f);
         airT = 0;
-        if (was == A_FENCE) hv *= .5f;
+        hv *= path.air_scale;
       }
     }
   }
@@ -493,33 +437,33 @@ struct Player {
     plat = -1;
     go(A_AIR, 0, .18f);
   }
-  void landed(float imp) {
+  void applyLanding(const gridlock_FootLanding &a) {
     ground = true;
     vy = 0;
-    shake = std::max(shake, sat((imp - 5) / 10) * .4f);
-    float sp = len(hv);
-    if (imp > 3) snd.play(SX_LAND, .25f + .05f * imp, 0, .8f);
-    if (imp > 10.2f) {
-      hero.hurt((imp - 9.2f) * .085f);
+    shake = std::max(shake, a.shake);
+    if (a.sound > 0) snd.play(SX_LAND, a.sound, 0, .8f);
+    if (a.damage > 0) hero.hurt(a.damage);
+    if (a.tumble) {
       snd.play(SX_BAIL, .8f);
       thrown(hv * .6f + vec3{0, -1.5f, 0});
       return;
     }
-    if (imp > 6.4f && sp > 2.2f) {
-      go(A_ROLL, CL_ROLL.len(), .10f);
-      return;
-    }
-    if (imp > 7.6f) hero.hurt(.04f);
-    if (imp > 6) {
-      landLeft = !landLeft;
-      go(A_LAND, .70f, .06f);
-      return;
-    }
-    dip = std::max(dip, sat((imp - 1.5f) / 5));
-    go(A_MOVE, 0, .09f);  // dip: his knees give after a small hop, and he keeps his speed
+    const Act action = static_cast<Act>(a.action);
+    if (action == A_LAND) landLeft = !landLeft;
+    if (action == A_MOVE) dip = std::max(dip, a.dip);
+    go(action, action == A_ROLL ? CL_ROLL.len() : a.duration, a.blend);
   }
+  void landed(float imp) {
+    applyLanding(bloodCall<grid_foot_landing>(imp, len(hv)));
+  }
+  static gridlock_HealthPoint walkPoint(vec3 v) { return {v.x, v.y, v.z}; }
+  static vec3 walkVec(gridlock_HealthPoint v) { return {v.x, v.y, v.z}; }
   // Vehicles push him about, and knock him down when they come fast enough. Returns true when he went flying.
   bool meetCars() {
+    gridlock_HealthPoint faces[VEH_MAX * 3];
+    int count = 0, driver = -1;
+    gridlock_WalkImpact strike{};
+    vec3 impact;
     for (auto &c : cars.v) {
       if (!carNear(c, hero.p, .6f) || (c.id == ignoreCar && ignoreT > 0) || c.id == plat || c.id == target) continue;
       for (float h : {.32f, .85f, 1.4f}) {
@@ -533,27 +477,32 @@ struct Player {
         f = norm(f);
         vec3 cv = carVel(c, at);
         float close = dot(cv - hero.v, f), own = dot(cv, f);
+        // A heavy impact must stop the geometric probes immediately.
+        // Later samples would otherwise displace the player before the throw.
         if (close > 3.4f && own > 2.4f) {
-          bool two = c.s().cls != VC_CAR;
-          hero.hurt(std::max(0.f, close - 4) * (two ? .018f : .030f));
-          gEvents.push(EV_PED_HIT, at, close, -2, c.driver);
-          shake = std::max(shake, sat(close / 12));
-          vec3 v = f * (own * 1.05f) + flat(cv) * .25f + vec3{0, 1.2f + own * .16f, 0};
-          vec3 sp = cross(f, vec3{0, 1, 0}) * -(.8f + own * .22f);
-          thrown(v, sp);
-          snd.play(SX_CRASH, .4f, 0, 1.2f);
-          return true;
+          strike = {walkPoint(f), walkPoint(cv), close, own, c.s().cls != VC_CAR, true};
+          driver = c.driver;
+          impact = at;
+          break;
         }
-        {
-          vec3 q = hero.p + f * std::min(d, .07f), z;
-          W.collide(q, .29f, .43f, 1.62f, z);
-          hero.p = q;
-        }
-        float in = dot(hv, f);
-        if (in < 0) hv -= f * in;
+        vec3 q = hero.p + f * std::min(d, .07f), z;
+        W.collide(q, .29f, .43f, 1.62f, z);
+        hero.p = q;
+        faces[count++] = walkPoint(f);
       }
+      if (strike.hit) break;
     }
-    return false;
+    if (!count && !strike.hit) return false;
+    const auto velocity = walkPoint(hv);
+    const auto result = bloodCall<grid_walk_traffic>(&velocity, shake, faces, count, &strike);
+    hv = walkVec(result.velocity);
+    if (!strike.hit) return false;
+    hero.hurt(result.damage);
+    gEvents.push(EV_PED_HIT, impact, strike.closing, -2, driver);
+    shake = result.shake;
+    thrown(walkVec(result.launch), walkVec(result.spin));
+    snd.play(SX_CRASH, .4f, 0, 1.2f);
+    return true;
   }
   void walkOn(float dt) {  // one step of the body through the world: walls, floors, kerbs, drops
     kickCones(hero.p, hv, DR_PLAYER);
@@ -570,25 +519,25 @@ struct Player {
     }
     const float step = ground ? .43f : .22f;
     const vec3 want = hv;
-    for (int i = 0; i < 2; i++)
-      if (W.collide(p, .29f, step, 1.62f, n)) {
-        float vn = dot(hv, n);
-        if (vn < 0) hv -= n * vn;
-      }
-    if (!ground || len(want) < .4f || len(flat(p0 - heldP)) > .06f) {
-      heldP = p0;
-      heldT = 0;
-    } else
-      heldT += dt;
-    if ((poleT -= dt) <= 0) {
-      poleS = 0;
-      if (heldT > .2f) poleT = .9f;
-    }  // a parked car may push him back against the pole: then he keeps to the side he picked
-    if (ground && len(want) > .08f && (poleT > 0 || len(flat(p - p0)) < .3f * len(want) * dt))
+    gridlock_HealthPoint normals[2], ledge[9]{};
+    int walls = 0;
+    for (int i = 0; i < 2; ++i)
+      if (W.collide(p, .29f, step, 1.62f, n)) normals[walls++] = walkPoint(n);
+    vec3 squeezed = p;
+    const bool pinched = !ground && W.collide(squeezed, .2f, step, 1.62f, n);
+    gridlock_WalkWalls path{walkPoint(p0), walkPoint(p), walkPoint(want), walkPoint(heldP),
+                            walkPoint(squeezed), {}, heldT, poleT, poleS, dt, ground, pinched};
+    bloodCall<grid_walk_walls>(&path, normals, walls, ledge, 9);
+    hv = walkVec(path.velocity);
+    heldP = walkVec(path.held);
+    heldT = path.held_time;
+    poleT = path.pole_time;
+    poleS = path.pole_side;
+    if (path.check_poles)
       for (int i : W.list(p, .6f)) {  // held up by a pole: round it on the side with room
         const Solid &o = W.sol[i];
         if (std::max(o.hx, o.hz) > .3f || o.top(0) < p.y + step) continue;
-        vec3 c{o.cx, p.y, o.cz}, w = norm(want), t{-w.z, 0, w.x}, z;
+        vec3 c{o.cx, p.y, o.cz}, w = walkVec(path.direction), t{-w.z, 0, w.x}, z;
         if (poleT > 0 && dot(c - p, w) < 0) continue;
         if (poleS)
           t = t * poleS;
@@ -604,127 +553,129 @@ struct Player {
         hv = want;
         break;
       }
-    if (!ground) {
-      vec3 q = p, z;
-      if (W.collide(q, .2f, step, 1.62f, z) && len(q - p) > .06f)
-        for (int k = 0; k < 9; k++) {  // squeezed between a ledge and a wall on the way down: onto the ledge
-          q = k < 8 ? hero.p + vec3{cosf(k * PI / 4), 0, sinf(k * PI / 4)} * .34f : hero.p;
-          q.y = floorAt(q, hero.p.y + .45f);
-          if (k < 8 && (q.y < hero.p.y - .05f || !roomAt(q))) continue;
-          p.x = q.x;
-          p.z = q.z;
-          hv = {0, 0, 0};
-          if (k < 8) {
-            hero.p.y = q.y;
-            vy = 0;
-          }
-          break;
+    if (path.seek_ledge) {
+      for (int k = 0; k < 9; ++k) {
+        vec3 q = walkVec(ledge[k]);
+        q.y = floorAt(q, hero.p.y + .45f);
+        if (k < 8 && (q.y < hero.p.y - .05f || !roomAt(q))) continue;
+        p.x = q.x;
+        p.z = q.z;
+        hv = {};
+        if (k < 8) {
+          hero.p.y = q.y;
+          vy = 0;
         }
-    }
-    if (terrainY(p.x, p.z) > hero.p.y + .7f && terrainFlat(p.x, p.z)) {
-      p.x = p0.x;
-      p.z = p0.z;
-      hv = {0, 0, 0};
-    }
-    p.x = clampf(p.x, MAP_X0 - 5.4f, MAP_X1 - 3);
-    p.z = clampf(p.z, MAP_Z0 - 3.4f, MAP_Z1 + 3.4f);
-    for (auto &q : life.npc)
-      if (q.on) {
-        vec3 d = flat(p - q.p);
-        float l = len(d);
-        if (l < .46f && l > .01f && fabsf(p.y - q.p.y) < 1.2f) p += d * ((.46f - l) * .5f / l);
+        break;
       }
+    }
+    const bool blocked = terrainY(p.x, p.z) > hero.p.y + .7f && terrainFlat(p.x, p.z);
+    gridlock_HealthPoint people[NPC_ALL];
+    int active = 0;
+    for (const auto &q : life.npc)
+      if (q.on) people[active++] = walkPoint(q.p);
+    gridlock_WalkSpace space{walkPoint(p0), walkPoint(p), walkPoint(hv), MAP_X0, MAP_X1, MAP_Z0, MAP_Z1, blocked};
+    bloodCall<grid_walk_space>(&space, people, active);
+    p = walkVec(space.position);
+    hv = walkVec(space.velocity);
     int who = -1;
     float cg = carsGround(p, hero.p.y + step + .02f, &who);
     Ground g = W.ground(p.x, p.z, hero.p.y + step + .02f);
-    slope = g.n;
-    bool onCar = cg > g.y;
-    float gy = onCar ? cg : g.y;
-    if (onCar) slope = {0, 1, 0};
-    if (!onCar) who = -1;
-    if (ground) {
-      if (gy < hero.p.y - (slope.y < .95f ? .5f : .30f)) {
-        p.y = hero.p.y;
-        hero.v = (p - p0) / dt;
-        hero.p = p;
-        vy = 0;
-        fall();
-        return;
-      }
-      visY = clampf(visY + hero.p.y - gy, -.5f, .5f);
-      p.y = gy;
-      if (slope.y < .72f) {
-        vec3 dn = norm(flat(slope));
-        hv += dn * (11 * (1 - slope.y) * 2.2f * dt);
-      }
-    } else {
-      if (vy > 0 && W.ray(hero.p + vec3{0, 1.4f, 0}, {0, 1, 0}, .25f) < .25f) vy = 0;
-      vy -= 11.6f * dt;
-      p.y = hero.p.y + vy * dt;
-      airTop = std::max(airTop, p.y);
-      if (p.y <= gy) {
-        p.y = gy;
-        float imp = -vy;
-        hero.v = (p - p0) / dt;
-        hero.p = p;
-        if (who >= 0) {
-          platP = cars.v[who].local(p);
-          plat = who;
-          platGen = cars.v[who].gen;
-          hv -= flat(cars.v[who].v);
-          imp = std::max(0.f, imp + cars.v[who].v.y);
-        }
-        landed(imp);
-        return;
-      }
-    }
+    gridlock_FootSurface surface{};
+    surface.velocity = walkPoint(hv);
+    surface.slope = walkPoint(g.n);
+    if (who >= 0) surface.deck_velocity = walkPoint(cars.v[who].v);
+    if (plat >= 0) surface.previous_velocity = walkPoint(cars.v[plat].v);
+    surface.dt = dt;
+    surface.y = hero.p.y;
+    surface.vertical = vy;
+    surface.peak = airTop;
+    surface.offset = visY;
+    surface.floor_y = g.y;
+    surface.deck_y = cg;
+    surface.platform = who;
+    surface.previous = plat;
+    surface.grounded = ground;
+    surface.ceiling = !ground && vy > 0 && W.ray(hero.p + vec3{0, 1.4f, 0}, {0, 1, 0}, .25f) < .25f;
+    const auto contact = bloodCall<grid_foot_surface>(&surface);
+    slope = {surface.slope.x, surface.slope.y, surface.slope.z};
+    hv = {surface.velocity.x, surface.velocity.y, surface.velocity.z};
+    vy = surface.vertical;
+    visY = surface.offset;
+    airTop = surface.peak;
+    p.y = surface.y;
     hero.v = (p - p0) / dt;
     hero.p = p;
-    if (who >= 0) {
-      platP = cars.v[who].local(p);
-      if (plat != who) {
-        plat = who;
-        platGen = cars.v[who].gen;
-        hv -= flat(cars.v[who].v);
-      }
-    } else {
-      if (plat >= 0) hv += flat(cars.v[plat].v);
-      plat = -1;
+    if (contact.fall) {
+      fall();
+      return;
     }
+    if (surface.platform >= 0) {
+      const auto &deck = cars.v[surface.platform];
+      platP = deck.local(p);
+      if (contact.attach) {
+        plat = surface.platform;
+        platGen = deck.gen;
+      }
+    } else if (contact.release)
+      plat = -1;
+    if (contact.touchdown) applyLanding(contact.landing);
   }
   // Speed and heading from what is asked for. want: direction on the ground, length 0..1; top: speed to reach.
-  void steerBody(vec3 want, float top, float dt, bool strafe) {
-    float w = len(want), y0 = hero.yaw, s0 = len(hv);
-    vec3 to;
-    if (strafe) {
-      if (fps.active()) aimDir = hero.look;
-      to = want * top;
-      float ay = atan2f(aimDir.z, aimDir.x);
-      hero.yaw = lerpAng(hero.yaw, ay, 1 - expf(-14 * dt));
-    } else if (w > .1f) {
-      float d = wrapPi(atan2f(want.z, want.x) - hero.yaw), rate = lerp(13.f, 8.f, sat(s0 / 7));
-      hero.yaw += clampf(d * (1 - expf(-rate * dt)), -11 * dt, 11 * dt);
-      to = yawDir(hero.yaw) * (top * lerp(.25f, 1, smooth(-.3f, .6f, cosf(d))));
-    }
-    if (plantT <= 0 && ground && act == A_MOVE && s0 > 3.4f && w > .1f && dot(hv, to) < -.25f * s0 * len(to)) {  // turning about at a run: one foot is set down hard and takes the weight
-      plantT = .30f;
-      dip = std::max(dip, .16f + .05f * s0);
-      snd.step(W.ground(hero.p.x, hero.p.z, hero.p.y + .1f).surf, gEnv.wet > .6f, s0 + 2);
+  gridlock_FootStep moveFoot(vec3 want, float dt, gridlock_FootControl c) {
+    static_assert(A_MOVE == 0 && A_AIR == 1 && A_LAND == 2 && A_ROLL == 3 && A_HIT == 7);
+    const auto point = [](vec3 v) -> gridlock_HealthPoint { return {v.x, v.y, v.z}; };
+    c.wish = point(want);
+    c.look = point(hero.look);
+    c.action = act;
+    c.dt = dt;
+    c.slope = slope.y;
+    c.grounded = ground;
+    c.camera_active = fps.active();
+    gridlock_FootMotion s{};
+    s.velocity = point(hv);
+    s.aim = point(aimDir);
+    s.yaw = hero.yaw;
+    s.plant = plantT;
+    s.dip = dip;
+    s.elapsed = actT;
+    s.stamina = hero.stamina;
+    s.winded = windedT;
+    s.mouse = mouseT;
+    s.turn = turn;
+    c.vertical = vy;
+    c.airborne = airT;
+    const auto step = bloodCall<grid_foot_motion>(&s, &c);
+    hero.yaw = s.yaw;
+    aimDir = {s.aim.x, s.aim.y, s.aim.z};
+    plantT = s.plant;
+    dip = s.dip;
+    if (step.planted) {
+      snd.step(W.ground(hero.p.x, hero.p.z, hero.p.y + .1f).surf, gEnv.wet > .6f, step.old_speed + 2);
       fx.dust(hero.p + norm(hv) * .3f, hv * .3f, .10f);
     }
-    plantT -= dt;
-    if (plantT > .10f) to = to * .12f;
-    float k = !ground ? 3.5f : w > .1f ? 22 : 17;
-    if (slope.y < .72f) k = 5;
-    vec3 dv = to - hv;
-    float l = len(dv);
-    hv += l > k * dt ? dv * (k * dt / l) : dv;
-    hero.yaw = wrapPi(hero.yaw);
-    float s1 = len(hv);
-    const float yawRate = dt > 1e-4f ? wrapPi(hero.yaw - y0) / dt : 0.f;
-    runBend.update(dt, yawRate, s1, ground && !strafe && act == A_MOVE);
-    lean = strafe ? damp(lean, 0.f, 12.f, dt) : damp(lean, clampf(runBend.roll(), -.30f, .30f), 14.f, dt);
-    acc = damp(acc, clampf((s1 - s0) / dt / 22, -1, 1) * (strafe ? 0 : 1), 9, dt);
+    hv = {s.velocity.x, s.velocity.y, s.velocity.z};
+    if (step.steered) {
+      runBend.update(dt, step.yaw_rate, step.speed, ground && !step.strafe && act == A_MOVE);
+      lean = step.strafe ? damp(lean, 0.f, 12.f, dt) : damp(lean, clampf(runBend.roll(), -.30f, .30f), 14.f, dt);
+      acc = damp(acc, clampf((step.speed - step.old_speed) / dt / 22, -1, 1) * (step.strafe ? 0 : 1), 9, dt);
+    }
+    if (c.steer_only) return step;
+    hero.stamina = s.stamina;
+    windedT = s.winded;
+    mouseT = s.mouse;
+    turn = s.turn;
+    sneaking = s.sneak;
+    sprinting = s.sprint;
+    actT = s.elapsed;
+    if (step.blend > 0) go(A_MOVE, 0, step.blend);
+    return step;
+  }
+  void steerBody(vec3 want, float top, float dt, bool strafe) {
+    gridlock_FootControl c{};
+    c.steer_only = true;
+    c.strafe = strafe;
+    c.top = top;
+    moveFoot(want, dt, c);
   }
   vec3 wish(const Input &in) const {
     vec3 c = norm(flat(hero.look)), w = c * axis(in, K_UP, K_DOWN) + vec3{-c.z, 0, c.x} * axis(in, K_RIGHT, K_LEFT);
@@ -744,156 +695,138 @@ struct Player {
         return;
       }
     }  // R: out of a corner he cannot climb out of
-    if (in.hit[K_OLLIE] && ladderEnd()) {
-      useLadder(ladderEnd()<0);
-      return;
+    if (in.hit[K_OLLIE]) {
+      const auto ladder = ladderPlan();
+      if (ladder.direction) {
+        useLadder(ladder);
+        return;
+      }
     }
     nearVeh = canEnter();
     nearCraft = gInside < 0 ? crafts.near_(hero.p) : -1;
-    if (nearVeh >= 0 && nearCraft >= 0) {  // parked side by side: the one he faces
-      const vec3 f = norm(yawDir(hero.yaw) + flat(hero.look) * .5f);
-      auto facing = [&](vec3 p) { return dot(norm(flat(p - hero.p)), f); };
-      (facing(crafts.c[nearCraft].p) > facing(cars.v[nearVeh].p) ? nearVeh : nearCraft) = -1;
-    }
-    if (in.hit[K_ENTER] && sinceMode > .2f && act != A_CLIMB && act != A_FENCE && nearCraft >= 0) {
+    const auto offset = [](vec3 p) -> gridlock_HealthPoint {
+      const vec3 d = p - hero.p;
+      return {d.x, d.y, d.z};
+    };
+    const bool both = nearVeh >= 0 && nearCraft >= 0;
+    const gridlock_FootChoices choices{
+        {hero.look.x, hero.look.y, hero.look.z},
+        both ? offset(cars.v[nearVeh].p) : gridlock_HealthPoint{},
+        both ? offset(crafts.c[nearCraft].p) : gridlock_HealthPoint{},
+        hero.yaw, axis(in, K_UP, K_DOWN), axis(in, K_RIGHT, K_LEFT), sinceMode,
+        nearVeh, nearCraft, act, in.hit[K_ENTER]};
+    const auto intent = bloodCall<grid_foot_intent>(&choices);
+    nearVeh = intent.car;
+    nearCraft = intent.craft;
+    if (intent.enter_craft) {
       aboardCraft(nearCraft);
       return;
     }
-    if (in.hit[K_ENTER] && sinceMode > .2f && act != A_CLIMB && act != A_FENCE && nearVeh >= 0) {
+    if (intent.enter_car) {
       beginEnter(nearVeh);
       return;
     }
-    if (act == A_CLIMB || act == A_VAULT || act == A_FENCE) {
+    if (intent.climb) {
       climbing(dt);
       return;
     }
-    vec3 w = wish(in);
+    const vec3 w{intent.wish.x, intent.wish.y, intent.wish.z};
     arms(in, dt);
     if (hero.mode != PM_FOOT) return;
-    mouseT = in.mx != 0 || in.my != 0 ? 3 : mouseT - dt;
-    turn = aiming && in.down[K_Q] && lockNpc < 0 && lockCar < 0 && mouseT < 0 ? axis(in, K_RIGHT, K_LEFT) : 0;
-    if (turn != 0) {
-      vec3 c = norm(flat(hero.look));
-      w = c * dot(w, c);
-    }
-    float wl = len(w);
-    sneaking = in.down[K_X] && ground;
-    const float ahead = first && wl > .1f ? dot(w / wl, norm(flat(hero.look))) : 1;
-    bool sprint = in.down[K_MANUAL] && wl > .1f && !aiming && windedT <= 0 && ahead > .3f && !(first && gunOut() && holdT > .75f);
-    sprinting = sprint && ground;
-    if (sprint) {
-      hero.stamina -= dt / 14;
-      if (hero.stamina <= 0) {
-        hero.stamina = 0;
-        windedT = 2.5f;
-      }
-    } else
-      hero.stamina = std::min(1.f, hero.stamina + dt / 9);
-    windedT -= dt;
-    float top = sneaking ? 1.6f : aiming ? 2.3f : sprint ? 7.1f : 4.0f;
-    if (first && ahead < -.3f) top *= .8f;
-    if (slope.y < .9f) top *= lerp(.55f, 1.f, sat((slope.y - .6f) / .3f));
-    actT += dt;
-    if (act == A_ROLL) {
-      hv = yawDir(hero.yaw) * lerp(4.6f, 3.4f, sat(actT / actD));
-      if (actT > actD) go(A_MOVE, 0, .15f);
-    } else if (act == A_LAND) {
-      steerBody(w, top * lerp(.25f, .9f, sat(actT / actD)), dt, first);
-      if (actT > actD || (wl > .1f && actT > actD * .45f)) go(A_MOVE, 0, .16f);
-    } else if (act == A_HIT) {
-      hv = damp(hv, yawDir(hero.yaw) * (actT < actD * .45f ? lungeV : 0) + (first ? w * 2.6f : vec3{0, 0, 0}), 12, dt);
-      if (first) hero.yaw = atan2f(hero.look.z, hero.look.x);
-    } else
-      steerBody(w, top, dt, aiming || first);
-    if (in.hit[K_OLLIE] && ground && act != A_ROLL && act != A_HIT) {
+    gridlock_FootControl control{};
+    control.first = first;
+    control.duration = actD;
+    control.lunge = lungeV;
+    control.hold = holdT;
+    control.side = choices.side;
+    control.aiming = aiming;
+    control.gun = gunOut();
+    control.locked = lockNpc >= 0 || lockCar >= 0;
+    control.mouse_moved = in.mx != 0 || in.my != 0;
+    control.turn_key = in.down[K_Q];
+    control.sneak_key = in.down[K_X];
+    control.sprint_key = in.down[K_MANUAL];
+    control.jump_hit = in.hit[K_OLLIE];
+    control.jump_down = in.down[K_OLLIE];
+    const auto step = moveFoot(w, dt, control);
+    const vec3 direction{step.direction.x, step.direction.y, step.direction.z};
+    if (step.jump) {
       Ledge l;
-      vec3 d = wl > .1f ? norm(w) : yawDir(hero.yaw);
-      float sp = len(hv);
-      if (findLedge(d, .75f + sp * .16f, 2.35f, l)) {
+      if (findLedge(direction, step.reach, 2.35f, l)) {
         startClimb(l);
         return;
       }
-      vy = sprint ? 4.9f : 4.55f;
       ground = false;
-      airT = 0;
       airTop = hero.p.y;
       if (plat >= 0) hv += flat(cars.v[plat].v);
       plat = -1;
       go(A_AIR, 0, .10f);
       snd.play(SX_PUSH, .3f, 0, 1.3f);
     }
-    if (act == A_AIR) {
-      airT += dt;
-      if (!in.down[K_OLLIE] && vy > 2.4f) vy = damp(vy, 2.4f, 10, dt);
-      if (airT > .14f && vy < 3 && (in.down[K_OLLIE] || wl > .1f)) {
-        Ledge l;
-        vec3 d = wl > .1f ? norm(w) : yawDir(hero.yaw);
-        if (dot(d, yawDir(hero.yaw)) > .5f && findLedge(d, .62f, 1.95f, l) && l.h > .55f) {
-          startClimb(l);
-          return;
-        }
+    vy = step.vertical;
+    airT = step.airborne;
+    if (step.grab) {
+      Ledge l;
+      if (findLedge(direction, .62f, 1.95f, l) && l.h > .55f) {
+        startClimb(l);
+        return;
       }
     }
     float gait = len(hv);
     crafts.aside(hero.p, .28f);
     walkOn(dt);
     if (hero.mode != PM_FOOT || meetCars()) return;
-    phase += gait * dt * TAU / stepLen(gait);
-    step_(gait);
-    float wy = waterY(hero.p.x, hero.p.z);
-    if (wy > hero.p.y + 1.15f) {
+    const gridlock_FootCycle cycle{
+        {hv.x, hv.y, hv.z}, hero.yaw, runBend.shorter, gait, phase, dt, DT, hero.p.y,
+        idleT, actT, idleClip >= 0 ? idler().len() : 0.f, holdT, idleClip, act, aiming, sneaking};
+    gridlock_Rng random{r.s};
+    const auto rhythm = bloodCall<grid_foot_rhythm>(&cycle, &random);
+    phase = rhythm.phase;
+    if (rhythm.footfall) {
+      Ground g = W.ground(hero.p.x, hero.p.z, hero.p.y + .1f);
+      const float water = waterY(hero.p.x, hero.p.z);
+      const bool wet = water > hero.p.y;
+      snd.step(g.surf, wet || gEnv.wet > .6f, gait);
+      if (wet) fx.splash({hero.p.x, waterY(hero.p.x, hero.p.z), hero.p.z}, .4f);
+    }
+    if (waterY(hero.p.x, hero.p.z) > rhythm.swim_line) {
       swim0();
       return;
     }
-    idleT = gait > .1f || aiming || act != A_MOVE || holdT > 0 || sneaking ? 0 : idleT + dt;
-    if (idleT > 9 && idleClip < 0) {
-      idleClip = r.i(3);
-      actT = 0;
-      blend(.25f);
-    }
-    if (idleClip >= 0 && (idleT == 0 || actT > idler().len())) {
-      idleClip = -1;
-      idleT = 0;
-      blend(.25f);
-    }
+    r.s = random.s;
+    idleT = rhythm.idle_time;
+    actT = rhythm.elapsed;
+    idleClip = rhythm.clip;
+    if (rhythm.blend) blend(.25f);
   }
   const Clip &idler() const {
     static const Clip *c[] = {&CL_STRETCH, &CL_WATCH, &CL_SHAKE};
     return *c[idleClip];
   }
-  // Nobody strides out sideways or backwards with a gun up: 0 straight ahead .. 1 square to the view and behind it.
-  float across() const {
-    const float v = len(hv);
-    return aiming && v > .1f ? smooth(.35f, 1.3f, fabsf(wrapPi(atan2f(hv.z, hv.x) - hero.yaw))) * smooth(.1f, 1.f, v) : 0;
+  gridlock_PlayerStride strideShape(float gait) const {
+    const gridlock_HealthPoint v{hv.x, hv.y, hv.z};
+    return bloodCall<grid_player_stride>(&v, hero.yaw, aiming, runBend.shorter, gait);
   }
-  float cutShort() const { return clampf(std::max(runBend.shorter, .22f * across()), 0, .22f); }
-  float stepLen(float v) const { return strideOf(v) * (1 - cutShort()); }  // what moveBody makes of bendShort
-  void step_(float v) {
-    float a = phase / PI;
-    if (act == A_MOVE && v > .8f && floorf(a) != floorf(a - v * DT * 2 / stepLen(v))) {
-      Ground g = W.ground(hero.p.x, hero.p.z, hero.p.y + .1f);
-      float wet = waterY(hero.p.x, hero.p.z) > hero.p.y ? 1.f : 0;
-      snd.step(g.surf, wet > 0 || gEnv.wet > .6f, v);
-      if (wet > 0) fx.splash({hero.p.x, waterY(hero.p.x, hero.p.z), hero.p.z}, .4f);
-    }
-  }  // a footfall every half cycle
+  float across() const { return strideShape(0).across; }
+  float cutShort() const { return strideShape(0).shorten; }
+  float stepLen(float v) const { return strideShape(v).length; }
 
   // ---- in the water ----
   bool diving = false;
   float sunk = 0;  // metres below where he floats
   void swim0() {
-    float v = -vy;
+    const auto entry = bloodCall<grid_swim_entry>(vy);
     diving = false;
     mode(PM_SWIM);
     act = A_MOVE;
     actT = 0;
     float wy = waterY(hero.p.x, hero.p.z);
-    if (v > 3) {
-      fx.splash({hero.p.x, wy, hero.p.z}, std::min(3.5f, 1 + v * .12f));
-      snd.play(SX_SPLASH, std::min(1.f, .3f + v * .05f));
-      gEvents.push(EV_SPLASH, hero.p, v, -1, 0);
+    if (entry.splash) {
+      fx.splash({hero.p.x, wy, hero.p.z}, entry.radius);
+      snd.play(SX_SPLASH, entry.volume);
+      gEvents.push(EV_SPLASH, hero.p, entry.impact, -1, 0);
     }
-    vy = -std::min(v, 9.f) * .5f;
+    vy = entry.vertical;
     ground = false;
     plat = -1;
     aiming = false;
@@ -911,56 +844,45 @@ struct Player {
       aboardCraft(nearCraft);
       return;
     }
-    vec3 w = wish(in);
-    float wl = len(w);
-    bool fast = in.down[K_MANUAL] && windedT <= 0 && wl > .1f;
-    if (fast) {
-      hero.stamina -= dt / 10;
-      if (hero.stamina <= 0) windedT = 3;
-    } else
-      hero.stamina = std::min(1.f, hero.stamina + dt / 14);
-    windedT -= dt;
-    float wy = waterY(hero.p.x, hero.p.z), rest = wy - (wl > .1f ? 1.27f : 1.36f) + .03f * sinf(clock * 1.7f);
-    // Under water he goes where he looks. X takes him down, SPACE up.
-    const bool down = in.down[K_X] && !hero.dead, rise = in.down[K_OLLIE];
-    sunk = rest - hero.p.y;
-    if (!diving && down) {
-      diving = true;
-      blend(.35f);
-    } else if (diving && !down && sunk < .16f && vy >= -.1f) {
-      diving = false;
+    const vec3 w = wish(in);
+    const float wy = waterY(hero.p.x, hero.p.z);
+    const gridlock_SwimFrame frame{
+        {w.x, w.y, w.z}, {hv.x, hv.y, hv.z}, hero.p.y, wy, vy, hero.yaw, hero.look.y,
+        hero.stamina, windedT, hero.air, phase, clock, dt, diving, in.down[K_MANUAL],
+        in.down[K_X], in.down[K_OLLIE], in.down[K_UP], hero.dead};
+    const auto motion = bloodCall<grid_swim_motion>(&frame);
+    hero.stamina = motion.stamina;
+    windedT = motion.winded;
+    sunk = motion.depth;
+    if (diving != motion.diving) {
+      diving = motion.diving;
       blend(.35f);
     }
-    if (diving && sunk > .20f) {
-      hero.air -= dt / 30;
-      if (hero.air <= 0) hero.air = 0, hero.hurt(dt * .16f);
-      if (fmodf(clock, .9f) < dt) fx.burst(sk.j[J_HEAD], {0, .9f, 0}, 5, .35f, {.80f, .92f, 1}, 1.3f, .035f, Fx::VAPOUR, -1.2f, 1.5f);
-    }
-    const float top = fast ? 3.3f : 2.1f;
-    if (wl > .1f) hero.yaw = lerpAng(hero.yaw, atan2f(w.z, w.x), 1 - expf(-4 * dt));
-    vec3 to = yawDir(hero.yaw) * (wl > .1f ? top : 0);
-    hv = damp(hv, to, 2.4f, dt);
+    hero.air = motion.air;
+    if (motion.damage > 0) hero.hurt(motion.damage);
+    if (motion.bubbles)
+      fx.burst(sk.j[J_HEAD], {0, .9f, 0}, 5, .35f, {.80f, .92f, 1}, 1.3f, .035f, Fx::VAPOUR, -1.2f, 1.5f);
+    hero.yaw = motion.yaw;
+    hv = {motion.velocity.x, motion.velocity.y, motion.velocity.z};
     vec3 p = hero.p + hv * dt, n;
     crafts.aside(p, .30f);
     W.collide(p, .30f, .35f, 1.5f, n);
     if (dot(hv, n) < 0) hv -= n * dot(hv, n);
     float ny = waterY(p.x, p.z);
-    if (ny < -100 || terrainY(p.x, p.z) > wy + .1f) {
+    if (ny < motion.min_water || terrainY(p.x, p.z) > motion.max_land) {
       p = hero.p;
-      hv *= .5f;
+      hv *= motion.bank_drag;
     }
-    if (diving)
-      vy = damp(vy, down ? -2.0f : rise ? 2.2f : wl > .1f && in.down[K_UP] ? clampf(hero.look.y * 1.35f, -1, 1) * top : .12f, 2.8f, dt), vy = std::min(vy, (rest - hero.p.y) / dt);
-    else
-      vy = damp(vy + clampf(rest - hero.p.y, -1, .8f) * 14 * dt, 0, 2.6f, dt);
+    vy = motion.vertical;
     p.y = std::max(hero.p.y + vy * dt, W.ground(p.x, p.z, hero.p.y + .4f).y);
     hero.v = (p - hero.p) / dt;
     hero.p = p;
-    phase += dt * (wl > .1f ? (fast ? 7.2f : 5.0f) : 3);
+    phase = motion.phase;
     actT += dt;
     if (meetCars()) return;
     float g = W.ground(p.x, p.z, p.y + .5f).y;
-    if (g > std::min(wy, WATER_Y + (inRiver(p.x) ? 0 : 9)) - 1.05f && p.y < g + .1f) {
+    const auto surface = bloodCall<grid_swim_surface>(&frame, &motion, p.y, g, inRiver(p.x), WATER_Y, in.hit[K_OLLIE]);
+    if (surface.walk) {
       mode(PM_FOOT);
       act = A_MOVE;
       ground = true;
@@ -969,11 +891,10 @@ struct Player {
       blend(.35f);
       return;
     }
-    if (diving && sunk > .5f) return;
-    if (fmodf(clock, .5f) < dt && wl > .1f)
+    if (surface.spray)
       fx.burst({p.x + cosf(hero.yaw) * .6f, wy, p.z + sinf(hero.yaw) * .6f}, hv * .4f + vec3{0, .8f, 0}, 7, .9f, {.86f, .93f, 1}, .5f, .02f, Fx::DROP, 9.8f,
                .5f);
-    if ((in.hit[K_OLLIE] || (wl > .1f && fmodf(clock, .2f) < dt)) && climbOut(wl > .1f ? norm(w) : yawDir(hero.yaw))) return;
+    if (surface.climb) climbOut({surface.direction.x, surface.direction.y, surface.direction.z});
   }
   // Up a bank, a pier or the river wall. The land's own edge has no solid, so it is found by its height.
   bool climbOut(vec3 d) {
@@ -983,12 +904,14 @@ struct Player {
       hero.mode = PM_SWIM;
       return true;
     }
-    for (float a : {0.f, .6f, -.6f, 1.2f, -1.2f}) {
-      vec3 e{d.x * cosf(a) - d.z * sinf(a), 0, d.x * sinf(a) + d.z * cosf(a)};
-      for (float s = .2f; s < .95f; s += .15f) {
+    const gridlock_DynamicsVec direction{d.x, d.y, d.z};
+    const auto bank = bloodCall<grid_swim_bank>(&direction, hero.p.y);
+    for (const auto &ray : bank.directions) {
+      const vec3 e{ray.x, ray.y, ray.z};
+      for (float s : bank.steps) {
         vec3 q = hero.p + e * s;
-        float y = W.ground(q.x, q.z, hero.p.y + 6.6f).y;
-        if (y < hero.p.y + 1.3f) continue;
+        float y = W.ground(q.x, q.z, bank.ceiling).y;
+        if (y < bank.min_edge) continue;
         vec3 z = q + e * .45f;
         z.y = floorAt(z, y + .3f);
         l = Ledge();
@@ -1004,7 +927,8 @@ struct Player {
           g.local(h.x, h.z, u, v, .1f);
           float top = g.top(clampf(u, -g.hx, g.hx));
           if (top > y + 1.4f) break;
-          for (float b = .45f; b < 1.3f && !l.over; b += .2f) {
+          for (float b : bank.landings) {
+            if (l.over) break;
             z = f + e * (t + b);
             z.y = floorAt(z, y + .3f);
             l.over = fabsf(z.y - y) < .4f && roomAt(z);
@@ -1025,6 +949,15 @@ struct Player {
 
   // ---- boats, helicopters, aeroplanes ----
   int nearCraft = -1;
+  static gridlock_CraftVec pilotVector(vec3 v) { return {v.x, v.y, v.z}; }
+  static vec3 pilotPoint(gridlock_CraftVec v) { return {v.x, v.y, v.z}; }
+  static void pilotSeat(const Craft &k) {
+    const gridlock_PilotFrame frame{
+        pilotVector(k.p), {k.q.x, k.q.y, k.q.z}, k.q.w, pilotVector(k.s().seat), k.s().cy};
+    const auto pose = bloodCall<grid_pilot_pose>(&frame);
+    hero.p = pilotPoint(pose.position);
+    hero.yaw = pose.yaw;
+  }
   void aboardCraft(int i) {
     Craft &k = crafts.c[i];
     crafts.mine = i;
@@ -1035,8 +968,7 @@ struct Player {
     aimW = 0;
     plat = -1;
     ground = false;
-    hero.p = k.at({k.s().seat.x, .1f, k.s().seat.z});
-    hero.yaw = k.heading();
+    pilotSeat(k);
     hero.veh = -1;
     slide = {0, 0, 0};
     visY = 0;
@@ -1046,71 +978,71 @@ struct Player {
   void leaveCraft() {
     Craft &k = crafts.c[crafts.mine];
     crafts.mine = -1;
-    const vec3 v = k.v, s = k.s().seat;
-    const float side = s.z < 0 ? -1.f : 1.f, w = k.s().half.z, wy = waterY(k.p.x, k.p.z), over = k.p.y - k.s().cy - std::max(W.ground(k.p.x, k.p.z, k.p.y).y, wy);
-    if (len(v) > 6.5f || (!k.floats() && over > 1.4f) || k.wreck) {
-      thrown(v + k.Z() * (side * 2.5f) + vec3{0, k.wreck ? 5.f : 1.2f, 0}, r.dir() * 1.5f);
+    const float wy = waterY(k.p.x, k.p.z);
+    const gridlock_PilotDeparture departure{
+        pilotVector(k.v), pilotVector(k.Z()), pilotVector(k.s().seat), k.s().half.z, k.s().cy, k.p.y,
+        W.ground(k.p.x, k.p.z, k.p.y).y, wy, k.floats(), k.wreck};
+    gridlock_Rng random{r.s};
+    gridlock_CraftVec spots[42]{};
+    const auto plan = bloodCall<grid_pilot_exit>(&departure, &random, spots, 42);
+    r.s = random.s;
+    if (plan.thrown) {
+      thrown(pilotPoint(plan.launch), pilotPoint(plan.spin));
       return;
     }
     const Skel old = sk;
     auto from_ = [&] { slide = {0, 0, 0}, loc = moved(old, base(), hero.yaw, {0, 0, 0}, 0), blend(.5f); };
-    for (float R = .55f; R < 3.6f; R += .5f)
-      for (float e : {side, -side})
-        for (float x : {0.f, 1.4f, -1.4f}) {
-          vec3 q = k.at({s.x + x, k.s().cy, e * (w + R)});
-          q.y = floorAt(q, k.p.y + 2.9f);
-          if (q.y < k.p.y - 2.5f || !roomAt(q)) continue;
-          toFoot(q, atan2f(q.z - k.p.z, q.x - k.p.x));
-          from_();
-          return;
-        }
-    if (wy < -100) {
-      toFoot(freeNear(k.at({s.x, 0, side * (w + 1)}), k.p.y + 1), hero.yaw);
+    for (const auto &spot : spots) {
+      vec3 q = k.at(pilotPoint(spot));
+      q.y = floorAt(q, plan.floor_limit);
+      if (q.y < plan.floor_min || !roomAt(q)) continue;
+      toFoot(q, atan2f(q.z - k.p.z, q.x - k.p.x));
+      from_();
       return;
     }
-    hero.p = k.at({s.x, k.s().cy, side * (w + .8f)});
-    hero.p.y = wy - 1.2f;
-    vy = -3.2f;
+    const vec3 fallback = k.at(pilotPoint(plan.fallback));
+    if (!plan.swim) {
+      toFoot(freeNear(fallback, plan.fallback_y), hero.yaw);
+      return;
+    }
+    hero.p = fallback;
+    hero.p.y = plan.fallback_y;
+    vy = plan.vertical;
     hv = {0, 0, 0};
     swim0();
     from_();
   }
   void flying(const Input &in, float dt) {
+    static_assert(CK_JETSKI == 0 && CK_BOAT == 1 && CK_HELI == 2 && K_COUNT == 44);
     if (crafts.mine < 0) {
       toFoot(freeNear(hero.p, hero.p.y + 1), hero.yaw);
       return;
     }
     Craft &k = crafts.c[crafts.mine];
+    // Impact damage can kill the pilot before the decision to stay aboard.
     if (crafts.bash > 0) hero.hurt(crafts.bash), crafts.bash = 0;
-    shake = std::max(shake, crafts.kick);
-    if (k.wreck) {
-      hero.hurt(1.4f);
+    const gridlock_PilotInput state{
+        k.kind, sinceMode, k.wetT, k.hp, k.Y().y, shake, crafts.kick,
+        k.in.pitch, k.in.roll, k.in.yaw, in.ax, in.ay, in.gas, in.brake,
+        k.on, k.wreck, hero.dead, hero.busted, in.hit[K_ENTER]};
+    const auto plan = bloodCall<grid_pilot_step>(&state, in.down, K_COUNT, dt);
+    shake = plan.shake;
+    if (plan.injury > 0) hero.hurt(plan.injury);
+    if (plan.leave) {
       leaveCraft();
       return;
     }
-    if (hero.dead || hero.busted || (in.hit[K_ENTER] && sinceMode > .5f) || (!k.floats() && k.wetT > 4) || (k.kind == CK_JETSKI && k.Y().y < .1f)) {
-      leaveCraft();
-      return;
+    if (plan.start_pitch > 0) {
+      k.on = true;
+      snd.play(SX_START, .7f, 0, plan.start_pitch);
     }
-    if (!k.on && sinceMode > .5f && k.wetT == 0 && k.hp > .02f) k.on = true, snd.play(SX_START, .7f, 0, k.kind == CK_JETSKI ? 1.5f : k.kind == CK_BOAT ? 1.f : .75f);
-    CraftCtl c;
-    const float side_ = axis(in, K_RIGHT, K_LEFT), keys = (in.down[K_UP] ? 1.f : 0) - (in.down[K_DOWN] ? 1.f : 0), pads = in.gas - in.brake;
-    if (k.floats()) {
-      c.yaw = side_, c.lift = in.gas + in.brake > 0 ? pads : keys;
-      craftGun(in, k, dt);
-    } else {
-      c.pitch = axis(in, K_UP, K_DOWN), c.roll = side_;
-      c.yaw = (in.down[K_ACT] ? 1.f : 0) - (in.down[K_Q] ? 1.f : 0);
-      c.lift = in.gas + in.brake > 0 ? pads : (in.down[K_OLLIE] ? 1.f : 0) - (in.down[K_MANUAL] || in.down[K_X] ? 1.f : 0);
-    }
-    k.in.pitch = damp(k.in.pitch, c.pitch, 9, dt), k.in.roll = damp(k.in.roll, c.roll, 9, dt), k.in.yaw = damp(k.in.yaw, c.yaw, 7, dt);
-    k.in.lift = c.lift;
+    if (plan.boat) craftGun(in, plan.can_aim, dt);
+    k.in = {plan.pitch, plan.roll, plan.yaw, plan.lift};
   }
   void follow() {  // after the craft has moved
     const Craft &k = crafts.c[crafts.mine];
-    hero.p = k.at({k.s().seat.x, .1f, k.s().seat.z});
+    pilotSeat(k);
     hero.v = k.v;
-    hero.yaw = k.heading();
     vy = 0, hv = {0, 0, 0}, visY = 0;
   }
   Skel craftPose(const CraftS &c, vec3 d, float raise, float recoil) const {
@@ -1122,19 +1054,36 @@ struct Player {
     }
     return sized(solveBody(b), b.pelvis, look.scale);
   }
-  void craftGun(const Input &in, const Craft &c, float dt) {  // from a boat: one hand on the wheel, the other on a pistol or the SMG
+  bool correctWindowAim(vec3 muzzle, vec3 forward) {
+    const auto target = walkPoint(aimAt), origin = walkPoint(muzzle), axis = walkPoint(forward);
+    const auto corrected = walkVec(bloodCall<grid_window_direction>(&target, &origin, &axis));
+    if (dot(corrected, corrected) < .5f) return false;
+    aimDir = corrected;
+    return true;
+  }
+  void craftGun(const Input &in, bool allowed, float dt) {
     weaponTimers(in, dt, WP_SMG + 1);
     if (in.hit[K_5]) fps.refill();
-    const bool want = in.down[K_AIM] && !lookBack && !hero.dead && !hero.busted && c.Y().y > .4f;
-    if (want && (!gunOut() || hero.weapon > WP_SMG))
-      if (hero.has[WP_PISTOL] || hero.has[WP_SMG]) hero.weapon = hero.has[WP_PISTOL] ? WP_PISTOL : WP_SMG, fps.reloadT = 0;
-    aiming = want && gunOut() && hero.weapon <= WP_SMG;
+    // The left hand stays on the wheel. Use the existing vehicle weapon
+    // rules with the right hand fixed and no request to switch sides.
+    const gridlock_CarAimInput state{
+        hero.weapon, aimW, 0, allowed, in.down[K_AIM], lookBack, false,
+        hero.has[WP_PISTOL], hero.has[WP_SMG], false, false,
+        in.hit[K_RESET], in.hit[K_FIRE], in.down[K_FIRE]};
+    gridlock_Trigger trigger{fireT, fps.reloadT, fps.reloadD, fps.dry};
+    const auto aim = bloodCall<grid_car_aim>(&state, &trigger, hero.ammo, WP_N, fps.mag, WP_N, dt);
+    hero.weapon = aim.weapon;
+    fireT = trigger.cooldown;
+    fps.reloadT = trigger.loading;
+    fps.reloadD = trigger.duration;
+    fps.dry = trigger.dry;
+    aiming = aim.aiming;
+    aimW = aim.weight;
     lockCar = lockNpc = -1;
-    aimW = damp(aimW, aiming ? 1.f : 0.f, 14, dt);
-    if (!aiming) return;
-    if (in.hit[K_RESET]) fps.reload();
+    if (trigger.click) snd.play(SX_CLICK, .5f);
+    if (!aim.track) return;
     aimDir = carView;
-    if (!((hero.weapon == WP_SMG ? in.down[K_FIRE] : in.hit[K_FIRE]) && readyToFire())) return;
+    if (!aim.fire) return;
     int who;
     float t = crafts.ray(camEye, aimDir, carsRay(camEye, aimDir, W.ray(camEye, aimDir, W.sight(camEye, aimDir, 100, true), true)), &who, crafts.mine);
     t = peopleRay(camEye, aimDir, t);
@@ -1142,8 +1091,7 @@ struct Player {
     vec3 m;
     for (int i = 0; i < 3; i++) {
       m = xform(aimedGrip(craftPose(crafts.snap(crafts.mine), aimDir, 1, 0), false, aimDir), barrel(hero.weapon));
-      if (dot(aimAt - m, aimDir) < .10f) return;
-      aimDir = norm(aimAt - m);
+      if (!correctWindowAim(m, aimDir)) return;
     }
     aimW = 1;
     shoot(&m);
@@ -1160,200 +1108,189 @@ struct Player {
   bool gunOut() const { return hero.weapon >= WP_PISTOL; }
   // The person or vehicle nearest to a direction, preferring people. Returns false when there is nobody.
   bool pick(vec3 o, vec3 d, float range, float cone, int &npc, int &car) const {
-    float best = 1e9f;
+    const gridlock_PickQuery query{{o.x,o.y,o.z}, {d.x,d.y,d.z}, range, cone};
+    gridlock_PickTarget targets[NPC_ALL > VEH_MAX ? NPC_ALL : VEH_MAX];
+    int count = 0;
     npc = car = -1;
-    for (int i = 0; i < NPC_ALL; i++) {
+    for (int i = 0; i < NPC_ALL; ++i) {
       if (!life.npc[i].on || life.npc[i].rag >= 0) continue;
-      vec3 e = chestOf(i) - o;
-      float l = len(e);
-      if (l > range || l < .1f) continue;
-      float c = dot(e / l, d);
-      if (c < cone || !W.clear(o, chestOf(i))) continue;
-      float s = l * .04f + (1 - c) * 4;
-      if (s < best) {
-        best = s;
-        npc = i;
-      }
+      const vec3 p = chestOf(i);
+      targets[count++] = {{p.x,p.y,p.z}, i, 0};
     }
-    if (npc < 0)
-      for (auto &c : cars.v) {
-        if (!c.on || c.id == hero.veh) continue;
-        vec3 e = c.at({0, c.s().cy, 0}) - o;
-        float l = len(e);
-        if (l > range) continue;
-        float q = dot(e / l, d);
-        if (q < cone) continue;
-        float s = l * .04f + (1 - q) * 4;
-        if (s < best) {
-          best = s;
-          car = c.id;
+    if (count) {
+      npc = bloodCall<grid_pick_score>(&query, targets, count, true);
+      bool hidden = false, visible = false;
+      for (int i = 0; i < count; ++i) {
+        auto &t = targets[i];
+        if (t.id < 0) continue;
+        if (W.clear(o, {t.point.x, t.point.y, t.point.z})) {
+          visible = true;
+          continue;
         }
+        if (t.id == npc) hidden = true;
+        t.id = -1;
       }
-    return npc >= 0 || car >= 0;
+      if (hidden) npc = visible ? bloodCall<grid_pick_visible>(targets, count) : -1;
+      if (npc >= 0) return true;
+    }
+    count = 0;
+    for (const auto &c : cars.v) {
+      if (!c.on || c.id == hero.veh) continue;
+      const vec3 p = c.at({0, c.s().cy, 0});
+      targets[count++] = {{p.x,p.y,p.z}, c.id, 0};
+    }
+    if (count) car = bloodCall<grid_pick_score>(&query, targets, count, false);
+    return car >= 0;
   }
   vec3 muzzle() const {
     vec3 h = sk.j[J_HAR];
     return h + aimDir * (hero.weapon == WP_RPG ? .78f : hero.weapon == WP_MG ? .72f : hero.weapon == WP_RIFLE ? .80f : hero.weapon == WP_SHOTGUN ? .68f : hero.weapon == WP_SMG ? .46f : .24f) + vec3{0, .08f, 0};
   }
+
   void weaponTimers(const Input &in, float dt, int count) {
-    for (int k = 0; k < count; k++)
-      if (in.hit[K_1 + k] && hero.has[k] && hero.weapon != k) {
-        hero.weapon = k;
-        fps.reloadT = 0;
-        fireT = std::max(fireT, fps.active() ? .38f : 0.f);
-        snd.play(k >= WP_PISTOL ? SX_RELOAD : SX_CATCH, .5f);
-      }
-    fireT -= dt;
-    holdT = std::max(0.f, holdT - dt);
-    flashT = std::max(0.f, flashT - dt);
-    kick = damp(kick, 0, 14, dt);
+    gridlock_Timers state{hero.weapon, fps.reloadT, fireT, holdT, flashT, kick};
+    const auto sounds = bloodCall<grid_weapon_timers>(&state, &in.hit[K_1], count, hero.has, WP_N, fps.active(), dt);
+    hero.weapon = state.weapon;
+    fps.reloadT = state.reload;
+    fireT = state.fire;
+    holdT = state.hold;
+    flashT = state.flash;
+    kick = state.kick;
+    for (int i = 0; i < count; ++i)
+      if (sounds & (1u << i)) snd.play(i >= WP_PISTOL ? SX_RELOAD : SX_CATCH, .5f);
   }
   void arms(const Input &in, float dt) {
     weaponTimers(in, dt, WP_N);
     const bool free = act == A_MOVE || act == A_AIR, first = fps.active();
     grenadeArm(in, dt, free && !hero.dead && !hero.busted);
-    if (throwing() && !first) hero.yaw = atan2f(hero.look.z, hero.look.x);
+    const auto point = [](vec3 p) -> gridlock_HealthPoint { return {p.x, p.y, p.z}; };
+    const gridlock_ArmsInput keys{
+        hero.weapon, hero.yaw, point(hero.look), holdT, aimW, fps.reloadT, fireT,
+        free, first, throwing(), in.hit[K_Q], in.down[K_Q], in.down[K_AIM],
+        in.hit[K_KICK], in.down[K_KICK], in.hit[K_FIRE], in.down[K_FIRE]};
+    const auto plan = bloodCall<grid_arms_plan>(&keys, dt);
+    hero.yaw = plan.yaw;
     vec3 eye = hero.p + vec3{0, 1.45f, 0};
-    if (in.hit[K_Q] && !first) {
+    if (plan.pick) {
       int n0 = lockNpc;
       if (!pick(eye, norm(flat(hero.look)), 42, .55f, lockNpc, lockCar)) pick(eye, yawDir(hero.yaw), 42, .2f, lockNpc, lockCar);
       if (lockNpc >= 0 && lockNpc == n0) pick(eye, yawDir(hero.yaw), 42, .55f, lockNpc, lockCar);
     }
-    bool q = in.down[K_Q] && !first, mouse = in.down[K_AIM] || (in.down[K_FIRE] && gunOut());
-    if (!q || (lockNpc >= 0 && (!life.npc[lockNpc].on || len(chestOf(lockNpc) - eye) > 55)) || (lockCar >= 0 && !cars.v[lockCar].on)) lockNpc = lockCar = -1;
+    if (!plan.lock || (lockNpc >= 0 && (!life.npc[lockNpc].on || len(chestOf(lockNpc) - eye) > 55)) || (lockCar >= 0 && !cars.v[lockCar].on))
+      lockNpc = lockCar = -1;
     if (int a, b; lockNpc >= NPC_N && life.npc[lockNpc].rag >= 0 && pick(eye, aimDir, 42, .55f, a, b) && a >= NPC_N)
       lockNpc = a;  // one policeman down: on to the next
-    bool fire = gunOut() && !throwing() && (((hero.weapon == WP_SMG || hero.weapon == WP_MG) ? in.down[K_KICK] || in.down[K_FIRE] : in.hit[K_KICK] || in.hit[K_FIRE]));
-    aiming = free && !throwing() && (q || mouse || (gunOut() && (holdT > 0 || fire)));
-    if (first) {
-      aiming = free && !throwing() && in.down[K_AIM] && gunOut() && fps.reloadT <= 0 && fireT < .3f;
-      eye = base() + fps.rel;
-      aimDir = hero.look;
-      const float t = carsRay(eye, aimDir, W.ray(eye, aimDir, 200, true));
-      aimAt = eye + aimDir * std::max(gunOut() ? peopleRay(eye, aimDir, t) : t, .5f);  // the barrel sits a hand's breadth beside the eye: without the man himself the round would pass him by that much
-      const float reach = hero.weapon == WP_RPG ? 1.05f : hero.weapon == WP_MG ? 1.02f : hero.weapon == WP_RIFLE ? 1.12f : hero.weapon == WP_SHOTGUN ? .98f : hero.weapon == WP_SMG ? .72f : .54f;
-      fps.wall = damp(fps.wall, gunOut() ? smooth(reach+.29f,reach-.085f,t) : 0, 14, dt);
-    } else if (aiming) {
-      vec3 at;
-      if (lockNpc >= 0)
+    aiming = plan.aiming;
+    if (first || aiming) {
+      vec3 at{};
+      float barrier = 0, hit = 0;
+      bool reticle = false;
+      if (first) {
+        eye = base() + fps.rel;
+        aimDir = hero.look;
+        barrier = carsRay(eye, aimDir, W.ray(eye, aimDir, 200, true));
+        hit = plan.gun ? peopleRay(eye, aimDir, barrier) : barrier;
+      } else if (lockNpc >= 0)
         at = chestOf(lockNpc);
       else if (lockCar >= 0)
         at = cars.v[lockCar].at({0, cars.v[lockCar].s().cy, 0});
-      else if (mouse) {
-        float t = W.ray(camEye + hero.look * 2.2f, hero.look, 120);
+      else if (plan.mouse) {
+        reticle = true;
+        const vec3 start = camEye + hero.look * 2.2f;
+        float t = W.ray(start, hero.look, 120);
         int c = -1;
-        t = peopleRay(camEye + hero.look * 2.2f, hero.look, carsRay(camEye + hero.look * 2.2f, hero.look, t, &c));
+        t = peopleRay(start, hero.look, carsRay(start, hero.look, t, &c));
         at = camEye + hero.look * (t + 2.2f);
-        if (dot(at - eye, hero.look) < 2) at = eye + hero.look * 20;
       } else {
         int n, c;
-        vec3 f = q ? norm(flat(hero.look)) : yawDir(hero.yaw);
+        vec3 f = plan.lock ? norm(flat(hero.look)) : yawDir(hero.yaw);
         at = eye + f * 30 - vec3{0, .1f, 0};
-        if (fire && pick(eye, f, 30, .91f, n, c))
+        if (plan.fire && pick(eye, f, 30, .91f, n, c))
           at = n >= 0 ? chestOf(n) : cars.v[c].at({0, cars.v[c].s().cy, 0});
-        else if (holdT > 0 && !q)
+        else if (plan.keep_target)
           at = aimAt;
       }
-      aimAt = at;
-      aimDir = norm(damp(aimDir, norm(at - eye), aimW < .1f ? 60 : 22, dt));
+      gridlock_ArmsSight sight{point(at), point(aimDir), fps.wall};
+      const auto origin = point(eye);
+      bloodCall<grid_arms_sight>(&plan, &sight, &origin, &keys.look, first, reticle, barrier, hit, dt);
+      aimAt = {sight.target.x, sight.target.y, sight.target.z};
+      aimDir = {sight.direction.x, sight.direction.y, sight.direction.z};
+      if (first) fps.wall = sight.wall;
     }
-    aimW = damp(aimW, aiming ? 1 : 0, aiming ? 16 : 9, dt);
-    hero.aim = aimW;
-    if (!gunOut() && aiming && lockNpc < 0 && !mouse && !q) aiming = false;
-    if (fire && free && readyToFire()) shoot();
-    bool hitK = !gunOut() && !throwing() && (in.hit[K_KICK] || in.hit[K_FIRE]), hitL = in.hit[K_HEEL];
-    if (act == A_HIT) {
-      if (hitK) queued = true;
-      if (!struck && actT > clipHit) {
-        struck = true;
-        blow();
-      }
-      if (actT > actD * .72f && queued && clip != &CL_KICK) {
-        queued = false;
-        swing(false);
-      } else if (actT > actD) {
-        go(A_MOVE, 0, .18f);
-        combo = 0;
-      }
-    } else if ((hitK || hitL) && (act == A_MOVE || (act == A_LAND && actT > .1f)) && ground) {
+    hero.aim = aimW = plan.weight;
+    if (plan.trigger && readyToFire()) shoot();
+
+    const bool attack = in.hit[K_KICK] || in.hit[K_FIRE];
+    if (act != A_HIT && !in.hit[K_HEEL] && (!attack || gunOut())) return;
+    const gridlock_ArmsContact contact{
+        act, actT, actD, clipHit, ground, queued, struck, clip == &CL_KICK,
+        gunOut(), throwing(), attack, in.hit[K_HEEL]};
+    const auto next = bloodCall<grid_arms_combo>(&contact);
+    queued = next.queued;
+    if (next.impact) {
+      struck = true;
+      blow();
+    }
+    if (next.swing) {
       queued = false;
-      swing(hitL);
+      swing(next.kick);
+    } else if (next.finish) {
+      go(A_MOVE, 0, .18f);
+      combo = 0;
     }
   }
   float clipHit = 0;
   void swing(bool leg) {
-    static const Clip *seq[] = {&CL_JAB, &CL_CROSS, &CL_HOOK};
-    static const float at[] = {.08f, .125f, .19f};
-    if (act != A_HIT) combo = 0;
-    int n, c;
-    if (lockNpc >= 0)
-      n = lockNpc;
-    else
-      pick(hero.p + vec3{0, 1.3f, 0}, yawDir(hero.yaw), 2.6f, .1f, n, c);
-    lungeV = 1.0f;
-    if (n >= 0) {
-      vec3 d = flat(life.npc[n].p - hero.p);
-      float l = len(d);
-      if (l < 3 && l > .05f) {
-        hero.yaw = atan2f(d.z, d.x);
-        lungeV = clampf((l - (leg ? 1.0f : .75f)) * 7, 0, 5);
-      }
-    }
-    if (leg) {
-      clip = &CL_KICK;
-      clipHit = .20f;
-    } else if (hero.weapon == WP_BAT) {
-      clip = &CL_BAT;
-      clipHit = .24f;
-    } else {
-      clip = seq[combo % 3];
-      clipHit = at[combo % 3];
-      combo++;
-    }
+    static const Clip *const clips[] = {&CL_JAB, &CL_CROSS, &CL_HOOK, &CL_KICK, &CL_BAT};
+    int n = lockNpc, c;
+    if (n < 0) pick(hero.p + vec3{0, 1.3f, 0}, yawDir(hero.yaw), 2.6f, .1f, n, c);
+    const vec3 d = n >= 0 ? life.npc[n].p - hero.p : vec3{};
+    const gridlock_HealthPoint offset{d.x, d.y, d.z};
+    const auto plan = bloodCall<grid_melee_swing>(&offset, hero.yaw, combo, act == A_HIT, leg, hero.weapon == WP_BAT);
+    hero.yaw = plan.yaw;
+    lungeV = plan.lunge;
+    combo = plan.combo;
+    clip = clips[plan.clip];
+    clipHit = plan.contact;
     go(A_HIT, clip->len(), .07f);
     struck = false;
-    snd.play(SX_SWING, .4f, 0, leg ? .8f : hero.weapon == WP_BAT ? .7f : 1.1f);
+    snd.play(SX_SWING, .4f, 0, plan.pitch);
   }
-  void blow() {  // the moment a fist, boot or bat arrives
-    bool bat = clip == &CL_BAT, leg = clip == &CL_KICK;
-    vec3 f = yawDir(hero.yaw), o = hero.p + vec3{0, leg ? .95f : 1.3f, 0};
-    float reach = bat ? 1.55f : leg ? 1.25f : 1.05f;
-    int bi = -1;
-    float bd = reach + .2f;
-    for (int i = 0; i < NPC_ALL; i++) {
-      auto &n = life.npc[i];
-      if (!n.on) continue;
-      vec3 d = n.p - hero.p;
-      float l = len(flat(d));
-      if (l < bd && fabsf(d.y) < 1.2f && dot(norm(flat(d)), f) > .3f) {
-        bd = l;
-        bi = i;
-      }
+  void blow() {  // A target may have moved or fallen since swing().
+    gridlock_MeleeBody people[NPC_ALL];
+    int count = 0;
+    for (int i = 0; i < NPC_ALL; ++i) {
+      const auto &n = life.npc[i];
+      if (n.on) people[count++] = {{n.p.x, n.p.y, n.p.z}, i};
     }
-    if (bi >= 0) {
-      bool down = life.npc[bi].rag >= 0;
-      vec3 at = down ? chestOf(bi) : life.npc[bi].p + vec3{0, leg ? 1.0f : 1.4f, 0};
-      float k = bat ? 5.5f : leg ? 4.4f : clip == &CL_HOOK ? 4.2f : 1.6f;
-      life.hit(bi, at, f * k + vec3{0, k * .22f, 0}, bat ? .5f : leg ? .3f : .15f);
-      gEvents.push(EV_PUNCH, at, k, bi, 0);
-      gEvents.push(EV_PED_HIT, at, k, bi, 0);
-      snd.play(SX_PUNCH, .8f, 0, bat ? .8f : 1);
-      if (bat || leg) snd.play(SX_THUD, .6f, 0, .62f);
-      gPace.hold = bat ? .045f : leg ? .035f : .018f;
-      rumble(bat || leg ? .8f : .4f, .3f, .10f);
-      shake = std::max(shake, bat || leg ? .17f : .10f);
+    const gridlock_HealthPoint position{hero.p.x, hero.p.y, hero.p.z};
+    const auto hit = bloodCall<grid_melee_blow>(&position, hero.yaw, people, count,
+                                               clip == &CL_KICK, clip == &CL_BAT, clip == &CL_HOOK);
+    if (hit.target >= 0) {
+      const int i = hit.target;
+      const vec3 at = life.npc[i].rag >= 0 ? chestOf(i) : vec3{hit.point.x, hit.point.y, hit.point.z};
+      life.hit(i, at, {hit.impulse.x, hit.impulse.y, hit.impulse.z}, hit.damage);
+      gEvents.push(EV_PUNCH, at, hit.force, i, 0);
+      gEvents.push(EV_PED_HIT, at, hit.force, i, 0);
+      snd.play(SX_PUNCH, .8f, 0, hit.pitch);
+      if (hit.thud) snd.play(SX_THUD, .6f, 0, .62f);
+      gPace.hold = hit.hold;
+      rumble(hit.rumble, .3f, .10f);
+      shake = std::max(shake, hit.shake);
       return;
     }
+    const vec3 o{hit.origin.x, hit.origin.y, hit.origin.z}, f{hit.forward.x, hit.forward.y, hit.forward.z};
     int c = -1;
-    float t = carsRay(o, f, reach, &c);
+    const float t = carsRay(o, f, hit.reach, &c);
     if (c >= 0) {
-      cars.hurt(c, o + f * t, f, bat ? .03f : .008f, 0);
-      snd.play(SX_THUD, .7f, 0, bat ? 1.2f : 1);
-      gEvents.push(EV_PUNCH, o + f * t, 1, -1, 0);
-      shake = std::max(shake, .08f);
+      const vec3 at = o + f * t;
+      cars.hurt(c, at, f, hit.damage, 0);
+      snd.play(SX_THUD, .7f, 0, hit.pitch);
+      gEvents.push(EV_PUNCH, at, 1, -1, 0);
+      shake = std::max(shake, hit.shake);
       return;
     }
-    if (W.ray(o, f, reach, true) < reach) {
+    if (W.ray(o, f, hit.reach, true) < hit.reach) {
       snd.play(SX_THUD, .4f, 0, 1.4f);
       gEvents.push(EV_PUNCH, o, .5f, -1, 0);
     }
@@ -1363,76 +1300,75 @@ struct Player {
   const Snap *lastPose=nullptr;
   mutable Skel struckPose;  // how the one the last round met stood or lay
   static float traceBody(const Skel &k,vec3 o,vec3 d,float t,Zone &part) {
-    const float reach=t;
-    float armT=1e9f; Zone armZ=MISS;
-    auto ball=[&](vec3 at,float r,Zone z) {
-      vec3 u=at-o;
-      float b=dot(u,d);
-      if(b<0 || b>=t+r) return;
-      vec3 v=u-d*b;
-      float h=r*r-dot(v,v);
-      if(h<=0)return;
-      float l=std::max(.001f,b-sqrtf(h));
-      if(z==LEFT_ARM || z==RIGHT_ARM) { if(l<armT && l<reach) armT=l,armZ=z; }
-      else if(l<t) t=l,part=z;
-    };
-    auto limb=[&](int a,int b,float r,Zone z) {
-      for(int q=0;q<6;q++) ball(lerp(k.j[a],k.j[b],q*.2f),r,z);
-    };
-    limb(J_PELVIS,J_CHEST,.164f,CORE);
-    limb(J_CHEST,J_NECK,.119f,CORE);
-    limb(J_SHL,J_SHR,.096f,CORE);
-    ball(k.j[J_HEAD],.125f,HEAD);
-    for(int q=0;q<2;q++){
-      const int a=q?J_SHR:J_SHL, l=q?J_HIPR:J_HIPL;
-      const Zone arm=q?RIGHT_ARM:LEFT_ARM,leg=q?RIGHT_LEG:LEFT_LEG;
-      limb(a,a+1,.071f,arm); limb(a+1,a+2,.055f,arm);
-      limb(l,l+1,.092f,leg); limb(l+1,l+2,.072f,leg); limb(l+2,q?J_TOER:J_TOEL,.061f,leg);
-    }
-    // An arm held in front of him does not stop a bullet: what is behind it counts.
-    if(armT<t && (t>=reach || t>armT+.9f)) t=armT,part=armZ;
-    return t;
+    static_assert(MISS == 0 && CORE == 1 && HEAD == 2 && LEFT_ARM == 3 && RIGHT_ARM == 4 && LEFT_LEG == 5 && RIGHT_LEG == 6);
+    static_assert(J_PELVIS == 0 && J_CHEST == 1 && J_NECK == 2 && J_HEAD == 3 && J_SHL == 5 && J_SHR == 8);
+    static_assert(J_HIPL == 11 && J_HIPR == 14 && J_TOEL == 17 && J_TOER == 18 && J_N == 23);
+    const auto pose = __builtin_bit_cast(gridlock_PedSkeleton, k);
+    const gridlock_DynamicsVec origin{o.x, o.y, o.z}, direction{d.x, d.y, d.z};
+    const auto hit = bloodCall<grid_trace_body>(&pose, &origin, &direction, t);
+    if (hit.zone != MISS) part = static_cast<Zone>(hit.zone);
+    return hit.distance;
   }
   float traceNpc(int i,vec3 o,vec3 d,float limit,Zone &zone) const {
-    auto &n=life.npc[i];
-    if(auto *r=bodyOf(i)){
-      auto k=r->skel(n.look,i<NPC_N?n.hp:police.a[i-NPC_N].hp);
-      const float at_ = traceBody(k,o,d,limit,zone);
-      if (at_ < limit) struckPose = k;
-      return at_;
+    const auto person = tracePerson(i);
+    return tracePeople(&person, 1, o, d, limit, zone, false);
+  }
+  float peopleRay(vec3 o, vec3 d, float t) const {
+    gridlock_TracePerson people[NPC_ALL];
+    int count = 0;
+    for (int i = 0; i < NPC_ALL; ++i)
+      if (life.npc[i].on) people[count++] = tracePerson(i);
+    Zone zone = MISS;
+    return tracePeople(people, count, o, d, t, zone, true);
+  }
+  static gridlock_HealthPoint tracePoint(vec3 p) { return {p.x, p.y, p.z}; }
+  gridlock_TracePerson tracePerson(int i) const {
+    const auto &n = life.npc[i];
+    gridlock_TracePerson row{tracePoint(n.p), {}, i, n.id, -1, bodyOf(i) != nullptr,
+                             n.rag >= 0, false, i >= NPC_N};
+    if (!row.live && lastPose) {
+      const auto &s = lastPose->npc[i];
+      row.previous = tracePoint(s.p);
+      row.previous_id = s.id;
+      row.previous_rag = s.pose == PK_RAGDOLL;
     }
-    vec3 e=n.p+vec3{0,.92f,0}-o;
-    float along=clampf(dot(e,d),0.f,limit);
-    if(dot(e-d*along,e-d*along)>2.56f) return limit;
-    if(lastPose) {
-      const auto &s=lastPose->npc[i];
-      if(s.id>=0 && s.pose!=PK_RAGDOLL && len(s.p-n.p)<.22f && (i>=NPC_N || n.id==s.id)){
-        Skel k=personSkel(s,n.look,*lastPose);
-        const float at_ = traceBody(k,o,d,limit,zone);
-        if (at_ < limit) struckPose = k;
-        return at_;
+    return row;
+  }
+  float tracePeople(const gridlock_TracePerson *people, int count, vec3 o, vec3 d, float limit,
+                    Zone &zone, bool closest) const {
+    gridlock_TraceQuery query{tracePoint(o), tracePoint(d), limit, limit, 0};
+    while (query.cursor < static_cast<uint64_t>(count)) {
+      const int i = bloodCall<grid_trace_people>(&query, people, count);
+      if (i < 0) break;
+      const auto &n = life.npc[i];
+      auto *r = bodyOf(i);
+      const Skel k = r ? r->skel(n.look, i < NPC_N ? n.hp : police.a[i - NPC_N].hp)
+                       : personSkel(lastPose->npc[i], n.look, *lastPose);
+      if (closest) zone = MISS;
+      query.distance = traceBody(k, o, d, query.limit, zone);
+      if (query.distance < query.limit) {
+        struckPose = k;
+        query.limit = query.distance;
       }
     }
-    return personRay(o,d,n.p,n.rag>=0?.45f:1.8f); // no pose yet on spawn
-  }
-  float peopleRay(vec3 o, vec3 d, float t) const {  // how far to the first person in the way, or t
-    for (int i = 0; i < NPC_ALL; i++)
-      if (Zone z = MISS; life.npc[i].on) t = std::min(t, traceNpc(i, o, d, t, z));
-    return t;
+    return closest ? query.limit : query.distance;
   }
   static float personRay(vec3 o, vec3 d, vec3 p, float h) {
-      float a = d.x * d.x + d.z * d.z, x = o.x - p.x, z = o.z - p.z, b = x * d.x + z * d.z, q = b * b - a * (x * x + z * z - .27f * .27f);
-      if (a < 1e-6f || q < 0) return 1e9f;
-      float s = (-b - sqrtf(q)) / a, y = o.y + d.y * s;
-      return s > 0 && y > p.y && y < p.y + h ? s : 1e9f;
+    const auto origin = tracePoint(o), direction = tracePoint(d), position = tracePoint(p);
+    return bloodCall<grid_person_ray>(&origin, &direction, &position, h);
   }
+
   bool readyToFire() {
-    if (fps.reloadT > 0 && fireT <= 0 && hero.weapon == WP_SHOTGUN && fps.mag[WP_SHOTGUN] > 0 && !fps.stopLoading()) fireT = .55f;
-    if (fireT > 0 || fps.reloadT > 0) return false;
-    if (fps.mag[hero.weapon] > 0) return true;
-    if (!fps.reload()) fireT = .35f;
-    snd.play(SX_CLICK, .5f);
-    return false;
+    const int w = hero.weapon;
+    gridlock_Trigger state{fireT, fps.reloadT, fps.reloadD, fps.dry};
+    const bool ready = bloodCall<grid_trigger>(&state, w, hero.ammo[w], fps.mag[w]);
+    fireT = state.cooldown;
+    fps.reloadT = state.loading;
+    fps.reloadD = state.duration;
+    fps.dry = state.dry;
+    if (state.rack) fps.rack(false);
+    if (state.click) snd.play(SX_CLICK, .5f);
+    return ready;
   }
   vec3 carView{1,0,0};
   bool carLeft = true;
@@ -1458,33 +1394,27 @@ struct Player {
     if (in.hit[K_5]) fps.refill();
     const bool can = !hero.dead && !hero.busted && !c.wrecked && c.up().y>.65f;
     if (c.s().cls == VC_CAR) grenadeArm(in,dt,can,&c);
-    const bool want = in.down[K_AIM] && !lookBack && can && !throwing();
-    if (want && (!gunOut() || hero.weapon > WP_SMG)) {
-      if (hero.has[WP_PISTOL] || hero.has[WP_SMG]) {
-        hero.weapon = hero.has[WP_PISTOL] ? WP_PISTOL : WP_SMG;
-        fps.reloadT = 0;
-      }
-    }
-    aiming = want && gunOut() && hero.weapon <= WP_SMG;
+    const vec3 d = carView;
+    gridlock_CarAimInput state{
+        hero.weapon, aimW, dot(c.right(),d), can, in.down[K_AIM], lookBack, throwing(),
+        hero.has[WP_PISTOL], hero.has[WP_SMG], driverSide(c.kind) < 0, carLeft,
+        in.hit[K_RESET], in.hit[K_FIRE], in.down[K_FIRE]};
+    gridlock_Trigger trigger{fireT, fps.reloadT, fps.reloadD, fps.dry};
+    const auto plan = bloodCall<grid_car_aim>(&state, &trigger, hero.ammo, WP_N, fps.mag, WP_N, dt);
+    hero.weapon = plan.weapon;
+    fireT = trigger.cooldown;
+    fps.reloadT = trigger.loading;
+    fps.reloadD = trigger.duration;
+    fps.dry = trigger.dry;
+    aiming = plan.aiming;
     lockCar = lockNpc = -1;
-    if (!aiming) {
-      aimW = damp(aimW,0,14,dt);
-      return;
-    }
-    const vec3 d=carView;
-    // Retract before changing hands. Two thresholds avoid toggling on small stick noise.
-    const float across = dot(c.right(),d);
-    const bool left = driverSide(c.kind) < 0 ? across < (carLeft ? .53f : .34f) : across < (carLeft ? -.34f : -.53f);
-    if (in.hit[K_RESET]) fps.reload();
-    const bool fire = (hero.weapon == WP_SMG ? in.down[K_FIRE] : in.hit[K_FIRE]) && readyToFire();
-    if (left != carLeft && aimW > .18f && !fire) {
-      aimW = damp(aimW,0,20,dt);
-      return;
-    }
-    carLeft = left;
-    aimW = damp(aimW,1,14,dt);
+    if (trigger.rack) fps.rack(false);
+    if (trigger.click) snd.play(SX_CLICK, .5f);
+    carLeft = plan.left;
+    aimW = plan.weight;
+    if (!plan.track) return;
     aimDir = d;
-    if (!fire) return;
+    if (!plan.fire) return;
     // Find the visible point under the reticle, then trace a second time from the car.
     // Only the occupied car is excluded. A barrier below the camera can still stop the shot.
     float t=carsRay(camEye,d,W.ray(camEye,d,W.sight(camEye,d,100,true),true),nullptr,c.id);
@@ -1495,8 +1425,7 @@ struct Player {
     for (int i=0;i<3;i++) {
       const Skel k=drivePose(c,aimDir,1,0);
       m=xform(aimedGrip(k,carLeft,aimDir),barrel(hero.weapon));
-      if (dot(aimAt-m,d)<.10f) return;
-      aimDir=norm(aimAt-m);
+      if (!correctWindowAim(m, d)) return;
     }
     // A long barrel must not skip through a wall between shoulder and muzzle.
     const vec3 a=c.at(c.s().seat + vec3{0,.50f,0}), ray=norm(m-a);
@@ -1508,100 +1437,119 @@ struct Player {
     shoot(&m);
   }
   void grenadeArm(const Input &in, float dt, bool can, const Vehicle *c = nullptr) {
-    if (tossed && can && in.hit[K_THROW] && throwT > THROW + .10f) {
-      if (hero.nades > 0) {
-        throwT = 0, tossed = false;
-        hero.nades--;
-        fps.reloadT = 0;
-        snd.play(SX_CLICK, .5f, 0, 1.5f);  // the pin
-        if (c) {
-          carLeft = driverSide(c->kind) < 0;
-          tearOff(cars.v[c->id], carLeft ? VP_GLASS_L : VP_GLASS_RT, c->right() * (carLeft ? -3.f : 3.f));
-        }
-      } else
-        snd.play(SX_CLICK, .5f), throwT = THROW;  // empty pockets, shown in the corner
-    }
-    const float was = throwT;
-    throwT = std::min(9.f, throwT + dt);
-    if (tossed || was >= LET_GO || throwT < LET_GO) return;
-    tossed = true;
-    vec3 p, v;
+    static_assert(THROW == .66f && LET_GO == .30f && FUSE == 2.4f);
+    if (tossed && throwT == 9.f && !in.hit[K_THROW] && dt >= 0) return;
+    gridlock_ThrowState arm{throwT, hero.nades, tossed};
+    bloodCall<grid_throw_step>(&arm, can, in.hit[K_THROW], dt);
+    throwT = arm.time;
+    tossed = arm.tossed;
+    hero.nades = arm.stock;
+    if (arm.pin) {
+      fps.reloadT = 0;
+      snd.play(SX_CLICK, .5f, 0, 1.5f);
+      if (c) {
+        carLeft = driverSide(c->kind) < 0;
+        tearOff(cars.v[c->id], carLeft ? VP_GLASS_L : VP_GLASS_RT, c->right() * (carLeft ? -3.f : 3.f));
+      }
+    } else if (arm.empty) snd.play(SX_CLICK, .5f);
+    if (!arm.release) return;
+    gridlock_ThrowOrigin origin{};
     if (c) {
-      // Out of his own window; across the car it goes over the roof. What he throws keeps the speed of the car.
-      const float side = carLeft ? -1.f : 1.f;
-      const vec3 out = c->right() * side, d = norm(flat(carView) + out * 1e-3f), s = c->s().seat;
-      const float o = dot(d, out);
-      p = c->at({s.x + .10f, s.y + (o < -.2f ? 1.30f : .64f), side * (c->s().half.z + .20f)});
-      v = c->v + d * 12.5f + vec3{0, 4.4f + clampf(carView.y, -.3f, .6f) * 7, 0} + out * (o < -.2f ? 0 : std::max(0.f, 1.5f - 12.5f * o));
+      origin.vehicle = true;
+      origin.left = carLeft;
+      origin.view = flightPoint(carView);
+      origin.velocity = flightPoint(c->v);
+      origin.right = flightPoint(c->right());
+      origin.seat = flightPoint(c->s().seat);
+      origin.width = c->s().half.z;
     } else {
-      const vec3 d = hero.look, eye = (fps.active() ? base() + fps.rel : hero.p + vec3{0, 1.55f, 0});
-      const vec3 rt = norm(cross(d, vec3{0, 1, 0}));
-      p = eye + d * .42f - rt * .12f;
-      if (const vec3 e = norm(p - eye); carsRay(eye, e, W.ray(eye, e, .6f, true)) < .55f) p = eye;
-      v = d * 15.5f + vec3{0, 3.1f, 0} + hero.v * .7f;
+      origin.eye = flightPoint(fps.active() ? base() + fps.rel : hero.p + vec3{0, 1.55f, 0});
+      origin.view = flightPoint(hero.look);
+      origin.velocity = flightPoint(hero.v);
+    }
+    const auto launch = bloodCall<grid_throw_launch>(&origin);
+    vec3 p = flightVec(launch.position);
+    if (c) p = c->at(p);
+    else {
+      const vec3 eye = flightVec(origin.eye), e = flightVec(launch.sight);
+      if (carsRay(eye, e, W.ray(eye, e, .6f, true)) < .55f) p = eye;
     }
     for (auto &n : nades)
       if (!n.on) {
         n = Nade();
-        n.on = true, n.p = p, n.v = v, n.car = c ? c->id : -1;
-        if (c) n.t = .9f;  // at speed whoever follows would be past it: the fuse is already burning when he lets go
+        n.on = true;
+        n.p = p;
+        n.v = flightVec(launch.velocity);
+        n.t = launch.elapsed;
+        n.car = c ? c->id : -1;
         break;
       }
     snd.play(SX_SWING, .5f, 0, .9f);
     rumble(.15f, .5f, .07f);
   }
+  static gridlock_HealthPoint flightPoint(vec3 v) { return {v.x, v.y, v.z}; }
+  static vec3 flightVec(gridlock_HealthPoint v) { return {v.x, v.y, v.z}; }
   void stepNades(float dt) {
     for (auto &n : nades) {
       if (!n.on) continue;
-      n.t += dt;
-      if (n.t >= FUSE) {
+      gridlock_Projectile s{flightPoint(n.p), flightPoint(n.v), n.t, n.spin, n.bounced, n.car, n.wet};
+      const auto path = bloodCall<grid_projectile_flight>(&s, false, dt);
+      n.t = s.elapsed;
+      if (path.expired) {
         n.on = false;
         if (n.wet) fx.splash(n.p, 2.4f);
-        detonate(n.p + vec3{0, .10f, 0}, .74f);
+        detonate(flightVec(path.destination), .74f);
         continue;
       }
-      n.v.y -= 9.81f * dt * (n.wet ? .2f : 1.f);
-      if (n.wet) n.v *= expf(-3 * dt);
-      const float L = len(n.v) * dt;
-      n.spin += dt * std::min(16.f, len(n.v) * 1.7f);
-      auto knock = [&](vec3 nn, float keep, float slow, float hard) {
-        const float in_ = dot(n.v, nn);
-        n.v = (n.v - nn * in_) * slow - nn * (in_ * keep);
-        if (hard > 1.1f) noiseAt(SX_CASING, n.p, std::min(.8f, .12f * hard), .52f), noiseAt(SX_THUD, n.p, std::min(.3f, .04f * hard), 1.9f);
-        if (n.bounced++) return;
-        for (int i = 0; i < NPC_N; i++)  // whoever sees it land runs
-          if (life.npc[i].on && len(life.npc[i].p - n.p) < 9 && r.chance(.75f)) life.flee(i, n.p, 6);
+      n.spin = s.spin;
+      auto report = [&](const gridlock_BounceCue &cue) {
+        if (cue.casing > 0) {
+          noiseAt(SX_CASING, n.p, cue.casing, .52f);
+          noiseAt(SX_THUD, n.p, cue.thud, 1.9f);
+        }
+        if (cue.first)
+          for (int i = 0; i < NPC_N; ++i)
+            if (life.npc[i].on && len(life.npc[i].p - n.p) < 9 && r.chance(.75f)) life.flee(i, n.p, 6);
       };
-      if (L > 1e-4f) {
-        const vec3 d = n.v / len(n.v);
+      if (path.trace) {
+        const vec3 d = flightVec(path.direction);
         int sol = -1, car = -1;
-        const float wall = W.ray(n.p, d, L + .05f, true, &sol);
-        const float t = carsRay(n.p, d, wall, &car, n.t < 1.25f ? n.car : -1);
-        if (car >= 0 && t < L + .05f) {
-          const Vehicle &c = cars.v[car];
-          const vec3 nn = norm(n.p - c.at({0, c.s().cy, 0}) - d * .5f);
-          n.v -= c.v;
-          knock(nn, .28f, .6f, -dot(n.v, nn));
-          n.v += c.v;
-        } else if (wall < L + .05f && len(n.v) > 4 && blockPane(sol, n.p + d * wall, n.v)) {
-          n.p += d * (wall + Hamlet::T + .06f), n.v *= .72f;  // through the pane
-        } else if (wall < L + .05f) {
-          const vec3 nn = face_(n.p, d, wall);
-          n.p += d * std::max(0.f, wall - .05f);
-          knock(nn, .22f, .60f, -dot(n.v, nn));
-        } else
-          n.p += n.v * dt;
+        const float wall = W.ray(n.p, d, path.reach, true, &sol);
+        const float t = carsRay(n.p, d, wall, &car, path.skip);
+        const bool vehicle = car >= 0 && t < path.reach;
+        if (vehicle || wall < path.reach) {
+          gridlock_GrenadeContact contact{};
+          contact.direction = path.direction;
+          contact.distance = wall;
+          contact.vehicle = vehicle;
+          if (vehicle) {
+            const Vehicle &c = cars.v[car];
+            contact.centre = flightPoint(c.at({0, c.s().cy, 0}));
+            contact.speed = flightPoint(c.v);
+          } else {
+            contact.pane = path.glass && blockPane(sol, n.p + d * wall, flightVec(s.velocity));
+            if (contact.pane) contact.thickness = Hamlet::T;
+            else contact.normal = flightPoint(face_(n.p, d, wall));
+          }
+          const auto cue = bloodCall<grid_grenade_contact>(&s, &contact);
+          n.p = flightVec(s.position);
+          report(cue);
+        } else {
+          s.position = path.destination;
+          n.p = flightVec(path.destination);
+        }
       }
       const float w = waterY(n.p.x, n.p.z);
-      if (!n.wet && n.p.y < w && terrainY(n.p.x, n.p.z) < w - .2f) n.wet = true, fx.splash(n.p, .35f, n.v), n.v *= .25f;
+      const bool entering = !n.wet && n.p.y < w && terrainY(n.p.x, n.p.z) < w - .2f;
+      if (entering) fx.splash(n.p, .35f, flightVec(s.velocity));
       const Ground g = W.ground(n.p.x, n.p.z, n.p.y + .30f);
-      if (n.p.y < g.y + .035f && n.v.y < .05f) {
-        n.p.y = g.y + .035f;
-        if (n.v.y < -.7f)
-          knock(g.n, .32f, .74f, -n.v.y);
-        else
-          n.v = projPlane(n.v, g.n) * expf(-2.6f * dt);
-      }
+      const auto normal = flightPoint(g.n);
+      const auto cue = bloodCall<grid_grenade_ground>(&s, g.y, &normal, entering, dt);
+      n.p = flightVec(s.position);
+      n.v = flightVec(s.velocity);
+      n.bounced = s.bounces;
+      n.wet = s.wet;
+      report(cue);
     }
   }
   static void nadeMesh(MB &b, const mat4 &X) {  // upright, its middle at the origin
@@ -1710,30 +1658,30 @@ struct Player {
   void stepRockets(float dt) {
     for (auto &rk : rockets) {
       if (!rk.on) continue;
-      rk.t += dt;
       if (!rk.shell) war.guide(rk.p, rk.v, dt);
-      rk.v.y -= 3.0f * dt;
-      const float stepL = len(rk.v) * dt;
-      const vec3 d = rk.v / std::max(1e-4f, len(rk.v));
-      float hitT = W.ray(rk.p, d, stepL + .15f, true);
+      gridlock_Projectile s{flightPoint(rk.p), flightPoint(rk.v), rk.t, 0, 0, crafts.mine, false};
+      const auto path = bloodCall<grid_projectile_flight>(&s, true, dt);
+      rk.t = s.elapsed;
+      rk.v = flightVec(s.velocity);
+      const vec3 d = flightVec(path.direction);
+      float hitT = W.ray(rk.p, d, path.reach, true);
       hitT = std::min(hitT, carsRay(rk.p, d, hitT));
       int boat;
-      hitT = crafts.ray(rk.p, d, hitT, &boat, rk.t < .3f ? crafts.mine : -1);
+      hitT = crafts.ray(rk.p, d, hitT, &boat, path.skip);
       hitT = war.ray(rk.p, d, hitT, &boat);
-      for (int i = 0; i < NPC_ALL; i++) {
+      for (int i = 0; i < NPC_ALL; ++i) {
         if (!life.npc[i].on) continue;
         Zone z = MISS;
-        const float s = traceNpc(i, rk.p, d, hitT, z);
-        if (s < hitT) hitT = s;
+        const float distance = traceNpc(i, rk.p, d, hitT, z);
+        if (distance < hitT) hitT = distance;
       }
-      const vec3 nextP = rk.p + rk.v * dt;
+      const vec3 nextP = flightVec(path.destination);
       const float floorY = std::max(terrainY(nextP.x, nextP.z), waterY(nextP.x, nextP.z));
-      const bool hitFloor = nextP.y <= floorY + .06f;
-      const bool chop = police.heli.on && !police.heli.down && len(police.heli.p + vec3{0, 1.4f, 0} - rk.p) < 3.2f;
-      if (hitT <= stepL + .05f || hitFloor || chop || war.near(rk.p) || rk.t > 5.5f) {
-        const vec3 at = hitFloor && hitT > stepL + .05f ? vec3{nextP.x, floorY + .08f, nextP.z} : rk.p + d * std::max(0.f, std::min(hitT, stepL) - .06f);
+      const auto heli = flightPoint(police.heli.p);
+      const auto impact = bloodCall<grid_rocket_impact>(&s, &path, hitT, floorY, &heli, police.heli.on && !police.heli.down);
+      if (impact.hit || war.near(rk.p) || impact.expired) {
         rk.on = false;
-        detonate(at);
+        detonate(flightVec(impact.position));
         continue;
       }
       rk.p = nextP;
@@ -1745,27 +1693,36 @@ struct Player {
     const bool smg = hero.weapon == WP_SMG;
     const bool mg = hero.weapon == WP_MG;
     const bool rpg = hero.weapon == WP_RPG;
-    hero.ammo[hero.weapon]--;
-    fps.mag[hero.weapon]--;
+
     const bool rifle = hero.weapon == WP_RIFLE;
     const bool shot = hero.weapon == WP_SHOTGUN;
-    fireT = rpg ? 1.05f : shot ? .82f : rifle ? .96f : mg ? .095f : smg ? .075f : .16f;
-    holdT = 1.1f;
-    kick = 1;
-    flashT = .045f;
+    const auto discharge = bloodCall<grid_discharge>(hero.weapon, hero.ammo[hero.weapon], fps.mag[hero.weapon]);
+    hero.ammo[hero.weapon] = discharge.total;
+    fps.mag[hero.weapon] = discharge.loaded;
+    fireT = discharge.cooldown;
+    holdT = discharge.hold;
+    kick = discharge.kick;
+    flashT = discharge.flash;
     const bool first = fps.active();
-    vec3 m = window ? *window : muzzle(), d = norm(aimAt - m);
-    if (first) {  // from the barrel that is seen to what the middle of the picture shows. With the barrel in a wall or a car it starts at the eye and hits just that
-      const vec3 e = base() + fps.rel, q = fps.muzzle - e;
-      const float l = len(q);
-      const bool in_ = l > 1.5f || l < .05f || carsRay(e, q / l, W.ray(e, q / l, l + .05f, true)) < l + .04f || len(aimAt - e) < l + .3f;
-      m = in_ || (rifle && aimW>.75f) ? e : fps.muzzle;
-      d = norm(aimAt - m);
+    const vec3 eye = first ? base() + fps.rel : vec3{};
+    const vec3 barrel = first ? fps.muzzle : window ? vec3{} : muzzle();
+    float length = 0, clearance = 0;
+    if (first) {
+      const vec3 q = barrel - eye;
+      length = len(q);
+      if (length >= .05f && length <= 1.5f) {
+        const vec3 ray = q / length;
+        clearance = carsRay(eye, ray, W.ray(eye, ray, length + .05f, true));
+      }
     }
-    if (dot(d, aimDir) < .5f) d = aimDir;
-    float sp = first ? fps.spread(smg, len(hv), ground, sneaking, aimW) : (smg || mg ? .022f : .007f) * (len(hv) > 1 ? 1.8f : 1);
-    if (window) sp = (smg ? .014f : .004f) * (1 + sat(len(hero.v)/30));
-    if (!shot) d = norm(d + r.dir() * sp);
+    const gridlock_ShotFrame frame{
+        walkPoint(barrel), walkPoint(eye), walkPoint(window ? *window : vec3{}),
+        walkPoint(aimAt), walkPoint(aimDir), walkPoint(hv), walkPoint(hero.v),
+        length, clearance, aimW, fps.bloom, hero.weapon, first, window != nullptr, ground, sneaking};
+    gridlock_Rng random{r.s};
+    const auto path = bloodCall<grid_shot_path>(&frame, &random);
+    r.s = random.s;
+    const vec3 m = walkVec(path.origin), d = walkVec(path.direction);
     if (rpg) {
       snd.play(SX_BOOM, .85f, 0, 1.55f);
       fx.burst(m - d * .85f, -d * 5.f, 10, 1.4f, {.72f, .70f, .66f}, .45f, .24f, Fx::VAPOUR, -.25f, .9f);  // backblast
@@ -1794,7 +1751,7 @@ struct Player {
     if (rpg) {
       for (auto &rk : rockets)
         if (!rk.on) {
-          rk = {true, m + d * .45f, d * 48.f, 0.f};
+          rk = {true, walkVec(path.launch), walkVec(path.velocity), 0.f};
           break;
         }
       return;
@@ -1802,17 +1759,16 @@ struct Player {
     if (shot) {  // nine pellets, evenly over the cone
       pellet = 1;
       nPeppered = 0;
-      if (!first) sp = .030f;
-      const vec3 a = norm(cross(d, fabsf(d.y) < .9f ? vec3{0, 1, 0} : vec3{1, 0, 0})), b = cross(a, d);
       const float turn = r.r(0, TAU);
       for (int i = 0; i < 9; i++, pellet++) {
-        const float g = turn + i * 2.39996f, q = sp * sqrtf((i + r.f()) / 9);
-        bullet(m, norm(d + a * (cosf(g) * q) + b * (sinf(g) * q)), 60, .17f, 0, -1);
+        const auto ray = bloodCall<grid_pellet_direction>(&path.direction, &path.cone_side, &path.cone_up,
+                                                         path.cone_width, turn, i, r.f());
+        bullet(m, walkVec(ray), path.reach, path.damage, 0, -1);
       }
       pellet = 0;
       return;
     }
-    bullet(m, d, rifle ? 200 : mg ? 130 : 90, rifle ? .60f : mg ? .34f : smg ? .22f : .35f, 0, -1, rifle || mg);
+    bullet(m, d, path.reach, path.damage, 0, -1, path.pierces);
   }
 
   // What a bullet of his finds on a car besides sheet metal: a tyre, or the tank behind the back wheels, which does not take many.
@@ -1863,12 +1819,14 @@ struct Player {
   void bleedInCars(float dt) {
     for (Vehicle &c : cars.v) {
       if (!c.on || c.bleed <= 0 || c.driver <= 0) continue;
-      const float was = c.blood;
-      c.blood -= c.bleed * dt;
-      const vec3 at_ = c.at(c.s().seat + vec3{0, .75f, 0});
-      if ((int)(was * 14) != (int)(c.blood * 14) && c.blood > .35f) noiseAt(c.blood > .6f ? SX_MOAN : SX_DYING, at_, .6f * c.blood, voiceOf(crewOf(c), c.gen));
-      if (c.blood > .33f) continue;
-      if (c.shotAt > gTime - 180) gBledOut++;
+      const auto loss = bloodCall<grid_driver_loss>(c.blood, c.bleed, dt, c.shotAt, gTime);
+      c.blood = loss.level;
+      if (loss.volume > 0) {
+        const vec3 at_ = c.at(c.s().seat + vec3{0, .75f, 0});
+        noiseAt(loss.critical ? SX_DYING : SX_MOAN, at_, loss.volume, voiceOf(crewOf(c), c.gen));
+      }
+      if (!loss.collapsed) continue;
+      if (loss.confirm) gBledOut++;
       slay(c, c.fwd());  // he loses consciousness over the wheel, and does not wake again
     }
   }
@@ -2021,7 +1979,7 @@ struct Player {
     if (by==DR_PLAYER) for (auto &actor:police.a) actor.nearMiss(o,d,t);
     vec3 at = o + d * t;
     float L = std::max(1.f, t);
-    if (pellet) dmg *= lerp(1.f, .22f, smooth(9, 38, t));
+    if (pellet) dmg = bloodCall<grid_pellet_damage>(dmg, t);
     fx.add(o + d * .6f, d * 260, std::min(L / 260, .3f), .0045f, .003f, {8, 6, 3}, .9f, Fx::SPARK, 0);
     if (me) return t;
     if (iron >= 0) return war.shot(iron, at, d, dmg, by == DR_PLAYER), t;
@@ -2038,32 +1996,30 @@ struct Player {
     if (npc >= 0) {
       const bool down=bodyOf(npc)!=nullptr;
       auto &target = life.npc[npc];
-      // The cylinder surface overestimates lateral offset. Use the closest point on the shot line.
-      vec3 f = yawDir(npc < NPC_N ? target.yaw : police.a[npc-NPC_N].yaw);
-      const vec3 ray = norm(flat(d)), offset = at-target.p;
-      float side = dot(offset - ray*dot(offset,ray), vec3{-f.z,0,f.x});
-      float h = offset.y;
-      bool leg=part==LEFT_LEG || part==RIGHT_LEG || (part==MISS && h<.87f);
-      bool arm=part==LEFT_ARM || part==RIGHT_ARM || (part==MISS && h>=.87f && h<1.47f && fabsf(side)>.176f);
-      if(part!=MISS) side=(part==LEFT_LEG || part==LEFT_ARM)?-1.f:1.f;
-      if (leg || arm) {
-        if (npc < NPC_N) {
-          if (leg) target.legSide = side < 0 ? -1 : 1, target.limp = 24;
-          else target.armSide = side < 0 ? -1 : 1, target.guarding = 60;
-        } else if (leg) police.a[npc-NPC_N].limpT = 18;
+      const bool civilian = npc < NPC_N;
+      const vec3 offset = at - target.p;
+      float projected = 0;
+      if (part == MISS) {
+        const vec3 f = yawDir(civilian ? target.yaw : police.a[npc-NPC_N].yaw);
+        const vec3 ray = norm(flat(d));
+        projected = dot(offset - ray * dot(offset,ray), vec3{-f.z,0,f.x});
       }
-      const bool head = part == HEAD || (part == MISS && !down && h > 1.47f);
-      if (npc < NPC_N && !leg && !arm && !head) target.armSide = 0, target.guarding = 60;  // whoever stays on his feet presses his hands on it
-      if (by == DR_PLAYER) {
-        fps.hit(head, false);
+      const auto pose = bloodCall<grid_reaction_pose>(part, offset.y, projected, down, civilian);
+      const int zone = pose.zone, side = pose.side;
+      const bool leg = zone == LEFT_LEG || zone == RIGHT_LEG;
+      const bool arm = zone == LEFT_ARM || zone == RIGHT_ARM;
+      const bool head = zone == HEAD;
+      if (pose.limp > 0) {
+        if (civilian) target.legSide = side, target.limp = pose.limp;
+        else police.a[npc-NPC_N].limpT = pose.limp;
       }
+      if (pose.guard > 0) target.armSide = side, target.guarding = pose.guard;
       // What it does to him depends on where, with what, and what is left of him.
       const float energy = calibre(dmg, pierces, pellet);
       const Look &build = npc < NPC_N ? target.look : police.a[npc - NPC_N].look;
       float &blood = npc < NPC_N ? target.blood : police.a[npc - NPC_N].blood, &bleeds = npc < NPC_N ? target.bleed : police.a[npc - NPC_N].bleed;
       const float left = npc < NPC_N ? target.hp : police.a[npc - NPC_N].hp;
       if (part == MISS) struckPose = walkSkel(target.p, npc < NPC_N ? target.yaw : police.a[npc - NPC_N].yaw, 0, 0, 0, 0, false, build, target.id);
-      const int zone = part != MISS ? part : head ? HEAD : arm ? (side < 0 ? LEFT_ARM : RIGHT_ARM) : leg ? (side < 0 ? LEFT_LEG : RIGHT_LEG) : CORE;
       Hurt w = woundOf(struckPose, zone, at, d, energy, build, left, blood, r.f(), r.f());
       if (npc >= NPC_N && police.a[npc - NPC_N].role == AR_SWAT && zone == CORE && energy < 2) w.bleed = 0, w.shock *= .5f, w.dead = w.down = false;  // the vest holds
       dmg = w.dead ? left + 1 : std::min(w.shock, std::max(0.f, left - (arm || leg ? .2f : .06f)));  // shock alone kills nobody
@@ -2071,13 +2027,12 @@ struct Player {
       Ragdoll::cue = HARM[w.region].manner, Ragdoll::cueJ = w.joint;
       Ragdoll::cueBone = w.all & (1ull << RG_PELVIS | 1ull << RG_HIP | 1ull << RG_THIGH_BONE | 1ull << RG_KNEE | 1ull << RG_SHIN_BONE | 1ull << RG_ANKLE);
       const bool lead = firstOf(npc);
-      const float shotPush = pellet && lead ? smooth(8.5f, 1.5f, t) : 0.f;
-      vec3 dv = d * (down ? 1.35f : 2.35f + energy * 1.2f) + vec3{0, down ? 0.f : -.32f, 0};
-      if (leg || arm) dv *= .40f;
-      const float fall = npc < NPC_N ? 2.4f : police.a[npc - NPC_N].role == AR_SWAT ? 6.1f : 3.5f;
-      if (!down && !pellet) dv = norm(dv) * (w.down || w.dead ? std::max(fall, len(dv)) : std::min(2.1f, len(dv)));  // some stay on their feet at first
-      if (!down && pellet && w.down) dv = norm(dv) * std::max(fall, len(dv));
-      if (pellet) dv = shotPush > 0.f ? (d * lerp(1.2f, 2.85f, shotPush) + vec3{0, .18f * shotPush, 0}) : dv * .22f;
+      const gridlock_ShotContact contact{
+          walkPoint(d), energy, t, zone, civilian, !civilian && police.a[npc-NPC_N].role == AR_SWAT,
+          down, bool(w.down), bool(w.dead), pellet != 0, lead};
+      const auto response = bloodCall<grid_shot_response>(&contact);
+      const vec3 dv = walkVec(response.velocity);
+      const float shotPush = response.push;
       const float bleedAdd = w.dead ? 0.f : w.bleed;
       if (npc >= NPC_N) bleeds = std::min(.30f, bleeds + bleedAdd);
       auto lives=[&]{ return (npc<NPC_N ? target.hp>0 : !police.a[npc-NPC_N].out); };
@@ -2104,12 +2059,10 @@ struct Player {
       if (lead) gEvents.push(EV_PED_HIT, at, 6, npc, by);
       if (headshot && lead) by == DR_PLAYER ? fps.sound(SX_BONE, at, .6f, r.r(.94f, 1.06f), t) : noiseAt(SX_BONE, at, .5f, 1);
       if (by == DR_PLAYER) {
-        if (was && !lives()) {
-          fps.hit(fps.head, true);
-          if (gPace.film && fps.active() && ((pierces && headshot) || lastOfThem(npc))) gPace.slow = .45f;
-        }
-        if (lead)
-        fps.sound(SX_IMPACT, at, down ? .42f : .73f, .92f + .12f * fabsf(sinf(gTime * 33)), t);
+        const bool killed = was && !lives();
+        if (was) fps.hit(head, killed);
+        if (killed && gPace.film && fps.active() && ((pierces && headshot) || lastOfThem(npc))) gPace.slow = .45f;
+        if (lead) fps.sound(SX_IMPACT, at, down ? .42f : .73f, .92f + .12f * fabsf(sinf(gTime * 33)), t);
       } else
         noiseAt(SX_IMPACT,at,down?.42f:.73f,.92f+.12f*fabsf(sinf(gTime*33)));
     } else if (crew >= 0) {
@@ -2118,21 +2071,22 @@ struct Player {
       if (shell) cars.hurt(crew, o + d * u, d, dmg * .05f, by);
       const float energy = calibre(dmg, pierces, pellet) * lerp(.55f, 1.f, through);
       Hurt w = woundOf(shell ? driverSkel(carSnap(v)) : riderSkel(bikeSnap(v), crewOf(v), 0), part == MISS ? CORE : part, at, d, energy, crewOf(v), v.crew, v.blood, r.f(), r.f());
+      gridlock_DriverImpact reaction{};
       if (!dead) {
-        v.crew = w.dead ? 0 : std::max(.06f, v.crew - w.shock), v.bleed = std::min(.30f, v.bleed + w.bleed), v.wound = (int8_t)w.joint;
-        if (by == DR_PLAYER) v.shotAt = gTime;
-        if (w.down && v.mode == VM_RAIL) v.mode = VM_SIM;  // he loses control of it
+        reaction = bloodCall<grid_driver_impact>(v.crew, v.bleed, v.shotAt, gTime, w.shock, w.bleed,
+                                                 w.dead, w.down, v.mode == VM_RAIL, shell, by == DR_PLAYER);
+        v.crew = reaction.health;
+        v.bleed = reaction.bleed;
+        v.wound = (int8_t)w.joint;
+        v.shotAt = reaction.shot_at;
+        if (reaction.release) v.mode = VM_SIM;
       }
       fx.wound(at, d, false);
-      if (by == DR_PLAYER) fps.hit(part == HEAD, false);
+      if (reaction.confirm) fps.hit(part == HEAD, reaction.killed);
       if (!dead) {
         gEvents.push(EV_PED_HIT, at, 6, -1, by);
         if (by == DR_PLAYER) police.crime(v.driver == DR_COP ? .6f : .8f, v.driver == DR_COP ? 3 : 2, at, v.driver == DR_COP);
-        if (v.crew <= 0) {
-          if (by == DR_PLAYER) fps.hit(fps.head, true);
-          slay(v, d);
-        } else if (!shell && w.down)
-          slay(v, d, true);
+        if (reaction.killed || reaction.eject) slay(v, d, reaction.eject);
       }
       fps.sound(SX_IMPACT, at, .6f, r.r(.9f, 1.05f), by == DR_PLAYER ? t : 0);
     } else if (car >= 0) {
@@ -2170,60 +2124,49 @@ struct Player {
     p.y = floorAt(p, c.p.y + .75f);
     return p;
   }
-  int canEnter() const {  // the vehicle F would take: close, right way up, not racing past
-    if(gInside>=0) return -1;
-    int best = -1;
-    float bd = 1e9f;
-    for (auto &c : cars.v) {
+  int canEnter() const {
+    if (gInside >= 0) return -1;
+    auto vec = [](vec3 p) -> gridlock_DynamicsVec { return {p.x, p.y, p.z}; };
+    gridlock_EntryCandidate nearby[VEH_MAX];
+    int count = 0;
+    for (const auto &c : cars.v) {
       if (!carNear(c, hero.p, 4)) continue;
-      if ((c.up().y < .35f && !twoWheels(c)) || c.wrecked || len(c.v) > 7.5f || (c.driver > 0 && c.kind == VK_BUS && len(c.v) > 5.5f)) continue;
-      vec3 l = c.local(hero.p + vec3{0, .5f, 0}), h = c.s().half;
-      float d = len(vec3{std::max(0.f, fabsf(l.x) - h.x), std::max(0.f, fabsf(l.y - c.s().cy) - h.y), std::max(0.f, fabsf(l.z) - h.z)});
-      if (d > (c.driver > 0 ? 3.2f : 3.6f)) continue;
-      vec3 to = c.at({clampf(l.x, -h.x, h.x), 0, clampf(l.z, -h.z, h.z)}) - hero.p;
-      d -= 1.6f * dot(norm(flat(to) + norm(flat(c.p - hero.p)) * .3f),
-                      norm(yawDir(hero.yaw) + flat(hero.look) * .5f));  // what he faces wins over what he brushes against
-      if (d < bd) {
-        bd = d;
-        best = c.id;
-      }
+      const vec3 l = c.local(hero.p + vec3{0, .5f, 0}), h = c.s().half;
+      const vec3 edge = c.at({clampf(l.x, -h.x, h.x), 0, clampf(l.z, -h.z, h.z)});
+      nearby[count++] = {vec(l), vec(h), vec(flat(edge - hero.p)), vec(flat(c.p - hero.p)),
+                          c.s().cy, c.up().y, len(c.v), c.id, twoWheels(c), c.wrecked, c.driver > 0, c.kind == VK_BUS};
     }
-    return best;
+    if (!count) return -1;
+    const auto aim = vec(yawDir(hero.yaw) + flat(hero.look) * .5f);
+    return bloodCall<grid_entry_choose>(&aim, nearby, count);
   }
   void beginEnter(int i) {
     Vehicle &c = cars.v[i];
-    float h = homeSide(c);
-    vec3 a = doorSpot(c, h), b = doorSpot(c, -h);
-    bool fa = roomAt(a, i), fb = roomAt(b, i);
-    side = h;
+    const float h = homeSide(c);
+    const vec3 a = doorSpot(c, h), b = doorSpot(c, -h);
+    const bool fa = roomAt(a, i), fb = roomAt(b, i);
+    const auto start = bloodCall<grid_entry_begin>(h, len(a - hero.p), len(b - hero.p), len(flat(a - hero.p)),
+                                                  fa, fb, twoWheels(c), c.driver > 0, c.mode == VM_SIM);
+    side = start.side;
     swapped = false;
-    if (!fa && fb)
-      side = -h;
-    else if (fb && len(b - hero.p) + (twoWheels(c) ? 0 : 1) < len(a - hero.p))
-      side = -h;
     target = i;
-    stage = S_WALK;
+    stage = (Stage)start.stage;
     stT = 0;
-    sitD = twoWheels(c) ? .52f : side == h ? .98f : 1.25f;  // from the other side he has to slide across
+    sitD = start.duration;
     mode(PM_ENTER);
     act = A_MOVE;
     aiming = false;
     aimW = 0;
     blend(.12f);
-    if (!fa && !fb) {
-      stage = S_IN;
+    if (stage == S_IN) {
       st0 = hero.p;
-      sitD += .16f * len(flat(doorSpot(c, side) - hero.p));
       snd.play(SX_DOOR, .6f);
-    }  // boxed in on both sides: climb in from where he is
+    }
     oldMode = c.mode;
-    if (c.driver > 0) {
-      c.mode = VM_SIM;
+    if (start.hold) {
+      if (start.brake) c.mode = VM_SIM;
       c.in = VehCtl();
-      c.in.brk = 1;
-      c.in.hand = true;
-    } else if (c.mode == VM_SIM) {
-      c.in = VehCtl();
+      c.in.brk = start.brake ? 1.f : 0.f;
       c.in.hand = true;
     }
   }
@@ -2231,10 +2174,7 @@ struct Player {
     if (target >= 0) {
       Vehicle &c = cars.v[target];
       c.door = 0;
-      if (c.driver > 0 && oldMode == VM_RAIL && c.lane >= 0)
-        c.mode = VM_RAIL;
-      else if (c.driver < 0 && stage != S_OUT)
-        c.mode = oldMode;
+      if (bloodCall<grid_entry_restore>(c.driver, oldMode == VM_RAIL, c.lane, (int)stage)) c.mode = oldMode;
     }
     target = -1;
   }
@@ -2281,93 +2221,83 @@ struct Player {
     for (int i : {(int)KP_SIDE, (int)KP_HTW, (int)KP_STW}) k.v[i] = -k.v[i];
     return k;
   }
-  vec3 handle(const Vehicle &c, float open) const {
-    const VehSpec &s = c.s();
-    float a = open * 1.12f * side;
-    vec3 hinge{s.door.x + .52f, s.cy + .10f, side * s.half.z}, h{-.92f, 0, .02f * side};
-    return c.at(hinge + vec3{h.x * cosf(a) - h.z * sinf(a) * side, 0, h.z * cosf(a) - h.x * sinf(a)});
-  }
-  // Halfway in: bent under the roof with the inner leg already inside, or a leg over the saddle.
-  Skel ducking(const Vehicle &c, float yaw) const {
-    const VehSpec &s = c.s();
-    bool two = twoWheels(c);
-    float seat = s.seat.y;
-    PoseKey k =
-        two ? PoseKey{{0, 0, seat + .16f, .15f, .25f, .25f, 0, 0, 0, 0, .08f, 0, -.35f, seat * .55f, .30f, -.8f, .30f, -.18f, .05f, .30f, -.18f, .05f, -.3f}}
-            : PoseKey{{0,   0,    std::max(.60f, seat + .10f), .25f, .62f, .30f, 0,    .2f,  -.02f, 0,     .10f,
-                       0,   .42f, std::max(.05f, seat - .42f), .18f, .2f,  .20f, .05f, .10f, .34f,  -.10f, .16f,
-                       -.2f}};
-    if (side > 0) k = mirrored(k);
-    vec3 l = doorLocal(c, side);
-    l.z -= side * (two ? .16f : .26f);
-    l.x += two ? 0 : .22f;
-    vec3 p = c.at(l);
-    p.y = floorAt(doorSpot(c, side), c.p.y + .75f);
-    if (p.y < c.p.y - .5f) p.y = c.p.y;
-    return sized(solveBody(poseBody(p, yaw, k, look)), p, look.scale);
-  }
   void entering(const Input &in, float dt) {
+    static_assert(S_WALK == 0 && S_SMASH == 1 && S_OPEN == 2 && S_PULL == 3 && S_IN == 4 && S_OUT == 5);
+    enum { Approach, AbortEntry, Stalled, LeaveVehicle, Align, Sit };
     if (target < 0 || !cars.v[target].on || len(cars.v[target].p - hero.p) > 14) {
       target = -1;
       giveUp();
       return;
     }
     Vehicle &c = cars.v[target];
-    stT += dt;
     const bool two = twoWheels(c), occ = c.driver > 0 || c.corpse >= 0;
-    vec3 dl = doorLocal(c, side), sp = c.at(dl);
-    sp.y = floorAt(sp, c.p.y + .75f);
-    float face = atan2f(c.p.z - sp.z, c.p.x - sp.x);
-    {
-      vec3 in_ = c.right() * -side;
-      face = atan2f(in_.z, in_.x);
-    }
-    bool cancel = in.hit[K_ENTER] || in.hit[K_UP] || in.hit[K_DOWN] || in.hit[K_LEFT] || in.hit[K_RIGHT] || in.hit[K_OLLIE];
+    const vec3 dl = doorLocal(c, side), sp = doorSpot(c, side), half = c.s().half;
+    const bool cancel = in.hit[K_ENTER] || in.hit[K_UP] || in.hit[K_DOWN] || in.hit[K_LEFT] || in.hit[K_RIGHT] || in.hit[K_OLLIE];
+    gridlock_EntryFrame frame{};
+    frame.stage = (int)stage;
+    frame.elapsed = stT;
+    frame.dt = dt;
+    frame.duration = sitD;
+    frame.side = side;
+    frame.home = homeSide(c);
+    frame.speed = len(c.v);
+    frame.two = two;
+    frame.occupied = occ;
+    frame.locked = c.locked;
+    frame.parked = c.mode == VM_PARKED;
+    frame.cancel = cancel;
+    frame.swapped = swapped;
+    vec3 here;
+    if (stage == S_WALK) {
+      here = c.local(hero.p);
+      const auto l = c.local(hero.p + vec3{0, .2f, 0});
+      frame.distance = len(flat(c.p - hero.p));
+      frame.door_distance = len(flat(sp - hero.p));
+      frame.progress = len(here - stallP);
+      frame.last_move = stallT;
+      frame.x = l.x;
+      frame.z = l.z;
+      frame.door_x = dl.x;
+      frame.door_z = dl.z;
+      frame.half_x = half.x;
+      frame.half_z = half.z;
+    } else if (stage == S_IN && two) frame.up = c.up().y;
+    const auto plan = bloodCall<grid_entry_step>(&frame);
+    stT = plan.elapsed;
     hero.v = c.v;
-    if (stage != S_OUT && stage != S_IN && stage != S_WALK && len(c.v) > 4.5f) {
+    if (plan.action == AbortEntry) {
       giveUp();
       return;
     }
-    if (stage == S_WALK) {
-      if ((cancel && stT > .12f) || stT > 4.5f || len(flat(c.p - hero.p)) > 9) {
-        giveUp();
+    if (plan.brake) {
+      c.in.brk = 1;
+      c.in.hand = true;
+    }
+    if (plan.action == Stalled) {
+      stT = 0;
+      if (plan.try_other && roomAt(doorSpot(c, -side), target)) {
+        swapped = true;
+        side = -side;
         return;
       }
-      if (occ) {
-        c.in.brk = 1;
-        c.in.hand = true;
-      }
-      // he does not fit through on that side: the other door, and if that is no better he climbs in from where he stands
-      vec3 here = c.local(hero.p);
-      if (stT <= dt * 1.5f || len(here - stallP) > .22f) {
+      stage = (Stage)plan.stage;
+      st0 = hero.p;
+      hv = {0, 0, 0};
+      sitD = plan.duration;
+      snd.play(SX_DOOR, .6f);
+      return;
+    }
+    if (plan.action == Approach) {
+      if (plan.mark) {
         stallP = here;
         stallT = stT;
-      } else if (stT - stallT > .45f) {
-        if (!swapped && roomAt(doorSpot(c, -side), target)) {
-          swapped = true;
-          side = -side;
-          stT = 0;
-          return;
-        }
-        stage = S_IN;
-        stT = 0;
-        st0 = hero.p;
-        hv = {0, 0, 0};
-        sitD += .16f * len(flat(sp - hero.p));
-        snd.play(SX_DOOR, .6f);
-        return;
       }
-      const vec3 h = c.s().half;
-      vec3 l = c.local(hero.p + vec3{0, .2f, 0}), to = dl;
-      float end = l.x + dl.x > (two ? 0 : -.2f) ? 1.f : -1.f;
-      if (l.z * side < h.z * .7f && !two)
-        to = fabsf(l.x) < h.x + .32f ? vec3{end * (h.x + .62f), 0, sgn(l.z) * std::max(fabsf(l.z), h.z + .3f)}
-                                     : vec3{end * (h.x + .62f), 0, side * (h.z + .45f)};
+      const vec3 to = {plan.aim_x, 0, plan.aim_z};
       vec3 w = flat(c.at(to) - hero.p);
-      float left = len(w), all = len(flat(sp - hero.p));
+      const float left = len(w);
       if (left > .01f) w = w / left;
       hv = hv - flat(c.v);
-      steerBody(w, std::min(4.6f, 1.2f + all * 5) + std::min(2.f, len(c.v)), dt, false);
+      steerBody(w, plan.speed, dt, false);
       float gait = len(hv);
       hv += flat(c.v);
       ground = true;
@@ -2375,7 +2305,7 @@ struct Player {
       target = -1;
       int keep = ignoreCar;
       ignoreCar = t0;
-      ignoreT = all < 1.3f ? .1f : 0;
+      ignoreT = plan.ignore;
       walkOn(dt);
       if (hero.mode != PM_ENTER) {
         target = -1;
@@ -2394,116 +2324,94 @@ struct Player {
         ground = true;
       }
       phase += gait * dt * TAU / stepLen(gait);
-      if (all < .34f || (all < .8f && stT > 2.8f)) {
+      if (plan.stage != S_WALK) {
         st0 = hero.p;
         hv = {0, 0, 0};
         stT = 0;
-        stage = two ? (occ ? S_PULL : S_IN) : c.locked && !occ ? S_SMASH : S_OPEN;
+        stage = (Stage)plan.stage;
         if (stage == S_OPEN) snd.play(SX_DOOR, .8f);
-        blend(.14f);
+        blend(plan.blend);
       }
       return;
     }
-    if (stage == S_OUT) {
+    if (plan.action == LeaveVehicle) {
       leaving();
       return;
     }
-    // from here on he is tied to the vehicle, whatever it does
     st0 += c.v * dt;
-    vec3 at = st0;
-    at.y = hero.p.y;
-    float k = sat(stT / .16f + (stage == S_SMASH || stage == S_OPEN || (two && stage == S_PULL) ? 0 : 1));
-    if (stage != S_IN) {
-      hero.p = lerp(at, sp, k);
-      hero.p.y = at.y + clampf(hero.p.y - at.y, -6 * dt, 6 * dt);
-      hero.yaw = lerpAng(hero.yaw, face, 1 - expf(-16 * dt));
-    }
-    if (stage == S_SMASH) {
-      if (stT > .36f && stT - dt <= .36f) {
-        snd.play(SX_GLASS, .9f);
-        int g = side < 0 ? VP_GLASS_L : VP_GLASS_RT;
-        c.broken |= 1u << g;
-        vec3 w = c.at({c.s().door.x, c.s().cy + c.s().half.y * .6f, side * c.s().half.z * .9f});
-        fx.shards(w, {0, 1, 0}, 26);
-        alarm = {target, c.gen, 14};
-        gEvents.push(EV_CRASH, w, 2, target, 0);
-      }
-      if (stT > 1.02f) {
-        stage = S_OPEN;
-        stT = 0;
-        st0 = hero.p;
-        c.locked = false;
-        snd.play(SX_DOOR, .8f);
-        blend(.12f);
-      }
-    } else if (stage == S_OPEN) {
-      if (cancel && stT < .2f) {
-        giveUp();
-        return;
-      }
-      c.door = -side * homeSide(c) * -smooth(.20f, .62f, stT);
-      if (stT > .66f) {
-        stT = 0;
-        st0 = hero.p;
-        stage = occ ? S_PULL : S_IN;
-        blend(.10f);
-      }
-    } else if (stage == S_PULL) {
-      float tj = two ? .24f : .56f;
-      if (stT > tj && stT - dt <= tj) {
-        jacked = true;
-        const bool dead = c.corpse >= 0;
-        if (dead) c.driver = c.corpse;
-        Look who = crewOf(c);
-        c.driver = DR_NONE;
-        float sd = side;
-        auto by = [&](float x) {
-          vec3 q = c.at({dl.x - .75f, 0, x * (fabsf(dl.z) + .55f)});
-          q.y = floorAt(q, c.p.y + .7f);
-          return q;
-        };
-        if (!two && side != homeSide(c) && roomAt(by(-side), target)) sd = -side;
-        vec3 q = by(sd);
-        if (!roomAt(q, target)) q = sp;
-        vec3 o = c.right() * sd - c.fwd() * .45f;  // pushed out of his own door when somebody climbs in at the other
-        gEvents.push(EV_JACK, q, 0, target, 0);
-        Skel seat = seated(c, who);
-        const int npc = life.eject(q, atan2f(o.z, o.x), who, &seat, c.v + o * (two ? 2.4f : dead ? 1.7f : 2.7f) + vec3{0, dead ? 0.f : .5f, 0}, target);
-        if (dead) {
-          c.corpse = -1;
-          if (npc >= 0) life.npc[npc].hp = 0, life.npc[npc].car = -1, life.npc[npc].say = nullptr;
-          c.crew = c.blood = 1, c.bleed = 0, c.wound = -1;
-        } else
-          life.takeAlong(npc, c);
-        emptyOut(c, -side);
-        if (!dead) snd.play(SX_SHOUT, .7f, 0, who.fem ? 1.6f : 1);
-      }
-      if (stT > (two ? .52f : 1.10f)) {
-        stage = S_IN;
-        stT = 0;
-        st0 = hero.p;
-        blend(.10f);
-      }
-    } else if (stage == S_IN) {
-      const float D = sitD;
-      if (stT <= dt * 1.5f && c.mode == VM_PARKED) c.mode = VM_SIM;
-      if (two && c.up().y < .9f) {
-        vec3 f = norm(flat(c.fwd()));
-        c.q = qlerp(c.q, qbasis(f, {0, 1, 0}), 1 - expf(-14 * dt));
+    if (plan.action == Sit) {
+      if (plan.wake) c.mode = VM_SIM;
+      if (plan.lift) {
+        const vec3 f = norm(flat(c.fwd()));
+        c.q = qlerp(c.q, qbasis(f, {0, 1, 0}), plan.upright);
         c.w = {0, 0, 0};
       }
       c.in = VehCtl();
       c.in.hand = true;
-      hero.p = lerp(st0, c.p, smooth(0, D, stT));
-      hero.yaw = lerpAng(hero.yaw, c.yaw(), 1 - expf(-12 * dt));
-      if (!two) {  // seated, he pulls the door shut behind him
-        const float shut = smooth(.70f, .93f, stT / D);
-        c.door = side * homeSide(c) * (1 - shut);
-        if (stT > D * .93f && stT - dt <= D * .93f) snd.play(SX_DOOR, .7f, 0, .9f);
+      hero.p = lerp(st0, c.p, plan.position);
+      hero.yaw = lerpAng(hero.yaw, c.yaw(), plan.turn);
+      if (!two) c.door = plan.door;
+      if (plan.shut) snd.play(SX_DOOR, .7f, 0, .9f);
+      if (plan.finish) takeWheel();
+      return;
+    }
+    vec3 at = st0;
+    at.y = hero.p.y;
+    const vec3 inward = c.right() * -side;
+    hero.p = lerp(at, sp, plan.position);
+    hero.p.y = at.y + clampf(hero.p.y - at.y, -6 * dt, 6 * dt);
+    hero.yaw = lerpAng(hero.yaw, atan2f(inward.z, inward.x), plan.turn);
+    if (plan.cancel_open) {
+      giveUp();
+      return;
+    }
+    if (stage == S_OPEN) c.door = plan.door;
+    if (plan.glass) {
+      snd.play(SX_GLASS, .9f);
+      int g = side < 0 ? VP_GLASS_L : VP_GLASS_RT;
+      c.broken |= 1u << g;
+      vec3 w = c.at({c.s().door.x, c.s().cy + c.s().half.y * .6f, side * c.s().half.z * .9f});
+      fx.shards(w, {0, 1, 0}, 26);
+      alarm = {target, c.gen, 14};
+      gEvents.push(EV_CRASH, w, 2, target, 0);
+    }
+    if (plan.eject) {
+      jacked = true;
+      const bool dead = c.corpse >= 0;
+      if (dead) c.driver = c.corpse;
+      Look who = crewOf(c);
+      c.driver = DR_NONE;
+      float sd = side;
+      auto by = [&](float x) {
+        vec3 q = c.at({dl.x - .75f, 0, x * (fabsf(dl.z) + .55f)});
+        q.y = floorAt(q, c.p.y + .7f);
+        return q;
+      };
+      if (!two && side != homeSide(c) && roomAt(by(-side), target)) sd = -side;
+      vec3 q = by(sd);
+      if (!roomAt(q, target)) q = sp;
+      vec3 o = c.right() * sd - c.fwd() * .45f;  // pushed out of his own door when somebody climbs in at the other
+      gEvents.push(EV_JACK, q, 0, target, 0);
+      Skel seat = seated(c, who);
+      const int npc = life.eject(q, atan2f(o.z, o.x), who, &seat, c.v + o * (two ? 2.4f : dead ? 1.7f : 2.7f) + vec3{0, dead ? 0.f : .5f, 0}, target);
+      if (dead) {
+        c.corpse = -1;
+        if (npc >= 0) life.npc[npc].hp = 0, life.npc[npc].car = -1, life.npc[npc].say = nullptr;
+        c.crew = c.blood = 1, c.bleed = 0, c.wound = -1;
+      } else
+        life.takeAlong(npc, c);
+      emptyOut(c, -side);
+      if (!dead) snd.play(SX_SHOUT, .7f, 0, who.fem ? 1.6f : 1);
+    }
+    if (plan.stage != stage) {
+      stage = (Stage)plan.stage;
+      stT = 0;
+      st0 = hero.p;
+      if (stage == S_OPEN) {
+        c.locked = false;
+        snd.play(SX_DOOR, .8f);
       }
-      if (stT > D) {
-        takeWheel();
-      }
+      blend(plan.blend);
     }
   }
   // Whoever else was on board does not stay for the ride: the fare of a cab, some of the people on a bus.
@@ -2521,11 +2429,10 @@ struct Player {
     stopEnter();
   }
   // Which side is clear to step out on: 0 when neither.
-  float exitSide(const Vehicle &c) const {
-    float h = homeSide(c);
-    for (float s : {h, -h}) {
+  float exitSide(const Vehicle &c, const gridlock_ExitStart &plan) const {
+    for (float s : plan.sides) {
       vec3 p = doorSpot(c, s);
-      if (roomAt(p, c.id) && fabsf(p.y - c.p.y) < 1.4f && W.clear(c.at({c.s().seat.x, c.s().cy, 0}), p + vec3{0, .8f, 0})) return s;
+      if (roomAt(p, c.id) && fabsf(p.y - c.p.y) < plan.door_height && W.clear(c.at({c.s().seat.x, c.s().cy, 0}), p + vec3{0, .8f, 0})) return s;
     }
     return 0;
   }
@@ -2533,26 +2440,25 @@ struct Player {
     aiming = false;
     aimW = holdT = 0;
     Vehicle &c = cars.v[hero.veh];
-    const float v = len(c.v);
-    if (v > (twoWheels(c) ? 4.5f : 6.5f)) {
-      bailOut();
+    const auto &spec = c.s();
+    const gridlock_DynamicsVec half{spec.half.x, spec.half.y, spec.half.z}, velocity{c.v.x, c.v.y, c.v.z};
+    const auto plan = bloodCall<grid_exit_begin>(&half, &velocity, homeSide(c), c.up().y, spec.seat.x, spec.cy, twoWheels(c));
+    const float s = plan.test_doors ? exitSide(c, plan) : 0;
+    if (plan.bail) {
+      bailOut(plan, s);
       return;
     }
-    bool up = c.up().y > .5f;
-    float s = up ? exitSide(c) : 0;
     int i = hero.veh;
     c.in = VehCtl();
     c.in.hand = true;
-    c.in.brk = v > .5f ? 1 : 0;
+    c.in.brk = plan.brake;
     if (s == 0) {  // walls on both sides, or the car is on its roof: out through a window to the nearest free spot
       vec3 best;
       bool ok = false;
-      const vec3 h = c.s().half;
-      for (vec3 l : {vec3{-h.x - .55f, 0, 0}, vec3{h.x + .55f, 0, 0}, vec3{h.x * .5f, 0, h.z + .5f}, vec3{h.x * .5f, 0, -h.z - .5f},
-                     vec3{-h.x * .7f, 0, h.z + .5f}, vec3{-h.x * .7f, 0, -h.z - .5f}}) {
-        vec3 p = c.at(l);
+      for (const auto &l : plan.windows) {
+        vec3 p = c.at({l.x, l.y, l.z});
         p.y = floorAt(p, c.p.y + 1);
-        if (roomAt(p) && fabsf(p.y - c.p.y) < 2) {
+        if (roomAt(p) && fabsf(p.y - c.p.y) < plan.window_height) {
           best = p;
           ok = true;
           break;
@@ -2561,7 +2467,7 @@ struct Player {
       if (!ok) {
         best = c.p;
         float t = carsGround(c.p, c.p.y + 5, nullptr);
-        if (t > -1e8f && up) {
+        if (t > -1e8f && plan.upright) {
           best.y = t;
           ok = roomAt(best, i);
         }
@@ -2592,20 +2498,19 @@ struct Player {
   }
   void leaving() {
     Vehicle &c = cars.v[target];
-    const bool two = twoWheels(c);
-    const float D = two ? .36f : .60f;
-    vec3 sp = doorSpot(c, side);
-    if (!two) c.door = side * homeSide(c) * smooth(0, .16f, stT);
-    hero.p = lerp(c.p, sp, smooth(.12f, D, stT));
-    hero.p.y = lerp(c.p.y, sp.y, smooth(.1f, D, stT));
-    vec3 o = c.right() * side;
-    hero.yaw = lerpAng(c.yaw(), atan2f(o.z, o.x), .35f * smooth(.2f, D, stT));
+    const vec3 sp = doorSpot(c, side), right = c.right();
+    const gridlock_ExitFrame frame{{c.p.x, c.p.y, c.p.z}, {sp.x, sp.y, sp.z}, {right.x, right.y, right.z},
+                                   {c.v.x, c.v.y, c.v.z}, c.yaw(), side, homeSide(c), stT, twoWheels(c)};
+    const auto motion = bloodCall<grid_exit_motion>(&frame);
+    if (!frame.two) c.door = motion.door;
+    hero.p = {motion.position.x, motion.position.y, motion.position.z};
+    hero.yaw = motion.yaw;
     hero.v = c.v;
-    c.in.brk = len(c.v) > .5f ? 1 : 0;
-    if (stT < D) return;
+    c.in.brk = motion.brake;
+    if (!motion.finished) return;
     int i = target;
     target = -1;
-    closeT = two ? 0 : .3f;
+    closeT = motion.close_time;
     closing = i;
     float y = hero.yaw;
     Skel k = loc;
@@ -2623,15 +2528,13 @@ struct Player {
   }
   float closeT = 0;
   int closing = -1;
-  void bailOut() {  // out of a moving car: hits the road at the speed it was doing
-    int i = hero.veh;
+  void bailOut(const gridlock_ExitStart &plan, float s) {
+    const int i = hero.veh;
     Vehicle &c = cars.v[i];
-    float s = exitSide(c), v = len(c.v);
     sk = seated(c, look);
-    vec3 out = s != 0 ? c.right() * s : c.up();
     const bool two = twoWheels(c);
     if (s == 0) {
-      vec3 d = c.at({c.s().seat.x, c.s().cy + c.s().half.y + .45f, 0}) - sk.j[J_PELVIS];
+      vec3 d = c.at({plan.roof.x, plan.roof.y, plan.roof.z}) - sk.j[J_PELVIS];
       for (auto &q : sk.j) q += d;
     }
     if (!two) {
@@ -2640,55 +2543,60 @@ struct Player {
       closing = i;
       closeT = .4f;
     }
-    hero.hurt(std::max(0.f, v - 9) * .007f);
-    gEvents.push(EV_EXIT, c.p, v, i, 0);
-    thrown(c.v * .94f + out * (two ? 1.8f : 3.1f) + vec3{0, .8f, 0}, cross(vec3{0, 1, 0}, norm(flat(c.v))) * std::min(7.f, v * .45f) + vec3{0, r.r(-2, 2), 0},
-           i);
+    hero.hurt(plan.damage);
+    gEvents.push(EV_EXIT, c.p, plan.speed, i, 0);
+    const auto vec = [](vec3 p) -> gridlock_DynamicsVec { return {p.x, p.y, p.z}; };
+    const auto velocity = vec(c.v), right = vec(c.right()), up = vec(c.up());
+    gridlock_Rng state{r.s};
+    const auto impulse = bloodCall<grid_exit_impulse>(&state, &velocity, &right, &up, s, plan.speed, two);
+    r.s = state.s;
+    thrown({impulse.velocity.x, impulse.velocity.y, impulse.velocity.z}, {impulse.spin.x, impulse.spin.y, impulse.spin.z}, i);
   }
 
   // ---- at the wheel ----
   void driving(const Input &in, float dt) {
     Vehicle &c = cars.v[hero.veh];
-    if (!c.on) {
+    const auto vec = [](vec3 p) -> gridlock_DynamicsVec { return {p.x, p.y, p.z}; };
+    gridlock_VehicleIntent intent{};
+    intent.speed = c.on ? c.speed() : 0;
+    intent.direction = axis(in, K_UP, K_DOWN);
+    intent.steering = axis(in, K_RIGHT, K_LEFT);
+    intent.gas = in.gas;
+    intent.brake = in.brake;
+    intent.ignition = wire;
+    intent.door = c.on ? c.door : 0;
+    intent.dead = hero.dead;
+    intent.handbrake = in.down[K_OLLIE];
+    intent.horn_down = in.down[K_HORN];
+    intent.horn_hit = in.hit[K_HORN];
+    intent.police = c.on && c.kind == VK_POLICE;
+    const auto velocity = vec(c.on ? c.v : vec3{});
+    const auto forward = vec(c.on && in.hit[K_RESET] ? c.fwd() : vec3{});
+    const auto step = bloodCall<grid_drive_step>(&intent, &velocity, &forward,
+        c.on && in.hit[K_RESET] ? c.up().y : 1.f, c.on, in.hit[K_ENTER], in.hit[K_RESET], sinceMode, dt);
+    if (step.lost) {
       toFoot(freeNear(hero.p, hero.p.y + 1), hero.yaw);
       return;
     }
-    if (in.hit[K_ENTER] && sinceMode > .3f) {
+    if (step.leave) {
       exit();
       return;
     }
-    wire = std::max(0.f, wire - dt);
-    if (c.door != 0) c.door = sgn(c.door) * std::max(0.f, fabsf(c.door) - dt * 3.6f);
-    const bool two = c.s().cls != VC_CAR, air = !(c.contact[0] || c.contact[1] || c.contact[2] || c.contact[3]);
+    const bool two = c.s().cls != VC_CAR;
+    const auto &command = step.controls;
+    wire = command.ignition;
+    c.door = command.door;
     VehCtl k;
-    float v = c.speed(), go_ = axis(in, K_UP, K_DOWN);
-    if (wire <= 0 && !hero.dead) {
-      if (go_ > 0) {
-        if (v < -1.5f)
-          k.brk = 1;
-        else
-          k.thr = 1;
-      } else if (go_ < 0) {
-        if (v > 1.2f)
-          k.brk = 1;
-        else
-          k.thr = -1;
-      }
-    } else
-      k.hand = true;
-    k.steer = axis(in, K_RIGHT, K_LEFT);
-    if (in.gas > 0 && go_ > 0) k.thr *= in.gas;
-    if (in.brake > 0 && go_ < 0) k.brk *= in.brake, k.thr *= in.brake;
-    k.hand |= in.down[K_OLLIE];
-    k.jump = in.down[K_OLLIE];
-    k.horn = in.down[K_HORN] && c.kind != VK_POLICE;
-    if (in.hit[K_HORN] && c.kind == VK_POLICE) c.siren = !c.siren;
-    if (k.horn && in.hit[K_HORN]) gEvents.push(EV_HORN, c.p, 1, c.id, 0);
-    k.lean = two ? (in.down[K_MANUAL] || in.down[K_X] ? 1.f : air ? -go_ : 0) : 0;
-    if (in.hit[K_RESET] && len(c.v) < 3 && c.up().y < .7f) {
-      vec3 f = flat(c.fwd());
-      if (len(f) < .1f) f = {1, 0, 0};
-      c.q = qbasis(norm(f), {0, 1, 0});
+    k.thr = command.throttle;
+    k.brk = command.brake;
+    k.steer = command.steer;
+    k.hand = command.hand;
+    k.jump = command.jump;
+    k.horn = command.horn;
+    if (command.toggle_siren) c.siren = !c.siren;
+    if (command.beep) gEvents.push(EV_HORN, c.p, 1, c.id, 0);
+    if (step.upright) {
+      c.q = qbasis({step.heading.x, 0, step.heading.z}, {0, 1, 0});
       c.p.y = floorAt(c.p, c.p.y + 1.5f) + .35f;
       c.v = c.w = {0, 0, 0};
     }
@@ -2697,20 +2605,22 @@ struct Player {
     hero.p = two ? bikePos(c) : c.p;
     hero.v = c.v;
     hero.yaw = two ? bikeHeading(c) : c.yaw();
-    if (two && waterY(c.p.x, c.p.z) > c.p.y + .4f)
-      thrown(c.v * .6f);
-    else if (waterY(c.p.x, c.p.z) > c.p.y + c.s().cy + c.s().half.y * .9f) {
-      vec3 p = c.p;
-      p.y = waterY(p.x, p.z) - 1.3f;
+    const float surface = waterY(c.p.x,c.p.z);
+    if (surface <= c.p.y) return;  // Every sill is above the body origin.
+    const auto speed = vec(c.v);
+    const auto water = bloodCall<grid_drive_water>(&speed, two, c.p.y, surface, c.s().cy, c.s().half.y);
+    if (water.eject)
+      thrown({water.impulse.x, water.impulse.y, water.impulse.z});
+    else if (water.swim) {
       c.driver = DR_NONE;
       c.in = VehCtl();
       int i = hero.veh;
       hero.veh = -1;
-      hero.p = p;
+      hero.p = {c.p.x, water.depth_y, c.p.z};
       vy = 0;
       swim0();
       ignoreCar = i;
-      ignoreT = 3;
+      ignoreT = water.ignore_time;
     }
   }
 
@@ -2718,41 +2628,43 @@ struct Player {
   void limp(const Input &in, float dt) {
     rag.slam = 0;
     rag.step(dt);
-    rag.slam = std::min(rag.slam, 2 + 1.25f * fabsf(hero.v.y) + .4f * len(flat(hero.v)));
-    if (rag.upT < 0) {
-      hero.p = rag.p[J_PELVIS] - vec3{0, .13f, 0};
-      hero.v = rag.vel();
-      if (rag.slam > 9 && shake < .3f && !hero.dead) {
-        hero.hurt((rag.slam - 9) * .035f);
-        rag.slam = 0;
-        shake = std::max(shake, .5f);
-        snd.play(SX_BAIL, .7f);
-      }
-      vec3 up = rag.p[J_CHEST] - rag.p[J_PELVIS];
-      if (len(flat(up)) > .1f) hero.yaw = lerpAng(hero.yaw, atan2f(up.z, up.x), 1 - expf(-3 * dt));
+    const auto point = [](vec3 p) -> gridlock_HealthPoint { return {p.x, p.y, p.z}; };
+    const bool down = rag.upT < 0;
+    bool hurry = false;
+    if (down && !hero.dead)
+      for (int k = K_UP; k <= K_MANUAL; ++k) hurry |= in.hit[k];
+    const gridlock_PlayerFall state{
+        point(hero.p), point(hero.v), point(rag.p[J_PELVIS]), point(rag.p[J_CHEST]),
+        point(down ? rag.vel() : vec3{}), point(rag.foot), hero.yaw, rag.yaw, rag.slam, shake, rag.t,
+        rag.upT, down ? 0.f : len(wish(in)), hero.dead, rag.wet, down && rag.settled(), hurry, !down && rag.standing()};
+    const auto plan = bloodCall<grid_player_limp>(&state, dt);
+    hero.p = {plan.position.x, plan.position.y, plan.position.z};
+    hero.v = {plan.velocity.x, plan.velocity.y, plan.velocity.z};
+    rag.slam = plan.slam;
+    shake = plan.shake;
+    if (plan.damage > 0) {
+      hero.hurt(plan.damage);
+      snd.play(SX_BAIL, .7f);
+    }
+    hero.yaw = plan.yaw;
+    if (down) {
       if (hero.dead) return;
-      bool hurry = false;
-      for (int k = K_UP; k <= K_MANUAL; k++) hurry |= in.hit[k];
-      float wy = waterY(hero.p.x, hero.p.z);
-      if (rag.wet && rag.t > 1 && wy - W.ground(hero.p.x, hero.p.z, hero.p.y + .5f).y > 1.1f) {
-        hero.p.y = wy - 1.3f;
-        loc = moved(rag.raw(), hero.p, hero.yaw, {0, 0, 0}, 0);
-        vy = 0;
-        swim0();
-        return;
+      if (plan.check_water) {
+        const float wy = waterY(hero.p.x, hero.p.z);
+        if (wy - W.ground(hero.p.x, hero.p.z, hero.p.y + .5f).y > 1.1f) {
+          hero.p.y = wy - 1.3f;
+          loc = moved(rag.raw(), hero.p, hero.yaw, {0, 0, 0}, 0);
+          vy = 0;
+          swim0();
+          return;
+        }
       }
-      if (rag.settled() || (hurry && rag.t > .9f && len(hero.v) < 1.2f)) {
+      if (plan.rise) {
         rag.rise();
         hero.yaw = rag.yaw;
         if (!roomAt(rag.foot)) rag.foot = freeNear(rag.foot, rag.foot.y + .8f);
       }
-      return;
-    }
-    hero.v = {0, 0, 0};
-    hero.p = damp(hero.p, rag.foot, 6, dt);
-    hero.yaw = rag.yaw;
-    bool go_ = len(wish(in)) > .1f;
-    if (rag.standing() || (go_ && rag.upT > 1.02f)) {
+    } else if (plan.release) {
       vec3 f = rag.foot;
       float y = rag.yaw;
       Skel k = moved(rag.skel(look), f, y, {0, 0, 0}, 0);
@@ -2778,23 +2690,27 @@ struct Player {
                                {{1408, .14f, -313.4f}, 0, "17TH PRECINCT"},
                                {{-1729, 40, -180}, 0, "PALISADE HEIGHTS POLICE"}};
     const Refuge *t = law ? P : H;
-    int b = 0;
-    for (int i = 1; i < 4; i++)
-      if (len(t[i].p - p) < len(t[b].p - p)) b = i;
-    return t[b];
+    const gridlock_HealthPoint here{p.x, p.y, p.z};
+    gridlock_HealthPoint points[4];
+    for (int i = 0; i < 4; ++i) points[i] = {t[i].p.x, t[i].p.y, t[i].p.z};
+    return t[bloodCall<grid_player_refuge>(&here, points, 4)];
   }
   float black() const { return fadeT; }  // 0 clear .. 1 black, for the camera
   void ending(float dt) {
-    hero.deadT += dt;
-    if (hero.dead && hero.mode != PM_RAGDOLL && hero.mode != PM_CAR) thrown(hero.v * .6f);
-    if (hero.mode == PM_CAR) {
+    enum { Waiting, Hospital, Precinct, Block, Battlefield };
+    const auto state = bloodCall<grid_player_ending>(hero.deadT, dt, hero.dead, hero.busted,
+        hero.mode == PM_RAGDOLL, hero.mode == PM_CAR, bool(gBlock), bool(gWar));
+    hero.deadT = state.elapsed;
+    if (state.launch > 0) thrown(hero.v * state.launch);
+    if (state.brake > 0) {
       cars.v[hero.veh].in = VehCtl();
-      cars.v[hero.veh].in.brk = .6f;
+      cars.v[hero.veh].in.brk = state.brake;
     }
-    fadeT = smooth(2.9f, 3.7f, hero.deadT);
-    if (hero.deadT < 3.9f) return;
-    bool law = hero.busted;
-    const Refuge q = gBlock ? Refuge{{Hamlet::CX - 8, NJ_Y + .02f, Hamlet::CZ + 1}, PI, ""} : gWar ? Refuge{War::on(WarField::CX + 6, WarField::CZ + WarField::BASE - 10), -PI * .5f, ""} : refuge(hero.p, law);
+    fadeT = state.fade;
+    if (state.destination == Waiting) return;
+    const Refuge q = state.destination == Block ? Refuge{{Hamlet::CX - 8, NJ_Y + .02f, Hamlet::CZ + 1}, PI, ""}
+                    : state.destination == Battlefield ? Refuge{War::on(WarField::CX + 6, WarField::CZ + WarField::BASE - 10), -PI * .5f, ""}
+                    : refuge(hero.p, state.destination == Precinct);
     if (hero.veh >= 0) {
       Vehicle &c = cars.v[hero.veh];
       c.driver = DR_NONE;
@@ -2808,155 +2724,154 @@ struct Player {
     hero.armor = 0;
     hero.heat = 0;
     hero.stamina = hero.air = 1;
-    if (!apart()) hero.cash -= std::min(hero.cash / 2, std::max(100L, std::min(500L, hero.cash / 10)));
-    for (int i = 1; i < WP_N; i++) {
-      hero.has[i] = false;
-      hero.ammo[i] = 0;
-    }
+    static_assert(WP_FISTS == 0);
+    const auto restart = bloodCall<grid_player_restart>(hero.cash, apart(), bool(gWar), hero.has, WP_N, hero.ammo, WP_N);
+    hero.cash = restart.cash;
     hero.weapon = WP_FISTS;
     hero.equipStarterKit();
     W.stream(q.p, {0, 0, 0}, true);
-    if (gWar) hero.ammo[WP_RPG] = 12, hero.ammo[WP_SMG] = 300, hero.ammo[WP_MG] = 240, hero.weapon = WP_SMG, hero.armor = 1;
+    if (restart.special) {
+      hero.ammo[WP_RPG] = restart.rockets;
+      hero.ammo[WP_SMG] = restart.smg;
+      hero.ammo[WP_MG] = restart.machine_gun;
+      hero.weapon = WP_SMG;
+      hero.armor = restart.armor;
+    }
     vec3 p = freeNear(q.p, q.p.y + 1.2f);
     toFoot(p, q.yaw);
   }
   void events() {
-    for (auto &e : gEvents.last) {
-      if (e.type == EV_BAIL && hero.veh >= 0 && e.who == hero.veh) {
-        vec3 u = gBikes[hero.veh].fling * .95f;
-        const int car = gBikes[hero.veh].over;
-        thrown(u + vec3{0, (car < 0 ? 1.5f : 3.4f) + std::min(3.f, e.mag * .08f), 0},
-               cross(vec3{0, 1, 0}, norm(flat(u) + yawDir(hero.yaw) * .01f)) * std::min(6.f, e.mag * .35f));
-        rag.over = car;
-      } else if (e.type == EV_CRASH && hero.veh >= 0 && e.who == hero.veh) {
-        Vehicle &c = cars.v[hero.veh];
-        const float jolt = e.mag * (c.s().mass > 4000 ? .55f : 1);
-        shake = std::max(shake, sat(jolt / 16));
-        if (jolt > 8) hero.hurt((jolt - 8) * .008f);
-        if (hero.mode == PM_CAR && jolt > 27 && dot(c.local(e.p), vec3{1, 0, 0}) > 0) {
-          c.broken |= 1u << VP_GLASS_F;
-          sk = headFirst(seated(c, look), c.right());
-          fx.shards(c.at({c.s().half.x * .3f, c.s().cy + c.s().half.y * .6f, 0}), c.fwd() * 6, 40);
-          thrown(c.fwd() * (e.mag * .62f) + vec3{0, 3.6f, 0}, c.right() * -2.5f);
-        }
-      } else if (e.type == EV_PUNCH && e.who == PED_HERO && !hero.dead) {
-        hero.hurt(e.mag * .02f);
-        shake = std::max(shake, sat(e.mag * .12f));
-        if (e.mag > 4 && hero.veh < 0) thrown(norm(flat(hero.p - e.p)) * (e.mag * .9f) + vec3{0, .8f, 0});
-      } else if (e.type == EV_JACK && e.by > 0 && e.who == hero.veh && hero.mode == PM_CAR) {
-        Vehicle &c = cars.v[hero.veh];
-        float s = sgn(dot(e.p - c.p, c.right()));
-        thrown(c.v + c.right() * (3.2f * s) + vec3{0, .9f, 0});
-      } else if (e.type == EV_EXPLODE) {
-        burstApart(e.p, e.by);
-        vec3 d = hero.p + vec3{0, .8f, 0} - e.p;
-        float l = len(d);
-        bool in_ = hero.veh >= 0 && e.who == hero.veh;
-        if (in_) {
-          hero.hurt(3);
-          thrown(vec3{r.r(-2, 2), 6, r.r(-2, 2)}, r.dir() * 4);
-        } else if (l < 9 && hero.mode != PM_CAR) {
-          float k = 1 - l / 9;
-          hero.hurt(k * 1.1f);
-          shake = std::max(shake, k);
-          if (k > .2f) thrown(norm(d) * (4 + 9 * k) + vec3{0, 3 * k, 0}, r.dir() * 5);
+    static_assert(EV_CRASH == 0 && EV_PUNCH == 4 && EV_JACK == 5 && EV_EXPLODE == 11 && EV_BAIL == 13 && PED_HERO == 1000);
+    for (const auto &e : gEvents.last) {
+      // Only a relevant event crosses the boundary. An earlier throw may
+      // already have detached the player from the vehicle in this event.
+      if (e.type == EV_EXPLODE) burstApart(e.p, e.by);
+      else if (e.type == EV_PUNCH) {
+        if (e.who != PED_HERO) continue;
+      } else if (e.type == EV_BAIL || e.type == EV_CRASH || e.type == EV_JACK) {
+        if (hero.veh < 0 || e.who != hero.veh) continue;
+      } else continue;
+      gridlock_PlayerExposure s{};
+      s.position = boardPoint(hero.p);
+      s.yaw = hero.yaw;
+      s.shake = shake;
+      s.vehicle = hero.veh;
+      s.in_car = hero.mode == PM_CAR;
+      s.dead = hero.dead;
+      if (e.type == EV_BAIL) {
+        s.velocity = boardPoint(gBikes[hero.veh].fling);
+        s.over = gBikes[hero.veh].over;
+      } else if (e.type == EV_CRASH || e.type == EV_JACK) {
+        const auto &c = cars.v[hero.veh];
+        s.right = boardPoint(c.right());
+        if (e.type == EV_CRASH) {
+          s.mass = c.s().mass;
+          s.local_x = c.local(e.p).x;
+          s.front = boardPoint(c.fwd());
+        } else {
+          s.centre = boardPoint(c.p);
+          s.velocity = boardPoint(c.v);
         }
       }
+      const gridlock_BusEvent event{e.type, e.p.x, e.p.y, e.p.z, e.mag, e.who, e.by, 0, 0, 0};
+      gridlock_Rng random{r.s};
+      const auto a = bloodCall<grid_player_impulse>(&random, &s, &event);
+      r.s = random.s;
+      shake = a.shake;
+      if (a.hurt) hero.hurt(a.damage);
+      if (a.glass) {
+        auto &c = cars.v[hero.veh];
+        c.broken |= 1u << VP_GLASS_F;
+        sk = headFirst(seated(c, look), c.right());
+        fx.shards(c.at({c.s().half.x * .3f, c.s().cy + c.s().half.y * .6f, 0}), c.fwd() * 6, 40);
+      }
+      if (a.thrown) thrown(boardVec(a.launch), boardVec(a.spin));
+      if (a.bike) rag.over = s.over;
     }
   }
-  void aboard(const Input &in) {  // step off before drawing a weapon
-    if ((in.hit[K_3] || in.hit[K_4]) && sk8.st == SK_GROUND && sinceMode > .25f) {
-      int w = in.hit[K_3] ? WP_PISTOL : WP_SMG;
-      if (hero.has[w]) {
-        leaveBoard();
-        hero.weapon = w;
-        snd.play(SX_RELOAD, .5f);
-        return;
-      }
+  static gridlock_HealthPoint boardPoint(vec3 p) { return {p.x, p.y, p.z}; }
+  static vec3 boardVec(gridlock_HealthPoint p) { return {p.x, p.y, p.z}; }
+  void aboard(const Input &in) {
+    static_assert(WP_PISTOL == 2 && WP_SMG == 3);
+    const gridlock_BoardExitKeys keys{
+        boardPoint(sk8.rp[0]), boardPoint(sk8.rq[0]), sinceMode, deckBuf, sk8.fade,
+        sk8.st == SK_GROUND, sk8.st == SK_BAIL, in.hit[K_3], in.hit[K_4],
+        hero.has[WP_PISTOL], hero.has[WP_SMG], in.hit[K_ENTER], in.hit[K_BOARD]};
+    const auto plan = bloodCall<grid_player_board_exit>(&keys);
+    if (plan.weapon >= 0) {
+      leaveBoard();
+      hero.weapon = plan.weapon;
+      snd.play(SX_RELOAD, .5f);
+      return;
     }
-    if (in.hit[K_ENTER] && sinceMode > .25f && (sk8.st == SK_GROUND || sk8.st == SK_BAIL)) {
+    if (plan.seek) {
       hero.p = sk8.pos;
-      int i = canEnter();
+      const int i = canEnter();
       if (i >= 0) {
-        if (sk8.st == SK_BAIL) {
-          offBail();
-          return;
+        if (plan.fallen) offBail(plan);
+        else {
+          leaveBoard();
+          beginEnter(i);
         }
-        leaveBoard();
-        beginEnter(i);
         return;
       }
     }
-    deckBuf = in.hit[K_BOARD] && sinceMode > .05f ? .9f : deckBuf - DT;
-    if (deckBuf > 0 && sinceMode > .25f) {
-      if (sk8.st == SK_GROUND) {
-        leaveBoard();
-        return;
-      }
-      if (sk8.st == SK_BAIL) {
-        offBail();
-        return;
-      }
+    deckBuf = plan.buffer;
+    if (plan.step) {
+      if (plan.fallen) offBail(plan);
+      else leaveBoard();
+      return;
     }
-    if (sk8.st == SK_BAIL || sk8.fade < .5f) return;
+    if (!plan.contacts) return;
     for (auto &c : cars.v) {
       if (c.id == sk8.tow || !carNear(c, sk8.pos, .5f)) continue;
       for (float h : {.35f, 1.f}) {
         vec3 at = sk8.pos + vec3{0, h, 0}, n;
-        float d = carBall(c, at, .26f, n);
+        const float d = carBall(c, at, .26f, n);
         if (d <= 0) continue;
-        vec3 f = flat(n);
-        if (len(f) < .3f) f = flat(sk8.pos - c.p);
-        f = norm(f);
-        vec3 cv = carVel(c, at);
+        const vec3 cv = carVel(c, at);
+        float top = 0, up = 0;
         if (sk8.st == SK_AIR) {
-          vec3 l = c.local(sk8.pos);
-          const float top = c.at({clampf(l.x, -c.s().half.x, c.s().half.x), bodyTop(c.kind, clampf(l.x + .3f, -c.s().half.x, c.s().half.x)), l.z}).y;
-          if (c.up().y > .7f && ((n.y > .55f && sk8.vel.y < cv.y + .5f) || top - sk8.pos.y < .34f)) {
-            sk8.pos.y = std::max(sk8.pos.y, std::min(top, sk8.pos.y + .34f));
-            sk8.hop(c, cv);
-            break;
-          }
+          const vec3 l = c.local(sk8.pos);
+          const float half = c.s().half.x;
+          top = c.at({clampf(l.x, -half, half), bodyTop(c.kind, clampf(l.x + .3f, -half, half)), l.z}).y;
+          up = c.up().y;
         }
-        float close = dot(cv - sk8.vel, f), own = dot(cv, f);
-        if (close > 4 && own > 2.6f) {
-          hero.hurt(std::max(0.f, close - 5) * .03f);
-          gEvents.push(EV_PED_HIT, at, close, -2, c.driver);
+        const gridlock_BoardTouch touch{
+            boardPoint(sk8.pos), boardPoint(sk8.vel), boardPoint(n), boardPoint(c.p), boardPoint(cv),
+            sk8.yaw, d, top, up, SLAM, sk8.st == SK_AIR, sk8.st == SK_GROUND, in.down[K_UP]};
+        const auto a = bloodCall<grid_player_board_touch>(&touch);
+        sk8.pos = boardVec(a.position);
+        if (a.hop) {
+          sk8.hop(c, cv);
+          break;
+        }
+        if (a.thrown) {
+          hero.hurt(a.damage);
+          gEvents.push(EV_PED_HIT, at, a.closing, -2, c.driver);
           snd.play(SX_CRASH, .4f, 0, 1.2f);
-          thrown(f * (own * 1.05f) + vec3{0, 1.4f + own * .15f, 0}, cross(f, vec3{0, 1, 0}) * -(1 + own * .2f));
+          thrown(boardVec(a.velocity), boardVec(a.spin));
           return;
         }
-        sk8.pos += f * std::min(d, .15f);
-        float vn = dot(sk8.vel - cv, f);
-        if (vn < -SLAM) {
+        if (a.bail) {
           sk8.bail(c.s().cls == VC_CAR ? "Hit a car!" : "Hit a bike!");
           return;
         }
-        if (vn < 0) sk8.vel -= f * (vn * 1.15f);
-        if (sk8.st != SK_GROUND) continue;
-        const float d1 = wrapPi(atan2f(sk8.vel.z, sk8.vel.x) - sk8.yaw), v1 = len(flat(sk8.vel));
-        if (vn < -.3f && v1 > .5f && fabsf(d1) < 1.4f)
-          sk8.yaw += d1 * .25f;
-        else if (in.down[K_UP] && v1 < .8f) {
-          float a = wrapPi(atan2f(f.z, f.x) - sk8.yaw);
-          a -= sgn(a) * std::min(fabsf(a), .95f);
-          sk8.yaw += clampf(a * 3, -3.2f, 3.2f) * DT;
-        }
-      }  // the body turns the board along its side, as a wall does
+        sk8.vel = boardVec(a.velocity);
+        sk8.yaw = a.yaw;
+      }
       if (sk8.st == SK_AIR) {
-        vec3 l = c.local(sk8.pos);
+        const vec3 l = c.local(sk8.pos);
         if (fabsf(l.x) < c.s().half.x && fabsf(l.z) < c.s().half.z && l.y > bodyTop(c.kind, l.x)) sk8.over = c.kind;
       }
     }
   }
-  void offBail() {
-    Skel k = sk8.sk;
-    vec3 v = (sk8.rp[0] - sk8.rq[0]) / DT;
-    sk = k;
+  void offBail(const gridlock_BoardExit &plan) {
+    sk = sk8.sk;
     for (int i = J_SOL; i < J_N; i++) sk.j[i] = sk.j[PARENT[i]];
     sk8.cb = Combo();
-    rag.start(sk, v);
-    rag.t = 1;
+    rag.start(sk, boardVec(plan.launch));
+    rag.t = plan.elapsed;
     mode(PM_RAGDOLL);
   }
 
@@ -3044,132 +2959,80 @@ struct Player {
   // ---- the picture of him ----
   BodyIn standing(float dt) {  // everything he does on his own two feet, in the world
     const vec3 b = base(), F = yawDir(hero.yaw), U{0, 1, 0};
+    const auto stride = strideShape(0);
     Move m;
     m.phase = phase;
-    m.speed = len(hv);
+    m.speed = stride.speed;
     m.lean = lean;
     m.acc = acc;
-    m.bendShort = cutShort();
+    m.bendShort = stride.shorten;
     m.bendGaze = aiming ? 0.f : runBend.gaze();
-    m.crouch = std::max(dip, .13f * across()) * (1 - low);
+    m.crouch = std::max(dip, .13f * stride.across) * (1 - low);
     m.low = smooth(0, .9f, low) * .9f;
     footing.to(m, hero.yaw);
-    if (aiming && m.speed > .1f) m.dir = wrapPi(atan2f(hv.z, hv.x) - hero.yaw);
+    m.dir = stride.direction;
     const float grip = hero.weapon ? 1.f : 0;
     if (act == A_CLIMB || act == A_VAULT || act == A_FENCE) {
-      float sc;
-      const float u = climbT(sc);
+      const auto path = climbPath(0, true);
+      const float u = path.pull, sc = path.scramble;
       if (recorded) {
-        const float f = lerp(cx.from, cx.to, u);
-        BodyIn o = crossBody(cx, f, crossLip(u), hero.yaw, look);
+        const float f = path.frame;
+        BodyIn o = crossBody(cx, f, {path.lip.x, path.lip.y, path.lip.z}, hero.yaw, look);
         const vec3 e = lg.car >= 0 ? cars.v[lg.car].at(lg.edge) : lg.edge, rt = cross(F, U);
         for (int q = 0; q < 2; q++)
           if (const float w = cx.hold(q, f); w > 0)
             reachTo(o, q, e + rt * (q ? .27f : -.27f) + F * .10f + U * .035f, q ? o.elbR : o.elbL, w, F * .02f - U * .07f);
         return o;
       }
-      PoseKey k = act == A_VAULT ? mirrored(keyAt(CL_VAULT, u)) : keyAt(CL_CLIMB, u);
-      if (act == A_FENCE) {
-        PoseKey a = keyAt(CL_CLIMB, u * 1.25f), v = keyAt(CL_VAULT, lerp(.25f, 1, smooth(.5f, 1, u)));
-        k = mixKey(a, v, smooth(.50f, .62f, u));
-      }
-      const float beat = hero.p.y * 5.5f;
-      if (sc < 1) {
-        k = keyAt(CL_CLIMB, .2f);
-        k.v[KP_LY] = .16f + .20f * sinf(beat);
-        k.v[KP_RY] = .16f - .20f * sinf(beat);
-        k.v[KP_LX] = k.v[KP_RX] = .22f;
-      }
-      BodyIn o = poseBody(b, hero.yaw, k, look);
-      vec3 e = lg.car >= 0 ? cars.v[lg.car].at(lg.edge) : lg.edge, rt = cross(F, U);
-      float w = act == A_VAULT ? smooth(.05f, .2f, u) * smooth(.75f, .55f, u)
-                               : smooth(.02f, .14f, u) * smooth(act == A_FENCE ? .72f : .84f, act == A_FENCE ? .6f : .7f, u);
-      if (sc < 1) {
-        w = 1;
-        for (int q = 0; q < 2; q++)
-          reachTo(o, q, vec3{e.x, b.y + 1.66f + (q ? .20f : -.20f) * sinf(beat), e.z} + rt * (q ? .20f : -.20f) - F * .02f,
-                  -F * .4f + rt * (q ? .6f : -.6f) - U * .4f, 1);
-      } else
-        for (int q = 0; q < 2; q++)
-          if (act != A_VAULT || q == 1)
-            reachTo(o, q, e + rt * (q ? .20f : -.20f) + F * .05f + U * .035f, -F * .4f + rt * (q ? .6f : -.6f) - U * .4f, w, F * .02f - U * .07f);
-      return o;
+      const vec3 e = lg.car >= 0 ? cars.v[lg.car].at(lg.edge) : lg.edge;
+      const gridlock_PedFreeClimb f{{b.x,b.y,b.z}, {e.x,e.y,e.z}, hero.yaw, hero.p.y,
+                                    u, sc, (int)act, look.fem};
+      auto body = __builtin_bit_cast(gridlock_PedTakeBody,BodyIn{});
+      bloodCall<grid_ped_free_climb>(&body,&f,CL_CLIMB.k[0].v,(size_t)CL_CLIMB.n*KP_N,
+                                    CL_VAULT.k[0].v,(size_t)CL_VAULT.n*KP_N);
+      return __builtin_bit_cast(BodyIn,body);
     }
     if (act == A_ROLL) return poseBody(b, hero.yaw, keyAt(CL_ROLL, actT), look);
     if (act == A_LAND) {
-      float r[takes::ROW];
-      takeRow(takes::land_, 21, actT / actD * 20, r);
-      return takeBody(r, b, hero.yaw, landLeft, look);
+      return takeBody({takes::land_, 21}, actT / actD * 20, b, hero.yaw, landLeft, look);
     }
     if (act == A_HIT && clip) {
-      BodyIn o = poseBody(b, hero.yaw, keyAt(*clip, actT), look, 1);
-      if (clip == &CL_BAT) {
-        vec3 rt = cross(F, U);
-        float a = lerp(-2.6f, 2.2f, smooth(.10f, .34f, actT));
-        a = lerp(a, 1.2f, smooth(.36f, .6f, actT));
-        vec3 t = norm(F * (sinf(a + 1.2f) * .9f) - rt * cosf(a + 1.2f) + U * lerp(.75f, .15f, smooth(.1f, .22f, actT)));
-        reachTo(o, 0, o.haR + (o.haL - o.haR) * .12f, -U - rt, 1);
-        gripAlong(o, 1, t);
-        gripAlong(o, 0, t);
-      }
-      return o;
+      const gridlock_PedClipFrame f{{b.x,b.y,b.z},hero.yaw,actT,1.f,look.fem};
+      auto body = __builtin_bit_cast(gridlock_PedTakeBody,BodyIn{});
+      bloodCall<grid_ped_strike>(&body,&f,clip->k[0].v,(size_t)clip->n*KP_N,clip==&CL_BAT);
+      return __builtin_bit_cast(BodyIn,body);
     }
     if (act == A_AIR) {
-      static const PoseKey rise = {{0,     0,    .93f, .08f, .10f, 0,     .1f,  -.1f, .20f,  .20f, .09f, -.5f,
-                                    -.12f, .05f, .10f, -.9f, .24f, -.16f, .14f, .10f, -.26f, .18f, .05f}},
-                           drop = {
-                               {0, 0, .94f, -.02f, .14f, 0, 0, 0, .16f, .10f, .13f, .1f, -.06f, .16f, .14f, -.3f, .16f, .08f, .34f, .14f, .06f, .36f, -.35f}};
-      PoseKey k = mixKey(rise, drop, smooth(2.5f, -2.5f, vy));
-      float fl = smooth(-6, -11, vy);
-      for (int q = 0; q < 2; q++) {
-        float a = clock * 9 + q * PI;
-        k.v[(q ? KP_BX : KP_AX)] += .22f * fl * cosf(a);
-        k.v[(q ? KP_BY : KP_AY)] += .22f * fl * sinf(a);
-        k.v[q ? KP_RX : KP_LX] += .14f * fl * sinf(a);
-      }
-      BodyIn o = poseBody(b, hero.yaw, k, look, grip);
+      const gridlock_PedClipFrame f{{b.x,b.y,b.z},hero.yaw,clock,grip,look.fem};
+      auto body = __builtin_bit_cast(gridlock_PedTakeBody,BodyIn{});
+      bloodCall<grid_ped_air_pose>(&body,&f,vy);
+      BodyIn o = __builtin_bit_cast(BodyIn,body);
       if (aimW > .02f) hero.weapon >= WP_SMG ? shoulderGun(o, aimDir, stockOf(hero.weapon), aimW, kick) : aimPose(o, aimDir, false, aimW, kick);
       return o;
     }
-    if (idleClip >= 0 && act == A_MOVE) return poseBody(b, hero.yaw, keyAt(idler(), actT), look, grip);
-    BodyIn o = moveBody(b, hero.yaw, m, look, clock);
-    float gl = 0, gr = 0;
+    if (idleClip >= 0 && act == A_MOVE) return clipBody(b,hero.yaw,idler(),actT,look,grip);
+    BodyIn o = moveBody(b,hero.yaw,m,look,clock);
+    static_assert(WP_FISTS == 0 && WP_BAT == 1 && WP_SMG == 3);
+    gridlock_PedStandGround support{{footL,footR}, {}, {}, {slope.x,slope.y,slope.z},
+                                    hero.p.y, dt, hero.yaw, (int)hero.weapon, aimW, ground};
     if (ground && plat < 0) {
-      auto at = [&](vec3 q) { return clampf(W.ground(q.x, q.z, hero.p.y + .36f).y - hero.p.y, -.30f, .36f); };
-      // Stride stair/kerb look-ahead (MIT, src/stairs.js): sample both ankle and toe so rising feet clear risers cleanly.
-      const float al = at(o.anL), tl = at(o.toeL), ar = at(o.anR), tr = at(o.toeR);
-      gl = o.anL.y > hero.p.y + ANKLE + .025f ? std::max(al, tl * .92f) : std::max(al, tl * .5f + al * .5f);
-      gr = o.anR.y > hero.p.y + ANKLE + .025f ? std::max(ar, tr * .92f) : std::max(ar, tr * .5f + ar * .5f);
+      auto at = [&](vec3 p) { return W.ground(p.x,p.z,hero.p.y+.36f).y-hero.p.y; };
+      // Stride stair and kerb look-ahead (MIT, src/stairs.js), ankle before toe.
+      support.ankle[0] = at(o.anL);
+      support.toe[0] = at(o.toeL);
+      support.ankle[1] = at(o.anR);
+      support.toe[1] = at(o.toeR);
     }
-    footL = damp(footL, gl, 20, dt);
-    footR = damp(footR, gr, 20, dt);
-    o.anL.y += footL;
-    o.toeL.y += footL;
-    o.anR.y += footR;
-    o.toeR.y += footR;
-    o.pelvis.y += std::min(0.f, std::min(footL, footR)) * .85f;
-    o.haL.y += std::min(0.f, std::min(footL, footR)) * .85f;
-    o.haR.y += std::min(0.f, std::min(footL, footR)) * .85f;  // each foot finds its own stair or slope
-    if (slope.y < .72f && ground) {
-      o.pelvis += U * -.16f;
-      o.spine = norm(o.spine - flat(slope) * .35f);
-      for (int q = 0; q < 2; q++) (q ? o.haR : o.haL) += U * .28f + cross(F, U) * (q ? .24f : -.24f);
-    }
-    if (grip > 0 && aimW < .5f)
-      for (int q = 0; q < 2; q++)
-        if (q || hero.weapon >= WP_SMG) {
-          if (hero.weapon >= WP_SMG) {
-            vec3 rt = cross(F, U), g = o.pelvis + F * .24f + U * .16f + rt * .08f;
-            reachTo(o, q, q ? g : g + F * .16f - rt * .16f + U * .05f, -U + (q ? rt : -rt), 1, q ? rt * -.112f : U * .11f);
-          } else if (len(o.pmR) < .1f)
-            gripAlong(o, 1, norm(F + U * (hero.weapon == WP_BAT ? -.35f : -.9f)));
-        }
+    auto body = __builtin_bit_cast(gridlock_PedTakeBody,o);
+    bloodCall<grid_ped_stand_ground>(&body,&support);
+    o = __builtin_bit_cast(BodyIn,body);
+    footL = support.feet[0];
+    footR = support.feet[1];
     if (aimW > .02f) {
       if (gunOut())
         hero.weapon >= WP_SMG ? shoulderGun(o, aimDir, stockOf(hero.weapon), aimW, kick) : aimPose(o, aimDir, false, aimW, kick);
       else {
-        PoseKey g = keyAt(CL_JAB, 0);
-        BodyIn e = poseBody(b, hero.yaw, g, look, 1);
+        BodyIn e = clipBody(b,hero.yaw,CL_JAB,0,look,1);
         o.haL = lerp(o.haL, e.haL, aimW);
         o.haR = lerp(o.haR, e.haR, aimW);
         o.pmL = e.pmL;
@@ -3194,7 +3057,7 @@ struct Player {
       reachTo(o, 0, lerp(wind, out, z / std::max(.001f, a + z)), U * -.3f - rt, std::min(1.f, a + z));
     }
     if (hero.busted) {
-      BodyIn e = poseBody(b, hero.yaw, keyAt(CL_HANDSUP, .5f), look);
+      BodyIn e = clipBody(b,hero.yaw,CL_HANDSUP,.5f,look,0);
       float w = smooth(0, .4f, hero.deadT);
       o.haL = lerp(o.haL, e.haL, w);
       o.haR = lerp(o.haR, e.haR, w);
@@ -3203,46 +3066,15 @@ struct Player {
     }
     return o;
   }
-  BodyIn swimmer() const {  // crawl when he is going somewhere, treading water when he is not
-    const vec3 b = base();
-    float v = sat(len(flat(hv)) / 1.2f), a = phase;
-    if (act == A_CLIMB || act == A_FENCE) return BodyIn();
-    PoseKey k = {};
-    float s = sinf(a), c = cosf(a), tread = clock * 4;
-    float *q = k.v;
-    q[KP_X] = -.10f * v;
-    q[KP_Y] = lerp(.88f, 1.26f, v);
-    q[KP_TILT] = lerp(.12f, 1.38f, v);
-    q[KP_BEND] = lerp(.05f, -.14f, v);
-    q[KP_HTW] = .16f * s * v;
-    q[KP_STW] = -.42f * c * v;
-    q[KP_SIDE] = 0;
-    float kl = sinf(a * 3) * .13f, wl = .5f + .5f * sinf(tread);
-    q[KP_LX] = lerp(.08f - .16f * wl, -.86f, v);
-    q[KP_LY] = lerp(.10f + .16f * wl, 1.10f + kl, v);
-    q[KP_LZ] = lerp(.16f + .12f * wl, .09f, v);
-    q[KP_LP] = lerp(-.4f, -2.7f, v);
-    q[KP_RX] = lerp(.08f - .16f * (1 - wl), -.86f, v);
-    q[KP_RY] = lerp(.26f - .16f * wl, 1.10f - kl, v);
-    q[KP_RZ] = lerp(.28f - .12f * wl, .10f, v);
-    q[KP_RP] = q[KP_LP];
-    q[KP_LOOK] = lerp(.05f, -.25f, v);
-    if (diving && sunk > .1f) {  // both arms at once, and the body along the way he goes
-      const float along = sat(len(hv) / 1.2f + fabsf(vy) / 1.6f), up = atan2f(vy, len(hv) + .4f), reach = sinf(a) * .5f + .5f;
-      q[KP_TILT] = lerp(.35f, 1.45f - up * .85f, along);
-      q[KP_BEND] = -.10f, q[KP_HTW] = q[KP_STW] = 0;
-      for (int o : {KP_AX, KP_BX}) q[o] = lerp(.05f, -.20f, reach), q[o + 1] = lerp(-.10f, .60f, reach), q[o + 2] = lerp(.52f, .12f, reach);
-      return poseBody(b, hero.yaw, k, look);
-    }
-    auto arm = [&](int o, float t) {
-      float up = sinf(t), fw = cosf(t);
-      q[o] = lerp(.26f + .06f * sinf(tread * 1.3f + o), up > 0 ? -.10f - .22f * up : .16f - .30f * up, v);
-      q[o + 1] = lerp(-.16f, .12f + .42f * fw, v);
-      q[o + 2] = lerp(.30f + .10f * cosf(tread * 1.3f), .10f + .12f * std::max(0.f, up), v);
-    };
-    arm(KP_AX, a);
-    arm(KP_BX, a + PI);
-    return poseBody(b, hero.yaw, k, look);
+  Skel swimmer() const {
+    // At a ledge the caller uses standing() instead of the water pose.
+    if (act == A_CLIMB || act == A_FENCE) return solveBody(BodyIn{});
+    const vec3 p = base();
+    const gridlock_PedSwimPose frame{{p.x,p.y,p.z}, {hv.x,hv.y,hv.z}, hero.yaw,
+                                     phase, clock, vy, sunk, diving, look.fem};
+    gridlock_PedSkeleton pose{};
+    bloodCall<grid_ped_swimmer>(&pose, &frame);
+    return __builtin_bit_cast(Skel, pose);
   }
   void pose(float dt) {
     const bool busy =
@@ -3268,7 +3100,7 @@ struct Player {
     else if (hero.mode == PM_CRAFT && crafts.mine >= 0)
       t = craftPose(crafts.snap(crafts.mine), aimDir, smooth(.05f, .95f, aimW), 4 * kick * (1 - kick));
     else if (hero.mode == PM_SWIM && act != A_CLIMB && act != A_FENCE)
-      t = sized(solveBody(swimmer()), base(), look.scale);
+      t = sized(swimmer(), base(), look.scale);
     else {
       BodyIn b = standing(dt);
       t = sized(solveBody(b), base(), look.scale);
@@ -3281,50 +3113,28 @@ struct Player {
     loc = l;
     sk = world(l);
   }
-  Skel doorway(const Vehicle &c) const {  // reaching for the handle, pulling the driver out, sliding in, climbing out
-    const bool two = twoWheels(c);
-    Move m;
-    BodyIn b = moveBody(hero.p, hero.yaw, m, look, clock);
-    vec3 U{0, 1, 0}, F = yawDir(hero.yaw), rt = cross(F, U);
-    const int h = side < 0 ? 0 : 1;
-    if (stage == S_SMASH) {
-      // The elbow goes through the pane, then the arm reaches in and pulls up the knob.
-      const float wind = smooth(0, .24f, stT) * (1 - smooth(.28f, .37f, stT)), hit = smooth(.28f, .37f, stT) * (1 - smooth(.42f, .60f, stT)),
-                  in_ = smooth(.52f, .74f, stT) * (1 - smooth(.90f, 1.02f, stT)), o = h ? 1.f : -1.f;
-      b.shR = norm(b.shR + F * (o * (.75f * hit - .45f * wind)));
-      b.spine = norm(b.spine + F * (.16f * hit + .22f * in_ - .10f * wind) - rt * (o * .10f * in_));
-      b.pelvis += F * (.10f * hit - .05f * wind + .06f * in_) - U * (.05f * (wind + hit));
-      const vec3 sh = shoulderAt(b, h);
-      reachTo(b, h, sh - rt * (o * .20f) + F * (.10f + .10f * hit) - U * .04f, F + U * .15f + rt * (o * .3f), std::max(wind, hit));
-      reachTo(b, h, c.at({c.s().door.x + .05f, c.s().cy + c.s().half.y * .32f, side * (c.s().half.z - .10f)}), U * .6f + rt * o, in_);
-      return sized(solveBody(b), hero.p, look.scale);
+  Skel doorway(const Vehicle &c) const {
+    // The host owns the vehicle geometry, ground probes and seated rider.
+    // Blood handles the reach or the full transition via the crouched pose.
+    auto vec = [](vec3 p) -> gridlock_DynamicsVec { return {p.x,p.y,p.z}; };
+    const VehSpec &s = c.s();
+    const gridlock_PedDoorFrame frame{
+        vec(c.p), {c.q.x,c.q.y,c.q.z,c.q.w}, vec(s.seat), vec(s.half), vec(doorLocal(c,side)),
+        s.door.x, s.cy, c.door, side, hero.yaw, stT, (int)stage};
+    BodyIn b = moveBody(hero.p,hero.yaw,Move{},look,clock);
+    if (stage == S_SMASH || stage == S_OPEN || stage == S_PULL) {
+      auto body = __builtin_bit_cast(gridlock_PedTakeBody,b);
+      bloodCall<grid_ped_door_reach>(&body,&frame);
+      return sized(solveBody(__builtin_bit_cast(BodyIn,body)),hero.p,look.scale);
     }
-    if (stage == S_OPEN) {
-      const float pull = smooth(.20f, .55f, stT);  // his weight goes back with the door
-      b.spine = norm(b.spine + F * (.16f * (1 - pull) - .06f * pull));
-      b.pelvis -= F * (.09f * pull) + U * (.03f * sinf(PI * pull));
-      b.shR = norm(b.shR + F * ((h ? 1.f : -1.f) * (.25f - .45f * pull)));
-      reachTo(b, h, handle(c, fabsf(c.door)), -U + rt * (h ? .6f : -.6f), smooth(0, .18f, stT) * (1 - smooth(.58f, .66f, stT)));
-      return sized(solveBody(b), hero.p, look.scale);
-    }
-    if (stage == S_PULL) {
-      const float w = smooth(0, .40f, stT), out = smooth(.48f, .92f, stT);  // in up to the shoulders, a grip on his jacket, and out with him
-      b.spine = norm(b.spine + F * (.55f * w * (1 - out)) - F * (.25f * out));
-      b.pelvis -= U * (.10f * w) + F * (.10f * out);
-      b.shR = norm(b.shR + F * (.5f * out));
-      vec3 s = c.at(c.s().seat + vec3{.05f, .35f, side * .12f}), e = c.at(doorLocal(c, side) + vec3{-.7f, 1.0f, side * .4f});
-      for (int q = 0; q < 2; q++) reachTo(b, q, lerp(s, e, out) + rt * (q ? .1f : -.1f), -U + rt * (q ? .5f : -.5f), w * smooth(1.10f, .90f, stT));
-      return sized(solveBody(b), hero.p, look.scale);
-    }
-    Skel a = sized(solveBody(b), hero.p, look.scale), d = ducking(c, c.yaw()), s = seated(c, look);
-    if (stage == S_OUT) {
-      float D = two ? .36f : .60f, u = sat((stT - (two ? 0 : .10f)) / (D - (two ? 0 : .10f)));
-      return u < .5f ? blendSkel(s, d, smooth(0, .5f, u)) : blendSkel(d, a, smooth(.5f, 1, u));
-    }
-    vec3 q = st0;
-    a = moved(a, hero.p, hero.yaw, q, hero.yaw);
-    float u = sat(stT / sitD);
-    return u < .42f ? blendSkel(a, d, smooth(0, .42f, u)) : blendSkel(d, s, smooth(.42f, 1, u));
+    const auto stand = __builtin_bit_cast(gridlock_PedSkeleton,sized(solveBody(b),hero.p,look.scale));
+    const float groundY = floorAt(doorSpot(c,side),c.p.y+.75f);
+    const gridlock_PedDoorStep step{
+        vec(hero.p), vec(st0), c.yaw(), groundY, sitD, look.scale, twoWheels(c), look.fem};
+    const auto seat = __builtin_bit_cast(gridlock_PedSkeleton,seated(c,look));
+    gridlock_PedSkeleton pose{};
+    bloodCall<grid_ped_door_transfer>(&pose,&frame,&step,&stand,&seat,reinterpret_cast<const uint8_t *>(PARENT),J_N);
+    return __builtin_bit_cast(Skel,pose);
   }
   // ---- drawing, from the snapshot only ----
   void makeGuns() {  // x along the barrel, z up, the grip in the origin; the bat lies along z
@@ -3417,6 +3227,7 @@ struct Player {
           const vec3 n = d / l;
           E = S_ + n * k + norm(projPlane(rt * (wide * o_) - cUp * .6f, n)) * sqrtf(std::max(0.f, U * U - k * k));
         };
+        const auto controls = craft ? Crafts::handles(*craft) : Crafts::Handles{};
         for (int side = 0; side < 2; side++) {
           const int shI = side ? J_SHR : J_SHL, elI = side ? J_ELR : J_ELL, haI = side ? J_HAR : J_HAL;
           const vec3 sh = s.sk.j[shI], el = s.sk.j[elI], ha = s.sk.j[haI];
@@ -3449,7 +3260,7 @@ struct Player {
           if (craft || (s.mode == PM_BIKE && s.veh >= 0 && s.veh_[s.veh].kind >= 0)) {
             Crafts::Handle g;
             if (craft)
-              g = Crafts::handle(*craft, side);
+              g = controls.side[side];
             else {
               const VehS &o = s.veh_[s.veh];
               const BikeRig rig(o);
@@ -3480,28 +3291,14 @@ struct Player {
   }
   // Cross hairs, or brackets round whoever is locked on. Drawn over the finished picture.
   void sight(const View &v, float a = 1) const {
-    if (aimW < .3f || hero.mode != PM_FOOT) return;
-    vec3 f = norm(v.at - v.eye), rt = norm(cross(f, vec3{0, 1, 0})), up = cross(rt, f), d = aimAt - v.eye;
-    float z = dot(d, f), k = ui.H * .5f / tanf(v.fov * .5f);
-    if (z < .3f) return;
-    float x = ui.W * .5f + dot(d, rt) / z * k, y = ui.H * .5f - dot(d, up) / z * k;
-    a *= smooth(.3f, .9f, aimW);
-    bool lock = lockNpc >= 0 || lockCar >= 0;
-    vec4 c = lock ? vec4{1, .30f, .22f, .95f * a} : vec4{1, 1, 1, .9f * a}, sh{0, 0, 0, .45f * a};
-    float g = lock ? clampf(k * (lockCar >= 0 ? 1.1f : .42f) / z, 11, 70) : 6 + 9 * kick, L = lock ? 9 : 8;
-    for (int i = 0; i < 4; i++) {
-      float sx = i & 1 ? 1.f : -1.f, sy = i & 2 ? 1.f : -1.f;
-      for (int p = 0; p < 2; p++) {
-        vec4 q = p ? c : sh;
-        float o = p ? 0 : 1;
-        if (lock) {
-          ui.rect(x + sx * g - (sx > 0 ? L : 0) - o, y + sy * g - 1 - o, L + 2 * o, 2 + 2 * o, q);
-          ui.rect(x + sx * g - 1 - o, y + sy * g - (sy > 0 ? L : 0) - o, 2 + 2 * o, L + 2 * o, q);
-        } else if (i & 1)
-          ui.rect(x + (sy * (g + L * .5f)) - L * .5f - o, y - 1 - o, L + 2 * o, 2 + 2 * o, q);
-        else
-          ui.rect(x - 1 - o, y + (sy * (g + L * .5f)) - L * .5f - o, 2 + 2 * o, L + 2 * o, q);
-      }
+    const auto point = [](vec3 p) -> gridlock_HealthPoint { return {p.x, p.y, p.z}; };
+    const gridlock_SightFrame frame{point(v.eye), point(v.at), point(aimAt), v.fov, ui.W, ui.H,
+                                    aimW, kick, a, hero.mode, lockNpc, lockCar};
+    gridlock_SightRect rectangles[16];
+    const auto count = bloodCall<grid_player_sight>(&frame, rectangles, 16);
+    for (size_t i = 0; i < count; ++i) {
+      const auto &r = rectangles[i];
+      ui.rect(r.x, r.y, r.width, r.height, {r.color.r, r.color.g, r.color.b, r.color.a});
     }
   }
   void write(Snap &s) const {
@@ -3526,9 +3323,11 @@ struct Player {
     if (hero.mode == PM_CAR && hero.veh >= 0) {
       const Vehicle &c = cars.v[hero.veh];
       if (aimW > .05f && gunOut() && hero.weapon <= WP_SMG) {
-        const float pulse = 4*kick*(1-kick);
-        s.aim = norm(aimDir + c.up() * (pulse * (hero.weapon == WP_SMG ? .05f : .115f)));
-        s.sk = drivePose(c,s.aim,smooth(.05f,.95f,aimW),pulse);
+        const auto axis = walkPoint(aimDir), up = walkPoint(c.up());
+        const auto pose = bloodCall<grid_window_pose>(&axis, &up, aimW, kick, hero.weapon == WP_SMG,
+                                                     fps.reloadT > 0 ? fps.reloadU() : 0.f);
+        s.aim = walkVec(pose.direction);
+        s.sk = drivePose(c, s.aim, pose.raise, pose.pulse);
         if (aimW > .25f) s.item = hero.weapon | (carLeft ? ITEM_LEFT : 0) | (flashT>0 ? ITEM_FLASH : 0);
       } else {
         s.sk = seated(c, look);
@@ -3823,71 +3622,71 @@ void Police::shoot(int k) {
 void Police::brawl(int k, vec3 h, float d, float dt) {
   Actor &n = a[k];
   const bool bat = n.weapon != WP_FISTS;
-  const float reach = bat ? 1.35f : 1.0f;
+  const gridlock_BrawlFrame frame{dt, d, n.swing, n.fire, n.stun, n.blow, melee, bat, n.role == AR_THUG};
+  const auto plan = bloodCall<grid_pursuit_brawl>(&frame);
   n.aim = damp(n.aim, 0, 10, dt);
   vec3 e = norm(flat(h - n.p) + vec3{1e-3f, 0, 0});
   if (n.swing >= 0) {
-    float at = n.blow == 0 ? .09f : n.blow == 1 ? .13f : n.blow == 2 ? .19f : .26f, t0 = n.swing;
-    n.swing += dt;
-    go(n, n.p + e * std::max(0.f, d - .8f), 2.4f, dt, false);
-    if (t0 < at && n.swing >= at && d < reach + .45f && fabsf(hero.p.y - n.p.y) < 1.1f && !hero.dead && hero.mode != PM_CAR) {
-      float hurt = bat ? .085f : n.blow == 2 ? .06f : .035f;
-      hero.hurt(hurt * (n.role == AR_THUG ? 1.f : .8f));
+    n.swing = plan.swing;
+    go(n, n.p + e * plan.radius, plan.speed, dt, false);
+    // Movement resolves ground height before the contact is applied.
+    if (plan.damage > 0 && fabsf(hero.p.y - n.p.y) < 1.1f && !hero.dead && hero.mode != PM_CAR) {
+      hero.hurt(plan.damage);
       hurtT = 0;
       player.shake = std::max(player.shake, .16f);
       snd.play(SX_PUNCH, .8f, 0, bat ? .8f : r.r(.95f, 1.1f));
       gEvents.push(EV_PUNCH, h + vec3{0, 1.3f, 0}, 1, PED_HERO, n.role == AR_THUG ? DR_GANG : DR_COP);
       if (bat && r.chance(.22f) && hero.mode == PM_FOOT) player.thrown(e * 3.4f + vec3{0, .8f, 0});
     }
-    if (n.swing > (bat ? .62f : n.blow == 2 ? .48f : .34f)) {
+    if (plan.finish) {
       n.swing = -1;
-      n.fire = !bat && n.blow < 2 && r.chance(.6f) ? .05f : r.r(.55f, 1.5f);
+      n.fire = plan.chain && r.chance(.6f) ? .05f : r.r(.55f, 1.5f);
       n.blow = bat ? 4 : n.fire < .1f ? n.blow + 1 : 0;
     }
     return;
   }
-  const bool mine = melee < 2;
-  if (d < 6) melee += mine;
-  vec3 ring = h - turned(e, sinf(gTime * .35f + k * 2.4f) * 1.0f) * (mine ? reach * .85f : 2.7f);
+  if (plan.reserve) ++melee;
+  const vec3 target = plan.chase ? h : h - turned(e, sinf(gTime * .35f + k * 2.4f)) * plan.radius;
   n.yaw = lerpAng(n.yaw, atan2f(e.z, e.x), 1 - expf(-(d < 4 ? 9 : 0) * dt));
-  go(n, d > 4 ? h : ring, d > 4 ? (n.role == AR_THUG ? 5.4f : 5.7f) : mine ? 3 : 1.8f, dt, d > 4);
-  if (d < 3) n.fire -= dt;
-  if (mine && d < reach + .3f && n.fire <= 0 && n.stun <= 0) {
-    n.swing = 0;
-    n.blow = bat ? 4 : n.blow > 2 ? 0 : n.blow;
+  go(n, target, plan.speed, dt, plan.chase);
+  n.fire = plan.fire;
+  if (plan.start) {
+    n.swing = plan.swing;
+    n.blow = plan.blow;
     snd.play(SX_SWING, .4f, 0, bat ? .8f : 1.1f);
   }
 }
 void Police::shootout(int k, vec3 h, float d, float dt) {
   Actor &n = a[k];
-  const int most[] = {1, 1, 2, 3, 3, 4};
   const float R = n.weapon == WP_SMG ? 20.f : 16.f;
   vec3 e = norm(flat(h - n.p) + vec3{1e-3f, 0, 0});
-  const bool ready = n.sees && d < R * 1.7f && n.stun <= 0;
-  n.aim = damp(n.aim, ready && n.duck <= 0 ? 1.f : 0.f, 9, dt);
-  if (n.cover>=0 && !n.sheltered()) {
-    n.cover=-1; n.think=0; n.duck=0;
-  }
-  if (flanker < 0 && flankT <= 0 && shooters > 0 && n.sees && n.stun <= 0 && n.job != Actor::POST && d > 6 && d < R * 1.2f && hero.mode == PM_FOOT) {
-    const float s = k & 1 ? 1.f : -1.f, far_ = clampf(d, 7, 12);
+  const bool lostCover = n.cover >= 0 && !n.sheltered();
+  const gridlock_PositionFrame state{
+      dt, d, R, n.stun, n.duck, n.think, flankT, n.sees, lostCover, n.job == Actor::POST,
+      hero.mode == PM_FOOT, flanker < 0, shooters > 0};
+  const auto position = bloodCall<grid_pursuit_position>(&state);
+  const bool ready = position.ready;
+  n.aim = damp(n.aim, position.aim, 9, dt);
+  if (lostCover) n.cover = -1;
+  bool newFlank = false;
+  if (position.try_flank) {
+    const float s = k & 1 ? 1.f : -1.f, far_ = position.radius;
     for (float q : {s, -s})
       if (vec3 to = h + turned(e * -1.f, q * 1.75f) * far_; W.clear(to + vec3{0, 1.3f, 0}, h + vec3{0, 1.3f, 0}) && fabsf(W.ground(to.x, to.z, h.y + .6f).y - h.y) < .6f) {
-        flanker = k, flankT = 5.5f, n.post = to, n.post.y = W.ground(to.x, to.z, h.y + .6f).y, n.cover = -1, n.duck = 0;
+        flanker = k, flankT = 5.5f, n.post = to, n.post.y = W.ground(to.x, to.z, h.y + .6f).y, n.cover = -1, newFlank = true;
         break;
       }
     if (flanker < 0) flankT = 1.5f;  // no way round here
   }
   const bool round = flanker == k;
-  if (round) {
-    n.think = .5f;  // no other plan until he is there
-    if (len(flat(n.post - n.p)) < 1.f) flanker = -1, flankT = 7;
-  }
-  n.duck -= dt;
-  if ((n.think -= dt) <= 0) {  // a new place to stand: behind a car, a step aside, or closer
+  if (round && len(flat(n.post - n.p)) < 1.f) flanker = -1, flankT = 7;
+  n.duck = newFlank ? position.flank_duck : position.duck;
+  n.think = round ? position.flank_think : position.think;
+  if (n.think <= 0) {  // behind a car, a step aside, or closer
     n.think = r.r(1.1f, 2.3f);
     n.cover = -1;
     const vec3 m = mark(), tall{0, 1.38f, 0};
-    n.post = n.p + e * (d > R * .8f ? 4.f : d < 5 ? -3.f : 0.f);
+    n.post = n.p + e * position.advance;
     auto clearAt = [&](vec3 q) { return lineFree(q + tall + norm(m - q - tall) * .5f, m, NPC_N + k); };
     if (!clearAt(n.post) || r.chance(.6f))
       for (int i = 0; i < 6; i++) {
@@ -3904,7 +3703,8 @@ void Police::shootout(int k, vec3 h, float d, float dt) {
           vec3 w = norm(flat(c.p - h)), q = c.p + w * (fabsf(dot(w, c.fwd())) * c.s().half.x + fabsf(dot(w, c.right())) * c.s().half.z + .55f) +
                                             turned(w, PI / 2) * ((k % 4 - 1.5f) * .95f);
           float g = len(flat(q - n.p)), x = len(flat(q - h));
-          if (g>=9 || g>=best || x<=5 || x>=R*1.2f) continue;
+          const float score = bloodCall<grid_pursuit_cover_score>(g, x, R, best);
+          if (score < 0) continue;
           q.y=W.ground(q.x,q.z,n.p.y+.55f).y;
           if (fabsf(n.p.y-q.y)>.54f || !W.clear(n.p+tall,q+tall)) continue;
           // Low ray must hit this vehicle, high ray must be free.
@@ -3914,7 +3714,6 @@ void Police::shootout(int k, vec3 h, float d, float dt) {
           for (const Actor &u:a)
             if (&u!=&n && u.on && !u.out && u.cover==c.id && u.coverGen==c.gen && len(u.post-q)<1.25f) taken=true;
           if (taken) continue;
-          const float score=g+.26f*fabsf(x-.79f*R);
           if (score>=best) continue;
           best=score;
           n.post=q;
@@ -3923,37 +3722,37 @@ void Police::shootout(int k, vec3 h, float d, float dt) {
           n.parked=c.p;
         }
   }
-  const bool shelter = n.cover >= 0 && len(flat(n.post - n.p)) < .7f;
   n.footing.update(n.yaw, n.sp, dt);
-  n.crouch = damp(n.crouch, shelter && n.duck > 0 ? 1.f : ready && n.sp < .5f ? .28f : 0.f, 6, dt);
-  if (!n.sees || d > R * 1.4f) {
-    if (n.job == Actor::POST)
-      go(n, n.p, 0, dt);
-    else
-      go(n, h, n.role == AR_SWAT ? 5.0f : 5.6f, dt);
+  const gridlock_EngageFrame frame{
+      dt, d, R, len(flat(n.post - n.p)), n.sp, n.aim, n.fire, n.think, n.duck,
+      hero.stars(), shooters, n.sees, ready, n.cover >= 0, round, n.job == Actor::POST,
+      n.role == AR_SWAT, n.role == AR_THUG, hero.dead || hero.busted || hero.mode == PM_RAGDOLL};
+  const auto plan = bloodCall<grid_pursuit_engage>(&frame);
+  n.crouch = damp(n.crouch, plan.crouch, 6, dt);
+  if (plan.pursue) {
+    go(n, n.job == Actor::POST ? n.p : h, plan.speed, dt);
     return;
   }
   n.yaw = lerpAng(n.yaw, atan2f(e.z, e.x), 1 - expf(-10 * dt));
-  go(n, n.job == Actor::POST ? n.p : n.post, round ? 5.2f : len(flat(n.post - n.p)) > 3 ? 4.6f : 1.7f, dt, round);
+  go(n, n.job == Actor::POST ? n.p : n.post, plan.speed, dt, round);
   vec3 m = mark();
   n.pitch = damp(n.pitch, atan2f(m.y - eye(n).y + .1f, std::max(1.f, d)), 9, dt);
   n.at = m;
-  n.fire -= dt;
-  if (n.aim > .85f && n.fire <= 0 && shooters < most[std::min(5, hero.stars())] + (n.role == AR_THUG) && !hero.dead && !hero.busted &&
-      hero.mode != PM_RAGDOLL) {
+  n.fire = plan.fire;
+  if (plan.check_line) {
     n.open = lineFree(eye(n) - vec3{0, .24f, 0}, m, NPC_N + k);
     if (!n.open) {
-      n.fire = .4f;
-      n.think = std::min(n.think, .15f);
+      n.fire = plan.blocked_wait;
+      n.think = plan.rethink;
       return;
     }
     shoot(k);
-    if (n.weapon == WP_SMG && ++n.blow % 4)
-      n.fire = .11f;
-    else {
-      n.fire = r.r(.95f, 1.7f);
-      if (n.cover >= 0 && r.chance(.5f)) n.duck = r.r(.9f, 1.7f);
-    }
+    gridlock_Rng random{r.s};
+    const auto cadence = bloodCall<grid_pursuit_after_shot>(&random, n.blow, n.weapon == WP_SMG, n.cover >= 0, n.duck);
+    r.s = random.s;
+    n.blow = cadence.blow;
+    n.fire = cadence.fire;
+    n.duck = cadence.duck;
   }
   if (n.fire < 1.0f && n.aim > .5f && n.open) shooters++;
 }
@@ -4004,12 +3803,15 @@ void Police::act(int k, float dt) {
       hit(k, rag[std::max(0, n.rag)].p[J_PELVIS], {0, -.1f, 0}, n.hp + .01f, false);
     }
   }
-  n.react = std::max(0.f, n.react - dt * 1.5f);
-  n.stun = std::max(0.f, n.stun - dt);
-  n.limpT = std::max(0.f, n.limpT-dt);
-  n.kick = damp(n.kick, 0, 14, dt);
-  n.flash -= dt;
-  if ((n.sayT -= dt) <= 0) n.say = nullptr;
+  gridlock_PursuitClock timers{n.react, n.stun, n.limpT, n.kick, n.flash, n.sayT, n.downT, false, false, false};
+  bloodCall<grid_pursuit_clock>(&timers, dt, n.out, n.team != 0);
+  n.react = timers.react;
+  n.stun = timers.stun;
+  n.limpT = timers.limp;
+  n.kick = timers.kick;
+  n.flash = timers.flash;
+  n.sayT = timers.speech;
+  if (timers.silent) n.say = nullptr;
   vec3 h = hero.p;
   float d = len(h - n.p);
   if (n.rag >= 0) {
@@ -4022,8 +3824,8 @@ void Police::act(int k, float dt) {
     n.v = {0, 0, 0};
     n.sp = 0;
     if (n.out) {
-      n.downT += dt;
-      if (n.downT > 6 && (n.downT > (n.team ? 16 : 45) || ::unseen(n.p, 18))) {
+      n.downT = timers.down;
+      if (timers.expired || (timers.visibility && ::unseen(n.p, 18))) {
         drop(k);
         return;
       }
@@ -4052,9 +3854,9 @@ void Police::act(int k, float dt) {
       }
     }
   } else if (n.out) {
-    n.downT += dt;
+    n.downT = timers.down;
     n.sp = 0;
-    if (n.downT > (n.team ? 16 : 45) || (n.downT > 6 && ::unseen(n.p, 18))) {
+    if (timers.expired || (timers.visibility && ::unseen(n.p, 18))) {
       drop(k);
       return;
     }
@@ -4063,12 +3865,15 @@ void Police::act(int k, float dt) {
   } else {
     const bool law = n.role != AR_THUG, wantd = law ? hero.heat > 0 : n.hostile;
     const float hv = len(flat(hero.v));
+    static_assert(Actor::BEAT == 0 && Actor::HUNT == 1 && Actor::BOARD == 2 && Actor::FLEE == 4);
+    if (n.unit >= UNITS) n.unit = -1;
+    const bool inVehicle = hero.riding() && hero.veh >= 0 && hero.veh < VEH_MAX;
     n.lost += dt;
     if ((k + tick) % 22 == 0) {
       n.sees = d < (law ? 32.f + 4 * hero.stars() : 60.f) && W.clear(eye(n), h + vec3{0, 1.1f, 0});
       if (n.sees) {
         n.lost = 0;
-        bool odd = hero.riding() && hero.veh >= 0 && known != cars.v[hero.veh].gen + 1;
+        bool odd = inVehicle && known != cars.v[hero.veh].gen + 1;
         if (law && wantd && (!odd || d < 14 || unseen < 1)) spotted();
       }
     }
@@ -4076,32 +3881,35 @@ void Police::act(int k, float dt) {
       drop(k);
       return;
     }
-    // a car bearing down on him: out of the way
-    bool dodge = false;
-    if (hero.riding() && hero.veh >= 0 && hv > 6 && d < 22 && (n.id & 3)) {
-      vec3 f = norm(flat(hero.v)), e = flat(n.p - h);
-      float al = dot(e, f), sd = dot(e, vec3{-f.z, 0, f.x});
-      if (al > 0 && al < hv * .85f && fabsf(sd) < 1.9f) {
-        dodge = true;
-        n.probe = 0;
-        go(n, n.p + vec3{-f.z, 0, f.x} * (sd < 0 ? -3.f : 3.f), 6.2f, dt);
-        n.aim = damp(n.aim, 0, 8, dt);
-      }
+    float along = 0, lateral = 0;
+    vec3 side{};
+    if (inVehicle && hv > 6 && d < 22) {
+      const vec3 f = norm(flat(hero.v)), e = flat(n.p - h);
+      side = {-f.z, 0, f.x};
+      along = dot(e, f);
+      lateral = dot(e, side);
     }
-    if (dodge) {
-    } else if (n.job == Actor::FLEE) {
+    const gridlock_DutyFrame dutyFrame{dt, d, hv, along, lateral, n.unit >= 0 ? len(flat(n.post - n.p)) : 0.f,
+                                      n.beat, n.t, n.job, n.id, inVehicle, n.unit >= 0, law, wantd, hero.dead, hero.busted};
+    const auto duty = bloodCall<grid_pursuit_duty>(&dutyFrame);
+    n.beat = duty.beat;
+    if (duty.dodge != 0) {
+      n.probe = 0;
+      go(n, n.p + side * duty.dodge, duty.speed, dt);
+      n.aim = damp(n.aim, 0, 8, dt);
+    } else if (duty.flee) {
       const vec3 bad = n.hostile ? h : n.post;
-      go(n, n.p + norm(flat(n.p - bad) + vec3{.01f, 0, 0}) * 8.f, 5.9f, dt);
+      go(n, n.p + norm(flat(n.p - bad) + vec3{.01f, 0, 0}) * 8.f, duty.speed, dt);
       if (len(n.p - bad) > 50 && ::unseen(n.p, 30)) {
         drop(k);
         return;
       }
-    } else if (n.job == Actor::BOARD || (law && !wantd && n.unit >= 0 && (n.beat -= dt) <= 0)) {
-      Squad &m = u[std::max(0, n.unit)];
-      const Vehicle *c = n.unit >= 0 && m.on && cars.v[m.car].on && cars.v[m.car].gen == m.gen ? &cars.v[m.car] : nullptr;
+    } else if (duty.board) {
+      Squad *m = n.unit >= 0 ? &u[n.unit] : nullptr;
+      const Vehicle *c = m && m->on && m->car >= 0 && m->car < VEH_MAX ? &cars.v[m->car] : nullptr;
       n.aim = damp(n.aim, 0, 8, dt);
       n.crouch = damp(n.crouch, 0, 8, dt);
-      if (!c || c->wrecked || c->driver == DR_PLAYER) {
+      if (!c || !c->on || c->gen != m->gen || c->wrecked || c->driver == DR_PLAYER) {
         n.unit = -1;
         n.job = law ? Actor::HUNT : Actor::BEAT;
       } else {
@@ -4109,99 +3917,107 @@ void Police::act(int k, float dt) {
         if (k & 1) q.z = -q.z;
         q = c->at(q);
         float l = len(flat(q - n.p));
-        go(n, q, wantd ? 5.8f : 1.9f, dt);
+        go(n, q, duty.speed, dt);
         if (l < .7f) {
-          m.crew++;
-          m.still = 0;
+          m->crew++;
+          m->still = 0;
           snd.play(SX_DOOR, .3f);
           drop(k);
           return;
         }
-        if (n.t > 14 && (l > 60 || ::unseen(n.p, 30))) {
+        if (duty.overdue && (l > 60 || ::unseen(n.p, 30))) {
           drop(k);
           return;
         }
       }
-    } else if (!wantd || hero.dead || hero.busted) {  // nothing to do: walk the round, or stand and watch
+    } else if (duty.idle) {  // nothing to do: walk the round, or stand and watch
       n.aim = damp(n.aim, 0, 5, dt);
       n.crouch = damp(n.crouch, 0, 5, dt);
       n.hold = 0;
-      if (law && n.job == Actor::HUNT) n.job = Actor::BEAT;
-      if (law && n.unit >= 0 && len(flat(n.post - n.p)) > 1.2f && !hero.busted)
-        go(n, n.post, 1.7f, dt);
-      else if (!law || n.unit >= 0 || hero.busted) {
+      n.job = duty.job;
+      if (duty.return_post)
+        go(n, n.post, duty.speed, dt);
+      else if (!duty.patrol) {
         go(n, n.p, 0, dt);
-        if (d < 9) {
+        if (duty.watch) {
           vec3 e = flat(h - n.p);
           n.yaw = lerpAng(n.yaw, atan2f(e.z, e.x), 1 - expf(-2 * dt));
         }
       } else
         stroll(n, d, dt);
     } else {
-      const int st = law ? hero.stars() : 0;
-      const bool deadly = n.gun() && (law ? st >= 3 || (armed > 0 && st >= 2) : true), moving = hero.riding() && hv > 5.5f;
-      vec3 to = n.sees || !law || unseen < 1.5f ? h : last;
-      Squad *m = n.unit >= 0 ? &u[n.unit] : nullptr;
-      if (m && m->on && n.job == Actor::HUNT && ((moving && d > 14) || d > 60)) {
-        n.job = Actor::BOARD;
-        n.t = 0;
+      static_assert(Actor::HUNT == 1 && Actor::BOARD == 2 && Actor::POST == 3 && Actor::FLEE == 4);
+      static_assert(PM_CAR == 2 && PM_BIKE == 3 && PM_RAGDOLL == 4);
+      static int told = 0;
+      const auto point = [](vec3 v) -> gridlock_HealthPoint { return {v.x, v.y, v.z}; };
+      gridlock_PursuitFoot s{};
+      s.position = point(n.p);
+      s.hero = point(h);
+      s.velocity = point(hero.v);
+      s.last = point(last);
+      s.id = n.id;
+      s.job = n.job;
+      s.mode = hero.mode;
+      s.stars = law ? hero.stars() : 0;
+      s.told = told;
+      s.elapsed = n.t;
+      s.dt = dt;
+      s.distance = d;
+      s.speed = hv;
+      s.hp = n.hp;
+      s.hero_hp = hero.hp;
+      s.armed = armed;
+      s.fought = fought;
+      s.unseen = unseen;
+      s.grip = grip;
+      s.aim = n.aim;
+      s.hold = n.hold;
+      s.stun = n.stun;
+      s.speech = n.sayT;
+      s.law = law;
+      s.gun = n.gun();
+      s.sees = n.sees;
+      s.squad = n.unit >= 0 && u[n.unit].on;
+      s.vehicle = inVehicle;
+      if (s.vehicle && law) {
+        const Vehicle &c = cars.v[hero.veh];
+        vec3 dr = c.s().door;
+        dr.z = (c.local(n.p).z < 0 ? -1.f : 1.f) * (fabsf(dr.z) - .25f);
+        s.door = point(c.at(dr));
       }
-      if (law && n.job == Actor::POST && d < 9 && !moving) n.job = Actor::HUNT;
-      if (!law && n.hp < .22f && n.hp > 0 && n.job != Actor::FLEE && (n.id & 1)) {
-        n.job = Actor::FLEE;
-        say(n, "I'm outta here!");
-      }
-      const bool down = hero.mode == PM_RAGDOLL || hero.hp < .22f, grab = law && (!deadly || (down && d < 7)) && !(fought > 0 && !down && hero.mode != PM_CAR);
-      if (law && !deadly && !grab) {
-        int w = n.weapon;
-        n.weapon = WP_BAT;
+      const auto plan = bloodCall<grid_pursuit_foot>(&s);
+      const vec3 target{plan.target.x, plan.target.y, plan.target.z};
+      n.job = plan.job;
+      n.t = plan.elapsed;
+      if (plan.flee) say(n, "I'm outta here!");
+      if (plan.fire) {
+        if (plan.taunt && r.chance(.004f)) say(n, law ? (r.chance(.5f) ? "Drop the weapon!" : "Police! Get down!") : "Smoke him!");
+        shootout(k, target, d, dt);
+      } else if (!plan.arrest) {
+        const int weapon = n.weapon;
+        if (plan.baton) n.weapon = WP_BAT;
         brawl(k, h, d, dt);
-        n.weapon = w;
-      } else if (!grab && (deadly || !law)) {
-        if (n.gun()) {
-          if (n.sees && n.sayT < -4 && r.chance(.004f)) say(n, law ? (r.chance(.5f) ? "Drop the weapon!" : "Police! Get down!") : "Smoke him!");
-          shootout(k, to, d, dt);
-        } else
-          brawl(k, h, d, dt);
-      } else {  // the arrest: catch up with him, take hold, keep hold
-        vec3 q = to + flat(hero.v) * std::min(d / 8, .8f);
-        const bool car = hero.riding() && hero.veh >= 0;
-        if (car) {
-          const Vehicle &c = cars.v[hero.veh];
-          vec3 dr = c.s().door;
-          dr.z = (c.local(n.p).z < 0 ? -1.f : 1.f) * (fabsf(dr.z) - .25f);
-          q = c.at(dr);
-        }
-        float l = len(flat(q - n.p));
-        n.aim = damp(n.aim, n.sees && d < 12 && l > .9f ? .9f : 0.f, 6, dt);
-        n.crouch = 0;
-        n.pitch = 0;
+        if (plan.baton) n.weapon = weapon;
+      } else {
+        n.aim = plan.aim;
+        n.crouch = n.pitch = 0;
         n.at = mark();
-        if (moving && d > 9)
-          go(n, n.p, 0, dt);
-        else
-          go(n, q,
-             (l < 2 ? 4.5f : 5.9f) * (car      ? 1.f
-                                      : st < 2 ? lerp(.92f, .70f, smooth(5, 14, fmodf(n.t, 22)))
-                                      : st < 3 ? lerp(1.f, .76f, smooth(8, 14, fmodf(n.t, 24)))
-                                               : 1.f),
-             dt, l > 1.4f);  // nobody runs flat out for ever
-        if (l < 5) {
+        go(n, target, plan.speed, dt, plan.face);
+        if (plan.turn) {
           vec3 e = flat(h - n.p);
           n.yaw = lerpAng(n.yaw, atan2f(e.z, e.x), 1 - expf(-9 * dt));
         }
-        if (d < 16 && n.sees && n.sayT < -5) say(n, car ? "Out of the car! Now!" : r.chance(.5f) ? "Freeze! Police!" : "Stop right there!");
-        const float lim = car ? 1.1f : 1.25f;
-        if (l < lim && fabsf(h.y - n.p.y) < 1.3f && n.stun <= 0) {
-          const float h0 = n.hold;
-          n.hold += dt * (hv < 1.5f ? 1.f : hv < 4.3f ? st < 2 ? .2f : hv > 3.2f ? .3f : .6f : -.8f);
-          if (static int told = 0; h0 < .15f && n.hold >= .15f && told < 4) {
-            told++;
+        if (plan.warn) say(n, s.vehicle ? "Out of the car! Now!" : r.chance(.5f) ? "Freeze! Police!" : "Stop right there!");
+        // go() has resolved the ground height. The horizontal gap is from before the step.
+        if (fabsf(h.y - n.p.y) < plan.height) {
+          n.hold = plan.hold;
+          if (plan.hint) {
+            ++told;
             gDash.hint("Keep moving or you get cuffed", 1.6f);
           }
-          if (n.hold > (car ? st < 2 ? 2.6f : st < 3 ? 2.f : 1.5f : st < 2 ? 1.4f : 1.15f) * grip) bust();
+          if (plan.bust) bust();
         } else
-          n.hold = std::max(0.f, n.hold - dt * 2);
+          n.hold = plan.release;
       }
     }
   }
@@ -4236,12 +4052,17 @@ void Police::crime(float stars, int least, vec3 p, bool certain) {
   const int w = certain ? 2 : witness(p);
   if (w == 0 || hero.dead || hero.busted) return;
   if (w == 1) {
-    for (auto &q : calls) {
-      q.stars = std::min(1.5f, q.stars + stars * .5f);
-      q.least = std::max(q.least, std::min(least, 2) - 1);
-      return;
-    }
-    calls.push_back({r.r(2.5f, 5.f), stars * .75f, std::max(1, least - 1), p});
+    const bool pending = !calls.empty();
+    gridlock_PursuitReport prev{};
+    if (pending) prev = {calls.front().t, calls.front().stars, calls.front().least};
+    gridlock_Rng state{r.s};
+    const auto report = bloodCall<grid_pursuit_report>(&state, &prev, pending, stars, least);
+    r.s = state.s;
+    if (pending) {
+      calls.front().stars = report.stars;
+      calls.front().least = report.least;
+    } else
+      calls.push_back({report.delay, report.stars, report.least, p});
     return;
   }  // somebody runs to a phone
   raise(stars, least);
@@ -4252,7 +4073,7 @@ void Police::spotted() {
   unseen = 0;
   evade = std::max(0.f, evade - .35f);
   last = hero.p;
-  known = hero.riding() && hero.veh >= 0 ? cars.v[hero.veh].gen + 1 : 0;
+  known = hero.riding() && hero.veh >= 0 && hero.veh < VEH_MAX ? cars.v[hero.veh].gen + 1 : 0;
 }
 void Police::clear() {
   hero.heat = shown = 0;
@@ -4274,64 +4095,66 @@ void Police::clear() {
     }
 }
 void Police::hear() {
-  for (auto &e : gEvents.last) {
-    const bool me = e.by == 0;
-    const Vehicle *c = e.who >= 0 && e.who < VEH_MAX ? &cars.v[e.who] : nullptr;
-    auto once = [&](int k, float t) {
-      if (crimeT[k] > 0) return false;
-      crimeT[k] = t;
-      return true;
-    };
-    if (e.type == EV_PED_HIT && e.who >= NPC_N && e.who < NPC_ALL) {
-      Actor &n = a[e.who - NPC_N];
-      const bool gun = me && armed > 9.5f, car = gTime - n.struck > .03f;
-      if (!n.on) continue;
-      if (car) {
-        vec3 v = e.by == 0 && hero.riding() ? hero.v : norm(flat(n.p - e.p) + vec3{.01f, 0, 0}) * e.mag;
-        hit(e.who - NPC_N, n.p + vec3{0, .7f, 0}, norm(flat(v) + vec3{.001f, 0, 0}) * e.mag + vec3{0, .15f * e.mag, 0},
-            std::max(0.f, e.mag - 2.5f) * (e.by == DR_COP && n.role != AR_THUG ? .015f : .07f));
-      }
-      if (me && n.role != AR_THUG) {
-        fought = 7;
-        crime(car ? .55f : gun ? .6f : .4f, gun ? 3 : 2, e.p, true);
-      }
-    } else if (e.type == EV_PED_HIT && me && e.who >= 0 && e.who < NPC_N) {
-      const bool car = hero.riding();
-      if (life.npc[e.who].thief && !car && armed <= 9.5f) continue;  // nobody minds who stops a thief with his fists
-      if (car ? e.mag > 2.5f && once(0, .5f) : once(0, .4f)) crime(car ? .5f : armed > 9.5f ? .8f : .35f, armed > 9.5f ? 2 : 1, e.p);
-    } else if (e.type == EV_SHOT && me) {
-      armed = 10;
-      if (once(1, 1.5f)) crime(.3f, 2, e.p);
-    } else if (e.type == EV_JACK && me) {
-      crime(.9f, 1, e.p);
-      if (c && c->kind == VK_POLICE) crime(.5f, 2, e.p, true);
-    } else if (e.type == EV_ENTER && me && c && c->kind == VK_POLICE && !c->stolen)
-      crime(.5f, 2, e.p);
-    else if (e.type == EV_CRASH && me && c && c->driver == DR_COP && c->id != hero.veh && e.mag > 3) {
-      vec3 cv = c->v;
-      for (auto &q : u)
-        if (q.on && q.car == c->id) cv = q.was;
-      vec3 d = norm(flat(c->p - hero.p) + vec3{1e-3f, 0, 0});
-      const float mine = dot(heroV, d), his = -dot(cv, d);
-      if (mine > 3 && mine > his + 1 && once(2, 1.6f)) crime(e.mag > 9 ? .4f : .22f, 1, e.p, true);
-    } else if (e.type == EV_CRASH && me && c && c->id != hero.veh && e.mag > 7 && once(3, 3) && witness(e.p) == 2)
-      crime(.3f, 1, e.p);
-    else if (e.type == EV_WRECKED && me && c)
-      crime(c->driver == DR_COP || c->siren ? 1.f : .8f, c->driver == DR_COP || c->siren ? 3 : 2, e.p, c->driver == DR_COP);
-    if (e.type == EV_EXPLODE)
-      for (int k = 0; k < LAW_N; k++)
-        if (a[k].on) {
+  static_assert(EV_CRASH == 0 && EV_PED_HIT == 1 && EV_SHOT == 3 && EV_JACK == 5 && EV_ENTER == 6 &&
+                EV_WRECKED == 10 && EV_EXPLODE == 11 && DR_PLAYER == 0 && DR_COP == 2 && NPC_N == 72 && LAW_N <= 32);
+  const size_t count = gEvents.last.size();
+  if (!count) return;
+  if (count > 256) std::abort();
+  gridlock_PursuitAlert alert{{crimeT[0], crimeT[1], crimeT[2], crimeT[3]}, armed, fought};
+  gridlock_PursuitActor actors[LAW_N];
+  for (int k = 0; k < LAW_N; ++k) {
+    const auto &n = a[k];
+    actors[k] = {{n.p.x, n.p.y, n.p.z}, n.struck, n.on, n.role == AR_THUG};
+  }
+  gridlock_PursuitIncident events[256];
+  gridlock_PursuitReaction reactions[256]{};
+  size_t i = 0;
+  for (const auto &e : gEvents.last) {
+    auto &row = events[i++];
+    row = {{e.type, e.p.x, e.p.y, e.p.z, e.mag, e.who, e.by, e.wallNormal.x, e.wallNormal.y, e.wallNormal.z}};
+    if (e.type == EV_PED_HIT && e.who >= 0 && e.who < NPC_N) row.thief = life.npc[e.who].thief;
+    if (e.who < 0 || e.who >= VEH_MAX) continue;
+    const auto &c = cars.v[e.who];
+    row.vehicle = true;
+    row.own = c.id == hero.veh;
+    row.cruiser = c.kind == VK_POLICE;
+    row.driver_cop = c.driver == DR_COP;
+    row.siren = c.siren;
+    row.stolen = c.stolen;
+    if (e.type == EV_CRASH && row.driver_cop) {
+      vec3 cv = c.v;
+      for (const auto &q : u)
+        if (q.on && q.car == c.id) cv = q.was;
+      const vec3 d = norm(flat(c.p - hero.p) + vec3{1e-3f, 0, 0});
+      row.mine = dot(heroV, d);
+      row.his = -dot(cv, d);
+    }
+  }
+  const bool riding = hero.riding();
+  if (!bloodCall<grid_pursuit_hear>(&alert, actors, LAW_N, events, count, reactions, count, riding, gTime)) std::abort();
+  for (int k = 0; k < 4; ++k) crimeT[k] = alert.cooldown[k];
+  armed = alert.armed;
+  fought = alert.fought;
+  i = 0;
+  for (const auto &e : gEvents.last) {
+    const auto &r = reactions[i++];
+    if (r.actor >= 0) {
+      const auto &n = a[r.actor];
+      vec3 v = e.by == DR_PLAYER && riding ? hero.v : norm(flat(n.p - e.p) + vec3{.01f, 0, 0}) * e.mag;
+      hit(r.actor, n.p + vec3{0, .7f, 0}, norm(flat(v) + vec3{.001f, 0, 0}) * e.mag + vec3{0, .15f * e.mag, 0}, r.damage);
+    }
+    if (r.first.least && (!r.police_witness || witness(e.p) == 2)) crime(r.first.stars, r.first.least, e.p, r.first.certain);
+    if (r.second.least) crime(r.second.stars, r.second.least, e.p, r.second.certain);
+    if (r.blast)
+      for (int k = 0; k < LAW_N; ++k)
+        if (r.blast & (1u << k)) {
           vec3 d = a[k].p + vec3{0, .9f, 0} - e.p;
           float l = len(d);
-          if (l < 8) hit(k, a[k].p + vec3{0, .8f, 0}, norm(d) * (12 - l) + vec3{0, 4, 0}, 1.3f - l * .13f);
+          hit(k, a[k].p + vec3{0, .8f, 0}, norm(d) * (12 - l) + vec3{0, 4, 0}, 1.3f - l * .13f);
         }
   }
 }
 void Police::watch(float dt) {
-  for (float &t : crimeT) t = std::max(0.f, t - dt);
-  armed = hero.weapon >= WP_PISTOL && player.aiming ? std::max(armed, 4.f) : std::max(0.f, armed - dt);
-  fought = std::max(0.f, fought - dt);
-  talkT -= dt;
   for (size_t i = 0; i < calls.size();)
     if ((calls[i].t -= dt) <= 0) {
       Report q = calls[i];
@@ -4345,21 +4168,31 @@ void Police::watch(float dt) {
       }
     } else
       i++;
-  if (hero.dead || hero.busted) return;
-  const int st = hero.stars(), was = (int)ceilf(shown - .01f);
-  if (hero.heat <= 0) {
-    if (shown > 0) clear();
+  static int told = 0;
+  const bool inactive = hero.dead || hero.busted;
+  const int st = inactive ? 0 : hero.stars();
+  gridlock_PursuitAlert alert{{crimeT[0], crimeT[1], crimeT[2], crimeT[3]}, armed, fought, talkT, shown, unseen,
+                               evade, spawnT, blockT, heliT, quick, told};
+  const bool wantedNow = bloodCall<grid_pursuit_alert>(&alert, dt, hero.heat, st, hero.weapon >= WP_PISTOL && player.aiming,
+                                                       inactive, !calls.empty());
+  for (int k = 0; k < 4; k++) crimeT[k] = alert.cooldown[k];
+  armed = alert.armed;
+  fought = alert.fought;
+  talkT = alert.talk;
+  if (!wantedNow) {
+    if (alert.clear) clear();
     return;
   }
-  if (shown <= 0) {
-    last = hero.p;
-    if (calls.empty() && unseen > 1.3f) unseen = 0;
-    evade = 0;
-  }
-  if (st > was) {
-    evade = 0;
-    quick = 2 * st - 1;
-    spawnT = std::min(spawnT, 1.f);
+  if (alert.started) last = hero.p;
+  unseen = alert.unseen;
+  evade = alert.evade;
+  quick = alert.quick;
+  spawnT = alert.spawn;
+  blockT = alert.block;
+  heliT = alert.heli;
+  shown = alert.shown;
+  told = alert.told;
+  if (alert.raised) {
     snd.play(SX_STAR, .7f);
     static const char *up[] = {"",
                                "All units, disturbance reported. Officers on foot respond.",
@@ -4367,37 +4200,26 @@ void Police::watch(float dt) {
                                "Officers need assistance! Set up roadblocks.",
                                "Air support is on the way. Armored units, move in.",
                                "Every available unit. Stop him at any cost."};
-    if (talkT <= 0) {
-      gDash.talk("DISPATCH", up[st]);
-      talkT = 4;
-    }
-    if (static int told = 0; was == 0 && told < 3) {
-      told++;
-      gDash.hint("Lose the police: get out of sight, then out of the circle on the map");
-    }
-    if (st >= 3) blockT = std::min(blockT, 5.f);
-    if (st == 4)
-      heliT = std::max(heliT, 28.f);
-    else if (st > 4)
-      heliT = std::min(heliT, 5.f);
+    if (alert.radio) gDash.talk("DISPATCH", up[st]);
+    if (alert.hint) gDash.hint("Lose the police: get out of sight, then out of the circle on the map");
   }
-  shown = hero.heat;
   // out of sight he is looked for in a circle that grows; when he has been gone long enough, or has another car, they give up
-  unseen += dt;
-  const bool odd = hero.riding() && hero.veh >= 0 && known != cars.v[hero.veh].gen + 1;
-  if (unseen < 2.2f) known = hero.riding() && hero.veh >= 0 ? cars.v[hero.veh].gen + 1 : 0;
-  const float R = std::min(230.f, 48 + 24.f * st + 1.5f * unseen);
-  gDash.search = unseen > 1.2f;
-  gDash.searchAt = last;
-  gDash.searchR = R;
+
+  const bool riding = hero.riding() && hero.veh >= 0;
+  gridlock_Search s{known, unseen, evade};
   gDash.searchT = evade;
-  if (gDash.search) {
-    evade += dt / (6 + 1.5f * st) * (len(flat(hero.p - last)) > R ? 1.7f : .8f) * (odd ? 1.8f : 1.f);
-    if (evade >= 1) {
-      if (talkT <= 0) gDash.talk("DISPATCH", "We lost him. All units, resume patrol.");
-      talkT = 6;
-      clear();
-    }
+  const bool escaped = bloodCall<grid_search>(&s, st, riding, riding ? cars.v[hero.veh].gen + 1 : 0,
+                                               len(flat(hero.p - last)), dt);
+  known = s.known;
+  unseen = s.unseen;
+  evade = s.evade;
+  gDash.search = s.searching;
+  gDash.searchAt = last;
+  gDash.searchR = s.radius;
+  if (escaped) {
+    if (talkT <= 0) gDash.talk("DISPATCH", "We lost him. All units, resume patrol.");
+    talkT = 6;
+    clear();
   }
 }
 
@@ -4612,73 +4434,83 @@ void Police::drive(int i, float dt) {
   }
   m.t += dt;
   const float d = len(c.p - hero.p), v = len(c.v), hv = len(hero.v);
-  const bool car = hero.riding() && hero.veh >= 0;
-  m.over = c.up().y < .35f ? m.over + dt : 0;
-  int wheels = 0;
+  const bool car = hero.riding() && hero.veh >= 0 && hero.veh < VEH_MAX;
+  static_assert(VP_WHEEL_RR - VP_WHEEL_FL == 3 && VP_WHEEL_RR < 32, "Check vehicle damage bits");
+  uint32_t wheels = 0;
   for (int w = VP_WHEEL_FL; w <= VP_WHEEL_RR; w++) wheels += c.broken >> w & 1;
-  const bool dead = c.wrecked || c.health < .10f || m.over > 2 || wheels > 1 || (wheels && c.s().cls != VC_CAR);
-  if ((i + tick) % 30 == 0 &&
-      (d > (m.task == Squad::BLOCK ? 420
-            : hv > 10 && m.law     ? 145
-                                   : 215) ||
-       !tileReady(c.p) ||
-       ((m.task == Squad::BLOCK ? m.t > 60 : m.crew == 0 || dead || m.task == Squad::LEAVE || (m.law && m.foe < 0 && !hero.stars())) && d > 70)) &&
-      ::unseen(c.p, 60)) {
+  gridlock_PoliceVehicleInput squadInput{};
+  squadInput.health = c.health;
+  squadInput.over = m.over;
+  squadInput.up_y = c.up().y;
+  squadInput.dt = dt;
+  squadInput.broken = wheels;
+  squadInput.wrecked = c.wrecked;
+  squadInput.car = c.kind >= 0 && c.kind < VK_N && c.s().cls == VC_CAR;
+  static_assert(Squad::PATROL == 0 && Squad::CHASE == 1 && Squad::BLOCK == 2 && Squad::LEAVE == 3 && Squad::CROOK == 4 && Squad::ANSWER == 5);
+  static_assert(Pilot::GO == 0 && Pilot::RAM == 1 && Pilot::BESIDE == 2 && Pilot::AHEAD == 3 && Pilot::BEHIND == 4);
+  gridlock_PursuitSquad team{};
+  team.phase = i + tick;
+  team.crew = m.crew;
+  team.foe = m.foe;
+  team.driverless = c.driver == DR_NONE;
+  team.outside = team.driverless && m.crew > 0 && insiders(i);
+  team.siren = c.siren;
+  if (m.foe >= 0) {
+    team.foe_active = cars.v[m.foe].on;
+    team.foe_driving = cars.v[m.foe].driver == DR_GANG;
+  }
+  const gridlock_PursuitDrive driveState{
+      m.task, hero.stars(), m.rank, m.pilot.jams, shooters, dt, d, len(flat(c.p - m.to)), v, hv, unseen, m.t, m.still, m.toT, m.fire,
+      m.law, c.kind == VK_POLICE, m.foe >= 0, car, car && known != cars.v[hero.veh].gen + 1,
+      m.weapon >= WP_PISTOL, hero.dead || hero.mode == PM_RAGDOLL};
+  const auto order = bloodCall<grid_pursuit_squad>(&team, &squadInput, &driveState);
+  const auto &plan = order.plan;
+  m.over = order.status.over;
+  if (order.inspect && (order.far || !tileReady(c.p) || order.retire) && ::unseen(c.p, 60)) {
     for (auto &n : a)
       if (n.on && n.unit == i) n.unit = -1;
     cars.remove(m.car);
     m.on = false;
     return;
   }
-  if (dead) {
-    if (m.crew > 0 && !c.wrecked) getOut(i);
-    m.crew = c.wrecked ? 0 : m.crew;
+  if (order.status.dead) {
+    if (plan.exit) getOut(i);
+    if (c.wrecked) m.crew = 0;
     for (auto &n : a)
       if (n.on && n.unit == i) n.unit = -1;
     if (c.driver == DR_COP || c.driver == DR_GANG) c.driver = DR_NONE;
     return;
   }
-  if (m.crew <= 0) {
+  m.still = plan.still;
+  if (order.park) {
     c.in = VehCtl();
     c.in.hand = true;
-    m.still = 0;
     return;
   }
-  if (c.driver == DR_NONE) {
-    const int out = insiders(i);
-    if (out && m.still < 5 && d > 12) {
-      m.still += dt;
-      return;
-    }
+  if (order.wait) return;
+  if (order.restart) {
     c.driver = m.law ? DR_COP : DR_GANG;
     c.mode = VM_SIM;
     c.engine = true;
     c.door = 0;
-    m.still = 0;
     m.pilot.reset();
-    if (m.task == Squad::BLOCK) m.task = Squad::CHASE;
   }
-  if (m.task == Squad::BLOCK) return;
   if (c.mode == VM_PARKED) c.mode = VM_SIM;
-  const int st = m.law ? hero.stars() : 3;
   vec3 goal = hero.p, gv = hero.v;
-  float top = 26;
-  m.pilot.way = Pilot::GO;
+  m.toT = plan.target_time;
+  m.fire = plan.fire;
+  m.pilot.way = plan.way;
   m.pilot.prey = -1;
-  if (m.law && st == 0 && m.task == Squad::CHASE && m.foe < 0) {
-    m.task = Squad::LEAVE;
-    c.siren = false;
-    m.t = 0;
+  c.siren = order.siren;
+  // A responding unit must still be ANSWER when getOut() assigns foot patrols.
+  if (!plan.depart) m.task = order.task;
+  if (plan.leave) m.t = 0;
+  if (plan.chase) {
+    m.pilot.reset();
+    return;
   }
   if (m.task == Squad::PATROL || m.task == Squad::LEAVE) {
-    if (st > 0 && m.law && (len(c.p - hero.p) < 60 || unseen < 1)) {
-      m.task = Squad::CHASE;
-      c.siren = true;
-      m.pilot.reset();
-      return;
-    }
-    if ((m.toT -= dt) <= 0 || len(flat(c.p - m.to)) < 25) {
-      m.toT = 40;
+    if (plan.renew) {
       vec3 e = turned({1, 0, 0}, r.r(-PI, PI)) * r.r(m.task == Squad::LEAVE ? 260 : 90, 320);
       static std::vector<int> ln;
       gMap.around(hero.p + e, 60, ln);
@@ -4687,8 +4519,8 @@ void Police::drive(int i, float dt) {
         m.to = gMap.at(l, gMap.lane[l].len * .5f);
       }
     }
-    c.in = m.pilot.drive(c, m.to, {0, 0, 0}, 14, false, dt);
-    if (c.kind == VK_POLICE && m.t > 2 && c.health > .8f && !insiders(i) && fmodf(m.t, 7) > 4.5f) {  // pulls into a lane and becomes one of many again
+    c.in = m.pilot.drive(c, m.to, {0, 0, 0}, plan.top, false, dt);
+    if (plan.merge && !insiders(i)) {  // pulls into a lane and becomes one of many again
       c.in = VehCtl();
       c.in.brk = .6f;
       c.siren = c.mission = false;
@@ -4701,39 +4533,29 @@ void Police::drive(int i, float dt) {
     return;
   }
   if (m.task == Squad::ANSWER) {  // somebody has rung up: there with the siren, out for a look round, and off again
-    if (st > 0) {
-      m.task = Squad::CHASE;
-      m.pilot.reset();
-      return;
-    }
-    const float D = len(flat(c.p - m.to));
-    m.still = v < 1 ? m.still + dt : 0;
-    if (D < 15 || (D < 45 && m.still > 2) || m.still > 9 || m.t > 50) {
+    if (plan.brake) {
       c.in = VehCtl();
       c.in.brk = 1;
-      c.siren = false;
-      if (v < .7f) {
-        if (D < 45) getOut(i);
-        m.task = Squad::LEAVE;
+      if (plan.depart) {
+        if (plan.exit) getOut(i);
+        m.task = order.task;
         m.t = 0;
         m.pilot.reset();
       }
       return;
     }
-    c.in = m.pilot.drive(c, m.to, {0, 0, 0}, std::min(21.f, 5 + D * .35f), true, dt);
+    c.in = m.pilot.drive(c, m.to, {0, 0, 0}, plan.top, true, dt);
     return;
   }
   if (m.task == Squad::CROOK) {
-    m.still = v < 1.5f ? m.still + dt : 0;
-    if (m.still > 4 || (m.t > 40 && m.still > .5f)) {
+    if (plan.exit) {
       getOut(i);
       m.on = false;
       c.mission = false;
       traffic.stray.push_back({m.car, m.gen, gTime});
       return;
     }
-    if ((m.toT -= dt) <= 0 || len(flat(c.p - m.to)) < 40) {
-      m.toT = 60;
+    if (plan.renew) {
       vec3 e = norm(flat(m.to - c.p) + vec3{.01f, 0, 0}) * 420.f;
       static std::vector<int> ln;
       gMap.around(c.p + e, 90, ln);
@@ -4742,49 +4564,32 @@ void Police::drive(int i, float dt) {
         m.to = gMap.at(l, gMap.lane[l].len * .5f);
       }
     }
-    c.in = m.pilot.drive(c, m.to, {0, 0, 0}, 25, true, dt);
+    c.in = m.pilot.drive(c, m.to, {0, 0, 0}, plan.top, true, dt);
     return;
   }
   if (m.foe >= 0) {
-    const Vehicle &f = cars.v[m.foe];
-    if (!f.on || (m.law && st > 0)) {
-      m.foe = -1;
-      return;
-    }
-    if (f.driver != DR_GANG) {
-      m.over = 0;
-      if (d > 40 || (m.toT -= dt) < -5) {
-        m.foe = -1;
-        m.toT = 0;
-        return;
-      }
+    if (order.clear_roll) m.over = 0;
+    m.foe = order.foe;
+    if (m.foe < 0) return;
+    if (plan.brake) {
       c.in = VehCtl();
       c.in.brk = 1;
       return;
     }
-    m.pilot.way = Pilot::BEHIND;
+    const Vehicle &f = cars.v[m.foe];
     m.pilot.prey = m.foe;
-    c.in = m.pilot.drive(c, f.p, f.v, 27, true, dt);
+    c.in = m.pilot.drive(c, f.p, f.v, plan.top, true, dt);
     return;
   }
 
-  // after the player
-  static const float cap[] = {20, 21, 25, 29, 33, 42};
-  top = clampf(hv * (st > 4 ? 1.12f : 1.f) + 3 + std::min(d, 110.f) * (st > 4 ? .18f : .07f), 16, cap[st]);
-  if (!m.law) top = clampf(hv + 5, 18, 34);
-  const bool hot = !m.law || unseen < 1.2f;
-  const float vis = m.law ? 40.f + 4 * st : 200;
-  if ((i + tick) % 26 == 0 && d < vis) {
-    const bool odd = car && known != cars.v[hero.veh].gen + 1;
-    if (m.law && (!odd || d < 16) && W.clear(c.p + vec3{0, 1.3f, 0}, hero.p + vec3{0, 1.1f, 0})) spotted();
-  }
-  if (!hot) {  // searching: from one road inside the circle to the next
-    if ((m.toT -= dt) <= 0 || len(flat(c.p - m.to)) < 14) {
-      m.toT = 11;
+  // Apply the observation after planning. It changes the search on the next tick.
+  if (plan.check_sight && W.clear(c.p + vec3{0, 1.3f, 0}, hero.p + vec3{0, 1.1f, 0})) spotted();
+  if (plan.searching) {
+    if (plan.renew) {
       static std::vector<int> ln;
       gMap.around(last, gDash.searchR * .8f, ln);
       m.to = last;
-      if (!ln.empty() && (m.rank > 0 || m.t > 6))
+      if (!ln.empty() && plan.sample_lane)
         for (int q = 0; q < 6; q++) {
           int l = ln[(size_t)r.i((int)ln.size())];
           if (gMap.lane[l].link) continue;
@@ -4794,27 +4599,13 @@ void Police::drive(int i, float dt) {
     }
     goal = m.to;
     gv = {0, 0, 0};
-    top = 17;
-  } else
-    m.toT = 0;
-  const bool slow = !car || hv < 2.6f;
-  if (hot && !slow) {  // on wheels: the closest stays on him, the others come alongside or get in front
+    if (plan.check_jam && len(flat(c.p - goal)) < 60) m.toT = 0;
+  } else if (plan.way != Pilot::GO) {
     m.pilot.prey = hero.veh;
     m.pilot.side = i & 1 ? 1.f : -1.f;
-    const float g = fmodf(m.t, 9);
-    m.pilot.way = m.law && st <= 2        ? (m.rank == 0 && g > 6.5f ? Pilot::RAM
-                                             : m.rank == 1           ? Pilot::BESIDE
-                                                                     : Pilot::BEHIND)
-                  : m.rank == 0           ? (g > 3 ? Pilot::RAM : Pilot::BEHIND)
-                  : m.rank == 1           ? (g < 6 ? Pilot::BESIDE : Pilot::RAM)
-                  : m.rank == 2 && st > 4 ? Pilot::AHEAD
-                  : g < 4.5f              ? Pilot::RAM
-                                          : Pilot::BEHIND;
-    m.still = 0;
-    // whoever sits beside the driver shoots from the window
-    if (m.crew > 1 && m.weapon >= WP_PISTOL && st >= 3 && d < 24 && (m.fire -= dt) <= 0 && shooters < st - 1 && !hero.dead && hero.mode != PM_RAGDOLL) {
+    if (plan.shoot) {
       shooters++;
-      const bool tyre = st >= 4 && m.law;
+      const bool tyre = plan.tyre;
       float s = c.local(hero.p).z > 0 ? 1.f : -1.f;
       vec3 o = c.at({.25f, c.s().cy + c.s().half.y * .55f, s * (c.s().half.z + .32f)}), to = mark(tyre);
       m.fire = m.weapon == WP_SMG ? r.r(.12f, .5f) : r.r(1.0f, 2.2f);
@@ -4830,27 +4621,20 @@ void Police::drive(int i, float dt) {
             if (len(o + e * t - cars.v[hero.veh].at(wheelHub(cars.v[hero.veh].kind, w, .4f, nullptr))) < .5f && r.chance(.25f)) puncture(hero.veh, w);
       }
     }
-  } else if (hot) {
-    const float gap = car ? 7.5f : 9;
-    top = std::min(top, 5 + sqrtf(2 * 5.f * std::max(0.f, d - gap)));
-    m.still = v < 2.2f && (d < 24 || m.pilot.jams > 1) && d < 60 ? m.still + dt : 0;
-    if (d < gap + v * .25f && W.clear(c.p + vec3{0, 1, 0}, hero.p + vec3{0, 1, 0})) {
+  } else {
+    if (plan.brake && W.clear(c.p + vec3{0, 1, 0}, hero.p + vec3{0, 1, 0})) {
       c.in = VehCtl();
       c.in.brk = 1;
-      c.in.hand = v < 4;
-      if (v < 1.6f) {
-        getOut(i);
-        return;
-      }
+      c.in.hand = plan.hand;
+      if (plan.exit) getOut(i);
       return;
     }
-    if (m.still > 1.3f) {
+    if (plan.stuck) {
       getOut(i);
       return;
     }
-  } else if (len(flat(c.p - goal)) < 60 && v < 1.5f && m.pilot.jams > 2)
-    m.toT = 0;
-  c.in = m.pilot.drive(c, goal, gv, top, true, dt);
+  }
+  c.in = m.pilot.drive(c, goal, gv, plan.top, true, dt);
 }
 
 // Cruisers across the road where he is heading, barriers in the gaps, a spike strip on the open lane.
@@ -4861,69 +4645,40 @@ void Police::barricade(float left) {
   float s;
   int w = streets.nearest(hero.p, s);
   if (w < 0) return;
-  vec3 d, f = norm(flat(hero.v));
-  streets.at(2 * w, s, &d);
-  if (fabsf(dot(d, f)) < .8f) {
-    blockT = .3f;
-    return;
-  }
-  int leg = 2 * w + (dot(d, f) < 0);
-  if (leg & 1) s = streets.way[w].len - s;
-  for (int k = 0; k < 8; k++) {
-    const Streets::Way &q = streets.way[leg >> 1];
-    float to = s + left;
-    if (to < q.len - q.hw - 9 && to > 16) {
-      s = to;
-      left = 0;
-      break;
-    }
-    if (to < q.len && q.len > 45) {
-      s = std::max(17.f, q.len - q.hw - 14);
-      left = 0;
-      break;
-    }
-    left = std::max(6.f, left - (q.len - s));
-    vec3 e, u0;
-    streets.at(leg, q.len, &e);
-    int b = -1;
-    float bd = .6f;
-    for (int n : streets.out[streets.end(leg)]) {
-      streets.at(n, 0, &u0);
-      float x = dot(flat(e), flat(u0));
-      if (x > bd) {
-        bd = x;
-        b = n;
-      }
-    }
-    if (b < 0) return;
-    leg = b;
-    s = 0;
-  }
-  if (left > 0) return;
+  const auto &geometry = Pilot::roadGeometry(true);
+  const gridlock_DynamicsVec velocity{hero.v.x, hero.v.y, hero.v.z};
+  const auto site = bloodCall<grid_dispatch_site>(w, s, left, &velocity,
+      streets.routeRoads.data(), streets.routeRoads.size(), streets.routeNodes.data(), streets.routeNodes.size(),
+      streets.routeExits.data(), streets.routeExits.size(), geometry.spans.data(), geometry.spans.size(),
+      geometry.marks.data(), geometry.marks.size());
+  if (site.retry) blockT = .3f;
+  if (site.leg < 0) return;
+  const int leg = site.leg;
+  s = site.along;
+  vec3 d;
   vec3 p = streets.at(leg, s, &d);
   d = norm(flat(d));
   const Streets::Way &q = streets.way[leg >> 1];
   if (!tileReady(p) || !::unseen(p, 75) || len(p - hero.p) < 70 || q.hw < 4) return;
   vec3 rt{-d.z, 0, d.x};
-  const bool split = q.split;
-  const float lo = split ? 1.5f : -q.hw, W_ = q.hw - lo;
-  for (float o = lo + 1; o < q.hw; o += 1.5f)
+  for (float o = site.low + 1; o < q.hw; o += 1.5f)
     if (!::unseen(p + rt * o, 75)) return;  // all of it out of his sight, not only the middle
   // Check the whole site first. A rejected roadblock must never clear half a street.
-  const float radius=11 + W_ * .3f;
+  const float radius = site.radius;
   for (const auto &c : cars.v)
     if (c.on && len(c.p-p)<radius &&
         (c.mission || c.stolen || c.driver==DR_PLAYER || c.driver==DR_COP || !::unseen(c.p,60))) return;
   for (auto &c : cars.v)
     if (c.on && len(c.p-p)<radius) cars.remove(c.id);
-  traffic.sweep(p, 11 + W_ * .3f);
-  const float gap = W_ > 13 ? 4.6f : 3.4f, at = lo + (r.chance(.5f) ? .22f : .78f) * W_;
-  std::vector<float> x;
-  for (float o = at - gap * .5f - 2.5f; o > lo + .9f; o -= 5.5f) x.push_back(o);
-  for (float o = at + gap * .5f + 2.5f; o < q.hw - .9f; o += 5.5f) x.push_back(o);
-  if (x.empty()) x.push_back(at > lo + W_ * .5f ? lo + 2.2f : q.hw - 2.2f);
+  traffic.sweep(p, radius);
+  // One list for vehicle positions (5.5 m steps) followed by barriers
+  // (2.7 m steps). Leave room for both endpoints and the fallback unit.
+  std::vector<float> positions(size_t(site.width) + 4);
+  const auto layout = bloodCall<grid_dispatch_layout>(&site, q.hw, r.chance(.5f), hero.stars(),
+      stripT, STRIPS, positions.data(), positions.size());
   int n = 0;
-  for (float o : x) {
+  for (size_t j = 0; j < layout.cars; ++j) {
+    const float o = positions[j];
     if (n >= 4) break;
     int i = unit(hero.stars() >= 5 && n == 0 ? VK_VAN : VK_POLICE, p + rt * o + d * (n & 1 ? .8f : -.5f),
                  atan2f(rt.z, rt.x) + r.r(.10f, .26f) * (n & 1 ? 1 : -1) + (r.chance(.5f) ? PI : 0), n < 2 ? 2 : 1, Squad::BLOCK);
@@ -4946,24 +4701,22 @@ void Police::barricade(float left) {
       m.p = outOfCars(m.p, .35f);
       m.yaw = atan2f(-d.z, -d.x);
     }
-  for (float o = lo + .9f; o < q.hw; o += 2.7f) {
-    bool car = false;
-    for (float y : x) car |= fabsf(o - y) < 3.2f;
-    if (car || fabsf(o - at) > gap * .5f + 1.4f) continue;
+  for (size_t j = layout.cars; j < layout.total; ++j) {
+    const float o = positions[j];
     vec3 b = p + rt * o - d * 4.4f;
     debris.add(PR_SAWHORSE, b, qaxis({0, 1, 0}, -atan2f(rt.z, rt.x)), {0, .47f, 0}, {1.3f, .47f, .16f}, 24, {0, 0, 0}, {0, 0, 0}, {1, 1, 1}, -1);
   }
-  for (float o : {lo + .5f, q.hw - .5f, at - 1.5f, at + 1.5f})
+  for (float o : layout.cones)
     debris.add(PR_CONE, p + rt * o - d * 9.f, quat(), {0, .33f, 0}, {.17f, .33f, .17f}, 3, {0, 0, 0}, {0, 0, 0}, {1, 1, 1}, -1);
-  int k = 0;
-  for (int i = 1; i < STRIPS; i++)
-    if (stripT[i] < stripT[k]) k = i;
-  const bool all = hero.stars() > 3;
-  strip[k].p = p + rt * (all ? at : at + gap * (r.chance(.5f) ? .3f : -.3f)) - d * 7.f;
+  // Successful units and their crews have consumed their own draws.
+  // Only a narrow strip draws another side, at the same point as before.
+  const int k = layout.strip;
+  const float offset = layout.narrow && r.chance(.5f) ? layout.positive : layout.negative;
+  strip[k].p = p + rt * offset - d * 7.f;
   strip[k].yaw = atan2f(rt.z, rt.x);
-  strip[k].half = all ? gap * .5f + .9f : gap * .3f;  // at three stars a steady hand can pass beside it
+  strip[k].half = layout.half;
   stripT[k] = 40;
-  blockT = hero.stars() >= 5 ? 19 : hero.stars() == 4 ? 34 : 42;
+  blockT = layout.cooldown;
 }
 // Somebody else is having a bad day: a getaway car with a cruiser behind it goes past.
 void Police::crooks() {
@@ -5020,13 +4773,21 @@ void Police::answer(vec3 p) {
 }
 void Police::dispatch(float dt) {
   const int st = hero.stars();
-  spawnT -= dt;
-  heliT -= dt;
-  if ((beatT -= dt) <= 0) {
-    beatT = 1.2f;
+  const bool pending = !life.calls.empty();
+  const Life::Call report = pending ? life.calls.back() : Life::Call{};
+  gridlock_PursuitShift shift{spawnT, heliT, beatT, crookT, answerT, rankT, evade, unseen};
+  const bool active = bloodCall<grid_pursuit_shift>(&shift, dt, st, hero.busted, hero.dead, pending,
+                                                    gTime - report.t, pending ? len(report.p - hero.p) : 0.f);
+  spawnT = shift.spawn;
+  heliT = shift.heli;
+  beatT = shift.beat;
+  crookT = shift.crook;
+  answerT = shift.answer;
+  rankT = shift.rank;
+  if (shift.beat_target > 0) {
     int n = 0;
     for (auto &q : a) n += q.on && !q.out && q.role != AR_THUG && q.unit < 0 && len(q.p - hero.p) < 110;
-    if (n < (st < 2 ? 2 : 0) && !hero.busted) {
+    if (n < shift.beat_target) {
       vec3 c = hero.p + turned({1, 0, 0}, r.r(-PI, PI)) * r.r(45, 85);
       if (const Block *b = gMap.blockAt(c.x, c.z)) {
         vec3 q{r.chance(.5f) ? b->x0 + 2.4f : b->x1 - 2.4f, CURB, clampf(c.z, b->z0 + 4, b->z1 - 4)};
@@ -5039,68 +4800,68 @@ void Police::dispatch(float dt) {
       }
     }
   }
-  if ((crookT -= dt) <= 0) {
+  if (shift.roll_crook) {
     crookT = r.r(260, 480);
-    if (st == 0 && !hero.busted) {
+    if (shift.send_crook) {
       crooks();
       bool ok = false;
       for (auto &q : u) ok |= q.on && q.task == Squad::CROOK;
       if (!ok) crookT = 12;
     }
   }
-  if ((answerT -= dt) <= 0 && !life.calls.empty()) {
-    const Life::Call q = life.calls.back();
+  if (shift.consume) {
     life.calls.clear();
-    if (st == 0 && !hero.busted && gTime - q.t < 30)
-      answer(q.p);
-    else if (st > 0 && unseen > 1.2f && len(q.p - hero.p) < 40)
-      last = q.p, evade = std::max(0.f, evade - .25f);
-  }  // while he is being looked for a call tells them where he was
-  if (hero.busted || hero.dead) return;
-  if ((rankT -= dt) <= 0) {
-    rankT = .3f;
-    std::vector<std::pair<float, int>> q;
+    if (shift.respond) answer(report.p);
+    if (shift.locate) {
+      last = report.p;
+      evade = shift.evade;
+    }
+  }
+  if (!active) return;
+  if (shift.reorder) {
+    static_assert(UNITS == 14, "Check pursuit ranking capacity");
+    gridlock_PursuitRank rows[UNITS]{};
     for (int i = 0; i < UNITS; i++)
-      if (u[i].on && u[i].law && u[i].task == Squad::CHASE && u[i].crew > 0 && u[i].foe < 0) q.push_back({len(cars.v[u[i].car].p - hero.p), i});
-    std::sort(q.begin(), q.end());
-    for (size_t i = 0; i < q.size(); i++) u[q[i].second].rank = (int)i;
+      if (u[i].on && u[i].law && u[i].task == Squad::CHASE && u[i].crew > 0 && u[i].foe < 0)
+        rows[i] = {len(cars.v[u[i].car].p - hero.p), 0, true};
+    if (bloodCall<grid_pursuit_rank>(rows, UNITS))
+      for (int i = 0; i < UNITS; i++)
+        if (rows[i].eligible) u[i].rank = rows[i].rank;
   }
   if (st == 0) return;
-  blockT -= dt * (unseen < 1.5f);
-  static const int cars_[] = {0, 1, 2, 3, 4, 7}, suvs[] = {0, 0, 0, 0, 1, 2}, vans[] = {0, 0, 0, 0, 0, 2};
-  int n = unseen > 5 ? std::max(0, cars_[st] - 3) : 0, big = 0, van = 0;
+  int n = 0, big = 0, van = 0;
   for (auto &q : u)
     if (q.on && q.law && q.task == Squad::CHASE) {
       n += q.crew > 0 || insiders((int)(&q - u)) > 0;
       big += cars.v[q.car].kind == VK_SUV;
       van += cars.v[q.car].kind == VK_VAN;
     }
-  if (spawnT <= 0) {
-    spawnT = .5f;
-    if (n < cars_[st]) {
-      vec3 p;
-      float yaw;
-      if (adopt())
-        spawnT = 1.5f;
-      else if (room() > 1) {
-        const float hv = hero.riding() ? len(hero.v) : 0;
-        const int side = hv < 8 || unseen > 1.2f ? 0 : quick > 0 && r.chance(.5f) ? -1 : 1;
-        if (!spot(side < 0 ? 44 : 75, side < 0 ? 95 : 145, side, p, yaw)) return;
-        int k = van < vans[st] ? VK_VAN : big < suvs[st] ? VK_SUV : VK_POLICE;
-        int i = unit(k, p, yaw, k == VK_VAN ? 4 : 2, Squad::CHASE);
-        if (i >= 0 && side < 0) {
-          Vehicle &c = cars.v[u[i].car];
-          c.v = c.fwd() * std::min(hv + 3, 32.f);
-          for (float &w : c.wv) w = len(c.v) / c.s().wheelR;
-        }
-        quick--;
-        spawnT = (quick > 0 ? 1.f : st > 4 ? 3.f : (float)(12 - st)) * r.r(.7f, 1.5f);
+  const float hv = hero.riding() ? len(hero.v) : 0;
+  const auto dispatchPlan = bloodCall<grid_pursuit_dispatch>(st, unseen, dt, blockT, spawnT, n, big, van, quick, hv);
+  blockT = dispatchPlan.block;
+  spawnT = dispatchPlan.spawn;
+  if (dispatchPlan.reinforce) {
+    vec3 p;
+    float yaw;
+    if (adopt())
+      spawnT = 1.5f;
+    else if (room() > 1) {
+      const int side = !dispatchPlan.directional ? 0 : quick > 0 && r.chance(.5f) ? -1 : 1;
+      if (!spot(side < 0 ? 44 : 75, side < 0 ? 95 : 145, side, p, yaw)) return;
+      int k = dispatchPlan.van ? VK_VAN : dispatchPlan.suv ? VK_SUV : VK_POLICE;
+      int i = unit(k, p, yaw, dispatchPlan.crew, Squad::CHASE);
+      if (i >= 0 && side < 0) {
+        Vehicle &c = cars.v[u[i].car];
+        c.v = c.fwd() * dispatchPlan.speed;
+        for (float &w : c.wv) w = len(c.v) / c.s().wheelR;
       }
+      quick--;
+      spawnT = dispatchPlan.interval * r.r(.7f, 1.5f);
     }
   }
-  if (st >= 3 && blockT <= 0 && hero.riding() && len(hero.v) > 9) {
+  if (dispatchPlan.barrier > 0) {
     blockT = .8f;
-    for (float left : {std::min(170.f, 95 + len(hero.v) * 2.2f), 268.f, 330.f})
+    for (float left : {dispatchPlan.barrier, 268.f, 330.f})
       if (blockT < 1) barricade(left);
   }
   wings(dt);
@@ -5159,28 +4920,26 @@ void Police::fly(float dt) {
     heliT = dry ? 70 : 8;
     return;
   }
+  const auto point = [](vec3 v) -> gridlock_DynamicsVec { return {v.x, v.y, v.z}; };
+  const auto world = [](gridlock_DynamicsVec v) -> vec3 { return {v.x, v.y, v.z}; };
   const vec3 who = unseen < 1.2f ? hero.p : last;
+  static float pt = 0, rl = 0;
+  gridlock_DispatchSearch state{point(c.p), point(c.v), point(c.beam), c.yaw, pt, rl, c.fire};
+  const gridlock_DispatchLook look{point(who), point(hero.p), point(hero.v), c.t, D, air, away};
   if ((c.think -= dt) <= 0) {
     c.think = .4f;
     float s = 0;
     int w = streets.nearest(who, s);
     vec3 d{1, 0, 0}, t = w >= 0 ? streets.at(2 * w, s, &d) : who;
-    const bool open = w < 0 || len(flat(t - who)) > 45 || inRiver(who.x) || (w < (int)gMap.road.size() && gMap.road[w].kind == RK_BRIDGE);
-    vec3 back = norm(flat(c.p - who) + vec3{.01f, 0, 0});
-    if (air)  // behind him and a little above
-      c.via = who + back * 34.f + vec3{-back.z, 0, back.x} * (12.f * sinf(c.t * .4f));
-    else if (open)
-      c.via = who + back * 24.f + vec3{-d.z, 0, d.x} * 20.f;
-    else {
-      if (dot(d, back) < 0) d = -d;
-      float go = std::min(22.f, streets.way[w].len * .4f);
-      t = t + d * go;
+    const bool exposed = w < 0 || inRiver(who.x) || (w < (int)gMap.road.size() && gMap.road[w].kind == RK_BRIDGE);
+    const auto road = point(t), tangent = point(d);
+    const auto guide = bloodCall<grid_dispatch_guide>(&state, &look, &road, &tangent, w >= 0 ? streets.way[w].len : 0.f, exposed);
+    c.via = world(guide.via);
+    if (guide.route) {
       static std::vector<int> leg;
       float s0, s1;
-      vec3 at{c.p.x, who.y, c.p.z};
-      c.via = t;
-      if (len(flat(at - t)) > 40 && streets.find(at, len(c.v) > 2 ? norm(flat(c.v)) : t - at, t, leg, s0, s1)) {
-        float ahead = 16 + len(c.v) * .8f, q = s0;
+      if (streets.find(world(guide.start), world(guide.heading), c.via, leg, s0, s1)) {
+        float ahead = guide.ahead, q = s0;
         for (int l : leg) {
           float L = l == leg.back() ? s1 : streets.way[l >> 1].len;
           if (q + ahead < L || l == leg.back()) {
@@ -5192,29 +4951,23 @@ void Police::fly(float dt) {
         }
       }
     }
-    if (!away && D < 130 && len(c.beam - hero.p) < 11 && W.clear(c.p, hero.p + vec3{0, 1.3f, 0})) spotted();
+    if (guide.sight && W.clear(c.p, hero.p + vec3{0, 1.3f, 0})) spotted();
   }
-  vec3 to = c.via;
-  to.y = away ? c.p.y + 30 : std::max(who.y, to.y) + (air ? 6 : 27) + 2 * sinf(c.t * .5f);
-  if (air) to.y = std::max(to.y, W.ground(c.p.x, c.p.z, 900).y + 12);
-  vec3 v0 = c.v;
-  c.v = damp(c.v, slower((to - c.p) * .95f + (air ? hero.v : vec3{0, 0, 0}), air ? 56 : 47), 1.7f, dt);
-  c.v.y = clampf(c.v.y, -9, air ? 17 : 9);
-  c.p += c.v * dt;
-  vec3 e = flat(who - c.p), ac = (c.v - v0) / dt;
-  c.yaw = lerpAng(c.yaw, len(c.v) > 16 ? atan2f(c.v.z, c.v.x) : atan2f(e.z, e.x), 1 - expf(-1.8f * dt));
-  vec3 f = yawDir(c.yaw), rt{-f.z, 0, f.x};
-  static float pt = 0, rl = 0;
-  pt = damp(pt, clampf(dot(c.v, f) * .008f + dot(ac, f) * .025f, -.35f, .4f), 4, dt);
-  rl = damp(rl, clampf(dot(c.v, rt) * .010f + dot(ac, rt) * .03f, -.35f, .35f), 4, dt);
-  c.q = qmul(qaxis({0, 1, 0}, -c.yaw), qmul(qaxis({0, 0, 1}, -pt), qaxis({1, 0, 0}, rl)));
-  vec3 aim = unseen < 1.2f ? hero.p + hero.v * .25f : last + vec3{cosf(c.t * .9f), 0, sinf(c.t * 1.3f)} * std::min(30.f, gDash.searchR * .4f);
-  aim.y = hero.p.y;
-  vec3 m = aim - c.beam;
-  c.beam += slower(m * (3.5f * dt), (hero.stars() > 4 ? 26 : 21) * dt);
-  if (hero.stars() >= 4 && D < (air ? 110 : 75) && unseen < 1 && !hero.dead && !hero.busted && hero.mode != PM_RAGDOLL && (c.fire -= dt) <= 0) {
-    c.fire = fmodf(c.t, 6) < (hero.stars() > 4 ? 1.6f : .7f) ? .16f : hero.stars() > 4 ? 1.1f : 2.2f;
-    vec3 o = c.p + rt * (dot(e, rt) > 0 ? 1.3f : -1.3f) + vec3{0, 1, 0}, to2 = mark(r.chance(.3f)) + r.dir() * r.r(.3f, 1.9f);
+  // Guidance keeps the old location. The light sees a fresh sighting immediately.
+  const auto via = point(c.via);
+  const float ground = air ? W.ground(c.p.x, c.p.z, 900).y : 0.f;
+  const auto flight = bloodCall<grid_dispatch_flight>(&state, &look, &via, ground, unseen, gDash.searchR, hero.stars(),
+                                                        hero.dead || hero.busted || hero.mode == PM_RAGDOLL, dt);
+  c.p = world(state.position);
+  c.v = world(state.speed);
+  c.beam = world(state.beam);
+  c.yaw = state.yaw;
+  pt = state.pitch;
+  rl = state.bank;
+  c.fire = state.fire;
+  c.q = {flight.rotation.x, flight.rotation.y, flight.rotation.z, flight.rotation.w};
+  if (flight.shoot) {
+    vec3 o = world(flight.origin), to2 = mark(r.chance(.3f)) + r.dir() * r.r(.3f, 1.9f);
     if (W.clear(o, to2)) {
       vec3 k = norm(to2 - o);
       fx.flash(o + k * .4f, k);
@@ -5226,18 +4979,14 @@ void Police::fly(float dt) {
 
 bool Police::struck(vec3 o, vec3 d, float range, float dmg) {
   if (!heli.on || heli.down) return false;
-  auto near = [&](vec3 a, vec3 b, float r) {  // does the shot pass within r of the line from a to b
-    for (int i = 0; i <= 6; i++) {
-      const vec3 e = heli.p + qrot(heli.q, lerp(a, b, i / 6.f)) - o;
-      const float t = dot(e, d);
-      if (t > 0 && t < range && len(e - d * t) < r) return true;
-    }
-    return false;
-  };
-  const bool tail = near({-6.6f, 2.0f, 0}, {-7.4f, 2.8f, 0}, .75f);
-  if (!tail && !near({-6.f, 1.8f, 0}, {-2.5f, 1.7f, 0}, .5f) && !near({-1.6f, 1.4f, 0}, {1.8f, 1.2f, 0}, 1.25f)) return false;
-  heli.hp -= dmg * (tail ? .55f : .13f);
-  const vec3 at = heli.p + qrot(heli.q, tail ? vec3{-7, 2.4f, 0} : vec3{0, 1.4f, 0});
+  const auto &p = heli.p;
+  const auto &q = heli.q;
+  const gridlock_WingRay ray{{p.x, p.y, p.z}, {q.x, q.y, q.z, q.w}, {o.x, o.y, o.z}, {d.x, d.y, d.z}, range, dmg, heli.hp};
+  const auto hit = bloodCall<grid_wing_impact>(&ray);
+  if (!hit.hit) return false;
+  const bool tail = hit.tail;
+  heli.hp = hit.health;
+  const vec3 at{hit.point.x, hit.point.y, hit.point.z};
   fx.sparks(at, d * -2.f, tail ? 14 : 5);
   if (tail) fx.smoke(at, {0, 1, 0}, .8f, .8f, 1.6f);
   fps.hit(tail, heli.hp <= 0);
@@ -5250,46 +4999,41 @@ bool Police::struck(vec3 o, vec3 d, float range, float dmg) {
 void Police::wings(float dt) {
   const bool want = hero.stars() >= 5 && !hero.dead && !hero.busted && crafts.aloft();
   wingT -= dt;
+  const auto point = [](vec3 v) -> gridlock_DynamicsVec { return {v.x, v.y, v.z}; };
+  const auto world = [](gridlock_DynamicsVec v) -> vec3 { return {v.x, v.y, v.z}; };
   for (int k = 0; k < 2; k++) {
+    // The first bullet may disable the other aircraft before its turn.
     Craft &c = crafts.c[CRAFT_COP + k];
     if (c.kind < 0) {
       if (!want || wingT > 0) continue;
-      wingT = 14;
-      const vec3 back = len(flat(hero.v)) > 5 ? norm(flat(hero.v)) * -1.f : vec3{1, 0, 0};
-      const vec3 at = hero.p + turned(back, r.r(-.7f, .7f)) * 520.f;
-      const float yaw = atan2f(hero.p.z - at.z, hero.p.x - at.x);
-      crafts.put(CRAFT_COP + k, CK_PLANE, {at.x, std::max(hero.p.y + 25, 90.f), at.z}, yaw, rgb(k ? 0xd8dce0 : 0x14284e));
-      c.cop = c.on = true, c.v = yawDir(yaw) * 46.f, c.rotor = c.thr = .9f;
-      wingSt[k] = 0, wingFire[k] = 1;
+      const auto p = point(hero.p), v = point(hero.v);
+      const auto launch = bloodCall<grid_wing_launch>(&p, &v, r.r(-.7f, .7f));
+      wingT = launch.interval;
+      crafts.put(CRAFT_COP + k, CK_PLANE, world(launch.position), launch.yaw, rgb(k ? 0xd8dce0 : 0x14284e));
+      c.cop = c.on = true;
+      c.v = world(launch.velocity);
+      c.rotor = c.thr = launch.power;
+      wingSt[k] = 0;
+      wingFire[k] = launch.fire;
       gDash.talk("EAGLE 1", k ? "Eagle Two, right behind you." : "Eagle One, airborne. I have him on the nose.");
       continue;
     }
     if (!c.cop || c.wreck || c.hp <= 0) continue;
-    const float D = len(hero.p - c.p), lead = std::min(2.f, D / 110);
-    const vec3 T = hero.p + hero.v * lead, F = c.X();
-    float &brk = wingSt[k];
-    if (brk <= 0 && (D < 55 || (D < 160 && dot(F, norm(hero.p - c.p)) < -.2f))) brk = 4.5f;
-    brk -= dt;
-    vec3 to = !want ? c.p + flat(c.p - hero.p) * 5.f + vec3{0, 60, 0} : brk > 0 ? c.p + turned(norm(flat(F)), k ? .5f : -.5f) * 200.f + vec3{0, 30, 0} : T + vec3{0, 3, 0};
-    to.y = std::max(to.y, 55.f);
-    const vec3 e = to - c.p;
-    const float turn = wrapPi(atan2f(e.z, e.x) - c.heading()), roll = asinf(clampf(-c.Z().y, -1, 1)), pitch = asinf(clampf(F.y, -1, 1));
-    float bank = clampf(turn * 1.5f, -1.05f, 1.05f), up = clampf(atan2f(e.y, len(flat(e)) + 30), -.30f, .30f);
-    const vec3 vd = norm(c.v + vec3{.01f, 0, 0});
-    if (W.sight(c.p + F * 5.f, vd, 190, false) < 180 || c.p.y < 42) up = .42f, bank *= .3f;
-    c.in.roll = clampf((bank - roll) * 2.4f, -1, 1);
-    c.in.pitch = clampf((pitch - up) * 4.f - fabsf(roll) * .45f, -1, 1);
-    c.in.yaw = 0;
-    c.in.lift = clampf((clampf(len(hero.v) + (D - 110) * .12f, 34, 56) - len(c.v)) * .3f, -1, 1);
-    if (D < 320 && W.clear(c.p + F * 5.f, hero.p)) {
-      spotted();
-      const vec3 aim = hero.p + hero.v * (D / 300) - c.p;
-      if (want && brk <= 0 && dot(F, norm(aim)) > .975f && (wingFire[k] -= dt) <= 0) {
-        wingFire[k] = fmodf(gTime + k * 1.7f, 3.4f) < 1.3f ? .09f : .5f;
-        const vec3 o = c.at({4.2f, 1.2f, 0}), d = norm(hero.p + hero.v * (D / 300) + r.dir() * r.r(.4f, 3.2f) - o);
-        fx.flash(o, d), noiseAt(SX_SHOT, o, 1, .65f);
-        player.bullet(o, d, 340, .2f, DR_COP, -1);
-      }
+    const float distance = len(hero.p - c.p);
+    const vec3 f = c.X(), nose = c.p + f * 5.f;
+    const float clearance = W.sight(nose, norm(c.v + vec3{.01f, 0, 0}), 190, false);
+    const bool visible = distance < 320 && W.clear(nose, hero.p);
+    const gridlock_WingTrack track{point(hero.p), point(hero.v), point(c.p), point(c.v), point(f),
+                                   c.Z().y, distance, clearance, wingSt[k], wingFire[k], gTime, dt, k != 0, want, visible};
+    const auto command = bloodCall<grid_wing_control>(&track);
+    wingSt[k] = command.avoid;
+    wingFire[k] = command.fire;
+    c.in = {command.pitch, command.roll, 0, command.lift};
+    if (visible) spotted();
+    if (command.shoot) {
+      const vec3 o = c.at({4.2f, 1.2f, 0}), d = norm(world(command.aim) + r.dir() * r.r(.4f, 3.2f) - o);
+      fx.flash(o, d), noiseAt(SX_SHOT, o, 1, .65f);
+      player.bullet(o, d, 340, .2f, DR_COP, -1);
     }
   }
 }
@@ -5313,52 +5057,76 @@ void Police::puncture(int car, int w) {
   }
 }
 void Police::tyres(float dt) {
-  for (int i = 0; i < STRIPS; i++)
+  static_assert(STRIPS == 4);
+  auto point = [](vec3 p) -> gridlock_DynamicsVec { return {p.x, p.y, p.z}; };
+  gridlock_DispatchStrip road[STRIPS]{};
+  bool deployed = false;
+  for (int i = 0; i < STRIPS; ++i)
     if (strip[i].half > 0) {
-      LawS::Strip &s = strip[i];
+      road[i] = {point(strip[i].p), strip[i].yaw, strip[i].half};
+      deployed = true;
+    }
+  if (deployed) {
+    // Hub positions and velocities stay fixed while puncture() updates
+    // wheel flags and health. Only read hubs near a deployed strip.
+    gridlock_DispatchAxles axles[VEH_MAX];
+    size_t count = 0;
+    for (const auto &c : cars.v) {
+      if (!c.on || c.mode != VM_SIM || c.driver == DR_COP) continue;
+      uint32_t nearby = 0;
+      for (int i = 0; i < STRIPS; ++i) {
+        const auto &s = strip[i];
+        if (s.half > 0 && fabsf(c.p.x - s.p.x) < 9 && fabsf(c.p.z - s.p.z) < 9 && fabsf(c.p.y - s.p.y) < 1.5f)
+          nearby |= 1u << i;
+      }
+      if (!nearby) continue;
+      auto &a = axles[count++];
+      a.slot = c.id;
+      a.nearby = nearby;
+      a.velocity = point(c.v);
+      for (int w = 0; w < 4; ++w) a.hub[w] = point(c.at(wheelHub(c.kind, w, .4f, nullptr)));
+    }
+    if (count) bloodCall<grid_dispatch_strips>(road, STRIPS, axles, count, dt);
+    for (int i = 0; i < STRIPS; ++i) {
+      auto &s = strip[i];
+      if (!(s.half > 0)) continue;
       if ((stripT[i] -= dt) < 0 && ::unseen(s.p, 40)) {
         s.half = 0;
         continue;
       }
-      vec3 u = yawDir(s.yaw), n{-u.z, 0, u.x};
-      for (auto &c : cars.v)
-        if (c.on && c.mode == VM_SIM && c.driver != DR_COP && fabsf(c.p.x - s.p.x) < 9 && fabsf(c.p.z - s.p.z) < 9 && fabsf(c.p.y - s.p.y) < 1.5f)
-          for (int w = 0; w < 4; w++) {
-            vec3 d = c.at(wheelHub(c.kind, w, .4f, nullptr)) - s.p;
-            if (fabsf(dot(d, u)) < s.half && fabsf(dot(d, n)) < .25f + len(c.v) * dt) puncture(c.id, w);
-          }
-    }
-  for (auto &c : cars.v)
-    if (c.on && holes[c.id]) {
-      if (holesGen[c.id] != c.gen || c.health > .999f) {
-        holes[c.id] = 0;
-        continue;
+      for (size_t j = 0; j < count; ++j) {
+        const auto wheels = (axles[j].hits >> (4 * i)) & 15u;
+        if (wheels)
+          for (int w = 0; w < 4; ++w)
+            if (wheels & (1u << w)) puncture(axles[j].slot, w);
       }
-      if (c.mode != VM_SIM) continue;
-      int n = 0;
-      float pull = 0;
-      for (int w = 0; w < 4; w++)
-        if (holes[c.id] >> w & 1) {
-          n++;
-          pull += w & 1 ? 1.f : -1.f;
-        }
-      const float v = len(c.v);
-      if (v < .5f) continue;
-      c.in.steer = clampf(c.in.steer + pull * .07f + .05f * n * sinf(gTime * 11 + c.id), -1, 1);
-      if (v > 28 - 3.f * n) {
-        c.in.thr = std::min(c.in.thr, 0.f);
-        c.v -= c.v * (dt * 1.1f * n / v);
-      } else
-        c.in.thr *= 1 - .08f * n;
-      if (v > 4 && fmodf(gTime + c.id * .01f, .07f) < dt)
-        for (int w = 0; w < 4; w++)
-          if (holes[c.id] >> w & 1) {
-            vec3 p = c.at(wheelHub(c.kind, w, .4f, nullptr));
-            p.y = c.p.y + .05f;
-            fx.sparks(p, c.v * -.25f + vec3{0, 1, 0}, 2);
-          }
-      if (fmodf(gTime + c.id * .03f, .33f) < dt) noiseAt(SX_SCRAPE_CAR, c.p, .25f, .7f);
     }
+  }
+
+  gridlock_DispatchTyres damaged[VEH_MAX];
+  size_t count = 0;
+  for (const auto &c : cars.v)
+    if (c.on && holes[c.id])
+      damaged[count++] = {point(c.v), c.in.steer, c.in.thr, c.health, c.id, c.gen, holesGen[c.id], holes[c.id],
+                          c.mode == VM_SIM, false, false};
+  if (!count) return;
+  bloodCall<grid_dispatch_tyres>(damaged, count, gTime, dt);
+  for (size_t i = 0; i < count; ++i) {
+    const auto &t = damaged[i];
+    Vehicle &c = cars.v[t.slot];
+    holes[t.slot] = t.holes;
+    c.in.steer = t.steer;
+    c.in.thr = t.throttle;
+    c.v = {t.velocity.x, t.velocity.y, t.velocity.z};
+    if (t.sparks)
+      for (int w = 0; w < 4; ++w)
+        if (t.holes >> w & 1) {
+          vec3 p = c.at(wheelHub(c.kind, w, .4f, nullptr));
+          p.y = c.p.y + .05f;
+          fx.sparks(p, c.v * -.25f + vec3{0, 1, 0}, 2);
+        }
+    if (t.scrape) noiseAt(SX_SCRAPE_CAR, c.p, .25f, .7f);
+  }
 }
 
 // ---- every tick ----
@@ -5998,10 +5766,8 @@ struct Harbor {
   enum { RING, FERRY, TUG, BARGE, SAIL_A, SAIL_B, BUOY_R, BUOY_G, N };
   GpuMesh mesh[N];
   bool built = false;
-  struct Run {
-    int mesh;
-    float x, z0, v, L, B;
-  };  // v: metres a second along +z
+  using Run = gridlock_HarborRun;
+  static_assert(TUG == 2 && BARGE == 3 && SAIL_A == 4 && SAIL_B == 5 && BUOY_R == 6 && BUOY_G == 7);
   void build() {
     built = true;
     for (int i = 0; i < N; i++) {
@@ -6061,9 +5827,6 @@ struct Harbor {
   // A lamp seen from anywhere: a small glowing diamond that never shrinks below about a pixel.
   static void bulb(MB &b, vec3 p, vec3 eye, vec3 c, float r, float e) {
     vec3 d = p - eye;
-    float l = len(d);
-    if (l > 2600) return;
-    r = std::max(r, l * .0011f);
     vec3 s = norm(cross(d, vec3{0, 1, 0})) * r, u = norm(cross(s, d)) * r;
     b.st = S(c, M_GLOW, .5f, e);
     b.quad(p - u, p + s, p + u, p - s);
@@ -6109,84 +5872,65 @@ struct Harbor {
     static const Run run[] = {{RING, -880, 300, 5.2f, 44, 9.5f},     {FERRY, -960, -500, -7.5f, 32, 9},    {TUG, -930, 700, 2.6f, 22, 7.4f},
                               {RING, -905, -1300, -5.0f, 44, 9.5f}, {SAIL_A, -815, -200, 1.8f, 11, 3.3f}, {SAIL_B, -983, 120, -1.5f, 9, 2.7f},
                               {SAIL_A, -790, 560, -1.7f, 11, 3.3f},  {SAIL_B, -765, -620, 1.6f, 9, 2.7f}, {FERRY, 1985, 200, 6.4f, 32, 9}};
-    float n = gEnv.night();
-    for (auto &r : run) {
-      float z = fmodf(r.z0 + r.v * gTime + 1900 + 38000, 3800.f) - 1900, dir = sgn(r.v), t = gTime + r.x;
-      vec3 p{r.x, .12f * sinf(t * .8f), z};
-      if (len(p - v.eye) > 1700) continue;
-      float yaw = dir > 0 ? PI / 2 : -PI / 2;
-      bool sail = r.mesh == SAIL_A || r.mesh == SAIL_B;
-      mat4 X = mAt(p - vec3{0, 0, dir * r.L * .5f}, yaw) * mQuat(qaxis({1, 0, 0}, sinf(t * .6f) * (sail ? .05f : .012f) + (sail ? .09f : 0.f)));
-      R.inst(&mesh[r.mesh], X);
-      wake(b, p - vec3{0, 0, dir * r.L * .5f}, dir, r.B, fabsf(r.v));
-      if (r.mesh == TUG) R.inst(&mesh[BARGE], mAt(p + vec3{0, 0, dir * (r.L * .5f + .5f)}, yaw));
-      if (n > .05f) {
-        vec3 f{0, 0, dir}, s{-dir, 0, 0}, m = p + vec3{0, sail ? 10.f : 9.4f, 0};
-        bulb(b, m, v.eye, rgb(0xfff2d8), .1f, n);
-        bulb(b, p + f * (r.L * .3f) + s * (r.B * .5f) + vec3{0, 2, 0}, v.eye, rgb(0x20ff70), .08f, n);
-        bulb(b, p + f * (r.L * .3f) - s * (r.B * .5f) + vec3{0, 2, 0}, v.eye, rgb(0xff3020), .08f, n);
-      }
-    }
-    for (int i = 0; i < 14; i++) {
-      bool red = i & 1;
-      vec3 p{red ? -997.f : -835.f, WATER_Y + .1f * sinf(gTime * .9f + i), -1180 + (i / 2) * 370.f};
-      if (len(p - v.eye) > 900) continue;
-      R.inst(&mesh[red ? BUOY_R : BUOY_G], mTrans(p) * mQuat(qaxis({sinf((float)i), 0, cosf((float)i)}, .09f * sinf(gTime * 1.1f + i * 2))));
-      if (fmodf(gTime + i * .7f, 4.f) < .5f) bulb(b, p + vec3{0, 3.35f, 0}, v.eye, rgb(red ? 0xff3020 : 0x20ff70), .13f, .3f + .7f * n);
-    }
-    if (n > .05f && len(vec3{AIR_RUN, 0, 70} - v.eye) < 2200) {  // the lights of the runway, seen from afar
-      const float far_ = len(vec3{AIR_RUN, NJ_LOW, clampf(v.eye.z, AIR_Z0, AIR_Z1)} - v.eye), s = clampf(far_ * .0012f, .12f, .8f);
-      for (float z = AIR_Z0 + 16; z < AIR_Z1 - 10; z += 30)
-        for (float e : {-13.2f, 13.2f}) bulb(b, {AIR_RUN + e, NJ_LOW + .3f, z}, v.eye, rgb(0xfff0cc), s, n);
-      for (int k = 0; k < 9; k++)
-        for (float z : {AIR_Z0 + 8.5f, AIR_Z1 - 8.5f}) bulb(b, {AIR_RUN - 10 + k * 2.5f, NJ_LOW + .3f, z}, v.eye, (v.eye.z < z) == (z < 0) ? rgb(0x2cff70) : rgb(0xff2a18), s, n);
-      for (float z = AIR_Z0 + 25; z < AIR_Z1 - 10; z += 30) bulb(b, {-1093, NJ_LOW + .3f, z}, v.eye, rgb(0x3a6cff), s * .8f, n), bulb(b, {-1081, NJ_LOW + .3f, z + 5}, v.eye, rgb(0x3a6cff), s * .8f, n);
-      for (int e = 0; e < 2; e++)  // red over white tells how high one is on the way down
-        for (int k = 0; k < 4; k++) {
-          const vec3 q{AIR_RUN - 20 - k * 2.2f, NJ_LOW + .3f, e ? AIR_Z1 - 140 : AIR_Z0 + 140};
-          const float up = atan2f(v.eye.y - q.y, len(flat(v.eye - q)));
-          bulb(b, q, v.eye, up > .045f + k * .016f ? vec3{1, 1, 1} : rgb(0xff2a18), s * 1.3f, n);
-        }
-    }
-    gulls(b, v.eye);
-    float blink = .35f + .65f * (.5f + .5f * sinf(gTime * 2.2f));
-    for (float x : {BR_TOWER_E, BR_TOWER_W})
-      for (float s : {-1.f, 1.f})
-        for (float q : {-4.f, 4.f}) bulb(b, {x + q, Kit::TOWER_TOP + 3, BR_Z + s * 16.1f}, v.eye, rgb(0xff2818), .28f, blink * (.35f + .65f * n));
-    if (n < .02f) return;
-    for (float s : {-1.f, 1.f})
-      for (float x = Kit::CAB_E - 6; x > Kit::CAB_W + 6; x -= 9.6f)
-        bulb(b, {x, Kit::cableY(x) + .75f, BR_Z + s * Kit::cableZ(x)}, v.eye, rgb(0xffe6b8), .17f, n);  // the necklace
-    static const struct {
-      vec3 p;
-      unsigned c;
-      float r;
-    } lit[] = {{{TOLL_X, NJ_Y + 5.6f, BR_Z - 10}, 0xe8f4ff, 20}, {{TOLL_X, NJ_Y + 5.6f, BR_Z}, 0xe8f4ff, 20}, {{TOLL_X, NJ_Y + 5.6f, BR_Z + 10}, 0xe8f4ff, 20},
+    static const gridlock_HarborFixture lit[] = {{{TOLL_X, NJ_Y + 5.6f, BR_Z - 10}, 0xe8f4ff, 20}, {{TOLL_X, NJ_Y + 5.6f, BR_Z}, 0xe8f4ff, 20}, {{TOLL_X, NJ_Y + 5.6f, BR_Z + 10}, 0xe8f4ff, 20},
                {{NJ_YARD.x, 9, NJ_YARD.z}, 0xffd8a0, 34},        {{-1588, NJ_Y + 9, -346}, 0xfff0d8, 30},     {{-1392, NJ_Y + 5, -560}, 0xffe0b0, 18},
                {{-1696, PIT_Y + 14, 600}, 0xfff4e0, 60}};
-    for (auto &l : lit)
-      if (len(l.p - v.eye) < 190) R.light(l.p, rgb(l.c) * (3 * n), l.r);
-    for (float x : {BR_TOWER_E, BR_TOWER_W})
+    // Kit supplies the same profile that built the bridge. Only the camera,
+    // simulation clock and dusk change when a replay moves through this view.
+    static const auto cables = [] {
+      std::vector<gridlock_DynamicsVec> points;
       for (float s : {-1.f, 1.f})
-        if (len(vec3{x, 60, BR_Z} - v.eye) < 420)
-          R.light({x + 12, bridgeY(x) - 2, BR_Z + s * 20}, rgb(0xd8e8ff) * (5 * n), 90, norm(vec3{-.14f, 1, -s * .05f}), .92f);  // floodlit steel
+        for (float x = Kit::CAB_E - 6; x > Kit::CAB_W + 6; x -= 9.6f)
+          points.push_back({x, Kit::cableY(x) + .75f, BR_Z + s * Kit::cableZ(x)});
+      return points;
+    }();
+    static const float east = bridgeY(BR_TOWER_E), west = bridgeY(BR_TOWER_W);
+    const gridlock_HarborView view{{v.eye.x, v.eye.y, v.eye.z}, gTime, gEnv.night(), WATER_Y,
+                                   AIR_RUN, NJ_LOW, AIR_Z0, AIR_Z1, BR_Z, Kit::TOWER_TOP,
+                                   {BR_TOWER_E, BR_TOWER_W}, {east, west}};
+    gridlock_HarborObject objects[std::size(run) + 14]{};  // barge must be a valid bool on entry
+    gridlock_HarborLight lights[std::size(lit) + 4];
+    // Three navigation lamps per ship, one per buoy, four runway rows,
+    // thresholds, approach lights, tower beacons and the bridge cables.
+    static std::vector<gridlock_HarborLamp> lamps(3 * std::size(run) + 14 + 4 * (size_t((AIR_Z1 - AIR_Z0) / 30) + 1)
+                                                 + 18 + 8 + 8 + cables.size());
+    const auto batch = bloodCall<grid_harbor_draw>(&view, run, std::size(run), cables.data(), cables.size(), lit, std::size(lit),
+                                                    objects, std::size(objects), lamps.data(), lamps.size(), lights, std::size(lights));
+    const auto point = [](gridlock_DynamicsVec p) -> vec3 { return {p.x, p.y, p.z}; };
+    size_t lamp = 0;
+    auto glow = [&](size_t end) {
+      while (lamp < end) {
+        const auto &l = lamps[lamp++];
+        bulb(b, point(l.p), v.eye, rgb(l.colour), l.radius, l.energy);
+      }
+    };
+    for (size_t i = 0; i < batch.objects; ++i) {
+      const auto &o = objects[i];
+      const vec3 p = point(o.p);
+      const mat4 base = o.direction ? mAt(p, o.yaw) : mTrans(p);
+      R.inst(&mesh[o.mesh], base * mQuat(qaxis(point(o.axis), o.angle)));
+      if (o.direction) wake(b, p, o.direction, o.width, o.speed);
+      if (o.barge) R.inst(&mesh[BARGE], mAt({p.x, p.y, o.tow}, o.yaw));
+      glow(o.lamp_end);
+    }
+    glow(batch.before_gulls);
+    gulls(b, v.eye);
+    glow(batch.lamps);
+    for (size_t i = 0; i < batch.lights; ++i) {
+      const auto &l = lights[i];
+      R.light(point(l.p), rgb(l.colour) * l.gain, l.radius, point(l.direction), l.cone);
+    }
   }
 };
 static Harbor harbor;
 
 // Real, stealable vehicles left standing in the lots, yards and stunt spots across the river and along the piers; the traffic system only parks at kerbs.
 struct Lots {
-  struct Spot {
-    int kind;
-    float x, z, y, yaw, step;
-  };  // y: highest ground to stand on. step: spacing of the stalls tried along x when the first is taken
-  struct Held {
-    int car = -1;
-    uint32_t gen = 0;
-    bool gone = false;
-  };
+  using Spot = gridlock_LotSpot;
+  using Held = gridlock_LotHeld;
   std::vector<Spot> spot;
   std::vector<Held> held;
+  std::vector<gridlock_LotJob> jobs;
   int tick = 0;
   void init() {
     const float Y = NJ_Y + 2, L = NJ_LOW + 2, q = PI / 2;
@@ -6228,18 +5972,19 @@ struct Lots {
       vec3 p = g - f * 7 + r * ((i - 1.5f) * 1.7f);
       spot.push_back({i == 3 ? VK_BMX : i == 2 ? VK_SCOOTER : VK_SPORTBIKE, p.x, p.z, PIT_Y + 4, atan2f(f.z, f.x), 0});
     }
-    held.resize(spot.size());
+    held.resize(spot.size(), Held{-1, 0, false});
+    jobs.resize(spot.size());
+    bloodCall<grid_lots_init>(spot.data(), spot.size(), BR_Z);
   }
-  // A clear stall for this vehicle near the spot, once its tile is there to stand on.
+  // Probe the precomputed stalls in order, against the live garage and world.
   bool place(const Spot &s, vec3 &p) const {
-    float tx = fabsf(s.z - BR_Z) < 20 ? s.x : s.x < -900 ? std::min(s.x, -1262.f) : std::max(s.x, -566.f);
     bool live = false;
-    for (auto &t : W.tile) live |= t->state == Tile::LIVE && t->dist({tx, 0, s.z}) <= 0;
+    for (auto &t : W.tile) live |= t->state == Tile::LIVE && t->dist({s.tile_x, 0, s.z}) <= 0;
     if (!live) return false;
-    vec3 f = yawDir(s.yaw);
+    vec3 f{s.fx, 0, s.fz};
     float h = VEH[s.kind].half.x;
-    for (int k = 0; k < (s.step > 0 ? 7 : 1); k++) {
-      p = {s.x + k * s.step, 0, s.z};
+    for (int k = 0; k < s.count; k++) {
+      p = {s.stalls[k], 0, s.z};
       p.y = W.ground(p.x, p.z, s.y).y;
       bool ok = cars.nearest(p + vec3{0, .7f, 0}, .5f) < 0;
       for (float o : {-h, 0.f, h})
@@ -6255,30 +6000,27 @@ struct Lots {
   void step(vec3 c) {
     if (spot.empty()) init();
     if (tick++ % 30) return;
-    int n = 0;
-    for (auto &v : cars.v) n += v.on;
-    for (size_t i = 0; i < spot.size(); i++) {
-      const Spot &s = spot[i];
-      Held &h = held[i];
-      float d = len(flat(vec3{s.x, 0, s.z} - c));
+    gridlock_LotCar fleet[VEH_MAX];
+    for (int i = 0; i < VEH_MAX; ++i) {
+      const auto &v = cars.v[i];
+      fleet[i] = {v.gen, v.driver, v.on, v.mode == VM_PARKED, v.stolen};
+    }
+    auto run = bloodCall<grid_lots_step>(c.x, c.z, spot.data(), spot.size(), held.data(), held.size(),
+                                         fleet, VEH_MAX, jobs.data(), jobs.size());
+    for (size_t j = 0; j < run.count; ++j) {
+      const auto &job = jobs[j];
+      if (job.release >= 0) {
+        cars.remove(job.release);
+        continue;
+      }
+      const Spot &s = spot[job.index];
+      vec3 p;
+      if (run.room <= 0 || !place(s, p)) continue;
+      Held &h = held[job.index];
+      h.car = cars.spawn(s.kind, p, s.yaw);
       if (h.car >= 0) {
-        Vehicle &v = cars.v[h.car];
-        if (!v.on || v.gen != h.gen)
-          h = {-1, 0, true};
-        else if (v.stolen || v.mode != VM_PARKED || v.driver >= 0)
-          h = {-1, 0, true};
-        else if (d > 190) {
-          cars.remove(h.car);
-          h.car = -1;
-        }
-      } else if (h.gone) {
-        if (d > 320) h.gone = false;
-      } else if (vec3 p; d < 125 && n < VEH_MAX - 12 && place(s, p)) {
-        h.car = cars.spawn(s.kind, p, s.yaw);
-        if (h.car >= 0) {
-          h.gen = cars.v[h.car].gen;
-          n++;
-        }
+        h.gen = cars.v[h.car].gen;
+        --run.room;
       }
     }
   }

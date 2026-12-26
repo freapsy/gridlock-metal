@@ -1,0 +1,287 @@
+namespace mesh
+
+// Generated from yard_kit.h::dsMeadow
+
+priv fn gen_rot_axis_dsMeadow(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsMeadow_dsq0(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    mb_quad(mut m, mut out, z_d, z_c, z_b, z_a)
+}
+
+priv fn f_dsMeadow_face1(fused: bool, mut m: Builder, mut out: [Command], z_c: V3, z_u: V3, z_v: V3) needs { Geometry, Extra } {
+    f_dsMeadow_dsq0(fused, mut m, mut out, sub(sub(z_c, z_u), z_v), sub(add(z_c, z_u), z_v), add(add(z_c, z_u), z_v), add(sub(z_c, z_u), z_v))
+}
+
+priv fn f_dsMeadow_leafQ2(fused: bool, mut m: Builder, mut out: [Command], z_base: V3, z_out: V3, z_len: f32, z_w0: f32, z_w1: f32, z_lift: f32) needs { Geometry, Extra } {
+    let z_o: V3 = norm(z_out)
+    let z_sd: V3 = norm(cross(z_o, v(0.0, 1.0, 0.0)))
+    let z_tip: V3 = add(add(z_base, scale(z_o, z_len)), v(0.0, z_lift, 0.0))
+    f_dsMeadow_dsq0(fused, mut m, mut out, sub(z_base, scale(z_sd, z_w0)), add(z_base, scale(z_sd, z_w0)), add(z_tip, scale(z_sd, z_w1)), sub(z_tip, scale(z_sd, z_w1)))
+}
+
+priv fn f_dsMeadow_pickPos3(fused: bool, mut rng: gridlock.Rng, z_cp: V3, z_rad: f32) -> V3 needs { Geometry, Extra } {
+    let z_ox: f32 = (((draw(mut rng, -1.0, 1.0, fused) + draw(mut rng, -1.0, 1.0, fused)) * 0.5) * z_rad)
+    let z_oz: f32 = (((draw(mut rng, -1.0, 1.0, fused) + draw(mut rng, -1.0, 1.0, fused)) * 0.5) * z_rad)
+    return v(smaller(0.63, larger(-0.63, (z_cp.x + z_ox))), 0.0, smaller(0.63, larger(-0.63, (z_cp.z + z_oz))))
+}
+
+priv fn f_dsMeadow_atStem4(fused: bool, z_p0: V3, z_p1: V3, z_p2: V3, z_p3: V3, z_t: f32) -> V3 needs { Geometry, Extra } {
+    if (z_t < 0.42) {
+        return blend(z_p0, z_p1, (z_t / 0.42))
+    }
+    if (z_t < 0.78) {
+        return blend(z_p1, z_p2, ((z_t - 0.42) / 0.36))
+    }
+    return blend(z_p2, z_p3, ((z_t - 0.78) / 0.22))
+}
+
+priv fn model_dsMeadow(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_gcol: [i32; 9] = [7174203i32, 8160324i32, 9144648i32, 10128716i32, 10717764i32, 9270080i32, 9799256i32, 6910519i32, 9403982i32]
+    let z_gcl: [V3; 8] = [zero(); 8]
+    let z_gci: [i32; 8] = [0i32; 8]
+    for z_i in 0i32..8i32 {
+        z_gcl[z_i.to_u64()] = v(draw(mut rng, -0.54, 0.54, fused), 0.0, draw(mut rng, -0.54, 0.54, fused))
+        z_gci[z_i.to_u64()] = gridlock.rng_i(mut rng, 9i32)
+    }
+    for z_i in 0i32..160i32 {
+        let z_bx: f32 = 0.0
+        let z_bz: f32 = 0.0
+        let z_cidx: i32 = -1i32
+        if gridlock.rng_chance(mut rng, 0.72) {
+            z_cidx = gridlock.rng_i(mut rng, 8i32)
+            let z_rad: f32 = draw(mut rng, 0.1, 0.26, fused)
+            let z_ox: f32 = ((((draw(mut rng, -1.0, 1.0, fused) + draw(mut rng, -1.0, 1.0, fused)) + draw(mut rng, -1.0, 1.0, fused)) * 0.5) * z_rad)
+            let z_oz: f32 = ((((draw(mut rng, -1.0, 1.0, fused) + draw(mut rng, -1.0, 1.0, fused)) + draw(mut rng, -1.0, 1.0, fused)) * 0.5) * z_rad)
+            z_bx = (z_gcl[z_cidx.to_u64()].x + z_ox)
+            z_bz = (z_gcl[z_cidx.to_u64()].z + z_oz)
+        } else {
+            z_bx = draw(mut rng, -0.66, 0.66, fused)
+            z_bz = draw(mut rng, -0.66, 0.66, fused)
+        }
+        z_bx = smaller(0.64, larger(-0.64, z_bx))
+        z_bz = smaller(0.64, larger(-0.64, z_bz))
+        let z_u: f32 = draw(mut rng, 0.0, 1.0, fused)
+        let z_h: f32 = mad(0.33, mad(0.4, z_u, ((0.6 * z_u) * z_u), fused), 0.11, fused)
+        let z_yaw: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_lean: f32 = smaller(0.12, larger(0.012, (z_h * draw(mut rng, 0.06, 0.34, fused))))
+        let z_wob: f32 = draw(mut rng, -0.012, 0.012, fused)
+        let z_w0: f32 = draw(mut rng, 0.0055, 0.0105, fused)
+        let z_tw: f32 = draw(mut rng, -0.8, 0.8, fused)
+        let z_ci: i32 = (if (z_cidx >= 0i32) { z_gci[z_cidx.to_u64()] } else { gridlock.rng_i(mut rng, 9i32) })
+        if gridlock.rng_chance(mut rng, 0.28) {
+            z_ci = gridlock.rng_i(mut rng, 9i32)
+        }
+        m.st = finish((z_gcol[z_ci.to_u64()]).to_u32(), 11i32, draw(mut rng, 0.74, 0.92, fused), 0.0, 0.0)
+        let z_dir: V3 = v(Geometry.cos(z_yaw), 0.0, Geometry.sin(z_yaw))
+        let z_p: [V3; 4] = [zero(); 4]
+        let z_sd: [V3; 4] = [zero(); 4]
+        for z_k in 0i32..4i32 {
+            let z_s: f32 = (z_k.to_f32() / 3.0)
+            let z_y: f32 = (z_h * mad((0.33 * z_s), (1.0 - z_s), z_s, fused))
+            let z_lat: f32 = ((z_lean * z_s) * z_s)
+            let z_wb: f32 = (z_wob * Geometry.sin((z_s * 3.14159265358979f32)))
+            let z_a: f32 = mad(z_tw, z_s, z_yaw, fused)
+            let z_sa: f32 = Geometry.sin(z_a)
+            let z_ca: f32 = Geometry.cos(z_a)
+            z_p[z_k.to_u64()] = v(mad((-(z_sa)), z_wb, mad(z_dir.x, z_lat, z_bx, fused), fused), z_y, mad(z_ca, z_wb, mad(z_dir.z, z_lat, z_bz, fused), fused))
+            let z_wk: f32 = (z_w0 * mad(-0.88, z_s, 1.0, fused))
+            z_sd[z_k.to_u64()] = v(((-(z_sa)) * z_wk), 0.0, (z_ca * z_wk))
+        }
+        for z_k in 0i32..3i32 {
+            f_dsMeadow_dsq0(fused, mut m, mut out, sub(z_p[z_k.to_u64()], z_sd[z_k.to_u64()]), add(z_p[z_k.to_u64()], z_sd[z_k.to_u64()]), add(z_p[((z_k + 1i32)).to_u64()], z_sd[((z_k + 1i32)).to_u64()]), sub(z_p[((z_k + 1i32)).to_u64()], z_sd[((z_k + 1i32)).to_u64()]))
+        }
+    }
+    let z_acl: [V3; 5] = [zero(); 5]
+    let z_ycl: [V3; 5] = [zero(); 5]
+    let z_dcl: [V3; 5] = [zero(); 5]
+    for z_i in 0i32..5i32 {
+        z_acl[z_i.to_u64()] = v(draw(mut rng, -0.54, 0.54, fused), 0.0, draw(mut rng, -0.54, 0.54, fused))
+        z_ycl[z_i.to_u64()] = v(draw(mut rng, -0.54, 0.54, fused), 0.0, draw(mut rng, -0.54, 0.54, fused))
+        z_dcl[z_i.to_u64()] = v(draw(mut rng, -0.54, 0.54, fused), 0.0, draw(mut rng, -0.54, 0.54, fused))
+    }
+    let z_astCol: [i32; 6] = [8870310i32, 10252471i32, 8016543i32, 11436229i32, 9265837i32, 11635912i32]
+    let z_stemCol: [i32; 4] = [5991222i32, 7173184i32, 8156226i32, 6707514i32]
+    let z_leafCol: [i32; 6] = [6056759i32, 6975806i32, 7828547i32, 7167802i32, 5792822i32, 8288840i32]
+    let z_yumCol: [i32; 4] = [14866100i32, 14536874i32, 15261376i32, 14141598i32]
+    let z_yflCol: [i32; 4] = [15854296i32, 15656140i32, 16052193i32, 15327173i32]
+    let z_gdCol: [i32; 5] = [14132779i32, 14725691i32, 13210402i32, 14265927i32, 12684575i32]
+    for z_i in 0i32..11i32 {
+        m.xf = z_X0
+        let _eval_1: V3 = z_acl[(gridlock.rng_i(mut rng, 5i32)).to_u64()]
+        let _eval_2: f32 = draw(mut rng, 0.06, 0.2, fused)
+        let z_root: V3 = f_dsMeadow_pickPos3(fused, mut rng, _eval_1, _eval_2)
+        let z_h: f32 = draw(mut rng, 0.26, 0.39, fused)
+        let z_la: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_lr: f32 = draw(mut rng, 0.02, 0.1, fused)
+        let z_top: V3 = v(mad(Geometry.cos(z_la), z_lr, z_root.x, fused), z_h, mad(Geometry.sin(z_la), z_lr, z_root.z, fused))
+        z_top.x = smaller(0.7, larger(-0.7, z_top.x))
+        z_top.z = smaller(0.7, larger(-0.7, z_top.z))
+        let z_bow: V3 = scale(v(Geometry.cos((z_la + 1.3)), 0.0, Geometry.sin((z_la + 1.3))), draw(mut rng, 0.01, 0.032, fused))
+        let z_mid: V3 = add(add(blend(z_root, z_top, 0.55), z_bow), v(0.0, 0.012, 0.0))
+        let z_sr: f32 = draw(mut rng, 0.0028, 0.0038, fused)
+        m.st = finish((z_stemCol[(gridlock.rng_i(mut rng, 4i32)).to_u64()]).to_u32(), 11i32, draw(mut rng, 0.76, 0.9, fused), 0.0, 0.0)
+        let _pts_3: [V3; 3] = [z_root, z_mid, z_top]
+        mb_tube(mut m, mut out, _pts_3, z_sr, 5i32)
+        for z_l in 0i32..2i32 {
+            let z_t: f32 = (mad(0.38, z_l.to_f32(), 0.12, fused) + draw(mut rng, -0.04, 0.06, fused))
+            let z_ap: V3 = (if (z_t < 0.55) { blend(z_root, z_mid, (z_t / 0.55)) } else { blend(z_mid, z_top, ((z_t - 0.55) / 0.45)) })
+            let z_da: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+            let z_out: V3 = v((Geometry.cos(z_da) * 0.85), draw(mut rng, 0.18, 0.5, fused), (Geometry.sin(z_da) * 0.85))
+            m.st = finish((z_leafCol[(gridlock.rng_i(mut rng, 6i32)).to_u64()]).to_u32(), 11i32, draw(mut rng, 0.75, 0.9, fused), 0.0, 0.0)
+            f_dsMeadow_leafQ2(fused, mut m, mut out, z_ap, z_out, draw(mut rng, 0.05, 0.075, fused), draw(mut rng, 0.005, 0.007, fused), draw(mut rng, 0.0018, 0.003, fused), draw(mut rng, -0.004, 0.01, fused))
+        }
+        let z_phi: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_tau: f32 = draw(mut rng, 0.12, 0.72, fused)
+        m.xf = compose(compose(z_X0, trans(z_top), fused), gen_rot_axis_dsMeadow(v(Geometry.sin(z_phi), 0.0, (-(Geometry.cos(z_phi)))), z_tau), fused)
+        m.st = finish((z_astCol[(gridlock.rng_i(mut rng, 6i32)).to_u64()]).to_u32(), 11i32, draw(mut rng, 0.68, 0.86, fused), 0.0, 0.0)
+        for z_k in 0i32..8i32 {
+            let z_al: f32 = (((z_k.to_f32() * 6.28318530717959f32) / 8.0) + draw(mut rng, -0.09, 0.09, fused))
+            let z_rd: V3 = v(Geometry.cos(z_al), 0.0, Geometry.sin(z_al))
+            let z_sdv: V3 = v((-(Geometry.sin(z_al))), 0.0, Geometry.cos(z_al))
+            let z_r0: f32 = draw(mut rng, 0.0065, 0.0085, fused)
+            let z_r1: f32 = (z_r0 + draw(mut rng, 0.016, 0.028, fused))
+            let z_wi: f32 = draw(mut rng, 0.0016, 0.0024, fused)
+            let z_wo: f32 = draw(mut rng, 0.003, 0.0048, fused)
+            let z_cup: f32 = draw(mut rng, -0.0025, 0.005, fused)
+            let z_pin: V3 = add(scale(z_rd, z_r0), v(0.0, 0.0012, 0.0))
+            let z_pout: V3 = add(scale(z_rd, z_r1), v(0.0, z_cup, 0.0))
+            f_dsMeadow_dsq0(fused, mut m, mut out, sub(z_pin, scale(z_sdv, z_wi)), add(z_pin, scale(z_sdv, z_wi)), add(z_pout, scale(z_sdv, z_wo)), sub(z_pout, scale(z_sdv, z_wo)))
+        }
+        m.st = finish(0xD0A034u32, 11i32, draw(mut rng, 0.78, 0.9, fused), 0.0, 0.0)
+        mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), v(0.012, 0.007, 0.012), 5i32, 3i32)
+        m.xf = z_X0
+    }
+    for z_i in 0i32..11i32 {
+        m.xf = z_X0
+        let _eval_4: V3 = z_ycl[(gridlock.rng_i(mut rng, 5i32)).to_u64()]
+        let _eval_5: f32 = draw(mut rng, 0.05, 0.18, fused)
+        let z_root: V3 = f_dsMeadow_pickPos3(fused, mut rng, _eval_4, _eval_5)
+        let z_h: f32 = draw(mut rng, 0.28, 0.4, fused)
+        let z_la: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_lr: f32 = draw(mut rng, 0.015, 0.09, fused)
+        let z_top: V3 = v(mad(Geometry.cos(z_la), z_lr, z_root.x, fused), z_h, mad(Geometry.sin(z_la), z_lr, z_root.z, fused))
+        z_top.x = smaller(0.7, larger(-0.7, z_top.x))
+        z_top.z = smaller(0.7, larger(-0.7, z_top.z))
+        let z_bow: V3 = scale(v(Geometry.cos((z_la + 1.4)), 0.0, Geometry.sin((z_la + 1.4))), draw(mut rng, 0.008, 0.03, fused))
+        let z_mid: V3 = add(add(blend(z_root, z_top, 0.55), z_bow), v(0.0, 0.01, 0.0))
+        let z_sr: f32 = draw(mut rng, 0.0027, 0.0038, fused)
+        m.st = finish((z_stemCol[(gridlock.rng_i(mut rng, 4i32)).to_u64()]).to_u32(), 11i32, draw(mut rng, 0.78, 0.9, fused), 0.0, 0.0)
+        let _pts_6: [V3; 3] = [z_root, z_mid, z_top]
+        mb_tube(mut m, mut out, _pts_6, z_sr, 5i32)
+        for z_l in 0i32..2i32 {
+            let z_t: f32 = (mad(0.28, z_l.to_f32(), 0.1, fused) + draw(mut rng, -0.03, 0.05, fused))
+            let z_ap: V3 = (if (z_t < 0.55) { blend(z_root, z_mid, (z_t / 0.55)) } else { blend(z_mid, z_top, ((z_t - 0.55) / 0.45)) })
+            let z_da: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+            let z_out: V3 = v((Geometry.cos(z_da) * 0.8), draw(mut rng, 0.2, 0.55, fused), (Geometry.sin(z_da) * 0.8))
+            m.st = finish((z_leafCol[(gridlock.rng_i(mut rng, 6i32)).to_u64()]).to_u32(), 11i32, draw(mut rng, 0.78, 0.92, fused), 0.0, 0.0)
+            f_dsMeadow_leafQ2(fused, mut m, mut out, z_ap, z_out, draw(mut rng, 0.055, 0.085, fused), draw(mut rng, 0.0055, 0.0075, fused), draw(mut rng, 0.0015, 0.0025, fused), draw(mut rng, 0.004, 0.016, fused))
+        }
+        let z_hw: f32 = draw(mut rng, 0.04, 0.058, fused)
+        let z_hh: f32 = draw(mut rng, 0.013, 0.019, fused)
+        let z_bc: V3 = v(z_top.x, mad(z_hh, 0.55, z_top.y, fused), z_top.z)
+        m.st = finish((z_yumCol[(gridlock.rng_i(mut rng, 4i32)).to_u64()]).to_u32(), 11i32, draw(mut rng, 0.78, 0.92, fused), 0.0, 0.0)
+        mb_ball(mut m, mut out, z_bc, v(z_hw, z_hh, z_hw), 6i32, 3i32)
+        for z_f in 0i32..5i32 {
+            let z_fr: f32 = (draw(mut rng, 0.0, 0.62, fused) * z_hw)
+            let z_fa: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+            let z_q: f32 = (z_fr / z_hw)
+            let z_fy: f32 = mad((z_hh * Geometry.sqrt(mad((-(z_q)), z_q, 1.0, fused))), 0.88, z_bc.y, fused)
+            let z_fc: V3 = v(mad(Geometry.cos(z_fa), z_fr, z_bc.x, fused), z_fy, mad(Geometry.sin(z_fa), z_fr, z_bc.z, fused))
+            let z_ny: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+            let z_nt: f32 = draw(mut rng, 0.1, 0.8, fused)
+            let z_nrm: V3 = v((Geometry.sin(z_nt) * Geometry.cos(z_ny)), Geometry.cos(z_nt), (Geometry.sin(z_nt) * Geometry.sin(z_ny)))
+            let z_u: V3 = v((-(Geometry.sin(z_ny))), 0.0, Geometry.cos(z_ny))
+            let z_w: V3 = norm(cross(z_nrm, z_u))
+            let z_hs: f32 = draw(mut rng, 0.005, 0.008, fused)
+            m.st = finish((z_yflCol[(gridlock.rng_i(mut rng, 4i32)).to_u64()]).to_u32(), 11i32, draw(mut rng, 0.78, 0.92, fused), 0.0, 0.0)
+            f_dsMeadow_face1(fused, mut m, mut out, z_fc, scale(z_u, z_hs), scale(z_w, (z_hs * draw(mut rng, 0.8, 1.0, fused))))
+        }
+    }
+    for z_i in 0i32..9i32 {
+        m.xf = z_X0
+        let _eval_7: V3 = z_dcl[(gridlock.rng_i(mut rng, 5i32)).to_u64()]
+        let _eval_8: f32 = draw(mut rng, 0.05, 0.17, fused)
+        let z_root: V3 = f_dsMeadow_pickPos3(fused, mut rng, _eval_7, _eval_8)
+        let z_h: f32 = draw(mut rng, 0.33, 0.42, fused)
+        let z_la: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_arch: f32 = draw(mut rng, 0.055, 0.13, fused)
+        let z_da: V3 = v(Geometry.cos(z_la), 0.0, Geometry.sin(z_la))
+        let z_p0: V3 = z_root
+        let z_p1: V3 = v(mad((z_da.x * z_arch), 0.15, z_root.x, fused), (z_h * 0.42), mad((z_da.z * z_arch), 0.15, z_root.z, fused))
+        let z_p2: V3 = v(mad((z_da.x * z_arch), 0.55, z_root.x, fused), (z_h * 0.78), mad((z_da.z * z_arch), 0.55, z_root.z, fused))
+        let z_p3: V3 = v(mad(z_da.x, z_arch, z_root.x, fused), z_h, mad(z_da.z, z_arch, z_root.z, fused))
+        z_p1.x = smaller(0.71, larger(-0.71, z_p1.x))
+        z_p1.z = smaller(0.71, larger(-0.71, z_p1.z))
+        z_p2.x = smaller(0.71, larger(-0.71, z_p2.x))
+        z_p2.z = smaller(0.71, larger(-0.71, z_p2.z))
+        z_p3.x = smaller(0.73, larger(-0.73, z_p3.x))
+        z_p3.z = smaller(0.73, larger(-0.73, z_p3.z))
+        m.st = finish((z_stemCol[(gridlock.rng_i(mut rng, 4i32)).to_u64()]).to_u32(), 11i32, draw(mut rng, 0.76, 0.9, fused), 0.0, 0.0)
+        let _pts_9: [V3; 4] = [z_p0, z_p1, z_p2, z_p3]
+        mb_tube(mut m, mut out, _pts_9, draw(mut rng, 0.0032, 0.0042, fused), 5i32)
+        for z_l in 0i32..2i32 {
+            let z_t: f32 = (mad(0.3, z_l.to_f32(), 0.13, fused) + draw(mut rng, -0.03, 0.05, fused))
+            let z_ap: V3 = f_dsMeadow_atStem4(fused, z_p0, z_p1, z_p2, z_p3, z_t)
+            let z_dya: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+            let z_out: V3 = v((Geometry.cos(z_dya) * 0.82), draw(mut rng, 0.2, 0.5, fused), (Geometry.sin(z_dya) * 0.82))
+            m.st = finish((z_leafCol[(gridlock.rng_i(mut rng, 6i32)).to_u64()]).to_u32(), 11i32, draw(mut rng, 0.76, 0.9, fused), 0.0, 0.0)
+            f_dsMeadow_leafQ2(fused, mut m, mut out, z_ap, z_out, draw(mut rng, 0.055, 0.085, fused), draw(mut rng, 0.005, 0.007, fused), draw(mut rng, 0.0015, 0.0025, fused), draw(mut rng, 0.0, 0.012, fused))
+        }
+        for z_f in 0i32..9i32 {
+            let z_t: f32 = (0.55 + ((0.45 * (z_f.to_f32() + draw(mut rng, 0.0, 1.0, fused))) / 9.0))
+            let z_sp: V3 = f_dsMeadow_atStem4(fused, z_p0, z_p1, z_p2, z_p3, z_t)
+            let z_fa: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+            let z_off: f32 = draw(mut rng, 0.0, 0.002, fused)
+            let z_fc: V3 = v(mad(Geometry.cos(z_fa), z_off, z_sp.x, fused), (z_sp.y + draw(mut rng, -0.0015, 0.0015, fused)), mad(Geometry.sin(z_fa), z_off, z_sp.z, fused))
+            let z_ny: f32 = (z_fa + draw(mut rng, -0.9, 0.9, fused))
+            let z_nt: f32 = draw(mut rng, 0.55, 1.15, fused)
+            let z_nrm: V3 = v((Geometry.sin(z_nt) * Geometry.cos(z_ny)), Geometry.cos(z_nt), (Geometry.sin(z_nt) * Geometry.sin(z_ny)))
+            let z_u: V3 = v((-(Geometry.sin(z_ny))), 0.0, Geometry.cos(z_ny))
+            let z_w: V3 = norm(cross(z_nrm, z_u))
+            m.st = finish((z_gdCol[(gridlock.rng_i(mut rng, 5i32)).to_u64()]).to_u32(), 11i32, draw(mut rng, 0.72, 0.88, fused), 0.0, 0.0)
+            f_dsMeadow_face1(fused, mut m, mut out, z_fc, scale(z_u, draw(mut rng, 0.0065, 0.0105, fused)), scale(z_w, draw(mut rng, 0.004, 0.007, fused)))
+        }
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsMeadow")
+pub fn grid_placed_dsMeadow(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsMeadow(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

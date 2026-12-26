@@ -1,0 +1,187 @@
+namespace gridlock
+
+// The walk network stores full 3D tangents, including slopes. The lateral
+// axis stays horizontal. Project actual velocity, never the heading of a car.
+@derive(Copy) @repr(C) pub struct PedStreet {
+    origin: DynamicsVec, direction: DynamicsVec, junction: DynamicsVec
+    length: f32, now: f32, offset: f32, observer: f32
+    phase: i32, controlled: bool, signal: bool
+}
+@derive(Copy) @repr(C) pub struct PedCar {
+    position: DynamicsVec, velocity: DynamicsVec, lane_end: DynamicsVec
+    half: f32, phase: i32, linked: bool
+}
+priv fn ped_side(d: DynamicsVec) -> DynamicsVec {
+    DynamicsVec { x: -d.z, y: 0.0, z: d.x }
+}
+
+// RoadMap uses a 44 second cycle. Phase zero (avenues) starts at zero,
+// phase one at 26. The original offset also applies before world time zero.
+priv const PED_GREEN: i32 = 0
+priv const PED_YELLOW: i32 = 1
+priv const PED_RED: i32 = 2
+priv fn ped_light(l: PedStreet, phase: i32, time: f32) -> i32 needs { Math } {
+    if !l.signal { return PED_GREEN }
+    let clock = Math.modulo(time + l.offset, 44.0)
+    if clock < 0.0 { clock += 44.0 }
+    if phase == 1 { clock -= 26.0 }
+    if clock < 0.0 { return PED_RED }
+    let green = if phase == 0 { 22.0f32 } else { 14.0f32 }
+    if clock < green { PED_GREEN } else if clock < green + 3.0 { PED_YELLOW } else { PED_RED }
+}
+priv fn ped_walk_light(l: PedStreet, need: f32) -> bool needs { Math } {
+    ped_light(l, l.phase, l.now) == PED_RED &&
+    ped_light(l, 1 - l.phase, l.now) == PED_GREEN &&
+    ped_light(l, 1 - l.phase, l.now + need) != PED_RED
+}
+priv fn ped_clear(l: PedStreet, cars: [PedCar], need: f32) -> bool needs { Math } {
+    let right = ped_side(l.direction)
+    for i in 0u64..cars.len() {
+        let c = cars[i]
+        let delta = dyn_sub(c.position, l.origin)
+        if dyn_abs(delta.x) > 60.0 || dyn_abs(delta.z) > 60.0 || dyn_abs(delta.y) > 4.0 { continue }
+        let along = dyn_dot(delta, l.direction)
+        if along < -1.0 || along > l.length + 1.0 { continue }
+        let offset = dyn_dot(delta, right)
+        let gap = dyn_abs(offset) - c.half - 1.8
+        if gap < 0.0 && Math.sqrt(dyn_dot(c.velocity, c.velocity)) > 0.6 { return false }
+
+        // Give traffic caught in a junction ten seconds to clear it.
+        if l.controlled && c.linked && gap > -2.0 * c.half &&
+           ped_light(l, l.phase, l.now - 10.0) != PED_RED && ped_light(l, c.phase, l.now) != PED_GREEN {
+            let end = dyn_sub(c.lane_end, l.origin)
+            let reach = dyn_dot(end, l.direction)
+            if gap < 0.0 || (dyn_abs(dyn_dot(end, right)) < 5.0 && reach > 0.0 &&
+               reach < l.length && offset * dyn_dot(dyn_sub(l.junction, l.origin), right) > 0.0) {
+                return false
+            }
+        }
+        if gap < 0.0 && gap > -2.0 * c.half { continue }
+        let speed = -dyn_dot(c.velocity, right) * dyn_sign(offset)
+        if speed > 0.8 && gap / speed < need { return false }
+    }
+    true
+}
+priv fn ped_may_cross(l: PedStreet, cars: [PedCar], jay: bool) -> bool needs { Math } {
+    let duration = l.length / 1.9
+    if !l.controlled { return ped_clear(l, cars, duration * 0.8) }
+    if ped_walk_light(l, clamp(duration - 2.0, 4.0, 8.0)) && ped_clear(l, cars, 2.2) { return true }
+    jay && l.observer < 70.0 && ped_light(l, l.phase, l.now) != PED_GREEN &&
+        ped_clear(l, cars, duration + 1.5)
+}
+@export("grid_ped_crossing")
+pub fn pedestrian_crossing(l: PedStreet, cars: [PedCar], need: f32, pedestrian: bool, jay: bool) -> bool needs { Math } {
+    if pedestrian { ped_may_cross(l, cars, jay) } else { ped_clear(l, cars, need) }
+}
+
+@derive(Copy) @repr(C) pub struct PedPath {
+    origin: DynamicsVec, direction: DynamicsVec, length: f32, low: f32, high: f32, crossing: bool
+}
+@derive(Copy) @repr(C) pub struct PedFollow {
+    along: f32, ahead: f32, lateral: f32, commitment: f32
+    panic: bool, paired: bool, joined: bool, entered: bool, checked: bool, permitted: bool
+}
+@repr(C) pub struct PedGoal {
+    target: DynamicsVec, lateral: f32, commitment: f32
+    check: bool = false, change: bool = false, walking: bool = true
+}
+priv fn ped_forward(p: DynamicsVec, direction: DynamicsVec, amount: f32) -> DynamicsVec {
+    DynamicsVec { x: direction.x.fma(amount, p.x), y: direction.y.fma(amount, p.y), z: direction.z.fma(amount, p.z) }
+}
+priv fn ped_follow(mut random: Rng, s: PedFollow, path: PedPath, next: PedPath) -> PedGoal needs { Math } {
+    let a = PedGoal { target: path.origin, lateral: s.lateral, commitment: s.commitment }
+    let waiting = false
+    if s.entered {
+        // The host chooses the following link before this random draw.
+        a.lateral = clamp(a.lateral, path.low, path.high)
+        if !path.crossing && !s.panic {
+            a.lateral = dyn_damp(a.lateral, rng_range(mut random, path.low, path.high) * 0.8, 1.0, 0.7)
+        }
+    } else {
+        let entry = next.crossing && !path.crossing
+        let line = path.length - 2.6
+        if entry && !s.panic && s.along >= line && a.commitment <= 0.0 {
+            if !s.paired && !s.checked {
+                a.check = true
+                return a
+            }
+            waiting = !s.paired && !s.permitted
+            if !waiting && s.along > line { a.commitment = 3.0 }
+        }
+        let corner = s.joined && dyn_dot(next.direction, path.direction) < 0.5 && !entry
+        let turn = if corner { 1.5f32 } else { 0.8f32 }
+        if s.along > path.length - turn && !waiting {
+            a.change = true
+            return a
+        }
+        if waiting && s.along > line {
+            let end = ped_forward(path.origin, path.direction, path.length)
+            let stop = ped_forward(end, next.direction, 1.25)
+            a.target = ped_forward(stop, ped_side(next.direction), clamp(a.lateral, -1.5, 1.5))
+            a.walking = false
+            return a
+        }
+    }
+    let t = s.along + s.ahead
+    if t <= path.length || waiting {
+        let goal = ped_forward(path.origin, path.direction, minf(t, path.length))
+        a.target = ped_forward(goal, ped_side(path.direction), a.lateral)
+    } else {
+        let goal = ped_forward(next.origin, next.direction, t - path.length)
+        a.target = ped_forward(goal, ped_side(next.direction), clamp(a.lateral, next.low, next.high))
+    }
+    a
+}
+@export("grid_ped_follow")
+pub fn pedestrian_follow(mut random: Rng, s: PedFollow, path: PedPath, next: PedPath) -> PedGoal needs { Math } {
+    ped_follow(mut random, s, path, next)
+}
+
+test "ped crossing cycle yellow edge and negative offset" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let l = PedStreet { origin: p, direction: p, junction: p, length: 10.0, now: 26.0,
+                            offset: 0.0, observer: 0.0, phase: 0, controlled: true, signal: true }
+        assert ped_light(l, 0, 22.0) == PED_YELLOW && ped_light(l, 0, 25.0) == PED_RED
+        assert ped_light(l, 1, 26.0) == PED_GREEN && ped_light(l, 1, 43.0) == PED_RED
+        assert ped_walk_light(l, 8.0)
+        l.offset = -44.0
+        assert ped_walk_light(l, 8.0) && ped_light(l, 1, 40.0) == PED_YELLOW
+    }
+}
+test "ped crossing approaching versus reversing and exact arrival" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let l = PedStreet { origin: p, direction: p, junction: p, length: 12.0, now: 26.0,
+                            offset: 0.0, observer: 0.0, phase: 0, controlled: false, signal: false }
+        l.direction.x = 1.0
+        let c = PedCar { position: p, velocity: p, lane_end: p, half: 2.2, phase: 0, linked: false }
+        c.position.z = 16.0
+        c.velocity.z = -4.0
+        let cars = [c]
+        assert ped_clear(l, cars, 3.0) && !ped_clear(l, cars, 3.01)
+        cars[0].velocity.z = 14.0
+        assert ped_clear(l, cars, 10.0)
+        cars[0].position.z = -16.0
+        assert !ped_clear(l, cars, 10.0)
+    }
+}
+test "ped crossing wait line and committed crossing" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let path = PedPath { origin: p, direction: p, length: 10.0, low: -1.0, high: 1.0, crossing: false }
+        path.direction.x = 1.0
+        let next = path
+        next.crossing = true
+        let s = PedFollow { along: 9.5, ahead: 2.6, lateral: 2.0, commitment: 0.0, panic: false,
+                            paired: false, joined: true, entered: false, checked: false, permitted: false }
+        let random = rng_seed(123)
+        assert ped_follow(mut random, s, path, next).check
+        s.checked = true
+        let wait = ped_follow(mut random, s, path, next)
+        assert !wait.walking && wait.target.x == 11.25 && wait.target.z == 1.5
+        s.commitment = 0.2
+        let moving = ped_follow(mut random, s, path, next)
+        assert moving.change && moving.commitment == 0.2f32
+    }
+}

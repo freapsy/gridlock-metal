@@ -1,0 +1,154 @@
+namespace gridlock
+
+// people.h's fabric treatment. The renderer has its own separate lighting
+// palette. The skater and explicit job outfits do not use this pass.
+priv fn town_worn(c: DynamicsVec) -> DynamicsVec {
+    let light = dyn_dot(c, DynamicsVec { x: 0.21, y: 0.72, z: 0.07 })
+    let neutral = DynamicsVec { x: 1.02 * light, y: light, z: 0.95 * light }
+    let dye = DynamicsVec { x: mix(neutral.x, c.x, 0.5), y: mix(neutral.y, c.y, 0.5), z: mix(neutral.z, c.z, 0.5) }
+    if light <= 0.22 { return dye }
+    let ratio = 0.22f32 / light
+    dyn_mul(dye, (1.0f32 - ratio).fma(0.45, ratio))
+}
+
+priv fn town_cloth(mut l: PedLook) {
+    l.top = town_worn(l.top)
+    l.top2 = town_worn(l.top2)
+    l.pants = town_worn(l.pants)
+}
+
+@export("grid_ped_random")
+pub fn ped_random_look(mut g: Rng, mut l: PedLook) {
+    let draw = rng_f(mut g)
+    ped_citizen(mut g, mut l, LOOK_ANY, draw)
+    town_cloth(mut l)
+    l.hat = town_worn(l.hat)
+    l.bagC = town_worn(l.bagC)
+}
+
+// Stable indices shared with ped_cast. Each record describes a unique
+// resident. Unspecified accessories use the same defaults as Look{}.
+priv struct TownStyle {
+    body: i32, suit: i32, cut: i32
+    beard: i32 = 0, hat: i32 = 0, wear: i32 = 0, boots: i32 = 0, bag: i32 = 0
+    scale: f32, bulk: f32, belly: f32 = 0.0
+    skin: u32, hair: u32, top: u32, shirt: u32, pants: u32, shoe: u32
+    fem: bool = false, glasses: bool = false
+}
+
+priv fn town_style(id: i32) -> TownStyle {
+    if id == 0 {
+        return TownStyle { body: 0, suit: 3, cut: 9, beard: 2, boots: 2, glasses: true,
+            scale: 0.955, bulk: 0.95, skin: 0xb58666, hair: 0xb6b2aa,
+            top: 0x6a5a44, shirt: 0x8a8272, pants: 0x4a4438, shoe: 0x3a2416 }
+    }
+    if id == 1 {
+        return TownStyle { body: 5, suit: 10, cut: 2, boots: 1, bag: 4, fem: true, glasses: true,
+            scale: 0.90, bulk: 0.96, skin: 0xbd8f70, hair: 0xc4c0b8,
+            top: 0x7a5a6c, shirt: 0xb8b0a4, pants: 0x3a3c48, shoe: 0x2a2024 }
+    }
+    if id == 2 {
+        return TownStyle { body: 4, suit: 5, cut: -1, beard: 3, hat: 7, wear: WEAR_VEST, boots: 2,
+            scale: 1.05, bulk: 1.16, belly: 0.5, skin: 0x503020, hair: 0x14100e,
+            top: 0x6a6e72, shirt: 0x3a4a66, pants: 0x5a4a34, shoe: 0x8a6038 }
+    }
+    if id == 3 {
+        return TownStyle { body: 6, suit: 8, cut: 8, bag: 1, fem: true,
+            scale: 0.94, bulk: 0.92, skin: 0xaa7a56, hair: 0x5c2a18,
+            top: 0xb0a89a, shirt: 0x9a9284, pants: 0x3b4d6e, shoe: 0xd8d4ca }
+    }
+    if id == 4 {
+        return TownStyle { body: 1, suit: 0, cut: 9, beard: 1, hat: 2,
+            scale: 1.0, bulk: 1.20, belly: 1.0, skin: 0xa2714f, hair: 0x2c1c12,
+            top: 0x8c3a30, shirt: 0xb4b2ac, pants: 0x33435f, shoe: 0x26262a }
+    }
+    if id == 5 {
+        return TownStyle { body: 3, suit: 6, cut: 7, boots: 1, bag: 3,
+            scale: 1.02, bulk: 0.98, skin: 0xb08062, hair: 0x2c1c12,
+            top: 0x2b2f3a, shirt: 0xc8c4ba, pants: 0x2b2f3a, shoe: 0x1a1614 }
+    }
+    if id == 6 {
+        return TownStyle { body: 7, suit: 2, cut: 0, boots: 1, bag: 4, fem: true,
+            scale: 0.97, bulk: 1.02, skin: 0x6a4128, hair: 0x14100e,
+            top: 0x9a7a3a, shirt: 0x8a6c34, pants: 0x26282e, shoe: 0x17171a }
+    }
+    if id == 7 {
+        return TownStyle { body: 2, suit: 4, cut: 6, beard: 3,
+            scale: 1.04, bulk: 1.0, skin: 0x432a1c, hair: 0x14100e,
+            top: 0x26262b, shirt: 0x9a9ea4, pants: 0x34363c, shoe: 0xd8d4ca }
+    }
+    if id == 8 {
+        return TownStyle { body: 8, suit: 9, cut: 4, wear: WEAR_SHORTS, fem: true,
+            scale: 0.95, bulk: 0.90, skin: 0xb58666, hair: 0x8a5f2c,
+            top: 0x3f6a78, shirt: 0x3f6a78, pants: 0x26282e, shoe: 0xc8c4ba }
+    }
+    TownStyle { body: 0, suit: 5, cut: 8, hat: 4, boots: 2,
+        scale: 0.98, bulk: 1.05, belly: 0.3, skin: 0xaa7a56, hair: 0x5a4630,
+        top: 0x6a82ac, shirt: 0xa83a34, pants: 0x3b4d6e, shoe: 0x5a3a20 }
+}
+
+@export("grid_ped_town")
+pub fn ped_resident_look(mut l: PedLook, index: i32) {
+    assert index >= 0
+    let t = town_style(index % 10)
+    l.body = t.body
+    l.suit = t.suit
+    l.cut = t.cut
+    l.beard = t.beard
+    l.hatT = t.hat
+    l.wear = t.wear
+    l.shoeT = t.boots
+    l.bag = t.bag
+    l.scale = t.scale
+    l.bulk = t.bulk
+    l.belly = t.belly
+    l.fem = t.fem
+    l.glasses = t.glasses
+    l.skirt = t.suit == 10
+    l.skin = look_rgb(t.skin)
+    l.hair = look_rgb(t.hair)
+    l.top = look_rgb(t.top)
+    l.top2 = look_rgb(t.shirt)
+    l.pants = look_rgb(t.pants)
+    town_cloth(mut l)
+    l.shoe = look_rgb(t.shoe)
+    l.hat = look_rgb(if t.hat == 7 { 0xb88a14u32 } else if t.hat == 4 { 0x4c443a } else { 0x3c4450 })
+    l.bagC = look_rgb(if t.bag == 1 { 0x2c3a4cu32 } else { 0x4a3020 })
+    l.longS = t.suit != 0 && t.suit != 8 && t.suit != 9
+    l.topT = if t.suit == 6 { 4 } else if t.suit == 4 || t.suit == 5 { 2 } else { 0 }
+}
+
+@export("grid_ped_skater")
+pub fn ped_skater_look(mut l: PedLook) {
+    l.hero = true
+    l.body = 0
+    l.suit = 4
+    l.cut = 6
+    l.skin = look_rgb(0xab7f5a)
+    l.top = look_rgb(0x37332d)
+    l.top2 = look_rgb(0x55575a)
+    l.longS = true
+    l.pants = look_rgb(0x333a47)
+    l.shoe = look_rgb(0x26262b)
+    l.sole = look_rgb(0xcfcabd)
+    l.trim = look_rgb(0xc9c4b6)
+    l.hair = look_rgb(0x33291f)
+    l.topT = 2
+    l.bulk = 1.13
+    l.baggy = 1.55
+    l.beard = 2
+}
+
+test "town dye preserves black and compresses bright white" {
+    let black = town_worn(look_rgb(0))
+    assert black.x == 0.0 && black.y == 0.0 && black.z == 0.0
+    let white = town_worn(look_rgb(0xffffff))
+    assert white.x > white.y && white.y > white.z && white.y > 0.5709 && white.y < 0.5711
+}
+
+test "town runner and student stay distinct" {
+    let runner = town_style(8)
+    let student = town_style(3)
+    assert runner.wear == WEAR_SHORTS && runner.suit == 9
+    assert student.bag == 1 && student.suit == 8
+}

@@ -1,0 +1,73 @@
+namespace gridlock
+
+// Cars start at the centre of mass, two-wheelers at the position already
+// advanced by bikeStep. Both leave this pass with the final vehicle origin.
+@repr(C) pub struct CarStepMotion {
+    position: DynamicsVec, velocity: DynamicsVec, spin: DynamicsVec, shift: DynamicsVec
+    rotation: TrafficQuaternion
+    front_x: f32, front_z: f32, cg_y: f32, car: bool, deep: bool
+}
+
+priv fn step_orientation(axis: DynamicsVec, angle: f32) -> TrafficQuaternion needs { FpsTrig } {
+    let pair = FpsTrig.pair(angle*0.5)
+    TrafficQuaternion {x:axis.x*pair.s,y:axis.y*pair.s,z:axis.z*pair.s,w:pair.c}
+}
+
+priv fn step_motion(mut m: CarStepMotion, dt: f32) needs { Math, FpsTrig } {
+    let up = DynamicsVec {x:0.0,y:1.0,z:0.0}
+    // Negated comparisons also catch NaN. Only this recovery path discards
+    // an invalid separation, and the original heading survives the reset.
+    if !(dyn_dot(m.velocity,m.velocity) < 20000.0) || !(dyn_dot(m.spin,m.spin) < 10000.0) {
+        let zero = DynamicsVec {x:0.0,y:0.0,z:0.0}
+        m.velocity = zero
+        m.spin = zero
+        m.rotation = step_orientation(up,Math.atan2(-m.front_z,m.front_x))
+        if !(dyn_dot(dyn_add(m.velocity,m.shift),m.shift) < 10000.0) { m.shift = zero }
+    }
+
+    let distance = contact_length(m.shift)
+    if distance > 0.14 && !m.deep { m.shift = dyn_mul(m.shift,0.14/distance) }
+    if !m.car {
+        m.position = dyn_add(m.position,m.shift)
+        return
+    }
+
+    let speed = contact_length(m.spin)
+    if speed > 9.0 {
+        m.spin = dyn_mul(m.spin,9.0/speed)
+        speed = 9.0
+    }
+    if speed > 0.00001 {
+        let turn = step_orientation(dyn_mul(m.spin,1.0/speed),speed*dt)
+        m.rotation = sync_normalize(sync_compose(turn,m.rotation))
+    }
+    let centre = dyn_add(pose_offset(m.position,m.velocity,dt),m.shift)
+    m.position = dyn_sub(centre,dyn_mul(skate_rotate(m.rotation,up),m.cg_y))
+}
+
+// All contact impulses have already been applied. The host commits each
+// row in order, queries the ground at the new origin and dispatches effects.
+@export("grid_car_integrate")
+pub fn car_integrate(mut active: [CarStepMotion], dt: f32) needs { Math, FpsTrig } {
+    for i in 0u64..active.len() { step_motion(mut active[i],dt) }
+}
+
+test "two wheelers receive only the separation and deep overlaps keep their full step" {
+    provide { Math, FpsTrig } {
+        let zero = DynamicsVec {x:0.0,y:0.0,z:0.0}
+        let x = DynamicsVec {x:1.0,y:0.0,z:0.0}
+        let m = CarStepMotion {
+            position:zero,velocity:x,spin:zero,shift:x,
+            rotation:TrafficQuaternion {x:0.0,y:0.0,z:0.0,w:1.0},
+            front_x:1.0,front_z:0.0,cg_y:0.5,car:false,deep:false
+        }
+        step_motion(mut m,0.125)
+        assert m.position.x == 0.14 && m.position.y == 0.0
+        m.position = zero
+        m.shift = x
+        m.car = true
+        m.deep = true
+        step_motion(mut m,0.125)
+        assert m.position.x == 1.125 && m.position.y == -0.5
+    }
+}

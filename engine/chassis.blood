@@ -1,0 +1,202 @@
+namespace gridlock
+
+// Additional state for the phase immediately following the four contacts.
+// Use the warmed debris RNG. The FX subsystem has a separate generator.
+@repr(C) pub struct ChassisState {
+    random: Rng
+    health: f32
+    hit_time: f32
+    hit_speed: f32
+    skid_timer: f32
+    exhaust: f32
+    pop_until: f32
+    pop_next: f32
+    previous_pedal: f32
+    loose: u32
+    lights: i32
+}
+@repr(C) pub struct ChassisTick {
+    centre: DynamicsVec
+    hero: DynamicsVec
+    slam: f32
+    slide: f32
+    time: f32
+    rpm: f32
+    red: f32
+    pedal: f32
+    half_x: f32
+    half_z: f32
+    roof_centre: f32
+    ridge: f32
+    surface: i32
+    season: i32
+    signals: i32
+    broken: u32
+    running: bool
+    quick: bool
+    dual: bool
+    shifted: bool
+    player: bool
+}
+@derive(Copy) @repr(C) pub struct ChassisPop {
+    side: f32
+    power: f32
+    second: f32
+}
+// Commands are zero-initialized by the adapter. Positive values select an
+// emission. Keep both pop slots: upshift and lift-off may coincide.
+@repr(C) pub struct ChassisEffects {
+    depth: f32
+    crash_volume: f32
+    splash: f32
+    wake: bool
+    foam: DynamicsVec
+    foam_radius: f32
+    foam_power: f32
+    skid_volume: f32
+    skid_pitch: f32
+    exhaust: f32
+    outlet: DynamicsVec
+    shift: ChassisPop
+    backfire_volume: f32
+    backfire_pitch: f32
+    overrun: ChassisPop
+    leaf: DynamicsVec
+    leaf_velocity: DynamicsVec
+    leaf_life: f32
+    leaf_colour: i32
+}
+
+priv fn chassis_landing(mut s: ChassisState, t: ChassisTick, mut e: ChassisEffects) {
+    if t.slam <= 6.3 || s.hit_time <= 0.15 { return }
+    let excess = t.slam - 6.0
+    e.depth = clamp(excess * 0.022, 0.0, 0.20)
+    s.health = maxf(0.0, (excess * excess).fma(-0.0022, s.health))
+    e.crash_volume = clamp(t.slam * 0.035, 0.2, 0.55)
+    if t.slam > 7.5 {
+        for mask in [1u32, 2u32] {
+            if (t.broken & mask) == 0 && rng_chance(mut s.random, (t.slam - 7.0) * 0.14) {
+                s.loose |= mask
+            }
+        }
+    }
+    s.hit_time = 0.0
+    s.hit_speed = t.slam * 0.6
+}
+priv fn chassis_water(mut s: ChassisState, t: ChassisTick, b: DynamicsBody, f: DynamicsFrame,
+                      mut e: ChassisEffects) needs { Math } {
+    if !b.submerged { return }
+    if b.splash {
+        let speed = Math.sqrt(dyn_dot(b.entry, b.entry))
+        e.splash = clamp(speed.fma(0.10, dyn_abs(b.entry.y) * 0.16), 0.6, 3.0)
+    }
+    let top = DynamicsVec { x: t.centre.x, y: f.water, z: t.centre.z }
+    if f.height > f.water - 0.8 {
+        let flat = DynamicsVec { x: b.v.x, y: 0.0, z: b.v.z }
+        if Math.sqrt(dyn_dot(flat, flat)) > 1.5 && rng_chance(mut s.random, 0.3) {
+            e.wake = true
+        } else if rng_chance(mut s.random, 0.05) {
+            e.foam = dyn_add(dyn_add(top, dyn_mul(f.nose, rng_range(mut s.random, -2.0, 2.0))), f.right)
+            e.foam_radius = 0.4
+            e.foam_power = 0.3
+        }
+    } else if b.wet < 22.0 && rng_chance(mut s.random, 0.07) {
+        let x = rng_range(mut s.random, -1.0, 1.0)
+        let z = rng_range(mut s.random, -1.0, 1.0)
+        e.foam = dyn_add(top, DynamicsVec { x: x, y: 0.0, z: z })
+        e.foam_radius = rng_range(mut s.random, 0.12, 0.4)
+        e.foam_power = 0.5
+    }
+}
+
+// Komorebi (MIT, world/fx/exhaust.js). A dual outlet first chooses a side,
+// then optionally emits a weaker pulse on the other side.
+priv fn chassis_pop(mut random: Rng, dual: bool, power: f32) -> ChassisPop {
+    let side = if dual && !rng_chance(mut random, 0.5) { -1.0f32 } else { 1.0f32 }
+    let second = if dual && rng_chance(mut random, 0.55) { power * 0.68 } else { 0.0 }
+    ChassisPop { side: side, power: power, second: second }
+}
+priv fn chassis_motor(mut s: ChassisState, t: ChassisTick, f: DynamicsFrame,
+                      distance: f32, dt: f32, mut e: ChassisEffects) needs { Math } {
+    let speed = dyn_abs(f.forward)
+    if speed > 1.0 || t.pedal > 0.1 {
+        s.exhaust = dt.fma(if t.pedal > 0.5 { 14.0 } else { 7.0 }, s.exhaust)
+    }
+    if t.running && s.exhaust > 1.0 && distance < 45.0 && speed < 12.0 {
+        s.exhaust = 0.0
+        e.exhaust = t.pedal.fma(0.5, 0.3)
+        e.outlet = DynamicsVec { x: -t.half_x - 0.05, y: t.roof_centre - f.half_y + 0.16, z: t.half_z * 0.55 }
+    }
+    if !t.running || !t.quick || distance >= 65.0 {
+        s.previous_pedal = t.pedal
+        return
+    }
+    let hot = dyn_sat(t.red.fma(-0.58, t.rpm) / (t.red * 0.38))
+    if s.previous_pedal > 0.45 && t.pedal < 0.08 && hot > 0.05 {
+        s.pop_until = (0.55 * hot).fma(rng_range(mut s.random, 0.3, 1.0), t.time + 0.22)
+    }
+    if t.shifted && hot > 0.22 && rng_chance(mut s.random, 0.8) {
+        e.shift = chassis_pop(mut s.random, t.dual, hot.fma(0.55, 0.55))
+        if t.player {
+            e.backfire_volume = hot.fma(0.16, 0.22)
+            e.backfire_pitch = rng_range(mut s.random, 0.95, 1.18)
+        }
+    }
+    if t.time < s.pop_until && t.time > s.pop_next && t.pedal < 0.12 {
+        let power = (0.62 * hot).fma(rng_range(mut s.random, 0.4, 1.0), 0.38)
+        e.overrun = chassis_pop(mut s.random, t.dual, power)
+        let delay = 0.14 * rng_f(mut s.random)
+        s.pop_next = delay.fma(rng_f(mut s.random), t.time + 0.045)
+    }
+    s.previous_pedal = if t.pedal > s.previous_pedal { t.pedal }
+                       else { dyn_damp(s.previous_pedal, t.pedal, 12.0, dt) }
+}
+priv fn chassis_leaves(mut random: Rng, t: ChassisTick, f: DynamicsFrame,
+                       distance: f32, dt: f32, mut e: ChassisEffects) {
+    let speed = dyn_abs(f.forward)
+    if f.contact < 2 || speed <= 6.5 || distance >= 55.0 || t.season == 2 { return }
+    let leafy = t.surface == 5 || t.surface == 6 || t.centre.z < t.ridge + 40.0 ||
+                (dyn_abs(t.centre.x) < 120.0 && dyn_abs(t.centre.z) < 120.0)
+    let rate = if t.surface == 0 { 1.8f32 } else { 7.5f32 }
+    if !leafy || !rng_chance(mut random, dyn_sat((speed - 6.0) / 18.0) * rate * dt) { return }
+    let side = if rng_chance(mut random, 0.5) { 1.0f32 } else { -1.0f32 }
+    let x = -t.half_x - rng_range(mut random, 0.15, 0.75)
+    let z = side * rng_range(mut random, t.half_z * 0.35, t.half_z * 1.05)
+    e.leaf = DynamicsVec { x: x, y: 0.08, z: z }
+    let lift = speed.fma(0.15, rng_range(mut random, 0.5, 1.3))
+    e.leaf_velocity = dyn_add(dyn_add(dyn_mul(f.nose, f.forward * 0.32), dyn_mul(f.up, lift)),
+                              dyn_mul(f.right, side * speed * 0.08))
+    e.leaf_life = rng_range(mut random, 2.4, 4.4)
+    e.leaf_colour = rng_i(mut random, 4)
+}
+
+@export("grid_chassis_step")
+pub fn chassis_step(mut b: DynamicsBody, f: DynamicsFrame, mut s: ChassisState,
+                    t: ChassisTick, mut e: ChassisEffects, dt: f32) needs { Math } {
+    chassis_landing(mut s, t, mut e)
+    dynamics_body(mut b, f, dt)
+    chassis_water(mut s, t, b, f, mut e)
+    if s.skid_timer <= 0.0 && t.slide > 0.30 {
+        e.skid_volume = t.slide.fma(0.35, 0.20)
+        e.skid_pitch = rng_range(mut s.random, 0.92, 1.08) * (if f.mass > 4000.0 { 0.75 } else { 1.0 })
+        s.skid_timer = 0.24
+    }
+    let delta = dyn_sub(t.centre, t.hero)
+    let distance = Math.sqrt(dyn_dot(delta, delta))
+    chassis_motor(mut s, t, f, distance, dt, mut e)
+    chassis_leaves(mut s.random, t, f, distance, dt, mut e)
+    // Keep indicators, siren, taxi and any unrelated flags.
+    s.lights = (s.lights & ~211) | t.signals
+}
+
+test "single outlet emits once without consuming random state" {
+    let r = rng_seed(77)
+    let old = r.s
+    let pop = chassis_pop(mut r, false, 0.75)
+    assert r.s == old && pop.side == 1.0 && pop.power == 0.75 && pop.second == 0.0
+    let both = chassis_pop(mut r, true, 1.0)
+    let control = Rng { s: old }
+    rng_next(mut control)
+    rng_next(mut control)
+    assert r.s == control.s && (both.second == 0.0 || both.second == 0.68)
+}

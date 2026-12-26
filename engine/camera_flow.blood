@@ -1,0 +1,396 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct CamVector { x: f32, y: f32, z: f32 }
+priv fn cam_vec(x: f32, y: f32, z: f32) -> CamVector { CamVector { x, y, z } }
+priv fn cam_dot(a: CamVector, b: CamVector) -> f32 {
+    a.z.fma(b.z, a.x.fma(b.x, a.y * b.y))
+}
+
+// ModeCam uses world coordinates in metres, headings in radians and timers in seconds.
+// Keep the previous displayed pose separate from the previous raw camera position.
+@repr(C) pub struct CamOrbit {
+    yaw: f32, pitch: f32, free_time: f32, clock: f32, over: f32, seen: f32
+    dist: f32, fov: f32, lift: f32, blend: f32, old_fov: f32
+    pivot: CamVector, rel_eye: CamVector, rel_at: CamVector, old_eye: CamVector, old_at: CamVector
+    previous: i32, ready: bool
+}
+@repr(C) pub struct CamScene {
+    origin: CamVector, eye: CamVector, fov: f32, now: f32, heading: f32, mode: i32
+}
+@repr(C) pub struct CamRide {
+    seat: f32, reverse: f32, back: f32, push: f32, spin: f32, heading: f32, roll: f32
+    velocity: CamVector, knock: CamVector, kick: CamVector
+}
+@repr(C) pub struct CamTrack {
+    velocity: CamVector, forward: CamVector, target: CamVector
+    speed: f32, half_length: f32, half_width: f32, up: f32, lean: f32, driver: f32, turn: f32
+    vehicle: bool, bike: bool, foot: bool, swim: bool, ragdoll: bool, entering: bool
+    ended: bool, busted: bool, aim: bool, armed: bool, locked: bool, rear: bool
+}
+@repr(C) pub struct CamGoal {
+    range: f32, side: f32, roll: f32, yaw: f32, fov: f32, saturation: f32
+    hood: bool, cockpit: bool, shoulder: bool
+}
+
+priv fn cam_add(a: CamVector, b: CamVector) -> CamVector { cam_vec(a.x + b.x, a.y + b.y, a.z + b.z) }
+priv fn cam_sub(a: CamVector, b: CamVector) -> CamVector { cam_vec(a.x - b.x, a.y - b.y, a.z - b.z) }
+priv fn cam_scale(a: CamVector, k: f32) -> CamVector { cam_vec(a.x * k, a.y * k, a.z * k) }
+priv fn cam_length(v: CamVector) -> f32 needs { Math } { Math.sqrt(cam_dot(v, v)) }
+priv fn cam_angle(a: f32, b: f32, t: f32) -> f32 needs { Math } { wrap_angle(b - a).fma(t, a) }
+
+priv fn cam_anchor(mut s: CamOrbit, c: CamScene, mut ride: CamRide, u: CamTrack, dt: f32) needs { Math } {
+    s.clock += dt
+    s.free_time -= dt
+    s.over = if u.ended { s.over + dt } else { 0.0 }
+    let kind = if u.vehicle { 1 + c.mode } else if u.entering { 0i32 } else { 10 + c.mode }
+    if u.ended { kind += 100 }
+    let gap = c.now - s.seen
+    s.seen = c.now
+    let offset = cam_sub(c.eye, c.origin)
+    let distance = cam_length(offset)
+    if !s.ready || cam_length(cam_sub(c.origin, s.pivot)) > (u.speed * dt).fma(2.0, 8.0) {
+        s.pivot = c.origin
+        s.ready = true
+        if gap < 0.2 || distance > 14.0 {
+            s.blend = 1.0
+            s.yaw = c.heading
+            s.pitch = 0.15
+            s.lift = 0.0
+            s.dist = 3.5
+        } else {
+            s.blend = 0.0
+            s.rel_eye = offset
+            s.rel_at = cam_vec(0.0, 0.0, 0.0)
+            s.old_fov = c.fov
+        }
+        s.previous = kind
+    }
+    if gap > 0.2 && s.blend >= 1.0 && distance < 14.0 {
+        s.pivot = c.origin
+        s.blend = 0.0
+        s.rel_eye = offset
+        s.rel_at = cam_vec(0.0, 0.0, 0.0)
+        s.old_fov = c.fov
+        s.previous = kind
+    }
+    if kind != s.previous {
+        s.blend = 0.0
+        s.rel_eye = cam_sub(s.old_eye, s.pivot)
+        s.rel_at = cam_sub(s.old_at, s.pivot)
+        s.old_fov = s.fov
+        s.previous = kind
+        ride.velocity = u.velocity
+    }
+    let fall = 2.0f32 * maxf(0.0, -u.velocity.y - 6.0)
+    let lateral: f32 = if u.vehicle { 34.0 } else { 20.0 }
+    let vertical: f32 = if u.vehicle { 13.0 } else { 11.0 }
+    s.pivot = cam_vec(head_damp(s.pivot.x, c.origin.x, lateral, dt),
+                      head_damp(s.pivot.y, c.origin.y, vertical + fall, dt),
+                      head_damp(s.pivot.z, c.origin.z, lateral, dt))
+}
+
+// Exact damped spring, excluding teleports and paused frames.
+priv fn cam_sway(mut r: CamRide, velocity: CamVector, forward: CamVector, dt: f32) needs { Math } {
+    if dt < 0.0001 { return }
+    let dv = cam_sub(velocity, r.velocity)
+    r.velocity = velocity
+    r.push = head_damp(r.push, clamp(cam_dot(dv, forward) / dt * 0.036, -0.30, 0.36), 4.5, dt)
+    let jolt = cam_length(dv)
+    if jolt > 2.5 && jolt < 60.0 {
+        r.kick = cam_sub(r.kick, cam_scale(dv, minf(jolt * 0.30, 5.5) / jolt))
+    }
+    let decay = Math.exp(-15.0 * dt)
+    let b = cam_add(r.kick, cam_scale(r.knock, 15.0))
+    r.knock = cam_scale(cam_add(r.knock, cam_scale(b, dt)), decay)
+    r.kick = cam_scale(cam_sub(r.kick, cam_scale(b, 15.0 * dt)), decay)
+}
+
+priv fn cam_drift(slip: f32) -> f32 {
+    slip * time_mix(0.60, 0.80, smooth(0.35, 0.9, magnitude32(slip)))
+}
+
+@export("grid_cam_drift")
+pub fn abi_cam_drift(slip: f32) -> f32 { cam_drift(slip) }
+
+@export("grid_cam_sway")
+pub fn abi_cam_sway(mut r: CamRide, velocity: CamVector, forward: CamVector, dt: f32) needs { Math } {
+    cam_sway(mut r, velocity, forward, dt)
+}
+
+priv fn cam_drive(mut s: CamOrbit, c: CamScene, mut r: CamRide, u: CamTrack, mut g: CamGoal, dt: f32) needs { Math } {
+    r.seat += dt
+    if u.aim && !u.bike { s.free_time = 0.5 }
+    if r.seat < 4.0 && s.free_time < 0.0 && u.speed <= 1.2 && !u.ended {
+        let turn = clamp(wrap_angle(c.heading - s.yaw) * (1.0 - Math.exp(-2.6 * dt)), -2.4 * dt, 2.4 * dt)
+        s.yaw = wrap_angle(turn.fma(smooth(0.0, 0.5, r.seat), s.yaw))
+    }
+    let fw = cam_dot(u.velocity, u.forward)
+    r.spin = head_damp(r.spin, magnitude32(wrap_angle(c.heading - r.heading)) / maxf(dt, 0.001), 6.0, dt)
+    r.heading = c.heading
+    let tumble = u.up < 0.55 || r.spin > 3.2
+    if fw < -2.2 && !tumble { r.reverse += dt }
+    else if fw > 0.5 || u.speed < 0.3 { r.reverse = 0.0 }
+    let reversing = r.reverse > 0.8
+    r.back = head_damp(r.back, if reversing { 1.0 } else { 0.0 }, 5.0, dt)
+    let threshold: f32 = if tumble { 4.0 } else { 1.2 }
+    if s.free_time < 0.0 && u.speed > threshold && !u.ended {
+        // Komorebi drift flank framing (MIT, game/camera.js).
+        let travel = Math.atan2(u.velocity.z, u.velocity.x)
+        let slip = clamp(wrap_angle(travel - c.heading), -1.0, 1.0)
+        let share = cam_drift(slip)
+        let desired = if reversing { c.heading + PI } else if tumble { travel }
+                      else { wrap_angle(share.fma(clamp(u.speed / 14.0, 0.0, 1.0), c.heading)) }
+        let rate = if tumble { 1.8f32 } else { 2.6f32 + minf(4.2, u.speed * 0.12) }
+        let q = 3.2f32 * dt
+        s.yaw = wrap_angle(s.yaw + clamp(wrap_angle(desired - s.yaw) * (1.0 - Math.exp(-rate * dt)), -q, q))
+        s.pitch = head_damp(s.pitch, if u.bike { 0.15 } else { u.half_length.fma(0.012, 0.13) }, 2.0, dt)
+    }
+    g.range = if u.bike { 3.3 } else { u.half_length.fma(1.25, 3.0) }
+    if c.mode == 1 { g.range *= 1.65 }
+    if u.half_length > 3.5 { g.range = (u.half_length - 3.5).fma(0.6, g.range) }
+    let speed = smooth(8.0, 48.0, u.speed)
+    g.fov = speed.fma(0.30, 1.02)
+    g.range *= speed.fma(-0.10, 1.0)
+    cam_sway(mut r, u.velocity, u.forward, dt)
+    g.range += r.push
+    if u.bike { g.roll = u.lean * 0.38 }
+    else {
+        let slide = cam_dot(u.velocity, cam_vec(-u.forward.z, 0.0, u.forward.x))
+        g.side = clamp(slide * 0.045, -0.5, 0.5)
+        g.roll = clamp(slide * -0.006, -0.05, 0.05)
+    }
+    g.yaw = s.yaw
+    if u.rear { g.yaw = if reversing { c.heading } else { c.heading + PI } }
+    g.hood = c.mode == 2 && !u.ended
+    g.cockpit = c.mode == 3 && !u.ended
+    if !u.bike && u.aim && !g.cockpit {
+        g.hood = false
+        g.range = u.half_length + 1.65
+        g.fov = 0.78
+        g.side = u.driver * (u.half_width + 0.54) * Math.cos(g.yaw - c.heading)
+    }
+}
+
+priv fn cam_walk(mut s: CamOrbit, c: CamScene, mut r: CamRide, u: CamTrack, mut g: CamGoal, dt: f32) needs { Math } {
+    r.seat = 0.0
+    r.back = 0.0
+    r.reverse = 0.0
+    r.push = 0.0
+    r.knock = cam_vec(0.0, 0.0, 0.0)
+    r.kick = r.knock
+    g.range = if c.mode == 1 { 5.4 } else if c.mode == 2 { 2.3 } else { 3.5 }
+    g.side = if c.mode == 1 { 0.1 } else { 0.32 }
+    if u.speed > 5.0 && u.foot { g.range += 0.35; g.fov = 1.12 }
+    if u.swim {
+        g.range += 0.6
+        if s.free_time < 0.0 && !u.ended { s.pitch = head_damp(s.pitch, 0.30, 1.5, dt) }
+    }
+    if u.ragdoll { g.range = maxf(g.range, 4.2); g.side = 0.0 }
+    if u.entering { g.range = 4.6; g.side = 0.0 }
+    if u.aim && u.foot {
+        g.range = if u.armed { 1.9 } else { 2.9 }
+        g.side = 0.52
+        g.fov = if u.armed { 0.88 } else { 1.0 }
+        s.yaw = wrap_angle((u.turn * 2.0).fma(dt, s.yaw))
+        if u.locked {
+            let d = cam_sub(u.target, s.pivot)
+            s.yaw = cam_angle(s.yaw, Math.atan2(d.z, d.x) - 0.10, 1.0 - Math.exp(-7.0 * dt))
+            let h = cam_length(cam_vec(d.x, 0.0, d.z))
+            s.pitch = head_damp(s.pitch, clamp(0.10 - d.y / maxf(1.0, h), -0.5, 0.7), 6.0, dt)
+            s.free_time = -1.0
+        }
+    } else {
+        if s.free_time < 0.0 && !u.ended && u.speed > 0.5 && !u.ragdoll {
+            let d = wrap_angle(Math.atan2(u.velocity.z, u.velocity.x) - s.yaw)
+            let turn = Math.sin(d) * smooth(-0.97, -0.3, Math.cos(d)) * 1.45 * clamp(u.speed / 3.5, 0.0, 1.0)
+            s.yaw = wrap_angle(turn.fma(dt, s.yaw))
+            s.pitch = head_damp(s.pitch, 0.15, 0.8, dt)
+        }
+        g.shoulder = g.side > 0.2
+    }
+    g.yaw = if u.rear { c.heading + PI } else { s.yaw }
+}
+
+@export("grid_cam_track")
+pub fn cam_track(mut s: CamOrbit, c: CamScene, mut r: CamRide, u: CamTrack, dt: f32) -> CamGoal needs { Math } {
+    cam_anchor(mut s, c, mut r, u, dt)
+    let g = CamGoal { range: 0.0, side: 0.0, roll: 0.0, yaw: s.yaw, fov: 1.05, saturation: 1.04,
+                      hood: false, cockpit: false, shoulder: false }
+    if u.vehicle { cam_drive(mut s, c, mut r, u, mut g, dt) }
+    else { cam_walk(mut s, c, mut r, u, mut g, dt) }
+    if u.ended {
+        s.yaw = wrap_angle(dt.fma(0.22, s.yaw))
+        s.pitch = head_damp(s.pitch, if u.busted { 0.22 } else { 0.62 }, 0.9, dt)
+        let base = if u.vehicle { u.half_length.fma(1.6, 5.0) } else if u.busted { 3.4f32 } else { 3.6f32 }
+        g.range = s.over.fma(0.45, base)
+        g.side = 0.0
+        g.fov = 0.95
+        g.yaw = s.yaw
+        g.saturation = time_mix(1.04, 0.12, smooth(0.1, 1.6, s.over))
+        g.shoulder = false
+    }
+    if g.cockpit {
+        g.fov = if !u.bike && u.aim { 0.92 } else { smooth(12.0, 48.0, u.speed).fma(0.10, 1.12) }
+    }
+    s.fov = head_damp(s.fov, g.fov, 6.0, dt)
+    r.roll = head_damp(r.roll, g.roll, 5.0, dt)
+    g
+}
+
+@repr(C) pub struct CamOptics {
+    velocity: CamVector, base: f32, power: f32
+    body: bool, optic: bool, smg: bool, launcher: bool, unarmed: bool
+}
+@repr(C) pub struct CamHead {
+    eye: CamVector, right: CamVector, roll: f32, lens: f32, held: f32, reset: bool
+}
+
+// Consume the same head and bank springs as the standalone FPS bindings.
+// Only the view bobs. The aim ray still comes from the weapon.
+@export("grid_cam_first")
+pub fn cam_first(mut s: CamOrbit, c: CamScene, mut h: HeadMotion, m: HeadInput,
+                 mut bank: ViewBank, lens: CamOptics, dt: f32) -> CamHead needs { Math } {
+    s.clock += dt
+    let gap = c.now - s.seen
+    let reset = s.previous != 200 || gap > 0.2
+    if reset {
+        if gap > 0.2 {
+            s.rel_eye = cam_sub(c.eye, c.origin)
+            s.rel_at = cam_add(s.rel_eye, cam_scale(cam_vec(Math.cos(s.yaw), 0.0, Math.sin(s.yaw)), 3.0))
+            s.old_fov = c.fov
+        } else {
+            s.rel_eye = cam_sub(s.old_eye, c.origin)
+            s.rel_at = cam_sub(s.old_at, c.origin)
+            s.old_fov = s.fov
+        }
+        s.blend = if s.ready && cam_length(s.rel_eye) < 9.0 { 0.0 } else { 1.0 }
+        s.previous = 200
+        h.floor_y = c.origin.y
+        h.high = 1.62
+        h.dip = 0.0
+        h.dip_rate = 0.0
+        h.fall_speed = 0.0
+        h.pitch = clamp(h.pitch, -0.35, 0.35)
+        s.lift = 0.0
+        s.ready = true
+    }
+    s.seen = c.now
+    s.free_time = 1.6
+    s.over = 0.0
+    s.pivot = cam_add(c.origin, cam_vec(0.0, 1.52, 0.0))
+    let bob = head_step(mut h, m, dt)
+    s.pitch = h.pitch
+    let right = cam_vec(-Math.sin(s.yaw), 0.0, Math.cos(s.yaw))
+    let ads = smooth(0.0, 1.0, m.aim)
+    let chest = if lens.body { 1.0f32 - ads } else { 0.0f32 }
+    let stride = Math.sin(h.stride)
+    let vertical = chest.fma(-0.145, h.floor_y + h.high + h.dip)
+    vertical = (0.011f32 * bob).fma(Math.sin(h.stride * 2.0), vertical)
+    if m.bob {
+        // Deeper breaths after sprinting (Claude-of-Duty, player/camera.js, MIT).
+        let freq = h.winded.fma(1.5, 1.7)
+        let breath = Math.sin(c.now * freq).fma(0.7, 0.3 * Math.sin(c.now.fma(2.9, 1.7)))
+        vertical += 0.0035 * h.winded.fma(1.6, 1.0) * m.aim.fma(-0.7, 1.0) * breath
+    }
+    let eye = cam_add(cam_vec(c.origin.x, vertical, c.origin.z), cam_scale(right, 0.009 * bob * stride))
+    let target: f32 = if lens.optic {
+        let power = if lens.launcher { 2.7f32 } else { lens.power }
+        2.0 * Math.atan(Math.tan(lens.base * 0.5) / power)
+    } else if lens.smg { lens.base * 0.70 } else { lens.base * 0.78 }
+    let base = if lens.body { lens.base + 0.255 } else { lens.base }
+    let zoom = time_mix(base, target, ads)
+    s.fov = head_damp(s.fov, if m.sprint { zoom * 1.06 } else { zoom }, 12.0, dt)
+    let roll = 0.0035f32 * bob * stride
+    if m.bob {
+        let side = clamp(cam_dot(lens.velocity, right) / 5.0, -1.0, 1.0)
+        if lens.body {
+            view_bank(mut bank, side.fma(-0.042, 0.008 * bob * stride), dt)
+            roll = bank.angle.fma(chest, roll)
+        } else {
+            view_bank(mut bank, -0.014 * side * m.aim.fma(-0.8, 1.0), dt)
+            roll += bank.angle
+        }
+    } else {
+        bank.angle = 0.0
+        bank.rate = 0.0
+    }
+    let body: f32 = if !lens.body { 0.0 } else if lens.optic { chest } else { chest.fma(0.72, 0.28) }
+    let held = if lens.unarmed { 0.0f32 } else { smooth(0.4, 1.0, m.aim) }
+    CamHead { eye, right, roll, lens: body, held, reset }
+}
+
+priv fn cam_unit(v: CamVector) -> CamVector needs { Math } {
+    let n = cam_length(v)
+    if n > 0.00000001 { cam_scale(v, 1.0 / n) } else { cam_vec(0.0, 1.0, 0.0) }
+}
+priv fn cam_mix(a: CamVector, b: CamVector, t: f32) -> CamVector {
+    cam_add(a, cam_scale(cam_sub(b, a), t))
+}
+@repr(C) pub struct CamPicture { eye: CamVector, at: CamVector, fov: f32, roll: f32 }
+
+// A cockpit snaps directly to the seat. The first-person blend interpolates
+// normalized directions so a distant previous target cannot pull the aim around.
+@export("grid_cam_blend")
+pub fn cam_blend(mut s: CamOrbit, mut p: CamPicture, origin: CamVector,
+                 cockpit: bool, craft: bool, dt: f32) -> bool needs { Math } {
+    if cockpit { s.blend = 1.0 }
+    if s.blend >= 1.0 { return false }
+    let first = s.previous == 200
+    let duration: f32 = if first { 0.30 } else if craft { 0.7 } else { 0.55 }
+    s.blend = minf(1.0, s.blend + dt / duration)
+    let w = smooth(0.0, 1.0, s.blend)
+    let eye = cam_add(origin, s.rel_eye)
+    let at = cam_add(origin, s.rel_at)
+    let current = cam_sub(p.at, p.eye)
+    p.eye = cam_mix(eye, p.eye, w)
+    if first {
+        let far = cam_unit(cam_sub(at, eye))
+        p.at = cam_add(p.eye, cam_unit(cam_mix(far, current, w)))
+    } else { p.at = cam_mix(at, p.at, w) }
+    p.fov = time_mix(s.old_fov, s.fov, w)
+    true
+}
+
+@repr(C) pub struct CamCabin {
+    inertia: CamVector, yaw: f32, pitch: f32, roll: f32
+}
+
+@export("grid_cam_cabin")
+pub fn cam_cabin(mut s: CamOrbit, c: CamScene, u: CamTrack, push: f32, lateral: f32,
+                 steer: f32, down: f32, dt: f32) -> CamCabin needs { Math } {
+    let inertia = cam_vec(-clamp(push * 0.065, -0.045, 0.038),
+                          clamp(-magnitude32(lateral) * 0.0015, -0.018, 0.0),
+                          clamp(lateral * 0.0035, -0.032, 0.032))
+    let yaw: f32 = if s.free_time > 0.0 { clamp(wrap_angle(s.yaw - c.heading), -1.95, 1.95) } else { 0.0 }
+    let pitch: f32 = if s.free_time > 0.0 { clamp(s.pitch - 0.06, -0.40, 0.52) + 0.07 } else { 0.07 }
+    if u.bike && !u.rear { pitch += down }
+    if u.rear {
+        yaw = PI
+        pitch = -0.02
+    } else if s.free_time < 0.0 {
+        s.yaw = cam_angle(s.yaw, c.heading, 1.0 - Math.exp(-5.5 * dt))
+        s.pitch = head_damp(s.pitch, 0.06, 4.5, dt)
+        yaw = clamp(wrap_angle(s.yaw - c.heading), -1.95, 1.95)
+        // Komorebi cockpit turn-look. Aiming disables the steering glance.
+        if !u.bike && !u.aim { yaw = clamp(steer * 0.18, -0.16, 0.16).fma(clamp(u.speed / 8.0, 0.0, 1.0), yaw) }
+    }
+    let roll = if u.bike { u.lean * 0.26 } else { clamp(-lateral * 0.0028, -0.045, 0.045) }
+    s.dist = 1.0
+    CamCabin { inertia, yaw, pitch, roll }
+}
+
+test "camera ignores a paused velocity sample and excludes both impact cutoffs" {
+    let zero = cam_vec(0.0, 0.0, 0.0)
+    let r = CamRide { seat: 0.0, reverse: 0.0, back: 0.0, push: 0.0, spin: 0.0, heading: 0.0,
+                      roll: 0.0, velocity: zero, knock: zero, kick: zero }
+    let front = cam_vec(1.0, 0.0, 0.0)
+    provide { Math } {
+        cam_sway(mut r, cam_scale(front, 12.0), front, 0.0)
+        assert r.velocity.x == 0.0 && r.push == 0.0
+        cam_sway(mut r, cam_scale(front, 2.5), front, 0.02)
+        cam_sway(mut r, cam_scale(front, 62.5), front, 0.02)
+        assert r.kick.x == 0.0 && r.knock.x == 0.0 && r.push > 0.0
+        cam_sway(mut r, cam_scale(front, 59.9), front, 0.02)
+        assert r.kick.x > 0.0 && r.knock.x > 0.0
+    }
+}

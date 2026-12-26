@@ -1,0 +1,137 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct PlayerFall {
+    position: HealthPoint, previous: HealthPoint, pelvis: HealthPoint, chest: HealthPoint
+    velocity: HealthPoint, foot: HealthPoint
+    yaw: f32, heading: f32, slam: f32, shake: f32, elapsed: f32, rise_time: f32, movement: f32
+    dead: bool, wet: bool, settled: bool, hurry: bool, standing: bool
+}
+@repr(C) pub struct PlayerRecovery {
+    position: HealthPoint, velocity: HealthPoint, yaw: f32, slam: f32, shake: f32
+    damage: f32 = 0.0, check_water: bool = false, rise: bool = false, release: bool = false
+}
+
+// Use the velocity from before the physics step to cap the impact. Use
+// the newly measured velocity to decide whether getting up is safe.
+@export("grid_player_limp")
+pub fn player_limp(f: PlayerFall, dt: f32) -> PlayerRecovery needs { Math } {
+    let horizontal = health_xyz(f.previous.x, 0.0, f.previous.z)
+    let vertical = dyn_abs(f.previous.y).fma(1.25, 2.0)
+    let limit = walk_length(horizontal).fma(0.4, vertical)
+    let a = PlayerRecovery { position: f.position, velocity: f.velocity, yaw: f.yaw,
+                             slam: minf(f.slam, limit), shake: f.shake }
+    if f.rise_time >= 0.0 {
+        a.position = health_mix(f.foot, f.position, Math.exp(-6.0 * dt))
+        a.velocity = health_xyz(0.0, 0.0, 0.0)
+        a.yaw = f.heading
+        a.release = f.standing || (f.movement > 0.1 && f.rise_time > 1.02)
+        return a
+    }
+    a.position = health_sub(f.pelvis, health_xyz(0.0, 0.13, 0.0))
+    if a.slam > 9.0 && f.shake < 0.3 && !f.dead {
+        a.damage = (a.slam - 9.0) * 0.035
+        a.slam = 0.0
+        a.shake = maxf(f.shake, 0.5)
+    }
+    let spine = health_sub(f.chest, f.pelvis)
+    if walk_length(health_xyz(spine.x, 0.0, spine.z)) > 0.1 {
+        let turn = wrap_angle(Math.atan2(spine.z, spine.x) - f.yaw)
+        a.yaw = turn.fma(1.0 - Math.exp(-3.0 * dt), f.yaw)
+    }
+    // The host applies armor and any lethal damage before water or rise.
+    if f.dead { return a }
+    a.check_water = f.wet && f.elapsed > 1.0
+    a.rise = f.settled || (f.hurry && f.elapsed > 0.9 && walk_length(f.velocity) < 1.2)
+    a
+}
+
+// Keep coordinates and labels together in the host for map and HUD use.
+// Preserve the first site in table order if the distances tie.
+@export("grid_player_refuge")
+pub fn player_refuge(p: HealthPoint, sites: [HealthPoint]) -> i32 needs { Math } {
+    assert sites.len() > 0
+    let best = 0i32
+    let shortest = walk_length(health_sub(sites[0], p))
+    for k in 1u64..sites.len() {
+        let distance = walk_length(health_sub(sites[k], p))
+        if distance < shortest {
+            shortest = distance
+            best = k.to_i32()
+        }
+    }
+    best
+}
+
+priv const RECOVERY_WAIT: i32 = 0
+priv const RECOVERY_HOSPITAL: i32 = 1
+priv const RECOVERY_POLICE: i32 = 2
+priv const RECOVERY_BLOCK: i32 = 3
+priv const RECOVERY_WAR: i32 = 4
+
+@repr(C) pub struct PlayerEnding {
+    elapsed: f32, fade: f32, launch: f32 = 0.0, brake: f32 = 0.0, destination: i32 = 0
+}
+
+@export("grid_player_ending")
+pub fn player_ending(elapsed: f32, dt: f32, dead: bool, busted: bool, rag: bool, car: bool,
+                     block: bool, war: bool) -> PlayerEnding {
+    let t = elapsed + dt
+    let a = PlayerEnding { elapsed: t, fade: smooth(2.9, 3.7, t), destination: RECOVERY_WAIT }
+    if dead && !rag && !car { a.launch = 0.6 }
+    if car { a.brake = 0.6 }
+    if t < 3.9 { return a }
+    if block { a.destination = RECOVERY_BLOCK }
+    else if war { a.destination = RECOVERY_WAR }
+    else if busted { a.destination = RECOVERY_POLICE }
+    else { a.destination = RECOVERY_HOSPITAL }
+    a
+}
+
+// The normal city charges ten percent, with a fee of 100 to 500 but never
+// more than half the cash on hand. This is not a recorded shop purchase.
+priv fn recovery_cash(cash: i64, separate: bool) -> i64 {
+    if separate { return cash }
+    let fee = cash / 10
+    if fee < 100 { fee = 100 }
+    if fee > 500 { fee = 500 }
+    if fee > cash / 2 { fee = cash / 2 }
+    cash - fee
+}
+
+@repr(C) pub struct PlayerRestart {
+    cash: i64, rockets: i32 = 0, smg: i32 = 0, machine_gun: i32 = 0
+    armor: f32 = 0.0, special: bool = false
+}
+
+@export("grid_player_restart")
+pub fn player_restart(cash: i64, separate: bool, war: bool, mut owned: [bool], mut ammo: [i32]) -> PlayerRestart {
+    assert owned.len() == ammo.len()
+    // Leave fists and grenades alone. The shared starter kit runs next.
+    for i in 1u64..ammo.len() {
+        owned[i] = false
+        ammo[i] = 0
+    }
+    let a = PlayerRestart { cash: recovery_cash(cash, separate) }
+    if war {
+        a.special = true
+        a.rockets = 12
+        a.smg = 300
+        a.machine_gun = 240
+        a.armor = 1.0
+    }
+    a
+}
+
+test "player recovery fee uses integer thresholds and exempts separate maps" {
+    assert recovery_cash(199, false) == 100
+    assert recovery_cash(1099, false) == 990
+    assert recovery_cash(7350, false) == 6850
+    assert recovery_cash(7350, true) == 7350
+}
+test "player recovery first refuge wins a distance tie" {
+    provide { Math } {
+        let sites = [health_xyz(-1.0, 0.0, 0.0), health_xyz(1.0, 0.0, 0.0)]
+        assert player_refuge(health_xyz(0.0, 0.0, 0.0), sites) == 0
+        assert player_refuge(health_xyz(0.5, 0.0, 0.0), sites) == 1
+    }
+}

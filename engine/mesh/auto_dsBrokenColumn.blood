@@ -1,0 +1,282 @@
+namespace mesh
+
+// Generated from war_props.h::dsBrokenColumn
+
+priv fn dsBrokenColumn_gen_rot_axis_dsBrokenColumn(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = ax  // matches core.h qaxis, including non-unit inputs
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn dsBrokenColumn_f_dsBrokenColumn_T0(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_p: V3, z_ax: V3, z_a: f32) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(z_p), fused), dsBrokenColumn_gen_rot_axis_dsBrokenColumn(z_ax, z_a), fused)
+}
+
+priv fn dsBrokenColumn_f_dsBrokenColumn_TB1(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_p: V3, z_h: V3, z_ax: V3, z_a: f32) needs { Geometry, Extra } {
+    dsBrokenColumn_f_dsBrokenColumn_T0(fused, mut m, mut out, z_X0, z_p, z_ax, z_a)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), z_h, 0i32)
+}
+
+priv fn dsBrokenColumn_f_dsBrokenColumn_hTri2(fused: bool, z_xs: [f32; 4], z_zs: [f32; 4], z_H: [[f32; 4]; 4], z_x: f32, z_z: f32) -> f32 needs { Geometry, Extra } {
+    let z_i: i32 = 0i32
+    let z_j: i32 = 0i32
+    while ((z_i < 2i32) && (z_x > z_xs[((z_i + 1i32)).to_u64()])) {
+        z_i = (z_i + 1i32)
+    }
+    while ((z_j < 2i32) && (z_z > z_zs[((z_j + 1i32)).to_u64()])) {
+        z_j = (z_j + 1i32)
+    }
+    let z_u: f32 = smaller(1.0, larger(0.0, ((z_x - z_xs[z_i.to_u64()]) / (z_xs[((z_i + 1i32)).to_u64()] - z_xs[z_i.to_u64()]))))
+    let z_v: f32 = smaller(1.0, larger(0.0, ((z_z - z_zs[z_j.to_u64()]) / (z_zs[((z_j + 1i32)).to_u64()] - z_zs[z_j.to_u64()]))))
+    let z_Ha: f32 = z_H[z_i.to_u64()][z_j.to_u64()]
+    let z_Hb: f32 = z_H[z_i.to_u64()][((z_j + 1i32)).to_u64()]
+    let z_Hc: f32 = z_H[((z_i + 1i32)).to_u64()][((z_j + 1i32)).to_u64()]
+    let z_Hd: f32 = z_H[((z_i + 1i32)).to_u64()][z_j.to_u64()]
+    if (z_v >= z_u) {
+        return mad((z_Hb - z_Ha), z_v, mad((z_Hc - z_Hb), z_u, z_Ha, fused), fused)
+    }
+    return mad((z_Hc - z_Hd), z_v, mad((z_Hd - z_Ha), z_u, z_Ha, fused), fused)
+}
+
+priv fn dsBrokenColumn_f_dsBrokenColumn_barPos3(fused: bool, z_bh: [f32; 8], z_bP: [f32; 8], z_bB: [f32; 8], z_bxp: [f32; 8], z_bdir: [V3; 8], z_bsd: [V3; 8], z_bzp: [f32; 8], z_k: i32, z_y: f32) -> V3 needs { Geometry, Extra } {
+    let z_f: f32 = smaller(1.0, larger(0.0, ((z_y - z_bh[z_k.to_u64()]) / z_bP[z_k.to_u64()])))
+    let z_o: f32 = 0.0
+    let z_s: f32 = 0.0
+    if (z_f < 0.35) {
+        let z_t: f32 = (z_f / 0.35)
+        z_o = ((0.015 * z_t) * z_t)
+        z_s = 0.0
+    } else if (z_f < 0.7) {
+        let z_t_2: f32 = ((z_f - 0.35) / 0.35)
+        z_o = mad(0.035, z_t_2, 0.015, fused)
+        z_s = (0.01 * z_t_2)
+    } else {
+        let z_t_3: f32 = ((z_f - 0.7) / 0.3)
+        z_o = mad(0.115, z_t_3, 0.05, fused)
+        z_s = mad(0.02, z_t_3, 0.01, fused)
+    }
+    z_o = (z_o * z_bB[z_k.to_u64()])
+    z_s = (z_s * z_bB[z_k.to_u64()])
+    return v(mad(z_bsd[z_k.to_u64()].x, z_s, mad(z_bdir[z_k.to_u64()].x, z_o, z_bxp[z_k.to_u64()], fused), fused), z_y, mad(z_bsd[z_k.to_u64()].z, z_s, mad(z_bdir[z_k.to_u64()].z, z_o, z_bzp[z_k.to_u64()], fused), fused))
+}
+
+priv fn model_dsBrokenColumn(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_X0: Transform = m.xf
+    let z_cCol: Finish = finish(0xA9A69Eu32, 14i32, 0.88, 0.0, 0.0)
+    let z_cDark: Finish = finish(0x8F8B83u32, 14i32, 0.92, 0.0, 0.0)
+    let z_cSlab: Finish = finish(0x96938Cu32, 14i32, 0.9, 0.0, 0.0)
+    let z_cChunk: Finish = finish(0x9F9B93u32, 14i32, 0.9, 0.0, 0.0)
+    let z_cAgg: Finish = finish(0x7E766Bu32, 14i32, 0.9, 0.0, 0.0)
+    let z_cSteel: Finish = finish(0x5B4A3Du32, 7i32, 0.62, 0.0, 0.65)
+    let z_cSteel2: Finish = finish(0x6A5C50u32, 7i32, 0.56, 0.0, 0.55)
+    m.st = z_cSlab
+    mb_roundBox(mut m, mut out, v(0.0, 0.08, 0.0), v(0.68, 0.08, 0.68), 0.03)
+    mb_roundBox(mut m, mut out, v(0.0, 0.21, 0.0), v(0.3, 0.05, 0.3), 0.018)
+    m.st = z_cCol
+    mb_box(mut m, mut out, v(0.0, 0.67, 0.0), v(0.2, 0.41, 0.2), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.6, 0.0), v(0.202, 0.011, 0.202), 0i32)
+    mb_box(mut m, mut out, v(0.0, 0.8, 0.0), v(0.202, 0.011, 0.202), 0i32)
+    mb_box(mut m, mut out, v(0.0, 1.0, 0.0), v(0.202, 0.011, 0.202), 0i32)
+    let z_yb: f32 = 1.08
+    let z_xs: [f32; 4] = [0.0; 4]
+    let z_zs: [f32; 4] = [0.0; 4]
+    let z_H: [[f32; 4]; 4] = [[0.0; 4]; 4]
+    for z_i in 0i32..4i32 {
+        z_xs[z_i.to_u64()] = (-0.2 + ((0.4 * z_i.to_f32()) / 3.0))
+        z_zs[z_i.to_u64()] = z_xs[z_i.to_u64()]
+    }
+    for z_i_2 in 0i32..4i32 {
+        for z_j in 0i32..4i32 {
+            z_H[z_i_2.to_u64()][z_j.to_u64()] = smaller(1.6, larger(1.12, (mad(0.14, z_zs[z_j.to_u64()], mad(0.62, (z_xs[z_i_2.to_u64()] + 0.2), 1.22, fused), fused) + draw(mut rng, -0.07, 0.07, fused))))
+        }
+    }
+    for z_i_3 in 0i32..3i32 {
+        for z_j_2 in 0i32..3i32 {
+            let z_a: V3 = v(z_xs[z_i_3.to_u64()], z_H[z_i_3.to_u64()][z_j_2.to_u64()], z_zs[z_j_2.to_u64()])
+            let z_b: V3 = v(z_xs[z_i_3.to_u64()], z_H[z_i_3.to_u64()][((z_j_2 + 1i32)).to_u64()], z_zs[((z_j_2 + 1i32)).to_u64()])
+            let z_c: V3 = v(z_xs[((z_i_3 + 1i32)).to_u64()], z_H[((z_i_3 + 1i32)).to_u64()][((z_j_2 + 1i32)).to_u64()], z_zs[((z_j_2 + 1i32)).to_u64()])
+            let z_d: V3 = v(z_xs[((z_i_3 + 1i32)).to_u64()], z_H[((z_i_3 + 1i32)).to_u64()][z_j_2.to_u64()], z_zs[z_j_2.to_u64()])
+            mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+        }
+    }
+    for z_k in 0i32..3i32 {
+        mb_quad(mut m, mut out, v(-0.2, z_yb, z_zs[z_k.to_u64()]), v(-0.2, z_yb, z_zs[((z_k + 1i32)).to_u64()]), v(-0.2, z_H[0u64][((z_k + 1i32)).to_u64()], z_zs[((z_k + 1i32)).to_u64()]), v(-0.2, z_H[0u64][z_k.to_u64()], z_zs[z_k.to_u64()]))
+        mb_quad(mut m, mut out, v(z_xs[z_k.to_u64()], z_yb, 0.2), v(z_xs[((z_k + 1i32)).to_u64()], z_yb, 0.2), v(z_xs[((z_k + 1i32)).to_u64()], z_H[((z_k + 1i32)).to_u64()][3u64], 0.2), v(z_xs[z_k.to_u64()], z_H[z_k.to_u64()][3u64], 0.2))
+        mb_quad(mut m, mut out, v(0.2, z_yb, z_zs[((z_k + 1i32)).to_u64()]), v(0.2, z_yb, z_zs[z_k.to_u64()]), v(0.2, z_H[3u64][z_k.to_u64()], z_zs[z_k.to_u64()]), v(0.2, z_H[3u64][((z_k + 1i32)).to_u64()], z_zs[((z_k + 1i32)).to_u64()]))
+        mb_quad(mut m, mut out, v(z_xs[((z_k + 1i32)).to_u64()], z_yb, -0.2), v(z_xs[z_k.to_u64()], z_yb, -0.2), v(z_xs[z_k.to_u64()], z_H[z_k.to_u64()][0u64], -0.2), v(z_xs[((z_k + 1i32)).to_u64()], z_H[((z_k + 1i32)).to_u64()][0u64], -0.2))
+    }
+    m.st = z_cDark
+    let z_vi: [i32; 3] = [2i32, 2i32, 1i32]
+    let z_vj: [i32; 3] = [1i32, 2i32, 2i32]
+    for z_k_2 in 0i32..3i32 {
+        let z_p: V3 = v(z_xs[(z_vi[z_k_2.to_u64()]).to_u64()], (z_H[(z_vi[z_k_2.to_u64()]).to_u64()][(z_vj[z_k_2.to_u64()]).to_u64()] + 0.012), z_zs[(z_vj[z_k_2.to_u64()]).to_u64()])
+        dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, z_p, v(draw(mut rng, 0.04, 0.06, fused), draw(mut rng, 0.03, 0.045, fused), draw(mut rng, 0.035, 0.055, fused)), v(draw(mut rng, -0.5, 0.5, fused), 1.0, draw(mut rng, -0.5, 0.5, fused)), draw(mut rng, 0.3, 0.7, fused))
+    }
+    m.st = z_cAgg
+    let z_ai: [i32; 6] = [0i32, 1i32, 1i32, 2i32, 3i32, 2i32]
+    let z_aj: [i32; 6] = [1i32, 0i32, 3i32, 1i32, 2i32, 2i32]
+    for z_k_3 in 0i32..6i32 {
+        dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v(z_xs[(z_ai[z_k_3.to_u64()]).to_u64()], (z_H[(z_ai[z_k_3.to_u64()]).to_u64()][(z_aj[z_k_3.to_u64()]).to_u64()] + 0.002), z_zs[(z_aj[z_k_3.to_u64()]).to_u64()]), v(draw(mut rng, 0.01, 0.016, fused), draw(mut rng, 0.008, 0.014, fused), draw(mut rng, 0.01, 0.016, fused)), v(0.0, 1.0, 0.0), draw(mut rng, 0.0, 3.0, fused))
+    }
+    m.xf = z_X0
+    m.st = z_cSteel
+    let z_bxp: [f32; 8] = [-0.13, 0.13, -0.13, 0.13, 0.13, -0.13, 0.0, 0.0]
+    let z_bzp: [f32; 8] = [-0.13, -0.13, 0.13, 0.13, 0.0, 0.0, -0.13, 0.13]
+    let z_bh: [f32; 8] = [0.0; 8]
+    let z_bP: [f32; 8] = [0.0; 8]
+    let z_bB: [f32; 8] = [0.0; 8]
+    let z_bdir: [V3; 8] = [zero(); 8]
+    let z_bsd: [V3; 8] = [zero(); 8]
+    for z_k_4 in 0i32..8i32 {
+        let z_bx: f32 = z_bxp[z_k_4.to_u64()]
+        let z_bz: f32 = z_bzp[z_k_4.to_u64()]
+        let z_h: f32 = dsBrokenColumn_f_dsBrokenColumn_hTri2(fused, z_xs, z_zs, z_H, z_bx, z_bz)
+        let z_P: f32 = draw(mut rng, 0.33, 0.41, fused)
+        let z_yt: f32 = (z_h + z_P)
+        if (z_yt > 1.88) {
+            z_yt = 1.88
+            z_P = (z_yt - z_h)
+        }
+        z_bh[z_k_4.to_u64()] = z_h
+        z_bP[z_k_4.to_u64()] = z_P
+        let z_d_2: V3 = norm(v((z_bx + draw(mut rng, -0.05, 0.05, fused)), 0.0, (z_bz + draw(mut rng, -0.05, 0.05, fused))))
+        z_bdir[z_k_4.to_u64()] = z_d_2
+        z_bB[z_k_4.to_u64()] = draw(mut rng, 0.8, 1.15, fused)
+        z_bsd[z_k_4.to_u64()] = scale(norm(v((-(z_d_2.z)), 0.0, z_d_2.x)), draw(mut rng, -1.0, 1.0, fused))
+    }
+    for z_k_5 in 0i32..8i32 {
+        let z_bx_2: f32 = z_bxp[z_k_5.to_u64()]
+        let z_bz_2: f32 = z_bzp[z_k_5.to_u64()]
+        let z_h_2: f32 = z_bh[z_k_5.to_u64()]
+        let z_P_2: f32 = z_bP[z_k_5.to_u64()]
+        let z_pts: [V3; 7] = [zero(); 7]
+        let _len_z_pts: u64 = 0u64
+        z_pts[_len_z_pts] = v(z_bx_2, (z_h_2 - 0.1), z_bz_2)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = v(z_bx_2, (z_h_2 + 0.01), z_bz_2)
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = dsBrokenColumn_f_dsBrokenColumn_barPos3(fused, z_bh, z_bP, z_bB, z_bxp, z_bdir, z_bsd, z_bzp, z_k_5, mad(0.35, z_P_2, z_h_2, fused))
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = dsBrokenColumn_f_dsBrokenColumn_barPos3(fused, z_bh, z_bP, z_bB, z_bxp, z_bdir, z_bsd, z_bzp, z_k_5, mad(0.58, z_P_2, z_h_2, fused))
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = dsBrokenColumn_f_dsBrokenColumn_barPos3(fused, z_bh, z_bP, z_bB, z_bxp, z_bdir, z_bsd, z_bzp, z_k_5, mad(0.78, z_P_2, z_h_2, fused))
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = dsBrokenColumn_f_dsBrokenColumn_barPos3(fused, z_bh, z_bP, z_bB, z_bxp, z_bdir, z_bsd, z_bzp, z_k_5, mad(0.92, z_P_2, z_h_2, fused))
+        _len_z_pts = (_len_z_pts + 1u64)
+        z_pts[_len_z_pts] = dsBrokenColumn_f_dsBrokenColumn_barPos3(fused, z_bh, z_bP, z_bB, z_bxp, z_bdir, z_bsd, z_bzp, z_k_5, (z_h_2 + z_P_2))
+        _len_z_pts = (_len_z_pts + 1u64)
+        mb_tube(mut m, mut out, z_pts, 0.0095, 8i32)
+    }
+    m.st = z_cSteel2
+    let z_ord: [i32; 9] = [0i32, 6i32, 1i32, 4i32, 3i32, 7i32, 2i32, 5i32, 0i32]
+    let z_yh: [f32; 3] = [1.28, 1.36, 1.44]
+    for z_s in 0i32..3i32 {
+        let z_ring: [V3; 9] = [zero(); 9]
+        let _len_z_ring: u64 = 0u64
+        for z_k_6 in 0i32..9i32 {
+            z_ring[_len_z_ring] = dsBrokenColumn_f_dsBrokenColumn_barPos3(fused, z_bh, z_bP, z_bB, z_bxp, z_bdir, z_bsd, z_bzp, z_ord[z_k_6.to_u64()], (z_yh[z_s.to_u64()] + draw(mut rng, -0.006, 0.006, fused)))
+            _len_z_ring = (_len_z_ring + 1u64)
+        }
+        mb_tube(mut m, mut out, z_ring, 0.0065, 8i32)
+    }
+    let z_csx: [i32; 4] = [1i32, -1i32, 1i32, -1i32]
+    let z_csz: [i32; 4] = [1i32, 1i32, -1i32, -1i32]
+    for z_s_2 in 0i32..4i32 {
+        let z_sx: i32 = z_csx[z_s_2.to_u64()]
+        let z_sz: i32 = z_csz[z_s_2.to_u64()]
+        let z_yc: f32 = (z_H[((if (z_sx > 0i32) { 3i32 } else { 0i32 })).to_u64()][((if (z_sz > 0i32) { 3i32 } else { 0i32 })).to_u64()] - draw(mut rng, 0.3, 0.38, fused))
+        m.st = z_cDark
+        for z_f in 0i32..2i32 {
+            for z_q in 0i32..2i32 {
+                let z_yy: f32 = ((z_yc + (if (z_q == 0i32) { -0.055 } else { 0.055 })) + draw(mut rng, -0.015, 0.015, fused))
+                let z_inw: f32 = draw(mut rng, 0.035, 0.075, fused)
+                let z_hy: f32 = draw(mut rng, 0.05, 0.085, fused)
+                let z_hw: f32 = draw(mut rng, 0.03, 0.055, fused)
+                if (z_f == 0i32) {
+                    let z_c_2: V3 = v((z_sx.to_f32() * 0.2), z_yy, (z_sz.to_f32() * (0.2 - z_inw)))
+                    dsBrokenColumn_f_dsBrokenColumn_T0(fused, mut m, mut out, z_X0, z_c_2, v(1.0, 0.0, 0.0), draw(mut rng, -0.35, 0.35, fused))
+                    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.004, z_hy, z_hw), 0i32)
+                } else {
+                    let z_c_3: V3 = v((z_sx.to_f32() * (0.2 - z_inw)), z_yy, (z_sz.to_f32() * 0.2))
+                    dsBrokenColumn_f_dsBrokenColumn_T0(fused, mut m, mut out, z_X0, z_c_3, v(0.0, 0.0, 1.0), draw(mut rng, -0.35, 0.35, fused))
+                    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hw, z_hy, 0.004), 0i32)
+                }
+            }
+        }
+        m.st = z_cSteel
+        dsBrokenColumn_f_dsBrokenColumn_T0(fused, mut m, mut out, z_X0, v((z_sx.to_f32() * 0.196), z_yc, (z_sz.to_f32() * 0.196)), v(1.0, 0.2, 0.7), draw(mut rng, -0.2, 0.2, fused))
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.012, 0.16, 0.012), 0i32)
+        m.st = z_cDark
+        dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v((z_sx.to_f32() * 0.195), (z_yc + draw(mut rng, -0.06, 0.06, fused)), (z_sz.to_f32() * 0.195)), v(0.024, draw(mut rng, 0.03, 0.05, fused), 0.024), v(0.3, 1.0, 0.5), draw(mut rng, 0.3, 0.8, fused))
+        m.st = z_cAgg
+        for z_q_2 in 0i32..2i32 {
+            let z_yy_2: f32 = (z_yc + draw(mut rng, -0.11, 0.11, fused))
+            let z_inw_2: f32 = draw(mut rng, 0.03, 0.09, fused)
+            if (z_q_2 == 0i32) {
+                dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v((z_sx.to_f32() * 0.2), z_yy_2, (z_sz.to_f32() * (0.2 - z_inw_2))), v(0.006, 0.011, 0.008), v(0.0, 1.0, 0.0), draw(mut rng, 0.0, 3.0, fused))
+            } else {
+                dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v((z_sx.to_f32() * (0.2 - z_inw_2)), z_yy_2, (z_sz.to_f32() * 0.2)), v(0.008, 0.011, 0.006), v(0.0, 1.0, 0.0), draw(mut rng, 0.0, 3.0, fused))
+            }
+        }
+    }
+    m.st = z_cChunk
+    dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v(0.46, 0.265, 0.32), v(0.165, 0.105, 0.125), v(0.0, 1.0, 0.0), 0.55)
+    dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v(0.45, 0.36, 0.3), v(0.1, 0.065, 0.095), v(0.35, 1.0, 0.2), 0.45)
+    dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v(0.38, 0.23, 0.39), v(0.075, 0.07, 0.06), v(0.0, 1.0, 0.0), 1.0)
+    dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v(-0.9, 0.1, 0.24), v(0.175, 0.1, 0.135), v(0.0, 1.0, 0.0), -0.35)
+    dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v(-0.89, 0.185, 0.19), v(0.11, 0.06, 0.095), v(1.0, 0.4, 0.3), 0.35)
+    dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v(-0.7, 0.045, 0.42), v(0.065, 0.045, 0.05), v(0.0, 1.0, 0.0), 0.6)
+    dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v(0.22, 0.245, -0.47), v(0.155, 0.085, 0.115), v(0.0, 1.0, 0.0), 0.45)
+    dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v(0.2, 0.33, -0.45), v(0.095, 0.06, 0.08), v(0.5, 1.0, 0.3), 0.55)
+    dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v(0.32, 0.22, -0.55), v(0.06, 0.06, 0.05), v(0.0, 1.0, 0.0), -0.3)
+    m.st = z_cChunk
+    dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v(0.36, 0.182, 0.06), v(0.045, 0.022, 0.035), v(0.0, 1.0, 0.0), 0.8)
+    dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v(-0.3, 0.178, 0.42), v(0.04, 0.018, 0.03), v(0.0, 1.0, 0.0), 1.9)
+    dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v(0.3, 0.175, -0.28), v(0.035, 0.015, 0.045), v(0.0, 1.0, 0.0), 0.2)
+    dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v(-0.42, 0.18, -0.25), v(0.04, 0.02, 0.03), v(0.0, 1.0, 0.0), 2.5)
+    dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v(0.55, 0.176, -0.3), v(0.03, 0.016, 0.035), v(0.0, 1.0, 0.0), 1.2)
+    let z_peb: [[f32; 2]; 8] = [[0.38, 0.4], [-0.35, 0.12], [-0.42, -0.4], [0.1, 0.52], [-0.12, -0.52], [0.48, -0.62], [0.58, 0.1], [-0.55, -0.1]]
+    for z_k_7 in 0i32..8i32 {
+        m.st = (if ((z_k_7 & 1i32) != 0i32) { z_cAgg } else { z_cDark })
+        let z_hx: f32 = draw(mut rng, 0.012, 0.022, fused)
+        let z_hy_2: f32 = draw(mut rng, 0.009, 0.014, fused)
+        let z_hz: f32 = draw(mut rng, 0.012, 0.022, fused)
+        dsBrokenColumn_f_dsBrokenColumn_TB1(fused, mut m, mut out, z_X0, v(z_peb[z_k_7.to_u64()][0u64], ((0.16 + z_hy_2) - 0.006), z_peb[z_k_7.to_u64()][1u64]), v(z_hx, z_hy_2, z_hz), v(0.0, 1.0, 0.0), draw(mut rng, 0.0, 3.0, fused))
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsBrokenColumn")
+pub fn grid_placed_dsBrokenColumn(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsBrokenColumn(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

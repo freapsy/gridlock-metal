@@ -1,0 +1,169 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct PilotKnot {
+    p: DynamicsVec, normal: DynamicsVec
+    lo: f32, hi: f32, offset: f32
+}
+
+@derive(Copy) @repr(C) pub struct PilotSample {
+    p: DynamicsVec, lo: f32, hi: f32, limit: f32
+}
+
+priv fn pilot_point(k: PilotKnot) -> DynamicsVec {
+    dyn_add(k.p, dyn_mul(k.normal, k.offset))
+}
+
+// Improve only the near part of the racing line. Neighbours behind the
+// current point already carry the correction made on this pass.
+priv fn pilot_refine(mut knots: [PilotKnot]) {
+    let n = if knots.len() > 96 { 96u64 } else { knots.len() }
+    if n < 5 { return }
+    for pass in 0..46 {
+        for i in 2u64..(n - 2) {
+            let adjacent = dyn_add(pilot_point(knots[i-1]), pilot_point(knots[i+1]))
+            let outer = dyn_add(pilot_point(knots[i-2]), pilot_point(knots[i+2]))
+            let target = dyn_sub(dyn_mul(adjacent, 4.0 / 6.0), dyn_mul(outer, 1.0 / 6.0))
+            let k = knots[i]
+            let offset = dyn_dot(dyn_sub(target, k.p), k.normal)
+            knots[i].offset = clamp(time_mix(k.offset, offset, 0.9), k.lo, k.hi)
+        }
+    }
+}
+
+// Carry the unused distance across segment boundaries. Keep counting even
+// after the output fills, so a single resize can accommodate a sparse route.
+priv fn pilot_sample(knots: [PilotKnot], mut path: [PilotSample], step: f32, top: f32) -> u64 needs { Math } {
+    let count = 0u64
+    let need = 0.0f32
+    for i in 1u64..knots.len() {
+        let a = knots[i-1]
+        let b = knots[i]
+        let start = pilot_point(a)
+        let edge = dyn_sub(pilot_point(b), start)
+        let length = contact_length(edge)
+        if length < 0.001 { continue }
+        while need < length {
+            if count < path.len() {
+                let t = need / length
+                path[count] = PilotSample {
+                    p: dyn_add(start, dyn_mul(edge, t)),
+                    lo: time_mix(a.lo - a.offset, b.lo - b.offset, t),
+                    hi: time_mix(a.hi - a.offset, b.hi - b.offset, t),
+                    limit: top
+                }
+            }
+            count += 1
+            need += step
+        }
+        need -= length
+    }
+    if count < path.len() {
+        path[count] = PilotSample { p: pilot_point(knots[knots.len()-1]), lo: -1.0, hi: 1.0, limit: top }
+    }
+    count + 1
+}
+
+priv fn pilot_smooth(mut path: [PilotSample], count: u64, rude: bool) {
+    let passes = if rude { 3i32 } else { 5i32 }
+    for pass in 0..passes {
+        let previous = path[0].p
+        for i in 1u64..(count - 1) {
+            let current = path[i].p
+            let sum = dyn_add(dyn_add(previous, dyn_mul(current, 2.0)), path[i+1].p)
+            path[i].p = dyn_mul(sum, 0.25)
+            previous = current
+        }
+    }
+}
+
+priv fn pilot_limits(mut path: [PilotSample], count: u64, q: PilotGuide, step: f32) needs { Math } {
+    for i in 1u64..(count - 1) {
+        let incoming = dyn_sub(path[i].p, path[i-1].p)
+        let outgoing = dyn_sub(path[i+1].p, path[i].p)
+        let a = ped_flat(incoming)
+        let b = ped_flat(outgoing)
+        let la = contact_length(a)
+        let lb = contact_length(b)
+        if la < 0.2 || lb < 0.2 { continue }
+        let length_product = la * lb
+        // An exact reversal can yield -0. Match fabsf so atan2 gives +pi.
+        let sine = std.f32.copysign(contact_cross(a, b).y, 1.0) / length_product
+        let cosine = dyn_dot(a, b) / length_product
+        let radius = (la + lb) * 0.5 / maxf(Math.atan2(sine, cosine), 0.0001)
+        let speed = maxf(3.2, Math.sqrt(q.lat * radius))
+        for j in (i - 1)..(i + 2) {
+            path[j].limit = minf(path[j].limit, speed)
+        }
+        // Crest speed applies at the apex only, not at both neighbours.
+        let slope_change = outgoing.y / lb - incoming.y / la
+        if slope_change < -0.05 {
+            path[i].limit = minf(path[i].limit, Math.sqrt(9.0 * step / -slope_change))
+        }
+    }
+    // Work back from the target so each speed leaves room to brake.
+    let i = count - 1
+    while i > 0 {
+        let next_speed = path[i].limit
+        let reachable = Math.sqrt(next_speed.fma(next_speed, 2.0 * q.brk * step))
+        path[i-1].limit = minf(path[i-1].limit, reachable)
+        i -= 1
+    }
+}
+
+@export("grid_pilot_lay")
+pub fn pilot_lay(mut knots: [PilotKnot], mut path: [PilotSample], q: PilotGuide,
+                 step: f32, top: f32, rude: bool, retry: bool) -> u64 needs { Math } {
+    if knots.len() < 2 || !(step > 0.0) { return 0 }
+    if rude && !retry { pilot_refine(mut knots) }
+    let count = pilot_sample(knots, mut path, step, top)
+    if count > path.len() || count < 2 { return count }
+    pilot_smooth(mut path, count, rude)
+    pilot_limits(mut path, count, q, step)
+    count
+}
+
+test "pilot lay carries distance across a repeated knot and appends the endpoint" {
+    provide { Math } {
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let k = PilotKnot { p: zero, normal: zero, lo: -2.0, hi: 2.0, offset: 0.0 }
+        let knots = [k,k,k,k]
+        knots[1].p.x = 2.0
+        knots[2].p.x = 2.0
+        knots[3].p.x = 8.0
+        let empty = PilotSample { p: zero, lo: 0.0, hi: 0.0, limit: 0.0 }
+        let path = [empty,empty,empty]
+        let n = pilot_sample(knots, mut path, 4.0, 27.0)
+        assert n == 3 && path[1].p.x == 4.0 && path[2].p.x == 8.0
+        assert path[1].lo == -2.0 && path[2].hi == 1.0 && path[2].limit == 27.0
+    }
+}
+
+test "pilot lay reports full capacity and keeps corner constraints" {
+    provide { Math } {
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let k = PilotKnot { p: zero, normal: DynamicsVec { x: 0.0, y: 0.0, z: 1.0 }, lo: -1.0, hi: 1.0, offset: 0.0 }
+        let knots = [k,k,k,k,k]
+        knots[2].p.z = 8.0
+        pilot_refine(mut knots)
+        assert knots[2].offset == -1.0 && knots[1].offset == 0.0
+        let path = [PilotSample { p: zero, lo: 0.0, hi: 0.0, limit: 0.0 }]
+        let n = pilot_sample(knots, mut path, 4.0, 21.0)
+        assert n == 5 && path[0].limit == 21.0
+    }
+}
+
+test "pilot lay brakes for a 180 degree return to the start" {
+    provide { Math } {
+        let p = DynamicsVec { x:1.0, y:1.0, z:1.0 }
+        let k = PilotKnot { p:p, normal:DynamicsVec { x:0.0, y:0.0, z:1.0 }, lo:0.0, hi:0.0, offset:0.0 }
+        let knots = [k,k,k]
+        knots[1].p.x = 5.0
+        let sample = PilotSample { p:p, lo:0.0, hi:0.0, limit:0.0 }
+        let path = [sample; 3]
+        let q = PilotGuide { lat:7.6, brk:6.7, half:2.4, wide:0.91, top:40.1,
+            lead:0.0, across:0.0, predict:0.0, reach:0.0, two:false, rude:true, survey:false }
+        let n = pilot_lay(mut knots,mut path,q,4.0,40.1,true,false)
+        assert n == 3 && path[1].p.x == 1.5
+        assert path[0].limit == 3.2 && path[1].limit == 3.2 && path[2].limit == 3.2
+    }
+}

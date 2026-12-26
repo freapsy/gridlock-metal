@@ -1,0 +1,122 @@
+namespace mesh
+
+// Generated from yard_kit.h::dsPicnicTable
+
+priv fn f_dsPicnicTable_topPlank0(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_X0: Transform, z_cx: f32, z_zShift: f32, z_yaw: f32, z_col: i32, z_rough: f32) needs { Geometry, Extra } {
+    let z_yTop: f32 = (0.75 - draw(mut rng, 0.0012, 0.0026, fused))
+    m.st = finish(z_col.to_u32(), 8i32, z_rough, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(v(z_cx, (z_yTop - 0.0225), z_zShift)), fused), rot_y(z_yaw), fused)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.11, 0.0225, 0.895), 0.006)
+    m.xf = z_X0
+}
+
+priv fn f_dsPicnicTable_seatPlank1(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_X0: Transform, z_cx: f32, z_zShift: f32, z_col: i32, z_rough: f32) needs { Geometry, Extra } {
+    let z_yTop: f32 = (0.45 - draw(mut rng, 0.001, 0.0022, fused))
+    m.st = finish(z_col.to_u32(), 8i32, z_rough, 0.0, 0.0)
+    m.xf = compose(z_X0, trans(v(z_cx, (z_yTop - 0.02), z_zShift)), fused)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.065, 0.02, 0.895), 0.005)
+    m.xf = z_X0
+}
+
+priv fn f_dsPicnicTable_screw2(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_X0: Transform, z_x: f32, z_yHead: f32, z_z: f32) needs { Geometry, Extra } {
+    if gridlock.rng_chance(mut rng, 0.3) {
+        m.st = finish(0x6B5845u32, 7i32, 0.66, 0.0, 0.4)
+    } else {
+        m.st = finish(0x4D5153u32, 7i32, 0.55, 0.0, 0.8)
+    }
+    m.xf = z_X0
+    mb_cyl(mut m, mut out, v(z_x, (z_yHead - 0.0075), z_z), v(z_x, z_yHead, z_z), 0.0092, 0.0086, 8i32, true)
+}
+
+priv fn f_dsPicnicTable_leg3(fused: bool, mut m: Builder, mut out: [Command], z_xb: f32, z_xt: f32, z_za: f32, z_zb: f32) needs { Geometry, Extra } {
+    let z_hx: f32 = 0.09
+    let z_yt: f32 = 0.7
+    let z_b0: V3 = v((z_xb - z_hx), 0.0, z_za)
+    let z_b1: V3 = v((z_xb + z_hx), 0.0, z_za)
+    let z_b2: V3 = v((z_xb + z_hx), 0.0, z_zb)
+    let z_b3: V3 = v((z_xb - z_hx), 0.0, z_zb)
+    let z_t0: V3 = v((z_xt - z_hx), z_yt, z_za)
+    let z_t1: V3 = v((z_xt + z_hx), z_yt, z_za)
+    let z_t2: V3 = v((z_xt + z_hx), z_yt, z_zb)
+    let z_t3: V3 = v((z_xt - z_hx), z_yt, z_zb)
+    mb_quad(mut m, mut out, z_b0, z_b1, z_b2, z_b3)
+    mb_quad(mut m, mut out, z_t0, z_t3, z_t2, z_t1)
+    mb_quad(mut m, mut out, z_b1, z_b0, z_t0, z_t1)
+    mb_quad(mut m, mut out, z_b3, z_b2, z_t2, z_t3)
+    mb_quad(mut m, mut out, z_b0, z_b3, z_t3, z_t0)
+    mb_quad(mut m, mut out, z_b1, z_t1, z_t2, z_b2)
+}
+
+priv fn model_dsPicnicTable(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(9187u32)
+    let z_zEnd: f32 = 0.72
+    let z_wTop: [i32; 4] = [10189908i32, 9729358i32, 9203016i32, 10387287i32]
+    let z_wSeat: [i32; 4] = [9334602i32, 8874051i32, 9795152i32, 9071430i32]
+    let z_wFrame: [i32; 3] = [7231035i32, 6770485i32, 7625534i32]
+    let z_topX: [f32; 3] = [-0.25, 0.0, 0.25]
+    for z_i in 0i32..3i32 {
+        let _eval_1: f32 = draw(mut rng, -0.0018, 0.0018, fused)
+        let _eval_2: f32 = draw(mut rng, -0.003, 0.003, fused)
+        let _eval_3: i32 = z_wTop[(gridlock.rng_i(mut rng, 4i32)).to_u64()]
+        let _eval_4: f32 = draw(mut rng, 0.76, 0.84, fused)
+        f_dsPicnicTable_topPlank0(fused, mut rng, mut m, mut out, z_X0, z_topX[z_i.to_u64()], _eval_1, _eval_2, _eval_3, _eval_4)
+        f_dsPicnicTable_screw2(fused, mut rng, mut m, mut out, z_X0, z_topX[z_i.to_u64()], 0.75, -0.72)
+        if (z_i == 1i32) {
+            f_dsPicnicTable_screw2(fused, mut rng, mut m, mut out, z_X0, z_topX[z_i.to_u64()], 0.75, -0.42)
+            f_dsPicnicTable_screw2(fused, mut rng, mut m, mut out, z_X0, z_topX[z_i.to_u64()], 0.75, 0.0)
+            f_dsPicnicTable_screw2(fused, mut rng, mut m, mut out, z_X0, z_topX[z_i.to_u64()], 0.75, 0.42)
+        }
+        f_dsPicnicTable_screw2(fused, mut rng, mut m, mut out, z_X0, z_topX[z_i.to_u64()], 0.75, 0.72)
+    }
+    let z_seatX: [f32; 4] = [-0.685, -0.525, 0.525, 0.685]
+    for z_i_2 in 0i32..4i32 {
+        let _eval_5: f32 = draw(mut rng, -0.0018, 0.0018, fused)
+        let _eval_6: i32 = z_wSeat[(gridlock.rng_i(mut rng, 4i32)).to_u64()]
+        let _eval_7: f32 = draw(mut rng, 0.76, 0.84, fused)
+        f_dsPicnicTable_seatPlank1(fused, mut rng, mut m, mut out, z_X0, z_seatX[z_i_2.to_u64()], _eval_5, _eval_6, _eval_7)
+        let z_left: bool = (z_seatX[z_i_2.to_u64()] < 0.0)
+        f_dsPicnicTable_screw2(fused, mut rng, mut m, mut out, z_X0, z_seatX[z_i_2.to_u64()], 0.45, (if z_left { -0.755 } else { -0.685 }))
+        f_dsPicnicTable_screw2(fused, mut rng, mut m, mut out, z_X0, z_seatX[z_i_2.to_u64()], 0.45, (if z_left { 0.685 } else { 0.755 }))
+    }
+    for _j_8 in 0i32..2i32 {
+        let z_e: i32 = (-1i32 + (_j_8 * 2i32))
+        let z_zc: f32 = (z_e.to_f32() * z_zEnd)
+        m.xf = z_X0
+        m.st = finish((z_wFrame[(gridlock.rng_i(mut rng, 3i32)).to_u64()]).to_u32(), 8i32, draw(mut rng, 0.74, 0.8, fused), 0.0, 0.0)
+        f_dsPicnicTable_leg3(fused, mut m, mut out, -0.57, 0.22, (z_zc - 0.07), z_zc)
+        m.st = finish((z_wFrame[(gridlock.rng_i(mut rng, 3i32)).to_u64()]).to_u32(), 8i32, draw(mut rng, 0.74, 0.8, fused), 0.0, 0.0)
+        f_dsPicnicTable_leg3(fused, mut m, mut out, 0.57, -0.22, z_zc, (z_zc + 0.07))
+        m.st = finish(0x6C5338u32, 8i32, 0.78, 0.0, 0.0)
+        mb_roundBox(mut m, mut out, v(0.0, 0.655, z_zc), v(0.34, 0.05, 0.085), 0.008)
+        m.st = finish(0x72593Cu32, 8i32, 0.77, 0.0, 0.0)
+        mb_box(mut m, mut out, v(-0.405, 0.37, (z_zc - 0.035)), v(0.305, 0.04, 0.03), 0i32)
+        mb_box(mut m, mut out, v(0.405, 0.37, (z_zc + 0.035)), v(0.305, 0.04, 0.03), 0i32)
+        m.st = finish(0x7C8083u32, 7i32, 0.52, 0.0, 0.85)
+        mb_cyl(mut m, mut out, v(0.0, 0.505, (z_zc - 0.076)), v(0.0, 0.505, (z_zc - 0.07)), 0.024, 0.024, 8i32, true)
+        mb_cyl(mut m, mut out, v(0.0, 0.505, (z_zc + 0.07)), v(0.0, 0.505, (z_zc + 0.076)), 0.024, 0.024, 8i32, true)
+        mb_cyl(mut m, mut out, v(-0.152, 0.37, (z_zc - 0.076)), v(-0.152, 0.37, (z_zc - 0.07)), 0.022, 0.022, 8i32, true)
+        mb_cyl(mut m, mut out, v(0.152, 0.37, (z_zc + 0.07)), v(0.152, 0.37, (z_zc + 0.076)), 0.022, 0.022, 8i32, true)
+        m.st = finish(0x4C4F52u32, 7i32, 0.55, 0.0, 0.8)
+        mb_cyl(mut m, mut out, v(0.0, 0.505, (z_zc - 0.088)), v(0.0, 0.505, (z_zc - 0.076)), 0.013, 0.013, 6i32, true)
+        mb_cyl(mut m, mut out, v(0.0, 0.505, (z_zc + 0.076)), v(0.0, 0.505, (z_zc + 0.088)), 0.013, 0.013, 6i32, true)
+        mb_cyl(mut m, mut out, v(-0.152, 0.37, (z_zc - 0.088)), v(-0.152, 0.37, (z_zc - 0.076)), 0.012, 0.012, 6i32, true)
+        mb_cyl(mut m, mut out, v(0.152, 0.37, (z_zc + 0.076)), v(0.152, 0.37, (z_zc + 0.088)), 0.012, 0.012, 6i32, true)
+    }
+    m.xf = z_X0
+    m.st = finish(0x6A5137u32, 8i32, 0.78, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.656, 0.0), v(0.055, 0.049, 0.68), 0i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsPicnicTable")
+pub fn grid_placed_dsPicnicTable(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsPicnicTable(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

@@ -1,0 +1,213 @@
+namespace mesh
+
+// Generated from block_parts.h::dsNewspaperPile
+
+priv fn gen_rot_axis_dsNewspaperPile(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsNewspaperPile_rotAt0(fused: bool, z_X0: Transform, z_p: V3, z_ry: f32, z_rx: f32, z_rz: f32) -> Transform needs { Geometry, Extra } {
+    return compose(compose(compose(compose(z_X0, trans(z_p), fused), gen_rot_axis_dsNewspaperPile(v(0.0, 1.0, 0.0), z_ry), fused), gen_rot_axis_dsNewspaperPile(v(1.0, 0.0, 0.0), z_rx), fused), gen_rot_axis_dsNewspaperPile(v(0.0, 0.0, 1.0), z_rz), fused)
+}
+
+priv fn f_dsNewspaperPile_two1(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    mb_quad(mut m, mut out, z_d, z_c, z_b, z_a)
+}
+
+priv fn f_dsNewspaperPile_bundle2(fused: bool, z_X0: Transform, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_p: V3, z_ry: f32, z_rx: f32, z_rz: f32, z_dx: f32, z_dz: f32, z_h: f32, z_layers: i32) needs { Geometry, Extra } {
+    let z_B: Transform = f_dsNewspaperPile_rotAt0(fused, z_X0, z_p, z_ry, z_rx, z_rz)
+    let z_hx: f32 = (z_dx * 0.5)
+    let z_hz: f32 = (z_dz * 0.5)
+    let z_hh: f32 = (z_h * 0.5)
+    let z_th: f32 = (z_h / z_layers.to_f32())
+    let z_pal: [i32; 4] = [15262676i32, 14407108i32, 15723485i32, 13683128i32]
+    for z_i in 0i32..z_layers {
+        let z_yy: f32 = mad(z_th, (z_i.to_f32() + 0.5), (-(z_hh)), fused)
+        let z_ox: f32 = draw(mut rng, -0.0045, 0.0045, fused)
+        let z_oz: f32 = draw(mut rng, -0.0045, 0.0045, fused)
+        let z_a: f32 = draw(mut rng, -0.035, 0.035, fused)
+        let z_ci: i32 = gridlock.rng_i(mut rng, 4i32)
+        if (z_i == 0i32) {
+            z_ci = 3i32
+        }
+        if (z_i == (z_layers - 1i32)) {
+            z_ci = 2i32
+        }
+        m.st = finish((z_pal[z_ci.to_u64()]).to_u32(), 0i32, draw(mut rng, 0.78, 0.9, fused), 0.0, 0.0)
+        let z_Sx: Transform = compose(compose(z_B, trans(v(z_ox, z_yy, z_oz)), fused), gen_rot_axis_dsNewspaperPile(v(0.0, 1.0, 0.0), z_a), fused)
+        m.xf = z_Sx
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(mad((-(z_th)), 0.11, z_hx, fused), (z_th * 0.46), mad((-(z_th)), 0.11, z_hz, fused)), 0i32)
+        if (z_i == (z_layers - 1i32)) {
+            m.st = finish(0x46423Bu32, 0i32, 0.9, 0.0, 0.0)
+            m.xf = compose(z_Sx, trans(v(((-(z_hx)) * 0.3), mad(z_th, 0.46, 0.0012, fused), ((-(z_hz)) * 0.42))), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((z_hx * 0.38), 0.0012, (z_hz * 0.12)), 0i32)
+            m.xf = compose(z_Sx, trans(v((z_hx * 0.14), mad(z_th, 0.46, 0.0012, fused), (z_hz * 0.26))), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((z_hx * 0.56), 0.0011, (z_hz * 0.05)), 0i32)
+        }
+    }
+    m.st = finish(0xC5A76Eu32, 11i32, 0.84, 0.0, 0.0)
+    let z_tr: f32 = 0.0042
+    let z_ty: f32 = (z_hh + 0.0036)
+    let z_zs: [f32; 2] = [(z_hz * 0.4), ((-(z_hz)) * 0.34)]
+    let z_xA: f32 = ((-(z_hx)) * 0.17)
+    m.xf = z_B
+    for z_k in 0i32..2i32 {
+        let z_z0: f32 = z_zs[z_k.to_u64()]
+        mb_cyl(mut m, mut out, v(((-(z_hx)) - 0.004), z_ty, z_z0), v((z_hx + 0.004), z_ty, z_z0), z_tr, z_tr, 6i32, false)
+        mb_cyl(mut m, mut out, v((z_hx + 0.004), z_ty, z_z0), v((z_hx + 0.004), (-(z_ty)), z_z0), z_tr, z_tr, 6i32, false)
+        mb_cyl(mut m, mut out, v((z_hx + 0.004), (-(z_ty)), z_z0), v(((-(z_hx)) - 0.004), (-(z_ty)), z_z0), z_tr, z_tr, 6i32, false)
+        mb_cyl(mut m, mut out, v(((-(z_hx)) - 0.004), (-(z_ty)), z_z0), v(((-(z_hx)) - 0.004), z_ty, z_z0), z_tr, z_tr, 6i32, false)
+    }
+    mb_cyl(mut m, mut out, v(z_xA, z_ty, ((-(z_hz)) - 0.004)), v(z_xA, z_ty, (z_hz + 0.004)), z_tr, z_tr, 6i32, false)
+    mb_cyl(mut m, mut out, v(z_xA, z_ty, (z_hz + 0.004)), v(z_xA, (-(z_ty)), (z_hz + 0.004)), z_tr, z_tr, 6i32, false)
+    mb_cyl(mut m, mut out, v(z_xA, (-(z_ty)), (z_hz + 0.004)), v(z_xA, (-(z_ty)), ((-(z_hz)) - 0.004)), z_tr, z_tr, 6i32, false)
+    mb_cyl(mut m, mut out, v(z_xA, (-(z_ty)), ((-(z_hz)) - 0.004)), v(z_xA, z_ty, ((-(z_hz)) - 0.004)), z_tr, z_tr, 6i32, false)
+    m.st = finish(0xBD9D64u32, 11i32, 0.86, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(z_xA, (z_hh + 0.0072), z_zs[0u64]), v((z_tr * 1.9), (z_tr * 1.5), (z_tr * 1.9)), 5i32, 3i32)
+    mb_ball(mut m, mut out, v(z_xA, (z_hh + 0.0072), z_zs[1u64]), v((z_tr * 1.8), (z_tr * 1.4), (z_tr * 1.8)), 5i32, 3i32)
+    let _pts_1: [V3; 4] = [v(z_xA, (z_hh + 0.007), z_zs[0u64]), v((z_xA + 0.035), (z_hh + 0.0036), (z_zs[0u64] + 0.016)), v((z_xA + 0.075), (z_hh + 0.003), (z_zs[0u64] + 0.004)), v((z_xA + 0.11), (z_hh + 0.003), (z_zs[0u64] + 0.02))]
+    mb_tube(mut m, mut out, _pts_1, 0.0032, 6i32)
+}
+
+priv fn f_dsNewspaperPile_carton3(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, mut rng: gridlock.Rng, z_base: V3, z_ry: f32, z_dx: f32, z_dz: f32, z_h: f32, z_col: i32) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(z_base), fused), gen_rot_axis_dsNewspaperPile(v(0.0, 1.0, 0.0), z_ry), fused)
+    let z_hx: f32 = (z_dx * 0.5)
+    let z_hz: f32 = (z_dz * 0.5)
+    m.st = finish(z_col.to_u32(), 0i32, draw(mut rng, 0.86, 0.92, fused), 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0, (z_h * 0.5), 0.0), v(z_hx, (z_h * 0.5), z_hz), 0.007)
+    m.st = finish(0x8B6942u32, 0i32, 0.92, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, (z_h + 0.0006), 0.0), v(0.003, 0.0007, (z_hz * 0.93)), 0i32)
+    m.st = finish(0xCDBD92u32, 0i32, 0.58, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, (z_h + 0.0018), 0.0), v(0.024, 0.0012, (z_hz * 0.965)), 0i32)
+    mb_box(mut m, mut out, v(0.0, (z_h - 0.028), (z_hz + 0.0014)), v(0.024, 0.032, 0.0014), 0i32)
+    mb_box(mut m, mut out, v(0.0, (z_h - 0.028), ((-(z_hz)) - 0.0014)), v(0.024, 0.032, 0.0014), 0i32)
+    m.st = finish(0xDDD5C3u32, 0i32, 0.84, 0.0, 0.0)
+    mb_box(mut m, mut out, v((z_hx + 0.0014), (z_h * 0.58), ((-(z_hz)) * 0.45)), v(0.0014, (z_h * 0.16), (z_hz * 0.22)), 0i32)
+    m.st = finish(0x4B453Du32, 0i32, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v((z_hx + 0.003), (z_h * 0.64), ((-(z_hz)) * 0.45)), v(0.0008, (z_h * 0.03), (z_hz * 0.14)), 0i32)
+    mb_box(mut m, mut out, v((z_hx + 0.003), (z_h * 0.54), ((-(z_hz)) * 0.45)), v(0.0008, (z_h * 0.018), (z_hz * 0.17)), 0i32)
+}
+
+priv fn model_dsNewspaperPile(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_yb: f32 = 0.067
+    m.st = finish(0x6F5538u32, 8i32, 0.88, 0.0, 0.0)
+    for z_i in 0i32..3i32 {
+        let z_z: f32 = mad(z_i.to_f32(), 0.38, -0.38, fused)
+        m.xf = compose(compose(z_X0, trans(v(0.0, 0.023, z_z)), fused), gen_rot_axis_dsNewspaperPile(v(0.0, 1.0, 0.0), draw(mut rng, -0.015, 0.015, fused)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((0.204 + draw(mut rng, -0.004, 0.004, fused)), 0.023, 0.032), 0i32)
+    }
+    let z_slatCol: [i32; 5] = [8939589i32, 8216383i32, 9400396i32, 8479553i32, 9071431i32]
+    for z_i_2 in 0i32..5i32 {
+        m.st = finish((z_slatCol[z_i_2.to_u64()]).to_u32(), 8i32, draw(mut rng, 0.8, 0.9, fused), 0.0, 0.0)
+        let z_x: f32 = (mad(z_i_2.to_f32(), 0.09, -0.18, fused) + draw(mut rng, -0.002, 0.002, fused))
+        m.xf = compose(compose(z_X0, trans(v(z_x, 0.056, draw(mut rng, -0.003, 0.003, fused))), fused), gen_rot_axis_dsNewspaperPile(v(0.0, 1.0, 0.0), draw(mut rng, -0.008, 0.008, fused)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.021, 0.011, (0.445 + draw(mut rng, -0.003, 0.003, fused))), 0i32)
+    }
+    f_dsNewspaperPile_bundle2(fused, z_X0, mut rng, mut m, mut out, v(0.006, (z_yb + 0.051), -0.292), 0.03, 0.0, 0.008, 0.36, 0.282, 0.102, 6i32)
+    f_dsNewspaperPile_bundle2(fused, z_X0, mut rng, mut m, mut out, v(-0.004, 0.2195, -0.291), -0.04, 0.006, -0.012, 0.36, 0.282, 0.103, 6i32)
+    f_dsNewspaperPile_bundle2(fused, z_X0, mut rng, mut m, mut out, v(-0.004, (z_yb + 0.051), 0.001), -0.03, 0.0, 0.008, 0.36, 0.285, 0.102, 6i32)
+    f_dsNewspaperPile_bundle2(fused, z_X0, mut rng, mut m, mut out, v(0.005, 0.2195, 0.004), 0.04, -0.005, 0.011, 0.355, 0.28, 0.103, 6i32)
+    f_dsNewspaperPile_bundle2(fused, z_X0, mut rng, mut m, mut out, v(0.0, 0.435, -0.12), 0.16, -0.01, 0.016, 0.3, 0.265, 0.103, 6i32)
+    f_dsNewspaperPile_bundle2(fused, z_X0, mut rng, mut m, mut out, v(-0.002, 0.5315, -0.115), -0.18, 0.016, -0.026, 0.27, 0.24, 0.098, 5i32)
+    f_dsNewspaperPile_carton3(fused, mut m, mut out, z_X0, mut rng, v(0.0, 0.27, -0.132), 0.035, 0.335, 0.52, 0.115, 11567701i32)
+    let z_TB: Transform = compose(compose(z_X0, trans(v(0.0, z_yb, 0.2995)), fused), gen_rot_axis_dsNewspaperPile(v(0.0, 1.0, 0.0), 0.025), fused)
+    let z_bx: f32 = 0.198
+    let z_bz: f32 = 0.142
+    let z_wt: f32 = 0.012
+    m.xf = z_TB
+    m.st = finish(0xA97C50u32, 0i32, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.007, 0.0), v((z_bx - 0.004), 0.007, (z_bz - 0.004)), 0i32)
+    mb_roundBox(mut m, mut out, v(mad((-(z_wt)), 0.5, z_bx, fused), 0.1025, 0.0), v((z_wt * 0.5), 0.1025, z_bz), 0.0025)
+    mb_roundBox(mut m, mut out, v(mad(z_wt, 0.5, (-(z_bx)), fused), 0.075, 0.0), v((z_wt * 0.5), 0.075, z_bz), 0.0025)
+    mb_box(mut m, mut out, v(mad(z_wt, 0.5, (-(z_bx)), fused), 0.206, ((-(z_bz)) * 0.5)), v((z_wt * 0.5), 0.056, (z_bz * 0.27)), 0i32)
+    mb_box(mut m, mut out, v(mad(z_wt, 0.5, (-(z_bx)), fused), 0.181, (z_bz * 0.42)), v((z_wt * 0.5), 0.031, (z_bz * 0.2)), 0i32)
+    mb_roundBox(mut m, mut out, v(0.0, 0.114, mad(z_wt, 0.5, (-(z_bz)), fused)), v(z_bx, 0.114, (z_wt * 0.5)), 0.0025)
+    mb_roundBox(mut m, mut out, v(0.0, 0.084, mad((-(z_wt)), 0.5, z_bz, fused)), v(z_bx, 0.084, (z_wt * 0.5)), 0.0025)
+    let z_spal: [i32; 4] = [15328470i32, 14472901i32, 15789278i32, 13814713i32]
+    for z_i_3 in 0i32..5i32 {
+        m.st = finish((z_spal[(((z_i_3 + 1i32) % 4i32)).to_u64()]).to_u32(), 0i32, draw(mut rng, 0.78, 0.9, fused), 0.0, 0.0)
+        m.xf = compose(compose(compose(z_TB, trans(v(draw(mut rng, -0.006, 0.006, fused), mad(z_i_3.to_f32(), 0.032, 0.03, fused), draw(mut rng, -0.005, 0.005, fused))), fused), gen_rot_axis_dsNewspaperPile(v(0.0, 1.0, 0.0), draw(mut rng, -0.08, 0.08, fused)), fused), gen_rot_axis_dsNewspaperPile(v(1.0, 0.0, 0.0), draw(mut rng, -0.01, 0.01, fused)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(mad((-(z_i_3.to_f32())), 0.003, 0.168, fused), 0.016, mad((-(z_i_3.to_f32())), 0.002, 0.119, fused)), 0i32)
+    }
+    m.st = finish(0xEFEBDDu32, 0i32, 0.86, 0.0, 0.0)
+    m.xf = compose(compose(compose(compose(z_TB, trans(v(-0.0185, 0.22, -0.015)), fused), gen_rot_axis_dsNewspaperPile(v(0.0, 1.0, 0.0), 0.04), fused), gen_rot_axis_dsNewspaperPile(v(1.0, 0.0, 0.0), 0.015), fused), gen_rot_axis_dsNewspaperPile(v(0.0, 0.0, 1.0), -0.175), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.1725, 0.011, 0.102), 0i32)
+    m.xf = z_TB
+    m.st = finish(0xB38556u32, 0i32, 0.92, 0.0, 0.0)
+    f_dsNewspaperPile_two1(fused, mut m, mut out, v(0.196, 0.205, -0.142), v(0.196, 0.205, 0.004), v(0.244, 0.182, 0.012), v(0.244, 0.158, -0.138))
+    f_dsNewspaperPile_two1(fused, mut m, mut out, v(0.196, 0.205, 0.004), v(0.196, 0.205, 0.142), v(0.243, 0.135, 0.136), v(0.244, 0.182, 0.012))
+    f_dsNewspaperPile_two1(fused, mut m, mut out, v(-0.19, 0.262, -0.108), v(-0.19, 0.262, -0.034), v(-0.241, 0.322, -0.02), v(-0.241, 0.29, -0.12))
+    m.st = finish(0xAA7D51u32, 0i32, 0.9, 0.0, 0.0)
+    f_dsNewspaperPile_two1(fused, mut m, mut out, v(-0.19, 0.212, 0.032), v(-0.19, 0.212, 0.087), v(-0.225, 0.258, 0.092), v(-0.226, 0.238, 0.038))
+    m.st = finish(0xB08154u32, 0i32, 0.92, 0.0, 0.0)
+    f_dsNewspaperPile_two1(fused, mut m, mut out, v(0.185, 0.168, 0.137), v(-0.185, 0.168, 0.137), v(-0.178, 0.25, 0.143), v(0.18, 0.238, 0.143))
+    m.st = finish(0xDDD6C4u32, 0i32, 0.84, 0.0, 0.0)
+    mb_box(mut m, mut out, v((z_bx + 0.0014), 0.125, -0.055), v(0.0014, 0.048, 0.062), 0i32)
+    m.st = finish(0x49433Bu32, 0i32, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v((z_bx + 0.003), 0.138, -0.055), v(0.0008, 0.012, 0.042), 0i32)
+    mb_box(mut m, mut out, v((z_bx + 0.003), 0.111, -0.055), v(0.0008, 0.007, 0.048), 0i32)
+    m.st = finish(0xCDBD92u32, 0i32, 0.58, 0.0, 0.0)
+    mb_box(mut m, mut out, v((z_bx + 0.0014), 0.176, 0.085), v(0.0014, 0.03, 0.022), 0i32)
+    f_dsNewspaperPile_two1(fused, mut m, mut out, v((z_bx + 0.0026), 0.146, 0.063), v((z_bx + 0.0026), 0.146, 0.107), v((z_bx + 0.026), 0.122, 0.1), v((z_bx + 0.026), 0.126, 0.068))
+    m.xf = z_TB
+    m.st = finish(0xE7E2D3u32, 0i32, 0.86, 0.0, 0.0)
+    f_dsNewspaperPile_two1(fused, mut m, mut out, v(0.108, 0.209, 0.015), v(0.108, 0.207, 0.088), v(0.2, 0.206, 0.085), v(0.199, 0.208, 0.012))
+    f_dsNewspaperPile_two1(fused, mut m, mut out, v(0.199, 0.208, 0.012), v(0.2, 0.206, 0.085), v(0.208, 0.11, 0.08), v(0.207, 0.113, 0.018))
+    m.xf = z_X0
+    m.st = finish(0xE0DACBu32, 0i32, 0.9, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(0.0, 0.417, 0.088), v(0.04, 0.034, 0.042), 9i32, 6i32)
+    m.xf = compose(compose(compose(compose(z_X0, trans(v(-0.035, 0.579, -0.13)), fused), gen_rot_axis_dsNewspaperPile(v(0.0, 1.0, 0.0), 0.55), fused), gen_rot_axis_dsNewspaperPile(v(1.0, 0.0, 0.0), 0.02), fused), gen_rot_axis_dsNewspaperPile(v(0.0, 0.0, 1.0), 0.03), fused)
+    m.st = finish(0xE9E4D5u32, 0i32, 0.84, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.085, 0.004, 0.058), 0i32)
+    m.st = finish(0x45413Au32, 0i32, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.015, 0.0052, -0.012), v(0.045, 0.0012, 0.011), 0i32)
+    mb_box(mut m, mut out, v(0.012, 0.0051, 0.022), v(0.05, 0.001, 0.004), 0i32)
+    m.xf = z_X0
+    m.st = finish(0xECE7D9u32, 0i32, 0.86, 0.0, 0.0)
+    f_dsNewspaperPile_two1(fused, mut m, mut out, v(0.243, 0.002, -0.272), v(0.239, 0.002, -0.048), v(0.21, 0.195, -0.042), v(0.212, 0.195, -0.262))
+    f_dsNewspaperPile_two1(fused, mut m, mut out, v(0.212, 0.195, -0.262), v(0.21, 0.195, -0.042), v(0.166, 0.388, -0.022), v(0.168, 0.388, -0.242))
+    m.st = finish(0xDFD9C8u32, 0i32, 0.88, 0.0, 0.0)
+    f_dsNewspaperPile_two1(fused, mut m, mut out, v(0.244, 0.002, 0.03), v(0.241, 0.002, 0.215), v(0.196, 0.278, 0.2), v(0.2, 0.27, 0.038))
+    m.st = finish(0xE2DDCEu32, 0i32, 0.88, 0.0, 0.0)
+    f_dsNewspaperPile_two1(fused, mut m, mut out, v(0.17, 0.004, 0.06), v(0.246, 0.003, 0.088), v(0.24, 0.014, 0.3), v(0.175, 0.006, 0.275))
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsNewspaperPile")
+pub fn grid_placed_dsNewspaperPile(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsNewspaperPile(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

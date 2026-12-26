@@ -1,0 +1,47 @@
+namespace gridlock
+
+// A positive stroke moves out, a negative one returns. Capture eligibility
+// before an idle car parks or its tyres throw more water onto the glass.
+@repr(C) pub struct FleetGlass {
+    age: f32, stroke: f32, generation: u32
+    slot: u8, kind: u8, car: bool, parked: bool, damaged: bool, powered: bool
+}
+
+priv fn fleet_stroke(mut g: FleetGlass, rain: f32, dt: f32) {
+    let wet = rain > 0.12 || g.age < 4.0
+    // A bus or two-wheeler cannot start a cycle. An existing stroke still
+    // obeys the normal return and interruption rules.
+    if g.stroke == 0.0 && !(wet && g.powered && g.car && g.kind.to_i32() != VK_BUS) { return }
+    if g.parked || g.damaged {
+        g.stroke = 0.0
+    } else if !wet || !g.powered {
+        let home = dt.fma(2.6,-dyn_abs(g.stroke))
+        g.stroke = if home < 0.0 { home } else { 0.0 }
+    } else {
+        let speed = (g.generation & 15u32).to_f32().fma(0.009,rain.fma(0.83,1.22))
+        g.stroke = dt.fma(speed,g.stroke)
+        if g.stroke >= 1.0 { g.stroke -= 2.0 }
+    }
+}
+
+@export("grid_fleet_wipers")
+pub fn fleet_wipers(mut glass: [FleetGlass], rain: f32, dt: f32) {
+    for k in 0u64..glass.len() { fleet_stroke(mut glass[k],rain,dt) }
+}
+
+test "rain and splash expiry are strict, an interrupted sweep returns to zero" {
+    let g = FleetGlass {
+        age:4.0,stroke:0.0,generation:0u32,slot:0u8,kind:0u8,
+        car:true,parked:false,damaged:false,powered:true
+    }
+    fleet_stroke(mut g,0.12,0.1)
+    assert g.stroke == 0.0
+    g.age = 3.99
+    fleet_stroke(mut g,0.12,0.1)
+    assert g.stroke > 0.13
+    g.powered = false
+    fleet_stroke(mut g,0.5,0.01)
+    assert g.stroke < 0.0
+    fleet_stroke(mut g,0.5,0.1)
+    assert g.stroke == 0.0
+}

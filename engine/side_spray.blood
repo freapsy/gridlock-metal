@@ -1,0 +1,130 @@
+namespace gridlock
+
+@repr(C) pub struct SprayState {
+    booth: i32 = -1, elapsed: f32 = 0.0, sprayed: u32 = 0, hue: i32 = 0, free: bool = false
+}
+@derive(Copy) @repr(C) pub struct SprayVisit {
+    local: DynamicsVec, distance_sq: f32, speed: f32, half_length: f32
+    generation: u32, booth: i32, cash: i64, spent: i64, dt: f32
+    vehicle: bool, bicycle: bool, wrecked: bool
+}
+@repr(C) pub struct SprayAction {
+    payment: Payment = Payment { cash:0, spent:0, success:false }
+    price: i64 = 0, drag: f32 = 1.0, notice: i32 = 0
+    mist: i32 = -1, lift: f32 = 0.0, drift: f32 = 0.0
+    charge: bool = false, begin: bool = false, nozzle: bool = false
+    raise_door: bool = false, repair: bool = false, finish: bool = false
+}
+
+priv const SPRAY_WALK: i32 = 1
+priv const SPRAY_BIKE: i32 = 2
+priv const SPRAY_LONG: i32 = 3
+priv const SPRAY_PARTIAL: i32 = 4
+priv const SPRAY_EMPTY: i32 = 5
+
+priv fn spray_entry(mut s: SprayState, v: SprayVisit) -> SprayAction needs { Math } {
+    let a = SprayAction {}
+    // Only a visit to the outer ring re-arms a previously painted car.
+    if Math.sqrt(v.distance_sq) > 9.0 { s.sprayed = 0 }
+    let p = v.local
+    if !v.vehicle {
+        if dyn_abs(p.x) < 5.5 && dyn_abs(p.z) < 3.0 { a.notice = SPRAY_WALK }
+        return a
+    }
+    let inside = p.x < 2.6 && p.x > -4.2 && dyn_abs(p.z) < 2.3 && dyn_abs(p.y) < 2.0
+    if !inside { return a }
+    if v.bicycle {
+        a.notice = SPRAY_BIKE
+        return a
+    }
+    if v.wrecked || s.sprayed == v.generation { return a }
+    if v.speed > 1.2 {
+        a.drag = 0.985
+        return a
+    }
+    if v.half_length > 3.0 {
+        a.notice = SPRAY_LONG
+        return a
+    }
+
+    // A customer with no cash still gets the payment sound. Only the
+    // story's free job bypasses settlement and its effects altogether.
+    if !s.free {
+        a.charge = true
+        a.price = if v.cash < 150 { v.cash } else { 150i64 }
+        if a.price < 150 {
+            a.notice = if a.price > 0 { SPRAY_PARTIAL } else { SPRAY_EMPTY }
+        }
+        a.payment = spend(v.cash,v.spent,a.price)
+    }
+    s.booth = v.booth
+    s.elapsed = 0.0
+    a.begin = true
+    a
+}
+
+@export("grid_places_spray")
+pub fn places_spray(mut s: SprayState, v: SprayVisit, mut random: Rng) -> SprayAction needs { Math } {
+    if s.booth < 0 { return spray_entry(mut s,v) }
+    let a = SprayAction {}
+    let previous = s.elapsed
+    s.elapsed += v.dt
+    let time = s.elapsed
+    if v.vehicle { a.drag = 0.9 }
+    a.nozzle = previous < 0.8 && time >= 0.8
+    a.raise_door = previous < 2.55 && time >= 2.55
+
+    // A frame crossing the paint time may also emit a burst. The mist
+    // always uses the next hue as seen before the repair, even on a free job.
+    let next = (s.hue+1)%10
+    if time > 0.8 && time < 2.6 && Math.modulo(time,0.24) < v.dt {
+        a.mist = next
+        a.lift = rng_range(mut random,0.1,0.5)
+        a.drift = rng_range(mut random,-1.8,1.8)
+    }
+    if previous < 1.5 && time >= 1.5 && v.vehicle {
+        s.hue = if s.free { 0i32 } else { next }
+        a.repair = true
+    }
+    if time > 3.1 {
+        a.finish = true
+        s.sprayed = v.generation
+        s.booth = -1
+        s.free = false
+    }
+    a
+}
+
+test "side spray zero price settles but a free job skips settlement" {
+    let v = SprayVisit { local:DynamicsVec {x:0.0,y:0.0,z:0.0}, distance_sq:0.0, speed:1.2, half_length:3.0,
+                         generation:11, booth:2, cash:0, spent:11, dt:1.0, vehicle:true, bicycle:false, wrecked:false }
+    let s = SprayState {}
+    let r = Rng {s:71}
+    provide { Math } {
+        let start = places_spray(mut s,v,mut r)
+        assert start.charge && start.payment.success && start.payment.spent == 11 && start.notice == SPRAY_EMPTY
+        assert s.booth == 2 && s.elapsed == 0.0
+        s.booth = -1
+        s.free = true
+        let gift = places_spray(mut s,v,mut r)
+        assert gift.begin && !gift.charge && gift.notice == 0 && r.s == 71
+    }
+}
+
+test "side spray a long frame keeps the mist before paint and clears the free flag last" {
+    let v = SprayVisit { local:DynamicsVec {x:0.0,y:0.0,z:0.0}, distance_sq:0.0, speed:0.0, half_length:2.0,
+                         generation:8, booth:1, cash:300, spent:0, dt:2.55, vehicle:true, bicycle:false, wrecked:false }
+    let s = SprayState { booth:1, hue:6, free:true }
+    let r = Rng {s:13}
+    let expected = Rng {s:13}
+    rng_next(mut expected)
+    rng_next(mut expected)
+    provide { Math } {
+        let a = places_spray(mut s,v,mut r)
+        assert a.nozzle && a.raise_door && a.repair && !a.finish && a.mist == 7
+        assert s.hue == 0 && s.free && r.s == expected.s
+        let b = places_spray(mut s,v,mut r)
+        assert b.finish && !b.repair && !b.nozzle && !b.raise_door && b.mist == -1
+        assert s.booth == -1 && s.sprayed == 8 && !s.free && r.s == expected.s
+    }
+}

@@ -1,0 +1,271 @@
+namespace mesh
+
+// Generated from block_parts.h::dsBarbecue
+
+priv fn gen_rot_axis_dsBarbecue(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsBarbecue_rot30(fused: bool, z_ry: f32, z_rx: f32, z_rz: f32) -> Transform needs { Geometry, Extra } {
+    return compose(compose(gen_rot_axis_dsBarbecue(v(0.0, 1.0, 0.0), z_ry), gen_rot_axis_dsBarbecue(v(1.0, 0.0, 0.0), z_rx), fused), gen_rot_axis_dsBarbecue(v(0.0, 0.0, 1.0), z_rz), fused)
+}
+
+priv fn f_dsBarbecue_putBox1_t0(fused: bool, mut m: Builder, mut out: [Command], z_B: Transform, z_c: V3, z_h: V3, z_ry: f32, z_rx: f32, z_rz: f32, z_col: i32, z_mtrl: i32, z_rough: f32, z_metal: f32) needs { Geometry, Extra } {
+    m.st = finish(z_col.to_u32(), z_mtrl, z_rough, 0.0, z_metal)
+    m.xf = compose(compose(z_B, trans(z_c), fused), f_dsBarbecue_rot30(fused, z_ry, z_rx, z_rz), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), z_h, 0i32)
+}
+
+priv fn f_dsBarbecue_putRBox2_t0(fused: bool, mut m: Builder, mut out: [Command], z_B: Transform, z_c: V3, z_h: V3, z_ph: f32, z_ry: f32, z_rx: f32, z_rz: f32, z_col: i32, z_mtrl: i32, z_rough: f32) needs { Geometry, Extra } {
+    m.st = finish(z_col.to_u32(), z_mtrl, z_rough, 0.0, 0.0)
+    m.xf = compose(compose(z_B, trans(z_c), fused), f_dsBarbecue_rot30(fused, z_ry, z_rx, z_rz), fused)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), z_h, z_ph)
+}
+
+priv fn f_dsBarbecue_putCyl3_t0(fused: bool, mut m: Builder, mut out: [Command], z_B: Transform, z_a: V3, z_b: V3, z_ra: f32, z_rb: f32, z_seg: i32, z_cap: bool, z_col: i32, z_mtrl: i32, z_rough: f32, z_metal: f32) needs { Geometry, Extra } {
+    m.st = finish(z_col.to_u32(), z_mtrl, z_rough, 0.0, z_metal)
+    m.xf = z_B
+    mb_cyl(mut m, mut out, z_a, z_b, z_ra, z_rb, z_seg, z_cap)
+}
+
+priv fn f_dsBarbecue_putBall4_t0(fused: bool, mut m: Builder, mut out: [Command], z_B: Transform, z_c: V3, z_rad: V3, z_seg: i32, z_rings: i32, z_col: i32, z_mtrl: i32, z_rough: f32, z_metal: f32) needs { Geometry, Extra } {
+    m.st = finish(z_col.to_u32(), z_mtrl, z_rough, 0.0, z_metal)
+    m.xf = compose(z_B, trans(z_c), fused)
+    mb_ball(mut m, mut out, v(0.0, 0.0, 0.0), z_rad, z_seg, z_rings)
+}
+
+priv fn f_dsBarbecue_putTube5_t0(fused: bool, mut m: Builder, mut out: [Command], z_B: Transform, z_pts: [V3], z_rad: f32, z_seg: i32, z_col: i32, z_mtrl: i32, z_rough: f32, z_metal: f32) needs { Geometry, Extra } {
+    m.st = finish(z_col.to_u32(), z_mtrl, z_rough, 0.0, z_metal)
+    m.xf = z_B
+    let _tp_1: [V3] = z_pts
+    mb_tube(mut m, mut out, _tp_1, z_rad, z_seg)
+}
+
+priv fn f_dsBarbecue_wd6(fused: bool, z_wc: [i32; 6], mut rng: gridlock.Rng) -> i32 needs { Geometry, Extra } {
+    return z_wc[(gridlock.rng_i(mut rng, 6i32)).to_u64()]
+}
+
+priv fn f_dsBarbecue_chair7(fused: bool, z_X0: Transform, mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, z_wc: [i32; 6], z_o: V3, z_yaw: f32) needs { Geometry, Extra } {
+    let z_B: Transform = compose(compose(z_X0, trans(z_o), fused), gen_rot_axis_dsBarbecue(v(0.0, 1.0, 0.0), z_yaw), fused)
+    for _j_8 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_8 * 2i32))
+        f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_B, v(0.168, 0.011, (z_s.to_f32() * 0.172)), v(0.03, 0.011, 0.03), 0.0, 0.0, 0.0, 2829614i32, 23i32, 0.88, 0.0)
+        f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_B, v(0.168, 0.202, (z_s.to_f32() * 0.172)), v(0.023, 0.18, 0.023), draw(mut rng, -0.02, 0.02, fused), 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.87, 0.0)
+        f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_B, v(-0.185, 0.011, (z_s.to_f32() * 0.182)), v(0.031, 0.011, 0.031), 0.0, 0.0, 0.0, 2829614i32, 23i32, 0.88, 0.0)
+        f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_B, v(-0.185, 0.4335, (z_s.to_f32() * 0.182)), v(0.025, 0.4115, 0.025), draw(mut rng, -0.015, 0.015, fused), 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.87, 0.0)
+    }
+    f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_B, v(0.168, 0.402, 0.0), v(0.02, 0.02, 0.17), 0.0, 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.88, 0.0)
+    f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_B, v(-0.172, 0.402, 0.0), v(0.02, 0.02, 0.17), 0.0, 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.88, 0.0)
+    for _j_9 in 0i32..2i32 {
+        let z_s_2: i32 = (-1i32 + (_j_9 * 2i32))
+        f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_B, v(0.0, 0.402, (z_s_2.to_f32() * 0.172)), v(0.18, 0.02, 0.02), 0.0, 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.88, 0.0)
+    }
+    for z_i in 0i32..5i32 {
+        let z_z: f32 = mad(z_i.to_f32(), 0.08, -0.16, fused)
+        f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_B, v((0.01 + draw(mut rng, -0.003, 0.003, fused)), 0.435, z_z), v(0.195, 0.015, 0.034), draw(mut rng, -0.006, 0.006, fused), 0.0, draw(mut rng, -0.004, 0.004, fused), f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, (0.84 + draw(mut rng, 0.0, 0.06, fused)), 0.0)
+    }
+    for z_i_2 in 0i32..3i32 {
+        let z_y: f32 = mad(z_i_2.to_f32(), 0.1, 0.545, fused)
+        f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_B, v((-0.183 + draw(mut rng, -0.002, 0.002, fused)), z_y, 0.0), v(0.015, 0.036, 0.159), draw(mut rng, -0.01, 0.01, fused), 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.86, 0.0)
+    }
+    f_dsBarbecue_putRBox2_t0(fused, mut m, mut out, z_B, v(-0.185, 0.812, 0.0), v(0.024, 0.04, 0.208), 0.01, draw(mut rng, -0.01, 0.01, fused), 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.85)
+    for _j_10 in 0i32..2i32 {
+        let z_s_3: i32 = (-1i32 + (_j_10 * 2i32))
+        f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_B, v(-0.0125, 0.625, (z_s_3.to_f32() * 0.19)), v(0.175, 0.018, 0.03), draw(mut rng, -0.008, 0.008, fused), 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.83, 0.0)
+        f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_B, v(0.135, 0.5135, (z_s_3.to_f32() * 0.18)), v(0.018, 0.0935, 0.018), 0.0, 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.87, 0.0)
+        let z_z0: f32 = (z_s_3.to_f32() * 0.219)
+        let z_z1: f32 = (z_s_3.to_f32() * 0.232)
+        let z_bc: i32 = (if gridlock.rng_chance(mut rng, 0.35) { 7225383i32 } else { 4869456i32 })
+        f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_B, v(0.135, 0.618, z_z0), v(0.135, 0.618, z_z1), 0.01, 0.009, 6i32, true, z_bc, 7i32, 0.58, 0.75)
+    }
+}
+
+priv fn f_dsBarbecue_plate8(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_p: V3) needs { Geometry, Extra } {
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_p.x, 0.7225, z_p.z), v(z_p.x, 0.7285, z_p.z), 0.061, 0.064, 12i32, true, 15261906i32, 0i32, 0.48, 0.0)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_p.x, 0.726, z_p.z), v(z_p.x, 0.7345, z_p.z), 0.084, 0.108, 16i32, true, 15261906i32, 0i32, 0.46, 0.0)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_p.x, 0.7345, z_p.z), v(z_p.x, 0.7365, z_p.z), 0.078, 0.08, 14i32, true, 13616304i32, 0i32, 0.52, 0.0)
+}
+
+priv fn f_dsBarbecue_bottle9(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_b: V3, z_s: f32, z_glass: i32, z_label: i32, z_cap: i32) needs { Geometry, Extra } {
+    let z_y: f32 = 0.7225
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_b.x, z_y, z_b.z), v(z_b.x, mad(0.085, z_s, z_y, fused), z_b.z), (0.031 * z_s), (0.032 * z_s), 12i32, true, z_glass, 0i32, 0.14, 0.0)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_b.x, mad(0.082, z_s, z_y, fused), z_b.z), v(z_b.x, mad(0.118, z_s, z_y, fused), z_b.z), (0.032 * z_s), (0.014 * z_s), 12i32, true, z_glass, 0i32, 0.14, 0.0)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_b.x, mad(0.116, z_s, z_y, fused), z_b.z), v(z_b.x, mad(0.188, z_s, z_y, fused), z_b.z), (0.013 * z_s), (0.013 * z_s), 10i32, true, z_glass, 0i32, 0.14, 0.0)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_b.x, mad(0.183, z_s, z_y, fused), z_b.z), v(z_b.x, mad(0.193, z_s, z_y, fused), z_b.z), (0.0155 * z_s), (0.0155 * z_s), 8i32, true, z_glass, 0i32, 0.16, 0.0)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_b.x, mad(0.193, z_s, z_y, fused), z_b.z), v(z_b.x, mad(0.204, z_s, z_y, fused), z_b.z), (0.0165 * z_s), (0.016 * z_s), 8i32, true, z_cap, 7i32, 0.55, 0.6)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_b.x, mad(0.03, z_s, z_y, fused), z_b.z), v(z_b.x, mad(0.078, z_s, z_y, fused), z_b.z), (0.0328 * z_s), (0.0328 * z_s), 12i32, false, z_label, 0i32, 0.78, 0.0)
+}
+
+priv fn model_dsBarbecue(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(7319u32)
+    let z_wc: [i32; 6] = [8219220i32, 7167049i32, 9008736i32, 6246722i32, 9666922i32, 7692878i32]
+    let z_tx: f32 = 0.25
+    let z_tz: f32 = 0.05
+    for z_i in 0i32..6i32 {
+        let z_x: f32 = mad(z_i.to_f32(), 0.111, (z_tx - 0.2775), fused)
+        let z_yw: f32 = draw(mut rng, -0.005, 0.005, fused)
+        let z_ph: f32 = (0.0045 + draw(mut rng, 0.0, 0.0015, fused))
+        let z_ln: f32 = (0.54 + draw(mut rng, -0.0025, 0.0025, fused))
+        f_dsBarbecue_putRBox2_t0(fused, mut m, mut out, z_X0, v(z_x, 0.705, z_tz), v(0.0525, 0.0175, z_ln), z_ph, z_yw, 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, (0.82 + draw(mut rng, 0.0, 0.09, fused)))
+    }
+    for z_i_2 in 0i32..4i32 {
+        let z_slat: i32 = gridlock.rng_i(mut rng, 6i32)
+        let z_xb: f32 = (mad(z_slat.to_f32(), 0.111, (z_tx - 0.2775), fused) + draw(mut rng, -0.032, 0.032, fused))
+        let z_zc: f32 = (z_tz + draw(mut rng, -0.4, 0.4, fused))
+        let z_hl: f32 = draw(mut rng, 0.022, 0.065, fused)
+        let z_cc: i32 = (if gridlock.rng_chance(mut rng, 0.7) { 4010280i32 } else { 10193269i32 })
+        f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_X0, v(z_xb, 0.723, z_zc), v(draw(mut rng, 0.002, 0.0045, fused), 0.0009, z_hl), draw(mut rng, -0.012, 0.012, fused), 0.0, 0.0, z_cc, 8i32, 0.95, 0.0)
+    }
+    f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_X0, v((z_tx - 0.285), 0.655, z_tz), v(0.023, 0.036, 0.5), 0.0, 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.86, 0.0)
+    f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_X0, v((z_tx + 0.285), 0.655, z_tz), v(0.023, 0.036, 0.5), 0.0, 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.86, 0.0)
+    f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_X0, v(z_tx, 0.655, (z_tz - 0.49)), v(0.262, 0.036, 0.022), 0.0, 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.86, 0.0)
+    f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_X0, v(z_tx, 0.655, (z_tz + 0.49)), v(0.262, 0.036, 0.022), 0.0, 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.86, 0.0)
+    f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_X0, v(z_tx, 0.68, (z_tz - 0.34)), v(0.31, 0.02, 0.022), 0.0, 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.88, 0.0)
+    f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_X0, v(z_tx, 0.68, z_tz), v(0.31, 0.02, 0.022), 0.0, 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.88, 0.0)
+    f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_X0, v(z_tx, 0.68, (z_tz + 0.34)), v(0.31, 0.02, 0.022), 0.0, 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.88, 0.0)
+    for _j_2 in 0i32..2i32 {
+        let z_ix: i32 = (-1i32 + (_j_2 * 2i32))
+        for _j_3 in 0i32..2i32 {
+            let z_iz: i32 = (-1i32 + (_j_3 * 2i32))
+            let z_lx: f32 = mad(z_ix.to_f32(), 0.262, z_tx, fused)
+            let z_lz: f32 = mad(z_iz.to_f32(), 0.465, z_tz, fused)
+            let z_fc: i32 = (if gridlock.rng_chance(mut rng, 0.4) { 7225383i32 } else { 3027250i32 })
+            f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_X0, v(z_lx, 0.011, z_lz), v(0.036, 0.011, 0.036), 0.0, 0.0, 0.0, z_fc, 7i32, 0.78, 0.4)
+            f_dsBarbecue_putRBox2_t0(fused, mut m, mut out, z_X0, v(z_lx, 0.3205, z_lz), v(0.031, 0.2985, 0.031), 0.008, draw(mut rng, -0.02, 0.02, fused), 0.0, 0.0, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.86)
+        }
+    }
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v((z_tx - 0.262), 0.205, (z_tz - 0.465)), v((z_tx - 0.262), 0.205, (z_tz + 0.465)), 0.022, 0.021, 8i32, true, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.87, 0.0)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v((z_tx + 0.262), 0.205, (z_tz - 0.465)), v((z_tx + 0.262), 0.205, (z_tz + 0.465)), 0.021, 0.022, 8i32, true, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.87, 0.0)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v((z_tx - 0.262), 0.205, z_tz), v((z_tx + 0.262), 0.205, z_tz), 0.021, 0.021, 8i32, true, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.87, 0.0)
+    for _j_4 in 0i32..2i32 {
+        let z_sx2: i32 = (-1i32 + (_j_4 * 2i32))
+        let z_bx: f32 = mad(z_sx2.to_f32(), 0.283, z_tx, fused)
+        for _j_5 in 0i32..2i32 {
+            let z_sz2: i32 = (-1i32 + (_j_5 * 2i32))
+            f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_bx, 0.575, mad(z_sz2.to_f32(), 0.438, z_tz, fused)), v(z_bx, 0.223, mad(z_sz2.to_f32(), 0.175, z_tz, fused)), 0.015, 0.015, 8i32, true, f_dsBarbecue_wd6(fused, z_wc, mut rng), 8i32, 0.9, 0.0)
+        }
+    }
+    for _j_6 in 0i32..2i32 {
+        let z_sx3: i32 = (-1i32 + (_j_6 * 2i32))
+        for _j_7 in 0i32..2i32 {
+            let z_sz3: i32 = (-1i32 + (_j_7 * 2i32))
+            let z_x0: f32 = mad(z_sx3.to_f32(), 0.308, z_tx, fused)
+            let z_x1: f32 = mad(z_sx3.to_f32(), 0.012, z_x0, fused)
+            let z_bc: i32 = (if gridlock.rng_chance(mut rng, 0.35) { 7225383i32 } else { 4869456i32 })
+            f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_x0, 0.655, mad(z_sz3.to_f32(), 0.465, z_tz, fused)), v(z_x1, 0.655, mad(z_sz3.to_f32(), 0.465, z_tz, fused)), 0.011, 0.01, 6i32, true, z_bc, 7i32, 0.58, 0.75)
+        }
+    }
+    f_dsBarbecue_chair7(fused, z_X0, mut m, mut out, mut rng, z_wc, v(-0.44, 0.0, -0.08), 0.035)
+    f_dsBarbecue_chair7(fused, z_X0, mut m, mut out, mut rng, z_wc, v(0.86, 0.0, 0.3), (3.14159265358979f32 - 0.04))
+    f_dsBarbecue_plate8(fused, mut m, mut out, z_X0, v(0.06, 0.0, -0.08))
+    f_dsBarbecue_plate8(fused, mut m, mut out, z_X0, v(0.44, 0.0, 0.285))
+    f_dsBarbecue_bottle9(fused, mut m, mut out, z_X0, v(0.215, 0.0, -0.335), 1.04, 2837044i32, 14141346i32, 9136692i32)
+    f_dsBarbecue_bottle9(fused, mut m, mut out, z_X0, v(0.275, 0.0, 0.495), 1.07, 4729624i32, 14734004i32, 7151392i32)
+    let z_gx: f32 = -0.72
+    let z_gz: f32 = -0.535
+    let z_gy: f32 = 0.685
+    let z_steel: i32 = 3883075i32
+    f_dsBarbecue_putBall4_t0(fused, mut m, mut out, z_X0, v(z_gx, z_gy, z_gz), v(0.208, 0.175, 0.208), 18i32, 9i32, 2238250i32, 17i32, 0.55, 0.15)
+    let z_band: [V3; 19] = [zero(); 19]
+    let _len_z_band: u64 = 0u64
+    for z_i_3 in 0i32..19i32 {
+        let z_a: f32 = ((6.28318530717959f32 * z_i_3.to_f32()) / 18.0)
+        z_band[_len_z_band] = v(mad(Geometry.cos(z_a), 0.21, z_gx, fused), 0.685, mad(Geometry.sin(z_a), 0.21, z_gz, fused))
+        _len_z_band = (_len_z_band + 1u64)
+    }
+    f_dsBarbecue_putTube5_t0(fused, mut m, mut out, z_X0, z_band[0u64.._len_z_band], 0.011, 5i32, (3883075i32), 7i32, 0.56, 0.65)
+    f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_X0, v((z_gx - 0.198), 0.692, z_gz), v(0.014, 0.035, 0.065), 0.0, 0.0, 0.0, (3883075i32), 7i32, 0.58, 0.7)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v((z_gx - 0.209), 0.7, (z_gz - 0.07)), v((z_gx - 0.209), 0.7, (z_gz - 0.02)), 0.013, 0.013, 8i32, true, (3883075i32), 7i32, 0.58, 0.7)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v((z_gx - 0.209), 0.7, (z_gz + 0.02)), v((z_gx - 0.209), 0.7, (z_gz + 0.07)), 0.013, 0.013, 8i32, true, (3883075i32), 7i32, 0.58, 0.7)
+    let z_hp: [V3; 5] = [v((z_gx - 0.06), 0.851, z_gz), v((z_gx - 0.05), 0.878, z_gz), v(z_gx, 0.892, z_gz), v((z_gx + 0.05), 0.878, z_gz), v((z_gx + 0.06), 0.851, z_gz)]
+    f_dsBarbecue_putTube5_t0(fused, mut m, mut out, z_X0, z_hp, 0.011, 6i32, 5257000i32, 8i32, 0.68, 0.0)
+    for _j_11 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_11 * 2i32))
+        let z_q: [V3; 5] = [v((z_gx - 0.045), 0.692, mad(z_s.to_f32(), 0.202, z_gz, fused)), v((z_gx - 0.04), 0.702, mad(z_s.to_f32(), 0.236, z_gz, fused)), v(z_gx, 0.706, mad(z_s.to_f32(), 0.246, z_gz, fused)), v((z_gx + 0.04), 0.702, mad(z_s.to_f32(), 0.236, z_gz, fused)), v((z_gx + 0.045), 0.692, mad(z_s.to_f32(), 0.202, z_gz, fused))]
+        f_dsBarbecue_putTube5_t0(fused, mut m, mut out, z_X0, z_q, 0.009, 6i32, 3422266i32, 7i32, 0.58, 0.7)
+    }
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v((z_gx + 0.178), 0.772, z_gz), v((z_gx + 0.2), 0.772, z_gz), 0.034, 0.032, 12i32, true, (3883075i32), 7i32, 0.55, 0.7)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v((z_gx + 0.199), 0.772, z_gz), v((z_gx + 0.204), 0.772, z_gz), 0.027, 0.027, 12i32, true, 15129796i32, 0i32, 0.5, 0.0)
+    f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_X0, v((z_gx + 0.2055), 0.775, z_gz), v(0.0018, 0.013, 0.0018), 0.0, 0.5, 0.0, 2760473i32, 0i32, 0.6, 0.0)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v((z_gx + 0.06), 0.832, (z_gz - 0.075)), v((z_gx + 0.06), 0.85, (z_gz - 0.075)), 0.039, 0.037, 10i32, true, (3883075i32), 7i32, 0.58, 0.6)
+    f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_X0, v((z_gx + 0.06), 0.8512, (z_gz - 0.086)), v(0.023, 0.0012, 0.003), 0.0, 0.0, 0.0, 1053204i32, 0i32, 0.85, 0.0)
+    f_dsBarbecue_putBox1_t0(fused, mut m, mut out, z_X0, v((z_gx + 0.06), 0.8512, (z_gz - 0.064)), v(0.023, 0.0012, 0.003), 0.0, 0.0, 0.0, 1053204i32, 0i32, 0.85, 0.0)
+    let z_wx: f32 = (z_gx + 0.155)
+    let z_wzL: f32 = (z_gz - 0.19)
+    let z_wzR: f32 = (z_gz + 0.19)
+    for _j_12 in 0i32..2i32 {
+        let z_s_2: i32 = (-1i32 + (_j_12 * 2i32))
+        let z_wz: f32 = mad(z_s_2.to_f32(), 0.19, z_gz, fused)
+        f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v((z_gx + 0.085), 0.585, mad(z_s_2.to_f32(), 0.13, z_gz, fused)), v(z_wx, 0.072, z_wz), 0.013, 0.012, 8i32, true, (3883075i32), 7i32, 0.58, 0.75)
+        f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_wx, 0.072, (z_wz - 0.024)), v(z_wx, 0.072, (z_wz + 0.024)), 0.072, 0.072, 14i32, true, 1645340i32, 23i32, 0.9, 0.0)
+        let z_zh0: f32 = mad(z_s_2.to_f32(), 0.024, z_wz, fused)
+        let z_zh1: f32 = mad(z_s_2.to_f32(), 0.034, z_wz, fused)
+        let z_hc: i32 = (if gridlock.rng_chance(mut rng, 0.5) { 7225383i32 } else { 4869456i32 })
+        f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_wx, 0.072, z_zh0), v(z_wx, 0.072, z_zh1), 0.025, 0.022, 8i32, true, z_hc, 7i32, 0.62, 0.5)
+    }
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_wx, 0.072, z_wzL), v(z_wx, 0.072, z_wzR), 0.01, 0.01, 6i32, true, (3883075i32), 7i32, 0.6, 0.7)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v((z_gx + 0.124), 0.3, (z_gz - 0.163)), v((z_gx + 0.124), 0.3, (z_gz + 0.163)), 0.008, 0.008, 6i32, true, (3883075i32), 7i32, 0.6, 0.7)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v((z_gx - 0.1), 0.59, z_gz), v((z_gx - 0.19), 0.018, z_gz), 0.012, 0.012, 8i32, true, (3883075i32), 7i32, 0.58, 0.75)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v((z_gx - 0.19), 0.0, z_gz), v((z_gx - 0.19), 0.026, z_gz), 0.019, 0.017, 8i32, true, 2369064i32, 23i32, 0.9, 0.0)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_gx, 0.392, z_gz), v(z_gx, 0.438, z_gz), 0.085, 0.135, 12i32, true, 4931639i32, 7i32, 0.84, 0.35)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v((z_gx + 0.128), 0.435, z_gz), v((z_gx + 0.095), 0.535, z_gz), 0.006, 0.006, 6i32, true, (3883075i32), 7i32, 0.6, 0.7)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v((z_gx - 0.064), 0.435, (z_gz - 0.111)), v((z_gx - 0.048), 0.535, (z_gz - 0.083)), 0.006, 0.006, 6i32, true, (3883075i32), 7i32, 0.6, 0.7)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v((z_gx - 0.064), 0.435, (z_gz + 0.111)), v((z_gx - 0.048), 0.535, (z_gz + 0.083)), 0.006, 0.006, 6i32, true, (3883075i32), 7i32, 0.6, 0.7)
+    let z_sx: f32 = -0.875
+    let z_sz: f32 = 0.525
+    f_dsBarbecue_putBall4_t0(fused, mut m, mut out, z_X0, v(z_sx, 0.185, z_sz), v(0.148, 0.185, 0.158), 14i32, 8i32, 7100737i32, 11i32, 0.95, 0.0)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_sx, 0.328, z_sz), v(z_sx, 0.385, z_sz), 0.092, 0.145, 14i32, true, 7100737i32, 11i32, 0.95, 0.0)
+    f_dsBarbecue_putCyl3_t0(fused, mut m, mut out, z_X0, v(z_sx, 0.384, z_sz), v(z_sx, 0.395, z_sz), 0.132, 0.132, 12i32, true, 1710102i32, 14i32, 0.95, 0.0)
+    let z_rim: [V3; 15] = [zero(); 15]
+    let _len_z_rim: u64 = 0u64
+    for z_i_4 in 0i32..15i32 {
+        let z_a_2: f32 = ((6.28318530717959f32 * z_i_4.to_f32()) / 14.0)
+        z_rim[_len_z_rim] = v(mad(Geometry.cos(z_a_2), 0.143, z_sx, fused), 0.391, mad(Geometry.sin(z_a_2), 0.143, z_sz, fused))
+        _len_z_rim = (_len_z_rim + 1u64)
+    }
+    f_dsBarbecue_putTube5_t0(fused, mut m, mut out, z_X0, z_rim[0u64.._len_z_rim], 0.016, 5i32, 8284236i32, 11i32, 0.95, 0.0)
+    f_dsBarbecue_putRBox2_t0(fused, mut m, mut out, z_X0, v((z_sx - 0.055), 0.409, (z_sz + 0.018)), v(0.035, 0.018, 0.026), 0.01, draw(mut rng, -0.6, 0.6, fused), draw(mut rng, -0.25, 0.25, fused), draw(mut rng, -0.4, 0.4, fused), 1644826i32, 14i32, 0.95)
+    f_dsBarbecue_putRBox2_t0(fused, mut m, mut out, z_X0, v((z_sx - 0.018), 0.413, (z_sz - 0.042)), v(0.034, 0.018, 0.025), 0.01, draw(mut rng, -0.6, 0.6, fused), draw(mut rng, -0.25, 0.25, fused), draw(mut rng, -0.4, 0.4, fused), 1907481i32, 14i32, 0.95)
+    f_dsBarbecue_putRBox2_t0(fused, mut m, mut out, z_X0, v((z_sx + 0.028), 0.41, (z_sz + 0.032)), v(0.036, 0.018, 0.026), 0.01, draw(mut rng, -0.6, 0.6, fused), draw(mut rng, -0.25, 0.25, fused), draw(mut rng, -0.4, 0.4, fused), 1644826i32, 14i32, 0.95)
+    f_dsBarbecue_putRBox2_t0(fused, mut m, mut out, z_X0, v((z_sx + 0.06), 0.408, (z_sz - 0.012)), v(0.034, 0.017, 0.025), 0.01, draw(mut rng, -0.6, 0.6, fused), draw(mut rng, -0.25, 0.25, fused), draw(mut rng, -0.4, 0.4, fused), 1907481i32, 14i32, 0.95)
+    f_dsBarbecue_putRBox2_t0(fused, mut m, mut out, z_X0, v((z_sx + 0.175), 0.017, (z_sz + 0.085)), v(0.036, 0.017, 0.026), 0.01, 0.28, 0.0, 0.0, 1710618i32, 14i32, 0.95)
+    f_dsBarbecue_putRBox2_t0(fused, mut m, mut out, z_X0, v((z_sx + 0.225), 0.017, (z_sz + 0.135)), v(0.034, 0.017, 0.025), 0.01, -0.48, 0.0, 0.0, 1841688i32, 14i32, 0.95)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsBarbecue")
+pub fn grid_placed_dsBarbecue(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsBarbecue(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

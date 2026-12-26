@@ -670,34 +670,56 @@ struct RoadMap {
     int a = (int)floorf((x - MAP_X0) / BIN), b = (int)floorf((z - MAP_Z0) / BIN);
     return a < 0 || b < 0 || a >= BX || b >= BZ ? -1 : b * BX + a;
   }
+  // Prepare once after connect() and bin construction. No scratch state is
+  // shared between queries and no lane vector crosses the language boundary.
+  std::vector<gridlock_LaneWindow> searchCells;
+  std::vector<gridlock_LaneVisit> searchVisits;
+  std::vector<gridlock_PilotMark> searchPoints;
+  void indexLanes() {
+    size_t samples = 0, entries = 0;
+    for (const auto &l : lane) samples += l.p.size();
+    for (const auto &cell : bin) entries += cell.size();
+    searchPoints.clear();
+    searchPoints.reserve(samples);
+    std::vector<uint32_t> offsets;
+    offsets.reserve(lane.size() + 1);
+    offsets.push_back(0);
+    for (const auto &l : lane) {
+      for (size_t j = 0; j < l.p.size(); ++j) {
+        const auto &p = l.p[j];
+        searchPoints.push_back({{p.x, p.y, p.z}, l.d[j]});
+      }
+      offsets.push_back(uint32_t(searchPoints.size()));
+    }
+    searchVisits.clear();
+    searchVisits.reserve(entries);
+    searchCells.clear();
+    searchCells.reserve(bin.size());
+    for (const auto &cell : bin) {
+      const auto first = uint32_t(searchVisits.size());
+      for (int id : cell) searchVisits.push_back({offsets[id], offsets[id + 1], id, lane[id].link});
+      searchCells.push_back({first, uint32_t(searchVisits.size())});
+    }
+  }
   // Nearest lane to a point; dir (optional) prefers lanes heading that way. Links are skipped unless asked for.
   int nearest(vec3 p, float *s = nullptr, vec3 dir = {0, 0, 0}, bool links = false, float maxD = 30) const {
-    int best = -1;
-    float bd = maxD, bs = 0;
-    for (int dz = -1; dz <= 1; dz++)
-      for (int dx = -1; dx <= 1; dx++) {
-        int b = binOf(p.x + dx * BIN, p.z + dz * BIN);
-        if (b < 0) continue;
-        for (int id : bin[b]) {
-          const Lane &l = lane[id];
-          if (l.link && !links) continue;
-          for (size_t k = 1; k < l.p.size(); k++) {
-            vec3 e = l.p[k] - l.p[k - 1];
-            float L2 = dot(e, e);
-            if (L2 < 1e-6f) continue;
-            float t = sat(dot(p - l.p[k - 1], e) / L2);
-            float d = len(p - (l.p[k - 1] + e * t));
-            if (dot(dir, dir) > 0 && dot(norm(e), dir) < .2f) d += 14;
-            if (d < bd) {
-              bd = d;
-              best = id;
-              bs = l.d[k - 1] + sqrtf(L2) * t;
-            }
-          }
+    gridlock_LaneWindow cells[9];
+    int count = 0;
+    if (!searchCells.empty())
+      for (int dz = -1; dz <= 1; ++dz)
+        for (int dx = -1; dx <= 1; ++dx) {
+          const int b = binOf(p.x + dx * BIN, p.z + dz * BIN);
+          if (b >= 0 && searchCells[b].first != searchCells[b].end) cells[count++] = searchCells[b];
         }
-      }
-    if (s) *s = bs;
-    return best;
+    if (!count) {
+      if (s) *s = 0;
+      return -1;
+    }
+    const gridlock_LaneRequest q{{p.x, p.y, p.z}, {dir.x, dir.y, dir.z}, maxD, links};
+    const auto hit = bloodCall<grid_lane_nearest>(&q, cells, count, searchVisits.data(), searchVisits.size(),
+                                                  searchPoints.data(), searchPoints.size());
+    if (s) *s = hit.along;
+    return hit.lane;
   }
   // Lanes passing within r of a point.
   void around(vec3 p, float r, std::vector<int> &out, bool links = false) const {
@@ -1125,6 +1147,7 @@ struct RoadMap {
         last = b;
       }
     }
+    indexLanes();
     for (int n = ST_LO; n < ST_HI; n++)
       for (int i = 0; i + 1 < AV_N; i++) {
         Block b;

@@ -1,0 +1,486 @@
+namespace mesh
+
+// Generated from war_props.h::dsStairsBroken
+
+priv fn dsStairsBroken_gen_rot_axis_dsStairsBroken(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn dsStairsBroken_gen_vdiv_dsStairsBroken(a: V3, s: f32) -> V3 { v(a.x / s, a.y / s, a.z / s) }
+
+priv fn dsStairsBroken_gen_lerpf_dsStairsBroken(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn dsStairsBroken_f_dsStairsBroken_qOut0(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3, z_nHint: V3) needs { Geometry, Extra } {
+    if (dot(cross(sub(z_b, z_a), sub(z_c, z_a)), z_nHint) >= 0.0) {
+        mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    } else {
+        mb_quad(mut m, mut out, z_a, z_d, z_c, z_b)
+    }
+}
+
+priv fn dsStairsBroken_f_dsStairsBroken_ch1(fused: bool, z_col: u32, z_k: f32, z_s: i32) -> u32 needs { Geometry, Extra } {
+    let z_v: f32 = ((((z_col >> z_s.to_u32()) & 255u32)).to_f32() * z_k)
+    return (smaller(255.0, larger(0.0, z_v))).to_u32()
+}
+
+priv fn dsStairsBroken_f_dsStairsBroken_tintHex2(fused: bool, z_col: u32, z_k: f32) -> u32 needs { Geometry, Extra } {
+    return (((dsStairsBroken_f_dsStairsBroken_ch1(fused, z_col, z_k, 16i32) << 16u32) | (dsStairsBroken_f_dsStairsBroken_ch1(fused, z_col, z_k, 8i32) << 8u32)) | dsStairsBroken_f_dsStairsBroken_ch1(fused, z_col, z_k, 0i32))
+}
+
+priv fn dsStairsBroken_f_dsStairsBroken_obox3(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_sideDir: V3, z_hw: f32, z_hh: f32) needs { Geometry, Extra } {
+    let z_d: V3 = sub(z_b, z_a)
+    let _lv_1: V3 = z_d
+    let z_L: f32 = Geometry.sqrt(dot(_lv_1, _lv_1))
+    if (z_L < 0.00001) {
+        return
+    }
+    let z_ax: V3 = dsStairsBroken_gen_vdiv_dsStairsBroken(z_d, z_L)
+    let z_s: V3 = norm(sub(z_sideDir, scale(z_ax, dot(z_sideDir, z_ax))))
+    let _lv_2: V3 = z_s
+    if (Geometry.sqrt(dot(_lv_2, _lv_2)) < 0.0001) {
+        z_s = norm(cross(z_ax, v(0.0, 1.0, 0.0)))
+    }
+    let z_u: V3 = norm(cross(z_s, z_ax))
+    let z_p: [V3; 8] = [zero(); 8]
+    for z_i in 0i32..2i32 {
+        let z_c: V3 = (if (z_i == 0i32) { z_a } else { z_b })
+        z_p[(((z_i * 4i32) + 0i32)).to_u64()] = sub(sub(z_c, scale(z_s, z_hw)), scale(z_u, z_hh))
+        z_p[(((z_i * 4i32) + 1i32)).to_u64()] = sub(add(z_c, scale(z_s, z_hw)), scale(z_u, z_hh))
+        z_p[(((z_i * 4i32) + 2i32)).to_u64()] = add(add(z_c, scale(z_s, z_hw)), scale(z_u, z_hh))
+        z_p[(((z_i * 4i32) + 3i32)).to_u64()] = add(sub(z_c, scale(z_s, z_hw)), scale(z_u, z_hh))
+    }
+    dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_p[0u64], z_p[1u64], z_p[5u64], z_p[4u64], scale(z_u, -1.0))
+    dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_p[3u64], z_p[7u64], z_p[6u64], z_p[2u64], z_u)
+    dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_p[1u64], z_p[2u64], z_p[6u64], z_p[5u64], z_s)
+    dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_p[0u64], z_p[4u64], z_p[7u64], z_p[3u64], scale(z_s, -1.0))
+    dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_p[0u64], z_p[3u64], z_p[2u64], z_p[1u64], scale(z_ax, -1.0))
+    dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_p[4u64], z_p[5u64], z_p[6u64], z_p[7u64], z_ax)
+}
+
+priv fn dsStairsBroken_f_dsStairsBroken_splinter4(fused: bool, mut m: Builder, mut out: [Command], z_root: V3, z_dir: V3, z_side: V3, z_up: V3, z_length: f32, z_w0: f32, z_h0: f32, z_bendY: f32, z_twoSeg: bool) needs { Geometry, Extra } {
+    let z_d: V3 = norm(z_dir)
+    let z_s: V3 = norm(sub(z_side, scale(z_d, dot(z_side, z_d))))
+    let z_u: V3 = norm(cross(z_s, z_d))
+    let z_r0: V3 = sub(z_root, scale(z_d, 0.012))
+    let z_b0: V3 = sub(sub(z_r0, scale(z_s, (z_w0 * 0.5))), scale(z_u, (z_h0 * 0.5)))
+    let z_b1: V3 = sub(add(z_r0, scale(z_s, (z_w0 * 0.5))), scale(z_u, (z_h0 * 0.5)))
+    let z_b2: V3 = add(add(z_r0, scale(z_s, (z_w0 * 0.5))), scale(z_u, (z_h0 * 0.5)))
+    let z_b3: V3 = add(sub(z_r0, scale(z_s, (z_w0 * 0.5))), scale(z_u, (z_h0 * 0.5)))
+    let z_tip: V3 = add(add(z_root, scale(z_d, z_length)), scale(z_up, z_bendY))
+    if (!(z_twoSeg)) {
+        let z_t0: V3 = sub(z_tip, scale(z_s, (z_w0 * 0.08)))
+        let z_t1: V3 = add(z_tip, scale(z_s, (z_w0 * 0.08)))
+        dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_b0, z_b1, z_t1, z_t0, scale(z_u, -1.0))
+        dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_b3, z_t0, z_t1, z_b2, z_u)
+        dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_b1, z_b2, z_t1, z_t1, z_s)
+        dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_b0, z_t0, z_b3, z_b3, scale(z_s, -1.0))
+        dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_b0, z_b3, z_b2, z_b1, scale(z_d, -1.0))
+    } else {
+        let z_mid: V3 = add(add(z_root, scale(z_d, (z_length * 0.52))), scale(z_up, (z_bendY * 0.3)))
+        let z_wm: f32 = (z_w0 * 0.52)
+        let z_hm: f32 = (z_h0 * 0.55)
+        let z_m0: V3 = sub(sub(z_mid, scale(z_s, (z_wm * 0.5))), scale(z_u, (z_hm * 0.5)))
+        let z_m1: V3 = sub(add(z_mid, scale(z_s, (z_wm * 0.5))), scale(z_u, (z_hm * 0.5)))
+        let z_m2: V3 = add(add(z_mid, scale(z_s, (z_wm * 0.5))), scale(z_u, (z_hm * 0.5)))
+        let z_m3: V3 = add(sub(z_mid, scale(z_s, (z_wm * 0.5))), scale(z_u, (z_hm * 0.5)))
+        dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_b0, z_b1, z_m1, z_m0, scale(z_u, -1.0))
+        dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_b3, z_m3, z_m2, z_b2, z_u)
+        dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_b1, z_b2, z_m2, z_m1, z_s)
+        dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_b0, z_m0, z_m3, z_b3, scale(z_s, -1.0))
+        let z_t0_2: V3 = sub(z_tip, scale(z_s, (z_w0 * 0.07)))
+        let z_t1_2: V3 = add(z_tip, scale(z_s, (z_w0 * 0.07)))
+        dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_m0, z_m1, z_t1_2, z_t0_2, scale(z_u, -1.0))
+        dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_m3, z_t0_2, z_t1_2, z_m2, z_u)
+        dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_m1, z_m2, z_t1_2, z_t1_2, z_s)
+        dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_m0, z_t0_2, z_m3, z_m3, scale(z_s, -1.0))
+        dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, z_b0, z_b3, z_b2, z_b1, scale(z_d, -1.0))
+    }
+}
+
+priv fn dsStairsBroken_f_dsStairsBroken_latheRing5(fused: bool, mut m: Builder, mut out: [Command], z_c: V3, z_y0: f32, z_y1: f32, z_r0: f32, z_r1: f32, z_segs: i32) needs { Geometry, Extra } {
+    if (absolute((z_y1 - z_y0)) < 0.0001) {
+        return
+    }
+    mb_cyl(mut m, mut out, v(z_c.x, z_y0, z_c.z), v(z_c.x, z_y1, z_c.z), z_r0, z_r1, z_segs, false)
+}
+
+priv fn dsStairsBroken_f_dsStairsBroken_yLine6(fused: bool, z_rx0: f32, z_mSlope: f32, z_x: f32) -> f32 needs { Geometry, Extra } {
+    return ((z_rx0 - z_x) * z_mSlope)
+}
+
+priv fn dsStairsBroken_f_dsStairsBroken_yStrTop7(fused: bool, z_rx0: f32, z_mSlope: f32, z_rh: f32, z_H: f32, z_x: f32) -> f32 needs { Geometry, Extra } {
+    return smaller(z_H, larger(0.273, ((dsStairsBroken_f_dsStairsBroken_yLine6(fused, z_rx0, z_mSlope, z_x) + z_rh) + 0.056)))
+}
+
+priv fn dsStairsBroken_f_dsStairsBroken_yStrBot8(fused: bool, z_rx0: f32, z_mSlope: f32, z_x: f32) -> f32 needs { Geometry, Extra } {
+    return smaller(1.14, larger(0.0, (dsStairsBroken_f_dsStairsBroken_yLine6(fused, z_rx0, z_mSlope, z_x) - 0.11)))
+}
+
+priv fn dsStairsBroken_f_dsStairsBroken_yRail9(fused: bool, z_rx0: f32, z_mSlope: f32, z_rh: f32, z_H: f32, z_x: f32) -> f32 needs { Geometry, Extra } {
+    return (dsStairsBroken_f_dsStairsBroken_yStrTop7(fused, z_rx0, z_mSlope, z_rh, z_H, z_x) + 0.78)
+}
+
+priv fn dsStairsBroken_f_dsStairsBroken_drawBrokenTread10(fused: bool, z_tt: f32, z_nose: f32, z_rg: f32, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_zEmbed: f32, z_zInner: f32, z_rh: f32, z_idx: i32, z_xR: f32, z_yTop: f32, z_holeL: f32, z_holeR: f32, z_dropFlap: bool) needs { Geometry, Extra } {
+    let z_cTread: u32 = 0x62432Bu32
+    let z_cSplintA: u32 = 0xB68D5Bu32
+    let z_cSplintB: u32 = 0x906B40u32
+    let z_cIron: u32 = 0x3A3632u32
+    let z_yBot: f32 = (z_yTop - z_tt)
+    let z_xFront: f32 = mad((-(z_tt)), 0.5, (z_xR + z_nose), fused)
+    let z_xBack: f32 = ((z_xR - z_rg) - 0.022)
+    let z_bullR: f32 = (z_tt * 0.5)
+    let z_yMid: f32 = (z_yTop - z_bullR)
+    let z_nStrips: i32 = 4i32
+    let z_dx: f32 = ((z_xFront - z_xBack) / ((4i32)).to_f32())
+    let z_zLeftMax: f32 = z_holeL
+    let z_zRightMin: f32 = z_holeR
+    let _hi_7: i32 = (4i32)
+    for z_s in 0i32.._hi_7 {
+        let z_xa: f32 = mad(z_s.to_f32(), z_dx, z_xBack, fused)
+        let z_xb: f32 = (z_xa + z_dx)
+        let z_jL: f32 = (z_holeL + draw(mut rng, -0.045, 0.055, fused))
+        let z_jR: f32 = (z_holeR + draw(mut rng, -0.055, 0.045, fused))
+        if (z_s == ((4i32) - 1i32)) {
+            z_zLeftMax = z_jL
+            z_zRightMin = z_jR
+        }
+        m.st = finish(dsStairsBroken_f_dsStairsBroken_tintHex2(fused, z_cTread, draw(mut rng, 0.92, 1.04, fused)), 8i32, 0.8, 0.0, 0.0)
+        mb_bbox(mut m, mut out, v(z_xa, z_yBot, (-(z_zEmbed))), v(z_xb, z_yTop, z_jL), 0i32)
+        mb_bbox(mut m, mut out, v(z_xa, z_yBot, z_jR), v(z_xb, z_yTop, z_zEmbed), 0i32)
+        m.st = finish(z_cSplintA, 8i32, 0.92, 0.0, 0.0)
+        mb_bbox(mut m, mut out, v((z_xa + 0.001), (z_yBot + 0.001), (z_jL - 0.006)), v((z_xb - 0.001), (z_yTop - 0.001), (z_jL + 0.002)), 0i32)
+        mb_bbox(mut m, mut out, v((z_xa + 0.001), (z_yBot + 0.001), (z_jR - 0.002)), v((z_xb - 0.001), (z_yTop - 0.001), (z_jR + 0.006)), 0i32)
+    }
+    m.st = finish(dsStairsBroken_f_dsStairsBroken_tintHex2(fused, z_cTread, 0.96), 8i32, 0.77, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_xFront, z_yMid, (-(z_zEmbed))), v(z_xFront, z_yMid, z_zLeftMax), z_bullR, z_bullR, 10i32, true)
+    mb_cyl(mut m, mut out, v(z_xFront, z_yMid, z_zRightMin), v(z_xFront, z_yMid, z_zEmbed), z_bullR, z_bullR, 10i32, true)
+    for _j_8 in 0i32..2i32 {
+        let z_side: i32 = (-1i32 + (_j_8 * 2i32))
+        let z_dirZ: f32 = (if (z_side < 0i32) { 1.0 } else { -1.0 })
+        let z_baseZ: f32 = (if (z_side < 0i32) { z_holeL } else { z_holeR })
+        let z_nSp: i32 = 9i32
+        for z_k in 0i32..z_nSp {
+            let z_u: f32 = ((z_k.to_f32() + draw(mut rng, 0.15, 0.85, fused)) / z_nSp.to_f32())
+            let z_sx: f32 = dsStairsBroken_gen_lerpf_dsStairsBroken((z_xBack + 0.015), (z_xFront + 0.005), z_u)
+            let z_sy: f32 = dsStairsBroken_gen_lerpf_dsStairsBroken((z_yBot + 0.006), (z_yTop - 0.005), draw(mut rng, 0.0, 1.0, fused))
+            let z_sLen: f32 = draw(mut rng, 0.055, 0.175, fused)
+            let z_sW: f32 = draw(mut rng, 0.009, 0.024, fused)
+            let z_sH: f32 = draw(mut rng, 0.005, 0.013, fused)
+            let z_bend: f32 = draw(mut rng, -0.075, -0.006, fused)
+            let z_dir: V3 = norm(v(draw(mut rng, -0.18, 0.18, fused), draw(mut rng, -0.34, -0.04, fused), z_dirZ))
+            m.st = finish((if gridlock.rng_chance(mut rng, 0.65) { dsStairsBroken_f_dsStairsBroken_tintHex2(fused, z_cSplintA, draw(mut rng, 0.92, 1.08, fused)) } else { z_cSplintB }), 8i32, 0.92, 0.0, 0.0)
+            dsStairsBroken_f_dsStairsBroken_splinter4(fused, mut m, mut out, v(z_sx, z_sy, z_baseZ), z_dir, v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0), z_sLen, z_sW, z_sH, z_bend, (z_sLen > 0.12))
+        }
+    }
+    m.st = finish(z_cIron, 7i32, 0.68, 0.0, 0.72)
+    for _j_9 in 0i32..2i32 {
+        let z_side_2: i32 = (-1i32 + (_j_9 * 2i32))
+        let z_nz: f32 = (z_side_2.to_f32() * (z_zInner - 0.032))
+        mb_cyl(mut m, mut out, v((z_xR - 0.06), (z_yTop - 0.002), z_nz), v((z_xR - 0.06), (z_yTop + 0.002), z_nz), 0.004, 0.004, 6i32, true)
+        mb_cyl(mut m, mut out, v((z_xR - 0.18), (z_yTop - 0.002), z_nz), v((z_xR - 0.18), (z_yTop + 0.002), z_nz), 0.004, 0.004, 6i32, true)
+    }
+    if z_dropFlap {
+        let z_yBelow: f32 = (z_idx.to_f32() * z_rh)
+        let z_pTop: V3 = v((z_xR - 0.11), (z_yTop - 0.015), (z_holeL - 0.02))
+        let z_pBot: V3 = v((z_xR - 0.03), (z_yBelow + 0.014), (z_holeL + 0.155))
+        m.st = finish(dsStairsBroken_f_dsStairsBroken_tintHex2(fused, z_cTread, 0.9), 8i32, 0.84, 0.0, 0.0)
+        dsStairsBroken_f_dsStairsBroken_obox3(fused, mut m, mut out, z_pTop, z_pBot, v(1.0, 0.0, 0.0), 0.068, 0.014)
+        m.st = finish(z_cSplintA, 8i32, 0.92, 0.0, 0.0)
+        for z_k_2 in 0i32..4i32 {
+            let z_ox: f32 = draw(mut rng, -0.055, 0.055, fused)
+            dsStairsBroken_f_dsStairsBroken_splinter4(fused, mut m, mut out, add(z_pBot, v(z_ox, 0.0, 0.0)), norm(v(draw(mut rng, -0.2, 0.2, fused), -0.35, 1.0)), v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0), draw(mut rng, 0.05, 0.11, fused), 0.016, 0.009, -0.01, false)
+        }
+    }
+}
+
+priv fn model_dsStairsBroken(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    let z_nSteps: i32 = 6i32
+    let z_H: f32 = 1.3
+    let z_rh: f32 = (z_H / ((6i32)).to_f32())
+    let z_rg: f32 = 0.252
+    let z_mSlope: f32 = (z_rh / z_rg)
+    let z_rx0: f32 = 0.74
+    let z_tt: f32 = 0.036
+    let z_rt: f32 = 0.02
+    let z_nose: f32 = 0.026
+    let z_zInner: f32 = 0.43
+    let z_sw: f32 = 0.048
+    let z_zStr: f32 = mad(z_sw, 0.5, z_zInner, fused)
+    let z_zEmbed: f32 = (z_zInner + 0.018)
+    let z_cStringer: u32 = 0x4E3523u32
+    let z_cTrim: u32 = 0x412C1Cu32
+    let z_cTread: u32 = 0x62432Bu32
+    let z_cRiser: u32 = 0x47301Fu32
+    let z_cRail: u32 = 0x563520u32
+    let z_cBal: u32 = 0x5D3B24u32
+    let z_cNewel: u32 = 0x4B2F1Du32
+    let z_cSplintA: u32 = 0xB68D5Bu32
+    let z_cSplintB: u32 = 0x906B40u32
+    let z_cSocket: u32 = 0x1E140Eu32
+    let z_cIron: u32 = 0x3A3632u32
+    let z_cRust: u32 = 0x5D3623u32
+    let z_cPeg: u32 = 0x352214u32
+    let z_xs: [f32; 5] = [0.768, 0.612, -0.455, -0.714, -0.775]
+    for _j_3 in 0i32..2i32 {
+        let z_side: i32 = (-1i32 + (_j_3 * 2i32))
+        let z_sf: f32 = z_side.to_f32()
+        let z_z0: f32 = (z_sf * z_zInner)
+        let z_z1: f32 = (z_sf * (z_zInner + z_sw))
+        let z_zMin: f32 = smaller(z_z0, z_z1)
+        let z_zMax: f32 = larger(z_z0, z_z1)
+        m.st = finish(dsStairsBroken_f_dsStairsBroken_tintHex2(fused, z_cStringer, draw(mut rng, 0.96, 1.04, fused)), 8i32, 0.82, 0.0, 0.0)
+        for z_i in 0i32..4i32 {
+            let z_xa: f32 = z_xs[z_i.to_u64()]
+            let z_xb: f32 = z_xs[((z_i + 1i32)).to_u64()]
+            let z_yaB: f32 = dsStairsBroken_f_dsStairsBroken_yStrBot8(fused, z_rx0, z_mSlope, z_xa)
+            let z_yaT: f32 = dsStairsBroken_f_dsStairsBroken_yStrTop7(fused, z_rx0, z_mSlope, z_rh, z_H, z_xa)
+            let z_ybB: f32 = dsStairsBroken_f_dsStairsBroken_yStrBot8(fused, z_rx0, z_mSlope, z_xb)
+            let z_ybT: f32 = dsStairsBroken_f_dsStairsBroken_yStrTop7(fused, z_rx0, z_mSlope, z_rh, z_H, z_xb)
+            dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, v(z_xa, z_yaB, z_zMax), v(z_xb, z_ybB, z_zMax), v(z_xb, z_ybT, z_zMax), v(z_xa, z_yaT, z_zMax), v(0.0, 0.0, 1.0))
+            dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, v(z_xa, z_yaB, z_zMin), v(z_xb, z_ybB, z_zMin), v(z_xb, z_ybT, z_zMin), v(z_xa, z_yaT, z_zMin), v(0.0, 0.0, -1.0))
+            dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, v(z_xa, z_yaT, z_zMin), v(z_xa, z_yaT, z_zMax), v(z_xb, z_ybT, z_zMax), v(z_xb, z_ybT, z_zMin), v(0.0, 1.0, 0.0))
+            dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, v(z_xa, z_yaB, z_zMin), v(z_xa, z_yaB, z_zMax), v(z_xb, z_ybB, z_zMax), v(z_xb, z_ybB, z_zMin), v(0.0, -1.0, 0.0))
+        }
+        dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, v(z_xs[0u64], dsStairsBroken_f_dsStairsBroken_yStrBot8(fused, z_rx0, z_mSlope, z_xs[0u64]), z_zMin), v(z_xs[0u64], dsStairsBroken_f_dsStairsBroken_yStrTop7(fused, z_rx0, z_mSlope, z_rh, z_H, z_xs[0u64]), z_zMin), v(z_xs[0u64], dsStairsBroken_f_dsStairsBroken_yStrTop7(fused, z_rx0, z_mSlope, z_rh, z_H, z_xs[0u64]), z_zMax), v(z_xs[0u64], dsStairsBroken_f_dsStairsBroken_yStrBot8(fused, z_rx0, z_mSlope, z_xs[0u64]), z_zMax), v(1.0, 0.0, 0.0))
+        dsStairsBroken_f_dsStairsBroken_qOut0(fused, mut m, mut out, v(z_xs[4u64], dsStairsBroken_f_dsStairsBroken_yStrBot8(fused, z_rx0, z_mSlope, z_xs[4u64]), z_zMin), v(z_xs[4u64], dsStairsBroken_f_dsStairsBroken_yStrTop7(fused, z_rx0, z_mSlope, z_rh, z_H, z_xs[4u64]), z_zMin), v(z_xs[4u64], dsStairsBroken_f_dsStairsBroken_yStrTop7(fused, z_rx0, z_mSlope, z_rh, z_H, z_xs[4u64]), z_zMax), v(z_xs[4u64], dsStairsBroken_f_dsStairsBroken_yStrBot8(fused, z_rx0, z_mSlope, z_xs[4u64]), z_zMax), v(-1.0, 0.0, 0.0))
+        m.st = finish(dsStairsBroken_f_dsStairsBroken_tintHex2(fused, z_cTrim, draw(mut rng, 0.95, 1.05, fused)), 8i32, 0.79, 0.0, 0.0)
+        for z_i_2 in 0i32..4i32 {
+            let z_a: V3 = v(z_xs[z_i_2.to_u64()], (dsStairsBroken_f_dsStairsBroken_yStrTop7(fused, z_rx0, z_mSlope, z_rh, z_H, z_xs[z_i_2.to_u64()]) + 0.005), (z_sf * z_zStr))
+            let z_b: V3 = v(z_xs[((z_i_2 + 1i32)).to_u64()], (dsStairsBroken_f_dsStairsBroken_yStrTop7(fused, z_rx0, z_mSlope, z_rh, z_H, z_xs[((z_i_2 + 1i32)).to_u64()]) + 0.005), (z_sf * z_zStr))
+            dsStairsBroken_f_dsStairsBroken_obox3(fused, mut m, mut out, z_a, z_b, v(0.0, 0.0, 1.0), mad(z_sw, 0.5, 0.008, fused), 0.01)
+            let z_la: V3 = v(z_xs[z_i_2.to_u64()], (dsStairsBroken_f_dsStairsBroken_yStrBot8(fused, z_rx0, z_mSlope, z_xs[z_i_2.to_u64()]) + 0.022), (z_sf * ((z_zInner + z_sw) + 0.003)))
+            let z_lb: V3 = v(z_xs[((z_i_2 + 1i32)).to_u64()], (dsStairsBroken_f_dsStairsBroken_yStrBot8(fused, z_rx0, z_mSlope, z_xs[((z_i_2 + 1i32)).to_u64()]) + 0.022), (z_sf * ((z_zInner + z_sw) + 0.003)))
+            dsStairsBroken_f_dsStairsBroken_obox3(fused, mut m, mut out, z_la, z_lb, v(0.0, 0.0, 1.0), 0.005, 0.014)
+        }
+        m.st = finish(z_cPeg, 8i32, 0.85, 0.0, 0.0)
+        let z_zOutFace: f32 = (z_sf * (z_zInner + z_sw))
+        let _hi_4: i32 = (6i32)
+        for z_s in 0i32.._hi_4 {
+            let z_sx: f32 = (mad((-(z_s.to_f32())), z_rg, z_rx0, fused) - 0.11)
+            let z_sy: f32 = mad(((z_s + 1i32)).to_f32(), z_rh, (-((z_tt * 0.5))), fused)
+            mb_cyl(mut m, mut out, v((z_sx - 0.04), z_sy, mad((-(z_sf)), 0.002, z_zOutFace, fused)), v((z_sx - 0.04), z_sy, mad(z_sf, 0.005, z_zOutFace, fused)), 0.006, 0.0055, 6i32, true)
+            mb_cyl(mut m, mut out, v((z_sx + 0.04), z_sy, mad((-(z_sf)), 0.002, z_zOutFace, fused)), v((z_sx + 0.04), z_sy, mad(z_sf, 0.005, z_zOutFace, fused)), 0.006, 0.0055, 6i32, true)
+        }
+    }
+    let z_xPost: f32 = -0.739
+    m.st = finish(z_cStringer, 8i32, 0.82, 0.0, 0.0)
+    mb_bbox(mut m, mut out, v((z_xPost - 0.036), 0.0, ((-(z_zStr)) - 0.036)), v((z_xPost + 0.036), z_H, ((-(z_zStr)) + 0.036)), 0i32)
+    m.st = finish(z_cTrim, 8i32, 0.8, 0.0, 0.0)
+    mb_bbox(mut m, mut out, v((z_xPost - 0.042), 0.0, ((-(z_zStr)) - 0.042)), v((z_xPost + 0.042), 0.11, ((-(z_zStr)) + 0.042)), 0i32)
+    mb_bbox(mut m, mut out, v((z_xPost - 0.041), (z_H - 0.025), ((-(z_zStr)) - 0.041)), v((z_xPost + 0.041), (z_H + 0.005), ((-(z_zStr)) + 0.041)), 0i32)
+    m.st = finish(dsStairsBroken_f_dsStairsBroken_tintHex2(fused, z_cStringer, 0.94), 8i32, 0.84, 0.0, 0.0)
+    mb_bbox(mut m, mut out, v(-0.768, 1.14, (-(z_zInner))), v(-0.706, ((z_H - z_tt) + 0.002), z_zInner), 0i32)
+    mb_bbox(mut m, mut out, v(-0.762, 0.125, (-(z_zInner))), v(-0.716, 0.195, z_zInner), 0i32)
+    for _j_5 in 0i32..2i32 {
+        let z_side_2: i32 = (-1i32 + (_j_5 * 2i32))
+        let z_sz: f32 = (z_side_2.to_f32() * z_zStr)
+        dsStairsBroken_f_dsStairsBroken_obox3(fused, mut m, mut out, v(-0.712, 0.64, z_sz), v(-0.41, (dsStairsBroken_f_dsStairsBroken_yStrBot8(fused, z_rx0, z_mSlope, -0.41) + 0.015), z_sz), v(0.0, 0.0, 1.0), 0.022, 0.026)
+    }
+    for _j_6 in 0i32..2i32 {
+        let z_side_3: i32 = (-1i32 + (_j_6 * 2i32))
+        let z_sf_2: f32 = z_side_3.to_f32()
+        m.st = finish(z_cIron, 7i32, 0.64, 0.0, 0.78)
+        mb_bbox(mut m, mut out, v(0.625, 0.0, mad(z_sf_2, (z_zInner - 0.006), -0.004, fused)), v(0.725, 0.072, mad(z_sf_2, (z_zInner - 0.006), 0.004, fused)), 0i32)
+        mb_bbox(mut m, mut out, v(0.625, 0.0, (z_sf_2 * (z_zInner - 0.048))), v(0.725, 0.008, (z_sf_2 * z_zInner)), 0i32)
+        m.st = finish(z_cRust, 7i32, 0.86, 0.0, 0.35)
+        for z_b_2 in 0i32..2i32 {
+            let z_bx: f32 = mad(z_b_2.to_f32(), 0.054, 0.648, fused)
+            mb_cyl(mut m, mut out, v(z_bx, 0.036, (z_sf_2 * (z_zInner - 0.015))), v(z_bx, 0.036, (z_sf_2 * (z_zInner + 0.002))), 0.007, 0.007, 6i32, true)
+        }
+        m.st = finish(z_cIron, 7i32, 0.62, 0.0, 0.76)
+        mb_bbox(mut m, mut out, v(-0.706, 1.16, (z_sf_2 * (z_zInner - 0.06))), v(-0.698, 1.24, (z_sf_2 * z_zInner)), 0i32)
+        mb_bbox(mut m, mut out, v(-0.706, 1.16, (z_sf_2 * (z_zInner - 0.008))), v(-0.625, 1.24, (z_sf_2 * z_zInner)), 0i32)
+        mb_cyl(mut m, mut out, v(-0.665, 1.2, (z_sf_2 * (z_zInner - 0.014))), v(-0.665, 1.2, (z_sf_2 * (z_zInner + 0.002))), 0.007, 0.007, 6i32, true)
+    }
+    let _hi_10: i32 = (6i32)
+    for z_i_3 in 0i32.._hi_10 {
+        let z_xR: f32 = mad((-(z_i_3.to_f32())), z_rg, z_rx0, fused)
+        let z_yBase: f32 = (z_i_3.to_f32() * z_rh)
+        let z_yTop: f32 = (((z_i_3 + 1i32)).to_f32() * z_rh)
+        let z_yBot: f32 = (z_yTop - z_tt)
+        let z_isBroken: bool = ((z_i_3 == 2i32) || (z_i_3 == 4i32))
+        if (!(z_isBroken)) {
+            m.st = finish(dsStairsBroken_f_dsStairsBroken_tintHex2(fused, z_cRiser, draw(mut rng, 0.95, 1.05, fused)), 8i32, 0.86, 0.0, 0.0)
+            mb_bbox(mut m, mut out, v((z_xR - z_rt), (if (z_i_3 == 0i32) { 0.0 } else { (z_yBase - 0.004) }), (-(z_zEmbed))), v(z_xR, (z_yBot + 0.004), z_zEmbed), 0i32)
+            m.st = finish(dsStairsBroken_f_dsStairsBroken_tintHex2(fused, z_cTrim, 0.96), 8i32, 0.82, 0.0, 0.0)
+            mb_cyl(mut m, mut out, v((z_xR + 0.003), (z_yBot - 0.003), (-(z_zInner))), v((z_xR + 0.003), (z_yBot - 0.003), z_zInner), 0.007, 0.007, 6i32, false)
+        } else {
+            let z_nL: f32 = (if (z_i_3 == 2i32) { -0.11 } else { -0.06 })
+            let z_nR: f32 = (if (z_i_3 == 2i32) { 0.09 } else { 0.17 })
+            let z_nDeep: f32 = (if (z_i_3 == 2i32) { 0.072 } else { 0.048 })
+            m.st = finish(dsStairsBroken_f_dsStairsBroken_tintHex2(fused, z_cRiser, draw(mut rng, 0.94, 1.04, fused)), 8i32, 0.87, 0.0, 0.0)
+            mb_bbox(mut m, mut out, v((z_xR - z_rt), (z_yBase - 0.004), (-(z_zEmbed))), v(z_xR, (z_yBot + 0.004), z_nL), 0i32)
+            mb_bbox(mut m, mut out, v((z_xR - z_rt), (z_yBase - 0.004), z_nR), v(z_xR, (z_yBot + 0.004), z_zEmbed), 0i32)
+            mb_bbox(mut m, mut out, v((z_xR - z_rt), (z_yBase - 0.004), z_nL), v(z_xR, (z_yBot - z_nDeep), z_nR), 0i32)
+            m.st = finish(z_cSplintA, 8i32, 0.92, 0.0, 0.0)
+            for z_k in 0i32..4i32 {
+                let z_sz_2: f32 = dsStairsBroken_gen_lerpf_dsStairsBroken(z_nL, z_nR, ((z_k.to_f32() + 0.5) / 4.0))
+                dsStairsBroken_f_dsStairsBroken_splinter4(fused, mut m, mut out, v(mad((-(z_rt)), 0.5, z_xR, fused), (z_yBot - z_nDeep), z_sz_2), norm(v(draw(mut rng, -0.15, 0.15, fused), 0.9, draw(mut rng, -0.4, 0.4, fused))), v(1.0, 0.0, 0.0), v(0.0, 0.0, 1.0), draw(mut rng, 0.025, 0.06, fused), 0.014, 0.008, 0.0, false)
+            }
+            m.st = finish(z_cTrim, 8i32, 0.82, 0.0, 0.0)
+            mb_cyl(mut m, mut out, v((z_xR + 0.003), (z_yBot - 0.003), (-(z_zInner))), v((z_xR + 0.003), (z_yBot - 0.003), z_nL), 0.007, 0.007, 6i32, false)
+            mb_cyl(mut m, mut out, v((z_xR + 0.003), (z_yBot - 0.003), z_nR), v((z_xR + 0.003), (z_yBot - 0.003), z_zInner), 0.007, 0.007, 6i32, false)
+        }
+        if (!(z_isBroken)) {
+            let z_xFront: f32 = mad((-(z_tt)), 0.5, (z_xR + z_nose), fused)
+            let z_xBack: f32 = (if (z_i_3 == 5i32) { -0.772 } else { ((z_xR - z_rg) - 0.022) })
+            m.st = finish(dsStairsBroken_f_dsStairsBroken_tintHex2(fused, z_cTread, draw(mut rng, 0.95, 1.05, fused)), 8i32, 0.78, 0.0, 0.0)
+            mb_bbox(mut m, mut out, v(z_xBack, z_yBot, (-(z_zEmbed))), v(z_xFront, z_yTop, z_zEmbed), 0i32)
+            mb_cyl(mut m, mut out, v(z_xFront, mad((-(z_tt)), 0.5, z_yTop, fused), (-(z_zEmbed))), v(z_xFront, mad((-(z_tt)), 0.5, z_yTop, fused), z_zEmbed), (z_tt * 0.5), (z_tt * 0.5), 10i32, true)
+            m.st = finish(z_cTrim, 8i32, 0.85, 0.0, 0.0)
+            mb_bbox(mut m, mut out, v(((z_xR - z_rg) + 0.008), (z_yBot - 0.022), (-(z_zInner))), v(((z_xR - z_rg) + 0.03), z_yBot, z_zInner), 0i32)
+            m.st = finish(z_cIron, 7i32, 0.68, 0.0, 0.72)
+            for _j_11 in 0i32..2i32 {
+                let z_side_4: i32 = (-1i32 + (_j_11 * 2i32))
+                let z_nz: f32 = (z_side_4.to_f32() * (z_zInner - 0.032))
+                mb_cyl(mut m, mut out, v((z_xR - 0.06), (z_yTop - 0.002), z_nz), v((z_xR - 0.06), (z_yTop + 0.002), z_nz), 0.004, 0.004, 6i32, true)
+                mb_cyl(mut m, mut out, v((z_xR - 0.18), (z_yTop - 0.002), z_nz), v((z_xR - 0.18), (z_yTop + 0.002), z_nz), 0.004, 0.004, 6i32, true)
+            }
+        } else if (z_i_3 == 2i32) {
+            dsStairsBroken_f_dsStairsBroken_drawBrokenTread10(fused, z_tt, z_nose, z_rg, mut rng, mut m, mut out, z_zEmbed, z_zInner, z_rh, 2i32, z_xR, z_yTop, -0.19, 0.18, true)
+        } else {
+            dsStairsBroken_f_dsStairsBroken_drawBrokenTread10(fused, z_tt, z_nose, z_rg, mut rng, mut m, mut out, z_zEmbed, z_zInner, z_rh, 4i32, z_xR, z_yTop, -0.16, 0.22, false)
+        }
+    }
+    let z_y3: f32 = (4.0 * z_rh)
+    m.st = finish(dsStairsBroken_f_dsStairsBroken_tintHex2(fused, z_cTread, 0.91), 8i32, 0.83, 0.0, 0.0)
+    let z_ca: V3 = v(-0.23, (z_y3 + 0.015), 0.03)
+    let z_cb: V3 = v(-0.06, (z_y3 + 0.015), 0.19)
+    dsStairsBroken_f_dsStairsBroken_obox3(fused, mut m, mut out, z_ca, z_cb, norm(v(0.16, 0.0, -0.17)), 0.055, 0.015)
+    m.st = finish(z_cSplintA, 8i32, 0.92, 0.0, 0.0)
+    dsStairsBroken_f_dsStairsBroken_splinter4(fused, mut m, mut out, z_cb, norm(v(0.6, 0.05, 0.8)), v(0.0, 1.0, 0.0), v(0.0, 1.0, 0.0), 0.08, 0.016, 0.012, 0.0, false)
+    dsStairsBroken_f_dsStairsBroken_splinter4(fused, mut m, mut out, z_ca, norm(v(-0.8, 0.04, -0.5)), v(0.0, 1.0, 0.0), v(0.0, 1.0, 0.0), 0.07, 0.014, 0.011, 0.0, false)
+    let z_y1: f32 = (2.0 * z_rh)
+    for z_d in 0i32..4i32 {
+        let z_dx: f32 = draw(mut rng, 0.28, 0.46, fused)
+        let z_dz: f32 = draw(mut rng, -0.24, 0.26, fused)
+        let z_ang: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_lenC: f32 = draw(mut rng, 0.07, 0.15, fused)
+        m.st = finish((if ((z_d % 2i32) == 0i32) { z_cSplintA } else { dsStairsBroken_f_dsStairsBroken_tintHex2(fused, z_cTread, 0.92) }), 8i32, 0.9, 0.0, 0.0)
+        dsStairsBroken_f_dsStairsBroken_obox3(fused, mut m, mut out, v(z_dx, (z_y1 + 0.005), z_dz), v(mad(Geometry.cos(z_ang), z_lenC, z_dx, fused), (z_y1 + 0.005), mad(Geometry.sin(z_ang), z_lenC, z_dz, fused)), v(0.0, 1.0, 0.0), 0.005, draw(mut rng, 0.009, 0.018, fused))
+    }
+    let z_xNB: f32 = 0.715
+    m.st = finish(z_cNewel, 8i32, 0.66, 0.0, 0.0)
+    mb_bbox(mut m, mut out, v((z_xNB - 0.043), 0.0, (z_zStr - 0.043)), v((z_xNB + 0.043), 0.145, (z_zStr + 0.043)), 0i32)
+    mb_bbox(mut m, mut out, v((z_xNB - 0.039), 0.145, (z_zStr - 0.039)), v((z_xNB + 0.039), 0.175, (z_zStr + 0.039)), 0i32)
+    mb_bbox(mut m, mut out, v((z_xNB - 0.033), 0.175, (z_zStr - 0.033)), v((z_xNB + 0.033), 0.96, (z_zStr + 0.033)), 0i32)
+    m.st = finish(dsStairsBroken_f_dsStairsBroken_tintHex2(fused, z_cNewel, 0.88), 8i32, 0.7, 0.0, 0.0)
+    mb_bbox(mut m, mut out, v((z_xNB - 0.02), 0.24, (z_zStr - 0.036)), v((z_xNB + 0.02), 0.89, (z_zStr + 0.036)), 0i32)
+    mb_bbox(mut m, mut out, v((z_xNB - 0.036), 0.24, (z_zStr - 0.02)), v((z_xNB + 0.036), 0.89, (z_zStr + 0.02)), 0i32)
+    m.st = finish(z_cNewel, 8i32, 0.64, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(z_xNB, 0.955, z_zStr), v(z_xNB, 0.985, z_zStr), 0.041, 0.036, 12i32, true)
+    mb_cyl(mut m, mut out, v(z_xNB, 0.985, z_zStr), v(z_xNB, 1.015, z_zStr), 0.036, 0.043, 12i32, true)
+    mb_bbox(mut m, mut out, v((z_xNB - 0.038), 1.015, (z_zStr - 0.038)), v((z_xNB + 0.038), 1.155, (z_zStr + 0.038)), 0i32)
+    mb_bbox(mut m, mut out, v((z_xNB - 0.044), 1.155, (z_zStr - 0.044)), v((z_xNB + 0.044), 1.182, (z_zStr + 0.044)), 0i32)
+    mb_cyl(mut m, mut out, v(z_xNB, 1.182, z_zStr), v(z_xNB, 1.202, z_zStr), 0.03, 0.021, 12i32, true)
+    mb_ball(mut m, mut out, v(z_xNB, 1.236, z_zStr), v(0.034, 0.04, 0.034), 14i32, 9i32)
+    mb_ball(mut m, mut out, v(z_xNB, 1.278, z_zStr), v(0.011, 0.014, 0.011), 8i32, 6i32)
+    m.st = finish(z_cNewel, 8i32, 0.68, 0.0, 0.0)
+    mb_bbox(mut m, mut out, v((z_xPost - 0.042), 0.0, (z_zStr - 0.042)), v((z_xPost + 0.042), 0.14, (z_zStr + 0.042)), 0i32)
+    mb_bbox(mut m, mut out, v((z_xPost - 0.034), 0.14, (z_zStr - 0.034)), v((z_xPost + 0.034), 1.995, (z_zStr + 0.034)), 0i32)
+    mb_cyl(mut m, mut out, v(z_xPost, 1.3, z_zStr), v(z_xPost, 1.33, z_zStr), 0.042, 0.037, 12i32, true)
+    mb_cyl(mut m, mut out, v(z_xPost, 1.965, z_zStr), v(z_xPost, 1.995, z_zStr), 0.04, 0.043, 12i32, true)
+    mb_bbox(mut m, mut out, v((z_xPost - 0.038), 1.995, (z_zStr - 0.038)), v((z_xPost + 0.038), 2.135, (z_zStr + 0.038)), 0i32)
+    mb_bbox(mut m, mut out, v((z_xPost - 0.044), 2.135, (z_zStr - 0.044)), v((z_xPost + 0.044), 2.162, (z_zStr + 0.044)), 0i32)
+    mb_bbox(mut m, mut out, v((z_xPost - 0.03), 2.162, (z_zStr - 0.03)), v((z_xPost + 0.03), 2.186, (z_zStr + 0.03)), 0i32)
+    // Four handrail spans use five control points. C++ zero-fills only the unused sixth entry.
+    let z_rPtsX: [f32; 6] = [0.700, -0.415, -0.455, -0.495, -0.720, 0.0]
+    m.st = finish(z_cRail, 8i32, 0.54, 0.0, 0.0)
+    for z_i_4 in 0i32..4i32 {
+        let z_pa: V3 = v(z_rPtsX[z_i_4.to_u64()], dsStairsBroken_f_dsStairsBroken_yRail9(fused, z_rx0, z_mSlope, z_rh, z_H, z_rPtsX[z_i_4.to_u64()]), z_zStr)
+        let z_pb: V3 = v(z_rPtsX[((z_i_4 + 1i32)).to_u64()], dsStairsBroken_f_dsStairsBroken_yRail9(fused, z_rx0, z_mSlope, z_rh, z_H, z_rPtsX[((z_i_4 + 1i32)).to_u64()]), z_zStr)
+        dsStairsBroken_f_dsStairsBroken_obox3(fused, mut m, mut out, sub(z_pa, v(0.0, 0.015, 0.0)), sub(z_pb, v(0.0, 0.015, 0.0)), v(0.0, 0.0, 1.0), 0.025, 0.013)
+        dsStairsBroken_f_dsStairsBroken_obox3(fused, mut m, mut out, add(z_pa, v(0.0, 0.004, 0.0)), add(z_pb, v(0.0, 0.004, 0.0)), v(0.0, 0.0, 1.0), 0.031, 0.011)
+        mb_cyl(mut m, mut out, add(z_pa, v(0.0, 0.018, 0.0)), add(z_pb, v(0.0, 0.018, 0.0)), 0.029, 0.029, 10i32, true)
+        if (z_i_4 < 3i32) {
+            mb_ball(mut m, mut out, add(z_pb, v(0.0, 0.018, 0.0)), v(0.029, 0.029, 0.029), 10i32, 6i32)
+        }
+    }
+    let z_nBal: i32 = 11i32
+    let z_balProf: [[f32; 2]; 11] = [[0.0, 0.014], [0.06, 0.018], [0.11, 0.011], [0.22, 0.0195], [0.35, 0.0175], [0.44, 0.0115], [0.49, 0.016], [0.54, 0.011], [0.74, 0.0155], [0.89, 0.0105], [1.0, 0.015]]
+    let _hi_12: i32 = (11i32)
+    for z_k_2 in 0i32.._hi_12 {
+        let z_bx_2: f32 = dsStairsBroken_gen_lerpf_dsStairsBroken(0.6, -0.6, (z_k_2.to_f32() / (((11i32) - 1i32)).to_f32()))
+        let z_yCapTop: f32 = (dsStairsBroken_f_dsStairsBroken_yStrTop7(fused, z_rx0, z_mSlope, z_rh, z_H, z_bx_2) + 0.014)
+        let z_yRailBot: f32 = (dsStairsBroken_f_dsStairsBroken_yRail9(fused, z_rx0, z_mSlope, z_rh, z_H, z_bx_2) - 0.026)
+        if (((z_k_2 == 2i32) || (z_k_2 == 5i32)) || (z_k_2 == 8i32)) {
+            m.st = finish(z_cSocket, 8i32, 0.95, 0.0, 0.0)
+            mb_bbox(mut m, mut out, v((z_bx_2 - 0.013), (z_yRailBot - 0.003), (z_zStr - 0.013)), v((z_bx_2 + 0.013), (z_yRailBot + 0.012), (z_zStr + 0.013)), 0i32)
+            if (z_k_2 == 5i32) {
+                mb_bbox(mut m, mut out, v((z_bx_2 - 0.013), (z_yCapTop - 0.012), (z_zStr - 0.013)), v((z_bx_2 + 0.013), (z_yCapTop + 0.003), (z_zStr + 0.013)), 0i32)
+            } else if (z_k_2 == 2i32) {
+                m.st = finish(z_cBal, 8i32, 0.7, 0.0, 0.0)
+                mb_bbox(mut m, mut out, v((z_bx_2 - 0.017), (z_yCapTop - 0.022), (z_zStr - 0.017)), v((z_bx_2 + 0.017), (z_yCapTop + 0.042), (z_zStr + 0.017)), 0i32)
+                m.st = finish(z_cSplintA, 8i32, 0.92, 0.0, 0.0)
+                for z_s_2 in 0i32..4i32 {
+                    let z_a_2: f32 = mad(z_s_2.to_f32(), (6.28318530717959f32 / 4.0), draw(mut rng, -0.3, 0.3, fused), fused)
+                    dsStairsBroken_f_dsStairsBroken_splinter4(fused, mut m, mut out, v(mad(Geometry.cos(z_a_2), 0.008, z_bx_2, fused), (z_yCapTop + 0.038), mad(Geometry.sin(z_a_2), 0.008, z_zStr, fused)), norm(v((Geometry.cos(z_a_2) * 0.14), 1.0, (Geometry.sin(z_a_2) * 0.14))), v(1.0, 0.0, 0.0), v(0.0, 0.0, 1.0), draw(mut rng, 0.025, 0.055, fused), 0.009, 0.007, 0.0, false)
+                }
+            } else {
+                m.st = finish(z_cBal, 8i32, 0.7, 0.0, 0.0)
+                mb_bbox(mut m, mut out, v((z_bx_2 - 0.017), (z_yRailBot - 0.052), (z_zStr - 0.017)), v((z_bx_2 + 0.017), (z_yRailBot + 0.016), (z_zStr + 0.017)), 0i32)
+                mb_bbox(mut m, mut out, v((z_bx_2 - 0.017), (z_yCapTop - 0.022), (z_zStr - 0.017)), v((z_bx_2 + 0.017), (z_yCapTop + 0.02), (z_zStr + 0.017)), 0i32)
+                m.st = finish(z_cSplintA, 8i32, 0.92, 0.0, 0.0)
+                for z_s_3 in 0i32..3i32 {
+                    let z_a_3: f32 = mad(z_s_3.to_f32(), (6.28318530717959f32 / 3.0), draw(mut rng, -0.2, 0.2, fused), fused)
+                    dsStairsBroken_f_dsStairsBroken_splinter4(fused, mut m, mut out, v(mad(Geometry.cos(z_a_3), 0.008, z_bx_2, fused), (z_yRailBot - 0.048), mad(Geometry.sin(z_a_3), 0.008, z_zStr, fused)), norm(v((Geometry.cos(z_a_3) * 0.12), -1.0, (Geometry.sin(z_a_3) * 0.12))), v(1.0, 0.0, 0.0), v(0.0, 0.0, 1.0), draw(mut rng, 0.028, 0.058, fused), 0.009, 0.007, 0.0, false)
+                }
+            }
+            continue
+        }
+        let z_tilt: f32 = (if (z_k_2 == 6i32) { 0.038 } else { draw(mut rng, -0.006, 0.006, fused) })
+        let z_baseCenter: V3 = v(z_bx_2, ((z_yCapTop + z_yRailBot) * 0.5), z_zStr)
+        m.xf = compose(compose(compose(z_X0, trans(z_baseCenter), fused), dsStairsBroken_gen_rot_axis_dsStairsBroken(v(0.0, 0.0, 1.0), z_tilt), fused), trans(scale(z_baseCenter, -1.0)), fused)
+        let z_yPlinthBot: f32 = (z_yCapTop - 0.024)
+        let z_yTurn0: f32 = (z_yCapTop + 0.098)
+        let z_yTurn1: f32 = (z_yRailBot - 0.092)
+        let z_yPlinthTop: f32 = (z_yRailBot + 0.024)
+        m.st = finish(dsStairsBroken_f_dsStairsBroken_tintHex2(fused, z_cBal, draw(mut rng, 0.95, 1.05, fused)), 8i32, 0.68, 0.0, 0.0)
+        mb_bbox(mut m, mut out, v((z_bx_2 - 0.017), z_yPlinthBot, (z_zStr - 0.017)), v((z_bx_2 + 0.017), z_yTurn0, (z_zStr + 0.017)), 0i32)
+        mb_bbox(mut m, mut out, v((z_bx_2 - 0.016), z_yTurn1, (z_zStr - 0.016)), v((z_bx_2 + 0.016), z_yPlinthTop, (z_zStr + 0.016)), 0i32)
+        for z_p in 0i32..10i32 {
+            let z_ya: f32 = dsStairsBroken_gen_lerpf_dsStairsBroken(z_yTurn0, z_yTurn1, z_balProf[z_p.to_u64()][0u64])
+            let z_yb: f32 = dsStairsBroken_gen_lerpf_dsStairsBroken(z_yTurn0, z_yTurn1, z_balProf[((z_p + 1i32)).to_u64()][0u64])
+            dsStairsBroken_f_dsStairsBroken_latheRing5(fused, mut m, mut out, v(z_bx_2, 0.0, z_zStr), z_ya, z_yb, z_balProf[z_p.to_u64()][1u64], z_balProf[((z_p + 1i32)).to_u64()][1u64], 10i32)
+        }
+        m.xf = z_X0
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsStairsBroken")
+pub fn grid_placed_dsStairsBroken(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsStairsBroken(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

@@ -1,0 +1,170 @@
+namespace mesh
+
+// Generated from block_parts.h::dsFridge
+
+priv fn gen_rot_x_dsFridge(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn f_dsFridge_setRust0(fused: bool, mut m: Builder, mut out: [Command], z_rustCols: [i32; 4], mut rng: gridlock.Rng) needs { Geometry, Extra } {
+    m.st = finish((z_rustCols[(gridlock.rng_i(mut rng, 4i32)).to_u64()]).to_u32(), 7i32, draw(mut rng, 0.84, 0.94, fused), 0.0, 0.12)
+}
+
+priv fn f_dsFridge_note1(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_y: f32, z_z: f32, z_hw: f32, z_hh: f32, z_ang: f32, z_col: i32, z_nLines: i32, z_mcA: i32, z_mcB: i32) needs { Geometry, Extra } {
+    m.xf = compose(compose(z_X0, trans(v(0.325, z_y, z_z)), fused), gen_rot_x_dsFridge(z_ang), fused)
+    let z_px: f32 = 0.0009
+    m.st = finish(z_col.to_u32(), 0i32, 0.85, 0.0, 0.0)
+    mb_quad(mut m, mut out, v(z_px, (-(z_hh)), z_hw), v(z_px, (-(z_hh)), (-(z_hw))), v(z_px, z_hh, (-(z_hw))), v(z_px, z_hh, z_hw))
+    m.st = finish(0x3C4450u32, 0i32, 0.86, 0.0, 0.0)
+    let z_lwv: [f32; 4] = [0.62, 0.48, 0.68, 0.4]
+    let z_lx: f32 = (z_px + 0.0012)
+    let z_th: f32 = 0.003
+    for z_i in 0i32..z_nLines {
+        let z_ly: f32 = (z_hh * mad((-(z_i.to_f32())), 0.28, 0.44, fused))
+        let z_lw: f32 = (z_hw * z_lwv[((z_i & 3i32)).to_u64()])
+        mb_quad(mut m, mut out, v(z_lx, (z_ly - z_th), z_lw), v(z_lx, (z_ly - z_th), (-(z_lw))), v(z_lx, (z_ly + z_th), (-(z_lw))), v(z_lx, (z_ly + z_th), z_lw))
+    }
+    let z_mr: f32 = smaller(0.016, larger(0.01, (z_hw * 0.2)))
+    let z_my: f32 = mad((-(z_mr)), 1.18, z_hh, fused)
+    let z_mz: f32 = mad((-(z_mr)), 1.28, z_hw, fused)
+    m.st = finish(z_mcA.to_u32(), 0i32, 0.52, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0004, z_my, z_mz), v(0.0105, z_my, z_mz), z_mr, (z_mr * 0.86), 8i32, true)
+    m.st = finish(z_mcB.to_u32(), 0i32, 0.52, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0004, z_my, (-(z_mz))), v(0.0105, z_my, (-(z_mz))), (z_mr * 0.92), (z_mr * 0.8), 8i32, true)
+    m.xf = z_X0
+}
+
+priv fn model_dsFridge(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    let z_rustCols: [i32; 4] = [8010267i32, 9128484i32, 6237205i32, 10115628i32]
+    m.st = finish(0xE8E1CBu32, 17i32, 0.55, 0.0, 0.12)
+    mb_roundBox(mut m, mut out, v(-0.03, 0.9, 0.0), v(0.305, 0.85, 0.357), 0.05)
+    m.st = finish(0x6E4A30u32, 7i32, 0.88, 0.0, 0.1)
+    mb_roundBox(mut m, mut out, v(-0.03, 0.073, 0.0), v(0.306, 0.026, 0.358), 0.018)
+    for z_ix in 0i32..2i32 {
+        for z_iz in 0i32..2i32 {
+            let z_x: f32 = (if (z_ix != 0i32) { 0.19 } else { -0.24 })
+            let z_z: f32 = (if (z_iz != 0i32) { 0.27 } else { -0.27 })
+            m.st = finish(0x1B1B1Bu32, 23i32, 0.9, 0.0, 0.0)
+            mb_cyl(mut m, mut out, v(z_x, 0.0, z_z), v(z_x, 0.032, z_z), 0.034, 0.031, 10i32, true)
+            m.st = finish(0x5C3B24u32, 7i32, 0.86, 0.0, 0.1)
+            mb_cyl(mut m, mut out, v(z_x, 0.028, z_z), v(z_x, 0.07, z_z), 0.026, 0.031, 8i32, true)
+        }
+    }
+    m.st = finish(0xDED6BEu32, 17i32, 0.6, 0.0, 0.08)
+    mb_roundBox(mut m, mut out, v(-0.035, 0.9, 0.3535), v(0.23, 0.7, 0.005), 0.0022)
+    mb_roundBox(mut m, mut out, v(-0.035, 0.9, -0.3535), v(0.23, 0.7, 0.005), 0.0022)
+    m.st = finish(0x242424u32, 23i32, 0.86, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.245, 0.6025, 0.0), v(0.045, 0.5175, 0.35), 0i32)
+    mb_box(mut m, mut out, v(0.245, 1.4425, 0.0), v(0.045, 0.2975, 0.35), 0i32)
+    m.st = finish(0xE7DFC6u32, 17i32, 0.56, 0.0, 0.12)
+    mb_roundBox(mut m, mut out, v(0.298, 0.6025, 0.0), v(0.027, 0.5125, 0.345), 0.022)
+    m.st = finish(0xE3DBC0u32, 17i32, 0.57, 0.0, 0.12)
+    mb_roundBox(mut m, mut out, v(0.298, 1.4425, 0.0), v(0.027, 0.2925, 0.345), 0.022)
+    m.st = finish(0x1F1F1Fu32, 23i32, 0.86, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.283, 1.1325, 0.0), v(0.009, 0.0175, 0.345), 0i32)
+    m.st = finish(0xC9CDD2u32, 7i32, 0.24, 0.0, 1.0)
+    mb_cyl(mut m, mut out, v(0.317, 0.145, -0.345), v(0.317, 0.205, -0.345), 0.012, 0.012, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.317, 1.104, -0.345), v(0.317, 1.16, -0.345), 0.013, 0.013, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.317, 1.665, -0.345), v(0.317, 1.722, -0.345), 0.012, 0.012, 8i32, true)
+    m.st = finish(0xCDD1D5u32, 7i32, 0.22, 0.0, 1.0)
+    mb_cyl(mut m, mut out, v(0.339, 0.63, 0.28), v(0.339, 1.0, 0.28), 0.0105, 0.0105, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.339, 1.27, 0.28), v(0.339, 1.6, 0.28), 0.0105, 0.0105, 10i32, true)
+    let z_hy: [f32; 4] = [0.65, 0.98, 1.29, 1.58]
+    for z_i in 0i32..4i32 {
+        mb_cyl(mut m, mut out, v(0.32, z_hy[z_i.to_u64()], 0.28), v(0.3295, z_hy[z_i.to_u64()], 0.28), 0.018, 0.016, 10i32, true)
+        mb_cyl(mut m, mut out, v(0.326, z_hy[z_i.to_u64()], 0.28), v(0.3395, z_hy[z_i.to_u64()], 0.28), 0.007, 0.007, 8i32, true)
+    }
+    m.st = finish(0x35393Cu32, 7i32, 0.72, 0.0, 0.45)
+    mb_box(mut m, mut out, v(-0.336, 0.93, 0.0), v(0.005, 0.73, 0.3), 0i32)
+    m.st = finish(0x4A4F52u32, 7i32, 0.62, 0.0, 0.6)
+    for z_i_2 in 0i32..8i32 {
+        let z_y: f32 = mad(z_i_2.to_f32(), 0.17, 0.3, fused)
+        mb_cyl(mut m, mut out, v(-0.341, z_y, -0.265), v(-0.341, z_y, 0.265), 0.0075, 0.0075, 6i32, true)
+    }
+    mb_cyl(mut m, mut out, v(-0.341, 0.25, -0.272), v(-0.341, 1.54, -0.272), 0.007, 0.007, 6i32, true)
+    mb_cyl(mut m, mut out, v(-0.341, 0.25, 0.272), v(-0.341, 1.54, 0.272), 0.007, 0.007, 6i32, true)
+    m.st = finish(0x1B1B1Bu32, 23i32, 0.9, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.331, 0.44, 0.2), v(-0.343, 0.44, 0.2), 0.016, 0.014, 8i32, true)
+    let _pts_1: [V3; 8] = [v(-0.341, 0.44, 0.2), v(-0.342, 0.35, 0.222), v(-0.342, 0.225, 0.244), v(-0.341, 0.105, 0.268), v(-0.335, 0.036, 0.286), v(-0.315, 0.008, 0.298), v(-0.285, 0.008, 0.3), v(-0.262, 0.008, 0.302)]
+    mb_tube(mut m, mut out, _pts_1, 0.008, 6i32)
+    m.st = finish(0x232323u32, 0i32, 0.55, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.245, 0.012, 0.302), v(0.027, 0.012, 0.016), 0i32)
+    m.st = finish(0xC9CDD2u32, 7i32, 0.24, 0.0, 1.0)
+    for _j_2 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_2 * 2i32))
+        mb_box(mut m, mut out, v(-0.211, 0.01, mad(z_s.to_f32(), 0.007, 0.302, fused)), v(0.008, 0.0035, 0.0022), 0i32)
+    }
+    for z_i_3 in 0i32..3i32 {
+        f_dsFridge_setRust0(fused, mut m, mut out, z_rustCols, mut rng)
+        mb_box(mut m, mut out, v(0.2745, (0.073 + draw(mut rng, -0.008, 0.008, fused)), (mad(z_i_3.to_f32(), 0.17, -0.2, fused) + draw(mut rng, -0.02, 0.02, fused))), v(0.0035, draw(mut rng, 0.008, 0.016, fused), draw(mut rng, 0.03, 0.062, fused)), 0i32)
+    }
+    for _j_3 in 0i32..2i32 {
+        let z_s_2: i32 = (-1i32 + (_j_3 * 2i32))
+        for z_i_4 in 0i32..2i32 {
+            f_dsFridge_setRust0(fused, mut m, mut out, z_rustCols, mut rng)
+            mb_box(mut m, mut out, v((mad(z_i_4.to_f32(), 0.27, -0.17, fused) + draw(mut rng, -0.03, 0.03, fused)), (0.073 + draw(mut rng, -0.006, 0.006, fused)), (z_s_2.to_f32() * 0.356)), v(draw(mut rng, 0.04, 0.065, fused), draw(mut rng, 0.006, 0.01, fused), 0.0035), 0i32)
+        }
+    }
+    for z_i_5 in 0i32..4i32 {
+        f_dsFridge_setRust0(fused, mut m, mut out, z_rustCols, mut rng)
+        mb_box(mut m, mut out, v(0.3245, (0.165 + draw(mut rng, 0.0, 0.045, fused)), (mad(z_i_5.to_f32(), 0.12, -0.24, fused) + draw(mut rng, -0.02, 0.02, fused))), v(0.0025, draw(mut rng, 0.012, 0.028, fused), draw(mut rng, 0.022, 0.05, fused)), 0i32)
+    }
+    for _j_4 in 0i32..2i32 {
+        let z_s_3: i32 = (-1i32 + (_j_4 * 2i32))
+        f_dsFridge_setRust0(fused, mut m, mut out, z_rustCols, mut rng)
+        mb_box(mut m, mut out, v(draw(mut rng, -0.18, 0.1, fused), (0.185 + draw(mut rng, -0.015, 0.03, fused)), (z_s_3.to_f32() * 0.3565)), v(draw(mut rng, 0.055, 0.095, fused), draw(mut rng, 0.02, 0.04, fused), 0.0035), 0i32)
+        f_dsFridge_setRust0(fused, mut m, mut out, z_rustCols, mut rng)
+        mb_box(mut m, mut out, v(draw(mut rng, -0.18, 0.1, fused), (0.235 + draw(mut rng, -0.01, 0.025, fused)), (z_s_3.to_f32() * 0.3573)), v(draw(mut rng, 0.035, 0.07, fused), draw(mut rng, 0.025, 0.045, fused), 0.0027), 0i32)
+    }
+    for z_i_6 in 0i32..2i32 {
+        f_dsFridge_setRust0(fused, mut m, mut out, z_rustCols, mut rng)
+        mb_box(mut m, mut out, v(-0.3395, (mad(z_i_6.to_f32(), 0.09, 0.26, fused) + draw(mut rng, -0.01, 0.01, fused)), draw(mut rng, -0.22, 0.22, fused)), v(0.003, draw(mut rng, 0.012, 0.024, fused), draw(mut rng, 0.03, 0.065, fused)), 0i32)
+    }
+    f_dsFridge_note1(fused, mut m, mut out, z_X0, 0.96, -0.13, 0.075, 0.095, -0.06, 16118243i32, 4i32, 12597547i32, 3043250i32)
+    f_dsFridge_note1(fused, mut m, mut out, z_X0, 0.79, 0.04, 0.045, 0.045, 0.09, 15913818i32, 2i32, 3116891i32, 13849600i32)
+    f_dsFridge_note1(fused, mut m, mut out, z_X0, 1.49, -0.16, 0.07, 0.09, 0.05, 15855069i32, 3i32, 3043250i32, 12597547i32)
+    f_dsFridge_note1(fused, mut m, mut out, z_X0, 1.35, 0.1, 0.045, 0.045, -0.07, 15913818i32, 2i32, 13849600i32, 3116891i32)
+    m.xf = compose(compose(z_X0, trans(v(0.325, 0.6, 0.04)), fused), gen_rot_x_dsFridge(-0.04), fused)
+    m.st = finish(0xF6F3E8u32, 0i32, 0.86, 0.0, 0.0)
+    mb_quad(mut m, mut out, v(0.001, -0.07, 0.055), v(0.001, -0.07, -0.055), v(0.001, 0.07, -0.055), v(0.001, 0.07, 0.055))
+    m.st = finish(0x6C5F55u32, 0i32, 0.82, 0.0, 0.0)
+    mb_quad(mut m, mut out, v(0.0022, -0.05, 0.042), v(0.0022, -0.05, -0.042), v(0.0022, 0.056, -0.042), v(0.0022, 0.056, 0.042))
+    m.st = finish(0xC0392Bu32, 0i32, 0.52, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0004, 0.052, 0.0), v(0.011, 0.052, 0.0), 0.015, 0.013, 10i32, true)
+    m.xf = z_X0
+    m.st = finish(0xC0392Bu32, 0i32, 0.5, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.325, 0.845, 0.155), v(0.337, 0.845, 0.155), 0.02, 0.017, 10i32, true)
+    m.st = finish(0x2F8F5Bu32, 0i32, 0.5, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.325, 1.3, -0.265), v(0.335, 1.3, -0.265), 0.014, 0.012, 10i32, true)
+    m.st = finish(0xE3B23Cu32, 0i32, 0.5, 0.0, 0.0)
+    mb_ball(mut m, mut out, v(0.331, 0.305, 0.155), v(0.007, 0.018, 0.021), 10i32, 6i32)
+    m.st = finish(0x2F6FB5u32, 0i32, 0.5, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(v(0.325, 1.655, 0.2)), fused), gen_rot_x_dsFridge(0.5), fused)
+    mb_box(mut m, mut out, v(0.005, 0.0, 0.0), v(0.006, 0.017, 0.028), 0i32)
+    m.xf = z_X0
+    m.st = finish(0xCBD0D4u32, 7i32, 0.22, 0.0, 1.0)
+    mb_box(mut m, mut out, v(0.3265, 1.673, -0.22), v(0.0022, 0.013, 0.06), 0i32)
+    m.st = finish(0x24282Cu32, 0i32, 0.55, 0.0, 0.0)
+    let z_bz: [f32; 4] = [-0.261, -0.241, -0.224, -0.205]
+    let z_bw: [f32; 4] = [0.008, 0.0055, 0.008, 0.009]
+    for z_i_7 in 0i32..4i32 {
+        mb_box(mut m, mut out, v(0.329, 1.673, z_bz[z_i_7.to_u64()]), v(0.0009, 0.0042, z_bw[z_i_7.to_u64()]), 0i32)
+    }
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsFridge")
+pub fn grid_placed_dsFridge(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsFridge(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

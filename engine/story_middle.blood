@@ -1,0 +1,271 @@
+namespace gridlock
+
+// NO PARKING ANY TIME. The race continues while the rider picks the bike up.
+// Time on foot during the starting countdown does not use up the recovery window.
+@repr(C) pub struct StoryLookout {
+    away: f32, recover: bool, reset_gate: bool, hint: bool, bridge: bool
+}
+priv fn middle_lookout(dt: f32, away: f32, countdown: f32, x: f32,
+                       riding: bool, fallen: bool, heard: bool) -> StoryLookout {
+    let recover = !riding && countdown <= 0.0
+    let time = if recover { away + dt } else { 0.0f32 }
+    StoryLookout {
+        away: time, recover: recover, reset_gate: time > 14.0
+        hint: recover && !fallen, bridge: !heard && x < -440.0
+    }
+}
+@export("grid_story_lookout")
+pub fn story_lookout(dt: f32, away: f32, countdown: f32, x: f32,
+                     riding: bool, fallen: bool, heard: bool) -> StoryLookout {
+    middle_lookout(dt, away, countdown, x, riding, fallen, heard)
+}
+
+// THUNDER AVENUE 3. Recording positions are global frame numbers. Keep the
+// stored single-precision markers compatible with the mission checkpoint.
+@repr(C) pub struct StoryTake {
+    frame: i64 = 0, oldest: i64 = 0, playback: i64 = -1
+    stage: i32, attempt: i32 = 0, dt: f32 = 0.0, elapsed: f32 = 0.0
+    x: f32 = 0.0, y: f32 = 0.0, airtime: f32 = 0.0, landed: f32 = 0.0
+    mark: f32 = 0.0, viewed: f32 = 0.0
+    fresh: bool = false, mounted: bool = false, airborne: bool = false
+    wrecked: bool = false, playing: bool = false, dead: bool = false, quiet: bool = false
+}
+@repr(C) pub struct StoryCut {
+    first: i64 = 0, last: i64 = 0, jump: i64 = 0, landing: i64 = 0
+    attempt: i32, airtime: f32, landed: f32, mark: f32, viewed: f32
+    launch: bool = false, hint: bool = false, success: bool = false
+    retake: bool = false, failed: bool = false, build_clip: bool = false
+    watched: bool = false, reset: bool = false, finish: bool = false
+}
+priv fn middle_take(s: StoryTake) -> StoryCut {
+    let a = StoryCut {
+        attempt: s.attempt, airtime: s.airtime, landed: s.landed, mark: s.mark, viewed: s.viewed
+    }
+    if s.stage == 1 {
+        if s.fresh { a.attempt += 1 }
+        a.launch = s.mounted && s.x < -300.0 && s.y > 1.6
+        a.hint = s.mounted && !a.launch && s.elapsed > 9.0 && s.elapsed < 9.02
+    } else if s.stage == 2 {
+        if s.fresh {
+            a.airtime = 0.0
+            a.landed = 0.0
+            a.mark = s.frame.to_f32()
+        }
+        if s.airborne { a.airtime += s.dt }
+        let stable = s.mounted && a.airtime > 1.0 && !s.airborne && s.x < -383.0 && s.y < 6.0
+        a.landed = if stable { a.landed + s.dt } else { 0.0 }
+        // A clean landing at the deadline beats a timeout.
+        if a.landed > 0.45 { a.success = true }
+        else if !s.mounted || s.wrecked || s.elapsed > 9.0 ||
+                (!s.airborne && s.elapsed > 2.5 && a.airtime < 0.8) {
+            a.failed = s.attempt >= 5
+            a.retake = !a.failed
+        }
+    } else if s.stage == 3 {
+        if s.fresh {
+            a.build_clip = true
+            let start = s.mark.to_i64()
+            a.first = if s.oldest > start { s.oldest } else { start }
+            a.last = s.frame - 30
+            let jump = a.last - ((s.airtime + 0.4) * 120.0).to_i64()
+            a.jump = if jump < a.first + 4 { a.first + 4 } else { jump }
+            a.landing = a.last - 20
+            a.viewed = s.playback.to_f32()
+        }
+        a.watched = (!s.playing && s.playback.to_f32() != a.viewed) || s.elapsed > 25.0
+    } else if s.stage == 4 {
+        a.reset = s.elapsed > 2.2 && !s.dead
+    } else if s.stage == 5 {
+        // The host queues the closing dialogue on entry.
+        a.finish = (!s.fresh && s.quiet) || s.elapsed > 14.0
+    }
+    a
+}
+@export("grid_story_take")
+pub fn story_take(s: StoryTake) -> StoryCut { middle_take(s) }
+
+// BUMPER CROP. Resuming at 'first' leaves processed targets untouched.
+// An explosion can damage other cars instantly. Return to the world at that
+// point and refresh just the remaining targets before continuing.
+@derive(Copy) @repr(C) pub struct StoryTarget {
+    health: f32 = 0.0, impact: f32 = 0.0, hit_age: f32 = 0.0, distance: f32 = 0.0
+    present: bool = false, destroyed: bool = false, explode: bool = false, flee: bool = false
+}
+@repr(C) pub struct StoryFleet {
+    first: i32 = 0, previous: i32 = 0, dt: f32 = 0.0, remaining: f32 = 0.0
+    heat: f32 = 0.0, elapsed: f32 = 0.0, waiting: bool = false, aboard: bool = false
+}
+@repr(C) pub struct StoryFleetPlan {
+    end: i32 = 0, total: i32 = 0, nearest: i32 = -1
+    timer: f32 = 0.0, remaining: f32, heat: f32
+    start: bool = false, gained: bool = false, complete: bool = false, expired: bool = false
+}
+priv fn middle_fleet(s: StoryFleet, mut targets: [StoryTarget]) -> StoryFleetPlan {
+    let a = StoryFleetPlan { remaining: s.remaining, heat: s.heat }
+    if s.waiting {
+        a.start = s.aboard || s.elapsed > 60.0
+        if a.start { a.remaining = 150.0 }
+        return a
+    }
+    if targets.len() != 6 || s.first < 0 || s.first >= 6 { return a }
+    a.remaining -= s.dt
+    if a.remaining > 0.0 { a.timer = a.remaining }
+    let nearest = 1e9f32
+    for i in 0u64..6u64 {
+        let c = targets[i]
+        a.end = i.to_i32() + 1
+        if i >= s.first.to_u64() && c.present && !c.destroyed {
+            c.health = maxf(0.05, c.impact.fma(-0.06, c.health))
+            c.explode = c.health < 0.5 && c.hit_age > 0.3
+            c.destroyed = c.explode
+            c.flee = !c.destroyed && s.previous >= 1 && i >= 3 && !(a.total >= 5 && i == 5)
+            targets[i] = c
+            if c.explode && i < 5 { return a }
+        }
+        if c.destroyed { a.total += 1 }
+        else if c.present && c.distance < nearest {
+            nearest = c.distance
+            a.nearest = i.to_i32()
+        }
+    }
+    // Bonus and heat are applied once per tick, including chain reactions.
+    if a.total > s.previous {
+        a.gained = true
+        a.remaining += 10.0
+        if s.previous == 0 && a.heat < 1.0 { a.heat = 1.0 }
+    }
+    a.complete = a.total == 6
+    a.expired = !a.complete && a.remaining <= 0.0
+    a
+}
+@export("grid_story_fleet")
+pub fn story_fleet(s: StoryFleet, mut targets: [StoryTarget]) -> StoryFleetPlan {
+    middle_fleet(s, mut targets)
+}
+
+// THE WEDNESDAY BRIDGE CLUB. Both boarding sequences use the same headcount
+// and grace period. Only the return journey plays a door sound per passenger.
+@repr(C) pub struct StoryCarpool {
+    player: MapPosition, pickup: MapPosition, office: MapPosition, bingo: MapPosition
+    stage: i32, seats: i32 = 0, speed: f32 = 0.0, elapsed: f32 = 0.0, dt: f32 = 0.0
+    heat: f32 = 0.0, outside: f32 = 0.0, health: f32 = 1.0
+    bus: bool = false, wrecked: bool = false, fresh: bool = false, escaped: bool = false
+}
+@derive(Copy) @repr(C) pub struct StoryPassenger { position: MapPosition, visible: bool }
+@repr(C) pub struct StoryGetaway {
+    heat: f32, outside: f32, boarded: u32 = 0
+    seats: bool, advance: bool = false, took_cab: bool = false, broken: bool = false
+    chase: bool = false, siren: bool = false, left: bool = false
+    tea: bool = false, arrive: bool = false
+}
+priv fn middle_carpool(s: StoryCarpool, people: [StoryPassenger]) -> StoryGetaway {
+    let a = StoryGetaway { heat: s.heat, outside: s.outside, seats: s.seats >= 4 && !s.bus }
+    if s.stage == 1 {
+        a.advance = a.seats && opening_at(s.player, s.pickup, 14.0, 3.0) && s.speed < 1.5
+    } else if s.stage == 2 || s.stage == 5 {
+        if people.len() != 3 { return a }
+        let radius = if s.stage == 2 { 2.6f32 } else { 2.8f32 }
+        let waiting = false
+        for i in 0u64..3u64 {
+            let p = people[i]
+            if !p.visible { continue }
+            if opening_at(s.player, p.position, radius, 3.0) { a.boarded |= 1u32 << i.to_u32() }
+            else { waiting = true }
+        }
+        a.advance = !waiting || s.elapsed > 9.0
+    } else if s.stage == 3 {
+        a.advance = a.seats && opening_at(s.player, s.office, 5.0, 5.0) && s.speed < 1.5
+    } else if s.stage == 4 {
+        a.advance = s.elapsed > 13.0
+    } else if s.stage == 6 {
+        if s.fresh {
+            a.heat = maxf(a.heat, 2.0)
+            a.outside = 0.0
+        }
+        if !a.seats {
+            a.outside += s.dt
+            a.took_cab = a.outside > 60.0
+            return a
+        }
+        a.outside = 0.0
+        if s.wrecked || s.health < 0.1 {
+            a.broken = true
+            return a
+        }
+        if !s.escaped && a.heat > 0.0 {
+            a.chase = true
+            a.siren = s.elapsed > 14.0 && s.elapsed - s.dt <= 14.0
+            a.left = s.elapsed > 30.0 && s.elapsed - s.dt <= 30.0
+            return a
+        }
+        a.tea = !s.escaped
+        a.arrive = opening_at(s.player, s.bingo, 5.5, 5.0) && s.speed < 1.5
+    }
+    a
+}
+@export("grid_story_carpool")
+pub fn story_carpool(s: StoryCarpool, people: [StoryPassenger]) -> StoryGetaway {
+    middle_carpool(s, people)
+}
+
+test "middle jobs return to a gate only after fourteen seconds off the bike" {
+    assert !middle_lookout(0.25, 13.75, 0.0, -440.0, false, false, false).reset_gate
+    let a = middle_lookout(0.25, 14.0, 0.0, -441.0, false, true, false)
+    assert a.reset_gate && a.bridge && !a.hint
+    assert middle_lookout(0.25, 14.0, 1.0, -441.0, false, false, true).away == 0.0
+}
+
+test "middle jobs final landing beats timeout and five misses fail" {
+    let s = StoryTake { stage: 2, attempt: 5, x: -384.0, y: 1.0, airtime: 1.1, landed: 0.4,
+                        mounted: true, dt: 0.1, elapsed: 9.1 }
+    assert middle_take(s).success
+    s.x = -383.0
+    assert middle_take(s).failed
+    s.attempt = 4
+    assert middle_take(s).retake
+}
+
+test "middle jobs montage uses the retained frames and waits until playback ends" {
+    let s = StoryTake { stage: 3, frame: 500, oldest: 300, mark: 100.0, airtime: 2.0, fresh: true }
+    let cut = middle_take(s)
+    assert cut.first == 300 && cut.last == 470 && cut.jump == 304 && cut.landing == 450
+    s.fresh = false
+    s.playing = true
+    assert !middle_take(s).watched
+    s.playing = false
+    assert middle_take(s).watched
+}
+
+test "middle jobs fleet refreshes after a blast and pays just one time bonus" {
+    let s = StoryFleet { remaining: 0.1, dt: 0.2 }
+    let cars = [StoryTarget { present: true, health: 1.0, hit_age: 0.31 }; 6]
+    cars[0].impact = 9.0
+    let first = middle_fleet(s, mut cars)
+    assert first.end == 1 && cars[0].explode
+    s.first = first.end
+    cars[1].health = 0.4
+    let second = middle_fleet(s, mut cars)
+    assert second.end == 2 && cars[1].explode
+    s.first = second.end
+    let finish = middle_fleet(s, mut cars)
+    assert finish.total == 2 && finish.nearest == 2 && finish.remaining == 9.9f32 && finish.heat == 1.0
+}
+
+test "middle jobs returning passengers board at the wider radius and then escape" {
+    let p = MapPosition { x: 0.0, y: 0.0, z: 0.0 }
+    let s = StoryCarpool { player: p, pickup: p, office: p, bingo: p, stage: 2, seats: 4 }
+    let people = [StoryPassenger { position: p, visible: true }; 3]
+    people[1].position.x = 2.7
+    assert middle_carpool(s, people).boarded == 5
+    s.stage = 5
+    assert middle_carpool(s, people).advance
+    s.stage = 6
+    s.fresh = true
+    assert middle_carpool(s, people).chase
+    s.fresh = false
+    assert middle_carpool(s, people).arrive
+    s.bus = true
+    s.outside = 60.0
+    s.dt = 0.1
+    assert middle_carpool(s, people).took_cab
+}

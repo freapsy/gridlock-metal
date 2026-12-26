@@ -1,0 +1,264 @@
+namespace mesh
+
+// Generated from war_props.h::dsWallRest
+
+priv fn gen_rot_x_dsWallRest(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn f_dsWallRest_intervals0(fused: bool, z_R: [f32; 25], z_j: i32, mut z_a0: f32, mut z_a1: f32, mut z_b0: f32, mut z_b1: f32) needs { Geometry, Extra } {
+    if ((z_j >= 10i32) && (z_j <= 18i32)) {
+        z_a0 = -1.5
+        z_a1 = -1.0
+        z_b0 = -0.25
+        z_b1 = z_R[z_j.to_u64()]
+    } else if ((z_j == 19i32) || (z_j == 20i32)) {
+        z_a0 = -1.5
+        z_a1 = -1.125
+        z_b0 = -0.125
+        z_b1 = z_R[z_j.to_u64()]
+    } else {
+        z_a0 = -1.5
+        z_a1 = z_R[z_j.to_u64()]
+        z_b0 = 1.0
+        z_b1 = 0.0
+    }
+}
+
+priv fn f_dsWallRest_plasterBlob1(fused: bool, mut z_r: gridlock.Rng, mut m: Builder, mut out: [Command], z_X0: Transform, z_cx: f32, z_cy: f32, z_rx: f32, z_ry: f32, z_xmin: f32, z_xmax: f32, z_ymin: f32, z_ymax: f32, z_n: i32) needs { Geometry, Extra } {
+    for z_k in 0i32..z_n {
+        let z_a: f32 = draw(mut z_r, 0.0, 6.28318530717959f32, fused)
+        let z_d: f32 = Geometry.sqrt(draw(mut z_r, 0.0, 1.0, fused))
+        let z_px: f32 = mad((Geometry.cos(z_a) * z_d), z_rx, z_cx, fused)
+        let z_py: f32 = mad((Geometry.sin(z_a) * z_d), z_ry, z_cy, fused)
+        let z_hw: f32 = draw(mut z_r, 0.045, 0.095, fused)
+        let z_hh: f32 = draw(mut z_r, 0.03, 0.048, fused)
+        z_px = smaller((z_xmax - z_hw), larger((z_xmin + z_hw), z_px))
+        z_py = smaller((z_ymax - z_hh), larger((z_ymin + z_hh), z_py))
+        let z_zc: f32 = (0.118 - draw(mut z_r, 0.0, 0.003, fused))
+        let z_zh: f32 = (0.0075 + draw(mut z_r, 0.0, 0.0025, fused))
+        m.st = finish((if gridlock.rng_chance(mut z_r, 0.25) { 0xBFB6A2u32 } else { 0xCBC3B0u32 }), 14i32, 0.9, 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v(z_px, z_py, z_zc)), fused), rot_z(draw(mut z_r, -0.12, 0.12, fused)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hw, z_hh, z_zh), 0i32)
+    }
+}
+
+priv fn h_dsWallRest_dsBrokenWall(fused: bool, mut m: Builder, mut out: [Command], z_seed: i32) needs { Geometry, Extra } {
+    let z_r: gridlock.Rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_X0: Transform = m.xf
+    let z_P: f32 = 0.0885
+    let z_BH: f32 = 0.076
+    let z_HL: f32 = 0.119
+    let z_R: [f32; 25] = [0.0; 25]
+    let z_base: [f32; 25] = [1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.375, 1.25, 1.25, 1.125, 1.0, 1.0, 0.875, 0.75, 0.75, 0.625, 0.5, 0.5, 0.375, 0.25, 0.25, -0.125, -0.375, -0.5, -0.625]
+    for z_j in 0i32..25i32 {
+        z_R[z_j.to_u64()] = z_base[z_j.to_u64()]
+        if ((z_j >= 6i32) && (z_j <= 20i32)) {
+            z_R[z_j.to_u64()] = (z_R[z_j.to_u64()] + draw(mut z_r, -0.045, 0.045, fused))
+        }
+        if (z_j == 21i32) {
+            z_R[z_j.to_u64()] = (-0.125 - draw(mut z_r, 0.0, 0.02, fused))
+        }
+        if (z_j >= 22i32) {
+            z_R[z_j.to_u64()] = (z_R[z_j.to_u64()] + draw(mut z_r, -0.03, 0.03, fused))
+        }
+        if (z_j > 0i32) {
+            z_R[z_j.to_u64()] = smaller(z_R[z_j.to_u64()], z_R[((z_j - 1i32)).to_u64()])
+        }
+    }
+    let z_brickCol: [u32; 6] = [0x9C4A33u32, 0x8A3E2Bu32, 0xA65238u32, 0x914630u32, 0x7F3B2Bu32, 0xA9573Du32]
+    for z_j_2 in 0i32..25i32 {
+        let z_y0: f32 = (z_j_2.to_f32() * z_P)
+        let z_yc: f32 = mad(z_BH, 0.5, z_y0, fused)
+        let z_a0: f32 = 0.0
+        let z_a1: f32 = 0.0
+        let z_b0: f32 = 0.0
+        let z_b1: f32 = 0.0
+        f_dsWallRest_intervals0(fused, z_R, z_j_2, mut z_a0, mut z_a1, mut z_b0, mut z_b1)
+        let z_seg0: [f32; 2] = [z_a0, z_b0]
+        let z_seg1: [f32; 2] = [z_a1, z_b1]
+        let z_ns: i32 = (if (z_b1 > z_b0) { 2i32 } else { 1i32 })
+        for z_s in 0i32..z_ns {
+            let z_i0: f32 = z_seg0[z_s.to_u64()]
+            let z_i1: f32 = z_seg1[z_s.to_u64()]
+            for z_side in 0i32..2i32 {
+                if (z_side == 1i32) {
+                    z_i0 = z_a0
+                    z_i1 = z_a1
+                    if (z_ns == 1i32) {
+                        break
+                    }
+                }
+                let z_cs: [f32; 13] = [0.0; 13]
+                let z_hs: [f32; 13] = [0.0; 13]
+                let z_nb: i32 = 0i32
+                if ((z_j_2 & 1i32) == 0i32) {
+                    z_cs[z_nb.to_u64()] = mad(z_HL, 0.5, -1.5, fused)
+                    let _post_1: i32 = z_nb
+                    z_nb = (z_nb + 1i32)
+                    z_hs[_post_1.to_u64()] = (z_HL * 0.5)
+                    for z_k in 0i32..11i32 {
+                        z_cs[z_nb.to_u64()] = mad(0.25, z_k.to_f32(), -1.25, fused)
+                        let _post_2: i32 = z_nb
+                        z_nb = (z_nb + 1i32)
+                        z_hs[_post_2.to_u64()] = z_HL
+                    }
+                    z_cs[z_nb.to_u64()] = mad((-(z_HL)), 0.5, 1.5, fused)
+                    let _post_3: i32 = z_nb
+                    z_nb = (z_nb + 1i32)
+                    z_hs[_post_3.to_u64()] = (z_HL * 0.5)
+                } else {
+                    for z_k_2 in 0i32..12i32 {
+                        z_cs[z_nb.to_u64()] = mad(0.25, z_k_2.to_f32(), -1.375, fused)
+                        let _post_4: i32 = z_nb
+                        z_nb = (z_nb + 1i32)
+                        z_hs[_post_4.to_u64()] = z_HL
+                    }
+                    z_hs[0u64] = 0.122
+                    z_cs[0u64] = -1.378
+                    z_hs[11u64] = 0.122
+                    z_cs[11u64] = 1.378
+                }
+                let z_rj: f32 = draw(mut z_r, -0.012, 0.012, fused)
+                for z_k_3 in 0i32..z_nb {
+                    let z_lo: f32 = larger((z_cs[z_k_3.to_u64()] - z_hs[z_k_3.to_u64()]), z_i0)
+                    let z_hi: f32 = smaller((z_cs[z_k_3.to_u64()] + z_hs[z_k_3.to_u64()]), z_i1)
+                    if ((z_hi - z_lo) < 0.055) {
+                        continue
+                    }
+                    let z_cut: bool = ((z_hi - z_lo) < (((z_cs[z_k_3.to_u64()] + z_hs[z_k_3.to_u64()]) - (z_cs[z_k_3.to_u64()] - z_hs[z_k_3.to_u64()])) - 0.004))
+                    let z_topedge: bool = ((((z_i1 > 0.0) && (z_i1 < 1.49)) && (z_hi >= (z_i1 - 0.001))) && z_cut)
+                    let z_jamb: bool = (((z_i1 < -0.9) && (z_i1 > -1.01)) || (((z_i0 > -0.26) && (z_i0 < -0.24)) && z_cut))
+                    let z_c: f32 = ((z_lo + z_hi) * 0.5)
+                    let z_h: f32 = ((z_hi - z_lo) * 0.5)
+                    let z_zc: f32 = (-0.005 + draw(mut z_r, 0.0, 0.006, fused))
+                    let z_zh: f32 = 0.12
+                    if (z_cut && z_topedge) {
+                        z_c = (z_c - draw(mut z_r, 0.0, 0.012, fused))
+                        z_h = (z_h - draw(mut z_r, 0.0, 0.01, fused))
+                        z_zc = (z_zc + draw(mut z_r, -0.012, 0.012, fused))
+                        z_zh = (z_zh - draw(mut z_r, 0.0, 0.012, fused))
+                    }
+                    if z_jamb {
+                        z_zc = (z_zc + draw(mut z_r, -0.004, 0.004, fused))
+                    }
+                    let z_col: u32 = (if z_cut { (if gridlock.rng_chance(mut z_r, 0.5) { 0xB06848u32 } else { z_brickCol[(gridlock.rng_i(mut z_r, 6i32)).to_u64()] }) } else { z_brickCol[(gridlock.rng_i(mut z_r, 6i32)).to_u64()] })
+                    m.st = finish(z_col, 0i32, (0.84 + draw(mut z_r, 0.0, 0.08, fused)), 0.0, 0.0)
+                    m.xf = compose(z_X0, trans(v(z_c, mad(z_rj, 0.15, z_yc, fused), z_zc)), fused)
+                    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_h, mad(z_BH, 0.5, (-(draw(mut z_r, 0.0, 0.0015, fused))), fused), z_zh), 0i32)
+                }
+            }
+        }
+    }
+    m.st = finish(0x8E897Fu32, 14i32, 0.93, 0.0, 0.0)
+    for z_j_3 in 0i32..25i32 {
+        let z_a0_2: f32 = 0.0
+        let z_a1_2: f32 = 0.0
+        let z_b0_2: f32 = 0.0
+        let z_b1_2: f32 = 0.0
+        f_dsWallRest_intervals0(fused, z_R, z_j_3, mut z_a0_2, mut z_a1_2, mut z_b0_2, mut z_b1_2)
+        let z_ya: f32 = larger(0.0, mad(z_j_3.to_f32(), z_P, -0.0125, fused))
+        let z_yb: f32 = mad(z_j_3.to_f32(), z_P, z_BH, fused)
+        if (z_j_3 == 9i32) {
+            z_yb = (10.0 * z_P)
+        }
+        let z_xa: [f32; 2] = [z_a0_2, z_b0_2]
+        let z_xb: [f32; 2] = [z_a1_2, z_b1_2]
+        let z_ns_2: i32 = (if (z_b1_2 > z_b0_2) { 2i32 } else { 1i32 })
+        for z_s_2 in 0i32..z_ns_2 {
+            let z_lo_2: f32 = z_xa[z_s_2.to_u64()]
+            let z_hi_2: f32 = z_xb[z_s_2.to_u64()]
+            if (z_hi_2 > 1.45) {
+                z_hi_2 = 1.47
+            }
+            let z_edge: bool = ((z_s_2 == (z_ns_2 - 1i32)) && (z_j_3 >= 6i32))
+            if z_edge {
+                z_hi_2 = smaller(z_hi_2, (z_R[z_j_3.to_u64()] - 0.035))
+            }
+            if (z_ns_2 == 2i32) {
+                if (z_s_2 == 0i32) {
+                    z_hi_2 = smaller(z_hi_2, (z_a1_2 - 0.004))
+                } else {
+                    z_lo_2 = larger(z_lo_2, (z_b0_2 + 0.004))
+                }
+            }
+            if ((z_hi_2 - z_lo_2) < 0.05) {
+                continue
+            }
+            m.xf = compose(z_X0, trans(v(((z_lo_2 + z_hi_2) * 0.5), ((z_ya + z_yb) * 0.5), -0.002)), fused)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(((z_hi_2 - z_lo_2) * 0.5), ((z_yb - z_ya) * 0.5), 0.105), 0i32)
+        }
+    }
+    m.st = finish(0xA6A49Du32, 14i32, 0.88, 0.0, 0.0)
+    m.xf = compose(z_X0, trans(v(-0.625, 1.7575, -0.002)), fused)
+    mb_roundBox(mut m, mut out, v(0.0, 0.0, 0.0), v(0.5, 0.0885, 0.123), 0.011)
+    m.st = finish(0x8B8882u32, 14i32, 0.9, 0.0, 0.0)
+    m.xf = compose(z_X0, trans(v(-0.625, 1.748, 0.1)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.42, 0.004, 0.008), 0i32)
+    m.xf = compose(z_X0, trans(v(-0.625, 1.69, 0.114)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.3, 0.006, 0.006), 0i32)
+    for z_j_4 in 6i32..24i32 {
+        if (!(gridlock.rng_chance(mut z_r, 0.42))) {
+            continue
+        }
+        let z_hl2: f32 = (draw(mut z_r, 0.1, 0.125, fused) * 0.5)
+        let z_cx: f32 = ((z_R[z_j_4.to_u64()] - 0.025) + z_hl2)
+        let z_ang: f32 = draw(mut z_r, -0.16, 0.16, fused)
+        let z_col_2: u32 = (if gridlock.rng_chance(mut z_r, 0.6) { 0xB06848u32 } else { z_brickCol[(gridlock.rng_i(mut z_r, 6i32)).to_u64()] })
+        m.st = finish(z_col_2, 0i32, 0.88, 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v(z_cx, (mad(z_j_4.to_f32(), z_P, (z_BH * 0.5), fused) + draw(mut z_r, -0.004, 0.002, fused)), draw(mut z_r, -0.055, 0.03, fused))), fused), rot_y(z_ang), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hl2, mad(z_BH, 0.5, (-(draw(mut z_r, 0.0, 0.003, fused))), fused), draw(mut z_r, 0.055, 0.115, fused)), 0i32)
+    }
+    m.st = finish(0x8E897Fu32, 14i32, 0.93, 0.0, 0.0)
+    for z_j_5 in 7i32..23i32 {
+        if (!(gridlock.rng_chance(mut z_r, 0.36))) {
+            continue
+        }
+        let z_xe: f32 = (z_R[z_j_5.to_u64()] - 0.035)
+        let z_w: f32 = draw(mut z_r, 0.025, 0.055, fused)
+        m.xf = compose(z_X0, trans(v(mad(z_w, 0.5, z_xe, fused), mad(z_j_5.to_f32(), z_P, -0.0062, fused), draw(mut z_r, -0.05, 0.03, fused))), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_w, 0.0075, draw(mut z_r, 0.045, 0.085, fused)), 0i32)
+    }
+    f_dsWallRest_plasterBlob1(fused, mut z_r, mut m, mut out, z_X0, -1.26, 0.42, 0.19, 0.3, -1.47, -1.03, 0.05, 0.8, 15i32)
+    f_dsWallRest_plasterBlob1(fused, mut z_r, mut m, mut out, z_X0, -1.08, 2.03, 0.34, 0.11, -1.47, -0.7, 1.9, 2.17, 15i32)
+    f_dsWallRest_plasterBlob1(fused, mut z_r, mut m, mut out, z_X0, -0.06, 1.3, 0.15, 0.25, -0.225, 0.12, 1.02, 1.62, 12i32)
+    f_dsWallRest_plasterBlob1(fused, mut z_r, mut m, mut out, z_X0, -0.55, 0.2, 0.28, 0.13, -0.86, -0.26, 0.03, 0.38, 12i32)
+    for z_k_4 in 0i32..6i32 {
+        let z_px: f32 = draw(mut z_r, -1.1, 1.1, fused)
+        let z_pz: f32 = draw(mut z_r, 0.19, 0.36, fused)
+        let z_hw: f32 = draw(mut z_r, 0.03, 0.07, fused)
+        let z_hh: f32 = draw(mut z_r, 0.012, 0.022, fused)
+        let z_hd: f32 = draw(mut z_r, 0.025, 0.05, fused)
+        m.st = finish(0xC6BEA9u32, 14i32, 0.92, 0.0, 0.0)
+        m.xf = compose(compose(compose(z_X0, trans(v(z_px, (z_hh * 0.9), z_pz)), fused), rot_y(draw(mut z_r, 0.0, 6.28318530717959f32, fused)), fused), gen_rot_x_dsWallRest(draw(mut z_r, -0.1, 0.1, fused)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(z_hw, z_hh, z_hd), 0i32)
+    }
+    let z_rub: [[f32; 3]; 5] = [[0.22, 0.2, 0.52], [0.7, 0.23, -0.35], [1.08, 0.19, 0.21], [1.34, 0.26, -0.6], [0.46, 0.31, 0.85]]
+    for z_k_5 in 0i32..5i32 {
+        m.st = finish((if (z_k_5 < 3i32) { 0xA65238u32 } else { 0xB06848u32 }), 0i32, 0.9, 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(v(z_rub[z_k_5.to_u64()][0u64], 0.038, z_rub[z_k_5.to_u64()][1u64])), fused), rot_y(z_rub[z_k_5.to_u64()][2u64]), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.058, 0.038, 0.062), 0i32)
+    }
+    m.st = finish(0x914630u32, 0i32, 0.9, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(v(0.705, 0.114, 0.235)), fused), rot_y(0.15), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.055, 0.038, 0.06), 0i32)
+    m.xf = z_X0
+}
+
+priv fn model_dsWallRest(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    h_dsWallRest_dsBrokenWall(fused, mut m, mut out, 3i32)
+}
+
+@export("grid_placed_dsWallRest")
+pub fn grid_placed_dsWallRest(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsWallRest(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

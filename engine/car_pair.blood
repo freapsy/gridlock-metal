@@ -1,0 +1,162 @@
+namespace gridlock
+
+// The skin, its world-space nodes, and the optional deformation lattice
+// are borrowed from each shell. Only the small rigid frame travels by value.
+@derive(Copy) @repr(C) pub struct CarPairFrame {
+    lo: DynamicsVec, hi: DynamicsVec, origin: DynamicsVec, centre: DynamicsVec
+    front: DynamicsVec, up: DynamicsVec, side: DynamicsVec
+    velocity: DynamicsVec, spin: DynamicsVec, half: DynamicsVec
+    cy: f32, low: f32, tuck: f32, mass: f32, roof: [f32;7], car: bool
+}
+@repr(C) pub struct CarPairPoint {
+    normal: DynamicsVec, depth: f32, mid: f32, node: i32, second: bool, level: bool
+}
+priv struct PairFace { index: i32, depth: f32 }
+
+priv fn pair_turn(f: CarPairFrame, v: DynamicsVec) -> DynamicsVec {
+    DynamicsVec { x:dyn_dot(v,f.front), y:dyn_dot(v,f.up), z:dyn_dot(v,f.side) }
+}
+priv fn pair_velocity(f: CarPairFrame, p: DynamicsVec) -> DynamicsVec {
+    dyn_add(f.velocity,contact_cross(f.spin,dyn_sub(p,f.centre)))
+}
+priv fn pair_roof_sample(f: CarPairFrame, x: f32) -> f32 {
+    let u = dent_coordinate(x,f.half.x,7.0)
+    let i = u.to_u64()
+    time_mix(f.roof[i],f.roof[i+1],u-i.to_f32())
+}
+priv fn pair_roof(f: CarPairFrame, x: f32) -> f32 {
+    f.half.y.fma(2.0*pair_roof_sample(f,x)-1.0,f.cy)
+}
+
+priv fn pair_offset(f: CarPairFrame, d: [DynamicsVec], x: f32, y: f32, z: f32) -> DynamicsVec {
+    let query = CarImpact {
+        half:f.half, centre_y:f.cy, point:DynamicsVec {x:x,y:y,z:z},
+        normal:DynamicsVec {x:0.0,y:0.0,z:0.0}, depth:0.0, full:0.0
+    }
+    dent_sample(dent_cell(query),d)
+}
+
+// Shell::inside for car pairs, upright edges and posts. Try the
+// front, rear, right, left, roof and floor in that order. Keep the first
+// face on a tie. A proposed vertical escape must clear the whole body.
+priv fn pair_probe(f: CarPairFrame, d: [DynamicsVec], p: DynamicsVec, v: DynamicsVec,
+                   over: f32, under: f32, radius: f32, sides: bool) -> PairFace {
+    let h = f.half
+    let miss = PairFace { index:-1,depth:0.0 }
+    if !(dyn_abs(p.x) <= h.x+radius+0.15) || dyn_abs(p.z) > h.z+radius+0.15 ||
+        p.y < f.low-radius-0.1 || p.y > f.cy+h.y+radius+0.2 { return miss }
+    let top = (2.0f32*h.y).fma(pair_roof_sample(f,p.x),f.cy-h.y)
+    let height = dyn_sat(h.y.fma(0.3,p.y-f.cy)/h.y)
+    let width = h.z*time_mix(1.0,f.tuck,height)
+    let front = h.x
+    let rear = -h.x
+    let right = width
+    let left = -width
+    if d.len() != 0 {
+        front += pair_offset(f,d,h.x,p.y,p.z).x
+        rear += pair_offset(f,d,-h.x,p.y,p.z).x
+        right += pair_offset(f,d,p.x,p.y,h.z).z
+        left += pair_offset(f,d,p.x,p.y,-h.z).z
+        top += pair_offset(f,d,p.x,f.cy+h.y,p.z).y
+    }
+    let depth = [front-p.x+radius,p.x-rear+radius,right-p.z+radius,p.z-left+radius,
+                 top-p.y+radius,p.y-f.low+radius]
+    let incoming = [-v.x,v.x,-v.z,v.z,-v.y,v.y]
+    let best = 1.0e9f32
+    let face = -1i32
+    for i in 0u64..6u64 {
+        if depth[i] <= 0.0 { return miss }
+        if sides && i > 3 { continue }
+        let way = depth[i]
+        if i == 4 { way += over }
+        if i == 5 { way += under }
+        let speed = maxf(incoming[i],0.0)
+        let cost = way/(speed+0.5)
+        if way > depth[i] && way > speed.fma(0.03,0.16) { cost *= 5.0 }
+        if cost < best {
+            best = cost
+            face = i.to_i32()
+        }
+    }
+    if face < 0 { return miss }
+    PairFace { index:face,depth:depth[face.to_u64()] }
+}
+
+priv fn pair_inside(f: CarPairFrame, d: [DynamicsVec], p: DynamicsVec, v: DynamicsVec,
+                    over: f32, under: f32) -> PairFace {
+    pair_probe(f,d,p,v,over,under,0.0,false)
+}
+
+priv fn pair_side(p: CarPairFrame, q: CarPairFrame, skin: [i32], points: [DynamicsVec],
+                  dent: [DynamicsVec], level: bool, second: bool,
+                  mut out: [CarPairPoint], first: u64) -> u64 needs { Math } {
+    let count = first
+    // A much heavier and fast-moving vehicle can ride over its neighbour.
+    let clear_body = level && !(p.mass > 2.2*q.mass && contact_length(dyn_sub(p.velocity,q.velocity)) > 15.0)
+    for k in 0u64..skin.len() {
+        let node = skin[k]
+        let w = points[node.to_u64()]
+        if w.x < q.lo.x || w.x > q.hi.x || w.y < q.lo.y || w.y > q.hi.y ||
+           w.z < q.lo.z || w.z > q.hi.z { continue }
+
+        let over = 0.0f32
+        let under = 0.0f32
+        if clear_body {
+            let local = pair_turn(p,dyn_sub(w,p.origin))
+            over = maxf(0.0,local.y-p.low)
+            under = maxf(0.0,pair_roof(p,local.x)-local.y)
+        }
+        let point = pair_turn(q,dyn_sub(w,q.origin))
+        let velocity = pair_turn(q,dyn_sub(pair_velocity(p,w),pair_velocity(q,w)))
+        let face = pair_inside(q,dent,point,velocity,over,under)
+        if face.index < 0 { continue }
+        let normal = if face.index < 2 { q.front } else if face.index < 4 { q.side } else { q.up }
+        if face.index%2 == 1 { normal = dyn_mul(normal,-1.0) }
+        let push = level && dyn_abs(normal.y) < 0.65
+        let mid = 0.0f32
+        if push {
+            normal = contact_unit(ped_flat(normal))
+            let bottom = maxf(w.y-over,w.y-point.y+q.low)
+            let top = minf(w.y+under,w.y-point.y+pair_roof(q,point.x))
+            mid = (bottom+top)*0.5
+        }
+        if second { normal = dyn_mul(normal,-1.0) }
+        out[count] = CarPairPoint { normal:normal,depth:face.depth,mid:mid,node:node,second:second,level:push }
+        count += 1
+    }
+    count
+}
+
+@export("grid_car_pair")
+pub fn car_pair(a: CarPairFrame, b: CarPairFrame,
+                skin_a: [i32], points_a: [DynamicsVec], dent_a: [DynamicsVec],
+                skin_b: [i32], points_b: [DynamicsVec], dent_b: [DynamicsVec],
+                mut out: [CarPairPoint]) -> u64 needs { Math } {
+    // The host rejects disjoint shell boxes before staging either frame.
+    assert out.len() >= skin_a.len()+skin_b.len()
+    let level = dyn_dot(a.up,b.up) > 0.75 && a.car && b.car
+    let first = pair_side(a,b,skin_a,points_a,dent_b,level,false,mut out,0)
+    pair_side(b,a,skin_b,points_b,dent_a,level,true,mut out,first)
+}
+
+test "the first equally distant face wins and exact surface touches do not penetrate" {
+    let zero = DynamicsVec { x:0.0,y:0.0,z:0.0 }
+    let half = DynamicsVec { x:1.0,y:1.0,z:1.0 }
+    let f = CarPairFrame {
+        lo:zero,hi:half,origin:zero,centre:zero,front:zero,up:zero,side:zero,
+        velocity:zero,spin:zero,half:half,cy:1.0,low:0.0,tuck:1.0,mass:1.0,
+        roof:[1.0f32;7],car:true
+    }
+    let d = [zero;84]
+    let p = DynamicsVec {x:0.0,y:1.0,z:0.0}
+    assert pair_inside(f,d,p,zero,0.0,0.0).index == 0
+    p.x = 1.0
+    assert pair_inside(f,d,p,zero,0.0,0.0).index == -1
+    assert pair_probe(f,d,p,zero,0.0,0.0,0.25,true).depth == 0.25
+    p.x = 0.0
+    p.y = 1.99
+    assert pair_probe(f,d,p,zero,0.0,0.0,0.0,false).index == 4
+    assert pair_probe(f,d,p,zero,0.0,0.0,0.0,true).index == 0
+    p.y = 2.25
+    assert pair_probe(f,d,p,zero,0.0,0.0,0.25,true).index == -1
+}

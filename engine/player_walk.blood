@@ -1,0 +1,123 @@
+namespace gridlock
+
+// World queries update position between samples. Projecting the requested
+// velocity can wait until all sample normals are available, in their order.
+priv fn walk_clip(velocity: HealthPoint, normals: [HealthPoint]) -> HealthPoint {
+    let v = velocity
+    for i in 0u64..normals.len() {
+        let n = normals[i]
+        let approach = health_dot(v, n)
+        if approach < 0.0 { v = health_sub(v, health_scale(n, approach)) }
+    }
+    v
+}
+
+@repr(C) pub struct WalkWalls {
+    origin: HealthPoint, position: HealthPoint, velocity: HealthPoint, held: HealthPoint
+    squeeze: HealthPoint, direction: HealthPoint = HealthPoint { x: 0.0, y: 0.0, z: 0.0 }
+    held_time: f32, pole_time: f32, pole_side: f32, dt: f32
+    grounded: bool, pinched: bool, check_poles: bool = false, seek_ledge: bool = false
+}
+
+@export("grid_walk_walls")
+pub fn walk_walls(mut s: WalkWalls, normals: [HealthPoint], mut ledge: [HealthPoint]) needs { Math } {
+    let want = s.velocity
+    s.velocity = walk_clip(want, normals)
+    let speed = walk_length(want)
+    if !s.grounded || speed < 0.4 || walk_length(walk_horizontal(health_sub(s.origin, s.held))) > 0.06 {
+        s.held = s.origin
+        s.held_time = 0.0
+    } else { s.held_time += s.dt }
+    s.pole_time -= s.dt
+    if s.pole_time <= 0.0 {
+        s.pole_side = 0.0
+        if s.held_time > 0.2 { s.pole_time = 0.9 }
+    }
+    let travel = walk_horizontal(health_sub(s.position, s.origin))
+    s.check_poles = s.grounded && speed > 0.08 && (s.pole_time > 0.0 || walk_length(travel) < 0.3 * speed * s.dt)
+    if s.check_poles { s.direction = health_unit(want) }
+
+    // Before testing the eight neighbouring ledges, distinguish a real
+    // squeeze from the ordinary wall correction. The ninth spot is the origin.
+    s.seek_ledge = !s.grounded && s.pinched && walk_length(health_sub(s.squeeze, s.position)) > 0.06
+    if s.seek_ledge {
+        assert ledge.len() == 9
+        for i in 0u64..8u64 {
+            let face = walk_face(i.to_f32() * PI / 4.0)
+            ledge[i] = health_shift(s.origin, face, 0.34)
+        }
+        ledge[8] = s.origin
+    }
+}
+
+@repr(C) pub struct WalkSpace {
+    origin: HealthPoint, position: HealthPoint, velocity: HealthPoint
+    x0: f32, x1: f32, z0: f32, z1: f32, blocked: bool
+}
+
+// Process the active pedestrians in world order. The previous displacement
+// is part of every subsequent distance test, even near the edge of the map.
+@export("grid_walk_space")
+pub fn walk_space(mut s: WalkSpace, people: [HealthPoint]) needs { Math } {
+    let p = s.position
+    if s.blocked {
+        p.x = s.origin.x
+        p.z = s.origin.z
+        s.velocity = health_xyz(0.0, 0.0, 0.0)
+    }
+    p.x = clamp(p.x, s.x0 - 5.4, s.x1 - 3.0)
+    p.z = clamp(p.z, s.z0 - 3.4, s.z1 + 3.4)
+    for i in 0u64..people.len() {
+        let d = walk_horizontal(health_sub(p, people[i]))
+        let distance = walk_length(d)
+        if distance < 0.46 && distance > 0.01 && dyn_abs(p.y - people[i].y) < 1.2 {
+            p = health_shift(p, d, (0.46 - distance) * 0.5 / distance)
+        }
+    }
+    s.position = p
+}
+
+@repr(C) pub struct WalkImpact {
+    normal: HealthPoint, vehicle: HealthPoint
+    closing: f32, own: f32, two_wheels: bool, hit: bool
+}
+@repr(C) pub struct WalkReaction {
+    velocity: HealthPoint
+    launch: HealthPoint = HealthPoint { x: 0.0, y: 0.0, z: 0.0 }
+    spin: HealthPoint = HealthPoint { x: 0.0, y: 0.0, z: 0.0 }
+    shake: f32, damage: f32 = 0.0
+}
+
+// The first harmful impact stops the host's probe loop. All earlier gentle
+// contacts still constrain walking velocity, including when a later car hits.
+@export("grid_walk_traffic")
+pub fn walk_traffic(velocity: HealthPoint, shake: f32, normals: [HealthPoint], c: WalkImpact) -> WalkReaction {
+    let a = WalkReaction { velocity: walk_clip(velocity, normals), shake: shake }
+    if c.hit {
+        let rate = if c.two_wheels { 0.018f32 } else { 0.030f32 }
+        a.damage = maxf(0.0, c.closing - 4.0) * rate
+        a.shake = maxf(shake, dyn_sat(c.closing / 12.0))
+        let push = health_scale(c.normal, c.own * 1.05)
+        let slide = health_scale(walk_horizontal(c.vehicle), 0.25)
+        a.launch = health_add(health_add(push, slide), health_xyz(0.0, c.own.fma(0.16, 1.2), 0.0))
+        a.spin = health_scale(health_cross(c.normal, health_xyz(0.0, 1.0, 0.0)), -c.own.fma(0.22, 0.8))
+    }
+    a
+}
+
+test "player walk two successive wall normals constrain the same velocity" {
+    let first = health_xyz(1.0, 0.0, 0.0)
+    let second = health_xyz(-0.6, 0.0, 0.8)
+    let v = walk_clip(health_xyz(-3.0, 0.0, -2.0), [first, second])
+    assert v.x < -0.95 && v.z > -0.73
+}
+
+test "player walk pedestrians displace the player in their original order" {
+    provide { Math } {
+        let p = health_xyz(0.0, 0.0, 0.0)
+        let s = WalkSpace { origin: p, position: p, velocity: p, x0: -10.0, x1: 10.0, z0: -10.0, z1: 10.0, blocked: false }
+        let people = [health_xyz(-0.1, 0.0, 0.0), health_xyz(0.5, 0.0, 0.0)]
+        walk_space(mut s, people)
+        assert s.position.x > 0.10 && s.position.x < 0.12
+    }
+}

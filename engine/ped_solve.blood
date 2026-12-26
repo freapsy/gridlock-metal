@@ -1,0 +1,94 @@
+namespace gridlock
+
+// The torso is an ellipse around the pelvis. Blend the correction out
+// above the chest, below the waist and close to its centre line.
+priv fn solve_clear_hand(hand: DynamicsVec, pelvis: DynamicsVec, right: DynamicsVec,
+                         front: DynamicsVec, spine: DynamicsVec, girth: f32) -> DynamicsVec
+    needs { Math } {
+    if girth == 0.0 { return hand }
+    let d = dyn_sub(hand,pelvis)
+    let x = dyn_dot(d,right)/(0.235*girth)
+    let z = dyn_dot(d,front)/(0.190*girth)
+    let r = Math.sqrt(x.fma(x,z*z))
+    if r < 1.0 && r > 0.01 {
+        let y = dyn_dot(d,spine)
+        let push = girth*(1.0/r-1.0)*smooth(0.0,0.5,r)*smooth(-0.38,-0.24,y)*smooth(0.45,0.30,y)
+        return pose_offset(hand,pose_axes(right,x*0.235,front,z*0.190),push)
+    }
+    hand
+}
+
+// A recorded grip has priority. Otherwise the thumb faces the torso's front.
+priv fn solve_palm(palm: DynamicsVec, forearm: DynamicsVec, front: DynamicsVec,
+                   spine: DynamicsVec, side: u64) -> DynamicsVec needs { Math } {
+    if contact_length(palm) >= 0.01 { return palm }
+    let axis = contact_unit(forearm)
+    let thumb = contact_unit(contact_project(pose_offset(front,spine,0.45),axis))
+    let normal = if side == 1 { contact_cross(thumb,axis) } else { contact_cross(axis,thumb) }
+    dyn_mul(normal,0.07)
+}
+
+// BodyIn and Skel use contiguous left and right limbs. The two-bone solver
+// in ped_blend writes the intermediate joint and clamps the endpoint in place.
+priv fn solve_skeleton(mut k: PedSkeleton, b: PedTakeBody) needs { Math } {
+    let neck = contact_unit(pose_offset(b.spine,b.up,0.5))
+    let head = contact_unit(pose_offset(pose_offset(neck,b.up,0.8),b.look,0.25))
+    k.j[0] = b.pelvis
+    k.j[1] = pose_offset(b.pelvis,b.spine,0.36)
+    k.j[2] = pose_offset(k.j[1],neck,0.145)
+    k.j[3] = pose_offset(k.j[2],head,0.140)
+    k.j[4] = pose_offset(k.j[3],b.look,0.2)
+
+    let torso_front = contact_unit(contact_cross(b.spine,b.hipR))
+    let shoulder_front = contact_cross(b.spine,b.shR)
+    let centre = pose_offset(k.j[1],neck,0.085)
+    for q in 0u64..2u64 {
+        let sign = motion_axis(q)
+        let arm = 5u64 + q*3
+        let shoulder = pose_offset(centre,b.shR,sign*b.width)
+        let hand = solve_clear_hand(b.hand[q],b.pelvis,b.hipR,torso_front,b.spine,b.girth)
+        let lift = dyn_sat(dyn_dot(dyn_sub(hand,shoulder),neck)*2.4)
+        k.j[arm] = pose_offset(shoulder,neck,0.045*lift)
+        k.j[arm+2] = hand
+        footing_knee(mut k,arm,0.28,0.27,b.elbow[q])
+        let forearm = dyn_sub(k.j[arm+2],k.j[arm+1])
+        let palm = solve_palm(b.palm[q],forearm,shoulder_front,b.spine,q)
+        k.j[q+21] = dyn_add(k.j[arm+2],palm)
+
+        let leg = 11u64 + q*3
+        k.j[leg] = pose_offset(pose_offset(b.pelvis,b.hipR,sign*0.095),b.up,-0.03)
+        k.j[leg+2] = b.ankle[q]
+        footing_knee(mut k,leg,0.43,0.42,b.knee[q])
+        // Keep the relative toe position when a distant ankle is pulled in.
+        k.j[q+17] = dyn_add(k.j[leg+2],dyn_sub(b.toe[q],b.ankle[q]))
+        k.j[q+19] = pose_offset(k.j[leg+2],b.foot_up[q],-TAKE_ANKLE)
+    }
+}
+
+@export("grid_ped_solve")
+pub fn ped_solve(mut k: PedSkeleton, b: PedTakeBody) needs { Math } {
+    solve_skeleton(mut k,b)
+}
+
+test "passenger grip survives a zero forearm" {
+    provide { Math } {
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let grip = DynamicsVec { x: 0.01, y: 0.0, z: 0.0 }
+        let held = solve_palm(grip,zero,zero,zero,1)
+        let free = solve_palm(zero,zero,zero,zero,0)
+        assert held.x == 0.01 && contact_length(free) == 0.0
+    }
+}
+
+test "hand clearance is bounded at the torso centre and rim" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let f = DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }
+        let u = DynamicsVec { x: 0.0, y: 1.0, z: 0.0 }
+        let r = DynamicsVec { x: 0.0, y: 0.0, z: 1.0 }
+        let hand = dyn_mul(f,0.095)
+        let centre = solve_clear_hand(p,p,r,f,u,1.0)
+        let rim = solve_clear_hand(hand,p,r,f,u,1.0)
+        assert centre.x == 0.0 && dyn_abs(rim.x-0.190) < 0.000001
+    }
+}

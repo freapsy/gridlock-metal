@@ -1,0 +1,272 @@
+namespace mesh
+
+// Generated from auto_parts.h::dsGearbox
+
+priv fn gen_rot_axis_dsGearbox(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsGearbox_V0(fused: bool, z_x: f32, z_y: f32, z_z: f32) -> V3 needs { Geometry, Extra } {
+    return v(z_x, z_y, z_z)
+}
+
+priv fn f_dsGearbox_A1(fused: bool, z_CY: f32, z_x: f32) -> V3 needs { Geometry, Extra } {
+    return v(z_x, z_CY, 0.0)
+}
+
+priv fn f_dsGearbox_RP2(fused: bool, z_CY: f32, z_x: f32, z_r: f32, z_t: f32) -> V3 needs { Geometry, Extra } {
+    return f_dsGearbox_V0(fused, z_x, mad(z_r, Geometry.cos(z_t), z_CY, fused), (z_r * Geometry.sin(z_t)))
+}
+
+priv fn f_dsGearbox_rib3(fused: bool, mut m: Builder, mut out: [Command], z_X0: Transform, z_CY: f32, z_x: f32, z_az: f32, z_rad: f32, z_hx: f32, z_hy: f32, z_hz: f32, z_tilt: f32) needs { Geometry, Extra } {
+    m.xf = compose(compose(compose(z_X0, trans(f_dsGearbox_V0(fused, z_x, mad(z_rad, Geometry.cos(z_az), z_CY, fused), (z_rad * Geometry.sin(z_az)))), fused), gen_rot_axis_dsGearbox(f_dsGearbox_V0(fused, 1.0, 0.0, 0.0), z_az), fused), gen_rot_axis_dsGearbox(f_dsGearbox_V0(fused, 0.0, 0.0, 1.0), z_tilt), fused)
+    mb_box(mut m, mut out, f_dsGearbox_V0(fused, 0.0, 0.0, 0.0), f_dsGearbox_V0(fused, z_hx, z_hy, z_hz), 0i32)
+}
+
+priv fn f_dsGearbox_drip4(fused: bool, mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, z_p: V3, z_len: f32, z_r0: f32, z_r1: f32) needs { Geometry, Extra } {
+    mb_cyl(mut m, mut out, z_p, f_dsGearbox_V0(fused, (z_p.x + draw(mut rng, -0.0015, 0.0015, fused)), (z_p.y - z_len), (z_p.z + draw(mut rng, -0.0015, 0.0015, fused))), z_r0, z_r1, 5i32, true)
+}
+
+priv fn model_dsGearbox(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_CY: f32 = 0.43
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(7341u32)
+    let z_castA: Finish = finish(0x8B8D87u32, 7i32, 0.62, 0.0, 0.55)
+    let z_castB: Finish = finish(0x797C77u32, 7i32, 0.68, 0.0, 0.5)
+    let z_castIn: Finish = finish(0x56595Bu32, 7i32, 0.72, 0.0, 0.45)
+    let z_panM: Finish = finish(0x2C3032u32, 7i32, 0.6, 0.0, 0.52)
+    let z_boltM: Finish = finish(0x8B8F90u32, 7i32, 0.5, 0.0, 0.86)
+    let z_steel: Finish = finish(0x64696Cu32, 7i32, 0.52, 0.0, 0.85)
+    let z_bright: Finish = finish(0xA6AAACu32, 7i32, 0.46, 0.0, 0.95)
+    let z_convM: Finish = finish(0x525659u32, 7i32, 0.52, 0.0, 0.8)
+    let z_darkM: Finish = finish(0x151719u32, 7i32, 0.85, 0.0, 0.25)
+    let z_darkP: Finish = finish(0x1B1C1Eu32, 0i32, 0.62, 0.0, 0.0)
+    let z_rubber: Finish = finish(0x131415u32, 23i32, 0.8, 0.0, 0.0)
+    let z_oilM: Finish = finish(0x15120Eu32, 0i32, 0.45, 0.0, 0.0)
+    let z_oil2: Finish = finish(0x2A231Au32, 0i32, 0.48, 0.0, 0.0)
+    let z_rustM: Finish = finish(0x5E3A21u32, 7i32, 0.9, 0.0, 0.1)
+    let z_yellow: Finish = finish(0xCF9B25u32, 0i32, 0.55, 0.0, 0.0)
+    let z_frac: Finish = finish(0xB2B4B3u32, 7i32, 0.48, 0.0, 0.9)
+    m.st = z_castA
+    mb_cyl(mut m, mut out, f_dsGearbox_A1(fused, z_CY, 0.445), f_dsGearbox_A1(fused, z_CY, 0.735), 0.156, 0.235, 16i32, false)
+    m.st = z_castIn
+    for z_i in 0i32..16i32 {
+        let z_t0: f32 = ((z_i.to_f32() * 6.28318530717959f32) / 16.0)
+        let z_t1: f32 = ((((z_i + 1i32)).to_f32() * 6.28318530717959f32) / 16.0)
+        mb_quad(mut m, mut out, f_dsGearbox_RP2(fused, z_CY, 0.585, 0.168, z_t0), f_dsGearbox_RP2(fused, z_CY, 0.735, 0.19, z_t0), f_dsGearbox_RP2(fused, z_CY, 0.735, 0.19, z_t1), f_dsGearbox_RP2(fused, z_CY, 0.585, 0.168, z_t1))
+    }
+    m.st = z_castA
+    for z_i_2 in 0i32..16i32 {
+        let z_t0_2: f32 = ((z_i_2.to_f32() * 6.28318530717959f32) / 16.0)
+        let z_t1_2: f32 = ((((z_i_2 + 1i32)).to_f32() * 6.28318530717959f32) / 16.0)
+        mb_quad(mut m, mut out, f_dsGearbox_RP2(fused, z_CY, 0.735, 0.19, z_t0_2), f_dsGearbox_RP2(fused, z_CY, 0.735, 0.235, z_t0_2), f_dsGearbox_RP2(fused, z_CY, 0.735, 0.235, z_t1_2), f_dsGearbox_RP2(fused, z_CY, 0.735, 0.19, z_t1_2))
+    }
+    m.st = z_darkM
+    mb_cyl(mut m, mut out, f_dsGearbox_A1(fused, z_CY, 0.568), f_dsGearbox_A1(fused, z_CY, 0.605), 0.179, 0.179, 10i32, true)
+    m.st = z_convM
+    mb_ball(mut m, mut out, f_dsGearbox_V0(fused, 0.66, z_CY, 0.0), f_dsGearbox_V0(fused, 0.057, 0.136, 0.136), 12i32, 5i32)
+    m.st = z_bright
+    mb_cyl(mut m, mut out, f_dsGearbox_A1(fused, z_CY, 0.712), f_dsGearbox_A1(fused, z_CY, 0.742), 0.026, 0.026, 10i32, true)
+    for z_i_3 in 0i32..6i32 {
+        let z_a: f32 = (0.3 + ((z_i_3.to_f32() * 6.28318530717959f32) / 6.0))
+        mb_box(mut m, mut out, f_dsGearbox_V0(fused, 0.7, mad(0.105, Geometry.cos(z_a), z_CY, fused), (0.105 * Geometry.sin(z_a))), f_dsGearbox_V0(fused, 0.008, 0.011, 0.011), 0i32)
+    }
+    m.st = z_castA
+    for z_i_4 in 0i32..6i32 {
+        let z_az: f32 = (mad(z_i_4.to_f32(), 0.62, -1.55, fused) + draw(mut rng, -0.025, 0.025, fused))
+        f_dsGearbox_rib3(fused, mut m, mut out, z_X0, z_CY, (0.585 + draw(mut rng, -0.007, 0.007, fused)), z_az, (0.193 + draw(mut rng, -0.001, 0.001, fused)), 0.115, 0.012, 0.018, 0.266)
+    }
+    m.xf = z_X0
+    m.st = z_boltM
+    for z_i_5 in 0i32..8i32 {
+        let z_a_2: f32 = ((0.19 + ((z_i_5.to_f32() * 6.28318530717959f32) / 8.0)) + draw(mut rng, -0.018, 0.018, fused))
+        let z_rr: f32 = (0.213 + draw(mut rng, -0.0012, 0.0012, fused))
+        mb_cyl(mut m, mut out, f_dsGearbox_V0(fused, 0.733, mad(z_rr, Geometry.cos(z_a_2), z_CY, fused), (z_rr * Geometry.sin(z_a_2))), f_dsGearbox_V0(fused, 0.749, mad(z_rr, Geometry.cos(z_a_2), z_CY, fused), (z_rr * Geometry.sin(z_a_2))), 0.0105, 0.0105, 6i32, true)
+    }
+    let z_tiltB: f32 = (-(Extra.atan((0.079 / 0.29), 1.0)))
+    m.st = z_panM
+    m.xf = compose(compose(z_X0, trans(f_dsGearbox_V0(fused, 0.585, 0.2335, 0.0)), fused), gen_rot_axis_dsGearbox(f_dsGearbox_V0(fused, 0.0, 0.0, 1.0), z_tiltB), fused)
+    mb_box(mut m, mut out, f_dsGearbox_V0(fused, 0.0, 0.0, 0.0), f_dsGearbox_V0(fused, 0.082, 0.006, 0.074), 0i32)
+    m.st = z_boltM
+    mb_cyl(mut m, mut out, f_dsGearbox_V0(fused, 0.052, -0.004, 0.048), f_dsGearbox_V0(fused, 0.052, -0.021, 0.048), 0.008, 0.008, 6i32, true)
+    mb_cyl(mut m, mut out, f_dsGearbox_V0(fused, -0.052, -0.004, -0.048), f_dsGearbox_V0(fused, -0.052, -0.021, -0.048), 0.008, 0.008, 6i32, true)
+    m.xf = z_X0
+    m.st = z_castB
+    mb_cyl(mut m, mut out, f_dsGearbox_A1(fused, z_CY, 0.13), f_dsGearbox_A1(fused, z_CY, 0.475), 0.185, 0.178, 16i32, true)
+    mb_cyl(mut m, mut out, f_dsGearbox_A1(fused, z_CY, -0.1), f_dsGearbox_A1(fused, z_CY, 0.135), 0.176, 0.183, 16i32, false)
+    mb_cyl(mut m, mut out, f_dsGearbox_A1(fused, z_CY, -0.27), f_dsGearbox_A1(fused, z_CY, -0.095), 0.104, 0.172, 14i32, false)
+    mb_cyl(mut m, mut out, f_dsGearbox_A1(fused, z_CY, -0.45), f_dsGearbox_A1(fused, z_CY, -0.26), 0.07, 0.108, 12i32, false)
+    mb_cyl(mut m, mut out, f_dsGearbox_A1(fused, z_CY, -0.3), f_dsGearbox_A1(fused, z_CY, -0.272), 0.118, 0.118, 10i32, true)
+    let z_af: [f32; 4] = [-1.15, -0.45, 0.45, 1.15]
+    for z_i_6 in 0i32..4i32 {
+        let z_az_2: f32 = (z_af[z_i_6.to_u64()] + draw(mut rng, -0.02, 0.02, fused))
+        f_dsGearbox_rib3(fused, mut m, mut out, z_X0, z_CY, (0.3 + draw(mut rng, -0.006, 0.006, fused)), z_az_2, (0.184 + draw(mut rng, -0.001, 0.001, fused)), 0.15, 0.012, 0.018, 0.0)
+    }
+    let z_ar: [f32; 5] = [-1.25, -0.62, 0.0, 0.62, 1.25]
+    for z_i_7 in 0i32..5i32 {
+        let z_az_3: f32 = (z_ar[z_i_7.to_u64()] + draw(mut rng, -0.02, 0.02, fused))
+        f_dsGearbox_rib3(fused, mut m, mut out, z_X0, z_CY, (-0.1825 + draw(mut rng, -0.005, 0.005, fused)), z_az_3, 0.14, 0.088, 0.012, 0.018, 0.37)
+    }
+    let z_at: [f32; 3] = [-1.05, 0.0, 1.05]
+    for z_i_8 in 0i32..3i32 {
+        let z_az_4: f32 = (z_at[z_i_8.to_u64()] + draw(mut rng, -0.02, 0.02, fused))
+        f_dsGearbox_rib3(fused, mut m, mut out, z_X0, z_CY, (-0.355 + draw(mut rng, -0.004, 0.004, fused)), z_az_4, 0.091, 0.08, 0.01, 0.016, 0.197)
+    }
+    m.xf = z_X0
+    m.st = z_boltM
+    for z_i_9 in 0i32..4i32 {
+        let z_a_3: f32 = (0.8 + ((z_i_9.to_f32() * 6.28318530717959f32) / 4.0))
+        mb_cyl(mut m, mut out, f_dsGearbox_V0(fused, -0.316, mad(0.104, Geometry.cos(z_a_3), z_CY, fused), (0.104 * Geometry.sin(z_a_3))), f_dsGearbox_V0(fused, -0.299, mad(0.104, Geometry.cos(z_a_3), z_CY, fused), (0.104 * Geometry.sin(z_a_3))), 0.009, 0.009, 6i32, true)
+    }
+    m.st = z_castB
+    mb_cyl(mut m, mut out, f_dsGearbox_V0(fused, 0.185, 0.596, 0.0), f_dsGearbox_V0(fused, 0.185, 0.646, 0.0), 0.028, 0.028, 8i32, true)
+    m.st = z_darkP
+    mb_box(mut m, mut out, f_dsGearbox_V0(fused, 0.185, 0.654, 0.0), f_dsGearbox_V0(fused, 0.019, 0.016, 0.023), 0i32)
+    m.st = z_steel
+    mb_cyl(mut m, mut out, f_dsGearbox_V0(fused, 0.29, 0.586, 0.075), f_dsGearbox_V0(fused, 0.29, 0.618, 0.075), 0.015, 0.015, 6i32, true)
+    let z_dt: [V3; 3] = [f_dsGearbox_V0(fused, 0.29, 0.59, 0.075), f_dsGearbox_V0(fused, 0.27, 0.7, 0.09), f_dsGearbox_V0(fused, 0.182, 0.744, 0.104)]
+    mb_tube(mut m, mut out, z_dt, 0.008, 6i32)
+    m.st = z_yellow
+    let z_RC: V3 = f_dsGearbox_V0(fused, 0.145, 0.742, 0.104)
+    for z_i_10 in 0i32..8i32 {
+        let z_t0_3: f32 = ((z_i_10.to_f32() * 6.28318530717959f32) / 8.0)
+        let z_t1_3: f32 = ((((z_i_10 + 1i32)).to_f32() * 6.28318530717959f32) / 8.0)
+        let z_q0: V3 = f_dsGearbox_V0(fused, mad(0.014, Geometry.cos(z_t0_3), z_RC.x, fused), mad(0.014, Geometry.sin(z_t0_3), z_RC.y, fused), z_RC.z)
+        let z_q1: V3 = f_dsGearbox_V0(fused, mad(0.032, Geometry.cos(z_t0_3), z_RC.x, fused), mad(0.032, Geometry.sin(z_t0_3), z_RC.y, fused), z_RC.z)
+        let z_q2: V3 = f_dsGearbox_V0(fused, mad(0.032, Geometry.cos(z_t1_3), z_RC.x, fused), mad(0.032, Geometry.sin(z_t1_3), z_RC.y, fused), z_RC.z)
+        let z_q3: V3 = f_dsGearbox_V0(fused, mad(0.014, Geometry.cos(z_t1_3), z_RC.x, fused), mad(0.014, Geometry.sin(z_t1_3), z_RC.y, fused), z_RC.z)
+        mb_quad(mut m, mut out, z_q0, z_q1, z_q2, z_q3)
+        mb_quad(mut m, mut out, z_q3, z_q2, z_q1, z_q0)
+    }
+    m.st = z_castB
+    mb_roundBox(mut m, mut out, f_dsGearbox_V0(fused, 0.085, 0.283, 0.0), f_dsGearbox_V0(fused, 0.275, 0.013, 0.14), 0.01)
+    m.st = z_panM
+    let z_T0: V3 = f_dsGearbox_V0(fused, -0.17, 0.281, -0.125)
+    let z_T1: V3 = f_dsGearbox_V0(fused, 0.34, 0.281, -0.125)
+    let z_T2: V3 = f_dsGearbox_V0(fused, 0.34, 0.281, 0.125)
+    let z_T3: V3 = f_dsGearbox_V0(fused, -0.17, 0.281, 0.125)
+    let z_B0: V3 = f_dsGearbox_V0(fused, -0.085, 0.132, -0.085)
+    let z_B1: V3 = f_dsGearbox_V0(fused, 0.255, 0.132, -0.085)
+    let z_B2: V3 = f_dsGearbox_V0(fused, 0.255, 0.132, 0.085)
+    let z_B3: V3 = f_dsGearbox_V0(fused, -0.085, 0.132, 0.085)
+    mb_quad(mut m, mut out, z_T0, z_T1, z_B1, z_B0)
+    mb_quad(mut m, mut out, z_T2, z_T3, z_B3, z_B2)
+    mb_quad(mut m, mut out, z_T1, z_T2, z_B2, z_B1)
+    mb_quad(mut m, mut out, z_T3, z_T0, z_B0, z_B3)
+    mb_quad(mut m, mut out, z_B0, z_B1, z_B2, z_B3)
+    let _lo_1: i32 = -1i32
+    for z_i_11 in _lo_1..2i32 {
+        mb_box(mut m, mut out, f_dsGearbox_V0(fused, 0.085, 0.128, (z_i_11.to_f32() * 0.05)), f_dsGearbox_V0(fused, 0.155, 0.006, 0.012), 0i32)
+    }
+    m.xf = compose(compose(z_X0, trans(f_dsGearbox_V0(fused, 0.075, 0.2065, -0.105)), fused), gen_rot_axis_dsGearbox(f_dsGearbox_V0(fused, 1.0, 0.0, 0.0), (3.14159265358979f32 - 0.26)), fused)
+    mb_box(mut m, mut out, f_dsGearbox_V0(fused, 0.0, 0.0, 0.0), f_dsGearbox_V0(fused, 0.12, 0.02, 0.008), 0i32)
+    m.xf = compose(compose(z_X0, trans(f_dsGearbox_V0(fused, 0.075, 0.2065, 0.105)), fused), gen_rot_axis_dsGearbox(f_dsGearbox_V0(fused, 1.0, 0.0, 0.0), 0.26), fused)
+    mb_box(mut m, mut out, f_dsGearbox_V0(fused, 0.0, 0.0, 0.0), f_dsGearbox_V0(fused, 0.12, 0.02, 0.008), 0i32)
+    m.xf = z_X0
+    m.st = z_boltM
+    let z_px: [f32; 3] = [-0.11, 0.085, 0.28]
+    for _j_2 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_2 * 2i32))
+        for z_i_12 in 0i32..3i32 {
+            let z_x: f32 = (z_px[z_i_12.to_u64()] + draw(mut rng, -0.002, 0.002, fused))
+            let z_z: f32 = (z_s.to_f32() * (0.129 + draw(mut rng, -0.001, 0.001, fused)))
+            mb_cyl(mut m, mut out, f_dsGearbox_V0(fused, z_x, 0.292, z_z), f_dsGearbox_V0(fused, z_x, 0.307, z_z), 0.009, 0.009, 6i32, true)
+        }
+    }
+    m.st = z_steel
+    mb_cyl(mut m, mut out, f_dsGearbox_V0(fused, 0.21, 0.112, 0.0), f_dsGearbox_V0(fused, 0.21, 0.137, 0.0), 0.017, 0.017, 6i32, true)
+    m.st = z_oilM
+    mb_box(mut m, mut out, f_dsGearbox_V0(fused, 0.05, 0.131, 0.02), f_dsGearbox_V0(fused, 0.075, 0.003, 0.045), 0i32)
+    mb_box(mut m, mut out, f_dsGearbox_V0(fused, 0.205, 0.131, -0.005), f_dsGearbox_V0(fused, 0.03, 0.003, 0.032), 0i32)
+    m.st = z_rustM
+    mb_box(mut m, mut out, f_dsGearbox_V0(fused, -0.055, 0.131, -0.035), f_dsGearbox_V0(fused, 0.024, 0.003, 0.03), 0i32)
+    mb_box(mut m, mut out, f_dsGearbox_V0(fused, 0.16, 0.131, 0.055), f_dsGearbox_V0(fused, 0.03, 0.003, 0.022), 0i32)
+    m.st = z_oil2
+    f_dsGearbox_rib3(fused, mut m, mut out, z_X0, z_CY, -0.355, 2.85, 0.089, 0.075, 0.0025, 0.018, 0.197)
+    m.xf = z_X0
+    m.st = z_castB
+    mb_cyl(mut m, mut out, f_dsGearbox_V0(fused, -0.482, z_CY, 0.0), f_dsGearbox_V0(fused, -0.436, z_CY, 0.0), 0.06, 0.076, 10i32, true)
+    m.st = z_rubber
+    mb_cyl(mut m, mut out, f_dsGearbox_V0(fused, -0.495, z_CY, 0.0), f_dsGearbox_V0(fused, -0.47, z_CY, 0.0), 0.046, 0.046, 8i32, true)
+    m.st = z_oilM
+    mb_cyl(mut m, mut out, f_dsGearbox_V0(fused, -0.506, z_CY, 0.0), f_dsGearbox_V0(fused, -0.492, z_CY, 0.0), 0.028, 0.028, 8i32, true)
+    m.st = z_steel
+    mb_cyl(mut m, mut out, f_dsGearbox_V0(fused, -0.49, z_CY, 0.0), f_dsGearbox_V0(fused, -0.555, z_CY, 0.0), 0.023, 0.023, 10i32, false)
+    mb_cyl(mut m, mut out, f_dsGearbox_V0(fused, -0.54, z_CY, 0.0), f_dsGearbox_V0(fused, -0.602, z_CY, 0.0), 0.0235, 0.029, 8i32, false)
+    mb_cyl(mut m, mut out, f_dsGearbox_V0(fused, -0.58, z_CY, 0.0), f_dsGearbox_V0(fused, -0.612, z_CY, 0.0), 0.036, 0.036, 8i32, true)
+    mb_roundBox(mut m, mut out, f_dsGearbox_V0(fused, -0.62, z_CY, 0.0), f_dsGearbox_V0(fused, 0.016, 0.034, 0.048), 0.009)
+    mb_box(mut m, mut out, f_dsGearbox_V0(fused, -0.678, z_CY, 0.0), f_dsGearbox_V0(fused, 0.011, 0.033, 0.048), 0i32)
+    mb_box(mut m, mut out, f_dsGearbox_V0(fused, -0.641, z_CY, -0.036), f_dsGearbox_V0(fused, 0.023, 0.031, 0.008), 0i32)
+    mb_box(mut m, mut out, f_dsGearbox_V0(fused, -0.641, z_CY, 0.036), f_dsGearbox_V0(fused, 0.023, 0.031, 0.008), 0i32)
+    mb_box(mut m, mut out, f_dsGearbox_V0(fused, -0.662, (z_CY - 0.03), 0.0), f_dsGearbox_V0(fused, 0.02, 0.014, 0.026), 0i32)
+    m.st = z_bright
+    mb_cyl(mut m, mut out, f_dsGearbox_V0(fused, -0.646, z_CY, -0.042), f_dsGearbox_V0(fused, -0.646, z_CY, 0.042), 0.01, 0.01, 8i32, false)
+    mb_cyl(mut m, mut out, f_dsGearbox_V0(fused, -0.646, 0.392, 0.0), f_dsGearbox_V0(fused, -0.646, 0.472, 0.0), 0.01, 0.01, 8i32, true)
+    m.st = z_steel
+    mb_box(mut m, mut out, f_dsGearbox_V0(fused, -0.67, 0.457, 0.0), f_dsGearbox_V0(fused, 0.011, 0.008, 0.023), 0i32)
+    let z_tp: [V3; 4] = [f_dsGearbox_V0(fused, -0.692, 0.43, 0.0), f_dsGearbox_V0(fused, -0.708, 0.408, 0.018), f_dsGearbox_V0(fused, -0.713, 0.376, 0.032), f_dsGearbox_V0(fused, -0.704, 0.344, 0.04)]
+    mb_tube(mut m, mut out, z_tp, 0.028, 8i32)
+    m.st = z_frac
+    let z_pe: V3 = z_tp[3u64]
+    let z_de: V3 = norm(sub(z_tp[3u64], z_tp[2u64]))
+    let z_ue: V3 = norm(cross(z_de, f_dsGearbox_V0(fused, 0.0, 0.0, 1.0)))
+    let z_ve: V3 = cross(z_de, z_ue)
+    for z_k in 0i32..3i32 {
+        let z_t: f32 = (mad(z_k.to_f32(), 1.05, -0.5, fused) + draw(mut rng, -0.12, 0.12, fused))
+        let z_t2: f32 = ((z_t + 0.42) + draw(mut rng, -0.06, 0.06, fused))
+        let z_b0: V3 = sub(add(add(z_pe, scale(z_ue, (0.021 * Geometry.cos(z_t)))), scale(z_ve, (0.021 * Geometry.sin(z_t)))), scale(z_de, 0.004))
+        let z_b1: V3 = sub(add(add(z_pe, scale(z_ue, (0.021 * Geometry.cos(z_t2)))), scale(z_ve, (0.021 * Geometry.sin(z_t2)))), scale(z_de, 0.004))
+        let z_rr_2: f32 = (0.026 + draw(mut rng, 0.0, 0.01, fused))
+        let z_ln: f32 = (0.016 + draw(mut rng, 0.0, 0.016, fused))
+        let z_c0: V3 = add(add(add(z_pe, scale(z_de, z_ln)), scale(z_ue, (z_rr_2 * Geometry.cos((z_t + 0.08))))), scale(z_ve, (z_rr_2 * Geometry.sin((z_t + 0.08)))))
+        let z_c1: V3 = add(add(add(z_pe, scale(z_de, (z_ln * 0.75))), scale(z_ue, ((z_rr_2 * 0.82) * Geometry.cos((z_t2 + 0.05))))), scale(z_ve, ((z_rr_2 * 0.82) * Geometry.sin((z_t2 + 0.05)))))
+        mb_quad(mut m, mut out, z_b0, z_b1, z_c1, z_c0)
+        mb_quad(mut m, mut out, z_c0, z_c1, z_b1, z_b0)
+    }
+    mb_quad(mut m, mut out, f_dsGearbox_V0(fused, -0.662, 0.45, -0.016), f_dsGearbox_V0(fused, -0.662, 0.463, -0.012), f_dsGearbox_V0(fused, -0.659, 0.469, -0.002), f_dsGearbox_V0(fused, -0.661, 0.454, -0.007))
+    mb_quad(mut m, mut out, f_dsGearbox_V0(fused, -0.661, 0.454, -0.007), f_dsGearbox_V0(fused, -0.659, 0.469, -0.002), f_dsGearbox_V0(fused, -0.662, 0.463, -0.012), f_dsGearbox_V0(fused, -0.662, 0.45, -0.016))
+    mb_quad(mut m, mut out, f_dsGearbox_V0(fused, -0.662, 0.451, 0.013), f_dsGearbox_V0(fused, -0.662, 0.463, 0.017), f_dsGearbox_V0(fused, -0.659, 0.467, 0.024), f_dsGearbox_V0(fused, -0.661, 0.452, 0.022))
+    mb_quad(mut m, mut out, f_dsGearbox_V0(fused, -0.661, 0.452, 0.022), f_dsGearbox_V0(fused, -0.659, 0.467, 0.024), f_dsGearbox_V0(fused, -0.662, 0.463, 0.017), f_dsGearbox_V0(fused, -0.662, 0.451, 0.013))
+    m.st = z_oilM
+    f_dsGearbox_drip4(fused, mut m, mut out, mut rng, f_dsGearbox_V0(fused, 0.21, 0.114, 0.0), 0.04, 0.006, 0.0018)
+    f_dsGearbox_drip4(fused, mut m, mut out, mut rng, f_dsGearbox_V0(fused, 0.085, 0.274, -0.132), 0.036, 0.0048, 0.0015)
+    f_dsGearbox_drip4(fused, mut m, mut out, mut rng, f_dsGearbox_V0(fused, -0.484, 0.386, 0.0), 0.036, 0.005, 0.0015)
+    f_dsGearbox_drip4(fused, mut m, mut out, mut rng, f_dsGearbox_V0(fused, -0.665, 0.392, 0.008), 0.03, 0.0045, 0.0012)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsGearbox")
+pub fn grid_placed_dsGearbox(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsGearbox(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

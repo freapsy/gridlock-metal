@@ -1,0 +1,181 @@
+namespace gridlock
+
+// The host refreshes terrain coverage every twentieth tick. A driver
+// keeps its cursor across frames, even after reaching the final waypoint.
+@derive(Copy) @repr(C) pub struct MissionDriver {
+    k: u64 = 0, tick: u64 = 0
+    v: f32 = 0.0, ghost_time: f32 = 0.0, still: f32 = 0.0
+    ghost: bool = false, land: bool = true
+}
+@derive(Copy) @repr(C) pub struct MissionDriveInput {
+    position: DynamicsVec, player: DynamicsVec, velocity: DynamicsVec, goal: DynamicsVec
+    speed: f32, upright: f32, health: f32, top: f32, dt: f32
+    wrecked: bool = false, routed: bool = false
+}
+@repr(C) pub struct MissionMotion {
+    position: DynamicsVec, velocity: DynamicsVec, direction: DynamicsVec
+    health: f32, blend: f32 = 0.0
+    wrecked: bool = false, physical: bool = false
+    route_before: bool = false, route_after: bool = false
+    settle: bool = false, steering: bool = false, check_room: bool = false
+}
+
+priv fn mission_length(v: DynamicsVec) -> f32 needs { Math } {
+    Math.sqrt(dyn_dot(v, v))
+}
+
+// Grounded or reversing cars use signed forward speed for the stuck timer,
+// but the transition to distant driving carries the full velocity magnitude.
+priv fn mission_drive_physical(mut d: MissionDriver, s: MissionDriveInput, distance: f32,
+                               mut out: MissionMotion) needs { Math } {
+    out.physical = true
+    if dyn_abs(s.speed) < 1.2 && s.top > 3.0 { d.still += s.dt }
+    else { d.still = 0.0 }
+    let stuck = d.still > 5.0 && distance > 40.0
+    let overturned = s.upright < 0.3 && distance > 30.0 && d.still > 2.0
+    if distance > 175.0 || !d.land || stuck || overturned {
+        d.ghost = true
+        d.ghost_time = if d.still > 2.0 { 2.5 } else { 0.0 }
+        d.still = 0.0
+        d.v = maxf(6.0, minf(s.top, mission_length(s.velocity)))
+        d.k = 0
+        out.route_after = true
+    }
+}
+
+// Spend the distance budget across any number of short or repeated points.
+// The last complete segment preserves the previous velocity and heading.
+priv fn mission_follow(mut d: MissionDriver, s: MissionDriveInput, way: [DynamicsVec],
+                       mut out: MissionMotion) needs { Math } {
+    d.v = dyn_damp(d.v, minf(s.top, 17.0) * 0.85, 1.0, s.dt)
+    let remaining = d.v * s.dt
+    while d.k < way.len() - 1 {
+        let target = way[d.k + 1]
+        let delta = dyn_sub(target, out.position)
+        let length = mission_length(delta)
+        if length > remaining && length > 0.0 {
+            let part = remaining / length
+            out.position.x = delta.x.fma(part, out.position.x)
+            out.position.y = delta.y.fma(part, out.position.y)
+            out.position.z = delta.z.fma(part, out.position.z)
+            let direction = if length > 1e-8 { dyn_mul(delta, 1.0 / length) }
+                            else { DynamicsVec { x: 0.0, y: 1.0, z: 0.0 } }
+            out.direction = direction
+            out.velocity = dyn_mul(direction, d.v)
+            out.blend = 1.0 - Math.exp(-8.0 * s.dt)
+            out.steering = true
+            break
+        }
+        out.position = target
+        remaining -= length
+        d.k += 1
+    }
+    out.settle = true
+}
+
+priv fn mission_drive(mut d: MissionDriver, s: MissionDriveInput, way: [DynamicsVec]) -> MissionMotion needs { Math } {
+    let out = MissionMotion { position: s.position, velocity: s.velocity, health: s.health,
+                              direction: DynamicsVec { x: 0.0, y: 0.0, z: 0.0 } }
+    if s.wrecked {
+        out.wrecked = true
+        return out
+    }
+    out.health = maxf(0.15, s.health)
+    let distance = mission_length(dyn_sub(s.position, s.player))
+    // A replacement path can arrive during this very tick. Resume here
+    // without advancing either clock twice.
+    if !s.routed {
+        d.tick += 1
+        if !d.ghost {
+            mission_drive_physical(mut d, s, distance, mut out)
+            return out
+        }
+        d.ghost_time -= s.dt
+        if d.tick % 60 == 0 && (way.len() < 2 || d.k >= way.len() - 1) {
+            let flat = dyn_sub(s.goal, s.position)
+            flat.y = 0.0
+            if mission_length(flat) > 25.0 {
+                out.route_before = true
+                d.k = 0
+                return out
+            }
+        }
+    }
+    if way.len() < 2 {
+        d.ghost = false
+        return out
+    }
+    mission_follow(mut d, s, way, mut out)
+    out.check_room = d.tick % 20 == 0 && distance < 160.0 && d.ghost_time <= 0.0 && d.land
+    if d.tick % 400 == 0 {
+        d.k = 0
+        out.route_after = true
+    }
+    out
+}
+
+@export("grid_mission_driver")
+pub fn mission_driver(mut d: MissionDriver, s: MissionDriveInput, way: [DynamicsVec]) -> MissionMotion needs { Math } {
+    mission_drive(mut d, s, way)
+}
+
+// The scan must use the new position. Cars exactly 5.5 metres away leave
+// enough room for the returning driver.
+priv fn mission_rejoin(mut d: MissionDriver, nearest: f32) -> bool {
+    if !d.ghost || nearest < 5.5 { return false }
+    d.ghost = false
+    true
+}
+@export("grid_mission_rejoin")
+pub fn mission_rejoin_driver(mut d: MissionDriver, nearest: f32) -> bool {
+    mission_rejoin(mut d, nearest)
+}
+
+test "mission driver reverse speed and overturned threshold" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let d = MissionDriver { still: 5.0 }
+        let s = MissionDriveInput { position: p, player: p, velocity: p, goal: p, health: 0.1,
+                                    speed: -1.2, upright: -1.0, dt: 0.25, top: 8.0 }
+        let way = [p; 2]
+        s.player.x = 41.0
+        let first = mission_drive(mut d, s, way)
+        assert !d.ghost && d.still == 0.0 && first.physical && first.health == 0.15f32
+        d.still = 1.75
+        s.speed = -1.19
+        assert !mission_drive(mut d, s, way).route_after && d.still == 2.0
+        assert mission_drive(mut d, s, way).route_after && d.ghost && d.ghost_time == 2.5
+    }
+}
+test "mission driver route resumes once across short and repeated points" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let d = MissionDriver { ghost: true, v: 8.5, tick: 59, ghost_time: 0.5 }
+        let s = MissionDriveInput { position: p, player: p, velocity: p, goal: p, health: 1.0,
+                                    speed: 0.0, upright: 1.0, dt: 0.5, top: 10.0 }
+        let short = [p]
+        s.goal.x = 26.0
+        assert mission_drive(mut d, s, short).route_before
+        let route = [p; 4]
+        route[1].x = 2.0
+        route[2].x = 2.0
+        route[3].x = 12.0
+        s.routed = true
+        let a = mission_drive(mut d, s, route)
+        assert d.tick == 60 && d.ghost_time == 0.0 && d.k == 2 && a.position.x == 4.25 && a.check_room
+        assert !mission_rejoin(mut d, 5.49) && mission_rejoin(mut d, 5.5)
+    }
+}
+test "mission driver a wreck freezes clocks and a missing route exits parked" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let d = MissionDriver { ghost: true, tick: 19, ghost_time: 0.5 }
+        let s = MissionDriveInput { position: p, player: p, velocity: p, goal: p, health: 0.0,
+                                    speed: 0.0, upright: 1.0, dt: 1.0, top: 12.0, wrecked: true }
+        let short = [p]
+        assert mission_drive(mut d, s, short).wrecked && d.tick == 19 && d.ghost_time == 0.5
+        s.wrecked = false
+        let a = mission_drive(mut d, s, short)
+        assert !a.physical && !a.settle && !d.ghost && d.tick == 20
+    }
+}

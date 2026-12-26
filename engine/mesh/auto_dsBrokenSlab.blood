@@ -1,0 +1,443 @@
+namespace mesh
+
+@derive(Copy)
+struct SlabParams {
+    ph_a: f32
+    ph_b: f32
+    ph_c: f32
+    ph_d: f32
+    nz_c: f32
+    nx_c: f32
+}
+
+@derive(Copy)
+struct SlabV2 {
+    x: f32
+    y: f32
+}
+
+@derive(Copy)
+struct SlabBnd {
+    b: V3
+    mid: V3
+    tp: V3
+    out_dir: V3
+}
+
+priv fn slab_clamp(x: f32, lo: f32, hi: f32) -> f32 {
+    if !(x >= lo) { lo } else if x > hi { hi } else { x }
+}
+
+priv fn slab_rot_x(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, t), z: v(0.0, -t, c), p: zero() }
+}
+
+priv fn slab_cut_xp(sp: SlabParams, z: f32) -> f32 needs { Geometry } {
+    let c = 0.085 + 0.075 * absolute(Geometry.sin(z * 9.5 + sp.ph_a)) + 0.05 * Geometry.sin(z * 23.0 + sp.ph_b)
+    let d = 1.0 - absolute(z - sp.nz_c) / 0.24
+    if d > 0.0 { c = c + 0.20 * d * d }
+    larger(0.004, c)
+}
+
+priv fn slab_cut_xn(sp: SlabParams, z: f32) -> f32 needs { Geometry } {
+    let c = 0.012 + 0.045 * absolute(Geometry.sin(z * 11.0 + sp.ph_c)) + 0.03 * Geometry.sin(z * 27.0 + sp.ph_d)
+    larger(0.003, c)
+}
+
+priv fn slab_cut_zp(sp: SlabParams, x: f32) -> f32 needs { Geometry } {
+    let c = 0.075 + 0.065 * absolute(Geometry.sin(x * 7.5 + sp.ph_d)) + 0.05 * Geometry.sin(x * 19.0 + sp.ph_a)
+    let d = 1.0 - absolute(x - sp.nx_c) / 0.26
+    if d > 0.0 { c = c + 0.18 * d * d }
+    larger(0.004, c)
+}
+
+priv fn slab_cut_zn(sp: SlabParams, x: f32) -> f32 needs { Geometry } {
+    let c = 0.035 + 0.055 * absolute(Geometry.sin(x * 8.5 + sp.ph_b)) + 0.04 * Geometry.sin(x * 21.0 + sp.ph_c)
+    larger(0.004, c)
+}
+
+priv fn slab_pos(sp: SlabParams, u: f32, vv: f32) -> SlabV2 needs { Geometry } {
+    let zb = -0.65 + 1.3 * vv
+    let xb = -0.9 + 1.8 * u
+    let wu = 1.0 - u
+    let wv = 1.0 - vv
+    let x = xb - (u * u * u) * slab_cut_xp(sp, zb) + (wu * wu * wu) * slab_cut_xn(sp, zb)
+    let z = zb - (vv * vv * vv) * slab_cut_zp(sp, xb) + (wv * wv * wv) * slab_cut_zn(sp, xb)
+    SlabV2 { x, y: z }
+}
+
+priv fn slab_ht(sp: SlabParams, u: f32, vv: f32) -> f32 needs { Geometry } {
+    let a = 0.0055 * Geometry.sin(u * 11.0 + sp.ph_a) * Geometry.cos(vv * 9.0 + 0.5)
+    let b = 0.0030 * Geometry.sin(u * 27.0 + vv * 31.0 + sp.ph_b)
+    0.18 + a + b
+}
+
+priv fn slab_hb(sp: SlabParams, u: f32, vv: f32) -> f32 needs { Geometry } {
+    let a = 0.0055 * Geometry.sin(u * 13.0 + sp.ph_c) * Geometry.sin(vv * 10.0 + sp.ph_d)
+    let b = 0.0032 * Geometry.sin(u * 23.0 - vv * 29.0 + sp.ph_a)
+    a + b
+}
+
+priv fn slab_rot_l(p: V3, cr: f32, sr: f32, cp: f32, sp_ang: f32) -> V3 {
+    let x1 = p.x * cp - p.y * sp_ang
+    let y1 = p.x * sp_ang + p.y * cp
+    v(x1, y1 * cr - p.z * sr, y1 * sr + p.z * cr)
+}
+
+priv fn slab_bnd(sp: SlabParams, side: i32, s: f32) -> SlabBnd needs { Geometry } {
+    let pi: f32 = 3.14159265358979
+    let u = 0.0f32
+    let vv = 0.0f32
+    let q = SlabV2 { x: 0.0, y: 0.0 }
+    let qi = SlabV2 { x: 0.0, y: 0.0 }
+    if side == 0 {
+        u = 1.0
+        vv = s
+        q = slab_pos(sp, 1.0, s)
+        qi = slab_pos(sp, 0.88, s)
+    } else if side == 1 {
+        u = s
+        vv = 1.0
+        q = slab_pos(sp, s, 1.0)
+        qi = slab_pos(sp, s, 0.88)
+    } else if side == 2 {
+        u = s
+        vv = 0.0
+        q = slab_pos(sp, s, 0.0)
+        qi = slab_pos(sp, s, 0.12)
+    } else {
+        u = 0.0
+        vv = s
+        q = slab_pos(sp, 0.0, s)
+        qi = slab_pos(sp, 0.12, s)
+    }
+    let dx = q.x - qi.x
+    let dy = q.y - qi.y
+    let dl = Geometry.sqrt(dx * dx + dy * dy)
+    if dl < 0.00001 {
+        dx = 0.0
+        dy = 1.0
+        dl = 1.0
+    }
+    dx = dx / dl
+    dy = dy / dl
+    let yb = slab_hb(sp, u, vv)
+    let yt = slab_ht(sp, u, vv)
+    let bump = (0.010 + 0.016 * Geometry.sin(s * 37.0 + sp.ph_c)) * Geometry.sin(pi * s)
+    SlabBnd {
+        b: v(q.x, yb, q.y)
+        mid: v(q.x + dx * bump, 0.5 * (yb + yt), q.y + dy * bump)
+        tp: v(q.x, yt, q.y)
+        out_dir: v(dx, 0.0, dy)
+    }
+}
+
+priv fn slab_plaster_pt(sp: SlabParams, uc: f32, vc: f32, hu: f32, hv: f32, ph: f32, s: f32, t: f32) -> V3 needs { Geometry } {
+    let cu = larger(0.02, 0.10 + 0.14 * absolute(Geometry.sin(t * 9.0 + ph)) + 0.06 * Geometry.sin(t * 17.0 + ph * 1.6))
+    let ct = larger(0.02, 0.10 + 0.13 * absolute(Geometry.sin(s * 8.0 + ph * 2.3)) + 0.06 * Geometry.sin(s * 15.0 + ph * 0.7))
+    let u = uc + hu * (2.0 * s - 1.0) * (1.0 - 0.45 * cu)
+    let vv = vc + hv * (2.0 * t - 1.0) * (1.0 - 0.45 * ct)
+    let q = slab_pos(sp, u, vv)
+    let edge = s <= 0.0001 || s >= 0.9999 || t <= 0.0001 || t >= 0.9999
+    let hb = slab_hb(sp, u, vv)
+    let y = hb + 0.006
+    if !edge {
+        let th1 = 0.0035 * Geometry.sin(s * 13.0 + ph) * Geometry.cos(t * 11.0 + ph)
+        let th2 = 0.0020 * Geometry.sin((s + t) * 23.0 + ph)
+        let th = 0.010 + th1 + th2
+        y = hb - larger(0.004, th)
+    }
+    v(q.x, y, q.y)
+}
+
+priv fn slab_plaster(mut m: Builder, mut out: [Command], sp: SlabParams, uc: f32, vc: f32, hu: f32, hv: f32, ph: f32) needs { Geometry } {
+    let n = 4i32
+    let nf = n.to_f32()
+    for i in 0i32..n {
+        for j in 0i32..n {
+            let s0 = i.to_f32() / nf
+            let s1 = (i + 1).to_f32() / nf
+            let t0 = j.to_f32() / nf
+            let t1 = (j + 1).to_f32() / nf
+            let p00 = slab_plaster_pt(sp, uc, vc, hu, hv, ph, s0, t0)
+            let p10 = slab_plaster_pt(sp, uc, vc, hu, hv, ph, s1, t0)
+            let p11 = slab_plaster_pt(sp, uc, vc, hu, hv, ph, s1, t1)
+            let p01 = slab_plaster_pt(sp, uc, vc, hu, hv, ph, s0, t1)
+            mb_quad(mut m, mut out, p00, p10, p11, p01)
+        }
+    }
+}
+
+priv fn slab_crack(mut m: Builder, mut out: [Command], sp: SlabParams, u0: f32, v0: f32, u1: f32, v1: f32, n: i32, w: f32, ph: f32) needs { Geometry } {
+    let pi: f32 = 3.14159265358979
+    let dx = u1 - u0
+    let dy = v1 - v0
+    let l = Geometry.sqrt(dx * dx + dy * dy)
+    if l < 0.00001 { l = 1.0 }
+    let prx = -dy / l
+    let pry = dx / l
+    let prev_a = zero()
+    let prev_b = zero()
+    let nf = n.to_f32()
+    for k in 0i32..=n {
+        let t = k.to_f32() / nf
+        let amp = Geometry.sin(pi * t)
+        let jt = 0.030 * Geometry.sin(t * 12.0 + ph) * Geometry.sin(t * 23.0 + ph * 1.7) * amp
+        let uvx = u0 + dx * t + prx * jt
+        let uvy = v0 + dy * t + pry * jt
+        let ww = w * (0.30 + 0.70 * amp)
+        let uax = uvx + prx * ww
+        let uay = uvy + pry * ww
+        let ubx = uvx - prx * ww
+        let uby = uvy - pry * ww
+        let qa = slab_pos(sp, uax, uay)
+        let qb = slab_pos(sp, ubx, uby)
+        let pa = v(qa.x, slab_ht(sp, uax, uay) + 0.003, qa.y)
+        let pb = v(qb.x, slab_ht(sp, ubx, uby) + 0.003, qb.y)
+        if k > 0 {
+            mb_quad(mut m, mut out, prev_b, prev_a, pa, pb)
+        }
+        prev_a = pa
+        prev_b = pb
+    }
+}
+
+priv fn slab_rib(mut m: Builder, mut out: [Command], a: V3, b: V3, t: f32) needs { Geometry } {
+    let c = add(a, scale(sub(b, a), t))
+    let dd = sub(b, a)
+    let l = Geometry.sqrt(dd.x * dd.x + dd.y * dd.y + dd.z * dd.z)
+    if l < 0.0001 { return }
+    let d_unit = scale(dd, 1.0 / l)
+    let off = scale(d_unit, 0.007)
+    mb_cyl(mut m, mut out, sub(c, off), add(c, off), 0.0115, 0.0115, 6, false)
+}
+
+priv fn slab_clamp_y(p: V3) -> V3 {
+    v(p.x, slab_clamp(p.y, 0.020, 0.26), p.z)
+}
+
+priv fn slab_add_rod(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, fused: bool, sp: SlabParams, side: i32, s: f32) needs { Geometry } {
+    let bd = slab_bnd(sp, side, s)
+    let iu = if side == 0 { 0.93 } else if side == 3 { 0.07 } else { s }
+    let iv = if side == 1 { 0.93 } else if side == 2 { 0.07 } else { s }
+    let pin = slab_pos(sp, iu, iv)
+    let y0 = slab_clamp(0.048 + draw(mut r, 0.0, 0.026, fused), 0.03, 0.09)
+    let p0 = v(pin.x, y0, pin.y)
+    let dy1 = draw(mut r, -0.004, 0.008, fused)
+    let p1 = v(bd.b.x + bd.out_dir.x * 0.038, y0 + dy1, bd.b.z + bd.out_dir.z * 0.038)
+    let lat = v(-bd.out_dir.z, 0.0, bd.out_dir.x)
+
+    let o2 = draw(mut r, 0.09, 0.15, fused)
+    let l2 = draw(mut r, -0.05, 0.05, fused)
+    let y2 = draw(mut r, -0.015, 0.035, fused)
+    let p2 = slab_clamp_y(add(add(add(p1, scale(bd.out_dir, o2)), scale(lat, l2)), v(0.0, y2, 0.0)))
+
+    let o3 = draw(mut r, 0.06, 0.13, fused)
+    let l3 = draw(mut r, -0.11, 0.11, fused)
+    let y3 = draw(mut r, -0.085, 0.085, fused)
+    let p3 = slab_clamp_y(add(add(add(p2, scale(bd.out_dir, o3)), scale(lat, l3)), v(0.0, y3, 0.0)))
+
+    let o4 = draw(mut r, 0.03, 0.09, fused)
+    let l4 = draw(mut r, -0.08, 0.08, fused)
+    let y4 = draw(mut r, -0.075, 0.10, fused)
+    let p4 = slab_clamp_y(add(add(add(p3, scale(bd.out_dir, o4)), scale(lat, l4)), v(0.0, y4, 0.0)))
+
+    let pts = [p0, p1, p2, p3, p4]
+    mb_tube(mut m, mut out, pts, 0.0085, 7)
+    slab_rib(mut m, mut out, p1, p2, 0.25)
+    slab_rib(mut m, mut out, p1, p2, 0.55)
+    slab_rib(mut m, mut out, p1, p2, 0.85)
+    slab_rib(mut m, mut out, p2, p3, 0.45)
+    mb_ball(mut m, mut out, p4, v(0.0095, 0.0095, 0.0095), 6, 4)
+}
+
+priv fn slab_pebble(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, fused: bool, sp: SlabParams, side: i32, s: f32) needs { Geometry } {
+    let bd = slab_bnd(sp, side, s)
+    let do_out = draw(mut r, -0.002, 0.012, fused)
+    let dy = draw(mut r, -0.028, 0.022, fused)
+    let c = add(add(bd.mid, scale(bd.out_dir, do_out)), v(0.0, dy, 0.0))
+    let rx = draw(mut r, 0.016, 0.025, fused)
+    let ry = draw(mut r, 0.013, 0.020, fused)
+    let rz = draw(mut r, 0.016, 0.024, fused)
+    mb_ball(mut m, mut out, c, v(rx, ry, rz), 9, 6)
+}
+
+priv fn slab_support(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, fused: bool, sp: SlabParams,
+                     x0: Transform, t_off: V3, cr: f32, sr: f32, cp: f32, sp_ang: f32,
+                     u: f32, vv: f32, hx: f32, hz: f32, pen: f32, yaw: f32) needs { Geometry } {
+    let p = slab_pos(sp, u, vv)
+    let w = add(slab_rot_l(v(p.x, slab_hb(sp, u, vv), p.y), cr, sr, cp, sp_ang), t_off)
+    let hy = 0.5 * (w.y + pen)
+    m.xf = compose(compose(x0, trans(v(w.x, hy, w.z)), fused), rot_y(yaw), fused)
+    mb_roundBox(mut m, mut out, zero(), v(hx, hy, hz), 0.028)
+    let cy = Geometry.cos(yaw)
+    let sy_ang = Geometry.sin(yaw)
+    for k in 0i32..2i32 {
+        let fx = if k == 0 { 0.92 } else { -0.62 }
+        let fz = if k == 0 { 0.55 } else { -0.88 }
+        let lx = fx * hx * draw(mut r, 0.9, 1.05, fused)
+        let lz = fz * hz * draw(mut r, 0.9, 1.05, fused)
+        let xr = lx * cy - lz * sy_ang
+        let zr = lx * sy_ang + lz * cy
+        let sx = draw(mut r, 0.07, 0.11, fused)
+        let sz = draw(mut r, 0.06, 0.10, fused)
+        let sy = draw(mut r, 0.05, 0.085, fused)
+        let dyaw = draw(mut r, -0.5, 0.5, fused)
+        m.xf = compose(compose(x0, trans(v(w.x + xr, sy, w.z + zr)), fused), rot_y(yaw + dyaw), fused)
+        mb_box(mut m, mut out, zero(), v(sx, sy, sz), 0)
+    }
+}
+
+priv fn model_dsBrokenSlab(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, seed: i32) needs { Geometry, Extra } {
+    let tau: f32 = 6.28318530717959
+    let r = gridlock.rng_seed(seed.to_u32())
+    let x0 = m.xf
+    let nx = 18i32
+    let nz = 14i32
+    let nxf = nx.to_f32()
+    let nzf = nz.to_f32()
+
+    let ph_a = draw(mut r, 0.0, tau, fused)
+    let ph_b = draw(mut r, 0.0, tau, fused)
+    let ph_c = draw(mut r, 0.0, tau, fused)
+    let ph_d = draw(mut r, 0.0, tau, fused)
+    let nz_c = draw(mut r, -0.22, 0.22, fused)
+    let nx_c = draw(mut r, -0.28, 0.28, fused)
+    let sp = SlabParams { ph_a, ph_b, ph_c, ph_d, nz_c, nx_c }
+
+    let roll: f32 = 0.21
+    let pitch: f32 = -0.09
+    let cr = Geometry.cos(roll)
+    let sr = Geometry.sin(roll)
+    let cp = Geometry.cos(pitch)
+    let sp_ang = Geometry.sin(pitch)
+
+    let min_y = 1000000000.0f32
+    let min_x = 1000000000.0f32
+    let max_x = -1000000000.0f32
+    let min_z = 1000000000.0f32
+    let max_z = -1000000000.0f32
+    for i in 0i32..=nx {
+        for j in 0i32..=nz {
+            let u = i.to_f32() / nxf
+            let vv = j.to_f32() / nzf
+            let p = slab_pos(sp, u, vv)
+            let w_bot = slab_rot_l(v(p.x, slab_hb(sp, u, vv), p.y), cr, sr, cp, sp_ang)
+            min_y = smaller(min_y, w_bot.y)
+            min_x = smaller(min_x, w_bot.x)
+            max_x = larger(max_x, w_bot.x)
+            min_z = smaller(min_z, w_bot.z)
+            max_z = larger(max_z, w_bot.z)
+            let w_top = slab_rot_l(v(p.x, slab_ht(sp, u, vv), p.y), cr, sr, cp, sp_ang)
+            min_y = smaller(min_y, w_top.y)
+            min_x = smaller(min_x, w_top.x)
+            max_x = larger(max_x, w_top.x)
+            min_z = smaller(min_z, w_top.z)
+            max_z = larger(max_z, w_top.z)
+        }
+    }
+    let t_off = v(-0.5 * (min_x + max_x), -min_y, -0.5 * (min_z + max_z))
+
+    m.xf = compose(compose(compose(x0, trans(t_off), fused), slab_rot_x(roll), fused), rot_z(pitch), fused)
+    m.st = finish(0x98948Cu32, 14, 0.90, 0.0, 0.0)
+    for i in 0i32..nx {
+        for j in 0i32..nz {
+            let u0 = i.to_f32() / nxf
+            let u1 = (i + 1).to_f32() / nxf
+            let v0 = j.to_f32() / nzf
+            let v1 = (j + 1).to_f32() / nzf
+            let p00 = slab_pos(sp, u0, v0)
+            let p01 = slab_pos(sp, u0, v1)
+            let p11 = slab_pos(sp, u1, v1)
+            let p10 = slab_pos(sp, u1, v0)
+            let t00 = v(p00.x, slab_ht(sp, u0, v0), p00.y)
+            let t01 = v(p01.x, slab_ht(sp, u0, v1), p01.y)
+            let t11 = v(p11.x, slab_ht(sp, u1, v1), p11.y)
+            let t10 = v(p10.x, slab_ht(sp, u1, v0), p10.y)
+            mb_quad(mut m, mut out, t00, t01, t11, t10)
+            let b00 = v(p00.x, slab_hb(sp, u0, v0), p00.y)
+            let b10 = v(p10.x, slab_hb(sp, u1, v0), p10.y)
+            let b11 = v(p11.x, slab_hb(sp, u1, v1), p11.y)
+            let b01 = v(p01.x, slab_hb(sp, u0, v1), p01.y)
+            mb_quad(mut m, mut out, b00, b10, b11, b01)
+        }
+    }
+
+    for side in 0i32..4i32 {
+        let nseg = if side == 0 || side == 3 { nz } else { nx }
+        let nsegf = nseg.to_f32()
+        let fw = side == 0 || side == 2
+        for k in 0i32..nseg {
+            let b0 = slab_bnd(sp, side, k.to_f32() / nsegf)
+            let b1 = slab_bnd(sp, side, (k + 1).to_f32() / nsegf)
+            if fw {
+                mb_quad(mut m, mut out, b0.b, b0.mid, b1.mid, b1.b)
+                mb_quad(mut m, mut out, b0.mid, b0.tp, b1.tp, b1.mid)
+            } else {
+                mb_quad(mut m, mut out, b1.b, b1.mid, b0.mid, b0.b)
+                mb_quad(mut m, mut out, b1.mid, b1.tp, b0.tp, b0.mid)
+            }
+        }
+    }
+
+    m.st = finish(0xD8D2C5u32, 14, 0.88, 0.0, 0.0)
+    slab_plaster(mut m, mut out, sp, 0.30, 0.60, 0.19, 0.21, 1.3)
+    slab_plaster(mut m, mut out, sp, 0.66, 0.34, 0.16, 0.17, 2.1)
+    slab_plaster(mut m, mut out, sp, 0.56, 0.76, 0.13, 0.12, 0.6)
+    slab_plaster(mut m, mut out, sp, 0.16, 0.28, 0.10, 0.12, 3.0)
+
+    m.st = finish(0x3C3833u32, 14, 0.95, 0.0, 0.0)
+    slab_crack(mut m, mut out, sp, 0.90, 0.70, 0.62, 0.76, 6, 0.0030, 0.4)
+    slab_crack(mut m, mut out, sp, 0.62, 0.76, 0.48, 0.62, 5, 0.0026, 1.2)
+    slab_crack(mut m, mut out, sp, 0.62, 0.76, 0.70, 0.88, 4, 0.0023, 2.2)
+    slab_crack(mut m, mut out, sp, 0.82, 0.16, 0.52, 0.28, 6, 0.0028, 2.8)
+    slab_crack(mut m, mut out, sp, 0.52, 0.28, 0.38, 0.14, 4, 0.0024, 0.9)
+    slab_crack(mut m, mut out, sp, 0.10, 0.50, 0.28, 0.34, 5, 0.0026, 1.7)
+    slab_crack(mut m, mut out, sp, 0.28, 0.34, 0.36, 0.08, 5, 0.0023, 3.1)
+    slab_crack(mut m, mut out, sp, 0.58, 0.60, 0.74, 0.48, 5, 0.0025, 0.2)
+    slab_crack(mut m, mut out, sp, 0.74, 0.48, 0.88, 0.54, 3, 0.0020, 1.5)
+    slab_crack(mut m, mut out, sp, 0.46, 0.92, 0.30, 0.74, 5, 0.0025, 2.0)
+
+    m.st = finish(0x6A3A25u32, 7, 0.78, 0.0, 0.30)
+    slab_add_rod(mut m, mut out, mut r, fused, sp, 0, 0.18)
+    slab_add_rod(mut m, mut out, mut r, fused, sp, 0, 0.42)
+    slab_add_rod(mut m, mut out, mut r, fused, sp, 0, 0.63)
+    slab_add_rod(mut m, mut out, mut r, fused, sp, 0, 0.82)
+    slab_add_rod(mut m, mut out, mut r, fused, sp, 1, 0.30)
+    slab_add_rod(mut m, mut out, mut r, fused, sp, 1, 0.68)
+    slab_add_rod(mut m, mut out, mut r, fused, sp, 2, 0.25)
+    slab_add_rod(mut m, mut out, mut r, fused, sp, 2, 0.75)
+    slab_add_rod(mut m, mut out, mut r, fused, sp, 3, 0.55)
+
+    m.st = finish(0x7B746Au32, 26, 0.88, 0.0, 0.0)
+    slab_pebble(mut m, mut out, mut r, fused, sp, 0, 4.0 / 14.0)
+    slab_pebble(mut m, mut out, mut r, fused, sp, 0, 7.0 / 14.0)
+    slab_pebble(mut m, mut out, mut r, fused, sp, 0, 10.0 / 14.0)
+    slab_pebble(mut m, mut out, mut r, fused, sp, 1, 7.0 / 18.0)
+    slab_pebble(mut m, mut out, mut r, fused, sp, 1, 13.0 / 18.0)
+    slab_pebble(mut m, mut out, mut r, fused, sp, 2, 9.0 / 18.0)
+
+    m.xf = x0
+    m.st = finish(0x8C8780u32, 14, 0.93, 0.0, 0.0)
+    let yaw1 = draw(mut r, 0.2, 1.0, fused)
+    slab_support(mut m, mut out, mut r, fused, sp, x0, t_off, cr, sr, cp, sp_ang, 0.26, 0.22, 0.21, 0.16, 0.028, yaw1)
+    let yaw2 = draw(mut r, 0.2, 1.0, fused)
+    slab_support(mut m, mut out, mut r, fused, sp, x0, t_off, cr, sr, cp, sp_ang, 0.72, 0.50, 0.15, 0.12, 0.024, yaw2)
+    m.xf = x0
+}
+
+// Test export: uses `seed` for both `gridlock.rng_seed(seed)` and `dsBrokenSlab`'s `seed` parameter (e.g. 123).
+@export("grid_placed_dsBrokenSlab")
+pub fn grid_placed_dsBrokenSlab(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsBrokenSlab(mut m, mut out, mut rng, false, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

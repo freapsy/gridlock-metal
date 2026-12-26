@@ -1,0 +1,305 @@
+namespace mesh
+
+// Generated from yard_kit.h::dsGardenShed
+
+priv fn gen_rot_axis_dsGardenShed(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    let w = Geometry.cos(half)
+    let qx = u.x * s
+    let qy = u.y * s
+    let qz = u.z * s
+    let x2 = qx + qx
+    let y2 = qy + qy
+    let z2 = qz + qz
+    let xx = qx * x2
+    let yy = qy * y2
+    let zz = qz * z2
+    let xy = qx * y2
+    let xz = qx * z2
+    let yz = qy * z2
+    let wx = w * x2
+    let wy = w * y2
+    let wz = w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsGardenShed_woodC0(fused: bool, mut rng: gridlock.Rng) -> i32 needs { Geometry, Extra } {
+    let z_k: i32 = gridlock.rng_i(mut rng, 6i32)
+    let z_c: [i32; 6] = [9073752i32, 8283979i32, 9731164i32, 7758152i32, 8941909i32, 8547152i32]
+    return z_c[z_k.to_u64()]
+}
+
+priv fn f_dsGardenShed_shC1(fused: bool, mut rng: gridlock.Rng) -> i32 needs { Geometry, Extra } {
+    let z_k: i32 = gridlock.rng_i(mut rng, 12i32)
+    if (z_k == 0i32) {
+        return 6121294i32
+    }
+    if (z_k < 4i32) {
+        return 5787720i32
+    }
+    if (z_k < 7i32) {
+        return 6445133i32
+    }
+    if (z_k < 10i32) {
+        return 5261119i32
+    }
+    return 6905426i32
+}
+
+priv fn f_dsGardenShed_gslant2(fused: bool, z_RY: f32, mut m: Builder, mut out: [Command], z_xO: f32, z_z0: f32, z_z1: f32, z_yb: f32) needs { Geometry, Extra } {
+    let z_sg: f32 = (if (z_xO > 0.0) { 1.0 } else { -1.0 })
+    let z_xI: f32 = mad((-(z_sg)), 0.03, z_xO, fused)
+    let z_t0: f32 = mad(-0.5, (if (z_z0 < 0.0) { (-(z_z0)) } else { z_z0 }), z_RY, fused)
+    let z_t1: f32 = mad(-0.5, (if (z_z1 < 0.0) { (-(z_z1)) } else { z_z1 }), z_RY, fused)
+    if (z_sg > 0.0) {
+        mb_quad(mut m, mut out, v(z_xO, z_yb, z_z1), v(z_xO, z_yb, z_z0), v(z_xO, z_t0, z_z0), v(z_xO, z_t1, z_z1))
+        mb_quad(mut m, mut out, v(z_xI, z_yb, z_z0), v(z_xI, z_yb, z_z1), v(z_xI, z_t1, z_z1), v(z_xI, z_t0, z_z0))
+        mb_quad(mut m, mut out, v(z_xI, z_t0, z_z0), v(z_xO, z_t0, z_z0), v(z_xO, z_yb, z_z0), v(z_xI, z_yb, z_z0))
+        mb_quad(mut m, mut out, v(z_xI, z_yb, z_z1), v(z_xO, z_yb, z_z1), v(z_xO, z_t1, z_z1), v(z_xI, z_t1, z_z1))
+    } else {
+        mb_quad(mut m, mut out, v(z_xO, z_yb, z_z0), v(z_xO, z_yb, z_z1), v(z_xO, z_t1, z_z1), v(z_xO, z_t0, z_z0))
+        mb_quad(mut m, mut out, v(z_xI, z_yb, z_z1), v(z_xI, z_yb, z_z0), v(z_xI, z_t0, z_z0), v(z_xI, z_t1, z_z1))
+        mb_quad(mut m, mut out, v(z_xI, z_yb, z_z0), v(z_xO, z_yb, z_z0), v(z_xO, z_t0, z_z0), v(z_xI, z_t0, z_z0))
+        mb_quad(mut m, mut out, v(z_xI, z_t1, z_z1), v(z_xO, z_t1, z_z1), v(z_xO, z_yb, z_z1), v(z_xI, z_yb, z_z1))
+    }
+}
+
+priv fn f_dsGardenShed_fwall3(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_RY: f32, z_xO: f32, z_z0: f32, z_z1: f32, z_yb: f32, z_yt: f32, z_gable: bool) needs { Geometry, Extra } {
+    let z_len: f32 = (z_z1 - z_z0)
+    let z_n: i32 = (((z_len / 0.14) + 0.5)).to_i32()
+    if (z_n < 1i32) {
+        z_n = 1i32
+    }
+    let z_base: f32 = (z_len / z_n.to_f32())
+    let z_z: f32 = z_z0
+    for z_k in 0i32..z_n {
+        let z_rem: f32 = (z_z1 - z_z)
+        let z_w: f32 = (if (z_k == (z_n - 1i32)) { z_rem } else { (z_base * draw(mut rng, 0.88, 1.12, fused)) })
+        if (z_k < (z_n - 1i32)) {
+            let z_lim: f32 = mad((-(((((z_n - 1i32) - z_k)).to_f32() * z_base))), 0.6, z_rem, fused)
+            if (z_w > z_lim) {
+                z_w = z_lim
+            }
+        }
+        let z_dw: f32 = (if (z_k == (z_n - 1i32)) { z_w } else { (z_w - 0.0025) })
+        if (z_dw < 0.02) {
+            z_dw = z_w
+        }
+        m.st = finish((f_dsGardenShed_woodC0(fused, mut rng)).to_u32(), 8i32, draw(mut rng, 0.8, 0.88, fused), 0.0, 0.0)
+        if z_gable {
+            f_dsGardenShed_gslant2(fused, z_RY, mut m, mut out, z_xO, z_z, (z_z + z_dw), z_yb)
+        } else {
+            let z_sg: f32 = (if (z_xO > 0.0) { 1.0 } else { -1.0 })
+            mb_box(mut m, mut out, v(mad((-(z_sg)), 0.015, z_xO, fused), ((z_yb + z_yt) * 0.5), mad(z_dw, 0.5, z_z, fused)), v(0.015, ((z_yt - z_yb) * 0.5), (z_dw * 0.5)), 0i32)
+        }
+        z_z = (z_z + z_w)
+    }
+}
+
+priv fn f_dsGardenShed_swall4(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_BM: f32, z_EY: f32, z_zc: f32) needs { Geometry, Extra } {
+    let z_x0: f32 = -0.92
+    let z_x1: f32 = 0.92
+    let z_n: i32 = 13i32
+    let z_base: f32 = ((z_x1 - z_x0) / z_n.to_f32())
+    let z_x: f32 = z_x0
+    for z_k in 0i32..z_n {
+        let z_rem: f32 = (z_x1 - z_x)
+        let z_w: f32 = (if (z_k == (z_n - 1i32)) { z_rem } else { (z_base * draw(mut rng, 0.88, 1.12, fused)) })
+        if (z_k < (z_n - 1i32)) {
+            let z_lim: f32 = mad((-(((((z_n - 1i32) - z_k)).to_f32() * z_base))), 0.6, z_rem, fused)
+            if (z_w > z_lim) {
+                z_w = z_lim
+            }
+        }
+        let z_dw: f32 = (if (z_k == (z_n - 1i32)) { z_w } else { (z_w - 0.0025) })
+        if (z_dw < 0.02) {
+            z_dw = z_w
+        }
+        m.st = finish((f_dsGardenShed_woodC0(fused, mut rng)).to_u32(), 8i32, draw(mut rng, 0.8, 0.88, fused), 0.0, 0.0)
+        mb_box(mut m, mut out, v(mad(z_dw, 0.5, z_x, fused), ((z_BM + z_EY) * 0.5), z_zc), v((z_dw * 0.5), ((z_EY - z_BM) * 0.5), 0.015), 0i32)
+        z_x = (z_x + z_w)
+    }
+}
+
+priv fn f_dsGardenShed_nail5(fused: bool, mut m: Builder, mut out: [Command], z_p: V3, z_d: V3, z_len: f32) needs { Geometry, Extra } {
+    m.st = finish(0x55575Au32, 7i32, 0.55, 0.0, 0.7)
+    mb_cyl(mut m, mut out, z_p, v(mad(z_d.x, z_len, z_p.x, fused), mad(z_d.y, z_len, z_p.y, fused), mad(z_d.z, z_len, z_p.z, fused)), 0.0065, 0.0065, 5i32, true)
+}
+
+priv fn model_dsGardenShed(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_seed: i32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(z_seed.to_u32())
+    let z_BM: f32 = 0.12
+    let z_EY: f32 = 1.885
+    let z_RY: f32 = 2.31
+    let z_RA: f32 = 0.4636476
+    let z_RL: f32 = 1.118034
+    m.st = finish(0x8C8A83u32, 14i32, 0.92, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(-0.01, 0.06, 0.0), v(1.0, 0.06, 0.9), 0.012)
+    mb_roundBox(mut m, mut out, v(1.085, 0.045, 0.0), v(0.095, 0.045, 0.89), 0.01)
+    f_dsGardenShed_fwall3(fused, mut rng, mut m, mut out, z_RY, 0.95, -0.85, -0.78, z_BM, 0.0, true)
+    f_dsGardenShed_fwall3(fused, mut rng, mut m, mut out, z_RY, 0.95, -0.08, 0.0, z_BM, 0.0, true)
+    f_dsGardenShed_fwall3(fused, mut rng, mut m, mut out, z_RY, 0.95, 0.0, 0.1, z_BM, 0.0, true)
+    f_dsGardenShed_fwall3(fused, mut rng, mut m, mut out, z_RY, 0.95, 0.58, 0.85, z_BM, 0.0, true)
+    f_dsGardenShed_fwall3(fused, mut rng, mut m, mut out, z_RY, 0.95, -0.78, -0.08, 1.78, 0.0, true)
+    f_dsGardenShed_fwall3(fused, mut rng, mut m, mut out, z_RY, 0.95, 0.1, 0.58, z_BM, 1.06, false)
+    f_dsGardenShed_fwall3(fused, mut rng, mut m, mut out, z_RY, 0.95, 0.1, 0.58, 1.5, 0.0, true)
+    f_dsGardenShed_fwall3(fused, mut rng, mut m, mut out, z_RY, -0.95, -0.85, 0.0, z_BM, 0.0, true)
+    f_dsGardenShed_fwall3(fused, mut rng, mut m, mut out, z_RY, -0.95, 0.0, 0.85, z_BM, 0.0, true)
+    f_dsGardenShed_swall4(fused, mut rng, mut m, mut out, z_BM, z_EY, 0.835)
+    f_dsGardenShed_swall4(fused, mut rng, mut m, mut out, z_BM, z_EY, -0.835)
+    m.st = finish(0x6B5843u32, 8i32, 0.8, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.94, 0.95, -0.765), v(0.03, 0.83, 0.015), 0i32)
+    mb_box(mut m, mut out, v(0.94, 0.95, -0.095), v(0.03, 0.83, 0.015), 0i32)
+    mb_box(mut m, mut out, v(0.94, 1.765, -0.43), v(0.03, 0.015, 0.35), 0i32)
+    let z_dc: [i32; 4] = [6189145i32, 6386780i32, 5794387i32, 6518366i32]
+    for z_k in 0i32..5i32 {
+        m.st = finish((z_dc[(gridlock.rng_i(mut rng, 4i32)).to_u64()]).to_u32(), 8i32, draw(mut rng, 0.76, 0.84, fused), 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.946, 0.935, mad(z_k.to_f32(), 0.127, -0.684, fused)), v(0.013, 0.81, 0.0625), 0i32)
+    }
+    m.st = finish(0x566750u32, 8i32, 0.82, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.966, 0.3, -0.43), v(0.011, 0.055, 0.3), 0i32)
+    mb_box(mut m, mut out, v(0.966, 1.58, -0.43), v(0.011, 0.055, 0.3), 0i32)
+    m.xf = compose(compose(z_X0, trans(v(0.966, 0.94, -0.43)), fused), gen_rot_axis_dsGardenShed(v(1.0, 0.0, 0.0), 0.4556), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.011, 0.6125, 0.04), 0i32)
+    m.xf = z_X0
+    m.st = finish(0x4F5254u32, 7i32, 0.55, 0.0, 0.75)
+    for z_h in 0i32..2i32 {
+        let z_hy: f32 = (if (z_h == 0i32) { 0.5 } else { 1.4 })
+        mb_box(mut m, mut out, v(0.966, z_hy, -0.665), v(0.011, 0.022, 0.08), 0i32)
+        mb_cyl(mut m, mut out, v(0.958, (z_hy - 0.05), -0.748), v(0.958, (z_hy + 0.05), -0.748), 0.013, 0.013, 8i32, true)
+    }
+    m.st = finish(0x55585Bu32, 7i32, 0.5, 0.0, 0.8)
+    mb_box(mut m, mut out, v(0.968, 1.16, -0.145), v(0.01, 0.016, 0.095), 0i32)
+    mb_box(mut m, mut out, v(0.97, 1.16, -0.22), v(0.018, 0.028, 0.011), 0i32)
+    mb_box(mut m, mut out, v(0.97, 1.16, -0.14), v(0.018, 0.028, 0.011), 0i32)
+    mb_box(mut m, mut out, v(0.972, 1.16, -0.092), v(0.012, 0.034, 0.016), 0i32)
+    mb_cyl(mut m, mut out, v(0.97, 1.16, -0.068), v(0.992, 1.16, -0.068), 0.011, 0.011, 8i32, true)
+    for z_k_2 in 0i32..5i32 {
+        let z_zc: f32 = mad(z_k_2.to_f32(), 0.127, -0.684, fused)
+        f_dsGardenShed_nail5(fused, mut m, mut out, v(0.97, 0.3, z_zc), v(1.0, 0.0, 0.0), 0.012)
+        f_dsGardenShed_nail5(fused, mut m, mut out, v(0.97, 1.58, z_zc), v(1.0, 0.0, 0.0), 0.012)
+    }
+    f_dsGardenShed_nail5(fused, mut m, mut out, v(0.97, 0.42, -0.685), v(1.0, 0.0, 0.0), 0.012)
+    f_dsGardenShed_nail5(fused, mut m, mut out, v(0.97, 1.46, -0.175), v(1.0, 0.0, 0.0), 0.012)
+    f_dsGardenShed_nail5(fused, mut m, mut out, v(0.968, 1.15, 0.115), v(1.0, 0.0, 0.0), 0.012)
+    f_dsGardenShed_nail5(fused, mut m, mut out, v(0.968, 1.15, 0.565), v(1.0, 0.0, 0.0), 0.012)
+    f_dsGardenShed_nail5(fused, mut m, mut out, v(0.968, 1.42, 0.115), v(1.0, 0.0, 0.0), 0.012)
+    f_dsGardenShed_nail5(fused, mut m, mut out, v(0.968, 1.42, 0.565), v(1.0, 0.0, 0.0), 0.012)
+    m.st = finish(0x9FB7B5u32, 0i32, 0.46, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.935, 1.28, 0.34), v(0.004, 0.21, 0.235), 0i32)
+    m.st = finish(0x6F5D47u32, 8i32, 0.82, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.945, 1.28, 0.115), v(0.028, 0.235, 0.015), 0i32)
+    mb_box(mut m, mut out, v(0.945, 1.28, 0.565), v(0.028, 0.235, 0.015), 0i32)
+    mb_box(mut m, mut out, v(0.945, 1.075, 0.34), v(0.028, 0.015, 0.24), 0i32)
+    mb_box(mut m, mut out, v(0.945, 1.485, 0.34), v(0.028, 0.015, 0.24), 0i32)
+    mb_box(mut m, mut out, v(0.948, 1.28, 0.34), v(0.012, 0.19, 0.01), 0i32)
+    mb_box(mut m, mut out, v(0.948, 1.28, 0.34), v(0.012, 0.01, 0.2), 0i32)
+    mb_box(mut m, mut out, v(0.958, 1.055, 0.34), v(0.045, 0.018, 0.27), 0i32)
+    for _j_1 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_1 * 2i32))
+        if (z_s > 0i32) {
+            m.xf = compose(compose(z_X0, trans(v(0.0, z_RY, 0.0)), fused), gen_rot_axis_dsGardenShed(v(1.0, 0.0, 0.0), z_RA), fused)
+        } else {
+            m.xf = compose(compose(compose(z_X0, trans(v(0.0, z_RY, 0.0)), fused), gen_rot_axis_dsGardenShed(v(0.0, 1.0, 0.0), 3.14159265358979f32), fused), gen_rot_axis_dsGardenShed(v(1.0, 0.0, 0.0), z_RA), fused)
+        }
+        m.st = finish(0x5A4E42u32, 8i32, 0.9, 0.0, 0.0)
+        mb_box(mut m, mut out, v(0.0, 0.0225, (z_RL * 0.5)), v(1.2, 0.0225, (z_RL * 0.5)), 0i32)
+        let z_slope: Transform = m.xf
+        for z_row in 0i32..8i32 {
+            let z_zc0: f32 = (mad(z_row.to_f32(), 0.128, 0.04, fused) + 0.085)
+            let z_n: i32 = 9i32
+            let z_base: f32 = (2.4 / z_n.to_f32())
+            let z_x: f32 = -1.2
+            for z_k_3 in 0i32..z_n {
+                let z_rem: f32 = (1.2 - z_x)
+                let z_w: f32 = (if (z_k_3 == (z_n - 1i32)) { z_rem } else { (z_base * draw(mut rng, 0.88, 1.12, fused)) })
+                if (z_k_3 < (z_n - 1i32)) {
+                    let z_lim: f32 = mad((-(((((z_n - 1i32) - z_k_3)).to_f32() * z_base))), 0.6, z_rem, fused)
+                    if (z_w > z_lim) {
+                        z_w = z_lim
+                    }
+                }
+                let z_dw: f32 = (if (z_k_3 == (z_n - 1i32)) { z_w } else { (z_w - 0.004) })
+                if (z_dw < 0.02) {
+                    z_dw = z_w
+                }
+                let z_xc: f32 = mad(z_dw, 0.5, z_x, fused)
+                let z_zc_2: f32 = (z_zc0 + draw(mut rng, -0.004, 0.004, fused))
+                let z_tl: f32 = draw(mut rng, -0.1, -0.04, fused)
+                m.st = finish((f_dsGardenShed_shC1(fused, mut rng)).to_u32(), 8i32, 0.9, 0.0, 0.0)
+                m.xf = compose(compose(z_slope, trans(v(z_xc, 0.056, z_zc_2)), fused), gen_rot_axis_dsGardenShed(v(1.0, 0.0, 0.0), z_tl), fused)
+                mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v((z_dw * 0.5), 0.009, 0.085), 0i32)
+                z_x = (z_x + z_w)
+            }
+        }
+        m.xf = z_X0
+    }
+    m.st = finish(0x4C443Cu32, 8i32, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 2.357, 0.0), v(1.2, 0.034, 0.082), 0i32)
+    m.st = finish(0x5C4E3Fu32, 8i32, 0.86, 0.0, 0.0)
+    mb_box(mut m, mut out, v(0.0, 1.833, 0.988), v(1.2, 0.032, 0.012), 0i32)
+    mb_box(mut m, mut out, v(0.0, 1.833, -0.988), v(1.2, 0.032, 0.012), 0i32)
+    m.st = finish(0x6B5843u32, 8i32, 0.82, 0.0, 0.0)
+    for _j_2 in 0i32..2i32 {
+        let z_s_2: i32 = (-1i32 + (_j_2 * 2i32))
+        m.xf = compose(compose(z_X0, trans(v(1.05, 1.81, (z_s_2.to_f32() * 0.72))), fused), gen_rot_axis_dsGardenShed(v(0.0, 0.0, 1.0), -0.62), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.024, 0.165, 0.038), 0i32)
+        m.xf = z_X0
+    }
+    m.st = finish(0x4F5254u32, 7i32, 0.52, 0.0, 0.7)
+    mb_cyl(mut m, mut out, v(0.21, 0.045, 0.972), v(0.63, 0.045, 0.972), 0.016, 0.016, 10i32, true)
+    for z_i in 0i32..9i32 {
+        let z_x_2: f32 = mad(z_i.to_f32(), 0.05, 0.22, fused)
+        mb_cyl(mut m, mut out, v(z_x_2, 0.055, 0.972), v(z_x_2, 0.0, 0.972), 0.0045, 0.0045, 5i32, false)
+    }
+    m.st = finish(0x987A52u32, 8i32, 0.72, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.42, 0.045, 0.972), v(0.42, 1.6, 0.866), 0.016, 0.016, 10i32, true)
+    m.st = finish(0x4F5254u32, 7i32, 0.52, 0.0, 0.7)
+    mb_cyl(mut m, mut out, v(0.42, 0.055, 0.971), v(0.42, 0.16, 0.964), 0.021, 0.021, 10i32, true)
+    m.st = finish(0x8F6D46u32, 8i32, 0.72, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.78, 0.26, 0.958), v(0.78, 1.5, 0.866), 0.016, 0.016, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.735, 1.505, 0.868), v(0.825, 1.505, 0.868), 0.015, 0.015, 10i32, true)
+    m.st = finish(0x5B5E62u32, 7i32, 0.5, 0.0, 0.75)
+    mb_cyl(mut m, mut out, v(0.78, 0.21, 0.9617), v(0.78, 0.36, 0.9506), 0.025, 0.019, 10i32, true)
+    m.st = finish(0x595C60u32, 7i32, 0.52, 0.0, 0.7)
+    for _j_3 in 0i32..2i32 {
+        let z_s_3: i32 = (-1i32 + (_j_3 * 2i32))
+        m.xf = compose(compose(compose(compose(z_X0, trans(v(0.78, 0.1325, 0.965)), fused), gen_rot_axis_dsGardenShed(v(1.0, 0.0, 0.0), -0.074), fused), trans(v((z_s_3.to_f32() * 0.0551), 0.0, 0.0066)), fused), gen_rot_axis_dsGardenShed(v(0.0, 1.0, 0.0), (((-(z_s_3))).to_f32() * 0.12)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.056, 0.132, 0.01), 0i32)
+        m.xf = z_X0
+    }
+    m.st = finish(0x7F9296u32, 7i32, 0.5, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(1.085, 0.09, 0.7), v(1.085, 0.3, 0.7), 0.075, 0.086, 16i32, true)
+    mb_cyl(mut m, mut out, v(1.085, 0.09, 0.7), v(1.085, 0.108, 0.7), 0.08, 0.08, 16i32, true)
+    mb_cyl(mut m, mut out, v(1.085, 0.27, 0.7), v(1.085, 0.3, 0.7), 0.089, 0.09, 16i32, true)
+    m.st = finish(0x6D8084u32, 7i32, 0.5, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(1.085, 0.3, 0.7), v(1.085, 0.308, 0.7), 0.03, 0.03, 10i32, true)
+    mb_cyl(mut m, mut out, v(1.085, 0.145, 0.63), v(1.125, 0.33, 0.54), 0.024, 0.013, 10i32, false)
+    mb_cyl(mut m, mut out, v(1.125, 0.33, 0.54), v(1.131, 0.358, 0.526), 0.012, 0.038, 12i32, true)
+    let z_h1: [V3; 5] = [v(1.085, 0.285, 0.775), v(1.085, 0.385, 0.765), v(1.085, 0.435, 0.715), v(1.085, 0.415, 0.655), v(1.085, 0.29, 0.625)]
+    let z_h2: [V3; 4] = [v(1.085, 0.275, 0.775), v(1.085, 0.27, 0.835), v(1.085, 0.175, 0.84), v(1.085, 0.13, 0.775)]
+    m.st = finish(0x73868Au32, 7i32, 0.5, 0.0, 0.5)
+    mb_tube(mut m, mut out, z_h1, 0.012, 6i32)
+    mb_tube(mut m, mut out, z_h2, 0.011, 6i32)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsGardenShed")
+pub fn grid_placed_dsGardenShed(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsGardenShed(mut m, mut out, mut rng, fused, seed.to_i32())
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

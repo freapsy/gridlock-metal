@@ -1,0 +1,152 @@
+namespace gridlock
+
+// The original 54-float rows store six torso vectors and six per side.
+// Input clips stay in take_data.h and clip_data.h, sampled by reference.
+priv const TAKE_ROW: u64 = 54
+priv const TAKE_ANKLE: f32 = 0.082
+@derive(Copy) priv struct TakePair { a: u64, b: u64, t: f32 }
+@derive(Copy) @repr(C) pub struct PedTakeStep {
+    at: DynamicsVec, yaw: f32, frame: f32, height: f32, recorded: f32
+    left: bool, fem: bool, cyclic: bool, over: bool
+}
+
+// Same layout as BodyIn. Paired fields use index 0 for the left side.
+@repr(C) pub struct PedTakeBody {
+    pelvis: DynamicsVec, up: DynamicsVec, hipR: DynamicsVec, spine: DynamicsVec, shR: DynamicsVec
+    ankle: [DynamicsVec; 2], toe: [DynamicsVec; 2], hand: [DynamicsVec; 2], look: DynamicsVec
+    knee: [DynamicsVec; 2], elbow: [DynamicsVec; 2], foot_up: [DynamicsVec; 2], palm: [DynamicsVec; 2]
+    width: f32, girth: f32
+}
+
+priv fn take_rows(data: [f32]) -> u64 {
+    assert data.len() >= 2 * TAKE_ROW && data.len() % TAKE_ROW == 0
+    data.len() / TAKE_ROW
+}
+
+// Leave a fraction before the last sample, including at the end of a
+// crossing. This is the recorded path's original endpoint convention.
+priv fn take_fixed(count: u64, frame: f32) -> TakePair {
+    let x = clamp(frame, 0.0, count.to_f32() - 1.001)
+    let i = x.to_u64()
+    TakePair { a: i*TAKE_ROW, b: (i+1)*TAKE_ROW, t: x-i.to_f32() }
+}
+
+priv fn take_cycle(count: u64, phase: f32) -> TakePair needs { Math } {
+    let turns = phase / TAU
+    let x = (turns - Math.floor(turns)) * count.to_f32()
+    let i = x.to_u64()
+    TakePair { a: (i%count)*TAKE_ROW, b: ((i+1)%count)*TAKE_ROW, t: x-i.to_f32() }
+}
+
+priv fn take_value(data: [f32], pair: TakePair, index: u64) -> f32 {
+    time_mix(data[pair.a+index], data[pair.b+index], pair.t)
+}
+
+priv fn take_vector(data: [f32], pair: TakePair, joint: u64) -> DynamicsVec {
+    let i = joint * 3
+    DynamicsVec { x: take_value(data, pair, i), y: take_value(data, pair, i+1), z: take_value(data, pair, i+2) }
+}
+
+// Fit the hips to the obstacle. A vault lifts earlier than a climb.
+priv fn take_height(y: f32, height: f32, recorded: f32, over: bool) -> f32 {
+    let rise = if over { 0.24f32 } else { recorded }
+    (height-recorded).fma(dyn_sat((y-0.95)/rise), y)
+}
+
+priv fn take_sole(y: f32, height: f32, recorded: f32) -> f32 {
+    let sole = y - TAKE_ANKLE
+    if sole < 0.0 { return TAKE_ANKLE + sole }
+    if sole < recorded { return TAKE_ANKLE + sole*height/recorded }
+    TAKE_ANKLE + ((sole+height)-recorded)
+}
+
+@export("grid_ped_take_hips")
+pub fn take_hips(data: [f32], frame: f32, height: f32, recorded: f32, over: bool, left: bool) -> DynamicsVec {
+    let pair = take_fixed(take_rows(data), frame)
+    let p = take_vector(data, pair, 0)
+    if left { p.x = -p.x }
+    p.y = take_height(p.y, height, recorded, over)
+    p
+}
+
+// Only forward distance matters to the crossing search. The loop stays
+// entirely in Blood and reads one component per row, including the last.
+@export("grid_ped_take_frame")
+pub fn take_frame(data: [f32], distance: f32) -> f32 {
+    let count = take_rows(data)
+    let a = data[2]
+    for i in 1u64..count {
+        let b = take_value(data, take_fixed(count, i.to_f32()), 2)
+        if b >= distance && b > a {
+            return (i-1).to_f32() + dyn_sat((distance-a)/(b-a))
+        }
+        a = b
+    }
+    (count-1).to_f32()
+}
+
+priv fn take_world(local: DynamicsVec, front: DynamicsVec, sign: f32) -> DynamicsVec {
+    let x = local.x * sign
+    DynamicsVec { x: -front.z * x + front.x * local.z, y: local.y, z: front.x * x + front.z * local.z }
+}
+
+priv fn take_palm(hand: DynamicsVec, front: DynamicsVec, spine: DynamicsVec, side: u64) -> DynamicsVec needs { Math } {
+    let fd = gait_unit(dyn_add(hand, dyn_mul(front, 0.15)))
+    let thumb = dyn_add(front, dyn_mul(spine, 0.45))
+    let t = gait_unit(dyn_sub(thumb, dyn_mul(fd, dyn_dot(thumb, fd))))
+    let normal = if side == 1 { contact_cross(t, fd) } else { contact_cross(fd, t) }
+    dyn_mul(normal, 0.105)
+}
+
+@export("grid_ped_take")
+pub fn ped_take(mut b: PedTakeBody, k: PedTakeStep, data: [f32]) needs { Math, FpsTrig } {
+    let count = take_rows(data)
+    let pair = if k.cyclic { take_cycle(count, k.frame) } else { take_fixed(count, k.frame) }
+    let sign = if k.left { -1.0f32 } else { 1.0f32 }
+    let front = ped_heading(k.yaw)
+    let root = take_vector(data, pair, 0)
+    if k.recorded > 0.0 { root.y = take_height(root.y, k.height, k.recorded, k.over) }
+    b.pelvis = dyn_add(k.at, take_world(root, front, sign))
+    b.up = gait_unit(take_world(take_vector(data, pair, 1), front, sign))
+    b.hipR = dyn_mul(gait_unit(take_world(take_vector(data, pair, 2), front, sign)), sign)
+    b.shR = dyn_mul(gait_unit(take_world(take_vector(data, pair, 3), front, sign)), sign)
+    b.spine = gait_unit(take_world(take_vector(data, pair, 4), front, sign))
+    b.look = gait_unit(take_world(take_vector(data, pair, 5), front, sign))
+    b.width = if k.fem { 0.152 } else { 0.172 }
+    b.girth = 1.0
+    let neck = gait_unit(dyn_add(b.spine, dyn_mul(b.up, 0.5)))
+    let chest = dyn_add(dyn_add(b.pelvis, dyn_mul(b.spine, 0.36)), dyn_mul(neck, 0.085))
+    for side in 0u64..2u64 {
+        // Mirroring swaps the source arm and leg as well as the lateral axis.
+        let j = if (side == 1) != k.left { 12u64 } else { 6u64 }
+        let ankle = take_vector(data, pair, j)
+        if k.recorded > 0.0 { ankle.y = take_sole(ankle.y, k.height, k.recorded) }
+        b.ankle[side] = dyn_add(k.at, take_world(ankle, front, sign))
+        let toe = gait_unit(take_world(take_vector(data, pair, j+1), front, sign))
+        b.toe[side] = dyn_add(b.ankle[side], dyn_mul(toe, 0.15))
+        b.foot_up[side] = gait_unit(take_world(take_vector(data, pair, j+2), front, sign))
+        b.knee[side] = gait_unit(take_world(take_vector(data, pair, j+3), front, sign))
+        let offset = if side == 1 { b.width } else { -b.width }
+        let shoulder = dyn_add(chest, dyn_mul(b.shR, offset))
+        let hand = take_world(take_vector(data, pair, j+4), front, sign)
+        b.hand[side] = dyn_add(shoulder, dyn_mul(hand, 0.28 + 0.27 - 0.004))
+        b.elbow[side] = gait_unit(take_world(take_vector(data, pair, j+5), front, sign))
+        b.palm[side] = take_palm(hand, front, b.spine, side)
+    }
+}
+
+test "crossing search skips flat segments and clamps at the last frame" {
+    let data = [0.0f32; 162]
+    data[2] = 0.5
+    data[56] = 0.5
+    data[110] = 1.5
+    assert take_frame(data, 0.25) == 1.0
+    assert take_frame(data, 1.0) > 1.5 && take_frame(data, 1.0) < 1.501
+    assert take_frame(data, 2.0) == 2.0
+}
+
+test "the lip height affects the planted shoe and leaves the ground unchanged" {
+    assert take_sole(TAKE_ANKLE, 1.5, 1.0) == TAKE_ANKLE
+    let planted = take_sole(TAKE_ANKLE+1.0, 1.5, 1.0)
+    assert planted > 1.581 && planted < 1.583
+}

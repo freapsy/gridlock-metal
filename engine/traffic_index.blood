@@ -1,0 +1,126 @@
+namespace gridlock
+
+// One lane row per driver slot. A negative lane is inactive, including agents
+// currently controlled by crash physics or returning to their lane.
+@repr(C) @derive(Copy) pub struct TrafficIndexKey {
+    lane: i32, pos: f32, ask: i32, wait: f32, rear: f32
+}
+@repr(C) @derive(Copy) pub struct TrafficRequest {
+    lane: i32, slot: i32, pos: f32
+}
+@repr(C) @derive(Copy) pub struct TrafficIndexState {
+    count: u64, touched: u64, requests: u64,
+    area: BgCoverage, center: BgAreaPoint, hour: f32, sight: f32,
+    snapshot: i32, renewed: i32
+}
+
+// Compact the prior permutation before appending newly occupied slots. Strict
+// comparisons retain the relative order of equal keys across lane changes.
+priv fn traffic_index_order(previous: u64, keys: [TrafficIndexKey], mut order: [i32],
+    mut rank: [i32]) -> u64 {
+    assert previous<=keys.len() && order.len()>=keys.len() && rank.len()>=keys.len()
+    for i in 0u64..keys.len() { rank[i] = -1 }
+    let count = 0u64
+    for j in 0u64..previous {
+        let i = order[j].to_u64()
+        if keys[i].lane<0 || rank[i]>=0 { continue }
+        order[count] = order[j]
+        rank[i] = count.to_i32()
+        count += 1
+    }
+    for i in 0u64..keys.len() {
+        if keys[i].lane<0 || rank[i]>=0 { continue }
+        order[count] = i.to_i32()
+        count += 1
+    }
+    let j = 1u64
+    while j<count {
+        let value = order[j]
+        let key = keys[value.to_u64()]
+        let k = j
+        while k>0 {
+            let other = keys[order[k-1].to_u64()]
+            if key.lane>other.lane || (key.lane==other.lane && !(key.pos<other.pos)) { break }
+            order[k] = order[k-1]
+            k -= 1
+        }
+        order[k] = value
+        j += 1
+    }
+    count
+}
+
+// Reuse the game's native order, bounds and touched-lane arrays. The merge
+// requests are a once-per-tick snapshot, unlike the lane index which is also
+// updated mid-tick when a driver changes lanes, spawns or rejoins the road.
+priv fn traffic_index_ranges(mut state: TrafficIndexState, keys: [TrafficIndexKey], order: [i32],
+    mut rank: [i32], mut lo: [i32], mut hi: [i32], mut touched: [i32],
+    lanes: [BgAreaLane], mut requests: [TrafficRequest]) {
+    assert lo.len()==lanes.len() && hi.len()==lanes.len()
+    for k in 0u64..state.touched {
+        let id = touched[k].to_u64()
+        lo[id] = 0
+        hi[id] = 0
+    }
+    state.touched = 0
+    state.requests = 0
+    let j = 0u64
+    while j<state.count {
+        let lane = keys[order[j].to_u64()].lane
+        let id = lane.to_u64()
+        lo[id] = j.to_i32()
+        touched[state.touched] = lane
+        state.touched += 1
+        while j<state.count {
+            let slot = order[j]
+            let i = slot.to_u64()
+            let key = keys[i]
+            if key.lane!=lane { break }
+            rank[i] = j.to_i32()
+            j += 1
+            if state.snapshot==0 || key.ask<0 { continue }
+            let req = TrafficRequest {lane:-1,slot:slot,pos:0.0}
+            if key.wait>=1.0 {
+                req.lane = key.ask
+                req.pos = key.pos*lanes[key.ask.to_u64()].length/lanes[id].length-key.rear
+            }
+            requests[state.requests] = req
+            state.requests += 1
+        }
+        hi[id] = j.to_i32()
+    }
+}
+
+@export("grid_traffic_index")
+pub fn traffic_index(mut state: TrafficIndexState, keys: [TrafficIndexKey],
+    mut order: [i32], mut rank: [i32], mut lo: [i32], mut hi: [i32], mut touched: [i32],
+    mut requests: [TrafficRequest], grid: BgBinMap, bins: [u64], ids: [i32],
+    lanes: [BgAreaLane], points: [BgAreaPoint], mut seen: [u8], mut active: [BgDemand]) needs { Math } {
+    state.count = traffic_index_order(state.count,keys,mut order,mut rank)
+    traffic_index_ranges(mut state,keys,order,mut rank,mut lo,mut hi,mut touched,lanes,mut requests)
+    state.renewed = 0
+    if state.snapshot!=0 {
+        let area = state.area
+        if bg_refresh_coverage(mut area,state.center,0.0,state.hour,state.sight,keys.len(),
+            grid,bins,ids,lanes,points,mut seen,mut active) {
+            state.area = area
+            state.renewed = 1
+        }
+    }
+}
+
+test "index keeps tied drivers stable and appends a reused slot" {
+    let keys = [TrafficIndexKey {lane:1,pos:4.0,ask:-1,wait:0.0,rear:1.0}; 5]
+    keys[1].lane = -1
+    keys[3].lane = 0
+    let order = [4i32,1,2,0,0]
+    let rank = [0i32; 5]
+    let n = traffic_index_order(3,keys,mut order,mut rank)
+    assert n==4 && order[0]==3 && order[1]==4 && order[2]==2 && order[3]==0
+    keys[4].lane = -1
+    keys[1].lane = 1
+    let m = traffic_index_order(n,keys,mut order,mut rank)
+    assert m==4 && order[0]==3 && order[1]==2 && order[2]==0 && order[3]==1
+    for i in 0u64..keys.len() { keys[i].lane = -1 }
+    assert traffic_index_order(m,keys,mut order,mut rank)==0
+}

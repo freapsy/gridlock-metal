@@ -1,0 +1,280 @@
+namespace mesh
+
+// Generated from block_parts.h::dsExtinguisher
+
+priv fn gen_rot_x_dsExtinguisher(angle: f32) -> Transform needs { Geometry } {
+    let c = Geometry.cos(angle)
+    let s = Geometry.sin(angle)
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, s), z: v(0.0, -s, c), p: zero() }
+}
+
+priv fn f_dsExtinguisher_lpt0(fused: bool, z_a: f32, z_y: f32, z_rr: f32) -> V3 needs { Geometry, Extra } {
+    return v((z_rr * Geometry.cos(z_a)), z_y, (z_rr * Geometry.sin(z_a)))
+}
+
+priv fn f_dsExtinguisher_lq1(fused: bool, mut m: Builder, mut out: [Command], z_a0: f32, z_a1: f32, z_y0: f32, z_y1: f32, z_rr: f32, z_two: bool) needs { Geometry, Extra } {
+    let z_p0: V3 = f_dsExtinguisher_lpt0(fused, z_a0, z_y0, z_rr)
+    let z_p1: V3 = f_dsExtinguisher_lpt0(fused, z_a1, z_y0, z_rr)
+    let z_p2: V3 = f_dsExtinguisher_lpt0(fused, z_a1, z_y1, z_rr)
+    let z_p3: V3 = f_dsExtinguisher_lpt0(fused, z_a0, z_y1, z_rr)
+    mb_quad(mut m, mut out, z_p0, z_p3, z_p2, z_p1)
+    if z_two {
+        mb_quad(mut m, mut out, z_p1, z_p2, z_p3, z_p0)
+    }
+}
+
+priv fn f_dsExtinguisher_gq2(fused: bool, mut m: Builder, mut out: [Command], z_a0: f32, z_a1: f32, z_r0: f32, z_r1: f32, z_x: f32) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, v(z_x, (z_r0 * Geometry.cos(z_a0)), (z_r0 * Geometry.sin(z_a0))), v(z_x, (z_r1 * Geometry.cos(z_a0)), (z_r1 * Geometry.sin(z_a0))), v(z_x, (z_r1 * Geometry.cos(z_a1)), (z_r1 * Geometry.sin(z_a1))), v(z_x, (z_r0 * Geometry.cos(z_a1)), (z_r0 * Geometry.sin(z_a1))))
+}
+
+priv fn model_dsExtinguisher(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(271828u32)
+    let z_R: f32 = 0.083
+    let z_cRed: Finish = finish(0xB01818u32, 17i32, 0.47, 0.0, 0.3)
+    let z_cRedD: Finish = finish(0x8C1212u32, 17i32, 0.56, 0.0, 0.2)
+    let z_cRedInk: Finish = finish(0xC02020u32, 0i32, 0.55, 0.0, 0.0)
+    let z_cBrass: Finish = finish(0xB58A3Cu32, 7i32, 0.46, 0.0, 0.85)
+    let z_cChrome: Finish = finish(0xD8DADFu32, 7i32, 0.16, 0.0, 1.0)
+    let z_cSteel: Finish = finish(0x7E848Bu32, 7i32, 0.52, 0.0, 0.8)
+    let z_cDark: Finish = finish(0x17171Au32, 23i32, 0.78, 0.0, 0.0)
+    let z_cGrip: Finish = finish(0x151517u32, 24i32, 0.85, 0.0, 0.0)
+    let z_cWhite: Finish = finish(0xF1EEE2u32, 0i32, 0.55, 0.0, 0.0)
+    let z_cInk: Finish = finish(0x202024u32, 0i32, 0.62, 0.0, 0.0)
+    let z_cGreen: Finish = finish(0x2B8A3Cu32, 0i32, 0.55, 0.0, 0.0)
+    let z_cYellow: Finish = finish(0xE2AC22u32, 0i32, 0.55, 0.0, 0.0)
+    let z_cRust: Finish = finish(0x6C3A1Bu32, 26i32, 0.86, 0.0, 0.0)
+    let z_cRust2: Finish = finish(0x8B4A22u32, 26i32, 0.92, 0.0, 0.0)
+    m.xf = z_X0
+    m.st = z_cRed
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.02, 0.0), 0.086, 0.085, 24i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.018, 0.0), v(0.0, 0.345, 0.0), z_R, z_R, 24i32, false)
+    m.st = z_cRedD
+    mb_cyl(mut m, mut out, v(0.0, 0.058, 0.0), v(0.0, 0.064, 0.0), 0.0846, 0.0846, 24i32, false)
+    mb_cyl(mut m, mut out, v(0.0, 0.338, 0.0), v(0.0, 0.344, 0.0), 0.0846, 0.0846, 24i32, false)
+    m.st = z_cRed
+    mb_cyl(mut m, mut out, v(0.0, 0.345, 0.0), v(0.0, 0.368, 0.0), 0.083, 0.0795, 24i32, false)
+    mb_cyl(mut m, mut out, v(0.0, 0.368, 0.0), v(0.0, 0.388, 0.0), 0.0795, 0.068, 24i32, false)
+    mb_cyl(mut m, mut out, v(0.0, 0.388, 0.0), v(0.0, 0.404, 0.0), 0.068, 0.049, 24i32, false)
+    mb_cyl(mut m, mut out, v(0.0, 0.404, 0.0), v(0.0, 0.414, 0.0), 0.049, 0.034, 24i32, false)
+    m.st = z_cBrass
+    mb_cyl(mut m, mut out, v(0.0, 0.409, 0.0), v(0.0, 0.432, 0.0), 0.033, 0.031, 16i32, false)
+    m.st = z_cRedD
+    for z_i in 0i32..8i32 {
+        let z_a: f32 = (((6.28318530717959f32 * z_i.to_f32()) / 8.0) + draw(mut rng, -0.06, 0.06, fused))
+        let z_ca: f32 = Geometry.cos(z_a)
+        let z_sa: f32 = Geometry.sin(z_a)
+        let z_y: f32 = (0.011 + draw(mut rng, -0.0015, 0.0015, fused))
+        mb_cyl(mut m, mut out, v((z_ca * 0.0846), z_y, (z_sa * 0.0846)), v((z_ca * 0.088), z_y, (z_sa * 0.088)), 0.003, 0.0023, 6i32, true)
+    }
+    m.st = z_cBrass
+    mb_roundBox(mut m, mut out, v(0.012, 0.442, 0.0), v(0.036, 0.02, 0.025), 0.007)
+    mb_box(mut m, mut out, v(-0.022, 0.476, 0.0), v(0.008, 0.018, 0.019), 0i32)
+    m.st = z_cRed
+    m.xf = compose(compose(z_X0, trans(v(0.042, 0.5, 0.0)), fused), rot_z(0.078), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.072, 0.0075, 0.017), 0i32)
+    m.st = z_cGrip
+    mb_box(mut m, mut out, v(0.022, 0.0105, 0.0), v(0.032, 0.003, 0.013), 0i32)
+    for z_i_2 in 0i32..3i32 {
+        mb_box(mut m, mut out, v(mad(0.022, z_i_2.to_f32(), -0.002, fused), 0.0142, 0.0), v(0.0018, 0.0012, 0.0115), 0i32)
+    }
+    m.st = z_cRed
+    m.xf = compose(compose(z_X0, trans(v(0.048, 0.478, 0.0)), fused), rot_z(0.05), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.07, 0.006, 0.015), 0i32)
+    m.st = z_cChrome
+    m.xf = z_X0
+    mb_cyl(mut m, mut out, v(-0.022, 0.4905, -0.024), v(-0.022, 0.4905, 0.024), 0.0042, 0.0042, 10i32, true)
+    mb_cyl(mut m, mut out, v(-0.022, 0.4745, -0.024), v(-0.022, 0.4745, 0.024), 0.0042, 0.0042, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.4854, -0.03), v(0.0, 0.4854, 0.044), 0.0038, 0.0038, 8i32, true)
+    let z_rp: [V3; 13] = [zero(); 13]
+    let _len_z_rp: u64 = 0u64
+    for z_i_3 in 0i32..13i32 {
+        let z_a_2: f32 = ((6.28318530717959f32 * z_i_3.to_f32()) / 12.0)
+        z_rp[_len_z_rp] = v((Geometry.cos(z_a_2) * 0.016), mad(Geometry.sin(z_a_2), 0.016, 0.4694, fused), 0.036)
+        _len_z_rp = (_len_z_rp + 1u64)
+    }
+    mb_tube(mut m, mut out, z_rp, 0.002, 6i32)
+    m.st = z_cWhite
+    mb_box(mut m, mut out, v(0.0, 0.436, 0.036), v(0.0008, 0.018, 0.009), 0i32)
+    m.st = z_cRedInk
+    mb_box(mut m, mut out, v(0.0, 0.441, 0.036), v(0.0012, 0.0035, 0.009), 0i32)
+    m.st = z_cBrass
+    m.xf = compose(compose(z_X0, trans(v(0.03, 0.435, 0.0)), fused), rot_z(0.35), fused)
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.018, 0.0, 0.0), 0.013, 0.0165, 12i32, false)
+    m.st = z_cChrome
+    mb_cyl(mut m, mut out, v(0.016, 0.0, 0.0), v(0.03, 0.0, 0.0), 0.026, 0.026, 20i32, true)
+    mb_cyl(mut m, mut out, v(0.03, 0.0, 0.0), v(0.034, 0.0, 0.0), 0.026, 0.025, 20i32, false)
+    m.st = z_cWhite
+    mb_cyl(mut m, mut out, v(0.0305, 0.0, 0.0), v(0.032, 0.0, 0.0), 0.0222, 0.0222, 20i32, true)
+    m.st = z_cRedInk
+    for z_i_4 in 0i32..3i32 {
+        f_dsExtinguisher_gq2(fused, mut m, mut out, mad(z_i_4.to_f32(), 0.14, -0.95, fused), mad(((z_i_4 + 1i32)).to_f32(), 0.14, -0.95, fused), 0.0198, 0.022, 0.0321)
+    }
+    m.st = z_cYellow
+    for z_i_5 in 0i32..4i32 {
+        f_dsExtinguisher_gq2(fused, mut m, mut out, mad(z_i_5.to_f32(), 0.16, -0.53, fused), mad(((z_i_5 + 1i32)).to_f32(), 0.16, -0.53, fused), 0.0198, 0.022, 0.0321)
+    }
+    m.st = z_cGreen
+    for z_i_6 in 0i32..5i32 {
+        f_dsExtinguisher_gq2(fused, mut m, mut out, mad(z_i_6.to_f32(), 0.145, 0.11, fused), mad(((z_i_6 + 1i32)).to_f32(), 0.145, 0.11, fused), 0.0198, 0.022, 0.0321)
+    }
+    m.st = z_cInk
+    for z_i_7 in 0i32..9i32 {
+        f_dsExtinguisher_gq2(fused, mut m, mut out, (mad(z_i_7.to_f32(), 0.25, -1.0, fused) - 0.035), (mad(z_i_7.to_f32(), 0.25, -1.0, fused) + 0.035), 0.0162, 0.0192, 0.0323)
+    }
+    m.st = z_cInk
+    m.xf = compose(compose(compose(compose(compose(z_X0, trans(v(0.03, 0.435, 0.0)), fused), rot_z(0.35), fused), trans(v(0.033, 0.0, 0.0)), fused), gen_rot_x_dsExtinguisher(0.48), fused), trans(v(0.0, 0.006, 0.0)), fused)
+    mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0006, 0.0095, 0.0016), 0i32)
+    m.st = z_cChrome
+    m.xf = compose(compose(z_X0, trans(v(0.03, 0.435, 0.0)), fused), rot_z(0.35), fused)
+    mb_cyl(mut m, mut out, v(0.032, 0.0, 0.0), v(0.0339, 0.0, 0.0), 0.004, 0.0028, 8i32, true)
+    m.xf = z_X0
+    m.st = z_cBrass
+    mb_cyl(mut m, mut out, v(0.006, 0.442, 0.016), v(0.006, 0.442, 0.05), 0.015, 0.013, 12i32, true)
+    m.st = z_cChrome
+    mb_cyl(mut m, mut out, v(0.006, 0.442, 0.034), v(0.006, 0.442, 0.043), 0.0172, 0.0172, 6i32, true)
+    m.st = z_cDark
+    mb_cyl(mut m, mut out, v(0.006, 0.4415, 0.045), v(0.006, 0.439, 0.062), 0.0138, 0.0125, 12i32, false)
+    let z_hp: [V3; 11] = [v(0.006, 0.44, 0.048), v(0.012, 0.432, 0.07), v(0.021, 0.416, 0.088), v(0.027, 0.39, 0.094), v(0.028, 0.34, 0.0945), v(0.027, 0.27, 0.0935), v(0.026, 0.205, 0.0925), v(0.028, 0.148, 0.0905), v(0.034, 0.098, 0.087), v(0.046, 0.074, 0.081), v(0.06, 0.066, 0.076)]
+    mb_tube(mut m, mut out, z_hp, 0.011, 8i32)
+    m.st = z_cSteel
+    for z_i_8 in 0i32..2i32 {
+        let z_cy: f32 = (if (z_i_8 == 0i32) { 0.252 } else { 0.147 })
+        let z_cx: f32 = (if (z_i_8 == 0i32) { 0.0266 } else { 0.028 })
+        let z_cz: f32 = (if (z_i_8 == 0i32) { 0.0932 } else { 0.0905 })
+        mb_cyl(mut m, mut out, v(z_cx, (z_cy - 0.01), z_cz), v(z_cx, (z_cy + 0.01), z_cz), 0.0146, 0.0146, 12i32, true)
+        let z_zs: f32 = Geometry.sqrt(mad(z_R, z_R, (-((z_cx * z_cx))), fused))
+        mb_box(mut m, mut out, v(z_cx, z_cy, (0.5 * (z_zs + z_cz))), v(0.006, 0.0075, mad(0.5, (z_cz - z_zs), 0.006, fused)), 0i32)
+    }
+    m.st = z_cGrip
+    mb_cyl(mut m, mut out, v(0.059, 0.066, 0.076), v(0.067, 0.054, 0.074), 0.013, 0.0155, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.067, 0.054, 0.074), v(0.074, 0.04, 0.072), 0.0155, 0.018, 12i32, true)
+    mb_cyl(mut m, mut out, v(0.074, 0.04, 0.072), v(0.081, 0.024, 0.069), 0.018, 0.0195, 12i32, true)
+    m.st = z_cChrome
+    mb_cyl(mut m, mut out, v(0.0575, 0.0685, 0.0764), v(0.0615, 0.062, 0.0754), 0.0145, 0.0145, 12i32, false)
+    m.xf = z_X0
+    m.st = z_cSteel
+    mb_box(mut m, mut out, v(-0.096, 0.2, 0.0), v(0.004, 0.115, 0.055), 0i32)
+    mb_box(mut m, mut out, v(-0.081, 0.1, 0.0), v(0.011, 0.01, 0.032), 0i32)
+    mb_box(mut m, mut out, v(-0.081, 0.305, 0.0), v(0.011, 0.01, 0.032), 0i32)
+    mb_cyl(mut m, mut out, v(0.0, 0.091, 0.0), v(0.0, 0.109, 0.0), 0.0858, 0.0858, 24i32, false)
+    mb_cyl(mut m, mut out, v(0.0, 0.296, 0.0), v(0.0, 0.314, 0.0), 0.0858, 0.0858, 24i32, false)
+    for z_i_9 in 0i32..2i32 {
+        let z_by: f32 = (if (z_i_9 == 0i32) { 0.1 } else { 0.305 })
+        m.st = z_cSteel
+        mb_box(mut m, mut out, v(0.087, z_by, 0.016), v(0.004, 0.011, 0.011), 0i32)
+        m.st = z_cChrome
+        mb_cyl(mut m, mut out, v(0.09, z_by, 0.016), v(0.094, z_by, 0.016), 0.003, 0.0026, 8i32, true)
+    }
+    for z_i_10 in 0i32..4i32 {
+        let z_sy: f32 = (if (z_i_10 < 2i32) { 0.097 } else { 0.303 })
+        let z_sz: f32 = (if ((z_i_10 % 2i32) == 0i32) { -0.042 } else { 0.042 })
+        m.st = z_cChrome
+        mb_cyl(mut m, mut out, v(-0.093, z_sy, z_sz), v(-0.085, z_sy, z_sz), 0.0055, 0.0055, 8i32, true)
+        m.st = z_cInk
+        m.xf = compose(compose(z_X0, trans(v(-0.0847, z_sy, z_sz)), fused), gen_rot_x_dsExtinguisher(draw(mut rng, 0.0, 3.14159265358979f32, fused)), fused)
+        mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0006, 0.0048, 0.0009), 0i32)
+    }
+    m.xf = z_X0
+    for z_i_11 in 0i32..14i32 {
+        m.st = (if ((z_i_11 % 3i32) == 0i32) { z_cRust2 } else { z_cRust })
+        let z_y0: f32 = 0.0
+        let z_hh: f32 = 0.0
+        if (z_i_11 < 8i32) {
+            z_y0 = draw(mut rng, 0.026, 0.047, fused)
+            z_hh = draw(mut rng, 0.006, 0.01, fused)
+        } else {
+            z_y0 = draw(mut rng, 0.316, 0.33, fused)
+            z_hh = draw(mut rng, 0.004, 0.009, fused)
+        }
+        let z_a_3: f32 = (if ((z_i_11 % 2i32) == 0i32) { (if gridlock.rng_chance(mut rng, 0.5) { draw(mut rng, 0.85, 2.45, fused) } else { draw(mut rng, -2.45, -0.85, fused) }) } else { draw(mut rng, -0.6, 0.6, fused) })
+        let z_hw: f32 = draw(mut rng, 0.05, 0.16, fused)
+        f_dsExtinguisher_lq1(fused, mut m, mut out, (z_a_3 - z_hw), (z_a_3 + z_hw), z_y0, (z_y0 + z_hh), (z_R + 0.0015), false)
+    }
+    for z_i_12 in 0i32..5i32 {
+        m.st = (if ((z_i_12 % 2i32) == 0i32) { z_cRust } else { z_cRust2 })
+        let z_a_4: f32 = draw(mut rng, 0.0, 6.28318530717959f32, fused)
+        let z_hw_2: f32 = draw(mut rng, 0.07, 0.16, fused)
+        let z_y0_2: f32 = draw(mut rng, 0.001, 0.005, fused)
+        f_dsExtinguisher_lq1(fused, mut m, mut out, (z_a_4 - z_hw_2), (z_a_4 + z_hw_2), z_y0_2, (z_y0_2 + draw(mut rng, 0.004, 0.008, fused)), 0.0861, false)
+    }
+    let z_aL: f32 = -0.66
+    let z_aR: f32 = 0.66
+    let z_rB: f32 = (z_R + 0.0013)
+    let z_r1: f32 = (z_R + 0.0021)
+    let z_r2: f32 = (z_R + 0.0029)
+    m.st = z_cWhite
+    for z_i_13 in 0i32..8i32 {
+        f_dsExtinguisher_lq1(fused, mut m, mut out, (z_aL + (((z_aR - z_aL) * z_i_13.to_f32()) / 8.0)), (z_aL + (((z_aR - z_aL) * ((z_i_13 + 1i32)).to_f32()) / 8.0)), 0.136, 0.284, z_rB, true)
+    }
+    m.st = z_cRedInk
+    for z_i_14 in 0i32..8i32 {
+        f_dsExtinguisher_lq1(fused, mut m, mut out, (z_aL + (((z_aR - z_aL) * z_i_14.to_f32()) / 8.0)), (z_aL + (((z_aR - z_aL) * ((z_i_14 + 1i32)).to_f32()) / 8.0)), 0.258, 0.284, z_r1, false)
+    }
+    m.st = z_cWhite
+    f_dsExtinguisher_lq1(fused, mut m, mut out, -0.6, -0.16, 0.271, 0.279, z_r2, false)
+    f_dsExtinguisher_lq1(fused, mut m, mut out, -0.1, 0.2, 0.271, 0.279, z_r2, false)
+    f_dsExtinguisher_lq1(fused, mut m, mut out, -0.6, -0.02, 0.261, 0.266, z_r2, false)
+    f_dsExtinguisher_lq1(fused, mut m, mut out, 0.04, 0.22, 0.261, 0.266, z_r2, false)
+    f_dsExtinguisher_lq1(fused, mut m, mut out, 0.36, 0.54, 0.26, 0.27, z_r2, false)
+    f_dsExtinguisher_lq1(fused, mut m, mut out, 0.39, 0.51, 0.27, 0.279, z_r2, false)
+    f_dsExtinguisher_lq1(fused, mut m, mut out, 0.43, 0.48, 0.279, 0.2825, z_r2, false)
+    m.st = z_cYellow
+    for z_i_15 in 0i32..3i32 {
+        f_dsExtinguisher_lq1(fused, mut m, mut out, mad(z_i_15.to_f32(), 0.09, 0.33, fused), mad(((z_i_15 + 1i32)).to_f32(), 0.09, 0.33, fused), 0.166, 0.248, z_r1, false)
+    }
+    m.st = z_cInk
+    f_dsExtinguisher_lq1(fused, mut m, mut out, 0.37, 0.56, 0.18, 0.2, z_r2, false)
+    f_dsExtinguisher_lq1(fused, mut m, mut out, 0.4, 0.53, 0.2, 0.222, z_r2, false)
+    f_dsExtinguisher_lq1(fused, mut m, mut out, 0.43, 0.5, 0.222, 0.237, z_r2, false)
+    f_dsExtinguisher_lq1(fused, mut m, mut out, 0.45, 0.475, 0.237, 0.243, z_r2, false)
+    f_dsExtinguisher_lq1(fused, mut m, mut out, 0.36, 0.57, 0.171, 0.176, z_r2, false)
+    f_dsExtinguisher_lq1(fused, mut m, mut out, 0.288, 0.298, 0.16, 0.25, z_r2, false)
+    for z_i_16 in 0i32..8i32 {
+        let z_y0_3: f32 = mad(-0.0115, z_i_16.to_f32(), 0.2455, fused)
+        let z_y1: f32 = (z_y0_3 + 0.0048)
+        let z_e: f32 = draw(mut rng, -0.05, 0.2, fused)
+        f_dsExtinguisher_lq1(fused, mut m, mut out, -0.64, z_e, z_y0_3, z_y1, z_r2, false)
+        if gridlock.rng_chance(mut rng, 0.55) {
+            let z_g: f32 = (z_e + draw(mut rng, 0.03, 0.07, fused))
+            if (z_g < 0.235) {
+                f_dsExtinguisher_lq1(fused, mut m, mut out, z_g, 0.255, z_y0_3, z_y1, z_r2, false)
+            }
+        }
+    }
+    m.st = z_cGreen
+    for z_i_17 in 0i32..4i32 {
+        f_dsExtinguisher_lq1(fused, mut m, mut out, mad(z_i_17.to_f32(), 0.13, -0.62, fused), mad(((z_i_17 + 1i32)).to_f32(), 0.13, -0.62, fused), 0.14, 0.151, z_r1, false)
+    }
+    m.st = z_cWhite
+    f_dsExtinguisher_lq1(fused, mut m, mut out, -0.55, -0.36, 0.1435, 0.1475, z_r2, false)
+    f_dsExtinguisher_lq1(fused, mut m, mut out, -0.32, -0.16, 0.1435, 0.1475, z_r2, false)
+    m.st = z_cRedInk
+    f_dsExtinguisher_lq1(fused, mut m, mut out, 0.37, 0.57, 0.139, 0.157, z_r1, false)
+    m.st = z_cWhite
+    f_dsExtinguisher_lq1(fused, mut m, mut out, 0.455, 0.475, 0.146, 0.154, z_r2, false)
+    f_dsExtinguisher_lq1(fused, mut m, mut out, 0.457, 0.473, 0.1412, 0.1435, z_r2, false)
+    m.st = z_cBrass
+    f_dsExtinguisher_lq1(fused, mut m, mut out, -0.3, -0.04, 0.287, 0.2945, (z_R + 0.0016), false)
+    m.st = z_cInk
+    f_dsExtinguisher_lq1(fused, mut m, mut out, -0.27, -0.08, 0.2895, 0.292, (z_R + 0.0022), false)
+    m.st = z_cWhite
+    f_dsExtinguisher_lq1(fused, mut m, mut out, -0.34, -0.12, 0.318, 0.332, (z_R + 0.0015), false)
+    m.st = z_cGreen
+    f_dsExtinguisher_lq1(fused, mut m, mut out, -0.34, -0.12, 0.328, 0.332, (z_R + 0.0019), false)
+    m.st = z_cInk
+    f_dsExtinguisher_lq1(fused, mut m, mut out, -0.31, -0.15, 0.321, 0.324, (z_R + 0.0019), false)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsExtinguisher")
+pub fn grid_placed_dsExtinguisher(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsExtinguisher(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

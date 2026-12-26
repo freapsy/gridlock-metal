@@ -1,0 +1,106 @@
+namespace gridlock
+
+// Only candidates that pass the cheap world-space tests reach this list.
+// The slot is the index in Crafts::c, including gaps and police reserves.
+@derive(Copy) @repr(C) pub struct CraftCandidate {
+    centre: DynamicsVec, rotation: TrafficQuaternion
+    half: DynamicsVec, cy: f32, kind: i32, slot: i32
+}
+priv const HULL_HELI: i32 = 2
+priv const HULL_PLANE: i32 = 3
+priv const HULL_JET: i32 = 4
+
+priv fn hull_local(c: CraftCandidate, p: DynamicsVec) -> DynamicsVec {
+    let v = skate_rotate(query_inverse(c.rotation),dyn_sub(p,c.centre))
+    v.y += c.cy
+    v
+}
+
+@export("grid_craft_near")
+pub fn craft_near(rows: [CraftCandidate], foot: DynamicsVec) -> i32 needs { Math } {
+    let best = -1i32
+    let range = 2.9f32
+    let at = dyn_add(foot,part_point(0.0,0.4,0.0))
+    for i in 0u64..rows.len() {
+        let c = rows[i]
+        let p = hull_local(c,at)
+        let h = c.half
+        let lift = if c.kind < HULL_HELI { 0.7f32 } else { 1.0f32 }
+        let distance = contact_length(part_point(
+            maxf(0.0,dyn_abs(p.x)-h.x),
+            maxf(0.0,dyn_abs(p.y-c.cy)-h.y)*lift,
+            maxf(0.0,dyn_abs(p.z)-h.z)))
+        if distance < range {
+            range = distance
+            best = c.slot
+        }
+    }
+    best
+}
+
+// Unlike the car query, a hit exactly at the current upper bound replaces
+// the previous owner. A miss must therefore be distinct from that distance.
+priv fn hull_box(mut hit: CarQueryHit, slot: i32, p: DynamicsVec, d: DynamicsVec,
+                 centre: DynamicsVec, half: DynamicsVec) {
+    let start = [p.x-centre.x,p.y-centre.y,p.z-centre.z]
+    let velocity = [d.x,d.y,d.z]
+    let size = [half.x,half.y,half.z]
+    let enter = 0.0f32
+    let leave = hit.value
+    for axis in 0u64..3u64 {
+        if dyn_abs(velocity[axis]) < 0.000001 {
+            if dyn_abs(start[axis]) > size[axis] { return }
+            continue
+        }
+        let a = (-size[axis]-start[axis])/velocity[axis]
+        let b = (size[axis]-start[axis])/velocity[axis]
+        enter = maxf(enter,minf(a,b))
+        leave = minf(leave,maxf(a,b))
+        if enter > leave { return }
+    }
+    hit.value = enter
+    hit.id = slot
+}
+
+@export("grid_craft_ray")
+pub fn craft_ray(rows: [CraftCandidate], origin: DynamicsVec, direction: DynamicsVec,
+                 limit: f32) -> CarQueryHit {
+    let hit = CarQueryHit { value:limit, id:-1 }
+    for i in 0u64..rows.len() {
+        let c = rows[i]
+        let p = hull_local(c,origin)
+        let d = skate_rotate(query_inverse(c.rotation),direction)
+        let y = if c.kind < HULL_HELI { c.half.y } else { c.cy }
+        hull_box(mut hit,c.slot,p,d,part_point(0.0,y,0.0),c.half)
+        if c.kind == HULL_HELI {
+            hull_box(mut hit,c.slot,p,d,part_point(-4.6,2.0,0.0),part_point(2.4,0.35,0.25))
+        }
+        if c.kind == HULL_JET {
+            hull_box(mut hit,c.slot,p,d,part_point(-1.8,1.95,0.0),part_point(1.6,0.12,5.2))
+        }
+        if c.kind == HULL_PLANE {
+            hull_box(mut hit,c.slot,p,d,part_point(-3.8,1.5,0.0),part_point(1.8,0.4,0.3))
+            hull_box(mut hit,c.slot,p,d,part_point(-0.25,2.3,0.0),part_point(0.8,0.12,5.5))
+        }
+    }
+    hit
+}
+
+test "craft boarding keeps the first tie and a ray takes the last even at its limit" {
+    provide { Math } {
+        let a = CraftCandidate {
+            centre:part_point(0.0,0.0,0.0),rotation:TrafficQuaternion{x:0.0,y:0.0,z:0.0,w:1.0},
+            half:part_point(3.5,0.65,1.2),cy:0.6,kind:1,slot:2
+        }
+        let b = a
+        b.slot = 9
+        let rows = [a,b]
+        assert craft_near(rows,part_point(0.0,0.0,0.0)) == 2
+        let o = part_point(-8.5,0.0,0.0)
+        let d = part_point(1.0,0.0,0.0)
+        let stop = craft_ray(rows,o,d,5.0)
+        assert stop.id == 9 && stop.value == 5.0
+        let miss = craft_ray(rows,o,d,4.99)
+        assert miss.id == -1 && miss.value == 4.99
+    }
+}

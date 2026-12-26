@@ -1,0 +1,447 @@
+namespace gridlock
+
+// The board simulation always advances one 120 Hz step per call.
+priv const BOARD_DT: f32 = 0.008333333767950535
+priv fn board_abs(a: f32) -> f32 { if a < 0.0 { -a } else { a } }
+priv fn board_damp(a: f32, b: f32, rate: f32) -> f32 needs { Math } {
+    (a - b).fma(Math.exp(-rate * BOARD_DT), b)
+}
+
+@repr(C) pub struct BoardRoll {
+    speed: f32
+    yaw: f32
+    push: f32
+    brake: f32
+    crouch: f32
+    flip_buffer: f32
+    charging: bool
+    manual_dead: bool
+    wants_push: bool = false
+    push_sound: bool = false
+    pop: f32 = -1.0
+    flip: i32 = -1
+    manual_action: i32 = 0
+}
+@repr(C) pub struct BoardGroundKeys {
+    up: bool
+    down: bool
+    ollie: bool
+    manual: bool
+    hit_flip: i32
+    queued_flip: i32
+    pop_buffer: f32
+    steer: f32
+    normal_y: f32
+    wet: f32
+    street: f32
+    wet_gear: f32
+    push_gear: f32
+    held: bool
+    balancing: bool
+}
+@export("grid_board_roll")
+pub fn board_roll(mut s: BoardRoll, k: BoardGroundKeys) {
+    let dt = BOARD_DT
+    let brake = k.down && !k.balancing
+    let rate = (-1.35f32).fma(clamp(s.speed / 9.0, 0.0, 1.0), 3.0) *
+        (if k.balancing { 0.6 } else if brake { 1.35 } else { 1.0 })
+    if !k.held { s.yaw = (k.steer * rate).fma(dt, s.yaw) }
+    s.wants_push = k.up && !s.charging && !k.balancing && !k.held
+    s.push_sound = false
+    let rain = clamp(k.street, 0.0, 1.0)
+    if s.wants_push && s.speed < 8.6 && k.normal_y > 0.8 {
+        if s.push < 0.0 || s.push > 0.78 { s.push = if s.push < 0.0 { 0.10 } else { 0.0 } }
+        let power = if s.push > 0.18 && s.push < 0.48 { 14.6f32 } else { 1.6f32 }
+        s.push_sound = s.push >= 0.18 && s.push - dt < 0.18
+        let impulse = power * (1.0 - s.speed / 8.6) * dt * (-0.12f32 * rain).fma(k.wet_gear, 1.0)
+        s.speed = impulse.fma(k.push_gear, s.speed)
+    }
+    if s.push >= 0.0 {
+        s.push += dt
+        if s.push > 0.78 && !s.wants_push { s.push = -1.0 }
+    }
+    let drag = (0.0055f32 * s.speed).fma(s.speed, 0.16)
+    if k.balancing { drag += 0.25 }
+    if k.wet > 0.5 { drag += 0.6 }
+    drag = (0.25f32 * rain).fma(k.wet_gear, drag)
+    if brake {
+        drag = (-0.35f32 * rain).fma(k.wet_gear, 1.0).fma(8.5, drag)
+        s.brake = 0.1
+        s.push = -1.0
+    }
+    s.brake -= dt
+    if !k.held {
+        let signed = if s.speed < 0.0 { drag } else { -drag }
+        s.speed = if board_abs(s.speed) > drag * dt { signed.fma(dt, s.speed) } else { 0.0 }
+    }
+    if k.ollie {
+        s.charging = true
+        s.crouch = minf(1.0, s.crouch + dt / 0.38)
+        s.push = -1.0
+    }
+    s.flip_buffer -= dt
+    s.flip = if k.hit_flip >= 0 { k.hit_flip } else if s.flip_buffer > 0.0 { k.queued_flip } else { -1 }
+    s.pop = if s.flip >= 0 { maxf(s.crouch, 0.62) } else if s.charging && !k.ollie { s.crouch }
+        else if k.pop_buffer > 0.0 { 0.4 } else { -1.0 }
+    s.manual_action = 0
+    if s.pop >= 0.0 { return }
+    if !k.manual { s.manual_dead = false }
+    if k.manual && !s.manual_dead && !k.held && s.speed > 1.2 {
+        if !k.balancing { s.manual_action = if k.up && !k.down { 2 } else { 1 } }
+    } else if k.balancing { s.manual_action = -1 }
+}
+
+@repr(C) pub struct BoardBalance {
+    value: f32
+    velocity: f32
+    time: f32
+    tired: f32
+    base: f32
+    timer: f32
+    lock_up: bool
+    lock_down: bool
+}
+priv fn board_wobble(b: f32, t: f32, phase: f32) -> f32 needs { Math } {
+    let k = maxf(0.0, t - 1.2)
+    let noise = Math.sin(t.fma(2.7, phase)).fma(0.55, Math.sin(t.fma(5.9, phase * 2.0)) * 0.35)
+    b.fma(k.fma(0.34, 0.45), noise * k.fma(0.17, 0.16))
+}
+@export("grid_board_balance")
+pub fn board_balance(mut s: BoardBalance, rail: i32, slide: bool, steer: f32, grip: f32,
+                     up: bool, down: bool, nose: bool, scoring: bool) -> bool needs { Math } {
+    s.time += BOARD_DT
+    s.tired += BOARD_DT
+    let phase = if rail >= 0 { rail.to_f32() } else if nose { 3.7 } else { 3.1 }
+    let drift = board_wobble(s.value, s.time, phase)
+    let speed = 0.0f32
+    if rail < 0 {
+        s.lock_up = s.lock_up && up
+        s.lock_down = s.lock_down && down
+        let north = if up && !s.lock_up { 1.0f32 } else { 0.0f32 }
+        let south = if down && !s.lock_down { 1.0f32 } else { 0.0f32 }
+        speed = (north - south) * 2.1
+        drift = drift * (if nose { 1.16 } else { 1.0 }) * grip
+    }
+    s.velocity = board_damp(s.velocity, drift, 6.0)
+    let velocity = if rail >= 0 { steer.fma(2.4, s.velocity) } else { s.velocity + speed }
+    s.value = velocity.fma(BOARD_DT, s.value)
+    if scoring {
+        let reward = if rail >= 0 { if slide { 190.0f32 } else { 150.0f32 } } else if nose { 130.0f32 } else { 110.0f32 }
+        let weight = minf(1.0, 5.0 / maxf(s.tired, 5.0))
+        s.base = (reward * weight).fma(BOARD_DT, s.base)
+        s.timer = 1.0
+    }
+    board_abs(s.value) > 1.0
+}
+
+@repr(C) pub struct BoardSpin { degrees: i32, front: bool, points: f32 }
+@export("grid_board_spin")
+pub fn board_spin(spin: f32, stance: i32) -> BoardSpin {
+    let steps = ((board_abs(spin) * 180.0 / PI + 60.0) / 180.0).to_i32()
+    let pts = match steps { 0 => 0.0f32, 1 => 100.0f32, 2 => 350.0f32, 3 => 800.0f32,
+                            4 => 1400.0f32, 5 => 2200.0f32, _ => 3200.0f32 }
+    BoardSpin { degrees: steps * 180, front: (spin < 0.0) == (stance > 0), points: pts }
+}
+
+test "board spin rounds from 120 degrees and caps rewards" {
+    assert board_spin(2.0, 1).degrees == 0
+    assert board_spin(-2.1, 1).front
+    assert board_spin(-2.1, 1).degrees == 180
+    assert board_spin(8.0 * PI, -1).points == 3200.0
+}
+
+@repr(C) pub struct BoardAir {
+    yaw: f32
+    spin: f32
+    spin_v: f32
+    aim: f32
+    steer: f32
+    rate: f32
+    speed: f32
+    remaining: f32
+    elapsed: f32
+    align: bool
+    charging: bool
+    flip: i32
+    buffered: i32
+    turns: i32
+    flip_time: f32
+    duration: f32
+    buffer_time: f32
+    pop_time: f32
+    grab: i32
+    held: f32
+    scored: bool
+    catch_time: f32
+    sound: i32 = 0
+    complete: bool = false
+    award: i32 = 0
+    points: f32 = 0.0
+    extra: f32 = 0.0
+}
+@repr(C) pub struct BoardFlipKey { duration: f32, pressed: bool }
+
+// Airborne input is evaluated in table order. A held grab owns this frame.
+@export("grid_board_air")
+pub fn board_air(mut s: BoardAir, flips: [BoardFlipKey], ollie: bool, indy: bool, method: bool, lean: i32)
+    needs { Math } {
+    let dt = BOARD_DT
+    s.spin_v = board_damp(s.spin_v, s.steer * 7.6 * s.rate, 11.0)
+    s.yaw = s.spin_v.fma(dt, s.yaw)
+    s.spin = s.spin_v.fma(dt, s.spin)
+    if board_abs(s.steer) >= 0.3 {
+        s.align = false
+    } else if (s.align || s.remaining < 0.45) && s.speed > 0.8 {
+        let d = wrap_angle(s.aim - s.yaw)
+        if board_abs(d) > PI * (if s.align { 0.55 } else { 0.5 }) { d = wrap_angle(d + PI) }
+        d *= 1.0 - Math.exp(-6.5 * dt)
+        s.yaw += d
+        if !s.align { s.spin += d }
+    }
+    s.buffer_time -= dt
+    s.pop_time -= dt
+    if ollie { s.charging = true } else if s.charging {
+        s.charging = false
+        s.pop_time = 0.16
+    }
+    s.sound = 0
+    if s.grab == 0 {
+        for j in 0u64..flips.len() {
+            if !flips[j].pressed { continue }
+            let duration = flips[j].duration
+            if s.flip < 0 {
+                if s.remaining < duration * 0.4 {
+                    s.buffered = j.to_i32()
+                    s.buffer_time = 0.3
+                } else {
+                    s.flip = j.to_i32()
+                    s.flip_time = 0.0
+                    s.duration = duration
+                    s.turns = 1
+                    s.sound = 1
+                }
+            } else {
+                let extension = duration * 0.62
+                if s.flip == j.to_i32() && s.turns < 3 && s.flip_time < s.duration * 0.75 &&
+                    s.duration + extension - s.flip_time < s.remaining * 1.3 {
+                    s.turns += 1
+                    s.duration += extension
+                    s.sound = 2
+                }
+            }
+        }
+    }
+    s.complete = false
+    if s.flip >= 0 {
+        let acceleration = clamp((s.duration-s.flip_time) / maxf(s.remaining-0.03,0.05),1.0,1.35)
+        s.flip_time = acceleration.fma(dt,s.flip_time)
+        if s.flip_time >= s.duration {
+            s.complete = true
+            s.catch_time = 0.0
+        }
+    }
+    s.catch_time += dt
+    let choice = if indy { if lean > 0 { 3i32 } else if lean < 0 { 4i32 } else { 1i32 } }
+        else if method { if lean > 0 { 5i32 } else if lean < 0 { 6i32 } else { 2i32 } } else { 0i32 }
+    s.award = 0
+    s.points = 0.0
+    s.extra = 0.0
+    if choice != 0 && (s.flip < 0 || s.complete) && s.elapsed > 0.06 && (s.remaining > 0.16 || s.grab != 0) {
+        if s.grab == 0 { s.held = 0.0 }
+        s.grab = choice
+        s.held += dt
+        if !s.scored && s.held > 0.12 {
+            s.scored = true
+            s.award = choice
+            s.points = match choice { 1 => 120.0, 2 => 160.0, 3 => 150.0, 4 => 150.0, _ => 200.0 }
+        }
+        if s.scored { s.extra = 260.0 * dt }
+        if s.remaining < 0.10 { s.grab = 0 }
+    } else { s.grab = 0 }
+}
+
+@repr(C) pub struct BoardCatch { reverse: bool, points: f32 }
+@export("grid_board_catch")
+pub fn board_catch(shove: f32, turns: i32, points: i32, reversed: bool) -> BoardCatch needs { Math } {
+    let change = Math.modulo(board_abs(shove) * turns.to_f32() * 2.0, 2.0) > 0.5
+    let factor = if turns == 1 { 1.0f32 } else if turns == 2 { 2.4f32 } else { 4.2f32 }
+    BoardCatch { reverse: change != reversed, points: points.to_f32() * factor }
+}
+
+@repr(C) pub struct BoardRailEntry { kind: i32, yaw: f32, points: f32, fresh: bool }
+@export("grid_board_rail_entry")
+pub fn board_rail_entry(angle: f32, lean: i32, repeated: bool, multiplier: i32) -> BoardRailEntry {
+    let slide = board_abs(angle) > 0.72
+    let kind = (if slide { 3i32 } else { 0i32 }) + (if lean < 0 { 1i32 } else if lean > 0 { 2i32 } else { 0i32 })
+    let points = match kind { 0 => 100.0f32, 1 => 150.0f32, 2 => 150.0f32, 3 => 160.0f32, 4 => 220.0f32, _ => 180.0f32 }
+    BoardRailEntry { kind, yaw: if !slide { 0.0 } else if angle < 0.0 { -PI * 0.5 } else { PI * 0.5 },
+        points: if repeated { points * 0.5 } else { points }, fresh: !repeated || multiplier == 0 }
+}
+
+@repr(C) pub struct BoardRail { position: f32, speed: f32 }
+@export("grid_board_rail")
+pub fn board_rail(position: f32, speed: f32, slope: f32, direction: f32, metal: bool,
+                  street: f32, wheels: f32) -> BoardRail {
+    let friction = (if metal { 0.45f32 } else { 1.0f32 }) * BOARD_DT *
+        (-0.3f32).fma(clamp(street, 0.0, 1.0), 1.0) / wheels
+    let next = speed + (-11.2f32 * slope).fma(BOARD_DT, -friction)
+    BoardRail { position: (next * direction).fma(BOARD_DT, position), speed: next }
+}
+
+@repr(C) pub struct BoardLanding {
+    base: f32
+    timer: f32
+    bare: i32
+    badge: i32
+    speed: f32
+    amount: f32
+    shake: f32
+}
+@export("grid_board_landing")
+pub fn board_landing(base: f32, timer: f32, bare: i32, combo: bool, before: f32,
+                     turn: i32, off: f32, speed: f32, impact: f32, shake: f32) -> BoardLanding {
+    let sketchy = off > 0.60
+    let amount = clamp(impact / 7.0, 0.0, 1.0)
+    let r = BoardLanding { base, timer, bare, badge: 0, speed: speed * (if sketchy { 0.72 } else { 0.985 }),
+                           amount, shake: maxf(shake, amount * 0.12) }
+    if combo {
+        r.timer = maxf(0.35, (-0.18f32).fma(bare.to_f32(), 1.0))
+        r.bare += 1
+        if sketchy {
+            r.base *= 0.8
+            r.badge = -1
+        } else if off < 0.16 && (turn >= 360 || base - before >= 400.0) {
+            r.base += 50.0
+            r.badge = 1
+        }
+    }
+    r
+}
+
+test "board grind selection and repeated rail discounts" {
+    let entry = board_rail_entry(-0.72, 1, false, 1)
+    assert entry.kind == 2 && entry.points == 150.0
+    let slide = board_rail_entry(-0.73, -1, true, 1)
+    assert slide.kind == 4 && slide.yaw < 0.0 && slide.points == 110.0 && !slide.fresh
+}
+test "board landing uses strict angle boundaries and limits the combo window" {
+    let clean = board_landing(500.0,0.0,4,true,100.0,0,0.159,5.0,8.0,0.0)
+    assert clean.base == 550.0 && clean.amount == 1.0 && clean.timer == 0.35
+    let plain = board_landing(500.0,0.0,1,true,100.0,360,0.60,5.0,8.0,0.0)
+    assert plain.badge == 0
+}
+
+@derive(Copy) @repr(C) pub struct BoardPoint { x: f32, y: f32, z: f32 }
+@repr(C) pub struct BoardGap { a0: BoardPoint, a1: BoardPoint, b0: BoardPoint, b1: BoardPoint }
+@repr(C) pub struct BoardFlight {
+    start: BoardPoint
+    finish: BoardPoint
+    normal_y: f32
+    above_lip: f32
+    elapsed: f32
+    tricks: i32
+    vehicle: i32
+    hops: i32
+    vert: bool
+    popped: bool
+}
+@repr(C) pub struct BoardBonuses {
+    named: u32 = 0
+    drop: i32 = 0
+    distance: i32 = 0
+    vehicle: i32 = 0
+    simple: i32 = 0
+    points: i32 = 0
+}
+priv fn board_inside(p: BoardPoint, a: BoardPoint, b: BoardPoint) -> bool {
+    p.x >= a.x && p.x <= b.x && p.y >= a.y && p.y <= b.y && p.z >= a.z && p.z <= b.z
+}
+
+// All matching named gaps are scored in map order, not just the first.
+@export("grid_board_gaps")
+pub fn board_gaps(s: BoardFlight, gaps: [BoardGap]) -> BoardBonuses needs { Math } {
+    let b = BoardBonuses {}
+    for i in 0u64..gaps.len() {
+        if i >= 32 { break }
+        if board_inside(s.start, gaps[i].a0, gaps[i].a1) && board_inside(s.finish, gaps[i].b0, gaps[i].b1) {
+            b.named |= 1u32 << i.to_u32()
+        }
+    }
+    if b.named == 0 && !s.vert && s.hops == 0 && s.normal_y > 0.9 {
+        let drop = s.start.y - s.finish.y
+        let dx = s.finish.x - s.start.x
+        let dz = s.finish.z - s.start.z
+        let distance = Math.sqrt(dx * dx + dz * dz)
+        if drop > 1.8 { b.drop = if drop > 3.4 { 600 } else { 250 } }
+        if s.popped && distance > 9.0 { b.distance = if distance > 13.0 { 500 } else { 200 } }
+    }
+    if s.vehicle >= 0 && s.hops == 0 {
+        b.vehicle = if s.vehicle == 9 || s.vehicle == 10 { 1000 }
+            else if s.vehicle == 6 || s.vehicle == 8 { 500 } else { 300 }
+    }
+    if s.tricks == 0 && b.named == 0 && b.drop == 0 && b.distance == 0 && b.vehicle == 0 {
+        if s.vert && s.above_lip > 0.9 { b.simple = 1
+            b.points = 120 }
+        else if s.vert && s.above_lip > 0.25 { b.simple = 2
+            b.points = 50 }
+        else if s.popped && s.elapsed > 0.3 {
+            b.simple = if s.elapsed > 1.25 { 3 } else { 4 }
+            b.points = if s.elapsed > 1.25 { 120 } else { 25 }
+        }
+    }
+    b
+}
+
+@repr(C) pub struct BoardTick {
+    steer: f32
+    landed: f32
+    banner: f32
+    banked: f32
+    visual: f32
+    shake: f32
+    fade: f32
+    pitch: f32
+    reset: f32
+    bail: f32
+    tumble: f32 = 0.0
+    sidewalk: bool = false
+    recording: bool = false
+    respawn: bool = false
+}
+@export("grid_board_tick")
+pub fn board_tick(mut s: BoardTick, right: bool, left: bool, reset: bool, fallen: bool, pressed: bool) needs { Math } {
+    let dt = BOARD_DT
+    let want = if right == left { 0.0f32 } else if right { 1.0f32 } else { -1.0f32 }
+    s.steer = board_damp(s.steer,want,13.0)
+    s.landed += dt
+    s.banner += dt
+    s.banked += dt
+    s.visual = board_damp(s.visual,0.0,16.0)
+    s.shake = board_damp(s.shake,0.0,5.0)
+    s.fade = minf(1.0, s.fade + dt * 3.2)
+    s.pitch = board_damp(s.pitch,0.0,7.5)
+    s.reset += dt
+    s.sidewalk = reset && s.reset < 2.5
+    s.recording = false
+    s.respawn = false
+    s.tumble = s.bail
+    if !reset && fallen {
+        s.bail += dt
+        s.tumble = s.bail
+        s.recording = s.bail < 1.3
+        if s.bail > 0.9 && s.bail < 1.9 && pressed { s.bail = 1.9 }
+        if s.bail > 1.9 { s.fade = maxf(0.0, s.fade - dt * 8.0) }
+        s.respawn = s.bail > 2.2
+    }
+}
+
+test "board early recovery preserves the original ragdoll clock and reset takes precedence" {
+    let s = BoardTick { steer: 0.0, landed: 0.0, banner: 0.0, banked: 0.0, visual: 0.0, shake: 0.0,
+                        fade: 1.0, pitch: 0.0, reset: 2.48, bail: 1.0 }
+    provide { Math } {
+        board_tick(mut s,false,false,true,true,true)
+        assert s.sidewalk && s.bail == 1.0
+        board_tick(mut s,false,false,false,true,true)
+        assert s.bail == 1.9 && s.tumble < 1.1 && s.recording && !s.respawn
+    }
+}

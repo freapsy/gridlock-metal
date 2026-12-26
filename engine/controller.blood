@@ -1,0 +1,340 @@
+namespace gridlock
+
+// Input policy is independent of GameController.framework. The host samples the
+// physical device and hands us only compact values from the current scene.
+priv const TITLE: i32 = 0
+priv const PLAY: i32 = 1
+priv const REPLAY: i32 = 2
+priv const PAUSE: i32 = 3
+
+@repr(C) pub struct Axes {
+    lx: f32, ly: f32, rx: f32, ry: f32, left: f32, right: f32
+}
+@repr(C) pub struct Context {
+    mode: i32
+    travel: i32
+    weapon: i32
+    gear: i32
+    speed: f32
+    slip: f32
+    shake: f32
+    connected: bool
+    chart: bool
+    photo: bool
+    phone: bool
+    shop: bool
+    airborne: bool
+    aircraft: bool
+    vehicle: bool
+    flipped: bool
+    wheel: bool
+    haptics: bool
+}
+@repr(C) pub struct PadMemory {
+    mode: i32
+    low: bool
+    run: bool
+    repeat_time: f32
+    shake: f32
+    buzz: f32
+    last_gear: i32
+}
+@repr(C) pub struct Intent {
+    used: bool = false
+    wheel: bool = false
+    look: bool = false
+    shift: bool = false
+    ax: f32 = 0.0
+    ay: f32 = 0.0
+    gas: f32 = 0.0
+    brake: f32 = 0.0
+    mx: f32 = 0.0
+    my: f32 = 0.0
+    shake: f32 = 0.0
+    slip: f32 = 0.0
+    rx: f32 = 0.0
+    ry: f32 = 0.0
+}
+priv fn magnitude32(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+priv fn response(x: f32, y: f32, power: f32) -> f32 needs { Math } {
+    // Apple Clang arm64 contracts x*x + y*y in PadPlay::stick and ::look.
+    // Round y*y first, then round the fused multiply-add just once.
+    let len = Math.sqrt(x.fma(x, y * y))
+    if len < 0.16 { return 0.0 }
+    Math.pow(clamp((len - 0.16) / 0.80, 0.0, 1.0), power) / len
+}
+priv fn analog(t: f32) -> f32 { clamp((t - 0.06) / 0.90, 0.0, 1.0) }
+priv fn filter(raw: Axes) -> Axes needs { Math } {
+    let move_gain = response(raw.lx, raw.ly, 1.0)
+    let aim_gain = response(raw.rx, raw.ry, 1.7)
+    Axes { lx: raw.lx * move_gain, ly: raw.ly * move_gain,
+           rx: raw.rx * aim_gain, ry: raw.ry * aim_gain,
+           left: analog(raw.left), right: analog(raw.right) }
+}
+priv fn axis(positive: bool, negative: bool) -> i32 {
+    if positive == negative { 0 } else if positive { 1 } else { -1 }
+}
+priv fn navigation(mut state: PadMemory, mut k: [bool], b: [bool], p: Axes,
+                   store: bool, chart: bool, dt: f32) needs { Math } {
+    let dx = if store { 0i32 } else { axis(p.lx > 0.5 || b[PB_RIGHT], p.lx < -0.5 || b[PB_LEFT]) }
+    let dy = axis(p.ly < -0.5 || b[PB_DOWN], p.ly > 0.5 || b[PB_UP])
+    let delay = if store { 0.38f32 } else { 0.42f32 }
+    let interval = if store { 0.14f32 } else { 0.12f32 }
+    state.repeat_time = if dx != 0 || dy != 0 { state.repeat_time + dt } else { 0.0 }
+    let elapsed = state.repeat_time
+    let beat = chart || elapsed == dt || (elapsed > delay && Math.modulo(elapsed, interval) < dt)
+    k[K_RIGHT] = dx > 0 && beat
+    k[K_LEFT] = dx < 0 && beat
+    k[K_DOWN] = dy > 0 && beat
+    k[K_UP] = dy < 0 && beat
+    k[K_OK] = b[PB_A]
+    if store {
+        k[K_ACT] = b[PB_RIGHT]
+        k[K_X] = b[PB_B] || b[PB_Y]
+        k[K_PAUSE] = b[PB_MENU]
+    } else {
+        k[K_PAUSE] = b[PB_B] || b[PB_MENU] || (chart && b[PB_VIEW])
+        k[K_RESET] = b[PB_X]
+        k[K_ACT] = chart && p.right > 0.3
+        k[K_Q] = chart && p.left > 0.3
+    }
+}
+priv fn directions(mut k: [bool], p: Axes, threshold: f32) {
+    k[K_RIGHT] = p.lx > threshold
+    k[K_LEFT] = p.lx < -threshold
+    k[K_UP] = p.ly > threshold
+    k[K_DOWN] = p.ly < -threshold
+}
+priv fn photo_keys(mut out: Intent, mut k: [bool], p: Axes, b: [bool], dt: f32) {
+    directions(mut k, p, 0.35)
+    k[K_ACT] = p.right > 0.25
+    k[K_Q] = p.left > 0.25
+    k[K_CAM] = b[PB_X]
+    k[K_OLLIE] = b[PB_A]
+    k[K_RESET] = b[PB_Y]
+    k[K_HELP] = b[PB_VIEW]
+    k[K_PAUSE] = b[PB_B] || b[PB_MENU]
+    out.mx = p.rx * dt * 520.0
+    out.my = -p.ry * dt * 420.0
+}
+priv fn phone_keys(mut out: Intent, mut k: [bool], p: Axes, b: [bool], dt: f32) {
+    let x = if magnitude32(p.rx) > magnitude32(p.lx) { p.rx } else { p.lx }
+    let y = if magnitude32(p.ry) > magnitude32(p.ly) { p.ry } else { p.ly }
+    out.mx = x * dt * 460.0
+    out.my = -y * dt * 460.0
+    k[K_FIRE] = b[PB_A] || p.right > 0.35
+    k[K_AIM] = b[PB_B] || p.left > 0.35
+    k[K_PHONE] = b[PB_UP] || b[PB_Y]
+    k[K_PAUSE] = b[PB_MENU]
+}
+priv fn walking(mut state: PadMemory, mut out: Intent, mut k: [bool], scene: Context,
+                p: Axes, b: [bool], hit: [bool], owned: [bool]) {
+    let swim = scene.travel == PM_SWIM
+    k[K_THROW] = b[PB_LEFT] && p.left > 0.30
+    k[K_5] = b[PB_LEFT] && !k[K_THROW]
+    k[K_T] = k[K_5]
+    k[K_HELP] = b[PB_LB]
+    out.wheel = scene.wheel && p.rx * p.rx + p.ry * p.ry > 0.2
+    k[K_FIRE] = p.right > 0.35
+    k[K_AIM] = p.left > 0.30
+    k[K_RESET] = b[PB_X]
+    k[K_HEEL] = b[PB_R3]
+    if hit[PB_B] { state.low = !state.low }
+    if hit[PB_A] || hit[PB_L3] { state.low = false }
+    k[K_X] = if swim { b[PB_B] } else { state.low }
+    if hit[PB_L3] { state.run = true }
+    if p.lx * p.lx + p.ly * p.ly < 0.2 || p.left > 0.3 { state.run = false }
+    k[K_MANUAL] = state.run || (swim && b[PB_L3])
+    if hit[PB_RB] {
+        for i in 1i32..8i32 {
+            let w = ((scene.weapon + i) % 8).to_u64()
+            if owned[w] { k[K_1 + w] = true; break }
+        }
+    }
+}
+priv fn flying(mut out: Intent, mut k: [bool], p: Axes, b: [bool], air: bool) {
+    out.gas = p.right
+    out.brake = p.left
+    k[K_ACT] = air && b[PB_RB]
+    k[K_Q] = air && b[PB_LB]
+    k[K_AIM] = !air && b[PB_LB]
+    k[K_FIRE] = k[K_AIM] && b[PB_RB]
+    k[K_RESET] = b[PB_X]
+    k[K_V] = b[PB_R3]
+    k[K_5] = b[PB_LEFT]
+    k[K_OLLIE] = false
+}
+priv fn tricks(mut k: [bool], p: Axes, b: [bool], up: bool) {
+    k[K_KICK] = b[PB_X]
+    k[K_HEEL] = b[PB_B]
+    k[K_SHOVE] = up && b[PB_Y]
+    k[K_ENTER] = !up && b[PB_Y]
+    k[K_TRE] = up && b[PB_RB]
+    k[K_HARD] = up && b[PB_LB]
+    k[K_IMP] = up && b[PB_R3]
+    k[K_INDY] = p.left > 0.4
+    k[K_METHOD] = k[K_METHOD] || (up && p.right > 0.4)
+}
+priv fn riding(mut out: Intent, mut k: [bool], scene: Context, p: Axes, b: [bool], hit: [bool], owned: [bool]) {
+    let car = scene.travel == PM_CAR
+    let up = scene.airborne
+    if scene.travel == PM_BOARD {
+        tricks(mut k, p, b, up)
+        k[K_T] = b[PB_LEFT]
+        k[K_5] = b[PB_LEFT]
+        k[K_MANUAL] = !up && p.right > 0.4
+        k[K_ACT] = k[K_ACT] || (!up && b[PB_RB])
+        k[K_RESET] = b[PB_L3]
+        return
+    }
+    if up {
+        tricks(mut k, p, b, true)
+    } else {
+        out.gas = p.right
+        out.brake = p.left
+        k[K_UP] = p.right > 0.05
+        k[K_DOWN] = p.left > 0.05
+        k[K_V] = if car { b[PB_R3] && !b[PB_L3] } else { b[PB_LB] }
+        k[K_AIM] = car && b[PB_LB]
+        k[K_FIRE] = k[K_AIM] && b[PB_RB]
+        if car && !k[K_AIM] && b[PB_RB] { k[K_OLLIE] = true }
+        k[K_THROW] = k[K_AIM] && b[PB_LEFT]
+        k[K_MUSIC] = b[PB_LEFT] && !k[K_AIM]
+        if car && !k[K_AIM] && !scene.flipped {
+            if hit[PB_X] {
+                let key = if scene.weapon == PISTOL && owned[SMG.to_u64()] { K_4 } else { K_3 }
+                k[key] = true
+            }
+        } else { k[K_RESET] = b[PB_X] }
+        if car && b[PB_L3] && b[PB_R3] && (hit[PB_L3] || hit[PB_R3]) {
+            k[K_MANUAL] = true
+            k[K_CAM] = true
+        }
+    }
+    k[K_HORN] = b[PB_L3] && !(car && b[PB_R3])
+    if !car && !up { k[K_MANUAL] = b[PB_B] }
+}
+priv fn driving_feedback(mut s: PadMemory, mut out: Intent, c: Context, dt: f32) {
+    if c.shake > s.shake + 0.06 && c.haptics { out.shake = minf(1.0, c.shake * 1.6) }
+    s.shake = c.shake
+    s.buzz = maxf(0.0, s.buzz - dt)
+    if c.haptics && c.mode == PLAY && (c.travel == PM_CAR || c.travel == PM_BIKE) && c.vehicle {
+        if c.slip > 0.34 && s.buzz <= 0.0 {
+            out.slip = c.slip
+            s.buzz = 0.085
+        }
+        out.shift = c.gear > s.last_gear && s.last_gear > 0 && c.speed > 8.0
+        s.last_gear = c.gear
+    } else { s.last_gear = 0 }
+}
+
+// The only state retained between calls is explicit. No callbacks into game
+// objects execute while Blood has mutable access to the key or button arrays.
+@export("grid_controller")
+pub fn controller(mut state: PadMemory, scene: Context, raw: Axes, dt: f32, owned: [bool],
+                  mut b: [bool], mut was: [bool], mut spent: [bool], mut k: [bool]) -> Intent needs { Math } {
+    let out = Intent {}
+    for i in 0u64..K_COUNT { k[i] = false }
+    if !scene.connected {
+        for i in 0u64..PB_N { was[i] = false }
+        return out
+    }
+    let p = filter(raw)
+    out.rx = p.rx
+    out.ry = p.ry
+    out.used = p.lx != 0.0 || p.ly != 0.0 || p.rx != 0.0 || p.ry != 0.0 || p.left > 0.0 || p.right > 0.0
+    let hit = [false; 14]
+    for i in 0u64..PB_N {
+        spent[i] = b[i] && (spent[i] || (state.mode != scene.mode && was[i]))
+        b[i] = b[i] && !spent[i]
+        hit[i] = b[i] && !was[i]
+        was[i] = b[i] || spent[i]
+        out.used = out.used || b[i]
+    }
+    state.mode = scene.mode
+    if scene.mode == TITLE || scene.mode == PAUSE {
+        navigation(mut state, mut k, b, p, false, scene.mode == PAUSE && scene.chart, dt)
+    } else if scene.mode == PLAY && scene.photo {
+        photo_keys(mut out, mut k, p, b, dt)
+    } else if scene.mode == PLAY && scene.phone {
+        phone_keys(mut out, mut k, p, b, dt)
+    } else if scene.mode == PLAY && scene.shop {
+        navigation(mut state, mut k, b, p, true, false, dt)
+    } else if scene.mode == REPLAY {
+        k[K_OK] = b[PB_A] || b[PB_B] || b[PB_Y]
+        k[K_CAM] = b[PB_X]
+        k[K_PAUSE] = b[PB_MENU]
+    } else {
+        let ship = scene.travel == PM_CRAFT
+        let riding_now = scene.travel == PM_CAR || scene.travel == PM_BIKE || scene.travel == PM_BOARD
+        out.ax = p.lx
+        if !riding_now { out.ay = p.ly }
+        directions(mut k, p, 0.45)
+        k[K_PAUSE] = b[PB_MENU]
+        k[K_METHOD] = hit[PB_VIEW] && !scene.airborne
+        k[K_OLLIE] = b[PB_A]
+        k[K_CAM] = b[PB_DOWN]
+        k[K_PHONE] = !scene.airborne && b[PB_UP]
+        k[K_ACT] = b[PB_RIGHT]
+        k[K_ENTER] = b[PB_Y]
+        if riding_now || ship {
+            state.low = false
+            state.run = false
+            if ship { flying(mut out, mut k, p, b, scene.aircraft) }
+            else { riding(mut out, mut k, scene, p, b, hit, owned) }
+        } else {
+            walking(mut state, mut out, mut k, scene, p, b, hit, owned)
+        }
+        out.look = !scene.wheel
+    }
+    driving_feedback(mut state, mut out, scene, dt)
+    out
+}
+
+@repr(C) pub struct Sight {
+    push: f32, snap: f32, yaw: f32, pitch: f32, mx: f32, my: f32
+}
+priv fn wrap_angle(angle: f32) -> f32 needs { Math } {
+    let a = Math.modulo(angle + PI, TAU)
+    if a < 0.0 { a += TAU }
+    a - PI
+}
+@export("grid_stick_look")
+pub fn stick_look(mut s: Sight, rx: f32, ry: f32, dt: f32, first: bool, aiming: bool,
+                  nearby: bool, target: bool, dx: f32, dy: f32, dz: f32) needs { Math } {
+    let length = Math.sqrt(rx.fma(rx, ry * ry))
+    let unit = if first { 0.0026f32 } else { 0.0032f32 }
+    s.push = if length > 0.92 { minf(1.0, dt.fma(2.6, s.push)) } else { 0.0 }
+    let vx = rx * s.push.fma(1.7, 2.9)
+    let vy = -ry * 1.9
+    if nearby {
+        vx *= 0.55
+        vy *= 0.55
+    }
+    s.snap = if aiming { s.snap + dt } else { 0.0 }
+    if target && s.snap > 0.0 && s.snap < 0.16 {
+        let k = 1.0f32 - Math.exp(-16.0 * dt)
+        s.yaw = wrap_angle(s.yaw + wrap_angle(Math.atan2(dz, dx) - s.yaw) * k)
+        s.pitch += (-Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)) - s.pitch) * k
+    }
+    s.mx += vx * dt / unit
+    s.my += vy * dt / unit
+}
+test "radial dead zone and trigger travel" {
+    provide { Math } {
+        assert response(0.1, 0.1, 1.7) == 0.0
+        assert response(1.0, 0.0, 1.7) == 1.0
+        assert response(0.45, 0.0, 1.0) > response(0.45, 0.0, 1.7)
+    }
+    assert analog(0.06) == 0.0 && analog(0.99) == 1.0
+}
+test "right stick accelerates at the rim and short aim assist takes the shorter turn" {
+    let s = Sight { push: 0.0, snap: 0.0, yaw: 3.13, pitch: 0.0, mx: 0.0, my: 0.0 }
+    provide { Math } {
+        stick_look(mut s, 1.0, 0.0, 0.05, true, true, true, true, -1.0, 0.2, -0.02)
+        assert s.push > 0.12 && magnitude32(s.yaw) > 3.0 && s.pitch < 0.0
+        let was = s.yaw
+        stick_look(mut s, 0.0, 0.0, 0.12, true, true, true, true, 1.0, 0.0, 0.0)
+        assert s.yaw == was && s.push == 0.0
+    }
+}

@@ -1,0 +1,308 @@
+namespace gridlock
+
+// Pure state-machine step for Street::step idle, row, and purse (snatch) events.
+// World access, dare(), race(), RNG draws, and HUD/NPC side effects remain in the host.
+@derive(Copy) @repr(C) pub struct CityEventsInput {
+    kind: i32 = 0
+    t: f32 = 0.0
+    wait: f32 = 0.0
+    ask_t: f32 = 0.0
+    dt: f32 = 0.0
+    n_rag: i32 = -1
+    n_hp: f32 = 0.0
+    n_foe: i32 = -1
+    m_foe: i32 = -1
+    thief_dist: f32 = 0.0
+    thief_flat_dist: f32 = 0.0
+    idle: bool = false
+    horn: bool = false
+    has_heat: bool = false
+    in_veh: bool = false
+    down: bool = false
+    valid_pair: bool = false
+    n_mode_down: bool = false
+    n_mode_flee: bool = false
+    n_thief: bool = false
+    m_up: bool = false
+}
+
+@derive(Copy) @repr(C) pub struct CityEventsOutput {
+    t: f32 = 0.0
+    wait: f32 = 0.0
+    ask_t: f32 = 0.0
+    blip_kind: i32 = 0
+    blip_colour: u32 = 0
+    end_pause_lo: f32 = 0.0
+    end_pause_hi: f32 = 0.0
+    reward_base: i32 = 0
+    reward_step: i32 = 0
+    reward_rolls: i32 = 0
+    down: bool = false
+    try_spawn: bool = false
+    robbed_alert: bool = false
+    hint_got_away: bool = false
+    clear_thief: bool = false
+    pickup_purse: bool = false
+    grateful: bool = false
+    end_event: bool = false
+}
+
+priv const CITY_EVENTS_NONE: i32 = 0
+priv const CITY_EVENTS_SNATCH: i32 = 1
+priv const CITY_EVENTS_ROW: i32 = 2
+
+priv const CITY_EVENTS_BLIP_THIEF: i32 = 1
+priv const CITY_EVENTS_BLIP_PURSE: i32 = 2
+
+priv const CITY_EVENTS_COLOUR_THIEF: u32 = 0xff5040u32
+priv const CITY_EVENTS_COLOUR_PURSE: u32 = 0x7af08au32
+
+@export("grid_city_events")
+pub fn city_events_step(ev: CityEventsInput) -> CityEventsOutput needs { Math } {
+    let out = CityEventsOutput {
+        t: ev.t,
+        wait: ev.wait,
+        ask_t: ev.ask_t,
+        down: ev.down
+    }
+
+    // A successful dare has already taken the fast path in the host.
+    if ev.kind == CITY_EVENTS_NONE {
+        if !ev.idle { return out }
+        if out.ask_t > 0.0 {
+            out.ask_t -= ev.dt
+        } else if ev.horn {
+            out.ask_t = 1.0
+        }
+        out.wait -= ev.dt
+        if out.wait > 0.0 || ev.has_heat { return out }
+        out.wait = 3.0
+        out.try_spawn = true
+        return out
+    }
+
+    out.t += ev.dt
+    if !ev.valid_pair {
+        out.end_event = true
+        out.end_pause_lo = 40.0
+        out.end_pause_hi = 90.0
+        return out
+    }
+
+    if ev.kind == CITY_EVENTS_ROW {
+        if out.t > 24.0 || (ev.n_foe < 0 && ev.m_foe < 0) {
+            out.end_event = true
+            out.end_pause_lo = 70.0
+            out.end_pause_hi = 150.0
+        }
+        return out
+    }
+
+    out.down = out.down || ev.n_rag >= 0 || ev.n_hp <= 0.0 || ev.n_mode_down
+    if !out.down {
+        out.blip_kind = CITY_EVENTS_BLIP_THIEF
+        out.blip_colour = CITY_EVENTS_COLOUR_THIEF
+        if Math.modulo(out.t, 5.0) < ev.dt && out.t < 16.0 {
+            out.robbed_alert = true
+        }
+        if ev.thief_dist > 95.0 || out.t > 70.0 || !ev.n_mode_flee {
+            out.hint_got_away = ev.idle
+            out.clear_thief = true
+            out.end_event = true
+            out.end_pause_lo = 60.0
+            out.end_pause_hi = 130.0
+        }
+        return out
+    }
+
+    // The purse timeout begins on the first fall, not on the original snatch.
+    if ev.n_thief {
+        out.t = 0.0
+        out.clear_thief = true
+    }
+    out.blip_kind = CITY_EVENTS_BLIP_PURSE
+    out.blip_colour = CITY_EVENTS_COLOUR_PURSE
+    // Collection takes precedence even on the first tick past the deadline.
+    if !ev.in_veh && ev.thief_flat_dist < 1.8 {
+        out.pickup_purse = true
+        out.reward_base = 60
+        out.reward_step = 10
+        out.reward_rolls = 9
+        out.grateful = ev.m_up
+        out.end_event = true
+        out.end_pause_lo = 80.0
+        out.end_pause_hi = 160.0
+        return out
+    }
+    if out.t > 45.0 {
+        out.end_event = true
+        out.end_pause_lo = 60.0
+        out.end_pause_hi = 130.0
+    }
+    out
+}
+
+test "city events idle gates on idle, horn cooldown, heat, and wait" {
+    provide { Math } {
+        let blocked = city_events_step(CityEventsInput {
+            kind: CITY_EVENTS_NONE,
+            wait: 0.1,
+            ask_t: 0.5,
+            dt: 0.25,
+            idle: false,
+            horn: true
+        })
+        assert !blocked.try_spawn && blocked.wait == 0.1 && blocked.ask_t == 0.5
+
+        let horned = city_events_step(CityEventsInput {
+            kind: CITY_EVENTS_NONE,
+            wait: 0.1,
+            ask_t: 0.0,
+            dt: 0.25,
+            idle: true,
+            horn: true,
+            has_heat: true
+        })
+        assert !horned.try_spawn && horned.ask_t == 1.0 && horned.wait == -0.15f32
+
+        let spawn = city_events_step(CityEventsInput {
+            kind: CITY_EVENTS_NONE,
+            wait: 0.2,
+            ask_t: 0.5,
+            dt: 0.25,
+            idle: true,
+            has_heat: false
+        })
+        assert spawn.try_spawn && spawn.wait == 3.0 && spawn.ask_t == 0.25
+    }
+}
+
+test "city events invalid pair and row end conditions" {
+    provide { Math } {
+        let missing = city_events_step(CityEventsInput {
+            kind: CITY_EVENTS_ROW,
+            t: 5.0,
+            dt: 0.5,
+            valid_pair: false
+        })
+        assert missing.end_event && missing.end_pause_lo == 40.0 && missing.end_pause_hi == 90.0
+
+        let fighting = city_events_step(CityEventsInput {
+            kind: CITY_EVENTS_ROW,
+            t: 23.5,
+            dt: 0.5,
+            valid_pair: true,
+            n_foe: 2,
+            m_foe: -1
+        })
+        assert !fighting.end_event && fighting.t == 24.0
+
+        let peaceful = city_events_step(CityEventsInput {
+            kind: CITY_EVENTS_ROW,
+            t: 10.0,
+            dt: 0.5,
+            valid_pair: true,
+            n_foe: -1,
+            m_foe: -1
+        })
+        assert peaceful.end_event && peaceful.end_pause_lo == 70.0 && peaceful.end_pause_hi == 150.0
+
+        let expired = city_events_step(CityEventsInput {
+            kind: CITY_EVENTS_ROW,
+            t: 24.0,
+            dt: 0.25,
+            valid_pair: true,
+            n_foe: 1,
+            m_foe: 2
+        })
+        assert expired.end_event && expired.end_pause_lo == 70.0 && expired.end_pause_hi == 150.0
+    }
+}
+
+test "city events snatch fleeing alerts and escape handling" {
+    provide { Math } {
+        let alert = city_events_step(CityEventsInput {
+            kind: CITY_EVENTS_SNATCH,
+            t: 4.95,
+            dt: 0.1,
+            valid_pair: true,
+            n_hp: 100.0,
+            n_mode_flee: true,
+            thief_dist: 20.0,
+            idle: true
+        })
+        assert !alert.down && alert.blip_kind == CITY_EVENTS_BLIP_THIEF && alert.blip_colour == CITY_EVENTS_COLOUR_THIEF
+        assert alert.robbed_alert && !alert.end_event
+
+        let late = city_events_step(CityEventsInput {
+            kind: CITY_EVENTS_SNATCH,
+            t: 15.95,
+            dt: 0.1,
+            valid_pair: true,
+            n_hp: 100.0,
+            n_mode_flee: true,
+            thief_dist: 20.0,
+            idle: true
+        })
+        assert !late.robbed_alert && !late.end_event
+
+        let escaped = city_events_step(CityEventsInput {
+            kind: CITY_EVENTS_SNATCH,
+            t: 20.0,
+            dt: 0.1,
+            valid_pair: true,
+            n_hp: 100.0,
+            n_mode_flee: true,
+            thief_dist: 95.5,
+            idle: true
+        })
+        assert escaped.end_event && escaped.hint_got_away && escaped.clear_thief
+        assert escaped.end_pause_lo == 60.0 && escaped.end_pause_hi == 130.0
+    }
+}
+
+test "city events snatch knockdown resets timer, pays purse reward, and times out" {
+    provide { Math } {
+        let knocked = city_events_step(CityEventsInput {
+            kind: CITY_EVENTS_SNATCH,
+            t: 50.0,
+            dt: 0.25,
+            valid_pair: true,
+            n_hp: 0.0,
+            n_thief: true,
+            thief_flat_dist: 3.0,
+            in_veh: false
+        })
+        assert knocked.down && knocked.t == 0.0 && knocked.clear_thief && !knocked.end_event
+        assert knocked.blip_kind == CITY_EVENTS_BLIP_PURSE && knocked.blip_colour == CITY_EVENTS_COLOUR_PURSE
+
+        let reward = city_events_step(CityEventsInput {
+            kind: CITY_EVENTS_SNATCH,
+            t: 10.0,
+            dt: 0.1,
+            valid_pair: true,
+            down: true,
+            n_hp: 0.0,
+            n_thief: false,
+            thief_flat_dist: 1.75,
+            in_veh: false,
+            m_up: true
+        })
+        assert reward.pickup_purse && reward.grateful && reward.end_event
+        assert reward.reward_base == 60 && reward.reward_step == 10 && reward.reward_rolls == 9
+        assert reward.end_pause_lo == 80.0 && reward.end_pause_hi == 160.0
+
+        let timeout = city_events_step(CityEventsInput {
+            kind: CITY_EVENTS_SNATCH,
+            t: 45.0,
+            dt: 0.1,
+            valid_pair: true,
+            down: true,
+            n_hp: 0.0,
+            thief_flat_dist: 1.0,
+            in_veh: true
+        })
+        assert !timeout.pickup_purse && timeout.end_event
+        assert timeout.end_pause_lo == 60.0 && timeout.end_pause_hi == 130.0
+    }
+}

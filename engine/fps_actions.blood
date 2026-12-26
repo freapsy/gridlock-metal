@@ -1,0 +1,302 @@
+namespace gridlock
+
+// An empty result tells Ink to keep its original keyboard legend.
+// A specific guide takes precedence over the shared controls.
+priv fn fps_key(key: [u8], guide: i32) -> str {
+    if guide == 0 {
+        if key.eq("SHIFT") { return "L3" }
+        if key.eq("SPACE") { return "A" }
+        if key.eq("F") { return "Y" }
+        if key.eq("G") { return "LT D-LEFT" }
+        if key.eq("TAB") || key.eq("1") { return "LB" }
+        if key.eq("J") || key.eq("CLICK") { return "RT" }
+        if key.eq("R-CLICK") || key.eq("Q") { return "LT" }
+        if key.eq("R") { return "X" }
+        if key.eq("5") { return "D-LEFT" }
+        if key.eq("K") { return "R3" }
+        if key.eq("X") { return "B" }
+        if key.eq("1 2 3 4") || key.eq("6 7") || key.eq("8 9") { return "LB RB" }
+        if key.eq("4") { return "RB" }
+    }
+    if guide == 1 || guide == 2 {
+        if key.eq("W") { return "RT" }
+        if key.eq("S") || key.eq("N") { return "LT" }
+        if key.eq("SPACE") { return "A" }
+        if key.eq("SHIFT") || key.eq("K") { return "B" }
+        if key.eq("F") || key.eq("L") { return "Y" }
+        if key.eq("H") { return "L3" }
+        if key.eq("V") || key.eq("I") { return "LB" }
+        if key.eq("B") { return "D-LEFT" }
+        if key.eq("R") || key.eq("J") { return "X" }
+        if key.eq("J K L") { return "X B Y" }
+        if key.eq("U") { return "RB" }
+        if key.eq("O") { return "R3" }
+        if key.eq("W SPACE") { return "RT A" }
+        if key.eq("S SHIFT") { return "LT B" }
+    }
+    if guide == 3 {
+        if key.eq("G") { return "LB D-LEFT" }
+        if key.eq("W") { return "RT" }
+        if key.eq("S") { return "LT" }
+        if key.eq("SPACE") { return "RB / A" }
+        if key.eq("F") { return "Y" }
+        if key.eq("H") { return "L3" }
+        if key.eq("V") { return "R3" }
+        if key.eq("B") { return "D-LEFT" }
+        if key.eq("R") || key.eq("3 4") { return "X" }
+        if key.eq("R-CLICK") { return "LB" }
+        if key.eq("CLICK") { return "RB" }
+        if key.eq("SHIFT C") { return "L3+R3" }
+    }
+    if guide == 4 {
+        if key.eq("SHIFT") { return "L3" }
+        if key.eq("SPACE") { return "A" }
+        if key.eq("X") { return "B" }
+        if key.eq("F") { return "Y" }
+    }
+    if guide == 5 {
+        if key.eq("W") { return "RT" }
+        if key.eq("S") { return "LT" }
+        if key.eq("A D") { return "LS" }
+        if key.eq("R-CLICK") { return "LB" }
+        if key.eq("CLICK") { return "RB" }
+        if key.eq("R") { return "X" }
+        if key.eq("5") { return "D-LEFT" }
+        if key.eq("F") { return "Y" }
+        if key.eq("V") { return "R3" }
+    }
+    if guide == 6 || guide == 7 {
+        if key.eq("Q E") { return "LB RB" }
+        if key.eq("SPACE") { return "RT" }
+        if key.eq("SHIFT") { return "LT" }
+        if key.eq("F") { return "Y" }
+        if key.eq("V") { return "R3" }
+    }
+    if guide == 8 {
+        if key.eq("Z") || key.eq("Z C") { return "X" }
+        if key.eq("SPACE") || key.eq("SPACE P") { return "A" }
+    }
+    if key.eq("W A S D") || key.eq("A D") || key.eq("W S") { return "LS" }
+    if key.eq("MOUSE") { return "RS" }
+    if key.eq("M") { return "VIEW" }
+    if key.eq("F2") { return "D-UP" }
+    if key.eq("ENTER") { return "A" }
+    if key.eq("C") { return "D-DOWN" }
+    if key.eq("E") { return "D-RIGHT" }
+    if key.eq("T") { return "D-LEFT" }
+    if key.eq("ESC") { return "B" }
+    if key.eq("P") { return "MENU" }
+    ""
+}
+@export("grid_fps_label")
+pub fn fps_label(key: [u8], guide: i32, mut dst: [u8]) -> u64 {
+    let label = fps_key(key, guide)
+    let bytes: [u8] = label
+    if bytes.len() > dst.len() { return 0 }
+    for i in 0u64..bytes.len() { dst[i] = bytes[i] }
+    bytes.len()
+}
+
+// The world resolves occlusion. Ask for each cone only when the corresponding
+// assistance can apply. Sprinting, an empty hand and third person disable both.
+@repr(C) pub struct FpsProbe {
+    slow_range: f32 = 0.0, slow_cone: f32 = 0.9965
+    snap_range: f32 = 0.0, snap_cone: f32 = 0.992
+}
+priv fn fps_probe(first: bool, weapon: i32, sprinting: bool, aiming: bool, snap: f32, dt: f32) -> FpsProbe {
+    let q = FpsProbe {}
+    if first && weapon >= PISTOL && !sprinting {
+        q.slow_range = 45.0
+        let now = snap + dt
+        if aiming && now > 0.0 && now < 0.16 { q.snap_range = 35.0 }
+    }
+    q
+}
+
+@export("grid_fps_zoom")
+pub fn fps_zoom(mut z: Zoom, enabled: bool, aiming: bool, pad: bool, mut hit: [bool],
+                turned: f32, dt: f32) -> bool needs { Math } {
+    if hit.len() != K_COUNT { return false }
+    zoom(mut z, enabled, aiming, pad, hit[K_PHONE], hit[K_CAM], turned, dt)
+    if enabled && aiming {
+        let phase = if pad { EDGE_PAD_ZOOM } else { EDGE_ZOOM }
+        let _ = frame_edges(mut hit, phase, PLAY)
+    }
+    true
+}
+
+@derive(Copy) @repr(C) pub struct FpsVector { x: f32, y: f32, z: f32 }
+priv fn fps_vec(x: f32, y: f32, z: f32) -> FpsVector { FpsVector { x, y, z } }
+priv fn fps_dot(a: FpsVector, b: FpsVector) -> f32 {
+    a.z.fma(b.z, a.x.fma(b.x, a.y * b.y))
+}
+priv fn fps_cross(a: FpsVector, b: FpsVector) -> FpsVector {
+    fps_vec(a.y.fma(b.z, -(a.z * b.y)), a.z.fma(b.x, -(a.x * b.z)), a.x.fma(b.y, -(a.y * b.x)))
+}
+priv fn fps_unit(a: FpsVector) -> FpsVector needs { Math } {
+    let n = Math.sqrt(fps_dot(a, a))
+    if !(n > 0.00000001) { return fps_vec(0.0, 1.0, 0.0) }
+    let scale = 1.0f32 / n
+    fps_vec(a.x * scale, a.y * scale, a.z * scale)
+}
+
+// Only the lamp lags behind the arms. It never writes the aiming ray.
+@export("grid_fps_beam")
+pub fn fps_beam(mut beam: FpsVector, d: FpsVector, dt: f32, ads: f32,
+                rest: f32, last: i32, side_kick: f32) -> FpsVector needs { Math } {
+    if fps_dot(beam, d) < 0.65 { beam = d }
+    let t = 1.0f32 - Math.exp(-dt * time_mix(18.0, 39.0, ads))
+    beam = fps_unit(fps_vec(mix(beam.x, d.x, t), mix(beam.y, d.y, t), mix(beam.z, d.z, t)))
+    let side = fps_unit(fps_cross(d, fps_vec(0.0, 1.0, 0.0)))
+    let up = fps_cross(side, d)
+    let kick = if rest < 0.23 { smooth(0.0, 0.026, rest) * (1.0 - smooth(0.027, 0.22, rest)) } else { 0.0f32 }
+    let force: f32 = if last == SMG { 0.046 } else if last == MG { 0.072 } else if last == RPG { 0.16 }
+        else if last == RIFLE || last == SHOTGUN { 0.118 } else { 0.091 }
+    let k = kick * force
+    let s = side_kick * 0.28
+    fps_unit(fps_vec(beam.x + (up.x + side.x * s) * k, beam.y + (up.y + side.y * s) * k,
+                     beam.z + (up.z + side.z * s) * k))
+}
+
+test "fps actions scope guide precedence and exact snap cutoff" {
+    let out = [0u8; 10]
+    assert fps_label("G", 3, mut out) == 9 && out[0..9].eq("LB D-LEFT")
+    assert fps_key("C", 5) == "D-DOWN" && fps_key("M", -1) == "VIEW"
+    assert fps_probe(true, PISTOL, false, true, 0.0, 0.16).snap_range == 0.0
+    assert fps_probe(true, PISTOL, false, true, 0.0, 0.159).snap_range == 35.0
+    assert fps_probe(true, PISTOL, true, true, 0.0, 0.01).slow_range == 0.0
+}
+
+// Match Clang's paired sine/cosine call for the native arm64 aim ray.
+@repr(C) pub struct FpsPair { s: f32, c: f32 }
+extern service FpsTrig {
+    fn pair(angle: f32) -> FpsPair = "__sincosf_stret"
+}
+@export("grid_fps_direction")
+pub fn fps_direction(yaw: f32, pitch: f32, kick_yaw: f32, kick_pitch: f32) -> FpsVector needs { FpsTrig } {
+    let p = clamp(pitch - kick_pitch, -1.5, 1.5)
+    let y = yaw + kick_yaw
+    let pitch_sc = FpsTrig.pair(p)
+    let yaw_sc = FpsTrig.pair(y)
+    fps_vec(pitch_sc.c * yaw_sc.c, -pitch_sc.s, pitch_sc.c * yaw_sc.s)
+}
+
+@repr(C) pub struct FpsMarker { hit: f32, kill: f32, head: bool, bleed: i32 }
+priv fn fps_hit(mut m: FpsMarker, head: bool, dead: bool) -> f32 {
+    // A later pellet in the same tick cannot erase a more specific hit.
+    m.head = head || (m.hit == 0.0 && m.head)
+    m.hit = 0.0
+    if !dead { return 0.0 }
+    let sound = m.kill > 0.05
+    m.kill = 0.0
+    if !sound { 0.0 } else if head { 1.18 } else { 1.0 }
+}
+
+@export("grid_fps_hit")
+pub fn abi_fps_hit(mut m: FpsMarker, head: bool, dead: bool) -> f32 { fps_hit(mut m, head, dead) }
+
+@derive(Copy) @repr(C) pub struct FpsSound { id: i32, p: FpsVector, vol: f32, pitch: f32, t: f32 }
+// Keep pending echoes at the front. Reverse traversal of the tail preserves
+// the exact playback order of the original swap-and-pop queue.
+priv fn fps_echoes(mut queue: [FpsSound], dt: f32) -> u64 {
+    let n = queue.len()
+    let i = 0u64
+    while i < n {
+        queue[i].t -= dt
+        if queue[i].t <= 0.0 {
+            n -= 1
+            let due = queue[i]
+            queue[i] = queue[n]
+            queue[n] = due
+        } else { i += 1 }
+    }
+    n
+}
+
+@repr(C) pub struct FpsEvents {
+    pending: u64
+    kill_pitch: f32
+    cycling: i32
+}
+// One in-game tick shares the same timing and recoil kernels as
+// the individual control methods. No cross-language call for each echo.
+@export("grid_fps_tick")
+pub fn fps_tick(mut marker: FpsMarker, mut recoil: Recoil, w: i32, active: bool,
+                mut queue: [FpsSound],
+                dt: f32) -> FpsEvents needs { Math } {
+    let e = FpsEvents { pending: queue.len(), kill_pitch: 0.0, cycling: 0 }
+    if marker.bleed > 0 {
+        e.kill_pitch = fps_hit(mut marker, false, true)
+        marker.bleed = 0
+    }
+    e.cycling = settle(mut recoil, w, w == SMG, active, dt)
+    marker.hit += dt
+    marker.kill += dt
+    e.pending = fps_echoes(mut queue, dt)
+    e
+}
+
+test "fps actions marker debounce and swapped echoes" {
+    let m = FpsMarker { hit: 1.0, kill: 0.05, head: false, bleed: 0 }
+    assert fps_hit(mut m, true, true) == 0.0 && m.head
+    m.kill = 0.050001
+    assert fps_hit(mut m, true, true) == 1.18 && m.kill == 0.0
+    let q = [FpsSound { id: 1, p: fps_vec(0.0,0.0,0.0), vol: 1.0, pitch: 1.0, t: 0.02 }; 3]
+    q[1].id = 2
+    q[2].id = 3
+    q[1].t = 0.03
+    assert fps_echoes(mut q, 0.02) == 1
+    assert q[0].id == 2 && q[2].id == 1 && q[1].id == 3
+}
+
+// One sample resolves controller intent, the two optional target queries and
+// the ordered haptic requests. The native host alone can query the world.
+@repr(C) pub struct FpsSample {
+    velocity: FpsVector
+    up_y: f32
+    slip: [f32; 4]
+    snap: f32
+    dead: bool
+    first: bool
+    sprinting: bool
+    aiming: bool
+}
+@repr(C) pub struct FpsPad {
+    input: Intent
+    cones: FpsProbe
+    shake: WheelPulse
+    skid: WheelPulse
+    shift: WheelPulse
+}
+@export("grid_fps_pad")
+pub fn fps_pad(mut state: PadMemory, mut scene: Context, sample: FpsSample, raw: Axes,
+               dt: f32, owned: [bool], mut buttons: [bool], mut was: [bool],
+               mut spent: [bool], mut keys: [bool]) -> FpsPad needs { Math } {
+    let result = FpsPad { input: Intent {}, cones: FpsProbe {}, shake: WheelPulse {},
+                          skid: WheelPulse {}, shift: WheelPulse {} }
+    if owned.len() != 8 || buttons.len() != PB_N || was.len() != PB_N ||
+       spent.len() != PB_N || keys.len() != K_COUNT { return result }
+    if scene.weapon < 0 || scene.weapon >= 8 { return result }
+    if sample.dead { scene.shake = 0.0 }
+    if scene.vehicle {
+        scene.speed = Math.sqrt(fps_dot(sample.velocity, sample.velocity))
+        scene.flipped = scene.speed < 3.0 && sample.up_y < 0.7
+        scene.slip = sample.slip[0]
+        for slip in sample.slip { if slip > scene.slip { scene.slip = slip } }
+    }
+    result.input = controller(mut state, scene, raw, dt, owned, mut buttons, mut was, mut spent, mut keys)
+    if result.input.look {
+        result.cones = fps_probe(sample.first, scene.weapon, sample.sprinting, sample.aiming, sample.snap, dt)
+    }
+    if result.input.shake > 0.0 {
+        result.shake = WheelPulse { low: result.input.shake, high: 0.35, seconds: 0.16 }
+    }
+    if result.input.slip > 0.0 {
+        let skid = result.input.slip
+        result.skid = WheelPulse { low: 0.16 * skid, high: 0.34 * skid, seconds: 0.09 }
+    }
+    if result.input.shift {
+        result.shift = WheelPulse { low: 0.22, high: 0.12, seconds: 0.055 }
+    }
+    result
+}

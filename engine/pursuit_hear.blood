@@ -1,0 +1,164 @@
+namespace gridlock
+
+// EvType and DriverKind are checked by the host. A whole published event
+// bank is evaluated in order. Witness queries and the effects of hit() and
+// crime() must also run in that order, after the decision pass.
+priv const HEAR_CRASH: i32 = 0
+priv const HEAR_HIT: i32 = 1
+priv const HEAR_SHOT: i32 = 3
+priv const HEAR_JACK: i32 = 5
+priv const HEAR_ENTER: i32 = 6
+priv const HEAR_WRECK: i32 = 10
+priv const HEAR_BLAST: i32 = 11
+priv const HEAR_COP: i32 = 2
+priv const HEAR_CIVILIANS: i32 = 72
+
+@derive(Copy) @repr(C) pub struct PursuitActor {
+    p: HealthPoint
+    struck: f32
+    active: bool
+    thug: bool
+}
+
+@derive(Copy) @repr(C) pub struct PursuitIncident {
+    event: BusEvent
+    mine: f32 = 0.0
+    his: f32 = 0.0
+    vehicle: bool = false
+    own: bool = false
+    cruiser: bool = false
+    driver_cop: bool = false
+    siren: bool = false
+    stolen: bool = false
+    thief: bool = false
+}
+
+@derive(Copy) @repr(C) pub struct PursuitCharge {
+    stars: f32 = 0.0
+    least: i32 = 0
+    certain: bool = false
+}
+
+@derive(Copy) @repr(C) pub struct PursuitReaction {
+    first: PursuitCharge = PursuitCharge {}
+    second: PursuitCharge = PursuitCharge {}
+    blast: u32 = 0
+    actor: i32 = -1
+    damage: f32 = 0.0
+    police_witness: bool = false
+}
+
+priv fn hear_once(mut a: PursuitAlert, slot: u64, delay: f32) -> bool {
+    if a.cooldown[slot] > 0.0 { return false }
+    a.cooldown[slot] = delay
+    true
+}
+
+priv fn hear_incident(mut a: PursuitAlert, mut actors: [PursuitActor], row: PursuitIncident,
+                      riding: bool, now: f32) -> PursuitReaction needs { Math } {
+    let r = PursuitReaction {}
+    let e = row.event
+    let me = e.by == 0
+    if e.kind == HEAR_BLAST {
+        let origin = health_xyz(e.x, e.y, e.z)
+        for k in 0u64..actors.len() {
+            if !actors[k].active { continue }
+            let d = health_sub(health_add(actors[k].p, health_xyz(0.0, 0.9, 0.0)), origin)
+            if Math.sqrt(health_dot(d, d)) < 8.0 {
+                r.blast |= 1u32 << k.to_u32()
+                actors[k].struck = now
+            }
+        }
+        return r
+    }
+    if e.kind == HEAR_HIT && e.who >= HEAR_CIVILIANS {
+        let k = (e.who - HEAR_CIVILIANS).to_u64()
+        if k >= actors.len() || !actors[k].active { return r }
+        let car = now - actors[k].struck > 0.03
+        let law = !actors[k].thug
+        if car {
+            actors[k].struck = now
+            r.actor = k.to_i32()
+            let scale: f32 = if e.by == HEAR_COP && law { 0.015 } else { 0.07 }
+            r.damage = maxf(0.0, e.mag - 2.5) * scale
+        }
+        if me && law {
+            a.fought = 7.0
+            let gun = a.armed > 9.5
+            r.first = PursuitCharge { stars: if car { 0.55 } else if gun { 0.6 } else { 0.4 },
+                least: if gun { 3 } else { 2 }, certain: true }
+        }
+        return r
+    }
+    if !me { return r }
+    if e.kind == HEAR_HIT && e.who >= 0 {
+        if row.thief && !riding && a.armed <= 9.5 { return r }
+        if riding && !(e.mag > 2.5) { return r }
+        if hear_once(mut a, 0, if riding { 0.5 } else { 0.4 }) {
+            let gun = a.armed > 9.5
+            r.first = PursuitCharge { stars: if riding { 0.5 } else if gun { 0.8 } else { 0.35 },
+                least: if gun { 2 } else { 1 } }
+        }
+    } else if e.kind == HEAR_SHOT {
+        a.armed = 10.0
+        if hear_once(mut a, 1, 1.5) { r.first = PursuitCharge { stars: 0.3, least: 2 } }
+    } else if e.kind == HEAR_JACK {
+        r.first = PursuitCharge { stars: 0.9, least: 1 }
+        if row.vehicle && row.cruiser { r.second = PursuitCharge { stars: 0.5, least: 2, certain: true } }
+    } else if e.kind == HEAR_ENTER && row.vehicle && row.cruiser && !row.stolen {
+        r.first = PursuitCharge { stars: 0.5, least: 2 }
+    } else if e.kind == HEAR_CRASH && row.vehicle && !row.own {
+        if row.driver_cop && e.mag > 3.0 {
+            if row.mine > 3.0 && row.mine > row.his + 1.0 && hear_once(mut a, 2, 1.6) {
+                r.first = PursuitCharge { stars: if e.mag > 9.0 { 0.4 } else { 0.22 }, least: 1, certain: true }
+            }
+        } else if e.mag > 7.0 && hear_once(mut a, 3, 3.0) {
+            // Reserve the cooldown even if the subsequent witness query fails.
+            r.police_witness = true
+            r.first = PursuitCharge { stars: 0.3, least: 1 }
+        }
+    } else if e.kind == HEAR_WRECK && row.vehicle {
+        let police = row.driver_cop || row.siren
+        r.first = PursuitCharge { stars: if police { 1.0 } else { 0.8 },
+            least: if police { 3 } else { 2 }, certain: row.driver_cop }
+    }
+    r
+}
+
+@export("grid_pursuit_hear")
+pub fn pursuit_hear(mut a: PursuitAlert, mut actors: [PursuitActor], events: [PursuitIncident],
+                    mut out: [PursuitReaction], riding: bool, now: f32) -> bool needs { Math } {
+    if actors.len() > 32 || events.len() > 256 || out.len() < events.len() { return false }
+    for i in 0u64..events.len() {
+        out[i] = hear_incident(mut a, mut actors, events[i], riding, now)
+    }
+    true
+}
+
+test "shots arm later incidents even when the shot report is suppressed" {
+    provide { Math } {
+        let a = PursuitAlert {}
+        a.cooldown[1] = 1.0
+        let people = [PursuitActor { p: health_xyz(0.0, 0.0, 0.0), active: true, thug: false, struck: -1.0 }]
+        let hit = PursuitIncident { event: BusEvent { kind: HEAR_HIT, who: 0, by: 0 }, thief: true }
+        let shot = PursuitIncident { event: BusEvent { kind: HEAR_SHOT, by: 0 } }
+        let out = [PursuitReaction {}; 3]
+        assert pursuit_hear(mut a, mut people, [hit, shot, hit], mut out, false, 1.0)
+        assert out[0].first.least == 0 && out[1].first.least == 0 && out[2].first.stars == 0.8
+        assert a.cooldown[1] == 1.0 && a.cooldown[0] == 0.4
+    }
+}
+
+test "a blast counts as the previous hit for the same officer" {
+    provide { Math } {
+        let a = PursuitAlert {}
+        let people = [PursuitActor { p: health_xyz(0.0, 0.0, 0.0), active: true, thug: false, struck: -1.0 }]
+        let blast = PursuitIncident { event: BusEvent { kind: HEAR_BLAST } }
+        let hit = PursuitIncident { event: BusEvent { kind: HEAR_HIT, who: HEAR_CIVILIANS, by: 0 } }
+        let out = [PursuitReaction {}; 2]
+        assert !pursuit_hear(mut a, mut people, [blast, hit, hit], mut out, false, 2.0)
+        assert people[0].struck == -1.0 && out[0].blast == 0 && a.fought == 0.0
+        assert pursuit_hear(mut a, mut people, [blast, hit], mut out, false, 2.0)
+        assert out[0].blast == 1 && out[1].actor == -1 && out[1].first.stars == 0.4 && a.fought == 7.0
+    }
+}

@@ -1,0 +1,158 @@
+namespace gridlock
+
+// Render state, one entry per garage slot plus the shared distant slot.
+// Keep this out of VehS so replays contain only the original snapshots.
+@repr(C) pub struct CarHang {
+    gen: u32, t: f32, p: DynamicsVec, v: DynamicsVec
+    a: [f32;16], w: [f32;16]
+    whip: [f32;2], whip_rate: [f32;2]
+}
+@derive(Copy) @repr(C) pub struct CarHangFrame {
+    p: DynamicsVec, q: TrafficQuaternion
+    now: f32, gen: u32, loose: u32, kind: i32, hatch: bool
+}
+
+priv fn hang_rest(f: CarHangFrame, i: u64) -> f32 {
+    if i == PART_HOOD { return 0.07 }
+    if i == PART_TRUNK {
+        if f.hatch { return 0.10 }
+        if f.kind == VK_TRUCK { return 0.05 }
+        if f.kind == VK_VAN { return 0.45 }
+        return 0.62
+    }
+    if i >= PART_DOOR && i < PART_WINDSCREEN { return 0.34 }
+    0.0
+}
+
+priv fn hang_reset(mut h: CarHang, f: CarHangFrame) {
+    h.gen = f.gen
+    h.t = f.now
+    h.p = f.p
+    h.v = part_point(0.0,0.0,0.0)
+    for i in 0u64..2u64 {
+        h.whip[i] = 0.0
+        h.whip_rate[i] = 0.0
+    }
+    for i in 0u64..PART_LAMP {
+        h.a[i] = hang_rest(f,i)
+        h.w[i] = 0.0
+    }
+}
+
+// The antenna follows lateral acceleration and the relative wind. The
+// driving force is constant during all eight integration steps.
+priv fn hang_antenna(mut h: CarHang, dt: f32, ac: DynamicsVec, speed: f32, wind: f32)
+    needs { Math } {
+    let push = (dyn_abs(speed)*0.08).fma(Math.sin(h.t*41.0),wind.fma(0.012,ac.x))
+    let force = [push,ac.z]
+    let step = dt/8.0
+    for pass in 0u64..8u64 {
+        for i in 0u64..2u64 {
+            let rate = h.whip_rate[i]
+            let spring = h.whip[i].fma(-210.0,-3.2*rate)
+            let next = force[i].fma(-1.7,spring).fma(step,rate)
+            h.whip_rate[i] = next
+            h.whip[i] = clamp(next.fma(step,h.whip[i]),-0.5,0.5)
+        }
+    }
+}
+
+// One pendulum with a spring, wind, damping and two physical stops.
+// A van swings sideways. A pickup's tailgate has very little travel.
+priv fn hang_panel(mut h: CarHang, f: CarHangFrame, i: u64, step: f32,
+                   ac: DynamicsVec, wind: f32, flutter: f32) needs { FpsTrig } {
+    let x = h.a[i]
+    let u = h.w[i]
+    let sc = FpsTrig.pair(x)
+    let low = 0.03f32
+    let high = 1.15f32
+    let torque = 0.0f32
+    if i == PART_HOOD {
+        let gravity = sc.c.fma(-11.0,-(ac.y*sc.c))
+        torque = (0.030*wind).fma(0.3+sc.s,gravity)+flutter
+        low = 0.06
+        high = 1.05
+    } else if i == PART_TRUNK && (f.hatch || f.kind == VK_TRUCK) {
+        let gravity = sc.s.fma(-11.0,1.3*ac.x*sc.c)
+        torque = (-0.006*wind).fma(sc.s,gravity)
+        if f.kind == VK_TRUCK { high = 0.22 }
+    } else if i == PART_TRUNK && f.kind == VK_VAN {
+        torque = (hang_rest(f,i)-x).fma(2.0,1.2*ac.x*sc.c)
+    } else if i == PART_TRUNK {
+        let spring = (0.66-x).fma(16.0,-(ac.y*sc.c))
+        torque = (-0.016*wind).fma(sc.s,spring)
+        high = 1.0
+    } else {
+        let side = if i%2 == 1 { ac.z } else { -ac.z }
+        let push = ac.x.fma(sc.s,side*sc.c)
+        let spring = (hang_rest(f,i)-x).fma(2.5,-1.4*push)
+        torque = (-0.011*wind).fma(sc.s,spring)
+    }
+    u = u.fma(-1.7,torque).fma(step,u)
+    x = u.fma(step,x)
+    if x < low || x > high {
+        x = clamp(x,low,high)
+        u *= -0.35
+    }
+    h.a[i] = x
+    h.w[i] = u
+}
+
+priv fn hang_loose(mut h: CarHang, f: CarHangFrame, dt: f32, ac: DynamicsVec,
+                   speed: f32, wind: f32) needs { Math, FpsTrig } {
+    let flutter = 0.0f32
+    if (f.loose & (1u32 << PART_HOOD.to_u32())) != 0 {
+        flutter = Math.sin(f.now*37.0)*0.10*minf(20.0,dyn_abs(speed))
+    }
+    let step = dt/3.0
+    for pass in 0u64..3u64 {
+        for i in PART_HOOD..PART_WINDSCREEN {
+            if (f.loose & (1u32 << i.to_u32())) != 0 {
+                hang_panel(mut h,f,i,step,ac,wind,flutter)
+            }
+        }
+    }
+    for i in 0u64..2u64 {
+        h.a[i] = 0.0
+        if (f.loose & (1u32 << i.to_u32())) != 0 {
+            h.a[i] = 0.02*Math.sin(f.now.fma(31.0,i.to_f32()))*dyn_sat(dyn_abs(speed)/9.0)
+        }
+    }
+}
+
+@export("grid_car_hang")
+pub fn car_hang(mut h: CarHang, f: CarHangFrame) needs { Math, FpsTrig } {
+    let dt = f.now-h.t
+    let delta = dyn_sub(f.p,h.p)
+    if f.gen != h.gen || dt < 0.0 || dt > 0.3 || contact_length(delta) > 8.0 {
+        hang_reset(mut h,f)
+        return
+    }
+    if dt < 0.0001 { return }
+    let velocity = pose_mix(h.v,dyn_mul(delta,1.0/dt),1.0-Math.exp(-18.0*dt))
+    let ac = dyn_mul(dyn_sub(velocity,h.v),1.0/dt)
+    h.v = velocity
+    h.p = f.p
+    h.t = f.now
+    let magnitude = contact_length(ac)
+    if magnitude > 45.0 { ac = dyn_mul(ac,45.0/magnitude) }
+    let inverse = TrafficQuaternion {x:-f.q.x,y:-f.q.y,z:-f.q.z,w:f.q.w}
+    ac = skate_rotate(inverse,ac)
+    let speed = skate_rotate(inverse,velocity).x
+    let wind = speed*dyn_abs(speed)
+    hang_antenna(mut h,dt,ac,speed,wind)
+    if f.loose != 0 { hang_loose(mut h,f,dt,ac,speed,wind) }
+}
+
+test "the van opens sideways and the truck starts with a low tailgate" {
+    let f = CarHangFrame { p:part_point(0.0,0.0,0.0), q:TrafficQuaternion{x:0.0,y:0.0,z:0.0,w:1.0},
+                           now:0.0, gen:1, loose:8, kind:VK_VAN, hatch:false }
+    assert hang_rest(f,PART_TRUNK) == 0.45
+    f.kind = VK_TRUCK
+    assert hang_rest(f,PART_TRUNK) == 0.05
+    f.kind = VK_SUV
+    f.hatch = true
+    assert hang_rest(f,PART_TRUNK) == 0.10
+    assert hang_rest(f,PART_BACK_DOOR) == 0.34
+    assert hang_rest(f,PART_FRONT) == 0.0
+}

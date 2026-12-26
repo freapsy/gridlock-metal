@@ -1,0 +1,113 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct TurnRule {
+    first: u64, end: u64, source: i32, node: i32, phase: i32, early: f32
+}
+@derive(Copy) @repr(C) pub struct TurnJunction {
+    first: u64, end: u64, position: DynamicsVec
+}
+
+// Where Broadway and a different road share green, avoid turning across
+// through traffic. Parallel paths sharing an exit are safe to merge.
+priv fn turn_crosses(rule: TurnRule, rows: [TurnRule], conflicts: [TrafficConflict],
+                     paths: [TrafficPath], lanes: [BgAreaLane], broadway: i32) -> bool {
+    let from_broadway = lanes[rule.source.to_u64()].road==broadway
+    for j in rule.first..rule.end {
+        let c = conflicts[j]
+        let other = c.other.to_u64()
+        if c.merge || paths[other].turn!=0 || rows[other].phase!=rule.phase { continue }
+        let road = lanes[rows[other].source.to_u64()].road
+        if (road==broadway)!=from_broadway { return true }
+    }
+    false
+}
+
+priv fn turn_rotary(turn: i32, rule: TurnRule, nodes: [TurnJunction]) -> bool needs { Math } {
+    if turn!=1 || rule.phase!=0 { return false }
+    let rotary = DynamicsVec {x:264.0,y:0.0,z:-912.0}
+    contact_length(dyn_sub(nodes[rule.node.to_u64()].position,rotary))<1.0
+}
+
+priv fn turn_alternative(id: u64, entry: TrafficPath, edges: [i32], lanes: [BgAreaLane]) -> bool {
+    for k in entry.edge..entry.edge+entry.exits {
+        let other = edges[k.to_u64()].to_u64()
+        if other!=id && lanes[other].shut==0 { return true }
+    }
+    false
+}
+
+priv fn turn_clearance(x: f32, z: f32) -> f32 {
+    if x < -1.0 && x > -9.0 && traffic_flow_abs(z)<1.9 { 1.2-x } else { 0.0 }
+}
+
+// An open path can cut behind the end of another approach. Sample that
+// path at one metre intervals, keeping the largest required setback.
+priv fn turn_stop_line(entry: u64, node: TurnJunction, incoming: [i32],
+                       paths: [TrafficPath], edges: [i32], knots: [TrafficKnot],
+                       lanes: [BgAreaLane]) -> f32 needs { Math } {
+    let approach = paths[entry]
+    let tip = move_eval(approach,approach.length,knots)
+    let side = move_side(tip.d)
+    let early: f32 = 0.0
+    for i in node.first..node.end {
+        let other = incoming[i].to_u64()
+        if other==entry { continue }
+        let road = paths[other]
+        for j in road.edge..road.edge+road.exits {
+            let k = edges[j.to_u64()].to_u64()
+            if lanes[k].shut!=0 { continue }
+            let path = paths[k]
+            let s: f32 = 0.0
+            while s<path.length {
+                let delta = dyn_sub(move_eval(path,s,knots).p,tip.p)
+                let offset = turn_clearance(dyn_dot(delta,tip.d),dyn_dot(delta,side))
+                early = traffic_flow_max(early,offset)
+                s += 1.0
+            }
+        }
+    }
+    early
+}
+
+@export("grid_traffic_restrictions")
+pub fn traffic_restrictions(mut rows: [TurnRule], mut conflicts: [TrafficConflict],
+                            nodes: [TurnJunction], incoming: [i32], paths: [TrafficPath],
+                            edges: [i32], knots: [TrafficKnot], mut lanes: [BgAreaLane],
+                            broadway: i32) needs { Math } {
+    assert rows.len()==paths.len() && lanes.len()==paths.len()
+    // Updating in lane order keeps the last usable exit open.
+    for i in 0u64..paths.len() {
+        let path = paths[i]
+        if path.link==0 || path.turn==0 || lanes[i].shut!=0 { continue }
+        let rule = rows[i]
+        if !turn_crosses(rule,rows,conflicts,paths,lanes,broadway) && !turn_rotary(path.turn,rule,nodes) { continue }
+        if turn_alternative(i,paths[rule.source.to_u64()],edges,lanes) { lanes[i].shut = 1 }
+    }
+    // Remove closed destinations in place, retaining order and the full
+    // conflict list of a closed source as long as its targets are open.
+    for i in 0u64..rows.len() {
+        let write_at = rows[i].first
+        for j in rows[i].first..rows[i].end {
+            let c = conflicts[j]
+            if lanes[c.other.to_u64()].shut!=0 { continue }
+            conflicts[write_at] = c
+            write_at += 1
+        }
+        rows[i].end = write_at
+    }
+    for i in 0u64..nodes.len() {
+        let node = nodes[i]
+        for j in node.first..node.end {
+            let id = incoming[j].to_u64()
+            let early = turn_stop_line(id,node,incoming,paths,edges,knots,lanes)
+            rows[id].early = traffic_flow_max(rows[id].early,early)
+        }
+    }
+}
+
+test "stop lines exclude the three boundaries" {
+    assert turn_clearance(-1.0,0.0)==0.0
+    assert turn_clearance(-9.0,0.0)==0.0
+    assert turn_clearance(-5.0,-1.9)==0.0
+    assert turn_clearance(-5.0,1.899)==6.2
+}

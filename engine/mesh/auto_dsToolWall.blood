@@ -1,0 +1,270 @@
+namespace mesh
+
+// Generated from block_parts.h::dsToolWall
+
+priv fn gen_tube_count_dsToolWall(mut m: Builder, mut out: [Command], pts: [V3], count: u64, r: f32, seg: i32) {
+    if count == 0 { return }
+    for i in 1u64..count {
+        mb_cyl(mut m, mut out, pts[i-1u64], pts[i], r, r, seg, false)
+    }
+    for i in 0u64..count {
+        mb_ball(mut m, mut out, pts[i], v(r,r,r), seg, 4)
+    }
+}
+
+priv fn f_dsToolWall_peg0(fused: bool, mut m: Builder, mut out: [Command], z_xEnd: f32, z_y: f32, z_z: f32, z_rad: f32) needs { Geometry, Extra } {
+    m.st = finish(0xB7BCC2u32, 7i32, 0.52, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(0.018, z_y, z_z), v(z_xEnd, z_y, z_z), z_rad, (z_rad * 1.25), 8i32, true)
+}
+
+priv fn f_dsToolWall_ringYZ1(fused: bool, mut m: Builder, mut out: [Command], z_x: f32, z_cy: f32, z_cz: f32, z_ry: f32, z_rz: f32, z_rad: f32, z_n: i32, z_seg: i32) needs { Geometry, Extra } {
+    let z_p: [V3; 512] = [zero(); 512]
+    let _len_z_p: u64 = 0u64
+    let _hi_1: i32 = (z_n + 1i32)
+    for z_i in 0i32.._hi_1 {
+        let z_a: f32 = ((6.28318530717959f32 * z_i.to_f32()) / z_n.to_f32())
+        z_p[_len_z_p] = v(z_x, mad(z_ry, Geometry.cos(z_a), z_cy, fused), mad(z_rz, Geometry.sin(z_a), z_cz, fused))
+        _len_z_p = (_len_z_p + 1u64)
+    }
+    gen_tube_count_dsToolWall(mut m, mut out, z_p, _len_z_p, z_rad, z_seg)
+}
+
+priv fn f_dsToolWall_ringXZ2(fused: bool, mut m: Builder, mut out: [Command], z_cx: f32, z_y: f32, z_cz: f32, z_rx: f32, z_rz: f32, z_rad: f32, z_n: i32, z_seg: i32) needs { Geometry, Extra } {
+    let z_p: [V3; 512] = [zero(); 512]
+    let _len_z_p: u64 = 0u64
+    let _hi_2: i32 = (z_n + 1i32)
+    for z_i in 0i32.._hi_2 {
+        let z_a: f32 = ((6.28318530717959f32 * z_i.to_f32()) / z_n.to_f32())
+        z_p[_len_z_p] = v(mad(z_rx, Geometry.cos(z_a), z_cx, fused), z_y, mad(z_rz, Geometry.sin(z_a), z_cz, fused))
+        _len_z_p = (_len_z_p + 1u64)
+    }
+    gen_tube_count_dsToolWall(mut m, mut out, z_p, _len_z_p, z_rad, z_seg)
+}
+
+priv fn f_dsToolWall_saw3(fused: bool, mut m: Builder, mut out: [Command], z_zc: f32, z_hcy: f32, z_ry: f32, z_rz: f32, z_tubeR: f32, z_yBot: f32, z_zsT: f32, z_zsB: f32, z_ztT: f32, z_ztB: f32, z_ytT: f32, z_ytB: f32, z_teeth: i32) needs { Geometry, Extra } {
+    let z_yTop: f32 = mad(-0.2, z_tubeR, (z_hcy - z_ry), fused)
+    m.st = finish(0x9A6A3Fu32, 8i32, 0.76, 0.0, 0.0)
+    f_dsToolWall_ringYZ1(fused, mut m, mut out, 0.058, z_hcy, z_zc, z_ry, z_rz, z_tubeR, 12i32, 6i32)
+    m.st = finish(0x9EA5ADu32, 7i32, 0.52, 0.0, 0.9)
+    mb_quad(mut m, mut out, v(0.059, z_yTop, (z_zc + z_ztT)), v(0.059, z_yBot, (z_zc + z_ztB)), v(0.059, z_yBot, (z_zc + z_zsB)), v(0.059, z_yTop, (z_zc + z_zsT)))
+    mb_quad(mut m, mut out, v(0.055, z_yTop, (z_zc + z_zsT)), v(0.055, z_yBot, (z_zc + z_zsB)), v(0.055, z_yBot, (z_zc + z_ztB)), v(0.055, z_yTop, (z_zc + z_ztT)))
+    let z_step: f32 = ((z_ytT - z_ytB) / z_teeth.to_f32())
+    let z_th: f32 = (z_step * 0.8)
+    for z_k in 0i32..z_teeth {
+        let z_y0: f32 = mad((-(z_step)), z_k.to_f32(), z_ytT, fused)
+        let z_y1: f32 = (z_y0 - z_th)
+        let z_y2: f32 = mad((-(z_th)), 0.34, z_y0, fused)
+        let z_y3: f32 = mad((-(z_th)), 0.68, z_y0, fused)
+        let z_z0: f32 = (z_ztT + (((z_ztB - z_ztT) * (z_y0 - z_yTop)) / (z_yBot - z_yTop)))
+        let z_z1: f32 = (z_ztT + (((z_ztB - z_ztT) * (z_y1 - z_yTop)) / (z_yBot - z_yTop)))
+        let z_z2: f32 = (z_ztT + (((z_ztB - z_ztT) * (z_y2 - z_yTop)) / (z_yBot - z_yTop)))
+        let z_z3: f32 = (z_ztT + (((z_ztB - z_ztT) * (z_y3 - z_yTop)) / (z_yBot - z_yTop)))
+        let z_a: V3 = v(0.059, z_y0, ((z_zc + z_z0) - 0.003))
+        let z_b: V3 = v(0.059, z_y1, ((z_zc + z_z1) - 0.003))
+        let z_c: V3 = v(0.059, z_y2, ((z_zc + z_z2) + 0.012))
+        let z_d: V3 = v(0.059, z_y3, ((z_zc + z_z3) + 0.012))
+        mb_quad(mut m, mut out, z_a, z_c, z_d, z_b)
+        let z_ab: V3 = v(0.055, z_y0, ((z_zc + z_z0) - 0.003))
+        let z_bb: V3 = v(0.055, z_y1, ((z_zc + z_z1) - 0.003))
+        let z_cb: V3 = v(0.055, z_y2, ((z_zc + z_z2) + 0.012))
+        let z_db: V3 = v(0.055, z_y3, ((z_zc + z_z3) + 0.012))
+        mb_quad(mut m, mut out, z_ab, z_bb, z_db, z_cb)
+    }
+    f_dsToolWall_peg0(fused, mut m, mut out, 0.088, (((z_hcy + z_ry) - z_tubeR) - 0.0045), z_zc, 0.0045)
+    m.st = finish(0xB08A3Au32, 7i32, 0.48, 0.0, 0.9)
+    mb_cyl(mut m, mut out, v(0.068, (z_yTop + 0.004), z_zc), v(0.075, (z_yTop + 0.004), z_zc), 0.004, 0.004, 6i32, true)
+}
+
+priv fn f_dsToolWall_pliers4(fused: bool, mut m: Builder, mut out: [Command], z_zc: f32, z_py: f32, z_jy: f32, z_hy: f32, z_jOff: f32, z_hOff: f32, z_clipY: f32, z_clipRx: f32, z_clipRz: f32, z_hex: i32) needs { Geometry, Extra } {
+    let z_hr: f32 = mad(0.16, z_jOff, 0.0044, fused)
+    m.st = finish(0x5A5F65u32, 7i32, 0.58, 0.0, 0.7)
+    mb_box(mut m, mut out, v(0.029, z_clipY, z_zc), v(0.011, 0.009, 0.014), 0i32)
+    m.st = finish(0xA9AFB6u32, 7i32, 0.5, 0.0, 0.9)
+    f_dsToolWall_ringXZ2(fused, mut m, mut out, 0.052, z_clipY, z_zc, z_clipRx, z_clipRz, 0.004, 10i32, 6i32)
+    m.st = finish(0x484C52u32, 7i32, 0.58, 0.0, 0.75)
+    mb_cyl(mut m, mut out, v(0.043, z_py, z_zc), v(0.061, z_py, z_zc), 0.0075, 0.0075, 8i32, true)
+    m.st = finish(0x9AA1A9u32, 7i32, 0.52, 0.0, 0.9)
+    let z_jr0: f32 = mad(0.36, z_jOff, 0.0045, fused)
+    let z_jr1: f32 = mad(0.16, z_jOff, 0.0012, fused)
+    mb_cyl(mut m, mut out, v(0.052, (z_py + 0.002), (z_zc - 0.003)), v(0.052, z_jy, (z_zc - z_jOff)), z_jr0, z_jr1, 8i32, true)
+    mb_cyl(mut m, mut out, v(0.052, (z_py + 0.002), (z_zc + 0.003)), v(0.052, z_jy, (z_zc + z_jOff)), z_jr0, z_jr1, 8i32, true)
+    m.st = finish(z_hex.to_u32(), 24i32, 0.82, 0.0, 0.0)
+    let z_my: f32 = (0.5 * (z_py + z_hy))
+    for _j_5 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_5 * 2i32))
+        let z_hp: [V3; 3] = [v(0.052, (z_py - 0.003), mad(0.003, z_s.to_f32(), z_zc, fused)), v(0.052, z_my, mad((0.52 * z_hOff), z_s.to_f32(), z_zc, fused)), v(0.052, z_hy, mad(z_hOff, z_s.to_f32(), z_zc, fused))]
+        mb_tube(mut m, mut out, z_hp, z_hr, 6i32)
+        mb_ball(mut m, mut out, v(0.052, z_hy, mad(z_hOff, z_s.to_f32(), z_zc, fused)), v(z_hr, (z_hr * 1.25), z_hr), 8i32, 4i32)
+    }
+}
+
+priv fn f_dsToolWall_screwdriver5(fused: bool, mut m: Builder, mut out: [Command], z_z: f32, z_ySplit: f32, z_yTop: f32, z_rMid: f32, z_shaftEndY: f32, z_shaftR: f32, z_tipKind: i32, z_hex: i32) needs { Geometry, Extra } {
+    let z_rb: f32 = (0.58 * z_rMid)
+    m.st = finish(z_hex.to_u32(), 24i32, 0.8, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.054, 0.891, z_z), v(0.054, z_ySplit, z_z), z_rb, z_rMid, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.054, z_ySplit, z_z), v(0.054, z_yTop, z_z), z_rMid, z_rb, 10i32, true)
+    mb_ball(mut m, mut out, v(0.054, z_yTop, z_z), v(z_rb, (z_rb * 1.1), z_rb), 8i32, 5i32)
+    m.st = finish(0xA5ABB2u32, 7i32, 0.5, 0.0, 0.9)
+    mb_cyl(mut m, mut out, v(0.054, 0.891, z_z), v(0.054, z_shaftEndY, z_z), z_shaftR, z_shaftR, 6i32, false)
+    if (z_tipKind == 0i32) {
+        mb_box(mut m, mut out, v(0.054, (z_shaftEndY - 0.006), z_z), v(0.0018, 0.01, 0.0065), 0i32)
+    } else {
+        mb_cyl(mut m, mut out, v(0.054, (z_shaftEndY + 0.003), z_z), v(0.054, (z_shaftEndY - 0.012), z_z), z_shaftR, 0.0009, 6i32, true)
+    }
+}
+
+priv fn model_dsToolWall(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    m.st = finish(0x7B5231u32, 8i32, 0.82, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.0225, 0.03, 0.0), v(0.0225, 0.03, 0.8), 0.005)
+    mb_roundBox(mut m, mut out, v(0.0225, 1.07, 0.0), v(0.0225, 0.03, 0.8), 0.005)
+    mb_roundBox(mut m, mut out, v(0.0225, 0.55, -0.78), v(0.0225, 0.49, 0.02), 0.005)
+    mb_roundBox(mut m, mut out, v(0.0225, 0.55, 0.78), v(0.0225, 0.49, 0.02), 0.005)
+    for z_i in 0i32..8i32 {
+        let z_rr: i32 = (166i32 + gridlock.rng_i(mut rng, 22i32))
+        let z_gg: i32 = (126i32 + gridlock.rng_i(mut rng, 18i32))
+        let z_bb: i32 = (86i32 + gridlock.rng_i(mut rng, 15i32))
+        m.st = finish(((((z_rr << 16i32) | (z_gg << 8i32)) | z_bb)).to_u32(), 8i32, 0.78, 0.0, 0.0)
+        let z_z0: f32 = mad(0.19, z_i.to_f32(), -0.76, fused)
+        mb_box(mut m, mut out, v(0.009, 0.55, (z_z0 + 0.095)), v(0.009, 0.49, 0.095), 0i32)
+    }
+    m.st = finish(0x181818u32, 0i32, 0.95, 0.0, 0.0)
+    for z_c in 0i32..8i32 {
+        let z_z: f32 = mad(0.188, z_c.to_f32(), -0.66, fused)
+        for z_r in 0i32..5i32 {
+            let z_y: f32 = mad(0.212, z_r.to_f32(), 0.15, fused)
+            mb_cyl(mut m, mut out, v(0.018, z_y, z_z), v(0.0192, z_y, z_z), 0.0065, 0.0065, 6i32, true)
+        }
+    }
+    m.st = finish(0x6E7378u32, 7i32, 0.55, 0.0, 0.85)
+    for z_i_2 in 0i32..2i32 {
+        for _j_3 in 0i32..2i32 {
+            let z_j: i32 = (-1i32 + (_j_3 * 2i32))
+            let z_y_2: f32 = (if (z_i_2 == 0i32) { 0.03 } else { 1.07 })
+            mb_cyl(mut m, mut out, v(0.043, z_y_2, (0.78 * z_j.to_f32())), v(0.05, z_y_2, (0.78 * z_j.to_f32())), 0.0075, 0.0075, 6i32, true)
+        }
+    }
+    f_dsToolWall_saw3(fused, mut m, mut out, -0.665, 0.962, 0.032, 0.036, 0.011, 0.455, 0.05, 0.03, 0.052, 0.008, 0.9, 0.485, 16i32)
+    f_dsToolWall_saw3(fused, mut m, mut out, -0.53, 0.958, 0.03, 0.031, 0.01, 0.565, 0.044, 0.025, 0.046, 0.006, 0.892, 0.592, 12i32)
+    m.st = finish(0x8C939Bu32, 7i32, 0.55, 0.0, 0.85)
+    mb_roundBox(mut m, mut out, v(0.055, 0.955, -0.385), v(0.02, 0.022, 0.045), 0.006)
+    mb_cyl(mut m, mut out, v(0.055, 0.955, -0.428), v(0.055, 0.955, -0.454), 0.021, 0.024, 12i32, true)
+    m.st = finish(0x838A92u32, 7i32, 0.58, 0.0, 0.8)
+    for _j_4 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_4 * 2i32))
+        let z_cp: [V3; 4] = [v(mad(0.0075, z_s.to_f32(), 0.055, fused), 0.955, -0.338), v(mad(0.0075, z_s.to_f32(), 0.055, fused), 0.951, -0.316), v(mad(0.0085, z_s.to_f32(), 0.055, fused), 0.933, -0.299), v(mad(0.01, z_s.to_f32(), 0.055, fused), mad(0.003, z_s.to_f32(), 0.902, fused), -0.288)]
+        mb_tube(mut m, mut out, z_cp, 0.0068, 6i32)
+    }
+    f_dsToolWall_peg0(fused, mut m, mut out, 0.1, 0.9285, -0.421, 0.0045)
+    f_dsToolWall_peg0(fused, mut m, mut out, 0.1, 0.9285, -0.349, 0.0045)
+    m.st = finish(0x9E6B3Eu32, 8i32, 0.78, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.055, 0.58, -0.385), v(0.055, 0.938, -0.385), 0.017, 0.0145, 10i32, true)
+    m.st = finish(0x2E2C2Au32, 23i32, 0.88, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.055, 0.58, -0.385), v(0.055, 0.705, -0.385), 0.0195, 0.0185, 10i32, true)
+    m.st = finish(0x8E959Du32, 7i32, 0.54, 0.0, 0.85)
+    mb_roundBox(mut m, mut out, v(0.055, 0.95, -0.225), v(0.018, 0.019, 0.042), 0.005)
+    mb_cyl(mut m, mut out, v(0.055, 0.95, -0.265), v(0.055, 0.95, -0.289), 0.019, 0.022, 12i32, true)
+    mb_ball(mut m, mut out, v(0.055, 0.95, -0.171), v(0.0185, 0.0185, 0.0185), 8i32, 5i32)
+    f_dsToolWall_peg0(fused, mut m, mut out, 0.1, 0.927, -0.255, 0.0042)
+    f_dsToolWall_peg0(fused, mut m, mut out, 0.1, 0.927, -0.195, 0.0042)
+    m.st = finish(0x96653Au32, 8i32, 0.78, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.055, 0.63, -0.225), v(0.055, 0.934, -0.225), 0.0155, 0.0135, 10i32, true)
+    m.st = finish(0x243B52u32, 23i32, 0.86, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.055, 0.63, -0.225), v(0.055, 0.735, -0.225), 0.018, 0.0172, 10i32, true)
+    let z_wz: [f32; 5] = [-0.11, -0.035, 0.04, 0.115, 0.19]
+    let z_wl: [f32; 5] = [0.16, 0.195, 0.23, 0.265, 0.3]
+    for z_i_3 in 0i32..5i32 {
+        let z_zc: f32 = z_wz[z_i_3.to_u64()]
+        let z_L: f32 = z_wl[z_i_3.to_u64()]
+        let z_rr_2: f32 = mad(0.02, z_L, 0.012, fused)
+        let z_tr: f32 = mad(0.008, z_L, 0.0045, fused)
+        let z_cy: f32 = ((0.899 - z_rr_2) + z_tr)
+        let z_hw: f32 = mad(0.02, z_L, 0.005, fused)
+        let z_jb: f32 = (0.899 - z_L)
+        let z_jl: f32 = mad(0.08, z_L, 0.026, fused)
+        let z_jt: f32 = (z_jb + z_jl)
+        let z_stTop: f32 = mad(z_tr, 0.8, (z_cy - z_rr_2), fused)
+        m.st = finish(0x9CA3ABu32, 7i32, 0.52, 0.0, 0.9)
+        f_dsToolWall_ringYZ1(fused, mut m, mut out, 0.05, z_cy, z_zc, z_rr_2, z_rr_2, z_tr, 10i32, 6i32)
+        mb_roundBox(mut m, mut out, v(0.05, ((z_stTop + z_jt) * 0.5), z_zc), v(0.0032, ((z_stTop - z_jt) * 0.5), z_hw), 0.0022)
+        let z_outer: f32 = (1.75 * z_hw)
+        mb_roundBox(mut m, mut out, v(0.05, (z_jt - 0.004), z_zc), v(0.0032, 0.006, z_outer), 0.002)
+        let z_ph: f32 = (0.55 * z_hw)
+        let z_poff: f32 = (z_outer - z_ph)
+        let z_pTop: f32 = (z_jt - 0.008)
+        let z_pcy: f32 = ((z_pTop + z_jb) * 0.5)
+        let z_phy: f32 = ((z_pTop - z_jb) * 0.5)
+        mb_box(mut m, mut out, v(0.05, z_pcy, (z_zc - z_poff)), v(0.0032, z_phy, z_ph), 0i32)
+        mb_box(mut m, mut out, v(0.05, z_pcy, (z_zc + z_poff)), v(0.0032, z_phy, z_ph), 0i32)
+        f_dsToolWall_peg0(fused, mut m, mut out, 0.1, 0.8952, z_zc, 0.0038)
+    }
+    f_dsToolWall_pliers4(fused, mut m, mut out, 0.252, 0.865, 0.93, 0.705, 0.011, 0.024, 0.79, 0.01, 0.021, 11680306i32)
+    f_dsToolWall_pliers4(fused, mut m, mut out, 0.328, 0.855, 0.918, 0.715, 0.008, 0.021, 0.785, 0.009, 0.0195, 14066463i32)
+    m.st = finish(0x855833u32, 8i32, 0.78, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.054, 0.879, 0.4625), v(0.036, 0.012, 0.0875), 0.004)
+    m.st = finish(0x686D73u32, 7i32, 0.56, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(0.089, 0.879, 0.381), v(0.094, 0.879, 0.381), 0.005, 0.0055, 6i32, true)
+    mb_cyl(mut m, mut out, v(0.089, 0.879, 0.544), v(0.094, 0.879, 0.544), 0.005, 0.0055, 6i32, true)
+    f_dsToolWall_screwdriver5(fused, mut m, mut out, 0.405, 0.958, 1.012, 0.019, 0.705, 0.0048, 0i32, 11546666i32)
+    f_dsToolWall_screwdriver5(fused, mut m, mut out, 0.4625, 0.946, 0.988, 0.017, 0.742, 0.0042, 1i32, 14198300i32)
+    f_dsToolWall_screwdriver5(fused, mut m, mut out, 0.52, 0.934, 0.97, 0.015, 0.772, 0.0036, 0i32, 3043240i32)
+    f_dsToolWall_peg0(fused, mut m, mut out, 0.095, 0.9576, 0.6, 0.0045)
+    f_dsToolWall_peg0(fused, mut m, mut out, 0.095, 0.9576, 0.715, 0.0045)
+    m.st = finish(0x7C4E2Bu32, 8i32, 0.76, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.045, 0.99, 0.655), v(0.02, 0.028, 0.095), 0.005)
+    m.st = finish(0xB89A3Au32, 7i32, 0.48, 0.0, 0.9)
+    mb_box(mut m, mut out, v(0.0655, 0.968, 0.655), v(0.0015, 0.006, 0.094), 0i32)
+    m.st = finish(0xA6ADB5u32, 7i32, 0.5, 0.0, 0.9)
+    mb_box(mut m, mut out, v(0.054, 0.835, 0.574), v(0.0025, 0.135, 0.014), 0i32)
+    m.st = finish(0x222222u32, 0i32, 0.86, 0.0, 0.0)
+    for z_i_4 in 0i32..6i32 {
+        let z_y_3: f32 = mad(0.04, z_i_4.to_f32(), 0.73, fused)
+        let z_hz: f32 = (if ((z_i_4 % 2i32) == 0i32) { 0.008 } else { 0.0045 })
+        mb_box(mut m, mut out, v(0.0568, z_y_3, (0.56 + z_hz)), v(0.0007, 0.001, z_hz), 0i32)
+    }
+    m.st = finish(0x666B70u32, 7i32, 0.56, 0.0, 0.85)
+    mb_box(mut m, mut out, v(0.024, 0.48, 0.655), v(0.006, 0.045, 0.045), 0i32)
+    mb_cyl(mut m, mut out, v(0.029, 0.48, 0.655), v(0.15, 0.48, 0.655), 0.011, 0.011, 8i32, true)
+    m.st = finish(0xD8751Eu32, 0i32, 0.58, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.06, 0.48, 0.655), v(0.068, 0.48, 0.655), 0.086, 0.086, 16i32, true)
+    mb_cyl(mut m, mut out, v(0.118, 0.48, 0.655), v(0.126, 0.48, 0.655), 0.086, 0.086, 16i32, true)
+    m.st = finish(0x43464Au32, 0i32, 0.72, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.068, 0.48, 0.655), v(0.118, 0.48, 0.655), 0.05, 0.05, 14i32, false)
+    m.st = finish(0x202020u32, 0i32, 0.88, 0.0, 0.0)
+    for z_i_5 in 0i32..4i32 {
+        let z_a: f32 = ((3.14159265358979f32 * 0.5) * z_i_5.to_f32())
+        let z_hy: f32 = mad(0.06, Geometry.cos(z_a), 0.48, fused)
+        let z_hz_2: f32 = mad(0.06, Geometry.sin(z_a), 0.655, fused)
+        mb_cyl(mut m, mut out, v(0.126, z_hy, z_hz_2), v(0.1275, z_hy, z_hz_2), 0.008, 0.008, 6i32, true)
+    }
+    m.st = finish(0xA7ADB5u32, 7i32, 0.5, 0.0, 0.9)
+    mb_cyl(mut m, mut out, v(0.126, 0.48, 0.655), v(0.143, 0.48, 0.655), 0.022, 0.02, 10i32, true)
+    mb_cyl(mut m, mut out, v(0.143, 0.48, 0.655), v(0.158, 0.48, 0.655), 0.013, 0.014, 8i32, true)
+    m.st = finish(0x1D1D1Du32, 23i32, 0.86, 0.0, 0.0)
+    for z_i_6 in 0i32..3i32 {
+        let z_x: f32 = mad(0.014, z_i_6.to_f32(), 0.076, fused)
+        let z_R: f32 = (0.058 + draw(mut rng, -0.0015, 0.0015, fused))
+        f_dsToolWall_ringYZ1(fused, mut m, mut out, z_x, 0.48, 0.655, z_R, z_R, 0.0075, 12i32, 6i32)
+    }
+    let z_tail: [V3; 4] = [v(0.104, 0.424, 0.655), v(0.108, 0.392, 0.657), v(0.101, 0.36, 0.661), v(0.105, 0.336, 0.657)]
+    mb_tube(mut m, mut out, z_tail, 0.0075, 6i32)
+    m.st = finish(0xD8751Eu32, 0i32, 0.62, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(0.105, 0.32, 0.657), v(0.013, 0.018, 0.01), 0.004)
+    m.st = finish(0xB3B8BEu32, 7i32, 0.5, 0.0, 0.9)
+    mb_cyl(mut m, mut out, v(0.099, 0.304, 0.657), v(0.099, 0.29, 0.657), 0.0026, 0.0022, 5i32, true)
+    mb_cyl(mut m, mut out, v(0.111, 0.304, 0.657), v(0.111, 0.29, 0.657), 0.0026, 0.0022, 5i32, true)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsToolWall")
+pub fn grid_placed_dsToolWall(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsToolWall(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

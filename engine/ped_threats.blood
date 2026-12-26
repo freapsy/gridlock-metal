@@ -1,0 +1,153 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct PedThreat {
+    position: DynamicsVec, velocity: DynamicsVec, half: DynamicsVec
+    speed: f32, generation: u32, driver: i32
+}
+@derive(Copy) @repr(C) pub struct PedWitness {
+    position: DynamicsVec, slot: i32, id: u32, dodged: u32
+    guts: f32, stun: f32, cool: f32, react: f32
+    seated: bool, pram: bool
+}
+@derive(Copy) @repr(C) pub struct PedEscape {
+    direction: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    slide: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    yaw: f32 = 0.0
+}
+@derive(Copy) @repr(C) pub struct PedReaction {
+    slot: i32 = 0, kind: i32 = 0
+    react: f32 = 0.0, cool: f32 = 0.0, stun: f32 = 0.0
+    probe: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+    primary: PedEscape = PedEscape {}, opposite: PedEscape = PedEscape {}
+    reverse: bool = false, report: bool = false, worry: bool = false
+}
+
+priv const THREAT_STARTLE: i32 = 1
+priv const THREAT_PASS: i32 = 2
+priv const THREAT_FREEZE: i32 = 3
+priv const THREAT_STEP: i32 = 4
+priv const THREAT_FALL: i32 = 5
+priv const THREAT_DIVE: i32 = 6
+
+// Keep the unsigned wrap of the original hash. This is independent of
+// the shared random stream used by voices and the ragdoll launch.
+@overflow(wrap)
+priv fn threat_style(id: u32, generation: u32) -> u32 {
+    (id * 37u32 + generation * 13u32) % 100u32
+}
+
+priv fn threat_escape(kind: i32, forward: DynamicsVec, out: DynamicsVec, push: f32) -> PedEscape needs { Math } {
+    let response = PedEscape {}
+    if kind == THREAT_STEP {
+        response.slide = dyn_mul(dyn_add(out, dyn_mul(forward, 0.15)), push)
+    } else if kind == THREAT_DIVE {
+        response.direction = contact_unit(dyn_add(out, dyn_mul(forward, 0.25)))
+        response.yaw = Math.atan2(response.direction.z, response.direction.x)
+        response.slide = dyn_mul(response.direction, 1.2)
+    }
+    response
+}
+
+// Plan both sides of a dodge. Only the host knows which way is clear.
+// A seated witness cannot sidestep, but may freeze before getting up.
+priv fn threat_dodge(c: PedThreat, n: PedWitness, forward: DynamicsVec,
+                     offset: f32, time: f32, width: f32) -> PedReaction needs { Math } {
+    let a = PedReaction { slot: n.slot, report: c.driver == 0, reverse: dyn_abs(offset) < 0.6 }
+    let sign = if dyn_abs(offset) > 0.1 { dyn_sign(offset) }
+               else if (n.id & 1u32) != 0 { 1.0f32 } else { -1.0f32 }
+    a.probe = dyn_mul(ped_side(forward), sign)
+    let style = threat_style(n.id, c.generation)
+    if style < 20 {
+        a.kind = THREAT_FREEZE
+        a.react = 1.0
+        a.cool = 1.6
+        a.stun = maxf(n.stun, time + 0.5)
+        return a
+    }
+    if style < 74 && !n.seated {
+        a.kind = THREAT_STEP
+        a.react = 0.8
+        a.cool = 1.6
+    } else if style < 95 {
+        a.kind = THREAT_FALL
+        // Launch magnitudes are drawn after releasing a site and reserving
+        // a ragdoll. The spin axis follows the chosen side.
+        a.primary.direction = dyn_mul(forward, 0.5)
+        a.primary.slide = dyn_mul(forward, sign)
+        return a
+    } else {
+        a.kind = THREAT_DIVE
+    }
+    let push = clamp((width + 0.55 - dyn_abs(offset)) * 3.6, 1.6, 5.2)
+    a.primary = threat_escape(a.kind, forward, a.probe, push)
+    if a.reverse { a.opposite = threat_escape(a.kind, forward, dyn_mul(a.probe, -1.0), push) }
+    a
+}
+
+priv fn threat_plan(c: PedThreat, n: PedWitness, forward: DynamicsVec, wild: bool) -> PedReaction needs { Math } {
+    let delta = ped_flat(dyn_sub(n.position, c.position))
+    let ahead = dyn_dot(delta, forward) - c.half.x
+    let offset = dyn_dot(delta, ped_side(forward))
+    let width = c.half.z + 0.38
+    if ahead < -0.6 || ahead > c.speed.fma(1.5, 2.0) || dyn_abs(offset) > width + 2.2 { return PedReaction {} }
+    let time = maxf(0.0, ahead) / c.speed
+    let direct = dyn_abs(offset) < width
+    if !wild && (!direct || time > 0.45) { return PedReaction {} }
+    if n.seated && time > 0.5 { return PedReaction { slot: n.slot, kind: THREAT_STARTLE, react: 0.8 } }
+    if direct && time < n.guts.fma(0.18, 0.62) && c.speed > 3.6 && !n.pram {
+        if n.stun > 0.0 || n.dodged == c.generation { return PedReaction {} }
+        return threat_dodge(c, n, forward, offset, time, width)
+    }
+    if wild && time < 1.5 && n.cool <= 0.0 && contact_length(c.velocity) > 4.0 {
+        let a = PedReaction { slot: n.slot, kind: THREAT_PASS, cool: 1.6, react: maxf(n.react, 0.9),
+                              worry: c.position.y > n.position.y - 0.05 }
+        let sign = if dyn_abs(offset) > 0.1 { dyn_sign(offset) } else { 1.0f32 }
+        a.probe = dyn_mul(ped_side(forward), sign)
+        a.primary.slide = dyn_mul(a.probe, clamp((width + 0.9 - dyn_abs(offset)) * 3.4, 1.0, 5.5))
+        return a
+    }
+    PedReaction {}
+}
+
+// Preserve slot order. Allocating a ragdoll can release a later witness,
+// so end the batch at that exact point and let the host refresh the tail.
+@export("grid_ped_threats")
+pub fn pedestrian_threats(c: PedThreat, people: [PedWitness], mut plans: [PedReaction]) -> u64 needs { Math } {
+    assert plans.len() >= people.len()
+    let count = 0u64
+    if c.speed < 2.4 { return count }
+    let forward = dyn_mul(ped_flat(c.velocity), 1.0 / c.speed)
+    let wild = c.driver == 0 || c.driver == -1 || c.driver == 3 || c.driver == 2
+    for i in 0u64..people.len() {
+        let a = threat_plan(c, people[i], forward, wild)
+        if a.kind == 0 { continue }
+        plans[count] = a
+        count += 1
+        if a.kind == THREAT_FALL { break }
+    }
+    count
+}
+
+test "ped threats preserves style boundaries and generation wrap" {
+    assert threat_style(38, 1) == 19 && threat_style(11, 1) == 20
+    assert threat_style(80, 1) == 73 && threat_style(53, 1) == 74
+    assert threat_style(13, 1) == 94 && threat_style(86, 1) == 95
+    assert threat_style(1, 4294967295u32) == 24
+}
+
+test "ped threats leaves the tail for a fresh scan after a fall" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let car = PedThreat { position: p, velocity: DynamicsVec { x: 8.0, y: 0.0, z: 0.0 },
+                              half: DynamicsVec { x: 2.0, y: 1.0, z: 1.0 }, speed: 8.0, generation: 1, driver: 0 }
+        let n = PedWitness { position: DynamicsVec { x: 4.0, y: 0.0, z: 0.0 }, slot: 1, id: 1, dodged: 0,
+                             guts: 0.0, stun: 0.0, cool: 0.0, react: 0.0, seated: false, pram: false }
+        let crowd = [n, n, n]
+        crowd[1].id = 2
+        crowd[1].slot = 2
+        let plans = [PedReaction {}; 3]
+        assert pedestrian_threats(car, crowd, mut plans) == 2
+        assert plans[0].kind == THREAT_STEP && plans[0].report && plans[0].probe.z > 0.0
+        assert plans[1].kind == THREAT_FALL && plans[1].probe.z < 0.0 && plans[2].kind == 0
+    }
+}

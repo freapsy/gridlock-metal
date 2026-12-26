@@ -1,0 +1,142 @@
+namespace gridlock
+
+// The craft frame starts at its centre of gravity. Seat height for the
+// standing player's origin is measured from the underside of the hull.
+@derive(Copy) @repr(C) pub struct PilotFrame {
+    centre: CraftVec, rotation: CraftVec, scalar: f32, seat: CraftVec, height: f32
+}
+@repr(C) pub struct PilotPose { position: CraftVec, yaw: f32 }
+priv fn pilot_rotate(f: PilotFrame, p: CraftVec) -> CraftVec {
+    let v = craft_scale(craft_cross(f.rotation, p), 2.0)
+    craft_add(craft_add(p, craft_scale(v, f.scalar)), craft_cross(f.rotation, v))
+}
+@export("grid_pilot_pose")
+pub fn pilot_pose(f: PilotFrame) -> PilotPose needs { Math } {
+    let foot = CraftVec { x: f.seat.x, y: 0.1 - f.height, z: f.seat.z }
+    let front = pilot_rotate(f, CraftVec { x: 1.0 })
+    PilotPose { position: craft_add(f.centre, pilot_rotate(f, foot)), yaw: Math.atan2(front.z, front.x) }
+}
+
+@repr(C) pub struct PilotInput {
+    kind: i32 = 0, elapsed: f32 = 0.0, wet: f32 = 0.0, health: f32 = 1.0, up: f32 = 1.0
+    shake: f32 = 0.0, kick: f32 = 0.0, pitch: f32 = 0.0, roll: f32 = 0.0, yaw: f32 = 0.0
+    horizontal: f32 = 0.0, vertical: f32 = 0.0, gas: f32 = 0.0, brake: f32 = 0.0
+    running: bool = false, wreck: bool = false, dead: bool = false, busted: bool = false, enter: bool = false
+}
+@repr(C) pub struct PilotCommand {
+    pitch: f32 = 0.0, roll: f32 = 0.0, yaw: f32 = 0.0, lift: f32 = 0.0
+    shake: f32, injury: f32 = 0.0, start_pitch: f32 = 0.0
+    leave: bool = false, boat: bool = false, can_aim: bool = false
+}
+
+@export("grid_pilot_step")
+pub fn pilot_step(s: PilotInput, keys: [bool], dt: f32) -> PilotCommand needs { Math } {
+    assert keys.len() == K_COUNT
+    let boat = s.kind < 2
+    let ski = s.kind == 0
+    let ready = s.elapsed > 0.5
+    let a = PilotCommand { shake: maxf(s.shake, s.kick), boat: boat }
+    if s.wreck { a.injury = 1.4 }
+    a.leave = s.wreck || s.dead || s.busted || (ready && s.enter) ||
+              (!boat && s.wet > 4.0) || (ski && s.up < 0.1)
+    if a.leave { return a }
+    if !s.running && ready && s.wet == 0.0 && s.health > 0.02 {
+        a.start_pitch = if ski { 1.5 } else if boat { 1.0 } else { 0.75 }
+    }
+
+    // On water the throttle follows the digital keys, never the pitch stick.
+    let side = if s.horizontal != 0.0 { s.horizontal } else { flow_axis(keys[K_RIGHT], keys[K_LEFT]) }
+    let keys_up = flow_axis(keys[K_UP], keys[K_DOWN])
+    let pitch = if s.vertical != 0.0 { s.vertical } else { keys_up }
+    let rudder = if boat { side } else { flow_axis(keys[K_ACT], keys[K_Q]) }
+    a.pitch = craft_damp(s.pitch, if boat { 0.0 } else { pitch }, 9.0, dt)
+    a.roll = craft_damp(s.roll, if boat { 0.0 } else { side }, 9.0, dt)
+    a.yaw = craft_damp(s.yaw, rudder, 7.0, dt)
+    a.lift = if s.gas + s.brake > 0.0 { s.gas - s.brake }
+             else if boat { keys_up }
+             else { flow_axis(keys[K_OLLIE], keys[K_MANUAL] || keys[K_X]) }
+    a.can_aim = boat && s.up > 0.4
+    a
+}
+
+@repr(C) pub struct PilotDeparture {
+    velocity: CraftVec, right: CraftVec, seat: CraftVec
+    width: f32, height: f32, centre_y: f32, floor_y: f32, water_y: f32
+    boat: bool, wreck: bool
+}
+@repr(C) pub struct PilotExit {
+    launch: CraftVec = CraftVec {}, spin: CraftVec = CraftVec {}, fallback: CraftVec = CraftVec {}
+    floor_limit: f32 = 0.0, floor_min: f32 = 0.0, fallback_y: f32 = 0.0, vertical: f32 = 0.0
+    thrown: bool = false, swim: bool = false
+}
+
+// A single departure request supplies local probes in search order. The
+// host stops at the first open spot and only then samples the final pose.
+@export("grid_pilot_exit")
+pub fn pilot_exit(s: PilotDeparture, mut r: Rng, mut spots: [CraftVec]) -> PilotExit needs { Math } {
+    let side = if s.seat.z < 0.0 { -1.0f32 } else { 1.0f32 }
+    let clearance = s.centre_y - s.height - maxf(s.floor_y, s.water_y)
+    let a = PilotExit {}
+    if craft_len(s.velocity) > 6.5 || (!s.boat && clearance > 1.4) || s.wreck {
+        a.thrown = true
+        a.launch = craft_add(s.velocity, craft_scale(s.right, side * 2.5))
+        a.launch.y += if s.wreck { 5.0 } else { 1.2 }
+        let spin = rng_dir(mut r)
+        a.spin = craft_scale(CraftVec { x: spin.x, y: spin.y, z: spin.z }, 1.5)
+        return a
+    }
+    assert spots.len() == 42
+    let radius = 0.55f32
+    for ring in 0u64..7u64 {
+        for edge in 0u64..2u64 {
+            let sign = if edge == 0 { side } else { -side }
+            let point = CraftVec { x: s.seat.x, y: s.height, z: sign * (s.width + radius) }
+            let i = ring * 6 + edge * 3
+            spots[i] = point
+            point.x = s.seat.x + 1.4
+            spots[i + 1] = point
+            point.x = s.seat.x - 1.4
+            spots[i + 2] = point
+        }
+        radius += 0.5
+    }
+    a.floor_limit = s.centre_y + 2.9
+    a.floor_min = s.centre_y - 2.5
+    a.swim = s.water_y >= -100.0
+    if a.swim {
+        a.fallback = CraftVec { x: s.seat.x, y: s.height, z: side * (s.width + 0.8) }
+        a.fallback_y = s.water_y - 1.2
+        a.vertical = -3.2
+    } else {
+        a.fallback = CraftVec { x: s.seat.x, z: side * (s.width + 1.0) }
+        a.fallback_y = s.centre_y + 1.0
+    }
+    a
+}
+
+test "player craft engine and voluntary exit share the half-second lock" {
+    provide { Math } {
+        let keys = [false; 44]
+        let s = PilotInput { elapsed: 0.5, enter: true }
+        let wait = pilot_step(s, keys, 0.016)
+        assert !wait.leave && wait.start_pitch == 0.0
+        s.elapsed = 0.51
+        assert pilot_step(s, keys, 0.016).leave
+        s.enter = false
+        assert pilot_step(s, keys, 0.016).start_pitch == 1.5
+    }
+}
+
+test "player craft exit checks the seat side first and keeps random state on land" {
+    provide { Math } {
+        let r = rng_seed(33)
+        let before = r.s
+        let spots = [CraftVec {}; 42]
+        let s = PilotDeparture { velocity: CraftVec { x: 6.5 }, right: CraftVec { z: 1.0 },
+            seat: CraftVec { z: -0.5 }, width: 1.0, height: 1.0, centre_y: 1.0, floor_y: 0.0,
+            water_y: -101.0, boat: false, wreck: false }
+        let a = pilot_exit(s, mut r, mut spots)
+        assert !a.thrown && !a.swim && r.s == before
+        assert spots[0].z < 0.0 && spots[3].z > 0.0 && spots[41].x == -1.4f32
+    }
+}

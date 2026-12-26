@@ -1,0 +1,103 @@
+namespace mesh
+
+// Zusatzdaten stehen getrennt, damit mesh_Command bei 132 Bytes bleibt.
+// Indizes sind immer u32, auch jenseits der exakten Ganzzahlen von f32.
+@derive(Copy) @repr(C) pub struct Face { a: u32, b: u32, c: u32 }
+@derive(Copy) @repr(C) pub struct Rect { u0: f32, v0: f32, u1: f32, v1: f32 }
+
+priv fn direct_vertex(cmd: Command, mut q: Size, mut vertices: [Vertex]) -> u32 needs { Geometry } {
+    let index = q.v.to_u32()
+    emit(cmd, cmd.a, cmd.b, cmd.c.x, cmd.c.y, mut q, mut vertices)
+    index
+}
+
+priv fn quad_uv(cmd: Command, r: Rect, mut q: Size, mut vertices: [Vertex], mut indices: [u32]) needs { Geometry } {
+    let n = norm(cross(sub(cmd.b, cmd.a), sub(cmd.c, cmd.a)))
+    let base = q.v
+    emit(cmd, cmd.a, n, r.u0, r.v0, mut q, mut vertices)
+    emit(cmd, cmd.b, n, r.u1, r.v0, mut q, mut vertices)
+    emit(cmd, cmd.c, n, r.u1, r.v1, mut q, mut vertices)
+    emit(cmd, cmd.d, n, r.u0, r.v1, mut q, mut vertices)
+    tri(base, base + 1, base + 2, mut q, mut indices)
+    tri(base, base + 2, base + 3, mut q, mut indices)
+}
+
+// Alle Verweise vor dem Schreiben gegen die Größe der fertigen Liste prüfen.
+// Damit dürfen Dreiecke auch auf später definierte Vertices zeigen.
+priv fn direct_size(cmds: [Command], faces: [Face], rects: [Rect], ids: u64) -> Size {
+    let n = Size { code: 0, v: 0, i: 0 }
+    let raw = 0u64
+    let need = 0u64
+    for j in 0u64..cmds.len() {
+        let cmd = cmds[j]
+        if cmd.op != 9 && (cmd.st.mat < 0 || cmd.st.mat > 255) { return failure(-2) }
+        if cmd.op == 8 {
+            n.v += 1
+            raw += 1
+        } else if cmd.op == 9 {
+            if cmd.skip < 0 || cmd.skip.to_u64() >= faces.len() { return failure(-5) }
+            let f = faces[cmd.skip.to_u64()]
+            if f.a.to_u64() >= need { need = f.a.to_u64() + 1 }
+            if f.b.to_u64() >= need { need = f.b.to_u64() + 1 }
+            if f.c.to_u64() >= need { need = f.c.to_u64() + 1 }
+            n.i += 3
+        } else if cmd.op == 10 {
+            if cmd.skip < 0 || cmd.skip.to_u64() >= rects.len() { return failure(-5) }
+            n.v += 4
+            n.i += 6
+        } else {
+            let item = measure(cmds[j..j + 1], true)
+            if item.code != 0 { return item }
+            n.v += item.v
+            n.i += item.i
+        }
+        if n.v > 4294967296 { return failure(-3) }
+    }
+    if need > n.v { return failure(-6) }
+    if ids > 0 && ids < raw { return Size { code: -3, v: n.v, i: n.i } }
+    n
+}
+
+pub fn direct(cmds: [Command], faces: [Face], rects: [Rect],
+              mut vertices: [Vertex], mut indices: [u32], mut vertex_ids: [u32]) -> Size needs { Geometry } {
+    let n = direct_size(cmds, faces, rects, vertex_ids.len())
+    if n.code != 0 { return n }
+    if vertices.len() < n.v || indices.len() < n.i { return Size { code: -3, v: n.v, i: n.i } }
+    let q = Size { code: 0, v: 0, i: 0 }
+    let raw = 0u64
+    for j in 0u64..cmds.len() {
+        let cmd = cmds[j]
+        if cmd.op == 8 {
+            let id = direct_vertex(cmd, mut q, mut vertices)
+            if vertex_ids.len() > 0 { vertex_ids[raw] = id }
+            raw += 1
+        } else if cmd.op == 9 {
+            let f = faces[cmd.skip.to_u64()]
+            tri(f.a.to_u64(), f.b.to_u64(), f.c.to_u64(), mut q, mut indices)
+        } else if cmd.op == 10 {
+            quad_uv(cmd, rects[cmd.skip.to_u64()], mut q, mut vertices, mut indices)
+        } else {
+            // Der Grundbaustein schreibt seine Indizes relativ zum übergebenen Bereich.
+            let part = assemble(cmds[j..j + 1], true, mut vertices[q.v..], mut indices[q.i..])
+            if part.code != 0 { return part }
+            for k in q.i..q.i + part.i { indices[k] += q.v.to_u32() }
+            q.v += part.v
+            q.i += part.i
+        }
+    }
+    q
+}
+
+@export("grid_mesh_extras")
+pub fn grid_mesh_extras(cmds: [Command], faces: [Face], rects: [Rect],
+                        mut vertices: [Vertex], mut indices: [u32], mut vertex_ids: [u32]) -> Size needs { Geometry } {
+    direct(cmds, faces, rects, mut vertices, mut indices, mut vertex_ids)
+}
+
+test "direkte Indizes behalten alle 32 Bits" {
+    let q = Size { code: 0, v: 0, i: 0 }
+    let indices = Vec.filled<u32>(3, 0)
+    tri(16777217, 2147483648, 4294967295, mut q, mut indices)
+    assert q.i == 3 && q.v == 0
+    assert indices[0] == 16777217 && indices[1] == 2147483648 && indices[2] == 4294967295
+}

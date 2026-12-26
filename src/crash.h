@@ -102,10 +102,7 @@ static const Hulls gHull;
 
 // The links of the lattice: along each axis and across every face of its cells.
 struct Links {
-  struct L {
-    uint8_t a, b;
-    float k;
-  };
+  using L = gridlock_CarBendLink;
   std::vector<L> l;
   Links() {
     auto id = [](int i, int j, int k) { return (uint8_t)((i * LY + j) * LZ + k); };
@@ -246,63 +243,7 @@ struct Hit {
 // ---- finding contacts --------------------------------------------------------
 struct Contacts {
   std::vector<Hit> hit;
-  std::vector<int> near;
-  static bool holds(const Solid &s, vec3 p) {
-    float u, v;
-    return p.y > s.y0 && s.local(p.x, p.z, u, v) && p.y < s.top(u);
-  }
-  // The way out of a solid for a point inside it that moves at v: through the face it entered by, never one that is buried in a neighbouring solid. from: the
-  // middle of the body, which must end up outside.
-  bool wayOut(int id, vec3 p, vec3 v, vec3 from, vec3 &n, float &depth) const {
-    const Solid &s = W.sol[id];
-    float u, w;
-    if (p.y <= s.y0 || !s.local(p.x, p.z, u, w)) return false;
-    float sl, ty = s.top(u, &sl);
-    if (p.y >= ty) return false;
-    float best = 1e9f;
-    bool first = true;
-    auto face = [&](vec3 m, float d, bool side) {
-      if (d < 0) return;
-      float q = d / (std::max(-dot(v, m), 0.f) + .5f);
-      if (dot(from - p, m) + .25f < d) q += 20;
-      if (side && (d > .02f || !first))
-        for (int o : near)
-          if (o != id && holds(W.sol[o], p + m * (d + .04f))) {
-            q += 10;
-            break;
-          }
-      first = false;
-      if (q < best) {
-        best = q;
-        n = m;
-        depth = d;
-      }
-    };
-    vec3 up = sl != 0 ? norm(vec3{-sl * s.cs, 1, -sl * s.sn}) : vec3{0, 1, 0};
-    float dt = (ty - p.y) * up.y;
-    if (dt < .07f && from.y > ty - .1f) {
-      n = up;
-      depth = dt;
-      return true;
-    }
-    face(up, dt, false);
-    if (s.y0 > .5f) face({0, -1, 0}, p.y - s.y0, false);
-    if (s.t == SOL_CYL) {
-      float r = sqrtf(u * u + w * w);
-      face(r > .01f ? vec3{(u * s.cs - w * s.sn) / r, 0, (u * s.sn + w * s.cs) / r} : norm(flat(from - p)), s.hx - r, true);
-    } else if (s.t == SOL_POLY) {
-      for (int i = 0; i < s.np; i++) {
-        vec2 a = s.pt[i], e = norm(s.pt[(i + 1) % s.np] - a), o{e.y, -e.x};
-        face({o.x, 0, o.y}, -((u - a.x) * o.x + (w - a.y) * o.y), true);
-      }
-    } else {
-      face({s.cs, 0, s.sn}, s.hx - u, true);
-      if (s.t == SOL_BOX) face({-s.cs, 0, -s.sn}, s.hx + u, true);
-      face({-s.sn, 0, s.cs}, s.hz - w, true);
-      face({s.sn, 0, -s.cs}, s.hz + w, true);
-    }
-    return best < 1e9f;
-  }
+  std::vector<gridlock_CarWorldSolid> near;
   void add(Shell &a, Shell *b, vec3 p, vec3 n, float depth, int na, int nb, float grip, int sol = -1, float wide = 1) {
     Hit h;
     h.a = &a;
@@ -319,139 +260,110 @@ struct Contacts {
   }
   // Contacts of a body with the land and everything standing on it.
   void world(Shell &s) {
+    using Point = gridlock_DynamicsVec;
+    static_assert(SOL_BOX == 0 && SOL_WEDGE == 1 && SOL_QUARTER == 2 && SOL_CYL == 3 && SOL_POLY == 4);
+    static_assert(LN == 84 && CUT_V == 6 && LX == 7);
+    auto point = [](vec3 v) { return __builtin_bit_cast(Point, v); };
     const Hull &h = *s.h;
-    float ground = terrainY(s.G.x, s.G.z);
+    const float ground = terrainY(s.G.x, s.G.z);
+    gridlock_CarGroundPoint land[LN];
+    size_t samples = 0;
     if (s.lo.y < ground + .02f || !terrainFlat(s.G.x, s.G.z) || !terrainFlat(s.lo.x, s.lo.z) || !terrainFlat(s.hi.x, s.hi.z))
-      for (int k = 0; k < h.n; k++) {
-        vec3 p = s.P[h.skin[k]];
-        float y = terrainY(p.x, p.z);
-        if (p.y >= y) continue;
-        vec3 n = terrainN(p.x, p.z);
-        float d = (y - p.y) * n.y;
-        if (d > .9f && terrainY(s.G.x, s.G.z) < y - .8f) {
-          n = norm(flat(s.G - p));
-          d = .3f;
-        }
-        add(s, nullptr, p, n, d, h.skin[k], -1, .42f);
+      for (int k = 0; k < h.n; ++k) {
+        const int node = h.skin[k];
+        const vec3 p = s.P[node];
+        const float y = terrainY(p.x, p.z);
+        if (p.y < y) land[samples++] = {point(terrainN(p.x, p.z)), y, node};
       }
+
     near.clear();
-    float R = h.R;
-    vec3 c = (s.lo + s.hi) * .5f;
-    W.near(c.x, c.z, R, [&](int i, const Solid &q) {
+    const vec3 c = (s.lo + s.hi) * .5f;
+    W.near(c.x, c.z, h.R, [&](int i, const Solid &q) {
       if (q.y0 > s.hi.y || std::max(q.ya, q.yb) < s.lo.y) return false;
-      vec2 r = q.reach();
+      const vec2 r = q.reach();
       if (q.cx + r.x < s.lo.x || q.cx - r.x > s.hi.x || q.cz + r.y < s.lo.z || q.cz - r.y > s.hi.z) return false;
-      near.push_back(i);
+      const auto edges = q.t == SOL_POLY ? uint32_t(q.np) : 0u;
+      gridlock_CarWorldSolid row{i, q.t, q.prop, edges, q.cx, q.cz, q.hx, q.hz, q.cs, q.sn, q.y0, q.ya, q.yb,
+                                 q.t == SOL_QUARTER ? q.R : 0.f, r.x, r.y, {}, q.thin};
+      for (uint32_t j = 0; j < edges; ++j) {
+        const vec2 a = q.pt[j], e = norm(q.pt[(j + 1) % edges] - a);
+        row.corner[j] = {a.x, a.y, e.y, -e.x};
+      }
+      near.push_back(row);
       return false;
     });
-    for (int id : near) {
-      const Solid &q = W.sol[id];
-      vec2 r = q.reach();
-      int from = (int)hit.size();
-      if (q.prop < 0 && (q.thin || q.yb > s.hi.y) && (q.t == SOL_BOX || q.t == SOL_WEDGE) && std::min(q.hx, q.hz) < .2f &&
-          std::max(q.hx, q.hz) > .5f) {  // a fence or a thin wall: at speed the nodes would step over it, so whatever is on the far side of it from the middle
-                                         // of the body has hit it
-        float gu, gv, sg;
-        q.local(s.G.x, s.G.z, gu, gv);
-        const bool ax = q.hx < q.hz;
-        const float hT = ax ? q.hx : q.hz, hL = ax ? q.hz : q.hx, gT = ax ? gu : gv, gL = ax ? gv : gu;
-        sg = gT < 0 ? -1.f : 1.f;
-        if (fabsf(gT) > hT) {
-          const vec3 n = (ax ? vec3{q.cs, 0, q.sn} : vec3{-q.sn, 0, q.cs}) * sg;
-          for (int k = 0; k < h.n; k++) {
-            vec3 p = s.P[h.skin[k]];
-            float u, v;
-            q.local(p.x, p.z, u, v);
-            float pT = (ax ? u : v) * sg, pL = ax ? v : u, d = hT - pT;
-            if (d < 0 || d > 1.1f) continue;
-            float f = d / (gT * sg - pT), y = lerp(p.y, s.G.y, f), l = lerp(pL, gL, f);
-            if (fabsf(l) < hL && fabsf(pL) < hL + .3f && y > q.y0 && y < q.top(ax ? 0 : l)) add(s, nullptr, p, n, d, h.skin[k], -1, .20f, id);
-          }
-          if ((int)hit.size() > from) continue;
+    if (!samples && near.empty()) return;
+
+    // The pair adapter verifies the layout of the borrowed point arrays.
+    auto read = [](const vec3 *p) { return reinterpret_cast<const Point *>(p); };
+    const auto &spec = s.c->s();
+    gridlock_CarPairFrame frame{point(s.lo), point(s.hi), point(s.O), point(s.G), point(s.X), point(s.Y), point(s.Z),
+                                {}, {}, point(spec.half), spec.cy, h.low, h.tuck, spec.mass, {}, spec.cls == VC_CAR};
+    memcpy(frame.roof, h.top, sizeof frame.roof);
+    gridlock_CarWorldPoint rows[2 * (LN + 6)];
+    size_t first = 0;
+    do {
+      frame.velocity = point(s.c->v);
+      frame.spin = point(s.c->w);
+      const int bent = s.c->dent >= 0 || s.c->soft ? LN : 0;
+      const auto result = bloodCall<grid_car_world>(&frame, s.c->in.thr, ground, first,
+          h.skin, h.n, read(s.P), LN, read(s.c->d), bent, read(s.c->d + LN), CUT_V,
+          land, samples, near.data(), near.size(), rows, 2 * (LN + 6));
+      const size_t base = hit.size();
+      for (size_t i = 0; i < result.count; ++i) {
+        const auto &r = rows[i];
+        add(s, nullptr, __builtin_bit_cast(vec3, r.point), __builtin_bit_cast(vec3, r.normal),
+            r.depth, r.node, -1, r.grip, r.solid, r.width);
+        hit.back().post = r.post;
+      }
+      samples = 0;
+      first = result.next;
+      const int id = result.knock, from = int(base + result.start);
+      if (id >= 0 && knock(s, id, from)) {
+        hit.resize(from);
+        // breakProp can remove several solids, including a neighbour used
+        // to test whether an otherwise good exit face is buried.
+        for (auto &row : near) {
+          const Solid &q = W.sol[row.id];
+          row.y0 = q.y0, row.ya = q.ya, row.yb = q.yb;
         }
       }
-      const bool post = q.t == SOL_CYL && q.prop < 0 && q.hx < .35f && s.c->s().cls == VC_CAR && q.top(0) > s.hi.y - .3f && q.y0 < s.G.y;  // it cuts in below, whether it meets a node or not
-      for (int k = 0; k < h.n && !post; k++) {
-        int nd = h.skin[k];
-        vec3 p = s.P[nd];
-        if (fabsf(p.x - q.cx) > r.x || fabsf(p.z - q.cz) > r.y) continue;
-        vec3 n;
-        float d;
-        if (!wayOut(id, p, s.vel(p), s.G, n, d)) continue;
-        if (n.y < .3f && q.prop < 0 && q.t != SOL_CYL) {
-          float lift = q.top(clampf((p.x - q.cx) * q.cs + (p.z - q.cz) * q.sn, -q.hx, q.hx)) - p.y;
-          if (lift < .27f && s.G.y + .1f > p.y + lift && dot(n, s.X) * (dot(s.vel(p), s.X) + s.c->in.thr) < 0) {
-            n = norm(n * .45f + vec3{0, 1, 0});
-            d = lift * n.y;
-          }
-        }  // the nose rides up over a stair instead of digging in
-        add(s, nullptr, p, n, d, nd, -1, n.y > .7f ? .42f : .20f, id);
-      }
-      // posts and corners slip between the nodes: test the solid's upright edges against the body instead
-      float rad = q.t == SOL_CYL ? q.hx : 0;
-      if (rad > .6f) continue;
-      int ne = q.t == SOL_CYL ? 1 : q.t == SOL_POLY ? q.np : 4;
-      for (int e = 0; e < ne; e++) {
-        float u = 0, v = 0;
-        if (q.t == SOL_POLY) {
-          u = q.pt[e].x;
-          v = q.pt[e].y;
-        } else if (ne == 4) {
-          u = e & 1 ? q.hx : -q.hx;
-          v = e & 2 ? q.hz : -q.hz;
-        }
-        float x = q.cx + (q.t == SOL_POLY ? u : u * q.cs - v * q.sn), z = q.cz + (q.t == SOL_POLY ? v : u * q.sn + v * q.cs);
-        if (x < s.lo.x - rad || x > s.hi.x + rad || z < s.lo.z - rad || z > s.hi.z + rad) continue;
-        float y0 = std::max(q.y0, s.lo.y), y1 = std::min(q.top(clampf(u, -q.hx, q.hx)), s.hi.y);
-        if (y1 < y0 + (rad > 0 || q.prop >= 0 ? .03f : .24f)) continue;
-        vec3 bn;  // the end of a low median is a kerb, not a post
-        float bd = 1e9f, by = 0;
-        for (int k = 0; k < 4; k++) {
-          vec3 p{x, lerp(y0, y1, .1f + .8f * k / 3), z}, l = s.local(p), n;
-          float d;
-          if (s.inside(l, s.turnIn(s.vel(p) * -1.f), rad, n, d, s.Y.y > .6f) && (d -= cutRoom(s.c->d, l, n)) > 0 && d < bd) {
-            bd = d;
-            bn = n;
-            by = p.y;
-          }
-        }
-        if (bd < 1e8f) {
-          vec3 n = (s.X * bn.x + s.Y * bn.y + s.Z * bn.z) * -1.f;
-          add(s, nullptr, {x, by, z}, n, bd, -1, -1, .22f, id, rad > 0 ? 3.2f : 2.2f);
-          if (s.c->s().cls == VC_CAR && y1 - y0 > .5f) hit.back().post = std::max(rad, .04f);
-        }
-      }
-      if (q.prop >= 0 && (int)hit.size() > from && knock(s, id, from)) hit.resize(from);
-    }
+    } while (first < near.size());
   }
   // Contacts between two bodies: the nodes of each inside the other.
   void pair(Shell &a, Shell &b) {
     if (a.lo.x > b.hi.x || b.lo.x > a.hi.x || a.lo.z > b.hi.z || b.lo.z > a.hi.z || a.lo.y > b.hi.y || b.lo.y > a.hi.y) return;
-    const bool level = dot(a.Y, b.Y) > .75f && a.c->s().cls == VC_CAR && b.c->s().cls == VC_CAR;
-    for (int side = 0; side < 2; side++) {
-      Shell &p = side ? b : a, &q = side ? a : b;
-      for (int k = 0; k < p.h->n; k++) {
-        int nd = p.h->skin[k];
-        vec3 w = p.P[nd];
-        if (w.x < q.lo.x || w.x > q.hi.x || w.y < q.lo.y || w.y > q.hi.y || w.z < q.lo.z || w.z > q.hi.z) continue;
-        vec3 n;
-        float d, over = 0, under = 0;
-        const vec3 lp = level ? p.local(w) : vec3{0, 0, 0}, lq = q.local(w);
-        if (level && !(p.c->s().mass > 2.2f * q.c->s().mass && len(p.c->v - q.c->v) > 15)) {
-          over = std::max(0.f, lp.y - p.h->low);
-          under = std::max(0.f, p.roof(lp.x) - lp.y);
-        }
-        if (!q.inside(lq, q.turnIn(p.vel(w) - q.vel(w)), 0, n, d, false, over, under)) continue;
-        n = q.X * n.x + q.Y * n.y + q.Z * n.z;
-        const bool push = level && fabsf(n.y) < .65f;
-        if (push) n = norm(vec3{n.x, 0, n.z});
-        if (side)
-          add(a, &b, w, -n, d, -1, nd, .25f);
-        else
-          add(a, &b, w, n, d, nd, -1, .25f);
-        if (push)
-          hit.back().level = true, hit.back().mid = (std::max(w.y - over, w.y - lq.y + q.h->low) + std::min(w.y + under, w.y - lq.y + q.roof(lq.x))) * .5f;
-      }
+    // Borrow the same node layout as dent. Skin order determines contact
+    // order, so only the populated prefix of each index list is passed.
+    using Point = gridlock_DynamicsVec;
+    static_assert(LX == 7 && LY == 3 && LZ == 4 && LN == 84);
+    static_assert(std::is_standard_layout_v<vec3> && std::is_standard_layout_v<Point>);
+    static_assert(std::is_trivially_copyable_v<vec3> && std::is_trivially_copyable_v<Point>);
+    static_assert(sizeof(vec3) == sizeof(Point) && alignof(vec3) == alignof(Point));
+    static_assert(offsetof(vec3,x) == offsetof(Point,x) && offsetof(vec3,y) == offsetof(Point,y) && offsetof(vec3,z) == offsetof(Point,z));
+    auto frame = [](const Shell &s) {
+      auto point = [](vec3 v) { return __builtin_bit_cast(Point, v); };
+      const auto &spec = s.c->s();
+      gridlock_CarPairFrame f{
+          point(s.lo), point(s.hi), point(s.O), point(s.G), point(s.X), point(s.Y), point(s.Z),
+          point(s.c->v), point(s.c->w), point(spec.half), spec.cy, s.h->low, s.h->tuck, spec.mass, {}, spec.cls == VC_CAR};
+      memcpy(f.roof, s.h->top, sizeof f.roof);
+      return f;
+    };
+    const auto first = frame(a), second = frame(b);
+    auto nodes = [](const vec3 *p) { return reinterpret_cast<const Point *>(p); };
+    auto bent = [](const Vehicle &v) { return v.dent >= 0 || v.soft ? LN : 0; };
+    // Blood validates both bool fields on entry, including unused rows.
+    gridlock_CarPairPoint contacts[2 * LN]{};
+    const auto count = bloodCall<grid_car_pair>(&first, &second,
+        a.h->skin, a.h->n, nodes(a.P), LN, nodes(a.c->d), bent(*a.c),
+        b.h->skin, b.h->n, nodes(b.P), LN, nodes(b.c->d), bent(*b.c), contacts, 2 * LN);
+    for (size_t i = 0; i < count; ++i) {
+      const auto &c = contacts[i];
+      add(a, &b, (c.second ? b : a).P[c.node], __builtin_bit_cast(vec3, c.normal), c.depth,
+          c.second ? -1 : c.node, c.second ? c.node : -1, .25f);
+      hit.back().level = c.level;
+      hit.back().mid = c.mid;
     }
   }
   bool knock(Shell &s, int id, int from);  // street furniture: true when it gave way
@@ -473,172 +385,58 @@ static vec3 clampNode(const Hull &h, int n, vec3 d) {
 static float dent(Vehicle &c, int node, vec3 at, vec3 m, float depth, float &full) {
   const Hull &h = gHull[c.kind];
   if (depth <= 0) return 0;
-  auto used = [&](int n) {
-    vec3 d = c.d[n];
-    float cap =
-        fabsf(m.x) * (m.x > 0 ? h.hi[n].x : -h.lo[n].x) + fabsf(m.y) * (m.y > 0 ? h.hi[n].y : -h.lo[n].y) + fabsf(m.z) * (m.z > 0 ? h.hi[n].z : -h.lo[n].z);
-    return dot(d, m) / std::max(.05f, cap);
-  };
-  auto fold = [&](int n, float a) {  // a panel pushed from its end folds: the next row of nodes rises and swells out
-    int i = n / (LY * LZ), j = n / LZ % LY, k = n % LZ;
-    if (fabsf(m.x) > .6f) {
-      int q = i + (m.x > 0 ? 1 : -1);
-      if (q < 0 || q >= LX) return;
-      int b = (q * LY + j) * LZ + k;
-      float r = .70f + .30f * nodeNoise(c.gen, b, 1);
-      if (j == 2) c.d[b].y += a * .66f * r * (k == 0 || k == LZ - 1 ? .55f : 1);
-      if (k == 0 || k == LZ - 1) c.d[b].z += (k ? 1 : -1) * a * .20f * r;
-      c.d[b] = clampNode(h, b, c.d[b]);
-    } else if (m.y < -.6f && j == 2)
-      for (int e : {0, LZ - 1}) {
-        int b = (i * LY + 1) * LZ + e;
-        c.d[b].z += (e ? 1 : -1) * a * .16f;
-        c.d[b] = clampNode(h, b, c.d[b]);
-      }
-    vec3 t{0, nodeNoise(c.gen, n, 2), nodeNoise(c.gen, n, 3)};
-    c.d[n] = clampNode(h, n, c.d[n] + projPlane(t, m) * (a * .20f));
-  };
+  // Lend the same contiguous node buffers as bendStep, including only the
+  // populated prefix of the skin index array. All work is synchronous.
+  using Point = gridlock_DynamicsVec;
+  static_assert(LX == 7 && LY == 3 && LZ == 4 && LN == 84 && CUT_V == 6);
+  static_assert(std::is_standard_layout_v<vec3> && std::is_standard_layout_v<Point>);
+  static_assert(std::is_trivially_copyable_v<vec3> && std::is_trivially_copyable_v<Point>);
+  static_assert(sizeof(vec3) == sizeof(Point) && alignof(vec3) == alignof(Point));
+  static_assert(offsetof(vec3,x) == offsetof(Point,x) && offsetof(vec3,y) == offsetof(Point,y) &&
+                offsetof(vec3,z) == offsetof(Point,z) && sizeof(vec3) == 3*sizeof(float));
+  auto read = [](const vec3 *p) { return reinterpret_cast<const Point *>(p); };
+  const VehSpec &s = c.s();
+  const gridlock_CarImpact hit{{s.half.x,s.half.y,s.half.z}, {at.x,at.y,at.z}, {m.x,m.y,m.z}, s.cy, depth, full};
+  const auto result = bloodCall<grid_car_dent>(&hit, c.gen, node, reinterpret_cast<Point *>(c.d), LN+CUT_V,
+      c.pin, LN, read(h.lo), LN, read(h.hi), LN, read(h.shape), LN, h.skin, h.n);
   c.soft = true;
   c.crushT = 0;
-  if (node >= 0) {
-    vec3 o = c.d[node];
-    c.d[node] = clampNode(h, node, o + m * depth);
-    c.pin[node] = 1;
-    float got = dot(c.d[node] - o, m);
-    fold(node, got);
-    full = std::max(full, used(node));
-    return got;
-  }
-  float ww = 0, w[LN];
-  vec3 q0 = latticeAt(c.s(), c.d, at);
-  for (int k = 0; k < h.n; k++) {
-    int n = h.skin[k];
-    vec3 e = h.shape[n] - at;
-    e.y *= .45f;
-    w[n] = expf(-dot(e, e) / .30f);
-    if (dot(e, m) > .5f) w[n] = 0;
-  }  // a deep narrow dent: only the near side moves
-  for (int it = 0; it < 2; it++) {
-    vec3 D[LN];
-    for (int n = 0; n < LN; n++) D[n] = {0, 0, 0};
-    for (int k = 0; k < h.n; k++) D[h.skin[k]] = m * w[h.skin[k]];
-    ww = std::max(.12f, dot(latticeAt(c.s(), D, at), m));
-    float left = depth - dot(latticeAt(c.s(), c.d, at) - q0, m);
-    if (left < .002f) break;
-    for (int k = 0; k < h.n; k++) {
-      int n = h.skin[k];
-      if (w[n] < .02f) continue;
-      float a = std::min(left * w[n] / ww, depth * 1.6f);
-      c.d[n] = clampNode(h, n, c.d[n] + m * a);
-      if (w[n] > .5f) c.pin[n] = 1;
-      if (w[n] > .35f && !it) {
-        fold(n, a * .7f);
-        full = std::max(full, used(n) * w[n]);
-      }
-    }
-  }
-  return std::max(0.f, dot(latticeAt(c.s(), c.d, at) - q0, m));
+  full = result.full;
+  return result.taken;
 }
 // A post or a corner cuts into the sheet between the lattice's nodes. at: its axis (body frame), m: the way the metal goes. Returns how much it took; the lattice
 // around it bends by the rest.
 static float notch(Vehicle &c, vec3 at, vec3 m, float depth, float r, float &full) {
-  const float l = hypotf(m.x, m.z);
-  if (l < .85f || depth <= 0) return 0;
-  m = vec3{m.x, 0, m.z} * (1 / l);
-  const float most = lerp(.17f, .46f, m.x * m.x);
-  vec3 *k = nullptr;
-  for (int i = 0; i < CUTS && !k; i++) {
-    vec3 *q = c.d + LN + 2 * i;
-    if (q[0].z <= 0) {
-      const vec3 skin = at + m * (r - depth) - latticeAt(c.s(), c.d, at);
-      q[0] = {skin.x, skin.z, 0}, q[1] = {m.x, m.z, r}, k = q;
-    } else if (q[1].x * m.x + q[1].y * m.z > .8f && fabsf((at.x - q[0].x) * q[1].y - (at.z - q[0].y) * q[1].x) < .22f)
-      k = q;  // the same post again: deeper, not another one
-  }
-  if (!k) return 0;  // shortcut: three posts per car, the next ones only bend the lattice
-  const float was = k[0].z;
-  k[0].z = std::max(was, std::min(most, was + depth * .7f));
-  full = std::max(full, k[0].z / most);
-  return k[0].z - was;
+  const VehSpec &s = c.s();
+  const gridlock_CarImpact hit{{s.half.x,s.half.y,s.half.z}, {at.x,at.y,at.z}, {m.x,m.y,m.z}, s.cy, depth, full};
+  const auto result = bloodCall<grid_car_notch>(&hit, r, reinterpret_cast<gridlock_DynamicsVec *>(c.d), LN+CUT_V);
+  full = result.full;
+  return result.taken;
 }
 // One tick of the lattice: springs to its bent shape, links that carry the blow through the body, yield. kick: the body's own change of speed (body frame),
 // which the loose metal resists.
 static void bendStep(Vehicle &c, vec3 kick, float dt) {
   const Hull &h = gHull[c.kind];
-  vec3 was[LN];
-  memcpy(was, c.d, sizeof was);
-  c.crushT += dt;
-  float big = 0;
-  for (int n = 0; n < LN; n++) {
-    if (c.pin[n]) {
-      c.dv[n] = {0, 0, 0};
-      continue;
-    }
-    float g = h.give[n], w = lerp(54.f, 27.f, g);
-    c.dv[n] += (c.set[n] - c.d[n]) * (w * w * dt) - kick * (.20f * g);
-    c.dv[n] *= 1 / (1 + 2 * .30f * w * dt);
-    float l = len(c.dv[n]);
-    if (l > 22) c.dv[n] *= 22 / l;
-    c.d[n] += c.dv[n] * dt;
-  }
-  for (int it = 0; it < 2; it++)
-    for (auto &e : gLinks.l) {
-      vec3 r = h.rest[e.a] - h.rest[e.b], a = r + c.d[e.a] - c.d[e.b], b = r + c.set[e.a] - c.set[e.b];
-      float la = len(a), lb = len(b), l0 = len(r);
-      if (la < 1e-4f) continue;
-      float k = e.k, x = la - lb;
-      if (la > l0 * 1.08f) {
-        k = .45f;
-        x = std::max(x, la - l0 * 1.08f);
-      }
-      if (la < l0 * .24f) {
-        k = .5f;
-        x = la - l0 * .24f;
-      }
-      float ga = c.pin[e.a] ? .02f : h.give[e.a], gb = c.pin[e.b] ? .02f : h.give[e.b];
-      vec3 q = a * (x * k / (la * (ga + gb)));
-      c.d[e.a] -= q * ga;
-      c.d[e.b] += q * gb;
-    }
-  for (int i = 0; i + 1 < LX; i++)
-    for (int j = 0; j < LY * LZ; j++) {
-      int a = i * LY * LZ + j, b = a + LY * LZ;
-      float r = h.rest[b].x - h.rest[a].x, g = r + c.d[b].x - c.d[a].x;
-      if (g < r * .16f) {
-        float q = (r * .16f - g), t = c.pin[a] == c.pin[b] ? h.give[a] / (h.give[a] + h.give[b]) : c.pin[b];
-        c.d[a].x -= q * t;
-        c.d[b].x += q * (1 - t);
-      }
-    }  // rows never pass through each other
-  for (int n = 0; n < LN; n++) {
-    c.d[n] = clampNode(h, n, c.d[n]);
-    vec3 e = c.d[n] - c.set[n];
-    // A previous crease makes the end of a crumple zone yield earlier on the next contact.
-    float memory=smooth(.025f,.24f,len(c.set[n]));
-    float l=len(e), y=lerp(.034f,.046f,h.give[n])*(1.f-.19f*memory*h.give[n]);
-    if (l > y) c.set[n] += e * (1 - y / l);
-    vec3 nv = (c.d[n] - was[n]) / dt;
-    c.dv[n] = lerp(c.dv[n], nv, .5f);
-    float lv = len(c.dv[n]);
-    if (lv > 22) c.dv[n] *= 22 / lv;
-    big = std::max(big, std::max(l * 6, lv));
-    c.pin[n] = 0;
-  }
-  if (c.crushT > .35f && big < .06f) {
-    memcpy(c.d, c.set, sizeof c.set);
-    for (vec3 &v : c.dv) v = {0, 0, 0};
-    c.soft = false;
-  }
-  float move = 0;
-  if (c.dent >= 0) {
-    const Dent &k = gDents.d[c.dent];
-    for (int n = 0; n < LN + CUT_V; n++) {
-      vec3 e = c.d[n] - k.d[n];
-      move = std::max(move, dot(e, e));
-    }
-  } else
-    for (vec3 &d : c.d) move = std::max(move, dot(d, d) * .5f);
-  if (move > .004f * .004f || (!c.soft && move > 1e-8f)) {
+  // Lend only the contiguous elements for the duration of this call.
+  // C++ continues to access all native vectors through vec3.
+  using Point = gridlock_DynamicsVec;
+  static_assert(LX == 7 && LY == 3 && LZ == 4 && LN == 84 && CUT_V == 6);
+  static_assert(std::is_standard_layout_v<vec3> && std::is_standard_layout_v<Point>);
+  static_assert(std::is_trivially_copyable_v<vec3> && std::is_trivially_copyable_v<Point>);
+  static_assert(sizeof(vec3) == sizeof(Point) && alignof(vec3) == alignof(Point));
+  static_assert(offsetof(vec3,x) == offsetof(Point,x) && offsetof(vec3,y) == offsetof(Point,y) &&
+                offsetof(vec3,z) == offsetof(Point,z) && sizeof(vec3) == 3*sizeof(float));
+  auto read = [](const vec3 *p) { return reinterpret_cast<const Point *>(p); };
+  auto write = [](vec3 *p) { return reinterpret_cast<Point *>(p); };
+  const gridlock_CarBendInput step{{kick.x,kick.y,kick.z}, dt, c.crushT, c.soft};
+  static const Point none{};
+  const auto *prior = c.dent >= 0 ? read(gDents.d[c.dent].d) : &none;
+  const auto result = bloodCall<grid_car_bend>(&step, write(c.d), LN+CUT_V, write(c.dv), LN,
+      write(c.set), LN, c.pin, LN, read(h.rest), LN, h.give, LN, read(h.lo), LN, read(h.hi), LN,
+      gLinks.l.data(), gLinks.l.size(), prior, c.dent >= 0 ? LN+CUT_V : 0);
+  c.crushT = result.elapsed;
+  c.soft = result.active;
+  if (result.store) {
     c.dent = gDents.put(c.d);
     c.dentAt = gDents.puts;
     for (int w = 0; w < 4; w++) {
@@ -668,74 +466,41 @@ static void fallEffects(Ragdoll &g,bool out) {
 }
 
 // Where a part of a car is, body frame: middle and half size. Used when it comes off.
-static void partBox(int kind, int part, vec3 &c, vec3 &h) {
-  const VehSpec &s = VEH[kind];
-  vec3 b = s.half;
-  float lo = s.cy - b.y;
-  const Hull &hl = gHull[kind];
-  auto top = [&](float x) {
-    float u = clampf((x / b.x * .5f + .5f) * (LX - 1), 0, LX - 1.001f);
-    int i = (int)u;
-    return lo + 2 * b.y * lerp(hl.top[i], hl.top[i + 1], u - i);
-  };
-  switch (part) {
-    case VP_BUMP_F:
-      c = {b.x - .08f, lo + .30f, 0};
-      h = {.10f, .13f, b.z * .97f};
-      break;
-    case VP_BUMP_R:
-      c = {-b.x + .08f, lo + .32f, 0};
-      h = {.10f, .13f, b.z * .97f};
-      break;
-    case VP_HOOD:
-      c = {b.x * .70f, top(b.x * .7f), 0};
-      h = {b.x * .24f, .035f, b.z * .84f};
-      break;
-    case VP_TRUNK:
-      c = {-b.x * .82f, top(-b.x * .82f), 0};
-      h = {b.x * .15f, .035f, b.z * .82f};
-      break;
-    case VP_DOOR_FL:
-    case VP_DOOR_FR:
-    case VP_DOOR_RL:
-    case VP_DOOR_RR: {
-      bool r = part == VP_DOOR_FR || part == VP_DOOR_RR, back = part >= VP_DOOR_RL;
-      c = {s.door.x + (back ? -1.05f : .12f), lerp(lo, top(s.door.x), .55f), r ? b.z - .03f : -b.z + .03f};
-      h = {.52f, b.y * .82f, .05f};
-      break;
+struct CarPartCatalog {
+  gridlock_CarPartBox boxes[VK_N * VP_N];
+  gridlock_CarDoor doors[VK_N * 4];
+  CarPartCatalog() {
+    static_assert(LX == 7 && VK_N == 21 && VK_COMPACT == 2 && VK_SPORT == 3 && VK_MUSCLE == 4 && VK_VAN == 8 &&
+                  VK_TRUCK == 9 && VK_BUS == 10 && VK_CIVIC == 11 && VK_PRELUDE_R == 15);
+    static_assert(VP_BUMP_F == 0 && VP_BUMP_R == 1 && VP_HOOD == 2 && VP_TRUNK == 3 && VP_DOOR_FL == 4 && VP_DOOR_FR == 5 &&
+                  VP_DOOR_RL == 6 && VP_DOOR_RR == 7 && VP_GLASS_F == 8 && VP_GLASS_R == 9 && VP_GLASS_L == 10 && VP_GLASS_RT == 11 &&
+                  VP_WHEEL_FL == 12 && VP_WHEEL_FR == 13 && VP_WHEEL_RL == 14 && VP_WHEEL_RR == 15 && VP_LAMP_L == 16 && VP_LAMP_R == 17 && VP_N == 18);
+    gridlock_PartShape input[VK_N]{};
+    for (int k = 0; k < VK_N; ++k) {
+      const auto &s = VEH[k];
+      const auto f = axleOf(k, false), r = axleOf(k, true);
+      input[k] = {{s.half.x, s.half.y, s.half.z}, s.cy, s.door.x, s.seat.x,
+                  {s.axF, f.R, f.W, f.track}, {s.axR, r.R, r.W, r.track}, {}};
+      std::copy_n(gHull[k].top, LX, input[k].roof);
     }
-    case VP_WHEEL_FL:
-    case VP_WHEEL_FR:
-    case VP_WHEEL_RL:
-    case VP_WHEEL_RR:
-      c = wheelHub(kind, part - VP_WHEEL_FL, SUSP_REST, nullptr);
-      h = {axleOf(kind, part >= VP_WHEEL_RL).R, axleOf(kind, part >= VP_WHEEL_RL).R, axleOf(kind, part >= VP_WHEEL_RL).W * .5f};
-      break;
-    case VP_LAMP_L:
-    case VP_LAMP_R:
-      c = {b.x - .05f, lerp(lo, top(b.x), .72f), part == VP_LAMP_R ? b.z * .74f : -b.z * .74f};
-      h = {.06f, .08f, .16f};
-      break;
-    case VP_GLASS_F:
-      c = {s.seat.x + .75f, top(0) - .28f, 0};
-      h = {.25f, .22f, b.z * .7f};
-      break;
-    case VP_GLASS_R:
-      c = {s.seat.x - 1.6f, top(0) - .28f, 0};
-      h = {.25f, .2f, b.z * .7f};
-      break;
-    default:
-      c = {s.seat.x - .2f, top(0) - .25f, part == VP_GLASS_RT ? b.z * .86f : -b.z * .86f};
-      h = {.8f, .2f, .04f};
-      break;
+    if (!bloodCall<grid_car_parts>(input, VK_N, boxes, VK_N * VP_N, doors, VK_N * 4)) std::abort();
   }
+};
+static const CarPartCatalog &carPartCatalog() {
+  static const CarPartCatalog catalog;
+  return catalog;
+}
+static const gridlock_CarPartBox &carPart(int kind, int part) {
+  // The old switch used the left side window as its default.
+  return carPartCatalog().boxes[kind * VP_N + ((unsigned)part < VP_N ? part : VP_GLASS_L)];
+}
+static void partBox(int kind, int part, vec3 &c, vec3 &h) {
+  const auto &p = carPart(kind, part);
+  c = {p.centre.x, p.centre.y, p.centre.z};
+  h = {p.half.x, p.half.y, p.half.z};
 }
 static bool hasPart(int kind, int part) {
-  if (part == VP_DOOR_RL || part == VP_DOOR_RR)
-    return !honda(kind) && kind != VK_COMPACT && kind != VK_SPORT && kind != VK_MUSCLE && kind != VK_BUS && kind != VK_TRUCK && kind != VK_VAN;
-  if (kind == VK_BUS) return part != VP_HOOD && part != VP_TRUNK && part != VP_DOOR_FL && part != VP_DOOR_FR;
-  if (part == VP_TRUNK || part == VP_HOOD) return kind != VK_TRUCK && !(kind == VK_VAN && part == VP_TRUNK);
-  return true;
+  return carPart(kind, part).present;
 }
 
 // Loose pieces on the road: torn-off car parts, knocked-down street furniture and (90 + kind of weapon) guns that somebody has dropped.
@@ -807,107 +572,120 @@ struct Debris {
         -1);
   }
   void step(float dt) {
+    static_assert(DEB_GUN == 90 && DEB_LIMB == 19000 && DEB_CHUNK == 19100);
+    auto point = [](vec3 p) -> gridlock_DynamicsVec { return {p.x, p.y, p.z}; };
+    auto vec = [](gridlock_DynamicsVec p) -> vec3 { return {p.x, p.y, p.z}; };
+    gridlock_DebrisBody bodies[DEB_N];
+    Bit *slots[DEB_N];
+    int count = 0;
     for (Bit &o : b) {
       if (!o.on) continue;
-      o.t += dt;
-      if (o.t > 240 || len(o.c - hero.p) > 190) {
+      slots[count] = &o;
+      bodies[count++] = {point(o.c), point(o.v), point(o.w), point(o.h), {o.q.x, o.q.y, o.q.z, o.q.w},
+                         o.mesh, o.m, o.t, o.rest, o.dent >= 0 ? o.dentAt : -1L, o.still};
+    }
+    if (!count) return;
+    const auto observer = point(hero.p);
+    bloodCall<grid_debris_flight>(bodies, count, &observer, gDents.puts, DentPool::N * 2 / 5, dt);
+
+    // Query the world read-only. Pack corners only for pieces near the floor.
+    gridlock_DebrisCorner corners[8 * DEB_N];
+    int used = 0, moving = 0;
+    for (int i = 0; i < count; ++i) {
+      auto &d = bodies[i];
+      if (d.expired || d.still) continue;
+      ++moving;
+      vec3 c = vec(d.centre), h = vec(d.half), sample{c.x, d.probe_y, c.z}, n;
+      if (W.collide(sample, .12f, .25f, .3f, n)) {
+        c += vec3{sample.x - c.x, 0, sample.z - c.z};
+        d.centre = point(c);
+        d.wall = point(n);
+      }
+      const float gy = W.ground(c.x, c.z, c.y + .4f).y;
+      if (c.y - d.radius > gy + .3f) continue;
+      d.ground = true;
+      const quat q{d.rotation.x, d.rotation.y, d.rotation.z, d.rotation.w};
+      for (int k = 0; k < 8; ++k) {
+        const vec3 a = qrot(q, {k & 1 ? h.x : -h.x, k & 2 ? h.y : -h.y, k & 4 ? h.z : -h.z}), p = c + a;
+        corners[used++] = {point(a), d.radius > .9f ? W.ground(p.x, p.z, p.y + .5f).y : gy};
+      }
+    }
+    gridlock_Rng state{r.s};
+    if (moving) bloodCall<grid_debris_contacts>(bodies, count, corners, used, &state, dt);
+
+    // Apply each slot's effects in order, preserving the shared random stream.
+    int next = 0;
+    for (int i = 0; i < count; ++i) {
+      Bit &o = *slots[i];
+      const auto &d = bodies[i];
+      o.t = d.age;
+      if (d.expired) {
         o.on = false;
         continue;
       }
-      if (o.dent >= 0 && gDents.puts - o.dentAt > DentPool::N * 2 / 5) {
-        const Dent k = gDents.d[o.dent];
-        o.dent = gDents.put(k.d);
+      if (d.renew) {
+        const Dent copy = gDents.d[o.dent];
+        o.dent = gDents.put(copy.d);
         o.dentAt = gDents.puts;
       }
       if (o.still) continue;
-      o.v.y -= CAR_G * dt;
-      o.v *= 1 - .12f * dt;
-      o.w *= 1 - .5f * dt;
-      const bool sheet = o.mesh >= 100 && o.mesh < DEB_LIMB, flesh = o.mesh >= DEB_LIMB && o.mesh < DEB_CHUNK;
-      if (flesh && o.t < 1.6f && r.chance(26 * dt)) fx.burst(o.c, o.v * .4f, 4, .5f, {.150f, .0035f, .0045f}, .97f, .006f, Fx::BLOOD, 9.8f, .9f);
-      if (sheet && o.t < 3 && o.h.z > 3 * o.h.y && o.h.z > 1.5f * o.h.x) {
-        const vec3 L = qrot(o.q, {0, 0, 1}), T = cross(L, vec3{0, 1, 0});
-        o.w -= T * ((L.y * 34 + dot(o.w, T) * 7) * dt / std::max(.05f, dot(T, T)));
-      }
-      float lw = len(o.w);
-      if (lw > 24) o.w *= 24 / lw;  // a bumper tumbles about its length and turns flat, it does not go end over end
-      o.c += o.v * dt;
-      lw = len(o.w);
-      if (lw > 1e-4f) o.q = qnorm(qmul(qaxis(o.w / lw, lw * dt), o.q));
-      float I = (o.h.x * o.h.x + o.h.y * o.h.y + o.h.z * o.h.z) * .36f, lift = 0;
-      int down = 0;
-      vec3 n;
-      vec3 c0 = o.c;
-      c0.y -= std::min(o.h.x, std::min(o.h.y, o.h.z));
-      if (W.collide(c0, .12f, .25f, .3f, n)) {
-        o.c += vec3{c0.x - o.c.x, 0, c0.z - o.c.z};
-        float vn = dot(o.v, n);
-        if (vn < 0) {
-          o.v -= n * (vn * 1.35f);
-          if (vn < -4) noiseAt(SX_THUD, o.c, .3f, 1.3f);
+      r.s = d.seed;
+      if (d.burst) fx.burst(o.c, vec(d.burst_v), 4, .5f, {.150f, .0035f, .0045f}, .97f, .006f, Fx::BLOOD, 9.8f, .9f);
+      o.c = vec(d.centre);
+      o.v = vec(d.v);
+      o.w = vec(d.w);
+      o.q = {d.rotation.x, d.rotation.y, d.rotation.z, d.rotation.w};
+      o.still = d.still;
+      o.rest = d.rest;
+      if (d.thud) noiseAt(SX_THUD, o.c, .3f, 1.3f);
+      if (!d.ground) continue;
+      for (int k = 0; k < 8; ++k) {
+        const auto &a = corners[next++];
+        const vec3 p = o.c + vec(a.arm);
+        if (a.clank) noiseAt(SX_CLANK, p, .22f, 1.7f);
+        if (a.stain > 0) {
+          r.s = a.seed;
+          fx.stain(p, a.stain, .8f, vec(a.drift));
         }
+        if (a.volume > 0) noiseAt(d.sheet ? SX_CLANK : SX_THUD, p, a.volume, d.sheet ? .8f : 1.2f);
+        r.s = a.seed;
+        if (a.sparks) fx.sparks(p, vec(a.drift), 2);
       }
-      float gy = W.ground(o.c.x, o.c.z, o.c.y + .4f).y;
-      float R = len(o.h);
-      if (o.c.y - R > gy + .3f) continue;
-      for (int k = 0; k < 8; k++) {
-        vec3 a = qrot(o.q, {k & 1 ? o.h.x : -o.h.x, k & 2 ? o.h.y : -o.h.y, k & 4 ? o.h.z : -o.h.z}), p = o.c + a;
-        float g = R > .9f ? W.ground(p.x, p.z, p.y + .5f).y : gy;
-        if (p.y >= g) continue;
-        down++;
-        lift = std::max(lift, g - p.y);
-        vec3 v = o.v + cross(o.w, a);
-        if (v.y >= 0) continue;
-        vec3 ra = cross(a, vec3{0, 1, 0});
-        float kn = 1 / (1 + dot(ra, ra) / I), j = -v.y * (v.y < -1.2f ? 1.32f : 1) * kn;
-        o.v.y += j;
-        o.w += ra * (j / I);
-        if (v.y < -1.2f && o.mesh >= DEB_GUN && o.mesh < 100) noiseAt(SX_CLANK, p, .22f, 1.7f);
-        if (flesh && v.y < -1.6f) fx.stain(p, r.r(.06f, .16f), .8f, flat(o.v) * .1f);
-        if (v.y < -2.2f && o.m > 2.5f) noiseAt(sheet ? SX_CLANK : SX_THUD, p, sat(-v.y / 14) * .5f, sheet ? .8f : 1.2f);
-        vec3 t = flat(o.v + cross(o.w, a));
-        float tl = len(t);
-        if (tl > .02f) {
-          t = t / tl;
-          vec3 rt = cross(a, t);
-          float kt = 1 / (1 + dot(rt, rt) / I), f = std::min(tl * kt, .5f * j + .25f * CAR_G * dt);
-          o.v -= t * f;
-          o.w -= rt * (f / I);
-          if (tl > 5 && sheet && r.chance(.12f)) fx.sparks(p, t * tl, 2);
-        }
-      }
-      o.c.y += lift * .6f;
-      if (down && len(o.v) < .35f && len(o.w) < .6f) {
-        o.rest += dt;
-        o.v *= .9f;
-        o.w *= .85f;
-        if (o.rest > .5f) o.still = true;
-      } else
-        o.rest = 0;
+      o.c.y = d.settled_y;
     }
   }
   // A moving car kicks what lies in its way.
   void kick(const Shell &s) {
-    float sp = len(s.c->v);
-    if (sp < 1) return;
+    if (len(s.c->v) < 1) return;
+    auto point = [](vec3 p) -> gridlock_DynamicsVec { return {p.x, p.y, p.z}; };
+    auto vec = [](gridlock_DynamicsVec p) -> vec3 { return {p.x, p.y, p.z}; };
+    gridlock_DebrisKick hits[DEB_N];
+    Bit *slots[DEB_N];
+    int count = 0;
     for (Bit &o : b) {
       if (!o.on || o.t < .25f || o.m > 90 || o.c.x < s.lo.x - .3f || o.c.x > s.hi.x + .3f || o.c.z < s.lo.z - .3f || o.c.z > s.hi.z + .3f ||
           o.c.y > s.hi.y + .3f || o.c.y < s.lo.y - .4f)
         continue;
       vec3 n;
-      float d;
-      if (!s.inside(s.local(o.c), s.turnIn(o.v - s.vel(o.c)), std::min(.3f, std::min(o.h.x, o.h.z)), n, d, true)) continue;
-      n = s.X * n.x + s.Z * n.z;
-      vec3 rv = o.v - s.vel(o.c);
-      float vn = dot(rv, n);
-      if (vn < 0) {
-        o.v += n * (-vn * 1.25f) + vec3{0, std::min(3.f, -vn * .22f), 0};
-        o.w += r.dir() * std::min(9.f, -vn);
-        if (vn < -3) noiseAt(SX_THUD, o.c, sat(-vn / 16) * .6f, 1.25f);
-      }
-      o.c += n * std::min(d, .3f);
-      o.still = false;
-      o.rest = 0;
+      float depth;
+      const vec3 relative = o.v - s.vel(o.c);
+      if (!s.inside(s.local(o.c), s.turnIn(relative), std::min(.3f, std::min(o.h.x, o.h.z)), n, depth, true)) continue;
+      slots[count] = &o;
+      hits[count++] = {point(o.c), point(o.v), point(o.w), point(s.X * n.x + s.Z * n.z), point(relative), depth, o.still, o.rest};
+    }
+    if (!count) return;
+    gridlock_Rng state{r.s};
+    bloodCall<grid_debris_kick>(hits, count, &state);
+    for (int i = 0; i < count; ++i) {
+      Bit &o = *slots[i];
+      const auto &h = hits[i];
+      r.s = h.seed;
+      o.v = vec(h.v);
+      o.w = vec(h.w);
+      if (h.volume > 0) noiseAt(SX_THUD, o.c, h.volume, 1.25f);
+      o.c = vec(h.centre);
+      o.still = h.still;
+      o.rest = h.rest;
     }
   }
   void write(Snap &s) const {
@@ -972,49 +750,45 @@ struct Limbs {
 };
 static Limbs gLimbs;
 
-static const char PART_KG[VP_N] = {9, 9, 16, 14, 22, 22, 20, 20, 0, 0, 0, 0, 24, 24, 24, 24, 0, 0};
 // The windscreen is struck at u, v (0..1 across and up the pane). It keeps every star; the fourth blow knocks it out. After RallyBench (MIT).
 static bool starGlass(Vehicle &c, float u, float v) {
-  if (!hasPart(c.kind, VP_GLASS_F) || c.broken >> VP_GLASS_F & 1) return false;
-  for (int k = 0; k < 3; k++)
-    if (!(c.stars >> 10 * k & 1023)) {
-      c.stars |= (uint32_t)(1 + (int)lroundf(clampf(u, .04f, .96f) * 31) + 32 * (int)lroundf(clampf(v, .06f, .94f) * 30)) << 10 * k;
-      c.loose |= 1u << VP_GLASS_F;
-      return true;
-    }
-  return false;
+  gridlock_CarDamage damage{c.broken, c.loose, c.stars};
+  const bool hit = bloodCall<grid_car_glass>(&damage, &carPart(c.kind, VP_GLASS_F), u, v, false);
+  c.loose = damage.loose;
+  c.stars = damage.stars;
+  return hit;
 }
 static bool starGlass(Vehicle &c, vec3 l);
 // Takes a part off a vehicle: metal flies away as debris, glass and lamps burst. kick: extra speed, world frame.
 static void tearOff(Vehicle &c, int part, vec3 kick) {
-  if (c.broken >> part & 1 || !hasPart(c.kind, part)) return;
-  c.broken |= 1u << part;
-  c.loose &= ~(1u << part);
-  vec3 m, h;
-  partBox(c.kind, part, m, h);
-  vec3 at = c.at(m + latticeAt(c.s(), c.d, m)), v = c.v + cross(c.w, at - c.cg());
-  if (part >= VP_GLASS_F && part <= VP_GLASS_RT) {
-    for (int i = 0; i < 3; i++) fx.shards(c.at(m + latticeAt(c.s(), c.d, m) + vec3{0, 0, h.z * (i - 1) * .6f}), v + kick * .5f, 16);
-    if (c.sndT[2] <= 0) {
-      noiseAt(SX_GLASS, at, .8f, debris.r.r(.92f, 1.1f));
-      c.sndT[2] = .12f;
-    }
-    return;
+  if ((unsigned)part >= VP_N) return;
+  const auto &shape = carPart(c.kind, part);
+  auto vec = [](gridlock_DynamicsVec v) { return vec3{v.x, v.y, v.z}; };
+  auto point = [](vec3 v) -> gridlock_DynamicsVec { return {v.x, v.y, v.z}; };
+  const vec3 m = vec(shape.centre), local = m + latticeAt(c.s(), c.d, m), at = c.at(local);
+  const gridlock_CarBreakInput hit{point(c.v), point(c.w), point(at - c.cg()), point(kick),
+                                  point(carArt.mid[c.kind][part]), point(carArt.size[c.kind][part]),
+                                  c.sndT[2], c.s().cls == VC_CAR, c.wrecked};
+  gridlock_CarDamage damage{c.broken, c.loose, c.stars};
+  gridlock_Rng state{debris.r.s};
+  const auto effect = bloodCall<grid_car_break>(&damage, &state, part, &shape, &hit);
+  c.broken = damage.broken;
+  c.loose = damage.loose;
+  for (int i = 0; i < effect.groups; ++i) {
+    const vec3 p = effect.groups == 1 ? at : c.at(local + vec3{0, 0, (i - 1) * effect.spread});
+    fx.shards(p, vec(effect.shard_velocity), effect.shards);
   }
-  if (part == VP_LAMP_L || part == VP_LAMP_R) {
-    fx.shards(at, v + kick * .4f, 14);
-    if (c.sndT[2] <= 0) {
-      noiseAt(SX_GLASS, at, .35f, 1.35f);
-      c.sndT[2] = .12f;
-    }
-    if (c.s().cls == VC_CAR && !c.wrecked && len(kick) > 2)  // the housing drops out in one piece
-      debris.add(DEB_GEAR + 22, at + c.fwd() * .1f, c.q, {0, 0, 0}, {.12f, .10f, .21f}, 3, v + kick * .6f, debris.r.dir() * 5.f, {1, 1, 1}, -1);
-    return;
+  if (effect.volume > 0) {
+    debris.r.s = effect.sound_seed;
+    noiseAt(SX_GLASS, at, effect.volume, effect.pitch);
+    c.sndT[2] = effect.cooldown;
   }
-  if (const vec3 z = carArt.size[c.kind][part]; z.x > 0)
-    m = carArt.mid[c.kind][part],
-    h = {std::max(z.x, .03f), std::max(z.y, .03f), std::max(z.z, .03f)};  // the real shape: a bumper wraps round the corners and lies flat
-  debris.add(100 + c.kind * VP_N + part, c.p, c.q, m, h, PART_KG[part], v + kick, c.w + debris.r.dir() * (2 + len(kick)), c.col, c.dent);
+  if (!effect.debris) return;
+  debris.r.s = state.s;
+  const bool lamp = effect.housing;
+  debris.add(lamp ? DEB_GEAR + 22 : 100 + c.kind * VP_N + part, lamp ? at + c.fwd() * effect.advance : c.p,
+             c.q, vec(effect.centre), vec(effect.half), effect.mass, vec(effect.velocity), vec(effect.spin),
+             lamp ? vec3{1, 1, 1} : c.col, lamp ? -1 : c.dent);
 }
 
 // ---- impulses ----------------------------------------------------------------
@@ -1081,41 +855,50 @@ static void resolve(std::vector<Hit> &hits, float dt) {
     else
       h.e = .08f;
   }
-  int n = (int)hits.size();
-  for (int it = 0; it < 10; it++)
-    for (int q = 0; q < n; q++) {
-      Hit &h = hits[it & 1 ? n - 1 - q : q];
-      Vehicle &a = *h.a->c, *b = h.b ? h.b->c : nullptr;
-      float vn = dot(a.v, h.n) + dot(a.w, h.an), ima = h.a->im, imb = b ? h.b->im : 0;
-      if (b) vn -= dot(b->v, h.n) + dot(b->w, h.bn);
-      float j = clampf(h.jn + (h.e * h.v0 - vn) * h.mn * .8f, 0, h.cap), d = j - h.jn;
-      h.jn = j;
-      a.v += h.n * (d * ima);
-      a.w += h.ian * d;
-      if (b) {
-        b->v -= h.n * (d * imb);
-        b->w -= h.ibn * d;
-      }
-      float vt = dot(a.v, h.t) + dot(a.w, h.at);
-      if (b) vt -= dot(b->v, h.t) + dot(b->w, h.bt);
-      float mx = h.grip * h.jn;
-      j = clampf(h.jt - vt * h.mt * .8f, -mx, mx);
-      d = j - h.jt;
-      h.jt = j;
-      a.v += h.t * (d * ima);
-      a.w += h.iat * d;
-      if (b) {
-        b->v -= h.t * (d * imb);
-        b->w -= h.ibt * d;
-      }
+  if (hits.empty()) return;
+  // Garage assigns a unique slot to each live shell. Reserve index zero
+  // for the world and send only participating bodies, in first-hit order.
+  uint32_t slot[VEH_MAX] = {}, count = 0;
+  Shell *source[VEH_MAX + 1];
+  gridlock_CarImpactBody bodies[VEH_MAX + 1];
+  bodies[0] = {};
+  auto vectorOf = [](vec3 v) { return __builtin_bit_cast(gridlock_DynamicsVec, v); };
+  auto indexOf = [&](Shell *s) -> uint32_t {
+    if (!s) return 0;
+    auto &i = slot[s->c->id];
+    if (!i) {
+      i = ++count;
+      source[i] = s;
+      bodies[i] = {vectorOf(s->c->v), vectorOf(s->c->w), vectorOf(s->move), s->im, s->work, s->deep};
     }
-  for (Hit &h : hits)
+    return i;
+  };
+  static thread_local std::vector<gridlock_CarImpactPoint> points;
+  points.clear();
+  points.reserve(hits.size());
+  for (const Hit &h : hits)
+    points.push_back({indexOf(h.a), indexOf(h.b),
+                      vectorOf(h.n), vectorOf(h.an), vectorOf(h.bn), vectorOf(h.ian), vectorOf(h.ibn),
+                      vectorOf(h.t), vectorOf(h.at), vectorOf(h.bt), vectorOf(h.iat), vectorOf(h.ibt),
+                      h.mn, h.mt, h.jn, h.jt, h.v0, h.e, h.cap, h.grip, h.part, h.left});
+  bloodCall<grid_car_resolve>(bodies, count + 1, points.data(), points.size());
+  for (uint32_t i = 1; i <= count; ++i) {
+    Shell &s = *source[i];
+    const auto &body = bodies[i];
+    s.c->v = __builtin_bit_cast(vec3, body.v);
+    s.c->w = __builtin_bit_cast(vec3, body.w);
+    s.move = __builtin_bit_cast(vec3, body.shift);
+    s.work = body.work;
+    s.deep = body.deep;
+  }
+
+  // Keep the host's ordered attribution of impacts, walls and scrapes.
+  for (size_t i = 0; i < hits.size(); ++i) {
+    Hit &h = hits[i];
+    h.jn = points[i].jn;
+    h.jt = points[i].jt;
     if (h.jn > 0) {
       Shell &a = *h.a, *b = h.b;
-      float v1 = -(dot(a.c->v, h.n) + dot(a.c->w, h.an) - (b ? dot(b->c->v, h.n) + dot(b->c->w, h.bn) : 0)),
-            e = h.v0 > 1.6f ? h.jn * std::max(0.f, h.v0 + v1) * .5f : 0;
-      a.work += e * h.part * a.im;
-      if (b) b->work += e * (1 - h.part) * b->im;
       for (Shell *s : {h.a, h.b})
         if (s) {
           const vec3 l = s->local(h.p);
@@ -1135,92 +918,93 @@ static void resolve(std::vector<Hit> &hits, float dt) {
           }
         }
     }
-  for (Hit &h : hits)
-    if (h.b && h.left > .45f) h.a->deep = h.b->deep = true;  // one inside the other: only a car put down on top of another gets there
-  for (int it = 0; it < 3; it++)
-    for (Hit &h : hits) {
-      float im = h.a->im + (h.b ? h.b->im : 0), d = h.left - dot(h.a->move - (h.b ? h.b->move : vec3{0, 0, 0}), h.n);
-      if (d <= 0 || im <= 0) continue;
-      d = std::min(d * .45f, .22f) / im;
-      h.a->move += h.n * (d * h.a->im);
-      if (h.b) h.b->move -= h.n * (d * h.b->im);
-    }
+  }
 }
 
 // Speed at which each kind of street furniture gives way to a 1700 kg car; a lighter thing needs more.
-static bool gives(int kind, float v, float m, float *lim = nullptr) {
-  static const float need[] = {5,  6,    4,    3,   1.4f, .7f, 3, 1.6f, 0,    .8f,  2.5f, 99, 99, 99,   99, 5.5f,
-                               99, 2.6f, 2.2f, .4f, .2f,  2,   6, 4.5f, 1.4f, 1.4f, 1.4f, 6,  99, 2.4f, 3,  .3f,  99,
-                               1.4f, 1, .9f, .4f, 1, 1, .3f, 3, 1, 1.6f, 1.2f, .6f};
-  static_assert(sizeof need / sizeof *need == PR_COUNT, "one per kind of prop");
-  float l = need[kind] * sqrtf(1700 / m);
-  if (lim) *lim = l;
-  return PROPS[kind].mass > 0 && v >= l;
+static gridlock_PropFixture propFixture(int kind) {
+  static_assert(PR_COUNT == 45 && PR_LAMP == 0 && PR_SIGNAL == 1 && PR_HYDRANT == 2 && PR_NEWSBOX == 4 &&
+                PR_PHONE == 6 && PR_CONE == 8 && PR_SIGNAL_B == 22 && PR_SIGPOLE == 23 && PR_NEWS2 == 24 &&
+                PR_NEWS4 == 26 && PR_CART == 29 && PR_HGLASS == 41);
+  return {kind, PROPS[kind].mass, PROPS[kind].h};
 }
-// A fixture is hit at `at` with closing speed v by something moving at vc, n pointing back at it: it flies off, with its noise, water and glass.
-static void topple(int pi, vec3 at, vec3 n, float v, vec3 vc, int by) {
-  const Prop q = W.props[pi];
-  const PropDef &d = PROPS[q.kind];
-  const bool heavy = d.mass > 50;
+static gridlock_DynamicsVec propPoint(vec3 p) { return {p.x,p.y,p.z}; }
+static vec3 propVec(gridlock_DynamicsVec p) { return {p.x,p.y,p.z}; }
+
+static bool gives(int kind, float v, float m, float *lim = nullptr) {
+  const auto f = propFixture(kind);
+  const auto result = bloodCall<grid_prop_gives>(&f, v, m);
+  if (lim) *lim = result.speed;
+  return result.gives;
+}
+// Preserve the order of world changes, event delivery, sound and particle draws.
+static void applyTopple(int pi, const gridlock_PropFall &r, int by) {
+  const vec3 base = W.props[pi].p, at = propVec(r.at);
   W.breakProp(pi);
-  debris.prop(pi, vc * .85f + n * (-v * .35f) + vec3{0, clampf(v * .16f, .5f, 3.2f), 0}, at);
-  gEvents.push(EV_PROP, at, v, pi, by);
-  noiseAt(heavy ? SX_CRASH : SX_THUD, at, sat(v / 16) * (heavy ? .8f : .6f), heavy ? 1.25f : 1.15f);
-  if (v > 5 && d.mass > 25) fx.sparks(at, vc * .5f, 10);
-  if (q.kind == PR_HYDRANT) fx.geyser(q.p);
-  if (q.kind == PR_PHONE || q.kind == PR_NEWSBOX || (q.kind >= PR_NEWS2 && q.kind <= PR_NEWS4) || q.kind == PR_CART) fx.shards(at, vc * .4f, 14);
-  if (q.kind == PR_HGLASS) {  // the whole pane goes
-    for (int i = 0; i < 5; i++) fx.shards(q.p + vec3{0, .4f + i * .6f, 0}, vc * .5f, 12);
-    noiseAt(SX_GLASS, at, .8f, 1);
-  }
-  if (q.kind == PR_LAMP || q.kind == PR_SIGNAL || q.kind == PR_SIGNAL_B || q.kind == PR_SIGPOLE) fx.sparks(q.p + vec3{0, d.h * .7f, 0}, vc * .2f, 16);
+  debris.prop(pi, propVec(r.debris), at);
+  gEvents.push(EV_PROP, at, r.speed, pi, by);
+  noiseAt(r.heavy ? SX_CRASH : SX_THUD, at, r.volume, r.pitch);
+  if (r.sparks) fx.sparks(at, propVec(r.spark_v), r.sparks);
+  if (r.geyser) fx.geyser(base);
+  for (int i = 0; i < r.groups; ++i)
+    fx.shards(r.groups == 1 ? at : base + vec3{0,r.pane_y[i],0}, propVec(r.shard_v), r.shards);
+  if (r.glass_volume) noiseAt(SX_GLASS, at, r.glass_volume, 1);
+  if (r.electric) fx.sparks(base + vec3{0,r.lift,0}, propVec(r.electric_v), r.electric);
+}
+static void topple(int pi, vec3 at, vec3 n, float v, vec3 vc, int by) {
+  const auto f = propFixture(W.props[pi].kind);
+  const auto p = propPoint(at), normal = propPoint(n), speed = propPoint(vc);
+  applyTopple(pi, bloodCall<grid_prop_topple>(&f, &p, &normal, v, &speed), by);
 }
 // Feet, boards and bicycle wheels kick traffic cones over.
 static void kickCones(vec3 p, vec3 v, int by) {
   if (dot(v, v) < 1) return;
-  int hit = -1;
+  std::vector<gridlock_PropCone> cones;
   W.near(p.x, p.z, .3f, [&](int, const Solid &s) {
-    if (!W.cone(s) || fabsf(s.y0 - p.y) > .5f) return false;
-    vec3 d = vec3{s.cx, p.y, s.cz} - p;
-    if (dot(d, d) > .16f || dot(d, v) < 0) return false;
-    hit = s.prop;
-    return true;
+    if (W.cone(s)) cones.push_back({s.prop, {s.cx,s.y0,s.cz}, propPoint(W.props[s.prop].p)});
+    return false;
   });
-  if (hit >= 0) topple(hit, W.props[hit].p + vec3{0, .35f, 0}, norm(v) * -1.f, std::min(6.f, len(v)), v, by);
+  if (cones.empty()) return;
+  const auto f = propFixture(PR_CONE);
+  const auto at = propPoint(p), speed = propPoint(v);
+  const auto result = bloodCall<grid_prop_cones>(&f, &at, &speed, cones.data(), cones.size());
+  if (result.id >= 0) applyTopple(result.id, result.fall, by);
 }
-// Street furniture gives way when it is hit hard enough, and costs speed by its weight.
+// Send only the new contacts. Reuse Shell::push for the inertia tensor.
 bool Contacts::knock(Shell &s, int id, int from) {
-  int pi = W.sol[id].prop;
+  const int pi = W.sol[id].prop;
   const Prop &q = W.props[pi];
-  const PropDef &d = PROPS[q.kind];
-  if (q.broken) return false;
-  float v = 0, lim;
-  int b = from;
-  for (int i = from; i < (int)hit.size(); i++) {
-    float x = -dot(s.vel(hit[i].p), hit[i].n);
-    if (x > v) {
-      v = x;
-      b = i;
-    }
+  if (q.broken || (size_t)from >= hit.size()) return false;
+  const auto f = propFixture(q.kind);
+  const gridlock_PropBody body{propPoint(s.G), propPoint(s.c->v), propPoint(s.c->w),
+                               s.c->s().mass, s.work, s.bang, s.c->s().cls == VC_CAR};
+  const size_t count = hit.size() - from;
+  gridlock_PropContact local[16];
+  std::vector<gridlock_PropContact> extra;
+  if (count > 16) extra.resize(count);
+  auto *points = extra.empty() ? local : extra.data();
+  for (size_t i = 0; i < count; ++i)
+    points[i] = {propPoint(hit[from+i].p), propPoint(hit[from+i].n)};
+  const auto result = bloodCall<grid_prop_knock>(&f, &body, points, count);
+  if (result.index < 0) return false;
+  const Hit &h = hit[from+result.index];
+  s.push(h.p, propVec(result.impulse));
+  if (result.depth > 0) {
+    float full = 0;
+    dent(*s.c, h.na, s.local(h.p), s.turnIn(h.n), result.depth, full);
   }
-  const float m = s.c->s().mass;
-  if (!gives(q.kind, v, m, &lim)) return false;
-  Hit h = hit[b];
-  vec3 vc = s.vel(h.p);
-  s.push(h.p, h.n * (v * d.mass * m / (d.mass + m) * .9f + m * lim * .22f));
-  float full = 0;
-  if (v > 4 && s.c->s().cls == VC_CAR && d.mass > 12) dent(*s.c, h.na, s.local(h.p), s.turnIn(h.n), clampf(v * d.mass / m * .30f, .02f, .22f), full);
-  s.work += v * v * .5f * d.mass / m;
-  if (d.mass > 12 && v > s.bang) {
-    s.bang = std::min(v, 3 + v * d.mass / 200);
+  s.work = result.work;
+  if (result.strongest) {
+    s.bang = result.bang;
     s.at = h.p;
     s.away = h.n;
   }
-  topple(pi, h.p, h.n, v, vc, s.c->driver);
+  applyTopple(pi, result.fall, s.c->driver);
   return true;
 }
 
 // ---- driving -----------------------------------------------------------------
+#ifdef GAME_TEST
 static float surfaceGrip(int sf) {
   switch (sf) {
     case SF_GRASS:
@@ -1239,6 +1023,7 @@ static float surfaceGrip(int sf) {
       return 1;
   }
 }
+#endif
 // Height of the ground under a wheel: the tyre is round, so it meets a kerb a little early and climbs it.
 static Ground underWheel(vec3 p, vec3 dir, float r, float yMax) {
   Ground g = W.ground(p.x, p.z, yMax);
@@ -1249,31 +1034,22 @@ static Ground underWheel(vec3 p, vec3 dir, float r, float yMax) {
   }
   return g;
 }
-static float gearTop(const VehSpec &s, const Feel &f, int g) {
-  return s.vmax * 1.05f * powf(.27f, (float)(f.gears - g) / (f.gears - 1));
-}  // speed at the red line in gear g
 // Suspension, tyres, engine and steering of a car for one tick: changes its velocity and spin.
 // Digressive damping at high shaft speed lets a wheel climb a kerb, then controls rebound.
 // Progressive compression stops engage over the last 16% of travel.
-static const float PITCH_SOFT = .66f;  // share of the springs' resistance to nodding that is taken away
+#ifdef GAME_TEST
 static float wheelLoad(float rest,float travel,float compression,float neighbour,float rate,float speed,float geometry) {
-  const float k=rest/(SUSP_REST*travel);
-  float fade=smooth(.6f,3.8f,fabsf(rate));
-  float ratio=(rate>0?.32f:.475f)*(1.f-.27f*fade);
-  float control=1+.09f*smooth(11,32,fabsf(speed));
-  float end=sat((compression/travel-.84f)/.22f);
-  float stop=k*travel*.51f*end*end+7.f*k*std::max(0.f,compression-1.06f*travel);
-  float roll=k*.16f*geometry*(compression-neighbour);
-  return clampf(k*compression+2*sqrtf(k*rest/CAR_G)*ratio*rate*control+roll+stop,0,rest*6);
+  return bloodCall<grid_wheel_load>(rest, travel, compression, neighbour, rate, speed, geometry);
 }
+#endif
 // Shared by rigid-body contacts and both visible front wheels. The inside
 // wheel traces a tighter circle, converging with the outside one at speed.
 static float steerAt(int kind,int w,float centre){
-  if(w>1 || fabsf(centre)<1e-5f) return 0;
-  const auto &s=VEH[kind];
-  float t=tanf(centre), offset=(w&1?1.f:-1.f)*axleOf(kind,false).track;
-  return atanf(t/std::max(.55f,1.f-t*offset/(s.axF-s.axR)));
+  if (w > 1) return 0.0f;
+  const auto &s = VEH[kind];
+  return bloodCall<grid_steer_at>(w, centre, axleOf(kind, false).track, s.axF - s.axR);
 }
+#ifdef GAME_TEST
 struct PatchFeel {
   float friction, drag, corner;
 };
@@ -1296,13 +1072,14 @@ static float rallyAquaplane(float x, float z, int surf, float wet, float speed) 
   const float depth = .024f * smooth(.58f, .90f, p) * smooth(.42f, 1.f, wet);
   return sat((depth - .004f) / .020f) * sat((speed - 11.f) / 20.f);
 }
+#endif
 // Ported from Komorebi (MIT, Leonxlnx/komorebi src/game/vehicle/tyre.js & steering.js):
 // Soft deadzone with zero slope at edge, inverse cubic brush curve, and combined-slip friction ellipse.
+#ifdef GAME_TEST
 static float komorebiBeyond(float x, float dead) {
   const float a = fabsf(x) - dead;
   return a <= 0.f ? 0.f : sgn(x) * (a * a) / (a + dead);
 }
-static float komorebiSlipForShare(float s) { return 1.f - cbrtf(std::max(0.f, 1.f - clampf(s, 0.f, .999f))); }
 static void komorebiTyre(float slipLong, float slipLat, float peakForce, float peakLong, float peakLat, float slide, float falloff, float &fx, float &fy,
                          float &use) {
   const float x = slipLong / peakLong, y = slipLat / peakLat, k = sqrtf(x * x + y * y);
@@ -1323,456 +1100,331 @@ static void komorebiTyre(float slipLong, float slipLat, float peakForce, float p
   fy = inv * y;
   use = k;
 }
-// Komorebi fine suspension micro-bumps (MIT, game/vehicle/bumps.js): 2-octave smooth value noise on a 128x128 grid,
-// strictly downward (-DEPTH..0) so tyres feel gravel/dirt washboard & tarmac grain without ever floating above ground.
-static float komorebiBumpBelow(float x, float z, int surf) {
-  const float rough = surf == SF_DIRT    ? .72f
-                    : surf == SF_GRASS   ? .62f
-                    : surf == SF_WOOD    ? .28f
-                    : surf == SF_ASPHALT ? .07f
-                                         : 0.f;
-  if (rough < .01f) return 0.f;
-  static float grid[128 * 128];
-  static bool ready = false;
-  if (!ready) {
-    ready = true;
-    uint32_t st = 11u * 747796405u + 2891336453u;
-    for (int i = 0; i < 128 * 128; i++) {
-      st = st * 1664525u + 1013904223u;
-      grid[i] = ((float)(st >> 8) * (1.f / 8388608.f)) - 1.f;
-    }
-  }
-  static const float freq[2] = {.23f, .61f}, amp[2] = {.018f, .010f};
-  float sum = -(amp[0] + amp[1]);
-  for (int o = 0; o < 2; o++) {
-    const float fx = x * freq[o], fz = z * freq[o];
-    const int ix = (int)floorf(fx), iz = (int)floorf(fz);
-    float u = fx - ix, v = fz - iz;
-    u = u * u * (3.f - 2.f * u);
-    v = v * v * (3.f - 2.f * v);
-    const int a = (iz & 127) << 7, b = ((iz + 1) & 127) << 7, l = ix & 127, r = (ix + 1) & 127;
-    const float nearV = grid[a + l] + (grid[a + r] - grid[a + l]) * u;
-    const float farV = grid[b + l] + (grid[b + r] - grid[b + l]) * u;
-    sum += amp[o] * (nearV + (farV - nearV) * v);
-  }
-  return rough * sum;
-}
+#endif
 static void driveCar(Shell &b, float dt) {
   Vehicle &c = *b.c;
   const VehSpec &s = c.s();
   const Feel &f = FEEL[c.kind];
   const float m = s.mass, sp = dot(c.v, b.X), side = dot(c.v, b.Z), a = fabsf(sp), T = suspTravel(c.kind);
-  bool dead = c.wrecked || c.health <= 0 || c.wetT > 1.5f;
-  vec3 up{0, 1, 0};
-  float thr = dead ? 0 : c.in.thr, brk = c.in.brk;
-  const float faint = c.wound >= 0 && c.driver > 0 ? sat(1.15f - c.blood) : 0;  // a driver who bleeds steers all over the road, eases off, and stops
-  thr *= 1 - .8f * faint;
-  if (faint > .55f) brk = std::max(brk, .45f);
-  if (thr < 0 && sp > 1.2f) {
-    brk = std::max(brk, -thr);
-    thr = 0;
-  }
-  if (thr > 0 && sp < -1.2f) {
-    brk = std::max(brk, thr);
-    thr = 0;
-  }
-  c.thr = damp(c.thr, fabsf(thr), 12, dt);
-  // Pressure rises over several ticks and releases more quickly. Keep the
-  // handbrake independent and the automatic change to reverse responsive.
-  c.brakePressure=damp(c.brakePressure,brk,brk>c.brakePressure?12.f:28.f,dt);
-  brk=c.brakePressure;
-  c.v.y -= CAR_G * dt;
-  c.shiftT = std::max(0.f, c.shiftT - dt);
-  // Komorebi-style speed-sensitive steering: inverse brush-tyre curve makes lateral force linear with input,
-  // paired with a soft-deadzone countersteer aid (beyond()) and a realistic finite steering rack speed.
-  const float wb = s.axF - s.axR, V = sqrtf(sp * sp + side * side), beta = V > 3 && c.gear > 0 ? atan2f(side, sp) * sat((V - 3) / 5) : 0;
-  const float curve = atanf(wb * CAR_G * s.grip * 1.12f / std::max(a * a, 1.f)), slipRng = .072f;
-  const float lock = clampf(curve + slipRng, .048f, s.steer);
-  const float inSt = clampf(c.in.steer + (faint > 0 ? (.25f + .5f * faint) * sinf(gTime * 2.1f + c.id * 1.7f) : 0), -1.f, 1.f);
-  const float invDen = komorebiSlipForShare(.96f);
-  const float share = sgn(inSt) * komorebiSlipForShare(.96f * fabsf(inSt)) / invDen;
-  const float linShare = clampf(curve / std::max(curve + slipRng, 1e-4f), 0.f, 1.f);
-  float want = lock * (linShare * inSt + (1.f - linShare) * share);
-  if (sp > 3.f) want = clampf(want + clampf(komorebiBeyond(beta, .05f) * .72f, -.44f, .44f), -s.steer, s.steer);
-  const bool returning = fabsf(want) < fabsf(c.steer) || want * c.steer < 0;
-  const float quick = (returning ? 12.f : 7.2f) * f.turn;
-  const float targetSteer = damp(c.steer, want, quick, dt);
-  c.steer += clampf(targetSteer - c.steer, -9.f * dt, 9.f * dt);
-  // engine and automatic gearbox
-  float fwd = 0;
-  {
-    float n = 0;
-    for (int w = 0; w < 4; w++) {
-      float k = w < 2 ? s.drive : 1 - s.drive;
-      fwd += c.wv[w] * axleOf(c.kind, w > 1).R * k;
-      n += k;
-    }
-    fwd /= n;
-  }
-  bool rev = thr < 0 || (thr == 0 && sp < -.6f && c.gear == 0);
-  if (rev)
-    c.gear = 0;
-  else if (c.gear < 1)
-    c.gear = 1;
-  float vg = rev ? 9.5f : gearTop(s, f, c.gear), x = fabsf(fwd) / vg;
-  bool upshifted = false;
-  if (!rev && c.shiftT <= 0) {
-    if (x > .95f && c.gear < f.gears && a > vg * .7f) {
-      c.gear++;
-      c.shiftT = .17f;
-      upshifted = true;
-    } else if (c.gear > 1 && a < gearTop(s, f, c.gear - 1) * (thr > .8f ? .72f : .5f))
-      c.gear--;
-  }
-  float fine = lerp(.5f, 1.f, sat((c.health - .08f) / .45f));
-  if (c.health < .25f && fmodf(gTime * 1.7f + c.id, 1.f) < .22f) fine *= .3f;  // a hurt engine loses power, then stutters
-  float push = 0;
-  if (thr != 0 && c.shiftT <= 0 && x < 1.03f) {
-    float q = std::max(x, .3f);
-    push = s.power * f.pull * 1000 * (.72f + .9f * q - .75f * q * q) / (.87f * vg) * thr * fine * (rev ? .55f : 1);
-    if (f.cam > 0) push *= lerp(.94f, 1.09f, smooth(f.cam - 200, f.cam + 250, c.rpm));  // VTEC
-  }
-  float idle = c.kind == VK_BUS || c.kind == VK_TRUCK ? 620 : 850,
-        rpm = dead ? 0 : idle + (f.red - idle) * std::max(std::min(x, 1.08f), c.thr * .34f * (x < .35f));
-  c.rpm = damp(c.rpm, rpm, c.shiftT > 0 ? 9 : 16, dt);
-  c.engine = !dead && c.driver != DR_NONE ? true : dead ? false : c.engine;
-  // wheels
-  vec3 hub[4];
-  float comp[4], N0[4], N[4];
-  Ground g[4];
-  int down = 0;
-  bool bent = c.dent >= 0;
-  for (int w = 0; w < 4; w++) {
-    N0[w] = m * CAR_G * (w < 2 ? -s.axR : s.axF) / wb * .5f;
-    comp[w] = -1;
-    c.contact[w] = false;
+  static_assert(DR_NONE == -1 && DR_PLAYER == 0);
+  static_assert(VL_HEAD == 1 && VL_BRAKE == 2 && VL_REVERSE == 16 && VL_HORN == 64);
+  const float wb = s.axF - s.axR;
+  gridlock_DynamicsControls controls{c.thr, c.brakePressure, c.v.y, 0, false, 0};
+  gridlock_DriveState driveState{c.gear, c.shiftT, c.rpm, c.engine, false, 0, 0};
+  const gridlock_Driveline driveline{f.gears, s.vmax, s.power, f.pull, f.red, f.cam,
+      (c.kind == VK_BUS || c.kind == VK_TRUCK) ? 620.f : 850.f, s.drive,
+      axleOf(c.kind, false).R, axleOf(c.kind, true).R};
+  gridlock_DynamicsInput command{};
+  command.speed = sp;
+  command.side = side;
+  command.wheelbase = wb;
+  command.grip = s.grip;
+  command.lock = s.steer;
+  command.turn = f.turn;
+  command.previous = c.steer;
+  command.steer = c.in.steer;
+  command.throttle = c.in.thr;
+  command.brake = c.in.brk;
+  command.health = c.health;
+  command.wet_time = c.wetT;
+  command.blood = c.blood;
+  command.time = gTime;
+  command.id = c.id;
+  command.driver = c.driver;
+  command.wounded = c.wound >= 0;
+  command.wrecked = c.wrecked;
+  command.hand = c.in.hand;
+  command.lamps = gEnv.lamps();
+  command.horn = c.in.horn;
+  command.stuck = c.stuck;
+  const auto steering = bloodCall<grid_dynamics_drive>(&controls, &driveState, &driveline, &command,
+      c.wv[0], c.wv[1], c.wv[2], c.wv[3], dt);
+  const float V = steering.speed, beta = steering.beta;
+  const float thr = controls.throttle, brk = controls.pressure;
+  const bool dead = controls.dead;
+  c.v.y = controls.vertical;
+  c.brakePressure = brk;
+  c.thr = controls.pedal;
+  c.steer = steering.steer;
+  c.gear = driveState.gear;
+  c.shiftT = driveState.shift;
+  c.rpm = driveState.rpm;
+  c.engine = driveState.engine;
+  const float vg = driveState.limit, push = driveState.push;
+  const bool upshifted = driveState.upshift;
+  // The host samples the world. One synchronous Blood call then resolves all
+  // four wheels in order. Effects retain their original per-wheel RNG order.
+  static_assert(SF_ASPHALT==0 && SF_CONCRETE==1 && SF_WOOD==2 && SF_METAL==3 &&
+                SF_BRICK==4 && SF_GRASS==5 && SF_DIRT==6 && SF_WATER==7);
+  struct RoadNoise {
+    float cells[128 * 128];
+    RoadNoise() { bloodCall<grid_road_noise>(cells, 128 * 128); }
+  };
+  static const RoadNoise road;
+  auto toBlood = [](vec3 p) -> gridlock_DynamicsVec { return {p.x, p.y, p.z}; };
+  auto fromBlood = [](gridlock_DynamicsVec p) -> vec3 { return {p.x, p.y, p.z}; };
+  gridlock_ContactMotion motion{};
+  motion.velocity = toBlood(c.v);
+  motion.angular = toBlood(c.w);
+  gridlock_ContactFrame axle{};
+  axle.nose = toBlood(b.X);
+  axle.up = toBlood(b.Y);
+  axle.right = toBlood(b.Z);
+  axle.origin = toBlood(b.O);
+  axle.centre = toBlood(b.G);
+  axle.inertia_x = toBlood(b.i0);
+  axle.inertia_y = toBlood(b.i1);
+  axle.inertia_z = toBlood(b.i2);
+  axle.hero = toBlood(hero.p);
+  axle.inv_mass = b.im;
+  axle.mass = m;
+  axle.axle_f = s.axF;
+  axle.axle_r = s.axR;
+  axle.track = axleOf(c.kind, false).track;
+  axle.height = s.cgY;
+  axle.lean = f.lean;
+  axle.travel = T;
+  axle.steer = c.steer;
+  axle.speed = sp;
+  axle.wet = gEnv.wet;
+  axle.grip = s.grip;
+  axle.front_grip = f.front;
+  axle.rear_grip = f.rear;
+  axle.push = push;
+  axle.drive = s.drive;
+  axle.brake = brk;
+  axle.strength = s.brake;
+  axle.pedal = c.thr;
+  axle.throttle = thr;
+  axle.spin_limit = f.spin;
+  axle.gear_limit = vg;
+  axle.dt = dt;
+  axle.first = lround(gTime * 120.) & 1;
+  axle.quick = quickCar(c.kind);
+  axle.offroad = c.kind == VK_SUV;
+  axle.hand = c.in.hand;
+  Ground g[4]{};  // Later leaf effects also read g[2].surf.
+  gridlock_ContactWheel wheels[4]{};
+  for (int w = 0; w < 4; ++w) {
+    auto &row = wheels[w];
+    row.radius = axleOf(c.kind, w > 1).R;
+    row.toe = c.toe[w];
+    row.broken = (c.broken >> (VP_WHEEL_FL + w)) & 1;
+    row.loose = (c.loose >> (VP_WHEEL_FL + w)) & 1;
+    row.marking = (c.marking >> w) & 1;
+    row.mark = toBlood(c.mark[w]);
+    row.suspension = c.susp[w];
+    row.omega = c.wv[w];
+    row.angle = c.spin[w];
     if (b.Y.y < .3f) continue;
-    const float rest = axleOf(c.kind, w > 1).R * (c.broken >> (VP_WHEEL_FL + w) & 1 ? .48f : 1.f);  // with the wheel gone the corner drops onto its brake disc
-    hub[w] = b.world(wheelHub(c.kind, w, 0, bent ? c.d : nullptr));
-    g[w] = underWheel(hub[w], b.X, rest, hub[w].y + T * b.Y.y + .08f);
-    if (g[w].y < terrainY(hub[w].x, hub[w].z) - .5f) continue;
-    const float bump = komorebiBumpBelow(hub[w].x, hub[w].z, g[w].surf);
-    comp[w] = (g[w].y + bump + rest - hub[w].y) / std::max(.35f, b.Y.y);
+    const auto hub = b.world(wheelHub(c.kind, w, 0, c.dent >= 0 ? c.d : nullptr));
+    auto &ground = g[w];
+    ground = underWheel(hub, b.X, row.radius * (row.broken ? .48f : 1.f), hub.y + T * b.Y.y + .08f);
+    row.hub = toBlood(hub);
+    row.normal = toBlood(ground.n);
+    row.ground = ground.y;
+    row.surface = ground.surf;
+    row.valid = ground.y >= terrainY(hub.x, hub.z) - .5f;
   }
-  const float tc = c.in.hand ? 1.6f : f.spin;
-  float slide = 0, slam = 6;
-  vec3 slamP;
-  vec3 X = b.X, Z = b.Z;
-  const int first = lround(gTime * 120.) & 1;
-  for (int i = 0; i < 4; i++) {  // left and right take turns to go first, or the car would pull to one side
-    const int w = i ^ first;
-    if (comp[w] <= 0) {
-      c.susp[w] = damp(c.susp[w], 0, 12, dt);
-      c.slip[w] = 0;
-      c.marking &= ~(1 << w);
-      c.wv[w] = damp(c.wv[w], w < 2 && s.drive < .4f ? c.wv[w] : c.thr > .1f ? vg * 1.05f * sgn(thr) / axleOf(c.kind, w > 1).R : 0, brk > .1f ? 9 : 1.6f, dt);
-      c.spin[w] += c.wv[w] * dt;
+  bloodCall<grid_wheel_contacts>(&motion, &axle, wheels, 4, road.cells, 128 * 128);
+  const int down = motion.down;
+  const float slide = motion.slide, slam = motion.slam;
+  const vec3 slamP = fromBlood(motion.slam_point);
+  c.v = fromBlood(motion.velocity);
+  c.w = fromBlood(motion.angular);
+  for (int i = 0; i < 4; ++i) {
+    const int w = i ^ axle.first;
+    const auto &row = wheels[w];
+    const vec3 last = c.mark[w];
+    c.contact[w] = row.contact;
+    c.susp[w] = row.suspension;
+    c.wv[w] = row.omega;
+    c.spin[w] = row.angle;
+    c.slip[w] = row.slip;
+    c.mark[w] = fromBlood(row.mark);
+    if (row.marking) c.marking |= 1 << w;
+    else c.marking &= ~(1 << w);
+    if (!row.contact) continue;
+    const int sf = row.surface;
+    const bool soft = sf == SF_GRASS || sf == SF_DIRT;
+    const vec3 gp{row.hub.x, row.ground, row.hub.z}, n = fromBlood(row.normal);
+    const vec3 velocity = fromBlood(row.velocity);
+    if (row.broken) {
+      if (!row.marking) continue;
+      const float v = row.longitudinal;
+      const vec3 vt = fromBlood(row.direction);
+      if (row.skid) fx.skid(last, c.mark[w], .055f, 1, sf);
+      if (soft) {
+        if (debris.r.chance(sat(v / 12) * .4f)) fx.dust(gp, velocity * .3f, .25f);
+      } else if (debris.r.chance(sat(v / 9) * .75f)) fx.sparks(gp + n * .03f, vt * .55f + n * debris.r.r(.4f, 1.6f), 1 + (int)(v * .22f));
+      if (c.sndT[2] <= 0) noiseAt(SX_SCRAPE_CAR, gp, .16f + .42f * sat(v / 16), debris.r.r(.85f, .95f) + .25f * sat(v / 25)), c.sndT[2] = .16f;
       continue;
     }
-    c.contact[w] = true;
-    down++;
-    float z = comp[w];
-    vec3 gp{hub[w].x, g[w].y, hub[w].z}, n = g[w].n, vc = b.vel(gp);
-    float vd=-dot(vc,n)/std::max(.4f,dot(b.Y,n));
-    N[w]=wheelLoad(N0[w],T,z,std::max(0.f,comp[w^1]),vd,sp,quickCar(c.kind)?1.19f:1.f);
-    if (comp[w ^ 2] > 0)  // softer against nodding than against sinking in: it dives when braked and squats under power. Kerbs and landings go past this and stay as firm
-      N[w] = std::max(0.f, N[w] - N0[w] / (SUSP_REST * T) * PITCH_SOFT * .5f * clampf(z - comp[w ^ 2], -.3f * T, .3f * T));
-    if (z > T * .85f && c.susp[w] < .8f && vd > slam) slam = vd, slamP = hub[w] - b.O;
-    c.susp[w] = clampf(z / T, 0, 1.45f);  // past its stop the wheel goes up into the arch, not into the road
-    if (c.broken >> (VP_WHEEL_FL + w) & 1) {  // steel on the road: it neither rolls nor steers, it drags that corner back and draws a line of sparks
-      const vec3 vt = projPlane(vc, n);
-      const float v = len(vt), grab = std::min(.55f * N[w], v * N0[w] / CAR_G / dt * .5f);
-      const bool soft = g[w].surf == SF_GRASS || g[w].surf == SF_DIRT;
-      if (v > .01f) b.push(gp + b.Y * (s.cgY * .5f), vt * (-grab * (soft ? 1.5f : 1.f) * dt / v));
-      b.push(gp, n * (N[w] * dt));
-      c.wv[w] = c.slip[w] = 0;
-      const vec3 q = gp + n * .012f;
-      if (v > 1.2f && len(gp - hero.p) < 110) {
-        if (!(c.marking >> w & 1)) c.marking |= 1 << w, c.mark[w] = q;
-        else if (const float L = len(q - c.mark[w]); L > .24f) {
-          if (L < 2.5f) fx.skid(c.mark[w], q, .055f, 1, g[w].surf);
-          c.mark[w] = q;
-        }
-        if (soft) {
-          if (debris.r.chance(sat(v / 12) * .4f)) fx.dust(gp, c.v * .3f, .25f);
-        } else if (debris.r.chance(sat(v / 9) * .75f)) fx.sparks(gp + n * .03f, vt * .55f + n * debris.r.r(.4f, 1.6f), 1 + (int)(v * .22f));
-        if (c.sndT[2] <= 0) noiseAt(SX_SCRAPE_CAR, gp, .16f + .42f * sat(v / 16), debris.r.r(.85f, .95f) + .25f * sat(v / 25)), c.sndT[2] = .16f;
-      } else c.marking &= ~(1 << w);
-      continue;
-    }
-    bool front = w < 2;
-    float st = steerAt(c.kind,w,c.steer) + c.toe[w], cs = cosf(st), sn = sinf(st);
-    vec3 u = norm(projPlane(X * cs + Z * sn, n)), r = cross(u, n);
-    const PatchFeel patch=tyrePatch(g[w].surf,gEnv.wet,sp,c.toe[w],
-                                    (c.loose >> (VP_WHEEL_FL+w))&1,c.kind==VK_SUV);
-    const float swim = rallyAquaplane(gp.x, gp.z, g[w].surf, gEnv.wet, a);
-    float vx = dot(vc, u), vy = dot(vc, r), hold = N0[w] / CAR_G / dt, over = N[w] / N0[w],
-          mu = s.grip * (front ? f.front : f.rear) * patch.friction * (1.f - .42f * swim) * (1.04f - .06f * std::min(over, 3.f)),
-          F = mu * N[w];
-    float drive = push * (front ? s.drive : 1 - s.drive) * .5f, stop = (brk * s.brake * .89f + (c.thr < .05f ? .045f : .012f) + patch.drag) * N[w], fx_, fy;
-    bool lock4 = c.in.hand && !front;
-    float sl;
-    if (lock4) {
-      float v = sqrtf(vx * vx + vy * vy) + 1e-4f, q = std::min(F * (a > 4 ? .66f : 1.f), v * hold * .5f) / v;
-      fx_ = -vx * q;
-      fy = -vy * q * .82f;
-      c.wv[w] = damp(c.wv[w], 0, 26, dt);
-      sl = v;
-    } else {
-      // Komorebi combined brush tyre model: longitudinal + lateral slip share one physical friction ellipse.
-      const float brakeF = std::min(std::min(stop, F * .95f), fabsf(vx) * hold * .8f);
-      float go = drive;
-      if (tc < 1) {
-        const float q = sat(fabsf(vy) / (fabsf(vx) + 1.5f));
-        const float mx = F * tc * sqrtf(std::max(.12f, 1.f - .72f * q * q));
-        go = clampf(go, -mx, mx);
-      }
-      const bool spinning = fabsf(go) > F * .97f;
-      const float reqFx = clampf(go, -F * .96f, F * .96f) - sgn(vx) * brakeF;
-      const float slipLong = clampf(reqFx / std::max(F, 1.f), -1.45f, 1.45f) * .16f;
-      const float slipLat = -vy / (fabsf(vx) + .9f);
-      const float peakLat = 2.05f / std::max(patch.corner, 4.f);
-      const float slideShare = g[w].surf == SF_GRASS || g[w].surf == SF_DIRT ? .78f : .73f;
-      float kFx = 0.f, kFy = 0.f, kUse = 0.f;
-      komorebiTyre(slipLong, slipLat, F, .16f, peakLat, slideShare, 1.45f, kFx, kFy, kUse);
-      const float slow = fabsf(vy) * hold * .42f;
-      fy = clampf(kFy * (spinning ? .74f : 1.f), -slow, slow);
-      fx_ = clampf(kFx, -F * .96f, F * .96f);
-      if (spinning) fx_ = clampf(fx_, -F * .88f, F * .88f);
-      if (brk > .05f && fabsf(fx_) < brakeF && kUse < 1.15f) fx_ = clampf(reqFx, -F * .96f, F * .96f);
-      const float wr_ = axleOf(c.kind, w > 1).R;
-      float roll = vx / wr_, extra = spinning ? std::min(fabsf(go) / (F + 1) - .96f, tc - .9f) * 26 : 0;
-      if (brakeF > F * .93f && a > 6) roll *= .8f;
-      c.wv[w] = damp(c.wv[w], roll + sgn(go) * std::max(0.f, extra), spinning ? 7 : 30, dt);
-      sl = sqrtf(vy * vy + (c.wv[w] * wr_ - vx) * (c.wv[w] * wr_ - vx));
-    }
-    c.spin[w] += c.wv[w] * dt;
-    vec3 J = (u * fx_ + r * fy) * dt;
-    b.push(gp + b.Y * (s.cgY * .9f * (1 - f.lean)), J);
-    b.push(gp, n * (N[w] * dt));
-    float mk = sat((sl - 2.4f) / 6) * sat(over * 1.2f);
-    c.slip[w] = mk;
-    slide = std::max(slide, mk);
-    int sf = g[w].surf;
-    bool soft = sf == SF_GRASS || sf == SF_DIRT;
-    if (mk > .12f || (soft && a > 3)) {
-      vec3 q = gp + n * .012f;
-      if (c.marking >> w & 1) {
-        float L = len(q - c.mark[w]);
-        if (L > .24f) {
-          if (L < 2.5f) fx.skid(c.mark[w], q, axleOf(c.kind, w > 1).W * .92f, soft ? .35f + mk * .4f : mk, sf);
-          c.mark[w] = q;
-        }
-      } else {
-        c.marking |= 1 << w;
-        c.mark[w] = q;
-      }
+    const bool front = w < 2;
+    const float vx = row.longitudinal, mk = row.slip, swim = row.swim;
+    const vec3 u = fromBlood(row.direction);
+    if (row.marking) {
+      if (row.skid) fx.skid(last, c.mark[w], axleOf(c.kind, w > 1).W * .92f, soft ? .35f + mk * .4f : mk, sf);
       const bool burnout = c.in.thr > .55f && (c.in.brk > .35f || c.in.hand) && a < 4.5f && !front;
       if (debris.r.chance((burnout ? .65f : soft ? .06f * sat(a / 12) + mk * .2f : mk * mk * .52f)) && len(gp - hero.p) < 90)
-        fx.tyre(gp, c.v * .25f + u * (vx - c.wv[w] * axleOf(c.kind, w > 1).R) * .12f, burnout ? 1.f : soft ? sat(a / 14) : std::min(1.f, mk * 1.15f), sf);
-    } else
-      c.marking &= ~(1 << w);
-    // Komorebi rolling wet-road spray & loose-soil gravel/clod throw behind fast wheels (MIT, world/fx/wheels.js).
+        fx.tyre(gp, velocity * .25f + u * (vx - row.omega * row.radius) * .12f, burnout ? 1.f : soft ? sat(a / 14) : std::min(1.f, mk * 1.15f), sf);
+    }
+    // Komorebi rolling wet-road spray & loose-soil gravel/clod throw (MIT, world/fx/wheels.js).
     if (a > 6.f && len(gp - hero.p) < 75.f) {
       const float rearGain = front ? .42f : 1.f;
       const float gust = .45f + .55f * sinf(gTime * 7.3f + w * 2.1f + c.id * 1.7f);
-      if (front && swim > .35f && c.soakT > 2.6f) c.soakT = 0, c.soakK = .45f + .55f * swim, c.soakZ = w & 1 ? .30f : -.30f;  // into a pool: it comes up over the bonnet
+      if (front && swim > .35f && c.soakT > 2.6f) c.soakT = 0, c.soakK = .45f + .55f * swim, c.soakZ = w & 1 ? .30f : -.30f;
       if (gEnv.wet > .22f) {
         const float mist = (sat((a - 5.5f) / 18.f) * gEnv.wet + swim * .65f) * rearGain;
         if (debris.r.chance(mist * (34.f + 20.f * mk + 30.f * swim) * gust * dt))
-          fx.wheelSpray(gp - u * .22f, c.v, -u * sgn(sp), mist + mk * .45f + swim * .55f, true, soft);
+          fx.wheelSpray(gp - u * .22f, velocity, -u * sgn(sp), mist + mk * .45f + swim * .55f, true, soft);
       } else if (soft && (a > 8.f || mk > .18f)) {
         const float rip = (sat((a - 6.f) / 20.f) * .35f + mk * .95f) * rearGain;
         if (debris.r.chance(rip * 11.f * gust * dt))
-          fx.wheelSpray(gp - u * .18f, c.v, -u * sgn(sp), rip, false, true);
+          fx.wheelSpray(gp - u * .18f, velocity, -u * sgn(sp), rip, false, true);
       }
     }
   }
-  if (slam > 6.3f && c.hitT > .15f) {  // down hard from a height: the springs go solid, the floor buckles, things shake loose
+  const float wy = waterY(b.G.x, b.G.z);
+  gridlock_DynamicsBody body{};
+  body.v = {c.v.x, c.v.y, c.v.z};
+  body.w = {c.w.x, c.w.y, c.w.z};
+  body.flip = c.flipT;
+  body.wet = c.wetT;
+  gridlock_DynamicsFrame frame{};
+  frame.nose = {b.X.x, b.X.y, b.X.z};
+  frame.up = {b.Y.x, b.Y.y, b.Y.z};
+  frame.right = {b.Z.x, b.Z.y, b.Z.z};
+  frame.speed = V;
+  frame.beta = beta;
+  frame.forward = sp;
+  frame.grip = s.grip;
+  frame.hand_gain = f.hand;
+  frame.steer = c.in.steer;
+  frame.throttle = c.in.thr;
+  frame.lean = c.in.lean;
+  frame.power = s.power;
+  frame.vmax = s.vmax;
+  frame.mass = m;
+  frame.wing = c.kind == VK_SPORT || c.kind == VK_NSX ? .0016f : honda(c.kind) ? .0011f : .0007f;
+  frame.height = b.G.y;
+  frame.water = wy;
+  frame.half_y = s.half.y;
+  frame.contact = down;
+  frame.hand = c.in.hand;
+  frame.can_right = c.driver >= 0 && c.driver != DR_CIVIL && !dead;
+  // Preserve the host geometry before a landing, then replay emissions in
+  // simulation order. FX and sound own their own random generators.
+  static_assert(VP_BUMP_F==0 && VP_BUMP_R==1 && SF_ASPHALT==0 && SF_GRASS==5 && SF_DIRT==6);
+  static_assert((VL_BRAKE|VL_HEAD|VL_REVERSE|VL_HORN|VL_FIRE)==211);
+  gridlock_ChassisState chassis{};
+  chassis.random = {debris.r.s};
+  chassis.health = c.health;
+  chassis.hit_time = c.hitT;
+  chassis.hit_speed = c.hitV;
+  chassis.skid_timer = c.sndT[0];
+  chassis.exhaust = c.exh;
+  chassis.pop_until = c.popUntil;
+  chassis.pop_next = c.popNext;
+  chassis.previous_pedal = c.wasThr;
+  chassis.loose = c.loose;
+  chassis.lights = c.lights;
+  gridlock_ChassisTick tick{};
+  tick.centre = {b.G.x, b.G.y, b.G.z};
+  tick.hero = {hero.p.x, hero.p.y, hero.p.z};
+  tick.slam = slam;
+  tick.slide = slide;
+  tick.time = gTime;
+  tick.rpm = c.rpm;
+  tick.red = f.red;
+  tick.pedal = c.thr;
+  tick.half_x = s.half.x;
+  tick.half_z = s.half.z;
+  tick.roof_centre = s.cy;
+  tick.ridge = Ridge::gate;
+  tick.surface = down >= 2 ? g[2].surf : SF_ASPHALT;
+  tick.season = gEnv.season;
+  tick.signals = controls.signals;
+  tick.broken = c.broken;
+  tick.running = c.engine && !dead;
+  tick.quick = quickCar(c.kind);
+  tick.dual = c.kind == VK_SPORT || c.kind == VK_NSX || c.kind == VK_S2000 || c.kind == VK_MUSCLE;
+  tick.shifted = upshifted;
+  tick.player = c.driver == DR_PLAYER;
+  gridlock_ChassisEffects emission{};
+  bloodCall<grid_chassis_step>(&body, &frame, &chassis, &tick, &emission, dt);
+  auto chassisVec = [](gridlock_DynamicsVec p) -> vec3 { return {p.x,p.y,p.z}; };
+  if (emission.depth > 0) {
     float full = 0;
-    const vec3 l = b.turnIn(slamP);
-    dent(c, -1, l + vec3{0, .1f, 0}, {0, 1, 0}, clampf((slam - 6) * .022f, 0, .20f), full);
-    c.health = std::max(0.f, c.health - (slam - 6) * (slam - 6) * .0022f);
+    dent(c, -1, b.turnIn(slamP) + vec3{0,.1f,0}, {0,1,0}, emission.depth, full);
     fx.sparks(b.O + slamP, c.v * .5f, 10);
     fx.dust(b.O + slamP, c.v * .2f, .3f);
-    noiseAt(SX_CRASH, b.G, clampf(slam * .035f, .2f, .55f), .8f);
-    if (slam > 7.5f)
-      for (int p : {VP_BUMP_F, VP_BUMP_R})
-        if (!(c.broken >> p & 1) && debris.r.chance((slam - 7) * .14f)) c.loose |= 1u << p;
-    c.hitT = 0;
-    c.hitV = slam * .6f;
+    noiseAt(SX_CRASH, b.G, emission.crash_volume, .8f);
   }
-  auto yaw = [&](float r) { c.w -= b.Y * r; };
-  float turn = -dot(c.w, b.Y);
-  if (down >= 2) {  // the arcade part: the handbrake throws the tail round, and slides catch themselves unless the player keeps asking for them
-    if (c.in.hand && V > 4 && turn * c.in.steer < 1.85f) yaw(c.in.steer * 4.5f * f.hand * sat(V / 8.5f) * dt);
-    if (!c.in.hand && V > 4) {
-      const bool past = fabsf(beta) > 1.68f;
-      const float al = past ? beta - sgn(beta) * PI : beta;  // past broadside he swings on round, tail first, instead of back
-      const bool counter = !past && c.in.steer * beta < -.05f && c.in.thr > .25f;  // smooth GTA-style counter-steer catch on drift exit
-      yaw(clampf(al, -.85f, .85f) * (counter ? 5.2f : 4.2f) * sat(V / 12) * dt);
-      if (!past && turn * beta < 0) yaw(-turn * std::min(1.f, sat((fabsf(beta) - .35f) * 3) * (counter ? 13 : 11) * dt));
-    }
-    float mx = CAR_G * s.grip * 1.3f / std::max(a, 5.f) + (c.in.hand ? 1.3f : .15f);
-    if (fabsf(turn) > mx) yaw(-sgn(turn) * std::min(fabsf(turn) - mx, 1.f) * 7 * dt);
-    if (fabsf(c.in.steer) < .05f) yaw(-turn * std::min(1.f, .9f + a * .03f) * dt);
-  } else if (!down) {
-    c.w += cross(b.Y, up) * (2.2f * std::max(0.f, b.Y.y) * dt);
-    c.w *= 1 - .9f * dt;
-    yaw(c.in.steer * 1.3f * dt);
-    c.w += b.Z * (c.in.lean * -1.6f * dt);
+  c.health = chassis.health;
+  c.hitT = chassis.hit_time;
+  c.hitV = chassis.hit_speed;
+  c.loose = chassis.loose;
+  c.sndT[0] = chassis.skid_timer;
+  c.exh = chassis.exhaust;
+  c.popUntil = chassis.pop_until;
+  c.popNext = chassis.pop_next;
+  c.wasThr = chassis.previous_pedal;
+  c.lights = chassis.lights;
+  debris.r.s = chassis.random.s;
+  c.v = chassisVec(body.v);
+  c.w = chassisVec(body.w);
+  c.flipT = body.flip;
+  c.wetT = body.wet;
+  const vec3 waterTop{b.G.x,wy,b.G.z};
+  if (body.splash) {
+    const vec3 entry = chassisVec(body.entry);
+    fx.splash(waterTop, emission.splash, flat(entry));
+    gEvents.push(EV_SPLASH, waterTop, -entry.y, c.id, c.driver);
+    noiseAt(SX_SPLASH, b.G, 1, .8f);
   }
-  // on its side or roof: whoever wants to drive on rocks it back over, sooner when he asks for it; everybody else gets out
-  if (b.Y.y < .4f && len(c.v) < 3 && c.driver >= 0 && c.driver != DR_CIVIL && !dead) {
-    c.flipT += dt;
-    if (c.flipT > (c.in.thr != 0 || c.in.steer != 0 ? .5f : 1.4f)) {
-      float d = fabsf(b.Z.y) < .35f && fabsf(c.in.steer) > .1f ? c.in.steer : b.Z.y >= 0 ? 1.f : -1.f;
-      c.w += b.X * ((2.4f * d - dot(c.w, b.X)) * 9 * dt);
-      c.v.y += CAR_G * .35f * dt;
-    }
-  } else
-    c.flipT = std::max(0.f, c.flipT - dt * 2);
-  float cdA = s.power * 1000 * .84f / (s.vmax * s.vmax * s.vmax * m);
-  c.v -= c.v * (std::min(len(c.v) * cdA, .5f) * dt);
-  if (down) c.v -= b.Y * (a * a * (c.kind == VK_SPORT || c.kind == VK_NSX ? .0016f : honda(c.kind) ? .0011f : .0007f) * CAR_G * .5f * dt);
-  c.w *= 1 - .25f * dt;
-  float wy = waterY(b.G.x, b.G.z);
-  if (b.G.y < wy + .3f) {  // in the water: it floats for a moment, then goes down by the nose
-    const vec3 top{b.G.x, wy, b.G.z};
-    if (c.wetT == 0) {
-      fx.splash(top, clampf(len(c.v) * .10f + fabsf(c.v.y) * .16f, .6f, 3), flat(c.v));
-      gEvents.push(EV_SPLASH, top, -c.v.y, c.id, c.driver);
-      noiseAt(SX_SPLASH, b.G, 1, .8f);
-    }
-    c.wetT += dt;
-    float deep = sat((wy + .35f - b.G.y) / (s.half.y * 1.6f)), full = sat((c.wetT - 2.5f) / 6);
-    c.v.y += (CAR_G * deep * lerp(1.75f, .74f, full) - c.v.y * (2.6f * deep)) * dt;
-    c.v *= 1 - (.9f * deep) * dt;
-    c.w *= 1 - 1.8f * deep * dt;
-    c.w += cross(b.Y, up) * (1.8f * deep * (1 - .6f * full) * dt) - b.Z * (.42f * full * dt);
-    if (b.G.y > wy - .8f) {
-      if (len(flat(c.v)) > 1.5f && debris.r.chance(.3f))
-        fx.wake(top, flat(c.v), s.half.z);
-      else if (debris.r.chance(.05f))
-        fx.foam(top + b.X * debris.r.r(-2, 2) + b.Z, .4f, .3f);
-    } else if (c.wetT < 22 && debris.r.chance(.07f))
-      fx.foam(top + vec3{debris.r.r(-1, 1), 0, debris.r.r(-1, 1)}, debris.r.r(.12f, .4f), .5f);
+  if (emission.wake) fx.wake(waterTop, flat(c.v), s.half.z);
+  if (emission.foam_radius > 0) fx.foam(chassisVec(emission.foam), emission.foam_radius, emission.foam_power);
+  if (emission.skid_volume > 0) noiseAt(SX_SKID, b.G, emission.skid_volume, emission.skid_pitch);
+  if (emission.exhaust > 0) fx.exhaust(b.world(chassisVec(emission.outlet)), c.v * .4f - b.X * .9f, emission.exhaust);
+  auto emitPipes = [&](gridlock_ChassisPop pop) {
+    if (pop.power <= 0) return;
+    const auto pipe = [&](float side) { return b.world({-s.half.x - .06f, s.cy - s.half.y + .18f, side * s.half.z * .54f}); };
+    fx.backfire(pipe(pop.side), -b.X, c.v, pop.power);
+    if (pop.second > 0) fx.backfire(pipe(-pop.side), -b.X, c.v, pop.second);
+  };
+  emitPipes(emission.shift);
+  if (emission.backfire_volume > 0) noiseAt(SX_BACKFIRE, b.G, emission.backfire_volume, emission.backfire_pitch);
+  emitPipes(emission.overrun);
+  if (emission.leaf_life > 0) {
+    static const unsigned pal[4] = {0xb8621c, 0xc98a22, 0x8f3416, 0x705622};
+    fx.add(b.world(chassisVec(emission.leaf)), chassisVec(emission.leaf_velocity), emission.leaf_life,
+           .048f, .052f, rgb(pal[emission.leaf_colour]), .95f, Fx::LEAF, .32f, 1.25f);
   }
-  if (c.sndT[0] <= 0 && slide > .30f) {
-    noiseAt(SX_SKID, b.G, .20f + .35f * slide, debris.r.r(.92f, 1.08f) * (m > 4000 ? .75f : 1));
-    c.sndT[0] = .24f;
-  }
-  if (a > 1 || c.thr > .1f) c.exh += dt * (c.thr > .5f ? 14 : 7);
-  if (c.engine && !dead && c.exh > 1 && len(b.G - hero.p) < 45 && a < 12) {
-    c.exh = 0;
-    fx.exhaust(b.world({-s.half.x - .05f, s.cy - s.half.y + .16f, s.half.z * .55f}), c.v * .4f - b.X * .9f, .3f + .5f * c.thr);
-  }
-  // Komorebi exhaust backfire flames & bumper/road orange flash on high-RPM upshifts and throttle lift-off (MIT, world/fx/exhaust.js).
-  if (c.engine && !dead && quickCar(c.kind) && len(b.G - hero.p) < 65.f) {
-    const float hot = sat((c.rpm - f.red * .58f) / (f.red * .38f));
-    const bool dual = c.kind == VK_SPORT || c.kind == VK_NSX || c.kind == VK_S2000 || c.kind == VK_MUSCLE;
-    auto popPipe = [&](float power) {
-      const float sideSign = dual ? (debris.r.chance(.5f) ? 1.f : -1.f) : 1.f;
-      const vec3 pipe = b.world({-s.half.x - .06f, s.cy - s.half.y + .18f, sideSign * s.half.z * .54f});
-      fx.backfire(pipe, -b.X, c.v, power);
-      if (dual && debris.r.chance(.55f)) {
-        const vec3 pipe2 = b.world({-s.half.x - .06f, s.cy - s.half.y + .18f, -sideSign * s.half.z * .54f});
-        fx.backfire(pipe2, -b.X, c.v, power * .68f);
-      }
-    };
-    if (c.wasThr > .45f && c.thr < .08f && hot > .05f) c.popUntil = gTime + .22f + .55f * hot * debris.r.r(.3f, 1.f);
-    if (upshifted && hot > .22f && debris.r.chance(.80f)) {
-      popPipe(.55f + .55f * hot);
-      if (c.driver == DR_PLAYER) noiseAt(SX_BACKFIRE, b.G, .22f + .16f * hot, debris.r.r(.95f, 1.18f));
-    }
-    if (gTime < c.popUntil && gTime > c.popNext && c.thr < .12f) {
-      popPipe(.38f + .62f * hot * debris.r.r(.4f, 1.f));
-      c.popNext = gTime + .045f + .14f * debris.r.r(0, 1) * debris.r.r(0, 1);
-    }
-    c.wasThr = c.thr > c.wasThr ? c.thr : damp(c.wasThr, c.thr, 12.f, dt);
-  } else {
-    c.wasThr = c.thr;
-  }
-  // Komorebi wake leaves: fast cars stir up autumn leaves behind the rear bumper on country roads, parks and tree-lined streets.
-  if (down >= 2 && a > 6.5f && len(b.G - hero.p) < 55 && gEnv.season != 2) {
-    const bool leafy = g[2].surf == SF_GRASS || g[2].surf == SF_DIRT || b.G.z < Ridge::gate + 40.f || (fabsf(b.G.x) < 120.f && fabsf(b.G.z) < 120.f);
-    if (leafy && debris.r.chance(sat((a - 6.f) / 18.f) * (g[2].surf == SF_ASPHALT ? 1.8f : 7.5f) * dt)) {
-      const float sd = debris.r.chance(.5f) ? 1.f : -1.f;
-      const vec3 lp = b.world({-s.half.x - debris.r.r(.15f, .75f), .08f, sd * debris.r.r(s.half.z * .35f, s.half.z * 1.05f)});
-      const vec3 lv = b.X * (sp * .32f) + b.Y * (a * .15f + debris.r.r(.5f, 1.3f)) + b.Z * (sd * a * .08f);
-      static const unsigned pal[4] = {0xb8621c, 0xc98a22, 0x8f3416, 0x705622};
-      fx.add(lp, lv, debris.r.r(2.4f, 4.4f), .048f, .052f, rgb(pal[debris.r.i(4)]), .95f, Fx::LEAF, .32f, 1.25f);
-    }
-  }
-  c.lights = (c.lights & ~(VL_BRAKE | VL_HEAD | VL_REVERSE | VL_HORN | VL_FIRE)) | (brk > .1f || c.in.hand ? VL_BRAKE : 0) |
-             (gEnv.lamps() && !dead && c.driver != DR_NONE ? VL_HEAD : 0) | (rev && sp < 0 ? VL_REVERSE : 0) | (c.in.horn || c.stuck > 0 ? VL_HORN : 0);
 }
 
 // ---- damage ------------------------------------------------------------------
-static int doorNode(const VehSpec &s, float x) { return std::max(1, std::min(LX - 2, (int)lroundf((x / s.half.x * .5f + .5f) * (LX - 1)))); }
-// Looks at how far the metal has moved and lets go of whatever could not have stayed on.
+// Decide on the unchanged lattice, then replay in order for sounds and debris RNG.
 static void shed(Vehicle &c, float bang, vec3 out) {
-  if (c.s().cls != VC_CAR) return;
-  auto D = [&](int i, int j, int k) -> const vec3 & { return c.d[(i * LY + j) * LZ + k]; };
-  auto test = [&](int part, float amt, float loose, float off) {
-    if (c.broken >> part & 1) return;
-    if (amt > off)
-      tearOff(c, part, out);
-    else if (amt > loose && hasPart(c.kind, part))
-      c.loose |= 1u << part;
-  };
-  float f = 0, b = 0, hood = 0, boot = 0;
-  for (int k = 0; k < LZ; k++) {
-    for (int j = 0; j < 2; j++) {
-      f = std::max(f, -D(LX - 1, j, k).x);
-      b = std::max(b, D(0, j, k).x);
-    }
-    hood = std::max(hood, std::max(-D(LX - 1, 2, k).x * .8f, D(LX - 2, 2, k).y * 2));
-    boot = std::max(boot, std::max(D(0, 2, k).x * .8f, D(1, 2, k).y * 2));
+  const auto &s = c.s();
+  if (s.cls != VC_CAR) return;
+  const gridlock_CarShedInput hit{{s.half.x,s.half.y,s.half.z}, s.cy, s.door.x, bang, c.kind, c.gen, c.broken, c.stars};
+  // bendStep verifies the vec3 layout. Neither view includes the extra cut vertices.
+  auto read = [](const vec3 *p) { return reinterpret_cast<const gridlock_DynamicsVec *>(p); };
+  const auto plan = bloodCall<grid_car_shed>(&hit, read(c.d), LN, read(c.dv), LN, &carPart(c.kind, VP_WHEEL_FL), 4);
+  for (uint64_t i = 0; i < plan.panels; ++i) {
+    const int part = plan.order[i];
+    if (plan.loose & (1u << part)) c.loose |= 1u << part;
+    else tearOff(c, part, out);
   }
-  test(VP_BUMP_F, f, .10f, bang > 9 ? .33f : 9);
-  test(VP_BUMP_R, b, .10f, bang > 9 ? .33f : 9);
-  test(VP_HOOD, hood, .20f, bang > 17 ? .52f : 9);
-  test(VP_TRUNK, boot, .20f, bang > 15 ? .50f : 9);
-  test(VP_LAMP_L, len(D(LX - 1, 1, 0)), 9, .07f);
-  test(VP_LAMP_R, len(D(LX - 1, 1, LZ - 1)), 9, .07f);
-  for (int part : {VP_DOOR_FL, VP_DOOR_FR, VP_DOOR_RL, VP_DOOR_RR}) {
-    bool rt = part & 1 ? part == VP_DOOR_FR || part == VP_DOOR_RR : false;
-    rt = part == VP_DOOR_FR || part == VP_DOOR_RR;
-    int i = doorNode(c.s(), c.s().door.x + (part >= VP_DOOR_RL ? -1.05f : .1f));
-    float z = D(i, 1, rt ? LZ - 1 : 0).z * (rt ? -1 : 1);
-    test(part, z, .13f, bang > 11 ? .30f : 9);
-  }
-  auto shake = [&](int i, int j, int k) {
-    int n = (i * LY + j) * LZ + k;
-    return len(c.d[n]) + len(c.dv[n]) * .012f;
-  };
-  float gf = 0, gr = 0, gl = 0, gt = 0;
-  int gfAt = 0;
-  for (int k = 0; k < LZ; k++) {
-    if (const float a = shake(4, 2, k); a > gf) gf = a, gfAt = k;
-    gr = std::max(gr, shake(1, 2, k));
-  }
-  for (int i = 2; i < 5; i++) {
-    gl = std::max(gl, shake(i, 2, 0));
-    gt = std::max(gt, shake(i, 2, LZ - 1));
-  }
-  for (int have = !!(c.stars & 1023) + !!(c.stars >> 10 & 1023) + !!(c.stars >> 20 & 1023); have < 3 && (gf > .05f + .045f * have || (gf > .012f && bang > 7 + 3.5f * have));) {
-    static const float ACROSS[3] = {0, .42f, -.33f}, UP[3] = {.52f, .30f, .74f};  // the first at the side of the blow, the others well away from it
-    const float u = (gfAt + .5f) / LZ + ACROSS[have] * (gfAt < LZ / 2 ? 1.f : -1.f) + .10f * (nodeNoise(c.gen, have, 3) - .5f);
-    if (!starGlass(c, u, UP[have] + .2f * (nodeNoise(c.gen, have, 5) - .5f))) break;
+  for (uint32_t i = 0; i < plan.cracks; ++i) {
+    if (!starGlass(c, plan.u[i], plan.v[i])) break;
     noiseAt(SX_GLASS, c.p, .30f, 1.4f);
-    have++;
   }
-  test(VP_GLASS_F, gf, 9, .24f);
-  test(VP_GLASS_R, gr, 9, .17f);
-  test(VP_GLASS_L, gl, 9, .11f);
-  test(VP_GLASS_RT, gt, 9, .11f);
-  if (bang > 15)
-    for (int w = 0; w < 4; w++) {
-      vec3 h = wheelHub(c.kind, w, SUSP_REST, nullptr);
-      if (len(latticeAt(c.s(), c.d, h)) > .34f + .16f * nodeNoise(c.gen, w, 7)) tearOff(c, VP_WHEEL_FL + w, out + c.right() * (w & 1 ? 2.f : -2.f));
-    }
+  for (uint64_t i = plan.panels; i < plan.count; ++i) {
+    const int part = plan.order[i];
+    tearOff(c, part, part < VP_WHEEL_FL ? out : out + c.right() * (part & 1 ? 2.f : -2.f));
+  }
 }
 // What a hard hit leaves behind: flakes of paint and trim, crumbs on the road, a radiator that bursts and a horn that will not stop.
 static void scatter(Vehicle &c, vec3 at, vec3 v, float bang) {
@@ -1798,61 +1450,58 @@ static void aftermath(Vehicle &c) {
 // After the contacts of a tick: health, parts, sound, sparks and the news.
 static void suffer(Shell &s, int by) {
   Vehicle &c = *s.c;
-  float hard = c.kind == VK_BUS || c.kind == VK_TRUCK ? .55f : 1;
-  if (s.work > .02f && !c.wrecked) {
-    c.health = std::max(0.f, c.health - s.work / 760 * hard);
+  if (s.work == 0 && s.bang == 0 && s.slide == 0 && !c.soft) return;
+  static_assert(VK_TRUCK == 9 && VK_BUS == 10 && VP_GLASS_L == 10 && VP_GLASS_RT == 11);
+  auto vec = [](vec3 v) { return __builtin_bit_cast(gridlock_DynamicsVec, v); };
+  auto xyz = [](gridlock_DynamicsVec v) { return __builtin_bit_cast(vec3, v); };
+  const gridlock_CarImpactFrame frame{
+      vec(s.O), vec(s.X), vec(s.Y), vec(s.Z), vec(s.at), vec(s.away), vec(s.l0), vec(s.l1),
+      vec(s.v0), vec(s.slideV), vec(c.p), s.work, s.bang, s.slide, c.s().mass, c.health,
+      c.hitT, c.hitV, c.crushT, c.sndT[1], c.kind, c.s().cls == VC_CAR, c.driver == DR_PLAYER, c.wrecked, c.soft};
+  gridlock_CarImpactEffects effects{};
+  bloodCall<grid_car_suffer>(&effects, &frame);
+  if (effects.damage) {
+    c.health = effects.health;
     c.blame = by;
   }
-  if (s.bang > 1.6f) {
-    if (s.bang > 2.4f && c.hitT > .3f) {
-      gEvents.push(EV_CRASH, s.at, s.bang, c.id, by);
-      if (s.bang > 21 && c.driver == DR_PLAYER && fabsf(s.away.y) < .25f && W.house(s.wall) && gEvents.now.size()<256)
-        gEvents.now.push_back({EV_WALL,s.at,s.bang,c.id,by,norm(flat(s.away))});
-      bool big = s.bang > 5;
-      if (c.sndT[1] <= 0) {
-        noiseAt(big ? SX_CRASH : SX_THUD, s.at, big ? .35f + .85f * sat(s.bang / 24) : .15f + s.bang * .09f,
-                debris.r.r(.9f, 1.1f) * (c.s().mass > 4000 ? .78f : 1));
-        c.sndT[1] = .16f;
-      }
-      const vec3 v = s.v0 + s.away * (s.bang * .8f);
-      const bool flank = fabsf(dot(s.away, s.Z)) > .7f;  // two bodies hide what happens between them, so it comes out at both ends of the touching part
-      for (int e = 0; e < 2; e++) {
-        vec3 l = s.local(s.at), q = flank ? s.X : s.Z;
-        float &w = flank ? l.x : l.z;
-        w = e ? (flank ? s.l1.x : s.l1.z) + .10f : (flank ? s.l0.x : s.l0.z) - .10f;
-        l.y = lerp(s.l0.y, s.l1.y, .6f);
-        q = q * ((e ? 1.f : -1.f) * (1 + s.bang * .13f));
-        const vec3 at = s.world(l) + s.away * .1f;
-        if (s.bang > 4) {
-          fx.sparks(at, v * .6f + q * 1.6f + s.away * (s.bang * .2f), (int)(3 + s.bang));
-          fx.dust(at, v * .25f + q * .5f + s.away * .5f, sat(s.bang / 18));
-        }
-        if (s.bang > 5.5f && c.s().cls == VC_CAR) scatter(c, at, v * .5f + q, s.bang * .8f);
-      }
-      if (c.kind == VK_BUS && s.bang > 13 && flank) tearOff(c, dot(s.away, s.Z) > 0 ? VP_GLASS_L : VP_GLASS_RT, s.away * -1.f);
+  if (effects.announce) {
+    gEvents.push(EV_CRASH, s.at, s.bang, c.id, by);
+    if (effects.check_wall && W.house(s.wall) && gEvents.now.size() < 256)
+      gEvents.now.push_back({EV_WALL, s.at, s.bang, c.id, by, xyz(effects.normal)});
+    if (effects.sound_hold > 0) {
+      noiseAt(effects.heavy ? SX_CRASH : SX_THUD, s.at, effects.volume, debris.r.r(.9f, 1.1f) * effects.pitch);
+      c.sndT[1] = effects.sound_hold;
     }
-    if (s.bang > 2.4f || c.hitT > .3f) c.hitV = c.hitT > .3f ? s.bang : std::max(c.hitV, s.bang);
+    if (effects.spark_count)
+      for (const auto &edge : effects.edges) {
+        const vec3 at = xyz(edge.point);
+        fx.sparks(at, xyz(edge.sparks), effects.spark_count);
+        fx.dust(at, xyz(edge.dust), effects.dust);
+        if (effects.scatter > 0) scatter(c, at, xyz(edge.fragments), effects.scatter);
+      }
+    if (effects.pane) tearOff(c, effects.pane, xyz(effects.kick));
+  }
+  if (effects.reset) {
+    c.hitV = effects.hit_speed;
     c.hitT = 0;
     c.idle = 0;
   }
-  if (s.slide > 2.6f && c.sndT[2] <= 0) {
-    float k = sat(s.slide / 18);
-    fx.sparks(s.slideP, s.slideV * .75f, 3 + (int)(k * 14));
-    if (debris.r.chance(.35f)) noiseAt(SX_SCRAPE_CAR, s.slideP, .22f + .5f * k, debris.r.r(.9f, 1.1f));
-    c.sndT[2] = .035f;
+  // Breaking the window may just have claimed the shared sound timer.
+  if (effects.scrape_count && c.sndT[2] <= 0) {
+    fx.sparks(s.slideP, xyz(effects.scrape_velocity), effects.scrape_count);
+    if (debris.r.chance(effects.scrape_chance)) noiseAt(SX_SCRAPE_CAR, s.slideP, effects.scrape_volume, debris.r.r(.9f, 1.1f));
+    c.sndT[2] = effects.scrape_hold;
   }
-  if (c.soft && (s.work > .05f || c.crushT < .3f))
-    shed(c, std::max(s.bang, c.hitT < .2f ? c.hitV : 0), norm(c.p + vec3{0, .8f, 0} - s.at) * -2.f + vec3{0, 1.5f, 0});
+  if (effects.shed) shed(c, effects.strength, xyz(effects.outward));
 }
 // Smoke, fire and loose parts, at any time and in any mode.
 // A sprung door stands out from the side by about 35 degrees (Hang swings the picture round that): hinge and outer edge in the world.
 static bool doorOut(const Vehicle &c, int part, vec3 &hinge, vec3 &edge) {
+  if (part < VP_DOOR_FL || part > VP_DOOR_RR) return false;
   if (!(c.loose >> part & 1) || c.broken >> part & 1) return false;
-  vec3 m, h;
-  partBox(c.kind, part, m, h);
-  const float side = m.z > 0 ? 1.f : -1.f;
-  const vec3 at{m.x + h.x, m.y, m.z + side * .05f};
-  hinge = c.at(at), edge = c.at(at + vec3{-cosf(.6f), 0, side * sinf(.6f)} * (2 * h.x));
+  const auto &door = carPartCatalog().doors[c.kind * 4 + part - VP_DOOR_FL];
+  hinge = c.at({door.hinge.x, door.hinge.y, door.hinge.z});
+  edge = c.at({door.edge.x, door.edge.y, door.edge.z});
   return true;
 }
 // It is struck at its edge: gives way, or is torn off its hinges, and drags at that side of the car.
@@ -1865,51 +1514,62 @@ static void doorStruck(Vehicle &c, int part, vec3 at, float v, float weight) {  
   if (v * lerp(.6f, 1.f, weight) > 5) tearOff(c, part, back * (v * .7f) + c.right() * (side * 2.5f) + vec3{0, 1.5f, 0});
 }
 static void upkeep(Vehicle &c, float dt) {
-  c.hitT += dt;
-  for (float &t : c.sndT) t = std::max(0.f, t - dt);
+  static_assert(VL_HORN == 64 && VL_FIRE == 128 && VK_BUS == 10);
+  const VehSpec &s = c.s();
+  const float sp = len(c.v);
+  gridlock_UpkeepTick tick{c.hitT, {c.sndT[0], c.sndT[1], c.sndT[2]}, c.hitV, sp, dt, gTime, c.health, c.boil, c.fireT, c.stuck,
+                           gDents.puts - c.dentAt, DentPool::N * 2 / 5, c.id, c.loose, c.dent >= 0, c.wrecked,
+                           c.mode == VM_SIM, s.cls == VC_CAR, c.contact[0]};
+  const auto next = bloodCall<grid_car_upkeep>(&tick);
+  c.hitT = tick.hit;
+  std::copy_n(tick.sounds, 3, c.sndT);
   Rng &r = debris.r;
-  if (gDents.puts - c.dentAt > DentPool::N * 2 / 5 && c.dent >= 0) {
+  if (next.refresh) {
     c.dent = gDents.put(c.d);
     c.dentAt = gDents.puts;
   }
-  float sp = len(c.v);
-  if (c.loose && sp > 9 && c.mode == VM_SIM)
-    for (int p : {VP_HOOD, VP_BUMP_F, VP_BUMP_R, VP_TRUNK, VP_DOOR_FL, VP_DOOR_FR, VP_DOOR_RL, VP_DOOR_RR})
-      if (c.loose >> p & 1) {
-        if (p == VP_BUMP_F || p == VP_BUMP_R) {
-          if (r.chance(.12f) && c.contact[0]) {
-            vec3 m, h;
-            partBox(c.kind, p, m, h);
-            fx.sparks(c.at({m.x, .03f, r.r(-.6f, .6f)}), c.v * .8f, 2);
-          }
-        }
-        if (r.chance((p == VP_HOOD ? sat((sp - 20) / 25) * 1.2f : .10f * sat(sp / 30)) * dt)) tearOff(c, p, p == VP_HOOD ? vec3{0, 6, 0} : vec3{0, 1, 0});
+  if (next.panels) {
+    gridlock_UpkeepCursor cursor{};
+    for (;;) {
+      // tearOff can consume debris.r and clear loose bits before the next panel.
+      gridlock_Rng state{r.s};
+      const auto event = bloodCall<grid_car_upkeep_panel>(&cursor, &state, c.loose, &tick);
+      r.s = state.s;
+      if (event.part < 0) break;
+      if (event.sparks) {
+        vec3 m, h;
+        partBox(c.kind, event.part, m, h);
+        fx.sparks(c.at({m.x, .03f, event.offset}), c.v * .8f, 2);
+      } else {
+        tearOff(c, event.part, {0, event.kick, 0});
       }
-  if (c.loose >> VP_DOOR_FL & 15u && sp > 2.f && c.mode == VM_SIM && c.s().cls == VC_CAR)
+    }
+  }
+  if (next.doors && (c.loose >> VP_DOOR_FL & 15u))
     for (int p = VP_DOOR_FL; p <= VP_DOOR_RR; p++)  // shortcut: posts and walls only, other cars once doors have a body of their own
       if (vec3 h, e; doorOut(c, p, h, e)) {
         const vec3 d = e - h, way = c.v * (dt * 1.5f);
         const float l = len(d), w = len(way);
         if (const float t = W.ray(h, d / l, l), u = W.ray(e, way / std::max(w, 1e-4f), w); (t < l - .04f && t > .10f) || u < w - 1e-3f) doorStruck(c, p, t < l - .04f ? h + d * (t / l) : e, sp, 1);
       }
-  if ((c.loose >> VP_BUMP_F | c.loose >> VP_BUMP_R) & 1 && sp > 2.5f && c.contact[0] && fmodf(gTime + c.id * .07f, .3f) < dt) {
-    noiseAt(SX_SCRAPE_CAR, c.p, .12f + .3f * sat(sp / 18), .8f + .25f * sat(sp / 25));  // one end of it drags along the road
-    if (sp > 4.5f && len(c.p - hero.p) < 85) {
-      const float bx = (c.loose >> VP_BUMP_F & 1) ? c.s().half.x * .95f : -c.s().half.x * .95f;
-      fx.sparks(c.at({bx, .08f, (c.id & 1 ? .45f : -.45f) * c.s().half.z}), c.v * .35f + vec3{0, .9f, 0}, (int)clampf(sp * .45f, 3, 9));
+  if (next.scrape && ((c.loose >> VP_BUMP_F | c.loose >> VP_BUMP_R) & 1)) {
+    noiseAt(SX_SCRAPE_CAR, c.p, next.volume, next.pitch);
+    if (next.sparks && len(c.p - hero.p) < 85) {
+      const float bx = (c.loose >> VP_BUMP_F & 1) ? s.half.x * .95f : -s.half.x * .95f;
+      fx.sparks(c.at({bx, .08f, next.side * s.half.z}), c.v * .35f + vec3{0, .9f, 0}, next.sparks);
     }
   }
-  if (c.hitT >= .35f && c.hitT - dt < .35f && c.hitV > 6.5f && !c.wrecked && c.s().cls == VC_CAR) aftermath(c);
-  if (c.stuck > 0) {
-    c.stuck -= dt;
-    if (c.wrecked) c.stuck = 0;
-    c.lights = (c.lights & ~VL_HORN) | (c.stuck > 0 ? VL_HORN : 0);
-  }
-  if (c.health > .4f && !c.wrecked && c.fireT <= 0 && c.boil <= 0) return;
-  bool nearby = len(c.p - hero.p) < 170;
-  const VehSpec &s = c.s();
-  bool rear = c.kind == VK_BUS;
-  vec3 e = {s.half.x * (rear ? -.85f : .68f), s.cy + s.half.y * (rear ? .2f : s.cls == VC_CAR ? .2f : 0), 0};
+  if (next.aftermath) aftermath(c);
+  if (!next.service) return;
+  gridlock_UpkeepHeat heat{{s.half.x, s.half.y, s.half.z}, s.cy, c.health, c.stuck, c.boil, c.fireT, c.burn,
+                           c.lights, c.kind, c.wrecked, c.engine, s.cls == VC_CAR, s.cls == VC_MOTO && c.driver == DR_NONE};
+  const auto effect = bloodCall<grid_car_upkeep_heat>(&heat, dt);
+  c.stuck = heat.stuck;
+  c.boil = heat.boil;
+  c.lights = (c.lights & ~VL_HORN) | (heat.lights & VL_HORN);
+  if (!effect.active) return;
+  const bool nearby = len(c.p - hero.p) < 170;
+  vec3 e{effect.origin.x, effect.origin.y, effect.origin.z};
   if (c.dent >= 0) e += latticeAt(s, c.d, e) * .7f;
   float wide = s.half.z * .5f;
   vec3 p = c.at(e), v = c.v * .35f;
@@ -1925,167 +1585,151 @@ static void upkeep(Vehicle &c, float dt) {
       fx.fire(q, v + vec3{r.r(-.2f, .3f), r.r(1.3f, 2.5f) * up, r.r(-.2f, .2f)}, size * r.r(.8f, 1.3f), r.r(.42f, .8f) * up);
     }
   };
-  if (c.boil > 0 && !c.wrecked) {
-    c.boil = c.boil > dt ? c.boil - dt : -1;
-    const float k = sat(c.boil / 9);
+  if (effect.radiator_rate > 0) {
+    // The lateral draw happens even when the radiator is out of sight.
     const vec3 q = c.at({e.x + s.half.x * .16f, e.y + .06f, r.r(-wide, wide) * .7f});
-    if (nearby && r.chance((4 + 14 * k) * dt))
-      fx.smoke(q, v + vec3{r.r(-.3f, .4f), r.r(1.1f, 2.4f) * (.5f + .5f * k), r.r(-.3f, .3f)}, r.r(.45f, .95f), .05f, r.r(.9f, 1.7f));
-    if (c.health > .4f && c.fireT <= 0) return;
-  }  // a burst radiator
-  c.lights &= ~VL_FIRE;
-  if (c.wrecked) {
-    c.fireT += dt;
-    if (s.cls == VC_MOTO && c.driver == DR_NONE && c.fireT > .03f) return cars.remove(c.id);  // it lies about in pieces, see explode
-    if (c.fireT < 16) {
-      float k = 1 - c.fireT / 16;
-      c.lights |= VL_FIRE;
-      e.x = r.r(-.6f, .6f) * s.half.x;
-      e.y = s.cy + s.half.y * .3f;
-      p = c.at(e);
-      burnUp(46 * k + 12, lerp(.5f, .9f, k));
-      puff(9, 1.7f, 2, 3.2f, 5.5f);
-    } else if (c.fireT < 60)
-      puff(5 * (1 - c.fireT / 60), 1.5f, c.fireT < 30 ? 2.f : .7f, 1.8f, 4);
-    return;
+    if (nearby && r.chance(effect.radiator_rate * dt))
+      fx.smoke(q, v + vec3{r.r(-.3f, .4f), r.r(1.1f, 2.4f) * effect.radiator_lift, r.r(-.3f, .3f)}, r.r(.45f, .95f), .05f, r.r(.9f, 1.7f));
   }
-  if (c.health <= 0) {
-    c.fireT += dt;
-    c.burn = sat(c.fireT / 7.6f);
-    c.lights |= VL_FIRE;
-    burnUp(lerp(45, 65, c.burn), lerp(.42f, .95f, c.burn));
-    puff(lerp(6, 11, c.burn), 1.2f, 2, 2.6f, 4);
-    if (c.fireT > 7.2f) cars.explode(c.id, c.blame);
-    return;
+  c.lights = heat.lights;
+  c.fireT = heat.fire;
+  c.burn = heat.burn;
+  if (effect.remove) return cars.remove(c.id);
+  if (effect.wreck_fire) {
+    e.x = r.r(-.6f, .6f) * s.half.x;
+    e.y = s.cy + s.half.y * .3f;
+    p = c.at(e);
   }
-  if (c.engine) {
-    float k = 1 - c.health / .4f;
-    puff(lerp(3, 17, k), lerp(.5f, 1.1f, k), lerp(.12f, .9f, sat(k * 1.3f - .2f)), 1.3f, 1.8f);
-  }
+  if (effect.flame_rate > 0) burnUp(effect.flame_rate, effect.flame_size);
+  if (effect.smoke) puff(effect.smoke_rate, effect.size, effect.dark, effect.rise, effect.life);
+  if (effect.explode) cars.explode(c.id, c.blame);
 }
 static bool starGlass(Vehicle &c, vec3 l) {  // l: in the body frame
-  vec3 m, h;
-  partBox(c.kind, VP_GLASS_F, m, h);
-  return starGlass(c, (l.z - m.z) / std::max(h.z, .1f) * .5f + .5f, (l.y - m.y) / std::max(h.y, .1f) * .5f + .5f);
+  gridlock_CarDamage damage{c.broken, c.loose, c.stars};
+  const bool hit = bloodCall<grid_car_glass>(&damage, &carPart(c.kind, VP_GLASS_F), l.z, l.y, true);
+  c.loose = damage.loose;
+  c.stars = damage.stars;
+  return hit;
 }
 inline void Garage::hurt(int i, vec3 p, vec3 dir, float amount, int by) {  // a bullet, a bat or a blast at p, going along dir
   if (i < 0 || !v[i].on || v[i].wrecked) return;
   Vehicle &c = v[i];
-  float full = 0;
-  c.health = std::max(0.f, c.health - amount);
-  if (c.s().cls == VC_CAR) {
-    vec3 l = c.local(p), m = qrot(qconj(c.q), dir);
-    dent(c, -1, l, m, clampf(amount * .5f, .01f, .2f), full);
-    if (l.y > c.s().cy) {
-      int g = fabsf(l.z) > c.s().half.z * .7f ? (l.z > 0 ? VP_GLASS_RT : VP_GLASS_L) : l.x > c.s().seat.x ? VP_GLASS_F : VP_GLASS_R;
-      if (g == VP_GLASS_F && amount <= .3f && starGlass(c, l))
-        noiseAt(SX_GLASS, p, .28f, 1.5f);
-      else if (amount > .3f || c.loose >> g & 1) tearOff(c, g, dir * 2.f);
-      else if (r.chance(.8f) && hasPart(c.kind, g) && !(c.broken >> g & 1)) {  // first it cracks, the next one breaks it
-        c.loose |= 1u << g;
-        noiseAt(SX_GLASS, p, .28f, 1.5f);
+  const auto &s = c.s();
+  const vec3 l = c.local(p);
+  auto vec = [](gridlock_DynamicsVec a) -> vec3 { return {a.x, a.y, a.z}; };
+  const gridlock_CarStrike hit{{l.x,l.y,l.z}, {dir.x,dir.y,dir.z}, s.cy, s.half.z, s.seat.x,
+                              c.health, amount, s.cls == VC_CAR, c.mode == VM_RAIL, by};
+  const auto a = bloodCall<grid_car_hurt>(&hit);
+  c.health = a.health;
+  if (a.depth > 0) {
+    float full = 0;
+    dent(c, -1, l, qrot(qconj(c.q), dir), a.depth, full);
+    if (a.pane >= 0) {
+      bool crack = a.star && starGlass(c, l);
+      if (!crack) {
+        gridlock_Rng state{r.s};
+        const auto glass = bloodCall<grid_car_strike_glass>(&state, &hit, a.pane, c.kind, c.broken, c.loose);
+        r.s = state.s;
+        c.loose = glass.loose;
+        if (glass.tear) tearOff(c, a.pane, vec(glass.kick));
+        crack = glass.crack;
       }
+      if (crack) noiseAt(SX_GLASS, p, .28f, 1.5f);
     }
   }
-  fx.sparks(p, dir * -3.f, 5);
-  if (c.mode == VM_RAIL) c.mode = VM_SIM;
-  c.blame = by;
+  fx.sparks(p, vec(a.sparks), 5);
+  if (a.simulate) c.mode = VM_SIM;
+  c.blame = a.blame;
 }
 inline void Garage::explode(int i, int by) {
   Vehicle &c = v[i];
   if (c.wrecked) return;
-  c.wrecked = true;
-  c.health = 0;
-  c.burn = 1;
-  c.fireT = 0;
-  c.engine = false;
-  c.siren = false;
-  c.idle = 0;
-  vec3 at = c.at({0, c.s().cy, 0});
+  using Point = gridlock_DynamicsVec;
+  auto point = [](vec3 a) -> Point { return {a.x, a.y, a.z}; };
+  auto vec = [](Point a) -> vec3 { return {a.x, a.y, a.z}; };
+  const auto &s = c.s();
+  const gridlock_BlastSource source{point(c.v), {c.q.x,c.q.y,c.q.z,c.q.w}, c.kind, s.half.x, s.cy, s.mass,
+                                     s.cls == VC_CAR, s.cls == VC_MOTO, carArt.engineOut[c.kind], carArt.engineV8[c.kind]};
+  Rng &q = debris.r;
+  gridlock_Rng state{q.s};
+  const auto blast = bloodCall<grid_car_wreck>(&state, &source);
+  c.wrecked = blast.wrecked;
+  c.health = blast.health;
+  c.burn = blast.burn;
+  c.fireT = blast.fire;
+  c.engine = blast.engine;
+  c.siren = blast.siren;
+  c.idle = blast.idle;
+  const vec3 at = c.at({0, s.cy, 0});
   gEvents.push(EV_WRECKED, at, 0, i, by);
   gEvents.push(EV_EXPLODE, at, 1, i, by);
-  fx.explode(at, c.s().mass > 4000 ? 1.6f : 1);
-  noiseAt(SX_BOOM, at, 1.2f, debris.r.r(.9f, 1.05f));
-  Rng &q = debris.r;
-  auto throwOut = [&](int g, vec3 l, vec3 h, float m, float light) {
-    debris.add(DEB_GEAR + g, c.at(l), c.q, {0, 0, 0}, h, m, c.v + c.dir(norm(l - vec3{0, c.s().cy * .5f, 0}) * (q.r(2, 6) * light)) + q.dir() * 2.f + vec3{0, q.r(3, 7) * light, 0}, q.dir() * q.r(2, 8), {1, 1, 1}, -1);
-  };
-  if (c.s().cls == VC_MOTO) {  // nothing stays whole of a motorcycle, smoke() takes away the rest
-    const float x = c.s().half.x;
-    throwOut(10, {0, .35f, 0}, {.27f, .20f, .20f}, 70, .8f), throwOut(12, {0, .8f, 0}, {.50f, .17f, .15f}, 12, 1.4f), throwOut(15, {x * .6f, .7f, 0}, {.2f, .4f, .37f}, 11, 1.3f);
-    for (int e = -1; e <= 1; e += 2) throwOut(11, {e * x * .75f, .31f, 0}, {.31f, .31f, .10f}, 14, 1.2f);
-  }
-  if (c.kind == VK_TRUCK) {
-    throwOut(13, {-.6f * c.s().half.x, .5f, 0}, {.86f, .5f, 1.15f}, 700, .6f);
-    for (int i = 0; i < 3; i++) throwOut(14, {(-.2f - .3f * i) * c.s().half.x, 1.6f, q.r(-.4f, .4f)}, {.55f, .60f, .60f}, 140, 1.f);
-  }
-  if (c.s().cls == VC_CAR) {
-    for (int p = 0; p < VP_N; p++)
-      if ((p < VP_WHEEL_FL || p > VP_WHEEL_RR) && (p >= VP_GLASS_F || q.chance(.96f))) {
-        vec3 m, h;
-        partBox(c.kind, p, m, h);
-        tearOff(c, p, c.dir(norm(m - vec3{0, .5f, 0}) * q.r(4, 9)) + vec3{0, q.r(3, 8), 0});
-      }
-    for (int w = 0; w < 4; w++)
-      if (q.chance(.75f)) tearOff(c, VP_WHEEL_FL + w, c.right() * ((w & 1 ? 1 : -1) * q.r(4, 9)) + vec3{0, q.r(3, 7), 0});
-    // The insides come out as well: the engine heavy and low, the seats high and far, never twice the same.
-    static const struct { int g; vec3 h; float m, x, p; } IN[20] = {{0, {.34f, .30f, .28f}, 160, .62f, .8f},   {1, {.70f, .22f, .22f}, 60, .30f, .7f}, {2, {.16f, .20f, .74f}, 70, -.62f, .75f},
-                                                                    {3, {1.15f, .12f, .18f}, 18, -.10f, .8f}, {4, {.28f, .42f, .25f}, 16, .05f, .8f}, {4, {.28f, .42f, .25f}, 16, .05f, .7f},
-                                                                    {2, {.16f, .20f, .74f}, 70, .62f, .5f},
-                                                                    {20, {.11f, .22f, .38f}, 7, .85f, .8f},    {6, {.13f, .09f, .08f}, 15, .70f, .7f}, {7, {.27f, .12f, .37f}, 20, -.55f, .6f},
-                                                                    {8, {.20f, .19f, .19f}, 5, .15f, .8f},   {9, {.20f, .17f, .67f}, 14, .28f, .6f},
-                                                                    {16, {.34f, .14f, .21f}, 24, .62f, .8f}, {16, {.34f, .14f, .21f}, 24, .60f, .7f}, {17, {.31f, .15f, .31f}, 17, -.6f, .7f}, {18, {.65f, .08f, .08f}, 14, 0, .1f},
-                                                                    {21, {.23f, .26f, .67f}, 12, .95f, .8f},  {22, {.12f, .10f, .21f}, 3, .92f, .7f}, {22, {.12f, .10f, .21f}, 3, .92f, .7f}, {23, {.45f, .21f, .22f}, 9, .66f, .7f}};
-    for (int k = 0; k < 20; k++)
-      if (const auto &e = IN[k]; e.g ? q.chance(e.p) : carArt.engineOut[c.kind]) {  // the engine always flies, if the wreck is drawn without it
-        const float z = e.g == 4 || e.g == 16 || e.g == 22 ? (k & 1 ? .38f : -.38f) * (e.g == 4 ? 1.f : 1.7f) : 0, light = e.m < 30 ? 1.5f : e.m > 100 ? .7f : 1.f;
-        const vec3 l{e.x * c.s().half.x, c.s().cy, z};
-        if (!e.g && !carArt.engineV8[c.kind])
-          throwOut(19, l, {.22f, .28f, .30f}, 120, light);
-        else
-          throwOut(e.g, l, e.h, e.m, light);
-      }
-    for (int n = 0; n < LN; n++) {
-      vec3 o = norm(gHull[c.kind].rest[n] - vec3{0, c.s().cy * .6f, 0});
-      c.dv[n] += (o * q.r(3, 11) + q.dir() * 4.f);
-      c.d[n] = clampNode(gHull[c.kind], n, c.d[n] + (o * .10f + q.dir() * .09f));
+  fx.explode(at, blast.size);
+  q.s = state.s;
+  noiseAt(SX_BOOM, at, 1.2f, blast.pitch);
+
+  auto eject = [&](bool cargo) {
+    gridlock_BlastGear gear[20]{};
+    state.s = q.s;
+    const auto count = bloodCall<grid_car_gear>(&state, &source, cargo, gear, 20);
+    for (uint64_t k = 0; k < count; ++k) {
+      const auto &e = gear[k];
+      q.s = e.seed;
+      debris.add(DEB_GEAR + e.mesh, c.at(vec(e.local)), c.q, {}, vec(e.half), e.mass,
+                 vec(e.velocity), vec(e.spin), {1,1,1}, -1);
     }
+    q.s = state.s;  // trailing chance draws may have skipped the last pieces
+  };
+  if (blast.cargo) eject(true);
+  if (blast.panels) {
+    const auto *boxes = &carPart(c.kind, 0);
+    for (uint64_t next = 0; next < VP_N;) {
+      state.s = q.s;  // tearOff also draws from the debris stream
+      const auto panel = bloodCall<grid_car_blast_panel>(&state, &source, next, boxes, VP_N);
+      q.s = state.s;
+      if (panel.part < 0) break;
+      tearOff(c, panel.part, vec(panel.kick));
+      next = panel.next;
+    }
+    eject(false);
+    const auto &h = gHull[c.kind];
+    // Same checked vec3 layout as dent. Exclude the six extra cut vertices.
+    auto read = [](const vec3 *p) { return reinterpret_cast<const Point *>(p); };
+    bloodCall<grid_car_blast_nodes>(&state, s.cy, reinterpret_cast<Point *>(c.d), LN,
+                                    reinterpret_cast<Point *>(c.dv), LN, read(h.rest), LN, read(h.lo), LN, read(h.hi), LN);
+    q.s = state.s;
     c.soft = true;
     c.crushT = 0;
   }
-  for (auto &o : v)
-    if (o.on) {
-      vec3 d = o.at({0, o.s().cy, 0}) - at;
-      float l = len(d);
-      if (o.id != i && l > 11) continue;
-      if (o.mode != VM_SIM) {
-        o.mode = VM_SIM;
-        o.lane = -1;
-      }
-      o.idle = 0;
-      if (o.id == i) {
-        o.v += vec3{q.r(-1, 1), 6.5f, q.r(-1, 1)};
-        o.w += q.dir() * 2.2f;
-        continue;
-      }
-      float k = 1 - l / 11;
-      k *= std::min(1.f, 1700 / o.s().mass);
-      vec3 n = norm(d + vec3{0, l * .3f, 0});
-      o.v += n * (11 * k);
-      o.w += cross(vec3{0, 1, 0}, n) * (2.5f * k) + q.dir() * k;
+  for (auto &o : v) {
+    if (!o.on) continue;
+    const auto &model = o.s();
+    const vec3 delta = o.at({0, model.cy, 0}) - at;
+    const float distance = len(delta);
+    if (o.id != i && distance > blast.radius) continue;
+    const gridlock_BlastTarget target{point(delta), point(o.local(at)), {-o.q.x,-o.q.y,-o.q.z,o.q.w},
+                                      point(o.v), point(o.w), point(model.half), model.mass, model.cy, o.health, o.blame,
+                                      o.lane, o.id == i, model.cls == VC_CAR, o.wrecked, o.mode == VM_SIM};
+    state.s = q.s;
+    const auto wave = bloodCall<grid_car_blast_wave>(&state, &target, distance, blast.radius, by);
+    q.s = state.s;
+    o.mode = VM_SIM;
+    o.lane = wave.lane;
+    o.idle = 0;
+    o.v = vec(wave.velocity);
+    o.w = vec(wave.spin);
+    if (wave.dent) {
       float full = 0;
-      if (o.s().cls == VC_CAR) {
-        vec3 m = qrot(qconj(o.q), flat(d) * (1 / std::max(.1f, len(flat(d))))), lp = o.local(at);
-        lp = {clampf(lp.x, -o.s().half.x, o.s().half.x), o.s().cy, clampf(lp.z, -o.s().half.z, o.s().half.z)};
-        dent(o, -1, lp, m, .30f * k, full);
-        shed(o, 12 * k, n * 3.f);
-      }
-      if (!o.wrecked) {
-        o.blame = by;
-        o.health = std::max(0.f, o.health - .75f * k);
-        if (o.health <= 0) o.fireT = std::max(o.fireT, q.r(4.6f, 6.6f));
-      }
+      dent(o, -1, vec(wave.point), vec(wave.direction), wave.depth, full);
+      shed(o, wave.strength, vec(wave.push));
     }
+    o.blame = wave.blame;
+    o.health = wave.health;
+    if (wave.ignite) {
+      state.s = q.s;
+      o.fireT = bloodCall<grid_car_blast_fire>(&state, o.fireT);
+      q.s = state.s;
+    }
+  }
 }
 
 // ---- one tick of every vehicle -----------------------------------------------
@@ -2104,41 +1748,56 @@ inline void Garage::step(float dt) {
   crash.con.hit.clear();
   bool on_[VEH_MAX] = {};
   debris.step(dt);  // on_: in motion this tick
+  static_assert(VEH_MAX <= 256 && VK_N <= 256 && VK_BUS == 10);
+  gridlock_FleetGlass glass[VEH_MAX];
+  size_t screens = 0;
   for (Vehicle &c : v) {
     if (!c.on) continue;
     upkeep(c, dt);
     c.soakT += dt;
-    const bool wetGlass = gEnv.rain > .12f || c.soakT < 4;
-    if (c.wipe != 0 || (wetGlass && c.engine && c.driver != DR_NONE && c.kind != VK_BUS && c.s().cls == VC_CAR)) {
-      if (c.mode == VM_PARKED || (c.broken | c.loose) >> VP_GLASS_F & 1)
-        c.wipe = 0;
-      else if (!wetGlass || c.driver == DR_NONE || !c.engine)
-        c.wipe = std::min(0.f, -fabsf(c.wipe) + dt * 2.6f);  // park before the rain dies away
-      else if ((c.wipe += dt * (1.22f + gEnv.rain * .83f + (c.gen & 15) * .009f)) >= 1)
-        c.wipe -= 2;
-    }
+    // Capture the current state before driving can reset soakT or put
+    // the car to sleep. An unpowered, stationary blade cannot start.
+    const bool powered = c.engine && c.driver != DR_NONE;
+    if (c.wipe != 0 || powered)
+      glass[screens++] = {c.soakT, c.wipe, c.gen, uint8_t(c.id), uint8_t(c.kind), c.s().cls == VC_CAR,
+                          c.mode == VM_PARKED, ((c.broken | c.loose) & (1u << VP_GLASS_F)) != 0, powered};
     if (c.mode != VM_SIM) {
       if (c.soft && c.s().cls == VC_CAR) bendStep(c, {0, 0, 0}, dt);
       continue;
     }
-    bool asked = fabsf(c.in.thr) > .02f || (c.driver == DR_PLAYER && fabsf(c.in.steer) > .02f) || c.soft || c.in.jump;
-    if (c.driver == DR_NONE) {
+    static_assert(DR_NONE == -1 && DR_PLAYER == 0 && VL_HEAD == 1 && VL_BRAKE == 2 && VL_HORN == 64);
+    gridlock_VehicleActivity activity{};
+    activity.velocity = {c.v.x, c.v.y, c.v.z};
+    activity.angular = {c.w.x, c.w.y, c.w.z};
+    activity.up_y = c.up().y;
+    activity.driver = c.driver;
+    activity.throttle = c.in.thr;
+    activity.brake = c.in.brk;
+    activity.steering = c.in.steer;
+    activity.idle = c.idle;
+    activity.rpm = c.rpm;
+    activity.lights = c.lights;
+    activity.stuck = c.stuck;
+    activity.horn = c.in.horn;
+    activity.jump = c.in.jump;
+    activity.soft = c.soft;
+    activity.supported = c.contact[0] || c.contact[2];
+    activity.car = c.s().cls == VC_CAR;
+    activity.engine = c.engine;
+    activity.lamps = gEnv.lamps();
+    const auto rest = bloodCall<grid_vehicle_rest>(&activity, dt);
+    c.idle = rest.idle;
+    if (rest.clear_input) {
       c.in = VehCtl();
       c.in.hand = true;
-      asked = c.soft;
     }
-    if (len(c.v) < .09f && len(c.w) < .09f && !asked && (c.idle > 0 || c.contact[0] || c.contact[2] || c.up().y < .5f || c.s().cls != VC_CAR))
-      c.idle += dt;
-    else
-      c.idle = 0;
-    if (c.idle > .8f && c.s().cls == VC_CAR) {
+    if (rest.sleeping) {
       c.v = c.w = {0, 0, 0};
       for (float &q : c.wv) q = 0;
-      if (c.driver == DR_NONE) c.mode = VM_PARKED;
-      c.rpm = damp(c.rpm, c.engine ? 850.f : 0.f, 8, dt);
+      if (rest.park) c.mode = VM_PARKED;
+      c.rpm = rest.rpm;
       c.thr = 0;
-      c.lights = (c.lights & ~(VL_BRAKE | VL_HORN | VL_HEAD)) | (c.in.brk > .1f ? VL_BRAKE : 0) | (c.in.horn || c.stuck > 0 ? VL_HORN : 0) |
-                 (gEnv.lamps() && c.engine ? VL_HEAD : 0);
+      c.lights = rest.lights;
       continue;
     }
     if (c.s().cls == VC_CAR) {
@@ -2151,73 +1810,103 @@ inline void Garage::step(float dt) {
     crash.act.push_back(c.id);
     on_[c.id] = true;
   }
-  // contacts. A sleeping or lane-bound vehicle that is touched hard enough joins in; touched gently it stands like a wall
-  auto &hits = crash.con.hit;
-  bool done[VEH_MAX] = {};
-  for (size_t k = 0; k < crash.act.size(); k++) {
-    int i = crash.act[k];
-    Shell &a = sh[i];
-    done[i] = true;
-    for (Vehicle &o : v) {
-      if (!o.on || done[o.id]) continue;
-      float R = a.h->R + gHull[o.kind].R;
-      vec3 d = o.p - a.O;
-      if (dot(d, d) > R * R) continue;
-      Shell &b = sh[o.id];
-      if (!on_[o.id]) {
-        b.set(o);
-        b.fix();
-      }
-      size_t from = hits.size();
-      crash.con.pair(a, b);
-      if (on_[o.id]) continue;
-      float hard = 0;
-      for (size_t q = from; q < hits.size(); q++) hard = std::max(hard, -dot(a.vel(hits[q].p) - o.v, hits[q].n));
-      if (hard > .22f) {
-        if (o.mode == VM_RAIL) {
-          o.lane = -1;
-          o.in = VehCtl();
-          o.in.brk = 1;
+  // Only the stroke is deferred. Never write the sampled splash timer
+  // back over this tick's wheel contacts.
+  if (screens) {
+    bloodCall<grid_fleet_wipers>(glass, screens, gEnv.rain, dt);
+    for (size_t k = 0; k < screens; ++k) v[glass[k].slot].wipe = glass[k].stroke;
+  }
+  // Pair selection needs only positions and hull radii. Contacts may change
+  // velocity and wake other vehicles, but positions stay fixed until solve.
+  if (!crash.act.empty()) {
+    static_assert(VEH_MAX <= 256);
+    auto point = [](vec3 p) -> gridlock_DynamicsVec { return {p.x,p.y,p.z}; };
+    gridlock_WakeBounds fleet[VEH_MAX]{};
+    for (const Vehicle &o : v)
+      if (o.on) fleet[o.id] = {point(o.p), gHull[o.kind].R, o.s().cls == VC_CAR, true};
+    constexpr size_t limit = VEH_MAX * (VEH_MAX + 1) / 2;
+    gridlock_WakePair work[limit];
+    auto &hits = crash.con.hit;
+    for (size_t first = 0; first < crash.act.size();) {
+      const auto end = crash.act.size();
+      const auto count = bloodCall<grid_car_wake_pairs>(fleet, VEH_MAX, crash.act.data() + first, end - first, work, limit);
+      first = end;  // no pointers into act survive a subsequent push_back
+      for (size_t k = 0; k < count; ++k) {
+        const auto row = work[k];
+        Shell &a = sh[row.source];
+        if (row.source == row.target) {
+          crash.con.world(a);
+          continue;
         }
+        Vehicle &o = v[row.target];
+        Shell &b = sh[row.target];
+        if (!on_[row.target]) {
+          b.set(o);
+          b.fix();
+        }
+        const size_t from = hits.size();
+        crash.con.pair(a, b);
+        if (on_[row.target] || hits.size() == from) continue;
+
+        // Only a new contact against a fixed shell can add to this tick's
+        // queue. The pair solver emits at most one hit per skin node.
+        const gridlock_PropBody moving{point(a.G), point(a.c->v), point(a.c->w),
+                                       a.c->s().mass, a.work, a.bang, a.c->s().cls == VC_CAR};
+        const auto velocity = point(o.v);
+        gridlock_PropContact contacts[2 * LN];
+        const size_t added = hits.size() - from;
+        for (size_t q = 0; q < added; ++q)
+          contacts[q] = {point(hits[from+q].p), point(hits[from+q].n)};
+        const auto action = bloodCall<grid_car_wake_contact>(&moving, &velocity, o.mode == VM_RAIL, o.lane, contacts, added);
+        if (!action.activate) continue;
+        if (action.reset_input) {
+          o.in = VehCtl();
+          o.in.brk = action.brake;
+        }
+        o.lane = action.lane;
         o.mode = VM_SIM;
-        o.idle = 0;
+        o.idle = action.idle;
         b.pose(o);
         crash.act.push_back(o.id);
         on_[o.id] = true;
       }
     }
-    if (a.c->s().cls == VC_CAR) crash.con.world(a);
   }
   solve(dt);
   people(dt);
 }
 inline void Garage::solve(float dt) {
   resolve(crash.con.hit, dt);
-  for (int i : crash.act) {
-    Shell &s = crash.sh[i];
+  if (crash.act.empty()) return;
+  // Garage::step adds each live slot once, including newly awakened cars.
+  // Compute independent poses together, then commit in impact order.
+  gridlock_CarStepMotion active[VEH_MAX];
+  auto point = [](vec3 p) { return __builtin_bit_cast(gridlock_DynamicsVec, p); };
+  for (size_t k = 0; k < crash.act.size(); ++k) {
+    const Shell &s = crash.sh[crash.act[k]];
+    const Vehicle &c = *s.c;
+    const bool car = c.s().cls == VC_CAR;
+    active[k] = {point(car ? s.G : c.p), point(c.v), point(c.w), point(s.move),
+                 __builtin_bit_cast(gridlock_TrafficQuaternion, c.q), s.X.x, s.X.z, c.s().cgY, car, s.deep};
+  }
+  bloodCall<grid_car_integrate>(active, crash.act.size(), dt);
+  for (size_t k = 0; k < crash.act.size(); ++k) {
+    Shell &s = crash.sh[crash.act[k]];
     Vehicle &c = *s.c;
-    bool car = c.s().cls == VC_CAR;
-    if (!(dot(c.v, c.v) < 2e4f) || !(dot(c.w, c.w) < 1e4f)) {
-      c.v = c.w = {0, 0, 0};
-      c.q = qaxis({0, 1, 0}, atan2f(-s.X.z, s.X.x));
-      if (!(dot(c.v + s.move, s.move) < 1e4f)) s.move = {0, 0, 0};
-    }
-    if (float l = len(s.move); l > .14f && !s.deep) s.move *= .14f / l;  // eased apart over a few ticks: half a metre in one looked like a jump
+    const auto &m = active[k];
+    const bool car = m.car;
+    c.p = __builtin_bit_cast(vec3, m.position);
+    c.v = __builtin_bit_cast(vec3, m.velocity);
+    c.w = __builtin_bit_cast(vec3, m.spin);
+    c.q = __builtin_bit_cast(quat, m.rotation);
+    s.move = __builtin_bit_cast(vec3, m.shift);
     if (car) {
-      float l = len(c.w);
-      if (l > 9) {
-        c.w *= 9 / l;
-        l = 9;
-      }
-      if (l > 1e-5f) c.q = qnorm(qmul(qaxis(c.w / l, l * dt), c.q));
-      c.p = s.G + c.v * dt + s.move - c.up() * c.s().cgY;
       float g = terrainY(c.p.x, c.p.z);
       if (c.p.y < g - 2.5f) {
         c.p.y = g + .3f;
         c.v = {0, 0, 0};
       }
-    } else
-      c.p += s.move;
+    }
     if (car && c.soft) bendStep(c, s.turnIn(c.v - s.v0), dt);
     suffer(s, s.foe >= 0 ? v[s.foe].driver : c.driver);
     debris.kick(s);
@@ -2374,16 +2063,10 @@ static WheelHit wheelProbe(vec3 hub, vec3 f, float R) {  // a wheel is round, so
   }
   return o;
 }
-static float bikeGrip(int surf) {
-  float k = surf == SF_GRASS ? .62f : surf == SF_DIRT ? .72f : surf == SF_METAL ? .85f : 1.f;
-  return k * (1 - .28f * gEnv.wet * (surf == SF_WOOD ? 1.3f : 1));
-}
 static bool bikeNear(const Vehicle &c) { return len(c.p - hero.p) < 70; }  // close enough to hear and to see smoke
 static void bikeSfx(const Vehicle &c, int s, float vol, float pitch = 1) { snd.at(s, c.p, vol, pitch); }
 static float trackYaw(const Bike &b, vec3 v) { return len(flat(v)) > .6f ? atan2f(v.z, v.x) : b.yaw; }
 
-// True when a change of speed this large takes the rider off. Whoever hits a bike only has to change its v; the next tick throws the rider and raises EV_BAIL.
-static bool bikeThrows(const Vehicle &c, vec3 dv) { return len(dv) > (c.s().cls == VC_BICYCLE ? 3.2f : 4.5f); }
 struct RailAt {
   int i;
   float s;
@@ -2621,131 +2304,102 @@ struct BikeSim {  // one tick of one bike
 
   // ---- both wheels (or one) on the road ----
   void roll() {
-    const float ax[2] = {s.axF, s.axR}, tr[2] = {g.susF, g.susR}, R = s.wheelR, k2 = -s.axF * s.axR * (bmx ? 1.15f : 1.f), h = s.cgY;
-    float ct = cosf(b.th), st = sinf(b.th), sumN = 0, tq = 0, push = 0;
+    // Front penetration changes the height used for the rear world query.
+    // Use the host sag for both hub placement and spring rate.
+    const gridlock_BikeGeometry geometry{s.axF, s.axR, s.cgY, BIKE_SAG, bmx};
+    gridlock_BikeSuspension suspension{};
+    suspension.position = {c.p.x, c.p.y, c.p.z};
+    suspension.velocity.y = b.vy;
+    suspension.pitch = b.th;
+    suspension.pitch_rate = b.thV;
+    suspension.bank = b.bank;
+    suspension.landed = b.landT;
+    const float ct = cosf(b.th), st = sinf(b.th);
     vec3 f = F(), r = Rt();
     WheelHit w[2];
     bool on[2];
-    float mu = 0;
-    for (int i = 0; i < 2; i++) {
-      float hy = R - BIKE_SAG * tr[i], X = ax[i] * ct - hy * st;
+    for (int i = 0; i < 2; ++i) {
+      const float ax = i ? s.axR : s.axF, travel = i ? g.susR : g.susF;
+      const float hy = s.wheelR - BIKE_SAG * travel, X = ax * ct - hy * st;
       vec3 hub = c.p + f * X;
-      hub.y = c.p.y + ax[i] * st + hy * ct;
-      w[i] = wheelProbe(hub, f, R);
-      float comp = std::max(0.f, w[i].lift), share = (i ? s.axF : -s.axR) / L(), sag = BIKE_SAG * tr[i], cv = clampf((comp - b.comp[i]) / dt, -5, 5);
-      on[i] = comp > 0;
-      float N = on[i] ? std::max(0.f, share * (BG / sag * comp + (cv < 0 ? 2.0f : 1.0f) * sqrtf(BG / sag) * cv) +
-                                          std::max(0.f, comp - tr[i]) * (cv < 0 ? 300 : 1500) * share)
-                      : 0;
-      b.comp[i] = comp;
-      // the rider shifts his weight, so a bump alone never tips the bike over
-      float arm = X + h * st;
-      if (!b.man && c.driver >= 0) arm = i ? std::min(arm, -.10f) : std::max(arm, .10f);
-      float rn = 1 + arm * arm / k2;
-      if (comp > tr[i] + .03f) {
-        float e = comp - tr[i] - .03f;
-        c.p.y += e / rn;
-        b.th += e * arm / k2 / rn;
-        float vn = b.vy + b.thV * arm;
-        if (vn < 0) {
-          float dv = -vn / rn;
-          b.vy += dv;
-          b.thV += dv * arm / k2;
-        }
-        b.comp[i] = tr[i] + .03f;
-      }
-      sumN += N;
-      tq += N * arm / k2;
-      float nf = dot(w[i].n, f) * w[i].n.y, lo = std::min(N, BG * share * 1.2f);
-      push += (lo + (N - lo) * .4f) * nf;
-      mu = std::max(mu, bikeGrip(w[i].surf));
-      c.contact[i ? 2 : 0] = on[i];
+      hub.y = suspension.position.y + ax * st + hy * ct;
+      w[i] = wheelProbe(hub, f, s.wheelR);
+      gridlock_BikeProbe probe{};
+      probe.normal = {w[i].n.x, w[i].n.y, w[i].n.z};
+      probe.forward = {f.x, f.y, f.z};
+      probe.lift = w[i].lift;
+      probe.previous = b.comp[i];
+      probe.travel = travel;
+      probe.offset = X;
+      probe.pitch_sine = st;
+      probe.speed = b.s;
+      probe.front = i == 0;
+      probe.rider = c.driver >= 0;
+      probe.manual = b.man != 0;
+      b.comp[i] = bloodCall<grid_bike_spring>(&suspension, &geometry, &probe, dt);
+      c.contact[i ? 2 : 0] = on[i] = b.comp[i] > 0;
     }
-    bool gr = on[0] || on[1];
-    if (!gr) mu = 0;
-    b.vy = std::min(b.vy + (sumN - BG) * dt, .5f * fabsf(b.s) + 1.2f);
-    if ((b.landT += dt) < .22f && w[0].n.y > .97f && w[1].n.y > .97f && gr) b.vy = std::min(b.vy, .7f);  // the rider soaks up a landing
-    // engine, brakes and drag
-    const VehCtl &in = c.in;
-    float sp = b.s, asp = fabsf(sp), a = 0, dec = 0;
-    bool drive = on[1] && c.driver >= 0;
-    if (drive && in.thr > 0) {
-      a = std::min(s.power * 1000 / s.mass / std::max(asp, bmx ? 3.f : 5.f), t.accel) * in.thr * std::min(1.f, mu * 1.1f);
-      if (sp > s.vmax) a = 0;
-      if (b.man > 0) a *= .45f;
-    } else if (drive && in.thr < 0 && sp > -1.6f)
-      a = sp > .3f ? 0 : -2.5f;
-    bool burn = !bmx && c.driver >= 0 && in.thr > .5f && (in.brk > .3f || in.hand) && asp < 2.2f && on[1];
-    if (burn) {
-      a = 0;
-      sp = damp(sp, .4f, 6, dt);
-    }
-    dec += (bmx ? .18f : in.thr > 0 ? .1f : .9f) + (s.power * 1000 / s.mass / (s.vmax * s.vmax * s.vmax)) * asp * asp;
-    if (!burn)
-      dec += (in.thr < 0 && sp > .3f ? .5f * s.brake * BG : 0) +
-             in.brk * s.brake * BG * mu *
-                 (b.man < 0   ? .55f
-                  : b.man > 0 ? .30f
-                              : .92f) +
-             (in.hand ? .42f * BG * mu : 0);
-    if (c.driver < 0) dec += 2.5f;
-    if (!gr) dec = 0;
-    sp += (a + push) * dt;
-    float cut = std::min(fabsf(sp), dec * dt);
-    if (!(burn && fabsf(sp) < .5f)) sp -= sgn(sp) * cut;
-    if (gr) b.slope = 0;
-    bool still = fabsf(sp) < .30f && in.thr == 0 && fabsf(push) < 5;
-    if (still) sp = 0, b.vl *= .8f;
-    // lean first, then the turn follows
-    float dir = sgn(sp), lock = tanf(t.steer), gl = BG * t.turn, lim = std::min(t.lean * std::min(1.f, .45f + .55f * mu), atanf(sp * sp * lock / (L() * gl)));
-    float want = in.steer * lim * dir;
-    if (in.hand && asp > 4) want *= .8f;
-    if (c.driver < 0) want = 0;
-    if (b.man) want *= .55f;
-    want -= b.slip * .25f;
-    b.lnV += (t.leanK * t.leanK * (want - b.ln) - 1.7f * t.leanK * b.lnV) * dt;
-    b.ln += b.lnV * dt;
-    float om = gl * tanf(b.ln) / std::max(asp, .6f) * dir, cap = asp * lock / L() * 1.1f;
-    om = clampf(om, -cap, cap) * (1 + .22f * in.brk * sat(asp / 8 - .3f));
-    if (!on[0] && !b.man) om *= .3f;
-    if (!gr) om = b.yawV;
-    // tyres: enough grip for any lean, unless the rear is locked or spinning; a slide settles at an angle that can be held
-    bool lock2 = gr && asp > 3 && in.hand && !b.man;
+    const bool gr = on[0] || on[1];
+    const float push = suspension.push;
+    c.p.y = suspension.position.y;
+    b.th = suspension.pitch;
+    b.thV = suspension.pitch_rate;
+    b.vy = suspension.velocity.y;
+    b.landT = suspension.landed;
+    // Two-wheel drive, braking and steering use the same contact samples.
+    static_assert(SF_WOOD == 2 && SF_METAL == 3 && SF_GRASS == 5 && SF_DIRT == 6);
+    gridlock_BikeDrive state{};
+    state.speed = b.s;
+    state.side = b.vl;
+    state.yaw = b.yaw;
+    state.turn_rate = b.yawV;
+    state.lean = b.ln;
+    state.lean_rate = b.lnV;
+    state.slip = b.slip;
+    state.burn_time = b.burn;
+    state.remaining_turn = b.rev;
+    state.slope = b.slope;
+    gridlock_BikeRoad road{};
+    road.power = s.power;
+    road.mass = s.mass;
+    road.vmax = s.vmax;
+    road.accel = t.accel;
+    road.braking = s.brake;
+    road.grip = s.grip;
+    road.wheelbase = L();
+    road.lean_limit = t.lean;
+    road.lean_rate = t.leanK;
+    road.steering_lock = t.steer;
+    road.cornering = t.turn;
+    road.throttle = c.in.thr;
+    road.brake = c.in.brk;
+    road.steer = c.in.steer;
+    road.push = push;
+    road.wet = gEnv.wet;
+    road.front_surface = w[0].surf;
+    road.rear_surface = w[1].surf;
+    road.manual = b.man;
+    road.front = on[0];
+    road.rear = on[1];
+    road.rider = c.driver >= 0;
+    road.hand = c.in.hand;
+    road.bmx = bmx;
+    const auto response = bloodCall<grid_bike_roll>(&state, &road, dt);
+    float sp = state.speed;  // balance() may still change this before b.s is committed.
+    b.vl = state.side;
+    b.yaw = state.yaw;
+    b.yawV = state.turn_rate;
+    b.ln = state.lean;
+    b.lnV = state.lean_rate;
+    b.slip = state.slip;
+    b.burn = state.burn_time;
+    b.rev = state.remaining_turn;
+    b.slope = state.slope;
+    const bool burn = response.burnout, lock2 = response.locked;
     b.slid = lock2;
-    if (lock2) {
-      float k3 = in.steer * b.slip < 0 ? 1 - sat((fabsf(b.slip) - .45f) / .45f) : 1.f;
-      om = om * k3 + (in.steer * 1.5f * sat(asp / 9) + b.ln * .4f) * k3;
-    }
-    if (burn) {
-      om += in.steer * 2.3f;
-      b.burn += dt;
-    } else
-      b.burn = 0;
-    if (b.rev != 0) {
-      float d = sgn(b.rev) * std::min(fabsf(b.rev), 8.5f * dt);
-      b.rev -= d;
-      om = d / dt;
-    }
-    b.yaw += om * dt;
-    b.yawV = om;
-    f = F();
-    r = Rt();
-    {
-      float ca = cosf(om * dt), sa = sinf(om * dt), s2 = sp * ca + b.vl * sa, l2 = b.vl * ca - sp * sa;
-      sp = s2;
-      b.vl = l2;
-    }
-    b.slip = asp > 1.5f ? atan2f(b.vl, std::max(fabsf(sp), .1f)) : 0;
-    if (gr) {
-      float grip = b.rev != 0 ? .06f : lock2 ? .62f : fabsf(b.slip) > .25f ? .95f : 3.2f;
-      float d = std::min(fabsf(b.vl), grip * s.grip * mu * BG * dt);
-      b.vl -= sgn(b.vl) * d;
-      if (!lock2 && b.rev == 0 && fabsf(b.slip) > .06f) {
-        float al = b.slip * 3.4f * dt;
-        b.yaw += al;
-      }
-    }
-    if (gr && b.rev == 0 && c.driver >= 0 && fabsf(b.slip) > (bmx ? 1.0f : .72f) && len(vec2{sp, b.vl}) > (bmx ? 5.f : 9.f)) {
+    f = yawDir(response.frame_yaw);
+    r = {-f.z, 0, f.x};
+    if (response.check_fall) {
       c.v = f * sp + r * b.vl + vec3{0, b.vy, 0};
       float sl = b.slip;
       if (!lock2 && fabsf(sl) < 1.15f && !bmx && fabsf(sl) > .86f && len(c.v) > 14) {
@@ -2760,27 +2414,24 @@ struct BikeSim {  // one tick of one bike
     // wheelies and stoppies are a balancing act, like manuals on the board
     balance(sp, on);
     if (b.mode != BM_ROLL) return;
-    if (!b.man) {
-      float ac = (a - (gr && !still ? dec : 0) * dir);
-      b.thV += (tq + ac * h / k2 * (bmx ? .10f : .16f)) * dt;
-      if (on[1] && !on[0] && b.th > b.slope + .10f) b.thV -= (bmx ? 13.f : 8.f) * dt;
-      if (on[0] && !on[1] && b.th < -.10f) b.thV += (bmx ? 13.f : 8.f) * dt;
-    }
-    if (!b.man && b.th > .8f) {
-      b.thV -= (b.th - .8f) * 90 * dt;
-      b.thV *= expf(-9 * dt);
-    }
-    b.thV *= expf(-(gr ? 1.6f : .1f) * dt);
-    // the body moves about its centre of mass
-    float cy = c.p.y + h * cosf(b.th) + b.vy * dt, st0 = sinf(b.th);
-    b.th += clampf(b.thV, -12, 12) * dt;
-    c.p.y = cy - h * cosf(b.th);
-    c.p += f * (h * (sinf(b.th) - st0));
-    b.th = clampf(b.th, -1.5f, 1.6f);
+    const float ac = response.pitch_force;
+    // the body moves about its centre of mass after the balance correction
+    suspension.pitch_rate = b.thV;
+    gridlock_BikeTravel motion{};
+    motion.forward = {f.x, f.y, f.z};
+    motion.right = {r.x, r.y, r.z};
+    motion.speed = sp;
+    motion.side = b.vl;
+    motion.slope = b.slope;
+    motion.pitch_force = ac;
+    motion.manual = b.man != 0;
+    bloodCall<grid_bike_body>(&suspension, &geometry, &motion, dt);
     b.s = sp;
-    c.v = f * sp + r * b.vl + vec3{0, b.vy, 0};
-    c.p += flat(c.v) * dt;
-    b.bank = damp(b.bank, clampf(-dot((w[0].n + w[1].n) * .5f, r), -.6f, .6f) * -.55f * (gr ? 1.f : 0.f), 8, dt);
+    b.th = suspension.pitch;
+    b.thV = suspension.pitch_rate;
+    b.bank = suspension.bank;
+    c.p = {suspension.position.x, suspension.position.y, suspension.position.z};
+    c.v = {suspension.velocity.x, suspension.velocity.y, suspension.velocity.z};
     if (bump(c.v)) return;
     b.s = dot(c.v, F());
     b.vl = dot(c.v, Rt());
@@ -2800,119 +2451,76 @@ struct BikeSim {  // one tick of one bike
     if (b.mode == BM_ROLL) quarterEntry(w);
   }
   void balance(float &sp, const bool *on) {
-    bool key = c.in.lean > .5f && c.driver >= 0;
-    if (!key) b.manKey = false;
-    float asp = fabsf(sp);
-    if (key && !b.manKey && !b.man && on[1] && sp > (bmx ? 1.5f : 2.5f) && b.rev == 0) {
-      b.manKey = true;
-      b.man = c.in.brk > .5f ? -1 : 1;
-      b.mT = b.dist = 0;
-      b.mBal = 0;
-      b.mBalV = 0;
-      b.wOld = down(K_UP);
-      b.sOld = down(K_DOWN);
-      if (me) {
-        bikeCue(2);
-        bikeTrick(bmx ? (b.man > 0 ? "Manual" : "Nose Manual") : b.man > 0 ? "Wheelie" : "Stoppie", bmx ? 80 : 100);
-      }
+    gridlock_BikeBalance state{b.man, b.mT, b.dist, b.mBal, b.mBalV, b.thV, sp, b.manKey, b.wOld, b.sOld};
+    const gridlock_BikeBalanceInput input{b.th, t.balance, float(c.gen), c.in.lean, c.in.brk, b.rev != 0,
+                                         on[0], on[1], c.driver >= 0, me, bmx, down(K_UP), down(K_DOWN)};
+    const auto feedback = bloodCall<grid_bike_balance>(&state, &input, dt);
+    b.man = state.mode;
+    b.mT = state.seconds;
+    b.dist = state.distance;
+    b.mBal = state.offset;
+    b.mBalV = state.rate;
+    b.thV = state.pitch_rate;
+    sp = state.speed;
+    b.manKey = state.latched;
+    b.wOld = state.old_up;
+    b.sOld = state.old_down;
+
+    const bool rear = feedback.direction > 0;
+    const char *name = bmx ? (rear ? "Manual" : "Nose Manual") : rear ? "Wheelie" : "Stoppie";
+    if (feedback.start_points) {
+      bikeCue(2);
+      bikeTrick(name, feedback.start_points);
     }
-    if (!b.man) return;
-    b.mT += dt;
-    b.dist += asp * dt;
-    b.wOld = b.wOld && down(K_UP);
-    b.sOld = b.sOld && down(K_DOWN);
-    float in_ = me ? (down(K_UP) && !b.wOld ? 1.f : 0) - (down(K_DOWN) && !b.sOld ? 1.f : 0) : -b.mBal * 2;
-    if (bmx && me) in_ = -in_;
-    if (b.man < 0)
-      in_ = down(K_UP)                ? -1.f
-            : down(K_DOWN) && !b.sOld ? 1.f
-                                      : 0;  // gas lifts a motorcycle's front wheel and the brake drops it; on the BMX the rider leans back and forward
-    float hard = .9f + b.mT * .16f, drift = sinf(b.mT * 2.1f + c.gen) * .5f + sinf(b.mT * 3.7f + 1) * .35f;
-    b.mBalV = damp(b.mBalV, (b.mBal * 1.5f + drift * .55f) * hard, 6, dt);
-    b.mBal += (b.mBalV + in_ * 2.2f) * dt;
-    if (b.mT < .35f) b.mBal *= .97f;
-    float target = b.man > 0 ? t.balance + b.mBal * .36f : -(bmx ? .48f : .56f) - b.mBal * .34f;
-    b.thV += (62 * (target - b.th) - 14.5f * b.thV) * dt;
-    if (b.man < 0 && !bmx) sp -= std::min(sp, 2.6f * dt);
-    if (me) bikeHold(bmx ? 110 : 60 + asp * 7, dt);
-    bool lost = b.mBal < -1, over = b.mBal > 1;
-    if (over) {
-      b.thV = b.man > 0 ? 3.5f : -3.5f;
+    if (feedback.hold_rate) bikeHold(feedback.hold_rate, dt);
+    if (feedback.severity) {
       c.v = F() * sp + vec3{0, 1, 0};
       b.s = sp;
-      thrown(3 + asp * .5f, b.man > 0 ? "Looped it!" : "Over the bars!", F() * (b.man > 0 ? -.5f : 1.f), Rt() * b.thV * 1.2f);
+      thrown(feedback.severity, rear ? "Looped it!" : "Over the bars!", F() * (rear ? -.5f : 1.f), Rt() * b.thV * 1.2f);
       return;
     }
-    if (!key || lost || asp < (b.man < 0 ? .8f : bmx ? .8f : 1.8f) || (b.man > 0 ? !on[1] : !on[0])) {
-      if (b.man > 0 && !on[1] && b.mT < .3f) return;
-      if (me && !bmx && b.dist > 12) bikeTrick(fmt("%s %d ft", b.man > 0 ? "Wheelie" : "Stoppie", (int)(b.dist * 3.28f)), b.dist * 4);
-      if (me && lost) bikeNote("Lost it");
-      b.man = 0;
-    }
+    if (feedback.distance_points) bikeTrick(fmt("%s %d ft", name, (int)(b.dist * 3.28f)), feedback.distance_points);
+    if (feedback.lost) bikeNote("Lost it");
   }
   void rollExtras(bool burn, bool lock2, int surf, const bool *on) {
-    float asp = fabsf(b.s);
-    if (bmx) {
-      bool h = c.in.jump && c.driver >= 0;
-      if (h)
-        b.crouch = std::min(1.f, b.crouch + dt / .32f);
-      else if (b.crouch > 0) {
-        if (on[0] || on[1]) {
-          hop(b.crouch);
-          return;
-        }
-        b.crouch = 0;
-      }
+    const float prior_slide = b.slideD;
+    gridlock_BikeGroundState state{b.crouch, b.skidT, b.scrape, b.slideD, b.named};
+    const gridlock_BikeGroundInput input{b.s, b.vl, b.slip, c.in.brk, b.burn, b.ln, t.lean, bmx, me, b.man != 0,
+                                        c.in.jump && c.driver >= 0, on[0] || on[1], burn, lock2, bikeNear(c),
+                                        surf == SF_GRASS, surf == SF_DIRT};
+    const auto feedback = bloodCall<grid_bike_ground_tricks>(&state, &input, dt);
+    b.crouch = state.crouch;
+    b.skidT = state.skid_timer;
+    b.scrape = state.scrape_timer;
+    b.slideD = state.slide_distance;
+    b.named = state.named;
+    if (feedback.hop) {
+      hop(feedback.hop);
+      return;
     }
-    b.skidT += dt;
     vec3 rear = c.p + F() * s.axR + vec3{0, .06f, 0};
-    bool skid = (lock2 && asp > 3) || (fabsf(b.slip) > .22f && asp > 3) || (c.in.brk > .9f && asp > 9 && !b.man);
-    if (skid && b.skidT > .34f) {
-      b.skidT = 0;
-      bikeSfx(c, SX_SKID, bmx ? .12f : .30f, bmx ? 1.5f : 1.1f);
-    }
-    if (!bmx && bikeNear(c) && (burn || (skid && surf != SF_GRASS)))
-      for (int n = fx.rate(6, burn ? 55 : 34, dt); n > 0; n--)
+    if (feedback.skid_sound) bikeSfx(c, SX_SKID, bmx ? .12f : .30f, bmx ? 1.5f : 1.1f);
+    if (feedback.smoke_rate)
+      for (int n = fx.rate(6, feedback.smoke_rate, dt); n > 0; n--)
         fx.smoke(rear, F() * (burn ? -1.6f : b.s * .2f) + vec3{0, .7f, 0}, burn ? 1.1f : .7f, .12f, burn ? 1.8f : 1.1f);
-    if (surf == SF_GRASS || surf == SF_DIRT) {
-      if (asp > 4 && bikeNear(c))
-        for (int n = fx.rate(7, asp * 1.2f, dt); n > 0; n--) fx.burst(rear, F() * -1.f + vec3{0, 1.2f, 0}, 1, .8f, {.30f, .22f, .14f}, .7f, .035f, 2, 9, .7f);
+    if (feedback.dust_rate)
+      for (int n = fx.rate(7, feedback.dust_rate, dt); n > 0; n--)
+        fx.burst(rear, F() * -1.f + vec3{0, 1.2f, 0}, 1, .8f, {.30f, .22f, .14f}, .7f, .035f, 2, 9, .7f);
+    if (feedback.burn_sound) bikeSfx(c, SX_SKID, .28f, 1.25f);
+    if (feedback.burn_start) {
+      bikeCue(2);
+      bikeTrick("Burnout", feedback.burn_start);
     }
-    if (burn) {
-      if (b.skidT > .3f) {
-        b.skidT = 0;
-        bikeSfx(c, SX_SKID, .28f, 1.25f);
-      }
-      if (me && b.burn > .5f) {
-        if (b.burn - dt <= .5f) {
-          bikeCue(2);
-          bikeTrick("Burnout", 100);
-        }
-        bikeHold(90, dt);
-      }
+    if (feedback.burn_hold) bikeHold(feedback.burn_hold, dt);
+    if (feedback.slide_start) {
+      bikeCue(2);
+      bikeTrick("Powerslide", feedback.slide_start);
     }
-    if (lock2 && fabsf(b.slip) > .18f) {
-      b.slideD += len(vec2{b.s, b.vl}) * dt;
-      if (me && b.slideD > 6) {
-        if (!b.named) {
-          b.named = true;
-          bikeCue(2);
-          bikeTrick("Powerslide", 80);
-        }
-        bikeHold(70, dt);
-      }
-    } else {
-      if (me && b.named && b.slideD > 14) bikeTrick(fmt("Powerslide %d ft", (int)(b.slideD * 3.28f)), b.slideD * 5);
-      b.slideD = 0;
-      b.named = false;
-    }
-    if (!bmx && asp > 7 && fabsf(b.ln) > t.lean * .93f && bikeNear(c)) {
+    if (feedback.slide_hold) bikeHold(feedback.slide_hold, dt);
+    if (feedback.slide_end) bikeTrick(fmt("Powerslide %d ft", (int)(prior_slide * 3.28f)), feedback.slide_end);
+    if (feedback.sparks)
       for (int n = fx.rate(8, 40, dt); n > 0; n--) fx.sparks(c.at({-.25f, .1f, sgn(b.ln) * .3f}), c.v, 1);
-      if ((b.scrape += dt) > .25f) {
-        b.scrape = 0;
-        bikeSfx(c, SX_SCRAPE, .10f, 1.3f);
-      }
-    }  // pegs touch down
+    if (feedback.scrape_sound) bikeSfx(c, SX_SCRAPE, .10f, 1.3f);
   }
 
   // ---- quarter pipes: the wheels follow the curve ----
@@ -3140,72 +2748,64 @@ struct BikeSim {  // one tick of one bike
       b.thV = damp(b.thV, clampf((goal - ang) / std::max(.12f, std::min(b.tl, .9f) * .7f), -t.flip, t.flip), 8, dt);
     }
   }
-  bool trickOpen() const { return fabsf(b.barGo - b.ex[BX_BARS]) > .7f || fabsf(b.whipGo - b.ex[BX_WHIP]) > .7f; }
-  void airTricks() {
-    if (!me || b.airT < .04f) return;
-    auto pace = [&](float left, float full) { return TAU / full * clampf(left / TAU * full / std::max(.05f, b.tl - .04f), 1, 1.4f); };
-    if (bmx) {  // spins hurry a little to be done before the wheels touch, and do not start when they cannot be
-      if (b.barAsk > 0 && b.barGo - b.ex[BX_BARS] < 3 && b.ex[BX_POSE] < .5f && b.tl > .29f) {
-        b.barAsk = 0;
-        b.barGo += TAU;
-        bikeCue(1);
-        bikeSfx(c, SX_WHOOSH, .45f, 1.2f);
-      }
-      if (b.whipAsk > 0 && b.whipGo - b.ex[BX_WHIP] < 3 && b.ex[BX_POSE] < .5f && b.tl > .40f) {
-        b.whipAsk = 0;
-        b.whipGo += TAU;
-        bikeCue(1);
-        bikeSfx(c, SX_WHOOSH, .5f, .85f);
-      }
-      spinUp(b.ex[BX_BARS], b.barGo, pace(b.barGo - b.ex[BX_BARS], .36f), b.barN, "Barspin", 200);
-      spinUp(b.ex[BX_WHIP], b.whipGo, pace(b.whipGo - b.ex[BX_WHIP], .50f), b.whipN, "Tailwhip", 300);
-    }
-    static const struct {
-      int key, pose;
-      const char *name;
-      float pts;
-      bool bmx, moto;
-    } T[] = {{K_SHOVE, BZ_TABLE, "Tabletop", 200, true, false},   {K_SHOVE, BZ_TABLE, "Whip", 200, false, true},
-             {K_TRE, BZ_SUPERMAN, "Superman", 350, true, true},   {K_HARD, BZ_CANCAN, "Can-Can", 220, true, true},
-             {K_IMP, BZ_NOHAND, "No-Hander", 260, true, true},    {K_INDY, BZ_XUP, "X-Up", 200, true, false},
-             {K_INDY, BZ_CLIFF, "Cliffhanger", 420, false, true}, {K_METHOD, BZ_NOFOOT, "No-Footer", 200, true, false},
-             {K_METHOD, BZ_LAZY, "Lazyboy", 450, false, true},    {K_KICK, BZ_HEEL, "Heel Clicker", 300, false, true},
-             {K_HEEL, BZ_NACNAC, "Nac-Nac", 250, false, true}};
-    int now = 0;
-    bool free = b.barGo - b.ex[BX_BARS] < .1f && b.whipGo - b.ex[BX_WHIP] < .1f && (b.tl > .13f || b.airT + b.tl > 1.1f);
-    if (free)
-      for (auto &q : T)
-        if ((bmx ? q.bmx : q.moto) && down(q.key) && (!b.hold || b.hold == q.pose)) {
-          now = q.pose;
-          if (b.hold != now) {
-            b.hold = now;
-            b.holdT = 0;
-            b.named = false;
-            bikeCue(1);
-            bikeSfx(c, SX_WHOOSH, .35f);
-          }
-          b.pose = now;
-          b.holdT += dt;
-          if (!b.named && b.holdT > .16f) {
-            b.named = true;
-            bikeTrick(q.name, q.pts);
-          }
-          if (b.named) bikeHold(220, dt);
-          break;
-        }
-    if (!now) b.hold = 0;
-    b.ex[BX_POSE] = clampf(b.ex[BX_POSE] + (now ? dt / .20f : -dt / .17f), 0, 1);
+  bool trickOpen() const {
+    return bloodCall<grid_bike_trick_open>(b.barGo - b.ex[BX_BARS], b.whipGo - b.ex[BX_WHIP]);
   }
-  void spinUp(float &a, float goal, float rate, int &n, const char *name, float pts) {
-    if (goal - a < .001f) return;
-    float a0 = a;
-    a = std::min(goal, a + rate * dt);
-    if (floorf(a / TAU + .001f) > floorf(a0 / TAU + .001f)) {
-      n++;
-      static const char *M[] = {"", "Double ", "Triple ", "Quad "};
-      bikeTrick(std::string(M[std::min(n - 1, 3)]) + name, pts * n);
-      bikeSfx(c, SX_CATCH, .45f);
+  void airTricks() {
+    static_assert(BZ_NONE == 0 && BZ_SUPERMAN == 1 && BZ_CANCAN == 2 && BZ_NOHAND == 3 && BZ_NOFOOT == 4 &&
+                  BZ_XUP == 5 && BZ_HEEL == 6 && BZ_NACNAC == 7 && BZ_CLIFF == 8 && BZ_LAZY == 9 && BZ_TABLE == 10);
+    gridlock_BikeAirState state{};
+    state.bar = {b.ex[BX_BARS], b.barGo, b.barAsk, b.barN};
+    state.whip = {b.ex[BX_WHIP], b.whipGo, b.whipAsk, b.whipN};
+    state.pose = b.pose;
+    state.blend = b.ex[BX_POSE];
+    state.hold = b.hold;
+    state.seconds = b.holdT;
+    state.named = b.named;
+    const gridlock_BikeAirInput input{me, bmx, b.airT, b.tl, down(K_SHOVE), down(K_TRE), down(K_HARD),
+                                      down(K_IMP), down(K_INDY), down(K_METHOD), down(K_KICK), down(K_HEEL)};
+    const auto feedback = bloodCall<grid_bike_air_tricks>(&state, &input, dt);
+    b.ex[BX_BARS] = state.bar.angle;
+    b.barGo = state.bar.goal;
+    b.barAsk = state.bar.request;
+    b.barN = state.bar.catches;
+    b.ex[BX_WHIP] = state.whip.angle;
+    b.whipGo = state.whip.goal;
+    b.whipAsk = state.whip.request;
+    b.whipN = state.whip.catches;
+    b.pose = state.pose;
+    b.ex[BX_POSE] = state.blend;
+    b.hold = state.hold;
+    b.holdT = state.seconds;
+    b.named = state.named;
+
+    // Replay and audio keep their original order when both rotations finish together.
+    if (feedback.start_bar) {
+      bikeCue(1);
+      bikeSfx(c, SX_WHOOSH, .45f, 1.2f);
     }
+    if (feedback.start_whip) {
+      bikeCue(1);
+      bikeSfx(c, SX_WHOOSH, .5f, .85f);
+    }
+    auto caught = [&](int count, const char *name, float points) {
+      if (!points) return;
+      static const char *prefix[] = {"", "Double ", "Triple ", "Quad "};
+      bikeTrick(std::string(prefix[std::clamp(count - 1, 0, 3)]) + name, points);
+      bikeSfx(c, SX_CATCH, .45f);
+    };
+    caught(b.barN, "Barspin", feedback.bar_points);
+    caught(b.whipN, "Tailwhip", feedback.whip_points);
+    if (feedback.start_pose) {
+      bikeCue(1);
+      bikeSfx(c, SX_WHOOSH, .35f);
+    }
+    if (feedback.pose_points) {
+      static const char *names[] = {"", "Superman", "Can-Can", "No-Hander", "No-Footer", "X-Up",
+                                    "Heel Clicker", "Nac-Nac", "Cliffhanger", "Lazyboy", "Tabletop"};
+      bikeTrick(b.pose == BZ_TABLE && !bmx ? "Whip" : names[b.pose], feedback.pose_points);
+    }
+    if (feedback.hold_rate) bikeHold(feedback.hold_rate, dt);
   }
   void air() {
     for (float &q : b.comp) q *= expf(-12 * dt);
@@ -3281,254 +2881,195 @@ struct BikeSim {  // one tick of one bike
     if (touch && b.airT > .03f) touchdown(best, lift);
   }
   void touchdown(const WheelHit &w, float lift) {
-    vec3 f = F();
-    float sl = atan2f(-dot(w.n, f), w.n.y), e = wrapPi(b.th - sl), e2 = fabsf(b.ln), d = wrapPi(b.yaw - trackYaw(b, c.v)), sp = len(flat(c.v)),
-          imp = std::max(0.f, -dot(c.v, w.n));
-    bool fakie = fabsf(d) > PI / 2;
-    float ds = sp < 1.5f ? 0 : fakie ? PI - fabsf(d) : fabsf(d);
-    const char *why = nullptr;
-    if (c.driver >= 0 && b.airT < .28f && !b.popped) {
-      if (fabsf(e) > .9f) b.th = sl + sgn(e) * .9f, b.thV *= .2f;
-    } else if (c.driver >= 0) {
-      if (e < -.95f)
-        why = "Over the bars!";
-      else if (e > 1.15f)
-        why = "Looped it!";
-      else if (e2 > .95f)
-        why = "Low side!";
-      else if (ds > .95f && sp > 3)
-        why = "Sideways!";
-      else if (fakie && !bmx && sp > 3)
-        why = "Backwards!";
-      else if (b.ex[BX_POSE] > .62f && b.hold != BZ_XUP)
-        why = "Hands on the bars!";
-      else if (trickOpen())
-        why = "Didn't catch it!";
-      else if (imp > t.drop)
-        why = "Too high!";
-    }
-    if (why) {
-      b.vy = c.v.y;
-      thrown(std::max(4.f, std::max(imp, sp * .5f)), why, {0, 1.2f, 0}, Rt() * (e < 0 ? -4.f : b.thV * .7f) + f * (sgn(b.ln) * e2 * 3));
+    const vec3 f = F();
+    const gridlock_BikeLandingContact contact{
+        {w.n.x, w.n.y, w.n.z}, {f.x, f.y, f.z}, {c.v.x, c.v.y, c.v.z},
+        lift, b.yaw, b.th, b.th0, b.thV, b.ln, b.turn, b.airT, t.drop, b.ex[BX_POSE],
+        trickOpen(), c.driver >= 0, bmx, b.popped, b.hold == BZ_XUP};
+    const auto result = bloodCall<grid_bike_touchdown>(&contact);
+    b.vy = c.v.y;
+    if (result.failure) {
+      static const char *reasons[] = {"", "Over the bars!", "Looped it!", "Low side!", "Sideways!",
+                                      "Backwards!", "Hands on the bars!", "Didn't catch it!", "Too high!"};
+      thrown(result.severity, reasons[result.failure], {0, 1.2f, 0}, Rt() * result.right_spin + f * result.forward_spin);
       return;
     }
-    c.p.y += std::min(lift, .25f) * .5f;
+    c.p.y += result.lift;
     b.mode = BM_ROLL;
     b.landT = 0;
-    int flip = (int)roundf(fabsf(b.th - b.th0) / TAU);
-    bool back = b.th > b.th0;
-    b.th = wrapPi(b.th);
-    b.s = dot(c.v, f);
-    b.vl = dot(c.v, Rt());
-    b.vy = c.v.y;
+    b.th = result.pitch;
+    b.s = result.speed;
+    b.vl = result.side;
     b.comp[0] = b.comp[1] = 0;
     b.off = 0;
-    b.thV *= .3f;
+    b.thV = result.pitch_rate;
     b.lnV = 0;
     b.man = 0;
-    if (fakie && sp > 1) {
-      b.rev = b.turn >= 0 ? fmodf(TAU - d, TAU) : -fmodf(TAU + d, TAU);
-    }
-    bool clean = fabsf(e) < .5f && ds < .5f && imp < t.drop * .7f;
-    landed(clean, imp, (int)roundf(fabsf(b.turn) / PI), flip, back, false);
+    if (result.realign) b.rev = result.remaining_turn;
+    landed(result.clean, result.impact, result.halves, result.flips, result.back, false);
     if (me && c.in.lean > .5f) b.manKey = false;
   }
   void landed(bool clean, float imp, int halves, int flip, bool back, bool vert) {
-    bikeSfx(c, SX_LAND, .25f + .5f * sat(imp / 9), bmx ? 1.f : .8f);
-    if (imp > 3) fx.burst(c.p, c.v * .15f, (int)std::min(14.f, imp), .8f, {.7f, .66f, .6f}, .14f, .07f, 1, -.1f, .7f);
-    if (imp > 6) bikeSfx(c, SX_THUD, .3f);
-    if (b.airT > .9f) gEvents.push(EV_AIR, c.p, b.airT, c.id, c.driver);
+    const gridlock_BikeLandingScore score{b.airT, imp, halves, flip, b.barN != 0, b.whipN != 0, b.popped, vert, me, bmx};
+    const auto feedback = bloodCall<grid_bike_landed>(&score);
+    bikeSfx(c, SX_LAND, feedback.volume, feedback.pitch);
+    if (feedback.dust) fx.burst(c.p, c.v * .15f, feedback.dust, .8f, {.7f, .66f, .6f}, .14f, .07f, 1, -.1f, .7f);
+    if (feedback.thud) bikeSfx(c, SX_THUD, .3f);
+    if (feedback.air_event) gEvents.push(EV_AIR, c.p, b.airT, c.id, c.driver);
     b.ex[BX_BARS] = b.ex[BX_WHIP] = b.barGo = b.whipGo = 0;
     b.hold = 0;
     if (!me) return;
-    int deg = halves * 180;
-    const char *fl = flip ? back ? "Backflip" : "Frontflip" : "";
-    bool real = b.popped || b.airT > .45f;
-    if (flip && vert)
-      bikeTrick(std::string(flip > 1 ? "Double " : "") + (back ? "Flair" : "Front Flair"), 1100 * flip);
-    else if (flip && halves >= 2)
-      bikeTrick(fmt("%sCork %d", flip > 1 ? "Double " : "", deg), 900 * flip + 250 * halves);
-    else if (flip)
-      bikeTrick(std::string(flip > 2 ? "Triple " : flip > 1 ? "Double " : "") + fl, (bmx ? 700 : 900) * flip * flip);
-    else if (b.barN && halves >= 2)
-      bikeTrick("Truckdriver", 500);
-    else if (b.whipN && halves >= 2)
-      bikeTrick(fmt("%d Whip", deg), 250 * halves);
-    else if (halves >= (vert ? 2 : 1) && real)
-      bikeTrick(fmt("%d", deg), vert ? 180 * (halves - 1) : 100 * halves * (bmx ? 1.f : 2.5f));
-    else if (vert && b.airT > .7f)
-      bikeTrick("Air", 120);
-    if (b.airT > 1.15f && !vert) bikeTrick(fmt("%.1f s Air", b.airT), b.airT * 160);
-    if (vert || real || b.airT > .5f)
+    const int deg = halves * 180;
+    const char *twice = flip > 1 ? "Double " : "";
+    switch (feedback.trick) {
+      case 1: bikeTrick(std::string(twice) + (back ? "Flair" : "Front Flair"), feedback.points); break;
+      case 2: bikeTrick(fmt("%sCork %d", twice, deg), feedback.points); break;
+      case 3: bikeTrick(std::string(flip > 2 ? "Triple " : twice) + (back ? "Backflip" : "Frontflip"), feedback.points); break;
+      case 4: bikeTrick("Truckdriver", feedback.points); break;
+      case 5: bikeTrick(fmt("%d Whip", deg), feedback.points); break;
+      case 6: bikeTrick(fmt("%d", deg), feedback.points); break;
+      case 7: bikeTrick("Air", feedback.points); break;
+    }
+    if (feedback.air_bonus) bikeTrick(fmt("%.1f s Air", b.airT), feedback.air_bonus);
+    if (feedback.bank)
       bikeLand(clean);
     else
       bikeDown();
   }
 
   // ---- pegs on metal and stone ----
-  bool findRail(vec3 at, float rad, float lo, float hi, RailAt &o) const {  // the nearest edge under the pegs
-    float best = 1e9f;
-    vec3 f = norm(flat(c.v));
+  // Keep the world's traversal order. Reuse storage across short prediction steps.
+  gridlock_BikeRailChoice railQuery(vec3 at, bool seek, float radius, float low, float high) const {
+    static thread_local std::vector<gridlock_BikeRailEdge> edges;
+    edges.clear();
     for (int i : W.railList(at, 2.f)) {
-      const Rail &q = W.rails[i];
-      if (i == b.lastRail && b.noGrind > 0) continue;
-      for (size_t j = 1; j < q.p.size(); j++) {
-        vec3 a = q.p[j - 1], e = q.p[j] - a;
-        float Le = len(e);
-        if (Le < .05f) continue;
-        vec3 d = e / Le;
-        float x = clampf(dot(at - a, d), 0, Le);
-        vec3 p = a + d * x;
-        float dy = at.y + s.wheelR - p.y, dx = len(flat(at - p));
-        if (dy < lo || dy > hi || dx > rad || len(flat(d)) < .5f) continue;
-        if (fabsf(dot(norm(flat(d)), f)) < .35f) continue;
-        if (dx + fabsf(dy) < best) {
-          best = dx + fabsf(dy);
-          o = {i, q.d[j - 1] + x, p, d};
-        }
+      const Rail &rail = W.rails[i];
+      for (size_t j = 1; j < rail.p.size() && j - 1 < rail.d.size(); ++j) {
+        const vec3 a = rail.p[j - 1], end = rail.p[j];
+        edges.push_back({i, rail.d[j - 1], {a.x, a.y, a.z}, {end.x, end.y, end.z}});
       }
     }
-    return best < 1e8f;
+    if (edges.empty()) return {};
+    const gridlock_BikeRailQuery request{{at.x, at.y, at.z}, {c.v.x, c.v.y, c.v.z}, s.wheelR,
+                                         b.lastRail, b.noGrind, radius, low, high, seek, dt};
+    return bloodCall<grid_bike_rail_query>(&request, edges.data(), edges.size());
+  }
+  static RailAt railAt(const gridlock_BikeRailChoice &pick) {
+    return {pick.rail, pick.distance, {pick.point.x, pick.point.y, pick.point.z},
+            {pick.direction.x, pick.direction.y, pick.direction.z}};
+  }
+  bool findRail(vec3 at, float rad, float lo, float hi, RailAt &o) const {
+    const auto pick = railQuery(at, false, rad, lo, hi);
+    if (!pick.matched) return false;
+    o = railAt(pick);
+    return true;
   }
   bool seekRail() {
-    RailAt q;
-    if (findRail(c.p, .46f, -.26f, .10f, q) && c.v.y < .6f) {
-      grindOn(q);
+    const auto pick = railQuery(c.p, true, 0, 0, 0);
+    if (pick.matched) {
+      grindOn(railAt(pick));
       return true;
     }
-    if (c.v.y < 1 && findRail(c.p, .95f, -.05f, 1.1f, q)) {
-      vec3 off = flat(q.p - c.p);
-      off = projPlane(off, norm(flat(q.d)));
-      c.v += off * (9.f * dt);
-      c.v.y -= 11 * dt;
-    }
-    return false;  // a little help lining up
+    if (pick.assisted) c.v = {pick.velocity.x, pick.velocity.y, pick.velocity.z};
+    return false;
   }
   void grindOn(const RailAt &q) {
-    float along = dot(c.v, q.d);
-    vec3 dd = q.d * sgn(along), rr{-dd.z, 0, dd.x};
-    float a = wrapPi(b.yaw - atan2f(dd.z, dd.x));
-    if (fabsf(a) > PI / 2) a = wrapPi(a + PI);
-    const Rail &rl = W.rails[q.i];
-    float off = dot(c.p - q.p, rr);
-    b.gSide = rl.side ? (rl.side * sgn(along) > 0 ? -1.f : 1.f) : off >= 0 ? 1.f : -1.f;  // which side the bike hangs on
+    const gridlock_BikeGrindEntry input{{c.p.x, c.p.y, c.p.z}, {c.v.x, c.v.y, c.v.z},
+                                        {q.p.x, q.p.y, q.p.z}, {q.d.x, q.d.y, q.d.z}, W.rails[q.i].side,
+                                        b.yaw, c.in.steer, down(K_UP), down(K_DOWN), b.wOld, b.turn, b.airT};
+    const auto start = bloodCall<grid_bike_grind_on>(&input);
+    b.gSide = start.side;
     b.mode = BM_GRIND;
     b.rail = q.i;
     b.gs = q.s;
-    b.gv = std::max(2.8f, fabsf(along));
-    b.gT = 0;
-    b.bal = 0;
-    b.balV = 0;
+    b.gv = start.speed;
+    b.gT = b.bal = b.balV = 0;
     b.snap = c.p;
     ease();
-    int st = (int)c.in.steer;
-    bool fw = down(K_UP) && !b.wOld, bk = down(K_DOWN);
-    b.gType = fabsf(a) > .8f ? 5 : bk ? 1 : fw ? 2 : st && st * b.gSide < 0 ? 3 : st ? 4 : 0;
-    static const char *N[] = {"Double Peg", "Icepick", "Toothpick", "Feeble", "Smith", "Sprocket Slide"};
-    static const float P[] = {120, 220, 260, 200, 220, 240};
+    b.gType = start.style;
     if (me) {
+      static const char *names[] = {"Double Peg", "Icepick", "Toothpick", "Feeble", "Smith", "Sprocket Slide"};
       bikeCue(2);
-      landedTurns();
+      if (start.half_turns) bikeTrick(fmt("%d In", start.half_turns * 180), 90 * start.half_turns);
+      b.turn = 0;
       const bool again = bikeAgain(q.i);
-      bikeTrick(N[b.gType], P[b.gType] * (again ? .5f : 1), !again);
+      bikeTrick(names[b.gType], start.points * (again ? .5f : 1), !again);
     }
     bikeSfx(c, SX_CLANK, .6f, .9f);
     fx.sparks(q.p, c.v, 8);
     b.ex[BX_BARS] = b.ex[BX_WHIP] = b.barGo = b.whipGo = 0;
     b.hold = 0;
   }
-  void landedTurns() {
-    int h = (int)roundf(fabsf(b.turn) / PI);
-    if (h >= 1 && b.airT > .2f) bikeTrick(fmt("%d In", h * 180), 90 * h);
-    b.turn = 0;
-  }
   void grind() {
     const Rail &q = W.rails[b.rail];
-    vec3 d, p;
-    if (q.p.size() > 1) p = q.at(b.gs, &d);
-    if (q.p.size() < 2 || len(p - c.p) > 4) {
-      offRail(0, {0, 0, 0}, false);
+    const bool available = q.p.size() > 1;
+    vec3 d{}, p{};
+    if (available) p = q.at(b.gs, &d);
+    gridlock_BikeGrindState state{b.gs, b.gv, b.gT, b.railYaw, b.bal, b.balV, b.scrape, b.crouch,
+                                  b.yaw, b.th, b.ln, {c.v.x, c.v.y, c.v.z}};
+    const gridlock_BikeGrindTrack track{{p.x, p.y, p.z}, {d.x, d.y, d.z}, {c.p.x, c.p.y, c.p.z},
+                                         {b.snap.x, b.snap.y, b.snap.z}, q.total, b.gSide, c.in.steer,
+                                         s.axF, s.axR, s.wheelR, float(c.gen), b.rail, b.gType,
+                                         available, q.closed, me, c.in.jump, q.surf == SF_METAL && bikeNear(c)};
+    const auto motion = bloodCall<grid_bike_grind_step>(&state, &track, dt);
+    if (!motion.moving) {
+      offRail(state, motion);
       return;
-    }  // its street was unloaded, or something knocked the thing over
-    float dir = 1;
-    if (dot(d, yawDir(b.railYaw)) < 0 && b.gT > 0) dir = -1;
-    if (b.gT <= 0) dir = sgn(dot(c.v, d));
-    d = d * dir;
-    b.railYaw = atan2f(d.z, d.x);
-    b.gT += dt;
-    b.gv += (-BG * d.y * .8f - .55f) * dt;
-    b.gs += dir * b.gv * dt;
-    vec3 rr = norm(cross(flat(d), vec3{0, 1, 0}));
-    float hard = .8f + b.gT * .30f, drift = sinf(b.gT * 2.7f + c.gen + b.rail) * .5f + sinf(b.gT * 4.3f) * .3f;
-    b.balV = damp(b.balV, (b.bal * 1.6f + drift * .5f) * hard, 6, dt);
-    b.bal += (b.balV + (b.gT > .15f ? c.in.steer * 2.3f : 0)) * dt;
-    if (me) bikeHold(140, dt);
-    b.scrape += dt;
-    bool metal = q.surf == SF_METAL;
-    if (metal && bikeNear(c))
-      for (int n = fx.rate(9, 46, dt); n > 0; n--) fx.sparks(p + rr * (b.gSide * .04f), d * (-b.gv * .3f), 1);
-    static const float Y[] = {0, .06f, -.05f, -.22f, .20f, 1.35f}, T[] = {0, .52f, -.46f, .10f, -.10f, 0}, H[] = {-.225f, -.225f, -.225f, -.18f, -.18f, .02f};
-    int g_ = b.gType;
-    float out = b.gType == 5 ? 0 : .115f;
-    b.yaw = atan2f(d.z, d.x) + Y[g_] * b.gSide;
-    b.th = damp(b.th, asinf(clampf(d.y, -1, 1)) + T[g_], 12, dt);
-    b.ln = b.bal * .38f + (g_ == 5 ? 0 : -b.gSide * .06f);
-    b.bank = 0;
-    b.lnV = b.thV = b.yawV = 0;
+    }
+    b.gs = state.distance;
+    b.gv = state.speed;
+    b.gT = state.time;
+    b.railYaw = state.rail_yaw;
+    b.bal = state.balance;
+    b.balV = state.balance_rate;
+    b.scrape = state.scrape;
+    b.crouch = state.crouch;
+    if (motion.hold_rate) bikeHold(motion.hold_rate, dt);
+    auto vec = [](gridlock_DynamicsVec v) { return vec3{v.x, v.y, v.z}; };
+    if (motion.sparks)
+      for (int n = fx.rate(9, 46, dt); n > 0; n--)
+        fx.sparks(p + vec(motion.right) * (b.gSide * .04f), vec(motion.direction) * (-b.gv * .3f), 1);
+    b.yaw = state.yaw;
+    b.th = state.pitch;
+    b.ln = state.lean;
+    b.bank = b.lnV = b.thV = b.yawV = 0;
     b.s = b.gv;
     b.vl = 0;
-    float px = g_ == 1 || g_ == 3 ? s.axR : g_ == 2 || g_ == 4 ? s.axF : 0;
-    vec3 want = p + rr * (b.gSide * out);
     pose();
-    vec3 peg = qrot(rot(b.ln), {px, s.wheelR + H[g_] + .225f, 0});
-    want = want - peg + vec3{0, .02f, 0};
-    if (g_ != 0 && g_ != 5) want += d * (px * cosf(b.th));
-    float e = sat(b.gT / .10f);
-    c.p = lerp(b.snap + d * (b.gv * b.gT), want, e);
-    c.v = d * b.gv;
+    const vec3 peg = qrot(rot(b.ln), vec(motion.peg));
+    const vec3 want = vec(motion.target) - peg + vec3{0, .02f, 0} + vec(motion.correction);
+    c.p = lerp(vec(motion.approach), want, motion.blend);
+    c.v = vec(state.velocity);
     c.contact[0] = c.contact[2] = false;
-    if (c.in.jump)
-      b.crouch = std::min(1.f, b.crouch + dt / .30f);
-    else if (b.crouch > 0) {
-      float ch = b.crouch;
-      b.crouch = 0;
-      offRail(2.6f + 2.4f * ch, rr * (c.in.steer * 1.6f + b.gSide * .5f), true);
+    if (motion.exit) {
+      offRail(state, motion);
+      if (motion.fall) fall(motion.fall, "Lost the grind!");
       return;
     }
-    if (fabsf(b.bal) > 1) {
-      offRail(1.0f, rr * (sgn(b.bal) * 1.6f), false);
-      if (b.gv > 7) {
-        fall(b.gv * .6f, "Lost the grind!");
-      }
-      return;
-    }
-    if ((!q.closed && (b.gs <= 0 || b.gs >= q.total)) || b.gv < .9f) {
-      offRail(1.3f, rr * (b.gSide * .4f), false);
-      return;
-    }
-    vec3 v0 = c.v, n;
+    vec3 normal;
     bool jam;
-    float hit = walls(n, jam);
-    if (hit > 3 && dot(n, d) < -.5f) {
-      if (hit > t.wall) {
-        thrown(hit, "Slammed!", {0, 2, 0}, rr * -4.f);
-        return;
-      }
-      c.v = v0 * .2f;
-      offRail(1, rr * b.gSide, false);
-    }
+    const float hit = walls(normal, jam);
+    if (hit > 0) offRail(state, motion, hit, normal);
   }
-  void offRail(float up, vec3 side, bool pop) {
+  void offRail(const gridlock_BikeGrindState &state, const gridlock_BikeGrindMotion &motion, float hit = 0, vec3 normal = {}) {
+    const gridlock_DynamicsVec n{normal.x, normal.y, normal.z};
+    const auto result = bloodCall<grid_bike_grind_exit>(&state, &motion, &n, hit, t.wall, b.gSide);
+    if (result.slam) {
+      const auto &r = motion.right;
+      thrown(hit, "Slammed!", {0, 2, 0}, vec3{r.x, r.y, r.z} * -4.f);
+      return;
+    }
+    if (!result.leave) return;
     if (me) bikeCue(5);
     b.lastRail = b.rail;
-    b.noGrind = pop ? .25f : .5f;
+    b.noGrind = result.cooldown;
     b.rail = -1;
-    c.v = c.v + side + vec3{0, up, 0};
-    b.th = clampf(b.th, -.4f, .5f);
-    b.s = dot(c.v, F());
-    toAir(pop);
+    c.v = {result.velocity.x, result.velocity.y, result.velocity.z};
+    b.th = result.pitch;
+    b.s = result.speed;
+    toAir(motion.pop);
     ease();
-    if (pop) bikeSfx(c, SX_POP, .5f, .85f);
+    if (motion.pop) bikeSfx(c, SX_POP, .5f, .85f);
   }
 
   // ---- riding along a wall ----
@@ -3589,26 +3130,15 @@ struct BikeSim {  // one tick of one bike
     }
     const vec3 I{.10f, .42f, .40f};
     const float R = s.wheelR;
-    const vec3 P[] = {{s.axF, 0, 0},
-                      {s.axF + R, R, 0},
-                      {s.axF, 2 * R, 0},
-                      {s.axR, 0, 0},
-                      {s.axR - R, R, 0},
-                      {s.axR, 2 * R, 0},
-                      {g.grip.x, g.grip.y, g.grip.z + .05f},
-                      {g.grip.x, g.grip.y, -g.grip.z - .05f},
-                      {-.15f, bmx ? .28f : g.foot.y, bmx ? .20f : s.half.z * .75f},
-                      {-.15f, bmx ? .28f : g.foot.y, bmx ? -.20f : -s.half.z * .75f},
-                      {s.seat.x - .2f, s.seat.y, 0},
-                      {.1f, s.seat.y + .05f, 0},
-                      {0, .12f, 0}};
-    c.v.y -= BG * dt;
-    c.v *= expf(-.05f * dt);
-    c.w *= expf(-.35f * dt);
-    float cy = s.cgY * .9f;
+    const gridlock_TumbleInput input{
+        {c.v.x, c.v.y, c.v.z}, {c.w.x, c.w.y, c.w.z}, {g.grip.x, g.grip.y, g.grip.z},
+        dt, BG, R, s.axF, s.axR, g.foot.y, s.half.z, s.seat.x, s.seat.y, s.cgY, bmx};
+    gridlock_DynamicsVec contacts[13]{};
+    const auto init = bloodCall<grid_bike_tumble_init>(&input, contacts, std::size(contacts));
+    c.v = {init.v.x, init.v.y, init.v.z};
+    c.w = {init.w.x, init.w.y, init.w.z};
+    const float cy = init.cy;
     vec3 cg = c.at({0, cy, 0}) + c.v * dt;
-    float wl = len(c.w);
-    if (wl > 14) c.w *= 14 / wl;
     c.q = qnorm(qmul(qaxis(norm(c.w + vec3{0, 1e-6f, 0}), len(c.w) * dt), c.q));
     int touch = 0;
     float worst = 0;
@@ -3617,7 +3147,8 @@ struct BikeSim {  // one tick of one bike
       return qrot(c.q, vec3{l.x / I.x, l.y / I.y, l.z / I.z});
     };
     for (int it = 0; it < 2; it++)
-      for (const vec3 &q : P) {
+      for (const auto &local : contacts) {
+        const vec3 q{local.x, local.y, local.z};
         vec3 r = qrot(c.q, q - vec3{0, cy, 0}), p = cg + r;
         Ground gr = W.ground(p.x, p.z, std::max(p.y, cg.y) + .25f);
         float pen = gr.y - p.y;
@@ -3660,26 +3191,23 @@ struct BikeSim {  // one tick of one bike
       c.v.y = std::max(c.v.y, 0.f);
     }  // never left inside something
     c.p = cg - qrot(c.q, {0, cy, 0});
-    b.scrape += dt;
-    float sp = len(c.v);
-    if (worst > 2.2f && b.scrape > .12f) {
-      b.scrape = 0;
-      bikeSfx(c, worst > 5 ? SX_CRASH : SX_CLANK, sat(worst / 10) * .6f + .1f, bmx ? 1.4f : 1);
-    }
-    if (touch && sp > 3 && !bmx && bikeNear(c))
-      for (int i = fx.rate(10, sp * 5, dt); i > 0; i--) fx.sparks(cg - vec3{0, .3f, 0}, c.v, 1);
-    b.still = sp < .5f ? b.still + dt : 0;
-    if (touch && sp < 1.5f && b.still < 3 && c.dir({0, 1, 0}).y < -.45f) {
-      c.w += c.dir({1, 0, 0}) * ((c.dir({0, 0, 1}).y < 0 ? -1.f : 1.f) * (bmx ? 60 : 26) * dt);
-      b.sleep = 0;
+    const gridlock_SettleFrame frame{dt, len(c.v), len(c.w), c.dir({0, 1, 0}).y, c.dir({0, 0, 1}).y,
+                                       worst, touch != 0, stuck, bmx};
+    const auto settle = bloodCall<grid_bike_settle>(&frame, b.scrape, b.still, b.sleep);
+    b.scrape = settle.scrape;
+    if (settle.sound) bikeSfx(c, settle.sound == 2 ? SX_CRASH : SX_CLANK, settle.volume, settle.pitch);
+    if (settle.sparks > 0 && bikeNear(c))
+      for (int i = fx.rate(10, settle.sparks, dt); i > 0; i--) fx.sparks(cg - vec3{0, .3f, 0}, c.v, 1);
+    b.still = settle.still;
+    b.sleep = settle.sleep;
+    if (settle.tip) {
+      c.w += c.dir({1, 0, 0}) * settle.kick;
       return;
-    }  // bars and saddle are no place to come to rest, unless it is wedged there
-    if (b.still > 3 || (touch && !stuck && sp < .5f && len(c.w) < .8f)) {
-      b.sleep += dt;
+    }
+    if (settle.damp) {
       c.v *= .92f;
       c.w *= .90f;
-    } else
-      b.sleep = 0;
+    }
     if (c.p.y < W.ground(c.p.x, c.p.z, cg.y + .3f).y - 1.2f) {
       c.p.y = W.ground(c.p.x, c.p.z, 200).y + .3f;
       c.v = c.w = {0, 0, 0};
@@ -3688,152 +3216,114 @@ struct BikeSim {  // one tick of one bike
 
   // ---- everything the drawing needs that is not physics ----
   void dress() {
-    float asp = fabsf(b.s), still = c.driver >= 0 && asp < .9f && b.mode == BM_ROLL ? 1.f : 0;
-    bool air_ = b.mode == BM_AIR;
-    auto &e = b.ex;
-    e[BX_KICK] = damp(e[BX_KICK], b.mode == BM_TUMBLE ? 0 : c.driver < 0 ? 1.f : still * -1.f, 9, dt);
-    e[BX_CROUCH] = damp(e[BX_CROUCH], air_ ? .12f + .5f * sat(1 - b.tl * 3) : std::max(b.crouch, sat((b.comp[1] / g.susR - .45f) * 1.3f) * .6f), 14, dt);
-    e[BX_BACK] = damp(e[BX_BACK], b.man > 0 ? 1.f : b.man < 0 ? -.8f : c.in.brk > .5f && asp > 3 ? .25f : 0, 8, dt);
-    bool pedal = bmx && b.mode == BM_ROLL && c.in.thr > 0 && c.driver >= 0 && !b.man && b.crouch <= 0;
-    e[BX_RISE] = damp(e[BX_RISE],
-                      bmx                                      ? (pedal && asp > 8.5f           ? .85f
-                                                                  : b.mode != BM_ROLL || !pedal ? (asp > 1.2f || b.mode != BM_ROLL ? 1.f : 0)
-                                                                  : asp < 4                     ? 1.f
-                                                                                                : .45f)
-                      : air_                                   ? .8f
-                      : b.mode == BM_ROLL && fabsf(b.vy) > .7f ? .5f
-                                                               : 0,
-                      7, dt);
-    e[BX_TUCK] = damp(e[BX_TUCK], bmx || b.man ? 0 : sat((asp - 16) / 18) * (c.in.brk > 0 ? 0 : 1.f), 3, dt);
-    if (bmx) {
-      float level = PI * roundf(b.crank / PI);
-      if (pedal)
-        b.crank += std::max(3.5f, asp / s.wheelR / 2.5f) * dt;
-      else
-        b.crank = damp(b.crank, level, 9, dt);
-      e[BX_CRANK] = b.crank;
-    }
-    if (b.pose == BZ_TABLE)
-      e[BX_TABLE] = smooth(0, 1, e[BX_POSE]) * (b.yawV < -.5f || c.in.steer < 0 ? -1.f : 1.f);
-    else
-      e[BX_TABLE] = damp(e[BX_TABLE], 0, 12, dt);
-    if (b.pose == BZ_XUP) e[BX_BARS] = smooth(0, 1, e[BX_POSE]) * 2.5f;
-    if (!air_) {
-      e[BX_POSE] = std::max(0.f, e[BX_POSE] - dt / .15f);
-      if (b.pose == BZ_XUP && e[BX_POSE] <= 0) e[BX_BARS] = 0;
-    }
-    if (e[BX_POSE] <= 0) b.pose = b.barGo - e[BX_BARS] > .1f ? BZ_BARSPIN : b.whipGo - e[BX_WHIP] > .1f ? BZ_WHIP : 0;
-    float vis = c.driver < 0 ? .28f
-                : asp > .8f  ? atanf(b.yawV * L() / std::max(asp, 1.2f) * sgn(b.s)) - b.lnV * .05f * sat(asp / 6) - b.slip * .5f
-                             : c.in.steer * .45f;
-    if (air_ || b.mode == BM_GRIND) vis = c.in.steer * .15f;
-    c.steer = damp(c.steer, clampf(vis, -t.steer, t.steer), 14, dt);
+    static_assert(BX_BARS == 0 && BX_WHIP == 1 && BX_CRANK == 2 && BX_TABLE == 3 && BX_POSE == 4 &&
+                  BX_CROUCH == 5 && BX_RISE == 6 && BX_BACK == 7 && BX_TUCK == 8 && BX_KICK == 9 && BX_N == 10);
+    static_assert(BM_ROLL == 0 && BM_GRIND == 3 && BM_TUMBLE == 5);
+    static_assert(BZ_NONE == 0 && BZ_XUP == 5 && BZ_TABLE == 10 && BZ_BARSPIN == 11 && BZ_WHIP == 12);
+    // Gear and spin sample final motion, including collisions and tricks.
+    static_assert(VL_BRAKE == 2 && VL_HEAD == 1 && VL_HORN == 64);
+    gridlock_BikeDisplay display{};
+    display.kind = k;
+    display.speed = b.s;
+    display.vmax = s.vmax;
+    display.radius = s.wheelR;
+    display.slip = b.slip;
+    display.throttle = c.in.thr;
+    display.brake = c.in.brk;
+    display.hand = c.in.hand;
+    display.horn = c.in.horn;
+    display.lamps = gEnv.lamps();
+    display.rider = c.driver >= 0;
+    display.player = me;
+    display.engine = c.engine;
+    display.airborne = b.mode == BM_AIR;
+    display.burnout = b.burn > 0;
+    display.locked = b.slid;
+    const gridlock_BikeDressInput motion{
+        b.mode, b.man, b.yaw, b.yawV, b.lnV, b.vy, b.tl, b.crouch, b.comp[1] / g.susR,
+        L(), t.steer, c.in.steer, b.barGo, b.whipGo, c.v.x, c.v.z, b.vert, b.rev != 0};
+    gridlock_BikeDressState visual{b.pose, b.crank, c.steer, b.cam};
+    bloodCall<grid_bike_dress>(b.ex, BX_N, &visual, &motion, &display, dt);
+    b.pose = visual.pose;
+    b.crank = visual.crank;
+    b.cam = visual.camera;
+    c.steer = visual.steering;
     c.lean = b.ln + b.bank;
-    b.cam = lerpAng(b.cam,
-                    len(flat(c.v)) > 2 && b.mode != BM_TUMBLE ? atan2f(c.v.z, c.v.x) + (b.mode == BM_ROLL && b.s < 0 && !b.rev ? PI : 0)
-                    : b.mode == BM_ROLL                       ? b.yaw
-                                                              : b.cam,
-                    1 - expf(-(b.vert ? 1.f : 7.f) * dt));
-    bool burn = b.burn > 0;
-    c.spin[0] += b.s / s.wheelR * dt;
-    c.spin[2] += (burn ? 45.f : b.slid ? 0 : b.s / s.wheelR + (air_ && !bmx ? c.in.thr * 20 : 0)) * dt;
-    c.spin[1] = c.spin[0];
-    c.spin[3] = c.spin[2];
+    gridlock_BikeGauges gauges{};
+    gauges.front = c.spin[0];
+    gauges.rear = c.spin[2];
+    gauges.gear = c.gear;
+    gauges.rpm = c.rpm;
+    bloodCall<grid_bike_gauges>(&gauges, &display, dt);
+    c.spin[0] = c.spin[1] = gauges.front;
+    c.spin[2] = c.spin[3] = gauges.rear;
     c.susp[0] = c.susp[1] = sat(b.comp[0] / g.susF);
     c.susp[2] = c.susp[3] = sat(b.comp[1] / g.susR);
-    c.slip[2] = burn ? 1 : fabsf(b.slip);
-    c.thr = std::max(0.f, c.in.thr);
-    if (!bmx) {
-      static const float GR[] = {.24f, .40f, .56f, .72f, .87f, 1.02f};
-      int n = k == 2 ? 1 : k == 1 ? 5 : 6;
-      float f = k == 2 ? sat(asp / s.vmax) : asp / s.vmax;
-      int gear = 0;
-      while (gear + 1 < n && f > GR[gear + 6 - n] * .92f) gear++;
-      if (gear + 1 != c.gear) {
-        if (gear + 1 > c.gear && me) bikeSfx(c, SX_SHIFT, .16f, 1.2f);
-        c.gear = gear + 1;
-      }
-      float hi = k == 0   ? 11500.f
-                 : k == 1 ? 5600.f
-                          : 8200.f,
-            lo = k == 1 ? 850.f : 1300.f,
-            want = burn   ? hi * .85f
-                   : air_ ? lo + (hi - lo) * (.35f + .6f * c.thr)
-                          : lo + (hi - lo) * std::min(1.f, k == 2 ? .35f * c.thr + f * .6f : f / GR[gear + 6 - n]);
-      c.rpm = damp(c.rpm, c.engine ? want : 0, 9, dt);
-    }
-    c.lights = (c.in.brk > .1f || (c.in.hand && !bmx) ? VL_BRAKE : 0) | ((gEnv.lamps() || (c.engine && !bmx)) && c.driver >= 0 && !bmx ? VL_HEAD : 0) |
-               (c.in.horn ? VL_HORN : 0);
+    c.slip[2] = gauges.slip;
+    c.thr = gauges.pedal;
+    if (gauges.shift_sound) bikeSfx(c, SX_SHIFT, .16f, 1.2f);
+    c.gear = gauges.gear;
+    c.rpm = gauges.rpm;
+    c.lights = gauges.lights;
   }
 
   void run() {
-    if (b.gen != c.gen) {
+    static_assert(BM_ROLL == 0 && BM_TUMBLE == 5);
+    const bool fresh = b.gen != c.gen;
+    if (fresh) {
       b = Bike();
       b.gen = c.gen;
-      b.yaw = b.cam = c.yaw();
-      b.s = dot(c.v, F());
       b.lastV = c.v;
       b.lastP = c.p;
       b.lastQ = c.q;
+    }
+    const gridlock_BikeTick tick{
+        __builtin_bit_cast(gridlock_DynamicsVec, c.p - b.lastP), __builtin_bit_cast(gridlock_DynamicsVec, c.v),
+        __builtin_bit_cast(gridlock_DynamicsVec, c.v - b.lastV), __builtin_bit_cast(gridlock_DynamicsVec, c.w),
+        __builtin_bit_cast(gridlock_DynamicsVec, c.w - b.lastW), __builtin_bit_cast(gridlock_TrafficQuaternion, c.q),
+        __builtin_bit_cast(gridlock_TrafficQuaternion, b.lastQ), b.off, fresh, c.driver >= 0, s.cls == VC_BICYCLE, hit(K_KICK), hit(K_HEEL)};
+    gridlock_BikeRideState state{b.mode, b.yaw, b.s, b.vl, b.vy, b.sleep, b.rest, b.restill, b.barAsk, b.whipAsk};
+    const auto action = bloodCall<grid_bike_state>(&state, &tick, dt);
+    b.yaw = state.yaw;
+    b.s = state.speed;
+    b.vl = state.lateral;
+    b.vy = state.climb;
+    if (fresh) {
+      b.cam = b.yaw;
       b.comp[0] = BIKE_SAG * g.susF;
       b.comp[1] = BIKE_SAG * g.susR;
       b.crank = PI;
     }
-    if (len(c.p - b.lastP) > 2 || fabsf(c.q.x * b.lastQ.x + c.q.y * b.lastQ.y + c.q.z * b.lastQ.z + c.q.w * b.lastQ.w) < .9995f) {
-      b.yaw = c.yaw();
-      if (b.mode != BM_TUMBLE) {
-        b.mode = BM_ROLL;
-        b.th = 0;
-        b.ln = 0;
-        b.thV = b.lnV = 0;
-        b.man = 0;
-        b.vert = false;
-        b.rail = -1;
-        b.off = 0;
-      }
-    }  // somebody moved it
-    vec3 dv = c.v - b.lastV;
-    if (len(dv) > .01f || len(c.w - b.lastW) > 2) {
-      if (b.mode == BM_TUMBLE)
-        b.sleep = 0;
-      else {
-        b.s += dot(dv, F());
-        b.vl += dot(dv, Rt());
-        b.vy += dv.y;
-        if (bikeThrows(c, dv) || len(c.w - b.lastW) > 4) thrown(len(dv), "Knocked off!", {0, 1, 0}, len(c.w) > .5f ? c.w : F() * (sgn(dot(dv, Rt())) * 4));
-      }
-    }  // somebody hit it
-    if (b.mode == BM_TUMBLE && c.driver >= 0) {
+    if (action.relocated) {
+      b.mode = BM_ROLL;
+      b.th = b.ln = b.thV = b.lnV = 0;
+      b.man = 0;
+      b.vert = false;
+      b.rail = -1;
+      b.off = 0;
+    }
+    if (action.knock) thrown(action.impact, "Knocked off!", {0, 1, 0}, __builtin_bit_cast(vec3, action.spin));
+    b.mode = state.mode;
+    b.sleep = state.sleep;
+    if (action.remount) {
       b.fling = {0, 0, 0};
       b.over = -1;
-      if (b.sleep > .1f || len(c.v) < 2) {
-        b.yaw = c.yaw();
-        b.mode = BM_ROLL;
-        b.th = b.ln = b.thV = b.lnV = b.bank = b.s = b.vl = b.vy = 0;
-        const float lie = W.ground(c.p.x, c.p.z, c.p.y + 1).y;
-        c.p.y = clampf(c.p.y, lie, lie + .18f);
-        c.v = c.w = {0, 0, 0};
-        b.comp[0] = BIKE_SAG * g.susF;
-        b.comp[1] = BIKE_SAG * g.susR;
-        ease();
-      }
-    }  // picked up again
-    if (c.driver < 0 && b.mode != BM_TUMBLE) {
-      b.rest += dt;
-      if (b.rest > .30f && (len(c.v) > 2.2f || b.mode != BM_ROLL)) {
-        c.w = F() * 1.5f;
-        b.mode = BM_TUMBLE;
-        b.sleep = 0;
-      }
-    } else
-      b.rest = 0;
-    bool asleep = c.driver < 0 && b.mode == BM_ROLL && fabsf(b.s) < .05f && fabsf(b.vy) < .05f && b.off <= 0 && b.restill > .6f;
-    if (c.driver < 0 && b.mode == BM_ROLL && fabsf(b.s) < .05f)
-      b.restill += dt;
-    else
-      b.restill = 0;
-    b.barAsk = hit(K_KICK) ? .22f : b.barAsk - dt;
-    b.whipAsk = hit(K_HEEL) ? .22f : b.whipAsk - dt;  // a tap just before take-off still counts
+    }
+    if (action.recover) {
+      b.th = b.ln = b.thV = b.lnV = b.bank = 0;
+      const float lie = W.ground(c.p.x, c.p.z, c.p.y + 1).y;
+      c.p.y = clampf(c.p.y, lie, lie + .18f);
+      c.v = c.w = {0, 0, 0};
+      b.comp[0] = BIKE_SAG * g.susF;
+      b.comp[1] = BIKE_SAG * g.susR;
+      ease();
+    }
+    if (action.tip) c.w = __builtin_bit_cast(vec3, action.spin);
+    b.rest = state.rest;
+    b.restill = state.stationary;
+    b.barAsk = state.bars;
+    b.whipAsk = state.whip;
+    const bool asleep = action.asleep;
     if (!asleep) switch (b.mode) {
         case BM_ROLL:
           roll();
@@ -3916,29 +3406,24 @@ static void bikeWrite(const Vehicle &c, VehS &o) {
     o.steer = .30f;
     return;
   }
-  float yaw = c.yaw(), sp = len(c.v);
+  const float yaw = c.yaw();
   if (b.gen != c.gen) {
     b = Bike();
     b.gen = c.gen;
     b.railYaw = yaw;
   }
-  float om = clampf(wrapPi(yaw - b.railYaw) * 120, -3, 3);
-  b.railYaw = yaw;
-  b.railLean = damp(b.railLean, atanf(sp * om / BG) * .9f, 5, 1 / 120.f);
-  b.yaw = yaw;
-  b.s = sp;
+  const auto rotation = __builtin_bit_cast(gridlock_TrafficQuaternion, c.q);
+  const auto velocity = __builtin_bit_cast(gridlock_DynamicsVec, c.v);
+  const auto view = bloodCall<grid_bike_lane_view>(o.ex, BX_N, &rotation, &velocity, yaw, b.railYaw,
+                                                   b.railLean, s.axF - s.axR, c.spin[2], s.cls == VC_BICYCLE);
+  b.railYaw = b.yaw = yaw;
+  b.railLean = o.lean = view.lean;
+  b.s = view.speed;
   b.lastP = c.p;
   b.lastQ = c.q;
   b.lastV = c.v;
-  o.lean = b.railLean;  // on rails: the lean follows from how fast the lane turns
-  o.q = qmul(c.q, qaxis({1, 0, 0}, b.railLean));
-  o.steer = atanf(om * (s.axF - s.axR) / std::max(sp, 2.f));
-  if (s.cls == VC_BICYCLE) {
-    o.ex[BX_CRANK] = c.spin[2] / 2.5f;
-    o.ex[BX_RISE] = sp > 6 ? .4f : 0;
-  } else
-    o.ex[BX_TUCK] = sat((sp - 18) / 18);
-  o.ex[BX_KICK] = -sat(1.2f - sp);
+  o.q = __builtin_bit_cast(quat, view.rotation);
+  o.steer = view.steering;
 }
 // The whole snapshot entry of a bike, for whoever needs its rider before the garage writes its own.
 static VehS bikeSnap(const Vehicle &c) {
@@ -3971,193 +3456,24 @@ static float bikeHeading(const Vehicle &c) {
 // ---- people in and on vehicles -----------------------------------------------
 // Everything here works from the snapshot alone, so the player, traffic and replays all sit the same way.
 
-// The body posture of one kind of bike in the rider's frame: hips, how far the back leans forward (radians from upright), and which way the knees go.
-struct Posture {
-  vec3 hip;
-  float back;
-  vec3 knee;
-  float look;
-};
-static Posture mixPose(const Posture &a, const Posture &b, float t) {
-  return {lerp(a.hip, b.hip, t), lerp(a.back, b.back, t), lerp(a.knee, b.knee, t), lerp(a.look, b.look, t)};
-}
-
-// Joints of someone riding o. effort 0..1 leans the rider into it: pedalling hard, tucking down.
-static Skel bikeSkel(const VehS &o, const Look &L, float effort) {
-  const int k = bikeIdx(o.kind);
-  const bool bmx = k == 3;
+// Use the very same bar, peg and pedal transforms as the rendered bike.
+static gridlock_PedBikeFrame bikePoseFrame(const VehS &o, const Look &L, float effort) {
+  static_assert(BZ_BARSPIN == 11 && BZ_WHIP == 12 && VK_BMX == VK_SPORTBIKE+3);
   const BikeRig g(o);
-  const float *e = o.ex, w = smooth(0, 1, e[BX_POSE]), crouch = e[BX_CROUCH], back = e[BX_BACK];
-  const int z = o.pose;
-  BodyIn b;
-  BikeFrame R0{o.p, o.q};
-  static const Posture SIT[] = {{{-.245f, .905f, 0}, .80f, {.95f, .30f, .42f}, -.05f},
-                                {{-.345f, .770f, 0}, .10f, {.35f, .90f, .42f}, 0},
-                                {{-.270f, .865f, 0}, .16f, {.80f, .60f, .20f}, 0},
-                                {{-.225f, .765f, 0}, .50f, {.95f, .35f, .30f}, 0}},
-                       UP[] = {{{-.200f, 1.060f, 0}, .82f, {.95f, .20f, .50f}, 0},
-                               {{-.260f, .930f, 0}, .28f, {.6f, .70f, .50f}, 0},
-                               {{-.180f, 1.020f, 0}, .40f, {.9f, .40f, .30f}, 0},
-                               {{-.170f, .985f, 0}, .66f, {.95f, .25f, .42f}, 0}},
-                       TUCK[] = {{{-.300f, .895f, 0}, 1.20f, {.95f, .20f, .30f}, .10f},
-                                 {{-.340f, .770f, 0}, .34f, {.4f, .9f, .3f}, 0},
-                                 {{-.300f, .865f, 0}, .52f, {.8f, .6f, .1f}, 0},
-                                 {{-.200f, .960f, 0}, .95f, {.95f, .25f, .30f}, 0}};
-  Posture P = mixPose(SIT[k], UP[k], sat(e[BX_RISE]));
-  P = mixPose(P, TUCK[k], std::max(e[BX_TUCK], bmx ? effort * .3f : effort * .6f));
-  P.hip.y -= crouch * (bmx ? .17f : .06f);
-  P.hip.x -= crouch * .05f;
-  P.back += crouch * (bmx ? .30f : .10f);
-  if (back > 0)
-    P = mixPose(P, bmx ? Posture{{-.50f, .86f, 0}, .62f, {.9f, .3f, .4f}, .05f} : Posture{P.hip + vec3{-.10f, .06f, 0}, P.back * .55f + .12f, P.knee, .1f},
-                back);
-  else {
-    P.hip.x += -back * .10f;
-    P.hip.y += -back * .10f;
-    P.back += -back * .12f;
-  }
-  float lean = o.lean, side = sgn(lean) * std::min(fabsf(lean) / .9f, 1.f), hang = bmx ? .03f : k == 0 ? .13f : .05f;
-  P.hip.z += side * hang;
-  float roll = bmx ? -side * .18f : side * (k == 0 ? .28f : .08f);  // sports riders hang off the inside; on a BMX the bike leans under the body
-  vec3 grip[2] = {g.grip(0), g.grip(1)}, foot[2] = {g.foot(0), g.foot(1)};
-  bool onBar[2] = {true, true}, onPeg[2] = {true, true};
-  float toeUp = 0;
-  vec3 look{1, -.10f + P.look - .10f * P.back, -o.steer * .5f + side * .35f};
-  look.z = o.steer * .55f + side * .30f;
-  const float ped = bmx ? sinf(e[BX_CRANK]) * (1 - sat(e[BX_RISE])) * .015f : 0;
-  P.hip.z += ped;
-  auto at = [&](vec3 a) { return R0.at(a); };
-  vec3 kneeL{P.knee.x, P.knee.y, -P.knee.z}, kneeR = P.knee, elbow{-.35f, -.55f, .75f};
-  if (k == 1) elbow = {-.2f, -.75f, .5f};
-  if (k == 2) elbow = {-.35f, -.8f, .45f};
-  auto put = [&](int q, vec3 a) {
-    foot[q] = lerp(foot[q], at(a), w);
-    if (w > .3f) onPeg[q] = false;
-  };
-  auto hand = [&](int q, vec3 a, float t) {
-    grip[q] = lerp(grip[q], at(a), t);
-    if (t > .3f) onBar[q] = false;
-  };
-  float arch = sinf(std::min(1.f, w) * PI * .5f);
-  switch (w > 0 ? z : z >= BZ_BARSPIN ? z : 0) {
-    case BZ_SUPERMAN:
-      P = mixPose(P, {{-.62f, 1.22f, 0}, 1.42f, {-.1f, -1, .1f}, .25f}, w);
-      put(0, {-1.42f, 1.30f, -.12f});
-      put(1, {-1.38f, 1.22f, .14f});
-      toeUp = -1.2f * w;
-      kneeL = lerp(kneeL, {0, -1, -.1f}, w);
-      kneeR = lerp(kneeR, {0, -1, .1f}, w);
-      break;
-    case BZ_CANCAN:
-      P = mixPose(P, {{-.22f, bmx ? 1.02f : 1.06f, .05f}, .42f, {.8f, .5f, .3f}, .1f}, w);
-      put(0, {.18f, bmx ? .98f : 1.08f, .58f * arch + .05f});
-      kneeL = lerp(kneeL, {.3f, 1, .2f}, w);
-      toeUp = .4f * w;
-      break;
-    case BZ_NACNAC:
-      P = mixPose(P, {{-.20f, 1.12f, -.06f}, .52f, {.8f, .5f, .3f}, .15f}, w);
-      put(1, {-.86f, .98f, -.44f * arch});
-      kneeR = lerp(kneeR, {-.4f, -.6f, .5f}, w);
-      toeUp = -.6f * w;
-      break;
-    case BZ_NOHAND:
-      P = mixPose(P, {{bmx ? -.26f : -.30f, bmx ? .96f : 1.0f, 0}, -.06f, {.9f, .3f, .15f}, .3f}, w);
-      for (int q = 0; q < 2; q++) hand(q, {-.12f, 1.62f, q ? .74f : -.74f}, w);
-      break;
-    case BZ_NOFOOT:
-      P = mixPose(P, {{-.20f, 1.04f, 0}, .50f, {.4f, .6f, .9f}, 0}, w);
-      put(0, {-.05f, .62f, -.66f});
-      put(1, {-.05f, .62f, .66f});
-      kneeL = lerp(kneeL, {.5f, 1, -.4f}, w);
-      kneeR = lerp(kneeR, {.5f, 1, .4f}, w);
-      break;
-    case BZ_HEEL:
-      P = mixPose(P, {{-.30f, 1.16f, 0}, .25f, {.2f, .5f, 1}, .1f}, w);
-      put(0, {.42f, 1.24f, -.10f});
-      put(1, {.42f, 1.24f, .10f});
-      kneeL = lerp(kneeL, {.2f, .6f, -1.2f}, w);
-      kneeR = lerp(kneeR, {.2f, .6f, 1.2f}, w);
-      toeUp = .7f * w;
-      break;
-    case BZ_CLIFF:
-      P = mixPose(P, {{-.02f, 1.62f, 0}, -.10f, {1, .2f, .3f}, .5f}, w);
-      put(0, {g.g->grip.x - .02f, g.g->grip.y - .05f, -.20f});
-      put(1, {g.g->grip.x - .02f, g.g->grip.y - .05f, .20f});
-      kneeL = lerp(kneeL, {1, .3f, -.3f}, w);
-      kneeR = lerp(kneeR, {1, .3f, .3f}, w);
-      for (int q = 0; q < 2; q++) hand(q, {-.10f, 2.62f, q ? .34f : -.34f}, w);
-      break;
-    case BZ_LAZY:
-      P = mixPose(P, {{-.36f, .93f, 0}, -1.10f, {.4f, 1, .4f}, 1.1f}, w);
-      put(0, {g.g->grip.x - .10f, g.g->grip.y - .02f, -.20f});
-      put(1, {g.g->grip.x - .10f, g.g->grip.y - .02f, .20f});
-      kneeL = lerp(kneeL, {0, 1, -.4f}, w);
-      kneeR = lerp(kneeR, {0, 1, .4f}, w);
-      for (int q = 0; q < 2; q++) hand(q, {-.86f, 1.30f, q ? .10f : -.10f}, w);
-      break;
-    case BZ_BARSPIN: {
-      float t = e[BX_BARS] / TAU, u = t - floorf(t), a = smooth(0, .16f, u) * smooth(1, .86f, u);
-      P.back -= .25f * a;
-      for (int q = 0; q < 2; q++) hand(q, {.08f, 1.16f, q ? .36f : -.36f}, a);
-      break;
-    }
-    case BZ_WHIP: {
-      float t = e[BX_WHIP] / TAU, u = t - floorf(t), a = smooth(0, .14f, u) * smooth(1, .84f, u);
-      P = mixPose(P, {{-.22f, 1.18f, 0}, .85f, {.9f, .7f, .4f}, 0}, a);
-      vec3 l = at({-.16f, .86f, -.17f}), r = at({-.10f, .84f, .17f});
-      foot[0] = lerp(R0.at(bmx ? qrot(qaxis({0, 0, 1}, -e[BX_CRANK]), {-g.g->crankR, 0, 0}) + g.g->bb + vec3{0, 0, -.135f} : vec3{}), l, a);
-      foot[1] = lerp(R0.at(qrot(qaxis({0, 0, 1}, -e[BX_CRANK]), {g.g->crankR, 0, 0}) + g.g->bb + vec3{0, 0, .135f}), r, a);
-      break;
-    }
-    default:
-      break;
-  }
-  if (float t = sat(-e[BX_KICK]); t > 0) {
-    vec3 f = o.p + qrot(o.q, {bmx ? .02f : -.06f, 0, bmx ? -.24f : -.36f});
-    f.y = o.p.y + .01f;
-    foot[0] = lerp(foot[0], f, t);
-    if (t > .5f) onPeg[0] = false;
-    P.hip.z -= .035f * t;
-    P.back *= 1 - .35f * t;
-    kneeL = lerp(kneeL, {.9f, .2f, -.35f}, t);
-    if (k == 0) P.hip.x += .02f * t;
-    if (bmx) {
-      P.hip = lerp(P.hip, {-.12f, .82f, -.05f}, t);
-      P.back = lerp(P.back, .30f, t);
-    }
-  }
-  vec3 up = R0.dir({0, 1, 0}), fw = R0.dir({1, 0, 0}), rt = R0.dir({0, 0, 1});
-  auto dv = [&](vec3 a) { return fw * a.x + up * a.y + rt * a.z; };
-  vec3 sp = norm(vec3{sinf(P.back), cosf(P.back), sinf(roll)});
-  b.pelvis = at(P.hip);
-  b.spine = dv(sp);
-  b.up = norm(dv({sinf(P.back * .55f), cosf(P.back * .55f), roll * .5f}));
-  b.hipR = b.shR = rt;
-  b.shR = norm(rt + fw * (-o.steer * .30f - (z == BZ_XUP ? w * .35f : 0)));
-  b.look = norm(dv(look));
-  if (L.fem) b.shW = .165f;
-  b.kneeL = dv(kneeL);
-  b.kneeR = dv(kneeR);
-  b.elbL = dv({elbow.x, elbow.y, -elbow.z});
-  b.elbR = dv(elbow);
-  for (int q = 0; q < 2; q++) {
-    float s = q ? 1.f : -1.f;
-    const BikeFrame &ff = onPeg[q] ? g.body : R0;
-    vec3 fu = ff.dir({0, 1, 0}), fx_ = ff.dir({1, 0, 0}), fz = ff.dir({0, 0, 1});
-    float ta = onPeg[q] ? (k == 0 ? -.40f : k == 1 ? .55f : bmx ? -.10f - .20f * sinf(e[BX_CRANK] + (q ? 0 : PI)) * (1 - sat(e[BX_RISE])) : 0) : toeUp;
-    if (!q && e[BX_KICK] < -.5f) ta = 0;
-    vec3 d = fx_ * cosf(ta) + fu * sinf(ta), u = fu * cosf(ta) - fx_ * sinf(ta);
-    d = norm(d + fz * (s * .14f));
-    vec3 an = foot[q] - d * (k == 1 && onPeg[q] ? .02f : .075f) + u * (ANKLE + .012f);
-    (q ? b.anR : b.anL) = an;
-    (q ? b.toeR : b.toeL) = an + d * .15f;
-    (q ? b.upR : b.upL) = u;
-    const BikeFrame &hf = onBar[q] ? g.bars : R0;
-    vec3 pal = onBar[q] ? norm(hf.dir({k == 1 ? .35f : .30f, -.95f, 0})) : norm(hf.dir({.1f, .2f, s}));
-    (q ? b.pmR : b.pmL) = onBar[q] ? pal * .125f : pal * .08f;
-    (q ? b.haR : b.haL) = grip[q] - (onBar[q] ? pal * .055f : vec3{}) - (onBar[q] ? hf.dir({.035f, 0, 0}) : vec3{});
-  }
-  return solveBody(b);
+  auto point = [](vec3 p) -> gridlock_DynamicsVec { return {p.x,p.y,p.z}; };
+  auto rotation = [](quat q) -> gridlock_TrafficQuaternion { return {q.x,q.y,q.z,q.w}; };
+  const float *e = o.ex;
+  return {point(o.p), rotation(o.q), rotation(g.body.q), rotation(g.bars.q),
+          {point(g.grip(0)),point(g.grip(1))}, {point(g.foot(0)),point(g.foot(1))},
+          point(g.g->grip), point(g.g->bb), g.g->crankR, o.steer, o.lean, effort,
+          e[BX_BARS], e[BX_WHIP], e[BX_CRANK], e[BX_POSE], e[BX_CROUCH],
+          e[BX_RISE], e[BX_BACK], e[BX_TUCK], e[BX_KICK], bikeIdx(o.kind), o.pose, L.fem};
+}
+static Skel bikeSkel(const VehS &o, const Look &L, float effort) {
+  const auto frame = bikePoseFrame(o,L,effort);
+  gridlock_PedSkeleton pose{};
+  bloodCall<grid_ped_bike>(&pose,&frame);
+  return __builtin_bit_cast(Skel,pose);
 }
 
 // Where people sit in a car. seat 0 drives; 1 is beside the driver, 2 and 3 behind, and buses go on row by row.
@@ -4364,86 +3680,17 @@ static void drawRiders(MB &b, const Snap &s, const View &v) {
 // Intact cars are one body mesh, one glass mesh and four wheels. Once something is loose or gone the car is drawn part by part.
 
 // Hanging parts swing from how the car moves between two drawn snapshots, so replays need nothing extra. One per slot of the pool.
-struct Hang {
-  uint32_t gen = 0;
-  float t = 0;
-  vec3 p, v;
-  float a[VP_LAMP_L] = {}, w[VP_LAMP_L] = {};  // a, w: angle and speed of every hinge
-  float whip[2] = {}, whipV[2] = {};           // the antenna: back and forth, sideways
+struct Hang : gridlock_CarHang {
+  Hang() : gridlock_CarHang{} {}
   static bool hatch(int k) { return k == VK_COMPACT || k == VK_SUV || k == VK_CIVIC; }
-  static float rest(int k, int i) {
-    return i == VP_HOOD                         ? .07f
-           : i == VP_TRUNK                      ? (hatch(k)        ? .10f
-                                                   : k == VK_TRUCK ? .05f
-                                                   : k == VK_VAN   ? .45f
-                                                                   : .62f)
-           : i >= VP_DOOR_FL && i <= VP_DOOR_RR ? .34f
-                                                : 0;
-  }
   void step(const VehS &o, float now) {
-    float dt = now - t;
-    if (o.gen != gen || dt < 0 || dt > .3f || len(o.p - p) > 8) {
-      gen = o.gen;
-      t = now;
-      p = o.p;
-      v = {};
-      for (int i : {0, 1}) whip[i] = whipV[i] = 0;
-      for (int i = 0; i < VP_LAMP_L; i++) {
-        a[i] = rest(o.kind, i);
-        w[i] = 0;
-      }
-      return;
-    }
-    if (dt < 1e-4f) return;
-    vec3 vn = lerp(v, (o.p - p) / dt, 1 - expf(-18 * dt)), ac = (vn - v) / dt;
-    v = vn;
-    p = o.p;
-    t = now;
-    float al = len(ac);
-    if (al > 45) ac = ac * (45 / al);
-    quat iq = qconj(o.q);
-    ac = qrot(iq, ac);
-    float s = qrot(iq, v).x, ss = s * fabsf(s);
-    for (int n = 0; n < 8; n++)
-      for (int i : {0, 1}) {
-        const float h_ = dt / 8, push = i ? ac.z : ac.x + .012f * ss + fabsf(s) * .08f * sinf(now * 41);
-        whipV[i] += (-210 * whip[i] - 3.2f * whipV[i] - push * 1.7f) * h_;
-        whip[i] = clampf(whip[i] + whipV[i] * h_, -.5f, .5f);
-      }
-    if (!o.loose) return;
-    for (int n = 0; n < 3; n++)
-      for (int i = VP_HOOD; i <= VP_DOOR_RR; i++) {  // pendulum with wind, springs and stops
-        if (!(o.loose >> i & 1)) continue;
-        float &x = a[i], &u = w[i], q = 0, lo = .03f, hi = 1.15f, c = cosf(x), z = sinf(x), h = dt / 3;
-        if (i == VP_HOOD) {
-          q = -11 * c - ac.y * c + .030f * ss * (.3f + z) + sinf(now * 37) * .10f * std::min(20.f, fabsf(s));
-          lo = .06f;
-          hi = 1.05f;
-        } else if (i == VP_TRUNK && (hatch(o.kind) || o.kind == VK_TRUCK)) {
-          q = -11 * z + 1.3f * ac.x * c - .006f * ss * z;
-          if (o.kind == VK_TRUCK) hi = .22f;
-        } else if (i == VP_TRUNK && o.kind == VK_VAN)
-          q = (rest(o.kind, i) - x) * 2 + 1.2f * ac.x * c;
-        else if (i == VP_TRUNK) {
-          q = (.66f - x) * 16 - ac.y * c - .016f * ss * z;
-          hi = 1.0f;
-        } else {
-          float sg = i & 1 ? 1.f : -1.f;
-          q = (rest(o.kind, i) - x) * 2.5f - 1.4f * (ac.x * z + ac.z * sg * c) - .011f * ss * z;
-        }
-        u += (q - 1.7f * u) * h;
-        x += u * h;
-        if (x < lo) {
-          x = lo;
-          u *= -.35f;
-        }
-        if (x > hi) {
-          x = hi;
-          u *= -.35f;
-        }
-      }
-    for (int i : {VP_BUMP_F, VP_BUMP_R}) a[i] = .02f * sinf(now * 31 + i) * sat(fabsf(s) / 9) * (o.loose >> i & 1);
+    static_assert(VP_HOOD == 2 && VP_TRUNK == 3 && VP_DOOR_FL == 4 && VP_DOOR_RR == 7 &&
+                  VP_GLASS_F == 8 && VP_LAMP_L == 16 && VK_TRUCK == 9 && VK_VAN == 8);
+    const gridlock_CarHangFrame frame{{o.p.x,o.p.y,o.p.z}, {o.q.x,o.q.y,o.q.z,o.q.w},
+                                      now, o.gen, o.loose, o.kind, hatch(o.kind)};
+    bloodCall<grid_car_hang>(this, &frame);
   }
+  vec3 velocity() const { return {v.x, v.y, v.z}; }
   // Where a hanging part sits, relative to the body.
   mat4 pose(const VehS &o, int i) const {
     const int k = o.kind;
@@ -4764,7 +4011,7 @@ inline void Garage::draw(const Snap &s, const View &vw) {
     }
     // wheels: suspension, steering, spin, and pushed askew by a bent body
     const int ws = id % A.wheels[k];
-    const float spd = len(hg.v);
+    const float spd = len(hg.velocity());
     for (int i = 0; i < 4; i++) {
       if (gone >> (VP_WHEEL_FL + i) & 1) continue;
       vec3 h = CarArt::hub(k, i, o.susp[i]);

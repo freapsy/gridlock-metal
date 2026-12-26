@@ -1,0 +1,831 @@
+namespace mesh
+
+@derive(Copy) struct Ring10 {
+    p0: V3
+    p1: V3
+    p2: V3
+    p3: V3
+    p4: V3
+    p5: V3
+    p6: V3
+    p7: V3
+    p8: V3
+    p9: V3
+}
+
+priv fn ds_rot_x(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, t), z: v(0.0, -t, c), p: zero() }
+}
+
+priv fn ds_quad2(mut m: Builder, mut out: [Command], a: V3, b: V3, c: V3, d: V3) {
+    mb_quad(mut m, mut out, a, b, c, d)
+    mb_quad(mut m, mut out, d, c, b, a)
+}
+
+priv fn ds_slab(mut m: Builder, mut out: [Command], a: V3, b: V3, c: V3, d: V3, off: V3) {
+    let h = scale(off, 0.5)
+    let a0 = sub(a, h)
+    let b0 = sub(b, h)
+    let c0 = sub(c, h)
+    let d0 = sub(d, h)
+    let a1 = add(a, h)
+    let b1 = add(b, h)
+    let c1 = add(c, h)
+    let d1 = add(d, h)
+    mb_quad(mut m, mut out, a1, b1, c1, d1)
+    mb_quad(mut m, mut out, d0, c0, b0, a0)
+    mb_quad(mut m, mut out, a1, a0, b0, b1)
+    mb_quad(mut m, mut out, b1, b0, c0, c1)
+    mb_quad(mut m, mut out, c1, c0, d0, d1)
+    mb_quad(mut m, mut out, d1, d0, a0, a1)
+}
+
+priv fn ds_pick_olive(mut r: gridlock.Rng, f_olive0: Finish, f_olive1: Finish, f_olive_d: Finish, fused: bool) -> Finish {
+    let q = draw(mut r, 0.0, 1.0, fused)
+    if q < 0.45 { return f_olive0 }
+    if q < 0.82 { return f_olive1 }
+    f_olive_d
+}
+
+priv fn ds_ring(mut r: gridlock.Rng, x: f32, w: f32, h: f32, cy: f32, j: f32, fused: bool) -> Ring10 {
+    let d0 = draw(mut r, -j, j, fused)
+    let d1 = draw(mut r, -j, j, fused)
+    let d2 = draw(mut r, -j, j, fused)
+    let d3 = draw(mut r, -j, j, fused)
+    let d4 = draw(mut r, -j, j, fused)
+    let d5 = draw(mut r, -j, j, fused)
+    let d6 = draw(mut r, -j, j, fused)
+    let d7 = draw(mut r, -j, j, fused)
+    Ring10 {
+        p0: v(x, cy - 0.55 * h, w + d0)
+        p1: v(x, cy - 0.10 * h + d1 * 0.5, w + d1 * 0.4)
+        p2: v(x, cy + 0.38 * h, w + d2)
+        p3: v(x, cy + h + d3 * 0.6, 0.58 * w + d3 * 0.2)
+        p4: v(x, cy + h + d4 * 0.6, -0.58 * w + d4 * 0.2)
+        p5: v(x, cy + 0.38 * h, -w + d5)
+        p6: v(x, cy - 0.10 * h + d6 * 0.5, -w + d6 * 0.4)
+        p7: v(x, cy - 0.55 * h, -w + d7)
+        p8: v(x, cy - h + j * 0.2, -0.62 * w)
+        p9: v(x, cy - h + j * 0.2, 0.62 * w)
+    }
+}
+
+priv fn ds_ring_at(rg: Ring10, k: i32) -> V3 {
+    if k == 0 { return rg.p0 }
+    if k == 1 { return rg.p1 }
+    if k == 2 { return rg.p2 }
+    if k == 3 { return rg.p3 }
+    if k == 4 { return rg.p4 }
+    if k == 5 { return rg.p5 }
+    if k == 6 { return rg.p6 }
+    if k == 7 { return rg.p7 }
+    if k == 8 { return rg.p8 }
+    rg.p9
+}
+
+priv fn ds_seat(mut m: Builder, mut out: [Command], hx: Transform, x: f32, z: f32, rot: f32, torn: bool,
+                d_rad: f32, f_cloth: Finish, f_cloth_d: Finish, f_dark: Finish, f_rust: Finish, fused: bool) needs { Geometry } {
+    let t0 = compose(hx, trans(v(x, -0.40, z)), fused)
+    let t1 = compose(t0, rot_y(rot), fused)
+    let tz = if torn { 11.0 * d_rad } else { 0.0 }
+    m.xf = compose(t1, rot_z(tz), fused)
+    m.st = f_cloth
+    mb_box(mut m, mut out, v(0.0, 0.05, 0.0), v(0.24, 0.05, 0.21), 0)
+    m.st = f_cloth_d
+    mb_box(mut m, mut out, v(-0.255, 0.32, 0.0), v(0.035, 0.27, 0.21), 0)
+    m.st = f_dark
+    mb_box(mut m, mut out, v(0.0, -0.06, 0.0), v(0.20, 0.03, 0.03), 0)
+    mb_cyl(mut m, mut out, v(-0.18, -0.28, -0.16), v(-0.18, 0.0, -0.16), 0.018, 0.018, 6, false)
+    mb_cyl(mut m, mut out, v(0.18, -0.28, -0.16), v(0.18, 0.0, -0.16), 0.018, 0.018, 6, false)
+    mb_cyl(mut m, mut out, v(-0.18, -0.28, 0.16), v(-0.18, 0.0, 0.16), 0.018, 0.018, 6, false)
+    mb_cyl(mut m, mut out, v(0.18, -0.28, 0.16), v(0.18, 0.0, 0.16), 0.018, 0.018, 6, false)
+    if torn {
+        m.st = f_rust
+        ds_slab(mut m, mut out, v(-0.30, 0.05, -0.19), v(-0.02, 0.05, -0.19), v(0.10, 0.12, -0.33), v(-0.18, 0.10, -0.38), v(0.0, 0.035, 0.0))
+    }
+}
+
+priv fn ds_rotor_blade(mut m: Builder, mut out: [Command], hx: Transform, az: f32, full: bool, bent_down: bool, broken_tip: bool,
+                       d_rad: f32, f_blade: Finish, f_yellow: Finish, f_steel: Finish, fused: bool) needs { Geometry } {
+    m.xf = compose(compose(hx, trans(v(0.35, 1.96, 0.0)), fused), rot_y(az), fused)
+    let pos = 0.42f32
+    let chord = 0.20f32
+    let thick = 0.055f32
+    m.st = f_blade
+    let segs = if full { if bent_down { 5i32 } else { 4i32 } } else { 2i32 }
+    for i in 0i32..segs {
+        let sl = if full { if bent_down { 1.08f32 } else { 1.28f32 } } else { 0.34f32 }
+        if i == segs - 1 {
+            sl *= if bent_down { 0.90f32 } else { 1.0f32 }
+        }
+        if broken_tip && i == segs - 1 {
+            sl *= 0.45f32
+        }
+        let bend = 0.0f32
+        let tw = 0.0f32
+        if bent_down {
+            if i == 2 { bend = 14.0 * d_rad }
+            if i == 3 { bend = 28.0 * d_rad }
+            if i == 4 { bend = 34.0 * d_rad }
+            tw = if i >= 3 { 9.0 * d_rad } else { 4.0 * d_rad }
+        } else if full {
+            if i == 1 { bend = -10.0 * d_rad }
+            if i == 2 { bend = -24.0 * d_rad }
+            if i == 3 { bend = 18.0 * d_rad }
+            tw = if i == 1 { -10.0 * d_rad } else if i == 2 { -16.0 * d_rad } else { 6.0 * d_rad }
+        } else {
+            bend = if i == 1 { 9.0 * d_rad } else { -6.0 * d_rad }
+        }
+        let jitter_tw = if (i % 2) != 0 { 2.0 * d_rad } else { -2.0 * d_rad }
+        let xf0 = compose(m.xf, trans(v(pos, 0.0, 0.0)), fused)
+        let xf1 = compose(xf0, rot_z(bend), fused)
+        m.xf = compose(xf1, ds_rot_x(tw + jitter_tw), fused)
+        let c2 = chord * (if broken_tip && i == segs - 1 { 0.62f32 } else { 1.0f32 })
+        if i == 2 { c2 *= 1.18 }
+        if i == segs - 1 { c2 *= 0.82 }
+        let t2 = thick * (if i == segs - 1 { 0.75f32 } else { 1.0f32 })
+        let a = v(0.0, -t2 * 0.5, c2)
+        let b = v(sl, -t2 * 0.32, c2 * 0.92)
+        let c = v(sl, t2 * 0.32, c2 * 0.92)
+        let d = v(0.0, t2 * 0.5, c2)
+        let e = v(sl, t2 * 0.32, -c2 * 0.90)
+        let g = v(sl, -t2 * 0.32, -c2 * 0.90)
+        let h = v(0.0, -t2 * 0.5, -c2)
+        let k = v(0.0, t2 * 0.5, -c2)
+        m.st = f_blade
+        mb_quad(mut m, mut out, a, b, c, d)
+        mb_quad(mut m, mut out, g, h, k, e)
+        mb_quad(mut m, mut out, a, h, g, b)
+        mb_quad(mut m, mut out, d, c, e, k)
+        if i == segs - 1 {
+            m.st = f_yellow
+            mb_quad(mut m, mut out, b, g, e, c)
+        }
+        if i == 0 {
+            m.st = f_steel
+            mb_quad(mut m, mut out, h, a, d, k)
+        }
+        pos = 0.0
+        chord *= 0.955
+    }
+}
+
+priv fn ds_tail_blade(mut m: Builder, mut out: [Command], hx: Transform, th: V3, ang: f32, blen: f32,
+                      bend1: f32, bend2: f32, snap: bool, d_rad: f32, f_blade: Finish, f_yellow: Finish, fused: bool) needs { Geometry } {
+    m.xf = compose(compose(hx, trans(add(th, v(0.0, 0.0, 0.20))), fused), rot_z(ang), fused)
+    let seg_len = blen * (if snap { 0.55f32 } else { 0.5f32 })
+    for i in 0i32..2i32 {
+        let step_x = if i == 0 { 0.14f32 } else { seg_len }
+        let bend = if i == 0 { bend1 } else { bend2 }
+        let twist = (if i == 0 { 8.0f32 } else { -10.0f32 }) * d_rad
+        let xf0 = compose(m.xf, trans(v(step_x, 0.0, 0.0)), fused)
+        let xf1 = compose(xf0, rot_z(bend), fused)
+        m.xf = compose(xf1, ds_rot_x(twist), fused)
+        m.st = f_blade
+        let sl = seg_len * (if i == 1 { if snap { 0.55f32 } else { 0.90f32 } } else { 1.0f32 })
+        let ch = 0.15 * (if i == 1 { 0.82f32 } else { 1.0f32 })
+        let tk = 0.035f32
+        ds_slab(mut m, mut out, v(0.0, -tk, ch), v(sl, -tk * 0.7, ch * 0.88),
+                v(sl, tk * 0.7, ch * 0.88), v(0.0, tk, ch), v(0.0, 0.0, -2.0 * ch))
+        if i == 1 {
+            m.st = f_yellow
+            ds_slab(mut m, mut out, v(sl - 0.10, -tk * 0.66, ch * 0.86), v(sl, -tk * 0.62, ch * 0.84),
+                    v(sl, tk * 0.62, ch * 0.84), v(sl - 0.10, tk * 0.66, ch * 0.86), v(0.0, 0.0, -2.0 * ch))
+        }
+    }
+}
+
+priv fn model_dsHeli(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let x0 = m.xf
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+    let d_rad = pi / 180.0
+    let roll = 25.0 * d_rad
+    let pitch = -5.0 * d_rad
+    let hx = compose(compose(compose(x0, trans(v(0.0, 1.44, 0.0)), fused), rot_z(pitch), fused), ds_rot_x(roll), fused)
+
+    let r = gridlock.rng_seed(4711u32)
+
+    let f_olive0   = finish(0x4f5a34u32, 17, 0.60, 0.0, 0.22)
+    let f_olive1   = finish(0x46502eu32, 17, 0.68, 0.0, 0.16)
+    let f_olive_d  = finish(0x394026u32, 17, 0.76, 0.0, 0.10)
+    let f_soot     = finish(0x161513u32,  0, 0.97, 0.0, 0.05)
+    let f_scorch   = finish(0x27241fu32,  0, 0.90, 0.0, 0.08)
+    let f_rust     = finish(0x6c3c1eu32,  7, 0.88, 0.0, 0.25)
+    let f_rust_d   = finish(0x4a2917u32,  7, 0.94, 0.0, 0.18)
+    let f_steel    = finish(0x777a76u32,  7, 0.42, 0.0, 0.85)
+    let f_dark     = finish(0x2b2d2cu32,  7, 0.58, 0.0, 0.70)
+    let f_darker   = finish(0x1c1d1cu32,  7, 0.72, 0.0, 0.55)
+    let f_rubber   = finish(0x121212u32, 23, 0.95, 0.0, 0.00)
+    let f_glass    = finish(0x9db4b8u32,  0, 0.10, 0.0, 0.25)
+    let f_interior = finish(0x1d2018u32,  0, 0.94, 0.0, 0.00)
+    let f_cloth    = finish(0x5f5b42u32, 11, 0.96, 0.0, 0.00)
+    let f_cloth_d  = finish(0x474533u32, 11, 0.97, 0.0, 0.00)
+    let f_blade    = finish(0x34362fu32,  7, 0.55, 0.0, 0.35)
+    let f_yellow   = finish(0xbe9b2au32, 17, 0.58, 0.0, 0.10)
+    let f_tank     = finish(0x5c633cu32, 17, 0.66, 0.0, 0.15)
+    let f_dirt     = finish(0x44392au32, 14, 0.98, 0.0, 0.00)
+
+    // ---------------- main cabin ----------------
+    m.xf = hx
+    let cab_xs = [-2.50f32, -1.90, -1.00, -0.55, 0.05, 0.65, 1.30, 1.90, 2.45]
+    let cab_ws = [0.98f32, 1.10, 1.18, 1.19, 1.20, 1.19, 1.16, 1.11, 1.04]
+    let cab_hs = [0.92f32, 1.04, 1.12, 1.13, 1.15, 1.14, 1.10, 1.05, 0.97]
+    let cab_cs = [0.04f32, 0.00, 0.00, 0.01, 0.02, 0.00, -0.01, -0.03, -0.05]
+    let cab_js = [0.03f32, 0.04, 0.06, 0.05, 0.03, 0.04, 0.05, 0.06, 0.03]
+    let rg0 = ds_ring(mut r, cab_xs[0], cab_ws[0], cab_hs[0], cab_cs[0], cab_js[0], fused)
+    let rg1 = ds_ring(mut r, cab_xs[1], cab_ws[1], cab_hs[1], cab_cs[1], cab_js[1], fused)
+    let rg2 = ds_ring(mut r, cab_xs[2], cab_ws[2], cab_hs[2], cab_cs[2], cab_js[2], fused)
+    let rg3 = ds_ring(mut r, cab_xs[3], cab_ws[3], cab_hs[3], cab_cs[3], cab_js[3], fused)
+    let rg4 = ds_ring(mut r, cab_xs[4], cab_ws[4], cab_hs[4], cab_cs[4], cab_js[4], fused)
+    let rg5 = ds_ring(mut r, cab_xs[5], cab_ws[5], cab_hs[5], cab_cs[5], cab_js[5], fused)
+    let rg6 = ds_ring(mut r, cab_xs[6], cab_ws[6], cab_hs[6], cab_cs[6], cab_js[6], fused)
+    let rg7 = ds_ring(mut r, cab_xs[7], cab_ws[7], cab_hs[7], cab_cs[7], cab_js[7], fused)
+    let rg8 = ds_ring(mut r, cab_xs[8], cab_ws[8], cab_hs[8], cab_cs[8], cab_js[8], fused)
+    let cab_rings = [rg0, rg1, rg2, rg3, rg4, rg5, rg6, rg7, rg8]
+    for i in 0u64..8u64 {
+        let door_span = i == 3 || i == 4
+        for k in 0i32..10i32 {
+            if door_span && (k == 0 || k == 1) { continue }
+            let kn = (k + 1) % 10
+            let a = ds_ring_at(cab_rings[i], k)
+            let b = ds_ring_at(cab_rings[i + 1], k)
+            let c = ds_ring_at(cab_rings[i + 1], kn)
+            let d = ds_ring_at(cab_rings[i], kn)
+            let f = ds_pick_olive(mut r, f_olive0, f_olive1, f_olive_d, fused)
+            let mx = 0.5 * (cab_xs[i] + cab_xs[i + 1])
+            if mx > 1.2 && k >= 1 && k <= 4 && gridlock.rng_chance(mut r, 0.55) { f = f_soot }
+            if mx > 2.0 && (k == 3 || k == 2 || k == 4) && gridlock.rng_chance(mut r, 0.6) { f = f_scorch }
+            if k >= 6 && k != 8 && gridlock.rng_chance(mut r, 0.18) { f = f_rust }
+            if k == 9 && gridlock.rng_chance(mut r, 0.22) { f = f_rust_d }
+            if mx < -0.6 && gridlock.rng_chance(mut r, 0.20) { f = f_olive_d }
+            m.st = f
+            mb_quad(mut m, mut out, a, b, c, d)
+        }
+    }
+    // rear bulkhead
+    m.st = f_interior
+    for k in 1i32..8i32 {
+        mb_quad(mut m, mut out, ds_ring_at(cab_rings[0], k), ds_ring_at(cab_rings[0], k + 1), v(-2.45, 0.02, 0.0), v(-2.45, 0.02, 0.0))
+    }
+    // cabin floor and inner wall (visible through door)
+    m.st = f_interior
+    mb_quad(mut m, mut out, v(-2.2, -0.62, -0.95), v(2.2, -0.62, -0.95), v(2.2, -0.62, 0.95), v(-2.2, -0.62, 0.95))
+    mb_quad(mut m, mut out, v(-2.2, -0.62, -0.98), v(-2.2, 0.62, -0.98), v(2.2, 0.62, -0.98), v(2.2, -0.62, -0.98))
+    // floor ribs
+    m.st = f_dark
+    for i in 0i32..7i32 {
+        let x = -1.8 + i.to_f32() * 0.6
+        mb_box(mut m, mut out, v(x, -0.66, 0.0), v(0.035, 0.045, 0.92), 0)
+    }
+    // door sill and rails
+    m.st = f_dark
+    mb_box(mut m, mut out, v(0.05, -0.58, 1.19), v(0.62, 0.045, 0.055), 0)
+    mb_cyl(mut m, mut out, v(-0.35, 0.47, 1.235), v(0.82, 0.47, 1.235), 0.035, 0.035, 8, true)
+    mb_cyl(mut m, mut out, v(-0.55, 0.62, 1.17), v(1.0, 0.62, 1.17), 0.028, 0.028, 8, true)
+    // door frame posts and crushed edges
+    m.st = f_olive_d
+    mb_box(mut m, mut out, v(-0.57, -0.06, 1.19), v(0.045, 0.50, 0.05), 0)
+    mb_box(mut m, mut out, v(0.67, -0.06, 1.19), v(0.045, 0.50, 0.05), 0)
+    mb_box(mut m, mut out, v(0.05, 0.46, 1.17), v(0.62, 0.04, 0.05), 0)
+    // sliding door hanging open
+    let d0 = compose(hx, trans(v(0.66, -0.06, 1.25)), fused)
+    let d1 = compose(d0, rot_y(68.0 * d_rad), fused)
+    let d2 = compose(d1, ds_rot_x(-9.0 * d_rad), fused)
+    m.xf = compose(d2, rot_z(6.0 * d_rad), fused)
+    m.st = f_olive1
+    mb_box(mut m, mut out, v(-0.55, 0.0, 0.0), v(0.55, 0.46, 0.03), 0)
+    m.st = f_olive_d
+    mb_box(mut m, mut out, v(-0.55, 0.38, 0.0), v(0.55, 0.06, 0.045), 0)
+    mb_box(mut m, mut out, v(-0.55, -0.38, 0.0), v(0.55, 0.06, 0.045), 0)
+    mb_box(mut m, mut out, v(-1.04, 0.0, 0.0), v(0.05, 0.44, 0.045), 0)
+    mb_box(mut m, mut out, v(-0.08, 0.0, 0.0), v(0.05, 0.44, 0.045), 0)
+    m.st = f_soot
+    ds_quad2(mut m, mut out, v(-0.92, -0.27, 0.045), v(-0.22, -0.27, 0.045), v(-0.22, 0.29, 0.045), v(-0.92, 0.29, 0.045))
+    m.st = f_glass
+    ds_quad2(mut m, mut out, v(-0.88, -0.23, 0.055), v(-0.26, -0.23, 0.055), v(-0.26, 0.25, 0.055), v(-0.88, 0.25, 0.055))
+    m.st = f_blade
+    mb_box(mut m, mut out, v(-0.85, -0.05, 0.07), v(0.10, 0.025, 0.025), 0)
+    m.st = f_rust
+    ds_slab(mut m, mut out, v(-1.09, -0.46, 0.0), v(-0.02, -0.47, 0.0), v(-0.03, -0.38, 0.0), v(-1.10, -0.36, 0.0), v(0.0, 0.0, 0.075))
+    // interior seats
+    m.xf = hx
+    ds_seat(mut m, mut out, hx, -1.45, -0.66, 4.0, false, d_rad, f_cloth, f_cloth_d, f_dark, f_rust, fused)
+    ds_seat(mut m, mut out, hx, -0.55, -0.68, -3.0, false, d_rad, f_cloth, f_cloth_d, f_dark, f_rust, fused)
+    ds_seat(mut m, mut out, hx, 0.45, -0.65, 7.0, true, d_rad, f_cloth, f_cloth_d, f_dark, f_rust, fused)
+    ds_seat(mut m, mut out, hx, 1.35, -0.63, -6.0, false, d_rad, f_cloth, f_cloth_d, f_dark, f_rust, fused)
+    // dangling seat belt
+    m.st = f_cloth_d
+    let belt = [v(0.30, 0.32, -0.60), v(0.46, 0.08, -0.48), v(0.55, -0.24, -0.35), v(0.48, -0.44, -0.20)]
+    mb_tube(mut m, mut out, belt, 0.021, 5)
+
+    // ---------------- nose / broken cockpit ----------------
+    let np = compose(compose(hx, trans(v(2.45, -0.05, 0.0)), fused), rot_z(-8.0 * d_rad), fused)
+    m.xf = np
+    let nose_xs = [0.00f32, 0.72, 1.50, 2.20, 2.86, 3.24]
+    let nose_ws = [1.04f32, 0.97, 0.86, 0.74, 0.60, 0.44]
+    let nose_hs = [0.97f32, 0.90, 0.78, 0.66, 0.52, 0.36]
+    let nose_cs = [0.00f32, -0.02, -0.08, -0.14, -0.20, -0.24]
+    let n0 = ds_ring(mut r, nose_xs[0], nose_ws[0], nose_hs[0], nose_cs[0], 0.045, fused)
+    let n1 = ds_ring(mut r, nose_xs[1], nose_ws[1], nose_hs[1], nose_cs[1], 0.045, fused)
+    let n2 = ds_ring(mut r, nose_xs[2], nose_ws[2], nose_hs[2], nose_cs[2], 0.045, fused)
+    let n3 = ds_ring(mut r, nose_xs[3], nose_ws[3], nose_hs[3], nose_cs[3], 0.045, fused)
+    let n4 = ds_ring(mut r, nose_xs[4], nose_ws[4], nose_hs[4], nose_cs[4], 0.045, fused)
+    let n5 = ds_ring(mut r, nose_xs[5], nose_ws[5], nose_hs[5], nose_cs[5], 0.045, fused)
+    let nose_rg = [n0, n1, n2, n3, n4, n5]
+    for i in 0u64..5u64 {
+        for k in 0i32..10i32 {
+            let skip = false
+            if i >= 1 && i <= 3 && k >= 1 && k <= 4 { skip = true }
+            if i == 4 && k >= 1 && k <= 5 { skip = true }
+            if i == 0 && (k == 2 || k == 3) {
+                if gridlock.rng_chance(mut r, 0.35) { skip = true }
+            }
+            if skip { continue }
+            let kn = (k + 1) % 10
+            let a = ds_ring_at(nose_rg[i], k)
+            let b = ds_ring_at(nose_rg[i + 1], k)
+            let c = ds_ring_at(nose_rg[i + 1], kn)
+            let d = ds_ring_at(nose_rg[i], kn)
+            let f = ds_pick_olive(mut r, f_olive0, f_olive1, f_olive_d, fused)
+            if i >= 3 && gridlock.rng_chance(mut r, 0.45) { f = f_scorch }
+            if (k == 8 || k == 9) && gridlock.rng_chance(mut r, 0.30) { f = f_soot }
+            if (k == 6 || k == 7) && gridlock.rng_chance(mut r, 0.22) { f = f_rust }
+            if i == 0 && gridlock.rng_chance(mut r, 0.35) { f = f_soot }
+            m.st = f
+            mb_quad(mut m, mut out, a, b, c, d)
+        }
+    }
+    // dark interior fill
+    m.st = f_interior
+    mb_box(mut m, mut out, v(1.78, -0.34, -0.02), v(0.98, 0.34, 0.52), 0)
+    m.st = f_soot
+    ds_quad2(mut m, mut out, v(1.1, -0.12, -0.44), v(2.45, -0.22, -0.34), v(2.42, 0.20, -0.32), v(1.1, 0.26, -0.46))
+    // instrument panel and yoke
+    m.st = f_dark
+    ds_slab(mut m, mut out, v(1.86, 0.00, -0.42), v(2.24, 0.02, -0.38), v(2.18, 0.30, -0.36), v(1.84, 0.31, -0.41), v(0.0, 0.0, 0.08))
+    m.st = f_rust_d
+    mb_box(mut m, mut out, v(1.98, 0.15, -0.33), v(0.04, 0.10, 0.035), 0)
+    m.st = f_steel
+    let yoke = [v(1.22, -0.24, -0.30), v(1.40, 0.08, -0.26), v(1.32, 0.24, -0.20)]
+    mb_tube(mut m, mut out, yoke, 0.018, 5)
+    mb_cyl(mut m, mut out, v(1.32, 0.24, -0.20), v(1.32, 0.24, -0.02), 0.04, 0.04, 7, true)
+    // frame ribs around the torn canopy
+    m.st = f_darker
+    let rib0 = [v(0.74, -0.52, 0.96), v(0.80, -0.16, 1.02), v(0.92, 0.32, 0.78), v(1.02, 0.56, 0.18)]
+    let rib1 = [v(2.24, -0.34, 0.71), v(2.30, 0.02, 0.82), v(2.38, 0.28, 0.50), v(2.44, 0.40, 0.05)]
+    let rib2 = [v(0.86, 0.54, 0.42), v(1.56, 0.78, 0.33), v(2.28, 0.62, 0.22), v(2.78, 0.36, 0.16)]
+    let rib3 = [v(0.92, 0.56, -0.12), v(1.60, 0.80, -0.10), v(2.30, 0.66, -0.14)]
+    mb_tube(mut m, mut out, rib0, 0.045, 6)
+    mb_tube(mut m, mut out, rib1, 0.04, 6)
+    mb_tube(mut m, mut out, rib2, 0.038, 6)
+    mb_tube(mut m, mut out, rib3, 0.034, 6)
+    // bent windshield pillar sticking out
+    m.st = f_steel
+    mb_cyl(mut m, mut out, v(2.86, 0.25, 0.42), v(3.28, 0.62, 0.78), 0.032, 0.026, 7, true)
+    m.st = f_darker
+    mb_cyl(mut m, mut out, v(2.86, 0.25, -0.42), v(3.10, 0.54, -0.52), 0.03, 0.025, 7, true)
+    // torn hull petals at cockpit opening
+    m.st = f_scorch
+    ds_slab(mut m, mut out, v(1.52, 0.58, 0.50), v(2.24, 0.40, 0.38), v(2.38, 0.66, 0.24), v(1.86, 0.88, 0.32), v(0.40, 0.02, -0.02))
+    m.st = f_olive_d
+    ds_slab(mut m, mut out, v(0.76, 0.72, -0.18), v(1.30, 0.86, -0.28), v(1.48, 0.70, -0.44), v(0.82, 0.64, -0.38), v(0.20, 0.04, -0.12))
+    m.st = f_rust
+    ds_slab(mut m, mut out, v(2.55, -0.38, 0.48), v(3.02, -0.32, 0.33), v(3.10, 0.06, 0.22), v(2.62, 0.22, 0.40), v(0.12, 0.02, -0.34))
+    // glass shards in the cockpit frame
+    m.st = f_glass
+    ds_quad2(mut m, mut out, v(0.84, 0.50, 0.86), v(1.22, 0.70, 0.78), v(1.10, 0.40, 0.90), v(0.88, 0.34, 0.96))
+    ds_quad2(mut m, mut out, v(2.36, 0.34, 0.54), v(2.72, 0.52, 0.42), v(2.66, 0.18, 0.52), v(2.40, 0.10, 0.66))
+    ds_quad2(mut m, mut out, v(1.60, 0.66, 0.30), v(2.02, 0.80, 0.20), v(1.94, 0.48, 0.34), v(1.62, 0.42, 0.44))
+    ds_quad2(mut m, mut out, v(1.26, 0.44, -0.26), v(1.62, 0.60, -0.32), v(1.52, 0.22, -0.30), v(1.30, 0.16, -0.24))
+    ds_quad2(mut m, mut out, v(2.44, -0.06, 0.56), v(2.86, 0.12, 0.36), v(2.76, -0.14, 0.44), v(2.50, -0.26, 0.56))
+    // crushed nose tip plates
+    m.st = f_scorch
+    ds_slab(mut m, mut out, v(2.88, -0.56, 0.26), v(3.36, -0.44, 0.14), v(3.22, -0.16, 0.04), v(2.90, -0.24, 0.18), v(0.10, -0.02, 0.28))
+    m.st = f_olive_d
+    ds_slab(mut m, mut out, v(2.86, -0.60, -0.26), v(3.18, -0.50, -0.16), v(3.10, -0.26, -0.08), v(2.90, -0.34, -0.18), v(0.08, 0.02, -0.24))
+    // soot smear on nose
+    m.st = f_soot
+    ds_quad2(mut m, mut out, v(2.10, -0.58, 0.74), v(2.80, -0.40, 0.56), v(2.68, -0.06, 0.66), v(2.08, -0.24, 0.84))
+
+    // ---------------- engine cowling, intakes, mast ----------------
+    m.xf = hx
+    let cowl_xs = [0.62f32, 1.10, 1.62, 2.08, 2.36]
+    let cowl_ws = [0.50f32, 0.66, 0.70, 0.62, 0.44]
+    let cowl_hs = [0.18f32, 0.30, 0.34, 0.28, 0.14]
+    let cowl_cs = [1.20f32, 1.28, 1.32, 1.28, 1.18]
+    let cw0 = ds_ring(mut r, cowl_xs[0], cowl_ws[0], cowl_hs[0], cowl_cs[0], 0.025, fused)
+    let cw1 = ds_ring(mut r, cowl_xs[1], cowl_ws[1], cowl_hs[1], cowl_cs[1], 0.025, fused)
+    let cw2 = ds_ring(mut r, cowl_xs[2], cowl_ws[2], cowl_hs[2], cowl_cs[2], 0.025, fused)
+    let cw3 = ds_ring(mut r, cowl_xs[3], cowl_ws[3], cowl_hs[3], cowl_cs[3], 0.025, fused)
+    let cw4 = ds_ring(mut r, cowl_xs[4], cowl_ws[4], cowl_hs[4], cowl_cs[4], 0.025, fused)
+    let cowl_rg = [cw0, cw1, cw2, cw3, cw4]
+    for i in 0u64..4u64 {
+        for k in 0i32..10i32 {
+            if k == 7 || k == 8 { continue }
+            let kn = (k + 1) % 10
+            let a = ds_ring_at(cowl_rg[i], k)
+            let b = ds_ring_at(cowl_rg[i + 1], k)
+            let c = ds_ring_at(cowl_rg[i + 1], kn)
+            let d = ds_ring_at(cowl_rg[i], kn)
+            let f = ds_pick_olive(mut r, f_olive0, f_olive1, f_olive_d, fused)
+            if (k == 3 || k == 4 || k == 2 || k == 5) && gridlock.rng_chance(mut r, 0.55) { f = f_soot }
+            if i == 3 && gridlock.rng_chance(mut r, 0.5) { f = f_scorch }
+            m.st = f
+            mb_quad(mut m, mut out, a, b, c, d)
+        }
+    }
+    // intakes
+    for side in 0i32..2i32 {
+        let s = if side == 0 { -1.0f32 } else { 1.0f32 }
+        m.st = f_soot
+        mb_cyl(mut m, mut out, v(2.02, 1.34, 0.40 * s), v(2.40, 1.42, 0.45 * s), 0.20, 0.17, 10, false)
+        m.st = f_dark
+        mb_cyl(mut m, mut out, v(2.02, 1.34, 0.40 * s), v(2.28, 1.39, 0.43 * s), 0.205, 0.19, 10, false)
+        m.st = f_soot
+        ds_quad2(mut m, mut out, v(2.41, 1.25, 0.30 * s + 0.12), v(2.41, 1.25, 0.30 * s - 0.12),
+                 v(2.41, 1.55, 0.45 * s), v(2.41, 1.55, 0.45 * s))
+    }
+    // exhausts
+    for side in 0i32..2i32 {
+        let s = if side == 0 { -1.0f32 } else { 1.0f32 }
+        m.st = f_scorch
+        mb_cyl(mut m, mut out, v(0.88, 1.40, 0.62 * s), v(0.56, 1.52, 0.86 * s), 0.115, 0.135, 9, false)
+        m.st = f_soot
+        mb_cyl(mut m, mut out, v(0.56, 1.52, 0.86 * s), v(0.48, 1.55, 0.94 * s), 0.14, 0.15, 9, false)
+    }
+    // mast and gearbox
+    m.st = f_darker
+    mb_cyl(mut m, mut out, v(0.35, 1.15, 0.0), v(0.35, 1.62, 0.0), 0.36, 0.24, 12, false)
+    mb_cyl(mut m, mut out, v(0.35, 1.58, 0.0), v(0.35, 1.82, 0.0), 0.16, 0.13, 10, false)
+    m.st = f_steel
+    mb_cyl(mut m, mut out, v(0.35, 1.50, 0.0), v(0.35, 1.555, 0.0), 0.44, 0.44, 12, true)
+    m.st = f_rust_d
+    mb_cyl(mut m, mut out, v(0.35, 1.60, 0.0), v(0.35, 1.645, 0.0), 0.30, 0.30, 10, true)
+    m.st = f_dark
+    mb_ball(mut m, mut out, v(0.35, 1.90, 0.0), v(0.26, 0.16, 0.26), 12, 7)
+    m.st = f_steel
+    for i in 0i32..5i32 {
+        let a = i.to_f32() * tau / 5.0 + 0.33
+        let p0 = v(0.35 + Geometry.cos(a) * 0.20, 1.95, Geometry.sin(a) * 0.20)
+        let p1 = v(0.35 + Geometry.cos(a) * 0.42, 1.93, Geometry.sin(a) * 0.42)
+        mb_cyl(mut m, mut out, p0, p1, 0.075, 0.06, 8, true)
+    }
+
+    // ---------------- main rotor blades ----------------
+    m.xf = hx
+    ds_rotor_blade(mut m, mut out, hx, 36.0 * d_rad, true, true, false, d_rad, f_blade, f_yellow, f_steel, fused)
+    ds_rotor_blade(mut m, mut out, hx, 204.0 * d_rad, true, false, false, d_rad, f_blade, f_yellow, f_steel, fused)
+    ds_rotor_blade(mut m, mut out, hx, 101.0 * d_rad, false, false, true, d_rad, f_blade, f_yellow, f_steel, fused)
+    ds_rotor_blade(mut m, mut out, hx, 287.0 * d_rad, false, false, true, d_rad, f_blade, f_yellow, f_steel, fused)
+    m.xf = hx
+    m.st = f_rust
+    mb_ball(mut m, mut out, v(0.35, 1.97, 0.0), v(0.29, 0.10, 0.29), 10, 6)
+    m.st = f_steel
+    mb_box(mut m, mut out, v(0.35, 2.08, 0.0), v(0.10, 0.05, 0.10), 0)
+
+    // ---------------- tail boom (kinked) ----------------
+    m.xf = hx
+    let bp = [
+        v(-2.32, 0.30, 0.00),
+        v(-3.12, 0.28, 0.02),
+        v(-3.92, 0.22, 0.06),
+        v(-4.42, 0.10, 0.18),
+        v(-5.12, -0.42, 0.50),
+        v(-5.88, -0.98, 0.84),
+        v(-6.58, -1.42, 1.10)
+    ]
+    let brad = [0.64f32, 0.55, 0.46, 0.40, 0.36, 0.30, 0.25]
+    let bmats = [f_olive0, f_olive_d, f_olive1, f_scorch, f_rust_d, f_olive_d]
+    for i in 0u64..6u64 {
+        m.st = bmats[i]
+        mb_cyl(mut m, mut out, bp[i], bp[i + 1], brad[i], brad[i + 1], 11, i == 5)
+    }
+    m.st = f_rust
+    mb_cyl(mut m, mut out, add(scale(bp[3], 0.82), scale(bp[2], 0.18)), add(scale(bp[3], 0.70), scale(bp[4], 0.30)), 0.445, 0.455, 11, false)
+    m.st = f_soot
+    mb_cyl(mut m, mut out, add(scale(bp[3], 0.60), scale(bp[4], 0.40)), add(scale(bp[3], 0.48), scale(bp[4], 0.52)), 0.43, 0.42, 11, false)
+    m.st = f_rust_d
+    mb_cyl(mut m, mut out, add(scale(bp[1], 0.94), scale(bp[2], 0.06)), add(scale(bp[1], 0.88), scale(bp[2], 0.12)), 0.555, 0.54, 11, false)
+    m.st = f_soot
+    mb_cyl(mut m, mut out, add(scale(bp[5], 0.90), scale(bp[4], 0.10)), add(scale(bp[5], 0.76), scale(bp[4], 0.24)), 0.31, 0.29, 11, false)
+    m.st = f_olive_d
+    ds_slab(mut m, mut out, add(bp[3], v(0.10, 0.24, 0.34)), add(bp[4], v(0.26, 0.26, 0.42)),
+            add(bp[4], v(0.38, 0.46, 0.22)), add(bp[3], v(0.22, 0.50, 0.14)), v(0.02, 0.26, 0.06))
+    m.st = f_scorch
+    ds_slab(mut m, mut out, add(bp[3], v(-0.14, -0.30, -0.30)), add(bp[4], v(-0.30, -0.24, -0.36)),
+            add(bp[4], v(-0.20, -0.42, -0.20)), add(bp[3], v(-0.06, -0.45, -0.16)), v(0.0, -0.16, 0.2))
+    m.st = f_darker
+    let cable0 = [
+        add(bp[1], v(0.0, -0.42, -0.22)),
+        add(bp[2], v(0.0, -0.36, -0.18)),
+        add(bp[3], v(0.02, -0.28, -0.16)),
+        add(bp[4], v(0.06, -0.26, -0.10)),
+        add(bp[5], v(0.02, -0.20, -0.08))
+    ]
+    mb_tube(mut m, mut out, cable0, 0.022, 5)
+    m.st = f_rubber
+    let cable1 = [
+        add(bp[3], v(0.05, -0.38, 0.10)),
+        v(-4.55, -0.95, 0.55),
+        v(-4.70, -1.34, 0.86),
+        v(-4.92, -1.68, 1.18),
+        v(-5.18, -1.78, 1.45)
+    ]
+    mb_tube(mut m, mut out, cable1, 0.018, 5)
+
+    // tail fin, stabilizer, tail rotor
+    m.xf = hx
+    m.st = f_olive_d
+    let a_fin = v(-6.06, -1.02, 0.98)
+    let b_fin = v(-6.84, -1.50, 1.16)
+    let c_fin = v(-7.24, -0.28, 1.13)
+    let d_fin = v(-6.72, -0.06, 0.98)
+    ds_slab(mut m, mut out, a_fin, d_fin, c_fin, b_fin, v(0.02, -0.02, 0.10))
+    m.st = f_soot
+    ds_slab(mut m, mut out, v(-6.64, -0.42, 1.08), v(-6.98, -0.34, 1.13), v(-7.00, -0.74, 1.15), v(-6.70, -0.76, 1.08), v(0.02, 0.0, 0.035))
+    m.st = f_rust
+    ds_slab(mut m, mut out, v(-6.32, -1.12, 1.01), v(-6.72, -1.32, 1.10), v(-6.82, -1.02, 1.11), v(-6.42, -0.88, 1.02), v(0.02, 0.0, 0.035))
+    m.st = f_olive1
+    ds_slab(mut m, mut out, v(-6.02, -0.86, 0.88), v(-6.44, -1.02, 0.90), v(-6.34, -0.98, -0.12), v(-5.94, -0.82, -0.08), v(0.0, 0.07, 0.0))
+    m.st = f_rust
+    ds_slab(mut m, mut out, v(-6.08, -0.94, 1.36), v(-6.48, -1.12, 1.42), v(-6.36, -0.98, 2.02), v(-5.98, -0.86, 1.95), v(0.0, 0.06, 0.0))
+    m.st = f_dark
+    let tail_skid = [v(-6.42, -1.58, 1.06), v(-6.58, -1.78, 1.10), v(-6.70, -1.92, 1.02), v(-6.52, -1.99, 0.86)]
+    mb_tube(mut m, mut out, tail_skid, 0.055, 6)
+    m.st = f_rubber
+    mb_ball(mut m, mut out, v(-6.52, -1.99, 0.86), v(0.10, 0.055, 0.10), 8, 5)
+    let th = v(-6.84, -0.56, 1.31)
+    m.st = f_steel
+    mb_cyl(mut m, mut out, add(th, v(0.0, 0.0, -0.12)), add(th, v(0.0, 0.0, 0.16)), 0.13, 0.10, 10, true)
+    m.st = f_rust_d
+    mb_cyl(mut m, mut out, add(th, v(0.0, 0.0, 0.14)), add(th, v(0.0, 0.0, 0.24)), 0.075, 0.06, 8, true)
+    ds_tail_blade(mut m, mut out, hx, th, 205.0 * d_rad, 1.12, -8.0 * d_rad, 28.0 * d_rad, false, d_rad, f_blade, f_yellow, fused)
+    ds_tail_blade(mut m, mut out, hx, th, 85.0 * d_rad, 1.12, 7.0 * d_rad, -12.0 * d_rad, false, d_rad, f_blade, f_yellow, fused)
+    ds_tail_blade(mut m, mut out, hx, th, 325.0 * d_rad, 1.0, -22.0 * d_rad, 55.0 * d_rad, true, d_rad, f_blade, f_yellow, fused)
+
+    // ---------------- external tanks ----------------
+    m.xf = hx
+    m.st = f_tank
+    mb_cyl(mut m, mut out, v(-1.42, -0.52, 1.36), v(-0.26, -0.57, 1.43), 0.25, 0.31, 10, true)
+    m.st = f_scorch
+    mb_cyl(mut m, mut out, v(-0.26, -0.57, 1.43), v(0.42, -0.60, 1.46), 0.31, 0.25, 10, true)
+    m.st = f_olive_d
+    mb_cyl(mut m, mut out, v(0.42, -0.60, 1.46), v(1.30, -0.52, 1.36), 0.25, 0.20, 10, true)
+    m.st = f_soot
+    mb_cyl(mut m, mut out, v(-0.30, -0.57, 1.43), v(0.46, -0.60, 1.46), 0.325, 0.262, 10, false)
+    m.st = f_dark
+    mb_cyl(mut m, mut out, v(-1.10, -0.54, 1.38), v(-1.02, -0.54, 1.39), 0.275, 0.29, 10, true)
+    mb_cyl(mut m, mut out, v(0.88, -0.55, 1.40), v(0.96, -0.54, 1.39), 0.235, 0.255, 10, true)
+    m.st = f_steel
+    mb_box(mut m, mut out, v(-0.80, -0.28, 1.36), v(0.035, 0.12, 0.035), 0)
+    mb_box(mut m, mut out, v(0.20, -0.34, 1.42), v(0.035, 0.12, 0.035), 0)
+    m.st = f_tank
+    mb_cyl(mut m, mut out, v(-1.36, -0.46, -1.34), v(-0.10, -0.50, -1.40), 0.23, 0.30, 10, true)
+    m.st = f_olive_d
+    mb_cyl(mut m, mut out, v(-0.10, -0.50, -1.40), v(0.62, -0.42, -1.42), 0.30, 0.24, 10, true)
+    m.st = f_rust_d
+    mb_cyl(mut m, mut out, v(0.62, -0.42, -1.42), v(1.32, -0.22, -1.30), 0.24, 0.17, 10, true)
+    m.st = f_soot
+    mb_cyl(mut m, mut out, v(0.58, -0.43, -1.42), v(0.74, -0.39, -1.41), 0.255, 0.235, 10, true)
+    m.st = f_dark
+    mb_cyl(mut m, mut out, v(-1.02, -0.47, -1.36), v(-0.94, -0.47, -1.37), 0.26, 0.275, 10, true)
+
+    // ---------------- skids ----------------
+    m.xf = hx
+    m.st = f_dark
+    let skid_r = [
+        v(-1.62, -1.16, 0.94), v(-1.10, -1.10, 1.08), v(-0.20, -1.02, 1.20),
+        v(0.70, -1.00, 1.26), v(1.40, -0.98, 1.28), v(1.92, -0.80, 1.14)
+    ]
+    mb_tube(mut m, mut out, skid_r, 0.082, 8)
+    m.st = f_rust
+    mb_cyl(mut m, mut out, v(1.42, -0.98, 1.28), v(1.88, -0.82, 1.15), 0.082, 0.070, 8, true)
+    m.st = f_dark
+    mb_cyl(mut m, mut out, v(-0.86, -0.92, 0.64), v(-0.92, -1.06, 1.08), 0.075, 0.07, 8, false)
+    mb_cyl(mut m, mut out, v(0.98, -0.92, 0.64), v(1.02, -1.00, 1.20), 0.075, 0.07, 8, false)
+    m.st = f_steel
+    mb_box(mut m, mut out, v(-0.86, -0.90, 0.60), v(0.11, 0.05, 0.11), 0)
+    mb_box(mut m, mut out, v(0.98, -0.90, 0.60), v(0.11, 0.05, 0.11), 0)
+    m.st = f_rust_d
+    let skid_tip = [v(1.55, -1.00, 1.30), v(2.05, -0.96, 1.42), v(2.35, -0.88, 1.62)]
+    mb_tube(mut m, mut out, skid_tip, 0.075, 7)
+    m.st = f_dark
+    let skid_l = [
+        v(-2.06, -1.82, -1.06), v(-1.60, -1.96, -1.12), v(-0.70, -1.94, -1.16),
+        v(0.40, -1.98, -1.16), v(1.36, -2.00, -1.12), v(1.98, -2.00, -1.04),
+        v(2.22, -1.88, -0.94)
+    ]
+    mb_tube(mut m, mut out, skid_l, 0.085, 8)
+    m.st = f_rust
+    mb_cyl(mut m, mut out, v(1.34, -2.00, -1.12), v(1.60, -2.00, -1.09), 0.088, 0.088, 8, true)
+    m.st = f_steel
+    mb_box(mut m, mut out, v(0.40, -2.055, -1.16), v(0.34, 0.035, 0.095), 0)
+    mb_box(mut m, mut out, v(-1.10, -2.035, -1.14), v(0.30, 0.035, 0.095), 0)
+    m.st = f_dark
+    mb_cyl(mut m, mut out, v(-0.82, -0.94, -0.66), v(-1.12, -1.94, -1.14), 0.078, 0.07, 8, false)
+    mb_cyl(mut m, mut out, v(1.00, -0.94, -0.66), v(1.20, -1.98, -1.12), 0.078, 0.07, 8, false)
+    m.st = f_steel
+    mb_box(mut m, mut out, v(-0.82, -0.90, -0.60), v(0.11, 0.05, 0.11), 0)
+    mb_box(mut m, mut out, v(1.00, -0.90, -0.60), v(0.11, 0.05, 0.11), 0)
+    mb_box(mut m, mut out, v(-1.12, -1.94, -1.12), v(0.09, 0.06, 0.10), 0)
+    mb_box(mut m, mut out, v(1.20, -1.98, -1.10), v(0.09, 0.06, 0.10), 0)
+
+    // ---------------- patches and small details on hull ----------------
+    m.xf = hx
+    m.st = f_rust
+    ds_quad2(mut m, mut out, v(-1.62, 0.10, 1.225), v(-0.92, 0.16, 1.215), v(-1.02, 0.48, 1.175), v(-1.68, 0.36, 1.18))
+    ds_quad2(mut m, mut out, v(0.92, -0.42, 1.19), v(1.56, -0.34, 1.16), v(1.50, 0.02, 1.15), v(0.94, -0.08, 1.175))
+    m.st = f_soot
+    ds_quad2(mut m, mut out, v(0.74, 0.52, 1.10), v(1.28, 0.42, 1.06), v(1.34, 0.72, 0.94), v(0.78, 0.80, 0.98))
+    ds_quad2(mut m, mut out, v(1.86, 0.18, 1.02), v(2.34, 0.10, 0.90), v(2.30, 0.44, 0.82), v(1.84, 0.50, 0.94))
+    m.st = f_rust_d
+    ds_quad2(mut m, mut out, v(-2.16, -0.22, 1.08), v(-1.72, -0.16, 1.13), v(-1.78, 0.24, 1.08), v(-2.24, 0.12, 1.02))
+    m.st = f_soot
+    ds_quad2(mut m, mut out, v(0.82, 1.40, 0.20), v(1.48, 1.44, 0.12), v(1.52, 1.40, -0.20), v(0.84, 1.36, -0.16))
+    ds_quad2(mut m, mut out, v(1.62, 1.38, 0.34), v(2.02, 1.34, 0.28), v(2.02, 1.32, -0.06), v(1.62, 1.34, -0.04))
+    m.st = f_rust
+    ds_quad2(mut m, mut out, v(-1.52, -0.28, -1.21), v(-0.82, -0.20, -1.22), v(-0.90, 0.18, -1.18), v(-1.58, 0.06, -1.17))
+    ds_quad2(mut m, mut out, v(0.94, 0.06, -1.18), v(1.56, 0.12, -1.14), v(1.50, 0.46, -1.08), v(0.90, 0.42, -1.12))
+    m.st = f_soot
+    ds_quad2(mut m, mut out, v(1.46, -0.78, -1.00), v(2.08, -0.62, -0.92), v(2.02, -0.22, -0.98), v(1.42, -0.38, -1.06))
+    m.st = f_darker
+    mb_cyl(mut m, mut out, v(-1.82, 0.98, -0.22), v(-2.02, 1.62, -0.32), 0.028, 0.012, 6, true)
+    mb_cyl(mut m, mut out, v(0.02, 1.13, 0.38), v(0.12, 1.70, 0.58), 0.026, 0.010, 6, true)
+    m.st = f_steel
+    mb_box(mut m, mut out, v(-1.82, 0.96, -0.22), v(0.10, 0.04, 0.10), 0)
+    m.st = f_olive_d
+    ds_slab(mut m, mut out, v(-2.02, 0.56, 0.95), v(-1.56, 0.58, 1.01), v(-1.54, 0.84, 0.93), v(-2.00, 0.80, 0.88), v(0.0, 0.0, 0.035))
+    m.st = f_steel
+    mb_cyl(mut m, mut out, v(-1.98, 0.42, 1.075), v(-1.52, 0.42, 1.115), 0.018, 0.018, 6, true)
+    m.st = f_rust_d
+    mb_box(mut m, mut out, v(-1.78, 0.02, 1.19), v(0.04, 0.06, 0.015), 0)
+
+    // ================= WORLD-SPACE DEBRIS =================
+    m.xf = x0
+
+    m.st = f_soot
+    ds_quad2(mut m, mut out, v(0.4, 0.012, -0.4), v(0.6, 0.016, 2.2), v(4.6, 0.014, 2.8), v(5.2, 0.010, 0.2))
+    m.st = f_dirt
+    ds_quad2(mut m, mut out, v(1.2, 0.020, 2.4), v(2.0, 0.024, 3.6), v(4.4, 0.018, 3.2), v(3.8, 0.015, 1.9))
+
+    // broken rotor blade stuck in the ground
+    let base = v(2.35, -0.14, 4.05)
+    let b0 = compose(x0, trans(base), fused)
+    let b1 = compose(b0, rot_z(64.0 * d_rad), fused)
+    m.xf = compose(b1, rot_y(-38.0 * d_rad), fused)
+    let bpos = 0.0f32
+    let bchord = 0.52f32
+    let bthick = 0.075f32
+    for i in 0i32..5i32 {
+        let blen = 0.94f32
+        let bend = (if i == 0 { 4.0f32 } else if i == 1 { -8.0f32 } else if i == 2 { 16.0f32 } else if i == 3 { 26.0f32 } else { 18.0f32 }) * d_rad
+        let twist = (if i == 0 { 6.0f32 } else if i == 1 { 12.0f32 } else if i == 2 { -10.0f32 } else { -18.0f32 }) * d_rad
+        let xf0 = compose(m.xf, trans(v(bpos, 0.0, 0.0)), fused)
+        let xf1 = compose(xf0, rot_z(bend), fused)
+        m.xf = compose(xf1, ds_rot_x(twist), fused)
+        let c = bchord * (1.0 - 0.11 * i.to_f32())
+        let t = bthick * (1.0 - 0.12 * i.to_f32())
+        let a = v(0.0, -t * 0.5, c)
+        let b = v(blen, -t * 0.32, c * 0.94)
+        let c1 = v(blen, t * 0.32, c * 0.94)
+        let d = v(0.0, t * 0.5, c)
+        let e = v(blen, t * 0.32, -c * 0.92)
+        let g = v(blen, -t * 0.32, -c * 0.92)
+        let h = v(0.0, -t * 0.5, -c)
+        let k = v(0.0, t * 0.5, -c)
+        m.st = if i == 0 { f_scorch } else if i == 1 { f_rust_d } else { f_blade }
+        mb_quad(mut m, mut out, a, b, c1, d)
+        mb_quad(mut m, mut out, g, h, k, e)
+        mb_quad(mut m, mut out, a, h, g, b)
+        mb_quad(mut m, mut out, d, c1, e, k)
+        if i == 4 {
+            m.st = f_yellow
+            mb_quad(mut m, mut out, b, g, e, c1)
+            mb_quad(mut m, mut out, v(blen - 0.16, -t * 0.34, c * 0.95), v(blen, -t * 0.32, c * 0.94),
+                    v(blen, t * 0.32, c * 0.94), v(blen - 0.16, t * 0.34, c * 0.95))
+        }
+        if i == 0 {
+            m.st = f_rust
+            mb_quad(mut m, mut out, h, a, d, k)
+            mb_quad(mut m, mut out, a, v(-0.14, t * 0.2, c * 0.3), v(-0.05, -t * 0.3, -c * 0.2), h)
+        }
+        bpos = 0.0
+        bchord = c
+    }
+    m.st = f_dirt
+    mb_ball(mut m, mut out, v(2.18, 0.01, 3.96), v(0.42, 0.12, 0.34), 9, 5)
+    mb_ball(mut m, mut out, v(2.62, 0.00, 4.16), v(0.28, 0.09, 0.24), 8, 5)
+    m.st = f_darker
+    ds_slab(mut m, mut out, v(2.02, 0.06, 3.90), v(2.38, 0.18, 4.02), v(2.44, 0.10, 4.34), v(2.12, 0.09, 4.22), v(0.0, 0.05, 0.0))
+
+    // torn hull skin panels lying around
+    m.st = f_olive1
+    ds_slab(mut m, mut out, v(2.72, 0.045, 2.36), v(3.66, 0.030, 2.20), v(3.88, 0.070, 3.06), v(2.94, 0.055, 3.16), v(0.0, 0.055, 0.0))
+    m.st = f_scorch
+    ds_slab(mut m, mut out, v(2.98, 0.060, 3.04), v(3.70, 0.045, 2.74), v(3.92, 0.32, 2.96), v(3.26, 0.36, 3.30), v(0.0, 0.05, 0.02))
+    m.st = f_rust
+    ds_slab(mut m, mut out, v(3.62, 0.060, 4.22), v(4.42, 0.050, 3.96), v(4.62, 0.24, 4.24), v(3.86, 0.28, 4.56), v(0.02, 0.05, 0.02))
+    m.st = f_olive_d
+    ds_slab(mut m, mut out, v(-2.72, 0.045, 2.22), v(-1.94, 0.030, 2.44), v(-1.78, 0.10, 3.08), v(-2.58, 0.08, 2.94), v(0.0, 0.05, 0.0))
+    m.st = f_rust_d
+    ds_slab(mut m, mut out, v(-1.30, 0.045, 3.10), v(-0.54, 0.035, 2.86), v(-0.36, 0.14, 3.46), v(-1.02, 0.16, 3.72), v(0.0, 0.05, 0.0))
+    m.st = f_soot
+    ds_slab(mut m, mut out, v(-4.08, 0.040, 2.56), v(-3.28, 0.030, 2.42), v(-3.14, 0.12, 3.02), v(-3.94, 0.10, 3.10), v(0.0, 0.05, 0.0))
+
+    // scattered glass
+    let gpos = [
+        v(3.86, 0.055, 1.46), v(4.24, 0.070, 1.80), v(3.60, 0.050, 1.06),
+        v(4.52, 0.060, 1.36), v(3.02, 0.048, 1.62), v(4.10, 0.046, 0.72)
+    ]
+    m.st = f_glass
+    for i in 0u64..6u64 {
+        let gp = gpos[i]
+        let fi = i.to_f32()
+        let s = 0.14 + 0.05 * (i % 3).to_f32()
+        ds_quad2(mut m, mut out, gp, add(gp, v(s, 0.01, s * 0.35)),
+                 add(gp, v(s * 0.45, 0.03 + 0.02 * fi, s * 0.95)), add(gp, v(-s * 0.15, 0.012, s * 0.50)))
+    }
+
+    // thrown troop seat near the door
+    let s0 = compose(x0, trans(v(0.95, 0.10, 2.42)), fused)
+    let s1 = compose(s0, ds_rot_x(62.0 * d_rad), fused)
+    let s2 = compose(s1, rot_y(28.0 * d_rad), fused)
+    m.xf = compose(s2, rot_z(8.0 * d_rad), fused)
+    m.st = f_cloth
+    mb_box(mut m, mut out, v(0.0, 0.06, 0.0), v(0.26, 0.05, 0.22), 0)
+    m.st = f_cloth_d
+    mb_box(mut m, mut out, v(-0.27, 0.36, 0.0), v(0.035, 0.30, 0.22), 0)
+    m.st = f_dark
+    mb_cyl(mut m, mut out, v(-0.20, -0.26, -0.17), v(-0.20, 0.0, -0.17), 0.018, 0.018, 6, false)
+    mb_cyl(mut m, mut out, v(0.20, -0.26, -0.17), v(0.20, 0.0, -0.17), 0.018, 0.018, 6, false)
+    mb_cyl(mut m, mut out, v(-0.20, -0.26, 0.17), v(-0.20, 0.0, 0.17), 0.018, 0.018, 6, false)
+    mb_cyl(mut m, mut out, v(0.20, -0.26, 0.17), v(0.20, 0.0, 0.17), 0.018, 0.018, 6, false)
+    m.st = f_rust
+    ds_slab(mut m, mut out, v(-0.24, 0.22, -0.20), v(0.02, 0.26, -0.18), v(0.12, 0.40, -0.34), v(-0.16, 0.36, -0.38), v(0.0, 0.03, 0.0))
+
+    // broken skid/strut fragment and engine debris
+    m.st = f_dark
+    let frag0 = [v(-1.10, 0.09, 3.06), v(-0.52, 0.08, 3.44), v(0.16, 0.10, 3.50), v(0.62, 0.24, 3.30)]
+    mb_tube(mut m, mut out, frag0, 0.075, 8)
+    m.st = f_steel
+    mb_box(mut m, mut out, v(-1.14, 0.08, 3.02), v(0.12, 0.07, 0.10), 0)
+    m.st = f_rust
+    mb_cyl(mut m, mut out, v(0.34, 0.08, 3.62), v(0.84, 0.10, 3.84), 0.062, 0.055, 7, true)
+    m.st = f_scorch
+    let frag1 = [
+        v(-0.62, 0.10, 4.22), v(-0.14, 0.16, 4.46), v(0.38, 0.12, 4.40),
+        v(0.66, 0.09, 4.06), v(0.40, 0.07, 3.74)
+    ]
+    mb_tube(mut m, mut out, frag1, 0.060, 7)
+    m.st = f_dark
+    let frag2 = [v(-0.46, 0.08, 4.28), v(0.04, 0.13, 4.36), v(0.36, 0.10, 4.14)]
+    mb_tube(mut m, mut out, frag2, 0.045, 6)
+    m.st = f_rust_d
+    let frag3 = [v(4.66, 0.08, 2.52), v(4.96, 0.12, 2.14), v(5.28, 0.08, 2.24), v(5.42, 0.06, 2.62)]
+    mb_tube(mut m, mut out, frag3, 0.045, 6)
+    m.st = f_darker
+    let frag4 = [v(4.74, 0.07, 2.64), v(5.04, 0.16, 2.36), v(5.32, 0.07, 2.42)]
+    mb_tube(mut m, mut out, frag4, 0.035, 6)
+
+    // loose fuselage chunks and soot clods
+    m.st = f_olive_d
+    ds_slab(mut m, mut out, v(4.86, 0.14, 3.24), v(5.58, 0.10, 3.02), v(5.74, 0.34, 3.34), v(5.08, 0.40, 3.56), v(0.02, 0.07, 0.02))
+    m.st = f_scorch
+    ds_slab(mut m, mut out, v(1.28, 0.06, 4.62), v(2.02, 0.05, 4.90), v(2.18, 0.18, 4.50), v(1.50, 0.22, 4.30), v(0.0, 0.06, 0.0))
+    m.st = f_rust
+    ds_slab(mut m, mut out, v(-3.42, 0.06, 3.92), v(-2.72, 0.05, 4.14), v(-2.58, 0.20, 3.74), v(-3.26, 0.24, 3.54), v(0.0, 0.06, 0.02))
+    m.st = f_olive0
+    ds_slab(mut m, mut out, v(5.32, 0.05, 1.74), v(5.86, 0.04, 1.58), v(5.98, 0.12, 1.94), v(5.44, 0.14, 2.08), v(0.0, 0.04, 0.0))
+    m.st = f_dirt
+    mb_ball(mut m, mut out, v(2.86, 0.05, 4.62), v(0.26, 0.10, 0.20), 8, 5)
+    mb_ball(mut m, mut out, v(3.42, 0.04, 4.88), v(0.20, 0.08, 0.24), 8, 5)
+    mb_ball(mut m, mut out, v(1.66, 0.04, 4.16), v(0.22, 0.08, 0.16), 8, 5)
+    mb_ball(mut m, mut out, v(4.16, 0.03, 4.66), v(0.16, 0.06, 0.20), 7, 4)
+    m.st = f_soot
+    mb_ball(mut m, mut out, v(3.94, 0.10, 2.26), v(0.22, 0.10, 0.26), 8, 5)
+    mb_ball(mut m, mut out, v(1.92, 0.06, 2.92), v(0.16, 0.07, 0.18), 7, 4)
+    m.st = f_rubber
+    let hose = [
+        v(3.34, 0.04, 2.66), v(3.70, 0.03, 2.94), v(4.06, 0.04, 2.88),
+        v(4.30, 0.05, 3.16), v(4.62, 0.03, 3.10)
+    ]
+    mb_tube(mut m, mut out, hose, 0.026, 5)
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsHeli")
+pub fn grid_placed_dsHeli(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsHeli(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

@@ -1,0 +1,131 @@
+namespace gridlock
+
+// The flight target stays fixed throughout the tick, even when the beam
+// finds the player during the visibility check between guidance and motion.
+@derive(Copy) @repr(C) pub struct DispatchLook {
+    target: DynamicsVec, player: DynamicsVec, velocity: DynamicsVec
+    elapsed: f32, distance: f32, air: bool, away: bool
+}
+@derive(Copy) @repr(C) pub struct DispatchSearch {
+    position: DynamicsVec, speed: DynamicsVec, beam: DynamicsVec
+    yaw: f32, pitch: f32, bank: f32, fire: f32
+}
+@repr(C) pub struct DispatchGuide {
+    via: DynamicsVec, start: DynamicsVec, heading: DynamicsVec
+    ahead: f32, route: bool, sight: bool
+}
+@repr(C) pub struct DispatchFlight {
+    rotation: TrafficQuaternion, origin: DynamicsVec, shoot: bool
+}
+
+@export("grid_dispatch_guide")
+pub fn dispatch_guide(s: DispatchSearch, look: DispatchLook, road: DynamicsVec,
+                      tangent: DynamicsVec, length: f32, exposed: bool) -> DispatchGuide needs { Math } {
+    let target = look.target
+    let start = s.position
+    start.y = target.y
+    let behind = ped_flat(dyn_sub(start,target))
+    behind.x += 0.01
+    let back = contact_unit(behind)
+    let sight = !look.away && look.distance<130.0 && contact_length(dyn_sub(s.beam,look.player))<11.0
+    let g = DispatchGuide { via:road, start, heading:tangent, ahead:0.0, route:false, sight }
+    if look.air {
+        let side = DynamicsVec {x:-back.z,y:0.0,z:back.x}
+        g.via = pose_offset(pose_offset(target,back,34.0),side,12.0*Math.sin(look.elapsed*0.4))
+    } else if exposed || contact_length(ped_flat(dyn_sub(road,target)))>45.0 {
+        let side = DynamicsVec {x:-tangent.z,y:0.0,z:tangent.x}
+        g.via = pose_offset(pose_offset(target,back,24.0),side,20.0)
+    } else {
+        let d = if dyn_dot(tangent,back)<0.0 { dyn_mul(tangent,-1.0) } else { tangent }
+        g.via = pose_offset(road,d,minf(22.0,length*0.4))
+        let delta = dyn_sub(g.via,start)
+        if contact_length(ped_flat(delta))>40.0 {
+            let speed = contact_length(s.speed)
+            g.route = true
+            g.heading = if speed>2.0 { contact_unit(ped_flat(s.speed)) } else { delta }
+            g.ahead = speed.fma(0.8,16.0)
+        }
+    }
+    g
+}
+
+priv fn search_limit(v: DynamicsVec, maximum: f32) -> DynamicsVec needs { Math } {
+    let speed = contact_length(v)
+    if speed>maximum { dyn_mul(v,maximum/speed) } else { v }
+}
+
+priv fn search_beam(mut s: DispatchSearch, look: DispatchLook, unseen: f32, radius: f32, stars: i32, dt: f32) needs { Math } {
+    let aim = look.player
+    if unseen<1.2 {
+        aim = pose_offset(aim,look.velocity,0.25)
+    } else {
+        let scan = DynamicsVec {x:Math.cos(look.elapsed*0.9),y:0.0,z:Math.sin(look.elapsed*1.3)}
+        aim = pose_offset(look.target,scan,minf(30.0,radius*0.4))
+    }
+    aim.y = look.player.y
+    let delta = dyn_mul(dyn_sub(aim,s.beam),3.5*dt)
+    let rate = if stars>4 { 26.0f32 } else { 21.0f32 }
+    s.beam = dyn_add(s.beam,search_limit(delta,rate*dt))
+}
+
+@export("grid_dispatch_flight")
+pub fn dispatch_flight(mut s: DispatchSearch, look: DispatchLook, via: DynamicsVec, ground: f32,
+                       unseen: f32, radius: f32, stars: i32, inactive: bool, dt: f32) -> DispatchFlight needs { Math, FpsTrig } {
+    let to = via
+    let rise = if look.air { 6.0f32 } else { 27.0f32 }
+    to.y = if look.away { s.position.y+30.0 } else {
+        Math.sin(look.elapsed*0.5).fma(2.0,maxf(look.target.y,to.y)+rise)
+    }
+    if look.air { to.y = maxf(to.y,ground+12.0) }
+    let old = s.speed
+    let desired = dyn_mul(dyn_sub(to,s.position),0.95)
+    if look.air { desired = dyn_add(desired,look.velocity) }
+    let limit = if look.air { 56.0f32 } else { 47.0f32 }
+    s.speed = pose_mix(search_limit(desired,limit),old,Math.exp(-1.7*dt))
+    s.speed.y = clamp(s.speed.y,-9.0,if look.air { 17.0 } else { 9.0 })
+    s.position = pose_offset(s.position,s.speed,dt)
+    let delta = ped_flat(dyn_sub(look.target,s.position))
+    let acc = dyn_mul(dyn_sub(s.speed,old),1.0/dt)
+    let dir = if contact_length(s.speed)>16.0 { s.speed } else { delta }
+    s.yaw = wrap_angle(Math.atan2(dir.z,dir.x)-s.yaw).fma(1.0-Math.exp(-1.8*dt),s.yaw)
+    let pair = FpsTrig.pair(s.yaw)
+    let forward = DynamicsVec {x:pair.c,y:0.0,z:pair.s}
+    let right = DynamicsVec {x:-pair.s,y:0.0,z:pair.c}
+    let pitch = dyn_dot(s.speed,forward).fma(0.008,dyn_dot(acc,forward)*0.025)
+    let bank = dyn_dot(s.speed,right).fma(0.010,dyn_dot(acc,right)*0.03)
+    s.pitch = dyn_damp(s.pitch,clamp(pitch,-0.35,0.4),4.0,dt)
+    s.bank = dyn_damp(s.bank,clamp(bank,-0.35,0.35),4.0,dt)
+    let yaw = step_orientation(DynamicsVec {x:0.0,y:1.0,z:0.0},-s.yaw)
+    let rotation = sync_tilt(yaw,-s.pitch,s.bank)
+    search_beam(mut s,look,unseen,radius,stars,dt)
+
+    let shot = DispatchFlight {rotation,origin:s.position,shoot:false}
+    let reach = if look.air { 110.0f32 } else { 75.0f32 }
+    if stars>=4 && look.distance<reach && unseen<1.0 && !inactive {
+        s.fire -= dt
+        if s.fire<=0.0 {
+            let burst = if stars>4 { 1.6f32 } else { 0.7f32 }
+            s.fire = if Math.modulo(look.elapsed,6.0)<burst { 0.16 } else if stars>4 { 1.1 } else { 2.2 }
+            shot.shoot = true
+            shot.origin = pose_offset(s.position,right,if dyn_dot(delta,right)>0.0 { 1.3 } else { -1.3 })
+            shot.origin.y += 1.0
+        }
+    }
+    shot
+}
+
+test "Air Four checks the beam edge and freezes the trigger at the range boundary" {
+    provide { Math, FpsTrig } {
+        let zero = DynamicsVec {x:0.0,y:0.0,z:0.0}
+        let forward = DynamicsVec {x:1.0,y:0.0,z:0.0}
+        let look = DispatchLook {target:zero,player:zero,velocity:zero,elapsed:0.1,distance:75.0,air:false,away:false}
+        let state = DispatchSearch {position:forward,speed:zero,beam:dyn_mul(forward,11.0),yaw:0.0,pitch:0.0,bank:0.0,fire:0.01}
+        let guide = dispatch_guide(state,look,zero,forward,90.0,false)
+        assert !guide.sight && !guide.route && guide.via.x==22.0
+        let wait = dispatch_flight(mut state,look,guide.via,0.0,0.0,20.0,5,false,0.02)
+        assert !wait.shoot && state.fire==0.01
+        look.distance = 74.0
+        let ready = dispatch_flight(mut state,look,guide.via,0.0,0.0,20.0,5,false,0.02)
+        assert ready.shoot && state.fire==0.16
+    }
+}

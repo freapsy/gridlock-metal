@@ -1,0 +1,140 @@
+namespace gridlock
+
+// The host samples scene geometry once. Every candidate keeps its original
+// order so equal scores prefer the first heading (straight ahead first).
+@derive(Copy) @repr(C) pub struct PedRay {
+    direction: DynamicsVec, offset: f32, hit: f32
+}
+@derive(Copy) @repr(C) pub struct PedNeighbour {
+    delta: DynamicsVec, velocity: DynamicsVec, hero: bool, wide: bool
+}
+@repr(C) pub struct PedQueue {
+    current: DynamicsVec, ahead: [DynamicsVec; 11]
+    half: DynamicsVec, speed: f32, phase: i32
+}
+@derive(Copy) @repr(C) pub struct PedSteer {
+    position: DynamicsVec, goal: DynamicsVec
+    street: PedStreet, low: f32, high: f32
+    distance: f32, speed: f32, bearing: f32, previous: f32
+    constrained: bool, pram: bool
+}
+@repr(C) pub struct PedHeading {
+    direction: DynamicsVec, slow: f32
+}
+
+// Leaving a narrow pavement costs more than returning from outside it.
+// Allow turns at both ends of a segment.
+priv fn ped_edge_cost(s: PedSteer, d: DynamicsVec) -> f32 {
+    if !s.constrained { return 0.0 }
+    let right = ped_side(s.street.direction)
+    let target = dyn_add(s.position, dyn_mul(d, minf(1.7, s.distance)))
+    let point = dyn_sub(target, s.street.origin)
+    let along = dyn_dot(point, s.street.direction)
+    if along <= 1.0 || along >= s.street.length - 1.0 { return 0.0 }
+    let lateral = dyn_dot(point, right)
+    let over = maxf(s.low - 0.2 - lateral, lateral - s.high - 0.2)
+    if over <= 0.0 { return 0.0 }
+    let before = dyn_dot(dyn_sub(s.position, s.street.origin), right)
+    minf(over, 2.0) * 4.0 + (if before > s.low - 0.3 && before < s.high + 0.3 { 1.0 } else { 0.0 })
+}
+
+priv fn ped_near_cost(p: PedNeighbour, velocity: DynamicsVec, pram: bool) -> f32 needs { Math } {
+    let relative = dyn_sub(velocity, p.velocity)
+    let square = dyn_dot(relative, relative)
+    let t = if square > 0.001 { clamp(dyn_dot(p.delta, relative) / square, 0.0, 2.4) } else { 0.0f32 }
+    let separation = dyn_sub(p.delta, dyn_mul(relative, t))
+    let distance = Math.sqrt(dyn_dot(separation, separation))
+    let radius = if p.hero { 0.8f32 } else {
+        0.66f32 + (if p.wide { 0.3 } else { 0.0 }) + (if pram { 0.2 } else { 0.0 })
+    }
+    if distance >= radius { return 0.0 }
+    (radius - distance) / radius * 2.4 / (0.35 + t)
+}
+
+// Match the speed of walkers immediately ahead. The player affects the
+// heading above, but does not belong to the line of walkers.
+priv fn ped_pace(people: [PedNeighbour], d: DynamicsVec, speed: f32, clear: f32) -> f32 {
+    let slow = if clear < 0.32 { 0.0f32 } else { dyn_sat(clear / 0.8) }
+    let right = ped_side(d)
+    for i in 0u64..people.len() {
+        let p = people[i]
+        if p.hero { continue }
+        let ahead = dyn_dot(p.delta, d)
+        if ahead > 0.1 && ahead < 1.25 && dyn_abs(dyn_dot(p.delta, right)) < 0.42 {
+            let forward = maxf(0.0, dyn_dot(p.velocity, d))
+            let pace = (ahead - 0.72).fma(1.5, forward)
+            slow = minf(slow, dyn_sat(pace / maxf(0.3, speed)))
+        }
+    }
+    slow
+}
+
+// Cars caught in a junction get six seconds here. This test is specific
+// to walking inside the crossing, separate from the kerb's ten-second rule.
+priv fn ped_held(street: PedStreet, cars: [PedQueue], ray: u64) -> bool needs { Math } {
+    if !street.controlled || ped_light(street, street.phase, street.now - 6.0) == PED_RED { return false }
+    for i in 0u64..cars.len() {
+        if cars[i].speed > 2.5 || ped_light(street, cars[i].phase, street.now) == PED_GREEN { continue }
+        let p = cars[i].current
+        let q = cars[i].ahead[ray]
+        let half = cars[i].half
+        let reach = half.z + 0.9
+        if p.x > 0.0 && dyn_abs(p.z) < reach { continue }
+        if (dyn_abs(q.z) < reach || p.z * q.z < 0.0) && q.x > half.x && q.x < half.x + 6.0 { return true }
+    }
+    false
+}
+
+@export("grid_ped_steer")
+pub fn pedestrian_steer(s: PedSteer, rays: [PedRay], people: [PedNeighbour], cars: [PedQueue]) -> PedHeading needs { Math } {
+    assert rays.len() == 11
+    let best = PedHeading { direction: s.goal, slow: 0.0 }
+    let minimum = 1000000000.0f32
+    let free = 0.0f32
+    let chosen = 0u64
+    for i in 0u64..rays.len() {
+        let ray = rays[i]
+        let turn = wrap_angle(s.bearing + ray.offset - s.previous)
+        let cost = dyn_abs(ray.offset) * 0.60 - 0.05 * ray.offset + 0.14 * dyn_abs(turn)
+        let clear = if ray.hit > 0.0 { ray.hit - 0.2 } else { 2.4f32 }
+        if clear < 2.3 {
+            cost += 9.0 * (1.0 - clear / 2.4) + (if clear < 0.3 { 25.0 } else { 0.0 })
+        }
+        cost += ped_edge_cost(s, ray.direction)
+        let velocity = dyn_mul(ray.direction, s.speed)
+        for k in 0u64..people.len() {
+            cost += ped_near_cost(people[k], velocity, s.pram)
+        }
+        if cost < minimum {
+            minimum = cost
+            best.direction = ray.direction
+            free = clear
+            chosen = i
+        }
+    }
+    if !ped_held(s.street, cars, chosen) {
+        best.slow = ped_pace(people, best.direction, s.speed, free)
+    }
+    best
+}
+
+test "ped steer follows walkers but not the player" {
+    let d = DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }
+    let p = PedNeighbour { delta: dyn_mul(d, 0.72), velocity: dyn_mul(d, 0.5), hero: false, wide: false }
+    let people = [p]
+    assert ped_pace(people, d, 2.0, 2.4) == 0.25
+    people[0].hero = true
+    assert ped_pace(people, d, 2.0, 2.4) == 1.0
+    assert ped_pace(people, d, 2.0, 0.15) == 0.0
+}
+test "ped steer predicts contact with a wide neighbour" {
+    provide { Math } {
+        let d = DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }
+        let p = PedNeighbour { delta: DynamicsVec { x: 1.0, y: 0.0, z: 0.9 },
+                               velocity: dyn_mul(d, 0.0), hero: false, wide: false }
+        assert ped_near_cost(p, d, false) == 0.0
+        p.wide = true
+        assert ped_near_cost(p, d, false) > 0.0
+        assert ped_near_cost(p, dyn_mul(d, -1.0), false) == 0.0
+    }
+}

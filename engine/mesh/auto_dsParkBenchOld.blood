@@ -1,0 +1,511 @@
+namespace mesh
+
+@derive(Copy) struct PboSlatDef { c: V3, n: V3, w: f32, t: f32 }
+@derive(Copy) struct PboSlatBasis { u: V3, v: V3 }
+@derive(Copy) struct PboSag { dy: f32, twist: f32 }
+@derive(Copy) struct PboRing { p0: V3, p1: V3, p2: V3, p3: V3, p4: V3, p5: V3, p6: V3, p7: V3 }
+@derive(Copy) struct PboLeafSeed { idx: i32, x: f32, vf: f32, stack: f32 }
+
+priv fn dsParkBenchOld_pbo_clamp(val: f32, lo: f32, hi: f32) -> f32 {
+    if !(val >= lo) { return lo }
+    if val > hi { return hi }
+    val
+}
+
+priv fn dsParkBenchOld_pbo_rgb(hex: u32) -> V3 {
+    v(((hex >> 16) & 255).to_f32() / 255.0,
+      ((hex >> 8) & 255).to_f32() / 255.0,
+      (hex & 255).to_f32() / 255.0)
+}
+
+priv fn dsParkBenchOld_pbo_quad2(mut m: Builder, mut out: [Command], a: V3, b: V3, c: V3, d: V3) {
+    mb_quad(mut m, mut out, a, b, c, d)
+    mb_quad(mut m, mut out, d, c, b, a)
+}
+
+priv fn dsParkBenchOld_pbo_slat(idx: i32) -> PboSlatDef needs { Geometry } {
+    if idx == 0 { return PboSlatDef { c: v(0.0, 0.398, 0.254), n: norm(v(0.0, 0.87, 0.49)), w: 0.062, t: 0.024 } }
+    if idx == 1 { return PboSlatDef { c: v(0.0, 0.422, 0.180), n: norm(v(0.0, 0.985, 0.17)), w: 0.064, t: 0.024 } }
+    if idx == 2 { return PboSlatDef { c: v(0.0, 0.425, 0.102), n: norm(v(0.0, 1.00, -0.04)), w: 0.064, t: 0.024 } }
+    if idx == 3 { return PboSlatDef { c: v(0.0, 0.415, 0.024), n: norm(v(0.0, 0.988, -0.155)), w: 0.064, t: 0.024 } }
+    if idx == 4 { return PboSlatDef { c: v(0.0, 0.400, -0.052), n: norm(v(0.0, 0.975, -0.22)), w: 0.064, t: 0.024 } }
+    if idx == 5 { return PboSlatDef { c: v(0.0, 0.515, -0.148), n: norm(v(0.0, 0.34, 0.94)), w: 0.070, t: 0.023 } }
+    if idx == 6 { return PboSlatDef { c: v(0.0, 0.610, -0.181), n: norm(v(0.0, 0.32, 0.95)), w: 0.070, t: 0.023 } }
+    if idx == 7 { return PboSlatDef { c: v(0.0, 0.706, -0.212), n: norm(v(0.0, 0.27, 0.96)), w: 0.070, t: 0.023 } }
+    PboSlatDef { c: v(0.0, 0.798, -0.236), n: norm(v(0.0, 0.20, 0.98)), w: 0.080, t: 0.024 }
+}
+
+priv fn dsParkBenchOld_pbo_slat_basis(sd: PboSlatDef) -> PboSlatBasis needs { Geometry } {
+    let u = norm(sd.n)
+    let bv = norm(cross(v(1.0, 0.0, 0.0), u))
+    PboSlatBasis { u, v: bv }
+}
+
+priv fn dsParkBenchOld_pbo_slat_top_u(sd: PboSlatDef, vf: f32) -> f32 {
+    let ht = sd.t * 0.5
+    let cr = 0.0029
+    let av = absolute(vf)
+    if av <= 0.42 { return ht + cr }
+    let s = dsParkBenchOld_pbo_clamp((av - 0.42) / (0.94 - 0.42), 0.0, 1.0)
+    ht + cr - (cr + 0.0027) * s
+}
+
+priv fn dsParkBenchOld_pbo_slat_sag(idx: i32, x: f32) -> PboSag {
+    if idx != 2 { return PboSag { dy: 0.0, twist: 0.0 } }
+    if x <= 0.165 {
+        if x > -0.68 {
+            let t = dsParkBenchOld_pbo_clamp((x + 0.68) / 0.845, 0.0, 1.0)
+            return PboSag { dy: -0.028 * t * t, twist: -0.09 * t * t }
+        }
+    } else {
+        if x < 0.68 {
+            let t = dsParkBenchOld_pbo_clamp((0.68 - x) / 0.475, 0.0, 1.0)
+            return PboSag { dy: -0.044 * t * t, twist: 0.11 * t * t }
+        }
+    }
+    PboSag { dy: 0.0, twist: 0.0 }
+}
+
+priv fn dsParkBenchOld_pbo_slat_point(idx: i32, x: f32, u_off: f32, vf: f32) -> V3 needs { Geometry } {
+    let sd = dsParkBenchOld_pbo_slat(idx)
+    let sb = dsParkBenchOld_pbo_slat_basis(sd)
+    let sag = dsParkBenchOld_pbo_slat_sag(idx, x)
+    let ct = Geometry.cos(sag.twist)
+    let st = Geometry.sin(sag.twist)
+    let u = add(scale(sb.u, ct), scale(sb.v, st))
+    let bv = sub(scale(sb.v, ct), scale(sb.u, st))
+    let warp = 0.0012 * Geometry.sin(x * 3.1 + idx.to_f32() * 1.7)
+    let base = v(x, sd.c.y + sag.dy, sd.c.z)
+    add(add(base, scale(u, u_off + warp)), scale(bv, sd.w * 0.5 * vf))
+}
+
+priv fn dsParkBenchOld_pbo_ring_pt(idx: i32, x: f32, jag_amp: f32, is_break: bool, k: i32, u_off: f32, vf: f32) -> V3 needs { Geometry } {
+    let phase = if x > 0.18 { 1.4 } else { 0.2 }
+    let dx = if is_break { jag_amp * Geometry.sin(k.to_f32() * 2.3 + phase) } else { 0.0 }
+    dsParkBenchOld_pbo_slat_point(idx, x + dx, u_off, vf)
+}
+
+priv fn dsParkBenchOld_pbo_slat_ring(idx: i32, x: f32, jag_amp: f32, is_break: bool) -> PboRing needs { Geometry } {
+    let sd = dsParkBenchOld_pbo_slat(idx)
+    let ht = sd.t * 0.5
+    let b = 0.0045
+    let hw = sd.w * 0.5
+    let v3 = (hw - b) / hw
+    let v4 = (b - hw) / hw
+    PboRing {
+        p0: dsParkBenchOld_pbo_ring_pt(idx, x, jag_amp, is_break, 0, ht + 0.0029, 0.42),
+        p1: dsParkBenchOld_pbo_ring_pt(idx, x, jag_amp, is_break, 1, ht - 0.0027, 0.94),
+        p2: dsParkBenchOld_pbo_ring_pt(idx, x, jag_amp, is_break, 2, b - ht, 1.0),
+        p3: dsParkBenchOld_pbo_ring_pt(idx, x, jag_amp, is_break, 3, -ht, v3),
+        p4: dsParkBenchOld_pbo_ring_pt(idx, x, jag_amp, is_break, 4, -ht, v4),
+        p5: dsParkBenchOld_pbo_ring_pt(idx, x, jag_amp, is_break, 5, b - ht, -1.0),
+        p6: dsParkBenchOld_pbo_ring_pt(idx, x, jag_amp, is_break, 6, ht - 0.0027, -0.94),
+        p7: dsParkBenchOld_pbo_ring_pt(idx, x, jag_amp, is_break, 7, ht + 0.0029, -0.42)
+    }
+}
+
+priv fn dsParkBenchOld_pbo_slat_span(mut m: Builder, mut out: [Command], idx: i32, x0: f32, x1: f32, segs: i32,
+                      cap0: bool, cap1: bool, brk0: bool, brk1: bool, body_f: Finish, wood_raw: Finish) needs { Geometry } {
+    let first = dsParkBenchOld_pbo_slat_ring(idx, x0, 0.014, brk0)
+    let prev = first
+    m.st = body_f
+    for s in 1i32..=segs {
+        let t = s.to_f32() / segs.to_f32()
+        let x = x0 + (x1 - x0) * t
+        let curr = dsParkBenchOld_pbo_slat_ring(idx, x, 0.014, s == segs && brk1)
+        mb_quad(mut m, mut out, prev.p0, prev.p1, curr.p1, curr.p0)
+        mb_quad(mut m, mut out, prev.p1, prev.p2, curr.p2, curr.p1)
+        mb_quad(mut m, mut out, prev.p2, prev.p3, curr.p3, curr.p2)
+        mb_quad(mut m, mut out, prev.p3, prev.p4, curr.p4, curr.p3)
+        mb_quad(mut m, mut out, prev.p4, prev.p5, curr.p5, curr.p4)
+        mb_quad(mut m, mut out, prev.p5, prev.p6, curr.p6, curr.p5)
+        mb_quad(mut m, mut out, prev.p6, prev.p7, curr.p7, curr.p6)
+        mb_quad(mut m, mut out, prev.p7, prev.p0, curr.p0, curr.p7)
+        prev = curr
+    }
+    if cap0 {
+        m.st = if brk0 { wood_raw } else { body_f }
+        mb_quad(mut m, mut out, first.p0, first.p7, first.p6, first.p1)
+        mb_quad(mut m, mut out, first.p1, first.p6, first.p5, first.p2)
+        mb_quad(mut m, mut out, first.p2, first.p5, first.p4, first.p3)
+    }
+    if cap1 {
+        m.st = if brk1 { wood_raw } else { body_f }
+        mb_quad(mut m, mut out, prev.p0, prev.p1, prev.p6, prev.p7)
+        mb_quad(mut m, mut out, prev.p1, prev.p2, prev.p5, prev.p6)
+        mb_quad(mut m, mut out, prev.p2, prev.p3, prev.p4, prev.p5)
+    }
+}
+
+priv fn dsParkBenchOld_pbo_splinters(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool,
+                      idx: i32, x_edge: f32, dir_x: f32, wood_raw: Finish) needs { Geometry } {
+    m.st = wood_raw
+    let sd = dsParkBenchOld_pbo_slat(idx)
+    for i in 0i32..4i32 {
+        let vf = -0.68 + i.to_f32() * 0.45 + draw(mut rng, -0.08, 0.08, fused)
+        let u0 = draw(mut rng, -sd.t * 0.30, sd.t * 0.30, fused)
+        let slen = draw(mut rng, 0.018, 0.036, fused)
+        let a = dsParkBenchOld_pbo_slat_point(idx, x_edge - dir_x * 0.004, u0, vf)
+        let du = draw(mut rng, -0.005, 0.005, fused)
+        let dv = draw(mut rng, -0.10, 0.10, fused)
+        let b = dsParkBenchOld_pbo_slat_point(idx, x_edge + dir_x * slen, u0 + du, vf + dv)
+        let r0 = draw(mut rng, 0.0038, 0.0055, fused)
+        mb_cyl(mut m, mut out, a, b, r0, 0.0009, 4, true)
+    }
+}
+
+priv fn dsParkBenchOld_pbo_peel_patch(mut m: Builder, mut out: [Command], idx: i32, xc: f32, half_len: f32,
+                       v_center: f32, v_half: f32, f: Finish) needs { Geometry } {
+    m.st = f
+    let sd = dsParkBenchOld_pbo_slat(idx)
+    let x_l = xc - half_len
+    let x_m = xc
+    let x_r = xc + half_len
+    let v0 = dsParkBenchOld_pbo_clamp(v_center - v_half, -0.86, 0.86)
+    let v1 = dsParkBenchOld_pbo_clamp(v_center + v_half, -0.86, 0.86)
+    let vm = (v0 + v1) * 0.5
+    let vn0 = v_center - v_half * 0.55
+    let vn1 = v_center + v_half * 0.55
+    let off = 0.0010
+    let p_l = dsParkBenchOld_pbo_slat_point(idx, x_l, dsParkBenchOld_pbo_slat_top_u(sd, vm) + off, vm)
+    let p_m0 = dsParkBenchOld_pbo_slat_point(idx, x_m - half_len * 0.25, dsParkBenchOld_pbo_slat_top_u(sd, v0) + off, v0)
+    let p_m1 = dsParkBenchOld_pbo_slat_point(idx, x_m + half_len * 0.20, dsParkBenchOld_pbo_slat_top_u(sd, v1) + off, v1)
+    let p_r = dsParkBenchOld_pbo_slat_point(idx, x_r, dsParkBenchOld_pbo_slat_top_u(sd, vm) + off, vm)
+    let p_c0 = dsParkBenchOld_pbo_slat_point(idx, x_m + half_len * 0.18, dsParkBenchOld_pbo_slat_top_u(sd, vn0) + off, vn0)
+    let p_c1 = dsParkBenchOld_pbo_slat_point(idx, x_m - half_len * 0.22, dsParkBenchOld_pbo_slat_top_u(sd, vn1) + off, vn1)
+    mb_quad(mut m, mut out, p_l, p_m0, p_c0, p_c1)
+    mb_quad(mut m, mut out, p_c1, p_c0, p_r, p_m1)
+}
+
+priv fn dsParkBenchOld_pbo_bolt(mut m: Builder, mut out: [Command], idx: i32, x: f32, vf: f32, iron_bolt: Finish) needs { Geometry } {
+    let sd = dsParkBenchOld_pbo_slat(idx)
+    let u_top = dsParkBenchOld_pbo_slat_top_u(sd, vf)
+    let a = dsParkBenchOld_pbo_slat_point(idx, x, u_top - 0.0030, vf)
+    let b = dsParkBenchOld_pbo_slat_point(idx, x, u_top + 0.0046, vf)
+    m.st = iron_bolt
+    mb_cyl(mut m, mut out, a, b, 0.0060, 0.0040, 6, true)
+}
+
+priv fn dsParkBenchOld_pbo_leaf_pal(idx: i32) -> Finish {
+    if idx == 0 { return finish(0xA47B33u32, 0, 0.80, 0.0, 0.0) }
+    if idx == 1 { return finish(0x884827u32, 0, 0.84, 0.0, 0.0) }
+    if idx == 2 { return finish(0x5E4029u32, 0, 0.88, 0.0, 0.0) }
+    finish(0x6C6233u32, 0, 0.82, 0.0, 0.0)
+}
+
+priv fn dsParkBenchOld_pbo_leaf(mut m: Builder, mut out: [Command], idx: i32, x: f32, vf: f32,
+                 stack_off: f32, yaw: f32, sc: f32, f: Finish) needs { Geometry } {
+    let sd = dsParkBenchOld_pbo_slat(idx)
+    let sb = dsParkBenchOld_pbo_slat_basis(sd)
+    let sag = dsParkBenchOld_pbo_slat_sag(idx, x)
+    let ct = Geometry.cos(sag.twist)
+    let st = Geometry.sin(sag.twist)
+    let up = add(scale(sb.u, ct), scale(sb.v, st))
+    let fd0 = norm(v(Geometry.cos(yaw), 0.0, Geometry.sin(yaw)))
+    let side = norm(cross(up, fd0))
+    let fd = norm(cross(side, up))
+    let base = dsParkBenchOld_pbo_slat_point(idx, x, dsParkBenchOld_pbo_slat_top_u(sd, vf) + 0.0016 + stack_off, vf)
+    let l = 0.044 * sc
+    let w = 0.022 * sc
+    let p0 = add(sub(base, scale(fd, l * 0.45)), scale(up, 0.0022 * sc))
+    let p_mid = add(base, scale(up, 0.0005 * sc))
+    let p_l1 = add(add(sub(base, scale(fd, l * 0.10)), scale(side, w * 0.85)), scale(up, 0.0055 * sc))
+    let p_r1 = add(sub(sub(base, scale(fd, l * 0.10)), scale(side, w * 0.85)), scale(up, 0.0052 * sc))
+    let p_l2 = add(add(add(base, scale(fd, l * 0.28)), scale(side, w * 0.55)), scale(up, 0.0048 * sc))
+    let p_r2 = add(sub(add(base, scale(fd, l * 0.28)), scale(side, w * 0.55)), scale(up, 0.0042 * sc))
+    let p_tip = add(add(base, scale(fd, l * 0.62)), scale(up, 0.0072 * sc))
+    m.st = f
+    dsParkBenchOld_pbo_quad2(mut m, mut out, p0, p_r1, p_mid, p_l1)
+    dsParkBenchOld_pbo_quad2(mut m, mut out, p_mid, p_r1, p_r2, p_tip)
+    dsParkBenchOld_pbo_quad2(mut m, mut out, p_mid, p_tip, p_l2, p_l1)
+    m.st = dsParkBenchOld_pbo_leaf_pal(2)
+    let stem = add(sub(p0, scale(fd, l * 0.22)), scale(up, 0.0028 * sc))
+    mb_cyl(mut m, mut out, p0, stem, 0.0011, 0.0007, 4, false)
+}
+
+priv fn dsParkBenchOld_pbo_rail_pt(idx: i32, x: f32, rail_r: f32) -> V3 needs { Geometry } {
+    let sd = dsParkBenchOld_pbo_slat(idx)
+    let p = sub(sd.c, scale(norm(sd.n), sd.t * 0.5 + rail_r - 0.002))
+    v(x, p.y, p.z)
+}
+
+priv fn dsParkBenchOld_pbo_rosette(mut m: Builder, mut out: [Command], x: f32, y: f32, z: f32, rad: f32, f: Finish) {
+    m.st = f
+    mb_cyl(mut m, mut out, v(x - 0.0155, y, z), v(x + 0.0155, y, z), rad, rad, 7, true)
+}
+
+priv fn dsParkBenchOld_pbo_cast_side(mut m: Builder, mut out: [Command], sx: f32, rail_r: f32,
+                      iron_main: Finish, iron_trim: Finish, iron_rust: Finish) needs { Geometry } {
+    // Footpads grounded cleanly at Y = 0
+    m.st = iron_main
+    mb_box(mut m, mut out, v(sx, 0.009, 0.262), v(0.025, 0.009, 0.030), 0)
+    mb_box(mut m, mut out, v(sx, 0.009, -0.242), v(0.025, 0.009, 0.030), 0)
+    m.st = iron_rust
+    mb_cyl(mut m, mut out, v(sx, 0.017, 0.262), v(sx, 0.030, 0.262), 0.017, 0.014, 6, true)
+    mb_cyl(mut m, mut out, v(sx, 0.017, -0.242), v(sx, 0.030, -0.242), 0.017, 0.014, 6, true)
+
+    // Main continuous outer cast loop: front leg -> seat cradle -> backrest spine
+    let main_loop = [
+        v(sx, 0.016, 0.262),
+        v(sx, 0.145, 0.246),
+        v(sx, 0.265, 0.236),
+        v(sx, 0.345, 0.236),
+        dsParkBenchOld_pbo_rail_pt(0, sx, rail_r),
+        dsParkBenchOld_pbo_rail_pt(1, sx, rail_r),
+        dsParkBenchOld_pbo_rail_pt(2, sx, rail_r),
+        dsParkBenchOld_pbo_rail_pt(3, sx, rail_r),
+        dsParkBenchOld_pbo_rail_pt(4, sx, rail_r),
+        v(sx, 0.388, -0.092),
+        v(sx, 0.436, -0.132),
+        dsParkBenchOld_pbo_rail_pt(5, sx, rail_r),
+        dsParkBenchOld_pbo_rail_pt(6, sx, rail_r),
+        dsParkBenchOld_pbo_rail_pt(7, sx, rail_r),
+        dsParkBenchOld_pbo_rail_pt(8, sx, rail_r),
+        v(sx, 0.822, -0.262),
+        v(sx, 0.835, -0.276),
+        v(sx, 0.816, -0.285)
+    ]
+    m.st = iron_main
+    mb_tube(mut m, mut out, main_loop, rail_r, 7)
+
+    // Rear curved leg joining rear footpad into rear seat junction
+    let rear_leg = [
+        v(sx, 0.016, -0.242),
+        v(sx, 0.082, -0.218),
+        v(sx, 0.145, -0.185),
+        v(sx, 0.218, -0.148),
+        v(sx, 0.292, -0.106),
+        v(sx, 0.346, -0.072),
+        dsParkBenchOld_pbo_rail_pt(4, sx, rail_r)
+    ]
+    mb_tube(mut m, mut out, rear_leg, rail_r * 0.94, 7)
+
+    // Graceful armrest loop sweeping from backrest around front volute to front leg
+    let arm_loop = [
+        dsParkBenchOld_pbo_rail_pt(6, sx, rail_r),
+        v(sx, 0.610, -0.135),
+        v(sx, 0.614, -0.035),
+        v(sx, 0.610, 0.080),
+        v(sx, 0.600, 0.185),
+        v(sx, 0.588, 0.218),
+        v(sx, 0.560, 0.220),
+        v(sx, 0.538, 0.194),
+        v(sx, 0.500, 0.196),
+        v(sx, 0.440, 0.214),
+        v(sx, 0.376, 0.232)
+    ]
+    m.st = iron_trim
+    mb_tube(mut m, mut out, arm_loop, 0.0112, 6)
+
+    // Lower tie arch between front and rear legs
+    let low_arch = [
+        v(sx, 0.145, 0.246),
+        v(sx, 0.192, 0.188),
+        v(sx, 0.220, 0.112),
+        v(sx, 0.228, 0.030),
+        v(sx, 0.214, -0.058),
+        v(sx, 0.182, -0.132),
+        v(sx, 0.145, -0.185)
+    ]
+    m.st = iron_main
+    mb_tube(mut m, mut out, low_arch, 0.0095, 6)
+
+    // Central opposing C-scroll loops filling under-seat window
+    let scroll_f = [
+        v(sx, 0.228, 0.030),
+        v(sx, 0.260, 0.105),
+        v(sx, 0.312, 0.168),
+        v(sx, 0.372, 0.162),
+        v(sx, 0.394, 0.118),
+        v(sx, 0.348, 0.088),
+        v(sx, 0.308, 0.106),
+        v(sx, 0.314, 0.138)
+    ]
+    let scroll_b = [
+        v(sx, 0.228, 0.030),
+        v(sx, 0.262, -0.038),
+        v(sx, 0.316, -0.068),
+        v(sx, 0.368, -0.044),
+        v(sx, 0.388, 0.004),
+        v(sx, 0.344, 0.030),
+        v(sx, 0.306, 0.012),
+        v(sx, 0.312, -0.020)
+    ]
+    mb_tube(mut m, mut out, scroll_f, 0.0078, 5)
+    mb_tube(mut m, mut out, scroll_b, 0.0078, 5)
+
+    // Front and rear knee scrolls
+    let knee_f = [
+        v(sx, 0.210, 0.240),
+        v(sx, 0.270, 0.200),
+        v(sx, 0.340, 0.194),
+        v(sx, 0.386, 0.226),
+        v(sx, 0.352, 0.236),
+        v(sx, 0.312, 0.220),
+        v(sx, 0.308, 0.198)
+    ]
+    let knee_b = [
+        v(sx, 0.222, -0.146),
+        v(sx, 0.292, -0.134),
+        v(sx, 0.364, -0.122),
+        v(sx, 0.436, -0.132),
+        v(sx, 0.402, -0.098),
+        v(sx, 0.350, -0.100),
+        v(sx, 0.332, -0.124)
+    ]
+    mb_tube(mut m, mut out, knee_f, 0.0075, 5)
+    mb_tube(mut m, mut out, knee_b, 0.0075, 5)
+
+    // Under-arm decorative S-scroll linking armrest to seat rail
+    let arm_s = [
+        v(sx, 0.611, 0.020),
+        v(sx, 0.562, 0.056),
+        v(sx, 0.506, 0.036),
+        v(sx, 0.460, -0.006),
+        v(sx, 0.415, 0.018),
+        v(sx, 0.394, 0.064),
+        v(sx, 0.422, 0.088),
+        v(sx, 0.456, 0.064)
+    ]
+    mb_tube(mut m, mut out, arm_s, 0.0074, 5)
+
+    // Backrest top decorative curl
+    let finial = [
+        v(sx, 0.816, -0.285),
+        v(sx, 0.794, -0.282),
+        v(sx, 0.788, -0.264),
+        v(sx, 0.802, -0.258),
+        v(sx, 0.812, -0.268)
+    ]
+    mb_tube(mut m, mut out, finial, 0.0072, 5)
+
+    // Cast ornamental bosses/rosettes at major intersections
+    dsParkBenchOld_pbo_rosette(mut m, mut out, sx, 0.228, 0.030, 0.017, iron_rust)
+    dsParkBenchOld_pbo_rosette(mut m, mut out, sx, 0.312, 0.220, 0.012, iron_trim)
+    dsParkBenchOld_pbo_rosette(mut m, mut out, sx, 0.376, -0.055, 0.015, iron_rust)
+    dsParkBenchOld_pbo_rosette(mut m, mut out, sx, 0.506, 0.036, 0.012, iron_trim)
+    dsParkBenchOld_pbo_rosette(mut m, mut out, sx, 0.564, 0.194, 0.011, iron_trim)
+}
+
+priv fn model_dsParkBenchOld(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let x0 = m.xf
+    let frame_x = 0.68
+    let rail_r = 0.0125
+
+    let iron_main = finish(0x242A27u32, 7, 0.56, 0.0, 0.74)
+    let iron_trim = finish(0x363D38u32, 7, 0.50, 0.0, 0.78)
+    let iron_rust = finish(0x5B3624u32, 7, 0.86, 0.0, 0.24)
+    let iron_bolt = finish(0x4A3A2Eu32, 7, 0.66, 0.0, 0.62)
+    let wood_bare = finish(0x7A664Eu32, 8, 0.88, 0.0, 0.0)
+    let wood_dark = finish(0x5C4B39u32, 8, 0.91, 0.0, 0.0)
+    let wood_raw = finish(0x947956u32, 8, 0.90, 0.0, 0.0)
+
+    dsParkBenchOld_pbo_cast_side(mut m, mut out, -frame_x, rail_r, iron_main, iron_trim, iron_rust)
+    dsParkBenchOld_pbo_cast_side(mut m, mut out, frame_x, rail_r, iron_main, iron_trim, iron_rust)
+
+    // Horizontal stretchers and anti-rack V-brace connecting both frames
+    let st_l = v(-frame_x, 0.228, 0.030)
+    let st_r = v(frame_x, 0.228, 0.030)
+    let st_mid = v(0.0, 0.228, 0.030)
+    let rr_l = v(-frame_x, 0.145, -0.185)
+    let rr_r = v(frame_x, 0.145, -0.185)
+    let jn_l = dsParkBenchOld_pbo_rail_pt(4, -frame_x, rail_r)
+    let jn_r = dsParkBenchOld_pbo_rail_pt(4, frame_x, rail_r)
+    m.st = iron_main
+    mb_cyl(mut m, mut out, st_l, st_r, 0.0105, 0.0105, 7, false)
+    mb_cyl(mut m, mut out, rr_l, rr_r, 0.0090, 0.0090, 7, false)
+    mb_cyl(mut m, mut out, st_mid, jn_l, 0.0075, 0.0075, 6, false)
+    mb_cyl(mut m, mut out, st_mid, jn_r, 0.0075, 0.0075, 6, false)
+    m.st = iron_rust
+    mb_cyl(mut m, mut out, v(-0.018, 0.228, 0.030), v(0.018, 0.228, 0.030), 0.015, 0.015, 6, true)
+    mb_cyl(mut m, mut out, v(-frame_x, 0.228, 0.030), v(-frame_x + 0.022, 0.228, 0.030), 0.015, 0.015, 6, true)
+    mb_cyl(mut m, mut out, v(frame_x - 0.022, 0.228, 0.030), v(frame_x, 0.228, 0.030), 0.015, 0.015, 6, true)
+    mb_cyl(mut m, mut out, v(-frame_x, 0.145, -0.185), v(-frame_x + 0.020, 0.145, -0.185), 0.013, 0.013, 6, true)
+    mb_cyl(mut m, mut out, v(frame_x - 0.020, 0.145, -0.185), v(frame_x, 0.145, -0.185), 0.013, 0.013, 6, true)
+    mb_cyl(mut m, mut out, v(-0.34, 0.228, 0.030), v(-0.28, 0.228, 0.030), 0.0114, 0.0114, 6, true)
+
+    // 9 curved wooden slats (Slat 2 snapped in two sagging halves with splinters)
+    let slat_c0 = dsParkBenchOld_pbo_rgb(0x2F4535u32)
+    let slat_c1 = dsParkBenchOld_pbo_rgb(0x455E47u32)
+    for i in 0i32..9i32 {
+        let mix_t = dsParkBenchOld_pbo_clamp(draw(mut rng, 0.0, 1.0, fused), 0.0, 1.0)
+        let slat_col = blend(slat_c0, slat_c1, mix_t)
+        let slat_f = finish_rgb(slat_col, 8, draw(mut rng, 0.68, 0.80, fused), 0.0, 0.0)
+        if i == 2 {
+            dsParkBenchOld_pbo_slat_span(mut m, mut out, 2, -0.90, 0.165, 3, true, true, false, true, slat_f, wood_raw)
+            dsParkBenchOld_pbo_slat_span(mut m, mut out, 2, 0.205, 0.90, 3, true, true, true, false, slat_f, wood_raw)
+            dsParkBenchOld_pbo_splinters(mut m, mut out, mut rng, fused, 2, 0.165, 1.0, wood_raw)
+            dsParkBenchOld_pbo_splinters(mut m, mut out, mut rng, fused, 2, 0.205, -1.0, wood_raw)
+        } else {
+            dsParkBenchOld_pbo_slat_span(mut m, mut out, i, -0.90, 0.90, 5, true, true, false, false, slat_f, wood_raw)
+        }
+        // Carriage bolts fastening each slat end to both iron frames
+        dsParkBenchOld_pbo_bolt(mut m, mut out, i, -frame_x, -0.44, iron_bolt)
+        dsParkBenchOld_pbo_bolt(mut m, mut out, i, -frame_x, 0.44, iron_bolt)
+        dsParkBenchOld_pbo_bolt(mut m, mut out, i, frame_x, -0.44, iron_bolt)
+        dsParkBenchOld_pbo_bolt(mut m, mut out, i, frame_x, 0.44, iron_bolt)
+    }
+
+    // Organic peeling-paint exposed wood patches across slats
+    for i in 0i32..9i32 {
+        let np = if i == 2 || i == 8 { 3i32 } else { 2i32 }
+        for p in 0i32..np {
+            let xc = draw(mut rng, -0.76, 0.76, fused)
+            if i == 2 && xc > 0.04 && xc < 0.32 { xc = -0.18 }
+            let hl = draw(mut rng, 0.07, 0.19, fused)
+            if i == 2 && xc < 0.16 && xc + hl > 0.14 { hl = 0.13 - xc }
+            if i == 2 && xc > 0.20 && xc - hl < 0.23 { hl = xc - 0.24 }
+            if hl < 0.04 { continue }
+            let vc = draw(mut rng, -0.36, 0.36, fused)
+            let vh = draw(mut rng, 0.24, 0.42, fused)
+            let pf = if (p % 2) == 0 { wood_bare } else { wood_dark }
+            dsParkBenchOld_pbo_peel_patch(mut m, mut out, i, xc, hl, vc, vh, pf)
+        }
+    }
+    dsParkBenchOld_pbo_peel_patch(mut m, mut out, 2, 0.07, 0.08, 0.12, 0.36, wood_raw)
+    dsParkBenchOld_pbo_peel_patch(mut m, mut out, 2, 0.30, 0.08, -0.10, 0.38, wood_raw)
+    dsParkBenchOld_pbo_peel_patch(mut m, mut out, 8, 0.0, 0.22, 0.32, 0.32, wood_bare)
+
+    // Fallen autumn leaves resting directly on the seat slat surfaces
+    let leaves = [
+        PboLeafSeed { idx: 0, x: -0.44, vf: 0.05, stack: 0.0 },
+        PboLeafSeed { idx: 0, x: 0.36, vf: -0.18, stack: 0.0 },
+        PboLeafSeed { idx: 1, x: -0.52, vf: 0.12, stack: 0.0 },
+        PboLeafSeed { idx: 1, x: -0.47, vf: -0.12, stack: 0.0024 },
+        PboLeafSeed { idx: 1, x: -0.12, vf: 0.08, stack: 0.0 },
+        PboLeafSeed { idx: 1, x: 0.44, vf: 0.16, stack: 0.0 },
+        PboLeafSeed { idx: 1, x: 0.56, vf: -0.05, stack: 0.0 },
+        PboLeafSeed { idx: 2, x: -0.36, vf: 0.04, stack: 0.0 },
+        PboLeafSeed { idx: 2, x: -0.18, vf: -0.10, stack: 0.0 },
+        PboLeafSeed { idx: 2, x: 0.48, vf: 0.06, stack: 0.0 },
+        PboLeafSeed { idx: 3, x: -0.58, vf: -0.08, stack: 0.0 },
+        PboLeafSeed { idx: 3, x: -0.28, vf: 0.14, stack: 0.0 },
+        PboLeafSeed { idx: 3, x: 0.08, vf: -0.12, stack: 0.0 },
+        PboLeafSeed { idx: 3, x: 0.14, vf: 0.10, stack: 0.0022 },
+        PboLeafSeed { idx: 3, x: 0.52, vf: -0.04, stack: 0.0 },
+        PboLeafSeed { idx: 4, x: -0.42, vf: 0.08, stack: 0.0 },
+        PboLeafSeed { idx: 4, x: -0.04, vf: -0.06, stack: 0.0 },
+        PboLeafSeed { idx: 4, x: 0.40, vf: 0.10, stack: 0.0 }
+    ]
+    for i in 0u64..leaves.len() {
+        let ls = leaves[i]
+        let lx = ls.x + draw(mut rng, -0.025, 0.025, fused)
+        let yaw = draw(mut rng, 0.0, 6.28318530717959, fused)
+        let sc = draw(mut rng, 0.82, 1.28, fused)
+        let lf = dsParkBenchOld_pbo_leaf_pal(gridlock.rng_i(mut rng, 4))
+        dsParkBenchOld_pbo_leaf(mut m, mut out, ls.idx, lx, ls.vf, ls.stack, yaw, sc, lf)
+    }
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsParkBenchOld")
+pub fn grid_placed_dsParkBenchOld(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsParkBenchOld(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

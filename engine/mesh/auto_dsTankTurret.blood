@@ -1,0 +1,571 @@
+namespace mesh
+
+// Port of dsTankTurret from model.cpp using the frozen Blood 0.0.23 mesh ABI.
+// Material IDs from renderer.h:
+//   0 = M_PLAIN, 7 = M_METAL, 11 = M_CLOTH, 17 = M_CARPAINT, 23 = M_RUBBER.
+
+priv fn dsTankTurret_dt_pi() -> f32 { 3.14159265358979 }
+priv fn dsTankTurret_dt_tau() -> f32 { 6.28318530717959 }
+
+priv fn dsTankTurret_dt_clamp(x: f32, lo: f32, hi: f32) -> f32 {
+    if !(x >= lo) { lo } else if x > hi { hi } else { x }
+}
+
+priv fn dsTankTurret_dt_ch(c: u32, shift: u32) -> f32 {
+    ((c >> shift) & 255u32).to_f32()
+}
+
+priv fn dsTankTurret_dt_mk_c(r: f32, g: f32, b: f32) -> u32 {
+    let rr = dsTankTurret_dt_clamp(r, 0.0, 255.0).to_u32()
+    let gg = dsTankTurret_dt_clamp(g, 0.0, 255.0).to_u32()
+    let bb = dsTankTurret_dt_clamp(b, 0.0, 255.0).to_u32()
+    (rr << 16u32) | (gg << 8u32) | bb
+}
+
+priv fn dsTankTurret_dt_shade(c: u32, f: f32) -> u32 {
+    dsTankTurret_dt_mk_c(dsTankTurret_dt_ch(c, 16u32) * f, dsTankTurret_dt_ch(c, 8u32) * f, dsTankTurret_dt_ch(c, 0u32) * f)
+}
+
+priv fn dsTankTurret_dt_mixc(a: u32, b: u32, t: f32) -> u32 {
+    let r = dsTankTurret_dt_ch(a, 16u32) + (dsTankTurret_dt_ch(b, 16u32) - dsTankTurret_dt_ch(a, 16u32)) * t
+    let g = dsTankTurret_dt_ch(a, 8u32) + (dsTankTurret_dt_ch(b, 8u32) - dsTankTurret_dt_ch(a, 8u32)) * t
+    let bl = dsTankTurret_dt_ch(a, 0u32) + (dsTankTurret_dt_ch(b, 0u32) - dsTankTurret_dt_ch(a, 0u32)) * t
+    dsTankTurret_dt_mk_c(r, g, bl)
+}
+
+priv fn dsTankTurret_dt_quad2(mut m: Builder, mut out: [Command], a: V3, b: V3, c: V3, d: V3) {
+    mb_quad(mut m, mut out, a, b, c, d)
+    mb_quad(mut m, mut out, d, c, b, a)
+}
+
+priv fn dsTankTurret_dt_slab(mut m: Builder, mut out: [Command], a: V3, b: V3, c: V3, d: V3, th: f32) needs { Geometry } {
+    let n = norm(cross(sub(b, a), sub(c, a)))
+    let o = scale(n, th)
+    let a2 = sub(a, o)
+    let b2 = sub(b, o)
+    let c2 = sub(c, o)
+    let d2 = sub(d, o)
+    mb_quad(mut m, mut out, a, b, c, d)
+    mb_quad(mut m, mut out, d2, c2, b2, a2)
+    mb_quad(mut m, mut out, a2, b2, b, a)
+    mb_quad(mut m, mut out, b2, c2, c, b)
+    mb_quad(mut m, mut out, c2, d2, d, c)
+    mb_quad(mut m, mut out, d2, a2, a, d)
+}
+
+priv fn dsTankTurret_dt_bolt(mut m: Builder, mut out: [Command], p: V3, dir: V3, rad: f32, h: f32) needs { Geometry } {
+    let d = norm(dir)
+    mb_cyl(mut m, mut out, p, add(p, scale(d, h)), rad, rad * 0.9, 6, true)
+}
+
+priv fn dsTankTurret_dt_eye(mut m: Builder, mut out: [Command], base: V3, along: V3, up: V3, w: f32, h: f32, rad: f32) needs { Geometry } {
+    let p0 = add(base, scale(along, w))
+    let points: [V3; 7] = [zero(); 7]
+    points[0] = p0
+    for i in 1i32..7i32 {
+        let a = dsTankTurret_dt_pi() * i.to_f32() / 6.0
+        let cur = add(add(base, scale(along, Geometry.cos(a) * w)), scale(up, Geometry.sin(a) * h))
+        points[i.to_u64()] = cur
+    }
+    mb_tube(mut m, mut out, points, rad, 6)
+}
+
+priv fn dsTankTurret_dt_jitter(p: V3, mut r: gridlock.Rng, fused: bool) -> V3 {
+    let jx = draw(mut r, -0.003, 0.003, fused)
+    let jy = draw(mut r, -0.0015, 0.0015, fused)
+    let jz = draw(mut r, -0.003, 0.003, fused)
+    v(p.x + jx, p.y + jy, p.z + jz)
+}
+
+priv fn dsTankTurret_dt_profile_pt(level: u64, idx: u64, sgn: f32) -> V3 {
+    let ys = [0.05f32, 0.42, 0.66, 0.82]
+    let px = [
+        -1.54f32, -1.53, -1.47, -1.33, -1.08, -0.62, 0.10, 0.66, 0.96, 1.28, 1.70, 1.52, 1.40,
+        -1.52, -1.51, -1.45, -1.31, -1.06, -0.60, 0.10, 0.64, 0.92, 1.20, 1.46, 1.38, 1.28,
+        -1.46, -1.45, -1.40, -1.27, -1.02, -0.58, 0.08, 0.60, 0.85, 1.08, 1.24, 1.19, 1.13,
+        -1.38, -1.37, -1.33, -1.21, -0.98, -0.56, 0.05, 0.54, 0.78, 0.98, 1.07, 1.05, 1.01
+    ]
+    let pz = [
+        0.00f32, 0.42, 0.80, 1.10, 1.30, 1.39, 1.40, 1.38, 1.24, 1.04, 0.60, 0.46, 0.00,
+        0.00, 0.40, 0.78, 1.08, 1.28, 1.37, 1.39, 1.36, 1.22, 1.02, 0.64, 0.47, 0.00,
+        0.00, 0.37, 0.72, 1.00, 1.19, 1.28, 1.30, 1.27, 1.13, 0.94, 0.62, 0.48, 0.00,
+        0.00, 0.34, 0.65, 0.90, 1.06, 1.15, 1.17, 1.14, 1.01, 0.83, 0.58, 0.46, 0.00
+    ]
+    let k = level * 13u64 + idx
+    v(px[k], ys[level], sgn * pz[k])
+}
+
+priv fn dsTankTurret_dt_ring_pt(level: u64, idx: u64) -> V3 {
+    if idx <= 12u64 {
+        dsTankTurret_dt_profile_pt(level, idx, 1.0)
+    } else {
+        dsTankTurret_dt_profile_pt(level, 24u64 - idx, -1.0)
+    }
+}
+
+priv fn dsTankTurret_dt_antenna(mut m: Builder, mut out: [Command], c_main_d: u32, c_steel: u32, base: V3, bend: f32) needs { Geometry } {
+    m.st = finish(c_main_d, 17, 0.62, 0.0, 0.3)
+    mb_cyl(mut m, mut out, base, add(base, v(0.0, 0.06, 0.0)), 0.052, 0.040, 12, true)
+    m.st = finish(c_steel, 7, 0.5, 0.0, 0.8)
+    mb_cyl(mut m, mut out, add(base, v(0.0, 0.055, 0.0)), add(base, v(0.0, 0.075, 0.0)), 0.042, 0.042, 12, true)
+
+    let sp0 = add(base, v(0.024, 0.075, 0.0))
+    let points: [V3; 10] = [zero(); 10]
+    points[0] = sp0
+    for i in 1i32..10i32 {
+        let t = i.to_f32() / 9.0
+        let a = t * dsTankTurret_dt_tau() * 1.25
+        let cur = add(base, v(Geometry.cos(a) * 0.024, 0.075 + t * 0.085, Geometry.sin(a) * 0.024))
+        points[i.to_u64()] = cur
+    }
+    mb_tube(mut m, mut out, points, 0.0095, 5)
+
+    let p0 = add(base, v(0.0, 0.16, 0.0))
+    let p1 = add(p0, v(-0.015 + bend * 0.06, 0.30, bend * 0.10))
+    let p2 = add(p1, v(-0.03 + bend * 0.06, 0.34, bend * 0.10))
+    let p3 = add(p2, v(-0.05 + bend * 0.06, 0.36, bend * 0.12))
+    m.st = finish(0x1E2022u32, 23, 0.75, 0.0, 0.2)
+    mb_cyl(mut m, mut out, p0, p1, 0.013, 0.009, 6, true)
+    mb_cyl(mut m, mut out, p1, p2, 0.009, 0.0065, 6, true)
+    mb_cyl(mut m, mut out, p2, p3, 0.0065, 0.004, 6, true)
+    m.st = finish(c_steel, 7, 0.5, 0.0, 0.8)
+    mb_ball(mut m, mut out, p3, v(0.009, 0.009, 0.009), 6, 4)
+}
+
+priv fn dsTankTurret_dt_smoke(mut m: Builder, mut out: [Command], c_main_d: u32, dark: u32, p: V3, dir: V3) needs { Geometry } {
+    let d = norm(dir)
+    let q = add(p, scale(d, 0.255))
+    m.st = finish(c_main_d, 17, 0.5, 0.0, 0.35)
+    mb_cyl(mut m, mut out, sub(p, scale(d, 0.055)), q, 0.050, 0.050, 10, true)
+    m.st = finish(dsTankTurret_dt_shade(dark, 0.7), 7, 0.6, 0.0, 0.6)
+    mb_cyl(mut m, mut out, q, add(q, scale(d, 0.032)), 0.055, 0.055, 10, true)
+    m.st = finish(dsTankTurret_dt_shade(c_main_d, 0.85), 7, 0.55, 0.0, 0.55)
+    mb_cyl(mut m, mut out, sub(p, scale(d, 0.05)), add(p, scale(d, 0.015)), 0.062, 0.058, 10, true)
+}
+
+priv fn dsTankTurret_dt_hull_and_welds(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, fused: bool, c_main: u32, c_main_w: u32, dark: u32) {
+    // Main cast/welded turret shell
+    m.st = finish(c_main, 17, 0.58, 0.0, 0.22)
+    for l in 0u64..3u64 {
+        for i in 0u64..24u64 {
+            let j = (i + 1u64) % 24u64
+            mb_quad(mut m, mut out, dsTankTurret_dt_ring_pt(l, i), dsTankTurret_dt_ring_pt(l, j), dsTankTurret_dt_ring_pt(l + 1u64, j), dsTankTurret_dt_ring_pt(l + 1u64, i))
+        }
+    }
+    for k in 0u64..12u64 {
+        let i = k * 2u64
+        mb_quad(mut m, mut out, v(0.0, 0.82, 0.0), dsTankTurret_dt_ring_pt(3u64, i), dsTankTurret_dt_ring_pt(3u64, (i + 1u64) % 24u64), dsTankTurret_dt_ring_pt(3u64, (i + 2u64) % 24u64))
+    }
+
+    // Underside plate and turret ring
+    m.st = finish(dsTankTurret_dt_shade(dark, 0.8), 7, 0.7, 0.0, 0.5)
+    for k in 0u64..12u64 {
+        let i = k * 2u64
+        mb_quad(mut m, mut out, v(0.0, 0.05, 0.0), dsTankTurret_dt_ring_pt(0u64, (i + 2u64) % 24u64), dsTankTurret_dt_ring_pt(0u64, (i + 1u64) % 24u64), dsTankTurret_dt_ring_pt(0u64, i))
+    }
+    m.st = finish(dsTankTurret_dt_shade(dark, 0.9), 7, 0.62, 0.0, 0.75)
+    mb_cyl(mut m, mut out, v(0.0, 0.0, 0.0), v(0.0, 0.11, 0.0), 1.05, 1.05, 30, true)
+
+    // Roof perimeter weld seam
+    m.st = finish(c_main_w, 17, 0.74, 0.0, 0.35)
+    let rw0 = dsTankTurret_dt_ring_pt(3u64, 1u64)
+    let rpoints: [V3; 23] = [zero(); 23]
+    rpoints[0] = dsTankTurret_dt_jitter(v(rw0.x * 1.006, 0.826, rw0.z * 1.006), mut r, fused)
+    for i in 2u64..24u64 {
+        let rp = dsTankTurret_dt_ring_pt(3u64, i)
+        let rcur = dsTankTurret_dt_jitter(v(rp.x * 1.006, 0.826, rp.z * 1.006), mut r, fused)
+        rpoints[i - 1u64] = rcur
+    }
+    mb_tube(mut m, mut out, rpoints, 0.013, 5)
+
+    // Mid-height front weld seam
+    m.st = finish(c_main_w, 17, 0.74, 0.0, 0.35)
+    let mw0 = dsTankTurret_dt_ring_pt(1u64, 7u64)
+    let mpoints: [V3; 11] = [zero(); 11]
+    mpoints[0] = dsTankTurret_dt_jitter(v(mw0.x * 1.008, 0.425, mw0.z * 1.008), mut r, fused)
+    for i in 8u64..18u64 {
+        let mp = dsTankTurret_dt_ring_pt(1u64, i)
+        let mcur = dsTankTurret_dt_jitter(v(mp.x * 1.008, 0.425, mp.z * 1.008), mut r, fused)
+        mpoints[i - 7u64] = mcur
+    }
+    mb_tube(mut m, mut out, mpoints, 0.012, 5)
+
+    // Left/right cheek vertical welds
+    for si in 0i32..2i32 {
+        let sgn = if si == 0 { -1.0f32 } else { 1.0f32 }
+        m.st = finish(c_main_w, 17, 0.74, 0.0, 0.35)
+        let cp0 = dsTankTurret_dt_profile_pt(0u64, 10u64, 1.0)
+        let ppoints: [V3; 4] = [zero(); 4]
+        ppoints[0] = dsTankTurret_dt_jitter(v(cp0.x + 0.006, cp0.y, sgn * (cp0.z + 0.008)), mut r, fused)
+        for l in 1u64..4u64 {
+            let cp = dsTankTurret_dt_profile_pt(l, 10u64, 1.0)
+            let pcur = dsTankTurret_dt_jitter(v(cp.x + 0.006, cp.y, sgn * (cp.z + 0.008)), mut r, fused)
+            ppoints[l] = pcur
+        }
+        mb_tube(mut m, mut out, ppoints, 0.012, 5)
+
+        m.st = finish(c_main_w, 17, 0.74, 0.0, 0.35)
+        let cq0 = dsTankTurret_dt_profile_pt(0u64, 11u64, 1.0)
+        let qpoints: [V3; 4] = [zero(); 4]
+        qpoints[0] = dsTankTurret_dt_jitter(v(cq0.x + 0.004, cq0.y, sgn * (cq0.z + 0.006)), mut r, fused)
+        for l in 1u64..4u64 {
+            let cq = dsTankTurret_dt_profile_pt(l, 11u64, 1.0)
+            let qcur = dsTankTurret_dt_jitter(v(cq.x + 0.004, cq.y, sgn * (cq.z + 0.006)), mut r, fused)
+            qpoints[l] = qcur
+        }
+        mb_tube(mut m, mut out, qpoints, 0.011, 5)
+    }
+
+    // Rear centerline vertical weld
+    m.st = finish(c_main_w, 17, 0.74, 0.0, 0.35)
+    let bp0 = dsTankTurret_dt_profile_pt(0u64, 0u64, 1.0)
+    let bpoints: [V3; 4] = [zero(); 4]
+    bpoints[0] = dsTankTurret_dt_jitter(v(bp0.x - 0.006, bp0.y, 0.0), mut r, fused)
+    for l in 1u64..4u64 {
+        let bp = dsTankTurret_dt_profile_pt(l, 0u64, 1.0)
+        let bcur = dsTankTurret_dt_jitter(v(bp.x - 0.006, bp.y, 0.0), mut r, fused)
+        bpoints[l] = bcur
+    }
+    mb_tube(mut m, mut out, bpoints, 0.012, 5)
+}
+
+priv fn dsTankTurret_dt_mantlet(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, fused: bool,
+                   c_main: u32, c_main_d: u32, c_steel: u32, c_ferro: u32, c_cloth_d: u32, c_glass: u32) needs { Geometry } {
+    m.st = finish(c_main, 17, 0.55, 0.0, 0.25)
+    mb_roundBox(mut m, mut out, v(1.34, 0.42, 0.0), v(0.10, 0.27, 0.44), 0.028)
+    m.st = finish(dsTankTurret_dt_shade(c_ferro, 0.6), 7, 0.75, 0.0, 0.55)
+    mb_cyl(mut m, mut out, v(1.355, 0.42, 0.0), v(1.445, 0.42, 0.0), 0.18, 0.18, 18, true)
+    m.st = finish(c_cloth_d, 11, 0.95, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(1.445, 0.42, 0.0), v(1.495, 0.42, 0.0), 0.235, 0.170, 20, false)
+    m.st = finish(dsTankTurret_dt_shade(c_main_d, 0.85), 7, 0.62, 0.0, 0.5)
+    mb_cyl(mut m, mut out, v(1.44, 0.42, 0.0), v(1.47, 0.42, 0.0), 0.252, 0.248, 20, false)
+
+    let by = [0.62f32, 0.62, 0.22, 0.22]
+    let bz = [0.35f32, -0.35, 0.35, -0.35]
+    m.st = finish(dsTankTurret_dt_shade(c_main_d, 0.8), 7, 0.55, 0.0, 0.6)
+    for i in 0u64..4u64 {
+        let jy = draw(mut r, -0.004, 0.004, fused)
+        let jz = draw(mut r, -0.004, 0.004, fused)
+        dsTankTurret_dt_bolt(mut m, mut out, v(1.437, by[i] + jy, bz[i] + jz), v(1.0, 0.0, 0.0), 0.019, 0.02)
+    }
+
+    m.st = finish(c_steel, 7, 0.5, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(1.42, 0.52, 0.37), v(1.462, 0.52, 0.37), 0.036, 0.032, 10, true)
+    m.st = finish(c_ferro, 7, 0.8, 0.0, 0.4)
+    mb_cyl(mut m, mut out, v(1.45, 0.52, 0.37), v(1.468, 0.52, 0.37), 0.02, 0.02, 8, true)
+    m.st = finish(c_glass, 0, 0.08, 0.0, 0.4)
+    mb_box(mut m, mut out, v(1.447, 0.52, -0.37), v(0.006, 0.045, 0.075), 0)
+}
+
+priv fn dsTankTurret_dt_cupola_and_roof(mut m: Builder, mut out: [Command], mut r: gridlock.Rng, fused: bool,
+                           c_main: u32, c_main_d: u32, c_main_w: u32, c_steel: u32, c_glass: u32) needs { Geometry } {
+    // Commander's cupola
+    let cx = -0.35f32
+    let cz = 0.42f32
+    m.st = finish(c_main_d, 17, 0.62, 0.0, 0.25)
+    mb_cyl(mut m, mut out, v(cx, 0.79, cz), v(cx, 0.862, cz), 0.385, 0.375, 26, true)
+    m.st = finish(c_main, 17, 0.55, 0.0, 0.22)
+    mb_cyl(mut m, mut out, v(cx, 0.855, cz), v(cx, 0.995, cz), 0.34, 0.33, 24, true)
+    m.st = finish(dsTankTurret_dt_shade(c_main, 0.92), 17, 0.56, 0.0, 0.25)
+    mb_cyl(mut m, mut out, v(cx, 0.995, cz), v(cx, 1.032, cz), 0.26, 0.255, 22, true)
+    m.st = finish(c_steel, 7, 0.55, 0.0, 0.8)
+    mb_box(mut m, mut out, v(cx - 0.285, 1.015, cz), v(0.045, 0.032, 0.085), 0)
+    mb_cyl(mut m, mut out, v(cx - 0.285, 1.032, cz - 0.10), v(cx - 0.285, 1.032, cz + 0.10), 0.021, 0.021, 8, true)
+    mb_box(mut m, mut out, v(cx + 0.245, 1.022, cz), v(0.025, 0.026, 0.05), 0)
+    m.st = finish(dsTankTurret_dt_shade(c_main_d, 0.85), 7, 0.5, 0.0, 0.7)
+    dsTankTurret_dt_eye(mut m, mut out, v(cx + 0.06, 1.028, cz), v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0), 0.06, 0.055, 0.013)
+
+    // 8 vision blocks around cupola
+    for k in 0i32..8i32 {
+        let a = k.to_f32() * dsTankTurret_dt_tau() / 8.0 + dsTankTurret_dt_pi() / 8.0
+        let rdx = Geometry.cos(a)
+        let rdz = Geometry.sin(a)
+        let tdx = rdz
+        let tdz = -rdx
+        let rad = 0.392f32
+        let hw = 0.095f32
+        let y0 = 0.898f32
+        let y1 = 0.978f32
+        let a0 = v(cx + rdx * rad - tdx * hw, y0, cz + rdz * rad - tdz * hw)
+        let b0 = v(cx + rdx * rad + tdx * hw, y0, cz + rdz * rad + tdz * hw)
+        let c0 = v(cx + rdx * rad + tdx * hw, y1, cz + rdz * rad + tdz * hw)
+        let d0 = v(cx + rdx * rad - tdx * hw, y1, cz + rdz * rad - tdz * hw)
+        m.st = finish(dsTankTurret_dt_shade(c_main_d, 0.95), 17, 0.6, 0.0, 0.3)
+        dsTankTurret_dt_slab(mut m, mut out, a0, b0, c0, d0, 0.06)
+
+        m.st = finish(c_glass, 0, 0.08, 0.0, 0.35)
+        let rh = rad + 0.002
+        let gw = 0.072f32
+        let gy0 = 0.918f32
+        let gy1 = 0.958f32
+        let g0 = v(cx + rdx * rh - tdx * gw, gy0, cz + rdz * rh - tdz * gw)
+        let g1 = v(cx + rdx * rh + tdx * gw, gy0, cz + rdz * rh + tdz * gw)
+        let g2 = v(cx + rdx * rh + tdx * gw, gy1, cz + rdz * rh + tdz * gw)
+        let g3 = v(cx + rdx * rh - tdx * gw, gy1, cz + rdz * rh - tdz * gw)
+        mb_quad(mut m, mut out, g0, g1, g2, g3)
+    }
+
+    // Cupola base bolts
+    m.st = finish(dsTankTurret_dt_shade(c_main_d, 0.8), 7, 0.6, 0.0, 0.55)
+    for k in 0i32..12i32 {
+        let a = k.to_f32() * dsTankTurret_dt_tau() / 12.0
+        let bx = cx + Geometry.cos(a) * 0.357
+        let bz = cz + Geometry.sin(a) * 0.357
+        mb_cyl(mut m, mut out, v(bx, 0.860, bz), v(bx, 0.878, bz), 0.014, 0.012, 6, true)
+    }
+
+    // Cupola weld ring
+    m.st = finish(c_main_w, 17, 0.74, 0.0, 0.35)
+    let cpoints: [V3; 15] = [zero(); 15]
+    cpoints[0] = dsTankTurret_dt_jitter(v(cx + 0.384, 0.846, cz), mut r, fused)
+    for k in 1i32..15i32 {
+        let a = k.to_f32() * dsTankTurret_dt_tau() / 14.0
+        let ccur = dsTankTurret_dt_jitter(v(cx + Geometry.cos(a) * 0.384, 0.846, cz + Geometry.sin(a) * 0.384), mut r, fused)
+        cpoints[k.to_u64()] = ccur
+    }
+    mb_tube(mut m, mut out, cpoints, 0.011, 5)
+
+    // Loader's hatch and periscope
+    let hx = 0.15f32
+    let hz = -0.52f32
+    m.st = finish(c_main_d, 17, 0.62, 0.0, 0.25)
+    mb_cyl(mut m, mut out, v(hx, 0.815, hz), v(hx, 0.846, hz), 0.315, 0.305, 22, true)
+    m.st = finish(dsTankTurret_dt_shade(c_main, 0.95), 17, 0.56, 0.0, 0.25)
+    mb_cyl(mut m, mut out, v(hx, 0.842, hz), v(hx, 0.878, hz), 0.285, 0.280, 22, true)
+    m.st = finish(c_steel, 7, 0.55, 0.0, 0.8)
+    mb_box(mut m, mut out, v(hx - 0.30, 0.858, hz), v(0.042, 0.03, 0.075), 0)
+    mb_cyl(mut m, mut out, v(hx - 0.30, 0.875, hz - 0.09), v(hx - 0.30, 0.875, hz + 0.09), 0.019, 0.019, 8, true)
+    m.st = finish(dsTankTurret_dt_shade(c_main_d, 0.85), 7, 0.5, 0.0, 0.7)
+    dsTankTurret_dt_eye(mut m, mut out, v(hx + 0.04, 0.874, hz), v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0), 0.062, 0.055, 0.013)
+    m.st = finish(c_steel, 7, 0.6, 0.0, 0.8)
+    for k in 0i32..6i32 {
+        let a = k.to_f32() * dsTankTurret_dt_tau() / 6.0 + 0.3
+        let bx = hx + Geometry.cos(a) * 0.235
+        let bz = hz + Geometry.sin(a) * 0.235
+        mb_cyl(mut m, mut out, v(bx, 0.876, bz), v(bx, 0.89, bz), 0.013, 0.011, 6, true)
+    }
+    m.st = finish(c_main_d, 17, 0.6, 0.0, 0.3)
+    mb_box(mut m, mut out, v(0.56, 0.855, -0.55), v(0.055, 0.045, 0.10), 0)
+    m.st = finish(c_glass, 0, 0.08, 0.0, 0.35)
+    mb_box(mut m, mut out, v(0.618, 0.862, -0.55), v(0.006, 0.028, 0.078), 0)
+
+    // Gunner's primary sight housing
+    m.st = finish(c_main, 17, 0.52, 0.0, 0.28)
+    mb_roundBox(mut m, mut out, v(0.74, 0.895, 0.46), v(0.19, 0.085, 0.13), 0.02)
+    mb_box(mut m, mut out, v(0.945, 0.977, 0.46), v(0.05, 0.014, 0.135), 0)
+    mb_box(mut m, mut out, v(0.925, 0.90, 0.598), v(0.022, 0.06, 0.015), 0)
+    mb_box(mut m, mut out, v(0.925, 0.90, 0.322), v(0.022, 0.06, 0.015), 0)
+    m.st = finish(c_glass, 0, 0.06, 0.0, 0.45)
+    mb_box(mut m, mut out, v(0.932, 0.90, 0.46), v(0.007, 0.05, 0.092), 0)
+    m.st = finish(dsTankTurret_dt_shade(c_main_d, 0.8), 7, 0.6, 0.0, 0.55)
+    for i in 0i32..4i32 {
+        let bx = if (i & 1) != 0 { 0.88f32 } else { 0.60f32 }
+        let bz = if (i & 2) != 0 { 0.545f32 } else { 0.375f32 }
+        mb_cyl(mut m, mut out, v(bx, 0.978, bz), v(bx, 0.992, bz), 0.015, 0.013, 6, true)
+    }
+
+    // Roof ventilator dome
+    let vx = -0.88f32
+    let vz = -0.55f32
+    m.st = finish(c_main_d, 17, 0.62, 0.0, 0.25)
+    mb_cyl(mut m, mut out, v(vx, 0.815, vz), v(vx, 0.848, vz), 0.125, 0.115, 16, true)
+    m.st = finish(dsTankTurret_dt_shade(c_main, 0.95), 17, 0.55, 0.0, 0.25)
+    mb_ball(mut m, mut out, v(vx, 0.845, vz), v(0.10, 0.062, 0.10), 10, 6)
+    m.st = finish(dsTankTurret_dt_shade(c_main_d, 0.8), 7, 0.6, 0.0, 0.5)
+    mb_cyl(mut m, mut out, v(vx, 0.900, vz), v(vx, 0.922, vz), 0.045, 0.038, 10, true)
+
+    // Twin whip antennas
+    dsTankTurret_dt_antenna(mut m, mut out, c_main_d, c_steel, v(-1.10, 0.818, 0.72), 0.25)
+    dsTankTurret_dt_antenna(mut m, mut out, c_main_d, c_steel, v(-1.10, 0.818, -0.72), -0.18)
+
+    // Roof lifting eyes and side tie-down eyes
+    m.st = finish(dsTankTurret_dt_shade(c_main_d, 0.9), 7, 0.55, 0.0, 0.6)
+    dsTankTurret_dt_eye(mut m, mut out, v(-0.95, 0.812, 0.92), v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0), 0.048, 0.075, 0.014)
+    dsTankTurret_dt_eye(mut m, mut out, v(-0.95, 0.812, -0.92), v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0), 0.048, 0.075, 0.014)
+    dsTankTurret_dt_eye(mut m, mut out, v(0.28, 0.812, 0.95), v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0), 0.048, 0.075, 0.014)
+    dsTankTurret_dt_eye(mut m, mut out, v(0.28, 0.812, -0.95), v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0), 0.048, 0.075, 0.014)
+    dsTankTurret_dt_eye(mut m, mut out, v(-1.28, 0.812, 0.28), v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0), 0.045, 0.070, 0.013)
+    dsTankTurret_dt_eye(mut m, mut out, v(-1.28, 0.812, -0.28), v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0), 0.045, 0.070, 0.013)
+
+    for si in 0i32..2i32 {
+        let s = if si == 0 { -1.0f32 } else { 1.0f32 }
+        let al = norm(v(1.0, 0.0, s * 0.204))
+        dsTankTurret_dt_eye(mut m, mut out, v(-0.85, 0.725, s * 1.182), al, v(0.0, 1.0, 0.0), 0.058, 0.058, 0.013)
+    }
+}
+
+priv fn dsTankTurret_dt_sides_and_smoke(mut m: Builder, mut out: [Command], c_main: u32, c_main_d: u32, dark: u32) needs { Geometry } {
+    // Side access panel (+Z)
+    m.st = finish(dsTankTurret_dt_shade(c_main, 0.93), 17, 0.6, 0.0, 0.25)
+    let pa = v(-0.4525, 0.458, 1.388)
+    let pb = v(-0.0525, 0.458, 1.3945)
+    let pc = v(-0.0675, 0.638, 1.327)
+    let pd = v(-0.4675, 0.638, 1.3156)
+    dsTankTurret_dt_slab(mut m, mut out, pa, pb, pc, pd, 0.022)
+    let np = norm(cross(sub(pb, pa), sub(pc, pa)))
+    let bpx = [-0.39f32, -0.12, -0.12, -0.39]
+    let bpy = [0.483f32, 0.483, 0.613, 0.613]
+    let bpz = [1.376f32, 1.384, 1.335, 1.327]
+    m.st = finish(dsTankTurret_dt_shade(c_main_d, 0.8), 7, 0.55, 0.0, 0.6)
+    for i in 0u64..4u64 {
+        dsTankTurret_dt_bolt(mut m, mut out, sub(v(bpx[i], bpy[i], bpz[i]), scale(np, 0.005)), np, 0.017, 0.022)
+    }
+
+    // Side access panel (-Z)
+    m.st = finish(dsTankTurret_dt_shade(c_main, 0.93), 17, 0.6, 0.0, 0.25)
+    let ma = v(-0.4525, 0.458, -1.388)
+    let mb = v(-0.0525, 0.458, -1.3945)
+    let mc = v(-0.0675, 0.638, -1.327)
+    let md = v(-0.4675, 0.638, -1.3156)
+    dsTankTurret_dt_slab(mut m, mut out, mb, ma, md, mc, 0.022)
+    let nm = norm(cross(sub(ma, mb), sub(md, mb)))
+    m.st = finish(dsTankTurret_dt_shade(c_main_d, 0.8), 7, 0.55, 0.0, 0.6)
+    for i in 0u64..4u64 {
+        dsTankTurret_dt_bolt(mut m, mut out, sub(v(bpx[i], bpy[i], -bpz[i]), scale(nm, 0.005)), nm, 0.017, 0.022)
+    }
+
+    // Smoke grenade launchers (2 rows x 3 per side)
+    let ax = [0.40f32, 0.56, 0.72]
+    let az = [1.297f32, 1.289, 1.226]
+    let bx = [0.34f32, 0.50, 0.66]
+    let bz = [1.228f32, 1.218, 1.168]
+    for si in 0i32..2i32 {
+        let s = if si == 0 { -1.0f32 } else { 1.0f32 }
+        let d = v(0.82, 0.47, s * 0.18)
+        for i in 0u64..3u64 {
+            dsTankTurret_dt_smoke(mut m, mut out, c_main_d, dark, v(ax[i], 0.60, s * az[i]), d)
+            dsTankTurret_dt_smoke(mut m, mut out, c_main_d, dark, v(bx[i], 0.72, s * bz[i]), d)
+        }
+    }
+}
+
+priv fn dsTankTurret_dt_basket_and_mg(mut m: Builder, mut out: [Command],
+                         c_main_d: u32, c_steel: u32, c_cloth: u32, c_cloth_d: u32, c_net: u32, c_rub: u32, c_frame: u32, dark: u32) {
+    // Rear bustle stowage basket
+    let ux = [-1.40f32, -1.62, -1.86, -2.02, -2.06, -2.07, -2.06, -2.02, -1.86, -1.62, -1.40]
+    let uz = [0.95f32, 1.02, 1.00, 0.80, 0.45, 0.00, -0.45, -0.80, -1.00, -1.02, -0.95]
+
+    m.st = finish(c_frame, 7, 0.62, 0.0, 0.55)
+    let tpoints: [V3; 11] = [zero(); 11]
+    tpoints[0] = v(ux[0u64], 0.80, uz[0u64])
+    for i in 1u64..11u64 {
+        let tcur = v(ux[i], 0.80, uz[i])
+        tpoints[i] = tcur
+    }
+    mb_tube(mut m, mut out, tpoints, 0.024, 6)
+
+    let bpoints: [V3; 11] = [zero(); 11]
+    bpoints[0] = v(ux[0u64], 0.26, uz[0u64])
+    for i in 1u64..11u64 {
+        let bcur = v(ux[i], 0.26, uz[i])
+        bpoints[i] = bcur
+    }
+    mb_tube(mut m, mut out, bpoints, 0.024, 6)
+
+    for i in 1u64..10u64 {
+        mb_cyl(mut m, mut out, v(ux[i], 0.26, uz[i]), v(ux[i], 0.80, uz[i]), 0.017, 0.017, 6, true)
+    }
+    for si in 0i32..2i32 {
+        let s = if si == 0 { -1.0f32 } else { 1.0f32 }
+        mb_cyl(mut m, mut out, v(-1.33, 0.80, s * 0.58), v(-1.62, 0.80, s * 0.98), 0.023, 0.023, 6, true)
+        mb_cyl(mut m, mut out, v(-1.44, 0.30, s * 0.76), v(-1.64, 0.26, s * 1.01), 0.021, 0.021, 6, true)
+    }
+
+    m.st = finish(dsTankTurret_dt_shade(c_frame, 0.55), 7, 0.78, 0.0, 0.35)
+    dsTankTurret_dt_quad2(mut m, mut out, v(-1.44, 0.245, 0.94), v(-2.03, 0.245, 0.94), v(-2.03, 0.245, -0.94), v(-1.44, 0.245, -0.94))
+
+    // Stowage packs, straps, ammo/tool box and rolled camo net
+    m.st = finish(c_cloth, 11, 0.96, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(-1.74, 0.40, 0.66), v(0.27, 0.14, 0.28), 0.055)
+    mb_roundBox(mut m, mut out, v(-1.78, 0.38, -0.20), v(0.22, 0.12, 0.24), 0.05)
+    m.st = finish(c_cloth_d, 11, 0.96, 0.0, 0.0)
+    mb_roundBox(mut m, mut out, v(-1.76, 0.38, -0.70), v(0.24, 0.12, 0.19), 0.05)
+    m.st = finish(0x2A2B20u32, 11, 0.9, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-1.88, 0.545, 0.66), v(0.024, 0.012, 0.285), 0)
+    mb_box(mut m, mut out, v(-1.60, 0.545, 0.66), v(0.024, 0.012, 0.285), 0)
+    mb_box(mut m, mut out, v(-1.78, 0.504, -0.20), v(0.024, 0.012, 0.245), 0)
+    m.st = finish(c_main_d, 17, 0.68, 0.0, 0.3)
+    mb_box(mut m, mut out, v(-1.66, 0.36, 0.22), v(0.14, 0.10, 0.13), 0)
+    m.st = finish(c_frame, 7, 0.6, 0.0, 0.5)
+    mb_box(mut m, mut out, v(-1.66, 0.465, 0.22), v(0.145, 0.012, 0.135), 0)
+    m.st = finish(c_net, 11, 1.0, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-1.80, 0.625, -0.72), v(-1.80, 0.625, 0.52), 0.125, 0.115, 12, true)
+    mb_cyl(mut m, mut out, v(-1.80, 0.628, -0.70), v(-1.80, 0.625, -0.35), 0.132, 0.130, 12, true)
+    mb_cyl(mut m, mut out, v(-1.79, 0.626, 0.05), v(-1.81, 0.624, 0.42), 0.131, 0.126, 12, true)
+    m.st = finish(0x2B2C21u32, 11, 0.9, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-1.80, 0.625, -0.575), v(-1.80, 0.625, -0.525), 0.134, 0.134, 12, true)
+    mb_cyl(mut m, mut out, v(-1.80, 0.625, -0.075), v(-1.80, 0.625, -0.025), 0.134, 0.134, 12, true)
+    mb_cyl(mut m, mut out, v(-1.80, 0.625, 0.325), v(-1.80, 0.625, 0.375), 0.134, 0.134, 12, true)
+
+    // Pintle-mounted heavy machine gun
+    m.st = finish(dsTankTurret_dt_shade(dark, 0.85), 7, 0.62, 0.0, 0.7)
+    mb_box(mut m, mut out, v(-0.55, 0.832, 0.88), v(0.08, 0.014, 0.08), 0)
+    mb_cyl(mut m, mut out, v(-0.55, 0.84, 0.88), v(-0.55, 1.085, 0.88), 0.034, 0.028, 10, true)
+    mb_box(mut m, mut out, v(-0.55, 1.10, 0.835), v(0.036, 0.045, 0.012), 0)
+    mb_box(mut m, mut out, v(-0.55, 1.10, 0.925), v(0.036, 0.045, 0.012), 0)
+    mb_cyl(mut m, mut out, v(-0.55, 1.122, 0.82), v(-0.55, 1.122, 0.94), 0.014, 0.014, 8, true)
+
+    m.st = finish(c_steel, 7, 0.5, 0.0, 0.8)
+    mb_box(mut m, mut out, v(-0.48, 1.13, 0.88), v(0.33, 0.048, 0.036), 0)
+    mb_box(mut m, mut out, v(-0.44, 1.182, 0.88), v(0.22, 0.012, 0.032), 0)
+    mb_box(mut m, mut out, v(-0.875, 1.125, 0.88), v(0.075, 0.042, 0.024), 0)
+    mb_box(mut m, mut out, v(-0.775, 1.062, 0.88), v(0.022, 0.045, 0.02), 0)
+    mb_cyl(mut m, mut out, v(-0.15, 1.13, 0.88), v(0.44, 1.13, 0.88), 0.021, 0.017, 10, true)
+    mb_cyl(mut m, mut out, v(0.44, 1.13, 0.88), v(0.51, 1.13, 0.88), 0.028, 0.026, 10, true)
+    mb_box(mut m, mut out, v(0.36, 1.162, 0.88), v(0.012, 0.024, 0.008), 0)
+    mb_box(mut m, mut out, v(-0.28, 1.186, 0.88), v(0.02, 0.014, 0.02), 0)
+
+    m.st = finish(c_rub, 23, 0.85, 0.0, 0.0)
+    mb_box(mut m, mut out, v(-0.965, 1.122, 0.88), v(0.022, 0.05, 0.028), 0)
+
+    m.st = finish(c_steel, 7, 0.55, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(0.30, 1.112, 0.88), v(0.10, 1.066, 0.83), 0.011, 0.009, 6, true)
+    mb_cyl(mut m, mut out, v(0.30, 1.112, 0.88), v(0.10, 1.066, 0.93), 0.011, 0.009, 6, true)
+
+    m.st = finish(dsTankTurret_dt_shade(c_main_d, 0.9), 17, 0.66, 0.0, 0.3)
+    mb_box(mut m, mut out, v(-0.62, 1.085, 0.745), v(0.13, 0.095, 0.058), 0)
+    m.st = finish(dsTankTurret_dt_shade(c_steel, 0.8), 7, 0.6, 0.0, 0.7)
+    mb_box(mut m, mut out, v(-0.60, 1.115, 0.812), v(0.07, 0.012, 0.03), 0)
+
+    m.st = finish(0x8A6A2Eu32, 7, 0.45, 0.0, 0.85)
+    let belt = [v(-0.58, 1.172, 0.782), v(-0.575, 1.16, 0.805), v(-0.565, 1.14, 0.842)]
+    mb_tube(mut m, mut out, belt, 0.017, 5)
+}
+
+priv fn model_dsTankTurret(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool,
+                           paint: u32, dark: u32) needs { Geometry, Extra } {
+    let x0 = m.xf
+    let r = gridlock.rng_seed(123u32)
+
+    let c_main = paint
+    let c_main_d = dsTankTurret_dt_shade(paint, 0.70)
+    let c_main_w = dsTankTurret_dt_shade(paint, 0.86)
+    let c_steel = 0x35383Cu32
+    let c_ferro = 0x23262Au32
+    let c_cloth = 0x4E5238u32
+    let c_cloth_d = 0x3B3F2Bu32
+    let c_net = 0x5A5E42u32
+    let c_glass = 0x0B131Bu32
+    let c_rub = 0x18191Bu32
+    let c_frame = dsTankTurret_dt_mixc(dsTankTurret_dt_shade(paint, 0.6), 0x3A4032u32, 0.5)
+
+    dsTankTurret_dt_hull_and_welds(mut m, mut out, mut r, fused, c_main, c_main_w, dark)
+    dsTankTurret_dt_mantlet(mut m, mut out, mut r, fused, c_main, c_main_d, c_steel, c_ferro, c_cloth_d, c_glass)
+    dsTankTurret_dt_cupola_and_roof(mut m, mut out, mut r, fused, c_main, c_main_d, c_main_w, c_steel, c_glass)
+    dsTankTurret_dt_sides_and_smoke(mut m, mut out, c_main, c_main_d, dark)
+    dsTankTurret_dt_basket_and_mg(mut m, mut out, c_main_d, c_steel, c_cloth, c_cloth_d, c_net, c_rub, c_frame, dark)
+
+    m.xf = x0
+}
+
+// Test export using explicit typed defaults: paint = 0x806344, dark = 0x302a27.
+@export("grid_placed_dsTankTurret")
+pub fn grid_placed_dsTankTurret(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement, arg_paint: u32, arg_dark: u32) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsTankTurret(mut m, mut out, mut rng, false, arg_paint, arg_dark)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

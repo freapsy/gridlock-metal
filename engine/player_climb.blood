@@ -1,0 +1,183 @@
+namespace gridlock
+
+// Player::Act is checked in the host adapter.
+priv const CLIMB_UP: i32 = 4
+priv const CLIMB_VAULT: i32 = 5
+priv const CLIMB_FENCE: i32 = 6
+priv const CLIMB_TALL: f32 = 2.6
+priv const CLIMB_SCRAMBLE: f32 = 0.4
+
+@repr(C) pub struct ClimbStart {
+    velocity: DynamicsVec, yaw: f32, duration: f32, blend: f32
+    action: i32, recorded: bool, frame_rate: f32
+}
+
+@export("grid_climb_start")
+pub fn climb_start(normal: DynamicsVec, velocity: DynamicsVec, height: f32,
+                   over: bool, ladder: bool, on_foot: bool) -> ClimbStart needs { Math, FpsTrig } {
+    let v = contact_length(ped_flat(velocity))
+    let yaw = Math.atan2(-normal.z,-normal.x)
+    let recorded = !ladder && on_foot && height > 0.5 && height < 1.55 && (!over || height < 1.35)
+    let front = if recorded { dyn_mul(normal,-1.0) } else { ped_heading(yaw) }
+    let action = CLIMB_UP
+    let duration = 0.0f32
+    if over && height < 1.35 {
+        action = CLIMB_VAULT
+        duration = minf(v,4.0).fma(-0.02,height.fma(0.10,0.46))
+    } else if over {
+        action = CLIMB_FENCE
+        duration = height.fma(0.28,0.75)
+        if height > CLIMB_TALL { duration += 0.35 }
+    } else {
+        duration = height.fma(0.29,0.46)
+        if height > CLIMB_TALL { duration += 0.3 }
+    }
+    ClimbStart {
+        velocity: dyn_mul(front,clamp(v,2.2,5.0)), yaw: yaw, duration: duration,
+        blend: if recorded || action == CLIMB_VAULT { 0.10 } else { 0.12 },
+        action: action, recorded: recorded, frame_rate: if over { 33.0 } else { 38.0 }
+    }
+}
+
+// The HUD and the jump handler share the same half-open entrance bounds.
+@repr(C) pub struct ClimbLadder {
+    direction: i32, edge: DynamicsVec, roof: DynamicsVec, foot: DynamicsVec
+    height: f32, duration: f32
+}
+@export("grid_climb_ladder")
+pub fn climb_ladder(p: DynamicsVec, x: f32, z: f32, curb: f32, deck: f32,
+                    roof: f32, front: f32) -> ClimbLadder {
+    let direction = 0i32
+    if dyn_abs(p.x-x) <= 0.86 {
+        if dyn_abs(p.y-curb) < 0.45 && p.z >= z-0.24 && p.z < z+1.32 { direction = 1 }
+        else if dyn_abs(p.y-roof) < 0.45 && p.z > front-2.15 && p.z < front { direction = -1 }
+    }
+    ClimbLadder {
+        direction: direction, edge: DynamicsVec { x:x, y:deck, z:z },
+        roof: DynamicsVec { x:x, y:roof, z:front-1.10 },
+        foot: DynamicsVec { x:x, y:curb, z:z+0.57 },
+        height: deck-curb, duration: 9.4
+    }
+}
+
+@derive(Copy) @repr(C) pub struct ClimbFrame {
+    origin: DynamicsVec, edge: DynamicsVec, land: DynamicsVec, normal: DynamicsVec
+    height: f32, front: f32, yaw: f32, elapsed: f32, duration: f32
+    first: f32, last: f32, clip_height: f32
+    action: i32, ladder: bool, down: bool, recorded: bool, over: bool, left: bool
+}
+@derive(Copy) @repr(C) pub struct ClimbPath {
+    position: DynamicsVec, lip: DynamicsVec
+    pull: f32, scramble: f32, frame: f32, next_time: f32
+    ground_scale: f32, air_scale: f32, finished: bool
+}
+
+priv fn climb_progress(f: ClimbFrame, mut p: ClimbPath) {
+    let u = minf(1.0,f.elapsed/f.duration)
+    if f.ladder {
+        if f.down { u = 1.0-u }
+        p.scramble = dyn_sat(u/0.78)
+        if p.scramble >= 1.0 { p.pull = time_mix(0.22,1.0,dyn_sat((u-0.78)/0.22)) }
+    } else if f.height <= CLIMB_TALL || f.action == CLIMB_VAULT {
+        p.pull = u
+    } else {
+        p.scramble = minf(1.0,u/CLIMB_SCRAMBLE)
+        if p.scramble >= 1.0 {
+            let start = if f.action == CLIMB_UP { 0.22f32 } else { 0.18f32 }
+            p.pull = time_mix(start,1.0,(u-CLIMB_SCRAMBLE)/(1.0-CLIMB_SCRAMBLE))
+        }
+    }
+}
+
+// Sample only the pelvis. The pose renderer still reads the complete row
+// with ped_take. Endpoint corrections fit the same clip to moving vehicles.
+priv fn climb_hips(f: ClimbFrame, data: [f32], count: u64, front: DynamicsVec, frame: f32) -> DynamicsVec {
+    let local = take_vector(data,take_fixed(count,frame),0)
+    local.y = take_height(local.y,f.height,f.clip_height,f.over)
+    take_world(local,front,if f.left { -1.0 } else { 1.0 })
+}
+
+priv fn climb_recording(f: ClimbFrame, mut p: ClimbPath, data: [f32], pose: bool) needs { FpsTrig } {
+    let count = take_rows(data)
+    let front = ped_heading(f.yaw)
+    let vault = f.action == CLIMB_VAULT
+    let end_y = if vault { maxf(f.land.y,f.edge.y-1.35) } else { f.land.y }
+    let down = if vault { end_y-f.origin.y } else { end_y-f.edge.y }
+    let e = f.edge
+    e.y = f.origin.y
+    let a = ped_flat(dyn_sub(dyn_sub(f.origin,e),climb_hips(f,data,count,front,f.first)))
+    let b = ped_flat(dyn_sub(dyn_sub(f.land,e),climb_hips(f,data,count,front,f.last)))
+    let u = p.pull
+    let start = pose_offset(e,a,1.0-smooth(0.0,0.45,u))
+    p.lip = pose_offset(start,b,smooth(0.5,1.0,u))
+    p.lip.y += down*smooth(0.55,1.0,u)
+    p.frame = time_mix(f.first,f.last,u)
+    if pose { return }
+    let q = dyn_add(p.lip,climb_hips(f,data,count,front,p.frame))
+    let y = maxf(q.y-0.96,minf(f.origin.y,f.land.y))
+    q.y = time_mix(y,end_y,smooth(0.8,1.0,u))
+    p.position = q
+}
+
+priv fn climb_free(f: ClimbFrame, u: f32, sc: f32) -> DynamicsVec {
+    let h = pose_offset(f.edge,f.normal,0.31)
+    let top = f.edge.y
+    h.y = maxf(f.origin.y,top-1.98)
+    if sc < 1.0 {
+        let reach = if f.ladder { 0.045f32 } else { 0.3f32 }
+        let p = pose_mix(f.origin,h,smooth(0.0,reach,sc))
+        p.y = time_mix(f.origin.y,h.y,sc)
+        return p
+    }
+    if f.ladder {
+        let deck = dyn_add(f.edge,DynamicsVec {x:0.0,y:0.02,z:-0.22})
+        let lip = deck
+        lip.z = f.front-0.36
+        if u < 0.5 { return pose_mix(h,deck,smooth(0.22,0.5,u)) }
+        if u < 0.81 { return pose_mix(deck,lip,smooth(0.5,0.81,u)) }
+        return pose_mix(lip,f.land,smooth(0.81,1.0,u))
+    }
+    if f.action == CLIMB_VAULT {
+        let p = pose_mix(f.origin,f.land,u)
+        let peak = top-0.42
+        p.y = if u < 0.5 { time_mix(f.origin.y,peak,smooth(0.0,0.5,u)) }
+              else { time_mix(peak,maxf(f.land.y,top-0.95),smooth(0.5,1.0,u)) }
+        return p
+    }
+    if f.action == CLIMB_UP {
+        if u < 0.22 { return pose_mix(f.origin,h,smooth(0.0,0.22,u)) }
+        let p = pose_mix(h,f.land,smooth(0.66,1.0,u))
+        let y = time_mix(h.y,top-0.80,smooth(0.22,0.70,u))
+        p.y = time_mix(y,f.land.y,smooth(0.66,0.92,u))
+        return p
+    }
+    if u < 0.18 { return pose_mix(f.origin,h,smooth(0.0,0.18,u)) }
+    let p = pose_mix(h,f.land,smooth(0.55,0.92,u))
+    let y = time_mix(h.y,top-0.72,smooth(0.18,0.56,u))
+    p.y = time_mix(y,maxf(f.land.y,top-1.05),smooth(0.72,1.0,u))
+    p
+}
+
+@export("grid_climb_path")
+pub fn climb_path(f: ClimbFrame, data: [f32], dt: f32, pose: bool) -> ClimbPath needs { FpsTrig } {
+    let p = ClimbPath {
+        position:f.origin, lip:f.edge, pull:0.0, scramble:1.0, frame:0.0, next_time:f.elapsed+dt,
+        ground_scale:if f.action == CLIMB_VAULT { 1.0 } else { 0.3 },
+        air_scale:if f.action == CLIMB_FENCE { 0.5 } else { 1.0 }, finished:false
+    }
+    climb_progress(f,mut p)
+    if f.recorded { climb_recording(f,mut p,data,pose) }
+    else if !pose { p.position = climb_free(f,p.pull,p.scramble) }
+    p.finished = if f.ladder { p.next_time > f.duration+dt } else { p.pull >= 1.0 }
+    p
+}
+
+test "climb ladder endpoints are open at the roof and close at the lower step" {
+    let p = DynamicsVec {x:0.0,y:0.0,z:-0.24}
+    assert climb_ladder(p,0.0,0.0,0.0,5.0,4.0,0.0).direction == 1
+    p.y = 4.0
+    p.z = 0.0
+    assert climb_ladder(p,0.0,0.0,0.0,5.0,4.0,0.0).direction == 0
+    p.z = -1.0
+    assert climb_ladder(p,0.0,0.0,0.0,5.0,4.0,0.0).direction == -1
+}

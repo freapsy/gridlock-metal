@@ -1,0 +1,156 @@
+namespace gridlock
+
+// Sampled by the host from the spatial walk index, in index order.
+// The unclamped projection sets the span. District and elevation use the
+// nearest point on the finite link. Bridges can cross district boundaries.
+@derive(Copy) @repr(C) pub struct PedRun {
+    link: i32, kind: i32, district: i32
+    x: f32, z: f32, length: f32, along: f32, offset: f32
+    avenue: bool, park: bool, theater: bool
+}
+@repr(C) pub struct PedDensity {
+    inner: f32, outer: f32, people: f32, figures: f32, count: u64
+}
+@derive(Copy) priv struct PedHours {
+    evening: f32, night: f32, rush: f32, weather: f32
+}
+
+priv fn ped_peak(hour: f32, centre: f32) -> f32 needs { Math } {
+    let d = hour - centre
+    Math.exp(-d * d)
+}
+
+// All links in this poll share one time and weather sample.
+priv fn ped_hours(hour: f32, rain: f32) -> PedHours needs { Math } {
+    let night = smooth(20.5, 23.5, hour)
+    if hour < 12.0 { night += smooth(6.5, 4.5, hour) }
+    night = dyn_sat(night)
+    let evening = smooth(17.0, 19.5, hour) * (1.0 - smooth(21.5, 24.0, hour))
+    let rush = ped_peak(hour, 8.4) + ped_peak(hour, 12.7) + ped_peak(hour, 17.6)
+    PedHours { evening: evening, night: night, rush: (0.22 * rush).fma(1.0 - night, 1.0),
+               weather: rain.fma(-0.28, 1.0) }
+}
+
+priv fn ped_hourly(h: PedHours, day: f32, evening: f32, quiet: f32) -> f32 {
+    time_mix(time_mix(day, evening, h.evening), quiet, h.night) * h.rush
+}
+
+// District indices are shared with traffic. Two local venues take priority.
+priv const POLL_EAST: i32 = 4
+priv const POLL_UPPER: i32 = 6
+priv const POLL_PARK: i32 = 8
+
+priv fn ped_activity(h: PedHours, x: f32, z: f32, district: i32) -> f32 {
+    let level = if x > 262.0 && x < 640.0 && z > -10.0 && z < 400.0 {
+        ped_hourly(h, 0.97, 1.1, 0.55)
+    } else if x > -96.0 && x < 80.0 && dyn_abs(z) < 75.0 {
+        ped_hourly(h, 0.74, 0.74, 0.40)
+    } else if district == DS_THEATER { ped_hourly(h, 0.85, 1.0, 0.38) }
+    else if district == DS_MIDTOWN { ped_hourly(h, 0.95, 0.75, 0.20) }
+    else if district == DS_GARMENT { ped_hourly(h, 0.88, 0.60, 0.16) }
+    else if district == POLL_EAST { ped_hourly(h, 0.74, 0.62, 0.16) }
+    else if district == DS_TURTLE { ped_hourly(h, 0.52, 0.46, 0.14) }
+    else if district == POLL_UPPER { ped_hourly(h, 0.56, 0.50, 0.14) }
+    else if district == DS_HELLS { ped_hourly(h, 0.50, 0.56, 0.20) }
+    else if district == POLL_PARK { ped_hourly(h, 0.62, 0.40, 0.07) }
+    else if district == DS_PIERS { ped_hourly(h, 0.22, 0.18, 0.05) }
+    else if district == DS_BRIDGE { ped_hourly(h, 0.20, 0.16, 0.04) }
+    else if district == DS_JERSEY { ped_hourly(h, 0.16, 0.14, 0.04) }
+    else { ped_hourly(h, 0.20, 0.15, 0.05) }
+    if x < 262.0 || x > 640.0 { level *= 0.60 }
+    level * h.weather
+}
+
+// Life::staff also asks for the activity at a single point.
+@export("grid_ped_bustle")
+pub fn ped_bustle(hour: f32, rain: f32, x: f32, z: f32, district: i32) -> f32 needs { Math } {
+    ped_activity(ped_hours(hour, rain), x, z, district)
+}
+
+priv const POLL_SIDE: i32 = 0
+priv const POLL_DRIVE: i32 = 3
+priv const POLL_PLAZA: i32 = 4
+priv const POLL_PIER: i32 = 6
+priv const POLL_TOWN: i32 = 7
+
+priv fn ped_weight(r: PedRun, h: PedHours) -> f32 {
+    let scale = if r.kind == POLL_SIDE {
+        if r.park { 0.6f32 } else if r.avenue { 1.25f32 } else { 0.55f32 }
+    } else if r.kind == POLL_PLAZA { 1.5f32 }
+    else if r.kind == POLL_DRIVE { 0.8f32 }
+    else if r.kind == POLL_PIER { 0.6f32 }
+    else if r.kind == POLL_TOWN { 0.7f32 }
+    else { 1.0f32 }
+    if r.theater && r.x > 264.0 && r.x < 616.0 && r.avenue {
+        scale = if r.z > -90.0 { 3.2f32 } else { 2.2f32 }
+    }
+    if r.x < -98.0 && r.kind == POLL_SIDE { scale *= 0.7 }
+    scale * ped_activity(h, r.x, r.z, r.district)
+}
+
+priv fn ped_span(r: PedRun, radius: f32) -> f32 needs { Math } {
+    if r.offset >= radius { return 0.0 }
+    let half = Math.sqrt(radius.fma(radius, -(r.offset * r.offset)))
+    maxf(0.0, minf(r.length, r.along + half) - maxf(0.0, r.along - half))
+}
+
+priv fn ped_mass(runs: [PedRun], pool: [PedPoolRow], radius: f32) -> f32 needs { Math } {
+    let mass = 0.0f32
+    for i in 0u64..runs.len() {
+        mass = pool[i].cumulative.fma(ped_span(runs[i], radius), mass)
+    }
+    mass * 0.18
+}
+
+@export("grid_ped_poll")
+pub fn ped_poll(runs: [PedRun], mut pool: [PedPoolRow], hour: f32, rain: f32,
+                far_capacity: i32, block: bool) -> PedDensity needs { Math } {
+    assert runs.len() == pool.len()
+    let h = ped_hours(hour, rain)
+    // Keep each weight in its eventual output row until the radii are known.
+    for i in 0u64..runs.len() {
+        pool[i] = PedPoolRow { cumulative: ped_weight(runs[i], h), link: runs[i].link }
+    }
+    let inner = 74.0f32
+    let people = ped_mass(runs, pool, inner)
+    while inner > 34.0 && people > 58.0 {
+        inner -= 4.0
+        people = ped_mass(runs, pool, inner)
+    }
+    people = minf(60.0, people)
+    let capacity = far_capacity.to_f32() - 14.0
+    let outer = 150.0f32
+    let figures = ped_mass(runs, pool, outer) - people
+    while outer > 90.0 && figures > capacity {
+        outer -= 6.0
+        figures = ped_mass(runs, pool, outer) - people
+    }
+    figures = minf(capacity, figures)
+    if block {
+        people = 10.0
+        figures = 0.0
+    }
+    // Compact in place. The write index can never overtake the read index.
+    let count = 0u64
+    let sum = 0.0f32
+    for i in 0u64..runs.len() {
+        let row = pool[i]
+        let weight = row.cumulative * ped_span(runs[i], outer)
+        if weight > 0.0 {
+            sum += weight
+            pool[count] = PedPoolRow { cumulative: sum, link: row.link }
+            count += 1
+        }
+    }
+    PedDensity { inner: inner, outer: outer, people: people, figures: figures, count: count }
+}
+
+test "pavement length is clipped at both ends and the circle" {
+    provide { Math } {
+        let r = PedRun { link: 7, kind: POLL_SIDE, district: DS_THEATER, x: 0.0, z: 0.0,
+                         length: 10.0, along: 1.0, offset: 3.0, avenue: true, park: false, theater: true }
+        assert ped_span(r, 3.0) == 0.0 && ped_span(r, 5.0) == 5.0
+        r.along = 8.0
+        assert ped_span(r, 5.0) == 6.0 && ped_span(r, 20.0) == 10.0
+    }
+}

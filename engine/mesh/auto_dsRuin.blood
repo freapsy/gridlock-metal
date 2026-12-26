@@ -1,0 +1,640 @@
+namespace mesh
+
+@derive(Copy) struct dsRuin_RuinSeg { a: f32, b: f32, h: f32 }
+@derive(Copy) struct dsRuin_RuinLid { a: f32, b: f32, y0: f32, y1: f32 }
+
+priv fn dsRuin_ruin_clamp(x: f32, lo: f32, hi: f32) -> f32 {
+    if !(x >= lo) { lo } else if x > hi { hi } else { x }
+}
+
+priv fn dsRuin_ruin_floor_i32(x: f32) -> i32 {
+    let i = x.to_i32()
+    if x < i.to_f32() { i - 1 } else { i }
+}
+
+priv fn dsRuin_ruin_ceil_i32(x: f32) -> i32 {
+    let i = x.to_i32()
+    if x > i.to_f32() { i + 1 } else { i }
+}
+
+priv fn dsRuin_ruin_darken(c: u32, f: f32) -> u32 {
+    let rf = ((c >> 16) & 255u32).to_f32() * f
+    let gf = ((c >> 8) & 255u32).to_f32() * f
+    let bf = (c & 255u32).to_f32() * f
+    let r = if rf < 0.0 { 0u32 } else { rf.to_u32() }
+    let g = if gf < 0.0 { 0u32 } else { gf.to_u32() }
+    let b = if bf < 0.0 { 0u32 } else { bf.to_u32() }
+    (r << 16) | (g << 8) | b
+}
+
+priv fn dsRuin_ruin_rot_x(angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let c = 1.0 - s * (2.0 * s)
+    let t = (2.0 * s) * w
+    Transform { x: v(1.0, 0.0, 0.0), y: v(0.0, c, t), z: v(0.0, -t, c), p: zero() }
+}
+
+priv fn dsRuin_ruin_qrot(qx: f32, qy: f32, qz: f32, qw: f32, p: V3) -> V3 {
+    let u = v(qx, qy, qz)
+    let t = scale(cross(u, p), 2.0)
+    add(add(p, scale(t, qw)), cross(u, t))
+}
+
+priv fn dsRuin_ruin_rot_axis(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let qx = ax.x * s
+    let qy = ax.y * s
+    let qz = ax.z * s
+    Transform {
+        x: dsRuin_ruin_qrot(qx, qy, qz, w, v(1.0, 0.0, 0.0))
+        y: dsRuin_ruin_qrot(qx, qy, qz, w, v(0.0, 1.0, 0.0))
+        z: dsRuin_ruin_qrot(qx, qy, qz, w, v(0.0, 0.0, 1.0))
+        p: zero()
+    }
+}
+
+priv fn dsRuin_ruin_pt(w: i32, u: f32, y: f32, n: f32) -> V3 {
+    if w == 0 { return v(4.5 + n, y, u) }
+    if w == 1 { return v(u, y, 3.5 + n) }
+    if w == 2 { return v(-4.5 - n, y, u) }
+    v(u, y, -3.5 - n)
+}
+
+priv fn dsRuin_ruin_top_at(segs: [dsRuin_RuinSeg], u: f32) -> f32 {
+    for i in 0u64..segs.len() {
+        let sg = segs[i]
+        if u >= sg.a - 0.001 && u < sg.b + 0.001 { return sg.h }
+    }
+    segs[segs.len() - 1].h
+}
+
+priv fn dsRuin_ruin_emit_quad(mut m: Builder, mut out: [Command], w: i32, u0: f32, u1: f32,
+                       y0: f32, y1: f32, n: f32, col: u32, outer: bool, rough: f32) {
+    let rev = (w == 0 || w == 3)
+    let flip = if outer { rev } else { !rev }
+    m.st = finish(col, 14, rough, 0.0, 0.0)
+    if flip {
+        mb_quad(mut m, mut out,
+                dsRuin_ruin_pt(w, u1, y0, n), dsRuin_ruin_pt(w, u0, y0, n),
+                dsRuin_ruin_pt(w, u0, y1, n), dsRuin_ruin_pt(w, u1, y1, n))
+    } else {
+        mb_quad(mut m, mut out,
+                dsRuin_ruin_pt(w, u0, y0, n), dsRuin_ruin_pt(w, u1, y0, n),
+                dsRuin_ruin_pt(w, u1, y1, n), dsRuin_ruin_pt(w, u0, y1, n))
+    }
+}
+
+priv fn dsRuin_ruin_emit_base_box(mut m: Builder, mut out: [Command], w: i32, a: f32, b: f32, y0: f32, y1: f32) {
+    if y1 - y0 < 0.015 { return }
+    let u_mid = (a + b) * 0.5
+    let y_mid = (y0 + y1) * 0.5
+    let hu = (b - a) * 0.5
+    let hy = (y1 - y0) * 0.5
+    let c = dsRuin_ruin_pt(w, u_mid, y_mid, -0.15)
+    let half = if w == 0 || w == 2 { v(0.135, hy, hu) } else { v(hu, hy, 0.135) }
+    mb_box(mut m, mut out, c, half, 0)
+}
+
+priv fn dsRuin_ruin_build_base(mut m: Builder, mut out: [Command], x0: Transform, w: i32,
+                        segs: [dsRuin_RuinSeg], lids: [dsRuin_RuinLid], has_lids: bool, cuts: [f32]) {
+    m.xf = x0
+    m.st = finish(0x665F55u32, 14, 0.96, 0.0, 0.0)
+    for s in 0u64..(cuts.len() - 1) {
+        let a = cuts[s]
+        let b = cuts[s + 1]
+        if b - a < 0.01 { continue }
+        let mid = (a + b) * 0.5
+        let top = dsRuin_ruin_top_at(segs, mid)
+        let cut_lid = false
+        let oy0 = 0.0f32
+        let oy1 = 0.0f32
+        if has_lids {
+            for i in 0u64..lids.len() {
+                let o = lids[i]
+                if o.a < b - 0.001 && o.b > a + 0.001 {
+                    cut_lid = true
+                    oy0 = o.y0
+                    oy1 = o.y1
+                    break
+                }
+            }
+        }
+        if !cut_lid || oy1 <= 0.0 || oy0 >= top {
+            dsRuin_ruin_emit_base_box(mut m, mut out, w, a, b, 0.0, top)
+        } else {
+            if oy0 > 0.005 {
+                dsRuin_ruin_emit_base_box(mut m, mut out, w, a, b, 0.0, oy0)
+            }
+            if oy1 < top - 0.005 {
+                dsRuin_ruin_emit_base_box(mut m, mut out, w, a, b, oy1, top)
+            }
+        }
+    }
+}
+
+priv fn dsRuin_ruin_brick_span(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool,
+                        w: i32, outer: bool, r: i32, a: f32, b: f32, y0: f32, y1: f32,
+                        bw: f32, gap_u: f32, base_n: f32, cols: [u32], rough: f32) {
+    if b - a < 0.025 { return }
+    let off = if (r & 1) != 0 { bw * 0.5 } else { 0.0 }
+    let k0 = dsRuin_ruin_floor_i32((a - off) / bw) - 1
+    let k1 = dsRuin_ruin_ceil_i32((b - off) / bw) + 1
+    let ncols = cols.len().to_i32()
+    for k in k0..(k1 + 1) {
+        let kf = k.to_f32()
+        let n0 = off + kf * bw + gap_u * 0.5
+        let n1 = off + (kf + 1.0) * bw - gap_u * 0.5
+        let u0 = larger(a, n0)
+        let u1 = smaller(b, n1)
+        if u1 - u0 < 0.045 { continue }
+        let jitter = draw(mut rng, 0.0, 0.006, fused)
+        let n = if outer { base_n + jitter } else { base_n - jitter }
+        let col = cols[gridlock.rng_i(mut rng, ncols).to_u64()]
+        if gridlock.rng_chance(mut rng, 0.16) {
+            col = dsRuin_ruin_darken(col, draw(mut rng, 0.72, 0.9, fused))
+        }
+        if gridlock.rng_chance(mut rng, 0.05) {
+            col = 0x3B2925u32
+        }
+        dsRuin_ruin_emit_quad(mut m, mut out, w, u0, u1, y0, y1, n, col, outer, rough)
+    }
+}
+
+priv fn dsRuin_ruin_build_brick_layer(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool,
+                               w: i32, outer: bool, bw: f32, ch: f32, gap_u: f32, gap_y: f32,
+                               base_n: f32, cols: [u32], rough: f32,
+                               segs: [dsRuin_RuinSeg], lids: [dsRuin_RuinLid], has_lids: bool) {
+    let rows = (5.0 / ch + 0.5).to_i32()
+    for r in 0i32..rows {
+        let ya = r.to_f32() * ch
+        let yb = (r + 1).to_f32() * ch
+        let y0 = ya + gap_y
+        let y1 = yb
+        for i in 0u64..segs.len() {
+            let sg = segs[i]
+            if !(sg.h > yb - 0.002) { continue }
+            let cur = sg.a
+            let done = false
+            if has_lids {
+                for j in 0u64..lids.len() {
+                    let o = lids[j]
+                    if !(o.y0 < yb - 0.002 && o.y1 > ya + 0.002) { continue }
+                    if o.b <= cur + 0.001 { continue }
+                    if o.a >= sg.b - 0.001 { break }
+                    if o.a > cur + 0.004 {
+                        dsRuin_ruin_brick_span(mut m, mut out, mut rng, fused, w, outer, r,
+                                        cur, o.a, y0, y1, bw, gap_u, base_n, cols, rough)
+                    }
+                    if o.b < sg.b - 0.004 {
+                        cur = o.b
+                    } else {
+                        done = true
+                        break
+                    }
+                }
+            }
+            if !done {
+                dsRuin_ruin_brick_span(mut m, mut out, mut rng, fused, w, outer, r,
+                                cur, sg.b, y0, y1, bw, gap_u, base_n, cols, rough)
+            }
+        }
+    }
+}
+
+priv fn dsRuin_ruin_cap_bricks(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool,
+                        x0: Transform, w: i32, segs: [dsRuin_RuinSeg], brick_cols: [u32]) needs { Geometry } {
+    for i in 0u64..segs.len() {
+        let sg = segs[i]
+        let span = sg.b - sg.a
+        let cnt = if span > 0.68 { 2i32 } else { 1i32 }
+        for j in 0i32..cnt {
+            if gridlock.rng_chance(mut rng, 0.12) { continue }
+            let t = (j + 1).to_f32() / (cnt + 1).to_f32()
+            let uc = dsRuin_ruin_clamp(sg.a + span * t + draw(mut rng, -0.07, 0.07, fused),
+                                sg.a + 0.14, sg.b - 0.14)
+            let blen = draw(mut rng, 0.24, 0.34, fused)
+            if uc - blen * 0.5 < sg.a - 0.05 { blen = (uc - sg.a + 0.05) * 2.0 }
+            if uc + blen * 0.5 > sg.b + 0.05 { blen = (sg.b + 0.05 - uc) * 2.0 }
+            blen = dsRuin_ruin_clamp(blen, 0.16, 0.36)
+            let col = brick_cols[gridlock.rng_i(mut rng, 10).to_u64()]
+            if gridlock.rng_chance(mut rng, 0.25) {
+                col = dsRuin_ruin_darken(col, draw(mut rng, 0.7, 0.88, fused))
+            }
+            let yaw = draw(mut rng, -0.07, 0.07, fused)
+            let n_off = draw(mut rng, -0.006, 0.012, fused)
+            let c = dsRuin_ruin_pt(w, uc, sg.h - 0.060, -0.15 + n_off)
+            let half = if w == 0 || w == 2 { v(0.155, 0.060, blen * 0.5) } else { v(blen * 0.5, 0.060, 0.155) }
+            m.xf = compose(compose(x0, trans(c), fused), rot_y(yaw), fused)
+            m.st = finish(col, 14, 0.92, 0.0, 0.0)
+            mb_box(mut m, mut out, zero(), half, 0)
+            m.xf = x0
+        }
+    }
+}
+
+priv fn dsRuin_ruin_loose_brick(mut m: Builder, mut out: [Command], fused: bool, x0: Transform,
+                         p: V3, yaw: f32, pitch: f32, roll: f32, sc: f32, col: u32, half_brick: bool) needs { Geometry } {
+    let blen = if half_brick { 0.125 * sc } else { 0.240 * sc }
+    let half_ext = v(blen, 0.048 * sc, 0.070 * sc)
+    let t1 = compose(compose(x0, trans(p), fused), rot_y(yaw), fused)
+    let t2 = compose(t1, dsRuin_ruin_rot_x(pitch), fused)
+    m.xf = compose(t2, rot_z(roll), fused)
+    m.st = finish(col, 14, 0.93, 0.0, 0.0)
+    mb_box(mut m, mut out, zero(), half_ext, 0)
+    m.xf = x0
+}
+
+priv fn dsRuin_ruin_jutting_brick(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, x0: Transform,
+                           w: i32, u0: f32, u1: f32, y0: f32, y1: f32, n_out: f32,
+                           ang: f32, blen: f32, col: u32) needs { Geometry } {
+    let um = (u0 + u1) * 0.5
+    let ym = (y0 + y1) * 0.5
+    let c = dsRuin_ruin_pt(w, um, ym, n_out)
+    let base_yaw = if w == 0 || w == 2 { 1.570796326794895f32 } else { 0.0f32 }
+    let yaw = base_yaw + ang
+    let roll = draw(mut rng, -0.12, 0.12, fused)
+    let t1 = compose(compose(x0, trans(c), fused), rot_y(yaw), fused)
+    m.xf = compose(t1, rot_z(roll), fused)
+    let half = if w == 0 || w == 2 { v(0.075, 0.055, blen * 0.5) } else { v(blen * 0.5, 0.055, 0.075) }
+    m.st = finish(col, 14, 0.93, 0.0, 0.0)
+    mb_box(mut m, mut out, zero(), half, 0)
+    m.xf = x0
+}
+
+priv fn dsRuin_ruin_sill_box(mut m: Builder, mut out: [Command], x0: Transform, c: V3, half: V3, col: u32) {
+    m.xf = x0
+    m.st = finish(col, 14, 0.88, 0.0, 0.0)
+    mb_box(mut m, mut out, c, half, 0)
+}
+
+priv fn dsRuin_ruin_bullet_hole(mut m: Builder, mut out: [Command], x0: Transform,
+                         w: i32, u: f32, y: f32, rad: f32) {
+    let n = if w == 0 { v(1.0, 0.0, 0.0) }
+        else if w == 1 { v(0.0, 0.0, 1.0) }
+        else if w == 2 { v(-1.0, 0.0, 0.0) }
+        else { v(0.0, 0.0, -1.0) }
+    let c = dsRuin_ruin_pt(w, u, y, 0.004)
+    m.xf = x0
+    m.st = finish(0x1A1412u32, 14, 0.98, 0.0, 0.0)
+    mb_cyl(mut m, mut out, sub(c, scale(n, 0.07)), add(c, scale(n, 0.012)), rad, rad * 0.72, 6, true)
+    let u0 = u - rad * 2.1
+    let u1 = u + rad * 2.1
+    let y0 = y - rad * 2.1
+    let y1 = y + rad * 2.1
+    dsRuin_ruin_emit_quad(mut m, mut out, w, u0, u1, y0, y1, 0.0075, 0x5A4338u32, true, 0.96)
+    dsRuin_ruin_emit_quad(mut m, mut out, w, u - rad * 1.15, u + rad * 1.15, y - rad * 1.15, y + rad * 1.15,
+                   0.009, 0x181311u32, true, 0.99)
+}
+
+priv fn dsRuin_ruin_beam(mut m: Builder, mut out: [Command], fused: bool, x0: Transform,
+                  a: V3, b: V3, hgt: f32, wid: f32, col: u32, rough: f32) needs { Geometry, Extra } {
+    let d = sub(b, a)
+    let blen = Geometry.sqrt(dot(d, d))
+    if blen < 0.05 { return }
+    let dir_v = scale(d, 1.0 / blen)
+    let c = scale(add(a, b), 0.5)
+    let xax = v(1.0, 0.0, 0.0)
+    let ax = cross(xax, dir_v)
+    let al = Geometry.sqrt(dot(ax, ax))
+    let xf = compose(x0, trans(c), fused)
+    if al > 0.0001 {
+        let ax_n = scale(ax, 1.0 / al)
+        let ang = Extra.atan(al, dot(xax, dir_v))
+        xf = compose(xf, dsRuin_ruin_rot_axis(ax_n, ang), fused)
+    } else if dot(xax, dir_v) < 0.0 {
+        xf = compose(xf, rot_y(3.14159265358979f32), fused)
+    }
+    m.xf = xf
+    m.st = finish(col, 0, rough, 0.0, 0.0)
+    mb_box(mut m, mut out, zero(), v(blen * 0.5, hgt * 0.5, wid * 0.5), 0)
+    m.xf = x0
+}
+
+priv fn dsRuin_ruin_rubble_chunk(mut m: Builder, mut out: [Command], fused: bool, x0: Transform,
+                          p: V3, half: V3, yaw: f32, pitch: f32, roll: f32, col: u32, rough: f32) needs { Geometry } {
+    let t1 = compose(compose(x0, trans(p), fused), rot_y(yaw), fused)
+    let t2 = compose(t1, dsRuin_ruin_rot_x(pitch), fused)
+    m.xf = compose(t2, rot_z(roll), fused)
+    m.st = finish(col, 14, rough, 0.0, 0.0)
+    mb_box(mut m, mut out, zero(), half, 0)
+    m.xf = x0
+}
+
+priv fn dsRuin_ruin_rubble_ball(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, x0: Transform,
+                         p: V3, ha: V3, seg: i32, ring: i32, col: u32, rough: f32) needs { Geometry } {
+    let yaw = draw(mut rng, -1.0, 1.0, fused)
+    let roll = draw(mut rng, -0.4, 0.4, fused)
+    let t1 = compose(compose(x0, trans(p), fused), rot_y(yaw), fused)
+    m.xf = compose(t1, rot_z(roll), fused)
+    m.st = finish(col, 14, rough, 0.0, 0.0)
+    mb_ball(mut m, mut out, zero(), ha, seg, ring)
+    m.xf = x0
+}
+
+priv fn dsRuin_ruin_rebar(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, x0: Transform,
+                   a: V3, b: V3, rad: f32, col: u32) {
+    m.xf = x0
+    m.st = finish(col, 7, 0.72, 0.0, 0.65)
+    mb_cyl(mut m, mut out, a, b, rad, rad * draw(mut rng, 0.72, 0.95, fused), 5, true)
+}
+
+priv fn dsRuin_ruin_bent_rebar(mut m: Builder, mut out: [Command], x0: Transform,
+                        pts: [V3], rad: f32, col: u32) {
+    m.xf = x0
+    m.st = finish(col, 7, 0.74, 0.0, 0.65)
+    mb_tube(mut m, mut out, pts, rad, 5)
+}
+
+priv fn dsRuin_ruin_brick_pile(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, x0: Transform,
+                        center: V3, rx: f32, rz: f32, hgt: f32, count: i32, base_y: f32,
+                        brick_cols: [u32]) needs { Geometry } {
+    let tau = 6.28318530717959f32
+    for i in 0i32..count {
+        let ang = draw(mut rng, 0.0, tau, fused)
+        let rr = Geometry.sqrt(draw(mut rng, 0.0, 1.0, fused))
+        let px = center.x + Geometry.cos(ang) * rr * rx
+        let pz = center.z + Geometry.sin(ang) * rr * rz
+        let mound = hgt * (1.0 - rr * rr)
+        let y = base_y + 0.055 + mound * draw(mut rng, 0.25, 1.0, fused)
+        if gridlock.rng_chance(mut rng, 0.30) {
+            y = base_y + 0.05 + draw(mut rng, 0.0, 0.22, fused)
+        }
+        let col = brick_cols[gridlock.rng_i(mut rng, 10).to_u64()]
+        if gridlock.rng_chance(mut rng, 0.28) {
+            col = dsRuin_ruin_darken(col, draw(mut rng, 0.68, 0.9, fused))
+        }
+        let half_brick = gridlock.rng_chance(mut rng, 0.18)
+        let yaw = draw(mut rng, 0.0, tau, fused)
+        let pitch = draw(mut rng, -0.45, 0.45, fused)
+        let roll = draw(mut rng, -0.45, 0.45, fused)
+        let sc = draw(mut rng, 0.88, 1.12, fused)
+        dsRuin_ruin_loose_brick(mut m, mut out, fused, x0, v(px, y, pz), yaw, pitch, roll, sc, col, half_brick)
+    }
+}
+
+priv fn model_dsRuin(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let x0 = m.xf
+    let tau = 6.28318530717959f32
+
+    let tops0 = [
+        dsRuin_RuinSeg { a: -3.50, b: -2.75, h: 2.25 }, dsRuin_RuinSeg { a: -2.75, b: -2.15, h: 2.50 },
+        dsRuin_RuinSeg { a: -2.15, b: -1.45, h: 3.00 }, dsRuin_RuinSeg { a: -1.45, b: -0.65, h: 3.25 },
+        dsRuin_RuinSeg { a: -0.65, b:  0.00, h: 3.00 }, dsRuin_RuinSeg { a:  0.00, b:  0.62, h: 3.50 },
+        dsRuin_RuinSeg { a:  0.62, b:  1.30, h: 4.00 }, dsRuin_RuinSeg { a:  1.30, b:  1.95, h: 3.75 },
+        dsRuin_RuinSeg { a:  1.95, b:  2.55, h: 4.25 }, dsRuin_RuinSeg { a:  2.55, b:  3.05, h: 4.75 },
+        dsRuin_RuinSeg { a:  3.05, b:  3.50, h: 5.00 }
+    ]
+    let lids0 = [
+        dsRuin_RuinLid { a: -2.08, b: -1.12, y0: 0.00, y1: 2.25 },
+        dsRuin_RuinLid { a:  0.38, b:  1.58, y0: 1.00, y1: 2.25 }
+    ]
+    let cuts0 = [
+        -3.50f32, -2.75, -2.15, -2.08, -1.45, -1.12, -0.65, 0.00,
+         0.38,     0.62,  1.30,  1.58,  1.95,  2.55,  3.05, 3.50
+    ]
+
+    let tops1 = [
+        dsRuin_RuinSeg { a: -4.50, b: -3.85, h: 1.75 }, dsRuin_RuinSeg { a: -3.85, b: -3.20, h: 2.25 },
+        dsRuin_RuinSeg { a: -3.20, b: -2.55, h: 2.50 }, dsRuin_RuinSeg { a: -2.55, b: -1.90, h: 3.00 },
+        dsRuin_RuinSeg { a: -1.90, b: -1.15, h: 3.25 }, dsRuin_RuinSeg { a: -1.15, b: -0.48, h: 3.00 },
+        dsRuin_RuinSeg { a: -0.48, b:  0.20, h: 3.50 }, dsRuin_RuinSeg { a:  0.20, b:  0.90, h: 4.00 },
+        dsRuin_RuinSeg { a:  0.90, b:  1.60, h: 3.75 }, dsRuin_RuinSeg { a:  1.60, b:  2.30, h: 4.25 },
+        dsRuin_RuinSeg { a:  2.30, b:  3.00, h: 4.50 }, dsRuin_RuinSeg { a:  3.00, b:  3.70, h: 4.75 },
+        dsRuin_RuinSeg { a:  3.70, b:  4.50, h: 5.00 }
+    ]
+    let lids1 = [
+        dsRuin_RuinLid { a: -2.55, b: -2.20, y0: 0.50, y1: 2.00 },
+        dsRuin_RuinLid { a: -2.20, b: -1.85, y0: 0.25, y1: 2.25 },
+        dsRuin_RuinLid { a: -1.85, b: -1.15, y0: 0.25, y1: 2.50 },
+        dsRuin_RuinLid { a: -1.15, b: -0.80, y0: 0.50, y1: 2.25 },
+        dsRuin_RuinLid { a: -0.80, b: -0.48, y0: 0.75, y1: 2.00 }
+    ]
+    let cuts1 = [
+        -4.50f32, -3.85, -3.20, -2.55, -2.20, -1.90, -1.85, -1.15, -0.80,
+        -0.48,     0.20,  0.90,  1.60,  2.30,  3.00,  3.70,  4.50
+    ]
+
+    let tops2 = [
+        dsRuin_RuinSeg { a: -3.50, b: -2.85, h: 1.75 }, dsRuin_RuinSeg { a: -2.85, b: -2.20, h: 2.00 },
+        dsRuin_RuinSeg { a: -2.20, b: -1.55, h: 2.25 }, dsRuin_RuinSeg { a: -1.55, b: -0.85, h: 2.00 },
+        dsRuin_RuinSeg { a: -0.85, b: -0.15, h: 2.50 }, dsRuin_RuinSeg { a: -0.15, b:  0.55, h: 2.75 },
+        dsRuin_RuinSeg { a:  0.55, b:  1.25, h: 2.50 }, dsRuin_RuinSeg { a:  1.25, b:  1.95, h: 2.25 },
+        dsRuin_RuinSeg { a:  1.95, b:  2.65, h: 2.50 }, dsRuin_RuinSeg { a:  2.65, b:  3.50, h: 2.00 }
+    ]
+    let cuts2 = [
+        -3.50f32, -2.85, -2.20, -1.55, -0.85, -0.15, 0.55, 1.25, 1.95, 2.65, 3.50
+    ]
+
+    let tops3 = [
+        dsRuin_RuinSeg { a: -4.50, b: -3.75, h: 2.00 }, dsRuin_RuinSeg { a: -3.75, b: -3.05, h: 2.25 },
+        dsRuin_RuinSeg { a: -3.05, b: -2.35, h: 2.75 }, dsRuin_RuinSeg { a: -2.35, b: -1.65, h: 2.50 },
+        dsRuin_RuinSeg { a: -1.65, b: -0.95, h: 3.00 }, dsRuin_RuinSeg { a: -0.95, b: -0.25, h: 3.25 },
+        dsRuin_RuinSeg { a: -0.25, b:  0.45, h: 3.00 }, dsRuin_RuinSeg { a:  0.45, b:  1.15, h: 3.50 },
+        dsRuin_RuinSeg { a:  1.15, b:  1.85, h: 3.25 }, dsRuin_RuinSeg { a:  1.85, b:  2.55, h: 3.50 },
+        dsRuin_RuinSeg { a:  2.55, b:  3.25, h: 3.75 }, dsRuin_RuinSeg { a:  3.25, b:  3.90, h: 3.50 },
+        dsRuin_RuinSeg { a:  3.90, b:  4.50, h: 3.75 }
+    ]
+    let lids3 = [
+        dsRuin_RuinLid { a: -0.60, b: 0.60, y0: 1.00, y1: 2.25 }
+    ]
+    let cuts3 = [
+        -4.50f32, -3.75, -3.05, -2.35, -1.65, -0.95, -0.60, -0.25,
+         0.45,     0.60,  1.15,  1.85,  2.55,  3.25,  3.90,  4.50
+    ]
+
+    let brick_cols = [
+        0x8B3D2Bu32, 0x954632u32, 0x7A3226u32, 0x6C2C24u32, 0xA05238u32,
+        0x5E2D26u32, 0x8E4632u32, 0x73382Bu32, 0x9A4E36u32, 0x642D26u32
+    ]
+    let inner_cols = [
+        0x5C352Cu32, 0x4D2E28u32, 0x693D31u32, 0x432B26u32,
+        0x754333u32, 0x52302Au32, 0x3E2723u32, 0x684136u32
+    ]
+    let concrete_cols = [
+        0x8A857Bu32, 0x77736Bu32, 0x938C80u32, 0x6C6961u32, 0x817B70u32, 0x9B9385u32
+    ]
+
+    dsRuin_ruin_build_base(mut m, mut out, x0, 0, tops0, lids0, true, cuts0)
+    dsRuin_ruin_build_base(mut m, mut out, x0, 1, tops1, lids1, true, cuts1)
+    dsRuin_ruin_build_base(mut m, mut out, x0, 2, tops2, lids3, false, cuts2)
+    dsRuin_ruin_build_base(mut m, mut out, x0, 3, tops3, lids3, true, cuts3)
+
+    dsRuin_ruin_build_brick_layer(mut m, mut out, mut rng, fused, 0, true, 0.40, 0.125, 0.010, 0.010, 0.0, brick_cols, 0.90, tops0, lids0, true)
+    dsRuin_ruin_build_brick_layer(mut m, mut out, mut rng, fused, 0, false, 0.72, 0.250, 0.014, 0.014, -0.30, inner_cols, 0.94, tops0, lids0, true)
+    dsRuin_ruin_build_brick_layer(mut m, mut out, mut rng, fused, 1, true, 0.40, 0.125, 0.010, 0.010, 0.0, brick_cols, 0.90, tops1, lids1, true)
+    dsRuin_ruin_build_brick_layer(mut m, mut out, mut rng, fused, 1, false, 0.72, 0.250, 0.014, 0.014, -0.30, inner_cols, 0.94, tops1, lids1, true)
+    dsRuin_ruin_build_brick_layer(mut m, mut out, mut rng, fused, 2, true, 0.40, 0.125, 0.010, 0.010, 0.0, brick_cols, 0.90, tops2, lids3, false)
+    dsRuin_ruin_build_brick_layer(mut m, mut out, mut rng, fused, 2, false, 0.72, 0.250, 0.014, 0.014, -0.30, inner_cols, 0.94, tops2, lids3, false)
+    dsRuin_ruin_build_brick_layer(mut m, mut out, mut rng, fused, 3, true, 0.40, 0.125, 0.010, 0.010, 0.0, brick_cols, 0.90, tops3, lids3, true)
+    dsRuin_ruin_build_brick_layer(mut m, mut out, mut rng, fused, 3, false, 0.72, 0.250, 0.014, 0.014, -0.30, inner_cols, 0.94, tops3, lids3, true)
+
+    dsRuin_ruin_cap_bricks(mut m, mut out, mut rng, fused, x0, 0, tops0, brick_cols)
+    dsRuin_ruin_cap_bricks(mut m, mut out, mut rng, fused, x0, 1, tops1, brick_cols)
+    dsRuin_ruin_cap_bricks(mut m, mut out, mut rng, fused, x0, 2, tops2, brick_cols)
+    dsRuin_ruin_cap_bricks(mut m, mut out, mut rng, fused, x0, 3, tops3, brick_cols)
+
+    for i in 0i32..16i32 {
+        let w = i & 1
+        let h = if w == 0 { 2.10f32 } else { 1.30f32 }
+        let u = -3.25 + i.to_f32() * 0.42 + draw(mut rng, -0.07, 0.07, fused)
+        let y = draw(mut rng, 0.35, h, fused)
+        let p = dsRuin_ruin_pt(w, u, y, draw(mut rng, 0.06, 0.13, fused))
+        let yaw = draw(mut rng, -0.5, 0.5, fused) + (if w == 0 { 0.0f32 } else { 0.4f32 })
+        let tilt = draw(mut rng, -0.25, 0.25, fused)
+        let col = brick_cols[gridlock.rng_i(mut rng, 10).to_u64()]
+        let pitch = draw(mut rng, -0.12, 0.12, fused)
+        let t1 = compose(compose(x0, trans(p), fused), rot_y(yaw), fused)
+        let t2 = compose(t1, rot_z(tilt), fused)
+        m.xf = compose(t2, dsRuin_ruin_rot_x(pitch), fused)
+        m.st = finish(col, 14, 0.92, 0.0, 0.0)
+        mb_box(mut m, mut out, zero(), v(0.13, 0.045, 0.072), 0)
+        m.xf = x0
+    }
+
+    for i in 0i32..14i32 {
+        let w = if (i & 1) != 0 { 1i32 } else { 3i32 }
+        let u = draw(mut rng, -3.5, 3.5, fused)
+        let top = if w == 1 { dsRuin_ruin_top_at(tops1, u) } else { dsRuin_ruin_top_at(tops3, u) }
+        if top < 1.2 { top = 1.6 }
+        let y = draw(mut rng, 0.25, top - 0.15, fused)
+        let p = dsRuin_ruin_pt(w, u, y, draw(mut rng, 0.04, 0.12, fused))
+        let col = brick_cols[gridlock.rng_i(mut rng, 10).to_u64()]
+        let yaw = draw(mut rng, -0.8, 0.8, fused)
+        let pitch = draw(mut rng, -0.35, 0.35, fused)
+        let roll = draw(mut rng, -0.3, 0.3, fused)
+        let t1 = compose(compose(x0, trans(p), fused), rot_y(yaw), fused)
+        let t2 = compose(t1, dsRuin_ruin_rot_x(pitch), fused)
+        m.xf = compose(t2, rot_z(roll), fused)
+        m.st = finish(col, 14, 0.93, 0.0, 0.0)
+        mb_box(mut m, mut out, zero(), v(0.105, 0.05, 0.07), 0)
+        m.xf = x0
+    }
+
+    dsRuin_ruin_jutting_brick(mut m, mut out, mut rng, fused, x0, 1, -2.58, -2.20, 0.50, 0.62, 0.02, 0.08, 0.36, 0x8B3D2Bu32)
+    dsRuin_ruin_jutting_brick(mut m, mut out, mut rng, fused, x0, 1, -2.22, -1.86, 0.25, 0.38, 0.04, -0.12, 0.30, 0x743328u32)
+    dsRuin_ruin_jutting_brick(mut m, mut out, mut rng, fused, x0, 1, -1.88, -1.50, 0.25, 0.36, 0.02, 0.18, 0.27, 0x9A4E36u32)
+    dsRuin_ruin_jutting_brick(mut m, mut out, mut rng, fused, x0, 1, -1.18, -0.80, 0.50, 0.61, 0.03, -0.10, 0.34, 0x6C2C24u32)
+    dsRuin_ruin_jutting_brick(mut m, mut out, mut rng, fused, x0, 1, -0.82, -0.46, 0.75, 0.86, 0.02, 0.16, 0.32, 0x8E4632u32)
+    dsRuin_ruin_jutting_brick(mut m, mut out, mut rng, fused, x0, 1, -2.22, -1.85, 2.12, 2.26, 0.04, -0.15, 0.28, 0x7A3226u32)
+    dsRuin_ruin_jutting_brick(mut m, mut out, mut rng, fused, x0, 1, -1.16, -0.79, 2.12, 2.25, 0.03, 0.11, 0.30, 0xA05238u32)
+
+    dsRuin_ruin_jutting_brick(mut m, mut out, mut rng, fused, x0, 0, 0.37, 0.62, 1.00, 1.08, 0.02, 0.03, 0.20, 0x73382Bu32)
+    dsRuin_ruin_jutting_brick(mut m, mut out, mut rng, fused, x0, 0, 1.40, 1.60, 2.20, 2.28, 0.02, -0.06, 0.18, 0x954632u32)
+    dsRuin_ruin_jutting_brick(mut m, mut out, mut rng, fused, x0, 0, -2.10, -1.90, 2.20, 2.30, 0.02, 0.07, 0.20, 0x5E2D26u32)
+    dsRuin_ruin_jutting_brick(mut m, mut out, mut rng, fused, x0, 0, -1.34, -1.10, 2.20, 2.30, 0.02, -0.04, 0.18, 0x8B3D2Bu32)
+    dsRuin_ruin_jutting_brick(mut m, mut out, mut rng, fused, x0, 3, -0.58, -0.38, 2.20, 2.30, 0.02, 0.08, 0.20, 0x7A3226u32)
+
+    dsRuin_ruin_sill_box(mut m, mut out, x0, v(4.57, 0.96, 0.98), v(0.105, 0.040, 0.68), 0x8F887Bu32)
+    dsRuin_ruin_sill_box(mut m, mut out, x0, v(0.00, 0.96, -3.57), v(0.68, 0.040, 0.105), 0x8A8376u32)
+
+    let lintel_t = compose(compose(x0, trans(v(4.58, 2.32, 1.40)), fused), rot_y(0.02), fused)
+    m.xf = compose(lintel_t, rot_z(-0.05), fused)
+    m.st = finish(0x4A3526u32, 0, 0.90, 0.0, 0.0)
+    mb_box(mut m, mut out, zero(), v(0.085, 0.055, 0.48), 0)
+    m.xf = x0
+
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 0, -0.15, 2.55, 0.040)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 0,  0.03, 2.78, 0.035)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 0,  2.28, 3.15, 0.045)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 0,  2.42, 3.45, 0.038)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 0,  3.20, 3.82, 0.040)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 0,  2.10, 1.18, 0.042)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 1, -3.45, 1.20, 0.040)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 1, -3.25, 1.55, 0.036)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 1,  0.48, 1.35, 0.042)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 1,  0.74, 1.68, 0.038)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 1,  2.70, 2.20, 0.044)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 1,  3.22, 2.55, 0.040)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 2, -1.85, 1.30, 0.042)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 2, -1.62, 1.55, 0.036)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 2,  1.50, 1.25, 0.040)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 3, -2.60, 1.55, 0.040)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 3,  2.08, 1.75, 0.042)
+    dsRuin_ruin_bullet_hole(mut m, mut out, x0, 3,  3.38, 1.48, 0.038)
+
+    dsRuin_ruin_brick_pile(mut m, mut out, mut rng, fused, x0, v(-1.35, 0.0, 2.70), 1.05, 0.48, 0.62, 34, 0.0, brick_cols)
+    dsRuin_ruin_brick_pile(mut m, mut out, mut rng, fused, x0, v(-1.55, 0.0, 3.95), 0.95, 0.48, 0.46, 24, 0.0, brick_cols)
+    dsRuin_ruin_brick_pile(mut m, mut out, mut rng, fused, x0, v( 3.55, 0.0, -2.25), 0.58, 0.55, 0.34, 16, 0.0, brick_cols)
+    dsRuin_ruin_brick_pile(mut m, mut out, mut rng, fused, x0, v(-3.55, 0.0, -2.35), 0.52, 0.50, 0.32, 14, 0.0, brick_cols)
+    dsRuin_ruin_brick_pile(mut m, mut out, mut rng, fused, x0, v( 1.25, 0.0, 3.05), 0.50, 0.35, 0.26, 10, 0.0, brick_cols)
+
+    dsRuin_ruin_rubble_chunk(mut m, mut out, fused, x0, v(-1.45, 0.26, 2.78), v(0.48, 0.25, 0.34), 0.35, 0.05, 0.12, concrete_cols[0], 0.96)
+    dsRuin_ruin_rubble_chunk(mut m, mut out, fused, x0, v(-0.62, 0.22, 2.92), v(0.34, 0.20, 0.29), -0.55, -0.08, 0.20, concrete_cols[1], 0.96)
+    dsRuin_ruin_rubble_chunk(mut m, mut out, fused, x0, v(-2.25, 0.20, 2.85), v(0.31, 0.18, 0.25), 0.90, 0.10, -0.15, concrete_cols[2], 0.95)
+    dsRuin_ruin_rubble_chunk(mut m, mut out, fused, x0, v(-1.68, 0.18, 4.02), v(0.46, 0.17, 0.27), -0.25, 0.08, -0.14, concrete_cols[3], 0.97)
+    dsRuin_ruin_rubble_chunk(mut m, mut out, fused, x0, v(-0.82, 0.18, 3.93), v(0.29, 0.17, 0.24), 0.62, -0.06, 0.18, concrete_cols[4], 0.96)
+    dsRuin_ruin_rubble_chunk(mut m, mut out, fused, x0, v(-2.42, 0.16, 3.92), v(0.24, 0.15, 0.21), -0.78, 0.12, 0.08, concrete_cols[5], 0.95)
+    dsRuin_ruin_rubble_chunk(mut m, mut out, fused, x0, v( 3.72, 0.15, -2.22), v(0.34, 0.14, 0.27), 0.45, 0.05, 0.10, concrete_cols[1], 0.96)
+    dsRuin_ruin_rubble_chunk(mut m, mut out, fused, x0, v( 3.28, 0.14, -2.54), v(0.24, 0.13, 0.22), -0.38, -0.06, 0.12, concrete_cols[3], 0.97)
+    dsRuin_ruin_rubble_chunk(mut m, mut out, fused, x0, v(-3.48, 0.14, -2.30), v(0.32, 0.13, 0.25), 0.70, 0.06, 0.15, concrete_cols[0], 0.96)
+    dsRuin_ruin_rubble_chunk(mut m, mut out, fused, x0, v( 1.28, 0.13, 3.02), v(0.30, 0.12, 0.22), -0.48, -0.04, 0.08, concrete_cols[2], 0.96)
+
+    dsRuin_ruin_rubble_ball(mut m, mut out, mut rng, fused, x0, v(-1.05, 0.10, 2.46), v(0.26, 0.15, 0.21), 7, 4, concrete_cols[2], 0.97)
+    dsRuin_ruin_rubble_ball(mut m, mut out, mut rng, fused, x0, v(-1.96, 0.09, 3.70), v(0.24, 0.14, 0.20), 7, 4, concrete_cols[1], 0.97)
+    dsRuin_ruin_rubble_ball(mut m, mut out, mut rng, fused, x0, v( 0.06, 0.09, 2.92), v(0.22, 0.13, 0.18), 6, 4, concrete_cols[4], 0.96)
+    dsRuin_ruin_rubble_ball(mut m, mut out, mut rng, fused, x0, v( 3.35, 0.10, -2.00), v(0.21, 0.13, 0.19), 6, 4, concrete_cols[0], 0.96)
+
+    dsRuin_ruin_rebar(mut m, mut out, mut rng, fused, x0, v(-1.42, 0.28, 2.80), v(-1.66, 0.86, 3.06), 0.013, 0x5A3B2Cu32)
+    dsRuin_ruin_rebar(mut m, mut out, mut rng, fused, x0, v(-1.25, 0.30, 2.68), v(-1.12, 0.92, 2.46), 0.012, 0x6A4632u32)
+    dsRuin_ruin_rebar(mut m, mut out, mut rng, fused, x0, v(-0.64, 0.23, 2.90), v(-0.48, 0.74, 2.72), 0.013, 0x523528u32)
+    dsRuin_ruin_rebar(mut m, mut out, mut rng, fused, x0, v(-0.80, 0.22, 3.02), v(-0.96, 0.63, 3.28), 0.011, 0x684432u32)
+    dsRuin_ruin_rebar(mut m, mut out, mut rng, fused, x0, v(-2.30, 0.22, 2.84), v(-2.52, 0.70, 2.68), 0.012, 0x5E3C2Du32)
+    dsRuin_ruin_rebar(mut m, mut out, mut rng, fused, x0, v(-2.16, 0.20, 2.96), v(-2.02, 0.58, 3.18), 0.011, 0x6E4835u32)
+    dsRuin_ruin_rebar(mut m, mut out, mut rng, fused, x0, v(-1.76, 0.18, 4.00), v(-2.02, 0.68, 4.22), 0.013, 0x5A3B2Cu32)
+    dsRuin_ruin_rebar(mut m, mut out, mut rng, fused, x0, v(-1.55, 0.19, 4.12), v(-1.38, 0.76, 4.34), 0.012, 0x634130u32)
+    dsRuin_ruin_rebar(mut m, mut out, mut rng, fused, x0, v(-0.84, 0.18, 3.92), v(-0.68, 0.60, 3.68), 0.012, 0x523528u32)
+    dsRuin_ruin_rebar(mut m, mut out, mut rng, fused, x0, v( 3.74, 0.16, -2.20), v( 3.98, 0.62, -2.42), 0.012, 0x603E2Fu32)
+    dsRuin_ruin_rebar(mut m, mut out, mut rng, fused, x0, v( 3.60, 0.16, -2.36), v( 3.48, 0.56, -2.10), 0.011, 0x6A4632u32)
+    dsRuin_ruin_rebar(mut m, mut out, mut rng, fused, x0, v(-3.52, 0.15, -2.28), v(-3.82, 0.55, -2.10), 0.012, 0x5A3B2Cu32)
+    dsRuin_ruin_rebar(mut m, mut out, mut rng, fused, x0, v( 1.28, 0.14, 3.00), v( 1.40, 0.54, 3.22), 0.011, 0x5E3C2Du32)
+
+    let bent0 = [v(-0.68, 0.22, 2.84), v(-0.54, 0.50, 2.62), v(-0.38, 0.72, 2.72), v(-0.30, 0.92, 2.60)]
+    dsRuin_ruin_bent_rebar(mut m, mut out, x0, bent0, 0.012, 0x5C3C2Eu32)
+    let bent1 = [v(-1.50, 0.28, 2.62), v(-1.78, 0.58, 2.42), v(-1.92, 0.76, 2.54)]
+    dsRuin_ruin_bent_rebar(mut m, mut out, x0, bent1, 0.012, 0x664231u32)
+
+    dsRuin_ruin_beam(mut m, mut out, fused, x0, v( 0.45, 0.16, -0.35), v( 4.16, 2.82, 0.10), 0.17, 0.15, 0x3E2B20u32, 0.88)
+    dsRuin_ruin_beam(mut m, mut out, fused, x0, v(-2.70, 0.10, 2.30), v( 1.02, 2.60, 3.16), 0.16, 0.14, 0x35251Du32, 0.90)
+    dsRuin_ruin_beam(mut m, mut out, fused, x0, v(-1.46, 0.80, 1.82), v(-1.66, 0.07, 4.98), 0.18, 0.15, 0x3B2A20u32, 0.88)
+    dsRuin_ruin_beam(mut m, mut out, fused, x0, v(-3.18, 0.13, -1.72), v(-4.14, 2.46, -1.10), 0.16, 0.14, 0x33241Du32, 0.90)
+    dsRuin_ruin_beam(mut m, mut out, fused, x0, v(-2.86, 0.12, -2.42), v( 0.72, 0.56, -0.62), 0.15, 0.13, 0x3F2D22u32, 0.89)
+    dsRuin_ruin_beam(mut m, mut out, fused, x0, v( 1.64, 0.49, 0.92), v( 3.68, 0.09, 1.70), 0.14, 0.13, 0x37271Fu32, 0.91)
+    dsRuin_ruin_beam(mut m, mut out, fused, x0, v(-4.65, 0.34, -2.70), v(-5.28, 0.08, -0.94), 0.15, 0.13, 0x3C2B21u32, 0.90)
+
+    dsRuin_ruin_beam(mut m, mut out, fused, x0, v(-3.60, 0.09, 0.20), v(-2.12, 0.56, 1.48), 0.11, 0.18, 0x2F231Du32, 0.92)
+    dsRuin_ruin_beam(mut m, mut out, fused, x0, v( 0.90, 0.08, 2.42), v( 2.36, 0.38, 1.62), 0.10, 0.17, 0x35271Fu32, 0.91)
+    dsRuin_ruin_beam(mut m, mut out, fused, x0, v(-0.62, 1.01, 2.88), v(-0.12, 0.72, 3.68), 0.11, 0.16, 0x30231Cu32, 0.92)
+    dsRuin_ruin_beam(mut m, mut out, fused, x0, v(-3.02, 0.11, 1.90), v(-2.32, 0.42, 3.02), 0.12, 0.16, 0x3A2920u32, 0.90)
+
+    dsRuin_ruin_rubble_chunk(mut m, mut out, fused, x0, v( 1.02, 0.20, 2.02), v(0.27, 0.15, 0.25), 0.32, 0.08, 0.15, concrete_cols[2], 0.96)
+    dsRuin_ruin_rubble_chunk(mut m, mut out, fused, x0, v( 2.42, 0.15, 1.94), v(0.25, 0.12, 0.22), -0.42, -0.05, 0.10, concrete_cols[4], 0.96)
+    dsRuin_ruin_rubble_chunk(mut m, mut out, fused, x0, v(-2.80, 0.16, 2.68), v(0.25, 0.13, 0.24), 0.55, 0.06, -0.12, concrete_cols[0], 0.97)
+
+    for i in 0i32..12i32 {
+        let px = draw(mut rng, -3.0, 2.4, fused)
+        let pz = draw(mut rng, 1.7, 3.0, fused)
+        let py = 0.055 + draw(mut rng, 0.0, 0.16, fused)
+        let col = brick_cols[gridlock.rng_i(mut rng, 10).to_u64()]
+        let yaw = draw(mut rng, 0.0, tau, fused)
+        let pitch = draw(mut rng, -0.16, 0.16, fused)
+        let roll = draw(mut rng, -0.16, 0.16, fused)
+        let sc = draw(mut rng, 0.86, 1.05, fused)
+        let half_brick = gridlock.rng_chance(mut rng, 0.2)
+        dsRuin_ruin_loose_brick(mut m, mut out, fused, x0, v(px, py, pz), yaw, pitch, roll, sc, col, half_brick)
+    }
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsRuin")
+pub fn grid_placed_dsRuin(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsRuin(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

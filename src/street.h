@@ -90,50 +90,77 @@ struct Street {
     return true;
   }
   void step(float dt) {
+    static_assert(NONE == 0 && SNATCH == 1 && ROW == 2);
     const bool idle = missions.cur < 0 && !hero.dead && !hero.busted && gInside < 0;
+    // The race has its own Blood decision. Do not call both on the same tick.
+    if (kind == DARE) {
+      t += dt;
+      return race(dt, idle);
+    }
+    gridlock_CityEventsInput ev{};
     if (kind == NONE) {
       if (!idle) return;
-      if (askT > 0) askT -= dt;
-      else if (dare()) return;
-      else if (hero.veh >= 0 && cars.v[hero.veh].in.horn) askT = 1;
-      if ((wait -= dt) > 0 || hero.heat > 0) return;
-      wait = 3;  // nobody suitable: look again soon
+      if (!(askT > 0)) {
+        if (dare()) return;
+        ev.horn = hero.veh >= 0 && cars.v[hero.veh].in.horn;
+      }
+    } else if (there(a, ida) && there(b, idb)) {
+      const auto &n = life.npc[a], &m = life.npc[b];
+      ev.valid_pair = true;
+      if (kind == ROW) {
+        ev.n_foe = n.foe;
+        ev.m_foe = m.foe;
+      } else {
+        ev.n_rag = n.rag;
+        ev.n_hp = n.hp;
+        ev.n_mode_down = n.mode == Life::M_DOWN;
+        ev.n_mode_flee = n.mode == Life::M_FLEE;
+        ev.n_thief = n.thief;
+        ev.m_up = Life::up(m);
+        const vec3 d = n.p - hero.p;
+        if (!down) ev.thief_dist = len(d);
+        if (hero.veh < 0) ev.thief_flat_dist = len(flat(d));
+      }
+    }
+    ev.kind = kind;
+    ev.t = t;
+    ev.wait = wait;
+    ev.ask_t = askT;
+    ev.dt = dt;
+    ev.idle = idle;
+    ev.has_heat = hero.heat > 0;
+    ev.in_veh = hero.veh >= 0;
+    ev.down = down;
+    const auto plan = bloodCall<grid_city_events>(&ev);
+    t = plan.t;
+    wait = plan.wait;
+    askT = plan.ask_t;
+    down = plan.down;
+    if (plan.try_spawn) {
       r.chance(.55f) ? snatch() : row();
       return;
     }
-    t += dt;
-    if (kind == DARE) return race(dt, idle);
-    if (!there(a, ida) || !there(b, idb)) return end(r.r(40, 90));
-    Life::Npc &n = life.npc[a], &m = life.npc[b];
-    if (kind == ROW) {
-      if (t > 24 || (n.foe < 0 && m.foe < 0)) end(r.r(70, 150));
-      return;
-    }
-    down |= n.rag >= 0 || n.hp <= 0 || n.mode == Life::M_DOWN;
-    if (!down) {
-      gDash.blip(n.p, 0xff5040, BI_DOT, false, "Thief");
-      if (fmodf(t, 5) < dt && t < 16) life.look(m, n.p, 4), life.speak(m, L_ROBBED, true), life.shout(m, .4f);
-      if (len(n.p - hero.p) > 95 || t > 70 || n.mode != Life::M_FLEE) {
-        if (idle) gDash.hint("The thief got away", 3);
-        n.thief = false;
-        return end(r.r(60, 130));
+    if (ev.valid_pair && plan.blip_kind != 0) {
+      auto &n = life.npc[a], &m = life.npc[b];
+      if (down && plan.clear_thief) n.thief = false;
+      gDash.blip(n.p, plan.blip_colour, BI_DOT, false, plan.blip_kind == 1 ? "Thief" : "Purse");
+      if (plan.robbed_alert) life.look(m, n.p, 4), life.speak(m, L_ROBBED, true), life.shout(m, .4f);
+      if (plan.hint_got_away) gDash.hint("The thief got away", 3);
+      if (!down && plan.clear_thief) n.thief = false;
+      if (plan.pickup_purse) {
+        n.look.bag = 0, n.lk = gWardrobe.put(n.look);
+        places.pay(plan.reward_base + plan.reward_step * r.i(plan.reward_rolls), "Reward for the purse");
+        if (plan.grateful) life.look(m, hero.p, 4), life.speak(m, L_GRATEFUL, true), m.cheer = 1;
       }
-      return;
     }
-    if (n.thief) t = 0, n.thief = false;
-    gDash.blip(n.p, 0x7af08a, BI_DOT, false, "Purse");
-    if (hero.veh < 0 && len(flat(n.p - hero.p)) < 1.8f) {
-      n.look.bag = 0, n.lk = gWardrobe.put(n.look);
-      places.pay(60 + 10 * r.i(9), "Reward for the purse");
-      if (Life::up(m)) life.look(m, hero.p, 4), life.speak(m, L_GRATEFUL, true), m.cheer = 1;
-      return end(r.r(80, 160));
-    }
-    if (t > 45) end(r.r(60, 130));
+    if (plan.end_event) end(r.r(plan.end_pause_lo, plan.end_pause_hi));
   }
   void race(float dt, bool idle) {
     Vehicle &c = cars.v[a];
     if (!c.on || (int)c.gen != ida || c.wrecked || c.driver != DR_RACER) return end(60);
-    if (!idle || hero.veh < 0 || t > 120) {
+
+    const auto result = bloodCall<grid_race>(idle, hero.veh >= 0, t, dt, len(flat(to - hero.p)), len(flat(to - c.p)));
+    if (result.cancelled) {
       gDash.hint("The race is off", 2.5f);
       return end(60);
     }
@@ -142,17 +169,16 @@ struct Street {
     gDash.blip(c.p, 0xff5040, BI_CAR, false, "Rival");
     if (t < 0) {
       c.in = VehCtl(), c.in.hand = true;
-      for (int k = 1; k <= 3; k++)
-        if (t >= -k && t - dt < -k) gDash.say(std::to_string(k), "", 0xffc020, .8f), snd.play(SX_BELL, .5f, 0, .8f);
+
+      if (result.countdown) gDash.say(std::to_string(result.countdown), "", 0xffc020, .8f), snd.play(SX_BELL, .5f, 0, .8f);
       return;
     }
-    if (t < dt) gDash.say("GO!", "", 0x7af08a, .9f), snd.play(SX_BELL, .8f, 0, 1.4f);
-    const float gap = len(flat(to - hero.p)) - len(flat(to - c.p));
-    drv.drive(c, to, {0, 0, 0}, clampf(23 - gap * .05f, 15, 27), true, dt);
-    if (len(flat(to - hero.p)) < 13) {
+    if (result.go) gDash.say("GO!", "", 0x7af08a, .9f), snd.play(SX_BELL, .8f, 0, 1.4f);
+    drv.drive(c, to, {0, 0, 0}, result.speed, true, dt);
+    if (result.result > 0) {
       places.pay(200, "First across the line");
       end(r.r(40, 80));
-    } else if (len(flat(to - c.p)) < 13) {
+    } else if (result.result < 0) {
       gDash.say("BEATEN", "The other one was faster", 0xff6050, 3);
       end(r.r(40, 80));
     }

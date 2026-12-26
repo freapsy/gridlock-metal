@@ -1,0 +1,261 @@
+namespace mesh
+
+priv fn dsTrampoline_dsTrampoline_wp(rho: f32, t: f32, y: f32, a: f32, fused: bool) -> V3 needs { Geometry } {
+    let c = Geometry.cos(a)
+    let s = Geometry.sin(a)
+    let x = if fused { c.fma(rho, -(s * t)) } else { c * rho - s * t }
+    let z = if fused { s.fma(rho, c * t) } else { s * rho + c * t }
+    v(x, y, z)
+}
+
+priv fn dsTrampoline_dsTrampoline_mat_y(rho: f32) -> f32 {
+    let q = rho / 1.29f32
+    0.705f32 - 0.047f32 * (1.0f32 - q * q)
+}
+
+priv fn dsTrampoline_dsTrampoline_l2w(p: V3, a: f32, fused: bool) -> V3 needs { Geometry } {
+    dsTrampoline_dsTrampoline_wp(p.y, p.x, p.z, a, fused)
+}
+
+priv fn dsTrampoline_dsTrampoline_rnd_pt(b: V3, a: V3, c: V3, cut: f32, which: i32) -> V3 needs { Geometry } {
+    let u = norm(sub(a, b))
+    let w = norm(sub(c, b))
+    let c1 = add(b, scale(u, cut))
+    let c2 = add(b, scale(w, cut))
+    if which == 0 {
+        c1
+    } else if which == 1 {
+        add(add(scale(b, 0.5f32), scale(c1, 0.25f32)), scale(c2, 0.25f32))
+    } else {
+        c2
+    }
+}
+
+priv fn model_dsTrampoline(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let _ = rng
+    let x0 = m.xf
+    let r = gridlock.rng_seed(123u32)
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+    let rr: f32 = 1.455
+    let yr: f32 = 0.675
+    let rm: f32 = 1.29
+    let ym: f32 = 0.705
+    let sec: i32 = 32
+
+    // Jumping mat
+    m.xf = x0
+    m.st = finish(0x121316u32, 11, 0.92f32, 0.0f32, 0.0f32)
+    let mr = [0.26f32, 0.62, 0.97, 1.29]
+    for i in 0i32..sec {
+        let a1 = tau * i.to_f32() / sec.to_f32()
+        let a2 = tau * (i + 1).to_f32() / sec.to_f32()
+        for k in 0u64..3u64 {
+            let r1 = mr[k]
+            let r2 = mr[k + 1]
+            let y1 = dsTrampoline_dsTrampoline_mat_y(r1)
+            let y2 = dsTrampoline_dsTrampoline_mat_y(r2)
+            let i1 = dsTrampoline_dsTrampoline_wp(r1, 0.0, y1, a1, fused)
+            let i2 = dsTrampoline_dsTrampoline_wp(r1, 0.0, y1, a2, fused)
+            let o1 = dsTrampoline_dsTrampoline_wp(r2, 0.0, y2, a1, fused)
+            let o2 = dsTrampoline_dsTrampoline_wp(r2, 0.0, y2, a2, fused)
+            mb_quad(mut m, mut out, i1, i2, o2, o1)
+            let bi1 = v(i1.x, y1 - 0.012, i1.z)
+            let bi2 = v(i2.x, y1 - 0.012, i2.z)
+            let bo1 = v(o1.x, y2 - 0.012, o1.z)
+            let bo2 = v(o2.x, y2 - 0.012, o2.z)
+            mb_quad(mut m, mut out, bi1, bo1, bo2, bi2)
+        }
+        let t1 = dsTrampoline_dsTrampoline_wp(rm, 0.0, ym, a1, fused)
+        let t2 = dsTrampoline_dsTrampoline_wp(rm, 0.0, ym, a2, fused)
+        mb_quad(mut m, mut out, t1, t2, v(t2.x, ym - 0.012, t2.z), v(t1.x, ym - 0.012, t1.z))
+    }
+    mb_cyl(mut m, mut out, v(0.0, 0.640, 0.0), v(0.0, 0.660, 0.0), 0.265, 0.265, 20, true)
+
+    // Safety pad noise
+    let ny: [f32; 32] = [
+        draw(mut r, -0.0015, 0.0015, fused), draw(mut r, -0.0015, 0.0015, fused),
+        draw(mut r, -0.0015, 0.0015, fused), draw(mut r, -0.0015, 0.0015, fused),
+        draw(mut r, -0.0015, 0.0015, fused), draw(mut r, -0.0015, 0.0015, fused),
+        draw(mut r, -0.0015, 0.0015, fused), draw(mut r, -0.0015, 0.0015, fused),
+        draw(mut r, -0.0015, 0.0015, fused), draw(mut r, -0.0015, 0.0015, fused),
+        draw(mut r, -0.0015, 0.0015, fused), draw(mut r, -0.0015, 0.0015, fused),
+        draw(mut r, -0.0015, 0.0015, fused), draw(mut r, -0.0015, 0.0015, fused),
+        draw(mut r, -0.0015, 0.0015, fused), draw(mut r, -0.0015, 0.0015, fused),
+        draw(mut r, -0.0015, 0.0015, fused), draw(mut r, -0.0015, 0.0015, fused),
+        draw(mut r, -0.0015, 0.0015, fused), draw(mut r, -0.0015, 0.0015, fused),
+        draw(mut r, -0.0015, 0.0015, fused), draw(mut r, -0.0015, 0.0015, fused),
+        draw(mut r, -0.0015, 0.0015, fused), draw(mut r, -0.0015, 0.0015, fused),
+        draw(mut r, -0.0015, 0.0015, fused), draw(mut r, -0.0015, 0.0015, fused),
+        draw(mut r, -0.0015, 0.0015, fused), draw(mut r, -0.0015, 0.0015, fused),
+        draw(mut r, -0.0015, 0.0015, fused), draw(mut r, -0.0015, 0.0015, fused),
+        draw(mut r, -0.0015, 0.0015, fused), draw(mut r, -0.0015, 0.0015, fused)
+    ]
+
+    // Blue safety pad
+    m.xf = x0
+    m.st = finish(0x2357B0u32, 11, 0.80f32, 0.0f32, 0.0f32)
+    let pr = [1.370f32, 1.366, 1.395, 1.440, 1.478, 1.497, 1.462]
+    let py = [0.698f32, 0.717, 0.736, 0.743, 0.733, 0.712, 0.694]
+    for i in 0i32..sec {
+        let a1 = tau * i.to_f32() / sec.to_f32()
+        let a2 = tau * (i + 1).to_f32() / sec.to_f32()
+        let idx1 = (i % sec).to_u64()
+        let idx2 = ((i + 1) % sec).to_u64()
+        for k in 0u64..7u64 {
+            let k2 = (k + 1) % 7
+            let ya = py[k] + if k >= 2 && k <= 4 { ny[idx1] } else { 0.0f32 }
+            let yb = py[k] + if k >= 2 && k <= 4 { ny[idx2] } else { 0.0f32 }
+            let yc = py[k2] + if k2 >= 2 && k2 <= 4 { ny[idx2] } else { 0.0f32 }
+            let yd = py[k2] + if k2 >= 2 && k2 <= 4 { ny[idx1] } else { 0.0f32 }
+            let a = dsTrampoline_dsTrampoline_wp(pr[k], 0.0, ya, a1, fused)
+            let b = dsTrampoline_dsTrampoline_wp(pr[k], 0.0, yb, a2, fused)
+            let c = dsTrampoline_dsTrampoline_wp(pr[k2], 0.0, yc, a2, fused)
+            let d = dsTrampoline_dsTrampoline_wp(pr[k2], 0.0, yd, a1, fused)
+            mb_quad(mut m, mut out, a, b, c, d)
+        }
+    }
+
+    // Pad seams
+    m.st = finish(0x184080u32, 11, 0.85f32, 0.0f32, 0.0f32)
+    for i in 0i32..16i32 {
+        let a = tau * i.to_f32() / 16.0f32 + draw(mut r, -0.012, 0.012, fused)
+        let y0 = 0.7315f32 + draw(mut r, -0.0008, 0.0008, fused)
+        let y1 = 0.743f32 + draw(mut r, -0.0008, 0.0008, fused)
+        let y2 = 0.7325f32 + draw(mut r, -0.0008, 0.0008, fused)
+        let seam_pts = [
+            dsTrampoline_dsTrampoline_wp(1.386, 0.0, y0, a, fused),
+            dsTrampoline_dsTrampoline_wp(1.432, 0.0, y1, a, fused),
+            dsTrampoline_dsTrampoline_wp(1.480, 0.0, y2, a, fused)
+        ]
+        mb_tube(mut m, mut out, seam_pts, 0.0065, 3)
+    }
+    m.xf = x0
+
+    // Frame ring
+    m.st = finish(0xB0B6BEu32, 7, 0.50f32, 0.0f32, 0.85f32)
+    let ring_pts = [
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 0.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 1.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 2.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 3.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 4.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 5.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 6.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 7.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 8.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 9.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 10.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 11.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 12.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 13.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 14.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 15.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 16.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 17.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 18.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 19.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 20.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 21.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 22.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 23.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 24.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 25.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 26.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 27.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 28.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 29.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 30.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 31.0 / 32.0, fused),
+        dsTrampoline_dsTrampoline_wp(rr, 0.0, yr, tau * 32.0 / 32.0, fused)
+    ]
+    mb_tube(mut m, mut out, ring_pts, 0.030, 8)
+
+    // Springs
+    m.st = finish(0x8F969Eu32, 7, 0.55f32, 0.0f32, 0.85f32)
+    let ts = [0.16f32, 0.37, 0.60, 0.82]
+    for i in 0i32..44i32 {
+        let a = tau * i.to_f32() / 44.0f32 + draw(mut r, -0.010, 0.010, fused)
+        let ra = 1.284f32 + draw(mut r, -0.002, 0.002, fused)
+        let pa = dsTrampoline_dsTrampoline_wp(ra, 0.0, 0.696, a, fused)
+        let rb = 1.438f32 + draw(mut r, -0.002, 0.002, fused)
+        let pb = dsTrampoline_dsTrampoline_wp(rb, 0.0, 0.680, a, fused)
+        let ax = norm(sub(pb, pa))
+        let up = v(0.0, 1.0, 0.0)
+        let n1 = norm(sub(up, scale(ax, dot(up, ax))))
+        let n2 = cross(ax, n1)
+        let rad = 0.0118f32 + draw(mut r, -0.0012, 0.0012, fused)
+        let sp = [
+            pa,
+            add(blend(pa, pb, ts[0]), scale(n1, rad)),
+            add(blend(pa, pb, ts[1]), scale(n2, rad)),
+            add(blend(pa, pb, ts[2]), scale(n1, -rad)),
+            add(blend(pa, pb, ts[3]), scale(n2, -rad)),
+            pb
+        ]
+        mb_tube(mut m, mut out, sp, 0.0055, 3)
+    }
+
+    // Legs and feet
+    let del: f32 = 0.40
+    for li in 0i32..4i32 {
+        let th = pi * 0.25f32 + pi * 0.5f32 * li.to_f32()
+        let f1x = -0.283f32 + draw(mut r, -0.008, 0.008, fused)
+        let f1y = 1.21f32 + draw(mut r, -0.006, 0.006, fused)
+        let f2x = 0.283f32 + draw(mut r, -0.008, 0.008, fused)
+        let f2y = 1.21f32 + draw(mut r, -0.006, 0.006, fused)
+        let f1 = v(f1x, f1y, 0.075)
+        let f2 = v(f2x, f2y, 0.075)
+        m.st = finish(0x151618u32, 23, 0.90f32, 0.0f32, 0.0f32)
+        for fi in 0i32..2i32 {
+            let f = if fi == 0 { f1 } else { f2 }
+            let fp = dsTrampoline_dsTrampoline_wp(f.y, f.x, 0.0, th, fused)
+            mb_cyl(mut m, mut out, v(fp.x, 0.0, fp.z), v(fp.x, 0.088, fp.z), 0.052, 0.038, 8, true)
+        }
+        let tl = v(-rr * Geometry.sin(del), rr * Geometry.cos(del), yr)
+        let tr = v(rr * Geometry.sin(del), rr * Geometry.cos(del), yr)
+        let tm = v(0.0, rr, yr)
+        let lw = [
+            dsTrampoline_dsTrampoline_l2w(tl, th, fused),
+            dsTrampoline_dsTrampoline_l2w(dsTrampoline_dsTrampoline_rnd_pt(f1, tl, tm, 0.07, 0), th, fused),
+            dsTrampoline_dsTrampoline_l2w(dsTrampoline_dsTrampoline_rnd_pt(f1, tl, tm, 0.07, 1), th, fused),
+            dsTrampoline_dsTrampoline_l2w(dsTrampoline_dsTrampoline_rnd_pt(f1, tl, tm, 0.07, 2), th, fused),
+            dsTrampoline_dsTrampoline_l2w(dsTrampoline_dsTrampoline_rnd_pt(tm, f1, f2, 0.07, 0), th, fused),
+            dsTrampoline_dsTrampoline_l2w(dsTrampoline_dsTrampoline_rnd_pt(tm, f1, f2, 0.07, 1), th, fused),
+            dsTrampoline_dsTrampoline_l2w(dsTrampoline_dsTrampoline_rnd_pt(tm, f1, f2, 0.07, 2), th, fused),
+            dsTrampoline_dsTrampoline_l2w(dsTrampoline_dsTrampoline_rnd_pt(f2, tm, tr, 0.07, 0), th, fused),
+            dsTrampoline_dsTrampoline_l2w(dsTrampoline_dsTrampoline_rnd_pt(f2, tm, tr, 0.07, 1), th, fused),
+            dsTrampoline_dsTrampoline_l2w(dsTrampoline_dsTrampoline_rnd_pt(f2, tm, tr, 0.07, 2), th, fused),
+            dsTrampoline_dsTrampoline_l2w(tr, th, fused)
+        ]
+        m.st = finish(0x4C535Cu32, 7, 0.55f32, 0.0f32, 0.65f32)
+        mb_tube(mut m, mut out, lw, 0.028, 8)
+    }
+
+    // Leg clamps and bolts
+    for li in 0i32..4i32 {
+        let th = pi * 0.25f32 + pi * 0.5f32 * li.to_f32()
+        for j in 0i32..3i32 {
+            let offset = if j == 0 { -del } else if j == 1 { 0.0f32 } else { del }
+            let a = th + offset
+            let cp = dsTrampoline_dsTrampoline_wp(rr, 0.0, 0.668, a, fused)
+            m.xf = compose(compose(x0, trans(cp), fused), rot_y(-a), fused)
+            m.st = finish(0x6E757Du32, 7, 0.50f32, 0.0f32, 0.70f32)
+            mb_box(mut m, mut out, v(0.0, 0.0, 0.0), v(0.034, 0.038, 0.033), 0)
+            m.st = finish(0x6B5343u32, 7, 0.72f32, 0.0f32, 0.50f32)
+            mb_box(mut m, mut out, v(0.0355, -0.015, 0.0), v(0.007, 0.011, 0.011), 0)
+        }
+    }
+    m.xf = x0
+}
+
+@export("grid_placed_dsTrampoline")
+pub fn grid_placed_dsTrampoline(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsTrampoline(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

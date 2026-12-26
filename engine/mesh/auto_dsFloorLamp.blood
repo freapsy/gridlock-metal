@@ -1,0 +1,187 @@
+namespace mesh
+
+// Generated from block_parts.h::dsFloorLamp
+
+priv fn f_dsFloorLamp_q20(fused: bool, mut m: Builder, mut out: [Command], z_a: V3, z_b: V3, z_c: V3, z_d: V3) needs { Geometry, Extra } {
+    mb_quad(mut m, mut out, z_a, z_b, z_c, z_d)
+    mb_quad(mut m, mut out, z_d, z_c, z_b, z_a)
+}
+
+priv fn f_dsFloorLamp_band1(fused: bool, mut m: Builder, mut out: [Command], z_y0: f32, z_y1: f32, z_rad: f32, z_seg: i32) needs { Geometry, Extra } {
+    for z_i in 0i32..z_seg {
+        let z_a0: f32 = ((6.28318530717959f32 * z_i.to_f32()) / z_seg.to_f32())
+        let z_a1: f32 = ((6.28318530717959f32 * ((z_i + 1i32)).to_f32()) / z_seg.to_f32())
+        let z_p0: V3 = v((Geometry.cos(z_a0) * z_rad), z_y0, (Geometry.sin(z_a0) * z_rad))
+        let z_p1: V3 = v((Geometry.cos(z_a0) * z_rad), z_y1, (Geometry.sin(z_a0) * z_rad))
+        let z_p2: V3 = v((Geometry.cos(z_a1) * z_rad), z_y1, (Geometry.sin(z_a1) * z_rad))
+        let z_p3: V3 = v((Geometry.cos(z_a1) * z_rad), z_y0, (Geometry.sin(z_a1) * z_rad))
+        f_dsFloorLamp_q20(fused, mut m, mut out, z_p0, z_p1, z_p2, z_p3)
+    }
+}
+
+priv fn f_dsFloorLamp_shadePt2(fused: bool, z_ts: [f32; 4], z_jit: [f32; 40], z_yBot: f32, z_yTop: f32, z_i: i32, z_l: i32) -> V3 needs { Geometry, Extra } {
+    let z_t: f32 = z_ts[z_l.to_u64()]
+    let z_ang: f32 = ((6.28318530717959f32 * z_i.to_f32()) / ((40i32)).to_f32())
+    let z_rad: f32 = mad(0.011, Geometry.sin((3.14159265358979f32 * z_t)), mad(0.182, (1.0 - z_t), (0.156 * z_t), fused), fused)
+    let z_pa: f32 = (0.0125 * mad(-0.22, z_t, 1.0, fused))
+    let z_rr: f32 = mad(((if ((z_i % 2i32) == 0i32) { 1.0 } else { -0.72 }) * z_pa), z_jit[((z_i % (40i32))).to_u64()], z_rad, fused)
+    let z_y: f32 = mad((z_yTop - z_yBot), z_t, z_yBot, fused)
+    if (z_l == 0i32) {
+        z_y = mad(0.004, Geometry.sin(mad(z_ang, 3.0, 0.7, fused)), z_y, fused)
+    }
+    return v((Geometry.cos(z_ang) * z_rr), z_y, (Geometry.sin(z_ang) * z_rr))
+}
+
+priv fn f_dsFloorLamp_poleR3(fused: bool, z_y: f32) -> f32 needs { Geometry, Extra } {
+    let z_t: f32 = smaller(1.0, larger(0.0, ((z_y - 0.135) / (1.345 - 0.135))))
+    return mad((0.013 - 0.0175), z_t, 0.0175, fused)
+}
+
+priv fn f_dsFloorLamp_knuckleBulge4(fused: bool, z_y: f32) -> f32 needs { Geometry, Extra } {
+    let z_b: f32 = 0.0
+    let z_kys: [f32; 2] = [0.52, 0.98]
+    for z_q in 0i32..2i32 {
+        let z_d: f32 = (1.0 - smaller(1.0, larger(0.0, (absolute((z_y - z_kys[z_q.to_u64()])) / 0.05))))
+        z_b = mad(((0.012 * z_d) * z_d), mad(-2.0, z_d, 3.0, fused), z_b, fused)
+    }
+    return z_b
+}
+
+priv fn model_dsFloorLamp(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    rng = gridlock.rng_seed(123u32)
+    m.st = finish(0x161616u32, 23i32, 0.9, 0.0, 0.0)
+    for z_k in 0i32..3i32 {
+        let z_a: f32 = mad(6.28318530717959f32, (z_k.to_f32() / 3.0), 0.6, fused)
+        let z_x: f32 = (Geometry.cos(z_a) * 0.132)
+        let z_z: f32 = (Geometry.sin(z_a) * 0.132)
+        mb_cyl(mut m, mut out, v(z_x, 0.0, z_z), v(z_x, 0.016, z_z), 0.024, 0.022, 10i32, true)
+    }
+    m.st = finish(0xB08A3Eu32, 7i32, 0.47, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(0.0, 0.016, 0.0), v(0.0, 0.036, 0.0), 0.192, 0.199, 28i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.036, 0.0), v(0.0, 0.058, 0.0), 0.199, 0.186, 28i32, true)
+    m.st = finish(0x8C6A2Eu32, 7i32, 0.55, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(0.0, 0.056, 0.0), v(0.0, 0.064, 0.0), 0.152, 0.144, 24i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.064, 0.0), v(0.0, 0.084, 0.0), 0.144, 0.118, 24i32, true)
+    m.st = finish(0xB08A3Eu32, 7i32, 0.47, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(0.0, 0.082, 0.0), v(0.0, 0.106, 0.0), 0.048, 0.039, 16i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 0.106, 0.0), v(0.0, 0.134, 0.0), 0.039, 0.028, 16i32, true)
+    m.st = finish(0x8C6A2Eu32, 7i32, 0.55, 0.0, 0.8)
+    mb_cyl(mut m, mut out, v(0.0, 0.128, 0.0), v(0.0, 0.142, 0.0), 0.031, 0.026, 14i32, true)
+    m.st = finish(0xB08A3Eu32, 7i32, 0.47, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(0.0, 0.135, 0.0), v(0.0, 1.345, 0.0), 0.0175, 0.013, 12i32, true)
+    m.st = finish(0x8C6A2Eu32, 7i32, 0.55, 0.0, 0.8)
+    let z_kys: [f32; 2] = [0.52, 0.98]
+    for z_q in 0i32..2i32 {
+        let z_ky: f32 = z_kys[z_q.to_u64()]
+        mb_cyl(mut m, mut out, v(0.0, (z_ky - 0.021), 0.0), v(0.0, (z_ky - 0.007), 0.0), 0.014, 0.0245, 12i32, true)
+        mb_cyl(mut m, mut out, v(0.0, (z_ky - 0.007), 0.0), v(0.0, (z_ky + 0.007), 0.0), 0.0255, 0.0255, 12i32, true)
+        mb_cyl(mut m, mut out, v(0.0, (z_ky + 0.007), 0.0), v(0.0, (z_ky + 0.021), 0.0), 0.0245, 0.014, 12i32, true)
+    }
+    m.st = finish(0xB08A3Eu32, 7i32, 0.47, 0.0, 0.85)
+    mb_cyl(mut m, mut out, v(0.0, 1.338, 0.0), v(0.0, 1.354, 0.0), 0.023, 0.031, 16i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 1.354, 0.0), v(0.0, 1.398, 0.0), 0.031, 0.029, 16i32, true)
+    m.st = finish(0x1E1B18u32, 0i32, 0.6, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(0.0, 1.398, 0.0), v(0.0, 1.426, 0.0), 0.0315, 0.028, 16i32, true)
+    mb_cyl(mut m, mut out, v(0.0, 1.426, 0.0), v(0.0, 1.452, 0.0), 0.019, 0.018, 12i32, true)
+    m.st = finish(0xFFE7B2u32, 0i32, 0.45, 0.35, 0.0)
+    mb_ball(mut m, mut out, v(0.0, 1.497, 0.0), v(0.037, 0.051, 0.037), 14i32, 8i32)
+    m.st = finish(0xE8D7B7u32, 11i32, 0.92, 0.0, 0.0)
+    let z_N: i32 = 40i32
+    let z_yBot: f32 = 1.235
+    let z_yTop: f32 = 1.59
+    let z_ts: [f32; 4] = [0.0, 0.34, 0.7, 1.0]
+    let z_jit: [f32; 40] = [0.0; 40]
+    let _hi_1: i32 = (40i32)
+    for z_i in 0i32.._hi_1 {
+        z_jit[z_i.to_u64()] = mad(0.1, draw(mut rng, 0.0, 1.0, fused), 0.95, fused)
+    }
+    for z_l in 0i32..3i32 {
+        let _hi_2: i32 = (40i32)
+        for z_i in 0i32.._hi_2 {
+            f_dsFloorLamp_q20(fused, mut m, mut out, f_dsFloorLamp_shadePt2(fused, z_ts, z_jit, z_yBot, z_yTop, z_i, z_l), f_dsFloorLamp_shadePt2(fused, z_ts, z_jit, z_yBot, z_yTop, z_i, (z_l + 1i32)), f_dsFloorLamp_shadePt2(fused, z_ts, z_jit, z_yBot, z_yTop, (z_i + 1i32), (z_l + 1i32)), f_dsFloorLamp_shadePt2(fused, z_ts, z_jit, z_yBot, z_yTop, (z_i + 1i32), z_l))
+        }
+    }
+    m.st = finish(0x8C6A2Eu32, 7i32, 0.55, 0.0, 0.8)
+    f_dsFloorLamp_band1(fused, mut m, mut out, 1.226, 1.247, 0.1965, (40i32))
+    f_dsFloorLamp_band1(fused, mut m, mut out, 1.578, 1.6, 0.1665, (40i32))
+    for z_k in 0i32..3i32 {
+        let z_a: f32 = mad(6.28318530717959f32, (z_k.to_f32() / 3.0), 0.35, fused)
+        let z_ca: f32 = Geometry.cos(z_a)
+        let z_sa: f32 = Geometry.sin(z_a)
+        let z_p: [V3; 4] = [zero(); 4]
+        let _len_z_p: u64 = 0u64
+        z_p[_len_z_p] = v((z_ca * 0.028), 1.412, (z_sa * 0.028))
+        _len_z_p = (_len_z_p + 1u64)
+        z_p[_len_z_p] = v((z_ca * 0.072), 1.454, (z_sa * 0.072))
+        _len_z_p = (_len_z_p + 1u64)
+        z_p[_len_z_p] = v((z_ca * 0.122), 1.522, (z_sa * 0.122))
+        _len_z_p = (_len_z_p + 1u64)
+        z_p[_len_z_p] = v((z_ca * 0.166), 1.585, (z_sa * 0.166))
+        _len_z_p = (_len_z_p + 1u64)
+        mb_tube(mut m, mut out, z_p, 0.0036, 5i32)
+    }
+    let z_p: [V3; 4] = [zero(); 4]
+    let _len_z_p: u64 = 0u64
+    z_p[_len_z_p] = v(0.03, 1.405, 0.004)
+    _len_z_p = (_len_z_p + 1u64)
+    z_p[_len_z_p] = v(0.044, 1.32, 0.01)
+    _len_z_p = (_len_z_p + 1u64)
+    z_p[_len_z_p] = v(0.05, 1.24, 0.012)
+    _len_z_p = (_len_z_p + 1u64)
+    z_p[_len_z_p] = v(0.05, 1.16, 0.012)
+    _len_z_p = (_len_z_p + 1u64)
+    mb_tube(mut m, mut out, z_p, 0.0024, 5i32)
+    mb_ball(mut m, mut out, v(0.05, 1.15, 0.012), v(0.008, 0.01, 0.008), 7i32, 5i32)
+    m.st = finish(0x2C2622u32, 11i32, 0.9, 0.0, 0.0)
+    let z_p: [V3; 39] = [zero(); 39]
+    let _len_z_p: u64 = 0u64
+    let z_HN: i32 = 28i32
+    let z_yA: f32 = 1.332
+    let z_yB: f32 = 0.175
+    let z_turns: f32 = 4.5
+    let z_aOff: f32 = 0.15
+    for z_i in 0i32..29i32 {
+        let z_u: f32 = (z_i.to_f32() / ((28i32)).to_f32())
+        let z_y: f32 = mad((z_yB - z_yA), z_u, z_yA, fused)
+        let z_a: f32 = mad((z_turns * 6.28318530717959f32), z_u, z_aOff, fused)
+        let z_rr: f32 = ((f_dsFloorLamp_poleR3(fused, z_y) + 0.0044) + f_dsFloorLamp_knuckleBulge4(fused, z_y))
+        if (z_i == 0i32) {
+            z_y = 1.34
+            z_rr = 0.027
+        }
+        z_p[_len_z_p] = v((Geometry.cos(z_a) * z_rr), z_y, (Geometry.sin(z_a) * z_rr))
+        _len_z_p = (_len_z_p + 1u64)
+    }
+    let z_aEnd: f32 = mad(z_turns, 6.28318530717959f32, z_aOff, fused)
+    let z_dx: f32 = Geometry.cos(z_aEnd)
+    let z_dz: f32 = Geometry.sin(z_aEnd)
+    z_p[_len_z_p] = v((z_dx * 0.058), 0.118, (z_dz * 0.058))
+    _len_z_p = (_len_z_p + 1u64)
+    let z_CN: i32 = 9i32
+    let z_coilR: f32 = 0.086
+    let z_turns2: f32 = 0.85
+    for z_i in 1i32..10i32 {
+        let z_u: f32 = (z_i.to_f32() / ((9i32)).to_f32())
+        let z_a: f32 = mad((z_turns2 * 6.28318530717959f32), z_u, z_aEnd, fused)
+        z_p[_len_z_p] = v((Geometry.cos(z_a) * z_coilR), 0.085, (Geometry.sin(z_a) * z_coilR))
+        _len_z_p = (_len_z_p + 1u64)
+    }
+    mb_tube(mut m, mut out, z_p, 0.0046, 5i32)
+    let z_ga: f32 = mad(z_turns2, 6.28318530717959f32, z_aEnd, fused)
+    m.st = finish(0x181818u32, 23i32, 0.85, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v((Geometry.cos(z_ga) * z_coilR), 0.08, (Geometry.sin(z_ga) * z_coilR)), v((Geometry.cos(z_ga) * z_coilR), 0.094, (Geometry.sin(z_ga) * z_coilR)), 0.014, 0.011, 10i32, true)
+    m.xf = z_X0
+}
+
+@export("grid_placed_dsFloorLamp")
+pub fn grid_placed_dsFloorLamp(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsFloorLamp(mut m, mut out, mut rng, fused)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

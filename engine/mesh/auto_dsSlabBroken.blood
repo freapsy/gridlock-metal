@@ -1,0 +1,742 @@
+namespace mesh
+
+// Port of dsSlabBroken from model.cpp (broken tilted concrete slab with
+// deformed rebar, ceramic tile remnants, mortar ridges, supporting rubble,
+// hollow masonry bricks, gravel, and fallen tile shards).
+
+@derive(Copy)
+struct dsSlabBroken_SlabGrid {
+    rng_x: gridlock.Rng
+    rng_z: gridlock.Rng
+    rng_p: gridlock.Rng
+    ph_a: f32
+    ph_b: f32
+    ph_c: f32
+    hx: f32
+    hz: f32
+    sin_t: f32
+    tan_t: f32
+    fused: bool
+}
+
+priv fn dsSlabBroken_slab_clamp(val: f32, lo: f32, hi: f32) -> f32 {
+    if !(val >= lo) { lo } else if val > hi { hi } else { val }
+}
+
+priv fn dsSlabBroken_slab_lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn dsSlabBroken_slab_bot_y(g: dsSlabBroken_SlabGrid, wx: f32) -> f32 {
+    wx * g.tan_t + g.hx * g.sin_t
+}
+
+priv fn dsSlabBroken_slab_rng_skip(mut rng: gridlock.Rng, count: i32) {
+    for step in 0i32..count {
+        gridlock.rng_next(mut rng)
+    }
+}
+
+priv fn dsSlabBroken_slab_qrot(u: V3, w: f32, p: V3) -> V3 {
+    let t = scale(cross(u, p), 2.0)
+    add(add(p, scale(t, w)), cross(u, t))
+}
+
+priv fn dsSlabBroken_slab_rot_axis(ax: V3, angle: f32) -> Transform needs { Geometry } {
+    let s = Geometry.sin(angle * 0.5)
+    let w = Geometry.cos(angle * 0.5)
+    let u = scale(ax, s)
+    Transform {
+        x: dsSlabBroken_slab_qrot(u, w, v(1.0, 0.0, 0.0))
+        y: dsSlabBroken_slab_qrot(u, w, v(0.0, 1.0, 0.0))
+        z: dsSlabBroken_slab_qrot(u, w, v(0.0, 0.0, 1.0))
+        p: zero()
+    }
+}
+
+priv fn dsSlabBroken_slab_advance_x(
+    mut rng: gridlock.Rng, ph_a: f32, ph_b: f32, hx: f32, fused: bool, target_k: i32, target_j: i32
+) -> V3 needs { Geometry } {
+    let out_min = 0.0
+    let out_max = 0.0
+    for k in 0i32..(target_k + 1) {
+        let vf = k.to_f32() / 10.0
+        let back_chip = if k > 1 && k < 9 {
+            if gridlock.rng_f(mut rng) < 0.45 {
+                draw(mut rng, 0.01, 0.042, fused)
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        }
+        if k == 0 || k == 10 {
+            back_chip = draw(mut rng, 0.03, 0.075, fused)
+        }
+        let saw_wave = 0.085 * Geometry.sin(vf * 9.5 + ph_a) + 0.055 * Geometry.cos(vf * 18.0 + ph_b)
+        let front_saw = -0.09 + saw_wave + draw(mut rng, -0.055, 0.045, fused)
+        let f_base = dsSlabBroken_slab_clamp(hx + front_saw, hx - 0.25, hx - 0.01)
+        if k == 2 || k == 6 {
+            f_base = hx - draw(mut rng, 0.0, 0.012, fused)
+        }
+        if k == 4 {
+            f_base = dsSlabBroken_slab_clamp(f_base - 0.09, hx - 0.26, hx - 0.08)
+        }
+        for j in 0i32..4i32 {
+            let jf = j.to_f32() / 3.0
+            let b_off = if j == 0 {
+                0.0
+            } else {
+                draw(mut rng, -0.005, 0.022, fused) + 0.014 * Geometry.sin(vf * 12.0 + j.to_f32())
+            }
+            let x_min = dsSlabBroken_slab_clamp(-hx + back_chip + b_off, -hx, -hx + 0.12)
+            let f_off = if j == 0 {
+                0.0
+            } else if j == 3 {
+                draw(mut rng, -0.035, 0.028, fused)
+            } else {
+                draw(mut rng, -0.048, 0.036, fused)
+            }
+            let x_max = dsSlabBroken_slab_clamp(f_base + f_off + (jf * 0.012 - 0.006), hx - 0.27, hx)
+            if k == target_k && j == target_j {
+                out_min = x_min
+                out_max = x_max
+            }
+        }
+    }
+    v(out_min, out_max, 0.0)
+}
+
+priv fn dsSlabBroken_slab_x_minmax(g: dsSlabBroken_SlabGrid, k: i32, j: i32) -> V3 needs { Geometry } {
+    let xr = g.rng_x
+    dsSlabBroken_slab_advance_x(mut xr, g.ph_a, g.ph_b, g.hx, g.fused, k, j)
+}
+
+priv fn dsSlabBroken_slab_x_max(g: dsSlabBroken_SlabGrid, k: i32, j: i32) -> f32 needs { Geometry } {
+    dsSlabBroken_slab_x_minmax(g, k, j).y
+}
+
+priv fn dsSlabBroken_slab_z_minmax(g: dsSlabBroken_SlabGrid, i: i32, j: i32) -> V3 needs { Geometry } {
+    let zr = g.rng_z
+    dsSlabBroken_slab_rng_skip(mut zr, i * 5)
+    let uf = i.to_f32() / 16.0
+    let front_bias = uf * uf * 0.055
+    let s_l = 0.025 + front_bias + 0.032 * absolute(Geometry.sin(uf * 8.2 + g.ph_c)) + draw(mut zr, 0.0, 0.03, g.fused)
+    let s_r = 0.025 + front_bias + 0.032 * absolute(Geometry.cos(uf * 7.6 + g.ph_a)) + draw(mut zr, 0.0, 0.03, g.fused)
+    if i == 3 || i == 9 { s_l = 0.004 }
+    if i == 4 || i == 10 { s_r = 0.004 }
+    let jitter = if j == 0 {
+        0.0
+    } else {
+        dsSlabBroken_slab_rng_skip(mut zr, j - 1)
+        draw(mut zr, -0.016, 0.024, g.fused)
+    }
+    let z_min = dsSlabBroken_slab_clamp(-g.hz + s_l + jitter, -g.hz, -g.hz + 0.14)
+    let z_max = dsSlabBroken_slab_clamp(g.hz - s_r - jitter, g.hz - 0.14, g.hz)
+    v(z_min, z_max, 0.0)
+}
+
+priv fn dsSlabBroken_slab_z_min(g: dsSlabBroken_SlabGrid, i: i32, j: i32) -> f32 needs { Geometry } {
+    dsSlabBroken_slab_z_minmax(g, i, j).x
+}
+
+priv fn dsSlabBroken_slab_z_max(g: dsSlabBroken_SlabGrid, i: i32, j: i32) -> f32 needs { Geometry } {
+    dsSlabBroken_slab_z_minmax(g, i, j).y
+}
+
+priv fn dsSlabBroken_slab_eval_crack(x: f32, z: f32) -> f32 needs { Geometry } {
+    let d1 = absolute((z + 0.16) - 0.38 * (x - 0.05) - 0.06 * Geometry.sin(x * 6.0))
+    let d2 = absolute((z - 0.24) + 0.62 * (x - 0.28) - 0.04 * Geometry.cos(x * 7.5))
+    let dip = 0.0
+    if x > -0.35 && d1 < 0.045 {
+        dip = larger(dip, (1.0 - d1 / 0.045) * 0.010)
+    }
+    if x > -0.05 && x < 0.85 && d2 < 0.038 {
+        dip = larger(dip, (1.0 - d2 / 0.038) * 0.008)
+    }
+    dip
+}
+
+priv fn dsSlabBroken_slab_pt(g: dsSlabBroken_SlabGrid, i: i32, k: i32, j: i32) -> V3 needs { Geometry } {
+    let uf = i.to_f32() / 16.0
+    let vf = k.to_f32() / 10.0
+    let xm = dsSlabBroken_slab_x_minmax(g, k, j)
+    let zm = dsSlabBroken_slab_z_minmax(g, i, j)
+    let x = dsSlabBroken_slab_lerp(xm.x, xm.y, uf)
+    let z = dsSlabBroken_slab_lerp(zm.x, zm.y, vf)
+    let y = if j == 0 { 0.0 } else if j == 1 { 0.058 } else if j == 2 { 0.124 } else { 0.18 }
+    let pr = g.rng_p
+    if j == 3 {
+        let crack_dip = dsSlabBroken_slab_eval_crack(x, z)
+        let step = if i == 0 { k * 3 + 2 } else { 33 + (i - 1) * 44 + k * 4 + 3 }
+        dsSlabBroken_slab_rng_skip(mut pr, step)
+        y += draw(mut pr, -0.004, 0.004, g.fused) - crack_dip
+    } else if j == 0 {
+        if i > 0 {
+            let step = 33 + (i - 1) * 44 + k * 4
+            dsSlabBroken_slab_rng_skip(mut pr, step)
+            y += draw(mut pr, 0.0, 0.006, g.fused)
+        }
+    } else {
+        let step = if i == 0 { k * 3 + (j - 1) } else { 33 + (i - 1) * 44 + k * 4 + j }
+        dsSlabBroken_slab_rng_skip(mut pr, step)
+        y += draw(mut pr, -0.007, 0.007, g.fused)
+    }
+    v(x, y, z)
+}
+
+priv fn dsSlabBroken_slab_sample_top_y(g: dsSlabBroken_SlabGrid, lx: f32, lz: f32) -> f32 needs { Geometry } {
+    let u = dsSlabBroken_slab_clamp((lx + g.hx) / 2.2, 0.0, 1.0) * 16.0
+    let vf = dsSlabBroken_slab_clamp((lz + g.hz) / 1.4, 0.0, 1.0) * 10.0
+    let i0 = u.to_u64().to_i32()
+    if i0 > 15 { i0 = 15 }
+    let k0 = vf.to_u64().to_i32()
+    if k0 > 9 { k0 = 9 }
+    let fu = u - i0.to_f32()
+    let fv = vf - k0.to_f32()
+    let y00 = dsSlabBroken_slab_pt(g, i0, k0, 3).y
+    let y10 = dsSlabBroken_slab_pt(g, i0 + 1, k0, 3).y
+    let y01 = dsSlabBroken_slab_pt(g, i0, k0 + 1, 3).y
+    let y11 = dsSlabBroken_slab_pt(g, i0 + 1, k0 + 1, 3).y
+    dsSlabBroken_slab_lerp(dsSlabBroken_slab_lerp(y00, y10, fu), dsSlabBroken_slab_lerp(y01, y11, fu), fv)
+}
+
+priv fn dsSlabBroken_slab_chunk_pt(
+    g: dsSlabBroken_SlabGrid, rng_loop: gridlock.Rng, idx: i32, ns: i32, ring: i32,
+    cx: f32, cz: f32, base_y: f32, top_y: f32, rx: f32, rz: f32,
+    a0: f32, mid_f: f32, clamp_slab: bool
+) -> V3 needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let cr = rng_loop
+    dsSlabBroken_slab_rng_skip(mut cr, idx * 6)
+    let a = a0 + (idx.to_f32() + draw(mut cr, -0.18, 0.18, g.fused)) * tau / ns.to_f32()
+    let dx = Geometry.cos(a)
+    let dz = -Geometry.sin(a)
+    let rb = draw(mut cr, 0.76, 1.06, g.fused)
+    let rm = draw(mut cr, 0.90, 1.16, g.fused)
+    let rt = draw(mut cr, 0.64, 0.96, g.fused)
+    let mid_jit = draw(mut cr, -0.01, 0.01, g.fused)
+    let top_jit = draw(mut cr, -0.012, 0.010, g.fused)
+    if ring == 0 {
+        return v(cx + dx * rx * rb, base_y, cz + dz * rz * rb)
+    }
+    if ring == 1 {
+        let px = cx + dx * rx * rm
+        let py = dsSlabBroken_slab_lerp(base_y, top_y, mid_f) + mid_jit
+        let pz = cz + dz * rz * rm
+        if clamp_slab {
+            let lim = dsSlabBroken_slab_bot_y(g, px) + 0.014
+            if py > lim { py = lim }
+            if py < base_y { py = base_y }
+        }
+        return v(px, py, pz)
+    }
+    let px = cx + dx * rx * rt
+    let py = top_y + top_jit
+    let pz = cz + dz * rz * rt
+    if clamp_slab {
+        let lim = dsSlabBroken_slab_bot_y(g, px) + 0.014
+        py = smaller(larger(top_y, base_y + 0.02), lim)
+        if py < base_y { py = base_y }
+    }
+    v(px, py, pz)
+}
+
+priv fn dsSlabBroken_slab_cap_chunk_ring(
+    mut m: Builder, mut out: [Command], g: dsSlabBroken_SlabGrid, rng_loop: gridlock.Rng, ns: i32, ring: i32,
+    cx: f32, cz: f32, base_y: f32, top_y: f32, rx: f32, rz: f32,
+    a0: f32, mid_f: f32, clamp_slab: bool, up: bool
+) needs { Geometry } {
+    let p0 = dsSlabBroken_slab_chunk_pt(g, rng_loop, 0, ns, ring, cx, cz, base_y, top_y, rx, rz, a0, mid_f, clamp_slab)
+    let p1 = dsSlabBroken_slab_chunk_pt(g, rng_loop, 1, ns, ring, cx, cz, base_y, top_y, rx, rz, a0, mid_f, clamp_slab)
+    let p2 = dsSlabBroken_slab_chunk_pt(g, rng_loop, 2, ns, ring, cx, cz, base_y, top_y, rx, rz, a0, mid_f, clamp_slab)
+    let p3 = dsSlabBroken_slab_chunk_pt(g, rng_loop, 3, ns, ring, cx, cz, base_y, top_y, rx, rz, a0, mid_f, clamp_slab)
+    if up {
+        mb_quad(mut m, mut out, p0, p1, p2, p3)
+    } else {
+        mb_quad(mut m, mut out, p0, p3, p2, p1)
+    }
+    if ns >= 6 {
+        let p4 = dsSlabBroken_slab_chunk_pt(g, rng_loop, 4, ns, ring, cx, cz, base_y, top_y, rx, rz, a0, mid_f, clamp_slab)
+        let p5 = dsSlabBroken_slab_chunk_pt(g, rng_loop, 5, ns, ring, cx, cz, base_y, top_y, rx, rz, a0, mid_f, clamp_slab)
+        if up {
+            mb_quad(mut m, mut out, p0, p3, p4, p5)
+        } else {
+            mb_quad(mut m, mut out, p0, p5, p4, p3)
+        }
+        if ns == 8 {
+            let p6 = dsSlabBroken_slab_chunk_pt(g, rng_loop, 6, ns, ring, cx, cz, base_y, top_y, rx, rz, a0, mid_f, clamp_slab)
+            let p7 = dsSlabBroken_slab_chunk_pt(g, rng_loop, 7, ns, ring, cx, cz, base_y, top_y, rx, rz, a0, mid_f, clamp_slab)
+            if up {
+                mb_quad(mut m, mut out, p0, p5, p6, p7)
+            } else {
+                mb_quad(mut m, mut out, p0, p7, p6, p5)
+            }
+        }
+    }
+}
+
+priv fn dsSlabBroken_slab_add_chunk(
+    mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, g: dsSlabBroken_SlabGrid,
+    cx: f32, cz: f32, base_y: f32, top_y: f32, rx: f32, rz: f32,
+    ns: i32, three_ring: bool, clamp_slab: bool
+) needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let a0 = draw(mut rng, 0.0, tau, g.fused)
+    let mid_f = draw(mut rng, 0.38, 0.62, g.fused)
+    let rng_loop = rng
+    dsSlabBroken_slab_rng_skip(mut rng, ns * 6)
+    dsSlabBroken_slab_cap_chunk_ring(mut m, mut out, g, rng_loop, ns, 0, cx, cz, base_y, top_y, rx, rz, a0, mid_f, clamp_slab, false)
+    dsSlabBroken_slab_cap_chunk_ring(mut m, mut out, g, rng_loop, ns, 2, cx, cz, base_y, top_y, rx, rz, a0, mid_f, clamp_slab, true)
+    for i in 0i32..ns {
+        let next = (i + 1) % ns
+        let bi = dsSlabBroken_slab_chunk_pt(g, rng_loop, i, ns, 0, cx, cz, base_y, top_y, rx, rz, a0, mid_f, clamp_slab)
+        let bn = dsSlabBroken_slab_chunk_pt(g, rng_loop, next, ns, 0, cx, cz, base_y, top_y, rx, rz, a0, mid_f, clamp_slab)
+        let ti = dsSlabBroken_slab_chunk_pt(g, rng_loop, i, ns, 2, cx, cz, base_y, top_y, rx, rz, a0, mid_f, clamp_slab)
+        let tn = dsSlabBroken_slab_chunk_pt(g, rng_loop, next, ns, 2, cx, cz, base_y, top_y, rx, rz, a0, mid_f, clamp_slab)
+        if three_ring {
+            let mi = dsSlabBroken_slab_chunk_pt(g, rng_loop, i, ns, 1, cx, cz, base_y, top_y, rx, rz, a0, mid_f, clamp_slab)
+            let mn = dsSlabBroken_slab_chunk_pt(g, rng_loop, next, ns, 1, cx, cz, base_y, top_y, rx, rz, a0, mid_f, clamp_slab)
+            mb_quad(mut m, mut out, bi, bn, mn, mi)
+            mb_quad(mut m, mut out, mi, mn, tn, ti)
+        } else {
+            mb_quad(mut m, mut out, bi, bn, tn, ti)
+        }
+    }
+}
+
+priv fn dsSlabBroken_slab_add_rebar(
+    mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, g: dsSlabBroken_SlabGrid,
+    pts: [V3], rad: f32, idx: i32, st_fracture: Finish
+) needs { Geometry } {
+    let rust_cols = [0x5a3e2fu32, 0x7a4227u32, 0x4f423bu32, 0x6b3e26u32]
+    let col = rust_cols[(idx % 4).to_u64()]
+    let rough = draw(mut rng, 0.78, 0.88, g.fused)
+    let param = draw(mut rng, 0.32, 0.52, g.fused)
+    m.st = finish(col, 7, rough, 0.0, param)
+    mb_tube(mut m, mut out, pts, rad, 8)
+    for ri in 2u64..5u64 {
+        let c = pts[ri]
+        let d = norm(sub(pts[ri + 1], pts[ri - 1]))
+        mb_cyl(mut m, mut out, sub(c, scale(d, 0.0045)), add(c, scale(d, 0.0045)), rad * 1.24, rad * 1.24, 6, true)
+    }
+    let end_dir = norm(sub(pts[6], pts[5]))
+    mb_cyl(mut m, mut out, pts[6], add(pts[6], scale(end_dir, 0.009)), rad * 0.96, rad * 0.65, 8, true)
+    m.st = st_fracture
+    let ex = pts[1]
+    let cl = rad * 2.1
+    dsSlabBroken_slab_add_chunk(mut m, mut out, mut rng, g, ex.x, ex.z, ex.y - cl * 0.55, ex.y + cl * 0.55, cl, cl * 0.95, 6, false, false)
+}
+
+priv fn dsSlabBroken_slab_add_tile_quad(
+    mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, g: dsSlabBroken_SlabGrid,
+    x0: f32, z0: f32, x1: f32, z1: f32, x2: f32, z2: f32, x3: f32, z3: f32,
+    th: f32, lift: f32, col: u32, bevel: bool, st_tile_edge: Finish
+) needs { Geometry } {
+    let cx = (x0 + x1 + x2 + x3) * 0.25
+    let cz = (z0 + z1 + z2 + z3) * 0.25
+    let bev = if bevel { 0.002 } else { 0.0 }
+    let gy0 = dsSlabBroken_slab_sample_top_y(g, x0, z0) + lift
+    let gy1 = dsSlabBroken_slab_sample_top_y(g, x1, z1) + lift
+    let gy2 = dsSlabBroken_slab_sample_top_y(g, x2, z2) + lift
+    let gy3 = dsSlabBroken_slab_sample_top_y(g, x3, z3) + lift
+    let b0 = v(x0, gy0 - 0.002, z0)
+    let b1 = v(x1, gy1 - 0.002, z1)
+    let b2 = v(x2, gy2 - 0.002, z2)
+    let b3 = v(x3, gy3 - 0.002, z3)
+    let t0 = v(x0, gy0 + th - bev, z0)
+    let t1 = v(x1, gy1 + th - bev, z1)
+    let t2 = v(x2, gy2 + th - bev, z2)
+    let t3 = v(x3, gy3 + th - bev, z3)
+    m.st = st_tile_edge
+    mb_quad(mut m, mut out, b0, b1, t1, t0)
+    mb_quad(mut m, mut out, b1, b2, t2, t1)
+    mb_quad(mut m, mut out, b2, b3, t3, t2)
+    mb_quad(mut m, mut out, b3, b0, t0, t3)
+    m.st = finish(col, 14, draw(mut rng, 0.50, 0.60, g.fused), 0.0, 0.0)
+    if bevel {
+        let i0 = v(dsSlabBroken_slab_lerp(x0, cx, 0.035), gy0 + th, dsSlabBroken_slab_lerp(z0, cz, 0.035))
+        let i1 = v(dsSlabBroken_slab_lerp(x1, cx, 0.035), gy1 + th, dsSlabBroken_slab_lerp(z1, cz, 0.035))
+        let i2 = v(dsSlabBroken_slab_lerp(x2, cx, 0.035), gy2 + th, dsSlabBroken_slab_lerp(z2, cz, 0.035))
+        let i3 = v(dsSlabBroken_slab_lerp(x3, cx, 0.035), gy3 + th, dsSlabBroken_slab_lerp(z3, cz, 0.035))
+        mb_quad(mut m, mut out, t0, t1, i1, i0)
+        mb_quad(mut m, mut out, t1, t2, i2, i1)
+        mb_quad(mut m, mut out, t2, t3, i3, i2)
+        mb_quad(mut m, mut out, t3, t0, i0, i3)
+        mb_quad(mut m, mut out, i0, i1, i2, i3)
+    } else {
+        mb_quad(mut m, mut out, t0, t1, t2, t3)
+    }
+}
+
+priv fn dsSlabBroken_slab_add_hollow_brick(
+    mut m: Builder, mut out: [Command], mut rng: gridlock.Rng,
+    x0: Transform, pos: V3, sz: V3, yaw: f32, fused: bool
+) needs { Geometry } {
+    m.xf = compose(compose(x0, trans(pos), fused), rot_y(yaw), fused)
+    let col = if gridlock.rng_f(mut rng) < 0.5 { 0x8c4f3bu32 } else { 0x7a4433u32 }
+    m.st = finish(col, 14, 0.91, 0.0, 0.0)
+    mb_box(mut m, mut out, zero(), scale(sz, 0.5), 0)
+    m.st = finish(0x2a2420u32, 14, 0.96, 0.0, 0.0)
+    for hi in 0i32..3i32 {
+        let h = (hi - 1).to_f32()
+        mb_box(mut m, mut out, v(sz.x * 0.5 + 0.001, 0.0, h * sz.z * 0.27), v(0.002, sz.y * 0.28, sz.z * 0.11), 0)
+    }
+    m.xf = x0
+}
+
+priv fn model_dsSlabBroken(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+    let x0 = m.xf
+    let length: f32 = 2.2
+    let width: f32 = 1.4
+    let thick: f32 = 0.18
+    let hx = length * 0.5
+    let hz = width * 0.5
+    let sin_t = 0.7 / length
+    let cos_t = Geometry.sqrt(1.0 - sin_t * sin_t)
+    let tan_t = sin_t / cos_t
+    let tilt = Extra.atan(sin_t, cos_t)
+    let x_slab = compose(compose(x0, trans(v(0.0, hx * sin_t, 0.0)), fused), rot_z(tilt), fused)
+
+    let ph_a = draw(mut rng, 0.0, tau, fused)
+    let ph_b = draw(mut rng, 0.0, tau, fused)
+    let ph_c = draw(mut rng, 0.0, tau, fused)
+    let rng_x = rng
+    let x_done = dsSlabBroken_slab_advance_x(mut rng, ph_a, ph_b, hx, fused, 10, 3)
+    let rng_z = rng
+    dsSlabBroken_slab_rng_skip(mut rng, 17 * 5)
+    let rng_p = rng
+    dsSlabBroken_slab_rng_skip(mut rng, 33 + 16 * 44)
+    let g = dsSlabBroken_SlabGrid {
+        rng_x
+        rng_z
+        rng_p
+        ph_a
+        ph_b
+        ph_c
+        hx
+        hz
+        sin_t
+        tan_t
+        fused
+    }
+
+    // Draw concrete slab in tilted local frame
+    m.xf = x_slab
+    let st_conc = finish(0x8c8982u32, 14, 0.89, 0.0, 0.0)
+    let st_conc_dark = finish(0x737069u32, 14, 0.92, 0.0, 0.0)
+    let st_fracture = finish(0x9f9a8fu32, 14, 0.95, 0.0, 0.0)
+    let st_crack = finish(0x47443fu32, 14, 0.96, 0.0, 0.0)
+
+    for i in 0i32..16i32 {
+        for k in 0i32..10i32 {
+            let t00 = dsSlabBroken_slab_pt(g, i, k, 3)
+            let t01 = dsSlabBroken_slab_pt(g, i, k + 1, 3)
+            let t11 = dsSlabBroken_slab_pt(g, i + 1, k + 1, 3)
+            let t10 = dsSlabBroken_slab_pt(g, i + 1, k, 3)
+            let xc = (t00.x + t11.x) * 0.5
+            let zc = (t00.z + t11.z) * 0.5
+            let cd = dsSlabBroken_slab_eval_crack(xc, zc)
+            m.st = if cd > 0.004 {
+                st_crack
+            } else if i > 12 {
+                st_fracture
+            } else if gridlock.rng_f(mut rng) < 0.22 {
+                st_fracture
+            } else {
+                st_conc
+            }
+            mb_quad(mut m, mut out, t00, t01, t11, t10)
+
+            let b00 = dsSlabBroken_slab_pt(g, i, k, 0)
+            let b10 = dsSlabBroken_slab_pt(g, i + 1, k, 0)
+            let b11 = dsSlabBroken_slab_pt(g, i + 1, k + 1, 0)
+            let b01 = dsSlabBroken_slab_pt(g, i, k + 1, 0)
+            m.st = if i < 3 {
+                st_conc_dark
+            } else if gridlock.rng_f(mut rng) < 0.25 {
+                st_conc_dark
+            } else {
+                st_conc
+            }
+            mb_quad(mut m, mut out, b00, b10, b11, b01)
+        }
+    }
+
+    m.st = st_fracture
+    for j in 0i32..3i32 {
+        for k in 0i32..10i32 {
+            // Front (+X) and Rear (-X)
+            mb_quad(mut m, mut out, dsSlabBroken_slab_pt(g, 16, k, j), dsSlabBroken_slab_pt(g, 16, k, j + 1), dsSlabBroken_slab_pt(g, 16, k + 1, j + 1), dsSlabBroken_slab_pt(g, 16, k + 1, j))
+            mb_quad(mut m, mut out, dsSlabBroken_slab_pt(g, 0, k, j), dsSlabBroken_slab_pt(g, 0, k + 1, j), dsSlabBroken_slab_pt(g, 0, k + 1, j + 1), dsSlabBroken_slab_pt(g, 0, k, j + 1))
+        }
+        for i in 0i32..16i32 {
+            // Right (+Z) and Left (-Z)
+            mb_quad(mut m, mut out, dsSlabBroken_slab_pt(g, i, 10, j), dsSlabBroken_slab_pt(g, i + 1, 10, j), dsSlabBroken_slab_pt(g, i + 1, 10, j + 1), dsSlabBroken_slab_pt(g, i, 10, j + 1))
+            mb_quad(mut m, mut out, dsSlabBroken_slab_pt(g, i, 0, j), dsSlabBroken_slab_pt(g, i, 0, j + 1), dsSlabBroken_slab_pt(g, i + 1, 0, j + 1), dsSlabBroken_slab_pt(g, i + 1, 0, j))
+        }
+    }
+
+    // Embedded aggregate pebbles along jagged fracture edges
+    let agg_cols = [0x6d6962u32, 0x857f74u32, 0xaaa295u32]
+    for a in 0i32..16i32 {
+        m.st = finish(agg_cols[(a % 3).to_u64()], 26, draw(mut rng, 0.89, 0.96, fused), 0.0, 0.0)
+        let py = draw(mut rng, 0.025, thick - 0.035, fused)
+        let px = 0.0
+        let pz = 0.0
+        if a < 10 {
+            let kk = dsSlabBroken_slab_clamp(draw(mut rng, 0.5, 9.5, fused), 0.0, 10.0).to_u64().to_i32()
+            px = dsSlabBroken_slab_lerp(dsSlabBroken_slab_x_max(g, kk, 1), dsSlabBroken_slab_x_max(g, kk, 2), draw(mut rng, 0.0, 1.0, fused)) - 0.005
+            pz = dsSlabBroken_slab_lerp(-hz + 0.08, hz - 0.08, kk.to_f32() / 10.0)
+        } else if a < 13 {
+            let ii = dsSlabBroken_slab_clamp(draw(mut rng, 3.0, 15.0, fused), 0.0, 16.0).to_u64().to_i32()
+            px = dsSlabBroken_slab_lerp(-hx + 0.25, hx - 0.1, ii.to_f32() / 16.0)
+            pz = dsSlabBroken_slab_z_min(g, ii, 1) + 0.006
+        } else {
+            let ii = dsSlabBroken_slab_clamp(draw(mut rng, 3.0, 15.0, fused), 0.0, 16.0).to_u64().to_i32()
+            px = dsSlabBroken_slab_lerp(-hx + 0.25, hx - 0.1, ii.to_f32() / 16.0)
+            pz = dsSlabBroken_slab_z_max(g, ii, 1) - 0.006
+        }
+        let rr = draw(mut rng, 0.012, 0.026, fused)
+        dsSlabBroken_slab_add_chunk(mut m, mut out, mut rng, g, px, pz, py - rr * 0.55, py + rr * 0.55, rr * 1.1, rr, 6, false, false)
+    }
+
+    // 10 protruding bent deformed rebar bars (8 front, 2 side)
+    for b in 0i32..8i32 {
+        let bz = dsSlabBroken_slab_lerp(-0.54, 0.54, b.to_f32() / 7.0) + draw(mut rng, -0.022, 0.022, fused)
+        let kk = dsSlabBroken_slab_clamp(((bz + hz) / width) * 10.0 + 0.5, 0.0, 10.0).to_u64().to_i32()
+        let ex_x = (dsSlabBroken_slab_x_max(g, kk, 1) + dsSlabBroken_slab_x_max(g, kk, 2)) * 0.5
+        let upper = b == 2 || b == 5
+        let ey = if upper { draw(mut rng, 0.120, 0.136, fused) } else { draw(mut rng, 0.048, 0.064, fused) }
+        let rad = draw(mut rng, 0.0085, 0.011, fused)
+        let ext_len = draw(mut rng, 0.32, 0.54, fused)
+        let droop = draw(mut rng, 0.07, 0.24, fused)
+        let sway = draw(mut rng, -0.11, 0.11, fused)
+        let kick = if b == 1 || b == 5 { draw(mut rng, 0.03, 0.065, fused) } else { 0.0 }
+        let p0 = v(ex_x - 0.18, ey, bz)
+        let p1 = v(ex_x, ey, bz)
+        let p2 = v(ex_x + 0.2 * ext_len, ey + Geometry.sin(0.2 * pi) * kick - 0.04 * droop, bz + 0.04 * sway)
+        let p3 = v(ex_x + 0.4 * ext_len, ey + Geometry.sin(0.4 * pi) * kick - 0.16 * droop, bz + 0.16 * sway)
+        let p4 = v(ex_x + 0.6 * ext_len, ey + Geometry.sin(0.6 * pi) * kick - 0.36 * droop, bz + 0.36 * sway)
+        let p5 = v(ex_x + 0.8 * ext_len, ey + Geometry.sin(0.8 * pi) * kick - 0.64 * droop, bz + 0.64 * sway)
+        let dx6 = if b == 3 { ext_len - 0.032 } else { ext_len }
+        let dy6 = if b == 3 { -droop - 0.055 } else { -droop }
+        let p6 = v(ex_x + dx6, ey + dy6, bz + sway)
+        let pts = [p0, p1, p2, p3, p4, p5, p6]
+        dsSlabBroken_slab_add_rebar(mut m, mut out, mut rng, g, pts, rad, b, st_fracture)
+    }
+
+    for sb in 0i32..2i32 {
+        let sgn = if sb == 0 { -1.0 } else { 1.0 }
+        let ex_x = if sb == 0 { draw(mut rng, 0.42, 0.58, fused) } else { draw(mut rng, 0.56, 0.72, fused) }
+        let ii = dsSlabBroken_slab_clamp(((ex_x + hx) / length) * 16.0 + 0.5, 0.0, 16.0).to_u64().to_i32()
+        let ex_z = if sb == 0 { dsSlabBroken_slab_z_min(g, ii, 1) } else { dsSlabBroken_slab_z_max(g, ii, 2) }
+        let ey = if sb == 0 { draw(mut rng, 0.056, 0.072, fused) } else { draw(mut rng, 0.112, 0.128, fused) }
+        let rad = draw(mut rng, 0.0085, 0.010, fused)
+        let ext_len = draw(mut rng, 0.28, 0.36, fused)
+        let droop = draw(mut rng, 0.09, 0.16, fused)
+        let fwd = draw(mut rng, 0.06, 0.12, fused)
+        let p0 = v(ex_x, ey, ex_z - sgn * 0.16)
+        let p1 = v(ex_x, ey, ex_z)
+        let p2 = v(ex_x + 0.04 * fwd, ey - 0.04 * droop, ex_z + sgn * 0.2 * ext_len)
+        let p3 = v(ex_x + 0.16 * fwd, ey - 0.16 * droop, ex_z + sgn * 0.4 * ext_len)
+        let p4 = v(ex_x + 0.36 * fwd, ey - 0.36 * droop, ex_z + sgn * 0.6 * ext_len)
+        let p5 = v(ex_x + 0.64 * fwd, ey - 0.64 * droop, ex_z + sgn * 0.8 * ext_len)
+        let p6 = v(ex_x + fwd, ey - droop, ex_z + sgn * ext_len)
+        let pts = [p0, p1, p2, p3, p4, p5, p6]
+        dsSlabBroken_slab_add_rebar(mut m, mut out, mut rng, g, pts, rad, 8 + sb, st_fracture)
+    }
+
+    // Thinset mortar bed & trowel-combed ridges
+    let st_mortar = finish(0xa49c8du32, 14, 0.95, 0.0, 0.0)
+    let st_tile_edge = finish(0x9b7c63u32, 14, 0.88, 0.0, 0.0)
+    let tile_cols = [0xc8beaau32, 0xc1b6a1u32, 0xd0c6b3u32, 0xbeb49fu32, 0xccc2afu32]
+
+    m.st = st_mortar
+    let mx0: f32 = -0.98
+    let mx1: f32 = 0.24
+    let mz0: f32 = -0.60
+    let mz1: f32 = 0.50
+    mb_box(mut m, mut out, v((mx0 + mx1) * 0.5, thick + 0.001, (mz0 + mz1) * 0.5), v((mx1 - mx0) * 0.5, 0.003, (mz1 - mz0) * 0.5), 0)
+    for ri in 0i32..7i32 {
+        let rz = -0.44 + ri.to_f32() * 0.026
+        let gy = dsSlabBroken_slab_sample_top_y(g, 0.10, rz)
+        mb_box(mut m, mut out, v(0.08, gy + 0.0045, rz), v(0.14, 0.0022, 0.0045), 0)
+    }
+    for ri in 0i32..5i32 {
+        let rx = -0.14 + ri.to_f32() * 0.026
+        let gy = dsSlabBroken_slab_sample_top_y(g, rx, 0.34)
+        mb_box(mut m, mut out, v(rx, gy + 0.0045, 0.35), v(0.0045, 0.0022, 0.12), 0)
+    }
+
+    // Intact ceramic tile remnants (9 tiles in coherent partial cluster)
+    let tp: f32 = 0.265
+    let ts: f32 = 0.254
+    let ox: f32 = -0.96
+    let oz: f32 = -0.58
+    let intact_c = [0i32, 0, 0, 1, 1, 1, 1, 2, 2]
+    let intact_r = [0i32, 1, 2, 0, 1, 2, 3, 1, 2]
+    for ti in 0u64..9u64 {
+        let tx0 = ox + intact_c[ti].to_f32() * tp
+        let tz0 = oz + intact_r[ti].to_f32() * tp
+        let tx1 = tx0 + ts
+        let tz1 = tz0 + ts
+        let lift = 0.004 + draw(mut rng, 0.0, 0.002, fused)
+        let col = tile_cols[gridlock.rng_i(mut rng, 5).to_u64()]
+        dsSlabBroken_slab_add_tile_quad(mut m, mut out, mut rng, g, tx0, tz0, tx0, tz1, tx1, tz1, tx1, tz0, 0.011, lift, col, true, st_tile_edge)
+    }
+
+    // 5 broken partial tiles along transition edge
+    let bx0 = ox
+    let bz0 = oz + 3.0 * tp
+    dsSlabBroken_slab_add_tile_quad(mut m, mut out, mut rng, g, bx0, bz0, bx0, bz0 + 0.23, bx0 + 0.18, bz0 + 0.16, bx0 + 0.09, bz0, 0.011, 0.004, tile_cols[1], false, st_tile_edge)
+
+    let bx1 = ox + 2.0 * tp
+    let bz1 = oz
+    dsSlabBroken_slab_add_tile_quad(mut m, mut out, mut rng, g, bx1, bz1, bx1, bz1 + 0.24, bx1 + 0.14, bz1 + 0.17, bx1 + 0.23, bz1, 0.011, 0.004, tile_cols[2], false, st_tile_edge)
+
+    let bx2 = ox + 2.0 * tp
+    let bz2 = oz + 3.0 * tp
+    dsSlabBroken_slab_add_tile_quad(mut m, mut out, mut rng, g, bx2, bz2, bx2, bz2 + 0.16, bx2 + 0.17, bz2 + 0.05, bx2 + 0.11, bz2, 0.011, 0.004, tile_cols[0], false, st_tile_edge)
+
+    let bx3 = ox + 3.0 * tp
+    let bz3 = oz + 1.0 * tp
+    dsSlabBroken_slab_add_tile_quad(mut m, mut out, mut rng, g, bx3, bz3 + 0.02, bx3, bz3 + 0.21, bx3 + 0.14, bz3 + 0.14, bx3 + 0.08, bz3 + 0.03, 0.011, 0.004, tile_cols[3], false, st_tile_edge)
+
+    let bx4 = ox + 3.0 * tp
+    let bz4 = oz + 2.0 * tp
+    dsSlabBroken_slab_add_tile_quad(mut m, mut out, mut rng, g, bx4, bz4 + 0.03, bx4, bz4 + 0.22, bx4 + 0.19, bz4 + 0.09, bx4 + 0.10, bz4, 0.011, 0.004, tile_cols[4], false, st_tile_edge)
+
+    // World space: supporting rubble, broken hollow bricks, gravel & fallen shards
+    m.xf = x0
+    let rock_cols = [0x8e8b82u32, 0x7d7a72u32, 0x9b968cu32, 0x726f67u32]
+    m.st = finish(0x888276u32, 26, 0.97, 0.0, 0.0)
+    dsSlabBroken_slab_add_chunk(mut m, mut out, mut rng, g, 0.42, 0.02, 0.0, 0.055, 0.78, 0.74, 8, false, true)
+    dsSlabBroken_slab_add_chunk(mut m, mut out, mut rng, g, -0.32, 0.0, 0.0, 0.030, 0.62, 0.64, 8, false, true)
+
+    // Primary load-bearing pier A (front-right)
+    m.st = finish(rock_cols[0], 26, 0.92, 0.0, 0.0)
+    dsSlabBroken_slab_add_chunk(mut m, mut out, mut rng, g, 0.76, 0.27, 0.0, 0.26, 0.29, 0.25, 8, true, true)
+    m.st = finish(rock_cols[2], 26, 0.94, 0.0, 0.0)
+    dsSlabBroken_slab_add_chunk(mut m, mut out, mut rng, g, 0.74, 0.24, 0.22, 0.46, 0.25, 0.21, 8, true, true)
+    m.st = finish(rock_cols[1], 26, 0.93, 0.0, 0.0)
+    dsSlabBroken_slab_add_chunk(mut m, mut out, mut rng, g, 0.77, 0.22, 0.42, dsSlabBroken_slab_bot_y(g, 0.77) + 0.015, 0.23, 0.19, 8, true, true)
+    m.st = finish(rock_cols[3], 26, 0.95, 0.0, 0.0)
+    dsSlabBroken_slab_add_chunk(mut m, mut out, mut rng, g, 0.97, 0.44, 0.0, 0.31, 0.18, 0.17, 8, true, true)
+
+    // Secondary load-bearing pier B (front-left)
+    m.st = finish(rock_cols[1], 26, 0.92, 0.0, 0.0)
+    dsSlabBroken_slab_add_chunk(mut m, mut out, mut rng, g, 0.68, -0.32, 0.0, 0.23, 0.27, 0.23, 8, true, true)
+    m.st = finish(rock_cols[0], 26, 0.94, 0.0, 0.0)
+    dsSlabBroken_slab_add_chunk(mut m, mut out, mut rng, g, 0.67, -0.30, 0.20, 0.41, 0.22, 0.19, 8, true, true)
+    m.st = finish(rock_cols[2], 26, 0.93, 0.0, 0.0)
+    dsSlabBroken_slab_add_chunk(mut m, mut out, mut rng, g, 0.70, -0.28, 0.37, dsSlabBroken_slab_bot_y(g, 0.70) + 0.015, 0.21, 0.18, 8, true, true)
+
+    // Slanted broken concrete beam propping up the center-front underside
+    let p_a = v(0.34, 0.06, -0.02)
+    let p_b = v(0.84, dsSlabBroken_slab_bot_y(g, 0.84) - 0.048, 0.06)
+    let dv = sub(p_b, p_a)
+    let b_len = Geometry.sqrt(dot(dv, dv))
+    let b_dir = norm(dv)
+    let b_ax = cross(v(1.0, 0.0, 0.0), b_dir)
+    let dx = dsSlabBroken_slab_clamp(b_dir.x, -1.0, 1.0)
+    let b_ang = Extra.atan(Geometry.sqrt(larger(0.0, 1.0 - dx * dx)), dx)
+    m.xf = compose(compose(x0, trans(scale(add(p_a, p_b), 0.5)), fused), dsSlabBroken_slab_rot_axis(norm(b_ax), b_ang), fused)
+    m.st = finish(0x88847au32, 14, 0.91, 0.0, 0.0)
+    mb_box(mut m, mut out, zero(), v(b_len * 0.5, 0.056, 0.072), 0)
+    m.st = st_fracture
+    mb_box(mut m, mut out, v(b_len * 0.46, 0.01, 0.02), v(0.04, 0.042, 0.055), 0)
+    m.xf = x0
+
+    // Broken red hollow masonry bricks mixed into the rubble
+    dsSlabBroken_slab_add_hollow_brick(mut m, mut out, mut rng, x0, v(0.92, 0.038, -0.52), v(0.18, 0.076, 0.115), 0.42, fused)
+    dsSlabBroken_slab_add_hollow_brick(mut m, mut out, mut rng, x0, v(0.84, 0.268, -0.22), v(0.16, 0.072, 0.11), -0.35, fused)
+    dsSlabBroken_slab_add_hollow_brick(mut m, mut out, mut rng, x0, v(0.58, 0.038, 0.56), v(0.19, 0.076, 0.115), 1.15, fused)
+    dsSlabBroken_slab_add_hollow_brick(mut m, mut out, mut rng, x0, v(0.16, 0.038, -0.58), v(0.15, 0.076, 0.11), -0.82, fused)
+
+    // Medium filler rubble chunks bridging ground to slab underside
+    let med_x = [0.34f32, 0.30, 0.24, 0.20, 0.02, -0.24, -0.32, 0.98, 0.52, 0.48, 0.96, -0.08]
+    let med_z = [0.22f32, 0.18, -0.30, -0.26, 0.04, -0.34, 0.34, -0.04, 0.62, -0.60, 0.18, 0.42]
+    let med_by = [0.0f32, 0.18, 0.0, 0.16, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let med_rx = [0.21f32, 0.18, 0.20, 0.17, 0.19, 0.16, 0.15, 0.19, 0.16, 0.15, 0.17, 0.14]
+    let med_rz = [0.17f32, 0.16, 0.18, 0.15, 0.16, 0.15, 0.14, 0.17, 0.14, 0.14, 0.15, 0.13]
+    for mi in 0u64..12u64 {
+        m.st = finish(rock_cols[mi % 4], 26, draw(mut rng, 0.89, 0.96, fused), 0.0, 0.0)
+        let cx = med_x[mi]
+        let cz = med_z[mi]
+        let by = med_by[mi]
+        let top = if by > 0.01 {
+            dsSlabBroken_slab_bot_y(g, cx) + 0.014
+        } else {
+            smaller(dsSlabBroken_slab_bot_y(g, cx) + 0.012, draw(mut rng, 0.22, 0.38, fused))
+        }
+        if mi == 4 || mi == 5 || mi == 6 || mi == 11 {
+            top = dsSlabBroken_slab_bot_y(g, cx) + 0.014
+        }
+        dsSlabBroken_slab_add_chunk(mut m, mut out, mut rng, g, cx, cz, by, top, med_rx[mi], med_rz[mi], 6, true, true)
+    }
+
+    // 24 small gravel / concrete rubble fragments around the perimeter
+    for gi in 0i32..24i32 {
+        let col_idx = gridlock.rng_i(mut rng, 4).to_u64()
+        let rough = draw(mut rng, 0.90, 0.97, fused)
+        m.st = finish(rock_cols[col_idx], 26, rough, 0.0, 0.0)
+        let ang = (gi.to_f32() + draw(mut rng, -0.3, 0.3, fused)) * tau / 24.0
+        let gx = Geometry.cos(ang) * draw(mut rng, 0.95, 1.24, fused)
+        let gz = Geometry.sin(ang) * draw(mut rng, 0.68, 0.86, fused)
+        let gr = draw(mut rng, 0.025, 0.062, fused)
+        let under = gx > -1.04 && gx < 1.04 && gz > -0.68 && gz < 0.68
+        let gravel_height = gr * draw(mut rng, 0.8, 1.4, fused)
+        dsSlabBroken_slab_add_chunk(mut m, mut out, mut rng, g, gx, gz, 0.0, gravel_height, gr * 1.2, gr, 6, false, under)
+    }
+
+    // 5 fallen ceramic tile shards resting on the ground near the front/side edge
+    for si in 0i32..5i32 {
+        let sx = draw(mut rng, 0.35, 1.20, fused)
+        let sz = draw(mut rng, -0.80, 0.82, fused)
+        if absolute(sz) < 0.66 && sx < 1.02 {
+            let side = if si % 2 == 0 { 1.0 } else { -1.0 }
+            sz = side * draw(mut rng, 0.72, 0.84, fused)
+        }
+        let ang = draw(mut rng, 0.0, tau, fused)
+        let sz_t = draw(mut rng, 0.055, 0.095, fused)
+        let ka0 = ang + draw(mut rng, -0.2, 0.2, fused)
+        let r0 = sz_t * draw(mut rng, 0.65, 1.05, fused)
+        let p0 = v(sx + Geometry.cos(ka0) * r0, 0.0, sz - Geometry.sin(ka0) * r0)
+        let ka1 = ang + tau * 0.25 + draw(mut rng, -0.2, 0.2, fused)
+        let r1 = sz_t * draw(mut rng, 0.65, 1.05, fused)
+        let p1 = v(sx + Geometry.cos(ka1) * r1, 0.0, sz - Geometry.sin(ka1) * r1)
+        let ka2 = ang + tau * 0.50 + draw(mut rng, -0.2, 0.2, fused)
+        let r2 = sz_t * draw(mut rng, 0.65, 1.05, fused)
+        let p2 = v(sx + Geometry.cos(ka2) * r2, 0.0, sz - Geometry.sin(ka2) * r2)
+        let ka3 = ang + tau * 0.75 + draw(mut rng, -0.2, 0.2, fused)
+        let r3 = sz_t * draw(mut rng, 0.65, 1.05, fused)
+        let p3 = v(sx + Geometry.cos(ka3) * r3, 0.0, sz - Geometry.sin(ka3) * r3)
+        let pt0 = v(p0.x, 0.011, p0.z)
+        let pt1 = v(p1.x, 0.011, p1.z)
+        let pt2 = v(p2.x, 0.011, p2.z)
+        let pt3 = v(p3.x, 0.011, p3.z)
+        m.st = st_tile_edge
+        mb_quad(mut m, mut out, p0, p1, pt1, pt0)
+        mb_quad(mut m, mut out, p1, p2, pt2, pt1)
+        mb_quad(mut m, mut out, p2, p3, pt3, pt2)
+        mb_quad(mut m, mut out, p3, p0, pt0, pt3)
+        m.st = finish(tile_cols[(si % 5).to_u64()], 14, draw(mut rng, 0.50, 0.60, fused), 0.0, 0.0)
+        mb_quad(mut m, mut out, pt0, pt1, pt2, pt3)
+    }
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsSlabBroken")
+pub fn grid_placed_dsSlabBroken(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsSlabBroken(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

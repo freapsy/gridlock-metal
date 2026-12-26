@@ -1,0 +1,597 @@
+namespace mesh
+
+@derive(Copy) struct StumpRoot {
+    ang: f32
+    strength: f32
+    wid: f32
+    reach: f32
+    bend: f32
+    rad_x: f32
+    rad_y: f32
+    sink: f32
+}
+
+@derive(Copy) struct StumpGroove {
+    ang: f32
+    half_w: f32
+    depth: f32
+    amp: f32
+    freq: f32
+    ph: f32
+}
+
+@derive(Copy) struct StumpShape {
+    h0: f32
+    sx: f32
+    sz: f32
+    oval_ph: f32
+    oval_amp: f32
+    tri_ph: f32
+    tri_amp: f32
+    twist: f32
+    r_mean: f32
+    sw_ph: f32
+    y_buried: f32
+    num_roots: u64
+    n_grooves: u64
+}
+
+@derive(Copy) struct StumpFrame {
+    r: V3
+    u: V3
+}
+
+priv fn stump_clamp(val: f32, lo: f32, hi: f32) -> f32 {
+    if !(val >= lo) { lo } else if val > hi { hi } else { val }
+}
+
+priv fn stump_lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn stump_wrap_diff(a: f32, b: f32) -> f32 {
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+    let d = a - b
+    loop {
+        if !(d > pi) { break }
+        d = d - tau
+        continue
+    }
+    loop {
+        if !(d < -pi) { break }
+        d = d + tau
+        continue
+    }
+    d
+}
+
+priv fn stump_cut_y(sh: StumpShape, x: f32, z: f32) -> f32 {
+    sh.h0 + x * sh.sx + z * sh.sz
+}
+
+priv fn stump_base_r(sh: StumpShape, ang: f32) -> f32 needs { Geometry } {
+    let oval = sh.oval_amp * Geometry.cos(2.0 * ang - sh.oval_ph)
+    let tri = sh.tri_amp * Geometry.sin(3.0 * ang + sh.tri_ph)
+    sh.r_mean + oval + tri
+}
+
+priv fn stump_r(sh: StumpShape, roots: [StumpRoot], ang: f32, v_val: f32) -> f32 needs { Geometry, Extra } {
+    let vc = stump_clamp(v_val, 0.0, 1.0)
+    let omv = 1.0 - vc
+    let a_tw = ang + sh.twist * omv * 0.22
+    let gen_flare = 0.055 * omv * omv
+    let lobe_env = Extra.power(omv, 2.2)
+    let lobe: f32 = 0.0
+    for k in 0u64..sh.num_roots {
+        let rd = roots[k]
+        let c = larger(0.0, Geometry.cos(a_tw - rd.ang))
+        lobe = lobe + rd.strength * Extra.power(c, rd.wid)
+    }
+    stump_base_r(sh, a_tw) + gen_flare + lobe * lobe_env
+}
+
+priv fn stump_bark_disp(sh: StumpShape, grooves: [StumpGroove], ang: f32, v_val: f32) -> f32 needs { Geometry } {
+    let pi: f32 = 3.14159265358979
+    let vc = stump_clamp(v_val, 0.0, 1.0)
+    let g_shift = sh.twist * (1.0 - vc) * 0.22
+    let max_carve: f32 = 0.0
+    for g in 0u64..sh.n_grooves {
+        let gd = grooves[g]
+        let ga = gd.ang + gd.amp * Geometry.sin(vc * gd.freq + gd.ph) - g_shift
+        let da = absolute(stump_wrap_diff(ang, ga))
+        if da < gd.half_w {
+            let u = da / gd.half_w
+            let carve = gd.depth * 0.5 * (1.0 + Geometry.cos(u * pi))
+            if carve > max_carve { max_carve = carve }
+        }
+    }
+    let swell = 0.0022 * Geometry.sin(vc * 7.5 + ang * 3.0 + sh.sw_ph)
+    0.0125 + swell - max_carve
+}
+
+priv fn stump_bark_pt(sh: StumpShape, roots: [StumpRoot], grooves: [StumpGroove],
+                      ang: f32, v_val: f32, extra: f32) -> V3 needs { Geometry, Extra } {
+    let rad = stump_r(sh, roots, ang, v_val) + stump_bark_disp(sh, grooves, ang, v_val) + extra
+    let x = Geometry.cos(ang) * rad
+    let z = Geometry.sin(ang) * rad
+    v(x, stump_lerp(sh.y_buried, stump_cut_y(sh, x, z), v_val), z)
+}
+
+priv fn stump_cut_ring_pt(sh: StumpShape, roots: [StumpRoot], px: f32, pz: f32, wob_ph: f32,
+                          ang: f32, t: f32, y_lift: f32) -> V3 needs { Geometry, Extra } {
+    let r_outer = stump_r(sh, roots, ang, 1.0)
+    let wob = 0.04 * Geometry.sin(ang * 3.0 + wob_ph) + 0.025 * Geometry.sin(ang * 6.0 - wob_ph)
+    let w = 1.0 + wob * t * (1.0 - t)
+    let tf = if t >= 0.984 { t } else { stump_clamp(t * w, 0.0, 0.985) }
+    let x = stump_lerp(px, Geometry.cos(ang) * r_outer, tf)
+    let z = stump_lerp(pz, Geometry.sin(ang) * r_outer, tf)
+    v(x, stump_cut_y(sh, x, z) + y_lift, z)
+}
+
+priv fn stump_root_frame(pts: [V3], l_seg: u64, s: u64) -> StumpFrame needs { Geometry } {
+    let raw = if s == 0 { sub(pts[1], pts[0]) }
+        else if s == l_seg { sub(pts[l_seg], pts[l_seg - 1]) }
+        else { sub(pts[s + 1], pts[s - 1]) }
+    let t_dir = norm(raw)
+    let up_ref = if absolute(t_dir.y) > 0.92 { v(1.0, 0.0, 0.0) } else { v(0.0, 1.0, 0.0) }
+    let u_vec = norm(sub(up_ref, scale(t_dir, dot(up_ref, t_dir))))
+    let r_vec = norm(cross(t_dir, u_vec))
+    StumpFrame { r: r_vec, u: u_vec }
+}
+
+priv fn stump_root_pt(center: V3, frame: StumpFrame, rx: f32, ry: f32,
+                      s: u64, k: u64, c_seg: u64) -> V3 needs { Geometry } {
+    let tau: f32 = 6.28318530717959
+    let phi = k.to_f32() * (tau / c_seg.to_f32())
+    let tw = s.to_f32() * 0.25
+    let ridge = 1.0 + 0.09 * Geometry.cos(3.0 * (phi + tw))
+    let dr = scale(frame.r, Geometry.cos(phi) * rx * ridge)
+    let du = scale(frame.u, Geometry.sin(phi) * ry * ridge)
+    add(add(center, dr), du)
+}
+
+priv fn stump_root_mesh(mut m: Builder, mut out: [Command], pts: [V3],
+                        rxs: [f32], rys: [f32], l_seg: u64, c_seg: u64) needs { Geometry } {
+    for s in 0u64..l_seg {
+        let f0 = stump_root_frame(pts, l_seg, s)
+        let f1 = stump_root_frame(pts, l_seg, s + 1)
+        for k in 0u64..c_seg {
+            let kn = (k + 1) % c_seg
+            let p00 = stump_root_pt(pts[s], f0, rxs[s], rys[s], s, k, c_seg)
+            let p10 = stump_root_pt(pts[s + 1], f1, rxs[s + 1], rys[s + 1], s + 1, k, c_seg)
+            let p11 = stump_root_pt(pts[s + 1], f1, rxs[s + 1], rys[s + 1], s + 1, kn, c_seg)
+            let p01 = stump_root_pt(pts[s], f0, rxs[s], rys[s], s, kn, c_seg)
+            mb_quad(mut m, mut out, p00, p10, p11, p01)
+        }
+    }
+    let tip = pts[l_seg]
+    let f_end = stump_root_frame(pts, l_seg, l_seg)
+    for k in 0u64..c_seg {
+        let kn = (k + 1) % c_seg
+        let pk = stump_root_pt(pts[l_seg], f_end, rxs[l_seg], rys[l_seg], l_seg, k, c_seg)
+        let pkn = stump_root_pt(pts[l_seg], f_end, rxs[l_seg], rys[l_seg], l_seg, kn, c_seg)
+        mb_quad(mut m, mut out, tip, pkn, pk, tip)
+    }
+}
+
+priv fn stump_fungus_pt(anchor: V3, n_out: V3, tan_vec: V3, proj: f32, half_span: f32,
+                        thick: f32, pr_s: [f32], pr_y: [f32], j: u64, k: u64) -> V3 needs { Geometry, Extra } {
+    let pi: f32 = 3.14159265358979
+    let u = stump_lerp(-1.0, 1.0, j.to_f32() / 12.0)
+    let fan_phi = u * 1.42
+    let env = Extra.power(larger(0.0, Geometry.cos(u * pi * 0.5)), 0.55)
+    let loc_proj = proj * env * (1.0 + 0.08 * Geometry.sin(u * 9.0))
+    let loc_thk = thick * stump_lerp(0.50, 1.0, env)
+    let dir_v = norm(add(scale(n_out, Geometry.cos(fan_phi)), scale(tan_vec, Geometry.sin(fan_phi))))
+    let d_off = if k == 0 || k == 7 { -0.014f32 } else { 0.0f32 }
+    let d = loc_proj * pr_s[k] + d_off
+    let hy = loc_thk * pr_y[k] + 0.004 * Geometry.sin(u * 7.0) * pr_s[k]
+    let p0 = add(anchor, scale(dir_v, d + 0.008))
+    let p1 = add(p0, scale(tan_vec, u * half_span * 0.12))
+    add(p1, v(0.0, hy, 0.0))
+}
+
+priv fn stump_bracket_fungus(mut m: Builder, mut out: [Command], sh: StumpShape, roots: [StumpRoot],
+                             ang: f32, y_want: f32, proj: f32, half_span: f32, thick: f32) needs { Geometry, Extra } {
+    let r_mid = stump_r(sh, roots, ang, 0.5)
+    let x0 = Geometry.cos(ang) * r_mid
+    let z0 = Geometry.sin(ang) * r_mid
+    let cut_top = stump_cut_y(sh, x0, z0)
+    let y_max = cut_top - thick - 0.042
+    let yc = stump_clamp(y_want, 0.16, y_max)
+    let v_approx = stump_clamp((yc - sh.y_buried) / (cut_top - sh.y_buried), 0.1, 0.9)
+    let r_surf = stump_r(sh, roots, ang, v_approx) - 0.008
+
+    let n_out = norm(v(Geometry.cos(ang), 0.0, Geometry.sin(ang)))
+    let tan_vec = norm(cross(n_out, v(0.0, 1.0, 0.0)))
+    let anchor = add(scale(n_out, r_surf), v(0.0, yc, 0.0))
+
+    let pr_s = [0.0f32, 0.36, 0.70, 0.92, 1.00, 0.90, 0.48, 0.0]
+    let pr_y = [0.42f32, 0.52, 0.36, 0.22, -0.02, -0.34, -0.44, -0.62]
+    let f_hex = [0x54321Du32, 0x8A4E29, 0xB87F46, 0xD8C191, 0xD8C191, 0xC8B99B, 0xB6A687]
+    let f_rough = [0.84f32, 0.80, 0.77, 0.74, 0.76, 0.88, 0.90]
+
+    for k in 0u64..7u64 {
+        m.st = finish(f_hex[k], 8, f_rough[k], 0.0, 0.0)
+        for j in 0u64..12u64 {
+            let p00 = stump_fungus_pt(anchor, n_out, tan_vec, proj, half_span, thick, pr_s, pr_y, j, k)
+            let p10 = stump_fungus_pt(anchor, n_out, tan_vec, proj, half_span, thick, pr_s, pr_y, j + 1, k)
+            let p11 = stump_fungus_pt(anchor, n_out, tan_vec, proj, half_span, thick, pr_s, pr_y, j + 1, k + 1)
+            let p01 = stump_fungus_pt(anchor, n_out, tan_vec, proj, half_span, thick, pr_s, pr_y, j, k + 1)
+            mb_quad(mut m, mut out, p00, p10, p11, p01)
+        }
+    }
+}
+
+priv fn stump_bark_moss_ring_pt(sh: StumpShape, roots: [StumpRoot], grooves: [StumpGroove],
+                                ang_c: f32, v_c: f32, half_a: f32, half_v: f32,
+                                ph1: f32, ph2: f32, rho: f32, lift: f32, k: u64) -> V3 needs { Geometry, Extra } {
+    let tau: f32 = 6.28318530717959
+    let phi = k.to_f32() * (tau / 12.0)
+    let edge = 1.0 + 0.22 * Geometry.sin(3.0 * phi + ph1) + 0.14 * Geometry.cos(5.0 * phi - ph2)
+    let a = ang_c + Geometry.cos(phi) * rho * edge * half_a
+    let v_val = stump_clamp(v_c + Geometry.sin(phi) * rho * edge * half_v, 0.03, 0.97)
+    stump_bark_pt(sh, roots, grooves, a, v_val, lift)
+}
+
+priv fn stump_bark_moss(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool,
+                        sh: StumpShape, roots: [StumpRoot], grooves: [StumpGroove],
+                        ang_c: f32, v_c: f32, width_m: f32, height_m: f32, peak_t: f32) needs { Geometry, Extra } {
+    let tau: f32 = 6.28318530717959
+    let ph1 = draw(mut rng, 0.0, tau, fused)
+    let ph2 = draw(mut rng, 0.0, tau, fused)
+    let r_ref = stump_r(sh, roots, ang_c, v_c)
+    let half_a = (width_m * 0.5) / r_ref
+    let half_v = (height_m * 0.5) / (sh.h0 - sh.y_buried)
+    let c_pt = stump_bark_pt(sh, roots, grooves, ang_c, v_c, peak_t)
+
+    for k in 0u64..12u64 {
+        let kn = (k + 1) % 12
+        let r0_k = stump_bark_moss_ring_pt(sh, roots, grooves, ang_c, v_c, half_a, half_v, ph1, ph2, 0.56, peak_t * 0.72, k)
+        let r0_kn = stump_bark_moss_ring_pt(sh, roots, grooves, ang_c, v_c, half_a, half_v, ph1, ph2, 0.56, peak_t * 0.72, kn)
+        let r1_k = stump_bark_moss_ring_pt(sh, roots, grooves, ang_c, v_c, half_a, half_v, ph1, ph2, 1.0, -0.0020, k)
+        let r1_kn = stump_bark_moss_ring_pt(sh, roots, grooves, ang_c, v_c, half_a, half_v, ph1, ph2, 1.0, -0.0020, kn)
+        mb_quad(mut m, mut out, c_pt, c_pt, r0_kn, r0_k)
+        mb_quad(mut m, mut out, r0_k, r0_kn, r1_kn, r1_k)
+    }
+}
+
+priv fn stump_ground_moss_pt(sh: StumpShape, roots: [StumpRoot], gx: f32, gz: f32, lift: f32) -> V3 needs { Geometry, Extra } {
+    let ga = Extra.atan(gz, gx)
+    let gr = Geometry.sqrt(gx * gx + gz * gz)
+    let r_bark = stump_r(sh, roots, ga, 0.04) + 0.006
+    let climb = stump_clamp((r_bark + 0.022 - gr) * 0.55, 0.0, 0.026)
+    v(gx, lift + climb, gz)
+}
+
+priv fn stump_ground_moss_ring_pt(sh: StumpShape, roots: [StumpRoot], cx: f32, cz: f32,
+                                  rx: f32, rz: f32, ph1: f32, ph2: f32,
+                                  rho: f32, lift: f32, j: u64) -> V3 needs { Geometry, Extra } {
+    let tau: f32 = 6.28318530717959
+    let phi = j.to_f32() * (tau / 10.0)
+    let edge = 1.0 + 0.22 * Geometry.sin(3.0 * phi + ph1) + 0.14 * Geometry.cos(5.0 * phi - ph2)
+    stump_ground_moss_pt(sh, roots, cx + Geometry.cos(phi) * rx * rho * edge,
+                         cz + Geometry.sin(phi) * rz * rho * edge, lift)
+}
+
+priv fn model_dsTreeStumpG(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool) needs { Geometry, Extra } {
+    let pi: f32 = 3.14159265358979
+    let tau: f32 = 6.28318530717959
+    let bark_hex: u32 = 0x3D3026u32
+    let x0 = m.xf
+
+    let h0 = 0.420 + draw(mut rng, -0.008, 0.008, fused)
+    let cut_ang = draw(mut rng, 0.0, tau, fused)
+    let cut_slope = draw(mut rng, 0.115, 0.155, fused)
+    let tan_slope = Geometry.sin(cut_slope) / Geometry.cos(cut_slope)
+    let sx = Geometry.cos(cut_ang) * tan_slope
+    let sz = Geometry.sin(cut_ang) * tan_slope
+    let n_cut = norm(v(-sx, 1.0, -sz))
+
+    let num_roots = (4 + gridlock.rng_i(mut rng, 3)).to_u64()
+    let r_zero = StumpRoot {
+        ang: 0.0
+        strength: 0.0
+        wid: 1.0
+        reach: 0.0
+        bend: 0.0
+        rad_x: 0.0
+        rad_y: 0.0
+        sink: 0.0
+    }
+    let roots = [r_zero, r_zero, r_zero, r_zero, r_zero, r_zero]
+    let root_base_ang = draw(mut rng, 0.0, tau, fused)
+    for k in 0u64..num_roots {
+        let ang = root_base_ang + k.to_f32() * (tau / num_roots.to_f32()) + draw(mut rng, -0.22, 0.22, fused)
+        let strength = draw(mut rng, 0.072, 0.112, fused)
+        let wid = draw(mut rng, 1.9, 2.9, fused)
+        let reach = draw(mut rng, 0.47, 0.65, fused)
+        let bend = draw(mut rng, -0.22, 0.22, fused)
+        let rad_x = draw(mut rng, 0.060, 0.072, fused)
+        let rad_y = draw(mut rng, 0.064, 0.080, fused)
+        let sink = draw(mut rng, 0.011, 0.020, fused)
+        roots[k] = StumpRoot { ang, strength, wid, reach, bend, rad_x, rad_y, sink }
+    }
+
+    let oval_ph = draw(mut rng, 0.0, tau, fused)
+    let oval_amp = draw(mut rng, 0.014, 0.025, fused)
+    let tri_ph = draw(mut rng, 0.0, tau, fused)
+    let tri_amp = draw(mut rng, 0.006, 0.012, fused)
+    let twist = draw(mut rng, -0.24, 0.24, fused)
+    let r_mean = draw(mut rng, 0.208, 0.220, fused)
+    let sw_ph = draw(mut rng, 0.0, tau, fused)
+
+    let n_grooves = (26 + gridlock.rng_i(mut rng, 7)).to_u64()
+    let g_step = tau / n_grooves.to_f32()
+    let g_zero = StumpGroove { ang: 0.0, half_w: 0.0, depth: 0.0, amp: 0.0, freq: 0.0, ph: 0.0 }
+    let grooves = [
+        g_zero, g_zero, g_zero, g_zero, g_zero, g_zero, g_zero, g_zero,
+        g_zero, g_zero, g_zero, g_zero, g_zero, g_zero, g_zero, g_zero,
+        g_zero, g_zero, g_zero, g_zero, g_zero, g_zero, g_zero, g_zero,
+        g_zero, g_zero, g_zero, g_zero, g_zero, g_zero, g_zero, g_zero
+    ]
+    for g in 0u64..n_grooves {
+        let ang = g.to_f32() * g_step + draw(mut rng, -g_step * 0.26, g_step * 0.26, fused)
+        let half_w = g_step * draw(mut rng, 0.28, 0.44, fused)
+        let depth = draw(mut rng, 0.006, 0.012, fused)
+        let amp = draw(mut rng, 0.022, 0.055, fused)
+        let freq = draw(mut rng, 3.2, 6.2, fused)
+        let ph = draw(mut rng, 0.0, tau, fused)
+        grooves[g] = StumpGroove { ang, half_w, depth, amp, freq, ph }
+    }
+
+    let sh = StumpShape {
+        h0
+        sx
+        sz
+        oval_ph
+        oval_amp
+        tri_ph
+        tri_amp
+        twist
+        r_mean
+        sw_ph
+        y_buried: -0.050
+        num_roots
+        n_grooves
+    }
+
+    // 1. Continuous bark mesh in one uniform color, relief via displaced vertices
+    m.st = finish(bark_hex, 8, 0.96, 0.0, 0.0)
+    for i in 0u64..96u64 {
+        let a0 = i.to_f32() * (tau / 96.0)
+        let a1 = (i + 1).to_f32() * (tau / 96.0)
+        for j in 0u64..8u64 {
+            let v0 = j.to_f32() / 8.0
+            let v1 = (j + 1).to_f32() / 8.0
+            let p00 = stump_bark_pt(sh, roots, grooves, a0, v0, 0.0)
+            let p10 = stump_bark_pt(sh, roots, grooves, a1, v0, 0.0)
+            let p11 = stump_bark_pt(sh, roots, grooves, a1, v1, 0.0)
+            let p01 = stump_bark_pt(sh, roots, grooves, a0, v1, 0.0)
+            mb_quad(mut m, mut out, p10, p00, p01, p11)
+        }
+    }
+
+    // 2. Slanted cut face with concentric annual rings, watertight to bark top rim
+    let pith_ang = draw(mut rng, 0.0, tau, fused)
+    let pith_off = draw(mut rng, 0.012, 0.025, fused)
+    let px = Geometry.cos(pith_ang) * pith_off
+    let pz = Geometry.sin(pith_ang) * pith_off
+    let wob_ph = draw(mut rng, 0.0, tau, fused)
+
+    let r_stops = [
+        0.045f32, 0.145, 0.205, 0.340, 0.400, 0.535,
+        0.595, 0.725, 0.785, 0.900, 0.955, 0.985
+    ]
+    let ring_hex = [
+        0xB68A59u32, 0x825A34, 0xBC9261, 0x7F5732, 0xC19A69, 0x8E663E,
+        0xCCA776, 0xA0784B, 0xD6B889, 0xA88255, 0x6E4C2E
+    ]
+    let ring_rough = [
+        0.84f32, 0.87, 0.83, 0.88, 0.82, 0.86,
+        0.80, 0.85, 0.79, 0.84, 0.90
+    ]
+
+    for b in 0u64..11u64 {
+        m.st = finish(ring_hex[b], 8, ring_rough[b], 0.0, 0.0)
+        for i in 0u64..48u64 {
+            let a0 = i.to_f32() * (tau / 48.0)
+            let a1 = (i + 1).to_f32() * (tau / 48.0)
+            let q0 = stump_cut_ring_pt(sh, roots, px, pz, wob_ph, a0, r_stops[b], 0.0)
+            let q1 = stump_cut_ring_pt(sh, roots, px, pz, wob_ph, a1, r_stops[b], 0.0)
+            let q2 = stump_cut_ring_pt(sh, roots, px, pz, wob_ph, a1, r_stops[b + 1], 0.0)
+            let q3 = stump_cut_ring_pt(sh, roots, px, pz, wob_ph, a0, r_stops[b + 1], 0.0)
+            mb_quad(mut m, mut out, q0, q1, q2, q3)
+        }
+    }
+
+    m.st = finish(bark_hex, 8, 0.96, 0.0, 0.0)
+    for i in 0u64..48u64 {
+        let a0 = i.to_f32() * (tau / 48.0)
+        let a1 = (i + 1).to_f32() * (tau / 48.0)
+        let am = (2 * i + 1).to_f32() * (tau / 96.0)
+        let i0 = stump_cut_ring_pt(sh, roots, px, pz, wob_ph, a0, 0.985, 0.0)
+        let i1 = stump_cut_ring_pt(sh, roots, px, pz, wob_ph, a1, 0.985, 0.0)
+        let o0 = stump_bark_pt(sh, roots, grooves, a0, 1.0, 0.0)
+        let om = stump_bark_pt(sh, roots, grooves, am, 1.0, 0.0)
+        let o1 = stump_bark_pt(sh, roots, grooves, a1, 1.0, 0.0)
+        mb_quad(mut m, mut out, i0, i1, om, o0)
+        mb_quad(mut m, mut out, i1, o1, om, i1)
+    }
+
+    m.st = finish(0x553A23u32, 8, 0.91, 0.0, 0.0)
+    let p_bot = v(px, stump_cut_y(sh, px, pz) - 0.008, pz)
+    mb_cyl(mut m, mut out, p_bot, add(p_bot, scale(n_cut, 0.0092)), 0.011, 0.010, 10, true)
+
+    // 3. Radial drying cracks on the cut face
+    m.st = finish(0x241A13u32, 8, 0.96, 0.0, 0.0)
+    let crack_ang = draw(mut rng, 0.0, tau, fused)
+    for ck in 0u64..3u64 {
+        let ca = crack_ang + ck.to_f32() * (tau / 3.0) + draw(mut rng, -0.35, 0.35, fused)
+        let d_dir = v(Geometry.cos(ca), 0.0, Geometry.sin(ca))
+        let d_side = norm(cross(n_cut, d_dir))
+        let t0 = if ck == 0 { 0.04f32 } else { draw(mut rng, 0.14, 0.32, fused) }
+        let t1 = draw(mut rng, 0.84, 0.980, fused)
+        let w_max = draw(mut rng, 0.0032, 0.0054, fused)
+        for seg in 0u64..2u64 {
+            let ta = stump_lerp(t0, t1, seg.to_f32() * 0.5)
+            let tb = stump_lerp(t0, t1, (seg + 1).to_f32() * 0.5)
+            let wa = if seg == 0 { 0.0007f32 } else { w_max }
+            let wb = if seg == 0 { w_max } else { w_max * 0.35 }
+            let pa = stump_cut_ring_pt(sh, roots, px, pz, wob_ph, ca, ta, 0.0011)
+            let pb = stump_cut_ring_pt(sh, roots, px, pz, wob_ph, ca, tb, 0.0011)
+            mb_quad(mut m, mut out,
+                sub(pa, scale(d_side, wa)),
+                sub(pb, scale(d_side, wb)),
+                add(pb, scale(d_side, wb)),
+                add(pa, scale(d_side, wa)))
+        }
+    }
+
+    // 4. Thicker roots blending into trunk, tips below y = 0
+    m.st = finish(bark_hex, 8, 0.96, 0.0, 0.0)
+    let z0 = zero()
+    for k in 0u64..num_roots {
+        let rd = roots[k]
+        let pts = [z0, z0, z0, z0, z0, z0, z0, z0]
+        let rxs = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let rys = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let y_start = draw(mut rng, 0.125, 0.165, fused)
+        let arch_h = draw(mut rng, 0.010, 0.022, fused)
+        for s in 0u64..=7u64 {
+            let t = s.to_f32() / 7.0
+            let rad = stump_lerp(0.115, rd.reach, t)
+            let a = rd.ang + rd.bend * Geometry.sin(t * pi * 1.15)
+            let y_arch = arch_h * Geometry.sin(t * pi) * (1.0 - t)
+            let y_flat = stump_lerp(y_start, -rd.sink, Extra.power(t, 0.56)) + y_arch
+            pts[s] = v(Geometry.cos(a) * rad, y_flat, Geometry.sin(a) * rad)
+            rxs[s] = rd.rad_x * stump_lerp(1.12, 0.22, Extra.power(t, 0.85))
+            rys[s] = rd.rad_y * stump_lerp(1.22, 0.12, Extra.power(t, 0.68))
+        }
+        stump_root_mesh(mut m, mut out, pts, rxs, rys, 7, 10)
+
+        if k == 0 || k == (num_roots / 2) {
+            let side = if gridlock.rng_chance(mut rng, 0.5) { 1.0f32 } else { -1.0f32 }
+            let p_base = pts[3]
+            let f_ang = rd.ang + side * draw(mut rng, 0.45, 0.72, fused)
+            let f_len = draw(mut rng, 0.19, 0.28, fused)
+            let f_pts = [z0, z0, z0, z0, z0]
+            let f_rx = [0.0f32, 0.0, 0.0, 0.0, 0.0]
+            let f_ry = [0.0f32, 0.0, 0.0, 0.0, 0.0]
+            for s in 0u64..=4u64 {
+                let t = s.to_f32() / 4.0
+                f_pts[s] = v(
+                    p_base.x + Geometry.cos(f_ang) * f_len * t,
+                    stump_lerp(p_base.y - 0.002, -0.012, Extra.power(t, 0.72)),
+                    p_base.z + Geometry.sin(f_ang) * f_len * t
+                )
+                f_rx[s] = rd.rad_x * stump_lerp(0.52, 0.15, t)
+                f_ry[s] = rd.rad_y * stump_lerp(0.40, 0.09, t)
+            }
+            stump_root_mesh(mut m, mut out, f_pts, f_rx, f_ry, 4, 6)
+        }
+    }
+
+    // 5. Two layered bracket fungi on the shaded north side
+    let north_ang = -pi * 0.5
+    let f1_ang = north_ang - 0.62 + draw(mut rng, -0.08, 0.08, fused)
+    let f1_y = draw(mut rng, 0.195, 0.230, fused)
+    let f1_proj = draw(mut rng, 0.088, 0.108, fused)
+    let f1_span = draw(mut rng, 0.055, 0.070, fused)
+    let f1_thk = draw(mut rng, 0.026, 0.034, fused)
+    stump_bracket_fungus(mut m, mut out, sh, roots, f1_ang, f1_y, f1_proj, f1_span, f1_thk)
+
+    let f2_ang = north_ang + 0.56 + draw(mut rng, -0.08, 0.08, fused)
+    let f2_y = draw(mut rng, 0.285, 0.315, fused)
+    let f2_proj = draw(mut rng, 0.068, 0.084, fused)
+    let f2_span = draw(mut rng, 0.042, 0.054, fused)
+    let f2_thk = draw(mut rng, 0.021, 0.028, fused)
+    stump_bracket_fungus(mut m, mut out, sh, roots, f2_ang, f2_y, f2_proj, f2_span, f2_thk)
+
+    // 6. Flat irregular moss cushions (dead matte 0x4A5230)
+    m.st = finish(0x4A5230u32, 0, 1.0, 0.0, 0.0)
+    for k in 0u64..5u64 {
+        let ma = north_ang + draw(mut rng, -0.75, 0.75, fused)
+        let mv = if k < 2 { draw(mut rng, 0.22, 0.40, fused) }
+            else if k < 4 { draw(mut rng, 0.48, 0.68, fused) }
+            else { draw(mut rng, 0.70, 0.80, fused) }
+        let mw = draw(mut rng, 0.096, 0.192, fused)
+        let mh = draw(mut rng, 0.088, 0.180, fused)
+        let mp = draw(mut rng, 0.0048, 0.0076, fused)
+        stump_bark_moss(mut m, mut out, mut rng, fused, sh, roots, grooves, ma, mv, mw, mh, mp)
+    }
+
+    for k in 0u64..num_roots {
+        let d_ang = roots[(k + 1) % num_roots].ang - roots[k].ang
+        loop {
+            if !(d_ang < 0.0) { break }
+            d_ang = d_ang + tau
+            continue
+        }
+        loop {
+            if !(d_ang >= tau) { break }
+            d_ang = d_ang - tau
+            continue
+        }
+        let mid_ang = roots[k].ang + d_ang * 0.5 + draw(mut rng, -0.07, 0.07, fused)
+        let r_c = stump_r(sh, roots, mid_ang, 0.06) + draw(mut rng, 0.025, 0.050, fused)
+        let cx = Geometry.cos(mid_ang) * r_c
+        let cz = Geometry.sin(mid_ang) * r_c
+        let rx = draw(mut rng, 0.048, 0.092, fused)
+        let rz = rx * draw(mut rng, 0.80, 1.25, fused)
+        let peak_t = draw(mut rng, 0.0048, 0.0075, fused)
+        let ph1 = draw(mut rng, 0.0, tau, fused)
+        let ph2 = draw(mut rng, 0.0, tau, fused)
+        let c_pt = stump_ground_moss_pt(sh, roots, cx, cz, peak_t)
+        for j in 0u64..10u64 {
+            let jn = (j + 1) % 10
+            let r0_j = stump_ground_moss_ring_pt(sh, roots, cx, cz, rx, rz, ph1, ph2, 0.58, peak_t * 0.68, j)
+            let r0_jn = stump_ground_moss_ring_pt(sh, roots, cx, cz, rx, rz, ph1, ph2, 0.58, peak_t * 0.68, jn)
+            let r1_j = stump_ground_moss_ring_pt(sh, roots, cx, cz, rx, rz, ph1, ph2, 1.0, -0.0020, j)
+            let r1_jn = stump_ground_moss_ring_pt(sh, roots, cx, cz, rx, rz, ph1, ph2, 1.0, -0.0020, jn)
+            mb_quad(mut m, mut out, c_pt, c_pt, r0_jn, r0_j)
+            mb_quad(mut m, mut out, r0_j, r0_jn, r1_jn, r1_j)
+        }
+    }
+
+    // 7. Small bark chips grounded near the root collar
+    m.st = finish(bark_hex, 8, 0.97, 0.0, 0.0)
+    for k in 0u64..6u64 {
+        let a = draw(mut rng, 0.0, tau, fused)
+        let d = stump_r(sh, roots, a, 0.0) + draw(mut rng, 0.04, 0.16, fused)
+        let c = v(Geometry.cos(a) * d, -0.003, Geometry.sin(a) * d)
+        let fa = draw(mut rng, 0.0, tau, fused)
+        let fd = v(Geometry.cos(fa), 0.0, Geometry.sin(fa))
+        let fs = v(-fd.z, 0.0, fd.x)
+        let fl = draw(mut rng, 0.018, 0.034, fused)
+        let fw = draw(mut rng, 0.008, 0.016, fused)
+        let fh = draw(mut rng, 0.006, 0.012, fused)
+        let b0 = sub(sub(c, scale(fd, fl)), scale(fs, fw))
+        let b1 = sub(add(c, scale(fd, fl)), scale(fs, fw * 0.8))
+        let b2 = add(add(c, scale(fd, fl * 0.85)), scale(fs, fw))
+        let b3 = add(sub(c, scale(fd, fl * 0.9)), scale(fs, fw * 0.7))
+        let t0 = add(b0, v(0.0, fh, 0.0))
+        let t1 = add(b1, v(0.0, fh * 0.85, 0.0))
+        let t2 = add(b2, v(0.0, fh * 0.92, 0.0))
+        let t3 = add(b3, v(0.0, fh * 1.05, 0.0))
+        mb_quad(mut m, mut out, t0, t1, t2, t3)
+        mb_quad(mut m, mut out, b0, b1, t1, t0)
+        mb_quad(mut m, mut out, b1, b2, t2, t1)
+        mb_quad(mut m, mut out, b2, b3, t3, t2)
+        mb_quad(mut m, mut out, b3, b0, t0, t3)
+    }
+
+    m.xf = x0
+}
+
+@export("grid_placed_dsTreeStumpG")
+pub fn grid_placed_dsTreeStumpG(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    model_dsTreeStumpG(mut m, mut out, mut rng, false)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

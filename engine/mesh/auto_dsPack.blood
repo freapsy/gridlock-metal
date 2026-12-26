@@ -1,0 +1,278 @@
+namespace mesh
+
+// Generated from war_gear.h::dsPack
+
+@derive(Copy)
+priv struct S_dsPack_Sl {
+    f_y: f32,
+    f_hy: f32,
+    f_hx: f32,
+    f_hz: f32
+}
+
+@derive(Copy)
+priv struct GenQuat_dsPack {
+    w: f32,
+    x: f32,
+    y: f32,
+    z: f32
+}
+
+priv fn gen_qaxis_dsPack(ax: V3, angle: f32) -> GenQuat_dsPack needs { Geometry } {
+    let u = norm(ax)
+    let half = angle * 0.5
+    let s = Geometry.sin(half)
+    GenQuat_dsPack { w: Geometry.cos(half), x: u.x * s, y: u.y * s, z: u.z * s }
+}
+
+priv fn gen_qmul_dsPack(a: GenQuat_dsPack, b: GenQuat_dsPack) -> GenQuat_dsPack {
+    GenQuat_dsPack {
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+    }
+}
+
+priv fn gen_qnorm_dsPack(q: GenQuat_dsPack) -> GenQuat_dsPack needs { Geometry } {
+    let l = Geometry.sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z)
+    if l > 0.0 {
+        let inv = 1.0 / l
+        GenQuat_dsPack { w: q.w * inv, x: q.x * inv, y: q.y * inv, z: q.z * inv }
+    } else {
+        GenQuat_dsPack { w: 1.0, x: 0.0, y: 0.0, z: 0.0 }
+    }
+}
+
+priv fn gen_mquat_dsPack(q: GenQuat_dsPack) -> Transform {
+    let x2 = q.x + q.x
+    let y2 = q.y + q.y
+    let z2 = q.z + q.z
+    let xx = q.x * x2
+    let yy = q.y * y2
+    let zz = q.z * z2
+    let xy = q.x * y2
+    let xz = q.x * z2
+    let yz = q.y * z2
+    let wx = q.w * x2
+    let wy = q.w * y2
+    let wz = q.w * z2
+    Transform {
+        x: v(1.0 - (yy + zz), xy + wz, xz - wy),
+        y: v(xy - wz, 1.0 - (xx + zz), yz + wx),
+        z: v(xz + wy, yz - wx, 1.0 - (xx + yy)),
+        p: zero()
+    }
+}
+
+priv fn f_dsPack_V0(fused: bool, z_x: f32, z_y: f32, z_z: f32) -> V3 needs { Geometry, Extra } {
+    return v(z_x, z_y, z_z)
+}
+
+priv fn f_dsPack_shade1(fused: bool, z_c: u32, z_f: f32) -> u32 needs { Geometry, Extra } {
+    let z_r: f32 = ((((z_c >> 16u32) & 255u32)).to_f32() * z_f)
+    let z_g: f32 = ((((z_c >> 8u32) & 255u32)).to_f32() * z_f)
+    let z_b: f32 = (((z_c & 255u32)).to_f32() * z_f)
+    z_r = smaller(255.0, larger(0.0, z_r))
+    z_g = smaller(255.0, larger(0.0, z_g))
+    z_b = smaller(255.0, larger(0.0, z_b))
+    return (((z_r.to_u32() << 16u32) | (z_g.to_u32() << 8u32)) | z_b.to_u32())
+}
+
+priv fn f_dsPack_qz2(fused: bool, z_a: f32) -> GenQuat_dsPack needs { Geometry, Extra } {
+    return gen_qaxis_dsPack(f_dsPack_V0(fused, 0.0, 0.0, 1.0), z_a)
+}
+
+priv fn f_dsPack_qx3(fused: bool, z_a: f32) -> GenQuat_dsPack needs { Geometry, Extra } {
+    return gen_qaxis_dsPack(f_dsPack_V0(fused, 1.0, 0.0, 0.0), z_a)
+}
+
+priv fn f_dsPack_ribbon4(fused: bool, mut m: Builder, mut out: [Command], z_P: [V3], _len_z_P: u64, z_hw: f32, z_ht: f32) needs { Geometry, Extra } {
+    let z_i: u64 = 0u64
+    while ((z_i + 1u64) < _len_z_P) {
+        let z_p: V3 = z_P[z_i]
+        let z_q: V3 = z_P[(z_i + 1u64)]
+        let z_d: V3 = sub(z_q, z_p)
+        let z_t2: V3 = norm(f_dsPack_V0(fused, z_d.x, z_d.y, 0.0))
+        let z_n: V3 = f_dsPack_V0(fused, (-(z_t2.y)), z_t2.x, 0.0)
+        let z_W: V3 = f_dsPack_V0(fused, 0.0, 0.0, z_hw)
+        let z_N: V3 = scale(z_n, z_ht)
+        mb_quad(mut m, mut out, add(sub(z_p, z_W), z_N), add(add(z_p, z_W), z_N), add(add(z_q, z_W), z_N), add(sub(z_q, z_W), z_N))
+        mb_quad(mut m, mut out, sub(sub(z_q, z_W), z_N), sub(add(z_q, z_W), z_N), sub(add(z_p, z_W), z_N), sub(sub(z_p, z_W), z_N))
+        mb_quad(mut m, mut out, add(add(z_p, z_W), z_N), sub(add(z_p, z_W), z_N), sub(add(z_q, z_W), z_N), add(add(z_q, z_W), z_N))
+        mb_quad(mut m, mut out, sub(sub(z_p, z_W), z_N), add(sub(z_p, z_W), z_N), add(sub(z_q, z_W), z_N), sub(sub(z_q, z_W), z_N))
+        z_i = (z_i + 1u64)
+    }
+}
+
+priv fn model_dsPack(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, fused: bool, z_cloth: u32, z_dark: u32) needs { Geometry, Extra } {
+    let z_X0: Transform = m.xf
+    let z_Z3: V3 = f_dsPack_V0(fused, 0.0, 0.0, 0.0)
+    rng = gridlock.rng_seed(7331u32)
+    let z_C2: u32 = f_dsPack_shade1(fused, z_cloth, 0.86)
+    let z_C3: u32 = f_dsPack_shade1(fused, z_cloth, 0.78)
+    let z_C4: u32 = f_dsPack_shade1(fused, z_cloth, 1.1)
+    let z_D2: u32 = f_dsPack_shade1(fused, z_dark, 1.3)
+    let z_PLA: u32 = 0x262A2Cu32
+    let z_MET: u32 = 0x767B7Eu32
+    let z_sl: [S_dsPack_Sl; 6] = [S_dsPack_Sl { f_y: -0.245, f_hy: 0.05, f_hx: 0.076, f_hz: 0.13 }, S_dsPack_Sl { f_y: -0.17, f_hy: 0.046, f_hx: 0.09, f_hz: 0.15 }, S_dsPack_Sl { f_y: -0.092, f_hy: 0.046, f_hx: 0.102, f_hz: 0.162 }, S_dsPack_Sl { f_y: -0.012, f_hy: 0.046, f_hx: 0.104, f_hz: 0.163 }, S_dsPack_Sl { f_y: 0.066, f_hy: 0.046, f_hx: 0.095, f_hz: 0.153 }, S_dsPack_Sl { f_y: 0.138, f_hy: 0.042, f_hx: 0.078, f_hz: 0.136 }]
+    m.xf = z_X0
+    for z_i in 0i32..6i32 {
+        let z_jy: f32 = draw(mut rng, -0.003, 0.003, fused)
+        let z_jz: f32 = draw(mut rng, -0.0025, 0.0025, fused)
+        let z_jw: f32 = draw(mut rng, -0.003, 0.002, fused)
+        let z_jx: f32 = draw(mut rng, -0.002, 0.002, fused)
+        m.st = finish(f_dsPack_shade1(fused, z_cloth, (if ((z_i % 2i32) != 0i32) { 0.93 } else { 0.96 })), 11i32, 0.93, 0.0, 0.0)
+        mb_roundBox(mut m, mut out, f_dsPack_V0(fused, (((-0.16 - z_sl[z_i.to_u64()].f_hx) + 0.008) + z_jx), (z_sl[z_i.to_u64()].f_y + z_jy), z_jz), f_dsPack_V0(fused, z_sl[z_i.to_u64()].f_hx, z_sl[z_i.to_u64()].f_hy, (z_sl[z_i.to_u64()].f_hz + z_jw)), 0.036)
+    }
+    m.st = finish(z_C2, 11i32, 0.95, 0.0, 0.0)
+    m.xf = z_X0
+    mb_roundBox(mut m, mut out, f_dsPack_V0(fused, -0.165, -0.02, 0.0), f_dsPack_V0(fused, 0.014, 0.235, 0.132), 0.01)
+    m.st = finish(z_C3, 11i32, 0.94, 0.0, 0.0)
+    m.xf = z_X0
+    mb_box(mut m, mut out, f_dsPack_V0(fused, -0.154, -0.01, 0.075), f_dsPack_V0(fused, 0.008, 0.195, 0.036), 0i32)
+    mb_box(mut m, mut out, f_dsPack_V0(fused, -0.154, -0.01, -0.075), f_dsPack_V0(fused, 0.008, 0.195, 0.036), 0i32)
+    m.st = finish(z_C2, 11i32, 0.9, 0.0, 0.0)
+    m.xf = z_X0
+    mb_roundBox(mut m, mut out, f_dsPack_V0(fused, -0.265, 0.193, 0.0), f_dsPack_V0(fused, 0.105, 0.035, 0.15), 0.028)
+    m.st = finish(z_C3, 11i32, 0.88, 0.0, 0.0)
+    m.xf = compose(z_X0, trans(f_dsPack_V0(fused, -0.295, 0.2286, 0.0)), fused)
+    mb_box(mut m, mut out, z_Z3, f_dsPack_V0(fused, 0.022, 0.002, 0.038), 0i32)
+    m.st = finish(z_C2, 11i32, 0.9, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(f_dsPack_V0(fused, -0.364, 0.115, 0.0)), fused), gen_mquat_dsPack(f_dsPack_qz2(fused, 0.1)), fused)
+    mb_roundBox(mut m, mut out, z_Z3, f_dsPack_V0(fused, 0.015, 0.088, 0.142), 0.012)
+    m.st = finish(z_dark, 11i32, 0.88, 0.0, 0.0)
+    for _j_1 in 0i32..2i32 {
+        let z_s: i32 = (-1i32 + (_j_1 * 2i32))
+        let z_z: f32 = (0.072 * z_s.to_f32())
+        let z_P: [V3; 9] = [f_dsPack_V0(fused, -0.225, 0.2305, z_z), f_dsPack_V0(fused, -0.315, 0.231, z_z), f_dsPack_V0(fused, -0.35, 0.2265, z_z), f_dsPack_V0(fused, -0.372, 0.214, z_z), f_dsPack_V0(fused, -0.388, 0.196, z_z), f_dsPack_V0(fused, -0.39, 0.17, z_z), f_dsPack_V0(fused, -0.385, 0.125, z_z), f_dsPack_V0(fused, -0.379, 0.07, z_z), f_dsPack_V0(fused, -0.3745, 0.026, z_z)]
+        let _len_z_P: u64 = 9u64
+        m.xf = z_X0
+        f_dsPack_ribbon4(fused, mut m, mut out, z_P, _len_z_P, 0.014, 0.0035)
+        m.st = finish(z_PLA, 0i32, 0.55, 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(f_dsPack_V0(fused, -0.364, 0.115, 0.0)), fused), gen_mquat_dsPack(f_dsPack_qz2(fused, 0.1)), fused)
+        mb_box(mut m, mut out, f_dsPack_V0(fused, -0.023, -0.04, z_z), f_dsPack_V0(fused, 0.009, 0.014, 0.019), 0i32)
+        m.st = finish(z_MET, 7i32, 0.42, 0.0, 0.8)
+        mb_box(mut m, mut out, f_dsPack_V0(fused, -0.031, -0.04, z_z), f_dsPack_V0(fused, 0.003, 0.009, 0.011), 0i32)
+        m.st = finish(z_dark, 11i32, 0.88, 0.0, 0.0)
+    }
+    m.st = finish(z_C2, 11i32, 0.92, 0.0, 0.0)
+    m.xf = z_X0
+    mb_roundBox(mut m, mut out, f_dsPack_V0(fused, -0.338, -0.1, 0.0), f_dsPack_V0(fused, 0.04, 0.105, 0.122), 0.03)
+    m.st = finish(z_C3, 11i32, 0.9, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(f_dsPack_V0(fused, -0.376, -0.008, 0.0)), fused), gen_mquat_dsPack(f_dsPack_qz2(fused, -0.42)), fused)
+    mb_box(mut m, mut out, z_Z3, f_dsPack_V0(fused, 0.011, 0.022, 0.124), 0i32)
+    for _j_2 in 0i32..2i32 {
+        let z_s_2: i32 = (-1i32 + (_j_2 * 2i32))
+        let z_z_2: f32 = (0.07 * z_s_2.to_f32())
+        m.st = finish(z_dark, 11i32, 0.88, 0.0, 0.0)
+        m.xf = z_X0
+        mb_box(mut m, mut out, f_dsPack_V0(fused, -0.38, -0.06, z_z_2), f_dsPack_V0(fused, 0.005, 0.055, 0.011), 0i32)
+        m.st = finish(z_PLA, 0i32, 0.55, 0.0, 0.0)
+        mb_box(mut m, mut out, f_dsPack_V0(fused, -0.388, -0.045, z_z_2), f_dsPack_V0(fused, 0.008, 0.014, 0.016), 0i32)
+        m.st = finish(z_MET, 7i32, 0.42, 0.0, 0.8)
+        mb_box(mut m, mut out, f_dsPack_V0(fused, -0.395, -0.045, z_z_2), f_dsPack_V0(fused, 0.0025, 0.009, 0.01), 0i32)
+    }
+    m.st = finish(z_dark, 11i32, 0.88, 0.0, 0.0)
+    m.xf = z_X0
+    mb_box(mut m, mut out, f_dsPack_V0(fused, -0.379, -0.135, 0.0), f_dsPack_V0(fused, 0.005, 0.009, 0.085), 0i32)
+    mb_box(mut m, mut out, f_dsPack_V0(fused, -0.379, -0.165, 0.0), f_dsPack_V0(fused, 0.005, 0.009, 0.085), 0i32)
+    for _j_3 in 0i32..2i32 {
+        let z_s_3: i32 = (-1i32 + (_j_3 * 2i32))
+        m.st = finish(z_C2, 11i32, 0.92, 0.0, 0.0)
+        m.xf = z_X0
+        mb_roundBox(mut m, mut out, f_dsPack_V0(fused, -0.262, -0.128, (z_s_3.to_f32() * 0.142)), f_dsPack_V0(fused, 0.072, 0.082, 0.03), 0.022)
+    }
+    m.st = finish(z_C3, 11i32, 0.9, 0.0, 0.0)
+    m.xf = compose(compose(z_X0, trans(f_dsPack_V0(fused, -0.262, -0.04, 0.143)), fused), gen_mquat_dsPack(f_dsPack_qx3(fused, 0.12)), fused)
+    mb_box(mut m, mut out, z_Z3, f_dsPack_V0(fused, 0.074, 0.013, 0.03), 0i32)
+    m.st = finish(z_dark, 11i32, 0.88, 0.0, 0.0)
+    m.xf = z_X0
+    mb_box(mut m, mut out, f_dsPack_V0(fused, -0.262, -0.085, 0.171), f_dsPack_V0(fused, 0.01, 0.05, 0.005), 0i32)
+    m.st = finish(z_PLA, 0i32, 0.55, 0.0, 0.0)
+    mb_box(mut m, mut out, f_dsPack_V0(fused, -0.262, -0.062, 0.175), f_dsPack_V0(fused, 0.015, 0.012, 0.007), 0i32)
+    m.st = finish(z_C4, 11i32, 0.9, 0.0, 0.0)
+    m.xf = z_X0
+    mb_cyl(mut m, mut out, f_dsPack_V0(fused, -0.264, -0.2, -0.146), f_dsPack_V0(fused, -0.264, -0.025, -0.146), 0.03, 0.03, 12i32, true)
+    mb_cyl(mut m, mut out, f_dsPack_V0(fused, -0.264, -0.025, -0.146), f_dsPack_V0(fused, -0.264, -0.008, -0.146), 0.03, 0.016, 12i32, false)
+    mb_cyl(mut m, mut out, f_dsPack_V0(fused, -0.264, -0.01, -0.146), f_dsPack_V0(fused, -0.264, 0.008, -0.146), 0.012, 0.012, 8i32, false)
+    m.st = finish(z_PLA, 0i32, 0.55, 0.0, 0.0)
+    mb_cyl(mut m, mut out, f_dsPack_V0(fused, -0.264, 0.006, -0.146), f_dsPack_V0(fused, -0.264, 0.022, -0.146), 0.017, 0.017, 10i32, true)
+    m.st = finish(z_dark, 11i32, 0.88, 0.0, 0.0)
+    mb_cyl(mut m, mut out, f_dsPack_V0(fused, -0.264, -0.044, -0.146), f_dsPack_V0(fused, -0.264, -0.034, -0.146), 0.0325, 0.0325, 12i32, false)
+    m.st = finish(z_PLA, 0i32, 0.55, 0.0, 0.0)
+    m.xf = z_X0
+    mb_box(mut m, mut out, f_dsPack_V0(fused, -0.264, -0.039, -0.181), f_dsPack_V0(fused, 0.012, 0.008, 0.006), 0i32)
+    m.st = finish(f_dsPack_shade1(fused, z_cloth, 0.74), 23i32, 0.82, 0.0, 0.0)
+    m.xf = z_X0
+    mb_cyl(mut m, mut out, f_dsPack_V0(fused, -0.275, -0.293, -0.158), f_dsPack_V0(fused, -0.275, -0.293, 0.158), 0.046, 0.046, 16i32, true)
+    m.st = finish(z_C4, 11i32, 0.9, 0.0, 0.0)
+    mb_cyl(mut m, mut out, f_dsPack_V0(fused, -0.275, -0.293, 0.158), f_dsPack_V0(fused, -0.275, -0.293, 0.165), 0.034, 0.034, 12i32, true)
+    mb_cyl(mut m, mut out, f_dsPack_V0(fused, -0.275, -0.293, -0.158), f_dsPack_V0(fused, -0.275, -0.293, -0.165), 0.034, 0.034, 12i32, true)
+    m.st = finish(z_C3, 11i32, 0.92, 0.0, 0.0)
+    mb_cyl(mut m, mut out, f_dsPack_V0(fused, -0.275, -0.293, 0.165), f_dsPack_V0(fused, -0.275, -0.293, 0.169), 0.017, 0.017, 10i32, true)
+    mb_cyl(mut m, mut out, f_dsPack_V0(fused, -0.275, -0.293, -0.165), f_dsPack_V0(fused, -0.275, -0.293, -0.169), 0.017, 0.017, 10i32, true)
+    for _j_4 in 0i32..2i32 {
+        let z_s_4: i32 = (1i32 + (_j_4 * (-2i32)))
+        let z_az: f32 = (0.07 * z_s_4.to_f32())
+        let z_bz: f32 = mad(0.015, z_s_4.to_f32(), z_az, fused)
+        m.st = finish(z_dark, 11i32, 0.88, 0.0, 0.0)
+        mb_cyl(mut m, mut out, f_dsPack_V0(fused, -0.275, -0.293, z_az), f_dsPack_V0(fused, -0.275, -0.293, z_bz), 0.0488, 0.0488, 16i32, false)
+        m.st = finish(z_PLA, 0i32, 0.55, 0.0, 0.0)
+        m.xf = z_X0
+        mb_box(mut m, mut out, f_dsPack_V0(fused, -0.326, -0.286, (0.0775 * z_s_4.to_f32())), f_dsPack_V0(fused, 0.007, 0.012, 0.01), 0i32)
+    }
+    for _j_5 in 0i32..2i32 {
+        let z_s_5: i32 = (-1i32 + (_j_5 * 2i32))
+        m.st = finish(z_dark, 11i32, 0.88, 0.0, 0.0)
+        m.xf = z_X0
+        mb_box(mut m, mut out, f_dsPack_V0(fused, -0.268, 0.028, (z_s_5.to_f32() * 0.16)), f_dsPack_V0(fused, 0.064, 0.011, 0.006), 0i32)
+        m.st = finish(z_PLA, 0i32, 0.55, 0.0, 0.0)
+        mb_box(mut m, mut out, f_dsPack_V0(fused, -0.33, 0.028, (z_s_5.to_f32() * 0.163)), f_dsPack_V0(fused, 0.013, 0.016, 0.008), 0i32)
+    }
+    for _j_6 in 0i32..2i32 {
+        let z_s_6: i32 = (-1i32 + (_j_6 * 2i32))
+        let z_sg: f32 = z_s_6.to_f32()
+        let z_P_2: [V3; 8] = [f_dsPack_V0(fused, -0.155, 0.152, (z_sg * 0.085)), f_dsPack_V0(fused, -0.112, 0.21, (z_sg * 0.096)), f_dsPack_V0(fused, -0.05, 0.23, (z_sg * 0.103)), f_dsPack_V0(fused, 0.015, 0.228, (z_sg * 0.108)), f_dsPack_V0(fused, 0.072, 0.186, (z_sg * 0.111)), f_dsPack_V0(fused, 0.106, 0.122, (z_sg * 0.112)), f_dsPack_V0(fused, 0.123, 0.05, (z_sg * 0.111)), f_dsPack_V0(fused, 0.13, -0.02, (z_sg * 0.11))]
+        let _len_z_P_2: u64 = 8u64
+        m.st = finish(z_dark, 11i32, 0.88, 0.0, 0.0)
+        m.xf = z_X0
+        f_dsPack_ribbon4(fused, mut m, mut out, z_P_2, _len_z_P_2, 0.024, 0.007)
+        m.st = finish(z_D2, 11i32, 0.86, 0.0, 0.0)
+        m.xf = z_X0
+        mb_box(mut m, mut out, f_dsPack_V0(fused, -0.162, 0.15, (z_sg * 0.086)), f_dsPack_V0(fused, 0.02, 0.034, 0.03), 0i32)
+        m.st = finish(z_MET, 7i32, 0.42, 0.0, 0.8)
+        mb_box(mut m, mut out, f_dsPack_V0(fused, -0.141, 0.163, (z_sg * 0.086)), f_dsPack_V0(fused, 0.004, 0.005, 0.005), 0i32)
+        m.st = finish(z_PLA, 0i32, 0.55, 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(f_dsPack_V0(fused, 0.132, 0.004, (z_sg * 0.11))), fused), gen_mquat_dsPack(f_dsPack_qz2(fused, -0.1)), fused)
+        mb_box(mut m, mut out, z_Z3, f_dsPack_V0(fused, 0.01, 0.024, 0.028), 0i32)
+        m.st = finish(z_MET, 7i32, 0.42, 0.0, 0.8)
+        mb_box(mut m, mut out, f_dsPack_V0(fused, 0.009, 0.0, 0.0), f_dsPack_V0(fused, 0.004, 0.017, 0.019), 0i32)
+        m.st = finish(z_dark, 11i32, 0.9, 0.0, 0.0)
+        m.xf = compose(compose(z_X0, trans(f_dsPack_V0(fused, 0.132, -0.045, (z_sg * 0.11))), fused), gen_mquat_dsPack(f_dsPack_qz2(fused, 0.05)), fused)
+        mb_box(mut m, mut out, z_Z3, f_dsPack_V0(fused, 0.005, 0.03, 0.019), 0i32)
+    }
+    m.st = finish(z_dark, 11i32, 0.88, 0.0, 0.0)
+    m.xf = z_X0
+    mb_box(mut m, mut out, f_dsPack_V0(fused, 0.127, 0.06, 0.0), f_dsPack_V0(fused, 0.004, 0.011, 0.102), 0i32)
+    m.st = finish(z_PLA, 0i32, 0.55, 0.0, 0.0)
+    mb_box(mut m, mut out, f_dsPack_V0(fused, 0.133, 0.06, 0.0), f_dsPack_V0(fused, 0.006, 0.015, 0.017), 0i32)
+    m.st = finish(z_dark, 11i32, 0.88, 0.0, 0.0)
+    m.xf = z_X0
+    let _pts_7: [V3; 5] = [f_dsPack_V0(fused, -0.198, 0.216, -0.06), f_dsPack_V0(fused, -0.198, 0.226, -0.038), f_dsPack_V0(fused, -0.198, 0.229, 0.0), f_dsPack_V0(fused, -0.198, 0.226, 0.038), f_dsPack_V0(fused, -0.198, 0.216, 0.06)]
+    mb_tube(mut m, mut out, _pts_7, 0.01, 8i32)
+    m.xf = z_X0
+}
+
+// Test defaults for additional parameters: cloth: u32 = 0x806344u32, dark: u32 = 0x302a27u32
+@export("grid_placed_dsPack")
+pub fn grid_placed_dsPack(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement, arg_cloth: u32, arg_dark: u32) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    let fused = mode != 0
+    model_dsPack(mut m, mut out, mut rng, fused, arg_cloth, arg_dark)
+    state = rng.s
+    placement.xf = m.xf
+    placement.st = m.st
+    mb_count(m, out)
+}

@@ -1,0 +1,127 @@
+namespace gridlock
+
+// One snapshot per promotion pass. The host resolves only conditional
+// visibility, then applies releases before spawning in priority order.
+@derive(Copy) @repr(C) pub struct TrafficPool {
+    centre: DynamicsVec, velocity: DynamicsVec, reserve: i32, kerb: i32
+}
+@derive(Copy) @repr(C) pub struct TrafficPresence {
+    p: DynamicsVec, agent: i32, car: i32, driving: i32
+}
+@derive(Copy) @repr(C) pub struct TrafficVehicle {
+    owner: u32, on: i32, health: f32, dent: i32, broken: u32, driver: i32
+}
+@derive(Copy) @repr(C) pub struct TrafficPriority {
+    distance: f32, agent: i32, spawn: i32, release: i32, drop_if_hidden: i32
+}
+
+priv fn promotion_quota(cars: [TrafficVehicle], reserve: i32, kerb: i32) -> u64 {
+    // Keep signed intermediates: non-traffic cars can already occupy the
+    // reserve. A negative kerb adjustment must not wrap into an unsigned count.
+    let room = cars.len().to_i64()-reserve.to_i64()
+    for i in 0u64..cars.len() {
+        if cars[i].on!=0 && cars[i].owner==0 { room -= 1 }
+    }
+    if room<0 { room = 0 }
+    let parked = if kerb.to_i64()<room/3 { kerb.to_i64() } else { room/3 }
+    (room-parked).to_u64()
+}
+
+// Heap sort the scratch rows in place. The original slot ID breaks ties,
+// independent of the order in which the snapshot was assembled.
+priv fn promotion_before(a: TrafficPriority, b: TrafficPriority) -> bool {
+    a.distance<b.distance || (a.distance==b.distance && a.agent<b.agent)
+}
+priv fn promotion_sink(mut rows: [TrafficPriority], start: u64, end: u64) {
+    let i = start
+    let row = rows[i]
+    while i*2+1<end {
+        let j = i*2+1
+        if j+1<end && promotion_before(rows[j],rows[j+1]) { j += 1 }
+        if !promotion_before(row,rows[j]) { break }
+        rows[i] = rows[j]
+        i = j
+    }
+    rows[i] = row
+}
+priv fn promotion_sort(mut rows: [TrafficPriority], count: u64) {
+    let k = count/2
+    while k>0 {
+        k -= 1
+        promotion_sink(mut rows,k,count)
+    }
+    let n = count
+    while n>1 {
+        n -= 1
+        let first = rows[0]
+        rows[0] = rows[n]
+        rows[n] = first
+        promotion_sink(mut rows,0,n)
+    }
+}
+
+@export("grid_traffic_promote")
+pub fn traffic_promote(pool: TrafficPool, drivers: [TrafficPresence], cars: [TrafficVehicle],
+                       mut rows: [TrafficPriority]) -> u64 needs { Math } {
+    assert rows.len()>=drivers.len()
+    let quota = promotion_quota(cars,pool.reserve,pool.kerb)
+    let velocity = pool.velocity
+    velocity.y = 0.0
+    let focus = dyn_add(pool.centre,dyn_mul(velocity,0.7))
+    let count = 0u64
+    for i in 0u64..drivers.len() {
+        let a = drivers[i]
+        let delta = dyn_sub(a.p,focus)
+        let d = Math.sqrt(dyn_dot(delta,delta))
+        let protect = false
+        if a.car>=0 {
+            let v = cars[a.car.to_u64()]
+            let priority = a.driving==0 || v.health<0.97 || v.dent>=0
+            d *= if priority { 0.4 } else { 0.85 }
+            protect = priority || v.broken!=0 || v.driver<0
+        }
+        if !(d<150.0) {
+            if a.car<0 { continue }
+            d += 10000.0
+        }
+        // Outside the quota a clean car can return to the background.
+        // A protected one stays local unless distant and out of sight.
+        let row = TrafficPriority {distance:d,agent:a.agent,spawn:0,release:0,drop_if_hidden:0}
+        if a.car<0 { row.spawn = 1 }
+        else if !protect { row.release = 1 }
+        else if d>90.0 { row.drop_if_hidden = 1 }
+        rows[count] = row
+        count += 1
+    }
+    promotion_sort(mut rows,count)
+    // Existing vehicles in the selected prefix retain their slots. Keeping
+    // a damaged car beyond the prefix never creates an extra spawn request.
+    for j in 0u64..count {
+        if j<quota && rows[j].distance<10000.0 {
+            rows[j].release = 0
+            rows[j].drop_if_hidden = 0
+        } else {
+            rows[j].spawn = 0
+        }
+    }
+    count
+}
+
+test "promotion accounts for reserved slots, parking and outside vehicles" {
+    let cars = [TrafficVehicle {owner:0,on:0,health:1.0,dent:-1,broken:0,driver:1};9]
+    cars[0].on = 1
+    cars[1].on = 1
+    cars[1].owner = 17
+    assert promotion_quota(cars,2,30)==4
+    assert promotion_quota(cars,2,-1)==7
+    assert promotion_quota(cars,12,4)==0
+}
+test "promotion ties use the driver id, even with shuffled rows" {
+    let rows = [TrafficPriority {distance:2.0,agent:2,spawn:0,release:0,drop_if_hidden:0};4]
+    rows[0].agent = 9
+    rows[1].agent = 5
+    rows[3].agent = 12
+    rows[3].distance = 1.0
+    promotion_sort(mut rows,4)
+    assert rows[0].agent==12 && rows[1].agent==2 && rows[2].agent==5 && rows[3].agent==9
+}

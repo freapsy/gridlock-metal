@@ -1,0 +1,175 @@
+namespace gridlock
+
+// Mode, Act and SiteKind values are checked at the host boundary.
+priv const STAFF_POST: i32 = -1
+priv const STAFF_SEAT: i32 = 0
+priv const STAFF_PICNIC: i32 = 1
+priv const STAFF_CART: i32 = 3
+priv const STAFF_BUS: i32 = 7
+priv const STAFF_LEDGE: i32 = 8
+priv const STAFF_SIT: i32 = 3
+priv const STAFF_STAND: i32 = 4
+priv const STAFF_PAPER: i32 = 6
+priv const STAFF_BUY: i32 = 10
+priv const STAFF_VEND: i32 = 11
+priv const STAFF_REST: i32 = 18
+
+@derive(Copy) @repr(C) pub struct PedResident {
+    position: DynamicsVec, post: i32, active: bool, walking: bool, guest: bool, seated: bool
+}
+@derive(Copy) @repr(C) pub struct PedPlace {
+    position: DynamicsVec, index: i32, kind: i32, mode: i32, activity: i32
+    cooldown: f32, occupied: bool, visible: bool, fan: bool, inside: bool
+}
+@derive(Copy) @repr(C) pub struct PedStaff {
+    centre: DynamicsVec, hero: DynamicsVec, busy: f32, hour: f32, rain: f32
+    seated: i32, next: u64, initial: bool
+}
+@derive(Copy) @repr(C) pub struct PedAssignment {
+    index: i32 = -1, slot: i32 = -1, mode: i32 = 0, activity: i32 = 0
+    regular: bool = false, vendor: bool = false, clerk: bool = false, fan: bool = false
+}
+
+// Interior callers use the same free-slot and replacement rules as staff.
+// Empty slots are taken from the end. Tied distances keep the earlier walker.
+@export("grid_ped_settle")
+pub fn pedestrian_settle(people: [PedResident], hero: DynamicsVec) -> i32 needs { Math } {
+    let count = people.len()
+    while count > 0 {
+        count -= 1
+        if !people[count].active { return count.to_i32() }
+    }
+    let far = 25.0f32
+    let best = -1i32
+    for i in 0u64..people.len() {
+        let n = people[i]
+        if n.walking && !n.guest {
+            let d = contact_length(dyn_sub(n.position, hero))
+            if d > far { far = d; best = i.to_i32() }
+        }
+    }
+    best
+}
+
+priv fn staff_open(s: PedStaff, p: PedPlace, people: [PedResident]) -> bool needs { Math } {
+    let d = contact_length(dyn_sub(p.position, s.centre))
+    if d >= 85.0 || (!s.initial && d <= 60.0 && p.visible) { return false }
+    for i in 0u64..people.len() {
+        let n = people[i]
+        if !n.active { continue }
+        if p.kind == STAFF_POST && n.post == p.index { return false }
+        if contact_length(dyn_sub(n.position, p.position)) < 0.6 { return false }
+    }
+    true
+}
+
+priv fn staff_seat(mut r: Rng, s: PedStaff, p: PedPlace) -> bool {
+    if p.kind != STAFF_SEAT && p.kind != STAFF_PICNIC && p.kind != STAFF_BUS && p.kind != STAFF_LEDGE { return false }
+    if s.seated >= 16 || s.rain >= 0.4 { return false }
+    let baseline = if s.initial { 0.55f32 } else { 0.03f32 }
+    let weight = if p.kind == STAFF_LEDGE { 0.45f32 } else { 1.0f32 }
+    rng_chance(mut r, baseline * dyn_sat(s.busy) * weight)
+}
+
+// Return at the first successful placement. Clothing selection and any
+// eviction draw from the shared stream before the next place is examined.
+@export("grid_ped_staff")
+pub fn pedestrian_staff(mut r: Rng, mut s: PedStaff, people: [PedResident], mut places: [PedPlace]) -> PedAssignment needs { Math } {
+    if s.seated < 0 {
+        s.seated = 0
+        for i in 0u64..people.len() {
+            if people[i].active && people[i].seated { s.seated += 1 }
+        }
+    }
+    let block = DynamicsVec { x: -10.0, y: 0.0, z: 10.0 }
+    let regulars = contact_length(dyn_sub(s.centre, block)) < 110.0
+    while s.next < places.len() {
+        let k = s.next
+        s.next += 1
+        if places[k].occupied { continue }
+        if places[k].cooldown > 0.0 {
+            places[k].cooldown -= 1.0
+            if places[k].cooldown > 0.0 { continue }
+        }
+        let p = places[k]
+        if p.kind == STAFF_POST && !regulars { continue }
+        if !staff_open(s, p, people) { continue }
+        let a = PedAssignment { index: p.index }
+        if p.kind == STAFF_POST {
+            a.regular = true
+            a.mode = p.mode
+            a.activity = p.activity
+            a.fan = p.fan
+            a.vendor = p.inside && p.activity == STAFF_VEND
+            a.clerk = a.vendor && p.index != 13
+        } else if p.kind == STAFF_CART {
+            if s.hour < 6.0 || (s.hour > 23.0 && dyn_sat(s.busy) < 0.5) { continue }
+            a.mode = STAFF_STAND
+            a.activity = STAFF_VEND
+            a.vendor = true
+        } else {
+            if !staff_seat(mut r, s, p) { continue }
+            a.mode = STAFF_SIT
+            a.activity = if rng_chance(mut r, 0.25) { STAFF_PAPER }
+                         else if rng_chance(mut r, 0.2) { STAFF_BUY } else { STAFF_REST }
+            a.fan = p.position.x > -48.0 && p.position.x < 46.0 && p.position.z > 6.0 && p.position.z < 46.0
+            s.seated += 1
+        }
+        a.slot = pedestrian_settle(people, s.hero)
+        return a
+    }
+    PedAssignment {}
+}
+
+@repr(C) pub struct PedShift {
+    bag: i32, guts: f32, variant: f32 = 0.0, duration: f32 = 0.0
+    light: bool = false, sleeves: bool = false, red: bool = false, newspaper: bool = false
+}
+
+// These draws follow randomLook and, for vendors, roleLook. The wardrobe
+// still owns all colours, clothing data and registration in replay order.
+@export("grid_ped_shift")
+pub fn pedestrian_shift(mut r: Rng, a: PedAssignment, bag: i32, guts: f32) -> PedShift {
+    let result = PedShift { bag: bag, guts: guts }
+    if a.regular {
+        result.variant = (a.index % 3).to_f32()
+        if a.vendor {
+            if bag == 2 || bag == 3 { result.bag = 0 }
+            result.guts = rng_range(mut r, 0.35, 0.8)
+        }
+    } else if a.vendor {
+        result.light = rng_chance(mut r, 0.5)
+        result.sleeves = rng_chance(mut r, 0.5)
+        result.red = rng_chance(mut r, 0.5)
+        result.guts = rng_range(mut r, 0.3, 0.8)
+    } else {
+        if bag == 1 { result.bag = 0 }
+        result.duration = rng_range(mut r, 30.0, 160.0)
+        result.newspaper = a.activity == STAFF_PAPER
+    }
+    result
+}
+
+test "ped staff uses the last vacancy and never displaces a guest" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let n = PedResident { position: p, post: -1, active: false, walking: true, guest: false, seated: false }
+        let crowd = [n; 3]
+        assert pedestrian_settle(crowd, p) == 2
+        for i in 0u64..3u64 { crowd[i].active = true; crowd[i].position.x = 25.0 }
+        assert pedestrian_settle(crowd, p) == -1
+        crowd[1].position.x = 30.0
+        crowd[2].position.x = 50.0
+        crowd[2].guest = true
+        assert pedestrian_settle(crowd, p) == 1
+    }
+}
+
+test "ped staff chooses the original newspaper duration and clears the backpack" {
+    let r = rng_seed(402)
+    let other = r
+    let a = PedAssignment { index: 2, mode: STAFF_SIT, activity: STAFF_PAPER }
+    let shift = pedestrian_shift(mut r, a, 1, 0.5)
+    assert shift.duration == rng_range(mut other, 30.0, 160.0)
+    assert shift.bag == 0 && shift.newspaper && r.s == other.s
+}
