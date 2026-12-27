@@ -7,6 +7,7 @@ int main(int argc, char **argv) {
   if (argc < 3) return 1;
   // Use native 4K targets for the full gallery, not only the two turntables.
   const std::string capture = argc > 3 ? argv[3] : "";
+  if (capture == "player") w = 864, h = 1080;
   if (capture=="stand" || capture=="portrait" || capture=="frau" || capture=="frau_stand" ||
       capture=="frau_pose" || capture=="frau_pier" || capture=="frau_mood" || capture=="frau_hand")
     w = 3840, h = 2160;
@@ -19,6 +20,106 @@ int main(int argc, char **argv) {
   front.sky = 1, gEnv.rate = 0;
   fps.on = true, fps.bob = false, hero.weapon = WP_FISTS;
   player.toFoot({-33, 0, -1}, 0), step(30);
+  if (only == "player") {
+    // Measure the playable character, not an NPC wearing the same outfit.
+    // Stand on the same patch of pavement for every sample. Supply velocity
+    // and integrate the stride, as on a treadmill, to keep the camera fixed.
+    fps.on = fps.inside = false;
+    R.shutter = 0;
+    gEnv.hour = 15;
+    gEnv.rain = gEnv.fog = gEnv.wet = 0;
+    for (auto &n : life.npc) n.on = false;
+    step(6);
+    player.toFoot(hero.p, 0);
+    const vec3 anchor = player.base();
+    const auto sample = [&](float t, float speed, float dt) {
+      player.clock = gTime = game.shown.t = t;
+      hero.v = player.hv = {speed, 0, 0};
+      player.phase += dt * speed * TAU / player.stepLen(speed);
+      player.pose(dt);
+      player.write(game.shown);
+    };
+    const bool movie = argc > 4 && !strcmp(argv[4],"frames");
+    const auto record = [&](std::string name, float angle, bool face, int passes) {
+      View v;
+      v.at = anchor + vec3{.07f, face ? 1.59f : .91f, 0};
+      v.eye = v.at + yawDir(angle)*(face ? 1.05f : 3.8f) + vec3{0,face ? .015f : .25f,0};
+      v.fov = face ? .43f : .535f;
+      v.focus = len(v.at-v.eye);
+      v.dof = 0;
+      for (int i=0; i<passes; ++i) game.draw(v,1.f/60,fb,w,h,1,false),done();
+      if (!name.empty()) png(dir + "/" + name + ".png");
+      else {
+        // Optional stream for a side-by-side motion review. No capture
+        // buffers or image encoders remain live between frames.
+        static std::vector<uint8_t> pixels(size_t(w)*h*4);
+        glBindFramebuffer(GL_FRAMEBUFFER,fb);
+        glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+        if (fwrite(pixels.data(),1,pixels.size(),stdout)!=pixels.size()) exit(4);
+      }
+    };
+    sample(.7f,0,0);
+    record("face",.38f,true,12);
+    record("rest",.46f,false,10);
+    record("back",2.69f,false,10);
+    // Test the actual 57-bone mesh where the head and arm weights meet.
+    // A black sliver in sunlight was two folded triangles, invisible to
+    // a check of joint positions alone.
+    int reversed = 0, checked = 0;
+    const auto collar = [&]() {
+      const auto &body = gBodies.body.back();
+      if (body.bones != B_ALL || body.bare.i.empty()) exit(3);
+      Bodies::Aff bones[B_ALL];
+      gBodies.pose(body,player.sk,player.look,bones);
+      Mesh mesh;
+      Finish paint[BS_N]{};
+      Bodies::skin(mesh,body.bare,bones,paint);
+      for (size_t i=0; i+2<mesh.i.size(); i+=3) {
+        const auto &p = body.bare.v[mesh.i[i]];
+        if (p.slot != BS_SKIN || p.p[1]<8600 || p.p[1]>11800 || abs(p.p[2])>4400) continue;
+        const auto &a=mesh.v[mesh.i[i]], &b=mesh.v[mesh.i[i+1]], &c=mesh.v[mesh.i[i+2]];
+        if (dot(cross(b.p-a.p,c.p-a.p),a.n+b.n+c.n) <= 0) ++reversed;
+        ++checked;
+      }
+    };
+    collar();
+    Skel last{};
+    float jump = 0, feet = 0, sway = 0;
+    int blink = -1;
+    for (int i=0; i<=720; ++i) {
+      const float t = i/60.f;
+      const float speed = 1.5f*smooth(4,5,t)+4.8f*smooth(6,8,t)-6.3f*smooth(10,12,t);
+      sample(movie ? t+4 : t,speed,1.f/60);
+      collar();
+      const auto &s = player.sk;
+      if (i == 0) last = s;
+      for (auto j : s.j)
+        if (!std::isfinite(j.x+j.y+j.z)) return 3;
+      if (i<=240) {
+        sway = std::max(sway,fabsf(s.j[J_PELVIS].z-anchor.z));
+        for (auto j : {J_SOL,J_SOR}) feet = std::max(feet,len(s.j[j]-last.j[j]));
+      }
+      for (int q=0; q<2; ++q) {
+        auto palm = [q](const Skel &k) { return len(k.j[J_PML+q]-k.j[J_HAL+3*q]); };
+        jump = std::max(jump,fabsf(palm(s)-palm(last)));
+      }
+      last = s;
+      if (blink < 0 && bloodCall<grid_player_expression>(game.shown.t,speed,0.f).blink > .94f) {
+        blink = i;
+        if (!movie) record("blink",.38f,true,6);
+      }
+      if (!movie && (i == 332 || i == 525)) record(i == 332 ? "step" : "run",1.17f,false,8);
+      if (movie && i < 720 && !(i%2)) {
+        const bool face = i < 240;
+        const float angle = face ? .38f : .52f+.80f*smooth(4,8,t);
+        record("",angle,face,i == 0 || i == 240 ? 9 : 1);
+      }
+    }
+    fprintf(stderr,"pelvis %.2f mm, standing sole step %.3f mm, max grip step %.2f mm\n",1000*sway,1000*feet,1000*jump);
+    fprintf(stderr,"collar triangles checked %d, reversed %d\n",checked,reversed);
+    if (!checked || reversed || blink < 0 || sway < .01f || sway > .035f || feet > .0002f || jump > .002f) return 3;
+    return 0;
+  }
   auto shot = [&](const char *n, float dist, float fan, float hour, int from, float pitch = 0) {
     if (!only.empty() && std::string(n).find(only) == std::string::npos) return;
     gEnv.hour = hour;

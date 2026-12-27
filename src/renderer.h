@@ -1490,7 +1490,7 @@ void main(){
     else if(sl==0&&studyLayer>=200&&studyLayer<=205){       // own id so legacy id==18 tweaks (desat, orange wrap/SSS, normal blur, emi) skip calibrated human_v2 skin
       id=33; spec=studyLayer>=204?.030:.0243; wrap=.24; bool head=portraitSheet(studyLayer); float fl=studyLayer==204?6.:studyLayer==205?4.:2.*float(studyLayer-200); vec2 albedoUV_=studyLayer==204?uv*.5:uv; vec4 c_=HERO(albedoUV_,fl),q_=HERO(uv,fl+1.); alb=lin(c_.rgb); alb=studyLayer>=204?desat(alb,.68)*vec3(1.02,1.03,.97):desat(alb,.60)*vec3(1.,1.,.94)*mix(.84,1.03,smoothstep(.35,1.,q_.b)); rough=clamp(c_.a,.18,1.);      // the game's film curve is steeper than the stand's and drives red further: some of it is given back first
       heroAO=max(q_.b,.06); heroThick=q_.a*.05;
-      if(hi){ vec2 s_=q_.rg*2.-1.; N=relief(N,uv,s_*((head?1.:2.05)*inversesqrt(max(1.-dot(s_,s_),.05))));
+      if(hi){ vec2 s_=q_.rg*2.-1.; float relief_=studyLayer>=204?(head?1.:2.05):mix(1.63,1.,clamp((own*255.-34.)/220.,0.,1.)); N=relief(N,uv,s_*(relief_*inversesqrt(max(1.-dot(s_,s_),.05))));
         float pfreq=head?320.:560.,pfade=(1.-smoothstep(1.3,4.,dist))*(1.-smoothstep(.28,.62,fw*pfreq));
         if(pfade>.01){ vec2 pq=uv*pfreq+ns(uv*(head?45.:95.))*1.3,pg=floor(pq); float pit=smoothstep(.34,.06,length(fract(pq)-h22(pg)*.5-.25))*(.35+.65*h21(pg+5.)),net=texture(uNoise,uv*(head?2.2:5.)).b;
           N=bump(N,(net*.65-pit*.85)*pfade,studyLayer>=204?(head?.00019:.00032):(head?.00011:.00022)); alb*=1.-(studyLayer>=204?(head?.05:.13):(head?.02:.08))*pit*pfade; rough=clamp(rough+(.20*pit+.14*(net-.5))*pfade,.18,1.); } }
@@ -1519,10 +1519,23 @@ void main(){
         rough=clamp(.24+.54*rough,.43,.70);
         wrap=.66;
       }
-      else rough=min(sqrt(rough*rough+.13),1.);      // the reference stands under a wide soft lamp (foto_film.blood): its shine is broad and quiet, not wet
+      else {
+        // Keep the broad planes of the face readable between the texels
+        // of the normal map. Retain the finer relief at portrait distance.
+        float scatter_=mix(.13,.41,smoothstep(.6,3.8,dist));
+        N=normalize(mix(N,smoothN,scatter_));
+        rough=min(sqrt(rough*rough+.13),1.);
+      }
     }
     else if(studyLayer==216){         // his knitted shorts
-      alb=lin(HERO(uv,8.).rgb)*1.12; rough=.92; spec=.02; vec2 s_=HERO(uv,9.).rg*2.-1.; if(hi) N=relief(N,uv,s_*2.4*inversesqrt(max(1.-dot(s_,s_),.05)));
+      alb=lin(HERO(uv,8.).rgb)*1.12; rough=.88; spec=.022;
+      if(hi){
+        // The leg mesh already folds with the hip. The weave should not
+        // turn every crease into a specular stripe at gameplay distance.
+        vec2 s_=HERO(uv,9.).rg*2.-1.;
+        float strength_=mix(1.02,.52,smoothstep(1.,4.8,dist));
+        N=relief(N,uv,s_*strength_*inversesqrt(max(1.-dot(s_,s_),.12)));
+      }
     }
     else if(((vId>>8)&255)==203){         // his teeth, gums and tongue: from dark to light along u, one after the other along v
       alb=uv.y<.34?mix(vec3(.16,.11,.06),vec3(.62,.55,.44),uv.x):mix(vec3(.10,.022,.020),vec3(.40,.150,.135),uv.x); rough=.28; spec=.045; alb*=.55; emi=vec3(0.);
@@ -1911,9 +1924,18 @@ void main(){
     float compress_=max(lum(hSun)*hup/PI-.68,0.);
     hSun/=1.+.22*compress_;
     vec3 hd=dcol;
-    vec3 far_=mix(vec3(ndl),vec3(hgl),((vId>>8)&255)==200?vec3(.92,.80,.68):vec3(.46,.29,.21)),w_=((vId>>8)&255)==200?vec3(.24,.16,.12):vec3(.15,.09,.06),in_=max((far_+w_)/(1.+w_),0.);      // the stand blurs the light in the skin on the screen (human_v2/stand.metal, blurFS); here each colour takes a softer surface and reaches round the edge of the shadow, red furthest
+    float headWeight_=((vId>>8)&255)<204?clamp(((1.-vC.a)*255.-34.)/220.,0.,1.):0.;
+    if(((vId>>8)&255)<204){
+      // Broad skylight in the eye sockets, under the chin and between
+      // muscles. Derive the fill from the street rather than adding emission.
+      vec3 sky_=mix(uPal[9].rgb,uPal[8].rgb,.52);
+      vec3 soft_=mix(sky_,vec3(lum(sky_)),.73)*(.72+.28*heroAO);
+      float fill_=clamp(skySkin,0.,1.)*(1.-smoothstep(.0,.56,hgl));
+      amb+=soft_*fill_*(.090+.115*headWeight_)*(.82+.18*clamp(1.-smoothN.y,0.,1.));
+    }
+    vec3 far_=mix(vec3(ndl),vec3(hgl),mix(vec3(.46,.29,.21),vec3(.92,.80,.68),headWeight_)),w_=mix(vec3(.15,.09,.06),vec3(.24,.16,.12),headWeight_),in_=max((far_+w_)/(1.+w_),0.);      // the stand blurs the light in the skin on the screen (human_v2/stand.metal, blurFS); here each colour takes a softer surface and reaches round the edge of the shadow, red furthest
     in_*=in_/(in_+.04)*pow(vec3(sn),vec3(.62,.92,1.));
-    c=hd*(hSun*in_/PI+(amb+ld))+ls+uSunCol*F*min(D*G*.25*.88+a2*a2/(PI*d2*d2)*g2*.25*(((vId>>8)&255)==200?.13:.10),16.)*hup;      // match stand.metal: divide sun irradiance by PI, two GGX lobes on sharp N
+    c=hd*(hSun*in_/PI+(amb+ld))+ls+uSunCol*F*min(D*G*.25*.88+a2*a2/(PI*d2*d2)*g2*.25*(.10+.03*headWeight_),16.)*hup;      // match stand.metal: divide sun irradiance by PI, two GGX lobes on sharp N
     if(((vId>>8)&255)>=204){
       // Soft diffuse wrap for exposed skin, preserving directional light and occlusion.
       vec3 reach=vec3(.72,.58,.52);

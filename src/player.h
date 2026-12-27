@@ -3103,7 +3103,18 @@ struct Player {
       t = sized(swimmer(), base(), look.scale);
     else {
       BodyIn b = standing(dt);
-      t = sized(solveBody(b), base(), look.scale);
+      // The unarmed player has free hands. Preserve every authored clip,
+      // weapon constraint, steep-slope reach and recovery pose.
+      if (look.hero && !look.fem && hero.mode == PM_FOOT && ground && slope.y >= .72f &&
+          act == A_MOVE && idleClip < 0 && !hero.busted && !hero.dead && !throwing() &&
+          hero.weapon == WP_FISTS && !aiming && aimW <= .02f && low < .25f) {
+        auto body = __builtin_bit_cast(gridlock_PedTakeBody,b);
+        gridlock_PedSkeleton pose{};
+        bloodCall<grid_player_free_stride>(&pose,&body,gTime,len(hv),hero.yaw);
+        auto freePose = __builtin_bit_cast(Skel,pose);
+        if (low > 0) freePose = blendSkel(freePose,solveBody(b),smooth(0,.25f,low));
+        t = sized(freePose,base(),look.scale);
+      } else t = sized(solveBody(b), base(), look.scale);
     }
     Skel l = moved(t, base(), hero.yaw, {0, 0, 0}, 0);
     if (mixT < mixD) {
@@ -3287,7 +3298,18 @@ struct Player {
       }
       return;
     }
-    drawPerson(b, s.sk, look, 0);
+    Bodies::Face face{};
+    if (look.hero && !look.fem && s.mode == PM_FOOT) {
+      const auto e = bloodCall<grid_player_expression>(s.t,len(flat(s.vel)),len(s.aim));
+      face.w[Bodies::MO_BLINK] = e.blink;
+      face.w[Bodies::MO_ANGER] = e.brow;
+      face.w[Bodies::MO_TALK] = e.lips;
+      face.glance = e.glance;
+      face.lift = e.lift;
+      face.breath = e.breath;
+      face.effort = e.effort;
+    }
+    drawPerson(b, s.sk, look, 0, face);
     drawItem(s.sk, s.item, s.aim);
     if (s.mode != PM_CAR && s.mode != PM_BIKE && s.mode != PM_SWIM) fx.feet(s.sk, len(s.pos - v.eye));
   }

@@ -1,0 +1,227 @@
+namespace gridlock
+
+// The same instant must give the same pose in the world, in a paused
+// photograph and when scrubbing a replay. No counters or gameplay RNG.
+@derive(Copy) priv struct PlayerFixation {
+    eyes: f32, pitch: f32, turn: f32, blink: f32
+}
+
+priv fn player_fixation(t: f32) -> PlayerFixation needs { Math } {
+    let beat = t / 1.83
+    let i = Math.floor(beat).to_i32()
+    let a = eye_rest(i-1,39)
+    let b = eye_rest(i,39)
+    let since = (beat-i.to_f32())*1.83 - (0.25 + 0.79*b.delay)
+    // Let the eyes find the point first. The neck takes up part of the
+    // change later, so the eyes settle back towards the middle.
+    let s = smooth(0.0,0.072,since)
+    let turn = mix(a.across,b.across,smooth(0.055,0.54,since))
+    let jump = dyn_abs(b.across-a.across)
+    let lid = if b.lid < 0.34 || jump > 1.25 {
+        smooth(-0.034,0.034,since)*smooth(0.195,0.060,since)
+    } else { 0.0f32 }
+    PlayerFixation { eyes:mix(a.across,b.across,s)-0.58*turn,
+        pitch:mix(a.height,b.height,s), turn:turn, blink:lid }
+}
+
+priv fn player_breath(t: f32, effort: f32) -> f32 needs { Math } {
+    // Crossfade two continuous rhythms. Multiplying the clock by the
+    // current speed would jump phase every time the player accelerated.
+    let slow = Math.sin(t*1.55+0.15*Math.sin(t*0.67))
+    let fast = Math.sin(t*2.85-0.18*Math.sin(t*1.02))
+    mix(slow,fast,effort)
+}
+
+@repr(C) pub struct PlayerExpression {
+    blink: f32, glance: f32, lift: f32, brow: f32, lips: f32
+    breath: f32, effort: f32
+}
+
+@export("grid_player_expression")
+pub fn player_expression(time: f32, speed: f32, raise: f32) -> PlayerExpression needs { Math } {
+    let fix = player_fixation(time)
+    let aim = smooth(0.03,0.85,raise)
+    let effort = smooth(1.7,6.6,speed)
+    let free = (1.0-aim)*(1.0-0.74*smooth(0.20,3.8,speed))
+    let breath = player_breath(time,effort)
+    // The brow morph itself contributes 34% of its weight to closure.
+    let brow = 0.036 + 0.115*aim + 0.052*effort
+    let rest = 0.217 + 0.068*aim + 0.024*effort - 0.017*fix.pitch*free
+    PlayerExpression {
+        blink:mix(rest,0.995,fix.blink)-0.34*brow,
+        glance:0.00185*fix.eyes*free,
+        lift:0.00040*fix.pitch*free-0.00022*fix.blink,
+        brow:brow,
+        lips:effort*(0.082-0.035*breath),
+        breath:breath, effort:effort
+    }
+}
+
+// Apply small adjustments in the actor frame before the two-bone solver.
+// The recorded steps and contacts remain in charge of the feet. This path
+// is only for the unarmed male player on level ground with free hands.
+@export("grid_player_free_stride")
+pub fn player_free_stride(mut k: PedSkeleton, mut b: PedTakeBody, time: f32, speed: f32, yaw: f32)
+    needs { Math, FpsTrig } {
+    let f = ped_heading(yaw)
+    let r = motion_side(f)
+    let u = body_vec(0.0,1.0,0.0)
+    let idle = 1.0-smooth(0.04,0.90,speed)
+    let run = smooth(1.65,5.9,speed)
+    let breath = player_breath(time,smooth(1.7,6.6,speed))
+    let fix = player_fixation(time)
+    let look = (1.0-smooth(0.2,2.4,speed))*fix.turn
+    let load = 0.0f32
+    let sway = 0.0f32
+    if idle > 0.0 {
+        // Settle on one leg, with irregular timing and an opposing
+        // shoulder line. Leave extension reserve for the supporting knee.
+        load = idle*clamp(1.38*Math.sin(0.89*time+0.55*Math.sin(0.39*time)+0.48),-1.0,1.0)
+        sway = idle*Math.sin(1.41*time-0.21)
+        let offset = pose_axes(r,0.024*load,f,0.006*sway-0.013*idle)
+        b.pelvis = dyn_add(b.pelvis,offset)
+        b.pelvis.y -= 0.004*idle
+        b.hipR = contact_unit(dyn_add(b.hipR,pose_axes(u,0.030*load,f,-0.041*load)))
+        b.shR = contact_unit(dyn_add(b.shR,pose_axes(u,-0.036*load,f,0.060*load-0.021*look)))
+        b.spine = contact_unit(dyn_add(b.spine,pose_axes(r,-0.030*load,f,-0.017*idle-0.010*breath*idle)))
+        b.look = contact_unit(dyn_add(b.look,pose_axes(r,0.085*look,u,0.040*idle+0.006*sway)))
+    }
+    for q in 0u64..2u64 {
+        let side = motion_axis(q)
+        // Let the dangling hands follow the shoulders, with a little lag.
+        let h = dyn_sub(b.hand[q],b.pelvis)
+        let reach = clamp(dyn_dot(h,f),-0.32,0.42)
+        let drive = smooth(1.7,5.9,speed)*smooth(-0.18,0.32,reach)
+        let across = 0.013*load - side*(0.014*idle + 0.022*drive)
+        let forward = side*(0.015*load-0.011*idle)+0.007*sway-0.034*idle
+        b.hand[q] = dyn_add(b.hand[q],pose_axes(r,across,f,forward))
+        b.hand[q].y += 0.039*drive - idle*0.005 - side*0.005*load
+        b.elbow[q] = contact_unit(pose_offset(b.elbow[q],r,side*(0.09*idle-0.045*run)))
+    }
+    solve_skeleton(mut k,b)
+    for q in 0u64..2u64 {
+        // Palm length encodes finger curl. Derive orientation from the
+        // solved forearm, independent of the clip's binary fist flag.
+        let wrist = k.j[7+q*3]
+        let axis = contact_unit(dyn_sub(wrist,k.j[6+q*3]))
+        let side = motion_axis(q)
+        let palm = contact_unit(contact_project(pose_axes(r,-side,f,-0.22+0.20*run),axis))
+        let curl = 0.071 + 0.021*run + 0.005*smooth(5.2,7.4,speed) + 0.001*side*load
+        k.j[21+q] = pose_offset(wrist,palm,curl)
+    }
+}
+
+test "player gaze settles on the aim axis and playback is deterministic" {
+    provide { Math } {
+        let blinks = 0u32
+        let peak = 0.0f32
+        let prev = 0.0f32
+        for i in 0u64..1800u64 {
+            let time = i.to_f32()/60.0
+            let a = player_expression(time,0.0,0.0)
+            let b = player_expression(time,6.0,1.0)
+            assert b.glance == 0.0 && b.brow > a.brow && b.lips > 0.0
+            assert a.lips == 0.0 && a.blink >= 0.18 && a.blink <= 1.0
+            assert b.blink + 0.34*b.brow <= 1.0
+            if prev < 0.90 && a.blink >= 0.90 { blinks += 1u32 }
+            prev = a.blink
+            peak = maxf(peak,dyn_abs(a.glance))
+            assert dyn_abs(a.glance) < 0.003
+            assert a.glance == player_expression(time,0.0,0.0).glance
+        }
+        assert blinks >= 3 && blinks <= 14 && peak > 0.0006
+    }
+}
+
+test "breath stays continuous across changes in effort" {
+    provide { Math } {
+        for t in [0.0f32,1.0,12.0,720.0,7200.0] {
+            let a = player_expression(t,3.9,0.0)
+            let b = player_expression(t,4.0,0.0)
+            assert dyn_abs(a.breath-b.breath) < 0.07
+            assert dyn_abs(a.breath) <= 1.0
+        }
+    }
+}
+
+// Prepare the male rest mesh once, before making arm and outfit copies.
+// At the collarbone the four-weight export switches its last influence
+// between the skull and upper arm. Taper both towards the clavicle where
+// they meet. An abrupt switch can turn two neighbouring triangles inside out.
+@export("grid_player_fit_skin")
+pub fn player_fit_skin(mut vertices: [SkinVertex]) {
+    for i in 0u64..vertices.len() {
+        let v = vertices[i]
+        if v.slot != 0 || (v.layer != 200 && v.layer != 201) { continue }
+        // Depth of the neck transition in the rest pose. Both copies of
+        // a UV seam get identical shading. Keep the two garment bits and
+        // stay above the beard codes in the existing alpha byte.
+        let head = smooth(9100.0,12500.0,v.p[1].to_f32())
+        v.pad = 32u8 + 4u8*(55.0*head+0.5).to_i32().to_u8() + (v.pad & 3u8)
+        let y = v.p[1].to_f32()
+        let outer = dyn_abs(v.p[2].to_f32())
+        if y >= 8600.0 && outer < 2870.0 {
+            // The order of the four weights can change across a triangle.
+            // Find the joint by identity, even where the chest wins.
+            let clav = 4u64
+            let skull = 4u64
+            for k in 0u64..4u64 {
+                let bone = v.b[k].to_u64()
+                if bone == 4 && v.w[k] > 0 { skull = k }
+                if (bone == BONE_HELP+4 || bone == BONE_HELP+5) && v.w[k] > 0 {
+                    if clav == 4 || v.w[k] > v.w[clav] { clav = k }
+                }
+            }
+            if clav < 4 {
+                // Keep the underside of the chin with the moving head.
+                if skull < 4 && outer < 1400.0 {
+                    let chin = 0.30*smooth(9600.0,12300.0,y)*smooth(0.0,2000.0,v.p[0].to_f32())*smooth(1400.0,300.0,outer)
+                    for k in 0u64..4u64 {
+                        if v.b[k].to_u64() >= BONE_HELP+4 {
+                            let shift = (v.w[k].to_f32()*chin+0.5).to_i32().to_u8()
+                            v.w[skull] += shift
+                            v.w[k] -= shift
+                        }
+                    }
+                }
+                let band = smooth(8600.0,9750.0,y)*smooth(11900.0,11100.0,y)
+                for k in 0u64..4u64 {
+                    let bone = v.b[k].to_u64()
+                    let trim = if bone == 4 { smooth(1250.0,1980.0,outer) }
+                        else if bone == BONE_HELP || bone == BONE_HELP+1 { smooth(2870.0,2000.0,outer) }
+                        else { 0.0f32 }
+                    let shift = (v.w[k].to_f32()*trim*band+0.5).to_i32().to_u8()
+                    v.w[clav] += shift
+                    v.w[k] -= shift
+                }
+                // body_skin stops at the first zero. Retain all live joints.
+                let at = 0u64
+                for k in 0u64..4u64 {
+                    if v.w[k] == 0 { continue }
+                    v.b[at] = v.b[k]
+                    v.w[at] = v.w[k]
+                    at += 1
+                }
+                for k in at..4u64 { v.w[k] = 0 }
+            }
+        }
+        vertices[i] = v
+    }
+}
+
+test "collar transfer preserves total weight and neck light across the atlas seam" {
+    let v = SkinVertex {
+        p:[-64i16,10936,2223], uv:[0u16,0], n:[0i8,127,0],
+        layer:200u8, slot:0u8, pad:2u8, b:[56u8,3,2,4], w:[153u8,47,36,19]
+    }
+    let skin = [v;4]
+    skin[1].layer = 201
+    skin[2].layer = 204
+    skin[3].b = [2u8,56,4,3]
+    player_fit_skin(mut skin)
+    assert skin[0].w[0] == 172 && skin[0].w[3] == 0
+    assert skin[1].w[1] == 47 && skin[1].w[2] == 36
+    assert skin[0].pad == skin[1].pad && (skin[0].pad & 3u8) == 2
+    assert skin[3].w[1] == 83 && skin[3].b[2] == 3 && skin[3].w[2] == 19 && skin[3].w[3] == 0
+    assert skin[2].pad == 2 && skin[2].w[3] == 19
+}

@@ -30,6 +30,7 @@ struct Bodies {
     float w[MO_N] = {}, glance = 0, lift = 0;  // glance, lift: metres that the eyes are turned to the side and up
     vec3 target{};  // world point on a screen or page, reconstructed from the recorded pose
     float focus = 0;
+    float breath = 0, effort = -1;  // negative uses the ordinary bystander's breathing cycle
   };
   struct Shift {
     uint16_t i;
@@ -389,6 +390,7 @@ struct Bodies {
         for (Part &k : q.lod) refit(k), strip(k);
         refit(q.fine);
       }
+    bloodCall<grid_player_fit_skin>(raw(m.v),m.v.size());
     const auto limb = [](const BVtx &v) { return v.b[0] >= B_ARM && (v.b[0] - B_ARM) % B_SIDE < BO_THIGH; };
     b.arm = Part(), b.bare = m;
     std::vector<int> at(m.v.size(), -1);
@@ -1183,9 +1185,12 @@ struct Bodies {
     const int shade = old ? 4 + (hi_ > .38f) : (int)clampf((pal[BS_HAIR].col.x - .055f) * 11.f, 0.f, 3.f);
     const uint8_t beardCode = style ? style + shade : 0;
     skin(*mb.out, worn, M, pal, L.topT == 5 ? .014f : 0, face, {0, 0, 0}, 0, beardCode, lod < 2 ? &gather : nullptr, form, clothOf(L, suitOf(L, h), h), &b);  // the shader grows it on the jaw
-    if (bare && !lod)
-      bloodCall<grid_muscle_flex>(raw(worn.v), worn.v.size(), bones(b), B_N, reinterpret_cast<const gridlock_BodyPlace *>(M), B_N, std::min(1.f, .34f + expression.w[MO_PAIN] + .6f * expression.w[MO_ANGER]),
-                                  expression.w[MO_DEAD] ? 0.f : sinf(gTime * 1.55f + h % 7), reinterpret_cast<gridlock_SkinOut *>(&mb.out->v[at]), worn.v.size());
+    if (bare && !lod) {
+      const float tension = expression.effort < 0 ? .34f : .22f + .38f * expression.effort;
+      const float breath = expression.effort < 0 ? sinf(gTime * 1.55f + h % 7) : expression.breath;
+      bloodCall<grid_muscle_flex>(raw(worn.v), worn.v.size(), bones(b), B_N, reinterpret_cast<const gridlock_BodyPlace *>(M), B_N, std::min(1.f, tension + expression.w[MO_PAIN] + .6f * expression.w[MO_ANGER]),
+                                  expression.w[MO_DEAD] ? 0.f : breath, reinterpret_cast<gridlock_SkinOut *>(&mb.out->v[at]), worn.v.size());
+    }
     const auto bend = [&](int k, const Part &p, size_t from) {  // belly, seat and thigh give way as in the reference
       if (!b.hip[k].empty())
         bloodCall<grid_hip_shape>(b.hip[k].data(), b.hip[k].size(), raw(p.v), p.v.size(), bones(b), B_N, reinterpret_cast<const gridlock_BodyPlace *>(M), B_ALL, reinterpret_cast<gridlock_SkinOut *>(&mb.out->v[from]), p.v.size());
