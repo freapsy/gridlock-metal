@@ -264,10 +264,10 @@ priv fn fall_solve(mut p: [DynamicsVec], mut q: [DynamicsVec], links: [FallLink]
 
 @export("grid_fall_constraints")
 pub fn fall_constraints(mut p: [DynamicsVec], mut q: [DynamicsVec], links: [FallLink],
-                        length: [f32], posture: FallPosture) needs { Math } {
+                        length: [f32], state: FallBalance) needs { Math } {
     assert p.len() == FALL_N && q.len() == FALL_N
     assert links.len() == 33 && length.len() == 33
-    fall_solve(mut p,mut q,links,length,posture)
+    fall_solve(mut p,mut q,links,length,fall_posture(state))
 }
 
 test "parallel touching limbs use a finite fallback direction" {

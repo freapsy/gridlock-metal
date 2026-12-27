@@ -13,7 +13,12 @@ namespace gridlock
 }
 
 priv fn fall_damping(frame: FallFrame) -> f32 {
-    if frame.contacts >= 4 && !frame.raised && frame.time > frame.down+0.8 { return 0.97 }
+    if frame.contacts >= 4 && !frame.raised && frame.time > frame.down+0.8 {
+        // Once supported, dissipate residual velocity from the constraint
+        // solve. Fade in gradually to preserve the initial landing and roll.
+        let age = frame.time-frame.down
+        return mix(0.97,0.93,smooth(1.25,2.1,age))
+    }
     if frame.shot { 0.9975 } else { 0.9988 }
 }
 

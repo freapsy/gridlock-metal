@@ -736,10 +736,13 @@ int main(int argc, char **argv) {
     for (int zone : {1,3,4,5,6}) for (float speed : {0.f,1.5f,4.7f}) for (bool held : {false,true}) {
       const auto gait=walkSkel(p,0,1.8f,speed,0,0,false,L,6);
       gridlock_BalanceCue c{};
-      startBalance(c,zone,{1,0,1},0,p,L.scale,false);
+      const auto impulse=Life::pedVec({1,0,1}), origin=Life::pedVec(p);
+      bloodCall<grid_balance_start>(&c,gTime,zone,&impulse,0,&origin,L.scale,false);
       for (int frame=0;frame<=106;++frame) {
         Skel k=gait;
-        balancePose(k,c,c.start+frame/120.f,0,L.scale,speed,held);
+        auto pose=__builtin_bit_cast(gridlock_PedSkeleton,k);
+        bloodCall<grid_balance_pose>(&pose,&c,c.start+frame/120.f,0,L.scale,speed,held);
+        k=__builtin_bit_cast(Skel,pose);
         if (frame==0 || frame>=104) exact&=!memcmp(&k,&gait,sizeof k);
         for (int i=1;i<J_N;++i) {
           const int j=PARENT[i];

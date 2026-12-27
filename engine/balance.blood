@@ -10,8 +10,7 @@ namespace gridlock
 
 priv fn balance_transfer(t: f32) -> f32 { smooth(0.055,0.425,t) }
 
-@export("grid_balance_step")
-pub fn balance_step(t: f32, dt: f32) -> f32 {
+priv fn balance_step(t: f32, dt: f32) -> f32 {
     balance_transfer(t) - balance_transfer(t-dt)
 }
 

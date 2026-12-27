@@ -8,7 +8,7 @@ GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/Omi
 
 **[Download the latest build for Mac](https://github.com/freapsy/gridlock-metal/releases/latest)** · [Install or update](#install-or-update) · [Contribute](CONTRIBUTING.md)
 
-**Build 100 · Balance and hit reactions** — The male player, male pedestrians and armed men react to the direction and location of a hit. Watch a standing pedestrian take a short catch step when there is room, or a moving one shift weight into his stride. A shoulder turns away, a leg buckles and a follow-up impact can turn the same pose into a fall. The player keeps control of movement and aim. Press **C** on foot to see the player in third person.
+**Build 101 · Hit reactions in Blood** — Blood now selects the response to a hit, blends the face and hands, checks room for a step, and carries the current pose and momentum into a fall. It controls the supporting foot, the knees and the hands as they reach for the ground. Try **C** on foot to see the player in third person. The app still uses the native host for world queries, rendering and parts of gameplay.
 
 **MacBook performance** — All four presets now adjust the 3D resolution to the GPU load, including during normal play and at West Pier. High starts at up to 1920 pixels across and Ultra at up to 2560. Menus and the HUD keep their full display resolution. Hold **Option (⌥)** while opening the game for a West Pier visit with saves disabled. Open normally to play with your existing Blood profile.
 

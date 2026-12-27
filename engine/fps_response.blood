@@ -7,6 +7,10 @@ namespace gridlock
 }
 @export("grid_reaction_pose")
 pub fn reaction_pose(part: i32, height: f32, side: f32, grounded: bool, civilian: bool) -> ReactionPose {
+    resolve_reaction(part,height,side,grounded,civilian)
+}
+
+priv fn resolve_reaction(part: i32, height: f32, side: f32, grounded: bool, civilian: bool) -> ReactionPose {
     let zone = part
     if zone == 0 {
         if height < 0.87 { zone = if side < 0.0 { 5 } else { 6 } }

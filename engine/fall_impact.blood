@@ -1,0 +1,366 @@
+namespace gridlock
+
+// The first 19 joints are simulated. The last four are sole and palm
+// references, initialized with the same rigid velocity as the body.
+priv const DIE_BACK: i32 = 0
+priv const DIE_KNEES: i32 = 1
+priv const DIE_SIDE: i32 = 2
+priv const MN_NONE: i32 = 0
+priv const MN_LEG: i32 = 2
+priv const MN_LEGS: i32 = 7
+priv const MN_NUMB: i32 = 8
+
+priv fn fall_parent(i: u64) -> i32 {
+    let ids = [-1i32,-1,-1,2,3,-1,5,6,-1,8,9,-1,11,12,-1,14,15,13,16]
+    ids[i]
+}
+
+priv fn fall_local(d: DynamicsVec, axes: MuscleAxes) -> DynamicsVec {
+    body_vec(dyn_dot(d,axes.right),dyn_dot(d,axes.up),dyn_dot(d,axes.front))
+}
+
+@repr(C) pub struct FallMeasures {
+    reach: [f32;2], opening: [f32;2], weak: [f32;2]
+}
+
+@export("grid_fall_begin")
+pub fn fall_begin(mut p: [DynamicsVec], mut q: [DynamicsVec], mut keep: [DynamicsVec],
+                  links: [FallLink], mut lengths: [f32], k: PedSkeleton,
+                  velocity: DynamicsVec, spin: DynamicsVec, dt: f32) -> FallMeasures needs { Math } {
+    assert p.len() == 23 && q.len() == 23 && keep.len() == FALL_N
+    assert links.len() == 33 && lengths.len() == 33
+    for i in 0u64..23u64 {
+        p[i] = k.j[i]
+        let delta = dyn_sub(k.j[i],k.j[FALL_PELVIS])
+        let v = dyn_add(velocity,contact_cross(spin,delta))
+        q[i] = dyn_sub(p[i],dyn_mul(v,dt))
+    }
+    for i in 0u64..33u64 {
+        lengths[i] = contact_length(dyn_sub(p[links[i].a.to_u64()],p[links[i].b.to_u64()]))
+    }
+    let axes = muscle_axes(p)
+    for i in 0u64..FALL_N {
+        let parent = fall_parent(i)
+        if parent >= 0 { keep[i] = fall_local(dyn_sub(p[i],p[parent.to_u64()]),axes) }
+        else { keep[i] = body_vec(0.0,0.0,0.0) }
+    }
+    let w = 0.5f32+0.5*Math.sin(p[0].x*37.0+p[0].z*53.0)
+    let m = FallMeasures { reach:[0.0;2], opening:[0.0;2], weak:[0.25+0.75*w,1.0-0.75*w] }
+    for side in 0u64..2u64 {
+        let hip = FALL_HIPL+3*side
+        m.reach[side] = contact_length(dyn_sub(p[hip],p[hip+2]))
+        m.opening[side] = contact_length(dyn_sub(p[FALL_CHEST],p[hip+1]))
+    }
+    m
+}
+
+@derive(Copy) @repr(C) pub struct FallStrike {
+    point: DynamicsVec, impulse: DynamicsVec, time: f32, dt: f32, push: f32, bleed: f32
+    cue: i32, joint: i32, bone: bool, shot: bool
+}
+@repr(C) pub struct FallResponse {
+    threat: DynamicsVec, sore: DynamicsVec, ahead: DynamicsVec, direction: DynamicsVec
+    weak: [f32;2], poise: f32, kneel: f32, tone: f32, stop: f32, stiff: f32, blood: f32
+    tall: f32, sore_time: f32, flinch: f32, joint: i32, manner: i32, style: i32, take: i32, broken: bool
+}
+@repr(C) pub struct FallSearch {
+    chest: DynamicsVec, base: DynamicsVec, rays: [DynamicsVec;12], distance: f32
+}
+@repr(C) pub struct FallSupport { normal: DynamicsVec, plane: f32 }
+
+priv fn fall_region(j: u64, arm: bool, leg: bool, running: bool, h: f32, facing: f32) -> i32 {
+    if running { return 8 }
+    if leg {
+        if j == FALL_ANL || j == FALL_ANR || j == FALL_TOEL || j == FALL_TOER { return 7 }
+        return 6
+    }
+    if arm {
+        if j == FALL_HAL || j == FALL_HAR { return 5 }
+        return 4
+    }
+    if h < 0.16 { return 3 }
+    if dyn_abs(facing) < 0.48 { return 2 }
+    if facing > 0.0 { 1 } else { 0 }
+}
+
+priv fn fall_stagger(p: [DynamicsVec], q: [DynamicsVec], mut keep: [DynamicsVec],
+                     f: FallStrike, mut b: FallResponse, front: DynamicsVec, head: bool) -> bool needs { Math } {
+    let hip = p[FALL_PELVIS]
+    let w = 0.5f32+0.5*Math.sin(hip.x*91.0+hip.z*37.0)
+    let pick = 0.5f32+0.5*Math.sin(hip.x*53.0-hip.z*71.0)
+    b.ahead = contact_unit(dyn_add(ped_flat(front),body_vec(0.0001,0.0,0.0)))
+    let side = body_vec(-b.ahead.z,0.0,b.ahead.x)
+    let flat = ped_flat(f.impulse)
+    b.direction = if contact_length(flat) > 0.1 { contact_unit(flat) } else { dyn_mul(b.ahead,-1.0) }
+    let facing = dyn_dot(b.direction,b.ahead)
+    if head || f.cue == MN_NUMB {
+        b.poise = 0.0
+        b.kneel = 0.0
+        b.tone = 0.22
+        b.stop = 0.0
+        b.stiff = 0.93
+        b.style = if facing < 0.0 { DIE_BACK } else { DIE_KNEES }
+        return false
+    }
+    b.stop = f.time+3.5+5.0*w
+    b.tall = hip.y-minf(p[FALL_ANL].y,p[FALL_ANR].y)
+    if b.tall < 0.55 { return false }
+    let j = b.joint.to_u64()
+    let leg = j >= FALL_HIPL && j < FALL_N && f.point.y < hip.y-0.09
+    let arm = j >= FALL_SHL && j < FALL_HIPL
+    let motion = dyn_add(dyn_sub(p[0],q[0]),dyn_sub(p[1],q[1]))
+    let run = ped_flat(dyn_mul(motion,0.5/f.dt))
+    let running = contact_length(run) > 2.5
+    if running {
+        b.style = DIE_KNEES
+        b.direction = contact_unit(run)
+        b.poise = 0.40+0.35*w
+        b.kneel = 0.0
+    } else {
+        let knees = pick > (if leg { 0.62f32 } else { 0.88f32 })
+        b.style = if knees { DIE_KNEES } else if (arm || leg) && pick < 0.5 { DIE_SIDE }
+                  else if facing < -0.35 { DIE_BACK } else if facing > 0.35 { DIE_KNEES } else { DIE_SIDE }
+        b.poise = if b.style == DIE_BACK { 0.45+0.60*w } else if leg { 0.22 } else { 0.35+0.55*w }
+        b.kneel = if knees { 0.60+0.9*w } else { 0.0 }
+        if b.style == DIE_KNEES { b.direction = contact_unit(pose_offset(b.ahead,side,(w-0.5)*1.1)) }
+        if b.style == DIE_SIDE {
+            b.direction = contact_unit(pose_axes(b.direction,0.6,side,if b.sore.x < 0.0 { -1.0 } else { 1.0 }))
+        }
+        if f.bleed >= 0.010 && b.blood > 0.3 && b.kneel > 0.0 { b.kneel += 1.2+1.2*w }
+    }
+    let place = fall_region(j,arm,leg,running,f.point.y-hip.y,facing)
+    let variant = Math.modulo(w*7.3+pick*3.1,1.0)*3.0
+    b.take = place*3+minf(2.0,variant).to_i32()
+    for i in 0u64..2u64 {
+        let sign = if i == 0 { -1.0f32 } else { 1.0f32 }
+        let elbow = FALL_ELL+i*3
+        keep[elbow] = pose_mix(keep[elbow],body_vec(sign*0.10,-0.26,0.02),0.75)
+        keep[elbow+1] = pose_mix(keep[elbow+1],body_vec(-sign*0.07,-0.10,0.20),0.75)
+    }
+    true
+}
+
+@export("grid_fall_strike")
+pub fn fall_strike(p: [DynamicsVec], mut q: [DynamicsVec], mut keep: [DynamicsVec],
+                   f: FallStrike, mut b: FallResponse) -> FallSearch needs { Math } {
+    assert p.len() == FALL_N && q.len() == FALL_N && keep.len() == FALL_N && f.dt > 0.0
+    let first = !f.shot && f.time < 0.02
+    let head = if f.cue >= 0 { f.cue == MN_NONE } else { contact_length(dyn_sub(f.point,p[FALL_HEAD])) < 0.19 }
+    if !first {
+        if head {
+            b.poise = 0.0
+            b.kneel = 0.0
+            b.tone = 0.12
+            b.stop = 0.0
+            b.blood = 0.0
+        }
+        if f.time < b.poise {
+            b.poise = minf(b.poise,f.time+0.45)
+            b.kneel *= 0.5
+        } else if f.time < b.poise+b.kneel { b.kneel = minf(b.kneel,f.time-b.poise+0.3) }
+    }
+    let best = 1000000000.0f32
+    let nearest = FALL_CHEST
+    for i in 0u64..FALL_N {
+        let delta = dyn_sub(p[i],f.point)
+        let r2 = dyn_dot(delta,delta)
+        let w = 0.10f32+0.75*Math.exp(-r2*22.0)
+        if first { w *= 0.55 }
+        if f.push > 0.0 { w = maxf(w,f.push*(0.42+0.58*Math.exp(-r2*4.5))) }
+        q[i] = dyn_sub(q[i],dyn_mul(f.impulse,f.dt*w))
+        if r2 < best {
+            best = r2
+            nearest = i
+        }
+    }
+    let flat = ped_flat(f.impulse)
+    if contact_length(flat) > 0.1 { b.threat = dyn_mul(contact_unit(flat),-1.0) }
+    b.joint = nearest.to_i32()
+    if f.cue >= 0 {
+        b.joint = f.joint
+        if b.manner < f.cue { b.manner = f.cue }
+        b.broken = b.broken || f.bone
+    }
+    if b.manner >= MN_LEGS { b.weak = [0.0;2] }
+    let axes = muscle_axes(p)
+    b.sore = fall_local(dyn_sub(f.point,p[FALL_CHEST]),axes)
+    let search = FallSearch { chest:p[FALL_CHEST], base:dyn_sub(p[0],body_vec(0.0,0.35,0.0)),
+                              rays:[body_vec(0.0,0.0,0.0);12], distance:0.0 }
+    if first && fall_stagger(p,q,mut keep,f,mut b,axes.front,head) {
+        search.distance = 1.05
+        for i in 0u64..12u64 {
+            let a = i.to_f32()*TAU/12.0
+            search.rays[i] = body_vec(Math.cos(a),0.0,Math.sin(a))
+        }
+    }
+    if b.tone > 0.25 && b.blood > 0.10 {
+        b.sore_time = f.time
+        b.flinch = f.time
+    }
+    search
+}
+
+// Both probes must see support. A kerb or a low car by itself is not a wall.
+@export("grid_fall_support")
+pub fn fall_support(mut b: FallResponse, s: FallSearch, high: [f32], low: [f32]) -> FallSupport {
+    assert high.len() == 12 && low.len() == 12
+    let wall = body_vec(0.0,0.0,0.0)
+    let near = s.distance
+    for i in 0u64..12u64 {
+        let d = maxf(high[i],low[i])
+        if d < near-0.02 {
+            near = d
+            wall = dyn_mul(s.rays[i],-1.0)
+        }
+    }
+    if near < s.distance {
+        b.poise = maxf(b.poise,0.9)
+        b.kneel = 0.0
+        b.style = DIE_KNEES
+        return FallSupport { normal:wall, plane:dyn_dot(s.chest,wall)-near }
+    }
+    FallSupport { normal:wall, plane:0.0 }
+}
+
+@export("grid_fall_knock")
+pub fn fall_knock(p: [DynamicsVec], mut q: [DynamicsVec], at: DynamicsVec, impulse: DynamicsVec, dt: f32) needs { Math } {
+    assert p.len() == FALL_N && q.len() == FALL_N
+    for i in 0u64..FALL_N {
+        let d = dyn_sub(p[i],at)
+        q[i] = dyn_sub(q[i],dyn_mul(impulse,dt*(0.25+0.75*Math.exp(-dyn_dot(d,d)*9.0))))
+    }
+}
+
+@export("grid_fall_rest_time")
+pub fn fall_rest_time(manner: i32, broken: bool) -> f32 {
+    if manner >= MN_LEGS { return 1000000000.0 }
+    if broken { return 28.0 }
+    if manner == MN_LEG { return 4.0 }
+    if manner == MN_NONE { 0.0 } else { 2.5 }
+}
+
+@export("grid_fall_recover_at")
+pub fn fall_recover_at(last: f32, kneel: f32, hp: f32) -> f32 {
+    last+kneel+3.0+6.0*(1.0-clamp(hp,0.0,1.0))
+}
+
+@export("grid_fall_settled")
+pub fn fall_settled(still: f32, raised: bool, time: f32, down: f32) -> bool {
+    (still > 0.30 && !(raised && time < 5.0+down)) || time > 7.0+down
+}
+@derive(Copy) @repr(C) pub struct FallBalance {
+    wall: DynamicsVec, time: f32, poise: f32, kneel: f32, slip: f32, stiff: f32
+    act: f32, blood: f32, drawn: f32, style: i32, shot: bool, folded: bool
+    weak: [f32;2], reach: [f32;2], opening: [f32;2]
+}
+
+priv fn fall_roll_side(folded: bool, wall: DynamicsVec, left: f32, right: f32) -> f32 needs { Math } {
+    if !folded || contact_length(wall) >= 0.5 || left <= 0.0 || Math.modulo(left*7.0,1.0) >= 0.55 {
+        return 0.0
+    }
+    if left < right { -1.0 } else { 1.0 }
+}
+
+priv fn fall_brace(b: FallBalance, since: f32) -> f32 needs { Math } {
+    if contact_length(b.wall) > 0.5 { return 0.0 }
+    if !b.shot { return 0.90*(1.0-smooth(0.30,0.75,b.time)) }
+    if b.folded && since >= 0.0 { return 0.0 }
+    if since < 0.0 { return if b.time < b.poise { b.stiff } else { 0.0 } }
+    if b.stiff < 0.95 { return b.stiff*(1.0-smooth(0.30,0.70,since)) }
+    b.stiff*(1.0-smooth(0.60,1.05,since))
+}
+
+priv fn fall_posture(b: FallBalance) -> FallPosture needs { Math } {
+    let down = b.poise+b.kneel
+    let flat = 0.0f32
+    if b.shot && contact_length(b.wall) < 0.5 {
+        let age = b.time-maxf(down,b.slip)
+        flat = if b.folded { smooth(0.7,1.8,age) } else { smooth(0.15,1.1,age) }
+        flat *= 1.0-b.act*smooth(0.12,0.4,b.blood)
+        if fall_roll_side(b.folded,b.wall,b.weak[0],b.weak[1]) != 0.0 { flat *= 0.35 }
+        flat *= 1.0-0.75*b.drawn
+    }
+    let stoop = if b.kneel > 0.0 && b.time > down { 0.9f32*(1.0-smooth(0.5,1.0,b.time-down)) } else { 0.0f32 }
+    FallPosture { flat, held:fall_brace(b,b.time-down), stoop, weak:b.weak,
+                  reach:b.reach, opening:b.opening, back:b.style == DIE_BACK && b.shot }
+}
+
+test "fall initialization keeps limb lengths, translation and spin including palm markers" {
+    provide { Math } {
+        let zero = body_vec(0.0,0.0,0.0)
+        let k = PedSkeleton { j:[zero;23] }
+        k.j[FALL_CHEST] = body_vec(0.0,0.5,0.0)
+        k.j[FALL_HIPR] = body_vec(0.0,0.0,0.1)
+        k.j[FALL_ANR] = body_vec(0.0,-0.8,0.1)
+        k.j[22] = body_vec(1.0,0.0,0.0)
+        let p = [zero;23]
+        let q = [zero;23]
+        let keep = [zero;19]
+        let links = [FallLink { a:0,b:1 };33]
+        let lengths = [0.0f32;33]
+        let m = fall_begin(mut p,mut q,mut keep,links,mut lengths,k,body_vec(3.0,0.0,0.0),body_vec(0.0,2.0,0.0),0.01)
+        assert lengths[32] == 0.5 && m.reach[1] == 0.8
+        assert dyn_abs(q[0].x+0.03) < 0.00001
+        assert dyn_abs(q[22].z-0.02) < 0.00001
+        assert fall_parent(FALL_HAR) == 9 && fall_parent(FALL_TOER) == 16
+    }
+}
+
+test "running carries the first fall forward, a second strike never restarts it" {
+    provide { Math } {
+        let v = body_vec(0.0,0.0,0.0)
+        let p = [v;19]
+        p[0].y = 0.9
+        p[1].y = 1.4
+        p[3].y = 1.7
+        p[14].z = 0.1
+        let q = p
+        q[0].x = -0.05
+        q[1].x = -0.05
+        let keep = [v;19]
+        let f = FallStrike { point:p[1], impulse:body_vec(-1.0,0.0,0.0), time:0.0, dt:0.01,
+                             push:0.0, bleed:0.0, cue:-1, joint:1, bone:false, shot:false }
+        let b = FallResponse { threat:v, sore:v, ahead:v, direction:v, weak:[1.0;2], poise:0.0,
+            kneel:0.0, tone:1.0, stop:0.0, stiff:1.0, blood:1.0, tall:0.0, sore_time:-1.0, flinch:-1.0,
+            joint:1, manner:0, style:0, take:0, broken:false }
+        let search = fall_strike(p,mut q,mut keep,f,mut b)
+        assert b.direction.x > 0.99 && b.take >= 24 && b.take < 27 && b.joint == 1
+        assert search.distance > 1.0 && b.flinch == 0.0
+        let high = [1.05f32;12]
+        let low = high
+        low[0] = 0.4
+        let air = fall_support(mut b,search,high,low)
+        assert air.normal.x == 0.0
+        high[0] = 0.5
+        let wall = fall_support(mut b,search,high,low)
+        assert wall.normal.x == -1.0 && b.poise == 0.9
+        f.shot = true
+        f.time = 0.1
+        f.cue = MN_LEGS
+        f.bone = true
+        f.joint = 13
+        let next = fall_strike(p,mut q,mut keep,f,mut b)
+        assert next.distance == 0.0 && b.poise < 0.6 && b.broken && b.weak[0] == 0.0
+        assert b.joint == 13 && b.flinch == f.time
+    }
+}
+
+test "kneeling releases leg extension and wall support cancels bracing" {
+    provide { Math } {
+        let b = FallBalance { wall:body_vec(0.0,0.0,0.0), time:0.1, poise:0.3, kneel:0.5, slip:0.0,
+            stiff:1.0, act:0.0, blood:1.0, drawn:0.0, style:DIE_KNEES, shot:true, folded:false,
+            weak:[1.0;2], reach:[0.8;2], opening:[1.0;2] }
+        assert fall_posture(b).held == 1.0
+        b.time = 0.6
+        assert fall_posture(b).held == 0.0
+        b.time = 0.9
+        b.folded = true
+        assert fall_posture(b).stoop > 0.8 && fall_posture(b).held == 0.0
+        b.wall.x = 1.0
+        b.time = 3.0
+        assert fall_posture(b).flat == 0.0 && fall_posture(b).held == 0.0
+        assert fall_rest_time(2,false) == 4.0 && fall_rest_time(7,true) > 10000.0
+        assert fall_recover_at(1.0,0.0,0.5) == 7.0
+        assert !fall_settled(0.5,true,2.0,0.2) && fall_settled(0.5,true,6.0,0.2)
+    }
+}

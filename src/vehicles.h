@@ -10973,13 +10973,7 @@ static float carsGround(vec3 p, float yMax, int *who, int skip = -1) {
 
 // What the trunk and the arms do between the hit and the fall, three ways for every place a bullet can strike. After Vibe (fall_reaction.h, MIT).
 // at: when he catches himself, as a part of the time he has left; drop: how far his knees give, m; then the two poses in degrees, the second as he lets go.
-struct FallKey {
-  float fold, lean, twist, chin, arm[2], reach[2];  // arm: out to the side, reach: swung forward; the struck side first
-};
-struct FallTake {
-  float at, drop;
-  FallKey hold, go;
-};
+using FallTake = gridlock_FallTake;
 static const FallTake FALLS[] = {
     // chest
     {.25f, .07f, {-9, 1, -4, -4, {17, 8}, {-8, -6}}, {-3, 6, 3, 11, {6, 15}, {6, 4}}},  // heel stagger
@@ -11074,243 +11068,40 @@ struct Ragdoll {
   // A body goes over like a felled tree, not like a dropped rope: until it is on the ground hips and knees keep most of the length they had when it
   // lost its balance, so it turns about its feet and comes down beside them. reach: hip to ankle, open_: chest to knee, both as he stood.
   float reach[2] = {}, open_[2] = {}, stiff = 1;
-  // Off his knees one goes flat on his front, the next over a shoulder and stays on his side with his knees drawn up. -1, 1: which side, 0: on his front.
-  float aside() const { return folded && len(wall) < .5f && weak[0] > 0 && fmodf(weak[0] * 7, 1) < .55f ? (weak[0] < weak[1] ? -1.f : 1.f) : 0.f; }
-  float brace() const {
-    if (len(wall) > .5f) return 0;
-    if (!shot) return .90f * (1 - smooth(.30f, .75f, t));
-    const float s = t - down();
-    if (folded && s >= 0) return 0;  // straight legs would prop his seat up
-    return stiff * (s < 0 ? (t < poise ? 1.f : 0.f) : 1 - smooth(stiff < .95f ? .30f : .60f, stiff < .95f ? .70f : 1.05f, s));
-  }
-  void stagger(vec3 at, vec3 dv, float dt) {
-    const float w = .5f + .5f * sinf(p[0].x * 91 + p[0].z * 37), w2 = .5f + .5f * sinf(p[0].x * 53 - p[0].z * 71), foot = std::min(p[J_ANL].y, p[J_ANR].y);
-    vec3 r0, u0, f0;
-    axes(r0, u0, f0);
-    ahead = norm(flat(f0) + vec3{1e-4f, 0, 0});
-    const vec3 run = flat(vel(dt)), side{-ahead.z, 0, ahead.x};
-    go = len(flat(dv)) > .1f ? norm(flat(dv)) : ahead * -1.f;
-    if (cue >= 0 ? cue == MN_NONE || cue == MN_NUMB : len(at - p[J_HEAD]) < .19f) {  // no time to stagger: he goes over the way the shot went, all at once
-      poise = kneel = 0, tone = .22f, dieAt = 0, stiff = .93f, style = dot(go, ahead) < 0 ? DIE_BACK : DIE_KNEES;
-      return;
-    }
-    dieAt = t + 3.5f + 5.f * w;
-    tall = p[J_PELVIS].y - foot;
-    if (tall < .55f) return;  // sitting, crawling or lying already
-    const bool leg = woundJ >= J_HIPL && woundJ < J_SOL && at.y < p[J_PELVIS].y - .09f,  // the hip joints lie beside the belly
-               arm = woundJ >= J_SHL && woundJ < J_HIPL;
-    const float from = dot(go, ahead);  // 1: struck from behind
-    if (len(run) > 2.5f)
-      style = DIE_KNEES, go = norm(run), poise = .40f + .35f * w, kneel = 0;  // his legs cannot keep up with him any more
-    else {
-      // Most go over the way the shot pushes them; few drop on their knees first, more often with a bullet in the leg.
-      const bool knees = w2 > (leg ? .62f : .88f);
-      style = knees ? DIE_KNEES : (arm || leg) && w2 < .5f ? DIE_SIDE : from < -.35f ? DIE_BACK : from > .35f ? DIE_KNEES : DIE_SIDE;
-      poise = style == DIE_BACK ? .45f + .60f * w : leg ? .22f : .35f + .55f * w;
-      kneel = knees ? .60f + .9f * w : 0;
-      if (style == DIE_KNEES) go = norm(ahead + side * ((w - .5f) * 1.1f));
-      if (style == DIE_SIDE) go = norm(go * .6f + side * (sore.x < 0 ? -1.f : 1.f));
-      if (bleed >= .010f && blood > .3f && kneel > 0) kneel += 1.2f + 1.2f * w;  // still conscious: he will not lie down yet
-    }
-    const int place = len(run) > 2.5f ? 8 : leg ? (woundJ == J_ANL || woundJ == J_ANR || woundJ == J_TOEL || woundJ == J_TOER ? 7 : 6) : arm ? (woundJ == J_HAL || woundJ == J_HAR ? 5 : 4) : at.y < p[J_PELVIS].y + .16f ? 3 : fabsf(from) < .48f ? 2 : from > 0 ? 1 : 0;
-    take = place * 3 + std::min(2, (int)(fmodf(w * 7.3f + w2 * 3.1f, 1.f) * 3));
-    for (int k = 0; k < 2; k++) {  // whatever the arms were doing, they come down in front of him
-      const float o = k ? 1.f : -1.f;
-      keep[k ? J_ELR : J_ELL] = lerp(keep[k ? J_ELR : J_ELL], vec3{o * .10f, -.26f, .02f}, .75f);
-      keep[k ? J_HAR : J_HAL] = lerp(keep[k ? J_HAR : J_HAL], vec3{o * -.07f, -.10f, .20f}, .75f);
-    }
-    for (int k = 0; k < 2; k++) plant[k] = lift[k] = p[k ? J_ANR : J_ANL], swing[k] = 0;
-    float near_ = 1.05f;
-    for (int k = 0; k < 12; k++) {
-      const vec3 d{cosf(k * TAU / 12), 0, sinf(k * TAU / 12)};
-      if (const float a = W.ray(p[J_CHEST], d, near_), b = W.ray(p[J_PELVIS] - vec3{0, .35f, 0}, d, near_); std::max(a, b) < near_ - .02f) near_ = std::max(a, b), wall = d * -1.f;
-    }
-    if (len(wall) > .5f) wallD = dot(p[J_CHEST], wall) - near_, poise = std::max(poise, .9f), kneel = 0, style = DIE_KNEES;
-  }
-  void stand(float dt) {
-    const float e = t / poise, firm = 1 - smooth(.60f, 1.f, e);
-    const FallTake &how = FALLS[take];
-    const float c0 = smooth(0, how.at, e), c1 = smooth(how.at, 1, e), hurt = sore.x < 0 ? -1.f : 1.f;
-    auto key = [&](float a, float b) { return lerp(a * c0, b, c1) * (1.7f * PI / 180); };  // drawn larger than measured: it has to read from across the street
-    vec3 r, u, f;
-    axes(r, u, f);
-    f = norm(flat(f) + vec3{1e-4f, 0, 0}), r = norm(flat(r) + vec3{0, 0, 1e-4f});
-    // The hit sends him back step by step, or to the side; doubled up he hardly gets anywhere.
-    if (len(wall) < .5f) {
-      const vec3 drift = go * ((style == DIE_KNEES ? .12f : .50f) * (1 - .7f * e) * firm * dt * .5f);
-      for (int j : {(int)J_PELVIS, (int)J_HIPL, (int)J_HIPR, (int)J_CHEST, (int)J_NECK, (int)J_SHL, (int)J_SHR, (int)J_HEAD}) p[j] += drift, q[j] += drift * .9f;
-    }
-    const vec3 com = p[J_PELVIS] + flat(vel(dt)) * .16f, off = flat(com - (plant[0] + plant[1]) * .5f);
-    if (swing[0] <= 0 && swing[1] <= 0 && len(off) > .12f) {  // about to topple: the foot left behind goes where he is falling to
-      const vec3 d = norm(off);
-      const int k = dot(plant[0], d) < dot(plant[1], d) ? 0 : 1;
-      lift[k] = plant[k];
-      vec3 to = com + d * .13f + r * (k ? .15f : -.15f);  // legs well apart, like somebody who has lost his balance
-      const float y = W.ground(to.x, to.z, plant[k].y + .3f).y + ANKLE;
-      to.y = fabsf(y - plant[k].y) < .35f ? y : plant[k].y;
-      plant[k] = to, swing[k] = STEP;
-    }
-    for (int k = 0; k < 2; k++) {
-      vec3 to = plant[k];
-      if (swing[k] > 0) {
-        swing[k] -= dt;
-        const float s = 1 - sat(swing[k] / STEP);
-        to = lerp(lift[k], plant[k], s) + vec3{0, .09f * sinf(PI * s), 0};
-      }
-      const int a = k ? J_ANR : J_ANL, b = k ? J_TOER : J_TOEL;
-      const vec3 d = (to - p[a]) * (.7f * firm);
-      for (int j : {a, b}) p[j] += d, q[j] = lerp(q[j], p[j], firm);
-    }
-    auto pull = [&](int j, vec3 d, float k) { p[j] += d * (k * firm), q[j] += d * (k * firm * .7f); };
-    const float up = std::min(plant[0].y, plant[1].y) + tall * (style == DIE_BACK ? 1 - .07f - .06f * e : 1 - .04f * e - (kneel > 0 ? .20f : .07f) * e * e) - how.drop * c0 * (kneel > 0 ? .6f : .2f) - p[J_PELVIS].y;
-    const vec3 under = flat((plant[0] + plant[1]) * .5f - p[J_PELVIS]) * .10f + vec3{0, std::max(0.f, up), 0};
-    for (int j : {(int)J_PELVIS, (int)J_HIPL, (int)J_HIPR}) pull(j, under, .24f);
-    const float reel = sinf(t * 6.1f + weak[0] * 9);
-    vec3 lean = len(wall) > .5f       ? norm(vec3{0, 1, 0} - wall * .15f)
-                      : style == DIE_BACK ? norm(vec3{0, 1, 0} + f * (.22f - .42f * smooth(.55f, 1.f, e)) + r * (.13f * reel))
-                                          : norm(vec3{0, 1, 0} + f * (.10f + .50f * e) + r * (sat(e * 2) * clampf(sore.x * 1.6f, -.25f, .25f) + .05f * reel));
-    if (len(wall) < .5f) lean = norm(lean + f * key(how.hold.fold, how.go.fold) + r * (hurt * key(how.hold.lean, how.go.lean)));
-    pull(J_CHEST, p[J_PELVIS] + lean * L[0] - p[J_CHEST], .16f);
-    pull(J_NECK, p[J_CHEST] + lean * L[1] - p[J_NECK], .12f);
-    pull(J_HEAD, p[J_NECK] + norm(lean + f * key(how.hold.chin, how.go.chin)) * len(p[J_HEAD] - p[J_NECK]) - p[J_HEAD], .08f);
-    if (len(wall) < .5f) {  // hips and shoulders keep facing the way he faced; hit in the side, he is spun round
-      const float turn = style == DIE_SIDE ? (sore.x < 0 ? -1.2f : 1.2f) * smooth(0, .7f, e) : hurt * key(how.hold.twist, how.go.twist);
-      const vec3 a2 = ahead * cosf(turn) + vec3{-ahead.z, 0, ahead.x} * sinf(turn), s2{-a2.z, 0, a2.x};
-      for (int c : {(int)J_SHL, (int)J_HIPL}) {
-        const int d = c + 3;
-        const vec3 mid = (p[c] + p[d]) * .5f;
-        const float half = len(p[c] - p[d]) * .5f;
-        pull(c, mid - s2 * half - p[c], .07f), pull(d, mid + s2 * half - p[d], .07f);
-      }
-    }
-    if (len(wall) < .5f)  // the free arm, or both, out to the sides and rowing
-      for (int k = 0; k < 2; k++) {
-        const int sh = k ? J_SHR : J_SHL;
-        const bool holds = style != DIE_BACK && k == (sore.x >= 0);
-        if (holds) continue;
-        const float o = k ? 1.f : -1.f, beat = sinf(t * 7.3f + k * 1.9f + weak[1] * 5), wide = (style == DIE_BACK ? 1.f : .55f) * (1 - .25f * e);
-        const int far_ = o != hurt;
-        const float out = .28f * key(how.hold.arm[far_], how.go.arm[far_]), fore = .28f * key(how.hold.reach[far_], how.go.reach[far_]);
-        const vec3 el = p[sh] + r * (o * (.21f * wide + out)) + f * fore - u * (.17f + .05f * beat) + f * (.06f + .06f * beat);
-        pull(sh + 1, el - p[sh + 1], .05f);
-        pull(sh + 2, el + r * (o * (.13f * wide + out)) + f * fore + u * (.05f + .13f * beat) + f * (.17f + .06f * beat) - p[sh + 2], .05f);
-      }
-  }
-  static constexpr float STEP = .24f;
-  // On his knees, sitting back on his heels: the head hangs, one hand holds the wound, the other hangs or props him up.
-  void kneeling() {
-    const float s = t - poise, in = smooth(0, .22f, s), out = 1 - smooth(kneel - .35f, kneel, s), k = in * out;
-    const vec3 side{-ahead.z, 0, ahead.x};
-    auto pull = [&](int j, vec3 d, float m) { p[j] += d * (m * k), q[j] += d * (m * k * .9f); };
-    if (s < .02f) kneeAt = flat(p[J_PELVIS] + vel() * .08f) + ahead * .12f;
-    const vec3 mid = flat(kneeAt);
-    for (int h = 0; h < 2; h++) {
-      const int hip = h ? J_HIPR : J_HIPL;
-      const float o = h ? 1.f : -1.f, y = W.ground(p[hip + 1].x, p[hip + 1].z, p[hip + 1].y + .3f).y;
-      pull(hip + 1, flat(kneeAt + side * (o * .14f) - p[hip + 1]) + vec3{0, y + .07f - p[hip + 1].y, 0}, .20f);
-      pull(hip + 2, p[hip + 1] - ahead * (L[17] * .97f) + vec3{0, .03f, 0} - p[hip + 2], .10f);
-    }
-    const float y = W.ground(p[0].x, p[0].z, p[0].y + .3f).y, sag = smooth(.3f, kneel, s), sway = sinf(t * 2.3f + weak[0] * 7);
-    const vec3 seat = mid - ahead * (.10f + .16f * sag);
-    for (int j : {(int)J_PELVIS, (int)J_HIPL, (int)J_HIPR}) pull(j, flat(seat - p[J_PELVIS]) * .5f + vec3{0, std::max(0.f, y + lerp(.50f, .36f, sag) - p[J_PELVIS].y), 0}, .16f);
-    const vec3 lean = norm(vec3{0, 1, 0} + ahead * (.12f + .40f * sag * sag) + side * (.09f * sway));
-    pull(J_CHEST, p[J_PELVIS] + lean * L[0] - p[J_CHEST], .34f);
-    pull(J_NECK, p[J_CHEST] + norm(lean + ahead * .15f) * L[1] - p[J_NECK], .26f);
-  }
-  bool slack(int h) const { return h ? weak[1] < weak[0] : weak[0] <= weak[1]; }  // the leg that gives first
-  // Over he goes: the trunk follows one direction and stays long, instead of dropping into a heap. Whoever still can puts out his hands.
-  void topple(float since) {
-    const float k = 1 - smooth(.35f, .85f, since);
-    if (k <= 0) return;
-    const float a = (style == DIE_BACK ? 6.5f : 7.f) * k / (120.f * 120.f);
-    for (int j : {(int)J_CHEST, (int)J_NECK, (int)J_HEAD, (int)J_SHL, (int)J_SHR}) p[j] += go * (a * (j == J_CHEST ? 1.f : 1.3f));
-    for (int j : {(int)J_KNL, (int)J_KNR}) p[j] -= go * (a * (kneel > 0 ? .5f : .15f));
-    if (kneel <= 0 && poise > 0)  // his feet stay where they were and he turns about them
-      for (int h = 0; h < 2; h++) {
-        const int an = h ? J_ANR : J_ANL;
-        const vec3 d = flat(plant[h] - p[an]) * ((style == DIE_BACK && slack(h) ? .05f : .25f) * k);
-        p[an] += d, q[an] += d;
-      }
-    if (style == DIE_BACK && poise > 0) {  // backwards nobody goes over like a board: the seat drops first, the weaker leg gives, the arms fly out
-      vec3 r, u, f;
-      axes(r, u, f);
-      const float g = k / (120.f * 120.f), late = smooth(.12f, .4f, since);
-      for (int j : {(int)J_PELVIS, (int)J_HIPL, (int)J_HIPR}) p[j].y -= 5 * g;
-      for (int h = 0; h < 2; h++) {
-        const vec3 out = r * (h ? 1.f : -1.f);
-        p[h ? J_HAR : J_HAL] += (out * (5 + 9 * weak[h]) + u * (slack(h) ? 7.f : 1.f)) * g;
-        p[h ? J_ANR : J_ANL] += out * ((slack(h) ? 5.f : 2.f) * late * g);
-        if (slack(h)) p[h ? J_KNR : J_KNL] += (out * 2 + vec3{0, 6, 0}) * g;
-      }
-    }
-    if (style == DIE_KNEES)  // forwards means on his front: shoulders and hips stay level on the way down
-      for (int l : {(int)J_SHL, (int)J_HIPL}) {
-        const float d = (p[l].y - p[l + 3].y - aside() * (l == J_SHL ? .30f : .24f)) * .10f * k;
-        p[l].y -= d, q[l].y -= d, p[l + 3].y += d, q[l + 3].y += d;
-      }
-  }
-  // Whoever is awake looks where he will land: high up the arms row, close to the ground the hands go there first, elbows bent, and take the speed out
-  // of the trunk (after boris-bikes, src/ragdoll/fall.js, MIT).
-  void guard() {
-    if (t < down() || tone < .3f || blood < .05f || lies >= 6) return;
-    const vec3 v = (p[J_CHEST] - q[J_CHEST]) * 120.f;
-    const float h = p[J_CHEST].y - W.ground(p[J_CHEST].x, p[J_CHEST].z, p[J_CHEST].y).y, w = smooth(.3f, 1.4f, -v.y);
-    if (h < .20f || w <= 0) return;
-    const float s = (v.y + sqrtf(v.y * v.y + 22.4f * h)) / 11.2f, near_ = 1 - smooth(.45f, .75f, s), able = w * (shot ? .7f * std::min(1.f, tone) : 1.f);
-    vec3 r, u, f;
-    axes(r, u, f);
-    float held = 0;
-    for (int k = 0; k < 2; k++) {
-      const int sh = k ? J_SHR : J_SHL, ha = sh + 2;
-      if (shot && woundJ >= sh && woundJ <= ha) continue;
-      const float o = k ? 1.f : -1.f, beat = t * 9 + k * 2.4f + weak[0] * 6;
-      vec3 to = p[sh] + flat(v) * (std::min(s, .4f) * .45f) + norm(flat(r) + vec3{0, 0, 1e-4f}) * (o * .10f);
-      const float y = W.ground(to.x, to.z, p[sh].y).y + .04f;
-      to.y = y;
-      to = lerp(p[sh] + r * (o * .42f) + u * (.22f * sinf(beat)) + f * (.24f * cosf(beat)), to, near_);
-      vec3 d = to - p[ha];
-      if (const float l = len(d); l > .4f) d *= .4f / l;
-      p[ha] += d * (.075f * able), q[ha] += d * (.045f * able);
-      if (p[ha].y - y < .05f && len(p[ha] - p[sh]) > .20f) held += .5f * able;
-    }
-    if (held > 0)
-      for (int j : {(int)J_CHEST, (int)J_NECK, (int)J_HEAD, (int)J_SHL, (int)J_SHR})
-        if (const float vy = p[j].y - q[j].y; vy < 0) q[j].y += vy * (.09f * held);
-  }
   float drawn = 0;  // how far he is drawn together just now
-  static int above(int i) {  // the joint a limb hangs from, -1: part of the trunk
-    static const int8_t A[J_SOL] = {-1, -1, -1, J_NECK, J_HEAD, -1, J_SHL, J_ELL, -1, J_SHR, J_ELR, -1, J_HIPL, J_KNL, -1, J_HIPR, J_KNR, J_ANL, J_ANR};
-    return A[i];
-  }
   void axes(vec3 &r, vec3 &u, vec3 &f) const {
     u = norm(p[J_CHEST] - p[J_PELVIS]);
     f = norm(cross(u, p[J_HIPR] - p[J_HIPL]));
     r = cross(f, u);
   }
   void muscles() {
-    const float since = std::max(0.f, t - down()), lain = std::max(0.f, t - std::max(down(), slipT));  // lain: since nothing held him any more, be it his legs or a wall
-    heap = false;
-    const bool sits = len(wall) > .5f;
-    if (lain > 6 && !sits) return;  // whoever bleeds to death against a wall leans there to the end
-    if (shot && len(wall) < .5f && style != DIE_KNEES && t < poise && t > poise - .03f && dot(p[J_CHEST] - p[J_PELVIS], ahead) > .09f)
-      style = DIE_KNEES, go = ahead, kneel = .45f + .5f * weak[0];  // doubled up over the wound nobody falls on his back: down on his knees, then forwards
-    if (t < down()) folded = kneel > 0 || (style != DIE_BACK && std::min(len(p[J_CHEST] - p[J_KNL]) / open_[0], len(p[J_CHEST] - p[J_KNR]) / open_[1]) < .86f);
-    if (t < poise) stand(1 / 120.f);
-    else if (t < down()) kneeling();
-    else if (shot && !sits) {
-      topple(since);
-      if (const float e = p[J_PELVIS].y - std::max(p[J_CHEST].y, p[J_HEAD].y) - .05f; e > 0)  // the seat is the heaviest part: it never stays up while the head is down
-        for (int j : {(int)J_PELVIS, (int)J_HIPL, (int)J_HIPR}) p[j].y -= std::min(e, .3f) * .06f;
-      if (folded && since > .15f) {  // off his knees the legs slide out behind him, or he would lie there with his seat up
-        const float up = p[J_PELVIS].y - std::min(p[J_ANL].y, p[J_ANR].y);
-        if (up > (aside() != 0 ? .24f : .14f))
-          for (int h : {(int)J_KNL, (int)J_KNR}) {
-            const vec3 d = go * (std::min(up, .4f) * .018f);  // moved, not thrown: no speed comes of it
-            p[h] -= d, q[h] -= d, p[h + 1] -= d * 1.4f, q[h + 1] -= d * 1.4f;
-          }
+    using Point = gridlock_DynamicsVec;
+    const auto point = [](vec3 v) { return __builtin_bit_cast(Point,v); };
+    const gridlock_FallControl control{t,poise,slipT,tall,sore.x,tone,blood,{weak[0],weak[1]},
+        {open_[0],open_[1]},point(wall),point(ahead),woundJ,lies,shot};
+    gridlock_FallTrack track{{point(plant[0]),point(plant[1])},{point(lift[0]),point(lift[1])},
+        {swing[0],swing[1]},point(go),point(kneeAt),style,kneel,folded,false,false,0,0};
+    gridlock_FallGround ground{};
+    // A transfer requests one floor height, a kneel three. A landing may
+    // request the two palm heights after measuring chest clearance.
+    do {
+      bloodCall<grid_fall_control>(reinterpret_cast<Point *>(p),J_SOL,reinterpret_cast<Point *>(q),J_SOL,
+                                   L,33,&control,&FALLS[take],&track,&ground);
+      for (int i=0;i<ground.count;++i) {
+        const auto v=ground.points[i];
+        ground.heights[i]=W.ground(v.x,v.z,v.y).y;
       }
+    } while (ground.count);
+    heap=false;
+    if (track.resting) return;
+    for (int i=0;i<2;++i) {
+      plant[i]=__builtin_bit_cast(vec3,track.plant[i]);
+      lift[i]=__builtin_bit_cast(vec3,track.lift[i]);
+      swing[i]=track.swing[i];
     }
-    if (!sits) guard();
+    go=__builtin_bit_cast(vec3,track.direction);
+    kneeAt=__builtin_bit_cast(vec3,track.knee);
+    style=track.style, kneel=track.kneel, folded=track.folded;
     // The remaining posture updates share the same 19 positions and history.
     // The weaker side uses the first set of angles in each resting pose.
     static const gridlock_FallRest HOW[] = {
@@ -11320,18 +11111,12 @@ struct Ragdoll {
         {{112, 62}, {100, 60}, {46, 20}, {110, 45}},  // both knees out
         {{20, 75}, {25, 110}, {8, 34}, {5, 95}},    // half on one arm
     };
-    static const auto parents = [] {
-      std::array<int, J_SOL> ids{};
-      for (int i = 0; i < J_SOL; ++i) ids[i] = above(i);
-      return ids;
-    }();
-    using Point = gridlock_DynamicsVec;  // layout checked in step()
-    const gridlock_FallMuscleFrame frame{t, since, lain, down(), poise, wallD, tone,
+    const gridlock_FallMuscleFrame frame{t, track.since, track.lain, down(), poise, wallD, tone,
         {weak[0], weak[1]}, lies, __builtin_bit_cast(Point, sore), soreT, flinchT, blood,
-        bleed, woundJ, shot, sits, manner == MN_NONE};
+        bleed, woundJ, shot, track.seated, manner == MN_NONE};
     gridlock_FallAttitude state{__builtin_bit_cast(Point, wall), slipT, drawn, still, heap};
     bloodCall<grid_fall_muscles>(reinterpret_cast<Point *>(p), J_SOL, reinterpret_cast<Point *>(q), J_SOL,
-        reinterpret_cast<const Point *>(keep), J_SOL, parents.data(), parents.size(), L, 33,
+        reinterpret_cast<const Point *>(keep), J_SOL, L, 33,
         HOW, sizeof(HOW) / sizeof(*HOW), &frame, &state);
     wall = __builtin_bit_cast(vec3, state.wall);
     slipT = state.slip;
@@ -11355,63 +11140,61 @@ struct Ragdoll {
     upT = -1, tape = -1;
     skip = skipVeh;
     over = -1;
-    for (int i = 0; i < 33; i++) L[i] = len(k.j[C[i][0]] - k.j[C[i][1]]);
-    for (int h = 0; h < 2; h++) {
-      const int hip = h ? J_HIPR : J_HIPL;
-      reach[h] = len(k.j[hip] - k.j[hip + 2]), open_[h] = len(k.j[J_CHEST] - k.j[hip + 1]);
+    using Point = gridlock_DynamicsVec;
+    const auto pose = __builtin_bit_cast(gridlock_PedSkeleton,k);
+    const auto velocity=__builtin_bit_cast(Point,v), angular=__builtin_bit_cast(Point,spin);
+    const auto measures=bloodCall<grid_fall_begin>(
+        reinterpret_cast<Point *>(p),J_N,reinterpret_cast<Point *>(q),J_N,reinterpret_cast<Point *>(keep),J_SOL,
+        reinterpret_cast<const gridlock_FallLink *>(C),33,L,33,&pose,&velocity,&angular,dt);
+    for (int h=0;h<2;++h) {
+      reach[h]=measures.reach[h];
+      open_[h]=measures.opening[h];
+      weak[h]=measures.weak[h];
     }
-    stiff = 1;
-    for (int i = 0; i < J_N; i++) {
-      p[i] = k.j[i];
-      q[i] = p[i] - (v + cross(spin, k.j[i] - k.j[J_PELVIS])) * dt;
-    }
-    vec3 r, u, f;
-    axes(r, u, f);
-    for (int i = 0; i < J_SOL; i++)
-      if (const int a = above(i); a >= 0) {
-        const vec3 d = p[i] - p[a];
-        keep[i] = {dot(d, r), dot(d, u), dot(d, f)};
-      }
+    stiff=1;
     exitT = -1;
     soreT = -1, slipT = poise = kneel = 0, tone = 1, dieAt = 0, wall = {0, 0, 0};
     woundJ = J_CHEST, flinchT = -1, bleedPoolT = 0, blood = 1, bleed = 0;
-    const float w = .5f + .5f * sinf(p[0].x * 37 + p[0].z * 53);  // no two fall alike: one knee gives way before the other
-    weak[0] = .25f + .75f * w, weak[1] = 1.f - .75f * w;
   }
-  // A bullet weighs nothing: it jerks the part it strikes and hardly moves the rest. Close-range shotgun blasts add a realistic capped torso push.
+  // Blood selects the response, shifts the joint histories and requests any
+  // world contacts. The host resolves the two ray origins against the map.
   void pierce(vec3 at, vec3 dv, float dt = 1 / 120.f, float push = 0.f) {
-    const bool first = !shot && t < .02f;
-    if (!first && (cue >= 0 ? cue == MN_NONE : len(at - p[J_HEAD]) < .19f)) poise = kneel = 0, tone = .12f, dieAt = 0, blood = 0;
-    if (!first && t < poise) poise = std::min(poise, t + .45f), kneel *= .5f;  // every further hit costs him time
-    else if (!first && t < down()) kneel = std::min(kneel, t - poise + .3f);
-    for (int i = 0; i < J_SOL; i++) {
-      const float r2 = dot(p[i] - at, p[i] - at);
-      float w = .10f + .75f * expf(-r2 * 22);
-      if (first) w *= .55f;  // he braces himself, the shove goes into his legs
-      if (push > 0.f) w = std::max(w, push * (.42f + .58f * expf(-r2 * 4.5f)));
-      q[i] -= dv * (dt * w);
+    static_assert(MN_NONE==0 && MN_LEG==2 && MN_LEGS==7 && MN_NUMB==8);
+    static_assert(DIE_BACK==0 && DIE_KNEES==1 && DIE_SIDE==2);
+    using Point=gridlock_DynamicsVec;
+    const gridlock_FallStrike frame{__builtin_bit_cast(Point,at),__builtin_bit_cast(Point,dv),
+                                    t,dt,push,bleed,cue,cueJ,cueBone,shot};
+    gridlock_FallResponse state{__builtin_bit_cast(Point,threat),__builtin_bit_cast(Point,sore),
+        __builtin_bit_cast(Point,ahead),__builtin_bit_cast(Point,go),{weak[0],weak[1]},poise,kneel,tone,
+        dieAt,stiff,blood,tall,soreT,flinchT,woundJ,manner,style,take,broken};
+    const auto search=bloodCall<grid_fall_strike>(reinterpret_cast<const Point *>(p),J_SOL,
+        reinterpret_cast<Point *>(q),J_SOL,reinterpret_cast<Point *>(keep),J_SOL,&frame,&state);
+    if (search.distance>0) {
+      plant[0]=lift[0]=p[J_ANL];
+      plant[1]=lift[1]=p[J_ANR];
+      swing[0]=swing[1]=0;
+      const auto top=__builtin_bit_cast(vec3,search.chest), bottom=__builtin_bit_cast(vec3,search.base);
+      float high[12],low[12];
+      for (int i=0;i<12;++i) {
+        const auto d=__builtin_bit_cast(vec3,search.rays[i]);
+        high[i]=W.ray(top,d,search.distance);
+        low[i]=W.ray(bottom,d,search.distance);
+      }
+      const auto support=bloodCall<grid_fall_support>(&state,&search,high,12,low,12);
+      wall=__builtin_bit_cast(vec3,support.normal);
+      wallD=support.plane;
     }
-    still = 0;
-    act = 0;
-    if (len(flat(dv)) > .1f) threat = norm(flat(dv)) * -1.f;
-    shot = true;
-    lastShot = t;
-    int bestJ = J_CHEST;
-    float bestD = 1e9f;
-    for (int i = 0; i < J_SOL; i++)
-      if (const float d2 = dot(p[i] - at, p[i] - at); d2 < bestD) bestD = d2, bestJ = i;
-    woundJ = cue >= 0 ? cueJ : bestJ;
-    if (cue >= 0) manner = std::max(manner, cue), broken |= cueBone;
-    if (manner >= MN_LEGS) weak[0] = weak[1] = 0;
-    vec3 r, u, f;
-    axes(r, u, f);
-    const vec3 d = at - p[J_CHEST];
-    sore = {dot(d, r), dot(d, u), dot(d, f)};
-    if (first) stagger(at, dv, dt);
-    if (tone > .25f && blood > .10f) {
-      soreT = t;
-      flinchT = t;
-    }
+    threat=__builtin_bit_cast(vec3,state.threat);
+    sore=__builtin_bit_cast(vec3,state.sore);
+    ahead=__builtin_bit_cast(vec3,state.ahead);
+    go=__builtin_bit_cast(vec3,state.direction);
+    weak[0]=state.weak[0], weak[1]=state.weak[1];
+    poise=state.poise, kneel=state.kneel, tone=state.tone, dieAt=state.stop, stiff=state.stiff;
+    blood=state.blood, tall=state.tall, soreT=state.sore_time, flinchT=state.flinch;
+    woundJ=state.joint, manner=state.manner, style=state.style, take=state.take, broken=state.broken;
+    still=act=0;
+    shot=true;
+    lastShot=t;
   }
   // Shot in the legs and lying on his front, he drags himself on by his arms, pull by pull, the way his head points. The legs come along.
   float crawled = 0, groanT = 0;
@@ -11426,7 +11209,7 @@ struct Ragdoll {
   inline static int cue = -1, cueJ = J_CHEST;  // set by the shot for the next pierce()
   inline static bool cueBone = false;
   bool broken = false;  // a leg that will not carry him
-  float abed() const { return manner >= MN_LEGS ? 1e9f : broken ? 28.f : manner == MN_LEG ? 4.f : manner ? 2.5f : 0.f; }  // how much longer than others he stays down
+  float abed() const { return bloodCall<grid_fall_rest_time>(manner,broken); }
   bool legShot() const { return manner == MN_LEG; }
   bool crawl(float dt) {
     switch (manner) {
@@ -11596,11 +11379,14 @@ struct Ragdoll {
     return true;
   }
   void hit(vec3 at, vec3 dv, float dt = 1 / 120.f) {
-    for (int i = 0; i < J_SOL; i++) q[i] -= dv * (dt * (.25f + .75f * expf(-dot(p[i] - at, p[i] - at) * 9)));
+    using Point=gridlock_DynamicsVec;
+    const auto point=__builtin_bit_cast(Point,at), impulse=__builtin_bit_cast(Point,dv);
+    bloodCall<grid_fall_knock>(reinterpret_cast<const Point *>(p),J_SOL,
+                               reinterpret_cast<Point *>(q),J_SOL,&point,&impulse,dt);
     still = 0;
   }  // a knock at a point: dv is the change of speed right there
   vec3 vel(float dt = 1 / 120.f) const { return ((p[0] - q[0]) + (p[1] - q[1])) * (.5f / dt); }
-  bool settled() const { return (still > .30f && !(heap && t < 5 + down())) || t > 7 + down(); }
+  bool settled() const { return bloodCall<grid_fall_settled>(still,heap,t,down()); }
   // Getting up as it was recorded: the take whose early moments are nearest to how he lies (after boris-bikes, src/ragdoll/getup.js, MIT).
   int tape = -1;  // take in getups, -1: the short way
   bool flip = false;
@@ -11673,8 +11459,6 @@ struct Ragdoll {
     if (exitT < 0) {
       bloodCall<grid_fall_advance>(positions, J_SOL, moves, J_SOL, RAD, J_SOL);
     }
-    const float flat_ = shot && len(wall) < .5f ? smooth(folded ? .7f : .15f, folded ? 1.8f : 1.1f, t - std::max(down(), slipT)) * (1 - act * smooth(.12f, .4f, blood)) * (aside() != 0 ? .35f : 1.f) * (1 - .75f * drawn) : 0;  // nobody dead stays folded up: hips and knees come open
-    const float held = brace(), stoop = kneel > 0 && t > down() ? .9f * (1 - smooth(.5f, 1.f, t - down())) : 0;  // off his knees the trunk goes over in one piece
     // One in-place constraint solve between integration and world contacts.
     using Point = gridlock_DynamicsVec;
     using Link = gridlock_FallLink;
@@ -11689,8 +11473,8 @@ struct Ragdoll {
     static_assert(std::is_standard_layout_v<Link> && std::is_trivially_copyable_v<Link> &&
                   sizeof(Link) == sizeof(*C) && alignof(Link) == alignof(int) &&
                   offsetof(Link,a) == 0 && offsetof(Link,b) == sizeof(int));
-    const gridlock_FallPosture posture{flat_, held, stoop, {weak[0], weak[1]}, {reach[0], reach[1]},
-                                       {open_[0], open_[1]}, style == DIE_BACK && shot};
+    const gridlock_FallBalance posture{__builtin_bit_cast(Point,wall),t,poise,kneel,slipT,stiff,act,blood,drawn,
+        style,shot,folded,{weak[0],weak[1]},{reach[0],reach[1]},{open_[0],open_[1]}};
     bloodCall<grid_fall_constraints>(reinterpret_cast<Point *>(p), J_SOL, reinterpret_cast<Point *>(q), J_SOL,
                                      reinterpret_cast<const Link *>(C), 33, L, 33, &posture);
     lies = 0;
@@ -11775,7 +11559,7 @@ struct Ragdoll {
     return __builtin_bit_cast(Skel, pose);
   }
   float lastShot = 0;
-  float recoverAt(float hp) const { return lastShot + kneel + 3.f + 6.f * (1.f - sat(hp)); }
+  float recoverAt(float hp) const { return bloodCall<grid_fall_recover_at>(lastShot,kneel,hp); }
   Skel skel(const Look &l, float hp = 0) const {
     if (upT < 0) return displayed(shot, hp);
     const bool recorded = tape >= 0;

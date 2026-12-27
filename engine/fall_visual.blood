@@ -25,6 +25,26 @@ priv fn visual_segment(parent: DynamicsVec, measured: DynamicsVec,
     fallback
 }
 
+// Fitting shin and foot independently can stretch the knee-to-toe
+// diagonal. Project the toe onto the intersection of both rest spheres,
+// preserving its measured azimuth instead of rotating the whole shin.
+priv fn visual_ankle(knee: DynamicsVec, ankle: DynamicsVec, toe: DynamicsVec,
+                     foot: f32, diagonal: f32) -> DynamicsVec {
+    let line = dyn_sub(knee,ankle)
+    let span = muscle_length(line)
+    if span < 0.0001 || foot < 0.0001 || diagonal <= 0.0 { return toe }
+    let error = dyn_abs(muscle_length(dyn_sub(toe,knee))-diagonal)
+    if error <= 0.005 { return toe }
+    let axis = dyn_mul(line,1.0/span)
+    let direction = dyn_sub(toe,ankle)
+    let tangent = pose_offset(direction,axis,-dyn_dot(direction,axis))
+    let radius = muscle_length(tangent)
+    if radius < 0.0001 { return toe }
+    let height = clamp((span*span+foot*foot-diagonal*diagonal)/(2.0*span),-foot,foot)
+    let width = std.f32.sqrt(maxf(0.0,foot*foot-height*height))
+    return pose_offset(pose_offset(ankle,axis,height),tangent,width/radius)
+}
+
 priv fn visual_limb_pose(mut k: PedSkeleton, p: [DynamicsVec], links: [FallLink],
                          length: [f32], neck: DynamicsVec) {
     for i in 0u64..FALL_N { k.j[i] = p[i] }
@@ -35,6 +55,11 @@ priv fn visual_limb_pose(mut k: PedSkeleton, p: [DynamicsVec], links: [FallLink]
         let child = links[edge].b.to_u64()
         let delta = dyn_sub(p[child],p[parent])
         k.j[child] = visual_segment(k.j[parent],delta,length[edge],edge > 20,p[child])
+    }
+    for i in 0u64..2u64 {
+        let j = FALL_ANL+3*i
+        let toe = FALL_TOEL+i
+        k.j[toe] = visual_ankle(k.j[j-1],k.j[j],k.j[toe],length[21+i],length[23+i])
     }
     k.j[FALL_LOOK] = dyn_add(p[FALL_LOOK],neck)
     k.j[19] = k.j[FALL_ANL]
@@ -160,4 +185,13 @@ test "toe sides override the default knee selection" {
     assert visual_target(19) == FALL_CHEST && visual_target(4) == FALL_CHEST
     assert visual_knee(17,1.0) == FALL_KNL && visual_knee(18,-1.0) == FALL_KNR
     assert visual_knee(visual_target(-1),-0.01) == FALL_KNL && visual_knee(5,0.0) == FALL_KNR
+}
+test "foot fitting keeps the ankle length and knee diagonal simultaneously" {
+    let ankle = body_vec(0.0,0.0,0.0)
+    let knee = body_vec(0.0,0.4,0.0)
+    let toe = body_vec(0.24,-0.18,0.0)
+    let fit = visual_ankle(knee,ankle,toe,0.3,0.5)
+    assert dyn_abs(muscle_length(fit)-0.3) < 0.00001
+    assert dyn_abs(muscle_length(dyn_sub(knee,fit))-0.5) < 0.00001
+    assert fit.x > 0.29
 }

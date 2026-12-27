@@ -4,10 +4,10 @@ Contributions of all sizes are welcome: bug fixes, Metal shader work, new vehicl
 
 ## Where You Can Help Right Now
 
-- **Blood port**. New features and fixes target this edition. See [engine/](engine/) for the Blood simulation and [src/](src/) for the native host. Keep exported types and the generated C header compatible. Add a regression test when moving a rule between languages.
-
+- **Blood port**. Write new gameplay rules in [engine/](engine/) using Blood. Keep platform calls, world queries and binding code in [src/](src/). Remove the corresponding native rule when porting it. Generate the C header with the build and add regression tests for the behavior.
+- **Character motion**. Start in [impact_response.blood](engine/impact_response.blood) for the standing or falling decision, [balance_response.blood](engine/balance_response.blood) for the player, replay and step clearance, and [balance.blood](engine/balance.blood) for joint targets. [fall_impact.blood](engine/fall_impact.blood) initializes physics from the observed skeleton. [fall_balance.blood](engine/fall_balance.blood) handles foot placement, knee support and palm contact. Use the `balance`, `response` and `bodies` test groups after changes.
 - **Graphics & Apple Metal (`src/renderer.h`, `src/gfx_metal.mm`):** PBR material detail, wet-street puddle reflections, time-of-day explosion lighting, M1 Air 60 FPS optimization, and optional M3/M4 Ultra effects.
-- **Combat, Weapons & Physics (`src/player.h`, `src/fps.h`, `src/viewmodel.h`, `src/streetlife.h`):** 8-sector slow-motion weapon wheel, throwable grenades (on foot & from cars), ragdoll/injury polish, and police AI tactics.
+- **Combat, Weapons & Physics**. 8-sector slow-motion weapon wheel, throwable grenades (on foot & from cars), ragdoll/injury polish, and police AI tactics.
 - **Vehicles & Driving (`src/vehicles.h`, `src/crash.h`, `src/camera.h`):** New vehicles, animated cockpit gauges/needles, engine audio, drift tuning, and soft-body damage improvements.
 - **Open World (`src/city_kit.h`, `src/world.h`, `src/map.h`, `src/cedar_ridge.h`):** Modular walkable buildings (shops, bars, hotel lobby with destructible props), boats & water gameplay, and airport/helicopter/aircraft systems.
 - **Controls & QA (`src/pad.mm`, `src/pad_play.h`, `tests/`):** Controller haptics & GTA-style bindings, real hardware playtesting on M1 Air through M4, and automated regression tests.

@@ -1,0 +1,199 @@
+namespace gridlock
+
+priv const PK_RUN: i32 = 3
+priv const HD_DIVE: i32 = 12
+
+// The host supplies the world samples requested here. Only a stationary
+// civilian with free feet can ask for space. The cue is also the replay data.
+@derive(Copy) @repr(C) pub struct BalanceProbe {
+    ground: DynamicsVec, lower: DynamicsVec, upper: DynamicsVec, direction: DynamicsVec
+    floor_y: f32, reach: f32, range: f32
+}
+
+priv fn balance_empty() -> BalanceCue {
+    BalanceCue { start: 0.0, travel: 0.0, across: 0, ahead: 0, zone: 0, strength: 0 }
+}
+
+priv fn balance_idle_probe() -> BalanceProbe {
+    let v = body_vec(0.0,0.0,0.0)
+    BalanceProbe { ground: v, lower: v, upper: v, direction: v, floor_y: 0.0, reach: 0.0, range: 0.0 }
+}
+
+priv fn balance_active(c: BalanceCue, now: f32) -> bool {
+    c.zone != 0 && now >= c.start && now-c.start < 0.86
+}
+
+priv fn balance_locked(c: BalanceCue, now: f32) -> bool {
+    balance_active(c,now) && now-c.start < 0.59
+}
+
+@export("grid_balance_start")
+pub fn balance_start(mut c: BalanceCue, now: f32, zone: i32, impulse: DynamicsVec,
+                     yaw: f32, p: DynamicsVec, scale: f32, can_step: bool) -> BalanceProbe needs { Math } {
+    if zone == 0 || balance_locked(c,now) { return balance_idle_probe() }
+    let f = body_vec(Math.cos(yaw),0.0,Math.sin(yaw))
+    let r = body_vec(-f.z,0.0,f.x)
+    let horizontal = ped_flat(impulse)
+    let d = if contact_length(horizontal) > 0.001 { contact_unit(horizontal) } else { dyn_mul(f,-1.0) }
+    let power = clamp(0.42+0.28*contact_length(impulse),0.46,1.0)
+    c = BalanceCue { start: now, travel: 0.0,
+        across: sculpt_round(dyn_dot(d,r)*100.0).to_i8(),
+        ahead: sculpt_round(dyn_dot(d,f)*100.0).to_i8(),
+        zone: zone.to_u8(), strength: sculpt_round(power*100.0).to_u8() }
+    if !can_step || zone != RAY_CORE { return balance_idle_probe() }
+    let reach = scale*power*0.32
+    let up = body_vec(0.0,1.0,0.0)
+    BalanceProbe { ground: pose_offset(pose_offset(p,d,reach),up,0.25),
+        lower: pose_offset(p,up,0.28), upper: pose_offset(p,up,1.05), direction: d,
+        floor_y: p.y, reach, range: reach+0.32 }
+}
+
+@export("grid_balance_clear")
+pub fn balance_clear(mut c: BalanceCue, probe: BalanceProbe, floor_y: f32,
+                     low: f32, low_car: f32, high: f32, high_car: f32, stun: f32) -> f32 {
+    let margin = probe.reach+0.30
+    if dyn_abs(floor_y-probe.floor_y) <= 0.07 && low >= margin && low_car >= margin &&
+       high >= margin && high_car >= margin {
+        c.travel = probe.reach
+        return maxf(stun,0.60)
+    }
+    stun
+}
+
+@repr(C) pub struct BalanceMotion {
+    stride_start: DynamicsVec, moves: bool, lock_yaw: bool
+}
+
+// Travel must participate in wall contacts, but must never advance the walk
+// cycle a second time. Remove the same displacement from the stride baseline.
+@export("grid_balance_motion")
+pub fn balance_motion(mut b: PedMotion, intent: PedIntent, c: BalanceCue, now: f32,
+                      dt: f32, yaw: f32, at: DynamicsVec) -> BalanceMotion needs { Math } {
+    let moves = ped_motion(mut b,intent,dt)
+    if c.travel <= 0.0 || !balance_locked(c,now) {
+        return BalanceMotion { stride_start: at, moves, lock_yaw: false }
+    }
+    let f = body_vec(Math.cos(yaw),0.0,Math.sin(yaw))
+    let d = pose_axes(f,c.ahead.to_f32()*0.01,body_vec(-f.z,0.0,f.x),c.across.to_f32()*0.01)
+    let shift = dyn_mul(d,c.travel*balance_step(now-c.start,dt))
+    b.position = dyn_add(b.position,shift)
+    BalanceMotion { stride_start: dyn_add(at,shift), moves: true, lock_yaw: true }
+}
+
+@repr(C) pub struct BalanceFrame { cue: BalanceCue, react: f32 }
+
+priv fn balance_fade(c: BalanceCue, now: f32) -> f32 { smooth(0.30,0.74,now-c.start) }
+
+@export("grid_balance_snapshot")
+pub fn balance_snapshot(c: BalanceCue, now: f32, react: f32) -> BalanceFrame {
+    if !balance_active(c,now) { return BalanceFrame { cue: balance_empty(), react } }
+    BalanceFrame { cue: c, react: react*balance_fade(c,now) }
+}
+
+@export("grid_balance_gesture")
+pub fn balance_gesture(c: BalanceCue, now: f32, hold: i32, weight: f32) -> f32 {
+    let w = smooth(0.0,1.0,weight)
+    if c.zone != 0 && (hold == HD_TRUNK || (hold >= HD_LEG_L && hold <= HD_ARM_R)) {
+        return w*balance_fade(c,now)
+    }
+    w
+}
+
+@repr(C) pub struct BalanceFace { blink: f32, pain: f32 }
+
+@export("grid_balance_face")
+pub fn balance_face(c: BalanceCue, now: f32, blink: f32, pain: f32) -> BalanceFace {
+    let t = now-c.start
+    if c.zone == 0 || t <= 0.0 || t >= 0.60 { return BalanceFace { blink, pain } }
+    let flinch = smooth(0.0,0.067,t)*smooth(0.60,0.10,t)*(0.01*c.strength.to_f32())
+    BalanceFace { blink: maxf(blink,smooth(0.0,0.055,t)*smooth(0.172,0.081,t)),
+                  pain: maxf(pain,0.68*flinch) }
+}
+
+@export("grid_balance_fight")
+pub fn balance_fight(c: BalanceCue, speed: f32, stun: f32) -> i32 {
+    if speed > 1.2 { return PK_RUN }
+    if c.zone != 0 && stun > 0.0 { return PK_NONE }
+    PK_PUNCH
+}
+
+@export("grid_balance_ped_pose")
+pub fn balance_ped_pose(mut k: PedSkeleton, c: BalanceCue, now: f32, yaw: f32, scale: f32,
+                        speed: f32, female: bool, pose: i32, hold: i32, item: i32) needs { Math } {
+    if female || hold == HD_DIVE { return }
+    // Preserve authored clips, vehicle and ragdoll contacts.
+    if pose == PK_NONE || pose == PK_RUN || pose == PK_AIM || pose == PK_HANDSUP {
+        balance_pose(mut k,c,now,yaw,scale,speed,item != 0 || pose == PK_AIM)
+    }
+}
+
+@derive(Copy) @repr(C) pub struct BalancePlayer {
+    now: f32, yaw: f32, scale: f32, mode: i32, action: i32
+    female: bool, dead: bool, grounded: bool
+}
+
+priv fn balance_free(b: BalancePlayer) -> bool {
+    b.mode == PM_FOOT && b.action == 0 && !b.female && !b.dead && b.grounded
+}
+
+@export("grid_balance_player_hit")
+pub fn balance_player_hit(mut c: BalanceCue, b: BalancePlayer, k: PedSkeleton, p: DynamicsVec,
+                          origin: DynamicsVec, d: DynamicsVec, t: f32, damage: f32, in_tank: bool) needs { Math } {
+    if !balance_free(b) || in_tank { return }
+    let zone = trace_body(k,origin,d,t+1.5).zone
+    if zone == 0 {
+        let local = dyn_sub(pose_offset(origin,d,t),p)
+        let side = body_vec(-Math.sin(b.yaw),0.0,Math.cos(b.yaw))
+        zone = resolve_reaction(0,local.y,dyn_dot(local,side),false,false).zone
+    }
+    let impulse = dyn_mul(d,clamp(damage*4.0,0.65,2.1))
+    let probe = balance_start(mut c,b.now,zone,impulse,b.yaw,p,b.scale,false)
+}
+
+@export("grid_balance_player_frame")
+pub fn balance_player_frame(c: BalanceCue, now: f32, mode: i32, female: bool) -> BalanceCue {
+    if mode == PM_FOOT && !female && balance_active(c,now) { return c }
+    balance_empty()
+}
+
+@export("grid_balance_player_pose")
+pub fn balance_player_pose(mut k: PedSkeleton, c: BalanceCue, b: BalancePlayer, velocity: DynamicsVec,
+                           busted: bool, throwing: bool, slope: f32, weapon: i32, aim: f32) needs { Math } {
+    if !balance_free(b) || busted || throwing || slope < 0.72 { return }
+    balance_pose(mut k,c,b.now,b.yaw,b.scale,contact_length(velocity),weapon != 0 || aim > 0.02)
+}
+
+test "balance probes require both heights and reject a curb or car" {
+    provide { Math } {
+        let c = balance_empty()
+        let p = body_vec(2.0,3.0,4.0)
+        let a = balance_start(mut c,0.0,1,body_vec(1.0,0.0,-1.0),0.0,p,1.0,true)
+        assert c.ahead == 71 && c.across == -71 && a.reach > 0.0
+        balance_clear(mut c,a,3.08,1.0,1.0,1.0,1.0,0.42)
+        assert c.travel == 0.0
+        balance_clear(mut c,a,3.0,1.0,1.0,0.1,1.0,0.42)
+        assert c.travel == 0.0
+        balance_clear(mut c,a,3.0,1.0,0.1,1.0,1.0,0.42)
+        assert c.travel == 0.0
+        balance_clear(mut c,a,3.0,1.0,1.0,1.0,1.0,0.42)
+        assert c.travel == a.reach
+        let repeat = balance_start(mut c,0.58,4,p,1.0,p,1.0,true)
+        assert repeat.range == 0.0 && c.start == 0.0 && c.travel == a.reach
+        let next = balance_start(mut c,0.60,4,p,1.0,p,1.0,true)
+        assert next.range == 0.0 && c.zone == 4 && c.travel == 0.0
+    }
+}
+
+test "replay preserves stronger expressions and restores guards after recovery" {
+    let c = BalanceCue { start: 0.0, travel: 0.0, zone: 1, strength: 100, ahead: 100, across: 0 }
+    let face = balance_face(c,0.08,0.0,0.8)
+    assert face.blink > 0.99 && face.pain == 0.8
+    assert balance_face(c,0.61,0.4,0.0).blink == 0.4
+    assert balance_gesture(c,0.2,HD_TRUNK,1.0) == 0.0
+    assert balance_gesture(c,0.2,HD_CALL,1.0) == 1.0
+    assert balance_snapshot(c,0.8,1.0).react == 1.0
+    assert balance_snapshot(c,0.87,1.0).cue.zone == 0
+    assert balance_player_frame(c,0.2,1,false).zone == 0
+    assert balance_player_frame(c,0.2,0,true).zone == 0
+    assert balance_fight(c,0.0,0.1) == 0 && balance_fight(c,2.0,0.1) == 3
+}

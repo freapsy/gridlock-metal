@@ -220,33 +220,50 @@ priv fn muscle_settle(mut p: [DynamicsVec], mut q: [DynamicsVec], axes: MuscleAx
         }
     }
     if frame.lain <= 0.95 || frame.seated || p[FALL_PELVIS].y-muscle_low(p) <= 0.19 { return false }
+    // A collision without a weapon has no authored topple. Once the chest
+    // has support let the pelvis lower between the legs as the knees unfold.
+    // Move both histories together so settling adds no vertical speed.
+    if !frame.shot && frame.contacts >= 3 {
+        let over = p[FALL_PELVIS].y-maxf(p[FALL_HEAD].y,p[FALL_CHEST].y)-0.05
+        if over > 0.0 {
+            let weight = smooth(0.95,1.35,frame.lain)
+            let drop = body_vec(0.0,-minf(over,0.3)*0.04*weight,0.0)
+            for j in [FALL_PELVIS,FALL_HIPL,FALL_HIPR] { muscle_move(mut p,mut q,j,drop,1.0) }
+        }
+    }
     let elapsed = frame.lain-0.95
     let turn = ((elapsed/1.4).to_i32() & 1) != 0
     let left = (frame.weak[0] < frame.weak[1]) != turn
     let toward = dyn_mul(contact_unit(ped_flat(axes.right)),if left { -1.0 } else { 1.0 })
     let delta = dyn_add(dyn_sub(p[0],q[0]),dyn_sub(p[1],q[1]))
     let speed = dyn_mul(delta,0.5f32/(1.0f32/120.0))
-    let scale = 0.0013f32*(1.0+minf(3.0,elapsed))*(1.0-smooth(0.25,0.7,dyn_dot(speed,toward)))
+    // A supported pelvis needs a small change of posture, not a fresh
+    // impulse every tick. Carry the correction into the Verlet history
+    // as support builds, then let gravity finish the roll.
+    let supported = smooth(0.0,0.7,elapsed)
+    let scale = 0.0013f32*(1.0+minf(1.0,elapsed))*(1.0-smooth(0.25,0.7,dyn_dot(speed,toward)))
     let d = dyn_mul(toward,scale)
-    p[FALL_PELVIS] = dyn_add(p[FALL_PELVIS],d)
+    let follow = mix(0.75,1.0,supported)
+    muscle_move(mut p,mut q,FALL_PELVIS,d,follow)
     for h in 0u64..2u64 {
         let hip = FALL_HIPL+h*3
-        p[hip] = dyn_add(p[hip],d)
-        p[hip+1] = pose_offset(p[hip+1],d,-0.75)
-        p[hip+2] = pose_offset(p[hip+2],d,-0.75)
+        muscle_move(mut p,mut q,hip,d,follow)
+        muscle_move(mut p,mut q,hip+1,dyn_mul(d,-0.75),follow)
+        muscle_move(mut p,mut q,hip+2,dyn_mul(d,-0.75),follow)
     }
     true
 }
 
-priv fn muscle_tension(mut p: [DynamicsVec], mut q: [DynamicsVec], keep: [DynamicsVec], parents: [i32],
+priv fn muscle_tension(mut p: [DynamicsVec], mut q: [DynamicsVec], keep: [DynamicsVec],
                        axes: MuscleAxes, frame: FallMuscleFrame) needs { Math } {
     let no_legs = frame.time > frame.poise && (frame.seated || frame.time < frame.down)
     let legs = (if no_legs { 0.0f32 } else { 0.017f32 })*frame.tone*Math.exp(-frame.since*1.1)
     let arms = 0.015f32*frame.tone*Math.exp(-frame.since*0.8)
     let neck = 0.036f32*frame.tone*Math.exp(-frame.since*0.7)
     for i in 0u64..FALL_N {
-        if parents[i] < 0 { continue }
-        let parent = parents[i].to_u64()
+        let index = fall_parent(i)
+        if index < 0 { continue }
+        let parent = index.to_u64()
         let k = if i < FALL_SHL { neck } else { arms }
         if i >= FALL_HIPL {
             let right = i == FALL_KNR || i == FALL_ANR || i == FALL_TOER
@@ -296,10 +313,10 @@ priv fn muscle_reach(mut p: [DynamicsVec], mut q: [DynamicsVec], axes: MuscleAxe
 
 @export("grid_fall_muscles")
 pub fn fall_muscles(mut p: [DynamicsVec], mut q: [DynamicsVec], keep: [DynamicsVec],
-                    parents: [i32], lengths: [f32], poses: [FallRest],
+                    lengths: [f32], poses: [FallRest],
                     frame: FallMuscleFrame, mut state: FallAttitude) needs { Math, FpsTrig } {
     assert p.len() == FALL_N && q.len() == FALL_N && keep.len() == FALL_N
-    assert parents.len() == FALL_N && lengths.len() == 33 && poses.len() == 5
+    assert lengths.len() == 33 && poses.len() == 5
     if frame.seated {
         muscle_slump(mut p,mut q,lengths,frame,mut state)
     } else {
@@ -312,7 +329,7 @@ pub fn fall_muscles(mut p: [DynamicsVec], mut q: [DynamicsVec], keep: [DynamicsV
     }
     let axes = muscle_axes(p)
     state.raised = muscle_settle(mut p,mut q,axes,frame)
-    muscle_tension(mut p,mut q,keep,parents,axes,frame)
+    muscle_tension(mut p,mut q,keep,axes,frame)
     muscle_reach(mut p,mut q,axes,frame)
 }
 
@@ -333,4 +350,26 @@ test "drawing a limb inward shifts its history without adding the whole change a
     muscle_draw(mut p,mut q,0,part_point(0.0,1.0,0.0),0.02)
     assert dyn_abs(p[0].y-0.003) < 0.000001
     assert dyn_abs(q[0].y-0.00279) < 0.000001
+}
+test "a supported hip correction creates no new speed after settling" {
+    provide { Math } {
+        let v = body_vec(0.0,0.0,0.0)
+        let p = [v;19]
+        p[0].y = 0.45
+        p[1].y = 0.65
+        p[14].z = 0.1
+        let q = p
+        let f = FallMuscleFrame { time:3.0, since:3.0, lain:3.0, down:0.0, poise:0.0, wall_gap:0.0,
+            tone:1.0, weak:[0.5,0.8], contacts:6, sore:v, sore_time:-1.0, flinch:-1.0, blood:1.0,
+            bleed:0.0, joint:1, shot:false, seated:false, plain:true }
+        let axes = muscle_axes(p)
+        let raised = muscle_settle(mut p,mut q,axes,f)
+        assert raised && muscle_length(ped_flat(p[0])) > 0.0
+        assert p[0].y == 0.45
+        p[1].y = 0.15
+        q[1].y = 0.15
+        let supported = muscle_settle(mut p,mut q,axes,f)
+        assert supported && p[0].y < 0.45 && p[0].y > 0.43
+        for j in 0u64..FALL_N { assert muscle_length(dyn_sub(p[j],q[j])) < 0.000001 }
+    }
 }

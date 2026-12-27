@@ -1,0 +1,376 @@
+namespace gridlock
+
+// Active support at the 120 Hz physics tick. A ground request pauses only
+// the current phase. Resuming must not apply drift or gravity twice.
+priv const FALL_DT: f32 = 1.0/120.0
+priv const FALL_STEP: f32 = 0.24
+priv const FALL_PLANT: i32 = 1
+priv const FALL_KNEEL: i32 = 2
+priv const FALL_CHEST_HEIGHT: i32 = 3
+priv const FALL_HANDS: i32 = 4
+
+@derive(Copy) @repr(C) pub struct FallKey {
+    fold: f32, lean: f32, twist: f32, chin: f32, arm: [f32;2], reach: [f32;2]
+}
+@derive(Copy) @repr(C) pub struct FallTake { at: f32, drop: f32, hold: FallKey, go: FallKey }
+
+@derive(Copy) @repr(C) pub struct FallControl {
+    time: f32, poise: f32, slip: f32, tall: f32, sore_x: f32, tone: f32, blood: f32
+    weak: [f32;2], opening: [f32;2], wall: DynamicsVec, ahead: DynamicsVec
+    joint: i32, contacts: i32, shot: bool
+}
+@derive(Copy) @repr(C) pub struct FallTrack {
+    plant: [DynamicsVec;2], lift: [DynamicsVec;2], swing: [f32;2]
+    direction: DynamicsVec, knee: DynamicsVec, style: i32, kneel: f32, folded: bool
+    seated: bool, resting: bool, since: f32, lain: f32
+}
+@repr(C) pub struct FallGround {
+    phase: i32, count: i32, points: [DynamicsVec;3], heights: [f32;3], foot: u64
+    front: DynamicsVec, right: DynamicsVec, up: DynamicsVec, able: f32, near: f32
+}
+
+priv fn fall_sign(side: u64) -> f32 { if side == 0 { -1.0 } else { 1.0 } }
+priv fn fall_side_axis(v: DynamicsVec) -> DynamicsVec { body_vec(-v.z,0.0,v.x) }
+priv fn fall_velocity(p: [DynamicsVec], q: [DynamicsVec]) -> DynamicsVec {
+    dyn_mul(dyn_add(dyn_sub(p[0],q[0]),dyn_sub(p[1],q[1])),0.5/FALL_DT)
+}
+
+priv fn fall_target(mut p: [DynamicsVec], mut q: [DynamicsVec], j: u64,
+                    target: DynamicsVec, amount: f32, follow: f32) {
+    muscle_move(mut p,mut q,j,dyn_mul(dyn_sub(target,p[j]),amount),follow)
+}
+
+priv fn fall_transfer(mut p: [DynamicsVec], mut q: [DynamicsVec], f: FallControl,
+                      s: FallTrack, mut g: FallGround) needs { Math } {
+    let e = f.time/f.poise
+    let axes = muscle_axes(p)
+    g.front = contact_unit(dyn_add(ped_flat(axes.front),body_vec(0.0001,0.0,0.0)))
+    g.right = contact_unit(dyn_add(ped_flat(axes.right),body_vec(0.0,0.0,0.0001)))
+    g.up = axes.up
+    if !s.seated {
+        let pace = if s.style == DIE_KNEES { 0.12f32 } else { 0.50f32 }
+        let drift = dyn_mul(s.direction,pace*(1.0-0.7*e)*(1.0-smooth(0.60,1.0,e))*FALL_DT*0.5)
+        for j in [FALL_PELVIS,FALL_HIPL,FALL_HIPR,FALL_CHEST,FALL_NECK,FALL_SHL,FALL_SHR,FALL_HEAD] {
+            muscle_move(mut p,mut q,j,drift,0.9)
+        }
+    }
+    if s.swing[0] > 0.0 || s.swing[1] > 0.0 { return }
+    let center = pose_offset(p[0],ped_flat(fall_velocity(p,q)),0.16)
+    let off = ped_flat(dyn_sub(center,dyn_mul(dyn_add(s.plant[0],s.plant[1]),0.5)))
+    if contact_length(off) <= 0.12 { return }
+    let d = contact_unit(off)
+    g.foot = if dyn_dot(s.plant[0],d) < dyn_dot(s.plant[1],d) { 0 } else { 1 }
+    g.points[0] = pose_offset(pose_offset(center,d,0.13),g.right,fall_sign(g.foot)*0.15)
+    g.points[0].y = s.plant[g.foot].y+0.3
+    g.phase = FALL_PLANT
+    g.count = 1
+}
+
+priv fn fall_key(a: f32, b: f32, enter: f32, exit: f32) -> f32 {
+    mix(a*enter,b,exit)*(1.7*PI/180.0)
+}
+
+priv fn fall_stand(mut p: [DynamicsVec], mut q: [DynamicsVec], lengths: [f32],
+                   f: FallControl, mut s: FallTrack, key: FallTake, g: FallGround) needs { Math } {
+    let e = f.time/f.poise
+    let firm = 1.0f32-smooth(0.60,1.0,e)
+    let a = smooth(0.0,key.at,e)
+    let b = smooth(key.at,1.0,e)
+    let hurt = if f.sore_x < 0.0 { -1.0f32 } else { 1.0f32 }
+    if g.phase == FALL_PLANT {
+        let foot = g.foot
+        let y = g.heights[0]+0.082
+        s.lift[foot] = s.plant[foot]
+        s.plant[foot] = g.points[0]
+        s.plant[foot].y = if dyn_abs(y-s.lift[foot].y) < 0.35 { y } else { s.lift[foot].y }
+        s.swing[foot] = FALL_STEP
+    }
+    for i in 0u64..2u64 {
+        let to = s.plant[i]
+        if s.swing[i] > 0.0 {
+            s.swing[i] -= FALL_DT
+            let t = 1.0f32-clamp(s.swing[i]/FALL_STEP,0.0,1.0)
+            to = pose_mix(s.lift[i],s.plant[i],t)
+            to.y += 0.09*Math.sin(PI*t)
+        }
+        let ankle = FALL_ANL+i*3
+        let shift = dyn_mul(dyn_sub(to,p[ankle]),0.7*firm)
+        for j in [ankle,FALL_TOEL+i] {
+            p[j] = dyn_add(p[j],shift)
+            q[j] = pose_mix(q[j],p[j],firm)
+        }
+    }
+    let back = s.style == DIE_BACK
+    let height = if back { 0.93f32-0.06*e } else { 1.0f32-0.04*e-(if s.kneel > 0.0 { 0.20f32 } else { 0.07f32 })*e*e }
+    let drop = key.drop*a*(if s.kneel > 0.0 { 0.6f32 } else { 0.2f32 })
+    let support = dyn_mul(dyn_sub(dyn_mul(dyn_add(s.plant[0],s.plant[1]),0.5),p[0]),0.10)
+    support.y = maxf(0.0,minf(s.plant[0].y,s.plant[1].y)+f.tall*height-drop-p[0].y)
+    for j in [FALL_PELVIS,FALL_HIPL,FALL_HIPR] { muscle_move(mut p,mut q,j,dyn_mul(support,0.24*firm),0.7) }
+    let reel = Math.sin(f.time*6.1+f.weak[0]*9.0)
+    let lean = body_vec(0.0,1.0,0.0)
+    if s.seated { lean = contact_unit(pose_offset(lean,f.wall,-0.15)) }
+    else {
+        let pitch = if back { 0.22f32-0.42*smooth(0.55,1.0,e) } else { 0.10f32+0.50*e }
+        let roll = if back { 0.13f32*reel } else { clamp(e*2.0,0.0,1.0)*clamp(f.sore_x*1.6,-0.25,0.25)+0.05*reel }
+        lean = contact_unit(pose_offset(pose_offset(lean,g.front,pitch),g.right,roll))
+        let fold = fall_key(key.hold.fold,key.go.fold,a,b)
+        let tilt = hurt*fall_key(key.hold.lean,key.go.lean,a,b)
+        lean = contact_unit(pose_offset(pose_offset(lean,g.front,fold),g.right,tilt))
+    }
+    fall_target(mut p,mut q,FALL_CHEST,pose_offset(p[0],lean,lengths[0]),0.16*firm,0.7)
+    fall_target(mut p,mut q,FALL_NECK,pose_offset(p[1],lean,lengths[1]),0.12*firm,0.7)
+    let chin = contact_unit(pose_offset(lean,g.front,fall_key(key.hold.chin,key.go.chin,a,b)))
+    let head = pose_offset(p[2],chin,contact_length(dyn_sub(p[3],p[2])))
+    fall_target(mut p,mut q,FALL_HEAD,head,0.08*firm,0.7)
+    if s.seated { return }
+    let turn = if s.style == DIE_SIDE { hurt*1.2*smooth(0.0,0.7,e) } else { hurt*fall_key(key.hold.twist,key.go.twist,a,b) }
+    let side = fall_side_axis(pose_axes(f.ahead,Math.cos(turn),fall_side_axis(f.ahead),Math.sin(turn)))
+    for l in [FALL_SHL,FALL_HIPL] {
+        let mid = dyn_mul(dyn_add(p[l],p[l+3]),0.5)
+        let half = contact_length(dyn_sub(p[l],p[l+3]))*0.5
+        fall_target(mut p,mut q,l,pose_offset(mid,side,-half),0.07*firm,0.7)
+        fall_target(mut p,mut q,l+3,pose_offset(mid,side,half),0.07*firm,0.7)
+    }
+    for i in 0u64..2u64 {
+        let sign = fall_sign(i)
+        if !back && sign == hurt { continue }
+        let sh = FALL_SHL+i*3
+        let far = if sign != hurt { 1u64 } else { 0u64 }
+        let beat = Math.sin(f.time*7.3+i.to_f32()*1.9+f.weak[1]*5.0)
+        let wide = (if back { 1.0f32 } else { 0.55f32 })*(1.0-0.25*e)
+        let out = 0.28f32*fall_key(key.hold.arm[far],key.go.arm[far],a,b)
+        let fore = 0.28f32*fall_key(key.hold.reach[far],key.go.reach[far],a,b)
+        let el = pose_offset(pose_offset(p[sh],g.right,sign*(0.21*wide+out)),g.front,fore)
+        el = pose_offset(pose_offset(el,g.up,-0.17-0.05*beat),g.front,0.06+0.06*beat)
+        let hand = pose_offset(pose_offset(el,g.right,sign*(0.13*wide+out)),g.front,fore)
+        hand = pose_offset(pose_offset(hand,g.up,0.05+0.13*beat),g.front,0.17+0.06*beat)
+        fall_target(mut p,mut q,sh+1,el,0.05*firm,0.7)
+        fall_target(mut p,mut q,sh+2,hand,0.05*firm,0.7)
+    }
+}
+priv fn fall_kneel(mut p: [DynamicsVec], mut q: [DynamicsVec], lengths: [f32],
+                   f: FallControl, mut s: FallTrack, g: FallGround) needs { Math } {
+    let age = f.time-f.poise
+    let amount = smooth(0.0,0.22,age)*(1.0-smooth(s.kneel-0.35,s.kneel,age))
+    let side = fall_side_axis(f.ahead)
+    if age < 0.02 {
+        s.knee = pose_offset(ped_flat(pose_offset(p[0],fall_velocity(p,q),0.08)),f.ahead,0.12)
+    }
+    for i in 0u64..2u64 {
+        let j = FALL_KNL+3*i
+        let target = pose_offset(s.knee,side,fall_sign(i)*0.14)
+        target.y = g.heights[i]+0.07
+        fall_target(mut p,mut q,j,target,0.20*amount,0.9)
+        let foot = pose_offset(p[j],f.ahead,-lengths[17]*0.97)
+        foot.y += 0.03
+        fall_target(mut p,mut q,j+1,foot,0.10*amount,0.9)
+    }
+    let sag = smooth(0.3,s.kneel,age)
+    let sway = Math.sin(f.time*2.3+f.weak[0]*7.0)
+    let seat = pose_offset(ped_flat(s.knee),f.ahead,-0.10-0.16*sag)
+    for j in [FALL_PELVIS,FALL_HIPL,FALL_HIPR] {
+        let shift = dyn_mul(dyn_sub(seat,p[0]),0.5)
+        shift.y = maxf(0.0,g.heights[2]+mix(0.50,0.36,sag)-p[0].y)
+        muscle_move(mut p,mut q,j,dyn_mul(shift,0.16*amount),0.9)
+    }
+    let lean = contact_unit(pose_offset(pose_offset(body_vec(0.0,1.0,0.0),f.ahead,0.12+0.40*sag*sag),side,0.09*sway))
+    let tilt = contact_unit(pose_offset(lean,f.ahead,0.15))
+    fall_target(mut p,mut q,FALL_CHEST,pose_offset(p[0],lean,lengths[0]),0.34*amount,0.9)
+    fall_target(mut p,mut q,FALL_NECK,pose_offset(p[1],tilt,lengths[1]),0.26*amount,0.9)
+}
+
+priv fn fall_topple(mut p: [DynamicsVec], mut q: [DynamicsVec], f: FallControl, s: FallTrack, roll: f32) needs { Math } {
+    let k = 1.0f32-smooth(0.35,0.85,s.since)
+    if k <= 0.0 { return }
+    let back = s.style == DIE_BACK
+    let a = (if back { 6.5f32 } else { 7.0f32 })*k/14400.0
+    for j in [FALL_CHEST,FALL_NECK,FALL_HEAD,FALL_SHL,FALL_SHR] {
+        p[j] = pose_offset(p[j],s.direction,if j == FALL_CHEST { a } else { a*1.3 })
+    }
+    let weak = if f.weak[0] <= f.weak[1] { 0u64 } else { 1u64 }
+    for i in 0u64..2u64 {
+        let knee = FALL_KNL+3*i
+        p[knee] = pose_offset(p[knee],s.direction,-a*(if s.kneel > 0.0 { 0.5f32 } else { 0.15f32 }))
+        if s.kneel <= 0.0 && f.poise > 0.0 {
+            let d = ped_flat(dyn_sub(s.plant[i],p[knee+1]))
+            let grip = if back && weak == i { 0.05f32 } else { 0.25f32 }
+            muscle_move(mut p,mut q,knee+1,dyn_mul(d,grip*k),1.0)
+        }
+    }
+    if back && f.poise > 0.0 {
+        let axes = muscle_axes(p)
+        let accel = k/14400.0
+        let late = smooth(0.12,0.4,s.since)
+        for j in [FALL_PELVIS,FALL_HIPL,FALL_HIPR] { p[j].y -= 5.0*accel }
+        for i in 0u64..2u64 {
+            let out = dyn_mul(axes.right,fall_sign(i))
+            let hand = FALL_HAL+3*i
+            let ankle = FALL_ANL+3*i
+            let lift = pose_axes(out,5.0+9.0*f.weak[i],axes.up,if weak == i { 7.0 } else { 1.0 })
+            p[hand] = pose_offset(p[hand],lift,accel)
+            p[ankle] = pose_offset(p[ankle],out,(if weak == i { 5.0f32 } else { 2.0f32 })*late*accel)
+            if weak == i {
+                let v = pose_offset(body_vec(0.0,6.0,0.0),out,2.0)
+                p[ankle-1] = pose_offset(p[ankle-1],v,accel)
+            }
+        }
+    }
+    if s.style == DIE_KNEES {
+        for j in [FALL_SHL,FALL_HIPL] {
+            let tilt = roll*(if j == FALL_SHL { 0.30f32 } else { 0.24f32 })
+            let dy = (p[j].y-p[j+3].y-tilt)*0.10*k
+            p[j].y -= dy
+            q[j].y -= dy
+            p[j+3].y += dy
+            q[j+3].y += dy
+        }
+    }
+}
+
+priv fn fall_sink(mut p: [DynamicsVec], mut q: [DynamicsVec], f: FallControl, s: FallTrack) needs { Math } {
+    let roll = fall_roll_side(s.folded,f.wall,f.weak[0],f.weak[1])
+    fall_topple(mut p,mut q,f,s,roll)
+    let excess = p[0].y-maxf(p[FALL_CHEST].y,p[FALL_HEAD].y)-0.05
+    if excess > 0.0 {
+        for j in [FALL_PELVIS,FALL_HIPL,FALL_HIPR] { p[j].y -= minf(excess,0.3)*0.06 }
+    }
+    if s.folded && s.since > 0.15 {
+        let up = p[0].y-minf(p[FALL_ANL].y,p[FALL_ANR].y)
+        if up > (if roll != 0.0 { 0.24f32 } else { 0.14f32 }) {
+            let d = dyn_mul(s.direction,-minf(up,0.4)*0.018)
+            for knee in [FALL_KNL,FALL_KNR] {
+                muscle_move(mut p,mut q,knee,d,1.0)
+                muscle_move(mut p,mut q,knee+1,dyn_mul(d,1.4),1.0)
+            }
+        }
+    }
+}
+
+// Anticipate palm contact from the chest velocity. Adapted from
+// boris-bikes, src/ragdoll/fall.js (MIT), as in the original host.
+priv fn fall_palm_targets(p: [DynamicsVec], q: [DynamicsVec], f: FallControl, mut g: FallGround) needs { Math } {
+    let v = dyn_mul(dyn_sub(p[FALL_CHEST],q[FALL_CHEST]),120.0)
+    let h = p[FALL_CHEST].y-g.heights[0]
+    let w = smooth(0.3,1.4,-v.y)
+    if h < 0.20 || w <= 0.0 { return }
+    let time = (v.y+Math.sqrt(v.y*v.y+22.4*h))/11.2
+    g.near = 1.0-smooth(0.45,0.75,time)
+    g.able = w*(if f.shot { 0.7f32*minf(1.0,f.tone) } else { 1.0f32 })
+    let axes = muscle_axes(p)
+    g.front = axes.front
+    g.up = axes.up
+    g.right = axes.right
+    let side = contact_unit(dyn_add(ped_flat(axes.right),body_vec(0.0,0.0,0.0001)))
+    for i in 0u64..2u64 {
+        let sh = FALL_SHL+3*i
+        g.points[i] = pose_offset(pose_offset(p[sh],ped_flat(v),minf(time,0.4)*0.45),side,fall_sign(i)*0.10)
+    }
+    g.phase = FALL_HANDS
+    g.count = 2
+}
+
+priv fn fall_catch(mut p: [DynamicsVec], mut q: [DynamicsVec], f: FallControl, g: FallGround) needs { Math } {
+    let held = 0.0f32
+    for i in 0u64..2u64 {
+        let sh = FALL_SHL+3*i
+        let hand = sh+2
+        if f.shot && f.joint >= sh.to_i32() && f.joint <= hand.to_i32() { continue }
+        let beat = f.time*9.0+i.to_f32()*2.4+f.weak[0]*6.0
+        let to = g.points[i]
+        to.y = g.heights[i]+0.04
+        let row = pose_offset(p[sh],g.right,fall_sign(i)*0.42)
+        row = pose_offset(pose_offset(row,g.up,0.22*Math.sin(beat)),g.front,0.24*Math.cos(beat))
+        let d = dyn_sub(pose_mix(row,to,g.near),p[hand])
+        let span = contact_length(d)
+        if span > 0.4 { d = dyn_mul(d,0.4/span) }
+        p[hand] = pose_offset(p[hand],d,0.075*g.able)
+        q[hand] = pose_offset(q[hand],d,0.045*g.able)
+        if p[hand].y-to.y < 0.05 && contact_length(dyn_sub(p[hand],p[sh])) > 0.20 { held += 0.5*g.able }
+    }
+    if held > 0.0 {
+        for j in [FALL_CHEST,FALL_NECK,FALL_HEAD,FALL_SHL,FALL_SHR] {
+            let vy = p[j].y-q[j].y
+            if vy < 0.0 { q[j].y += vy*(0.09*held) }
+        }
+    }
+}
+
+@export("grid_fall_control")
+pub fn fall_control(mut p: [DynamicsVec], mut q: [DynamicsVec], lengths: [f32], f: FallControl,
+                    key: FallTake, mut s: FallTrack, mut g: FallGround) needs { Math } {
+    assert p.len() == FALL_N && q.len() == FALL_N && lengths.len() == 33
+    g.count = 0
+    if g.phase == FALL_PLANT {
+        fall_stand(mut p,mut q,lengths,f,mut s,key,g)
+        return
+    }
+    if g.phase == FALL_KNEEL {
+        fall_kneel(mut p,mut q,lengths,f,mut s,g)
+        return
+    }
+    if g.phase == FALL_CHEST_HEIGHT {
+        fall_palm_targets(p,q,f,mut g)
+        return
+    }
+    if g.phase == FALL_HANDS {
+        fall_catch(mut p,mut q,f,g)
+        return
+    }
+    let down = f.poise+s.kneel
+    s.since = maxf(0.0,f.time-down)
+    s.lain = maxf(0.0,f.time-maxf(down,f.slip))
+    s.seated = contact_length(f.wall) > 0.5
+    s.resting = s.lain > 6.0 && !s.seated
+    if s.resting { return }
+    if f.shot && !s.seated && s.style != DIE_KNEES && f.time < f.poise && f.time > f.poise-0.03 &&
+       dyn_dot(dyn_sub(p[FALL_CHEST],p[0]),f.ahead) > 0.09 {
+        s.style = DIE_KNEES
+        s.direction = f.ahead
+        s.kneel = 0.45+0.5*f.weak[0]
+        down = f.poise+s.kneel
+    }
+    if f.time < down {
+        let left = contact_length(dyn_sub(p[1],p[FALL_KNL]))/maxf(0.00001,f.opening[0])
+        let right = contact_length(dyn_sub(p[1],p[FALL_KNR]))/maxf(0.00001,f.opening[1])
+        s.folded = s.kneel > 0.0 || (s.style != DIE_BACK && minf(left,right) < 0.86)
+    }
+    if f.time < f.poise {
+        fall_transfer(mut p,mut q,f,s,mut g)
+        if g.count == 0 { fall_stand(mut p,mut q,lengths,f,mut s,key,g) }
+        return
+    }
+    if f.time < down {
+        g.phase = FALL_KNEEL
+        g.count = 3
+        g.points = [p[FALL_KNL],p[FALL_KNR],p[FALL_PELVIS]]
+        for i in 0u64..3u64 { g.points[i].y += 0.3 }
+        return
+    }
+    if f.shot && !s.seated { fall_sink(mut p,mut q,f,s) }
+    if !s.seated && f.tone >= 0.3 && f.blood >= 0.05 && f.contacts < 6 && p[1].y < q[1].y {
+        g.phase = FALL_CHEST_HEIGHT
+        g.count = 1
+        g.points[0] = p[FALL_CHEST]
+    }
+}
+test "palm bracing leaves the struck arm alone and softens downward velocity" {
+    provide { Math } {
+        let zero = body_vec(0.0,0.0,0.0)
+        let f = FallControl { time:1.0, poise:0.0, slip:0.0, tall:0.9, sore_x:0.0, tone:1.0, blood:1.0,
+            weak:[1.0;2], opening:[1.0;2], wall:zero, ahead:body_vec(1.0,0.0,0.0), joint:6, contacts:0, shot:true }
+        let p = [zero;19]
+        p[1].y = 0.4
+        p[5].y = 0.4
+        p[8].y = 0.4
+        p[14].z = 0.1
+        let q = p
+        q[1].y = 0.43
+        let g = FallGround { phase:0, count:0, points:[zero;3], heights:[0.0;3], foot:0,
+                             front:zero, right:zero, up:zero, able:0.0, near:0.0 }
+        fall_palm_targets(p,q,f,mut g)
+        assert g.count == 2 && g.phase == FALL_HANDS
+        fall_catch(mut p,mut q,f,g)
+        assert muscle_length(p[7]) == 0.0 && muscle_length(p[10]) > 0.0
+        assert q[1].y < 0.43 && q[1].y > p[1].y
+    }
+}

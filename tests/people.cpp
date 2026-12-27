@@ -1047,7 +1047,10 @@ int main(int argc, char **argv) {
         for (int i=-24; i<120; ++i) {
           player.clock=gTime=game.shown.t=4.f+i/120.f;
           if (!i) {
-            if (controlled) startBalance(player.balance,zone,impulse,0,anchor,player.look.scale,false);
+            if (controlled) {
+              const auto d=Life::pedVec(impulse), p=Life::pedVec(anchor);
+              bloodCall<grid_balance_start>(&player.balance,gTime,zone,&d,0,&p,player.look.scale,false);
+            }
             else {
               life.hit(0,last.j[J_CHEST],impulse,.05f,true,0,0,zone,&last);
               // Keep the subject in frame after the step. Escape is tested in fps.

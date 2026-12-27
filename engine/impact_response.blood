@@ -1,0 +1,156 @@
+namespace gridlock
+
+// Mode and kit numbers are asserted at the boundary. The pose source is
+// independent of the fall decision. An observed pose preserves both hands
+// on a weapon and the exact support foot when a second hit interrupts a step.
+priv const M_SIT: i32 = 3
+priv const M_COWER: i32 = 6
+priv const M_FIGHT: i32 = 8
+priv const M_DIVE: i32 = 9
+priv const M_DOWN: i32 = 10
+priv const M_HANDS: i32 = 12
+
+@derive(Copy) @repr(C) pub struct ImpactFrame {
+    position: DynamicsVec, impulse: DynamicsVec
+    now: f32, yaw: f32, scale: f32, damage: f32, zone: i32
+    bullet: bool, female: bool, observed: bool, rag: bool
+}
+
+@derive(Copy) @repr(C) pub struct CivilContact {
+    velocity: DynamicsVec, hp: f32, blood: f32, bleed: f32, bleed_add: f32
+    speed: f32, stun: f32, react: f32, guts: f32, height: f32
+    wounds: i32, mode: i32, kit: i32, puppet: bool
+}
+
+@repr(C) pub struct CivilResponse {
+    hp: f32, blood: f32, bleed: f32, wounds: i32
+    probe: BalanceProbe, source: DynamicsVec, slide: DynamicsVec
+    stun: f32, react: f32, walk_react: f32, volume: f32
+    observed: bool, seated: bool, roll: bool, cower: bool, hands_up: bool
+    ignore: bool, drop: bool, stays: bool, angry: bool, mood: bool, audible: bool, alive: bool
+}
+
+@export("grid_civil_impact")
+pub fn civil_impact(mut c: BalanceCue, f: ImpactFrame, n: CivilContact) -> CivilResponse needs { Math } {
+    let hp = n.hp-f.damage
+    let blood = n.blood
+    let bleed = n.bleed
+    let wounds = n.wounds
+    if f.bullet {
+        wounds += 1
+        if n.bleed_add > 0.0 { bleed = minf(0.30,bleed+n.bleed_add) }
+        if hp <= 0.0 { blood = 0.0 }
+    }
+    let flat = ped_flat(f.impulse)
+    let seated = n.mode == M_SIT
+    let roll = n.mode == M_DIVE
+    let cower = n.mode == M_COWER
+    let hands_up = n.mode == M_HANDS
+    let angry = n.mode == M_FIGHT
+    let ignore = n.mode == M_DOWN
+    let weak = f.bullet && (blood < 0.70 || hp < 0.30)
+    let stays = contact_length(f.impulse) < 2.2 && hp > 0.0 && !weak
+    let probe = balance_idle_probe()
+    let slide = body_vec(0.0,0.0,0.0)
+    let stun = 0.0f32
+    let react = n.react
+    if !f.rag && !ignore {
+        if stays && f.bullet && f.zone != 0 && !f.female && !seated && !roll && !cower {
+            let free = !n.puppet && !hands_up && n.speed < 0.26 &&
+                       contact_length(n.velocity) < 0.26 && (n.kit & 6) == 0
+            probe = balance_start(mut c,f.now,f.zone,f.impulse,f.yaw,f.position,f.scale,free)
+            stun = maxf(n.stun,if c.travel > 0.0 { 0.60 } else { 0.42 })
+        } else {
+            c = balance_empty()
+            if stays {
+                slide = dyn_mul(flat,1.1)
+                stun = 0.42
+                react = 1.0
+            }
+        }
+    }
+    CivilResponse { hp, blood, bleed, wounds, probe, source: pose_offset(f.position,contact_unit(flat),-1.2),
+        slide, stun, react, walk_react: if f.bullet { n.react } else { 1.0 },
+        volume: if f.bullet { 0.9 } else { 0.5 }, observed: f.observed && !f.female, seated, roll, cower,
+        hands_up, ignore, drop: f.bullet || !stays, stays, angry, mood: angry || n.guts > 0.74,
+        audible: hp > 0.0 || n.height < f.position.y+1.45, alive: hp > 0.0 }
+}
+
+@derive(Copy) @repr(C) pub struct ArmedContact {
+    velocity: DynamicsVec, hp: f32, stun: f32, down_time: f32, last_cry: f32
+    swat: bool, thug: bool, hostile: bool, out: bool, team: bool
+}
+
+@repr(C) pub struct ArmedResponse {
+    hp: f32, disarm: DynamicsVec, velocity: DynamicsVec, stun: f32, down_time: f32
+    hunt: bool, fell: bool, cry: bool, start_fall: bool, observed: bool
+}
+
+// A full ragdoll pool still permits a standing hit. Return both the preferred
+// action and the complete standing fallback so allocating a slot stays native.
+@export("grid_armed_impact")
+pub fn armed_impact(mut c: BalanceCue, f: ImpactFrame, n: ArmedContact) -> ArmedResponse needs { Math } {
+    let hp = n.hp-f.damage
+    let out = hp <= 0.0 || n.out
+    let speed = contact_length(f.impulse)
+    let start_fall = !f.rag && (out || speed > (if n.swat { 6.0f32 } else { 3.4f32 }))
+    let stun = if start_fall { 1.2f32 } else { n.stun }
+    let velocity = n.velocity
+    if f.rag { c = balance_empty() }
+    else if f.bullet && f.zone != 0 && !f.female && !out {
+        let probe = balance_start(mut c,f.now,f.zone,f.impulse,f.yaw,f.position,f.scale,false)
+    } else { velocity = pose_offset(velocity,ped_flat(f.impulse),0.5) }
+    ArmedResponse { hp, disarm: dyn_mul(f.impulse,0.25), velocity, stun: maxf(stun,0.28+0.1*speed),
+        down_time: if start_fall && out { 0.01 } else { n.down_time },
+        hunt: n.thug && !n.hostile && !n.team, fell: out && !n.out, cry: f.bullet && hp > 0.0 && f.now-n.last_cry > 1.2,
+        start_fall, observed: f.observed && !f.female }
+}
+
+test "civilian response keeps stationary steps separate from held or moving poses" {
+    provide { Math } {
+        let v = body_vec(0.0,0.0,0.0)
+        let f = ImpactFrame { position:v, impulse:body_vec(-1.0,0.0,0.0), now:1.0, yaw:0.0, scale:1.0,
+            damage:0.2, zone:1, bullet:true, female:false, observed:true, rag:false }
+        let n = CivilContact { velocity:v, hp:1.0, blood:1.0, bleed:0.25, bleed_add:0.2, speed:0.0,
+            stun:0.0, react:0.0, guts:0.0, height:1.1, wounds:0, mode:0, kit:0, puppet:false }
+        let c = balance_empty()
+        let hit = civil_impact(mut c,f,n)
+        assert hit.stays && hit.observed && hit.drop && hit.probe.range > 0.0
+        assert hit.wounds == 1 && hit.bleed == 0.30 && c.ahead == -100
+        f.now = 2.0
+        n.speed = 0.27
+        assert civil_impact(mut c,f,n).probe.range == 0.0
+        f.now = 3.0
+        n.speed = 0.0
+        n.kit = 2
+        assert civil_impact(mut c,f,n).probe.range == 0.0
+        f.female = true
+        let classic = civil_impact(mut c,f,n)
+        assert c.zone == 0 && !classic.observed && classic.slide.x < -1.0
+        f.female = false
+        n.blood = 0.6
+        let fall = civil_impact(mut c,f,n)
+        assert !fall.stays && fall.alive && c.zone == 0
+    }
+}
+
+test "armed actors retain a safe fallback when the physics pool is full" {
+    provide { Math } {
+        let v = body_vec(0.0,0.0,0.0)
+        let f = ImpactFrame { position:v, impulse:body_vec(4.0,0.0,0.0), now:2.0, yaw:0.0, scale:1.0,
+            damage:0.1, zone:4, bullet:true, female:false, observed:true, rag:false }
+        let n = ArmedContact { velocity:v, hp:1.0, stun:0.0, down_time:0.0, last_cry:0.0,
+            swat:false, thug:false, hostile:false, out:false, team:false }
+        let c = balance_empty()
+        let a = armed_impact(mut c,f,n)
+        assert a.start_fall && a.observed && a.stun == 1.2 && !a.fell
+        n.swat = true
+        assert !armed_impact(mut c,f,n).start_fall
+        f.damage = 1.0
+        let b = armed_impact(mut c,f,n)
+        assert b.fell && !b.cry && b.start_fall && b.down_time == 0.01
+        f.rag = true
+        let landed = armed_impact(mut c,f,n)
+        assert c.zone == 0 && !landed.start_fall
+    }
+}
