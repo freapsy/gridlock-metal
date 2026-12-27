@@ -8,7 +8,13 @@ GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/Omi
 
 **[Download the latest build for Mac](https://github.com/freapsy/gridlock-metal/releases/latest)** · [Install or update](#install-or-update) · [Contribute](CONTRIBUTING.md)
 
-**Build 103 · Ultra on Retina displays**
+**Build 104 · New faces on the streets**
+
+Pedestrians, shop staff, police and vehicle occupants now share the detailed male and West Pier body models. Street clothing follows the same joints as the body. Updated sleeves, collars, hair and shoes fit across three distance levels. The game reuses fitted outfits and face shapes across frames.
+
+Open the city in normal play to see the new crowd. On an M1 MacBook Air, try Medium first, then High if movement stays smooth.
+
+**Ultra on Retina displays**
 
 Ultra renders the scene at up to 1920 pixels across and uses MetalFX on larger displays. At 2560 × 1440 the scene is 1920 × 1080. At 2560 × 1600 it is 1920 × 1200. Geometry and hair retain the previous Ultra detail distances. The renderer skips empty material passes for repeated objects.
 
