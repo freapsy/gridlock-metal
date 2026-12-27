@@ -1354,6 +1354,11 @@ struct Hud {
     }
     std::sort(b.begin(), b.end(), [](const B &p, const B &q) { return p.d < q.d; });
     std::vector<Box> held = was;
+    // Keep dialogue away from iron sights, reticles and impact cues.
+    if (hero.weapon >= WP_PISTOL && fps.active() && player.aimW > .4f) {
+      const float r = ink.H * .095f;
+      held.push_back({ink.W*.5f-r, ink.H*.5f-r, 2*r, 2*r});
+    }
     int shown_ = 0;
     for (auto &q : b) {
       if (shown_ >= 3) break;

@@ -36,7 +36,7 @@ static void step(int n) {
       const View v = game.advance(1 / 60.f);
       game.mix();
       R.lights.clear();
-      viewmodel.draw(game.shown, v, true, 1 / 60.f);
+      viewmodel.draw(game.shown, v, true, 1 / 60.f, game.in.down[K_AIM]);
       continue;
     }
     game.frame(1 / 60.f, fb, w, h, front.sceneScale(w) * R.scale);

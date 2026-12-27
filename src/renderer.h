@@ -593,6 +593,7 @@ vec3 GRAIN(int id){                                // picture, repeats per metre
   if(id==7||id==21) return vec3(3.,1.4,.5); if(id==20||id==24) return vec3(4.,2.,.9); if(id==25) return vec3(5.,1.15,.85); if(id==23) return vec3(6.,14.,.42); if(id==26) return vec3(7.,.75,.9); return vec3(0.); }
 // What a rough surface gives back of the light around it, after Karis: x times the colour at normal incidence, plus y.
 vec2 envShare(float r,float nv){ vec4 k=r*vec4(-1.,-.0275,-.572,.022)+vec4(1.,.0425,1.04,-.04); float a=min(k.x*k.x,exp2(-9.28*nv))*k.x+k.y; return vec2(-1.04,1.04)*a+k.zw; }
+uniform float uViewHands;
 uniform sampler2DArray uAtlas,uAirL; uniform sampler2D uRefl,uWear,uWords; uniform sampler2DArrayShadow uShadow; uniform float uPlane;
 #ifdef LOW
 const bool hi=false;
@@ -1605,10 +1606,21 @@ void main(){
     else if(sl==0&&studyLayer>=200&&studyLayer<=205){       // own id so legacy id==18 tweaks (desat, orange wrap/SSS, normal blur, emi) skip calibrated human_v2 skin
       id=33; spec=studyLayer>=204?.030:.0243; wrap=.24; bool head=portraitSheet(studyLayer); float fl=studyLayer==204?6.:studyLayer==205?4.:2.*float(studyLayer-200); vec2 albedoUV_=studyLayer==204?uv*.5:uv; vec4 c_=HERO(albedoUV_,fl),q_=HERO(uv,fl+1.); alb=lin(c_.rgb); alb=studyLayer>=204?desat(alb,.68)*vec3(1.02,1.03,.97):desat(alb,.60)*vec3(1.,1.,.94)*mix(.84,1.03,smoothstep(.35,1.,q_.b)); rough=clamp(c_.a,.18,1.);      // the game's film curve is steeper than the stand's and drives red further: some of it is given back first
       heroAO=max(q_.b,.06); heroThick=q_.a*.05;
-      if(hi){ vec2 s_=q_.rg*2.-1.; float relief_=studyLayer>=204?(head?1.:2.05):mix(1.63,1.,clamp((own*255.-34.)/220.,0.,1.)); N=relief(N,uv,s_*(relief_*inversesqrt(max(1.-dot(s_,s_),.05))));
+      // Build 99 also stores the neck blend in pad. Only the held pass
+      // uses the sleeve_cut value as a palm-to-knuckle weight.
+      bool handSheet_=uViewHands>.5 && !head && studyLayer<203 && own>.1;
+      if(hi){ vec2 s_=q_.rg*2.-1.; float relief_=handSheet_?2.05:studyLayer>=204?(head?1.:2.05):mix(1.63,1.,clamp((own*255.-34.)/220.,0.,1.)); N=relief(N,uv,s_*(relief_*inversesqrt(max(1.-dot(s_,s_),.05))));
         float pfreq=head?320.:560.,pfade=(1.-smoothstep(1.3,4.,dist))*(1.-smoothstep(.28,.62,fw*pfreq));
+        if(handSheet_) pfade*=.16;
         if(pfade>.01){ vec2 pq=uv*pfreq+ns(uv*(head?45.:95.))*1.3,pg=floor(pq); float pit=smoothstep(.34,.06,length(fract(pq)-h22(pg)*.5-.25))*(.35+.65*h21(pg+5.)),net=texture(uNoise,vec3(uv*(head?2.2:5.),2.)).r;
           N=bump(N,(net*.65-pit*.85)*pfade,studyLayer>=204?(head?.00019:.00032):(head?.00011:.00022)); alb*=1.-(studyLayer>=204?(head?.05:.13):(head?.02:.08))*pit*pfade; rough=clamp(rough+(.20*pit+.14*(net-.5))*pfade,.18,1.); } }
+      if(handSheet_){
+        // The hand is far closer than the body at which the studio normal
+        // sheet was calibrated. Keep the folds but reduce pore highlights.
+        N=normalize(mix(smoothN,N,.44));
+        rough=clamp(rough,.40,.65);
+        alb*=vec3(1.035,1.,.945);
+      }
       if(studyLayer>=204){
         // The studio coating is a broad second GGX lobe evaluated with skin below.
         // Leave the sharp enamel reflection path disabled.
@@ -1637,7 +1649,7 @@ void main(){
       else {
         // Keep the broad planes of the face readable between the texels
         // of the normal map. Retain the finer relief at portrait distance.
-        float scatter_=mix(.13,.41,smoothstep(.6,3.8,dist));
+        float scatter_=handSheet_?0.:mix(.13,.41,smoothstep(.6,3.8,dist));
         N=normalize(mix(N,smoothN,scatter_));
         rough=min(sqrt(rough*rough+.13),1.);
       }
@@ -1659,10 +1671,27 @@ void main(){
       id=18; wrap=.435; float dk=exp(-lum(alb)*11.); alb=desat(alb,mix(.55,.50,dk))*vec3(.97,1.,1.03)+vec3(.021,.0155,.0120)*dk;      // dark skin is brown, not red, and never as dark as cloth
       int who=(vId>>8)&255; bool head=uv.x<.525; vec2 fu=head?vec2(uv.x/.52,uv.y):(uv-vec2(.53,.0))/vec2(.47,.24); float fl=!head?4.:who==1||who==4?1.:who<5?0.:who==6||who==9?3.:2.;
       vec4 f=FINE(fu,fl); float in_=step(max(abs(fu.x-.5),abs(fu.y-.5)),.5);
+      // The first-person hand already has microstructure in the atlas.
+      // Keep broad creases but avoid multiplying high-frequency contrast
+      // again in all three of the colour, normal and roughness channels.
+      if(own>.1){
+        f.a=mix(.5,f.a,.21);
+        // A deep palm crease can turn a few tiny triangles away from
+        // their vertex normals. Avoid flipping a whole row of knuckles.
+        if(dot(N,V)<-.12) N=-N;
+        smoothN=N;
+      }
       // the creases of the lips are faint, and not all alike
       float mouth_=head?1.-smoothstep(.85,1.2,length(vec2((uv.x-.390)/.0215,(uv.y-.4925)/.031))):0.; if(mouth_>0.) f.rga=mix(f.rga,mix(vec3(.5),f.rga,.30+.55*ns(uv*150.)),mouth_);
       rough=mix(.54,f.b,in_); spec=.042; alb*=1.+(f.a-.5)*4.6*in_; rough=clamp(rough-.08+(f.a-.5)*-.9*in_,.2,1.);
-      if(hi&&own>.1){ vec2 lo=textureLod(uFine,vec3(fu,fl),4.).rg*2.-1.; N=relief(N,fu,(lo*6.5+(f.rg*2.-1.-lo)*.30)*in_); rough=max(rough+.12,.56)+(ns(uv*61.)-.5)*.10; alb*=1.+(ns(uv*23.)-.5)*.16; alb.r*=1.+(ns(uv*37.+5.)-.5)*.10; }      // seen this close, sinews and veins stand out and the fine net of the skin steps back; the coarse steps of the picture hold only the former
+      if(hi&&own>.1){
+        vec2 lo=textureLod(uFine,vec3(fu,fl),4.).rg*2.-1.;
+        // Keep tendon relief, filtering the much smaller grain separately.
+        N=relief(N,fu,(lo*1.95+(f.rg*2.-1.-lo)*.075)*in_);
+        rough=max(rough+.07,.50)+(ns(uv*61.)-.5)*.036;
+        alb*=1.+(ns(uv*23.)-.5)*.062;
+        alb.r*=1.+(ns(uv*37.+5.)-.5)*.043;
+      }
       else if(hi) N=relief(N,fu,(f.rg*2.-1.)*in_*3.6);
       if(head&&own>.012&&own<.1){          // a beard: 5..10 round the mouth, 12..17 stubble, 19..24 full (Bodies::draw).
         // Same contours as Bodies::whiskers, including the bare patches beside the tuft below the lip.
@@ -1745,10 +1774,11 @@ void main(){
           vec2 mq=bq*16.,mg=floor(mq),mo=h22(mg)*.7+.15; float mole=smoothstep(.045,.020,length(fract(mq)-mo))*step(.93,h21(mg+2.)),spots=smoothstep(.62,.80,ns(bq*88.))*smoothstep(.45,.65,ns(bq*6.));
           alb*=mix(vec3(1.),vec3(.82,.72,.64),spots*.34*nr)*mix(vec3(1.),vec3(.36,.25,.20),mole*nr);
           rough=clamp(rough+(ns(bq*7.)-.5)*.20-.05,.32,1.);
-          if(big>1.){ float arm_=smoothstep(.60,.565,uv.x)+smoothstep(.925,.96,uv.x),shin=smoothstep(.735,.775,uv.y),chest_=smoothstep(.055,.012,abs(uv.x-.762))*smoothstep(.36,.40,uv.y)*smoothstep(.62,.48,uv.y);
+          if(big>1.&&own<=.1){ float arm_=smoothstep(.60,.565,uv.x)+smoothstep(.925,.96,uv.x),shin=smoothstep(.735,.775,uv.y),chest_=smoothstep(.055,.012,abs(uv.x-.762))*smoothstep(.36,.40,uv.y)*smoothstep(.62,.48,uv.y);
             arm_*=step(uv.y,.45); vec2 way=arm_>.01?vec2(90.,520.):vec2(620.,80.); float st_=texture(uNoise,vec3(uv*way*.35+2.*ns(uv*14.),2.)).r,thick=clamp(arm_*.8+shin*.7+chest_*.5,0.,1.)*(.4+.9*ns(uv*21.)),f_=1.-smoothstep(.0002,.0008,length(fwidth(uv)));
             alb*=1.-thick*mix(.10,.62*smoothstep(.62,.80,st_),f_)*nr; } } }
       float por_=(1.-smoothstep(.0007,.0019,length(fwidth(uv))*big))*(head?1.:.6)*(1.-dk*.5);
+      if(own>.1) por_*=.13;
       if(hi&&por_>.01){      // pores a good millimetre apart, deepest on nose and cheeks, and the fine net of lines between them
         vec2 pq=uv*390.*big+ns(uv*60.*big)*1.5,pg=floor(pq); float pit=smoothstep(.34,.06,length(fract(pq)-h22(pg)*.5-.25))*(.35+.65*h21(pg+5.)),net=texture(uNoise,vec3(uv*29.*big,2.)).r,zone=head?.45+.75*exp(-pow(length(vec2((uv.x-.325)/.07,abs(uv.y-.4925)/.10)),2.)):.5;
         N=bump(N,(net*.7-pit*zone)*por_,.00024); alb*=1.-(.17*pit*zone+.09*(.5-net))*por_; rough=clamp(rough+(.10*pit+.12*(net-.5))*por_,.3,1.); }
@@ -1760,8 +1790,11 @@ void main(){
       float lift=.32;
       if(own>.1){                          // his own hands and forearms, a hand's breadth from the eye
         float back=clamp((own-.16)/.84,0.,1.), fine_=1.-smoothstep(.0006,.0020,length(fwidth(uv)));
-        float hair=smoothstep(.70,.84,texture(uNoise,vec3(vec2(uv.x*31.+uv.y*7.,uv.y*2.6),2.)).r)*back*fine_;
-        alb=desat(alb,.88)*mix(vec3(1.03,.97,.95),vec3(.96,1.,1.01),smoothstep(.30,.70,ns(uv*3.1)))*(1.-.34*hair)*.90; spec=.040; wrap=.24; lift=.30;
+        vec2 strand=vec2(uv.x*28.+uv.y*6.,uv.y*2.3)+.011*ns(uv*67.);
+        float hair=smoothstep(.69,.85,texture(uNoise,vec3(strand,2.)).r)*back*fine_*smoothstep(.23,.29,uv.y);
+        N=normalize(mix(N,smoothN,.38));
+        alb=desat(alb,.91)*mix(vec3(1.05,1.,.945),vec3(.99,1.,.975),smoothstep(.30,.70,ns(uv*3.1)))*(1.-.18*hair);
+        spec=.033; wrap=.41; lift=.46;
       }
       emi=(alb*vec3(1.,.84,.77)*.043+sqrt(max(alb,vec3(0.)))*vec3(.068,.082,.107)*edge)*nr*uPal[16].w*lift;
     }
@@ -1829,12 +1862,12 @@ void main(){
         float brush=(grain.x*.085+grain.y*.04)*steel;
         float pocket=1.-r.a;
         float polish=rubbed*.07+oil.x*.085+brush;
-        vec3 blue=vec3(.645,.70,.765);
-        vec3 base=alb*mix(vec3(.94),blue,finish)*(1.-.32*pocket);
+        vec3 blue=vec3(.53,.58,.64);
+        vec3 base=alb*mix(vec3(.90),blue,finish)*(1.-.43*pocket);
         base=mix(base,vec3(.34,.335,.325),.19*rubbed);
         alb=mix(alb,base,nearEye);
-        float matte=mix(.48,.395,steel)-.055*rubbed;
-        float grit=max(matte,mix(rough,.445,.40*finish)+.085*pocket-polish);
+        float matte=mix(.52,.365,steel)-.055*rubbed;
+        float grit=max(matte,mix(rough,.415,.46*finish)+.085*pocket-polish);
         rough=mix(rough,min(grit,.95),nearEye);
         heldSteel=nearEye*steel; self*=.91+.26*finish;
       }
@@ -1842,12 +1875,24 @@ void main(){
         vec2 q=vec2(vP.x*.8+vP.z*.6,vP.y); float n=ns(q*1.9)*.55+ns(q*5.7+3.)*.3+texture(uNoise,vec3(q*3.1,2.)).r*.15,low=smoothstep(.30,.0,vP.y-.15)*.10,chip=smoothstep(.585,.60,n+low),rim=smoothstep(.560,.585,n+low)-chip;
         alb*=vec3(1.05,.42,.36)*(.62+.5*ns(q*.9+7.)); alb=mix(alb,alb*1.5+.02,rim*.7); alb=mix(alb,mix(vec3(.16,.062,.024),vec3(.050,.028,.020),ns(q*9.)),chip); alb=mix(alb,vec3(.13,.052,.022),.45*smoothstep(.55,.75,ns(vec2(q.x*4.,q.y*.45)))*smoothstep(.9,.3,vP.y)); rough=mix(max(rough,.42)+.08,.88,chip); metal*=.2; metal*=1.-chip; N=bump(N,chip,-.0010*nr);
       } }      // weapons and things in the street
-    else if(sl==14){ alb=vec3(.008,.012,.018); metal=0.; rough=.05; spec=.05; clear=1.; self=0.; }      // coated lenses
+    else if(sl==14){ alb=vec3(.004,.009,.017); metal=0.; rough=.085; spec=.055; clear=.52; self=.18; }      // coated lenses
     else if(sl>12){      // HeavyKit: 13 steel, 15 moulding, 16 timber; the parameter says how much of the finish is gone, uv in metres
       float wear=float((vId>>8)&255)/255.,g=texture(uNoise,vec3(uv*7.,2.)).r,w=ns(uv*31.),q=ns(uv*140.+7.),scr=smoothstep(.70,.86,texture(uNoise,vec3(uv*vec2(.9,9.)+.3,0.)).r),bare=smoothstep(.50,.62,wear*.62+w*.26+q*.22+scr*.10-.06);
       alb=vC.rgb; metal=0.;
       if(sl==13){ metal=.88; alb*=.82+.36*w; alb=mix(alb,vec3(.21,.205,.20),bare*(.30+.55*q)); rough=clamp(vC.a+(g-.5)*.08+(w-.5)*.20-bare*.08,.16,1.); if(hi) N=bump(N,g*.5+scr*.5,.000035); }
-      else if(sl==16){ float ring=ns(vec2(uv.x*7.+w*.3,uv.y*230.)),fine=ns(vec2(uv.x*38.,uv.y*900.)); alb=desat(alb,.78)*(.34+.52*ring+.16*fine)*(.80+.35*w); alb=mix(alb,alb*.35,scr*.6); alb=mix(alb,vec3(.36,.22,.12),bare*.5); rough=clamp(vC.a+(fine-.5)*.18+bare*.2,.2,1.); spec=.045; if(hi) N=bump(N,fine*.6+ring*.4,.00007); }
+      else if(sl==16){
+        // Saw-cut fibres follow the shaft. Average the finest pores beyond
+        // their pixel footprint so they do not crawl during the swing.
+        float warp_=.0012*(w-.5)+.002*ns(uv*8.), across_=uv.y+warp_;
+        float keep_=1.-smoothstep(.00045,.00145,fwidth(across_));
+        float ring=ns(vec2(uv.x*5.,across_*252.));
+        float fine=mix(.5,ns(vec2(uv.x*36.,across_*960.)),keep_);
+        alb=desat(alb,.82)*(.34+.52*ring+.23*fine)*(.83+.32*w);
+        alb=mix(alb,alb*.48,scr*.5); alb=mix(alb,vec3(.36,.22,.12),bare*.42);
+        rough=clamp(vC.a+(fine-.5)*.13+bare*.2,.29,.80); spec=.04;
+        clear=.16*(1.-bare);
+        if(hi) N=bump(N,fine*.45+ring*.55,.000053);
+      }
       else { alb*=.84+.30*w; alb=mix(alb,alb*1.7+.012,bare*.55); rough=clamp(vC.a+(g-.5)*.18-bare*.10,.2,1.); if(hi) N=bump(N,g,.00009); }
     }
     else if(sl>10){ float g=texture(uNoise,vec3(uv*.9,2.)).r,sc=smoothstep(.62,.80,texture(uNoise,vec3(uv*vec2(.035,1.3)+.3,0.)).r),w=ns(uv*.11); metal=sl==11?.9:0.; alb=vC.rgb*(.80+.4*w); alb=mix(alb,vec3(.34,.33,.32),sc*(sl==11?.30:.06)*(.3+w)); rough=clamp(vC.a+(g-.5)*.22+(w-.5)*.25-sc*.12,.18,1.); if(hi) N=bump(N,sl==11?g*.12+sc*.2:g,sl==11?.0004:.0003); }      // steel and plastic of the weapon without a picture
@@ -2016,6 +2061,16 @@ void main(){
       falloff_=(max(falloff_,0.)+tail_*tail_*(.25/.170))*smoothstep(-.435,-.31,ndl);
       amb*=1.+.25*(1.-smoothstep(-.24,.43,ndl)*sn);
     }
+    // At arm's length the other hand and the street are broad, warm
+    // reflectors. Only return a fraction of available warm upper light
+    // to the shaded side. Sleeve skin has its own pad, never a face.
+    if(!faceSkin_&&(vId&255)==31&&((vId>>16)&255)==0&&vC.a<.90){
+      float shade_=1.-smoothstep(-.32,.42,dot(smoothN,uSun))*sn;
+      float broad_=.62+.38*max(smoothN.y,0.);
+      amb+=vec3(1.,.82,.67)*shade_*broad_*(amb*.40+uSunCol*(.093*uPal[16].w*(1.-uNight)));
+      reach_=vec3(.435,.34,.275);
+      falloff_=mix(vec3(dot(Ns,uSun)),vec3(dot(smoothN,uSun)),vec3(.83,.69,.52))+reach_;
+    }
     sss=max(falloff_/(1.+reach_),0.)*sn; ls*=faceSkin_?1.20:1.5;
     alb=mix(desat(alb,mix(faceSkin_?.79:.66,1.06,deep)),alb,clamp(sn*1.4,0.,1.)*(faceSkin_?smoothstep(-.40,.22,ndl):1.)); rough=mix(rough,max(rough,.60),deep);
   }
@@ -2034,13 +2089,19 @@ void main(){
     // skin even on the shaded side. Suppress it indoors and under studio fill.
     float skySkin=(1.-uNight)*(1.-gRoom)*(1.-uPal[0].w);
     amb*=1.+skySkin*(.29*N.y-.045);
+    int layer_=((vId>>8)&255);
+    bool viewHand_=uViewHands>.5&&layer_>200&&layer_<203&&vC.a<.90;
+    if(viewHand_){
+      float soft_=(1.-smoothstep(-.4,.48,hgl)*sn)*(.76+.24*smoothN.y);
+      amb+=vec3(1.,.84,.70)*soft_*(amb*.35+hSun*(.085*skySkin));
+    }
     // Keep fine skin colour variation out of the bright shoulder of the
     // film curve when in direct sunlight.
     float compress_=max(lum(hSun)*hup/PI-.68,0.);
     hSun/=1.+.22*compress_;
     vec3 hd=dcol;
-    float headWeight_=((vId>>8)&255)<204?clamp(((1.-vC.a)*255.-34.)/220.,0.,1.):0.;
-    if(((vId>>8)&255)<204){
+    float headWeight_=!viewHand_ && layer_<204?clamp(((1.-vC.a)*255.-34.)/220.,0.,1.):0.;
+    if(!viewHand_ && layer_<204){
       // Broad skylight in the eye sockets, under the chin and between
       // muscles. Derive the fill from the street rather than adding emission.
       vec3 sky_=mix(uPal[9].rgb,uPal[8].rgb,.52);
@@ -2049,6 +2110,10 @@ void main(){
       amb+=soft_*fill_*(.090+.115*headWeight_)*(.82+.18*clamp(1.-smoothN.y,0.,1.));
     }
     vec3 far_=mix(vec3(ndl),vec3(hgl),mix(vec3(.46,.29,.21),vec3(.92,.80,.68),headWeight_)),w_=mix(vec3(.15,.09,.06),vec3(.24,.16,.12),headWeight_),in_=max((far_+w_)/(1.+w_),0.);      // the stand blurs the light in the skin on the screen (human_v2/stand.metal, blurFS); here each colour takes a softer surface and reaches round the edge of the shadow, red furthest
+    if(viewHand_){
+      vec3 reach_=vec3(.37,.28,.21);
+      in_=max((mix(vec3(ndl),vec3(hgl),vec3(.82,.66,.55))+reach_)/(1.+reach_),0.);
+    }
     in_*=in_/(in_+.04)*pow(vec3(sn),vec3(.62,.92,1.));
     c=hd*(hSun*in_/PI+(amb+ld))+ls+uSunCol*F*min(D*G*.25*.88+a2*a2/(PI*d2*d2)*g2*.25*(.10+.03*headWeight_),16.)*hup;      // match stand.metal: divide sun irradiance by PI, two GGX lobes on sharp N
     if(((vId>>8)&255)>=204){
@@ -2236,7 +2301,14 @@ void main(){
     float polish=1.-smoothstep(.42,.88,rough);
     float nearGun=1.-smoothstep(1.4,4.,dist);
     vec3 fill=vec3(.72,.83,1.)*(.009+.064*uPal[16].w)+min(ld,vec3(1.))*.055;
-    c+=fill*nearGun*(.10+.56*metal)*(.12+.48*bevel+strip*(.28+.57*polish));
+    c+=fill*nearGun*(.08+.54*metal)*(.11+.64*bevel+strip*(.24+.52*polish));
+    if(((vId>>16)&255)==14){
+      // The sky arc moves over the curved glass and vanishes indoors.
+      float arc_=exp(-105.*(R.y-.13)*(R.y-.13));
+      float sky_=smoothstep(-.30,.42,R.y);
+      c*=vec3(.58,.78,.96);
+      c+=nearGun*vec3(.20,.48,.89)*(.015+.13*uPal[16].w)*(.08+.45*sky_+.62*arc_);
+    }
     c=mix(c,vec3(lum(c))*vec3(.985,1.,1.03),.72*metal*step(rough,.95)*step(lum(alb),.35));      // blued steel and black paint throw the sky back grey: what they show is dust and oil as much as sky
   }
   if(id==18){      // Keep the secondary highlight on the broad curve of the face, away from sharp crease walls.
@@ -5347,7 +5419,7 @@ struct Renderer {
       glDrawArrays(GL_TRIANGLES, 0, 3);
       glDepthMask(GL_TRUE);
     };
-    auto opaque = [&](Prog *pr, const mat4 &vp, vec3 cam, float w, float h, const std::vector<Batch> &b, vec3 origin=vec3{}) {
+    auto opaque = [&](Prog *pr, const mat4 &vp, vec3 cam, float w, float h, const std::vector<Batch> &b, vec3 origin=vec3{}, bool viewHands=false) {
       for (int f : {(int)FM_BASE, (int)FM_SHELL, (int)FM_TRIM, (int)FM_PROP, (int)FM_WALL, (int)FM_RICH, (int)FM_LAND, (int)FM_GROUND, (int)FM_RIVER, (int)FM_CUT}) {  // the water after all that hides it
         if (f == FM_CUT) {
           glEnable(GL_BLEND);
@@ -5360,6 +5432,7 @@ struct Renderer {
         p.f("uPlane", plane);
         p.f("uGust", gTime);
         p.v3("uHeldOrigin",origin);
+        if(f==FM_BASE) p.f("uViewHands",viewHands?1.f:0.f);
         if (pr==scene && (f==FM_BASE || f==FM_TRIM || f==FM_PROP || f==FM_SHELL || f==FM_RICH)) cityProbe.bind(p);
         if (SK >> ((f == FM_RIVER ? FM_RICH : (f == FM_SHELL || f == FM_TRIM || f == FM_PROP) ? FM_BASE : f) + 1) & 1) continue;
         solidSides(f, pr == low);
@@ -5473,7 +5546,7 @@ struct Renderer {
       axes.m[12]=axes.m[13]=axes.m[14]=0;
       mat4 firstPerson=heldP*axes;
       see(Cull(firstPerson,true), {&held}, {}, 0);
-      opaque(scene, firstPerson, v.eye, fw, fh, {}, v.eye);
+      opaque(scene, firstPerson, v.eye, fw, fh, {}, v.eye, true);
       glBindBuffer(GL_UNIFORM_BUFFER, ubo);
       glBufferData(GL_UNIFORM_BUFFER, sizeof fr, &fr, GL_STREAM_DRAW);
     }

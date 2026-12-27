@@ -310,9 +310,17 @@ pub fn hand_between(a: HandShape, b: HandShape, spread: HandShape, k: f32) -> Ha
 // The elbow hangs down and out. Too far for the arm, the shoulder comes along.
 @export("grid_hand_elbow")
 pub fn hand_elbow(wrist: DynamicsVec, side: f32) -> HandElbow needs { Math } {
+    grip_elbow(wrist, side, false)
+}
+
+@export("grid_grip_elbow")
+pub fn grip_elbow(wrist: DynamicsVec, side: f32, pistol: bool) -> HandElbow needs { Math } {
     let upper = 0.29f32
     let fore = 0.265f32
-    let sh = body_vec(-0.10,-0.25,0.19*side)
+    // The pistol is pulled closer to the eye in viewmodel space. Offset
+    // the virtual shoulders by the same depth to avoid folding the wrists
+    // while leaving the sight line and both grip contacts unchanged.
+    let sh = if pistol { body_vec(-0.302,-0.194,0.197*side) } else { body_vec(-0.10,-0.25,0.19*side) }
     let d = dyn_sub(wrist,sh)
     let l = contact_length(d)
     if l > upper+fore-0.01 {
@@ -332,6 +340,17 @@ test "the elbow keeps both halves of the arm" { provide { Math } {
     assert dyn_abs(contact_length(dyn_sub(e.elbow,e.shoulder))-0.29) < 0.0001
     assert dyn_abs(contact_length(dyn_sub(e.elbow,w))-0.265) < 0.0001
     assert e.elbow.y < w.y
+} }
+test "pistol wrists extend with both forearms without stretching the rig" { provide { Math } {
+    for side in [-1.0f32,1.0f32] {
+        let w = body_vec(0.226,-0.102,0.09+0.03*side)
+        let e = grip_elbow(w,side,true)
+        assert dyn_abs(contact_length(dyn_sub(e.elbow,e.shoulder))-0.29) < 0.0001
+        let arm = dyn_sub(w,e.elbow)
+        assert dyn_abs(contact_length(arm)-0.265) < 0.0001
+        assert arm.x > 0.18 && arm.y > 0.0 && arm.y < 0.14
+        assert arm.x > w.x-hand_elbow(w,side).elbow.x
+    }
 } }
 test "a hand leaves one hold and arrives at the next" { provide { Math } {
     let z = body_vec(0.0,0.0,0.0)

@@ -37,35 +37,79 @@ priv fn drift(shot: i32, mg: bool) -> f32 needs { Math } {
 pub fn fire(mut r: Recoil, w: i32, smg: bool, ads: f32, t: Impulse) needs { Math } {
     let mg = w == MG
     let automatic = smg || mg
-    let limit = if automatic { 0.28f32 } else { 0.48f32 }
+    let limit = if automatic { 0.28f32 } else if w == PISTOL { 0.36f32 } else { 0.48f32 }
+    // A held trigger retains the full pattern at the actual 120 Hz cadence.
+    // Spaced taps ease back toward a fresh shot before the index resets.
+    let cadence = if mg { 0.105f32 } else if smg { 0.080f32 } else { 0.17f32 }
+    let carry = 1.0f32-smooth(cadence,limit,r.rest)
     if r.last != w || r.rest > limit { r.burst = 0 }
     r.last = w
     r.rest = 0.0
     let shot = r.burst
     r.burst += 1
     let x = shot.to_f32()
-    r.side = if automatic { drift(shot, mg) }
-             else if w == PISTOL { 0.35 * Math.sin(x * 1.4) }
+    let sustained = if mg { smooth(4.0,20.0,x) } else { smooth(2.0,12.0,x) }
+    r.side = if automatic {
+                 let lateral = drift(shot,mg)*mix(0.74,1.08,sustained)
+                 if shot == 0 || carry == 1.0 { lateral }
+                 else { mix(drift(0,mg)*0.74,lateral,carry) }
+             }
+             else if w == PISTOL { 0.35 * Math.sin(x * 1.4)*carry }
              else { t.random_side }
-    let k = mix(1.0, 0.68, ads)
-    let pitch: f32 = if w == RPG { 0.105 }
-        else if w == SHOTGUN { 0.072 }
-        else if w == RIFLE { 0.057 }
-        else if mg { 0.0185 * (1.22 - 0.26 * smooth(0.0, 12.0, x) + 0.06 * Math.sin(x * 1.9)) }
-        else if smg { t.smg_up * (1.17 - 0.33 * smooth(0.0, 8.0, x) + 0.052 * Math.sin(x * 2.7)) }
-        else { t.pistol_up * (1.0 + 0.06 * minf(x, 5.0)) }
+    let brace: f32 = match w { 4 => 0.55, 5 => 0.74, 6 => 0.60, 7 => 0.78, _ => 0.68 }
+    let k = mix(1.0, brace, smooth(0.0,1.0,ads))
+    // The launcher gives a slow shove. The pump hits harder and the bolt
+    // rifle tracks mostly straight back along its stock.
+    let pitch: f32 = if w == RPG { 0.039 }
+        else if w == SHOTGUN { 0.082 }
+        else if w == RIFLE { 0.058 }
+        else if mg {
+            // The first few rounds seat the stock, then sustained fire
+            // gradually overcomes the heavier weapon's inertia.
+            0.019 * (1.21 + carry*(-0.32*smooth(0.0,4.0,x) + 0.25*smooth(7.0,24.0,x)
+                     + 0.052*Math.sin(x*1.9)))
+        }
+        else if smg {
+            // First impulse, a steadier short burst, then sustained climb.
+            t.smg_up * (1.16 + carry*(-0.36*smooth(0.0,3.0,x) + 0.23*smooth(5.0,16.0,x)
+                        + 0.046*Math.sin(x*2.7)))
+        }
+        else { t.pistol_up * (1.0 + carry*0.24*smooth(0.0,4.0,x)) }
     let up = pitch * k
-    let side = if mg { 0.0095f32 } else if smg { t.smg_side } else { t.pistol_side }
+    let side: f32 = match w {
+        3 => t.smg_side, 4 => 0.0030, 5 => 0.0110, 6 => 0.0095, 7 => 0.0050, _ => t.pistol_side
+    }
     r.want_pitch += up
     r.want_yaw += side * k * r.side
-    r.climb += up * (if mg { 0.26 } else if smg { 0.22 } else { 0.08 })
+    let climb: f32 = match w {
+        3 => mix(0.16,0.255,carry*sustained), 6 => mix(0.20,0.31,carry*sustained),
+        4 => 0.045, 5 => 0.10, 7 => 0.025, _ => 0.08
+    }
+    r.climb += up * climb
     let cap: f32 = if mg { 0.026 } else if smg { 0.020 } else { 0.016 }
-    let add: f32 = if mg { 0.0034 } else if smg { 0.0028 } else { 0.0075 }
+    let add: f32 = if mg { mix(0.0022,0.0062,carry*smooth(3.0,16.0,x)) }
+                   else if smg { mix(0.0016,0.0040,carry*smooth(1.0,9.0,x)) }
+                   else if w == PISTOL { mix(0.0044,0.0085,carry*smooth(0.0,4.0,x)) }
+                   else { 0.0075 }
     r.bloom = minf(cap, r.bloom + add)
     r.heat = minf(1.0, r.heat + (if mg { 0.075 } else if smg { 0.05 } else { 0.10 }))
 }
+
+// Integral of smooth(a,b,t). The spread decay rate changes after release.
+// Integrating it over the step also handles a frame crossing both thresholds.
+priv fn bloom_ramp(t: f32, a: f32, b: f32) -> f32 {
+    if t <= a { return 0.0 }
+    if t >= b { return t - (a+b)*0.5 }
+    let x = (t-a)/(b-a)
+    (b-a)*x*x*x*(1.0-0.5*x)
+}
+priv fn bloom_decay(rest: f32, dt: f32, slow: f32, fast: f32, a: f32, b: f32) -> f32 {
+    slow*dt + (fast-slow)*(bloom_ramp(rest+dt,a,b)-bloom_ramp(rest,a,b))
+}
+
 @export("grid_settle")
 pub fn settle(mut r: Recoil, w: i32, smg: bool, active: bool, dt: f32) -> i32 needs { Math } {
+    if dt <= 0.0 { return 0 }
     let sounds = 0i32
     if r.last == RIFLE && w == RIFLE && active {
         if crosses(r.rest, r.rest + dt, 0.26) { sounds += 1 }
@@ -73,15 +117,27 @@ pub fn settle(mut r: Recoil, w: i32, smg: bool, active: bool, dt: f32) -> i32 ne
     }
     if w == SHOTGUN && crosses(r.rack_time, r.rack_time + dt, 0.22) { sounds += 4 }
     r.rack_time = minf(r.rack_time + dt, 9.0)
+    // Solve want' = -recovery*want, kick' = rise*(want-kick) together.
+    // Sampling the already damped target used to soften the kick on long steps.
+    let recovery: f32 = match r.last { 2 => 12.5, 3 => 9.5, 4 => 8.5, 5 => 6.8, 6 => 8.0, 7 => 5.8, _ => 7.5 }
+    let rise: f32 = match r.last { 2 => 65.0, 4 => 54.0, 5 => 47.0, 6 => 39.0, 7 => 24.0, _ => 46.0 }
+    let fall = Math.exp(-recovery*dt)
+    let side = Math.exp(-8.5*dt)
+    let decay = Math.exp(-rise*dt)
+    r.kick_pitch = r.kick_pitch*decay + r.want_pitch*(rise/(rise-recovery))*(fall-decay)
+    r.kick_yaw = r.kick_yaw*decay + r.want_yaw*(rise/(rise-8.5))*(side-decay)
+    r.want_pitch *= fall
+    r.want_yaw *= side
+    // A new gun does not inherit the previous gun's dispersion.
+    if w != r.last { r.bloom = 0.0 }
+    else if r.bloom > 0.0 {
+        let decay_bloom = if smg { bloom_decay(r.rest,dt,3.8,11.0,0.09,0.21) }
+                          else if w == MG { bloom_decay(r.rest,dt,2.9,9.0,0.11,0.27) }
+                          else if w == PISTOL { bloom_decay(r.rest,dt,4.0,15.0,0.14,0.29) }
+                          else if w == RIFLE { 8.5*dt } else { 5.5*dt }
+        r.bloom *= Math.exp(-decay_bloom)
+    }
     r.rest = minf(r.rest + dt, 1.0)
-    let automatic = smg || w == MG
-    r.want_pitch = damp(r.want_pitch, 0.0, if automatic { 9.5 } else { 7.5 }, dt)
-    r.want_yaw = damp(r.want_yaw, 0.0, 8.5, dt)
-    // Match the arm64 FMA rounding in Fps::settle for both view axes and heat.
-    let decay = Math.exp(-46.0 * dt)
-    r.kick_pitch = time_mix(r.want_pitch, r.kick_pitch, decay)
-    r.kick_yaw = time_mix(r.want_yaw, r.kick_yaw, decay)
-    r.bloom = damp(r.bloom, 0.0, if automatic { 6.5 } else { 5.5 }, dt)
     r.heat = (-dt).fma(0.32, r.heat)
     if r.heat < 0.0 { r.heat = 0.0 }
     sounds
@@ -91,18 +147,59 @@ pub fn spread(w: i32, smg: bool, speed: f32, ground: bool, crouch: bool, ads: f3
     weapon_spread(w,smg,speed,ground,crouch,ads,bloom)
 }
 
-priv fn weapon_spread(w: i32, smg: bool, speed: f32, ground: bool, crouch: bool, ads: f32, bloom: f32) -> f32 {
-    if w == RPG { return mix(0.012, 0.003, ads) + (if ground { 0.0 } else { 0.018 }) }
-    if w == RIFLE {
-        return mix(0.027, 0.00018, ads) + bloom * 0.3 + 0.0014 * minf(speed, 7.0) + (if ground { 0.0 } else { 0.028 })
+priv fn weapon_spread(w: i32, smg: bool, speed: f32, ground: bool, crouch: bool, weight: f32, bloom: f32) -> f32 {
+    // Match the eased raise in the viewmodel. A careful step costs less
+    // than a sprint. The benefit of a low stance fades as the feet move.
+    let ads = smooth(0.0,1.0,weight)
+    let stride = clamp(speed-0.35,0.0,6.65)
+    let motion = stride*mix(0.72,1.28,smooth(0.0,5.0,stride))
+    let brace = if crouch && ground { 1.0f32-smooth(0.35,3.0,speed) } else { 0.0f32 }
+    if w == RPG {
+        let sway = (0.0026 + 0.0018*motion)*mix(1.0,0.72,brace)
+        return mix(0.015 + 0.003*motion,sway,ads) + (if ground { 0.0 } else { 0.023 })
     }
-    if w == SHOTGUN { return mix(0.034, 0.024, ads) + (if ground { 0.0 } else { 0.015 }) }
+    if w == RIFLE {
+        let sight = (0.00018 + 0.0022*motion)*mix(1.0,0.62,brace)
+        return mix(0.027 + 0.003*motion,sight,ads) + bloom*0.3 + (if ground { 0.0 } else { 0.032 })
+    }
+    if w == SHOTGUN {
+        // Even a perfectly braced shot must cover an area. Movement opens
+        // the pattern, while aiming takes out only the handling error.
+        let handling = (mix(0.010,0.003,ads) + 0.0015*motion)*mix(1.0,0.68,brace)
+        return 0.022 + handling + (if ground { 0.0 } else { 0.015 })
+    }
     let mg = w == MG
-    let penalty: f32 = if speed > 0.35 { 0.0034 * minf(speed - 0.35, 6.65) } else { 0.0 }
+    let penalty = 0.0034*motion
     let base: f32 = if mg { 0.018 } else if smg { 0.013 } else { 0.007 }
-    let hip = (base + penalty + (if ground { 0.0 } else { 0.034 })) * (if crouch { 0.65 } else { 1.0 }) + bloom
-    let target: f32 = if mg { 0.0042 } else if smg { 0.0026 } else { 0.0006 }
-    mix(hip, target + penalty * 0.45 + bloom * 0.30 + (if ground { 0.0 } else { 0.02 }), ads)
+    let low = mix(1.0,0.65,brace)
+    let hip = (base + penalty + (if ground { 0.0 } else { 0.034 }))*low + bloom
+    if smg {
+        let aimed = (0.00155 + penalty * 0.52 + bloom * 0.44)*mix(1.0,0.83,brace)
+        return mix(hip,aimed + (if ground { 0.0 } else { 0.02 }),ads)
+    }
+    let target = if mg { (0.0034 + penalty*0.64 + bloom*0.52)*mix(1.0,0.61,brace) }
+                 else { (0.0006 + penalty*0.38 + bloom*0.38)*mix(1.0,0.87,brace) }
+    mix(hip, target + (if ground { 0.0 } else { 0.02 }), ads)
+}
+test "SMG rewards controlled bursts and settles on release" {
+    provide { Math } {
+        let r = Recoil { want_pitch:0.0,want_yaw:0.0,kick_pitch:0.0,kick_yaw:0.0,
+                         climb:0.0,bloom:0.0,heat:0.0,burst:0,last:0,rest:1.0,side:0.0,rack_time:9.0 }
+        let t = Impulse { smg_up:0.0105,smg_side:0.0062,pistol_up:0.0,pistol_side:0.0,random_side:0.0 }
+        let early = 0.0f32
+        for i in 0i32..30i32 {
+            fire(mut r,SMG,true,1.0,t)
+            if i == 2 { early = r.bloom }
+            assert r.bloom <= 0.020
+            for _step in 0i32..9i32 { settle(mut r,SMG,true,true,1.0/120.0) }
+        }
+        assert early > 0.0 && r.bloom > 2.0*early
+        assert spread(SMG,true,0.0,true,true,1.0,r.bloom) < spread(SMG,true,0.0,true,false,1.0,r.bloom)
+        for _step in 0i32..90i32 { settle(mut r,SMG,true,true,1.0/120.0) }
+        assert r.bloom < 0.0001
+        fire(mut r,SMG,true,1.0,t)
+        assert r.burst == 1
+    }
 }
 test "movement only affects accuracy beyond the dead zone" {
     let rest = spread(PISTOL, false, 0.0, true, false, 1.0, 0.0)
@@ -114,5 +211,122 @@ test "horizontal pattern repeats at weapon-specific intervals" {
     provide { Math } {
         assert drift(1, false) == drift(31, false)
         assert drift(2, true) == drift(42, true)
+    }
+}
+
+test "fast pistol taps open up and the heavy gun builds spread over the belt" {
+    provide { Math } {
+        let t = Impulse { smg_up:0.0105,smg_side:0.0062,pistol_up:0.034,pistol_side:0.0085,random_side:0.0 }
+        for w in [PISTOL,MG] {
+            let r = Recoil { want_pitch:0.0,want_yaw:0.0,kick_pitch:0.0,kick_yaw:0.0,
+                             climb:0.0,bloom:0.0,heat:0.0,burst:0,last:0,rest:1.0,side:0.0,rack_time:9.0 }
+            let ticks = if w == MG { 12i32 } else { 20i32 }
+            let first = 0.0f32
+            let short = 0.0f32
+            let cap = if w == MG { 0.026f32 } else { 0.016f32 }
+            for i in 0i32..capacity(w) {
+                fire(mut r,w,false,1.0,t)
+                if i == 0 { first = r.want_pitch }
+                assert r.burst == i+1 && r.bloom <= cap
+                for _step in 0i32..ticks { settle(mut r,w,false,true,1.0/120.0) }
+                if i == 2 { short = r.bloom }
+            }
+            assert short > 0.0 && r.bloom > 1.5*short
+            let wide = spread(w,false,0.0,true,false,1.0,r.bloom)
+            for _step in 0i32..96i32 { settle(mut r,w,false,true,1.0/120.0) }
+            assert r.bloom < 0.0001 && r.kick_pitch < 0.0001
+            assert wide > 2.0*spread(w,false,0.0,true,false,1.0,r.bloom)
+            fire(mut r,w,false,1.0,t)
+            assert r.burst == 1 && dyn_abs(r.want_pitch-first) < 0.0001
+        }
+    }
+}
+
+test "bracing helps on the ground and never removes the pellet pattern" {
+    for w in [PISTOL,RIFLE,SHOTGUN,MG,RPG] {
+        let steady = spread(w,false,0.0,true,false,1.0,0.0)
+        let low = spread(w,false,0.0,true,true,1.0,0.0)
+        assert low < steady && steady < spread(w,false,0.0,true,false,0.0,0.0)
+        assert steady == spread(w,false,0.35,true,false,1.0,0.0)
+        assert steady < spread(w,false,3.0,true,false,1.0,0.0)
+        assert steady < spread(w,false,0.0,false,true,1.0,0.0)
+        assert spread(w,false,0.0,false,true,0.0,0.0) == spread(w,false,0.0,false,false,0.0,0.0)
+        if w == SHOTGUN { assert low > 0.022 }
+        if w == RIFLE { assert low < 0.00015 }
+    }
+}
+
+test "pump peaks hardest and rocket returns more slowly than the bolt rifle" {
+    provide { Math } {
+        let t = Impulse { smg_up:0.0,smg_side:0.0,pistol_up:0.034,pistol_side:0.0085,random_side:0.5 }
+        let peak = Vec.filled<f32>(8,0.0)
+        let tail = Vec.filled<f32>(8,0.0)
+        for w in [PISTOL,RIFLE,SHOTGUN,RPG] {
+            let r = Recoil { want_pitch:0.0,want_yaw:0.0,kick_pitch:0.0,kick_yaw:0.0,
+                             climb:0.0,bloom:0.0,heat:0.0,burst:0,last:0,rest:1.0,side:0.0,rack_time:9.0 }
+            fire(mut r,w,false,0.0,t)
+            let i = w.to_u64()
+            for _step in 0i32..36i32 {
+                settle(mut r,w,false,true,1.0/120.0)
+                peak[i] = maxf(peak[i],r.kick_pitch)
+            }
+            tail[i] = r.kick_pitch/peak[i]
+        }
+        assert peak[SHOTGUN.to_u64()] > peak[RIFLE.to_u64()] && peak[RIFLE.to_u64()] > peak[RPG.to_u64()]
+        assert tail[PISTOL.to_u64()] < tail[RIFLE.to_u64()] && tail[RIFLE.to_u64()] < tail[RPG.to_u64()]
+    }
+}
+
+test "camera recoil and bloom agree at 30 and 120 Hz across the whole recovery ramp" {
+    provide { Math } {
+        let t = Impulse { smg_up:0.0105,smg_side:0.0062,pistol_up:0.034,pistol_side:0.0085,random_side:0.35 }
+        for w in [PISTOL,SMG,RIFLE,SHOTGUN,MG,RPG] {
+            let a = Recoil { want_pitch:0.0,want_yaw:0.0,kick_pitch:0.0,kick_yaw:0.0,
+                             climb:0.0,bloom:0.0,heat:0.0,burst:5,last:w,rest:0.1,side:0.0,rack_time:9.0 }
+            let b = Recoil { want_pitch:0.0,want_yaw:0.0,kick_pitch:0.0,kick_yaw:0.0,
+                             climb:0.0,bloom:0.0,heat:0.0,burst:5,last:w,rest:0.1,side:0.0,rack_time:9.0 }
+            fire(mut a,w,w == SMG,0.65,t)
+            fire(mut b,w,w == SMG,0.65,t)
+            for _frame in 0i32..18i32 {
+                settle(mut a,w,w == SMG,true,1.0/30.0)
+                for _step in 0i32..4i32 { settle(mut b,w,w == SMG,true,1.0/120.0) }
+                assert a.kick_pitch > 0.0 && dyn_abs(a.kick_pitch-b.kick_pitch) < 0.000001
+                assert dyn_abs(a.kick_yaw-b.kick_yaw) < 0.000001
+                assert dyn_abs(a.bloom-b.bloom) < 0.000001
+            }
+        }
+    }
+}
+
+test "spacing taps progressively restores single-shot accuracy before the burst resets" {
+    provide { Math } {
+        let t = Impulse { smg_up:0.0105,smg_side:0.0062,pistol_up:0.034,pistol_side:0.0085,random_side:0.0 }
+        for w in [PISTOL,SMG,MG] {
+            let previous = 1.0f32
+            let limit = if w == PISTOL { 0.36f32 } else { 0.28f32 }
+            for gap in [0.17f32,0.20,0.24,0.27,0.40] {
+                let r = Recoil { want_pitch:0.0,want_yaw:0.0,kick_pitch:0.0,kick_yaw:0.0,
+                                 climb:0.0,bloom:0.0,heat:0.0,burst:15,last:w,rest:0.0,side:0.0,rack_time:9.0 }
+                settle(mut r,w,w == SMG,true,gap)
+                fire(mut r,w,w == SMG,1.0,t)
+                assert r.bloom < previous && (r.burst == 1) == (gap > limit)
+                previous = r.bloom
+                settle(mut r,RIFLE,false,true,1.0/120.0)
+                assert r.bloom == 0.0 && r.kick_pitch > 0.0
+            }
+        }
+    }
+}
+
+test "all six weapons lose their low stance bonus in the air or at speed" {
+    for w in [PISTOL,SMG,RIFLE,SHOTGUN,MG,RPG] {
+        for ads in [0.0f32,0.5,1.0] {
+            let rest = spread(w,w==SMG,0.0,true,false,ads,0.0)
+            let slow = spread(w,w==SMG,1.35,true,false,ads,0.0)
+            let fast = spread(w,w==SMG,5.35,true,false,ads,0.0)
+            assert slow > rest && fast-rest > 5.0*(slow-rest)
+            assert spread(w,w==SMG,5.35,true,true,ads,0.0) == fast
+            assert spread(w,w==SMG,0.0,false,true,ads,0.0) == spread(w,w==SMG,0.0,false,false,ads,0.0)
+        }
     }
 }

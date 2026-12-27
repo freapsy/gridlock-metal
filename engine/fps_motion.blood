@@ -21,6 +21,37 @@ priv fn view_spring(mut s: ViewSpring, target: DynamicsVec, k: f32, c: f32, dt: 
     s.speed = dyn_sub(dyn_mul(s.speed,cs-a*sn),dyn_mul(delta,k*sn))
 }
 
+// Impulse in view coordinates, followed by separate stiffness and damping
+// for translation and rotation. Each pair must satisfy c*c < 4*k.
+priv struct ViewKick {
+    back: f32, lift: f32, pitch: f32, yaw: f32, twist: f32, aimed: f32
+    push_k: f32, push_c: f32, turn_k: f32, turn_c: f32
+}
+priv fn view_kick(w: i32) -> ViewKick {
+    if w == SMG {
+        return ViewKick { back:1.15,lift:0.10,pitch:1.9,yaw:1.65,twist:2.0,aimed:0.50,
+                          push_k:520.0,push_c:35.0,turn_k:380.0,turn_c:25.0 }
+    }
+    if w == RIFLE {
+        return ViewKick { back:2.30,lift:0.15,pitch:4.7,yaw:0.75,twist:1.2,aimed:0.55,
+                          push_k:405.0,push_c:32.0,turn_k:270.0,turn_c:24.0 }
+    }
+    if w == SHOTGUN {
+        return ViewKick { back:2.60,lift:0.52,pitch:7.6,yaw:2.1,twist:2.8,aimed:0.72,
+                          push_k:335.0,push_c:26.0,turn_k:205.0,turn_c:18.0 }
+    }
+    if w == MG {
+        return ViewKick { back:1.45,lift:0.19,pitch:3.0,yaw:1.8,twist:2.1,aimed:0.56,
+                          push_k:360.0,push_c:32.0,turn_k:245.0,turn_c:25.0 }
+    }
+    if w == RPG {
+        return ViewKick { back:1.48,lift:0.23,pitch:3.9,yaw:1.15,twist:1.5,aimed:0.78,
+                          push_k:190.0,push_c:22.0,turn_k:137.0,turn_c:18.0 }
+    }
+    return ViewKick { back:1.60,lift:0.44,pitch:9.6,yaw:1.8,twist:2.5,aimed:0.62,
+                      push_k:615.0,push_c:36.0,turn_k:395.0,turn_c:25.0 }
+}
+
 // One update per drawn frame. These three springs are visual only and
 // cannot change the gameplay camera, bullet direction or ammunition.
 @export("grid_view_motion")
@@ -33,6 +64,9 @@ pub fn view_motion(mut m: ViewMotion, p: ViewInput) needs { Math } {
         m.turn = idle
         return
     }
+    // A second pass must preserve the pose. A fresh discharge, consumed
+    // once by the host, can still arrive before time advances.
+    if p.dt <= 0.0 && !p.fired { return }
     if p.reset_sway { m.sway = idle }
     else {
         // Eleven kilos follow the eye later than eight hundred grams, and further behind.
@@ -40,26 +74,22 @@ pub fn view_motion(mut m: ViewMotion, p: ViewInput) needs { Math } {
         let lag: f32 = match p.weapon { 2 => 0.85, 6 => 1.45, 7 => 1.50, 4 => 1.18, 5 => 1.15, _ => 1.0 }
         view_spring(mut m.sway,dyn_mul(p.trail,lag),k,1.72*Math.sqrt(k),p.dt)
     }
-    let smg = p.weapon == SMG
-    let pistol = p.weapon == PISTOL
-    let mg = p.weapon == MG
+    let kick = view_kick(p.weapon)
     if p.fired {
-        let scale = mix(1.0,0.62,p.ads)
-        let back: f32 = match p.weapon { 7 => 2.8, 6 => 1.55, 3 => 1.15, 5 => 2.15, 4 => 1.95, _ => 1.65 }
-        let lift: f32 = match p.weapon { 7 => 0.55, 6 => 0.22, 3 => 0.10, _ => 0.35 }
-        let pitch: f32 = match p.weapon { 7 => 9.5, 6 => 3.2, 3 => 1.9, 5 => 6.3, 4 => 5.6, _ => 8.8 }
-        let yaw = if mg { 2.1f32 } else if smg { 1.65f32 } else { 1.8f32 }
-        let twist = if mg { 2.4f32 } else if smg { 2.0f32 } else { 2.5f32 }
-        m.push.speed.x -= back*scale
-        m.push.speed.y += lift*scale
-        m.turn.speed.x += pitch*scale
-        m.turn.speed.y += p.side*yaw*scale
-        m.turn.speed.z += (0.33*p.roll-0.84*p.side)*twist*scale
+        let scale = mix(1.0,kick.aimed,p.ads)
+        // The camera already carries gameplay recoil. When aiming, keep
+        // the shove into the shoulder but limit independent sight travel,
+        // especially where another round arrives before the spring rests.
+        let auto = p.weapon == SMG || p.weapon == MG
+        let muzzle = scale*mix(1.0,if auto { 0.56 } else { 0.78 },p.ads)
+        m.push.speed.x -= kick.back*scale
+        m.push.speed.y += kick.lift*muzzle
+        m.turn.speed.x += kick.pitch*muzzle
+        m.turn.speed.y += p.side*kick.yaw*muzzle
+        m.turn.speed.z += (0.33*p.roll-0.84*p.side)*kick.twist*muzzle
     }
-    view_spring(mut m.push,zero,if smg { 520.0 } else { 390.0 },if smg { 35.0 } else { 29.0 },p.dt)
-    let k = if smg { 380.0f32 } else if pistol { 290.0f32 } else { 230.0f32 }
-    let c = if smg { 25.0f32 } else if pistol { 20.0f32 } else { 19.0f32 }
-    view_spring(mut m.turn,zero,k,c,p.dt)
+    view_spring(mut m.push,zero,kick.push_k,kick.push_c,p.dt)
+    view_spring(mut m.turn,zero,kick.turn_k,kick.turn_c,p.dt)
 }
 
 test "visual recoil is stable across frame rates and cannot carry into a new weapon" {
@@ -86,5 +116,54 @@ test "visual recoil is stable across frame rates and cannot carry into a new wea
         p.holstered = true
         view_motion(mut b,p)
         assert b.turn.speed.x == 0.0 && b.turn.offset.x == 0.0 && b.push.offset.x == 0.0
+    }
+}
+
+test "each view spring gives a shorter aimed impulse and settles independently of frame rate" {
+    provide { Math } {
+        let z = DynamicsVec { x:0.0,y:0.0,z:0.0 }
+        let s = ViewSpring { offset:z,speed:z }
+        for w in [PISTOL,RIFLE,SHOTGUN,MG,RPG] {
+            let a = ViewMotion { sway:s,push:s,turn:s }
+            let b = ViewMotion { sway:s,push:s,turn:s }
+            let hip = ViewMotion { sway:s,push:s,turn:s }
+            let p = ViewInput { trail:z,dt:1.0/30.0,ads:0.0,side:0.2,roll:0.1,weapon:w,
+                                fired:true,reset_sway:false,holstered:false }
+            view_motion(mut hip,p)
+            p.ads = 1.0
+            view_motion(mut a,p)
+            assert hip.push.offset.x < a.push.offset.x && a.push.offset.x < 0.0
+            assert hip.turn.offset.x > a.turn.offset.x && a.turn.offset.x > 0.0
+            p.dt = 1.0/120.0
+            for i in 0i32..4i32 {
+                p.fired = i == 0
+                view_motion(mut b,p)
+            }
+            assert dyn_abs(a.push.offset.x-b.push.offset.x) < 0.000001
+            assert dyn_abs(a.turn.offset.x-b.turn.offset.x) < 0.000001
+            for _step in 0i32..120i32 { view_motion(mut b,p) }
+            assert dyn_abs(b.turn.offset.x) < 0.0001 && dyn_abs(b.push.offset.x) < 0.0001
+        }
+    }
+}
+
+test "a fresh shot survives a zero-time frame and a second pass leaves the impulse alone" {
+    provide { Math } {
+        let z = DynamicsVec { x:0.0,y:0.0,z:0.0 }
+        let s = ViewSpring { offset:z,speed:z }
+        let m = ViewMotion { sway:s,push:s,turn:s }
+        m.sway.offset.z = 0.03
+        let p = ViewInput { trail:z,dt:0.0,ads:1.0,side:0.7,roll:0.3,weapon:MG,
+                            fired:true,reset_sway:false,holstered:false }
+        view_motion(mut m,p)
+        let push = m.push.speed.x
+        let turn = m.turn.speed.x
+        assert push < 0.0 && turn > 0.0
+        let kick = view_kick(MG)
+        assert turn/kick.pitch < -push/kick.back
+        p.fired = false
+        p.reset_sway = true
+        view_motion(mut m,p)
+        assert m.sway.offset.z == 0.03 && m.push.speed.x == push && m.turn.speed.x == turn
     }
 }

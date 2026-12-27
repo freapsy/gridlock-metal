@@ -130,9 +130,17 @@ struct Viewmodel {
     }
     return at[which];
   }
-  static vec3 clip(float u) {  // where the lowest of the five rounds is on its way from the belt into the rifle
-    const float k = smooth(.24f, .44f, u);
-    return lerp(vec3{-.02f, -.28f, -.16f}, vec3{.135f, .112f, 0}, k) + vec3{0, .05f, -.05f} * sinf(PI * k) - vec3{0, .085f * smooth(.48f, .58f, u), 0};
+  static void pistolFit(Fit &fit, bool right) {
+    const auto start = __builtin_bit_cast(gridlock_HandGrip,fit.g);
+    const auto adjusted = bloodCall<grid_pistol_pose>(&start,reinterpret_cast<gridlock_HandShape *>(&fit.f),right);
+    fit.g = __builtin_bit_cast(Grip,adjusted);
+  }
+  static Grip rifleHold(const Grip &g, const gridlock_ContactPlan &p, bool right, vec3 handle={}, float lift=0) {
+    const auto rest = __builtin_bit_cast(gridlock_HandGrip,g);
+    const auto pinchAt = __builtin_bit_cast(gridlock_DynamicsVec,knob(right));
+    const auto at = __builtin_bit_cast(gridlock_DynamicsVec,handle);
+    const auto pose = bloodCall<grid_rifle_hold>(&rest,&pinchAt,&p,right,&at,lift);
+    return __builtin_bit_cast(Grip,pose);
   }
   static void slug(MB &b, vec3 p, vec3 x) {
     b.st = S(0x9c1f1a, M_PLAIN, .45f);
@@ -140,11 +148,15 @@ struct Viewmodel {
     b.st = S(0xc29a51, M_METAL, .24f);
     b.cyl(p - x * .031f, p - x * .018f, .0095f, .0095f, 14);
   }
-  void hold(MB &b, const Grip &g, int pose, float side, int next = -1, float k = 0) {
+  void hold(MB &b, const Grip &g, int pose, float side, int next = -1, float k = 0, float press = 0) {
     const vec3 w = g.w - g.x * CREASE;
-    const Fingers f = fingers(pose, next < 0 ? pose : next, k);
+    Fingers f = fingers(pose, next < 0 ? pose : next, k);
+    if (press > 0) {
+      f.bend[0][0] += .035f*press;
+      f.bend[0][1] += .047f*press;
+    }
     const gridlock_DynamicsVec at = __builtin_bit_cast(gridlock_DynamicsVec, w);
-    const auto bent = bloodCall<grid_hand_elbow>(&at, side);
+    const auto bent = bloodCall<grid_grip_elbow>(&at, side, shown == WP_PISTOL);
     const vec3 sh = __builtin_bit_cast(vec3, bent.shoulder), el = __builtin_bit_cast(vec3, bent.elbow);
     return gBodies.arm(*b.out, player.look, player.look.top, side > 0, sh, el, w, {g.x, g.y, cross(g.x, g.y) * (side > 0 ? -1.f : 1.f)}, f.bend, f.thumb);
   }
@@ -152,6 +164,7 @@ struct Viewmodel {
   // ---- movement ----
   int shown = WP_FISTS;
   float load = 0, rackSeen = 9;  // shotgun: the left hand is off the pump; where the pump was in the last picture
+  float batReady = 0;
   gridlock_ViewStance stance{};
   float &up = stance.up, &sprint = stance.sprint, &guard = stance.guard, &air = stance.air, &t = stance.clock, &side_ = stance.side;
   gridlock_ViewMotion motion{};
@@ -205,16 +218,17 @@ struct Viewmodel {
   static mat4 rot(float pitch, float yaw, float roll) {  // muzzle up, muzzle to the right, top to the right
     return mQuat(qaxis({0, 1, 0}, -yaw)) * mQuat(qaxis({0, 0, 1}, pitch)) * mQuat(qaxis({1, 0, 0}, roll));
   }
-  void draw(const Snap &s, const View &v, bool play, float dt) {
+  void draw(const Snap &s, const View &v, bool play, float dt, bool braceBat = false) {
     R.heldOn = false;
     if (!fps.active() || s.mode != PM_FOOT) {
-      up = 0;
+      up = batReady = 0;
       motion = {};
       shown = hero.weapon;
       return;
     }
     if (gBodies.gun.size() < Bodies::GU_N) return;  // no pictures, no weapons
     const int presented = shown;
+    const bool reloading = presented == hero.weapon && fps.reloadT > 0;
     const bool pistol = shown == WP_PISTOL, smg = shown == WP_SMG, rifle = shown == WP_RIFLE, pump = shown == WP_SHOTGUN, mg = shown == WP_MG, rpg = shown == WP_RPG,
                gun = pistol || smg || rifle || pump || mg || rpg;
     // the weapon in hand goes down, the next one comes up
@@ -223,7 +237,7 @@ struct Viewmodel {
     const gridlock_StanceInput body{dt, dot(s.vel, rt), dot(s.vel, fw), s.vel.y, player.windedT > 0 ? 1.f : smooth(.70f, .10f, hero.stamina),
                                     away, player.act == Player::A_HIT, player.sprinting && fps.reloadT <= 0, bool(s.flags & SNF_GROUND)};
     bloodCall<grid_view_stance>(&stance, &body);
-    if (shown != hero.weapon && up <= 0) shown = hero.weapon;
+    if (shown != WP_BAT) batReady = 0;
     const float ads = smooth(0, 1, player.aimW) * (gun ? 1 : 0), bob = fps.bob ? mcam.walk_ : mcam.walk_ * .5f;
     vec3 lag{};
     const bool resetSway = dt > 0 && (dt > .15f || up <= dt*3.6f);
@@ -257,9 +271,16 @@ struct Viewmodel {
     const gridlock_ViewInput input{{lag.x,lag.y,lag.z},dt,ads,fps.impulseSide,rollNoise,
                                    presented,fired,resetSway,up <= 0 && away};
     bloodCall<grid_view_motion>(&motion, &input);
+    // The holster frame has no visible mesh. Never fit the previous
+    // weapon's magazine into the incoming weapon's hand cache.
+    if (presented != hero.weapon && up <= 0) {
+      shown = hero.weapon;
+      batReady = 0;
+      return;
+    }
     const float rl = cycle.phase;
     const gridlock_PoseInput holding{presented, ads, bob, mcam.stride, fps.wall, rl, cycle.lower, cycle.seat, slide, lever, fps.reloadD,
-                                     fps.reloadT > 0, fps.dry, bool(fps.bodycam), motion.sway.offset, motion.push.offset, motion.turn.offset};
+                                     reloading, fps.dry, bool(fps.bodycam), motion.sway.offset, motion.push.offset, motion.turn.offset};
     const auto pose = bloodCall<grid_weapon_pose>(&stance, &holding);
 
     static Mesh m;
@@ -284,8 +305,12 @@ struct Viewmodel {
       // what moves on it
       const float back = cycle.back, cock = cycle.cock, pull = cycle.pull;
       const bool mag = cycle.magazine;
-      const vec3 axis = pistol ? norm(vec3{-.247f, -.969f, 0}) : norm(vec3{.16f, -.98f, 0});
-      const vec3 mo = axis * cycle.along + vec3{-.10f, -.26f, -.12f} * cycle.fetch;
+      const vec3 axis = pistol ? norm(vec3{-.247f, -.969f, 0}) : mg ? vec3{0,-1,0} : norm(vec3{.16f, -.98f, 0});
+      const vec3 beltOffset{-.10f,-.26f,-.12f};
+      const int count = rifle ? std::min(fps.reserve(WP_RIFLE), Fps::cap(WP_RIFLE)-fps.mag[WP_RIFLE]) : 0;
+      const auto contacts = bloodCall<grid_fps_contact>(presented,&cycle,reloading,player.throwing(),count);
+      const vec3 payload = __builtin_bit_cast(vec3,contacts.payload);
+      const vec3 mo = rpg ? payload : axis * cycle.along + beltOffset * cycle.fetch;
       auto put_ = [&](int part, const mat4 &X) { WeaponDetail::place(m, part, X); };
       if (pistol) {
         put_(Bodies::GU_FRAME, G), put_(Bodies::GU_SLIDE, G * mTrans({-.034f * back, 0, 0}));
@@ -298,126 +323,164 @@ struct Viewmodel {
         put_(Bodies::GU_BOLT, G * action), put_(Bodies::GU_COCK, G * mTrans({-.081f * travel, 0, 0}));
         const vec3 tr{.050f, .036f, 0};
         put_(Bodies::GU_RTRIGGER, G * mTrans(tr) * mQuat(qaxis({0, 0, 1}, -.22f * pull)) * mTrans(-tr));
-        if (fps.reloadT > 0 && rl > .22f && rl < .62f)
-          for (int k = 0; k < 5; k++) put_(Bodies::GU_ROUND, G * mTrans(clip(rl) + vec3{-.135f, .0245f + .0125f * k, 0}));
+        if (reloading && mag) {
+          for (int k = 0; k < count; k++)
+            put_(Bodies::GU_ROUND,G*mTrans(payload+vec3{-.135f,.0245f+.0125f*k,0}));
+        }
       } else if (pump) {
-        put_(Bodies::GU_PUMP, G), put_(Bodies::GU_FOREND, G * mTrans({-.082f * slide, 0, 0}));
+        WeaponDetail::place(m, Bodies::GU_PUMP, G, pull);
+        put_(Bodies::GU_FOREND, G * mTrans({-.082f * slide, 0, 0}));
       } else if (mg) {
-        HeavyKit::emit(m, heavy().mg, G);
+        heavy().receiver(m, G, false, pull, cock);
         if (mag) HeavyKit::emit(m, heavy().mgBox, G * mTrans(mo));
       } else if (rpg) {
-        HeavyKit::emit(m, heavy().rpg, G);
-        if (fps.mag[WP_RPG] > 0 || (fps.reloadT > 0 && rl > .48f)) HeavyKit::emit(m, heavy().rocket, G * mTrans({fps.reloadT > 0 ? (1.f - smooth(.48f, .82f, rl)) * .28f : 0.f, 0, 0}));
+        heavy().receiver(m, G, true, pull);
+        if (fps.mag[WP_RPG] > 0 || (reloading && mag)) HeavyKit::emit(m, heavy().rocket, G * mTrans(mo));
       } else {
-        put_(Bodies::GU_SMG, G), put_(Bodies::GU_SBOLT, G * mTrans({-.075f * cock, 0, 0}));
+        WeaponDetail::place(m, Bodies::GU_SMG, G, pull);
+        put_(Bodies::GU_SBOLT, G * mTrans({-.075f * cock, 0, 0}));
         if (mag) put_(Bodies::GU_SMAG, G * mTrans(mo));
       }
       // hands, in the weapon's frame
-      const bool supported = smg || pump || rifle;
+      // Wrist frames fitted against the actual grip and trigger meshes.
       const Grip right =
-        rifle ? grip({tune("wr.x", -.101f), tune("wr.y", .029f), tune("wr.z", .034f)},
-                     {1.f, tune("wr.dy", -.366f), tune("wr.dz", -.043f)}, {tune("wr.yx", -.15f), tune("wr.yy", .043f), .93f}) :
-        (smg || pump) ? grip({tune("r.x", -.054f), tune("r.y", -.002f), tune("r.z", .025f)},
-                            {1.f, tune("r.dy", -.238f), tune("r.dz", -.042f)}, {tune("r.yx", -.19f), -.056f, .98f}) :
-        grip({mg ? tune("mr.x", -.075f) : tune("r.x", pistol ? -.098f : -.056f),
-              mg ? tune("mr.y", .000f) : tune("r.y", pistol ? -.007f : .006f), tune("r.z", pistol ? .010f : .025f)},
-             {1.f, tune("r.dy", -.132f), tune("r.dz", pistol ? .49f : .084f)}, {tune("r.yx", pistol ? -.48f : -.19f), 0, pistol ? .88f : .98f});
+        rifle ? grip({-.0798f,.0307f,.033f},{1,-.333f,-.038f},{-.19f,-.009f,.98f}) :
+        smg ? grip({-.062f,.004f,.025f},{1,-.18f,.045f},{-.19f,-.056f,.98f}) :
+        pump ? grip({-.0625f,-.0019f,.0249f},{1,-.099f,.036f},{-.19f,-.046f,.98f}) :
+        mg ? grip({-.0834f,-.0012f,.0189f},{1,-.040f,.124f},{-.19f,-.007f,.98f}) :
+        rpg ? grip({-.0778f,.0201f,.0278f},{1,-.172f,.154f},{-.19f,.022f,.98f}) :
+        __builtin_bit_cast(Grip,bloodCall<grid_pistol_start>(true));
       // The hands are fitted once, the first time the weapon is held still.
       const bool still = up > .5f && fps.reloadT <= 0 && !lever && !slide && !back && load <= 0 && !player.throwing() && hero.weapon == shown;
       Fit *const own = fit[shown];
       if (still && !own[1].done) {
-        own[1] = fitHand(around(m, mInv(G), right.w + right.x * .08f), right, P_TRIGGER, 1, supported ? 0 : 1, false);
-        if (supported) {
+        own[1] = fitHand(around(m, mInv(G), right.w + right.x * .08f), right, P_TRIGGER, 1, smg ? 0 : 1, false);
+        if (!smg && !pistol) {
+          // Leave the index free of the grip solver. Closing it around the
+          // nearest surface would curl it around the outside of the guard.
+          const vec3 bend = pump ? vec3{.27f,1.07f,1.03f} :
+                            mg ? vec3{.27f,1.20f,.48f} : rpg ? vec3{.33f,.90f,.93f} : vec3{.33f,.64f,.04f};
+          float *finger = own[1].f.bend[0];
+          finger[0]=bend.x; finger[1]=bend.y; finger[2]=bend.z;
+        }
+        if (pistol) {
+          pistolFit(own[1],true);
+        } else {
           // The stock occupies the space the pistol thumb would wrap through.
           // Rest it along the near side above the index finger.
           vec3 *t = own[1].f.thumb;
-          t[2] = t[0] + vec3{.030f, rifle ? -.002f : pump ? .007f : .005f, .020f};
+          t[2] = t[0] + vec3{.030f, rifle ? -.002f : pump ? .007f : mg ? .021f : .005f, .020f};
           t[1] = (t[0] + t[2]) * .5f;
           t[3] = t[2] + vec3{.030f, -.007f, .013f};
           t[4] = t[3] + vec3{.025f, rifle ? .002f : pump ? -.004f : -.005f, .003f};
         }
       }
-      if (pistol && own[1].done && own[0].done == false)  // the hand comes round from behind, so the index finger bends inwards to reach the trigger
-        own[1].f.bend[0][0] = tune("i.a", .55f), own[1].f.bend[0][1] = tune("i.b", .95f), own[1].f.bend[0][2] = tune("i.c", .45f);
       const int closed = own[1].done ? P_RIGHT : P_TRIGGER;
       const size_t firstFinger=m.v.size();
-      const float hand = cycle.hand;
+      const float hand = contacts.hand;
       Grip wrist=own[1].done ? own[1].g : right;
-      if(hand>.001f){
-        vec3 handle=xform(action,vec3{.1105f,.052f,.036f});
-        const quat roll_=qaxis({1,0,0},.1f*lift);
-        wrist=mix(wrist,pinch(handle,qrot(roll_,{.80f,.50f,-.35f}),qrot(roll_,{.30f,-.10f,.95f}),1),hand);
-        wrist.w.z+=.030f*sinf(PI*hand);
-      }
-      hold(b, put(G * mTrans({-.0015f * pull, 0, 0}), wrist),closed,1,P_KNOB,smooth(.35f,1.f,hand));
+      if (hand>0) wrist=rifleHold(wrist,contacts,true,xform(action,vec3{.1105f,.052f,.036f}),lift);
+      hold(b, put(G,wrist),closed,1,hand > 0 ? P_KNOB : -1,contacts.closing,pull*(1-hand));
       const size_t afterFinger=m.v.size();
       // the other hand: on the grip; through a reload it lets go, brings a magazine up from the belt, pushes it home and lets the bolt go
-      // Keep the near thumb behind the side handle and roll the palm under the fore-end.
-      const vec3 across{.578f, .314f, .81f}, under{-.083f, -.94f, .390f};
-      Grip left = pistol ? grip({tune("l.x",-.053f), tune("l.y",-.005f), tune("l.z",-.052f)}, {1.f, tune("l.dy",-.20f), tune("l.dz",.11f)}, {.09f, 0, -1}) :
-                   pump ? grip({tune("gl.x",.206f) - .082f * slide, tune("gl.y",-.020f), -.050f}, across, under) :
-                   rpg ? grip({tune("ql.x", .154f), tune("ql.y", .016f), tune("ql.z", -.025f)}, {1.f, -.132f, -.084f}, {-.19f, 0, -.98f}) :
-                   mg ? grip({tune("ml.x", .300f), tune("ml.y", .011f), tune("ml.z", -.046f)}, {.50f, .32f, .81f}, {0, -.94f, .35f}) :
-                   grip({smg ? .152f : .188f, rifle ? -.010f : .000f, -.050f}, across, under);
+      // Roll the palm under the fore-end, with the thumb alongside the handle.
+      const vec3 under{-.083f, -.94f, .390f};
+      // The rifle and pump share a thumb path, but the wrist must roll
+      // farther around the slimmer stock to seat the heel of the hand.
+      const quat cup=qaxis({1,0,0},rifle ? .30f : .20f);
+      const vec3 across=qrot(cup,{rifle ? .778f : .578f,.314f,.81f});
+      Grip left = pistol ? __builtin_bit_cast(Grip,bloodCall<grid_pistol_start>(false)) :
+                   pump ? grip({tune("gl.x",.206f) - .082f * slide, tune("gl.y",-.020f), -.033f}, across, qrot(cup,under)) :
+                   rpg ? grip({.1633f,.0237f,-.0256f}, {1,.035f,-.110f}, {-.19f,0,-.98f}) :
+                   mg ? grip({.2981f,.0152f,-.0410f}, {.616f,.100f,.81f}, {0,-.94f,.221f}) :
+                   smg ? grip({.168f,.010f,-.050f}, {.555f,.145f,.81f}, under) :
+                   grip({.188f,-.010f,-.029f}, across, qrot(cup,under));
       if (still && own[1].done && !own[0].done) {
-        own[0] = fitHand(around(m, mInv(G), left.w + left.x * .08f), left, pistol ? P_SUPPORT : rpg ? P_CLUB : P_UNDER, -1, 0, !pistol, supported);
-        if (supported) {
-          // Roll the supporting thumb around the fore-end once, in the new hand's local frame.
-          vec3 *t = own[0].f.thumb;
-          const quat roll = qaxis({1, 0, 0}, pump ? .39f : rifle ? .33f : .24f);
-          for (int i = 1; i < 5; ++i) t[i] = t[0] + qrot(roll, t[i] - t[0]);
+        own[0] = fitHand(around(m, mInv(G), left.w + left.x * .08f), left, pistol ? P_SUPPORT : rpg ? P_CLUB : P_UNDER, -1, 0, false);
+        if (pistol) {
+          pistolFit(own[0],false);
+        } else {
+          const auto start = __builtin_bit_cast(gridlock_HandGrip,own[0].g);
+          bloodCall<grid_support_thumb>(presented,&start,reinterpret_cast<gridlock_HandShape *>(&own[0].f));
         }
       }
       if (own[0].done) left = own[0].g, left.w.x -= pump ? .082f * slide : 0;
       const int rest = own[0].done ? P_LEFT : pistol ? P_SUPPORT : rpg ? P_CLUB : P_UNDER;
       if (player.throwing())
         toss(put(G, left), rest);
-      else if (pump && load > 0) {
+      else if (pump && (reloading || load > 0)) {
         // Shell by shell: down to the belt, up under the receiver, and pushed forward into the tube with the thumb.
-        const float u = fps.reloadT > 0 ? rl : 1, fetch = smooth(0, .24f, u) * (1 - smooth(.24f, .56f, u)), pushed = smooth(.58f, .74f, u);
-        const vec3 at = vec3{.040f + .046f * pushed, .012f + .016f * pushed, -.004f} + vec3{-.13f, -.25f, -.09f} * fetch;
-        const Grip feed = pinch(at, {.78f, .52f, .34f}, {-.36f, -.05f, -.93f}, -1);
-        if (u > .22f && u < .74f) slug(b, xform(G, at), xdir(G, norm(vec3{1, .16f, 0})));
-        const float k = smooth(0, 1, load);
-        hold(b, put(G, mix(left, feed, k)), rest, -1, P_KNOB, k);
-      } else if (rifle && fps.reloadT > 0) {  // to the belt, up over the receiver, the rounds pushed down into it with the thumb, and back
-        const float k = smooth(0, .16f, rl) * (1 - smooth(.62f, .82f, rl));
-        const Grip feed = pinch(clip(rl) + vec3{0, .045f, 0}, {.62f, -.30f, .72f}, {.25f, .92f, .15f}, -1);
-        hold(b, put(G, mix(left, feed, k)), rest, -1, P_KNOB, k);
-      } else if (fps.reloadT > 0) {
-        const vec3 up_ = -axis, x = norm(projPlane(vec3{.86f, .1f, .50f}, up_)), y = cross(up_, x);
-        const vec3 at = magEnd(pistol ? 0 : rifle ? 2 : 1) + mo + up_ * (.022f - .058f * smooth(.47f, .555f, rl));  // the palm ends up under it
-        const Grip mags = {at - x * .088f + y * .030f, x, y};
-        // He takes the magazine by its lower end: fitted once, to the magazine alone, where it sits in the weapon.
-        Fit &clip_ = own[2];
-        if (!clip_.done && (pistol || shown == WP_SMG)) {
-          Mesh alone;
-          Bodies::place(alone, gBodies.gun[pistol ? Bodies::GU_MAG : Bodies::GU_SMAG], mTrans({0, 0, 0}));
-          Grip g = mags;
-          g.w += up_ * tune(pistol ? "clip.pu" : "clip.su", pistol ? .020f : .045f) - mo - up_ * (.022f - .058f * smooth(.47f, .555f, rl)) + x * tune("clip.x", .018f) + y * tune("clip.y", 0);
-          clip_ = fitHand(around(alone, mTrans({0, 0, 0}), g.w + g.x * .08f), g, tune("clip.pose", 0) > .5f ? P_UNDER : P_CLUB, -1, 0, true);
+        const vec3 at = vec3{.040f,.012f,-.004f} + vec3{.046f,.016f,0}*cycle.along +
+                        vec3{-.13f,-.25f,-.09f}*cycle.fetch;
+        const Grip feed = pinch(at, {.78f,.52f,.34f}, {-.36f,-.05f,-.93f}, -1);
+        if (reloading && mag) slug(b, xform(G, at), xdir(G,norm(vec3{1,.16f,0})));
+        const float k = smooth(0,1,load);
+        hold(b,put(G,mix(left,feed,k)),rest,-1,P_KNOB,k);
+      } else if (rifle && reloading) {
+        hold(b,put(G,rifleHold(left,contacts,false)),rest,-1,P_KNOB,contacts.support);
+      } else if (rpg && reloading) {
+        // Cradle the tapered body, then slide the hand back down the tube.
+        // Keep the same grip in projectile space during the entire stroke.
+        Fit &round = own[2];
+        if (!round.done) {
+          const Grip g = __builtin_bit_cast(Grip,bloodCall<grid_round_start>());
+          round=fitHand(around(heavy().rocket,mat4{},g.w+g.x*.08f),g,P_UNDER,-1,0,true,true);
         }
-        Grip taken = clip_.done ? clip_.g : mags;
-        const int clasp = clip_.done ? P_CLIP : P_MAG;
-        if (clip_.done) taken.w += mo;
-        const Grip
-                   work = pistol ? pinch(vec3{tune("w.x", .004f) - .034f * back, tune("w.y", .066f), 0}, {tune("w.xx",.20f), tune("w.xy",.72f), tune("w.xz",.62f)}, {tune("w.yx",-.10f), tune("w.yy",.62f), tune("w.yz",-.76f)}, -1) :
-                                   pinch(vec3{.235f - .075f * cock, .090f, -.043f}, {.80f, .50f, .35f}, {.30f, -.10f, -.95f}, -1);
-        const bool rack = fps.dry && !rifle;
-        const struct { float t; const Grip &g; int pose; } key[] = {{0, left, rest}, {.03f, left, rest}, {.25f, taken, clasp}, {.47f, taken, clasp}, {.56f, mags, P_MAG}, {.62f, mags, P_MAG}, {rack ? .74f : .68f, rack ? work : mags, rack ? P_KNOB : P_MAG},
-                                                                   {rack ? pistol ? .80f : .875f : .70f, rack ? work : mags, rack ? P_KNOB : P_MAG}, {.98f, left, rest}, {1.01f, left, rest}};
-        int n = 0;
-        while (n < 8 && rl >= key[n + 1].t) n++;
-        const float k = smooth(key[n].t, key[n + 1].t, rl);
-        Grip l = mix(key[n].g, key[n + 1].g, k);
-        if (n == 7) l.w += vec3{-.02f, .02f, -.05f} * sinf(PI * k);  // clear of the slide on the way back
-        hold(b, put(G, l), key[n].pose, -1, key[n + 1].pose, k);
+        const auto start = __builtin_bit_cast(gridlock_HandGrip,left);
+        const auto carry = __builtin_bit_cast(gridlock_HandGrip,round.g);
+        const auto reach = bloodCall<grid_round_hold>(&start,&carry,&contacts);
+        hold(b,put(G,__builtin_bit_cast(Grip,reach)),rest,-1,P_CLIP,contacts.support);
+      } else if (reloading) {
+        // Cache a grip in the ammunition part's local frame. Both a new
+        // magazine and the MG box follow the same transform as the hand.
+        Fit &clip_ = own[2];
+        if (!clip_.done) {
+          if (mg) {
+            const Grip box = grip({.052f,-.095f,-.052f}, {.53f,.12f,.85f}, under);
+            clip_=fitHand(around(heavy().mgBox,mat4{},box.w+box.x*.08f),box,P_UNDER,-1,0,true,true);
+          } else {
+            const vec3 x = norm(projPlane(vec3{.86f,.1f,.50f},-axis)), y = cross(-axis,x);
+            const vec3 base = magEnd(pistol ? 0 : 1) - axis*(pistol ? .020f : .045f);
+            const Grip g{base-x*.070f+y*.030f,x,y};
+            Mesh alone;
+            Bodies::place(alone,gBodies.gun[pistol ? Bodies::GU_MAG : Bodies::GU_SMAG],mat4{});
+            clip_=fitHand(around(alone,mat4{},g.w+g.x*.08f),g,P_CLUB,-1,0,true);
+          }
+        }
+        Grip taken = clip_.g;
+        taken.w += mo;
+        const Grip work = pistol ? pinch({.004f-.034f*back,.066f,0},{.20f,.72f,.62f},{-.10f,.62f,-.76f},-1) :
+                          pinch(mg ? HeavyKit::latch(cock) : vec3{.235f-.075f*cock,.090f,-.043f},
+                                {.80f,.50f,.35f},{.30f,-.10f,-.95f},-1);
+        // The small magazines fall free. The support hand takes the MG
+        // box off the receiver before bringing the replacement up.
+        const float release = pistol ? .805f : mg ? .86f : .84f;
+        if (rl < (mg ? .16f : pistol ? .33f : .31f)) {
+          Grip target = clip_.g;
+          if (!mg) target.w += axis*(pistol ? .130f : .140f) + beltOffset;
+          const float k = smooth(mg ? 0 : .035f,mg ? .16f : .294f,rl);
+          Grip reach = mix(left,target,k);
+          reach.w.z -= .082f*sinf(PI*k);
+          hold(b,put(G,reach),rest,-1,P_CLIP,k);
+        } else if (rl < .62f) {
+          hold(b,put(G,taken),P_CLIP,-1);
+        } else if (!fps.dry || rl < release) {
+          const float k = smooth(.62f,fps.dry ? (pistol ? .74f : .745f) : .925f,rl);
+          Grip reach = mix(taken,fps.dry ? work : left,k);
+          reach.w += vec3{.015f,-.042f,-.095f} * sinf(PI*k);
+          hold(b,put(G,reach),P_CLIP,-1,fps.dry ? P_KNOB : rest,k);
+        } else {
+          const float k = smooth(release,.985f,rl);
+          Grip reach = mix(work,left,k);
+          reach.w.z -= .054f*sinf(PI*k);
+          hold(b,put(G,reach),P_KNOB,-1,rest,k);
+        }
       } else
         hold(b, put(G, left), rest, -1);
       // Keep the gripping fingers outside the angled grip while the trigger and magazine move.
       // Work only on hand vertices. The support hand is free throughout the reload.
       const mat4 invGun=mInv(G);
-      for(size_t i=firstFinger;i<(rifle || own[1].done ? firstFinger : pistol && !fps.reloadT ? m.v.size() : afterFinger);++i){
+      for(size_t i=firstFinger;i<(rifle || own[1].done ? firstFinger : pistol && !reloading ? m.v.size() : afterFinger);++i){
         Vtx &q=m.v[i];
         if(q.m[0]!=M_PERSON || q.m[2]!=BS_SKIN) continue;
         vec3 a=xform(invGun,q.p);
@@ -440,30 +503,34 @@ struct Viewmodel {
       const float vf = lens(ads), k = tanf(v.fov * .5f) / tanf(vf * .5f);
       const vec3 F = norm(v.at - v.eye), Rt = norm(cross(F, {0, 1, 0})), Up = cross(Rt, F);
       fps.muzzle = v.eye + F * mz.x + Up * (mz.y * k) + Rt * (mz.z * k);
-      if (sinceShot < .034f) {
-        // burning gas: a white core at the muzzle, orange lobes that thin out ahead of it, never twice the same
-        const float z = (rpg ? 2.2f : mg ? 1.35f : pistol ? 1.f : pump ? 1.5f : rifle ? 1.25f : .85f) * lerp(1.f, .55f, ads);
+      if (fired) {
+        // Emit once per discharge. Let light and smoke linger independently
+        // of frame rate. The launcher leaves a plume instead of a star.
         static Rng q(91);
+        const float size = rpg ? 1.16f : mg ? .91f : pistol ? .57f : pump ? 1.14f : rifle ? 1.05f : .66f;
+        const float z = q.r(size-.15f,size+.15f) * lerp(1.f,smg ? .42f : .46f,ads);
         auto glow = [&](float x, float side, float r, vec3 c, float a) {
           const vec3 d = Up * (side * sinf(flashA)) + Rt * (side * cosf(flashA));
           fx.add(fps.muzzle + F * (x * z) + d * z, {}, .012f, r * z, r * z, c, a, Fx::FLAME, 0), fx.later(-.003f);  // it lives for one picture: skip the part in which particles fade in
         };
         glow(.015f, 0, .020f, {15, 12.5f, 8.8f}, .95f);
-        const float reach = q.r(.75f, 1.35f);
+        const float reach = q.r(.75f, 1.35f) * (pump ? .67f : rifle ? 1.33f : rpg ? .52f : 1.f);
         for (int i = 0; i < 9; i++) {  // the jet out of the bore: narrow, white first, orange where it tears off
           const float u = i / 8.f;
           glow(.02f + .20f * u * reach, q.r(-.011f, .011f) * u, .013f + .017f * sinf(PI * std::min(1.f, u + .2f)), lerp(vec3{12, 8.6f, 4.8f}, vec3{4.2f, 1.35f, .28f}, sqrtf(u)), .80f - .42f * u);
         }
         const float turn = flashA;
-        for (int s = 0; s < 5; s++) {  // tongues to the sides, each of another length: a ragged star, not a ball
-          flashA = turn + s * TAU / 5 + q.r(-.35f, .35f);
-          const float l = q.r(.025f, .095f);
+        const int tongues = rpg ? 0 : pump ? 5 : mg ? 4 : 3;
+        for (int s = 0; s < tongues; s++) {
+          flashA = turn + s * TAU / tongues + q.r(-.35f, .35f);
+          const float l = q.r(.025f, pump ? .098f : rifle ? .052f : .061f);
           for (int i = 1; i < 12; i++) glow(.012f + l * .45f * i / 11, l * i / 11, .0135f - .0008f * i, vec3{6.5f, 3.4f, 1.1f} * (1 - .06f * i), .46f - .032f * i);
         }
         flashA = turn;
       }
-      if (sinceShot < .06f)  // it lights the whole street corner for a moment and is gone
-        R.light(fps.muzzle, vec3{1, .66f, .30f} * (tune("flash.light", rpg ? 34.f : pump || rifle ? 28.f : pistol ? 22.f : mg ? 18.f : 13.f) * (1 - sinceShot / .06f)), rpg ? 20 : 15);
+      const float lightTime = smg ? .035f : pistol ? .029f : mg ? .038f : rpg ? .074f : .052f;
+      if (sinceShot < lightTime)
+        R.light(fps.muzzle, vec3{1, .66f, .30f} * (tune("flash.light", rpg ? 34.f : pump || rifle ? 28.f : pistol ? 22.f : mg ? 18.f : 13.f) * (1 - sinceShot / lightTime)), rpg ? 20 : 15);
       if (fired) {
         fx.burst(fps.muzzle + F*.06f, F*1.6f, rpg ? 7 : mg ? 3 : 2, rpg ? .65f : .28f, {.72f,.71f,.69f}, rpg ? .28f : .10f, rpg ? .09f : .033f, Fx::VAPOUR, -.3f, .7f);
         fx.add(fps.muzzle+F*.037f,F*.55f+Up*.30f+Rt*.08f,.42f+.18f*fps.hot,.018f,.13f,
@@ -479,18 +546,30 @@ struct Viewmodel {
       const vec3 drop = vec3{-.10f, -.24f, 0} * std::min(1.f, dn) + vec3{-.04f, -.05f, 0} * sprint;
       auto jab = [&](float a, float z) { return smooth(0, a, u) * (1 - smooth(a + .04f, z, u)); };
       if (bat) {
-        const float wind = smooth(0, .22f, u) * (1 - smooth(.22f, .34f, u)), hit = smooth(.24f, .48f, u) * (1 - smooth(.70f, 1.f, u));
-        const vec3 p = vec3{.44f, -.165f, .13f} + all + drop + vec3{-.10f, .10f, .08f} * wind + vec3{.08f, .06f, -.16f} * hit;
-        const mat4 B = mTrans(p) * rot(1.02f + .35f * wind - 1.05f * hit - .3f * sprint, -.42f + .75f * wind - 1.15f * hit, .1f);
-        Bodies::place(m, gBodies.gun[Bodies::GU_BAT], B);
-        Fit &own = fit[WP_BAT][1];
-        const Grip club = grip({-.012f, -.078f, .034f}, {.10f, 1, -.12f}, {-.25f, .1f, 1});
-        if (!own.done) own = fitHand(around(m, mInv(B), club.w + club.x * .08f), club, P_CLUB, 1, 0, true);
-        hold(b, put(B, own.g), P_RIGHT, 1);
-        const vec3 lw = vec3{.33f, -.23f, -.15f} + all + drop - vec3{.03f, .02f, 0} * hit;
-        const Grip lg = grip(lw, {.80f, .42f, .30f}, {-.35f, .55f, -.75f});
-        if (player.throwing()) toss(lg, P_FIST);
-        else hold(b, lg, P_FIST, -1);
+        const bool brace = braceBat && !player.throwing() && !player.sprinting;
+        batReady = sat(batReady + dt*(brace ? 4.8f : -4.1f));
+        const auto swing = bloodCall<grid_bat_pose>(smooth(0,1,batReady),
+            hitting && player.clip == &CL_BAT ? player.actT : 0.f, player.clipHit, player.actD, sprint);
+        const vec3 p = __builtin_bit_cast(vec3,swing.at) + all + drop;
+        const mat4 B = mTrans(p) * rot(swing.pitch,swing.yaw,swing.roll);
+        static const Mesh wood = HeavyKit::build(7);
+        HeavyKit::emit(m,wood,B);
+        Fit *own = fit[WP_BAT];
+        if (!own[1].done) {
+          for(int k=0;k<2;k++){
+            float s = k ? 1.f : -1.f;
+            // Fit to the round handle first. Roll the whole grip about its
+            // axis so the two wrists can approach from opposite sides.
+            const Grip g = grip({k ? .04222f : -.05578f,.04714f,.03284f*s},
+                                {-.11129f,-1,.17473f*s},{-.04876f,-.13362f,s});
+            own[k] = fitHand(around(wood,mat4{},g.w+g.x*.08f),g,P_CLUB,k ? 1 : -1,0,true);
+            own[k].g = put(mQuat(qaxis({1,0,0},k ? 1.63f : -1.27f)),own[k].g);
+          }
+        }
+        hold(b,put(B,own[1].g),P_RIGHT,1);
+        const Grip freeHand = grip(vec3{.28f,-.31f,-.17f}+all+drop, {.80f,.42f,.30f}, {-.35f,.55f,-.75f});
+        if (player.throwing()) toss(freeHand,P_FIST);
+        else hold(b,mix(freeHand,put(B,own[0].g),swing.clasp),P_FIST,-1,P_LEFT,swing.clasp);
       } else {
         const bool leg = hitting && player.clip == &CL_KICK;
         const float l_ = hitting && player.clip == &CL_JAB ? jab(.30f, .85f) : 0, r_ = hitting && !leg && player.clip != &CL_JAB ? jab(.36f, .9f) : 0,
@@ -600,16 +679,29 @@ struct Viewmodel {
     }
     if (fps.hitT < .20f || fps.killT < .38f) {
       const auto cue = bloodCall<grid_impact_cue>(fps.hitT, fps.killT, fps.head);
-      const float h = cue.alpha;
+      // A short hit tick contracts and fades between automatic impacts.
+      // Confirmed eliminations retain their longer colour and lifetime.
+      const bool tick = hero.weapon >= WP_PISTOL && !car && !cue.kill;
+      const bool heavyHit = hero.weapon == WP_SHOTGUN || hero.weapon == WP_RIFLE || hero.weapon == WP_RPG;
+      const float fade = hero.weapon == WP_SMG ? .105f : hero.weapon == WP_MG ? .125f : heavyHit ? .19f : .155f;
+      const float h = tick ? 1.f-smooth(.018f,cue.head ? std::max(.16f,fade) : fade,fps.hitT) : cue.alpha;
       if (h <= 0) return;
       const bool kill = cue.kill;
       const vec4 c = kill ? vec4{1, .22f, .14f, h} : cue.head ? vec4{1, .78f, .25f, h} : vec4{1, 1, 1, h};
-      const float r0 = 6 + 4 * (1 - h), r1 = r0 + (kill ? 10.f : 7.f);
+      // Draw two separated strokes on a confirmed elimination. This stays
+      // readable against a red flash or with reduced colour discrimination.
+      const float size = clampf(ui.H / 900.f, .84f, 1.65f);
+      const float r0 = size*(tick ? 5.f+4.f*(1.f-smooth(0,.055f,fps.hitT)) : 6 + 4 * (1 - h));
+      const float r1 = r0 + size*(cue.head ? 8.f : tick && !heavyHit ? 5.f : 7.f);
       for (float sx : {-1.f, 1.f})
         for (float sy : {-1.f, 1.f}) {
-          const vec2 p{X + sx * r0, Y + sy * r0}, q{X + sx * r1, Y + sy * r1};
-          ui.line(p, q, 3.6f, {0, 0, 0, .4f * h});
-          ui.line(p, q, 2, c);
+          auto stroke=[&](float start,float end,float width) {
+            const vec2 p{X + sx * start, Y + sy * start}, q{X + sx * end, Y + sy * end};
+            ui.line(p, q, size*(width+1.6f), {0, 0, 0, .48f * h});
+            ui.line(p, q, size*width, c);
+          };
+          stroke(r0,r1,kill||cue.head ? 2.45f : 2.f);
+          if(kill) stroke(r1+size*2.7f,r1+size*5.5f,1.8f);
         }
     }
   }

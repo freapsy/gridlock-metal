@@ -18,6 +18,15 @@ struct HeavyKit {
     for (uint32_t i : part.i) m.i.push_back(base + i);
   }
   const Mesh mg = build(0), mgBox = build(1), rpg = build(2), rocket = build(3);
+  const Mesh mgTrigger = build(4), rocketTrigger = build(5), handle = build(6);
+  static vec3 latch(float cock) { return {.094f - .074f*cock, .059f, -.052f}; }
+  void receiver(Mesh &m, const mat4 &x, bool launcher, float press = 0, float cock = 0) const {
+    emit(m, launcher ? rpg : mg, x);
+    const vec3 pivot = launcher ? vec3{.034f,.046f,0} : vec3{.021f,.034f,0};
+    emit(m, launcher ? rocketTrigger : mgTrigger,
+         x * mTrans(pivot) * mQuat(qaxis({0,0,1},-.16f*press)) * mTrans(-pivot));
+    if (!launcher) emit(m, handle, x * mTrans(latch(cock)-latch(0)));
+  }
 };
 static const HeavyKit &heavy() {
   static const HeavyKit k;

@@ -17,9 +17,12 @@ priv fn shot_origin(s: ShotFrame) -> HealthPoint needs { Math } {
     if !s.first { return if s.mounted { s.window } else { s.barrel } }
     // A skipped barrel probe leaves zero clearance. The shot must then
     // start at the eye, just like a barrel that ends inside a wall.
-    if s.clearance < s.length+0.04 || walk_length(health_sub(s.target,s.eye)) < s.length+0.3
-        || (s.weapon == RIFLE && s.weight > 0.75) { return s.eye }
-    s.barrel
+    if s.clearance < s.length+0.04 || walk_length(health_sub(s.target,s.eye)) < s.length+0.3 { return s.eye }
+    // The barrel is a world-space sample from the previous rendered frame.
+    // Blend out its parallax as the crosshair fades. Once the sights cover
+    // the centre, even a fast turn between renders must use the live eye ray.
+    if s.weight >= 0.70 || health_dot(health_sub(s.barrel,s.eye),s.aim) <= 0.0 { return s.eye }
+    health_mix(s.barrel,s.eye,smooth(0.25,0.70,s.weight))
 }
 
 priv fn shot_width(s: ShotFrame) -> f32 needs { Math } {
@@ -40,7 +43,10 @@ priv fn shot_width(s: ShotFrame) -> f32 needs { Math } {
 @export("grid_shot_path")
 pub fn shot_path(s: ShotFrame, mut g: Rng) -> ShotPath needs { Math } {
     let origin = shot_origin(s)
-    let direction = health_unit(health_sub(s.target,origin))
+    // Subtracting two large world positions loses angular precision at
+    // short range. In the sight picture we already know the exact axis.
+    let direction = if s.first && !s.mounted && s.weight >= 0.70 { s.aim }
+                    else { health_unit(health_sub(s.target,origin)) }
     if health_dot(direction,s.aim) < 0.5 { direction = s.aim }
     let width = shot_width(s)
     let zero = health_xyz(0.0,0.0,0.0)
@@ -48,19 +54,33 @@ pub fn shot_path(s: ShotFrame, mut g: Rng) -> ShotPath needs { Math } {
         origin:origin, direction:direction, cone_side:zero, cone_up:zero, cone_width:width,
         launch:zero, velocity:zero, reach:90.0, damage:0.35, pierces:false
     }
-    if s.weapon == SHOTGUN {
-        // Hits may consume the same RNG. Leave each radial draw immediately
-        // before its bullet in the host, after the sound and recoil draws.
+    if s.weapon == SHOTGUN || (s.first && !s.mounted) {
         let axis = if dyn_abs(direction.y) < 0.9 { health_xyz(0.0,1.0,0.0) } else { health_xyz(1.0,0.0,0.0) }
-        path.cone_side = health_unit(health_cross(direction,axis))
-        path.cone_up = health_cross(path.cone_side,direction)
-        path.reach = 60.0
-        path.damage = 0.17
-        return path
+        let right = health_unit(health_cross(direction,axis))
+        let up = health_cross(right,direction)
+        if s.weapon == SHOTGUN {
+            // Each hit can consume random draws. Keep the nine separate
+            // ring samples in the host, immediately before their hits.
+            path.cone_side = right
+            path.cone_up = up
+            path.reach = 60.0
+            path.damage = 0.17
+            return path
+        }
+        // Two draws as before. Use a centre-weighted disk perpendicular to
+        // the sight ray instead of projecting a sphere onto its outer rim.
+        // The middle of a controlled burst is dense. At full bloom the
+        // automatics cover more of their cone without another random draw.
+        let sample = rng_f(mut g)
+        let load = if s.weapon == MG || s.weapon == SMG { smooth(0.004,0.018,s.bloom) } else { 0.0f32 }
+        let radius = width*mix(sample,Math.sqrt(sample),0.60*load)
+        let angle = rng_range(mut g,0.0,TAU)
+        let offset = health_add(health_scale(right,Math.cos(angle)),health_scale(up,Math.sin(angle)))
+        path.direction = health_unit(health_shift(direction,offset,radius))
+    } else {
+        let jitter = rng_dir(mut g)
+        path.direction = health_unit(health_shift(direction,health_xyz(jitter.x,jitter.y,jitter.z),width))
     }
-
-    let jitter = rng_dir(mut g)
-    path.direction = health_unit(health_shift(direction,health_xyz(jitter.x,jitter.y,jitter.z),width))
     if s.weapon == RPG {
         path.launch = health_shift(origin,path.direction,0.45)
         path.velocity = health_scale(path.direction,48.0)
@@ -70,6 +90,69 @@ pub fn shot_path(s: ShotFrame, mut g: Rng) -> ShotPath needs { Math } {
         path.pierces = true
     } else if s.weapon == SMG { path.damage = 0.22 }
     path
+}
+
+@export("grid_smg_retention")
+pub fn smg_retention(distance: f32) -> f32 {
+    mix(1.0,0.61,smooth(15.0,65.0,distance))
+}
+
+// Sample at the actual first-person contact, not the remembered aim point.
+// The pellet loop already has its own falloff. Rockets resolve on impact.
+@export("grid_shot_retention")
+pub fn shot_retention(weapon: i32, distance: f32) -> f32 {
+    if weapon == PISTOL { return mix(1.0,0.57,smooth(12.0,58.0,distance)) }
+    if weapon == SMG { return smg_retention(distance) }
+    if weapon == MG { return mix(1.0,0.76,smooth(38.0,120.0,distance)) }
+    // Keep the entire rifle curve above the piercing calibre cutoff.
+    if weapon == RIFLE { return mix(1.0,0.90,smooth(85.0,190.0,distance)) }
+    1.0
+}
+
+test "range reduces first-person damage once and preserves piercing calibre" {
+    for w in [PISTOL,SMG,MG,RIFLE] {
+        let last = 1.0f32
+        assert shot_retention(w,10.0) == 1.0
+        for i in 0i32..201i32 {
+            let d = i.to_f32()
+            let k = shot_retention(w,d)
+            assert k <= last && k > 0.5
+            if w == SMG { assert k == smg_retention(d) }
+            if w == RIFLE { assert health_calibre(0.60*k,true,false) == 3.4 }
+            last = k
+        }
+        assert last < 1.0 && last == shot_retention(w,300.0)
+    }
+    assert shot_retention(PISTOL,50.0) < shot_retention(SMG,50.0)
+    assert shot_retention(SMG,50.0) < shot_retention(MG,50.0)
+    assert shot_retention(MG,50.0) < shot_retention(RIFLE,50.0)
+    assert shot_retention(SHOTGUN,50.0) == 1.0 && shot_retention(RPG,50.0) == 1.0
+}
+
+test "MP disk stays in the indicated cone with two draws and a smooth range curve" {
+    provide { Math } {
+        let zero = health_xyz(0.0,0.0,0.0)
+        let s = ShotFrame {
+            barrel:zero,eye:zero,window:zero,target:health_xyz(10.0,0.0,0.0),
+            aim:health_xyz(1.0,0.0,0.0),motion:zero,vehicle:zero,
+            length:0.0,clearance:0.0,weight:1.0,bloom:0.0,
+            weapon:SMG,first:true,mounted:false,ground:true,crouch:false
+        }
+        let g = Rng { s:77 }
+        let control = g
+        let centre = 0i32
+        for _i in 0i32..256i32 {
+            let p = shot_path(s,mut g)
+            rng_dir(mut control)
+            assert g.s == control.s && p.direction.x > 0.999 && p.damage == 0.22
+            let r = Math.sqrt(p.direction.y*p.direction.y + p.direction.z*p.direction.z)
+            assert r <= p.cone_width + 0.000001
+            if r < 0.5*p.cone_width { centre += 1 }
+        }
+        assert centre > 80 && centre < 180
+        assert smg_retention(5.0) == 1.0 && smg_retention(40.0) < 1.0
+        assert smg_retention(40.0) > smg_retention(70.0) && smg_retention(70.0) > 0.60
+    }
 }
 
 test "pellet geometry defers all draws to the hit loop" {
@@ -85,5 +168,123 @@ test "pellet geometry defers all draws to the hit loop" {
         let p = shot_path(s,mut g)
         assert p.cone_side.z == -1.0 && p.cone_up.x == 1.0
         assert p.cone_width == 0.030 && g.s == 77
+    }
+}
+
+test "vertical first-person shots preserve draw order, cone bounds and rocket launch speed" {
+    provide { Math } {
+        let zero = health_xyz(0.0,0.0,0.0)
+        let s = ShotFrame {
+            barrel:zero,eye:zero,window:zero,target:health_xyz(0.0,10.0,0.0),
+            aim:health_xyz(0.0,1.0,0.0),motion:zero,vehicle:zero,
+            length:0.0,clearance:0.0,weight:1.0,bloom:0.0,
+            weapon:PISTOL,first:true,mounted:false,ground:true,crouch:false
+        }
+        let g = Rng { s:77 }
+        let control = g
+        for w in [PISTOL,RIFLE,SHOTGUN,MG,RPG] {
+            s.weapon = w
+            for _i in 0i32..64i32 {
+                let p = shot_path(s,mut g)
+                if w == SHOTGUN {
+                    assert p.cone_side.z == -1.0 && p.cone_up.x == 1.0 && p.damage == 0.17
+                } else { rng_dir(mut control) }
+                assert g.s == control.s && p.direction.y > 0.999
+                let d = p.direction
+                assert d.x*d.x+d.z*d.z <= p.cone_width*p.cone_width
+                assert p.pierces == (w == RIFLE || w == MG)
+                if w == RPG {
+                    assert dyn_abs(walk_length(p.launch)-0.45) < 0.000001
+                    assert dyn_abs(walk_length(p.velocity)-48.0) < 0.00001
+                }
+            }
+        }
+    }
+}
+
+test "drive-by and third-person pistol retain the original spherical draw" {
+    provide { Math } {
+        let zero = health_xyz(0.0,0.0,0.0)
+        let s = ShotFrame {
+            barrel:zero,eye:zero,window:health_xyz(1.0,0.0,0.0),target:health_xyz(3.0,0.0,0.0),
+            aim:health_xyz(1.0,0.0,0.0),motion:zero,vehicle:health_xyz(30.0,0.0,0.0),
+            length:0.0,clearance:0.0,weight:1.0,bloom:0.0,
+            weapon:PISTOL,first:false,mounted:false,ground:true,crouch:false
+        }
+        let g = Rng { s:77 }
+        let control = g
+        for mounted in [false,true] {
+            s.mounted = mounted
+            let p = shot_path(s,mut g)
+            let v = rng_dir(mut control)
+            let width = if mounted { 0.008f32 } else { 0.007f32 }
+            let ref = health_unit(health_shift(s.aim,health_xyz(v.x,v.y,v.z),width))
+            assert g.s == control.s && p.cone_width == width
+            assert p.origin.x == (if mounted { 1.0 } else { 0.0 })
+            assert p.direction.x == ref.x && p.direction.y == ref.y && p.direction.z == ref.z
+        }
+    }
+}
+
+test "a stale muzzle cannot pull a sighted shot off the live camera ray" {
+    provide { Math } {
+        let zero = health_xyz(0.0,0.0,0.0)
+        let s = ShotFrame {
+            barrel:health_xyz(0.6,-0.1,0.35),eye:zero,window:zero,target:health_xyz(12.0,0.0,0.0),
+            aim:health_xyz(1.0,0.0,0.0),motion:zero,vehicle:zero,
+            length:0.70,clearance:0.75,weight:0.0,bloom:0.0,
+            weapon:PISTOL,first:true,mounted:false,ground:true,crouch:false
+        }
+        assert shot_origin(s).z == s.barrel.z
+        s.weight = 0.50
+        assert shot_origin(s).z > 0.0 && shot_origin(s).z < s.barrel.z
+        s.weight = 0.72
+        for w in [PISTOL,SMG,RIFLE,SHOTGUN,MG,RPG] {
+            s.weapon = w
+            let g = Rng { s:77 }
+            let a = shot_path(s,mut g)
+            s.barrel.z = -s.barrel.z
+            g.s = 77
+            let b = shot_path(s,mut g)
+            assert a.origin.z == 0.0 && a.direction.z == b.direction.z
+            assert a.direction.x > 0.999 && dyn_abs(a.direction.z) <= a.cone_width
+            assert a.cone_width == spread(w,w==SMG,0.0,true,false,s.weight,0.0)
+        }
+        s.weight = 0.0
+        s.clearance = 0.5
+        assert shot_origin(s).x == 0.0
+        s.clearance = 0.75
+        s.barrel.x = -0.6
+        assert shot_origin(s).x == 0.0
+    }
+}
+
+test "sustained automatic fire fills more of the sight cone with identical draw counts" {
+    provide { Math } {
+        let zero = health_xyz(0.0,0.0,0.0)
+        let s = ShotFrame {
+            barrel:zero,eye:zero,window:zero,target:health_xyz(12.0,0.0,0.0),
+            aim:health_xyz(1.0,0.0,0.0),motion:zero,vehicle:zero,
+            length:0.0,clearance:0.0,weight:1.0,bloom:0.0,
+            weapon:SMG,first:true,mounted:false,ground:true,crouch:false
+        }
+        for w in [SMG,MG] {
+            s.weapon = w
+            let a = Rng { s:77 }
+            let b = a
+            let wider = 0i32
+            for _i in 0i32..128i32 {
+                s.bloom = 0.0
+                let p = shot_path(s,mut a)
+                s.bloom = 0.018
+                let q = shot_path(s,mut b)
+                assert a.s == b.s && q.cone_width > p.cone_width
+                let near = Math.sqrt(p.direction.y*p.direction.y + p.direction.z*p.direction.z)
+                let far = Math.sqrt(q.direction.y*q.direction.y + q.direction.z*q.direction.z)
+                assert far <= q.cone_width
+                if far/q.cone_width > near/p.cone_width + 0.05 { wider += 1 }
+            }
+            assert wider > 80
+        }
     }
 }

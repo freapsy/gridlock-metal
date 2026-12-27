@@ -1079,6 +1079,37 @@ int main(int argc, char **argv) {
       check(distance > 3.5f && distance < 4.2f && fps.hitT == before && cue().alpha == 0,
             "a further hit on the same dead driver makes no new living target marker");
     }
+    calm();
+    fps.on=true;
+    player.toFoot({-33,0,-1},0);
+    hero.weapon=WP_BAT;
+    player.clip=&CL_BAT;
+    fps.hitT=fps.killT=9;
+    player.blow();
+    check(cue().alpha==0, "swinging at empty air leaves the hit marker off");
+    auto placeTarget=[&](int index,float distance) {
+      auto &n=life.npc[index];
+      n=std::decay_t<decltype(n)>();
+      n.p=hero.p+yawDir(hero.yaw)*distance;
+      n.on=true; n.hp=1; n.id=77+index; n.rag=-1; n.mode=Life::M_STAND;
+      n.look=citizenLook(life.r); n.lk=gWardrobe.put(n.look);
+    };
+    placeTarget(0,1.1f);
+    player.blow();
+    check(life.npc[0].hp==.5f && cue().alpha==1 && !cue().kill, "bat confirms a real contact at the impact frame");
+    calm();
+    fps.hitT=fps.killT=9;
+    hero.weapon=WP_RPG;
+    placeTarget(1,4.f);
+    const vec3 impact=player.chestOf(1)+vec3{0,.12f,0};
+    player.detonate(impact,1.f,true);
+    check(cue().kill && !player.liveTarget(1), "portable launcher confirms a live target on detonation");
+    fps.hitT=fps.killT=9;
+    player.detonate(impact,1.f,true);
+    check(cue().alpha==0, "a repeated blast cannot confirm a defeated target twice");
+    placeTarget(2,4.2f);
+    player.detonate(impact);
+    check(cue().alpha==0, "an unrelated explosion cannot trigger a launcher confirmation");
     fprintf(stderr, bad ? "%d wrong\n" : "all good\n", bad);
     _Exit(bad ? 1 : 0);
   }

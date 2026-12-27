@@ -1,0 +1,251 @@
+namespace gridlock
+
+// Coordinates in the viewmodel frame, in metres. Only the renderer applies
+// the weapon transform. Hand and carried part must share the same offset.
+priv const ROUND_BACK: f32 = 0.235
+priv const ROUND_LIP: f32 = 0.486
+priv const ROUND_STROKE: f32 = ROUND_LIP-ROUND_BACK+0.035
+priv const RIFLE_PICKUP: f32 = 0.414
+
+@repr(C) pub struct ContactPlan {
+    hand: f32, support: f32, bolt_arc: f32, closing: f32
+    payload: DynamicsVec, feed: DynamicsVec, arc: DynamicsVec
+}
+
+@export("grid_fps_contact")
+pub fn fps_contact(w: i32, c: CyclePose, loading: bool, throwing: bool, count: i32) -> ContactPlan needs { Math } {
+    let t = c.phase
+    let zero = body_vec(0.0,0.0,0.0)
+    let held = zero
+    let feed = zero
+    let arc = zero
+    let k = 0.0f32
+    let h = if throwing { 0.0f32 } else { c.hand }
+    if loading && w == RIFLE {
+        // Positive handoff: the supporting wrist moves only when the
+        // operating wrist has returned. Also covers an interrupted cycle.
+        if h <= 0.0 { k = cycle_pulse(t,0.325,RIFLE_PICKUP,MAG_SEATED,0.69) }
+        let bow = 0.05*Math.sin(3.14159265*c.fetch)
+        held = body_vec(0.135-0.155*c.fetch,0.112-0.392*c.fetch-0.085*c.along+bow,-0.16*c.fetch-bow)
+        let stack = if count > 1 { (count-1).to_f32()*0.0125 } else { 0.0f32 }
+        feed = dyn_add(held,body_vec(0.0,0.011+stack*(1.0-c.along),0.0))
+        arc = body_vec(0.020,0.035,-0.065)
+    } else if loading && w == RPG {
+        // Clear the rim with the entire tail before centring the prop.
+        // Once aligned, slide on the tube axis without changing its size.
+        let lift = c.fetch
+        held = body_vec(c.along-0.56*smooth(0.40,ROCKET_PICKUP,t),-0.315*lift,-0.21*lift)
+        k = cycle_pulse(t,0.015,ROCKET_PICKUP,0.61,0.93)
+        arc = body_vec(0.0,-0.045,-0.055)
+    }
+    ContactPlan { hand:h, support:k, bolt_arc:0.03*Math.sin(3.14159265*h),
+        closing:smooth(0.35,1.0,h), payload:held, feed:feed, arc:dyn_mul(arc,4.0*k*(1.0-k)) }
+}
+
+// Write directions in weapon space, preserving the rig's own bone lengths.
+// The firing thumb rides above the support thumb, rather than sharing its path.
+priv fn thumb_dir(g: HandGrip, z: DynamicsVec, d: DynamicsVec) -> DynamicsVec {
+    body_vec(dyn_dot(g.fingers,d),dyn_dot(g.palm,d),dyn_dot(z,d))
+}
+// The four fingers fit against the visible handle. Keep the thumb on
+// the near side: a nearest-point search can select the inside of a tube.
+@export("grid_support_thumb")
+pub fn support_thumb(w: i32, g: HandGrip, mut f: HandShape) needs { Math } {
+    let root = body_vec(26.0,26.0,11.0)
+    let mid = body_vec(26.0,20.0,9.0)
+    let tip = body_vec(19.0,6.0,1.0)
+    if w == MG {
+        root = body_vec(26.0,28.0,17.0)
+        mid = body_vec(24.0,24.0,8.0)
+        tip = body_vec(18.0,10.0,1.0)
+    } else if w == SMG {
+        root = body_vec(30.0,28.0,23.0)
+        mid = body_vec(26.0,19.0,10.0)
+        tip = body_vec(19.0,6.0,2.0)
+    } else if w == RPG {
+        root = body_vec(29.0,19.0,-26.0)
+        mid = body_vec(31.0,11.0,1.8)
+        tip = body_vec(16.0,4.0,12.5)
+    }
+    let z = contact_cross(g.fingers,g.palm)
+    f.thumb[2] = dyn_add(f.thumb[0],thumb_dir(g,z,dyn_mul(contact_unit(root),0.043)))
+    f.thumb[1] = dyn_mul(dyn_add(f.thumb[0],f.thumb[2]),0.5)
+    f.thumb[3] = dyn_add(f.thumb[2],thumb_dir(g,z,dyn_mul(contact_unit(mid),0.033)))
+    f.thumb[4] = dyn_add(f.thumb[3],thumb_dir(g,z,dyn_mul(contact_unit(tip),0.020)))
+}
+
+@export("grid_pistol_pose")
+pub fn pistol_pose(start: HandGrip, mut f: HandShape, right: bool) -> HandGrip {
+    let g = start
+    let z = dyn_mul(contact_cross(g.fingers,g.palm),if right { -1.0f32 } else { 1.0f32 })
+    let root = body_vec(0.043,0.00164,0.00395)
+    let mid = body_vec(0.032,0.00356,0.00304)
+    let tip = body_vec(0.019,0.0,0.00266)
+    if right {
+        f.bend[0] = 0.53
+        f.bend[1] = 0.72
+        f.bend[2] = 0.55
+        root = body_vec(0.028,0.004,-0.033)
+        mid = body_vec(0.032,0.001,0.0035)
+        tip = body_vec(0.019,-0.001,0.0075)
+    } else {
+        // Fitted against both hand surfaces. Curling until first metal
+        // contact here would send the middle fingers through the other hand.
+        f.bend = [0.759,0.904,0.701, 1.005,0.926,0.671,
+                  0.900,0.955,0.689, 0.876,0.928,0.625]
+        g.crease = dyn_add(g.crease,body_vec(0.00731,-0.00661,-0.00494))
+    }
+    f.thumb[2] = dyn_add(f.thumb[0],thumb_dir(g,z,root))
+    f.thumb[1] = dyn_mul(dyn_add(f.thumb[0],f.thumb[2]),0.5)
+    f.thumb[3] = dyn_add(f.thumb[2],thumb_dir(g,z,mid))
+    f.thumb[4] = dyn_add(f.thumb[3],thumb_dir(g,z,tip))
+    g
+}
+
+priv fn contact_frame(w: DynamicsVec, x: DynamicsVec, y: DynamicsVec) -> HandGrip needs { Math } {
+    let n = contact_unit(x)
+    HandGrip { crease:w, fingers:n, palm:contact_unit(contact_project(y,n)) }
+}
+
+@export("grid_pistol_start")
+pub fn pistol_start(right: bool) -> HandGrip needs { Math } {
+    if right {
+        contact_frame(body_vec(-0.0734,0.0081,0.0211),body_vec(1.0,-0.086,0.336),body_vec(-0.36,0.055,0.98))
+    } else {
+        contact_frame(body_vec(-0.044,-0.0113,-0.0414),body_vec(1.0,-0.313,0.046),body_vec(-0.087,-0.193,-1.0))
+    }
+}
+
+@export("grid_round_start")
+pub fn round_start() -> HandGrip needs { Math } {
+    contact_frame(body_vec(0.527,0.028,-0.048),body_vec(0.40,0.29,0.88),body_vec(-0.083,-0.94,0.39))
+}
+
+priv fn contact_blend(a: HandGrip, b: HandGrip, amount: f32, arc: DynamicsVec) -> HandGrip needs { Math } {
+    if amount <= 0.0 { return a }
+    if amount >= 1.0 { return b }
+    contact_frame(dyn_add(close_mix(a.crease,b.crease,amount),arc),
+        close_mix(a.fingers,b.fingers,amount),close_mix(a.palm,b.palm,amount))
+}
+
+@export("grid_round_hold")
+pub fn round_hold(rest: HandGrip, fit: HandGrip, p: ContactPlan) -> HandGrip needs { Math } {
+    let grip = fit
+    grip.crease = dyn_add(fit.crease,p.payload)
+    contact_blend(rest,grip,p.support,p.arc)
+}
+
+priv fn contact_roll(v: DynamicsVec, a: f32) -> DynamicsVec needs { Math } {
+    let c = Math.cos(a)
+    let s = Math.sin(a)
+    body_vec(v.x,v.y*c-v.z*s,v.z*c+v.y*s)
+}
+
+// Pinch centre is sampled on the current character's actual finger bones.
+// Move only one hand at a time between its fitted grip and that centre.
+@export("grid_rifle_hold")
+pub fn rifle_hold(rest: HandGrip, pinch: DynamicsVec, p: ContactPlan, right: bool,
+                  handle: DynamicsVec, lift: f32) -> HandGrip needs { Math } {
+    let target = if right {
+        contact_frame(handle,contact_roll(body_vec(0.80,0.50,-0.35),0.1*lift),
+            contact_roll(body_vec(0.30,-0.10,0.95),0.1*lift))
+    } else {
+        contact_frame(p.feed,body_vec(0.65,-0.42,0.66),body_vec(0.14,0.89,0.32))
+    }
+    let off = dyn_add(dyn_mul(target.fingers,pinch.x-CLOSE_CREASE),dyn_mul(target.palm,pinch.y))
+    let side = if right { pinch.z } else { -pinch.z }
+    target.crease = dyn_add(dyn_sub(target.crease,off),dyn_mul(contact_cross(target.fingers,target.palm),side))
+    if right { contact_blend(rest,target,p.hand,body_vec(0.0,0.0,p.bolt_arc)) }
+    else { contact_blend(rest,target,p.support,p.arc) }
+}
+
+test "the rifle is supported throughout a fresh or interrupted reload" { provide { Math } {
+    for hz in [30.0f32,60.0,120.0] {
+        for start in [0.0f32,0.15,0.33,0.69,1.20] {
+            for n in [0i32,4i32] {
+                let d = reload(RIFLE,8,n,0.0)
+                let k = CycleInput {
+                    shown:RIFLE,selected:RIFLE,last:RIFLE,dt:1.0/hz,previous:start,rest:0.0,
+                    rack_previous:9.0,rack:9.0,load:0.0,reload:d,duration:d,
+                    changed:false,spent:false,dry:n==0,empty_pistol:false,cooldown:true
+                }
+                let bolts = 0i32
+                let clips = 0i32
+                let ejects = 0i32
+                let last = 0.0f32
+                for i in 0i32..500i32 {
+                    k.reload = d-i.to_f32()/hz
+                    if k.reload <= 0.0 { break }
+                    let c = weapon_cycle(k)
+                    let p = fps_contact(RIFLE,c,true,false,5-n)
+                    assert p.hand == 0.0 || p.support == 0.0
+                    assert dyn_abs(p.support-last) < 0.26
+                    if c.magazine { assert p.support == 1.0; clips += 1 }
+                    if c.eject { ejects += 1 }
+                    if p.hand == 1.0 { bolts += 1 }
+                    if c.phase > 0.97 { assert p.support == 0.0 && p.hand == 0.0 }
+                    assert fps_contact(RIFLE,c,true,true,5-n).hand == 0.0
+                    last = p.support
+                    k.previous = c.age
+                }
+                assert clips > 0 && bolts > 0
+                assert ejects == (if start < 0.335 { 1 } else { 0 })
+            }
+        }
+    }
+} }
+
+test "launcher prop clears the rim before sliding home with the same hand" { provide { Math } {
+    let k = CycleInput {
+        shown:RPG,selected:RPG,last:RPG,dt:0.0,previous:1.0,rest:0.0,
+        rack_previous:9.0,rack:9.0,load:0.0,reload:2.35,duration:2.35,
+        changed:false,spent:false,dry:true,empty_pistol:false,cooldown:false
+    }
+    let previous = ROUND_STROKE
+    for i in 0i32..1000i32 {
+        k.reload = k.duration*(1.0-i.to_f32()/1000.0)
+        let c = weapon_cycle(k)
+        let p = fps_contact(RPG,c,true,false,1)
+        if c.phase < ROCKET_PICKUP { assert !c.magazine }
+        else if c.phase <= MAG_SEATED { assert c.magazine && p.support == 1.0 }
+        if p.payload.z != 0.0 || p.payload.y != 0.0 {
+            if p.payload.x + ROUND_BACK < ROUND_LIP { assert dyn_abs(p.payload.z) > 0.10 }
+        } else {
+            assert p.payload.x <= previous && p.payload.x >= 0.0
+            previous = p.payload.x
+        }
+        if c.phase >= MAG_SEATED { assert dyn_dot(p.payload,p.payload) == 0.0 }
+    }
+    assert previous == 0.0
+} }
+
+test "the hands and reload props share transforms throughout their contact" { provide { Math } {
+    let a = pistol_start(false)
+    let grip = round_start()
+    let k = CycleInput {
+        shown:RPG,selected:RPG,last:RPG,dt:0.0,previous:2.0,rest:0.0,
+        rack_previous:9.0,rack:9.0,load:0.0,reload:0.0,duration:1.0,
+        changed:false,spent:false,dry:true,empty_pistol:false,cooldown:false
+    }
+    let zero = body_vec(0.0,0.0,0.0)
+    for i in 0i32..1000i32 {
+        k.reload = 1.0-i.to_f32()/1000.0
+        k.shown = RPG
+        k.selected = RPG
+        let cycle = weapon_cycle(k)
+        let step = fps_contact(RPG,cycle,true,false,1)
+        let held = round_hold(a,grip,step)
+        assert dyn_abs(dyn_dot(held.fingers,held.palm)) < 0.00001
+        if cycle.phase >= ROCKET_PICKUP && cycle.phase <= MAG_SEATED {
+            assert contact_length(dyn_sub(dyn_sub(held.crease,step.payload),grip.crease)) < 0.000001
+        }
+        k.shown = RIFLE
+        k.selected = RIFLE
+        let c = weapon_cycle(k)
+        let plan = fps_contact(RIFLE,c,true,false,5)
+        let l = rifle_hold(a,zero,plan,false,zero,c.lift)
+        let r = rifle_hold(grip,zero,plan,true,zero,c.lift)
+        assert contact_length(dyn_sub(l.crease,a.crease)) == 0.0 ||
+               contact_length(dyn_sub(r.crease,grip.crease)) == 0.0
+    }
+} }

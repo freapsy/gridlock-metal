@@ -543,7 +543,7 @@ struct Game {
     Kit::westLive(b, v.eye);
     R.ghostOn = false;
     player.draw(b, s, v);
-    viewmodel.draw(s, v, mode == PLAY && !IFone::phone.active() && !missions.talking() && !places.busy(), dt);
+    viewmodel.draw(s, v, mode == PLAY && !IFone::phone.active() && !missions.talking() && !places.busy(), dt, in.down[K_AIM]);
     if ((s.flags & SNF_BOARD) && (s.mode == PM_BOARD || (len(s.boardP - v.eye) > .62f && len(v.eye - s.sk.j[J_HEAD]) > .42f)))
       R.inst(&life.boardMesh, mTrans(s.boardP) * mQuat(s.boardQ));
     life.draw(b, s, v);

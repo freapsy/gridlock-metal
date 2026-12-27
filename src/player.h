@@ -1112,6 +1112,9 @@ struct Player {
     return n.p + vec3{0, n.rag >= 0 ? .25f : 1.15f, 0};
   }
   bool gunOut() const { return hero.weapon >= WP_PISTOL; }
+  bool liveTarget(int i) const {
+    return life.npc[i].on && (i<NPC_N ? life.npc[i].hp>0 : !police.a[i-NPC_N].out);
+  }
   // The person or vehicle nearest to a direction, preferring people. Returns false when there is nobody.
   bool pick(vec3 o, vec3 d, float range, float cone, int &npc, int &car) const {
     const gridlock_PickQuery query{{o.x,o.y,o.z}, {d.x,d.y,d.z}, range, cone};
@@ -1275,7 +1278,21 @@ struct Player {
     if (hit.target >= 0) {
       const int i = hit.target;
       const vec3 at = life.npc[i].rag >= 0 ? chestOf(i) : vec3{hit.point.x, hit.point.y, hit.point.z};
+      const bool bat = clip==&CL_BAT;
+      if (bat) {
+        // The animation selected a target in the arc. A barrier can still
+        // lie between them at contact time, especially around a doorway.
+        const vec3 origin{hit.origin.x,hit.origin.y,hit.origin.z}, d=at-origin;
+        const float reach=len(d);
+        if(reach>.08f && W.ray(origin,d/reach,reach,true)<reach-.08f) {
+          snd.play(SX_THUD,.4f,0,1.4f);
+          gEvents.push(EV_PUNCH,origin,.5f,-1,0);
+          return;
+        }
+      }
+      const bool confirm = bat && fps.active() && liveTarget(i);
       life.hit(i, at, {hit.impulse.x, hit.impulse.y, hit.impulse.z}, hit.damage);
+      if (confirm) fps.hit(false,!liveTarget(i));
       gEvents.push(EV_PUNCH, at, hit.force, i, 0);
       gEvents.push(EV_PED_HIT, at, hit.force, i, 0);
       snd.play(SX_PUNCH, .8f, 0, hit.pitch);
@@ -1626,13 +1643,14 @@ struct Player {
       if (gives(q.kind, v, 1700)) topple((int)i, q.p + vec3{0, .5f, 0}, -norm(d), v, norm(flat(d)) * v, by);
     }
   }
-  void detonate(vec3 at, float power = 1) {  // 1: a rocket
+  void detonate(vec3 at, float power = 1, bool portable = false) {  // 1: a rocket
     fx.explode(at, 1.35f * power);
     noiseAt(SX_BOOM, at, 1.2f, r.r(.88f, 1.02f) * (power < 1 ? 1.14f : 1.f));
     gEvents.push(EV_EXPLODE, at, power, -1, 0);  // also triggers breakFront() to breach brick facades
     police.crime(.95f, 3, at, true);
     war.blast(at, power);
     const float reach = 11.5f * power;
+    bool contact=false, defeated=false;
     for (auto &c : cars.v) {
       if (!c.on) continue;
       const vec3 d = c.at({0, c.s().cy, 0}) - at;
@@ -1656,8 +1674,16 @@ struct Player {
       const float k = 1.f - l / reach;
       const vec3 n = norm(d + vec3{0, .35f * l + .3f, 0});
       const float dmg = l < 7.5f * power ? 2.5f : 1.1f * k;
+      if(portable && l>1.2f && W.ray(at+vec3{0,.3f,0},d/l,l,true)<l-.5f) continue;
+      const bool confirm = portable && k>0 && liveTarget(i);
       life.hit(i, cp, n * (3.5f + 10.5f * k) + vec3{0, 2.2f * k, 0}, dmg, true, .08f, k);
+      if(confirm) {
+        contact=true;
+        defeated |= !liveTarget(i);
+      }
     }  // what comes apart: burstApart, on the event
+    // One impact cue per player rocket, independent of NPC iteration order.
+    if(contact && fps.active()) fps.hit(false,defeated);
     const float hd = len(hero.p + vec3{0, .8f, 0} - at);
     if (hd < 24.f) shake = std::max(shake, sat(1.f - hd / 24.f));
   }
@@ -1687,7 +1713,7 @@ struct Player {
       const auto impact = bloodCall<grid_rocket_impact>(&s, &path, hitT, floorY, &heli, police.heli.on && !police.heli.down);
       if (impact.hit || war.near(rk.p) || impact.expired) {
         rk.on = false;
-        detonate(flightVec(impact.position));
+        detonate(flightVec(impact.position),1.f,!rk.shell);
         continue;
       }
       rk.p = nextP;
@@ -1774,7 +1800,7 @@ struct Player {
       pellet = 0;
       return;
     }
-    bullet(m, d, path.reach, path.damage, 0, -1, path.pierces);
+    bullet(m, d, path.reach, path.damage, DR_PLAYER, -1, path.pierces, first && !window ? hero.weapon : WP_FISTS);
   }
 
   // What a bullet of his finds on a car besides sheet metal: a tyre, or the tank behind the back wheels, which does not take many.
@@ -1928,7 +1954,7 @@ struct Player {
     if (nPeppered < 9) peppered[nPeppered++] = who;
     return true;
   }
-  float bullet(vec3 o, vec3 d, float range, float dmg, int by, int self, bool pierces = false) {
+  float bullet(vec3 o, vec3 d, float range, float dmg, int by, int self, bool pierces = false, int fpsWeapon = WP_FISTS) {
     int sol = -1, car = -1, npc = -1;
     Zone part=MISS;
     float t = W.ray(o, d, range, true, &sol);  // first what it hits, then whether the land is in front of it
@@ -1990,6 +2016,8 @@ struct Player {
     vec3 at = o + d * t;
     float L = std::max(1.f, t);
     if (pellet) dmg = bloodCall<grid_pellet_damage>(dmg, t);
+    const float retention = fpsWeapon >= WP_PISTOL ? bloodCall<grid_shot_retention>(fpsWeapon, t) : 1.f;
+    dmg *= retention;
     fx.add(o + d * .6f, d * 260, std::min(L / 260, .3f), .0045f, .003f, {8, 6, 3}, .9f, Fx::SPARK, 0);
     if (me) return t;
     if (iron >= 0) return war.shot(iron, at, d, dmg, by == DR_PLAYER), t;
@@ -2025,7 +2053,7 @@ struct Player {
       }
       if (pose.guard > 0) target.armSide = side, target.guarding = pose.guard;
       // What it does to him depends on where, with what, and what is left of him.
-      const float energy = calibre(dmg, pierces, pellet);
+      const float energy = calibre(dmg, pierces, pellet) * retention;
       const Look &build = npc < NPC_N ? target.look : police.a[npc - NPC_N].look;
       float &blood = npc < NPC_N ? target.blood : police.a[npc - NPC_N].blood, &bleeds = npc < NPC_N ? target.bleed : police.a[npc - NPC_N].bleed;
       const float left = npc < NPC_N ? target.hp : police.a[npc - NPC_N].hp;
@@ -2079,7 +2107,7 @@ struct Player {
       Vehicle &v = cars.v[crew];
       const bool shell = v.s().cls == VC_CAR, dead = v.corpse >= 0;
       if (shell) cars.hurt(crew, o + d * u, d, dmg * .05f, by);
-      const float energy = calibre(dmg, pierces, pellet) * lerp(.55f, 1.f, through);
+      const float energy = calibre(dmg, pierces, pellet) * retention * lerp(.55f, 1.f, through);
       Hurt w = woundOf(shell ? driverSkel(carSnap(v)) : riderSkel(bikeSnap(v), crewOf(v), 0), part == MISS ? CORE : part, at, d, energy, crewOf(v), v.crew, v.blood, r.f(), r.f());
       gridlock_DriverImpact reaction{};
       if (!dead) {
@@ -3174,8 +3202,8 @@ struct Player {
     }
     const mat4 up = mQuat(qaxis({1, 0, 0}, PI / 2));
     Mesh a, b;
-    HeavyKit::emit(a, heavy().mg, up), HeavyKit::emit(a, heavy().mgBox, up), gun[WP_MG].upload(a);
-    HeavyKit::emit(b, heavy().rpg, up), HeavyKit::emit(b, heavy().rocket, up), gun[WP_RPG].upload(b);
+    heavy().receiver(a, up, false), HeavyKit::emit(a, heavy().mgBox, up), gun[WP_MG].upload(a);
+    heavy().receiver(b, up, true), HeavyKit::emit(b, heavy().rocket, up), gun[WP_RPG].upload(b);
   }
   void drawItem(const Skel &k, int item, vec3 aim = {0, 0, 0}) {  // Weapon in low bits. The driver can also use the left hand.
                                                                   // aim: where a gun points, else along the forearm. Police use it too

@@ -8,6 +8,15 @@ priv const SHOTGUN: i32 = 5
 priv const MG: i32 = 6
 priv const RPG: i32 = 7
 
+// Shared by the simulation, the moving magazine and the handling sounds.
+priv const MAG_RELEASE: f32 = 0.16
+priv const MAG_SEATED: f32 = 0.60
+priv const MAG_RETURN: f32 = 0.86
+priv const SLIDE_RETURN: f32 = 0.805
+priv const BOLT_OPEN: f32 = 0.11
+priv const ROCKET_PICKUP: f32 = 0.28
+priv const SHELL_SEATED: f32 = 0.66
+
 priv fn capacity(w: i32) -> i32 {
     match w { 2 => 15, 3 => 30, 4 => 5, 5 => 6, 6 => 80, 7 => 1, _ => 0 }
 }
@@ -96,7 +105,7 @@ pub fn loading(mut r: Reload, w: i32, total: i32, dt: f32) {
     let end = if r.timer > 0.0 { progress(r.timer, r.duration) } else { 1.0f32 }
     let cap = capacity(w)
     if w == SHOTGUN {
-        r.shell = crosses(start, end, 0.66)
+        r.shell = crosses(start, end, SHELL_SEATED)
         if r.shell { r.loaded = smaller(smaller(r.loaded + 1, cap), total) }
         if r.timer <= 0.0 {
             if r.loaded < cap && reserve(total, r.loaded) > 0 {
@@ -106,10 +115,13 @@ pub fn loading(mut r: Reload, w: i32, total: i32, dt: f32) {
         }
         return
     }
-    r.release = crosses(start, end, 0.16)
-    r.insert = crosses(start, end, 0.60)
+    let release = if w == RIFLE { BOLT_OPEN } else if w == RPG { ROCKET_PICKUP } else { MAG_RELEASE }
+    r.release = crosses(start, end, release)
+    r.insert = crosses(start, end, MAG_SEATED)
     if r.insert { r.loaded = smaller(cap, total) }
-    r.slide = r.dry && crosses(start, end, if w == PISTOL { 0.805 } else { 0.86 })
+    // The bolt must close after every clip. A launcher has no slide.
+    let closes = w == RIFLE || (r.dry && w != RPG)
+    r.slide = closes && crosses(start, end, if w == PISTOL { SLIDE_RETURN } else { MAG_RETURN })
 }
 
 test "partial magazines and absent weapons survive inventory cleanup" {

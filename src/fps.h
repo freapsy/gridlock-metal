@@ -176,9 +176,12 @@ struct Fps {
   }
   void loadSounds(const gridlock_Reload &r) {
     if (r.shell) snd.play(SX_CLICK, .62f, 0, .72f + .02f * r.loaded);
-    if (r.release) snd.play(SX_CLICK, .45f, 0, .8f);
-    if (r.insert) snd.play(SX_RELOAD, .6f, 0, hero.weapon == WP_SMG ? .9f : 1.1f);
-    if (r.slide) snd.play(SX_CLICK, .6f, 0, 1.25f);
+    if (!r.release && !r.insert && !r.slide) return;
+    const int w = hero.weapon;
+    const float pitch = w == WP_MG ? .71f : w == WP_RPG ? .62f : w == WP_SMG ? .90f : w == WP_RIFLE ? .98f : 1.1f;
+    if (r.release) snd.play(SX_CLICK, .45f, 0, pitch - .1f);
+    if (r.insert) snd.play(SX_RELOAD, .6f, 0, pitch);
+    if (r.slide) snd.play(SX_CLICK, .6f, 0, w == WP_SMG ? 1.25f : pitch + .22f);
   }
 
   void reloading(float dt) { loadSounds(loadStep(dt)); }
@@ -187,6 +190,9 @@ struct Fps {
   // Recoil is part of the direction he looks in, for the picture and for the bullet alike, so the middle of the picture is always where the next one goes.
   float wantP = 0, wantY = 0, kickP = 0, kickY = 0, climb = 0, bloom = 0, wall = 0, hot = 0;
   vec3 dir(float yaw, float pitch) const {
+    // Several simulation ticks may precede the next drawn frame. Preview
+    // the same climb that head_step consumes and clears on that frame.
+    if (climb != 0 && active()) pitch = clampf(pitch - climb, -1.45f, 1.45f);
     const auto d = bloodCall<grid_fps_direction>(yaw, pitch, kickY, kickP);
     return {d.x, d.y, d.z};
   }
