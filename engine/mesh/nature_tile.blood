@@ -1,0 +1,195 @@
+namespace mesh
+
+// The host supplies the town footprint in metres. House rectangles are local,
+// streaming rectangles world-space and half-open, so each root has a single owner.
+@derive(Copy) @repr(C) pub struct NatureSite { origin: V3, hx: f32, hz: f32, walk: f32, side: f32 }
+@derive(Copy) @repr(C) pub struct NatureBounds { x0: f32, x1: f32, z0: f32, z1: f32 }
+@derive(Copy) @repr(C) pub struct NatureWater { p: V3, radius: f32, aspect: f32, reflect: bool }
+@derive(Copy) @repr(C) pub struct NatureItem { kind: i32, p: V3, yaw: f32, half: V3, seed: u32 }
+
+priv const N_TRUNK: i32 = 1
+priv const N_STONE: i32 = 2
+priv const N_JETTY: i32 = 3
+priv const N_LOG: i32 = 4
+priv const N_FERN: i32 = 5
+priv const N_BLOOM: i32 = 6
+priv const N_REEDS: i32 = 7
+priv const N_STREET_TREE: i32 = 8
+
+priv fn inside_site(s: NatureSite,p: V3,pad: f32) -> bool {
+    absolute(p.x-s.origin.x)<s.hx+pad && absolute(p.z-s.origin.z)<s.hz+pad
+}
+priv fn owns(t: NatureBounds,p: V3) -> bool {
+    p.x>=t.x0 && p.x<t.x1 && p.z>=t.z0 && p.z<t.z1
+}
+@export("grid_nature_water")
+pub fn grid_nature_water(s: NatureSite,eye: V3,grade: i32) -> NatureWater {
+    let c = add(add(s.origin,pond()),ny(WATERLINE))
+    let near = absolute(eye.x-c.x)+absolute(eye.z-c.z)<=53.0
+    return NatureWater { p:c, radius:13.8, aspect:0.73, reflect:near && grade>=2 && eye.y>c.y && eye.y<=c.y+30.0 }
+}
+priv fn enqueue(mut items: [NatureItem],mut used: u64,kind: i32,p: V3,yaw: f32,half: V3,seed: u32) {
+    if used<items.len() {
+        items[used] = NatureItem { kind:kind,p:p,yaw:yaw,half:half,seed:seed }
+    }
+    used += 1
+}
+
+priv fn street_trees(mut q: Size,mut vs: [Vertex],mut ix: [u32],s: NatureSite,t: NatureBounds,mut items: [NatureItem],mut used: u64) needs { Geometry } {
+    for i in 0u32..12u32 {
+        let x = -74.0+13.0*i.to_f32()
+        let sign = if i%2==0 { -1.0f32 } else { 1.0f32 }
+        if sign<0.0 && absolute(x-s.side)<7.0 { continue }
+        let p = add(s.origin,v(x,0.0,sign*4.9))
+        if owns(t,p) {
+            kerb_tree(mut q,mut vs,mut ix,p,6.5+(i%3).to_f32(),tint(0x9a7a2c+0x140a00*(i%3)),900+i)
+            enqueue(mut items,mut used,N_STREET_TREE,p,0.0,v(0.16,3.0,0.16),0)
+        }
+    }
+}
+priv fn clusters(s: NatureSite,t: NatureBounds,mut items: [NatureItem],mut used: u64) needs { Geometry } {
+    let fern = [v(-60.0,0.0,41.0),v(-64.0,0.0,43.5),v(-61.0,0.0,44.5),v(60.0,0.0,-37.0),v(64.0,0.0,-39.5),
+        v(-29.0,0.0,-43.0),v(-33.0,0.0,-45.5),v(-32.0,0.0,-42.0),v(24.0,0.0,15.0),v(31.0,0.0,15.2),v(43.0,0.0,15.1),v(-57.6,0.0,23.0)]
+    for i in 0u64..fern.len() {
+        let p = add(s.origin,fern[i])
+        if owns(t,p) { enqueue(mut items,mut used,N_FERN,p,i.to_f32()*1.7,zero(),20+i.to_u32()) }
+    }
+    let flowers = [v(30.5,0.0,44.0),v(35.0,0.0,48.5),v(31.5,0.0,33.5),v(33.0,0.0,29.0),v(28.0,0.0,29.5),
+        v(24.0,0.0,27.0),v(30.0,0.0,21.5),v(38.0,0.0,26.0),v(-47.0,0.0,26.5),v(-51.0,0.0,24.0),v(-53.0,0.0,19.0),
+        v(26.0,0.0,12.8),v(38.0,0.0,12.7),v(57.5,0.0,27.0)]
+    for i in 0u64..flowers.len() {
+        let p = add(s.origin,flowers[i])
+        if owns(t,p) { enqueue(mut items,mut used,N_BLOOM,p,i.to_f32()*2.1,zero(),40+i.to_u32()) }
+    }
+    // Leave open water in front of the boat and the landing.
+    let reeds = [-0.97f32,-0.89,-0.46,0.16,0.31,1.04,1.84,2.18,2.27]
+    for i in 0u64..reeds.len() {
+        let a = reeds[i]
+        let p = add(s.origin,add(pond(),shore(a,0.92+0.02*Geometry.sin(i.to_f32()*2.0))))
+        if owns(t,p) { enqueue(mut items,mut used,N_REEDS,p,2.0*a,zero(),60+i.to_u32()) }
+    }
+}
+
+priv fn fixed_woods(mut q: Size, mut vs: [Vertex], mut ix: [u32],s: NatureSite,t: NatureBounds,mut items: [NatureItem],mut used: u64) needs { Geometry } {
+    let copse = [v(-32.9,0.0,-37.4),v(-36.0,0.0,-39.0),v(-28.0,0.0,-51.0),v(-30.0,0.0,-53.0),v(-25.0,0.0,-54.0),
+        v(-23.0,0.0,-51.0),v(-33.0,0.0,-55.0),v(-36.0,0.0,-52.0),v(-39.0,0.0,-53.0)]
+    for i in 0u64..copse.len() {
+        let p = add(s.origin,copse[i])
+        if !owns(t,p) { continue }
+        let h = 8.7+1.6*Geometry.sin(i.to_f32()*2.35)
+        let leaf = if i==4 { 0x9c6b24u32 } else if i%2==1 { 0x3d5529u32 } else { 0x64712du32 }
+        grove_tree(mut q,mut vs,mut ix,p,h,tint(leaf),238+i.to_u32())
+        enqueue(mut items,mut used,N_TRUNK,p,0.0,v(0.2,3.0,0.2),0)
+    }
+    let logs = [v(-62.0,0.0,42.0),v(62.0,0.0,-38.0),v(-31.0,0.0,-44.0)]
+    let yaws = [0.7f32,2.1,-0.5]
+    let seeds = [5u32,9,14]
+    for i in 0u64..logs.len() {
+        let p = add(s.origin,logs[i])
+        if !owns(t,p) { continue }
+        enqueue(mut items,mut used,N_LOG,p,yaws[i],v(2.2,0.55,0.3),seeds[i])
+        under_log(mut q,mut vs,mut ix,s.origin,p,seeds[i])
+    }
+}
+priv fn perimeter(mut q: Size, mut vs: [Vertex], mut ix: [u32],s: NatureSite,t: NatureBounds) needs { Geometry } {
+    let g = gridlock.rng_seed(5370)
+    for i in 0u32..222u32 {
+        let d = nr(mut g,1.0,11.0)
+        let l = nr(mut g,-1.0,1.0)
+        let sign = if i%2==0 { -1.0f32 } else { 1.0f32 }
+        let x = if i%4<2 { sign*(s.hx-d) } else { l*(s.hx-3.0) }
+        let z = if i%4<2 { l*(s.hz-3.0) } else { sign*(s.hz-d) }
+        let p = add(s.origin,v(x,0.0,z))
+        if !owns(t,p) || absolute(z)<s.walk+3.0 || (z<0.0 && absolute(x-s.side)<7.0) { continue }
+        let u = gridlock.rng_seed(1083+i)
+        let h = nr(mut u,1.4,5.3)
+        if i%3!=0 || h<2.2 {
+            shrub(mut q,mut vs,mut ix,mut u,add(p,ny(h*0.23)),v(h*0.52,h*0.36,h*0.48),6)
+        } else {
+            stem(mut q,mut vs,mut ix,p,add(p,v(0.1,h*0.62,0.0)),0.046,0.022,5,finish(0x493928,N_BARK,0.94,0.0,1.0))
+            let col = blend(tint(0x314527),tint(0x7d8036),nt(mut u))
+            canopy(mut q,mut vs,mut ix,add(p,v(0.1,h*0.61,0.0)),v(h*0.4,h*0.42,h*0.37),col,nr(mut u,0.0,6.0))
+        }
+    }
+}
+
+priv fn within(x: f32,z: f32,r: f32) -> bool { x*x+z*z<r*r }
+priv fn occupied(x: f32,z: f32,houses: [NatureBounds]) -> bool {
+    for h in houses {
+        if x>h.x0-1.2 && x<h.x1+1.2 && z>h.z0-1.2 && z<h.z1+1.2 { return true }
+    }
+    within((x-POND_X)/15.0,(z-POND_Z)/11.5,1.0) ||
+        (x>20.0 && x<50.0 && absolute(z-14.0)<1.6) || within(x-27.0,z-24.0,4.0) ||
+        within(x+56.0,z-21.0,3.0) || within(x-33.0,z-47.0,2.0) ||
+        within(x-29.5,z-31.5,2.0) || within(x+49.0,z-25.0,2.0)
+}
+@overflow(wrap)
+priv fn tile_seed(t: NatureBounds) -> u32 { (t.x0*3.0+t.z0*7.0).to_i32().to_u32() ^ 991u32 }
+
+priv fn scatter(mut q: Size, mut vs: [Vertex], mut ix: [u32],s: NatureSite,t: NatureBounds,houses: [NatureBounds],mut items: [NatureItem],mut used: u64) needs { Geometry } {
+    let g = gridlock.rng_seed(tile_seed(t))
+    for i in 0u32..900u32 {
+        let x = nr(mut g,-s.hx,s.hx)
+        let z = nr(mut g,-s.hz,s.hz)
+        let a = nt(mut g)
+        let p = add(s.origin,v(x,0.0,z))
+        if !owns(t,p) || absolute(z)<s.walk+1.0 || (absolute(x-s.side)<5.0 && z<0.0) { continue }
+        if occupied(x,z,houses) { continue }
+        let edge = smaller(s.hx-absolute(x),s.hz-absolute(z))
+        if a<0.10 || (edge<16.0 && a<0.35) {
+            let w = nr(mut g,0.7,1.5)
+            let h = nr(mut g,0.5,0.9)
+            let d = nr(mut g,0.7,1.4)
+            shrub(mut q,mut vs,mut ix,mut g,add(p,ny(0.5)),v(w,h,d),18)
+        } else if a<0.60 {
+            fern_fronds(mut q,mut vs,mut ix,mut g,p)
+        } else if a<0.64 {
+            let h = nr(mut g,6.0,10.0)
+            let col = autumn_leaf(mut g)
+            grove_tree(mut q,mut vs,mut ix,p,h,col,i)
+            enqueue(mut items,mut used,N_TRUNK,p,0.0,v(0.2,3.0,0.2),0)
+        } else if a<0.68 {
+            let r = nr(mut g,0.25,0.8)
+            let st = finish_rgb(scale(tint(0x8a8172),nr(mut g,0.7,1.05)),N_ROCK,0.95,0.0,0.0)
+            pebble(mut q,mut vs,mut ix,add(p,ny(r*0.25)),v(r,r*0.7,r*nr(mut g,0.7,1.2)),12,8,st)
+            if r>0.5 { enqueue(mut items,mut used,N_STONE,p,0.0,scale(v(0.75,0.8,0.75),r),0) }
+        }
+    }
+}
+
+// One deterministic pass per streamed tile. A short buffer returns all three
+// required lengths so even the largest tile needs at most one retry.
+@export("grid_nature_tile")
+pub fn grid_nature_tile(s: NatureSite,t: NatureBounds,houses: [NatureBounds],fine: bool,
+    mut vs: [Vertex],mut ix: [u32],mut items: [NatureItem],mut used: u64) -> Size needs { Geometry } {
+    let q = Size { code:0,v:0,i:0 }
+    used = 0
+    street_trees(mut q,mut vs,mut ix,s,t,mut items,mut used)
+    if owns(t,add(s.origin,pond())) {
+        pond_basin(mut q,mut vs,mut ix,s.origin,fine)
+        if fine { pond_edge(mut q,mut vs,mut ix,s.origin) }
+    }
+    if fine {
+        if owns(t,add(s.origin,v(27.0,0.0,24.0))) { meadow_paths(mut q,mut vs,mut ix,s.origin) }
+        let jetty = add(s.origin,v(36.2,0.0,36.0))
+        if owns(t,jetty) { enqueue(mut items,mut used,N_JETTY,jetty,0.0,v(3.0,0.6,0.8),5) }
+        fixed_woods(mut q,mut vs,mut ix,s,t,mut items,mut used)
+        clusters(s,t,mut items,mut used)
+        perimeter(mut q,mut vs,mut ix,s,t)
+        scatter(mut q,mut vs,mut ix,s,t,houses,mut items,mut used)
+    }
+    if used>items.len() { q.code = -3 }
+    nature_size(q,vs,ix)
+}
+
+test "nature tile edges and water quality" {
+    let s = NatureSite { origin:v(-1676.0,7.0,985.0),hx:82.0,hz:66.0,walk:6.9,side:13.0 }
+    let p = add(s.origin,pond())
+    let a = NatureBounds { x0:p.x-30.0,x1:p.x,z0:p.z,z1:p.z+20.0 }
+    let b = NatureBounds { x0:p.x,x1:p.x+30.0,z0:p.z,z1:p.z+20.0 }
+    assert !owns(a,p) && owns(b,p)
+    assert !grid_nature_water(s,p,3).reflect
+    assert !grid_nature_water(s,add(p,ny(2.0)),1).reflect
+    assert grid_nature_water(s,add(p,ny(2.0)),2).reflect
+    assert !grid_nature_water(s,add(p,v(38.0,2.0,-20.0)),3).reflect
+}

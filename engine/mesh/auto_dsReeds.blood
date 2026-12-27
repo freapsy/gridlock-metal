@@ -1,6 +1,6 @@
 namespace mesh
 
-// Generated from yard_kit.h::dsReeds
+// Based on yard_kit.h::dsReeds. Arching leaves, emerging shoots and mature seed heads.
 
 priv fn f_dsReeds_blade0(fused: bool, mut m: Builder, mut out: [Command], mut rng: gridlock.Rng, z_root: V3, z_ang: f32, z_len: f32, z_w: f32, z_col: i32) needs { Geometry, Extra } {
     let z_d: V3 = v(Geometry.cos(z_ang), 0.0, Geometry.sin(z_ang))
@@ -11,8 +11,8 @@ priv fn f_dsReeds_blade0(fused: bool, mut m: Builder, mut out: [Command], mut rn
     let z_hw: [f32; 4] = [0.0; 4]
     for z_k in 0i32..4i32 {
         let z_t: f32 = z_ts[z_k.to_u64()]
-        let z_hx: f32 = (z_len * mad(0.55, z_t, ((0.3 * z_t) * z_t), fused))
-        let z_hy: f32 = (z_len * mad(1.0, z_t, (-((((0.92 * z_t) * z_t) * z_t))), fused))
+        let z_hx: f32 = (z_len * mad(0.12, z_t, ((0.39 * z_t) * z_t), fused))
+        let z_hy: f32 = (z_len * mad(1.0, z_t, (-((((0.36 * z_t) * z_t) * z_t))), fused))
         z_ctr[z_k.to_u64()] = v(mad(z_d.x, z_hx, z_root.x, fused), (z_root.y + z_hy), mad(z_d.z, z_hx, z_root.z, fused))
         z_hw[z_k.to_u64()] = ((z_w * mad(0.55, Geometry.sin((3.14159265358979f32 * z_t)), 0.45, fused)) * mad((-((0.8 * z_t))), z_t, 1.0, fused))
     }
@@ -30,7 +30,7 @@ priv fn f_dsReeds_blade0(fused: bool, mut m: Builder, mut out: [Command], mut rn
 priv fn f_dsReeds_room1(fused: bool, z_rb: V3, z_c: f32, z_s: f32) -> f32 needs { Geometry, Extra } {
     let z_rx: f32 = ((if (z_c > 0.0) { (0.675 - z_rb.x) } else { (z_rb.x + 0.675) }) / (if (absolute(z_c) > 0.0001) { absolute(z_c) } else { 1.0 }))
     let z_rz: f32 = ((if (z_s > 0.0) { (0.475 - z_rb.z) } else { (z_rb.z + 0.475) }) / (if (absolute(z_s) > 0.0001) { absolute(z_s) } else { 1.0 }))
-    return ((if (z_rx < z_rz) { z_rx } else { z_rz }) / 0.85)
+    return ((if (z_rx < z_rz) { z_rx } else { z_rz }) / 0.51)
 }
 
 priv fn f_dsReeds_sprout2(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mut out: [Command], z_rb: V3, z_maxLen: f32, z_w: f32, z_col: i32) needs { Geometry, Extra } {
@@ -44,7 +44,7 @@ priv fn f_dsReeds_sprout2(fused: bool, mut rng: gridlock.Rng, mut m: Builder, mu
         z_sa = Geometry.sin(z_ang)
         z_lim = f_dsReeds_room1(fused, z_rb, z_ca, z_sa)
     }
-    let z_len: f32 = draw(mut rng, 0.22, z_maxLen, fused)
+    let z_len: f32 = draw(mut rng, 0.37, z_maxLen, fused)
     if (z_len > z_lim) {
         z_len = z_lim
     }
@@ -67,24 +67,24 @@ priv fn model_dsReeds(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng,
     let z_leafCols: [i32; 5] = [6064176i32, 7051576i32, 8037443i32, 8957518i32, 5208620i32]
     let z_leafDry: [i32; 3] = [10984014i32, 10260298i32, 11773020i32]
     let z_browns: [i32; 4] = [5453086i32, 6176036i32, 4861465i32, 6833192i32]
-    for z_i in 0i32..60i32 {
-        let z_cat: bool = (z_i < 9i32)
+    for z_i in 0i32..34i32 {
+        let z_cat: bool = (z_i < 6i32)
         let z_bx: f32 = (if z_cat { draw(mut rng, -0.5, 0.5, fused) } else { draw(mut rng, -0.57, 0.57, fused) })
         let z_bz: f32 = (if z_cat { draw(mut rng, -0.34, 0.34, fused) } else { draw(mut rng, -0.4, 0.4, fused) })
-        let z_lx: f32 = (draw(mut rng, -1.0, 1.0, fused) * (if z_cat { 0.04 } else { 0.055 }))
-        let z_lz: f32 = (draw(mut rng, -1.0, 1.0, fused) * (if z_cat { 0.03 } else { 0.04 }))
+        let z_lx: f32 = (draw(mut rng, -1.0, 1.0, fused) * (if z_cat { 0.125 } else { 0.27 }))
+        let z_lz: f32 = (draw(mut rng, -1.0, 1.0, fused) * (if z_cat { 0.10 } else { 0.2 }))
         let z_topY: f32 = 0.0
         let z_h1: f32 = 0.0
         let z_h2: f32 = 0.0
         let z_hMid: f32 = 0.0
         if z_cat {
             let z_hl: f32 = draw(mut rng, 0.16, 0.23, fused)
-            z_h2 = draw(mut rng, 1.5, 1.77, fused)
+            z_h2 = draw(mut rng, 1.12, 1.72, fused)
             z_h1 = (z_h2 - z_hl)
             z_hMid = mad(z_hl, draw(mut rng, 0.45, 0.6, fused), z_h1, fused)
             z_topY = (z_h1 + 0.025)
         } else {
-            z_topY = draw(mut rng, 0.95, 1.86, fused)
+            z_topY = draw(mut rng, 0.43, 1.15, fused)
         }
         let z_dry: bool = gridlock.rng_chance(mut rng, 0.18)
         let z_sc: i32 = (if z_dry { z_drys[(gridlock.rng_i(mut rng, 3i32)).to_u64()] } else { z_greens[(gridlock.rng_i(mut rng, 6i32)).to_u64()] })
@@ -109,18 +109,18 @@ priv fn model_dsReeds(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng,
         }
         let z_nl: i32 = (1i32 + gridlock.rng_i(mut rng, 2i32))
         for z_j in 0i32..z_nl {
-            let z_tt: f32 = draw(mut rng, 0.14, (if z_cat { 0.84 } else { 0.78 }), fused)
+            let z_tt: f32 = draw(mut rng, 0.06, (if z_cat { 0.57 } else { 0.48 }), fused)
             let z_rb: V3 = f_dsReeds_ax3(fused, z_topY, z_bx, z_lx, z_bz, z_lz, (z_topY * z_tt))
             let z_lc: i32 = (if gridlock.rng_chance(mut rng, 0.14) { z_leafDry[(gridlock.rng_i(mut rng, 3i32)).to_u64()] } else { z_leafCols[(gridlock.rng_i(mut rng, 5i32)).to_u64()] })
-            let _eval_1: f32 = draw(mut rng, 0.011, 0.017, fused)
-            f_dsReeds_sprout2(fused, mut rng, mut m, mut out, z_rb, (if z_cat { 0.44 } else { 0.4 }), _eval_1, z_lc)
+            let _eval_1: f32 = draw(mut rng, 0.013, 0.025, fused)
+            f_dsReeds_sprout2(fused, mut rng, mut m, mut out, z_rb, (if z_cat { 0.87 } else { 0.83 }), _eval_1, z_lc)
         }
     }
     for z_i_2 in 0i32..12i32 {
         let z_rb_2: V3 = v(draw(mut rng, -0.5, 0.5, fused), 0.0, draw(mut rng, -0.34, 0.34, fused))
         let z_lc_2: i32 = (if gridlock.rng_chance(mut rng, 0.5) { z_leafDry[(gridlock.rng_i(mut rng, 3i32)).to_u64()] } else { z_leafCols[(gridlock.rng_i(mut rng, 5i32)).to_u64()] })
-        let _eval_2: f32 = draw(mut rng, 0.012, 0.017, fused)
-        f_dsReeds_sprout2(fused, mut rng, mut m, mut out, z_rb_2, 0.3, _eval_2, z_lc_2)
+        let _eval_2: f32 = draw(mut rng, 0.015, 0.026, fused)
+        f_dsReeds_sprout2(fused, mut rng, mut m, mut out, z_rb_2, 0.76, _eval_2, z_lc_2)
     }
     m.xf = z_X0
 }

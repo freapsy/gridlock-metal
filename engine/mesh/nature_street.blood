@@ -1,0 +1,123 @@
+namespace mesh
+
+// The pavement trees grow in a local frame. Orient the entire tree once after
+// generating the bark, granite setts, leaves and branches.
+priv fn sett(mut q: Size, mut vs: [Vertex], mut ix: [u32],xf: Transform,half: V3,st: Finish) needs { Geometry } {
+    if q.v+24>vs.len() || q.i+36>ix.len() { q.v+=24; q.i+=36; return }
+    let cmd = Command { op:1,skip:0,a:zero(),b:half,c:zero(),d:zero(),st,xf }
+    box(zero(),half,cmd,mut q,mut vs,mut ix)
+}
+priv fn tree_bed(mut q: Size, mut vs: [Vertex], mut ix: [u32],seed: u32,leaf: V3) needs { Geometry } {
+    let g = gridlock.rng_seed(seed+77)
+    let soil_mat = finish(0x33261b,20,0.7,0.0,0.0)
+    sett(mut q,mut vs,mut ix,trans(ny(0.006)),v(0.60,0.012,0.60),soil_mat)
+    pebble(mut q,mut vs,mut ix,ny(-0.02),v(0.56,0.085,0.56),14,6,soil_mat)
+    for k in 0i32..4i32 {
+        let c = v(nr(mut g,-0.34,0.34),0.0,nr(mut g,-0.34,0.34))
+        let r = v(nr(mut g,0.12,0.20),nr(mut g,0.04,0.075),nr(mut g,0.12,0.20))
+        pebble(mut q,mut vs,mut ix,c,r,9,4,soil_mat)
+    }
+    for j in 0i32..4i32 {
+        let turn = rot_y(-j.to_f32()*N_TAU*0.25)
+        for k in 0i32..7i32 {
+            let at = v(-0.57+k.to_f32()*0.19,0.014+nr(mut g,0.0,0.012),0.62+nr(mut g,-0.006,0.006))
+            let sc = Geometry.sc(nr(mut g,-0.05,0.05))
+            let tilt = Transform { x:v(1.0,0.0,0.0),y:v(0.0,sc.c,sc.s),z:v(0.0,-sc.s,sc.c),p:at }
+            let col = scale(v(0.34,0.33,0.31),nr(mut g,0.7,1.12))
+            sett(mut q,mut vs,mut ix,compose(turn,tilt,true),v(0.087,0.024,0.046),finish_rgb(col,14,0.8,0.0,0.0))
+        }
+    }
+    for k in 0i32..4i32 {
+        let st = finish_rgb(scale(leaf,nr(mut g,0.55,0.85)),N_LEAF,0.9,0.0,0.25)
+        let c = v(nr(mut g,-0.26,0.26),0.078+k.to_f32()*0.004,nr(mut g,-0.26,0.26))
+        let d = bearing(nr(mut g,0.0,N_TAU))
+        let u = scale(add(d,ny(nr(mut g,-0.05,0.05))),0.30)
+        let w = scale(v(-d.z,nr(mut g,-0.05,0.05),d.x),0.30)
+        let o = gridlock.rng_i(mut g,9).to_f32()
+        let n = ny(1.0)
+        let first = q.v
+        nv(mut q,mut vs,sub(sub(c,u),w),n,o,0.0,st)
+        nv(mut q,mut vs,add(sub(c,u),w),n,o,1.0,st)
+        nv(mut q,mut vs,add(add(c,u),w),n,o+1.0,1.0,st)
+        nv(mut q,mut vs,sub(add(c,u),w),n,o+1.0,0.0,st)
+        panel(mut q,mut ix,first)
+    }
+}
+priv fn kerb_tree(mut q: Size, mut vs: [Vertex], mut ix: [u32],base: V3,h: f32,leaf: V3,seed: u32) needs { Geometry } {
+    let start = q.v
+    let g = gridlock.rng_seed(seed)
+    let rot = rot_y(-nr(mut g,0.0,6.0))
+    tree_bed(mut q,mut vs,mut ix,seed,leaf)
+    let st = finish(0x4a3a2c,N_BARK,0.9,0.0,1.0)
+    let p = zero()
+    let radius = 0.13f32
+    buttress(mut q,mut vs,mut ix,p,radius,0.42,seed.to_f32(),st)
+    let d = ny(1.0)
+    for j in 0u64..6u64 {
+        let u = norm(cross(d,v(0.0,0.0,1.0)))
+        let w = cross(d,u)
+        for i in 0u64..11u64 {
+            let sc = Geometry.sc(angle(i,10))
+            let n = add(scale(u,sc.c),scale(w,sc.s))
+            let k = q.v
+            nv(mut q,mut vs,add(p,scale(n,radius)),n,angle(i,10)*0.13,j.to_f32()*h*0.11,st)
+            if i>0 && j>0 {
+                face(mut q,mut ix,k-12,k-11,k)
+                face(mut q,mut ix,k-12,k,k-1)
+            }
+        }
+        if j==5 { break }
+        radius *= 0.88
+        p = add(p,scale(d,h*0.11))
+        d = norm(add(d,v(nr(mut g,-0.12,0.12),0.3,nr(mut g,-0.12,0.12))))
+    }
+    let tips: [V3; 48] = [zero(); 48]
+    for j in 0u64..12u64 {
+        let a = N_TAU*j.to_f32()*0.382+nr(mut g,-0.3,0.3)
+        let b = sub(p,ny(nr(mut g,0.0,h*0.14)))
+        let e = norm(add(bearing(a),ny(nr(mut g,0.35,2.2))))
+        let r = radius*0.55
+        for i in 0u64..4u64 {
+            let tip = add(b,scale(e,h*nr(mut g,0.07,0.10)))
+            stem(mut q,mut vs,mut ix,b,tip,r,r*0.65,5,st)
+            r *= 0.65
+            b = tip
+            e = norm(add(add(e,scale(ndir(mut g),0.45)),ny(0.15)))
+            tips[j*4+i] = b
+        }
+    }
+    let ctr = add(p,ny(h*0.16))
+    for j in 0i32..620i32 {
+        let tip = tips[gridlock.rng_i(mut g,48).to_u64()]
+        let centre = add(tip,scale(ndir(mut g),nr(mut g,0.03,h*0.085)))
+        let offset = sub(centre,ctr)
+        let radial = norm(offset)
+        let n = norm(add(radial,scale(ndir(mut g),0.7)))
+        let axis = norm(cross(n,ndir(mut g)))
+        let r = nr(mut g,0.22,0.36)
+        let u = scale(axis,r)
+        let w = scale(cross(n,axis),r)
+        let light = tween(0.42,1.0,ease(h*0.05,h*0.24,Geometry.sqrt(dot(offset,offset))))
+        let gain = nr(mut g,0.8,1.02)*light*tween(0.72,1.0,smaller(1.0,larger(0.0,offset.y/(h*0.2)+0.6)))
+        let col = leaf
+        if nt(mut g)<0.3 { col = blend(leaf,v(leaf.y*0.82,leaf.y*0.86,leaf.z),nr(mut g,0.3,0.9)) }
+        col = scale(col,gain)
+        col.y *= nr(mut g,0.92,1.06)
+        let mat = finish_rgb(col,N_LEAF,0.8,0.0,0.0)
+        let x = gridlock.rng_i(mut g,9).to_f32()
+        let y = gridlock.rng_i(mut g,9).to_f32()
+        let nn = add(scale(radial,1.3),scale(n,0.4))
+        let k = q.v
+        nv(mut q,mut vs,sub(sub(centre,u),w),nn,x,y,mat)
+        nv(mut q,mut vs,sub(add(centre,u),w),nn,x+1.0,y,mat)
+        nv(mut q,mut vs,add(add(centre,u),w),nn,x+1.0,y+1.0,mat)
+        nv(mut q,mut vs,add(sub(centre,u),w),nn,x,y+1.0,mat)
+        panel(mut q,mut ix,k)
+    }
+    if q.v<=vs.len() {
+        for j in start..q.v {
+            vs[j].p = add(base,xdir(rot,vs[j].p))
+            vs[j].n = xdir(rot,vs[j].n)
+        }
+    }
+}

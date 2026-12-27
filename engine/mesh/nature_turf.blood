@@ -1,0 +1,242 @@
+namespace mesh
+
+// The seven grass meshes are immutable. IDs 0 (lawn) and 1..3 (wild grass)
+// share a sequence. 4..6 (meadow) use matching roots at every detail level.
+priv const CELL_M: f32 = 1.25
+
+priv fn meadow_grass(mut q: Size, mut vs: [Vertex], mut ix: [u32],lod: i32) needs { Geometry } {
+    let g = gridlock.rng_seed(3361)
+    let sparse = lod!=0
+    let blades = if sparse { 3u32 } else { 12u32 }
+    for c in 0u32..39u32 {
+        let x = nr(mut g,-0.78,0.78)
+        let p = v(x,-0.022,nr(mut g,-0.78,0.78))
+        let h = nr(mut g,0.13,0.345)
+        let tuft = gridlock.rng_seed(9632+c)
+        for j in 0u32..blades {
+            let a = nr(mut tuft,0.0,N_TAU)
+            let l = h*nr(mut tuft,0.53,1.18)
+            let foot = add(p,scale(bearing(a),nr(mut tuft,0.01,0.087)))
+            let col = blend(v(0.55,0.65,0.45),v(0.93,0.83,0.64),nr(mut tuft,0.1,0.88))
+            let width = nr(mut tuft,0.0038,0.0066)
+            if sparse { width *= 1.95 }
+            let lean = l*nr(mut tuft,0.44,1.05)
+            blade(mut q,mut vs,mut ix,foot,a,l,width,lean,col,lod==2)
+        }
+        if !sparse && c%2==0 {
+            let tip = add(p,v(0.09,h*1.29,0.062))
+            let w = v(0.0025,0.0,-0.0025)
+            let head = v(0.028,0.073,0.018)
+            let st = finish_rgb(v(0.87,0.82,0.66),N_GRASS,0.9,0.0,0.8)
+            facet(mut q,mut vs,mut ix,sub(p,w),add(p,w),add(tip,w),sub(tip,w),st)
+            st.col = v(0.98,0.94,0.76)
+            facet(mut q,mut vs,mut ix,tip,add(add(tip,scale(w,3.0)),scale(head,0.36)),add(tip,head),add(sub(tip,scale(w,3.0)),scale(head,0.46)),st)
+        }
+    }
+}
+
+priv fn lawn(mut q: Size, mut vs: [Vertex], mut ix: [u32],mut g: gridlock.Rng) needs { Geometry } {
+    for i in 0u32..150u32 {
+        let a = nr(mut g,0.0,N_TAU)
+        let b = nr(mut g,0.0,N_TAU)
+        let h = nr(mut g,0.45,1.0)*0.105
+        let w = nr(mut g,0.0045,0.0085)
+        let lean = nr(mut g,0.15,0.75)*h
+        let gain = nr(mut g,0.86,1.12)
+        let x = nr(mut g,-0.7,0.7)*CELL_M
+        let p = v(x,-0.03,nr(mut g,-0.7,0.7)*CELL_M)
+        let u = scale(bearing(a),w)
+        let l = scale(bearing(b),lean)
+        let n = add(ny(1.0),scale(l,2.0))
+        let k = q.v
+        let st = finish_rgb(scale(v(0.74,0.74,0.72),gain),N_GRASS,0.92,0.0,0.0)
+        nv(mut q,mut vs,sub(p,u),n,0.0,0.0,st)
+        nv(mut q,mut vs,add(p,u),n,1.0,0.0,st)
+        let mid = add(add(p,scale(l,0.35)),ny(0.03+h*0.6))
+        st = finish_rgb(scale(v(0.88,0.88,0.85),gain),N_GRASS,0.85,0.0,0.0)
+        nv(mut q,mut vs,sub(mid,scale(u,0.75)),n,0.0,0.5,st)
+        nv(mut q,mut vs,add(mid,scale(u,0.75)),n,1.0,0.5,st)
+        st = finish_rgb(scale(v(0.97,0.97,0.92),gain),N_GRASS,0.8,0.0,0.0)
+        nv(mut q,mut vs,add(add(p,l),ny(0.03+h)),n,0.5,1.0,st)
+        face(mut q,mut ix,k,k+1,k+3)
+        face(mut q,mut ix,k,k+3,k+2)
+        face(mut q,mut ix,k+2,k+3,k+4)
+    }
+}
+priv fn tussocks(mut q: Size, mut vs: [Vertex], mut ix: [u32],mut g: gridlock.Rng,lod: i32) needs { Geometry } {
+    let each = if lod==2 { 2u32 } else if lod==1 { 6u32 } else { 17u32 }
+    let wide = if lod==2 { 4.6f32 } else if lod==1 { 2.6f32 } else { 1.0f32 }
+    for c in 0u32..24u32 {
+        let x = nr(mut g,-0.62,0.62)*CELL_M
+        let root = v(x,-0.04,nr(mut g,-0.62,0.62)*CELL_M)
+        let size = nr(mut g,0.55,1.0)
+        let dry = nt(mut g)
+        for i in 0u32..each {
+            let stalk = if lod<2 { i%10==0 } else { i==0 && c%3==0 }
+            let straw = stalk || nt(mut g)<dry*0.45
+            let b = nr(mut g,0.0,N_TAU)
+            let a = b+N_TAU*0.25+nr(mut g,-0.5,0.5)
+            let h = size*(if stalk { nr(mut g,0.44,0.56) } else { nr(mut g,0.2,0.46) })
+            let reach = h*(if stalk { nr(mut g,0.05,0.25) } else { nr(mut g,0.25,0.95) })
+            let w = (if stalk { 0.0022f32 } else { nr(mut g,0.0032,0.0062) })*wide
+            let gain = nr(mut g,0.82,1.15)
+            let d = bearing(b)
+            let u = scale(bearing(a),w)
+            let p = add(root,scale(d,nr(mut g,0.0,0.1)))
+            let col = scale(if straw { v(0.98,0.86,0.58) } else { blend(v(0.58,0.70,0.36),v(0.74,0.8,0.46),nt(mut g)) },gain)
+            let seg = if lod==2 && stalk { 1u64 } else if lod>0 { 2u64 } else { 3u64 }
+            for j in 0u64..=seg {
+                let t = j.to_f32()/seg.to_f32()
+                let p1 = add(add(p,scale(d,reach*t*t)),ny(h*(t-0.22*t*t*(reach/h))))
+                let n = add(ny(1.0),scale(d,0.9*t))
+                let st = finish_rgb(scale(col,0.42+0.58*t),N_GRASS,0.86,0.0,0.0)
+                let k = q.v
+                if j==seg && !stalk {
+                    nv(mut q,mut vs,p1,n,0.5,1.0,st)
+                    face(mut q,mut ix,k-2,k-1,k)
+                    break
+                }
+                let span = if stalk { u } else { scale(u,1.0-0.35*t) }
+                nv(mut q,mut vs,sub(p1,span),n,0.0,t,st)
+                nv(mut q,mut vs,add(p1,span),n,1.0,t,st)
+                if j>0 {
+                    face(mut q,mut ix,k-2,k-1,k+1)
+                    face(mut q,mut ix,k-2,k+1,k)
+                }
+                if j==seg {
+                    let up = scale(norm(add(scale(d,2.0*reach),ny(h))),0.075*size)
+                    let s = scale(u,3.2-lod.to_f32())
+                    let mid = add(p1,scale(up,0.4))
+                    nv(mut q,mut vs,sub(mid,s),n,0.0,1.0,st)
+                    nv(mut q,mut vs,add(mid,s),n,1.0,1.0,st)
+                    nv(mut q,mut vs,add(p1,up),n,0.5,1.0,st)
+                    face(mut q,mut ix,k,k+1,k+3)
+                    face(mut q,mut ix,k,k+3,k+2)
+                    face(mut q,mut ix,k+2,k+3,k+4)
+                }
+            }
+        }
+    }
+}
+
+@export("grid_turf_mesh")
+pub fn grid_turf_mesh(model: i32,previous: u32,mut next: u32,mut vs: [Vertex],mut ix: [u32]) -> Size needs { Geometry } {
+    let q = Size { code:0,v:0,i:0 }
+    let g = gridlock.rng_seed(77)
+    if model==0 { lawn(mut q,mut vs,mut ix,mut g) }
+    else if model>=1 && model<=3 { g.s = previous; tussocks(mut q,mut vs,mut ix,mut g,model-1) }
+    else if model>=4 && model<=6 { meadow_grass(mut q,mut vs,mut ix,model-4) }
+    else { q.code = -1 }
+    next = g.s
+    nature_size(q,vs,ix)
+}
+
+// One call per frame enumerates the visible cells. Seed and terrain are queried
+// only on a cache miss. Negative coordinates must hash exactly like uint32_t.
+@derive(Copy) @repr(C) pub struct TurfCell { i: i32, j: i32, fade: f32, meadow: i32, wild: i32, lawn: i32 }
+@derive(Copy) @repr(C) pub struct TurfView { count: u64, mask: u32 }
+@derive(Copy) @repr(C) pub struct TurfSeed { p: V3, angle: f32, gain: f32, corner: f32, probe: f32 }
+@derive(Copy) @repr(C) pub struct TurfPatch { xf: Transform, col: V3, family: i32 }
+
+priv fn turf_cell(i: i32,j: i32,d: f32,r: f32,lite: bool,field: bool) -> TurfCell {
+    let a = if d>14.0 { 2i32 } else if d>6.0 { 1i32 } else { 0i32 }
+    let b = if lite { if d>6.0 { 6i32 } else { 5i32 } } else if d>14.0 { 6i32 } else if d>7.0 { 5i32 } else { 4i32 }
+    let wild = if lite { -1i32 } else { 1+a }
+    let meadow = if field { b } else { wild }
+    let lawn_id = if lite { -1i32 } else { 0i32 }
+    TurfCell { i:i,j:j,fade:1.0-ease(r*0.6,r,d)*0.92,meadow:meadow,wild:wild,lawn:lawn_id }
+}
+
+@export("grid_turf_cells")
+pub fn grid_turf_cells(s: NatureSite,block: bool,eye: V3,ground: f32,grade: i32,lite: bool,mut cells: [TurfCell]) -> TurfView needs { Geometry } {
+    let field = block && inside_site(s,eye,33.0)
+    let view = TurfView { count:0,mask:0 }
+    if (lite && !field) || eye.y>ground+30.0 { return view }
+    // Bit n requests immutable model n, retaining the shared lawn sequence.
+    if !lite { view.mask = 15 }
+    if field { view.mask |= if lite { 96u32 } else { 112u32 } }
+    let r = if lite { 10.0f32 } else if grade>2 { 32.0f32 } else if grade>1 { 24.0f32 } else { 14.0f32 }
+    let n = (r/CELL_M).to_i32()
+    let ci = lower_cell(eye.x/CELL_M)
+    let cj = lower_cell(eye.z/CELL_M)
+    for j in (cj-n)..=(cj+n) {
+        let dz = (j.to_f32()+0.5)*CELL_M-eye.z
+        for i in (ci-n)..=(ci+n) {
+            let dx = (i.to_f32()+0.5)*CELL_M-eye.x
+            let d2 = dx*dx+dz*dz
+            if d2>r*r { continue }
+            if view.count<cells.len() {
+                cells[view.count] = turf_cell(i,j,Geometry.sqrt(d2),r,lite,field)
+            }
+            view.count += 1
+        }
+    }
+    view
+}
+
+@overflow(wrap)
+priv fn cell_hash(i: i32,j: i32) -> u32 { (i.to_u32()*73856093u32) ^ (j.to_u32()*19349663u32) }
+@export("grid_turf_seed")
+pub fn grid_turf_seed(i: i32,j: i32) -> TurfSeed {
+    let g = gridlock.rng_seed(cell_hash(i,j))
+    let x = (i.to_f32()+0.5)*CELL_M+nr(mut g,-0.2,0.2)
+    let z = (j.to_f32()+0.5)*CELL_M+nr(mut g,-0.2,0.2)
+    let a = nr(mut g,0.0,N_TAU)
+    let gain = nr(mut g,0.85,1.15)
+    TurfSeed { p:v(x,0.0,z),angle:a,gain:gain,corner:0.75,probe:1.2 }
+}
+priv fn wood_floor(x: f32,z: f32) -> V3 {
+    let t = ease(0.34,0.66,soil(0.055*x+3.0,0.061*z)*0.65+soil(0.21*x,0.19*z+5.0)*0.35)
+    scale(blend(tint(0x4c5629),tint(0x7a6138),t),0.80+0.34*soil(0.13*x,0.09*z))
+}
+@export("grid_turf_patch")
+pub fn grid_turf_patch(s: NatureSite,block: bool,seed: TurfSeed,y: f32,normal: V3,
+    drop: f32,wood: bool,ridge: bool) -> TurfPatch needs { Geometry, Extra } {
+    let p = add(seed.p,ny(y))
+    let off = TurfPatch { xf:trans(p),col:zero(),family:0 }
+    if normal.y<0.72 || drop>0.8 { return off }
+    let f = soil(p.x*0.11,p.z*0.11)
+    let wild = wood || ridge
+    let family = if wild { 2i32 } else { 1i32 }
+    let height = 1.0f32
+    let col = tint(0x5a6a34)
+    if block && inside_site(s,p,0.0) {
+        let x = p.x-s.origin.x
+        let z = p.z-s.origin.z
+        let r = from_pool(x,z)
+        if r<1.135 { return off }
+        let green = soil(0.31*x,0.25*z)
+        col = blend(tint(0x4c582d),tint(0x917d43),ease(0.39,0.91,0.65*green+0.35*f))
+        height = (0.72+0.56*green)*(1.0-0.96*worn(x,z))*ease(1.13,1.21,r)
+        family = 3
+    } else if wood {
+        if soil(p.x*0.21,p.z*0.19+5.0)>0.74 { return off }
+        col = wood_floor(p.x,p.z)
+    } else if ridge {
+        col = scale(blend(tint(0x546338),tint(0xaba14f),soil(0.032*p.x,0.039*p.z)),0.78+0.36*soil(0.125*p.x,0.083*p.z))
+    }
+    let tall = height*(if wild { 0.62+1.05*f } else { 0.75+0.5*f })*seed.gain
+    let u = norm(cross(normal,bearing(seed.angle)))
+    let xf = Transform { x:u,y:scale(normal,tall),z:cross(u,normal),p:p }
+    TurfPatch { xf:xf,col:scale(col,if wild { 1.75f32 } else { 1.12f32 }),family:family }
+}
+
+test "grass follows shoreline, level of detail and slope" {
+    provide { Geometry, Extra } {
+        let s = NatureSite { origin:zero(),hx:82.0,hz:66.0,walk:6.9,side:13.0 }
+        let seed = grid_turf_seed(-1350,787)
+        assert seed.p.x<0.0 && seed.p.z>0.0
+        seed.p = pond()
+        assert grid_turf_patch(s,true,seed,0.0,ny(1.0),0.0,true,false).family==0
+        seed.p = v(22.0,0.0,17.0)
+        assert grid_turf_patch(s,true,seed,0.0,ny(1.0),0.0,true,false).family==3
+        assert grid_turf_patch(s,true,seed,0.0,ny(1.0),0.81,true,false).family==0
+        assert grid_turf_patch(s,true,seed,0.0,ny(0.7),0.0,true,false).family==0
+        assert turf_cell(0,0,6.0,10.0,true,true).meadow==5
+        assert turf_cell(0,0,6.01,10.0,true,true).meadow==6
+        assert turf_cell(0,0,6.01,10.0,true,true).wild<0
+        assert turf_cell(0,0,7.0,32.0,false,true).meadow==4
+        assert turf_cell(0,0,7.01,32.0,false,true).meadow==5
+        assert turf_cell(0,0,14.01,32.0,false,true).meadow==6
+    }
+}

@@ -1,6 +1,6 @@
 namespace mesh
 
-// Generated from yard_kit.h::dsJetty
+// Based on yard_kit.h::dsJetty. The piling grain runs vertically, along each post.
 
 priv fn gen_rngdir_dsJetty(mut r: gridlock.Rng) -> V3 needs { Geometry } {
     let z = gridlock.rng_range(mut r, -1.0, 1.0)
@@ -113,7 +113,7 @@ priv fn model_dsJetty(mut m: Builder, mut out: [Command], mut rng: gridlock.Rng,
             z_plx[z_k_2.to_u64()] = z_lx
             z_plz[z_k_2.to_u64()] = z_lz
             z_ptop[z_k_2.to_u64()] = z_top_2
-            m.st = finish(((if gridlock.rng_chance(mut rng, 0.3) { 6443067i32 } else { 5785140i32 })).to_u32(), 8i32, draw(mut rng, 0.82, 0.93, fused), 0.0, 0.0)
+            m.st = finish(((if gridlock.rng_chance(mut rng, 0.3) { 6443067i32 } else { 5785140i32 })).to_u32(), 8i32, draw(mut rng, 0.82, 0.93, fused), 0.0, 1.0)
             m.xf = z_X0
             mb_cyl(mut m, mut out, v(z_x, 0.0, z_z), v((z_x + z_lx), z_top_2, (z_z + z_lz)), 0.092, 0.078, 10i32, true)
             let z_f1: f32 = (0.61 / z_top_2)

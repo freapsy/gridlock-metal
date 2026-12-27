@@ -86,6 +86,7 @@
 #include "src/map.h"          // the map, 1363 lines
 #include "src/war_field.h"    // the battlefield in the quarry
 #include "src/block_plan.h"   // the small map: where its houses stand
+#include "src/block_nature.h" // vegetation and water of the Test Block
 #include "src/world_base.h"   // the world, 245 lines
 #include "src/owl_model.h"
 #include "src/war_props.h"    // guns, towers, tents and wrecks of the war

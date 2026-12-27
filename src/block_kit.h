@@ -51,10 +51,9 @@ void blockTown(const Rect &t, bool fine) {
         sol[k].G = -1, sol[k].F = code(h, p, s);
       }
   }
-  for (int i = 0; i < 12; i++) {  // trees and lamps along the kerb, and what else stands about on a pavement
+  for (int i = 0; i < 12; i++) {  // lamps along the kerb
     const float x = -74 + i * 13.f, side = i & 1 ? 1.f : -1.f;
     if (side < 0 && fabsf(x - SIDE_X) < 7) continue;
-    if (t.has(CX + x, CZ + side * 4.9f)) tree(CX + x, CZ + side * 4.9f, 6.5f + i % 3, 0x9a7a2c + 0x140a00 * (i % 3), 900 + i);
     if (t.has(CX + x + 6, CZ + side * 4.75f)) prop(PR_LAMP, {CX + x + 6, Y + .16f, CZ + side * 4.75f}, side > 0 ? -PI / 2 : PI / 2);
   }
   static const float POLE[] = {-70, -43, -16, 19.5f, 45, 70};
@@ -78,35 +77,32 @@ void blockTown(const Rect &t, bool fine) {
     {PR_BENCH, 26, -6.2f, PI / 2}, {PR_PHONE, 21.5f, -5.0f, PI / 2}, {PR_HYDRANT, 34, 4.8f, 0}, {PR_DUMPSTER, -24, 14.5f, 0}, {PR_GARBAGE, -44, -5.0f, 0}, {PR_GARBAGE, 18, 5.1f, 0}, {PR_METER, -34, -4.7f, 0}, {PR_METER, -28, -4.7f, 0}, {PR_PLANTER, 28, -6.2f, 0}, {PR_CONE, 40, 3.9f, 0}};
   for (auto &q : STAND)
     if (t.has(CX + q.x, CZ + q.z)) prop(q.kind, {CX + q.x, Y + (fabsf(q.z) > ROAD && fabsf(q.z) < WALK ? .16f : 0), CZ + q.z}, q.yaw);
-  // a pond with a jetty: ankle deep, inside a low bank
-  static const vec3 POND{45, 0, 36};
-  const auto shore = [](float a, float k) { return vec3{cosf(a) * (11 + 1.6f * sinf(a * 3 + 1)), 0, sinf(a) * (8 + 1.1f * sinf(a * 2 + 2) + .5f * sinf(a * 5))} * k; };
-  const vec3 pond = vec3{CX, Y, CZ} + POND;
-  if (t.has(pond.x, pond.z)) {
-    const int N = 72;
-    for (int i = 0; i < N; i++) {
-      const float a = i * TAU / N, b = (i + 1) * TAU / N;
-      m.st = S(0x26352c, M_WATER, .05f, 0, .05f);
-      uint32_t v = 0;
-      for (vec3 q : {pond, pond + shore(a, 1), pond + shore(b, 1)}) {
-        const uint32_t k = m.vert({q.x, Y + .10f, q.z}, {0, 1, 0}, {q.x, q.z});
-        if (q.x == pond.x && q.z == pond.z) v = k;
-      }
-      m.tri(v, v + 2, v + 1);
-      m.st = S(0x5a5038, M_ROCK, .95f);
-      m.quad(pond + shore(a, .97f) + vec3{0, .08f, 0}, pond + shore(b, .97f) + vec3{0, .08f, 0}, pond + shore(b, 1.05f) + vec3{0, .19f, 0}, pond + shore(a, 1.05f) + vec3{0, .19f, 0});
-      m.quad(pond + shore(a, 1.05f) + vec3{0, .19f, 0}, pond + shore(b, 1.05f) + vec3{0, .19f, 0}, pond + shore(b, 1.17f), pond + shore(a, 1.17f));
+  // Blood emits the geometry and an ordered list of native world registrations.
+  // This dispatch table mirrors the N_* IDs in engine/mesh/nature_tile.blood.
+  for (const auto &item : natureTile(mesh,{t.x0,t.x1,t.z0,t.z1},fine)) {
+    const vec3 p=worldPoint(item.p), h=worldPoint(item.half);
+    if (item.kind==8) {
+      solid(SOL_CYL,{p.x,0,p.z},{h.x,0,h.z},0,0,p.y+h.y,p.y+h.y,SF_WOOD,true);
+      continue;
     }
+    if (item.kind==1 || item.kind==2) {
+      const bool trunk=item.kind==1;
+      solid(SOL_CYL,{p.x,trunk ? 0.f : p.y,p.z},{h.x,0,h.z},0,p.y-(trunk ? .5f : 1.f),p.y+h.y,p.y+h.y,trunk ? SF_WOOD : SF_CONCRETE,true);
+      continue;
+    }
+    m.X=mTrans(p)*mQuat(qaxis({0,1,0},item.yaw));
+    switch (item.kind) {
+      case 3: dsJetty(m,item.seed); break;
+      case 4: dsFallenTree(m,item.seed); break;
+      case 5: dsFern(m,item.seed); break;
+      case 6: dsMeadow(m,item.seed); break;
+      case 7: dsReeds(m,item.seed); break;
+      default: badNature("unknown item");
+    }
+    m.X=mat4();
+    if (h.x>0) solid(SOL_BOX,p,{h.x,0,h.z},item.yaw,p.y-1,p.y+h.y,p.y+h.y,SF_WOOD);
   }
   if (!fine) return;
-  if (t.has(pond.x, pond.z)) {
-    Rng q(77);
-    for (int i = 0; i < 46; i++) {
-      const float a = q.r(0, TAU), s = q.r(.10f, .38f);
-      m.st = S(rgb(0x8a8172) * q.r(.55f, 1.0f), M_ROCK, .95f);
-      m.ball(pond + shore(a, q.r(.98f, 1.10f)) + vec3{0, .10f, 0}, {s, s * .6f, s * q.r(.7f, 1.2f)}, 12, 8);
-    }
-  }
   const auto thing = [&](float x, float z, float yaw, vec3 half, auto make) {  // stands on the meadow and stops who walks into it
     const vec3 p{CX + x, Y, CZ + z};
     if (!t.has(p.x, p.z)) return;
@@ -115,10 +111,6 @@ void blockTown(const Rect &t, bool fine) {
   };
   thing(27, 24, 2.5f, {1.5f, 1.3f, .8f}, [&] { dsTractor(m); });
   thing(-56, 21, -.4f, {1.2f, 2.2f, 1.0f}, [&] { dsGardenShed(m, 5); });
-  thing(36.2f, 36, 0, {3.0f, .6f, .8f}, [&] { dsJetty(m, 5); });
-  thing(-62, 42, .7f, {2.2f, .55f, .3f}, [&] { dsFallenTree(m, 5); });
-  thing(62, -38, 2.1f, {2.2f, .55f, .3f}, [&] { dsFallenTree(m, 9); });
-  thing(-31, -44, -.5f, {2.2f, .55f, .3f}, [&] { dsFallenTree(m, 14); });
   thing(40.4f, 38.0f, .25f, {1.6f, .5f, .55f}, [&] { dsRowBoat(m); });
   thing(33, 47, -.5f, {}, [&] { dsPicnic(m, 5); });
   thing(29.5f, 31.5f, 2.4f, {.25f, 1.6f, .9f}, [&] { dsParkSign(m); });
@@ -149,42 +141,6 @@ void blockTown(const Rect &t, bool fine) {
     for (auto &b : B) sol[solid(SOL_BOX, p + vec3{b[1], 0, o * b[0]}, {b[3], 0, b[2]}, 0, Y - .2f, Y + b[4], Y + b[4], SF_WOOD)].F = PORCHBOX;
   }
   if (const vec3 g{CX + 9.41f, Y, CZ + 17.62f}; t.has(g.x, g.z)) sol[solid(SOL_BOX, g, {1.1f, 0, .5f}, 0, Y - 1, Y + 2, Y + 2, SF_METAL)].F = GASBOX;
-  static const vec3 GREEN[] = {{-60, 0, 41}, {-64, 0, 43.5f}, {-61, 0, 44.5f}, {60, 0, -37}, {64, 0, -39.5f}, {-29, 0, -43}, {-33, 0, -45.5f}, {-32, 0, -42}, {24, 0, 15}, {31, 0, 15.2f}, {43, 0, 15.1f}, {-57.6f, 0, 23}};
-  for (int i = 0; i < 12; i++) thing(GREEN[i].x, GREEN[i].z, i * 1.7f, {}, [&] { dsFern(m, 20 + i); });
-  static const vec3 BLOOM[] = {{30.5f, 0, 44}, {35, 0, 48.5f}, {31.5f, 0, 33.5f}, {33, 0, 29}, {28, 0, 29.5f}, {24, 0, 27}, {30, 0, 21.5f}, {38, 0, 26}, {-47, 0, 26.5f}, {-51, 0, 24}, {-53, 0, 19}, {26, 0, 12.8f}, {38, 0, 12.7f}, {57.5f, 0, 27}};
-  for (int i = 0; i < 14; i++) thing(BLOOM[i].x, BLOOM[i].z, i * 2.1f, {}, [&] { dsMeadow(m, 40 + i); });
-  for (int i = 0; i < 9; i++) {  // reeds along the far shore
-    const float a = -.9f + i * .30f + (i > 5 ? 1.2f : 0);
-    const vec3 p = POND + shore(a, .96f);
-    thing(p.x, p.z, a * 2, {}, [&] {
-      const size_t from = m.out->v.size();
-      dsReeds(m, 60 + i);
-      for (size_t k = from; k < m.out->v.size(); k++) m.out->v[k].c[0] = m.out->v[k].c[0] * .62f, m.out->v[k].c[1] = m.out->v[k].c[1] * .50f, m.out->v[k].c[2] = m.out->v[k].c[2] * .55f;  // autumn
-    });
-  }
   for (int i = 0; i < 9; i++)  // along the field with the tractor
     if (i != 4) thing(22 + i * 3.02f, 14 + .25f * sinf(i * 1.7f), PI / 2, {.22f, .85f, 1.5f}, [&] { dsFieldWall(m, 30 + i); });
-  // meadow, rocks and hedges between the houses and the edge of the woods
-  Rng r((unsigned)(t.x0 * 3 + t.z0 * 7) ^ 991u);
-  for (int i = 0; i < 900; i++) {
-    const float x = r.r(-HX, HX), z = r.r(-HZ, HZ), a = r.f(), e = std::min(HX - fabsf(x), HZ - fabsf(z));
-    if (!t.has(CX + x, CZ + z) || fabsf(z) < WALK + 1 || (fabsf(x - SIDE_X) < 5 && z < 0)) continue;
-    bool house = false;
-    for (const House &q : HOUSE) house |= x > q.x - 1.2f && x < q.x + q.nx * U + 1.2f && z > q.z - 1.2f && z < q.z + q.nz * U + 1.2f;
-    const float px = (x - POND.x) / 15, pz = (z - POND.z) / 11.5f;
-    if (house || px * px + pz * pz < 1 || (x > 20 && x < 50 && fabsf(z - 14) < 1.6f) || len(vec2{x - 27, z - 24}) < 4 || len(vec2{x + 56, z - 21}) < 3 || len(vec2{x - 33, z - 47}) < 2 || len(vec2{x - 29.5f, z - 31.5f}) < 2 || len(vec2{x + 49, z - 25}) < 2) continue;
-    const vec3 p{CX + x, Y, CZ + z};
-    if (a < .10f + (e < 16 ? .25f : 0))
-      thicket(m, r, p + vec3{0, .5f, 0}, {r.r(.7f, 1.5f), r.r(.5f, .9f), r.r(.7f, 1.4f)}, 18, fine);
-    else if (a < .60f)
-      fern(m, r, p);
-    else if (a < .64f)
-      grove(p.x, Y, p.z, r.r(6, 10), fall(r), i, fine);
-    else if (a < .68f) {
-      const float s = r.r(.25f, .8f);
-      m.st = S(rgb(0x8a8172) * r.r(.7f, 1.05f), M_ROCK, .95f);
-      m.ball(p + vec3{0, s * .25f, 0}, {s, s * .7f, s * r.r(.7f, 1.2f)}, 12, 8);
-      if (s > .5f) solid(SOL_CYL, p, {s * .75f, 0, s * .75f}, 0, Y - 1, Y + s * .8f, Y + s * .8f, SF_CONCRETE, true);
-    }
-  }
 }

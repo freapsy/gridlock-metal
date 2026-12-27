@@ -519,6 +519,7 @@ struct Game {
     gPixel = 2 * tanf(v.fov * .5f) / std::max(64.f, ph * scale);
     if (R.fr.sunT.x || R.fr.sunT.y) airlight.update(v.eye), rooms.update(v.eye);
     W.draw(v.eye, norm(v.at - v.eye));
+    R.natureWater = gBlock ? Hamlet::natureWater(v.eye,R.grade) : mesh_NatureWater{};
     turf.draw(v.eye);
     lanternLights(v.eye);
     if (fps.bodycam==2 && fps.active() && fps.inside && mode==PLAY && shown.mode==PM_FOOT) {

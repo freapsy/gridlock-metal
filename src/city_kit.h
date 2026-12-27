@@ -20081,38 +20081,10 @@ struct Kit {
   // Woods on level ground, with clearings full of brambles.
   void woods(const Rect &t, float x0, float x1, float z0, float z1, float y, float gap, bool fine) {
     if (!t.meets(x0, x1, z0, z1)) return;
-    float k = fine ? gap : gap * 1.35f;
-    for (float x = x0; x < x1; x += k)
-      for (float z = z0; z < z1; z += k) {
-        Rng r((int)(x * 31) * 1009 + (int)(z * 17));
-        float a = x + r.r(0, k), b = z + r.r(0, k);
-        const float wild = landNoise(a * .035f + 7, b * .035f);
-        if (!t.has(a, b) || a >= x1 || b >= z1 || inPit(a, b) || (gBlock && Hamlet::inside(a, b, 5))) continue;
-        Rng u(51787 + (int)(x * 13) * 37 + (int)(z * 29));  // the undergrowth draws its own numbers, so every tree stays as it was
-        MB m = mb();
-        auto near_ = [&](float far_, auto put) {
-          const float g = u.r(0, TAU), d = u.r(1.f, far_);
-          const vec3 p{a + cosf(g) * d, y, b + sinf(g) * d};
-          if (p.x > x0 && p.x < x1 && p.z > z0 && p.z < z1 && t.has(p.x, p.z) && !inPit(p.x, p.z)) put(p);
-        };
-        const bool open_ = wild < .36f;
-        for (int i = open_ ? 1 : 0; i < 4; i++)
-          if (u.chance(.68f)) near_(k * .55f, [&](vec3 p) {
-              const float q = u.r(.55f, 1.15f);
-              thicket(m, u, p + vec3{0, .58f * q, 0}, {1.5f * q, .95f * q, 1.4f * q}, 16, fine);
-            });
-        if (fine) {
-          for (int i = 0; i < 5; i++) near_(k * .6f, [&](vec3 p) { fern(m, u, p); });
-          if (u.chance(.10f)) near_(4, [&](vec3 p) {  // a trunk that fell long ago
-              const float g = u.r(0, TAU), L = u.r(1.4f, 2.6f), R_ = u.r(.14f, .24f);
-              const vec3 d{cosf(g) * L, 0, sinf(g) * L}, c = p + vec3{0, R_ * .7f, 0};
-              m.st = S(0x4a3a2c, M_WOOD, .95f, 0, 1);
-              m.cyl(c - d, c + d + vec3{0, .08f, 0}, R_, R_ * .72f, 8);
-            });
-        }
-        if (open_) continue;
-        grove(a, y, b, r.r(5.5f, 9) + wild * 6, fall(r), (int)(a * 3 + b * 5) & 4095, fine);
-      }
+    for (const auto &tree : Hamlet::forestTile(mesh,{t.x0,t.x1,t.z0,t.z1},{x0,x1,z0,z1},gBlock.load(),y,gap,fine)) {
+      const auto &p=tree.p, &h=tree.half;
+      solid(SOL_CYL,{p.x,0,p.z},{h.x,0,h.z},0,p.y-.5f,p.y+h.y,p.y+h.y,SF_WOOD,true);
+    }
   }
   // ---- the quarry with its dirt track ----
   void quarry(const Rect &t, bool fine) {
@@ -21650,7 +21622,7 @@ struct Kit {
         const float c = std::max(PIT_Z1, t.z0), d = std::min(1200.f, t.z1), g = fine ? 5.f : 12.f, w0 = std::max(-1960.f, t.x0), w1 = std::min(-1392.f, px1);
         if (w1 - w0 > .5f && d - c > .5f)
           ground_mesh(w0, w1, c, d, (int)ceilf((w1 - w0) / g), (int)ceilf((d - c) / g), [](float, float) { return NJ_Y; },
-                      [](vec3 p, vec3) { return S(woodsTint(p.x, p.z), M_GRASS, .95f); });
+                      [](vec3 p, vec3) { return Hamlet::natureGround(p); });
         land(-1392, xe, PIT_Z1, 1200);
       }
       quarry(t, fine);

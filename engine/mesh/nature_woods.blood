@@ -1,0 +1,199 @@
+namespace mesh
+
+priv fn leaf_card(mut q: Size, mut vs: [Vertex], mut ix: [u32],centre: V3,u: V3,w: V3,c: V3) needs { Geometry } {
+    let a = sub(centre,u)
+    let b = add(centre,u)
+    card(mut q,mut vs,mut ix,sub(a,w),sub(b,w),add(b,w),add(a,w),finish_rgb(c,N_LEAF,0.85,0.0,0.0),0.0,1.0)
+}
+priv fn fern_fronds(mut q: Size, mut vs: [Vertex], mut ix: [u32],mut g: gridlock.Rng,p: V3) needs { Geometry } {
+    let count = 5+gridlock.rng_i(mut g,3)
+    let size = nr(mut g,0.58,1.08)
+    let st = finish_rgb(blend(tint(0x2d4e23),tint(0x4f6d2c),nt(mut g)),N_LEAF,0.88,0.0,0.0)
+    for i in 0i32..count {
+        let d = bearing(N_TAU*(i.to_f32()+nr(mut g,-0.22,0.22))/count.to_f32())
+        let w = scale(v(-d.z,0.0,d.x),0.15*size)
+        let l = 0.68*size*nr(mut g,0.82,1.18)
+        let h = 0.34*size*nr(mut g,0.85,1.2)
+        let mid = add(add(p,scale(d,l*0.48)),ny(h))
+        let tip = add(add(p,scale(d,l)),ny(h*0.42))
+        card(mut q,mut vs,mut ix,sub(p,w),add(p,w),add(mid,w),sub(mid,w),st,0.0,0.5)
+        card(mut q,mut vs,mut ix,sub(mid,w),add(mid,w),add(tip,w),sub(tip,w),st,0.5,1.0)
+    }
+}
+priv fn canopy(mut q: Size, mut vs: [Vertex], mut ix: [u32],c: V3,e: V3,color: V3,turn: f32) needs { Geometry } {
+    let st = finish_rgb(color,N_LEAF,0.9,0.0,0.5)
+    for j in 0i32..4i32 {
+        let d = bearing(turn+j.to_f32()*N_TAU/6.0)
+        let u = scale(d,e.x*1.22)
+        let w = if j<3 { ny(e.y*1.18) } else { scale(v(-d.z,0.0,d.x),e.z*1.22) }
+        let o = if j<3 { c } else { add(c,ny(e.y*0.22)) }
+        let k = q.v
+        for i in 0i32..4i32 {
+            let x = if i==1 || i==2 { 1.0f32 } else { -1.0f32 }
+            let y = if i>1 { 1.0f32 } else { -1.0f32 }
+            let n = add(add(scale(u,x/e.x),scale(w,y/(if j<3 { e.y } else { e.z }))),ny(if j<3 { 0.3 } else { 1.4 }))
+            nv(mut q,mut vs,add(add(o,scale(u,x)),scale(w,y)),n,j.to_f32()+(x+1.0)*0.5,(y+1.0)*0.5,st)
+        }
+        panel(mut q,mut ix,k)
+    }
+}
+priv fn product(a: V3,b: V3) -> V3 { v(a.x*b.x,a.y*b.y,a.z*b.z) }
+priv fn shrub(mut q: Size, mut vs: [Vertex], mut ix: [u32],mut g: gridlock.Rng,c: V3,e: V3,count: i32) needs { Geometry } {
+    let color = scale(blend(tint(0x43522a),tint(0x80632f),nt(mut g)*nt(mut g)),nr(mut g,0.8,1.15))
+    canopy(mut q,mut vs,mut ix,c,scale(e,0.85),color,N_TAU*nt(mut g))
+    for k in 0i32..count {
+        let o = ndir(mut g)
+        o.y = absolute(o.y)*0.9-0.15
+        let p = add(c,scale(product(o,e),nr(mut g,0.55,0.95)))
+        let normal = norm(add(o,scale(ndir(mut g),0.6)))
+        let u = scale(norm(cross(normal,ndir(mut g))),nr(mut g,0.30,0.46))
+        leaf_card(mut q,mut vs,mut ix,p,u,cross(normal,u),scale(color,nr(mut g,0.75,1.2)))
+    }
+}
+// Buttress normals come from the same analytic surface as the trunk foot.
+priv fn flare(a: f32,t: f32,r: f32,turn: f32,rise: f32) -> V3 needs { Geometry } {
+    let s = 1.0-t
+    let lobe = 0.5+0.5*Geometry.sin(a*3.0+turn+1.3*Geometry.sin(a+turn))
+    let width = r*(0.95+s*s*0.41+s*1.15*s*s*lobe*lobe+0.10*Geometry.sin(t*N_TAU*0.5)*lobe)
+    add(scale(bearing(a),width),ny(rise*t-0.12*s))
+}
+priv fn buttress(mut q: Size,mut vs: [Vertex],mut ix: [u32],p: V3,radius: f32,rise: f32,turn: f32,st: Finish) needs { Geometry } {
+    for j in 0u64..5u64 {
+        for i in 0u64..16u64 {
+            let t = j.to_f32()/4.0
+            let a = angle(i,15)
+            let up = sub(flare(a,t+0.02,radius,turn,rise),flare(a,t-0.02,radius,turn,rise))
+            let tangent = sub(flare(a+0.02,t,radius,turn,rise),flare(a-0.02,t,radius,turn,rise))
+            let k = q.v
+            nv(mut q,mut vs,add(p,flare(a,t,radius,turn,rise)),cross(up,tangent),a*radius,rise*t,st)
+            if i>0 && j>0 {
+                face(mut q,mut ix,k-17,k-1,k)
+                face(mut q,mut ix,k-17,k,k-16)
+            }
+        }
+    }
+}
+priv fn woodland_tree(mut q: Size, mut vs: [Vertex], mut ix: [u32],p: V3,h: f32,leaf: V3,seed: u32,fine: bool) needs { Geometry } {
+    let g = gridlock.rng_seed(seed)
+    let st = finish(0x4a3a2c,N_BARK,0.9,0.0,1.0)
+    stem(mut q,mut vs,mut ix,sub(p,ny(0.4)),add(p,v(nr(mut g,-0.2,0.2),h*0.5,0.0)),h*0.028,h*0.016,if fine { 7i32 } else { 4i32 },st)
+    if fine { buttress(mut q,mut vs,mut ix,p,h*0.027,0.7,seed.to_f32(),st) }
+    let centre = add(p,ny(h*0.66))
+    let color = scale(leaf,nr(mut g,0.8,1.1))
+    if !fine {
+        canopy(mut q,mut vs,mut ix,centre,scale(v(0.27,0.34,0.27),h),scale(color,0.9),seed.to_f32())
+        return
+    }
+    for b in 0i32..4i32 {
+        let d = bearing(N_TAU*b.to_f32()/4.0+nt(mut g))
+        stem(mut q,mut vs,mut ix,add(p,ny(h*nr(mut g,0.3,0.45))),add(centre,scale(d,h*0.16)),h*0.012,h*0.006,5,st)
+    }
+    for i in 0i32..130i32 {
+        let d = ndir(mut g)
+        let mid = add(centre,scale(product(d,v(h*0.27,h*0.34,h*0.27)),nr(mut g,0.32,1.05)))
+        let n = norm(add(d,scale(ndir(mut g),0.7)))
+        let axis = norm(cross(n,ndir(mut g)))
+        let s = h*nr(mut g,0.055,0.090)
+        let u = scale(axis,s)
+        let w = scale(cross(n,axis),s)
+        let f = finish_rgb(scale(color,nr(mut g,0.65,1.2)),N_LEAF,0.85,0.0,0.0)
+        let x = gridlock.rng_i(mut g,9).to_f32()
+        let y = gridlock.rng_i(mut g,9).to_f32()
+        let k = q.v
+        nv(mut q,mut vs,sub(sub(mid,u),w),d,x,y,f)
+        nv(mut q,mut vs,sub(add(mid,u),w),d,x+1.0,y,f)
+        nv(mut q,mut vs,add(add(mid,u),w),d,x+1.0,y+1.0,f)
+        nv(mut q,mut vs,add(sub(mid,u),w),d,x,y+1.0,f)
+        panel(mut q,mut ix,k)
+    }
+}
+priv fn grove_tree(mut q: Size, mut vs: [Vertex], mut ix: [u32],p: V3,h: f32,leaf: V3,seed: u32) needs { Geometry } {
+    woodland_tree(mut q,mut vs,mut ix,p,h,leaf,seed,true)
+    if h>6.3 { root_branches(mut q,mut vs,mut ix,p,h,leaf,seed) }
+}
+// Separate stream so tweaking a root or a leaf can never move a solid.
+priv fn root_branches(mut q: Size, mut vs: [Vertex], mut ix: [u32],p: V3,h: f32,leaf: V3,seed: u32) needs { Geometry } {
+    let g = gridlock.rng_seed(36731+seed)
+    for j in 0i32..7i32 {
+        let d = bearing(N_TAU*(j.to_f32()+nr(mut g,-0.4,0.4))/7.0)
+        let side = v(d.z,0.0,-d.x)
+        let last = add(add(p,ny(h*0.054)),scale(d,0.088))
+        let radius = 0.117f32
+        for k in 1i32..5i32 {
+            let t = k.to_f32()*0.25
+            let s = (1.0-t)*(1.0-t)
+            let end = add(add(add(p,ny(0.4*s*s-0.025)),scale(d,h*0.164*t)),scale(side,nr(mut g,-0.09,0.09)))
+            let r = 0.112*(1.0-t)+0.014
+            stem(mut q,mut vs,mut ix,last,end,radius,r,6,finish(0x514330,N_BARK,0.96,0.0,1.0))
+            radius = r
+            last = end
+        }
+    }
+    for j in 0i32..4i32 {
+        let d = bearing(N_TAU*(j.to_f32()+nr(mut g,-0.36,0.36))/4.0)
+        let side = v(d.z,0.0,-d.x)
+        let limb = add(p,ny(h*nr(mut g,0.29,0.42)))
+        let joint = add(add(limb,scale(d,h*0.117)),ny(h*0.08))
+        stem(mut q,mut vs,mut ix,limb,joint,h*0.011,h*0.007,6,bark(0x50402b))
+        for half in 0i32..2i32 {
+            let sign = if half==0 { -1.0f32 } else { 1.0f32 }
+            let offset = add(add(scale(d,nr(mut g,0.075,0.15)),scale(side,sign*0.067)),ny(nr(mut g,0.014,0.116)))
+            let tip = add(joint,scale(offset,h))
+            stem(mut q,mut vs,mut ix,joint,tip,h*0.007,0.009,5,bark(0x50402b))
+            let c = blend(leaf,tint(0x536629),nr(mut g,0.05,0.35))
+            for k in 0i32..11i32 {
+                let tilt = norm(add(ndir(mut g),ny(0.45)))
+                let span = h*nr(mut g,0.034,0.062)
+                let u = scale(norm(cross(tilt,d)),span)
+                let mid = add(tip,scale(ndir(mut g),h*0.076))
+                leaf_card(mut q,mut vs,mut ix,mid,u,cross(tilt,u),scale(c,nr(mut g,0.65,1.0)))
+            }
+        }
+    }
+}
+
+priv fn under_log(mut q: Size, mut vs: [Vertex], mut ix: [u32],origin: V3,p: V3,seed: u32) needs { Geometry } {
+    let g = gridlock.rng_seed(seed+811)
+    for i in 0u64..27u64 {
+        for j in 0u64..19u64 {
+            let x = (i.to_f32()-13.0)*0.32
+            let z = (j.to_f32()-9.0)*0.35
+            let d = smaller(1.0,Geometry.sqrt((x*0.239)*(x*0.239)+(z*0.318)*(z*0.318)))
+            let at = add(p,v(x,0.002+0.009*(1.0-d),z))
+            let humus = blend(tint(0x36291e),tint(0x584634),nt(mut g))
+            let c = blend(humus,pasture(at.x-origin.x,at.z-origin.z),ease(0.52,1.0,d))
+            let k = q.v
+            nv(mut q,mut vs,at,ny(1.0),at.x,at.z,ground_colour(c))
+            if i>0 && j>0 {
+                face(mut q,mut ix,k-20,k-19,k)
+                face(mut q,mut ix,k-20,k,k-1)
+            }
+        }
+    }
+    for i in 0i32..175i32 {
+        let at = add(p,v(nr(mut g,-3.2,3.2),0.015+nr(mut g,0.0,0.014),nr(mut g,-2.2,2.2)))
+        let u = scale(bearing(N_TAU*nt(mut g)),nr(mut g,0.14,0.38))
+        let w = v(u.z,0.0,-u.x)
+        let col = scale(blend(tint(0x562b16),tint(0x986837),nt(mut g)),nr(mut g,0.42,0.83))
+        let f = finish_rgb(col,N_LEAF,0.93,0.0,0.25)
+        leaf_card_flat(mut q,mut vs,mut ix,at,u,w,f)
+        if i%4==0 {
+            stem(mut q,mut vs,mut ix,sub(at,scale(u,0.7)),add(at,scale(u,0.58)),0.014,0.006,5,finish(0x493622,N_BARK,0.9,0.0,1.0))
+        }
+        for j in 0i32..7i32 {
+            let a = N_TAU*nt(mut g)
+            let h = nr(mut g,0.08,0.23)
+            let width = nr(mut g,0.008,0.018)
+            let reach = nr(mut g,0.07,0.21)
+            blade(mut q,mut vs,mut ix,sub(at,ny(0.028)),a,h,width,reach,blend(tint(0x384619),tint(0x626e34),nt(mut g)),false)
+        }
+    }
+    let ferns = gridlock.rng_seed(seed+555)
+    for i in 0i32..9i32 {
+        let offset = scale(bearing(N_TAU*nt(mut ferns)),nr(mut ferns,1.82,3.85))
+        if offset.z<0.8 { fern_fronds(mut q,mut vs,mut ix,mut ferns,add(p,offset)) }
+    }
+}
+priv fn leaf_card_flat(mut q: Size, mut vs: [Vertex], mut ix: [u32],at: V3,u: V3,w: V3,f: Finish) needs { Geometry } {
+    card(mut q,mut vs,mut ix,sub(sub(at,u),w),sub(add(at,u),w),add(add(at,u),w),add(sub(at,u),w),f,0.0,1.0)
+}

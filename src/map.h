@@ -195,10 +195,6 @@ static inline bool inWoods(float x, float z) {
   const float south = NJ_ST[9] + NJ_HW + 8;
   return x > -1960 && x < -1392 && z < 1200 && (z > 775 || (z > south && (x > -1560 || x < -1826))) && !inPit(x, z);
 }
-static vec3 woodsTint(float x, float z) {  // moss and thin grass between brown drifts of fallen leaves
-  return lerp(rgb(0x4c5629), rgb(0x7a6138), smooth(.34f, .66f, landNoise(.055f * x + 3, .061f * z) * .65f + landNoise(.21f * x, .19f * z + 5) * .35f)) *
-         (.80f + .34f * landNoise(.13f * x, .09f * z));
-}
 static float landNoise(float x, float z) {  // smooth value noise, one bump per unit, 0..1
   int i = (int)floorf(x), j = (int)floorf(z);
   float u = x - i, v = z - j;

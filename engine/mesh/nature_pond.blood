@@ -1,0 +1,155 @@
+namespace mesh
+
+priv fn asters(mut q: Size, mut vs: [Vertex], mut ix: [u32],base: V3,seed: u32) needs { Geometry } {
+    let g = gridlock.rng_seed(seed)
+    for i in 0i32..11i32 {
+        let foot = add(base,v(nr(mut g,-0.46,0.46),0.0,nr(mut g,-0.34,0.34)))
+        let tip = add(foot,v(nr(mut g,-0.11,0.11),nr(mut g,0.21,0.45),nr(mut g,-0.11,0.11)))
+        stem(mut q,mut vs,mut ix,foot,tip,0.0035,0.002,3,finish(0x656533,N_GRASS,0.89,0.0,0.8))
+        let col = blend(tint(0xddd4bd),tint(0xdac6d5),nt(mut g))
+        for j in 0u64..5u64 {
+            let d = add(scale(bearing(angle(j,5)),0.024),ny(nr(mut g,0.003,0.012)))
+            let side = v(d.z*0.38,0.0,-d.x*0.38)
+            let mid = add(tip,scale(d,0.6))
+            facet(mut q,mut vs,mut ix,tip,sub(mid,side),add(tip,d),add(mid,side),finish_rgb(col,11,0.87,0.0,0.0))
+        }
+        pebble(mut q,mut vs,mut ix,add(tip,ny(0.004)),v(0.008,0.004,0.008),5,3,finish(0xae762a,11,0.8,0.0,0.0))
+    }
+}
+priv fn meadow_paths(mut q: Size, mut vs: [Vertex], mut ix: [u32],origin: V3) needs { Geometry } {
+    let lanes = [-1i32,1,0]
+    for lane in 0u64..3u64 {
+        let side = lanes[lane]
+        let g = gridlock.rng_seed((734+side).to_u32())
+        let count = if side==0 { 39u64 } else { 55u64 }
+        for i in 0u64..=count {
+            let t = i.to_f32()/count.to_f32()
+            let x = if side==0 { tween(25.0,33.9,t) } else { tween(16.0,28.2,t) }
+            let z = track(x,side.to_f32())
+            let width = (if side==0 { 0.58f32 } else { 0.28f32 })*nr(mut g,0.81,1.19)
+            let fade = ease(0.0,6.0,i.to_f32())*ease(0.0,4.0,(count-i).to_f32())
+            let row = q.v
+            for j in 0u64..5u64 {
+                let k = j.to_f32()*0.5-1.0
+                let zz = z+k*width
+                let f = fade*(1.0-k*k)
+                let c = blend(pasture(x,zz),scale(tint(0x594936),nr(mut g,0.74,1.20)),f)
+                nv(mut q,mut vs,add(origin,v(x,0.003+0.005*f,zz)),ny(1.0),x,zz,ground_colour(c))
+            }
+            if i>0 {
+                for j in 0u64..4u64 {
+                    let k = row+j
+                    face(mut q,mut ix,k-5,k-4,k)
+                    face(mut q,mut ix,k,k-4,k+1)
+                }
+            }
+        }
+    }
+    let flowers = [v(21.4,0.0,17.4),v(22.0,0.0,17.8),v(21.5,0.0,21.9),v(23.8,0.0,23.98),v(24.5,0.0,19.0)]
+    for i in 0u64..flowers.len() {
+        asters(mut q,mut vs,mut ix,add(origin,flowers[i]),(100.0*flowers[i].z).to_u32())
+    }
+}
+priv fn lip(a: f32,r: f32) -> f32 needs { Geometry } {
+    let hump = 0.047+0.022*Geometry.sin(a*7.0)+0.014*Geometry.sin(a*21.0)
+    WATERLINE+0.002+hump*ease(0.976,1.055,r)-(0.106+hump)*ease(1.055,1.16,r)-0.036*ease(1.0,0.965,r)
+}
+priv fn rim(centre: V3,a: f32,r: f32) -> V3 needs { Geometry } {
+    add(add(centre,shore(a,r)),ny(lip(a,r)))
+}
+// UV.x carries normalised distance to the shore. Both LODs meet at the waterline.
+priv fn pond_basin(mut q: Size, mut vs: [Vertex], mut ix: [u32],origin: V3,fine: bool) needs { Geometry } {
+    let centre = add(origin,pond())
+    let count = if fine { 216u64 } else { 72u64 }
+    let water = finish(0x26352c,10,0.05,0.0,0.05)
+    let wet = add(centre,ny(WATERLINE))
+    let rings = [0.81f32,0.968,1.005,1.015,1.055,1.108,1.16]
+    for i in 0u64..count {
+        let a = angle(i,count)
+        let b = angle(i+1,count)
+        nv(mut q,mut vs,wet,ny(1.0),0.0,0.0,water)
+        for j in 0u64..3u64 {
+            let k = q.v
+            let r = rings[j]
+            nv(mut q,mut vs,add(wet,shore(a,r)),ny(1.0),r,0.0,water)
+            nv(mut q,mut vs,add(wet,shore(b,r)),ny(1.0),r,0.0,water)
+            if j==0 { face(mut q,mut ix,k-1,k+1,k) }
+            else { face(mut q,mut ix,k-2,k-1,k); face(mut q,mut ix,k,k-1,k+1) }
+        }
+        for j in 1u64..rings.len() {
+            let radius = rings[j]
+            let damp = ease(1.066,1.0,radius)
+            let k = q.v
+            for side in 0u64..2u64 {
+                let t = if side==0 { a } else { b }
+                let pos = rim(centre,t,radius)
+                let grain = soil(pos.x*1.32,pos.z*1.32)
+                let color = scale(blend(tint(0x5c4d39),tint(0x362b21),damp),0.72+0.47*grain)
+                color = blend(color,pasture(pos.x-origin.x,pos.z-origin.z),ease(1.015,1.145,radius))
+                let normal = add(ny(1.0),scale(bearing(t),(radius-1.04)*3.0))
+                nv(mut q,mut vs,pos,normal,pos.x,pos.z,finish_rgb(color,N_GRASS,0.87-0.38*damp,0.0,203.0/255.0))
+            }
+            if j>1 { face(mut q,mut ix,k-2,k-1,k); face(mut q,mut ix,k,k-1,k+1) }
+        }
+    }
+}
+priv fn pond_edge(mut q: Size, mut vs: [Vertex], mut ix: [u32],origin: V3) needs { Geometry } {
+    let centre = add(origin,pond())
+    let g = gridlock.rng_seed(7387)
+    for i in 0i32..65i32 {
+        let a = N_TAU*nt(mut g)
+        for j in 0i32..5i32 {
+            let b = a+nr(mut g,-0.075,0.075)
+            let k = nr(mut g,0.969,1.052)
+            let s = nr(mut g,0.024,if j==0 { 0.174 } else { 0.089 })
+            let color = blend(tint(0x423e35),tint(0x8e816e),nt(mut g))
+            let radii = v(s,s*nr(mut g,0.36,0.68),s*nr(mut g,0.58,1.18))
+            pebble(mut q,mut vs,mut ix,sub(rim(centre,b,k),ny(0.07*s)),radii,7,4,finish_rgb(color,N_ROCK,0.77,0.0,0.0))
+        }
+    }
+    let bars = [1.26f32,2.52,2.72,2.89,3.54,4.59,5.77]
+    for j in 0u64..bars.len() {
+        for i in 0i32..16i32 {
+            let a = bars[j]+nr(mut g,-0.084,0.082)
+            let k = nr(mut g,0.982,1.05)
+            let s = nr(mut g,0.028,0.16)
+            let color = blend(tint(0x504135),tint(0x857a65),nt(mut g))
+            let radii = v(s,0.52*s,s*nr(mut g,0.5,1.4))
+            pebble(mut q,mut vs,mut ix,rim(centre,a,k),radii,8,4,finish_rgb(color,N_ROCK,0.69,0.0,0.0))
+        }
+    }
+    let groups = [1.72f32,2.47,2.60,2.62,2.79,3.63,3.74,5.78]
+    for j in 0u64..groups.len() {
+        let p = add(pond(),shore(groups[j],1.095))
+        if worn(p.x,p.z)<0.1 { asters(mut q,mut vs,mut ix,add(add(origin,p),ny(0.057)),(groups[j]*1000.0).to_u32()) }
+    }
+    for i in 0i32..690i32 {
+        let a = N_TAU*nt(mut g)
+        let k = nr(mut g,1.055,1.176)
+        let local = add(pond(),shore(a,k))
+        if worn(local.x,local.z)>0.1 || (local.x<37.0 && absolute(local.z-POND_Z)<0.85) { continue }
+        let h = 0.16*soil(local.x*0.72,local.z*0.82)+0.038
+        let p = add(add(origin,local),ny(larger(0.0,lip(a,k))-0.015))
+        for j in 0i32..7i32 {
+            let t = N_TAU*nt(mut g)
+            let c = blend(tint(0x485225),tint(0x9f8848),nt(mut g))
+            blade(mut q,mut vs,mut ix,p,t,h*nr(mut g,0.47,1.18),0.009,h*nr(mut g,0.4,1.4),c,false)
+        }
+    }
+    for i in 0i32..730i32 {
+        let a = N_TAU*nt(mut g)
+        let k = nr(mut g,0.99,1.184)
+        let local = add(pond(),shore(a,k))
+        if worn(local.x,local.z)>0.1 || (local.x<39.0 && absolute(local.z-POND_Z)<1.07) { continue }
+        let patch = soil(0.57*local.x,0.58*local.z)
+        if k<1.055 && patch<0.55 { continue }
+        let h = nr(mut g,0.09,0.39)*(0.48+patch)
+        let p = sub(rim(centre,a,k),ny(0.015))
+        for j in 0i32..9i32 {
+            let t = N_TAU*nt(mut g)
+            let c = blend(tint(0x58702b),tint(0xc5ac5c),nt(mut g)*nt(mut g))
+            let root = add(p,scale(bearing(t),nr(mut g,0.0,0.145)))
+            blade(mut q,mut vs,mut ix,root,t,h*nr(mut g,0.52,1.18),nr(mut g,0.005,0.011),h*nr(mut g,0.4,1.28),c,false)
+        }
+    }
+}

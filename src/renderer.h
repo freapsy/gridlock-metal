@@ -1141,14 +1141,26 @@ void main(){
     vec3 R=reflect(-V,N); float sh=shadowAt(vP,N); c=c*max(em,1.2*uGain)*mix(.34,.52,uNight)+vec3(.008)*(ambient(N,vP.y)+uSunCol*max(dot(N,uSun),0.)*sh)+ENV(R,.5)*.012; oC=out_(c,0.); return;
   } else if(id==10){                               // fountain water over a tiled floor
     vec2 p=vP.xz,c0=p-uPud[0].xy; float r=length(c0),sh=shadowAt(vP,vec3(0,1,0)); bool pool=par<.5,pond=par<.1; vec2 g=waves(p,9.)*(pond?.007:.016); float turb=0.;      // a pond: only the wind on it, mud below
-    if(pond) g+=dropRings(p,.9,1.1)*.11*uRain;
+    bool inlet = pond && ((vId>>8)&255)==13;
+    if(pond){
+      if(inlet) g = g*1.35 + (vec2(ns(p*vec2(.31,1.14)+uTime*.043),ns(p*vec2(.48,1.67)-uTime*.051))-.5)*.032;
+      g+=dropRings(p,.9,1.1)*.11*uRain;
+    }
     else if(pool){ float a=atan(c0.y,c0.x),sg=PI*.2,ai=(a-sg*floor(a/sg+.5)); vec2 dv=vec2(r*cos(ai)-1.8,r*sin(ai)); float rr=length(dv); vec2 er=c0/max(r,.01),et=vec2(-er.y,er.x); vec2 dd=(er*dv.x+et*dv.y)/(rr+.02);          // rings where the ten rim jets and the overflow land
       g+=dd*sin(rr*34.-uTime*11.)*exp(-rr*1.9)*.13; float r2=r-1.42; g+=er*sign(r2)*sin(abs(r2)*30.-uTime*9.)*exp(-abs(r2)*2.4)*.10; turb=smoothstep(.34,.05,rr)+smoothstep(.22,.02,abs(r2)); g+=dropRings(p,.55,1.6)*.10*smoothstep(3.2,1.8,r); }
     else { g+=c0/max(r,.01)*sin(r*26.-uTime*8.)*.09*exp(-r*.8); turb=smoothstep(.36,.10,r); }
     g*=1.-.75*smoothstep(.012,.09,fg); g+=(vec2(nsl(p*1.3+uTime*.11,1.),nsl(p*1.3-uTime*.13+.4,1.))-.5)*turb*.35; N=normalize(vec3(-g.x,1.,-g.y));
     vec3 R=reflect(-V,N); R.y=abs(R.y); float nv=max(dot(N,V),0.),F=.02+.98*pow(1.-nv,5.); bool mir=hi&&pool&&abs(vP.y-uPlane)<.12; vec3 rf=mir?mirror(g*vec2(.55,.35)):ENV(R,.05);
-    float dep=pool?.30:.12; vec3 T=refract(-V,N,.75); vec2 b=p+T.xz/max(-T.y,.2)*dep; vec2 bw=b-uPud[0].xy; float bf=fg*1.3/.22; float tl=max(pline(b.x/.22,.035,bf),pline(b.y/.22,.035,bf)); float tv=h21(floor(b/.22));
+    float shallows=inlet?smoothstep(.72,1.01,uv.x+.045*(ns(p*.46)-.5)):0.;
+    float dep=inlet?mix(.41,.028,shallows):pool?.30:.12; vec3 T=refract(-V,N,.75); vec2 b=p+T.xz/max(-T.y,.2)*dep; vec2 bw=b-uPud[0].xy; float bf=fg*1.3/.22; float tl=max(pline(b.x/.22,.035,bf),pline(b.y/.22,.035,bf)); float tv=h21(floor(b/.22));
     vec3 bed=mix(vec3(.20,.33,.34),vec3(.26,.40,.39),mix(tv,.5,smoothstep(.3,1.,bf)))*(1.-.35*tl); if(!pool) bed=vec3(.24,.29,.27); if(pond) bed=vec3(.050,.048,.026)*(.6+.8*ns(b*.9)); bed*=.72+.4*ns(b*.3);
+    if(inlet){
+      float grain=texture(uNoise,vec3(b*.66,2.)).r;
+      bed=mix(vec3(.026,.046,.023),vec3(.183,.109,.045),shallows)*(.47+.73*grain+.39*ns(b*.17));
+      F=mix(.06,.84,F)*mix(1.,.60,shallows);
+      bed*=.71;
+      if(!mir) rf*=vec3(.61,.72,.69);
+    }
     vec2 cu=b*2.1+vec2(uTime*.10,-uTime*.07); float c1=1.-abs(nsl(cu*.13,2.)*2.-1.),c2=1.-abs(nsl(cu*.17+.3-uTime*.013,2.)*2.-1.); float cau=pow(clamp(c1*c2*1.12,0.,1.),7.)*2.6;
     vec3 deep=bed*(vec3(.16,.21,.27)*uPal[16].w+uSunCol*sh*.52*(.62+cau))*mix(vec3(1.),vec3(.66,.90,.92),clamp(dep*2.4/max(nv,.3),0.,1.)); vec3 dl=vec3(0.),sl=dl; lamps(vP,N,V,.12,0.,dl,sl); deep+=bed*dl; vec3 H=normalize(V+uSun); float s=pow(max(dot(N,H),0.),700.)*sh;
     float foam=turb*smoothstep(.42,.70,nsl(p*1.1+vec2(uTime*.23,-uTime*.19),.5)); vec3 c=deep*(1.-F)+rf*F+uSunCol*s*8.+sl; c=mix(c,vec3(.80,.84,.86)*(uPal[8].rgb*.52+uSunCol*sh*.42),foam*.72); oC=out_(c,0.); return;
@@ -1182,9 +1194,28 @@ void main(){
 #ifdef P_LAND
   if(id==25){                               // grass: clumps, blades close by, worn paths and fallen leaves
     vec2 p=vP.xz; float l=ns(p*.021),q=ns(p*.13+.3),g=texture(uNoise,vec3(p*1.9,2.)).r,b=ns(p*vec2(2.7,2.1)); float bl=1.-smoothstep(.006,.03,fg); alb=desat(alb,.50)*vec3(1.04,1.,.90)*(.50+.36*l+.26*q)*(.72+.56*g)*mix(vec3(.94,1.,.88),vec3(1.20,1.02,.78),smoothstep(.30,.72,ns(p*.037+.6))); alb*=mix(1.,.62+.75*b,bl); float dry=smoothstep(.62,.80,ns(p*.05+.13)+.18*(q-.5)); alb=mix(alb,vec3(.170,.135,.085)*(.7+.6*q),dry*.60);
+    bool bank=((vId>>8)&255)==203, pasture=bank||((vId>>8)&255)==204;
+    if(pasture){
+      // A blade is a thin ribbon. Both sides see the same skylight, even at grazing angles.
+      N=normalize(vN.xyz); smoothN=N;
+      alb=desat(mix(alb,vC.rgb*(.39+.29*q+.38*g),.74),.70);
+      spec=.016;
+    }
     // where no blades are drawn any more the meadow keeps its tufts: dark green clumps, pale dry stands, each with a shaded foot
     float mid=smoothstep(.012,.05,fg)*smoothstep(.02,.10,1.-N.y+.10*ns(p*.017)),t1=ns(mat2(.8,.6,-.6,.8)*p*.083+.21),t2=ns(mat2(.35,.94,-.94,.35)*p*.37+.5),t3=ns(p*1.13),tuft=smoothstep(.38,.64,t1*.45+t2*.33+t3*.22); alb*=mix(1.,mix(.60,1.12,tuft),mid*.80); alb=mix(alb,alb*vec3(1.22,1.04,.70),mid*smoothstep(.50,.64,ns(p*.043+.7))*.8);
-    vec2 lp=p*3.1,li=floor(lp),lo=h22(li+5.),lv=(fract(lp)-.25-.5*lo)*mat2(cos(lo.x*6.),sin(lo.x*6.),-sin(lo.x*6.),cos(lo.x*6.)); float lf=step(.72,h21(li+1.)+.30*(ns(p*.06)-.5))*smoothstep(.17+fg*3.,.14,length(lv*vec2(1.,1.8)))*(1.-smoothstep(.05,.2,fg)); alb=mix(alb,mix(vec3(.36,.20,.03),vec3(.30,.09,.02),h21(li+9.)),lf*.9); rough=.92; wrap=.25; if(hi) N=bump(N,(b+g)*bl*.5+q*.5,.02*bl+.004); alb*=mix(1.,mix(.72,.88,uNight),uWet)*(1.+.8*uNight);
+    vec2 lp=p*3.1,li=floor(lp),lo=h22(li+5.),lv=(fract(lp)-.25-.5*lo)*mat2(cos(lo.x*6.),sin(lo.x*6.),-sin(lo.x*6.),cos(lo.x*6.)); float lf=step(pasture?.915:.72,h21(li+1.)+.30*(ns(p*.06)-.5))*smoothstep(.17+fg*3.,.14,length(lv*vec2(1.,1.8)))*(1.-smoothstep(.05,.2,fg)); alb=mix(alb,mix(vec3(.36,.20,.03),vec3(.30,.09,.02),h21(li+9.)),lf*.9); rough=.92; wrap=.25; if(hi) N=bump(N,(b+g)*bl*.5+q*.5,.02*bl+.004); alb*=mix(1.,mix(.72,.88,uNight),uWet)*(1.+.8*uNight);
+    if(bank){
+      // The dry edge uses the exact grass shader above. Blend damp silt in only
+      // near the water, modulating the waterline with patches of grit.
+      vec4 mud,grit; laid(p/2.1,54.,mud,grit);
+      float wet=1.-smoothstep(.49,.85,vC.a);
+      float wetEdge=smoothstep(.04,.85,wet+.25*(g-.5));
+      float gravel=mix(.70,lum(pow(mud.rgb,vec3(2.2)))*4.2,.66);
+      vec3 silt=mix(vC.rgb,vec3(.044,.027,.016),.48)*gravel*(.47+.87*g);
+      alb=mix(alb,silt,wetEdge);
+      rough=mix(.92,.44,wetEdge);
+      if(hi) N=relief(N,p,(grit.rg*2.-1.)*(.71*wetEdge));
+    }
   } else if(id==26&&((vId>>8)&255)==1){            // sand from photographs: fine grain, stony dry earth in patches (small copies of the noise: the full one shows its cells as rows of dots)
     vec2 p=vP.xz; vec4 a,b,c,d; laid(p/2.2,52.,a,b); laid(p/3.1,54.,c,d); vec2 pr=vec2(p.x*.83-p.y*.56,p.x*.56+p.y*.83); float big=clamp((textureLod(uNoise,vec3(p*.0071,0.),4.).r-.5)*1.8+.5,0.,1.),mid=clamp((textureLod(uNoise,vec3(pr*.019+.3,0.),4.).r-.5)*1.8+.5,0.,1.),k=smoothstep(.50,.66,big*.55+mid*.45+(1.-N.y)*.5+.10*(lum(c.rgb)-.45));
     alb=mix(vec3(lum(alb)),alb,.58); float far=smoothstep(.012,.06,fg)*.7; alb*=mix(mix(pow(a.rgb,vec3(2.2)),pow(c.rgb,vec3(2.2))*1.05,k),vec3(.2),far)*4.6*(.77+.36*big+.12*mid); alb*=mix(1.,.55,uWet); rough=mix(clamp(mix(b.b,d.b,k)+.12,.6,1.),.42,uWet*.7);
@@ -1438,7 +1469,19 @@ void main(){
   } else if(id==7){                                // metal; param = bare metal amount
     metal=par; float s=ns(uv*vec2(.7,3.)); rough=clamp(rough*(.75+.5*s),.05,1.); alb*=.82+.3*s; float rust=smoothstep(.60,.86,ns(uv*vec2(.37,.21)+vP.zx*.043)*.65+ns(uv*vec2(1.9,.55))*.45)*(1.-par); alb=mix(desat(alb,.82)*mix(.92,1.,par),vec3(.16,.075,.035),rust*.40); clear=(1.-par)*.35*(1.-rust);
   } else if(id==8||id==9){                         // planks / skate-lite plywood
-    if(id==8&&par>.5){ float wv=ns(uv*vec2(.45,.33))-.5,n1=ns(vec2(uv.x*1.15+wv*.20,uv.y*.17)),n2=ns(vec2(uv.x*2.3-wv*.3+.37,uv.y*.42+.61)),fr=smoothstep(.0,.15,abs(n1-.5))*(.55+.45*smoothstep(.0,.13,abs(n2-.5))),br=mix(.62,fr*(.72+.5*ns(uv*vec2(3.1,2.3))),max(close,.35)); alb=desat(alb,.55)*vec3(1.05,1.03,1.)*(.30+1.55*br); rough=.95; if(hi) N=bump(N,br*close,.016); }      // bark: ridges between furrows that part and meet again up the trunk
+    if(id==8 && ((vId>>8)&255)==245){       // windfall: broken bark, grey lichen and a damp moss cap
+      vec2 p=vP.xz+vP.y*vec2(.59,.83);
+      float patch=ns(p*.47)*.48+ns(p*1.13)*.27+ns(p*2.83)*.25;
+      float detail=texture(uNoise,vec3(p*1.12,2.)).r;
+      float fibre=abs(ns(uv*vec2(3.92,.47)+.06*ns(uv*.85))-.5);
+      float bark=smoothstep(.02,.22,fibre)*.36+detail*.42+.22*ns(p*1.4);
+      float moss=smoothstep(.53,.73,patch+.45*(detail-.5)+.31*(N.y-.63));
+      float lichen=smoothstep(.63,.74,ns(p*.87)*.41+.34*detail+.25*ns(p*3.35));
+      alb=mix(alb*vec3(.54,.51,.44),vec3(.165,.16,.122),lichen*.63);
+      alb=mix(alb,vec3(.049,.059,.011),moss)*(.23+1.28*bark);
+      rough=.94;
+      if(hi) N=bump(N,bark*close,.012);
+    } else if(id==8&&par>.5){ float wv=ns(uv*vec2(.45,.33))-.5,n1=ns(vec2(uv.x*1.15+wv*.20,uv.y*.17)),n2=ns(vec2(uv.x*2.3-wv*.3+.37,uv.y*.42+.61)),fr=smoothstep(.0,.15,abs(n1-.5))*(.55+.45*smoothstep(.0,.13,abs(n2-.5))),br=mix(.62,fr*(.72+.5*ns(uv*vec2(3.1,2.3))),max(close,.35)); alb=desat(alb,.55)*vec3(1.05,1.03,1.)*(.30+1.55*br); rough=.95; if(hi) N=bump(N,br*close,.016); }      // bark: ridges between furrows that part and meet again up the trunk
     else if(id==9&&par>.5){                  // painted construction panels, in metres
       vec2 p=vec2(dot(vP.xz,vec2(N.z,-N.x)),vP.y);
       float seam=pline(p.x/1.22,.005,fwidth(p.x)/1.22);
@@ -3848,6 +3891,7 @@ struct Renderer {
   struct { bool on = false; vec3 sun, col, fill; } studio;  // tests only: one lamp and even grey light, as in human_v2/foto_film.blood
   float exposure = .94f, scale = 1;
   std::vector<Puddle> pud;
+  mesh_NatureWater natureWater{};  // elevated, stand-alone pond. Never enters the street puddle / skid list.
   vec4 rip[8];
   const float nearZ = .16f, farZ = 6000;
   FrameU fr;
@@ -4565,10 +4609,12 @@ struct Renderer {
   bool mirrorRect(const mat4 &VP, vec3 eye, int *rc) const {
     float x0 = 1, y0 = 1, x1 = -1, y1 = -1;
     Cull cu(VP, true);
-    for (auto &q : pud) {
+    const bool pond = natureWater.radius>0;
+    for (size_t j=0;j<(pond?1:pud.size());++j) {
+      const auto q = pond ? Puddle{natureWater.p.x,natureWater.p.z,natureWater.radius,natureWater.aspect} : pud[j];
       bool pool = q.r < .1f;
-      float r = pool ? 3.4f : q.r * 1.1f, y = pool ? .42f : fabsf(q.z) < 6 ? 0.f : .14f, hz = pool ? r : r * q.sq;
-      if (fabsf(q.x - eye.x) + fabsf(q.z - eye.z) > 95 || eye.y > 30 || cu.out({q.x, y, q.z}, {r, .05f, hz})) continue;
+      float r = pool ? 3.4f : q.r * 1.1f, y = pond ? natureWater.p.y : pool ? .42f : fabsf(q.z) < 6 ? 0.f : .14f, hz = pool ? r : r * q.sq;
+      if ((!pond && (fabsf(q.x - eye.x) + fabsf(q.z - eye.z) > 95 || eye.y > 30)) || cu.out({q.x, y, q.z}, {r, .05f, hz})) continue;
       for (int i = 0; i < 4; i++) {
         vec3 p{q.x + (i & 1 ? r : -r), y, q.z + (i & 2 ? hz : -hz)};
         float w = VP.m[3] * p.x + VP.m[7] * p.y + VP.m[11] * p.z + VP.m[15];
@@ -5302,8 +5348,9 @@ struct Renderer {
     // Skip the previous exposure on first use and after cuts.
     if(!studio.on && fr.pal[12].w==0.f) fr.pal[0].w=(len(v.eye-lastEye)>12 || fabsf(gEnv.hour-lastHour)>.2f)?-1.f:0.f;
     int rc[4];
-    const bool mirror = mirrorRect(VP, v.eye, rc) && !lite && !(SK & 256);
-    const float plane = mirror ? mirrorPlane(v.eye, fwd) : -1e4f;  // without a mirrored scene the puddles show the sky
+    const bool pondMirror = natureWater.radius>0;
+    const bool mirror = !lite && !(SK & 256) && (!pondMirror || natureWater.reflect) && mirrorRect(VP, v.eye, rc);
+    const float plane = mirror ? (pondMirror ? natureWater.p.y : mirrorPlane(v.eye, fwd)) : -1e4f;  // without a mirrored scene the puddles show the sky
     mat4 M;
     M.m[5] = -1;
     M.m[13] = 2 * plane;
@@ -5479,7 +5526,8 @@ struct Renderer {
       glDepthFunc(GL_ALWAYS);
       common(holes, v.eye, (float)refl.w, (float)refl.h);
       holes.m("uVP", VP);
-      glDrawArrays(GL_TRIANGLES, 0, 3 + 72 * (int)std::min<size_t>(pud.size(), 16));
+      // The pond covers the scissored region. Street holes are at sea level.
+      if (!pondMirror) glDrawArrays(GL_TRIANGLES, 0, 3 + 72 * (int)std::min<size_t>(pud.size(), 16));
       glDepthFunc(GL_LEQUAL);
       glEnable(GL_CLIP_DISTANCE0);
       see(Cull(RVP, true), all, rcam, px * 3, 0, 260);

@@ -1,0 +1,93 @@
+namespace mesh
+
+// The continuous woodland behind the clearing shares the same meshes at two
+// resolutions. Keep a separate random stream for the understory.
+@derive(Copy) @repr(C) pub struct NatureForest {
+    limits: NatureBounds, pit: NatureBounds, height: f32, gap: f32
+}
+priv fn forest_in(bounds: NatureBounds,p: V3) -> bool {
+    p.x>bounds.x0 && p.x<bounds.x1 && p.z>bounds.z0 && p.z<bounds.z1
+}
+priv fn autumn_leaf(mut g: gridlock.Rng) -> V3 {
+    let palette = [0x5f7a30u32,0x6c8232,0xb79a2a,0xc8761c,0xa8481f,0x4f6e2c,0xd0a030]
+    tint(palette[gridlock.rng_i(mut g,7).to_u64()])
+}
+priv fn around(p: V3,mut g: gridlock.Rng,r: f32) -> V3 needs { Geometry } {
+    let d = bearing(nr(mut g,0.0,N_TAU))
+    add(p,scale(d,nr(mut g,1.0,r)))
+}
+priv fn clear_spot(f: NatureForest,t: NatureBounds,p: V3) -> bool {
+    forest_in(f.limits,p) && owns(t,p) && !forest_in(f.pit,p)
+}
+priv fn old_log(mut q: Size, mut vs: [Vertex], mut ix: [u32],p: V3,mut g: gridlock.Rng) needs { Geometry } {
+    let dir = bearing(nr(mut g,0.0,N_TAU))
+    let d = scale(dir,nr(mut g,1.4,2.6))
+    let r = nr(mut g,0.14,0.24)
+    let c = add(p,ny(r*0.7))
+    let a = sub(c,d)
+    let b = add(add(c,d),ny(0.08))
+    if q.v+38<=vs.len() && q.i+96<=ix.len() {
+        let cmd = Command { op:4,skip:8,a,b,c:zero(),d:zero(),st:bark(0x4a3a2c),xf:trans(zero()) }
+        cylinder(cmd,a,b,r,r*0.72,true,mut q,mut vs,mut ix)
+    } else { q.v += 38; q.i += 96 }
+}
+
+@overflow(wrap)
+priv fn forest_seed(x: f32,z: f32,under: bool) -> u32 {
+    if under { return (51787+(x*13.0).to_i32()*37+(z*29.0).to_i32()).to_u32() }
+    ((x*31.0).to_i32()*1009+(z*17.0).to_i32()).to_u32()
+}
+@export("grid_nature_forest")
+pub fn grid_nature_forest(s: NatureSite,block: bool,t: NatureBounds,f: NatureForest,fine: bool,
+    mut vs: [Vertex],mut ix: [u32],mut items: [NatureItem],mut used: u64) -> Size needs { Geometry } {
+    let q = Size { code:0,v:0,i:0 }
+    used = 0
+    if !(f.gap>=1.0) { q.code = -1; return q }
+    let k = if fine { f.gap } else { f.gap*1.35 }
+    let x = f.limits.x0
+    while x<f.limits.x1 {
+        let base_x = x
+        x += k
+        if x<t.x0 || base_x>=t.x1 { continue }
+        let z = f.limits.z0
+        while z<f.limits.z1 {
+            let base_z = z
+            z += k
+            if z<t.z0 || base_z>=t.z1 { continue }
+            let g = gridlock.rng_seed(forest_seed(base_x,base_z,false))
+            let a = base_x+nr(mut g,0.0,k)
+            let b = base_z+nr(mut g,0.0,k)
+            let root = v(a,f.height,b)
+            if !owns(t,root) || a>=f.limits.x1 || b>=f.limits.z1 || forest_in(f.pit,root) { continue }
+            if block && inside_site(s,root,5.0) { continue }
+            let wild = soil(a*0.035+7.0,b*0.035)
+            let u = gridlock.rng_seed(forest_seed(base_x,base_z,true))
+            let start = if wild<0.36 { 1i32 } else { 0i32 }
+            for i in start..4i32 {
+                if nt(mut u)>=0.68 { continue }
+                let p = around(root,mut u,k*0.55)
+                if clear_spot(f,t,p) {
+                    let r = nr(mut u,0.55,1.15)
+                    shrub(mut q,mut vs,mut ix,mut u,add(p,ny(0.58*r)),scale(v(1.5,0.95,1.4),r),if fine { 16i32 } else { 0i32 })
+                }
+            }
+            if fine {
+                for j in 0i32..5i32 {
+                    let p = around(root,mut u,k*0.6)
+                    if clear_spot(f,t,p) { fern_fronds(mut q,mut vs,mut ix,mut u,p) }
+                }
+                if nt(mut u)<0.10 {
+                    let p = around(root,mut u,4.0)
+                    if clear_spot(f,t,p) { old_log(mut q,mut vs,mut ix,p,mut u) }
+                }
+            }
+            if wild<0.36 { continue }
+            let h = nr(mut g,5.5,9.0)+wild*6.0
+            let seed = ((a*3.0+b*5.0).to_i32() & 4095).to_u32()
+            woodland_tree(mut q,mut vs,mut ix,root,h,autumn_leaf(mut g),seed,fine)
+            if fine { enqueue(mut items,mut used,N_TRUNK,root,0.0,v(0.2,3.0,0.2),0) }
+        }
+    }
+    if used>items.len() { q.code = -3 }
+    nature_size(q,vs,ix)
+}
