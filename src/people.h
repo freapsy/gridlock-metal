@@ -892,8 +892,19 @@ if (Q) {
   }
   if (L.bag == 4) {
     vec3 b = pv - hr * (.215f * bk) - up * .02f - hf * .02f;
-    strap({P3(.070f, .11f, .0f) - sr * .15f, P3(-.10f, .10f, .07f * dp), P3(-.135f, -.05f, .115f * dp), b + hf * .09f + up * .10f}, L.bagC * .7f, .011f);
-    strap({P3(.070f, .11f, .0f) - sr * .15f, P3(-.10f, .10f, -.07f * dp), P3(-.14f, -.08f, -.115f * dp), b - hf * .09f + up * .10f}, L.bagC * .7f, .011f);
+    if (gBodies.street(L)) {
+      // Cross the shoulder at collar height before following the front
+      // and back of the garment. Both runs meet at the same webbing seam.
+      const vec3 shoulder=P3(-.121f*bk,.131f,.003f);
+      strap({shoulder,P3(-.120f*bk,.117f,.062f*dp),P3(-.120f*bk,.078f,.111f*dp),
+             P3(-.135f*bk,.010f,(L.fem?.153f:.135f)*dp),P3(-.160f*bk,-.081f,.128f*dp),
+             b+hf*.09f+up*.10f},L.bagC*.7f,.011f);
+      strap({shoulder,P3(-.121f*bk,.119f,-.062f*dp),P3(-.128f*bk,.054f,-.115f*dp),
+             P3(-.149f*bk,-.08f,-.122f*dp),b-hf*.09f+up*.10f},L.bagC*.7f,.011f);
+    } else {
+      strap({P3(.070f, .11f, .0f) - sr * .15f, P3(-.10f, .10f, .07f * dp), P3(-.135f, -.05f, .115f * dp), b + hf * .09f + up * .10f}, L.bagC * .7f, .011f);
+      strap({P3(.070f, .11f, .0f) - sr * .15f, P3(-.10f, .10f, -.07f * dp), P3(-.14f, -.08f, -.115f * dp), b - hf * .09f + up * .10f}, L.bagC * .7f, .011f);
+    }
     m.X = frame(hf, up, hr, b);
     if (Q) {
       static Mesh bag;

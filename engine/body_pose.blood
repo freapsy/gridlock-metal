@@ -325,10 +325,10 @@ pub fn body_pose(j: [DynamicsVec], rest: [BodyBone], p: BodyPoseInput, mut m: [B
         p_rot = turn_mul(turn_arc(p_rot.z,hinge_axis),p_rot)
     }
     let c_rot = pose_body_nrm(contact_cross(nu, sr), nu)
-    let bulk = if (own && !p.pedestrian) || p.relaxed_bind { 1.0f32 } else { p.bulk }  // he is modelled as stout as he is
+    let bulk = if (own || p.relaxed_bind) && !p.pedestrian { 1.0f32 } else { p.bulk }  // he is modelled as stout as he is
     let bk = mix(1.0, bulk, 0.5)
     // Extra mass sits on the belly first, then hips and thighs; skip for bespoke bodies.
-    let fat = if p.shaped || p.relaxed_bind || (own && !p.pedestrian) { 0.0 } else { clamp((p.bulk - 1.02) * 5.0 + p.belly * 0.7, -0.5, 1.1) }
+    let fat = if p.shaped || ((p.relaxed_bind || own) && !p.pedestrian) { 0.0 } else { clamp((p.bulk - 1.02) * 5.0 + p.belly * 0.7, -0.5, 1.1) }
     let al = BONE_ARM
     let ar = BONE_ARM + BONE_SIDE
     let pelvis_r = BodyTurn { x: dyn_mul(p_rot.x, 1.0 + 0.08 * fat), y: p_rot.y, z: p_rot.z }
@@ -498,7 +498,7 @@ pub fn body_pose(j: [DynamicsVec], rest: [BodyBone], p: BodyPoseInput, mut m: [B
         m[fi] = foot_place
         m[fi + 1u64] = foot_place
     }
-    if p.relaxed_bind && !p.grip_left && !p.grip_right {
+    if p.relaxed_bind && !p.pedestrian && !p.grip_left && !p.grip_right {
         let vertical = body_vec(0.0,1.0,0.0)
         let rigid = pose_body_nrm(contact_cross(vertical,hr),vertical)
         pier_restore(rest,mut m,place_about(rigid,rest[0].a,hip_mid),p.pain)

@@ -1,6 +1,7 @@
 // Same cast, camera and timeline for both runs. DIR must already exist.
-// build/crowd DIR 3  or  GRIDLOCK_NPC_PREVIEW=1 build/crowd DIR 3
-// ALL_SUITS=1 also captures the other eight outfits. BENCH_ONLY=1 skips PNGs.
+// build/crowd DIR 3  or  GRIDLOCK_NPC_PREVIEW=0 build/crowd DIR 3
+// ALL_SUITS=1 captures all standing outfits. ROLES=1 adds residents and uniforms.
+// STRESS=1 adds 20 people. BENCH_ONLY=1 skips PNGs.
 #define LOOK_LIBRARY
 #include "look.cpp"
 #include <sys/resource.h>
@@ -49,32 +50,69 @@ int main(int argc,char **argv) {
     png(dir+"/"+name+".png");
   };
   const vec3 base=hero.p+vec3{3.f,0,0};
+  std::vector<Look> residents(cast,cast+10);
+  for(int i=0;i<TOWNSFOLK;i++) residents.push_back(townLook(i));
+  for(int role=0;role<RL_N;role++) {
+    Rng rng(511+role);
+    residents.push_back(roleLook(role,rng));
+  }
+  for(int suit=0;suit<12;suit++) for(int f:{0,1}) {
+    if(f ? (suit<8 && (suit<2 || suit>4)) : suit>=8) continue;
+    Look l=cast[f]; l.suit=suit;
+    residents.push_back(l);
+  }
   if(gBodies.streetCast) {
     Mesh mesh; MB builder(&mesh);
-    for(int i=0;i<10;i++){
-      place(0,i,base);
-      auto sk=personSkel(s.npc[0],cast[i],s);
+    auto verify=[&](int i,const Skel &sk,const Look &l) {
       for(int tier:{0,1,2}) {
         mesh.clear();
         gBodies.eye=sk.j[J_HEAD]+vec3{tier==0?-1.f:tier==1?-14.f:-36.f,0,0};
         const Bodies::Part *outfit=nullptr;
-        assert(gBodies.draw(builder,sk,cast[i],cast[i].top,tier,{},&outfit));
+        assert(gBodies.draw(builder,sk,l,l.top,tier,{},&outfit));
         assert(outfit && !outfit->i.empty());
+        if(l.fem) {
+          for(const auto &v:outfit->v)
+            assert(v.slot==BS_TOP || v.slot==BS_TOP2 || v.slot==BS_PANTS);
+          // Hair strands and gear also use zero as a material parameter.
+          for(const auto &v:mesh.v) if(v.m[0]==M_PERSON && v.m[2]==BS_SKIN && v.m[3]!=204 && v.m[3]!=205){
+            fprintf(stderr,"unexpected skin layer %d actor %d tier %d\n",v.m[3],i,tier);
+            assert(false);
+          }
+        }
         for(auto j:mesh.i) assert(j<mesh.v.size());
-        int hands[2]={},skin=0;
+        int hands[2]={},skin=0, shoes=0;
         for(const auto &v:mesh.v) {
-          assert(std::isfinite(dot(v.p,v.p)) && len(v.p-base)<3.f);
-          skin += v.m[2]==BS_SKIN && v.m[3]>=200 && v.m[3]<=205;
-          if(v.m[2]==BS_SKIN) for(int side=0;side<2;side++)
+          assert(std::isfinite(dot(v.p,v.p)) && len(v.p-sk.j[J_PELVIS])<2.5f);
+          shoes += v.m[0]==M_PERSON && v.m[2]==BS_SHOE;
+          skin += v.m[0]==M_PERSON && v.m[2]==BS_SKIN && v.m[3]>=200 && v.m[3]<=205;
+          if(v.m[0]==M_PERSON && v.m[2]==BS_SKIN) for(int side=0;side<2;side++)
             hands[side]+=len(v.p-sk.j[side?J_HAR:J_HAL])<.126f;
         }
-        if(tier<2){
+        assert(shoes>0);
+        if(!skin || !hands[0] || !hands[1]){
           fprintf(stderr,"actor=%d tier=%d skin=%d near wrists=%d/%d\n",i,tier,skin,hands[0],hands[1]);
           assert(skin>0 && hands[0]>0 && hands[1]>0);
         }
       }
+    };
+    int checked=0;
+    for(int i=0;i<(int)residents.size();i++){
+      const Look &l=residents[i];
+      if(l.hero || l.suit==Bodies::SU_BARE) continue;
+      assert(gBodies.street(l));
+      place(0,i%10,base);
+      s.npc[0].look=gWardrobe.put(l);
+      auto sk=personSkel(s.npc[0],l,s);
+      verify(i,sk,l);
+      ++checked;
     }
-    assert(!gBodies.streetWoman.man.x.empty());
+    for(int k=0;k<2;k++) for(bool passenger:{false,true}) for(float turn:{-.45f,.45f}) {
+      auto l=cast[k]; l.bag=0; l.hold=0;
+      auto sk=CarArt::sit(carArt.info[VK_CAB],VEH[VK_CAB].seat,turn,passenger);
+      verify(100+k,sk,l);
+    }
+    fprintf(stderr,"street cast: %d outfits/people and 8 cabin poses x 3 tiers verified\n",checked);
+    assert(!gBodies.streetHead[0][0].x.empty());
     s.npc[0].id=-1;
   }
   if(!getenv("BENCH_ONLY")) {
@@ -90,8 +128,14 @@ int main(int argc,char **argv) {
     }
   }
   if(getenv("PORTRAITS_ONLY")) { W.shut(); _Exit(0); }
-  for(int count:{2,10}){
-    for(int i=0;i<count;i++)place(i,i,base+vec3{float(i/5)*1.5f,0,(i%5-(count==2?.5f:2.f))*.92f+(i/5)*.49f});
+  for(int count:{2,10,20}){
+    if(count==20 && !getenv("STRESS")) break;
+    gEnv.hour=15;
+    for(int i=0;i<count;i++)place(i,i%10,base+vec3{float(i/5)*1.5f,0,(i%5-(count==2?.5f:2.f))*.92f+(i/5)*.49f});
+    for(int i=10;i<count;i++){
+      s.npc[i].id=20+i;
+      s.npc[i].look=gWardrobe.put(residents[i]);
+    }
     View v; v.at=base+vec3{0,.98f,0}; v.eye=v.at+vec3{-3.65f,.4f,0}; v.fov=.8f;
     if(!getenv("BENCH_ONLY"))take(v,"day"+std::to_string(count));
     for(int i=0;i<35;i++)frame(v);
@@ -118,6 +162,16 @@ int main(int argc,char **argv) {
     gEnv.hour=15;
     for(auto &o:s.npc) o.id=-1;
     View v; v.at=base+vec3{0,.92f,0}; v.eye=v.at+vec3{-3.25f,.2f,1.3f}; v.fov=.68f;
+    if(getenv("ROLES")) for(int from:{10,15,20,25,30,35,40}){
+      for(auto &o:s.npc) o.id=-1;
+      for(int j=0;j<5 && from+j<(int)residents.size();j++){
+        place(j,j,base+vec3{0,0,(j-2.f)*.82f});
+        s.npc[j].look=gWardrobe.put(residents[from+j]);
+      }
+      View group=v; group.eye=group.at+vec3{-3.8f,.06f,0};
+      take(group,"group"+std::to_string(from));
+    }
+    for(auto &o:s.npc) o.id=-1;
     for (int pose:{PK_RUN,PK_SIT,PK_COWER,PK_HANDSUP,PK_FALLEN,PK_NONE}) {
       for(int i=0;i<2;++i){
         place(i,i,base+vec3{0,pose==PK_SIT?.48f:0.f,(i-.5f)*1.25f});
