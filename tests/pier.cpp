@@ -40,9 +40,21 @@ static void checkBudgets() {
     R.pace();
     assert(R.scale==1);
     R.pace();
-    assert(R.scale<1);
+    if(q==3) {
+      // Sustained overload must keep Metal Ultra at full scale with all effects.
+      for(int i=0;i<120;++i) R.pace();
+      assert(R.scale==1 && !R.lite && !R.bare);
+    } else {
+      assert(R.scale<1);
+    }
   }
-  fprintf(stderr,"PASS adaptive presets, Option launch, Metal overload and capture overrides\n");
+  front.setQuality(0);
+  assert(R.scale==1 && R.lite && !R.bare);
+  R.gpuMs=33;
+  R.pace();
+  R.pace();
+  assert(R.scale<1);
+  fprintf(stderr,"PASS adaptive Low/Medium/High, fixed Metal Ultra, return to Low, Option launch and capture overrides\n");
 }
 int main(int argc, char **argv){
   if (argc < 2) return 1;
