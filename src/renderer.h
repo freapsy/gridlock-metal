@@ -2312,7 +2312,7 @@ float heldBlur(float z){
   float nearFraction=1.-clamp((depth-.0025)*25.,0.,1.)*.995;
   return uHeld*smoothstep(.020/.34,.020/.105,nearFraction);
 }
-uniform float uUnder; uniform vec3 uSkew; uniform float uPunch,uDone;                                // 1: occlusion is in the picture already, which has been smoothed over time and wants its edge back
+uniform float uUnder; uniform vec3 uSkew; uniform float uPunch,uDone;  // 0: apply AO, 1: sharpen TAA, 2: MetalFX handles edges
 // Fractional supersampling. Each pair of bilinear taps covers the
 // overlapping source texels on one axis. At a 2:1 pixel-centred resolve,
 // the hardware bilinear tap alone already averages the four samples.
@@ -2327,7 +2327,9 @@ vec3 scene(vec2 u){
   vec2 size_=vec2(textureSize(uTex,0)), span_=size_/uRes;
   bool area_=span_.x>1.001 && (span_.x<1.999 || span_.y<1.999 || uBodyLens>.001 || uVhs>.01 || uDof>.01 || uUnder<1.);
   vec3 c=area_?sceneArea(u,size_,clamp(span_,1.,2.)):textureLod(uTex,u,0.).rgb;
-  if(uDone<.5) return shade(c,texture(uAO,u).rgb); vec2 e=.8/vec2(textureSize(uTex,0)); vec3 a=textureLod(uTex,u+vec2(e.x,0.),0.).rgb,b=textureLod(uTex,u-vec2(e.x,0.),0.).rgb,d=textureLod(uTex,u+vec2(0.,e.y),0.).rgb,f=textureLod(uTex,u-vec2(0.,e.y),0.).rgb; float l=lum(c),A=lum(a),B=lum(b),D=lum(d),F=lum(f); return c*clamp(l+(l-(A+B+D+F)*.25)*.85,min(l,min(min(A,B),min(D,F))),max(l,max(max(A,B),max(D,F))))/max(l,1e-5); }
+  if(uDone<.5) return shade(c,texture(uAO,u).rgb);
+  if(uDone>1.5) return c; // avoid double sharpening and four taps per pixel
+  vec2 e=.8/vec2(textureSize(uTex,0)); vec3 a=textureLod(uTex,u+vec2(e.x,0.),0.).rgb,b=textureLod(uTex,u-vec2(e.x,0.),0.).rgb,d=textureLod(uTex,u+vec2(0.,e.y),0.).rgb,f=textureLod(uTex,u-vec2(0.,e.y),0.).rgb; float l=lum(c),A=lum(a),B=lum(b),D=lum(d),F=lum(f); return c*clamp(l+(l-(A+B+D+F)*.25)*.85,min(l,min(min(A,B),min(D,F))),max(l,max(max(A,B),max(D,F))))/max(l,1e-5); }
 // Film: bright colours give way to white instead of turning into flat neon, as they do on a camera (AgX, after Troy Sobotka; the curve is Benjamin Wrensch's fit).
 vec3 film(vec3 c){ c=mat3(.842479062,.0423282423,.0423756549,.0784336,.878468636,.0784336,.0792237451,.0791661275,.879142974)*max(c,1e-6); c=clamp((log2(c)+12.47393)/16.5,0.,1.); vec3 a=c*c,b=a*a; c=15.5*b*a-40.14*b*c+31.96*b-6.868*a*c+.4298*a+.1191*c-.00232;
   c=pow(max(c,0.),vec3(uPunch)); c=max(mix(vec3(dot(c,vec3(.2126,.7152,.0722))),c,mix(1.10,1.02,uNight)),0.); return pow(clamp(mat3(1.196879005,-.0528968518,-.0529716355,-.0980208811,1.15190313,-.0980434501,-.0990297441,-.0989611768,1.151073673)*c,0.,1.),vec3(2.2)); }
@@ -2388,7 +2390,7 @@ void main(){
   if(uBodyLens>.001){
     c*=mix(vec3(1.),vec3(.975,.997,1.025),uBodyLens)*(1.-.48*uBodyLens*smoothstep(.23,1.,edgeLens));
   }
-  float grain_=float(textureSize(uTex,0).x)>uRes.x+.5?.004:.012;
+  float grain_=(uDone>1.5 || float(textureSize(uTex,0).x)>uRes.x+.5)?.004:.012;
   c+=(h21(gl_FragCoord.xy+fract(t)*91.)-.5)*(grain_+.021*uBodyLens); o=vec4(c*uFade,1.); }
 )GLSL";
 
@@ -3354,8 +3356,8 @@ static std::vector<uint8_t> jpegOf(const std::string &s, int n) {  // n x n texe
 }
 static std::vector<uint8_t> jpeg(const std::string &path, int n) { return jpegOf(slurp(path), n); }
 template <class F>
-static void inParallel(int n, F &&f) {
-  int k = std::min(n, std::max(1, (int)std::thread::hardware_concurrency()));
+static void inParallel(int n, F &&f, int limit = INT_MAX) {
+  int k = std::min({n, limit, std::max(1, (int)std::thread::hardware_concurrency())});
   std::atomic<int> at{0};
   std::vector<std::thread> v;
   for (int i = 0; i < k; i++)
@@ -3947,8 +3949,11 @@ struct Renderer {
     std::vector<std::pair<int, std::vector<uint8_t>>> plain;
     std::mutex one;
     inParallel(K, [&](int k) {
-      std::vector<uint8_t> px = pic(k, 0, N), al = pic(k, 1, N);
-      for (int i = 0; i < N * N; i++) px[i * 4 + 3] = 128 + al[i * 4 + 1] / 2;  // the packer does not care for the colours of what it takes for transparent
+      std::vector<uint8_t> px = pic(k, 0, N);
+      {  // Release the alpha plane before packing the mip chain.
+        const auto al = pic(k, 1, N);
+        for (int i = 0; i < N * N; i++) px[i * 4 + 3] = 128 + al[i * 4 + 1] / 2;
+      }
       for (int l = 0, n = N; l < L; l++, n /= 2) {
         if (l) {
           std::vector<uint8_t> q((size_t)n * n * 4);
@@ -3965,7 +3970,7 @@ struct Renderer {
         if (pack && !z.empty()) gfxBlocks(l, k, n, z.data());
         if (!pack) plain.push_back({k, std::move(px)});
       }
-    });
+    }, N >= 4096 || ram <= (9ull << 30) ? 4 : K);  // bound concurrent RGBA decodes
     for (auto &q : plain) glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, q.first, N, N, 1, GL_RGBA, GL_UNSIGNED_BYTE, q.second.data());
     fprintf(stderr, "%s %d x %d (%s), %d ms\n", label, N, N, pack ? "ASTC" : "RGBA", (int)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - T0).count());
     if (!pack) glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
@@ -4728,12 +4733,16 @@ struct Renderer {
   void clockStart() {
     if (tqTurn = (tqTurn + 1) & 3; tqTurn) return;
     if (!tq[0]) glGenQueries(4, tq);
-    if (tqOn[tqAt]) {
+    // Metal allows only two frames in flight. Its previous timed frame
+    // (four frames ago) is already available. Waiting for the ring to
+    // wrap makes the controller react to a size from 16 frames ago.
+    const int read = gMetal ? (tqAt + 3) & 3 : tqAt;
+    if (tqOn[read]) {
       GLint ok = 0;
-      glGetQueryObjectiv(tq[tqAt], GL_QUERY_RESULT_AVAILABLE, &ok);
+      glGetQueryObjectiv(tq[read], GL_QUERY_RESULT_AVAILABLE, &ok);
       if (ok) {
         GLuint64 ns = 0;
-        glGetQueryObjectui64v(tq[tqAt], GL_QUERY_RESULT, &ns);
+        glGetQueryObjectui64v(tq[read], GL_QUERY_RESULT, &ns);
         float ms = ns * 1e-6f;
         if (ms > .05f && ms < 400) {
           gpuMs = gpuMs == 0 ? ms : lerp(gpuMs, ms, .2f);
@@ -4757,7 +4766,7 @@ struct Renderer {
   void pace() {
     if (fixedPixels) return;
     if (dozing) calm = 0;
-    if (++calm < (gpuMs > budget * 1.15f ? 5 : 12)) return;  // far too slow: every picture until then is a stutter
+    if (++calm < (gMetal && gpuMs > budget * 1.6f ? 2 : gpuMs > budget * 1.15f ? 5 : 12)) return;  // far too slow: every picture until then is a stutter
     float s = scale;
     const bool save = frugal && gpuMs <= budget;
     const float most = save ? budget * .86f : budget, least = save ? .8f : .55f;
@@ -5304,7 +5313,7 @@ struct Renderer {
     tex(TU_D, GL_TEXTURE_2D, bloom[0].tex);
     tex(TU_E, GL_TEXTURE_2D, aoB.tex);
     post.v3("uSunS", ss);
-    post.f("uDone", smooth_ ? 1 : 0);
+    post.f("uDone", smooth_ ? (sharpen ? 2 : 1) : 0);
     post.f("uPunch", fr.pal[12].w>0?fr.pal[12].w:lerp(punch - .02f, punch, fr.envA.x));  // softer by day
     post.f("uVhs", v.vhs);
     post.f("uBodyLens", v.bodyLens);

@@ -1127,6 +1127,9 @@ struct Window {
       saves.open(Saves::folder());
     }
     game.init([this](float k) { loading(k); });
+    // place() can run before saves.open() selects Low on a base M1.
+    // Allocate the same targets here as in the first playable frame.
+    scale = testRide.resolution(pw, ph, 1.f);
     game.warm(0, pw, ph, scale, [this](float k) { loading(.95f + .05f * k); });
     game.in = Input();
     held.none(game.in);

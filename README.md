@@ -8,7 +8,7 @@ GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/Omi
 
 **[Download the latest build for Mac](https://github.com/freapsy/gridlock-metal/releases/latest)** · [Install or update](#install-or-update) · [Contribute](CONTRIBUTING.md)
 
-**Build 96 · West Pier** — Hold **Option (⌥)** while opening the game to jump to the new character in first person. This visit has saves disabled. Open normally to play with your existing Blood profile. High renders at up to 4/3 of the window dimensions, Ultra at up to double, both capped at 3840 × 2160. Low and Medium use dynamic resolution for slower Macs.
+**Build 97 · MacBook performance** — All four presets now adjust the 3D resolution to the GPU load, including during normal play and at West Pier. High starts at up to 1920 pixels across and Ultra at up to 2560. Menus and the HUD keep their full display resolution. Hold **Option (⌥)** while opening the game for a West Pier visit with saves disabled. Open normally to play with your existing Blood profile.
 
 ![GRIDLOCK Metal - Hell's Kitchen Night Rain Reflections](docs/hero-night-rain.jpg)
 
@@ -85,6 +85,8 @@ open "build/GRIDLOCK Blood.app"
 The Makefile builds the Blood static library and its C header, compiles Jolt and the native host, bundles game resources and signs the app locally. Use `make -j4 dev` for a development binary.
 
 ### Gameplay tests
+
+To check performance on a Retina display, run `make build/pier && build/pier bench 2560 1600`. The test skips saved games, checks resolution selection and times the title scene on Low and High. It then measures the same two views at West Pier with the character visible (+) and removed (−), at the same internal resolution. These are offscreen render times with a stationary camera, in milliseconds per frame. Actual play also includes simulation and display timing.
 
 Use a temporary folder for test saves. The separate first-person tests cover shot confirmation, quick taps, body reactions, rate of fire and shooting from both sides of the cockpit.
 

@@ -3200,7 +3200,9 @@ struct Player {
       static Mesh m;
       m.clear();
       MB q(&m);
-      drawPerson(q, s.sk, look, 0);
+      // Only a depth silhouette. Skip close-up hair, facial animation
+      // and the tailored mesh on this invisible copy of the player.
+      drawPerson(q, s.sk, look, 2);
       R.ghost.upload(m, true);
       R.ghostOn = true;
       return;

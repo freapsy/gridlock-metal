@@ -6,12 +6,11 @@
 struct TestRide {
   const char *on = getenv("GRIDLOCK_RIDE");
   bool pier = getenv("GRIDLOCK_PIER_PREVIEW") && !strcmp(getenv("GRIDLOCK_PIER_PREVIEW"),"1");
-  // Keep the 2-D HUD and mouse in backing pixels. Only the 3-D pass
-  // supersamples. Explicit native remains available for slower machines.
+  // Normal play, Option launch and benchmarks all follow the same GPU
+  // budget. Only explicit Pier capture modes may pin the 3-D resolution.
   const char *pixels = pier ? getenv("GRIDLOCK_PIER_PIXELS") : nullptr;
   bool fixed() const {
-    // Don't override non-Pier benchmarks or their adaptive quality settings.
-    return front.quality>=2 && (pier || (!on && gMetal));
+    return pier && front.quality >= 2 && pixels && (!strcmp(pixels, "native") || !strcmp(pixels, "4k"));
   }
   float resolution(int w, int h, float adaptive) const {
     if (!fixed()) return front.sceneScale(w) * adaptive;

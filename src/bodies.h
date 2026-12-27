@@ -1336,9 +1336,11 @@ struct Bodies {
     if (studio) {
       const Face *face = lod == 0 ? &expression : nullptr;
       const vec3 sway = lod < 2 ? tress(s.j[J_HEAD], norm(flat(s.j[J_LOOK]-s.j[J_HEAD]))) : vec3{};
-      // Same anchors, lashes and sway as the mid-distance groom. The
-      // close set replaces only the hair, leaving one shared body and rig.
-      const bool fineLocks = lod == 0 && len(s.j[J_HEAD] - eye) < 4.5f && !beachLocks.empty();
+      // Choose the groom independently so reducing hair density never
+      // swaps a close face for the unanimated distance mesh.
+      const float distance = len(s.j[J_HEAD] - eye);
+      const bool fineLocks = !R.lite && lod == 0 && distance < (R.grade > 2 ? 4.5f : 2.4f) && !beachLocks.empty();
+      const bool lightLocks = R.lite && lod == 0 && distance > 2.4f;
       auto emit = [&](const Part &q) {
         const int layer = q.v.front().layer;
         const bool tissue = layer == 204 || layer == 205;
@@ -1349,15 +1351,19 @@ struct Bodies {
         skin(*mb.out, q, M, pal, 0, moving ? face : nullptr, sway, tail ? b.e[B_HEAD].y-.055f : 0, 0, nullptr, nullptr, 0, &b);
         if (tissue && who >= 0 && (holes || !shots.empty())) bleed(*mb.out, q, first, lod < 2);
       };
-      for (const Part &q : (lod > 0 ? beachFar : beachParts)) {
+      auto hair = [](const Part &q) {
         const int layer = q.v.front().layer;
-        if (!fineLocks || layer < 209 || layer > 212) emit(q);
-      }
+        return layer >= 209 && layer <= 212;
+      };
+      for (const Part &q : (lod > 0 ? beachFar : beachParts))
+        if (!(fineLocks || lightLocks) || !hair(q)) emit(q);
       if (fineLocks) for (const Part &q : beachLocks) emit(q);
+      if (lightLocks) for (const Part &q : beachFar) if (hair(q)) emit(q);
       return true;
     }
     const Part *su = find(b.suit, suitOf(L, h), lod), *ha = find(b.hair, hairOf(L, h), lod);
-    const bool near = !lod && len(s.j[J_HEAD] - eye) < (L.hero ? 7.f : 3.5f);
+    const float detailRange = L.hero && !R.lite ? 7.f : 3.5f;
+    const bool near = !lod && len(s.j[J_HEAD] - eye) < detailRange;
     if (near)
       for (const Piece &q : b.hair)
         if (q.id == hairOf(L, h) && !q.fine.i.empty()) ha = &q.fine;
@@ -1398,7 +1404,7 @@ struct Bodies {
       const Part &beard = b.beard[L.beard == 1];
       const size_t start = mb.out->v.size();
       skin(*mb.out, beard, M, pal, 0, nullptr, {0, 0, 0}, 0, 0, nullptr, form);
-      const float fade = smooth(.65f, 1.f, len(s.j[J_HEAD] - eye) / (L.hero ? 7.f : 3.5f));
+      const float fade = smooth(.65f, 1.f, len(s.j[J_HEAD] - eye) / detailRange);
       if (fade > 0) {
         // Shorten the silhouette continuously. Each ribbon contracts into its own follicle
         // before it leaves the index buffer, even if the camera is zoomed in.
