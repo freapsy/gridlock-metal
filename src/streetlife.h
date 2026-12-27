@@ -654,7 +654,7 @@ static Bodies::Face expressionOf(const NpcS &o, float t, const Skel *pose = null
   const auto f = bloodCall<grid_ped_expression>(&input);
   return {{f.fear, f.pain, f.anger, f.dead, f.blink, f.talk}, f.glance, f.lift, {f.target.x, f.target.y, f.target.z}, f.focus};
 }
-static Skel personSkel(const NpcS &n, const Look &L, const Snap &s) {
+static Skel pedestrianClip(const NpcS &n, const Look &L, const Snap &s) {
   if (n.hold == HD_DIVE) return clipSkel(n.p, n.yaw, CL_ROLL, n.a, L);
   if (n.pose == PK_SIT && n.a < .98f) {
     vec3 f = yawDir(n.yaw), g = n.p + f * ((n.b < 0 ? -.55f : .55f) * (1 - n.a));
@@ -668,8 +668,9 @@ static Skel personSkel(const NpcS &n, const Look &L, const Snap &s) {
         for (int q : {h + 2, (int)(h == J_HIPL ? J_TOEL : J_TOER), (int)(h == J_HIPL ? J_SOL : J_SOR)}) k.j[q].y += g;
         k.j[h + 1] = ik2(k.j[h], k.j[h + 2], THIGH * L.scale, SHIN * L.scale, yawDir(n.yaw) + vec3{0, .3f, 0});
       }  // feet up on a step
-  if (n.pose != PK_RAGDOLL && n.pose != PK_FALLEN && n.pose != PK_COWER && n.pose != PK_PUNCH && n.pose != PK_SIT && n.pose != PK_DRIVE && n.pose != PK_ENTER &&
-      dot(n.p - hero.p, n.p - hero.p) < 28 * 28)
+  const bool pierIdle = L.fem && L.suit == Bodies::SU_BARE && n.pose == PK_NONE;
+  const bool nearGround = dot(n.p - hero.p, n.p - hero.p) < 28 * 28;
+  if (!pierIdle && nearGround && n.pose != PK_RAGDOLL && n.pose != PK_FALLEN && n.pose != PK_COWER && n.pose != PK_PUNCH && n.pose != PK_SIT && n.pose != PK_DRIVE && n.pose != PK_ENTER)
     footing(k, n.p.y, yawDir(n.yaw));
   if (fabsf(n.push) + fabsf(n.bank) > .01f && (n.pose == PK_NONE || n.pose == PK_RUN)) {  // setting off he leans ahead of his feet, stopping he hangs back, in a bend he leans in
     const vec3 F = yawDir(n.yaw), R_{-F.z, 0, F.x}, at = k.j[J_PELVIS];
@@ -696,7 +697,23 @@ static Skel personSkel(const NpcS &n, const Look &L, const Snap &s) {
   }
   auto pose = __builtin_bit_cast(gridlock_PedSkeleton, k);
   bloodCall<grid_ped_gestures>(&pose, &frame);
-  return __builtin_bit_cast(Skel, pose);
+  if (pierIdle) bloodCall<grid_ped_pier_stance>(&pose, &frame);
+  k = __builtin_bit_cast(Skel, pose);
+  if (pierIdle && nearGround) footing(k, n.p.y, yawDir(n.yaw));
+  return k;
+}
+
+static Skel personSkel(const NpcS &n, const Look &L, const Snap &s) {
+  Skel k=pedestrianClip(n,L,s);
+  // Preserve physics-driven joints, prop contacts and authored interactions.
+  const bool freePose=n.pose==PK_NONE || n.pose==PK_RUN || n.pose==PK_SIT ||
+                      n.pose==PK_COWER || n.pose==PK_HANDSUP || n.pose==PK_FALLEN;
+  if (freePose && !n.hold && !n.kit && !L.hold && L.fem && L.suit==Bodies::SU_BARE && !gBodies.beachParts.empty()) {
+    auto pose=__builtin_bit_cast(gridlock_PedSkeleton,k);
+    bloodCall<grid_pier_retarget>(&pose,Bodies::bones(gBodies.beach),B_N,int(n.pose),float(n.a));
+    k=__builtin_bit_cast(Skel,pose);
+  }
+  return k;
 }
 
 static void dog(MB &b, const NpcS &n, bool fine) {
@@ -4092,6 +4109,40 @@ struct Life {
     for (int k = 0; k < total; ++k) walkers[k]->stopT = timers[k];
     for (int k = 0; k < plan.attempts && figs < wantFar; ++k) newcomer(plan);
   }
+  // One visitor, never replace or redress an existing resident. She enters on
+  // a real walk link, and uses the ordinary steering, reactions and snapshots.
+  float lastPierVisit = -120.f;
+  void pierVisit(bool fresh) {
+    if (!bloodCall<grid_ped_pier_visit>(me.x, gEnv.hour, gEnv.rain, gBlock.load())) return;
+    if (!fresh && gTime >= lastPierVisit && gTime-lastPierVisit < 80) return;
+    const int i = slot();
+    if (i < 0) return;
+    auto visitor = [](const Look &l){ return l.fem && l.suit == Bodies::SU_BARE; };
+    for (const Npc &n : folk()) if (n.on && visitor(n.look)) return;
+    for (const Fig &f : fig) if (f.link >= 0 && visitor(gWardrobe[f.look])) return;
+    const vec3 along = norm(flat(hero.look));
+    int best = -1;
+    float cost = 1.e9f;
+    vec3 place{};
+    net.near(me, 42, [&](int k) {
+      const auto &l = at(k);
+      if (l.kind != WalkNet::PIER || fabsf(l.d.z)<.95f || l.len<6 || fabsf(l.p.y-me.y)>3) return;
+      const float s = clampf(dot(me-l.p,l.d)-9.f,2.f,l.len-2.f);
+      vec3 p = spot(l,s,.65f);
+      const float d = len(flat(p-me)), score = fabsf(d-9.f) - 4*dot(norm(flat(p-me)),along) + dot(p-me,l.d)*.25f;
+      if (d<5 || d>std::min(rIn-2,36.f) || score>=cost || (!fresh && seen(p)) ||
+          crowded(p,1.8f) || !stand(p) || carAt(p,.55f)>=0) return;
+      best=k, cost=score, place=p;
+    });
+    if (best<0) return;
+    Npc &n = npc[i];
+    n=Npc();
+    n.on=true, n.id=++ids & 0x7fff, n.link=best, n.lat=.65f;
+    n.p=n.home=place, n.dir=at(best).d, n.gy=place.y, n.yaw=n.face=toYaw(n.dir);
+    n.sp=n.want=1.12f, n.v=n.dir*n.sp, n.guts=.4f, n.stopT=9;
+    n.look=beachLook(), n.lk=gWardrobe.put(n.look);
+    lastPierVisit=gTime;
+  }
   void populate(float dt) {
     if (tick % 60 == 0) {
       tally();
@@ -4133,6 +4184,7 @@ struct Life {
       fill();
     else
       populate(dt);
+    if (fresh || tick % 60 == 0) pierVisit(fresh);
     hushT -= dt;
     fightT -= dt;
     chatter();

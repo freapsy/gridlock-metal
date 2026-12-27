@@ -69,7 +69,9 @@ struct Game {
     ink.init();
     R.makeNoise();
     show(.1f);
-    std::thread bodies([] { gBodies.load(); });
+    std::thread bodies([] {
+      if (!gBodies.load()) fputs("GRIDLOCK: people.bin is missing\n", stderr), std::_Exit(1);  // nobody could be drawn
+    });
     R.init(show);
     bodies.join();
     ui.init();
@@ -1022,7 +1024,7 @@ struct Window {
       gfxSize(pw, ph);
     else
       msg<void>(ctx, "update");
-    scale = front.sceneScale(pw);
+    scale = testRide.resolution(pw,ph,1.f);
     id s = msg<id>(win, "screen");
     double hz = 0;
     if (can(s, "maximumFramesPerSecond")) hz = (double)msg<long>(s, "maximumFramesPerSecond");
@@ -1089,7 +1091,8 @@ struct Window {
       if (game.in.any && gPad) touched = t0;
     }
     testRide.step(t0, cost_, seen(), pw, ph, game.in, held);
-    game.frame(dt, 0, pw, ph, front.sceneScale(pw) * R.scale);
+    R.fixedPixels = testRide.fixed();
+    game.frame(dt, 0, pw, ph, testRide.resolution(pw,ph,R.scale));
     cost_ = (float)(now() - t0) * 1000;
     pace.cost(std::max(cost_, R.gpuMs));
     show();
@@ -1112,8 +1115,12 @@ struct Window {
     }
   }
   void run() {
+    // Holding Option at launch visits West Pier without opening a save.
+    if (!testRide.on && !getenv("GRIDLOCK_PIER_PREVIEW") &&
+        (msg<unsigned long>(cls("NSEvent"), "modifierFlags") & (1UL << 19)))
+      testRide.pier = true;
     open();
-    if (testRide.on)
+    if (testRide.on || testRide.pier)
       saves.open(""), saves.off = true;
     else {
       Saves::adopt(Saves::folder());

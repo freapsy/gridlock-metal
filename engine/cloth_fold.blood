@@ -1,0 +1,284 @@
+namespace gridlock
+
+priv fn fold_b8(x: f32) -> u8 {
+    (clamp(x, 0.0f32, 1.0f32) * 255.0f32 + 0.5f32).to_i32().to_u8()
+}
+
+priv fn fold_fabric(slot: u8) -> bool {
+    slot == 1u8 || slot == 2u8 || slot == 5u8 || slot == 9u8
+}
+
+// Only single-layer jersey and plain jeans lift along the normal.
+priv fn fold_loose(v: SkinVertex) -> bool {
+    let cut = v.layer.to_i32() - 10i32
+    let top = v.slot == 1u8 && ((cut >= 0i32 && cut <= 2i32) || cut == 8i32 || cut == 11i32)
+    let pants = v.slot == 2u8 && (cut <= 3i32 || cut == 8i32 || cut == 11i32)
+    top || pants
+}
+
+priv fn fold_near(s: f32, c: f32, r: f32) -> f32 {
+    let d = s - c
+    let a = maxf(0.0f32, 1.0f32 - 0.30f32 * d * d / (r * r))
+    a * a * a
+}
+
+// Direction of bone i in parent's rest frame, minus its rest direction.
+priv fn fold_seen(bones: [BodyBone], m: [BodyPlace], from: u64, i: u64) -> DynamicsVec needs { Math } {
+    let r = contact_unit(dyn_sub(bones[i].e, bones[i].a))
+    let dir = contact_unit(turn_apply(m[i].r, r))
+    let f = m[from].r
+    let v = contact_unit(DynamicsVec {
+        x: dyn_dot(f.x, dir) / maxf(0.01f32, dyn_dot(f.x, f.x)),
+        y: dyn_dot(f.y, dir) / maxf(0.01f32, dyn_dot(f.y, f.y)),
+        z: dyn_dot(f.z, dir) / maxf(0.01f32, dyn_dot(f.z, f.z))
+    })
+    contact_project(dyn_sub(v, r), contact_unit(dyn_sub(bones[from].e, bones[from].a)))
+}
+
+// How far a sleeve stands off at s along the arm and angle a round it, 0..1: slanted creases that die out round the
+// arm, crossed by a shorter set where the elbow squeezes them.
+priv fn fold_crease(s: f32, a: f32, side: f32, squeeze: f32) -> f32 needs { Math } {
+    let long = 0.5f32 + 0.5f32 * Math.sin(s * 74.0f32 + 2.1f32 * Math.cos(a + side) + 0.9f32 * Math.sin(a * 2.0f32 + s * 11.0f32))
+    let short = 0.5f32 + 0.5f32 * Math.sin(s * 139.0f32 - 2.6f32 * Math.cos(a - 0.8f32) + side * 2.0f32)
+    let dies = 0.55f32 + 0.45f32 * Math.sin(a + s * 27.0f32 + side)
+    long * long * dies * (1.0f32 - 0.35f32 * squeeze) + short * short * short * (0.20f32 + 0.45f32 * squeeze) * (1.0f32 - 0.6f32 * dies)
+}
+
+// sleeve: a cut-out sleeve seen from close by. Any cloth folds there, there are no pockets or buttons to split.
+@export("grid_fold_cloth")
+pub fn fold_cloth(p: [SkinVertex], bones: [BodyBone], m: [BodyPlace], fine: bool, sleeve: bool, mut d: [SkinOut]) needs { Math } {
+    let zero = DynamicsVec { x: 0.0f32, y: 0.0f32, z: 0.0f32 }
+    let u = [DynamicsVec { x: 0.0f32, y: 0.0f32, z: 0.0f32 }; 51]
+    let off = [0.0f32; 51]
+    let limb = [-1i32; 51]
+    let seg_len = [0.0f32; 4]
+    let bend = [0.0f32; 4]
+    let flex = [0.0f32; 4]
+    let joint = [DynamicsVec { x: 0.0f32, y: 0.0f32, z: 0.0f32 }; 4]
+    let top = [DynamicsVec { x: 0.0f32, y: 0.0f32, z: 0.0f32 }; 4]
+
+    for l in 0u64..4u64 {
+        let arm = l < 2u64
+        let o = BONE_ARM + (l % 2u64) * BONE_SIDE
+        let up = o + if arm { 0u64 } else { 19u64 }
+        let low = o + if arm { 1u64 } else { 20u64 }
+        let ids = [up, low, if arm { o + 2u64 } else { low }]
+        seg_len[l] = contact_length(dyn_sub(bones[up].e, bones[up].a))
+        for j in 0u64..3u64 {
+            let i = ids[j]
+            u[i] = contact_unit(dyn_sub(bones[i].e, bones[i].a))
+            off[i] = (if i == up { 0.0f32 } else { seg_len[l] }) - dyn_dot(u[i], bones[i].a)
+            limb[i] = l.to_i32()
+        }
+        joint[l] = fold_seen(bones, m, up, low)
+        top[l] = if arm { zero } else { fold_seen(bones, m, 0u64, up) }
+        bend[l] = 0.13f32 * contact_length(joint[l])
+        flex[l] = 0.13f32 * contact_length(top[l])
+    }
+
+    // Work in rest space before joints bend so pose changes squeeze folds in place.
+    for k in 0u64..p.len() {
+        let v = p[k]
+        if !fold_fabric(v.slot) { continue }
+        d[k].m[1u64] = 0u8
+        let l = -1i32
+        let bone = v.b[0u64].to_u64()
+        let w = 0.0f32
+        let s = 0.0f32
+        let pos = DynamicsVec {
+            x: v.p[0u64].to_f32() / 20000.0f32,
+            y: v.p[1u64].to_f32() / 20000.0f32,
+            z: v.p[2u64].to_f32() / 20000.0f32
+        }
+        for j in 0u64..4u64 {
+            let wj = v.w[j]
+            if wj == 0u8 { break }
+            let bi = v.b[j].to_u64()
+            let lb = limb[bi]
+            if lb < 0i32 || (l >= 0i32 && lb != l) { continue }
+            if l < 0i32 {
+                bone = bi
+                l = lb
+            }
+            let wf = wj.to_f32()
+            w = w + wf
+            s = s + wf * (dyn_dot(u[bi], pos) + off[bi])
+        }
+        let is_loose = fold_loose(v)
+        let load = 0.0f32
+        let phase = 0.0f32
+        let slope = zero
+        if l < 0i32 {
+            if !fine || v.slot != 1u8 || pos.y > 0.31f32 || pos.y < -0.02f32 || !is_loose { continue }
+            // Spare fabric hangs over the waistband, a little higher at the sides.
+            let h = pos.y - 0.76f32 * pos.z * pos.z
+            load = smooth(-0.04f32, 0.05f32, h) * smooth(0.30f32, 0.09f32, h) * 0.21f32
+            phase = h * 62.0f32 + pos.x * 11.0f32 + pos.z * 13.0f32 + v.layer.to_f32() * 2.4f32
+            slope = DynamicsVec { x: 11.0f32, y: 62.0f32, z: 13.0f32 - 94.0f32 * pos.z }
+        } else {
+            let lu = l.to_u64()
+            let arm = l < 2i32
+            s = s / w
+            d[k].m[1u64] = fold_b8(s / 1.1f32)
+            let rn = DynamicsVec {
+                x: v.n[0u64].to_f32() / 127.0f32,
+                y: v.n[1u64].to_f32() / 127.0f32,
+                z: v.n[2u64].to_f32() / 127.0f32
+            }
+            let mid = seg_len[lu]
+            let end = if arm { mid + 0.20f32 } else { mid * 1.86f32 }
+            let jl = fold_near(s, mid, if arm { 0.085f32 } else { 0.115f32 })
+                * ((if arm { 0.25f32 } else { 0.18f32 }) + bend[lu] + 0.87f32 * maxf(0.0f32, dyn_dot(rn, joint[lu])))
+            let el = fold_near(s, end, 0.075f32) * if arm { 0.31f32 } else { 0.47f32 }
+            let tl = if arm {
+                0.0f32
+            } else {
+                fold_near(s, 0.05f32, 0.09f32) * (0.15f32 + flex[lu] + 0.87f32 * maxf(0.0f32, dyn_dot(rn, top[lu])))
+            }
+            if sleeve && arm {
+                // Loose all the way down, most at the elbow and above the cuff; the cuff itself stays closed round the wrist.
+                let squeeze = clamp(jl * 1.6f32, 0.0f32, 1.0f32)
+                let size = 0.0085f32 * (0.50f32 + 0.35f32 * squeeze + 0.55f32 * el) * smooth(0.225f32, 0.185f32, s - mid) * w / 255.0f32
+                let e1 = contact_unit(contact_project(DynamicsVec { x: 0.0f32, y: 0.0f32, z: 1.0f32 }, u[bone]))
+                let e2 = contact_cross(u[bone], e1)
+                let from = contact_project(dyn_sub(pos, bones[bone].a), u[bone])
+                let a = Math.atan2(dyn_dot(from, e2), dyn_dot(from, e1))
+                let side = lu.to_f32() * 1.9f32
+                let h = fold_crease(s, a, side, squeeze)
+                let ds = (fold_crease(s + 0.002f32, a, side, squeeze) - h) * size / 0.002f32
+                let da = (fold_crease(s, a + 0.05f32, side, squeeze) - h) * size / (0.05f32 * maxf(0.03f32, contact_length(from)))
+                let round = dyn_sub(dyn_mul(e2, Math.cos(a)), dyn_mul(e1, Math.sin(a)))
+                let on = d[k].n
+                d[k].p = dyn_add(d[k].p, dyn_mul(on, h * size))
+                d[k].n = contact_unit(dyn_sub(on, contact_project(turn_apply(m[bone].r, dyn_add(dyn_mul(u[bone], ds), dyn_mul(round, da))), on)))
+                d[k].c[3u64] = fold_b8(1.0f32 - (0.10f32 + 0.45f32 * squeeze) * (1.0f32 - 0.8f32 * h) * minf(1.0f32, size / 0.004f32))
+                continue
+            }
+            load = clamp(w / 255.0f32 * maxf(jl, maxf(el, tl)), 0.0f32, 1.0f32)
+            let bias = DynamicsVec { x: 17.0f32, y: 0.0f32, z: if lu % 2u64 == 1u64 { 14.0f32 } else { -14.0f32 } }
+            let freq = if arm { 83.0f32 } else { 64.0f32 }
+            phase = (s - mid) * freq + dyn_dot(pos, bias) + l.to_f32() * 1.7f32
+            slope = dyn_add(dyn_mul(u[bone], freq), bias)
+        }
+        if load < 0.02f32 { continue }
+        if !fine || !is_loose {
+            d[k].c[3u64] = fold_b8(1.0f32 - load)
+            continue
+        }
+        let wave = 0.5f32 + 0.5f32 * Math.sin(phase)
+        let lift = 0.0054f32 * load
+        // Keep shading in sharp bends while tapering extra thickness to zero at the joint.
+        let room = if l < 0i32 {
+            1.0f32
+        } else {
+            let lu = l.to_u64()
+            1.0f32 - smooth(0.03f32, 0.085f32, bend[lu]) * smooth(0.19f32, 0.065f32, dyn_abs(s - seg_len[lu]))
+        }
+        let on = d[k].n
+        d[k].p = dyn_add(d[k].p, dyn_mul(on, lift * wave * room))
+        let tilt = dyn_mul(contact_project(turn_apply(m[bone].r, slope), on), 0.5f32 * lift * Math.cos(phase))
+        d[k].n = contact_unit(dyn_sub(on, tilt))
+        d[k].c[3u64] = fold_b8(1.0f32 - load * (1.0f32 - 0.52f32 * wave))
+    }
+}
+
+test "fold_cloth sharp elbow bend shades and guards slots" {
+    provide { Math } {
+        let zero = DynamicsVec { x: 0.0f32, y: 0.0f32, z: 0.0f32 }
+        let eye = BodyTurn {
+            x: DynamicsVec { x: 1.0f32, y: 0.0f32, z: 0.0f32 },
+            y: DynamicsVec { x: 0.0f32, y: 1.0f32, z: 0.0f32 },
+            z: DynamicsVec { x: 0.0f32, y: 0.0f32, z: 1.0f32 }
+        }
+        let bones = [BodyBone { a: zero, e: DynamicsVec { x: 0.0f32, y: 1.0f32, z: 0.0f32 } }; 51]
+        bones[5u64] = BodyBone { a: zero, e: DynamicsVec { x: 0.0f32, y: -0.3f32, z: 0.0f32 } }
+        bones[6u64] = BodyBone {
+            a: DynamicsVec { x: 0.0f32, y: -0.3f32, z: 0.0f32 },
+            e: DynamicsVec { x: 0.0f32, y: -0.6f32, z: 0.0f32 }
+        }
+        let m = [BodyPlace { r: eye, t: zero }; 51]
+        m[6u64] = BodyPlace {
+            r: BodyTurn {
+                x: DynamicsVec { x: 1.0f32, y: 0.0f32, z: 0.0f32 },
+                y: DynamicsVec { x: 0.0f32, y: 0.0f32, z: 1.0f32 },
+                z: DynamicsVec { x: 0.0f32, y: -1.0f32, z: 0.0f32 }
+            },
+            t: zero
+        }
+        let verts = [
+            SkinVertex {
+                p: [0i16, -6000i16, 0i16], uv: [0u16, 0u16], n: [0i8, 0i8, -127i8],
+                layer: 10u8, slot: 1u8, pad: 0u8, b: [5u8, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8]
+            },
+            SkinVertex {
+                p: [0i16, -6000i16, 0i16], uv: [0u16, 0u16], n: [0i8, 0i8, -127i8],
+                layer: 14u8, slot: 1u8, pad: 0u8, b: [5u8, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8]
+            },
+            SkinVertex {
+                p: [0i16, -6000i16, 0i16], uv: [0u16, 0u16], n: [0i8, 0i8, -127i8],
+                layer: 10u8, slot: 0u8, pad: 0u8, b: [5u8, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8]
+            }
+        ]
+        let outs = [SkinOut {
+            p: zero, n: DynamicsVec { x: 0.0f32, y: 0.0f32, z: -1.0f32 }, u: 0.0f32, v: 0.0f32,
+            c: [255u8, 255u8, 255u8, 200u8], m: [0u8, 99u8, 0u8, 0u8]
+        }; 3]
+        fold_cloth(verts, bones, m, true, false, mut outs)
+        assert outs[0u64].m[1u64] == 70u8
+        assert outs[0u64].c[3u64] == 66u8
+        assert dyn_abs(outs[0u64].p.z) < 0.00001f32
+        assert outs[0u64].n.y > 0.15f32
+        assert outs[1u64].m[1u64] == 70u8
+        assert outs[1u64].c[3u64] == 0u8
+        assert outs[1u64].n.z == -1.0f32
+        assert outs[2u64].m[1u64] == 99u8
+        assert outs[2u64].c[3u64] == 200u8
+    }
+}
+
+test "fold_cloth loose torso fold respects fine flag" {
+    provide { Math } {
+        let zero = DynamicsVec { x: 0.0f32, y: 0.0f32, z: 0.0f32 }
+        let eye = BodyTurn {
+            x: DynamicsVec { x: 1.0f32, y: 0.0f32, z: 0.0f32 },
+            y: DynamicsVec { x: 0.0f32, y: 1.0f32, z: 0.0f32 },
+            z: DynamicsVec { x: 0.0f32, y: 0.0f32, z: 1.0f32 }
+        }
+        let bones = [BodyBone { a: zero, e: DynamicsVec { x: 0.0f32, y: 1.0f32, z: 0.0f32 } }; 51]
+        let m = [BodyPlace { r: eye, t: zero }; 51]
+        let verts = [SkinVertex {
+            p: [0i16, 3000i16, 0i16], uv: [0u16, 0u16], n: [0i8, 0i8, 127i8],
+            layer: 10u8, slot: 1u8, pad: 0u8, b: [0u8, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8]
+        }; 1]
+        let o_fine = [SkinOut {
+            p: zero, n: DynamicsVec { x: 0.0f32, y: 0.0f32, z: 1.0f32 }, u: 0.0f32, v: 0.0f32,
+            c: [255u8, 255u8, 255u8, 255u8], m: [0u8, 99u8, 0u8, 0u8]
+        }; 1]
+        let o_coarse = [SkinOut {
+            p: zero, n: DynamicsVec { x: 0.0f32, y: 0.0f32, z: 1.0f32 }, u: 0.0f32, v: 0.0f32,
+            c: [255u8, 255u8, 255u8, 255u8], m: [0u8, 99u8, 0u8, 0u8]
+        }; 1]
+        fold_cloth(verts, bones, m, true, false, mut o_fine)
+        fold_cloth(verts, bones, m, false, false, mut o_coarse)
+        assert o_fine[0u64].m[1u64] == 0u8
+        assert o_fine[0u64].p.z > 0.0005f32
+        assert o_fine[0u64].c[3u64] < 255u8
+        assert o_coarse[0u64].m[1u64] == 0u8
+        assert o_coarse[0u64].p.z == 0.0f32
+        assert o_coarse[0u64].c[3u64] == 255u8
+    }
+}
+
+test "fold_crease varies along and round the sleeve and stays small" {
+    provide { Math } {
+        let lo = 9.0f32
+        let hi = -9.0f32
+        for k in 0u64..400u64 {
+            let h = fold_crease(k.to_f32() * 0.0013f32, k.to_f32() * 0.37f32, 1.9f32, 0.5f32)
+            if h < lo { lo = h }
+            if h > hi { hi = h }
+        }
+        assert lo >= 0.0f32 && lo < 0.05f32
+        assert hi > 0.5f32 && hi < 1.3f32
+    }
+}

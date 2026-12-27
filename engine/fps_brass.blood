@@ -1,0 +1,134 @@
+namespace gridlock
+
+// A spent case is a thin rod. It meets the floor with one rim at a time, so
+// a flat landing rings twice and a steep one kicks the other end over.
+@repr(C) pub struct SpentCase {
+    p: DynamicsVec, v: DynamicsVec, w: DynamicsVec, q: TrafficQuaternion
+    age: f32, length: f32, radius: f32, bounces: i32
+}
+@derive(Copy) @repr(C) pub struct CaseFloor { height: f32, soft: bool, wood: bool }
+
+priv const CASE_LIFE: f32 = 3.6
+priv const CASE_STILL: i32 = 3
+
+priv fn case_rim(mut c: SpentCase, floor: CaseFloor, side: f32) -> f32 needs { Math } {
+    let axis = skate_rotate(c.q,DynamicsVec { x:1.0,y:0.0,z:0.0 })
+    let flat = Math.sqrt(maxf(0.0,1.0-axis.y*axis.y))
+    let arm = dyn_mul(axis,side*c.length*0.5)
+    arm.y -= c.radius*flat
+    let deep = floor.height-(c.p.y+arm.y)
+    if deep <= 0.0 { return 0.0 }
+    c.p.y += deep
+    let u = dyn_add(c.v,contact_cross(c.w,arm))
+    if u.y >= 0.0 { return 0.0 }
+    // Unit mass. The rod turns easily end over end, so most of a blow at the
+    // rim goes into the tumble and little into the next hop.
+    let inertia = c.length*c.length/12.0+c.radius*c.radius*0.5
+    let up = DynamicsVec { x:0.0,y:1.0,z:0.0 }
+    let lever = contact_cross(arm,up)
+    let heavy = 1.0+dyn_dot(lever,lever)/inertia
+    let bounce = if floor.soft { 0.05f32 } else if u.y > -0.30 { 0.0f32 } else if floor.wood { 0.36f32 } else { 0.48f32 }
+    let push = -(1.0+bounce)*u.y/heavy
+    let slide = DynamicsVec { x:u.x,y:0.0,z:u.z }
+    let speed = contact_length(slide)
+    let impulse = dyn_mul(up,push)
+    if speed > 0.0001 {
+        let t = dyn_mul(slide,1.0/speed)
+        let turn = contact_cross(arm,t)
+        let grip = if floor.soft { 1.4f32 } else { 0.34f32 }
+        let drag = minf(grip*push,speed/(1.0+dyn_dot(turn,turn)/inertia))
+        impulse = dyn_sub(impulse,dyn_mul(t,drag))
+    }
+    c.v = dyn_add(c.v,impulse)
+    c.w = dyn_add(c.w,dyn_mul(contact_cross(arm,impulse),1.0/inertia))
+    let spin = contact_length(c.w)
+    if spin > 70.0 { c.w = dyn_mul(c.w,70.0/spin) }
+    -u.y
+}
+
+// Returns how hard the case rang, metres per second, or zero.
+@export("grid_case_step")
+pub fn case_step(mut c: SpentCase, floor: CaseFloor, dt: f32) -> f32 needs { Math, FpsTrig } {
+    if c.age >= CASE_LIFE || dt <= 0.0 { return 0.0 }
+    c.age += dt
+    if c.bounces >= CASE_STILL { return 0.0 }
+    let hard = 0.0f32
+    // A 19 mm rod turns too far in a whole step at 30 frames a second.
+    let n = clamp(Math.floor(dt*240.0+0.5),1.0,16.0)
+    let h = dt/n
+    let i = 0.0f32
+    let touched = false
+    while i < n {
+        i += 1.0
+        c.v.y -= 9.81*h
+        c.p = dyn_add(c.p,dyn_mul(c.v,h))
+        let speed = contact_length(c.w)
+        if speed > 0.0001 {
+            c.q = sync_normalize(sync_compose(step_orientation(dyn_mul(c.w,1.0/speed),speed*h*0.5),c.q))
+        }
+        let a = case_rim(mut c,floor,1.0)
+        let b = case_rim(mut c,floor,-1.0)
+        hard = maxf(hard,maxf(a,b))
+        if a > 0.0 || b > 0.0 { touched = true }
+    }
+    if touched {
+        let axis = skate_rotate(c.q,DynamicsVec { x:1.0,y:0.0,z:0.0 })
+        let rate = if floor.soft { 30.0f32 } else { 2.4f32 }
+        let keep = Math.exp(-rate*dt)
+        c.w = dyn_mul(c.w,keep)
+        c.v.x *= keep
+        c.v.z *= keep
+        let slow = dyn_dot(c.v,c.v) < 0.012 && dyn_abs(axis.y) < 0.16
+        if hard > 0.45 && c.bounces < 2 { c.bounces += 1 }
+        if slow || (floor.soft && dyn_abs(c.v.y) < 0.3 && dyn_abs(axis.y) < 0.5) {
+            c.bounces = CASE_STILL
+            c.v = DynamicsVec { x:0.0,y:0.0,z:0.0 }
+            c.w = c.v
+            c.p.y = floor.height+c.radius
+        }
+    }
+    if floor.soft || hard < 0.45 { 0.0 } else { hard }
+}
+
+test "spent case tumbles, rings and comes to lie flat" {
+    provide { Math, FpsTrig } {
+        let floor = CaseFloor { height:0.0,soft:false,wood:false }
+        let rates = [30.0f32,60.0,120.0]
+        for r in 0u64..3u64 {
+            for k in 0i32..12i32 {
+                let tilt = k.to_f32()*0.5
+                let c = SpentCase {
+                    p:DynamicsVec { x:0.0,y:1.3,z:0.0 }, v:DynamicsVec { x:1.6,y:1.4,z:-0.2 },
+                    w:DynamicsVec { x:4.0,y:9.0,z:26.0 },
+                    q:step_orientation(DynamicsVec { x:0.0,y:0.0,z:1.0 },tilt),
+                    age:0.0,length:0.019,radius:0.005,bounces:0
+                }
+                let rings = 0i32
+                let deepest = 1.0f32
+                let steps = (rates[r]*3.2).to_i32()
+                for i in 0i32..steps {
+                    if case_step(mut c,floor,1.0/rates[r]) > 0.0 { rings += 1 }
+                    deepest = minf(deepest,c.p.y)
+                }
+                assert rings >= 1 && rings < 14
+                assert c.bounces == CASE_STILL
+                assert dyn_abs(c.p.y-0.005) < 0.0001 && deepest > 0.0
+                let far = c.p.x*c.p.x+c.p.z*c.p.z
+                assert far > 0.1 && far < 16.0
+            }
+        }
+    }
+}
+
+test "grass swallows a case without a sound" {
+    provide { Math, FpsTrig } {
+        let floor = CaseFloor { height:0.0,soft:true,wood:false }
+        let c = SpentCase {
+            p:DynamicsVec { x:0.0,y:0.5,z:0.0 }, v:DynamicsVec { x:0.5,y:0.0,z:0.0 },
+            w:DynamicsVec { x:0.0,y:0.0,z:20.0 }, q:TrafficQuaternion { x:0.0,y:0.0,z:0.0,w:1.0 },
+            age:0.0,length:0.058,radius:0.0092,bounces:0
+        }
+        for i in 0i32..120i32 { assert case_step(mut c,floor,1.0/60.0) == 0.0 }
+        assert c.bounces == CASE_STILL
+    }
+}

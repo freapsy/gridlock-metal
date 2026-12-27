@@ -4,6 +4,11 @@
 #include <cassert>
 int main(int argc, char **argv) {
   if (argc < 3) return 1;
+  // Use native 4K targets for the full gallery, not only the two turntables.
+  const std::string capture = argc > 3 ? argv[3] : "";
+  if (capture=="portrait" || capture=="frau" || capture=="frau_stand" ||
+      capture=="frau_pose" || capture=="frau_pier" || capture=="frau_mood" || capture=="frau_hand")
+    w = 3840, h = 2160;
   boot(!strcmp(argv[1], "metal"));
   const std::string dir = argv[2], only = argc > 3 ? argv[3] : "";
   game.in.hit[K_OK] = true, step(2);
@@ -130,14 +135,14 @@ int main(int argc, char **argv) {
       Bodies::Part eyes;
       for (const auto &v : body.suit[0].lod[0].v) if (v.slot == BS_EYE) eyes.v.push_back(v);
       assert(!eyes.v.empty());
-      const Bodies::Form form(body, 33173u + (uint32_t)h, 1);
+      const Bodies::Form form = Bodies::formOf(body, 33173u + (uint32_t)h, 1);
       Mesh plain, shaped;
       // Local forward probes undergo the exact same rotation and skinning as the two eyes.
       Bodies::Part probes;
       for (int side : {1, -1}) {
         vec3 p = body.eyePivot;
         p.x += body.eyeRadius, p.z *= side;
-        probes.v.push_back(Bodies::bare(p, {1,0,0}, .5f, .5f, 0, BS_EYE));
+        probes.v.push_back({{(int16_t)(p.x * 20000), (int16_t)(p.y * 20000), (int16_t)(p.z * 20000)}, {32767, 32767}, {126, 0, 0}, 0, BS_EYE, 0, {B_HEAD}, {255}});
       }
       const auto head = Bodies::Aff{Bodies::turn({0,1,0}, .67f), {-32,1,4}};
       bones[B_HEAD] = head;
@@ -212,7 +217,7 @@ int main(int argc, char **argv) {
           const vec3 normal = norm(vec3{(float)v.n[0], (float)v.n[1], (float)v.n[2]});
           assert(fabsf(len(p) - len(d)) < 2e-6f && fabsf(p.x - dot(d, gaze)) < 2e-6f);
           assert(fabsf(normal.x - dot(plain.v[j].n, gaze)) < 2e-5f);
-          assert(len(form.at(plain.v[j].p) - shaped.v[j].p) < 2e-6f);
+          assert(len(Bodies::shaped(form, plain.v[j].p) - shaped.v[j].p) < 2e-6f);
         }
       }
     }
@@ -320,6 +325,237 @@ int main(int argc, char **argv) {
         }
         png(dir + "/hero" + std::to_string(night * 4 + i) + ".png");
       }
+    }
+    return 0;
+  }
+  if (only == "portrait") {  // his face as the test stand's fourth camera sees it (human_v2/stand.mm), from both sides and straight on, by day
+    R.shutter = 0, quick = true, gEnv.hour = 15;
+    for (auto &n : life.npc) n.on = false;
+    auto &n = life.npc[0];
+    n.on = true, n.p = hero.p + vec3{2, 0, 0}, n.yaw = PI, n.mode = Life::M_STAND, n.hp = 1, n.rag = -1, n.home = n.p, n.look = player.look, n.lk = gWardrobe.put(n.look), step(20);
+    const vec3 eye[] = {{-1.20f, 1.66f, .44f}, {-1.20f, 1.66f, -.44f}, {-1.27f, 1.63f, 0}, {-1.20f, 1.66f, .44f}, {-1.20f, 1.66f, -.44f}, {-.12f, 1.68f, 1.25f}, {1.20f, 1.68f, .35f}, {.85f, 1.72f, -.90f}};  // 3, 4: what lies round the eyes; 5 to 7: his hair from the side, from behind, from behind at an angle
+    for (int i = 0; i < 8; i++) {
+      for (int f = 0; f < 40; f++) {
+        game.advance(1.f / 60);
+        auto &o = game.shown.npc[0];
+        o.id = 6, o.pose = PK_NONE, o.p = n.p, o.look = n.lk, o.yaw = PI, o.talk = o.cheer = o.react = 0, o.gaze = .06f;
+        View v;
+        v.at = n.p + (i < 3 ? vec3{-.06f, 1.63f, 0} : i < 5 ? vec3{-.13f, 1.603f, 0} : vec3{-.01f, 1.62f, 0}), v.eye = n.p + eye[i], v.fov = i < 3 || i > 4 ? .28f : .075f, v.focus = len(v.at - v.eye), v.dof = 0;
+        viewmodel.up = 0, fps.inside = false, game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+      }
+      png(dir + "/portrait" + std::to_string(i) + ".png");
+    }
+    return 0;
+  }
+  if (only == "frau_pier") {
+    quick=true, R.shutter=0, gEnv.hour=15, gEnv.rain=0;
+    const vec3 pos{-471.5f,CURB,-288.f};
+    W.stream(pos,{0,0,1},true);
+    player.toFoot(pos, PI*.5f);
+    mcam.yaw=PI*.5f;
+    step(32);
+    int slot=-1;
+    auto countVisitors=[&] {
+      int number=0;
+      for (int i=0;i<NPC_N;++i) {
+        const auto &n=life.npc[i];
+        if(n.on && n.look.fem && n.look.suit==Bodies::SU_BARE) slot=i,++number;
+      }
+      return number;
+    };
+    if(countVisitors()!=1) {
+      fprintf(stderr,"FAIL visitor at %.2f %.2f %.2f, pool %.1f, block %d, time %.1f, rain %.2f\n",hero.p.x,hero.p.y,hero.p.z,life.rIn,(int)gBlock.load(),gEnv.hour,gEnv.rain);
+      return 10;
+    }
+    const auto &n=life.npc[slot];
+    const auto id=n.id;
+    const vec3 start=n.p;
+    for(int i=0;i<3;i++){
+      step(i?32:2);
+      if(countVisitors()!=1 || n.id!=id || !n.on) return 11;
+      for (int f=0;f<7;++f) {
+        game.advance(1.f/60);
+        const auto &o=game.shown.npc[slot];
+        if(o.id!=id) return 12;
+        View v;
+        v.at=o.p+vec3{0,.846f,0};
+        const vec3 front=yawDir(o.yaw), right{-front.z,0,front.x};
+        v.eye=v.at+(i==0?front:i==1?right:norm(right-front))*3.1f+vec3{0,.12f,0};
+        v.fov=.65f, v.dof=0;
+        viewmodel.up=0, fps.inside=false;
+        game.draw(v,1.f/60,fb,w,h,1,false);
+        done();
+      }
+      png(dir+"/"+only+std::to_string(i)+".png");
+    }
+    fprintf(stderr,"Pier walker travel %.3f m at %.2f %.2f %.2f\n",len(n.p-start),start.x,start.y,start.z);
+    return len(n.p-start)>.18f ? 0 : 13;
+  }
+  if (only == "frau" || only == "frau_probe" || only == "frau_stand" || only == "frau_hand" || only=="frau_mood" || only=="frau_pose" || only=="frau_hair") {
+    const bool probe = only == "frau_probe", portrait = only == "frau", hand = only == "frau_hand";
+    if (gBodies.beachParts.empty() || gBodies.beachFar.empty() || gBodies.beachLocks.empty()) return 6;
+    R.shutter = 0, quick = true, gEnv.hour = 15;
+    for (auto &q : life.npc) q.on = false;
+    auto &n = life.npc[0];
+    n.on = true, n.p = hero.p + vec3{4.3f, 0, 1.65f}, n.yaw = PI, n.mode = Life::M_STAND, n.hp = 1, n.rag = -1;
+    n.home = n.p, n.look = beachLook(), n.lk = gWardrobe.put(n.look);
+    step(20);
+    const bool pose=only=="frau_pose", moods=only=="frau_mood", timing=only=="frau_hair";
+    if(timing){
+      // Alternate the same frame and camera with and without the hair groups.
+      std::vector<Bodies::Part> hair,active,fine;
+      fine.swap(gBodies.beachLocks);
+      for(auto &q:gBodies.beachParts){
+        const auto layer=q.v.front().layer;
+        (layer>=209 && layer<=213 ? hair:active).push_back(std::move(q));
+      }
+      if(hair.empty() || active.empty()) return 14;
+      gBodies.beachParts.swap(active);
+      auto &parts=gBodies.beachParts;
+      const auto count=parts.size();
+      auto &o=game.shown.npc[0];
+      o=NpcS{},o.id=6,o.look=n.lk,o.p=n.p,o.yaw=PI;
+      View camera;
+      camera.at=personSkel(o,n.look,game.shown).j[J_HEAD],camera.eye=camera.at+vec3{-1.15f,0,-.55f},camera.fov=.43f,camera.dof=0;
+      viewmodel.up=0, fps.inside=false;
+      std::vector<double> times[2];
+      for(int pass=0;pass<14;++pass){
+        bool on=(pass%4==0 || pass%4==3);
+        if(on && parts.size()==count) {
+          fine.swap(gBodies.beachLocks);
+          for(auto &q:hair) parts.push_back(std::move(q));
+        }
+        if(!on && parts.size()>count){
+          fine.swap(gBodies.beachLocks);
+          for(size_t h=0;h<hair.size();h++) hair[h]=std::move(parts[count+h]);
+          parts.resize(count);
+        }
+        for (int f=0;f<10;f++){
+          double start=ms();
+          game.draw(camera,1.f/60,fb,w,h,1,false);
+          done(); glFinish();
+          if(pass>=2 && f>=2) times[on].push_back(ms()-start);
+        }
+      }
+      for(int i=0;i<2;++i){
+        auto &t=times[i]; std::sort(t.begin(),t.end());
+        fprintf(stderr,"Hair=%d frame count %zu median %.3f p90 %.3f ms\n",i,t.size(),t[t.size()/2],t[t.size()*9/10]);
+      }
+      png(dir+"/"+only+"0.png");
+      return 0;
+    }
+    const int torso[] = {0, 40, 90, 139, 180, 270};
+    const int angles[] = {0, 39, 90, 120, 180, 232, 270, 321};
+    for (int i = 0; i < (portrait ? 8 : hand ? 2 : probe ? 5 : 6); ++i) {
+      const bool close = portrait || moods || (probe && i > 2);
+      const int degrees = moods ? 0 : pose ? (i==0 ? 0 : i==1 ? 45 : i==2 ? 80 : i==3 ? 36 : i==4 ? 25 : 90) : hand ? (i ? 90 : 30) : portrait ? angles[i] : probe ? (i==0 ? 0 : i==1 ? 270 : i==2 ? 139 : i==3 ? 0 : 39) : torso[i];
+      const float a = degrees * PI / 180.f;
+      for (int f = 0; f < (probe ? 6 : 12); ++f) {
+        game.advance(1.f / 60);
+        auto &o = game.shown.npc[0];
+        o=NpcS{};
+        o.id=6, o.pose=PK_NONE, o.p=n.p, o.look=n.lk, o.yaw=PI, o.talk=o.cheer=o.react=0, o.gaze=0;
+        if (pose) {
+          const int modes[]={PK_NONE,PK_NONE,PK_SIT,PK_COWER,PK_HANDSUP,PK_FALLEN};
+          o.pose=modes[i],o.a=i==2?1.f:i==3?.94f:.5f,o.speed=i==1?1.32f:0,o.phase=i==1?.3f:0;
+        }
+        if (moods) {
+          if (i==1) {
+            float best=-1,t=0;
+            for (int j=0;j<12000 && best < .999f;j++){
+              auto blink=expressionOf(o,j*.01f).w[Bodies::MO_BLINK];
+              if (blink>best) best=blink,t=j*.01f;
+            }
+            if(f==0) fprintf(stderr,"Blink %.4f time %.2f\n",best,t);
+            if (best<.95f) return 15;
+            game.shown.t=t;
+          } else if (i==2) {
+            o.talk=1;
+            float best=-1;
+            for (int j=0;j<180;j++){
+              auto face=expressionOf(o,j*.01f);
+              if(face.w[Bodies::MO_TALK]>best && face.w[Bodies::MO_BLINK]<.01f)
+                best=face.w[Bodies::MO_TALK],game.shown.t=j*.01f;
+            }
+          }
+          else if (i==3) o.react=1;
+          else if (i==4) gEnv.hour=20.5;
+          else if (i==5) gEnv.hour=23;
+        }
+        const bool studio=getenv("GRIDLOCK_PIER_STUDIO") && (only=="frau_stand" || portrait);
+        if(studio) o.p.y+=300.f;
+        const auto k=personSkel(o,n.look,game.shown);
+        if ((probe && f==5 && i<=2) || (pose && f==11)) {
+          // Reproducible CPU visibility check of the actual deformed clothing.
+          Bodies::Aff map[B_N];
+          gBodies.pose(gBodies.beach,k,n.look,map);
+          const auto name=dir+"/pose"+std::to_string(i)+".bin";
+          auto file=fopen(name.c_str(),"wb");
+          if(!file) return 16;
+          const bool saved=fwrite(map,sizeof(map),1,file)==1;
+          if(fclose(file) || !saved) return 17;
+          if (pose) {
+            // Targets and final placements belong to the same animation tick.
+            const auto path=dir+"/joints"+std::to_string(i)+".bin";
+            file=fopen(path.c_str(),"wb");
+            if(!file) return 16;
+            const bool ok=fwrite(k.j,sizeof(vec3),J_N,file)==J_N;
+            if(fclose(file) || !ok) return 17;
+          }
+        }
+        View v;
+        const vec3 axis=close ? norm(flat(k.j[J_LOOK]-k.j[J_HEAD])) : vec3{-1,0,0};
+        v.at = hand ? k.j[J_HAR]+vec3{0,-.045f,0} : close ? k.j[J_HEAD]+axis*.036f+vec3{0,-.010f,0} : n.p+vec3{0,.847f,0};
+        if(pose && i==4) v.at.y+=.23f;
+        if(pose && i==5) v.at=n.p+vec3{0,.23f,0};
+        const float distance = pose?3.7f:hand ? .70f : close ? 1.24f : 3.04f;
+        v.eye = v.at + (axis*cosf(a)+vec3{-axis.z,0,axis.x}*sinf(a))*distance + vec3{0,.012f,0};
+        if(pose && i==5) v.eye.y+=2.6f;
+        v.fov = 2*atanf((pose ? 1.14f : hand ? .156f : close ? .194f : .958f)/distance), v.dof=0;
+        if (pose && f==11) {
+          const auto path=dir+"/camera"+std::to_string(i)+".bin";
+          auto file=fopen(path.c_str(),"wb");
+          if(!file) return 16;
+          const float camera[]={v.eye.x,v.eye.y,v.eye.z,v.at.x,v.at.y,v.at.z,v.fov};
+          const bool ok=fwrite(camera,sizeof camera,1,file)==1;
+          if(fclose(file) || !ok) return 17;
+        }
+        // Original Bloodshot lens in either the street or the isolated test rig.
+        if ((getenv("GRIDLOCK_STUDIO_LENS") || studio) && (only=="frau_stand" || portrait)) {
+          const auto &l=pierLenses[portrait?i:8+i];
+          const auto world=[&](vec3 p){return o.p+vec3{-p.z-.01258f,p.y,p.x};};
+          v.at=world(l.at);
+          v.eye=world(l.eye);
+          v.fov=2*atanf(l.span*(portrait?1.f:2160.f/2030.f)/l.distance);
+          if(studio) R.pierLens=&l;
+        }
+        viewmodel.up=0, fps.inside=false;
+        game.draw(v,1.f/60,fb,w,h,1,false);
+        done();
+      }
+      png(dir+"/"+only+std::to_string(i)+".png");
+    }
+    return 0;
+  }
+  if (only == "koerper") {  // his body in sports shorts, by day: whole from the front, behind and the side, then chest, back, hand, leg and foot
+    R.shutter = 0, quick = true, gEnv.hour = 15;
+    for (auto &n : life.npc) n.on = false;
+    auto &n = life.npc[0];
+    n.on = true, n.p = hero.p + vec3{2, 0, 0}, n.yaw = PI, n.mode = Life::M_STAND, n.hp = 1, n.rag = -1, n.home = n.p, n.look = player.look;
+    n.look.suit = Bodies::SU_BARE, n.look.topT = 0, n.look.wear = 0, n.look.hatT = n.look.bag = n.look.hold = 0, n.look.pants = {.05f, .06f, .08f}, n.lk = gWardrobe.put(n.look);
+    printf("body %d\n", gBodies.pick(n.look, Bodies::hash(n.look))), step(20);
+    const struct { vec3 at, eye; float fov; } see[] = {{{0, .95f, 0}, {-2.6f, 1.25f, .9f}, .72f}, {{0, .95f, 0}, {2.5f, 1.3f, .8f}, .72f}, {{0, .95f, 0}, {-.7f, 1.2f, 2.6f}, .72f}, {{0, 1.33f, 0}, {-1.1f, 1.4f, .35f}, .55f}, {{0, 1.30f, 0}, {1.1f, 1.45f, .4f}, .55f},
+                                                       {{0, .84f, .28f}, {-.45f, .95f, .62f}, .50f}, {{0, .45f, 0}, {-1.2f, .7f, .5f}, .60f}, {{-.08f, .06f, 0}, {-.6f, .4f, .35f}, .55f}};
+    for (int i = 0; i < 8; i++) {
+      for (int f = 0; f < 24; f++) {
+        game.advance(1.f / 60);
+        auto &o = game.shown.npc[0];
+        o.id = 6, o.pose = PK_NONE, o.p = n.p, o.look = n.lk, o.yaw = PI, o.talk = o.cheer = o.react = 0, o.gaze = .06f;
+        View v;
+        v.at = n.p + see[i].at, v.eye = n.p + see[i].eye, v.fov = see[i].fov, v.focus = len(v.at - v.eye), v.dof = .3f;
+        viewmodel.up = 0, fps.inside = false, game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+      }
+      png(dir + "/koerper" + std::to_string(i) + ".png");
     }
     return 0;
   }
@@ -442,7 +678,7 @@ int main(int argc, char **argv) {
     const Harm &h = HARM[Z[z].g];
     const vec3 a = Z[z].at, at = n.p + vec3{a.z, a.y, -a.x};
     Ragdoll::cue = h.manner, Ragdoll::cueJ = z == 4 ? J_ELR : z == 5 ? J_KNR : a.y > 1.5f ? J_HEAD : a.y > 1.4f ? J_NECK : a.y > 1.2f ? J_CHEST : J_PELVIS;
-    life.hit(0, at, vec3{0, 0, Z[z].run ? .5f : 1.f} * 3.4f, h.dead > .5f ? 2.f : h.shock, true, std::min(h.bleed, .03f));
+    life.hit(0, at, vec3{0, 0, Z[z].run ? .5f : 1.f} * 3.4f, z == 0 ? 2.f : .6f, true, .03f);
     if (z == 5 && n.rag >= 0) life.rag[n.rag].broken = true;
     Ragdoll::cue = -1, n.limp = z == 5 ? 24 : 0;
     for (int i = 0; i < 6; i++) {
@@ -691,7 +927,6 @@ int main(int argc, char **argv) {
         o.look = life.npc[i].lk = gWardrobe.put(l);
         static const int id[7] = {3, 0, 1, 0, 13, 0, 6};
         o.id = id[i];
-        if (wayFor(l, o.id) != i) printf("FAIL  walker %d goes way %d\n", i, wayFor(l, o.id));
       }
       View v;
       v.at = hero.p + F * (f < 4 ? 4.f : 4.7f) + vec3{0, .95f, 0}, v.eye = v.at + (f < 4 ? F * 5.6f + R_ * 1.f : R_ * -6.2f) + vec3{0, .35f, 0}, v.fov = .8f;

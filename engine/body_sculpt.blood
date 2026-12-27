@@ -1,0 +1,871 @@
+namespace gridlock
+
+priv const SCULPT_PI: f32 = 3.1415927f32
+priv const SCULPT_SCALE: f32 = 20000.0f32
+priv const SCULPT_MAX_V: u64 = 64000u64
+
+@derive(Copy)
+priv struct SculptShape {
+    ax: f32, ay: f32, bx: f32, by: f32,
+    w: f32, h: f32,
+    zone: u8,   // 0=trunk 1=uarm 2=farm 3=thigh 4=shin
+    mode: u8,   // trunk: 0=front 1=back 2=side 3=front-lat 4=front-neck; limb: 1=vein
+    mirror: u8  // trunk: 0=center 1=bilateral
+}
+
+@derive(Copy)
+priv struct SculptFrame {
+    a: DynamicsVec,
+    fwd: DynamicsVec,
+    lat: DynamicsVec,
+    along: DynamicsVec,
+    len: f32,
+    valid: bool
+}
+
+priv fn sculpt_pos(v: SkinVertex) -> DynamicsVec {
+    body_vec(
+        v.p[0u64].to_f32() / SCULPT_SCALE,
+        v.p[1u64].to_f32() / SCULPT_SCALE,
+        v.p[2u64].to_f32() / SCULPT_SCALE
+    )
+}
+
+priv fn sculpt_nrm(v: SkinVertex) -> DynamicsVec needs { Math } {
+    contact_unit(body_vec(
+        v.n[0u64].to_f32() / 127.0f32,
+        v.n[1u64].to_f32() / 127.0f32,
+        v.n[2u64].to_f32() / 127.0f32
+    ))
+}
+
+priv fn sculpt_round(x: f32) -> i32 {
+    if x >= 0.0f32 { (x + 0.5f32).to_i32() } else { (x - 0.5f32).to_i32() }
+}
+
+priv fn sculpt_p16(q: DynamicsVec) -> [i16; 3] {
+    [
+        sculpt_round(clamp(q.x, -32767.0f32, 32767.0f32)).to_i16(),
+        sculpt_round(clamp(q.y, -32767.0f32, 32767.0f32)).to_i16(),
+        sculpt_round(clamp(q.z, -32767.0f32, 32767.0f32)).to_i16()
+    ]
+}
+
+priv fn sculpt_n8(n: DynamicsVec) -> [i8; 3] {
+    [
+        sculpt_round(clamp(n.x * 127.0f32, -127.0f32, 127.0f32)).to_i8(),
+        sculpt_round(clamp(n.y * 127.0f32, -127.0f32, 127.0f32)).to_i8(),
+        sculpt_round(clamp(n.z * 127.0f32, -127.0f32, 127.0f32)).to_i8()
+    ]
+}
+
+// 0=fixed (head, hands, feet), 1=trunk/neck, 2=arm L, 3=arm R, 4=leg L, 5=leg R.
+priv fn sculpt_bone_kind(b: u8) -> u8 {
+    let k = b.to_u64()
+    if k <= 3u64 { return 1u8 }
+    if k >= BONE_ARM && k <= BONE_ARM + 2u64 { return 2u8 }
+    if k >= BONE_ARM + BONE_SIDE && k <= BONE_ARM + BONE_SIDE + 2u64 { return 3u8 }
+    if k == BONE_ARM + 19u64 || k == BONE_ARM + 20u64 { return 4u8 }
+    if k == BONE_ARM + BONE_SIDE + 19u64 || k == BONE_ARM + BONE_SIDE + 20u64 { return 5u8 }
+    0u8
+}
+
+priv fn sculpt_is_body_vert(v: SkinVertex) -> bool {
+    v.slot == 0u8 && sculpt_bone_kind(v.b[0u64]) != 0u8
+}
+
+priv fn sculpt_tri_body(vertices: [SkinVertex], a: u64, b: u64, c: u64) -> bool {
+    if a == b || b == c || c == a { return false }
+    sculpt_is_body_vert(vertices[a]) && sculpt_is_body_vert(vertices[b]) && sculpt_is_body_vert(vertices[c])
+}
+
+priv fn sculpt_edge_key(a: u64, b: u64) -> u64 {
+    if a < b { a * 65536u64 + b } else { b * 65536u64 + a }
+}
+
+priv fn sculpt_pos_key(p: [i16; 3]) -> u64 {
+    let ux = (p[0u64].to_i32() + 32768i32).to_u64()
+    let uy = (p[1u64].to_i32() + 32768i32).to_u64()
+    let uz = (p[2u64].to_i32() + 32768i32).to_u64()
+    (ux * 65536u64 + uy) * 65536u64 + uz
+}
+
+priv fn sculpt_mid(mids: Map<u64, u32>, key: u64) -> i32 {
+    if mids.lookup(key) is .Some(found) { found.to_i32() } else { -1i32 }
+}
+
+// PN-like edge midpoint; stays flat when an end touches head, hand or foot.
+priv fn sculpt_half(a: SkinVertex, b: SkinVertex) -> SkinVertex needs { Math } {
+    let pa = sculpt_pos(a)
+    let pb = sculpt_pos(b)
+    let d = dyn_sub(pb, pa)
+    let na = sculpt_nrm(a)
+    let nb = sculpt_nrm(b)
+    let n = contact_unit(dyn_add(na, nb))
+    let mp = dyn_add(pa, dyn_mul(d, 0.5f32))
+    if sculpt_is_body_vert(a) && sculpt_is_body_vert(b) {
+        let da = dyn_dot(d, na)
+        let db = dyn_dot(d, nb)
+        let pn = dyn_mul(dyn_sub(dyn_mul(nb, db), dyn_mul(na, da)), 0.125f32)
+        let plen = contact_length(pn)
+        let lift = if plen > 0.006f32 { dyn_mul(pn, 0.006f32 / plen) } else { pn }
+        mp = dyn_add(mp, lift)
+    }
+    let sv = a
+    sv.p = sculpt_p16(dyn_mul(mp, SCULPT_SCALE))
+    sv.n = sculpt_n8(n)
+    sv.uv[0u64] = ((a.uv[0u64].to_u32() + b.uv[0u64].to_u32()) / 2u32).to_u16()
+    sv.uv[1u64] = ((a.uv[1u64].to_u32() + b.uv[1u64].to_u32()) / 2u32).to_u16()
+    sv.pad = ((a.pad.to_u32() + b.pad.to_u32()) / 2u32).to_u8()
+    let bone = [0u8; 8]
+    let load = [0i32; 8]
+    let nb_cnt = 0u64
+    for e in 0u64..8u64 {
+        let q = if e < 4u64 { a } else { b }
+        let idx = e % 4u64
+        let w = q.w[idx].to_i32()
+        if w == 0i32 { continue }
+        let bid = q.b[idx]
+        let at = 0u64
+        while at < nb_cnt && bone[at] != bid { at = at + 1u64 }
+        if at == nb_cnt {
+            bone[at] = bid
+            nb_cnt = nb_cnt + 1u64
+        }
+        load[at] = load[at] + w
+    }
+    let top_b = [0u8; 4]
+    let top_l = [0i32; 4]
+    let picked = 0i32
+    for k in 0u64..4u64 {
+        let best = 0u64
+        for j in 1u64..nb_cnt {
+            if load[j] > load[best] { best = j }
+        }
+        if nb_cnt > 0u64 && load[best] > 0i32 {
+            top_b[k] = bone[best]
+            top_l[k] = load[best]
+            picked = picked + load[best]
+            load[best] = 0i32
+        }
+    }
+    if picked == 0i32 {
+        sv.b = [a.b[0u64], 0u8, 0u8, 0u8]
+        sv.w = [255u8, 0u8, 0u8, 0u8]
+    } else {
+        let left = 255i32
+        for k in 0u64..4u64 {
+            let w = if top_l[k] == 0i32 { 0i32 } else { (top_l[k] * 255i32) / picked }
+            sv.b[k] = top_b[k]
+            sv.w[k] = w.to_u8()
+            left = left - w
+        }
+        sv.w[0u64] = (sv.w[0u64].to_i32() + left).to_u8()
+    }
+    sv
+}
+
+priv fn sculpt_count_edges(vertices: [SkinVertex], order: [u16], mut mids: Map<u64, u32>) -> u64 {
+    let orig_n = vertices.len()
+    let nv = orig_n
+    let tri = 0u64
+    while tri + 2u64 < order.len() {
+        let c0 = order[tri].to_u64()
+        let c1 = order[tri + 1u64].to_u64()
+        let c2 = order[tri + 2u64].to_u64()
+        if c0 < orig_n && c1 < orig_n && c2 < orig_n && sculpt_tri_body(vertices, c0, c1, c2) {
+            let ks = [sculpt_edge_key(c0, c1), sculpt_edge_key(c1, c2), sculpt_edge_key(c2, c0)]
+            let need = 0u64
+            for e in 0u64..3u64 {
+                let dup = (e == 1u64 && ks[1u64] == ks[0u64]) || (e == 2u64 && (ks[2u64] == ks[0u64] || ks[2u64] == ks[1u64]))
+                if !dup && sculpt_mid(mids, ks[e]) < 0i32 { need = need + 1u64 }
+            }
+            if nv + need <= SCULPT_MAX_V {
+                for e in 0u64..3u64 {
+                    if sculpt_mid(mids, ks[e]) < 0i32 {
+                        mids.insert(ks[e], nv.to_u32())
+                        nv = nv + 1u64
+                    }
+                }
+            }
+        }
+        tri = tri + 3u64
+    }
+    nv
+}
+
+priv fn sculpt_emit_tri(
+    c0: u16, c1: u16, c2: u16, m0: i32, m1: i32, m2: i32,
+    mut index: [u16], ni: u64
+) -> u64 {
+    let cnt = 0u64
+    if m0 >= 0i32 { cnt = cnt + 1u64 }
+    if m1 >= 0i32 { cnt = cnt + 1u64 }
+    if m2 >= 0i32 { cnt = cnt + 1u64 }
+    if cnt == 0u64 {
+        index[ni] = c0
+        index[ni + 1u64] = c1
+        index[ni + 2u64] = c2
+        return ni + 3u64
+    }
+    if cnt == 1u64 {
+        let a = c0
+        let b = c1
+        let c = c2
+        let m = m0.to_u16()
+        if m1 >= 0i32 { a = c1; b = c2; c = c0; m = m1.to_u16() }
+        if m2 >= 0i32 { a = c2; b = c0; c = c1; m = m2.to_u16() }
+        index[ni] = a; index[ni + 1u64] = m; index[ni + 2u64] = c
+        index[ni + 3u64] = m; index[ni + 4u64] = b; index[ni + 5u64] = c
+        return ni + 6u64
+    }
+    if cnt == 2u64 {
+        let a = c0
+        let b = c1
+        let c = c2
+        let mab = m0.to_u16()
+        let mca = m2.to_u16()
+        if m2 < 0i32 { a = c1; b = c2; c = c0; mab = m1.to_u16(); mca = m0.to_u16() }
+        if m0 < 0i32 { a = c2; b = c0; c = c1; mab = m2.to_u16(); mca = m1.to_u16() }
+        index[ni] = a;   index[ni + 1u64] = mab; index[ni + 2u64] = mca
+        index[ni + 3u64] = mab; index[ni + 4u64] = b;   index[ni + 5u64] = c
+        index[ni + 6u64] = mab; index[ni + 7u64] = c;   index[ni + 8u64] = mca
+        return ni + 9u64
+    }
+    let u0 = m0.to_u16()
+    let u1 = m1.to_u16()
+    let u2 = m2.to_u16()
+    index[ni] = c0; index[ni + 1u64] = u0; index[ni + 2u64] = u2
+    index[ni + 3u64] = u0; index[ni + 4u64] = c1; index[ni + 5u64] = u1
+    index[ni + 6u64] = u2; index[ni + 7u64] = u1; index[ni + 8u64] = c2
+    index[ni + 9u64] = u0; index[ni + 10u64] = u1; index[ni + 11u64] = u2
+    ni + 12u64
+}
+
+priv fn sculpt_count_tris(vertices: [SkinVertex], order: [u16], mids: Map<u64, u32>) -> u64 {
+    let orig_n = vertices.len()
+    let ni = 0u64
+    let tri = 0u64
+    while tri + 2u64 < order.len() {
+        let c0 = order[tri].to_u64()
+        let c1 = order[tri + 1u64].to_u64()
+        let c2 = order[tri + 2u64].to_u64()
+        let cnt = 0u64
+        if c0 < orig_n && c1 < orig_n && c2 < orig_n && c0 != c1 && c1 != c2 && c2 != c0
+            && vertices[c0].slot == 0u8 && vertices[c1].slot == 0u8 && vertices[c2].slot == 0u8 {
+            if sculpt_mid(mids, sculpt_edge_key(c0, c1)) >= 0i32 { cnt = cnt + 1u64 }
+            if sculpt_mid(mids, sculpt_edge_key(c1, c2)) >= 0i32 { cnt = cnt + 1u64 }
+            if sculpt_mid(mids, sculpt_edge_key(c2, c0)) >= 0i32 { cnt = cnt + 1u64 }
+        }
+        ni = ni + (cnt + 1u64) * 3u64
+        tri = tri + 3u64
+    }
+    ni
+}
+
+@export("grid_body_sculpt_size") pub fn body_sculpt_size(vertices: [SkinVertex], order: [u16]) -> SkinSize {
+    let mids = Map.new<u64, u32>()
+    let nv = sculpt_count_edges(vertices, order, mut mids)
+    let ni = sculpt_count_tris(vertices, order, mids)
+    SkinSize { v: nv, i: ni, x: 0u64 }
+}
+
+priv fn sculpt_push(
+    mut tbl: Vec<SculptShape>,
+    ax: f32, ay: f32, bx: f32, by: f32,
+    w: f32, h: f32, zone: u8, mode: u8, mirror: u8
+) {
+    tbl.push(SculptShape { ax: ax, ay: ay, bx: bx, by: by, w: w, h: h, zone: zone, mode: mode, mirror: mirror })
+}
+
+priv fn sculpt_shapes() -> Vec<SculptShape> {
+    let t = Vec.new<SculptShape>()
+    // Trunk front: clavicle (S-curve), supraclavicular hollow, SCM, notch, sternum.
+    sculpt_push(mut t, 0.015f32, 0.502f32, 0.082f32, 0.514f32, 0.0045f32, 0.0035f32, 0u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.082f32, 0.514f32, 0.158f32, 0.498f32, 0.0045f32, 0.0035f32, 0u8, 3u8, 1u8)
+    sculpt_push(mut t, 0.042f32, 0.526f32, 0.130f32, 0.518f32, 0.013f32, -0.0030f32, 0u8, 3u8, 1u8)
+    sculpt_push(mut t, 0.010f32, 0.506f32, 0.052f32, 0.578f32, 0.008f32, 0.0025f32, 0u8, 4u8, 1u8)
+    sculpt_push(mut t, 0.0f32, 0.498f32, 0.0f32, 0.498f32, 0.011f32, -0.0030f32, 0u8, 0u8, 0u8)
+    sculpt_push(mut t, 0.0f32, 0.360f32, 0.0f32, 0.485f32, 0.011f32, -0.0025f32, 0u8, 0u8, 0u8)
+    // Pectoral lower edge and groove underneath, costal arch.
+    sculpt_push(mut t, 0.022f32, 0.358f32, 0.105f32, 0.355f32, 0.012f32, 0.0030f32, 0u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.105f32, 0.355f32, 0.168f32, 0.398f32, 0.012f32, 0.0030f32, 0u8, 3u8, 1u8)
+    sculpt_push(mut t, 0.020f32, 0.340f32, 0.108f32, 0.336f32, 0.010f32, -0.0020f32, 0u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.108f32, 0.336f32, 0.166f32, 0.376f32, 0.010f32, -0.0020f32, 0u8, 3u8, 1u8)
+    sculpt_push(mut t, 0.018f32, 0.320f32, 0.095f32, 0.292f32, 0.010f32, 0.0015f32, 0u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.095f32, 0.292f32, 0.132f32, 0.242f32, 0.010f32, 0.0015f32, 0u8, 3u8, 1u8)
+    // Trunk side: three faint ribs and four serratus teeth in (x, y).
+    sculpt_push(mut t, 0.075f32, 0.320f32, 0.010f32, 0.305f32, 0.008f32, 0.0010f32, 0u8, 2u8, 1u8)
+    sculpt_push(mut t, 0.072f32, 0.288f32, 0.008f32, 0.273f32, 0.008f32, 0.0010f32, 0u8, 2u8, 1u8)
+    sculpt_push(mut t, 0.068f32, 0.256f32, 0.005f32, 0.241f32, 0.008f32, 0.0010f32, 0u8, 2u8, 1u8)
+    sculpt_push(mut t, 0.095f32, 0.348f32, 0.048f32, 0.362f32, 0.007f32, 0.0012f32, 0u8, 2u8, 1u8)
+    sculpt_push(mut t, 0.098f32, 0.322f32, 0.050f32, 0.335f32, 0.007f32, 0.0012f32, 0u8, 2u8, 1u8)
+    sculpt_push(mut t, 0.096f32, 0.296f32, 0.048f32, 0.308f32, 0.007f32, 0.0012f32, 0u8, 2u8, 1u8)
+    sculpt_push(mut t, 0.092f32, 0.270f32, 0.044f32, 0.281f32, 0.007f32, 0.0012f32, 0u8, 2u8, 1u8)
+    // Abs, linea semilunaris, iliac crest and inguinal line down to y=0.075.
+    sculpt_push(mut t, 0.0f32, 0.090f32, 0.0f32, 0.325f32, 0.008f32, -0.0020f32, 0u8, 0u8, 0u8)
+    sculpt_push(mut t, 0.010f32, 0.290f32, 0.060f32, 0.288f32, 0.007f32, -0.0014f32, 0u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.010f32, 0.232f32, 0.060f32, 0.230f32, 0.007f32, -0.0014f32, 0u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.010f32, 0.175f32, 0.058f32, 0.174f32, 0.007f32, -0.0014f32, 0u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.062f32, 0.320f32, 0.066f32, 0.215f32, 0.009f32, -0.0020f32, 0u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.066f32, 0.215f32, 0.056f32, 0.110f32, 0.009f32, -0.0020f32, 0u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.142f32, 0.132f32, 0.105f32, 0.152f32, 0.012f32, 0.0020f32, 0u8, 3u8, 1u8)
+    sculpt_push(mut t, 0.112f32, 0.125f32, 0.052f32, 0.075f32, 0.009f32, -0.0020f32, 0u8, 0u8, 1u8)
+    // Back: spine furrow, scapula, trapezius, latissimus, erector spinae.
+    sculpt_push(mut t, 0.0f32, 0.095f32, 0.0f32, 0.520f32, 0.014f32, -0.0030f32, 0u8, 1u8, 0u8)
+    sculpt_push(mut t, 0.068f32, 0.390f32, 0.058f32, 0.478f32, 0.011f32, 0.0030f32, 0u8, 1u8, 1u8)
+    sculpt_push(mut t, 0.062f32, 0.468f32, 0.148f32, 0.486f32, 0.011f32, 0.0030f32, 0u8, 1u8, 1u8)
+    sculpt_push(mut t, 0.018f32, 0.338f32, 0.092f32, 0.440f32, 0.012f32, 0.0015f32, 0u8, 1u8, 1u8)
+    sculpt_push(mut t, 0.092f32, 0.440f32, 0.146f32, 0.502f32, 0.012f32, 0.0015f32, 0u8, 1u8, 1u8)
+    sculpt_push(mut t, 0.105f32, 0.220f32, 0.162f32, 0.375f32, 0.016f32, 0.0015f32, 0u8, 1u8, 1u8)
+    sculpt_push(mut t, 0.032f32, 0.100f32, 0.036f32, 0.260f32, 0.016f32, 0.0025f32, 0u8, 1u8, 1u8)
+    sculpt_push(mut t, 0.036f32, 0.260f32, 0.032f32, 0.420f32, 0.016f32, 0.0025f32, 0u8, 1u8, 1u8)
+    // Upper arm (t, theta): deltoid notch, biceps/triceps grooves, vein.
+    sculpt_push(mut t, 0.44f32, 1.45f32, 0.50f32, 1.45f32, 0.010f32, -0.0020f32, 1u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.48f32, 1.60f32, 0.92f32, 1.70f32, 0.007f32, -0.0018f32, 1u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.32f32, -1.50f32, 0.90f32, -1.55f32, 0.007f32, -0.0018f32, 1u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.18f32, 0.45f32, 0.88f32, 0.32f32, 0.0020f32, 0.0011f32, 1u8, 1u8, 1u8)
+    // Forearm (t, theta): elbow tip, extensor groove, two branching veins.
+    sculpt_push(mut t, 0.02f32, 3.14f32, 0.02f32, 3.14f32, 0.012f32, 0.0025f32, 2u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.16f32, 1.65f32, 0.72f32, 1.25f32, 0.006f32, -0.0012f32, 2u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.06f32, 0.22f32, 0.50f32, 0.42f32, 0.0020f32, 0.0011f32, 2u8, 1u8, 1u8)
+    sculpt_push(mut t, 0.50f32, 0.42f32, 0.86f32, 0.58f32, 0.0020f32, 0.0011f32, 2u8, 1u8, 1u8)
+    sculpt_push(mut t, 0.48f32, 0.41f32, 0.80f32, 0.12f32, 0.0019f32, 0.0011f32, 2u8, 1u8, 1u8)
+    sculpt_push(mut t, 0.10f32, -0.42f32, 0.54f32, -0.28f32, 0.0020f32, 0.0011f32, 2u8, 1u8, 1u8)
+    sculpt_push(mut t, 0.54f32, -0.28f32, 0.86f32, -0.10f32, 0.0020f32, 0.0011f32, 2u8, 1u8, 1u8)
+    sculpt_push(mut t, 0.46f32, -0.30f32, 0.78f32, -0.68f32, 0.0019f32, 0.0011f32, 2u8, 1u8, 1u8)
+    // Thigh (t, theta): vastus medialis teardrop.
+    sculpt_push(mut t, 0.76f32, -0.62f32, 0.90f32, -0.52f32, 0.022f32, 0.0030f32, 3u8, 0u8, 1u8)
+    // Shin (t, theta): patella, dimples, tendon, crest, calves, malleoli, Achilles.
+    sculpt_push(mut t, 0.00f32, 0.00f32, 0.00f32, 0.00f32, 0.017f32, 0.0035f32, 4u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.03f32, 0.72f32, 0.03f32, 0.72f32, 0.011f32, -0.0020f32, 4u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.03f32, -0.72f32, 0.03f32, -0.72f32, 0.011f32, -0.0020f32, 4u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.05f32, 0.00f32, 0.15f32, 0.00f32, 0.008f32, 0.0015f32, 4u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.18f32, 0.02f32, 0.82f32, -0.06f32, 0.009f32, 0.0015f32, 4u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.22f32, 2.45f32, 0.45f32, 2.55f32, 0.024f32, 0.0020f32, 4u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.20f32, -2.45f32, 0.48f32, -2.50f32, 0.024f32, 0.0020f32, 4u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.905f32, -1.52f32, 0.905f32, -1.52f32, 0.011f32, 0.0030f32, 4u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.945f32, 1.56f32, 0.945f32, 1.56f32, 0.011f32, 0.0030f32, 4u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.58f32, 3.14f32, 0.95f32, 3.14f32, 0.008f32, 0.0020f32, 4u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.68f32, 2.35f32, 0.94f32, 2.40f32, 0.011f32, -0.0020f32, 4u8, 0u8, 1u8)
+    sculpt_push(mut t, 0.68f32, -2.35f32, 0.94f32, -2.40f32, 0.011f32, -0.0020f32, 4u8, 0u8, 1u8)
+    t
+}
+
+priv fn sculpt_seg_dist2(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let dx = bx - ax
+    let dy = by - ay
+    let dd = dx * dx + dy * dy
+    let t = if dd > 1e-10f32 { clamp(((px - ax) * dx + (py - ay) * dy) / dd, 0.0f32, 1.0f32) } else { 0.0f32 }
+    let ex = px - (ax + dx * t)
+    let ey = py - (ay + dy * t)
+    ex * ex + ey * ey
+}
+
+priv fn sculpt_gauss2(d2: f32, w: f32) -> f32 needs { Math } {
+    let inv = 0.5f32 / (w * w)
+    if d2 * inv > 12.0f32 { return 0.0f32 }
+    Math.exp(-d2 * inv)
+}
+
+priv fn sculpt_wrap_pi(a: f32) -> f32 {
+    let r = a
+    while r > SCULPT_PI { r = r - 2.0f32 * SCULPT_PI }
+    while r < -SCULPT_PI { r = r + 2.0f32 * SCULPT_PI }
+    r
+}
+
+// Deterministic 5.5-9% right-side difference keeps anatomy from looking mirrored.
+priv fn sculpt_asym(si: u64, side_sign: f32) -> f32 {
+    if side_sign <= 0.0f32 { return 1.0f32 }
+    let sgn = if (si % 2u64) == 0u64 { 1.0f32 } else { -1.0f32 }
+    let mag = 0.055f32 + 0.035f32 * ((si % 5u64).to_f32() / 4.0f32)
+    1.0f32 + sgn * mag
+}
+
+priv fn sculpt_limb_frame(rest: [BodyBone], idx: u64, side_sign: f32) -> SculptFrame needs { Math } {
+    let z0 = body_vec(0.0f32, 0.0f32, 0.0f32)
+    if idx >= rest.len() { return SculptFrame { a: z0, fwd: z0, lat: z0, along: z0, len: 0.0f32, valid: false } }
+    let d = dyn_sub(rest[idx].e, rest[idx].a)
+    let len = contact_length(d)
+    if len < 0.01f32 { return SculptFrame { a: z0, fwd: z0, lat: z0, along: z0, len: 0.0f32, valid: false } }
+    let along = dyn_mul(d, 1.0f32 / len)
+    let fwd = contact_unit(contact_project(body_vec(1.0f32, 0.0f32, 0.0f32), along))
+    let lat = dyn_mul(contact_unit(contact_cross(along, fwd)), side_sign)
+    SculptFrame { a: rest[idx].a, fwd: fwd, lat: lat, along: along, len: len, valid: true }
+}
+
+priv fn sculpt_trunk_disp(tbl: Vec<SculptShape>, p: DynamicsVec, n: DynamicsVec) -> f32 needs { Math } {
+    let env = smooth(0.072f32, 0.090f32, p.y) * (1.0f32 - smooth(0.578f32, 0.605f32, p.y))
+    if env <= 0.0f32 { return 0.0f32 }
+    let sum = 0.0f32
+    for si in 0u64..tbl.len() {
+        let s = tbl[si]
+        if s.zone != 0u8 { continue }
+        let passes = if s.mirror == 0u8 { 1u64 } else { 2u64 }
+        for pass in 0u64..passes {
+            let side_sign = if pass == 0u64 { -1.0f32 } else { 1.0f32 }
+            let gate = 0.0f32
+            let qx = 0.0f32
+            let qy = p.y
+            if s.mode == 0u8 {
+                gate = smooth(0.05f32, 0.50f32, n.x)
+                qx = if s.mirror == 0u8 { p.z } else { side_sign * p.z }
+            } else if s.mode == 1u8 {
+                gate = smooth(0.05f32, 0.50f32, -n.x)
+                qx = if s.mirror == 0u8 { p.z } else { side_sign * p.z }
+            } else if s.mode == 2u8 {
+                gate = smooth(0.15f32, 0.60f32, side_sign * n.z) * smooth(-0.25f32, 0.10f32, n.x)
+                qx = p.x
+            } else if s.mode == 3u8 {
+                gate = smooth(-0.10f32, 0.40f32, n.x)
+                qx = side_sign * p.z
+            } else {
+                gate = smooth(-0.05f32, 0.45f32, n.x)
+                qx = side_sign * p.z
+            }
+            if gate <= 0.0f32 { continue }
+            let dy = if s.mirror == 1u8 && side_sign > 0.0f32 { 0.0025f32 } else { 0.0f32 }
+            let d2 = sculpt_seg_dist2(qx, qy, s.ax, s.ay + dy, s.bx, s.by + dy)
+            let ah = if s.mirror == 1u8 { sculpt_asym(si, side_sign) } else { 1.0f32 }
+            sum = sum + s.h * ah * gate * sculpt_gauss2(d2, s.w)
+        }
+    }
+    // Small spinous processes along the spinal furrow.
+    let back_gate = smooth(0.25f32, 0.65f32, -n.x)
+    if back_gate > 0.0f32 {
+        let s_env = sculpt_gauss2(p.z * p.z, 0.0055f32) * smooth(0.11f32, 0.14f32, p.y) * (1.0f32 - smooth(0.49f32, 0.52f32, p.y))
+        let v_wave = maxf(0.0f32, Math.sin((p.y - 0.13f32) * 185.0f32))
+        sum = sum + 0.0012f32 * back_gate * s_env * v_wave * v_wave
+    }
+    sum * env
+}
+
+priv fn sculpt_limb_disp(
+    tbl: Vec<SculptShape>, f: SculptFrame, zone: u8, side_sign: f32,
+    p: DynamicsVec, end_fade_a: f32, end_fade_b: f32
+) -> f32 needs { Math } {
+    if !f.valid { return 0.0f32 }
+    let rel = dyn_sub(p, f.a)
+    let u = dyn_dot(rel, f.along)
+    let t = u / f.len
+    if t < -0.14f32 || t > 1.12f32 { return 0.0f32 }
+    let rx = dyn_dot(rel, f.fwd)
+    let ry = dyn_dot(rel, f.lat)
+    let r = Math.sqrt(rx * rx + ry * ry)
+    if r < 0.005f32 { return 0.0f32 }
+    let th = Math.atan2(ry, rx)
+    let env = smooth(-0.10f32, 0.0f32, t) * (1.0f32 - smooth(1.0f32, 1.10f32, t))
+    if end_fade_b > end_fade_a {
+        env = env * (1.0f32 - smooth(end_fade_a, end_fade_b, t))
+    }
+    if env <= 0.0f32 { return 0.0f32 }
+    let sum = 0.0f32
+    for si in 0u64..tbl.len() {
+        let s = tbl[si]
+        if s.zone != zone { continue }
+        let dt = if side_sign > 0.0f32 && s.mode == 1u8 { 0.012f32 } else { 0.0f32 }
+        let dth_off = if side_sign > 0.0f32 && s.mode == 1u8 { 0.06f32 } else { 0.0f32 }
+        let u0 = (s.ax + dt) * f.len
+        let u1 = (s.bx + dt) * f.len
+        let th0 = s.ay + dth_off
+        let th1 = s.by + dth_off
+        let du = u1 - u0
+        let dc = sculpt_wrap_pi(th1 - th0) * r
+        let qu = u - u0
+        let qc = sculpt_wrap_pi(th - th0) * r
+        let dd = du * du + dc * dc
+        let k = if dd > 1e-10f32 { clamp((qu * du + qc * dc) / dd, 0.0f32, 1.0f32) } else { 0.0f32 }
+        let eu = qu - du * k
+        let ec = qc - dc * k
+        sum = sum + s.h * sculpt_asym(si, side_sign) * sculpt_gauss2(eu * eu + ec * ec, s.w)
+    }
+    sum * env
+}
+
+priv fn sculpt_region_weights(v: SkinVertex) -> [f32; 6] {
+    let w = [0.0f32; 6]
+    let body_sum = 0.0f32
+    let fix_sum = 0.0f32
+    for k in 0u64..4u64 {
+        let wk = v.w[k].to_f32()
+        if wk <= 0.0f32 { continue }
+        let kind = sculpt_bone_kind(v.b[k]).to_u64()
+        if kind == 0u64 {
+            fix_sum = fix_sum + wk
+        } else {
+            w[kind] = w[kind] + wk
+            body_sum = body_sum + wk
+        }
+    }
+    let fade = if body_sum <= 0.0f32 { 0.0f32 } else { 1.0f32 - smooth(0.0f32, 0.45f32, fix_sum / (body_sum + fix_sum)) }
+    if body_sum > 0.0f32 {
+        for k in 1u64..6u64 { w[k] = (w[k] / body_sum) * fade }
+    }
+    w[0u64] = fade
+    w
+}
+
+@export("grid_body_sculpt") pub fn body_sculpt(
+    vertices: [SkinVertex], order: [u16], rest: [BodyBone], mut out: [SkinVertex], mut index: [u16]
+) -> SkinSize needs { Math } {
+    let orig_n = vertices.len()
+    for i in 0u64..orig_n { out[i] = vertices[i] }
+
+    // Step 1: crack-free subdivision of trunk and limb skin.
+    let mids = Map.new<u64, u32>()
+    let nv = orig_n
+    let tri = 0u64
+    while tri + 2u64 < order.len() {
+        let c0 = order[tri].to_u64()
+        let c1 = order[tri + 1u64].to_u64()
+        let c2 = order[tri + 2u64].to_u64()
+        if c0 < orig_n && c1 < orig_n && c2 < orig_n && sculpt_tri_body(vertices, c0, c1, c2) {
+            let ea = [c0, c1, c2]
+            let eb = [c1, c2, c0]
+            let ks = [sculpt_edge_key(c0, c1), sculpt_edge_key(c1, c2), sculpt_edge_key(c2, c0)]
+            let need = 0u64
+            for e in 0u64..3u64 {
+                let dup = (e == 1u64 && ks[1u64] == ks[0u64]) || (e == 2u64 && (ks[2u64] == ks[0u64] || ks[2u64] == ks[1u64]))
+                if !dup && sculpt_mid(mids, ks[e]) < 0i32 { need = need + 1u64 }
+            }
+            if nv + need <= SCULPT_MAX_V {
+                for e in 0u64..3u64 {
+                    if sculpt_mid(mids, ks[e]) < 0i32 {
+                        out[nv] = sculpt_half(vertices[ea[e]], vertices[eb[e]])
+                        mids.insert(ks[e], nv.to_u32())
+                        nv = nv + 1u64
+                    }
+                }
+            }
+        }
+        tri = tri + 3u64
+    }
+    let ni = 0u64
+    tri = 0u64
+    while tri + 2u64 < order.len() {
+        let c0 = order[tri]
+        let c1 = order[tri + 1u64]
+        let c2 = order[tri + 2u64]
+        let u0 = c0.to_u64()
+        let u1 = c1.to_u64()
+        let u2 = c2.to_u64()
+        let m0 = -1i32
+        let m1 = -1i32
+        let m2 = -1i32
+        if u0 < orig_n && u1 < orig_n && u2 < orig_n && u0 != u1 && u1 != u2 && u2 != u0
+            && vertices[u0].slot == 0u8 && vertices[u1].slot == 0u8 && vertices[u2].slot == 0u8 {
+            m0 = sculpt_mid(mids, sculpt_edge_key(u0, u1))
+            m1 = sculpt_mid(mids, sculpt_edge_key(u1, u2))
+            m2 = sculpt_mid(mids, sculpt_edge_key(u2, u0))
+        }
+        ni = sculpt_emit_tri(c0, c1, c2, m0, m1, m2, mut index, ni)
+        tri = tri + 3u64
+    }
+
+    // Lock vertices belonging to head, hands, feet or non-skin slots.
+    let locked = Vec.filled<u8>(nv, 0u8)
+    for i in 0u64..nv {
+        if !sculpt_is_body_vert(out[i]) { locked[i] = 1u8 }
+    }
+    tri = 0u64
+    while tri + 2u64 < ni {
+        let a = index[tri].to_u64()
+        let b = index[tri + 1u64].to_u64()
+        let c = index[tri + 2u64].to_u64()
+        if out[a].slot == 0u8 && out[b].slot == 0u8 && out[c].slot == 0u8 {
+            if !sculpt_is_body_vert(out[a]) || !sculpt_is_body_vert(out[b]) || !sculpt_is_body_vert(out[c]) {
+                locked[a] = 1u8
+                locked[b] = 1u8
+                locked[c] = 1u8
+            }
+        }
+        tri = tri + 3u64
+    }
+
+    // Weld UV-seam duplicates by original quantized position so seams stay watertight.
+    let pos_map = Map.new<u64, u64>()
+    let bid = Vec.filled<u64>(nv, 0u64)
+    let wx = Vec.new<f32>()
+    let wy = Vec.new<f32>()
+    let wz = Vec.new<f32>()
+    let bfade = Vec.new<f32>()
+    let n_buckets = 0u64
+    for i in 0u64..nv {
+        if out[i].slot != 0u8 { continue }
+        let key = sculpt_pos_key(out[i].p)
+        let id = 0u64
+        if pos_map.lookup(key) is .Some(found) {
+            id = found
+        } else {
+            id = n_buckets
+            pos_map.insert(key, id)
+            wx.push(0.0f32)
+            wy.push(0.0f32)
+            wz.push(0.0f32)
+            bfade.push(1.0f32)
+            n_buckets = n_buckets + 1u64
+        }
+        bid[i] = id
+        let n0 = sculpt_nrm(out[i])
+        wx[id] = wx[id] + n0.x
+        wy[id] = wy[id] + n0.y
+        wz[id] = wz[id] + n0.z
+        if locked[i] != 0u8 { bfade[id] = 0.0f32 }
+    }
+
+    // Step 2: anatomical normal displacement.
+    let tbl = sculpt_shapes()
+    let uarm_l = sculpt_limb_frame(rest, BONE_ARM, -1.0f32)
+    let farm_l = sculpt_limb_frame(rest, BONE_ARM + 1u64, -1.0f32)
+    let uarm_r = sculpt_limb_frame(rest, BONE_ARM + BONE_SIDE, 1.0f32)
+    let farm_r = sculpt_limb_frame(rest, BONE_ARM + BONE_SIDE + 1u64, 1.0f32)
+    let thigh_l = sculpt_limb_frame(rest, BONE_ARM + 19u64, -1.0f32)
+    let shin_l = sculpt_limb_frame(rest, BONE_ARM + 20u64, -1.0f32)
+    let thigh_r = sculpt_limb_frame(rest, BONE_ARM + BONE_SIDE + 19u64, 1.0f32)
+    let shin_r = sculpt_limb_frame(rest, BONE_ARM + BONE_SIDE + 20u64, 1.0f32)
+
+    let pos = Vec.new<DynamicsVec>()
+    let vfade = Vec.filled<f32>(nv, 0.0f32)
+    for i in 0u64..nv {
+        let p = sculpt_pos(out[i])
+        if out[i].slot == 0u8 {
+            let id = bid[i]
+            let rw = sculpt_region_weights(out[i])
+            let f = bfade[id] * rw[0u64]
+            if f > 0.0f32 {
+                let wn = contact_unit(body_vec(wx[id], wy[id], wz[id]))
+                let d = 0.0f32
+                if rw[1u64] > 0.0f32 {
+                    d = d + rw[1u64] * sculpt_trunk_disp(tbl, p, wn)
+                }
+                if rw[2u64] > 0.0f32 {
+                    d = d + rw[2u64] * (
+                        sculpt_limb_disp(tbl, uarm_l, 1u8, -1.0f32, p, 2.0f32, 0.0f32)
+                        + sculpt_limb_disp(tbl, farm_l, 2u8, -1.0f32, p, 0.87f32, 0.97f32)
+                    )
+                }
+                if rw[3u64] > 0.0f32 {
+                    d = d + rw[3u64] * (
+                        sculpt_limb_disp(tbl, uarm_r, 1u8, 1.0f32, p, 2.0f32, 0.0f32)
+                        + sculpt_limb_disp(tbl, farm_r, 2u8, 1.0f32, p, 0.87f32, 0.97f32)
+                    )
+                }
+                if rw[4u64] > 0.0f32 {
+                    d = d + rw[4u64] * (
+                        sculpt_limb_disp(tbl, thigh_l, 3u8, -1.0f32, p, 2.0f32, 0.0f32)
+                        + sculpt_limb_disp(tbl, shin_l, 4u8, -1.0f32, p, 0.955f32, 0.998f32)
+                    )
+                }
+                if rw[5u64] > 0.0f32 {
+                    d = d + rw[5u64] * (
+                        sculpt_limb_disp(tbl, thigh_r, 3u8, 1.0f32, p, 2.0f32, 0.0f32)
+                        + sculpt_limb_disp(tbl, shin_r, 4u8, 1.0f32, p, 0.955f32, 0.998f32)
+                    )
+                }
+                d = clamp(d, -0.006f32, 0.006f32)
+                if d != 0.0f32 {
+                    p = dyn_add(p, dyn_mul(wn, d))
+                    out[i].p = sculpt_p16(dyn_mul(p, SCULPT_SCALE))
+                }
+                vfade[i] = f
+            }
+        }
+        pos.push(p)
+    }
+
+    // Recompute area-weighted normals on displaced skin; UV seams share bucket sums.
+    let nx = Vec.filled<f32>(n_buckets, 0.0f32)
+    let ny = Vec.filled<f32>(n_buckets, 0.0f32)
+    let nz = Vec.filled<f32>(n_buckets, 0.0f32)
+    tri = 0u64
+    while tri + 2u64 < ni {
+        let a = index[tri].to_u64()
+        let b = index[tri + 1u64].to_u64()
+        let c = index[tri + 2u64].to_u64()
+        if out[a].slot == 0u8 && out[b].slot == 0u8 && out[c].slot == 0u8 {
+            let fn_v = contact_cross(dyn_sub(pos[b], pos[a]), dyn_sub(pos[c], pos[a]))
+            let ba = bid[a]
+            let bb = bid[b]
+            let bc = bid[c]
+            nx[ba] = nx[ba] + fn_v.x; ny[ba] = ny[ba] + fn_v.y; nz[ba] = nz[ba] + fn_v.z
+            nx[bb] = nx[bb] + fn_v.x; ny[bb] = ny[bb] + fn_v.y; nz[bb] = nz[bb] + fn_v.z
+            nx[bc] = nx[bc] + fn_v.x; ny[bc] = ny[bc] + fn_v.y; nz[bc] = nz[bc] + fn_v.z
+        }
+        tri = tri + 3u64
+    }
+    for i in 0u64..nv {
+        let f = vfade[i]
+        if f > 0.0f32 {
+            let id = bid[i]
+            let sum_n = body_vec(nx[id], ny[id], nz[id])
+            if contact_length(sum_n) > 1e-8f32 {
+                let nn = contact_unit(sum_n)
+                if f < 0.999f32 {
+                    let old_n = sculpt_nrm(out[i])
+                    nn = contact_unit(dyn_add(dyn_mul(old_n, 1.0f32 - f), dyn_mul(nn, f)))
+                }
+                out[i].n = sculpt_n8(nn)
+            }
+        }
+    }
+    SkinSize { v: nv, i: ni, x: 0u64 }
+}
+
+priv fn sculpt_mk(p: [i16; 3], n: [i8; 3], b0: u8) -> SkinVertex {
+    SkinVertex {
+        p: p, uv: [0u16, 0u16], n: n, layer: 0u8, slot: 0u8, pad: 0u8,
+        b: [b0, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8]
+    }
+}
+
+priv fn sculpt_test_rest() -> [BodyBone; 51] {
+    let r = [BodyBone { a: body_vec(0.0f32, 0.0f32, 0.0f32), e: body_vec(0.0f32, 0.1f32, 0.0f32) }; 51]
+    r[BONE_ARM] = BodyBone { a: body_vec(0.025f32, 0.466f32, -0.188f32), e: body_vec(0.023f32, 0.275f32, -0.355f32) }
+    r[BONE_ARM + 1u64] = BodyBone { a: body_vec(0.023f32, 0.275f32, -0.355f32), e: body_vec(0.211f32, 0.148f32, -0.488f32) }
+    r[BONE_ARM + 19u64] = BodyBone { a: body_vec(0.0f32, 0.0f32, -0.110f32), e: body_vec(0.035f32, -0.426f32, -0.153f32) }
+    r[BONE_ARM + 20u64] = BodyBone { a: body_vec(0.035f32, -0.426f32, -0.153f32), e: body_vec(0.023f32, -0.861f32, -0.196f32) }
+    r[BONE_ARM + BONE_SIDE] = BodyBone { a: body_vec(0.025f32, 0.466f32, 0.188f32), e: body_vec(0.023f32, 0.275f32, 0.355f32) }
+    r[BONE_ARM + BONE_SIDE + 1u64] = BodyBone { a: body_vec(0.023f32, 0.275f32, 0.355f32), e: body_vec(0.211f32, 0.148f32, 0.488f32) }
+    r[BONE_ARM + BONE_SIDE + 19u64] = BodyBone { a: body_vec(0.0f32, 0.0f32, 0.110f32), e: body_vec(0.035f32, -0.426f32, 0.153f32) }
+    r[BONE_ARM + BONE_SIDE + 20u64] = BodyBone { a: body_vec(0.035f32, -0.426f32, 0.153f32), e: body_vec(0.023f32, -0.861f32, 0.196f32) }
+    r
+}
+
+priv fn sculpt_check_closed(idx: [u16], ni: u64, nv: u64) -> bool {
+    let seen = Map.new<u64, u32>()
+    let t = 0u64
+    while t + 2u64 < ni {
+        let a = idx[t].to_u64()
+        let b = idx[t + 1u64].to_u64()
+        let c = idx[t + 2u64].to_u64()
+        if a >= nv || b >= nv || c >= nv { return false }
+        if a == b || b == c || c == a { return false }
+        let ks = [a * 65536u64 + b, b * 65536u64 + c, c * 65536u64 + a]
+        for e in 0u64..3u64 {
+            if seen.lookup(ks[e]) is .Some(_) { return false }
+            seen.insert(ks[e], 1u32)
+        }
+        t = t + 3u64
+    }
+    t = 0u64
+    while t + 2u64 < ni {
+        let a = idx[t].to_u64()
+        let b = idx[t + 1u64].to_u64()
+        let c = idx[t + 2u64].to_u64()
+        let rs = [b * 65536u64 + a, c * 65536u64 + b, a * 65536u64 + c]
+        for e in 0u64..3u64 {
+            if seen.lookup(rs[e]) is .Some(_) {
+                let ok = true
+                let _ = ok
+            } else {
+                return false
+            }
+        }
+        t = t + 3u64
+    }
+    true
+}
+
+priv fn sculpt_test_box(b0: u8) -> [SkinVertex; 8] {
+    [
+        sculpt_mk([-1000i16, 6000i16, -3200i16], [-127i8, 0i8, 0i8], b0),
+        sculpt_mk([-1000i16, 6000i16, 3200i16], [-127i8, 0i8, 0i8], b0),
+        sculpt_mk([-1000i16, 11200i16, -3200i16], [-127i8, 0i8, 0i8], b0),
+        sculpt_mk([-1000i16, 11200i16, 3200i16], [-127i8, 0i8, 0i8], b0),
+        sculpt_mk([1920i16, 6000i16, -3200i16], [127i8, 0i8, 0i8], b0),
+        sculpt_mk([1920i16, 6000i16, 3200i16], [127i8, 0i8, 0i8], b0),
+        sculpt_mk([1920i16, 11200i16, -3200i16], [127i8, 0i8, 0i8], b0),
+        sculpt_mk([1920i16, 11200i16, 3200i16], [127i8, 0i8, 0i8], b0)
+    ]
+}
+
+priv fn sculpt_test_box_order() -> [u16; 36] {
+    [
+        4u16, 7u16, 5u16, 4u16, 6u16, 7u16,
+        0u16, 1u16, 3u16, 0u16, 3u16, 2u16,
+        1u16, 5u16, 7u16, 1u16, 7u16, 3u16,
+        0u16, 2u16, 6u16, 0u16, 6u16, 4u16,
+        2u16, 3u16, 7u16, 2u16, 7u16, 6u16,
+        0u16, 4u16, 5u16, 0u16, 5u16, 1u16
+    ]
+}
+
+test "body_sculpt closed trunk matches size, stays watertight and sculpts" {
+    provide { Math } {
+        let verts = sculpt_test_box(2u8)
+        let order = sculpt_test_box_order()
+        let rest = sculpt_test_rest()
+        let sz1 = body_sculpt_size(verts, order)
+        assert sz1.v == 26u64 && sz1.i == 144u64
+        let out = [sculpt_mk([0i16, 0i16, 0i16], [0i8, 0i8, 0i8], 0u8); 26]
+        let idx = [0u16; 144]
+        let sz2 = body_sculpt(verts, order, rest, mut out, mut idx)
+        assert sz2.v == sz1.v && sz2.i == sz1.i
+        assert sculpt_check_closed(idx, sz2.i, sz2.v)
+        let moved = false
+        for i in 8u64..26u64 {
+            let ws = out[i].w[0u64].to_i32() + out[i].w[1u64].to_i32() + out[i].w[2u64].to_i32() + out[i].w[3u64].to_i32()
+            assert ws == 255i32
+            if out[i].p[0u64] < 1920i16 && out[i].p[0u64] > 1700i16 && out[i].p[2u64] == 0i16 {
+                moved = true
+            }
+        }
+        assert moved
+    }
+}
+
+test "body_sculpt leaves mesh without body bones untouched" {
+    provide { Math } {
+        let verts = sculpt_test_box(4u8)
+        let order = sculpt_test_box_order()
+        let rest = sculpt_test_rest()
+        let sz1 = body_sculpt_size(verts, order)
+        assert sz1.v == 8u64 && sz1.i == 36u64
+        let out = [sculpt_mk([0i16, 0i16, 0i16], [0i8, 0i8, 0i8], 0u8); 8]
+        let idx = [0u16; 36]
+        let sz2 = body_sculpt(verts, order, rest, mut out, mut idx)
+        assert sz2.v == sz1.v && sz2.i == sz1.i
+        assert sculpt_check_closed(idx, sz2.i, sz2.v)
+        for i in 0u64..8u64 {
+            assert out[i].p[0u64] == verts[i].p[0u64] && out[i].p[1u64] == verts[i].p[1u64] && out[i].p[2u64] == verts[i].p[2u64]
+            assert out[i].n[0u64] == verts[i].n[0u64] && out[i].n[1u64] == verts[i].n[1u64] && out[i].n[2u64] == verts[i].n[2u64]
+            assert out[i].b[0u64] == 4u8 && out[i].w[0u64] == 255u8
+        }
+    }
+}
+
+test "body_sculpt splits adjacent head faces without cracks and keeps head bit-exact" {
+    provide { Math } {
+        let verts = sculpt_test_box(3u8)
+        verts[2u64].b[0u64] = 4u8
+        verts[3u64].b[0u64] = 4u8
+        verts[6u64].b[0u64] = 4u8
+        verts[7u64].b[0u64] = 4u8
+        let order = sculpt_test_box_order()
+        let rest = sculpt_test_rest()
+        let sz1 = body_sculpt_size(verts, order)
+        assert sz1.v == 13u64 && sz1.i == 66u64
+        let out = [sculpt_mk([0i16, 0i16, 0i16], [0i8, 0i8, 0i8], 0u8); 13]
+        let idx = [0u16; 66]
+        let sz2 = body_sculpt(verts, order, rest, mut out, mut idx)
+        assert sz2.v == sz1.v && sz2.i == sz1.i
+        assert sculpt_check_closed(idx, sz2.i, sz2.v)
+        let heads = [2u64, 3u64, 6u64, 7u64]
+        for k in 0u64..4u64 {
+            let i = heads[k]
+            assert out[i].p[0u64] == verts[i].p[0u64] && out[i].p[1u64] == verts[i].p[1u64] && out[i].p[2u64] == verts[i].p[2u64]
+            assert out[i].n[0u64] == verts[i].n[0u64] && out[i].n[1u64] == verts[i].n[1u64] && out[i].n[2u64] == verts[i].n[2u64]
+        }
+    }
+}
+
+test "body_sculpt asymmetry stays within 5 to 10 percent" {
+    provide { Math } {
+        let lo = sculpt_asym(0u64, 1.0f32)
+        let hi = sculpt_asym(4u64, 1.0f32)
+        assert sculpt_asym(0u64, -1.0f32) == 1.0f32
+        assert dyn_abs(lo - 1.0f32) >= 0.05f32 && dyn_abs(lo - 1.0f32) <= 0.10f32
+        assert dyn_abs(hi - 1.0f32) >= 0.05f32 && dyn_abs(hi - 1.0f32) <= 0.10f32
+    }
+}

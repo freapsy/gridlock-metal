@@ -1,0 +1,547 @@
+namespace gridlock
+
+priv const pose_body_j_pelvis: u64 = 0
+priv const pose_body_j_chest: u64 = 1
+priv const pose_body_j_neck: u64 = 2
+priv const pose_body_j_head: u64 = 3
+priv const pose_body_j_look: u64 = 4
+priv const pose_body_j_shl: u64 = 5
+priv const pose_body_j_ell: u64 = 6
+priv const pose_body_j_hal: u64 = 7
+priv const pose_body_j_shr: u64 = 8
+priv const pose_body_j_elr: u64 = 9
+priv const pose_body_j_har: u64 = 10
+priv const pose_body_j_hipl: u64 = 11
+priv const pose_body_j_knl: u64 = 12
+priv const pose_body_j_anl: u64 = 13
+priv const pose_body_j_hipr: u64 = 14
+priv const pose_body_j_knr: u64 = 15
+priv const pose_body_j_anr: u64 = 16
+priv const pose_body_j_toel: u64 = 17
+priv const pose_body_j_toer: u64 = 18
+priv const pose_body_j_sol: u64 = 19
+priv const pose_body_j_sor: u64 = 20
+priv const pose_body_j_pml: u64 = 21
+priv const pose_body_j_pmr: u64 = 22
+
+priv const pose_body_b_pelvis: u64 = 0
+priv const pose_body_b_spine: u64 = 1
+priv const pose_body_b_chest: u64 = 2
+priv const pose_body_b_neck: u64 = 3
+priv const pose_body_b_head: u64 = 4
+
+priv const pose_body_bo_uarm: u64 = 0
+priv const pose_body_bo_farm: u64 = 1
+priv const pose_body_bo_farm2: u64 = 2
+priv const pose_body_bo_hand: u64 = 3
+priv const pose_body_bo_finger: u64 = 4
+priv const pose_body_bo_thigh: u64 = 19
+priv const pose_body_bo_shin: u64 = 20
+priv const pose_body_bo_foot: u64 = 21
+priv const pose_body_bo_toe: u64 = 22
+
+priv const pose_body_ankle: f32 = 0.082
+
+priv fn pose_body_flat(v: DynamicsVec) -> DynamicsVec {
+    body_vec(v.x, 0.0, v.z)
+}
+
+priv fn pose_body_nrm(f: DynamicsVec, u: DynamicsVec) -> BodyTurn needs { Math } {
+    let f2 = contact_unit(contact_project(f, u))
+    BodyTurn { x: f2, y: u, z: contact_cross(f2, u) }
+}
+
+priv fn pose_body_wide(r: BodyTurn, bk: f32, kz: f32) -> BodyTurn {
+    BodyTurn { x: dyn_mul(r.x, bk), y: r.y, z: dyn_mul(r.z, bk * kz) }
+}
+
+// Turns as little as it can against the previous bone; returns the turn without stretch.
+priv fn pose_body_bone(rest: [BodyBone], mut m: [BodyPlace], i: u64, from: BodyTurn, a: DynamicsVec, e: DynamicsVec) -> BodyTurn needs { Math } {
+    let r = dyn_sub(rest[i].e, rest[i].a)
+    let u = contact_unit(r)
+    let d = dyn_sub(e, a)
+    let t = turn_mul(turn_arc(contact_unit(turn_apply(from, u)), contact_unit(d)), from)
+    m[i] = place_about(turn_stretch(t, u, contact_length(d) / contact_length(r)), rest[i].a, a)
+    t
+}
+
+priv fn pose_body_thick(rest: [BodyBone], mut m: [BodyPlace], i: u64, k: f32) needs { Math } {
+    let cur = m[i]
+    let scaled = BodyTurn { x: dyn_mul(cur.r.x, k), y: dyn_mul(cur.r.y, k), z: dyn_mul(cur.r.z, k) }
+    let axis = contact_unit(dyn_sub(rest[i].e, rest[i].a))
+    m[i] = place_about(turn_stretch(scaled, axis, 1.0 / k), rest[i].a, place_apply(cur, rest[i].a))
+}
+
+priv fn pose_body_rest_palm(fd: DynamicsVec, front: DynamicsVec, spine: DynamicsVec, side: u64) -> DynamicsVec needs { Math } {
+    let t = contact_unit(contact_project(dyn_add(front, dyn_mul(spine, 0.45)), fd))
+    if side == 1u64 { contact_cross(t, fd) } else { contact_cross(fd, t) }
+}
+
+// The Pier asset is already in its authored standing pose. In that pose
+// all skin matrices must be the same rigid motion, even on the fingers.
+// Detect it from the actual skinned landmarks after ground and gesture IK.
+// A moving wrist, gaze, grip or step releases the correction continuously.
+priv fn pier_rest_weight(rest: [BodyBone], m: [BodyPlace], bind: BodyPlace, pain: f32) -> f32 needs { Math } {
+    let delta = 0.0f32
+    let ids = [2u64, 4, 5, 6, 8, 24, 25, 26, 28, 29, 31, 47, 48, 49]
+    for k in 0u64..14u64 {
+        let i = ids[k]
+        let d = dyn_sub(place_apply(m[i], rest[i].e), place_apply(bind, rest[i].e))
+        delta = maxf(delta, dyn_dot(d, d))
+    }
+    let turn = dyn_sub(m[4].r.x, bind.r.x)
+    (1.0 - smooth(0.010,0.038,Math.sqrt(delta))) *
+        (1.0 - smooth(0.035,0.13,contact_length(turn))) *
+        (1.0 - smooth(0.0,0.12,pain))
+}
+
+priv fn pier_mix_vec(a: DynamicsVec, b: DynamicsVec, w: f32) -> DynamicsVec {
+    dyn_add(a, dyn_mul(dyn_sub(b,a),w))
+}
+
+priv fn pier_restore(rest: [BodyBone], mut m: [BodyPlace], bind: BodyPlace, pain: f32) needs { Math } {
+    let w = pier_rest_weight(rest,m,bind,pain)
+    if w <= 0.0 { return }
+    for i in 0u64..51u64 {
+        if w >= 1.0 { m[i] = bind }
+        else {
+            let r = m[i].r
+            m[i] = BodyPlace { t: pier_mix_vec(m[i].t,bind.t,w), r: BodyTurn {
+                x: pier_mix_vec(r.x,bind.r.x,w), y: pier_mix_vec(r.y,bind.r.y,w), z: pier_mix_vec(r.z,bind.r.z,w)
+            } }
+        }
+    }
+}
+
+test "pier bind is exact at rest and releases for gestures and pain" {
+    provide { Math } {
+        let z = body_vec(0.0,0.0,0.0)
+        let rest = [BodyBone { a: z, e: body_vec(0.0,0.5,0.0) };51]
+        let bind = BodyPlace { t: z, r: BodyTurn { x: body_vec(1.0,0.0,0.0), y: body_vec(0.0,1.0,0.0), z: body_vec(0.0,0.0,1.0) } }
+        let m = [bind;51]
+        m[4].t.x = 0.006
+        m[12].t.z = 0.008
+        assert(pier_rest_weight(rest,m,bind,0.5) == 0.0)
+        m[8].t.z = 0.10
+        assert(pier_rest_weight(rest,m,bind,0.0) == 0.0)
+        m[8].t.z = 0.024
+        let w = pier_rest_weight(rest,m,bind,0.0)
+        assert(w > 0.49 && w < 0.51)
+        m[8].t.z = 0.0
+        pier_restore(rest,mut m,bind,0.0)
+        assert(m[4].t.x == 0.0 && m[12].t.z == 0.0)
+    }
+}
+
+// The generic pedestrian clips use a higher pelvis pivot and longer limbs.
+// Adapt their targets before posing so clothes, attachments and gameplay see
+// the same skeleton. The original relaxed stance is already fitted.
+priv fn pier_length(rest: [BodyBone], i: u64) -> f32 needs { Math } {
+    contact_length(dyn_sub(rest[i].e,rest[i].a))
+}
+
+priv fn pose_chest_frame(j: [DynamicsVec], rest: [BodyBone], nu: DynamicsVec, c_rot: BodyTurn, bk: f32) -> BodyPlace needs { Math } {
+    let al = BONE_ARM
+    let ar = BONE_ARM + BONE_SIDE
+    let ms = dyn_mul(dyn_add(rest[al].a, rest[ar].a), 0.5)
+    let shp = dyn_add(j[pose_body_j_chest], dyn_mul(nu, 0.085))
+    let sh_ratio = contact_length(dyn_sub(j[pose_body_j_shr], j[pose_body_j_shl])) / contact_length(dyn_sub(rest[ar].a, rest[al].a))
+    place_about(pose_body_wide(c_rot, bk, clamp(sh_ratio, 0.92, 1.14)), ms, shp)
+}
+
+priv fn pose_head_frame(j: [DynamicsVec], rest: [BodyBone]) -> BodyPlace needs { Math } {
+    let hd = j[pose_body_j_head]
+    let fw = contact_unit(dyn_sub(j[pose_body_j_look], hd))
+    let hu = contact_unit(contact_project(contact_unit(dyn_sub(hd, j[pose_body_j_neck])), fw))
+    let head_r = BodyTurn { x: fw, y: hu, z: contact_cross(fw, hu) }
+    let head_at = dyn_add(dyn_add(hd, dyn_mul(fw, 0.073)), dyn_mul(hu, 0.012))
+    place_about(head_r, rest[pose_body_b_head].e, head_at)
+}
+
+// Shift a rigid set of controls along an axis that preserves its local
+// rotation. Solve |d + axis*t| = length and take the nearest root.
+priv fn pier_axis_shift(d: DynamicsVec, axis: DynamicsVec, length: f32) -> DynamicsVec needs { Math } {
+    let along = dyn_dot(d,axis)
+    let off = dyn_sub(d,dyn_mul(axis,along))
+    let r2 = length*length - dyn_dot(off,off)
+    if r2 <= 0.0 { return body_vec(0.0,0.0,0.0) }
+    let h = Math.sqrt(r2)
+    let t = if along < 0.0 { -h-along } else { h-along }
+    dyn_mul(axis,clamp(t,-0.030,0.030))
+}
+
+// Free clips only. Move the shoulders and both hands together. The skull
+// moves in its sagittal plane, leaving gaze, pitch and roll unchanged.
+priv fn pier_trunk(mut k: PedSkeleton, rest: [BodyBone], blend: f32) needs { Math } {
+    let hr = contact_unit(dyn_sub(k.j[14],k.j[11]))
+    let sr = contact_unit(dyn_sub(k.j[8],k.j[5]))
+    let up = contact_unit(dyn_sub(k.j[1],k.j[0]))
+    let nu = contact_unit(dyn_sub(k.j[2],k.j[1]))
+    let hip = dyn_mul(dyn_add(k.j[11],k.j[14]),0.5)
+    let pelvis = place_about(pose_body_nrm(contact_cross(up,hr),up),rest[0].a,hip)
+    let chest = pose_chest_frame(k.j,rest,nu,pose_body_nrm(contact_cross(nu,sr),nu),1.0)
+    let head = pose_head_frame(k.j,rest)
+    let back = dyn_sub(place_apply(chest,rest[1].e),place_apply(pelvis,rest[1].a))
+    let neck = dyn_sub(place_apply(head,rest[4].a),place_apply(chest,rest[3].a))
+    let shift = dyn_mul(pier_axis_shift(back,up,pier_length(rest,1)),blend)
+    let axis = contact_unit(contact_project(neck,head.r.z))
+    let lift = dyn_mul(pier_axis_shift(neck,axis,pier_length(rest,3)),blend)
+    for i in 1u64..11u64 { k.j[i] = dyn_add(k.j[i],shift) }
+    for i in 3u64..5u64 { k.j[i] = dyn_add(k.j[i],lift) }
+    for i in 21u64..23u64 { k.j[i] = dyn_add(k.j[i],shift) }
+}
+
+// The beach model has different forearm lengths from the source clips.
+// Keep the relaxed hands outside the shins when seated and on the two
+// sides of the head when sheltering. No world-space offsets or props.
+priv fn pier_contacts(mut k: PedSkeleton, rest: [BodyBone], pose: i32, progress: f32) needs { Math } {
+    if pose != PK_SIT && pose != PK_COWER { return }
+    let w = smooth(0.20,0.83,progress)
+    if w <= 0.0 { return }
+    let up = body_vec(0.0,1.0,0.0)
+    let right = contact_unit(pose_body_flat(dyn_sub(k.j[14],k.j[11])))
+    let front = contact_unit(contact_cross(up,right))
+    let head = pose_head_frame(k.j,rest)
+    for side in 0u64..2u64 {
+        let q = 5u64 + side*3
+        let b = BONE_ARM + side*BONE_SIDE
+        let sign = if side==0 { -1.0f32 } else { 1.0f32 }
+        let palm = dyn_sub(k.j[21+side],k.j[q+2])
+        let target = pose_offset(pose_offset(pose_offset(k.j[12+side*3],right,sign*0.110),up,-0.136),front,0.085)
+        let direction = pose_offset(dyn_mul(up,-1.0),right,sign*0.25)
+        if pose == PK_COWER {
+            target = pose_offset(pose_offset(pose_offset(k.j[3],head.r.z,sign*0.158),head.r.x,0.079),head.r.y,-0.041)
+            direction = pose_offset(pose_offset(dyn_mul(up,-1.0),front,1.3),right,-sign*0.23)
+        }
+        let pole = pose_mix(contact_unit(dyn_sub(k.j[q+1],k.j[q])),direction,w)
+        k.j[q+2]=pose_mix(k.j[q+2],target,w)
+        // The two-link solver accepts any consecutive chain, including arms.
+        footing_knee(mut k,q,pier_length(rest,b),pier_length(rest,b+1),pole)
+        k.j[21+side]=dyn_add(k.j[q+2],palm)
+    }
+}
+
+@export("grid_pier_retarget")
+pub fn pier_retarget(mut k: PedSkeleton, rest: [BodyBone], pose: i32, progress: f32) needs { Math } {
+    if rest.len() < 51u64 { return }
+    let hip = dyn_mul(dyn_add(k.j[11],k.j[14]),0.5)
+    let delta = dyn_sub(hip,k.j[0])
+    let blend = smooth(0.0005,0.008,contact_length(delta))
+    if blend < 1.0 {
+        let side_axis = contact_unit(dyn_sub(k.j[14],k.j[11]))
+        let up = body_vec(0.0,1.0,0.0)
+        let r = pose_body_nrm(contact_cross(up,side_axis),up)
+        for side in 0u64..2u64 {
+            let b = BONE_ARM + side*BONE_SIDE
+            let a = 5u64 + side * 3
+            let h = 11u64 + side * 3
+            let palm = dyn_sub(k.j[21+side],k.j[a+2])
+            for i in 0u64..3u64 {
+                let idx = if i == 2 { b+3 } else { b+i }
+                k.j[a+i] = pose_mix(dyn_add(hip,turn_apply(r,rest[idx].a)),k.j[a+i],blend)
+            }
+            k.j[21+side] = dyn_add(k.j[a+2],palm)
+            // The hip pair defines yaw. Keep that control axis symmetric:
+            // the fitted left and right hip centres have a tiny depth offset.
+            k.j[h+1] = pose_mix(dyn_add(hip,turn_apply(r,rest[b+20].a)),k.j[h+1],blend)
+        }
+        if blend <= 0.0 { return }
+    }
+    // Move the torso as a unit. The look and palm targets are positions too.
+    for i in 0u64..11u64 { k.j[i] = dyn_add(k.j[i],delta) }
+    k.j[21] = dyn_add(k.j[21],delta)
+    k.j[22] = dyn_add(k.j[22],delta)
+    let down = 0.0f32
+    for side in 0u64..2u64 {
+        let h = 11u64 + side * 3
+        let b = BONE_ARM + side*BONE_SIDE + 19
+        let reach = (pier_length(rest,b)+pier_length(rest,b+1))*0.999
+        let d = dyn_sub(k.j[h],k.j[h+2])
+        // Keep both ankle targets on the ground during the long step.
+        if d.y > 0.45 {
+            let rise = Math.sqrt(maxf(0.0,reach*reach-d.x*d.x-d.z*d.z))
+            down = maxf(down,d.y-rise)
+        }
+    }
+    down = minf(down,0.095)*blend
+    for i in 0u64..11u64 { k.j[i].y -= down }
+    for i in 21u64..23u64 { k.j[i].y -= down }
+    for side in 0u64..2u64 {
+        let h = 11u64+side*3
+        let a = 5u64+side*3
+        let b = BONE_ARM+side*BONE_SIDE
+        let pole = dyn_sub(k.j[h+1],k.j[h])
+        let knee = k.j[h+1]
+        let ankle = k.j[h+2]
+        k.j[h].y -= down
+        footing_knee(mut k,h,pier_length(rest,b+19),pier_length(rest,b+20),pole)
+        k.j[h+1] = pose_mix(knee,k.j[h+1],blend)
+        k.j[h+2] = pose_mix(ankle,k.j[h+2],blend)
+        let shift = dyn_sub(k.j[h+2],ankle)
+        k.j[17+side] = dyn_add(k.j[17+side],shift)
+        k.j[19+side] = dyn_add(k.j[19+side],shift)
+
+        let upper = dyn_sub(k.j[a+1],k.j[a])
+        let lower = dyn_sub(k.j[a+2],k.j[a+1])
+        let palm = dyn_sub(k.j[21+side],k.j[a+2])
+        let elbow = dyn_add(k.j[a],dyn_mul(contact_unit(upper),pier_length(rest,b)))
+        let wrist = dyn_add(elbow,dyn_mul(contact_unit(lower),pier_length(rest,b+1)))
+        k.j[a+1] = pose_mix(k.j[a+1],elbow,blend)
+        k.j[a+2] = pose_mix(k.j[a+2],wrist,blend)
+        k.j[21+side] = dyn_add(k.j[a+2],palm)
+    }
+    pier_trunk(mut k,rest,blend)
+    pier_contacts(mut k,rest,pose,progress)
+}
+
+@export("grid_body_pose")
+pub fn body_pose(j: [DynamicsVec], rest: [BodyBone], p: BodyPoseInput, mut m: [BodyPlace]) needs { Math } {
+    let hr = contact_unit(dyn_sub(j[pose_body_j_hipr], j[pose_body_j_hipl]))
+    let sr = contact_unit(dyn_sub(j[pose_body_j_shr], j[pose_body_j_shl]))
+    let up = contact_unit(dyn_sub(j[pose_body_j_chest], j[pose_body_j_pelvis]))
+    let nu = contact_unit(dyn_sub(j[pose_body_j_neck], j[pose_body_j_chest]))
+    let p_rot = pose_body_nrm(contact_cross(up, hr), up)
+    let c_rot = pose_body_nrm(contact_cross(nu, sr), nu)
+    let bk = if p.relaxed_bind { 1.0 } else { mix(1.0, p.bulk, 0.5) }
+    // Extra mass sits on the belly first, then hips and thighs; skip for bespoke bodies.
+    let fat = if p.shaped || p.relaxed_bind { 0.0 } else { clamp((p.bulk - 1.02) * 5.0 + p.belly * 0.7, -0.5, 1.1) }
+    let al = BONE_ARM
+    let ar = BONE_ARM + BONE_SIDE
+    let pelvis_r = BodyTurn { x: dyn_mul(p_rot.x, 1.0 + 0.08 * fat), y: p_rot.y, z: p_rot.z }
+    let hip_mid = dyn_mul(dyn_add(j[pose_body_j_hipl], j[pose_body_j_hipr]), 0.5)
+    m[pose_body_b_pelvis] = place_about(pose_body_wide(pelvis_r, bk, 1.0 + 0.07 * fat), rest[pose_body_b_pelvis].a, hip_mid)
+    m[pose_body_b_chest] = pose_chest_frame(j,rest,nu,c_rot,bk)
+
+    let sp_u = contact_unit(dyn_add(p_rot.y, c_rot.y))
+    let sp_f = contact_unit(dyn_add(p_rot.x, c_rot.x))
+    let sp_q = rest[pose_body_b_spine].a
+    let mid = pose_body_nrm(sp_f, sp_u)
+    let belly_k = if p.fem { 0.13 } else { 0.20 }
+    let spine_r = BodyTurn { x: dyn_mul(mid.x, 1.0 + belly_k * fat), y: mid.y, z: mid.z }
+    let sp_at = dyn_mul(dyn_add(place_apply(m[pose_body_b_pelvis], sp_q), place_apply(m[pose_body_b_chest], sp_q)), 0.5)
+    m[pose_body_b_spine] = place_about(pose_body_wide(spine_r, bk, 1.0 + 0.12 * fat), sp_q, sp_at)
+
+    if p.relaxed_bind {
+        // Connect both ends of the lumbar segment, even on a deep bend.
+        let a = place_apply(m[pose_body_b_pelvis],sp_q)
+        let e = place_apply(m[pose_body_b_chest],rest[pose_body_b_spine].e)
+        pose_body_bone(rest,mut m,pose_body_b_spine,mid,a,e)
+    }
+
+    let head = pose_head_frame(j,rest)
+    m[pose_body_b_head] = head
+    let fw = head.r.x
+    let hu = head.r.y
+    let nk_a = place_apply(m[pose_body_b_chest], rest[pose_body_b_neck].a)
+    let nk_e = place_apply(m[pose_body_b_head], rest[pose_body_b_head].a)
+    let nk_r = dyn_sub(rest[pose_body_b_head].a, rest[pose_body_b_neck].a)
+    let nk_d = dyn_sub(nk_e, nk_a)
+    let nk_u = contact_unit(nk_r)
+    let half = pose_body_nrm(dyn_add(c_rot.x, fw), contact_unit(dyn_add(c_rot.y, hu)))
+    let nk_t = turn_mul(turn_arc(contact_unit(turn_apply(half, nk_u)), contact_unit(nk_d)), half)
+    m[pose_body_b_neck] = place_about(turn_stretch(nk_t, nk_u, contact_length(nk_d) / contact_length(nk_r)), rest[pose_body_b_neck].a, nk_a)
+
+    let fist_ang = [1.05f32, 1.45, 0.75]
+    let tfist_ang = [0.35f32, 0.45, 0.55]
+
+    for q in 0u64..2u64 {
+        let is_right = q == 1u64
+        let o = if is_right { ar } else { al }
+        let sh = j[if is_right { pose_body_j_shr } else { pose_body_j_shl }]
+        let el = j[if is_right { pose_body_j_elr } else { pose_body_j_ell }]
+        let ha = j[if is_right { pose_body_j_har } else { pose_body_j_hal }]
+        let fd = contact_unit(dyn_sub(ha, el))
+        let ua = pose_body_bone(rest, mut m, o + pose_body_bo_uarm, c_rot, sh, el)
+        let fa = pose_body_bone(rest, mut m, o + pose_body_bo_farm, ua, el, ha)
+        // Suit sleeves are cut wide; a puffer jacket keeps full width.
+        // The studio body already has its final arm cross section, in motion too.
+        if !p.relaxed_bind {
+            let slim = if p.puffer { 1.0 } else { 0.90 }
+            pose_body_thick(rest, mut m, o + pose_body_bo_uarm, mix(1.0, p.bulk, 1.1) * slim)
+            pose_body_thick(rest, mut m, o + pose_body_bo_farm, mix(1.0, p.bulk, 0.5) * mix(1.0, slim, 0.5))
+        }
+
+        let pm_raw = dyn_sub(j[if is_right { pose_body_j_pmr } else { pose_body_j_pml }], ha)
+        let pl = contact_length(pm_raw)
+        let grip = clamp((pl - 0.075) / 0.04, 0.0, 1.0)
+        let pm = pm_raw
+        if pl < 0.05 || pl > 0.135 {
+            pm = pose_body_rest_palm(fd, c_rot.x, c_rot.y, q)
+            grip = 0.0
+        } else {
+            pm = dyn_mul(pm_raw, 1.0 / pl)
+        }
+        if (p.grip_right && is_right) || (p.grip_left && !is_right) {
+            grip = 1.0
+        }
+        let hx = contact_project(fd, pm)
+        if contact_length(hx) < 0.15 {
+            hx = contact_project(dyn_mul(c_rot.y, -1.0), pm)
+        }
+        hx = contact_unit(hx)
+        let hr_ = body_hand_rest(rest, q)
+        let neg_pm = dyn_mul(pm, -1.0)
+        let hp_z = if is_right { contact_cross(neg_pm, hx) } else { contact_cross(hx, neg_pm) }
+        let hp = BodyTurn { x: hx, y: neg_pm, z: hp_z }
+        let h_rot = turn_mul(hp, turn_flip(hr_))
+        m[o + pose_body_bo_hand] = place_about(h_rot, rest[o + pose_body_bo_hand].a, ha)
+
+        // Half of the wrist twist shows in the lower half of the forearm.
+        let t0 = contact_unit(contact_project(turn_apply(fa, hr_.z), fd))
+        let t1 = contact_unit(contact_project(hp.z, fd))
+        let tw = clamp(Math.atan2(dyn_dot(contact_cross(t0, t1), fd), dyn_dot(t0, t1)), -2.4, 2.4) * 0.5
+        let f0 = m[o + pose_body_bo_farm]
+        m[o + pose_body_bo_farm2] = place_about(turn_mul(turn_about(fd, tw), f0.r), rest[o + pose_body_bo_farm].a, el)
+
+        let idle = hand_idle(p.time, is_right)
+        let ang = [0.0f32; 15]
+        for f in 0u64..5u64 {
+            for k in 0u64..3u64 {
+                ang[f * 3u64 + k] = if f > 0u64 {
+                    mix(idle[f * 3u64 + k], fist_ang[k], maxf(grip, 0.6 * p.pain))
+                } else {
+                    mix(idle[k], tfist_ang[k], maxf(grip, 0.6 * p.pain))
+                }
+            }
+        }
+        // The studio bind already has a natural curl. Keep its wrist and
+        // finger arc when relaxed, still allowing a grip or an impact.
+        if p.relaxed_bind {
+            if grip < 0.01 {
+                m[o + pose_body_bo_hand] = place_about(fa, rest[o + pose_body_bo_hand].a, ha)
+                m[o + pose_body_bo_farm2] = f0
+            }
+            for k in 0u64..15u64 {
+                ang[k] *= 0.06 + 0.73 * maxf(grip, p.pain)
+            }
+        }
+        body_curl(rest, mut m, q, ang)
+
+        let hp_ = j[if is_right { pose_body_j_hipr } else { pose_body_j_hipl }]
+        let kn = j[if is_right { pose_body_j_knr } else { pose_body_j_knl }]
+        let an_raw = j[if is_right { pose_body_j_anr } else { pose_body_j_anl }]
+        let toe = j[if is_right { pose_body_j_toer } else { pose_body_j_toel }]
+        let sol = j[if is_right { pose_body_j_sor } else { pose_body_j_sol }]
+        let foot_f = contact_unit(dyn_sub(toe, an_raw))
+        let leg = contact_unit(dyn_sub(an_raw, kn))
+        let uf_raw = dyn_sub(an_raw, sol)
+        let ul = contact_length(uf_raw)
+        let uf_dir = if ul > 0.06 && ul < 0.105 { dyn_mul(uf_raw, 1.0 / ul) } else { dyn_mul(leg, -1.0) }
+        let uf = contact_unit(contact_project(uf_dir, foot_f))
+        let fi = o + pose_body_bo_foot
+        // Keep the sole on the ground regardless of shoe height.
+        let an = dyn_add(an_raw, dyn_mul(uf, rest[fi].a.y - p.sole - pose_body_ankle))
+        let th = pose_body_bone(rest, mut m, o + pose_body_bo_thigh, p_rot, hp_, kn)
+        pose_body_bone(rest, mut m, o + pose_body_bo_shin, th, kn, an)
+        if fat != 0.0 {
+            pose_body_thick(rest, mut m, o + pose_body_bo_thigh, 1.0 + 0.11 * fat)
+            pose_body_thick(rest, mut m, o + pose_body_bo_shin, 1.0 + 0.06 * fat)
+        }
+        let rf = contact_unit(pose_body_flat(dyn_sub(rest[o + pose_body_bo_toe].a, rest[fi].a)))
+        let up_y = body_vec(0.0, 1.0, 0.0)
+        let foot_cur = BodyTurn { x: foot_f, y: uf, z: contact_cross(foot_f, uf) }
+        let foot_rest = BodyTurn { x: rf, y: up_y, z: contact_cross(rf, up_y) }
+        let foot_place = place_about(turn_mul(foot_cur, turn_flip(foot_rest)), rest[fi].a, an)
+        m[fi] = foot_place
+        m[fi + 1u64] = foot_place
+    }
+    if p.relaxed_bind && !p.grip_left && !p.grip_right {
+        let vertical = body_vec(0.0,1.0,0.0)
+        let rigid = pose_body_nrm(contact_cross(vertical,hr),vertical)
+        pier_restore(rest,mut m,place_about(rigid,rest[0].a,hip_mid),p.pain)
+    }
+}
+
+test "body_pose standing and grip" {
+    provide { Math } {
+        let j = [
+            body_vec(0.0, 0.9, 0.0),
+            body_vec(0.0, 1.3, 0.0),
+            body_vec(0.0, 1.5, 0.0),
+            body_vec(0.0, 1.65, 0.0),
+            body_vec(1.0, 1.65, 0.0),
+            body_vec(0.0, 1.4, -0.2),
+            body_vec(0.0, 1.1, -0.2),
+            body_vec(0.0, 0.85, -0.2),
+            body_vec(0.0, 1.4, 0.2),
+            body_vec(0.0, 1.1, 0.2),
+            body_vec(0.0, 0.85, 0.2),
+            body_vec(0.0, 0.9, -0.1),
+            body_vec(0.0, 0.5, -0.1),
+            body_vec(0.0, 0.082, -0.1),
+            body_vec(0.0, 0.9, 0.1),
+            body_vec(0.0, 0.5, 0.1),
+            body_vec(0.0, 0.082, 0.1),
+            body_vec(0.15, 0.082, -0.1),
+            body_vec(0.15, 0.082, 0.1),
+            body_vec(0.0, 0.0, -0.1),
+            body_vec(0.0, 0.0, 0.1),
+            body_vec(0.0, 0.85, -0.12),
+            body_vec(0.0, 0.85, 0.12)
+        ]
+        let def_bone = BodyBone { a: body_vec(0.0, 0.0, 0.0), e: body_vec(0.0, 0.1, 0.0) }
+        let rest = [def_bone; 51]
+        rest[0] = BodyBone { a: body_vec(0.0, 0.9, 0.0), e: body_vec(0.0, 1.05, 0.0) }
+        rest[1] = BodyBone { a: body_vec(0.0, 1.05, 0.0), e: body_vec(0.0, 1.3, 0.0) }
+        rest[2] = BodyBone { a: body_vec(0.0, 1.3, 0.0), e: body_vec(0.0, 1.5, 0.0) }
+        rest[3] = BodyBone { a: body_vec(0.0, 1.5, 0.0), e: body_vec(0.0, 1.6, 0.0) }
+        rest[4] = BodyBone { a: body_vec(0.0, 1.6, 0.0), e: body_vec(0.0, 1.72, 0.0) }
+        for q in 0u64..2u64 {
+            let sz = if q == 1u64 { 1.0f32 } else { -1.0f32 }
+            let o = BONE_ARM + q * BONE_SIDE
+            rest[o + 0u64] = BodyBone { a: body_vec(0.0, 1.4, 0.2 * sz), e: body_vec(0.0, 1.1, 0.2 * sz) }
+            rest[o + 1u64] = BodyBone { a: body_vec(0.0, 1.1, 0.2 * sz), e: body_vec(0.0, 0.85, 0.2 * sz) }
+            rest[o + 2u64] = BodyBone { a: body_vec(0.0, 0.975, 0.2 * sz), e: body_vec(0.0, 0.85, 0.2 * sz) }
+            rest[o + 3u64] = BodyBone { a: body_vec(0.0, 0.85, 0.2 * sz), e: body_vec(0.0, 0.77, 0.2 * sz) }
+            for f in 0u64..5u64 {
+                for k in 0u64..3u64 {
+                    let fx = (2.0 - f.to_f32()) * 0.015
+                    let fy = 0.77 - k.to_f32() * 0.025
+                    rest[o + 4u64 + f * 3u64 + k] = BodyBone { a: body_vec(fx, fy, 0.2 * sz), e: body_vec(fx, fy - 0.025, 0.2 * sz) }
+                }
+            }
+            rest[o + 19u64] = BodyBone { a: body_vec(0.0, 0.9, 0.1 * sz), e: body_vec(0.0, 0.5, 0.1 * sz) }
+            rest[o + 20u64] = BodyBone { a: body_vec(0.0, 0.5, 0.1 * sz), e: body_vec(0.0, 0.082, 0.1 * sz) }
+            rest[o + 21u64] = BodyBone { a: body_vec(0.0, 0.082, 0.1 * sz), e: body_vec(0.15, 0.082, 0.1 * sz) }
+            rest[o + 22u64] = BodyBone { a: body_vec(0.15, 0.082, 0.1 * sz), e: body_vec(0.20, 0.082, 0.1 * sz) }
+        }
+        let id = BodyPlace {
+            r: BodyTurn { x: body_vec(1.0, 0.0, 0.0), y: body_vec(0.0, 1.0, 0.0), z: body_vec(0.0, 0.0, 1.0) },
+            t: body_vec(0.0, 0.0, 0.0)
+        }
+        let m = [id; 51]
+        let p = BodyPoseInput { time: 0.0f32, pain: 0.0f32,
+            bulk: 1.0, belly: 0.0, sole: 0.0,
+            fem: false, shaped: false, puffer: false, grip_left: false, grip_right: false
+        }
+        body_pose(j, rest, p, mut m)
+
+        let pel = place_apply(m[0], rest[0].a)
+        assert(contact_length(dyn_sub(pel, body_vec(0.0, 0.9, 0.0))) < 0.001)
+        let head_tip = place_apply(m[4], rest[4].e)
+        assert(contact_length(dyn_sub(head_tip, body_vec(0.073, 1.662, 0.0))) < 0.001)
+        let shl_pos = place_apply(m[5], rest[5].a)
+        assert(contact_length(dyn_sub(shl_pos, j[5])) < 0.001)
+        let ell_pos = place_apply(m[5], rest[5].e)
+        assert(contact_length(dyn_sub(ell_pos, j[6])) < 0.001)
+        let anl_pos = place_apply(m[26], rest[26].a)
+        assert(contact_length(dyn_sub(anl_pos, j[13])) < 0.001)
+        assert(contact_length(dyn_sub(m[26].t, m[27].t)) < 0.001)
+
+        let fitted = [id; 51]
+        p.relaxed_bind = true
+        body_pose(j, rest, p, mut fitted)
+        assert(contact_length(dyn_sub(place_apply(fitted[8], rest[8].a), j[7])) < 0.001)
+        assert(contact_length(dyn_sub(place_apply(fitted[31], rest[31].a), j[10])) < 0.001)
+
+        let m2 = [id; 51]
+        let p2 = BodyPoseInput { time: 0.0f32, pain: 0.0f32,
+            bulk: 1.0, belly: 0.0, sole: 0.0,
+            fem: false, shaped: true, puffer: true, grip_left: true, grip_right: false
+        }
+        body_pose(j, rest, p2, mut m2)
+        let idx_open = place_apply(m[12], rest[12].e)
+        let idx_grip = place_apply(m2[12], rest[12].e)
+        assert(contact_length(dyn_sub(idx_open, idx_grip)) > 0.005)
+    }
+}

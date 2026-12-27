@@ -26,134 +26,9 @@ struct Viewmodel {
                                    {{.012f, -.004f, .020f}, {.034f, -.020f, .036f}, {.055f, -.037f, .036f}, {.074f, -.048f, .024f}, {.086f, -.052f, .008f}},
                                    {{.012f, -.004f, .020f}, {.028f, -.006f, .040f}, {.044f, -.010f, .056f}, {.072f, -.020f, .060f}, {.098f, -.036f, .052f}},
                                    {{.012f, -.004f, .020f}, {.026f, -.018f, .038f}, {.042f, -.034f, .050f}, {.066f, -.050f, .058f}, {.090f, -.060f, .056f}}};
-  static const Mesh &hand(int pose) {
-    static Mesh M[P_N];
-    Mesh &o = M[pose];
-    if (!o.v.empty()) return o;
-    static const float LEN[4][3] = {{.045f, .027f, .022f}, {.049f, .031f, .023f}, {.045f, .029f, .023f}, {.036f, .021f, .020f}}, THICK[4] = {.0092f, .0096f, .0091f, .0080f},
-                       BASE[4][3] = {{.086f, .000f, .0290f}, {.090f, .0025f, .0095f}, {.086f, .0015f, -.0100f}, {.077f, -.0025f, -.0275f}};
-    MB b(&o);
-    auto ring = [](vec3 c, vec3 d, float w, float t, float s = 1) {
-      vec3 n = norm(vec3{-d.y, d.x, 0});
-      return Ring{c, {0, 0, w}, n * t, slot(C_SKIN, s)};
-    };
-    const vec3 X{1, 0, 0};
-    Ring palm[] = {ring({-.010f, 0, 0}, X, .0262f, .0188f), ring({-.004f, 0, 0}, X, .0268f, .0185f), ring({.004f, .000f, .000f}, X, .0285f, .0180f),
-                   ring({.026f, -.001f, .001f}, X, .0350f, .0185f), ring({.050f, .000f, .001f}, X, .0395f, .0175f), ring({.072f, .000f, .000f}, X, .0410f, .0150f),
-                   ring({.088f, -.002f, -.001f}, X, .0385f, .0110f, .97f), ring({.096f, -.004f, -.001f}, X, .0330f, .0060f, .92f)};
-    b.loft(palm, 8, 20, true, .82f);
-    b.st = S(slot(C_SKIN));
-    b.ball({.030f, -.010f, .019f}, {.032f, .0135f, .0165f}, 14, 9);    // ball of the thumb
-    b.ball({.030f, -.010f, -.020f}, {.034f, .0105f, .0150f}, 12, 8);  // and of the little finger
-    if (pose == P_FIST || pose == P_CLUB) {  // what the curled fingers hold
-      b.st = S(slot(C_SKIN, .80f));
-      b.ball({.078f, -.026f, 0}, {.024f, .019f, .034f}, 14, 9);
-    }
-    for (int i = 0; i < 4; i++) {
-      vec3 c{BASE[i][0], BASE[i][1], BASE[i][2]};
-      const float r = THICK[i], side = (1.5f - i) * (pose == P_FIST || pose == P_CLUB ? -.015f : .035f);
-      b.st = S(slot(C_SKIN, 1.02f));
-      b.ball(c + vec3{-.003f, .0045f, 0}, {.0125f, .0075f, .0088f}, 12, 8);  // knuckle
-      std::vector<Ring> g;
-      float A = 0;
-      auto put = [&](float k, float s = 1) { g.push_back(ring(c, {cosf(A), -sinf(A), side}, r * k, r * k * 1.03f, s)); };
-      auto walk = [&](float l) { c += norm(vec3{cosf(A), -sinf(A), side}) * l; };
-      c += vec3{-.012f, -.002f, 0};
-      put(1.0f);
-      walk(.012f);
-      for (int j = 0; j < 3; j++) {
-        const float w = 1 - .085f * j, bend = BEND[pose][i][j];
-        for (int h = 0; h < 3; h++) {
-          A += bend / 3;
-          put(w * (h == 1 ? 1.07f : 1.04f), h == 1 ? .95f : .985f);
-          walk(.0024f);
-        }
-        const float l = LEN[i][j] - .0072f;
-        walk(l * .35f);
-        put(w * .98f);
-        walk(l * .45f);
-        put(w * .95f);
-        walk(l * .20f);
-        if (j == 2) {
-          put(w * .84f);
-          const vec3 d = norm(vec3{cosf(A), -sinf(A), side}), up = norm(vec3{sinf(A), cosf(A), 0});
-          const vec3 at = c + up * (r * .56f) - d * .003f;
-          walk(.0030f);
-          put(w * .60f);
-          walk(.0018f);
-          put(w * .22f);
-          b.loft(g.data(), (int)g.size(), 14);
-          mat4 was = b.X;
-          b.X = frame(d, up, cross(d, up), at);  // nail
-          b.st = S(slot(C_TIP));
-          b.ball({0, 0, 0}, {.0066f, .0022f, r * .62f}, 10, 6);
-          b.X = was;
-        }
-      }
-    }
-    const vec3 *t = THUMB[pose];
-    std::vector<Ring> g;
-    const int N = 14;
-    vec3 nail, nd, nu;
-    for (int k = 0; k <= N; k++) {
-      const float u = 4.f * k / N;
-      const int s = std::min(3, (int)u);
-      const float f = u - s;
-      const vec3 a = t[std::max(0, s - 1)], p = t[s], q = t[s + 1], e = t[std::min(4, s + 2)];
-      const vec3 c = (p * 2.f + (q - a) * f + (a * 2.f - p * 5.f + q * 4.f - e) * (f * f) + (p * 3.f - a - q * 3.f + e) * (f * f * f)) * .5f;
-      const vec3 d = norm((q - a) + (a * 2.f - p * 5.f + q * 4.f - e) * (2 * f) + (p * 3.f - a - q * 3.f + e) * (3 * f * f));
-      const float r = lerp(.0140f, .0098f, sat(u / 2.2f)) * (k == N ? .30f : k == N - 1 ? .78f : 1) * (fabsf(u - 2.1f) < .25f ? 1.06f : 1);
-      const vec3 n = norm(cross(d, vec3{0, 1, 0})), m = cross(n, d);
-      g.push_back({c, n * r, m * r * .92f, slot(C_SKIN, fabsf(u - 2.1f) < .2f ? .96f : 1)});
-      if (k == N - 2) nail = c + m * (r * .60f), nd = d, nu = m;
-    }
-    b.loft(g.data(), (int)g.size(), 14);
-    b.X = frame(nd, nu, cross(nd, nu), nail);
-    b.st = S(slot(C_TIP));
-    b.ball({0, 0, 0}, {.0080f, .0026f, .0066f}, 10, 6);
-    return o;
-  }
 
   // ---- arms ----
   // From the wrist back to an elbow that hangs down and out. Too far away for the arm, the shoulder comes along: nobody sees it.
-  void arm(MB &b, vec3 wrist, vec3 hx, vec3 hz, float side) {
-    const Look &L = player.look;
-    const float U = .30f, F = .265f;
-    vec3 sh{-.10f, -.25f, .19f * side}, d = wrist - sh;
-    float l = len(d);
-    if (l > U + F - .01f) sh += d * ((l - U - F + .01f) / l), d = wrist - sh, l = len(d);
-    const float a = (U * U - F * F + l * l) / (2 * l), h = sqrtf(std::max(0.f, U * U - a * a));
-    const vec3 n = d / l, pole = norm(projPlane(vec3{-.25f, -.85f, .55f * side}, n)), el = sh + n * a + pole * h;
-    const vec3 f = norm(wrist - el), u = norm(projPlane({0, 1, 0}, f)), s = cross(f, u);
-    std::vector<Ring> g;
-    const Finish skin = S(L.skin * .86f, M_SKIN, .5f);
-    // the bare wrist: starts in line with the hand and ends in line with the arm
-    const vec3 w0 = wrist + hx * .004f, w1 = wrist - f * .10f, c0 = w0 - hx * .040f, c1 = w1 + f * .035f;
-    if (dot(hz, s) < 0) hz = hz * -1.f;
-    for (int i = 0; i <= 9; i++) {
-      const float t = i / 9.f, q = 1 - t;
-      const vec3 c = w0 * (q * q * q) + c0 * (3 * q * q * t) + c1 * (3 * q * t * t) + w1 * (t * t * t), d = norm(lerp(hx, f, smooth(0, .8f, t)));
-      const vec3 wide = norm(projPlane(lerp(hz, s, smooth(0, .9f, t)), d));
-      const float r = lerp(.0268f, .0310f, t);
-      g.push_back({c, wide * r, cross(wide, d) * (r * lerp(.69f, .92f, t)), skin.col, M_SKIN, skin.rough});
-    }
-    b.loft(g.data(), (int)g.size(), 18);
-    g.clear();
-    const float s0 = .052f;
-    for (int i = 0; i <= 16; i++) {  // sleeve: a cuff, folds that bunch towards it
-      const float t = i / 16.f, x = s0 + (F + .02f - s0) * t;
-      const float fold = i < 3 ? 0 : .0022f * sinf(i * 2.4f + side) * (1.2f - t);
-      const float r = lerp(.0385f, .0560f, powf(t, .8f)) + fold - (i == 0 ? .0030f : 0);
-      const vec3 c = wrist - f * x - vec3{0, .004f + .004f * t, 0} + s * (fold * .8f);
-      g.push_back({c, s * r * 1.04f, u * r, L.top * (i < 3 ? .86f : i % 5 == 4 ? .90f : 1), M_CLOTH, .88f});
-    }
-    b.loft(g.data(), (int)g.size(), 22, false);
-    g = {{wrist - f * s0, s * .0360f, u * .0345f, L.top * .5f, M_CLOTH, .9f}, {wrist - f * (s0 + .012f), s * .0300f, u * .0285f, L.top * .22f, M_CLOTH, .9f}};
-    b.loft(g.data(), 2, 22, false);
-    b.st = S(L.top, M_CLOTH, .88f);
-    b.cyl(el, sh, .058f, .066f, 14);
-    b.ball(el, {.059f, .059f, .059f}, 14, 9);
-  }
   struct Grip {
     vec3 w, x, y;  // wrist, along the fingers, off the back of the hand
   };
@@ -167,21 +42,17 @@ struct Viewmodel {
     float bend[4][3];
     vec3 thumb[5];
   };
-  // From one hold to the next the hand opens on the way, as in the recordings of Handcraft (MIT, Kevin Ngo): the thumb and the index finger let go
-  // first, it travels almost flat, then the ring and the little finger close first and the thumb last.
+  static const gridlock_HandShape *shape(const Fingers &f) {
+    static_assert(sizeof(Fingers) == sizeof(gridlock_HandShape) && std::is_trivially_copyable_v<Fingers>);
+    return reinterpret_cast<const gridlock_HandShape *>(&f);
+  }
   Fingers fingers(int from, int to, float k) const {
-    Fingers a = posed(from), b = posed(to);
+    const Fingers a = posed(from), b = posed(to);
     if (from == to || k <= 0) return a;
     if (k >= 1) return b;
-    static const float FLAT[4][3] = {{.14f, .10f, .05f}, {.07f, .11f, .07f}, {.12f, .13f, .09f}, {.26f, .16f, .12f}}, OFF[5] = {.05f, .08f, .11f, .14f, 0}, ON[5] = {.10f, .06f, .02f, 0, .14f};
-    auto way = [&](int f, auto x, auto open, auto y) {
-      const float o = smooth(OFF[f], OFF[f] + .26f, k), c = smooth(.58f + ON[f], .84f + ON[f], k);
-      return lerp(lerp(x, open, o * .85f), y, c);
-    };
-    for (int f = 0; f < 4; f++)
-      for (int j = 0; j < 3; j++) a.bend[f][j] = way(f, a.bend[f][j], FLAT[f][j], b.bend[f][j]);
-    for (int j = 0; j < 5; j++) a.thumb[j] = way(4, a.thumb[j], THUMB[P_SUPPORT][j], b.thumb[j]);
-    return a;
+    const Fingers open = posed(P_SUPPORT);
+    const auto o = bloodCall<grid_hand_between>(shape(a), shape(b), shape(open), k);
+    return __builtin_bit_cast(Fingers, o);
   }
   // ---- a hand fitted to its weapon ----
   struct Fit {
@@ -197,121 +68,27 @@ struct Viewmodel {
     for (int i = 0; i < 5; i++) f.thumb[i] = THUMB[p][i];
     return f;
   }
-  static void clawOf(const Grip &g, int side, const Fingers &f, Bodies::Claw &c) {
-    gBodies.claw(player.look, side > 0, g.w - g.x * CREASE, {g.x, g.y, cross(g.x, g.y) * (side > 0 ? -1.f : 1.f)}, f.bend, f.thumb, c);
-  }
-  static float clear_(const Surface &s, const Bodies::Claw &c, int k) {  // how far one bone's flesh is from the surface
-    float d = 1;
-    for (int i = 0; i <= 5; i++) d = std::min(d, s.gap(lerp(c.a[k], c.e[k], i / 5.f)) - c.r[k]);
-    return d;
-  }
-  static void seatPalm(const Surface &s, const std::vector<vec3> &skin, Grip &g, float &away) {
-    // Loan the local triangles to Blood for one synchronous read. The
-    // vertex list stays in the claw, so tracing can reuse its own scratch.
-    using Point = gridlock_DynamicsVec;
-    using Face = gridlock_PalmFace;
-    using Tri = Surface::Tri;
-    static_assert(std::is_standard_layout_v<Tri> && std::is_standard_layout_v<Face>);
-    static_assert(std::is_trivially_copyable_v<Tri> && std::is_trivially_copyable_v<Face>);
-    static_assert(sizeof(vec3) == sizeof(Point) && alignof(vec3) == alignof(Point));
-    static_assert(offsetof(vec3,x) == offsetof(Point,x) && offsetof(vec3,y) == offsetof(Point,y) && offsetof(vec3,z) == offsetof(Point,z));
-    static_assert(sizeof(Tri) == sizeof(Face) && alignof(Tri) == alignof(Face));
-    static_assert(offsetof(Tri,a) == offsetof(Face,a) && offsetof(Tri,b) == offsetof(Face,b) &&
-                  offsetof(Tri,c) == offsetof(Face,c) && offsetof(Tri,n) == offsetof(Face,n));
-    std::vector<gridlock_PalmRay> rays;
-    rays.reserve(skin.size());
-    for (vec3 p : skin) rays.push_back({{p.x, p.y, p.z}, 0.f});
-    const Point crease{g.w.x, g.w.y, g.w.z}, outward{g.y.x, g.y.y, g.y.z};
-    const Face emptyFace{};
-    gridlock_PalmRay emptyRay{};
-    const auto *faces = s.tri.empty() ? &emptyFace : reinterpret_cast<const Face *>(s.tri.data());
-    const auto fit = bloodCall<grid_hand_fit_palm>(&crease, &outward, faces, s.tri.size(),
-                                                   rays.empty() ? &emptyRay : rays.data(), rays.size());
-    g.w = {fit.crease.x, fit.crease.y, fit.crease.z};
-    away = fit.away;
-  }
   // g, pose: roughly where the hand goes. first: the first finger that closes (1 leaves the index finger at the trigger); thumb: whether it closes as well.
-  static Fit fitHand(const Surface &s, Grip g, int pose, int side, int first, bool thumb, bool foreEndGrip = false) {
+  static Fit fitHand(const Surface &s, const Grip &g, int pose, int side, int first, bool thumb, bool foreEndGrip = false) {
+    using Face = gridlock_PalmFace;
+    static_assert(sizeof(Surface::Tri) == sizeof(Face) && offsetof(Surface::Tri, n) == offsetof(Face, n) && std::is_trivially_copyable_v<Surface::Tri>);
+    static_assert(sizeof(Grip) == sizeof(gridlock_HandGrip) && sizeof(vec3) == sizeof(gridlock_DynamicsVec));
     Fit o;
-    o.f = Fingers();
     memcpy(o.f.bend, BEND[pose], sizeof o.f.bend);
     for (int i = 0; i < 5; i++) o.f.thumb[i] = THUMB[pose][i];
-    Bodies::Claw c;
-    clawOf(g, side, o.f, c);
-    seatPalm(s, c.palm, g, o.away);
-    for (int f = first; f < 4; f++) {
-      float *b = o.f.bend[f];
-      const float was[3] = {b[0], b[1], b[2]}, rate[3] = {.030f, .034f, .020f}, most[3] = {1.50f, 1.75f, 1.05f};
-      auto touch = [&](int k) { return clear_(s, c, 3 + f * 3 + k) < -.0008f; };
-      // From the drawn pose, not from the open hand: on the way there the trigger guard would stop it.
-      float best = -9, open = 1;
-      for (int i = 0; i <= 38; i++) {
-        const float k = 1 - .025f * i;
-        for (int j = 0; j < 3; j++) b[j] = was[j] * k;
-        clawOf(g, side, o.f, c);
-        const float d = std::min({clear_(s, c, 3 + f * 3), clear_(s, c, 4 + f * 3), clear_(s, c, 5 + f * 3), -.0008f});
-        if (d > best + 1e-5f) best = d, open = k;
-        if (d >= -.0008f) break;
-      }
-      for (int j = 0; j < 3; j++) b[j] = was[j] * open;
-      clawOf(g, side, o.f, c);
-      if (best < -.0008f) continue;  // no room: as little inside as it can be
-      int held = 0;  // the joints before this one are at rest
-      bool met = false;
-      for (int i = 0; i < 24 && held < 3; i++) {
-        const float old[3] = {b[0], b[1], b[2]};
-        for (int k = held; k < 3; k++) b[k] = std::min(most[k], b[k] + rate[k]);
-        clawOf(g, side, o.f, c);
-        for (int k = 2; k >= held; k--)
-          if (touch(k)) {
-            for (int j = held; j < 3; j++) b[j] = old[j];
-            held = k + 1, met = true;
-            break;
-          }
-      }
-      if (!met) for (int j = 0; j < 3; j++) b[j] = was[j] * open;
-    }
-    if (thumb) {
-      const vec3 *t = THUMB[pose];
-      const vec3 dir[3] = {t[2] - t[0], t[3] - t[2], t[4] - t[3]};
-      float a[3] = {};
-      auto bend = [&] {
-        vec3 p = t[0];
-        o.f.thumb[0] = p, o.f.thumb[1] = p + (qrot(qaxis({1, 0, 0}, a[0]), dir[0])) * .5f;
-        for (int k = 0; k < 3; k++) o.f.thumb[k + 2] = p += qrot(qaxis({1, 0, 0}, a[k]), dir[k]);
-        clawOf(g, side, o.f, c);
-      };
-      auto touch = [&](int k) {
-        // The broad thumb base is part of the fitted palm on an underhand grip.
-        // Its contact must not hold the two free joints away from the fore-end.
-        if ((k || !foreEndGrip) && clear_(s, c, k) < -.0008f) return true;
-        for (int q = 3; q < 15; q++)  // his own fingers
-          if (k)
-            for (int i = 0; i <= 5; i++)
-              for (int j = 0; j <= 3; j++)
-                if (len(lerp(c.a[k], c.e[k], i / 5.f) - lerp(c.a[q], c.e[q], j / 3.f)) < (c.r[k] + c.r[q]) * .92f) return true;
-        return false;
-      };
-      bend();
-      for (int i = 0; i < 30 && (touch(0) || touch(1) || touch(2)); i++) a[0] = a[1] = a[2] -= .03f, bend();
-      int held = 0;
-      for (int i = 0; i < 20 && held < 3; i++) {
-        const float old[3] = {a[0], a[1], a[2]};
-        for (int k = held; k < 3; k++) a[k] += .025f;
-        if (held && a[held] - a[held - 1] > .75f) break;  // as far as the joint goes
-        bend();
-        for (int k = 2; k >= held; k--)
-          if (touch(k)) {
-            for (int j = held; j < 3; j++) a[j] = old[j];
-            held = k + 1;
-            break;
-          }
-      }
-      bend();
-    }
-    clawOf(g, side, o.f, c);
-    for (int k = 3 + first * 3; k < 15; k++) o.inside = std::max(o.inside, -clear_(s, c, k));
-    o.g = g, o.done = true;
+    const Bodies::Body &b = gBodies.body[gBodies.pick(player.look, Bodies::hash(player.look))];
+    float thick[15];
+    std::vector<vec3> palm;
+    gBodies.flesh(b, side > 0, thick, palm);
+    const auto start = __builtin_bit_cast(gridlock_HandGrip, g);
+    const gridlock_HandRule rule{(uint64_t)first, side > 0, thumb, foreEndGrip};
+    const Face none{};
+    const vec3 no{};
+    const auto fit = bloodCall<grid_hand_close>(Bodies::bones(b), B_N, thick, 15, reinterpret_cast<const gridlock_DynamicsVec *>(palm.empty() ? &no : palm.data()), palm.size(),
+                                                s.tri.empty() ? &none : reinterpret_cast<const Face *>(s.tri.data()), s.tri.size(), &start, &rule,
+                                                reinterpret_cast<gridlock_HandShape *>(&o.f));
+    o.inside = fit.inside, o.away = fit.away;
+    o.g = g, o.g.w = __builtin_bit_cast(vec3, fit.crease), o.done = true;
     return o;
   }
   // Everything in the mesh so far, seen from the weapon.
@@ -321,10 +98,18 @@ struct Viewmodel {
     return s;
   }
   static constexpr float CREASE = .024f;  // the joint lies deeper than the crease of the skin
+  static vec3 knob(bool right, float *gap = nullptr) {
+    Fingers f;
+    memcpy(f.bend, BEND[P_KNOB], sizeof f.bend);
+    for (int i = 0; i < 5; i++) f.thumb[i] = THUMB[P_KNOB][i];
+    const auto p = bloodCall<grid_hand_pinch>(Bodies::bones(gBodies.body[gBodies.pick(player.look, Bodies::hash(player.look))]), B_N, right, shape(f));
+    if (gap) *gap = p.gap;
+    return __builtin_bit_cast(vec3, p.at);
+  }
   // The hand that has p between its thumb and index finger: x along the fingers, y off the back of the hand.
   static Grip pinch(vec3 p, vec3 x, vec3 y, float side) {
     Grip g = grip({}, x, y);
-    const vec3 c = gBodies.body.empty() ? vec3{.100f, -.045f, .034f} : gBodies.pinch(player.look, side > 0, BEND[P_KNOB], THUMB[P_KNOB]);
+    const vec3 c = knob(side > 0);
     g.w = p - g.x * (c.x - CREASE) - g.y * c.y + cross(g.x, g.y) * (c.z * side);
     return g;
   }
@@ -356,65 +141,41 @@ struct Viewmodel {
     b.cyl(p - x * .031f, p - x * .018f, .0095f, .0095f, 14);
   }
   void hold(MB &b, const Grip &g, int pose, float side, int next = -1, float k = 0) {
-    if (!gBodies.body.empty()) {
-      const float U = .29f, F = .265f;  // the elbow hangs down and out; too far away for the arm, the shoulder comes along: nobody sees it
-      const vec3 w = g.w - g.x * CREASE;
-      const Fingers f = fingers(pose, next < 0 ? pose : next, k);
-      vec3 sh{-.10f, -.25f, .19f * side}, d = w - sh;
-      float l = len(d);
-      if (l > U + F - .01f) sh += d * ((l - U - F + .01f) / l), d = w - sh, l = len(d);
-      const float a = (U * U - F * F + l * l) / (2 * l);
-      const vec3 n = d / l, el = sh + n * a + norm(projPlane(vec3{-.25f, -.85f, .55f * side}, n)) * sqrtf(std::max(0.f, U * U - a * a));
-      return gBodies.arm(*b.out, player.look, player.look.top, side > 0, sh, el, w, {g.x, g.y, cross(g.x, g.y) * (side > 0 ? -1.f : 1.f)}, f.bend, f.thumb);
-    }
-    if (k > .5f) pose = next;
-    if (pose >= P_N) pose = pose == P_RIGHT ? P_TRIGGER : pose == P_CLIP ? P_MAG : P_UNDER;
-    static Finish pal[C_N];
-    const Look &L = player.look;
-    pal[C_SKIN] = S(L.skin * .86f, M_SKIN, .5f);
-    pal[C_TIP] = S(lerp(L.skin, vec3{.80f, .56f, .50f}, .45f), M_SKIN, .32f);
-    stamp(b, hand(pose), frame(g.x, g.y, cross(g.x, g.y) * (side > 0 ? -1.f : 1.f), g.w), pal);
-    arm(b, g.w, g.x, cross(g.x, g.y), side);
+    const vec3 w = g.w - g.x * CREASE;
+    const Fingers f = fingers(pose, next < 0 ? pose : next, k);
+    const gridlock_DynamicsVec at = __builtin_bit_cast(gridlock_DynamicsVec, w);
+    const auto bent = bloodCall<grid_hand_elbow>(&at, side);
+    const vec3 sh = __builtin_bit_cast(vec3, bent.shoulder), el = __builtin_bit_cast(vec3, bent.elbow);
+    return gBodies.arm(*b.out, player.look, player.look.top, side > 0, sh, el, w, {g.x, g.y, cross(g.x, g.y) * (side > 0 ? -1.f : 1.f)}, f.bend, f.thumb);
   }
 
   // ---- movement ----
   int shown = WP_FISTS;
   float load = 0, rackSeen = 9;  // shotgun: the left hand is off the pump; where the pump was in the last picture
-  float up = 0, sprint = 0, guard = 0, air = 0, t = 0, slideT = 0, side_ = 0, fore = 0;
+  gridlock_ViewStance stance{};
+  float &up = stance.up, &sprint = stance.sprint, &guard = stance.guard, &air = stance.air, &t = stance.clock, &side_ = stance.side;
   gridlock_ViewMotion motion{};
   unsigned seenDischarge=0;
-  struct Brass {
-    vec3 p,v;
-    float age=10, spin=0, length=0;
-    int bounces=0;
-  } brass[28];
+  gridlock_SpentCase brass[28]{};
+  static gridlock_SpentCase spent(vec3 p, vec3 v, float length, quat q = {0, 0, 0, 1}, vec3 w = {}) {
+    return {{p.x,p.y,p.z}, {v.x,v.y,v.z}, {w.x,w.y,w.z}, {q.x,q.y,q.z,q.w}, 0, length, length > .055f ? .0092f : .0049f, 0};
+  }
   unsigned nextBrass=0;
   void animateCases(float dt) {
-    for(auto &c:brass) if(c.age<3.6f){
-      c.age+=dt;
-      if(c.bounces>=3) continue;
-      c.v.y-=9.81f*dt;
-      c.p+=c.v*dt;
-      c.spin+=dt*(c.bounces?10:29);
-      if(c.v.y>=0) continue;
-      const auto floor=W.ground(c.p.x,c.p.z,c.p.y+.19f);
-      float y=floor.y+.005f;
-      if(c.p.y<y){
-        c.p.y=y;
-        bool soft=floor.surf==SF_GRASS || floor.surf==SF_DIRT || floor.surf==SF_WATER;
-        if(!soft && c.bounces<2 && -c.v.y>.45f){
-          float k=floor.surf==SF_WOOD?.54f:1.f;
-          snd.at(SX_CASING,c.p,.21f*k*sat(-c.v.y/4.f), (c.length>.03f?.81f:1.f)*(.98f+.045f*sinf(c.spin)));
-        }
-        c.v=vec3{c.v.x*.57f,-c.v.y*(soft?.12f:.39f),c.v.z*.65f};
-        if(++c.bounces==3 || c.v.y<.34f) c.bounces=3;
-      }
+    for (auto &c : brass) if (c.length > 0 && c.age < 3.6f) {
+      const auto floor = W.ground(c.p.x, c.p.z, c.p.y + .19f);
+      const gridlock_CaseFloor at{floor.y, floor.surf == SF_GRASS || floor.surf == SF_DIRT || floor.surf == SF_WATER, floor.surf == SF_WOOD};
+      const int before = c.bounces;
+      const float hard = bloodCall<grid_case_step>(&c, &at, dt);
+      if (hard > 0 && before < 2)
+        snd.at(SX_CASING, __builtin_bit_cast(vec3, c.p), .21f * (at.wood ? .54f : 1.f) * sat(hard / 4.f), (c.length > .03f ? .81f : 1.f) * (.98f + .045f * sinf(c.q.y * 9)));
     }
   }
   void drawCases(MB &b,vec3 eye) const {
-    for(const auto &c:brass) if(c.age<3.6f && dot(c.p-eye,c.p-eye)<100){
-      float a=c.spin,s=c.bounces==3?0.f:.9f*sinf(a);
-      vec3 axis=norm(vec3{cosf(a*.31f),s,sinf(a*.31f)});
+    for(const auto &e:brass) if(e.length>0 && e.age<3.6f){
+      struct { vec3 p; float length; } c{__builtin_bit_cast(vec3,e.p),e.length};
+      if(dot(c.p-eye,c.p-eye)>=100) continue;
+      vec3 axis=qrot({e.q.x,e.q.y,e.q.z,e.q.w},{1,0,0});
       vec3 h=axis*(c.length*.5f);
       if(c.length>.055f){  // red plastic with a brass foot
         b.st=S(0x9c1f1a,M_PLAIN,.45f);
@@ -456,18 +217,14 @@ struct Viewmodel {
     const int presented = shown;
     const bool pistol = shown == WP_PISTOL, smg = shown == WP_SMG, rifle = shown == WP_RIFLE, pump = shown == WP_SHOTGUN, mg = shown == WP_MG, rpg = shown == WP_RPG,
                gun = pistol || smg || rifle || pump || mg || rpg;
-    t += dt;
     // the weapon in hand goes down, the next one comes up
     const bool away = shown != hero.weapon || player.act == Player::A_CLIMB || player.act == Player::A_VAULT || player.act == Player::A_FENCE || !play || !fps.inside;
-    up = away ? std::max(0.f, up - dt * 8.5f) : std::min(1.f, up + dt * 3.6f);
-    if (shown != hero.weapon && up <= 0) shown = hero.weapon;
-    guard = player.act == Player::A_HIT ? 1 : std::max(0.f, guard - dt * .45f);
-    sprint = damp(sprint, player.sprinting && fps.reloadT <= 0 ? 1 : 0, 9, dt);
-    air = damp(air, s.flags & SNF_GROUND ? 0 : clampf(-s.vel.y * .16f, -1, 1), 9, dt);
-    const float ads = smooth(0, 1, player.aimW) * (gun ? 1 : 0), bob = fps.bob ? mcam.walk_ : mcam.walk_ * .5f, st = mcam.stride;
     const vec3 rt{-sinf(mcam.yaw), 0, cosf(mcam.yaw)}, fw = yawDir(mcam.yaw);
-    side_ = damp(side_, clampf(dot(s.vel, rt) / 5, -1, 1), 7, dt);
-    fore = damp(fore, clampf(dot(s.vel, fw) / 5, -1, 1), 7, dt);
+    const gridlock_StanceInput body{dt, dot(s.vel, rt), dot(s.vel, fw), s.vel.y, player.windedT > 0 ? 1.f : smooth(.70f, .10f, hero.stamina),
+                                    away, player.act == Player::A_HIT, player.sprinting && fps.reloadT <= 0, bool(s.flags & SNF_GROUND)};
+    bloodCall<grid_view_stance>(&stance, &body);
+    if (shown != hero.weapon && up <= 0) shown = hero.weapon;
+    const float ads = smooth(0, 1, player.aimW) * (gun ? 1 : 0), bob = fps.bob ? mcam.walk_ : mcam.walk_ * .5f;
     vec3 lag{};
     const bool resetSway = dt > 0 && (dt > .15f || up <= dt*3.6f);
     // turning the head: the weapon follows a little late
@@ -500,19 +257,16 @@ struct Viewmodel {
     const gridlock_ViewInput input{{lag.x,lag.y,lag.z},dt,ads,fps.impulseSide,rollNoise,
                                    presented,fired,resetSway,up <= 0 && away};
     bloodCall<grid_view_motion>(&motion, &input);
-    const vec3 sway = __builtin_bit_cast(vec3, motion.sway.offset);
-    const vec3 push = __builtin_bit_cast(vec3, motion.push.offset);
-    const vec3 turn = __builtin_bit_cast(vec3, motion.turn.offset);
+    const float rl = cycle.phase;
+    const gridlock_PoseInput holding{presented, ads, bob, mcam.stride, fps.wall, rl, cycle.lower, cycle.seat, slide, lever, fps.reloadD,
+                                     fps.reloadT > 0, fps.dry, bool(fps.bodycam), motion.sway.offset, motion.push.offset, motion.turn.offset};
+    const auto pose = bloodCall<grid_weapon_pose>(&stance, &holding);
 
     static Mesh m;
     m.clear();
     MB b(&m);
-    const float raise = 1 - smooth(0, 1, up), low = std::max(raise, fps.wall * .85f * (1 - .3f * ads));
-    // bob: a lying eight, the lowest points where the feet land
-    const float bk = bob * (1 - .90f * ads);
-    const vec3 step{0, -.0075f * bk * (1 + .8f * sprint) * cosf(st * 2), .0085f * bk * (1 + 1.4f * sprint) * sinf(st)};
-    const vec3 breath{0, .0011f * (1 - .85f * ads) * sinf(t * 1.7f), .0007f * (1 - .85f * ads) * sinf(t * .9f)};
-    const vec3 all = step + breath + sway * (1 - ads) + vec3{-.012f * fore, .020f * air, -.008f * side_} * (1 - .8f * ads);
+    const float raise = pose.raise;
+    const vec3 all = __builtin_bit_cast(vec3, pose.body);
     // The left hand lets go, comes up beside the head with the grenade, throws and goes back to where it was.
     auto toss = [&](const Grip &rest, int pose) {
       const float q = player.throwT, w = Player::windUp(q), z = Player::swingOut(q), k = std::min(1.f, w + z), f = z / std::max(.001f, w + z);
@@ -523,56 +277,7 @@ struct Viewmodel {
       if (!player.tossed && k > .15f) Player::nadeMesh(b, mTrans(mix(rest, g, k).w + mix(rest, g, k).x * .088f - mix(rest, g, k).y * .034f) * mQuat(qaxis({0, 0, 1}, .35f - .9f * f)));
     };
     if (gun) {
-      const float sight = rpg ? .122f : mg ? .134f : pump ? .1200f : rifle ? .116f : pistol ? tune("sight", .0800f) : .1270f;
-      const vec3 hip = pistol ? vec3{tune("p.x", .400f), tune("p.y", -.150f), tune("p.z", .105f)} : vec3{tune("s.x", .300f), tune("s.y", -.183f), tune("s.z", .105f)},
-                 aim = rpg ? vec3{.235f, -sight, .046f} : pistol ? vec3{tune("pa.x", .430f), -sight, 0} : vec3{tune("sa.x", .235f), -sight, 0};
-      vec3 p = lerp(rpg ? vec3{.24f, -.17f, .14f} : mg ? vec3{.31f, -.205f, .125f} : pump ? vec3{tune("g.x",.335f),tune("g.y",-.198f),tune("g.z",.118f)} : rifle ? vec3{.375f,-.216f,.133f} : hip, aim, ads) + all + push;
-      const float rl = cycle.phase, in = cycle.lower;
-      p += (pistol ? vec3{tune("pr.x", .03f), tune("pr.y", .125f), tune("pr.z", -.065f)} : vec3{tune("sr.x", .13f), tune("sr.y", .115f), tune("sr.z", -.045f)}) * in;
-      p += vec3{-.02f, -.018f, -.035f} * sprint;
-      p += vec3{-.10f, -.13f, .01f} * low;
-      float pitch = turn.x * .10f + tune("hip.pitch", .018f) * (1 - ads) - .34f * sprint * (pistol ? 1.2f : .8f) - (pistol ? .85f : .75f) * low + (pistol ? tune("pr.pitch", .42f) : tune("sr.pitch", .22f)) * in + .05f * air * (1 - ads),
-            yaw = turn.y * .05f - tune("hip.yaw", .035f) * (1 - ads) - (pistol ? .35f : .55f) * sprint + (pistol ? tune("pr.yaw", .15f) : tune("sr.yaw", .12f)) * in,
-            roll = turn.z * .05f + sway.z * 2.2f * (1 - ads) - .06f * side_ * (1 - ads) - .10f * sprint + (pistol ? tune("pr.roll", .55f) : tune("sr.roll", .46f)) * in + .020f * bk * sinf(st);
-      // Wrist flex and the rise of the forearm are out of phase. Let the
-      // sights settle fully as the eye moves onto them.
-      const float free = (1-ads)*(1-low)*(1-in)*(1-sprint);
-      roll += free * ((pistol ? -.052f : -.035f) + .006f*sinf(t*1.70f+.75f));
-      pitch += free * (.0035f*sinf(t*1.70f-.60f) - .18f*sway.y);
-      yaw += free * (.20f*sway.z + .002f*sinf(t*.90f+.35f));
-      if (fps.bodycam) {
-        // Keep the whole grip in one frame. Return to the regular sight line on ADS.
-        const float h = (1-ads)*(1-low)*(1-in)*(1-sprint);
-        p += vec3{.026f,.018f,-.020f}*h;
-        roll -= (.135f + .035f*side_)*h;
-        yaw += sway.z*.48f*h;
-      }
-      // Index the magazine with a small upward push, then let its weight settle.
-      const float seat = cycle.seat;
-      p.y+=.014f*seat;
-      pitch-=.035f*seat;
-      if (fps.reloadT > 0 && !pump) {  // the weapon has weight: a flick throws the magazine out, it sinks while the other hand is away, jumps when the new one seats, and rings out
-        const float w = pistol ? 1.f : rifle || rpg ? .35f : .7f, T = fps.reloadD;
-        const float flick = smooth(.08f, .15f, rl) * (1 - smooth(.15f, .27f, rl)), away = smooth(.20f, .36f, rl) * (1 - smooth(.42f, .54f, rl));
-        auto ring = [&](float at) { const float q = (rl - at) * T; return q <= 0 ? 0.f : sinf(q * 26) * expf(-q * 9); };  // a blow at this moment, in seconds
-        const float hit = rifle ? 0 : ring(rpg ? .82f : .545f), rackd = fps.dry && !rifle ? ring(pistol ? .795f : .87f) : 0;
-        roll += w * (.30f * flick + .16f * away - .10f * hit + .08f * rackd);
-        pitch += w * (.10f * flick - .13f * away + .15f * hit - .12f * rackd);
-        yaw += w * (.12f * away + .05f * hit);
-        p += vec3{-.012f * away - .022f * rackd, -.026f * away + .022f * hit, .012f * away} * w;
-      }
-      if(pump){  // working it pulls the gun back and rocks it
-        p+=vec3{-.012f,-.004f,-.010f*(1-ads)}*slide;
-        pitch+=.030f*slide;
-        roll-=.075f*slide*(1-.6f*ads);
-      }
-      if(rifle){
-        float show=lever*(1.f-ads);
-        p+=vec3{.024f,.043f,-.051f}*show;
-        roll-=.29f*show;
-        pitch+=.052f*show;
-      }
-      const mat4 G = mTrans(p) * rot(pitch, yaw, roll);
+      const mat4 G = mTrans(__builtin_bit_cast(vec3, pose.at)) * rot(pose.pitch, pose.yaw, pose.roll);
       vec3 pivot{0,.081f,-.001f};
       const mat4 action=mTrans(pivot-vec3{.081f*travel,0,0})*
                         mQuat(qaxis({1,0,0},-1.03f*lift))*mTrans(-pivot);
@@ -618,7 +323,7 @@ struct Viewmodel {
               mg ? tune("mr.y", .000f) : tune("r.y", pistol ? -.004f : .006f), tune("r.z", pistol ? .010f : .025f)},
              {1.f, tune("r.dy", -.132f), tune("r.dz", pistol ? .49f : .084f)}, {tune("r.yx", pistol ? -.48f : -.19f), 0, pistol ? .88f : .98f});
       // The hands are fitted once, the first time the weapon is held still.
-      const bool still = !gBodies.body.empty() && up > .5f && fps.reloadT <= 0 && !lever && !slide && !back && load <= 0 && !player.throwing() && hero.weapon == shown;
+      const bool still = up > .5f && fps.reloadT <= 0 && !lever && !slide && !back && load <= 0 && !player.throwing() && hero.weapon == shown;
       Fit *const own = fit[shown];
       if (still && !own[1].done) {
         own[1] = fitHand(around(m, mInv(G), right.w + right.x * .08f), right, P_TRIGGER, 1, supported ? 0 : 1, false);
@@ -677,7 +382,7 @@ struct Viewmodel {
         const Grip mags = {at - x * .088f + y * .030f, x, y};
         // He takes the magazine by its lower end: fitted once, to the magazine alone, where it sits in the weapon.
         Fit &clip_ = own[2];
-        if (!clip_.done && !gBodies.body.empty() && (pistol || shown == WP_SMG)) {
+        if (!clip_.done && (pistol || shown == WP_SMG)) {
           Mesh alone;
           Bodies::place(alone, gBodies.gun[pistol ? Bodies::GU_MAG : Bodies::GU_SMAG], mTrans({0, 0, 0}));
           Grip g = mags;
@@ -814,7 +519,11 @@ struct Viewmodel {
   void shell(const mat4 &G, vec3 F, vec3 U, vec3 Rt, vec3 eye, float k, bool pistol, vec3 vel) {
     const vec3 q = xform(G, hero.weapon==WP_SHOTGUN?vec3{.075f,.074f,.030f}:hero.weapon==WP_MG?vec3{.085f,.078f,.036f}:hero.weapon==WP_RIFLE?vec3{0,.088f,.032f}:pistol ? vec3{.030f, .068f, .012f} : vec3{.075f, .074f, .020f}), p = eye + F * q.x + U * (q.y * k) + Rt * (q.z * k);
     static Rng r(5);
-    brass[nextBrass++%28]={p,vel+Rt*r.r(1.45f,2.1f)+U*r.r(1.25f,1.85f)-F*r.r(.16f,.48f),0,r.r(0,TAU),hero.weapon==WP_SHOTGUN?.058f:hero.weapon==WP_MG?.046f:hero.weapon==WP_RIFLE?.049f:.019f,0};
+    // Extractor on one side, ejector on the other: it leaves lying along the bore and whirls flat.
+    const vec3 v=vel+Rt*r.r(1.45f,2.1f)+U*r.r(1.25f,1.85f)-F*r.r(.16f,.48f);
+    const float length=hero.weapon==WP_SHOTGUN?.058f:hero.weapon==WP_MG?.046f:hero.weapon==WP_RIFLE?.049f:.019f;
+    const float whirl=r.r(26,48)*(length>.03f?.55f:1.f);
+    brass[nextBrass++%28]=spent(p,v,length,qbasis(F,U),U*-whirl+Rt*r.r(-11,11)+F*r.r(-6,6));
   }
 
   // ---- the cross hairs, drawn over the finished picture ----

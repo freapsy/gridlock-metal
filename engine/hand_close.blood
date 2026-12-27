@@ -1,0 +1,349 @@
+namespace gridlock
+
+// A hand that closes on what it holds. The palm is laid against the surface
+// (hand_fit), then every finger bends joint by joint until its flesh touches.
+@derive(Copy) @repr(C) pub struct HandShape { bend: [f32;12], thumb: [DynamicsVec;5] }
+@derive(Copy) @repr(C) pub struct HandGrip { crease: DynamicsVec, fingers: DynamicsVec, palm: DynamicsVec }
+@repr(C) pub struct HandRule { first: u64, right: bool, thumb: bool, fore_end: bool }
+@repr(C) pub struct HandFit { crease: DynamicsVec, away: f32, inside: f32 }
+@repr(C) pub struct HandPinch { at: DynamicsVec, gap: f32 }
+@repr(C) pub struct HandElbow { shoulder: DynamicsVec, elbow: DynamicsVec }
+
+priv const CLOSE_CELL: f32 = 0.01
+priv const CLOSE_REACH: f32 = 0.018
+priv const CLOSE_SIDE: i64 = 34
+priv const CLOSE_TOUCH: f32 = -0.0008
+priv const CLOSE_CREASE: f32 = 0.024
+
+priv struct CloseGrid { lo: DynamicsVec, head: Vec<i32>, next: Vec<i32>, item: Vec<u64> }
+
+priv fn close_near(t: PalmFace, p: DynamicsVec) -> DynamicsVec {
+    let ab = dyn_sub(t.b,t.a)
+    let ac = dyn_sub(t.c,t.a)
+    let ap = dyn_sub(p,t.a)
+    let d1 = dyn_dot(ab,ap)
+    let d2 = dyn_dot(ac,ap)
+    if d1 <= 0.0 && d2 <= 0.0 { return t.a }
+    let bp = dyn_sub(p,t.b)
+    let d3 = dyn_dot(ab,bp)
+    let d4 = dyn_dot(ac,bp)
+    if d3 >= 0.0 && d4 <= d3 { return t.b }
+    let cp = dyn_sub(p,t.c)
+    let d5 = dyn_dot(ab,cp)
+    let d6 = dyn_dot(ac,cp)
+    if d6 >= 0.0 && d5 <= d6 { return t.c }
+    let vc = d1*d4-d3*d2
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 { return dyn_add(t.a,dyn_mul(ab,d1/(d1-d3))) }
+    let vb = d5*d2-d1*d6
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 { return dyn_add(t.a,dyn_mul(ac,d2/(d2-d6))) }
+    let va = d3*d6-d5*d4
+    if va <= 0.0 && d4-d3 >= 0.0 && d5-d6 >= 0.0 {
+        return dyn_add(t.b,dyn_mul(dyn_sub(t.c,t.b),(d4-d3)/(d4-d3+d5-d6)))
+    }
+    let k = 1.0/(va+vb+vc)
+    dyn_add(t.a,dyn_add(dyn_mul(ab,vb*k),dyn_mul(ac,vc*k)))
+}
+priv fn close_cell(v: f32) -> i64 {
+    if v < 0.0 { return -1 }
+    if v >= CLOSE_SIDE.to_f32()*CLOSE_CELL { return CLOSE_SIDE }
+    (v/CLOSE_CELL).to_i64()
+}
+priv fn close_low(a: f32, b: f32, c: f32, lo: f32) -> i64 {
+    let i = close_cell(minf(minf(a,b),c)-CLOSE_REACH-lo)
+    if i < 0 { 0 } else { i }
+}
+priv fn close_high(a: f32, b: f32, c: f32, lo: f32) -> i64 {
+    let i = close_cell(maxf(maxf(a,b),c)+CLOSE_REACH-lo)
+    if i >= CLOSE_SIDE { CLOSE_SIDE-1 } else { i }
+}
+// Only what lies round the hand is sorted into cells of a centimetre.
+priv fn close_grid(faces: [PalmFace], mid: DynamicsVec) -> CloseGrid needs { Math } {
+    let half = CLOSE_SIDE.to_f32()*CLOSE_CELL*0.5
+    let lo = dyn_sub(mid,body_vec(half,half,half))
+    let cells = (CLOSE_SIDE*CLOSE_SIDE*CLOSE_SIDE).to_u64()
+    let g = CloseGrid { lo:lo, head:Vec.filled<i32>(cells,-1), next:Vec.new<i32>(), item:Vec.new<u64>() }
+    let slack = CLOSE_REACH+CLOSE_CELL*0.87
+    for i in 0u64..faces.len() {
+        let t = faces[i]
+        let z0 = close_low(t.a.z,t.b.z,t.c.z,lo.z)
+        let z1 = close_high(t.a.z,t.b.z,t.c.z,lo.z)
+        let y0 = close_low(t.a.y,t.b.y,t.c.y,lo.y)
+        let y1 = close_high(t.a.y,t.b.y,t.c.y,lo.y)
+        for x in close_low(t.a.x,t.b.x,t.c.x,lo.x)..close_high(t.a.x,t.b.x,t.c.x,lo.x)+1 {
+            for y in y0..y1+1 {
+                for z in z0..z1+1 {
+                    let c = dyn_add(lo,dyn_mul(body_vec(x.to_f32()+0.5,y.to_f32()+0.5,z.to_f32()+0.5),CLOSE_CELL))
+                    let d = dyn_sub(close_near(t,c),c)
+                    if dyn_dot(d,d) < slack*slack {
+                        let at = ((x*CLOSE_SIDE+y)*CLOSE_SIDE+z).to_u64()
+                        g.next.push(g.head[at])
+                        g.head[at] = g.item.len().to_i32()
+                        g.item.push(i)
+                    }
+                }
+            }
+        }
+    }
+    g
+}
+priv fn close_gap(g: CloseGrid, faces: [PalmFace], p: DynamicsVec) -> f32 needs { Math } {
+    let x = close_cell(p.x-g.lo.x)
+    let y = close_cell(p.y-g.lo.y)
+    let z = close_cell(p.z-g.lo.z)
+    let best = CLOSE_REACH*CLOSE_REACH
+    if x >= 0 && y >= 0 && z >= 0 && x < CLOSE_SIDE && y < CLOSE_SIDE && z < CLOSE_SIDE {
+        let k = g.head[((x*CLOSE_SIDE+y)*CLOSE_SIDE+z).to_u64()]
+        while k >= 0 {
+            let i = k.to_u64()
+            let d = dyn_sub(close_near(faces[g.item[i]],p),p)
+            best = minf(best,dyn_dot(d,d))
+            k = g.next[i]
+        }
+    }
+    Math.sqrt(best)
+}
+
+priv fn close_mix(a: DynamicsVec, b: DynamicsVec, t: f32) -> DynamicsVec { dyn_add(a,dyn_mul(dyn_sub(b,a),t)) }
+
+// Places the hand and its fifteen finger bones for a grip.
+priv fn close_claw(rest: [BodyBone], mut m: [BodyPlace], g: HandGrip, right: bool, s: HandShape) needs { Math } {
+    let side = if right { 1u64 } else { 0u64 }
+    let o = BONE_ARM+side*BONE_SIDE
+    let hr = body_hand_rest(rest,side)
+    let h = BodyTurn { x:g.fingers, y:g.palm, z:dyn_mul(contact_cross(g.fingers,g.palm),if right { -1.0 } else { 1.0 }) }
+    m[o+3] = place_about(turn_mul(h,turn_flip(hr)),rest[o+3].a,dyn_sub(g.crease,dyn_mul(g.fingers,CLOSE_CREASE)))
+    let angle = [0.0f32;15]
+    for f in 1u64..5u64 {
+        let was = 0.0f32
+        for k in 0u64..3u64 {
+            let i = o+4+f*3+k
+            let rise = clamp(-dyn_dot(contact_unit(dyn_sub(rest[i].e,rest[i].a)),hr.y),-1.0,1.0)
+            let now = Math.atan2(rise,Math.sqrt(maxf(0.0,1.0-rise*rise)))
+            angle[f*3+k] = s.bend[(f-1)*3+k]-(now-was)
+            was = now
+        }
+    }
+    body_curl(rest,mut m,side,angle)
+    for k in 0u64..3u64 {
+        let i = o+4+k
+        let q = dyn_sub(s.thumb[k+2],s.thumb[if k > 0 { k+1 } else { 0 }])
+        let from = if k > 0 { m[i-1] } else { m[o+3] }
+        let r = turn_arc(contact_unit(turn_apply(from.r,dyn_sub(rest[i].e,rest[i].a))),contact_unit(turn_apply(h,q)))
+        m[i] = place_about(turn_mul(r,from.r),rest[i].a,place_apply(from,rest[i].a))
+    }
+}
+// How far the flesh round one finger bone is from the surface.
+priv fn close_clear(g: CloseGrid, faces: [PalmFace], rest: [BodyBone], m: [BodyPlace], radius: [f32], o: u64, k: u64) -> f32 needs { Math } {
+    let i = o+4+k
+    let a = place_apply(m[i],rest[i].a)
+    let e = place_apply(m[i],rest[i].e)
+    let d = 1.0f32
+    for q in 0u64..6u64 { d = minf(d,close_gap(g,faces,close_mix(a,e,q.to_f32()/5.0))-radius[k]) }
+    d
+}
+priv fn close_finger(g: CloseGrid, faces: [PalmFace], rest: [BodyBone], m: [BodyPlace], radius: [f32], o: u64, f: u64) -> f32 needs { Math } {
+    let d = CLOSE_TOUCH
+    for k in 0u64..3u64 { d = minf(d,close_clear(g,faces,rest,m,radius,o,3+f*3+k)) }
+    d
+}
+priv fn close_spin(v: DynamicsVec, a: f32) -> DynamicsVec needs { Math } {
+    turn_spin(body_vec(1.0,0.0,0.0),Math.cos(a),Math.sin(a),v)
+}
+priv fn close_thumb(mut s: HandShape, base: HandShape, a: [f32]) needs { Math } {
+    let p = base.thumb[0]
+    let first = close_spin(dyn_sub(base.thumb[2],base.thumb[0]),a[0])
+    s.thumb[0] = p
+    s.thumb[1] = dyn_add(p,dyn_mul(first,0.5))
+    p = dyn_add(p,first)
+    s.thumb[2] = p
+    for k in 1u64..3u64 {
+        p = dyn_add(p,close_spin(dyn_sub(base.thumb[k+2],base.thumb[k+1]),a[k]))
+        s.thumb[k+2] = p
+    }
+}
+priv fn close_thumb_touch(g: CloseGrid, faces: [PalmFace], rest: [BodyBone], m: [BodyPlace], radius: [f32], o: u64, k: u64, fore: bool) -> bool needs { Math } {
+    // On an underhand grip the broad base of the thumb belongs to the palm.
+    if (k > 0 || !fore) && close_clear(g,faces,rest,m,radius,o,k) < CLOSE_TOUCH { return true }
+    if k == 0 { return false }
+    let i = o+4+k
+    let a = place_apply(m[i],rest[i].a)
+    let e = place_apply(m[i],rest[i].e)
+    for q in 3u64..15u64 {  // his own fingers
+        let j = o+4+q
+        let qa = place_apply(m[j],rest[j].a)
+        let qe = place_apply(m[j],rest[j].e)
+        let near = (radius[k]+radius[q])*0.92
+        for x in 0u64..6u64 {
+            let p = close_mix(a,e,x.to_f32()/5.0)
+            for y in 0u64..4u64 {
+                let d = dyn_sub(p,close_mix(qa,qe,y.to_f32()/3.0))
+                if dyn_dot(d,d) < near*near { return true }
+            }
+        }
+    }
+    false
+}
+
+@export("grid_hand_close")
+pub fn hand_close(rest: [BodyBone], radius: [f32], skin: [DynamicsVec], faces: [PalmFace], start: HandGrip, rule: HandRule, mut hand: HandShape) -> HandFit needs { Math } {
+    let o = BONE_ARM+(if rule.right { 1u64 } else { 0u64 })*BONE_SIDE
+    let base = hand
+    let m = [BodyPlace { r:BodyTurn { x:body_vec(1.0,0.0,0.0), y:body_vec(0.0,1.0,0.0), z:body_vec(0.0,0.0,1.0) }, t:body_vec(0.0,0.0,0.0) };51]
+    close_claw(rest,mut m,start,rule.right,hand)
+    let rays = Vec.with_capacity<PalmRay>(skin.len())
+    for i in 0u64..skin.len() { rays.push(PalmRay { origin:place_apply(m[o+3],skin[i]), depth:0.0 }) }
+    let seat = hand_fit_palm(start.crease,start.palm,faces,mut rays)
+    let g = HandGrip { crease:seat.crease, fingers:start.fingers, palm:start.palm }
+    let grid = close_grid(faces,dyn_add(g.crease,dyn_mul(g.fingers,0.06)))
+    let rate = [0.030f32,0.034,0.020]
+    let most = [1.50f32,1.75,1.05]
+    for f in rule.first..4u64 {
+        let b = f*3
+        // From the drawn pose, not from the open hand: on the way there the trigger guard would stop it.
+        let best = -9.0f32
+        let open = 1.0f32
+        for i in 0u64..39u64 {
+            let k = 1.0-0.025*i.to_f32()
+            for j in 0u64..3u64 { hand.bend[b+j] = base.bend[b+j]*k }
+            close_claw(rest,mut m,g,rule.right,hand)
+            let d = close_finger(grid,faces,rest,m,radius,o,f)
+            if d > best+0.00001 { best = d; open = k }
+            if d >= CLOSE_TOUCH { break }
+        }
+        for j in 0u64..3u64 { hand.bend[b+j] = base.bend[b+j]*open }
+        if best < CLOSE_TOUCH { continue }  // no room: as little inside as it can be
+        let held = 0u64  // the joints before this one are at rest
+        let met = false
+        for _i in 0u64..24u64 {
+            if held >= 3 { break }
+            let old = [hand.bend[b],hand.bend[b+1],hand.bend[b+2]]
+            for k in held..3u64 { hand.bend[b+k] = minf(most[k],hand.bend[b+k]+rate[k]) }
+            close_claw(rest,mut m,g,rule.right,hand)
+            let hit = 3u64
+            for k in held..3u64 { if close_clear(grid,faces,rest,m,radius,o,3+b+k) < CLOSE_TOUCH { hit = k } }
+            if hit == 3 { continue }
+            // Halve the last step, so the finger lies on the thing and not a step before it.
+            let lo = 0.0f32
+            let hi = 1.0f32
+            for _n in 0u64..4u64 {
+                let t = (lo+hi)*0.5
+                for k in held..3u64 { hand.bend[b+k] = minf(most[k],old[k]+rate[k]*t) }
+                close_claw(rest,mut m,g,rule.right,hand)
+                let free = true
+                for k in held..3u64 { if close_clear(grid,faces,rest,m,radius,o,3+b+k) < CLOSE_TOUCH { free = false } }
+                if free { lo = t } else { hi = t }
+            }
+            for k in held..3u64 { hand.bend[b+k] = minf(most[k],old[k]+rate[k]*lo) }
+            held = hit+1
+            met = true
+        }
+        if !met { for j in 0u64..3u64 { hand.bend[b+j] = base.bend[b+j]*open } }
+    }
+    if rule.thumb {
+        let a = [0.0f32;3]
+        close_thumb(mut hand,base,a)
+        close_claw(rest,mut m,g,rule.right,hand)
+        for _i in 0u64..30u64 {
+            let hit = false
+            for k in 0u64..3u64 { if close_thumb_touch(grid,faces,rest,m,radius,o,k,rule.fore_end) { hit = true } }
+            if !hit { break }
+            for k in 0u64..3u64 { a[k] = a[k]-0.03 }
+            close_thumb(mut hand,base,a)
+            close_claw(rest,mut m,g,rule.right,hand)
+        }
+        let held = 0u64
+        for _i in 0u64..20u64 {
+            if held >= 3 { break }
+            let old = [a[0],a[1],a[2]]
+            for k in held..3u64 { a[k] = a[k]+0.025 }
+            if held > 0 && a[held]-a[held-1] > 0.75 { break }  // as far as the joint goes
+            close_thumb(mut hand,base,a)
+            close_claw(rest,mut m,g,rule.right,hand)
+            let hit = 3u64
+            for k in held..3u64 { if close_thumb_touch(grid,faces,rest,m,radius,o,k,rule.fore_end) { hit = k } }
+            if hit < 3 {
+                for k in held..3u64 { a[k] = old[k] }
+                held = hit+1
+            }
+        }
+        close_thumb(mut hand,base,a)
+    }
+    close_claw(rest,mut m,g,rule.right,hand)
+    let inside = 0.0f32
+    for k in 3+rule.first*3..15u64 { inside = maxf(inside,-close_clear(grid,faces,rest,m,radius,o,k)) }
+    HandFit { crease:g.crease, away:seat.away, inside:inside }
+}
+
+// The point between thumb and index finger, for a hand at the origin.
+@export("grid_hand_pinch")
+pub fn hand_pinch(rest: [BodyBone], right: bool, s: HandShape) -> HandPinch needs { Math } {
+    let o = BONE_ARM+(if right { 1u64 } else { 0u64 })*BONE_SIDE
+    let m = [BodyPlace { r:BodyTurn { x:body_vec(1.0,0.0,0.0), y:body_vec(0.0,1.0,0.0), z:body_vec(0.0,0.0,1.0) }, t:body_vec(0.0,0.0,0.0) };51]
+    let g = HandGrip { crease:body_vec(CLOSE_CREASE,0.0,0.0), fingers:body_vec(1.0,0.0,0.0), palm:body_vec(0.0,1.0,0.0) }
+    close_claw(rest,mut m,g,right,s)
+    let p = place_apply(m[o+6],close_mix(rest[o+6].a,rest[o+6].e,0.5))
+    let q = place_apply(m[o+9],close_mix(rest[o+9].a,rest[o+9].e,0.5))
+    let c = close_mix(p,q,0.5)
+    HandPinch { at:body_vec(c.x,c.y,if right { -c.z } else { c.z }), gap:contact_length(dyn_sub(p,q)) }
+}
+
+priv fn close_way(x: f32, open: f32, y: f32, off: f32, on: f32, k: f32) -> f32 {
+    mix(mix(x,open,smooth(off,off+0.26,k)*0.85),y,smooth(0.58+on,0.84+on,k))
+}
+// From one hold to the next the hand opens on the way, as in the recordings of
+// Handcraft (MIT, Kevin Ngo): thumb and index finger let go first, it travels
+// almost flat, ring and little finger close first and the thumb last.
+@export("grid_hand_between")
+pub fn hand_between(a: HandShape, b: HandShape, spread: HandShape, k: f32) -> HandShape {
+    let flat = [0.14f32,0.10,0.05,0.07,0.11,0.07,0.12,0.13,0.09,0.26,0.16,0.12]
+    let off = [0.05f32,0.08,0.11,0.14,0.0]
+    let on = [0.10f32,0.06,0.02,0.0,0.14]
+    let r = a
+    for i in 0u64..12u64 { r.bend[i] = close_way(a.bend[i],flat[i],b.bend[i],off[i/3],on[i/3],k) }
+    for i in 0u64..5u64 {
+        r.thumb[i] = body_vec(close_way(a.thumb[i].x,spread.thumb[i].x,b.thumb[i].x,off[4],on[4],k),
+                              close_way(a.thumb[i].y,spread.thumb[i].y,b.thumb[i].y,off[4],on[4],k),
+                              close_way(a.thumb[i].z,spread.thumb[i].z,b.thumb[i].z,off[4],on[4],k))
+    }
+    r
+}
+// The elbow hangs down and out. Too far for the arm, the shoulder comes along.
+@export("grid_hand_elbow")
+pub fn hand_elbow(wrist: DynamicsVec, side: f32) -> HandElbow needs { Math } {
+    let upper = 0.29f32
+    let fore = 0.265f32
+    let sh = body_vec(-0.10,-0.25,0.19*side)
+    let d = dyn_sub(wrist,sh)
+    let l = contact_length(d)
+    if l > upper+fore-0.01 {
+        sh = dyn_add(sh,dyn_mul(d,(l-upper-fore+0.01)/l))
+        d = dyn_sub(wrist,sh)
+        l = contact_length(d)
+    }
+    let a = (upper*upper-fore*fore+l*l)/(2.0*l)
+    let n = dyn_mul(d,1.0/l)
+    let pole = contact_unit(contact_project(body_vec(-0.25,-0.85,0.55*side),n))
+    HandElbow { shoulder:sh, elbow:dyn_add(dyn_add(sh,dyn_mul(n,a)),dyn_mul(pole,Math.sqrt(maxf(0.0,upper*upper-a*a)))) }
+}
+
+test "the elbow keeps both halves of the arm" { provide { Math } {
+    let w = body_vec(0.45,-0.12,0.10)
+    let e = hand_elbow(w,1.0)
+    assert dyn_abs(contact_length(dyn_sub(e.elbow,e.shoulder))-0.29) < 0.0001
+    assert dyn_abs(contact_length(dyn_sub(e.elbow,w))-0.265) < 0.0001
+    assert e.elbow.y < w.y
+} }
+test "a hand leaves one hold and arrives at the next" { provide { Math } {
+    let z = body_vec(0.0,0.0,0.0)
+    let a = HandShape { bend:[1.0f32;12], thumb:[z;5] }
+    let b = HandShape { bend:[0.5f32;12], thumb:[z;5] }
+    assert dyn_abs(hand_between(a,b,a,0.0).bend[4]-1.0) < 0.0001
+    assert dyn_abs(hand_between(a,b,a,1.0).bend[4]-0.5) < 0.0001
+    assert hand_between(a,b,a,0.5).bend[4] < 0.4
+} }
+test "a point above a face is as far as its height" { provide { Math } {
+    let f = [PalmFace { a:body_vec(0.0,0.0,0.0), b:body_vec(0.1,0.0,0.0), c:body_vec(0.0,0.0,0.1), n:body_vec(0.0,1.0,0.0) }]
+    let g = close_grid(f,body_vec(0.0,0.0,0.0))
+    assert dyn_abs(close_gap(g,f,body_vec(0.02,0.01,0.02))-0.01) < 0.00001
+    assert dyn_abs(close_gap(g,f,body_vec(0.02,0.09,0.02))-CLOSE_REACH) < 0.00001
+} }

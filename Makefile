@@ -3,7 +3,7 @@ CXX = clang++ -std=c++17 -arch arm64 -mmacosx-version-min=15.0
 BLOOD ?= blood
 FW = -framework Cocoa -framework OpenGL -framework CoreText -framework CoreGraphics -framework AudioToolbox -framework Metal -framework MetalFX \
      -framework QuartzCore -framework ImageIO -framework GameController -framework CoreHaptics -framework IOKit -lcompression
-GAME = gridlock.cpp $(wildcard *.h src/*.h src/*.inc)
+GAME = gridlock.cpp $(wildcard *.h src/*.h src/*.inc src/hero_*.bin src/hero_*.jpg src/frau_*.bin src/frau_*.jpg)
 HOST = -iquote build -iquote . -iquote src -include runtime.h
 SYS = build/gfx_metal.o build/pad.o build/rubble.o build/libJolt.a build/grid.a
 TESTS = $(patsubst tests/%.cpp,build/%,$(wildcard tests/*.cpp))

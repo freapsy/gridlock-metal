@@ -34,7 +34,12 @@ pub fn view_motion(mut m: ViewMotion, p: ViewInput) needs { Math } {
         return
     }
     if p.reset_sway { m.sway = idle }
-    else { view_spring(mut m.sway,p.trail,180.0,24.0,p.dt) }
+    else {
+        // Eleven kilos follow the eye later than eight hundred grams, and further behind.
+        let k: f32 = match p.weapon { 2 => 235.0, 6 => 95.0, 7 => 88.0, 4 => 140.0, 5 => 140.0, _ => 180.0 }
+        let lag: f32 = match p.weapon { 2 => 0.85, 6 => 1.45, 7 => 1.50, 4 => 1.18, 5 => 1.15, _ => 1.0 }
+        view_spring(mut m.sway,dyn_mul(p.trail,lag),k,1.72*Math.sqrt(k),p.dt)
+    }
     let smg = p.weapon == SMG
     let pistol = p.weapon == PISTOL
     let mg = p.weapon == MG

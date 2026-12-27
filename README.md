@@ -8,6 +8,8 @@ GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/Omi
 
 **[Download the latest build for Mac](https://github.com/freapsy/gridlock-metal/releases/latest)** · [Install or update](#install-or-update) · [Contribute](CONTRIBUTING.md)
 
+**Build 96 · West Pier** — Hold **Option (⌥)** while opening the game to jump to the new character in first person. This visit has saves disabled. Open normally to play with your existing Blood profile. High renders at up to 4/3 of the window dimensions, Ultra at up to double, both capped at 3840 × 2160. Low and Medium use dynamic resolution for slower Macs.
+
 ![GRIDLOCK Metal - Hell's Kitchen Night Rain Reflections](docs/hero-night-rain.jpg)
 
 ## Screenshots

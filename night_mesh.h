@@ -50,6 +50,21 @@ struct Recording {
         return true;
     }
 
+    void carry(const mat4 &X) {  // the upright box round the box that was carried over
+        auto move=[&](mesh_V3 &lo, mesh_V3 &hi) {
+            const vec3 c=xform(X,vec3{lo.x+hi.x,lo.y+hi.y,lo.z+hi.z}*.5f), h=vec3{hi.x-lo.x,hi.y-lo.y,hi.z-lo.z}*.5f;
+            const float *a=X.m;
+            const vec3 e{fabsf(a[0])*h.x+fabsf(a[4])*h.y+fabsf(a[8])*h.z, fabsf(a[1])*h.x+fabsf(a[5])*h.y+fabsf(a[9])*h.z, fabsf(a[2])*h.x+fabsf(a[6])*h.y+fabsf(a[10])*h.z};
+            lo={c.x-e.x,c.y-e.y,c.z-e.z}, hi={c.x+e.x,c.y+e.y,c.z+e.z};
+        };
+        for (auto &b:boxes) move(b.lo,b.hi);
+        for (auto &g:glows) {
+            mesh_V3 lo{g.p.x-g.h.x,g.p.y-g.h.y,g.p.z-g.h.z}, hi{g.p.x+g.h.x,g.p.y+g.h.y,g.p.z+g.h.z};
+            move(lo,hi);
+            g.p={(lo.x+hi.x)*.5f,(lo.y+hi.y)*.5f,(lo.z+hi.z)*.5f}, g.h={(hi.x-lo.x)*.5f,(hi.y-lo.y)*.5f,(hi.z-lo.z)*.5f};
+        }
+    }
+
     void append(RoomRec &rec) const {
         auto vec=[](mesh_V3 p) -> vec3 { return {p.x,p.y,p.z}; };
         for (const auto &b:boxes) rec.boxes.emplace_back(vec(b.lo),vec(b.hi));
@@ -77,9 +92,11 @@ static bool tilted(const MB &m) {
 
 template<auto emit, class... Params>
 static bool append(MB &m, uint32_t seed, Params... params) {
-    if (!m.out || (!Placed::supported(m) && !tilted(m))) return false;
+    if (!m.out) return false;
+    // Stretched or skewed: built upright at the origin, then carried over point by point.
+    const bool rigid=Placed::supported(m) || tilted(m);
     auto col = [&](int k) -> mesh_V3 { return {m.X.m[k],m.X.m[k+1],m.X.m[k+2]}; };
-    const mesh_Transform xf{col(0),col(4),col(8),col(12)};
+    const mesh_Transform xf=rigid ? mesh_Transform{col(0),col(4),col(8),col(12)} : mesh_Transform{{1,0,0},{0,1,0},{0,0,1},{0,0,0}};
     const auto &s=m.st;
     const mesh_Placement initial{xf,{{s.col.x,s.col.y,s.col.z},s.mat,s.rough,s.emis,s.param}};
     mesh_Placement state=initial;
@@ -116,9 +133,15 @@ static bool append(MB &m, uint32_t seed, Params... params) {
             !std::isfinite(p.n.x) || !std::isfinite(p.n.y) || !std::isfinite(p.n.z) ||
             !std::isfinite(p.u) || !std::isfinite(p.v)) return false;
     }
+    if (!rigid)
+        for (auto &p:v) {
+            const vec3 q=xform(m.X,vec3{p.p.x,p.p.y,p.p.z}), n=norm(xdir(m.X,vec3{p.n.x,p.n.y,p.n.z}));
+            p.p={q.x,q.y,q.z}, p.n={n.x,n.y,n.z};
+        }
     Recording room;
     if (m.rec) {
         if (!room.build(*m.rec,commands.data(),count)) return false;
+        if (!rigid) room.carry(m.X);
         // No validation or allocation remains once the first element is written.
         mesh.v.reserve(base+v.size());
         mesh.i.reserve(mesh.i.size()+indices.size());
@@ -135,5 +158,11 @@ static bool append(MB &m, uint32_t seed, Params... params) {
     ++completed;
 #endif
     return true;
+}
+// There is no second copy of a model in C++. One that cannot be built is left out and named.
+template<auto emit, class... Params>
+static void put(MB &m, uint32_t seed, Params... params) {
+    if (!append<emit>(m,seed,params...))
+        std::fprintf(stderr,"GRIDLOCK: a model could not be built (trap %d, %s)\n",int(blood_last_trap_code()),__PRETTY_FUNCTION__);
 }
 }

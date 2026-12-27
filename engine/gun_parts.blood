@@ -1,0 +1,1189 @@
+namespace gridlock
+
+priv const gun_M_PLAIN: u8 = 0
+priv const gun_M_PERSON: u8 = 31
+priv const gun_STEEL: i32 = 13
+priv const gun_LENS: i32 = 14
+priv const gun_POLYMER: i32 = 15
+priv const gun_TIMBER: i32 = 16
+priv const gun_GU_SLIDE: i32 = 10
+priv const gun_GU_FRAME: i32 = 11
+priv const gun_GU_HAMMER: i32 = 12
+priv const gun_GU_PUMP: i32 = 13
+priv const gun_GU_SMG: i32 = 14
+priv const gun_GU_SCOPE: i32 = 15
+priv const gun_PI: f32 = 3.1415927
+priv const gun_U32_MAX: u32 = 4294967295
+
+@repr(C) pub struct GunSize { v: u64, i: u64 }
+
+@derive(Copy) priv struct gun_Vec2 { x: f32, y: f32 }
+@derive(Copy) priv struct gun_P { x: f32, y: f32, r: f32 }
+@derive(Copy) priv struct gun_Finish { col: DynamicsVec, mat: u8, rough: f32, emis: f32, param: f32 }
+@derive(Copy) priv struct gun_Corner { side: [u32; 3], count: i32, radius: f32, sum: DynamicsVec }
+@derive(Copy) priv struct gun_EdgeRec { a: u32, b: u32, active: bool }
+@derive(Copy) priv struct gun_Strip { a: u32, b: u32, p: u32, q: u32 }
+priv struct gun_Builder { v: Vec<SkinOut>, i: Vec<u32>, x: BodyPlace, st: gun_Finish }
+
+priv fn gun_v2(x: f32, y: f32) -> gun_Vec2 { gun_Vec2 { x: x, y: y } }
+priv fn gun_p(x: f32, y: f32) -> gun_P { gun_P { x: x, y: y, r: 0.0 } }
+priv fn gun_pr(x: f32, y: f32, r: f32) -> gun_P { gun_P { x: x, y: y, r: r } }
+
+priv fn gun_b8(x: f32) -> u8 {
+    (clamp(x, 0.0, 1.0) * 255.0 + 0.5).to_i32().to_u8()
+}
+
+priv fn gun_hypot(a: f32, b: f32) -> f32 needs { Math } {
+    Math.sqrt(a * a + b * b)
+}
+
+priv fn gun_acos(x: f32) -> f32 needs { Math } {
+    Math.atan2(Math.sqrt(maxf(0.0, 1.0 - x * x)), x)
+}
+
+priv fn gun_norm(v: DynamicsVec) -> DynamicsVec needs { Math } {
+    let l = contact_length(v)
+    if l <= 0.00000001 {
+        body_vec(0.0, 1.0, 0.0)
+    } else {
+        dyn_mul(v, 1.0 / l)
+    }
+}
+
+// Reinterpret signed 16-bit coordinate as its 16-bit two's-complement pattern without negative unsigned casts.
+priv fn gun_i16_bits(x: i16) -> u64 {
+    let v = x.to_i32()
+    if v < 0i32 { (v + 65536i32).to_u64() } else { v.to_u64() }
+}
+
+priv fn gun_place_id() -> BodyPlace {
+    BodyPlace {
+        r: BodyTurn { x: body_vec(1.0, 0.0, 0.0), y: body_vec(0.0, 1.0, 0.0), z: body_vec(0.0, 0.0, 1.0) },
+        t: body_vec(0.0, 0.0, 0.0),
+    }
+}
+
+priv fn gun_place_trans(t: DynamicsVec) -> BodyPlace {
+    BodyPlace {
+        r: BodyTurn { x: body_vec(1.0, 0.0, 0.0), y: body_vec(0.0, 1.0, 0.0), z: body_vec(0.0, 0.0, 1.0) },
+        t: t,
+    }
+}
+
+priv fn gun_place_axis(t: DynamicsVec, axis: DynamicsVec, angle: f32) -> BodyPlace needs { Math } {
+    BodyPlace { r: turn_about(axis, angle), t: t }
+}
+
+priv fn gun_place_mul(a: BodyPlace, b: BodyPlace) -> BodyPlace {
+    BodyPlace { r: turn_mul(a.r, b.r), t: place_apply(a, b.t) }
+}
+
+priv fn gun_s(hex: u32, mat: u8, rough: f32, emis: f32, param: f32) -> gun_Finish {
+    let r = ((hex / 65536u32) % 256u32).to_f32() / 255.0
+    let g = ((hex / 256u32) % 256u32).to_f32() / 255.0
+    let bl = (hex % 256u32).to_f32() / 255.0
+    gun_Finish { col: body_vec(r, g, bl), mat: mat, rough: rough, emis: emis, param: param }
+}
+
+priv fn gun_f(hex: u32, slot: i32, rough: f32, wear: f32) -> gun_Finish {
+    gun_s(hex, gun_M_PERSON, rough, slot.to_f32() / 255.0, wear)
+}
+
+priv fn gun_circle(seg: i32, i: i32) -> gun_Vec2 needs { Math } {
+    let t = TAU * i.to_f32() / seg.to_f32()
+    gun_v2(Math.cos(t), Math.sin(t))
+}
+
+priv fn gun_vert(mut b: gun_Builder, p: DynamicsVec, n: DynamicsVec, u: f32, v: f32) -> u32 needs { Math } {
+    let idx = b.v.len().to_u32()
+    let out_p = place_apply(b.x, p)
+    let out_n = gun_norm(turn_apply(b.x.r, n))
+    let c = [gun_b8(b.st.col.x), gun_b8(b.st.col.y), gun_b8(b.st.col.z), 255u8]
+    let m = [b.st.mat, gun_b8(b.st.rough), gun_b8(b.st.emis), gun_b8(b.st.param)]
+    b.v.push(SkinOut { p: out_p, n: out_n, u: u, v: v, c: c, m: m })
+    idx
+}
+
+priv fn gun_tri_raw(mut b: gun_Builder, a: u32, bb: u32, c: u32) {
+    b.i.push(a)
+    b.i.push(bb)
+    b.i.push(c)
+}
+
+// Orient triangle winding to agree with the vertex normals.
+priv fn gun_tri(mut b: gun_Builder, a: u32, bb: u32, c: u32) {
+    let va = b.v[a.to_u64()]
+    let vb = b.v[bb.to_u64()]
+    let vc = b.v[c.to_u64()]
+    let nsum = dyn_add(dyn_add(va.n, vb.n), vc.n)
+    if dyn_dot(contact_cross(dyn_sub(vb.p, va.p), dyn_sub(vc.p, va.p)), nsum) < 0.0 {
+        gun_tri_raw(mut b, a, c, bb)
+    } else {
+        gun_tri_raw(mut b, a, bb, c)
+    }
+}
+
+priv fn gun_grid(mut b: gun_Builder, base: u32, rows: i32, seg: i32) {
+    if rows <= 0i32 || seg <= 0i32 { return }
+    let ru = rows.to_u64()
+    let su = seg.to_u64()
+    let s1 = (seg + 1i32).to_u32()
+    for j in 0u64..ru {
+        for i in 0u64..su {
+            let k = base + j.to_u32() * s1 + i.to_u32()
+            gun_tri_raw(mut b, k, k + s1, k + s1 + 1u32)
+            gun_tri_raw(mut b, k, k + s1 + 1u32, k + 1u32)
+        }
+    }
+}
+
+priv fn gun_quad(mut b: gun_Builder, a: DynamicsVec, bb: DynamicsVec, c: DynamicsVec, d: DynamicsVec) needs { Math } {
+    let n = gun_norm(contact_cross(dyn_sub(bb, a), dyn_sub(c, a)))
+    let steep = dyn_abs(n.y) > 0.75
+    let t = if steep {
+        gun_norm(dyn_sub(body_vec(1.0, 0.0, 0.0), dyn_mul(n, n.x)))
+    } else {
+        gun_norm(contact_cross(body_vec(0.0, 1.0, 0.0), n))
+    }
+    let w = if steep {
+        contact_cross(t, n)
+    } else {
+        contact_cross(n, t)
+    }
+    let idx = gun_vert(mut b, a, n, dyn_dot(a, t), dyn_dot(a, w))
+    gun_vert(mut b, bb, n, dyn_dot(bb, t), dyn_dot(bb, w))
+    gun_vert(mut b, c, n, dyn_dot(c, t), dyn_dot(c, w))
+    gun_vert(mut b, d, n, dyn_dot(d, t), dyn_dot(d, w))
+    gun_tri_raw(mut b, idx, idx + 1u32, idx + 2u32)
+    gun_tri_raw(mut b, idx, idx + 2u32, idx + 3u32)
+}
+
+priv fn gun_box(mut b: gun_Builder, c: DynamicsVec, h: DynamicsVec) needs { Math } {
+    let a = dyn_sub(c, h)
+    let e = dyn_add(c, h)
+    gun_quad(mut b, body_vec(a.x, a.y, e.z), body_vec(e.x, a.y, e.z), body_vec(e.x, e.y, e.z), body_vec(a.x, e.y, e.z))
+    gun_quad(mut b, body_vec(e.x, a.y, a.z), body_vec(a.x, a.y, a.z), body_vec(a.x, e.y, a.z), body_vec(e.x, e.y, a.z))
+    gun_quad(mut b, body_vec(e.x, a.y, e.z), body_vec(e.x, a.y, a.z), body_vec(e.x, e.y, a.z), body_vec(e.x, e.y, e.z))
+    gun_quad(mut b, body_vec(a.x, a.y, a.z), body_vec(a.x, a.y, e.z), body_vec(a.x, e.y, e.z), body_vec(a.x, e.y, a.z))
+    gun_quad(mut b, body_vec(a.x, e.y, e.z), body_vec(e.x, e.y, e.z), body_vec(e.x, e.y, a.z), body_vec(a.x, e.y, a.z))
+    gun_quad(mut b, body_vec(a.x, a.y, a.z), body_vec(e.x, a.y, a.z), body_vec(e.x, a.y, e.z), body_vec(a.x, a.y, e.z))
+}
+
+priv fn gun_cyl(mut b: gun_Builder, a: DynamicsVec, bb: DynamicsVec, r0: f32, r1: f32, seg: i32, caps: bool) needs { Math } {
+    let d = gun_norm(dyn_sub(bb, a))
+    let u = if dyn_abs(d.y) < 0.9 {
+        gun_norm(contact_cross(d, body_vec(0.0, 1.0, 0.0)))
+    } else {
+        gun_norm(contact_cross(d, body_vec(1.0, 0.0, 0.0)))
+    }
+    let w = contact_cross(d, u)
+    let len_ba = contact_length(dyn_sub(bb, a))
+    let sl = if len_ba > 0.00001 { (r0 - r1) / len_ba } else { 0.0 }
+    let base = 0u32
+    let su = (seg + 1i32).to_u64()
+    let su2 = seg.to_u64()
+    for ii in 0u64..su {
+        let i = ii.to_i32()
+        let t = TAU * i.to_f32() / seg.to_f32()
+        let cs = gun_circle(seg, i)
+        let n = dyn_add(dyn_mul(u, cs.x), dyn_mul(w, cs.y))
+        let nn = dyn_add(n, dyn_mul(d, sl))
+        let k = gun_vert(mut b, dyn_add(a, dyn_mul(n, r0)), nn, t * r0, 0.0)
+        gun_vert(mut b, dyn_add(bb, dyn_mul(n, r1)), nn, t * r0, len_ba)
+        if i == 0i32 { base = k }
+    }
+    for ii in 0u64..su2 {
+        let k = base + ii.to_u32() * 2u32
+        gun_tri_raw(mut b, k, k + 2u32, k + 3u32)
+        gun_tri_raw(mut b, k, k + 3u32, k + 1u32)
+    }
+    if caps {
+        for e in 0u64..2u64 {
+            let is_end = e == 1u64
+            let c = if is_end { bb } else { a }
+            let n = if is_end { d } else { dyn_mul(d, -1.0) }
+            let r = if is_end { r1 } else { r0 }
+            if r < 0.0001 { continue }
+            let m = gun_vert(mut b, c, n, 0.0, 0.0)
+            for ii in 0u64..su {
+                let cs = gun_circle(seg, ii.to_i32())
+                let q = dyn_add(dyn_mul(u, cs.x), dyn_mul(w, cs.y))
+                gun_vert(mut b, dyn_add(c, dyn_mul(q, r)), n, cs.x * r, cs.y * r)
+            }
+            for ii in 0u64..su2 {
+                let idx = ii.to_u32()
+                if is_end {
+                    gun_tri_raw(mut b, m, m + 1u32 + idx, m + 2u32 + idx)
+                } else {
+                    gun_tri_raw(mut b, m, m + 2u32 + idx, m + 1u32 + idx)
+                }
+            }
+        }
+    }
+}
+
+priv fn gun_ball(mut b: gun_Builder, c: DynamicsVec, r: DynamicsVec, seg: i32, ring: i32) needs { Math } {
+    let base = b.v.len().to_u32()
+    let ru = (ring + 1i32).to_u64()
+    let su = (seg + 1i32).to_u64()
+    for jj in 0u64..ru {
+        let a = gun_PI * jj.to_f32() / ring.to_f32() - gun_PI * 0.5
+        let ca = Math.cos(a)
+        let sa = Math.sin(a)
+        for ii in 0u64..su {
+            let t = TAU * ii.to_f32() / seg.to_f32()
+            let cs = gun_circle(seg, ii.to_i32())
+            let n = body_vec(ca * cs.x, sa, ca * cs.y)
+            let p = body_vec(c.x + n.x * r.x, c.y + n.y * r.y, c.z + n.z * r.z)
+            gun_vert(mut b, p, body_vec(n.x / r.x, n.y / r.y, n.z / r.z), t * r.x, a * r.y)
+        }
+    }
+    gun_grid(mut b, base, ring, seg)
+}
+
+priv fn gun_tube(mut b: gun_Builder, pts: [DynamicsVec], r: f32, seg: i32) needs { Math } {
+    let n = pts.len()
+    if n > 1u64 {
+        for i in 0u64..(n - 1u64) {
+            gun_cyl(mut b, pts[i], pts[i + 1u64], r, r, seg, false)
+        }
+    }
+    let rv = body_vec(r, r, r)
+    for i in 0u64..n {
+        gun_ball(mut b, pts[i], rv, seg, 4i32)
+    }
+}
+
+priv fn gun_outline(pts: [gun_P]) -> Vec<gun_Vec2> needs { Math } {
+    let o = Vec.new<gun_Vec2>()
+    let n = pts.len()
+    for i in 0u64..n {
+        let pi = pts[i]
+        let pa = pts[(i + n - 1u64) % n]
+        let pb = pts[(i + 1u64) % n]
+        let la = gun_hypot(pa.x - pi.x, pa.y - pi.y)
+        let lb = gun_hypot(pb.x - pi.x, pb.y - pi.y)
+        let r = minf(pi.r, 0.45 * minf(la, lb))
+        if r <= 0.0 {
+            o.push(gun_v2(pi.x, pi.y))
+            continue
+        }
+        let sx = pi.x + (pa.x - pi.x) * r / la
+        let sy = pi.y + (pa.y - pi.y) * r / la
+        let ex = pi.x + (pb.x - pi.x) * r / lb
+        let ey = pi.y + (pb.y - pi.y) * r / lb
+        for k in 0u64..5u64 {
+            let t = k.to_f32() / 4.0
+            let u = 1.0 - t
+            o.push(gun_v2(u * u * sx + 2.0 * u * t * pi.x + t * t * ex, u * u * sy + 2.0 * u * t * pi.y + t * t * ey))
+        }
+    }
+    o
+}
+
+// Rounded corners shade smoothly while real corners stay crisp.
+priv fn gun_soft(a: gun_Vec2, b: gun_Vec2, e: gun_Vec2) -> DynamicsVec needs { Math } {
+    if a.x * b.x + a.y * b.y > 0.80 {
+        gun_norm(body_vec(a.x + b.x, a.y + b.y, 0.0))
+    } else {
+        body_vec(e.x, e.y, 0.0)
+    }
+}
+
+priv fn gun_side(a: gun_Vec2, b: gun_Vec2, c: gun_Vec2) -> f32 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+priv fn gun_slab(mut b: gun_Builder, pts: [gun_P], z: f32, hz: f32, bevel: f32, worn: f32) needs { Math } {
+    let o = gun_outline(pts)
+    let n = o.len()
+    let en = Vec.new<gun_Vec2>()
+    let inn = Vec.new<gun_Vec2>()
+    for i in 0u64..n {
+        let j = (i + 1u64) % n
+        let dx = o[j].x - o[i].x
+        let dy = o[j].y - o[i].y
+        let l = maxf(gun_hypot(dx, dy), 0.000001)
+        en.push(gun_v2(dy / l, -dx / l))
+    }
+    for i in 0u64..n {
+        let ea = en[(i + n - 1u64) % n]
+        let eb = en[i]
+        let k = bevel / maxf(1.0 + ea.x * eb.x + ea.y * eb.y, 0.35)
+        inn.push(gun_v2(o[i].x - (ea.x + eb.x) * k, o[i].y - (ea.y + eb.y) * k))
+    }
+    let keep = b.st
+    let run = 0.0f32
+    for i in 0u64..n {
+        let j = (i + 1u64) % n
+        let na = gun_soft(en[(i + n - 1u64) % n], en[i], en[i])
+        let nb = gun_soft(en[(j + n - 1u64) % n], en[j], en[i])
+        let l = gun_hypot(o[j].x - o[i].x, o[j].y - o[i].y)
+        let w = hz - bevel
+        b.st = keep
+        let va = gun_vert(mut b, body_vec(o[i].x, o[i].y, z - w), na, run, -w)
+        let vb = gun_vert(mut b, body_vec(o[j].x, o[j].y, z - w), nb, run + l, -w)
+        let vc = gun_vert(mut b, body_vec(o[j].x, o[j].y, z + w), nb, run + l, w)
+        let vd = gun_vert(mut b, body_vec(o[i].x, o[i].y, z + w), na, run, w)
+        gun_tri(mut b, va, vb, vc)
+        gun_tri(mut b, va, vc, vd)
+        if bevel > 0.0 {
+            b.st = gun_Finish { col: keep.col, mat: keep.mat, rough: keep.rough, emis: keep.emis, param: worn }
+            for si in 0u64..2u64 {
+                let s = if si == 0u64 { -1.0 } else { 1.0 }
+                let kv = body_vec(0.0, 0.0, s)
+                let vp = gun_vert(mut b, body_vec(o[i].x, o[i].y, z + s * w), dyn_add(na, dyn_mul(kv, 0.5)), run, 0.0)
+                let vq = gun_vert(mut b, body_vec(o[j].x, o[j].y, z + s * w), dyn_add(nb, dyn_mul(kv, 0.5)), run + l, 0.0)
+                let vr = gun_vert(mut b, body_vec(inn[j].x, inn[j].y, z + s * hz), dyn_add(dyn_mul(nb, 0.5), kv), run + l, bevel)
+                let vt = gun_vert(mut b, body_vec(inn[i].x, inn[i].y, z + s * hz), dyn_add(dyn_mul(na, 0.5), kv), run, bevel)
+                gun_tri(mut b, vp, vq, vr)
+                gun_tri(mut b, vp, vr, vt)
+            }
+        }
+        run = run + l
+    }
+    b.st = keep
+    let left = Vec.new<u64>()
+    for i in 0u64..n { left.push(i) }
+    let left_len = n
+    let f0 = b.v.len().to_u32()
+    for si in 0u64..2u64 {
+        let s = if si == 0u64 { -1.0 } else { 1.0 }
+        for i in 0u64..n {
+            gun_vert(mut b, body_vec(inn[i].x, inn[i].y, z + s * hz), body_vec(0.0, 0.0, s), inn[i].x, inn[i].y)
+        }
+    }
+    let guard = 0u64
+    let n32 = n.to_u32()
+    while left_len > 2u64 && guard < 4u64 * n {
+        let m = left_len
+        let idx = guard % m
+        let ia = left[(idx + m - 1u64) % m]
+        let ib = left[idx]
+        let ic = left[(idx + 1u64) % m]
+        let pa = inn[ia]
+        let pb = inn[ib]
+        let pc = inn[ic]
+        let ear = gun_side(pa, pb, pc) > 0.0
+        if ear {
+            for qi in 0u64..m {
+                let q = left[qi]
+                if q != ia && q != ib && q != ic {
+                    let pq = inn[q]
+                    if !(gun_side(pa, pb, pq) < 0.0 || gun_side(pb, pc, pq) < 0.0 || gun_side(pc, pa, pq) < 0.0) {
+                        ear = false
+                    }
+                }
+            }
+        }
+        if ear || guard >= 3u64 * n {
+            gun_tri(mut b, f0 + ia.to_u32(), f0 + ib.to_u32(), f0 + ic.to_u32())
+            gun_tri(mut b, f0 + n32 + ia.to_u32(), f0 + n32 + ib.to_u32(), f0 + n32 + ic.to_u32())
+            for k in idx..(left_len - 1u64) { left[k] = left[k + 1u64] }
+            left_len = left_len - 1u64
+        }
+        guard = guard + 1u64
+    }
+}
+
+priv fn gun_block(mut b: gun_Builder, c: DynamicsVec, h: DynamicsVec, bevel: f32, worn: f32) needs { Math } {
+    let pts = [
+        gun_p(c.x - h.x, c.y - h.y),
+        gun_p(c.x + h.x, c.y - h.y),
+        gun_p(c.x + h.x, c.y + h.y),
+        gun_p(c.x - h.x, c.y + h.y),
+    ]
+    gun_slab(mut b, pts, c.z, h.z, bevel, worn)
+}
+
+priv fn gun_slope(p: [gun_Vec2], i: u64) -> gun_Vec2 needs { Math } {
+    let dx = p[i + 1u64].x - p[i].x
+    let dr = p[i + 1u64].y - p[i].y
+    let l = maxf(gun_hypot(dx, dr), 0.000001)
+    gun_v2(-dr / l, dx / l)
+}
+
+priv fn gun_lathe(mut b: gun_Builder, p: [gun_Vec2], y: f32, z: f32, seg: i32, a0: f32, a1: f32) needs { Math } {
+    let n = p.len()
+    if n < 2u64 { return }
+    let run = 0.0f32
+    let su = (seg + 1i32).to_u64()
+    let su2 = seg.to_u64()
+    for i in 0u64..(n - 1u64) {
+        let s = gun_slope(p, i)
+        let e0 = s
+        let e1 = s
+        if i > 0u64 {
+            let q = gun_slope(p, i - 1u64)
+            if q.x * s.x + q.y * s.y > 0.80 {
+                e0 = gun_v2(q.x + s.x, q.y + s.y)
+            }
+        }
+        if i + 2u64 < n {
+            let q = gun_slope(p, i + 1u64)
+            if q.x * s.x + q.y * s.y > 0.80 {
+                e1 = gun_v2(q.x + s.x, q.y + s.y)
+            }
+        }
+        let p0 = p[i]
+        let p1 = p[i + 1u64]
+        let l = gun_hypot(p1.x - p0.x, p1.y - p0.y)
+        let base = b.v.len().to_u32()
+        let r = maxf(p0.y, p1.y)
+        for kk in 0u64..su {
+            let a = a0 + (a1 - a0) * kk.to_f32() / seg.to_f32()
+            let c = Math.cos(a)
+            let d = Math.sin(a)
+            gun_vert(mut b, body_vec(p0.x, y + p0.y * c, z + p0.y * d), gun_norm(body_vec(e0.x, e0.y * c, e0.y * d)), run, a * r)
+            gun_vert(mut b, body_vec(p1.x, y + p1.y * c, z + p1.y * d), gun_norm(body_vec(e1.x, e1.y * c, e1.y * d)), run + l, a * r)
+        }
+        for kk in 0u64..su2 {
+            let bb = base + kk.to_u32() * 2u32
+            if p0.y > 0.00001 { gun_tri(mut b, bb, bb + 2u32, bb + 1u32) }
+            if p1.y > 0.00001 { gun_tri(mut b, bb + 2u32, bb + 3u32, bb + 1u32) }
+        }
+        run = run + l
+    }
+}
+
+priv fn gun_lathe_full(mut b: gun_Builder, p: [gun_Vec2], y: f32, z: f32, seg: i32) needs { Math } {
+    gun_lathe(mut b, p, y, z, seg, 0.0, TAU)
+}
+
+priv fn gun_rivet(mut b: gun_Builder, x: f32, y: f32, z: f32, r: f32, h: f32) needs { Math } {
+    let keep_x = b.x
+    let keep_st = b.st
+    b.st = gun_Finish { col: keep_st.col, mat: keep_st.mat, rough: keep_st.rough, emis: keep_st.emis, param: 0.7 }
+    let prof = [gun_v2(0.0, r), gun_v2(h * 0.5, r * 0.92), gun_v2(h, r * 0.5), gun_v2(h * 1.1, 0.0)]
+    for si in 0u64..2u64 {
+        let s = if si == 0u64 { -1.0 } else { 1.0 }
+        b.x = gun_place_mul(keep_x, gun_place_axis(body_vec(x, y, s * z), body_vec(0.0, 1.0, 0.0), -s * gun_PI * 0.5))
+        gun_lathe_full(mut b, prof, 0.0, 0.0, 10i32)
+    }
+    b.x = keep_x
+    b.st = keep_st
+}
+
+priv fn gun_lathe_across(mut b: gun_Builder, x: f32, y: f32, hz: f32, r: f32) needs { Math } {
+    let keep_x = b.x
+    b.x = gun_place_mul(keep_x, gun_place_axis(body_vec(x, y, 0.0), body_vec(0.0, 1.0, 0.0), gun_PI * 0.5))
+    let prof = [gun_v2(-hz, 0.0), gun_v2(-hz, r * 0.8), gun_v2(-hz + 0.0015, r), gun_v2(hz - 0.0015, r), gun_v2(hz, r * 0.8), gun_v2(hz, 0.0)]
+    gun_lathe_full(mut b, prof, 0.0, 0.0, 14i32)
+    b.x = keep_x
+}
+
+priv fn gun_lathe_post(mut b: gun_Builder, x: f32, y0: f32, y1: f32, r: f32) needs { Math } {
+    let keep_x = b.x
+    let h = y1 - y0
+    b.x = gun_place_mul(keep_x, gun_place_axis(body_vec(x, y0, 0.0), body_vec(0.0, 0.0, 1.0), gun_PI * 0.5))
+    let prof = [gun_v2(0.0, r * 1.6), gun_v2(h * 0.4, r * 1.5), gun_v2(h * 0.45, r), gun_v2(h, r), gun_v2(h, 0.0)]
+    gun_lathe_full(mut b, prof, 0.0, 0.0, 10i32)
+    b.x = keep_x
+}
+
+priv fn gun_lathe_post_at(mut b: gun_Builder, x: f32, y: f32, z: f32, r: f32, h: f32) needs { Math } {
+    let keep_x = b.x
+    b.x = gun_place_mul(keep_x, gun_place_axis(body_vec(x, y, z), body_vec(0.0, 0.0, 1.0), gun_PI * 0.5))
+    let prof = [gun_v2(0.0, r), gun_v2(h * 0.8, r), gun_v2(h, r * 0.85), gun_v2(h, 0.0)]
+    gun_lathe_full(mut b, prof, 0.0, 0.0, 16i32)
+    b.x = keep_x
+}
+
+priv fn gun_cartridge(mut b: gun_Builder, x: f32, y: f32, z: f32) needs { Math } {
+    b.st = gun_f(0xb98a3c, gun_STEEL, 0.26, 0.0)
+    gun_lathe_full(mut b, [
+        gun_v2(x, 0.0), gun_v2(x, 0.0044), gun_v2(x + 0.0014, 0.0048), gun_v2(x + 0.0020, 0.0041),
+        gun_v2(x + 0.0032, 0.0048), gun_v2(x + 0.0370, 0.0046), gun_v2(x + 0.0405, 0.0033), gun_v2(x + 0.0460, 0.0032),
+    ], y, z, 12i32)
+    b.st = gun_f(0xa35a34, gun_STEEL, 0.30, 0.0)
+    gun_lathe_full(mut b, [
+        gun_v2(x + 0.0460, 0.0029), gun_v2(x + 0.0510, 0.0025), gun_v2(x + 0.0560, 0.0012), gun_v2(x + 0.0575, 0.0),
+    ], y, z, 12i32)
+    b.st = gun_f(0x33343a, gun_STEEL, 0.42, 0.3)
+    gun_lathe_full(mut b, [
+        gun_v2(x + 0.0110, 0.0047), gun_v2(x + 0.0110, 0.0056), gun_v2(x + 0.0200, 0.0056), gun_v2(x + 0.0200, 0.0047),
+    ], y, z, 12i32)
+}
+
+priv fn gun_machine_gun(mut b: gun_Builder) needs { Math } {
+    let black = gun_f(0x2c2e31, gun_STEEL, 0.46, 0.16)
+    let dark = gun_f(0x222427, gun_STEEL, 0.40, 0.22)
+    let poly = gun_f(0x26282a, gun_POLYMER, 0.66, 0.08)
+    let hole = gun_f(0x050505, gun_POLYMER, 0.95, 0.0)
+    b.st = black
+    gun_slab(mut b, [gun_pr(-0.108, 0.034, 0.004), gun_pr(0.150, 0.030, 0.006), gun_pr(0.240, 0.040, 0.004), gun_pr(0.240, 0.092, 0.003), gun_pr(-0.108, 0.092, 0.006)], 0.0, 0.0270, 0.0022, 0.85)
+    gun_slab(mut b, [gun_p(-0.092, 0.0555), gun_p(0.232, 0.0555), gun_p(0.232, 0.0615), gun_p(-0.092, 0.0615)], 0.0, 0.0296, 0.0014, 0.85)
+    gun_slab(mut b, [gun_pr(-0.085, 0.069, 0.003), gun_pr(0.000, 0.069, 0.003), gun_pr(0.000, 0.085, 0.003), gun_pr(-0.085, 0.085, 0.003)], 0.0, 0.0284, 0.0012, 0.5)
+    gun_slab(mut b, [gun_pr(0.172, 0.066, 0.003), gun_pr(0.228, 0.066, 0.003), gun_pr(0.228, 0.087, 0.003), gun_pr(0.172, 0.087, 0.003)], 0.0, 0.0288, 0.0012, 0.5)
+    b.st = hole
+    gun_block(mut b, body_vec(0.092, 0.073, 0.0268), body_vec(0.036, 0.0085, 0.0010), 0.0004, 0.0)
+    b.st = dark
+    gun_slab(mut b, [gun_p(0.054, 0.0815), gun_p(0.132, 0.0815), gun_p(0.128, 0.0860), gun_p(0.058, 0.0860)], 0.0300, 0.0040, 0.0010, 0.85)
+    let rx1 = [-0.078f32, -0.030, 0.018, 0.160, 0.205]
+    for k in 0u64..5u64 { gun_rivet(mut b, rx1[k], 0.046, 0.0270, 0.0032, 0.0016) }
+    let rx2 = [-0.060f32, 0.186, 0.216]
+    for k in 0u64..3u64 { gun_rivet(mut b, rx2[k], 0.077, 0.0284, 0.0026, 0.0014) }
+    b.st = black
+    gun_slab(mut b, [gun_p(0.030, 0.0880), gun_p(0.152, 0.0880), gun_p(0.152, 0.0945), gun_p(0.030, 0.0945)], -0.0050, 0.0330, 0.0012, 0.85)
+    gun_slab(mut b, [gun_pr(-0.078, 0.0925, 0.002), gun_pr(0.166, 0.0925, 0.002), gun_pr(0.174, 0.1000, 0.003), gun_pr(0.160, 0.1110, 0.005), gun_pr(-0.054, 0.1110, 0.008), gun_pr(-0.078, 0.1030, 0.004)], 0.0, 0.0258, 0.0034, 0.7)
+    let cz = [-0.0195f32, 0.0195]
+    for k in 0u64..2u64 {
+        gun_slab(mut b, [gun_p(-0.045, 0.1090), gun_p(0.150, 0.1090), gun_p(0.144, 0.1127), gun_p(-0.040, 0.1127)], cz[k], 0.0032, 0.0010, 0.85)
+    }
+    b.st = dark
+    gun_slab(mut b, [gun_p(-0.030, 0.1090), gun_p(0.150, 0.1090), gun_p(0.150, 0.1140), gun_p(-0.030, 0.1140)], 0.0, 0.0078, 0.0008, 0.85)
+    for k in 0u64..13u64 {
+        let dk = k.to_f32() * 0.0140
+        gun_slab(mut b, [gun_p(-0.0285 + dk, 0.1135), gun_p(-0.0205 + dk, 0.1135), gun_p(-0.0212 + dk, 0.1185), gun_p(-0.0278 + dk, 0.1185)], 0.0, 0.0105, 0.0013, 0.85)
+    }
+    gun_lathe_across(mut b, -0.066, 0.1000, 0.0300, 0.0050)
+    gun_block(mut b, body_vec(-0.080, 0.1080, 0.0), body_vec(0.011, 0.0050, 0.0125), 0.0012, 0.85)
+    let ez = [-0.0095f32, 0.0095]
+    for k in 0u64..2u64 {
+        gun_slab(mut b, [gun_p(-0.0840, 0.1110), gun_p(-0.0760, 0.1110), gun_pr(-0.0772, 0.1346, 0.001), gun_pr(-0.0826, 0.1346, 0.001)], ez[k], 0.0030, 0.0007, 0.85)
+    }
+    gun_lathe_full(mut b, [gun_v2(-0.0880, 0.0), gun_v2(-0.0880, 0.0052), gun_v2(-0.0720, 0.0052), gun_v2(-0.0720, 0.0)], 0.1090, 0.0175, 14i32)
+    b.st = gun_f(0x25272a, gun_STEEL, 0.34, 0.20)
+    gun_lathe_full(mut b, [
+        gun_v2(0.225, 0.0158), gun_v2(0.250, 0.0158), gun_v2(0.252, 0.0132), gun_v2(0.400, 0.0124),
+        gun_v2(0.402, 0.0148), gun_v2(0.412, 0.0148), gun_v2(0.414, 0.0108), gun_v2(0.558, 0.0100),
+        gun_v2(0.560, 0.0128), gun_v2(0.576, 0.0128), gun_v2(0.578, 0.0110), gun_v2(0.590, 0.0110),
+        gun_v2(0.592, 0.0146), gun_v2(0.644, 0.0140), gun_v2(0.650, 0.0122), gun_v2(0.650, 0.0066),
+    ], 0.082, 0.0, 26i32)
+    b.st = hole
+    gun_lathe_full(mut b, [gun_v2(0.650, 0.0068), gun_v2(0.6495, 0.0)], 0.082, 0.0, 14i32)
+    let x_keep = b.x
+    for k in 0u64..6u64 {
+        b.x = gun_place_mul(x_keep, gun_place_axis(body_vec(0.0, 0.082, 0.0), body_vec(1.0, 0.0, 0.0), (k.to_f32() + 0.5) * TAU / 6.0))
+        gun_block(mut b, body_vec(0.618, 0.01385, 0.0), body_vec(0.017, 0.0008, 0.0017), 0.0003, 0.0)
+    }
+    b.x = x_keep
+    b.st = black
+    gun_lathe(mut b, [gun_v2(0.246, 0.0205), gun_v2(0.398, 0.0195)], 0.082, 0.0, 18i32, -1.35, 1.35)
+    gun_lathe(mut b, [gun_v2(0.246, 0.0190), gun_v2(0.246, 0.0205)], 0.082, 0.0, 18i32, -1.35, 1.35)
+    gun_lathe(mut b, [gun_v2(0.398, 0.0195), gun_v2(0.398, 0.0180)], 0.082, 0.0, 18i32, -1.35, 1.35)
+    b.st = hole
+    let angs = [-0.95f32, 0.0, 0.95]
+    for k in 0u64..6u64 {
+        let fk = k.to_f32()
+        for ai in 0u64..3u64 {
+            b.x = gun_place_mul(x_keep, gun_place_axis(body_vec(0.264 + fk * 0.0232, 0.082, 0.0), body_vec(1.0, 0.0, 0.0), angs[ai]))
+            let top = 0.0208 - fk * 0.00015
+            gun_slab(mut b, [gun_p(-0.0072, 0.0186), gun_p(0.0072, 0.0186), gun_p(0.0072, top), gun_p(-0.0072, top)], 0.0, 0.0036, 0.0002, 0.0)
+        }
+    }
+    b.x = x_keep
+    b.st = dark
+    gun_lathe_full(mut b, [
+        gun_v2(0.236, 0.0086), gun_v2(0.458, 0.0086), gun_v2(0.460, 0.0118), gun_v2(0.468, 0.0118),
+        gun_v2(0.469, 0.0100), gun_v2(0.496, 0.0100), gun_v2(0.500, 0.0085), gun_v2(0.500, 0.0),
+    ], 0.054, 0.0, 18i32)
+    gun_slab(mut b, [gun_pr(0.468, 0.046, 0.004), gun_pr(0.492, 0.046, 0.004), gun_pr(0.488, 0.084, 0.003), gun_pr(0.484, 0.098, 0.004), gun_pr(0.474, 0.098, 0.004), gun_pr(0.470, 0.084, 0.003)], 0.0, 0.0100, 0.0016, 0.85)
+    gun_slab(mut b, [gun_pr(0.546, 0.088, 0.002), gun_pr(0.574, 0.088, 0.002), gun_pr(0.568, 0.1130, 0.002), gun_pr(0.552, 0.1130, 0.002)], 0.0, 0.0080, 0.0014, 0.85)
+    gun_lathe_post(mut b, 0.560, 0.1120, 0.1337, 0.0015)
+    let fz = [-0.0085f32, 0.0085]
+    for k in 0u64..2u64 {
+        gun_slab(mut b, [gun_p(0.553, 0.1110), gun_p(0.567, 0.1110), gun_pr(0.563, 0.1335, 0.002), gun_pr(0.557, 0.1335, 0.002)], fz[k], 0.0013, 0.0005, 0.85)
+    }
+    b.st = poly
+    gun_slab(mut b, [gun_pr(0.242, 0.040, 0.005), gun_pr(0.394, 0.043, 0.010), gun_pr(0.394, 0.0800, 0.004), gun_pr(0.242, 0.0840, 0.004)], 0.0, 0.0238, 0.0065, 0.25)
+    for k in 0u64..9u64 {
+        gun_block(mut b, body_vec(0.258 + k.to_f32() * 0.0150, 0.0620, 0.0), body_vec(0.0036, 0.0120, 0.0246), 0.0012, 0.3)
+    }
+    b.st = dark
+    let bz = [-0.017f32, 0.017]
+    for k in 0u64..2u64 {
+        let z = bz[k]
+        gun_cyl(mut b, body_vec(0.468, 0.046, z), body_vec(0.360, 0.0408, z * 1.14), 0.0052, 0.0052, 12i32, true)
+        gun_cyl(mut b, body_vec(0.362, 0.0409, z * 1.13), body_vec(0.255, 0.036, z * 1.25), 0.0040, 0.0040, 12i32, true)
+        gun_block(mut b, body_vec(0.250, 0.036, z * 1.25), body_vec(0.0100, 0.0036, 0.0060), 0.0014, 0.85)
+    }
+    let hx = [0.112f32, 0.198]
+    for k in 0u64..2u64 {
+        gun_cyl(mut b, body_vec(hx[k], 0.092, -0.028), body_vec(hx[k], 0.098, -0.046), 0.0042, 0.0042, 10i32, true)
+    }
+    b.st = poly
+    gun_lathe_full(mut b, [
+        gun_v2(0.103, 0.0), gun_v2(0.104, 0.0060), gun_v2(0.108, 0.0080), gun_v2(0.130, 0.0086),
+        gun_v2(0.155, 0.0080), gun_v2(0.180, 0.0086), gun_v2(0.202, 0.0080), gun_v2(0.206, 0.0060), gun_v2(0.207, 0.0),
+    ], 0.098, -0.046, 16i32)
+    b.st = dark
+    gun_block(mut b, body_vec(0.030, 0.0585, 0.0330), body_vec(0.0100, 0.0055, 0.0050), 0.0014, 0.85)
+    gun_cyl(mut b, body_vec(0.030, 0.0585, 0.036), body_vec(0.030, 0.0585, 0.056), 0.0044, 0.0052, 12i32, true)
+    gun_tube(mut b, [
+        body_vec(0.002, 0.034, 0.0), body_vec(0.005, 0.012, 0.0), body_vec(0.014, 0.002, 0.0),
+        body_vec(0.036, 0.000, 0.0), body_vec(0.050, 0.008, 0.0), body_vec(0.056, 0.032, 0.0),
+    ], 0.0024, 8i32)
+    gun_slab(mut b, [gun_pr(0.021, 0.008, 0.002), gun_pr(0.026, 0.010, 0.002), gun_p(0.025, 0.034), gun_p(0.016, 0.034)], 0.0, 0.0032, 0.0010, 0.85)
+    b.st = poly
+    gun_slab(mut b, [
+        gun_pr(-0.300, 0.012, 0.006), gun_pr(-0.235, 0.018, 0.014), gun_pr(-0.158, 0.036, 0.018),
+        gun_pr(-0.104, 0.038, 0.003), gun_pr(-0.104, 0.089, 0.003), gun_pr(-0.140, 0.094, 0.010), gun_pr(-0.300, 0.094, 0.010),
+    ], 0.0, 0.0190, 0.0055, 0.22)
+    gun_slab(mut b, [
+        gun_pr(-0.285, 0.034, 0.008), gun_pr(-0.232, 0.038, 0.010), gun_pr(-0.175, 0.056, 0.008),
+        gun_pr(-0.175, 0.076, 0.006), gun_pr(-0.285, 0.076, 0.006),
+    ], 0.0, 0.0200, 0.0012, 0.2)
+    gun_slab(mut b, [gun_pr(-0.043, -0.046, 0.008), gun_pr(-0.008, -0.050, 0.008), gun_pr(0.000, 0.036, 0.004), gun_pr(-0.040, 0.036, 0.004)], 0.0, 0.0160, 0.0055, 0.22)
+    for k in 0u64..6u64 {
+        gun_block(mut b, body_vec(-0.0245, -0.030 + k.to_f32() * 0.0088, 0.0), body_vec(0.0120, 0.0016, 0.0164), 0.0008, 0.2)
+    }
+    b.st = gun_f(0x121314, gun_POLYMER, 0.92, 0.0)
+    gun_slab(mut b, [gun_pr(-0.309, 0.008, 0.005), gun_pr(-0.299, 0.008, 0.002), gun_pr(-0.299, 0.098, 0.002), gun_pr(-0.309, 0.098, 0.008)], 0.0, 0.0212, 0.0030, 0.0)
+    for k in 0u64..7u64 {
+        gun_block(mut b, body_vec(-0.3092, 0.020 + k.to_f32() * 0.0110, 0.0), body_vec(0.0012, 0.0022, 0.0180), 0.0005, 0.0)
+    }
+    gun_slab(mut b, [gun_pr(-0.286, 0.0915, 0.002), gun_pr(-0.166, 0.0915, 0.002), gun_pr(-0.172, 0.0975, 0.003), gun_pr(-0.280, 0.0975, 0.003)], 0.0, 0.0150, 0.0030, 0.2)
+    for k in 0u64..15u64 {
+        gun_block(mut b, body_vec(-0.274 + k.to_f32() * 0.0070, 0.0978, 0.0), body_vec(0.0020, 0.0010, 0.0125), 0.0007, 0.0)
+    }
+    b.st = gun_f(0x54575b, gun_STEEL, 0.42, 0.30)
+    let px = [-0.292f32, -0.158]
+    for k in 0u64..2u64 { gun_lathe_post(mut b, px[k], 0.0935, 0.0962, 0.0032) }
+    gun_tube(mut b, [
+        body_vec(-0.148, 0.088, 0.0180), body_vec(-0.148, 0.092, 0.0290),
+        body_vec(-0.128, 0.092, 0.0290), body_vec(-0.128, 0.088, 0.0180),
+    ], 0.0016, 8i32)
+}
+
+priv fn gun_ammo_box(mut b: gun_Builder) needs { Math } {
+    b.st = gun_f(0x444a32, gun_POLYMER, 0.62, 0.30)
+    gun_slab(mut b, [gun_pr(0.044, -0.092, 0.010), gun_pr(0.156, -0.092, 0.010), gun_pr(0.156, 0.020, 0.004), gun_pr(0.044, 0.020, 0.004)], 0.006, 0.0460, 0.0060, 0.7)
+    gun_slab(mut b, [gun_pr(0.041, 0.012, 0.003), gun_pr(0.159, 0.012, 0.003), gun_pr(0.159, 0.027, 0.005), gun_pr(0.041, 0.027, 0.005)], 0.006, 0.0480, 0.0028, 0.8)
+    let ys = [-0.074f32, -0.054, -0.034, -0.014]
+    for k in 0u64..4u64 {
+        let y = ys[k]
+        gun_slab(mut b, [gun_pr(0.058, y - 0.0035, 0.003), gun_pr(0.142, y - 0.0035, 0.003), gun_pr(0.142, y + 0.0035, 0.003), gun_pr(0.058, y + 0.0035, 0.003)], 0.006, 0.0482, 0.0016, 0.6)
+    }
+    b.st = gun_f(0x2a2c2e, gun_STEEL, 0.42, 0.4)
+    gun_block(mut b, body_vec(0.160, 0.006, 0.006), body_vec(0.0022, 0.0140, 0.0120), 0.0008, 0.85)
+    gun_block(mut b, body_vec(0.100, 0.0290, 0.006), body_vec(0.0300, 0.0030, 0.0200), 0.0012, 0.85)
+    for k in 0u64..8u64 {
+        let u = k.to_f32() / 7.0
+        gun_cartridge(mut b, 0.064, mix(0.0250, 0.0905, u), -0.0350 - 0.0085 * Math.sin(gun_PI * u))
+    }
+}
+
+priv fn gun_launcher(mut b: gun_Builder) needs { Math } {
+    let tube_st = gun_f(0x33372c, gun_STEEL, 0.50, 0.26)
+    let black = gun_f(0x232528, gun_STEEL, 0.42, 0.22)
+    let hole = gun_f(0x050505, gun_POLYMER, 0.95, 0.0)
+    let grip = gun_f(0x35211a, gun_POLYMER, 0.40, 0.10)
+    b.st = tube_st
+    gun_lathe_full(mut b, [
+        gun_v2(-0.527, 0.0400), gun_v2(-0.527, 0.0440), gun_v2(-0.518, 0.0445), gun_v2(-0.514, 0.0405),
+        gun_v2(-0.490, 0.0350), gun_v2(-0.460, 0.0300), gun_v2(-0.425, 0.0262), gun_v2(-0.395, 0.0250),
+        gun_v2(-0.330, 0.0250), gun_v2(-0.324, 0.0278), gun_v2(-0.300, 0.0288), gun_v2(-0.185, 0.0288), gun_v2(-0.166, 0.0262),
+    ], 0.082, 0.0, 32i32)
+    gun_lathe_full(mut b, [
+        gun_v2(0.218, 0.0250), gun_v2(0.236, 0.0232), gun_v2(0.330, 0.0226), gun_v2(0.466, 0.0226),
+        gun_v2(0.468, 0.0266), gun_v2(0.486, 0.0266), gun_v2(0.486, 0.0200),
+    ], 0.082, 0.0, 30i32)
+    b.st = hole
+    gun_lathe_full(mut b, [gun_v2(-0.527, 0.0400), gun_v2(-0.500, 0.0300), gun_v2(-0.480, 0.0)], 0.082, 0.0, 24i32)
+    gun_lathe_full(mut b, [gun_v2(0.486, 0.0202), gun_v2(0.480, 0.0)], 0.082, 0.0, 20i32)
+    b.st = gun_f(0x6a4a30, gun_TIMBER, 0.50, 0.2)
+    gun_lathe_full(mut b, [
+        gun_v2(-0.162, 0.0262), gun_v2(-0.162, 0.0305), gun_v2(-0.154, 0.0326), gun_v2(-0.080, 0.0332),
+        gun_v2(0.020, 0.0336), gun_v2(0.120, 0.0332), gun_v2(0.208, 0.0326), gun_v2(0.216, 0.0305), gun_v2(0.216, 0.0262),
+    ], 0.082, 0.0, 36i32)
+    b.st = hole
+    let sz = [-0.0330f32, 0.0330]
+    for k in 0u64..2u64 {
+        gun_block(mut b, body_vec(0.026, 0.082, sz[k]), body_vec(0.176, 0.0006, 0.0008), 0.0001, 0.0)
+    }
+    b.st = black
+    let bx = [-0.140f32, -0.050, 0.108, 0.196]
+    for k in 0u64..4u64 {
+        let x = bx[k]
+        gun_lathe_full(mut b, [gun_v2(x - 0.0055, 0.0320), gun_v2(x - 0.0050, 0.0345), gun_v2(x + 0.0050, 0.0345), gun_v2(x + 0.0055, 0.0320)], 0.082, 0.0, 32i32)
+        gun_block(mut b, body_vec(x, 0.1165, 0.010), body_vec(0.0040, 0.0020, 0.0050), 0.0008, 0.85)
+    }
+    gun_slab(mut b, [gun_pr(-0.036, 0.046, 0.004), gun_pr(0.150, 0.046, 0.006), gun_pr(0.142, 0.058, 0.003), gun_pr(-0.030, 0.060, 0.003)], 0.0, 0.0105, 0.0018, 0.85)
+    gun_tube(mut b, [
+        body_vec(0.012, 0.046, 0.0), body_vec(0.016, 0.022, 0.0), body_vec(0.026, 0.012, 0.0),
+        body_vec(0.050, 0.012, 0.0), body_vec(0.062, 0.024, 0.0), body_vec(0.066, 0.046, 0.0),
+    ], 0.0025, 8i32)
+    gun_slab(mut b, [gun_pr(0.034, 0.018, 0.002), gun_pr(0.039, 0.020, 0.002), gun_p(0.038, 0.047), gun_p(0.029, 0.047)], 0.0, 0.0034, 0.0010, 0.85)
+    gun_rivet(mut b, -0.015, 0.052, 0.0105, 0.0034, 0.0016)
+    gun_rivet(mut b, 0.095, 0.052, 0.0105, 0.0034, 0.0016)
+    gun_slab(mut b, [gun_pr(-0.052, 0.042, 0.003), gun_pr(-0.040, 0.040, 0.003), gun_p(-0.032, 0.056), gun_pr(-0.044, 0.060, 0.003)], 0.0, 0.0040, 0.0012, 0.85)
+    gun_block(mut b, body_vec(0.060, 0.1150, 0.0), body_vec(0.0110, 0.0036, 0.0125), 0.0012, 0.85)
+    let ez = [-0.0095f32, 0.0095]
+    for k in 0u64..2u64 {
+        gun_slab(mut b, [gun_p(0.0565, 0.1170), gun_p(0.0635, 0.1170), gun_pr(0.0625, 0.1310, 0.001), gun_pr(0.0575, 0.1310, 0.001)], ez[k], 0.0028, 0.0006, 0.85)
+    }
+    gun_block(mut b, body_vec(0.350, 0.1080, 0.0), body_vec(0.0090, 0.0045, 0.0090), 0.0014, 0.85)
+    gun_lathe_post(mut b, 0.350, 0.1110, 0.1330, 0.0015)
+    b.st = grip
+    gun_slab(mut b, [gun_pr(-0.036, -0.040, 0.009), gun_pr(-0.002, -0.043, 0.009), gun_pr(0.010, 0.046, 0.004), gun_pr(-0.028, 0.046, 0.004)], 0.0, 0.0160, 0.0055, 0.3)
+    gun_slab(mut b, [gun_pr(0.192, -0.022, 0.008), gun_pr(0.226, -0.024, 0.008), gun_pr(0.228, 0.056, 0.004), gun_pr(0.193, 0.056, 0.004)], 0.0, 0.0150, 0.0055, 0.3)
+    for k in 0u64..6u64 {
+        let fk = k.to_f32()
+        gun_block(mut b, body_vec(-0.0165 + fk * 0.0016, -0.026 + fk * 0.0095, 0.0), body_vec(0.0120, 0.0016, 0.0163), 0.0008, 0.3)
+    }
+    for k in 0u64..6u64 {
+        gun_block(mut b, body_vec(0.2100, -0.010 + k.to_f32() * 0.0095, 0.0), body_vec(0.0115, 0.0016, 0.0153), 0.0008, 0.3)
+    }
+    b.x = gun_place_trans(body_vec(0.09, -0.006, 0.0))
+    b.st = black
+    gun_block(mut b, body_vec(0.020, 0.096, -0.036), body_vec(0.040, 0.0055, 0.0090), 0.0018, 0.85)
+    gun_slab(mut b, [gun_pr(-0.004, 0.100, 0.002), gun_pr(0.044, 0.100, 0.002), gun_p(0.040, 0.116), gun_p(0.000, 0.116)], -0.0445, 0.0060, 0.0014, 0.85)
+    gun_lathe_full(mut b, [
+        gun_v2(-0.032, 0.0), gun_v2(-0.032, 0.0150), gun_v2(-0.020, 0.0160), gun_v2(0.006, 0.0160),
+        gun_v2(0.010, 0.0178), gun_v2(0.050, 0.0178), gun_v2(0.054, 0.0158), gun_v2(0.084, 0.0158),
+        gun_v2(0.088, 0.0196), gun_v2(0.122, 0.0200), gun_v2(0.122, 0.0178), gun_v2(0.112, 0.0170),
+    ], 0.128, -0.046, 28i32)
+    let ox = [0.022f32, 0.038]
+    for k in 0u64..2u64 { gun_lathe_post_at(mut b, ox[k], 0.1440, -0.046, 0.0075, 0.0100) }
+    gun_lathe_full(mut b, [gun_v2(0.012, 0.0), gun_v2(0.012, 0.0060), gun_v2(0.046, 0.0060), gun_v2(0.046, 0.0)], 0.128, -0.0665, 14i32)
+    b.st = gun_f(0x101418, gun_LENS, 0.05, 0.0)
+    gun_lathe_full(mut b, [gun_v2(0.112, 0.0172), gun_v2(0.114, 0.0100), gun_v2(0.1145, 0.0)], 0.128, -0.046, 22i32)
+    gun_lathe_full(mut b, [gun_v2(-0.0325, 0.0), gun_v2(-0.0322, 0.0100)], 0.128, -0.046, 18i32)
+    b.st = gun_f(0x141516, gun_POLYMER, 0.92, 0.0)
+    gun_lathe_full(mut b, [
+        gun_v2(-0.028, 0.0150), gun_v2(-0.031, 0.0178), gun_v2(-0.034, 0.0158), gun_v2(-0.037, 0.0184),
+        gun_v2(-0.040, 0.0162), gun_v2(-0.043, 0.0188), gun_v2(-0.050, 0.0196), gun_v2(-0.052, 0.0184),
+        gun_v2(-0.050, 0.0150), gun_v2(-0.034, 0.0110),
+    ], 0.128, -0.046, 24i32)
+}
+
+priv fn gun_warhead(mut b: gun_Builder) needs { Math } {
+    b.st = gun_f(0x4c5434, gun_STEEL, 0.48, 0.10)
+    gun_lathe_full(mut b, [
+        gun_v2(0.470, 0.0195), gun_v2(0.500, 0.0205), gun_v2(0.512, 0.0275), gun_v2(0.528, 0.0375),
+        gun_v2(0.542, 0.0430), gun_v2(0.554, 0.0446), gun_v2(0.556, 0.0452), gun_v2(0.574, 0.0452),
+        gun_v2(0.576, 0.0444), gun_v2(0.592, 0.0418), gun_v2(0.620, 0.0352), gun_v2(0.650, 0.0278),
+        gun_v2(0.680, 0.0200), gun_v2(0.700, 0.0140), gun_v2(0.710, 0.0128),
+    ], 0.082, 0.0, 34i32)
+    b.st = gun_f(0xc09a34, gun_POLYMER, 0.60, 0.15)
+    gun_lathe_full(mut b, [gun_v2(0.6060, 0.0390), gun_v2(0.6150, 0.0369)], 0.082, 0.0, 34i32)
+    b.st = gun_f(0x8c9096, gun_STEEL, 0.28, 0.3)
+    gun_lathe_full(mut b, [
+        gun_v2(0.710, 0.0128), gun_v2(0.714, 0.0128), gun_v2(0.715, 0.0100), gun_v2(0.736, 0.0092),
+        gun_v2(0.746, 0.0070), gun_v2(0.752, 0.0036), gun_v2(0.753, 0.0),
+    ], 0.082, 0.0, 20i32)
+}
+
+priv fn gun_set_side(c: gun_Corner, slot: i32, val: u32) -> gun_Corner {
+    let s = if slot == 0i32 {
+        [val, c.side[1u64], c.side[2u64]]
+    } else if slot == 1i32 {
+        [c.side[0u64], val, c.side[2u64]]
+    } else {
+        [c.side[0u64], c.side[1u64], val]
+    }
+    gun_Corner { side: s, count: c.count, radius: c.radius, sum: c.sum }
+}
+
+priv fn gun_zero_radius(mut point: Vec<gun_Corner>, ci: u32) {
+    let c = point[ci.to_u64()]
+    point[ci.to_u64()] = gun_Corner { side: c.side, count: c.count, radius: 0.0, sum: c.sum }
+}
+
+priv fn gun_bevel_edge(mut b: gun_Builder, mut rim: Vec<u32>, id: Vec<u32>, point: Vec<gun_Corner>, idx: u32) -> u32 needs { Math } {
+    let existing = rim[idx.to_u64()]
+    if existing != gun_U32_MAX { return existing }
+    let vi = b.v[idx.to_u64()]
+    let ci = id[idx.to_u64()].to_u64()
+    let n = gun_norm(dyn_add(vi.n, dyn_mul(point[ci].sum, 0.48)))
+    let ni = gun_vert(mut b, vi.p, n, vi.p.x + vi.p.z * 0.7, vi.p.y - vi.p.z * 0.3)
+    rim[idx.to_u64()] = ni
+    ni
+}
+
+priv fn gun_bevel(mut b: gun_Builder, src: [SkinVertex], width: f32, low: f32, end: f32) needs { Math } {
+    let nv = b.v.len()
+    let ni = b.i.len()
+    let at = Map.new<u64, u32>()
+    let point = Vec.new<gun_Corner>()
+    let id = Vec.new<u32>()
+    let face = Vec.new<u32>()
+    for k in 0u64..nv {
+        let p = src[k].p
+        let key = gun_i16_bits(p[0u64]) + gun_i16_bits(p[1u64]) * 65536u64 + gun_i16_bits(p[2u64]) * 4294967296u64
+        let cid = 0u32
+        if at.lookup(key) is .Some(found) {
+            cid = found
+        } else {
+            cid = point.len().to_u32()
+            let r = if b.v[k].p.y > low && b.v[k].p.x < end { width } else { 0.0 }
+            point.push(gun_Corner { side: [0u32, 0u32, 0u32], count: 0i32, radius: r, sum: body_vec(0.0, 0.0, 0.0) })
+            at.insert(key, cid)
+        }
+        id.push(cid)
+        let c = point[cid.to_u64()]
+        let lim = if c.count < 3i32 { c.count } else { 3i32 }
+        let j = 0i32
+        while j < lim {
+            if dyn_dot(b.v[c.side[j.to_u64()].to_u64()].n, b.v[k].n) < 0.999 {
+                j = j + 1i32
+            } else {
+                break
+            }
+        }
+        if j == 3i32 {
+            point[cid.to_u64()] = gun_Corner { side: c.side, count: c.count, radius: 0.0, sum: c.sum }
+            face.push(k.to_u32())
+        } else if j == c.count {
+            let uc = gun_set_side(c, c.count, k.to_u32())
+            point[cid.to_u64()] = gun_Corner { side: uc.side, count: uc.count + 1i32, radius: uc.radius, sum: dyn_add(uc.sum, b.v[k].n) }
+            face.push(k.to_u32())
+        } else {
+            face.push(c.side[j.to_u64()])
+        }
+    }
+    // Track unmatched edges in a Vec alongside the Map so finalization never depends on Map order.
+    let edges = Map.new<u64, u32>()
+    let recs = Vec.new<gun_EdgeRec>()
+    let strips = Vec.new<gun_Strip>()
+    let ti = 0u64
+    while ti + 2u64 < ni {
+        for j in 0u64..3u64 {
+            let a = b.i[ti + j]
+            let bb = b.i[ti + (j + 1u64) % 3u64]
+            let u = id[a.to_u64()]
+            let vv = id[bb.to_u64()]
+            if u == vv { continue }
+            let c = point[u.to_u64()]
+            let d = dyn_sub(b.v[bb.to_u64()].p, b.v[a.to_u64()].p)
+            let ld = contact_length(d)
+            let nr = if dyn_dot(d, c.sum) > 0.10 * ld { 0.0 } else { minf(c.radius, 0.22 * ld) }
+            point[u.to_u64()] = gun_Corner { side: c.side, count: c.count, radius: nr, sum: c.sum }
+            let lo = if u < vv { u } else { vv }
+            let hi = if u < vv { vv } else { u }
+            let key = lo.to_u64() * 4294967296u64 + hi.to_u64()
+            if edges.lookup(key) is .Some(ei) {
+                let rec = recs[ei.to_u64()]
+                let p = rec.a
+                let q = rec.b
+                if id[p.to_u64()] != vv {
+                    gun_zero_radius(mut point, u)
+                    gun_zero_radius(mut point, vv)
+                } else if face[a.to_u64()] != face[q.to_u64()] || face[bb.to_u64()] != face[p.to_u64()] {
+                    strips.push(gun_Strip { a: face[a.to_u64()], b: face[bb.to_u64()], p: face[p.to_u64()], q: face[q.to_u64()] })
+                }
+                recs[ei.to_u64()] = gun_EdgeRec { a: p, b: q, active: false }
+                edges.remove(key)
+            } else {
+                let ei = recs.len().to_u32()
+                recs.push(gun_EdgeRec { a: a, b: bb, active: true })
+                edges.insert(key, ei)
+            }
+        }
+        ti = ti + 3u64
+    }
+    ti = 0u64
+    while ti + 2u64 < ni {
+        let a = b.i[ti]
+        let bb = b.i[ti + 1u64]
+        let c = b.i[ti + 2u64]
+        let u = dyn_sub(b.v[bb.to_u64()].p, b.v[a.to_u64()].p)
+        let vv = dyn_sub(b.v[c.to_u64()].p, b.v[a.to_u64()].p)
+        let max_l = maxf(contact_length(u), maxf(contact_length(vv), contact_length(dyn_sub(u, vv))))
+        if contact_length(contact_cross(u, vv)) < 0.12 * width * max_l {
+            gun_zero_radius(mut point, id[a.to_u64()])
+            gun_zero_radius(mut point, id[bb.to_u64()])
+            gun_zero_radius(mut point, id[c.to_u64()])
+        }
+        ti = ti + 3u64
+    }
+    for ei in 0u64..recs.len() {
+        let rec = recs[ei]
+        if rec.active {
+            gun_zero_radius(mut point, id[rec.a.to_u64()])
+            gun_zero_radius(mut point, id[rec.b.to_u64()])
+        }
+    }
+    for k in 0u64..nv {
+        let c = point[id[k].to_u64()]
+        if c.count > 1i32 && c.radius > 0.0 {
+            let vi = b.v[k]
+            let n = b.v[face[k].to_u64()].n
+            let shift = dyn_mul(dyn_sub(c.sum, dyn_mul(n, dyn_dot(c.sum, n))), c.radius)
+            b.v[k] = SkinOut { p: dyn_sub(vi.p, shift), n: vi.n, u: vi.u, v: vi.v, c: vi.c, m: vi.m }
+        }
+    }
+    b.st = gun_f(0x454649, gun_STEEL, 0.39, 0.52)
+    let rim = Vec.filled<u32>(nv, gun_U32_MAX)
+    for si in 0u64..strips.len() {
+        let s = strips[si]
+        let da = point[id[s.a.to_u64()].to_u64()].radius > 0.0 && s.a != s.q
+        let db = point[id[s.b.to_u64()].to_u64()].radius > 0.0 && s.b != s.p
+        if da {
+            let e0 = gun_bevel_edge(mut b, mut rim, id, point, s.a)
+            let e1 = gun_bevel_edge(mut b, mut rim, id, point, s.b)
+            let e3 = gun_bevel_edge(mut b, mut rim, id, point, s.q)
+            gun_tri(mut b, e0, e1, e3)
+        }
+        if db {
+            let e1 = gun_bevel_edge(mut b, mut rim, id, point, s.b)
+            let e2 = gun_bevel_edge(mut b, mut rim, id, point, s.p)
+            let e3 = gun_bevel_edge(mut b, mut rim, id, point, s.q)
+            gun_tri(mut b, e1, e2, e3)
+        }
+    }
+    for ci in 0u64..point.len() {
+        let c = point[ci]
+        if c.count == 3i32 && c.radius > 0.0 {
+            let e0 = gun_bevel_edge(mut b, mut rim, id, point, c.side[0u64])
+            let e1 = gun_bevel_edge(mut b, mut rim, id, point, c.side[1u64])
+            let e2 = gun_bevel_edge(mut b, mut rim, id, point, c.side[2u64])
+            gun_tri(mut b, e0, e1, e2)
+        }
+    }
+}
+
+priv fn gun_inset(mut b: gun_Builder, at: DynamicsVec, out: DynamicsVec, r: f32, color: u32) needs { Math } {
+    b.st = gun_f(0x1b1b1c, gun_STEEL, 0.54, 0.12)
+    gun_cyl(mut b, dyn_sub(at, dyn_mul(out, 0.0004)), dyn_add(at, dyn_mul(out, 0.00014)), r * 1.35, r * 1.17, 16i32, true)
+    b.st = gun_s(color, gun_M_PLAIN, 0.42, 0.045, 0.0)
+    gun_cyl(mut b, dyn_add(at, dyn_mul(out, 0.00013)), dyn_add(at, dyn_mul(out, 0.0002)), r, r * 0.94, 16i32, true)
+}
+
+priv fn gun_pistol(mut b: gun_Builder, part: i32) needs { Math } {
+    let blue = gun_f(0x34363a, gun_STEEL, 0.43, 0.27)
+    if part == gun_GU_SLIDE {
+        for k in 0u64..b.v.len() {
+            let vi = b.v[k]
+            if vi.p.x < -0.004 && vi.p.y > 0.074 {
+                let pz = vi.p.z * 1.53
+                let pz2 = if vi.p.y > 0.076 && dyn_abs(pz) < 0.002 {
+                    pz + (if pz < 0.0 { -0.00069 } else { 0.00069 })
+                } else {
+                    pz
+                }
+                let py = vi.p.y + (vi.p.y - 0.074) * 0.21
+                let nn = gun_norm(body_vec(vi.n.x, vi.n.y / 1.21, vi.n.z / 1.53))
+                b.v[k] = SkinOut { p: body_vec(vi.p.x, py, pz2), n: nn, u: vi.u, v: vi.v, c: vi.c, m: vi.m }
+            }
+        }
+        for si in 0u64..2u64 {
+            let s = if si == 0u64 { -1.0 } else { 1.0 }
+            gun_inset(mut b, body_vec(-0.00765, 0.07808, s * 0.00443), gun_norm(body_vec(-1.0, -0.34, 0.0)), 0.00090, 0xe9e6d5)
+            for ii in 0u64..7u64 {
+                let x = -0.029 + 0.00245 * ii.to_f32()
+                b.st = blue
+                gun_slab(mut b, [gun_p(x, 0.0477), gun_p(x + 0.0015, 0.0477), gun_p(x + 0.008, 0.06265), gun_p(x + 0.0065, 0.06265)], 0.013 * s, 0.00051, 0.00029, 0.54)
+            }
+        }
+        let axis = gun_norm(body_vec(-0.78, 0.51, 0.35))
+        let pin = body_vec(-0.03288, 0.05855, 0.00540)
+        b.x = gun_place_axis(pin, gun_norm(contact_cross(body_vec(1.0, 0.0, 0.0), axis)), gun_acos(axis.x))
+        b.st = gun_f(0x17181a, gun_STEEL, 0.55, 0.12)
+        gun_lathe_full(mut b, [gun_v2(-0.00045, 0.00216), gun_v2(0.00017, 0.00204), gun_v2(0.00018, 0.00142), gun_v2(0.00012, 0.0)], 0.0, 0.0, 20i32)
+        b.st = gun_f(0x494b4e, gun_STEEL, 0.35, 0.48)
+        gun_lathe_full(mut b, [gun_v2(0.00012, 0.00152), gun_v2(0.00036, 0.00129), gun_v2(0.00040, 0.0)], 0.0, 0.0, 20i32)
+    } else if part == gun_GU_FRAME {
+        for k in 0u64..b.v.len() {
+            let vi = b.v[k]
+            if vi.p.x > 0.158 && vi.p.y > 0.0713 {
+                let pz = (vi.p.z + 0.00055) * 1.32
+                let py = vi.p.y + (vi.p.y - 0.0715) * 0.28
+                let nn = gun_norm(body_vec(vi.n.x, vi.n.y / 1.28, vi.n.z / 1.32))
+                b.v[k] = SkinOut { p: body_vec(vi.p.x, py, pz), n: nn, u: vi.u, v: vi.v, c: vi.c, m: vi.m }
+            }
+        }
+        gun_inset(mut b, body_vec(0.16095, 0.07722, 0.0), gun_norm(body_vec(-1.0, 0.35, 0.0)), 0.00118, 0xffc460)
+    } else {
+        b.st = blue
+        for ii in 0u64..7u64 {
+            let fi = ii.to_f32() - 3.0
+            let x = -0.03675 + 0.001 * fi
+            let y = 0.0635 - 0.00011 * fi * fi
+            gun_cyl(mut b, body_vec(x, y, -0.00175), body_vec(x, y, 0.00175), 0.00037, 0.00037, 8i32, true)
+        }
+    }
+}
+
+priv fn gun_ring_sight(mut b: gun_Builder, pump: bool) needs { Math } {
+    let x = if pump { -0.050 } else { -0.062 }
+    let h = if pump { 0.120 } else { 0.127 }
+    let r = if pump { 0.0095 } else { 0.0092 }
+    let black = gun_f(0x25272a, gun_STEEL, 0.52, 0.12)
+    let edge = gun_f(0x393d42, gun_STEEL, 0.40, 0.48)
+    b.st = black
+    gun_lathe_full(mut b, [
+        gun_v2(x - 0.0027, r - 0.0009), gun_v2(x - 0.0027, r + 0.0013), gun_v2(x - 0.0022, r + 0.0020),
+        gun_v2(x + 0.0010, r + 0.0020), gun_v2(x + 0.0021, r + 0.0010), gun_v2(x + 0.0021, r - 0.0010),
+        gun_v2(x + 0.0012, r - 0.0021), gun_v2(x - 0.0016, r - 0.0021), gun_v2(x - 0.0027, r - 0.0009),
+    ], h, 0.0, 40i32)
+    b.st = edge
+    gun_lathe_full(mut b, [
+        gun_v2(x - 0.0025, r - 0.0011), gun_v2(x - 0.0028, r - 0.00065),
+        gun_v2(x - 0.0028, r - 0.00035), gun_v2(x - 0.0025, r - 0.00012),
+    ], h, 0.0, 40i32)
+    for si in 0u64..2u64 {
+        let s = if si == 0u64 { -1.0 } else { 1.0 }
+        b.st = gun_s(0xcbbfa6, gun_M_PLAIN, 0.48, 0.0, 0.0)
+        gun_box(mut b, body_vec(x - 0.00276, h, s * r), body_vec(0.00010, 0.00029, 0.00086))
+    }
+    let y = if pump { 0.108 } else { 0.1115 }
+    let z = if pump { 0.0115 } else { 0.0095 }
+    b.st = black
+    gun_cyl(mut b, body_vec(x, y, 0.0), body_vec(x, y, z + 0.001), 0.003, 0.003, 16i32, true)
+    b.x = gun_place_axis(body_vec(x, y, z), body_vec(0.0, 1.0, 0.0), -gun_PI * 0.5)
+    gun_lathe_full(mut b, [
+        gun_v2(-0.001, 0.0047), gun_v2(0.0005, 0.006), gun_v2(0.0048, 0.006),
+        gun_v2(0.0055, 0.0052), gun_v2(0.0055, 0.0023), gun_v2(0.0050, 0.0020), gun_v2(0.0050, 0.0),
+    ], 0.0, 0.0, 24i32)
+    b.st = edge
+    for ii in 0u64..16u64 {
+        let p = gun_circle(16i32, ii.to_i32())
+        let px = p.x * 0.00588
+        let py = p.y * 0.00588
+        gun_cyl(mut b, body_vec(0.00045, px, py), body_vec(0.00485, px, py), 0.00056, 0.00056, 6i32, true)
+    }
+    b.x = gun_place_id()
+    if !pump {
+        for si in 0u64..2u64 {
+            let side = if si == 0u64 { -1.0 } else { 1.0 }
+            b.st = black
+            gun_lathe_full(mut b, [gun_v2(-0.1127, 0.0), gun_v2(-0.1136, 0.0027), gun_v2(-0.1136, 0.0039), gun_v2(-0.1126, 0.0044)], 0.087, side * 0.010, 16i32)
+            b.st = edge
+            gun_lathe_full(mut b, [gun_v2(-0.1145, 0.0011), gun_v2(-0.1144, 0.0022), gun_v2(-0.1135, 0.0029)], 0.087, side * 0.010, 16i32)
+            b.st = black
+            gun_cyl(mut b, body_vec(-0.11447, 0.087, side * 0.010), body_vec(-0.113, 0.087, side * 0.010), 0.00115, 0.00115, 6i32, true)
+        }
+    }
+}
+
+priv fn gun_shells(mut b: gun_Builder) needs { Math } {
+    for k in 0u64..5u64 {
+        let fk = k.to_f32()
+        b.x = gun_place_axis(body_vec(-0.010 + 0.0205 * fk, 0.09264, -0.0318), body_vec(0.0, 0.0, 1.0), gun_PI * 0.5)
+        b.st = gun_s(0x91211c, gun_M_PLAIN, 0.56, 0.0, 0.0)
+        gun_lathe_full(mut b, [
+            gun_v2(-0.00036, 0.0083), gun_v2(0.00018, 0.0082), gun_v2(0.00047, 0.0078),
+            gun_v2(0.00040, 0.0071), gun_v2(-0.00004, 0.0068),
+        ], 0.0, 0.0, 20i32)
+        for j in 0u64..16u64 {
+            let u = j.to_f32() * TAU / 16.0 + fk * 1.72
+            let vv = u + TAU / 16.0
+            let odd = (j % 2u64) == 1u64
+            let a = if odd { 0.00033 } else { -0.0001 }
+            let e = if odd { -0.0001 } else { 0.00033 }
+            let cu = Math.cos(u)
+            let su = Math.sin(u)
+            let cv = Math.cos(vv)
+            let sv = Math.sin(vv)
+            b.st = gun_s(if odd { 0xac2b20 } else { 0x941b19 }, gun_M_PLAIN, 0.51, 0.0, 0.0)
+            gun_quad(mut b,
+                body_vec(a, 0.0006 * cu, 0.0006 * su),
+                body_vec(a, 0.0071 * cu, 0.0071 * su),
+                body_vec(e, 0.0071 * cv, 0.0071 * sv),
+                body_vec(e, 0.0006 * cv, 0.0006 * sv))
+        }
+    }
+    b.x = gun_place_id()
+}
+
+priv fn gun_scope(mut b: gun_Builder) needs { Math } {
+    b.st = gun_f(0x26282a, gun_STEEL, 0.50, 0.12)
+    gun_lathe_full(mut b, [
+        gun_v2(0.075, 0.0072), gun_v2(0.073, 0.0072), gun_v2(0.07245, 0.0077), gun_v2(0.07245, 0.0095),
+        gun_v2(0.0734, 0.01015), gun_v2(0.085, 0.01015), gun_v2(0.086, 0.009), gun_v2(0.086, 0.0079),
+    ], 0.11592, -0.0005, 32i32)
+    b.st = gun_f(0x393b3e, gun_STEEL, 0.37, 0.54)
+    let xs = [0.075f32, 0.078, 0.081]
+    for xi in 0u64..3u64 {
+        let x = xs[xi]
+        gun_lathe_full(mut b, [
+            gun_v2(x - 0.00075, 0.010), gun_v2(x - 0.0004, 0.01045),
+            gun_v2(x + 0.0004, 0.01045), gun_v2(x + 0.00075, 0.010),
+        ], 0.11592, -0.0005, 32i32)
+    }
+}
+
+@export("grid_gun_part")
+pub fn gun_part(part: i32, base: [SkinOut], order: [u32], src: [SkinVertex], mut v: [SkinOut], mut i: [u32]) -> GunSize needs { Math } {
+    let b = gun_Builder {
+        v: Vec.new<SkinOut>(),
+        i: Vec.new<u32>(),
+        x: gun_place_id(),
+        st: gun_s(0x000000, gun_M_PLAIN, 0.5, 0.0, 0.0),
+    }
+    if part == 0i32 {
+        gun_machine_gun(mut b)
+    } else if part == 1i32 {
+        gun_ammo_box(mut b)
+    } else if part == 2i32 {
+        gun_launcher(mut b)
+    } else if part == 3i32 {
+        gun_warhead(mut b)
+    } else if part >= 10i32 && part <= 15i32 {
+        for k in 0u64..base.len() { b.v.push(base[k]) }
+        for k in 0u64..order.len() { b.i.push(order[k]) }
+        if part == gun_GU_SLIDE || part == gun_GU_FRAME || part == gun_GU_HAMMER {
+            gun_bevel(mut b, src, 0.00048, 0.045, 0.18)
+            gun_pistol(mut b, part)
+        } else if part == gun_GU_SCOPE {
+            gun_scope(mut b)
+        } else if part == gun_GU_PUMP {
+            gun_ring_sight(mut b, true)
+            gun_shells(mut b)
+        } else {
+            gun_ring_sight(mut b, false)
+        }
+    }
+    if b.v.len() <= v.len() && b.i.len() <= i.len() {
+        for k in 0u64..b.v.len() { v[k] = b.v[k] }
+        for k in 0u64..b.i.len() { i[k] = b.i[k] }
+    }
+    GunSize { v: b.v.len(), i: b.i.len() }
+}
+
+test "gun parts sizes and bevel" {
+    provide { Math } {
+        let zero_out = SkinOut {
+            p: body_vec(0.0, 0.0, 0.0),
+            n: body_vec(0.0, 1.0, 0.0),
+            u: 0.0, v: 0.0,
+            c: [0u8, 0u8, 0u8, 0u8],
+            m: [0u8, 0u8, 0u8, 0u8],
+        }
+        let zero_src = SkinVertex {
+            p: [0i16, 0i16, 0i16],
+            uv: [0u16, 0u16],
+            n: [0i8, 127i8, 0i8],
+            layer: 0u8, slot: 0u8, pad: 0u8,
+            b: [0u8, 0u8, 0u8, 0u8],
+            w: [0u8, 0u8, 0u8, 0u8],
+        }
+        let base1 = [zero_out]
+        let order1 = [0u32]
+        let src1 = [zero_src]
+        let out_v = [zero_out]
+        let out_i = [0u32]
+        let s0 = gun_part(0i32, base1, order1, src1, mut out_v, mut out_i)
+        let s1 = gun_part(1i32, base1, order1, src1, mut out_v, mut out_i)
+        let s2 = gun_part(2i32, base1, order1, src1, mut out_v, mut out_i)
+        let s3 = gun_part(3i32, base1, order1, src1, mut out_v, mut out_i)
+        assert s0.v > 0u64 && s0.i > 0u64
+        assert s1.v > 0u64 && s1.i > 0u64
+        assert s2.v > 0u64 && s2.i > 0u64
+        assert s3.v == 1302u64 && s3.i == 3720u64
+        assert out_v[0u64].c[3u64] == 0u8
+        let s13 = gun_part(13i32, base1, order1, src1, mut out_v, mut out_i)
+        let s14 = gun_part(14i32, base1, order1, src1, mut out_v, mut out_i)
+        let s15 = gun_part(15i32, base1, order1, src1, mut out_v, mut out_i)
+        assert s13.v > s14.v
+        assert s15.v > 1u64 && s15.i > 1u64
+        let tri_base = [
+            SkinOut { p: body_vec(0.0, 0.06, 0.0), n: body_vec(0.0, 0.0, 1.0), u: 0.0, v: 0.0, c: [0u8, 0u8, 0u8, 255u8], m: [0u8, 0u8, 0u8, 0u8] },
+            SkinOut { p: body_vec(0.01, 0.06, 0.0), n: body_vec(0.0, 0.0, 1.0), u: 1.0, v: 0.0, c: [0u8, 0u8, 0u8, 255u8], m: [0u8, 0u8, 0u8, 0u8] },
+            SkinOut { p: body_vec(0.0, 0.07, 0.0), n: body_vec(0.0, 0.0, 1.0), u: 0.0, v: 1.0, c: [0u8, 0u8, 0u8, 255u8], m: [0u8, 0u8, 0u8, 0u8] },
+        ]
+        let tri_order = [0u32, 1u32, 2u32]
+        let tri_src = [
+            SkinVertex { p: [0i16, 60i16, 0i16], uv: [0u16, 0u16], n: [0i8, 0i8, 127i8], layer: 0u8, slot: 0u8, pad: 0u8, b: [0u8, 0u8, 0u8, 0u8], w: [0u8, 0u8, 0u8, 0u8] },
+            SkinVertex { p: [10i16, 60i16, 0i16], uv: [0u16, 0u16], n: [0i8, 0i8, 127i8], layer: 0u8, slot: 0u8, pad: 0u8, b: [0u8, 0u8, 0u8, 0u8], w: [0u8, 0u8, 0u8, 0u8] },
+            SkinVertex { p: [0i16, 70i16, 0i16], uv: [0u16, 0u16], n: [0i8, 0i8, 127i8], layer: 0u8, slot: 0u8, pad: 0u8, b: [0u8, 0u8, 0u8, 0u8], w: [0u8, 0u8, 0u8, 0u8] },
+        ]
+        let s10 = gun_part(10i32, tri_base, tri_order, tri_src, mut out_v, mut out_i)
+        let s11 = gun_part(11i32, tri_base, tri_order, tri_src, mut out_v, mut out_i)
+        let s12 = gun_part(12i32, tri_base, tri_order, tri_src, mut out_v, mut out_i)
+        assert s10.v > 3u64 && s11.v > 3u64 && s12.v > 3u64
+        assert gun_b8(0.0) == 0u8 && gun_b8(1.0) == 255u8
+    }
+}

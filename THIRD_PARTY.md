@@ -202,3 +202,7 @@ https://github.com/google/filament, Copyright The Android Open Source Project. T
 ## Fish Audio
 
 The cries of the wounded in `assets/voices.bin` were generated with a Fish Audio speech model (random voices, nobody's real voice was copied). Built with Fish Audio. Fish Audio Community License; check its terms before any commercial use.
+
+## Character geometry and motion
+
+The character work uses [Blender Studio Human Base Meshes](https://studio.blender.org/characters/human-base-meshes/) and MPFB base data (CC0). The finger motion in `engine/hand_motion.blood` uses samples from Handcraft. The MIT notice for Handcraft is included above.

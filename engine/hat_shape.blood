@@ -1,0 +1,722 @@
+namespace gridlock
+
+priv const HAT_PI: f32 = 3.1415927
+priv const HAT_TAU: f32 = 6.2831853
+priv const HAT_C_HAT: i32 = 7
+priv const HAT_C_HAT2: i32 = 8
+priv const HAT_C_TRIM: i32 = 11
+priv const HAT_M_METAL: u8 = 7
+
+@derive(Copy) priv struct HatCutRow { y: f32, k: f32, off: f32, c: i32, s: f32 }
+@derive(Copy) priv struct HatCrownRow { y: f32, t: f32, k: f32, c: i32, s: f32 }
+
+priv fn hat_norm(v: DynamicsVec) -> DynamicsVec needs { Math } {
+    let l = contact_length(v)
+    if l <= 0.00000001 { body_vec(0.0, 1.0, 0.0) } else { dyn_mul(v, 1.0 / l) }
+}
+
+priv fn hat_sgn(x: f32) -> f32 {
+    if x < 0.0f32 { -1.0f32 } else if x > 0.0f32 { 1.0f32 } else { 0.0f32 }
+}
+
+priv fn hat_gauss(d: f32, w: f32) -> f32 needs { Math } {
+    Math.exp(-d * d / (w * w))
+}
+
+priv fn hat_asin(x: f32) -> f32 needs { Math } {
+    Math.atan2(x, Math.sqrt(maxf(0.0, 1.0 - x * x)))
+}
+
+priv fn hat_b8(x: f32) -> u8 {
+    (clamp(x, 0.0f32, 1.0f32) * 255.0f32 + 0.5f32).to_i32().to_u8()
+}
+
+// Match C++ lroundf: floor(ax + 0.5) rounds 0.5 - 1 ulp up to 1.
+priv fn hat_lround(x: f32) -> i32 needs { Math } {
+    let ax = dyn_abs(x)
+    let f = Math.floor(ax)
+    let r = if ax - f >= 0.5f32 { f + 1.0f32 } else { f }
+    if x < 0.0f32 { -r.to_i32() } else { r.to_i32() }
+}
+
+priv fn hat_bin(x: f32, scale: f32) -> u64 needs { Math } {
+    (hat_lround(clamp(x * scale, -1048575.0f32, 1048575.0f32)) + 1048576).to_u64()
+}
+
+priv fn hat_pos_key(p: DynamicsVec, scale: f32) -> u64 needs { Math } {
+    hat_bin(p.x, scale) + hat_bin(p.y, scale) * 2097152u64 + hat_bin(p.z, scale) * 4398046511104u64
+}
+
+priv fn hat_reach(dome: [f32], d: DynamicsVec) -> f32 needs { Math } {
+    let t = Math.atan2(d.z, d.x) / HAT_TAU * 64.0 + 64.0
+    let y = clamp(d.y / maxf(contact_length(d), 0.000001), -1.0, 1.0)
+    let h = clamp((hat_asin(y) + 0.6) / (HAT_PI * 0.5 + 0.6) * 32.0, 0.0, 31.999)
+    let ti = t.to_i32().to_u64()
+    let j = h.to_i32().to_u64()
+    let i0 = ti % 64u64
+    let i1 = (ti + 1u64) % 64u64
+    let ft = t - ti.to_f32()
+    let r0 = j * 64u64
+    let r1 = (j + 1u64) * 64u64
+    mix(mix(dome[r0 + i0], dome[r0 + i1], ft), mix(dome[r1 + i0], dome[r1 + i1], ft), h - j.to_f32())
+}
+
+priv fn hat_rim_y(seat: f32, t: f32) -> f32 needs { Math } {
+    seat + 0.006 * Math.cos(t)
+}
+
+priv fn hat_girth(dome: [f32], t: f32, y: f32) -> f32 needs { Math } {
+    let d = body_vec(Math.cos(t), y / 0.10, Math.sin(t))
+    let nd = hat_norm(d)
+    hat_reach(dome, d) * contact_length(body_vec(nd.x, 0.0, nd.z))
+}
+
+priv fn hat_dye(mut v: [SkinOut], nv: u64, to: i32, metal: i32) needs { Math } {
+    let head = Map.new<u64, u32>()
+    let next = Vec.filled<u32>(nv, 0u32)
+    let orig = Vec.new<DynamicsVec>()
+    let keys = Vec.new<u64>()
+    for k in 0u64..nv {
+        orig.push(v[k].n)
+        keys.push(hat_pos_key(v[k].p, 5000.0f32))
+    }
+    // Insert backward so forward list traversal matches C++ push_back order.
+    let r = nv
+    while r > 0u64 {
+        r = r - 1u64
+        let key = keys[r]
+        if head.lookup(key) is .Some(h) { next[r] = h }
+        head.insert(key, (r + 1u64).to_u32())
+    }
+    for k in 0u64..nv {
+        let n = body_vec(0.0, 0.0, 0.0)
+        let ok = orig[k]
+        let p = 0u32
+        if head.lookup(keys[k]) is .Some(h) { p = h }
+        while p != 0u32 {
+            let j = (p - 1u32).to_u64()
+            let q = orig[j]
+            if dyn_dot(q, ok) > 0.64f32 { n = dyn_add(n, q) }
+            p = next[j]
+        }
+        v[k].n = hat_norm(n)
+    }
+    let grey = 128.0f32 / 255.0f32
+    for k in 0u64..nv {
+        let c = v[k].c
+        let l = (c[0].to_f32() * 0.3f32 + c[1].to_f32() * 0.59f32 + c[2].to_f32() * 0.11f32) / 255.0f32
+        v[k].u = v[k].u * 3.0f32
+        v[k].v = v[k].v * 3.0f32
+        let slot = if metal >= 0 && v[k].m[0] == HAT_M_METAL { metal } else { to }
+        v[k].c = [slot.to_u8(), hat_b8(minf(1.4f32, l / grey) * 180.0f32 / 255.0f32), c[2], c[3]]
+    }
+}
+
+priv fn hat_soften(mut v: [SkinOut], nv: u64, idx: [u32], ni: u64, sharp: f32) needs { Math } {
+    let own = Vec.filled<DynamicsVec>(nv, body_vec(0.0, 0.0, 0.0))
+    let t = 0u64
+    while t + 2u64 < ni {
+        let a = idx[t].to_u64()
+        let b = idx[t + 1u64].to_u64()
+        let c = idx[t + 2u64].to_u64()
+        let n = contact_cross(dyn_sub(v[b].p, v[a].p), dyn_sub(v[c].p, v[a].p))
+        own[a] = dyn_add(own[a], n)
+        own[b] = dyn_add(own[b], n)
+        own[c] = dyn_add(own[c], n)
+        t = t + 3u64
+    }
+    let head = Map.new<u64, u32>()
+    let next = Vec.filled<u32>(nv, 0u32)
+    let keys = Vec.new<u64>()
+    for k in 0u64..nv { keys.push(hat_pos_key(v[k].p, 20000.0f32)) }
+    let r = nv
+    while r > 0u64 {
+        r = r - 1u64
+        let key = keys[r]
+        if head.lookup(key) is .Some(h) { next[r] = h }
+        head.insert(key, (r + 1u64).to_u32())
+    }
+    for k in 0u64..nv {
+        let n = body_vec(0.0, 0.0, 0.0)
+        let ok = own[k]
+        let lk = contact_length(ok)
+        let p = 0u32
+        if head.lookup(keys[k]) is .Some(h) { p = h }
+        while p != 0u32 {
+            let j = (p - 1u32).to_u64()
+            let oj = own[j]
+            if dyn_dot(ok, oj) >= sharp * lk * contact_length(oj) { n = dyn_add(n, oj) }
+            p = next[j]
+        }
+        v[k].n = hat_norm(n)
+    }
+}
+
+priv fn hat_push_skin(
+    mut v: [SkinOut], mut idx: [u32],
+    nv: u64, ni: u64,
+    p: DynamicsVec, u: f32, vc: f32,
+    slot: i32, shade: f32,
+    ii: u64, jj: u64, nu: u64,
+) -> SkinSize {
+    let sh = (clamp(shade, 0.0, 1.4) * 180.0).to_i32().to_u8()
+    v[nv] = SkinOut { p: p, n: body_vec(0.0, 1.0, 0.0), u: u, v: vc, c: [slot.to_u8(), sh, 0u8, 255u8], m: [0u8, 0u8, 0u8, 0u8] }
+    let n1 = nv + 1u64
+    let i1 = ni
+    if ii > 0u64 && jj > 0u64 {
+        let k = (n1 - 1u64).to_u32()
+        let l = k - (nu + 1u64).to_u32()
+        idx[i1] = l - 1u32
+        idx[i1 + 1u64] = k
+        idx[i1 + 2u64] = l
+        idx[i1 + 3u64] = l - 1u32
+        idx[i1 + 4u64] = k - 1u32
+        idx[i1 + 5u64] = k
+        i1 = i1 + 6u64
+    }
+    SkinSize { v: n1, i: i1, x: 0 }
+}
+
+priv fn hat_row(mut r: Vec<HatCutRow>, y: f32, k: f32, off: f32, c: i32, s: f32) {
+    r.push(HatCutRow { y: y, k: k, off: off, c: c, s: s })
+}
+
+priv fn hat_beanie(q: i32, dome: [f32], c: DynamicsVec, mut v: [SkinOut], mut idx: [u32]) -> SkinSize needs { Math } {
+    let hi = q > 0
+    let nu = if hi { 416u64 } else { 52u64 }
+    let cuff = if hi { 12u64 } else { 4u64 }
+    let rise = if hi { 26u64 } else { 10u64 }
+    let rows = 4u64 + cuff + rise
+    let g = rng_seed(77u32)
+    let row = Vec.new<f32>()
+    for k in 0u64..(rows + 1u64) { row.push(rng_range(mut g, -1.0, 1.0)) }
+    let nv = 0u64
+    let ni = 0u64
+    for j in 0u64..(rows + 1u64) {
+        for ii in 0u64..(nu + 1u64) {
+            let t = HAT_TAU * (ii % nu).to_f32() / nu.to_f32()
+            let ct = Math.cos(t)
+            let st = Math.sin(t)
+            let rim = -0.012 + 0.024 * ct - 0.012 * smooth(-0.3, -1.0, ct) + 0.0015 * Math.sin(3.0 * t + 1.0)
+            let top = rim + 0.058 + 0.002 * Math.sin(2.0 * t)
+            let y = 0.0f32
+            let off = 0.0f32
+            let shade = 1.0f32
+            let rib = 1.0f32
+            if j < 2u64 {
+                y = rim + (if j > 0u64 { 0.0f32 } else { 0.010f32 })
+                off = if j > 0u64 { 0.0035f32 } else { 0.0015f32 }
+                shade = 0.45f32
+                rib = 0.3f32
+            } else if j < 2u64 + cuff {
+                let s = (j - 2u64).to_f32() / (cuff - 1u64).to_f32()
+                y = mix(rim, top, s)
+                off = 0.0035f32 + 0.0060f32 * Math.pow(maxf(0.0, Math.sin(HAT_PI * clamp(0.06 + s * 0.88, 0.0, 1.0))), 0.35)
+                shade = mix(0.80, 1.0, smooth(0.0, 0.15, s)) * mix(1.0, 0.86, smooth(0.9, 1.0, s))
+            } else if j < 4u64 + cuff {
+                y = top - (if j == 2u64 + cuff { 0.001f32 } else { 0.0f32 })
+                off = 0.0058f32
+                shade = 0.50f32
+                rib = 0.5f32
+            }
+            let d = body_vec(0.0, 1.0, 0.0)
+            if j < 4u64 + cuff {
+                let rd = hat_reach(dome, body_vec(ct, y / 0.10, st))
+                let h = hat_asin(clamp(y / rd, -0.6, 0.99))
+                d = body_vec(Math.cos(h) * ct, Math.sin(h), Math.cos(h) * st)
+            } else {
+                let s = (j - 4u64 - cuff).to_f32() / (rise - 1u64).to_f32()
+                let r0 = hat_reach(dome, body_vec(ct, top / 0.10, st))
+                let h = mix(hat_asin(clamp(top / r0, -0.6, 0.99)), HAT_PI * 0.5, s)
+                d = body_vec(Math.cos(h) * ct, Math.sin(h), Math.cos(h) * st)
+                off = mix(0.0060, 0.0125, smooth(0.0, 0.5, s)) + 0.006 * smooth(0.3, 1.0, s)
+                off = off + 0.013 * smooth(0.25, 0.8, s) * smooth(0.4, -0.9, d.x)
+                off = off + 0.0016 * Math.sin(d.x * 60.0 + 2.0 * Math.sin(d.z * 34.0)) * smooth(0.0, 0.3, s) * smooth(1.0, 0.75, s)
+                shade = mix(0.78, 1.02, smooth(0.0, 0.10, s))
+                rib = smooth(1.0, 0.72, s)
+            }
+            let w = if hi { Math.cos(HAT_TAU * ii.to_f32() / 4.0) } else { 0.0f32 }
+            let p = dyn_add(c, dyn_mul(d, hat_reach(dome, d) + off + 0.0011 * w * rib + 0.00022 * row[j] * rib))
+            let sh = (clamp(shade * (1.0 + 0.13 * w * rib + 0.05 * row[j]), 0.0, 1.4) * 180.0).to_i32().to_u8()
+            let u = HAT_TAU * ii.to_f32() / nu.to_f32() * 0.09f32
+            v[nv] = SkinOut { p: p, n: d, u: u, v: d.y * 0.1, c: [HAT_C_HAT.to_u8(), sh, 0u8, 255u8], m: [0u8, 0u8, 0u8, 0u8] }
+            nv = nv + 1u64
+            if ii > 0u64 && j > 0u64 {
+                let k = (nv - 1u64).to_u32()
+                let l = k - (nu + 1u64).to_u32()
+                idx[ni] = l - 1u32
+                idx[ni + 1u64] = l
+                idx[ni + 2u64] = k
+                idx[ni + 3u64] = l - 1u32
+                idx[ni + 4u64] = k
+                idx[ni + 5u64] = k - 1u32
+                ni = ni + 6u64
+            }
+        }
+    }
+    let q0 = nu * 36u64
+    let a = idx[q0].to_u64()
+    let b = idx[q0 + 1u64].to_u64()
+    let e = idx[q0 + 2u64].to_u64()
+    if dyn_dot(contact_cross(dyn_sub(v[b].p, v[a].p), dyn_sub(v[e].p, v[a].p)), v[a].n) < 0.0 {
+        let m = 0u64
+        while m + 2u64 < ni {
+            let tmp = idx[m + 1u64]
+            idx[m + 1u64] = idx[m + 2u64]
+            idx[m + 2u64] = tmp
+            m = m + 3u64
+        }
+    }
+    hat_soften(mut v, nv, idx, ni, -0.2)
+    SkinSize { v: nv, i: ni, x: 0 }
+}
+
+priv fn hat_cap(back: bool, dome: [f32], c: DynamicsVec, base: [SkinOut], order: [u32], mut v: [SkinOut], mut idx: [u32]) -> SkinSize needs { Math } {
+    let nv = base.len()
+    let ni = order.len()
+    for k in 0u64..nv {
+        let vt = base[k]
+        let p = vt.p
+        if back {
+            p = body_vec(-p.x, p.y, -p.z)
+            p.y = p.y + 0.050 * clamp(p.x / 0.1085, -1.0, 1.0) * smooth(0.112, 0.060, p.y)
+        }
+        p.y = p.y - (if back { 0.030f32 } else { 0.018f32 })
+        let d = hat_norm(p)
+        let stiff = (if back { 0.3f32 } else { 1.0f32 }) * smooth(-0.1, 0.7, d.x) * smooth(0.15, 0.6, d.y) * smooth(1.0, 0.8, d.y)
+        let rad = contact_length(body_vec(vt.p.x / 0.1085, vt.p.y / 0.112, vt.p.z / 0.1085))
+        vt.p = dyn_add(c, dyn_mul(d, (hat_reach(dome, d) + 0.0065 + 0.009 * stiff + 0.004 * smooth(0.3, 1.0, d.y)) * rad))
+        v[k] = vt
+    }
+    for k in 0u64..ni { idx[k] = order[k] }
+    hat_dye(mut v, nv, HAT_C_HAT, -1)
+    hat_soften(mut v, nv, idx, ni, 0.55)
+    SkinSize { v: nv, i: ni, x: 0 }
+}
+
+priv fn hat_cut(typ: i32, q: i32, dome: [f32], c: DynamicsVec, mut v: [SkinOut], mut idx: [u32]) -> SkinSize needs { Math } {
+    let up = hat_reach(dome, body_vec(0.0, 1.0, 0.0))
+    let side = hat_reach(dome, body_vec(0.0, 0.0, 1.0))
+    let rear = hat_reach(dome, body_vec(-1.0, 0.0, 0.0))
+    let hi = q > 0
+    let nv = 0u64
+    let ni = 0u64
+    if typ == 5 {
+        let nu = if hi { 72u64 } else { 24u64 }
+        let hem = if hi { 7u64 } else { 2u64 }
+        let body = if hi { 26u64 } else { 8u64 }
+        let rows = hem + body
+        for j in 0u64..(rows + 1u64) {
+            let roll = minf(1.0, j.to_f32() / hem.to_f32()) * HAT_PI * 1.3
+            let w = if j > hem { (j - hem).to_f32() / body.to_f32() } else { 0.0f32 }
+            let k = Math.sqrt(maxf(0.0, 1.0 - Math.pow(w, 2.8)))
+            for ii in 0u64..(nu + 1u64) {
+                let u = ii.to_f32() / nu.to_f32()
+                let f = (u - 0.5) * HAT_TAU
+                let cf = Math.cos(f)
+                let sf = Math.sin(f)
+                let low = smooth(0.1, -0.9, cf)
+                let fold = 0.55 * Math.sin(f * 4.1 + w * 5.0) + 0.45 * Math.sin(f * 7.3 - w * 8.0 + 1.7)
+                fold = fold + 0.6 * low * Math.sin(w * 17.0 + 2.2 * Math.cos(f * 2.0) + 1.0)
+                fold = fold * 0.5 + 0.35 * fold * dyn_abs(fold)
+                let loose = smooth(0.0, 0.25, w) * (1.0 - 0.7 * smooth(0.75, 1.0, w)) * (0.35 + 0.65 * dyn_abs(sf))
+                let out = 0.0055f32 * (1.0f32 - Math.cos(roll)) + (if j > hem { 0.010f32 * loose * fold } else { 0.0f32 })
+                let tall = if cf > 0.0 { up + 0.016 } else { mix(up + 0.016, 0.186, smooth(0.0, -1.0, cf)) }
+                let wide = side + mix(0.020, 0.024, smooth(0.0, 0.4, w)) - 0.016 * low
+                let px = mix(0.074 + 0.006 * low, -(rear + 0.034), w) + (if j <= hem { 0.0055f32 * Math.sin(roll) } else { 0.0f32 })
+                let p = body_vec(px, cf * (tall * k + out) - 0.020 * smooth(0.4, 1.0, w), sf * (wide * k + out))
+                let l = contact_length(p)
+                let rd = hat_reach(dome, p) + 0.0075
+                if p.y > -0.03 && l < rd { p = dyn_mul(p, rd / l) }
+                let sh = if j < 2u64 { 0.6f32 } else if j == hem || j == hem + 1u64 { 0.74f32 } else { 1.0f32 + 0.07f32 * fold }
+                let s = hat_push_skin(mut v, mut idx, nv, ni, dyn_add(c, p), u * 1.7, j.to_f32() / rows.to_f32() * 0.8, HAT_C_HAT, sh, ii, j, nu)
+                nv = s.v
+                ni = s.i
+            }
+        }
+        hat_soften(mut v, nv, idx, ni, -0.2)
+        return SkinSize { v: nv, i: ni, x: 0 }
+    }
+    let seat = if typ == 6 { 0.016f32 } else { 0.003f32 }
+    let top = up - seat + 0.012
+    let r = Vec.new<HatCutRow>()
+    if typ == 3 {
+        hat_row(mut r, 0.010, 1.0, 0.001, HAT_C_HAT, 0.4)
+        hat_row(mut r, 0.000, 1.0, 0.004, HAT_C_HAT, 0.5)
+        hat_row(mut r, -0.026, 1.0, 0.046, HAT_C_HAT, 0.6)
+        hat_row(mut r, -0.026, 1.0, 0.0485, HAT_C_HAT, 0.9)
+        hat_row(mut r, -0.0235, 1.0, 0.0485, HAT_C_HAT, 0.8)
+        hat_row(mut r, -0.017, 1.0, 0.036, HAT_C_HAT, 1.0)
+        hat_row(mut r, -0.0165, 1.0, 0.035, HAT_C_HAT, 0.84)
+        hat_row(mut r, -0.016, 1.0, 0.034, HAT_C_HAT, 1.0)
+        hat_row(mut r, -0.007, 1.0, 0.021, HAT_C_HAT, 1.0)
+        hat_row(mut r, -0.0065, 1.0, 0.020, HAT_C_HAT, 0.84)
+        hat_row(mut r, -0.006, 1.0, 0.019, HAT_C_HAT, 1.0)
+        hat_row(mut r, 0.003, 1.0, 0.0085, HAT_C_HAT, 0.70)
+        hat_row(mut r, 0.008, 1.0, 0.0085, HAT_C_HAT, 0.95)
+        hat_row(mut r, 0.040, 0.99, 0.0085, HAT_C_HAT, 1.0)
+        hat_row(mut r, top - 0.016, 0.93, 0.007, HAT_C_HAT, 1.02)
+        hat_row(mut r, top - 0.003, 0.87, 0.005, HAT_C_HAT, 0.84)
+        hat_row(mut r, top, 0.84, 0.004, HAT_C_HAT, 1.0)
+        hat_row(mut r, top + 0.005, 0.45, 0.002, HAT_C_HAT, 1.03)
+        hat_row(mut r, top + 0.006, 0.0, 0.0, HAT_C_HAT, 1.03)
+    } else if typ == 4 {
+        hat_row(mut r, 0.012, 1.0, 0.001, HAT_C_HAT2, 0.5)
+        hat_row(mut r, 0.001, 1.0, 0.003, HAT_C_HAT, 0.5)
+        hat_row(mut r, 0.000, 1.0, 0.028, HAT_C_HAT, 0.62)
+        hat_row(mut r, 0.000, 1.0, 0.054, HAT_C_HAT, 0.72)
+        hat_row(mut r, 0.0015, 1.0, 0.0555, HAT_C_HAT, 0.9)
+        hat_row(mut r, 0.003, 1.0, 0.054, HAT_C_HAT, 0.8)
+        hat_row(mut r, 0.003, 1.0, 0.030, HAT_C_HAT, 1.0)
+        hat_row(mut r, 0.004, 1.0, 0.009, HAT_C_HAT, 0.8)
+        hat_row(mut r, 0.0045, 1.0, 0.0085, HAT_C_HAT2, 0.8)
+        hat_row(mut r, 0.018, 0.995, 0.0085, HAT_C_HAT2, 1.0)
+        hat_row(mut r, 0.031, 0.985, 0.0085, HAT_C_HAT2, 0.9)
+        hat_row(mut r, 0.032, 0.985, 0.0065, HAT_C_HAT, 0.75)
+        hat_row(mut r, 0.060, 0.935, 0.0065, HAT_C_HAT, 1.0)
+        hat_row(mut r, 0.086, 0.87, 0.006, HAT_C_HAT, 1.02)
+        hat_row(mut r, 0.103, 0.79, 0.005, HAT_C_HAT, 1.08)
+        hat_row(mut r, 0.110, 0.66, 0.003, HAT_C_HAT, 1.10)
+        hat_row(mut r, 0.108, 0.45, 0.0, HAT_C_HAT, 0.92)
+        hat_row(mut r, 0.106, 0.2, 0.0, HAT_C_HAT, 0.78)
+        hat_row(mut r, 0.106, 0.0, 0.0, HAT_C_HAT, 0.74)
+    } else if typ == 6 {
+        hat_row(mut r, 0.010, 1.0, 0.001, HAT_C_HAT, 0.4)
+        hat_row(mut r, 0.000, 1.0, 0.003, HAT_C_HAT, 0.5)
+        hat_row(mut r, 0.000, 1.0, 0.0075, HAT_C_HAT, 0.6)
+        hat_row(mut r, 0.003, 1.0, 0.0085, HAT_C_HAT, 0.62)
+        hat_row(mut r, 0.036, 1.0, 0.0085, HAT_C_HAT, 0.62)
+        hat_row(mut r, 0.0375, 1.0, 0.0105, HAT_C_HAT, 0.5)
+        hat_row(mut r, 0.040, 1.0, 0.0115, HAT_C_HAT, 1.0)
+        hat_row(mut r, 0.056, 1.0, 0.024, HAT_C_HAT, 1.0)
+        hat_row(mut r, 0.069, 1.0, 0.034, HAT_C_HAT, 1.02)
+        hat_row(mut r, 0.0725, 1.0, 0.0365, HAT_C_HAT, 0.72)
+        hat_row(mut r, 0.076, 1.0, 0.034, HAT_C_HAT, 1.04)
+        hat_row(mut r, 0.080, 0.90, 0.022, HAT_C_HAT, 1.0)
+        hat_row(mut r, 0.083, 0.60, 0.008, HAT_C_HAT, 0.97)
+        hat_row(mut r, 0.084, 0.3, 0.0, HAT_C_HAT, 0.97)
+        hat_row(mut r, 0.084, 0.0, 0.0, HAT_C_HAT, 0.97)
+    }
+    let step = if hi { 2u64 } else { 1u64 }
+    let nu = if hi { 64u64 } else { 24u64 }
+    let nr = r.len()
+    let rows = (nr - 1u64) * step
+    for j in 0u64..(rows + 1u64) {
+        let ri = j / step
+        if ri > nr - 2u64 { ri = nr - 2u64 }
+        let f = j.to_f32() / step.to_f32() - ri.to_f32()
+        let a = r[ri]
+        let b = r[ri + 1u64]
+        let slot = if f < 0.5 { a.c } else { b.c }
+        for ii in 0u64..(nu + 1u64) {
+            let u = ii.to_f32() / nu.to_f32()
+            let t = u * HAT_TAU
+            let ct = Math.cos(t)
+            let st = Math.sin(t)
+            let y = mix(a.y, b.y, f)
+            let k = mix(a.k, b.k, f)
+            let off = mix(a.off, b.off, f)
+            let sh = mix(a.s, b.s, f)
+            if typ == 4 {
+                let brim = smooth(0.012, 0.054, off)
+                let high = smooth(0.045, 0.10, y)
+                y = y + brim * (st * st * 0.013f32 - (if ct > 0.0 { 0.010f32 * ct * ct } else { -0.012f32 * ct * ct }))
+                let dt = dyn_abs(if t > HAT_PI { t - HAT_TAU } else { t }) - 0.62
+                let dent = Math.exp(-dt * dt * 14.0)
+                off = off - high * dent * 0.026
+                sh = sh * (1.0 - 0.22 * high * dent)
+                let across = k * st
+                let crease = if k < 0.8f32 { 0.022f32 * Math.exp(-across * across * 14.0f32) * (1.0f32 - 0.3f32 * ct) } else { 0.0f32 }
+                y = y + high * (0.006 * ct - crease)
+            }
+            if typ == 6 {
+                y = y + smooth(0.05, 0.075, y) * (0.018 * ct * k + 0.004)
+                off = off + smooth(0.045, 0.07, y) * 0.006 * ct
+            }
+            if typ == 3 {
+                y = y + 0.0018 * Math.sin(t * 5.0 + 1.0) * smooth(0.010, 0.046, off)
+                off = off + 0.0018 * Math.sin(t * 3.0) * smooth(0.05, 0.08, y)
+            }
+            let rt = hat_rim_y(seat, t)
+            let g = hat_girth(dome, t, rt) * k + off
+            let p = body_vec(ct * g, rt + y, st * g)
+            let l = contact_length(p)
+            let rd = hat_reach(dome, p) + 0.004
+            if y > 0.03 && l < rd { p = dyn_mul(p, rd / l) }
+            let uv_u = if typ == 4 { 0.0f32 } else { u * 1.7f32 }
+            let uv_v = if typ == 4 { 0.0f32 } else { j.to_f32() / rows.to_f32() * 0.8f32 }
+            let s = hat_push_skin(mut v, mut idx, nv, ni, dyn_add(c, p), uv_u, uv_v, slot, sh, ii, j, nu)
+            nv = s.v
+            ni = s.i
+        }
+    }
+    if typ == 6 {
+        let pnu = if hi { 28u64 } else { 10u64 }
+        let pnv = if hi { 8u64 } else { 3u64 }
+        for face in 0u64..2u64 {
+            for j in 0u64..(pnv + 1u64) {
+                let fv = j.to_f32() / pnv.to_f32()
+                for ii in 0u64..(pnu + 1u64) {
+                    let uu = ii.to_f32() / pnu.to_f32()
+                    let u = if face > 0u64 { 1.0f32 - uu } else { uu }
+                    let a = (u - 0.5) * 2.3
+                    let l = 0.056 * Math.sqrt(maxf(0.0, 1.0 - Math.pow(dyn_abs(u - 0.5) * 2.0, 2.4))) * fv
+                    let ra = hat_rim_y(seat, a)
+                    let ga = hat_girth(dome, a, ra) + 0.0080
+                    let ca = Math.cos(a)
+                    let sa = Math.sin(a)
+                    let py = ra + 0.004 - face.to_f32() * 0.002 - l * 0.62 - 0.10 * l * fv - 0.010 * sa * sa * fv
+                    let p = body_vec(ca * ga + l * mix(1.0, ca, 0.4), py, sa * (ga + l * 0.35))
+                    let sh = if face > 0u64 { 0.6f32 } else if fv > 0.9f32 { 0.7f32 } else { 1.0f32 }
+                    let s = hat_push_skin(mut v, mut idx, nv, ni, dyn_add(c, p), uu * 1.7, fv * 0.8, HAT_C_HAT2, sh, ii, j, pnu)
+                    nv = s.v
+                    ni = s.i
+                }
+            }
+        }
+        let snv = if hi { 3u64 } else { 1u64 }
+        for j in 0u64..(snv + 1u64) {
+            let fv = j.to_f32() / snv.to_f32()
+            let sh = if fv < 0.1f32 || fv > 0.9f32 { 0.7f32 } else { 1.0f32 }
+            for ii in 0u64..(pnu + 1u64) {
+                let uu = ii.to_f32() / pnu.to_f32()
+                let a = (uu - 0.5) * 2.4
+                let ra = hat_rim_y(seat, a)
+                let ga = hat_girth(dome, a, ra) + 0.0105
+                let p = body_vec(Math.cos(a) * ga, ra + 0.007 + 0.008 * fv, Math.sin(a) * ga)
+                let s = hat_push_skin(mut v, mut idx, nv, ni, dyn_add(c, p), uu * 1.7, fv * 0.8, HAT_C_TRIM, sh, ii, j, pnu)
+                nv = s.v
+                ni = s.i
+            }
+        }
+        let r0 = hat_rim_y(seat, 0.0)
+        let g0 = hat_girth(dome, 0.0, r0) + 0.0085
+        let bnu = if hi { 32u64 } else { 16u64 }
+        for j in 0u64..4u64 {
+            let h = if j == 0u64 { 0.0f32 } else if j == 1u64 { 0.0025f32 } else if j == 2u64 { 0.0032f32 } else { 0.0055f32 }
+            for ii in 0u64..(bnu + 1u64) {
+                let uu = ii.to_f32() / bnu.to_f32()
+                let a = uu * HAT_TAU
+                let ray = 0.5 + 0.5 * Math.cos(a * 8.0)
+                let rd = if j == 0u64 { 0.0165f32 + 0.004f32 * ray } else if j == 1u64 { 0.012f32 } else if j == 2u64 { 0.0085f32 } else { 0.0f32 }
+                let sa = Math.sin(a)
+                let p = body_vec(g0 + 0.008 + h + 0.30 * sa * rd, r0 + 0.047 + sa * rd * 1.15, -Math.cos(a) * rd)
+                let sh = if j == 1u64 { 0.62f32 + 0.3f32 * ray } else { 1.0f32 }
+                let s = hat_push_skin(mut v, mut idx, nv, ni, dyn_add(c, p), uu * 1.7, j.to_f32() / 3.0 * 0.8, HAT_C_TRIM, sh, ii, j, bnu)
+                nv = s.v
+                ni = s.i
+            }
+        }
+    }
+    hat_soften(mut v, nv, idx, ni, 0.5)
+    SkinSize { v: nv, i: ni, x: 0 }
+}
+
+priv fn hat_slope(xs: [f32], ys: [f32], k: u64) -> f32 {
+    if k == 0u64 || k + 1u64 >= xs.len() { 0.0 } else { (ys[k + 1u64] - ys[k - 1u64]) / (xs[k + 1u64] - xs[k - 1u64]) }
+}
+
+priv fn hat_curve(xs: [f32], ys: [f32], x: f32) -> f32 {
+    let n = xs.len()
+    if x <= xs[0u64] { return ys[0u64] }
+    for k in 1u64..n {
+        if x <= xs[k] {
+            let h = xs[k] - xs[k - 1u64]
+            let u = (x - xs[k - 1u64]) / h
+            let a = ys[k - 1u64]
+            let b = ys[k]
+            let ma = if k == 1u64 { (b - a) / h } else { hat_slope(xs, ys, k - 1u64) }
+            let mb = if k == n - 1u64 { (b - a) / h } else { hat_slope(xs, ys, k) }
+            let u2 = u * u
+            let u3 = u2 * u
+            return a * (2.0 * u3 - 3.0 * u2 + 1.0) + ma * h * (u3 - 2.0 * u2 + u) + b * (3.0 * u2 - 2.0 * u3) + mb * h * (u3 - u2)
+        }
+    }
+    ys[n - 1u64]
+}
+
+priv fn hat_head_p(th: f32, y: f32, face: bool) -> DynamicsVec needs { Math } {
+    let fx = [-0.122f32, -0.116, -0.104, -0.085, -0.055, -0.02, 0.015, 0.04, 0.07, 0.10, 0.122, 0.134]
+    let fy = [0.030f32, 0.060, 0.080, 0.082, 0.086, 0.087, 0.085, 0.092, 0.091, 0.076, 0.045, 0.0]
+    let bx = [-0.122f32, -0.10, -0.07, -0.03, 0.02, 0.06, 0.09, 0.115, 0.134]
+    let by = [0.005f32, 0.025, 0.054, 0.087, 0.104, 0.107, 0.093, 0.060, 0.0]
+    let wx = [-0.122f32, -0.112, -0.09, -0.06, -0.03, 0.0, 0.03, 0.065, 0.095, 0.118, 0.134]
+    let wy = [0.018f32, 0.036, 0.052, 0.061, 0.068, 0.073, 0.076, 0.076, 0.062, 0.040, 0.0]
+    let c = Math.cos(th)
+    let s = Math.sin(th)
+    let pw = if c > 0.0f32 { 0.88f32 } else { 1.0f32 }
+    let x = Math.pow(dyn_abs(c), pw) * (if c > 0.0 { hat_curve(fx, fy, y) } else { -hat_curve(bx, by, y) })
+    let z = hat_sgn(s) * Math.pow(dyn_abs(s), pw) * hat_curve(wx, wy, y)
+    if !face || c < 0.0 { return body_vec(x, y, z) }
+    let az = dyn_abs(z)
+    x = x - 0.009 * hat_gauss(y - 0.016, 0.013) * hat_gauss(az - 0.031, 0.016)
+    x = x + 0.004 * hat_gauss(y - 0.038, 0.010) * hat_gauss(az - 0.028, 0.022)
+    z = z + hat_sgn(z) * 0.004 * hat_gauss(y + 0.012, 0.018) * hat_gauss(az - 0.058, 0.02)
+    x = x + 0.003 * hat_gauss(y + 0.012, 0.02) * hat_gauss(az - 0.04, 0.016)
+    x = x + 0.023 * smooth(0.030, -0.022, y) * smooth(-0.043, -0.031, y) * hat_gauss(z, if y < -0.012 { 0.0135 } else { 0.0095 })
+    x = x + 0.0055 * (hat_gauss(y + 0.053, 0.0055) + hat_gauss(y + 0.066, 0.0065)) * hat_gauss(z, 0.021)
+    x = x - 0.003 * hat_gauss(y + 0.0592, 0.0030) * hat_gauss(z, 0.024)
+    x = x + 0.006 * hat_gauss(y + 0.102, 0.014) * hat_gauss(z, 0.022)
+    body_vec(x, y, z)
+}
+
+priv fn hat_crown_p(r: [HatCrownRow], u: f32, fv: f32, tilt: f32, back: f32, rib: f32) -> DynamicsVec needs { Math } {
+    let n = r.len()
+    let x = fv * (n - 1u64).to_f32()
+    let ri = x.to_i32().to_u64()
+    if ri > n - 2u64 { ri = n - 2u64 }
+    let f = x - ri.to_f32()
+    let a = r[ri]
+    let b = r[ri + 1u64]
+    let th = u * HAT_TAU
+    let y = mix(a.y, b.y, f)
+    let t = mix(a.t, b.t, f)
+    let k = mix(a.k, b.k, f)
+    let off = t + rib * Math.cos(th * 28.0f32) * (if k > 0.3f32 { 1.0f32 } else { 0.0f32 })
+    let hp = hat_head_p(th, minf(y, 0.060), false)
+    let flat = body_vec(hp.x, 0.0, hp.z)
+    let p = dyn_add(flat, dyn_mul(hat_norm(dyn_sub(flat, body_vec(-0.008, 0.0, 0.0))), off))
+    body_vec(p.x * k - back * (1.0 - k), y + p.x * tilt * k, p.z * k)
+}
+
+priv fn hat_crown(nu: u64, r: [HatCrownRow], tilt: f32, back: f32, rib: f32, mut v: [SkinOut], mut idx: [u32]) -> SkinSize needs { Math } {
+    let n = r.len()
+    let rows = n - 1u64
+    let nv = 0u64
+    let ni = 0u64
+    for j in 0u64..(rows + 1u64) {
+        let fv = j.to_f32() / rows.to_f32()
+        let ri = (fv * rows.to_f32() + 0.5).to_i32().to_u64()
+        if ri >= n { ri = n - 1u64 }
+        let w = r[ri]
+        let c0 = hat_b8(w.c.to_f32() / 255.0)
+        let c1 = hat_b8(w.s * (180.0 / 255.0))
+        for ii in 0u64..(nu + 1u64) {
+            let fu = ii.to_f32() / nu.to_f32()
+            let p = hat_crown_p(r, fu, fv, tilt, back, rib)
+            let du = dyn_sub(hat_crown_p(r, fu + 0.012, fv, tilt, back, rib), hat_crown_p(r, fu - 0.012, fv, tilt, back, rib))
+            let dv = dyn_sub(hat_crown_p(r, fu, minf(1.0, fv + 0.012), tilt, back, rib), hat_crown_p(r, fu, maxf(0.0, fv - 0.012), tilt, back, rib))
+            let nm = contact_cross(dv, du)
+            if contact_length(nm) < 0.000000001 { nm = p }
+            // C++ sheet leaves Vtx::c[2..3] zero-initialized.
+            v[nv] = SkinOut { p: p, n: hat_norm(nm), u: fu * 0.8, v: fv * 0.5, c: [c0, c1, 0u8, 0u8], m: [0u8, 0u8, 0u8, 0u8] }
+            nv = nv + 1u64
+        }
+    }
+    let s = (nu + 1u64).to_u32()
+    for j in 0u64..rows {
+        for ii in 0u64..nu {
+            let k = (j * (nu + 1u64) + ii).to_u32()
+            idx[ni] = k
+            idx[ni + 1u64] = k + s
+            idx[ni + 2u64] = k + s + 1u32
+            idx[ni + 3u64] = k
+            idx[ni + 4u64] = k + s + 1u32
+            idx[ni + 5u64] = k + 1u32
+            ni = ni + 6u64
+        }
+    }
+    SkinSize { v: nv, i: ni, x: 0 }
+}
+
+@export("grid_mesh_dye")
+pub fn mesh_dye(mut v: [SkinOut], to: i32, metal: i32) needs { Math } {
+    hat_dye(mut v, v.len(), to, metal)
+}
+
+@export("grid_hat_build")
+pub fn hat_build(
+    kind: i32, back: bool, q: i32, dome: [f32], c: DynamicsVec,
+    base: [SkinOut], order: [u32], mut v: [SkinOut], mut i: [u32],
+) -> SkinSize needs { Math } {
+    if kind == 1 { return hat_beanie(q, dome, c, mut v, mut i) }
+    if kind == 2 { return hat_cap(back, dome, c, base, order, mut v, mut i) }
+    if kind >= 3 && kind <= 6 { return hat_cut(kind, q, dome, c, mut v, mut i) }
+    if kind == 7 && q > 0 {
+        let nv = base.len()
+        let ni = order.len()
+        let k = body_vec(1.03, 0.95, 0.90)
+        for m in 0u64..nv {
+            let vt = base[m]
+            vt.p = body_vec(vt.p.x * k.x - 0.008, vt.p.y * k.y + 0.020, vt.p.z * k.z)
+            vt.n = hat_norm(body_vec(vt.n.x / k.x, vt.n.y / k.y, vt.n.z / k.z))
+            v[m] = vt
+        }
+        for m in 0u64..ni { i[m] = order[m] }
+        hat_dye(mut v, nv, HAT_C_HAT, -1)
+        for m in 0u64..nv {
+            v[m].u = 0.0
+            v[m].v = 0.0
+        }
+        return SkinSize { v: nv, i: ni, x: 0 }
+    }
+    let nu = if q == 2 { 56u64 } else if q > 0 { 28u64 } else { 12u64 }
+    if kind == 7 {
+        let r = [
+            HatCrownRow { y: 0.030, t: 0.030, k: 1.0, c: HAT_C_HAT, s: 0.7 },
+            HatCrownRow { y: 0.032, t: 0.038, k: 1.0, c: HAT_C_HAT, s: 0.95 },
+            HatCrownRow { y: 0.044, t: 0.024, k: 1.0, c: HAT_C_HAT, s: 0.92 },
+            HatCrownRow { y: 0.070, t: 0.024, k: 1.0, c: HAT_C_HAT, s: 1.0 },
+            HatCrownRow { y: 0.105, t: 0.024, k: 0.95, c: HAT_C_HAT, s: 1.0 },
+            HatCrownRow { y: 0.140, t: 0.022, k: 0.78, c: HAT_C_HAT, s: 1.02 },
+            HatCrownRow { y: 0.163, t: 0.020, k: 0.48, c: HAT_C_HAT, s: 1.05 },
+            HatCrownRow { y: 0.172, t: 0.020, k: 0.0, c: HAT_C_HAT, s: 1.05 },
+        ]
+        return hat_crown(nu, r, 0.06, 0.0, 0.0, mut v, mut i)
+    }
+    if kind == 8 {
+        let r = [
+            HatCrownRow { y: 0.030, t: 0.004, k: 1.0, c: HAT_C_HAT, s: 0.7 },
+            HatCrownRow { y: 0.030, t: 0.012, k: 1.0, c: HAT_C_HAT, s: 0.95 },
+            HatCrownRow { y: 0.085, t: 0.014, k: 1.0, c: HAT_C_HAT, s: 0.98 },
+            HatCrownRow { y: 0.094, t: 0.020, k: 1.0, c: HAT_C_HAT, s: 0.85 },
+            HatCrownRow { y: 0.135, t: 0.040, k: 1.0, c: HAT_C_HAT, s: 1.0 },
+            HatCrownRow { y: 0.175, t: 0.042, k: 0.98, c: HAT_C_HAT, s: 1.0 },
+            HatCrownRow { y: 0.198, t: 0.030, k: 0.80, c: HAT_C_HAT, s: 1.0 },
+            HatCrownRow { y: 0.205, t: 0.010, k: 0.0, c: HAT_C_HAT, s: 0.95 },
+        ]
+        return hat_crown(nu, r, 0.05, 0.006, if q > 0 { 0.004f32 } else { 0.0f32 }, mut v, mut i)
+    }
+    SkinSize { v: 0, i: 0, x: 0 }
+}
+
+test "hat_mesh_dye averages close normals and dyes slots" {
+    provide { Math } {
+        let v = [
+            SkinOut { p: body_vec(0.0, 0.0, 0.0), n: body_vec(0.0, 1.0, 0.0), u: 0.2, v: 0.3, c: [128u8, 128u8, 128u8, 255u8], m: [0u8, 0u8, 0u8, 0u8] },
+            SkinOut { p: body_vec(0.0, 0.0, 0.0), n: body_vec(0.0, 0.8, 0.6), u: 0.0, v: 0.0, c: [255u8, 255u8, 255u8, 255u8], m: [HAT_M_METAL, 0u8, 0u8, 0u8] },
+            SkinOut { p: body_vec(0.0, 0.0, 0.0), n: body_vec(0.0, -1.0, 0.0), u: 0.0, v: 0.0, c: [0u8, 0u8, 0u8, 255u8], m: [0u8, 0u8, 0u8, 0u8] },
+        ]
+        mesh_dye(mut v, HAT_C_HAT, HAT_C_TRIM)
+        assert v[0u64].c[0] == HAT_C_HAT.to_u8()
+        assert v[1u64].c[0] == HAT_C_TRIM.to_u8()
+        assert v[0u64].c[1] == 180u8
+        assert v[0u64].n.z > 0.2
+        assert v[2u64].n.y < -0.99
+        assert dyn_abs(v[0u64].u - 0.6) < 0.001
+    }
+}
+
+test "hat_build emits expected counts and hardhat transform" {
+    provide { Math } {
+        let dome = [0.1f32; 2112]
+        let z = SkinOut { p: body_vec(0.0, 0.0, 0.0), n: body_vec(0.0, 1.0, 0.0), u: 0.0, v: 0.0, c: [0u8; 4], m: [0u8; 4] }
+        let v = [z; 1007]
+        let idx = [0u32; 5616]
+        let empty_v = [z; 1]
+        let empty_i = [0u32; 1]
+        let s1 = hat_build(1, false, 0, dome, body_vec(0.0, 0.0, 0.0), empty_v, empty_i, mut v, mut idx)
+        assert s1.v == 1007u64 && s1.i == 5616u64
+        let s6 = hat_build(6, false, 0, dome, body_vec(0.0, 0.0, 0.0), empty_v, empty_i, mut v, mut idx)
+        assert s6.v == 553u64 && s6.i == 2724u64
+        let s8 = hat_build(8, false, 2, dome, body_vec(0.0, 0.0, 0.0), empty_v, empty_i, mut v, mut idx)
+        assert s8.v == 456u64 && s8.i == 2352u64
+        let base = [SkinOut {
+            p: body_vec(0.1, 0.0, 0.0), n: body_vec(0.0, 1.0, 0.0), u: 0.5, v: 0.5,
+            c: [128u8, 128u8, 128u8, 255u8], m: [0u8; 4],
+        }]
+        let order = [0u32; 1]
+        let s7 = hat_build(7, false, 1, dome, body_vec(0.0, 0.0, 0.0), base, order, mut v, mut idx)
+        assert s7.v == 1u64 && s7.i == 1u64 && dyn_abs(v[0u64].p.x - 0.095) < 0.0001 && v[0u64].u == 0.0 && v[0u64].c[0] == HAT_C_HAT.to_u8()
+    }
+}

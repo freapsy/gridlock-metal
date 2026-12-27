@@ -1,0 +1,247 @@
+namespace gridlock
+
+@repr(C) @derive(Copy) pub struct HumanPoint {
+    p: [f32; 3], n: [f32; 3], t: [f32; 4], uv: [f32; 2], b: [u8; 4], w: [u8; 4], sheet: u32 // low byte: which picture; next byte: share of plain linear blending, for the shoulder that would swell otherwise
+}
+@repr(C) @derive(Copy) pub struct HumanOut {
+    p: [f32; 3], n: [f32; 3], t: [f32; 4]
+}
+
+priv const hskin_bone_max: u64 = 64u64
+
+@derive(Copy) priv struct hskin_Dq {
+    rv: DynamicsVec, rw: f32, dv: DynamicsVec, dw: f32
+}
+
+priv fn hskin_dq(m: BodyPlace) -> hskin_Dq needs { Math } {
+    let m00 = m.r.x.x
+    let m10 = m.r.x.y
+    let m20 = m.r.x.z
+    let m01 = m.r.y.x
+    let m11 = m.r.y.y
+    let m21 = m.r.y.z
+    let m02 = m.r.z.x
+    let m12 = m.r.z.y
+    let m22 = m.r.z.z
+    let tr = m00 + m11 + m22
+    let qx = 0.0f32
+    let qy = 0.0f32
+    let qz = 0.0f32
+    let qw = 1.0f32
+    if tr > 0.0f32 {
+        let s = Math.sqrt(1.0f32 + tr) * 2.0f32
+        let inv = 1.0f32 / s
+        qx = (m21 - m12) * inv
+        qy = (m02 - m20) * inv
+        qz = (m10 - m01) * inv
+        qw = 0.25f32 * s
+    } else if m00 > m11 && m00 > m22 {
+        let s = Math.sqrt(1.0f32 + m00 - m11 - m22) * 2.0f32
+        let inv = 1.0f32 / s
+        qx = 0.25f32 * s
+        qy = (m01 + m10) * inv
+        qz = (m02 + m20) * inv
+        qw = (m21 - m12) * inv
+    } else if m11 > m22 {
+        let s = Math.sqrt(1.0f32 + m11 - m00 - m22) * 2.0f32
+        let inv = 1.0f32 / s
+        qx = (m01 + m10) * inv
+        qy = 0.25f32 * s
+        qz = (m12 + m21) * inv
+        qw = (m02 - m20) * inv
+    } else {
+        let s = Math.sqrt(1.0f32 + m22 - m00 - m11) * 2.0f32
+        let inv = 1.0f32 / s
+        qx = (m02 + m20) * inv
+        qy = (m12 + m21) * inv
+        qz = 0.25f32 * s
+        qw = (m10 - m01) * inv
+    }
+    let rv = body_vec(qx, qy, qz)
+    let rl = Math.sqrt(dyn_dot(rv, rv) + qw * qw)
+    if rl > 0.0f32 {
+        let ri = 1.0f32 / rl
+        rv = dyn_mul(rv, ri)
+        qw = qw * ri
+    }
+    let dv = dyn_mul(dyn_add(dyn_mul(m.t, qw), contact_cross(m.t, rv)), 0.5f32)
+    hskin_Dq { rv: rv, rw: qw, dv: dv, dw: -0.5f32 * dyn_dot(m.t, rv) }
+}
+
+priv fn hskin_rot(rv: DynamicsVec, rw: f32, v: DynamicsVec) -> DynamicsVec {
+    dyn_add(v, dyn_mul(contact_cross(rv, dyn_add(contact_cross(rv, v), dyn_mul(v, rw))), 2.0f32))
+}
+
+@export("grid_human_skin")
+pub fn human_skin(points: [HumanPoint], bones: [BodyPlace], mut out: [HumanOut]) needs { Math } {
+    let zero = body_vec(0.0f32, 0.0f32, 0.0f32)
+    let id_dq = hskin_Dq { rv: zero, rw: 1.0f32, dv: zero, dw: 0.0f32 }
+    let dqs = [id_dq; 64]
+    let bone_count = if bones.len() < hskin_bone_max { bones.len() } else { hskin_bone_max }
+    for i in 0u64..bone_count {
+        dqs[i] = hskin_dq(bones[i])
+    }
+    let count = if points.len() < out.len() { points.len() } else { out.len() }
+    for at in 0u64..count {
+        let v = points[at]
+        let b0 = v.b[0u64].to_u64()
+        let dq0 = if b0 < hskin_bone_max { dqs[b0] } else { id_dq }
+        let w0 = v.w[0u64].to_f32()
+        let rv = dyn_mul(dq0.rv, w0)
+        let rw = dq0.rw * w0
+        let dv = dyn_mul(dq0.dv, w0)
+        let dw = dq0.dw * w0
+        for k in 1u64..4u64 {
+            let wk_u8 = v.w[k]
+            let bi = v.b[k].to_u64()
+            if wk_u8 != 0u8 && bi < hskin_bone_max {
+                let dq = dqs[bi]
+                let wk = wk_u8.to_f32()
+                let s = if dyn_dot(dq.rv, dq0.rv) + dq.rw * dq0.rw < 0.0f32 { -wk } else { wk }
+                rv = dyn_add(rv, dyn_mul(dq.rv, s))
+                rw = rw + dq.rw * s
+                dv = dyn_add(dv, dyn_mul(dq.dv, s))
+                dw = dw + dq.dw * s
+            }
+        }
+        let n_sq = dyn_dot(rv, rv) + rw * rw
+        if n_sq > 0.000000000001f32 {
+            let inv = 1.0f32 / Math.sqrt(n_sq)
+            rv = dyn_mul(rv, inv)
+            rw = rw * inv
+            dv = dyn_mul(dv, inv)
+            dw = dw * inv
+            let rd = dyn_dot(rv, dv) + rw * dw
+            dv = dyn_sub(dv, dyn_mul(rv, rd))
+            dw = dw - rw * rd
+        } else {
+            rv = zero
+            rw = 1.0f32
+            dv = zero
+            dw = 0.0f32
+        }
+        let tr = dyn_mul(dyn_add(dyn_sub(dyn_mul(dv, rw), dyn_mul(rv, dw)), contact_cross(rv, dv)), 2.0f32)
+        let rest = body_vec(v.p[0u64], v.p[1u64], v.p[2u64])
+        let po = dyn_add(hskin_rot(rv, rw, rest), tr)
+        let flat = ((v.sheet >> 8u32) & 255u32).to_f32() / 255.0f32
+        if flat > 0.0f32 {
+            let line = zero
+            for k in 0u64..4u64 {
+                let bi = v.b[k].to_u64()
+                if v.w[k] != 0u8 && bi < bones.len() {
+                    let m = bones[bi]
+                    let q = dyn_add(dyn_add(dyn_mul(m.r.x, rest.x), dyn_mul(m.r.y, rest.y)), dyn_add(dyn_mul(m.r.z, rest.z), m.t))
+                    line = dyn_add(line, dyn_mul(q, v.w[k].to_f32() / 255.0f32))
+                }
+            }
+            po = dyn_add(dyn_mul(po, 1.0f32 - flat), dyn_mul(line, flat))
+        }
+        let no = contact_unit(hskin_rot(rv, rw, body_vec(v.n[0u64], v.n[1u64], v.n[2u64])))
+        let to = contact_unit(hskin_rot(rv, rw, body_vec(v.t[0u64], v.t[1u64], v.t[2u64])))
+        out[at] = HumanOut {
+            p: [po.x, po.y, po.z],
+            n: [no.x, no.y, no.z],
+            t: [to.x, to.y, to.z, v.t[3u64]],
+        }
+    }
+}
+
+test "human single bone rigid exact" {
+    provide { Math } {
+        let pi = 3.1415927f32
+        let bones = [
+            BodyPlace { r: turn_about(contact_unit(body_vec(1.0f32, 2.0f32, 3.0f32)), 1.0f32), t: body_vec(0.4f32, -1.2f32, 2.3f32) },
+            BodyPlace { r: turn_about(body_vec(1.0f32, 0.0f32, 0.0f32), pi), t: body_vec(-0.5f32, 0.7f32, 1.1f32) },
+            BodyPlace { r: turn_about(body_vec(0.0f32, 1.0f32, 0.0f32), pi), t: body_vec(1.5f32, -0.3f32, -0.8f32) },
+            BodyPlace { r: turn_about(body_vec(0.0f32, 0.0f32, 1.0f32), pi), t: body_vec(0.2f32, 2.0f32, -1.4f32) },
+        ]
+        let p = body_vec(0.3f32, -0.4f32, 0.5f32)
+        let n = body_vec(0.0f32, 1.0f32, 0.0f32)
+        let t = body_vec(1.0f32, 0.0f32, 0.0f32)
+        let pts = [
+            HumanPoint { p: [p.x, p.y, p.z], n: [n.x, n.y, n.z], t: [t.x, t.y, t.z, 1.0f32], uv: [0.0f32; 2], b: [0u8, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8], sheet: 0u32 },
+            HumanPoint { p: [p.x, p.y, p.z], n: [n.x, n.y, n.z], t: [t.x, t.y, t.z, -1.0f32], uv: [0.0f32; 2], b: [1u8, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8], sheet: 0u32 },
+            HumanPoint { p: [p.x, p.y, p.z], n: [n.x, n.y, n.z], t: [t.x, t.y, t.z, 1.0f32], uv: [0.0f32; 2], b: [2u8, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8], sheet: 0u32 },
+            HumanPoint { p: [p.x, p.y, p.z], n: [n.x, n.y, n.z], t: [t.x, t.y, t.z, 1.0f32], uv: [0.0f32; 2], b: [3u8, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8], sheet: 0u32 },
+        ]
+        let empty = HumanOut { p: [0.0f32; 3], n: [0.0f32; 3], t: [0.0f32; 4] }
+        let out = [empty; 4]
+        human_skin(pts, bones, mut out)
+        for i in 0u64..4u64 {
+            let ep = dyn_add(turn_apply(bones[i].r, p), bones[i].t)
+            let en = turn_apply(bones[i].r, n)
+            let et = turn_apply(bones[i].r, t)
+            let op = body_vec(out[i].p[0u64], out[i].p[1u64], out[i].p[2u64])
+            let on = body_vec(out[i].n[0u64], out[i].n[1u64], out[i].n[2u64])
+            let ot = body_vec(out[i].t[0u64], out[i].t[1u64], out[i].t[2u64])
+            assert contact_length(dyn_sub(op, ep)) < 0.00001f32
+            assert contact_length(dyn_sub(on, en)) < 0.00001f32
+            assert contact_length(dyn_sub(ot, et)) < 0.00001f32
+            assert out[i].t[3u64] == pts[i].t[3u64]
+        }
+    }
+}
+
+test "human twist preserves radius" {
+    provide { Math } {
+        let deg = 3.1415927f32 / 180.0f32
+        let y = body_vec(0.0f32, 1.0f32, 0.0f32)
+        let z = body_vec(0.0f32, 0.0f32, 0.0f32)
+        let bones = [
+            BodyPlace { r: turn_about(y, 0.0f32), t: z },
+            BodyPlace { r: turn_about(y, 170.0f32 * deg), t: z },
+        ]
+        let pts = [HumanPoint {
+            p: [0.3f32, 0.5f32, 0.0f32], n: [1.0f32, 0.0f32, 0.0f32], t: [0.0f32, 0.0f32, 1.0f32, 1.0f32],
+            uv: [0.0f32; 2], b: [0u8, 1u8, 0u8, 0u8], w: [128u8, 127u8, 0u8, 0u8], sheet: 0u32,
+        }]
+        let out = [HumanOut { p: [0.0f32; 3], n: [0.0f32; 3], t: [0.0f32; 4] }; 1]
+        human_skin(pts, bones, mut out)
+        let px = out[0u64].p[0u64]
+        let pz = out[0u64].p[2u64]
+        assert dyn_abs(Math.sqrt(px * px + pz * pz) - 0.3f32) < 0.0001f32
+        assert dyn_abs(out[0u64].p[1u64] - 0.5f32) < 0.0001f32
+    }
+}
+
+test "human opposite sign blends to 180" {
+    provide { Math } {
+        let deg = 3.1415927f32 / 180.0f32
+        let y = body_vec(0.0f32, 1.0f32, 0.0f32)
+        let z = body_vec(0.0f32, 0.0f32, 0.0f32)
+        let bones = [
+            BodyPlace { r: turn_about(y, 170.0f32 * deg), t: z },
+            BodyPlace { r: turn_about(y, 190.0f32 * deg), t: z },
+        ]
+        let pts = [HumanPoint {
+            p: [1.0f32, 0.0f32, 0.0f32], n: [1.0f32, 0.0f32, 0.0f32], t: [0.0f32, 1.0f32, 0.0f32, 1.0f32],
+            uv: [0.0f32; 2], b: [0u8, 1u8, 0u8, 0u8], w: [128u8, 127u8, 0u8, 0u8], sheet: 0u32,
+        }]
+        let out = [HumanOut { p: [0.0f32; 3], n: [0.0f32; 3], t: [0.0f32; 4] }; 1]
+        human_skin(pts, bones, mut out)
+        assert dyn_abs(out[0u64].p[0u64] + 1.0f32) < 0.001f32
+        assert dyn_abs(out[0u64].p[2u64]) < 0.001f32
+    }
+}
+
+test "human normal tangent stay unit and orthogonal" {
+    provide { Math } {
+        let bones = [
+            BodyPlace { r: turn_about(contact_unit(body_vec(1.0f32, 0.0f32, 1.0f32)), 0.8f32), t: body_vec(0.1f32, 0.2f32, 0.3f32) },
+            BodyPlace { r: turn_about(contact_unit(body_vec(0.0f32, 1.0f32, -1.0f32)), 1.9f32), t: body_vec(-0.4f32, 0.5f32, -0.2f32) },
+        ]
+        let p = HumanPoint {
+            p: [0.2f32, 0.3f32, -0.1f32], n: [0.0f32, 1.0f32, 0.0f32], t: [1.0f32, 0.0f32, 0.0f32, -1.0f32],
+            uv: [0.0f32; 2], b: [0u8, 1u8, 0u8, 0u8], w: [140u8, 115u8, 0u8, 0u8], sheet: 0u32,
+        }
+        let pts = [p, p]
+        let out = [HumanOut { p: [0.0f32; 3], n: [0.0f32; 3], t: [0.0f32; 4] }; 1]
+        human_skin(pts, bones, mut out)
+        let nn = body_vec(out[0u64].n[0u64], out[0u64].n[1u64], out[0u64].n[2u64])
+        let tt = body_vec(out[0u64].t[0u64], out[0u64].t[1u64], out[0u64].t[2u64])
+        assert dyn_abs(contact_length(nn) - 1.0f32) < 0.00001f32
+        assert dyn_abs(contact_length(tt) - 1.0f32) < 0.00001f32
+        assert dyn_abs(dyn_dot(nn, tt)) < 0.00001f32
+        assert out[0u64].t[3u64] == -1.0f32
+    }
+}

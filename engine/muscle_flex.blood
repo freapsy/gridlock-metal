@@ -1,0 +1,386 @@
+namespace gridlock
+
+@derive(Copy)
+priv struct FlexDelta {
+    dp: DynamicsVec,
+    dn: DynamicsVec,
+}
+
+@derive(Copy)
+priv struct FlexBone {
+    a: DynamicsVec,
+    d: DynamicsVec,
+    front: DynamicsVec,
+    len: f32,
+}
+
+@derive(Copy)
+priv struct FlexJoint {
+    center_r: DynamicsVec,
+    center_w: DynamicsVec,
+    axis_w: DynamicsVec,
+    axis_pr: DynamicsVec,
+    axis_cr: DynamicsVec,
+    in_p_r: DynamicsVec,
+    in_c_r: DynamicsVec,
+    bisect_w: DynamicsVec,
+    e2_w: DynamicsVec,
+    bend: f32,
+    flex: f32,
+}
+
+@derive(Copy)
+priv struct FlexSide {
+    elbow: FlexJoint,
+    knee: FlexJoint,
+    uarm: FlexBone,
+    farm: FlexBone,
+    thigh: FlexBone,
+    shin: FlexBone,
+    bicep_a: f32,
+    tricep_a: f32,
+    farm_a: f32,
+    quad_a: f32,
+    calf_a: f32,
+}
+
+priv fn flex_front(d: DynamicsVec) -> DynamicsVec needs { Math } {
+    let f = contact_project(body_vec(1.0f32, 0.0f32, 0.0f32), d)
+    if contact_length(f) < 0.1f32 {
+        return contact_unit(contact_project(body_vec(0.0f32, 1.0f32, 0.0f32), d))
+    }
+    contact_unit(f)
+}
+
+priv fn flex_make_bone(a: DynamicsVec, e: DynamicsVec) -> FlexBone needs { Math } {
+    let v = dyn_sub(e, a)
+    let len = maxf(contact_length(v), 0.05f32)
+    let d = contact_unit(v)
+    FlexBone { a: a, d: d, front: flex_front(d), len: len }
+}
+
+priv fn flex_make_joint(rest: [BodyBone], m: [BodyPlace], p: u64, c: u64) -> FlexJoint needs { Math } {
+    let zero = body_vec(0.0f32, 0.0f32, 0.0f32)
+    let dp0 = contact_unit(dyn_sub(rest[p].e, rest[p].a))
+    let dc0 = contact_unit(dyn_sub(rest[c].e, rest[c].a))
+    let dp = contact_unit(turn_apply(m[p].r, dp0))
+    let dc = contact_unit(turn_apply(m[c].r, dc0))
+    let a0 = Math.atan2(contact_length(contact_cross(dp0, dc0)), dyn_dot(dp0, dc0))
+    let a1 = Math.atan2(contact_length(contact_cross(dp, dc)), dyn_dot(dp, dc))
+    let flex = maxf(0.0f32, a1 - a0)
+    let bend = smooth(0.05f32, 1.55f32, flex)
+    let cross_w = contact_cross(dp, dc)
+    let cl = contact_length(cross_w)
+    let ok = flex > 0.05f32 && cl > 0.001f32
+    let axis_w = if ok { dyn_mul(cross_w, 1.0f32 / cl) } else { zero }
+    let axis_pr = if ok { contact_unit(turn_apply(turn_flip(m[p].r), axis_w)) } else { zero }
+    let axis_cr = if ok { contact_unit(turn_apply(turn_flip(m[c].r), axis_w)) } else { zero }
+    let in_p_r = if ok { contact_unit(contact_cross(axis_pr, dp0)) } else { zero }
+    let in_c_r = if ok { contact_unit(contact_cross(axis_cr, dc0)) } else { zero }
+    // Bisector points into the crease for both elbow and knee bends.
+    let bisect_w = if ok { contact_unit(contact_project(dyn_sub(dc, dp), axis_w)) } else { zero }
+    let e2_w = if ok { contact_unit(contact_cross(axis_w, bisect_w)) } else { zero }
+    FlexJoint {
+        center_r: rest[c].a,
+        center_w: place_apply(m[c], rest[c].a),
+        axis_w: axis_w,
+        axis_pr: axis_pr,
+        axis_cr: axis_cr,
+        in_p_r: in_p_r,
+        in_c_r: in_c_r,
+        bisect_w: bisect_w,
+        e2_w: e2_w,
+        bend: bend,
+        flex: flex,
+    }
+}
+
+priv fn flex_make_side(rest: [BodyBone], m: [BodyPlace], o: u64, strain_c: f32) -> FlexSide needs { Math } {
+    let elbow = flex_make_joint(rest, m, o, o + 1u64)
+    let knee = flex_make_joint(rest, m, o + 19u64, o + 20u64)
+    let uarm = flex_make_bone(rest[o].a, rest[o].e)
+    let fa_end = if contact_length(dyn_sub(rest[o + 2u64].e, rest[o + 2u64].a)) > 0.01f32 {
+        rest[o + 2u64].e
+    } else {
+        rest[o + 1u64].e
+    }
+    let farm = flex_make_bone(rest[o + 1u64].a, fa_end)
+    let thigh = flex_make_bone(rest[o + 19u64].a, rest[o + 19u64].e)
+    let shin = flex_make_bone(rest[o + 20u64].a, rest[o + 20u64].e)
+    FlexSide {
+        elbow: elbow,
+        knee: knee,
+        uarm: uarm,
+        farm: farm,
+        thigh: thigh,
+        shin: shin,
+        bicep_a: clamp(0.85f32 * elbow.bend + 0.35f32 * strain_c, 0.0f32, 1.0f32),
+        tricep_a: strain_c * (1.0f32 - elbow.bend),
+        farm_a: clamp(0.75f32 * elbow.bend + 0.35f32 * strain_c, 0.0f32, 1.0f32),
+        quad_a: strain_c * (1.0f32 - knee.bend),
+        calf_a: clamp(0.75f32 * knee.bend + 0.35f32 * strain_c, 0.0f32, 1.0f32),
+    }
+}
+
+priv fn flex_bulge(p: DynamicsVec, bone: FlexBone, side: DynamicsVec, peak: f32, w: f32, amp: f32) -> FlexDelta needs { Math } {
+    let zero = body_vec(0.0f32, 0.0f32, 0.0f32)
+    if amp < 0.00001f32 {
+        return FlexDelta { dp: zero, dn: zero }
+    }
+    let rel = dyn_sub(p, bone.a)
+    let along = dyn_dot(rel, bone.d)
+    let t = along / bone.len
+    let dt = dyn_abs(t - peak)
+    if dt >= w {
+        return FlexDelta { dp: zero, dn: zero }
+    }
+    let rad_v = dyn_sub(rel, dyn_mul(bone.d, along))
+    let rad_l = contact_length(rad_v)
+    if rad_l < 0.005f32 {
+        return FlexDelta { dp: zero, dn: zero }
+    }
+    let rad = dyn_mul(rad_v, 1.0f32 / rad_l)
+    let face = smooth(0.05f32, 0.70f32, dyn_dot(rad, side))
+    if face <= 0.0f32 {
+        return FlexDelta { dp: zero, dn: zero }
+    }
+    let s = 1.0f32 - dt / w
+    let bell = s * s * (3.0f32 - 2.0f32 * s)
+    let dbell = 6.0f32 * s * (1.0f32 - s) / w
+    let sign = if t < peak { 1.0f32 } else { -1.0f32 }
+    // Normal tilts opposite to the axial height gradient of the belly.
+    let tilt = clamp(-amp * face * dbell * sign / bone.len, -0.35f32, 0.35f32)
+    FlexDelta {
+        dp: dyn_mul(rad, amp * bell * face),
+        dn: dyn_mul(bone.d, tilt),
+    }
+}
+
+priv fn flex_preserve(j: FlexJoint, p_rest: DynamicsVec, p_world: DynamicsVec, d_bone: DynamicsVec, is_child: bool) -> FlexDelta needs { Math } {
+    let zero = body_vec(0.0f32, 0.0f32, 0.0f32)
+    if j.flex <= 0.05f32 {
+        return FlexDelta { dp: zero, dn: zero }
+    }
+    let rel_r = dyn_sub(p_rest, j.center_r)
+    let axial = dyn_abs(dyn_dot(rel_r, d_bone))
+    let zone = smooth(0.09f32, 0.02f32, axial) * smooth(0.05f32, 0.35f32, j.flex)
+    if zone <= 0.0f32 {
+        return FlexDelta { dp: zero, dn: zero }
+    }
+    let axis_r = if is_child { j.axis_cr } else { j.axis_pr }
+    let inward_r = if is_child { j.in_c_r } else { j.in_p_r }
+    let perp_r = contact_project(rel_r, axis_r)
+    let dist_r = contact_length(perp_r)
+    if dist_r < 0.005f32 {
+        return FlexDelta { dp: zero, dn: zero }
+    }
+    // Classify crease side in rest pose so collapsed vertices cannot flip sign.
+    let inside = smooth(0.0f32, 0.45f32, dyn_dot(dyn_mul(perp_r, 1.0f32 / dist_r), inward_r))
+    if inside <= 0.0f32 {
+        return FlexDelta { dp: zero, dn: zero }
+    }
+    let perp_w = contact_project(dyn_sub(p_world, j.center_w), j.axis_w)
+    let c1 = dyn_dot(perp_w, j.bisect_w)
+    let c2 = dyn_dot(perp_w, j.e2_w)
+    let t1 = maxf(c1, 0.0f32)
+    let d2 = Math.sqrt(t1 * t1 + c2 * c2)
+    let min_d = 0.72f32 * dist_r
+    if c1 >= 0.0f32 && d2 >= min_d {
+        return FlexDelta { dp: zero, dn: zero }
+    }
+    let target = if d2 < min_d {
+        if d2 < 0.0001f32 {
+            dyn_mul(j.bisect_w, min_d)
+        } else {
+            let s = min_d / d2
+            dyn_add(dyn_mul(j.bisect_w, t1 * s), dyn_mul(j.e2_w, c2 * s))
+        }
+    } else {
+        dyn_add(dyn_mul(j.bisect_w, t1), dyn_mul(j.e2_w, c2))
+    }
+    let gate = zone * inside
+    FlexDelta {
+        dp: dyn_mul(dyn_sub(target, perp_w), gate),
+        dn: dyn_mul(j.bisect_w, 0.12f32 * gate),
+    }
+}
+
+@export("grid_muscle_flex")
+pub fn muscle_flex(vertices: [SkinVertex], rest: [BodyBone], m: [BodyPlace], strain: f32, breath: f32, mut out: [SkinOut]) needs { Math } {
+    if rest.len() < 51u64 || m.len() < 51u64 { return }
+    let strain_c = clamp(strain, 0.0f32, 1.0f32)
+    let breath_c = clamp(breath, -1.0f32, 1.0f32)
+    let sides = [
+        flex_make_side(rest, m, BONE_ARM, strain_c),
+        flex_make_side(rest, m, BONE_ARM + BONE_SIDE, strain_c),
+    ]
+    let any_flex = sides[0u64].elbow.flex > 0.02f32 || sides[0u64].knee.flex > 0.02f32 || sides[1u64].elbow.flex > 0.02f32 || sides[1u64].knee.flex > 0.02f32
+    if !any_flex && strain_c < 0.0001f32 && dyn_abs(breath_c) < 0.0001f32 { return }
+
+    let hip_y = rest[0u64].a.y
+    let chest_top_y = maxf(rest[2u64].e.y, rest[2u64].a.y + 0.16f32)
+    let torso_h = maxf(chest_top_y - hip_y, 0.25f32)
+    let inv_pos = 1.0f32 / 20000.0f32
+    let zero = body_vec(0.0f32, 0.0f32, 0.0f32)
+    let count = if vertices.len() < out.len() { vertices.len() } else { out.len() }
+
+    for at in 0u64..count {
+        let v = vertices[at]
+        if v.slot != 0u8 { continue }
+        let b0 = v.b[0u64].to_u64()
+        if b0 == 3u64 || b0 == 4u64 || b0 >= 51u64 { continue }
+
+        let p_rest = body_vec(
+            v.p[0u64].to_f32() * inv_pos,
+            v.p[1u64].to_f32() * inv_pos,
+            v.p[2u64].to_f32() * inv_pos,
+        )
+        let o = out[at]
+        let dp_w = zero
+        let dn_w = zero
+
+        if b0 <= 2u64 {
+            if strain_c < 0.0001f32 && dyn_abs(breath_c) < 0.0001f32 { continue }
+            let u = (p_rest.y - hip_y) / torso_h
+            let chest_m = smooth(0.55f32, 0.78f32, u) * smooth(1.08f32, 0.88f32, u)
+            let belly_m = smooth(0.06f32, 0.28f32, u) * smooth(0.62f32, 0.42f32, u)
+            if chest_m <= 0.0f32 && belly_m <= 0.0f32 { continue }
+            let rad_xy = body_vec(p_rest.x, 0.0f32, p_rest.z)
+            let rad_l = contact_length(rad_xy)
+            if rad_l < 0.005f32 { continue }
+            let rad = dyn_mul(rad_xy, 1.0f32 / rad_l)
+            let front = smooth(0.05f32, 0.72f32, rad.x)
+            let belly_k = -0.004f32 * breath_c * belly_m * smooth(-0.15f32, 0.65f32, rad.x)
+            let strain_k = 0.004f32 * strain_c * minf(1.0f32, chest_m + belly_m) * front
+            let dp_r = dyn_add(
+                dyn_mul(rad, 0.0048f32 * breath_c * chest_m + belly_k + strain_k),
+                body_vec(0.0f32, 0.0036f32 * breath_c * chest_m, 0.0f32),
+            )
+            let tilt_y = (breath_c * 0.03f32 + strain_c * 0.04f32) * (0.5f32 - u) * minf(1.0f32, chest_m + belly_m)
+            dp_w = turn_apply(m[b0].r, dp_r)
+            dn_w = turn_apply(m[b0].r, body_vec(0.0f32, tilt_y, 0.0f32))
+        } else {
+            let side_idx = if b0 < BONE_ARM + BONE_SIDE { 0u64 } else { 1u64 }
+            let local = b0 - (BONE_ARM + side_idx * BONE_SIDE)
+            let sd = sides[side_idx]
+            let dp_r = zero
+            let dn_r = zero
+            let keep = FlexDelta { dp: zero, dn: zero }
+            if local == 0u64 {
+                let peak = mix(0.56f32, 0.40f32, sd.elbow.bend)
+                let bi = flex_bulge(p_rest, sd.uarm, sd.uarm.front, peak, 0.28f32, 0.011f32 * sd.bicep_a)
+                let tr = flex_bulge(p_rest, sd.uarm, dyn_mul(sd.uarm.front, -1.0f32), 0.46f32, 0.30f32, 0.005f32 * sd.tricep_a)
+                dp_r = dyn_add(bi.dp, tr.dp)
+                dn_r = dyn_add(bi.dn, tr.dn)
+                keep = flex_preserve(sd.elbow, p_rest, o.p, sd.uarm.d, false)
+            } else if local == 1u64 || local == 2u64 {
+                let fa = flex_bulge(p_rest, sd.farm, sd.farm.front, 0.32f32, 0.28f32, 0.005f32 * sd.farm_a)
+                dp_r = fa.dp
+                dn_r = fa.dn
+                keep = flex_preserve(sd.elbow, p_rest, o.p, sd.farm.d, true)
+            } else if local == 19u64 {
+                let qd = flex_bulge(p_rest, sd.thigh, sd.thigh.front, 0.50f32, 0.34f32, 0.008f32 * sd.quad_a)
+                dp_r = qd.dp
+                dn_r = qd.dn
+                keep = flex_preserve(sd.knee, p_rest, o.p, sd.thigh.d, false)
+            } else if local == 20u64 {
+                let cf = flex_bulge(p_rest, sd.shin, dyn_mul(sd.shin.front, -1.0f32), 0.34f32, 0.24f32, 0.007f32 * sd.calf_a)
+                dp_r = cf.dp
+                dn_r = cf.dn
+                keep = flex_preserve(sd.knee, p_rest, o.p, sd.shin.d, true)
+            } else {
+                continue
+            }
+            dp_w = dyn_add(turn_apply(m[b0].r, dp_r), keep.dp)
+            dn_w = dyn_add(turn_apply(m[b0].r, dn_r), keep.dn)
+        }
+
+        if dyn_dot(dp_w, dp_w) < 0.0000000001f32 && dyn_dot(dn_w, dn_w) < 0.00000001f32 { continue }
+        out[at] = SkinOut {
+            p: dyn_add(o.p, dp_w),
+            n: contact_unit(dyn_add(o.n, dn_w)),
+            u: o.u,
+            v: o.v,
+            c: o.c,
+            m: o.m,
+        }
+    }
+}
+
+test "muskel_flex keeps rest pose exact, lifts bicep on bend, preserves elbow, breathes, no NaN" {
+    provide { Math } {
+        let zero = body_vec(0.0f32, 0.0f32, 0.0f32)
+        let id_r = BodyTurn {
+            x: body_vec(1.0f32, 0.0f32, 0.0f32),
+            y: body_vec(0.0f32, 1.0f32, 0.0f32),
+            z: body_vec(0.0f32, 0.0f32, 1.0f32),
+        }
+        let id_p = BodyPlace { r: id_r, t: zero }
+        let rest = [BodyBone { a: zero, e: body_vec(0.0f32, -0.20f32, 0.0f32) }; 51]
+        rest[0u64] = BodyBone { a: body_vec(0.0f32, 0.0f32, 0.0f32), e: body_vec(0.0f32, 0.15f32, 0.0f32) }
+        rest[1u64] = BodyBone { a: body_vec(0.0f32, 0.15f32, 0.0f32), e: body_vec(0.0f32, 0.30f32, 0.0f32) }
+        rest[2u64] = BodyBone { a: body_vec(0.0f32, 0.30f32, 0.0f32), e: body_vec(0.0f32, 0.50f32, 0.0f32) }
+        rest[5u64] = BodyBone { a: body_vec(0.0f32, 0.50f32, -0.18f32), e: body_vec(0.0f32, 0.20f32, -0.18f32) }
+        rest[6u64] = BodyBone { a: body_vec(0.0f32, 0.20f32, -0.18f32), e: body_vec(0.0f32, 0.05f32, -0.18f32) }
+        rest[7u64] = BodyBone { a: body_vec(0.0f32, 0.05f32, -0.18f32), e: body_vec(0.0f32, -0.05f32, -0.18f32) }
+        rest[28u64] = BodyBone { a: body_vec(0.0f32, 0.50f32, 0.18f32), e: body_vec(0.0f32, 0.20f32, 0.18f32) }
+        rest[29u64] = BodyBone { a: body_vec(0.0f32, 0.20f32, 0.18f32), e: body_vec(0.0f32, 0.05f32, 0.18f32) }
+        rest[30u64] = BodyBone { a: body_vec(0.0f32, 0.05f32, 0.18f32), e: body_vec(0.0f32, -0.05f32, 0.18f32) }
+
+        let verts = [
+            // 0: left bicep belly
+            SkinVertex { p: [900i16, 7600i16, -3600i16], uv: [0u16; 2], n: [127i8, 0i8, 0i8], layer: 0u8, slot: 0u8, pad: 0u8, b: [5u8, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8] },
+            // 1: left elbow inner crease
+            SkinVertex { p: [800i16, 4200i16, -3600i16], uv: [0u16; 2], n: [127i8, 0i8, 0i8], layer: 0u8, slot: 0u8, pad: 0u8, b: [5u8, 6u8, 0u8, 0u8], w: [200u8, 55u8, 0u8, 0u8] },
+            // 2: chest front
+            SkinVertex { p: [2400i16, 8400i16, 0i16], uv: [0u16; 2], n: [127i8, 0i8, 0i8], layer: 0u8, slot: 0u8, pad: 0u8, b: [2u8, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8] },
+            // 3: belly front
+            SkinVertex { p: [2200i16, 4000i16, 0i16], uv: [0u16; 2], n: [127i8, 0i8, 0i8], layer: 0u8, slot: 0u8, pad: 0u8, b: [1u8, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8] },
+            // 4: shirt vertex (must be skipped)
+            SkinVertex { p: [900i16, 7600i16, -3600i16], uv: [0u16; 2], n: [127i8, 0i8, 0i8], layer: 0u8, slot: 1u8, pad: 0u8, b: [5u8, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8] },
+            // 5: head vertex (must be skipped)
+            SkinVertex { p: [1000i16, 12000i16, 0i16], uv: [0u16; 2], n: [127i8, 0i8, 0i8], layer: 0u8, slot: 0u8, pad: 0u8, b: [4u8, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8] },
+        ]
+        let base_out = [
+            SkinOut { p: body_vec(0.045f32, 0.38f32, -0.18f32), n: body_vec(1.0f32, 0.0f32, 0.0f32), u: 0.0f32, v: 0.0f32, c: [0u8; 4], m: [0u8; 4] },
+            SkinOut { p: body_vec(0.0f32, 0.20f32, -0.18f32), n: body_vec(1.0f32, 0.0f32, 0.0f32), u: 0.0f32, v: 0.0f32, c: [0u8; 4], m: [0u8; 4] },
+            SkinOut { p: body_vec(0.12f32, 0.42f32, 0.0f32), n: body_vec(1.0f32, 0.0f32, 0.0f32), u: 0.0f32, v: 0.0f32, c: [0u8; 4], m: [0u8; 4] },
+            SkinOut { p: body_vec(0.11f32, 0.20f32, 0.0f32), n: body_vec(1.0f32, 0.0f32, 0.0f32), u: 0.0f32, v: 0.0f32, c: [0u8; 4], m: [0u8; 4] },
+            SkinOut { p: body_vec(0.045f32, 0.38f32, -0.18f32), n: body_vec(1.0f32, 0.0f32, 0.0f32), u: 0.0f32, v: 0.0f32, c: [0u8; 4], m: [0u8; 4] },
+            SkinOut { p: body_vec(0.05f32, 0.60f32, 0.0f32), n: body_vec(1.0f32, 0.0f32, 0.0f32), u: 0.0f32, v: 0.0f32, c: [0u8; 4], m: [0u8; 4] },
+        ]
+
+        // Rest pose with zero strain and breath leaves all vertices within 0.1 mm.
+        let m_rest = [id_p; 51]
+        let out_rest = base_out
+        muscle_flex(verts, rest, m_rest, 0.0f32, 0.0f32, mut out_rest)
+        for i in 0u64..6u64 {
+            assert contact_length(dyn_sub(out_rest[i].p, base_out[i].p)) < 0.0001f32
+        }
+
+        // Left elbow bent 90 deg forward lifts bicep 5..12 mm and keeps elbow volume.
+        let m_bent = [id_p; 51]
+        let bend_r = turn_about(body_vec(0.0f32, 0.0f32, 1.0f32), 1.5707964f32)
+        m_bent[6u64] = place_about(bend_r, rest[6u64].a, rest[6u64].a)
+        m_bent[7u64] = place_about(bend_r, rest[6u64].a, rest[6u64].a)
+        let out_bent = base_out
+        muscle_flex(verts, rest, m_bent, 0.0f32, 1.0f32, mut out_bent)
+
+        let lift = out_bent[0u64].p.x - base_out[0u64].p.x
+        assert lift >= 0.005f32 && lift <= 0.012f32
+        let crease_r = contact_length(dyn_sub(body_vec(0.04f32, 0.21f32, -0.18f32), rest[6u64].a))
+        let crease_w = contact_length(dyn_sub(out_bent[1u64].p, rest[6u64].a))
+        assert crease_w >= 0.72f32 * crease_r - 0.0001f32
+        assert out_bent[2u64].p.x > base_out[2u64].p.x && out_bent[2u64].p.y > base_out[2u64].p.y
+        assert out_bent[3u64].p.x < base_out[3u64].p.x
+        assert contact_length(dyn_sub(out_bent[4u64].p, base_out[4u64].p)) < 0.00001f32
+        assert contact_length(dyn_sub(out_bent[5u64].p, base_out[5u64].p)) < 0.00001f32
+        for i in 0u64..6u64 {
+            assert out_bent[i].p.x == out_bent[i].p.x
+            assert out_bent[i].p.y == out_bent[i].p.y
+            assert out_bent[i].p.z == out_bent[i].p.z
+            assert out_bent[i].n.x == out_bent[i].n.x
+            assert dyn_abs(contact_length(out_bent[i].n) - 1.0f32) < 0.001f32
+        }
+    }
+}

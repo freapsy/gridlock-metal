@@ -1420,7 +1420,7 @@ int main(int argc, char **argv) {
       for(auto &c:viewmodel.brass)c.age=10;
       auto hit=[&](vec3 p){
         auto &c=viewmodel.brass[0];
-        c={p,{0,-3,0},0,0,.019f,0};
+        c=Viewmodel::spent(p,{0,-3,0},.019f);
         long n=snd.notes;
         viewmodel.animateCases(DT);
         return fired(SX_CASING,n);
@@ -2893,7 +2893,7 @@ int main(int argc, char **argv) {
     if (only == "bolt") {  // the right hand works the bolt: one shot in steps of 1/20 s, as he sees it, from the right and from above
       calm();
       float gap;
-      gBodies.pinch(player.look, 1, Viewmodel::BEND[Viewmodel::P_KNOB], Viewmodel::THUMB[Viewmodel::P_KNOB], &gap);
+      Viewmodel::knob(true, &gap);
       printf("thumb to index finger %.1f mm\n", gap * 1000);
       check(gap > .036f && gap < .050f, "thumb and index finger close on the knob");  // 28 mm of steel and two finger pads
       press(K_6), step(53);
@@ -3893,7 +3893,7 @@ int main(int argc, char **argv) {
     f.settle(.42f,true); f.fired(true,0,r);
     check(second!=first && first==f.impulseSide && f.burstIndex==1, "SMG pattern resets after the trigger rests");
     auto &c=viewmodel.brass[0];
-    c={{-33,.5f,0},{.4f,0,.1f},0,0,.019f,0};
+    c=Viewmodel::spent({-33,.5f,0},{.4f,0,.1f},.019f);
     for(int i=0;i<195;i++) viewmodel.animateCases(DT);
     check(c.bounces==3 && fabsf(c.p.y-.005f)<.03f,"spent case settles on pavement");
     for(int i=0;i<270;i++) viewmodel.animateCases(DT);

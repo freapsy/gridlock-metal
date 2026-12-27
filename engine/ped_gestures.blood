@@ -351,6 +351,89 @@ pub fn pedestrian_gestures(mut k: PedSkeleton, n: PedGesture) needs { Math, FpsT
     k.j[4] = pose_offset(k.j[3], contact_unit(look), 0.2 * n.scale)
 }
 
+
+// Preserve the fitted hand arc for the pier character. The loose hand is
+// already modelled with flexed fingers, and the flat male idle misses the hip.
+@export("grid_ped_pier_stance")
+pub fn ped_pier_stance(mut k: PedSkeleton, n: PedGesture) needs { Math, FpsTrig } {
+    if n.seated || n.hold != 0 || n.kit != 0 || n.weight > 0.01 { return }
+    let free = 1.0 - smooth(0.0, 0.45, maxf(maxf(n.react,n.cheer),n.clap))
+    let still = (1.0 - smooth(0.03,1.10,n.speed)) * free
+    let f = ped_heading(n.yaw)
+    let r = ped_side(f)
+    // The generic idle is halfway through a stride. At rest use the fitted
+    // support points in metres, fading back to the clip as soon as she walks.
+    // Ground probes in the host run after this blend, including on steps.
+    let hips = gesture_raise(n.position,0.87305)
+    k.j[0] = pose_offset(k.j[0],dyn_sub(hips,k.j[0]),still)
+    for side in 0u64..2u64 {
+        let o = 11u64+3u64*side
+        let outer = dyn_mul(r,motion_axis(side))
+        let hip = pose_offset(hips,outer,0.102)
+        let knee = pose_offset(pose_offset(gesture_raise(hips,-0.407),outer,0.075),f,0.010)
+        let sole = pose_offset(pose_offset(n.position,outer,0.072),f,-0.017)
+        let ankle = gesture_raise(sole,0.082)
+        let toe = pose_offset(pose_offset(ankle,f,0.127),outer,0.011)
+        k.j[o] = pose_offset(k.j[o],dyn_sub(hip,k.j[o]),still)
+        k.j[o+1] = pose_offset(k.j[o+1],dyn_sub(knee,k.j[o+1]),still)
+        k.j[o+2] = pose_offset(k.j[o+2],dyn_sub(ankle,k.j[o+2]),still)
+        k.j[17+side] = pose_offset(k.j[17+side],dyn_sub(toe,k.j[17+side]),still)
+        k.j[19+side] = pose_offset(k.j[19+side],dyn_sub(sole,k.j[19+side]),still)
+    }
+    let upper = gesture_raise(hips,0.358)
+    let neck = gesture_raise(hips,0.515)
+    let head = pose_offset(gesture_raise(hips,0.644), f, 0.046)
+    let look = dyn_sub(k.j[4],k.j[3])
+    k.j[1] = pose_offset(k.j[1],dyn_sub(upper,k.j[1]),still*0.93)
+    k.j[2] = pose_offset(k.j[2],dyn_sub(neck,k.j[2]),still*0.93)
+    k.j[3] = pose_offset(k.j[3],dyn_sub(head,k.j[3]),still*0.95)
+    let direct = still*0.91*(1.0-smooth(0.0,0.28,dyn_abs(n.gaze)))
+    k.j[4] = dyn_add(k.j[3],pose_offset(look,dyn_sub(dyn_mul(f,0.2),look),direct))
+    for side in 0u64..2u64 {
+        let o = 5u64+3u64*side
+        let outer = dyn_mul(r, motion_axis(side))
+        // Metres relative to the hip centre of the fitted studio rig.
+        let sh = pose_offset(gesture_raise(hips,0.442),outer,0.162)
+        let el = pose_offset(pose_offset(gesture_raise(hips,0.190),outer,0.202),f,-0.005)
+        let hand = pose_offset(pose_offset(gesture_raise(hips,-0.026),outer,0.253),f,0.044)
+        k.j[o] = pose_offset(k.j[o],dyn_sub(sh,k.j[o]),still)
+        k.j[o+1] = pose_offset(k.j[o+1],dyn_sub(el,k.j[o+1]),still)
+        let wrist = pose_offset(k.j[o+2],dyn_sub(hand,k.j[o+2]),still)
+        let lateral = dyn_dot(dyn_sub(wrist,hips),outer)
+        let across = dyn_abs(dyn_dot(dyn_sub(wrist,hips),f))
+        let margin = 0.254 - smooth(0.09,0.245,across)*0.064
+        let offset = clamp(margin-lateral,0.0,0.10)*free
+        k.j[o+1] = pose_offset(k.j[o+1],outer,offset*0.44)
+        k.j[o+2] = pose_offset(wrist,outer,offset)
+        k.j[21+side] = gesture_raise(k.j[o+2],-0.069)
+    }
+}
+
+test "pier rest separates both wrists, preserves held poses and blends into walking" {
+    provide { Math, FpsTrig } {
+        let v = body_vec(0.0,0.0,0.0)
+        let k = PedSkeleton { j: [v; 23] }
+        let n = PedGesture { position:v, pet:v, chest:v, head:v, gaze_axis:v,
+            scale:1.0, time:0.0, yaw:0.0, gaze:0.0, weight:0.0, talk:0.0, clap:0.0, cheer:0.0,
+            react:0.0, phase:0.0, speed:0.0, dance:0.0, id:2, hold:HD_CALL, kit:0, loaded:false, seated:false }
+        ped_pier_stance(mut k,n)
+        assert k.j[7].z == 0.0
+        n.hold = 0
+        ped_pier_stance(mut k,n)
+        assert k.j[7].z < -0.25 && k.j[10].z > 0.25
+        assert dyn_abs(k.j[7].y-k.j[10].y)<0.0001
+        assert dyn_abs(k.j[11].x-k.j[14].x)<0.0001 && dyn_abs(k.j[0].y-0.87305)<0.0001
+        assert k.j[19].y == 0.0 && k.j[20].y == 0.0
+        assert dyn_abs(k.j[15].x-0.010)<0.0001
+        n.speed = 1.32
+        k.j[15] = body_vec(0.13,0.22,0.09)
+        k.j[7] = body_vec(0.33,0.06,-0.23)
+        ped_pier_stance(mut k,n)
+        assert k.j[7].x == 0.33 && k.j[7].z == -0.23
+        assert k.j[15].x == 0.13 && k.j[15].y == 0.22
+    }
+}
+
 test "ped gestures clamp the wrist before a full grip" {
     provide { Math } {
         let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }

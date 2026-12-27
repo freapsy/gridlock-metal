@@ -1,0 +1,289 @@
+namespace gridlock
+
+priv const SLEEVE_PI: f32 = 3.1415927f32
+priv const SLEEVE_SCALE: f32 = 20000.0f32
+
+priv fn sleeve_pos(v: SkinVertex) -> DynamicsVec {
+    body_vec(v.p[0].to_f32() / SLEEVE_SCALE, v.p[1].to_f32() / SLEEVE_SCALE, v.p[2].to_f32() / SLEEVE_SCALE)
+}
+
+priv fn sleeve_arm(v: SkinVertex, lo: u64) -> bool {
+    let b = v.b[0].to_u64()
+    b >= lo && b < lo + 19u64
+}
+
+priv fn sleeve_along(p: DynamicsVec, ea: DynamicsVec, ed: DynamicsVec, dd: f32) -> f32 {
+    dyn_dot(dyn_sub(p, ea), ed) / dd
+}
+
+priv fn sleeve_mine(sv: SkinVertex, lo: u64, cloth: bool, cut: f32, ea: DynamicsVec, ed: DynamicsVec, dd: f32) -> bool {
+    if !sleeve_arm(sv, lo) { return false }
+    if cloth { sv.slot != 0u8 } else { sleeve_along(sleeve_pos(sv), ea, ed, dd) > cut - 0.16f32 }
+}
+
+priv fn sleeve_p16(q: DynamicsVec) -> [i16; 3] {
+    [q.x.to_i32().to_i16(), q.y.to_i32().to_i16(), q.z.to_i32().to_i16()]
+}
+
+priv fn sleeve_n8(n: DynamicsVec) -> [i8; 3] {
+    [n.x.to_i32().to_i8(), n.y.to_i32().to_i8(), n.z.to_i32().to_i8()]
+}
+
+priv fn sleeve_vtx(
+    src: SkinVertex, ea: DynamicsVec, ed: DynamicsVec, dd: f32, u: DynamicsVec,
+    back: DynamicsVec, farm: u8, hand_b: u8, cloth: bool, cut: f32, hem: f32
+) -> SkinVertex needs { Math } {
+    let sv = src
+    if sv.slot == 0u8 {
+        // Close-up skin shader uses pad to place veins and hair on the back of the hand.
+        let n = body_vec(sv.n[0].to_f32() / 127.0f32, sv.n[1].to_f32() / 127.0f32, sv.n[2].to_f32() / 127.0f32)
+        sv.pad = (40.0f32 + 215.0f32 * clamp(dyn_dot(n, back) * 0.8f32 + 0.35f32, 0.0f32, 1.0f32)).to_i32().to_u8()
+    }
+    if !cloth { return sv }
+    let p = sleeve_pos(sv)
+    let t = sleeve_along(p, ea, ed, dd)
+    if cut > 0.8f32 && t > 0.35f32 && t <= cut {
+        // Narrow a long sleeve smoothly down to its wrist cuff.
+        let o = contact_project(dyn_sub(p, ea), u)
+        let w = contact_length(o)
+        let nw = mix(w, minf(w, hem + 0.004f32), smooth(0.35f32, cut, t))
+        sv.p = sleeve_p16(dyn_mul(dyn_sub(p, dyn_mul(o, 1.0f32 - nw / maxf(w, 0.0001f32))), SLEEVE_SCALE))
+    }
+    let cuff = cut > 0.8f32 && t > cut - 0.07f32
+    if cuff || t > cut {
+        let out = contact_unit(contact_project(dyn_sub(sleeve_pos(sv), ea), u))
+        let z = 0.0f32
+        let r = 0.0f32
+        let nrm = out
+        if cuff {
+            z = mix(t, cut + 0.02f32, smooth(cut - 0.07f32, cut - 0.03f32, t))
+            r = hem + 0.003f32
+            // Blend cuff weights toward the hand so a bent wrist does not poke through.
+            let hand = (120.0f32 * smooth(cut - 0.07f32, cut - 0.02f32, t)).to_i32()
+            sv.b = [farm, hand_b, sv.b[2], sv.b[3]]
+            sv.w = [(255i32 - hand).to_u8(), hand.to_u8(), 0u8, 0u8]
+        } else {
+            let s = clamp((t - cut) / 0.42f32, 0.0f32, 1.0f32)
+            z = cut + 0.055f32 * Math.sin(SLEEVE_PI * 0.5f32 * minf(1.0f32, s * 1.6f32))
+            r = hem + 0.0045f32 * Math.sin(SLEEVE_PI * minf(1.0f32, s * 1.5f32)) - 0.012f32 * smooth(0.6f32, 1.0f32, s)
+            nrm = contact_unit(dyn_add(out, dyn_mul(u, s * 1.4f32)))
+            sv.b = [farm, sv.b[1], sv.b[2], sv.b[3]]
+            sv.w = [255u8, 0u8, sv.w[2], sv.w[3]]
+        }
+        sv.p = sleeve_p16(dyn_mul(dyn_add(dyn_add(ea, dyn_mul(ed, z)), dyn_mul(out, r)), SLEEVE_SCALE))
+        sv.n = sleeve_n8(dyn_mul(nrm, 127.0f32))
+    }
+    sv
+}
+
+@export("grid_sleeve_reach") pub fn sleeve_reach(cloth: [SkinVertex], fore: BodyBone) -> f32 {
+    let ed = dyn_sub(fore.e, fore.a)
+    let dd = dyn_dot(ed, ed)
+    let reach = 0.0f32
+    for j in 0u64..cloth.len() {
+        let sv = cloth[j]
+        if sv.slot != 0u8 && sleeve_arm(sv, BONE_ARM) {
+            reach = maxf(reach, sleeve_along(sleeve_pos(sv), fore.a, ed, dd))
+        }
+    }
+    reach
+}
+
+@export("grid_sleeve_cut") pub fn sleeve_cut(
+    from: [SkinVertex], order: [u16], fore: BodyBone, back: DynamicsVec,
+    side: i32, cloth: bool, cut: f32, mut v: [SkinVertex], mut i: [u16]
+) -> SkinSize needs { Math } {
+    let lo = BONE_ARM + side.to_u64() * BONE_SIDE
+    let ed = dyn_sub(fore.e, fore.a)
+    let dd = dyn_dot(ed, ed)
+    let u = contact_unit(ed)
+    let hem = 0.0f32
+    let rim = 0i32
+    if cloth {
+        for j in 0u64..from.len() {
+            let sv = from[j]
+            if sv.slot != 0u8 && sleeve_arm(sv, lo) {
+                let p = sleeve_pos(sv)
+                let t = sleeve_along(p, fore.a, ed, dd)
+                if t > cut - 0.10f32 && t < cut {
+                    hem = hem + contact_length(contact_project(dyn_sub(p, fore.a), u))
+                    rim = rim + 1i32
+                }
+            }
+        }
+    }
+    hem = if rim > 0i32 { hem / rim.to_f32() } else { 0.045f32 }
+    if cut > 0.8f32 { hem = clamp(hem, 0.040f32, 0.043f32) }
+    let at = Vec.filled<i32>(from.len(), -1i32)
+    let nv = 0u64
+    let ni = 0u64
+    let farm = (lo + 1u64).to_u8()
+    let hand_b = (lo + 3u64).to_u8()
+    let tri = 0u64
+    while tri + 2u64 < order.len() {
+        let cs = [order[tri].to_u64(), order[tri + 1u64].to_u64(), order[tri + 2u64].to_u64()]
+        let keep = true
+        for c in 0u64..3u64 {
+            if !sleeve_mine(from[cs[c]], lo, cloth, cut, fore.a, ed, dd) { keep = false }
+        }
+        if keep {
+            for c in 0u64..3u64 {
+                let idx = cs[c]
+                if at[idx] < 0i32 {
+                    at[idx] = nv.to_i32()
+                    v[nv] = sleeve_vtx(from[idx], fore.a, ed, dd, u, back, farm, hand_b, cloth, cut, hem)
+                    nv = nv + 1u64
+                }
+                i[ni] = at[idx].to_u16()
+                ni = ni + 1u64
+            }
+        }
+        tri = tri + 3u64
+    }
+    SkinSize { v: nv, i: ni, x: 0u64 }
+}
+
+// The vertex half way along an edge, on the round the normals at its ends describe.
+priv fn sleeve_half(a: SkinVertex, b: SkinVertex) -> SkinVertex needs { Math } {
+    let pa = sleeve_pos(a)
+    let d = dyn_sub(sleeve_pos(b), pa)
+    let na = body_vec(a.n[0].to_f32(), a.n[1].to_f32(), a.n[2].to_f32())
+    let nb = body_vec(b.n[0].to_f32(), b.n[1].to_f32(), b.n[2].to_f32())
+    let n = contact_unit(dyn_add(na, nb))
+    let sv = a
+    let lift = clamp(dyn_dot(dyn_sub(nb, na), d) / 127.0f32 * 0.125f32, -0.004f32, 0.004f32)
+    sv.p = sleeve_p16(dyn_mul(dyn_add(dyn_add(pa, dyn_mul(d, 0.5f32)), dyn_mul(n, lift)), SLEEVE_SCALE))
+    sv.n = sleeve_n8(dyn_mul(n, 127.0f32))
+    for k in 0u64..2u64 { sv.uv[k] = ((a.uv[k].to_u32() + b.uv[k].to_u32()) / 2u32).to_u16() }
+    sv.pad = ((a.pad.to_u32() + b.pad.to_u32()) / 2u32).to_u8()
+    // The weights of both ends, halved; the four heaviest bones stay, heaviest first.
+    let bone = [0u8; 8]
+    let load = [0i32; 8]
+    let n_b = 0u64
+    for e in 0u64..8u64 {
+        let q = if e < 4u64 { a } else { b }
+        let w = q.w[e % 4u64].to_i32()
+        if w == 0i32 { continue }
+        let at = 0u64
+        while at < n_b && bone[at] != q.b[e % 4u64] { at += 1u64 }
+        if at == n_b { n_b += 1u64 }
+        bone[at] = q.b[e % 4u64]
+        load[at] += w
+    }
+    let left = 255i32
+    let sum = 0i32
+    for k in 0u64..n_b { sum += load[k] }
+    for k in 0u64..4u64 {
+        let top = 0u64
+        for j in 0u64..8u64 { if load[j] > load[top] { top = j } }
+        let w = if load[top] == 0i32 { 0i32 } else { minf((load[top] * 255i32 / sum + 1i32).to_f32(), left.to_f32()).to_i32() }
+        sv.b[k] = bone[top]
+        sv.w[k] = w.to_u8()
+        left -= w
+        load[top] = 0i32
+    }
+    sv.w[0u64] = (sv.w[0u64].to_i32() + left).to_u8()
+    sv
+}
+
+// Every triangle of cloth becomes four, so that a sleeve or a jacket near the eye is round and has room for folds.
+@export("grid_sleeve_fine") pub fn sleeve_fine(size: SkinSize, mut v: [SkinVertex], mut i: [u16]) -> SkinSize needs { Math } {
+    let mids = Map.new<u64, u16>()
+    let nv = size.v
+    let ni = size.i
+    let t = 0u64
+    while t < size.i {
+        let c = [i[t], i[t + 1u64], i[t + 2u64]]
+        let cloth = true
+        for k in 0u64..3u64 {
+            let slot = v[c[k].to_u64()].slot
+            cloth = cloth && (slot == 1u8 || slot == 2u8 || slot == 9u8)
+        }
+        if !cloth { t += 3u64; continue }
+        let m = [0u16; 3]
+        for k in 0u64..3u64 {
+            let a = c[k].to_u64()
+            let b = c[(k + 1u64) % 3u64].to_u64()
+            let key = if a < b { a * 65536u64 + b } else { b * 65536u64 + a }
+            if mids.lookup(key) is .Some(found) {
+                m[k] = found
+            } else {
+                v[nv] = sleeve_half(v[a], v[b])
+                m[k] = nv.to_u16()
+                mids.insert(key, m[k])
+                nv += 1u64
+            }
+        }
+        for k in 0u64..3u64 {
+            i[ni] = c[k]
+            i[ni + 1u64] = m[k]
+            i[ni + 2u64] = m[(k + 2u64) % 3u64]
+            ni += 3u64
+            i[t + k] = m[k]
+        }
+        t += 3u64
+    }
+    SkinSize { v: nv, i: ni, x: 0u64 }
+}
+
+priv fn sleeve_mk(p: [i16; 3], n: [i8; 3], slot: u8, b0: u8) -> SkinVertex {
+    SkinVertex {
+        p: p, uv: [0u16, 0u16], n: n, layer: 0u8, slot: slot, pad: 0u8,
+        b: [b0, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8]
+    }
+}
+
+test "sleeve reach and skin cut" {
+    provide { Math } {
+        let fore = BodyBone { a: body_vec(0.0f32, 0.0f32, 0.0f32), e: body_vec(0.0f32, 0.25f32, 0.0f32) }
+        let from = [
+            sleeve_mk([0i16, 4000i16, 0i16], [0i8, 0i8, 127i8], 0u8, 6u8),
+            sleeve_mk([0i16, 4000i16, 0i16], [0i8, 0i8, -127i8], 0u8, 6u8),
+            sleeve_mk([0i16, 4000i16, 0i16], [0i8, 127i8, 0i8], 0u8, 6u8),
+            sleeve_mk([1000i16, 3000i16, 0i16], [127i8, 0i8, 0i8], 1u8, 6u8)
+        ]
+        let order = [0u16, 1u16, 2u16, 0u16, 1u16, 3u16]
+        let ov = [sleeve_mk([0i16, 0i16, 0i16], [0i8, 0i8, 0i8], 0u8, 0u8); 4]
+        let oi = [0u16; 6]
+        assert dyn_abs(sleeve_reach(from, fore) - 0.6f32) < 0.001f32
+        let sz = sleeve_cut(from, order, fore, body_vec(0.0f32, 0.0f32, 1.0f32), 0i32, false, 0.8f32, mut ov, mut oi)
+        assert sz.v == 3u64 && sz.i == 3u64 && ov[0].pad == 255u8 && ov[1].pad == 40u8 && ov[2].pad == 115u8
+    }
+}
+
+test "sleeve cuff and roll" {
+    provide { Math } {
+        let fore = BodyBone { a: body_vec(0.0f32, 0.0f32, 0.0f32), e: body_vec(0.0f32, 0.25f32, 0.0f32) }
+        let from = [
+            sleeve_mk([1000i16, 4000i16, 0i16], [127i8, 0i8, 0i8], 1u8, 29u8),
+            sleeve_mk([1000i16, 4500i16, 0i16], [127i8, 0i8, 0i8], 1u8, 29u8),
+            sleeve_mk([1000i16, 5500i16, 0i16], [127i8, 0i8, 0i8], 1u8, 29u8)
+        ]
+        let order = [0u16, 1u16, 2u16]
+        let ov = [sleeve_mk([0i16, 0i16, 0i16], [0i8, 0i8, 0i8], 0u8, 0u8); 3]
+        let oi = [0u16; 3]
+        let sz1 = sleeve_cut(from, order, fore, body_vec(0.0f32, 0.0f32, 1.0f32), 1i32, true, 0.9f32, mut ov, mut oi)
+        assert sz1.v == 3u64 && ov[0].p[0] < 1000i16 && ov[1].p[0] >= 919i16 && ov[1].p[0] <= 920i16
+        assert ov[1].p[1] >= 4599i16 && ov[1].p[1] <= 4600i16 && ov[1].b[1] == 31u8 && ov[1].w[0] == 135u8 && ov[1].w[1] == 120u8
+        let sz2 = sleeve_cut(from, order, fore, body_vec(0.0f32, 0.0f32, 1.0f32), 1i32, true, 0.7f32, mut ov, mut oi)
+        assert sz2.v == 3u64 && ov[0].b[0] == 29u8 && ov[0].w[0] == 255u8 && ov[0].w[1] == 0u8 && ov[0].n[1] > 0i8
+    }
+}
+
+test "sleeve_fine splits a triangle into four on shared edges" {
+    provide { Math } {
+        let v = [sleeve_mk([0i16, 0i16, 0i16], [0i8, 0i8, 127i8], 1u8, 6u8); 16]
+        v[1u64] = sleeve_mk([800i16, 0i16, 0i16], [0i8, 0i8, 127i8], 1u8, 7u8)
+        v[2u64] = sleeve_mk([0i16, 800i16, 0i16], [0i8, 0i8, 127i8], 1u8, 6u8)
+        v[3u64] = sleeve_mk([800i16, 800i16, 0i16], [0i8, 0i8, 127i8], 1u8, 7u8)
+        let i = [0u16; 24]
+        i[1u64] = 1u16
+        i[2u64] = 2u16
+        i[3u64] = 2u16
+        i[4u64] = 1u16
+        i[5u64] = 3u16
+        let n = sleeve_fine(SkinSize { v: 4u64, i: 6u64, x: 0u64 }, mut v, mut i)
+        assert n.v == 9u64 && n.i == 24u64
+        assert v[4u64].p[0u64] == 400i16 && v[4u64].w[0u64].to_i32() + v[4u64].w[1u64].to_i32() == 255i32
+    }
+}

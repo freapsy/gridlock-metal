@@ -1,9 +1,22 @@
 #pragma once
+#include "pier_pixels.h"
 // GRIDLOCK_RIDE=1: the real game in its real window plays half a minute by itself (walk, run, aim, fire, reload, rain at night), reports how evenly the
 // pictures came and quits. Nothing is saved. GRIDLOCK_RIDE=/some/dir also writes ride.txt there. Included by game.h, before Window.
 // GRIDLOCK_HOLD=80: stays in the afternoon and lasts that many seconds, long enough to read the battery's meter meanwhile.
 struct TestRide {
   const char *on = getenv("GRIDLOCK_RIDE");
+  bool pier = getenv("GRIDLOCK_PIER_PREVIEW") && !strcmp(getenv("GRIDLOCK_PIER_PREVIEW"),"1");
+  // Keep the 2-D HUD and mouse in backing pixels. Only the 3-D pass
+  // supersamples. Explicit native remains available for slower machines.
+  const char *pixels = pier ? getenv("GRIDLOCK_PIER_PIXELS") : nullptr;
+  bool fixed() const {
+    // Don't override non-Pier benchmarks or their adaptive quality settings.
+    return front.quality>=2 && (pier || (!on && gMetal));
+  }
+  float resolution(int w, int h, float adaptive) const {
+    if (!fixed()) return front.sceneScale(w) * adaptive;
+    return pierSceneScale(w,h,front.quality,pixels);
+  }
   const double hold = getenv("GRIDLOCK_HOLD") ? atof(getenv("GRIDLOCK_HOLD")) : 0;
   double t0 = 0, last = 0;
   std::vector<float> gap[2], cpu[2], gpu[2];
@@ -11,6 +24,23 @@ struct TestRide {
   size_t covered = 0;  // pictures while the window could not be seen: then the game rests and the numbers say nothing
   bool over = false;
   void step(double now, float work, bool seen, int pw, int ph, Input &in, Held &held) {
+    // Optional playable visit. Both the interactive launcher and the automated
+    // window test stream the same pier and use ordinary NPC population.
+    if (pier) {
+      if (stage<0) {
+        stage=0;
+        front.leave();
+        game.mode=Game::PLAY;
+        gEnv.hour=15; gEnv.rate=0; front.sky=1; gEnv.rain=gEnv.wet=0;
+        const vec3 at{-471.5f,CURB,-288.f};
+        W.stream(at,{0,0,-1},true);
+        fps.on=true;
+        player.toFoot(at,-PI*.5f);
+        cam.yaw=mcam.yaw=-PI*.5f;
+        mcam.pitch=0;
+      }
+      if (!on) return;
+    }
     if (!on || over) return;
     if (!t0) t0 = last = now;
     const double t = now - t0;
@@ -19,6 +49,26 @@ struct TestRide {
     covered += k >= 0 && !seen;
     if (k >= 0) gap[k].push_back((float)(now - last) * 1000), cpu[k].push_back(work), gpu[k].push_back(R.gpuMs);
     last = now;
+    if (pier) {
+      if(t>3.5 && stage==0){
+        int count=0;
+        for(const auto &n:life.npc) if(n.on && n.look.fem && n.look.suit==Bodies::SU_BARE) {
+          ++count;
+          fprintf(stderr,"Pier visitor %.2f %.2f %.2f, distance %.2f m\n",n.p.x,n.p.y,n.p.z,len(n.p-hero.p));
+        }
+        fprintf(stderr,"Pier window count %d\n",count);
+        if(*on=='/') shot("pier.ppm");
+        stage=1;
+      }
+      if(t>8.) {
+        const auto &frames=gap[0];
+        const float worst=frames.empty()?0.f:*std::max_element(frames.begin(),frames.end());
+        fprintf(stderr,"Pier sample %zu frames, longest %.1f ms, window %d x %d\n",frames.size(),worst,w,h);
+        report();
+        over=true;
+      }
+      return;
+    }
     bool d[K_COUNT] = {};
     auto once = [&](int s, double at, const std::function<void()> &f) {
       if (stage < s && t >= at && !(hold > 0 && s > 5)) stage = s, f();
@@ -60,7 +110,7 @@ struct TestRide {
   void report() {
     auto q = [](std::vector<float> v, double k) { return v.empty() ? 0.f : (std::sort(v.begin(), v.end()), v[(size_t)(k * (v.size() - 1))]); };
     std::string s;
-    for (int k = 0; k < 2; k++) {
+    for (int k = 0; k < (pier ? 1 : 2); k++) {
       float sum = 0;
       for (float g : gap[k]) sum += g;
       s += fmt("%s %s  %d x %d  %.1f FPS  between pictures %.1f / %.1f / %.1f ms  CPU %.1f / %.1f  GPU %.1f / %.1f   (median / 95%% / 99%%)\n", gMetal ? "Metal " : "OpenGL",

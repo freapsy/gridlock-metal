@@ -59,7 +59,6 @@ priv fn palm_depth(mut rays: [PalmRay], count: u64) -> f32 {
 
 // A tenth of the palm may give way. A sparse contact leaves the pose
 // untouched and reports the same "unsupported" distance to the caller.
-@export("grid_hand_fit_palm")
 pub fn hand_fit_palm(crease: DynamicsVec, outward: DynamicsVec, faces: [PalmFace],
                      mut rays: [PalmRay]) -> PalmSeat {
     let unsupported = PalmSeat { crease:crease, away:1.0 }

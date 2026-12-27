@@ -1,0 +1,141 @@
+namespace gridlock
+
+priv fn arm_bone(rest: [BodyBone], mut m: [BodyPlace], i: u64, from: BodyTurn, a: DynamicsVec, e: DynamicsVec) -> BodyTurn needs { Math } {
+    let r = dyn_sub(rest[i].e, rest[i].a)
+    let u = contact_unit(r)
+    let d = dyn_sub(e, a)
+    let t = turn_mul(turn_arc(contact_unit(turn_apply(from, u)), contact_unit(d)), from)
+    m[i] = place_about(turn_stretch(t, u, contact_length(d) / contact_length(r)), rest[i].a, a)
+    t
+}
+
+@export("grid_arm_pose")
+pub fn arm_pose(rest: [BodyBone], side: i32, sh: DynamicsVec, el: DynamicsVec, wr: DynamicsVec, h: BodyTurn, bend: [f32], thumb: [DynamicsVec], mut m: [BodyPlace]) needs { Math } {
+    let s = side.to_u64()
+    let o = BONE_ARM + s * BONE_SIDE
+    let hr = body_hand_rest(rest, s)
+    let big_h = turn_mul(h, turn_flip(hr))
+    let fd = contact_unit(dyn_sub(wr, el))
+    // The arm follows the hand: half of the turn between them is taken back towards the elbow.
+    let fa = arm_bone(rest, mut m, o + 2u64, big_h, el, wr)
+    let t0 = contact_unit(contact_project(turn_apply(fa, hr.z), fd))
+    let dn = contact_unit(contact_project(body_vec(0.0f32, 1.0f32, 0.0f32), fd))
+    let tw = clamp(Math.atan2(dyn_dot(contact_cross(t0, dn), fd), dyn_dot(t0, dn)), -1.0f32, 1.0f32) * 0.5f32
+    let twist = turn_about(fd, tw)
+    m[o + 1u64] = place_about(turn_mul(twist, m[o + 2u64].r), rest[o + 1u64].a, el)
+    arm_bone(rest, mut m, o, turn_mul(twist, fa), sh, el)
+    let uarm = m[o]
+    for i in 0u64..m.len() {
+        if i < o || i >= o + 19u64 {
+            m[i] = uarm
+        }
+    }
+    m[o + 3u64] = place_about(big_h, rest[o + 3u64].a, wr)
+
+    let ang = [0.0f32; 15]
+    for f in 1u64..5u64 {
+        let was = 0.0f32
+        for k in 0u64..3u64 {
+            let i = o + 4u64 + f * 3u64 + k
+            let sv = clamp(-dyn_dot(contact_unit(dyn_sub(rest[i].e, rest[i].a)), hr.y), -1.0f32, 1.0f32)
+            let now = Math.atan2(sv, Math.sqrt(maxf(0.0f32, (1.0f32 - sv) * (1.0f32 + sv))))
+            ang[f * 3u64 + k] = bend[(f - 1u64) * 3u64 + k] - (now - was)
+            was = now
+        }
+    }
+    body_curl(rest, mut m, s, ang)
+    for k in 0u64..3u64 {
+        let i = o + 4u64 + k
+        let q = if k > 0u64 { dyn_sub(thumb[k + 2u64], thumb[k + 1u64]) } else { dyn_sub(thumb[2u64], thumb[0u64]) }
+        let d = contact_unit(turn_apply(h, q))
+        let from = if k > 0u64 { m[i - 1u64] } else { m[o + 3u64] }
+        let r = turn_mul(turn_arc(contact_unit(turn_apply(from.r, dyn_sub(rest[i].e, rest[i].a))), d), from.r)
+        m[i] = place_about(r, rest[i].a, place_apply(from, rest[i].a))
+    }
+}
+
+priv fn arm_vec_finite(v: DynamicsVec) -> bool {
+    v.x == v.x && v.y == v.y && v.z == v.z
+}
+
+priv fn arm_place_finite(p: BodyPlace) -> bool {
+    arm_vec_finite(p.r.x) && arm_vec_finite(p.r.y) && arm_vec_finite(p.r.z) && arm_vec_finite(p.t)
+}
+
+priv fn arm_mirror_z(v: DynamicsVec) -> DynamicsVec {
+    body_vec(v.x, v.y, -v.z)
+}
+
+priv fn arm_test_rest(mut rest: [BodyBone]) {
+    for q in 0u64..2u64 {
+        let sz = if q == 1u64 { 1.0f32 } else { -1.0f32 }
+        let o = BONE_ARM + q * BONE_SIDE
+        rest[o + 0u64] = BodyBone { a: body_vec(0.0f32, 1.4f32, 0.2f32 * sz), e: body_vec(0.0f32, 1.1f32, 0.2f32 * sz) }
+        rest[o + 1u64] = BodyBone { a: body_vec(0.0f32, 1.1f32, 0.2f32 * sz), e: body_vec(0.0f32, 0.85f32, 0.2f32 * sz) }
+        rest[o + 2u64] = BodyBone { a: body_vec(0.0f32, 0.975f32, 0.2f32 * sz), e: body_vec(0.0f32, 0.85f32, 0.2f32 * sz) }
+        rest[o + 3u64] = BodyBone { a: body_vec(0.0f32, 0.85f32, 0.2f32 * sz), e: body_vec(0.0f32, 0.77f32, 0.2f32 * sz) }
+        for f in 0u64..5u64 {
+            for k in 0u64..3u64 {
+                let fx = (2.0f32 - f.to_f32()) * 0.015f32
+                let fy = 0.77f32 - k.to_f32() * 0.025f32
+                rest[o + 4u64 + f * 3u64 + k] = BodyBone { a: body_vec(fx, fy, 0.2f32 * sz), e: body_vec(fx, fy - 0.025f32, 0.2f32 * sz) }
+            }
+        }
+    }
+}
+
+test "arm_pose straight, collinear, and mirrored" {
+    provide { Math } {
+        let def_bone = BodyBone { a: body_vec(0.0f32, 0.0f32, 0.0f32), e: body_vec(0.0f32, 0.1f32, 0.0f32) }
+        let rest = [def_bone; 51]
+        arm_test_rest(mut rest)
+        let id_r = BodyTurn { x: body_vec(1.0f32, 0.0f32, 0.0f32), y: body_vec(0.0f32, 1.0f32, 0.0f32), z: body_vec(0.0f32, 0.0f32, 1.0f32) }
+        let id_p = BodyPlace { r: id_r, t: body_vec(0.0f32, 0.0f32, 0.0f32) }
+        let bend = [0.2f32, 0.4f32, 0.1f32, 0.3f32, 0.5f32, 0.2f32, 0.4f32, 0.6f32, 0.3f32, 0.5f32, 0.7f32, 0.4f32]
+        let thumb = [
+            body_vec(0.0f32, 0.0f32, 0.0f32),
+            body_vec(0.02f32, -0.01f32, 0.02f32),
+            body_vec(0.04f32, -0.02f32, 0.03f32),
+            body_vec(0.06f32, -0.03f32, 0.035f32),
+            body_vec(0.08f32, -0.04f32, 0.035f32)
+        ]
+
+        // Straight arm: wrist and joints land on target positions.
+        let m1 = [id_p; 51]
+        let sh1 = body_vec(0.0f32, 1.4f32, -0.2f32)
+        let el1 = body_vec(0.3f32, 1.4f32, -0.2f32)
+        let wr1 = body_vec(0.55f32, 1.4f32, -0.2f32)
+        arm_pose(rest, 0i32, sh1, el1, wr1, id_r, bend, thumb, mut m1)
+        assert(contact_length(dyn_sub(place_apply(m1[BONE_ARM + 3u64], rest[BONE_ARM + 3u64].a), wr1)) < 0.001f32)
+        assert(contact_length(dyn_sub(place_apply(m1[BONE_ARM], rest[BONE_ARM].a), sh1)) < 0.001f32)
+        assert(contact_length(dyn_sub(place_apply(m1[BONE_ARM], rest[BONE_ARM].e), el1)) < 0.001f32)
+
+        // Collinear along Y (and folded back 180 deg): no NaNs anywhere.
+        let m2 = [id_p; 51]
+        arm_pose(rest, 0i32, body_vec(0.0f32, 1.4f32, -0.2f32), body_vec(0.0f32, 1.1f32, -0.2f32), body_vec(0.0f32, 0.85f32, -0.2f32), id_r, bend, thumb, mut m2)
+        for i in 0u64..51u64 {
+            assert(arm_place_finite(m2[i]))
+        }
+        arm_pose(rest, 0i32, body_vec(0.0f32, 1.1f32, -0.2f32), body_vec(0.0f32, 1.4f32, -0.2f32), body_vec(0.0f32, 1.15f32, -0.2f32), id_r, bend, thumb, mut m2)
+        for i in 0u64..51u64 {
+            assert(arm_place_finite(m2[i]))
+        }
+
+        // Left and right mirrored across Z match on every arm and finger bone.
+        let ml = [id_p; 51]
+        let mr = [id_p; 51]
+        let sh_l = body_vec(0.0f32, 1.4f32, -0.2f32)
+        let el_l = body_vec(0.18f32, 1.22f32, -0.28f32)
+        let wr_l = body_vec(0.38f32, 1.30f32, -0.18f32)
+        let h_l = turn_about(contact_unit(body_vec(0.2f32, 0.3f32, -0.4f32)), 0.5f32)
+        let h_r = BodyTurn { x: arm_mirror_z(h_l.x), y: arm_mirror_z(h_l.y), z: arm_mirror_z(h_l.z) }
+        arm_pose(rest, 0i32, sh_l, el_l, wr_l, h_l, bend, thumb, mut ml)
+        arm_pose(rest, 1i32, arm_mirror_z(sh_l), arm_mirror_z(el_l), arm_mirror_z(wr_l), h_r, bend, thumb, mut mr)
+        for k in 0u64..19u64 {
+            let il = BONE_ARM + k
+            let ir = BONE_ARM + BONE_SIDE + k
+            assert(contact_length(dyn_sub(place_apply(mr[ir], rest[ir].a), arm_mirror_z(place_apply(ml[il], rest[il].a)))) < 0.0005f32)
+            assert(contact_length(dyn_sub(place_apply(mr[ir], rest[ir].e), arm_mirror_z(place_apply(ml[il], rest[il].e)))) < 0.0005f32)
+        }
+    }
+}

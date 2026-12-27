@@ -1,0 +1,219 @@
+namespace gridlock
+
+// Everything about holding a gun that lasts from one picture to the next,
+// apart from the recoil springs in fps_motion.
+@repr(C) pub struct ViewStance {
+    up: f32, sprint: f32, guard: f32, air: f32, side: f32, fore: f32
+    clock: f32, breath: f32, strain: f32
+    fall: f32, dip: f32, dip_speed: f32, grounded: bool
+}
+@repr(C) pub struct StanceInput {
+    dt: f32, side: f32, fore: f32, rise: f32, winded: f32
+    away: bool, hit: bool, running: bool, ground: bool
+}
+
+@export("grid_view_stance")
+pub fn view_stance(mut s: ViewStance, k: StanceInput) needs { Math } {
+    let dt = k.dt
+    s.clock += dt
+    s.up = if k.away { maxf(0.0,s.up-dt*8.5) } else { minf(1.0,s.up+dt*3.6) }
+    s.guard = if k.hit { 1.0 } else { maxf(0.0,s.guard-dt*0.45) }
+    s.sprint = damp(s.sprint,if k.running { 1.0 } else { 0.0 },9.0,dt)
+    s.air = damp(s.air,if k.ground { 0.0 } else { clamp(-k.rise*0.16,-1.0,1.0) },9.0,dt)
+    s.side = damp(s.side,clamp(k.side/5.0,-1.0,1.0),7.0,dt)
+    s.fore = damp(s.fore,clamp(k.fore/5.0,-1.0,1.0),7.0,dt)
+    // Out of breath at once, calm again only after several seconds.
+    let effort = clamp(k.winded,0.0,1.0)
+    s.strain = damp(s.strain,effort,if effort > s.strain { 1.6 } else { 0.28 },dt)
+    s.breath = Math.modulo(s.breath+dt*mix(1.7,4.1,s.strain),TAU*10.0)
+    // The weight of the weapon carries on downwards when the feet stop.
+    if k.ground {
+        if !s.grounded { s.dip_speed -= clamp(-s.fall-1.2,0.0,9.0)*0.075 }
+        s.fall = 0.0
+    } else { s.fall = k.rise }
+    s.grounded = k.ground
+    if dt > 0.0 {
+        let w = 13.5f32
+        let e = Math.exp(-9.0*dt)
+        let sn = Math.sin(w*dt)/w
+        let cs = Math.cos(w*dt)
+        let x = s.dip
+        let v = s.dip_speed
+        s.dip = e*(x*(cs+9.0*sn)+v*sn)
+        s.dip_speed = e*(v*(cs-9.0*sn)-x*(81.0+w*w)*sn)
+    }
+}
+
+@repr(C) pub struct PoseInput {
+    weapon: i32, ads: f32, bob: f32, stride: f32, wall: f32
+    phase: f32, lower: f32, seat: f32, slide: f32, lever: f32, duration: f32
+    reloading: bool, dry: bool, bodycam: bool
+    sway: DynamicsVec, push: DynamicsVec, turn: DynamicsVec
+}
+@repr(C) pub struct WeaponPose {
+    at: DynamicsVec, body: DynamicsVec, pitch: f32, yaw: f32, roll: f32, low: f32, raise: f32
+}
+
+priv fn pose_vec(x: f32, y: f32, z: f32) -> DynamicsVec { DynamicsVec { x:x,y:y,z:z } }
+priv fn pose_blend(a: DynamicsVec, b: DynamicsVec, k: f32) -> DynamicsVec { dyn_add(a,dyn_mul(dyn_sub(b,a),k)) }
+priv fn pose_pick(pistol: bool, a: f32, b: f32) -> f32 { if pistol { a } else { b } }
+// A blow at this moment of the reload, ringing out over the next tenths.
+priv fn pose_ring(phase: f32, at: f32, duration: f32) -> f32 needs { Math } {
+    let q = (phase-at)*duration
+    if q <= 0.0 { 0.0 } else { Math.sin(q*26.0)*Math.exp(-q*9.0) }
+}
+
+@export("grid_weapon_pose")
+pub fn weapon_pose(s: ViewStance, k: PoseInput) -> WeaponPose needs { Math } {
+    let pistol = k.weapon == PISTOL
+    let rifle = k.weapon == RIFLE
+    let pump = k.weapon == SHOTGUN
+    let mg = k.weapon == MG
+    let rpg = k.weapon == RPG
+    let gun = k.weapon >= PISTOL
+    let ads = k.ads
+    let hip = 1.0-ads
+    let raise = 1.0-smooth(0.0,1.0,s.up)
+    let low = maxf(raise,k.wall*0.85*(1.0-0.3*ads))
+    // A lying eight, the lowest points where the feet land.
+    let bk = k.bob*(1.0-0.90*ads)
+    let beat = Math.sin(k.stride)
+    let foot = Math.cos(k.stride*2.0)
+    let chest = Math.sin(s.breath)*(1.0+3.6*s.strain)
+    let drift = Math.sin(s.clock*0.9)
+    let calm = 1.0-0.85*ads
+    let body = pose_vec(
+        -0.012*s.fore*(1.0-0.8*ads),
+        -0.0075*bk*(1.0+0.8*s.sprint)*foot + 0.0011*calm*chest + k.sway.y*hip + 0.020*s.air*(1.0-0.8*ads) + s.dip*(1.0-0.55*ads),
+        0.0085*bk*(1.0+1.4*s.sprint)*beat + 0.0007*calm*drift + k.sway.z*hip - 0.008*s.side*(1.0-0.8*ads))
+    body.x += k.sway.x*hip
+    let o = WeaponPose { at:body, body:body, pitch:0.0, yaw:0.0, roll:0.0, low:low, raise:raise }
+    if !gun { return o }
+
+    let sight = if rpg { 0.122f32 } else if mg { 0.134f32 } else if pump { 0.1200f32 } else if rifle { 0.116f32 }
+                else if pistol { 0.0800f32 } else { 0.1270f32 }
+    let rest = if rpg { pose_vec(0.24,-0.17,0.14) } else if mg { pose_vec(0.31,-0.205,0.125) }
+               else if pump { pose_vec(0.335,-0.198,0.118) } else if rifle { pose_vec(0.375,-0.216,0.133) }
+               else if pistol { pose_vec(0.400,-0.150,0.105) } else { pose_vec(0.300,-0.183,0.105) }
+    let aim = if rpg { pose_vec(0.235,-sight,0.046) } else if pistol { pose_vec(0.430,-sight,0.0) }
+              else { pose_vec(0.235,-sight,0.0) }
+    let p = dyn_add(dyn_add(pose_blend(rest,aim,ads),body),k.push)
+    let load = k.lower
+    let loading = if pistol { pose_vec(0.03,0.125,-0.065) } else { pose_vec(0.13,0.115,-0.045) }
+    p = dyn_add(p,dyn_mul(loading,load))
+    p = dyn_add(p,dyn_mul(pose_vec(-0.02,-0.018,-0.035),s.sprint))
+    p = dyn_add(p,dyn_mul(pose_vec(-0.10,-0.13,0.01),low))
+    let pitch = k.turn.x*0.10 + 0.018*hip - 0.34*s.sprint*pose_pick(pistol,1.2,0.8) - pose_pick(pistol,0.85,0.75)*low + pose_pick(pistol,0.42,0.22)*load + 0.05*s.air*hip
+    let yaw = k.turn.y*0.05 - 0.035*hip - pose_pick(pistol,0.35,0.55)*s.sprint + pose_pick(pistol,0.15,0.12)*load
+    let roll = k.turn.z*0.05 + k.sway.z*2.2*hip - 0.06*s.side*hip - 0.10*s.sprint + pose_pick(pistol,0.55,0.46)*load + 0.020*bk*beat
+    // Drawn from the hip it turns upright as it arrives, and at a run it
+    // swings with the shoulders instead of gliding in front of them.
+    roll += pose_pick(pistol,0.10,0.30)*raise
+    yaw += 0.055*s.sprint*k.bob*beat
+    pitch += s.dip*(if pistol { 0.9 } else { 1.7 })*hip + 0.024*s.sprint*k.bob*foot
+    // Wrist flex and the rise of the forearm are out of phase. The sights
+    // settle fully as the eye moves onto them.
+    let free = hip*(1.0-low)*(1.0-load)*(1.0-s.sprint)
+    roll += free*(pose_pick(pistol,-0.052,-0.035)+0.006*Math.sin(s.breath+0.75))
+    pitch += free*(0.0035*(1.0+1.8*s.strain)*Math.sin(s.breath-0.60) - 0.18*k.sway.y)
+    yaw += free*(0.20*k.sway.z + 0.002*Math.sin(s.clock*0.90+0.35))
+    if k.bodycam {
+        // Keep the whole grip in one frame. Back to the sight line on ADS.
+        p = dyn_add(p,dyn_mul(pose_vec(0.026,0.018,-0.020),free))
+        roll -= (0.135+0.035*s.side)*free
+        yaw += k.sway.z*0.48*free
+    }
+    // Index the magazine with a small upward push, then let its weight settle.
+    p.y += 0.014*k.seat
+    pitch -= 0.035*k.seat
+    if k.reloading && !pump {
+        // A flick throws the magazine out, the weapon sinks while the other
+        // hand is away, jumps when the new one seats, and rings out.
+        let w = if pistol { 1.0f32 } else if rifle || rpg { 0.35f32 } else { 0.7f32 }
+        let rl = k.phase
+        let flick = smooth(0.08,0.15,rl)*(1.0-smooth(0.15,0.27,rl))
+        let alone = smooth(0.20,0.36,rl)*(1.0-smooth(0.42,0.54,rl))
+        let hit = if rifle { 0.0 } else { pose_ring(rl,if rpg { 0.82 } else { 0.545 },k.duration) }
+        let racked = if k.dry && !rifle { pose_ring(rl,if pistol { 0.795 } else { 0.87 },k.duration) } else { 0.0 }
+        roll += w*(0.30*flick+0.16*alone-0.10*hit+0.08*racked)
+        pitch += w*(0.10*flick-0.13*alone+0.15*hit-0.12*racked)
+        yaw += w*(0.12*alone+0.05*hit)
+        p = dyn_add(p,dyn_mul(pose_vec(-0.012*alone-0.022*racked,-0.026*alone+0.022*hit,0.012*alone),w))
+    }
+    if pump {
+        p = dyn_add(p,dyn_mul(pose_vec(-0.012,-0.004,-0.010*hip),k.slide))
+        pitch += 0.030*k.slide
+        roll -= 0.075*k.slide*(1.0-0.6*ads)
+    }
+    if rifle {
+        let show = k.lever*hip
+        p = dyn_add(p,dyn_mul(pose_vec(0.024,0.043,-0.051),show))
+        roll -= 0.29*show
+        pitch += 0.052*show
+    }
+    o.at = p
+    o.pitch = pitch
+    o.yaw = yaw
+    o.roll = roll
+    o
+}
+
+priv fn pose_idle() -> ViewStance {
+    ViewStance { up:1.0,sprint:0.0,guard:0.0,air:0.0,side:0.0,fore:0.0,clock:0.0,breath:0.0,strain:0.0,
+                 fall:0.0,dip:0.0,dip_speed:0.0,grounded:true }
+}
+
+test "landing dips the weapon once and it settles at any frame rate" {
+    provide { Math } {
+        let rates = [30.0f32,60.0,120.0]
+        let low = [0.0f32;3]
+        for r in 0u64..3u64 {
+            let s = pose_idle()
+            let k = StanceInput { dt:1.0/rates[r],side:0.0,fore:0.0,rise:-5.0,winded:0.0,
+                                  away:false,hit:false,running:false,ground:false }
+            view_stance(mut s,k)
+            k.ground = true
+            k.rise = 0.0
+            for i in 0i32..(rates[r]*1.5).to_i32() {
+                view_stance(mut s,k)
+                low[r] = minf(low[r],s.dip)
+            }
+            assert low[r] < -0.006 && low[r] > -0.05
+            assert dyn_abs(s.dip) < 0.0001
+        }
+        assert dyn_abs(low[0]-low[2]) < 0.002
+    }
+}
+
+test "sights stay on the line of the eye while aiming, breath or not" {
+    provide { Math } {
+        let z = pose_vec(0.0,0.0,0.0)
+        for gun in 2i32..7i32 {
+            let s = pose_idle()
+            s.strain = 1.0
+            let k = PoseInput { weapon:gun,ads:1.0,bob:0.0,stride:0.0,wall:0.0,phase:0.0,lower:0.0,seat:0.0,
+                                slide:0.0,lever:0.0,duration:1.0,reloading:false,dry:false,bodycam:false,
+                                sway:z,push:z,turn:z }
+            for i in 0i32..40i32 {
+                s.breath = i.to_f32()*0.16
+                s.clock = i.to_f32()*0.21
+                let o = weapon_pose(s,k)
+                assert dyn_abs(o.at.z) < 0.0012 && dyn_abs(o.pitch) < 0.001 && dyn_abs(o.yaw) < 0.001 && dyn_abs(o.roll) < 0.001
+            }
+        }
+    }
+}
+
+test "exertion comes quickly and fades slowly" {
+    provide { Math } {
+        let s = pose_idle()
+        let k = StanceInput { dt:1.0/60.0,side:0.0,fore:0.0,rise:0.0,winded:1.0,
+                              away:false,hit:false,running:true,ground:true }
+        for i in 0i32..120i32 { view_stance(mut s,k) }
+        assert s.strain > 0.9 && s.sprint > 0.99
+        k.winded = 0.0
+        k.running = false
+        for i in 0i32..120i32 { view_stance(mut s,k) }
+        assert s.strain > 0.4 && s.sprint < 0.01
+    }
+}

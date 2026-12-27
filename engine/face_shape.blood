@@ -1,0 +1,667 @@
+namespace gridlock
+
+priv const face_B_HEAD: u8 = 4
+priv const face_BS_SKIN: u8 = 0
+priv const face_BS_SHOE: u8 = 3
+priv const face_BS_HAIR: u8 = 4
+priv const face_BS_EYE: u8 = 6
+priv const face_BS_BROW: u8 = 7
+priv const face_BS_LASH: u8 = 8
+priv const face_MO_TALK: u64 = 5
+
+@derive(Copy) @repr(C) pub struct FaceForm {
+    eye: DynamicsVec
+    who: u32
+    scaleY: f32
+    wide: f32
+    jaw: f32
+    length: f32
+    chin: f32
+    nose: f32
+    wing: f32
+    cheek: f32
+    brow: f32
+    lips: f32
+    mouth: f32
+    tip_: f32
+    hollow: f32
+    sag: f32
+    lid: f32
+    smile: f32
+    spacing: f32
+    depth: f32
+    tilt: f32
+    arch: f32
+    bridge: f32
+    cheekY: f32
+    lipY: f32
+    fold: f32
+    bow: f32
+    eyeBias: f32
+    browBias: f32
+    bend: f32
+    cornerBias: f32
+    jawBias: f32
+}
+
+priv fn face_norm(v: DynamicsVec) -> DynamicsVec needs { Math } {
+    let l = contact_length(v)
+    if l <= 0.00000001 {
+        body_vec(0.0, 1.0, 0.0)
+    } else {
+        dyn_mul(v, 1.0 / l)
+    }
+}
+
+priv fn face_round(x: f32) -> f32 needs { Math } {
+    if x >= 0.0 {
+        Math.floor(x + 0.5)
+    } else {
+        -Math.floor(-x + 0.5)
+    }
+}
+
+priv fn face_rest(v: SkinVertex) -> DynamicsVec {
+    body_vec(v.p[0].to_f32() / 20000.0, v.p[1].to_f32() / 20000.0, v.p[2].to_f32() / 20000.0)
+}
+
+priv fn face_bare(p: DynamicsVec, n: DynamicsVec, u: f32, v: f32, layer: u8, slot: u8) -> SkinVertex {
+    SkinVertex {
+        p: [(p.x * 20000.0).to_i32().to_i16(), (p.y * 20000.0).to_i32().to_i16(), (p.z * 20000.0).to_i32().to_i16()]
+        uv: [(clamp(u, 0.0, 1.0) * 65535.0).to_i32().to_u16(), (clamp(v, 0.0, 1.0) * 65535.0).to_i32().to_u16()]
+        n: [(n.x * 126.0).to_i32().to_i8(), (n.y * 126.0).to_i32().to_i8(), (n.z * 126.0).to_i32().to_i8()]
+        layer: layer
+        slot: slot
+        pad: 0u8
+        b: [face_B_HEAD, 0u8, 0u8, 0u8]
+        w: [255u8, 0u8, 0u8, 0u8]
+    }
+}
+
+priv fn face_is_head(slot: u8) -> bool {
+    slot == face_BS_SKIN || slot == face_BS_HAIR || slot == face_BS_EYE || slot == face_BS_BROW || slot == face_BS_LASH
+}
+
+// Teeth and tongue share the shoe material; the head bone separates them from footwear.
+priv fn face_is_mouth(v: SkinVertex) -> bool {
+    v.slot == face_BS_SHOE && v.b[0] == face_B_HEAD
+}
+
+priv fn face_is_tooth(v: SkinVertex) -> bool {
+    face_is_mouth(v) && v.uv[0] > 59000u16
+}
+
+priv fn face_hump(x: f32, w: f32) -> f32 {
+    let t = 1.0 - x * x / (w * w)
+    if t > 0.0 { t * t } else { 0.0 }
+}
+
+priv fn face_pick(mut r: Rng, m: f32) -> f32 {
+    let a = rng_range(mut r, -1.0, 1.0)
+    let b = rng_range(mut r, -1.0, 1.0)
+    clamp((a + b) * 0.75, -1.0, 1.0) * m
+}
+
+priv fn face_dir(mut r: Rng) -> DynamicsVec needs { Math } {
+    let d = rng_dir(mut r)
+    body_vec(d.x, d.y, d.z)
+}
+
+@export("grid_face_form") pub fn face_form(eye: DynamicsVec, fem: bool, who: u32, old: f32) -> FaceForm needs { Math } {
+    let r = rng_seed(who ^ 0x5bd1e995u32)
+    let scaleY = if fem { 1.14 } else { 1.0 }
+    let wide = face_pick(mut r, 0.068)
+    let jaw = face_pick(mut r, if fem { 0.075 } else { 0.103 })
+    let length = face_pick(mut r, 0.069)
+    let chin = face_pick(mut r, 0.0048)
+    // The two widths add up near the angle of the jaw.
+    jaw = clamp(jaw, -0.116 - wide, 0.136 - wide)
+    let nose = face_pick(mut r, 0.0058)
+    let wing = face_pick(mut r, 0.22)
+    let cheek = face_pick(mut r, 0.0039)
+    let brow = face_pick(mut r, if fem { 0.0022 } else { 0.0034 })
+    let lips = face_pick(mut r, 0.00195)
+    let mouth = face_pick(mut r, 0.133)
+    let tip_ = face_pick(mut r, 0.0033)
+    let hollow = face_pick(mut r, 0.0027) + old * 0.0016
+    let sag = old * rng_range(mut r, 0.002, 0.005)
+    let lid = rng_range(mut r, 0.025, 0.125) + old * 0.035
+    let smile = rng_range(mut r, 0.0006, 0.00325) - old * 0.0009
+    let spacing = face_pick(mut r, 0.0019)
+    let depth = face_pick(mut r, 0.0023) - old * 0.0007
+    let tilt = face_pick(mut r, 0.058)
+    let arch = face_pick(mut r, 0.0018)
+    let bridge = face_pick(mut r, 0.0023)
+    let cheekY = face_pick(mut r, 0.006)
+    let lipY = face_pick(mut r, 0.00185)
+    let eyeBias = face_pick(mut r, 0.00065)
+    let browBias = face_pick(mut r, 0.001)
+    let bend = face_pick(mut r, 0.0016)
+    let cornerBias = face_pick(mut r, 0.0009)
+    let jawBias = face_pick(mut r, 0.0022)
+    let fold = rng_range(mut r, 0.00028, 0.00086) + old * 0.00048
+    let bow = rng_range(mut r, 0.0003, 0.0011)
+    FaceForm {
+        eye: eye
+        who: who
+        scaleY: scaleY
+        wide: wide
+        jaw: jaw
+        length: length
+        chin: chin
+        nose: nose
+        wing: wing
+        cheek: cheek
+        brow: brow
+        lips: lips
+        mouth: mouth
+        tip_: tip_
+        hollow: hollow
+        sag: sag
+        lid: lid
+        smile: smile
+        spacing: spacing
+        depth: depth
+        tilt: tilt
+        arch: arch
+        bridge: bridge
+        cheekY: cheekY
+        lipY: lipY
+        fold: fold
+        bow: bow
+        eyeBias: eyeBias
+        browBias: browBias
+        bend: bend
+        cornerBias: cornerBias
+        jawBias: jawBias
+    }
+}
+
+priv fn face_at(f: FaceForm, p_in: DynamicsVec) -> DynamicsVec {
+    let p = p_in
+    let q = dyn_sub(p, f.eye)
+    if q.y < -0.16 || q.y > 0.10 {
+        return p
+    }
+    // The mouth sits about 62 mm below the eyes on shorter heads and 71 mm on others.
+    let y = q.y * f.scaleY
+    let z = dyn_abs(q.z)
+    let s = if q.z < 0.0 { -1.0 } else { 1.0 }
+    let fade_in = smooth(-0.16, -0.105, y)
+    let low = smooth(-0.032, -0.092, y) * fade_in
+    p.z += q.z * (f.wide * fade_in * smooth(0.10, 0.035, q.y) + f.jaw * low * smooth(0.015, 0.055, z))
+    // Fade facial deformations back towards the ears.
+    let front = smooth(-0.056, 0.005, q.x)
+    if front == 0.0 || q.y >= 0.042 {
+        return p
+    }
+    p.y += (q.y + 0.006) * smooth(-0.006, -0.024, q.y) * f.length * fade_in * front
+    p.z += f.jawBias * low * front
+    if q.y > -0.042 {
+        // Move the socket with the eye and keep the globe round as temples widen.
+        let orbit = smooth(0.003, 0.018, z) * smooth(0.066, 0.045, z) * smooth(0.042, 0.009, dyn_abs(q.y)) * front
+        let side = z - 0.031
+        p.z += s * orbit * (f.spacing - f.wide * side)
+        p.y += orbit * (f.eyeBias * s + f.tilt * side)
+        p.x += orbit * f.depth
+        let brow_bone = face_hump(z - 0.030, 0.037) * face_hump(q.y - 0.018, 0.015) * front
+        p.x += brow_bone * f.brow
+        p.y += brow_bone * (f.arch * face_hump(z - 0.038, 0.023) + f.browBias * q.z / 0.032)
+    }
+    if y >= 0.007 {
+        return p
+    }
+    if z < 0.034 && y > -0.074 {
+        let ridge = face_hump(z, 0.025) * face_hump(y + 0.038, 0.036) * front
+        p.x += ridge * f.nose + face_hump(z, 0.020) * face_hump(y + 0.017, 0.024) * front * f.bridge
+        p.z += ridge * f.bend + q.z * f.wing * face_hump(z, 0.034) * face_hump(y + 0.046, 0.022) * front
+        p.y += face_hump(z, 0.027) * face_hump(y + 0.043, 0.026) * front * f.tip_
+    }
+    // Keep high cheekbones below the lower lid even at full blink.
+    let c = face_hump(z - 0.044, 0.034) * face_hump(y + 0.034 - f.cheekY, 0.025 - f.cheekY) * front
+    p.z += s * c * f.cheek
+    p.x += c * f.cheek * 0.72
+    if y >= -0.032 {
+        return p
+    }
+    let chin_pad = face_hump(z, 0.045) * smooth(-0.073, -0.112, y) * fade_in * front
+    p.x += chin_pad * f.chin
+    p.y -= chin_pad * f.chin * 0.32
+    let crease = z - (0.017 + 0.015 * smooth(-0.036, -0.078, y))
+    p.x += (face_hump(crease - 0.010, 0.016) * 0.55 - face_hump(crease, 0.009)) * face_hump(y + 0.058, 0.024) * front * f.fold
+    let m = face_hump(y + 0.071, 0.033) * front
+    p.x += m * face_hump(z, 0.033) * (f.lips - 0.0018 * smooth(0.028, 0.044, q.x))
+    p.z += q.z * m * f.mouth * face_hump(z, 0.062)
+    p.x -= face_hump(z, 0.006) * face_hump(y + 0.060, 0.011) * front * f.bow
+    p.y += face_hump(y + 0.065, 0.013) * (face_hump(z - 0.006, 0.006) - face_hump(z, 0.005) * 0.46) * front * f.bow
+    p.y += m * face_hump(z, 0.050) * f.lipY
+    let corner = face_hump(z - 0.027, 0.022) * face_hump(y + 0.071, 0.027) * front
+    p.y += corner * (f.smile + s * f.cornerBias)
+    p.x -= corner * f.smile * 0.35
+    p.z -= s * face_hump(z - 0.052, 0.030) * face_hump(y + 0.064, 0.032) * front * f.hollow
+    let jowl = face_hump(z - 0.044, 0.030) * face_hump(y + 0.092, 0.032) * front * fade_in
+    p.y -= jowl * f.sag
+    p.z += s * jowl * f.sag * 0.5
+    p
+}
+
+@export("grid_face_point") pub fn face_point(f: FaceForm, p: DynamicsVec) -> DynamicsVec { face_at(f,p) }
+@export("grid_face_own") pub fn face_own(vertices: [SkinVertex], form: FaceForm, mut out: [SkinPoint]) needs { Math } {
+    let count = vertices.len()
+    for i in 0u64..count {
+        let v = vertices[i]
+        let p = face_rest(v)
+        let n = body_vec(v.n[0].to_f32() / 127.0, v.n[1].to_f32() / 127.0, v.n[2].to_f32() / 127.0)
+        if p.y < form.eye.y - 0.16 || p.y > form.eye.y + 0.10 || (!face_is_head(v.slot) && !face_is_mouth(v)) {
+            out[i] = SkinPoint { p: p, n: n }
+            continue
+        }
+        let q = face_at(form, p)
+        let out_n = n
+        if v.slot != face_BS_EYE && dyn_dot(n, n) >= 0.25 {
+            let ref_axis = if dyn_abs(n.y) < 0.8 { body_vec(0.0, 1.0, 0.0) } else { body_vec(1.0, 0.0, 0.0) }
+            let a = face_norm(contact_cross(n, ref_axis))
+            let b = contact_cross(n, a)
+            let t = contact_cross(
+                dyn_sub(face_at(form, dyn_add(p, dyn_mul(a, 0.0006))), q),
+                dyn_sub(face_at(form, dyn_add(p, dyn_mul(b, 0.0006))), q)
+            )
+            if dyn_dot(t, n) > 0.0 {
+                out_n = face_norm(t)
+            }
+        }
+        out[i] = SkinPoint { p: q, n: out_n }
+    }
+}
+
+@export("grid_face_teeth") pub fn face_teeth(mut v: [SkinVertex], nv: u64, mut i: [u16], ni: u64, mut x: [SkinMood], nx: u64, eye: DynamicsVec) -> SkinSize needs { Math } {
+    let first = 0u64
+    while first < nv && !face_is_tooth(v[first]) {
+        first += 1
+    }
+    let last = first
+    while last < nv && face_is_tooth(v[last]) {
+        last += 1
+    }
+    let count = last - first
+    if count < 700 {
+        return SkinSize { v: nv, i: ni, x: nx }
+    }
+    for k in last..nv {
+        if face_is_tooth(v[k]) {
+            return SkinSize { v: nv, i: ni, x: nx }
+        }
+    }
+    let zero_mood = SkinMood { i: 0u16, d: [0i8; 18] }
+    let at = Vec.filled<SkinMood>(count, zero_mood)
+    for k in 0u64..nx {
+        let idx = x[k].i.to_u64()
+        if idx >= first && idx < last {
+            at[idx - first] = x[k]
+        }
+    }
+    let front = -1.0f32
+    let bite = 1.0f32
+    let jaw_front = -1.0f32
+    let jaw = zero_mood
+    for k in first..last {
+        let p = dyn_sub(face_rest(v[k]), eye)
+        if dyn_abs(p.z) > 0.0085 || p.x < -0.004 {
+            continue
+        }
+        let sx = at[k - first]
+        if sx.d[face_MO_TALK * 3 + 1] < -8i8 {
+            if p.x > jaw_front {
+                jaw = sx
+                jaw_front = p.x
+            }
+        } else {
+            front = maxf(front, p.x)
+            bite = minf(bite, p.y)
+        }
+    }
+    if jaw_front < 0.0 || front < 0.0 || bite > -0.04 || bite < -0.095 {
+        return SkinSize { v: nv, i: ni, x: nx }
+    }
+    let sample = v[first]
+    // Keep vowel opening centered with less jaw travel towards the lip corners.
+    for k in 0u64..nx {
+        let vk = v[x[k].i.to_u64()]
+        if vk.slot != face_BS_SKIN {
+            continue
+        }
+        let p = dyn_sub(face_rest(vk), eye)
+        let near = smooth(0.038, 0.019, dyn_abs(p.y - bite)) * smooth(-0.017, 0.008, p.x) * smooth(0.037, 0.025, dyn_abs(p.z))
+        let aperture = 0.86 - 0.29 * smooth(0.005, 0.022, dyn_abs(p.z))
+        let factor = mix(1.0, aperture, near)
+        let sx = x[k]
+        for c in 0u64..3u64 {
+            let idx = face_MO_TALK * 3 + c
+            sx.d[idx] = face_round(sx.d[idx].to_f32() * factor).to_i32().to_i8()
+        }
+        x[k] = sx
+    }
+    for c in 0u64..3u64 {
+        let idx = face_MO_TALK * 3 + c
+        jaw.d[idx] = face_round(jaw.d[idx].to_f32() * 0.90).to_i32().to_i8()
+    }
+    let cur_i = 0u64
+    let ti = 0u64
+    while ti + 2 < ni {
+        let i0 = i[ti].to_u64()
+        if i0 < first || i0 >= last {
+            for j in ti..(ti + 3) {
+                let ij = i[j].to_u64()
+                i[cur_i] = (if ij >= last { ij - count } else { ij }).to_u16()
+                cur_i += 1
+            }
+        }
+        ti += 3
+    }
+    let cur_x = 0u64
+    for k in 0u64..nx {
+        let sx = x[k]
+        let idx = sx.i.to_u64()
+        if idx < first || idx >= last {
+            if idx >= last {
+                sx.i = (idx - count).to_u16()
+            }
+            x[cur_x] = sx
+            cur_x += 1
+        }
+    }
+    for k in last..nv {
+        v[k - count] = v[k]
+    }
+    let cur_v = nv - count
+    let edge = [0.0f32, 8.25, 14.85, 20.25, 24.1, 26.7, 0.0, 5.85, 11.95, 17.50, 21.8, 25.1]
+    let across = [-1.0f32, -0.90, -0.64, 0.0, 0.64, 0.90, 1.0]
+    let height = [9.3f32, 4.0, 1.0, 0.2, 0.0]
+    let recess = [0.42f32, 0.0, 0.06, 0.28, 1.6]
+    let scale = clamp((front - jaw_front) / 0.0055, 0.93, 1.04)
+    for lower in 0u64..2u64 {
+        for kk in 0u64..10u64 {
+            let k = kk.to_i32() - 5i32
+            let tooth_id = (if k < 0 { -1 - k } else { k }).to_u64()
+            let side = if k < 0 { -1.0f32 } else { 1.0f32 }
+            let up = if lower != 0 { -1.0f32 } else { 1.0f32 }
+            let a = edge[lower * 6 + tooth_id]
+            let b = edge[lower * 6 + tooth_id + 1]
+            let mid = side * (a + b) * 0.5
+            let tip = (if lower != 0 { -3.20f32 } else { -3.55f32 })
+                + up * (if tooth_id == 1 { 0.57f32 } else if tooth_id > 2 { 0.4f32 } else { 0.0f32 })
+                + 0.11 * side
+            let start = cur_v
+            let normals = [body_vec(0.0, 0.0, 0.0); 35]
+            for row in 0u64..5u64 {
+                for j in 0u64..7u64 {
+                    let u = across[j]
+                    let end = u * u * u * u
+                    let tz = scale * (mid + u * ((b - a) * 0.5 - 0.035))
+                    let tt = tz / (26.0 * scale)
+                    let tx = 1.7 + lower.to_f32() * 3.8 + 14.0 * tt * tt + 6.0 * tt * tt * tt * tt + recess[row] + 0.55 * end
+                    let ty = tip + up * (height[row] + 0.58 * end + (if tooth_id == 2 { 0.50 * u * u } else { 0.0 }))
+                    let pos = dyn_add(eye, body_vec(front - 0.001 * tx, bite + 0.001 * ty, 0.001 * tz))
+                    let nv_item = face_bare(pos, body_vec(1.0, 0.0, 0.0), 0.0, 0.0, sample.layer, sample.slot)
+                    nv_item.uv[0] = sample.uv[0]
+                    nv_item.uv[1] = sample.uv[1]
+                    if lower != 0 {
+                        jaw.i = cur_v.to_u16()
+                        x[cur_x] = jaw
+                        cur_x += 1
+                    }
+                    v[cur_v] = nv_item
+                    cur_v += 1
+                    if row > 0 && j > 0 {
+                        let h = start + row * 7 + j
+                        let tri = [h - 8, h - 7, h, h - 8, h, h - 1]
+                        for tl in 0u64..2u64 {
+                            let l = tl * 3
+                            let ia = tri[l]
+                            let ib = tri[l + (if lower != 0 { 2u64 } else { 1u64 })]
+                            let ic = tri[l + (if lower != 0 { 1u64 } else { 2u64 })]
+                            let n = face_norm(contact_cross(
+                                dyn_sub(face_rest(v[ib]), face_rest(v[ia])),
+                                dyn_sub(face_rest(v[ic]), face_rest(v[ia]))
+                            ))
+                            i[cur_i] = ia.to_u16()
+                            cur_i += 1
+                            i[cur_i] = ib.to_u16()
+                            cur_i += 1
+                            i[cur_i] = ic.to_u16()
+                            cur_i += 1
+                            normals[ia - start] = dyn_add(normals[ia - start], n)
+                            normals[ib - start] = dyn_add(normals[ib - start], n)
+                            normals[ic - start] = dyn_add(normals[ic - start], n)
+                        }
+                    }
+                }
+            }
+            for j in 0u64..35u64 {
+                let n = dyn_mul(face_norm(normals[j]), 126.0)
+                let vj = v[start + j]
+                vj.n[0] = n.x.to_i32().to_i8()
+                vj.n[1] = n.y.to_i32().to_i8()
+                vj.n[2] = n.z.to_i32().to_i8()
+                v[start + j] = vj
+            }
+        }
+    }
+    SkinSize { v: cur_v, i: cur_i, x: cur_x }
+}
+
+priv fn face_front(tri: Vec<DynamicsVec>, y: f32, z: f32) -> f32 {
+    let best = -1.0f32
+    let n = tri.len()
+    let t = 0u64
+    while t + 2 < n {
+        let a = tri[t]
+        let e = dyn_sub(tri[t + 1], a)
+        let f = dyn_sub(tri[t + 2], a)
+        let d = e.y * f.z - f.y * e.z
+        if dyn_abs(d) >= 0.000000000001 {
+            let u = ((y - a.y) * f.z - f.y * (z - a.z)) / d
+            let vv = (e.y * (z - a.z) - (y - a.y) * e.z) / d
+            if u >= 0.0 && vv >= 0.0 && u + vv <= 1.0 {
+                best = maxf(best, a.x + e.x * u + f.x * vv)
+            }
+        }
+        t += 3
+    }
+    best
+}
+
+priv fn face_add_hair(
+    eye: DynamicsVec,
+    old_pos: Vec<DynamicsVec>,
+    old_v: u64,
+    old_x: u64,
+    mut v: [SkinVertex],
+    mut i: [u16],
+    mut x: [SkinMood],
+    mut sz: SkinSize,
+    p: DynamicsVec,
+    a_in: DynamicsVec,
+    to_in: DynamicsVec,
+    length: f32,
+    w: f32,
+    slot: u8
+) needs { Math } {
+    let near = 0u64
+    let best = 1000000000.0f32
+    for k in 0u64..old_v {
+        if v[k].slot == slot {
+            let o = dyn_sub(old_pos[k], p)
+            let d2 = dyn_dot(o, o)
+            if d2 < best {
+                best = d2
+                near = k
+            }
+        }
+    }
+    let a = face_norm(a_in)
+    let to = face_norm(to_in)
+    let m = dyn_add(p, dyn_mul(a, length * 0.5))
+    let tip = dyn_add(m, dyn_mul(to, length * 0.5))
+    let sd = dyn_mul(face_norm(contact_cross(a, body_vec(1.0, 0.01, 0.0))), w)
+    let up = face_norm(body_vec(1.0, 0.5, 0.0))
+    let k0 = sz.v.to_u16()
+    let near_b = v[near].b
+    let near_w = v[near].w
+    let pts = [
+        dyn_sub(p, sd),
+        dyn_add(p, sd),
+        dyn_sub(m, dyn_mul(sd, 0.8)),
+        dyn_add(m, dyn_mul(sd, 0.8)),
+        tip
+    ]
+    for c in 0u64..5u64 {
+        let nv_item = face_bare(dyn_add(eye, pts[c]), up, 0.5, 0.5, 254u8, slot)
+        nv_item.b = near_b
+        nv_item.w = near_w
+        v[sz.v] = nv_item
+        sz.v += 1
+    }
+    let near_u16 = near.to_u16()
+    for k in 0u64..old_x {
+        if x[k].i == near_u16 {
+            for c in 0u64..5u64 {
+                let sx = x[k]
+                sx.i = (k0.to_u64() + c).to_u16()
+                x[sz.x] = sx
+                sz.x += 1
+            }
+        }
+    }
+    let tris = [0u64, 1, 3, 0, 3, 2, 2, 3, 4]
+    for c in 0u64..9u64 {
+        i[sz.i] = (k0.to_u64() + tris[c]).to_u16()
+        sz.i += 1
+    }
+}
+
+@export("grid_face_lashes") pub fn face_lashes(skin: [SkinVertex], order: [u16], eye: DynamicsVec, fem: bool, mut v: [SkinVertex], nv: u64, mut i: [u16], mut x: [SkinMood], nx: u64) -> SkinSize needs { Math } {
+    let tri0 = Vec.new<DynamicsVec>()
+    let tri1 = Vec.new<DynamicsVec>()
+    let order_len = order.len()
+    let t = 0u64
+    while t + 2 < order_len {
+        let v0 = skin[order[t].to_u64()]
+        let q = dyn_sub(face_rest(v0), eye)
+        if (v0.slot == face_BS_SKIN || v0.slot == face_BS_EYE) && q.x >= -0.06 && q.y >= -0.03 && q.y <= 0.04 {
+            let p1 = dyn_sub(face_rest(skin[order[t + 1].to_u64()]), eye)
+            let p2 = dyn_sub(face_rest(skin[order[t + 2].to_u64()]), eye)
+            if v0.slot == face_BS_EYE {
+                tri1.push(q)
+                tri1.push(p1)
+                tri1.push(p2)
+            } else {
+                tri0.push(q)
+                tri0.push(p1)
+                tri0.push(p2)
+            }
+        }
+        t += 3
+    }
+    let old_pos = Vec.new<DynamicsVec>()
+    for k in 0u64..nv {
+        old_pos.push(dyn_sub(face_rest(v[k]), eye))
+    }
+    let sz = SkinSize { v: nv, i: 0u64, x: nx }
+    let r = rng_seed(77u32)
+    for bi in 0u64..860u64 {
+        let f = rng_f(mut r)
+        let sd = if bi % 2 == 1 { 1.0f32 } else { -1.0f32 }
+        let w = (if fem { 0.0025f32 } else { 0.0042f32 }) * (1.0 - 0.80 * f * f) * smooth(-0.10, 0.24, f)
+        let off = (rng_range(mut r, -1.0, 1.0) + rng_range(mut r, -1.0, 1.0)) * 0.62      // thick in the middle, single hairs at the edges
+        let by = 0.0072 + 0.0075 * Math.sin(f * 2.45) - 0.0040 * f * f * f + off * w
+        let bz = sd * (0.012 + 0.038 * f)
+        let fade_in = smooth(0.45, 0.0, f)
+        let bx = face_front(tri0, by, bz)
+        // Follow the temple contour instead of sticking straight out into air.
+        let bend = clamp((face_front(tri0, by, bz + sd * 0.004) - bx) / 0.004, -3.0, 0.0)
+        if bx > -0.05 && !rng_chance(mut r, 0.62 * (1.0 - smooth(0.0, 0.34, f)) + 0.45 * smooth(0.72, 1.0, f)) {
+            let d1 = face_dir(mut r)
+            let d2 = face_dir(mut r)
+            let length = rng_range(mut r, 0.005, 0.0095) * (1.0 - 0.35 * smooth(0.6, 1.0, f))
+            let a = dyn_add(body_vec(0.26 + 0.8 * bend, 0.35 + 1.1 * fade_in, 0.8 * sd), dyn_mul(d1, 0.20))
+            let to = dyn_add(body_vec(-0.05 + bend, (if off > 0.0 { -0.35 } else { 0.08 }) + 0.5 * fade_in, sd), dyn_mul(d2, 0.16))
+            face_add_hair(eye, old_pos, nv, nx, mut v, mut i, mut x, mut sz, body_vec(bx, by, bz), a, to, length, rng_range(mut r, 0.00008, 0.00015), face_BS_BROW)
+        }
+    }
+    let probes = [0.0f32, 0.002, -0.002, 0.004, -0.004]
+    for sdi in 0u64..2u64 {
+        let sd = if sdi == 0 { -1.0f32 } else { 1.0f32 }
+        for up in 0u64..2u64 {
+            let n = if up != 0 { 66u64 } else { 34u64 }
+            for li in 0u64..n {
+                let f = (li.to_f32() + rng_range(mut r, 0.1, 0.9)) / n.to_f32()
+                let z = sd * (0.020 + 0.0235 * f)
+                let inside = 1.0f32
+                let out = if up != 0 { 0.014f32 } else { -0.014f32 }
+                for pk in 0u64..5u64 {
+                    if inside == 1.0 && face_front(tri1, probes[pk], z) > face_front(tri0, probes[pk], z) {
+                        inside = probes[pk]
+                    }
+                }
+                if inside == 1.0 {
+                    continue
+                }
+                for k in 0u64..9u64 {
+                    let m = (inside + out) * 0.5
+                    if face_front(tri1, m, z) > face_front(tri0, m, z) {
+                        inside = m
+                    } else {
+                        out = m
+                    }
+                }
+                let side = (f - 0.34) * 1.28 * sd
+                let taper = (0.42 + 0.58 * smooth(0.0, 0.38, f)) * (1.0 - 0.30 * smooth(0.77, 1.0, f))
+                let length = taper * (if up != 0 {
+                    rng_range(mut r, 0.005, 0.008) * (if fem { 1.13 } else { 1.0 })
+                } else {
+                    rng_range(mut r, 0.0026, 0.0043)
+                })
+                let width = rng_range(mut r, 0.82, 1.14) * (0.55 + 0.45 * taper) * (if up != 0 { 0.000135 } else { 0.00009 })
+                let lx = face_front(tri0, out + (if up != 0 { 0.0003 } else { -0.0003 }), z)
+                let d1 = face_dir(mut r)
+                let d2 = face_dir(mut r)
+                let a = dyn_add(body_vec(1.0, if up != 0 { -0.07 } else { -0.11 }, side * 0.48), dyn_mul(d1, 0.09))
+                let to = dyn_add(body_vec(0.52, if up != 0 { 1.15 } else { -0.83 }, side), dyn_mul(d2, 0.17))
+                face_add_hair(eye, old_pos, nv, nx, mut v, mut i, mut x, mut sz, body_vec(lx, out, z), a, to, length, width, face_BS_LASH)
+            }
+        }
+    }
+    sz
+}
+
+test "face form and own basic invariants" {
+    provide { Math } {
+        let eye = body_vec(0.0, 1.6, 0.0)
+        let f_fem = face_form(eye, true, 42u32, 0.3)
+        let f_male = face_form(eye, false, 42u32, 0.3)
+        assert f_fem.scaleY == 1.14
+        assert f_male.scaleY == 1.0
+        assert f_fem.wide + f_fem.jaw >= -0.11601
+        assert f_fem.wide + f_fem.jaw <= 0.13601
+        assert face_round(2.5) == 3.0
+        assert face_round(-2.5) == -3.0
+
+        let v_skin = face_bare(body_vec(0.05, 1.56, 0.01), body_vec(1.0, 0.0, 0.0), 0.5, 0.5, 0u8, face_BS_SKIN)
+        let v_shoe = face_bare(body_vec(0.05, 1.56, 0.01), body_vec(1.0, 0.0, 0.0), 0.5, 0.5, 0u8, face_BS_SHOE)
+        v_shoe.b[0] = 0u8
+        let verts = [v_skin, v_shoe]
+        let out = [
+            SkinPoint { p: body_vec(0.0, 0.0, 0.0), n: body_vec(0.0, 1.0, 0.0) },
+            SkinPoint { p: body_vec(0.0, 0.0, 0.0), n: body_vec(0.0, 1.0, 0.0) }
+        ]
+        face_own(verts, f_male, mut out)
+        assert dyn_abs(out[1].p.x - face_rest(v_shoe).x) < 0.00001
+        assert dyn_abs(contact_length(out[0].n) - 1.0) < 0.01
+
+        let idx = [0u16, 1u16, 0u16]
+        let moods = [SkinMood { i: 0u16, d: [0i8; 18] }]
+        let sz = face_teeth(mut verts, 2u64, mut idx, 3u64, mut moods, 1u64, eye)
+        assert sz.v == 2u64 && sz.i == 3u64 && sz.x == 1u64
+    }
+}
