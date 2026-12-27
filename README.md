@@ -8,7 +8,7 @@ GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/Omi
 
 **[Download the latest build for Mac](https://github.com/freapsy/gridlock-metal/releases/latest)** · [Install or update](#install-or-update) · [Contribute](CONTRIBUTING.md)
 
-**Build 99 · Male player movement** — Press **C** on foot to see the character in third person. With his hands free he settles onto one leg, looks around, and gradually curls his fingers as he picks up speed. Blinks, breathing and facial tension respond to the recorded time and movement. Aiming keeps his gaze forward. The model retains the 57-bone rig and the shared get-up and hit pose from Build 98.
+**Build 100 · Balance and hit reactions** — The male player, male pedestrians and armed men react to the direction and location of a hit. Watch a standing pedestrian take a short catch step when there is room, or a moving one shift weight into his stride. A shoulder turns away, a leg buckles and a follow-up impact can turn the same pose into a fall. The player keeps control of movement and aim. Press **C** on foot to see the player in third person.
 
 **MacBook performance** — All four presets now adjust the 3D resolution to the GPU load, including during normal play and at West Pier. High starts at up to 1920 pixels across and Ultra at up to 2560. Menus and the HUD keep their full display resolution. Hold **Option (⌥)** while opening the game for a West Pier visit with saves disabled. Open normally to play with your existing Blood profile.
 
@@ -96,7 +96,7 @@ Use a temporary folder for test saves. The separate first-person tests cover sho
 make -j4 build/fps && (
 export GRIDLOCK_SAVES="$(mktemp -d)"
 test -d "$GRIDLOCK_SAVES" || exit 1
-for group in rules feedback trigger response cadence window driver motion air bodies craft use
+for group in rules feedback trigger response balance cadence window driver motion air bodies craft use
 do
   build/fps metal "$group" || exit 1
 done
@@ -110,8 +110,11 @@ make build/people && (
   capture=$(mktemp -d) || exit 1
   GRIDLOCK_SAVES="$capture" GRIDLOCK_STUDY_FAST=1 build/people metal "$capture" player
   GRIDLOCK_SAVES="$capture" GRIDLOCK_BONES=1 GRIDLOCK_HERO=bare GRIDLOCK_STUDY_FAST=1 build/people metal "$capture" rise
+  GRIDLOCK_SAVES="$capture" GRIDLOCK_HERO=bare GRIDLOCK_STUDY_FAST=1 build/people metal "$capture" balance
 )
 ```
+
+The balance study records five frames each of a lateral step, a forward stumble, a shoulder reaction and a knee dip on the Metal stage. It checks foot drift, jump distance and pelvis drop. Use `balance frames` to stream raw 1280×720 RGBA at 60 fps to stdout, bottom row first. The separate `fps metal balance` test checks the player, weapon grips, replay and the handoff to physics.
 
 ## Controls
 

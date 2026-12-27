@@ -5010,7 +5010,7 @@ struct Renderer {
     fr.rainP = {fr.envA.x * smooth(.2f, .45f, v.vhs) * .9f, 0, 0, 0};
     for (int i = 0; i < 3; i++) fr.wipe[i] = wiper[i];
     // Skip the previous exposure on first use and after cuts.
-    if(fr.pal[12].w==0.f) fr.pal[0].w=(len(v.eye-lastEye)>12 || fabsf(gEnv.hour-lastHour)>.2f)?-1.f:0.f;
+    if(!studio.on && fr.pal[12].w==0.f) fr.pal[0].w=(len(v.eye-lastEye)>12 || fabsf(gEnv.hour-lastHour)>.2f)?-1.f:0.f;
     int rc[4];
     const bool mirror = mirrorRect(VP, v.eye, rc) && !lite && !(SK & 256);
     const float plane = mirror ? mirrorPlane(v.eye, fwd) : -1e4f;  // without a mirrored scene the puddles show the sky

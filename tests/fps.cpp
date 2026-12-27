@@ -726,6 +726,71 @@ int main(int argc, char **argv) {
   boot(!strcmp(argv[1], "metal"));
   struct StopWorkers { ~StopWorkers() { W.shut(); } } stopWorkers;
   start();
+  if (!strcmp(argv[2],"balance")) {
+    calm(); police.clear();
+    const auto &L=player.look;
+    const vec3 p=hero.p+vec3{3.f,0,0};
+    const Skel base=walkSkel(p,0,.2f,0,0,0,false,L,6);
+    float stretch=0, grip=0, dip=0;
+    bool finite=true, exact=true;
+    for (int zone : {1,3,4,5,6}) for (float speed : {0.f,1.5f,4.7f}) for (bool held : {false,true}) {
+      const auto gait=walkSkel(p,0,1.8f,speed,0,0,false,L,6);
+      gridlock_BalanceCue c{};
+      startBalance(c,zone,{1,0,1},0,p,L.scale,false);
+      for (int frame=0;frame<=106;++frame) {
+        Skel k=gait;
+        balancePose(k,c,c.start+frame/120.f,0,L.scale,speed,held);
+        if (frame==0 || frame>=104) exact&=!memcmp(&k,&gait,sizeof k);
+        for (int i=1;i<J_N;++i) {
+          const int j=PARENT[i];
+          finite&=std::isfinite(dot(k.j[i],k.j[i]));
+          stretch=std::max(stretch,fabsf(len(k.j[i]-k.j[j])-len(gait.j[i]-gait.j[j])));
+        }
+        if (held) for (int j : {J_HAL,J_HAR,J_PML,J_PMR,J_SHL,J_SHR})
+          grip=std::max(grip,len((k.j[j]-k.j[J_CHEST])-(gait.j[j]-gait.j[J_CHEST])));
+        dip=std::max(dip,gait.j[0].y-k.j[0].y);
+      }
+    }
+    check("standing, walking and running preserve every bone",finite && stretch<.0002f,fmt("%.6f m",stretch));
+    check("both grips stay fixed relative to the chest",grip<.0001f,fmt("%.6f m",grip));
+    check(exact && dip>.1f,"the pose starts and finishes on the source stride");
+    auto &n=life.npc[0];
+    n=Life::Npc(); n.p=n.was=n.home=p; n.on=true; n.look=L; n.id=6; n.guts=0;
+    n.lk=gWardrobe.put(n.look); n.mode=Life::M_STAND; n.gy=p.y;
+    life.hit(0,base.j[J_CHEST],{0,0,-1.7f},.05f,true,0,0,Player::CORE,&base);
+    check(n.rag<0,"a light torso hit leaves the subject standing");
+    check(n.balance.across==-100 && n.balance.zone==Player::CORE && len(n.slide)==0,"torso hit records direction without sliding");
+    const auto cue=n.balance;
+    life.hit(0,base.j[J_SHL],{1,0,0},.02f,true,0,0,Player::LEFT_ARM,&base);
+    check(!memcmp(&cue,&n.balance,sizeof cue),"a second pellet cannot reset a planted step");
+    static Snap scene;
+    scene.t=gTime+.27f;
+    life.write(scene);
+    const Skel reacting=personSkel(scene.npc[0],n.look,scene);
+    n.balance={};
+    const Skel replay=personSkel(scene.npc[0],n.look,scene);
+    check(!memcmp(&reacting,&replay,sizeof replay) && reacting.j[0].y<base.j[0].y-.055f,
+          "the replay is independent of the live cue");
+    life.hit(0,reacting.j[J_CHEST],{4,0,0},.1f,true,0,0,Player::CORE,&reacting);
+    auto inherits=[&](const Ragdoll &body) {
+      for (int j=0;j<J_N;++j) if (len(body.p[j]-reacting.j[j])>.0001f) return false;
+      return true;
+    };
+    check(n.rag>=0 && inherits(life.rag[n.rag]),"a second impact starts the fall at the visible joints");
+    auto &a=police.a[0];
+    a=Actor(); a.on=true; a.p=p; a.look=L;
+    police.hit(0,base.j[J_SHR],{1,0,0},.05f,true,Player::RIGHT_ARM,&base);
+    check(a.balance.zone==Player::RIGHT_ARM && a.rag<0,"an armed man uses the affected shoulder");
+    police.hit(0,reacting.j[J_CHEST],{4,0,0},.05f,true,Player::CORE,&reacting);
+    check(a.rag>=0 && inherits(police.rag[a.rag]),"an armed man keeps his pose at the physics handoff");
+    const vec3 start=player.sk.j[J_CHEST]+vec3{1.15f,0,0};
+    const vec3 before=hero.p;
+    const float hp=hero.hp;
+    player.bullet(start,{-1,0,0},2,.22f,DR_COP,NPC_N);
+    check(player.balance.zone && hero.hp<hp && len(hero.p-before)==0,"an incoming round reaches the player without moving his controls");
+    fprintf(stderr,bad ? "%d wrong\n" : "all good\n",bad);
+    _Exit(bad ? 1 : 0);
+  }
   if (!strcmp(argv[2], "window")) {
     calm();
     const int id = cars.spawn(VK_CIVIC, {-30,.1f,3}, 0, VM_SIM);
@@ -871,6 +936,7 @@ int main(int argc, char **argv) {
       n.id = 42 + q;
       n.p = hero.p + vec3{4,0,0};
       n.yaw = 0;
+      scene.t=gTime;
       life.write(scene);
       player.lastPose = &scene;
       const auto body = personSkel(scene.npc[q], n.look, scene);
@@ -902,6 +968,7 @@ int main(int argc, char **argv) {
       const int hold = leg ? (sign < 0 ? HD_LEG_L : HD_LEG_R) : (sign < 0 ? HD_ARM_L : HD_ARM_R);
       check(n.rag >= 0 ? shown.pose == PK_RAGDOLL : (shown.hold == hold && shown.phone > .99f),
             "the pose sent to the renderer contains the fall or the matching limb response");
+      if (n.rag<0) check(shown.balance.zone==z && shown.balance.start==scene.t,"the live hit ray selects the matching movement");
       n.on = false;
     }
     player.lastPose = saved;

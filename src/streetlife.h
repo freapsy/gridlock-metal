@@ -640,6 +640,13 @@ static float petSize(int id) {
 }
 
 // As in PR 5 the recorded pose drives the expression. No timers in draw(), including photo and replay.
+static void balanceFace(Bodies::Face &face, const gridlock_BalanceCue &c, float now) {
+  const float t=now-c.start;
+  if (!c.zone || t<=0 || t>=.60f) return;
+  const float flinch=smooth(0,.067f,t)*smooth(.60f,.10f,t)*(.01f*c.strength);
+  face.w[Bodies::MO_BLINK]=std::max(face.w[Bodies::MO_BLINK],smooth(0,.055f,t)*smooth(.172f,.081f,t));
+  face.w[Bodies::MO_PAIN]=std::max(face.w[Bodies::MO_PAIN],.68f*flinch);
+}
 static Bodies::Face expressionOf(const NpcS &o, float t, const Skel *pose = nullptr) {
   static_assert(PK_NONE == 0 && PK_RAGDOLL == 1 && PK_COWER == 2 && PK_AIM == 4 && PK_PUNCH == 5 && PK_SIT == 6 && PK_HANDSUP == 8 && PK_FALLEN == 9);
   static_assert(Bodies::MO_FEAR == 0 && Bodies::MO_PAIN == 1 && Bodies::MO_ANGER == 2 && Bodies::MO_DEAD == 3 &&
@@ -652,7 +659,9 @@ static Bodies::Face expressionOf(const NpcS &o, float t, const Skel *pose = null
   const gridlock_PedExpression input{static_cast<uint32_t>(o.id), o.pose, o.hold, t, o.b, o.react, o.talk, o.gaze, o.phone, o.yaw,
                                      hand(J_HAL), hand(J_HAR), pose != nullptr, (o.kit & KT_LEFT) != 0};
   const auto f = bloodCall<grid_ped_expression>(&input);
-  return {{f.fear, f.pain, f.anger, f.dead, f.blink, f.talk}, f.glance, f.lift, {f.target.x, f.target.y, f.target.z}, f.focus};
+  Bodies::Face face{{f.fear, f.pain, f.anger, f.dead, f.blink, f.talk}, f.glance, f.lift, {f.target.x, f.target.y, f.target.z}, f.focus};
+  if (o.balance.zone) balanceFace(face,o.balance,t);
+  return face;
 }
 static Skel pedestrianClip(const NpcS &n, const Look &L, const Snap &s) {
   if (n.hold == HD_DIVE) return clipSkel(n.p, n.yaw, CL_ROLL, n.a, L);
@@ -683,7 +692,9 @@ static Skel pedestrianClip(const NpcS &n, const Look &L, const Snap &s) {
   static_assert(HD_HAIL == 9 && HD_NOD == 10 && HD_DANCE == 11 && HD_TONGS == 13 && HD_POINT == 14 && HD_FOLD == 15 && HD_LIMP == 16);
   static_assert(HD_LEG_L == 17 && HD_LEG_R == 18 && HD_ARM_L == 19 && HD_ARM_R == 20 && HD_BRACE == 21 && HD_TRUNK == 22);
   static_assert(KT_UMBRELLA == 1 && KT_DOG == 2 && KT_PRAM == 4 && KT_LEFT == 8);
-  const float w = smooth(0, 1, n.phone);
+  float w = smooth(0, 1, n.phone);
+  if (n.balance.zone && (n.hold==HD_TRUNK || (n.hold>=HD_LEG_L && n.hold<=HD_ARM_R)))
+    w*=smooth(.30f,.74f,s.t-n.balance.start);
   auto point = [](vec3 p) -> gridlock_DynamicsVec { return {p.x, p.y, p.z}; };
   const gridlock_PedGesture frame{
       point(n.p), point(n.pet), point(k.j[J_CHEST]), point(k.j[J_HEAD]), point(k.j[J_LOOK] - k.j[J_HEAD]),
@@ -703,8 +714,48 @@ static Skel pedestrianClip(const NpcS &n, const Look &L, const Snap &s) {
   return k;
 }
 
+// The same compact cue travels with the actor, the hit test and the replay.
+// Incoming impulses are world vectors. Keep the impact in body space even
+// if the actor turns while recovering.
+static_assert(sizeof(gridlock_BalanceCue)==12);
+static bool balancing(const gridlock_BalanceCue &c, float now) {
+  return c.zone && now>=c.start && now-c.start<.86f;
+}
+static vec3 balanceDirection(const gridlock_BalanceCue &c, float yaw) {
+  const vec3 f=yawDir(yaw);
+  return f*(.01f*c.ahead)+vec3{-f.z,0,f.x}*(.01f*c.across);
+}
+static void startBalance(gridlock_BalanceCue &c, int zone, vec3 impulse, float yaw,
+                         vec3 p, float scale, bool canStep) {
+  if (!zone || (balancing(c,gTime) && gTime-c.start<.59f)) return;
+  const vec3 f=yawDir(yaw), right{-f.z,0,f.x};
+  const vec3 d=len(flat(impulse))>.001f ? norm(flat(impulse)) : -f;
+  const float power=clampf(.42f+.28f*len(impulse),.46f,1.f);
+  c={gTime,0.f,int8_t(lroundf(dot(d,right)*100)),int8_t(lroundf(dot(d,f)*100)),
+     uint8_t(zone),uint8_t(lroundf(power*100))};
+  if (!canStep || zone!=1) return;
+  const float reach=scale*power*.32f;
+  const vec3 next=p+d*reach;
+  if (fabsf(W.ground(next.x,next.z,p.y+.25f).y-p.y)>.07f) return;
+  for (float height : {.28f,1.05f}) {
+    const vec3 origin=p+vec3{0,height,0};
+    if (W.ray(origin,d,reach+.32f,true)<reach+.30f ||
+        carsRay(origin,d,reach+.32f)<reach+.30f) return;
+  }
+  c.travel=reach;
+}
+static void balancePose(Skel &k, const gridlock_BalanceCue &c, float now, float yaw,
+                        float scale, float speed, bool held) {
+  if (!balancing(c,now)) return;
+  auto b=__builtin_bit_cast(gridlock_PedSkeleton,k);
+  bloodCall<grid_balance_pose>(&b,&c,now,yaw,scale,speed,held);
+  k=__builtin_bit_cast(Skel,b);
+}
+
 static Skel personSkel(const NpcS &n, const Look &L, const Snap &s) {
   Skel k=pedestrianClip(n,L,s);
+  if (!L.fem && n.balance.zone && (n.pose==PK_NONE || n.pose==PK_RUN || n.pose==PK_AIM || n.pose==PK_HANDSUP) && n.hold!=HD_DIVE)
+    balancePose(k,n.balance,s.t,n.yaw,L.scale,n.speed,n.item || n.pose==PK_AIM);
   // Preserve physics-driven joints, prop contacts and authored interactions.
   const bool freePose=n.pose==PK_NONE || n.pose==PK_RUN || n.pose==PK_SIT ||
                       n.pose==PK_COWER || n.pose==PK_HANDSUP || n.pose==PK_FALLEN;
@@ -1012,7 +1063,7 @@ static void pigeon(MB &b, const BirdS &q, int i, bool fine) {
   b.X = mat4();
 }
 
-static void lawHit(int i, vec3 at, vec3 dv, float dmg, bool bullet);  // an officer or gangster is struck: see the police module
+static void lawHit(int i, vec3 at, vec3 dv, float dmg, bool bullet, int zone, const Skel *observed);
 struct Life {
   enum Mode {
     M_WALK,
@@ -1070,6 +1121,7 @@ struct Life {
     int pal = -1, mode = M_WALK, act = AC_NONE, lk = -1, link = -1, next = -1, mate = -1, site = -1, post = -1, car = -1, hold = HD_NONE, kit = 0, by = 0,
         pose = PK_NONE;
     int legSide = 0, armSide = 0;
+    gridlock_BalanceCue balance{};
     uint32_t dodged = 0;  // the car he has already made up his mind about
     float guarding = 0;
     bool lead = true, jog = false, fan = false, tourist = false, vendor = false, jay = false, puppet = false, mood = false;
@@ -2415,9 +2467,10 @@ struct Life {
     return b;
   }
   // A blow at a point, dv is the change of speed it gives, dmg how much of him it takes (1 is all). Light ones stagger, harder ones floor him.
-  void hit(int i, vec3 at_, vec3 dv, float dmg, bool bullet = false, float bleedAdd = 0.f, float push = 0.f) {
+  void hit(int i, vec3 at_, vec3 dv, float dmg, bool bullet = false, float bleedAdd = 0.f, float push = 0.f,
+           int zone = 0, const Skel *observed = nullptr) {
     if (i >= NPC_N) {
-      lawHit(i, at_, dv, dmg, bullet);
+      lawHit(i, at_, dv, dmg, bullet, zone, observed);
       return;
     }
     Npc &n = npc[i];
@@ -2445,7 +2498,8 @@ struct Life {
     }
     if (n.mode == M_DOWN) return;
     bool sat_ = n.mode == M_SIT;
-    Skel s = sat_                ? walkSkel(n.p, n.yaw, n.phase, 0, 0, 0, true, n.look, n.id)
+    Skel s = observed && !n.look.fem ? *observed
+             : sat_              ? walkSkel(n.p, n.yaw, n.phase, 0, 0, 0, true, n.look, n.id)
              : n.mode == M_DIVE  ? clipSkel(n.p, n.yaw, CL_ROLL, n.a, n.look)
              : n.mode == M_COWER ? cowerSkel(n.p, n.yaw, n.a, n.id, gTime, n.look)
              : n.mode == M_HANDS ? clipSkel(n.p, n.yaw, CL_HANDSUP, .5f, n.look)
@@ -2455,9 +2509,17 @@ struct Life {
     if (bullet || !stays) letGo(n.look, n.lk, n.hold, s, n.yaw, n.v);
     if (stays) {
       if (sat_) unseat(n);
-      n.slide = flat(dv) * 1.1f;
-      n.stun = .42f;
-      n.react = 1;
+      if (bullet && zone && !n.look.fem && !sat_ && n.mode!=M_DIVE && n.mode!=M_COWER) {
+        startBalance(n.balance,zone,dv,n.yaw,n.p,n.look.scale,
+                     !n.puppet && n.mode!=M_HANDS && n.sp<.26f && len(n.v)<.26f && !(n.kit & (KT_DOG|KT_PRAM)));
+        n.slide={};
+        n.stun=std::max(n.stun,n.balance.travel>0 ? .60f : .42f);
+      } else {
+        n.balance={};
+        n.slide = flat(dv) * 1.1f;
+        n.stun = .42f;
+        n.react = 1;
+      }
       speak(n, n.mode == M_FIGHT ? L_ANGRY : bullet ? L_AGONY : L_HURT, true);
       cry(n, SX_HURT, bullet ? .9f : .5f);
       if (n.mode != M_FIGHT) provoke(i, from);
@@ -2475,6 +2537,7 @@ struct Life {
     n.stun = n.dread = n.downT = 0;
     n.cheer = n.clap = 0;
     n.from = from;
+    n.balance={};
     rag[q].start(s, n.v);
     rag[q].blood = n.blood;
     rag[q].bleed = n.bleed;
@@ -3582,8 +3645,14 @@ struct Life {
     }
     gridlock_PedMotion motion{pedVec(n.p), pedVec(n.v), pedVec(n.slide)};
     const gridlock_PedIntent intent{pedVec(n.dir), speed, n.slow, n.stun > 0, n.mode == M_FLEE, n.mode == M_DIVE, n.mode == M_SIT};
-    const bool moves = bloodCall<grid_ped_motion>(&motion, &intent, dt);
-    n.p = lifeVec(motion.position);
+    bool moves = bloodCall<grid_ped_motion>(&motion, &intent, dt);
+    const bool catching=n.balance.travel>0 && balancing(n.balance,gTime) && gTime-n.balance.start<.59f;
+    vec3 transfer{};
+    if (catching) {
+      transfer=balanceDirection(n.balance,n.yaw)*(n.balance.travel*bloodCall<grid_balance_step>(gTime-n.balance.start,dt));
+      moves=true;
+    }
+    n.p = lifeVec(motion.position)+transfer;
     n.v = lifeVec(motion.velocity);
     n.slide = lifeVec(motion.slide);
     if (n.mode != M_SIT) {
@@ -3602,7 +3671,7 @@ struct Life {
       }
       if (near || slot_) n.gy = W.ground(n.p.x, n.p.z, n.p.y + .45f).y;
     }
-    const auto gait = stride(n, dt, at0, speed, false);
+    const auto gait = stride(n, dt, at0+transfer, speed, false);
     if (n.kit & KT_DOG) heel(n, dt);
     n.stuck = gait.stuck;
     if (gait.reset) {
@@ -3616,7 +3685,7 @@ struct Life {
                                     n.mode == M_FLEE, n.mode == M_FIGHT, n.mode == M_SIT || n.mode == M_DIVE};
     bloodCall<grid_ped_turn>(&turn, &facing, dt);
     face = turn.face;
-    n.yaw = turn.yaw;
+    if (!catching) n.yaw = turn.yaw;
     n.push = turn.push;
     n.bank = turn.bank;
     n.spWas = n.sp;
@@ -4231,6 +4300,10 @@ struct Life {
       o.petPh = n.petPh;
       o.a = n.a;
       o.b = n.b;
+      if (balancing(n.balance,s.t)) {
+        o.balance=n.balance;
+        o.react*=smooth(.30f,.74f,s.t-n.balance.start);
+      }
       if (n.braceT > 0 && n.braceCar >= 0 && !(n.kit & (KT_DOG | KT_PRAM))) {
         const Vehicle &c = cars.v[n.braceCar];
         vec3 l = c.local(n.p);
@@ -4269,7 +4342,7 @@ struct Life {
           o.a = .5f;
           break;
         case M_FIGHT:
-          o.pose = n.sp > 1.2f ? PK_RUN : PK_PUNCH;
+          o.pose = n.sp > 1.2f ? PK_RUN : o.balance.zone && n.stun>0 ? PK_NONE : PK_PUNCH;
           if (n.sp > 1.2f) o.b = 0;
           break;
         case M_DIVE:

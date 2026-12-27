@@ -20,6 +20,7 @@ static void holdRim(int side, vec3 p, vec3 out, vec3 up, vec3 back, float R, vec
 static void holdBar(int side, vec3 p, vec3 out, vec3 left, vec3 back, vec3 &wrist, Bodies::Rot &r, float bend[4][3], vec3 thumb[5], float R = .0175f);
 struct Player {
   // ---- state ----
+  gridlock_BalanceCue balance{};
   enum Act { A_MOVE, A_AIR, A_LAND, A_ROLL, A_CLIMB, A_VAULT, A_FENCE, A_HIT };
   enum Stage { S_WALK, S_SMASH, S_OPEN, S_PULL, S_IN, S_OUT };
   struct Ledge {
@@ -120,6 +121,7 @@ struct Player {
 
   // ---- changing over from one way of getting about to another ----
   void place(vec3 p, float yaw) {
+    balance={};
     hero.p = p;
     hero.p.y = floorAt(p, p.y + .5f);
     hero.v = hv = {0, 0, 0};
@@ -1974,6 +1976,16 @@ struct Player {
       t = personRay(o,d,hero.p, 1.8f);
       if (t > 1e8f) t = 1;
       hero.hurt(dmg * .3f);
+      if (hero.mode==PM_FOOT && !hero.dead && !hero.inTank && !look.fem && ground && act==A_MOVE) {
+        Zone zone=MISS;
+        traceBody(sk,o,d,t+1.5f,zone);
+        if (zone==MISS) {
+          const vec3 f=yawDir(hero.yaw);
+          const vec3 local=o+d*t-hero.p;
+          zone=Zone(bloodCall<grid_reaction_pose>(0,local.y,dot(local,vec3{-f.z,0,f.x}),false,false).zone);
+        }
+        startBalance(balance,zone,d*clampf(dmg*4.f,.65f,2.1f),hero.yaw,hero.p,look.scale,false);
+      }
       shake = std::max(shake, .25f);
     }
     if (by==DR_PLAYER) for (auto &actor:police.a) actor.nearMiss(o,d,t);
@@ -2038,7 +2050,7 @@ struct Player {
       auto lives=[&]{ return (npc<NPC_N ? target.hp>0 : !police.a[npc-NPC_N].out); };
       if (by == DR_PLAYER) gMine[(npc < NPC_N ? target.id : police.a[npc - NPC_N].id) & 1023] = gTime;
       const bool was=lives();
-      life.hit(npc,at,dv,dmg,true,bleedAdd,shotPush);
+      life.hit(npc,at,dv,dmg,true,bleedAdd,shotPush,zone,part!=MISS ? &struckPose : nullptr);
       Ragdoll::cue = -1;
       Ragdoll *body=bodyOf(npc);
       const bool headshot = part == HEAD;
@@ -3123,6 +3135,9 @@ struct Player {
     }
     loc = l;
     sk = world(l);
+    if (balance.zone && !look.fem && hero.mode==PM_FOOT && ground && act==A_MOVE &&
+        !hero.dead && !hero.busted && !throwing() && slope.y>=.72f)
+      balancePose(sk,balance,gTime,hero.yaw,look.scale,len(hv),hero.weapon!=WP_FISTS || aimW>.02f);
   }
   Skel doorway(const Vehicle &c) const {
     // The host owns the vehicle geometry, ground probes and seated rider.
@@ -3308,6 +3323,7 @@ struct Player {
       face.lift = e.lift;
       face.breath = e.breath;
       face.effort = e.effort;
+      if (s.playerHit.zone) balanceFace(face,s.playerHit,s.t);
     }
     drawPerson(b, s.sk, look, 0, face);
     drawItem(s.sk, s.item, s.aim);
@@ -3329,6 +3345,7 @@ struct Player {
     s.mode = hero.mode;
     s.veh = hero.veh;
     s.shake = shake;
+    s.playerHit = hero.mode==PM_FOOT && !look.fem && balancing(balance,s.t) ? balance : gridlock_BalanceCue{};
     if (hero.mode == PM_BOARD) {
       s.flags |= SNF_BOARD;
       return;
@@ -3485,7 +3502,7 @@ bool Police::limp(int k) {  // a body of his own to fall with, if one is free
   return a[k].rag >= 0;
 }
 // Somebody strikes or shoots one of them. dmg 0..1 of an ordinary man's health.
-void Police::hit(int k, vec3 at, vec3 dv, float dmg, bool bullet) {
+void Police::hit(int k, vec3 at, vec3 dv, float dmg, bool bullet, int zone, const Skel *observed) {
   Actor &n = a[k];
   if (!n.on) return;
   n.struck = gTime;
@@ -3506,18 +3523,22 @@ void Police::hit(int k, vec3 at, vec3 dv, float dmg, bool bullet) {
   }
   if (bullet && n.hp > 0 && gTime - n.criedAt > 1.2f) n.criedAt = gTime, noiseAt(r.chance(.35f) ? SX_AGONY : SX_HURT, at, .9f, voiceOf(n.look, n.id));
   if (n.rag < 0 && (n.out || len(dv) > (n.role == AR_SWAT ? 6.f : 3.4f))) {
-    if (limp(k)) rag[n.rag].start(walkSkel(n.p, n.yaw, n.phase, n.sp, 0, 0, false, n.look, n.id), n.v);
+    if (limp(k)) rag[n.rag].start(observed && !n.look.fem ? *observed :
+        walkSkel(n.p, n.yaw, n.phase, n.sp, 0, 0, false, n.look, n.id), n.v);
     else {
       n.stun = 1.2f;
       if (n.out) n.downT = .01f;
     }
   }
   if (n.rag >= 0) {
+    n.balance={};
     Ragdoll &g = rag[n.rag];
     if (g.upT >= 0) g.start(g.skel(n.look), {0, 0, 0});
     bullet ? g.pierce(at, dv) : g.hit(at, dv);
   } else {
-    n.v += flat(dv) * .5f;
+    if (bullet && zone && !n.look.fem && !n.out)
+      startBalance(n.balance,zone,dv,n.yaw,n.p,n.look.scale,false);
+    else n.v += flat(dv) * .5f;
     n.stun = std::max(n.stun, .28f + .1f * len(dv));
     n.swing = -1;
   }
@@ -5201,6 +5222,10 @@ void Police::write(Snap &s) const {
       o.phase = n.phase;
       o.speed = n.sp;
       o.react = n.react;
+      if (balancing(n.balance,s.t)) {
+        o.balance=n.balance;
+        o.react*=smooth(.30f,.74f,s.t-n.balance.start);
+      }
       o.gaze = 0;
       const bool drawn = n.role == AR_THUG ? n.hostile || n.team || !n.gun() : n.aim > .05f || (n.role == AR_SWAT) || (hero.stars() >= 3 && n.job != Actor::BEAT);
       o.item = drawn || n.swing >= 0 ? (int16_t)((n.swing >= 0 && n.blow == 4 ? WP_BAT : n.weapon) | (n.flash > 0 ? 16 : 0)) : (int16_t)0;

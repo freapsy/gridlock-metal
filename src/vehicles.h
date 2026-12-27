@@ -7930,6 +7930,7 @@ struct NpcS {
   float petYaw = 0, petPh = 0;
   float foot[2] = {}, lift[2] = {};  // see Footing
   int16_t item = 0;
+  gridlock_BalanceCue balance{};
 };  // id: which person (stable while they exist), -1 empty. pose: PoseKind, a and b its parameters. look: index into gWardrobe. hold, kit: what the hands do
     // and carry (HD_ and KT_ in 50c_hands.inc). pet: the dog on the leash
 struct FarS {
@@ -7989,6 +7990,7 @@ struct Snap {
   quat boardQ;
   vec3 pos, vel, up{0, 1, 0};
   float heading = 0, shake = 0;
+  gridlock_BalanceCue playerHit{};
   int flags = 0, mode = PM_BOARD, veh = -1, item = 0;
   vec3 aim;  // item holds Weapon in low bits plus ITEM_FLASH / ITEM_LEFT. aim is weighted by raise on foot.
   NpcS npc[NPC_ALL];
@@ -8015,6 +8017,7 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
   o.up = norm(lerp(a.up, b.up, t));
   o.heading = lerpAng(a.heading, b.heading, t);
   o.shake = lerp(a.shake, b.shake, t);
+  o.playerHit = b.playerHit;
   o.flags = n.flags;
   o.mode = n.mode;
   o.veh = n.veh;

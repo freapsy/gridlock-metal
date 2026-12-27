@@ -8,6 +8,7 @@ int main(int argc, char **argv) {
   // Use native 4K targets for the full gallery, not only the two turntables.
   const std::string capture = argc > 3 ? argv[3] : "";
   if (capture == "player") w = 864, h = 1080;
+  if (capture == "balance") w = 1280, h = 720;
   if (capture=="stand" || capture=="portrait" || capture=="frau" || capture=="frau_stand" ||
       capture=="frau_pose" || capture=="frau_pier" || capture=="frau_mood" || capture=="frau_hand")
     w = 3840, h = 2160;
@@ -965,10 +966,12 @@ int main(int argc, char **argv) {
     }
     return bad_ ? 3 : 0;
   }
-  if (only == "rise") {  // knocked over four ways, then up again: ten pictures each, and no joint may jump
+  if (only == "rise" || only == "balance") {
+    const bool balance=only=="balance", movie=balance && argc>4 && !strcmp(argv[4],"frames");
+    bool controlled=false;
     shot("rise", 1.9f, .34f, 15, 8);
     cast();
-    const bool study = getenv("GRIDLOCK_HERO") && !getenv("GRIDLOCK_STUDY_DAY");
+    const bool study = (balance || getenv("GRIDLOCK_HERO")) && !getenv("GRIDLOCK_STUDY_DAY");
     if (study) {
       R.studio.on = true;
       R.studio.col = vec3{1,.965f,.91f} * 2.15f;
@@ -984,7 +987,8 @@ int main(int argc, char **argv) {
       }
       const vec3 forward=norm(flat(v.at-v.eye)), up{0,1,0}, right=cross(forward,up);
       const bool side = v.eye.z-foot.z>1.f;
-      R.studio.sun = norm(right*2.f + up*(side?1.9f:1.5f) - forward*(side?1.5f:2.f));
+      R.studio.sun = balance ? norm(right*1.1f+up*2.7f-forward*1.75f) :
+                               norm(right*2.f + up*(side?1.9f:1.5f) - forward*(side?1.5f:2.f));
       R.resize(w,h);
       gPixel=2*tanf(v.fov*.5f)/h;
       gBodies.eye=v.eye;
@@ -993,11 +997,12 @@ int main(int argc, char **argv) {
       ++R.statVer;
       // A grey sweep behind the actor, with a continuous floor at the foot anchor.
       Mesh stageMesh;
-      for(int pass=0;pass<8;++pass) {
+      for(int pass=0;pass<(movie ? 1 : 8);++pass) {
         stageMesh.clear();
         MB b(&stageMesh);
         R.insts.clear(); R.lights.clear();
-        life.draw(b,game.shown,v);
+        if (controlled) player.draw(b,game.shown,v);
+        else life.draw(b,game.shown,v);
         b.st=S(vec3{.270f,.268f,.275f},M_PLAIN,.90f,0,254.f/255.f);
         vec3 prev=foot-forward*5.f;
         const vec3 edge=right*9.f;
@@ -1012,6 +1017,80 @@ int main(int argc, char **argv) {
         done();
       }
     };
+    if (balance) {
+      fps.on=fps.inside=false;
+      R.shutter=0;
+      gEnv.hour=15; gEnv.rain=gEnv.fog=gEnv.wet=0;
+      const vec3 anchor=player.base();
+      for (auto &o : life.npc) o.on=false;
+      for (auto &o : cars.v) o.on=false;
+      life.me=anchor+vec3{4,0,0};
+      life.mv={}; life.spd=0;
+      for (int take=0;take<4;++take) {
+        controlled=take==2;
+        const int zone=controlled ? Player::RIGHT_ARM : take==3 ? Player::LEFT_LEG : Player::CORE;
+        const vec3 impulse=take==0 ? vec3{0,0,-2.09f} : take==1 ? vec3{2.07f,0,-.17f} : vec3{-1.5f,0,-.54f};
+        const float angle=take==0 ? 0.f : take==1 ? 1.43f : .71f;
+        auto &n=life.npc[0];
+        n=Life::Npc(); n.p=n.was=n.home=n.goal=anchor; n.on=!controlled;
+        n.id=6; n.gy=anchor.y; n.mode=Life::M_STAND; n.want=n.guts=0;
+        n.look=player.look; n.lk=gWardrobe.put(n.look); n.link=life.net.find(anchor,60);
+        player.toFoot(anchor,0);
+        View v;
+        const vec3 face=yawDir(angle), horizontal=cross(-face,vec3{0,1,0});
+        v.at=anchor+vec3{0,.92f,0}+horizontal*(take<2 ? .18f : 0.f);
+        v.eye=v.at+face*5.25f+vec3{0,.052f,0};
+        v.fov=.416f; v.focus=len(v.eye-v.at); v.dof=0;
+        Skel last{};
+        float drop=0, jump=0, slide=0;
+        vec3 support{};
+        for (int i=-24; i<120; ++i) {
+          player.clock=gTime=game.shown.t=4.f+i/120.f;
+          if (!i) {
+            if (controlled) startBalance(player.balance,zone,impulse,0,anchor,player.look.scale,false);
+            else {
+              life.hit(0,last.j[J_CHEST],impulse,.05f,true,0,0,zone,&last);
+              // Keep the subject in frame after the step. Escape is tested in fps.
+              n.dread=0;
+            }
+            support=last.j[J_SOR];
+          }
+          if (controlled) {
+            player.pose(1.f/120);
+            player.write(game.shown);
+          } else {
+            ++life.tick;
+            life.person(0,1.f/120,false);
+            life.write(game.shown);
+            for (auto &o : game.shown.far) o.link=-1;
+            for (auto &o : game.shown.bird) o.p={0,-50,0};
+          }
+          const Skel k=controlled ? player.sk : personSkel(game.shown.npc[0],n.look,game.shown);
+          if (i<0) drop=k.j[0].y;
+          if (i==40) drop-=k.j[0].y;
+          if (take<2 && i>0 && i<39) slide=std::max(slide,len(k.j[J_SOR]-support));
+          for (int j=0;j<J_N;++j) {
+            if (!std::isfinite(dot(k.j[j],k.j[j]))) return 3;
+            if (i>=0) jump=std::max(jump,len(k.j[j]-last.j[j]));
+          }
+          last=k;
+          if (movie && i%2==0) {
+            capture(v,anchor);
+            static std::vector<uint8_t> pixels(size_t(w)*h*4);
+            glBindFramebuffer(GL_FRAMEBUFFER,fb);
+            glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+            if (fwrite(pixels.data(),1,pixels.size(),stdout)!=pixels.size()) return 4;
+          } else if (!movie && (i==-1 || i==13 || i==36 || i==55 || i==106)) {
+            capture(v,anchor);
+            png(dir+"/take"+std::to_string(take)+"-"+std::to_string(i)+".png");
+          }
+        }
+        fprintf(stderr,"take %d: dip %.4f, travel %.4f, support drift %.5f, max step %.5f m\n",
+                take,drop,n.balance.travel,slide,jump);
+        if (drop<.022f || jump>.065f || slide>.004f || (take<2 && n.balance.travel<.15f)) return 3;
+      }
+      return 0;
+    }
     int bad_ = 0;
     const vec3 c0 = hero.p + vec3{4.5f, 0, 0};
     for (int kind = 0; kind < 4; kind++) {
