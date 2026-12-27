@@ -12,6 +12,8 @@ mkdir -p build/bandit-shots
 build/bandit metal "$PWD/build/bandit-shots" 2560 180
 ```
 
+Mit der zusätzlichen Höhe `2560 180 1600` prüft der Test das 16∶10-Format. Die Ausgabe nennt interne und externe Auflösung. Der Test verlangt bei vergrößerter Ausgabe aktives MetalFX. Für einen direkten Vergleich bei voller interner Auflösung gibt es `BANDIT_NATIVE=1`.
+
 Der Test benutzt die Spielwelt ohne Fenster und deaktiviert Spielstände über `look.cpp`. Nach 45 Bildern zum Aufwärmen misst er den Durchsatz inklusive Abschluss der GPU-Arbeit. Der erste Lauf zeigt den stehenden Bandit in der Stadt, der zweite simuliert eine kurze Fahrt mit Verkehr und HUD. Ein Simulationsschritt dauert 1/60 s. Die Aufnahme ist reproduzierbar, im Hintergrund können sich Passanten und Fahrzeuge leicht unterscheiden. Die Ausgaben `cover`, `hood`, `flank`, `rear`, `sunset`, `night` und `drive` sind direkt aus dem Spiel ausgelesene PNGs.
 
 Für Vergleiche beide Stände mit derselben Bildzahl und denselben Optionen ausführen. `NO_STILLS=1` spart die Einzelaufnahmen und deren zusätzliche Renderdurchläufe. `submit p95` misst den Abstand zwischen zwei Einreichungen. Metal kann zwei Bilder gleichzeitig in Arbeit haben. Die gemeldete GPU-Zeit eines einzelnen Kommandopuffers kann sich daher mit der des nächsten Bildes überlappen. Für FPS zählen Bilder geteilt durch die verstrichene Gesamtzeit.
@@ -67,7 +69,7 @@ Der Export enthält Dreiecke mit jeweils drei Vertices in Modellkoordinaten, jew
 * `src/renderer.h` berechnet Basislack, Glanz der Klarlackschicht, Metallicpartikel, matte Streifen, Zierlinien und Spritzschmutz. Die glatte Türfläche nutzt die lokale Hochachse nur im unverformten Zustand. Für beschleunigte Materialprogramme müssen `famOf`, die Materialauswahl in `FS_SCENE`, die Zeichenlisten und die Aufwärmphase in `src/game.h` zusammenpassen.
 * Die Stadtspiegelung hat bei Ultra pro Seite 512 × 512 Texel. Die Tiefe im Alphakanal des HDR-Bilds korrigiert die Position naher Fassaden auf dem Lack. Beim Aktualisieren wird eine Seite pro Bild erneuert. In Bewegung sind daher zeitliche Abweichungen zwischen den Seiten möglich. Die Spiegelung bildet die statische Stadt ab.
 * `src/gfx_metal.mm` übernimmt die Tiefenauflösung aus Sample 0 für die Nachbearbeitung und die Aktualisierung der geänderten Reflexionsseite einschließlich der kleineren Texturstufen. Die vier Farbsamples bleiben erhalten. Oberflächendetails nutzen einzelne R16-Kanäle. Die Benutzeroberfläche verwendet weiter die gepackte Textur.
-* Bei Ultra auf Metal bleibt der Skalierungsfaktor auf 1. Die bestehende Obergrenze von 2560 Pixeln Breite und das Seitenverhältnis des Bildschirms bestimmen die tatsächliche 3D-Auflösung. Eine separate App lässt sich mit `make -j2 app APP="build/Ultra/GRIDLOCK Blood.app"` erzeugen. Ultra im Grafikmenü wählen.
+* Bei Ultra auf Metal bleibt der Skalierungsfaktor auf 1. Die 3D-Szene nutzt bis zu 1920 Pixel Breite im Seitenverhältnis des Displays. Auf größeren Bildschirmen skaliert MetalFX vor dem Zeichnen des HUD hoch. Eine separate App lässt sich mit `make -j2 app APP="build/Ultra/GRIDLOCK Blood.app"` erzeugen. Ultra im Grafikmenü wählen.
 
 ## Grenzen der Messung
 

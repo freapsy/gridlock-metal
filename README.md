@@ -8,7 +8,11 @@ GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/Omi
 
 **[Download the latest build for Mac](https://github.com/freapsy/gridlock-metal/releases/latest)** · [Install or update](#install-or-update) · [Contribute](CONTRIBUTING.md)
 
-**Build 102 · Test Block, Bandit 427 and Arsenal III**
+**Build 103 · Ultra on Retina displays**
+
+Ultra renders the scene at up to 1920 pixels across and uses MetalFX on larger displays. At 2560 × 1440 the scene is 1920 × 1080. At 2560 × 1600 it is 1920 × 1200. Geometry and hair retain the previous Ultra detail distances. The renderer skips empty material passes for repeated objects.
+
+**Test Block, Bandit 427 and Arsenal III**
 
 Choose **TEST BLOCK** on the title screen to try the combined build. Look for the dark red Bandit 427 near the starting point. Press **F** to get in and **C** to change the camera.
 
@@ -17,7 +21,7 @@ Choose **TEST BLOCK** on the title screen to try the combined build. Look for th
 - **House 06** is the two-story timber house at the intersection. Explore the kitchen and piano room, then test how the windows, walls, furniture and upper floor break apart.
 - **Outdoors** you can follow the grass southeast to the tractor and pond, or head northwest behind the houses to the fallen trees.
 
-**Graphics on Mac** — On Metal, Ultra holds the 3D resolution at the window width up to 2560 pixels. Lower presets retain adaptive resolution. High starts at up to 1920 pixels across. See the [Bandit studio and M4 test guide](tools/bandit/README.md) for reproduction steps. Menus and the HUD keep their full display resolution. Hold **Option (⌥)** while opening the game for a West Pier visit with saves disabled. Open normally to play with your existing Blood profile.
+**Graphics on Mac** — Ultra keeps 4× MSAA and temporal antialiasing. Lower presets retain adaptive resolution. High starts at up to 1920 pixels across. See the [Bandit studio and M4 test guide](tools/bandit/README.md) for reproduction steps. Menus and the HUD keep their full display resolution. Hold **Option (⌥)** while opening the game for a West Pier visit with saves disabled. Open normally to play with your existing Blood profile.
 
 ![GRIDLOCK Metal - Hell's Kitchen Night Rain Reflections](docs/hero-night-rain.jpg)
 

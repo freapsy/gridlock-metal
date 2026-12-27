@@ -1,5 +1,5 @@
 // Fixed-resolution Ultra regression run, with scene, traffic and game HUD.
-//   build/bandit metal DIR [width [frames]]   or   build/bandit mesh OUTPUT
+//   build/bandit metal DIR [width [frames [height]]]   or   build/bandit mesh OUTPUT
 #define LOOK_LIBRARY
 #include "look.cpp"
 
@@ -44,13 +44,14 @@ int main(int argc,char **argv) {
   if(!strcmp(argv[1],"mesh")) return exportCar(argv[2]);
   const std::string dir=argv[2];
   w=argc>3 ? atoi(argv[3]) : 2560;
-  h=w*9/16;
+  h=argc>5 ? atoi(argv[5]) : w*9/16;
   int frames=argc>4 ? atoi(argv[4]) : 240;
-  if (w<320 || w>4096 || frames<30 || frames>600) return 2;
+  if (h<180 || h>4096 || w<320 || w>4096 || frames<30 || frames>600) return 2;
   boot(true);
   game.in.hit[K_OK]=true;
   step(2);
   front.setQuality(3);
+  const float scale = getenv("BANDIT_NATIVE") ? 1.f : front.sceneScale(w);
   R.fixedPixels=true;
   fps.on=false;
   gEnv.hour=15; gEnv.rate=0; gEnv.rain=gEnv.wet=0;
@@ -64,12 +65,15 @@ int main(int argc,char **argv) {
   game.mix();
   auto shot=[&](vec3 at,vec3 look,float angle) {
     View v; v.eye=car.p+qrot(car.q,at-vec3{0,.1f,0}); v.at=car.p+qrot(car.q,look-vec3{0,.1f,0}); v.fov=angle;
-    game.draw(v,1.f/60,fb,w,h,1,false);
+    game.draw(v,1.f/60,fb,w,h,scale,false);
   };
   auto cover=[&](){shot({4.85f,1.06f,3.52f},{.36f,.56f,0},.564f);};
+  bool reported=false;
   auto checkFrame=[&]() {
     done();
-    if (R.grade!=3 || !R.fixedPixels || R.samples!=4 || R.lite || R.bare || !R.smooth_ || !R.touch || R.W!=w || R.H!=h || R.skip || R.scale!=1)
+    if (!reported) fprintf(stderr,"Raster %dx%d -> %dx%d MetalFX %d\n",R.W,R.H,w,h,R.usedMetalFX);
+    reported=true;
+    if (R.grade!=3 || !R.fixedPixels || R.samples!=4 || R.lite || R.bare || !R.smooth_ || !R.touch || R.W!=int(w*scale) || R.H!=int(h*scale) || (R.W<w && !R.usedMetalFX) || R.skip || R.scale!=1)
       {fprintf(stderr,"Invalid Ultra setup\n");_Exit(9);}
   };
   auto save=[&](const char *name) { if(!getenv("NO_STILLS")) png(dir+"/"+name+".png"); };
@@ -118,7 +122,7 @@ int main(int argc,char **argv) {
   const vec3 begin=car.p;
   bench("drive",[&](){
     game.in.down[K_UP]=car.speed()<12;
-    game.frame(1.f/60,fb,w,h,1);
+    game.frame(1.f/60,fb,w,h,scale);
   });
   fprintf(stderr,"%.2fm from start, %.1f km/h, vehicle %d, driver %d\n",len(flat(car.p-begin)),car.speed()*3.6f,id,hero.veh);
   W.shut();

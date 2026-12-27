@@ -584,8 +584,9 @@ uniform sampler2D uMeter;                         // previous complete frame, ne
 uniform sampler2DArray uHero;                      // 4096 each (2048 on <=9 GB Macs): hero head and body sheets
 bool portraitSheet(int layer){ return layer==200||layer==204; }
 vec4 opened(vec4 c){ return vec4(c.rgb,c.a*2.-1.); }      // see makeFine()
-#define FINE(p,l) opened(texture(uFine,vec3(p,l)))
-#define HERO(p,l) opened(texture(uHero,vec3(p,l)))
+uniform float uDetailBias;
+#define FINE(p,l) opened(texture(uFine,vec3(p,l),uDetailBias))
+#define HERO(p,l) opened(texture(uHero,vec3(p,l),uDetailBias))
 vec3 lin(vec3 c){ return pow(c,vec3(2.2)); }
 uniform sampler2DArray uMat;
 vec3 GRAIN(int id){                                // picture, repeats per metre, strength
@@ -3342,6 +3343,9 @@ struct InstV {
   float def, pad[3];
 };  // one instance as the vertex shader reads it
 struct GpuMesh {
+  // Skip empty material passes without revisiting every chunk of each instance batch.
+  static_assert(FM_N <= 16);
+  uint16_t families[LODS]{};
   GLuint vao = 0, vb = 0, ib = 0;
   mutable GLuint vaoI = 0;
   GLsizei n = 0;
@@ -3374,6 +3378,10 @@ struct GpuMesh {
     glBindBuffer(GL_ARRAY_BUFFER, vb);
     GLenum use = dyn ? GL_STREAM_DRAW : GL_STATIC_DRAW;
     ch = m.ch;
+    for (auto &mask : families) mask = 0;
+    for (const auto &q : ch)
+      for (int l = 0; l < LODS; ++l)
+        if (q.n[l]) families[l] |= 1u << q.fam;
     wall = m.wall;
     c = (m.lo + m.hi) * .5f;
     h = (m.hi - m.lo) * .5f;
@@ -3406,6 +3414,7 @@ struct GpuMesh {
     vao = vaoI = vb = ib = 0;
     n = 0;
     ch.clear();
+    for (auto &mask : families) mask = 0;
     wall.clear();
   }
   // Draws k instances of one family, whose data starts at byte `at` of the instance buffer.
@@ -3501,6 +3510,7 @@ static HairAt gHair[4];
 static std::atomic<int> gHairN{0};
 static Mesh gHairRaw;
 static GpuMesh gHairMesh;
+static float gDetailPixel = 0;
 static float gPixel = 0;  // height of a pixel one metre away
 
 // Season and option knobs shared by the leaf system, the HUD and the options screen.
@@ -3892,6 +3902,13 @@ struct Renderer {
   // How much the picture may cost. 0 low: coarser shapes, no mirrored scene, no motion blur; 1 medium: no motion blur; 2 high: everything; 3
   // Ultra also locks internal resolution and the full effects chain on Metal.
   int grade = 2;
+  bool usedMetalFX = false;
+  // Retain Ultra's original geometry distances on Retina. Pixel filters and
+  // strand thickness still refer to the real raster, including in 4K mode.
+  float detailHeight(int outW, int outH) const {
+    if (grade != 3 || lite) return float(H);
+    return std::max(float(H), outH * std::min(1.f, 2560.f / std::max(1, outW)));
+  }
   void setLevel(int l) {
     grade = l;
     lite = l == 0;
@@ -5016,7 +5033,8 @@ struct Renderer {
   }
   struct Batch {
     const GpuMesh *m;
-    int at, n, lod;
+    int at, n;
+    uint16_t lod, families;
   };
   std::vector<InstV> iv;
   std::vector<vec4> sph;
@@ -5180,7 +5198,7 @@ struct Renderer {
       }
       for (int l = 0; l < LODS; l++)
         if (!by[l].empty()) {
-          if (m->n) o.push_back({m, (int)iv.size(), (int)by[l].size(), l});
+          if (m->n) o.push_back({m, (int)iv.size(), (int)by[l].size(), (uint16_t)l, m->families[l]});
           iv.insert(iv.end(), by[l].begin(), by[l].end());
           by[l].clear();
         }
@@ -5188,7 +5206,7 @@ struct Renderer {
     return o;
   }
   void play(const std::vector<Batch> &b, int f) const {
-    for (auto &q : b) q.m->instances(ivb, (size_t)q.at * sizeof(InstV), q.n, f, q.lod);
+    for (auto &q : b) if (q.families & (1u << f)) q.m->instances(ivb, (size_t)q.at * sizeof(InstV), q.n, f, q.lod);
   }
 
   // ---- shadows ---------------------------------------------------------------
@@ -5380,7 +5398,7 @@ struct Renderer {
     M.m[13] = 2 * plane;
     mat4 RVP = P * Vm * M;
     vec3 rcam{v.eye.x, 2 * plane - v.eye.y, v.eye.z};
-    const float px = 2 * tanf(v.fov * .5f) / H * (!grade ? 3.0f : lite ? 2.0f : grade > 2 ? 1.0f : 1.6f), crude = lite ? 6.f : grade > 2 ? 1.5f : 3.f;
+    const float px = 2 * tanf(v.fov * .5f) / detailHeight(outW, outH) * (!grade ? 3.0f : lite ? 2.0f : grade > 2 ? 1.0f : 1.6f), crude = lite ? 6.f : grade > 2 ? 1.5f : 3.f;
     auto TX = [crude](int c) { return R[c] / SM * crude; };
     const Cull view(VP, true);
     hang(view, VP, v.eye, veil);
@@ -5503,6 +5521,8 @@ struct Renderer {
         p.f("uPlane", plane);
         p.f("uGust", gTime);
         p.v3("uHeldOrigin",origin);
+        // Slightly finer surface mips without additional taps or a sharpening pass.
+        p.f("uDetailBias", pr == scene && gMetal && grade == 3 ? (W < outW ? -.38f : -.15f) : 0.f);
         if(f==FM_BASE) p.f("uViewHands",viewHands?1.f:0.f);
         if (pr==scene && (f==FM_BASE || f==FM_TRIM || f==FM_PROP || f==FM_SHELL || f==FM_RICH)) cityProbe.bind(p);
         if (SK >> ((f == FM_RIVER ? FM_RICH : (f == FM_SHELL || f == FM_TRIM || f == FM_PROP) ? FM_BASE : f) + 1) & 1) continue;
@@ -5864,7 +5884,8 @@ struct Renderer {
     post.f("uNear", nearZ);
     post.f("uFar", farZ);
     tri();
-    if (sharpen && !gfxUpscale(up_.tex, outFb)) {
+    usedMetalFX = sharpen && gfxUpscale(up_.tex, outFb);
+    if (sharpen && !usedMetalFX) {
       glBindFramebuffer(GL_FRAMEBUFFER, outFb);
       glViewport(0, 0, outW, outH);
       tex(TU_A, GL_TEXTURE_2D, up_.tex);

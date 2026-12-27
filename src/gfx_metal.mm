@@ -37,6 +37,7 @@ template<class A> inline auto greaterThan(A a,A b){ return a>b; }
 #define LOD0 ,level(0.)
 #else
 #define LOD0
+inline float4 texture(T2A x,float3 p,float b){ return x.t.sample(x.s,p.xy,uint(max(p.z+.5,0.)),bias(b)); }
 template<class A> inline A dFdx(A a){ return dfdx(a); }
 template<class A> inline A dFdy(A a){ return dfdy(a); }
 #endif

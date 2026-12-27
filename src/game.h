@@ -516,6 +516,7 @@ struct Game {
     R.insts.clear();
     gBodies.eye = v.eye;
     R.lights.clear();
+    gDetailPixel = 2 * tanf(v.fov * .5f) / R.detailHeight(pw, ph);
     gPixel = 2 * tanf(v.fov * .5f) / std::max(64.f, ph * scale);
     if (R.fr.sunT.x || R.fr.sunT.y) airlight.update(v.eye), rooms.update(v.eye);
     W.draw(v.eye, norm(v.at - v.eye));
@@ -1129,6 +1130,11 @@ struct Window {
       saves.open(Saves::folder());
     }
     game.init([this](float k) { loading(k); });
+    if (testRide.on) {
+      const char *q = getenv("GRIDLOCK_RIDE_QUALITY");
+      if (q && *q >= '0' && *q <= '3' && !q[1]) front.setQuality(*q - '0');
+      fprintf(stderr, "Test ride preset %d, width limit %d\n", front.quality, front.maxWidth());
+    }
     // place() can run before saves.open() selects Low on a base M1.
     // Allocate the same targets here as in the first playable frame.
     scale = testRide.resolution(pw, ph, 1.f);

@@ -10,7 +10,7 @@
 // the preview launched with Option, on both small and Retina windows.
 static void checkBudgets() {
   TestRide ride;
-  const int cap[]={1600,1600,1920,2560};
+  const int cap[]={1600,1600,1920,1920};
   for(int q=0;q<4;++q) {
     front.setQuality(q);
     assert(front.maxWidth()==cap[q]);
@@ -41,6 +41,10 @@ static void checkBudgets() {
     assert(R.scale==1);
     R.pace();
     if(q==3) {
+      for (int height : {1440,1600}) {
+        const float sc=ride.resolution(2560,height,1);
+        assert(int(sc*2560)==1920 && int(sc*height)==height*3/4);
+      }
       // Sustained overload must keep Metal Ultra at full scale with all effects.
       for(int i=0;i<120;++i) R.pace();
       assert(R.scale==1 && !R.lite && !R.bare);

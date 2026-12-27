@@ -1211,7 +1211,7 @@ struct Bodies {
     // A zoomed or high resolution close-up can resolve hair beyond three
     // metres. Keep the low tier budget and cap the reach for distant actors.
     const bool fineHead = !mb.shadowOnly && L.hero && !lod && (away < (R.lite ? 1.35f : 3.f) ||
-        (R.grade >= 2 && away < 4.5f && gPixel > 0 && gPixel * away < .00086f));
+        (R.grade >= 2 && away < 4.5f && gDetailPixel > 0 && gDetailPixel * away < .00086f));
     if (ha && head) {
       const bool every = fineHead && !gHairRaw.v.empty();
       if (every)
