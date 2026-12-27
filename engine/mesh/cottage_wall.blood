@@ -1,0 +1,378 @@
+namespace mesh
+
+// The live block layer owns the openings. All faces, trim and fractures use
+// that single layer, so a deleted wall never leaves a stray frame behind.
+@derive(Copy) @repr(C) pub struct CottagePlan {
+    part:i32, cols:i32, rows:i32, storeys:i32, courses:i32,
+    width:f32, depth:f32, u:f32, dy:f32, thick:f32, slab:f32, joist:f32,
+    pitch:f32, eave:f32, verge:f32, plaster:u32, paint:u32
+}
+@derive(Copy) @repr(C) pub struct CottageCell { kind:i32, soot:f32 }
+priv fn c_at(w:CottagePlan,cells:[CottageCell],i:i32,j:i32) -> i32 {
+    if i<0 || j<0 || i>=w.cols || j>=w.rows { return -1 }
+    cells[(j*w.cols+i).to_u64()].kind
+}
+priv fn c_point(w:CottagePlan,x:f32,y:f32,d:f32) -> V3 {
+    if w.part==0 {v(x,y,d)}
+    else if w.part==1 {v(x,y,w.depth-d)}
+    else if w.part==2 {v(d,y,x)}
+    else if w.part==3 {v(w.width-d,y,x)}
+    else {v(x,y,w.depth*0.5-0.06+d)}
+}
+priv fn c_face(mut m: Builder, mut out: [Command],a:V3,b:V3,c:V3,d:V3,normal:V3) {
+    if dot(cross(sub(b,a),sub(c,a)),normal)>0.0 {mb_quad(mut m, mut out, a,b,c,d)}
+    else {mb_quad(mut m, mut out, d,c,b,a)}
+}
+priv fn c_bar(mut m: Builder, mut out: [Command],w:CottagePlan,x0:f32,x1:f32,y0:f32,y1:f32,d0:f32,d1:f32) {
+    let a=c_point(w,x0,y0,d0)
+    let b=c_point(w,x1,y1,d1)
+    mb_bbox(mut m, mut out, v(c_min(a.x,b.x),y0,c_min(a.z,b.z)),v(larger(a.x,b.x),y1,larger(a.z,b.z)),0)
+}
+priv fn c_curtain_point(k:i32,t:f32) -> V3 needs { Geometry } {
+    let a=k.to_f32()*0.98175
+    v(0.098+0.036*Geometry.sin(a)+0.045*t*t,2.445-1.602*t+0.009*t*Geometry.cos(a),0.588-k.to_f32()*(0.0058+0.0022*t))
+}
+priv fn c_coat_point(k:i32,t:f32) -> V3 needs { Geometry } {
+    let a=k.to_f32()/26.0-0.5
+    v(0.059+0.034*Geometry.sin(a*29.0)+0.056*Geometry.sin(t*3.1),0.25-t*0.74-0.104*absolute(a)+0.02*Geometry.sin(a*17.0)*t,
+      a*(0.059+0.28*Geometry.sin(1.19*t)+0.06*t))
+}
+priv fn c_cloth(mut m: Builder, mut out: [Command],linen:bool) needs { Geometry } {
+    let nx=if linen {32i32} else {26i32}
+    let ny=if linen {3i32} else {7i32}
+    let wool=finish(0x76513a,11,0.92,0.0,0.0)
+    if linen {
+        m.st=c_brass(0x553720)
+        mb_cyl(mut m, mut out, v(0.093,2.451,-0.656),v(0.093,2.451,0.656),0.011,0.011,9,true)
+        for i in 0i32..2i32 {
+            let s=c_sign(i)
+            mb_cyl(mut m, mut out, v(0.0,2.451,0.603*s),v(0.094,2.451,0.603*s),0.01,0.01,7,true)
+            mb_ball(mut m, mut out, v(0.093,2.451,0.664*s),v(0.023,0.023,0.023),7,5)
+        }
+    } else {
+        m.st=finish(0x715631,7,0.45,0.0,0.65)
+        mb_tube(mut m, mut out, [v(-0.01,0.245,0.0),v(0.083,0.245,0.0),v(0.08,0.286,0.0)],0.011,7)
+    }
+    for i in 0i32..nx {
+        m.st=if linen {c_tint(finish(0xe4cfa8,11,0.87,0.0,0.0),0.85+0.14*Geometry.cos(0.98175*i.to_f32()))}
+             else {c_tint(wool,0.8+0.19*Geometry.cos(i.to_f32()*1.12))}
+        for j in 0i32..ny {
+            let a=j.to_f32()/ny.to_f32()
+            let b=(j+1).to_f32()/ny.to_f32()
+            let p=if linen {c_curtain_point(i,a)} else {c_coat_point(i,a)}
+            let q=if linen {c_curtain_point(i+1,a)} else {c_coat_point(i+1,a)}
+            let r=if linen {c_curtain_point(i+1,b)} else {c_coat_point(i+1,b)}
+            let s=if linen {c_curtain_point(i,b)} else {c_coat_point(i,b)}
+            mb_quad(mut m, mut out, p,q,r,s)
+            mb_quad(mut m, mut out, s,r,q,p)
+        }
+    }
+    if !linen {
+        m.st=c_tint(wool,0.78)
+        for i in 0i32..2i32 {
+            let s=c_sign(i)
+            mb_tube(mut m, mut out, [v(0.06,0.19,s*0.029),v(0.083,0.027,s*0.104),v(0.131,-0.218,s*0.158),v(0.09,-0.44,s*0.124)],0.044,9)
+        }
+    }
+}
+priv fn c_hang(mut m: Builder, mut out: [Command],w:CottagePlan,cells:[CottageCell]) needs { Geometry } {
+    let saved=m.xf
+    for j in 0i32..2i32 {
+        let i=1+j*5
+        if c_at(w,cells,i,5)!=0 { continue }
+        m.xf=rot_y(-1.570796327)
+        m.xf.p=c_point(w,(i.to_f32()+0.5)*w.u,1.5,w.thick+0.015)
+        if i==1 {
+            c_picture(mut m, mut out,v(0.0,0.2,0.0),1.05,41)
+            c_picture(mut m, mut out,v(0.0,-0.17,0.0),0.96,76)
+        } else { c_cloth(mut m, mut out,false) }
+    }
+    m.xf=saved
+}
+priv fn c_opening(mut m: Builder, mut out: [Command],w:CottagePlan,p:gridlock.BlockPiece,n:V3) needs { Geometry } {
+    let x=p.x.to_f32()*w.u
+    let r=(p.x+p.w).to_f32()*w.u
+    let y=p.y.to_f32()*w.dy
+    let h=(p.y+p.h).to_f32()*w.dy
+    let t=w.thick
+    let mid=(h+y)*0.5
+    let cx=(r+x)*0.5
+    let window=p.kind==1
+    m.st=finish(0xbdb097,14,0.9,0.0,0.0)
+    if window { c_bar(mut m, mut out,w,x-0.08,r+0.08,y-0.09,y+0.02,-0.07,t) }
+    c_bar(mut m, mut out,w,x-0.1,r+0.1,h,h+0.2,-0.035,0.02)
+    m.st=finish(if window {0xd9d3c4} else {0x3a2a20},8,0.7,0.0,0.0)
+    c_bar(mut m, mut out,w,x,x+0.055,y,h,0.07,0.17)
+    c_bar(mut m, mut out,w,r-0.055,r,y,h,0.07,0.17)
+    c_bar(mut m, mut out,w,x,r,h-0.055,h,0.07,0.17)
+    let sill=if window {y-0.045} else {y}
+    m.st=c_ivory()
+    for side in 0i32..2i32 {
+        let a=if side==0 {x-0.033} else {r+0.033}
+        c_bar(mut m, mut out,w,a-0.039,a+0.039,sill,h+0.067,t-0.016,t+0.021)
+        c_bar(mut m, mut out,w,a-0.021,a+0.021,sill,h+0.07,t+0.021,t+0.029)
+        c_bar(mut m, mut out,w,a-0.041,a+0.041,sill,h,-0.046,0.072)
+        c_bar(mut m, mut out,w,a-0.025,a+0.025,sill,h,-0.055,-0.046)
+        c_bar(mut m, mut out,w,a-0.038,a+0.038,sill,h,0.072,t-0.016)
+    }
+    c_bar(mut m, mut out,w,x-0.086,r+0.086,h-0.012,h+0.078,t-0.012,t+0.025)
+    c_bar(mut m, mut out,w,x-0.095,r+0.095,h+0.06,h+0.084,t+0.024,t+0.043)
+    if !window {return}
+    c_bar(mut m, mut out,w,x-0.103,r+0.103,y-0.026,y+0.018,t-0.02,t+0.077)
+    c_bar(mut m, mut out,w,x-0.044,r+0.044,y-0.102,y-0.026,t-0.007,t+0.015)
+    c_bar(mut m, mut out,w,x,r,mid-0.023,mid+0.014,0.147,0.187)
+    m.st=c_brass(0x926b3c)
+    c_bar(mut m, mut out,w,cx-0.038,cx+0.038,mid+0.012,mid+0.038,0.151,0.181)
+    if !p.pane_open && p.y>=w.courses {
+        let bottom=h-(0.34+0.11*((p.x/5*3+w.part*3)%7).to_f32())
+        m.st=finish(0xb3946c,11,0.84,0.0,0.0)
+        c_bar(mut m, mut out,w,x+0.046,r-0.046,bottom,h-0.016,0.196,0.202)
+        m.st=c_ivory()
+        c_bar(mut m, mut out,w,x+0.042,r-0.042,bottom-0.015,bottom+0.004,0.191,0.208)
+    }
+    if (w.part==2 || w.part==1) && p.y==3 {
+        let saved=m.xf
+        m.xf=rot_y(if w.part==2 {0.0} else {1.570796327})
+        m.xf.p=c_point(w,cx,0.0,t)
+        c_cloth(mut m, mut out,true)
+        m.xf=saved
+    }
+    m.st=c_ivory()
+    c_bar(mut m, mut out,w,x,r,y+0.02,y+0.075,0.07,0.17)
+    if p.w<=2 {c_bar(mut m, mut out,w,x,r,mid-0.025,mid+0.025,0.08,0.15)}
+    for j in 1i32..(p.w/2) {
+        let a=x+(r-x)*j.to_f32()/(p.w/2).to_f32()
+        c_bar(mut m, mut out,w,a-0.025,a+0.025,y,h,0.08,0.16)
+    }
+    m.st=finish(0x9fb0ae,22,0.04,0.0,0.1)
+    if !p.pane_open {
+        c_face(mut m, mut out,c_point(w,x+0.055,y+0.055,0.12),c_point(w,r-0.055,y+0.055,0.12),c_point(w,r-0.055,h-0.055,0.12),c_point(w,x+0.055,h-0.055,0.12),n)
+        return
+    }
+    // A fractured pane keeps only the slivers held by its frame.
+    let g=gridlock.rng_seed((p.x*91+p.y*7+w.part).to_u32())
+    for i in 0i32..(7*p.w) {
+        let u=gridlock.rng_f(mut g)
+        let length=gridlock.rng_range(mut g,0.04,0.24)
+        let half=gridlock.rng_range(mut g,0.03,0.09)
+        let side=i%2==1
+        let sign=if (i&2)!=0 {1.0f32} else {-1.0f32}
+        let a=if side {cx-sign*((r-x)*0.5-0.055)} else {x+0.055+(r-x-0.11)*u}
+        let b=if side {y+0.055+(h-y-0.11)*u} else {mid-sign*((h-y)*0.5-0.055)}
+        let dx=if side {sign} else {0.0}
+        let dy=if side {0.0} else {sign}
+        let t0=c_point(w,a-dy*half,b-dx*half,0.12)
+        let t1=c_point(w,a+dy*half,b+dx*half,0.12)
+        let tip=c_point(w,a+dx*length,b+dy*length,0.12)
+        let edge=blend(tip,t0,0.5)
+        c_face(mut m, mut out,t0,t1,tip,edge,n)
+    }
+}
+
+priv fn c_break(mut m: Builder, mut out: [Command],w:CottagePlan,i:i32,j:i32,s:f32,end:bool,cap:bool,n:V3) {
+    let x=(i.to_f32()+0.5)*w.u
+    let y=(j.to_f32()+0.5)*w.dy
+    let t=w.thick
+    let inside=scale(n,-1.0)
+    let g=gridlock.rng_seed((117+i*197+j*71+w.part*4001+s.to_i32()).to_u32())
+    if end {
+        let edge=x+s*0.5*w.u
+        let stud=edge+s*0.076
+        m.st=c_wood(0x9f754d)
+        c_bar(mut m, mut out,w,stud-0.023,stud+0.023,y-0.51*w.dy,y+0.51*w.dy,0.055,0.177)
+        for k in 0i32..5i32 {
+            let up=j.to_f32()*w.dy+0.061*k.to_f32()
+            let a=edge-s*0.067
+            let b=edge+s*gridlock.rng_range(mut g,0.064,if k==1 {0.34} else {0.205})
+            m.st=c_wood(if k%2==1 {0xb79066} else {0x916141})
+            c_bar(mut m, mut out,w,c_min(a,b),larger(a,b),up,up+0.042,0.182,0.196)
+            let tip=b+s*gridlock.rng_range(mut g,0.024,0.105)
+            m.st=c_wood(0xcdab76)
+            c_face(mut m, mut out,c_point(w,b,up,0.195),c_point(w,tip,up+0.01,0.195),c_point(w,tip,up+0.013,0.195),c_point(w,b,up+0.033,0.195),inside)
+            if k%2==0 {
+                let flap=edge+s*gridlock.rng_range(mut g,0.042,0.18)
+                m.st=c_plain(0xcebea6,0.54)
+                c_face(mut m, mut out,c_point(w,a,up,t+0.003),c_point(w,flap,up+0.026,t-0.001),c_point(w,flap-s*0.029,up+gridlock.rng_range(mut g,0.05,0.096),t-0.008),c_point(w,a,up+0.112,t+0.003),inside)
+                let end_x=edge+s*gridlock.rng_range(mut g,0.095,0.27)
+                m.st=c_wood(0xc8a278)
+                c_face(mut m, mut out,c_point(w,a,up,-0.027),c_point(w,end_x,up+0.02,-0.044),c_point(w,end_x,up+0.025,-0.044),c_point(w,a,up+0.056,-0.027),n)
+            }
+        }
+    }
+    if cap {
+        let edge=y+s*w.dy*0.5
+        let tip=edge+s*gridlock.rng_range(mut g,0.08,0.34)
+        m.st=c_wood(0xbc9361)
+        c_bar(mut m, mut out,w,x-0.027,x+0.027,c_min(y,tip),larger(y,tip),0.052,0.172)
+        for k in 0i32..3i32 {
+            let xp=x+(k-1).to_f32()*0.11
+            let y1=edge+s*gridlock.rng_range(mut g,0.03,0.167)
+            m.st=c_plain(0xcebea6,0.52)
+            c_face(mut m, mut out,c_point(w,xp-0.071,edge,t),c_point(w,xp-0.015,y1,t-0.024),c_point(w,xp+0.014,y1,t-0.024),c_point(w,xp+0.089,edge,t),inside)
+        }
+    }
+}
+priv fn c_snap(i:i32,j:i32,q:i32,part:i32) -> f32 {
+    let g=gridlock.rng_seed((i*131+j*977+q*31+part*7919+5).to_u32())
+    0.05-0.19*gridlock.rng_f(mut g)
+}
+priv fn c_wall(mut m: Builder, mut out: [Command],w:CottagePlan,cells:[CottageCell],pieces:[gridlock.BlockPiece]) needs { Geometry, Extra } {
+    let inner=w.part==4
+    let own=if inner {3i32} else {0i32}
+    let t=w.thick
+    let n=sub(c_point(w,0.0,0.0,0.0),c_point(w,0.0,0.0,1.0))
+    let al=sub(c_point(w,1.0,0.0,0.0),c_point(w,0.0,0.0,0.0))
+    let up=v(0.0,1.0,0.0)
+    let core=if inner {finish_rgb(v(0.62,0.58,0.50),0,0.95,0.0,0.0)} else {finish_rgb(v(0.46,0.34,0.22),8,0.95,0.0,0.0)}
+    let trim=finish(0xe6e1d4,8,0.7,0.0,0.0)
+    for j in 0i32..w.rows {
+        for i in 0i32..w.cols {
+            if c_at(w,cells,i,j)!=own { continue }
+            let lo=c_at(w,cells,i-1,j)== -2
+            let hi=c_at(w,cells,i+1,j)== -2
+            let u=i.to_f32()*w.u
+            let r=(i+1).to_f32()*w.u
+            let y=j.to_f32()*w.dy
+            for q in 0i32..4i32 {
+                let sh=if q%2==1 {0.05f32} else {-0.04f32}
+                let x0=if !lo {u} else if inner {u+sh} else {u+c_snap(i,j,q,w.part)}
+                let x1=if !hi {r} else if inner {r+sh} else {r-c_snap(i+1,j,q,w.part)}
+                let a=y+q.to_f32()*w.dy*0.25
+                let b=a+w.dy*0.25
+                let room=if j%w.courses==0 && q<2 {c_plain(0xe4dfd2,0.45)} else {c_plain(w.plaster,0.54)}
+                if inner {
+                    m.st=room
+                    c_face(mut m, mut out,c_point(w,x0,a,0.0),c_point(w,x1,a,0.0),c_point(w,x1,b,0.0),c_point(w,x0,b,0.0),n)
+                } else {
+                    let grain=0.985+0.034*Geometry.sin((j*4+q).to_f32()*79.7)
+                    let soil=1.0-0.16*Extra.power(2.7182818,-a*3.1)
+                    m.st=c_tint(finish(0xfaf0dc,8,0.58,0.0,C_SIDING),grain*soil)
+                    c_face(mut m, mut out,c_point(w,x0,a,-0.024),c_point(w,x1,a,-0.024),c_point(w,x1,b,-0.004),c_point(w,x0,b,-0.004),n)
+                    m.st.col=scale(m.st.col,0.58)
+                    c_face(mut m, mut out,c_point(w,x0,a,-0.024),c_point(w,x1,a,-0.024),c_point(w,x1,a,0.0),c_point(w,x0,a,0.0),scale(up,-1.0))
+                }
+                m.st=room
+                c_face(mut m, mut out,c_point(w,x0,a,t),c_point(w,x1,a,t),c_point(w,x1,b,t),c_point(w,x0,b,t),scale(n,-1.0))
+                for side in 0i32..2i32 {
+                    let nb=if side==0 {i-1} else {i+1}
+                    if c_at(w,cells,nb,j)==own {continue}
+                    let x=if side==0 {x0} else {x1}
+                    let s=c_sign(side)
+                    m.st=if !inner && (nb<0 || nb>=w.cols) {trim} else {core}
+                    c_face(mut m, mut out,c_point(w,x,a,0.0),c_point(w,x,a,t),c_point(w,x,b,t),c_point(w,x,b,0.0),scale(al,s))
+                    if c_at(w,cells,nb,j)== -2 {
+                        let back=x-s*0.24
+                        m.st=core
+                        c_face(mut m, mut out,c_point(w,x,b,0.0),c_point(w,back,b,0.0),c_point(w,back,b,t),c_point(w,x,b,t),up)
+                        c_face(mut m, mut out,c_point(w,x,a,0.0),c_point(w,back,a,0.0),c_point(w,back,a,t),c_point(w,x,a,t),scale(up,-1.0))
+                    }
+                }
+            }
+            m.st=core
+            let top=(j+1).to_f32()*w.dy
+            if c_at(w,cells,i,j+1)!=own { c_face(mut m, mut out,c_point(w,u,top,0.0),c_point(w,r,top,0.0),c_point(w,r,top,t),c_point(w,u,top,t),up) }
+            if j>0 && c_at(w,cells,i,j-1)!=own { c_face(mut m, mut out,c_point(w,u,y,0.0),c_point(w,r,y,0.0),c_point(w,r,y,t),c_point(w,u,y,t),scale(up,-1.0)) }
+            if !inner {
+                if i==0 || i==w.cols-1 {
+                    m.st=trim
+                    let edge=if i==0 {0.0} else {r-0.11}
+                    c_bar(mut m, mut out,w,edge,edge+0.11,y,top,-0.034,0.0)
+                }
+                for side in 0i32..2i32 {
+                    let s=side*2-1
+                    let end=c_at(w,cells,i+s,j)== -2
+                    let cap=c_at(w,cells,i,j+s)== -2
+                    if end || cap { c_break(mut m, mut out,w,i,j,s.to_f32(),end,cap,n) }
+                }
+            }
+        }
+    }
+    for level in 0i32..w.storeys {
+        let row=level*w.courses
+        let y=row.to_f32()*w.dy
+        let i=0i32
+        while i<w.cols {
+            if c_at(w,cells,i,row)!=own {i+=1; continue}
+            let start=i
+            i+=1
+            while i<w.cols && c_at(w,cells,i,row)==own {i+=1}
+            m.st=c_ivory()
+            for s in 0i32..2i32 {
+                if s==1 && !inner {break}
+                let d=if s==0 {t} else {0.0}
+                c_bar(mut m, mut out,w,start.to_f32()*w.u,i.to_f32()*w.u,y,y+0.142,d-0.009,d+0.009)
+                c_bar(mut m, mut out,w,start.to_f32()*w.u,i.to_f32()*w.u,y+0.125,y+0.144,d-0.017,d+0.017)
+            }
+        }
+    }
+    for k in 0u64..pieces.len() {
+        let p=pieces[k]
+        if p.part==w.part && !p.gone && (p.kind==1 || p.kind==2) { c_opening(mut m, mut out,w,p,n) }
+    }
+    if w.part==0 { c_hang(mut m, mut out,w,cells) }
+}
+
+priv fn c_valid(w:CottagePlan,cells:[CottageCell]) -> bool {
+    w.part>=0 && w.part<5+w.storeys && w.storeys>=1 && w.storeys<=4 &&
+    w.cols>0 && w.rows>0 && w.cols<=128 && w.rows<=128 && w.courses>0 &&
+    w.u>0.05 && w.dy>0.05 && w.slab>0.05 && w.pitch>0.0 && w.width<64.0 && w.depth<64.0 &&
+    cells.len()==(w.cols*w.rows).to_u64()
+}
+@export("grid_cottage_arch")
+pub fn cottage_arch(w:CottagePlan,cells:[CottageCell],pieces:[gridlock.BlockPiece],mut out:[Command]) -> i32 needs { Geometry, Extra } {
+    if !c_valid(w,cells) {return -1}
+    let m=mb_builder()
+    if w.part<5 { c_wall(mut m, mut out,w,cells,pieces) }
+    else { c_upper(mut m, mut out,w,cells) }
+    m.count.to_i32()
+}
+priv fn c_soot(w:CottagePlan,cells:[CottageCell],i:i32,j:i32) -> f32 {
+    let a=if i<0 {0i32} else if i>=w.cols {w.cols-1} else {i}
+    let b=if j<0 {0i32} else if j>=w.rows {w.rows-1} else {j}
+    cells[(b*w.cols+a).to_u64()].soot
+}
+priv fn c_damage(w:CottagePlan,cells:[CottageCell],x:f32,y:f32) -> f32 {
+    let i=if x<0.0 {x.to_i32()-1} else {x.to_i32()}
+    let j=if y<0.0 {y.to_i32()-1} else {y.to_i32()}
+    let a=x-i.to_f32()
+    let b=y-j.to_f32()
+    let k=((1.0-a)*c_soot(w,cells,i,j)+a*c_soot(w,cells,i+1,j))*(1.0-b)+
+          ((1.0-a)*c_soot(w,cells,i,j+1)+a*c_soot(w,cells,i+1,j+1))*b
+    1.0-0.29*k*k
+}
+// One vertex pass per stale layer, outside the render loop.
+@export("grid_cottage_shade")
+pub fn cottage_shade(w:CottagePlan,cells:[CottageCell],hurt:bool,mut vertices:[Vertex]) -> bool {
+    if !c_valid(w,cells) {return false}
+    let wall=w.part<5
+    let level=w.dy*w.courses.to_f32()
+    for i in 0u64..vertices.len() {
+        let p=vertices[i]
+        let u=if w.part==2 || w.part==3 {p.p.z} else {p.p.x}
+        let y=p.p.y
+        let e=c_min(u,w.cols.to_f32()*w.u-u)
+        let tint=v(1.0,1.0,1.0)
+        if wall && p.mat==8 && p.param==b8(C_SIDING) {
+            vertices[i].u=u
+            vertices[i].v=y
+            let grime=0.67+0.33*c_smooth(0.0,0.52,y)
+            let top=w.rows.to_f32()*w.dy
+            let lip=1.0-0.26*c_smooth(top-0.63,top,y)
+            tint=scale(v(0.93,0.895,0.87),grime*lip*(0.87+0.13*c_smooth(0.0,0.42,e)))
+        } else if wall && p.mat==0 && p.param==b8(0.44) && p.rough==b8(0.54) {
+            let edge=if w.part==2 || w.part==3 {c_min(e,absolute(u-w.depth*0.5))} else {e}
+            let h=y-(y/level).to_i32().to_f32()*level
+            let corner=0.70+0.30*c_smooth(0.22,0.81,edge)
+            tint=scale(v(0.97,0.875,0.79),corner*(0.73+0.27*c_smooth(0.0,0.47,h))*(1.0-0.21*c_smooth(2.19,2.52,h)))
+        }
+        if hurt {
+            let x=if wall {u/w.u} else {p.p.x/w.slab}
+            let z=if wall {y/w.dy} else {p.p.z/w.slab}
+            tint=scale(tint,c_damage(w,cells,x-0.5,z-0.5))
+        }
+        vertices[i].red=(p.red.to_f32()*tint.x).to_u8()
+        vertices[i].green=(p.green.to_f32()*tint.y).to_u8()
+        vertices[i].blue=(p.blue.to_f32()*tint.z).to_u8()
+    }
+    true
+}

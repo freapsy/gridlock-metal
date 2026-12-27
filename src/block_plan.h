@@ -10,6 +10,12 @@ static const float CX = -1676, CZ = 985, HX = 82, HZ = 66;           // the clea
 static const float U = .451f, V = .302f, T = .23f, BASE = NJ_Y + .16f;  // piece of wall: width, height, depth; the floor of the houses
 static const float ROAD = 4.3f, WALK = 6.9f, SIDE_X = 13;             // half widths of road and pavement; where the side road branches off to the north
 static const int ST = 9;                                              // pieces to a storey
+// Rendering, player collision and the rigid body world share the same kerbs.
+template<class F> static void pavements(F pave) {
+  gridlock_BlockWalk walks[3];
+  if (!bloodCall<grid_block_walks>(HX,SIDE_X,WALK,ROAD,walks,std::size(walks))) std::abort();
+  for (const auto &w:walks) pave(w.x0,w.x1,w.z0,w.z1);
+}
 struct House {
   float x, z;       // corner with the least x and z, from the middle of the clearing
   int nx, nz, n;    // pieces along x and z, storeys

@@ -1118,11 +1118,11 @@ struct Window {
   }
   void run() {
     // Holding Option at launch visits West Pier without opening a save.
-    if (!testRide.on && !getenv("GRIDLOCK_PIER_PREVIEW") &&
+    if (!testRide.on && !testRide.house && !getenv("GRIDLOCK_PIER_PREVIEW") &&
         (msg<unsigned long>(cls("NSEvent"), "modifierFlags") & (1UL << 19)))
       testRide.pier = true;
     open();
-    if (testRide.on || testRide.pier)
+    if (testRide.on || testRide.pier || testRide.house)
       saves.open(""), saves.off = true;
     else {
       Saves::adopt(Saves::folder());

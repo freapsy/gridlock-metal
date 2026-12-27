@@ -1,0 +1,110 @@
+namespace mesh
+
+// The floor is rebuilt only on furnishing changes. The same layout is used
+// in the high and low presets, independent of the number of active lights.
+@derive(Copy) @repr(C) pub struct CottageFixture { mesh:i32, x:f32, z:f32, yaw:f32 }
+@derive(Copy) struct ContactPatch {
+    x:f32, z:f32, inv_x:f32, inv_z:f32, amount:f32
+}
+priv fn c_contact(mut a:[ContactPatch],mut n:u64,f:Transform,x:f32,z:f32,rx:f32,rz:f32,w:f32) {
+    if n<a.len() {
+        let p=add(f.p,xdir(f,v(x,0.0,z)))
+        a[n]=ContactPatch {x:p.x,z:p.z,inv_x:1.0/(absolute(f.x.x)*rx+absolute(f.z.x)*rz),
+            inv_z:1.0/(absolute(f.x.z)*rx+absolute(f.z.z)*rz),amount:w}
+    }
+    n+=1
+}
+priv fn c_contacts(mut a:[ContactPatch],items:[CottageFixture]) -> u64 needs { Geometry } {
+    let n=0u64
+    for i in 0u64..items.len() {
+        let item=items[i]
+        let f=rot_y(-item.yaw)
+        f.p=v(item.x,0.0,item.z)
+        if item.mesh==1 {
+            c_contact(mut a,mut n,f,0.0,0.0,1.34,1.17,0.38)
+            for u in 0i32..2i32 {
+                for j in 0i32..2i32 {
+                    let x=c_sign(u)
+                    let z=c_sign(j)
+                    c_contact(mut a,mut n,f,0.62*x,0.33*z,0.167,0.167,0.58)
+                    c_contact(mut a,mut n,f,0.4*x,0.61*z,0.39,0.39,0.38)
+                    for leg in 0i32..4i32 {
+                        c_contact(mut a,mut n,f,0.4*x+0.16*c_sign(leg/2),0.615*z+0.16*c_sign(leg%2),0.126,0.126,0.63)
+                    }
+                }
+            }
+        } else if item.mesh==0 { c_contact(mut a,mut n,f,0.18,0.0,1.05,2.46,0.66) }
+        else if item.mesh==31 { c_contact(mut a,mut n,f,0.04,0.0,0.88,1.22,0.55) }
+        else if item.mesh==30 { c_contact(mut a,mut n,f,0.0,0.0,0.72,0.66,0.5) }
+    }
+    n
+}
+priv fn c_corner(x:f32,z:f32,t:f32,width:f32,depth:f32,contacts:[ContactPatch],n:u64) -> f32 {
+    let walls=c_min(c_min(x-t,width-x),c_min(z-t,depth-z))
+    let shade=0.66+0.34*c_smooth(0.0,0.32,c_min(walls,absolute(z-(depth+t)*0.5)))
+    for i in 0u64..n {
+        let a=contacts[i]
+        let dx=(x-a.x)*a.inv_x
+        if absolute(dx)>=1.0 { continue }
+        let dz=(z-a.z)*a.inv_z
+        let w=larger(0.0,1.0-dx*dx-dz*dz)
+        shade*=1.0-a.amount*w*w
+    }
+    shade
+}
+@export("grid_cottage_floor")
+pub fn cottage_floor(width:f32,depth:f32,t:f32,items:[CottageFixture],mut vertices:[Vertex],mut indices:[u32]) -> Size needs { Geometry } {
+    let contacts=[ContactPatch {x:0.0,z:0.0,inv_x:0.0,inv_z:0.0,amount:0.0};128]
+    let n=c_contacts(mut contacts,items)
+    if n>contacts.len() || !(width>t && depth>t && t>0.0 && width<64.0 && depth<64.0) {
+        return Size {code:-1,v:0,i:0}
+    }
+    let g=gridlock.rng_seed(7645)
+    let q=Size {code:0,v:0,i:0}
+    let z=t
+    while z<depth {
+        let end=c_min(z+0.144,depth)
+        let x=t
+        while x<width {
+            let right=c_min(x+gridlock.rng_range(mut g,if x==t {0.38} else {1.55},2.88),width)
+            let base=c_tint(finish(0x704d33,8,0.41,0.0,C_OAK),gridlock.rng_range(mut g,0.89,1.055))
+            let offset=gridlock.rng_range(mut g,0.1,47.0)
+            let spans=1u64
+            while spans.to_f32()*0.105<right-x { spans+=1 }
+            let v0=q.v
+            let i0=q.i
+            q.v+=(spans+1)*2
+            q.i+=spans*6
+            if q.v>vertices.len() || q.i>indices.len() { q.code= -3 }
+            if q.code==0 {
+                for k in 0u64..(spans+1) {
+                    let a=x+(right-x)*(k.to_f32()/spans.to_f32())
+                    for j in 0u64..2u64 {
+                        let b=if j==0 {end} else {z}
+                        let shade=c_corner(a,b,t,width,depth,contacts,n)
+                        vertices[v0+2*k+j]=vert(v(a,0.004,b),v(0.0,1.0,0.0),a+offset,(b-z)/0.144,c_tint(base,shade),trans(zero()))
+                    }
+                    if k<spans {
+                        let s=(v0+k*2).to_u32()
+                        let p=i0+k*6
+                        indices[p]=s
+                        indices[p+1]=s+2
+                        indices[p+2]=s+3
+                        indices[p+3]=s
+                        indices[p+4]=s+3
+                        indices[p+5]=s+1
+                    }
+                }
+            }
+            x=right
+        }
+        z=end
+    }
+    q
+}
+test "cottage floor contact darkens only the footprint" {
+    let a=[ContactPatch {x:1.0,z:1.0,inv_x:4.0,inv_z:4.0,amount:0.5};1]
+    assert c_corner(1.0,1.0,0.23,10.0,8.0,a,1)<0.51
+    assert c_corner(2.0,1.0,0.23,10.0,8.0,a,1)>0.99
+    assert c_corner(1.0,1.0,0.23,10.0,8.0,a,0)>0.99
+}

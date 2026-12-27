@@ -1,0 +1,168 @@
+namespace mesh
+
+// The upper floor, its underside, and both roof slopes follow the same slab map.
+priv fn c_up(w:CottagePlan,z:f32) -> f32 {
+    (w.storeys*w.courses+2).to_f32()*w.dy+0.09+w.pitch*c_min(z,w.depth-z)
+}
+priv fn c_roof_board(mut m: Builder, mut out: [Command],w:CottagePlan,x:f32,r:f32,a:f32,b:f32,over:f32,under:f32) {
+    let p=v(x,c_up(w,a)+over,a)
+    let q=v(r,p.y,a)
+    let s=v(x,c_up(w,b)+over,b)
+    let t=v(r,s.y,b)
+    let h=v(0.0,over-under,0.0)
+    let n=v(0.0,1.0,if a+b<w.depth {-w.pitch} else {w.pitch})
+    let f=v(0.0,0.0,if b>a {1.0} else {-1.0})
+    c_face(mut m, mut out,p,q,t,s,n)
+    c_face(mut m, mut out,sub(p,h),sub(q,h),sub(t,h),sub(s,h),scale(n,-1.0))
+    c_face(mut m, mut out,p,sub(p,h),sub(s,h),s,v(-1.0,0.0,0.0))
+    c_face(mut m, mut out,q,sub(q,h),sub(t,h),t,v(1.0,0.0,0.0))
+    c_face(mut m, mut out,p,q,sub(q,h),sub(p,h),scale(f,-1.0))
+    c_face(mut m, mut out,s,t,sub(t,h),sub(s,h),f)
+}
+priv fn c_gable(mut m: Builder, mut out: [Command],w:CottagePlan,i:i32,j:i32,mut g:gridlock.Rng) {
+    let left=i==0
+    let right=i==w.cols-1
+    let x=if left {-w.verge} else {i.to_f32()*w.slab}
+    let r=if right {w.width+w.verge} else {(i+1).to_f32()*w.slab}
+    let c0=j.to_f32()*w.slab
+    let c1=c_min(w.depth,(j+1).to_f32()*w.slab)
+    let ridge=w.depth*0.5
+    let tint=finish(0x322f2c,20,0.92,0.0,0.0)
+    let trim=finish(0xe6e1d4,8,0.7,0.0,0.0)
+    for e in 0i32..2i32 {
+        let back=e==1
+        let a=if back {larger(c0,ridge)} else {c0}
+        let b=if back {c1} else {c_min(c1,ridge)}
+        if b-a<0.01 { continue }
+        let lo=if back {if j==w.rows-1 {w.depth+w.eave} else {b}} else if j==0 {-w.eave} else {a}
+        let hi=if back {a} else {b}
+        let n=v(0.0,1.0,c_sign(e)*w.pitch)
+        let down=v(0.0,0.0,c_sign(e))
+        let y=c_up(w,lo)
+        let top=c_up(w,hi)
+        m.st=finish_rgb(v(0.50,0.37,0.24),8,0.9,0.0,0.0)
+        c_face(mut m, mut out,v(x,y-0.02,lo),v(r,y-0.02,lo),v(r,top-0.02,hi),v(x,top-0.02,hi),scale(n,-1.0))
+        for k in 0i32..2i32 {
+            let beam=i.to_f32()*w.slab+0.20+k.to_f32()*0.45
+            c_roof_board(mut m, mut out,w,beam,beam+0.045,lo,hi,-0.02,-0.12)
+        }
+        let rows=larger(1.0,absolute(hi-lo)/0.165+0.5).to_i32()
+        let count=larger(3.0,(r-x)/0.28+0.5).to_i32()
+        for row in 0i32..rows {
+            let u=lo+(hi-lo)*(row.to_f32()/rows.to_f32())
+            let z=lo+(hi-lo)*((row+1).to_f32()/rows.to_f32())
+            let stagger=(row%2).to_f32()*0.5
+            for k in 0i32..(count+1) {
+                let p=larger(x,x+(r-x)*((k.to_f32()-stagger)/count.to_f32()))
+                let t=c_min(r,x+(r-x)*(((k+1).to_f32()-stagger)/count.to_f32()))
+                if t-p<0.005 {continue}
+                let high=c_up(w,u)+0.022+gridlock.rng_range(mut g,0.0,0.006)
+                let low=c_up(w,z)+0.004
+                m.st=c_tint(tint,gridlock.rng_range(mut g,0.74,1.22))
+                c_face(mut m, mut out,v(p+0.003,high,u),v(t-0.003,high,u),v(t-0.003,low,z),v(p+0.003,low,z),n)
+                m.st=c_tint(tint,0.45)
+                c_face(mut m, mut out,v(p,high,u),v(t,high,u),v(t,c_up(w,u)-0.02,u),v(p,c_up(w,u)-0.02,u),down)
+            }
+        }
+        if absolute(hi-ridge)<0.01 {
+            m.st=c_tint(tint,0.8)
+            c_roof_board(mut m, mut out,w,x,r,ridge+c_sign(e)*0.15,ridge,0.045,0.015)
+        }
+        if lo<0.0 || lo>w.depth {
+            let end=lo-c_sign(e)*0.025
+            let z=if back {w.depth} else {0.0}
+            m.st=trim
+            mb_bbox(mut m, mut out, v(x,y-0.19,c_min(lo,end)),v(r,y-0.005,larger(lo,end)),0)
+            mb_quad(mut m, mut out, v(x,y-0.19,z),v(r,y-0.19,z),v(r,y-0.19,lo),v(x,y-0.19,lo))
+            mb_quad(mut m, mut out, v(x,y-0.19,lo),v(r,y-0.19,lo),v(r,y-0.19,z),v(x,y-0.19,z))
+            m.st=finish(0xb8bab6,7,0.5,0.0,0.0)
+            mb_cyl(mut m, mut out, v(x,y-0.06,lo+down.z*0.06),v(r,y-0.06,lo+down.z*0.06),0.055,0.055,10,true)
+        }
+        if !left && !right {continue}
+        let side=if right {1.0f32} else {-1.0f32}
+        let sx=if right {w.width} else {0.0}
+        let edge=if right {r} else {x}
+        m.st=trim
+        c_roof_board(mut m, mut out,w,c_min(edge,edge-side*0.03),larger(edge,edge-side*0.03),lo,hi,0.012,-0.19)
+        let foot=(w.storeys*w.courses+2).to_f32()*w.dy
+        let layer=foot
+        while layer<top {
+            let next=c_min(top,layer+w.dy*0.25)
+            let da=(layer-foot-0.09)/w.pitch
+            let db=(next-foot-0.09)/w.pitch
+            let u=if back {c_min(b,w.depth-da)} else {larger(a,da)}
+            let z=if back {c_min(b,w.depth-db)} else {larger(a,db)}
+            m.st=finish(w.paint,8,0.72,0.0,0.0)
+            c_face(mut m, mut out,v(sx+side*0.024,layer,u),v(sx+side*0.024,layer,hi),v(sx+side*0.004,next,hi),v(sx+side*0.004,next,z),v(side,0.18,0.0))
+            m.st=finish_rgb(v(0.55,0.42,0.28),8,0.9,0.0,0.0)
+            c_face(mut m, mut out,v(sx,layer,u),v(sx,layer,hi),v(sx,next,hi),v(sx,next,z),v(-side,0.0,0.0))
+            layer=next
+        }
+    }
+    if (left || right) && c0<ridge && c1>=ridge-0.01 {
+        let s=if right {1.0f32} else {-1.0f32}
+        let px=if right {w.width} else {0.0}
+        let y=c_up(w,ridge)-1.15
+        m.st=trim
+        mb_box(mut m, mut out, v(px+s*0.03,y+0.30,ridge),v(0.02,0.33,0.25),0)
+        for k in 0i32..7i32 {
+            m.st=finish(if k%2==1 {0xc9c4b6} else {0x3a3834},8,0.8,0.0,0.0)
+            mb_box(mut m, mut out, v(px+s*0.052,y+0.06+k.to_f32()*0.08,ridge),v(0.012,0.032,0.20),0)
+        }
+    }
+}
+
+priv fn c_upper(mut m: Builder, mut out: [Command],w:CottagePlan,cells:[CottageCell]) {
+    let roof=w.part==4+w.storeys
+    let y=((w.part-4)*w.courses).to_f32()*w.dy+if roof {0.02f32} else {0.0f32}
+    let low=y-w.joist
+    let g=gridlock.rng_seed((w.part*31+5).to_u32())
+    let shingle=gridlock.rng_seed(905)
+    for j in 0i32..w.rows {
+        for i in 0i32..w.cols {
+            let x=larger(w.thick,i.to_f32()*w.slab)
+            let r=c_min(w.width-w.thick,(i+1).to_f32()*w.slab)
+            let a=larger(w.thick,j.to_f32()*w.slab)
+            let b=c_min(w.depth-w.thick,(j+1).to_f32()*w.slab)
+            let j1=gridlock.rng_range(mut g,0.08,0.34)
+            let j2=gridlock.rng_range(mut g,0.08,0.34)
+            if c_at(w,cells,i,j)<0 || r<=x || b<=a {continue}
+            if roof { c_gable(mut m, mut out,w,i,j,mut shingle) }
+            m.st=if roof {finish_rgb(v(0.13,0.125,0.12),20,0.95,0.0,0.0)} else {finish_rgb(v(0.40,0.27,0.17),8,0.6,0.0,0.0)}
+            mb_quad(mut m, mut out, v(x,y,b),v(r,y,b),v(r,y,a),v(x,y,a))
+            m.st=c_plain(0xe6e4de,0.54)
+            mb_quad(mut m, mut out, v(x,low,a),v(r,low,a),v(r,low,b),v(x,low,b))
+            if !roof && j==0 {
+                m.st=c_wood(0x95623c)
+                mb_bbox(mut m, mut out, v(x,low+0.018,a-0.104),v(r,y-0.038,a+0.012),0)
+                let xp=x+0.093
+                while xp<r-0.04 {
+                    m.st=c_wood(0xc3894e)
+                    mb_bbox(mut m, mut out, v(xp-0.036,low+0.01,a-0.156),v(xp+0.036,y-0.021,a-0.082),0)
+                    xp+=w.u
+                }
+            }
+            let left=i>0 && c_at(w,cells,i-1,j)<0
+            let right=i<w.cols-1 && c_at(w,cells,i+1,j)<0
+            m.st=finish_rgb(v(0.52,0.38,0.24),8,0.85,0.0,0.0)
+            if left || right {
+                for k in 0i32..2i32 {
+                    let z=a+0.22+k.to_f32()*0.45
+                    if z<b {
+                        let lo=if left {x-j1} else {x}
+                        let hi=if right {r+j2} else {r}
+                        mb_bbox(mut m, mut out, v(lo,low+0.015,z-0.022),v(hi,y-0.02,z+0.022),0)
+                    }
+                }
+                for k in 0i32..6i32 {
+                    let z=a+(b-a)*k.to_f32()/6.0
+                    let end=z+(b-a)/6.0-0.008
+                    if left {mb_bbox(mut m, mut out, v(x-gridlock.rng_range(mut g,0.02,0.22),y-0.022,z),v(x,y-0.001,end),0)}
+                    if right {mb_bbox(mut m, mut out, v(r,y-0.022,z),v(r+gridlock.rng_range(mut g,0.02,0.22),y-0.001,end),0)}
+                }
+            }
+            if j>0 && c_at(w,cells,i,j-1)<0 {mb_bbox(mut m, mut out, v(x,low+0.01,a),v(r,y-0.003,a+0.03),0)}
+            if j<w.rows-1 && c_at(w,cells,i,j+1)<0 {mb_bbox(mut m, mut out, v(x,low+0.01,b-0.03),v(r,y-0.003,b),0)}
+        }
+    }
+}

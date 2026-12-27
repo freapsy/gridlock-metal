@@ -6,6 +6,8 @@
 struct TestRide {
   const char *on = getenv("GRIDLOCK_RIDE");
   bool pier = getenv("GRIDLOCK_PIER_PREVIEW") && !strcmp(getenv("GRIDLOCK_PIER_PREVIEW"),"1");
+  // Optional direct, save-free entrance to the furnished test cottage.
+  const bool house = !pier && getenv("GRIDLOCK_HOUSE_PREVIEW") && !strcmp(getenv("GRIDLOCK_HOUSE_PREVIEW"),"1");
   // Normal play, Option launch and benchmarks all follow the same GPU
   // budget. Only explicit Pier capture modes may pin the 3-D resolution.
   const char *pixels = pier ? getenv("GRIDLOCK_PIER_PIXELS") : nullptr;
@@ -23,6 +25,21 @@ struct TestRide {
   size_t covered = 0;  // pictures while the window could not be seen: then the game rests and the numbers say nothing
   bool over = false;
   void step(double now, float work, bool seen, int pw, int ph, Input &in, Held &held) {
+    if (house && stage<0) {
+      stage=0;
+      front.blockAt=true;
+      front.leave();
+      game.mode=Game::PLAY;
+      const auto visit=bloodCall<grid_cottage_visit>();
+      gEnv.hour=visit.hour;
+      front.sky=1;
+      gEnv.rain=gEnv.wet=gEnv.fog=0;
+      const vec3 o=Hamlet::origin(Hamlet::HOUSE[Cottage::HOUSE]);
+      player.toFoot(vec3{o.x,NJ_Y,o.z}+Cottage::host(visit.position),visit.yaw);
+      fps.on=true;
+      cam.yaw=mcam.yaw=visit.yaw;
+      mcam.pitch=visit.pitch;
+    }
     // Optional playable visit. Both the interactive launcher and the automated
     // window test stream the same pier and use ordinary NPC population.
     if (pier) {
@@ -48,6 +65,18 @@ struct TestRide {
     covered += k >= 0 && !seen;
     if (k >= 0) gap[k].push_back((float)(now - last) * 1000), cpu[k].push_back(work), gpu[k].push_back(R.gpuMs);
     last = now;
+    if (house) {
+      if (t>4 && stage==0) {
+        if (*on=='/') shot("house.ppm");
+        stage=1;
+      }
+      if (t>8) {
+        fprintf(stderr,"House preview: block %d, frames %zu, window %d x %d\n",int(gBlock.load()),gap[0].size(),w,h);
+        report();
+        over=true;
+      }
+      return;
+    }
     if (pier) {
       if(t>3.5 && stage==0){
         int count=0;
@@ -109,7 +138,7 @@ struct TestRide {
   void report() {
     auto q = [](std::vector<float> v, double k) { return v.empty() ? 0.f : (std::sort(v.begin(), v.end()), v[(size_t)(k * (v.size() - 1))]); };
     std::string s;
-    for (int k = 0; k < (pier ? 1 : 2); k++) {
+    for (int k = 0; k < (pier || house ? 1 : 2); k++) {
       float sum = 0;
       for (float g : gap[k]) sum += g;
       s += fmt("%s %s  %d x %d  %.1f FPS  between pictures %.1f / %.1f / %.1f ms  CPU %.1f / %.1f  GPU %.1f / %.1f   (median / 95%% / 99%%)\n", gMetal ? "Metal " : "OpenGL",

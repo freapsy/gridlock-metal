@@ -1,0 +1,63 @@
+namespace gridlock
+
+// One 451 x 302 mm wall cell. Coordinates in the local frame (along, up,
+// outward). Emit a bounded set of bodies, never a body per visible splinter.
+@derive(Copy) @repr(C) pub struct TimberFragment {
+    layer: i32, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32, mass: f32
+}
+
+pub fn block_timber(seed: u32, speed: f32, mut out: [TimberFragment]) -> i32 {
+    if out.len() < 3 { return -1 }
+    let g = rng_seed(seed)
+    // Delamination under a hard impact frees a separate strip of lath.
+    let split = speed > 5.0
+    out[0] = TimberFragment { layer: 0, x: 0.0, y: if split { 0.068 } else { 0.0 }, z: 0.105,
+        hx: rng_range(mut g,0.177,0.222), hy: if split { 0.071 } else { 0.137 }, hz: 0.013, mass: if split { 1.15 } else { 2.2 } }
+    out[1] = TimberFragment { layer: 1, x: rng_range(mut g,-0.031,0.031), y: 0.0, z: -0.095,
+        hx: rng_range(mut g,0.12,0.192), hy: rng_range(mut g,0.092,0.14), hz: 0.015, mass: 2.8 }
+    if rng_chance(mut g,0.43) {
+        out[2] = TimberFragment { layer: 2, x: rng_range(mut g,-0.18,0.18), y: 0.0, z: 0.0,
+            hx: 0.024, hy: 0.146, hz: 0.061, mass: 1.35 }
+    } else if split {
+        out[2] = TimberFragment { layer: 3, x: 0.0, y: -0.085, z: 0.065,
+            hx: rng_range(mut g,0.13,0.215), hy: 0.026, hz: 0.009, mass: 0.37 }
+    } else { return 2 }
+    return 3
+}
+
+test "clapboards and plaster start on opposite sides and fit their cell" {
+    let empty = TimberFragment { layer: -1, x: 0.0, y: 0.0, z: 0.0, hx: 0.0, hy: 0.0, hz: 0.0, mass: 0.0 }
+    let small = [empty; 2]
+    assert block_timber(1,7.0,mut small) == -1 && small[0].layer == -1
+    let bodies = [empty; 3]
+    for i in 0u32..80u32 {
+        let fast = i % 2 == 0
+        let n = block_timber(i,if fast { 11.0 } else { 1.0 },mut bodies)
+        assert n == 3 || (!fast && n == 2)
+        assert bodies[0].layer == 0 && bodies[1].layer == 1
+        assert bodies[0].z - bodies[0].hz > 0.0 && bodies[1].z + bodies[1].hz < 0.0
+        for j in 0u64..n.to_u64() {
+            let b = bodies[j]
+            assert b.mass > 0.0 && b.hx > 0.0 && b.hy > 0.0 && b.hz > 0.0
+            assert b.x - b.hx >= -0.226 && b.x + b.hx <= 0.226
+            assert b.y - b.hy >= -0.151 && b.y + b.hy <= 0.151
+        }
+    }
+}
+
+// The ground mesh, player collision and loose bodies share these rectangles.
+@derive(Copy) @repr(C) pub struct BlockWalk { x0:f32, x1:f32, z0:f32, z1:f32 }
+@export("grid_block_walks")
+pub fn block_walks(hx:f32,side:f32,edge:f32,road:f32,mut out:[BlockWalk]) -> bool {
+    if out.len()<3 || !(edge>road && road>0.0 && side-3.6> -hx && side+3.6<hx) {return false}
+    out[0]=BlockWalk {x0: -hx,x1:side-3.6,z0: -edge,z1: -road}
+    out[1]=BlockWalk {x0:side+3.6,x1:hx,z0: -edge,z1: -road}
+    out[2]=BlockWalk {x0: -hx,x1:hx,z0:road,z1:edge}
+    true
+}
+test "test block keeps the side street open under the rubble" {
+    let a=[BlockWalk {x0:0.0,x1:0.0,z0:0.0,z1:0.0};3]
+    assert block_walks(82.0,13.0,6.9,4.3,mut a)
+    assert a[1].x0-a[0].x1>7.19 && a[0].z1<0.0 && a[2].z0>0.0
+    assert a[2].x0==a[0].x0 && a[2].x1==a[1].x1
+}

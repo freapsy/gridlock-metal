@@ -27,14 +27,14 @@ void blockTown(const Rect &t, bool fine) {
     if (fabsf(x + 1.5f - SIDE_X) > 7) slab(x, x + 3, -.07f, .07f, .028f, paint);
   for (float x = -3; x < 3; x += 1.1f) slab(SIDE_X - 9 + 0 * x, SIDE_X - 6.2f, x - .28f + .3f, x + .28f + .3f, .028f, white);
   auto pave = [&](float x0, float x1, float z0, float z1) {
-    slab(x0, x1, z0, z1, .16f, walk);
+    slab(x0, x1, z0, z1, BASE - Y, walk);
     const float a = std::max(CX + x0, t.x0), b = std::min(CX + x1, t.x1), c = std::max(CZ + z0, t.z0), d = std::min(CZ + z1, t.z1);
     if (b - a < .01f || d - c < .01f) return;
     m.st = kerb;
     m.bbox({a, Y, c}, {b, Y + .158f, d}, 12);
-    if (fine) solidBox({a, Y - .3f, c}, {b, Y + .16f, d}, SF_CONCRETE);
+    if (fine) solidBox({a, Y - .3f, c}, {b, BASE, d}, SF_CONCRETE);
   };
-  pave(-HX, SIDE_X - 3.6f, -WALK, -ROAD), pave(SIDE_X + 3.6f, HX, -WALK, -ROAD), pave(-HX, HX, ROAD, WALK);
+  pavements(pave);
   for (int h = 0; h < HOUSES; h++) {
     const House &q = HOUSE[h];
     const vec3 o = origin(q);

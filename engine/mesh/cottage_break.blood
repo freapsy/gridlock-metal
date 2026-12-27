@@ -1,0 +1,338 @@
+namespace mesh
+
+// The physics host consumes world-space impulses and positions relative to
+// the impact centre. The two large piano fragments have dedicated meshes.
+@derive(Copy) @repr(C) pub struct CottageBit {
+    shape:i32, offset:V3, half:V3, mass:f32, tint:u32, kick:V3, spin:V3,
+    yaw:f32, roll:f32, pitch:f32
+}
+@derive(Copy) @repr(C) pub struct CottageBurst {
+    count:i32, dust:f32, dust_y:f32, drift:f32, powder:V3, volume:f32, rate:f32
+}
+priv fn c_burst(n:i32) -> CottageBurst {
+    CottageBurst {count:n,dust:0.0,dust_y:0.0,drift:0.0,powder:v(0.60,0.54,0.47),volume:0.0,rate:1.0}
+}
+priv fn c_empty_bit() -> CottageBit {
+    CottageBit {shape:0,offset:zero(),half:zero(),mass:0.0,tint:0,kick:zero(),spin:zero(),yaw:0.0,roll:0.0,pitch:0.0}
+}
+priv fn c_dir(mut g:gridlock.Rng) -> V3 needs {Geometry} {
+    let z=gridlock.rng_range(mut g,-1.0,1.0)
+    let a=gridlock.rng_range(mut g,0.0,6.28318530717959)
+    let r=Geometry.sqrt((-z).fma(z,1.0))
+    v(r*Geometry.cos(a),z,r*Geometry.sin(a))
+}
+
+priv const C_PIANO:i32=31
+priv const C_WASHER:i32=30
+priv const C_KITCHEN:i32=0
+priv const C_TABLE:i32=1
+
+// 0 -> keep, 1 -> ordinary shared damage, 2 -> break after the shock wave.
+@export("grid_cottage_impact")
+pub fn cottage_impact(model:i32,hung:bool,d:f32,power:f32) -> i32 {
+    let force=power*5.2/(0.55+d*d)
+    if hung && model!=47 && force<0.60 {return 0}
+    let heavy=model==C_PIANO || model==C_WASHER
+    if !heavy && model!=C_TABLE && model!=C_KITCHEN {return 1}
+    let threshold=if heavy {0.88f32} else if model==C_KITCHEN {0.62f32} else {0.45f32}
+    if force>=threshold {2} else {0}
+}
+
+priv fn c_piece(mut a:CottageBurst,mut bits:[CottageBit],mut g:gridlock.Rng,vel:V3,shape:i32,p:V3,h:V3,mass:f32,tint:u32,k:f32,roll:f32) needs {Geometry} {
+    let kick=add(scale(vel,k),scale(c_dir(mut g),k))
+    let spin=scale(c_dir(mut g),6.0*k)
+    bits[a.count.to_u64()]=CottageBit {shape:shape,offset:p,half:h,mass:mass,tint:tint,kick:kick,spin:spin,yaw:0.0,roll:roll,pitch:0.0}
+    a.count+=1
+}
+@export("grid_cottage_smash")
+pub fn cottage_smash(model:i32,yaw:f32,vel:V3,mut g:gridlock.Rng,mut bits:[CottageBit]) -> CottageBurst needs {Geometry} {
+    let required=if model==C_PIANO {15i32} else if model==C_TABLE {17i32} else if model==C_KITCHEN {14i32} else if model==C_WASHER {2i32} else {0i32}
+    if required==0 {return c_burst(0)}
+    if bits.len()<required.to_u64() {return c_burst(-1)}
+    let a=c_burst(0)
+    if model==C_PIANO {
+        c_piece(mut a,mut bits,mut g,vel,14,v(0.018,0.405,0.0),v(0.30,0.338,0.69),116.0,0xffffff,0.04,0.0)
+        bits[0].pitch= -0.074
+        c_piece(mut a,mut bits,mut g,vel,15,v(0.88,0.28,0.13),v(0.19,0.24,0.376),7.0,0xffffff,0.18,-1.42)
+        c_piece(mut a,mut bits,mut g,vel,8,v(0.0,1.14,0.0),v(0.21,0.028,0.661),8.0,0x552d1c,0.29,0.0)
+        for j in 0i32..7i32 { c_piece(mut a,mut bits,mut g,vel,8,v(0.27,0.82,(j-3).to_f32()*0.14),v(0.104,0.011,0.013),0.12,0xe9dcc3,0.43,0.0) }
+        for j in 0i32..4i32 { c_piece(mut a,mut bits,mut g,vel,6,v(0.12,1.28,-0.2+0.054*j.to_f32()),v(0.051,0.009,0.056),0.24,0xc1ac8e,0.50,0.0) }
+        c_piece(mut a,mut bits,mut g,vel,6,v(0.3,0.93,0.1),v(0.08,0.006,0.078),0.04,0xded3ba,0.35,0.0)
+        a.volume=0.5
+        a.rate=0.77
+    } else if model==C_TABLE {
+        c_piece(mut a,mut bits,mut g,vel,7,v(0.0,0.73,0.0),v(0.73,0.025,0.41),19.0,0x845738,0.25,0.0)
+        for i in 0i32..2i32 {
+            for j in 0i32..2i32 {
+                let x=c_sign(i)*0.62
+                let z=c_sign(j)*0.33
+                c_piece(mut a,mut bits,mut g,vel,8,v(x,0.36,z),v(0.336,0.028,0.027),2.0,0x704024,0.51,1.57079633)
+                c_piece(mut a,mut bits,mut g,vel,6,v(x*0.6,0.795,z*0.8),v(0.101,0.008,0.104),0.35,0xe2daca,0.64,0.0)
+                c_piece(mut a,mut bits,mut g,vel,7,v(x*0.65,0.43,z*1.98),v(0.19,0.021,0.19),3.0,0x724427,0.4,0.0)
+                c_piece(mut a,mut bits,mut g,vel,8,v(x*0.65,0.66,z*2.52),v(0.21,0.018,0.03),1.6,0x885531,0.6,0.0)
+            }
+        }
+    } else {
+        let kitchen=model==C_KITCHEN
+        let z=if kitchen {-0.98f32} else {0.0f32}
+        c_piece(mut a,mut bits,mut g,vel,6,v(if kitchen {0.29} else {0.0},0.46,z),v(0.26,0.41,0.31),50.0,0x9ba0a2,0.14,0.0)
+        c_piece(mut a,mut bits,mut g,vel,6,v(if kitchen {0.606} else {0.3},0.45,z),v(0.026,0.37,0.30),6.0,0xc6c7bf,0.42,0.0)
+        if kitchen {
+            c_piece(mut a,mut bits,mut g,vel,7,v(0.32,0.92,0.33),v(0.29,0.024,0.91),24.0,0x433e38,0.23,0.0)
+            c_piece(mut a,mut bits,mut g,vel,6,v(0.29,1.31,z),v(0.26,0.36,0.31),15.0,0x9ba0a2,0.21,0.0)
+            for j in 0i32..5i32 {
+                c_piece(mut a,mut bits,mut g,vel,7,v(0.34,1.79,j.to_f32()*0.37-0.45),v(0.02,0.27,0.167),3.0,0xdcccaf,0.48,0.0)
+                c_piece(mut a,mut bits,mut g,vel,6,v(0.12,1.12,j.to_f32()*0.37-0.4),v(0.013,0.064,0.09),0.5,0xd6d2bf,0.6,0.0)
+            }
+        }
+    }
+    let turn=rot_y(-yaw)
+    for i in 0u64..a.count.to_u64() {
+        bits[i].offset=xdir(turn,bits[i].offset)
+        bits[i].yaw= -yaw
+    }
+    a.dust_y=0.63
+    a.drift=0.1
+    a.dust=0.66
+    a
+}
+
+priv fn c_scatter(mut g:gridlock.Rng,vel:V3,speed:f32,n:V3,s:f32,gain:f32,push:f32,spin:f32) -> CottageBit needs {Geometry} {
+    let a=c_empty_bit()
+    let directed=scale(vel,gridlock.rng_range(mut g,0.75,1.2))
+    let scattered=scale(c_dir(mut g),s*(0.4+0.16*speed))
+    a.kick=add(scale(add(directed,scattered),gain),scale(n,push))
+    a.spin=scale(c_dir(mut g),spin*(1.2+0.5*speed))
+    a
+}
+priv fn c_normal(part:i32) -> V3 {
+    if part==0 || part==4 {v(0.0,0.0,-1.0)} else if part==1 {v(0.0,0.0,1.0)}
+    else if part==2 {v(-1.0,0.0,0.0)} else {v(1.0,0.0,0.0)}
+}
+// Timber and window pieces are spawned at their edges in the wall frame.
+// Orientation in the caller is Y * Z * X, the same for every rigid body.
+@export("grid_cottage_release")
+pub fn cottage_release(kind:i32,part:i32,width:f32,half_y:f32,paint:u32,plaster:u32,seed:u32,vel:V3,mut g:gridlock.Rng,mut bits:[CottageBit]) -> CottageBurst needs {Geometry} {
+    if bits.len()<6 {return c_burst(-1)}
+    if kind==4 || kind==5 {return c_slab(kind,plaster,vel,mut g,mut bits)}
+    if part<0 || part>=5 || kind==2 {return c_burst(0)}
+    if kind==3 {
+        let speed=Geometry.sqrt(dot(vel,vel))
+        let a=c_burst(2)
+        for j in 0u64..2u64 {
+            let b=c_scatter(mut g,vel,speed,zero(),1.0,1.0,0.0,1.0)
+            b.shape=if j==0 {6} else {7}
+            b.tint=if j==0 {plaster} else {0x9e784d}
+            b.half=if j==0 {v(0.21,0.02,0.14)} else {v(0.21,0.045,0.03)}
+            b.mass=if j==0 {6.0} else {3.0}
+            bits[j]=b
+        }
+        if gridlock.rng_chance(mut g,0.3) {
+            a.drift=0.14
+            a.dust=0.6
+            a.powder=v(0.74,0.72,0.68)
+        }
+        return a
+    }
+    if kind!=0 && kind!=1 {return c_burst(-1)}
+    let normal=c_normal(part)
+    let side=v(absolute(normal.z),0.0,absolute(normal.x))
+    let yaw=if side.x<0.5 {1.57079633f32} else {0.0f32}
+    let speed=Geometry.sqrt(dot(vel,vel))
+    let a=c_burst(0)
+    if kind==0 {
+        let empty=gridlock.TimberFragment {layer:0,x:0.0,y:0.0,z:0.0,hx:0.0,hy:0.0,hz:0.0,mass:0.0}
+        let fragments=[empty;3]
+        let n=gridlock.block_timber(seed,speed,mut fragments)
+        if n<2 || n>3 {return c_burst(-1)}
+        for j in 0u64..n.to_u64() {
+            let f=fragments[j]
+            let board=f.layer==0
+            let stud=f.layer==2
+            let b=c_scatter(mut g,vel,speed,normal,0.8,if board {0.29} else {0.45},if board {2.2} else {-0.6},0.78)
+            b.shape=if board {7} else if f.layer==1 {6} else {8}
+            b.offset=add(add(scale(side,f.x),v(0.0,f.y,0.0)),scale(normal,f.z))
+            b.tint=if board {paint} else if f.layer==1 {plaster} else {0xb18456}
+            b.half=if stud {v(f.hy,f.hx,f.hz)} else {v(f.hx,f.hy,f.hz)}
+            b.mass=f.mass
+            b.yaw=yaw
+            if stud {b.roll=1.57079633}
+            bits[j]=b
+        }
+        a.count=n
+        if gridlock.rng_chance(mut g,0.36) {
+            a.dust=0.58
+            a.drift=0.12
+            a.powder=v(0.81,0.75,0.63)
+        }
+    } else {
+        for j in 0i32..2i32 {
+            let i=(j*3).to_u64()
+            let s=c_sign(j)
+            let jamb=c_scatter(mut g,vel,speed,normal,0.55,0.159,if j==0 {1.54} else {-0.7},0.32)
+            jamb.offset=scale(side,(width*0.5-0.048)*s)
+            jamb.half=v(half_y-0.067,0.036,0.065)
+            jamb.mass=5.0
+            jamb.tint=0x926439
+            jamb.roll=1.57079633
+            let sill=c_scatter(mut g,vel,speed,normal,0.7,0.14,1.95,0.23)
+            sill.offset=add(v(0.0,(half_y-0.034)*s,0.0),scale(normal,0.061))
+            sill.half=v(width*0.49,0.033,0.085)
+            sill.mass=4.0
+            sill.tint=if j==0 {0xc1ab84} else {0x90603d}
+            let sash=c_scatter(mut g,vel,speed,normal,1.3,0.33,0.0,0.64)
+            sash.offset=scale(side,s*0.21)
+            sash.half=v(0.205,0.023,0.019)
+            sash.mass=0.6
+            sash.tint=0xdacdb9
+            bits[i]=jamb
+            bits[i+1]=sill
+            bits[i+2]=sash
+        }
+        for i in 0u64..6u64 {
+            bits[i].shape=8
+            bits[i].yaw=yaw
+        }
+        a.count=6
+    }
+    a
+}
+
+@export("grid_cottage_chip")
+pub fn cottage_chip(part:i32,dir:V3,plaster:u32,mut g:gridlock.Rng) -> CottageBit needs {Geometry} {
+    let outside=part>=0 && part<4 && dot(c_normal(part),dir)<0.0
+    let a=c_empty_bit()
+    a.shape=if outside {8} else {6}
+    a.tint=if outside {0xb88257} else {plaster}
+    a.half=v(0.041,0.009,0.013)
+    a.mass=0.15
+    a.kick=add(scale(dir,-2.0),c_dir(mut g))
+    a.spin=scale(c_dir(mut g),10.0)
+    a
+}
+
+test "cottage heavy appliances stay attached at a distance" {
+    assert cottage_impact(31,false,1.0,1.0)==2
+    assert cottage_impact(31,false,3.0,1.0)==0
+    assert cottage_impact(1,false,3.0,1.0)==2
+    assert cottage_impact(66,true,3.0,1.0)==0
+    assert cottage_impact(47,true,3.0,1.0)==1
+}
+test "cottage rigid bodies have positive dimensions and an oriented bench" {
+    provide { Geometry } {
+        let g=gridlock.rng_seed(123)
+        let bits=[c_empty_bit();17]
+        let short=[c_empty_bit();14]
+        let before=g.s
+        assert cottage_smash(31,0.0,zero(),mut g,mut short).count== -1
+        assert g.s==before
+        let models=[31i32,1,0,30,2]
+        let counts=[15i32,17,14,2,0]
+        for j in 0u64..5u64 {
+            let a=cottage_smash(models[j],1.57079633,zero(),mut g,mut bits)
+            assert a.count==counts[j]
+            if j==0 {assert bits[0].shape==14 && bits[1].shape==15 && bits[1].offset.z>0.87}
+            for k in 0u64..a.count.to_u64() {
+                let b=bits[k]
+                assert b.mass>0.0 && b.half.x>0.0 && b.half.y>0.0 && b.half.z>0.0
+            }
+        }
+    }
+}
+test "cottage glass frame and impact material follow the wall normal" {
+    provide { Geometry } {
+        let g=gridlock.rng_seed(435)
+        let bits=[c_empty_bit();6]
+        for i in 0i32..4i32 {
+            let dir=c_normal(i)
+            let a=cottage_release(1,i,0.902,0.61,1,2,3,dir,mut g,mut bits)
+            assert a.count==6 && dot(bits[0].offset,bits[3].offset)< -0.1
+            assert dot(bits[1].offset,dir)>0.06
+            assert cottage_chip(i,dir,2,mut g).shape==6
+            assert cottage_chip(i,scale(dir,-1.0),2,mut g).shape==8
+        }
+    }
+}
+
+// Slabs use the same normalized board and plaster meshes as the walls.
+// A structural opening releases joists as well as the visible floorboards.
+priv fn c_slab(kind:i32,plaster:u32,vel:V3,mut g:gridlock.Rng,mut bits:[CottageBit]) -> CottageBurst needs {Geometry} {
+    let a=c_burst(6)
+    let speed=Geometry.sqrt(dot(vel,vel))
+    for j in 0i32..6i32 {
+        let board=j<3
+        let joist=j>=3 && j<5
+        let b=c_scatter(mut g,vel,speed,zero(),if board {0.9} else if joist {0.8} else {1.0},1.0,0.0,if board {0.7} else if joist {0.6} else {1.0})
+        if board {
+            b.shape=7
+            b.offset=v(0.0,0.08,(j-1).to_f32()*0.3)
+            b.half=v(0.44,0.014,0.14)
+            b.tint=if kind==5 {0x292626} else {0x754f30}
+            b.mass=5.0
+        } else if joist {
+            b.shape=9
+            b.offset=v(0.0,-0.04,(j.to_f32()-3.5)*0.45)
+            b.half=v(0.44,0.09,0.025)
+            b.tint=0x997347
+            b.mass=11.0
+        } else {
+            b.shape=6
+            b.offset=v(0.0,-0.1,0.0)
+            b.half=v(0.3,0.014,0.25)
+            b.tint=plaster
+            b.mass=5.0
+        }
+        bits[j.to_u64()]=b
+    }
+    if gridlock.rng_chance(mut g,0.6) {
+        a.dust=gridlock.rng_range(mut g,0.7,1.2)
+        a.drift=0.12
+        a.powder=v(0.70,0.66,0.60)
+    }
+    a
+}
+
+@export("grid_cottage_glass")
+pub fn cottage_glass(cols:i32,extent:V3,vel:V3,mut g:gridlock.Rng,mut bits:[CottageBit]) -> CottageBurst needs {Geometry} {
+    if cols<1 || cols>32 || (9*cols).to_u64()>bits.len() {return c_burst(-1)}
+    let a=c_burst(9*cols)
+    for i in 0u64..a.count.to_u64() {
+        let b=c_empty_bit()
+        b.shape=10+gridlock.rng_i(mut g,3)
+        let axis=c_dir(mut g)
+        b.offset=scale(v(axis.x*extent.x,axis.y*extent.y,axis.z*extent.z),0.9)
+        b.yaw=gridlock.rng_range(mut g,-3.14159,3.14159)
+        b.roll=gridlock.rng_range(mut g,-1.57,1.57)
+        b.pitch=gridlock.rng_range(mut g,0.0,3.0)
+        b.half=v(gridlock.rng_range(mut g,0.03,0.11),0.003,gridlock.rng_range(mut g,0.02,0.07))
+        b.mass=0.3
+        b.tint=0xb8d1cc
+        b.kick=add(scale(vel,gridlock.rng_range(mut g,0.3,1.1)),scale(c_dir(mut g),1.2))
+        b.spin=scale(c_dir(mut g),gridlock.rng_range(mut g,3.0,14.0))
+        bits[i]=b
+    }
+    a.volume=0.8
+    a.rate=gridlock.rng_range(mut g,0.85,1.15)
+    a
+}
+test "cottage window shards and broken floor obey the host buffer limits" {
+    provide { Geometry } {
+        let g=gridlock.rng_seed(315)
+        let e=v(0.451,0.755,0.115)
+        let bits=[c_empty_bit();18]
+        let bad=cottage_glass(3,e,zero(),mut g,mut bits)
+        assert bad.count<0 && bits[0].mass==0.0
+        let glass=cottage_glass(2,e,zero(),mut g,mut bits)
+        assert glass.count==18 && glass.volume>0.0
+        for i in 0u64..18u64 {
+            let b=bits[i]
+            assert b.shape>=10 && b.shape<=12
+            assert absolute(b.offset.x)<e.x && absolute(b.offset.y)<e.y && absolute(b.offset.z)<e.z
+        }
+        for kind in 4i32..6i32 {
+            let a=cottage_release(kind,5,0.0,0.0,1,2,3,zero(),mut g,mut bits)
+            assert a.count==6 && bits[0].shape==7 && bits[3].shape==9 && bits[5].tint==2
+        }
+        assert cottage_release(3,4,0.0,0.0,1,2,3,zero(),mut g,mut bits).count==2
+    }
+}

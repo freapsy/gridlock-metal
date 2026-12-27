@@ -1,6 +1,7 @@
 // The houses of the small map. Every wall, window, door, floor and roof is made of single pieces that hold on to their neighbours. A blast frees the pieces it
 // can break, from where it goes off and past whatever stands in between; then it is worked out anew what the rest still stands on, and what stands on
 // nothing comes down piece by piece. Loose pieces are bodies of their own and heap up (rubble.h). shortcut: not part of Snap, a replay shows the houses as they are now.
+#include "block_cottage.h"
 struct BlockTown {
   enum Kind : uint8_t { BRICK, WINDOW, DOOR, INNER, FLOOR, ROOF };
   struct Piece {
@@ -29,13 +30,14 @@ struct BlockTown {
     vec3 c, v, w, h, col;
     quat q;
   };
-  static const int BITS = 4000, SHAPES = 14;
+  static constexpr int BITS = 4000, SOUND_BOARD = 14, PIANO_BENCH = 15, SHAPES = 16;
   std::vector<Bit> bit = std::vector<Bit>(BITS);
   int next = 0, live = 0, dustLeft = 0;
   GpuMesh shape[SHAPES];
   struct Thing {  // a piece of furniture. It goes down with its floor and to bits in a blast
     bool on = false;
     int mesh = 0;
+    int16_t lot = -1; // owner stays known even after a hook breaks
     vec3 p, v, col;
     float yaw = 0, hp = 1;
     int16_t home = -1, part = 0, i = 0, j = 0;  // the piece of wall it hangs on
@@ -45,7 +47,8 @@ struct BlockTown {
   static constexpr float RUN = 3.12f;  // length of a flight of stairs
   static int stairRow(const Hamlet::House &h) { return h.front ? 1 : (h.nz + 1) / 4 + 1; }  // the hole in the floor above begins at this row and is three long
   std::vector<Thing> thing;
-  GpuMesh good[GOODS];
+  GpuMesh good[GOODS], detail[Cottage::Count], cottageFloor;
+  bool floorDirty=true;
   static vec3 goodHalf(int k) {
     static const vec3 SHOP[13] = {{.25f, 1.05f, 1.2f}, {.31f, .78f, .75f}, {.25f, .78f, .3f}, {.27f, .52f, .89f}, {.32f, .75f, .42f}, {.40f, .92f, .47f}, {.10f, .95f, .8f}, {.1f, .6f, .1f}, {.25f, .3f, .45f}, {.7f, .01f, 1.f}, {.4f, .95f, 2.f}, {.5f, .5f, 1.f}, {.5f, .55f, 1.17f}};
     if (k == STUMP) return {.45f, .25f, .45f};
@@ -197,6 +200,22 @@ struct BlockTown {
       R.dust.push_back({{q.p.x, q.p.y, q.p.z, q.r}, {k, q.t, 0, 0}}), i++;
     }
   }
+  void spawnBit(vec3 centre,const mesh_CottageBit &b) {
+    if (unsigned(b.shape)>=SHAPES || !(b.mass>0)) std::abort();
+    quat q=qaxis({0,1,0},b.yaw);
+    if (b.roll) q=qmul(q,qaxis({0,0,1},b.roll));
+    if (b.pitch) q=qmul(q,qaxis({1,0,0},b.pitch));
+    loose(b.shape,centre+Cottage::host(b.offset),q,Cottage::host(b.half),b.mass,
+          Cottage::host(b.kick),Cottage::host(b.spin),rgb(b.tint));
+  }
+  template<size_t N> bool spawnBurst(vec3 c,vec3 v,gridlock_Rng state,const mesh_CottageBurst &a,const mesh_CottageBit (&bits)[N],int sound=SX_CRASH) {
+    if (size_t(a.count)>N) std::abort();
+    r.s=state.s;
+    for (int i=0;i<a.count;i++) spawnBit(c,bits[i]);
+    if (a.volume>0) noiseAt(sound,c,a.volume,a.rate);
+    if (a.dust>0) dust(c+vec3{0,a.dust_y,0},v*a.drift,a.dust,Cottage::host(a.powder));
+    return a.count>0;
+  }
   void release(int n, int k, vec3 v) {
     Home &a = home[n];
     Piece &q = a.p[k];
@@ -211,6 +230,16 @@ struct BlockTown {
     const quat turn = q.part < Hamlet::WALLS && along(q.part).x < .5f ? qaxis({0, 1, 0}, PI * .5f) : quat();
     auto spin = [&](float k) { return r.dir() * (k * (1.2f + .5f * len(v))); };
     auto part = [&](float s) { return v * r.r(.75f, 1.2f) + r.dir() * (s * (.4f + .16f * len(v))); };
+    if (n==Cottage::HOUSE && q.k!=DOOR) {
+      if (q.k==WINDOW && !q.open) glass(n,q,v);
+      mesh_CottageBit bits[6];
+      gridlock_Rng state{r.s};
+      const auto vel=Cottage::vec(v);
+      const auto a=bloodCall<grid_cottage_release>(int(q.k),int(q.part),q.w*Hamlet::U,e.y,h.paint,h.plaster,
+          uint32_t(k+991*n),&vel,&state,bits,std::size(bits));
+      if (!spawnBurst(c,v,state,a,bits)) std::abort();
+      return;
+    }
     switch (q.k) {
       case BRICK: {
         const float hard = len(v);
@@ -331,11 +360,24 @@ struct BlockTown {
     rubbleGone(n, (int)(&q - home[n].p.data()));
     home[n].stale[q.part] = true;
     const vec3 c = mid(n, q), e = half(q);
+    if (n==Cottage::HOUSE) {
+      mesh_CottageBit bits[18];
+      gridlock_Rng state{r.s};
+      const auto extent=Cottage::vec(e),vel=Cottage::vec(v);
+      const auto a=bloodCall<grid_cottage_glass>(int(q.w),&extent,&vel,&state,bits,std::size(bits));
+      if (!spawnBurst(c,v,state,a,bits,SX_GLASS)) std::abort();
+      return;
+    }
     for (int i = 0; i < 9 * q.w; i++) loose(10 + r.i(3), c + r.dir() * e * .9f, qaxis(norm(r.dir()), r.r(0, 3)), {r.r(.03f, .11f), .003f, r.r(.02f, .07f)}, .3f, v * r.r(.3f, 1.1f) + r.dir() * 1.2f, r.dir() * r.r(3, 14), {.72f, .82f, .80f});
     noiseAt(SX_GLASS, c, .8f, r.r(.85f, 1.15f));
   }
   void solids() {  // everything the rubble can lie on
     rubbleReset(Hamlet::CX, NJ_Y + .02f, Hamlet::CZ, Hamlet::HX, Hamlet::HZ);
+    Hamlet::pavements([](float x0, float x1, float z0, float z1) {
+      const vec3 h{(x1-x0)*.5f,(Hamlet::BASE-NJ_Y)*.5f,(z1-z0)*.5f};
+      const vec3 c{Hamlet::CX+x0+h.x,Hamlet::BASE-h.y,Hamlet::CZ+z0+h.z};
+      rubbleSlab(&c.x,&h.x);
+    });
     leaf.clear();
     for (int n = 0; n < Hamlet::HOUSES; n++) {
       const Hamlet::House &h = Hamlet::HOUSE[n];
@@ -447,87 +489,101 @@ struct BlockTown {
       const float W_ = h.nx * Hamlet::U, D = h.nz * Hamlet::U;
       auto put = [&](int k, float x, float z, int s, float yaw, vec3 col) {
         Thing t;
-        t.on = true, t.mesh = k, t.p = Hamlet::origin(h) + vec3{x, s * Hamlet::ST * Hamlet::V, z}, t.yaw = yaw, t.col = col;
+        t.on = true, t.mesh = k, t.lot = n, t.p = Hamlet::origin(h) + vec3{x, s * Hamlet::ST * Hamlet::V, z}, t.yaw = yaw, t.col = col;
         thing.push_back(t);
       };
-      if (h.shop) {  // the sales floor lies between the front and the wall across the middle; t: metres behind the front
-        const float in = h.z < 0 ? -1.f : 1.f, face = in * -PI * .5f;  // face: towards the street
-        auto shop = [&](int k, float x, float t, float yaw, vec3 c) { put(k, x, h.z < 0 ? D - t : t, 0, yaw, c); };
-        const float back = D * .5f - .07f;
-        const vec3 wood{.24f, .16f, .10f}, steel{.4f, .42f, .45f}, red{.6f, .06f, .05f};
-        shop(DOUSER, W_ * .5f + .7f, back, face, red);
-        if (n == 1) {
-          for (int i = 0; i < 2; i++) shop(ROLLS, 1.7f + i * 2.5f, back - .27f, face, wood);
-          shop(RACK, 2.2f, 3.0f, face, {.5f, .2f, .3f}), shop(RACK, 4.6f, 2.6f, face, {.2f, .4f, .5f});
-          for (int i = 0; i < 3; i++) shop(DUMMY, 1.4f + i * 1.1f, .95f, face + (i - 1) * .35f, {.1f, .4f, .45f});
-        } else if (n == 3) {
-          for (int i = 0; i < 2; i++) shop(CASE, 1.7f + i * 1.95f, 2.6f, face, wood);
-          shop(JUKE, 1.3f, back - .34f, face, {.35f, .2f, .12f}), shop(BOOKS, 2.6f, back - .01f, face, wood), shop(TELLY, 4.0f, back - .35f, face, wood), shop(PAPERS, 5.2f, back - .35f, face, {.7f, .66f, .58f});
-        } else {
-          for (int i = 0; i < 2; i++) shop(TOOLS, 1.0f + i * 3.9f, back - .01f, face, steel);
-          shop(VEND, W_ - 1.3f, back - .42f, face, red), shop(PAPERS, 1.0f, 1.0f, face, {.7f, .66f, .58f});
+      if (n==Cottage::HOUSE) {
+        mesh_CottageItem items[32];
+        const int count=bloodCall<grid_cottage_items>(items,std::size(items),W_,D,Hamlet::U,Hamlet::T,Hamlet::ST*Hamlet::V,
+                                                      FU,FT,stairRow(h)*FU-RUN+3*FU);
+        if (count<=0 || size_t(count)>std::size(items)) std::abort();
+        for (int item=0;item<count;item++) {
+          const auto &p=items[item];
+          if (unsigned(p.model)>=GOODS) std::abort();
+          put(p.model,p.p.x,p.p.z,0,p.yaw,Cottage::host(p.tint));
+          Thing &t=thing.back();
+          t.p.y+=p.p.y;
+          t.lamp=p.lamp;
+          if (p.support>=0) t.home=n,t.part=p.support,t.i=p.col,t.j=p.row;
+          if (p.model==GAS) leak=0;
         }
+      } else {
+        if (h.shop) {  // the sales floor lies between the front and the wall across the middle; t: metres behind the front
+          const float in = h.z < 0 ? -1.f : 1.f, face = in * -PI * .5f;  // face: towards the street
+          auto shop = [&](int k, float x, float t, float yaw, vec3 c) { put(k, x, h.z < 0 ? D - t : t, 0, yaw, c); };
+          const float back = D * .5f - .07f;
+          const vec3 wood{.24f, .16f, .10f}, steel{.4f, .42f, .45f}, red{.6f, .06f, .05f};
+          shop(DOUSER, W_ * .5f + .7f, back, face, red);
+          if (n == 1) {
+            for (int i = 0; i < 2; i++) shop(ROLLS, 1.7f + i * 2.5f, back - .27f, face, wood);
+            shop(RACK, 2.2f, 3.0f, face, {.5f, .2f, .3f}), shop(RACK, 4.6f, 2.6f, face, {.2f, .4f, .5f});
+            for (int i = 0; i < 3; i++) shop(DUMMY, 1.4f + i * 1.1f, .95f, face + (i - 1) * .35f, {.1f, .4f, .45f});
+          } else if (n == 3) {
+            for (int i = 0; i < 2; i++) shop(CASE, 1.7f + i * 1.95f, 2.6f, face, wood);
+            shop(JUKE, 1.3f, back - .34f, face, {.35f, .2f, .12f}), shop(BOOKS, 2.6f, back - .01f, face, wood), shop(TELLY, 4.0f, back - .35f, face, wood), shop(PAPERS, 5.2f, back - .35f, face, {.7f, .66f, .58f});
+          } else {
+            for (int i = 0; i < 2; i++) shop(TOOLS, 1.0f + i * 3.9f, back - .01f, face, steel);
+            shop(VEND, W_ - 1.3f, back - .42f, face, red), shop(PAPERS, 1.0f, 1.0f, face, {.7f, .66f, .58f});
+          }
+        }
+        for (int s = 0; s < h.n; s++) {
+          const bool sale = h.shop && !s, in = sale || (n * 7 + s * 3) % 5 != 4;  // in: somebody is at home tonight
+          for (float z : {D * .25f, D * .5f + 2.4f}) {  // under the floor above, and down with it
+            put(PENDANT, W_ * .36f, z, s, 0, {.17f, .15f, .13f});
+            Thing &t = thing.back();
+            t.p.y += Hamlet::ST * Hamlet::V - FT, t.home = n, t.part = Hamlet::WALLS + s, t.i = (int)(W_ * .36f / FU), t.j = (int)(z / FU);
+            t.lamp = sale ? 2 : in;
+          }
+          if (n == 4 || !sale) put(n == 4 ? 2 : 0, W_ * .34f, D * .5f + .07f, s, PI * .5f, {.62f, .58f, .52f});
+          if (!sale) put(1, W_ * .36f, D * .5f + 2.4f, s, s * .4f, {.30f, .19f, .12f});
+          const bool home_ = n != 4 && !(h.shop && !s);  // somebody lives on this floor
+          if (home_) {
+            put(BOOKS, Hamlet::T + .01f, D * .5f + 1.0f, s, 0, {.30f, .20f, .13f});
+            put(LAMP, Hamlet::T + .35f, D - Hamlet::T - .5f, s, 0, {.80f, .76f, .66f}), thing.back().lamp = in ? 3 : 0;
+            put(BASIN, W_ * .52f, D * .5f - .29f, s, -PI * .5f, {.40f, .28f, .18f});
+          }
+          else if (!sale)
+            put(FRIDGE, Hamlet::T + .37f, D * .5f + 1.0f, s, 0, {.70f, .70f, .68f});
+          if (home_ && !s) put(WASHER, W_ * .12f, D * .5f - .39f, s, -PI * .5f, {.75f, .75f, .73f}), put(PIANO, W_ * .55f, Hamlet::T + .33f, s, PI * .5f, {.16f, .09f, .06f});
+          if (home_) put(RUG, W_ * .60f, D * .5f + 2.2f, s, .2f, {.5f, .1f, .08f});
+          if (home_ && s) {
+            put(BED, Hamlet::T + 1.08f, D * .20f, s, 0, {.35f, .30f, .28f});
+            put(CHEST, Hamlet::T + .27f, D * .5f - .85f, s, 0, {.28f, .17f, .10f});
+            put(ROBE, W_ * .42f, D * .5f - .39f, s, -PI * .5f, {.30f, .19f, .12f});
+          } else if (!sale || n == 4)
+            put(n == 4 || (n + s) % 3 == 0 ? 2 : 1, W_ * .30f, n == 4 || (n + s) % 3 == 0 ? D * .5f - .07f : D * .25f, s, -PI * .5f, {.42f, .30f, .20f});
+          if (s + 1 < h.n) put(STAIR, W_ - Hamlet::T - 1.02f, stairRow(h) * FU - RUN + 3 * FU, s, 0, {.40f, .27f, .17f});
+          if (sale) put(TILL, W_ * .74f, h.z < 0 ? D * .74f : D * .26f, s, h.z < 0 ? PI * .5f : -PI * .5f, {.36f, .24f, .15f});
+          if (s) put(TELLY, W_ * .12f, D * .80f, s, .1f, {.30f, .20f, .13f});
+          if (n % 2 == s) put(BIKE, W_ * .62f, D * .90f, s, 0, {.10f, .30f, .20f});
+        }
+        const float yard = h.z < 0 ? -4.5f : D + 4.5f;  // behind the house
+        if (n % 2 == 0) put(GRILL, W_ * .35f, yard, 0, n * .7f, {.40f, .30f, .20f});
+        if (n == 1 || n == 4) put(LINE, W_ * .30f, yard, 0, n * .5f, {.6f, .6f, .6f});
+        if (n == 2 || n == 3) put(VEG, W_ * .80f, yard, 0, n * .4f, {.30f, .20f, .12f});
+        if (n == 1) put(LUMBER, W_ * .75f, yard, 0, .15f, {.75f, .58f, .36f}), put(SCAFF, W_ * .16f, h.z < 0 ? -.75f : D + .75f, 0, 0, {.45f, .47f, .50f}), put(GENSET, W_ * .75f - 2.6f, yard, 0, .5f, {.6f, .08f, .08f});
+        if (n == 1) put(MIXER, W_ * .75f + 2.7f, yard, 0, 2.4f, {.8f, .45f, .1f}), put(BRICKS, W_ * .75f + .3f, yard - 1.9f, 0, .25f, {.55f, .25f, .18f});
+        auto kerb = [&](float t) { return h.z < 0 ? D + t : -t; };  // metres in front of the house
+        if (n == 2 || n == 4) put(STUMP, W_ * .15f, yard, 0, n * 1.1f, {.38f, .27f, .18f});
+        if (n == 3) put(OLDBENCH, W_ * .5f, yard, 0, .1f, {.40f, .28f, .18f});
+        if (n == 0 || n == 3) put(BROKEN, W_ + 1.1f, yard, 0, .1f, {.45f, .34f, .24f});
+        if (n == 2) put(FIREWOOD, W_ * .5f, h.z < 0 ? -.35f : D + .35f, 0, PI * .5f, {.42f, .32f, .22f});
+        if (n == 0) put(BARRIER, W_ * .74f, kerb(1.35f), 0, 0, {.8f, .3f, .1f});
+        if (h.shop) put(TUBS, W_ * .22f, kerb(.36f), 0, 0, {.5f, .3f, .2f});
+        if (n == 1) put(HOTDOG, W_ * .82f + .8f, kerb(1.9f), 0, h.z < 0 ? 0 : PI, {.6f, .6f, .62f});
+        if (n == 3) put(BIKES, W_ + 1.4f, kerb(.75f), 0, 0, {.45f, .47f, .50f});
+        if (n == 4) put(SCOOTER, W_ + 1.2f, kerb(1.9f), 0, .25f, {.35f, .75f, .62f});
+        if (n == 2) put(WORKS, W_ + 2.2f, D + 2.0f, 0, PI * .5f, {.8f, .3f, .1f});
+        if (n == 0) put(SWING, W_ * .85f, yard, 0, .4f, {.25f, .42f, .38f});
+        if (h.n > 2) put(TANK, W_ * .70f, D * .30f, h.n, .3f, {.42f, .30f, .20f});
+        if (h.skin != 2) put(AERIAL, W_ * .52f, h.z < 0 ? D - 1.5f : 1.5f, h.n, n * 1.3f, {.5f, .5f, .5f});
+        put(STACK, W_ * .22f, D * (h.skin == 2 ? .16f : .5f), h.n, PI * .5f, {.46f, .25f, .18f});
       }
-      for (int s = 0; s < h.n; s++) {
-        const bool sale = h.shop && !s, in = sale || (n * 7 + s * 3) % 5 != 4;  // in: somebody is at home tonight
-        for (float z : {D * .25f, D * .5f + 2.4f}) {  // under the floor above, and down with it
-          put(PENDANT, W_ * .36f, z, s, 0, {.17f, .15f, .13f});
-          Thing &t = thing.back();
-          t.p.y += Hamlet::ST * Hamlet::V - FT, t.home = n, t.part = Hamlet::WALLS + s, t.i = (int)(W_ * .36f / FU), t.j = (int)(z / FU);
-          t.lamp = sale ? 2 : in;
-        }
-        if (n == 4 || !sale) put(n == 4 ? 2 : 0, W_ * .34f, D * .5f + .07f, s, PI * .5f, {.62f, .58f, .52f});
-        if (!sale) put(1, W_ * .36f, D * .5f + 2.4f, s, s * .4f, {.30f, .19f, .12f});
-        const bool home_ = n != 4 && !(h.shop && !s);  // somebody lives on this floor
-        if (home_) {
-          put(BOOKS, Hamlet::T + .01f, D * .5f + 1.0f, s, 0, {.30f, .20f, .13f});
-          put(LAMP, Hamlet::T + .35f, D - Hamlet::T - .5f, s, 0, {.80f, .76f, .66f}), thing.back().lamp = in ? 3 : 0;
-          put(BASIN, W_ * .52f, D * .5f - .29f, s, -PI * .5f, {.40f, .28f, .18f});
-        }
-        else if (!sale)
-          put(FRIDGE, Hamlet::T + .37f, D * .5f + 1.0f, s, 0, {.70f, .70f, .68f});
-        if (home_ && !s) put(WASHER, W_ * .12f, D * .5f - .39f, s, -PI * .5f, {.75f, .75f, .73f}), put(PIANO, W_ * .55f, Hamlet::T + .33f, s, PI * .5f, {.16f, .09f, .06f});
-        if (home_) put(RUG, W_ * .60f, D * .5f + 2.2f, s, .2f, {.5f, .1f, .08f});
-        if (home_ && s) {
-          put(BED, Hamlet::T + 1.08f, D * .20f, s, 0, {.35f, .30f, .28f});
-          put(CHEST, Hamlet::T + .27f, D * .5f - .85f, s, 0, {.28f, .17f, .10f});
-          put(ROBE, W_ * .42f, D * .5f - .39f, s, -PI * .5f, {.30f, .19f, .12f});
-        } else if (!sale || n == 4)
-          put(n == 4 || (n + s) % 3 == 0 ? 2 : 1, W_ * .30f, n == 4 || (n + s) % 3 == 0 ? D * .5f - .07f : D * .25f, s, -PI * .5f, {.42f, .30f, .20f});
-        if (s + 1 < h.n) put(STAIR, W_ - Hamlet::T - 1.02f, stairRow(h) * FU - RUN + 3 * FU, s, 0, {.40f, .27f, .17f});
-        if (sale) put(TILL, W_ * .74f, h.z < 0 ? D * .74f : D * .26f, s, h.z < 0 ? PI * .5f : -PI * .5f, {.36f, .24f, .15f});
-        if (s) put(TELLY, W_ * .12f, D * .80f, s, .1f, {.30f, .20f, .13f});
-        if (n % 2 == s) put(BIKE, W_ * .62f, D * .90f, s, 0, {.10f, .30f, .20f});
-      }
-      const float yard = h.z < 0 ? -4.5f : D + 4.5f;  // behind the house
-      if (n % 2 == 0) put(GRILL, W_ * .35f, yard, 0, n * .7f, {.40f, .30f, .20f});
-      if (n == 1 || n == 4) put(LINE, W_ * .30f, yard, 0, n * .5f, {.6f, .6f, .6f});
-      if (n == 2 || n == 3) put(VEG, W_ * .80f, yard, 0, n * .4f, {.30f, .20f, .12f});
-      if (n == 1) put(LUMBER, W_ * .75f, yard, 0, .15f, {.75f, .58f, .36f}), put(SCAFF, W_ * .16f, h.z < 0 ? -.75f : D + .75f, 0, 0, {.45f, .47f, .50f}), put(GENSET, W_ * .75f - 2.6f, yard, 0, .5f, {.6f, .08f, .08f});
-      if (n == 1) put(MIXER, W_ * .75f + 2.7f, yard, 0, 2.4f, {.8f, .45f, .1f}), put(BRICKS, W_ * .75f + .3f, yard - 1.9f, 0, .25f, {.55f, .25f, .18f});
-      auto kerb = [&](float t) { return h.z < 0 ? D + t : -t; };  // metres in front of the house
-      if (n == 2 || n == 4) put(STUMP, W_ * .15f, yard, 0, n * 1.1f, {.38f, .27f, .18f});
-      if (n == 3) put(OLDBENCH, W_ * .5f, yard, 0, .1f, {.40f, .28f, .18f});
-      if (n == 0 || n == 3) put(BROKEN, W_ + 1.1f, yard, 0, .1f, {.45f, .34f, .24f});
-      if (n == 2 || n == 5) put(FIREWOOD, W_ * .5f, h.z < 0 ? -.35f : D + .35f, 0, PI * .5f, {.42f, .32f, .22f});
-      if (n == 5) put(STONES, W_ + 1.6f, kerb(.6f), 0, .1f, {.55f, .54f, .50f});
-      if (n == 0) put(BARRIER, W_ * .74f, kerb(1.35f), 0, 0, {.8f, .3f, .1f});
-      if (h.shop) put(TUBS, W_ * .22f, kerb(.36f), 0, 0, {.5f, .3f, .2f});
-      if (n == 1) put(HOTDOG, W_ * .82f + .8f, kerb(1.9f), 0, h.z < 0 ? 0 : PI, {.6f, .6f, .62f});
-      if (n == 3) put(BIKES, W_ + 1.4f, kerb(.75f), 0, 0, {.45f, .47f, .50f});
-      if (n == 4) put(SCOOTER, W_ + 1.2f, kerb(1.9f), 0, .25f, {.35f, .75f, .62f});
-      if (n == 5) put(TARP, W_ * .25f, yard - (h.z < 0 ? 2.2f : -2.2f), 0, .08f, {.25f, .42f, .50f});
-      if (n == 2) put(WORKS, W_ + 2.2f, D + 2.0f, 0, PI * .5f, {.8f, .3f, .1f});
-      if (n == 0 || n == 5) put(SWING, W_ * .85f, yard, 0, .4f, {.25f, .42f, .38f});
-      if (n == Hamlet::HOUSES - 1) put(GAS, W_ * .5f, D + 1.7f, 0, 0, {.8f, .8f, .78f}), leak = 0;
-      if (h.n > 2) put(TANK, W_ * .70f, D * .30f, h.n, .3f, {.42f, .30f, .20f});
-      if (h.skin != 2) put(AERIAL, W_ * .52f, h.z < 0 ? D - 1.5f : 1.5f, h.n, n * 1.3f, {.5f, .5f, .5f});
-      put(STACK, W_ * .22f, D * (h.skin == 2 ? .16f : .5f), h.n, PI * .5f, {.46f, .25f, .18f});
       // Hung on the outer walls: a along the wall, y above the floor of storey s, both in metres; held by the piece behind it.
       auto hang = [&](int k, int part, float a, int s, float y, vec3 col) {
         static const float YAW[4] = {-PI * .5f, PI * .5f, PI, 0};
         Thing t;
-        t.on = true, t.mesh = k, t.yaw = YAW[part], t.col = col, t.home = (int16_t)n, t.part = (int16_t)part;
+        t.on = true, t.mesh = k, t.lot = n, t.yaw = YAW[part], t.col = col, t.home = (int16_t)n, t.part = (int16_t)part;
         t.p = Hamlet::origin(h) + on(h, part, a, s * BlockFront::H + y, 0);
         t.i = (int16_t)std::clamp((int)(a / Hamlet::U), 0, cols(h, part) - 1), t.j = (int16_t)std::clamp((int)((s * BlockFront::H + y + .02f) / Hamlet::V), 0, home[n].rows - 1);
         thing.push_back(t);
@@ -590,6 +646,16 @@ struct BlockTown {
     if (t.home >= 0 && t.part < Hamlet::WALLS) t.p += outward(t.part) * .28f, v += outward(t.part) * 1.2f;  // its pieces start in front of the wall, not in it
     if (t.mesh == GAS) return puncture(t.p + vec3{0, 1.2f, 0} - norm(v + vec3{0, .01f, 0}) * .5f, v * -1.f, 2.2f);
     t.on = false;
+    if (t.lot==Cottage::HOUSE) {
+      mesh_CottageBit bits[17];
+      gridlock_Rng state{r.s};
+      const auto vel=Cottage::vec(v);
+      const auto a=bloodCall<grid_cottage_smash>(t.mesh,t.yaw,&vel,&state,bits,std::size(bits));
+      if (spawnBurst(t.p,v,state,a,bits)) {
+        floorDirty=true;
+        return;
+      }
+    }
     if (t.mesh == PORCH || t.mesh == PICKET)
       for (Solid &q : W.sol)
         if (const float e = t.mesh == PORCH ? 3.f : .3f; q.F == Hamlet::PORCHBOX && fabsf(q.cx - t.p.x) < e && fabsf(q.cz - t.p.z) < e) q.y0 = 1e6f, q.ya = q.yb = -1e6f;
@@ -698,13 +764,20 @@ struct BlockTown {
         if (q.hp <= 0) out.push_back({n, (int)k, norm(e + r.dir() * (.22f * d + .1f)) * std::min(19.f, 3.2f + 6.5f * push) + vec3{0, r.r(.4f, 2.6f), 0}});
       }
     }
+    // Do not accelerate new furniture twice (initial kick plus rubblePush).
+    std::vector<std::pair<Thing*,vec3>> broken;
     for (Thing &t : thing)
       if (t.on) {
         const vec3 e = t.p + vec3{0, .7f, 0} - at;
         const float d = len(e);
-        if (t.mesh != STAIR && d < R * 1.1f && (t.mesh == PORCH || t.mesh == PICKET || W.ray(at, e / std::max(d, .01f), d) > d - 1.1f)) smash(t, e / std::max(d, .3f) * std::min(12.f, power * 26 / (1 + d * d) + 2));
+        const int response=t.lot==Cottage::HOUSE ? bloodCall<grid_cottage_impact>(t.mesh,t.home>=0,d,power) : 1;
+        if (!response) continue;
+        if (t.mesh != STAIR && d < R * 1.1f && (t.mesh == PORCH || t.mesh == PICKET || W.ray(at, e / std::max(d, .01f), d) > d - 1.1f)) {
+          const vec3 kick = e / std::max(d,.3f)*std::min(12.f,power*26/(1+d*d)+2);
+          if (response==2) broken.push_back({&t,kick}); else smash(t,kick);
+        }
       }
-    for (const Hit &o : out) release(o.n, o.k, o.v);
+    for (const Hit &o : out) if(o.n!=Cottage::HOUSE) release(o.n, o.k, o.v);
     for (Leaf &l : leaf)
       if (l.on) {
         const vec3 e = l.c - at;
@@ -712,6 +785,8 @@ struct BlockTown {
         if (push > .22f && W.ray(at, e / d, d) > d - 1.3f) hurtLeaf(l, push * .75f, l.c, e / d * std::min(12.f, 3 + 5 * push));
       }
     rubblePush(&at.x, R, 7 * power);
+    for (const Hit &o : out) if(o.n==Cottage::HOUSE) release(o.n, o.k, o.v);
+    for (auto &p : broken) smash(*p.first,p.second);
     if (out.size() > 6) cloud(at + vec3{0, .8f, 0}, 2.2f + std::min(3.f, out.size() * .02f));
     if (!out.empty()) player.shake = std::max(player.shake, .4f);
   }
@@ -765,7 +840,12 @@ struct BlockTown {
     dustLeft = std::max(dustLeft, 6);
     if (q.k == WINDOW && !q.open) return glass(n, q, d * 3);
     q.hp -= dmg * (q.k == BRICK ? .22f : .45f);
-    loose(5, at, quat(), {r.r(.012f, .03f), .012f, .014f}, .4f, d * -r.r(1, 3) + r.dir() * 1.5f, r.dir() * 12, rgb(Hamlet::HOUSE[n].brick));
+    if (n == Cottage::HOUSE) {
+      gridlock_Rng state{r.s};
+      const auto dir=Cottage::vec(d);
+      spawnBit(at,bloodCall<grid_cottage_chip>(int(q.part),&dir,Hamlet::HOUSE[n].plaster,&state));
+      r.s=state.s;
+    } else loose(5, at, quat(), {r.r(.012f, .03f), .012f, .014f}, .4f, d * -r.r(1, 3) + r.dir() * 1.5f, r.dir() * 12, rgb(Hamlet::HOUSE[n].brick));
     if (q.hp <= 0) release(n, k, d * 2.5f + r.dir());
   }
 
@@ -827,6 +907,7 @@ struct BlockTown {
           continue;
         }
         vec3 A, B;
+        if (wall && n==Cottage::HOUSE) q.surf=Cottage::site.wall_surface;
         if (wall)
           A = on(h, part, bi * Hamlet::U, bj * Hamlet::V, 0), B = on(h, part, (bi + bw) * Hamlet::U, (bj + bh) * Hamlet::V, deep(part));
         else
@@ -842,9 +923,52 @@ struct BlockTown {
   static void face(MB &m, vec3 a, vec3 b, vec3 c, vec3 d, vec3 out) {
     if (dot(cross(b - a, c - a), out) > 0) m.quad(a, b, c, d); else m.quad(d, c, b, a);
   }
+  void bakeFloor() {
+    using namespace Hamlet;
+    const auto &h=HOUSE[Cottage::HOUSE];
+    std::vector<mesh_CottageFixture> items;
+    for (const Thing &t:thing) if (t.on && t.lot==Cottage::HOUSE && fabsf(t.p.y-BASE)<.02f) {
+      const auto p=t.p-origin(h);
+      items.push_back({t.mesh,p.x,p.z,t.yaw});
+    }
+    mesh_CottageFixture dummy{};
+    Cottage::upload(cottageFloor,[&](mesh_Vertex *v,size_t nv,uint32_t *idx,size_t ni) {
+      return bloodCall<grid_cottage_floor>(h.nx*U-T,h.nz*U-T,T,items.empty()?&dummy:items.data(),items.size(),v,nv,idx,ni);
+    },[](mesh_Vertex*,size_t){return true;});
+    floorDirty=false;
+  }
+
+  void cottageLayer(Home &a,const Hamlet::House &h,int part) {
+    const auto layer=a.layers[part];
+    const mesh_CottagePlan plan{part,layer.width,layer.height,h.n,Hamlet::ST,h.nx*Hamlet::U,h.nz*Hamlet::U,
+      Hamlet::U,Hamlet::V,deep(part),FU,FT,PITCH,EAVE,VERGE,h.plaster,h.paint};
+    const auto pieces=blockParts(a);
+    std::vector<mesh_CottageCell> cells(layer.width*layer.height);
+    for (size_t j=0;j<cells.size();j++) {
+      const auto k=a.cells[layer.start+j];
+      if (k<0) cells[j]={-1,0};
+      else {const auto &p=a.p[k]; cells[j]={p.gone?-2:int(p.k),p.soot};}
+    }
+    std::vector<mesh_Command> cmd(2048);
+    auto generate=[&](){return bloodCall<grid_cottage_arch>(&plan,cells.data(),cells.size(),pieces.data(),pieces.size(),cmd.data(),cmd.size());};
+    const int count=generate();
+    if (count<0) std::abort();
+    if (size_t(count)>cmd.size()) {
+      cmd.resize(count);
+      if (generate()!=count) std::abort();
+    }
+    Cottage::upload(a.g[part],[&](mesh_Vertex *v,size_t nv,uint32_t *idx,size_t ni){
+      return bloodCall<grid_mesh_build>(cmd.data(),count,v,nv,idx,ni);
+    },[&](mesh_Vertex *v,size_t nv){
+      return bloodCall<grid_cottage_shade>(&plan,cells.data(),cells.size(),a.hurt!=0,v,nv);
+    });
+    a.stale[part]=false;
+  }
+
   void picture(int n, int part) {
     const Hamlet::House &h = Hamlet::HOUSE[n];
     Home &a = home[n];
+    if (n==Cottage::HOUSE) return cottageLayer(a,h,part);
     Mesh o;
     MB m(&o);
     if (part < Hamlet::WALLS) walls(m, h, a, part, n); else floors(m, h, a, part, n), gable(h, part) ? gables(m, h, a, part, n) : void();
@@ -1127,12 +1251,21 @@ struct BlockTown {
       k == 0 ? dsKitchen(m) : k == 1 ? dsDining(m) : k == 2 ? dsWorkbench(m) : k == TELLY ? dsTv(m) : k == TILL ? dsCounter(m, 7) : k == BIKE ? dsBike(m, 0x1f5a3c) : k == BED ? dsBed(m, 0x4a6076) : k == BOOKS ? dsBookcase(m, 7) : k == CHEST ? dsDresser(m) : k == FRIDGE ? dsFridge(m) : k == LAMP ? dsFloorLamp(m) : k == BASIN ? dsBath(m) : k == STACK ? dsChimney(m) : k == GRILL ? dsBarbecue(m) : k == SWING ? dsSwing(m) : flight(m);
       good[k].upload(o);
     }
+    for (int k=0;k<Cottage::Count;k++) {
+      Mesh o;
+      MB m(&o);
+      if (!NightMesh::append<grid_cottage_model>(m,123u,k,Hamlet::ST*Hamlet::V,RUN)) std::abort();
+      detail[k].upload(o);
+    }
     Rng q(5);
     for (int k = 0; k < SHAPES; k++) {
       Mesh o;
       MB m(&o);
       const vec3 w{1, 1, 1};
-      if (k < 4) {  // two bricks wide, four courses high, some corners missing: half extents .22 .15 .11
+      if (k==SOUND_BOARD || k==PIANO_BENCH) {
+        if (!NightMesh::append<grid_cottage_model>(m,123u,5+k-SOUND_BOARD,Hamlet::ST*Hamlet::V,RUN)) std::abort();
+      }
+      else if (k < 4) {  // two bricks wide, four courses high, some corners missing: half extents .22 .15 .11
         for (int c = 0; c < 4; c++)
           for (int i = 0; i < 2; i++) {
             if (q.chance(.14f)) continue;
@@ -1198,17 +1331,41 @@ struct BlockTown {
           R.inst(&shape[7], H, {.012f, .009f, .007f, -2});
         }
     }
+    if (floorDirty) bakeFloor();
+    const vec3 base=Hamlet::origin(Hamlet::HOUSE[Cottage::HOUSE]);
+    R.inst(&cottageFloor,mTrans(base));
     const bool dark = gEnv.night() > .35f;
+    const auto &site=Cottage::site;
+    const auto eye=Cottage::vec(v.eye-base);
+    const auto &house=home[site.lot];
+    const int pane=cell(house,Hamlet::HOUSE[site.lot],site.wall,site.col,site.row);
+    const bool blocked=pane>=0 && !house.p[pane].gone && !house.p[pane].open;
+    const auto visit=bloodCall<grid_cottage_view>(&eye,Hamlet::U,Hamlet::T,dark,blocked);
+    const auto rug=base+Cottage::host(visit.rug);
+    if (visit.show) R.inst(&detail[Cottage::Runner],mAt(rug,visit.angle));
+    Cottage::light(rug,visit.spill);
     for (const Thing &t : thing) {
       if (!t.on || len(t.p - v.eye) > 90) continue;
-      const bool lit = dark && t.lamp && (t.mesh != PENDANT || t.home >= 0);
-      R.inst(&good[lit && t.mesh == PENDANT ? PENDANT_ON : t.mesh], mAt(t.p, t.yaw));
+      const mat4 X=mAt(t.p,t.yaw);
+      if (t.lot==Cottage::HOUSE) {
+        const auto draw=bloodCall<grid_cottage_draw>(t.mesh,t.lamp,t.home>=0,dot(t.p-v.eye,t.p-v.eye),dark);
+        if (draw.detail>=Cottage::Count || unsigned(draw.model)>=GOODS) std::abort();
+        R.inst(draw.detail>=0 ? &detail[draw.detail] : &good[draw.model],X);
+        Cottage::light(t.p,draw.light);
+        continue;
+      }
+      const bool lit=dark && t.lamp && (t.mesh!=PENDANT || t.home>=0);
+      R.inst(&good[lit && t.mesh==PENDANT ? PENDANT_ON : t.mesh],X);
       if (lit && t.lamp == 3) R.light(t.p + vec3{0, 1.45f, 0}, vec3{1, .66f, .36f} * 1.6f, 4.5f);
       else if (lit) R.light(t.p - vec3{0, .66f, 0}, t.lamp == 2 ? vec3{1, .86f, .66f} * 5.f : vec3{1, .72f, .44f} * 6.f, 8.f);
     }
     for (const Bit &b : bit) {
       if (!b.on || len(b.c - v.eye) > (len(b.h) < .12f ? 45.f : 170.f)) continue;
       mat4 X = mTrans(b.c) * mQuat(b.q);
+      if (b.shape == SOUND_BOARD || b.shape == PIANO_BENCH) {
+        R.inst(&shape[b.shape],X);
+        continue;
+      }
       const vec3 s = b.shape < 4 ? vec3{1, 1, 1} : b.h;
       for (int i = 0; i < 3; i++) X.m[i] *= s.x, X.m[4 + i] *= s.y, X.m[8 + i] *= s.z;
       R.inst(&shape[b.shape], X, {b.col.x, b.col.y, b.col.z, -2});
@@ -1243,6 +1400,7 @@ struct BlockTown {
     for (int n = 0; n < Hamlet::HOUSES; n++) home[n].sol0 = -1, plan(n);
     solids();
     furnish();  // after the walls: it hangs things on them
+    floorDirty=true;
     renew();
     for (int n = 0; n < Hamlet::HOUSES; n++) fit(n);
     park();

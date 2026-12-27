@@ -1,0 +1,148 @@
+namespace mesh
+
+// The room list is made once at reset. Item numbers are shared with the
+// Test Block catalog. Hanging lamps remember the slab they depend on.
+@derive(Copy) @repr(C) pub struct CottageItem {
+    model:i32, p:V3, yaw:f32, tint:V3, lamp:i32, support:i32, col:i32, row:i32
+}
+priv const C_TURN:f32=1.57079632679
+priv const C_WINDOW:i32=14
+priv fn c_rug(u:f32,t:f32) -> V3 {v(C_WINDOW.to_f32()*u,0.0,t+0.33)}
+priv fn c_put(mut out:[CottageItem],mut n:u64,model:i32,x:f32,y:f32,z:f32,yaw:f32,color:V3) {
+    if n<out.len() {
+        out[n]=CottageItem {model:model,p:v(x,y,z),yaw:yaw,tint:color,lamp:0,support: -1,col:0,row:0}
+    }
+    n+=1
+}
+@export("grid_cottage_items")
+pub fn cottage_items(mut out:[CottageItem],w:f32,d:f32,u:f32,t:f32,h:f32,slab:f32,thickness:f32,stair:f32) -> i32 {
+    if out.len()<31 || slab<=0.0 {return -1}
+    let n=0u64
+    for s in 0i32..2i32 {
+        let y=h*s.to_f32()
+        for room in 0i32..2i32 {
+            let x=w*(if s==0 && room==0 {0.30f32} else {0.36f32})
+            let z=if room==0 {d*0.25} else {d*0.5+2.4}
+            c_put(mut out,mut n,66,x,y+h-thickness,z,0.0,v(0.17,0.15,0.13))
+            out[n-1].lamp=1
+            out[n-1].support=5+s
+            out[n-1].col=(x/slab).to_i32()
+            out[n-1].row=(z/slab).to_i32()
+        }
+        c_put(mut out,mut n,C_KITCHEN,w*0.34,y,d*0.5+0.07,C_TURN,v(0.62,0.58,0.52))
+        c_put(mut out,mut n,C_TABLE,w*0.36,y,d*0.5+2.4,s.to_f32()*0.4,v(0.30,0.19,0.12))
+        c_put(mut out,mut n,8,t+0.01,y,d*0.5+1.0,0.0,v(0.30,0.20,0.13))
+        c_put(mut out,mut n,11,t+0.35,y,d-t-0.5,0.0,v(0.80,0.76,0.66))
+        out[n-1].lamp=3
+        c_put(mut out,mut n,12,w*0.52,y,d*0.5-0.29,-C_TURN,v(0.40,0.28,0.18))
+        if s==0 {
+            c_put(mut out,mut n,C_WASHER,w*0.12,y,d*0.5-0.39,-C_TURN,v(0.75,0.75,0.73))
+            let p=c_rug(u,t)
+            c_put(mut out,mut n,C_PIANO,p.x,y,p.z,C_TURN,v(0.16,0.09,0.06))
+        }
+        c_put(mut out,mut n,42,w*0.60,y,d*0.5+2.2,0.2,v(0.5,0.1,0.08))
+        if s==0 {
+            c_put(mut out,mut n,C_TABLE,w*0.30,y,d*0.25,-C_TURN,v(0.42,0.30,0.20))
+            c_put(mut out,mut n,3,w-t-1.02,y,stair,0.0,v(0.40,0.27,0.17))
+        } else {
+            c_put(mut out,mut n,7,t+1.08,y,d*0.20,0.0,v(0.35,0.30,0.28))
+            c_put(mut out,mut n,9,t+0.27,y,d*0.5-0.85,0.0,v(0.28,0.17,0.10))
+            c_put(mut out,mut n,29,w*0.42,y,d*0.5-0.39,-C_TURN,v(0.30,0.19,0.12))
+            c_put(mut out,mut n,4,w*0.12,y,d*0.80,0.1,v(0.30,0.20,0.13))
+            c_put(mut out,mut n,6,w*0.62,y,d*0.90,0.0,v(0.10,0.30,0.20))
+        }
+    }
+    c_put(mut out,mut n,65,w*0.50,0.0,d+0.35,C_TURN,v(0.42,0.32,0.22))
+    c_put(mut out,mut n,64,w+1.6,0.0,-0.6,0.1,v(0.55,0.54,0.50))
+    c_put(mut out,mut n,51,w*0.25,0.0,d+6.7,0.08,v(0.25,0.42,0.50))
+    c_put(mut out,mut n,15,w*0.85,0.0,d+4.5,0.4,v(0.25,0.42,0.38))
+    c_put(mut out,mut n,46,w*0.50,0.0,d+1.7,0.0,v(0.8,0.8,0.78))
+    c_put(mut out,mut n,13,w*0.22,h*2.0,d*0.16,C_TURN,v(0.46,0.25,0.18))
+    n.to_i32()
+}
+
+@derive(Copy) @repr(C) pub struct CottageLight {
+    offset:V3, power:V3, radius:f32, dir:V3, cone:f32
+}
+priv fn c_dark() -> CottageLight {
+    CottageLight {offset:zero(),power:zero(),radius:0.0,dir:zero(),cone:0.0}
+}
+@derive(Copy) @repr(C) pub struct CottageView {
+    rug:V3, angle:f32, show:bool, spill:CottageLight
+}
+@export("grid_cottage_view")
+pub fn cottage_view(eye:V3,u:f32,t:f32,dark:bool,blocked:bool) -> CottageView {
+    let rug=c_rug(u,t)
+    let e=sub(rug,eye)
+    let d=dot(e,e)
+    let a=CottageView {rug:rug,angle:C_TURN,show:d<1024.0,spill:c_dark()}
+    if !dark && d<196.0 {
+        a.spill=CottageLight {offset:v(-0.80,1.96,-0.36),power:scale(v(1.0,0.81,0.56),if blocked {1.0} else {1.6}),
+            radius:3.8,dir:v(0.0,-0.55,0.84),cone:0.12}
+    }
+    a
+}
+@derive(Copy) @repr(C) pub struct CottageDraw { detail:i32, model:i32, light:CottageLight }
+@export("grid_cottage_draw")
+pub fn cottage_draw(model:i32,lamp:i32,hung:bool,d2:f32,dark:bool) -> CottageDraw {
+    let close=d2<1024.0
+    let a=CottageDraw {detail: -1,model:model,light:c_dark()}
+    if close {
+        if model==C_KITCHEN {a.detail=0}
+        else if model==C_PIANO {a.detail=1}
+        else if model==C_TABLE {a.detail=2}
+        else if model==3 {a.detail=3}
+    }
+    if lamp==0 || (model==66 && !hung) || (!dark && !(close && model==66)) {return a}
+    if model==66 {a.model=67}
+    if !dark {
+        a.light=CottageLight {offset:v(0.0,-0.68,0.0),power:scale(v(1.0,0.70,0.45),1.35),radius:3.6,dir:v(0.0,-1.0,0.0),cone:0.17}
+    } else if lamp==3 {
+        a.light=CottageLight {offset:v(0.0,1.45,0.0),power:scale(v(1.0,0.66,0.36),1.6),radius:4.5,dir:zero(),cone:0.0}
+    } else {
+        a.light=CottageLight {offset:v(0.0,-0.66,0.0),power:scale(v(1.0,0.72,0.44),6.0),radius:8.0,dir:zero(),cone:0.0}
+    }
+    a
+}
+@derive(Copy) @repr(C) pub struct CottageVisit { position:V3, yaw:f32, pitch:f32, hour:f32 }
+@export("grid_cottage_visit")
+pub fn cottage_visit() -> CottageVisit needs {Extra} {
+    CottageVisit {position:v(-4.3,0.025,-10.65),yaw:Extra.atan(12.75,9.0),pitch: -0.106,hour:15.45}
+}
+test "cottage lighting and detail falloff respect broken supports" {
+    assert cottage_draw(31,0,false,12.0,false).detail==1
+    assert cottage_draw(31,0,false,1024.0,false).detail== -1
+    assert cottage_draw(66,1,false,12.0,false).light.radius==0.0
+    assert cottage_draw(66,1,true,12.0,false).model==67
+    assert cottage_draw(66,1,true,1200.0,true).light.radius==8.0
+    let p=c_rug(0.451,0.23)
+    assert cottage_view(p,0.451,0.23,true,false).spill.radius==0.0
+    assert cottage_view(p,0.451,0.23,false,false).spill.power.x>cottage_view(p,0.451,0.23,false,true).spill.power.x
+}
+
+@derive(Copy) @repr(C) pub struct CottageSite { lot:i32, wall:i32, col:i32, row:i32, wall_surface:i32 }
+@export("grid_cottage_site")
+pub fn cottage_site() -> CottageSite {
+    CottageSite {lot:5,wall:0,col:C_WINDOW,row:4,wall_surface:2}
+}
+test "two complete storeys share one piano and four independently attached lamps" {
+    let empty=CottageItem {model:0,p:zero(),yaw:0.0,tint:zero(),lamp:0,support: -1,col:0,row:0}
+    let items=[empty;31]
+    let n=cottage_items(mut items,10.824,9.02,0.451,0.23,2.718,0.902,0.22,4.0)
+    assert n==31
+    let piano=0i32
+    let lights=0i32
+    for j in 0u64..n.to_u64() {
+        let q=items[j]
+        if q.model==31 {
+            piano+=1
+            assert dot(sub(q.p,c_rug(0.451,0.23)),sub(q.p,c_rug(0.451,0.23)))<0.00001
+        }
+        if q.support>=0 {
+            lights+=1
+            assert q.model==66 && (q.support==5 || q.support==6)
+            assert q.col>=0 && q.col<12 && q.row>=0 && q.row<10
+        }
+    }
+    assert piano==1 && lights==4
+}

@@ -1469,7 +1469,8 @@ void main(){
   } else if(id==7){                                // metal; param = bare metal amount
     metal=par; float s=ns(uv*vec2(.7,3.)); rough=clamp(rough*(.75+.5*s),.05,1.); alb*=.82+.3*s; float rust=smoothstep(.60,.86,ns(uv*vec2(.37,.21)+vP.zx*.043)*.65+ns(uv*vec2(1.9,.55))*.45)*(1.-par); alb=mix(desat(alb,.82)*mix(.92,1.,par),vec3(.16,.075,.035),rust*.40); clear=(1.-par)*.35*(1.-rust);
   } else if(id==8||id==9){                         // planks / skate-lite plywood
-    if(id==8 && ((vId>>8)&255)==245){       // windfall: broken bark, grey lichen and a damp moss cap
+    int finishCode=(vId>>8)&255;
+    if(id==8 && finishCode==245){       // windfall: broken bark, grey lichen and a damp moss cap
       vec2 p=vP.xz+vP.y*vec2(.59,.83);
       float patch=ns(p*.47)*.48+ns(p*1.13)*.27+ns(p*2.83)*.25;
       float detail=texture(uNoise,vec3(p*1.12,2.)).r;
@@ -1481,7 +1482,30 @@ void main(){
       alb=mix(alb,vec3(.049,.059,.011),moss)*(.23+1.28*bark);
       rough=.94;
       if(hi) N=bump(N,bark*close,.012);
-    } else if(id==8&&par>.5){ float wv=ns(uv*vec2(.45,.33))-.5,n1=ns(vec2(uv.x*1.15+wv*.20,uv.y*.17)),n2=ns(vec2(uv.x*2.3-wv*.3+.37,uv.y*.42+.61)),fr=smoothstep(.0,.15,abs(n1-.5))*(.55+.45*smoothstep(.0,.13,abs(n2-.5))),br=mix(.62,fr*(.72+.5*ns(uv*vec2(3.1,2.3))),max(close,.35)); alb=desat(alb,.55)*vec3(1.05,1.03,1.)*(.30+1.55*br); rough=.95; if(hi) N=bump(N,br*close,.016); }      // bark: ridges between furrows that part and meet again up the trunk
+    } else if(id==8&&finishCode>=115&&finishCode<=117){ // cottage siding, individual oak planks and polished walnut
+      bool siding=finishCode==115, floorOak=finishCode==116;
+      vec2 p=floorOak?uv*vec2(1.,.144):uv;
+      float wave=ns(p*vec2(1.22,5.6));
+      float grain=ns(vec2(p.x*1.85,p.y*71.+wave*1.9));
+      float fine=ns(vec2(p.x*4.6,p.y*219.+wave*5.2));
+      float fiber=(grain-.5)*.62+(wave-.5)*.38+(fine-.5)*.26*close;
+      if(siding){
+        float row=floor(uv.y/.0755);
+        float edge_=1.-smoothstep(.0,.11+f2.y*4.,fract(uv.y/.0755));
+        float nearBase=1.-smoothstep(.05,.46,uv.y);
+        float splash=ns(uv*vec2(23.,31.));
+        alb*=1.-edge_*.16-nearBase*smoothstep(.57,.84,splash)*.57;
+        float stain=ns(vec2(uv.x*2.35,row*.39));
+        alb*=1.+fiber*.12-.13*smoothstep(.66,.98,stain);
+        rough=.62+.14*grain;
+      }else{
+        float seam=floorOak?1.-smoothstep(.0,.017+f2.y*.58,min(uv.y,1.-uv.y)):0.;
+        alb*=vec3(.99,1.,1.)*(1.+fiber*.43)*(1.-.48*seam);
+        alb=mix(alb,vec3(lum(alb)),.14);
+        rough=clamp(rough+.12*fiber+.16*seam,.21,.6);
+        if(hi) N=bump(N,close*(fiber*.26-seam),.0011);
+      }
+    }else if(id==8&&par>.5){ float wv=ns(uv*vec2(.45,.33))-.5,n1=ns(vec2(uv.x*1.15+wv*.20,uv.y*.17)),n2=ns(vec2(uv.x*2.3-wv*.3+.37,uv.y*.42+.61)),fr=smoothstep(.0,.15,abs(n1-.5))*(.55+.45*smoothstep(.0,.13,abs(n2-.5))),br=mix(.62,fr*(.72+.5*ns(uv*vec2(3.1,2.3))),max(close,.35)); alb=desat(alb,.55)*vec3(1.05,1.03,1.)*(.30+1.55*br); rough=.95; if(hi) N=bump(N,br*close,.016); }      // bark: ridges between furrows that part and meet again up the trunk
     else if(id==9&&par>.5){                  // painted construction panels, in metres
       vec2 p=vec2(dot(vP.xz,vec2(N.z,-N.x)),vP.y);
       float seam=pline(p.x/1.22,.005,fwidth(p.x)/1.22);
@@ -2048,7 +2072,7 @@ void main(){
 #endif
 #endif
 #if defined(P_BASE)||defined(P_WALL)||defined(P_RICH)||defined(P_CUT)
-  if(!(id==17&&((vId>>8)&255)==42)&&id!=18&&id!=11&&id!=12&&id!=13&&id<30&&!(id==7&&metal>.6&&rough<.25)&&!(id==0&&(par>.80&&rough<.15||abs(par-.44)<.01))&&!((id==7||id==0)&&(((vId>>8)&255)==3||((vId>>8)&255)>=251))){      // paint of a city: the louder a colour, the more the sun has taken of it; never brighter than old white, dirty where rain splashes up and runs down
+  if(!(id==17&&((vId>>8)&255)==42)&&id!=18&&id!=11&&id!=12&&id!=13&&id<30&&!(id==8&&par>=.450&&par<=.460)&&!(id==7&&metal>.6&&rough<.25)&&!(id==0&&(par>.80&&rough<.15||abs(par-.44)<.01))&&!((id==7||id==0)&&(((vId>>8)&255)==3||((vId>>8)&255)>=251))){      // paint of a city: the louder a colour, the more the sun has taken of it; never brighter than old white, dirty where rain splashes up and runs down
     float ins=1.-indoors_(vP),L=lum(alb),hi_=max(alb.r,max(alb.g,alb.b)),lo_=min(alb.r,min(alb.g,alb.b)),loud=(hi_-lo_)/max(hi_,.02),up=1.-smoothstep(.2,.6,abs(Ng.y)); vec2 w=vec2(dot(vP.xz,vec2(-Ng.z,Ng.x)),vP.y); if(length(fwidth(vN.xyz))>.02*length(fwidth(vP))) w.x=vP.x*.8+vP.z*.6;      // on a rounded thing Ng jumps from facet to facet and would tear the dirt into tiles
     if(id==17){ float low=exp(-max(vP.y-.25,0.)*4.2)*up,d=.45+.55*ns(vP.xz*1.7+vP.y*2.6); alb=mix(alb,vec3(.13,.115,.095),low*d*.40); clear*=1.-.60*low*d; rough=mix(rough,.8,low*d*.7); }      // road dust on the sills
     else { alb=mix(vec3(L)*vec3(1.03,1.,.94),alb,1.-(.25+.37*ins)*smoothstep(.25,.95,loud))*(L>.30?(.30+(L-.30)*mix(.8,.42,ins))/L:1.);
