@@ -62,7 +62,7 @@ pub fn wound_vest(p: [SkinVertex], order: [u16], eye: DynamicsVec, mut at: [Wear
         let sv = p[vi]
         let arm = 0.0f32
         for k in 0u64..4u64 {
-            if sv.b[k].to_u64() >= BONE_ARM { arm += sv.w[k].to_f32() }
+            if bone_main(sv.b[k].to_u64()) >= BONE_ARM { arm += sv.w[k].to_f32() }
         }
         sleeve.push(arm)
         trunk.push(if sv.slot != 0u8 && sv.slot != 4u8 && sv.slot != 6u8 { 1u8 } else { 0u8 })

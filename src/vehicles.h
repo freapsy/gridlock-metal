@@ -11619,7 +11619,7 @@ struct Ragdoll {
   Skel tapeSkel(const Look &l) const {
     const auto ref = __builtin_bit_cast(gridlock_PedSkeleton, clipSkel(foot, yaw, CL_UPFRONT, 9, l));
     const gridlock_RiseFrame frame{tapeAt + upT * TAPE_V, flip, tapeK, tapeYaw,
-        __builtin_bit_cast(gridlock_DynamicsVec, tapeP), __builtin_bit_cast(gridlock_DynamicsVec, aside_), foot.y, upT, upFor()};
+        __builtin_bit_cast(gridlock_DynamicsVec, tapeP), __builtin_bit_cast(gridlock_DynamicsVec, aside_), foot.y, upT, upFor(), l.hero && tape == 2};
     gridlock_PedSkeleton pose{};
     bloodCall<grid_fall_play>(&pose, &ref, reinterpret_cast<const uint8_t *>(PARENT), J_N, &frame,
                               getups::DATA[getups::FIRST[tape]], size_t(getups::COUNT[tape]) * getups::ROW);

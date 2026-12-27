@@ -3379,6 +3379,9 @@ int main(int argc, char **argv) {
     check(hero.mode == PM_FOOT, "G does nothing any more: there is no skateboard");
     game.in.hit[K_3] = true, step(60);
     check(fps.inside && hero.weapon == WP_PISTOL && R.heldOn, "3: pistol in hand");
+    check(R.ghostOn && std::none_of(R.insts.begin(),R.insts.end(),
+          [](const auto &inst){ return inst.m==&gHairMesh; }),
+          "FPS: the hidden head casts a shadow without drawing hair across the camera");
     int v = -1;
     for (auto &c : cars.v)
       if (c.on && c.driver <= 0 && c.s().cls == VC_CAR && (v < 0 || len(c.p - hero.p) < len(cars.v[v].p - hero.p))) v = c.id;

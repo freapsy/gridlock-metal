@@ -205,6 +205,36 @@ priv fn flex_preserve(j: FlexJoint, p_rest: DynamicsVec, p_world: DynamicsVec, d
     }
 }
 
+// Tangential normal gradient of a narrow ridge. It follows the limb in
+// bone space, so both a turning wrist and a flexing calf keep their detail.
+priv fn flex_ridge(p: DynamicsVec, bone: FlexBone, back: bool, right: bool, load: f32) -> FlexDelta needs { Math } {
+    let zero = body_vec(0.0,0.0,0.0)
+    let none = FlexDelta { dp:zero, dn:zero }
+    let rel = dyn_sub(p,bone.a)
+    let t = dyn_dot(rel,bone.d)/bone.len
+    if t < 0.12 || t > 0.99 || load < 0.001 { return none }
+    let r = contact_unit(contact_project(rel,bone.d))
+    let front = if back { dyn_mul(bone.front,-1.0) } else { bone.front }
+    let lateral = dyn_mul(contact_cross(front,bone.d),if right { 1.0 } else { -1.0 })
+    let gate = smooth(0.18,0.60,dyn_dot(r,front)) * smooth(0.12,0.42,t) * smooth(0.99,0.87,t) * load
+    if gate < 0.001 { return none }
+    let x = dyn_dot(rel,lateral)
+    let path = if back { 0.012*(t-0.88) } else { 0.012-0.022*t }
+    let half = if back { 0.013f32 } else { 0.009f32 }
+    let h = if back { 0.0026f32 } else { 0.0014f32 }
+    let q = clamp((x-path)/half,-1.0,1.0)
+    let crown = 1.0-q*q
+    let tip = smooth(0.30,0.70,t)
+    let rise = gate*h*tip
+    // A lower, meandering vein along the outer edge, fading towards the joint.
+    let vein = clamp((x+0.021-0.026*t+0.003*Math.sin(13.0*t))/0.007,-1.0,1.0)
+    let peak = 1.0-vein*vein
+    let vein_h = gate*0.00072*smooth(0.86,0.54,t)
+    let lift = rise*crown*crown + vein_h*peak*peak
+    let slope = 4.0*(rise*q*crown/half + vein_h*vein*peak/0.007)
+    FlexDelta { dp:dyn_mul(r,lift),dn:dyn_mul(contact_project(lateral,r),slope) }
+}
+
 @export("grid_muscle_flex")
 pub fn muscle_flex(vertices: [SkinVertex], rest: [BodyBone], m: [BodyPlace], strain: f32, breath: f32, mut out: [SkinOut]) needs { Math } {
     if rest.len() < 51u64 || m.len() < 51u64 { return }
@@ -227,7 +257,7 @@ pub fn muscle_flex(vertices: [SkinVertex], rest: [BodyBone], m: [BodyPlace], str
     for at in 0u64..count {
         let v = vertices[at]
         if v.slot != 0u8 { continue }
-        let b0 = v.b[0u64].to_u64()
+        let b0 = bone_main(v.b[0u64].to_u64())
         if b0 == 3u64 || b0 == 4u64 || b0 >= 51u64 { continue }
 
         let p_rest = body_vec(
@@ -275,18 +305,20 @@ pub fn muscle_flex(vertices: [SkinVertex], rest: [BodyBone], m: [BodyPlace], str
                 keep = flex_preserve(sd.elbow, p_rest, o.p, sd.uarm.d, false)
             } else if local == 1u64 || local == 2u64 {
                 let fa = flex_bulge(p_rest, sd.farm, sd.farm.front, 0.32f32, 0.28f32, 0.005f32 * sd.farm_a)
-                dp_r = fa.dp
-                dn_r = fa.dn
+                let ridge = flex_ridge(p_rest,sd.farm,false,side_idx == 1,clamp(strain_c + 0.6*sd.farm_a,0.0,1.0))
+                dp_r = dyn_add(fa.dp,ridge.dp)
+                dn_r = dyn_add(fa.dn,ridge.dn)
                 keep = flex_preserve(sd.elbow, p_rest, o.p, sd.farm.d, true)
             } else if local == 19u64 {
-                let qd = flex_bulge(p_rest, sd.thigh, sd.thigh.front, 0.50f32, 0.34f32, 0.008f32 * sd.quad_a)
+                let qd = flex_bulge(p_rest, sd.thigh, sd.thigh.front, 0.50f32, 0.34f32, 0.005f32 * sd.quad_a)
                 dp_r = qd.dp
                 dn_r = qd.dn
                 keep = flex_preserve(sd.knee, p_rest, o.p, sd.thigh.d, false)
             } else if local == 20u64 {
                 let cf = flex_bulge(p_rest, sd.shin, dyn_mul(sd.shin.front, -1.0f32), 0.34f32, 0.24f32, 0.007f32 * sd.calf_a)
-                dp_r = cf.dp
-                dn_r = cf.dn
+                let ridge = flex_ridge(p_rest,sd.shin,true,side_idx == 1,clamp(strain_c + 0.6*sd.calf_a,0.0,1.0))
+                dp_r = dyn_add(cf.dp,ridge.dp)
+                dn_r = dyn_add(cf.dn,ridge.dn)
                 keep = flex_preserve(sd.knee, p_rest, o.p, sd.shin.d, true)
             } else {
                 continue

@@ -3,7 +3,7 @@ namespace gridlock
 priv const skin_slot_skin: u8 = 0u8
 priv const skin_slot_top: u8 = 1u8
 priv const skin_slot_hair: u8 = 4u8
-priv const skin_bone_max: u64 = 51u64
+priv const skin_bone_max: u64 = 57u64
 
 priv fn skin_b8(x: f32) -> u8 {
     (clamp(x, 0.0f32, 1.0f32) * 255.0f32 + 0.5f32).to_i32().to_u8()
@@ -16,7 +16,7 @@ pub fn body_skin(vertices: [SkinVertex], shape: [SkinPoint], bones: [BodyPlace],
         r: BodyTurn { x: zero, y: zero, z: zero },
         t: zero,
     }
-    let scaled = [empty_place; 51]
+    let scaled = [empty_place; 57]
 
     // Pre-divide bone transforms by 255 so per-vertex blending uses raw u8 weights directly.
     let inv255 = 1.0f32 / 255.0f32

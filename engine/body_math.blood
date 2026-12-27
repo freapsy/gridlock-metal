@@ -19,6 +19,14 @@ namespace gridlock
 
 priv const BONE_ARM: u64 = 5
 priv const BONE_SIDE: u64 = 23
+// After the 51 the played man has six helpers, left before right: the upper arm
+// and the thigh without their own twist, and the collar bone.
+priv const BONE_HELP: u64 = 51
+priv fn bone_main(b: u64) -> u64 {
+    if b < BONE_HELP { return b }
+    let side = (b - BONE_HELP) % 2u64 * BONE_SIDE
+    if b < BONE_HELP + 2u64 { BONE_ARM + side } else if b < BONE_HELP + 4u64 { BONE_ARM + 19u64 + side } else { 2u64 }
+}
 
 priv fn body_vec(x: f32, y: f32, z: f32) -> DynamicsVec { DynamicsVec { x:x,y:y,z:z } }
 priv fn turn_apply(r: BodyTurn, v: DynamicsVec) -> DynamicsVec {

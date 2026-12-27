@@ -57,13 +57,13 @@ pub fn ped_move_body(mut b: PedTakeBody, k: PedActor, m: PedTravel, style: PedMo
     let bank = (0.024f32).fma(m.lean*m.lean*8.0, 0.045*m.shorten)
     let mid = time_mix(time_mix(0.926, 0.925, rn), 0.555, low)
     let root = g.joints[0]
-    let height = time_mix(low.fma(-0.36, 0.950), (root.y-mid).fma(bounce, mid), st)
+    let height = time_mix(low.fma(-0.36, 0.957), (root.y-mid).fma(bounce, mid), st)
     height = maxf(0.0, style.weight).fma(-0.012, height) - bank
     height = maxf(0.0, -m.acc).fma(-0.05, cr.fma(-0.26, height))
     let up = pose_mix(u, motion_way(g.joints[1], lateral, hip), st)
     b.up = contact_unit(pose_offset(pose_offset(up, f, m.acc.fma(0.12, 0.10*cr)), right, m.lean*0.7))
     let pelvis = pose_offset(pose_offset(k.p, u, height), lateral, root.x*sway*st)
-    let push = cr.fma(-0.06, root.z.fma(st, 0.05*m.acc))
+    let push = cr.fma(-0.06, root.z.fma(st, 0.05*m.acc)) + 0.04*(1.0-st)*(1.0-low)*(1.0-cr)
     b.pelvis = pose_offset(pose_offset(pelvis, f, push), right, m.lean*0.24)
     let tilt = pose_axes(hip, g.joints[2].z*twist, u, g.joints[2].y*sway)
     b.hipR = contact_unit(pose_offset(lateral, tilt, st))
@@ -145,7 +145,7 @@ pub fn ped_walk_body(mut b: PedTakeBody, k: PedActor, m: PedStroll, style: PedMo
     let lat = style.stance.fma(0.020, if k.fem { -0.008 } else { 0.010 })
     let root = g.joints[0]
     let base = maxf(0.0, style.weight).fma(-0.012, 0.926)
-    let height = time_mix(0.950, (root.y-0.926).fma(bounce, base), st)
+    let height = time_mix(0.957, (root.y-0.926).fma(bounce, base), st)
     height = react.fma(-0.085, height)
     height = (-cheer).fma(beat.fma(0.035,0.045), height)
     let turn = 4.0f32 * Math.sin(tm * n.fma(0.03,0.26))
@@ -164,7 +164,8 @@ pub fn ped_walk_body(mut b: PedTakeBody, k: PedActor, m: PedStroll, style: PedMo
         b.shR = r
     } else {
         let lateral = (root.x*sway).fma(st,0.062*weight*(1.0-cheer)) + shift
-        let travel = root.z.fma(st,-react*0.10) + rock
+        // One stands with the hips over the arch of the foot, not over the heel: straight thighs, the seat tucked in.
+        let travel = root.z.fma(st,(1.0-st)*(1.0-react)*0.04-react*0.10) + rock
         b.pelvis = pose_offset(pose_offset(pose_offset(k.p,u,height),r,lateral),f,travel)
         let hip_f = (g.joints[2].z*twist).fma(st,0.16*weight)
         let hip_u = (g.joints[2].y*sway).fma(st,0.105*weight)

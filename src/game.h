@@ -516,6 +516,7 @@ struct Game {
     R.insts.clear();
     gBodies.eye = v.eye;
     R.lights.clear();
+    gPixel = 2 * tanf(v.fov * .5f) / std::max(64.f, ph * scale);
     if (R.fr.sunT.x || R.fr.sunT.y) airlight.update(v.eye), rooms.update(v.eye);
     W.draw(v.eye, norm(v.at - v.eye));
     turf.draw(v.eye);

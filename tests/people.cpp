@@ -2,15 +2,19 @@
 #define LOOK_LIBRARY
 #include "look.cpp"
 #include <cassert>
+#include "studio.h"
 int main(int argc, char **argv) {
   if (argc < 3) return 1;
   // Use native 4K targets for the full gallery, not only the two turntables.
   const std::string capture = argc > 3 ? argv[3] : "";
-  if (capture=="portrait" || capture=="frau" || capture=="frau_stand" ||
+  if (capture=="stand" || capture=="portrait" || capture=="frau" || capture=="frau_stand" ||
       capture=="frau_pose" || capture=="frau_pier" || capture=="frau_mood" || capture=="frau_hand")
     w = 3840, h = 2160;
+  if (argc > 3 && !strcmp(argv[3], "studio")) w = h = 2160;
+  if (getenv("GRIDLOCK_STUDY_HD")) w=3840,h=2160;
   boot(!strcmp(argv[1], "metal"));
   const std::string dir = argv[2], only = argc > 3 ? argv[3] : "";
+  if (getenv("GRIDLOCK_STUDY_FAST")) quick = true;
   game.in.hit[K_OK] = true, step(2);
   front.sky = 1, gEnv.rate = 0;
   fps.on = true, fps.bob = false, hero.weapon = WP_FISTS;
@@ -39,7 +43,7 @@ int main(int argc, char **argv) {
       }
       step(1);
     }
-    png(dir + "/" + n + ".png");
+    if (!quick) png(dir + "/" + n + ".png");
   };
   if(only=="cloth"){  // every pattern of Bodies::clothOf on the first two passers-by who wear it: cloth1a, cloth1b ...
     R.shutter=0; quick=true;
@@ -125,7 +129,7 @@ int main(int argc, char **argv) {
     for(float t=100;t<160;t+=1/60.f,n++){ auto f=expressionOf(o,t); still+=fabsf(f.glance-was)<1e-6f; was=f.glance; const bool s=f.w[Bodies::MO_BLINK]>.6f; blinks+=s&&!shut; shut=s; assert(fabsf(f.glance)<.0032f&&fabsf(f.lift)<.0006f); }
     printf("eyes: still %.0f%%, %d blinks a minute\n",100.f*still/n,blinks); assert(still>n*.8f&&blinks>=8&&blinks<=32);
     // Test the actual eye vertices in the head's rest frame, then with an individual face.
-    Bodies::Aff bones[B_N];
+    Bodies::Aff bones[B_ALL];
     for (auto &bone : bones) bone = {{{1,0,0},{0,1,0},{0,0,1}},{}};
     Finish palette[BS_N]{};
     int samples = 0, pairs = 0;
@@ -343,6 +347,15 @@ int main(int argc, char **argv) {
         v.at = n.p + (i < 3 ? vec3{-.06f, 1.63f, 0} : i < 5 ? vec3{-.13f, 1.603f, 0} : vec3{-.01f, 1.62f, 0}), v.eye = n.p + eye[i], v.fov = i < 3 || i > 4 ? .28f : .075f, v.focus = len(v.at - v.eye), v.dof = 0;
         viewmodel.up = 0, fps.inside = false, game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
       }
+      if (getenv("TIMES")) {
+        View v;
+        v.at = n.p + vec3{-.06f, 1.6f, 0}, v.eye = n.p + vec3{-1.2f, 1.66f, .44f}, v.fov = 1.0f, v.focus = 1.2f, v.dof = 0;
+        glFinish();
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int f = 0; f < 200; f++) game.draw(v, 1.f / 60, fb, w, h, 1, false), glFinish();
+        printf("near %dx%d: %.2f ms a picture\n", w, h, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 200);
+        return 0;
+      }
       png(dir + "/portrait" + std::to_string(i) + ".png");
     }
     return 0;
@@ -487,7 +500,7 @@ int main(int argc, char **argv) {
         const auto k=personSkel(o,n.look,game.shown);
         if ((probe && f==5 && i<=2) || (pose && f==11)) {
           // Reproducible CPU visibility check of the actual deformed clothing.
-          Bodies::Aff map[B_N];
+          Bodies::Aff map[B_ALL];
           gBodies.pose(gBodies.beach,k,n.look,map);
           const auto name=dir+"/pose"+std::to_string(i)+".bin";
           auto file=fopen(name.c_str(),"wb");
@@ -537,6 +550,64 @@ int main(int argc, char **argv) {
     }
     return 0;
   }
+  if (only == "studio") {  // his head in the reference's own studio: same cameras, same lamp, even grey light, high above the town
+    R.shutter = 0, quick = true, gEnv.hour = 13, gEnv.rain = gEnv.fog = gEnv.wet = 0;
+    for (auto &n : life.npc) n.on = false;
+    auto &n = life.npc[0];
+    n.on = true, n.p = hero.p + vec3{2, 0, 0}, n.yaw = 0, n.mode = Life::M_STAND, n.hp = 1, n.rag = -1, n.home = n.p, n.look = player.look;
+    n.look.suit = Bodies::SU_BARE, n.look.topT = 0, n.look.wear = 0, n.look.hatT = n.look.bag = n.look.hold = 0, n.look.pants = {.05f, .06f, .08f}, n.lk = gWardrobe.put(n.look), step(20);
+    float key = 2.2f, fill = .42f, dx = .02f, dy = -.045f, turn = 0;
+    if (const char *s = getenv("STUDIO")) sscanf(s, "%f,%f,%f,%f,%f", &key, &fill, &dx, &dy, &turn);
+    for (int i = 0; i < 8; i++) {
+      if (argc > 4 && !strchr(argv[4], '0' + i)) continue;
+      R.studio.on = true, R.studio.sun = kStudio[i].sun, R.studio.col = vec3{1, .965f, .91f} * key, R.studio.fill = vec3{.86f, 1, 1.03f} * fill;
+      const vec3 at = n.p + vec3{dx, 300 + dy, 0};
+      for (int f = 0; f < 60; f++) {
+        game.advance(1.f / 60);
+        auto &o = game.shown.npc[0];
+        o.id = 6, o.pose = PK_NONE, o.p = n.p + vec3{0, 300, 0}, o.look = n.lk, o.yaw = turn, o.talk = o.cheer = o.react = 0, o.gaze = 0;
+        View v;
+        v.at = at + kStudio[i].at, v.eye = at + kStudio[i].eye, v.fov = kStudioFov, v.focus = len(v.at - v.eye), v.dof = 0;
+        viewmodel.up = 0, fps.inside = false, game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+      }
+      png(dir + "/studio" + std::to_string(i) + ".png");
+    }
+    return 0;
+  }
+  if (only == "stand") {  // his body from the five cameras of the test stand (human_v2/stand.mm) with the sun where it stands there: front, side, behind at an angle, chest, hand
+    R.shutter = 0, quick = true, gEnv.hour = 15, gEnv.season = 0;  // only in summer does it stand as high as there
+    for (auto &n : life.npc) n.on = false;
+    auto &n = life.npc[0];
+    n.on = true, n.p = hero.p + vec3{2, 0, 0}, n.mode = Life::M_STAND, n.hp = 1, n.rag = -1, n.home = n.p, n.look = player.look;
+    n.look.suit = Bodies::SU_BARE, n.look.topT = 0, n.look.wear = 0, n.look.hatT = n.look.bag = n.look.hold = 0, n.look.pants = {.05f, .06f, .08f}, n.lk = gWardrobe.put(n.look), step(20);
+    {
+      View v;
+      v.at = n.p, v.eye = n.p + vec3{3, 1, 0}, game.draw(v, 1.f / 60, fb, w, h, 1, false), done();  // so that R.sun is today's
+    }
+    const float yaw = atan2f(R.sun.z, R.sun.x) - atan2f(-.55f, .42f);
+    auto at = [&](float x, float y, float z) { return n.p + vec3{cosf(yaw) * z + sinf(yaw) * x, y, sinf(yaw) * z - cosf(yaw) * x} * 1.053f; };  // the stand: x to his left, z ahead
+    const struct { vec3 eye, at; float high; } see[] = {{{0, .95f, 5}, {0, .845f, 0}, 1.86f}, {{5, .95f, .03f}, {0, .845f, .03f}, 1.86f}, {{3.2f, 1.15f, -3.8f}, {0, .845f, 0}, 1.86f}, {{.5f, 1.35f, 1.9f}, {0, 1.24f, .05f}, .62f}, {{1.30f, .86f, .40f}, {.29f, .73f, .07f}, .30f}, {{-.9f, 1.25f, -1.7f}, {0, 1.25f, 0}, .62f}};
+    printf("sun %.2f %.2f %.2f\n", R.sun.x, R.sun.y, R.sun.z);
+    for (int i = 0; i < 6; i++) {
+      for (int f = 0; f < 40; f++) {
+        game.advance(1.f / 60);
+        auto &o = game.shown.npc[0];
+        o.id = 6, o.pose = PK_NONE, o.p = n.p, o.look = n.lk, o.yaw = yaw, o.talk = o.cheer = o.react = 0, o.gaze = 0;
+        View v;
+        v.at = at(see[i].at.x, see[i].at.y, see[i].at.z), v.eye = at(see[i].eye.x, see[i].eye.y, see[i].eye.z), v.fov = 2 * atanf(see[i].high * .53f / len(v.at - v.eye)), v.focus = len(v.at - v.eye), v.dof = 0;
+        viewmodel.up = 0, fps.inside = false, game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+      }
+      png(dir + "/stand" + std::to_string(i) + ".png");
+    }
+    return 0;
+  }
+  const auto cast = [&] {  // GRIDLOCK_HERO: the one he plays in the place of the first passers-by; "bare" in shorts, to see the joints, else dressed
+    const char *as = getenv("GRIDLOCK_HERO");
+    if (!as) return;
+    player.look.suit = strcmp(as, "bare") ? -1 : Bodies::SU_BARE, player.look.topT = 0, player.look.wear = 0, player.look.hatT = player.look.bag = player.look.hold = 0;
+    for (int i = 0; i < 3; i++) life.npc[i].look = player.look, life.npc[i].lk = gWardrobe.put(player.look);
+  };
+  cast();
   if (only == "koerper") {  // his body in sports shorts, by day: whole from the front, behind and the side, then chest, back, hand, leg and foot
     R.shutter = 0, quick = true, gEnv.hour = 15;
     for (auto &n : life.npc) n.on = false;
@@ -652,6 +723,7 @@ int main(int argc, char **argv) {
   if (only == "crawl" || only == "gut") {  // shot in the leg or the belly: moments on the ground
     const bool gut = only == "gut";
     shot(only.c_str(), 3.5f, .34f, 15, 8, .29f);
+    cast();
     for (int i = 1; i < NPC_N; i++) life.npc[i].on = false;
     auto &n = life.npc[0];
     n.p = hero.p + vec3{gut ? 3.0f : 3.8f, 0, gut ? -.6f : 0}, n.yaw = gut ? PI * 1.5f : 0, n.hp = 1, n.v = {};
@@ -783,7 +855,7 @@ int main(int argc, char **argv) {
       for (int f = 0; f < 10; f++) {
         quick = true, step(f ? 38 : 6), quick = false;
         const vec3 m = flat(g.p[J_PELVIS]) + vec3{0, p0.y + .75f, 0};
-        View v; v.at = m, v.eye = m + vec3{-1.5f, .55f, 2.7f}, v.fov = .85f;
+        View v; v.at = m, v.eye = m + vec3{-1.5f, .55f, 2.7f}, v.fov = getenv("GRIDLOCK_HERO") ? .4712f : .85f;  // bare: the reference's own side camera (posen.py)
         for (int k = 0; k < 5; k++) game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
         png(dir + "/die" + std::to_string(kind) + std::to_string(f) + ".png");
         fprintf(stderr, "%-8s style %d take %2d %.2f s  pelvis %.2f  chest %.2f  moved %.2f  shins %.2f %.2f still %.2f down %.2f\n", K[kind].n, g.style, g.take, g.t, g.p[J_PELVIS].y - p0.y, g.p[J_CHEST].y - p0.y, len(flat(g.p[J_PELVIS] - p0)),
@@ -794,6 +866,51 @@ int main(int argc, char **argv) {
   }
   if (only == "rise") {  // knocked over four ways, then up again: ten pictures each, and no joint may jump
     shot("rise", 1.9f, .34f, 15, 8);
+    cast();
+    const bool study = getenv("GRIDLOCK_HERO") && !getenv("GRIDLOCK_STUDY_DAY");
+    if (study) {
+      R.studio.on = true;
+      R.studio.col = vec3{1,.965f,.91f} * 2.15f;
+      R.studio.fill = vec3{.97f,1.13f,1.16f} * .235f;
+    }
+    // Use the ordinary character draw, skinning, materials, AO and post.
+    // The test light should not be blocked by a building or a passing car.
+    // No change to the simulated pose or to the street pass.
+    const auto capture = [&](const View &v, vec3 foot) {
+      if (!study) {
+        for(int pass=0; pass<6; ++pass) game.draw(v,1.f/60,fb,w,h,1,false),done();
+        return;
+      }
+      const vec3 forward=norm(flat(v.at-v.eye)), up{0,1,0}, right=cross(forward,up);
+      const bool side = v.eye.z-foot.z>1.f;
+      R.studio.sun = norm(right*2.f + up*(side?1.9f:1.5f) - forward*(side?1.5f:2.f));
+      R.resize(w,h);
+      gPixel=2*tanf(v.fov*.5f)/h;
+      gBodies.eye=v.eye;
+      R.statics.clear(); R.glassy.clear(); R.fades.clear();
+      R.parts.clear(); R.ghostOn=false; R.heldOn=false;
+      ++R.statVer;
+      // A grey sweep behind the actor, with a continuous floor at the foot anchor.
+      Mesh stageMesh;
+      for(int pass=0;pass<8;++pass) {
+        stageMesh.clear();
+        MB b(&stageMesh);
+        R.insts.clear(); R.lights.clear();
+        life.draw(b,game.shown,v);
+        b.st=S(vec3{.270f,.268f,.275f},M_PLAIN,.90f,0,254.f/255.f);
+        vec3 prev=foot-forward*5.f;
+        const vec3 edge=right*9.f;
+        for(int i=0;i<=25;++i){
+          const float angle=std::min(i,24)*PI/48.f;
+          const vec3 pt=foot+forward*(2.f+2.f*sinf(angle))+up*(i>24?8.f:2.f-2.f*cosf(angle));
+          b.quad(prev-edge,prev+edge,pt+edge,pt-edge);
+          prev=pt;
+        }
+        R.dyn.upload(stageMesh,true);
+        R.render(v,v.at,fb,w,h);
+        done();
+      }
+    };
     int bad_ = 0;
     const vec3 c0 = hero.p + vec3{4.5f, 0, 0};
     for (int kind = 0; kind < 4; kind++) {
@@ -809,6 +926,17 @@ int main(int argc, char **argv) {
       if (g.tape < 0) { fprintf(stderr, "FAIL %d has no recording\n", kind); bad_++; quick = false; continue; }
       const float all = g.upFor();
       Skel was = g.skel(q.look);
+      FILE *track = nullptr;
+      if (getenv("GRIDLOCK_BONES")) {
+        track = fopen((dir+"/track"+std::to_string(kind)+".bin").c_str(),"wb");
+        if (!track) return 18;
+      }
+      auto record = [&](const Skel &k, int sample) {
+        if (!track) return;
+        const float header[] = {float(sample),float(g.tape),float(g.flip),g.tapeAt+g.upT*g.TAPE_V,
+                              g.tapeK,g.tapeYaw,g.upT,all,g.foot.x,g.foot.y,g.foot.z,g.tapeAt};
+        if(fwrite(header,sizeof(header),1,track)!=1 || fwrite(k.j,sizeof(k.j),1,track)!=1) abort();
+      };
       float jump = 0, low = 9, when = 0;
       int which = 0, deep = 0;
       float deepT = 0;
@@ -817,15 +945,47 @@ int main(int argc, char **argv) {
           quick = true, step(1);
           if (q.rag != r) break;
           const Skel k = g.skel(q.look);
+          record(k,-1);
           for (int i = 0; i <= J_TOER; i++) jump < len(k.j[i] - was.j[i]) ? (jump = len(k.j[i] - was.j[i]), which = i, when = g.upT) : 0.f, i != J_LOOK && k.j[i].y - g.foot.y < low ? (low = k.j[i].y - g.foot.y, deep = i, deepT = g.upT) : 0.f;
           was = k;
         }
+        record(g.skel(q.look), f);
+        if (getenv("GRIDLOCK_STUDY_FAST") && (kind || f<5 || f>7)) continue;
+        R.shutter=0;
         quick = false;
         const vec3 m = flat(g.foot) + vec3{0, g.foot.y + .75f, 0};
-        View v; v.at = m, v.eye = m + vec3{-1.5f, .55f, 2.7f}, v.fov = .85f;
-        for (int k = 0; k < 4; k++) game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+        View v; v.at = m, v.eye = m + vec3{-1.5f, .55f, 2.7f}, v.fov = getenv("GRIDLOCK_HERO") ? .4712f : .85f;  // bare: the reference's own side camera (posen.py)
+        capture(v,g.foot);
         png(dir + "/rise" + std::to_string(kind) + std::to_string(f) + ".png");
+        if (getenv("GRIDLOCK_BONES")) {  // the bones of this picture and its camera, for modelling the same pose offline
+          Bodies::Aff M[B_ALL];
+          gBodies.pose(gBodies.body.back(), g.skel(q.look), q.look, M);
+          if (!kind && f>=5 && f<=7 && study && g.tape==2 && !g.flip) {
+            // Aim at the joint as actually skinned, not at a second copy
+            // of the hit rig. traceNpc uses the normal bullet query.
+            constexpr int shin=int(B_ARM)+int(B_SIDE)+int(BO_SHIN);
+            const vec3 knee=M[shin]*gBodies.body.back().a[shin];
+            Player::Zone zone=Player::MISS;
+            const float distance=player.traceNpc(kind,knee+vec3{0,0,.24f},{0,0,-1},.33f,zone);
+            const bool hit=zone==Player::RIGHT_LEG && distance>0 && distance<.24f;
+            fprintf(stderr,"%s knee trace %d zone %d distance %.3f\n",hit?"ok":"FAIL",f,int(zone),distance);
+            if (!hit) ++bad_;
+          }
+          const float cam[9] = {v.eye.x, v.eye.y, v.eye.z, v.at.x, v.at.y, v.at.z, v.fov, g.foot.y, gBodies.body.back().sole};
+          FILE *o = fopen((dir + "/rise" + std::to_string(kind) + std::to_string(f) + ".bones").c_str(), "wb");
+          if(!o || fwrite(M,sizeof M,1,o)!=1 || fwrite(cam,sizeof cam,1,o)!=1 || fclose(o)) return 19;
+          if (!kind && f>=5 && f<=7 && getenv("GRIDLOCK_STUDY_FRONT")) {
+            // Adjustment for the three head-on Bloodshot cameras, in metres.
+            const vec3 shift[]={{.344237f,-.182333f,.022f},{.084936f,-.383622f,.006383f},{-.018958f,-.29956f,.010203f}};
+            const auto v0=shift[f-5];
+            v.eye=m+vec3{3.09f+v0.x,.15f+v0.y,0};
+            v.at=m+vec3{0,v0.z,0};
+            capture(v,g.foot);
+            png(dir+"/front"+std::to_string(f)+".png");
+          }
+        }
       }
+      if(track && fclose(track)) return 20;
       const bool ok = jump < .13f && low > -.06f;
       bad_ += !ok;
       fprintf(stderr, "%s rise %d take %d from row %.0f, %.1f s, fastest joint %.3f m a step (joint %d at %.2f), lowest %.3f (joint %d at %.2f)\n", ok ? "ok  " : "FAIL", kind, g.tape, g.tapeAt, all, jump, which, when, low, deep, deepT);
@@ -834,6 +994,7 @@ int main(int argc, char **argv) {
   }
   if (only == "fall") {  // one after another: shot while standing, shot while running, run over. Ten pictures each
     shot("fall", 1.9f, .34f, 15, 8);
+    cast();
     for (int kind = 0; kind < 3; kind++) {
       for (int i = 0; i < NPC_N; i++) life.npc[i].on = i == kind;
       auto &q = life.npc[kind];
@@ -880,6 +1041,7 @@ int main(int argc, char **argv) {
   }
   if (only == "walk") {  // from the side: a passer-by (w), the player (p) and the player running (r), eight moments of a stride each
     shot("walk", 1.9f, .34f, 15, 8);
+    cast();
     for (int i = 1; i < NPC_N; i++) life.npc[i].on = false;
     auto &q = life.npc[0];
     q.on = true, q.p = hero.p + vec3{4, 0, 0}, q.yaw = 0, q.home = q.p;
@@ -887,7 +1049,9 @@ int main(int argc, char **argv) {
       View v;
       v.at = at + vec3{0, .95f, 0}, v.eye = v.at + from, v.fov = .62f;
       viewmodel.up = 0, fps.inside = false;
-      game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
+      R.shutter = 0;
+      for (int pass=0; pass<3; ++pass)
+        game.draw(v, 1.f / 60, fb, w, h, 1, false), done();
       png(dir + "/" + n + ".png");
     };
     for (int f = 0; f < 8; f++) {
@@ -955,6 +1119,30 @@ int main(int argc, char **argv) {
     }
     game.in = Input();
     return 0;
+  }
+  if (only == "seat") {
+    for(auto &n:life.npc) n.on=false;
+    fps.on=false; gEnv.hour=15; R.shutter=0;
+    player.toFoot({-33,0,-1},0); step(10);
+    int i=cars.spawn(VK_SEDAN,hero.p+vec3{4,.1f,0},PI/2,VM_SIM);
+    if(i<0) return 11;
+    auto &c=cars.v[i];
+    c.driver=DR_NONE; c.locked=false; step(20);
+    const float sd=player.homeSide(c);
+    player.toFoot(player.doorSpot(c,sd)+c.right()*(sd*.5f),atan2f(-c.right().z*sd,-c.right().x*sd));
+    player.beginEnter(i);
+    for(int f=0;f<6;f++){
+      step(f<4 ? 25 : 55);
+      const auto pose=player.seated(c,player.look);
+      View v;
+      v.at=(pose.j[J_HEAD]+pose.j[J_PELVIS])*.5f;
+      v.eye=v.at+c.right()*(sd*(f==5?1.32f:2.5f))+c.fwd()*(f==4?2.45f:.32f)+vec3{0,.23f,0};
+      v.fov=.72f; viewmodel.up=0; fps.inside=false;
+      for(int r=0;r<4;++r) game.draw(v,1.f/60,fb,w,h,1,false),done();
+      png(dir+"/seat"+std::to_string(f)+".png");
+    }
+    fprintf(stderr,"vehicle %d, expected %d\n",int(hero.veh),i);
+    return hero.veh==i?0:12;
   }
   if (only == "enter") {  // taking a locked car (l) and one with somebody in it (o): from outside every .2 s, and through his own eyes (L, O)
     shot("enter", 1.9f, .34f, 15, 8);

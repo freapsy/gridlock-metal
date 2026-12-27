@@ -1,0 +1,117 @@
+namespace gridlock
+
+// Loose shorts over the bent body: every point starts on the skin, is drawn
+// towards its neighbours and never sinks closer to the skin than its ease.
+// Cloth therefore bridges the groin instead of being pulled into it.
+// tris wind so that their cross product points off the body.
+// rim: point, one neighbour, other neighbour along band and hems, whose elastic runs evenly round.
+// who: vertex of each corner copy, group: its point; first/next: neighbours of a point.
+// Rest-space fan at the hip (human_v2/foto.py, shorts). The UV chart runs
+// from waistband to hem, once per leg. Bake the profile once per welded point,
+// then let hip flexion drive it after draping and before recomputing normals.
+priv fn cloth_fan(u: f32, v: f32) -> f32 needs { Math } {
+    let a = (if u < 0.5 { u-0.25 } else { u-0.75 }) * 12.5663706
+    let d = (v-0.01) * (0.357 / 0.98)
+    let reach = smooth(0.038,0.072,d) * smooth(0.242,0.155,d)
+              * smooth(-1.6,-0.65,a) * smooth(1.72,1.08,a)
+    if reach <= 0.0 { return 0.0 }
+    let h = 0.072 - d
+    let angle = Math.atan2(d-0.058,0.135-0.082*a)
+    let warp = Math.sin(2.4*a+34.0*h)
+    let ridge = maxf(0.0,Math.cos(25.0*angle + 0.7*warp))
+    let small = maxf(0.0,Math.cos(220.0*h + 3.8*a + 0.65*warp))
+    return reach * (0.00225*ridge*ridge+0.00115*small*small*small)
+}
+
+@export("grid_cloth_drape")
+pub fn cloth_drape(who: [u32], group: [u32], first: [u32], next: [u32], ease: [f32], tris: [u32], rim: [u32], rest: [BodyBone], pose: [BodyPlace], mut fan: [f32], fresh: bool, mut work: [SkinPoint], mut flow: [SkinPoint], mut out: [SkinOut]) needs { Math } {
+    let zero = body_vec(0.0, 0.0, 0.0)
+    let n = ease.len()
+    if work.len() < n || flow.len() < n || first.len() < n + 1u64 { return }
+    let folds = fan.len() == n && rest.len() >= 51 && pose.len() >= 51
+    let l = if folds { smooth(0.52,1.88,hip_bend(rest,pose,BONE_ARM+19)) } else { 0.0 }
+    let r = if folds { smooth(0.52,1.88,hip_bend(rest,pose,BONE_ARM+BONE_SIDE+19)) } else { 0.0 }
+    for g in 0u64..n { work[g] = SkinPoint { p: zero, n: zero } }
+    for k in 0u64..who.len() {
+        let g = group[k].to_u64()
+        let o = out[who[k].to_u64()]
+        if fresh && folds { fan[g] = cloth_fan(o.u,o.v) * (if o.u < 0.5 { 1.0 } else { -1.0 }) }
+        work[g] = SkinPoint { p: o.p, n: dyn_add(work[g].n, o.n) }
+    }
+    for g in 0u64..n {
+        let w = work[g]
+        w.n = contact_unit(w.n)
+        work[g] = w
+        flow[g] = SkinPoint { p: dyn_add(w.p, dyn_mul(w.n, ease[g])), n: zero }
+    }
+    for round in 0u64..8u64 {
+        for g in 0u64..n {
+            let a = first[g].to_u64()
+            let e = first[g + 1u64].to_u64()
+            if e == a { continue }
+            let sum = zero
+            for k in a..e { sum = dyn_add(sum, flow[next[k].to_u64()].p) }
+            // only away from or towards the body: sideways it would creep and drag its seams along
+            let pull = dyn_dot(dyn_sub(dyn_mul(sum, 1.0 / (e - a).to_f32()), flow[g].p), work[g].n)
+            let p = dyn_add(flow[g].p, dyn_mul(work[g].n, pull * 0.8))
+            let short = ease[g] - dyn_dot(dyn_sub(p, work[g].p), work[g].n)
+            if short > 0.0 { p = dyn_add(p, dyn_mul(work[g].n, short)) }
+            flow[g] = SkinPoint { p: p, n: zero }
+        }
+    }
+    for round in 0u64..14u64 {
+        let i = 0u64
+        while i + 2u64 < rim.len() {
+            let g = rim[i].to_u64()
+            let mid = dyn_mul(dyn_add(flow[rim[i + 1u64].to_u64()].p, flow[rim[i + 2u64].to_u64()].p), 0.5)
+            flow[g] = SkinPoint { p: dyn_mul(dyn_add(flow[g].p, mid), 0.5), n: zero }
+            i += 3u64
+        }
+    }
+    if folds {
+        for g in 0u64..n {
+            let w = if fan[g] > 0.0 { r } else { l }
+            let height = dyn_abs(fan[g]) * (0.18 + 0.82*w)
+            flow[g] = SkinPoint { p:pose_offset(flow[g].p,work[g].n,height), n:zero }
+        }
+    }
+    let t = 0u64
+    while t + 2u64 < tris.len() {
+        let a = tris[t].to_u64()
+        let b = tris[t + 1u64].to_u64()
+        let c = tris[t + 2u64].to_u64()
+        let f = contact_cross(dyn_sub(flow[b].p, flow[a].p), dyn_sub(flow[c].p, flow[a].p))
+        flow[a] = SkinPoint { p: flow[a].p, n: dyn_add(flow[a].n, f) }
+        flow[b] = SkinPoint { p: flow[b].p, n: dyn_add(flow[b].n, f) }
+        flow[c] = SkinPoint { p: flow[c].p, n: dyn_add(flow[c].n, f) }
+        t += 3u64
+    }
+    for k in 0u64..who.len() {
+        let g = group[k].to_u64()
+        let o = out[who[k].to_u64()]
+        o.p = flow[g].p
+        let l = contact_length(flow[g].n)
+        if l > 0.0000000001 {
+            o.n = dyn_mul(flow[g].n, 1.0 / l)
+        }
+        out[who[k].to_u64()] = o
+    }
+}
+
+test "cloth bridges a crease and stays off the skin" {
+    provide { Math } {
+        let o = SkinOut { p: body_vec(0.0, 0.0, 0.0), n: body_vec(0.0, 1.0, 0.0), u: 0.0, v: 0.0, c: [0u8; 4], m: [0u8; 4] }
+        let out = [o; 3]
+        out[1].p = body_vec(0.05, -0.04, 0.0)
+        out[2].p = body_vec(0.10, 0.0, 0.0)
+        let none = SkinPoint { p: o.p, n: o.p }
+        let work = [none; 3]
+        let flow = [none; 3]
+        let fan = [0.0f32;3]
+        assert cloth_fan(0.25,0.02) == 0.0 && cloth_fan(0.25,0.90) == 0.0
+        assert cloth_fan(0.22,0.30) >= 0.0
+        cloth_drape([0u32, 1u32, 2u32], [0u32, 1u32, 2u32], [0u32, 0u32, 2u32, 2u32], [0u32, 2u32], [0.004f32, 0.004, 0.004], [0u32, 0u32, 0u32], [0u32, 0u32], [], [], mut fan, false, mut work, mut flow, mut out)
+        assert(dyn_abs(out[0].p.y - 0.004) < 0.0001)
+        assert(out[1].p.y > 0.003 && out[1].p.y < 0.005)
+    }
+}

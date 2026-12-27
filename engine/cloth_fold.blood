@@ -82,7 +82,7 @@ pub fn fold_cloth(p: [SkinVertex], bones: [BodyBone], m: [BodyPlace], fine: bool
         if !fold_fabric(v.slot) { continue }
         d[k].m[1u64] = 0u8
         let l = -1i32
-        let bone = v.b[0u64].to_u64()
+        let bone = bone_main(v.b[0u64].to_u64())
         let w = 0.0f32
         let s = 0.0f32
         let pos = DynamicsVec {
@@ -93,7 +93,7 @@ pub fn fold_cloth(p: [SkinVertex], bones: [BodyBone], m: [BodyPlace], fine: bool
         for j in 0u64..4u64 {
             let wj = v.w[j]
             if wj == 0u8 { break }
-            let bi = v.b[j].to_u64()
+            let bi = bone_main(v.b[j].to_u64())
             let lb = limb[bi]
             if lb < 0i32 || (l >= 0i32 && lb != l) { continue }
             if l < 0i32 {

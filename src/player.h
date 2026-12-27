@@ -3200,8 +3200,8 @@ struct Player {
       static Mesh m;
       m.clear();
       MB q(&m);
-      // Only a depth silhouette. Skip close-up hair, facial animation
-      // and the tailored mesh on this invisible copy of the player.
+      // Depth silhouette only. Never submit the full groom to the colour pass.
+      q.shadowOnly = true;
       drawPerson(q, s.sk, look, 2);
       R.ghost.upload(m, true);
       R.ghostOn = true;

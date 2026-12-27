@@ -50,9 +50,9 @@ int main(int argc,char **argv){
       const auto arm = bloodCall<grid_hand_elbow>(Bodies::vec(wrist), k ? 1.f : -1.f);
       const Bodies::Rot rot{fit.g.x, fit.g.y, cross(fit.g.x,fit.g.y)*(k ? -1.f : 1.f)};
       const auto hand = __builtin_bit_cast(gridlock_BodyTurn,rot);
-      Bodies::Aff m[B_N];
-      bloodCall<grid_arm_pose>(Bodies::bones(b), B_N, k, &arm.shoulder, &arm.elbow, Bodies::vec(wrist), &hand,
-                               &fit.f.bend[0][0], 12, Bodies::vec(fit.f.thumb[0]), 5, reinterpret_cast<gridlock_BodyPlace *>(m), B_N);
+      Bodies::Aff m[B_ALL];
+      bloodCall<grid_arm_pose>(Bodies::bones(b), b.bones, k, &arm.shoulder, &arm.elbow, Bodies::vec(wrist), &hand,
+                               &fit.f.bend[0][0], 12, Bodies::vec(fit.f.thumb[0]), 5, reinterpret_cast<gridlock_BodyPlace *>(m), b.bones);
       for (int tip : {2,5,8,11,14}) {
         const int j = B_ARM + k * B_SIDE + BO_FINGER + tip;
         float gap = 1.f;

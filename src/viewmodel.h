@@ -315,12 +315,12 @@ struct Viewmodel {
       // hands, in the weapon's frame
       const bool supported = smg || pump || rifle;
       const Grip right =
-        rifle ? grip({tune("wr.x", -.101f), tune("wr.y", .032f), tune("wr.z", .034f)},
+        rifle ? grip({tune("wr.x", -.101f), tune("wr.y", .029f), tune("wr.z", .034f)},
                      {1.f, tune("wr.dy", -.366f), tune("wr.dz", -.043f)}, {tune("wr.yx", -.15f), tune("wr.yy", .043f), .93f}) :
-        (smg || pump) ? grip({tune("r.x", -.069f), tune("r.y", .007f), tune("r.z", .025f)},
+        (smg || pump) ? grip({tune("r.x", -.054f), tune("r.y", -.002f), tune("r.z", .025f)},
                             {1.f, tune("r.dy", -.238f), tune("r.dz", -.042f)}, {tune("r.yx", -.19f), -.056f, .98f}) :
         grip({mg ? tune("mr.x", -.075f) : tune("r.x", pistol ? -.098f : -.056f),
-              mg ? tune("mr.y", .000f) : tune("r.y", pistol ? -.004f : .006f), tune("r.z", pistol ? .010f : .025f)},
+              mg ? tune("mr.y", .000f) : tune("r.y", pistol ? -.007f : .006f), tune("r.z", pistol ? .010f : .025f)},
              {1.f, tune("r.dy", -.132f), tune("r.dz", pistol ? .49f : .084f)}, {tune("r.yx", pistol ? -.48f : -.19f), 0, pistol ? .88f : .98f});
       // The hands are fitted once, the first time the weapon is held still.
       const bool still = up > .5f && fps.reloadT <= 0 && !lever && !slide && !back && load <= 0 && !player.throwing() && hero.weapon == shown;
@@ -331,7 +331,7 @@ struct Viewmodel {
           // The stock occupies the space the pistol thumb would wrap through.
           // Rest it along the near side above the index finger.
           vec3 *t = own[1].f.thumb;
-          t[2] = t[0] + vec3{.030f, -.003f, .020f};
+          t[2] = t[0] + vec3{.030f, rifle ? -.002f : pump ? .007f : .005f, .020f};
           t[1] = (t[0] + t[2]) * .5f;
           t[3] = t[2] + vec3{.030f, -.007f, .013f};
           t[4] = t[3] + vec3{.025f, rifle ? .002f : pump ? -.004f : -.005f, .003f};
@@ -354,12 +354,20 @@ struct Viewmodel {
       // the other hand: on the grip; through a reload it lets go, brings a magazine up from the belt, pushes it home and lets the bolt go
       // Keep the near thumb behind the side handle and roll the palm under the fore-end.
       const vec3 across{.578f, .314f, .81f}, under{-.083f, -.94f, .390f};
-      Grip left = pistol ? grip({tune("l.x",-.056f), tune("l.y",-.008f), tune("l.z",-.052f)}, {1.f, tune("l.dy",-.20f), tune("l.dz",.11f)}, {.09f, 0, -1}) :
+      Grip left = pistol ? grip({tune("l.x",-.053f), tune("l.y",-.005f), tune("l.z",-.052f)}, {1.f, tune("l.dy",-.20f), tune("l.dz",.11f)}, {.09f, 0, -1}) :
                    pump ? grip({tune("gl.x",.206f) - .082f * slide, tune("gl.y",-.020f), -.050f}, across, under) :
                    rpg ? grip({tune("ql.x", .154f), tune("ql.y", .016f), tune("ql.z", -.025f)}, {1.f, -.132f, -.084f}, {-.19f, 0, -.98f}) :
-                   mg ? grip({tune("ml.x", .270f), tune("ml.y", -.004f), tune("ml.z", -.046f)}, {.50f, .32f, .81f}, {0, -.94f, .35f}) :
+                   mg ? grip({tune("ml.x", .300f), tune("ml.y", .011f), tune("ml.z", -.046f)}, {.50f, .32f, .81f}, {0, -.94f, .35f}) :
                    grip({smg ? .152f : .188f, rifle ? -.010f : .000f, -.050f}, across, under);
-      if (still && own[1].done && !own[0].done) own[0] = fitHand(around(m, mInv(G), left.w + left.x * .08f), left, pistol ? P_SUPPORT : rpg ? P_CLUB : P_UNDER, -1, 0, !pistol, supported);
+      if (still && own[1].done && !own[0].done) {
+        own[0] = fitHand(around(m, mInv(G), left.w + left.x * .08f), left, pistol ? P_SUPPORT : rpg ? P_CLUB : P_UNDER, -1, 0, !pistol, supported);
+        if (supported) {
+          // Roll the supporting thumb around the fore-end once, in the new hand's local frame.
+          vec3 *t = own[0].f.thumb;
+          const quat roll = qaxis({1, 0, 0}, pump ? .39f : rifle ? .33f : .24f);
+          for (int i = 1; i < 5; ++i) t[i] = t[0] + qrot(roll, t[i] - t[0]);
+        }
+      }
       if (own[0].done) left = own[0].g, left.w.x -= pump ? .082f * slide : 0;
       const int rest = own[0].done ? P_LEFT : pistol ? P_SUPPORT : rpg ? P_CLUB : P_UNDER;
       if (player.throwing())
@@ -475,7 +483,10 @@ struct Viewmodel {
         const vec3 p = vec3{.44f, -.165f, .13f} + all + drop + vec3{-.10f, .10f, .08f} * wind + vec3{.08f, .06f, -.16f} * hit;
         const mat4 B = mTrans(p) * rot(1.02f + .35f * wind - 1.05f * hit - .3f * sprint, -.42f + .75f * wind - 1.15f * hit, .1f);
         Bodies::place(m, gBodies.gun[Bodies::GU_BAT], B);
-        hold(b, put(B, grip({-.012f, -.078f, .034f}, {.10f, 1, -.12f}, {-.25f, .1f, 1})), P_CLUB, 1);
+        Fit &own = fit[WP_BAT][1];
+        const Grip club = grip({-.012f, -.078f, .034f}, {.10f, 1, -.12f}, {-.25f, .1f, 1});
+        if (!own.done) own = fitHand(around(m, mInv(B), club.w + club.x * .08f), club, P_CLUB, 1, 0, true);
+        hold(b, put(B, own.g), P_RIGHT, 1);
         const vec3 lw = vec3{.33f, -.23f, -.15f} + all + drop - vec3{.03f, .02f, 0} * hit;
         const Grip lg = grip(lw, {.80f, .42f, .30f}, {-.35f, .55f, -.75f});
         if (player.throwing()) toss(lg, P_FIST);

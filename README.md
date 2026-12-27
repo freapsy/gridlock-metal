@@ -8,7 +8,9 @@ GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/Omi
 
 **[Download the latest build for Mac](https://github.com/freapsy/gridlock-metal/releases/latest)** · [Install or update](#install-or-update) · [Contribute](CONTRIBUTING.md)
 
-**Build 97 · MacBook performance** — All four presets now adjust the 3D resolution to the GPU load, including during normal play and at West Pier. High starts at up to 1920 pixels across and Ultra at up to 2560. Menus and the HUD keep their full display resolution. Hold **Option (⌥)** while opening the game for a West Pier visit with saves disabled. Open normally to play with your existing Blood profile.
+**Build 98 · Player model and movement** — Press **C** on foot to see the updated player in third person. The model uses a 57-bone rig, detailed hair, skin and animated sports shorts. The side get-up now uses the same knee position for the visible leg and hit detection.
+
+**MacBook performance** — All four presets now adjust the 3D resolution to the GPU load, including during normal play and at West Pier. High starts at up to 1920 pixels across and Ultra at up to 2560. Menus and the HUD keep their full display resolution. Hold **Option (⌥)** while opening the game for a West Pier visit with saves disabled. Open normally to play with your existing Blood profile.
 
 ![GRIDLOCK Metal - Hell's Kitchen Night Rain Reflections](docs/hero-night-rain.jpg)
 
@@ -98,6 +100,15 @@ for group in rules feedback trigger response cadence window driver motion air bo
 do
   build/fps metal "$group" || exit 1
 done
+)
+```
+
+To check the player after a fall, run the following from the repository root. The test replays four get-ups and checks hits against the right knee during three stages of the side get-up.
+
+```sh
+make build/people && (
+  capture=$(mktemp -d) || exit 1
+  GRIDLOCK_SAVES="$capture" GRIDLOCK_BONES=1 GRIDLOCK_HERO=bare GRIDLOCK_STUDY_FAST=1 build/people metal "$capture" rise
 )
 ```
 

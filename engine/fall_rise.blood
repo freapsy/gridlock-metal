@@ -10,7 +10,7 @@ priv const RISE_WIDTH: u64 = 63
 }
 @derive(Copy) @repr(C) pub struct RiseFrame {
     row: f32, mirror: bool, scale: f32, angle: f32, origin: DynamicsVec,
-    offset: DynamicsVec, floor: f32, elapsed: f32, duration: f32
+    offset: DynamicsVec, floor: f32, elapsed: f32, duration: f32, side_getup: bool
 }
 
 @export("grid_fall_rise")
@@ -199,6 +199,131 @@ priv fn rise_limb(mut k: PedSkeleton, world: PedSkeleton, reference: PedSkeleton
     footing_knee(mut k,base,upper,lower,pole)
 }
 
+// Support direction, thigh poles and gaze measured on the three stages of the
+// side get-up. These vectors are in the take's local space, before mirroring.
+// The solver keeps the recorded feet and uses this actor's actual bone lengths.
+priv fn rise_guide(frame: RiseFrame, a: DynamicsVec, b: DynamicsVec, c: DynamicsVec) -> DynamicsVec needs { FpsTrig } {
+    let v = pose_mix(pose_mix(a,b,smooth(34.75,39.30,frame.row)),c,smooth(39.30,43.525,frame.row))
+    if frame.mirror { v.z = -v.z }
+    let turn = FpsTrig.pair(frame.angle)
+    rise_turn(v,turn.s,turn.c)
+}
+
+// Use directions instead of absolute hand targets: a different arm span
+// must not stretch the forearm. The last marker encodes the open palm.
+priv fn rise_arm(mut k: PedSkeleton, frame: RiseFrame, post: bool, w: f32) needs { Math, FpsTrig } {
+    let right = post != frame.mirror
+    let sh = if right { FALL_SHR } else { FALL_SHL }
+    let palm = if right { 22u64 } else { 21u64 }
+    let upper = if post {
+        rise_guide(frame,part_point(0.202,-0.989,-0.054),part_point(0.291,-0.887,-0.358),part_point(0.425,-0.885,0.190))
+    } else {
+        rise_guide(frame,part_point(-0.454,-0.709,-0.540),part_point(-0.520,-0.598,-0.610),part_point(-0.245,-0.791,0.561))
+    }
+    let fore = if post {
+        rise_guide(frame,part_point(-0.253,-0.920,-0.307),part_point(-0.051,-0.876,-0.479),part_point(-0.083,-0.883,-0.462))
+    } else {
+        rise_guide(frame,part_point(-0.144,-0.707,-0.692),part_point(-0.316,-0.761,-0.567),part_point(-0.199,-0.854,-0.481))
+    }
+    let down = if post {
+        rise_guide(frame,part_point(0.011,-0.834,0.552),part_point(-0.137,-0.541,0.830),part_point(-0.406,-0.531,0.743))
+    } else {
+        rise_guide(frame,part_point(0.163,-0.640,0.751),part_point(0.594,-0.630,0.501),part_point(0.530,-0.683,0.503))
+    }
+    let a = dyn_sub(k.j[sh+1],k.j[sh])
+    let b = dyn_sub(k.j[sh+2],k.j[sh+1])
+    let c = dyn_sub(k.j[palm],k.j[sh+2])
+    k.j[sh+1] = pose_offset(k.j[sh],contact_unit(pose_mix(contact_unit(a),upper,w)),contact_length(a))
+    k.j[sh+2] = pose_offset(k.j[sh+1],contact_unit(pose_mix(contact_unit(b),fore,w)),contact_length(b))
+    k.j[palm] = pose_offset(k.j[sh+2],contact_unit(pose_mix(contact_unit(c),down,w)),contact_length(c))
+}
+
+priv fn rise_support(mut k: PedSkeleton, frame: RiseFrame) needs { Math, FpsTrig } {
+    let w = smooth(28.0,34.75,frame.row) * smooth(49.0,43.525,frame.row)
+    if w <= 0.0 { return }
+    let axis = rise_guide(frame,part_point(0.99733,0.00100,-0.06572),
+                       part_point(0.97552,0.05300,0.21377),
+                       part_point(0.94895,-0.00100,-0.31564))
+    let side = if frame.mirror { dyn_mul(axis,-1.0) } else { axis }
+    // Shift the load over the supporting foot. Move the entire trunk as
+    // one unit, including the hand markers, before solving the two legs.
+    let load_shift = dyn_mul(rise_guide(frame,part_point(-0.01628,-0.01000,0.01410),
+                       part_point(0.03805,0.00100,0.00906),
+                       part_point(-0.06455,-0.01000,-0.00306)),w)
+    for i in 0u64..FALL_HIPL { k.j[i] = dyn_add(k.j[i],load_shift) }
+    for i in 21u64..23u64 { k.j[i] = dyn_add(k.j[i],load_shift) }
+    let unwind = smooth(39.3,43.525,frame.row)*w*(if frame.mirror { -0.15f32 } else { 0.15f32 })
+    let spin = turn_about(part_point(0.0,1.0,0.0),unwind)
+    for i in 1u64..FALL_HIPL {
+        k.j[i] = dyn_add(k.j[0],turn_apply(spin,dyn_sub(k.j[i],k.j[0])))
+    }
+    for i in 21u64..23u64 {
+        k.j[i] = dyn_add(k.j[0],turn_apply(spin,dyn_sub(k.j[i],k.j[0])))
+    }
+    // Level the shoulder line as he pushes up. Keep the two shoulder
+    // anchors equally spaced, and take their arms along before refitting.
+    let shoulder = dyn_sub(k.j[FALL_SHR],k.j[FALL_SHL])
+    let slope = mix(-0.022,0.012,smooth(34.75,39.30,frame.row)) * smooth(43.525,39.30,frame.row)
+    let level = shoulder
+    level.y = mix(shoulder.y,if frame.mirror { -slope } else { slope },w)
+    let shift = dyn_mul(dyn_sub(dyn_mul(contact_unit(level),contact_length(shoulder)),shoulder),0.5)
+    for i in FALL_SHL..FALL_HAR+1u64 {
+        k.j[i] = pose_offset(k.j[i],shift,if i >= FALL_SHR { 1.0 } else { -1.0 })
+    }
+    k.j[21] = dyn_sub(k.j[21],shift)
+    k.j[22] = dyn_add(k.j[22],shift)
+    rise_arm(mut k,frame,true,w)
+    rise_arm(mut k,frame,false,0.83*w)
+    let hips = dyn_sub(k.j[FALL_HIPR],k.j[FALL_HIPL])
+    let across = contact_unit(pose_mix(contact_unit(hips),side,w))
+    let half = 0.5 * contact_length(hips)
+    let centre = dyn_add(pose_mix(k.j[FALL_HIPL],k.j[FALL_HIPR],0.5),load_shift)
+    for i in 0u64..2u64 {
+        let h = FALL_HIPL+i*3
+        let post = (i == 1) != frame.mirror
+        let target = if post {
+            rise_guide(frame,part_point(0.10362,-0.31600,-0.28770),
+                       part_point(0.03713,-0.06000,-0.43400),
+                       part_point(0.01599,-0.35300,-0.26267))
+        } else {
+            rise_guide(frame,part_point(-0.17346,0.00800,-0.40346),
+                       part_point(-0.33558,-0.03100,-0.28176),
+                       part_point(-0.19252,-0.25800,-0.29951))
+        }
+        let thigh = dyn_sub(k.j[h+1],k.j[h])
+        let leg = contact_length(dyn_sub(k.j[h+2],k.j[h+1]))
+        if post {
+            // Roll the heel down about the ball of the foot without sliding the toe.
+            let turn = FpsTrig.pair(frame.angle)
+            let lateral = rise_turn(part_point(0.94503,0.0,if frame.mirror { 0.32698 } else { -0.32698 }),turn.s,turn.c)
+            let toe = k.j[FALL_TOEL+i]
+            let roll = mix(0.275,0.105,smooth(34.75,43.525,frame.row)) * w
+            let heel = turn_about(contact_unit(lateral),if frame.mirror { -roll } else { roll })
+            k.j[h+2] = dyn_add(toe,turn_apply(heel,dyn_sub(k.j[h+2],toe)))
+            k.j[19+i] = dyn_add(toe,turn_apply(heel,dyn_sub(k.j[19+i],toe)))
+        }
+        let old = k.j[h+2]
+        k.j[h] = pose_offset(centre,across,if i == 0 { -half } else { half })
+        let pole = pose_mix(contact_unit(thigh),contact_unit(target),w)
+        footing_knee(mut k,h,contact_length(thigh),leg,pole)
+        let shift = dyn_sub(k.j[h+2],old)
+        k.j[19+i] = dyn_add(k.j[19+i],shift)
+        k.j[FALL_TOEL+i] = dyn_add(k.j[FALL_TOEL+i],shift)
+    }
+    let look = dyn_sub(k.j[FALL_LOOK],k.j[FALL_HEAD])
+    let gaze = rise_guide(frame,part_point(-0.34700,-0.62000,-0.70319),
+                       part_point(-0.25994,-0.48700,-0.83384),
+                       part_point(-0.29528,-0.56400,-0.77082))
+    // Pitch alone leaves a rolled face on the way up. Constrain the
+    // neck-to-head line to the gaze/up plane without changing its length.
+    let neck = dyn_sub(k.j[FALL_HEAD],k.j[FALL_NECK])
+    let flat = contact_cross(gaze,part_point(0.0,1.0,0.0))
+    let level_head = contact_project(neck,contact_unit(flat))
+    let aligned = pose_mix(neck,level_head,w*smooth(34.75,43.525,frame.row))
+    k.j[FALL_HEAD] = pose_offset(k.j[FALL_NECK],contact_unit(aligned),contact_length(neck))
+    k.j[FALL_LOOK] = pose_offset(k.j[FALL_HEAD],contact_unit(pose_mix(contact_unit(look),gaze,w)),contact_length(look))
+}
+
 @export("grid_fall_play")
 pub fn fall_play(mut result: PedSkeleton, reference: PedSkeleton, parents: [u8],
                  frame: RiseFrame, data: [i16]) needs { Math, FpsTrig, SurveyAngle } {
@@ -222,6 +347,7 @@ pub fn fall_play(mut result: PedSkeleton, reference: PedSkeleton, parents: [u8],
         rise_hang(mut result,world,reference,parents,i)
         if i <= 20 { result.j[i].y = maxf(result.j[i].y,frame.floor) }
     }
+    if frame.side_getup { rise_support(mut result,frame) }
     if blend > 0.0 {
         let fitted = PedSkeleton { j:result.j }
         blend_skeleton(mut result,fitted,reference,parents,blend,false)
@@ -243,4 +369,45 @@ test "recorded palms swap sides, invert depth and interpolate signed millimetres
 test "the recorded pose gives the pelvis and chest priority" {
     assert rise_weight(0) == 2.0 && rise_weight(1) == 2.0
     assert rise_weight(7) == 0.4 && rise_weight(10) == 0.4 && rise_weight(12) == 1.0
+}
+
+// Playback must also work for the opposite side and arbitrary world yaw.
+test "the side getup mirrors its support, preserves segments and plants both toes" {
+    provide { Math, FpsTrig } {
+        let v = part_point(0.0,0.0,0.0)
+        let a = PedSkeleton { j:[v;23] }
+        a.j[0] = part_point(0.0,0.45,0.0)
+        a.j[3] = part_point(0.3,0.81,0.0)
+        a.j[4] = part_point(0.4,0.72,0.0)
+        for i in 0u64..2u64 {
+            let z = if i == 0 { -0.10f32 } else { 0.10f32 }
+            a.j[5+3*i] = part_point(0.20,0.73,1.5*z)
+            a.j[6+3*i] = part_point(0.21,0.45,2.4*z)
+            a.j[7+3*i] = part_point(0.35,0.24,2.4*z)
+            a.j[21+i] = part_point(0.31,0.19,2.4*z)
+            a.j[11+3*i] = part_point(0.0,0.45,z)
+            a.j[12+3*i] = part_point(0.29,0.32,3.8*z)
+            a.j[13+3*i] = part_point(0.02,0.12,1.8*z)
+            a.j[17+i] = part_point(0.13,0.02,1.8*z)
+            a.j[19+i] = part_point(0.01,0.05,1.8*z)
+        }
+        let orig = PedSkeleton { j:a.j }
+        let b = PedSkeleton { j:a.j }
+        let f = RiseFrame { row:37.0,mirror:false,scale:1.0,angle:0.72,origin:v,offset:v,floor:0.0,elapsed:1.1,duration:2.2,side_getup:true }
+        rise_support(mut a,f)
+        f.mirror = true
+        f.angle = -0.72
+        rise_support(mut b,f)
+        for i in 0u64..2u64 {
+            for j in 0u64..3u64 {
+                let p = 11+3*i+j
+                let other = b.j[11+3*(1-i)+j]
+                other.z = -other.z
+                assert contact_length(dyn_sub(a.j[p],other)) < 0.00001
+                if j == 0 { continue }
+                assert dyn_abs(contact_length(dyn_sub(a.j[p],a.j[p-1])) - contact_length(dyn_sub(orig.j[p],orig.j[p-1]))) < 0.00001
+            }
+            assert contact_length(dyn_sub(orig.j[17+i],a.j[17+i])) < 0.00001
+        }
+    }
 }

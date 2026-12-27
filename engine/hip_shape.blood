@@ -1,0 +1,76 @@
+namespace gridlock
+
+// How a point of skin or cloth moves when the hip bends, measured on the approved reference (human_v2/huefte.py) at three bends.
+@derive(Copy) @repr(C) pub struct HipPoint {
+    at: u32, right: f32, d: [i16;9], n: [i16;9]
+}
+
+priv const hip_nodes: [f32;3] = [1.0821041f32, 1.5358897f32, 1.9896753f32]  // 62, 88 and 114 degrees
+
+priv fn hip_bend(rest: [BodyBone], m: [BodyPlace], thigh: u64) -> f32 needs { Math } {
+    let d = contact_unit(turn_apply(m[thigh].r, dyn_sub(rest[thigh].e, rest[thigh].a)))
+    let up = contact_unit(m[0u64].r.y)
+    Math.atan2(contact_length(contact_cross(d, up)), -dyn_dot(d, up))
+}
+
+// Shares of the three measured shapes at a bend; none while standing or walking.
+priv fn hip_share(a: f32) -> [f32;3] {
+    let first = hip_nodes[0u64]
+    if a <= first { return [smooth(0.55f32, 1.0f32, a / first), 0.0f32, 0.0f32] }
+    if a <= hip_nodes[1u64] {
+        let t = (a - first) / (hip_nodes[1u64] - first)
+        return [1.0f32 - t, t, 0.0f32]
+    }
+    let t = minf(1.0f32, (a - hip_nodes[1u64]) / (hip_nodes[2u64] - hip_nodes[1u64]))
+    [0.0f32, 1.0f32 - t, t]
+}
+
+@export("grid_hip_shape")
+pub fn hip_shape(points: [HipPoint], vertices: [SkinVertex], rest: [BodyBone], m: [BodyPlace], mut out: [SkinOut]) needs { Math } {
+    if m.len() < 51u64 { return }
+    let l = hip_share(hip_bend(rest, m, BONE_ARM + 19u64))
+    let r = hip_share(hip_bend(rest, m, BONE_ARM + BONE_SIDE + 19u64))
+    if l[0u64] + l[1u64] + l[2u64] + r[0u64] + r[1u64] + r[2u64] < 0.0001f32 { return }
+    let zero = body_vec(0.0f32, 0.0f32, 0.0f32)
+    for q in points {
+        let at = q.at.to_u64()
+        if at >= out.len() || at >= vertices.len() { continue }
+        let d = zero
+        let n = zero
+        for k in 0u64..3u64 {
+            let w = mix(l[k], r[k], q.right)
+            let i = k * 3u64
+            d = dyn_add(d, dyn_mul(body_vec(q.d[i].to_f32(), q.d[i + 1u64].to_f32(), q.d[i + 2u64].to_f32()), w / 20000.0f32))
+            n = dyn_add(n, dyn_mul(body_vec(q.n[i].to_f32(), q.n[i + 1u64].to_f32(), q.n[i + 2u64].to_f32()), w / 16000.0f32))
+        }
+        let v = vertices[at]
+        let dp = zero
+        let dn = zero
+        for k in 0u64..4u64 {
+            if v.w[k] == 0u8 { continue }
+            let w = v.w[k].to_f32() / 255.0f32
+            let b = m[v.b[k].to_u64()].r
+            dp = dyn_add(dp, dyn_mul(turn_apply(b, d), w))
+            dn = dyn_add(dn, dyn_mul(turn_apply(b, n), w))
+        }
+        let o = out[at]
+        out[at] = SkinOut { p: dyn_add(o.p, dp), n: contact_unit(dyn_add(o.n, dn)), u: o.u, v: o.v, c: o.c, m: o.m }
+    }
+}
+
+test "the hip changes nothing standing or walking and runs evenly through its measured bends" {
+    provide { Math } {
+        let still = hip_share(0.55f32)
+        assert still[0u64] + still[1u64] + still[2u64] == 0.0f32
+        let was = hip_share(0.0f32)
+        for i in 1u64..260u64 {
+            let now = hip_share(i.to_f32() * 0.01f32)
+            for k in 0u64..3u64 {
+                assert dyn_abs(now[k] - was[k]) < 0.05f32
+                assert now[k] >= 0.0f32 && now[k] <= 1.0f32
+            }
+            was = now
+        }
+        assert was[2u64] == 1.0f32
+    }
+}
