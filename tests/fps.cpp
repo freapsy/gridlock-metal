@@ -2490,21 +2490,63 @@ int main(int argc, char **argv) {
       check("a wrecked tank throws him out", k.wreck && !hero.inTank, fmt("%.2f",hero.hp));
       return 0;
     }
-    if (only=="models") {  // the modelled cars: whole, with everything open, by night with their lamps on, and after a blast
+    if (only=="models" || only=="bandit") {  // the modelled cars: whole, with everything open, by night with their lamps on, and after a blast
       quick=true; gEnv.rain=gEnv.wet=0; for (auto &n : life.npc) n.on=false; player.toFoot({-31,0,1.5f},0);
       const int KINDS[3]={VK_SEDAN,VK_MUSCLE,VK_SUV}; const char *N[3]={"senator","bandit","tamarack"};
       for (int k_=0;k_<3;k_++) {
         const int k=getenv("LAST")?2-k_:k_;
+        if (only=="bandit" && KINDS[k]!=VK_MUSCLE) continue;
         for (auto &c : cars.v) c.on=false; for (auto &b:debris.b) b.on=false; gEnv.hour=15;
         const auto &L=carArt.lod[KINDS[k]]; const float big=k==2?1.15f:1;
         check("the model is there", L[0].part[VP_DOOR_FR].n>3000 && L[0].part[VP_HOOD].n>0 && L[0].part[VP_TRUNK].n>0 && L[0].part[VP_BUMP_F].n>0 && L[0].part[VP_BUMP_R].n>0 && L[0].pane[VP_GLASS_F].n>0 && L[0].dpane[1].n>0 && carArt.lit[KINDS[k]][LT_BRAKE].n>0 && carArt.lit[KINDS[k]][LT_HEAD_L].n>0, N[k]);
         check("its distant versions are lighter", L[1].whole.n<L[0].whole.n/2 && carArt.far[KINDS[k]].n<L[1].whole.n, fmt("%d %d %d",(int)L[0].whole.n/3,(int)L[1].whole.n/3,(int)carArt.far[KINDS[k]].n/3));
-        const vec3 P{-16.5f,0,1.5f}; const int id=cars.spawn(KINDS[k],P+vec3{0,.1f,0},0,VM_SIM); auto &c=cars.v[id]; c.driver=DR_NONE;
-        auto shot=[&](const char *n, vec3 o, vec3 t, float fov=.75f) { View v; v.eye=c.p+qrot(c.q,o*big-vec3{0,.1f,0}), v.at=c.p+qrot(c.q,t*big-vec3{0,.1f,0}), v.fov=fov; quick=false; for (int q=0;q<8;q++) game.draw(v,1.f/60,fb,w,h,1,false), done(); quick=true; png(dir+"/"+N[k]+"-"+n+".png"); };
+        const bool design = only=="bandit";
+        if (design) {
+          check("projectors and breakable covers on both sides",L[0].part[VP_LAMP_L].n && L[0].part[VP_LAMP_R].n &&
+                L[0].pane[VP_LAMP_L].n && L[0].pane[VP_LAMP_R].n && carArt.lit[VK_MUSCLE][LT_HEAD_R].n && carArt.lit[VK_MUSCLE][LT_TAIL].n, N[k]);
+          const auto &rims=carArt.wheel[VK_MUSCLE][0];
+          check("detailed, simplified and spinning wheels",rims[0].n>rims[1].n && rims[1].n && rims[2].n &&
+                carArt.stop[VK_MUSCLE][0].n && carArt.stop[VK_MUSCLE][1].n, N[k]);
+          bool clean=true;
+          for (const auto &decal:carArt.livery[VK_MUSCLE]) clean &= decal.n==0;
+          check(clean,"no duplicate stripes");
+        }
+        const vec3 P = design ? vec3{-16.5f,0,2.50f} : vec3{-16.5f,0,1.5f};
+        const int id=cars.spawn(KINDS[k],P+vec3{0,.1f,0},0,VM_SIM);
+        if(id<0) return 1;
+        auto &c=cars.v[id];
+        c.driver=DR_NONE;
+        if (design) c.col=rgb(0xb31c25);
+        auto shot=[&](const char *n, vec3 o, vec3 t, float fov=.75f) {
+          View v;
+          v.eye=c.p+qrot(c.q,o*big-vec3{0,.1f,0}), v.at=c.p+qrot(c.q,t*big-vec3{0,.1f,0}), v.fov=fov;
+          quick=false;
+          const bool timing = design && gMetal && getenv("BANDIT_BENCH") && !strcmp(n,"a");
+          std::vector<double> samples;
+          for (int q=0;q<(timing ? 120 : 8);q++) {
+            game.draw(v,1.f/60,fb,w,h,1,false);
+            done();
+            if(timing && q>=24) samples.push_back(gfxGpuMs());
+          }
+          if(timing) {
+            std::sort(samples.begin(),samples.end());
+            fprintf(stderr,"GPU ms (%dx%d, 96 frames) median %.3f p95 %.3f\n",w,h,samples[48],samples[91]);
+          }
+          quick=true;
+          png(dir+"/"+N[k]+"-"+n+".png");
+        };
         for (int i=0;i<60;i++) game.advance(1/60.f);
         float low=9; for (int q=0;q<4;q++) { const vec3 hb=c.p+qrot(c.q,CarArt::hub(KINDS[k],q,c.susp[q])); low=std::min(low,hb.y-VEH[KINDS[k]].wheelR-W.ground(hb.x,hb.z,hb.y).y); }
         check("it stands on its wheels", fabsf(low)<.03f, fmt("%.3f m, springs %.2f %.2f",low,c.susp[0],c.susp[2])+fmt(" at %.2f",c.p.y));
         shot("a",{4.3f,1.45f,3.6f},{.2f,.6f,0}); shot("b",{-4.4f,1.7f,3.4f},{-.2f,.65f,0}); shot("c",{9,2.2f,7},{0,.6f,0},.35f);
+        if (design) {
+          shot("profile",{.05f,1.0f,6.1f},{0,.58f,0},.54f);
+          shot("front",{4.9f,.92f,.40f},{2.1f,.54f,0},.55f);
+          shot("wheel",{2.24f,.61f,2.12f},{1.4f,.35f,.86f},.69f);
+          shot("nose",{3.37f,1.02f,1.41f},{2.33f,.60f,.39f},.63f);
+          shot("rear",{-4.95f,.91f,-.5f},{-2.2f,.58f,0},.56f);
+          shot("cover",{4.85f,1.06f,3.52f},{.36f,.56f,0},.564f);
+        }
         c.loose|=1u<<VP_HOOD|1u<<VP_TRUNK|1u<<VP_DOOR_FL|1u<<VP_DOOR_FR|(k?0:1u<<VP_DOOR_RL|1u<<VP_DOOR_RR); for (int i=0;i<90;i++) game.frame(1/60.f,fb,w,h,1), done();
         shot("open0",{3.9f,2.1f,3.6f},{0,.7f,0}); shot("open1",{-4.4f,2.0f,-3.2f},{-.4f,.7f,0});
         c.loose=0; gEnv.hour=22.5f; for (int i=0;i<20;i++) game.advance(1/60.f);
@@ -2513,7 +2555,7 @@ int main(int argc, char **argv) {
         gEnv.hour=15; cars.explode(id,DR_PLAYER); hero.hp=1; for (int i=0;i<200;i++) game.advance(1/60.f);
         shot("burst",{4.6f,1.8f,3.6f},{0,.6f,0});
       }
-      return 0;
+      return bad ? 1 : 0;
     }
     if (only=="foreign") {  // three free cars out of their files beside three of ours, from the same places
       static GpuMesh fm[3]; const char *F[3]={"executive-sedan","muscle-coupe","boxy-off-roader"}; const std::string from=getenv("CARS")?getenv("CARS"):".";

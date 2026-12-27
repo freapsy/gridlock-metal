@@ -1664,7 +1664,12 @@ struct ModeCam {
     } else if (hood) {  // on the bonnet, or over the bars; looks out of the back with V
       const VehSpec &q = VEH[vs->kind];
       float x = bike ? .30f : q.half.x * .30f, y = bike ? q.seat.y + .78f : bodyTop(vs->kind, x) + .24f;
-      if (!bike && bodyTop(vs->kind, q.half.x * .9f) > q.cy + q.half.y * .6f) {
+      if (vs->kind==VK_MUSCLE && carArt.banditUnit[Bandit427::Motor].n) {
+        // The distant collision outline misses the raised scoop. Use the
+        // actual lid even after it tears away so the camera never jumps.
+        const int k=vs->kind;
+        y=bloodCall<grid_bandit_hood>(carArt.mid[k][VP_HOOD].y,carArt.size[k][VP_HOOD].y);
+      } else if (!bike && bodyTop(vs->kind, q.half.x * .9f) > q.cy + q.half.y * .6f) {
         x = q.half.x + .08f;
         y = q.cy + q.half.y * .45f;
       }

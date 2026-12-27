@@ -1,0 +1,68 @@
+namespace gridlock
+
+// The eight detachable slots match the vehicle snapshot and mesh/bandit_base.
+// Resolve them while the existing blast stream still knows the kind and side.
+// Cargo never reaches this mapping, and it consumes no random numbers.
+priv fn bandit_unit(gear: i32, side: f32) -> i32 {
+    if gear == 4 { return if side < 0.0 { 0 } else { 1 } }
+    if gear == 9 { return 2 }
+    if gear == 0 { return 3 }
+    if gear == 20 { return 4 }
+    if gear == 6 { return 5 }
+    if gear == 21 { return 6 }
+    if gear == 23 { return 7 }
+    -1
+}
+
+@export("grid_bandit_hood")
+pub fn bandit_hood(centre: f32, half: f32) -> f32 {
+    centre + half + 0.222
+}
+
+pub fn bandit_sweep() -> f32 { 4.72 }
+priv fn bandit_angle(fraction: f32) -> f32 {
+    bandit_sweep()*(clamp(fraction,0.0,1.0)-0.5)
+}
+
+@repr(C) pub struct BanditView {
+    rpm: f32, speed: f32, mounted: u32
+    front: bool, rear: bool, instruments: bool
+}
+@export("grid_bandit_view")
+pub fn bandit_view(broken: u32, loose: u32, ejected: u8, meters: f32, engine: bool, rpm: f32, speed: f32) -> BanditView {
+    view_parts(broken,loose,ejected,meters,engine,rpm,speed)
+}
+priv fn view_parts(broken: u32, loose: u32, ejected: u8, meters: f32, engine: bool, rpm: f32, speed: f32) -> BanditView {
+    let panels = broken | loose
+    let nose = (1u32 << PART_FRONT.to_u32()) | (1u32 << PART_HOOD.to_u32())
+    let tail = (1u32 << PART_REAR.to_u32()) | (1u32 << PART_TRUNK.to_u32())
+    let front = (panels & nose) != 0 || (broken & (3u32 << PART_LAMP.to_u32())) != 0
+    let rear = (panels & tail) != 0
+    let visible = if front { 255u32 } else { 7u32 }
+    BanditView {
+        rpm: bandit_angle(if engine { rpm/8000.0 } else { 0.0 }),
+        speed: bandit_angle(speed*3.6/240.0),
+        mounted: visible & (255u32 ^ ejected.to_u32()),
+        front, rear, instruments: meters < 9.0 && (ejected & 4) == 0
+    }
+}
+
+test "Bandit debris sides and untouched generic gear" {
+    assert bandit_unit(4,-0.38) == 0 && bandit_unit(4,0.38) == 1
+    assert bandit_unit(0,0.0) == 3 && bandit_unit(20,0.0) == 4
+    assert bandit_unit(9,0.0) == 2 && bandit_unit(6,0.0) == 5
+    assert bandit_unit(21,0.0) == 6 && bandit_unit(23,0.0) == 7
+    assert bandit_unit(1,0.0) == -1 && bandit_unit(22,0.0) == -1
+}
+test "Bandit instrument limits and independent openings" {
+    let shut = view_parts(0,0,0,2.0,true,4000.0,0.0)
+    assert !shut.front && !shut.rear && shut.instruments && shut.mounted == 7
+    assert shut.rpm == 0.0 && shut.speed == -2.36
+    let lid = view_parts(0,4,12,2.0,false,7000.0,80.0)
+    assert lid.front && !lid.rear && !lid.instruments && lid.mounted == 243
+    assert lid.rpm == -2.36 && lid.speed == 2.36
+    let rear = view_parts(8,0,1,16.0,true,9200.0,0.0)
+    assert !rear.front && rear.rear && !rear.instruments && rear.mounted == 6
+    assert rear.rpm == 2.36
+    assert view_parts(65536,0,255,1.0,false,0.0,0.0).front
+}

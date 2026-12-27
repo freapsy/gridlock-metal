@@ -65,7 +65,7 @@ struct Uni {
   int off = 0;
 };
 struct Stage {
-  id<MTLFunction> fn, masked;  // masked: the same with a sample mask
+  id<MTLFunction> fn, placed, masked;  // masked: the same with a sample mask
   std::vector<Var> in, smp;
   std::vector<Uni> uni;
   std::vector<uint8_t> data;  // values of the plain uniforms
@@ -273,6 +273,18 @@ static string translate(const string &src, bool vertex, Stage &st) {
     tail = "vertex VOut entry(uint vid [[vertex_id]]" + sig + "){ S s; s.gl_VertexID=int(vid);" + set + "s.main_(); VOut o; vec4 p=s.gl_Position; o.gl_Position=vec4(p.x,-p.y,(p.z+p.w)*.5,p.w);";
     for (auto &v : out) tail += "o." + v.name + "=s." + v.name + ";";
     tail += string(clip ? "o.clip[0]=s.gl_ClipDistance[0];" : "") + "return o; }\n";
+    // A world tile has no per-instance transform, paint or damage.
+    // Keep an identical input layout, but let Metal fold the identity
+    // transform and dead deformation paths in all views, including shadows.
+    if(st.in.size()==10 && st.in[5].name=="aI0" && st.in[6].name=="aI1"
+       && st.in[7].name=="aI2" && st.in[8].name=="aTint" && st.in[9].name=="aDef"){
+      string placed=tail;
+      placed.replace(placed.find("entry("),5,"placed");
+      placed.insert(placed.find("s.main_();"),
+        "s.aI0=float4(1,0,0,0);s.aI1=float4(0,1,0,0);s.aI2=float4(0,0,1,0);"
+        "s.aTint=float4(1,1,1,0);s.aDef=0.;");
+      tail+=placed;
+    }
   } else {
     mem += "vec4 gl_FragCoord;";
     structs += "struct FIn{" + varying(st.in) + "};\n";
@@ -313,6 +325,7 @@ struct Fbo {
   GLuint col = 0, dep = 0;
   bool colRb = false, depRb = false, clearC = false, clearD = false;
   int layer = 0, colorLayer = 0;
+  GLuint zeroDepth = 0;
   GLuint resolve = 0;  // where a multisampled target was last resolved to: asked for from the start, it costs no trip through memory
   float cc[4] = {};
 };
@@ -383,7 +396,8 @@ static id<MTLCommandBuffer> cb;
 static id<MTLRenderCommandEncoder> enc;
 static id<MTLBlitCommandEncoder> blit;
 static GLuint encFb = 0;
-static bool encResolves = false;
+static bool encResolves = false, encDepthResolve = false;
+void gfxDepthSampleZero(GLuint fb, GLuint target) { fbos[fb].zeroDepth=target; }
 static std::atomic<double> gpuMs{0};
 double gfxGpuMs() { return gpuMs; }
 
@@ -478,6 +492,7 @@ static void beginPass(GLuint fb, bool load) {
       encResolves = true;
     }
   }
+  encDepthResolve = false;
   if (f.dep) {
     Tex &t = depOf(f);
     t.used = true;
@@ -487,6 +502,14 @@ static void beginPass(GLuint fb, bool load) {
     a.loadAction = f.clearD ? MTLLoadActionClear : MTLLoadActionLoad;
     a.clearDepth = 1;
     a.storeAction = MTLStoreActionStore;
+    if (encResolves && f.zeroDepth) {
+      // Only the final pass may discard depth samples. Interrupted passes
+      // still store all four for their next load, just like colour.
+      a.resolveTexture = texs[f.zeroDepth].t;
+      a.depthResolveFilter = MTLMultisampleDepthResolveFilterSample0;
+      a.storeAction = MTLStoreActionUnknown;
+      encDepthResolve = true;
+    }
   }
   f.clearC = f.clearD = false;
   enc = [cb renderCommandEncoderWithDescriptor:d];
@@ -496,6 +519,7 @@ static void beginPass(GLuint fb, bool load) {
 }
 // A pass that may resolve has to say in the end whether it does. If it does, nobody needs the samples any more.
 static void closePass(bool resolve = false) {
+  if (enc && encDepthResolve) [enc setDepthStoreAction:resolve ? MTLStoreActionMultisampleResolve : MTLStoreActionStore];
   if (enc && encResolves) [enc setColorStoreAction:resolve ? MTLStoreActionMultisampleResolve : MTLStoreActionStore atIndex:0];
   encResolves = false;
   endEnc();
@@ -755,6 +779,7 @@ static MTLPixelFormat format(GLint f) {
     case GL_FINE: return MTLPixelFormatASTC_4x4_LDR;
     case GL_SRGB8_ALPHA8: return MTLPixelFormatRGBA8Unorm_sRGB;
     case GL_RGB10_A2: return MTLPixelFormatRGB10A2Unorm;
+    case GL_R16: return MTLPixelFormatR16Unorm;
     case GL_RGBA16: return MTLPixelFormatRGBA16Unorm;
     case GL_RGBA16F: return MTLPixelFormatRGBA16Float;
     case GL_RGBA32F: return MTLPixelFormatRGBA32Float;
@@ -772,6 +797,7 @@ static MTLPixelFormat format(GLint f) {
 static int bytes(MTLPixelFormat f) {
   switch (f) {
     case MTLPixelFormatR8Unorm: return 1;
+    case MTLPixelFormatR16Unorm:
     case MTLPixelFormatRG8Unorm: return 2;
     case MTLPixelFormatRGBA16Unorm:
     case MTLPixelFormatRGBA16Uint:
@@ -806,7 +832,7 @@ static void put(Tex &x, int level, int layer_, int px, int py, int w, int h, GLe
   [blitter() copyFromBuffer:b sourceOffset:off sourceBytesPerRow:row sourceBytesPerImage:row * h sourceSize:MTLSizeMake(w, h, 1) toTexture:x.t destinationSlice:layer_ destinationLevel:level destinationOrigin:MTLOriginMake(px, py, 0)];
 }
 // Textures get their pixels from the program; without pixels they are something to draw into, which only the depth and float formats are here.
-static bool isTarget(GLint f, const void *p) { return !p && f != GL_RGBA8 && f != GL_FINE && f != GL_SRGB8_ALPHA8 && f != GL_RGBA32F && f != GL_RGBA16UI && f != GL_R8; }
+static bool isTarget(GLint f, const void *p) { return !p && f != GL_RGBA8 && f != GL_FINE && f != GL_SRGB8_ALPHA8 && f != GL_RGBA32F && f != GL_RGBA16UI && f != GL_R8 && f != GL_R16; }
 void mglTexImage2D(GLenum t, GLint l, GLint f, GLsizei w, GLsizei h, GLint, GLenum, GLenum type, const void *p) {
   if (l) TODO_GL("glTexImage2D of a smaller level");
   Tex &x = bound(t);
@@ -844,6 +870,16 @@ void mglTexSubImage3D(GLenum t, GLint l, GLint px, GLint py, GLint k, GLsizei w,
 void gfxBlocks(int level, int layer, int n, const void *p) {
   Tex &x = bound(GL_TEXTURE_2D_ARRAY);
   [x.t replaceRegion:MTLRegionMake2D(0, 0, n, n) mipmapLevel:level slice:layer withBytes:p bytesPerRow:n / 4 * 16 bytesPerImage:0];
+}
+void gfxLayerMips(int layer) {
+  Tex &x = bound(GL_TEXTURE_2D_ARRAY);
+  // First fill allocates the chain. After that only one face has changed.
+  if ((int)x.t.mipmapLevelCount == chain(x.w,x.h,x.maxLevel)) {
+    id<MTLTexture> face = [x.t newTextureViewWithPixelFormat:x.f textureType:MTLTextureType2D
+                         levels:NSMakeRange(0,x.t.mipmapLevelCount) slices:NSMakeRange(layer,1)];
+    if (face) { [blitter() generateMipmapsForTexture:face]; return; }
+  }
+  mglGenerateMipmap(GL_TEXTURE_2D_ARRAY);
 }
 void mglGenerateMipmap(GLenum t) {
   Tex &x = bound(t);
@@ -989,6 +1025,7 @@ void mglCompileShader(GLuint i) {
     return;
   }
   s.st.fn = [lib newFunctionWithName:@"entry"];
+  if(s.vertex) s.st.placed = [lib newFunctionWithName:@"placed"];
   if (s.st.colour) s.st.masked = [lib newFunctionWithName:@"masked"];
 }
 void mglGetShaderiv(GLuint i, GLenum, GLint *o) { *o = shaders[i].ok; }
@@ -1102,6 +1139,9 @@ static bool ready() {
     }
     key.a[at++] = (uint32_t)vformat(a) << 20 | k << 14 | (uint32_t)(a.off - base) << 4 | v.loc;
   }
+  static constexpr float identity[5][4]={{1,0,0,0},{0,1,0,0},{0,0,1,0},{1,1,1,0},{0,0,0,1}};
+  key.rest[5] = g.st[0].placed && !va.a[5].on && !va.a[6].on && !va.a[7].on &&
+                !va.a[8].on && !va.a[9].on && !memcmp(S.gen+5,identity,sizeof identity);
   key.rest[0] = col ? (uint32_t)col->f : 0;
   key.rest[1] = dep ? (uint32_t)dep->f : 0;
   key.rest[2] = any->samples | S.a2c << 8 | S.mask << 9 | S.blend << 10;
@@ -1111,7 +1151,7 @@ static bool ready() {
   Pipe &p = g.pipes[h];
   if (!p.p) {
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
-    d.vertexFunction = g.st[0].fn;
+    d.vertexFunction = key.rest[5] ? g.st[0].placed : g.st[0].fn;
     if (g.st[1].colour || g.st[1].cuts) d.fragmentFunction = S.mask && g.st[1].masked ? g.st[1].masked : g.st[1].fn;
     MTLVertexDescriptor *vd = [MTLVertexDescriptor vertexDescriptor];
     at = 0;

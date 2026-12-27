@@ -506,7 +506,9 @@ static bool hasPart(int kind, int part) {
 // Loose pieces on the road: torn-off car parts, knocked-down street furniture and (90 + kind of weapon) guns that somebody has dropped.
 enum { DEB_HAT = 80, HATS = 10, DEB_GUN = 90 };  // 80 + k: the hats, bags and phones dropped last, see dropThing. shortcut: ten at a time, give them numbers of their own if they vanish too soon
 enum { DEB_LIMB = 19000, LIMBS = 32, DEB_CHUNK = 19100, CHUNKS = 8, GEARS = 24, DEB_GEAR = DEB_CHUNK + CHUNKS };  // pieces of people, see tear in player.h; lumps of masonry
+enum { DEB_BANDIT = DEB_GEAR + GEARS };
 enum { DEB_ROOM = 20000, ROOM_THINGS = 128 };  // furniture of the room he is in (interiors.h)
+static_assert(DEB_BANDIT + Bandit427::Count <= DEB_ROOM);
 static const GpuMesh *gRoomMesh[ROOM_THINGS] = {};
 static float (*gStruck)(int sol, vec3 p, vec3 d, float dmg) = nullptr;  // tells the furniture about a bullet. How far to where it comes out again, or 0
 static const GpuMesh *gGuns = nullptr;  // by kind of weapon
@@ -768,7 +770,8 @@ static void tearOff(Vehicle &c, int part, vec3 kick) {
   const vec3 m = vec(shape.centre), local = m + latticeAt(c.s(), c.d, m), at = c.at(local);
   const gridlock_CarBreakInput hit{point(c.v), point(c.w), point(at - c.cg()), point(kick),
                                   point(carArt.mid[c.kind][part]), point(carArt.size[c.kind][part]),
-                                  c.sndT[2], c.s().cls == VC_CAR, c.wrecked};
+                                  c.sndT[2], c.s().cls == VC_CAR, c.wrecked,
+                                  c.kind==VK_MUSCLE && carArt.banditUnit[Bandit427::Motor].n!=0};
   gridlock_CarDamage damage{c.broken, c.loose, c.stars};
   gridlock_Rng state{debris.r.s};
   const auto effect = bloodCall<grid_car_break>(&damage, &state, part, &shape, &hit);
@@ -786,6 +789,10 @@ static void tearOff(Vehicle &c, int part, vec3 kick) {
   if (!effect.debris) return;
   debris.r.s = state.s;
   const bool lamp = effect.housing;
+  if (effect.use_panel) {
+    debris.add(100+c.kind*VP_N+part,c.p,c.q,vec(effect.centre),vec(effect.half),effect.mass,vec(effect.velocity),vec(effect.spin),c.col,-1);
+    return;
+  }
   debris.add(lamp ? DEB_GEAR + 22 : 100 + c.kind * VP_N + part, lamp ? at + c.fwd() * effect.advance : c.p,
              c.q, vec(effect.centre), vec(effect.half), effect.mass, vec(effect.velocity), vec(effect.spin),
              lamp ? vec3{1, 1, 1} : c.col, lamp ? -1 : c.dent);
@@ -1674,6 +1681,13 @@ inline void Garage::explode(int i, int by) {
     for (uint64_t k = 0; k < count; ++k) {
       const auto &e = gear[k];
       q.s = e.seed;
+      const int u=e.unit;
+      if(unsigned(u)<Bandit427::Count && carArt.banditUnit[u].n) {
+        const auto &part=carArt.banditUnit[u];
+        c.ejected|=uint8_t(1u<<u);
+        debris.add(DEB_BANDIT+u,c.p,c.q,part.c,part.h,e.mass,vec(e.velocity),vec(e.spin),{1,1,1},-1);
+        continue;
+      }
       debris.add(DEB_GEAR + e.mesh, c.at(vec(e.local)), c.q, {}, vec(e.half), e.mass,
                  vec(e.velocity), vec(e.spin), {1,1,1}, -1);
     }
@@ -1934,6 +1948,8 @@ inline void Garage::write(Snap &s) const {
     o.lean = c.lean;
     o.rpm = c.rpm;
     o.burn = c.burn;
+    o.ejected = c.ejected;
+    if(c.kind==VK_MUSCLE) o.ex[1]=len(c.v);
     o.kind = (int16_t)c.kind;
     o.dent = (int16_t)c.dent;
     o.gen = c.gen;
@@ -3874,6 +3890,8 @@ inline void Garage::draw(const Snap &s, const View &vw) {
     const bool on = fmodf(s.t * 1.45f + (id & 15) / 16.f, 1.f) < .5f;
     const int L = char_ > .85f ? o.lights & VL_FIRE : o.lights;
     const uint32_t gone = o.broken;
+    const bool bandit = k==VK_MUSCLE && A.banditUnit[Bandit427::Motor].n;
+    const auto detail = bandit ? bloodCall<grid_bandit_view>(gone,o.loose,o.ejected,Z,o.engine,o.rpm,o.ex[1]) : gridlock_BanditView{};
     auto lit = [&](int m, int def = -1) {
       if (A.lit[k][m].n) R.inst(&A.lit[k][m], X, {1, 1, 1, 0}, def);
     };
@@ -3926,7 +3944,11 @@ inline void Garage::draw(const Snap &s, const View &vw) {
         const GpuMesh &h = own ? cr->skin[1 + i] : i < 0 ? A.husk[k].body : A.husk[k].part[i];
         if (h.n && (i < 0 || !(gone >> i & 1))) R.inst(&h, i >= 0 && o.loose >> i & 1 ? X * hg.pose(o, i) : X, {1, 1, 1, 0}, own ? row + 4096 : row);
       }
-      if (A.husk[k].guts.n && gone & (1u << VP_HOOD | 1u << VP_TRUNK)) R.inst(&A.husk[k].guts, X, {1, 1, 1, 0}, row);
+      const bool exposed = bandit ? detail.front : (gone & (1u << VP_HOOD | 1u << VP_TRUNK));
+      if (bandit && detail.rear) R.inst(&A.banditBootAsh,X,{1,1,1,0},row);
+      if (A.husk[k].guts.n && exposed) R.inst(&A.husk[k].guts, X, {1, 1, 1, 0}, row);
+      if (bandit) for(int i=0;i<Bandit427::Count;++i)
+        if ((detail.mounted>>i&1) && A.banditAsh[i].n) R.inst(&A.banditAsh[i],X,{1,1,1,0},row);
       for (int i = 0; i < 4; i++)
         if (!(gone >> (VP_WHEEL_FL + i) & 1))
           R.inst(&A.husk[k].wheel[honda(k) && i > 1],
@@ -3979,15 +4001,18 @@ inline void Garage::draw(const Snap &s, const View &vw) {
       R.inst(&cr->skin[0], X, tint, row + 4096);
       for (int i = 0; i < VP_N; i++)
         if (cr->skin[1 + i].n && !(gone >> i & 1)) R.inst(&cr->skin[1 + i], place(i), i == odd ? vec4{.23f, .22f, .21f, 1} : tint, row + 4096);
-      if (A.guts[k].n) R.inst(&A.guts[k], !(gone >> VP_HOOD & 1) ? X * mTrans({0, -.09f, 0}) : X, tint, row);
+      if (bandit) for(int i=0;i<Bandit427::Motor;++i) R.inst(&A.banditUnit[i],X,tint,row);
+      if (A.guts[k].n && (!bandit || detail.front)) R.inst(&A.guts[k], !(gone >> VP_HOOD & 1) ? X * mTrans({0, -.09f, 0}) : X, tint, row);
     } else if (!apart)
       R.inst(&g.whole, X, tint, shell);
     else {
       R.inst(&g.body, X, tint, shell);
       for (int i = 0; i < VP_N; i++)
         if (g.part[i].n && !(gone >> i & 1)) R.inst(&g.part[i], place(i), i == odd ? vec4{.23f, .22f, .21f, 1} : tint, row);
-      if (l == 0 && A.guts[k].n && ((gone | o.loose) >> VP_HOOD & 1 || (gone | o.loose) >> VP_TRUNK & 1 || !lampL || !lampR)) R.inst(&A.guts[k], dn && !(gone >> VP_HOOD & 1) ? X * mTrans({0, -.09f, 0}) : X, tint, row);  // under a crumpled lid its stiff frame would come through the sheet
+      const bool showBay=bandit ? detail.front : ((gone | o.loose) >> VP_HOOD & 1 || (gone | o.loose) >> VP_TRUNK & 1 || !lampL || !lampR);
+      if (l == 0 && A.guts[k].n && showBay) R.inst(&A.guts[k], dn && !(gone >> VP_HOOD & 1) ? X * mTrans({0, -.09f, 0}) : X, tint, row);  // under a crumpled lid its stiff frame would come through the sheet
     }
+    if (bandit && !l && detail.rear) R.inst(&A.banditBoot, X, tint, row);
     if (!l && Z < 45 && A.whip[k].n) R.inst(&A.whip[k], X * mTrans(A.whipAt[k]) * mQuat(qaxis({0, 0, 1}, -hg.whip[0])) * mQuat(qaxis({1, 0, 0}, hg.whip[1])) * mTrans(-A.whipAt[k]), {1, 1, 1, 0}, row);
     // glass: whole, cracked or knocked out; a door takes its window along
     const int openPane = at == s.veh && s.mode == PM_CAR && s.item ? (s.item & ITEM_LEFT ? 4 : 5) : -1;
@@ -4044,9 +4069,16 @@ inline void Garage::draw(const Snap &s, const View &vw) {
     if (Z < 32) {
       mat4 sc;
       sc.m[0] = sc.m[5] = sc.m[10] = f.helmR;
-      R.inst(&A.helm, in(f.helm) * mQuat(qmul(qaxis({0, 0, 1}, -f.helmTilt), qaxis({1, 0, 0}, -o.steer * 3))) * sc);
+      R.inst(bandit ? &A.banditWheel : &A.helm, in(f.helm) * mQuat(qmul(qaxis({0, 0, 1}, -f.helmTilt), qaxis({1, 0, 0}, -o.steer * 3))) * sc);
     }
-    if (gone >> VP_BUMP_F & 1 && sp.cls == VC_CAR && k < VK_BUS && Z < 45 && A.size[k][VP_BUMP_F].x > 0) {  // the bumper off: the beam it sat on, and the radiator behind
+    if (detail.instruments) {
+      R.inst(&A.banditDials,X,tint,row);
+      for(int j=0;j<2;j++) {
+        const float angle=j ? detail.speed : detail.rpm;
+        R.inst(&A.banditNeedle,in(Bandit427::dial(j))*mQuat(qaxis({1,0,0},angle)));
+      }
+    }
+    if (!bandit && gone >> VP_BUMP_F & 1 && sp.cls == VC_CAR && k < VK_BUS && Z < 45 && A.size[k][VP_BUMP_F].x > 0) {  // the bumper off: the beam it sat on, and the radiator behind
       const vec3 m = A.mid[k][VP_BUMP_F], z = A.size[k][VP_BUMP_F];
       const float w = std::min(z.z, .85f) / .67f * .72f;
       mat4 sc = mScale(1);
@@ -4096,6 +4128,12 @@ inline void Garage::draw(const Snap &s, const View &vw) {
   for (auto &d : s.deb) {  // pieces that have come off
     if (d.mesh < 0 || len(d.p - vw.eye) > 130) continue;
     mat4 X = mTrans(d.p) * mQuat(d.q);
+    if (d.mesh>=DEB_BANDIT && d.mesh<DEB_BANDIT+Bandit427::Count) {
+      R.thin=0;
+      R.inst(&A.banditUnit[d.mesh-DEB_BANDIT],X);
+      if(d.mesh==DEB_BANDIT+Bandit427::Dash && len(d.p-vw.eye)<9) R.inst(&A.banditDeadDials,X);
+      continue;
+    }
     if (d.mesh >= DEB_LIMB && d.mesh < DEB_ROOM) {
       R.thin = 0;
       R.inst(d.mesh >= DEB_CHUNK ? gLimbs.lump(d.mesh - DEB_CHUNK) : gLimbs.ready(d.mesh - DEB_LIMB), X);

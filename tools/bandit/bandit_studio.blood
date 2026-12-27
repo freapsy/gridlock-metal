@@ -1,0 +1,69 @@
+/// Offline paint booth. Mesh and material order come from pack.py, in metres.
+namespace bloodshot.bandit_studio
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x,y,z) }
+priv struct Car { parts: Vec<bloodshot.GlbPart3D>, card: bloodshot.MeshId, spp: u32 }
+priv fn finish(id: u64) -> bloodshot.Material3D {
+    match id {
+        0 => bloodshot.Material3D { albedo: v(0.335,0.008,0.014), roughness: 0.30, metallic: 0.38, clearcoat: 1.0, coat_roughness: 0.115, coat_ior: 1.52 }
+        1 => bloodshot.Material3D { albedo: v(0.012,0.014,0.019), roughness: 0.34, metallic: 0.46, clearcoat: 0.60, coat_roughness: 0.24 }
+        2 => bloodshot.Material3D { albedo: v(0.66,0.69,0.73), roughness: 0.18, metallic: 0.94, anisotropy: 0.28 }
+        3 => bloodshot.Material3D { albedo: v(0.26,0.28,0.31), roughness: 0.27, metallic: 0.88, anisotropy: 0.48 }
+        4 => bloodshot.Material3D { albedo: v(0.024,0.027,0.033), roughness: 0.30, metallic: 0.72 }
+        5 => bloodshot.Material3D { albedo: v(0.017,0.018,0.021), roughness: 0.69 }
+        6 => bloodshot.Material3D { albedo: v(0.65,0.74,0.78), roughness: 0.055, ior: 1.51, thin_thickness: 0.004 }
+        7 => bloodshot.Material3D { albedo: v(0.014,0.012,0.010), roughness: 0.54 }
+        8 => bloodshot.Material3D { albedo: v(0.34,0.006,0.004), roughness: 0.28, clearcoat: 0.9 }
+        9 => bloodshot.Material3D { albedo: v(0.76,0.64,0.42), roughness: 0.25, metallic: 0.54 }
+        10 => bloodshot.Material3D { albedo: v(0.72,0.76,0.80), emission: v(1.45,1.58,1.64), roughness: 0.20 }
+        11 => bloodshot.Material3D { albedo: v(0.70,0.21,0.02), roughness: 0.19, clearcoat: 0.8 }
+        _ => bloodshot.Material3D { albedo: v(0.115,0.123,0.140), roughness: 0.49 }
+    }
+}
+
+impl bloodshot.Painter for Car {
+    fn draw(r: Car, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut canvas: ui.View<bloodshot.PreviewMsg>) {
+        canvas.stack("booth",ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let close = sample.frame == 1
+            let eye = if close { v(3.67,1.56,1.73) } else { v(4.85,0.96,3.52) }
+            let target = if close { v(1.51,0.62,0.24) } else { v(0.36,0.46,0.0) }
+            stage.scene3d.begin(bloodshot.Camera3D { eye, target, focus_distance: 4.0, fov_y_deg: if close { 32.0856 } else { 32.3148 } },
+              bloodshot.Trace3D { spp: r.spp, bounces: 5u32, sample_key: .Some(427u64), environment: v(0.21,0.22,0.25), exposure: 1.42 })
+            for i in 0u64..13u64 {
+                stage.scene3d.instance(r.parts[i].mesh,bloodshot.Transform3D {},finish(i))
+            }
+            let center = v(0.0,0.6,0.0)
+            let up = v(0.0,1.0,0.0)
+            stage.scene3d.area_light(r.card,v(0.1,4.2,0.8),center,v(0.0,0.0,1.0),5.6,1.40,v(22.0,22.0,23.0))
+            stage.scene3d.area_light(r.card,v(-1.6,2.1,4.6),center,up,4.3,1.04,v(28.0,30.0,34.0))
+            stage.scene3d.area_light(r.card,v(4.3,3.4,-2.5),center,up,3.5,2.0,v(41.0,38.0,34.0))
+            stage.scene3d.area_light(r.card,v(-3.8,2.5,-2.4),center,up,3.8,0.62,v(31.0,35.0,42.0))
+            stage.scene3d.area_light(r.card,v(5.2,1.8,1.0),center,up,1.1,3.2,v(17.0,16.0,15.0))
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { log_contrast: 1.035, bloom_threshold: 2.4, bloom_intensity: 0.012, bloom_radius_px: 14.0, vignette: 0.18 })
+        }
+    }
+}
+priv fn film(file: str, spp: u32) -> bloodshot.Scene<Car> needs { std.sys.Fs } fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let bytes = try { std.sys.Fs.read(file)? } catch { std.sys.IoError { .. } => fail bloodshot.err(bloodshot.ErrorKind.Io,"missing $file") }
+    let parts = g.glb(bytes.view_of())?
+    let rig = Car { parts: move parts, card: g.add(bloodshot.Mesh3D.panel()), spp }
+    let seq = bloodshot.Seq.new()
+    seq.seek(bloodshot.ms(1000))
+    bloodshot.Scene<Car> { title: "Bandit", duration_ns: bloodshot.ms(1000), rig: move rig, geometry: move g, spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [] }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        let params = try { bloodshot.FilmParams.parse(std.os.args())? } catch { u => return cli.report(u) }
+        try {
+            params.apply_cli_overrides()?
+            let file = params.text(bloodshot.TextParam { name: "car", initial: "car.glb", max_bytes: 512, help: "Packed Bandit mesh" })?
+            let spp = params.integer(bloodshot.IntParam { name: "spp", domain: .Look, initial: 96, min: 1, max: 4096, help: "Paths per pixel" })?
+            match params.finish()? {
+                .Some(opts) => bloodshot.run_scene_cli(film(file,spp.to_u32())?,opts)
+                .None => 0u8
+            }
+        } catch { e => { std.sys.Stdio.eprintln("Bandit: ${e.detail}"); 1u8 } }
+    }
+}

@@ -193,7 +193,7 @@ Photographed surfaces behind `assets/fine_*` (see `tools/surfaces.py`), among th
 
 ## vinish.dev (CC BY 4.0)
 
-"Executive Sedan", "Muscle Coupe" and "Boxy Off-Roader" by vinish.dev, https://vinish.dev/free-3d-models/, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: cut into doors, lids and bumpers, simplified, given the game's own materials, engine and lamps (`tools/carpack.cpp` writes `assets/senator.bin`, `bandit.bin` and `tamarack.bin`). In the game they are the Senator, the Bandit 427 and the Tamarack XL.
+"Executive Sedan", "Muscle Coupe" and "Boxy Off-Roader" by vinish.dev, https://vinish.dev/free-3d-models/, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: cut into doors, lids and bumpers, simplified, given the game's own materials, engine and lamps (`tools/carpack.cpp` writes `assets/senator.bin`, `bandit.bin` and `tamarack.bin`). In the game they are the Senator, the Bandit 427 and the Tamarack XL. The Bandit also has custom wheels, optics, badges, aerodynamic trim and finishes applied at load time (`src/bandit.h`).
 
 ## Google Filament (Apache-2.0)
 

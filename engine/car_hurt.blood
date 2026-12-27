@@ -66,7 +66,7 @@ pub fn car_wreck(mut g: Rng, car: BlastSource) -> BlastStart {
 }
 
 @derive(Copy) @repr(C) pub struct BlastGear {
-    mesh: i32, local: DynamicsVec, half: DynamicsVec, mass: f32
+    mesh: i32, unit: i32, local: DynamicsVec, half: DynamicsVec, mass: f32
     velocity: DynamicsVec, spin: DynamicsVec, seed: u32
 }
 
@@ -79,7 +79,7 @@ priv fn blast_gear(mut g: Rng, car: BlastSource, mesh: i32, p: DynamicsVec,
     v.y += rng_range(mut g,3.0,7.0) * light
     let spin = break_spin(mut g,1.0)
     spin = dyn_mul(spin,rng_range(mut g,2.0,8.0))
-    BlastGear { mesh: mesh, local: p, half: h, mass: mass, velocity: v, spin: spin, seed: g.s }
+    BlastGear { mesh: mesh, unit: -1, local: p, half: h, mass: mass, velocity: v, spin: spin, seed: g.s }
 }
 
 // Motorcycles disintegrate, the truck throws its cargo before the panels.
@@ -160,6 +160,7 @@ pub fn car_gear(mut g: Rng, car: BlastSource, cargo: bool, mut out: [BlastGear])
         }
         let p = part_point(e.x*car.length,car.cy,z)
         out[count] = blast_gear(mut g,car,e.mesh,p,e.half,e.mass,light)
+        if car.kind == VK_MUSCLE { out[count].unit = bandit_unit(e.mesh,z) }
         count += 1
     }
     count

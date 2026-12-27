@@ -10,7 +10,7 @@ GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/Omi
 
 **Build 101 · Hit reactions in Blood** — Blood now selects the response to a hit, blends the face and hands, checks room for a step, and carries the current pose and momentum into a fall. It controls the supporting foot, the knees and the hands as they reach for the ground. Try **C** on foot to see the player in third person. The app still uses the native host for world queries, rendering and parts of gameplay.
 
-**MacBook performance** — All four presets now adjust the 3D resolution to the GPU load, including during normal play and at West Pier. High starts at up to 1920 pixels across and Ultra at up to 2560. Menus and the HUD keep their full display resolution. Hold **Option (⌥)** while opening the game for a West Pier visit with saves disabled. Open normally to play with your existing Blood profile.
+**Bandit 427 test build** — On Metal, Ultra holds the 3D resolution at the window width up to 2560 pixels. Lower presets retain adaptive resolution. High starts at up to 1920 pixels across. See the [Bandit studio and M4 test guide](tools/bandit/README.md) for reproduction steps. Menus and the HUD keep their full display resolution. Hold **Option (⌥)** while opening the game for a West Pier visit with saves disabled. Open normally to play with your existing Blood profile.
 
 ![GRIDLOCK Metal - Hell's Kitchen Night Rain Reflections](docs/hero-night-rain.jpg)
 

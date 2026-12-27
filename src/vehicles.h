@@ -299,6 +299,7 @@ struct Vehicle {  // PARKED and RAIL cars turn into SIM ones when something hits
   bool engine = false, siren = false, wrecked = false, locked = false, stolen = false, mission = false;  // broken: bit per VehPart gone; loose: hanging on
   vec3 d[LN + CUT_V], dv[LN], set[LN];
   bool soft = false;
+  uint8_t ejected = 0;  // removals inside the shell, independent of the exterior panel mask
   int dent = -1;
   long dentAt = 0;
   int driver = -1, corpse = -1;  // corpse: who was shot at the wheel and is still sitting there
@@ -343,6 +344,7 @@ struct VehS {
         ex[10] = {};  // burn: 0 clean .. 1 burnt out (flames show while VL_FIRE is lit); slide: tyres sliding, 0..1
   float thr = 0;
   int8_t gear = 0;
+  uint8_t ejected = 0;
   bool engine = false;  // for the ears: thr -1..1, gear -1 when the car runs on rails and has none
   int16_t kind = -1, dent = -1, pose = 0;
   uint32_t gen = 0, broken = 0, loose = 0, stars = 0;
@@ -966,6 +968,7 @@ int Renderer::defRows() { return sweepRow(VK_SPORTBIKE); }
 struct CarModel {  // everything one kind of vehicle is made of, at one level of detail, in body axes
   std::vector<vec4> sweep;
   Mesh body, part[VP_N], pane[VP_N], dpane[4], guts, lit[LT_N], livery[4], whip;
+  std::vector<Mesh> units;  // independently removable assemblies, if supplied
   bool v8 = false;
   uint32_t engine0 = 0, engine1 = 0;  // which triangles of guts are the engine: a blast throws it out and the wreck is drawn without
   vec3 whipAt;  // the rod of the antenna and its foot
@@ -975,6 +978,7 @@ struct CarModel {  // everything one kind of vehicle is made of, at one level of
   vec3 helm, head{2.4f, .65f, .7f}, tail{-2.5f, .75f, .7f};
   float helmR = .185f, helmTilt = .42f, floorY = .27f, roofY = 1.4f;  // plateOn: the part each plate is screwed to
 };
+#include "bandit.h"
 struct Ln {
   int k;
   float a, b;
@@ -6850,6 +6854,7 @@ struct CarBuild {
       d = &s;
     }
     if (d->size() < 4 || d->compare(0, 4, "CAR1")) return false;
+    const bool bandit = !strcmp(file, "bandit.bin");
     for (size_t at = 4; at + 3 <= d->size();) {
       const uint8_t *b = (const uint8_t *)d->data() + at;
       const int l = b[0], s = b[1], nl = b[2];
@@ -6877,7 +6882,8 @@ struct CarBuild {
         if (c[0] >= n[0] || c[1] >= n[0] || c[2] >= n[0]) return false;
         k.tri(c[0], c[1], c[2]);
       }
-      take(l, s, name, k);
+      if (bandit) Bandit427::trim(q, s, name, l == 0);
+      if (!bandit || !q.i.empty()) take(l, s, name, k);
       at += need;
     }
     return true;
@@ -6905,7 +6911,8 @@ struct CarBuild {
     const bool ok = foreignRead(file, [&](int l, int s, const std::string &n, MB &k) {
       static const int PART[] = {-1, VP_BUMP_F, VP_BUMP_R, VP_HOOD, VP_TRUNK, VP_DOOR_FL, VP_DOOR_FR, VP_DOOR_RL, VP_DOOR_RR};
       if (l != q || s > 14) return;
-      if (n == "Lens_Red" || n == "Lamp_Amber") lampUV(*k.out, 0);
+      const bool bandit = kind == VK_MUSCLE;
+      if ((!bandit && n == "Lens_Red") || n == "Lamp_Amber") lampUV(*k.out, 0);
       const Mesh &a = *k.out;
       if (n == "Lens") {
         for (int r = 0; r < 2; r++) half(m.pane[r ? VP_LAMP_R : VP_LAMP_L], a, r, 0);
@@ -6914,14 +6921,26 @@ struct CarBuild {
       if (s == 9 || s == 10) return addMesh(m.pane[s == 9 ? VP_GLASS_F : VP_GLASS_R], a);
       if (s >= 13 && !F->rearDoor.x) return addMesh(m.pane[s == 13 ? VP_GLASS_L : VP_GLASS_RT], a);  // no door there to swing with
       if (s >= 11) return addMesh(m.dpane[s - 11], a);
+      if (bandit && hi && Bandit427::split(m,s,n,a)) return;
       addMesh(s ? m.part[PART[s]] : m.body, a);
       if (n == "LED" || n == "Projector")
         for (int r = 0; r < 2; r++) half(m.lit[r ? LT_HEAD_R : LT_HEAD_L], a, r, .004f, S(0xfff3dc, M_GLOW, .5f, .55f));
-      if (n == "Lens_Red") half(m.lit[LT_TAIL], a, -1, .003f, S(0xd21014, M_GLOW, .08f, .12f, .90f)), half(m.lit[LT_BRAKE], a, -1, .005f, S(0xb00a03, M_GLOW, .08f, .19f, .90f));
+      if (n == "Lens_Red") {
+        half(m.lit[LT_TAIL], a, -1, .003f, bandit ? Bandit427::tail(false) : S(0xd21014, M_GLOW, .08f, .12f, .90f), bandit);
+        half(m.lit[LT_BRAKE], a, -1, .005f, bandit ? Bandit427::tail(true) : S(0xb00a03, M_GLOW, .08f, .19f, .90f), bandit);
+      }
       if (n == "Lamp_Amber")
         for (int r = 0; r < 2; r++) half(m.lit[r ? LT_IND_R : LT_IND_L], a, r, .003f, S(0xff9a1e, M_GLOW, .5f, .8f));
     });
     if (!ok || m.body.i.empty()) return fprintf(stderr, "no %s, the car stays as it was\n", file), false;
+    if (kind==VK_MUSCLE) {
+      Bandit427::assemble(m,hi);
+      if (hi) {
+        o.units=std::move(m.units);
+        o.guts=std::move(m.guts);
+        o.engine0=m.engine0; o.engine1=m.engine1; o.v8=m.v8;
+      }
+    }
     o.body = m.body;
     for (int i = 0; i < VP_N; i++) o.part[i] = m.part[i], o.pane[i] = m.pane[i];
     for (int i = 0; i < 4; i++) o.dpane[i] = m.dpane[i];
@@ -6939,7 +6958,7 @@ struct CarBuild {
     o.head = F->head, o.tail = F->tail;
     return true;
   }
-  static void half(Mesh &to, const Mesh &a, int right, float push, Finish f = Finish()) {  // one side of the car, or both with -1; push: a little in front of what it covers, in a glow of its own
+  static void half(Mesh &to, const Mesh &a, int right, float push, Finish f = Finish(), bool keepUV = false) {  // one side of the car, or both with -1; push: a little in front of what it covers, in a glow of its own
     Mesh h = a;
     h.i.clear();
     for (size_t i = 0; i + 2 < a.i.size(); i += 3)
@@ -6950,7 +6969,7 @@ struct CarBuild {
       k.st = f;
       for (auto &v : h.v) k.vert(v.p + v.n * push, v.n, v.uv);
       for (size_t i = 0; i + 2 < h.i.size(); i += 3) k.tri(h.i[i], h.i[i + 1], h.i[i + 2]);
-      if (f.param > .5f) lampUV(c, 0);
+      if (!keepUV && f.param > .5f) lampUV(c, 0);
       addMesh(to, c);
     } else addMesh(to, h);
   }
@@ -7008,7 +7027,7 @@ struct CarBuild {
     const bool own = !foreign();
     if (hi && kind != VK_BUS && own) wipers();  // shortcut: the wipers of modelled cars stand still, bake their sweep once wipers() takes a pane that sh does not describe
     if (drop() > 0) lower(drop());
-    if (hi)
+    if (hi && (own || kind!=VK_MUSCLE))  // the imported coupe carries its stripes directly on the moving panels
       for (int i = 0; i < 4; i++) livery(i);
   }
 };
@@ -7378,7 +7397,8 @@ static void fineWheel(Mesh &o, float R_, float W, int st, int lod) {
 }
 static void brakes(Mesh &o, float R_, float W, int st, bool rear) {  // disc and caliper; +z outwards, the caliper on the far side of the axle from +x
   static const float ra[WS_N] = {.60f, .60f, .64f, .66f, .60f, .60f, .70f, .62f, .56f, .60f, .60f, .66f, .645f, .655f, .680f, .670f, .655f};
-  const float rr = st >= WS_EK9 ? beadRadius(R_, st) : R_ * ra[st], h = W * .5f, rd = rr * (rear ? .74f : .80f), z = h * .12f;
+  const float rr = st == WS_MUSCLE ? .25f : st >= WS_EK9 ? beadRadius(R_, st) : R_ * ra[st];
+  const float h = W * .5f, rd = rr * (rear ? .74f : .80f), z = h * .12f;
   Pen k(&o);
   k.hy = 0;
   MB &m = k.m;
@@ -7391,8 +7411,8 @@ static void brakes(Mesh &o, float R_, float W, int st, bool rear) {  // disc and
     const float a = TAU * i / 24, r = rd * (.68f + .09f * (i % 3));
     m.cyl({cosf(a) * r, sinf(a) * r, z}, {cosf(a) * r, sinf(a) * r, z + .0006f}, .0036f, .0036f, 6);
   }
-  const bool loud = st == WS_EK9 || st == WS_BRONZE;
-  m.st = loud && st == WS_EK9 ? S(0xb0141a, M_PLAIN, .3f) : st == WS_BRONZE ? S(0x2b2e33, M_METAL, .4f, 0, .5f) : S(0x8b8f92, M_METAL, .45f, 0, .7f);
+  const bool red = st == WS_EK9 || st == WS_MUSCLE;
+  m.st = red ? S(0xb0141a, M_PLAIN, .3f) : st == WS_BRONZE ? S(0x2b2e33, M_METAL, .4f, 0, .5f) : S(0x8b8f92, M_METAL, .45f, 0, .7f);
   k.grid(lin(PI - .46f, PI + .46f, 10), {0, 1, 2, 3, 4, 5}, [&](float a, float v) {
     static const vec2 q[] = {{1.06f, -.030f}, {1.06f, .018f}, {1.02f, .034f}, {.80f, .036f}, {.70f, .028f}, {.70f, .002f}};
     const int i = std::min(4, (int)v);
@@ -7433,6 +7453,8 @@ struct CarArt {
   GpuMesh whip[VK_N];
   vec3 whipAt[VK_N];
   bool engineV8[VK_N] = {};
+  GpuMesh banditUnit[Bandit427::Count], banditAsh[Bandit427::Count];
+  GpuMesh banditDials, banditNeedle, banditWheel, banditBoot, banditBootAsh, banditDeadDials;
   bool engineOut[VK_N] = {};  // the engine flies out of this one
   GpuMesh far[VK_N], mids[VK_N], guts[VK_N], lit[VK_N][LT_N], wheel[VK_N][3][3], stop[VK_N][2], helm, plate[CarSigns::PLATES], livery[VK_N][4], crack[VK_N][8], shard[VK_N][8],
       sitter[2][CREW], crew;
@@ -7507,6 +7529,11 @@ struct CarArt {
       });
       if (!w[0].i.empty() && !w[1].i.empty() && !whole.i.empty()) {
         q.far = whole;
+        if (k==VK_MUSCLE) {
+          for (int l=0;l<3;l++) Bandit427::build(q.w[0][l], Bandit427::Wheel, l);
+          for (int e=0;e<2;e++) brakes(q.stop[e], VEH[k].wheelR, VEH[k].wheelW, WS_MUSCLE, e);
+          return;
+        }
         q.w[0][0] = w[0], q.w[0][1] = w[1];
         buildWheel(q.w[0][2], VEH[k].wheelR, VEH[k].wheelW, WS_MULTI, 2);
         brakes(q.stop[0], VEH[k].wheelR, VEH[k].wheelW, WS_MULTI, false), brakes(q.stop[1], VEH[k].wheelR, VEH[k].wheelW, WS_MULTI, true);
@@ -7536,8 +7563,12 @@ struct CarArt {
     }
     for (int l = 0; l < 2; l++) {
       CarModel &m = q.m[l];
-      m.body = road(m.body, VEH[k].wheelR, honda(k) ? .35f : 1);
-      for (auto &a : m.part) a = road(a, VEH[k].wheelR, honda(k) ? .35f : 1);
+      auto soil = [&](Mesh &a) {
+        if (k==VK_MUSCLE) Bandit427::road(a,VEH[k].wheelR);
+        else a=road(std::move(a),VEH[k].wheelR,honda(k) ? .35f : 1);
+      };
+      soil(m.body);
+      for (auto &a : m.part) soil(a);
       auto trim = [](Mesh &a) {  // parameter 5: moulded trim, which never peels the way a painted wall does (id==0 in the scene shader)
         for (auto &v : a.v)
           if (v.m[0] == M_PLAIN && !v.m[3]) v.m[3] = 5;
@@ -7546,12 +7577,30 @@ struct CarArt {
       for (auto &a : m.part) trim(a);
       Lod &g = lod[k][l];
       Mesh w = m.body, p;
-      g.body.upload(m.body);
-      for (int i = 0; i < VP_N; i++) {
-        if (!m.part[i].i.empty()) {
-          g.part[i].upload(m.part[i]);
-          addMesh(w, m.part[i]);
+      // Keep loose seats and dash out of the crumpling sheet and the empty
+      // husk. An intact Bandit still submits one combined body.
+      if (!m.units.empty()) {
+        for(int i=0;i<Bandit427::Count;++i) {
+          auto &unit=m.units[i];
+          trim(unit);
+          banditUnit[i].upload(unit);
+          if(i!=Bandit427::Motor) banditAsh[i].upload(burnt(unit));
+          if(i<Bandit427::Motor) addMesh(w,unit);
         }
+        Mesh instruments,dead,boot,needle;
+        Bandit427::build(instruments,Bandit427::Dials);
+        Bandit427::build(dead,Bandit427::Dead);
+        Bandit427::build(boot,Bandit427::Boot);
+        Bandit427::build(needle,Bandit427::Needle);
+        banditDials.upload(instruments);
+        banditDeadDials.upload(dead);
+        banditBoot.upload(boot);
+        banditBootAsh.upload(burnt(boot));
+        banditNeedle.upload(needle);
+      }
+      g.body.upload(w);
+      for (int i = 0; i < VP_N; i++) {
+        if (!m.part[i].i.empty()) addMesh(w, m.part[i]);
         if (!m.pane[i].i.empty()) {
           g.pane[i].upload(m.pane[i]);
           addMesh(p, m.pane[i]);
@@ -7562,6 +7611,10 @@ struct CarArt {
           g.dpane[i].upload(m.dpane[i]);
           addMesh(p, m.dpane[i]);
         }
+      // Closed lids hide their liners entirely. Append only to the moving
+      // panels and crash/detachment sheets after building the intact batch.
+      if(!m.units.empty()) Bandit427::lids(m);
+      for(int i=0;i<VP_N;i++) if(!m.part[i].i.empty()) g.part[i].upload(m.part[i]);
       g.whole.upload(w);
       if (!p.i.empty()) g.glass.upload(p);
       if (l) {
@@ -7680,6 +7733,8 @@ struct CarArt {
           b.cyl(vec3{.10f, 0, 0} + e * .27f + t * (w * 1.5f), e * .96f + t * w, .040f, .034f, 8, false);
         }
       helm.upload(m);
+      Bandit427::build(m,Bandit427::Steering);
+      banditWheel.upload(m);
     }
     for (int c = 0; c < CREW; c++)
       for (int e = 0; e < 2; e++) {

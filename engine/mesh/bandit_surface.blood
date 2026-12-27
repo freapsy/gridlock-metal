@@ -1,0 +1,122 @@
+namespace mesh
+
+// The first call can have empty buffers. Count only, including custom surfaces.
+// A second call writes into caller-owned slices. Never publish a partial mesh.
+priv fn b_room(mut q: Size, nv: u64, ni: u64, vcap: u64, icap: u64) -> bool {
+    if q.code == 0 && q.v+nv <= vcap && q.i+ni <= icap { return true }
+    q.code = -3
+    q.v += nv
+    q.i += ni
+    false
+}
+
+priv fn b_roll(side: f32, s: f32, x: f32, y: f32, z: f32, rx: f32, rz: f32) -> Ring {
+    Ring { c: v(x,y,0.37*side+s*z), a: v(rx,0.0,0.0), b: v(0.0,0.0,-rz),
+           col: finish(0x302a2b,0,0.48,0.0,0.0).col, mat: 0, rough: 0.48 }
+}
+priv fn b_bolster(mut q: Size, mut verts: [Vertex], mut idx: [u32], side: f32) needs { Geometry, SurfaceMath } {
+    let commands = [Command { op: 11, skip: 0, a: zero(), b: zero(), c: zero(), d: zero(), st: b_ash(), xf: trans(zero()) }]
+    let profile = Profile { first: 0, count: 7, segments: 10, caps: 1, power: 0.79 }
+    for s in [-1.0f32,1.0f32] {
+        let back = [b_roll(side,s,-0.424,0.494,0.202,0.023,0.019),
+                    b_roll(side,s,-0.409,0.542,0.202,0.063,0.043),
+                    b_roll(side,s,-0.427,0.646,0.196,0.077,0.052),
+                    b_roll(side,s,-0.474,0.783,0.191,0.066,0.054),
+                    b_roll(side,s,-0.511,0.873,0.182,0.059,0.053),
+                    b_roll(side,s,-0.551,0.927,0.170,0.033,0.038),
+                    b_roll(side,s,-0.581,0.953,0.153,0.013,0.020)]
+        let size = surface_size(commands,[profile],back)
+        if b_room(mut q,size.v,size.i,verts.len(),idx.len()) {
+            loft(commands[0],profile,back,mut q, mut verts, mut idx)
+        }
+    }
+}
+
+@derive(Copy) struct BanditSection { radius: f32, distance: f32 }
+priv fn bp(r: f32, d: f32) -> BanditSection { BanditSection { radius: r, distance: d } }
+
+// All rims, projectors and exhaust shells use the same radial profile.
+// The seam is duplicated for the texture, the normals follow the profile.
+priv fn b_turn(mut q: Size, mut verts: [Vertex], mut idx: [u32], o: V3, ax: V3, st: Finish, shape: [BanditSection],
+               seg: u64, start: f32, end: f32) needs { Geometry } {
+    let last = shape.len()-1
+    if !b_room(mut q,shape.len()*(seg+1),last*seg*6,verts.len(),idx.len()) { return }
+    let u = norm(cross(ax,v(0.0,1.0,0.0)))
+    let w = cross(ax,u)
+    let base = q.v
+    for j in 0u64..=last {
+        let prev = shape[if j > 0 { j-1 } else { j }]
+        let next = shape[if j < last { j+1 } else { j }]
+        let t = v(next.distance-prev.distance,prev.radius-next.radius,0.0)
+        let n = if dot(t,t) < 0.000000000001 { v(1.0,0.0,0.0) } else { norm(t) }
+        let section = shape[j]
+        for i in 0u64..=seg {
+            let a = start+(end-start)*(i.to_f32()/seg.to_f32())
+            let radial = add(scale(u,Geometry.cos(a)),scale(w,Geometry.sin(a)))
+            let p = add(add(o,scale(radial,section.radius)),scale(ax,section.distance))
+            let normal = norm(add(scale(radial,n.x),scale(ax,n.y)))
+            verts[q.v] = vert(p,normal,a*section.radius,section.distance,st,trans(zero()))
+            q.v += 1
+        }
+    }
+    for j in 0u64..last {
+        for i in 0u64..seg {
+            let k = base+j*(seg+1)+i
+            tri(k,k+1,k+seg+2,mut q,mut idx)
+            tri(k,k+seg+2,k+seg+1,mut q,mut idx)
+        }
+    }
+}
+
+priv fn b_lamp(mut q: Size, mut verts: [Vertex], mut idx: [u32], side: f32, lit: bool) needs { Geometry } {
+    let ax = v(1.0,0.0,0.0)
+    for i in 0u64..2u64 {
+        let p = if i == 0 { v(2.3502,0.718,side*0.535) } else { v(2.3065,0.718,side*0.700) }
+        if lit {
+            b_turn(mut q, mut verts, mut idx, p,ax,finish(0xffefd7,16,0.21,0.38,0.0),[bp(0.062,0.0065),bp(0.054,0.0065)],32,0.0,B_TAU)
+            b_turn(mut q, mut verts, mut idx, p,ax,finish(0xfff5e1,16,0.2,if i == 0 { 0.46 } else { 0.68 },0.0),
+                [bp(0.030,0.003),bp(0.019,0.009),bp(0.0001,0.011)],24,0.0,B_TAU)
+            continue
+        }
+        b_turn(mut q, mut verts, mut idx, p,ax,b_graphite(),[bp(0.072,-0.019),bp(0.072,0.002),bp(0.069,0.006),bp(0.061,0.004)],36,0.0,B_TAU)
+        b_turn(mut q, mut verts, mut idx, p,ax,b_silver(),[bp(0.068,0.005),bp(0.0665,0.007),bp(0.064,0.007),bp(0.063,0.004)],36,0.0,B_TAU)
+        b_turn(mut q, mut verts, mut idx, p,ax,finish(0xe7edee,0,0.21,0.14,0.0),[bp(0.062,0.004),bp(0.060,0.005),bp(0.054,0.005),bp(0.053,0.003)],40,0.0,B_TAU)
+        b_turn(mut q, mut verts, mut idx, p,ax,b_recess(),[bp(0.054,0.003),bp(0.050,-0.008),bp(0.026,-0.009)],32,0.0,B_TAU)
+        b_turn(mut q, mut verts, mut idx, p,ax,b_satin(),[bp(0.040,-0.007),bp(0.037,0.002),bp(0.033,0.003),bp(0.030,-0.003)],32,0.0,B_TAU)
+        b_turn(mut q, mut verts, mut idx, p,ax,finish(0x263344,7,0.075,0.0,0.64),[bp(0.032,-0.001),bp(0.026,0.004),bp(0.017,0.008),bp(0.0001,0.0095)],32,0.0,B_TAU)
+        b_turn(mut q, mut verts, mut idx, p,ax,b_satin(),[bp(0.027,0.0044),bp(0.024,0.0059)],14,B_PI*1.16,B_PI*1.78)
+    }
+}
+priv fn b_pipes(mut q: Size, mut verts: [Vertex], mut idx: [u32]) needs { Geometry } {
+    let ax = v(-1.0,0.0,0.0)
+    for z in [-0.53f32,-0.40f32,0.40f32,0.53f32] {
+        let p = v(-2.47,0.325,z)
+        b_turn(mut q, mut verts, mut idx, p,ax,b_satin(),[bp(0.050,-0.035),bp(0.053,0.010),bp(0.052,0.015),bp(0.047,0.017),bp(0.043,0.014)],26,0.0,B_TAU)
+        b_turn(mut q, mut verts, mut idx, p,ax,b_recess(),[bp(0.043,0.014),bp(0.041,-0.038),bp(0.0001,-0.039)],24,0.0,B_TAU)
+    }
+}
+
+priv fn b_rim(mut q: Size, mut verts: [Vertex], mut idx: [u32], lod: i32, r: f32) needs { Geometry } {
+    let fine = lod == 0
+    let spinning = lod == 2
+    let seg: u64 = if fine { 64 } else if spinning { 40 } else { 22 }
+    let ax = v(0.0,0.0,1.0)
+    let o = zero()
+    let rubber = finish(0x191a1c,23,0.80,0.0,0.0)
+    if fine {
+        b_turn(mut q, mut verts, mut idx, o,ax,rubber,[bp(0.251,-0.113),bp(0.310,-0.134),bp(0.341,-0.108),bp(r,-0.091),bp(r,0.091),
+            bp(0.345,0.109),bp(0.329,0.123),bp(0.304,0.131),bp(0.287,0.132),bp(0.266,0.127),bp(0.253,0.116)],seg,0.0,B_TAU)
+        b_turn(mut q, mut verts, mut idx, o,ax,finish(0x303134,23,0.72,0.0,0.0),[bp(0.316,0.128),bp(0.313,0.130),bp(0.311,0.129)],seg,0.0,B_TAU)
+        b_turn(mut q, mut verts, mut idx, o,ax,rubber,[bp(0.278,0.130),bp(0.275,0.133),bp(0.272,0.130)],seg,0.0,B_TAU)
+    } else {
+        b_turn(mut q, mut verts, mut idx, o,ax,rubber,[bp(0.25,-0.111),bp(r,-0.10),bp(r,0.092),bp(0.32,0.127),bp(0.256,0.122)],seg,0.0,B_TAU)
+    }
+    b_turn(mut q, mut verts, mut idx, o,ax,b_graphite(),[bp(0.258,0.115),bp(0.243,0.094),bp(0.239,-0.113),bp(0.25,-0.119)],seg,0.0,B_TAU)
+    b_turn(mut q, mut verts, mut idx, o,ax,b_satin(),[bp(0.269,0.113),bp(0.267,0.125),bp(0.258,0.129),bp(0.248,0.116),bp(0.243,0.092)],seg,0.0,B_TAU)
+    if fine { b_turn(mut q, mut verts, mut idx, o,ax,b_silver(),[bp(0.266,0.125),bp(0.264,0.130),bp(0.260,0.130)],seg,0.0,B_TAU) }
+    if spinning {
+        b_turn(mut q, mut verts, mut idx, o,ax,b_graphite(),[bp(0.247,0.098),bp(0.18,0.084),bp(0.076,0.084)],seg,0.0,B_TAU)
+        b_turn(mut q, mut verts, mut idx, o,ax,b_satin(),[bp(0.242,0.101),bp(0.232,0.101)],seg,0.0,B_TAU)
+    }
+    b_turn(mut q, mut verts, mut idx, o,ax,b_graphite(),[bp(0.080,0.051),bp(0.076,0.087),bp(0.064,0.095),bp(0.024,0.095)],if fine { 36 } else { 14 },0.0,B_TAU)
+}

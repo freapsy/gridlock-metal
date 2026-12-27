@@ -1,0 +1,224 @@
+namespace mesh
+
+// Curves sampled along the spoiler and front splitter. Winding is chosen per
+// strip from its normals, so reflections remain continuous at the shoulders.
+priv fn b_smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = smaller(1.0,larger(0.0,(x-a)/(b-a)))
+    t*t*(3.0-2.0*t)
+}
+priv fn b_curve(tail: bool, j: u64) -> V3 {
+    if tail {
+        let line = [v(0.103,-0.020,0.0),v(0.104,0.001,0.0),v(0.066,0.011,0.0),v(0.027,0.037,0.0),
+                    v(0.009,0.042,0.0),v(0.003,0.038,0.0),v(0.009,0.001,0.0),v(0.014,-0.018,0.0)]
+        return line[j]
+    }
+    let lip = [v(0.152,0.158,0.0),v(0.008,0.158,0.0),v(0.0,0.164,0.0),v(0.002,0.176,0.0),v(0.008,0.1805,0.0),v(0.152,0.183,0.0)]
+    lip[j%6]
+}
+priv fn b_sweep(tail: bool, a: f32, e: V3) -> V3 needs { Geometry, Extra } {
+    if tail {
+        let z = 0.674f32*a
+        let tip = b_smooth(0.82,1.0,absolute(a))
+        return v(-2.441+0.185*z*z+e.x+0.011*tip,1.014-0.019*z*z+e.y*(1.0-0.38*tip),z)
+    }
+    let r = Geometry.sin(a)
+    let z = 0.89f32*r
+    let x = 2.387f32-z*z*(0.070+0.17*z*z)-0.199*Extra.power(absolute(r),20.0)
+    v(x-e.x*(1.0-0.985*Extra.power(absolute(r),16.0)),e.y,z)
+}
+priv fn b_panel(mut q: Size, mut verts: [Vertex], mut idx: [u32], tail: bool, hi: bool) needs { Geometry, Extra } {
+    let seg: u64 = if tail { if hi { 28 } else { 12 } } else if hi { 48 } else { 20 }
+    let count: u64 = if tail { 7 } else { 6 }
+    if !b_room(mut q,2*(seg+1)*count,6*seg*count,verts.len(),idx.len()) { return }
+    let span: f32 = if tail { 2.0 } else { B_PI }
+    let du = span*0.004
+    let height: f32 = if tail { 1.023 } else { 0.17 }
+    for j in 0u64..count {
+        let base = q.v
+        let mat = if !tail && j == 3 { b_satin() } else { b_graphite() }
+        let start = b_curve(tail,j)
+        let diff = sub(b_curve(tail,j+1),start)
+        let vote = 0.0f32
+        for row in [0.0f32,1.0f32] {
+            let previous = zero()
+            let length = 0.0f32
+            let e = add(start,scale(diff,row))
+            let plus = add(start,scale(diff,row+0.004))
+            let minus = add(start,scale(diff,row-0.004))
+            for i in 0u64..=seg {
+                let u = span*(i.to_f32()/seg.to_f32())-span*0.5
+                let p = b_sweep(tail,u,e)
+                let dx = sub(b_sweep(tail,u+du,e),b_sweep(tail,u-du,e))
+                let dy = sub(b_sweep(tail,u,plus),b_sweep(tail,u,minus))
+                let area = cross(dx,dy)
+                // At the splitter tips sin(u) is stationary. Sample the
+                // adjacent patch for its normal, leaving the point at the tip.
+                if Geometry.sqrt(dot(area,area)) < 1e-12 {
+                    let mu = u+(0.0-u)*0.05
+                    let mv = row+(0.5-row)*0.05
+                    let mid = add(start,scale(diff,mv))
+                    let up = add(start,scale(diff,mv+0.004))
+                    let down = add(start,scale(diff,mv-0.004))
+                    area = cross(sub(b_sweep(tail,mu+du,mid),b_sweep(tail,mu-du,mid)),
+                                 sub(b_sweep(tail,mu,up),b_sweep(tail,mu,down)))
+                }
+                let n = norm(area)
+                vote += dot(n,v(p.x*0.2,p.y-height,p.z))
+                if i > 0 {
+                    let delta = sub(p,previous)
+                    length += Geometry.sqrt(dot(delta,delta))
+                }
+                verts[q.v] = vert(p,n,length,p.y,mat,trans(zero()))
+                previous = p
+                q.v += 1
+            }
+        }
+        let inside = if tail { j < 4 } else { j == 5 }
+        let flip = (vote < 0.0) != inside
+        if flip {
+            for k in base..q.v { verts[k].n = scale(verts[k].n,-1.0) }
+        }
+        for i in 0u64..seg {
+            let k = base+i
+            let next = k+seg+2
+            if flip {
+                tri(k,next,k+1,mut q,mut idx)
+                tri(k,next-1,next,mut q,mut idx)
+            } else {
+                tri(k,k+1,next,mut q,mut idx)
+                tri(k,next,next-1,mut q,mut idx)
+            }
+        }
+    }
+}
+priv fn b_caps(mut m: Builder, mut out: [Command], tail: bool) needs { Geometry, Extra } {
+    m.st = b_graphite()
+    let last: u64 = if tail { 7 } else { 5 }
+    for s in [-1.0f32,1.0f32] {
+        let a = if tail { s } else { s*0.5*B_PI }
+        let tip = [zero();8]
+        for j in 0u64..=last {
+            tip[j] = b_sweep(tail,a,b_curve(tail,if s > 0.0 { j } else { last-j }))
+        }
+        if tail {
+            mb_quad(mut m, mut out, tip[0],tip[1],tip[2],tip[7])
+            mb_quad(mut m, mut out, tip[2],tip[3],tip[6],tip[7])
+            mb_quad(mut m, mut out, tip[3],tip[4],tip[5],tip[6])
+        } else {
+            mb_quad(mut m, mut out, tip[0],tip[1],tip[2],tip[3])
+            mb_quad(mut m, mut out, tip[0],tip[3],tip[4],tip[5])
+        }
+    }
+}
+priv fn b_body(mut m: Builder, mut out: [Command], hi: bool) needs { Geometry } {
+    for s in [-1.0f32,1.0f32] {
+        m.st = b_graphite()
+        mb_roundBox(mut m, mut out, v(0.045,0.177,s*0.885),v(0.991,0.022,0.054),0.009)
+        if !hi { continue }
+        m.st = b_satin()
+        b_box(mut m, mut out, v(0.045,0.189,s*0.938),v(0.939,0.0025,0.0015))
+        b_badge(mut m, mut out, v(0.924,0.727,s*0.9225),v(-0.047,0.0,s),0.83)
+        for j in [0.0f32,1.0f32,2.0f32] {
+            b_box(mut m, mut out, v(0.907,0.555+0.038*j,s*0.913),v(0.040+0.008*j,0.003,0.006))
+        }
+    }
+    if !hi { return }
+    b_badge(mut m, mut out, v(-2.454,0.826,0.0),v(-1.0,0.0,0.0),0.94)
+    for s in [-1.0f32,1.0f32] {
+        m.xf = compose(trans(v(1.968,0.687,s*0.9155)),rot_y(s*0.115),true)
+        m.st = b_graphite()
+        mb_roundBox(mut m, mut out, zero(),v(0.066,0.013,0.006),0.005)
+        m.st = finish(0xd36c16,0,0.12,0.012,0.94)
+        mb_roundBox(mut m, mut out, v(0.0,0.0,s*0.006),v(0.061,0.0085,0.003),0.002)
+    }
+    m.xf = trans(zero())
+    b_rails(mut m, mut out, )
+}
+priv fn b_intake(mut m: Builder, mut out: [Command]) needs { Geometry } {
+    b_badge(mut m, mut out, v(2.384,0.72,0.249),v(1.0,0.0,0.076),0.88)
+    m.st = b_graphite()
+    for j in -3i32..=3i32 {
+        let z = 0.126f32*j.to_f32()
+        m.xf = compose(trans(v(2.333-z*z*0.14,0.414,z)),rot_z(-0.085),true)
+        b_box(mut m, mut out, zero(),v(0.014,0.091,0.0035))
+    }
+}
+priv fn b_braces(mut m: Builder, mut out: [Command], hood: bool) needs { Geometry } {
+    m.st = b_graphite()
+    for s in [-1.0f32,1.0f32] {
+        if hood {
+            mb_tube(mut m, mut out, [v(0.842,0.924,0.493*s),v(1.49,0.89,0.542*s),v(2.176,0.818,0.529*s)],0.024,7)
+            mb_tube(mut m, mut out, [v(0.87,0.93,0.479*s),v(1.37,0.916,0.217*s),v(1.95,0.866,0.0)],0.019,7)
+        } else {
+            mb_tube(mut m, mut out, [v(-1.739,1.034,0.475*s),v(-2.093,0.987,0.435*s),v(-2.346,0.97,0.28*s)],0.022,7)
+        }
+    }
+    m.st = b_satin()
+    let p = if hood { v(2.15,0.839,0.0) } else { v(-2.332,0.977,0.0) }
+    mb_tube(mut m, mut out, [add(p,v(0.0,0.0,-0.029)),add(p,v(0.0,-0.043,-0.029)),add(p,v(0.0,-0.043,0.029)),add(p,v(0.0,0.0,0.029))],0.007,6)
+}
+
+// A spoke is a swept bevel. The spinning representation has an annulus.
+priv fn b_edge(j: u64, e: u64, side: f32) -> V3 {
+    let x = [0.053f32,0.093,0.167,0.242]
+    let y = [0.016f32,0.021,0.042,0.077]
+    let z = [0.089f32,0.090,0.115,0.119]
+    let w = [0.020f32,0.017,0.013,0.018]
+    let widths = [-1.10f32,-1.0,-0.72,0.72,1.0,1.10]
+    let offsets = [-0.032f32,-0.006,0.0,0.0,-0.006,-0.032]
+    v(x[j],y[j]*side+w[j]*widths[e],z[j]+offsets[e])
+}
+priv fn b_spokes(mut m: Builder, mut out: [Command], lod: i32, radius: f32) needs { Geometry } {
+    let fine = lod == 0
+    if fine {
+        m.st = b_recess()
+        for j in 0u64..68u64 {
+            let a = angle(j,68)
+            let u = v(Geometry.cos(a),Geometry.sin(a),0.0)
+            let tangent = v(-u.y,u.x,0.0)
+            let p = add(scale(u,radius+0.0008),v(0.0,0.0,0.062))
+            let q = add(add(scale(u,radius+0.0008),v(0.0,0.0,0.091)),scale(tangent,0.011))
+            let t = add(add(scale(u,0.3457),v(0.0,0.0,0.109)),scale(tangent,0.014))
+            let b = add(add(scale(u,0.331),v(0.0,0.0,0.1225)),scale(tangent,0.018))
+            let d = scale(tangent,0.0025)
+            mb_quad(mut m, mut out, sub(p,d),add(p,d),add(q,d),sub(q,d))
+            mb_quad(mut m, mut out, sub(q,d),add(q,d),add(t,d),sub(t,d))
+            mb_quad(mut m, mut out, sub(t,d),add(t,d),add(b,d),sub(b,d))
+        }
+    }
+    if lod != 2 {
+        let start = if fine { 0u64 } else { 1u64 }
+        for i in 0u64..5u64 {
+            m.xf = rot_z(angle(i,5)+B_PI*0.5)
+            for s in [-1.0f32,1.0f32] {
+                for j in 0u64..3u64 {
+                    for e in start..(5u64-start) {
+                        m.st = if e == 2 { b_satin() } else if e == 1 || e == 3 { b_silver() } else { b_graphite() }
+                        mb_quad(mut m, mut out, b_edge(j,e,s),b_edge(j+1,e,s),b_edge(j+1,e+1,s),b_edge(j,e+1,s))
+                    }
+                }
+            }
+        }
+        m.xf = trans(zero())
+    }
+    let count: i32 = if fine { 26 } else { 12 }
+    m.st = b_silver()
+    b_cyl(mut m, mut out, v(0.0,0.0,0.081),v(0.0,0.0,0.100),0.031,0.029,count)
+    m.st = b_recess()
+    b_cyl(mut m, mut out, v(0.0,0.0,0.099),v(0.0,0.0,0.102),0.025,0.025,count)
+    if !fine { return }
+    for i in 0u64..5u64 {
+        let a = angle(i,5)+B_PI*0.5
+        let p = v(0.053*Geometry.cos(a),0.053*Geometry.sin(a),0.094)
+        m.st = b_recess()
+        b_cyl(mut m, mut out, p,add(p,v(0.0,0.0,0.002)),0.014,0.012,12)
+        m.st = b_silver()
+        b_cyl(mut m, mut out, p,add(p,v(0.0,0.0,0.010)),0.008,0.007,6)
+    }
+    m.st = b_ruby()
+    m.xf = rot_z(-0.32)
+    for x in [-0.005f32,0.005f32] { b_box(mut m, mut out, v(x,0.0,0.103),v(0.003,0.014,0.001)) }
+    m.xf = trans(zero())
+    m.st = b_recess()
+    b_cyl(mut m, mut out, v(0.231,0.064,0.098),v(0.231,0.064,0.126),0.005,0.004,7)
+}

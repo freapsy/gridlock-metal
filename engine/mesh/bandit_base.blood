@@ -1,0 +1,164 @@
+namespace mesh
+
+// Bandit 427. Coordinates in metres, nose +X, up +Y, passenger +Z.
+// 0..7 are the bits in the vehicle snapshot, 8..19 are mounted meshes.
+// 20..26 are separate instrument, wheel, luggage and lid passes.
+priv const B_DRIVER: i32 = 0
+priv const B_PASSENGER: i32 = 1
+priv const B_DASH: i32 = 2
+priv const B_MOTOR: i32 = 3
+priv const B_COOLER: i32 = 4
+priv const B_CELL: i32 = 5
+priv const B_IMPACT: i32 = 6
+priv const B_FILTER: i32 = 7
+priv const B_FRAME: i32 = 8
+priv const B_BODY: i32 = 9
+priv const B_FRONT: i32 = 10
+priv const B_REAR: i32 = 11
+priv const B_HOOD: i32 = 12
+priv const B_TRUNK: i32 = 13
+priv const B_LEFT: i32 = 14
+priv const B_RIGHT: i32 = 15
+priv const B_LAMP_L: i32 = 16
+priv const B_LAMP_R: i32 = 17
+priv const B_LIGHT_L: i32 = 18
+priv const B_LIGHT_R: i32 = 19
+priv const B_DIALS: i32 = 20
+priv const B_NEEDLE: i32 = 21
+priv const B_STEERING: i32 = 22
+priv const B_BOOT: i32 = 23
+priv const B_WHEEL: i32 = 24
+priv const B_DEAD: i32 = 25
+priv const B_DECK_BRACES: i32 = 26
+priv const B_PI: f32 = 3.14159265358979f32
+priv const B_TAU: f32 = 6.28318530717959f32
+
+// Renderer material IDs follow Mat in renderer.h.
+priv fn b_graphite() -> Finish { finish(0x282a2d,7,0.34,0.0,0.66) }
+priv fn b_satin() -> Finish { finish(0x838991,7,0.26,0.0,0.78) }
+priv fn b_silver() -> Finish { finish(0xdee2e6,7,0.17,0.0,0.86) }
+priv fn b_recess() -> Finish { finish(0x0b0c0e,0,0.47,0.0,0.0) }
+priv fn b_ruby() -> Finish { finish(0xc2211c,0,0.26,0.0,0.0) }
+priv fn b_iron() -> Finish { finish(0x45484b,7,0.51,0.0,0.60) }
+priv fn b_cast() -> Finish { finish(0xadb0ae,7,0.43,0.0,0.61) }
+priv fn b_hose() -> Finish { finish(0x1d1e20,23,0.64,0.0,0.0) }
+priv fn b_enamel() -> Finish { finish(0x9f1511,7,0.37,0.0,0.43) }
+priv fn b_brass() -> Finish { finish(0xb78c48,7,0.34,0.0,0.68) }
+priv fn b_ash() -> Finish { finish(0x242429,0,0.54,0.0,5.0/255.0) }
+priv fn b_wine() -> Finish { finish(0x78291f,0,0.45,0.0,0.0) }
+priv fn b_ivory() -> Finish { finish(0xffedcd,16,0.43,0.74,0.0) }
+priv fn b_amber() -> Finish { finish(0xff531e,16,0.38,0.76,0.0) }
+
+priv fn b_box(mut m: Builder, mut out: [Command], c: V3, h: V3) {
+    mb_box(mut m, mut out, c, h, 0)
+}
+priv fn b_cyl(mut m: Builder, mut out: [Command], p: V3, q: V3, r: f32, t: f32, seg: i32) {
+    mb_cyl(mut m, mut out, p, q, r, t, seg, true)
+}
+priv fn b_bolt(mut m: Builder, mut out: [Command], p: V3, r: f32) needs { Geometry } {
+    m.st = b_satin()
+    b_cyl(mut m, mut out, p,add(p,v(0.0,0.007,0.0)),r,r,6)
+}
+priv fn b_post(mut m: Builder, mut out: [Command], p: V3, r: f32, h: f32, n: i32) needs { Geometry } {
+    b_cyl(mut m, mut out, p,add(p,v(0.0,h,0.0)),r,r,n)
+}
+
+priv fn b_stroke(mut m: Builder, mut out: [Command], x: f32, y: f32, a: f32, b: f32, width: f32) needs { Geometry } {
+    let p = v(x+0.20*y,y,0.009)
+    let q = v(a+0.20*b,b,0.009)
+    let n = scale(norm(cross(v(0.0,0.0,1.0),sub(q,p))),width)
+    mb_quad(mut m, mut out, sub(p,n),sub(q,n),add(q,n),add(p,n))
+}
+
+// A custom sloped 427 badge. The top plaque uses a different reading axis.
+priv fn b_badge(mut m: Builder, mut out: [Command], origin: V3, normal: V3, size: f32) needs { Geometry } {
+    let prev = m.xf
+    let material = m.st
+    let up = v(0.0,1.0,0.0)
+    let face = norm(normal)
+    let right = norm(cross(up,face))
+    if normal.y == 1.0 {
+        right = v(0.0,0.0,-1.0)
+        up = v(-1.0,0.0,0.0)
+    }
+    m.xf = Transform { x: scale(right,size), y: scale(up,size), z: scale(face,size), p: origin }
+    m.st = b_graphite()
+    mb_roundBox(mut m, mut out, zero(),v(0.097,0.033,0.006),0.005)
+    m.st = b_recess()
+    b_box(mut m, mut out, v(0.0,0.0,0.005),v(0.094,0.030,0.002))
+    m.st = b_ruby()
+    for x in [-0.081f32,-0.069f32] { b_stroke(mut m, mut out, x,-0.022,x,0.022,0.0047) }
+    m.st = finish(0xe8e5d8,0,0.29,0.033,0.0)
+    b_stroke(mut m, mut out, -0.047,0.022,-0.047,-0.004,0.004)
+    b_stroke(mut m, mut out, -0.051,-0.004,-0.012,-0.004,0.004)
+    b_stroke(mut m, mut out, -0.021,0.022,-0.021,-0.022,0.004)
+    b_stroke(mut m, mut out, -0.003,0.018,0.030,0.018,0.004)
+    b_stroke(mut m, mut out, 0.026,0.018,0.026,0.001,0.004)
+    b_stroke(mut m, mut out, 0.030,0.002,-0.003,-0.003,0.004)
+    b_stroke(mut m, mut out, 0.001,-0.003,0.001,-0.018,0.004)
+    b_stroke(mut m, mut out, -0.003,-0.018,0.030,-0.018,0.004)
+    b_stroke(mut m, mut out, 0.043,0.018,0.078,0.018,0.004)
+    b_stroke(mut m, mut out, 0.074,0.018,0.057,-0.020,0.0045)
+    m.xf = prev
+    m.st = material
+}
+
+
+// Only typed buffers cross the ABI. All primitive emission and smooth
+// surfaces use the project's Blood mesh namespace, including the size pass.
+@export("grid_bandit_build")
+pub fn grid_bandit_build(part: i32, lod: i32, radius: f32, mut out: [Command],
+                         mut verts: [Vertex], mut idx: [u32]) -> Size needs { Geometry, SurfaceMath, Extra } {
+    if part < 0 || part > B_DECK_BRACES || lod < 0 || lod > 2 || !positive(radius) { return failure(-1) }
+    let m = mb_builder()
+    let hi = lod == 0
+    if part == B_DRIVER || part == B_PASSENGER {
+        b_seat(mut m, mut out, if part == B_DRIVER { -1.0 } else { 1.0 })
+    } else if part == B_DASH { b_dash(mut m, mut out) }
+    else if part == B_MOTOR { b_motor(mut m, mut out) }
+    else if part == B_COOLER { b_cooler(mut m, mut out) }
+    else if part == B_CELL { b_cell(mut m, mut out) }
+    else if part == B_IMPACT { b_impact(mut m, mut out) }
+    else if part == B_FILTER { b_filter(mut m, mut out) }
+    else if part == B_FRAME { b_frame(mut m, mut out) }
+    else if part == B_BODY { b_body(mut m, mut out, hi) }
+    else if part == B_FRONT || part == B_TRUNK {
+        b_caps(mut m, mut out, part == B_TRUNK)
+        if part == B_FRONT && hi { b_intake(mut m, mut out) }
+    } else if part == B_HOOD || part == B_DECK_BRACES {
+        b_braces(mut m, mut out, part == B_HOOD)
+    } else if part == B_LEFT || part == B_RIGHT {
+        b_door(mut m, mut out, if part == B_LEFT { -1.0 } else { 1.0 })
+    } else if part == B_DIALS || part == B_DEAD {
+        b_instruments(mut m, mut out)
+    } else if part == B_NEEDLE {
+        m.st = b_amber()
+        mb_quad(mut m, mut out, v(-0.005,-0.008,-0.0017),v(-0.005,-0.008,0.0017),v(-0.005,0.036,0.0006),v(-0.005,0.036,-0.0006))
+    } else if part == B_STEERING { b_steering(mut m, mut out) }
+    else if part == B_BOOT { b_boot(mut m, mut out) }
+    else if part == B_WHEEL { b_spokes(mut m, mut out, lod,radius) }
+    if m.count > out.len() { return Size { code: -6, v: m.count, i: 0 } }
+    let q = assemble(out[..m.count],true,mut verts,mut idx)
+    if q.code != 0 && q.code != -3 { return q }
+    if part == B_DRIVER || part == B_PASSENGER {
+        b_bolster(mut q, mut verts, mut idx,if part == B_DRIVER { -1.0 } else { 1.0 })
+    } else if part == B_WHEEL {
+        b_rim(mut q, mut verts, mut idx,lod,radius)
+    } else if part == B_FRONT || part == B_TRUNK {
+        b_panel(mut q, mut verts, mut idx,part == B_TRUNK,hi)
+    } else if part == B_REAR {
+        b_pipes(mut q, mut verts, mut idx)
+    } else if part >= B_LAMP_L && part <= B_LIGHT_R {
+        b_lamp(mut q, mut verts, mut idx,if part == B_LAMP_L || part == B_LIGHT_L { -1.0 } else { 1.0 },part >= B_LIGHT_L)
+    } else if part == B_DEAD && q.code == 0 {
+        for k in 0u64..q.v {
+            if verts[k].mat != 16 { continue }
+            verts[k].mat = 0
+            verts[k].emis = 0
+            verts[k].red = verts[k].red/3
+            verts[k].green = verts[k].green/3
+            verts[k].blue = verts[k].blue/3
+        }
+    }
+    q
+}

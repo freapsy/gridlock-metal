@@ -1,0 +1,248 @@
+namespace mesh
+
+// The generic CAR1 decoder supplies positions, normals and fallback materials.
+// Only this module knows the Bandit's donor material names and cut lines.
+priv fn b_finish(slot: i32, name: [u8]) -> Finish {
+    if name.eq("Paint_Orange") { return finish(0xffffff,17,0.31,0.0,42.0/255.0) }
+    if name.eq("Paint_Black") { return finish(0x1e2024,17,0.40,0.0,1.0) }
+    if name.eq("Mesh_Hex") { return finish(0x24272b,0,0.38,0.0,246.0/255.0) }
+    if name.eq("Grille_Frame") { return finish(0x666970,7,0.27,0.0,0.65) }
+    if name.eq("Lens_Red") { return finish(0x970808,0,0.12,0.0,245.0/255.0) }
+    if name.eq("Lamp_Black") { return finish(0x121418,7,0.26,0.0,0.54) }
+    if name.eq("Skin") { return finish(0x28252a,0,0.56,0.0,0.0) }
+    if name.eq("Screens") { return b_recess() }
+    if name.eq("Seat") { return finish(0x242126,0,0.43,0.0,0.18) }
+    if name.eq("Seat_Insert") { return finish(0x60271e,11,0.69,0.0,0.0) }
+    if name.eq("Headliner_Dark") { return finish(0x302e2e,11,0.9,0.0,0.0) }
+    if name.eq("Piano") && (slot == 1 || slot == 2) { return b_graphite() }
+    finish(0,-1,0.0,0.0,0.0)
+}
+
+// Reject hard corners. A chord between adjacent points should bisect the
+// endpoint normals. Use that error to correct quantisation of signed bytes.
+priv fn b_normals(mut verts: [Vertex], idx: [u32]) needs { Geometry } {
+    let offsets = Vec.with_capacity<V3>(verts.len())
+    let weights = Vec.with_capacity<f32>(verts.len())
+    for i in 0u64..verts.len() {
+        offsets.push(zero())
+        weights.push(0.0)
+    }
+    for t in 0u64..(idx.len()/3) {
+        for k in 0u64..3u64 {
+            let a = idx[3*t+k].to_u64()
+            let b = idx[3*t+(k+1)%3].to_u64()
+            let edge = sub(verts[b].p,verts[a].p)
+            let r = dot(edge,edge)
+            let turn = dot(verts[a].n,verts[b].n)
+            if r < 0.000025 || r > 0.16 || turn < 0.975 { continue }
+            let e = scale(edge,1.0/Geometry.sqrt(r))
+            let err = dot(add(verts[a].n,verts[b].n),e)
+            let w = b_smooth(0.975,0.999,turn)*b_smooth(0.048,0.009,absolute(err))
+            let correction = scale(e,w*err)
+            offsets[a] = add(offsets[a],correction)
+            offsets[b] = add(offsets[b],correction)
+            weights[a] += w
+            weights[b] += w
+        }
+    }
+    for i in 0u64..verts.len() {
+        verts[i].n = norm(sub(verts[i].n,scale(offsets[i],0.8/(0.95+weights[i]))))
+    }
+}
+priv fn b_valid(verts: [Vertex], idx: [u32]) -> bool {
+    if idx.len()%3 != 0 { return false }
+    for i in 0u64..idx.len() {
+        if idx[i].to_u64() >= verts.len() { return false }
+    }
+    true
+}
+
+@export("grid_bandit_import")
+pub fn grid_bandit_import(slot: i32, name: [u8], hi: bool, mut verts: [Vertex], mut idx: [u32]) -> i64 needs { Geometry } {
+    if !b_valid(verts,idx) { return -1 }
+    if hi && name.eq("Projector") { return 0 }
+    let st = b_finish(slot,name)
+    let lens = name.eq("Lens_Red")
+    let grille = name.eq("Mesh_Hex")
+    let plinth = slot == 2 && name.eq("Plastic")
+    if hi && st.mat == 17 { b_normals(mut verts,idx) }
+    for i in 0u64..verts.len() {
+        let p = verts[i].p
+        if st.mat >= 0 {
+            verts[i].red = b8(st.col.x)
+            verts[i].green = b8(st.col.y)
+            verts[i].blue = b8(st.col.z)
+            verts[i].mat = st.mat.to_u8()
+            verts[i].rough = b8(st.rough)
+            verts[i].emis = b8(st.emis)
+            verts[i].param = b8(st.param)
+        }
+        if lens {
+            let z = absolute(p.z)
+            verts[i].u = z-(if z < 0.335 { 0.240 } else if z < 0.525 { 0.4295 } else { 0.619 })
+            verts[i].v = p.y-0.828
+        } else if grille {
+            verts[i].u = p.z
+            verts[i].v = p.y
+        } else if plinth {
+            verts[i].p.z *= 0.68
+        }
+    }
+    if hi && name.eq("LED") {
+        let used = 0u64
+        for t in 0u64..(idx.len()/3) {
+            if verts[idx[t*3].to_u64()].p.y >= 0.56 { continue }
+            for k in 0u64..3u64 {
+                idx[used] = idx[t*3+k]
+                used += 1
+            }
+        }
+        return used.to_i64()
+    }
+    idx.len().to_i64()
+}
+
+priv fn b_owner(slot: i32, name: [u8], p: V3) -> i32 {
+    let seat = if p.z < 0.0 { B_DRIVER } else { B_PASSENGER }
+    let door = if p.z < 0.0 { B_LEFT } else { B_RIGHT }
+    let z = absolute(p.z)
+    if slot != 0 { return if z < 0.65 { seat } else { door } }
+    if name.eq("Seat") && z > 0.70 { return door }
+    if name.eq("Seat") || name.eq("Seat_Insert") {
+        if z > 0.10 && (p.x > -0.565 || (p.x > -0.74 && p.y > 0.59)) { return seat }
+        return B_BODY
+    }
+    if name.eq("Lamp_Black") { return if p.z < 0.0 { B_LAMP_L } else { B_LAMP_R } }
+    if name.eq("Gap") {
+        if absolute(p.x-1.544) < 0.009 && p.y > 0.968 && z < 0.16 { return B_HOOD }
+        if p.x > 2.16 && p.y > 0.303 && p.y < 0.525 { return B_FRONT }
+        return B_BODY
+    }
+    if name.eq("Chrome") {
+        if p.x > 1.5 { return B_HOOD }
+        if p.x < -0.6 && p.y > 0.92 { return seat }
+        if p.y < 0.65 { return B_BODY }
+    }
+    if name.eq("Trim") && (p.y < 0.64 || p.x < 0.12) { return B_BODY }
+    B_DASH
+}
+priv fn b_root(mut groups: Vec<u64>, start: u64) -> u64 {
+    let at = start
+    while groups[at] != at {
+        let skip = groups[groups[at]]
+        groups[at] = skip
+        at = skip
+    }
+    at
+}
+
+// A connected island must move with exactly one part. The caller only
+// remaps indices into its own mesh storage after we assign every vertex.
+@export("grid_bandit_route")
+pub fn grid_bandit_route(slot: i32, name: [u8], verts: [Vertex], idx: [u32], mut route: [i32]) -> i32 {
+    if slot == 0 {
+        if !(name.eq("Gap") || name.eq("Lamp_Black") || name.eq("Chrome") || name.eq("Seat") ||
+             name.eq("Seat_Insert") || name.eq("Screens") || name.eq("Screen_Edge") || name.eq("Alu") || name.eq("Trim")) { return 0 }
+    } else if (slot != 5 && slot != 6) || !name.eq("Trim") { return 0 }
+    if route.len() < verts.len() || !b_valid(verts,idx) { return -1 }
+    let groups = Vec.with_capacity<u64>(verts.len())
+    let centre = Vec.with_capacity<V3>(verts.len())
+    let weight = Vec.with_capacity<u64>(verts.len())
+    for i in 0u64..verts.len() {
+        groups.push(i)
+        centre.push(zero())
+        weight.push(0)
+        route[i] = B_BODY
+    }
+    for t in 0u64..(idx.len()/3) {
+        let a = b_root(mut groups,idx[t*3].to_u64())
+        let b = b_root(mut groups,idx[t*3+1].to_u64())
+        let c = b_root(mut groups,idx[t*3+2].to_u64())
+        groups[b] = a
+        groups[c] = a
+    }
+    for i in 0u64..idx.len() {
+        let j = idx[i].to_u64()
+        let root = b_root(mut groups,j)
+        centre[root] = add(centre[root],verts[j].p)
+        weight[root] += 1
+    }
+    for i in 0u64..verts.len() {
+        if weight[i] > 0 { route[i] = b_owner(slot,name,scale(centre[i],1.0/weight[i].to_f32())) }
+    }
+    for i in 0u64..verts.len() {
+        let root = b_root(mut groups,i)
+        route[i] = route[root]
+    }
+    1
+}
+
+// Reverse winding and retain the donor UVs on the inner skins of both lids.
+@export("grid_bandit_lining")
+pub fn grid_bandit_lining(src: [Vertex], faces: [u32], mut verts: [Vertex], mut idx: [u32]) -> Size needs { Geometry } {
+    if !b_valid(src,faces) { return failure(-1) }
+    if verts.len() < src.len() || idx.len() < faces.len() { return failure(-3) }
+    let back = Vec.with_capacity<u32>(src.len())
+    for i in 0u64..src.len() { back.push(0xffffffffu32) }
+    let q = Size { code: 0, v: 0, i: 0 }
+    for t in 0u64..(faces.len()/3) {
+        let a = faces[t*3].to_u64()
+        let b = faces[t*3+1].to_u64()
+        let c = faces[t*3+2].to_u64()
+        if src[a].mat != 17 || src[a].n.y+src[b].n.y+src[c].n.y < 1.6 { continue }
+        for j in [a,c,b] {
+            if back[j] == 0xffffffffu32 {
+                back[j] = q.v.to_u32()
+                let p = src[j]
+                verts[q.v] = vert(sub(p.p,v(0.0,0.011,0.0)),norm(scale(p.n,-1.0)),p.u,p.v,b_ash(),trans(zero()))
+                q.v += 1
+            }
+            idx[q.i] = back[j]
+            q.i += 1
+        }
+    }
+    q
+}
+
+@export("grid_bandit_road")
+pub fn grid_bandit_road(mut verts: [Vertex], radius: f32) {
+    for i in 0u64..verts.len() {
+        let pt = verts[i]
+        if pt.mat != 17 { continue }
+        let k = b_smooth(radius*1.7,radius*0.5,pt.p.y)
+        if pt.param == 42 { k *= 0.24 }
+        verts[i].red = b8(pt.red.to_f32()/255.0*(1.0-0.26*k))
+        verts[i].green = b8(pt.green.to_f32()/255.0*(1.0-0.31*k))
+        verts[i].blue = b8(pt.blue.to_f32()/255.0*(1.0-0.38*k))
+    }
+}
+
+@export("grid_bandit_tail")
+pub fn grid_bandit_tail(brake: bool) -> Finish {
+    if brake { finish(0xb00a03,16,0.08,0.19,245.0/255.0) }
+    else { finish(0xd21014,16,0.08,0.12,245.0/255.0) }
+}
+
+test "Bandit islands follow their articulated parts" {
+    assert b_owner(5,"Trim",v(-0.2,0.4,-0.6)) == B_DRIVER
+    assert b_owner(6,"Trim",v(-0.2,0.4,0.8)) == B_RIGHT
+    assert b_owner(0,"Seat",v(-0.3,0.7,0.4)) == B_PASSENGER
+    assert b_owner(0,"Seat_Insert",v(-1.1,0.5,-0.35)) == B_BODY
+    assert b_owner(0,"Lamp_Black",v(2.3,0.72,-0.7)) == B_LAMP_L
+    assert b_owner(0,"Gap",v(1.544,1.0,0.05)) == B_HOOD
+    assert b_owner(0,"Gap",v(2.2,0.4,-0.1)) == B_FRONT
+    assert b_owner(0,"Screens",v(0.25,0.8,0.0)) == B_DASH
+}
+test "Bandit paint, optics and grille tags match the shader" {
+    let coat = b_finish(0,"Paint_Orange")
+    assert coat.mat == 17 && b8(coat.param) == 42
+    assert b8(b_finish(2,"Lens_Red").param) == 245
+    assert b8(b_finish(1,"Mesh_Hex").param) == 246
+    assert b_finish(0,"unknown").mat == -1
+}
+test "Bandit size pass continues across subsequent surfaces" {
+    let q = Size { code: 0, v: 4, i: 6 }
+    assert !b_room(mut q,2,6,5,12)
+    assert !b_room(mut q,6,3,12,15)
+    assert q.code == -3 && q.v == 12 && q.i == 15
+}

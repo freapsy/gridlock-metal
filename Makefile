@@ -49,6 +49,10 @@ build/rubble.o: src/rubble.cpp src/rubble.h
 	$(CXX) -O2 -DNDEBUG -Ithird_party/jolt -c $< -o $@
 build/%.o: src/%.mm src/gfx.h src/pad.h
 	$(CXX) -O2 -fobjc-arc -c $< -o $@
+# The M4 car benchmark should use the release host's optimization level.
+build/bandit_parts.o: tests/look.cpp
+build/bandit.o: tests/bandit.cpp tests/look.cpp $(GAME) $(wildcard tests/*.h) build/grid.h
+	$(CXX) $(HOST) -O2 -c $< -o $@
 build/%.o: tests/%.cpp $(GAME) $(wildcard tests/*.h) build/grid.h
 	$(CXX) $(HOST) -O1 -c $< -o $@
 $(TESTS): build/%: build/%.o $(SYS)

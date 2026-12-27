@@ -32,14 +32,14 @@ pub fn car_glass(mut damage: CarDamage, pane: CarPartBox, a: f32, b: f32, local:
 @derive(Copy) @repr(C) pub struct CarBreakInput {
     velocity: DynamicsVec, spin: DynamicsVec, arm: DynamicsVec, kick: DynamicsVec
     mesh_centre: DynamicsVec, mesh_half: DynamicsVec
-    timer: f32, car: bool, wrecked: bool
+    timer: f32, car: bool, wrecked: bool, split_lamp: bool = false
 }
 
 @repr(C) pub struct CarBreakEffects {
     groups: i32 = 0, shards: i32 = 0, spread: f32 = 0.0
     shard_velocity: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
     volume: f32 = 0.0, pitch: f32 = 0.0, sound_seed: u32 = 0, cooldown: f32 = 0.0
-    debris: bool = false, housing: bool = false, advance: f32 = 0.0
+    debris: bool = false, housing: bool = false, use_panel: bool = false, advance: f32 = 0.0
     centre: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
     half: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
     mass: f32 = 0.0
@@ -83,6 +83,12 @@ pub fn car_break(mut damage: CarDamage, mut g: Rng, part: u64, shape: CarPartBox
             fx.housing = true
             fx.advance = 0.1
             fx.half = part_point(0.12,0.10,0.21)
+            if hit.split_lamp && hit.mesh_half.x > 0.0 {
+                fx.use_panel = true
+                fx.centre = hit.mesh_centre
+                fx.half = hit.mesh_half
+                fx.advance = 0.0
+            }
             fx.mass = 3.0
             fx.velocity = dyn_add(speed,dyn_mul(hit.kick,0.6))
             fx.spin = break_spin(mut g,5.0)

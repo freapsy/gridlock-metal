@@ -1,0 +1,188 @@
+namespace mesh
+
+// The same pivot drives the instrument face and the moving needle.
+@export("grid_bandit_pivot")
+pub fn bandit_pivot(speed: bool) -> V3 { b_dial(speed) }
+priv fn b_dial(speed: bool) -> V3 {
+    v(0.269,0.953,if speed { -0.283 } else { -0.437 })
+}
+priv fn b_mark(mut m: Builder, mut out: [Command], p: V3, h: f32, w: f32) needs { Geometry } {
+    let u = v(0.0,0.0,w)
+    let t = v(0.0,h,0.0)
+    mb_quad(mut m, mut out, sub(sub(p,u),t),sub(add(p,u),t),add(add(p,u),t),add(sub(p,u),t))
+}
+priv fn b_numeral(mut m: Builder, mut out: [Command], p: V3, digit: i32, size: f32) needs { Geometry } {
+    let bits = [63u32,6,91,79,102,109,125,7,127,111]
+    let dx = [0.0f32,1.0,1.0,0.0,-1.0,-1.0,0.0]
+    let dy = [2.0f32,1.0,-1.0,-2.0,-1.0,1.0,0.0]
+    for j in 0u64..7u64 {
+        if (bits[digit.to_u64()] & (1u32 << j.to_u32())) == 0 { continue }
+        let vertical = dx[j] != 0.0
+        b_mark(mut m, mut out, add(p,v(0.0,dy[j]*size,dx[j]*size)),size*(if vertical { 1.0 } else { 0.20 }),size*(if vertical { 0.20 } else { 1.0 }))
+    }
+}
+priv fn b_face(mut m: Builder, mut out: [Command], r: f32, grad: i32) needs { Geometry } {
+    m.st = b_satin()
+    b_cyl(mut m, mut out, v(0.012,0.0,0.0),v(0.002,0.0,0.0),r*1.04,r,32)
+    m.st = b_recess()
+    b_cyl(mut m, mut out, v(0.0021,0.0,0.0),zero(),r*0.95,r*0.93,32)
+    for j in 0i32..=40i32 {
+        let a = gridlock.bandit_sweep()*(j.to_f32()/40.0-0.5)
+        let n = v(0.0,Geometry.cos(a),Geometry.sin(a))
+        let tangent = v(0.0,-Geometry.sin(a),Geometry.cos(a))
+        let major = j%5 == 0
+        let t = scale(tangent,r*(if major { 0.023 } else { 0.011 }))
+        let p = v(-0.00045,0.0,0.0)
+        let start = add(p,scale(n,r*(if major { 0.731 } else { 0.805 })))
+        let end = add(p,scale(n,r*0.883))
+        m.st = if grad == 1 && j >= 32 { b_amber() } else { b_ivory() }
+        mb_quad(mut m, mut out, sub(start,t),add(start,t),add(end,t),sub(end,t))
+        if !major || grad == 0 { continue }
+        let num = j/5*grad
+        let sz = r*(if grad == 1 { 0.041 } else { 0.027 })
+        let c = add(p,scale(n,r*0.554))
+        let step = v(0.0,0.0,3.35*sz)
+        let half = v(0.0,0.0,1.67*sz)
+        if num >= 100 { b_numeral(mut m, mut out, sub(c,step),num/100,sz) }
+        if num >= 10 { b_numeral(mut m, mut out, if num >= 100 { c } else { sub(c,half) },num/10%10,sz) }
+        b_numeral(mut m, mut out, if num >= 100 { add(c,step) } else if num >= 10 { add(c,half) } else { c },num%10,sz)
+    }
+    m.st = b_iron()
+    b_cyl(mut m, mut out, v(-0.001,0.0,0.0),v(-0.004,0.0,0.0),r*0.123,r*0.117,12)
+}
+priv fn b_instruments(mut m: Builder, mut out: [Command]) needs { Geometry } {
+    m.xf = trans(b_dial(false))
+    b_face(mut m, mut out, 0.044,1)
+    m.xf = trans(b_dial(true))
+    b_face(mut m, mut out, 0.044,30)
+    m.xf = trans(zero())
+    m.st = b_ivory()
+    let label = [4i32,2,7]
+    for j in 0u64..3u64 { b_numeral(mut m, mut out, v(0.277,0.956,-0.372+0.012*j.to_f32()),label[j],0.003) }
+    m.st = b_enamel()
+    b_mark(mut m, mut out, v(0.277,0.939,-0.36),0.001,0.019)
+    for z in [-0.61f32,0.61f32,-0.12f32,0.12f32] {
+        let side = absolute(z) > 0.2
+        let x: f32 = if side { 0.269 } else { 0.327 }
+        let y: f32 = if side { 0.861 } else { 0.710 }
+        m.st = b_recess()
+        b_cyl(mut m, mut out, v(x+0.022,y,z),v(x,y,z),0.038,0.037,20)
+        m.st = b_iron()
+        for i in -2i32..=2i32 {
+            b_box(mut m, mut out, v(x-0.001,y+i.to_f32()*0.011,z),v(0.002,0.002,if i == -2 || i == 2 { 0.027 } else { 0.034 }))
+        }
+        m.st = b_satin()
+        b_box(mut m, mut out, v(x-0.004,y,z),v(0.003,0.002,0.011))
+    }
+    // Three auxiliary gauges on an inclined centre panel.
+    let centre = compose(trans(v(0.261,0.964,0.0)),rot_z(-0.14),true)
+    for j in [-1.0f32,0.0f32,1.0f32] {
+        m.xf = compose(centre,trans(v(0.0,0.0,j*0.089)),true)
+        b_face(mut m, mut out, 0.037,0)
+        m.xf = compose(m.xf,rot_x(0.58*j-0.27),true)
+        m.st = b_amber()
+        b_mark(mut m, mut out, v(-0.004,0.011,0.0),0.017,0.001)
+    }
+    m.xf = centre
+    for i in 0i32..13i32 {
+        m.st = if i >= 10 { b_amber() } else { b_ivory() }
+        b_mark(mut m, mut out, v(-0.001,-0.054,(i-6).to_f32()*0.017),0.002,0.007)
+    }
+    m.st = b_satin()
+    b_mark(mut m, mut out, v(-0.001,0.055,0.0),0.0007,0.112)
+    m.xf = trans(zero())
+    for z in [-0.047f32,0.047f32] {
+        m.st = b_iron()
+        b_cyl(mut m, mut out, v(0.352,0.71,z),v(0.306,0.71,z),0.025,0.022,16)
+        m.st = b_satin()
+        b_cyl(mut m, mut out, v(0.314,0.71,z),v(0.308,0.71,z),0.023,0.023,16)
+        m.st = b_ivory()
+        b_mark(mut m, mut out, v(0.305,0.725,z),0.003,0.0015)
+    }
+    for i in -3i32..=3i32 {
+        m.st = if i == 0 { b_enamel() } else { b_graphite() }
+        mb_roundBox(mut m, mut out, v(0.284,0.812,0.038*i.to_f32()),v(0.011,0.013,0.016),0.002)
+        m.st = b_ivory()
+        b_mark(mut m, mut out, v(0.272,0.814,0.038*i.to_f32()),0.0009,if i == 0 { 0.009 } else { 0.005 })
+    }
+}
+priv fn b_steering(mut m: Builder, mut out: [Command]) needs { Geometry } {
+    m.st = b_enamel()
+    b_cyl(mut m, mut out, v(0.0,0.998,-0.06),v(0.0,0.998,0.06),0.081,0.081,10)
+    for z in [-0.55f32,0.55f32] {
+        m.st = b_satin()
+        mb_roundBox(mut m, mut out, v(0.044,0.054,z),v(0.055,0.115,0.174),0.038)
+        m.st = b_ash()
+        mb_roundBox(mut m, mut out, v(-0.008,0.054,z),v(0.024,0.086,0.148),0.016)
+    }
+    b_badge(mut m, mut out, v(-0.013,0.0,0.0),v(-1.0,0.0,0.0),2.42)
+}
+priv fn b_dash(mut m: Builder, mut out: [Command]) needs { Geometry } {
+    m.st = b_recess()
+    mb_roundBox(mut m, mut out, v(0.276,0.954,-0.36),v(0.004,0.048,0.135),0.003)
+    m.xf = compose(trans(v(0.271,0.964,0.0)),rot_z(-0.14),true)
+    mb_roundBox(mut m, mut out, zero(),v(0.005,0.079,0.145),0.004)
+    m.xf = trans(zero())
+    m.st = b_graphite()
+    b_box(mut m, mut out, v(0.303,0.81,0.0),v(0.017,0.021,0.139))
+    m.st = b_wine()
+    b_box(mut m, mut out, v(0.282,0.837,0.0),v(0.003,0.002,0.504))
+    b_badge(mut m, mut out, v(0.285,0.817,0.39),v(-1.0,0.0,0.0),0.63)
+}
+priv fn b_seat(mut m: Builder, mut out: [Command], side: f32) needs { Geometry } {
+    m.st = b_graphite()
+    for z in [-0.135f32,0.135f32] { b_box(mut m, mut out, v(-0.235,0.33,0.37*side+z),v(0.202,0.023,0.021)) }
+    for s in [-1.0f32,1.0f32] {
+        m.st = b_ash()
+        mb_ball(mut m, mut out, v(-0.194,0.491,side*0.37+s*0.199),v(0.206,0.054,0.045),12,6)
+        m.st = b_wine()
+        mb_tube(mut m, mut out, [v(-0.366,0.52,0.37*side+s*0.18),v(-0.353,0.646,0.37*side+s*0.178),
+               v(-0.414,0.782,0.37*side+s*0.171),v(-0.457,0.875,0.37*side+s*0.158),
+               v(-0.529,0.93,0.37*side+s*0.148)],0.0028,5)
+    }
+    m.st = b_graphite()
+    b_cyl(mut m, mut out, v(-0.339,0.398,side*0.584),v(-0.339,0.398,side*0.652),0.046,0.042,14)
+    m.st = b_iron()
+    b_cyl(mut m, mut out, v(-0.339,0.398,side*0.651),v(-0.339,0.398,side*0.657),0.024,0.024,12)
+    mb_roundBox(mut m, mut out, v(-0.178,0.385,side*0.644),v(0.07,0.015,0.012),0.008)
+    b_badge(mut m, mut out, v(-0.591,1.116,0.37*side),v(1.0,0.0,0.0),0.54)
+}
+priv fn b_door(mut m: Builder, mut out: [Command], s: f32) needs { Geometry } {
+    m.st = b_wine()
+    mb_roundBox(mut m, mut out, v(-0.105,0.752,s*0.812),v(0.393,0.073,0.032),0.026)
+    m.st = b_ash()
+    mb_roundBox(mut m, mut out, v(-0.115,0.807,s*0.785),v(0.35,0.004,0.007),0.003)
+    m.st = b_graphite()
+    mb_roundBox(mut m, mut out, v(-0.105,0.753,s*0.768),v(0.148,0.036,0.013),0.012)
+    m.st = b_satin()
+    b_cyl(mut m, mut out, v(-0.177,0.741,s*0.754),v(-0.011,0.769,s*0.746),0.008,0.014,8)
+    m.st = b_iron()
+    b_cyl(mut m, mut out, v(0.326,0.419,0.796*s),v(0.326,0.419,0.779*s),0.071,0.07,20)
+    m.st = b_recess()
+    b_cyl(mut m, mut out, v(0.326,0.419,0.78*s),v(0.326,0.419,0.776*s),0.062,0.062,20)
+    m.st = b_iron()
+    for j in -3i32..=3i32 {
+        let i = j.to_f32()
+        b_box(mut m, mut out, v(0.326,0.419+i*0.014,0.774*s),v(0.058-0.003*i*i,0.0015,0.001))
+    }
+}
+priv fn b_rails(mut m: Builder, mut out: [Command]) needs { Geometry } {
+    for s in [-1.0f32,1.0f32] {
+        m.st = b_graphite()
+        for z in [-0.139f32,0.139f32] { b_box(mut m, mut out, v(-0.236,0.223,s*0.37+z),v(0.245,0.014,0.026)) }
+        m.st = b_iron()
+        b_box(mut m, mut out, v(-0.082,0.242,s*0.773),v(0.516,0.008,0.039))
+        m.st = b_wine()
+        b_box(mut m, mut out, v(-0.082,0.251,s*0.776),v(0.435,0.001,0.004))
+    }
+    m.st = b_satin()
+    b_post(mut m, mut out, v(0.052,0.658,0.0),0.019,0.014,14)
+    m.st = b_graphite()
+    mb_roundBox(mut m, mut out, v(0.24,0.601,0.0),v(0.064,0.006,0.084),0.004)
+    for z in [-0.046f32,0.046f32] {
+        m.st = b_satin()
+        b_post(mut m, mut out, v(0.234,0.607,z),0.025,0.01,16)
+        m.st = b_ash()
+        b_post(mut m, mut out, v(0.234,0.617,z),0.021,0.006,16)
+    }
+}
