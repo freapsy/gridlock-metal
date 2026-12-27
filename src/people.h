@@ -454,7 +454,8 @@ static void drawPerson(MB &m, const Skel &s, const Look &L0, int lod, Bodies::Fa
   }
 
   const size_t bodyStart = m.out->v.size();
-  const bool drawn = gBodies.draw(m, s, L, T, lod, face);
+  const Bodies::Part *outfit = nullptr;
+  const bool drawn = gBodies.draw(m, s, L, T, lod, face, &outfit);
   if (drawn && L.fem && L.suit == Bodies::SU_BARE && !gBodies.beachParts.empty()) return;
   if (lod > 1) {  // a small figure: six tubes, a head and whatever has a strong outline
     vec3 body = L.wear & WR_VEST ? vec3{.80f, .30f, .04f} : T;
@@ -809,13 +810,11 @@ if (Q) {
     m.loft(r, 6, Q ? 18 : 10, true, .62f);
     }
     m.X = mat4();
-    if (!lod) {
+    if (!lod && drawn && outfit) {
       // Fit the padded harness to the clothed shoulders after skinning. The
       // dominant bone excludes the forearms when a hand crosses the chest.
-      const uint32_t key = Bodies::hash(L);
-      const auto &body = gBodies.body[gBodies.pick(L, key)];
-      const auto *suit = Bodies::find(body.suit, Bodies::suitOf(L, key), 0);
-      const auto &vertices = (suit ? *suit : body.suit[0].lod[0]).v;
+      // Skinning compacts dressed parts. Use the actual submitted order.
+      const auto &vertices = outfit->v;
       // Topology never changes during a suit's lifetime. Skip face, shoes,
       // fingers and legs on subsequent frames. Part indices are 16-bit.
       static std::unordered_map<const Bodies::BVtx *, std::vector<uint16_t>> torsoNodes;

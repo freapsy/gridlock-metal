@@ -533,6 +533,10 @@ void main(){ vec3 p=aP,n=aN.xyz,sq=vec3(0.); float amt=0.; int m=int(aM.x*255.+.
 #ifdef COLOUR
   w.xyz+=uHeldOrigin;
   vN=vec4(dot(aI0.xyz,n),dot(aI1.xyz,n),dot(aI2.xyz,n),amt); vec3 c=aC.rgb; if(m==17&&aTint.w>0.&&aM.w<.5||m==25&&aTint.w<0.||aTint.w<-1.5) c*=aTint.rgb; c=pow(c,vec3(2.2)); c*=.94-.30*pow(dot(c,vec3(.33)),1.5); vC=vec4(c,m==31&&int(aM.z*255.+.5)==0?aC.a:aM.y); if(m==6&&aUV.x>=60.) vC.rgb=aTint.rgb;  // skin: how much of it is his own hand, or a beard
+  // The scanned sheets supply roughness themselves. Reserve 255 for
+  // tinted street variants, leaving both calibrated player looks neutral.
+  if(m==31&&int(aM.z*255.+.5)==0&&aM.w>199.5/255.&&aM.w<205.5/255.)
+    vC.rgb=aM.y>.98?pow(vec3(clamp(aC.r/.6,.34,1.15)),vec3(1.76,1.52,1.48)):vec3(1.);
 #ifdef P_CUT
   if(strand) vC.rgb=aTint.rgb*(.80+.40*aM.z);
 #endif
@@ -1721,6 +1725,7 @@ void main(){
         N=normalize(mix(N,smoothN,scatter_));
         rough=min(sqrt(rough*rough+.13),1.);
       }
+      alb*=vC.rgb;
     }
     else if(studyLayer==216){         // his knitted shorts
       alb=lin(HERO(uv,8.).rgb)*1.12; rough=.88; spec=.022;

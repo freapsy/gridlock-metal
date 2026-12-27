@@ -15,6 +15,7 @@ namespace gridlock
     bulk: f32, belly: f32, sole: f32, time: f32, pain: f32
     fem: bool, shaped: bool, puffer: bool, grip_left: bool, grip_right: bool
     relaxed_bind: bool = false
+    pedestrian: bool = false
 }
 
 priv const BONE_ARM: u64 = 5

@@ -1,0 +1,130 @@
+namespace gridlock
+
+// The wardrobe handle can change. Colours of clothes, work uniforms, hats and
+// the order of the crowd in the draw list must not enter the facial seed.
+@overflow(wrap)
+priv fn portrait_key(skin: DynamicsVec, scale: f32, bulk: f32, fem: bool) -> u32 {
+    let h = if fem { 2166136261u32 } else { 1629420841u32 }
+    for k in [skin.x, skin.y, skin.z, scale, bulk] {
+        h = (h ^ (clamp(k,0.0,2.0)*65536.0).to_u32()) * 16777619u32
+    }
+    h ^ (h >> 16)
+}
+
+@export("grid_ped_portrait_key")
+pub fn ped_portrait_key(l: PedLook) -> u32 {
+    portrait_key(l.skin,l.scale,l.bulk,l.fem)
+}
+
+
+// A common, slightly oval neck section. Inside the overlap the two skins
+// taper in opposite directions and follow the same joint when looking up.
+@export("grid_ped_neck")
+pub fn ped_neck(eye: DynamicsVec, mut vertices: [SkinVertex], upper: bool) needs { Math } {
+    for i in 0u64..vertices.len() {
+        let v = vertices[i]
+        if v.slot != 0u8 { continue }
+        let y = v.p[1].to_f32()/20000.0-eye.y
+        // Preserve the original neckline and shoulder weights right up to
+        // the shirt. Only the free neck above the collar can move.
+        if y < -0.162 || y > -0.102 || (!upper && y < -0.141) { continue }
+        let axis = eye.x - 0.087
+        let dx = v.p[0].to_f32()/20000.0-axis
+        let z = v.p[2].to_f32()/20000.0
+        let r = Math.sqrt(dx*dx+z*z)
+        if r < 0.012 || r > 0.082 { continue }
+        let blend = if upper { smooth(-0.103,-0.119,y) } else { smooth(-0.141,-0.127,y) }
+        let side = if upper { 1.0 } else { -1.0 }
+        let reach = 0.047 + side * clamp(y+0.125,-0.015,0.015)*0.38
+        let x1 = mix(dx,dx*reach/r,blend)+axis
+        let z1 = mix(z,z*reach*0.93/r,blend)
+        vertices[i].p[0] = (x1*20000.0).to_i32().to_i16()
+        vertices[i].p[2] = (z1*20000.0).to_i32().to_i16()
+        let n = contact_unit(body_vec(mix(v.n[0].to_f32()/127.0,dx/r,blend),
+            v.n[1].to_f32()/127.0*(1.0-blend),mix(v.n[2].to_f32()/127.0,z/r,blend)))
+        vertices[i].n = [(n.x*127.0).to_i32().to_i8(),(n.y*127.0).to_i32().to_i8(),(n.z*127.0).to_i32().to_i8()]
+        // The street neck is much shorter in bind space. A hard switch
+        // to the neck bone pulls the last row away from the jaw on turns.
+        let head = smooth(-0.141,-0.105,y)
+        let chest = smooth(-0.119,-0.162,y)*0.65
+        let hw = (head*255.0).to_u8()
+        let cw = (chest*255.0).to_u8()
+        // body_skin stops at the first zero. Pack the active influences
+        // contiguously, including the bottom row with chest but no head.
+        let nw = 255u8-hw-cw
+        if hw == 0u8 {
+            vertices[i].b = [3u8,2u8,0u8,0u8]
+            vertices[i].w = [nw,cw,0u8,0u8]
+        } else if nw == 0u8 {
+            vertices[i].b = [4u8,2u8,0u8,0u8]
+            vertices[i].w = [hw,cw,0u8,0u8]
+        } else {
+            vertices[i].b = [3u8,4u8,2u8,0u8]
+            vertices[i].w = [nw,hw,cw,0u8]
+        }
+    }
+}
+
+// Rigid displacement preserves morph deltas and eye radius. The wardrobe
+// rig supplies all the joints below the neck, including individual fingers.
+@export("grid_ped_rebind")
+pub fn ped_rebind(source: [BodyBone], dest: [BodyBone], mut vertices: [SkinVertex]) -> bool needs { Math } {
+    if source.len() < 51 || dest.len() < 51 { return false }
+    let off = dyn_mul(dyn_sub(dest[4].e,source[4].e),20000.0)
+    for i in 0u64..vertices.len() {
+        let a = vertices[i]
+        for k in 0u64..4u64 {
+            if a.b[k] >= 51 { return false }
+        }
+        let x = a.p[0].to_i32()+off.x.to_i32()
+        let y = a.p[1].to_i32()+off.y.to_i32()
+        let z = a.p[2].to_i32()+off.z.to_i32()
+        vertices[i].p = [x.to_i16(),y.to_i16(),z.to_i16()]
+        if a.slot != 0u8 || a.p[1].to_f32()/20000.0 > source[4].e.y-0.108 {
+            vertices[i].b = [4u8,0u8,0u8,0u8]
+            vertices[i].w = [255u8,0u8,0u8,0u8]
+        }
+    }
+    ped_neck(dest[4].e, mut vertices, true)
+    true
+}
+
+test "portraits are independent of clothes and sensitive to the build" {
+    let c = body_vec(0.69,0.46,0.33)
+    let a = portrait_key(c,1.0,0.95,false)
+    assert a != portrait_key(c,1.0,0.94,false)
+    assert a != portrait_key(c,1.0,0.95,true)
+}
+
+test "street eyes keep their spacing and a short rig is rejected" {
+    provide { Math } {
+        let o = body_vec(0.0,0.0,0.0)
+        let src = [BodyBone { a:o, e:o }; 51]
+        let dst = src
+        dst[4].e = body_vec(-0.02,0.02,0.0)
+        let v = [SkinVertex { p:[20i16,0i16,600i16],uv:[0u16,0u16],n:[127i8,0i8,0i8],
+            layer:208u8,slot:6u8,pad:0u8,b:[4u8,0u8,0u8,0u8],w:[255u8,0u8,0u8,0u8] }; 2]
+        v[1].p[2] = -600i16
+        assert !ped_rebind([src[0]],dst,mut v)
+        assert ped_rebind(src,dst,mut v)
+        assert v[0].p[0] == -380i16 && v[0].p[1] == 400i16
+        assert v[0].p[2]-v[1].p[2] == 1200i16
+    }
+}
+
+test "the entire collar follows the character even far from the origin" {
+    provide { Math } {
+        let v = [SkinVertex { p:[-860i16,0i16,0i16],uv:[0u16,0u16],n:[127i8,0i8,0i8],
+            layer:205u8,slot:0u8,pad:0u8,b:[3u8,0u8,0u8,0u8],w:[255u8,0u8,0u8,0u8] }; 61]
+        for i in 0u64..61u64 { v[i].p[1] = -3240i16+i.to_i16()*20i16 }
+        ped_neck(body_vec(0.0,0.0,0.0),mut v,true)
+        for i in 0u64..61u64 {
+            let sum = 0i32
+            for k in 0u64..4u64 {
+                if v[i].w[k] == 0u8 { break }
+                sum += v[i].w[k].to_i32()
+            }
+            assert sum == 255i32
+        }
+    }
+}

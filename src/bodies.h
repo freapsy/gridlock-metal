@@ -124,8 +124,83 @@ struct Bodies {
   }
   // One explicitly selected female look. Keep the historical body IDs (including
   // body.back() for first person) and all their outfit caches in their old order.
+  // Test switch. The player and Pier outfits keep their own rigs.
+  bool streetCast = false;
+  Part pony;
+  Body streetWoman{};
+  bool street(const Look &L) const {
+    return streetCast && !L.hero && L.suit != SU_BARE && L.body < 0 &&
+           (L.fem ? !streetWoman.man.v.empty() : !body.back().man.v.empty());
+  }
   Body beach{};
   std::vector<Part> beachParts, beachFar, beachLocks;
+  // Keep the wardrobe's continuous skin below the neck. Each cut is
+  // compacted once, including its sparse expression indices.
+  template<class Keep> static bool appendCut(Part &to, const Part &from, Keep keep) {
+    std::vector<int> index(from.v.size(),-1);
+    for (size_t t=0; t+2<from.i.size(); t+=3) {
+      auto src = from.i.data()+t;
+      if (!keep(from.v[src[0]],from.v[src[1]],from.v[src[2]])) continue;
+      for(int k=0;k<3;++k) {
+        auto &j=index[src[k]];
+        if (j<0) {
+          if(to.v.size()>=65535) return false;
+          j=int(to.v.size());
+          to.v.push_back(from.v[src[k]]);
+        }
+        to.i.push_back(uint16_t(j));
+      }
+    }
+    for (auto x:from.x) if(index[x.i]>=0) {
+      x.i=uint16_t(index[x.i]);
+      to.x.push_back(x);
+    }
+    return true;
+  }
+  bool prepareWoman() {
+    if (body.size() <= 5 || beachFar.empty()) return false;
+    Body &w = streetWoman;
+    const Body &base = body[5];
+    w.fem = true;
+    w.eyePivot = beach.eyePivot + (base.e[B_HEAD] - beach.e[B_HEAD]);
+    w.eyeRadius = beach.eyeRadius;
+    for (int detail=0; detail<2; ++detail) {
+      Part &m = detail ? w.bare : w.man;
+      m = Part{};
+      const int y = int((beach.e[B_HEAD].y-.134f)*20000);
+      for (const Part &q : (detail ? beachFar : beachParts)) {
+        const auto layer = q.v.front().layer;
+        if (layer != 204 && layer != 205 && layer != 208) continue;
+        if(!appendCut(m,q,[&](const BVtx &a,const BVtx &b,const BVtx &c){
+          return std::max({a.p[1],b.p[1],c.p[1]})>=y;
+        })) return false;
+      }
+      if(m.v.empty() || !bloodCall<grid_ped_rebind>(bones(beach), B_N, bones(base), B_N, raw(m.v), m.v.size())) return false;
+    }
+    pony = Part{};
+    for(const Part &q:beachFar) {
+      const auto layer=q.v.front().layer;
+      if(layer>=209 && layer<=213 && !appendCut(pony,q,[](const auto&,const auto&,const auto&){return true;})) return false;
+    }
+    if (!bloodCall<grid_ped_rebind>(bones(beach), B_N, bones(base), B_N, raw(pony.v), pony.v.size())) return false;
+    w.suit.clear();
+    for (const Piece &piece:base.suit) {
+      w.suit.emplace_back();
+      auto &target = w.suit.back();
+      target.id = piece.id;
+      const int y=int((base.e[B_HEAD].y-.116f)*20000);
+      for(int k=0;k<2;k++) {
+        if (!appendCut(target.lod[k],piece.lod[k],[&](const BVtx &a,const BVtx &b,const BVtx &c){
+          return std::min({a.p[1],b.p[1],c.p[1]})<y &&
+                 std::max({a.p[1],b.p[1],c.p[1]})<y+175;
+        })) return false;
+        const auto pivot = vec(base.e[B_HEAD]);
+        auto &v = target.lod[k].v;
+        bloodCall<grid_ped_neck>(pivot,raw(v),v.size(),false);
+      }
+    }
+    return true;
+  }
   bool loadBeach() {
     auto bytes = unpack(std::string((const char *)FRAU_HUMAN, sizeof FRAU_HUMAN));
     if (bytes.size() < 28 || memcmp(bytes.data(), "FR03", 4)) return false;
@@ -260,6 +335,18 @@ struct Bodies {
     }
     adopt(his, finish);
     if (!loadBeach()) return false;
+    const char *preview = getenv("GRIDLOCK_NPC_PREVIEW");
+    streetCast = preview && !strcmp(preview, "1");
+    if (streetCast && !prepareWoman()) streetWoman.man = Part{};
+    // Never do the spatial clothing search when a new passer-by enters a frame.
+    if (streetCast && !body.back().man.v.empty()) {
+      const auto &man = body.back();
+      for (const Piece &outfit:man.suit) {
+        dressed(man,outfit.lod[0],1);
+        dressed(man,outfit.lod[0],2);
+        dressed(man,outfit.lod[1],3);
+      }
+    }
     if (!arms.empty()) {
       p = arms.data() + 4;
       gun.resize(u32());
@@ -692,7 +779,7 @@ struct Bodies {
 
   void pose(const Body &b, const Skel &s, const Look &L, Aff *M, float pain = 0) const {
     static_assert(sizeof(Aff) == sizeof(gridlock_BodyPlace) && sizeof(Skel) == J_N * sizeof(gridlock_DynamicsVec));
-    const gridlock_BodyPoseInput in{L.bulk, (float)L.belly, b.sole, fmodf(gTime, 2300) + hash(L) % 23, pain, bool(L.fem), L.body >= 0, L.topT == 5, bool(L.hold), L.bag > 1 && L.bag < 4, &b == &beach};
+    const gridlock_BodyPoseInput in{L.bulk, (float)L.belly, b.sole, fmodf(gTime, 2300) + hash(L) % 23, pain, bool(L.fem), L.body >= 0, L.topT == 5, bool(L.hold), L.bag > 1 && L.bag < 4, &b == &beach, street(L)};
     bloodCall<grid_body_pose>(reinterpret_cast<const gridlock_DynamicsVec *>(s.j), J_N, bones(b), b.bones, &in, reinterpret_cast<gridlock_BodyPlace *>(M), b.bones);
     if (b.bones > B_N && !L.shoeT)
       for (uint64_t q = 0; q < 2; q++) {
@@ -1112,10 +1199,11 @@ struct Bodies {
     }
     return q;
   }
-  bool draw(MB &mb, const Skel &s, const Look &L, vec3 top, int lod, Face expression) {
+  bool draw(MB &mb, const Skel &s, const Look &L, vec3 top, int lod, Face expression, const Part **outfit = nullptr) {
     if (body.empty()) return false;
     const uint32_t h = hash(L);
-    const int normalBody = pick(L, h);
+    const bool civilian = lod < 2 && street(L);
+    const int normalBody = civilian ? (L.fem ? 5 : int(body.size()) - 1) : pick(L, h);
     const bool studio = L.fem && L.suit == SU_BARE && !beachParts.empty();
     const Body &b = studio ? beach : body[normalBody];
     Aff M[B_ALL];
@@ -1135,6 +1223,7 @@ struct Bodies {
       if (const int k = gHeroN++; k < 4) gHeroAt[k] = s.j[J_PELVIS];
     Finish pal[BS_N];
     paint(L, top, pal);
+    if (civilian) pal[BS_SKIN] = S(L.skin * vec3{.88f,.82f,.80f}, M_SKIN, 1.f);
     if (studio) {
       const Face *face = lod == 0 ? &expression : nullptr;
       const vec3 sway = lod < 2 ? tress(s.j[J_HEAD], norm(flat(s.j[J_LOOK]-s.j[J_HEAD]))) : vec3{};
@@ -1163,7 +1252,9 @@ struct Bodies {
       if (lightLocks) for (const Part &q : beachFar) if (hair(q)) emit(q);
       return true;
     }
-    const Part *su = find(b.suit, suitOf(L, h), lod), *ha = find(b.hair, hairOf(L, h), lod);
+    const bool fitted = civilian && L.fem;
+    const auto &wardrobe = fitted ? streetWoman.suit : b.suit;
+    const Part *su = find(wardrobe, suitOf(L, h), lod), *ha = find(b.hair, hairOf(L, h), lod);
     const float away = len(s.j[J_HEAD] - eye);
     const float detailRange = L.hero && !R.lite ? 7.f : 3.5f;
     const bool near = !lod && away < detailRange;
@@ -1173,18 +1264,30 @@ struct Bodies {
     const float sh = dot(L.shoe, {.33f, .33f, .33f});
     const uint32_t at = (uint32_t)mb.out->v.size();
     const bool bare = L.suit == SU_BARE && !b.bare.v.empty();
-    const Part &sewn = bare ? bareAt(b, near ? 0 : lod + 1) : su ? *su : b.suit[0].lod[lod], &cloth = near && L.hero && !bare ? tailored(sewn) : sewn,
-               &worn = b.man.v.empty() || bare ? cloth : dressed(b, cloth, near ? 0 : lod + 1);
+    const Body &anatomy = fitted ? streetWoman : b;
+    const int level = civilian ? (lod ? 3 : near ? 1 : 2) : (near ? 0 : lod + 1);
+    const Part &sewn = bare ? bareAt(b, near ? 0 : lod + 1) : su ? *su : wardrobe[0].lod[lod], &cloth = near && L.hero && !bare ? tailored(sewn) : sewn,
+               &worn = b.man.v.empty() || bare ? cloth : dressed(b, cloth, level);
+    if (outfit) *outfit = &worn;
     const Face *face=lod==0 ? &expression : nullptr;
     const Gather gather{b};
     const float hi_ = std::max({L.hair.x, L.hair.y, L.hair.z}), old = hi_ > .12f && hi_ - std::min({L.hair.x, L.hair.y, L.hair.z}) < hi_ * .2f;  // grey hair
-    const Form mine = formOf(b, h, old), *form = L.body < 0 && lod < 2 && b.man.v.empty() ? &mine : nullptr;  // who was given a body keeps its face
+    const auto person = __builtin_bit_cast(gridlock_PedLook,L);
+    const uint32_t portrait = civilian ? bloodCall<grid_ped_portrait_key>(&person) : h;
+    const Form mine = formOf(b, portrait, old);
+    const Form *form = (civilian || (L.body < 0 && lod < 2 && b.man.v.empty())) ? &mine : nullptr;
     if (!expression.w[MO_DEAD]) expression.w[MO_BLINK] = std::max(expression.w[MO_BLINK], L.hero ? .08f : form ? mine.lid * .35f : .02f);  // nobody at ease holds his eyes wide open
     // Six shades of each style, fitted into the skin's existing beard byte.
     const int style = L.fem ? 0 : L.beard == 2 ? 19 : L.beard == 1 ? 5 : L.beard == 3 ? 12 : 0;
     const int shade = old ? 4 + (hi_ > .38f) : (int)clampf((pal[BS_HAIR].col.x - .055f) * 11.f, 0.f, 3.f);
     const uint8_t beardCode = style ? style + shade : 0;
-    skin(*mb.out, worn, M, pal, L.topT == 5 ? .014f : 0, face, {0, 0, 0}, 0, beardCode, lod < 2 ? &gather : nullptr, form, clothOf(L, suitOf(L, h), h), &b);  // the shader grows it on the jaw
+    skin(*mb.out, worn, M, pal, L.topT == 5 ? .014f : 0, face, {0, 0, 0}, 0, beardCode, lod < 2 ? &gather : nullptr, form, clothOf(L, suitOf(L, h), h), &anatomy);  // the shader grows it on the jaw
+    if (fitted && (only ? only == SEV_HEAD : !(sev & SEV_HEAD))) {
+      const auto &portraitMesh = !lod && away < (R.lite ? 1.55f : 2.45f) ? anatomy.man : anatomy.bare;
+      const auto first = (uint32_t)mb.out->v.size();
+      skin(*mb.out,portraitMesh,M,pal,0,face,{},0,0,nullptr,form,0,&anatomy);
+      if (who >= 0 && (holes || !shots.empty())) bleed(*mb.out,portraitMesh,first,true);
+    }
     if (bare && !lod) {
       const float tension = expression.effort < 0 ? .34f : .22f + .38f * expression.effort;
       const float breath = expression.effort < 0 ? sinf(gTime * 1.55f + h % 7) : expression.breath;
@@ -1212,7 +1315,10 @@ struct Bodies {
     // metres. Keep the low tier budget and cap the reach for distant actors.
     const bool fineHead = !mb.shadowOnly && L.hero && !lod && (away < (R.lite ? 1.35f : 3.f) ||
         (R.grade >= 2 && away < 4.5f && gDetailPixel > 0 && gDetailPixel * away < .00086f));
-    if (ha && head) {
+    if (fitted && head && hairOf(L,h)==HA_TAIL && !L.hatT && !pony.i.empty()) {
+      skin(*mb.out, pony, M, pal, 0, nullptr, tress(s.j[J_HEAD],norm(flat(s.j[J_LOOK]-s.j[J_HEAD]))),
+           b.e[B_HEAD].y-.055f,0,nullptr,form);
+    } else if (ha && head) {
       const bool every = fineHead && !gHairRaw.v.empty();
       if (every)
         if (const int k = gHairN++; k < 4) {
@@ -1228,7 +1334,7 @@ struct Bodies {
       if (lod < 2 && !every && !b.crop.i.empty()) skin(*mb.out, b.crop, M, pal, 0, nullptr, {0, 0, 0}, 0, 0, nullptr, form);
       if (!every) skin(*mb.out, *ha, M, pal, 0, nullptr, lod < 2 ? tress(s.j[J_HEAD], norm(flat(s.j[J_LOOK] - s.j[J_HEAD]))) : vec3{0, 0, 0}, lod < 2 && L.fem ? b.e[B_HEAD].y + .05f : 0, 0, nullptr, form);
     }
-    if (!lod && head) skin(*mb.out, near ? b.hairs : b.brow, M, pal, 0, face, {0, 0, 0}, 0, 0, nullptr, form);
+    if (!lod && head && !(civilian && L.fem)) skin(*mb.out, near ? b.hairs : b.brow, M, pal, 0, face, {0, 0, 0}, 0, 0, nullptr, form);
     if (fineHead && head && !b.stubble.i.empty()) skin(*mb.out, b.stubble, M, pal, 0, face, {0, 0, 0}, 0, 0, nullptr, form);
     if (near && away < 4.f && bare && !only && !b.fuzz.i.empty()) {
       const size_t on = mb.out->v.size();
