@@ -8,7 +8,9 @@ GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/Omi
 
 **[Download the latest build for Mac](https://github.com/freapsy/gridlock-metal/releases/latest)** · [Install or update](#install-or-update) · [Contribute](CONTRIBUTING.md)
 
-**Build 114 · Sunny and the log cabin**
+**Build 115 · Sunny and the log cabin**
+
+Build 115 fixes a crash when a detailed character was hit in the head at close range. Opening the pause menu after the hit could also trigger it.
 
 Choose **SUNNY + HAUS 06** on the title screen to explore a meadow with a furnished timber house, a resident and the Bandit 427. Look for hanging baskets, reflections of the meadow in the windows and the changing grain along each log. Choose **SUNNY** for the separate nature walk. Both are included in the Mac download.
 

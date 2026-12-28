@@ -187,6 +187,8 @@ pub fn wound_mark(
         let a = p[idx[0u64]]
         let facing = a.n[0u64].to_f32() * n.x + a.n[1u64].to_f32() * n.y + a.n[2u64].to_f32() * n.z
         if !close || facing < 10.0 { continue }
+        // Never start a triangle that cannot be completed in this slice.
+        if out_n + 3u64 > v.len() { return out_n }
         for c in 0u64..3u64 {
             let x = drawn[idx[c]]
             v[out_n] = SkinOut {
@@ -322,6 +324,21 @@ test "wound_vest_find_mark" {
         let mv = [z0; 6]
         let mn = wound_mark(pv, order, drawn, body_vec(0.09, -0.45, 0.0), body_vec(1.0, 0.0, 0.0), 1.0, 0.0, 2i32, mut mv)
         assert mn == 3u64 && mv[0u64].m[0u64] == WOUND_M_HAIR && mv[0u64].c[0u64] == 10u8
+    }
+}
+
+test "wound mark ends at the last complete triangle of a short buffer" {
+    provide { Math } {
+        let v = SkinVertex { p: [0i16; 3], uv: [0u16; 2], n: [100i8, 0i8, 0i8], layer: 0u8, slot: 1u8, pad: 0u8, b: [0u8; 4], w: [255u8, 0u8, 0u8, 0u8] }
+        let p = body_vec(0.0, 0.0, 0.0)
+        let n = body_vec(1.0, 0.0, 0.0)
+        let x = SkinOut { p: p, n: n, u: 0.0, v: 0.0, c: [0u8; 4], m: [0u8; 4] }
+        let vertices = [v; 3]
+        let indices = [0u16, 1u16, 2u16, 2u16, 1u16, 0u16]
+        let drawn = [x; 3]
+        let out = [x; 5]
+        let count = wound_mark(vertices, indices, drawn, p, n, 1.0, 0.0, 2i32, mut out)
+        assert count == 3u64 && out[2u64].c[0u64] == 10u8 && out[3u64].c[0u64] == 0u8
     }
 }
 

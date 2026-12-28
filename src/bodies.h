@@ -1170,12 +1170,21 @@ struct Bodies {
     for (int h = 0; show && h < std::min(holes, 48); h++) {  // too small to see from afar, but there when one walks up
       const Hole &q = hole[h];
       if (q.who != who || gTime < q.t) continue;
-      static std::vector<gridlock_SkinOut> torn(65536);
-      const size_t n = bloodCall<grid_wound_mark>(raw(p.v), p.v.size(), p.i.data(), p.i.size(), reinterpret_cast<const gridlock_SkinOut *>(&m.v[base]), p.v.size(), vec(q.p), vec(q.n), q.size, gTime - q.t, h,
-                                                  torn.data(), torn.size());
-      const Vtx *v = reinterpret_cast<const Vtx *>(torn.data());
-      for (size_t k = 0; k < n; k++) m.i.push_back((uint32_t)(m.v.size() + k));
-      m.v.insert(m.v.end(), v, v + n);
+      // A dense head can produce more than 65k corners even with 16-bit
+      // vertex indices. Each input triangle emits at most one triangle.
+      // Keep batches triangle-aligned and reacquire the skinned vertices
+      // after each insert, which may reallocate the mesh.
+      static constexpr size_t batch = 3 * 21845;
+      static std::vector<gridlock_SkinOut> torn(batch);
+      for (size_t first = 0; first < p.i.size(); first += batch) {
+        const size_t count = std::min(batch, p.i.size() - first);
+        const size_t n = bloodCall<grid_wound_mark>(raw(p.v), p.v.size(), p.i.data() + first, count,
+            reinterpret_cast<const gridlock_SkinOut *>(m.v.data() + base), p.v.size(),
+            vec(q.p), vec(q.n), q.size, gTime - q.t, h, torn.data(), torn.size());
+        const Vtx *v = reinterpret_cast<const Vtx *>(torn.data());
+        for (size_t k = 0; k < n; k++) m.i.push_back((uint32_t)(m.v.size() + k));
+        m.v.insert(m.v.end(), v, v + n);
+      }
     }
   }
   enum SeverBit : uint8_t { SEV_HEAD = 1, SEV_ARM_L = 2, SEV_ARM_R = 4, SEV_LEG_L = 8, SEV_LEG_R = 16, SEV_WAIST = 32 };  // WAIST: everything below the belt
