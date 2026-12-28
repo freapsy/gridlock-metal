@@ -1009,11 +1009,20 @@ struct Bodies {
     }
     static std::vector<vec3> moved;  // shortcut: the light still falls as on the face at rest, new normals when a grimace has to throw folds
     const bool expressive=face && !p.x.empty();
+    const auto lid=face && face->w[MO_BLINK]>.65f ? bloodCall<grid_lid_contact>(face->w[MO_BLINK]) : gridlock_LidContact{};
     if (expressive) {
+      float weight[MO_N];
+      int active[MO_N], count=0;
+      for(int k=0;k<MO_N;++k) if(face->w[k]) {
+        weight[k]=(k==MO_BLINK && lid.clearance ? lid.weight : face->w[k])/4000;
+        active[count++]=k;
+      }
       moved.assign(p.v.size(), {0, 0, 0});
       for (const Shift &x : p.x)
-        for (int k = 0; k < MO_N; k++)
-          if (face->w[k]) moved[x.i] += vec3{(float)x.d[k][0], (float)x.d[k][1], (float)x.d[k][2]} * (face->w[k] / 4000);
+        for (int j=0;j<count;j++) {
+          const int k=active[j];
+          moved[x.i] += vec3{(float)x.d[k][0], (float)x.d[k][1], (float)x.d[k][2]} * weight[k];
+        }
     }
     const uint32_t base = (uint32_t)m.v.size();
     m.v.resize(base + p.v.size());
@@ -1046,7 +1055,7 @@ struct Bodies {
     }
     static std::vector<SkinAt> shape;  // only where a face moves or the head has its own form; otherwise Blood reads the part as it is
     shape.clear();
-    if (expressive || looking)
+    if (expressive || looking || (eyes && lid.clearance))
       for (const BVtx &v : p.v) {
         const size_t at = &v - p.v.data();
         SkinAt o = his ? his->at[at] : SkinAt{rest(v), {(float)v.n[0], (float)v.n[1], (float)v.n[2]}};
@@ -1059,6 +1068,7 @@ struct Bodies {
           if (form) o.p = shaped(*form, o.p);
           o.n = turnEye * o.n;
         }
+        if (lid.clearance && v.slot==BS_EYE) o.p.x-=lid.clearance;
         if (expressive) o.p += moved[at];
         shape.push_back(o);
       }

@@ -9,6 +9,13 @@ priv fn skin_b8(x: f32) -> u8 {
     (clamp(x, 0.0f32, 1.0f32) * 255.0f32 + 0.5f32).to_i32().to_u8()
 }
 
+priv fn skin_weighted(b: BodyPlace, w: f32) -> BodyPlace {
+    BodyPlace {
+        r: BodyTurn { x: dyn_mul(b.r.x, w), y: dyn_mul(b.r.y, w), z: dyn_mul(b.r.z, w) },
+        t: dyn_mul(b.t, w),
+    }
+}
+
 @export("grid_body_skin")
 pub fn body_skin(vertices: [SkinVertex], shape: [SkinPoint], bones: [BodyPlace], paint: [u8], s: SkinStyle, mut out: [SkinOut]) needs { Math } {
     let zero = body_vec(0.0f32, 0.0f32, 0.0f32)
@@ -17,20 +24,14 @@ pub fn body_skin(vertices: [SkinVertex], shape: [SkinPoint], bones: [BodyPlace],
         t: zero,
     }
     let scaled = [empty_place; 57]
+    let exact = [empty_place; 57]
 
     // Pre-divide bone transforms by 255 so per-vertex blending uses raw u8 weights directly.
     let inv255 = 1.0f32 / 255.0f32
     let bone_count = if bones.len() < skin_bone_max { bones.len() } else { skin_bone_max }
     for i in 0u64..bone_count {
-        let b = bones[i]
-        scaled[i] = BodyPlace {
-            r: BodyTurn {
-                x: dyn_mul(b.r.x, inv255),
-                y: dyn_mul(b.r.y, inv255),
-                z: dyn_mul(b.r.z, inv255),
-            },
-            t: dyn_mul(b.t, inv255),
-        }
+        scaled[i] = skin_weighted(bones[i], inv255)
+        exact[i] = skin_weighted(scaled[i], 255.0f32)
     }
 
     let inv_pos = 1.0f32 / 20000.0f32
@@ -39,22 +40,27 @@ pub fn body_skin(vertices: [SkinVertex], shape: [SkinPoint], bones: [BodyPlace],
 
     for at in 0u64..count {
         let v = vertices[at]
-        let b0 = scaled[v.b[0u64].to_u64()]
-        let w0 = v.w[0u64].to_f32()
-        let bx = dyn_mul(b0.r.x, w0)
-        let by = dyn_mul(b0.r.y, w0)
-        let bz = dyn_mul(b0.r.z, w0)
-        let bt = dyn_mul(b0.t, w0)
-
-        for k in 1u64..4u64 {
-            let wk_u8 = v.w[k]
-            if wk_u8 == 0u8 { break }
-            let wk = wk_u8.to_f32()
-            let bk = scaled[v.b[k].to_u64()]
-            bx = dyn_add(bx, dyn_mul(bk.r.x, wk))
-            by = dyn_add(by, dyn_mul(bk.r.y, wk))
-            bz = dyn_add(bz, dyn_mul(bk.r.z, wk))
-            bt = dyn_add(bt, dyn_mul(bk.t, wk))
+        let id0 = v.b[0u64].to_u64()
+        let b0 = scaled[id0]
+        // A rigid point uses the same weighted matrix across the whole part.
+        // Keep the original /255 *255 rounding even on this fast path.
+        let rigid = v.w[0u64] == 255u8 && v.w[1u64] == 0u8
+        let first = if rigid { exact[id0] } else { skin_weighted(b0, v.w[0u64].to_f32()) }
+        let bx = first.r.x
+        let by = first.r.y
+        let bz = first.r.z
+        let bt = first.t
+        if !rigid {
+            for k in 1u64..4u64 {
+                let wk_u8 = v.w[k]
+                if wk_u8 == 0u8 { break }
+                let wk = wk_u8.to_f32()
+                let bk = scaled[v.b[k].to_u64()]
+                bx = dyn_add(bx, dyn_mul(bk.r.x, wk))
+                by = dyn_add(by, dyn_mul(bk.r.y, wk))
+                bz = dyn_add(bz, dyn_mul(bk.r.z, wk))
+                bt = dyn_add(bt, dyn_mul(bk.t, wk))
+            }
         }
 
         let pos = if has_shape {

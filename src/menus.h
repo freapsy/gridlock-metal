@@ -106,7 +106,8 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
     gEnv.hour = startHour;
     W.stream(hero.p, {0, 0, 0}, true);
     if (warAt) war.start();
-    if (blockAt) block.start();
+    if (blockAt) block.start(smallAt);
+    smallAt = false;
     warAt = blockAt = false;
     hud.t = hud.playT = 0;
     hud.guideWas = -1;
@@ -115,7 +116,7 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
   // ---- what the options do ----
   void apply(float dt) {
     const gridlock_FrontClimate before{t, gEnv.rain, gEnv.wet, gEnv.fog};
-    const auto now = bloodCall<grid_front_weather>(&before, sky, dt);
+    const auto now = bloodCall<grid_front_weather>(&before, gSmallBlock ? 1 : sky, dt);
     t = now.time;
     gEnv.rain = now.rain;
     gEnv.wet = now.wet;
@@ -197,7 +198,7 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
   std::vector<std::pair<const char *, int>> items(gridlock_FrontList *details = nullptr) const {
     static const char *labels[] = {"RESUME", "MAP", "CONTROLS", "STATS", "OPTIONS", "QUIT", "CONTINUE",
       "NEW GAME", "WAR ZONE", "GO TO", "TEST BLOCK", "PLAY", "START PLACE", "LEAVE THE WAR", "LEAVE THE BLOCK",
-      "START OVER?", "QUIT AND LOSE IT?", "SAVE AND QUIT?"};
+      "START OVER?", "QUIT AND LOSE IT?", "SAVE AND QUIT?", "SUNNY + HAUS 06", "SUNNY"};
     const auto c = context();
     const auto list = bloodCall<grid_front_list>(&c, page == HOME, sel, asked);
     std::vector<std::pair<const char *, int>> out;
@@ -273,7 +274,7 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
     travel(at ? *at : q.p, at ? hero.yaw : q.yaw);
     return RESUME;
   }
-  bool warAt = false, blockAt = false;  // what leave() has to see to once the title is gone
+  bool warAt = false, blockAt = false, smallAt = false, sunny = false;  // what leave() has to see to once the title is gone
   enum Arrival { PAUSE_ENTRY = -1, MAP_MENU = -2, MAP_GAME = -3 };
   void go(int request) {
     static_assert(GU_FOOT == 0);
@@ -342,7 +343,11 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
     if (choice.start_war) war.start();
     if (choice.start_block) block.start();
     if (choice.schedule == 8) warAt = title;
-    if (choice.schedule == 10) blockAt = title;
+    if (choice.schedule == 10 || choice.schedule == 18) {
+      blockAt = title;
+      smallAt = choice.schedule == 18;
+    }
+    if (choice.schedule == 19 && gMetal) sunny = true;
     quit = choice.quit;
     if (choice.begin_place) return begin(opt);
     if (choice.chart) {
@@ -400,23 +405,25 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
     gridlock_FrontList details;
     auto it = items(&details);
     float yy = y;
+    const float line = title ? std::min(44.f,(ink.H-y-96.f)/(it.size()-1)) : 50.f;
+    const float size = title ? std::min(34.f,line*.85f) : 36.f;
     for (int i = 0; i < (int)it.size(); i++) {
       const std::string small = note(details.notes[i]);
       bool on = i == sel && page == HOME, here = i == sel && page != HOME;
-      float w = ink.width(FN_STEN, 36, it[i].first), in = smooth(.03f * i, .18f + .03f * i, title ? t - .7f : pageT + (page == HOME ? 0 : 9)),
+      float w = ink.width(FN_STEN, size, it[i].first), in = smooth(.03f * i, .18f + .03f * i, title ? t - .7f : pageT + (page == HOME ? 0 : 9)),
             xx = x - 36 * (1 - in);
       Ink::Dim q(ink, in);
       if (on) {
-        ink.brush(xx - 88, yy - 28, w + 186, 56, C(Ink::CAB), .13f + i * .17f, .98f);
-        ink.text(FN_STEN, 38, xx, yy, C(Ink::NIGHT), it[i].first);
+        ink.brush(xx - 88, yy - line*.54f, w + 186, line*1.08f, C(Ink::CAB), .13f + i * .17f, .98f);
+        ink.text(FN_STEN, size+2, xx, yy, C(Ink::NIGHT), it[i].first);
       } else
-        ink.text(FN_STEN, 36, xx, yy, C(here ? Ink::CAB : Ink::PAPER, page == HOME || here ? 1 : .55f), it[i].first, -1, Hud::ol(2.6f, Ink::NIGHT, 2));
-      if (page == HOME) spots.push_back({x - 26, yy - 25, 260, 50, i});
+        ink.text(FN_STEN, size, xx, yy, C(here ? Ink::CAB : Ink::PAPER, page == HOME || here ? 1 : .55f), it[i].first, -1, Hud::ol(2.6f, Ink::NIGHT, 2));
+      if (page == HOME) spots.push_back({x - 26, yy - line*.5f, 260, line, i});
       if (!small.empty()) {
         ink.fit(FN_BODY, 17, xx, yy + 38, C(Ink::PAPER, .92f), small, ink.W - x - 20, -1, Hud::ol(2));
         yy += 26;
       }
-      yy += 50;
+      yy += line;
     }
   }
   void header(const char *s, float x, float y) {
@@ -454,7 +461,7 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
         ink.text(FN_CAPS, 19, 70, 152 + z * .60f + 42, C(Ink::PAPER, smooth(.9f, 1.3f, t)), "MIDTOWN MANHATTAN.  ANY SET OF WHEELS.", -1, f);
       } else
         logo(66, 104, z * .72f, 9);
-      column(74, page == HOME ? 356 : 300, 1);
+      column(74, page == HOME ? 327 : 270, 1);
     } else {
       header(page == HOME ? "PAUSED" : page == KEYS ? "CONTROLS" : page == STATS ? "STATS" : page == PLACES ? "GO TO" : "OPTIONS", 66, 88);
       column(74, 200, 1);
@@ -720,7 +727,7 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
       hud.wheel(smooth(0, 1, gPace.wheel));
       hud.take(20, ink.H - 206, 184, 206);
       Ink::Dim d(ink, (hero.dead || hero.busted ? sat(1 - hero.deadT * 2.5f) : 1.f) * (1 - hud.sceneA));
-      if(gInside<0) chart.radar(s, v, dt, 28 + 84, ink.H - 28 - 84, 84, ink.dim);
+      if(gInside<0 && !gSmallBlock) chart.radar(s, v, dt, 28 + 84, ink.H - 28 - 84, 84, ink.dim);
     }
     if (play && places.dark() > 0) ink.box(0, 0, ink.W, ink.H, 0, Ink::C(0x000000, places.dark()));
     if (play && missions.roll > 5 && !missions.talking()) credits(missions.roll - 5);

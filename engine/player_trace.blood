@@ -28,6 +28,7 @@ pub fn person_ray(o: HealthPoint, d: HealthPoint, p: HealthPoint, height: f32) -
 @repr(C) pub struct TraceQuery {
     origin: HealthPoint, direction: HealthPoint
     limit: f32, distance: f32, cursor: u64
+    anchor: HealthPoint
 }
 
 // The closest hit shortens the segment before testing the next slot.
@@ -47,6 +48,9 @@ pub fn trace_people(mut q: TraceQuery, people: [TracePerson]) -> i32 needs { Mat
         if health_dot(separation, separation) > 2.56 { continue }
         if n.previous_id >= 0 && !n.previous_rag && (n.officer || n.id == n.previous_id) &&
            walk_length(health_sub(n.previous, n.position)) < 0.22 {
+            // Reuse the joint animation at the current root. Even a small
+            // separation between ticks can put the old chest off the ray.
+            q.anchor = n.position
             return n.slot
         }
         let height = if n.fallen { 0.45f32 } else { 1.8f32 }
@@ -74,10 +78,28 @@ test "player trace resumes after a pose and honors the shorter segment" {
         let row = TracePerson { position: p, previous: p, slot: 1, id: 8, previous_id: 8,
                                 live: false, fallen: false, previous_rag: false, officer: false }
         let q = TraceQuery { origin: health_xyz(0.0, 0.92, 0.0), direction: health_xyz(1.0, 0.0, 0.0),
-                             limit: 6.0, distance: 6.0, cursor: 0 }
+                             limit: 6.0, distance: 6.0, cursor: 0, anchor: health_xyz(0.0,0.0,0.0) }
         let rows = [row, row]
         assert trace_people(mut q, rows) == 1 && q.cursor == 1
         q.limit = 1.0
         assert trace_people(mut q, rows) == -1 && q.limit == 1.0 && q.cursor == 2
+    }
+}
+
+test "retained pose tracks the live root without expanding the chest" {
+    provide { Math } {
+        let eye = health_xyz(0.0,1.20,0.0)
+        let at = health_xyz(6.0,0.0,0.0)
+        let old = health_xyz(6.06,0.0,-0.18)
+        let row = TracePerson { position:at, previous:old, slot:0, id:2, previous_id:2,
+                                live:false, fallen:false, previous_rag:false, officer:false }
+        let q = TraceQuery { origin:eye, direction:health_xyz(1.0,0.0,0.0), limit:20.0,
+                             distance:20.0, cursor:0, anchor:old }
+        assert trace_people(mut q,[row]) == 0
+        assert q.anchor.x == at.x && q.anchor.z == at.z
+        let k = PedSkeleton { j:[body_vec(q.anchor.x,1.2,q.anchor.z);23] }
+        let d = body_vec(1.0,0.0,0.0)
+        assert trace_body(k,body_vec(0.0,1.2,0.0),d,20.0).zone == RAY_CORE
+        assert trace_body(k,body_vec(0.0,1.2,old.z),d,20.0).zone == 0
     }
 }

@@ -1,0 +1,153 @@
+namespace gridlock
+
+// The existing spout list is also the clock for pressure. Only the nearest
+// active outlet affects local debris, even after a pile-up breaks several.
+@derive(Copy) @repr(C) pub struct HydrantOutlet { p: DynamicsVec, time: f32 }
+@derive(Copy) @repr(C) pub struct HydrantFlow {
+    p: DynamicsVec = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    pressure: f32 = 0.0
+}
+
+@export("grid_hydrant_near")
+pub fn hydrant_near(outlets: [HydrantOutlet], observer: DynamicsVec, time: f32) -> HydrantFlow {
+    let flow = HydrantFlow {}
+    let best: f32 = 40.0*40.0
+    for i in 0u64..outlets.len() {
+        let q = outlets[i]
+        let age = time-q.time
+        if age < 0.0 || age >= 45.0 { continue }
+        let offset = dyn_sub(q.p,observer)
+        let sq = dyn_dot(offset,offset)
+        if sq >= best { continue }
+        best = sq
+        flow.p = q.p
+        flow.pressure = smooth(45.0,38.0,age)
+    }
+    flow
+}
+
+priv fn hydrant_axis(d: DynamicsVec) -> DynamicsVec needs { Math } {
+    let flat = ped_flat(d)
+    if dyn_dot(flat,flat) < 0.0001 { return DynamicsVec {x:1.0,y:0.0,z:0.0} }
+    contact_unit(flat)
+}
+
+// Keep the ordinary flight, rotation, wall, relay and settling pass. Limit
+// the extra velocity supplied by the jet, never brake a faster fragment.
+priv fn hydrant_lift(mut o: DebrisBody, flow: HydrantFlow, dt: f32) needs { Math } {
+    if o.mass > 30.0 { return }
+    let d = dyn_sub(o.centre,flow.p)
+    if d.y < -0.15 || d.y > 1.65 { return }
+    let force = flow.pressure * smooth(1.69,0.12,d.x*d.x+d.z*d.z)/(1.0+o.mass*0.047)
+    if force < 0.24 { return }
+    let accessory = o.mesh >= 80 && o.mesh < DEBRIS_GUN
+    let panel = o.mesh >= DEBRIS_SHEET && o.mesh < DEBRIS_LIMB
+    if !accessory && !panel && !boot_loose(o.mesh) { return }
+    let axis = hydrant_axis(d)
+    let push = minf(32.0*force*dt,maxf(0.0,5.0-dyn_dot(axis,o.v)))
+    o.v = dyn_add(o.v,dyn_mul(axis,push))
+    o.v.y += minf(52.0*force*dt,maxf(0.0,6.0-o.v.y))
+    o.w = dyn_add(o.w,dyn_mul(dyn_level(axis),push*1.6))
+    o.still = false
+    o.rest = 0.0
+}
+
+@repr(C) pub struct HydrantStep {
+    velocity: DynamicsVec, volume: f32 = 0.0, dip: f32 = 0.0, shake: f32 = 0.0
+    plant: f32 = 0.0, delay: f32 = 0.0
+}
+
+// One shove per crossing. Keep tangential motion so a glancing pass
+// can turn into a sidestep instead of pinning the player in the stream.
+@export("grid_hydrant_foot")
+pub fn hydrant_foot(flow: HydrantFlow, p: DynamicsVec, v: DynamicsVec, ready: f32,
+                    grounded: bool, platform: i32) -> HydrantStep needs { Math } {
+    let hit = HydrantStep {velocity:v}
+    let d = dyn_sub(p,flow.p)
+    if !grounded || platform >= 0 || ready < 0.0 || dyn_abs(d.y) > 0.55 || d.x*d.x+d.z*d.z > 0.64 { return hit }
+    let k = flow.pressure
+    let axis = hydrant_axis(d)
+    let radial = dyn_dot(axis,v)
+    if k < 0.18 || radial >= 4.8*k { return hit }
+    hit.velocity = dyn_add(v,dyn_mul(axis,k*(4.8-radial)))
+    hit.volume = 0.7*k
+    hit.dip = 0.38*k
+    hit.shake = 0.12*k
+    hit.plant = 0.28*k
+    hit.delay = 1.1
+    hit
+}
+
+@repr(C) pub struct HydrantGlass { amount: f32 = 0.0, side: f32 = 0.0 }
+
+@export("grid_hydrant_glass")
+pub fn hydrant_glass(flow: HydrantFlow, p: DynamicsVec, right: DynamicsVec, age: f32,
+                     car: bool, damaged: bool) -> HydrantGlass {
+    let water = HydrantGlass {}
+    let d = dyn_sub(flow.p,p)
+    if !car || damaged || age <= 2.6 || dyn_abs(d.y) > 1.8 { return water }
+    let k = flow.pressure*smooth(4.0,1.0,d.x*d.x+d.z*d.z)
+    if k < 0.18 { return water }
+    water.amount = k
+    water.side = 0.30*clamp(dyn_dot(right,d),-1.0,1.0)
+    water
+}
+
+test "hydrant shares the visible outlet clock and never predicts a later break" {
+    let a = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    let b = DynamicsVec {x:3.0,y:0.0,z:0.0}
+    let outlets = [HydrantOutlet {p:a,time:60.0},HydrantOutlet {p:b,time:1.0}]
+    assert hydrant_near(outlets,a,39.0).p.x == 3.0
+    assert hydrant_near(outlets,a,42.5).pressure == 0.5
+    assert hydrant_near(outlets,a,46.0).pressure == 0.0
+    assert hydrant_near(outlets,a,61.0).pressure == 1.0
+    assert hydrant_near(outlets,DynamicsVec {x:42.0,y:0.0,z:0.0},61.0).pressure == 0.0
+}
+
+test "hydrant shoves once and preserves sideways speed, jumping and riding clear it" {
+    provide { Math } {
+        let flow = HydrantFlow {pressure:1.0}
+        let p = DynamicsVec {x:-0.6,y:0.0,z:0.0}
+        let v = DynamicsVec {x:3.0,y:0.0,z:1.0}
+        let hit = hydrant_foot(flow,p,v,0.0,true,-1)
+        assert hit.velocity.x < -4.7 && hit.velocity.z == 1.0 && hit.delay > 1.0
+        assert hydrant_foot(flow,p,v,0.5-hit.delay,true,-1).volume == 0.0
+        assert hydrant_foot(flow,p,v,0.0,false,-1).volume == 0.0
+        assert hydrant_foot(flow,p,v,0.0,true,0).volume == 0.0
+        p.y = 2.0
+        assert hydrant_foot(flow,p,v,0.0,true,-1).volume == 0.0
+    }
+}
+
+test "hydrant splash is directional and respects missing glass and the wiper interval" {
+    let flow = HydrantFlow {pressure:1.0}
+    let right = DynamicsVec {x:0.0,y:0.0,z:1.0}
+    let car = DynamicsVec {x:0.0,y:0.8,z:-0.9}
+    let wet = hydrant_glass(flow,car,right,3.0,true,false)
+    assert wet.side > 0.0 && wet.amount == 1.0
+    assert hydrant_glass(flow,car,right,2.6,true,false).amount == 0.0
+    assert hydrant_glass(flow,car,right,3.0,true,true).amount == 0.0
+    assert hydrant_glass(flow,car,right,3.0,false,false).amount == 0.0
+    car.z = 0.9
+    assert hydrant_glass(flow,car,right,3.0,true,false).side < 0.0
+}
+
+test "hydrant wakes a resting cone without lifting the cast iron shell or distant debris" {
+    provide { Math, FpsTrig } {
+        let flow = HydrantFlow {pressure:1.0}
+        let o = flow.p
+        let p = DynamicsVec {x:0.2,y:0.3,z:0.0}
+        let q = TrafficQuaternion {x:0.0,y:0.0,z:0.0,w:1.0}
+        let bodies = [DebrisBody {centre:p,v:o,w:o,half:p,rotation:q,
+            mesh:BOOT_CONE,mass:3.0,age:1.0,rest:0.8,dent_at:-1,still:true,
+            expired:false,renew:false,sheet:false,flesh:false,radius:0.0,probe_y:0.0,
+            wall:o,ground:false,burst:false,burst_v:o,seed:0,thud:false,settled_y:0.0};3]
+        bodies[1].mesh = PROP_HYDRANT
+        bodies[1].mass = 80.0
+        bodies[2].centre.x = 2.0
+        debris_flight(mut bodies,o,0,3,0.01,flow)
+        assert !bodies[0].still && bodies[0].rest == 0.0
+        assert bodies[0].v.y > 0.30 && bodies[0].v.x > 0.2
+        assert bodies[1].still && bodies[2].still
+    }
+}

@@ -1,0 +1,267 @@
+namespace gridlock
+
+// The simulation clock stops for pause and replay. Memory belongs to the
+// individual, so recycling a pedestrian slot also forgets the encounter.
+@derive(Copy) @repr(C) pub struct SocialMemory {
+    familiar: f32 = 0.0, wary: f32 = 0.0, ready: f32 = 0.0
+    incident: i32 = 0, visits: i32 = 0
+    start: f32 = 0.0, until: f32 = 0.0, gesture: i32 = 0, weight: f32 = 0.0
+}
+@derive(Copy) @repr(C) pub struct SocialFrame {
+    tick: i64, speed: f32, aim: f32, pitch: f32
+    pressed: bool, foot: bool, occupied: bool, priority: bool
+}
+
+// Refresh the prompt at 20 Hz. A key edge always gets a fresh sight test.
+@export("grid_social_poll")
+pub fn social_poll(f: SocialFrame) -> bool {
+    f.foot && !f.occupied && !f.priority && f.speed < 4.25 && f.aim < 0.1 &&
+    f.pitch > -0.85 && f.pitch < 0.65 && (f.pressed || f.tick % 6 == 0)
+}
+
+@derive(Copy) @repr(C) pub struct SocialCandidate {
+    distance: f32, height: f32, forward: f32, ready: f32, speaking: f32 = 0.0
+    mode: i32 = 0, up: bool = true, occupied: bool = false, recovering: bool = false
+    crossing: bool, paired: bool, staff: bool
+}
+
+priv fn social_available(c: SocialCandidate) -> bool {
+    c.up && (c.mode == 0 || c.mode == 4) && !c.occupied && !c.recovering &&
+    !c.crossing && !c.paired && !c.staff
+}
+
+// Prefer the walker under the camera over someone brushing past the
+// player's shoulder. A busy reply blocks clicking through to the next row.
+@export("grid_social_pick")
+pub fn social_pick(rows: [SocialCandidate], now: f32) -> i32 {
+    let best = 100.0f32
+    let index = -1i32
+    for i in 0u64..rows.len() {
+        let c = rows[i]
+        if !social_available(c) || c.distance < 0.28 || c.distance > 3.0 ||
+           c.height < -0.9 || c.height > 0.9 || c.forward < c.distance * 0.72 { continue }
+        let cost = c.distance + 7.0 * (1.0 - c.forward / c.distance)
+        if cost < best {
+            index = if c.ready > now || c.speaking > 0.0 { -1 } else { i.to_i32() }
+            best = cost
+        }
+    }
+    index
+}
+
+// Topic indices are shared with Life::social. Priorities ascend from
+// shoulder contact to a near miss to being threatened at gunpoint.
+priv const SOC_HELLO: i32 = 0
+priv const SOC_AGAIN: i32 = 1
+priv const SOC_WARM: i32 = 2
+priv const SOC_BYE: i32 = 3
+priv const SOC_BUMP: i32 = 4
+priv const SOC_CAR: i32 = 5
+priv const SOC_THREAT: i32 = 6
+
+// A second actual contact gets its own bark. A grazing shoulder cannot
+// erase a more serious encounter, nor can somebody else's car earn blame.
+@export("grid_social_incident")
+pub fn social_incident(mut m: SocialMemory, now: f32, car: bool, driver: bool, aimed: bool) -> bool {
+    m.until = 0.0
+    m.weight = 0.0
+    if car && !driver { return false }
+    let kind = if aimed { SOC_THREAT } else if car { SOC_CAR } else { SOC_BUMP }
+    if m.wary > now && kind < m.incident { return false }
+    let repeat = m.wary > now && m.incident == SOC_BUMP && kind == SOC_BUMP
+    m.incident = kind
+    m.wary = now + (if aimed { 75.0 } else if car { 50.0 } else { 32.0 })
+    m.ready = now + 1.5
+    repeat
+}
+
+@derive(Copy) @repr(C) pub struct SocialTraits {
+    guts: f32, jogging: bool, tourist: bool, fan: bool, carrying: bool
+}
+
+@export("grid_social_reply")
+pub fn social_reply(mut m: SocialMemory, n: SocialTraits, now: f32) -> i32 {
+    let familiar = now < m.familiar
+    let friendly = n.fan || n.tourist || n.guts > 0.62
+    let wary = now < m.wary
+    let close = familiar && m.visits >= 2 && now < m.familiar - 35.0
+    let topic = if wary { m.incident }
+                else if close || (n.jogging && familiar) { SOC_BYE }
+                else if familiar { SOC_AGAIN }
+                else if friendly && !n.jogging { SOC_WARM }
+                else { SOC_HELLO }
+    m.visits = if familiar && !close { m.visits + 1 } else { 1 }
+    m.familiar = now + 48.0
+    m.start = now
+    m.ready = now + (if wary || topic == SOC_BYE { 8.0 } else { 2.4 })
+    let stop = if n.jogging || topic == SOC_BYE { 0.85f32 }
+               else if wary { if n.guts < 0.42 { 0.55f32 } else { 2.0f32 } }
+               else if friendly { 4.1f32 } else { 3.45f32 }
+    m.until = now + stop
+    // Hail, nod, point and folded arms. Never borrow a loaded hand.
+    m.gesture = if n.carrying || n.jogging { 10 }
+                else if wary { if n.guts > 0.62 { 14 } else { 15 } }
+                else if friendly || topic == SOC_BYE { 9 } else { 10 }
+    topic
+}
+
+// A transient pose overlay leaves route, equipment and existing hand
+// activity untouched. Moving away or a new emergency releases it early.
+@export("grid_social_pose")
+pub fn social_pose(mut m: SocialMemory, now: f32, c: SocialCandidate) -> bool {
+    let left = m.until - now
+    if left <= 0.0 || !social_available(c) || c.distance > 4.2 || c.height < -1.2 || c.height > 1.2 {
+        m.until = 0.0
+        m.weight = 0.0
+        return false
+    }
+    let elapsed = now - m.start
+    let release = if m.gesture >= 14 || left < 1.35 - elapsed { left } else { 1.35 - elapsed }
+    let ramp = if elapsed < release { elapsed } else { release }
+    m.weight = if ramp <= 0.0 { 0.0 } else if ramp < 0.25 { ramp * 4.0 } else { 1.0 }
+    true
+}
+
+test "street social requires free controls and a clear turn at the action key" {
+    let f = SocialFrame {tick: 7, speed: 0.1, aim: 0.0, pitch: 0.0,
+                          pressed: false, foot: true, occupied: false, priority: false}
+    assert !social_poll(f)
+    f.pressed = true
+    // Normal keyboard movement tops out at 4 m/s, sprint at 7.1.
+    f.speed = 4.0
+    assert social_poll(f)
+    f.speed = 7.1
+    assert !social_poll(f)
+    f.speed = 0.0
+    f.priority = true
+    assert !social_poll(f)
+    f.priority = false
+    f.foot = false
+    assert !social_poll(f)
+    f.foot = true
+    f.aim = 0.5
+    assert !social_poll(f)
+}
+
+priv fn social_walker(distance: f32) -> SocialCandidate {
+    SocialCandidate {distance: distance, height: 0.0, forward: distance, ready: 0.0,
+                     crossing: false, paired: false, staff: false}
+}
+
+test "street social selects by camera without stopping a pair or a crossing" {
+    let c = social_walker(2.0)
+    let people = [c; 3]
+    people[0].forward = -2.0
+    people[1].distance = 1.0
+    people[1].forward = 0.8
+    assert social_pick(people, 5.0) == 2
+    people[2].ready = 6.0
+    assert social_pick(people, 5.0) == -1
+    people[2].crossing = true
+    assert social_pick(people, 5.0) == 1
+    people[1].paired = true
+    assert social_pick(people, 5.0) == -1
+}
+
+test "street social remembers one visitor, breaks off and forgets" {
+    let a = SocialMemory {}
+    let b = SocialMemory {}
+    let n = SocialTraits {guts: 0.35, jogging: false, tourist: false, fan: false, carrying: false}
+    assert social_reply(mut a, n, 0.0) == SOC_HELLO && a.gesture == 10
+    assert social_pose(mut a, 0.6, social_walker(1.2)) && a.weight == 1.0
+    assert !social_pose(mut a, 1.0, social_walker(4.5)) && a.weight == 0.0
+    assert social_reply(mut a, n, 3.0) == SOC_AGAIN
+    assert social_reply(mut a, n, 6.0) == SOC_BYE
+    assert social_reply(mut a, n, 60.0) == SOC_HELLO
+    n.tourist = true
+    assert social_reply(mut b, n, 60.0) == SOC_WARM && b.gesture == 9
+    let person = social_walker(1.2)
+    person.mode = 5
+    assert !social_pose(mut b, 61.0, person)
+}
+
+test "street social remembers a real shove, driver and direct threat in order" {
+    let a = SocialMemory {}
+    let n = SocialTraits {guts: 0.75, jogging: false, tourist: false, fan: false, carrying: false}
+    assert !social_incident(mut a, 1.0, false, false, false)
+    assert social_incident(mut a, 3.0, false, false, false)
+    assert !social_incident(mut a, 4.0, true, false, false)
+    assert social_reply(mut a, n, 6.0) == SOC_BUMP && a.gesture == 14
+    assert !social_incident(mut a, 8.0, true, true, false)
+    assert social_reply(mut a, n, 11.0) == SOC_CAR
+    assert !social_incident(mut a, 13.0, false, false, true)
+    assert !social_incident(mut a, 15.0, false, false, false)
+    n.guts = 0.2
+    assert social_reply(mut a, n, 17.0) == SOC_THREAT && a.gesture == 15
+    assert !social_pose(mut a, 17.7, social_walker(2.2))
+    assert social_reply(mut a, n, 90.0) == SOC_HELLO
+}
+
+// A reply needs E, a glance does not. Reuse the slow social poll and the
+// existing near/far identity. The sight query is limited to a returning
+// acquaintance in front of the player. A wall never consumes a greeting.
+@export("grid_recognise")
+pub fn recognise(mut e: StreetEncounter, m: SocialMemory, c: SocialCandidate, now: f32) -> bool {
+    if now < e.time || now > e.time+600.0 || (e.event==136 && now<m.wary) {
+        e.event=0
+        return false
+    }
+    if e.noticed || e.event==0 { return false }
+    if c.distance>=8.0 { e.left=true }
+    e.left && now>=e.time+6.0 && now>=m.until && now>=c.ready && c.speaking<=0.0 &&
+    c.distance>=0.65 && c.distance<4.0 && c.forward>c.distance*0.55 &&
+    c.height > -1.0 && c.height < 1.0 && social_available(c)
+}
+
+@export("grid_recognise_seen")
+pub fn recognise_seen(mut e: StreetEncounter, mut m: SocialMemory, now: f32, loaded: bool, facing: f32) {
+    if facing<=0.0 || e.noticed || e.event==0 { return }
+    e.noticed=true
+    m.start=now
+    m.until=now+1.25
+    if e.event==113 {
+        m.gesture=if loaded { 10 } else { 15 }
+        m.wary=maxf(m.wary,now+15.0)
+        m.incident=SOC_THREAT
+    } else {
+        m.gesture=if loaded { 10 } else { 9 }
+        m.familiar=now+48.0
+        m.visits=1
+    }
+}
+
+test "return across the block: a nod with the bag, no greeting through a wall or for a stranger" {
+    let c=social_walker(3.0)
+    let e=StreetEncounter {}
+    let m=SocialMemory {}
+    assert !recognise(mut e,m,c,1.0)
+    street_memory(mut e,136,2.0)
+    assert !recognise(mut e,m,c,10.0)
+    assert !recognise(mut e,m,social_walker(9.0),12.0)
+    c.crossing=true
+    assert !recognise(mut e,m,c,15.0)
+    c.crossing=false
+    assert recognise(mut e,m,c,16.0) && !e.noticed
+    recognise_seen(mut e,mut m,16.0,true,-1.0)
+    assert recognise(mut e,m,c,17.0)
+    recognise_seen(mut e,mut m,17.0,true,1.0)
+    assert m.gesture==10 && social_pose(mut m,17.5,c)
+    assert !recognise(mut e,m,c,25.0)
+    assert street_memory(mut e,2,25.0)==77
+    assert street_memory(mut e,77,25.0)==0
+    assert !recognise(mut e,m,c,26.0)
+}
+
+test "a fresh threat overrides gratitude and a former assailant gets a guarded response" {
+    let c=social_walker(2.0)
+    let e=StreetEncounter {}
+    let m=SocialMemory {}
+    street_memory(mut e,136,1.0)
+    assert street_memory(mut e,15,8.0)==0 && e.event==0
+    street_memory(mut e,113,9.0)
+    assert !recognise(mut e,m,social_walker(12.0),20.0)
+    assert recognise(mut e,m,c,310.0)
+    recognise_seen(mut e,mut m,310.0,false,1.0)
+    assert m.gesture==15 && m.wary>310.0
+    assert !recognise(mut e,m,c,610.0) && e.event==0
+}

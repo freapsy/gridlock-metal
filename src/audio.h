@@ -93,8 +93,17 @@ enum Sfx {
   SX_MOAN,
   SX_PLEAD,
   SX_DYING,
+  SX_STEP_TAR,
+  SX_STEP_RUN,
+  SX_STEP_TAR_RUN,
+  SX_STEP_SCUFF,
+  SX_RUSH,
   SX_N
 };
+
+// SoleCue bank order in foot_foley.blood, separate from the numbered effects.
+static constexpr int stepBank[] = {SX_STEP, SX_STEP_TAR, SX_STEP_RUN, SX_STEP_TAR_RUN, SX_STEP_SCUFF, SX_STEP_SOFT, SX_STEP_METAL, SX_STEP_WOOD};
+static_assert(SF_ASPHALT == 0 && SF_CONCRETE == 1 && SF_WOOD == 2 && SF_METAL == 3 && SF_BRICK == 4 && SF_GRASS == 5 && SF_DIRT == 6 && SF_WATER == 7);
 
 struct Svf {  // state-variable filter, stable while its cutoff moves
   float s1 = 0, s2 = 0, a1 = 0, a2 = 0, a3 = 0, k = 1;
@@ -1600,16 +1609,26 @@ struct Noises : Foley {
           add(w, .6f);
         }
         break;
+      case SX_RUSH:
+        for (int v = 0; v < 5; v++) {
+          Wave w = len(.46f);
+          bloodCall<grid_rush_render>(w.data(), w.size(), v);
+          add(w, .74f);
+        }
+        break;
       case SX_STEP:
+      case SX_STEP_TAR:
+      case SX_STEP_RUN:
+      case SX_STEP_TAR_RUN:
+      case SX_STEP_SCUFF: {
+        const int bank = int(std::find(std::begin(stepBank), std::end(stepBank), kind) - stepBank);
         for (int v = 0; v < 6; v++) {
-          Wave w = len(.13f);
-          burst(w, 0, 1050 + v * 110, .7f, 150, .9f, .0007f);
-          burst(w, .004f, 2700, .8f, 260, .35f);
-          mode(w, 0, 112 + v * 8, 62, .5f);
-          burst(w, .035f + v * .004f, 1700, .8f, 170, .38f, .004f);
+          Wave w = len(.21f);
+          bloodCall<grid_sole_render>(w.data(), w.size(), bank, v);
           add(w, .7f);
         }
-        break;  // heel, then the ball of the foot
+        break;
+      }
       case SX_STEP_SOFT:
         for (int v = 0; v < 5; v++) {
           Wave w = len(.20f);
@@ -1641,9 +1660,7 @@ struct Noises : Foley {
       case SX_STEP_WET:
         for (int v = 0; v < 5; v++) {
           Wave w = len(.30f);
-          burst(w, 0, 1500, .5f, 60, .6f, .004f);
-          burst(w, .02f, 4200, .7f, 34, .5f, .01f);
-          for (int k = 0; k < 6; k++) drop(w, r.r(.03f, .2f), r.r(700, 2200), r.r(.08f, .2f));
+          bloodCall<grid_sole_spray>(w.data(), w.size(), v);
           add(w, .65f);
         }
         break;
@@ -4531,7 +4548,9 @@ struct Radio {
 };
 // ---- everything the ear needs to know ----------------------------------------
 // Filled once a picture from the Snap on screen (45g_ears) and handed to the audio thread whole.
+#include "street_voices.h"
 struct Scene {
+  StreetVoices::Control spoken;
   // on the board: speed over the ground, which ground, grinding, flying
   float roll = 0, grind = 0, grindMetal = 1, air = 0;
   int under = 0;
@@ -5214,6 +5233,7 @@ SynthPort &synth() {
 }  // namespace IFone
 
 struct Mixer {
+  StreetVoices streetAudio;
   float handsetDuck = 0;
   static constexpr float SR = 44100;
   enum { CH = 32, VN = 56, QN = 256, RIDES = 7, ECHO = 65536, LINES = 8, HALL = 8192 };
@@ -5382,6 +5402,9 @@ struct Mixer {
     vehicles(n);
     tunes(n, ease);
     shots(n);
+    int spokenFrames = n;
+    if (const float *samples = streetAudio.pull(in.spoken, spokenFrames))
+      add(samples, spokenFrames, in.spoken.gain, in.spoken.gain, in.spoken.pan, .1f, wl, wr);
 
     // the car around the listener keeps the world out
     ease(am.inside, in.inside, 7);
@@ -6170,10 +6193,14 @@ struct Audio : Mixer {
   void at(int sfx, vec3 p, float vol = 1, float pitch = 1) {
     if (vol > .01f && dot(p - hero.p, p - hero.p) < 700 * 700) jot({gTime, p, vol, 0, pitch, (int16_t)sfx, AT_PLACE});
   }
-  // A footfall at speed v on a kind of ground.
-  void step(int surf, bool wet, float v) { play(stepSfx(surf, wet), .21f + .045f * v, 0, .94f + .012f * v); }
-  static int stepSfx(int surf, bool wet) {
-    return wet ? SX_STEP_WET : surf == SF_METAL ? SX_STEP_METAL : surf == SF_WOOD ? SX_STEP_WOOD : surf == SF_GRASS || surf == SF_DIRT ? SX_STEP_SOFT : SX_STEP;
+  void step(int surf, float v, float phase, bool wading, bool sneak, bool plant) {
+    Rooms::Plan slots;
+    const int count = rooms.snapshot(slots);
+    const gridlock_RoomPoint foot{hero.p.x, hero.p.y, hero.p.z};
+    const auto cue = bloodCall<grid_player_sole>(surf, v, phase, gEnv.wet, wading, gInside, sneak, plant, &foot, slots.data(), count);
+    play(stepBank[cue.bank], cue.gain, cue.pan, cue.pitch);
+    if (cue.spray > 0) play(SX_STEP_WET, cue.spray, cue.pan, cue.pitch);
+    if (cue.scuff > 0) play(SX_STEP_SCUFF, cue.scuff, cue.pan, cue.pitch);
   }
   void jot(const Note &q) { note[notes++ % NOTES] = q; }
   void push(const Ev &e) {
@@ -6204,6 +6231,7 @@ struct Audio : Mixer {
   void prepare() {
     if (begun) return;
     begun = true;
+    streetAudio.prepare();
     born = std::chrono::steady_clock::now();
     left = SX_N + 3;
     int n = std::max(3, std::min(8, (int)std::thread::hardware_concurrency() - 2));
@@ -6344,12 +6372,14 @@ struct Ears {
     vec3 p, v;
     float acc = 0, load = 0, rpm = 0, crank = 0, pedal = 0, skid = 0, scrape = 0, wall = 0, score = 0, d = 0, sp = 0, still = 0, lean = 0;
     int gear = 0, horn = 0;
+    float rushQuiet = 0;
     bool seen = false, shift = false;
   };  // skid, scrape: fed by the diary, they die away by themselves. wall: 1 when something solid stands between. horn: 1 heard, -1 left out, 0 silent. still:
       // seconds at rest, lean: seconds of this honk, a long one is a stuck horn and always heard
   struct Person {
     int id = -1, pose = 0;
     float ph = 0, quiet = 0, cry = -1;
+    bool recorded = false;
   };  // cry: seconds until a frightened person finds his voice, so a crowd does not scream as one
   Track tr[VEH_MAX];
   Person who[NPC_N];
@@ -6416,6 +6446,10 @@ struct Ears {
       case SX_HORN:
         return 30;
       case SX_STEP:
+      case SX_STEP_TAR:
+      case SX_STEP_RUN:
+      case SX_STEP_TAR_RUN:
+      case SX_STEP_SCUFF:
       case SX_STEP_SOFT:
       case SX_STEP_METAL:
       case SX_STEP_WOOD:
@@ -6643,6 +6677,10 @@ struct Ears {
         }
     }
     rides(o, s, own, rp, slow, cold);
+    o.spoken.serial = snd.streetAudio.written.load(std::memory_order_relaxed);
+    // Rendering interpolates snapshots. A new line may arrive one simulation
+    // tick before its speaker reaches the listener's snapshot.
+    o.spoken.paused = paused || (!rp && s.t < snd.streetAudio.start && s.t > snd.streetAudio.start - .2f);
     people(o, s, dt, slow, own, voice);
     place(o, s, brd, cold);
     wireless(o, s, own, rp);
@@ -6760,9 +6798,17 @@ struct Ears {
     for (int k = 0; k < Audio::RIDES; k++) {
       const int i = idx(slot[k]);
       if (i < 0) continue;
-      const Track &t = tr[i];
+      Track &t = tr[i];
       const VehS &c = s.veh_[i];
       const bool mine = k == 0;
+      if (!mine && own && !rp && cold > 0) {
+        const auto &self = s.veh_[me];
+        const vec3 d = c.p - self.p, v = t.v - s.vel;
+        const gridlock_RushFrame pass{d.x, d.y, d.z, v.x, v.z, right.x, right.z, t.sp,
+                                      VEH[self.kind].half.z + VEH[c.kind].half.z, 2 * VEH[c.kind].half.x, t.wall, s.t};
+        const auto rush = bloodCall<grid_rush_cue>(&pass, &t.rushQuiet);
+        if (rush.gain > 0) snd.push({SX_RUSH, -1, rush.gain, rush.pan, rush.pitch, 0, 0, false});
+      }
       RideIn &q = o.ride[k];
       q.key = t.gen;
       q.kind = c.kind;
@@ -6863,6 +6909,16 @@ struct Ears {
     int steps = 0, a = -1, b = -1;
     screamT -= dt;
     const bool deaf = own || len(s.vel) > 4.5f;
+    // Actors occupy separate snapshot slots. They have no civilian
+    // step or murmur state, but their recorded voices need spatial audio.
+    for (int i=NPC_N; i<NPC_ALL; ++i) {
+      const auto &n=s.npc[i];
+      if (n.id<0 || !snd.streetAudio.active(n.id,s.t)) continue;
+      const vec3 h=n.p+vec3{0,1.5f,0};
+      o.spoken.gain=.88f*fall(len(h-eye),5.f);
+      o.spoken.pan=pan(h,1);
+      break;
+    }
     for (int i = 0; i < NPC_N; i++) {
       const NpcS &n = s.npc[i];
       Person &w = who[i];
@@ -6875,12 +6931,21 @@ struct Ears {
       w.quiet -= dt;
       if (w.id != n.id) {
         w = {n.id, n.pose == PK_RAGDOLL ? 2 : 0, n.phase, r.r(0, 4), -1};
-        continue;
+        if (!snd.streetAudio.active(n.id, s.t)) continue;
       }
       const float k = 1 / (1 + (d / 13) * (d / 13));
       sum += k * (1 + .8f * n.talk + n.cheer);
       side += k * pan(h);
-      if (n.talk > .3f && d < 16 && n.pose == PK_NONE) {
+      const bool speaking = snd.streetAudio.active(n.id, s.t);
+      if (speaking && !(n.pose==PK_RAGDOLL && n.b>0)) {
+        o.spoken.gain = .88f * fall(d, 5.f);
+        o.spoken.pan = pan(h, 1);
+      }
+      // The mouth pose eases out after the last syllable. Keep synthetic
+      // chatter off until this particular speaker has closed their mouth.
+      if (speaking) w.recorded = true;
+      else if (n.talk <= .3f) w.recorded = false;
+      if (!w.recorded && n.talk > .3f && d < 16 && n.pose == PK_NONE) {
         if (a < 0 || d < len(s.npc[a].p - eye)) {
           b = a;
           a = i;
@@ -6896,7 +6961,7 @@ struct Ears {
       }
       if (fear && w.cry < 0 && w.quiet < 0 && r.chance(dt * .3f)) w.cry = 0;
       if (w.cry >= 0 && (w.cry -= dt) < 0) {
-        if (w.quiet < 0 && screamT < 0 && d < 60 && state && voices.take(d < 10 ? 1.f : 0)) {
+        if (!speaking && w.quiet < 0 && screamT < 0 && d < 60 && state && voices.take(d < 10 ? 1.f : 0)) {
           const int kind = !fear ? SX_HURT : r.chance(voice(i) >= Voices::MEN ? .75f : .35f) ? SX_AGONY : SX_PLEAD, clip = Voices::all().pick(kind - SX_HURT, voice(i), r.i(64));
           if (clip >= 0) snd.push({kind, clip, (kind == SX_AGONY ? .85f : .7f) * fall(d, 24), pan(h), r.r(.97f, 1.03f) * slow, sat(d / 200), (int)(d / 340 * Audio::SR), false});
           w.quiet = r.r(3, 8);
@@ -6908,8 +6973,10 @@ struct Ears {
         steps++;
         const bool heel = voice(i) >= Voices::MEN && n.id % 3 == 0 && n.speed < 2.5f;
         const Ground g = W.ground(n.p.x, n.p.z, n.p.y + .3f);
-        snd.push({Audio::stepSfx(g.surf, gEnv.wet > .6f), -1, (.15f + .05f * n.speed) * fall(d, 3) * (heel ? 1.2f : 1), pan(n.p, 1),
-                  (heel ? 1.45f : r.r(.92f, 1.1f)) * slow, 0, 0, false});
+        const auto cue = bloodCall<grid_sole_cue>(g.surf, n.speed, n.phase, gEnv.wet, false, false, false, false);
+        const float gain = fall(d, 3) * (heel ? 1.2f : 1), pitch = (heel ? 1.45f : r.r(.92f, 1.1f)) * slow;
+        snd.push({stepBank[cue.bank], -1, cue.gain * gain, pan(n.p, 1), pitch, 0, 0, false});
+        if (cue.spray > 0) snd.push({SX_STEP_WET, -1, cue.spray * gain, pan(n.p, 1), pitch, 0, 0, false});
       }
       w.ph = n.phase;
     }

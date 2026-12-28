@@ -1,7 +1,7 @@
 namespace gridlock
 
 @repr(C) pub struct ArmsInput {
-    weapon: i32, yaw: f32, look: HealthPoint
+    weapon: i32, yaw: f32, look: HealthPoint, velocity: HealthPoint
     hold: f32, weight: f32, reload: f32, cooldown: f32
     free: bool, first: bool, throwing: bool
     lock_hit: bool, lock_down: bool, aim: bool
@@ -12,6 +12,26 @@ namespace gridlock
     yaw: f32, weight: f32, rate: f32, reach: f32
     pick: bool, lock: bool, mouse: bool, gun: bool, aiming: bool
     fire: bool, trigger: bool, keep_target: bool
+}
+
+// The same relative weight drives both the carry pose and the time it
+// takes to bring the sights to the eye.
+priv fn arms_weight(weapon: i32) -> f32 {
+    match weapon { 2 => 0.12, 3 => 0.37, 4 => 0.68, 5 => 0.56, 6 => 1.0, 7 => 0.86, _ => 0.40 }
+}
+
+// Advance the sight stroke in real time. Pose, field of view, recoil and
+// dispersion already ease this shared fraction. Reversing never restarts it.
+priv fn arms_raise(k: ArmsInput, aiming: bool, dt: f32) -> f32 {
+    let mass = arms_weight(k.weapon)
+    if !aiming || k.cooldown >= 0.30 {
+        return maxf(0.0,k.weight-dt/(0.115+0.065*mass))
+    }
+    // A sprint costs time only while the feet are actually braking.
+    // The trigger and the live camera ray never wait for the stock.
+    let rush = smooth(4.0*4.0,7.1*7.1,health_dot(k.velocity,k.velocity))
+    let rate = (1.0-rush*(0.46+0.27*mass))/(0.120+0.160*mass)
+    minf(1.0,k.weight+dt*rate)
 }
 
 // Weapon cycling and grenade handling precede this snapshot. Pressing the
@@ -27,13 +47,16 @@ pub fn arms_plan(k: ArmsInput, dt: f32) -> ArmsPlan needs { Math } {
     let fire = gun && !k.throwing && pressed
     let enabled = k.free && !k.throwing
     let aiming = if k.first {
-        enabled && k.aim && gun && k.reload <= 0.0 && k.cooldown < 0.3
+        // Working the bolt or pump moves the sights out of line, but
+        // holding aim must not send the player sprinting between shots.
+        enabled && k.aim && gun && k.reload <= 0.0 && (k.cooldown < 0.3 || k.hold > 0.0)
     } else {
         enabled && (lock || mouse || (gun && (k.hold > 0.0 || fire)))
     }
     let yaw = k.yaw
     if k.throwing && !k.first { yaw = Math.atan2(k.look.z,k.look.x) }
-    let weight = if aiming { dyn_damp(k.weight,1.0,16.0,dt) }
+    let weight = if k.first && gun { arms_raise(k,aiming,dt) }
+                 else if aiming { dyn_damp(k.weight,1.0,16.0,dt) }
                  else { dyn_damp(k.weight,0.0,9.0,dt) }
     let reach = 0.54f32
     if k.weapon == RPG { reach = 1.05 }
@@ -129,7 +152,7 @@ test "short automatic taps survive a complete mouse press and release between st
         assert !press(130, false, false, mut src, mut text, buttons, mut down, mut hit).any
         assert hit[K_FIRE] && !down[K_FIRE]
         let k = ArmsInput {
-            weapon:SMG, yaw:0.0, look:HealthPoint { x:1.0, y:0.0, z:0.0 },
+            weapon:SMG, yaw:0.0, look:health_xyz(1.0,0.0,0.0), velocity:health_xyz(0.0,0.0,0.0),
             hold:0.0, weight:0.0, reload:0.0, cooldown:0.0, free:true, first:true, throwing:false,
             lock_hit:false, lock_down:false, aim:false, kick_hit:false, kick_down:false,
             fire_hit:hit[K_FIRE], fire_down:down[K_FIRE]
@@ -150,5 +173,88 @@ test "short automatic taps survive a complete mouse press and release between st
         k.throwing = false
         k.free = false
         assert !arms_plan(k,dt).trigger
+    }
+}
+
+test "first person shoulder time follows weight and sprint braking without delaying a tap" {
+    provide { Math } {
+        let f = health_xyz(1.0,0.0,0.0)
+        let zero = health_xyz(0.0,0.0,0.0)
+        let k = ArmsInput {
+            weapon:PISTOL, yaw:0.0, look:f, velocity:zero, hold:0.0, weight:0.0, reload:0.0, cooldown:0.0,
+            free:true, first:true, throwing:false, lock_hit:false, lock_down:false, aim:true,
+            kick_hit:false, kick_down:false, fire_hit:true, fire_down:false
+        }
+        let dt = 1.0f32/120.0
+        let last = 0i32
+        for w in [PISTOL,SMG,SHOTGUN,RIFLE,RPG,MG] {
+            k.weapon = w
+            let ready = 0i32
+            for running in [false,true] {
+                k.weight = 0.0
+                let feet = FootMotion { velocity:health_scale(f,if running { 7.1 } else { 0.0 }), aim:f }
+                let keys = FootControl { wish:f,look:f,dt:dt,first:true,gun:true,sprint_key:true }
+                let ticks = 0i32
+                for i in 0i32..48i32 {
+                    k.velocity = feet.velocity
+                    k.fire_hit = i == 0
+                    let aim = arms_plan(k,dt)
+                    assert aim.aiming && aim.trigger == (i == 0)
+                    assert aim.weight >= k.weight && aim.weight <= 1.0
+                    if k.weight < 1.0 { ticks += 1 }
+                    k.weight = aim.weight
+                    keys.aiming = aim.aiming
+                    foot_motion(mut feet,keys)
+                    assert !feet.sprint
+                }
+                assert k.weight == 1.0
+                if running { assert ticks >= ready+3 && ticks <= ready+8 }
+                else { ready = ticks }
+            }
+            assert ready > last
+            last = ready
+        }
+        k.weight = 0.4
+        k.aim = false
+        let lower = arms_plan(k,dt)
+        assert lower.weight > 0.3 && lower.weight < k.weight
+        k.weight = lower.weight
+        k.aim = true
+        assert arms_plan(k,0.0).weight == k.weight
+        assert arms_plan(k,dt).weight > k.weight
+        k.first = false
+        assert arms_plan(k,dt).weight == dyn_damp(k.weight,1.0,16.0,dt)
+    }
+}
+
+test "holding aim through a bolt or pump cycle keeps a walking pace while the sights clear" {
+    provide { Math } {
+        let f = health_xyz(1.0,0.0,0.0)
+        for w in [RIFLE,SHOTGUN] {
+            let shot = discharge(w,4,4)
+            let k = ArmsInput {
+                weapon:w, yaw:0.0, look:f, velocity:health_scale(f,2.3), hold:shot.hold, weight:1.0, reload:0.0,
+                cooldown:shot.cooldown, free:true, first:true, throwing:false, lock_hit:false, lock_down:false,
+                aim:true, kick_hit:false, kick_down:false, fire_hit:false, fire_down:false
+            }
+            let dt = 1.0f32/120.0
+            let feet = FootMotion { velocity:k.velocity, aim:f }
+            let keys = FootControl { wish:f,look:f,dt:dt,first:true,gun:true,sprint_key:true }
+            for i in 0i32..120i32 {
+                k.hold -= dt
+                k.cooldown -= dt
+                let aim = arms_plan(k,dt)
+                k.weight = aim.weight
+                keys.aiming = aim.aiming
+                foot_motion(mut feet,keys)
+                assert !feet.sprint && feet.velocity.x == 2.3
+                if i == 42 { assert k.weight == 0.0 }
+                if k.cooldown <= 0.0 { assert k.weight == 1.0 }
+            }
+            k.aim = false
+            keys.aiming = arms_plan(k,dt).aiming
+            foot_motion(mut feet,keys)
+            assert feet.sprint && feet.velocity.x > 2.3
+        }
     }
 }

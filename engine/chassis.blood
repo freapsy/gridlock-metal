@@ -174,7 +174,7 @@ priv fn chassis_leaves(mut random: Rng, t: ChassisTick, f: DynamicsFrame,
 pub fn chassis_step(mut b: DynamicsBody, f: DynamicsFrame, mut s: ChassisState,
                     t: ChassisTick, mut e: ChassisEffects, dt: f32) needs { Math } {
     chassis_landing(mut s, t, mut e)
-    dynamics_body(mut b, f, dt)
+    dynamics_chassis(mut b, f, dt, t.player)
     chassis_water(mut s, t, b, f, mut e)
     if s.skid_timer <= 0.0 && t.slide > 0.30 {
         e.skid_volume = t.slide.fma(0.35, 0.20)

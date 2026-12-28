@@ -672,6 +672,8 @@ struct Indoors {
       if (q.how == 2) w.vendor = w.clerk = true, w.guts = .5f, w.look = roleLook(P.type == plans::RT_DINER || P.type == plans::RT_RESTAURANT ? RL_COOK : RL_CLERK, life.r);
       if (w.look.bag == 2 || w.look.bag == 3) w.look.bag = 0;
       w.guest = true;
+      w.nightOwl = P.type == plans::RT_BAR && !w.vendor;
+      w.retail = w.vendor && (P.type == plans::RT_SHOP || P.type == plans::RT_PHARMACY || P.type == plans::RT_BAKERY);
       w.lk = gWardrobe.put(w.look);
       folk.push_back(j);
     }
@@ -737,11 +739,23 @@ struct Indoors {
     const float sp = len(flat(hero.v));
     if (sp < 2.6f) return;
     const vec3 f = flat(hero.v) / sp;
+    bool tipped = false;
     for (Thing &t : thing) {
       if (t.gone || t.phys != plans::PH_DYNAMIC_TIP || t.c.y - t.h.y > hero.p.y + .5f || t.h.y < .15f) continue;
       const vec3 e = flat(t.c - hero.p);
-      if (dot(e, f) > 0 && fabsf(e.x) < t.h.x + .42f && fabsf(e.z) < t.h.z + .42f) loosen(t, f * sp * .75f + vec3{0, 1.f, 0}, t.c + vec3{0, t.h.y * .6f, 0} - f * t.h.x);
+      if (dot(e, f) > 0 && fabsf(e.x) < t.h.x + .42f && fabsf(e.z) < t.h.z + .42f) {
+        loosen(t, f * sp * .75f + vec3{0, 1.f, 0}, t.c + vec3{0, t.h.y * .6f, 0} - f * t.h.x);
+        tipped = true;
+      }
     }
+    if (tipped)
+      for (int j : folk) {
+        auto &n = life.npc[j];
+        if (n.on && n.guest && n.vendor) {
+          life.counterTalk(n, Life::Damage);
+          break;
+        }
+      }
   }
   // ---- doors, stairs and the lift ----
   int cur = -1;  // the door he stands at
@@ -798,6 +812,7 @@ struct Indoors {
     Life::Npc &w = life.npc[j];
     if (how == 2) w.vendor = w.clerk = true, w.look = roleLook(RL_CLERK, life.r);
     w.guest = true, w.t = 1e6f, w.lk = gWardrobe.put(w.look);
+    w.nightOwl = !w.vendor;  // guests at the rooftop bar
     list.push_back(j);
   }
   void offRoof() {

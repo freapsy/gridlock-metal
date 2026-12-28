@@ -1,0 +1,229 @@
+namespace gridlock
+
+// Indices in stepBank, independent of host effect numbers.
+priv const SOLE_PAVING: i32 = 0
+priv const SOLE_TAR: i32 = 1
+priv const SOLE_PAVING_RUN: i32 = 2
+priv const SOLE_TAR_RUN: i32 = 3
+priv const SOLE_SCUFF: i32 = 4
+priv const SOLE_SOFT: i32 = 5
+priv const SOLE_METAL: i32 = 6
+priv const SOLE_WOOD: i32 = 7
+
+@repr(C) pub struct SoleCue {
+    bank: i32, gain: f32, pitch: f32, pan: f32, spray: f32, scuff: f32
+}
+
+// Walk-in shops share the pavement material and don't switch gInside.
+// Test the foot against the actual rooms, independent of camera or lighting.
+priv fn sole_sheltered(foot: RoomPoint, rooms: [RoomSlot]) -> bool {
+    for i in 0u64..rooms.len() {
+        let r = rooms[i]
+        if foot.x >= r.lo.x && foot.x < r.lo.x + r.size.x &&
+           foot.z >= r.lo.z && foot.z < r.lo.z + r.size.z &&
+           foot.y >= r.lo.y && foot.y < r.lo.y + r.size.y { return true }
+    }
+    false
+}
+
+@export("grid_player_sole")
+pub fn player_sole(surface: i32, speed: f32, phase: f32, wet: f32, wading: bool,
+                   room: i32, sneak: bool, plant: bool, foot: RoomPoint, rooms: [RoomSlot]) -> SoleCue needs { Math } {
+    let inside = room >= 0 || sole_sheltered(foot,rooms)
+    sole_cue(surface,speed,phase,wet,wading,inside,sneak,plant)
+}
+
+// The foot cycle is already synchronised to the pose. Use it for weight
+// transfer too, so slowing down never flips the stereo image mid-stride.
+@export("grid_sole_cue")
+pub fn sole_cue(surface: i32, speed: f32, phase: f32, wet: f32,
+                wading: bool, inside: bool, sneak: bool, plant: bool) -> SoleCue needs { Math } {
+    let v = clamp(speed,0.0,8.0)
+    let side = if Math.cos(phase) < 0.0 { -1.0f32 } else { 1.0f32 }
+    let run = !sneak && (plant || v > 4.7)
+    let bank = if surface == 2 { SOLE_WOOD }
+               else if surface == 3 { SOLE_METAL }
+               else if surface == 5 || surface == 6 { SOLE_SOFT }
+               else if surface == 0 { if run { SOLE_TAR_RUN } else { SOLE_TAR } }
+               else if run { SOLE_PAVING_RUN } else { SOLE_PAVING }
+    let rain = if inside { 0.0f32 } else { smooth(0.18,0.95,wet) }
+    let water = if wading || surface == 7 { 1.0f32 } else { rain * 0.48 }
+    let load = (0.23 + 0.038*v) * (if sneak { 0.50f32 } else { 1.0f32 })
+    // On a dry hard floor the contact is shorter, with a little rubber
+    // drag as the pace picks up. A planted turn keeps its own louder slide.
+    let hard = inside && water == 0.0 && (bank == SOLE_PAVING || bank == SOLE_PAVING_RUN)
+    let drag = if hard && !sneak { 0.23*load*smooth(1.6,5.5,v) } else { 0.0f32 }
+    SoleCue {
+        bank: bank, gain: load * (1.0-0.64*water), spray: load*water,
+        pitch: 0.925 + 0.013*v + side*0.018 + (if hard { 0.11f32 } else { 0.0f32 }),
+        pan: side * (if hard { 0.075f32 } else { 0.14f32 }),
+        scuff: if plant && bank != SOLE_SOFT { load*0.74*(1.0-water) } else { drag }
+    }
+}
+
+// Rendered only at bank creation. A damped resonator driven by noise
+// models a contact patch. Times in samples, centre and bandwidth in Hz.
+priv fn foley_patch(mut wave: [f32], mut rng: Rng, start: u64, hz: f32,
+                   width: f32, attack: f32, decay: f32, gain: f32) needs { Math } {
+    let radius = Math.exp(-PI * width / 44100.0)
+    let turn = TAU * hz / 44100.0
+    let a = radius * Math.cos(turn)
+    let b = radius * Math.sin(turn)
+    let fade = Math.exp(-1.0/decay)
+    let env = gain * Math.sqrt(6.0 * (1.0-radius*radius))
+    let x = 0.0f32
+    let y = 0.0f32
+    let i = start
+    while i < wave.len() && i-start < (decay*6.0).to_u64() {
+        let next = a*x - b*y + rng_f(mut rng)*2.0 - 1.0
+        y = b*x + a*y
+        x = next
+        wave[i] += y * env * clamp((i-start).to_f32()/attack,0.0,1.0)
+        env *= fade
+        i += 1
+    }
+}
+
+// A wet sole squeezes a film of water sideways before droplets hit
+// the ground in a staggered spray. No pitched tone under every step.
+@export("grid_sole_spray")
+pub fn sole_spray(mut wave: [f32], take: i32) needs { Math } {
+    let rng = rng_seed(730u32 + take.to_u32())
+    let tune = rng_range(mut rng,0.89,1.12)
+    foley_patch(mut wave,mut rng,0,890.0*tune,920.0,170.0,910.0,0.61)
+    foley_patch(mut wave,mut rng,270,3520.0*tune,4100.0,420.0,1420.0,0.58)
+    foley_patch(mut wave,mut rng,1430,1700.0*tune,1860.0,290.0,1240.0,0.23)
+    for k in 0u64..26u64 {
+        let delay = rng_f(mut rng)
+        let at = 580 + (delay*delay*6280.0).to_u64()
+        let hz = rng_range(mut rng,900.0,5500.0)
+        let gain = rng_range(mut rng,0.11,0.34)*(1.0-0.60*delay)
+        foley_patch(mut wave,mut rng,at,hz,0.36*hz,14.0,132.0,gain)
+    }
+}
+
+@export("grid_sole_render")
+pub fn sole_render(mut wave: [f32], bank: i32, take: i32) needs { Math } {
+    let rng = rng_seed((bank*31 + take + 101).to_u32())
+    let tune = rng_range(mut rng,0.90,1.10)
+    if bank == SOLE_SCUFF {
+        // Rubber slips and catches in short pulses as the foot pivots.
+        foley_patch(mut wave,mut rng,0,510.0*tune,620.0,450.0,2600.0,0.5)
+        for k in 0u64..9u64 {
+            let at = k*590 + rng_i(mut rng,360).to_u64()
+            let hz = (1240.0+k.to_f32()*115.0)*tune
+            foley_patch(mut wave,mut rng,at,hz,750.0,104.0,490.0,0.42-0.028*k.to_f32())
+        }
+        return
+    }
+    let tar = bank == SOLE_TAR || bank == SOLE_TAR_RUN
+    let run = bank == SOLE_TAR_RUN || bank == SOLE_PAVING_RUN
+    // Weight in the heel, then a smaller, later slap from the forefoot.
+    // Sprinting compresses the roll and shifts load onto the forefoot.
+    let toe = (if run { 740u64 } else { 1870u64 }) + rng_i(mut rng,510).to_u64()
+    let body = if run { 0.84f32 } else { 0.59f32 }
+    foley_patch(mut wave,mut rng,0,122.0*tune,92.0,130.0,960.0,body)
+    foley_patch(mut wave,mut rng,0,310.0*tune,280.0,46.0,560.0,0.45)
+    foley_patch(mut wave,mut rng,toe,395.0*tune,430.0,74.0,640.0,body*0.57)
+    if tar {
+        // Loose aggregate crunches under pressure, into the toe release.
+        foley_patch(mut wave,mut rng,0,750.0*tune,820.0,64.0,880.0,0.32)
+        for k in 0u64..28u64 {
+            let at = rng_i(mut rng,toe.to_i32()+1950).to_u64()
+            let hz = rng_range(mut rng,1400.0,5300.0)
+            let gain = rng_range(mut rng,0.055,0.24)
+            foley_patch(mut wave,mut rng,at,hz,1700.0,24.0,142.0,gain)
+        }
+    } else {
+        foley_patch(mut wave,mut rng,0,1520.0*tune,1120.0,19.0,244.0,0.66)
+        foley_patch(mut wave,mut rng,26,3200.0*tune,2100.0,12.0,145.0,0.26)
+        foley_patch(mut wave,mut rng,toe,1740.0*tune,1260.0,42.0,340.0,body*0.62)
+    }
+}
+
+test "walk-in threshold shelters the foot but leaves pavement and rooftop wet" {
+    provide { Math } {
+        let room = RoomSlot { lo: room_xyz(-5.0,0.12,-15.0), size: room_xyz(7.0,3.0,3.5), state: 0, guest: 0 }
+        let rooms = [room;1]
+        let foot = room_xyz(0.5,0.175,-11.6)
+        let shop = player_sole(1,4.0,0.0,1.0,false,-1,false,false,foot,rooms)
+        let street = player_sole(1,4.0,0.0,1.0,false,-1,false,false,room_xyz(0.5,0.14,-11.4),rooms)
+        assert shop.spray == 0.0 && street.spray > 0.0 && street.scuff == 0.0
+        assert shop.bank == street.bank && shop.pitch > street.pitch && shop.pan < street.pan
+        assert !sole_sheltered(room_xyz(0.5,3.2,-11.6),rooms)
+        assert !sole_sheltered(room_xyz(2.1,0.175,-11.6),rooms)
+        assert !sole_sheltered(room_xyz(0.5,-1.0,-11.6),rooms)
+    }
+}
+
+test "indoor rubber drag follows speed without replacing a pivot or a splash" {
+    provide { Math } {
+        let walk = sole_cue(1,4.0,0.0,0.0,false,true,false,false)
+        let run = sole_cue(1,6.0,0.0,0.0,false,true,false,false)
+        let plant = sole_cue(1,6.0,0.0,0.0,false,true,false,true)
+        let ford = sole_cue(1,6.0,0.0,0.0,true,true,false,false)
+        assert walk.scuff > 0.0 && walk.scuff < run.scuff && run.scuff < plant.scuff
+        assert ford.scuff == 0.0 && ford.spray > 0.0
+        assert sole_cue(1,4.0,0.0,0.0,false,true,true,false).scuff == 0.0
+        assert sole_cue(2,4.0,0.0,0.0,false,true,false,false).scuff == 0.0
+        assert sole_cue(1,4.0,0.0,0.0,false,false,false,false).scuff == 0.0
+    }
+}
+
+test "sole keeps pavement under rain and dries inside" {
+    provide { Math } {
+        let dry = sole_cue(1,4.0,0.0,0.0,false,false,false,false)
+        let rain = sole_cue(1,4.0,PI,1.0,false,false,false,false)
+        let room = sole_cue(1,4.0,PI,1.0,false,true,false,false)
+        let ford = sole_cue(1,4.0,PI,0.0,true,false,false,false)
+        assert dry.bank == rain.bank && dry.pan == -rain.pan
+        assert rain.gain > rain.spray && rain.spray > 0.0
+        assert room.spray == 0.0 && room.gain == dry.gain
+        assert ford.spray > rain.spray && ford.gain < rain.gain
+    }
+}
+
+test "sole separates sprint, pavement, asphalt, stealth and pivot" {
+    provide { Math } {
+        let tar = sole_cue(0,4.0,0.0,0.0,false,false,false,false)
+        let walk = sole_cue(1,4.0,0.0,0.0,false,false,false,false)
+        let run = sole_cue(1,6.7,0.0,0.0,false,false,false,false)
+        let sneak = sole_cue(1,1.5,0.0,0.0,false,false,true,false)
+        let plant = sole_cue(1,6.7,0.0,0.0,false,false,false,true)
+        assert walk.bank != tar.bank && run.bank != walk.bank
+        assert run.gain > walk.gain && walk.gain > sneak.gain*2.0
+        assert run.scuff == 0.0 && plant.scuff > 0.0
+    }
+}
+
+test "sole banks render finite transients and an extended slide" {
+    provide { Math } {
+        for bank in 0i32..5i32 {
+            let wave: [f32; 9261] = [0.0;9261]
+            sole_render(mut wave,bank,0)
+            let attack = 0.0f32
+            let tail = 0.0f32
+            for i in 0u64..9261u64 {
+                let x = wave[i]
+                assert x > -10.0 && x < 10.0
+                if i < 1600 { attack += x*x }
+                if i > 4400 { tail += x*x }
+            }
+            assert attack > 1.0 && wave[0] == 0.0
+            if bank == SOLE_SCUFF { assert tail > 0.01 * attack }
+            else { assert tail < 0.01 * attack }
+        }
+    }
+}
+
+test "sole spray has a soft onset, short scatter and a quiet tail" {
+    provide { Math } {
+        for take in 0i32..5i32 {
+            let wave: [f32; 13230] = [0.0;13230]
+            sole_spray(mut wave,take)
+            let scatter = 0.0f32
+            for i in 3200u64..6900u64 { scatter += wave[i]*wave[i] }
+            assert wave[0] == 0.0 && scatter > 0.05 && wave[13229] == 0.0
+        }
+    }
+}

@@ -1,0 +1,374 @@
+namespace gridlock
+
+// GSV1: the table stays resident. Only the selected compressed slice is read.
+// Take IDs and subtitle offsets are local to one pack, never to a save file.
+@derive(Copy) @repr(C) pub struct StreetTake {
+    actor: u32, cue: u32, phrase: u32, text: u32 = 0, offset: u32 = 0, bytes: u32 = 0
+}
+
+@export("grid_street_actor")
+pub fn street_actor(id: i32, voice: i32) -> u32 {
+    let women = [1u32,3,5,7,9,11,43,45,47,49,51,53,55,59,61,63]
+    let men = [2u32,6,8,10,12,44,46,48,50,52,54,56,57,58,60,62,64]
+    let older = [10u32,12,44,48,52,56,57]
+    let k = (id & 2147483647).to_u64()
+    let h = k*7919 + k/17
+    if voice >= 4 { return women[h%women.len()] }
+    if voice == 3 { return older[h%older.len()] }
+    men[h%men.len()]
+}
+
+// A greeting can interrupt background conversation. Incidental chatter may
+// never cut a line short. A repeated sentence counts even across actors.
+@export("grid_street_take")
+pub fn street_take(actor: u32, cue: u32, distance: f32, busy: f32, priority: i32,
+                   serial: u32, takes: [StreetTake], recent: [u32]) -> i32 {
+    if cue == 0 || distance > 12.0 || takes.len() == 0 { return -1 }
+    let level = street_priority(cue)
+    if busy > 0.0 && priority >= level { return -1 }
+    // The local pack grows over time. A friendly compliment also works as
+    // a first greeting and vice versa. Never substitute a different person
+    // or an unrelated response to a danger or remembered encounter.
+    let offset = (serial.to_u64()*577 + actor.to_u64()*113)%takes.len()
+    let alternative = if cue == 1 { 3u32 } else if cue == 3 { 1u32 } else { 0u32 }
+    let backup = -1i32
+    let j = offset
+    for i in 0u64..takes.len() {
+        let at = j
+        j += 1
+        if j == takes.len() { j = 0 }
+        let t = takes[at]
+        if t.actor != actor { continue }
+        if t.cue != cue && (backup >= 0 || alternative == 0 || t.cue != alternative) { continue }
+        let seen = false
+        for h in 0u64..recent.len() { if recent[h] == t.phrase { seen = true } }
+        if seen { continue }
+        if t.cue == cue { return at.to_i32() }
+        backup = at.to_i32()
+    }
+    backup
+}
+
+// Character identity follows the pedestrian rather than an audio slot. A
+// wandering civilian calling the police is still a civilian.
+pub fn street_female(a: u32) -> bool {
+    if a <= 12 { return a%2==1 }
+    if a >= 43 { return a%2==1 && a!=57 }
+    a==14 || a==16 || a==18 || a==21 || a==23 || a==24 || a==26 || a==28 ||
+    a==31 || a==35 || a==37 || a==39 || a==41
+}
+
+@export("grid_street_cast")
+pub fn street_cast(id: i32, voice: i32, role: u32, vendor: bool, night: bool, bound: u32) -> u32 {
+    if bound > 0 && bound <= 64 { return bound }
+    let h = ((id & 2147483647).to_u64()*19997 + 31)
+    let female = voice >= 4
+    if role==1 {
+        let w = [35u32,39,41]
+        let m = [4u32,36,38,40,42]
+        return if female { w[h%w.len()] } else { m[h%m.len()] }
+    }
+    if role==2 {
+        let w = [26u32,28,31]
+        let m = [25u32,27,29,30,32,33,34]
+        return if female { w[h%w.len()] } else { m[h%m.len()] }
+    }
+    if vendor {
+        let w = [1u32,7,59,63]
+        let m = [12u32,56,57,58,60]
+        return if female { w[h%w.len()] } else { m[h%m.len()] }
+    }
+    if night {
+        let w = [14u32,16,18,21,23,24]
+        let m = [13u32,15,17,19,20,22]
+        return if female { w[h%w.len()] } else { m[h%m.len()] }
+    }
+    street_actor(id,voice)
+}
+
+// Specific language has context even within a cue. Phrase IDs are the pack's
+// normalized CRCs. In particular a first meeting cannot presume familiarity.
+priv fn street_context(t: StreetTake, hour: f32, familiar: bool) -> bool {
+    if t.cue==1 {
+        if t.phrase==2239597251u32 { return hour>=5.0 && hour<12.0 }
+        if t.phrase==83863065 { return hour>=17.0 || hour<1.0 }
+        if t.phrase==376642729 || t.phrase==3805630400u32 || t.phrase==1375555060 {
+            return familiar
+        }
+    }
+    // First aid on foot. No ambulance, stretcher or transport has arrived.
+    if t.cue==89 { return t.phrase!=2688221559u32 && t.phrase!=2980508026u32 }
+    if t.cue==90 { return t.phrase!=1195387301u32 && t.phrase!=836384810u32 && t.phrase!=1104162344u32 }
+    if t.cue==92 { return t.phrase==3075597865u32 || t.phrase==743682663u32 || t.phrase==1348113679u32 || t.phrase==3037479955u32 }
+    if t.cue==22 && t.phrase==2484059749u32 { return false }
+    if t.cue==75 && !familiar { return t.phrase==1573667456 }
+    true
+}
+
+@export("grid_street_pick")
+pub fn street_pick(actor: u32, cues: [u32], serial: u32, hour: f32, familiar: bool,
+                   takes: [StreetTake], ids: [u32], recent: [u32]) -> i32 {
+    if ids.len()==0 || actor==0 || cues.len()==0 { return -1 }
+    let h = serial.to_u64()*2654435761u64+actor.to_u64()*1777
+    let j = (h ^ (h>>16))%ids.len()
+    let best = -1i32
+    let rank = cues.len()
+    for i in 0u64..ids.len() {
+        let at = ids[j].to_u64()
+        j += 1
+        if j==ids.len() { j=0 }
+        if at>=takes.len() { continue }
+        let t = takes[at]
+        if t.actor!=actor || t.cue==0 || t.cue>139 || t.cue==19 || t.cue==20 { continue }
+        let slot = 0u64
+        while slot<rank && cues[slot]!=t.cue { slot+=1 }
+        if slot>=rank || !street_context(t,hour,familiar) { continue }
+        let seen = false
+        for k in 0u64..recent.len() { if recent[k]==t.phrase { seen=true } }
+        if seen { continue }
+        if slot==0 { return at.to_i32() }
+        best=at.to_i32()
+        rank=slot
+    }
+    best
+}
+
+@export("grid_street_priority")
+pub fn street_priority(c: u32) -> i32 {
+    // Injuries and imminent danger can cut through a conversation, never the reverse.
+    if (c>=79 && c<=84) || c==87 || c==96 || c==45 { return 5 }
+    if c==16 || c==67 || c==71 || c==108 || c==60 || c==122 || c==131 { return 4 }
+    if c==10 || c==14 || c==15 || c==18 || c==33 || c==44 || c==72 || c==88 || c==94 ||
+       c==97 || c==103 || c==109 || c==112 || c==113 || c==119 || c==133 || c==135 || c==138 { return 3 }
+    if c<=8 || c==17 || c==22 || c==75 || c==76 || c==77 || c==111 || c==136 ||
+       (c>=99 && c<=110) || (c>=123 && c<=132) { return 2 }
+    1
+}
+
+@export("grid_street_eligible")
+pub fn street_eligible(cue: u32, distance: f32, busy: f32, priority: i32) -> bool {
+    cue>0 && cue<=139 && distance<=12.0 && (busy<=0.0 || street_priority(cue)>priority)
+}
+
+test "casting is stable across jobs and every cast member has the intended voice type" {
+    for k in 0i32..120i32 {
+        for role in 0u32..3u32 {
+            assert street_female(street_cast(k,4,role,k%2==0,k%3==0,0))
+            assert !street_female(street_cast(k,1,role,k%2==0,k%3==0,0))
+        }
+    }
+    assert street_cast(108,1,0,false,false,34)==34
+    assert !street_eligible(1,1.0,0.2,4) && street_eligible(83,1.0,0.1,2)
+    assert !street_eligible(2147483650u32,1.0,0.0,0)
+}
+
+test "street selection respects time, partner, review flag and recent phrases" {
+    let bank = [StreetTake {actor:1,cue:1,phrase:2239597251u32},
+                StreetTake {actor:1,cue:20,phrase:4},
+                StreetTake {actor:1,cue:2147483649u32,phrase:5},
+                StreetTake {actor:1,cue:22,phrase:6}]
+    let ids = [0u32,1,2,3]
+    let cues = [1u32,20,22]
+    let heard = [6u32]
+    let other = [3u32]
+    assert street_pick(1,cues,1,9.0,false,bank,ids,other)==0
+    assert street_pick(1,cues,1,15.0,false,bank,ids,other)==3
+    assert street_pick(1,cues,1,15.0,false,bank,ids,heard)==-1
+}
+
+// Standard IMA/DVI, high nibble first, fresh predictor per spoken line.
+// Interpolate from 22.05 kHz mono to the existing 44.1 kHz world bus.
+@export("grid_street_decode")
+pub fn street_decode(data: [u8], mut pcm: [f32]) -> bool {
+    if data.len() == 0 || data.len() > 165375 || pcm.len() != 4*data.len() { return false }
+    let table = [7i32,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,
+        66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,
+        449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,
+        2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,
+        9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767]
+    let inc = [-1i32,-1,-1,-1,2,4,6,8]
+    let index = 0i32
+    let pred = 0i32
+    for i in 0u64..2*data.len() {
+        let pair = data[i/2].to_i32()
+        let c = if (i & 1) == 0 { pair >> 4 } else { pair & 15 }
+        let step = table[index.to_u64()]
+        let change = step >> 3
+        if (c & 4) != 0 { change += step }
+        if (c & 2) != 0 { change += step >> 1 }
+        if (c & 1) != 0 { change += step >> 2 }
+        let old = pred
+        if c >= 8 { pred -= change } else { pred += change }
+        if pred > 32767 { pred = 32767 }
+        if pred < -32768 { pred = -32768 }
+        index += inc[(c&7).to_u64()]
+        if index < 0 { index = 0 }
+        if index > 88 { index = 88 }
+        pcm[i*2] = (old+pred).to_f32()/65536.0
+        pcm[i*2+1] = pred.to_f32()/32768.0
+    }
+    true
+}
+
+test "street cast sticks to its speaker and rejects duplicate subtitles across voices" {
+    let bank = [StreetTake {actor:1,cue:1,phrase:17}, StreetTake {actor:6,cue:1,phrase:17}]
+    let seen = [17u32]
+    let fresh = [20u32]
+    assert street_take(1,1,1.0,0.0,0,1,bank,fresh)==0
+    assert street_take(6,1,1.0,0.0,0,1,bank,seen)==-1
+    assert street_take(1,1,1.0,1.0,1,1,bank,fresh)==0
+    assert street_take(1,1,1.0,1.0,2,1,bank,fresh)==-1
+    assert street_take(1,1,14.0,0.0,0,1,bank,fresh)==-1
+    assert street_actor(11,4)==street_actor(11,5)
+    assert street_actor(11,4)!=street_actor(11,0)
+}
+test "street IMA known vector has signed samples and bounded output" {
+    let data = [0x7fu8]
+    let pcm = [0.0f32;4]
+    assert street_decode(data,mut pcm)
+    assert pcm[1]==11.0/32768.0 && pcm[3]==-19.0/32768.0
+    let bad = [0.0f32;3]
+    assert !street_decode(data,mut bad)
+}
+
+test "greeting fallback uses only friendly lines from this same voice" {
+    let line = [StreetTake {actor:1,cue:3,phrase:2},StreetTake {actor:3,cue:1,phrase:8}]
+    let seen = [0u32]
+    assert street_take(1,1,1.0,0.0,0,1,line,seen)==0
+    assert street_take(1,2,1.0,0.0,0,1,line,seen)==-1
+    assert street_take(1,6,1.0,0.0,0,1,line,seen)==-1
+    let full = [StreetTake {actor:1,cue:3,phrase:2},StreetTake {actor:1,cue:1,phrase:5}]
+    assert street_take(1,1,1.0,0.0,0,1,full,seen)==1
+}
+
+// Drive the existing face control with the actual speech envelope. Sample a
+// 32 ms window rather than modifying the waveform on the audio thread.
+@export("grid_street_mouth")
+pub fn street_mouth(pcm: [f32], elapsed: f32) -> f32 {
+    if elapsed < 0.0 || elapsed > 15.0 { return 0.0 }
+    let at = (elapsed*44100.0).to_u64()
+    let sum = 0.0f32
+    for i in 0u64..48u64 {
+        let j = at + i*29
+        if j>=pcm.len() { break }
+        let v = pcm[j]
+        sum += if v<0.0 { -v } else { v }
+    }
+    let v = sum*0.52
+    if v>1.0 { 1.0 } else { v }
+}
+
+test "facial cue settles at silence, including the end of a word" {
+    let sound = [0.2f32;1500]
+    let quiet = [0.0f32;1500]
+    assert street_mouth(sound,0.0)==1.0 && street_mouth(sound,0.05)==0.0
+    assert street_mouth(quiet,0.0)==0.0
+}
+
+// Scene IDs below are the host's immutable Lines table, in order. Alternatives
+// are ordered by fit, never by a generic "any line" fallback.
+@derive(Copy) @repr(C) pub struct StreetChoice {
+    first: u32=0, second: u32=0, third: u32=0, fourth: u32=0
+}
+priv fn utter(a:u32,b:u32,c:u32,d:u32) -> StreetChoice {
+    StreetChoice { first:a, second:b, third:c, fourth:d }
+}
+@export("grid_street_line")
+pub fn street_line(scene:u32, actor:u32, serial:u32, visits:i32, shop:bool, hiding:bool,
+                   brave:bool, aimed:bool) -> StreetChoice {
+    let v = (serial.to_u64()*157 + actor.to_u64()*37)%13
+    if scene==1 { return utter(1,75,22,3) }
+    if scene==2 {
+        if visits>=2 && v<2 { return utter(73,2,75,1) }
+        return utter(2,1,75,3)
+    }
+    if scene==3 { return utter(3,1,75,22) }
+    if scene==7 { return utter(7,14,85,0) }
+    if scene==10 { return utter(10,34,0,0) }
+    if scene==12 { return if v<5 { utter(93,12,0,0) } else { utter(12,93,0,0) } }
+    if scene==13 {
+        let calls = [13u32,36,37,38,39,40,42,43]
+        let i = (serial.to_u64()*5+actor.to_u64()*3)%8
+        return utter(calls[i],calls[(i+1)%8],calls[(i+2)%8],calls[(i+3)%8])
+    }
+    if scene==15 {
+        if shop { return utter(122,119,135,133) }
+        if brave { return utter(94,135,15,133) }
+        return if v<6 { utter(133,135,119,15) } else { utter(135,119,133,15) }
+    }
+    if scene==16 {
+        if aimed { return utter(15,138,72,0) }
+        return if v<9 { utter(16,138,72,0) } else { utter(138,16,72,0) }
+    }
+    if scene==18 { return utter(18,112,0,0) }
+    if scene==67 { return utter(67,138,72,0) }
+    if scene==72 { return if hiding { utter(78,72,0,0) } else { utter(72,138,0,0) } }
+    if scene==85 { return if brave { utter(85,21,0,0) } else { utter(65,21,0,0) } }
+    if scene==112 { return utter(112,18,0,0) }
+    if scene==136 { return utter(136,0,0,0) }
+    utter(scene,0,0,0)
+}
+
+// Single follow-up on a held threat, reset on each new encounter. The player
+// putting a weapon away is a different stimulus from a frightened bystander.
+@derive(Copy) @repr(C) pub struct StreetFear { asked:bool=false }
+@export("grid_street_fear")
+pub fn street_fear(mut memory:StreetFear, hands:bool, aimed:bool, elapsed:f32,
+                   leaving:bool, quiet:bool, distance:f32) -> u32 {
+    if distance>11.0 || !quiet { return 0 }
+    if leaving {
+        if hands && !aimed { return 116 }
+        if !hands && elapsed>4.0 && !aimed { return 66 }
+        return 0
+    }
+    if !memory.asked && hands && aimed && elapsed>3.1 {
+        memory.asked=true
+        return 115
+    }
+    0
+}
+
+test "voice replies follow the situation and a surrender is not a loop" {
+    assert street_line(15,3,50,0,true,false,true,true).first==122
+    assert street_line(16,2,5,0,false,false,false,true).first==15
+    let m = StreetFear {}
+    assert street_fear(mut m,true,true,3.8,false,true,8.0)==115
+    assert street_fear(mut m,true,true,4.0,false,true,8.0)==0
+    assert street_fear(mut m,true,false,4.2,true,true,8.0)==116
+}
+
+// A short, personal callback after a returned purse or a fight. The memory
+// belongs to this pedestrian, survives distance culling, and is consumed
+// only after their recorded reply actually reached the mixer.
+@derive(Copy) @repr(C) pub struct StreetEncounter {
+    event:u32=0, time:f32=0.0, left:bool=false, noticed:bool=false
+}
+@export("grid_street_memory")
+pub fn street_memory(mut m:StreetEncounter, event:u32, now:f32) -> u32 {
+    if event==113 || event==136 {
+        m=StreetEncounter {event:event,time:now}
+        return 0
+    }
+    if event==77 || event==111 || now<m.time || now>m.time+600.0 ||
+       (m.event==136 && (event==8 || event==15)) {
+        m.event=0
+        return 0
+    }
+    if now<m.time+6.0 { return 0 }
+    if m.event==113 && (event==1 || event==2 || event==5 || event==6) { return 111 }
+    if m.event==136 && (event==1 || event==2 || event==3) { return 77 }
+    0
+}
+test "memory belongs to a prior encounter and never hides an immediate threat" {
+    let m=StreetEncounter {}
+    assert street_memory(mut m,136,1.0)==0
+    assert street_memory(mut m,2,2.0)==0
+    assert street_memory(mut m,6,12.0)==0
+    assert street_memory(mut m,1,13.0)==77
+    assert street_memory(mut m,77,13.0)==0
+    assert street_memory(mut m,2,14.0)==0
+    assert street_memory(mut m,113,15.0)==0
+    assert street_memory(mut m,6,25.0)==111
+    assert street_memory(mut m,2,270.0)==111
+    assert street_memory(mut m,2,616.0)==0
+}

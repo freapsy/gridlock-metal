@@ -23,6 +23,7 @@ struct Actor {  // slot k is person NPC_N + k for everybody else (life.npc, Snap
         struck = -9, lost = 9, downT = 0, crouch = 0, duck = 0, beat = 0, flash = 0, sayT = 0;
   float limpT = 0, criedAt = -9;
   gridlock_BalanceCue balance{};
+  gridlock_CrewVoice crewVoice{};
   int team = 0, foe = -1, spot = -1;  // a soldier of the war (war_fight.h): side 1 or 2, whom he fires at (person, HERO or nobody), which cover he keeps to
   vec3 lastAt;             // war: where he last got on, how long ago, and how long he still steps aside
   float jam = 0, aside = 0;
@@ -53,7 +54,7 @@ struct Actor {  // slot k is person NPC_N + k for everybody else (life.npc, Snap
 };
 struct Squad {  // a car with people in it who act together
   enum Task { PATROL, CHASE, BLOCK, LEAVE, CROOK, ANSWER };
-  bool on = false, law = true, boots = false;
+  bool on = false, law = true, boots = false, intercept = false;
   int car = -1, crew = 2, task = CHASE, rank = 0, weapon = WP_PISTOL, foe = -1;
   uint32_t gen = 0;
   Pilot pilot;
@@ -81,16 +82,15 @@ struct Police {
   int ids = 0;
   uint8_t holes[VEH_MAX] = {};
   uint32_t holesGen[VEH_MAX] = {};
-  struct Report {
-    float t, stars;
-    int least;
-    vec3 p;
-  };
-  std::vector<Report> calls;
-  vec3 last, heroV;
+  gridlock_PursuitReport call{};
+  gridlock_PursuitAid aid{};
+  static gridlock_PursuitPatient patient(const Life::Npc &n);
+  bool assist(Actor &n, float dt);
+  vec3 last, heroV, lastVelocity{};
   float unseen = 0, evade = 0, shown = 0, armed = 0, fought = 0, crimeT[4] = {}, spawnT = 0, blockT = 12, heliT = 0, rankT = 0, crookT = 140, answerT = 0,
         hurtT = 0, hp0 = 1, talkT = 0, beatT = 0;
   uint32_t known = 0;
+  float crewLast = -20, crewShot = -20;
   int shooters = 0, melee = 0, quick = 0;
   int flanker = -1;     // one man at a time goes round him while another keeps him busy (after Claude-of-Duty, ai/squad.js, MIT)
   float flankT = 6;     // seconds he still has for it, below 0 the pause before the next one
@@ -109,7 +109,7 @@ struct Police {
   void draw(MB &b, const Snap &s, const View &v);
   void crime(
       float stars, int least, vec3 p,
-      bool certain = false);  // something the law minds: adds stars (fewer the more there are), at least `least`, if anybody saw it; certain: no witness needed
+      bool certain = false, uint32_t reportedCar = 0);  // something the law minds: adds stars (fewer the more there are), at least `least`, if anybody saw it; certain: no witness needed
   bool off = false;  // the option Police
 
   void raise(float stars, int least) {
@@ -156,10 +156,16 @@ struct Police {
   bool limp(int k);  // what he holds falls out of his hand
   void hear();
   void watch(float dt);
-  void spotted();
+  uint32_t currentCar() const {
+    return hero.riding() && hero.veh >= 0 && hero.veh < VEH_MAX ? cars.v[hero.veh].gen + 1 : 0;
+  }
+  void spotted(vec3 observedVelocity = {});
   void bust();
   int witness(vec3 p);
   void say(Actor &n, const char *s, float t = 1.6f);
+  bool actorCue(Actor &n, unsigned cue);
+  enum OfficerEvent { OBSERVE, HURT, ORDER, CUFF, ARRIVE };
+  bool officerCue(Actor &n, OfficerEvent event, float damage = 0);
   void act(int k, float dt);
   void soldier(int k, float dt);
   int recruit(int team, vec3 p, float yaw);

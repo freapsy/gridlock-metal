@@ -4,22 +4,26 @@ struct Street {
   enum Kind { NONE, SNATCH, ROW, DARE };
   int kind = NONE, a = -1, b = -1;  // SNATCH: a thief, b robbed. ROW: the two of them. DARE: a is the other car
   int ida = 0, idb = 0;
-  float t = 0, wait = 50, askT = 0;
-  bool down = false, met = false;
+  float t = 0, wait = 50, distance = 0;
+  gridlock_CitySignal signal{};
+  bool down = false, returning = false, first = true;
+  int bag = 3;
+  vec3 bagColour;
   vec3 to;
   Driver drv;
   Rng r{7117};
-  static bool walker(const Life::Npc &n) {
-    return n.on && n.mode == Life::M_WALK && n.rag < 0 && n.hp > 0 && !n.puppet && !n.vendor && !n.kit && n.mate < 0 && n.pal < 0 && !n.look.hold && n.link >= 0 && n.stun <= 0;
+  static bool walker(const Life::Npc &n, int allowed = 0) {
+    return n.on && n.mode == Life::M_WALK && n.rag < 0 && n.hp > 0 && !n.puppet && !n.vendor && !(n.kit & ~allowed) && n.mate < 0 && n.pal < 0 && !n.look.hold && n.link >= 0 && n.stun <= 0;
   }
   bool there(int i, int id) const { return i >= 0 && life.npc[i].on && life.npc[i].id == id; }
   void end(float pause) {
-    if (kind == DARE && a >= 0 && cars.v[a].on) {
+    if (kind == DARE && a >= 0 && cars.v[a].on && (int)cars.v[a].gen == ida) {
       Vehicle &c = cars.v[a];
       c.mission = false;
       c.in = VehCtl();
       if (c.driver == DR_RACER) c.driver = DR_CIVIL;
     }
+    first = returning = false;
     kind = NONE;
     a = b = -1;
     wait = pause;
@@ -39,22 +43,50 @@ struct Street {
     }
     return a >= 0;
   }
+  void passing() {
+    gridlock_CityWalker rows[NPC_N];
+    size_t count = 0;
+    for (int i = 0; i < NPC_N; ++i) {
+      const auto &n = life.npc[i];
+      if (!walker(n, KT_LEFT) || size_t(n.link) >= life.net.link.size()) continue;
+      const vec3 d = n.p - hero.p;
+      rows[count++] = {i, {d.x, d.y, d.z}, dot(d, hero.look), n.look.bag, life.net.link[n.link].kind == WalkNet::CROSS};
+    }
+    const auto pick = bloodCall<grid_city_snatch>(rows, count);
+    if (pick.thief < 0) return;
+    auto &n = life.npc[pick.thief], &m = life.npc[pick.owner];
+    const vec3 chest{0, 1.25f, 0};
+    if (!W.clear(hero.p + chest, n.p + chest) || !W.clear(n.p + chest, m.p + chest)) return;
+    a = pick.thief;
+    b = pick.owner;
+    bag = m.look.bag;
+    bagColour = m.look.bagC;
+    m.look.bag = 0;
+    m.kit &= ~KT_LEFT;
+    m.lk = gWardrobe.put(m.look);
+    takeBag();
+  }
   bool snatch() {
     if (!couple(9, 34, 9)) return false;
     auto &th = life.npc[a], &v = life.npc[b];
     if (th.look.fem && !v.look.fem) std::swap(a, b);
+    bag = 3;
+    bagColour = {.42f, .05f, .07f};
+    takeBag();
+    return true;
+  }
+  void takeBag() {
     auto &n = life.npc[a], &m = life.npc[b];
-    kind = SNATCH, t = 0, down = met = false, ida = n.id, idb = m.id;
-    n.look.bag = 3, n.look.bagC = {.42f, .05f, .07f}, n.lk = gWardrobe.put(n.look);
+    kind = SNATCH, t = 0, down = returning = false, ida = n.id, idb = m.id;
+    n.look.bag = bag, n.look.bagC = bagColour, n.lk = gWardrobe.put(n.look);
     n.guts = 1;
     life.flee(a, m.p, 40);
+    n.droppedBag = {};
     n.thief = true;
-    m.stopT = 0;
     life.look(m, n.p, 6);
     life.speak(m, L_ROBBED, true);
     life.shout(m, .6f);
-    gDash.hint("A thief has snatched a purse. Knock him down", 4);
-    return true;
+    gDash.hint("Bag snatched! Run up to the thief to grab it back", 4);
   }
   bool row() {
     if (!couple(6, 30, 6)) return false;
@@ -69,25 +101,60 @@ struct Street {
     life.shout(life.npc[a], .5f);
     return true;
   }
-  // The horn beside a car that waits: its driver may want to know who is faster.
-  bool dare() {
+  // Check the route before making an offer. The goal stays put while the
+  // two cars creep up to the light.
+  bool course(const Vehicle &me) {
+    const vec3 want = me.p + me.fwd() * 420.f;
+    auto way = gMap.route(me.p, want, me.fwd());
+    distance = 0;
+    for (size_t k = 1; k < way.size(); k++) distance += len(way[k] - way[k - 1]);
+    if (distance < 250 || distance > 800) return false;
+    to = way.back();
+    return true;
+  }
+  bool dare(int i = -1) {
     if (hero.veh < 0 || hero.mode != PM_CAR) return false;
     Vehicle &me = cars.v[hero.veh];
     if (!me.in.horn || len(me.v) > 5 || me.wrecked) return false;
-    int i = cars.nearest(me.p, 5, [&](const Vehicle &c) {
-      return c.id != me.id && c.driver == DR_CIVIL && !c.mission && !c.wrecked && c.s().cls == VC_CAR && c.kind != VK_BUS && c.kind != VK_TRUCK && len(c.v) < 5 && dot(c.fwd(), me.fwd()) > .8f;
-    });
-    if (i < 0) return false;
-    const vec3 want = me.p + me.fwd() * 420.f;
-    auto way = gMap.route(me.p, want, me.fwd());
-    float L = 0;
-    for (size_t k = 1; k < way.size(); k++) L += len(way[k] - way[k - 1]);
-    if (L < 250 || L > 800) return false;
+    if (i < 0) {
+      // Direct challenge for a pair placed outside the traffic simulation.
+      i = cars.nearest(me.p, 5, [&](const Vehicle &c) {
+        return c.id != me.id && c.driver == DR_CIVIL && !c.mission && !c.wrecked && c.s().cls == VC_CAR && c.kind != VK_BUS && c.kind != VK_TRUCK && len(c.v) < 5 && dot(c.fwd(), me.fwd()) > .8f;
+      });
+      if (i < 0 || !course(me)) return false;
+    }
     Vehicle &c = cars.v[i];
-    kind = DARE, a = i, ida = (int)c.gen, t = -3, to = way.back(), drv = Driver();
+    kind = DARE, a = i, ida = (int)c.gen, t = -3, drv = Driver();
     c.mission = true, c.mode = VM_SIM, c.driver = DR_RACER, c.engine = true;
-    gDash.say("STREET RACE", fmt("%d m, $200 to whoever is first", (int)L), 0xffc020, 2.6f);
+    gDash.say("STREET RACE", fmt("%d m, $200 to whoever is first", (int)distance), 0xffc020, 2.6f);
     return true;
+  }
+  bool meet(const Vehicle &me) {
+    gridlock_CityNeighbour rows[VEH_MAX];
+    Traffic::Agent *source[VEH_MAX];
+    size_t n = 0;
+    for (auto &driver : traffic.ag) {
+      if (!driver.on || driver.car < 0 || driver.st != Traffic::T_DRIVE) continue;
+      const auto &c = cars.v[driver.car];
+      if (!c.on || c.gen != driver.gen || c.driver != DR_CIVIL || c.mission || c.wrecked || c.s().cls != VC_CAR) continue;
+      const vec3 local = me.local(c.p);
+      source[n] = &driver;
+      rows[n++] = {c.gen, c.kind, quickCar(c.kind), local.x, local.z, local.y, dot(c.fwd(), me.fwd()),
+                   driver.v, driver.rude, driver.honk, driver.halt, driver.panic, driver.way, driver.limp, driver.foe >= 0};
+    }
+    const auto reply = bloodCall<grid_city_reply>(&signal, rows, n);
+    if (reply.index < 0) return false;
+    auto &driver = *source[reply.index];
+    if (reply.race) return dare(driver.car);
+    if (reply.horn > 0) {
+      driver.honk = reply.horn;
+      nightTrafficSound(traffic, driver, reply.volume);
+    }
+    if (reply.invite && !course(me)) signal.offer = 0;
+    if (signal.offer > 0)
+      gDash.hint(reply.right ? "Driver on your right wants to race. Honk to accept" :
+                               "Driver on your left wants to race. Honk to accept", .3f);
+    return false;
   }
   void step(float dt) {
     static_assert(NONE == 0 && SNATCH == 1 && ROW == 2);
@@ -98,11 +165,29 @@ struct Street {
       return race(dt, idle);
     }
     gridlock_CityEventsInput ev{};
+    Debris::Bit *loose = nullptr;
+    vec3 target{};
+    ev.foot = hero.mode == PM_FOOT && player.act == Player::A_MOVE;
+    ev.board = hero.mode == PM_BOARD;
+    ev.first = first;
+    ev.returning = returning;
     if (kind == NONE) {
+      const Vehicle *me = hero.veh >= 0 ? &cars.v[hero.veh] : nullptr;
+      if (me || signal.player) {
+        const gridlock_CityDrive drive{me ? me->gen : 0u, me ? len(me->v) : 0.f, me ? me->kind : -1,
+            idle, me && hero.mode == PM_CAR, me && me->wrecked, hero.heat > 0, me && me->in.horn};
+        if (bloodCall<grid_city_signal>(&signal, dt, &drive) && me && meet(*me)) return;
+        ev.offered = signal.offer > 0;
+      }
       if (!idle) return;
-      if (!(askT > 0)) {
-        if (dare()) return;
-        ev.horn = hero.veh >= 0 && cars.v[hero.veh].in.horn;
+      ev.speed = len(flat(hero.v));
+    } else if (returning) {
+      if (there(b, idb)) {
+        const auto &owner = life.npc[b];
+        ev.valid_pair = true;
+        ev.m_up = Life::up(owner);
+        ev.owner_dist = len(owner.p - hero.p);
+        if (ev.owner_dist < 3) ev.visible = W.clear(hero.p + vec3{0, 1, 0}, owner.p + vec3{0, 1, 0});
       }
     } else if (there(a, ida) && there(b, idb)) {
       const auto &n = life.npc[a], &m = life.npc[b];
@@ -117,15 +202,28 @@ struct Street {
         ev.n_mode_flee = n.mode == Life::M_FLEE;
         ev.n_thief = n.thief;
         ev.m_up = Life::up(m);
-        const vec3 d = n.p - hero.p;
-        if (!down) ev.thief_dist = len(d);
-        if (hero.veh < 0) ev.thief_flat_dist = len(flat(d));
+        ev.m_walk = m.mode == Life::M_WALK;
+        ev.m_crossing = size_t(m.link) < life.net.link.size() && life.net.link[m.link].kind == WalkNet::CROSS;
+        ev.m_watching = m.mode == Life::M_GAWK && m.lines == &L_ROBBED;
+        if (n.droppedBag.slot >= 0) {
+          loose = &debris.b[n.droppedBag.slot];
+          ev.drop_id = n.droppedBag.id;
+          ev.live_id = loose->on ? loose->dropId : 0;
+        }
+        target = loose ? loose->c : n.p;
+        const vec3 d = target - hero.p;
+        ev.target_dist = len(d);
+        if (ev.foot && ev.target_dist < 3) {
+          const vec3 toward = norm(flat(d));
+          ev.facing = dot(hero.look, toward);
+          ev.approach = dot(hero.v, toward);
+          ev.visible = W.clear(hero.p + vec3{0, 1, 0}, loose ? target : target + vec3{0, 1, 0});
+        }
       }
     }
     ev.kind = kind;
     ev.t = t;
     ev.wait = wait;
-    ev.ask_t = askT;
     ev.dt = dt;
     ev.idle = idle;
     ev.has_heat = hero.heat > 0;
@@ -134,21 +232,45 @@ struct Street {
     const auto plan = bloodCall<grid_city_events>(&ev);
     t = plan.t;
     wait = plan.wait;
-    askT = plan.ask_t;
     down = plan.down;
+    if (plan.look_for_bag) return passing();
     if (plan.try_spawn) {
       r.chance(.55f) ? snatch() : row();
       return;
     }
-    if (ev.valid_pair && plan.blip_kind != 0) {
-      auto &n = life.npc[a], &m = life.npc[b];
-      if (down && plan.clear_thief) n.thief = false;
-      gDash.blip(n.p, plan.blip_colour, BI_DOT, false, plan.blip_kind == 1 ? "Thief" : "Purse");
-      if (plan.robbed_alert) life.look(m, n.p, 4), life.speak(m, L_ROBBED, true), life.shout(m, .4f);
-      if (plan.hint_got_away) gDash.hint("The thief got away", 3);
-      if (!down && plan.clear_thief) n.thief = false;
-      if (plan.pickup_purse) {
-        n.look.bag = 0, n.lk = gWardrobe.put(n.look);
+    if (ev.valid_pair && (plan.blip_kind != 0 || plan.clear_thief)) {
+      auto &m = life.npc[b];
+      if (!returning) {
+        auto &n = life.npc[a];
+        if (plan.owner_watch > 0) {
+          m.mode = Life::M_GAWK;
+          m.goal = m.p;
+          m.t = 0;
+          m.fuss = plan.owner_watch;
+          m.act = Life::AC_NONE;
+          m.hold = HD_NONE;
+          m.lines = &L_ROBBED;
+        }
+        if (plan.owner_track) life.look(m, n.p, .3f);
+        if (plan.owner_release) life.resume(m);
+        if (plan.clear_thief) n.thief = false;
+        if (plan.caught) {
+          if (loose) loose->on = false;
+          else n.look.bag = 0, n.lk = gWardrobe.put(n.look);
+          returning = true;
+          gDash.hint("You got the bag. Bring it back to the owner", 3);
+        } else if (plan.blip_kind) {
+          gDash.blip(target, plan.blip_colour, BI_DOT, false, plan.blip_kind == 1 ? "Thief" : "Purse");
+        }
+        if (plan.robbed_alert) life.look(m, n.p, 4), life.speak(m, L_ROBBED, true), life.shout(m, .4f);
+        if (plan.hint_got_away) gDash.hint("The thief got away", 3);
+      }
+      if (plan.blip_kind == 3) gDash.blip(m.p, plan.blip_colour, BI_DOT, false, "Bag owner");
+      if (plan.returned_purse) {
+        m.look.bag = bag;
+        m.look.bagC = bagColour;
+        m.kit |= KT_LEFT;
+        m.lk = gWardrobe.put(m.look);
         places.pay(plan.reward_base + plan.reward_step * r.i(plan.reward_rolls), "Reward for the purse");
         if (plan.grateful) life.look(m, hero.p, 4), life.speak(m, L_GRATEFUL, true), m.cheer = 1;
       }

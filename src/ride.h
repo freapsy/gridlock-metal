@@ -5,6 +5,11 @@
 // GRIDLOCK_HOLD=80: stays in the afternoon and lasts that many seconds, long enough to read the battery's meter meanwhile.
 struct TestRide {
   const char *on = getenv("GRIDLOCK_RIDE");
+  // Save-free menu smoke test. Use GRIDLOCK_RIDE=/absolute/output and GRIDLOCK_WORLDS=1.
+  const bool worlds = on && *on=='/' && getenv("GRIDLOCK_WORLDS");
+  int worldFrame=0, measured=0;
+  struct CabinSample { double ms; float cpu,gpu; };
+  std::vector<CabinSample> cabinTrace;
   bool pier = getenv("GRIDLOCK_PIER_PREVIEW") && !strcmp(getenv("GRIDLOCK_PIER_PREVIEW"),"1");
   // Optional direct, save-free entrance to the furnished test cottage.
   const bool house = !pier && getenv("GRIDLOCK_HOUSE_PREVIEW") && !strcmp(getenv("GRIDLOCK_HOUSE_PREVIEW"),"1");
@@ -25,6 +30,94 @@ struct TestRide {
   size_t covered = 0;  // pictures while the window could not be seen: then the game rests and the numbers say nothing
   bool over = false;
   void step(double now, float work, bool seen, int pw, int ph, Input &in, Held &held) {
+    if(worlds) {
+      w=pw; h=ph;
+      held.none(in);
+      in=Input();
+      auto choose=[&](int id) {
+        auto items=front.items();
+        front.moved=front.click=false;
+        for(int i=0;i<(int)items.size();i++) if(items[i].second==id) {
+          front.sel=i;
+          in.hit[K_OK]=true;
+          return;
+        }
+        abort();
+      };
+      // Warm up both views. Keep capture readback and file IO outside the measured frames.
+      if(cabinBench && worldFrame==194 && measured<=1080) {
+        if(!gSmallBlock || !seen || !R.sunnyPlot || R.grade!=3) abort();
+        if(measured>120) cabinTrace.push_back({1000.*(now-last),work,R.gpuMs});
+        last=now;
+        if(measured==1080) {
+          FILE *f=fopen((std::string(on)+"/frames.csv").c_str(),"w");
+          if(!f) abort();
+          fprintf(f,"frame,ms,cpu,gpu\n");
+          int i=0;
+          for(auto &a:cabinTrace) fprintf(f,"%d,%.4f,%.4f,%.4f\n",i++,a.ms,a.cpu,a.gpu);
+          fclose(f);
+          fprintf(stderr,"Cabin %dx%d frames=%d\n",R.W,R.H,i);
+          cabinFrame=240;
+        } else cabinFrame=std::max(0,measured-120)%480;
+        ++measured;
+        return;
+      }
+      if(cabinBench && worldFrame==194 && measured>=1081 && measured<=1083) {
+        shot(measured==1081?"porch.ppm":measured==1082?"glass.ppm":"planter.ppm");
+        cabinFrame=measured==1081?481:measured==1082?482:-1;
+        ++measured;
+        return;
+      }
+      if(++worldFrame==105) {
+        shot("menu.ppm");
+        choose(19);
+      }
+      if(worldFrame==119) choose(18);
+      if(worldFrame==195) {
+        int n=0,c=0;
+        for(auto &a:life.npc) if(a.on) n++;
+        for(auto &a:cars.v) if(a.on && Hamlet::inside(a.p.x,a.p.z)) { c++; if(a.kind!=VK_MUSCLE) abort(); }
+        fprintf(stderr,"Sunny plot: block=%d plot=%d field=%d NPC=%d Bandit=%d player %.2f %.2f %.2f\n",
+          int(gBlock.load()),int(gSmallBlock.load()),int(R.sunnyPlot),n,c,hero.p.x,hero.p.y,hero.p.z);
+        if(!gSmallBlock || !R.sunnyPlot || c!=1 || n!=1) abort();
+        shot("plot.ppm");
+        fps.on=true;
+        float x=Hamlet::CX-2.8f,z=Hamlet::CZ+1;
+        player.toFoot({x,terrainY(x,z)+.02f,z},.87f);
+        cam.yaw=mcam.yaw=.87f;
+        mcam.pitch=-.06f;
+      }
+      if(worldFrame==240) {
+        shot("walk.ppm");
+        const vec3 o=Hamlet::origin(Hamlet::HOUSE[Cottage::HOUSE]);
+        player.toFoot(o+vec3{2,.02f,1.8f},.6f);
+        cam.yaw=mcam.yaw=.6f;
+        mcam.pitch=.08f;
+      }
+      if(worldFrame==288) {
+        shot("cottage.ppm");
+        cabinAngle=0;
+      }
+      if(worldFrame>288 && worldFrame<=336 && (worldFrame-288)%6==0) {
+        const char *names[]={"front.ppm","front-right.ppm","right.ppm","rear-right.ppm","rear.ppm","rear-left.ppm","left.ppm","front-left.ppm"};
+        shot(names[cabinAngle++]);
+      }
+      if(worldFrame==336) {
+        cabinAngle=-1;
+        block.stop();
+      }
+      if(worldFrame==353) {
+        if(R.sunnyPlot || gBlock || gSmallBlock) abort();
+        block.start();
+      }
+      if(worldFrame==388) {
+        if(!gBlock || gSmallBlock) abort();
+        shot("original.ppm");
+        fprintf(stderr,"Sunny return and original Test Block OK\n");
+        over=true;
+      }
+      return;
+    }
     if (house && stage<0) {
       stage=0;
       front.blockAt=true;

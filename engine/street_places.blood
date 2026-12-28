@@ -1,0 +1,291 @@
+namespace gridlock
+
+// IDs are the fixed event keys in the street voice bank. Never draw from
+// the simulation RNG for a casting choice or an incidental remark.
+@export("grid_place_night")
+pub fn place_night(id: i32, night: f32, ordinary: bool, dancer: bool) -> bool {
+    night > 0.6 && (dancer || (ordinary && id % 5 == 2))
+}
+
+// Context comes from ped_topic. Only actual bar patrons can order a drink.
+// The other night owls retain the same voice when leaving a party.
+@export("grid_place_chatter")
+pub fn place_chatter(topic: i32, id: i32, bar: bool, night: f32, turn: i64) -> u32 {
+    if !bar && night <= 0.6 { return 0 }
+    let alternate = (id.to_i64() + turn / 480) % 2 == 0
+    if topic == TALK_STARE || topic == TALK_THANKS { return if alternate { 26 } else { 30 } }
+    if topic == TALK_CHAT { return if alternate { 26 } else { 24 } }
+    if topic == TALK_DANCE { return 23 }
+    if topic == TALK_HAIL { return 32 }
+    if topic == TALK_BUY { return 25 }
+    if topic == TALK_ROAD { return 29 }
+    if topic != TALK_NIGHT && topic != TALK_WALK { return 0 }
+    if bar { return if alternate { 27 } else { 30 } }
+    if alternate { 28 } else { 25 }
+}
+
+@derive(Copy) @repr(C) pub struct CounterVoice {
+    last: f32 = 0.0, next: f32 = 0.0, due: f32 = 0.0
+    away: f32 = 0.0, recognised: f32 = 0.0
+    met: bool = false, returning: bool = false, browsed: bool = false, shown: bool = false
+}
+@derive(Copy) @repr(C) pub struct CounterVisit {
+    now: f32, event: i32 = 0, near: bool = true, busy: bool = false, serving: bool = false
+    distance: f32 = 0.0, incident: i32 = 0, wary: f32 = 0.0
+    voice_start: f32 = 0.0, voice_until: f32 = 0.0
+}
+
+// One greeting for a visit, one browse and one recommendation, even while
+// scrolling. A quick sale can finish while the clerk is still greeting us.
+// Give that receipt a short window, but never call after a departing buyer.
+@export("grid_place_counter")
+pub fn place_counter(mut m: CounterVoice, f: CounterVisit) -> u32 {
+    // A threat belongs to this seller. Its expiry identifies the encounter.
+    // A blocked sight line or a raised gun alone is not a departure.
+    let wary = f.now < f.wary
+    let threatened = wary && f.incident == SOC_THREAT
+    if !f.near {
+        m.due = 0.0
+        if threatened && f.distance >= 7.0 { m.away = f.wary }
+        return 0
+    }
+    if threatened && f.event != 4 {
+        m.due = 0.0
+        m.last = f.now
+        m.met = true
+        m.returning = false
+        if m.away != f.wary || m.recognised == f.wary || f.busy || f.now < m.next { return 0 }
+        if f.now >= f.voice_start && f.now < f.voice_until { return 0 }
+        m.recognised = f.wary
+        m.next = f.now + 2.8
+        return 6
+    }
+    if wary && f.event == 0 {
+        m.due = 0.0
+        return 0
+    }
+    if m.met && f.now - m.last > 12.0 {
+        m.returning = true
+        m.browsed = false
+        m.shown = false
+    }
+    m.last = f.now
+    if f.event == 4 {
+        m.due = 0.0
+        if m.next > f.now + 3.0 { return 0 }
+        m.next = f.now + 15.0
+        m.met = true
+        m.returning = false
+        return 125
+    }
+    if f.event == 3 { m.due = f.now + 4.0 }
+    if f.busy || f.now < m.next { return 0 }
+    let cue = 0u32
+    if m.due > f.now {
+        cue = 126
+        m.due = 0.0
+        m.browsed = true
+        m.shown = true
+    } else if f.event == 2 && !m.shown {
+        m.shown = true
+        m.browsed = true
+        cue = 130
+    } else if f.event == 1 && !m.browsed {
+        m.browsed = true
+        cue = 123
+    } else if !m.met || m.returning {
+        cue = if f.serving { 132 } else if m.returning { 129 } else { 127 }
+    }
+    if cue != 0 {
+        m.met = true
+        m.returning = false
+        m.next = f.now + 2.8
+    }
+    cue
+}
+
+@derive(Copy) @repr(C) pub struct CrewVoice {
+    last: f32 = 0.0, next: f32 = 0.0, stare: f32 = 0.0
+    stage: i32 = 0, reaction: u32 = 0, warned: bool = false
+}
+@derive(Copy) @repr(C) pub struct CrewVisit {
+    now: f32, distance: f32, busy: bool = false, group_busy: bool = false
+    hostile: bool = false, looking: bool = false, aimed: bool = false
+    ally: bool = false, fallen: bool = false, police: bool = false
+    shots: bool = false, boarding: bool = false, stolen: bool = false
+}
+
+// Passive guards can trade a line before the player reaches the boundary.
+// Do not repeat their first warning or taunt every time sight flickers.
+// The group shares a cooldown, including when several guards see a casualty.
+@export("grid_place_crew")
+pub fn place_crew(mut m: CrewVoice, f: CrewVisit) -> u32 {
+    if f.distance > 14.0 { return 0 }
+    let returning = m.stage > 0 && f.now - m.last > 15.0
+    if !f.looking || f.now - m.last > 0.3 { m.stare = 0.0 }
+    if f.looking && m.stare == 0.0 { m.stare = f.now }
+    m.last = f.now
+    if returning {
+        m.stage = 0
+        m.reaction = 0
+    }
+    if !f.aimed && !f.police && !f.shots && !f.boarding && !f.stolen && !f.fallen {
+        m.reaction = 0
+    }
+    if f.busy || f.group_busy || (m.next > f.now && !f.fallen) { return 0 }
+    let cue = 0u32
+    if f.fallen { cue = 47 }
+    else if f.shots { cue = 60 }
+    else if f.stolen { cue = 50 }
+    else if f.boarding { cue = 56 }
+    else if f.hostile {
+        if m.warned { return 0 }
+        m.warned = true
+        cue = if f.aimed { 63 } else { 62 }
+    } else if f.aimed { cue = 52 }
+    else if f.police && f.ally { cue = 58 }
+    // The tow-yard guard becomes hostile at nine metres.
+    else if f.distance < 11.5 && m.stage < 2 {
+        m.stage = 2
+        cue = if returning { 59 } else { 49 }
+    } else if f.distance < 7.0 && m.stage == 2 && m.stare > 0.0 && f.now - m.stare > 1.8 {
+        m.stage = 3
+        cue = 61
+    } else if m.stage == 0 && f.ally {
+        m.stage = 1
+        cue = if returning { 59 } else { 55 }
+    }
+    if cue != 0 {
+        if m.reaction == cue { return 0 }
+        m.reaction = cue
+        m.next = f.now + 8.0
+    }
+    cue
+}
+
+test "place night matches the activity and leaves emergency and phone topics alone" {
+    assert !place_night(12, 0.0, true, true)
+    assert !place_night(12, 1.0, false, false)
+    assert place_night(12, 1.0, true, false)
+    assert place_night(9, 1.0, false, true)
+    assert place_chatter(TALK_HAIL, 12, false, 1.0, 0) == 32
+    assert place_chatter(TALK_BUY, 12, false, 1.0, 0) == 25
+    assert place_chatter(TALK_DANCE, 9, false, 1.0, 0) == 23
+    assert place_chatter(TALK_PHONE, 12, false, 1.0, 0) == 0
+    assert place_chatter(TALK_COPS, 12, false, 1.0, 0) == 0
+    assert place_chatter(TALK_WALK, 12, true, 0.0, 0) == 27
+    assert place_chatter(TALK_WALK, 12, false, 0.0, 0) == 0
+    assert place_chatter(TALK_WALK, 12, false, 1.0, 0) == 28
+}
+
+test "place counter recognises a return and does not speak on each menu key" {
+    let m = CounterVoice {}
+    assert place_counter(mut m, CounterVisit { now: 1.0 }) == 127
+    assert place_counter(mut m, CounterVisit { now: 2.0 }) == 0
+    assert place_counter(mut m, CounterVisit { now: 4.0, event: 1 }) == 123
+    assert place_counter(mut m, CounterVisit { now: 7.0, event: 2 }) == 130
+    assert place_counter(mut m, CounterVisit { now: 10.0, event: 2 }) == 0
+    assert place_counter(mut m, CounterVisit { now: 11.0, event: 3 }) == 126
+    assert place_counter(mut m, CounterVisit { now: 28.0 }) == 129
+    assert place_counter(mut m, CounterVisit { now: 31.0, event: 1 }) == 123
+}
+
+test "place counter sale queues once and is cancelled on departure or damage" {
+    let m = CounterVoice {}
+    assert place_counter(mut m, CounterVisit { now: 2.0, serving: true }) == 132
+    assert place_counter(mut m, CounterVisit { now: 3.0, event: 3, busy: true }) == 0
+    assert place_counter(mut m, CounterVisit { now: 5.0 }) == 126
+    assert place_counter(mut m, CounterVisit { now: 6.0, event: 3 }) == 0
+    assert place_counter(mut m, CounterVisit { now: 7.0, near: false }) == 0
+    assert place_counter(mut m, CounterVisit { now: 8.0 }) == 0
+    assert place_counter(mut m, CounterVisit { now: 9.0, event: 4 }) == 125
+    assert place_counter(mut m, CounterVisit { now: 9.1, event: 4 }) == 0
+}
+
+test "place crew warning then a sustained stare and recognition after leaving" {
+    let m = CrewVoice {}
+    assert place_crew(mut m, CrewVisit { now: 1.0, distance: 12.0, ally: true }) == 55
+    assert place_crew(mut m, CrewVisit { now: 2.0, distance: 4.0 }) == 0
+    assert place_crew(mut m, CrewVisit { now: 10.0, distance: 4.0 }) == 49
+    for i in 0i32..41i32 {
+        assert place_crew(mut m, CrewVisit { now: 10.0 + i.to_f32()*0.2, distance: 4.0, looking: true }) ==
+            (if i == 40 { 61u32 } else { 0u32 })
+    }
+    assert place_crew(mut m, CrewVisit { now: 19.0, distance: 4.0, looking: true }) == 0
+    assert place_crew(mut m, CrewVisit { now: 37.0, distance: 4.0 }) == 59
+}
+
+test "place crew respects a speaking guard and a fallen ally outranks taunts" {
+    let m = CrewVoice {}
+    assert place_crew(mut m, CrewVisit { now: 1.0, distance: 4.0, hostile: true, busy: true }) == 0
+    assert place_crew(mut m, CrewVisit { now: 2.0, distance: 4.0, hostile: true, group_busy: true }) == 0
+    assert place_crew(mut m, CrewVisit { now: 3.0, distance: 4.0, hostile: true, fallen: true }) == 47
+    assert place_crew(mut m, CrewVisit { now: 14.0, distance: 4.0, hostile: true }) == 62
+    assert place_crew(mut m, CrewVisit { now: 25.0, distance: 4.0, hostile: true }) == 0
+}
+
+
+test "place counter recognises a return after finishing another line" {
+    let m = CounterVoice {}
+    assert place_counter(mut m, CounterVisit { now: 1.0 }) == 127
+    assert place_counter(mut m, CounterVisit { now: 15.0, busy: true }) == 0
+    assert place_counter(mut m, CounterVisit { now: 16.0 }) == 129
+}
+
+test "place counter recognises a personal threat once after leaving and waits for quiet" {
+    let seller = CounterVoice {}
+    let memory = SocialMemory {}
+    assert place_counter(mut seller, CounterVisit { now: 1.0 }) == 127
+    social_incident(mut memory, 3.0, false, false, true)
+    let visit = CounterVisit { now: 21.0, incident: memory.incident, wary: memory.wary, near: false, distance: 9.0 }
+    assert place_counter(mut seller, visit) == 0
+    visit.near = true
+    visit.distance = 2.0
+    visit.now = 25.0
+    visit.voice_start = 24.0
+    visit.voice_until = 26.0
+    assert place_counter(mut seller, visit) == 0
+    visit.now = 26.0
+    assert place_counter(mut seller, visit) == 6
+    visit.now = 32.0
+    visit.near = false
+    visit.distance = 9.0
+    assert place_counter(mut seller, visit) == 0
+    visit.near = true
+    visit.distance = 2.0
+    visit.now = 55.0
+    assert place_counter(mut seller, visit) == 0
+    visit.now = memory.wary
+    assert place_counter(mut seller, visit) == 129
+}
+
+test "place counter requires distance and a matching incident, never a borrowed memory" {
+    let seller = CounterVoice {}
+    let visit = CounterVisit { now: 17.0, incident: SOC_THREAT, wary: 76.0, near: false, distance: 2.0 }
+    assert place_counter(mut seller, visit) == 0
+    visit.near = true
+    visit.now = 31.0
+    assert place_counter(mut seller, visit) == 0
+    visit.near = false
+    visit.distance = 10.0
+    assert place_counter(mut seller, visit) == 0
+    visit.near = true
+    visit.distance = 2.0
+    visit.now = 44.0
+    visit.wary = 110.0
+    assert place_counter(mut seller, visit) == 0
+    visit.incident = SOC_BUMP
+    assert place_counter(mut seller, visit) == 0
+    let neighbour = CounterVoice {}
+    assert place_counter(mut neighbour, CounterVisit { now: 44.0 }) == 127
+}
+
+test "place guard warns before the tow yard alert and calls out a threat only once" {
+    let m = CrewVoice {}
+    assert place_crew(mut m, CrewVisit { now: 2.0, distance: 11.0 }) == 49
+    assert place_crew(mut m, CrewVisit { now: 11.0, distance: 10.0, aimed: true }) == 52
+    assert place_crew(mut m, CrewVisit { now: 20.0, distance: 10.0, aimed: true }) == 0
+    assert place_crew(mut m, CrewVisit { now: 21.0, distance: 10.0, shots: true }) == 60
+    assert place_crew(mut m, CrewVisit { now: 22.0, distance: 10.0, fallen: true }) == 47
+    assert place_crew(mut m, CrewVisit { now: 23.0, distance: 10.0, fallen: true }) == 0
+}

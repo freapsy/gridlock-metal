@@ -482,11 +482,20 @@ static float parkHill(float x, float z) {
   return lerp(CURB, h, f) * smooth(POND_R * .8f, POND_R + 26, d) - 1.6f * smooth(POND_R + 2, POND_R - 14, d);
 }
 // Height of the land itself (no kerbs, decks or buildings).
+static std::atomic<bool> gSmallBlock{false};
+namespace Hamlet {
+static constexpr float CX=-1676, CZ=985;
+static const auto sample=bloodCall<grid_small_block>();
+static bool onPlot(float x,float z) {
+  return fabsf(x-CX)<32 && fabsf(z-CZ)<36 && gSmallBlock.load();
+}
+}
 static float terrainY(float x, float z) {
+  if(Hamlet::onPlot(x,z)) return NJ_Y+bloodCall<grid_plot_y>(x-Hamlet::CX,z-Hamlet::CZ);
   if (x >= SHORE_W && x <= SHORE_E) return inPark(x, z) ? parkHill(x, z) : 0;
   return x > SHORE_E ? RIVERBED : njY(x, z);
 }
-static inline bool terrainFlat(float x, float z) { return x >= SHORE_W && x <= SHORE_E ? !inPark(x, z) : x < NjLand::CX0 && !inPit(x, z) && !Ridge::inside(x,z); }
+static inline bool terrainFlat(float x, float z) { if(Hamlet::onPlot(x,z)) return false; return x >= SHORE_W && x <= SHORE_E ? !inPark(x, z) : x < NjLand::CX0 && !inPit(x, z) && !Ridge::inside(x,z); }
 static vec3 terrainN(float x, float z) {
   if (terrainFlat(x, z)) return {0, 1, 0};
   const float e = .4f;

@@ -59,8 +59,8 @@ pub fn dynamics_drive(mut p: DynamicsControls, mut d: DriveState, line: Drivelin
     p.vertical = (-DYN_GRAVITY).fma(dt, p.vertical)
     d.shift = maxf(0.0, d.shift - dt)
     // Steering uses the previous gear, before driveStep decides to shift.
-    let result = steer_step(t.wheelbase, t.grip, t.lock, t.turn, t.speed, t.side, d.gear,
-                            t.previous, t.steer, faint, t.time, t.id, dt)
+    let result = steer_rack(t.wheelbase, t.grip, t.lock, t.turn, t.speed, t.side, d.gear,
+                            t.previous, t.steer, faint, t.time, t.id, dt, t.driver == 0 && !t.hand)
     driveStep(mut d, line, fl, fr, rl, rr, t.speed, p.throttle, p.pedal, t.health,
               t.time, t.id, p.dead, t.driver != -1, dt)
     // Headlights, brake, reverse and horn. The host retains indicators and siren.
@@ -163,6 +163,10 @@ priv fn dyn_yaw(w: DynamicsVec, up: DynamicsVec, amount: f32) -> DynamicsVec {
 
 @export("grid_dynamics_body")
 pub fn dynamics_body(mut b: DynamicsBody, t: DynamicsFrame, dt: f32) needs { Math } {
+    dynamics_chassis(mut b, t, dt, false)
+}
+
+priv fn dynamics_chassis(mut b: DynamicsBody, t: DynamicsFrame, dt: f32, player: bool) needs { Math } {
     let a = dyn_abs(t.forward)
     let turn = -dyn_dot(b.w, t.up)
     if t.contact >= 2 {
@@ -172,11 +176,14 @@ pub fn dynamics_body(mut b: DynamicsBody, t: DynamicsFrame, dt: f32) needs { Mat
         if !t.hand && t.speed > 4.0 {
             let past = dyn_abs(t.beta) > 1.68
             let angle = if past { t.beta - dyn_sign(t.beta) * 3.14159265358979 } else { t.beta }
-            let counter = !past && t.steer * t.beta < -0.05 && t.throttle > 0.25
-            let gain = if counter { 5.2f32 } else { 4.2f32 }
+            // Preserve the traffic controller's throttle-dependent yaw response.
+            // A player can catch the tail even when lifting off the accelerator.
+            let traffic = !player && !past && t.steer * t.beta < -0.05 && t.throttle > 0.25
+            let correction = if player && t.forward > 3.0 { steer_counter(t.beta, t.steer) } else { 0.0 }
+            let gain = if traffic { 5.2f32 } else { 4.2 + 5.0 * correction }
             b.w = dyn_yaw(b.w, t.up, clamp(angle, -0.85, 0.85) * gain * dyn_sat(t.speed / 12.0) * dt)
             if !past && turn * t.beta < 0.0 {
-                let catch_gain = if counter { 13.0f32 } else { 11.0f32 }
+                let catch_gain = if traffic { 13.0f32 } else { 11.0 + 5.0 * correction }
                 let catch_up = dyn_sat((dyn_abs(t.beta) - 0.35) * 3.0) * catch_gain * dt
                 b.w = dyn_yaw(b.w, t.up, -turn * minf(1.0, catch_up))
             }

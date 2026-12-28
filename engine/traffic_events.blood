@@ -8,6 +8,7 @@ namespace gridlock
     speed: f32, position: f32, plan: [i32;4]
     panic: f32, fear: DynamicsVec, halt: i32, stop_lane: i32, target: f32
     wait: f32, mind: f32, honk: f32, give: f32, clear: f32, way: f32
+    generation: u32, rude: f32, quiet: f32, signal_time: f32, limp: bool
 }
 @derive(Copy) @repr(C) pub struct TrafficAlert {
     p: DynamicsVec, kind: i32, by: i32, magnitude: f32
@@ -15,8 +16,14 @@ namespace gridlock
 @derive(Copy) @repr(C) pub struct TrafficSiren {
     p: DynamicsVec, velocity: DynamicsVec, id: i32, siren: bool, chased: bool
 }
+// One request from the player, tied to the driver and his original lane.
+// Let the regular lane-change machinery check the gap when he reacts.
+@derive(Copy) @repr(C) pub struct CityPass {
+    generation: u32 = 0, lane: i32 = -1, at: f32 = 0.0, willing: bool = false
+}
 @derive(Copy) @repr(C) pub struct TrafficHearing {
     rng: Rng, hour: f32, heading: DynamicsVec, next: u64, count: u64, invalid: i32
+    now: f32, courtesy: CityPass
 }
 @derive(Copy) @repr(C) pub struct TrafficReaction {
     listener: u64, volume: f32, leave: bool
@@ -64,6 +71,37 @@ priv fn alert_yield(mut a: TrafficListener, car: TrafficSiren, f: DynamicsVec, r
     else { a.target = if a.right { -0.95 } else { 1.0 } }
 }
 
+// A horn behind a queue is addressed to its tail. Never age a whole
+// queue artificially, trigger reversing, or turn a red light into a siren.
+priv fn city_pass_request(mut h: TrafficHearing, mut drivers: [TrafficListener],
+                          p: DynamicsVec, mut actions: [TrafficReaction]) {
+    let elapsed = h.now-h.courtesy.at
+    if h.courtesy.generation!=0 && elapsed>=0.0 && elapsed<4.0 { return }
+    let distance = 26.0f32
+    let at = drivers.len()
+    for i in 0u64..drivers.len() {
+        let c = drivers[i]
+        if !c.active { continue }
+        let d = dyn_sub(c.p,p)
+        let ahead = dyn_dot(d,h.heading)
+        if ahead>2.5 && ahead<distance && dyn_abs(d.y)<1.9 && dyn_abs(contact_cross(h.heading,d).y)<1.85 {
+            distance = ahead
+            at = i
+        }
+    }
+    if at==drivers.len() { return }
+    let c = drivers[at]
+    if !c.civilian || c.halt!=0 || c.panic>0.0 || c.way>0.0 || c.limp ||
+       dyn_dot(c.dir,h.heading)<0.85 { return }
+    h.courtesy = CityPass {generation:c.generation,lane:c.plan[0],at:h.now}
+    if c.rude>0.53 && c.honk< -3.0 {
+        alert_horn(mut drivers[at],at,0.46,mut h,mut actions)
+    } else if c.rude<0.33 && c.right && c.speed>=2.0 && c.quiet<=0.0 && c.signal_time<=0.0 {
+        h.courtesy.willing = true
+        drivers[at].mind = 0.0
+    }
+}
+
 // Keep event order outside agent order. A physical exit can take several
 // ticks, so the host must resolve it before we begin the following event.
 // A driver can request at most one horn and one exit in this batch.
@@ -81,7 +119,11 @@ pub fn traffic_hear(mut h: TrafficHearing, mut drivers: [TrafficListener], alert
         let danger = blast || event.kind==ALERT_SHOT
         let horn = event.kind==ALERT_HORN && event.by==0
         let crash = event.kind==ALERT_CRASH && event.magnitude>4.0
-        if !danger && !horn && !crash { continue }
+        if horn {
+            city_pass_request(mut h,mut drivers,event.p,mut actions)
+            continue
+        }
+        if !danger && !crash { continue }
         let exiting = false
         for i in 0u64..drivers.len() {
             if !drivers[i].active { continue }
@@ -115,13 +157,6 @@ pub fn traffic_hear(mut h: TrafficHearing, mut drivers: [TrafficListener], alert
                     }
                 }
                 drivers[i] = a
-            } else if horn {
-                let x = dyn_dot(delta,h.heading)
-                if x>0.0 && x<26.0 && traffic_flow_abs(contact_cross(h.heading,delta).y)<2.2 && drivers[i].halt==0 {
-                    drivers[i].wait = traffic_flow_max(drivers[i].wait,5.0)
-                    drivers[i].mind = 0.0
-                    if rng_chance(mut h.rng,0.2) { alert_horn(mut drivers[i],i,0.4,mut h,mut actions) }
-                }
             } else if drivers[i].honk< -3.0 && Math.sqrt(dyn_dot(delta,delta))<30.0 && rng_chance(mut h.rng,0.12) {
                 alert_horn(mut drivers[i],i,0.4,mut h,mut actions)
             }
@@ -174,4 +209,49 @@ test "the injured driver waits for a clear door and runs if blocked" {
         let blocked = traffic_exit(0.0,0,true,false,true,1.0,1.0)
         assert !blocked.waiting && blocked.mood==1 && blocked.door==1.0
     }
+}
+
+test "city driver behind a queue gets one reply, one potential lane change and no artificial wait" {
+    let dir = DynamicsVec {x:1.0,y:0.0,z:0.0}
+    let origin = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    let cars = [TrafficListener {
+        id:0,car:3,kind:VK_SEDAN,civilian:true,active:true,left:false,right:true,
+        p:dyn_mul(dir,16.0),dir:dir,speed:8.0,position:30.0,plan:[4,5,6,7],
+        panic:0.0,fear:origin,halt:0,stop_lane: -1,target:0.0,wait:0.0,mind:1.0,
+        honk: -5.0,give:0.0,clear:0.0,way:0.0,generation:11,rude:0.7,
+        quiet:0.0,signal_time:0.0,limp:false};3]
+    cars[1].p.x = 8.0
+    cars[1].generation = 12
+    cars[2].p.x = 5.0
+    cars[2].p.y = 4.0
+    let h = TrafficHearing {rng:rng_seed(313),hour:12.0,heading:dir,next:0,count:0,invalid: -1,
+                            now:12.0,courtesy:CityPass {}}
+    let actions = [TrafficReaction {listener:0,volume:0.0,leave:false};6]
+    city_pass_request(mut h,mut cars,origin,mut actions)
+    assert h.count==1 && actions[0].listener==1 && cars[1].honk>0.0 && !h.courtesy.willing
+    assert cars[0].honk<0.0 && cars[2].honk<0.0 && cars[0].wait==0.0 && cars[1].wait==0.0
+    cars[1].rude = 0.15
+    h.now += 1.0
+    city_pass_request(mut h,mut cars,origin,mut actions)
+    assert !h.courtesy.willing && h.count==1 && cars[1].mind==1.0
+    h.now += 4.0
+    city_pass_request(mut h,mut cars,origin,mut actions)
+    assert h.courtesy.willing && h.courtesy.generation==12 && cars[1].mind==0.0
+    assert cars[1].clear==0.0 && cars[1].way==0.0
+    let q = QueueLane {left: -1,right:8,kind:VK_SEDAN,foe: -1,leader_halt:0,position:30.0,
+                       remaining:80.0,way:0.0,lateral:0.0,speed:8.0,wait:0.0,rude:0.15,
+                       asked:0.0,dt:0.25,car:true,stopping:false,courtesy:h.courtesy,
+                       generation:12,lane:4,now:h.now}
+    assert queue_lane(mut h.rng,q).first== -1
+    q.now += 0.5
+    let choice = queue_lane(mut h.rng,q)
+    assert choice.first==8 && choice.second== -1 && choice.gain==0.0
+    q.lane = 8
+    assert queue_lane(mut h.rng,q).gain>0.0
+    q.lane = 4
+    q.generation = 21
+    assert queue_lane(mut h.rng,q).gain>0.0
+    q.generation = 12
+    q.now += 2.0
+    assert queue_lane(mut h.rng,q).gain>0.0
 }

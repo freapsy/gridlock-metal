@@ -1,0 +1,124 @@
+namespace mesh
+
+// The relief under a fallen leaf is the rendered triangle, not the continuous
+// height function. Match the 00 -> 11 diagonal on both sides of the trail.
+priv fn trail_surface(x: f32,z: f32) -> f32 needs { Geometry } { plot_surface(x,z,false) }
+priv fn plot_surface(x: f32,z: f32,plot:bool) -> f32 needs { Geometry } {
+    let a = lower_cell(x*2.5).to_f32()*0.4
+    let b = lower_cell(z*2.5).to_f32()*0.4
+    let u = (x-a)*2.5
+    let w = (z-b)*2.5
+    let side = if u>w { plot_height(a+0.4,b,plot) } else { plot_height(a,b+0.4,plot) }
+    plot_height(a,b,plot)*(1.0-larger(u,w))+side*absolute(u-w)+plot_height(a+0.4,b+0.4,plot)*smaller(u,w)
+}
+
+priv fn oak_litter(mut q: Size,mut vs: [Vertex],mut ix: [u32],mut g: gridlock.Rng,p: V3,plot:bool) needs { Geometry } {
+    let d = bearing(nt(mut g)*N_TAU)
+    let side = v(d.z,0.0,-d.x)
+    let l = nr(mut g,0.059,0.163)
+    let colour = blend(v(0.39,0.25,0.135),v(0.89,0.602,0.27),nt(mut g))
+    let st = finish_rgb(colour,10,0.89,0.0,0.0)
+    let curl = nr(mut g,0.04,0.19)
+    for i in 0i32..=12i32 {
+        let f = i.to_f32()/12.0
+        let rib = add(p,scale(d,f*l))
+        let width = Geometry.sin(f*3.14159)*l*(if i%2==0 { 0.145f32 } else { 0.277f32 })
+        for j in -1i32..2i32 {
+            let b = j.to_f32()
+            let xy = add(rib,scale(side,b*width))
+            let lift = 0.002+l*curl*(2.7*(f-0.42)*(f-0.42))+width*b*b*nr(mut g,0.1,0.41)
+            let pos = v(xy.x,plot_surface(xy.x,xy.z,plot)+lift,xy.z)
+            let n = sub(ny(1.0),add(scale(side,0.38*b),scale(d,5.4*curl*(f-0.42))))
+            let k = q.v
+            nv(mut q,mut vs,pos,n,b,f,st)
+            if i>0 && j> -1 {
+                face(mut q,mut ix,k-4,k-3,k)
+                face(mut q,mut ix,k-4,k,k-1)
+            }
+        }
+    }
+}
+
+// Arching, paired leaflets with progressively shorter tips.
+priv fn oak_fern(mut q: Size,mut vs: [Vertex],mut ix: [u32],mut g: gridlock.Rng,p: V3) needs { Geometry } {
+    let size = nr(mut g,0.67,1.14)
+    for i in 0i32..6i32 {
+        let d = bearing(i.to_f32()*2.4+nt(mut g))
+        let side = v(d.z,0.0,-d.x)
+        let h = nr(mut g,0.29,0.51)*size
+        let l = nr(mut g,0.22,0.52)*size
+        let col = blend(v(0.211,0.381,0.128),v(0.48,0.646,0.215),nt(mut g))
+        let last = p
+        for j in 1i32..=12i32 {
+            let t = j.to_f32()/12.0
+            let root = add(p,add(scale(d,l*t*t),ny(h*t*(2.4-1.6*t))))
+            let st = finish_rgb(scale(col,0.58+0.61*t),9,0.87,0.0,0.0)
+            let w = scale(side,0.002)
+            facet(mut q,mut vs,mut ix,sub(last,w),add(last,w),add(root,w),sub(root,w),st)
+            last = root
+            if j<3 { continue }
+            let reach = size*(0.016+0.092*Geometry.sin(3.14*t))
+            for k in 0i32..2i32 {
+                let b = if k==0 { 1.0f32 } else { -1.0f32 }
+                let end = add(root,scale(add(scale(side,b),add(scale(d,0.38+t*0.32),ny(0.39-t*0.41))),reach))
+                let mid = add(blend(root,end,0.46),ny(0.012))
+                let width = scale(add(scale(d,t),ny(1.2-1.6*t)),0.152*reach)
+                let n = add(ny(1.0),scale(d,1.9*t-1.43))
+                let start = q.v
+                nv(mut q,mut vs,root,n,0.0,t,st)
+                nv(mut q,mut vs,sub(mid,width),n,-1.0,t,st)
+                nv(mut q,mut vs,end,n,0.0,t,st)
+                nv(mut q,mut vs,add(mid,width),n,1.0,t,st)
+                panel(mut q,mut ix,start)
+            }
+        }
+    }
+}
+
+priv fn meadow_verge(mut q: Size,mut vs: [Vertex],mut ix: [u32],plot:bool) needs { Geometry } {
+    let g = gridlock.rng_seed(285147)
+    for i in 0i32..12i32 {
+        let tree = oak(i)
+        for k in 0i32..9i32 {
+            let offset = scale(bearing(k.to_f32()*2.4+nt(mut g)),nr(mut g,0.63,1.8))
+            let a = add(tree,offset)
+            if meadow_track(a.x,a.z)>0.42 {
+                oak_fern(mut q,mut vs,mut ix,mut g,v(a.x,plot_surface(a.x,a.z,plot)-0.02,a.z))
+            }
+        }
+    }
+    for j in 0i32..2600i32 {
+        let z = if j<1960 { nr(mut g,-64.0,64.0) } else { nr(mut g,0.0,9.0) }
+        let x = trail(z)+nr(mut g,-0.87,0.87)
+        let edge = meadow_track(x,z)
+        if (plot && plot_clear(x,z)) || edge>0.08 { continue }
+        let p = v(x,plot_surface(x,z,plot),z)
+        let under = ease(9.0,2.1,absolute(z-3.2))
+        if nt(mut g)<0.51 {
+            let r = nr(mut g,0.006,0.039)
+            let colour = blend(v(0.32,0.24,0.19),v(0.67,0.575,0.46),nt(mut g))
+            pebble(mut q,mut vs,mut ix,p,v(r,r*0.38,r*0.73),5,3,finish_rgb(colour,8,0.96,0.0,0.0))
+        } else if nt(mut g)<(0.19+0.81*under)*(0.22+ease(-0.59,-0.31,edge)) {
+            if nt(mut g)<0.78 {
+                oak_litter(mut q,mut vs,mut ix,mut g,p,plot)
+            } else {
+                let tip = add(p,scale(bearing(nt(mut g)*N_TAU),nr(mut g,0.075,0.29)))
+                tip.y = plot_surface(tip.x,tip.z,plot)+0.004
+                stem(mut q,mut vs,mut ix,add(p,ny(0.004)),tip,0.006,0.002,5,bark(0x654730))
+            }
+        }
+    }
+}
+
+test "leaf litter follows the actual meadow triangles on both sides of the origin" {
+    provide { Geometry } {
+        for j in -15i32..16i32 {
+            let x = meadow_axis(j)
+            let z = meadow_axis(j*3)
+            let a = meadow_height(x,z)
+            let b = meadow_height(x+0.4,z+0.4)
+            assert absolute(trail_surface(x,z)-a)<0.00001
+            assert absolute(trail_surface(x+0.2,z+0.2)-(a+b)*0.5)<0.00001
+        }
+    }
+}

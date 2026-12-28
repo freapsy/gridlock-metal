@@ -7,39 +7,51 @@ namespace gridlock
     origin: MapPosition = MapPosition { x: 0.0, y: 0.0, z: 0.0 }
 }
 @derive(Copy) @repr(C) pub struct ShopLock {
-    id: i32 = -1, expires: f32 = 0.0
+    id: i32 = -1, expires: f32 = 0.0, given: i32 = 0
 }
 @derive(Copy) @repr(C) pub struct ShopLedger {
     entries: [ShopLock; 24] = [ShopLock {}; 24]
-    first: u64 = 0, count: u64 = 0
+    first: u64 = 0, count: u64 = 0, deli_until: f32 = 0.0
 }
 @derive(Copy) @repr(C) pub struct ShopVendor {
-    id: i32, distance: f32, aimed: bool, clerk: bool
+    id: i32, distance: f32, aimed: bool, clerk: bool, post: i32 = -1
 }
 @derive(Copy) @repr(C) pub struct ShopFrame {
     player: MapPosition, shop: MapPosition, depot: MapPosition
     room: i32, now: f32, dt: f32
 }
 @repr(C) pub struct ShopEffect {
-    alarm_at: MapPosition, pay: i32 = 0
+    alarm_at: MapPosition, pay: i32 = 0, left: i32 = 0
     report: bool = false, started: bool = false, last: bool = false
 }
 
-// Only the last 24 completed tills matter. Keep expired records in order
-// until displaced, since the game clock can be rewound during replay.
-priv fn shop_empty(book: ShopLedger, id: i32, now: f32) -> bool {
+// Fixed posts in Life::posts keep their till across staff changes. Use a
+// separate key range above the host's 15-bit pedestrian identities.
+priv const LUCKY_POST: i32 = 12
+priv const SHOP_POST_BASE: i32 = 32768
+
+// Preserve partial withdrawals even when aim breaks between payments.
+priv fn shop_paid(book: ShopLedger, id: i32, now: f32) -> i32 {
     for i in 0u64..book.count {
         let lock = book.entries[(book.first + i) % 24]
-        if lock.id == id && now < lock.expires { return true }
+        if lock.id == id && now < lock.expires { return lock.given }
     }
-    false
+    0
 }
 @export("grid_shop_empty")
-pub fn shop_till_empty(book: ShopLedger, id: i32, now: f32) -> bool { shop_empty(book, id, now) }
+pub fn shop_till_empty(book: ShopLedger, id: i32, now: f32) -> bool { shop_paid(book, id, now) == 4 }
 
-priv fn shop_lock(mut book: ShopLedger, id: i32, now: f32) {
+priv fn shop_record(mut book: ShopLedger, id: i32, now: f32, given: i32) {
+    let updated = ShopLock { id: id, expires: now + 600.0, given: given }
+    for i in 0u64..book.count {
+        let at = (book.first + i) % 24
+        if book.entries[at].id == id {
+            book.entries[at] = updated
+            return
+        }
+    }
     let index = (book.first + book.count) % 24
-    book.entries[index] = ShopLock { id: id, expires: now + 600.0 }
+    book.entries[index] = updated
     if book.count < 24 { book.count += 1 }
     else { book.first = (book.first + 1) % 24 }
 }
@@ -55,12 +67,18 @@ priv fn shop_tick(mut hold: ShopHold, mut book: ShopLedger, mut random: Rng,
     // The host supplies live vendors with their hands raised. The last
     // eligible NPC slot wins, even if a different vendor is closer.
     let target = -1i32
+    let paid = 0i32
     let shop = false
     for i in 0u64..vendors.len() {
         let candidate = vendors[i]
-        if candidate.id <= target || !candidate.aimed || !(candidate.distance < 6.0) { continue }
-        if shop_empty(book, candidate.id, s.now) { continue }
-        target = candidate.id
+        if !candidate.aimed || !(candidate.distance < 6.0) { continue }
+        // Even an empty register cannot trade under a live threat.
+        if candidate.post == LUCKY_POST { book.deli_until = s.now + 75.0 }
+        let key = if candidate.post >= 0 { SHOP_POST_BASE + candidate.post } else { candidate.id }
+        let given = shop_paid(book, key, s.now)
+        if given == 4 { continue }
+        target = key
+        paid = given
         shop = s.room >= 0 || candidate.clerk
     }
     if target < 0 {
@@ -69,8 +87,8 @@ priv fn shop_tick(mut hold: ShopHold, mut book: ShopLedger, mut random: Rng,
     }
     if hold.id != target {
         hold.id = target
-        hold.elapsed = 0.0
-        hold.given = 0
+        hold.elapsed = paid.to_f32() * 0.9
+        hold.given = paid
         a.started = true
         if hold.alarm <= 0.0 {
             hold.alarm = if shop { 14.0 } else { 9.0 }
@@ -84,9 +102,10 @@ priv fn shop_tick(mut hold: ShopHold, mut book: ShopLedger, mut random: Rng,
     if hold.elapsed > hold.given.to_f32().fma(0.9, 1.6) {
         hold.given += 1
         a.pay = if shop { 55 + rng_i(mut random, 60) } else { 14 + rng_i(mut random, 16) }
-        a.last = hold.given == 4
+        shop_record(mut book, target, s.now, hold.given)
+        a.left = 4 - hold.given
+        a.last = a.left == 0
         if a.last {
-            shop_lock(mut book, target, s.now)
             hold.id = -1
         }
     }
@@ -100,10 +119,36 @@ pub fn shop_step(mut hold: ShopHold, mut book: ShopLedger, mut random: Rng,
 
 test "shop state FIFO expiry remains strict across wraparound and replay" {
     let book = ShopLedger {}
-    for i in 0i32..26i32 { shop_lock(mut book, i, 100.0) }
-    assert book.count == 24 && book.first == 2 && !shop_empty(book, 1, 100.0)
-    assert shop_empty(book, 2, 699.9) && !shop_empty(book, 2, 700.0)
-    assert shop_empty(book, 25, 100.0)
+    for i in 0i32..26i32 { shop_record(mut book, i, 100.0, 4) }
+    assert book.count == 24 && book.first == 2 && !shop_till_empty(book, 1, 100.0)
+    assert shop_till_empty(book, 2, 699.9) && !shop_till_empty(book, 2, 700.0)
+    assert shop_till_empty(book, 25, 100.0)
+}
+test "shop state interrupted payments stay with the counter and never refill on a staff change" {
+    let p = MapPosition { x: 0.0, y: 0.0, z: 0.0 }
+    let h = ShopHold {}
+    let book = ShopLedger {}
+    let random = rng_seed(100)
+    let s = ShopFrame { player: p, shop: p, depot: p, room: -1, now: 10.0, dt: 1.7 }
+    let sellers = [ShopVendor { id: 4, post: LUCKY_POST, distance: 2.0, aimed: true, clerk: true }]
+    for i in 0i32..4i32 {
+        let payout = shop_tick(mut h, mut book, mut random, s, sellers)
+        assert payout.started && payout.pay >= 55 && payout.left == 3-i && payout.last == (i==3)
+        assert book.deli_until == s.now + 75.0 && book.count == 1
+        let expiry = book.deli_until
+        sellers[0].aimed = false
+        s.now += 2.0
+        assert shop_tick(mut h, mut book, mut random, s, sellers).pay == 0
+        assert book.deli_until == expiry
+        sellers[0].id += 1
+        sellers[0].aimed = true
+    }
+    assert shop_tick(mut h, mut book, mut random, s, sellers).pay == 0
+    let reopening = book.deli_until
+    sellers[0].post = 13
+    s.now += 2.0
+    let next = shop_tick(mut h, mut book, mut random, s, sellers)
+    assert next.pay > 0 && next.left == 3 && book.deli_until == reopening
 }
 test "shop state alarm expiry and new target share a tick" {
     let p = MapPosition { x: 1.0, y: 0.0, z: 1.0 }

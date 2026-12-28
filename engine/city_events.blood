@@ -6,16 +6,25 @@ namespace gridlock
     kind: i32 = 0
     t: f32 = 0.0
     wait: f32 = 0.0
-    ask_t: f32 = 0.0
     dt: f32 = 0.0
     n_rag: i32 = -1
     n_hp: f32 = 0.0
     n_foe: i32 = -1
     m_foe: i32 = -1
-    thief_dist: f32 = 0.0
-    thief_flat_dist: f32 = 0.0
+    target_dist: f32 = 0.0
+    drop_id: i32 = 0
+    live_id: i32 = 0
     idle: bool = false
-    horn: bool = false
+    offered: bool = false
+    first: bool = false
+    foot: bool = false
+    board: bool = false
+    returning: bool = false
+    visible: bool = false
+    speed: f32 = 0.0
+    facing: f32 = 0.0
+    approach: f32 = 0.0
+    owner_dist: f32 = 0.0
     has_heat: bool = false
     in_veh: bool = false
     down: bool = false
@@ -24,12 +33,14 @@ namespace gridlock
     n_mode_flee: bool = false
     n_thief: bool = false
     m_up: bool = false
+    m_walk: bool = false
+    m_crossing: bool = false
+    m_watching: bool = false
 }
 
 @derive(Copy) @repr(C) pub struct CityEventsOutput {
     t: f32 = 0.0
     wait: f32 = 0.0
-    ask_t: f32 = 0.0
     blip_kind: i32 = 0
     blip_colour: u32 = 0
     end_pause_lo: f32 = 0.0
@@ -39,10 +50,15 @@ namespace gridlock
     reward_rolls: i32 = 0
     down: bool = false
     try_spawn: bool = false
+    look_for_bag: bool = false
+    caught: bool = false
+    owner_watch: f32 = 0.0
+    owner_track: bool = false
+    owner_release: bool = false
     robbed_alert: bool = false
     hint_got_away: bool = false
     clear_thief: bool = false
-    pickup_purse: bool = false
+    returned_purse: bool = false
     grateful: bool = false
     end_event: bool = false
 }
@@ -53,6 +69,7 @@ priv const CITY_EVENTS_ROW: i32 = 2
 
 priv const CITY_EVENTS_BLIP_THIEF: i32 = 1
 priv const CITY_EVENTS_BLIP_PURSE: i32 = 2
+priv const CITY_EVENTS_BLIP_OWNER: i32 = 3
 
 priv const CITY_EVENTS_COLOUR_THIEF: u32 = 0xff5040u32
 priv const CITY_EVENTS_COLOUR_PURSE: u32 = 0x7af08au32
@@ -62,19 +79,19 @@ pub fn city_events_step(ev: CityEventsInput) -> CityEventsOutput needs { Math } 
     let out = CityEventsOutput {
         t: ev.t,
         wait: ev.wait,
-        ask_t: ev.ask_t,
         down: ev.down
     }
 
     // A successful dare has already taken the fast path in the host.
     if ev.kind == CITY_EVENTS_NONE {
         if !ev.idle { return out }
-        if out.ask_t > 0.0 {
-            out.ask_t -= ev.dt
-        } else if ev.horn {
-            out.ask_t = 1.0
-        }
+        if ev.offered { return out }
         out.wait -= ev.dt
+        // On the first walk only, look for a real bag changing hands before
+        // the general event timer runs out. No pair means no interruption.
+        if ev.first && (ev.foot || ev.board) && !ev.has_heat && ev.speed>0.6 && out.wait>0.0 && out.wait<=40.0 {
+            out.look_for_bag = Math.modulo(ev.wait,2.0)<ev.dt
+        }
         if out.wait > 0.0 || ev.has_heat { return out }
         out.wait = 3.0
         out.try_spawn = true
@@ -98,82 +115,162 @@ pub fn city_events_step(ev: CityEventsInput) -> CityEventsOutput needs { Math } 
         return out
     }
 
-    out.down = out.down || ev.n_rag >= 0 || ev.n_hp <= 0.0 || ev.n_mode_down
+    // After an interception only the owner's identity matters. The runner
+    // can disappear into the next block without taking the reward with him.
+    if ev.returning {
+        if !ev.idle || !ev.m_up || out.t>45.0 || ev.owner_dist>95.0 {
+            out.end_event = true
+            out.end_pause_lo = 60.0
+            out.end_pause_hi = 130.0
+            return out
+        }
+        out.blip_kind = CITY_EVENTS_BLIP_OWNER
+        out.blip_colour = CITY_EVENTS_COLOUR_PURSE
+        if ev.foot && !ev.in_veh && ev.owner_dist<1.85 && ev.visible { city_purse_reward(mut out) }
+        return out
+    }
+    out.down = out.down || ev.drop_id!=0 || ev.n_rag >= 0 || ev.n_hp <= 0.0 || ev.n_mode_down
     if !out.down {
+        // Running up within arm's reach is intentional. A stationary player
+        // being brushed by a fleeing stranger never collects a bag.
+        if ev.idle && ev.foot && !ev.has_heat && ev.m_up && ev.n_mode_flee && ev.n_thief &&
+           ev.target_dist<1.65 && ev.visible && ev.facing>0.35 && ev.approach>2.2 {
+            city_take_purse(mut out,ev.m_watching)
+            return out
+        }
         out.blip_kind = CITY_EVENTS_BLIP_THIEF
         out.blip_colour = CITY_EVENTS_COLOUR_THIEF
         if Math.modulo(out.t, 5.0) < ev.dt && out.t < 16.0 {
             out.robbed_alert = true
         }
-        if ev.thief_dist > 95.0 || out.t > 70.0 || !ev.n_mode_flee {
+        if ev.target_dist > 95.0 || out.t > 70.0 || !ev.n_mode_flee {
+            out.owner_release = ev.m_watching
             out.hint_got_away = ev.idle
             out.clear_thief = true
             out.end_event = true
             out.end_pause_lo = 60.0
             out.end_pause_hi = 130.0
+        } else {
+            // Begin once. PedGawk owns the timeout and may be interrupted
+            // by traffic, panic or a physical hit. Never stop on a crossing.
+            if ev.t==0.0 && ev.n_thief && ev.m_up && ev.m_walk && !ev.m_crossing {
+                out.owner_watch = 5.5
+            }
+            out.owner_track = ev.m_watching && out.t<=5.5
         }
         return out
     }
 
-    // The purse timeout begins on the first fall, not on the original snatch.
-    if ev.n_thief {
+    // The dropped bag can be kicked away from the runner. A recycled
+    // physics slot never becomes another chance to pick up the purse.
+    if !ev.down {
+        out.owner_release = ev.m_watching
         out.t = 0.0
         out.clear_thief = true
     }
-    out.blip_kind = CITY_EVENTS_BLIP_PURSE
-    out.blip_colour = CITY_EVENTS_COLOUR_PURSE
-    // Collection takes precedence even on the first tick past the deadline.
-    if !ev.in_veh && ev.thief_flat_dist < 1.8 {
-        out.pickup_purse = true
-        out.reward_base = 60
-        out.reward_step = 10
-        out.reward_rolls = 9
-        out.grateful = ev.m_up
-        out.end_event = true
-        out.end_pause_lo = 80.0
-        out.end_pause_hi = 160.0
-        return out
-    }
-    if out.t > 45.0 {
+    if !ev.idle || !ev.m_up || out.t>45.0 || ev.target_dist>95.0 || ev.drop_id!=ev.live_id {
         out.end_event = true
         out.end_pause_lo = 60.0
         out.end_pause_hi = 130.0
+        return out
+    }
+    out.blip_kind = CITY_EVENTS_BLIP_PURSE
+    out.blip_colour = CITY_EVENTS_COLOUR_PURSE
+    if ev.foot && !ev.in_veh && ev.target_dist<1.8 && ev.visible {
+        city_take_purse(mut out,ev.m_watching)
     }
     out
 }
 
-test "city events idle gates on idle, horn cooldown, heat, and wait" {
+// Taking the bag starts a fresh return window. Only the next step can
+// confirm visibility and distance to the original owner.
+priv fn city_take_purse(mut out: CityEventsOutput, watching: bool) {
+    out.caught = true
+    out.owner_release = watching
+    out.clear_thief = true
+    out.t = 0.0
+    out.blip_kind = CITY_EVENTS_BLIP_OWNER
+    out.blip_colour = CITY_EVENTS_COLOUR_PURSE
+}
+
+priv fn city_purse_reward(mut out: CityEventsOutput) {
+    out.returned_purse = true
+    out.reward_base = 60
+    out.reward_step = 10
+    out.reward_rolls = 9
+    out.grateful = true
+    out.end_event = true
+    out.end_pause_lo = 80.0
+    out.end_pause_hi = 160.0
+}
+
+@derive(Copy) @repr(C) pub struct CityWalker {
+    slot: i32, offset: DynamicsVec, ahead: f32, bag: i32, crossing: bool
+}
+@repr(C) pub struct CitySnatch {
+    thief: i32 = -1, owner: i32 = -1
+}
+
+// Never stage an early theft by spawning actors or putting an extra bag
+// into the scene. The two pedestrians must already be passing one another.
+@export("grid_city_snatch")
+pub fn city_snatch(people: [CityWalker]) -> CitySnatch {
+    let pick = CitySnatch {}
+    let best = 1000.0f32
+    for i in 0u64..people.len() {
+        let v = people[i]
+        if (v.bag!=2 && v.bag!=3) || v.crossing || v.ahead<6.0 || dyn_abs(v.offset.y)>1.5 { continue }
+        let d = dyn_dot(v.offset,v.offset)
+        if d>24.0*24.0 || v.ahead*v.ahead<0.42*d { continue }
+        for k in 0u64..people.len() {
+            let n = people[k]
+            if n.bag!=0 || n.crossing || n.ahead<5.0 { continue }
+            let delta = dyn_sub(n.offset,v.offset)
+            let gap = dyn_dot(delta,delta)
+            if gap>2.6*2.6 || dyn_abs(delta.y)>0.6 { continue }
+            // Prefer a thief already on the player's side of the victim.
+            let score = d + gap*8.0 + (if n.ahead>v.ahead { 80.0f32 } else { 0.0f32 })
+            if score<best {
+                best = score
+                pick.thief = n.slot
+                pick.owner = v.slot
+            }
+        }
+    }
+    pick
+}
+
+test "city events idle gates on idle, a pending race, heat, and wait" {
     provide { Math } {
         let blocked = city_events_step(CityEventsInput {
             kind: CITY_EVENTS_NONE,
             wait: 0.1,
-            ask_t: 0.5,
             dt: 0.25,
             idle: false,
-            horn: true
+            offered: true
         })
-        assert !blocked.try_spawn && blocked.wait == 0.1 && blocked.ask_t == 0.5
+        assert !blocked.try_spawn && blocked.wait == 0.1
 
-        let horned = city_events_step(CityEventsInput {
+        let offered = city_events_step(CityEventsInput { wait:0.1, dt:0.25, idle:true, offered:true })
+        assert !offered.try_spawn && offered.wait==0.1
+
+        let wanted = city_events_step(CityEventsInput {
             kind: CITY_EVENTS_NONE,
             wait: 0.1,
-            ask_t: 0.0,
             dt: 0.25,
             idle: true,
-            horn: true,
             has_heat: true
         })
-        assert !horned.try_spawn && horned.ask_t == 1.0 && horned.wait == -0.15f32
+        assert !wanted.try_spawn && wanted.wait == -0.15f32
 
         let spawn = city_events_step(CityEventsInput {
             kind: CITY_EVENTS_NONE,
             wait: 0.2,
-            ask_t: 0.5,
             dt: 0.25,
             idle: true,
             has_heat: false
         })
-        assert spawn.try_spawn && spawn.wait == 3.0 && spawn.ask_t == 0.25
+        assert spawn.try_spawn && spawn.wait == 3.0
     }
 }
 
@@ -228,7 +325,7 @@ test "city events snatch fleeing alerts and escape handling" {
             valid_pair: true,
             n_hp: 100.0,
             n_mode_flee: true,
-            thief_dist: 20.0,
+            target_dist: 20.0,
             idle: true
         })
         assert !alert.down && alert.blip_kind == CITY_EVENTS_BLIP_THIEF && alert.blip_colour == CITY_EVENTS_COLOUR_THIEF
@@ -241,7 +338,7 @@ test "city events snatch fleeing alerts and escape handling" {
             valid_pair: true,
             n_hp: 100.0,
             n_mode_flee: true,
-            thief_dist: 20.0,
+            target_dist: 20.0,
             idle: true
         })
         assert !late.robbed_alert && !late.end_event
@@ -253,7 +350,7 @@ test "city events snatch fleeing alerts and escape handling" {
             valid_pair: true,
             n_hp: 100.0,
             n_mode_flee: true,
-            thief_dist: 95.5,
+            target_dist: 95.5,
             idle: true
         })
         assert escaped.end_event && escaped.hint_got_away && escaped.clear_thief
@@ -261,48 +358,151 @@ test "city events snatch fleeing alerts and escape handling" {
     }
 }
 
-test "city events snatch knockdown resets timer, pays purse reward, and times out" {
+test "city events loose purse follows the object, starts a return and pays only at the owner" {
     provide { Math } {
-        let knocked = city_events_step(CityEventsInput {
-            kind: CITY_EVENTS_SNATCH,
-            t: 50.0,
-            dt: 0.25,
-            valid_pair: true,
-            n_hp: 0.0,
-            n_thief: true,
-            thief_flat_dist: 3.0,
-            in_veh: false
-        })
-        assert knocked.down && knocked.t == 0.0 && knocked.clear_thief && !knocked.end_event
-        assert knocked.blip_kind == CITY_EVENTS_BLIP_PURSE && knocked.blip_colour == CITY_EVENTS_COLOUR_PURSE
+        let e = CityEventsInput { kind:CITY_EVENTS_SNATCH,t:50.0,dt:0.25,valid_pair:true,
+                                  idle:true,foot:true,m_up:true,n_thief:true,n_rag:2,m_watching:true,
+                                  target_dist:3.0,drop_id:21,live_id:21,visible:true }
+        let fall = city_events_step(e)
+        assert fall.down && fall.t==0.0 && fall.clear_thief && fall.owner_release && !fall.end_event
+        assert fall.blip_kind==CITY_EVENTS_BLIP_PURSE && !fall.caught && !fall.grateful
+        e.down = true
+        e.n_thief = false
+        e.n_rag = -1
+        e.n_hp = 1.0
+        e.m_watching = false
+        e.target_dist = 1.75
+        e.t = 40.0
+        let take = city_events_step(e)
+        assert take.caught && take.blip_kind==CITY_EVENTS_BLIP_OWNER && take.t==0.0
+        assert !take.end_event && !take.returned_purse && !take.grateful && take.reward_base==0
+        e.returning = true
+        e.t = take.t
+        e.live_id = 0
+        e.owner_dist = 1.4
+        e.visible = false
+        assert !city_events_step(e).returned_purse
+        e.visible = true
+        let paid = city_events_step(e)
+        assert paid.returned_purse && paid.grateful && paid.end_event && !paid.caught
+        assert paid.reward_base==60 && paid.reward_step==10 && paid.reward_rolls==9
+        assert paid.end_pause_lo==80.0 && paid.end_pause_hi==160.0
+        e.kind = CITY_EVENTS_NONE
+        e.returning = false
+        e.wait = paid.end_pause_lo
+        let after = city_events_step(e)
+        assert !after.returned_purse && !after.grateful && after.reward_base==0
+    }
+}
 
-        let reward = city_events_step(CityEventsInput {
-            kind: CITY_EVENTS_SNATCH,
-            t: 10.0,
-            dt: 0.1,
-            valid_pair: true,
-            down: true,
-            n_hp: 0.0,
-            n_thief: false,
-            thief_flat_dist: 1.75,
-            in_veh: false,
-            m_up: true
-        })
-        assert reward.pickup_purse && reward.grateful && reward.end_event
-        assert reward.reward_base == 60 && reward.reward_step == 10 && reward.reward_rolls == 9
-        assert reward.end_pause_lo == 80.0 && reward.end_pause_hi == 160.0
+test "city events no purse through walls, from a vehicle, after loss or past the deadline" {
+    provide { Math } {
+        let e = CityEventsInput { kind:CITY_EVENTS_SNATCH,dt:0.1,valid_pair:true,down:true,
+                                  idle:true,foot:true,m_up:true,target_dist:1.0,drop_id:21,live_id:21 }
+        assert !city_events_step(e).caught
+        e.visible = true
+        e.foot = false
+        assert !city_events_step(e).caught
+        e.foot = true
+        e.in_veh = true
+        assert !city_events_step(e).caught
+        e.in_veh = false
+        e.live_id = 31
+        let recycled = city_events_step(e)
+        assert recycled.end_event && !recycled.caught && !recycled.grateful && recycled.reward_base==0
+        e.live_id = 0
+        assert city_events_step(e).end_event && !city_events_step(e).caught
+        e.live_id = 21
+        e.t = 45.0
+        let late = city_events_step(e)
+        assert late.end_event && !late.caught && !late.returned_purse && !late.grateful
+        e.t = 1.0
+        e.m_up = false
+        assert city_events_step(e).end_event && !city_events_step(e).caught
+        e.returning = true
+        let lost = city_events_step(e)
+        assert lost.end_event && !lost.returned_purse && !lost.grateful && lost.reward_base==0
+    }
+}
 
-        let timeout = city_events_step(CityEventsInput {
-            kind: CITY_EVENTS_SNATCH,
-            t: 45.0,
-            dt: 0.1,
-            valid_pair: true,
-            down: true,
-            n_hp: 0.0,
-            thief_flat_dist: 1.0,
-            in_veh: true
-        })
-        assert !timeout.pickup_purse && timeout.end_event
-        assert timeout.end_pause_lo == 60.0 && timeout.end_pause_hi == 130.0
+test "city events opening walk needs visible passers with a real bag off the crossing" {
+    provide { Math } {
+        let w = CityEventsInput { first:true, idle:true, foot:true, speed:1.6, wait:38.0, dt:0.01 }
+        assert city_events_step(w).look_for_bag
+        w.speed = 0.0
+        assert !city_events_step(w).look_for_bag
+        w.speed = 2.0
+        w.has_heat = true
+        assert !city_events_step(w).look_for_bag
+        w.has_heat = false
+        w.first = false
+        assert !city_events_step(w).look_for_bag
+    }
+    let people = [CityWalker {slot:2, offset:DynamicsVec {x:12.0,y:0.0,z:0.0},
+                              ahead:12.0,bag:0,crossing:false};2]
+    people[1].slot = 9
+    people[1].offset.x = 13.2
+    people[1].ahead = 13.2
+    assert city_snatch(people).owner<0
+    people[1].bag = 3
+    assert city_snatch(people).owner==9 && city_snatch(people).thief==2
+    people[1].crossing = true
+    assert city_snatch(people).owner<0
+    people[1].crossing = false
+    people[1].offset.x = 16.0
+    assert city_snatch(people).owner<0
+}
+
+test "city events intercept on foot and return only to the same reachable owner" {
+    provide { Math } {
+        let e = CityEventsInput {kind:CITY_EVENTS_SNATCH,t:6.0,idle:true,foot:true,valid_pair:true,
+                                 n_mode_flee:true,n_thief:true,n_hp:1.0,m_up:true,target_dist:1.5,
+                                 facing:0.9,approach:3.0}
+        assert !city_events_step(e).caught
+        e.visible = true
+        e.approach = -3.0
+        assert !city_events_step(e).caught
+        e.approach = 3.0
+        let caught = city_events_step(e)
+        assert caught.caught && caught.clear_thief && caught.t==0.0 && !caught.returned_purse
+        e.returning = true
+        e.owner_dist = 2.0
+        assert city_events_step(e).blip_kind==CITY_EVENTS_BLIP_OWNER && !city_events_step(e).returned_purse
+        e.owner_dist = 1.4
+        e.visible = false
+        assert !city_events_step(e).returned_purse
+        e.visible = true
+        let paid = city_events_step(e)
+        assert paid.returned_purse && paid.grateful && paid.end_event
+        e.valid_pair = false
+        assert city_events_step(e).end_event && !city_events_step(e).returned_purse
+        e.valid_pair = true
+        e.t = 46.0
+        assert city_events_step(e).end_event && !city_events_step(e).returned_purse
+    }
+}
+
+
+test "city events owner follows the runner briefly without blocking a crossing or the handoff" {
+    provide { Math } {
+        let e = CityEventsInput {kind:CITY_EVENTS_SNATCH,t:0.0,dt:0.01,idle:true,foot:true,
+                                 valid_pair:true,n_mode_flee:true,n_thief:true,n_hp:1.0,
+                                 m_up:true,m_walk:true,m_crossing:true,target_dist:9.0}
+        assert city_events_step(e).owner_watch==0.0
+        e.m_crossing = false
+        assert city_events_step(e).owner_watch==5.5
+        e.t = 1.0
+        assert city_events_step(e).owner_watch==0.0
+        e.m_watching = true
+        assert city_events_step(e).owner_track
+        e.t = 5.6
+        assert !city_events_step(e).owner_track
+        e.t = 1.5
+        e.visible = true
+        e.target_dist = 1.3
+        e.approach = 3.0
+        e.facing = 0.9
+        let caught = city_events_step(e)
+        assert caught.caught && caught.owner_release && !caught.owner_track
     }
 }

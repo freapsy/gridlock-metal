@@ -1,0 +1,234 @@
+namespace gridlock
+
+// The driver supplies the action, the nearest available pedestrian the
+// comment. Owner, passenger and queued-driver lines do not belong here.
+priv const TRAFFIC_V_BRAKE: u32 = 34
+priv const TRAFFIC_V_NICE: u32 = 95
+priv const TRAFFIC_V_PARK: u32 = 98
+priv const TRAFFIC_V_REV: u32 = 118
+priv const TRAFFIC_V_FAST: u32 = 134
+priv const TRAFFIC_V_WRONG: u32 = 139
+
+@repr(C) pub struct TrafficVoiceMemory {
+    car: u32 = 0, current: u32 = 0, last: u32 = 0
+    sample: f32 = 0.0, since: f32 = 0.0, ready: f32 = 0.0, repeat: f32 = 0.0
+    said: bool = false, hazard: bool = false
+}
+@derive(Copy) @repr(C) pub struct TrafficVoiceDrive {
+    car: u32, now: f32, speed: f32, forward: f32
+    rpm: f32 = 0.0, gas: f32 = 0.0, brake: f32 = 0.0, hit_time: f32 = 9.0
+    blocked: bool = false, special: bool = false, clean: bool = false
+}
+@repr(C) pub struct TrafficVoiceQuery {
+    enabled: bool, lane: f32, pavement: f32, obstacle: f32
+}
+@derive(Copy) @repr(C) pub struct TrafficVoiceRoad {
+    pace: f32 = 0.0, along: f32 = 0.0, one_way: bool = false, sidewalk: bool = false
+    gap: f32 = 0.0, closing: f32 = 0.0
+}
+
+// A voice cooldown suppresses comments. Hard braking can still require
+// a single obstacle ray for the pedestrians' silent response.
+@export("grid_traffic_voice_poll")
+pub fn traffic_voice_poll(mut m: TrafficVoiceMemory, f: TrafficVoiceDrive) -> TrafficVoiceQuery {
+    if f.now < m.sample { m = TrafficVoiceMemory {} }
+    m.hazard = false
+    let driving = !f.blocked && f.hit_time > 1.5
+    let enabled = driving && f.now >= m.ready
+    if m.car != f.car || f.now - m.sample > 0.45 || f.blocked || f.hit_time <= 1.5 {
+        m.current = 0
+        m.said = false
+    }
+    m.car = f.car
+    m.sample = f.now
+    // Distances in metres. Only a stop on the walking strip counts as
+    // blocking the sidewalk, not parking beside a kerb.
+    TrafficVoiceQuery {
+        enabled,
+        lane: if enabled && f.forward > 6.0 { 3.2 } else { 0.0 },
+        pavement: if enabled && f.speed < 0.45 { 1.25 } else { 0.0 },
+        obstacle: if driving && f.forward > 9.0 && f.brake > 0.65 { 24.0 } else { 0.0 }
+    }
+}
+
+priv fn traffic_voice_event(f: TrafficVoiceDrive, road: TrafficVoiceRoad) -> u32 {
+    // Don't warn at an ordinary red light or while following at equal speed.
+    if f.forward > 9.0 && f.brake > 0.65 && road.closing > 5.0 &&
+       road.gap > 0.0 && road.gap < road.closing * 1.25 { return TRAFFIC_V_BRAKE }
+    if road.one_way && f.forward > 6.0 && road.along < -0.8 * f.speed { return TRAFFIC_V_WRONG }
+    if road.pace > 0.0 && f.forward > maxf(20.0, road.pace * 1.7) { return TRAFFIC_V_FAST }
+    if f.speed < 5.0 && f.gas > 0.75 && f.rpm > 2200.0 { return TRAFFIC_V_REV }
+    if f.speed < 0.45 && road.sidewalk { return TRAFFIC_V_PARK }
+    if f.clean && f.special && f.forward > 0.6 && f.speed < 6.0 { return TRAFFIC_V_NICE }
+    0
+}
+
+@export("grid_traffic_voice_topic")
+pub fn traffic_voice_topic(mut m: TrafficVoiceMemory, f: TrafficVoiceDrive, road: TrafficVoiceRoad) -> u32 {
+    let cue = traffic_voice_event(f, road)
+    m.hazard = cue == TRAFFIC_V_BRAKE && !f.blocked && f.hit_time > 1.5
+    if f.now < m.ready || f.blocked || f.hit_time <= 1.5 { return 0 }
+    if cue != m.current {
+        m.current = cue
+        m.since = f.now
+        m.said = false
+    }
+    if cue == 0 || m.said || (cue == m.last && f.now < m.repeat) { return 0 }
+    let hold = if cue == TRAFFIC_V_BRAKE { 0.0f32 } else if cue == TRAFFIC_V_PARK { 2.4f32 }
+               else if cue == TRAFFIC_V_NICE { 0.8f32 } else { 0.35f32 }
+    if f.now - m.since < hold { return 0 }
+    // A missing recording or obscured speaker should not cause a retry
+    // every sample, and must not consume the full cooldown either.
+    m.ready = f.now + 1.5
+    cue
+}
+
+@export("grid_traffic_voice_spoken")
+pub fn traffic_voice_spoken(mut m: TrafficVoiceMemory) {
+    m.said = true
+    m.last = m.current
+    m.ready = m.sample + 18.0
+    m.repeat = m.sample + 60.0
+}
+
+@derive(Copy) @repr(C) pub struct TrafficVoiceWitness {
+    person: SocialCandidate, guts: f32, interested: bool
+}
+
+// One backup for an occluded pedestrian or a voice without that recording.
+@repr(C) pub struct TrafficVoicePair { first: i32 = -1, backup: i32 = -1 }
+
+@export("grid_traffic_voice_pick")
+pub fn traffic_voice_pick(cue: u32, people: [TrafficVoiceWitness], now: f32) -> TrafficVoicePair {
+    let best = 11.0f32
+    let second = best
+    let pick = TrafficVoicePair {}
+    for i in 0u64..people.len() {
+        let w = people[i]
+        let n = w.person
+        if !social_available(n) || n.speaking > 0.0 || n.ready > now ||
+           dyn_abs(n.height) > 1.4 || n.distance >= second { continue }
+        // Keep shy onlookers out of heckling, let enthusiasts admire a car.
+        if cue == TRAFFIC_V_NICE && !w.interested && w.guts < 0.65 { continue }
+        if (cue == TRAFFIC_V_REV || cue == TRAFFIC_V_PARK) && w.guts < 0.4 { continue }
+        if (cue == TRAFFIC_V_FAST || cue == TRAFFIC_V_WRONG || cue == TRAFFIC_V_BRAKE) &&
+           n.forward < -1.0 { continue }
+        if n.distance < best {
+            second = best
+            pick.backup = pick.first
+            best = n.distance
+            pick.first = i.to_i32()
+        } else {
+            second = n.distance
+            pick.backup = i.to_i32()
+        }
+    }
+    pick
+}
+
+test "traffic voice distinguishes oncoming travel, speed and an actual braking hazard" {
+    let f = TrafficVoiceDrive {car:1, now:10.0, speed:13.0, forward:13.0}
+    let road = TrafficVoiceRoad {pace:13.5, along:-13.0}
+    assert traffic_voice_event(f, road) == 0
+    road.one_way = true
+    assert traffic_voice_event(f, road) == 139
+    f.forward = -13.0
+    assert traffic_voice_event(f, road) == 0
+    road.along = 21.0
+    f.forward = 21.0
+    f.speed = 21.0
+    assert traffic_voice_event(f, road) == 0
+    road.pace = 10.0
+    assert traffic_voice_event(f, road) == 134
+    f.brake = 1.0
+    road.gap = 8.0
+    road.closing = 1.0
+    assert traffic_voice_event(f, road) == 134
+    road.closing = 12.0
+    assert traffic_voice_event(f, road) == 34
+    f.hit_time = 0.8
+    let m = TrafficVoiceMemory {}
+    assert !traffic_voice_poll(mut m, f).enabled
+}
+
+test "traffic voice waits for a real sidewalk stop and never loops a standing comment" {
+    let m = TrafficVoiceMemory {}
+    let f = TrafficVoiceDrive {car:1, now:0.0, speed:0.0, forward:0.0}
+    let road = TrafficVoiceRoad {}
+    assert traffic_voice_event(f, road) == 0
+    road.sidewalk = true
+    let heard = 0i32
+    for i in 0..400 {
+        f.now = i.to_f32() * 0.2
+        let q = traffic_voice_poll(mut m, f)
+        if !q.enabled {
+            assert q.lane == 0.0 && q.obstacle == 0.0 && q.pavement == 0.0
+            continue
+        }
+        let cue = traffic_voice_topic(mut m, f, road)
+        if cue == 0 { continue }
+        assert cue == 98 && f.now >= 2.4
+        traffic_voice_spoken(mut m)
+        heard += 1
+    }
+    assert heard == 1
+    f.now = 1.0
+    assert traffic_voice_poll(mut m, f).enabled && m.current == 0
+}
+
+test "traffic voice respects failed playback, driver changes and an occupied witness" {
+    let f = TrafficVoiceDrive {car:1, now:0.0, speed:2.0, forward:2.0, special:true, clean:true}
+    let road = TrafficVoiceRoad {}
+    assert traffic_voice_event(f, road) == 95
+    f.clean = false
+    assert traffic_voice_event(f, road) == 0
+    f.gas = 1.0
+    f.rpm = 2850.0
+    let m = TrafficVoiceMemory {}
+    for i in 0..5 {
+        f.now = i.to_f32() * 0.2
+        if i == 2 { f.car = 2 }
+        assert traffic_voice_poll(mut m, f).enabled
+        let cue = traffic_voice_topic(mut m, f, road)
+        if i < 4 { assert cue == 0 } else { assert cue == 118 }
+    }
+    f.now = 1.0
+    assert !traffic_voice_poll(mut m, f).enabled
+    f.now = 2.4
+    assert traffic_voice_poll(mut m, f).enabled
+    let n = TrafficVoiceWitness {person:social_walker(6.0), guts:0.8, interested:false}
+    let crowd = [n;4]
+    crowd[0].person.distance = 1.0
+    crowd[0].person.speaking = 1.0
+    crowd[1].person.distance = 2.0
+    crowd[1].person.height = 3.0
+    crowd[2].person.distance = 4.0
+    crowd[2].guts = 0.2
+    let alone = traffic_voice_pick(118, crowd, f.now)
+    assert alone.first == 3 && alone.backup == -1
+    crowd[2].interested = true
+    let pair = traffic_voice_pick(95, crowd, f.now)
+    assert pair.first == 2 && pair.backup == 3
+    crowd[3].person.distance = 3.0
+    let closer = traffic_voice_pick(95, crowd, f.now)
+    assert closer.first == 3 && closer.backup == 2
+    crowd[2].person.forward = -3.0
+    crowd[3].person.recovering = true
+    assert traffic_voice_pick(134, crowd, f.now).first == -1
+}
+
+test "hard brake can alert companions during a voice cooldown, ordinary braking cannot" {
+    let m = TrafficVoiceMemory {ready:30.0}
+    let f = TrafficVoiceDrive {car:1, now:20.0, speed:14.0, forward:14.0, brake:0.9}
+    let road = TrafficVoiceRoad {gap:6.0, closing:10.0}
+    let q = traffic_voice_poll(mut m,f)
+    assert !q.enabled && q.obstacle > 0.0 && q.lane == 0.0
+    assert traffic_voice_topic(mut m,f,road) == 0 && m.hazard && m.ready == 30.0
+    f.now += 0.2
+    road.closing = 1.0
+    let again = traffic_voice_poll(mut m,f)
+    assert !m.hazard && again.obstacle > 0.0
+    assert traffic_voice_topic(mut m,f,road) == 0 && !m.hazard
+    f.blocked = true
+    assert traffic_voice_poll(mut m,f).obstacle == 0.0
+}

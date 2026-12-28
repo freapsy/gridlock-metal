@@ -1,0 +1,309 @@
+namespace gridlock
+
+// VK_TRUCK proof. All lengths are metres in the parked truck's local frame.
+// Positive command unloads, negative reloads. Caller supplies a blocked signal.
+@derive(Copy) @repr(C) pub struct DeliLift {
+    phase: f32, hatch: f32, deck_x: f32, deck_top: f32, pallet_x: f32, pallet_y: f32
+}
+
+@export("grid_deli_lift")
+pub fn deli_lift(previous: f32, dt: f32, command: f32, blocked: bool) -> DeliLift {
+    let delta = if blocked { 0.0f32 } else { clamp(command, -1.0, 1.0) * clamp(dt, 0.0, 0.05) }
+    let phase = clamp(previous + delta, 0.0, 4.0)
+    let opened = smooth(0.0, 1.1, phase)
+    let extended = smooth(0.15, 1.10, phase)
+    let transfer = smooth(1.10, 2.45, phase)
+    let lowered = smooth(2.45, 4.0, phase)
+    let y = mix(1.02, 0.075, lowered)
+    DeliLift {
+        phase: phase, hatch: -1.57079633 * opened,
+        deck_x: mix(-2.94, -4.62, extended), deck_top: y - 0.01 * (1.0 - extended),
+        pallet_x: mix(-2.94, -4.62, transfer), pallet_y: y
+    }
+}
+
+test "truck pauses and reverses with support and clearance at 30, 60 and 120 Hz" {
+    for rate in [30i32, 60i32, 120i32] {
+        let dt = 1.0 / rate.to_f32()
+        let phase = 0.0f32
+        for direction in [1.0f32, -1.0f32] {
+            for i in 0u64..(rate.to_u64() * 5) {
+                let rig = deli_lift(phase, dt, direction, false)
+                phase = rig.phase
+                assert phase >= 0.0 && phase <= 4.0
+                assert deli_lift(phase, dt, direction, true).phase == phase
+                assert rig.deck_top >= 0.0749 && rig.deck_top <= 1.021
+                if rig.pallet_x < -2.95 { assert rig.hatch < -1.57 && rig.deck_x < -4.48 }
+                if rig.deck_top < 1.0 {
+                    assert dyn_abs(rig.pallet_x - rig.deck_x) < 0.001
+                    assert rig.pallet_y == rig.deck_top
+                }
+            }
+            if direction > 0.0 { assert phase == 4.0 } else { assert phase == 0.0 }
+        }
+    }
+}
+
+@export("grid_deli_bay")
+pub fn deli_bay() -> PaintSpot {
+    PaintSpot { car: KerbCar {p:body_vec(-4.50,0.0,-4.68),yaw:3.14159265,kind:VK_TRUCK,locked:true},colour:look_rgb(0xf3f1e7) }
+}
+
+// Each carton owns half a row. It may be on the lift, on one carrier or sold.
+// Running out starts the next shift. Leaving the neighbourhood gives back a held carton.
+@repr(C) @derive(Copy) pub struct DeliState {
+    rig:DeliLift, timer:f32, walk:f32, turn:f32, command:i32, stock:i32, boxes:i32,
+    started:bool, paused:bool, held:bool, worker:bool, paid:bool, retreat:bool=false
+}
+@repr(C) @derive(Copy) pub struct DeliInput {
+    p:DynamicsVec, dt:f32, hp:f32, cash:i32, enabled:bool, driver:bool,
+    blocked:bool, walkway:bool, usable:bool, act:bool, cancel:bool
+    now:f32=0.0, closed_until:f32=0.0
+}
+@repr(C) @derive(Copy) pub struct DeliView {
+    actor:i32, rig:DeliLift, driver:DynamicsVec, yaw:f32, speed:f32, truck:i32, gen:i32,
+    stock:i32, boxes:i32, hint:i32, event:i32, due:i32, health:f32,
+    active:bool, carry:bool, held:bool, used:bool, wait_seconds:i32=0
+}
+@export("grid_deli_block")
+pub fn deli_block(x:f32,y:f32,z:f32,r:f32) -> bool {
+    y < 3.25 && y > -2.0 && x > -0.80-r && x < 1.10+r && dyn_abs(z+4.68) < 1.01+r
+}
+priv fn deli_route(w:f32) -> DynamicsVec {
+    let a = clamp(w/0.85,0.0,1.0)
+    let b = clamp((w-0.85)/5.96,0.0,1.0)
+    let c = clamp((w-6.81)/1.50,0.0,1.0)
+    body_vec(-0.33+0.85*a-1.50*c,0.14,-6.32-5.96*b)
+}
+@export("grid_deli_step")
+pub fn deli_step(mut s:DeliState,k:DeliInput) -> DeliView {
+    let dt = clamp(k.dt,0.0,0.05)
+    if !s.started {
+        s.started=true
+        s.boxes=2
+        s.stock=2
+        s.timer=3.0
+        s.turn=1.57079633
+        s.rig=deli_lift(0.0,0.0,0.0,false)
+    }
+    let p=k.p
+    let close = p.x*p.x+(p.z+6.0)*(p.z+6.0)<256.0
+    let valid = k.usable && p.y < 0.9 && p.y > -0.4
+    let rack = valid && p.x > -2.92 && p.x < 0.06 && p.z > -13.1 && p.z < -11.65
+    let dock = valid && k.enabled && p.z > -7.52 && p.z < -5.68 && p.x > -2.0 && p.x < 1.29
+    let hint = 0i32
+    let event = 0i32
+    let due = 0i32
+    let health = k.hp
+    let closed = k.now < k.closed_until
+    if !k.enabled || !k.driver {
+        if s.worker { s.worker=false; s.boxes+=1 }
+        s.retreat=false
+        s.walk=0.0
+    }
+    if s.held && (k.cancel || !close || closed) { s.held=false; s.boxes+=1 }
+    if !k.enabled {
+        s.rig=deli_lift(0.0,0.0,0.0,false)
+        s.command=0
+        s.paused=false
+        s.timer=3.0
+    }
+    if closed {
+        // Keep the lift parked. The carrier heads back with the same carton.
+        if s.worker { s.retreat=true }
+        if rack || dock { hint=12 }
+    } else if rack {
+        hint=if s.held { 5 } else if s.stock>0 { 6 } else { 7 }
+    } else if dock {
+        hint=if s.held { 8 } else if s.rig.phase==4.0 && s.boxes>0 && p.x > -0.26 { 4 }
+             else if s.paused { 3 } else if s.command!=0 { 2 } else { 1 }
+    }
+    if hint!=0 && k.act {
+        event=hint
+        if hint==1 { s.command=if s.rig.phase==4.0 { -1 } else { 1 } }
+        if hint==2 { s.paused=true }
+        if hint==3 { s.command= -s.command; s.paused=false }
+        if hint==4 { s.boxes-=1; s.held=true }
+        if hint==5 {
+            s.held=false
+            s.stock+=2
+            if !s.paid { due=12; s.paid=true }
+        }
+        if hint==6 {
+            if k.cash<2 { event=9 }
+            else { s.stock-=1; due= -2; health=clamp(health+0.2,0.0,1.0) }
+        }
+        if hint==8 { s.held=false; s.boxes+=1 }
+    }
+    let old=s.walk
+    if k.enabled && close && !closed {
+        if !s.paused && s.command==0 && k.driver && !s.worker && s.walk==0.0 {
+            s.timer-=dt
+            if s.timer<=0.0 {
+                if s.rig.phase==0.0 {
+                    if s.boxes==0 && s.stock<=2 && !s.held { s.boxes=2; s.paid=false }
+                    if s.boxes>0 { s.command=1 }
+                } else if s.boxes>0 {
+                    s.boxes-=1
+                    s.worker=true
+                } else { s.command= -1 }
+            }
+        }
+        if !s.paused && s.command!=0 {
+            if k.blocked { if !s.held && dock { hint=10 } }
+            else {
+                s.rig=deli_lift(s.rig.phase,dt,s.command.to_f32(),false)
+                if s.rig.phase==4.0 || s.rig.phase==0.0 {
+                    s.command=0
+                    s.timer=if s.rig.phase==4.0 { 8.0 } else { 36.0 }
+                }
+            }
+        }
+    }
+    if (s.worker || s.walk>0.0) && !k.walkway {
+        s.walk=clamp(s.walk+dt*(if s.worker && !s.retreat { 1.32f32 } else { -1.53f32 }),0.0,8.31)
+        if s.walk>=8.31 && !s.retreat { s.worker=false; s.stock+=2; if event==0 { event=11 } }
+        if s.walk==0.0 && s.retreat { s.retreat=false; s.worker=false; s.boxes+=1 }
+        if s.walk==0.0 { s.timer=2.0 }
+    }
+    let target:f32=if s.walk==0.0 { 1.57079633 }
+        else if s.walk<0.85 { 0.0 } else if s.walk<6.81 { -1.57079633 } else { -3.14159265 }
+    if (!s.worker || s.retreat) && s.walk>0.0 { target+=3.14159265 }
+    let turn=target-s.turn
+    if turn>3.14159265 { turn-=6.2831853 }
+    if turn< -3.14159265 { turn+=6.2831853 }
+    s.turn+=clamp(turn,-dt*7.0,dt*7.0)
+    DeliView {actor:-1,rig:s.rig,driver:deli_route(s.walk),yaw:s.turn,speed:if dt>0.0 { dyn_abs(old-s.walk)/dt } else { 0.0 },
+        truck:-1,gen:0,stock:s.stock,boxes:s.boxes,hint:hint,event:event,due:due,health:health,
+        active:k.enabled && s.rig.phase>0.0,carry:s.worker,held:s.held,used:k.act && ((event>=1 && event<=9) || event==12),
+        wait_seconds:if hint==12 { maxf(1.0,k.closed_until-k.now+0.9999).to_i32() } else { 0 }}
+}
+
+@export("grid_deli_pose")
+pub fn deli_pose(mut k:PedSkeleton,p:DynamicsVec,f:DynamicsVec,scale:f32) needs { Math, FpsTrig } {
+    let side=ped_side(f)
+    let box=gesture_raise(pose_offset(p,f,0.36),1.08)
+    for q in 0u64..2u64 {
+        let arm=dyn_sub(k.j[5u64+q*3],k.j[1])
+        let z=if dyn_dot(arm,side)>0.0 { 1.0f32 } else { -1.0f32 }
+        gesture_reach(mut k,q,scale,pose_offset(box,side,z*0.19),1.0,
+                      gesture_raise(dyn_mul(side,z),-1.6),pose_axes(f,0.07,side,-z*0.02))
+    }
+}
+
+// Resolve on the smaller axis. The control panel remains accessible from the kerb.
+@export("grid_deli_clearance")
+pub fn deli_clearance(r:DeliLift,p:DynamicsVec) -> DynamicsVec {
+    let v=p
+    if r.phase<=0.0 || p.y>r.pallet_y+1.40 || p.y< -0.5 { return v }
+    let dx=p.x+4.50+r.pallet_x
+    let dz=p.z+4.68
+    if dyn_abs(dx)<0.80 && dyn_abs(dz)<0.83 {
+        if 0.80-dyn_abs(dx)<0.83-dyn_abs(dz) && dx>=0.0 { v.x+=0.80-dx }
+        else { v.z=if dz>0.0 { -3.85 } else { -5.51 } }
+    }
+    v
+}
+
+test "deli hold-up returns the carton, suspends sales and lift, then reopens without losing stock" {
+    let s=DeliState{rig:deli_lift(4.0,0.0,0.0,false),timer:0.0,walk:7.9,turn:0.0,command:0,stock:2,boxes:1,
+        started:true,paused:false,held:false,worker:true,paid:false}
+    let k=DeliInput{p:body_vec(-1.0,0.14,-12.2),dt:0.05,hp:0.4,cash:10,enabled:true,driver:true,
+        blocked:false,walkway:true,usable:true,act:true,cancel:false,now:20.0,closed_until:95.0}
+    let blocked=deli_step(mut s,k)
+    assert blocked.used && blocked.hint==12 && blocked.wait_seconds==75
+    assert blocked.carry && blocked.due==0 && blocked.health==k.hp && blocked.stock==2 && s.walk==7.9
+    k.walkway=false
+    let back=deli_step(mut s,k)
+    assert back.carry && s.walk<7.9 && s.boxes==1
+    k.p=body_vec(0.6,0.14,-6.6)
+    for i in 0u64..160 {
+        k.now+=k.dt
+        let dock=deli_step(mut s,k)
+        assert dock.hint==12 && !dock.held && dock.rig.phase==4.0 && dock.due==0
+    }
+    assert s.walk==0.0 && !s.worker && !s.retreat && s.boxes==2 && s.stock==2
+    k.now=95.0
+    assert deli_step(mut s,k).held && s.boxes==1
+    k.p=body_vec(-1.0,0.14,-12.2)
+    assert deli_step(mut s,k).due==12 && s.stock==4
+    assert deli_step(mut s,k).due== -2 && s.stock==3
+}
+
+test "deli handling, brakes, stock conservation, payment, empty and abandoned goods" {
+    let s=DeliState{rig:deli_lift(0.0,0.0,0.0,false),timer:0.0,walk:0.0,turn:0.0,command:0,stock:0,boxes:0,
+        started:false,paused:false,held:false,worker:false,paid:false}
+    let k=DeliInput{p:body_vec(-1.0,0.14,-6.5),dt:0.05,hp:0.4,cash:10,enabled:true,driver:true,
+        blocked:false,walkway:false,usable:true,act:true,cancel:false}
+    let a=deli_step(mut s,k)
+    assert a.used && a.event==1
+    assert deli_step(mut s,k).event==2
+    k.act=false
+    assert deli_step(mut s,k).rig.phase==a.rig.phase
+    k.act=true
+    assert deli_step(mut s,k).event==3 && s.rig.phase==0.0
+    k.blocked=true
+    let b=deli_step(mut s,k)
+    assert b.rig.phase==0.0 && b.hint==10
+    k.blocked=false
+    k.act=false
+    for i in 0u64..85 { let _=deli_step(mut s,k) }
+    assert s.rig.phase==4.0
+    assert deli_clearance(s.rig,body_vec(0.65,0.0,-4.68)).x>0.91
+    k.p.x=0.6
+    k.act=true
+    assert deli_step(mut s,k).held && s.boxes==1
+    k.p=body_vec(-1.0,0.14,-12.2)
+    assert deli_step(mut s,k).due==12 && s.stock==4 && !s.held
+    k.cash=0
+    assert deli_step(mut s,k).event==9 && s.stock==4
+    k.cash=20
+    for j in 0u64..4 { assert deli_step(mut s,k).due== -2 }
+    assert deli_step(mut s,k).event==7 && s.stock==0
+    k.p=body_vec(0.6,0.14,-6.6)
+    assert deli_step(mut s,k).held
+    k.act=false
+    k.enabled=false
+    k.cancel=true
+    assert !deli_step(mut s,k).held && s.boxes==1
+    k.enabled=true
+    k.cancel=false
+    for j in 0u64..520 { let _=deli_step(mut s,k) }
+    assert s.stock==2 && !s.worker && s.boxes==0
+}
+
+// Cross-sections for the featured pair. Baked once at mesh creation.
+@repr(C) pub struct DeliRing { y:f32, radius:f32, kind:i32 }
+@export("grid_deli_bottle")
+pub fn deli_bottle(mut rings:[DeliRing]) -> u64 {
+    let h=[0.0f32,0.008,0.024,0.052,0.061,0.17,0.18,0.195,0.211,0.24,0.252,0.26,0.272,0.277,0.281,0.296,0.299]
+    let r=[0.043f32,0.052,0.054,0.054,0.053,0.053,0.054,0.053,0.048,0.027,0.019,0.016,0.016,0.020,0.019,0.019,0.017]
+    if rings.len()<h.len() { return 0 }
+    for i in 0u64..h.len() {
+        rings[i]=DeliRing{y:h[i],radius:r[i],kind:if i==5 { 1 } else if i>=13 { 2 } else { 0 }}
+    }
+    h.len()
+}
+
+@repr(C) pub struct DeliPrint { p:DynamicsVec,n:DynamicsVec,u:f32,v:f32 }
+@export("grid_deli_bag")
+pub fn deli_bag(mut vertices:[DeliPrint]) -> u64 needs { Math } {
+    let y=[0.0f32,0.058,0.17,0.43,0.68,0.87,0.943,1.0]
+    let width=[0.090f32,0.090,0.085,0.083,0.084,0.087,0.091,0.091]
+    let depth=[0.0007f32,0.001,0.029,0.043,0.041,0.025,0.001,0.0008]
+    if vertices.len()<112 { return 0 }
+    for side in 0u64..2 {
+        let z=if side==0 { 1.0f32 } else { -1.0f32 }
+        for i in 0u64..8 {
+            for j in 0u64..7 {
+                let u=j.to_i32().to_f32()/6.0
+                let t=u*2.0-1.0
+                let p=body_vec(t*width[i]*z-0.065+0.006*y[i],0.264*y[i]+0.002*t,0.030+z*(1.0-t*t*t*t)*depth[i])
+                let slope=if i<2 || i>=6 { 0.0f32 } else { (depth[i-1]-depth[i+1])/(0.264*(y[i+1]-y[i-1])) }
+                let n=contact_unit(body_vec(z*t*t*t*4.0*depth[i]/width[i],slope,z))
+                vertices[side*56+i*7+j]=DeliPrint{p:p,n:n,u:u,v:y[i]}
+            }
+        }
+    }
+    112
+}

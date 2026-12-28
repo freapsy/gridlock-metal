@@ -10,6 +10,7 @@ namespace gridlock
     exit: MapPosition, keeper: MapPosition, board: MapPosition, radio: MapPosition, challenge: MapPosition
     room: i32, greeted: i32, mode: i32, distance: f32, staff_distance: f32
     shop: bool, key: bool, staffed: bool, vendor: bool, upright: bool, hands: bool, empty: bool
+    now: f32 = 0.0, deli_until: f32 = 0.0
 }
 @repr(C) pub struct AccessPlan {
     lights: u32 = 0, signs: u32 = 0, prompts: u32 = 0
@@ -26,6 +27,8 @@ priv fn access_visit(s: AccessVisit, doors: [AccessDoor]) -> AccessPlan {
     if a.outside {
         for i in 0u64..doors.len() {
             if i >= 32 { break }
+            // OPEN_DOORS[2] is Lucky 7. Do not mark the deli as open during a hold-up.
+            if i == 2 && s.now < s.deli_until { continue }
             let d = doors[i]
             if d.beacon && opening_distance_sq(s.player, d.position) < 3600.0 { a.lights |= 1u32 << i.to_u32() }
             if opening_at(s.player, d.position, 7.0, 3.0) { a.greeted = i.to_i32() }
@@ -167,6 +170,13 @@ test "interior access exit precedes the clerk and the clerk precedes the radio" 
     s.distance = 14.1
     let street = access_visit(s, signs)
     assert street.reset && street.enter == 0 && street.greeted == 1
+    let shops = [AccessDoor { position: p, beacon: true }; 3]
+    s.deli_until = 75.0
+    let closed = access_visit(s, shops)
+    assert closed.lights == 3 && closed.greeted == 1
+    s.now = 75.0
+    let reopened = access_visit(s, shops)
+    assert reopened.lights == 7 && reopened.greeted == 2
 }
 test "interior access lift stop and simultaneous keys" {
     let hit = Vec.filled<bool>(K_COUNT, false)

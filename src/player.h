@@ -37,7 +37,7 @@ struct Player {
   Rng r{5150};  // sk: this tick's body; loc: the same in the frame of the player; from: what we are blending away from
   Act act = A_MOVE;
   const Clip *clip = nullptr;
-  float plantT = 0;
+  float plantT = 0, nextSpray = 0;
   StrideBend runBend;
   Footing footing;
   float low = 0;
@@ -656,7 +656,7 @@ struct Player {
     plantT = s.plant;
     dip = s.dip;
     if (step.planted) {
-      snd.step(W.ground(hero.p.x, hero.p.z, hero.p.y + .1f).surf, gEnv.wet > .6f, step.old_speed + 2);
+      snd.step(W.ground(hero.p.x, hero.p.z, hero.p.y + .1f).surf, step.old_speed, phase, waterY(hero.p.x, hero.p.z) > hero.p.y, sneaking, true);
       fx.dust(hero.p + norm(hv) * .3f, hv * .3f, .10f);
     }
     hv = {s.velocity.x, s.velocity.y, s.velocity.z};
@@ -778,6 +778,20 @@ struct Player {
         return;
       }
     }
+    const auto flow = nearbyHydrant(hero.p);
+    if (flow.pressure > 0) {
+      const auto feet = propPoint(hero.p), velocity = propPoint(hv);
+      const auto hit = bloodCall<grid_hydrant_foot>(&flow, &feet, &velocity, gTime - nextSpray, ground, plat);
+      if (hit.volume > 0) {
+        hv = propVec(hit.velocity);
+        nextSpray = gTime + hit.delay;
+        plantT = std::max(plantT, hit.plant);
+        dip = std::max(dip, hit.dip);
+        shake = std::max(shake, hit.shake);
+        snd.play(SX_SPLASH, hit.volume);
+        rumble(hit.volume, .3f, .10f);
+      }
+    }
     float gait = len(hv);
     crafts.aside(hero.p, .28f);
     walkOn(dt);
@@ -792,7 +806,7 @@ struct Player {
       Ground g = W.ground(hero.p.x, hero.p.z, hero.p.y + .1f);
       const float water = waterY(hero.p.x, hero.p.z);
       const bool wet = water > hero.p.y;
-      snd.step(g.surf, wet || gEnv.wet > .6f, gait);
+      snd.step(g.surf, gait, phase, wet, sneaking, false);
       if (wet) fx.splash({hero.p.x, waterY(hero.p.x, hero.p.z), hero.p.z}, .4f);
     }
     if (waterY(hero.p.x, hero.p.z) > rhythm.swim_line) {
@@ -1174,7 +1188,7 @@ struct Player {
     grenadeArm(in, dt, free && !hero.dead && !hero.busted);
     const auto point = [](vec3 p) -> gridlock_HealthPoint { return {p.x, p.y, p.z}; };
     const gridlock_ArmsInput keys{
-        hero.weapon, hero.yaw, point(hero.look), holdT, aimW, fps.reloadT, fireT,
+        hero.weapon, hero.yaw, point(hero.look), point(hv), holdT, aimW, fps.reloadT, fireT,
         free, first, throwing(), in.hit[K_Q], in.down[K_Q], in.down[K_AIM],
         in.hit[K_KICK], in.down[K_KICK], in.hit[K_FIRE], in.down[K_FIRE]};
     const auto plan = bloodCall<grid_arms_plan>(&keys, dt);
@@ -1291,7 +1305,7 @@ struct Player {
         }
       }
       const bool confirm = bat && fps.active() && liveTarget(i);
-      life.hit(i, at, {hit.impulse.x, hit.impulse.y, hit.impulse.z}, hit.damage);
+      life.hit(i, at, {hit.impulse.x, hit.impulse.y, hit.impulse.z}, hit.damage, false, 0, 0, 0, nullptr, true, !bat);
       if (confirm) fps.hit(false,!liveTarget(i));
       gEvents.push(EV_PUNCH, at, hit.force, i, 0);
       gEvents.push(EV_PED_HIT, at, hit.force, i, 0);
@@ -1305,6 +1319,15 @@ struct Player {
     const vec3 o{hit.origin.x, hit.origin.y, hit.origin.z}, f{hit.forward.x, hit.forward.y, hit.forward.z};
     int c = -1;
     const float t = carsRay(o, f, hit.reach, &c);
+    if (hit.boot_y > 0) {
+      const auto boot = bootProp(hero.p + vec3{0, hit.boot_y, 0}, f, t);
+      if (boot.fixture >= 0 || boot.slot >= 0) {
+        gPace.hold = boot.hold;
+        rumble(boot.rumble, .3f, .10f);
+        shake = std::max(shake, boot.shake);
+        return;
+      }
+    }
     if (c >= 0) {
       const vec3 at = o + f * t;
       cars.hurt(c, at, f, hit.damage, 0);
@@ -1359,14 +1382,18 @@ struct Player {
   }
   float tracePeople(const gridlock_TracePerson *people, int count, vec3 o, vec3 d, float limit,
                     Zone &zone, bool closest) const {
-    gridlock_TraceQuery query{tracePoint(o), tracePoint(d), limit, limit, 0};
+    gridlock_TraceQuery query{tracePoint(o), tracePoint(d), limit, limit, 0, {}};
     while (query.cursor < static_cast<uint64_t>(count)) {
       const int i = bloodCall<grid_trace_people>(&query, people, count);
       if (i < 0) break;
       const auto &n = life.npc[i];
       auto *r = bodyOf(i);
-      const Skel k = r ? r->skel(n.look, i < NPC_N ? n.hp : police.a[i - NPC_N].hp)
-                       : personSkel(lastPose->npc[i], n.look, *lastPose);
+      const auto retained = [&] {
+        auto frame = lastPose->npc[i];
+        frame.p = walkVec(query.anchor);
+        return personSkel(frame, n.look, *lastPose);
+      };
+      const Skel k = r ? r->skel(n.look, i < NPC_N ? n.hp : police.a[i - NPC_N].hp) : retained();
       if (closest) zone = MISS;
       query.distance = traceBody(k, o, d, query.limit, zone);
       if (query.distance < query.limit) {
@@ -1841,7 +1868,7 @@ struct Player {
       if (c.mode == VM_RAIL) c.mode = VM_SIM;
     } else {
       const Skel k = riderSkel(bikeSnap(c), look_, 0);
-      const int i = life.eject(c.p, c.yaw(), look_, &k, c.v + d * 1.5f, c.id);
+      const int i = life.eject(c.p, c.yaw(), look_, &k, c.v + d * 1.5f, c.id, false);
       if (i >= 0) life.npc[i].car = -1, life.npc[i].say = nullptr, life.takeAlong(i, c);
       if (i >= 0 && !alive) life.npc[i].hp = 0;
     }
@@ -2431,7 +2458,7 @@ struct Player {
       vec3 o = c.right() * sd - c.fwd() * .45f;  // pushed out of his own door when somebody climbs in at the other
       gEvents.push(EV_JACK, q, 0, target, 0);
       Skel seat = seated(c, who);
-      const int npc = life.eject(q, atan2f(o.z, o.x), who, &seat, c.v + o * (two ? 2.4f : dead ? 1.7f : 2.7f) + vec3{0, dead ? 0.f : .5f, 0}, target);
+      const int npc = life.eject(q, atan2f(o.z, o.x), who, &seat, c.v + o * (two ? 2.4f : dead ? 1.7f : 2.7f) + vec3{0, dead ? 0.f : .5f, 0}, target, !dead);
       if (dead) {
         c.corpse = -1;
         if (npc >= 0) life.npc[npc].hp = 0, life.npc[npc].car = -1, life.npc[npc].say = nullptr;
@@ -2621,6 +2648,18 @@ struct Player {
       return;
     }
     const bool two = c.s().cls != VC_CAR;
+    const auto flow = nearbyHydrant(c.p);
+    if (flow.pressure > 0) {
+      const auto centre = vec(c.p), side = vec(c.right());
+      const bool broken = ((c.broken | c.loose) & (1u << VP_GLASS_F)) != 0;
+      const auto wet = bloodCall<grid_hydrant_glass>(&flow, &centre, &side, c.soakT, !two, broken);
+      if (wet.amount > 0) {
+        c.soakT = 0;
+        c.soakK = wet.amount;
+        c.soakZ = wet.side;
+        snd.play(SX_SPLASH, wet.amount);
+      }
+    }
     const auto &command = step.controls;
     wire = command.ignition;
     c.door = command.door;
@@ -2746,7 +2785,8 @@ struct Player {
     }
     fadeT = state.fade;
     if (state.destination == Waiting) return;
-    const Refuge q = state.destination == Block ? Refuge{{Hamlet::CX - 8, NJ_Y + .02f, Hamlet::CZ + 1}, PI, ""}
+    const Refuge q = state.destination == Block && gSmallBlock ? Refuge{{Hamlet::CX+Hamlet::sample.spawn.x,NJ_Y+.02f,Hamlet::CZ+Hamlet::sample.spawn.z},Hamlet::sample.yaw,""}
+                   : state.destination == Block ? Refuge{{Hamlet::CX - 8, NJ_Y + .02f, Hamlet::CZ + 1}, PI, ""}
                     : state.destination == Battlefield ? Refuge{War::on(WarField::CX + 6, WarField::CZ + WarField::BASE - 10), -PI * .5f, ""}
                     : refuge(hero.p, state.destination == Precinct);
     if (hero.veh >= 0) {
@@ -3486,6 +3526,8 @@ int Police::person(int role, vec3 p, float yaw, int weapon, int un) {
       o = {};
       o.on = true;
       o.id = n.id;
+      o.voiceRole = role == AR_THUG ? 2u : 1u;
+      o.hp = n.hp;
       o.p = n.p;
       o.yaw = yaw;
       dress(k, n.look);
@@ -3515,6 +3557,56 @@ void Police::say(Actor &n, const char *s, float t) {
   n.say = s;
   n.sayT = t;
   if (len(n.p - hero.p) < 30) noiseAt(SX_SHOUT, n.p + vec3{0, 1.6f, 0}, .5f, n.look.fem ? 1.5f : r.r(.86f, 1.05f));
+}
+
+// Speech uses the same slot and identity as the animated actor. Carry the
+// chosen line back before act() mirrors the actor into Life on the next step.
+bool Police::actorCue(Actor &n, unsigned cue) {
+  if (!cue || !n.on || n.out || n.hp <= 0 || n.blood <= 0) return false;
+  auto &o = life.npc[NPC_N + (&n - a)];
+  o.voiceRole = n.role == AR_THUG ? 2u : 1u;
+  o.p = n.p;
+  o.hp = n.hp;
+  o.sayT = std::max(0.f, n.sayT);
+  if (!life.voiceCue(o, cue)) return false;
+  n.say = o.say;
+  n.sayT = o.sayT;
+  return true;
+}
+bool Police::officerCue(Actor &n, OfficerEvent event, float damage) {
+  if (n.role == AR_THUG || n.team || snd.streetAudio.takes.empty()) return false;
+  gridlock_EmergencyOfficer s{};
+  s.now = gTime;
+  s.hp = n.hp;
+  s.distance = len(n.p - hero.p);
+  s.speed = len(flat(hero.v));
+  s.unseen = unseen;
+  s.armed = armed;
+  s.speech = n.sayT;
+  s.hold = n.hold;
+  s.id = n.id;
+  s.stars = hero.stars();
+  s.event = event;
+  s.active = n.on && !n.out && !hero.dead && !hero.busted && (n.rag < 0 || event == HURT);
+  s.sees = n.sees;
+  s.driver = hero.riding();
+  s.gun = hero.weapon >= WP_PISTOL;
+  s.helper = aid.officer == n.id;
+  s.contact = aid.contact;
+  s.responding = n.unit >= 0 && n.unit < UNITS && u[n.unit].task == Squad::ANSWER && n.job == Actor::BEAT;
+  s.damage = damage;
+  s.colleague = s.witness = 200;
+  if (event == OBSERVE && !s.stars && s.active && !s.helper && s.speech <= 0) {
+    for (const auto &other : a)
+      if (other.on && !other.out && other.role != AR_THUG && &other != &n && other.rag < 0)
+        s.colleague = std::min(s.colleague, len(other.p - n.p));
+    if (s.responding)
+      for (const auto &other : life.folk())
+        if (Life::up(other) && !other.puppet && (other.mode == Life::M_GAWK || other.act == Life::AC_COPS))
+          s.witness = std::min(s.witness, len(other.p - n.p));
+  }
+  auto &o = life.npc[NPC_N + (&n - a)];
+  return actorCue(n, bloodCall<grid_emergency_officer>(&o.emergency, &s));
 }
 
 void Police::disarm(int k, vec3 push) {
@@ -3556,7 +3648,12 @@ void Police::hit(int k, vec3 at, vec3 dv, float dmg, bool bullet, int zone, cons
     if (n.unit >= 0) u[n.unit].t = 0;
     n.unit = -1;
   }
-  if (impact.cry) n.criedAt = gTime, noiseAt(r.chance(.35f) ? SX_AGONY : SX_HURT,at,.9f,voiceOf(n.look,n.id));
+  if (n.out) n.sayT = 0;
+  if (impact.cry && !n.out && n.blood > 0) {
+    n.criedAt = gTime;
+    const auto sound = r.chance(.35f) ? SX_AGONY : SX_HURT;
+    if (!officerCue(n, HURT, dmg) && !snd.streetAudio.active(n.id, gTime)) noiseAt(sound, at, .9f, voiceOf(n.look,n.id));
+  }
   if (impact.start_fall && limp(k))
     rag[n.rag].start(impact.observed ? *observed : walkSkel(n.p,n.yaw,n.phase,n.sp,0,0,false,n.look,n.id),n.v);
   if (n.rag >= 0) {
@@ -3862,6 +3959,26 @@ void Police::stroll(Actor &n, float d, float dt) {
     n.yaw = lerpAng(n.yaw, atan2f(e.z, e.x), 1 - expf(-3 * dt));
   }
 }
+gridlock_PursuitPatient Police::patient(const Life::Npc &n) {
+  return {Player::walkPoint(n.p), n.id, n.hp, n.bleed, n.limp,
+          n.rag >= 0 || n.mode == Life::M_DOWN, n.on && !n.puppet, n.sp};
+}
+bool Police::assist(Actor &n, float dt) {
+  if (!aid.officer || n.id != aid.officer || aid.slot < 0 || aid.slot >= NPC_N) return false;
+  auto &civilian = life.npc[aid.slot];
+  const auto person = patient(civilian);
+  const auto at = Player::walkPoint(n.p);
+  const auto plan = bloodCall<grid_pursuit_care>(&aid, &person, &at, n.yaw, dt, W.clear(eye(n), civilian.p + vec3{0, .5f, 0}));
+  if (!plan.attend) return false;
+  n.yaw = plan.yaw;
+  go(n, civilian.p, plan.speed, dt);
+  if (plan.finish) {
+    civilian.bleed = plan.bleed;
+    civilian.limp = plan.limp;
+    if (civilian.rag >= 0) life.rag[civilian.rag].bleed = plan.bleed;
+  }
+  return true;
+}
 void Police::act(int k, float dt) {
   Actor &n = a[k];
   auto &o = life.npc[NPC_N + k];
@@ -3947,8 +4064,34 @@ void Police::act(int k, float dt) {
       if (n.sees) {
         n.lost = 0;
         bool odd = inVehicle && known != cars.v[hero.veh].gen + 1;
-        if (law && wantd && (!odd || d < 14 || unseen < 1)) spotted();
+        if (law && wantd && (!odd || d < 14 || unseen < 1)) spotted(hero.v);
       }
+    }
+    // The existing sight check excludes actors behind walls and the separate war teams.
+    if (!law && (k + tick) % 22 == 0 && n.sees && d < 14 && !hero.dead && !hero.busted &&
+        n.job != Actor::FLEE && !snd.streetAudio.takes.empty()) {
+      gridlock_CrewVisit visit{};
+      visit.now = gTime;
+      visit.distance = d;
+      visit.busy = n.sayT > 0 || n.stun > 0 || n.hp < .22f;
+      visit.group_busy = gTime >= crewLast && gTime - crewLast < 5.f;
+      visit.hostile = n.hostile;
+      visit.looking = hv < 1.f && dot(hero.look, n.p - h) > .94f * d;
+      visit.aimed = life.aimedAt(o);
+      visit.shots = gTime >= crewShot && gTime - crewShot < .7f;
+      visit.boarding = n.job == Actor::BOARD && n.unit >= 0;
+      if (inVehicle && n.unit >= 0) {
+        const auto &squad = u[n.unit];
+        visit.stolen = squad.on && squad.car == hero.veh && squad.gen == cars.v[hero.veh].gen;
+      }
+      for (const Actor &other : a) {
+        if (&other == &n || !other.on || other.team || len(other.p - n.p) > 10) continue;
+        if (other.role != AR_THUG) visit.police |= !other.out;
+        else if (!other.out) visit.ally = true;
+        else if (other.downT < 2.5f && W.clear(eye(n), other.p + vec3{0,.45f,0})) visit.fallen = true;
+      }
+      if (const auto cue = bloodCall<grid_place_crew>(&n.crewVoice, &visit))
+        if (actorCue(n, cue)) crewLast = gTime;
     }
     if (d > 115 && ::unseen(n.p, 30)) {
       drop(k);
@@ -4008,7 +4151,9 @@ void Police::act(int k, float dt) {
       n.crouch = damp(n.crouch, 0, 5, dt);
       n.hold = 0;
       n.job = duty.job;
-      if (duty.return_post)
+      if (assist(n, dt))
+        n.aim = 0;
+      else if (duty.return_post)
         go(n, n.post, duty.speed, dt);
       else if (!duty.patrol) {
         go(n, n.p, 0, dt);
@@ -4062,9 +4207,17 @@ void Police::act(int k, float dt) {
       const vec3 target{plan.target.x, plan.target.y, plan.target.z};
       n.job = plan.job;
       n.t = plan.elapsed;
-      if (plan.flee) say(n, "I'm outta here!");
-      if (plan.fire) {
-        if (plan.taunt && r.chance(.004f)) say(n, law ? (r.chance(.5f) ? "Drop the weapon!" : "Police! Get down!") : "Smoke him!");
+      if (plan.flee) {
+        if (!law && actorCue(n, n.gun() ? 53 : 57)) crewLast = gTime;
+        else say(n, "I'm outta here!");
+      }
+      if (plan.search) {
+        n.hold = n.crouch = n.pitch = 0;
+        n.aim = plan.aim;
+        n.at = target;
+        go(n, target, plan.speed, dt, plan.face);
+      } else if (plan.fire) {
+        if (plan.taunt && r.chance(.004f) && !officerCue(n, ORDER)) say(n, law ? (r.chance(.5f) ? "Drop the weapon!" : "Police! Get down!") : "Smoke him!");
         shootout(k, target, d, dt);
       } else if (!plan.arrest) {
         const int weapon = n.weapon;
@@ -4080,7 +4233,7 @@ void Police::act(int k, float dt) {
           vec3 e = flat(h - n.p);
           n.yaw = lerpAng(n.yaw, atan2f(e.z, e.x), 1 - expf(-9 * dt));
         }
-        if (plan.warn) say(n, s.vehicle ? "Out of the car! Now!" : r.chance(.5f) ? "Freeze! Police!" : "Stop right there!");
+        if (plan.warn && !officerCue(n, ORDER)) say(n, s.vehicle ? "Out of the car! Now!" : r.chance(.5f) ? "Freeze! Police!" : "Stop right there!");
         // go() has resolved the ground height. The horizontal gap is from before the step.
         if (fabsf(h.y - n.p.y) < plan.height) {
           n.hold = plan.hold;
@@ -4088,12 +4241,18 @@ void Police::act(int k, float dt) {
             ++told;
             gDash.hint("Keep moving or you get cuffed", 1.6f);
           }
-          if (plan.bust) bust();
+          if (plan.bust) {
+            officerCue(n, CUFF);
+            bust();
+          }
         } else
           n.hold = plan.release;
       }
     }
   }
+  if ((k + tick) % 22 == 0) officerCue(n, OBSERVE);
+  o.voiceRole = n.role == AR_THUG ? 2u : 1u;
+  o.hp = n.hp;
   o.p = n.p;
   o.v = n.v;
   o.yaw = n.yaw;
@@ -4113,45 +4272,41 @@ void Police::bust() {
 
 // ---- what the law knows ----
 int Police::witness(vec3 p) {  // 0: nobody saw it, 1: passers-by, 2: the police
-  if (heli.on && !heli.down && len(heli.p - p) < 90) return 2;
+  if (heli.on && !heli.down && len(heli.p - p) < 90 && W.clear(heli.p, p + vec3{0, 1.2f, 0})) return 2;
   for (auto &n : a)
     if (n.on && !n.out && n.role != AR_THUG && len(n.p - p) < 55 && W.clear(eye(n), p + vec3{0, 1.2f, 0})) return 2;
   for (auto &c : cars.v)
     if (c.on && c.kind == VK_POLICE && c.driver > 0 && len(c.p - p) < 70 && W.clear(c.p + vec3{0, 1.3f, 0}, p + vec3{0, 1.2f, 0})) return 2;
   return life.witness(p, 34) > 0;
 }
-void Police::crime(float stars, int least, vec3 p, bool certain) {
+void Police::crime(float stars, int least, vec3 p, bool certain, uint32_t reportedCar) {
   if (cap <= 0 || off) return;
   const int w = certain ? 2 : witness(p);
   if (w == 0 || hero.dead || hero.busted) return;
   if (w == 1) {
-    const bool pending = !calls.empty();
-    gridlock_PursuitReport prev{};
-    if (pending) prev = {calls.front().t, calls.front().stars, calls.front().least};
     gridlock_Rng state{r.s};
-    const auto report = bloodCall<grid_pursuit_report>(&state, &prev, pending, stars, least);
+    const auto at = Player::walkPoint(p);
+    call = bloodCall<grid_pursuit_report>(&state, &call, &at, reportedCar ? reportedCar : currentCar(), stars, least);
     r.s = state.s;
-    if (pending) {
-      calls.front().stars = report.stars;
-      calls.front().least = report.least;
-    } else
-      calls.push_back({report.delay, report.stars, report.least, p});
     return;
   }  // somebody runs to a phone
   raise(stars, least);
-  last = p;
   spotted();
 }
-void Police::spotted() {
+void Police::spotted(vec3 observedVelocity) {
+  lastVelocity = observedVelocity;
   unseen = 0;
   evade = std::max(0.f, evade - .35f);
   last = hero.p;
-  known = hero.riding() && hero.veh >= 0 && hero.veh < VEH_MAX ? cars.v[hero.veh].gen + 1 : 0;
+  known = currentCar();
 }
 void Police::clear() {
   hero.heat = shown = 0;
   evade = unseen = 0;
-  calls.clear();
+  lastVelocity = {};
+  call = {};
+  aid = {};
+  known = 0;
   armed = fought = 0;
   gDash.search = false;
   for (int i = 0; i < UNITS; i++)
@@ -4183,6 +4338,7 @@ void Police::hear() {
   gridlock_PursuitReaction reactions[256]{};
   size_t i = 0;
   for (const auto &e : gEvents.last) {
+    if (e.type == EV_SHOT && e.by == DR_PLAYER && len(e.p - hero.p) < 5) crewShot = gTime;
     auto &row = events[i++];
     row = {{e.type, e.p.x, e.p.y, e.p.z, e.mag, e.who, e.by, e.wallNormal.x, e.wallNormal.y, e.wallNormal.z}};
     if (e.type == EV_PED_HIT && e.who >= 0 && e.who < NPC_N) row.thief = life.npc[e.who].thief;
@@ -4216,7 +4372,8 @@ void Police::hear() {
       vec3 v = e.by == DR_PLAYER && riding ? hero.v : norm(flat(n.p - e.p) + vec3{.01f, 0, 0}) * e.mag;
       hit(r.actor, n.p + vec3{0, .7f, 0}, norm(flat(v) + vec3{.001f, 0, 0}) * e.mag + vec3{0, .15f * e.mag, 0}, r.damage);
     }
-    if (r.first.least && (!r.police_witness || witness(e.p) == 2)) crime(r.first.stars, r.first.least, e.p, r.first.certain);
+    if (r.first.least && (!r.police_witness || witness(e.p) == 2))
+      crime(r.first.stars, r.first.least, e.p, r.first.certain, r.describe_car ? cars.v[e.who].gen + 1 : 0);
     if (r.second.least) crime(r.second.stars, r.second.least, e.p, r.second.certain);
     if (r.blast)
       for (int k = 0; k < LAW_N; ++k)
@@ -4228,26 +4385,19 @@ void Police::hear() {
   }
 }
 void Police::watch(float dt) {
-  for (size_t i = 0; i < calls.size();)
-    if ((calls[i].t -= dt) <= 0) {
-      Report q = calls[i];
-      calls.erase(calls.begin() + (long)i);
-      float h0 = hero.heat;
-      if (!hero.dead && !hero.busted) raise(q.stars, q.least);
-      if (h0 <= 0) {
-        last = q.p;
-        unseen = len(q.p - hero.p) < 40 ? 0 : 1.3f;
-        evade = 0;
-      }
-    } else
-      i++;
   static int told = 0;
   const bool inactive = hero.dead || hero.busted;
+  bool reported = false;
+  if (call.delay > 0) {
+    const auto reply = bloodCall<grid_pursuit_receive>(&call, dt, hero.heat, unseen, cap, inactive || off || apart());
+    hero.heat = reply.heat;
+    reported = reply.locate;
+  }
   const int st = inactive ? 0 : hero.stars();
   gridlock_PursuitAlert alert{{crimeT[0], crimeT[1], crimeT[2], crimeT[3]}, armed, fought, talkT, shown, unseen,
                                evade, spawnT, blockT, heliT, quick, told};
   const bool wantedNow = bloodCall<grid_pursuit_alert>(&alert, dt, hero.heat, st, hero.weapon >= WP_PISTOL && player.aiming,
-                                                       inactive, !calls.empty());
+                                                       inactive, reported);
   for (int k = 0; k < 4; k++) crimeT[k] = alert.cooldown[k];
   armed = alert.armed;
   fought = alert.fought;
@@ -4256,7 +4406,14 @@ void Police::watch(float dt) {
     if (alert.clear) clear();
     return;
   }
-  if (alert.started) last = hero.p;
+  if (reported) {
+    last = Player::walkVec(call.at);
+    lastVelocity = {};
+    known = call.car;
+  } else if (alert.started) {
+    last = hero.p;
+    known = currentCar();
+  }
   unseen = alert.unseen;
   evade = alert.evade;
   quick = alert.quick;
@@ -4274,7 +4431,7 @@ void Police::watch(float dt) {
                                "Air support is on the way. Armored units, move in.",
                                "Every available unit. Stop him at any cost."};
     if (alert.radio) gDash.talk("DISPATCH", up[st]);
-    if (alert.hint) gDash.hint("Lose the police: get out of sight, then out of the circle on the map");
+    if (alert.hint) gDash.hint("Break line of sight. Switch cars unseen or leave the search circle.");
   }
   // out of sight he is looked for in a circle that grows; when he has been gone long enough, or has another car, they give up
 
@@ -4469,7 +4626,8 @@ void Police::getOut(int i) {
         Ragdoll &g = rag[a[n].rag];
         g.start(seat, c.v, {0, 0, 0}, c.id), g.leave(c.right() * sgn(dot(q - c.p, c.right())), c.p.y, c.wound);
         g.blood = c.blood, g.bleed = c.bleed, g.woundJ = c.wound;
-        noiseAt(SX_AGONY, seat.j[J_HEAD], .9f, voiceOf(a[n].look, a[n].id));
+        if (a[n].hp > 0 && a[n].blood > 0 && !officerCue(a[n], HURT, 1.f - c.crew))
+          noiseAt(SX_AGONY, seat.j[J_HEAD], .9f, voiceOf(a[n].look, a[n].id));
       }
       c.crew = c.blood = 1, c.bleed = 0, c.wound = -1, c.shotAt = -999;
     }
@@ -4483,6 +4641,7 @@ void Police::getOut(int i) {
       a[n].job = Actor::BEAT;
       a[n].beat = r.r(16, 27);
       a[n].post = m.to + turned({1.6f, 0, 0}, r.r(-PI, PI));
+      if (!k) officerCue(a[n], ARRIVE);
     }
   }
   m.crew = left;
@@ -4535,7 +4694,7 @@ void Police::drive(int i, float dt) {
   const gridlock_PursuitDrive driveState{
       m.task, hero.stars(), m.rank, m.pilot.jams, shooters, dt, d, len(flat(c.p - m.to)), v, hv, unseen, m.t, m.still, m.toT, m.fire,
       m.law, c.kind == VK_POLICE, m.foe >= 0, car, car && known != cars.v[hero.veh].gen + 1,
-      m.weapon >= WP_PISTOL, hero.dead || hero.mode == PM_RAGDOLL};
+      m.weapon >= WP_PISTOL, hero.dead || hero.mode == PM_RAGDOLL, m.intercept};
   const auto order = bloodCall<grid_pursuit_squad>(&team, &squadInput, &driveState);
   const auto &plan = order.plan;
   m.over = order.status.over;
@@ -4571,6 +4730,8 @@ void Police::drive(int i, float dt) {
   if (c.mode == VM_PARKED) c.mode = VM_SIM;
   vec3 goal = hero.p, gv = hero.v;
   m.toT = plan.target_time;
+  m.intercept = plan.intercept;
+  m.pilot.warp = !plan.intercept;
   m.fire = plan.fire;
   m.pilot.way = plan.way;
   m.pilot.prey = -1;
@@ -4656,8 +4817,13 @@ void Police::drive(int i, float dt) {
   }
 
   // Apply the observation after planning. It changes the search on the next tick.
-  if (plan.check_sight && W.clear(c.p + vec3{0, 1.3f, 0}, hero.p + vec3{0, 1.1f, 0})) spotted();
+  if (plan.check_sight && W.clear(c.p + vec3{0, 1.3f, 0}, hero.p + vec3{0, 1.1f, 0})) spotted(hero.v);
   if (plan.searching) {
+    if (plan.brake) {
+      c.in = VehCtl();
+      c.in.brk = 1;
+      return;
+    }
     if (plan.renew) {
       static std::vector<int> ln;
       gMap.around(last, gDash.searchR * .8f, ln);
@@ -4848,9 +5014,9 @@ void Police::dispatch(float dt) {
   const int st = hero.stars();
   const bool pending = !life.calls.empty();
   const Life::Call report = pending ? life.calls.back() : Life::Call{};
-  gridlock_PursuitShift shift{spawnT, heliT, beatT, crookT, answerT, rankT, evade, unseen};
+  gridlock_PursuitShift shift{spawnT, heliT, beatT, crookT, answerT, rankT, unseen, known};
   const bool active = bloodCall<grid_pursuit_shift>(&shift, dt, st, hero.busted, hero.dead, pending,
-                                                    gTime - report.t, pending ? len(report.p - hero.p) : 0.f);
+                                                    gTime - report.t, pending ? len(report.p - last) : 0.f);
   spawnT = shift.spawn;
   heliT = shift.heli;
   beatT = shift.beat;
@@ -4885,21 +5051,60 @@ void Police::dispatch(float dt) {
   if (shift.consume) {
     life.calls.clear();
     if (shift.respond) answer(report.p);
-    if (shift.locate) {
-      last = report.p;
-      evade = shift.evade;
-    }
   }
+  if (!shift.aid_ready) aid = {};
   if (!active) return;
+  if (shift.reorder && shift.aid_ready) {
+    gridlock_PursuitPatient people[NPC_N];
+    gridlock_PursuitHelper cops[LAW_N];
+    for (int i = 0; i < NPC_N; ++i) people[i] = patient(life.npc[i]);
+    for (int i = 0; i < LAW_N; ++i) {
+      const auto &n = a[i];
+      cops[i] = {Player::walkPoint(n.p), n.id, n.on && !n.out && n.rag < 0, n.role == AR_COP,
+                 n.job == Actor::BEAT, n.unit >= 0, n.beat, n.stun};
+    }
+    const auto at = Player::walkPoint(hero.p);
+    bloodCall<grid_pursuit_assign_aid>(&aid, &at, people, NPC_N, cops, LAW_N);
+  }
   if (shift.reorder) {
     static_assert(UNITS == 14, "Check pursuit ranking capacity");
     gridlock_PursuitRank rows[UNITS]{};
     for (int i = 0; i < UNITS; i++)
-      if (u[i].on && u[i].law && u[i].task == Squad::CHASE && u[i].crew > 0 && u[i].foe < 0)
-        rows[i] = {len(cars.v[u[i].car].p - hero.p), 0, true};
-    if (bloodCall<grid_pursuit_rank>(rows, UNITS))
+      if (u[i].on && u[i].law && u[i].task == Squad::CHASE && u[i].crew > 0 && u[i].foe < 0) {
+        const auto &c = cars.v[u[i].car];
+        rows[i] = {len(c.p - hero.p), 0, true, len(c.p - last), 0, {c.p.x, c.p.y, c.p.z},
+                   u[i].pilot.jams, !c.on || c.gen != u[i].gen || c.wrecked || c.driver != DR_COP};
+      }
+    if (bloodCall<grid_pursuit_rank>(rows, UNITS, unseen, shift.tip))
       for (int i = 0; i < UNITS; i++)
-        if (rows[i].eligible) u[i].rank = rows[i].rank;
+        if (rows[i].eligible) {
+          u[i].rank = rows[i].rank;
+          if (rows[i].tip_time > 0) {
+            u[i].to = report.p;
+            u[i].toT = rows[i].tip_time;
+            u[i].intercept = false;
+          }
+        }
+    if (shift.predict) {
+      float along = 0;
+      const int road = streets.nearest(last, along);
+      const auto &geometry = Pilot::roadGeometry(true);
+      const gridlock_PursuitBearing bearing{{last.x, last.y, last.z}, {lastVelocity.x, lastVelocity.y, lastVelocity.z},
+                                          road, along, unseen, talkT, gMap.road.size()};
+      const auto cut = bloodCall<grid_pursuit_intercept>(&bearing, rows, UNITS,
+          streets.routeRoads.data(), streets.routeRoads.size(), streets.routeNodes.data(), streets.routeNodes.size(),
+          streets.routeExits.data(), streets.routeExits.size(), geometry.spans.data(), geometry.spans.size(),
+          geometry.marks.data(), geometry.marks.size());
+      if (cut.slot >= 0) {
+        auto &car = u[cut.slot];
+        car.to = {cut.target.x, cut.target.y, cut.target.z};
+        car.toT = cut.duration;
+        car.intercept = true;
+        car.pilot.reset();
+        talkT = cut.talk;
+        if (cut.radio) gDash.talk("DISPATCH", fmt("Second unit, cover %s up ahead.", gMap.road[cut.road].name));
+      }
+    }
   }
   if (st == 0) return;
   int n = 0, big = 0, van = 0;
@@ -5024,7 +5229,7 @@ void Police::fly(float dt) {
         }
       }
     }
-    if (guide.sight && W.clear(c.p, hero.p + vec3{0, 1.3f, 0})) spotted();
+    if (guide.sight && W.clear(c.p, hero.p + vec3{0, 1.3f, 0})) spotted(hero.v);
   }
   // Guidance keeps the old location. The light sees a fresh sighting immediately.
   const auto via = point(c.via);
@@ -5102,7 +5307,7 @@ void Police::wings(float dt) {
     wingSt[k] = command.avoid;
     wingFire[k] = command.fire;
     c.in = {command.pitch, command.roll, 0, command.lift};
-    if (visible) spotted();
+    if (visible) spotted(hero.v);
     if (command.shoot) {
       const vec3 o = c.at({4.2f, 1.2f, 0}), d = norm(world(command.aim) + r.dir() * r.r(.4f, 3.2f) - o);
       fx.flash(o, d), noiseAt(SX_SHOT, o, 1, .65f);
@@ -5245,6 +5450,7 @@ void Police::write(Snap &s) const {
     NpcS o;
     if (n.on) {
       o.id = (int16_t)n.id;
+      if (n.hp>0 && snd.streetAudio.active(n.id,s.t)) o.talk=snd.streetAudio.mouth(s.t);
       o.p = n.p;
       o.yaw = n.yaw;
       o.phase = n.phase;
@@ -5281,6 +5487,12 @@ void Police::write(Snap &s) const {
         o.pose = PK_PUNCH;
         o.a = n.swing;
         o.b = (float)n.blow;
+      } else if (aid.officer == n.id && aid.knee > 0) {
+        // Reuse the two-handed kneeling rig, unarmed and looking down.
+        o.pose = PK_AIM;
+        o.item = 0;
+        o.a = aid.pitch;
+        o.cheer = aid.knee;
       } else if (n.aim > .25f) {
         o.pose = PK_AIM;
         o.a = n.pitch - (1 - smooth(.25f, .85f, n.aim)) * .9f;

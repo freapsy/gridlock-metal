@@ -1,0 +1,158 @@
+namespace gridlock
+
+// Only free-standing objects with a single matching mesh and collider.
+// The street's refuse piles and cafe sets each share one mesh.
+priv const BOOT_BIN: i32 = 5
+priv const BOOT_CONE: i32 = 8
+priv const BOOT_BARRIER: i32 = 9
+priv const BOOT_BOARD: i32 = 19
+
+priv fn boot_news(k: i32) -> bool {
+    k == PROP_NEWSBOX || (k >= PROP_NEWS2 && k <= PROP_NEWS4)
+}
+
+priv fn boot_loose(k: i32) -> bool {
+    k == BOOT_BIN || k == BOOT_CONE || k == BOOT_BARRIER || k == BOOT_BOARD || boot_news(k)
+}
+
+// Keep the fixture's existing break effects. The car solver normally
+// estimates launch velocity from the chassis. Here the impulse is known.
+priv fn boot_launch(f: PropFixture, at: DynamicsVec, axis: DynamicsVec, speed: f32) -> PropFall {
+    let v = dyn_mul(axis,speed)
+    let fall = prop_fall(f,at,dyn_mul(axis,-1.0),speed,v)
+    fall.debris.x = v.x
+    fall.debris.z = v.z
+    fall.clang = f.kind == BOOT_BIN || boot_news(f.kind)
+    fall
+}
+
+@derive(Copy) @repr(C) pub struct BootPiece {
+    slot: i32, kind: i32, centre: DynamicsVec, mass: f32, radius: f32
+}
+@repr(C) pub struct BootImpact {
+    fixture: i32 = -1, slot: i32 = -1, fall: PropFall = PropFall {}
+    spin: DynamicsVec = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    shake: f32 = 0.0, rumble: f32 = 0.0, hold: f32 = 0.0
+}
+
+// The first solid along the shin ray limits the sweep. A fallen piece is
+// already in the debris pool: wake just its slot, never pay a second drop.
+@export("grid_prop_boot")
+pub fn prop_boot(origin: DynamicsVec, forward: DynamicsVec, distance: f32, id: i32,
+                 fixture: PropFixture, pieces: [BootPiece]) -> BootImpact needs { Math } {
+    let hit = BootImpact {}
+    let best = distance
+    let at = dyn_add(origin,dyn_mul(forward,distance))
+    let f = fixture
+    for bit in pieces {
+        if !boot_loose(bit.kind) { continue }
+        let delta = dyn_sub(bit.centre,origin)
+        let along = dyn_dot(delta,forward)
+        let width = bit.radius+0.12
+        // The wall solver uses a smaller radius than the rendered objects.
+        // Never reach a centre behind the first wall through a protruding rim.
+        if along <= 0.0 || along > distance || along-bit.radius >= best { continue }
+        if dyn_abs(delta.y) > width+0.08 { continue }
+        let side = dyn_dot(delta,dyn_level(forward))
+        if dyn_abs(side) > width { continue }
+        best = along-bit.radius
+        at = bit.centre
+        f = PropFixture {kind:bit.kind,mass:bit.mass,height:0.0}
+        hit.slot = bit.slot
+    }
+    if hit.slot < 0 {
+        if id < 0 || !boot_loose(f.kind) { return hit }
+        hit.fixture = id
+    }
+    // A lower, heavier box is shoved and tipped. The same boot sends a
+    // rubber cone up into the air. Spend the impulse along the facing axis.
+    let speed = 10.0/(1.0+f.mass*0.063)
+    let weight = dyn_sat(f.mass/28.0)
+    hit.fall = boot_launch(f,at,forward,speed)
+    hit.fall.debris.y = 0.78+speed*0.21
+    hit.fall.volume = 0.34+0.22*weight
+    hit.fall.pitch = 1.35-0.55*weight
+    hit.spin = dyn_mul(dyn_level(forward),-speed*1.6)
+    hit.shake = 0.045+0.08*weight
+    hit.rumble = 0.22+0.5*weight
+    hit.hold = 0.009+0.018*weight
+    hit
+}
+
+// Probe only fast, loose street furniture. The moving piece has a real
+// footprint even when the centre has not reached the next solid yet.
+priv fn boot_probe(mut piece: DebrisBody) needs { Math } {
+    piece.probe_reach = 0.0
+    if !boot_loose(piece.mesh) { return }
+    let flat = ped_flat(piece.v)
+    let sq = dyn_dot(flat,flat)
+    if sq < 1.44 { return }
+    piece.probe_axis = dyn_mul(flat,1.0/Math.sqrt(sq))
+    piece.probe_reach = minf(piece.half.x,piece.half.z)
+}
+
+@export("grid_prop_relay")
+pub fn prop_relay(mut piece: DebrisBody, distance: f32, id: i32, f: PropFixture) -> PropKick {
+    if id < 0 || !boot_loose(f.kind) { return PropKick {} }
+    let axis = piece.probe_axis
+    let speed = dyn_dot(piece.v,axis)
+    // Inelastic collision, restitution 0.4. Remove the momentum passed
+    // along the row from the striker. Do not propel a heavy bin with a cone.
+    let transfer = speed*1.4*piece.mass/(piece.mass+f.mass)
+    if transfer < 1.05 { return PropKick {} }
+    piece.v = dyn_sub(piece.v,dyn_mul(axis,transfer*f.mass/piece.mass))
+    let at = dyn_add(piece.centre,dyn_mul(axis,distance))
+    let fall = boot_launch(f,at,axis,transfer)
+    fall.volume = clamp(transfer*0.12,0.2,0.6)
+    PropKick {id:id,fall:fall}
+}
+
+test "kerb kick respects obstructions, ignores posts and only wakes the nearest loose object" {
+    provide { Math } {
+        let o = DynamicsVec {x:0.0,y:0.41,z:0.0}
+        let f = DynamicsVec {x:1.0,y:0.0,z:0.0}
+        let lamp = PropFixture {kind:PROP_LAMP,mass:90.0,height:7.2}
+        let bits = [
+            BootPiece {slot:2,kind:BOOT_BIN,centre:DynamicsVec {x:1.1,y:0.4,z:0.0},mass:18.0,radius:0.33},
+            BootPiece {slot:3,kind:BOOT_CONE,centre:DynamicsVec {x:0.7,y:0.2,z:0.0},mass:3.0,radius:0.18},
+            BootPiece {slot:4,kind:BOOT_CONE,centre:DynamicsVec {x:-0.2,y:0.3,z:0.0},mass:3.0,radius:0.18},
+            BootPiece {slot:5,kind:BOOT_BOARD,centre:DynamicsVec {x:0.3,y:0.3,z:0.8},mass:9.0,radius:0.4}
+        ]
+        let blocked = prop_boot(o,f,0.55,1,lamp,bits)
+        assert blocked.slot == -1 && blocked.fixture == -1 && blocked.shake == 0.0
+        let hit = prop_boot(o,f,1.2,1,lamp,bits)
+        assert hit.slot == 3 && hit.fixture == -1 && hit.fall.debris.x > 7.0 && !hit.fall.clang
+        let bin = PropFixture {kind:BOOT_BIN,mass:18.0,height:0.95}
+        let first = prop_boot(o,f,0.5,6,bin,bits)
+        assert first.slot == -1 && first.fixture == 6 && first.fall.clang
+        assert first.fall.debris.x < hit.fall.debris.x && first.hold > hit.hold
+    }
+}
+
+test "kerb kick relay loses energy and stops at fixed or heavy objects" {
+    provide { Math } {
+        let o = DynamicsVec {x:0.0,y:0.0,z:0.0}
+        let h = DynamicsVec {x:0.28,y:0.55,z:0.28}
+        let q = TrafficQuaternion {x:0.0,y:0.0,z:0.0,w:1.0}
+        let piece = DebrisBody {centre:o,v:DynamicsVec {x:3.6,y:0.0,z:0.0},w:o,half:h,rotation:q,
+            mesh:PROP_NEWSBOX,mass:28.0,age:0.1,rest:0.0,dent_at:-1,still:false,
+            expired:false,renew:false,sheet:false,flesh:false,radius:0.0,probe_y:0.0,
+            wall:o,ground:false,burst:false,burst_v:o,seed:0,thud:false,settled_y:0.0}
+        let next = PropFixture {kind:PROP_NEWS2,mass:28.0,height:1.1}
+        let post = PropFixture {kind:PROP_HYDRANT,mass:80.0,height:0.8}
+        boot_probe(mut piece)
+        assert piece.probe_reach > 0.0
+        assert prop_relay(mut piece,0.15,10,post).id == -1
+        let hit = prop_relay(mut piece,0.15,11,next)
+        assert hit.id == 11 && hit.fall.clang && hit.fall.groups == 1
+        assert dyn_abs(piece.v.x+hit.fall.debris.x-3.6) < 0.001
+        assert piece.v.x > 0.0 && hit.fall.debris.x > piece.v.x
+        boot_probe(mut piece)
+        assert piece.probe_reach == 0.0
+        piece.mesh = BOOT_CONE
+        piece.mass = 3.0
+        piece.v.x = 5.0
+        boot_probe(mut piece)
+        assert prop_relay(mut piece,0.15,11,next).id == -1 && piece.v.x == 5.0
+    }
+}

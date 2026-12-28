@@ -1,0 +1,285 @@
+namespace mesh
+
+// The walkable square is surrounded by a deeper belt of turf and two hedgerows.
+// x points right from the starting view, z points up the path.
+priv fn trail(z: f32) -> f32 needs { Geometry } {
+    3.9*Geometry.sin(0.134*z)+1.2*Geometry.sin(0.25*z+1.4)
+}
+priv fn meadow_height(x: f32,z: f32) -> f32 needs { Geometry } {
+    let crest = 2.85/(1.0+0.006*(z+2.0)*(z+2.0)+0.001*x*x)
+    let near = crest+0.87*Geometry.sin(0.102*x+0.063*z)+1.48*soil(x*0.042,z*0.05)+0.26*soil(x*0.18,z*0.2)+0.057*soil(x*0.7,z*0.76)
+    let r = Geometry.sqrt(x*x+z*z)
+    let rolling = 0.63*soil(x*0.008,z*0.008)+0.37*soil(x*0.017,z*0.018)
+    let valley = -4.7+6.0*rolling+ease(95.0,550.0,r)*(13.0+38.0*rolling)
+    tween(near,valley,ease(43.0,105.0,r))
+}
+priv fn meadow_track(x: f32,z: f32) -> f32 needs { Geometry } {
+    absolute(x-trail(z))-0.46-0.34*soil(3.0,z*0.46)-0.25*(soil(x*2.7,z*2.7)-0.5)
+}
+priv fn hay(x: f32,z: f32) -> f32 {
+    ease(0.3,0.82,0.58*soil(x*0.093,z*0.13)+0.28*soil(x*0.44,z*0.38)+0.14*soil(x*1.7,z*1.7))
+}
+priv fn oak(i: i32) -> V3 {
+    let trees = [v(-6.0,10.8,11.0),v(-15.0,8.9,14.0),v(-0.31,9.3,3.2),v(-10.8,6.0,8.3),
+                 v(21.0,10.4,-9.0),v(24.8,7.3,-4.0),v(-29.0,11.0,-29.0),v(11.9,10.07,30.5),
+                 v(-46.0,10.0,28.0),v(44.0,9.0,25.0),v(-15.0,8.5,-50.0),v(31.0,12.0,-41.0)]
+    trees[i.to_u64()]
+}
+@derive(Copy) @repr(C) pub struct MeadowWalk {
+    p: V3, yaw: f32, pitch: f32, height: f32, stride: f32
+}
+@derive(Copy) @repr(C) pub struct MeadowKeys {
+    forward: f32, side: f32, turn: f32, look: f32, low: bool, fast: bool
+}
+@export("grid_meadow_start")
+pub fn grid_meadow_start(shot: i32) -> MeadowWalk needs { Geometry } {
+    let z = if shot==2 { -1.0f32 } else if shot==1 { -22.53f32 } else { -22.0f32 }
+    let x = if shot==1 { trail(-22.0)+1.44 } else { trail(z) }
+    let h = if shot==1 { 0.49f32 } else { 1.61f32 }
+    MeadowWalk { p:v(x,meadow_height(x,z)+h,z),yaw:if shot==2 { 0.52f32 } else if shot==1 { 0.27f32 } else { -0.22f32 },
+        pitch:if shot==1 { 0.086f32 } else { -0.115f32 },height:h,stride:0.0 }
+}
+@export("grid_meadow_walk")
+pub fn grid_meadow_walk(mut w: MeadowWalk,k: MeadowKeys,dt: f32) needs { Geometry } {
+    w.yaw += k.turn
+    w.pitch = smaller(1.37,larger(-1.49,w.pitch+k.look))
+    let f = v(Geometry.sin(w.yaw),0.0,Geometry.cos(w.yaw))
+    let dir = add(scale(f,k.forward),scale(v(f.z,0.0,-f.x),k.side))
+    let speed = if k.fast { 4.7f32 } else { 1.85f32 }
+    let step = scale(dir,dt*speed/larger(1.0,Geometry.sqrt(dot(dir,dir))))
+    let p = add(w.p,step)
+    p.x = smaller(63.0,larger(-63.0,p.x))
+    p.z = smaller(63.0,larger(-63.0,p.z))
+    for i in 0i32..12i32 {
+        let t = oak(i)
+        let d = v(p.x-t.x,0.0,p.z-t.z)
+        let r = 0.3+t.y*0.048
+        let l = Geometry.sqrt(dot(d,d))
+        if l<r { p = add(p,scale(d,(r-l)/larger(l,0.0001))) }
+    }
+    w.stride += Geometry.sqrt(dot(step,step))*4.3
+    w.height = tween(w.height,if k.low { 0.49f32 } else { 1.61f32 },smaller(1.0,dt*7.0))
+    p.y = meadow_height(p.x,p.z)+w.height+0.015*Geometry.sin(2.0*w.stride)
+    w.p = p
+}
+// Feed ordinary movement inputs through the same contact solver as the player.
+@export("grid_meadow_route")
+pub fn grid_meadow_route(w: MeadowWalk,t: f32,dt: f32) -> MeadowKeys needs { Geometry, Extra } {
+    let bank = 2.45*ease(0.0,1.8,t)*ease(7.7,4.0,t)
+    let along = Extra.atan(trail(w.p.z+1.6)+bank-w.p.x,1.6)
+    let turn = ease(9.0,13.0,t)
+    let yaw = tween(along,0.46+0.65*Geometry.sin(t*0.58)+N_TAU*ease(20.0,31.0,t)-N_TAU*ease(40.0,51.0,t)-3.4*ease(53.0,59.0,t),turn)
+    let pitch = -0.13+0.1*Geometry.sin(t*0.78)-0.34*ease(34.0,37.0,t)*ease(44.0,41.0,t)
+    MeadowKeys { forward:1.0,side:0.0,turn:(yaw-w.yaw)*smaller(1.0,dt*4.0),
+        look:(pitch-w.pitch)*smaller(1.0,dt*4.0),low:(t>2.0 && t<5.0) || (t>13.0 && t<25.0) || (t>43.0 && t<53.0),fast:false }
+}
+priv fn meadow_axis(i: i32) -> f32 {
+    let a = larger(0.0,absolute(i.to_f32())-187.0)
+    0.4*i.to_f32()+(if i<0 { -0.139f32 } else { 0.139f32 })*a*a
+}
+priv fn meadow_land(mut q: Size,mut vs: [Vertex],mut ix: [u32],plot:bool) needs { Geometry } {
+    for j in -248i32..249i32 {
+        let z = meadow_axis(j)
+        for i in -248i32..249i32 {
+            let x = meadow_axis(i)
+            let y = plot_height(x,z,plot)
+            let n = v(y-plot_height(x+0.2,z,plot),0.2,y-plot_height(x,z+0.2,plot))
+            let k = q.v
+            nv(mut q,mut vs,v(x,y,z),n,meadow_track(x,z),hay(x,z),ground_colour(v(1.0,1.0,1.0)))
+            if i> -248 && j> -248 {
+                face(mut q,mut ix,k-498,k-497,k)
+                face(mut q,mut ix,k-498,k,k-1)
+            }
+        }
+    }
+}
+priv fn meadow_woods(mut q: Size,mut vs: [Vertex],mut ix: [u32],plot:bool) needs { Geometry } {
+    for i in 0i32..12i32 {
+        let t = oak(i)
+        let p = v(t.x,plot_height(t.x,t.z,plot),t.z)
+        meadow_oak(mut q,mut vs,mut ix,p,t.y,121+i.to_u32())
+    }
+    meadow_distance(mut q,mut vs,mut ix)
+    meadow_verge(mut q,mut vs,mut ix,plot)
+    // Static eastern skyline, included in the existing depth and shadow passes.
+    meadow_salt(mut q,mut vs,mut ix)
+}
+@export("grid_plot_mesh")
+pub fn plot_mesh(kind:i32,mut vs:[Vertex],mut ix:[u32]) -> Size needs { Geometry } {
+    let q=Size {code:0,v:0,i:0}
+    if kind==0 { meadow_land(mut q,mut vs,mut ix,true) }
+    else { meadow_woods(mut q,mut vs,mut ix,true) }
+    nature_size(q,vs,ix)
+}
+@export("grid_meadow_mesh")
+pub fn grid_meadow_mesh(kind: i32,mut vs: [Vertex],mut ix: [u32]) -> Size needs { Geometry } {
+    let q = Size { code:0,v:0,i:0 }
+    if kind==0 { meadow_land(mut q,mut vs,mut ix,false) }
+    else if kind==1 { meadow_woods(mut q,mut vs,mut ix,false) }
+    else if kind<5 { sheaf(mut q,mut vs,mut ix,kind-2) }
+    else if kind<8 { ear(mut q,mut vs,mut ix,kind-5) }
+    else { blossom(mut q,mut vs,mut ix,(kind-2)/3,(kind-2)%3) }
+    // The meadow shader uses the unused emission byte for the plant kind.
+    // It must match for stalk, bud and petals, and across all three LODs.
+    if kind>=2 && q.v<=vs.len() {
+        for j in 0u64..q.v { vs[j].emis = ((kind-2)/3).to_u8() }
+    }
+    nature_size(q,vs,ix)
+}
+
+// Half-open 4 m tiles. Each root has one persistent transform, including at a LOD boundary.
+@derive(Copy) @repr(C) pub struct MeadowRoot { p: V3, h: f32, c: f32, s: f32, dry: f32, gain: f32 }
+@derive(Copy) @repr(C) pub struct MeadowRun { kind: i32, start: u32, count: u32 }
+@export("grid_meadow_tile")
+pub fn grid_meadow_tile(i: i32,j: i32,mut out: [MeadowRoot],mut runs: [MeadowRun]) -> u32 needs { Geometry } {
+    let n = 0u32
+    for kind in 0i32..5i32 {
+        let start = n
+        let g = gridlock.rng_seed(cell_hash(i+80,j+80) ^ (kind.to_u32()*73399))
+        let count = if kind==0 { 544i32 } else if kind==1 { 105i32 } else { 162i32 }
+        for r in 0i32..count {
+            let x = 4.0*(i.to_f32()+nt(mut g))
+            let z = 4.0*(j.to_f32()+nt(mut g))
+            let border = meadow_track(x,z)
+            let edge = ease(-0.2,0.48,border)
+            if nt(mut g)>edge+0.006 { continue }
+            let dry = hay(x,z)
+            let cover = soil(x*0.32,z*0.32)
+            let h = nr(mut g,0.58,1.3)*(0.65+0.68*cover)*(0.22+0.78*edge)
+            if kind==1 && nt(mut g)>0.21+0.56*dry { continue }
+            if kind>=2 {
+                let b = kind.to_f32()*43.1
+                let field = 0.47*soil(x*0.29+b,z*0.27)+0.29*soil(x*0.098,z*0.136+b)+0.24*soil(x*1.1,z*1.1+b)
+                let bank = ease(3.5,0.0,absolute(x-trail(z)-2.3))*ease(12.0,2.0,absolute(z+18.0))
+                let density = ease(0.557,0.79,field+bank*0.157)
+                if nt(mut g)>density*(if kind==2 { 0.95f32 } else { 0.72f32 }) { continue }
+                h = nr(mut g,0.77,1.18)*(0.81+0.38*cover)*(0.61+0.39*edge)
+            }
+            let a = nt(mut g)*N_TAU
+            let gain = nr(mut g,0.74,1.15)
+            if kind==3 {
+                // Leave room for the arching stems of the hand-sown group.
+                let dx = x-1.92
+                let dz = z+21.76
+                if dx*dx+dz*dz<0.064 { continue }
+            }
+            if n.to_u64()<out.len() {
+                out[n.to_u64()] = MeadowRoot { p:v(x,meadow_height(x,z)-0.012,z),h,c:Geometry.cos(a),s:Geometry.sin(a),dry,gain }
+            }
+            n += 1
+        }
+        // Patches of tall, late-ripening oats above the greener swathes.
+        // Keep the roots of the pre-existing species on their own seed.
+        if kind==1 {
+            let summer = gridlock.rng_seed(cell_hash(i+122,j+194))
+            for k in 0i32..44i32 {
+                let x = 4.0*(i.to_f32()+nt(mut summer))
+                let z = 4.0*(j.to_f32()+nt(mut summer))
+                if meadow_track(x,z)<0.02 || (z< -20.0 && z> -22.6 && absolute(x-1.6)<1.9) { continue }
+                if nt(mut summer)>ease(0.23,0.83,soil(x*0.49,z*0.51))*0.82 { continue }
+                let a = nt(mut summer)*N_TAU
+                let h = nr(mut summer,0.73,1.34)
+                let gain = nr(mut summer,0.68,1.03)
+                if n.to_u64()<out.len() {
+                    let p = v(x,meadow_height(x,z)-0.011,z)
+                    out[n.to_u64()] = MeadowRoot { p,h,c:Geometry.cos(a),s:Geometry.sin(a),dry:0.87,gain }
+                }
+                n += 1
+            }
+        }
+        // Tall oat stems at the dry edge of the first flower bank.
+        if i==0 && j== -6 && kind==1 {
+            let x = 2.273f32
+            let z = -21.872f32
+            if n.to_u64()<out.len() {
+                let p = v(x,meadow_height(x,z)-0.011,z)
+                out[n.to_u64()] = MeadowRoot { p,h:1.168,c:Geometry.cos(2.84),s:Geometry.sin(2.84),dry:0.92,gain:0.82 }
+            }
+            n += 1
+        }
+        // A small group at the first sunny bend, sown among the wild plants.
+        // Store these in the same tile and draw runs as the seeded poppies.
+        if i==0 && j== -6 && kind==3 {
+            let group = [v(1.948,0.92,-21.76),v(2.084,0.812,-21.89),v(2.58,1.08,-20.64)]
+            let turns = [3.015f32,5.67f32,4.51f32]
+            for k in 0u64..3u64 {
+                let t = group[k]
+                let a = turns[k]
+                let p = v(t.x,meadow_height(t.x,t.z)-0.012,t.z)
+                if n.to_u64()<out.len() {
+                    out[n.to_u64()] = MeadowRoot { p,h:t.y,c:Geometry.cos(a),s:Geometry.sin(a),dry:0.48,gain:0.968 }
+                }
+                n += 1
+            }
+        }
+        // Short, wind-flattened tufts cross the worn margins. The independent
+        // seed keeps every flower and tall blade in its original place.
+        if kind==0 && absolute(4.0*i.to_f32()+2.0)<8.0 {
+            let tufts = gridlock.rng_seed(cell_hash(i+182,j+208))
+            for r in 0i32..1500i32 {
+                let x = 4.0*(i.to_f32()+nt(mut tufts))
+                let z = 4.0*(j.to_f32()+nt(mut tufts))
+                let margin = meadow_track(x,z)
+                if margin>0.34 || margin< -0.42 { continue }
+                let clump = soil(4.9*x,4.9*z)
+                if margin< -0.12-0.42*clump+0.12*nt(mut tufts) { continue }
+                let a = nt(mut tufts)*N_TAU
+                let h = nr(mut tufts,0.12,0.61)*(0.29+0.72*ease(-0.3,0.19,margin))*(0.6+clump)
+                let dry = nt(mut tufts)
+                let gain = nr(mut tufts,0.67,1.21)
+                if n.to_u64()<out.len() {
+                    out[n.to_u64()] = MeadowRoot { p:v(x,meadow_height(x,z)-0.006,z),h,c:Geometry.cos(a),s:Geometry.sin(a),dry,gain }
+                }
+                n += 1
+            }
+        }
+        if kind.to_u64()<runs.len() { runs[kind.to_u64()] = MeadowRun { kind,start,count:n-start } }
+    }
+    n
+}
+@export("grid_meadow_lod")
+pub fn grid_meadow_lod(w: MeadowWalk,shadow: bool,mut levels: [i32]) needs { Geometry } {
+    let f = bearing(w.yaw)
+    for k in 0u64..levels.len() {
+        let x = (k%48).to_f32()*4.0-94.0-w.p.x
+        let z = (k/48).to_f32()*4.0-94.0-w.p.z
+        let r = Geometry.sqrt(x*x+z*z)
+        let ahead = x*f.z+z*f.x
+        // The small shadow cascade can receive off-screen grass. Only the
+        // main view may discard nearby tiles behind the eye.
+        let hidden = !shadow && absolute(w.pitch)<1.02 && ahead+4.2<r*(0.62-absolute(w.pitch)*0.82)
+        levels[k] = if hidden || r>49.0 { -1i32 } else if r<12.0 { 0i32 } else if r<24.0 { 1i32 } else { 2i32 }
+    }
+}
+
+// A short, repeatable walk along the first bend for the lossless framebuffer tap.
+@export("grid_meadow_clip")
+pub fn grid_meadow_clip(w: MeadowWalk,t: f32,dt: f32) -> MeadowKeys needs { Geometry, Extra } {
+    let course = Extra.atan(trail(w.p.z+2.6)-w.p.x,2.6)
+    let pan = 0.49*ease(1.0,4.2,t)*ease(8.6,4.2,t)
+    let pitch = -0.12-0.18*ease(1.1,4.2,t)*ease(7.7,4.2,t)
+    MeadowKeys { forward:0.76*Geometry.cos(pan),side:-0.76*Geometry.sin(pan),
+        turn:(course+pan-w.yaw)*dt*2.35,look:(pitch-w.pitch)*dt*2.35,low:false,fast:false }
+}
+
+test "meadow walk tracks ground, stays within bounds and respects the oak trunk" {
+    provide { Geometry, Extra } {
+        let w = grid_meadow_start(0)
+        let low = false
+        for i in 0i32..3660i32 {
+            let k = grid_meadow_route(w,i.to_f32()/60.0,1.0/60.0)
+            grid_meadow_walk(mut w,k,1.0/60.0)
+            let h = w.p.y-meadow_height(w.p.x,w.p.z)
+            assert h>=0.47 && h<=1.63
+            assert absolute(w.p.x)<=63.0 && absolute(w.p.z)<=63.0
+            if h<0.52 { low = true }
+        }
+        assert low
+        let t = oak(0)
+        w.p = v(t.x,0.0,t.z-1.0)
+        w.yaw = 0.0
+        let k = MeadowKeys { forward:1.0,side:0.0,turn:0.0,look:0.0,low:false,fast:true }
+        for i in 0i32..90i32 { grid_meadow_walk(mut w,k,1.0/60.0) }
+        assert w.p.z<t.z-0.6
+    }
+}

@@ -752,7 +752,7 @@ struct Hud {
       const float up = b > .01f ? 1.f : 0.f;
       lift = a < .3f ? up : damp(lift, up, 16, dt);
       y -= 32 * lift;
-      std::string n = gBlock ? "TEST BLOCK" : DS_NAME[dist];
+      std::string n = gSmallBlock ? "SUNNY + HAUS 06" : gBlock ? "TEST BLOCK" : DS_NAME[dist];
       Fx f = ol(2.8f, Ink::NIGHT, 2);
       f.track = .02f;
       Ink::Turn r(ink, 30, y, -.03f);

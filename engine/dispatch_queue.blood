@@ -8,6 +8,8 @@ namespace gridlock
     position: f32, remaining: f32, way: f32, lateral: f32
     speed: f32, wait: f32, rude: f32, asked: f32, dt: f32
     car: bool, stopping: bool
+    courtesy: CityPass = CityPass {}, generation: u32 = 0, lane: i32 = -1
+    now: f32 = 0.0, panic: f32 = 0.0, quiet: f32 = 0.0
 }
 @repr(C) pub struct QueueChoice {
     first: i32, second: i32, gain: f32, target: i32, asked: f32, request: bool
@@ -18,6 +20,19 @@ pub fn queue_lane(mut g: Rng, q: QueueLane) -> QueueChoice {
     let choice = QueueChoice {first:-1,second:-1,gain:0.0,target:-1,asked:q.asked,request:false}
     if q.stopping || q.remaining<=15.0 || q.position<=6.0 || q.way>0.0 ||
        traffic_flow_abs(q.lateral)>=0.5 { return choice }
+    if q.courtesy.willing && q.generation==q.courtesy.generation && q.lane==q.courtesy.lane &&
+       q.right>=0 && q.remaining>32.0 && q.speed>=2.0 && q.panic<=0.0 && q.quiet<=0.0 {
+        let elapsed = q.now-q.courtesy.at
+        if elapsed>=0.0 && elapsed<2.0 {
+            if elapsed>=0.35 {
+                choice.first = q.right
+                // An equally clear lane is worth taking. Keep all normal
+                // front, rear and crossing checks in Traffic::change.
+                choice.gain = 0.0
+            }
+            return choice
+        }
+    }
     let stuck = q.foe>=0 && (q.foe>=1000 || q.leader_halt!=0)
     choice.gain = if stuck || q.wait>4.0 { 0.12 } else if q.kind==VK_BUS { 3.0 }
                 else { traffic_lerp(1.5,0.5,q.rude) }

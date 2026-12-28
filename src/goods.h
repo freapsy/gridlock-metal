@@ -76,12 +76,20 @@ template <class Sheet_> static void paintGoods(Sheet_ &A) {
   goods[3] = {goods[0][10], goods[0][11]};  // the two cans one drinks from
   for (const Good &g : goods[0])
     if (g.kind == WA_BOTTLE && g.h != .20f && g.h != .27f) goods[3].push_back(g);  // no ketchup, no cleaner
-  static const Brand bag[] = {{"CRUNCHERZ", "SALTED", F_IMPACT, 0xd89808, 0xf8d838, 0xb01414, 0xf4d888, 0}, {"HOT STIX", "XTRA FLAMIN", F_MARK, 0x7a0c0c, 0xe04010, 0xffe040, 0xe85a20, 0},
+  static const Brand bag[] = {{"CRUNCHERZ", "SALTED", F_IMPACT, 0x8c1414, 0xe43421, 0xfff4df, 0xf4c26d, 0}, {"HOT STIX", "XTRA FLAMIN", F_MARK, 0x7a0c0c, 0xe04010, 0xffe040, 0xe85a20, 0},
                               {"TIDE POOL", "SALT & VINEGAR", F_FUTURA, 0x0c5a78, 0x38a8c0, 0xffffff, 0xf0dc98, 0}, {"PUFFS", "CHEESE", F_ROCK, 0xd86808, 0xf8a830, 0xffffff, 0xf89820, 0},
                               {"PRETZL", "TWISTS", F_BRUSH, 0x14306a, 0x3868b0, 0xf8f0d8, 0xa86028, 0}};
   for (const Brand &b : bag)
     goods[0].push_back({WA_BAG, r.r(.15f, .19f), r.r(.22f, .27f), .07f, b.lo, A.add(128, 168, [&](Paint &p) {
                           fade(p, b.lo, b.hi);
+                          if (b.lo==0x8c1414) {
+                            for (int x=-6;x<=6;x++) p.poly(0xffc13b, {{64,62},{64+x*29.f,159},{79+x*29.f,159}}, .45f);
+                            p.disc(0x9b1920,64,108,76,27);
+                            for(int y:{0,157}) {
+                              p.fill(0xffefd7,0,y,128,11);
+                              for(int x=0;x<128;x+=4) p.fill(0x99492b,x,y,1,11,.48f);
+                            }
+                          }
                           p.poly(0xffffff, {{0, 90}, {128, 128}, {128, 140}, {0, 104}}, .28f);
                           for (int i = 0; i < 9; i++) {
                             const float x = 64 + r.r(-34, 34), y = 44 + r.r(-18, 18);

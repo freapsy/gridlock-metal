@@ -3392,9 +3392,22 @@ int main(int argc, char **argv) {
       gEvents.push(EV_PED_HIT, life.npc[th].p, 3, th, 0);
       life.hit(th, life.npc[th].p + vec3{0, 1.3f, 0}, {5, 1, 0}, .1f), step(6);
       check(hero.heat == 0, "nobody calls the police for a thief");
-      hero.p = life.npc[th].p, step(20);
-      for (int i = 0; i < 10 && hero.cash == cash; i++) hero.p = life.npc[th].p, step(5);
-      check(hero.cash >= cash + 60, "whoever stops him gets a reward");
+      const auto dropped = life.npc[th].droppedBag;
+      const int owner = street.b;
+      check(dropped.slot >= 0 && owner >= 0, "the runner dropped the purse");
+      if (dropped.slot >= 0 && owner >= 0) {
+        auto &purse = debris.b[dropped.slot];
+        for (int i = 0; i < 10 && !street.returning && purse.on && purse.dropId == dropped.id; ++i) {
+          hero.p = onLand(purse.c);
+          step(5);
+        }
+        check(street.returning && !purse.on && hero.cash == cash, "picked up the purse without a payout");
+        hero.p = life.npc[owner].p, step(5);
+        const long paid = hero.cash;
+        step(10);
+        check(street.kind == Street::NONE && life.npc[owner].look.bag == street.bag &&
+              paid >= cash + 60 && hero.cash == paid, "only returning the purse earns one reward");
+      }
       pair();
       check(street.row(), "two passers-by fall out");
       const float h0 = hero.hp;

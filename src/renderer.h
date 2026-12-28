@@ -523,6 +523,9 @@ void main(){ vec3 p=aP,n=aN.xyz,sq=vec3(0.); float amt=0.; int m=int(aM.x*255.+.
   // Car paint needs the original panel position. For people and held items
   // preserve a precise position for the screen-space surface derivatives.
   vB=m==17||(m==7&&int(aM.w*255.+.5)==251)?aP:w.xyz; vK=sq;
+#ifdef P_PROP
+  if(m==8) vK=aP; // stable cabin coordinates in metres
+#endif
   // The straight panels need car-up in the fragment shader. During damage
   // vK still carries the original deformation data, including deep folds.
   if(m==17&&aDef<=.5&&int(aM.w*255.+.5)==42) vK=vec3(aI0.y,aI1.y,aI2.y);
@@ -548,6 +551,9 @@ void main(){ vec3 p=aP,n=aN.xyz,sq=vec3(0.); float amt=0.; int m=int(aM.x*255.+.
   if(strand) vUV=lie_;
 #endif
   vId=m|int(aM.w*255.+.5)<<8|int(aM.z*255.+.5)<<16;
+#ifdef P_ACTOR
+  if(m==31&&aM.z<.5/255.&&aM.y>.98) vId|=1<<26; // tinted street skin, independent of the chosen complexion
+#endif
   // A metallic finish belongs to the whole car. Dirt and light can change the
   // albedo across a panel, so only the original tint selects the paint type.
   if(m==17&&aTint.w>0.&&max(aTint.r,max(aTint.g,aTint.b))<.88&&fract(sin(dot(floor(aTint.rgb*63.),vec3(1.,7.,31.)))*43.7)>.42) vId|=1<<24;
@@ -664,6 +670,7 @@ vec4 out_(vec3 c,float a){
 #ifdef VIEW
   return vec4(VIEW==1?vec3(0.):VIEW==2?normalize(vN.xyz)*.5+.5:c,1.);
 #endif
+  if(uSky.w<0.) { vec3 x=max(c,0.); return vec4(pow(x/(x+.86),vec3(.454545)),a); }
   c=min(c,vec3(48.)); return vec4(fogged(c.r+c.g+c.b<150.?c:vec3(0.),vP),a); }      // what leaves the shader: neither a glint near infinity nor a sliver of a triangle with no direction may get into the smaller copies of the picture
 float ns(vec2 p){return texture(uNoise,vec3(p,0.)).r;}
 
@@ -682,6 +689,7 @@ float crowns(vec3 p){
 float shadowAt(vec3 p,vec3 n,float wide){                     // four cascades, each fading into the next near its edge
   float an=(wide>2.?fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584)))+uTime*37.):h21(gl_FragCoord.xy))*6.283,r=1.,k=1.; mat2 R=mat2(cos(an),sin(an),-sin(an),cos(an));
   for(int c=0;c<4;c++){
+    if(c==3 && uSky.w<0.) break;
     vec3 q=p+n*(c==0?.025:c==1?.06:c==2?.20:.80),t=(uSh[c]*vec4(q,1.)).xyz*.5+.5; vec2 e=abs(t.xy-.5); float m=max(e.x,e.y); if(m>.49||t.z>=1.) continue;
     float s=shadowTap(vec3(t.xy,t.z-(c<3?.0005:.0002)),float(c),R*wide*(c==0?1.8:c==1?1.3:1.1)); r=k<1.?mix(s,r,k):s; if(k<1.||m<.44) return r>.01?r*crowns(p):r; k=1.-smoothstep(.44,.49,m);
   }
@@ -1016,6 +1024,166 @@ void main(){
 #endif
   vec2 f2=max(abs(dFdx(uv)),abs(dFdy(uv)))+1e-6, fp=max(abs(dFdx(vP.xz)),abs(dFdy(vP.xz))); float fw=max(f2.x,f2.y), fg=max(fp.x,fp.y);     // pixel footprint in uv and on the ground
   float close=1.-smoothstep(.008,.05,fw);
+#ifdef P_PROP
+  // Sunny timber, cut ends, split cedar, masonry, brick and painted trim.
+  // The normal scene uses the other finishes. A separate side light picks
+  // up the detail under the eaves while the meadow stays backlit.
+  int cabinMat=(vId>>8)&255;
+  if(uSky.w<0. && id==8 && cabinMat>=118 && cabinMat<=128) {
+    vec3 P=vK;
+    vec3 L=normalize(vec3(.48,.78,-.79));
+    float nd=dot(N,L);
+    vec3 tc=(uSh[3]*vec4(vP+N*.009,1.)).xyz*.5+.5;
+    float sunlit=shadowTap(tc-vec3(0.,0.,.000009),3.,mat2(1.48,.41,-.41,1.48));
+    float ao=1.,fiber=0.;
+    vec2 g=uv;
+    if(cabinMat==123) g=vec2(P.y,abs(vN.z)>.8?P.x:P.z);
+    if(cabinMat==120) g=vec2(P.y,P.z+P.x);
+    float coarse=ns(g*.45)-.5;
+    // Open sky is occluded by both the projecting wing and the porch roof.
+    // Fade the effect out towards the rail and below the steps.
+    float porch=(1.-smoothstep(5.26,5.6,P.x))*smoothstep(-2.01,-.36,P.z)*
+                (1.-smoothstep(.16,.42,P.z))*(1.-smoothstep(2.84,3.01,P.y));
+    float shelter=porch*(.66+.34*smoothstep(.15,2.4,P.y));
+    if(cabinMat==126 || cabinMat==127) {
+      // Soft transmission at curled edges. Small centres and petals pick
+      // up bounce light even in the baskets under the porch.
+      bool petal=cabinMat==127;
+      float wrap=.24+.76*abs(nd);
+      float speck=ns(P.xy*6.7+P.zz*4.1)-.5;
+      float turn=clamp(.42+.51*N.y,0.,1.);
+      vec3 fill=mix(vec3(.21,.17,.1),vec3(.69,.75,.86),turn);
+      vec3 direct=vec3(2.48,2.1,1.88)*wrap*sunlit;
+      float lift=petal?.19:.023;
+      float detail=1.-smoothstep(.085,.44,fw);
+      float vein=abs(uv.y*2.-1.);
+      if(rough<.4) {
+        if(petal) {
+          float threadRibs=cos(17.*vein+4.*uv.x+speck*3.);
+          float edge=smoothstep(.71,1.,vein);
+          alb*=mix(vec3(.51,.28,.14),vec3(1.),smoothstep(.04,.64,uv.x));
+          alb*=1.+(.16*threadRibs+.21*edge)*detail;
+          alb+=vec3(.07,.051,.035)*smoothstep(.67,1.,uv.x)*detail;
+        }else{
+          float rib=1.-smoothstep(.01,.105,vein);
+          float lines=cos(35.*uv.x-vein*6.+speck*1.7);
+          alb*=.62+.37*uv.x+(.56*rib+.14*lines+.21*vein)*detail;
+        }
+      } else if(!petal) {
+        alb*=.44+.32*speck;
+      }
+      vec3 rgb=alb*(direct+fill+lift)*(1.+speck*.71)*(1.-shelter*.29);
+      oC=out_(rgb+vec3(.012,.01,.006)*sunlit*turn*turn,0.);
+      return;
+    }
+    if(cabinMat==128) {
+      // Thrown terracotta, darker at the base with a dusty lip.
+      float grit=ns(uv*vec2(4.5,8.5))-.5;
+      float throwing=cos(P.y*359.+coarse*4.)*(1.-smoothstep(.003,.013,fw));
+      fiber=.44*grit+.15*throwing;
+      alb*=1.+fiber;
+      ao*=.53+.47*smoothstep(-.59,-.34,P.y);
+    } else if(cabinMat==122 || cabinMat==124 || cabinMat==125) {
+      // Corner distance in metres from the quad UVs. Smooth the bevel
+      // over a pixel footprint, retaining the dark mortar at a distance.
+      vec2 along=abs(dFdx(uv))*length(dFdy(P))+abs(dFdy(uv))*length(dFdx(P));
+      float area=length(cross(dFdx(P),dFdy(P)));
+      vec2 edge=min(uv,1.-uv)*area/max(along,vec2(.0000001));
+      float distEdge=min(edge.x,edge.y);
+      float px=clamp(sqrt(area),.0005,.027);
+      float lip=cabinMat==122?.019:(cabinMat==124?.009:.006);
+      float chips=ns((P.xy+P.zz)*2.9)-.5;
+      float pores=texture(uNoise,vec3((P.xy+P.zz)*1.35,2.)).r-.5;
+      float line=distEdge+(cabinMat==125?0.:chips*lip*.66);
+      float rolled=1.-smoothstep(.0,lip+px*.54,line);
+      if(cabinMat==125){
+        alb*=1.+.12*coarse+.11*pores;
+        ao*=1.-.33*rolled;
+        ao*=.77+.23*smoothstep(.0,.13,max(-P.z,P.z-9.02));
+      }else{
+        fiber=.72*chips+.81*pores+.46*coarse;
+        alb*=max(vec3(.24),1.+fiber*vec3(1.,.94,.87));
+        ao*=1.-.59*rolled;
+        if(cabinMat==122) {
+          ao*=.53+.47*smoothstep(-.57,-.15,P.y);
+          ao*=1.-.52*smoothstep(-.13,-.014,P.y);
+          alb=mix(alb,alb*vec3(.58,.85,.39),smoothstep(.48,.81,.38+coarse-.53*P.y)*.86);
+        }
+      }
+      // A sliver of reflected light on the upper side of the rolled edge.
+      float ridge=1.-smoothstep(.0,lip+.45*px,abs(line-lip));
+      alb*=1.+.24*ridge*sunlit;
+    } else if(cabinMat==121) {
+      vec2 end_=uv;
+      float radius=length(end_+vec2(.01,-.018))+.008*coarse;
+      float cut=smoothstep(.75,.99,cos(radius*532.))*(1.-smoothstep(.002,.012,fw));
+      fiber=coarse*.73-.43*cut-.13;
+      alb*=1.+fiber;
+      ao*=1.-.63*smoothstep(.115,.151,length(end_));
+    } else {
+      // The annual bands bend around a local knot. Fade narrow lines
+      // before they are smaller than a screen pixel.
+      vec2 board=g*vec2(.59,3.31126);
+      vec2 cell=floor(board);
+      float seed=h21(cell);
+      vec2 delta=(fract(board)-vec2(.23+.53*seed,.37+.22*seed))*vec2(1.13,1.);
+      vec2 oval=delta*vec2(1.,1.62);
+      float knot=dot(oval,oval);
+      float warp=max(0.,1.-knot*12.)*smoothstep(.44,.8,seed);
+      float drift=ns(g*vec2(.27,.96))-.5;
+      float arc=g.y+.021*drift+.081*delta.y*warp;
+      float ribbons=ns(vec2(.18*g.x,2.1*arc))-.5;
+      float sliver=ns(vec2(.87*g.x,7.6*arc))-.5;
+      float lines=cos(arc*380.+20.*ribbons+drift*4.);
+      float vein=smoothstep(.7,1.,lines)*(1.-smoothstep(.002,.012,f2.y));
+      float pit=warp*(1.-smoothstep(.0008,.005,knot));
+      float whirl=cos(148.*sqrt(knot+.0001)+drift*4.);
+      fiber=coarse*.32+ribbons*.68+sliver*.61-.28*vein-.53*pit+
+            .18*whirl*warp*(1.-smoothstep(.003,.018,fw));
+      if(cabinMat==120) {
+        fiber+=.28*coarse;
+        alb*=vec3(.88,.90,.96);
+        ao*=.58+.42*smoothstep(0.,.065,uv.y);
+        ao*=.52+.48*smoothstep(.0,.045,min(uv.x,1.-uv.x));
+        ao*=1.-.26*smoothstep(.83,1.,uv.y);
+      }
+      alb*=max(vec3(.1),1.+fiber*vec3(.85,1.,1.19));
+      if(cabinMat==119) {
+        float seam=abs(fract(P.y/.302)-.5);
+        ao*=1.-.54*smoothstep(.35,.505,seam);
+        // Dark recess at the interlocked ends and just below the cornice.
+        float endDist=min(abs(P.x-5.483),min(abs(P.x-.071),abs(P.x-10.753)));
+        if(P.z<.1 || P.z>8.96) ao*=.52+.48*smoothstep(.1,.34,endDist);
+        ao*=1.-.43*smoothstep(2.74,3.34,P.y)*(1.-smoothstep(3.34,3.64,P.y));
+        ao*=.60+.40*smoothstep(.0,.26,P.y);
+        // Soften the transition into the sill, trim and planter shadows.
+        float contact=shadowTap(tc-vec3(0.,0.,.00005),3.,mat2(2.84,.85,-.85,2.84));
+        ao*=.79+.21*contact;
+      }
+    }
+    vec3 glow=vec3(0.);
+    if(cabinMat!=124 && P.y<3.12 && P.z<.27 && P.x<5.4) {
+      vec3 lamp=vec3(2.592,1.805,-.333)-P;
+      glow=vec3(1.,.51,.155)*(.175/(.015+dot(lamp,lamp)))*max(.04,dot(N,normalize(lamp)));
+    }
+    float shade=clamp(.52+.48*N.y,0.,1.);
+    vec3 sky=mix(vec3(.23,.115,.071),vec3(.60,.62,.71),shade);
+    sky*=mix(vec3(1.),vec3(.36,.265,.255),shelter);
+    vec3 warm=vec3(2.01,1.56,1.33)*sunlit*max(nd,0.);
+    if(cabinMat==125) { sky*=1.24; warm*=vec3(1.23,1.38,1.54); }
+    float back=max(0.,dot(N,uSun))*shadowAt(vP,N);
+    // Paint has a tighter highlight than rough split timber or porous stone.
+    bool mineral=cabinMat==122 || cabinMat==124;
+    float gloss=cabinMat==125?65.:(mineral?9.:24.);
+    float polish=cabinMat==125?.17:(mineral?.022:.069);
+    float specular=pow(max(0.,dot(N,normalize(V+L))),gloss)*polish*
+                   sunlit*ao*clamp(1.+fiber,.4,1.4);
+    vec3 c=alb*(sky+warm+glow+vec3(.68,.61,.54)*back*(1.-.8*shelter))*ao+vec3(specular);
+    oC=out_(c,0.);
+    return;
+  }
+#endif
+
 
 #ifdef P_WALL
   bool lid=(id==29||id==28)&&abs(N.y)>.7,fac=id==29&&!lid,cur=id==28&&!lid,brick=id==1,stone=id==14; float open=0.,pane=0.,sh=-1.; vec3 glass=vec3(0.);
@@ -1252,6 +1420,10 @@ void main(){
         float edge=smoothstep(0.,.10,a)*smoothstep(1.,.90,a),tip=smoothstep(1.02,.60+.34*h,v)*smoothstep(.02+.16*h,.06+.20*h,v),gap=smoothstep(.50,.30,abs(fract(s)-.5)-.10*h+.16*smoothstep(.4,1.,v)),cov=mix(.78,gap,near_)*edge*tip;
         cov+=(1.-near_)*.25*(1.-v)*edge; alpha=clamp((cov-.20)*2.1,0.,1.); if(cov<.22) discard;
         float round_=(fract(s)-.5)*near_; alb*=mix(.62,1.50,mix(.5,h,near_))*mix(.30,1.10,smoothstep(0.,.55,v))*mix(.62,1.10,lk/31.)*mix(1.,1.-1.1*abs(round_),near_);
+        // Preserve the difference between adjacent locks once a pixel
+        // covers several filaments. Let the variations travel with the hair.
+        float tuft_=h11(lk+2.7)-.5;
+        alb=desat(alb,.78)*(1.+tuft_*.61*(1.-near_));
         vec3 tu=dFdx(vP)*dFdy(uv.x)-dFdy(vP)*dFdx(uv.x); tu*=inversesqrt(max(dot(tu,tu),1e-20)); tu=normalize(tu-N*dot(tu,N)+vec3(0.,1e-5,0.)); hairT=vec4(tu,.95); vec3 sd_=cross(tu,N); N=normalize(N+sd_*round_*.6+tu*(h-.5)*.12); rough=clamp(.46+(h-.5)*.18,.3,.7); }
       else if(hp==253){ float st=ns(vec2(uv.x*620.,uv.y*2.5))*.65+ns(vec2(uv.x*1500.,uv.y*4.))*.35; alpha=clamp((uv.y*1.25-st)*4.+.5,0.,1.); if(alpha<.08) discard; alb*=.62+.65*st; spec=.008; rough=.8; }      // what lies under the hair frays out along the hairline
       else spec=.010,rough=.85,hairT=vec4(normalize(cross(N,vec3(.05,1.,0.))),.10);      // a brow is hair too: lit and seen like it at night
@@ -1400,6 +1572,41 @@ void main(){
       c+=windowSky*(dropRim*bottomCres*.5);
     }
     float opacity=F+.16+par+dropMask*.09+dropRim*.12;
+    // Four mipmapped views of the actual meadow. The overlap around
+    // diagonals avoids a hard jump as the player walks across the plot.
+    int glazing=(vId>>8)&255;
+    if(uSky.w<0. && abs(vC.a-.045)<.003 && (glazing==21 || glazing==22)) {
+      float outward=dot(vN.xyz,V);
+      vec2 bars=vec2(glazing==22?4.:2.,2.);
+      vec2 cell=uv*bars;
+      vec2 rim=min(fract(cell),1.-fract(cell));
+      float rebate=min(rim.x,rim.y);
+      vec2 onWall=vec2(vB.x+vB.z,vB.y);
+      float streak=ns(onWall*vec2(1.7,.08))-.5;
+      float pane=h21(floor(cell)+vec2(7.11,3.8))-.5;
+      // Slight bend in the glass and parallax relative to the tree line.
+      vec3 ray=R+(vB-vec3(5.41,3.55,3.44)-vN.xyz*7.)*.055;
+      ray.y+=.018*pane+.005*streak;
+      vec2 xz=abs(ray.xz);
+      float side=smoothstep(.72,1.28,xz.x/max(.001,xz.y));
+      vec2 rz=vec2(-sign(ray.z)*ray.x*.28125,-.50*ray.y)/max(.01,xz.y)+.5;
+      vec2 rx=vec2( sign(ray.x)*ray.z*.28125,-.50*ray.y)/max(.01,xz.x)+.5;
+      // Avoid atlas bleed and nearby transient objects at the lower edge.
+      vec3 az=vec3(clamp(rz,vec2(.02),vec2(.98,.82)),ray.z>0.?10.:8.);
+      vec3 ax=vec3(clamp(rx,vec2(.02),vec2(.98,.82)),ray.x>0.?11.:9.);
+      float lod=clamp(fw*37.,.07,2.4);
+      vec3 reflected=mix(textureLod(uMat,az,lod).rgb,textureLod(uMat,ax,lod).rgb,side);
+      float fres=pow(1.-clamp(abs(outward),0.,1.),3.);
+      float underRoof=(1.-smoothstep(5.28,5.48,vB.x))*(1.-smoothstep(.2,.4,abs(vB.z)))*(1.-smoothstep(2.7,3.1,vB.y));
+      vec3 paneTint=vec3(.014,.013,.012);
+      vec3 shine=lin(reflected)*vec3(.245,.264,.282)*(.56+fres);
+      c=(paneTint+shine)*(.51+.49*smoothstep(.01,.15,rebate))*(1.+.15*pane+.08*streak);
+      c*=1.-underRoof*.53;
+      float eave=1.-smoothstep(.87,.99,uv.y);
+      c*=.53+.47*eave;
+      opacity=.75+.19*fres;
+      if(outward<0.) { c=paneTint; opacity=.12+.21*fres; }
+    }
     if(soak>.004){ float body=1.-exp(-soak*3.4),lip=clamp(length(soakN)*3.2,0.,1.); vec3 day=ambient(vec3(0.,1.,0.),vP.y)+uSunCol*.25; c=mix(c,mix(vec3(.17,.145,.115),vec3(.46,.45,.42),lip*.8)*day+windowSky*.10+dl*.2,body); opacity=mix(opacity,.93,body); }
     if(par>.30){  // real shop interiors, with less tint after dark
       float film=ns(vec2(dot(vP.xz,vec2(N.z,-N.x))*1.6,vP.y*.18));
@@ -1722,6 +1929,8 @@ void main(){
         // Keep the broad planes of the face readable between the texels
         // of the normal map. Retain the finer relief at portrait distance.
         float scatter_=handSheet_?0.:mix(.13,.41,smoothstep(.6,3.8,dist));
+        // Reduce the amplified high-frequency shadow on the male head without filtering the iris or hair.
+        if(head){ scatter_=max(scatter_,.52); heroAO=mix(heroAO,sqrt(heroAO),.38); }
         N=normalize(mix(N,smoothN,scatter_));
         rough=min(sqrt(rough*rough+.13),1.);
       }
@@ -1880,7 +2089,7 @@ void main(){
         vec2 pos=(e-(side_<0.?vec2(.702,.314):vec2(.294,.717)))*8.55;
         vec2 ax=dFdx(pos),ay=dFdy(pos);
         float pix=clamp(max(length(ax),length(ay)),.012,.9),aa=.022+.52*pix;
-        float sharp=nr*(1.-smoothstep(.20,.58,pix));
+        float sharp=nr*(1.-smoothstep(.20,brown_?.58:.84,pix));
         // Tangent in the direction of the temple. The iris lies behind the curved clear surface.
         vec3 T=(dFdx(surfacePoint())*ay.y-dFdy(surfacePoint())*ax.y)*sign(ax.x*ay.y-ax.y*ay.x);
         T-=N*dot(N,T); T*=inversesqrt(max(dot(T,T),1.e-24));
@@ -1917,8 +2126,16 @@ void main(){
         float area=(brown_?.0026:.0085)+.23*pix*pix,flash=exp(-dot(gl,gl*vec2(.80,1.25))/area)*((brown_?.0052:.0085)/area);
         float sheen=exp(-38.*gl.y*gl.y-3.5*gl.x*gl.x);
         vec3 light_=mix(uPal[8].rgb,vec3(lum(uPal[8].rgb)),.58)*1.09+uPal[17].rgb*(.92*uNight);
+        if(!brown_){
+          // Keep the reflection of the sky on the convex cornea visible
+          // when only a few pixels still span the iris.
+          float glint_=(1.-uNight)*smoothstep(.15,.43,pix);
+          flash*=1.+glint_*.85;
+          // Avoid lifting the whole pupil with a broad environment reflection.
+          self=.35*glint_*dome;
+        }
         emi=light_*(flash+.031*sheen)*sharp*(.48+.52*upper); if(brown_) emi+=light_*sharp*.045*dome*smoothstep(.15,-.55,pos.y)*(.6+.8*texture(uNoise,vec3(pos*.11+.4,0.)).r);      // roofs and sky in the wet dome
-        if(brown_) alb*=vec3(.66,.62,.58); rough=mix(rough,.145,sharp*dome); self=(brown_?.10:.38)*sharp;
+        if(brown_) alb*=vec3(.66,.62,.58); rough=mix(rough,.145,sharp*dome); self+=(brown_?.10:.38)*sharp;
         wrap=.16*sharp; cut*=1.-sharp*(.21+.28*(1.-upper));  // direct light is softened by the lash line
       }
       emi+=alb*vec3(1.,.90,.80)*(.26*uNight*smoothstep(26.,9.,distance(vP,uCam)));      // the city's glow, as on the skin around it
@@ -2123,6 +2340,14 @@ void main(){
 #endif
     sn*=cut; }
   float dif=max((ndl+wrap)/(1.+wrap),0.)*sn; vec3 ld=uPal[17].rgb*(lampGlow(vP)*(.6+.4*N.y)),ls=vec3(0.); lamps(vP,N,V,rough,wrap,ld,ls); vec3 amb=ambient(N,vP.y); if(hairT.w>.001) amb=mix(amb,lum(amb)*vec3(1.12,1.,.88),.75)*1.25; float deep=id==18?(1.-smoothstep(.10,.30,lum(alb)))*smoothstep(.22,.34,rough):0.; if(id==18) amb=mix(amb,lum(amb)*mix(vec3(1.05,1.,.93),vec3(1.20,1.07,.92),deep),mix(.60,.88,deep)); if(id==33){ float ao_=mix(((vId>>8)&255)>=204?(((vId>>8)&255)==204?.58:.42):(((vId>>8)&255)==200?.55:.20),1.,heroAO); amb=mix(amb,lum(amb)*vec3(1.03,1.,.96),.62*(1.-uNight))*ao_*mix(.98,1.,uNight); } if(id==11&&worn) amb=mix(amb,lum(amb)*vec3(1.03,1.,.95),.40);      // blood shows through in the shade as well: skin does not go violet under a blue sky.
+#ifdef P_ACTOR
+  bool streetEye_=id==31 && ((vId>>16)&255)==6 && ((vId>>8)&255)<200 && vC.a<.14;
+  if(streetEye_ && dist<7.){
+    // Soft daylight falling past the brow, attenuated by the lid above.
+    float eye_=(1.-gRoom)*(1.-uNight)*(1.-smoothstep(3.,7.,dist));
+    amb=mix(amb,desat(mix(uPal[9].rgb,uPal[8].rgb,.52),.19),.48*eye_);
+  }
+#endif
   // light wanders from hair to hair and takes on their brown before it comes out: no blue in the shade
 #ifdef P_BASE
   vec3 sss=vec3(dif);
@@ -2181,6 +2406,16 @@ void main(){
       vec3 soft_=mix(sky_,vec3(lum(sky_)),.73)*(.72+.28*heroAO);
       float fill_=clamp(skySkin,0.,1.)*(1.-smoothstep(.0,.56,hgl));
       amb+=soft_*fill_*(.090+.115*headWeight_)*(.82+.18*clamp(1.-smoothN.y,0.,1.));
+      if(((vId>>26)&1)!=0 && dist<7.){
+        // A street probe reaches a metre along the normal. On a cheek the
+        // samples can straddle the edge of a canopy. Integrate the wider
+        // horizon on the shaded planes while keeping the local key light.
+        float shade_=(1.-smoothstep(.03,.52,hup))*skySkin*mix(.24,1.,headWeight_)*(1.-smoothstep(3.,7.,dist));
+        vec3 skyN_=mix(smoothN,N,.19);
+        vec3 horizon_=mix(sky_,vec3(lum(sky_)),.82)*vec3(1.09,1.02,.86);
+        float shape_=.78+.10*skyN_.y+.18*dot(skyN_,uSun);
+        amb=mix(amb,horizon_*(shape_*(.81+.19*heroAO)),.58*shade_);
+      }
     }
     vec3 far_=mix(vec3(ndl),vec3(hgl),mix(vec3(.46,.29,.21),vec3(.92,.80,.68),headWeight_)),w_=mix(vec3(.15,.09,.06),vec3(.24,.16,.12),headWeight_),in_=max((far_+w_)/(1.+w_),0.);      // the stand blurs the light in the skin on the screen (human_v2/stand.metal, blurFS); here each colour takes a softer surface and reaches round the edge of the shadow, red furthest
     if(viewHand_){
@@ -2275,6 +2510,15 @@ void main(){
     }
     if(heroThick<.025&&hgl<.35&&uSunCol.g>.002){ float tsh=ndl>0.?sn:((vId>>8)&255)>=204?-1.:shadowOwn(vP+uSun*(heroThick+.004),vec3(0.)); if(ndl<=0.) tsh=(tsh<0.?shadowAt(vP+uSun*(heroThick+.004),vec3(0.),1.):tsh)*cut;
       c+=hd*hSun*exp(-heroThick/vec3(.0075,.0026,.0014))*(clamp(.35-hgl,0.,1.)*.22/PI*tsh); } }
+#endif
+#ifdef P_ACTOR
+  if(worn && dist<7.){
+    // On worn fabric diffuse skylight grazes the tops of folds.
+    // Use the existing drape normal and retain the dye in the troughs.
+    float shade_=(1.-smoothstep(.05,.45,nl*sn))*(1.-smoothstep(3.,7.,dist))*(1.-uNight)*(1.-gRoom);
+    float crest_=smoothstep(-.32,.56,N.y);
+    c=mix(c,desat(c,.80)*(.77+.56*crest_),shade_);
+  }
 #endif
   if(id==11&&dist<40.){      // the fine hairs that stand off cloth catch light from the side and from behind: Charlie sheen with Neubelt's visibility, as in Filament
     vec3 fuzz=sqrt(max(dcol,vec3(0.)))*.30; float s2=max(1.-nh*nh,.0078);
@@ -2444,7 +2688,14 @@ void main(){
   int pierLayer=(vId>>8)&255;
   bool pierSurface=(id==33&&(pierLayer==204||pierLayer==205))||
                    (id==31&&pierLayer>=206&&pierLayer<=213);
-  oC=out_(c,pierSurface?-1.:mw*(1.-hazeAmt(vP)));
+  // The scanned male face also bakes the sockets and nostrils. Avoid
+  // counting them again in the coarse street contact shadow.
+  float coverage_=pierSurface?1.:0.;
+#ifdef P_ACTOR
+  if(streetEye_ || (id==33 && pierLayer==200 && ((vId>>26)&1)!=0))
+    coverage_=.78*(1.-smoothstep(3.,7.,dist));
+#endif
+  oC=out_(c,coverage_>0.?-coverage_:mw*(1.-hazeAmt(vP)));
 #endif
 #ifdef VIEW
   oC=vec4(VIEW==1?alb:VIEW==2?N*.5+.5:VIEW==4?amb*.5:VIEW==5?c*.5:emi,1.);
@@ -3471,6 +3722,7 @@ struct View {
   vec3 keep;
   float low = 0, held = 0;  // held: he looks over the sights
   bool live = false;
+  float inspectionNear = 0; // optional cutaway for architectural inspection
 };  // live: the camera behind the player. What moves in between it and keep, or the point low metres below, is drawn thin
 struct Puddle {
   float x, z, r, sq;
@@ -3735,6 +3987,9 @@ static std::string slurp(const std::string &path) {
 }
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc23-extensions"
+static constexpr unsigned char fieldGlass[] = {
+#embed "cabin_sky.bin"
+};
 static const unsigned char HERO_PIC_0[] = {
 #embed "hero_pic_0.jpg"
 };
@@ -3838,7 +4093,16 @@ static void inParallel(int n, F &&f, int limit = INT_MAX) {
   for (auto &t : v) t.join();
 }
 
+void meadowDraw(const mesh_MeadowWalk &,float,const float *vp=nullptr,const float *ivp=nullptr,GLuint shadow=0,const float *light=nullptr);
+void meadowFinish(GLuint colour,GLuint depth,float nearZ,float fade);
 struct Renderer {
+  bool sunnyPlot=false;
+  // The plot fits inside the first two cascades. Use the farthest layer
+  // as a persistent depth map for the cabin's warm directional fill.
+  bool cabinDirty=true;
+  vec3 cabinCenter{};
+  const GpuMesh *cabinCasters[9]={};
+  vec3 meadowOrigin{};
 #ifdef LOOK_LIBRARY
   const PierLens *pierLens=nullptr;
 #endif
@@ -4282,9 +4546,13 @@ struct Renderer {
           o[3] = MB::b8(.5f + (at(0, 0) - mean) / (hi - lo) * .9f);
         }
     });
+    // Four 256px meadow views, shared with the cabin glazing material.
+    static_assert(sizeof fieldGlass==N*N*4*4 && K==8);
     glGenTextures(1, &mat_);
     glBindTexture(GL_TEXTURE_2D_ARRAY, mat_);
-    for (int l = 0, n = N; n; l++, n /= 2) glTexImage3D(GL_TEXTURE_2D_ARRAY, l, GL_RGBA8, n, n, K, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    for (int l = 0, n = N; n; l++, n /= 2) glTexImage3D(GL_TEXTURE_2D_ARRAY, l, GL_RGBA8, n, n, K+4, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    for(int k=0;k<4;k++)
+      glTexSubImage3D(GL_TEXTURE_2D_ARRAY,0,0,0,K+k,N,N,1,GL_RGBA,GL_UNSIGNED_BYTE,fieldGlass+k*N*N*4);
     for (int k = 0; k < K; k++) glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, k, N, N, 1, GL_RGBA, GL_UNSIGNED_BYTE, &px[(size_t)k * N * N * 4]);
     glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
@@ -5331,12 +5599,13 @@ struct Renderer {
     if (SK & 1024) lights.clear();
     watchShaders();
     clockStart();
+    const float nearZ=std::max(this->nearZ,v.inspectionNear);
     mat4 P = mPersp(v.fov, (float)W / H, nearZ, farZ);
     vec3 fwd = norm(v.at - v.eye), upv = v.up;
     if (v.roll != 0) upv = qrot(qaxis(fwd, v.roll), upv);
     const mat4 still = P * mLook(v.eye, v.at, upv);
     vec2 jit{0, 0};
-    if (smooth_) {
+    if (!sunnyPlot && smooth_) {
       auto halton = [](int i, int b) {
         float f = 1, r = 0;
         for (; i; i /= b) f /= b, r += f * (i % b);
@@ -5347,6 +5616,11 @@ struct Renderer {
     }
     mat4 Vm = mLook(v.eye, v.at, upv), VP = P * Vm;
     environment();
+    if(sunnyPlot) {
+      sun={.35f,.184f,.918501f};
+      fr.sunT={sun.x,sun.y,sun.z,gTime};
+      fr.sky={sun.x,sun.y,sun.z,-1}; // shared Sunny lens, no second exposure pass
+    }
     lampLights(v.eye);
     airLights(v.eye, fwd);
     gridLights(v.eye);
@@ -5362,6 +5636,13 @@ struct Renderer {
     int budget = 1;
     for (int c = 0; c < CASC; c++) {
       Casc &k = cs[c];
+      if(c==3 && sunnyPlot) {
+        const vec3 key=norm(vec3{.48f,.78f,-.79f});
+        fr.sh[c]=sunView(cabinCenter,key,10.5f);
+        redo[c]=cabinDirty;
+        k.ver=-1;
+        continue;
+      }
       float g = SNAP[c];
       vec3 a = c == 0 ? focus : v.eye + flat(fwd) * (c == 1 ? 16.f : c == 2 ? 40.f : 0.f);
       a = {floorf(a.x / g + .5f) * g, c == 0 ? floorf(a.y / g + .5f) * g : c == 1 ? floorf(a.y / 6) * 6 : 0.f, floorf(a.z / g + .5f) * g};
@@ -5416,6 +5697,12 @@ struct Renderer {
     if (mirror) inMirror = pick(Cull(RVP, true), rcam, px * 3, 0, 130);
     if (lit)
       for (int c = 0; c < (redo[2] ? 3 : 2); c++) inSh[c] = pick(Cull(fr.sh[c], false), v.eye, c ? .004f : 0.f, TX(c));
+    std::vector<Batch> cabinDepth;
+    if(sunnyPlot && redo[3]){
+      auto local=pick(Cull(fr.sh[3],false),v.eye,0,0);
+      for(const Batch &b:local) for(auto *m:cabinCasters)
+        if(m==b.m) {cabinDepth.push_back(b); break;}
+    }
     if (ownMap) inOwn = pick(Cull(fr.sh[4], false), v.eye, 0.f, .002f);
     glBindBuffer(GL_ARRAY_BUFFER, ivb);
     if (!iv.empty()) glBufferData(GL_ARRAY_BUFFER, iv.size() * sizeof(InstV), iv.data(), GL_STREAM_DRAW);
@@ -5451,8 +5738,22 @@ struct Renderer {
     glEnable(GL_DEPTH_CLAMP);
     glViewport(0, 0, SM, SM);
     tex(TU_SHADOW, GL_TEXTURE_2D_ARRAY, 0);
+    if(sunnyPlot && redo[3]){
+      glBindFramebuffer(GL_FRAMEBUFFER,smFb[3]);
+      glClear(GL_DEPTH_BUFFER_BIT);
+      depth.use();
+      depth.m("uVP",fr.sh[3]);
+      depth.f("uGust",gTime);
+      for(int f:{(int)FM_TRIM,(int)FM_PROP,(int)FM_WALL}) {
+        solidSides(f,false);
+        play(cabinDepth,f);
+      }
+      glDisable(GL_CULL_FACE);
+      cabinDirty=cabinDepth.empty();
+    }
     if (lit)
       for (int c = 0; c < CASC; c++) {
+        if(sunnyPlot && c==3) continue;
         const mat4 &M_ = fr.sh[c];
         if (c == 3) {
           if (!redo[c]) continue;
@@ -5604,6 +5905,13 @@ struct Renderer {
     if (GpuMesh::keep) shown = all, shown.insert(shown.end(), glassy.begin(), glassy.end()), shownInst = insts;
 #endif
     see(view, all, v.eye, px, 0, 1e9f, &veil, true);
+    if(sunnyPlot) {
+      const vec3 p=v.eye-meadowOrigin;
+      mesh_MeadowWalk w{{p.x,p.y,p.z},atan2f(fwd.x,fwd.z),asinf(clampf(fwd.y,-1,1)),1.6f,0};
+      const mat4 relative=P*mLook({},fwd,upv);
+      const mat4 light=fr.sh[1]*mTrans(meadowOrigin);
+      meadowDraw(w,gTime,relative.m,mInv(relative).m,smTex,light.m);
+    }
     opaque(scene, VP, v.eye, fw, fh, inMain);
     if (!fades.empty()) {
       static const GLbitfield some[] = {0, 1, 9, 11, 15};
@@ -5647,7 +5955,7 @@ struct Renderer {
       glBindBuffer(GL_UNIFORM_BUFFER, ubo);
       glBufferData(GL_UNIFORM_BUFFER, sizeof fr, &fr, GL_STREAM_DRAW);
     }
-    drawSky(VP, v.eye, fw, fh);
+    if(!sunnyPlot) drawSky(VP, v.eye, fw, fh);
     glEnable(GL_BLEND);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(GL_FALSE);
@@ -5665,6 +5973,15 @@ struct Renderer {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, msFb);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, hdr.fb);
     glBlitFramebuffer(0, 0, W, H, 0, 0, W, H, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    // Sunny already has its own lens, colour curve and bloom. Use it once.
+    if(sunnyPlot && outFb==0) {
+      meadowFinish(hdr.tex,zeroDepth,nearZ,v.fade);
+      glDisable(GL_DEPTH_TEST);
+      glBindFramebuffer(GL_FRAMEBUFFER,0);
+      glViewport(0,0,outW,outH);
+      clockStop();
+      return;
+    }
     // post
     vec3 sp = v.eye + sun * 100.f;
     const float *m = VP.m;

@@ -33,7 +33,10 @@ pub fn entry_choose(direction: DynamicsVec, cars: [EntryCandidate]) -> i32 needs
         let reach = if c.driven { 3.2f32 } else { 3.6f32 }
         if distance > reach { continue }
         let toward = dyn_add(c.closest, dyn_mul(contact_unit(c.centre), 0.3))
-        let rank = dyn_dot(contact_unit(toward), facing).fma(-1.6, distance)
+        // Past arm's reach, weight the walk to the door more strongly.
+        // Keep the original view preference between adjacent cars.
+        let approach = distance + maxf(0.0, distance - 1.0)
+        let rank = dyn_dot(contact_unit(toward), facing).fma(-1.6, approach)
         if rank < score {
             score = rank
             best = c.slot
@@ -198,4 +201,25 @@ test "player entry effects trigger only after the threshold" {
     assert !entry_crossed(0.4, 0.01, 0.36)
     assert entry_restore(1, true, 0, ENTRY_OUT)
     assert !entry_restore(-1, false, 0, ENTRY_OUT)
+}
+
+test "entry prefers a reachable door to a distant car but keeps gaze between neighbours" {
+    provide { Math } {
+        let gaze = part_point(1.0,0.0,0.0)
+        let near = EntryCandidate { local:part_point(0.0,0.5,1.6), half:part_point(2.2,0.75,0.9),
+            closest:part_point(-0.7,0.0,0.0), centre:part_point(-1.6,0.0,0.0),
+            height:0.5, up:1.0, speed:0.0, slot:12, two_wheels:false, wrecked:false, driven:false, bus:false }
+        let other = near
+        other.slot = 9
+        other.local.z = 3.9
+        other.closest = part_point(3.0,0.0,0.0)
+        other.centre = part_point(3.9,0.0,0.0)
+        assert entry_choose(gaze,[near,other]) == 12
+        assert entry_choose(gaze,[other,near]) == 12
+        assert entry_choose(gaze,[other]) == 9
+        other.local.z = 1.8
+        other.closest.x = 0.9
+        other.centre.x = 1.8
+        assert entry_choose(gaze,[near,other]) == 9
+    }
 }

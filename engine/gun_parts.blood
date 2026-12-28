@@ -1177,6 +1177,7 @@ priv fn gun_ring_sight(mut b: gun_Builder, pump: bool) needs { Math } {
     }
     b.x = gun_place_id()
     if !pump {
+        b.x = gun_place_trans(body_vec(-0.00072,0.0,0.0))
         for si in 0u64..2u64 {
             let side = if si == 0u64 { -1.0 } else { 1.0 }
             b.st = black
@@ -1187,6 +1188,108 @@ priv fn gun_ring_sight(mut b: gun_Builder, pump: bool) needs { Math } {
             gun_cyl(mut b, body_vec(-0.11447, 0.087, side * 0.010), body_vec(-0.113, 0.087, side * 0.010), 0.00115, 0.00115, 6i32, true)
         }
     }
+    b.x = gun_place_id()
+}
+
+// The rear cap faces the camera. The two existing screws sit in a raised
+// stamping. Its shoulder returns along the sides in two long burnished folds.
+priv fn gun_smg_cap(mut b: gun_Builder) needs { Math } {
+    let oxide = gun_f(0x25292e, gun_STEEL, 0.48, 0.12)
+    let satin = gun_f(0x43494f, gun_STEEL, 0.36, 0.23)
+    let lip = gun_f(0x646b70, gun_STEEL, 0.31, 0.39)
+    let recess = gun_f(0x151619, gun_STEEL, 0.62, 0.04)
+    // Work in the plane of the end plate. The small bevel around the
+    // perimeter breaks the silhouette without painting a highlight on it.
+    b.x = gun_place_axis(body_vec(-0.113,0.0,0.0),body_vec(0.0,1.0,0.0),-gun_PI*0.5)
+    b.st = oxide
+    gun_slab(mut b, [gun_p(-0.0189,0.068), gun_p(0.0189,0.068),
+        gun_p(0.0189,0.093), gun_p(0.012,0.0995), gun_p(-0.012,0.0995),
+        gun_p(-0.0189,0.093)], -0.0016,0.00225,0.00087,0.54)
+    b.x = gun_place_id()
+    // Layered cuff and dark inset between the two stock rails.
+    b.st = recess
+    gun_lathe_full(mut b,[gun_v2(-0.129,0.0114),gun_v2(-0.117,0.0114),
+        gun_v2(-0.1159,0.0138),gun_v2(-0.112,0.0138)],0.068,0.0,28)
+    b.st = satin
+    gun_lathe_full(mut b,[gun_v2(-0.1255,0.0113),gun_v2(-0.125,0.012),
+        gun_v2(-0.1192,0.012),gun_v2(-0.1187,0.0113)],0.068,0.0,28)
+    b.st = lip
+    gun_lathe_full(mut b,[gun_v2(-0.117,0.01135),gun_v2(-0.1164,0.0136),
+        gun_v2(-0.116,0.0139)],0.068,0.0,28)
+    b.st = gun_f(0x242526,gun_POLYMER,0.61,0.06)
+    gun_lathe_full(mut b,[gun_v2(-0.216,0.012),gun_v2(-0.160,0.012),
+        gun_v2(-0.145,0.0117),gun_v2(-0.132,0.0115),gun_v2(-0.129,0.0114)],0.068,0.0,28)
+    // Flank panels sit above the hand and stop before the moving handle.
+    for side in [-1.0f32,1.0] {
+        b.st = oxide
+        gun_slab(mut b,[gun_p(-0.109,0.091),gun_p(0.135,0.091),gun_p(0.147,0.096),
+            gun_p(0.133,0.101),gun_p(-0.098,0.101),gun_p(-0.109,0.095)],
+            side*0.0146,0.00225,0.0011,0.45)
+        b.st = satin
+        for start in [-0.097f32,0.005] {
+            let end = if start < 0.0 { -0.035f32 } else { 0.093f32 }
+            gun_slab(mut b,[gun_p(start,0.095),gun_p(end-0.004,0.095),gun_p(end,0.098),
+                gun_p(start+0.006,0.098)],side*0.0169,0.0012,0.00058,0.60)
+        }
+    }
+    // A recessed key and two rounded shoulders carry light from the
+    // top of the case to the sight. Leave the existing paint scale clear.
+    b.st = recess
+    gun_block(mut b,body_vec(-0.0895,0.1032,0.0),body_vec(0.0076,0.0015,0.0058),0.0007,0.25)
+    b.st = satin
+    for side in [-1.0f32,1.0] {
+        gun_slab(mut b,[gun_p(-0.107,0.096),gun_p(-0.077,0.096),gun_p(-0.077,0.1045),
+            gun_p(-0.084,0.1054),gun_p(-0.100,0.1054),gun_p(-0.107,0.101)],
+            side*0.0098,0.0040,0.00135,0.52)
+    }
+    // A rolled rim outside the original aperture. Keep the two pale
+    // reference marks on the face visible from the shoulder.
+    b.st = oxide
+    gun_lathe_full(mut b,[gun_v2(-0.0653,0.0105),gun_v2(-0.0653,0.0113),
+        gun_v2(-0.0646,0.0119),gun_v2(-0.0598,0.0119),gun_v2(-0.0590,0.0112),
+        gun_v2(-0.0590,0.0104),gun_v2(-0.0603,0.0100)],0.127,0.0,40)
+    b.st = lip
+    gun_lathe_full(mut b,[gun_v2(-0.06445,0.01012),gun_v2(-0.06540,0.01058),
+        gun_v2(-0.06539,0.01087)],0.127,0.0,40)
+}
+
+// Follow the lit crown of the fore-end with a dark channel. Its rim
+// sits above the sliding handle, even at the rear of its travel.
+priv fn gun_smg_hood(mut b: gun_Builder) needs { Math } {
+    let oxide = gun_f(0x1c1f23,gun_STEEL,0.54,0.08)
+    let satin = gun_f(0x474e53,gun_STEEL,0.36,0.26)
+    b.st = oxide
+    gun_block(mut b,body_vec(0.224,0.1005,0.0),body_vec(0.064,0.0015,0.0058),0.0007,0.28)
+    b.st = satin
+    for side in [-1.0f32,1.0] {
+        gun_slab(mut b,[gun_p(0.159,0.0982),gun_p(0.291,0.0982),
+            gun_p(0.286,0.1032),gun_p(0.165,0.1032)],side*0.0057,0.0018,0.0008,0.53)
+        // The front arch grows out of the tube instead of ending in a square post.
+        gun_slab(mut b,[gun_p(0.280,0.098),gun_p(0.314,0.096),gun_p(0.313,0.108),
+            gun_p(0.308,0.116),gun_p(0.303,0.116),gun_p(0.297,0.106)],
+            side*0.0050,0.0026,0.0010,0.46)
+    }
+    gun_lathe(mut b,[gun_v2(0.3046,0.0120),gun_v2(0.3039,0.0124),
+        gun_v2(0.3039,0.0131),gun_v2(0.3049,0.0135),gun_v2(0.3062,0.0133)],
+        0.127,0.0,28,-2.36,2.36)
+}
+
+// Match the silhouette of the wide dark jacket in the study. Its mouth
+// surrounds the original end face, without extending past it.
+priv fn gun_smg_jacket(mut b: gun_Builder) needs { Math } {
+    let y = 0.074f32
+    let matte = gun_f(0x282b2d,gun_STEEL,0.58,0.06)
+    let blue = gun_f(0x3c4045,gun_STEEL,0.36,0.18)
+    b.st = blue
+    gun_lathe_full(mut b,[gun_v2(0.315,0.0079),gun_v2(0.315,0.0168),
+        gun_v2(0.3162,0.0186),gun_v2(0.3185,0.0186),gun_v2(0.3192,0.0177)],y,0.0,28)
+    b.st = matte
+    gun_lathe_full(mut b,[gun_v2(0.3192,0.0177),gun_v2(0.3200,0.0184),
+        gun_v2(0.357,0.0184),gun_v2(0.3578,0.0179)],y,0.0,28)
+    b.st = blue
+    gun_lathe_full(mut b,[gun_v2(0.3578,0.0179),gun_v2(0.3585,0.0183),
+        gun_v2(0.3845,0.0183),gun_v2(0.385,0.0177),gun_v2(0.3856,0.0183),
+        gun_v2(0.3865,0.0183),gun_v2(0.3873,0.0174),gun_v2(0.3873,0.0105)],y,0.0,28)
 }
 
 // First person only. These pieces are cached with the receiver, so ADS,
@@ -1195,10 +1298,13 @@ priv fn gun_smg_detail(mut b: gun_Builder) needs { Math } {
     let black = gun_f(0x191b1d, gun_STEEL, 0.53, 0.11)
     let blue = gun_f(0x3c444b, gun_STEEL, 0.38, 0.23)
     let grip = gun_f(0x212322, gun_POLYMER, 0.63, 0.10)
+    gun_smg_cap(mut b)
+    gun_smg_hood(mut b)
+    gun_smg_jacket(mut b)
     // Low ribbed bridge. Keep the centre of both sights completely clear.
     b.st = black
     gun_block(mut b,body_vec(0.048,0.1025,0.0),body_vec(0.080,0.0040,0.0092),0.0014,0.33)
-    b.st = blue
+    b.st = gun_f(0x50575c,gun_STEEL,0.35,0.25)
     for i in 0i32..15i32 {
         let x = -0.0248 + i.to_f32()*0.0104
         gun_rail_rib(mut b, x, 0.1058, 0.00295, 0.0044, 0.0106)
@@ -1468,7 +1574,7 @@ test "gun parts sizes and bevel" {
         let s15 = gun_part(15i32, base1, order1, src1, mut out_v, mut out_i)
         // The one-point fixture replaces the receiver and optic from guns.bin.
         assert s13.v > 1u64 && s13.i > 1u64 && s13.v + 15829u64 <= 24000u64 && s13.i + 42119u64 <= 120000u64
-        assert s14.v > 1u64 && s14.v < 10000u64 && s14.i > 1u64 && s14.i + 34043u64 <= 120000u64
+        assert s14.v > 1u64 && s14.v < 10000u64 && s14.v + 11832u64 <= 24000u64 && s14.i > 1u64 && s14.i + 34043u64 <= 120000u64
         assert s15.v > 1u64 && s15.i > 1u64 && s15.v + 6889u64 <= 24000u64 && s15.i + 20141u64 <= 120000u64
         let tri_base = [
             SkinOut { p: body_vec(0.0, 0.06, 0.0), n: body_vec(0.0, 0.0, 1.0), u: 0.0, v: 0.0, c: [0u8, 0u8, 0u8, 255u8], m: [0u8, 0u8, 0u8, 0u8] },
@@ -1486,5 +1592,34 @@ test "gun parts sizes and bevel" {
         let s12 = gun_part(12i32, tri_base, tri_order, tri_src, mut out_v, mut out_i)
         assert s10.v > 3u64 && s11.v > 3u64 && s12.v > 3u64
         assert gun_b8(0.0) == 0u8 && gun_b8(1.0) == 255u8
+    }
+}
+
+test "SMG sleeve and rear stamping preserve the old sight and contact envelope" {
+    provide { Math } {
+        let b = gun_Builder { v:Vec.new<SkinOut>(), i:Vec.new<u32>(),
+            x:gun_place_id(), st:gun_s(0,gun_M_PLAIN,0.5,0.0,0.0) }
+        gun_smg_cap(mut b)
+        let rear = b.v.len()
+        gun_smg_hood(mut b)
+        let hood = b.v.len()
+        gun_smg_jacket(mut b)
+        assert rear > 0 && rear < hood && hood < b.v.len() && b.i.len()%3 == 0
+        for k in 0u64..b.v.len() {
+            let v = b.v[k]
+            assert dyn_abs(dyn_dot(v.n,v.n)-1.0) < 0.001
+            assert v.p.y > 0.050
+            if k < rear {
+                assert v.p.x < 0.150
+                if v.p.y > 0.117 { assert gun_hypot(v.p.y-0.127,v.p.z) > 0.0095 }
+            } else if k < hood {
+                assert v.p.y > 0.0959
+                assert gun_hypot(v.p.y-0.127,v.p.z) > 0.010
+            } else {
+                assert v.p.x >= 0.314 && v.p.x < 0.38795
+                assert gun_hypot(v.p.y-0.074,v.p.z) > 0.007
+            }
+        }
+        for k in 0u64..b.i.len() { assert b.i[k].to_u64() < b.v.len() }
     }
 }

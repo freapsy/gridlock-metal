@@ -32,6 +32,7 @@ struct Chart {
     GLsizei n;
   };
   std::vector<Part> part;
+  GLint plotOverlay=-1;
   std::vector<GLint> from;
   std::vector<GLsizei> many;
   struct Mark {
@@ -372,6 +373,15 @@ struct Chart {
     prog = makeProg("plan", VS_PLAN, FS_PLAN, "", false, false);
     build();
     cut({0, 0}, 1e9f);
+    {
+      using namespace Hamlet;
+      plotOverlay=(GLint)vb.size();
+      rect(CX-HX,CZ-HZ,CX+HX,CZ+HZ,Ink::C(GREEN));
+      rect(CX+sample.lo.x,CZ+sample.lo.z,CX+sample.hi.x,CZ+sample.hi.z,Ink::C(0x608352));
+      const auto &h=HOUSE[HOUSES-1];
+      rect(CX+h.x,CZ+h.z,CX+h.x+h.nx*U,CZ+h.z+h.nz*U,Ink::C(0xa8775c));
+      cut({CX,CZ},110);
+    }
     n = (GLsizei)vb.size();
     auto arrays = [](GLuint &a, GLuint &b) {
       glGenVertexArrays(1, &a);
@@ -457,7 +467,7 @@ struct Chart {
     const float R_ = (round > 0 ? round : len(vec2{ink.W, ink.H}) * .5f) / e.k;
     const vec2 mid = e.back(round > 0 ? e.mid : vec2{ink.W * .5f, ink.H * .5f});
     for (auto &q : part)
-      if (len(q.c - mid) < R_ + q.r) {
+      if ((q.first!=plotOverlay || gSmallBlock) && len(q.c - mid) < R_ + q.r) {
         if (!from.empty() && from.back() + many.back() == q.first)
           many.back() += q.n;
         else {

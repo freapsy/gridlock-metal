@@ -8,6 +8,12 @@ GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/Omi
 
 **[Download the latest build for Mac](https://github.com/freapsy/gridlock-metal/releases/latest)** · [Install or update](#install-or-update) · [Contribute](CONTRIBUTING.md)
 
+**Build 114 · Sunny and the log cabin**
+
+Choose **SUNNY + HAUS 06** on the title screen to explore a meadow with a furnished timber house, a resident and the Bandit 427. Look for hanging baskets, reflections of the meadow in the windows and the changing grain along each log. Choose **SUNNY** for the separate nature walk. Both are included in the Mac download.
+
+The public app includes the original sounds, voices and subtitle fallback. The extended NPC recordings are optional and stored separately. If you have a local GSV1 pack, place it at `~/Library/Application Support/GRIDLOCK Blood/street-voices.bin` before launch. The Terminal installer preserves a matching pack bundled inside an older app. When replacing an app manually in Finder, copy its optional pack first.
+
 **Build 104 · New faces on the streets**
 
 Pedestrians, shop staff, police and vehicle occupants now share the detailed male and West Pier body models. Street clothing follows the same joints as the body. Updated sleeves, collars, hair and shoes fit across three distance levels. The game reuses fitted outfits and face shapes across frames.

@@ -48,6 +48,7 @@ priv const FOOT_FLEE: i32 = 4
     height: f32 = 0.0
     hold: f32 = 0.0
     release: f32 = 0.0
+    search: bool = false
     flee: bool = false
     baton: bool = false
     fire: bool = false
@@ -84,10 +85,30 @@ priv fn foot_hold(s: PursuitFoot, mut p: PursuitAction, gap: f32) {
     p.bust = p.hold > limit * s.grip
 }
 
+// Start at the sighting. After two seconds of searching, partners spread
+// along nearby streets. Officers posted at a roadblock stay there.
+priv fn pursuit_sweep(s: PursuitFoot) -> HealthPoint {
+    if s.job == FOOT_POST { return s.position }
+    let goal = s.last
+    let range = clamp((s.unseen - 3.2) * 2.5, 0.0, 8.0)
+    let offset = if (s.id & 1) == 0 { range } else { -range }
+    if (s.id & 2) == 0 { goal.x += offset } else { goal.z += offset }
+    goal
+}
+
 @export("grid_pursuit_foot")
 pub fn pursuit_foot(s: PursuitFoot) -> PursuitAction needs { Math } {
+    // The driver, their door and their velocity are all unknown during a
+    // search. Never feed these to arrest, melee or firing logic.
+    if s.law && s.unseen >= 1.2 {
+        let target = pursuit_sweep(s)
+        let delta = health_sub(target, s.position)
+        let close = delta.x * delta.x + delta.z * delta.z < 1.0
+        return PursuitAction { target, elapsed: s.elapsed, job: s.job, search: true,
+            aim: s.aim * Math.exp(-6.0 * s.dt), speed: if close { 0.0 } else { 4.5 }, face: !close }
+    }
     let moving = (s.mode == PM_CAR || s.mode == PM_BIKE) && s.speed > 5.5
-    let to = if s.sees || !s.law || s.unseen < 1.5 { s.hero } else { s.last }
+    let to = s.hero
     let p = PursuitAction { target: to, elapsed: s.elapsed, job: s.job }
     if s.squad && p.job == FOOT_HUNT && ((moving && s.distance > 14.0) || s.distance > 60.0) {
         p.job = FOOT_BOARD
@@ -160,5 +181,38 @@ test "foot pursuit holds, releases and respects mission grip" {
         s.stun = 0.1
         let w = pursuit_foot(s)
         assert w.height == 0.0 && !w.bust && w.release == q.release
+    }
+}
+
+test "foot pursuit stops tracking a hidden door and resumes after identification" {
+    provide { Math } {
+        let origin = health_xyz(0.0, 0.0, 0.0)
+        let s = PursuitFoot { position: origin, hero: origin, velocity: health_xyz(18.0, 0.0, 0.0),
+            door: origin, last: health_xyz(-17.0, 0.0, 0.0), vehicle: true, mode: PM_CAR, stars: 2,
+            hold: 2.2, unseen: 1.3, dt: 0.02 }
+        let p = pursuit_foot(s)
+        assert p.search && p.target.x == -17.0 && p.speed > 0.0 && !p.bust && !p.arrest
+        s.stars = 4
+        s.gun = true
+        s.sees = true
+        assert !pursuit_foot(s).fire
+        s.unseen = 0.0
+        assert pursuit_foot(s).fire
+        s.gun = false
+        assert pursuit_foot(s).bust
+    }
+}
+
+test "foot pursuit fans out around the last sighting and keeps roadblocks manned" {
+    provide { Math } {
+        let v = health_xyz(0.0, 0.0, 0.0)
+        let s = PursuitFoot { position: v, hero: v, velocity: v, door: v,
+            last: health_xyz(15.0, 0.0, 0.0), unseen: 7.0, stars: 4 }
+        assert pursuit_foot(s).target.x == 23.0
+        s.id = 1
+        assert pursuit_foot(s).target.x == 7.0
+        s.job = FOOT_POST
+        let post = pursuit_foot(s)
+        assert post.target.x == 0.0 && post.speed == 0.0 && !post.fire
     }
 }

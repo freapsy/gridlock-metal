@@ -59,12 +59,20 @@ struct Rooms {
   // The host owns the mutex, atomic worker state and GPU resources. Snapshot
   // all rooms once, keeping the guest at the front for priority scheduling.
   using Plan = std::array<gridlock_RoomSlot, Renderer::ROOMS>;
-  bool plan(vec3 eye, Plan &slots) const {
+  int snapshotLocked(Plan &slots) const {
     int count = 0;
     for (int j = guest ? -1 : 0; j < (int)all.size(); j++) {
       const auto &r = j < 0 ? guest : all[j];
       slots[count++] = {{r->lo.x,r->lo.y,r->lo.z}, {r->size.x,r->size.y,r->size.z}, r->state.load(), j < 0};
     }
+    return count;
+  }
+  int snapshot(Plan &slots) {
+    std::lock_guard<std::mutex> g(mu);
+    return snapshotLocked(slots);
+  }
+  bool plan(vec3 eye, Plan &slots) const {
+    const int count = snapshotLocked(slots);
     const gridlock_RoomPoint p{eye.x, eye.y, eye.z};
     return bloodCall<grid_room_plan>(&p, slots.data(), count) != 0;
   }

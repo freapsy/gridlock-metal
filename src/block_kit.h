@@ -16,26 +16,29 @@ void blockTown(const Rect &t, bool fine) {
       }
   };
   const Finish tar = S(0x55555a, M_ASPHALT, .95f), walk = S(0xb0a99c, M_SIDEWALK, .92f), kerb = S(0x9a958c, M_STONE, .85f), paint = S(0xd8b13a, M_PAINT, .8f), white = S(0xd8d6cc, M_PAINT, .8f);
-  slab(-HX, HX, -ROAD, ROAD, .02f, tar);
-  slab(SIDE_X - 3.6f, SIDE_X + 3.6f, -HZ, -ROAD, .02f, tar);
-  if (fine)
-    for (const Rect &q : {Rect{CX - HX, CX + HX, CZ - ROAD, CZ + ROAD}, Rect{CX + SIDE_X - 3.6f, CX + SIDE_X + 3.6f, CZ - HZ, CZ - ROAD}}) {
-      const float a = std::max(q.x0, t.x0), b = std::min(q.x1, t.x1), c = std::max(q.z0, t.z0), d = std::min(q.z1, t.z1);
-      if (b > a && d > c) solidBox({a, Y - .3f, c}, {b, Y + .02f, d}, SF_ASPHALT);
-    }
-  for (float x = -HX + 2; x < HX; x += 9)
-    if (fabsf(x + 1.5f - SIDE_X) > 7) slab(x, x + 3, -.07f, .07f, .028f, paint);
-  for (float x = -3; x < 3; x += 1.1f) slab(SIDE_X - 9 + 0 * x, SIDE_X - 6.2f, x - .28f + .3f, x + .28f + .3f, .028f, white);
-  auto pave = [&](float x0, float x1, float z0, float z1) {
-    slab(x0, x1, z0, z1, BASE - Y, walk);
-    const float a = std::max(CX + x0, t.x0), b = std::min(CX + x1, t.x1), c = std::max(CZ + z0, t.z0), d = std::min(CZ + z1, t.z1);
-    if (b - a < .01f || d - c < .01f) return;
-    m.st = kerb;
-    m.bbox({a, Y, c}, {b, Y + .158f, d}, 12);
-    if (fine) solidBox({a, Y - .3f, c}, {b, BASE, d}, SF_CONCRETE);
-  };
-  pavements(pave);
+  if(!gSmallBlock) {
+    slab(-HX, HX, -ROAD, ROAD, .02f, tar);
+    slab(SIDE_X - 3.6f, SIDE_X + 3.6f, -HZ, -ROAD, .02f, tar);
+    if (fine)
+      for (const Rect &q : {Rect{CX - HX, CX + HX, CZ - ROAD, CZ + ROAD}, Rect{CX + SIDE_X - 3.6f, CX + SIDE_X + 3.6f, CZ - HZ, CZ - ROAD}}) {
+        const float a = std::max(q.x0, t.x0), b = std::min(q.x1, t.x1), c = std::max(q.z0, t.z0), d = std::min(q.z1, t.z1);
+        if (b > a && d > c) solidBox({a, Y - .3f, c}, {b, Y + .02f, d}, SF_ASPHALT);
+      }
+    for (float x = -HX + 2; x < HX; x += 9)
+      if (fabsf(x + 1.5f - SIDE_X) > 7) slab(x, x + 3, -.07f, .07f, .028f, paint);
+    for (float x = -3; x < 3; x += 1.1f) slab(SIDE_X - 9 + 0 * x, SIDE_X - 6.2f, x - .28f + .3f, x + .28f + .3f, .028f, white);
+    auto pave = [&](float x0, float x1, float z0, float z1) {
+      slab(x0, x1, z0, z1, BASE - Y, walk);
+      const float a = std::max(CX + x0, t.x0), b = std::min(CX + x1, t.x1), c = std::max(CZ + z0, t.z0), d = std::min(CZ + z1, t.z1);
+      if (b - a < .01f || d - c < .01f) return;
+      m.st = kerb;
+      m.bbox({a, Y, c}, {b, Y + .158f, d}, 12);
+      if (fine) solidBox({a, Y - .3f, c}, {b, BASE, d}, SF_CONCRETE);
+    };
+    pavements(pave);
+  }
   for (int h = 0; h < HOUSES; h++) {
+    if(gSmallBlock && h!=HOUSES-1) continue;
     const House &q = HOUSE[h];
     const vec3 o = origin(q);
     const float W_ = q.nx * U, D = q.nz * U;
@@ -50,6 +53,41 @@ void blockTown(const Rect &t, bool fine) {
         const int k = solid(SOL_BOX, o + c, {fl || x ? W_ * .5f : T * .5f, 0, fl || !x ? D * .5f : T * .5f}, 0, 1e6f, -1e6f, -1e6f, fl ? SF_WOOD : SF_BRICK);
         sol[k].G = -1, sol[k].F = code(h, p, s);
       }
+  }
+  auto cottageSolids=[&] {
+    for (const House &h : HOUSE) {  // what one stands on and bumps into on the verandah behind a house of boards
+      if(gSmallBlock && &h!=&HOUSE[HOUSES-1]) continue;
+      const vec3 p{CX + h.x + (h.nx - 5) * U, Y, CZ + (h.front ? h.z : h.z + h.nz * U)};
+      if (h.skin != 2 || !t.has(p.x, p.z)) continue;
+      const float o = h.front ? -1.f : 1.f;
+      static const float B[][5] = {{.85f, 0, .85f, 2, .16f}, {1.57f, -1.3f, .06f, .68f, 1.1f}, {1.57f, 1.3f, .06f, .68f, 1.1f}, {.85f, -1.92f, .8f, .06f, 1.1f}, {.85f, 1.92f, .8f, .06f, 1.1f}};
+      for (auto &b : B) sol[solid(SOL_BOX, p + vec3{b[1], 0, o * b[0]}, {b[3], 0, b[2]}, 0, Y - .2f, Y + b[4], Y + b[4], SF_WOOD)].F = PORCHBOX;
+    }
+    if (const vec3 g{CX + 9.41f, Y, CZ + 17.62f}; t.has(g.x, g.z)) sol[solid(SOL_BOX, g, {1.1f, 0, .5f}, 0, Y - 1, Y + 2, Y + 2, SF_METAL)].F = GASBOX;
+  };
+  if(gSmallBlock) {
+    if(!fine) return;
+    const vec3 o=origin(HOUSE[HOUSES-1]);
+    if(t.has(o.x+5.412f,o.z+4.51f)) {
+      mesh_CabinSolid boxes[15];
+      const int count=bloodCall<grid_cabin_steps>(boxes,std::size(boxes));
+      if(count!=int(std::size(boxes))) std::abort();
+      for(const auto &b:boxes)
+        solidBox(o+Hamlet::worldPoint(b.low),o+Hamlet::worldPoint(b.high),SF_WOOD);
+    }
+    const auto &s=Hamlet::sample;
+    const vec3 p{CX+s.tree.x,Y,CZ+s.tree.z};
+    if(t.has(p.x,p.z)) solid(SOL_CYL,p,{.42f,0,.42f},0,Y-2,Y+5,Y+5,SF_WOOD,true);
+    auto edge=[&](float x,float z,float x1,float z1) {
+      float a=std::max(CX+x,t.x0), b=std::min(CX+x1,t.x1);
+      float c=std::max(CZ+z,t.z0), d=std::min(CZ+z1,t.z1);
+      if(a<b && c<d) solidBox({a,Y-6,c},{b,Y+12,d},SF_CONCRETE);
+    };
+    edge(s.lo.x-1,s.lo.z-1,s.lo.x,s.hi.z+1);
+    edge(s.hi.x,s.lo.z-1,s.hi.x+1,s.hi.z+1);
+    edge(s.lo.x,s.lo.z-1,s.hi.x,s.lo.z);
+    edge(s.lo.x,s.hi.z,s.hi.x,s.hi.z+1);
+    return;
   }
   for (int i = 0; i < 12; i++) {  // lamps along the kerb
     const float x = -74 + i * 13.f, side = i & 1 ? 1.f : -1.f;
@@ -133,14 +171,7 @@ void blockTown(const Rect &t, bool fine) {
   thing(.9f, 11.9f, .3f, {.75f, .75f, .9f}, [&] { dsPicnicTable(m); });
   thing(-40 + 28 * U + 1.3f, 12.f, .12f, {.6f, .58f, .5f}, [&] { dsPallets(m, 3); });
   thing(3.3f, 9.6f, .2f, {.3f, .9f, .3f}, [&] { dsHoseReel(m); });
-  for (const House &h : HOUSE) {  // what one stands on and bumps into on the verandah behind a house of boards
-    const vec3 p{CX + h.x + (h.nx - 5) * U, Y, CZ + (h.front ? h.z : h.z + h.nz * U)};
-    if (h.skin != 2 || !t.has(p.x, p.z)) continue;
-    const float o = h.front ? -1.f : 1.f;
-    static const float B[][5] = {{.85f, 0, .85f, 2, .16f}, {1.57f, -1.3f, .06f, .68f, 1.1f}, {1.57f, 1.3f, .06f, .68f, 1.1f}, {.85f, -1.92f, .8f, .06f, 1.1f}, {.85f, 1.92f, .8f, .06f, 1.1f}};
-    for (auto &b : B) sol[solid(SOL_BOX, p + vec3{b[1], 0, o * b[0]}, {b[3], 0, b[2]}, 0, Y - .2f, Y + b[4], Y + b[4], SF_WOOD)].F = PORCHBOX;
-  }
-  if (const vec3 g{CX + 9.41f, Y, CZ + 17.62f}; t.has(g.x, g.z)) sol[solid(SOL_BOX, g, {1.1f, 0, .5f}, 0, Y - 1, Y + 2, Y + 2, SF_METAL)].F = GASBOX;
+  cottageSolids();
   for (int i = 0; i < 9; i++)  // along the field with the tractor
     if (i != 4) thing(22 + i * 3.02f, 14 + .25f * sinf(i * 1.7f), PI / 2, {.22f, .85f, 1.5f}, [&] { dsFieldWall(m, 30 + i); });
 }

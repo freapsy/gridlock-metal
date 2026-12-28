@@ -664,6 +664,7 @@ struct Interiors {
     keeperSlot[i] = j;
     Life::Npc &n = life.npc[j];
     n.vendor = n.clerk = true;
+    n.retail = r.shop;
     n.guts = .6f;
     n.look = roleLook(RL_CLERK, life.r);
     if (n.look.bag == 2 || n.look.bag == 3) n.look.bag = 0;
@@ -706,7 +707,7 @@ struct Interiors {
   gridlock_ShopHold hold{-1, 0, 0.f, -1.f, {}};
   struct Ledger : gridlock_ShopLedger {
     Ledger() : gridlock_ShopLedger{} {}
-    void clear() { first = count = 0; }
+    void clear() { first = count = 0; deli_until = 0; }
   } robbed;
   bool empty(int id) const {
     return robbed.count && bloodCall<grid_shop_empty>(static_cast<const gridlock_ShopLedger *>(&robbed), id, gTime);
@@ -717,7 +718,7 @@ struct Interiors {
     for (int i = 0; i < NPC_N; ++i) {
       const auto &n = life.npc[i];
       if (n.on && n.vendor && n.mode == Life::M_HANDS)
-        vendors[count++] = {i, len(n.p - hero.p), life.aimedAt(n), n.clerk};
+        vendors[count++] = {n.id, len(n.p - hero.p), life.aimedAt(n), n.clerk, n.post};
     }
     if (!count && hold.id < 0 && hold.alarm <= 0) return;
     const auto point = [](vec3 p) -> gridlock_MapPosition { return {p.x, p.y, p.z}; };
@@ -731,7 +732,8 @@ struct Interiors {
       police.crime(1.6f, 2, {p.x, p.y, p.z}, true);
       gDash.hint("The silent alarm went off. Police are on the way", 4);
     }
-    if (action.started) gDash.hint("Keep the gun on him. He is emptying the till", 3);
+    if (action.started) gDash.hint("The clerk is opening the till", 2);
+    if (action.pay) gDash.hint(fmt("Took $%d. Cash bundles left %d", action.pay, action.left), 1.5f);
     if (action.pay) places.pay(action.pay, action.last ? "That was all of it" : nullptr);
   }
   int greeted = -1;  // the open door he has just been told about
@@ -791,6 +793,8 @@ struct Interiors {
     const auto &r = rooms[local ? gInside : 0];
     const vec3 exitP = r.p + vec3{3.4f, .05f, 0};
     gridlock_AccessVisit visit{};
+    visit.now = gTime;
+    visit.deli_until = robbed.deli_until;
     visit.player = point(hero.p);
     visit.shop_door = point(rooms[0].door);
     visit.depot_door = point(rooms[1].door);
@@ -816,7 +820,7 @@ struct Interiors {
         visit.vendor = clerk.vendor;
         visit.upright = Life::up(clerk);
         visit.hands = clerk.mode == Life::M_HANDS;
-        visit.empty = empty(slot);
+        visit.empty = empty(clerk.id);
       }
       return bloodCall<grid_interior_visit>(&visit, signs.data(), signs.size());
     };
@@ -832,11 +836,20 @@ struct Interiors {
     }
     inside(action, exitP);
   }
+  void deckVoice(Life::CounterEvent event) {
+    const int slot = keeperSlot[0];
+    if (gInside == 0 && slot >= 0 && slot < NPC_N && life.npc[slot].retail)
+      life.counterTalk(life.npc[slot], event);
+  }
   bool keys(const Input &in) {  // the counter menu owns the input while it is up
     if (!gShopMenu) return false;
     if (indoors.keys(in)) return true;
     static_assert(GEAR_N == 5 && K_COUNT == 44);
     const auto choice = bloodCall<grid_shop_keys>(gShopSel, in.hit, K_COUNT);
+    if (choice.open && !choice.buy) {
+      if (gShopSel != choice.selected) deckVoice(Life::SelectItem);
+      else if (life.tick % 30 == 0) deckVoice(Life::Browse);
+    }
     gShopSel = choice.selected;
     gShopMenu = choice.open;
     if (choice.buy) buy(gShopSel);
@@ -845,6 +858,7 @@ struct Interiors {
   void buy(int i) {
     const auto plan = bloodCall<grid_shop_buy>(i, gGearOwned, gGear[0], gGear[1], gGear[2]);
     if (plan.charge && !places.spend(GEAR[i].price)) return;
+    if (plan.charge) deckVoice(Life::Purchase);
     gGearOwned = plan.owned;
     gGear[0] = plan.deck;
     gGear[1] = plan.wheels;
@@ -3552,5 +3566,8 @@ void Missions::step(float dt) {
   if (!enter) t += dt;
   total += dt;
   for (auto &a : act) a.step(dt);
+  // The street gets only an unused action edge after shops, doors and jobs.
+  life.social(gKeys.act, awake < 0 || cur >= 0 || talking() || !gDash.line.empty() || places.busy() || own ||
+                          gWheel.open || player.stage != Player::S_WALK || player.act != Player::A_MOVE);
   gKeys = Keys();
 }

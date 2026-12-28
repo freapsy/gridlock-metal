@@ -5,7 +5,7 @@ namespace mesh
 @derive(Copy) @repr(C) pub struct CottagePlan {
     part:i32, cols:i32, rows:i32, storeys:i32, courses:i32,
     width:f32, depth:f32, u:f32, dy:f32, thick:f32, slab:f32, joist:f32,
-    pitch:f32, eave:f32, verge:f32, plaster:u32, paint:u32
+    pitch:f32, eave:f32, verge:f32, plaster:u32, paint:u32, cabin:bool
 }
 @derive(Copy) @repr(C) pub struct CottageCell { kind:i32, soot:f32 }
 priv fn c_at(w:CottagePlan,cells:[CottageCell],i:i32,j:i32) -> i32 {
@@ -348,6 +348,7 @@ pub fn cottage_shade(w:CottagePlan,cells:[CottageCell],hurt:bool,mut vertices:[V
     let level=w.dy*w.courses.to_f32()
     for i in 0u64..vertices.len() {
         let p=vertices[i]
+        if w.cabin && (w.part<4 || w.part==6) {pine_uv(mut vertices,i)}
         let u=if w.part==2 || w.part==3 {p.p.z} else {p.p.x}
         let y=p.p.y
         let e=c_min(u,w.cols.to_f32()*w.u-u)

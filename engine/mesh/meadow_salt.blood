@@ -1,0 +1,475 @@
+namespace mesh
+
+// Local metres. +x runs into the cut, +z along the benches. Place the whole
+// batch, including the machine, in one transform after tessellation.
+priv const SALT_SCALE: f32 = 1.0
+priv fn salt_origin() -> V3 { v(72.0,0.0,-28.0) }
+
+priv fn salt_parking() -> Transform needs { Geometry } {
+    let pose = rot_y(-0.585)
+    pose.p = v(10.0,0.0,-2.0)
+    pose
+}
+
+priv fn salt_cone(x: f32,z: f32,h: f32) -> f32 needs { Geometry } {
+    h-Geometry.sqrt(x*x+z*z+0.12)
+}
+
+// Several overlapping tips, cut back by three working faces. The vertical
+// flutes follow the fall line, whereas each bench has its own offset and grade.
+priv fn salt_section(x: f32,z: f32) -> f32 needs { Geometry } {
+    let fissure = absolute(soil(z*0.34+x*0.051,x*0.143)-0.47)
+    let flute = 1.0-ease(0.018,0.192,fissure)
+    let drift = (soil(x*0.095,z*0.102)-0.5)*3.2
+    let ribs = (soil(x*0.19,z*0.55)-0.5)*1.13+(soil(x*0.67,z*1.41)-0.5)*0.46
+    let h = salt_cone((x-55.0)*0.77,(z+10.0)*0.71,32.4)
+    h = larger(h,salt_cone((x-52.0)*0.78,(z-5.0)*0.84,27.7))
+    h = larger(h,salt_cone((x-46.0)*0.83,(z-21.0)*0.78,22.9))
+    h = larger(h,salt_cone((x-44.0)*0.86,(z+28.0)*0.77,18.3))
+    h = smaller(h,26.0-0.18*z+1.15*Geometry.sin(z*0.36))
+    h += 0.94*drift+1.28*ribs-1.42*flute
+    let u = x+2.1*Geometry.sin(z*0.18)+drift*0.73+ribs*1.36-flute*0.72
+    let a = 6.7+z*0.078+drift*0.085
+    let b = 14.3-z*0.059+drift*0.06
+    let cut = smaller(a,(u-18.5)*1.32)
+    cut = larger(cut,smaller(b,a+(u-29.0+2.2*Geometry.sin(z*0.32))*1.68))
+    cut = larger(cut,b+(u-40.0)*1.24)
+    h = smaller(h,cut+0.17*ribs)
+    // Slumped material at the toe and small stockpiles alongside the pad.
+    h = larger(h,salt_cone((x-24.0)*0.63,(z+16.0)*0.53,7.9)+ribs*0.38)
+    h = larger(h,salt_cone((x-20.0)*0.71,(z-14.0)*0.61,6.1)+drift*0.34+ribs*0.45)
+    h = larger(h,salt_cone((x-15.6)*0.81,(z-9.3)*0.69,3.8)+ribs*0.27)
+    h = larger(h,salt_cone((x-17.4)*0.59,(z+7.0)*0.72,3.25)+ribs*0.35)
+    // Pinch the apron into the ground. Its highest point at the machine is y=0.
+    let apron = (x-19.0)*(x-19.0)/324.0+z*z/1120.0
+    let scree = (soil(x*2.35,z*2.47)-0.5)*0.37+(soil(x*1.01,z*0.93)-0.5)*0.43
+    h += ease(-0.15,0.65,h)*scree
+    let grade = -larger(0.0,apron-0.53)*3.9+0.047*ribs
+    let pad = ease(5.4,4.6,absolute(x-10.0))*ease(6.0,5.0,absolute(z))
+    tween(larger(h,grade),0.0,pad)
+}
+
+priv fn salt_heap(mut q: Size,mut vs: [Vertex],mut ix: [u32]) needs { Geometry } {
+    let start = q.v
+    let pose = salt_parking()
+    let width = 313u64
+    let rows = 361u64
+    let count = width*rows
+    let indices = 6*(width-1)*(rows-1)
+    if start+count>vs.len() || q.i+indices>ix.len() {
+        q.v += count
+        q.i += indices
+        return
+    }
+    for j in 0u64..rows {
+        let z = j.to_f32()/3.0-60.0
+        for i in 0u64..width {
+            let x = i.to_f32()/3.0
+            let y = larger(-5.0,salt_section(x,z))
+            let grit = soil(x*1.38,z*1.68)
+            let bed = ease(0.04,0.78,y+0.42*soil(x*0.51,z*0.45))
+            let c = blend(v(0.48,0.387,0.295),v(0.96,0.947,0.901),bed)
+            let st = finish_rgb(scale(c,0.89+0.16*grit),6,0.94,0.0,bed)
+            let point = v(x,y,z)
+            let rel = sub(point,pose.p)
+            nv(mut q,mut vs,point,ny(1.0),dot(pose.x,rel),dot(pose.z,rel),st)
+        }
+    }
+    grid(start,rows-1,width-1,mut q,mut ix)
+    for j in 1u64..rows-1 {
+        for i in 1u64..width-1 {
+            let k = start+j*width+i
+            let dx = sub(vs[k+1].p,vs[k-1].p)
+            let dz = sub(vs[k+width].p,vs[k-width].p)
+            vs[k].n = norm(cross(dz,dx))
+            // Occlusion at the base of each cut, sampled across a 4 m span.
+            if i>=6 && i+6<width {
+                let cavity = vs[k-6].p.y+vs[k+6].p.y-2.0*vs[k].p.y
+                let shade = 1.0-0.42*ease(0.09,2.15,cavity)
+                vs[k].red = (vs[k].red.to_f32()*shade).to_u8()
+                vs[k].green = (vs[k].green.to_f32()*shade).to_u8()
+                vs[k].blue = (vs[k].blue.to_f32()*shade).to_u8()
+            }
+        }
+    }
+}
+
+// Pick actual surface vertices, including the two lower fans. Each block
+// straddles the surface, even where an eroded channel is steeper than 1:1.
+priv fn salt_debris(mut q: Size,mut vs: [Vertex],mut ix: [u32]) needs { Geometry } {
+    let g = gridlock.rng_seed(83197)
+    let up = ny(1.0)
+    for i in 0i32..5100i32 {
+        let x = (24+gridlock.rng_i(mut g,if i<3500 { 53i32 } else { 145i32 })).to_f32()/3.0
+        let z = (gridlock.rng_i(mut g,224)-112).to_f32()/3.0
+        let h = salt_section(x,z)
+        if h< -0.02 || (x<14.7 && absolute(z)<6.0) { continue }
+        let cluster = soil(x*0.69,z*0.43)
+        let size = nt(mut g)
+        let r = (0.048+0.30*size*size*size*size)*(0.48+cluster)*tween(0.35,1.0,ease(0.0,1.2,h))
+        let p = v(x,h-r*(0.34+0.18*ease(4.0,13.0,h)),z)
+        let col = scale(v(0.98,0.935,0.87),nr(mut g,0.88,1.07))
+        let st = finish_rgb(col,6,0.93,0.0,1.0)
+        let radii = scale(v(nr(mut g,0.7,1.34),nr(mut g,0.51,1.31),nr(mut g,0.76,1.39)),r)
+        let axis = norm(add(up,scale(ndir(mut g),0.64)))
+        let front = norm(cross(axis,bearing(nt(mut g)*N_TAU)))
+        let side = cross(axis,front)
+        let first = q.v
+        pebble(mut q,mut vs,mut ix,p,radii,5,3,st)
+        if q.v>vs.len() { continue }
+        for k in first..q.v {
+            let a = sub(vs[k].p,p)
+            let n = vs[k].n
+            let d = add(scale(side,a.x),add(scale(axis,a.y),scale(front,a.z)))
+            let jag = soil(4.0*d.x/r+z,4.0*d.y/r+x)
+            vs[k].p = add(p,scale(d,0.77+0.52*jag))
+            vs[k].n = norm(add(ny(0.48),add(scale(side,n.x),add(scale(axis,n.y),scale(front,n.z)))))
+            let tint0 = scale(col,0.78+0.22*ease(-0.74,0.46,d.y/r))
+            vs[k].red = b8(tint0.x)
+            vs[k].green = b8(tint0.y)
+            vs[k].blue = b8(tint0.z)
+        }
+    }
+}
+
+priv fn meadow_salt(mut q: Size,mut vs: [Vertex],mut ix: [u32]) needs { Geometry } {
+    let start = q.v
+    salt_heap(mut q,mut vs,mut ix)
+    salt_debris(mut q,mut vs,mut ix)
+    salt_digger(mut q,mut vs,mut ix)
+    if q.v<=vs.len() {
+        for k in start..q.v { vs[k].p = add(salt_origin(),scale(vs[k].p,SALT_SCALE)) }
+    }
+}
+
+// A tapered plate extruded across the machine. Points run from heel to tip
+// along the underside, then back along the upper edge in the yz plane.
+priv fn salt_plate(mut m: Builder,mut out: [Command],r: f32,a: V3,b: V3,c: V3,d: V3) {
+    let w = v(r,0.0,0.0)
+    mb_quad(mut m,mut out,sub(a,w),sub(b,w),sub(c,w),sub(d,w))
+    mb_quad(mut m,mut out,add(d,w),add(c,w),add(b,w),add(a,w))
+    let p = [a,b,c,d]
+    for i in 0u64..4u64 {
+        let u = p[i]
+        let t = p[(i+1)%4]
+        mb_quad(mut m,mut out,sub(u,w),add(u,w),add(t,w),sub(t,w))
+    }
+}
+priv fn salt_paint(c: u32) -> Finish { finish(c,7,0.58,0.0,0.0) }
+priv fn salt_pin(mut m: Builder,mut out: [Command],p: V3,w: f32,r: f32) {
+    let d = v(w,0.0,0.0)
+    mb_cyl(mut m,mut out,sub(p,d),add(p,d),r,r,16,true)
+}
+priv fn salt_ram(mut m: Builder,mut out: [Command],a: V3,b: V3) {
+    let mid = blend(a,b,0.62)
+    m.st = salt_paint(0x28251f)
+    mb_cyl(mut m,mut out,a,mid,0.102,0.102,10,true)
+    m.st = salt_paint(0xb1b5b3)
+    mb_cyl(mut m,mut out,mid,b,0.058,0.058,10,true)
+}
+priv fn salt_crawler(mut m: Builder,mut out: [Command]) needs { Geometry } {
+    let dark = salt_paint(0x151516)
+    let steel = salt_paint(0x474039)
+    for i in 0i32..2i32 {
+        let x = if i==0 { -1.16f32 } else { 1.16f32 }
+        let outer = if i==0 { -1.0f32 } else { 1.0f32 }
+        m.st = dark
+        mb_box(mut m,mut out,v(x,0.52,0.0),v(0.309,0.46,1.8),0)
+        for j in 0i32..2i32 {
+            let sign = if j==0 { -1.0f32 } else { 1.0f32 }
+            let p = v(x,0.52,sign*1.8)
+            m.st = dark
+            salt_pin(mut m,mut out,p,0.32,0.46)
+            m.st = steel
+            salt_pin(mut m,mut out,p,0.33,0.35)
+            m.st = dark
+            salt_pin(mut m,mut out,p,0.35,0.2)
+            m.st = steel
+            salt_pin(mut m,mut out,p,0.363,0.103)
+            // Fasteners around the sprocket, and raised guide lugs along the shoes.
+            m.st = salt_paint(0x91806e)
+            for bolt in 0i32..9i32 {
+                let t = N_TAU*bolt.to_f32()/9.0
+                let off = v(outer*0.335,0.279*Geometry.sin(t),0.279*Geometry.cos(t))
+                salt_pin(mut m,mut out,add(p,off),0.014,0.028)
+            }
+            m.st = steel
+            let base = m.xf
+            for k in 0i32..27i32 {
+                let t = (k.to_f32()-18.0)*N_TAU/18.0
+                let shoe = rot_x(if k<18 { 0.0f32 } else { sign*t })
+                shoe.p = if k<18 { v(x,0.52+sign*0.49,-1.7+0.2*k.to_f32()) }
+                         else { add(p,v(0.0,0.49*Geometry.cos(t),sign*0.49*Geometry.sin(t))) }
+                m.xf = compose(base,shoe,true)
+                mb_box(mut m,mut out,v(0.0,if k<18 { sign*0.043 } else { 0.043f32 },0.0),v(0.374,0.01,0.019),0)
+                mb_box(mut m,mut out,v(outer*0.34,0.0,0.0),v(0.044,0.051,0.045),0)
+                mb_box(mut m,mut out,zero(),v(0.392,0.044,if k<18 { 0.086f32 } else { 0.076f32 }),0)
+            }
+            m.xf = base
+        }
+        for j in 0i32..7i32 {
+            let p = v(x,0.39,-1.24+0.414*j.to_f32())
+            m.st = steel
+            salt_pin(mut m,mut out,p,0.329,0.193)
+            m.st = dark
+            salt_pin(mut m,mut out,p,0.345,0.117)
+            m.st = salt_paint(0x786656)
+            salt_pin(mut m,mut out,p,0.357,0.056)
+            m.st = dark
+        }
+        m.st = salt_paint(0x514b44)
+        mb_roundBox(mut m,mut out,v(x,0.688,0.0),v(0.36,0.117,1.41),0.045)
+        m.st = dark
+        for rail in 0i32..6i32 {
+            salt_pin(mut m,mut out,v(x+outer*0.361,0.686,-1.2+0.48*rail.to_f32()),0.016,0.044)
+        }
+    }
+    mb_box(mut m,mut out,v(0.0,0.72,0.0),v(1.05,0.24,1.55),0)
+    mb_cyl(mut m,mut out,ny(0.86),ny(1.25),1.04,1.04,24,true)
+}
+priv fn salt_house(mut m: Builder,mut out: [Command]) {
+    let gold = salt_paint(0xe49720)
+    let black = salt_paint(0x191c1e)
+    m.st = black
+    mb_roundBox(mut m,mut out,v(0.0,1.32,-0.43),v(1.48,0.17,2.52),0.105)
+    m.st = gold
+    mb_roundBox(mut m,mut out,v(0.0,1.57,-0.45),v(1.49,0.15,2.56),0.075)
+    mb_roundBox(mut m,mut out,v(0.0,2.03,-1.62),v(1.46,0.55,1.39),0.19)
+    mb_roundBox(mut m,mut out,v(0.93,2.05,0.54),v(0.51,0.52,0.98),0.095)
+    mb_roundBox(mut m,mut out,v(-0.88,1.89,0.93),v(0.574,0.23,1.014),0.055)
+    m.st = black
+    mb_roundBox(mut m,mut out,v(0.0,2.61,-1.49),v(1.08,0.14,0.81),0.075)
+    mb_cyl(mut m,mut out,v(-0.66,2.74,-1.81),v(-0.66,3.2,-1.81),0.078,0.074,10,true)
+    mb_cyl(mut m,mut out,v(-0.66,3.17,-1.81),v(-0.66,3.28,-1.96),0.074,0.074,10,true)
+    for i in 0i32..9i32 {
+        mb_box(mut m,mut out,v(-1.459,2.15,-1.99+i.to_f32()*0.122),v(0.012,0.207,0.033),0)
+    }
+    mb_box(mut m,mut out,v(-1.46,1.84,-1.59),v(0.016,0.058,1.18),0)
+    // Tinted cab, raked screen, seals and mullions.
+    m.st = finish(0x274553,7,0.12,0.0,1.0)
+    salt_plate(mut m,mut out,0.553,v(-0.88,2.06,-0.057),v(-0.88,2.06,1.9),
+        v(-0.88,3.72,1.58),v(-0.88,3.72,-0.057))
+    m.st = black
+    for i in 0i32..2i32 {
+        let x = -1.435+1.11*i.to_f32()
+        mb_box(mut m,mut out,v(x,2.9,0.0),v(0.044,0.864,0.105),0)
+        mb_box(mut m,mut out,v(x,2.88,0.54),v(0.039,0.86,0.037),0)
+        mb_box(mut m,mut out,v(x,2.51,0.92),v(0.04,0.037,0.89),0)
+        mb_cyl(mut m,mut out,v(x,2.05,1.91),v(x,3.74,1.58),0.071,0.071,8,true)
+    }
+    mb_roundBox(mut m,mut out,v(-0.88,3.73,0.78),v(0.63,0.082,0.97),0.048)
+    m.st = gold
+    mb_roundBox(mut m,mut out,v(-0.88,3.83,0.78),v(0.65,0.065,1.01),0.043)
+    mb_box(mut m,mut out,v(-1.47,2.95,0.005),v(0.044,0.87,0.07),0)
+    // Service step, grab rail, door latch and two forward work lights.
+    m.st = black
+    mb_box(mut m,mut out,v(-1.51,1.28,1.02),v(0.145,0.043,0.81),0)
+    mb_box(mut m,mut out,v(-1.47,2.33,0.77),v(0.04,0.042,0.119),0)
+    mb_cyl(mut m,mut out,v(-1.56,1.64,1.95),v(-1.56,2.86,1.95),0.032,0.032,8,true)
+    for i in 0i32..2i32 {
+        let y = 1.69+i.to_f32()*1.14
+        mb_cyl(mut m,mut out,v(-1.56,y,1.95),v(-1.4,y,1.76),0.029,0.029,8,true)
+        let x = -1.32+i.to_f32()*0.9
+        m.st = black
+        mb_roundBox(mut m,mut out,v(x,3.71,1.81),v(0.134,0.094,0.092),0.032)
+        m.st = salt_paint(0xaba899)
+        mb_box(mut m,mut out,v(x,3.71,1.91),v(0.107,0.065,0.012),0)
+    }
+    m.st = salt_paint(0xff6706)
+    mb_cyl(mut m,mut out,v(-0.61,3.89,0.24),v(-0.61,4.07,0.24),0.096,0.071,10,true)
+}
+
+priv fn salt_boom(mut m: Builder,mut out: [Command]) {
+    let gold = salt_paint(0xe49720)
+    let iron = salt_paint(0x2d2726)
+    m.st = gold
+    salt_plate(mut m,mut out,0.29,v(0.0,1.62,1.06),v(0.0,4.16,3.43),v(0.0,5.08,3.15),v(0.0,1.85,0.42))
+    salt_plate(mut m,mut out,0.29,v(0.0,4.14,3.4),v(0.0,3.85,6.53),v(0.0,4.42,6.69),v(0.0,5.08,3.15))
+    salt_plate(mut m,mut out,0.205,v(0.0,0.81,5.49),v(0.0,0.76,5.94),v(0.0,4.8,7.15),v(0.0,4.98,6.45))
+    for j in 0i32..2i32 {
+        let x = -0.41+0.82*j.to_f32()
+        salt_ram(mut m,mut out,v(x,1.73,1.86),v(x,4.12,3.04))
+    }
+    salt_ram(mut m,mut out,v(0.0,4.94,3.28),v(0.0,4.84,6.77))
+    salt_ram(mut m,mut out,v(0.0,3.98,6.84),v(0.0,1.32,6.5))
+    m.st = iron
+    mb_cyl(mut m,mut out,v(0.0,1.32,6.5),v(0.0,0.83,6.14),0.087,0.087,8,true)
+    salt_pin(mut m,mut out,v(0.0,4.11,6.41),0.334,0.162)
+    salt_pin(mut m,mut out,v(0.0,4.12,3.04),0.536,0.127)
+    salt_pin(mut m,mut out,v(0.0,4.83,6.76),0.238,0.107)
+    salt_pin(mut m,mut out,v(0.0,1.3,6.5),0.148,0.103)
+    for i in 0i32..2i32 {
+        let x = -0.211+0.115*i.to_f32()
+        let pipe = [v(x,3.05,1.34),v(x,5.18,3.1),v(x,5.16,3.61),v(x,4.64,6.19),v(x,4.88,6.54)]
+        mb_tube(mut m,mut out,pipe,0.027,6)
+    }
+    // Curled steel bucket with the cutting edge and teeth on the pad.
+    salt_plate(mut m,mut out,0.81,v(0.0,0.0,4.86),v(0.0,0.0,6.11),v(0.0,0.43,6.36),v(0.0,0.54,5.48))
+    salt_plate(mut m,mut out,0.81,v(0.0,0.51,5.46),v(0.0,0.4,6.36),v(0.0,1.02,6.13),v(0.0,1.07,5.63))
+    m.st = salt_paint(0x676056)
+    salt_pin(mut m,mut out,v(0.0,0.88,5.85),0.844,0.114)
+    for i in 0i32..5i32 {
+        mb_box(mut m,mut out,v(-0.71+0.355*i.to_f32(),0.046,4.82),v(0.087,0.058,0.21),0)
+    }
+}
+
+// Exposed edges of the welded boom, flexible return lines and grease caps.
+priv fn salt_hardware(mut m: Builder,mut out: [Command]) {
+    let grey = salt_paint(0x252322)
+    let brass = salt_paint(0xb4721a)
+    let bright = salt_paint(0x888276)
+    for i in 0i32..2i32 {
+        let s = if i==0 { -1.0f32 } else { 1.0f32 }
+        let x = s*0.296
+        m.st = brass
+        let rib = [v(x,2.1,0.65),v(x,5.064,3.16),v(x,4.44,6.42)]
+        mb_tube(mut m,mut out,rib,0.026,7)
+        let lip = [v(x,1.66,1.02),v(x,4.10,3.35),v(x,4.19,3.55),v(x,3.89,6.29)]
+        mb_tube(mut m,mut out,lip,0.033,7)
+        m.st = grey
+        let feed = [v(x,4.53,5.92),v(x,4.57,6.25),v(x,4.39,6.56),v(x,3.86,6.64),
+                    v(x,3.61,6.46),v(x,3.28,5.91),v(x,3.06,5.94),v(x,3.03,6.65)]
+        mb_tube(mut m,mut out,feed,0.031,6)
+        let line = [v(x,1.7,1.22),v(x,2.57,1.56),v(x,3.71,2.45),v(x,4.73,3.16),
+                    v(x,5.13,3.42),v(x,5.15,3.85),v(x,4.84,4.15)]
+        mb_tube(mut m,mut out,line,0.022,6)
+        let w = s*0.285
+        mb_cyl(mut m,mut out,v(w,1.31,6.5),v(w,0.94,6.05),0.081,0.081,9,true)
+        mb_cyl(mut m,mut out,v(w,1.31,6.5),v(w,1.48,5.97),0.072,0.072,9,true)
+        m.st = brass
+        mb_cyl(mut m,mut out,v(w,2.54,6.216),v(w,1.36,5.93),0.037,0.037,8,true)
+    }
+    let hinges = [v(0.334,4.11,6.41),v(0.536,4.12,3.04),v(0.238,4.83,6.76),
+                  v(0.324,1.3,6.5),v(0.324,1.47,5.94),v(0.849,0.88,5.85)]
+    for i in 0u64..hinges.len() {
+        let h = hinges[i]
+        m.st = grey
+        salt_pin(mut m,mut out,v(0.0,h.y,h.z),h.x+0.013,0.104)
+        m.st = bright
+        salt_pin(mut m,mut out,v(0.0,h.y,h.z),h.x+0.025,0.064)
+        m.st = grey
+        salt_pin(mut m,mut out,v(0.0,h.y,h.z),h.x+0.036,0.036)
+    }
+    // Keeper plates and line clamps along the outer cheek of the boom.
+    for i in 0i32..4i32 {
+        let t = 0.1+0.26*i.to_f32()
+        let p = blend(v(-0.303,4.87,3.54),v(-0.303,4.35,6.08),t)
+        m.st = brass
+        mb_box(mut m,mut out,p,v(0.015,0.055,0.045),0)
+        m.st = grey
+        salt_pin(mut m,mut out,add(p,v(-0.018,0.0,0.0)),0.012,0.019)
+    }
+    // Wrapped bucket skin, side flanges, abraded steel runners.
+    for i in 0i32..6i32 {
+        let x = -0.812+0.3248*i.to_f32()
+        let rim = [v(x,1.01,6.13),v(x,0.78,6.36),v(x,0.56,6.44),v(x,0.31,6.4),
+                   v(x,0.096,6.24),v(x,0.042,5.96),v(x,0.042,4.91)]
+        m.st = salt_paint(0x514339)
+        mb_tube(mut m,mut out,rim,0.029,6)
+        if i==5 { continue }
+        m.st = salt_paint(0x39312c)
+        for k in 1u64..rim.len() {
+            let a = rim[k-1]
+            let b = rim[k]
+            let u = v(0.3248,0.0,0.0)
+            mb_quad(mut m,mut out,a,add(a,u),add(b,u),b)
+        }
+    }
+}
+
+priv fn salt_cab_detail(mut m: Builder,mut out: [Command]) {
+    let dark = salt_paint(0x171719)
+    m.st = dark
+    // Empty cab behind the panes, window catches, mirror and wiper.
+    mb_roundBox(mut m,mut out,v(-0.88,2.35,0.62),v(0.34,0.14,0.38),0.09)
+    mb_roundBox(mut m,mut out,v(-0.88,2.76,0.31),v(0.33,0.49,0.106),0.095)
+    mb_roundBox(mut m,mut out,v(-0.88,3.26,0.31),v(0.226,0.125,0.08),0.06)
+    mb_box(mut m,mut out,v(-0.88,2.39,1.66),v(0.51,0.127,0.124),0)
+    mb_cyl(mut m,mut out,v(-1.23,2.26,1.08),v(-1.23,2.74,1.18),0.035,0.035,7,true)
+    mb_cyl(mut m,mut out,v(-0.52,2.11,1.94),v(-1.18,2.83,1.795),0.025,0.024,6,true)
+    mb_cyl(mut m,mut out,v(-1.26,2.61,1.84),v(-1.09,3.29,1.71),0.028,0.027,6,true)
+    mb_box(mut m,mut out,v(-0.88,2.52,1.838),v(0.56,0.029,0.042),0)
+    mb_cyl(mut m,mut out,v(-1.46,3.52,1.65),v(-1.78,3.51,1.72),0.026,0.026,8,true)
+    mb_roundBox(mut m,mut out,v(-1.78,3.32,1.72),v(0.11,0.216,0.055),0.044)
+    for i in 0i32..3i32 {
+        let z = -0.38-0.965*i.to_f32()
+        mb_box(mut m,mut out,v(-1.463,2.056,z),v(0.006,0.36,0.009),0)
+        mb_box(mut m,mut out,v(-1.465,2.31,z-0.148),v(0.012,0.024,0.068),0)
+        mb_box(mut m,mut out,v(-1.476,2.04+0.13*i.to_f32(),-1.54),v(0.008,0.012,0.516),0)
+    }
+    let side = [v(-1.12,2.54,-0.4),v(-1.12,2.96,-0.4),v(-1.12,3.02,-0.46),
+                v(-1.12,3.02,-1.23),v(-1.12,2.96,-1.3),v(-1.12,2.54,-1.3)]
+    mb_tube(mut m,mut out,side,0.019,7)
+    for i in 0i32..2i32 {
+        let x = -1.448+i.to_f32()*1.14
+        m.st = salt_paint(0xbd7c17)
+        salt_plate(mut m,mut out,0.027,v(x,2.028,0.06),v(x,2.028,1.88),v(x,2.19,1.87),v(x,2.48,0.06))
+        m.st = dark
+        mb_box(mut m,mut out,v(x,2.27,0.38),v(0.046,0.042,0.089),0)
+    }
+}
+
+priv fn salt_machine(mut m: Builder,mut out: [Command]) needs { Geometry } {
+    m.xf = salt_parking()
+    salt_crawler(mut m,mut out)
+    salt_house(mut m,mut out)
+    salt_boom(mut m,mut out)
+    salt_hardware(mut m,mut out)
+    salt_cab_detail(mut m,mut out)
+}
+
+priv fn salt_digger(mut q: Size,mut vs: [Vertex],mut ix: [u32]) needs { Geometry } {
+    let count = mb_builder()
+    let empty = Vec.with_capacity<Command>(0)
+    salt_machine(mut count,mut empty)
+    let m = mb_builder()
+    let parts = Vec.with_capacity<Command>(count.count)
+    for i in 0u64..count.count {
+        parts.push(Command { op:0,skip:0,a:zero(),b:zero(),c:zero(),d:zero(),st:m.st,xf:m.xf })
+    }
+    salt_machine(mut m,mut parts)
+    assert m.count==parts.len()
+    let cmds = parts[..m.count]
+    let n = measure(cmds,true)
+    if q.v+n.v<=vs.len() && q.i+n.i<=ix.len() {
+        let size = assemble(cmds,true,mut vs[q.v..],mut ix[q.i..])
+        assert size.code==0
+        for k in q.i..q.i+n.i { ix[k] += q.v.to_u32() }
+    }
+    q.v += n.v
+    q.i += n.i
+}
+
+// Omit only distant crowns rooted in or overlapping the working area.
+priv fn salt_occupied(p: V3,r: f32) -> bool needs { Geometry } {
+    let a = scale(sub(p,salt_origin()),1.0/SALT_SCALE)
+    absolute(a.z)<60.0 && a.x>0.0 && a.x<104.0 && salt_section(a.x,a.z)>a.y-r/SALT_SCALE
+}
+
+test "salt model fits the measured buffers and lies wholly east of the walk boundary" {
+    provide { Geometry } {
+        let vs = Vec.with_capacity<Vertex>(0)
+        let ix = Vec.with_capacity<u32>(0)
+        let n = Size { code:0,v:0,i:0 }
+        meadow_salt(mut n,mut vs,mut ix)
+        assert n.v>0 && n.i>0 && n.i%3==0
+        let blank = vert(zero(),ny(1.0),0.0,0.0,salt_paint(0),trans(zero()))
+        for i in 0u64..n.v { vs.push(blank) }
+        for i in 0u64..n.i { ix.push(0) }
+        let q = Size { code:0,v:0,i:0 }
+        meadow_salt(mut q,mut vs,mut ix)
+        assert q.v==n.v && q.i==n.i
+        for i in 0u64..n.i { assert ix[i].to_u64()<n.v }
+        let contact = false
+        for k in 0u64..n.v {
+            let pt = vs[k].p
+            assert pt.x>63.0
+            if vs[k].mat==7 && pt.y<=salt_origin().y {
+                let local = scale(sub(pt,salt_origin()),1.0/SALT_SCALE)
+                assert absolute(local.y-salt_section(local.x,local.z))<0.025
+                contact = true
+            }
+        }
+        assert contact
+    }
+}

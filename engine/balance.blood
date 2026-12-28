@@ -6,6 +6,8 @@ namespace gridlock
 // the controlled player nor someone already striding gets root motion.
 @derive(Copy) @repr(C) pub struct BalanceCue {
     start: f32, travel: f32, across: i8, ahead: i8, zone: u8, strength: u8
+    // Two overlapping flinches, timed relative to the first impact at 120 Hz.
+    last_tick: u8 = 0, last_zone: u8 = 0, prior_tick: u8 = 0, prior_zone: u8 = 0
 }
 
 priv fn balance_transfer(t: f32) -> f32 { smooth(0.055,0.425,t) }
@@ -16,6 +18,20 @@ priv fn balance_step(t: f32, dt: f32) -> f32 {
 
 priv fn balance_pulse(t: f32, begin: f32, peak: f32, end: f32) -> f32 {
     smooth(begin,peak,t)*smooth(end,peak,t)
+}
+
+// A second round can turn a shoulder or buckle a knee while a planted
+// step runs its course. Never move a planted foot or restart the stride.
+priv struct BalanceFlinch { shoulder: f32 = 0.0, knee: f32 = 0.0, trunk: f32 = 0.0 }
+
+priv fn balance_flinch(mut b: BalanceFlinch, t: f32, tick: u8, zone: u8) {
+    if zone == 0 { return }
+    let pulse = balance_pulse(t-tick.to_f32()/120.0,0.0,0.052,0.13)
+    if zone == 3 { b.shoulder -= pulse }
+    else if zone == 4 { b.shoulder += pulse }
+    else if zone == 5 { b.knee -= pulse }
+    else if zone == 6 { b.knee += pulse }
+    else { b.trunk += pulse }
 }
 
 priv fn balance_aim(original: DynamicsVec, target: DynamicsVec, amount: f32) -> DynamicsVec needs { Math } {
@@ -118,7 +134,6 @@ pub fn balance_pose(mut k: PedSkeleton, cue: BalanceCue, now: f32, yaw: f32,
                           f,ahead*(0.043*catch+0.013*kick))
     shift = dyn_mul(shift,scale*(0.4+0.6*free))
     shift.y = -scale*(0.010*kick+sink*(if leg { 0.144 } else if arm { 0.068 } else { 0.118 }))*(0.58+0.42*free)
-    k.j[0] = dyn_add(base.j[0],shift)
     // Load the supporting leg before reaching sideways. On a forward
     // stumble rotate toward the trailing arm as it swings behind the body.
     let counter = if arm || leg { 0.0f32 } else { across*strength*balance_pulse(t,0.023,0.142,0.314) }
@@ -126,6 +141,16 @@ pub fn balance_pose(mut k: PedSkeleton, cue: BalanceCue, now: f32, yaw: f32,
     let stumble = if arm || leg { 0.0f32 } else { smooth(0.35,0.98,ahead) }
     let pitch = (if arm { 0.14 } else if leg { 0.34 } else { 0.26-0.13*lateral+0.23*stumble })*catch + ahead*0.145*kick
     let twist = -side*((if arm { 0.35 } else { 0.102 })*kick+(if arm { 0.20 } else { 0.095-0.51*stumble })*catch)
+    if cue.last_zone != 0 {
+        let b = BalanceFlinch {}
+        balance_flinch(mut b,t,cue.prior_tick,cue.prior_zone)
+        balance_flinch(mut b,t,cue.last_tick,cue.last_zone)
+        twist -= 0.27*b.shoulder
+        roll -= 0.135*b.shoulder + 0.11*b.knee
+        pitch += 0.14*b.trunk + 0.065*dyn_abs(b.knee)
+        shift.y -= scale*(0.059*dyn_abs(b.knee)+0.018*b.trunk)
+    }
+    k.j[0] = dyn_add(base.j[0],shift)
     let trunk = turn_mul(turn_about(up,twist),turn_mul(turn_about(f,roll),turn_about(r,-pitch)))
     let glance = if arm { -side*0.82*strength*balance_pulse(t,0.012,0.192,0.52) } else { side*0.39*stumble*catch }
     let head = turn_mul(turn_about(up,glance),

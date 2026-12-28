@@ -513,10 +513,26 @@ static const GpuMesh *gRoomMesh[ROOM_THINGS] = {};
 static float (*gStruck)(int sol, vec3 p, vec3 d, float dmg) = nullptr;  // tells the furniture about a bullet. How far to where it comes out again, or 0
 static const GpuMesh *gGuns = nullptr;  // by kind of weapon
 static_assert(PR_COUNT <= DEB_HAT && DEB_HAT + HATS <= DEB_GUN, "props and guns share the numbers");
+static gridlock_PropFixture propFixture(int kind);
+static void applyTopple(int pi, const gridlock_PropFall &r, int by);
+static gridlock_DynamicsVec propPoint(vec3 p) { return {p.x,p.y,p.z}; }
+static vec3 propVec(gridlock_DynamicsVec p) { return {p.x,p.y,p.z}; }
+static gridlock_HydrantFlow nearbyHydrant(vec3 at) {
+  if (fx.spout.empty()) return {};
+  gridlock_HydrantOutlet outlets[12];
+  int n = 0;
+  for (const auto &q : fx.spout) {
+    if (n == 12) break;
+    outlets[n++] = {propPoint(q.p), q.t};
+  }
+  const auto observer = propPoint(at);
+  return bloodCall<grid_hydrant_near>(outlets, n, &observer, gTime);
+}
 struct Debris {
   struct Bit {
     bool on = false, still = false;
-    int mesh = -1, dent = -1;
+    int mesh = -1, dent = -1, by = DR_NONE;
+    int dropId = 0;
     long dentAt = 0;
     vec3 col, c, v, w, h, off;
     quat q;
@@ -524,7 +540,7 @@ struct Debris {
   };
   Bit b[DEB_N];
   Rng r{606};  // c: middle, h: half size, off: from the mesh's origin to its middle
-  void add(int mesh, vec3 origin, quat q, vec3 off, vec3 h, float m, vec3 v, vec3 w, vec3 col, int dent) {
+  int add(int mesh, vec3 origin, quat q, vec3 off, vec3 h, float m, vec3 v, vec3 w, vec3 col, int dent, int by = DR_NONE) {
     int k = -1;
     float worst = -1;
     for (int i = 0; i < DEB_N; i++) {
@@ -541,6 +557,7 @@ struct Debris {
     Bit n;
     n.on = true;
     n.mesh = mesh;
+    n.by = by;
     n.dent = dent;
     n.dentAt = gDents.puts;
     n.col = col;
@@ -552,8 +569,9 @@ struct Debris {
     n.w = w;
     n.m = m;
     b[k] = n;
+    return k;
   }
-  void prop(int id, vec3 v, vec3 hitAt) {  // a fixture leaves the ground at speed v, struck at hitAt
+  void prop(int id, vec3 v, vec3 hitAt, int by) {  // a fixture leaves the ground at speed v, struck at hitAt
     const Prop q = W.props[id];
     const PropDef &d = PROPS[q.kind];
     vec3 h{d.r, d.h * .5f, d.r}, off{0, d.h * .5f, 0};
@@ -571,7 +589,7 @@ struct Debris {
     vec3 ax = cross(arm, v);
     float k = d.h > 2.5f ? .55f : 1.f;
     add(q.kind, q.p, face, off, h, d.mass, v * k, ax * (1.4f / (h.y * h.y + .15f)) * (d.h > 2.5f ? .8f : .35f) + r.dir() * (d.h > 2.5f ? .2f : 2.f), {1, 1, 1},
-        -1);
+        -1, by);
   }
   void step(float dt) {
     static_assert(DEB_GUN == 90 && DEB_LIMB == 19000 && DEB_CHUNK == 19100);
@@ -588,9 +606,12 @@ struct Debris {
     }
     if (!count) return;
     const auto observer = point(hero.p);
-    bloodCall<grid_debris_flight>(bodies, count, &observer, gDents.puts, DentPool::N * 2 / 5, dt);
+    const auto flow = nearbyHydrant(hero.p);
+    bloodCall<grid_debris_flight>(bodies, count, &observer, gDents.puts, DentPool::N * 2 / 5, dt, &flow);
 
-    // Query the world read-only. Pack corners only for pieces near the floor.
+    // Retire each struck fixture once. Delay allocation until every slot
+    // of this step has been written back: a full pool may recycle any slot.
+    std::vector<std::pair<gridlock_PropKick,int>> relays;
     gridlock_DebrisCorner corners[8 * DEB_N];
     int used = 0, moving = 0;
     for (int i = 0; i < count; ++i) {
@@ -598,6 +619,19 @@ struct Debris {
       if (d.expired || d.still) continue;
       ++moving;
       vec3 c = vec(d.centre), h = vec(d.half), sample{c.x, d.probe_y, c.z}, n;
+      if (d.probe_reach > 0) {
+        int solid = -1;
+        const float distance = W.ray(c, vec(d.probe_axis), d.probe_reach, true, &solid);
+        const int id = solid >= 0 ? W.sol[solid].prop : -1;
+        if (id >= 0) {
+          const auto f = propFixture(W.props[id].kind);
+          const auto hit = bloodCall<grid_prop_relay>(&d, distance, id, &f);
+          if (hit.id >= 0) {
+            W.breakProp(hit.id);
+            relays.emplace_back(hit, slots[i]->by);
+          }
+        }
+      }
       if (W.collide(sample, .12f, .25f, .3f, n)) {
         c += vec3{sample.x - c.x, 0, sample.z - c.z};
         d.centre = point(c);
@@ -630,7 +664,7 @@ struct Debris {
         o.dent = gDents.put(copy.d);
         o.dentAt = gDents.puts;
       }
-      if (o.still) continue;
+      if (o.still && d.still) continue;  // Water can wake a dormant slot before the contact pass.
       r.s = d.seed;
       if (d.burst) fx.burst(o.c, vec(d.burst_v), 4, .5f, {.150f, .0035f, .0045f}, .97f, .006f, Fx::BLOOD, 9.8f, .9f);
       o.c = vec(d.centre);
@@ -655,6 +689,7 @@ struct Debris {
       }
       o.c.y = d.settled_y;
     }
+    for (const auto &[hit,by] : relays) applyTopple(hit.id, hit.fall, by);
   }
   // A moving car kicks what lies in its way.
   void kick(const Shell &s) {
@@ -930,13 +965,12 @@ static void resolve(std::vector<Hit> &hits, float dt) {
 
 // Speed at which each kind of street furniture gives way to a 1700 kg car; a lighter thing needs more.
 static gridlock_PropFixture propFixture(int kind) {
+  static_assert(PR_TRASH == 5 && PR_SAWHORSE == 9 && PR_AFRAME == 19);
   static_assert(PR_COUNT == 45 && PR_LAMP == 0 && PR_SIGNAL == 1 && PR_HYDRANT == 2 && PR_NEWSBOX == 4 &&
                 PR_PHONE == 6 && PR_CONE == 8 && PR_SIGNAL_B == 22 && PR_SIGPOLE == 23 && PR_NEWS2 == 24 &&
                 PR_NEWS4 == 26 && PR_CART == 29 && PR_HGLASS == 41);
   return {kind, PROPS[kind].mass, PROPS[kind].h};
 }
-static gridlock_DynamicsVec propPoint(vec3 p) { return {p.x,p.y,p.z}; }
-static vec3 propVec(gridlock_DynamicsVec p) { return {p.x,p.y,p.z}; }
 
 static bool gives(int kind, float v, float m, float *lim = nullptr) {
   const auto f = propFixture(kind);
@@ -948,9 +982,9 @@ static bool gives(int kind, float v, float m, float *lim = nullptr) {
 static void applyTopple(int pi, const gridlock_PropFall &r, int by) {
   const vec3 base = W.props[pi].p, at = propVec(r.at);
   W.breakProp(pi);
-  debris.prop(pi, propVec(r.debris), at);
+  debris.prop(pi, propVec(r.debris), at, by);
   gEvents.push(EV_PROP, at, r.speed, pi, by);
-  noiseAt(r.heavy ? SX_CRASH : SX_THUD, at, r.volume, r.pitch);
+  noiseAt(r.heavy ? SX_CRASH : r.clang ? SX_CLANK : SX_THUD, at, r.volume, r.pitch);
   if (r.sparks) fx.sparks(at, propVec(r.spark_v), r.sparks);
   if (r.geyser) fx.geyser(base);
   for (int i = 0; i < r.groups; ++i)
@@ -962,6 +996,31 @@ static void topple(int pi, vec3 at, vec3 n, float v, vec3 vc, int by) {
   const auto f = propFixture(W.props[pi].kind);
   const auto p = propPoint(at), normal = propPoint(n), speed = propPoint(vc);
   applyTopple(pi, bloodCall<grid_prop_topple>(&f, &p, &normal, v, &speed), by);
+}
+static gridlock_BootImpact bootProp(vec3 origin, vec3 forward, float reach) {
+  int solid = -1;
+  const float distance = W.ray(origin, forward, reach, true, &solid);
+  const int id = solid >= 0 ? W.sol[solid].prop : -1;
+  const auto f = id >= 0 ? propFixture(W.props[id].kind) : gridlock_PropFixture{};
+  const auto p = propPoint(origin), dir = propPoint(forward);
+  gridlock_BootPiece pieces[DEB_N];
+  int count = 0;
+  for (int i = 0; i < DEB_N; ++i) {
+    const auto &b = debris.b[i];
+    if (b.on) pieces[count++] = {i, b.mesh, propPoint(b.c), b.m, b.h.x};
+  }
+  const auto hit = bloodCall<grid_prop_boot>(&p, &dir, distance, id, &f, pieces, count);
+  if (hit.fixture >= 0) applyTopple(hit.fixture, hit.fall, DR_PLAYER);
+  if (hit.slot >= 0) {
+    auto &b = debris.b[hit.slot];
+    b.by = DR_PLAYER;
+    b.v = propVec(hit.fall.debris);
+    b.w = propVec(hit.spin);
+    b.still = false;
+    b.rest = 0;
+    noiseAt(hit.fall.clang ? SX_CLANK : SX_THUD, b.c, hit.fall.volume, hit.fall.pitch);
+  }
+  return hit;
 }
 // Feet, boards and bicycle wheels kick traffic cones over.
 static void kickCones(vec3 p, vec3 v, int by) {
@@ -3973,7 +4032,8 @@ inline void Garage::draw(const Snap &s, const View &vw) {
     const uint32_t PARTS = 0xff | 1u << VP_LAMP_L | 1u << VP_LAMP_R, PANES = 15u << VP_GLASS_F;
     const CarArt::Lod &g = A.lod[k][l];
     const int odd = l == 0 && k <= VK_SUV && k != VK_CAB && (id >> 12 & 31) == 0 ? VP_DOOR_FL + (id >> 17 & 3) : -1;
-    const bool apart = (gone | o.loose) & PARTS || odd >= 0 || fabsf(o.door) > .01f || (k == VK_NSX && L & VL_HEAD && Z < 60);  // odd: one door from the scrapyard in another colour
+    const bool lift = k==VK_TRUCK && s.delivery.active && at==s.delivery.truck && o.gen==uint32_t(s.delivery.gen);
+    const bool apart = lift || (gone | o.loose) & PARTS || odd >= 0 || fabsf(o.door) > .01f || (k == VK_NSX && L & VL_HEAD && Z < 60);  // odd: one door from the scrapyard in another colour
     if (l && Z > 60 && !apart && !(gone >> VP_WHEEL_FL & 15)) {
       R.inst(&A.mids[k], X, tint, row);
       continue;
@@ -3981,6 +4041,10 @@ inline void Garage::draw(const Snap &s, const View &vw) {
     const bool rearInLid = Hang::hatch(k) || k == VK_VAN;
     const int swung = fabsf(o.door) > .01f ? (o.door * driverSide(k) < 0 ? VP_DOOR_FL : VP_DOOR_FR) : -1;  // door: above 0 the driver's, below it the other
     auto place = [&](int i) {
+      if (lift && i==VP_TRUNK) {
+        const vec3 h=A.pivot[k][i];
+        return X*mTrans(h)*mQuat(qaxis({0,0,1},s.delivery.rig.hatch))*mTrans(-h);
+      }
       if (i == swung) {
         vec3 h = A.pivot[k][i];
         return X * mTrans(h) * mQuat(qaxis({0, 1, 0}, 1.12f * o.door * driverSide(k))) * mTrans(-h);

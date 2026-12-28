@@ -45,7 +45,7 @@ pub fn melee_swing(offset: HealthPoint, yaw: f32, combo: i32, continuing: bool,
     impulse: HealthPoint = HealthPoint { x: 0.0, y: 0.0, z: 0.0 }
     target: i32 = -1, reach: f32, force: f32 = 0.0, damage: f32 = 0.0
     pitch: f32 = 1.0, hold: f32 = 0.0, rumble: f32 = 0.0, shake: f32 = 0.0
-    thud: bool = false
+    thud: bool = false, boot_y: f32 = 0.0
 }
 
 // A contact is resolved against the live crowd at impact time. Strictly
@@ -69,7 +69,8 @@ pub fn melee_blow(position: HealthPoint, yaw: f32, people: [MeleeBody],
         }
     }
     if a.target < 0 {
-        // Only now does the host trace the vehicle and then the wall.
+        // A low kick can meet an object below the usual vehicle/wall ray.
+        if kick { a.boot_y = 0.41 }
         a.damage = if bat { 0.03 } else { 0.008 }
         a.pitch = if bat { 1.2 } else { 1.0 }
         a.shake = 0.08

@@ -1,0 +1,67 @@
+namespace mesh
+
+// The same travelling front reaches every root, including those outside the
+// view. Sampling a function of absolute time avoids per-frame integration,
+// tile history and a restart after a turn. The first pulse follows the clip.
+@derive(Copy) @repr(C) pub struct MeadowWind { push: f32, drift: f32 }
+
+priv fn meadow_air(seconds: f32) -> MeadowWind needs { Geometry } {
+    let cycle = lower_cell(seconds/13.0)
+    let offset = if cycle==0 { 2.55f32 } else { 0.65+4.4*soil_hash(cycle,17) }
+    let duration = if cycle==0 { 1.0f32 } else { 0.79+0.46*soil_hash(43,cycle) }
+    let power = if cycle==0 { 1.0f32 } else { 0.61+0.46*soil_hash(cycle,51) }
+    let time = (seconds-13.0*cycle.to_f32()-offset)/duration
+    if time<=0.0 || time>=3.65 { return MeadowWind { push:0.0,drift:0.0 } }
+
+    // Two distinct crests, recoil between them and a small fading wake.
+    let surge = ease(0.0,0.64,time)*ease(1.13,0.71,time)
+    let recoil = ease(0.82,1.15,time)*ease(1.43,1.19,time)
+    let second = ease(1.16,1.61,time)*ease(2.07,1.69,time)
+    let wake = ease(1.99,2.38,time)*ease(2.78,2.43,time)
+    let rebound = ease(2.5,2.79,time)*ease(3.65,2.83,time)
+    let gust = surge+(0.47+0.32*soil_hash(cycle,83))*second+0.29*wake
+    let spring = rebound*Geometry.cos(10.2*(time-2.79))
+    let push = power*(gust-0.228*recoil-0.14*spring)
+    let drift = push*(0.14+0.28*(soil_hash(cycle,19)-0.5))+power*0.095*gust*Geometry.sin(5.2*time)
+    MeadowWind { push,drift }
+}
+
+// 32 samples/s across the full projection of the 192 m vegetation square.
+// The renderer interpolates between samples and delays flexible stems locally.
+@export("grid_meadow_wind")
+pub fn grid_meadow_wind(time: f32,mut out: [MeadowWind]) needs { Geometry } {
+    for k in 0u64..out.len() {
+        out[k] = meadow_air(time+(k.to_f32()-1024.0)/32.0)
+    }
+}
+
+test "meadow wind passes once, springs back and varies without jumps" {
+    provide { Geometry } {
+        assert meadow_air(2.2).push==0.0
+        assert meadow_air(3.2).push>0.95
+        assert meadow_air(3.72).push<0.0
+        assert meadow_air(4.2).push>0.43
+        assert meadow_air(4.9).push>0.24
+        assert meadow_air(5.35).push<0.0
+        assert meadow_air(6.3).push==0.0
+        let last = 0.0f32
+        let gusts = 0i32
+        let peak = 0.0f32
+        let weakest = 1.2f32
+        let strongest = 0.0f32
+        for i in 0i32..7800i32 {
+            let w = meadow_air(i.to_f32()/60.0)
+            assert absolute(w.push-last)<0.09
+            assert w.push<1.1 && w.push> -0.26
+            peak = larger(peak,w.push)
+            if i%780==779 {
+                if peak>0.6 { gusts += 1 }
+                weakest = smaller(weakest,peak)
+                strongest = larger(strongest,peak)
+                peak = 0.0
+            }
+            last = w.push
+        }
+        assert gusts==10 && strongest-weakest>0.1
+    }
+}

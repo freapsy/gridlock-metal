@@ -46,6 +46,7 @@ priv const HEAR_CIVILIANS: i32 = 72
     actor: i32 = -1
     damage: f32 = 0.0
     police_witness: bool = false
+    describe_car: bool = false
 }
 
 priv fn hear_once(mut a: PursuitAlert, slot: u64, delay: f32) -> bool {
@@ -103,6 +104,7 @@ priv fn hear_incident(mut a: PursuitAlert, mut actors: [PursuitActor], row: Purs
         a.armed = 10.0
         if hear_once(mut a, 1, 1.5) { r.first = PursuitCharge { stars: 0.3, least: 2 } }
     } else if e.kind == HEAR_JACK {
+        r.describe_car = row.vehicle // the driver may still be getting out
         r.first = PursuitCharge { stars: 0.9, least: 1 }
         if row.vehicle && row.cruiser { r.second = PursuitCharge { stars: 0.5, least: 2, certain: true } }
     } else if e.kind == HEAR_ENTER && row.vehicle && row.cruiser && !row.stolen {

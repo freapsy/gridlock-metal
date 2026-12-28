@@ -21,6 +21,18 @@ priv fn steer_beyond(x: f32, dead: f32) -> f32 {
 pub fn steer_step(wb: f32, grip: f32, limit: f32, turn: f32, sp: f32, side: f32,
                   gear: i32, previous: f32, input: f32, faint: f32, time: f32,
                   id: i32, dt: f32) -> Steering needs { Math } {
+    steer_rack(wb, grip, limit, turn, sp, side, gear, previous, input, faint, time, id, dt, false)
+}
+
+// Positive beta means the car is travelling to the right of its nose.
+// Steering right in that case follows the slide and reduces the slip angle.
+priv fn steer_counter(beta: f32, input: f32) -> f32 {
+    smooth(0.055, 0.22, steer_abs(beta)) * clamp(steer_sign(beta) * input, 0.0, 1.0)
+}
+
+priv fn steer_rack(wb: f32, grip: f32, limit: f32, turn: f32, sp: f32, side: f32,
+                   gear: i32, previous: f32, input: f32, faint: f32, time: f32,
+                   id: i32, dt: f32, player: bool) -> Steering needs { Math } {
     let speed = Math.sqrt(sp.fma(sp, side * side))
     let beta = if speed > 3.0 && gear > 0 {
         Math.atan2(side, sp) * clamp((speed - 3.0) / 5.0, 0.0, 1.0)
@@ -40,6 +52,26 @@ pub fn steer_step(wb: f32, grip: f32, limit: f32, turn: f32, sp: f32, side: f32,
     }
     let returning = steer_abs(want) < steer_abs(previous) || want * previous < 0.0
     let quick = (if returning { 12.0f32 } else { 7.2f32 }) * turn
+    if player && sp > 3.0 && gear > 0 {
+        // Feather a short full-lock tap at speed. Once the rack is loaded,
+        // restore normal response so a held key still gets the whole corner.
+        let fast = smooth(10.0, 28.0, sp)
+        let settled = fast * (1.0 - smooth(0.04, 0.14, steer_abs(beta)))
+        if returning { quick *= 1.0 + 0.5 * settled }
+        else {
+            // Compress large commands progressively so small stick inputs
+            // keep their response and more stick never yields less lock.
+            let loaded = smooth(0.08, 0.58, steer_abs(previous) / lock)
+            let reach = maxf(0.0, steer_abs(want) / lock - 0.15)
+            quick /= 1.0 + 2.0 * reach * (1.0 - loaded) * settled
+        }
+
+        // A deliberate correction needs lock now, before the rear swings
+        // through. Let go and the ordinary self-centring takes over.
+        let counter = steer_counter(beta, command)
+        quick *= 1.0 + 1.35 * counter
+        want = clamp(want + 0.33 * beta * counter, -limit, limit)
+    }
     let target = (previous - want).fma(Math.exp(-quick * dt), want)
     let steer = previous + clamp(target - previous, -9.0 * dt, 9.0 * dt)
     Steering { steer: steer, speed: speed, beta: beta }
@@ -50,5 +82,42 @@ test "steering obeys rack speed and disables sideslip assistance in reverse" {
         let s = steer_step(2.5, 1.0, 0.65, 1.4, -4.0, 3.0, 0, -0.65, 1.0, 0.0, 0.0, 1, 0.01)
         assert s.beta == 0.0 && s.speed == 5.0
         assert s.steer >= -0.561 && s.steer <= -0.559
+    }
+}
+
+test "player steering feathers highway taps without losing sustained lock or reverse control" {
+    provide { Math } {
+        let player = 0.0f32
+        let traffic = 0.0f32
+        let dt = 1.0f32 / 120.0
+        for tick in 0..120 {
+            player = steer_rack(2.98, 1.02, 0.6, 1.0, 30.0, 0.0, 3, player, 1.0, 0.0, 0.0, 0, dt, true).steer
+            traffic = steer_step(2.98, 1.02, 0.6, 1.0, 30.0, 0.0, 3, traffic, 1.0, 0.0, 0.0, 0, dt).steer
+            if tick == 11 { assert player > 0.015 && player < traffic * 0.65 }
+        }
+        assert player > 0.10 && steer_abs(player - traffic) < 0.001
+        let back = steer_rack(2.98, 1.02, 0.6, 1.0, -6.0, 4.0, 0, 0.0, 1.0, 0.0, 0.0, 0, dt, true)
+        assert back.steer == steer_step(2.98, 1.02, 0.6, 1.0, -6.0, 4.0, 0, 0.0, 1.0, 0.0, 0.0, 0, dt).steer
+    }
+}
+
+test "player steering catches a slide in either direction and leaves normal cornering alone" {
+    assert steer_counter(-0.4, -1.0) == 1.0 && steer_counter(0.4, 1.0) == 1.0
+    assert steer_counter(0.4, -1.0) == 0.0 && steer_counter(-0.4, 1.0) == 0.0
+    assert steer_counter(-0.04, -1.0) == 0.0 && steer_counter(0.4, 0.25) == 0.25
+}
+
+test "player steering preserves fine stick movements and orders the whole input range" {
+    provide { Math } {
+        let last = 0.0f32
+        for i in 1..101 {
+            let input = i.to_f32() * 0.01
+            let wheel = steer_rack(2.98, 1.02, 0.6, 1.0, 30.0, 0.0, 3, 0.0, input, 0.0, 0.0, 0, 0.01, true)
+            if i == 10 {
+                assert wheel.steer == steer_step(2.98, 1.02, 0.6, 1.0, 30.0, 0.0, 3, 0.0, input, 0.0, 0.0, 0, 0.01).steer
+            }
+            assert wheel.steer > last
+            last = wheel.steer
+        }
     }
 }

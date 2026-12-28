@@ -3,7 +3,7 @@ CXX = clang++ -std=c++17 -arch arm64 -mmacosx-version-min=15.0
 BLOOD ?= blood
 FW = -framework Cocoa -framework OpenGL -framework CoreText -framework CoreGraphics -framework AudioToolbox -framework Metal -framework MetalFX \
      -framework QuartzCore -framework ImageIO -framework GameController -framework CoreHaptics -framework IOKit -lcompression
-GAME = gridlock.cpp $(wildcard *.h src/*.h src/*.inc src/hero_*.bin src/hero_*.jpg src/frau_*.bin src/frau_*.jpg)
+GAME = gridlock.cpp src/cabin_sky.bin $(wildcard *.h src/*.h src/*.inc src/hero_*.bin src/hero_*.jpg src/frau_*.bin src/frau_*.jpg)
 HOST = -iquote build -iquote . -iquote src -include runtime.h
 SYS = build/gfx_metal.o build/pad.o build/rubble.o build/libJolt.a build/grid.a
 TESTS = $(patsubst tests/%.cpp,build/%,$(wildcard tests/*.cpp))
@@ -16,6 +16,8 @@ app: build/game
 	cp build/game "$(APP)/Contents/MacOS/gridlock"
 	cp Info.plist "$(APP)/Contents/Info.plist"
 	cp Gridlock.icns assets/*.bin assets/*.jpg "$(APP)/Contents/Resources/"
+	rm -f "$(APP)/Contents/Resources/street-voices.bin"
+	if [ -n "$(STREET_VOICES)" ]; then cp "$(STREET_VOICES)" "$(APP)/Contents/Resources/street-voices.bin"; fi
 	mkdir -p "$(APP)/Contents/Resources/rooms"
 	cp assets/rooms/*.json "$(APP)/Contents/Resources/rooms/"
 	ditto LICENSES "$(APP)/Contents/Resources/LICENSES"
@@ -47,6 +49,8 @@ build/libJolt.a: $(JOLT:third_party/jolt/%.cpp=build/jolt/%.o)
 	ar rcs $@ $^
 build/rubble.o: src/rubble.cpp src/rubble.h
 	$(CXX) -O2 -DNDEBUG -Ithird_party/jolt -c $< -o $@
+build/gfx_metal.o: src/gfx_metal.mm src/gfx.h src/meadow_metal.inc src/meadow_shader.inc build/grid.h runtime.h
+	$(CXX) $(HOST) -O2 -fobjc-arc -c $< -o $@
 build/%.o: src/%.mm src/gfx.h src/pad.h
 	$(CXX) -O2 -fobjc-arc -c $< -o $@
 # The M4 car benchmark should use the release host's optimization level.

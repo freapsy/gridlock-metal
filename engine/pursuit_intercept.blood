@@ -1,0 +1,125 @@
+namespace gridlock
+
+@repr(C) pub struct PursuitBearing {
+    last: DynamicsVec, velocity: DynamicsVec, road: i32, along: f32
+    unseen: f32, talk: f32, mapped: u64
+}
+@repr(C) pub struct PursuitIntercept {
+    target: DynamicsVec, talk: f32, slot: i32 = -1, road: i32 = -1
+    duration: f32 = 0.0, radio: bool = false
+}
+
+// Only on the first search tick. Reuse the roadblock walk over straight
+// exits, but leave the road intact and send one existing car under power.
+// No current player coordinates, turn input or post-sighting velocity here.
+@export("grid_pursuit_intercept")
+pub fn pursuit_intercept(b: PursuitBearing, rows: [PursuitRank], roads: [StreetRoad],
+                         nodes: [StreetNode], exits: [i32], spans: [PilotSpan], marks: [PilotMark])
+                         -> PursuitIntercept needs { Math } {
+    let order = PursuitIntercept { target:b.last, talk:b.talk }
+    if b.road < 0 || b.road.to_u64() >= b.mapped || b.mapped > roads.len() ||
+       roads.len() != spans.len() || rows.len() > 14 || b.unseen < 1.2 { return order }
+    let velocity = ped_flat(b.velocity)
+    let speed = contact_length(velocity)
+    if speed < 10.0 { return order }
+    let ahead = clamp(speed * 5.0, 65.0, 115.0)
+    let site = dispatch_site(b.road,b.along,ahead,velocity,roads,nodes,exits,spans,marks)
+    if site.leg < 0 || site.width < 6.0 { return order }
+    let i = (site.leg >> 1).to_u64()
+    if i >= b.mapped { return order }
+    let lane = plan_at(marks,spans[i],roads[i].length,site.leg,site.along)
+    let target = pose_offset(lane.p,plan_side(lane.tangent),spans[i].width-2.0)
+    let distance = dyn_dot(dyn_sub(target,b.last),contact_unit(velocity))
+    let remaining = distance/speed - b.unseen
+    if distance < 40.0 || remaining < 1.0 { return order }
+
+    // Reject a hopeless sprint from behind, or a car on another deck.
+    // The lead and a unit already checking a caller keep their assignments.
+    let best = minf(125.0, (remaining + 1.0) * 22.0)
+    for k in 0u64..rows.len() {
+        let car = rows[k]
+        if !car.eligible || car.rank < 1 || car.tip_time > 0.0 || car.unavailable || car.jams > 2 { continue }
+        let delta = dyn_sub(car.position,target)
+        if dyn_abs(delta.y) > 5.0 { continue }
+        let gap = contact_length(delta)
+        if gap < best {
+            best = gap
+            order.slot = k.to_i32()
+        }
+    }
+    if order.slot < 0 { return order }
+    order.target = target
+    order.road = i.to_i32()
+    order.duration = clamp(remaining + 2.5, 4.0, 8.0)
+    order.radio = b.talk <= 0.0
+    if order.radio { order.talk = 6.0 }
+    order
+}
+
+test "dispatch predicts only once on losing a confirmed car at three stars" {
+    let q = PursuitShift { unseen:1.21, known:41 }
+    assert pursuit_shift(mut q,0.02,2,false,false,false,0.0,0.0) && !q.predict
+    q.known = 0
+    assert pursuit_shift(mut q,0.02,3,false,false,false,0.0,0.0) && !q.predict
+    q.known = 41
+    assert pursuit_shift(mut q,0.02,3,false,false,false,0.0,0.0) && q.predict && q.reorder
+    q.unseen = 1.23
+    assert pursuit_shift(mut q,0.02,3,false,false,false,0.0,0.0) && !q.predict
+}
+
+test "an existing backup covers the outside lane beyond the junction without moving the lead" {
+    provide { Math } {
+        let start = DynamicsVec {x:0.0,y:0.0,z:0.0}
+        let corner = DynamicsVec {x:80.0,y:0.0,z:0.0}
+        let end = DynamicsVec {x:280.0,y:0.0,z:0.0}
+        let roads = [StreetRoad {length:80.0,speed:14.0,node:[0,1],
+            heading:[StreetAxis {x:1.0,z:0.0},StreetAxis {x:-1.0,z:0.0}],legal:[true;2],split:false};2]
+        roads[1].length = 200.0
+        roads[1].node = [1,2]
+        let nodes = [StreetNode {position:corner,rx:7.0,rz:7.0,first:0,count:2};3]
+        let exits = [1i32,2]
+        let spans = [PilotSpan {first:0,count:2,width:5.0},PilotSpan {first:2,count:2,width:5.0}]
+        let marks = [PilotMark {p:start,distance:0.0},PilotMark {p:corner,distance:80.0},
+                     PilotMark {p:corner,distance:0.0},PilotMark {p:end,distance:200.0}]
+        let b = PursuitBearing {last:DynamicsVec {x:15.0,y:0.0,z:0.0},velocity:DynamicsVec {x:20.0,y:0.0,z:0.0},
+            road:0,along:15.0,unseen:1.21,talk:0.0,mapped:2}
+        let rows = [PursuitRank {position:start,eligible:true,rank:0},
+                    PursuitRank {position:corner,eligible:true,rank:1},
+                    PursuitRank {position:end,eligible:true,rank:2}]
+        let cut = pursuit_intercept(b,rows,roads,nodes,exits,spans,marks)
+        assert cut.slot == 1 && cut.road == 1 && cut.radio && cut.talk == 6.0
+        assert dyn_abs(cut.target.x-115.0) < 0.01 && cut.target.z == 3.0
+        assert cut.duration > 6.0 && cut.duration < 7.0
+        rows[1].tip_time = 3.0
+        assert pursuit_intercept(b,rows,roads,nodes,exits,spans,marks).slot == -1
+        rows[1].tip_time = 0.0
+        b.velocity = start
+        assert pursuit_intercept(b,rows,roads,nodes,exits,spans,marks).slot == -1
+        b.velocity.x = 20.0
+        b.talk = 1.0
+        assert !pursuit_intercept(b,rows,roads,nodes,exits,spans,marks).radio
+        spans[1].width = 2.5
+        assert pursuit_intercept(b,rows,roads,nodes,exits,spans,marks).slot == -1
+    }
+}
+
+test "the intercept holds briefly and ends on timeout, jam or fresh sight" {
+    provide { Math } {
+        let s = PursuitDrive {stars:3,rank:1,target_time:5.5,target_distance:55.0,
+            dt:0.02,unseen:1.3,intercept:true,distance:40.0,passenger_gun:true}
+        let drive = pursuit_drive(s)
+        assert drive.intercept && drive.top > 20.0 && !drive.brake && !drive.renew
+        s.target_distance = 3.5
+        let wait = pursuit_drive(s)
+        assert wait.intercept && wait.brake && wait.check_sight && !wait.shoot && !wait.exit
+        s.jams = 3
+        assert pursuit_drive(s).renew && !pursuit_drive(s).intercept
+        s.jams = 0
+        s.target_time = 0.01
+        assert pursuit_drive(s).renew && !pursuit_drive(s).brake
+        s.target_time = 2.0
+        s.unseen = 0.0
+        let seen = pursuit_drive(s)
+        assert !seen.intercept && !seen.searching && seen.target_time == 0.0
+    }
+}

@@ -123,6 +123,15 @@ SAY(L_GRATEFUL, "You're an angel!", "Oh, thank you! THANK you!", "My hero! Here,
 SAY(L_ROW, "Say that again!", "You scratched my CAR!", "That was MY cab!", "You want some? Huh?", "I had the right of way!");
 SAY(L_THANKS, "Thanks, bub.", "Watch your step.", "'Scuse me.", "Pardon.", "Comin' through.")
 SAY(L_SPLASH, "He went IN!", "In the HUDSON?! Oh, buddy, no.", "Man overboard!", "You're gonna need shots for that.", "Hope he can swim!")
+// Direct street encounters, grouped by the recorded voice events.
+SAY(L_SOC_HELLO, "Well, hey there.", "Hey, how's life?", "Going my way?", "Hey, you good?", "How's your day going?", "Well, look at you!", "What's new with you?")
+SAY(L_SOC_AGAIN, "Didn't I just see you?", "Back so soon?", "Twice in one day!", "Hey, you're becoming a regular.", "You practically live here now.")
+SAY(L_SOC_WARM, "Looking sharp today!", "Hey, nice haircut.", "You clean up pretty good.", "Okay, I see you!", "That color looks good on you.", "Those shoes are amazing.")
+SAY(L_SOC_BYE, "Have a good one.", "Catch you later.", "All right, I gotta run.", "See you around!", "Stay out of trouble!", "Take care of yourself.")
+SAY(L_SOC_BUMP, "I remember that shoulder.", "Give me a little room this time.", "Still in a hurry?", "You again? Watch it this time.", "Great, my favorite pedestrian.")
+SAY(L_SOC_CAR, "Hey, you nearly ran me over!", "Oh good, you found the brakes.", "Still driving like a maniac?", "Stay away from me with that car.", "I hope you're walking today.")
+SAY(L_SOC_THREAT, "I remember you. Get away!", "Oh God, it's you.", "No, please. Not again.", "Stay back! I know what you did!", "I'm not going through this again.")
+SAY(L_SOC_SHOVE, "Again? Seriously?", "Quit pushing me!", "All right, that's enough!", "Are we gonna do this all day?", "Stop touching me!", "Give it a rest already!")
 #undef SAY
 // ---- where people walk -------------------------------------------------------
 // Straight stretches of pavement, crosswalks, park paths, the bridge's walkways and the plaza, joined at nodes. Every link exists twice, once for each
@@ -536,7 +545,8 @@ enum Hold {
   HD_FOLD,
   HD_LIMP, HD_LEG_L, HD_LEG_R, HD_ARM_L, HD_ARM_R,
   HD_BRACE,  // both hands on the car at NpcS::pet
-  HD_TRUNK  // both hands on a wound in the belly or the ribs
+  HD_TRUNK,  // both hands on a wound in the belly or the ribs
+  HD_FILM
 };                                                                       // DIVE: rolling out of the way, NpcS::a seconds into it. DANCE: b which dance
 enum KitBits { KT_UMBRELLA = 1, KT_DOG = 2, KT_PRAM = 4, KT_LEFT = 8 };  // LEFT: the right hand is loaded, so gestures use the left
 
@@ -558,7 +568,8 @@ struct Wardrobe {
   const Look &operator[](int i) const { return l[i & (N - 1)]; }
 };  // worn: when somebody last had it on, so that a replay finds it
 static Wardrobe gWardrobe;
-static void dropThing(Mesh o, vec3 p, quat q, float m, vec3 v) {
+struct DroppedBag { int slot = -1, id = 0; };
+static int dropThing(Mesh o, vec3 p, quat q, float m, vec3 v) {
   const int k = gHats.at++ % HATS;
   for (auto &b : debris.b)
     if (b.mesh == DEB_HAT + k) b.on = false;
@@ -567,13 +578,17 @@ static void dropThing(Mesh o, vec3 p, quat q, float m, vec3 v) {
   gHats.m[k] = std::move(o), gHats.fresh[k] = true;
   const vec3 h = (hi - lo) * .5f;
   Rng &r = debris.r;
-  debris.add(DEB_HAT + k, p, q, (lo + hi) * .5f, {std::max(h.x, .012f), std::max(h.y, .012f), std::max(h.z, .012f)}, m, v * .7f + r.dir() * .3f, r.dir() * 2.5f, {1, 1, 1}, -1);
+  return debris.add(DEB_HAT + k, p, q, (lo + hi) * .5f, {std::max(h.x, .012f), std::max(h.y, .012f), std::max(h.z, .012f)}, m, v * .7f + r.dir() * .3f, r.dir() * 2.5f, {1, 1, 1}, -1);
 }
 template <class I>
-static void letGo(Look &L, I &lk, int &hold, const Skel &s, float yaw, vec3 v) {  // struck by a bullet or knocked down, nobody keeps hold of what he carries
+static void letGo(Look &L, I &lk, int &hold, const Skel &s, float yaw, vec3 v, DroppedBag &bag) {  // struck by a bullet or knocked down, nobody keeps hold of what he carries
   const quat q = qaxis({0, 1, 0}, -yaw);
   const bool call = hold == HD_CALL || hold == HD_TEXT;
-  if (L.bag == 2 || L.bag == 3) dropThing(heldAlone(L, 0), s.j[J_HAR] - vec3{0, .08f, 0}, q, 3, v), L.bag = 0;
+  if (L.bag == 2 || L.bag == 3) {
+    bag.slot = dropThing(heldAlone(L, 0), s.j[J_HAR] - vec3{0, .08f, 0}, q, 3, v);
+    bag.id = debris.b[bag.slot].dropId = gHats.at;
+    L.bag = 0;
+  }
   if (L.hold || call) dropThing(heldAlone(L, call ? 1 : L.hold), s.j[J_HAL], q, .15f, v);
   if (call) hold = HD_NONE;
   L.hold = 0;
@@ -713,7 +728,7 @@ static Skel pedestrianClip(const NpcS &n, const Look &L, const Snap &s) {
 // The same compact cue travels with the actor, the hit test and the replay.
 // Incoming impulses are world vectors. Keep the impact in body space even
 // if the actor turns while recovering.
-static_assert(sizeof(gridlock_BalanceCue)==12);
+static_assert(sizeof(gridlock_BalanceCue)==16);
 static_assert(PK_RUN==3 && HD_DIVE==12);
 static void recordBalance(NpcS &o, const gridlock_BalanceCue &c, float now) {
   if (!c.zone) return;
@@ -738,6 +753,12 @@ static Skel personSkel(const NpcS &n, const Look &L, const Snap &s) {
   if (n.balance.zone) {
     auto pose=__builtin_bit_cast(gridlock_PedSkeleton,k);
     bloodCall<grid_balance_ped_pose>(&pose,&n.balance,s.t,n.yaw,L.scale,n.speed,L.fem,n.pose,n.hold,n.item);
+    k=__builtin_bit_cast(Skel,pose);
+  }
+  if (s.delivery.carry && n.id==s.delivery.actor) {
+    auto pose=__builtin_bit_cast(gridlock_PedSkeleton,k);
+    auto dp=__builtin_bit_cast(gridlock_DynamicsVec,n.p), df=__builtin_bit_cast(gridlock_DynamicsVec,yawDir(n.yaw));
+    bloodCall<grid_deli_pose>(&pose,&dp,&df,L.scale);
     k=__builtin_bit_cast(Skel,pose);
   }
   // Preserve physics-driven joints, prop contacts and authored interactions.
@@ -870,6 +891,11 @@ static void carry(MB &b, const NpcS &n, const Look &L, const Skel &k, const Snap
         b.cyl(c - Rt * .080f + U * .014f, c + Rt * .080f + U * .014f, .015f, .015f, 6);
         b.st = S(0xe0b020, M_PLAIN, .4f);
         b.cyl(c - Rt * .060f + U * .029f, c + Rt * .060f + U * .029f, .004f, .004f, 4);
+        break;
+      }
+      case HD_FILM: {
+        const auto a = __builtin_bit_cast(mesh_V3, j[J_HAL]), d = __builtin_bit_cast(mesh_V3, j[J_HAR]);
+        NightMesh::put<grid_placed_filmPhone>(b, 0, &a, &d, n.yaw);
         break;
       }
       case HD_CAMERA: {
@@ -1085,15 +1111,22 @@ struct Life {
     AC_WATCH,
     AC_COPS,
     AC_MAP,
-    AC_REST
+    AC_REST,
+    AC_FILM
   };
   struct Npc {
+    uint32_t voiceRole = 0;  // civilian, officer, armed crew
+    gridlock_EmergencyVoice emergency{};
     float braceT = 0;
     int braceCar = -1;  // holding on to this car after a bump
     bool thief = false;  // runs with somebody else's purse
+    DroppedBag droppedBag;
     int town = -1;       // which of the small map's ten
     int foe = -1;        // fights this passer-by instead of the player
     bool guest = false;  // keeps the seat he was given until something happens (interiors.h)
+    bool nightOwl = false;  // chosen on arrival, stable for this person's lifetime
+    bool retail = false;    // a shop counter, not a hotel or dispatch desk
+    gridlock_CounterVoice counter{};
     bool clerk = false;  // sells across a counter, with empty hands
     bool on = false;
     int id = 0;
@@ -1105,7 +1138,13 @@ struct Life {
     int pal = -1, mode = M_WALK, act = AC_NONE, lk = -1, link = -1, next = -1, mate = -1, site = -1, post = -1, car = -1, hold = HD_NONE, kit = 0, by = 0,
         pose = PK_NONE;
     int legSide = 0, armSide = 0;
+    gridlock_MedicCrash roadInjury{};
     gridlock_BalanceCue balance{};
+    gridlock_SocialMemory social{};
+    gridlock_StreetFear fearVoice{};
+    gridlock_StreetEncounter encounter{};
+    uint32_t chatActor = 0;
+    float pairQuietUntil = 0;
     uint32_t dodged = 0;  // the car he has already made up his mind about
     float guarding = 0;
     bool lead = true, jog = false, fan = false, tourist = false, vendor = false, jay = false, puppet = false, mood = false;
@@ -1348,6 +1387,7 @@ struct Life {
     o.sp = n.sp;
     o.guts = style.guts;
     o.lk = gWardrobe.put(o.look);
+    nightCast(o);
     if (style.shelter) shelter(o);
   }
   // Room to stand at p? Moves p onto the floor and clear of what is close.
@@ -1371,6 +1411,11 @@ struct Life {
       }
     }
     n.hold = HD_NONE;
+  }
+  void nightCast(Npc &n) {
+    n.nightOwl = bloodCall<grid_place_night>(n.id, gEnv.night(),
+        !n.jog && !n.tourist && n.town < 0 && !n.kit && n.look.bag != 3 && !n.look.hold,
+        n.act == AC_DANCE || n.act == AC_NOD);
   }
   // Makes somebody of him: clothes, pace, temper and what he carries, by place and hour.
   void cast(Npc &n) {
@@ -1441,6 +1486,7 @@ struct Life {
       n.phone = 1;
     }
     n.lk = gWardrobe.put(n.look);
+    nightCast(n);
   }
 
   // ---- places to do something: benches, telephones, food carts, bus stops ----
@@ -1628,6 +1674,8 @@ struct Life {
     n.fan = job.fan;
     n.vendor = job.vendor;
     n.clerk = job.clerk;
+    n.retail = job.clerk;
+    if (n.act == AC_DANCE || n.act == AC_NOD) nightCast(n);
     if (job.vendor) n.look = roleLook(job.clerk ? RL_CLERK : RL_COOK, r);
     gridlock_Rng random{r.s};
     const auto style = bloodCall<grid_ped_shift>(&random, &job, n.look.bag, n.guts);
@@ -1950,6 +1998,40 @@ struct Life {
   static bool upset(const Npc &n) {
     return n.mode == M_FLEE || n.mode == M_COWER || n.mode == M_FIGHT || n.mode == M_CHASE || n.mode == M_HANDS || n.mode == M_DIVE;
   }
+  uint32_t voiceActor(const Npc &n) const {
+    return bloodCall<grid_street_cast>(n.id,voiceOf(n.look,n.id),n.voiceRole,n.vendor||n.clerk,n.nightOwl,n.chatActor);
+  }
+  bool voiceCues(Npc &n, std::initializer_list<unsigned> cues) {
+    auto &v=snd.streetAudio;
+    if (!n.on || n.hp<=0 || v.takes.empty() || !cues.size()) return false;
+    const auto actor=voiceActor(n);
+    if (!v.cast(n.id,actor,cues,len(n.p-me),gTime,gEnv.hour,n.social.visits>1,n.say,n.sayT)) return false;
+    n.chatActor=actor;
+    return true;
+  }
+  bool voiceCue(Npc &n, unsigned cue) { return voiceCues(n,{cue}); }
+  void spokenLine(Npc &n, const Lines &l) {
+    if (n.puppet) return;
+    if (&l==&L_GRATEFUL) bloodCall<grid_street_memory>(&n.encounter,136u,gTime);
+    if (snd.streetAudio.takes.empty()) return;
+    static const struct { const Lines *lines; unsigned id; } map[] = {
+        {&L_SOC_HELLO,1},{&L_SOC_AGAIN,2},{&L_SOC_WARM,3},{&L_SOC_BYE,4},{&L_SOC_BUMP,5},
+        {&L_SOC_THREAT,6},{&L_SOC_SHOVE,7},{&L_SOC_CAR,8},{&L_HORN,9},{&L_DODGE,10},
+        {&L_CRASH,11},{&L_WALK,12},{&L_PHONE,13},{&L_BUMP,14},{&L_AIMED,15},
+        {&L_GUN,16},{&L_STARE,17},{&L_JACKED,18},{&L_ROW,21},{&L_BOOM,67},
+        {&L_FIGHT,70},{&L_FLEE,72},{&L_ANGRY,85},{&L_YANK,112},{&L_THANKS,136},{&L_GRATEFUL,136}};
+    for (auto c:map) if (c.lines==&l) {
+      const auto remembered=bloodCall<grid_street_memory>(&n.encounter,c.id==136 ? 0u : c.id,gTime);
+      if (remembered && voiceCue(n,remembered)) {
+        bloodCall<grid_street_memory>(&n.encounter,remembered,gTime);
+        return;
+      }
+      auto a=bloodCall<grid_street_line>(c.id,voiceActor(n),snd.streetAudio.written.load(std::memory_order_relaxed),
+              n.social.visits,(n.vendor || n.clerk) && gInside!=1,n.mode==M_COWER,n.guts>.6f,hero.aim>.3f && hero.weapon>=WP_PISTOL);
+      voiceCues(n,{a.first,a.second,a.third,a.fourth});
+      return;
+    }
+  }
   // One voice at a time in a huddle, and nothing that was heard a moment ago. loud: he speaks over whatever is being said.
   void speak(Npc &n, const Lines &l, bool loud = false) {
     gridlock_PedVoice voices[NPC_N];
@@ -1974,14 +2056,62 @@ struct Life {
     const auto speech = bloodCall<grid_ped_speak>(&random, len(n.p - me), n.sayT, loud, voices, count, phrases, l.n);
     r.s = random.s;
     if (speech.index < 0) return;
+    if (snd.streetAudio.active(n.id,gTime)) {
+      spokenLine(n,l);
+      return;
+    }
     heard[heardAt++ & 31] = n.say = l.v[speech.index];
     n.sayT = speech.duration;
+    spokenLine(n,l);
   }
   void cry(const Npc &n, int kind, float vol) { noiseAt(kind, n.rag >= 0 ? rag[n.rag].p[J_HEAD] : n.p + vec3{0, 1.6f, 0}, vol, voiceOf(n.look, n.id)); }
-  void shout(const Npc &n, float vol) { noiseAt(SX_SHOUT, n.p, vol, n.look.fem ? r.r(1.45f, 1.7f) : r.r(.85f, 1.05f)); }
+  void shout(const Npc &n, float vol) {
+    float pitch = n.look.fem ? r.r(1.45f, 1.7f) : r.r(.85f, 1.05f);
+    if (!snd.streetAudio.active(n.id,gTime)) noiseAt(SX_SHOUT,n.p,vol,pitch);
+  }
   void look(Npc &n, vec3 at, float t) {
     n.eye = at;
     n.eyeT = std::max(n.eyeT, t);
+  }
+  // The host supplies the same occupancy, walk-link and sight information as
+  // chatter. Blood chooses a partner, the response and how long to linger.
+  gridlock_SocialCandidate passer(const Npc &n, vec3 ahead) const {
+    const vec3 d = n.p - me;
+    const bool crossing = n.link >= 0 && size_t(n.link) < net.link.size() && at(n.link).kind == WalkNet::CROSS;
+    static_assert(M_WALK == 0 && M_STAND == 4);
+    return {len(flat(d)), d.y, dot(d, ahead), n.social.ready, n.sayT, n.mode, up(n),
+            n.puppet || n.thief || n.act != AC_NONE || n.hold != HD_NONE,
+            n.stun > 0 || n.cool > 0 || n.dread > 0 || n.guarding > 0 || n.bleed > 0,
+            crossing, n.mate >= 0, n.vendor || n.clerk || n.guest || n.post >= 0};
+  }
+  void social(bool pressed, bool occupied) {
+    static const char *const prompt = "E: say hello";
+    const gridlock_SocialFrame frame{tick, spd, hero.aim, hero.look.y, pressed, hero.mode == PM_FOOT && hero.veh < 0,
+        occupied || hero.dead || hero.busted || hero.inTank || gInside >= 0, gDash.tipT > 0 && gDash.tip != prompt};
+    if (!bloodCall<grid_social_poll>(&frame)) return;
+    const vec3 ahead = norm(flat(hero.look));
+    gridlock_SocialCandidate rows[NPC_N]{};
+    for (int i = 0; i < NPC_N; ++i) if (npc[i].on) {
+      auto &n = npc[i];
+      rows[i] = passer(n, ahead);
+      if (n.encounter.event && bloodCall<grid_recognise>(&n.encounter, &n.social, &rows[i], gTime) &&
+          W.clear(me + vec3{0,1.5f,0}, n.p + vec3{0,1.4f,0}))
+        bloodCall<grid_recognise_seen>(&n.encounter, &n.social, gTime, n.kit != 0 || n.look.bag != 0,
+                                       dot(yawDir(n.yaw), flat(me-n.p)));
+    }
+    const int slot = bloodCall<grid_social_pick>(rows, NPC_N, gTime);
+    if (slot < 0) return;
+    auto &n = npc[slot];
+    if (!W.clear(me + vec3{0, 1.5f, 0}, n.p + vec3{0, 1.4f, 0})) return;
+    if (!pressed) {
+      gDash.hint(prompt, .14f);
+      return;
+    }
+    static const Lines *const topics[]{&L_SOC_HELLO, &L_SOC_AGAIN, &L_SOC_WARM, &L_SOC_BYE, &L_SOC_BUMP, &L_SOC_CAR, &L_SOC_THREAT};
+    const gridlock_SocialTraits traits{n.guts, n.jog, n.tourist, n.fan, n.kit != 0 || n.look.bag != 0};
+    const int topic = bloodCall<grid_social_reply>(&n.social, &traits, gTime);
+    speak(n, *topics[topic], true);
+    gDash.tipT = 0;
   }
   // One ordered crowd update, including any calls to the Blood speech
   // selector. Text addresses and actual sound playback remain on this side.
@@ -2031,9 +2161,10 @@ struct Life {
         n.hypeT = p.delay;
         n.lines = &l;
       }
-      if (p.choice >= 0) {
+      if (p.choice >= 0 && !snd.streetAudio.active(n.id,gTime)) {
         heard[heardAt++ & 31] = n.say = l.v[p.choice];
         n.sayT = p.speaking;
+        spokenLine(n,l);
       }
     }
     if (sound.play) noiseAt(kind == AudienceKind::Gasp ? SX_OOH : SX_CHEER, at, sound.volume, sound.pitch);
@@ -2148,7 +2279,34 @@ struct Life {
     fightT = voice.cooldown;
     if (voice.slot >= 0) noiseAt(SX_SCREAM, npc[voice.slot].p, .5f, voice.pitch);
   }
-  void gather(vec3 at_, float R, float share, const Lines &l) {
+  int lastFilmer = -1, filmedEvent = -1;
+  int filmCrash(vec3 at) {
+    static_assert(AC_FILM == 19 && HD_FILM == 23);
+    gridlock_FilmWalker rows[NPC_N]{};
+    for (int i = 0; i < NPC_N; ++i) {
+      const auto &n = npc[i];
+      if (n.on) rows[i] = {passer(n, {}), walkPoint(n.p), n.look.hold || n.kit, n.jog, n.look.bag,
+                            n.site >= 0 || n.car >= 0, n.hypeT > 0 || n.cheer > 0 || n.clap > 0};
+    }
+    const auto source = walkPoint(at);
+    const auto plan = bloodCall<grid_ped_film_pick>(&source, rows, NPC_N, gTime);
+    bool clear[std::size(plan.slots)]{};
+    for (size_t j = 0; j < std::size(plan.slots) && plan.slots[j] >= 0; ++j) {
+      clear[j] = W.clear(npc[plan.slots[j]].p + vec3{0,1.55f,0}, at + vec3{0,.8f,0});
+      if (clear[j]) break;
+    }
+    const int slot = bloodCall<grid_ped_film_visible>(&plan, clear, std::size(clear));
+    if (slot < 0) return -1;
+    auto &n = npc[slot];
+    n.mode = M_GAWK;
+    n.act = AC_FILM;
+    n.goal = n.eye = at;
+    n.t = 0;
+    n.fuss = plan.duration;
+    n.lines = nullptr;
+    return n.id;
+  }
+  void gather(vec3 at_, float R, float share, const Lines &l, bool crash = false) {
     gridlock_PedObserver crowd[NPC_N];
     for (int i = 0; i < NPC_N; ++i) {
       const auto &n = npc[i];
@@ -2158,6 +2316,7 @@ struct Life {
     }
     gridlock_PedGather state{};
     state.source = walkPoint(at_);
+    state.crash = crash;
     state.radius = R;
     state.share = share;
     gridlock_Rng random{r.s};
@@ -2200,6 +2359,18 @@ struct Life {
       if (up(n) && !n.puppet && n.mode != M_COWER && len(n.p - p) < r_ && W.clear(n.p + vec3{0, 1.6f, 0}, p + vec3{0, 1.2f, 0})) c++;
     return c;
   }
+  void emergencyWitness(Npc &n, vec3 at, bool caller) {
+    if (!up(n) || n.hp <= 0 || n.puppet || snd.streetAudio.takes.empty()) return;
+    if (!W.clear(n.p + vec3{0, 1.6f, 0}, at + vec3{0, 1.2f, 0})) return;
+    gridlock_EmergencyCasualty bodies[NPC_N];
+    int count = 0;
+    for (const auto &m : folk())
+      if (m.on && &m != &n)
+        bodies[count++] = {{m.p.x, m.p.y, m.p.z}, m.hp, m.bleed, m.rag >= 0 || m.mode == M_DOWN};
+    const gridlock_HealthPoint source{at.x, at.y, at.z};
+    const auto cue = bloodCall<grid_emergency_witness>(&n.emergency, gTime, &source, len(n.p - at), caller, bodies, count);
+    if (cue) voiceCue(n, cue);
+  }
   // Somebody saw it, and somebody has a telephone.
   void report(vec3 at, float R, float share) {
     if (calling > 0) return;
@@ -2207,7 +2378,7 @@ struct Life {
     for (int i = 0; i < NPC_N; ++i) {
       const auto &n = npc[i];
       people[i] = {walkPoint(n.p), up(n), n.puppet, n.vendor, n.mode == M_COWER, n.mode == M_FIGHT,
-                   n.mode == M_SIT, n.look.hold || n.kit};
+                   n.mode == M_SIT, n.look.hold || n.kit || n.act == AC_FILM};
     }
     gridlock_PedCallSearch search{};
     search.source = walkPoint(at);
@@ -2271,14 +2442,18 @@ struct Life {
     }
   }
   void hear(float dt, bool bailed) {
-    static_assert(EV_CRASH == 0 && EV_PED_HIT == 1 && EV_SHOT == 3 && EV_PUNCH == 4 && EV_JACK == 5 && EV_HORN == 8 &&
+    lastFilmer = filmedEvent = -1;
+    static_assert(EV_CRASH == 0 && EV_PED_HIT == 1 && EV_SHOT == 3 && EV_PUNCH == 4 && EV_JACK == 5 && EV_HORN == 8 && EV_PROP == 9 &&
                   EV_WRECKED == 10 && EV_EXPLODE == 11 && EV_TRICK == 12 && EV_BAIL == 13 && EV_WASTED == 14 &&
                   EV_SPLASH == 16 && EV_AIR == 18 && PED_HERO == 1000);
     gridlock_BusEvent events[256];
     gridlock_PedCue cues[256];
     size_t count = 0;
-    for (const Event &e : gEvents.last)
+    for (const Event &e : gEvents.last) {
+      // Blood validates boolean fields even in mutable output slices on entry.
+      cues[count] = {};
       events[count++] = {e.type, e.p.x, e.p.y, e.p.z, e.mag, e.who, e.by, e.wallNormal.x, e.wallNormal.y, e.wallNormal.z};
+    }
     gridlock_PedHearing state{calling, gawkT, wasBailed};
     if (bloodCall<grid_ped_hearing>(&state, dt, bailed, events, count, cues, count)) gasp(me, L_GASP);
     wasBailed = state.bailed;
@@ -2294,6 +2469,7 @@ struct Life {
           break;
         case EV_PUNCH: brawl(e.p, e.who); break;
         case EV_JACK:
+        case EV_PROP:
         case EV_CRASH:
         case EV_HORN: heardNearby(e, q); break;
         case EV_PED_HIT: struck(e); break;
@@ -2302,7 +2478,11 @@ struct Life {
         case EV_BAIL: gasp(e.p, L_GASP); break;
         case EV_SPLASH: gasp(e.p, L_SPLASH); break;
       }
-      if (q.gather > 0) gather(e.p, q.gather, q.share, q.kind == EV_SPLASH ? L_SPLASH : L_LOOK);
+      if (q.film) {
+        lastFilmer = filmCrash(e.p);
+        if (lastFilmer >= 0) filmedEvent = int(i-1);
+        else gather(e.p, q.gather, q.share, L_LOOK, true);
+      } else if (q.gather > 0) gather(e.p, q.gather, q.share, q.kind == EV_SPLASH ? L_SPLASH : L_LOOK);
       if (q.report > 0) report(e.p, q.report, q.probability);
     }
     gawkT = state.watching;
@@ -2356,6 +2536,7 @@ struct Life {
       } else if (people[i].choice >= 0) {
         heard[heardAt++ & 31] = n.say = L_FIGHT_v[people[i].choice];
         n.sayT = people[i].speaking;
+        spokenLine(n,L_FIGHT);
       }
     }
     fightT = plan.cooldown;
@@ -2403,7 +2584,9 @@ struct Life {
       }
       return;
     }
+    const int companion = n.mate >= 0 ? npc[n.mate].id : 0;
     hit(e.who, n.p + vec3{0, a.height, 0}, lifeVec(a.impulse), a.damage);
+    n.roadInjury = bloodCall<grid_medic_crash>(&medic,n.id,companion,a.damage,n.hp);
     if (n.rag >= 0) rag[n.rag].swept(lifeVec(a.velocity), n.p.y);
     n.by = a.driver;
     for (auto &m : folk())
@@ -2416,6 +2599,7 @@ struct Life {
   // ---- being hit ----
   // A free ragdoll. When all are taken, whoever has been lying still the longest, best out of sight, goes on lying there without one.
   int limp(int i) {
+    npc[i].roadInjury = {};
     dropHat(npc[i].look, npc[i].lk, npc[i].p, npc[i].yaw, npc[i].v);
     for (int k = 0; k < RAG_N; k++)
       if (ragOf[k] < 0) {
@@ -2450,9 +2634,14 @@ struct Life {
     ragOf[b] = i;
     return b;
   }
+  bool woundCue(Npc &n, bool rising) {
+    if (n.hp <= 0 || n.blood <= 0) return true;
+    const auto cue = bloodCall<grid_emergency_wound>(&n.emergency, gTime, n.hp, n.blood, n.bleed, rising);
+    return (cue && voiceCue(n, cue)) || snd.streetAudio.active(n.id, gTime);
+  }
   // A blow at a point, dv is the change of speed it gives, dmg how much of him it takes (1 is all). Light ones stagger, harder ones floor him.
   void hit(int i, vec3 at_, vec3 dv, float dmg, bool bullet = false, float bleedAdd = 0.f, float push = 0.f,
-           int zone = 0, const Skel *observed = nullptr) {
+           int zone = 0, const Skel *observed = nullptr, bool voiceImpact = true, bool punched = false) {
     if (i >= NPC_N) {
       lawHit(i, at_, dv, dmg, bullet, zone, observed);
       return;
@@ -2470,6 +2659,10 @@ struct Life {
     n.wounds=impact.wounds;
     n.blood=impact.blood;
     n.bleed=impact.bleed;
+    if (!impact.alive) n.sayT = 0;
+    const auto cue = voiceImpact && !impact.ignore ? bloodCall<grid_emergency_hit>(&n.emergency, gTime, n.hp, dmg, zone, bullet) : 0u;
+    if (punched && !impact.ignore) bloodCall<grid_street_memory>(&n.encounter,113u,gTime);
+    const bool voiced = !voiceImpact || (cue && punched && cue==82 && voiceCue(n,113)) || (cue && voiceCue(n, cue)) || snd.streetAudio.active(n.id, gTime);
     n.by=0;
     n.foe=-1;
     const auto from=lifeVec(impact.source);
@@ -2490,14 +2683,16 @@ struct Life {
                  : impact.cower    ? cowerSkel(n.p,n.yaw,n.a,n.id,gTime,n.look)
                  : impact.hands_up ? clipSkel(n.p,n.yaw,CL_HANDSUP,.5f,n.look)
                                    : walkSkel(n.p,n.yaw,n.phase,n.sp,impact.walk_react,0,false,n.look,n.id);
-    if (impact.drop) letGo(n.look,n.lk,n.hold,s,n.yaw,n.v);
+    if (impact.drop) letGo(n.look,n.lk,n.hold,s,n.yaw,n.v,n.droppedBag);
     if (impact.stays) {
       if (impact.seated) unseat(n);
       n.slide=lifeVec(impact.slide);
       n.stun=balanceSpace(n.balance,impact.probe,impact.stun);
       n.react=impact.react;
-      speak(n,impact.angry ? L_ANGRY : bullet ? L_AGONY : L_HURT,true);
-      cry(n,SX_HURT,impact.volume);
+      if (!voiced) {
+        speak(n,impact.angry ? L_ANGRY : bullet ? L_AGONY : L_HURT,true);
+        cry(n,SX_HURT,impact.volume);
+      }
       if (!impact.angry) provoke(i,from);
       return;
     }
@@ -2517,8 +2712,13 @@ struct Life {
     rag[q].blood = n.blood;
     rag[q].bleed = n.bleed;
     bullet ? rag[q].pierce(at_, dv, 1 / 120.f, push) : rag[q].hit(at_, dv);
-    if (impact.audible) cry(n,bullet && impact.alive && r.chance(.45f) ? SX_AGONY : SX_HURT,.95f);
-    if (impact.alive) speak(n,bullet ? L_AGONY : L_HURT,true);
+    if (impact.alive) {
+      const bool agony = impact.audible && bullet && r.chance(.45f);
+      if (!voiced) {
+        if (impact.audible) cry(n,agony ? SX_AGONY : SX_HURT,.95f);
+        speak(n,bullet ? L_AGONY : L_HURT,true);
+      }
+    }
   }
   // Hit, and still standing: some have had enough of this town.
   void provoke(int i, vec3 from) {
@@ -2536,7 +2736,7 @@ struct Life {
       n.hold = HD_NONE;
       n.fuss = r.r(12, 26);
       n.next = -1;
-      speak(n, L_ANGRY, true);
+      if (!snd.streetAudio.active(n.id, gTime)) speak(n, L_ANGRY, true);
     } else {
       n.dread = .35f;
       n.from = from;
@@ -2550,7 +2750,7 @@ struct Life {
     return k >= VK_SPORTBIKE ? L_JACKBIKE : k == VK_BUS ? L_JACKBUS : k == VK_TRUCK || k == VK_VAN ? L_JACKTRUCK : k == VK_POLICE ? L_JACKCOP : L_JACKED;
   }
   // Puts somebody on the ground here who was somewhere else until now: a driver pulled out of his car. from: his pose this instant; car: what he fell out of.
-  int eject(vec3 p, float yaw, const Look &k, const Skel *from = nullptr, vec3 v = {0, 0, 0}, int car = -1) {
+  int eject(vec3 p, float yaw, const Look &k, const Skel *from = nullptr, vec3 v = {0, 0, 0}, int car = -1, bool robbery = true) {
     int i = slot();
     if (i < 0) {
       float b = 0;
@@ -2580,23 +2780,24 @@ struct Life {
     n.want = r.r(1.2f, 1.6f);
     n.stopT = 60;
     n.link = net.find(p, 34);
-    hit(i, p + vec3{0, 1.1f, 0}, yawDir(yaw) * 2.6f + vec3{0, .4f, 0}, .05f);
+    // This impulse only creates the fall. The robbery or wound owns the voice.
+    hit(i, p + vec3{0, 1.1f, 0}, yawDir(yaw) * 2.6f + vec3{0, .4f, 0}, .05f, false, 0, 0, 0, nullptr, false);
     n.car = car;
     n.mood = false;
     n.sayT = 0;
-    speak(n, robbed(car), true);
+    if (robbery) speak(n, robbed(car), true);
     if (from && n.rag >= 0) rag[n.rag].start(*from, v, {0, 0, 0}, car);
     return i;
   }
   // Shot behind the wheel: he works himself out of the open door from the pose he sits in, hands first, and goes on crawling from there.
   int crawlOut(Vehicle &c, const Look &k, const Skel &seat, vec3 out) {
     const int joint = c.wound;
-    const int i = eject(c.at(c.s().door), atan2f(out.z, out.x), k, &seat, c.v, c.id);
+    const int i = eject(c.at(c.s().door), atan2f(out.z, out.x), k, &seat, c.v, c.id, false);
     if (i < 0) return i;
     takeAlong(i, c);
     Npc &n = npc[i];
     n.car = -1, n.limp = n.guarding = 0;
-    speak(n, L_AGONY, true), cry(n, SX_AGONY, .9f);
+    if (!woundCue(n, false)) speak(n, L_AGONY, true), cry(n, SX_AGONY, .9f);
     if (n.rag >= 0) rag[n.rag].leave(out, c.p.y, joint);
     return i;
   }
@@ -2652,7 +2853,7 @@ struct Life {
       n.mode = M_FIGHT;
       n.a = 9;
       n.fuss = r.r(8, 15);
-      speak(n, L_ANGRY, true);
+      if (!voiceCue(n,69)) speak(n, L_ANGRY, true);
     } else {
       n.mode = M_ACT;
       n.act = AC_REST;
@@ -2660,7 +2861,7 @@ struct Life {
       n.face = yaw;
       n.fuss = r.r(5, 9);
       look(n, me + vec3{0, 1, 0}, 6);
-      speak(n, L_ANGRY, true);
+      if (!voiceCue(n,69)) speak(n, L_ANGRY, true);
       shout(n, .4f);
     }
     return i;
@@ -2695,6 +2896,58 @@ struct Life {
     n.guts = r.f();
     if (n.mode == M_PUPPET) resume(n);
   }
+  // A passer-by keeps her own body, gait and collision response throughout.
+  static constexpr int M_MEDIC = 14;
+  gridlock_StreetMedic medic{};
+  gridlock_MedicPerson medicPerson(const Npc &n) const {
+    return {walkPoint(n.p), n.id, n.mode, n.chatActor, n.mate, n.hp, n.blood, n.bleed, n.limp,
+            n.sp, n.sayT, bool(n.look.fem), !n.puppet && (n.rag >= 0 ? !rag[n.rag].wet && rag[n.rag].upT < 0 : n.mode == M_DOWN),
+            n.puppet || n.vendor || n.clerk || n.guest || n.thief || n.post >= 0 || n.site >= 0 ||
+            n.act != AC_NONE || n.kit != 0 || n.look.hold != 0 || n.hold != HD_NONE || n.social.weight > 0,
+            upset(n) || n.dread > 0 || n.stun > 0 || n.guarding > 0, n.say != nullptr,
+            n.roadInjury, n.rag < 0 || rag[n.rag].settled()};
+  }
+  void medicStep(float dt, int officerPatient) {
+    static_assert(M_PUPPET == 13 && M_WALK == 0 && M_GAWK == 7 && EV_SHOT == 3 && EV_PUNCH == 4 && EV_EXPLODE == 11);
+    const auto player = walkPoint(hero.p);
+    for (const Event &e : gEvents.last) {
+      if (e.type != EV_SHOT && e.type != EV_EXPLODE && e.type != EV_PUNCH) continue;
+      const auto source = walkPoint(e.p);
+      bloodCall<grid_medic_alert>(&medic, e.type, &source, &player);
+    }
+    if (!bloodCall<grid_medic_poll>(&medic, dt, hero.aim > .3f && hero.weapon >= WP_PISTOL, officerPatient)) return;
+    gridlock_MedicPerson people[NPC_N]{};
+    for (int i = 0; i < NPC_N; ++i) if (npc[i].on) people[i] = medicPerson(npc[i]);
+    if (!bloodCall<grid_medic_find>(&medic, people, NPC_N, &player, officerPatient)) return;
+    auto &a = npc[medic.who], &n = npc[medic.slot];
+    gridlock_MedicCar lane[VEH_MAX];
+    int count = 0;
+    for (const auto &c : cars.v) if (c.on)
+      lane[count++] = {walkPoint(c.local(n.p)),walkPoint(c.local(a.p)),walkPoint(c.local(c.p+c.v)),walkPoint(c.s().half)};
+    const bool clear = bloodCall<grid_medic_lane>(lane,count) && W.clear(a.p + vec3{0,1.35f,0}, n.p + vec3{0,.45f,0});
+    const auto plan = bloodCall<grid_medic_act>(&medic, people, NPC_N, &player, officerPatient, clear);
+    if (plan.leave) {
+      const float dread = a.dread;
+      resume(a);
+      a.dread = dread;
+    }
+    if (plan.treat) {
+      n.roadInjury.aided = true;
+      n.bleed = plan.bleed;
+      n.limp = plan.limp;
+      if (n.rag >= 0) rag[n.rag].bleed = plan.bleed;
+    }
+    if (!medic.engaged) return;
+    if (plan.enter) {
+      if (!medic.volunteer && !a.chatActor) a.chatActor = 37;
+      a.mode = M_MEDIC;
+      a.think = a.t = a.stuck = 0;
+      a.was = a.p;
+    }
+    a.goal = n.p;
+    look(a,n.p,.2f);
+    if (plan.cue) bloodCall<grid_medic_voice>(&medic,plan.cue,voiceCue(a,plan.cue));
+  }
   // ---- one person, one tick ----
   static float kerbSide(const WalkNet::Link &l) { return l.hi > -l.lo ? -1.f : 1.f; }  // which hand the road is on: 1 right, -1 left
   void unseat(Npc &n) {
@@ -2726,10 +2979,12 @@ struct Life {
     enum { Startled = 1, Passing, Freeze, Sidestep, Fall, Dive };
     const int i = a.slot;
     auto &n = npc[i];
+    pairDanger(i, c);
     if (a.kind == Startled) {
       startle(n, c.p, a.react);
       return;
     }
+    bloodCall<grid_social_incident>(&n.social, gTime, true, c.driver == DR_PLAYER, false);
     const vec3 out = lifeVec(a.probe), eye = n.p + vec3{0, .8f, 0};
     if (a.kind == Passing) {
       n.cool = a.cool;
@@ -2818,16 +3073,88 @@ struct Life {
     }
     (void)dt;
   }
+  enum CounterEvent { Visit, Browse, SelectItem, Purchase, Damage };
+  void counterTalk(Npc &n, CounterEvent event) {
+    if (!n.vendor || !up(n) || n.mode != M_STAND || n.dread > 0 || n.stun > 0 ||
+        hero.dead || hero.busted || hero.veh >= 0 || snd.streetAudio.takes.empty()) return;
+    const float d = len(n.p - hero.p);
+    const bool near = d < (event == Damage ? 10.f : gInside == 0 ? 6.f : n.clerk ? 4.f : 2.8f) &&
+                      (event != Visit || (spd < 2.4f && hero.aim < .3f &&
+                       W.clear(n.p + vec3{0,1.55f,0}, hero.p + vec3{0,1.45f,0})));
+    bool serving = false;
+    if (near && !n.clerk)
+      for (const auto &other : folk())
+        if (other.on && other.act == AC_BUY && other.mode == M_ACT && len(other.p - n.p) < 3.2f) {
+          serving = true;
+          break;
+        }
+    const gridlock_CounterVisit visit{gTime, event, near, n.sayT > 0, serving, d, n.social.incident, n.social.wary,
+                                      snd.streetAudio.start, snd.streetAudio.until};
+    if (unsigned cue = bloodCall<grid_place_counter>(&n.counter, &visit)) {
+      if (voiceCue(n, cue)) hushT = std::max(hushT, n.sayT);
+    }
+  }
+  // GSV1 pairs reuse the chatter clock and the normal voice mixer. The
+  // second line only becomes eligible after the first was really accepted.
+  gridlock_StreetPair exchange{};
+  void pairDanger(int i, const Vehicle &c) {
+    auto &n = npc[i];
+    const int other = n.mode == M_SIT ? n.pal : n.mate;
+    if (other < 0 || other >= NPC_N || !up(n) || !up(npc[other])) return;
+    auto &m = npc[other];
+    if (!bloodCall<grid_street_pair_near_car>(len(n.p-c.p), n.p.y-c.p.y, len(n.p-m.p), n.act)) return;
+    const vec3 cabin = c.at({0, c.s().cy, 0});
+    const gridlock_PairWitness w{i, n.id, other, m.id, W.clear(n.p + vec3{0,1.45f,0}, cabin)};
+    auto &audio = snd.streetAudio;
+    const auto plan = bloodCall<grid_street_pair_alert>(&exchange, &w, gTime, audio.written.load(std::memory_order_relaxed));
+    if (plan.glance > 0) {
+      look(n, cabin, plan.glance);
+      n.pairQuietUntil = m.pairQuietUntil = plan.quiet_until;
+    }
+    if (plan.cut >= 0) {
+      audio.until = gTime;
+      npc[plan.cut].sayT = 0;
+      hushT = plan.defer;
+    }
+  }
+  bool pairedChatter() {
+    auto &audio = snd.streetAudio;
+    if (audio.takes.empty()) return false;
+    static_assert(AC_NONE == 0 && AC_CHAT == 8 && AC_BUS == 12 && AC_REST == 18);
+    gridlock_StreetPartner people[NPC_N]{};
+    for (int i = 0; i < NPC_N; ++i) {
+      const auto &n = npc[i];
+      const int other = n.mode == M_SIT ? n.pal : n.mate;
+      if (!n.on || other < 0 || other >= NPC_N) continue;
+      const bool civilian = !n.puppet && !n.thief && !n.vendor && !n.clerk && !n.guest && n.post < 0;
+      const bool calm = up(n) && !upset(n) && n.dread <= 0 && n.cool <= 0 && n.stun <= 0 && n.bleed <= 0;
+      people[i] = {n.id, other, voiceOf(n.look,n.id), voiceActor(n), len(n.p-me), len(n.p-npc[other].p),
+                   n.sayT, civilian && calm && n.hold == HD_NONE, n.mode == M_SIT, n.chatActor != 0 || n.say != nullptr, n.act, gTime < n.pairQuietUntil};
+    }
+    const gridlock_StreetPairFrame f{gTime, r.s, audio.written.load(std::memory_order_relaxed), spd,
+        gInside >= 0 || hero.dead || hero.busted || !gDash.line.empty() || (gTime >= audio.start && gTime < audio.until), hero.aim};
+    const auto turn = bloodCall<grid_street_pair_turn>(&exchange, &f, people, NPC_N, audio.takes.data(), audio.takes.size(),
+                                                       audio.history, std::size(audio.history));
+    hushT = turn.defer;
+    if (turn.slot < 0) return hushT > 0;
+    Npc &a = npc[exchange.first], &b = npc[exchange.second], &speaker = npc[turn.slot];
+    if (!W.clear(a.p + vec3{0,1.3f,0}, b.p + vec3{0,1.3f,0}) ||
+        !audio.playIndex(speaker.id, turn.take, people[turn.slot].distance, gTime, speaker.say, speaker.sayT)) return hushT > 0;
+    a.chatActor = audio.takes[exchange.opening].actor;
+    b.chatActor = audio.takes[exchange.opening + 1].actor;
+    hushT = bloodCall<grid_street_pair_played>(&exchange, turn.answering, audio.written.load(std::memory_order_relaxed), gTime, audio.until);
+    return true;
+  }
   // Now and then somebody near the player says something that fits what he is doing.
   void chatter() {
-    if (hushT > 0) return;
+    if (hushT > 0 || pairedChatter()) return;
     // Keep every slot, even empty ones, so the random starting index
     // sees precisely the same circular order as the rest of the crowd.
     gridlock_PedTalker people[NPC_N]{};
     for (int i = 0; i < NPC_N; ++i) {
       const auto &n = npc[i];
       auto &p = people[i];
-      p.up = up(n);
+      p.up = up(n) && n.mode != M_MEDIC;
       if (!p.up) continue;
       p.upset = upset(n);
       p.puppet = n.puppet;
@@ -2866,7 +3193,16 @@ struct Life {
     const auto talk = bloodCall<grid_ped_chatter>(&random, &scene, people, NPC_N);
     r.s = random.s;
     hushT = talk.wait;
-    if (talk.slot >= 0) speak(npc[talk.slot], *topics[talk.topic]);
+    if (talk.slot >= 0) {
+      auto &n = npc[talk.slot];
+      // A pharmacist or a bartender should not advertise the hot-dog cart.
+      if (n.clerk && topics[talk.topic] == &L_VEND) return;
+      if (n.nightOwl && !n.thief && n.dread <= 0) {
+        const auto cue = bloodCall<grid_place_chatter>(talk.topic, n.id, n.guest, gEnv.night(), tick);
+        if (cue && voiceCue(n, cue)) return;
+      }
+      speak(n, *topics[talk.topic]);
+    }
   }
   // Something to stop for: whatever is near on this pavement, or just a moment to himself.
   void pause(int i) {
@@ -3002,8 +3338,10 @@ struct Life {
         q.groanT = q.t + r.r(2.6f, 4.2f) + 2.6f * (1 - n.blood);
         const bool loud = n.blood > .6f && r.chance(.3f);
         const bool words = !loud && n.blood > .3f && r.chance(.4f);
-        cry(n, loud ? SX_AGONY : n.blood < .3f ? SX_DYING : words ? SX_PLEAD : SX_MOAN, (loud ? .95f : .75f) * (.45f + .55f * n.blood));
-        if (words) speak(n, L_AGONY, true);
+        if (!woundCue(n, false)) {
+          cry(n, loud ? SX_AGONY : n.blood < .3f ? SX_DYING : words ? SX_PLEAD : SX_MOAN, (loud ? .95f : .75f) * (.45f + .55f * n.blood));
+          if (words) speak(n, L_AGONY, true);
+        }
       }
       if (q.exitT < 0 && n.blood > .12f && q.t > q.down() + (q.legShot() ? .7f : 1.5f) && !(gBodies.severedMask(n.id) & (Bodies::SEV_ARM_L | Bodies::SEV_ARM_R))) {  // most try to drag themselves away and leave a trail
         const float was = q.crawled;
@@ -3031,7 +3369,7 @@ struct Life {
       }
     }
     const gridlock_PedFall fall{q.t, q.down(), q.shot ? q.recoverAt(n.hp) + q.abed() : 0.f,
-                                q.upT, q.upT < 0 ? 0.f : q.upFor(), !out && !bleedingOut, q.settled(),
+                                q.upT, q.upT < 0 ? 0.f : q.upFor(), !out && !bleedingOut && bloodCall<grid_medic_ready>(&medic,&n.roadInjury,n.id,q.t), q.settled(),
                                 q.shot, q.manner != 0 && n.mode != M_PUPPET, q.exitT >= 0};
     const Vehicle *car = q.upT >= 0 && !n.puppet && n.car >= 0 ? &cars.v[n.car] : nullptr;
     const gridlock_PedReturn person{n.hp, q.slam, n.limp, n.guts, q.upT >= 0 ? len(q.foot - me) : 0.f,
@@ -3062,7 +3400,8 @@ struct Life {
     n.rag = -1;
     n.kit &= ~KT_UMBRELLA;
     n.a = n.b = 0;
-    n.limp = plan.limp;
+    n.limp = bloodCall<grid_medic_limp>(&n.roadInjury,plan.limp);
+    n.roadInjury = {};
     n.stun = plan.stun;
     n.gy = n.p.y;
     if (plan.puppet) {
@@ -3091,7 +3430,7 @@ struct Life {
       provoke(i, n.from);
       if (n.mode == M_FIGHT) return;
     }
-    speak(n, L_RISE, true);
+    if (!woundCue(n, true)) speak(n, L_RISE, true);
     resume(n);
     if (n.mode == M_WALK && plan.dread > 0) {
       n.dread = plan.dread;
@@ -3193,10 +3532,13 @@ struct Life {
     }
     if (slot_ && (tick + i) % 12 == 0 && d < 14 && hero.aim > .3f && up(n) && !upset(n) && hero.weapon >= WP_PISTOL && !hero.dead &&
         W.clear(n.p + vec3{0, 1.5f, 0}, me + vec3{0, 1.3f, 0})) {
-      if (aimedAt(n) && n.guts > .24f && d < 11) {
+      const bool aimed = aimedAt(n) && d < 11;
+      if (aimed) bloodCall<grid_social_incident>(&n.social, gTime, false, false, true);
+      if (aimed && n.guts > .24f) {
         if (n.mode == M_SIT) unseat(n);
         part(i);
         if (!n.vendor) leave(n);
+        n.fearVoice={};
         n.mode = M_HANDS;
         n.t = 0;
         n.a = 0;
@@ -3213,10 +3555,18 @@ struct Life {
       }
     }
 
+    if (n.vendor && (n.retail || !n.clerk) && (tick + i) % 30 == 0)
+      counterTalk(n, Visit);
     // ---- what he is about: where to, how fast, and what his hands do
     float speed = 0, face = n.face, arm = 0, talk = 0;
     bool keep = false, turnTo = false, collide = true;
-    const bool excited = n.cheer > .22f && d < 24;
+    bool greeting = false;
+    if (n.social.until > 0) {
+      const auto person = passer(n, {});
+      greeting = bloodCall<grid_social_pose>(&n.social, gTime, &person);
+      if (greeting) look(n, me, dt);
+    }
+    const bool excited = greeting || (n.cheer > .22f && d < 24);
     const Npc *m = n.mate >= 0 ? &npc[n.mate] : nullptr;
     n.t += dt;
     switch (n.mode) {
@@ -3331,6 +3681,9 @@ struct Life {
         if (plan.watch_high) look(n, me + vec3{0, 1, 0}, .3f);
         if (plan.watch_bus) look(n, n.p + yawDir(n.face - .9f) * 9, .2f);
         if (plan.call_police) {
+          emergencyWitness(n, n.from, true);
+          const auto source = walkPoint(n.from);
+          bloodCall<grid_medic_call>(&medic,n.id,&source);
           calls.push_back({n.from, gTime});
           if (calls.size() > 8) calls.erase(calls.begin());
         }
@@ -3365,6 +3718,11 @@ struct Life {
         const gridlock_EscapeFrame frame{mode, int(n.id), n.t, n.fuss, n.a, len(n.p - threat), dt,
                                           linked, n.limp > 0, n.thief, (n.kit & KT_PRAM) != 0, aimed};
         const auto escape = bloodCall<grid_ped_escape>(&frame);
+        if (!snd.streetAudio.takes.empty()) {
+          const auto cue=bloodCall<grid_street_fear>(&n.fearVoice,mode==M_HANDS,aimed,n.t,
+                                                    escape.resume||escape.flee,n.sayT<=0,d);
+          if (cue) voiceCue(n,cue);
+        }
         speed = escape.speed;
         keep = escape.keep;
         n.a = escape.a;
@@ -3378,18 +3736,26 @@ struct Life {
         }
         break;
       }
+      case M_MEDIC:
+        speed = medic.speed;
+        turnTo = true;
+        face = medic.face;
+        break;
       case M_GAWK: {
         static_assert(AC_PHOTO == 7 && AC_COPS == 16);
         static_assert(HD_NONE == 0 && HD_CALL == 1 && HD_CAMERA == 6 && HD_POINT == 14 && HD_FOLD == 15);
-        const gridlock_PedGawkFrame frame{n.id, n.act, len(flat(n.goal - n.p)), n.want, n.t, n.fuss, dt};
+        const gridlock_PedGawkFrame frame{n.id, n.act, len(flat(n.goal - n.p)), n.want, n.t, n.fuss, dt,
+            n.dread, n.cool > 0 || n.stun > 0 || n.guarding > 0 || n.bleed > 0};
         const auto plan = bloodCall<grid_ped_gawk>(&frame);
+        if (plan.focus) n.eye = n.goal;
         speed = plan.speed;
         turnTo = plan.turn;
         face = toYaw(n.eye - n.p);
+        if (n.lines == &L_LOOK && bloodCall<grid_emergency_watch>(n.id, n.t, dt)) emergencyWitness(n, n.eye, n.act == AC_COPS);
         if (turnTo) {
           arm = plan.arm;
           n.hold = plan.hold;
-          if (r.chance(plan.voice)) speak(n, *n.lines);
+          if (n.lines && r.chance(plan.voice) && !snd.streetAudio.active(n.id, gTime)) speak(n, *n.lines);
           talk = plan.talk;
         }
         n.eyeT = plan.eye_time;
@@ -3562,6 +3928,8 @@ struct Life {
       const gridlock_PedContactFrame frame{spd, d, dot(sd, toward), dot(to, side(sd)), n.cool,
                                             hero.mode == PM_BOARD, n.mode == M_SIT, (n.kit & KT_PRAM) != 0};
       const auto contact = bloodCall<grid_ped_contact>(&frame);
+      const bool repeat = (contact.fall || contact.stagger || contact.graze) &&
+                          bloodCall<grid_social_incident>(&n.social, gTime, false, false, false);
       if (contact.fall) {
         hit_ = true;
         n.hold = HD_NONE;
@@ -3581,7 +3949,7 @@ struct Life {
         rag[q].hit(n.p + vec3{0, 1.18f, 0}, pushDir * contact.push + vec3{0, .35f, 0});
         hero.v = hero.v * contact.retain - pushDir * .45f;
         hero.bumpKick = std::max(hero.bumpKick, contact.kick);
-        speak(n, L_BUMP, true);
+        speak(n, repeat ? L_SOC_SHOVE : L_BUMP, true);
         shout(n, .38f);
         return true;
       }
@@ -3604,9 +3972,11 @@ struct Life {
         hero.v *= contact.retain;
         hero.bumpKick = std::max(hero.bumpKick, contact.kick);
         if (contact.stagger) {
-          speak(n, L_BUMP, true);
+          if (repeat || !n.nightOwl || n.bleed > 0 || !voiceCue(n, 31))
+            speak(n, repeat ? L_SOC_SHOVE : L_BUMP, true);
           shout(n, .34f);
-        } else if (r.chance(.65f)) speak(n, L_NEAR);
+        } else if (repeat) speak(n, L_SOC_SHOVE, true);
+        else if (r.chance(.65f)) speak(n, L_NEAR);
       }
     }
 
@@ -3668,10 +4038,14 @@ struct Life {
     if (pals) {
       bool first = std::min(i, other) == i;
       talk = (sinf(gTime * .55f + std::min(i, other) * 1.7f) > 0) == first ? 1.f : 0.f;
+      if (exchange.phase || n.pairQuietUntil > gTime) talk = bloodCall<grid_street_pair_talk>(&exchange, i, n.id, gTime,
+          snd.streetAudio.written.load(std::memory_order_relaxed), talk, n.pairQuietUntil);
     }
     float tr = n.stun > 0 ? .9f * smooth(.1f, 1.f, n.stun) : n.cool > .75f && n.cool < 1.6f ? .8f : 0;
     n.react = damp(n.react, tr, tr > n.react ? 12 : 2.2f, dt);
-    n.talk = damp(n.talk, talk, 4, dt);
+    const bool recorded=snd.streetAudio.active(n.id,gTime);
+    const float speech=recorded ? snd.streetAudio.mouth(gTime) : (greeting ? sat(n.sayT * 4) : talk);
+    n.talk=damp(n.talk,speech,recorded ? 28.f : 4.f,dt);
     if (n.cool > 0 || n.cheer > .1f) arm = 0;
     n.phone = damp(n.phone, n.hold ? arm : 0, 5, dt);
     float gz = 0;
@@ -3690,6 +4064,7 @@ struct Life {
     else if (n.mode == M_WALK && !n.jog)
       gz = .35f * sinf(gTime * .31f + n.id) * smooth(.4f, .9f, sinf(gTime * .17f + n.id * 2.3f));
     if (const float d_ = wrapPi(face - n.yaw); !eye && fabsf(d_) > .12f) gz = clampf(d_ * .9f, -1.1f, 1.1f);  // eyes and head turn first, the body follows
+    if (n.pairQuietUntil > gTime) gz = bloodCall<grid_street_pair_glance>(gz, gTime, n.pairQuietUntil, n.eyeT);
     if (fabsf(gz) > 2.0f || (n.phone > .5f && n.hold != HD_CALL && n.hold != HD_SMOKE && n.hold != HD_FOLD && n.hold != HD_POINT && n.hold != HD_TONGS)) gz = 0;
     n.gaze = damp(n.gaze, clampf(gz, -1.15f, 1.15f), 5, dt);
     return hit_;
@@ -3845,6 +4220,8 @@ struct Life {
   // somebody who wanders off becomes a figure again.
   enum FarBits { FG_JOG = 16, FG_STILL = 32, FG_TOUR = 64, FG_RUN = 128 };
   struct Fig {
+    gridlock_StreetEncounter encounter{};
+    uint32_t chatActor = 0;  // A distant walker keeps the same voice on return.
     int link = -1, next = -1, look = 0, id = 0, kit = 0, mate = -1;
     float s = 0, lat = 0, want = 1.3f, v = 0, wait = 0, to = 0;
   };  // mate: the figure he walks behind. to: where he would rather walk, to pass a lamp post
@@ -3974,6 +4351,8 @@ struct Life {
       n = Npc();
       n.on = true;
       n.id = f.id;
+      n.chatActor = f.chatActor;
+      n.encounter = f.encounter;
       n.lk = f.look;
       n.look = gWardrobe[f.look];
       n.link = f.link;
@@ -3997,6 +4376,7 @@ struct Life {
       n.dread = b.dread;
       n.from = lifeVec(b.origin);
       n.fuss = b.fuss;
+      nightCast(n);
     }
     if (accepted == 2) {
       pair(plan.body, plan.partner, bodies[1].lateral);
@@ -4032,6 +4412,8 @@ struct Life {
       f.v = n.sp;
       f.look = n.lk;
       f.id = n.id;
+      f.chatActor = n.chatActor;
+      f.encounter = n.encounter;
       f.kit = slot.kit;
       f.mate = parent;
       ++figs;
@@ -4207,6 +4589,62 @@ struct Life {
     figures(dt);
   }
 
+  // Roadside remarks. Blood requests world samples before choosing a pedestrian.
+  gridlock_TrafficVoiceMemory trafficVoice{};
+  void trafficRemarks() {
+    if (hero.mode != PM_CAR || hero.veh < 0 || hero.veh >= VEH_MAX) return;
+    const auto &c = cars.v[hero.veh];
+    if (!c.on || c.driver != DR_PLAYER) return;
+    const gridlock_TrafficVoiceDrive drive{
+        c.gen, gTime, len(flat(c.v)), c.speed(), c.rpm, c.in.thr, c.brakePressure, c.hitT,
+        hero.dead || hero.busted || hero.stars() > 0 || c.wrecked || !c.engine || c.in.horn || c.siren,
+        quickCar(c.kind) || c.kind == VK_CLASSIC, !c.broken && !c.loose && c.dent < 0};
+    const auto ask = bloodCall<grid_traffic_voice_poll>(&trafficVoice, &drive);
+    if ((!ask.enabled || snd.streetAudio.takes.empty()) && ask.obstacle <= 0) return;
+    gridlock_TrafficVoiceRoad road{};
+    if (ask.lane > 0) {
+      float along = 0;
+      const int lane = gMap.nearest(c.p, &along, {}, false, ask.lane);
+      if (lane >= 0) {
+        const auto &l = gMap.lane[lane];
+        vec3 dir;
+        gMap.at(lane, along, &dir);
+        road.pace = l.spd;
+        road.along = dot(c.v, dir);
+        road.one_way = gMap.road[l.road].back.empty();
+      }
+    }
+    if (ask.pavement > 0 && !net.cell.empty()) {
+      const int link = net.find(c.p, ask.pavement);
+      road.sidewalk = link >= 0 && at(link).kind == WalkNet::SIDE;
+    }
+    if (ask.obstacle > 0) {
+      int other = -1;
+      road.gap = carsRay(c.at({c.s().half.x, .65f, 0}), c.fwd(), ask.obstacle, &other, c.id);
+      if (other >= 0) road.closing = dot(c.v - cars.v[other].v, c.fwd());
+    }
+    const unsigned cue = bloodCall<grid_traffic_voice_topic>(&trafficVoice, &drive, &road);
+    if (!cue && !trafficVoice.hazard) return;
+    const vec3 ahead = c.fwd();
+    gridlock_TrafficVoiceWitness rows[NPC_N]{};
+    for (int i = 0; i < NPC_N; ++i) {
+      const auto &n = npc[i];
+      if (n.on && trafficVoice.hazard) pairDanger(i, c);
+      if (n.on && cue) rows[i] = {passer(n, ahead), n.guts, n.fan || n.tourist};
+    }
+    if (!cue || snd.streetAudio.takes.empty()) return;
+    const auto pick = bloodCall<grid_traffic_voice_pick>(cue, rows, NPC_N, gTime);
+    const vec3 cabin = c.at({0, c.s().cy, 0});
+    for (int slot : {pick.first, pick.backup}) {
+      if (slot < 0) break;
+      auto &n = npc[slot];
+      if (!W.clear(n.p + vec3{0, 1.45f, 0}, cabin) || !voiceCue(n, cue)) continue;
+      bloodCall<grid_traffic_voice_spoken>(&trafficVoice);
+      look(n, cabin, n.sayT);
+      break;
+    }
+  }
+
   // One tick of everybody. Returns the slot of someone the player ran into, or -1.
   int step(float dt, vec3 sp, vec3 sv, bool bailed) {
     tick++;
@@ -4214,6 +4652,12 @@ struct Life {
     me = sp;
     mv = sv;
     spd = len(flat(sv));
+    if(gSmallBlock) {
+      hear(dt,bailed);
+      int hit=-1;
+      for(int i=0;i<NPC_N;i++) if(npc[i].on && person(i,dt,bailed)) hit=i;
+      return hit;
+    }
     bool fresh = jump > 30;
     if (fresh) reset();
     if (fresh || ((W.version != seenVer || len(flat(me - seenAt)) > 28) && tick % 12 == 0)) survey();
@@ -4227,6 +4671,7 @@ struct Life {
     if (fresh || tick % 60 == 0) pierVisit(fresh);
     hushT -= dt;
     fightT -= dt;
+    if (tick % 24 == 0) trafficRemarks();
     chatter();
     int hit = -1;
     for (int i = 0; i < NPC_N; i++)
@@ -4256,6 +4701,10 @@ struct Life {
       o.clap = n.clap;
       o.gaze = n.gaze, o.push = n.push, o.bank = n.bank;
       o.hold = (int8_t)n.hold;
+      if (n.social.weight > 0) {
+        o.hold = (int8_t)n.social.gesture;
+        o.phone = n.social.weight;
+      }
       if (n.mode == M_WALK || n.mode == M_FLEE || n.mode == M_CHASE) {
         if (n.limp > 0 && n.legSide) {
           o.hold = n.legSide < 0 ? HD_LEG_L : HD_LEG_R;
@@ -4315,6 +4764,12 @@ struct Life {
           break;
         case M_DIVE:
           o.hold = HD_DIVE;
+          break;
+        case M_MEDIC:
+          o.pose = (int16_t)medic.pose;
+          o.item = 0;
+          o.a = medic.pitch;
+          o.cheer = medic.knee;
           break;
         case M_PUPPET:
           o.pose = (int16_t)n.pose;
@@ -4507,6 +4962,7 @@ struct Traffic {
   std::vector<std::vector<Clash>> clash;
   std::vector<std::vector<float>> stops;
   std::vector<Spot> spot;
+  int deliveryBay=-1;
   std::vector<std::vector<int>> spotBin;
   std::vector<Act> act;
   std::vector<Ask> asks;

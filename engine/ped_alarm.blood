@@ -79,7 +79,7 @@ pub fn pedestrian_alarm(mut r: Rng, source: DynamicsVec, radius: f32, seconds: f
     jogging: bool, scripted: bool, walking: bool, seated: bool, has_site: bool
 }
 @repr(C) pub struct PedGather {
-    source: DynamicsVec, radius: f32, share: f32, next: u64, watching: i32
+    source: DynamicsVec, radius: f32, share: f32, next: u64, watching: i32, crash: bool = false
 }
 @derive(Copy) @repr(C) pub struct PedGawker {
     goal: DynamicsVec, slot: i32, duration: f32, cooldown: f32, photo: bool, police: bool
@@ -105,7 +105,8 @@ pub fn pedestrian_gather(mut r: Rng, mut state: PedGather, people: [PedObserver]
         }
     }
     let count = 0u64
-    while state.next < people.len() && state.watching < 11 && count < plans.len() {
+    let limit = if state.crash { 2i32 } else { 11i32 }
+    while state.next < people.len() && state.watching < limit && count < plans.len() {
         let i = state.next
         state.next += 1
         let n = people[i]

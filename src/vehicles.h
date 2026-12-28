@@ -8039,6 +8039,7 @@ struct CraftS {
   float rotor = 0, spin = 0, pitch = 0, roll = 0, yaw = 0;
 };
 struct Snap {
+  gridlock_DeliView delivery{};
   float t = 0, hour = 17;
   Skel sk;
   vec3 boardP;
@@ -8074,6 +8075,7 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
   o.shake = lerp(a.shake, b.shake, t);
   o.playerHit = b.playerHit;
   o.flags = n.flags;
+  o.delivery = n.delivery;
   o.mode = n.mode;
   o.veh = n.veh;
   o.item = n.item;

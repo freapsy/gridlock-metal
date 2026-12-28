@@ -3,7 +3,7 @@ namespace gridlock
 // The first five layers are walls. The rest are floor slabs, then the roof.
 // A cell owns a piece index, or -1 at an opening. Multi-cell pieces own every cell they cover.
 @derive(Copy) @repr(C) pub struct BlockHouse {
-    nx: i32, nz: i32, levels: i32, front: i32, shop: bool
+    nx: i32, nz: i32, levels: i32, front: i32, shop: bool, cabin: bool
 }
 @derive(Copy) @repr(C) pub struct BlockLayer { start: i32, width: i32, height: i32 }
 @derive(Copy) @repr(C) pub struct BlockPiece {
@@ -39,6 +39,7 @@ priv fn block_put(mut g: Rng, mut count: i32, mut pieces: [BlockPiece], mut cell
 pub fn block_plan(h: BlockHouse, seed: u32, mut layers: [BlockLayer], mut cells: [i32], mut pieces: [BlockPiece]) -> i32 {
     if h.nx < 16 || h.nz < 16 || h.nx > 128 || h.nz > 128 || h.levels < 1 || h.levels > 4 ||
        h.front < 0 || h.front > 1 || layers.len() != (BLOCK_WALLS + h.levels).to_u64() { return -1 }
+    if h.cabin && (h.nx!=24 || h.nz!=20 || h.levels!=2 || h.front!=0) { return -1 }
     let rows = h.levels * BLOCK_ST + 2
     let fa = (h.nx + 1) / 2
     let fb = (h.nz + 1) / 2
@@ -55,7 +56,20 @@ pub fn block_plan(h: BlockHouse, seed: u32, mut layers: [BlockLayer], mut cells:
         let layer = BlockLayer { start: base, width: cols, height: height }
         layers[part.to_u64()] = layer
         base += height * cols
-        if part < 4 {
+        if h.cabin && part < 4 {
+            // Sunny cabin. The same apertures drive destruction, glass and joinery.
+            if part < 2 {
+                let door=if part==0 {3i32} else {11i32}
+                block_put(mut g,mut count,mut pieces,mut cells,layer,part,BLOCK_DOOR,door,0,2,7,0.8)
+            }
+            let a=if part==0 {8i32} else if part==1 {3i32} else {4i32}
+            let b=if part==0 {16i32} else if part==1 {18i32} else {14i32}
+            block_put(mut g,mut count,mut pieces,mut cells,layer,part,BLOCK_WINDOW,a,3,if part==1 || part==2 {4i32} else {2i32},5,0.4)
+            block_put(mut g,mut count,mut pieces,mut cells,layer,part,BLOCK_WINDOW,b,3,if part==0 {4i32} else {2i32},5,0.4)
+            let top=if part==0 {4i32} else if part==1 {10i32} else {9i32}
+            block_put(mut g,mut count,mut pieces,mut cells,layer,part,BLOCK_WINDOW,top,13,if part==1 {4i32} else {2i32},4,0.4)
+            if part==0 { block_put(mut g,mut count,mut pieces,mut cells,layer,part,BLOCK_WINDOW,17,13,2,4,0.4) }
+        } else if part < 4 {
             for s in 0i32..h.levels {
                 let y = s * BLOCK_ST
                 if part == h.front && s == 0 && h.shop {
@@ -280,7 +294,7 @@ pub fn block_settle(layers: [BlockLayer], cells: [i32], mut pieces: [BlockPiece]
 }
 
 test "block plan checks capacity and keeps a one-storey shell on its foundation" {
-    let h = BlockHouse { nx: 16, nz: 16, levels: 1, front: 1, shop: false }
+    let h = BlockHouse { nx: 16, nz: 16, levels: 1, front: 1, shop: false, cabin: false }
     let empty = BlockPiece { kind: 0, part: 0, x: 0, y: 0, w: 1, h: 1,
         hp: 0.0, due: 0.0, kick_x: 0.0, kick_y: 0.0, kick_z: 0.0, gone: false, pane_open: false }
     let layers = [BlockLayer { start: 0, width: 0, height: 0 }; 6]
@@ -301,7 +315,7 @@ test "block plan checks capacity and keeps a one-storey shell on its foundation"
 @derive(Copy) @repr(C) pub struct BlockRect { x: i32, y: i32, width: i32, height: i32 }
 
 // Scan right edges in original order. Ties keep the first rectangle.
-priv fn block_largest(layer: BlockLayer, occupied: [bool]) -> BlockRect {
+priv fn block_largest(layer: BlockLayer, occupied: [bool], split:i32) -> BlockRect {
     let up = [0i32; 128]
     let best = BlockRect { x: 0, y: 0, width: 0, height: 0 }
     for j in 0i32..layer.height {
@@ -311,7 +325,8 @@ priv fn block_largest(layer: BlockLayer, occupied: [bool]) -> BlockRect {
             up[k] += 1
             let h = up[k]
             let x = i
-            while x >= 0 && h > 0 {
+            let first=if i>=split {split} else {0i32}
+            while x >= first && h > 0 {
                 let col = up[x.to_u64()]
                 if col < h { h = col }
                 let width = i-x+1
@@ -328,7 +343,7 @@ priv fn block_largest(layer: BlockLayer, occupied: [bool]) -> BlockRect {
 // Reserve a stair wedge on each floor and the two slopes of a gable roof.
 // Return one compact collision plan per house, in the world's fixed slot order.
 @export("grid_block_fit")
-pub fn block_fit(layers: [BlockLayer], cells: [i32], pieces: [BlockPiece], gable: bool, mut boxes: [BlockRect]) -> i32 {
+pub fn block_fit(layers: [BlockLayer], cells: [i32], pieces: [BlockPiece], gable: bool, cabin:bool, mut boxes: [BlockRect]) -> i32 {
     if !block_valid(layers,cells,pieces) { return -1 }
     if boxes.len() != 200+(layers.len()-5)*28 { return -1 }
     let occupied = Vec.filled<bool>(cells.len(),false)
@@ -347,7 +362,8 @@ pub fn block_fit(layers: [BlockLayer], cells: [i32], pieces: [BlockPiece], gable
         let layer = layers[part]
         let n = if part < 5 { 40u64 } else if gable && part+1 == layers.len() { 25u64 } else { 27u64 }
         for i in 0u64..n {
-            let b = block_largest(layer,occupied)
+            // The left bay projects from the porch, so no collision rectangle may span its corner.
+            let b = block_largest(layer,occupied,if cabin && part==0 {12i32} else {0i32})
             if b.width == 0 { break }
             boxes[base+i] = b
             written += 1
@@ -363,6 +379,29 @@ pub fn block_fit(layers: [BlockLayer], cells: [i32], pieces: [BlockPiece], gable
 test "equal collision rectangles keep the earlier right edge" {
     let layer = BlockLayer { start: 0, width: 5, height: 2 }
     let grid = [true,true,false,true,true,true,true,false,true,true]
-    let q = block_largest(layer,grid)
+    let q = block_largest(layer,grid,0)
     assert q.x == 0 && q.y == 0 && q.width == 2 && q.height == 2
+}
+
+test "Sunny cabin has two functional doors and the bay collider follows its facade" {
+    let h=BlockHouse { nx:24,nz:20,levels:2,front:0,shop:false,cabin:true }
+    let empty=BlockPiece {kind:0,part:0,x:0,y:0,w:1,h:1,hp:0.0,due:0.0,kick_x:0.0,kick_y:0.0,kick_z:0.0,gone:false,pane_open:false}
+    let layers=[BlockLayer {start:0,width:0,height:0};7]
+    let cells=Vec.filled<i32>(2480,-1)
+    let pieces=Vec.filled<BlockPiece>(2480,empty)
+    assert block_plan(h,305,mut layers,mut cells,mut pieces)>0
+    assert pieces[cells[block_at(layers[0],3,0)].to_u64()].kind==BLOCK_DOOR
+    assert pieces[cells[block_at(layers[1],11,0)].to_u64()].kind==BLOCK_DOOR
+    let pane=cells[block_at(layers[0],17,5)].to_u64()
+    assert pieces[pane].kind==BLOCK_WINDOW && pieces[pane].w==4
+    pieces[pane].pane_open=true
+    let boxes=[BlockRect {x:0,y:0,width:0,height:0};256]
+    assert block_fit(layers,cells,pieces,true,true,mut boxes)>0
+    let area=0i32
+    for i in 0u64..40u64 {
+        let b=boxes[i]
+        assert b.x>=12 || b.x+b.width<=12
+        area+=b.width*b.height
+    }
+    assert area==24*20-2*7-4*5
 }

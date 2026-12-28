@@ -1,0 +1,127 @@
+namespace gridlock
+
+// One idle officer can attend one civilian. IDs survive a slot being reused.
+@derive(Copy) @repr(C) pub struct PursuitPatient {
+    p: HealthPoint, id: i32, hp: f32, bleed: f32, limp: f32
+    down: bool, active: bool, speed: f32 = 0.0
+}
+@derive(Copy) @repr(C) pub struct PursuitHelper {
+    p: HealthPoint, id: i32, active: bool
+    patrol: bool = true, beat: bool = true, squad: bool = false, remaining: f32 = 0.0, stun: f32 = 0.0
+}
+@repr(C) pub struct PursuitAid {
+    officer: i32 = 0, patient: i32 = 0, slot: i32 = 0, previous: i32 = 0
+    elapsed: f32 = 0.0, contact: f32 = 0.0, knee: f32 = 0.0, pitch: f32 = 0.0
+}
+
+priv fn pursuit_hurt(n: PursuitPatient) -> bool {
+    n.active && n.hp > 0.0 && n.hp < 1.0 && (n.down || n.bleed > 0.0 || n.limp > 3.0)
+}
+
+// Piggyback on squad ranking (every 300 ms). No per-frame crowd scan.
+@export("grid_pursuit_assign_aid")
+pub fn pursuit_assign_aid(mut a: PursuitAid, observer: HealthPoint, people: [PursuitPatient], cops: [PursuitHelper]) {
+    let best = 22.0f32 * 22.0
+    let choice = PursuitAid {}
+    for i in 0u64..people.len() {
+        let n = people[i]
+        if !pursuit_hurt(n) { continue }
+        if n.id == a.previous {
+            choice.previous = n.id
+            continue
+        }
+        let offset = health_sub(n.p,observer)
+        if health_dot(offset,offset) > 3600.0 { continue }
+        for j in 0u64..cops.len() {
+            let cop = cops[j]
+            if !cop.active || !cop.patrol || !cop.beat || cop.stun > 0.0 { continue }
+            if cop.squad && cop.remaining <= 0.0 { continue }
+            let delta = health_sub(n.p,cop.p)
+            let d = health_dot(delta,delta)
+            if dyn_abs(delta.y) > 1.6 || d > 484.0 { continue }
+            if cop.id == a.officer && a.patient == n.id { return }
+            if d >= best { continue }
+            best = d
+            choice.officer = cop.id
+            choice.patient = n.id
+            choice.slot = i.to_i32()
+        }
+    }
+    a = choice
+}
+
+@repr(C) pub struct PursuitCare {
+    attend: bool = false, finish: bool = false, speed: f32 = 0.0, yaw: f32, limp: f32, bleed: f32
+}
+
+@export("grid_pursuit_care")
+pub fn pursuit_care(mut a: PursuitAid, n: PursuitPatient, p: HealthPoint, yaw: f32, dt: f32, clear: bool) -> PursuitCare needs { Math } {
+    let plan = PursuitCare { yaw, limp: n.limp, bleed: n.bleed }
+    a.elapsed += dt
+    if n.id != a.patient || !pursuit_hurt(n) || !clear || a.elapsed > 10.0 {
+        a = PursuitAid { previous: a.previous }
+        return plan
+    }
+    plan.attend = true
+    let delta = health_sub(n.p,p)
+    let d = health_dot(delta,delta)
+    let reach = if n.down { 1.1f32 } else { 1.5f32 }
+    if d > reach * reach {
+        plan.speed = if d > 9.0 { 4.2 } else { 1.6 }
+        a.contact = 0.0
+        a.knee = 0.0
+        return plan
+    }
+    // Keep pace with a limping civilian instead of stopping and restarting
+    // the contact timer each time they take a step.
+    if !n.down && d > 0.7 && n.speed > 0.0 { plan.speed = minf(1.8,n.speed + 0.3) }
+    let angle = Math.atan2(delta.z,delta.x)
+    plan.yaw = yaw + wrap_angle(angle-yaw) * minf(1.0,dt*9.0)
+    a.contact += dt
+    a.knee = if n.down { smooth(0.0,0.5,a.contact) * (1.0-smooth(1.8,2.4,a.contact)) } else { 0.0 }
+    a.pitch = -1.05 + 0.04 * Math.sin(a.contact * 6.0)
+    if a.contact >= 2.4 {
+        plan.finish = true
+        plan.bleed = 0.0
+        plan.limp = minf(3.0,n.limp)
+        a = PursuitAid { previous: n.id }
+    }
+    plan
+}
+
+test "first aid requires continuous contact and releases a reused patient slot" {
+    provide { Math } {
+        let p = health_xyz(0.0,0.0,0.0)
+        let n = PursuitPatient { p, id: 8, hp: 0.4, bleed: 0.02, limp: 10.0, down: true, active: true }
+        let cops = [PursuitHelper { p: health_xyz(4.0,0.0,0.0), id: 1, active: true },
+                    PursuitHelper { p, id: 2, active: true }]
+        let a = PursuitAid {}
+        cops[1].squad = true
+        pursuit_assign_aid(mut a,p,[n],cops)
+        assert a.officer == 1
+        cops[0].stun = 1.0
+        cops[1].remaining = 15.0
+        pursuit_assign_aid(mut a,p,[n],cops)
+        assert a.officer == 2 && a.patient == 8
+        assert !pursuit_care(mut a,n,p,0.0,1.0,true).finish && a.knee == 1.0
+        assert !pursuit_care(mut a,n,p,0.0,1.5,false).attend && a.officer == 0
+        pursuit_assign_aid(mut a,p,[n],cops)
+        n.id = 9
+        assert !pursuit_care(mut a,n,p,0.0,2.5,true).finish
+        pursuit_assign_aid(mut a,p,[n],cops)
+        let care = pursuit_care(mut a,n,p,0.0,2.5,true)
+        assert care.finish && care.bleed == 0.0 && care.limp == 3.0 && a.officer == 0
+        pursuit_assign_aid(mut a,p,[n],cops)
+        assert a.officer == 0
+        n.id = 10
+        n.down = false
+        n.speed = 1.1
+        n.p.x = 1.2
+        pursuit_assign_aid(mut a,p,[n],cops)
+        let walk = pursuit_care(mut a,n,p,0.0,0.1,true)
+        assert walk.speed > 1.1 && a.knee == 0.0
+        n.hp = 0.0
+        pursuit_assign_aid(mut a,p,[n],cops)
+        assert a.officer == 0
+    }
+}

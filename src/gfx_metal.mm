@@ -1325,3 +1325,14 @@ void mglGetQueryObjectui64v(GLuint q, GLenum, GLuint64 *o) {
   gpuMs = s * 1000;
   *o = (GLuint64)(std::max(0., s) * 1e9);
 }
+
+#include "meadow_metal.inc"
+void meadowRelease() {
+  using namespace Field;
+  land={}; trees={};
+  for(auto &m:plant) m={};
+  std::vector<mesh_MeadowRoot>().swap(field);
+  depth=colour=leaves=grit=canopyShade=movingShade=bladeShade=scene=distanceMap=nil;
+  ground=wood=sky=green=forestMap=grassMap=lens=nil;
+  z=nil; lib=nil; dummy=nil; baked=false;
+}

@@ -1,0 +1,289 @@
+namespace gridlock
+
+// Voice pack IDs. Selection is deterministic and does not advance physics,
+// crowd or pursuit RNGs. Every speaker owns this short-lived memory.
+@repr(C) pub struct EmergencyVoice {
+    next: f32 = 0.0, last: u32 = 0, injured: f32 = 0.0
+    wanted: bool = false, tracking: bool = false, helping: bool = false
+}
+
+priv fn emergency_once(mut v: EmergencyVoice, now: f32, cue: u32, pause: f32) -> u32 {
+    if cue == 0 || now < v.next { return 0 }
+    v.next = now + pause
+    v.last = cue
+    cue
+}
+
+@export("grid_emergency_hit")
+pub fn emergency_hit(mut v: EmergencyVoice, now: f32, hp: f32, damage: f32, zone: i32, bullet: bool) -> u32 {
+    if hp <= 0.0 || damage <= 0.0 { return 0 }
+    // A witness can become the next casualty before their report cools down.
+    if v.last == 117 || v.last == 41 || v.last == 46 || v.last == 120 || v.last == 121 { v.next = 0.0 }
+    let repeat = v.injured > now
+    v.injured = now + 5.0
+    let cue = if repeat { 79u32 } // hit_again
+        else if !bullet { 82u32 } // hit_fast, never claim a gunshot after a punch
+        else if zone == 3 || zone == 4 { 80u32 } // hit_arm
+        else if zone == 5 || zone == 6 { 83u32 } // hit_leg
+        else if zone == 1 { 81u32 } // hit_body
+        else { 84u32 } // hit_shock
+    emergency_once(mut v,now,cue,1.3)
+}
+
+// The ragdoll already sets a groan deadline. Only replace that breath,
+// never add a second sound or make a fatal impact speak.
+@export("grid_emergency_wound")
+pub fn emergency_wound(mut v: EmergencyVoice, now: f32, hp: f32, blood: f32, bleed: f32, rising: bool) -> u32 {
+    if hp <= 0.0 || blood <= 0.0 { return 0 }
+    let cue = if rising { 114u32 } // recover
+        else if blood < 0.16 && bleed > 0.0 { 87u32 } // last_breath
+        else if blood < 0.31 { 68u32 } // fading
+        else if blood < 0.46 { 35u32 } // breath
+        else if blood < 0.62 { 45u32 } // collapse
+        else if bleed > 0.0 && v.last != 33 { 33u32 } // bleed
+        else { 88u32 } // medic (the patient's request for assistance)
+    if v.last == 87 && cue == 87 { return 0 }
+    emergency_once(mut v,now,cue,2.4)
+}
+
+@derive(Copy) @repr(C) pub struct EmergencyCasualty {
+    at: HealthPoint, hp: f32, bleed: f32, down: bool
+}
+
+// Stagger onlookers once, after the victim's initial reaction.
+@export("grid_emergency_watch")
+pub fn emergency_watch(id: i32, elapsed: f32, dt: f32) -> bool {
+    let delay = 1.4 + (id & 7).to_f32() * 0.36
+    elapsed >= delay && elapsed - dt < delay
+}
+
+@export("grid_emergency_witness")
+pub fn emergency_witness(mut v: EmergencyVoice, now: f32, at: HealthPoint, distance: f32,
+                         caller: bool, bodies: [EmergencyCasualty]) -> u32 {
+    let cue = if caller { 117u32 } else { 0u32 } // report
+    let closest = 16.0f32
+    for i in 0u64..bodies.len() {
+        let n = bodies[i]
+        if !n.down && n.bleed <= 0.0 { continue }
+        let offset = health_sub(n.at,at)
+        let d = health_dot(offset,offset)
+        if d >= closest { continue }
+        closest = d
+        cue = if n.hp <= 0.0 { if caller { 117u32 } else { 120u32 } } // see_body
+            else if caller { 41u32 } // call_medical
+            else if distance < 3.2 { 46u32 } // comfort
+            else { 121u32 } // see_injury
+    }
+    emergency_once(mut v,now,cue,12.0)
+}
+
+@derive(Copy) @repr(C) pub struct EmergencyOfficer {
+    now: f32, hp: f32, distance: f32 = 0.0, speed: f32 = 0.0, unseen: f32 = 0.0
+    armed: f32 = 0.0, speech: f32 = 0.0, hold: f32 = 0.0
+    id: i32 = 0, stars: i32 = 0, event: i32 = 0
+    active: bool = true, sees: bool = false, driver: bool = false, gun: bool = false
+    helper: bool = false, contact: f32 = 0.0, colleague: f32 = 200.0, witness: f32 = 200.0
+    responding: bool = false, damage: f32 = 0.0
+}
+
+// Event 0 is the existing staggered sight check. Other events are explicit
+// hurt, order, arrest and arrival transitions from the officer.
+@export("grid_emergency_officer")
+pub fn emergency_officer(mut v: EmergencyVoice, s: EmergencyOfficer) -> u32 {
+    if !s.active || s.hp <= 0.0 { return 0 }
+    // A routine conversation never delays an emergency.
+    if (s.stars > 0 || s.helper || s.event != 0) && (v.last == 109 || v.last == 105 || v.last == 110 || v.last == 100 || v.last == 107) {
+        v.next = 0.0
+    }
+    if s.event == 1 { // officer_hurt
+        if s.damage <= 0.0 { return 0 }
+        if v.last == 96 && s.now < v.next { return 0 }
+        v.next = s.now + 4.0
+        v.last = 96
+        return 96
+    }
+    if s.event == 3 { // police_cuff
+        if v.last == 102 && s.now < v.next { return 0 }
+        v.next = s.now + 5.0
+        v.last = 102
+        return 102
+    }
+    if s.event == 4 { return emergency_once(mut v,s.now,107,3.8) } // police_radio
+    if s.helper && s.contact > 0.0 {
+        if v.helping { return 0 }
+        let cue = emergency_once(mut v,s.now,99,4.0) // police_aid
+        v.helping = cue != 0
+        return cue
+    }
+    if s.event == 2 {
+        if s.stars <= 0 || !s.sees || s.unseen >= 1.2 { return 0 }
+        v.tracking = true
+        v.wanted = true
+        let order = if s.driver {
+            if s.stars == 1 && s.speed < 0.8 { 137u32 } else { 104u32 } // traffic_stop or police_driver
+        } else if s.gun { 103u32 } // police_disarm
+        else if s.hold > 0.0 { 102u32 }
+        else if s.speed > 2.5 { 44u32 } // chase
+        else { 97u32 } // order_hands
+        return emergency_once(mut v,s.now,order,3.5)
+    }
+    if !s.helper { v.helping = false }
+    if s.stars > 0 {
+        v.wanted = true
+        // The global pursuit clock is not evidence that this officer saw the suspect.
+        if s.sees && s.unseen < 1.2 { v.tracking = true }
+        if s.speech > 0.0 || s.now < v.next { return 0 }
+        if v.tracking && s.unseen >= 1.2 {
+            v.tracking = false
+            return emergency_once(mut v,s.now,106,4.5) // police_lost
+        }
+        if s.sees && s.unseen < 1.2 && s.armed > 9.5 { return emergency_once(mut v,s.now,108,5.0) } // police_shots
+        return 0
+    }
+    v.tracking = false
+    if s.helper || s.speech > 0.0 || s.now < v.next { return 0 }
+    if v.wanted {
+        v.wanted = false
+        return emergency_once(mut v,s.now,101,8.0) // police_clear
+    }
+    if s.responding && s.witness < 9.0 {
+        let cue = if (s.id & 1) == 0 { 110u32 } else { 100u32 } // police_witness, police_civilian
+        return emergency_once(mut v,s.now,cue,15.0)
+    }
+    if s.sees && !s.driver && s.distance < 3.5 && s.speed < 1.5 {
+        return emergency_once(mut v,s.now,109,32.0) // police_start
+    }
+    if s.colleague < 5.0 { return emergency_once(mut v,s.now,105,24.0) } // police_idle
+    0
+}
+
+test "emergency hit respects anatomy and suppresses rapid repeats and fatal reactions" {
+    let v = EmergencyVoice {}
+    assert emergency_hit(mut v,1.0,0.8,0.2,3,true) == 80
+    assert emergency_hit(mut v,1.2,0.7,0.1,4,true) == 0
+    assert emergency_hit(mut v,2.7,0.6,0.1,4,true) == 79
+    assert emergency_hit(mut v,10.0,0.5,0.1,6,true) == 83
+    assert emergency_hit(mut v,16.0,0.4,0.1,1,true) == 81
+    assert emergency_hit(mut v,22.0,0.3,0.1,0,true) == 84
+    assert emergency_hit(mut v,28.0,0.2,0.1,0,false) == 82
+    assert emergency_hit(mut v,34.0,0.0,1.0,1,true) == 0
+}
+
+test "emergency wounds progress while alive and stop on death" {
+    let v = EmergencyVoice {}
+    assert emergency_wound(mut v,0.0,0.4,0.9,0.01,false) == 33
+    assert emergency_wound(mut v,3.0,0.4,0.8,0.01,false) == 88
+    assert emergency_wound(mut v,6.0,0.4,0.6,0.01,false) == 45
+    assert emergency_wound(mut v,9.0,0.4,0.4,0.01,false) == 35
+    assert emergency_wound(mut v,12.0,0.4,0.2,0.01,false) == 68
+    assert emergency_wound(mut v,15.0,0.4,0.1,0.01,false) == 87
+    assert emergency_wound(mut v,19.0,0.4,0.09,0.01,false) == 0
+    assert emergency_wound(mut v,23.0,0.0,0.0,0.01,true) == 0
+    assert emergency_wound(mut v,26.0,0.6,0.7,0.0,true) == 114
+}
+
+test "emergency witnesses distinguish a living casualty from an unrelated distant body" {
+    let v = EmergencyVoice {}
+    let p = health_xyz(0.0,0.0,0.0)
+    let n = EmergencyCasualty { at: p, hp: 0.5, bleed: 0.0, down: true }
+    assert emergency_watch(0,1.41,0.02) && !emergency_watch(0,1.44,0.02)
+    assert emergency_witness(mut v,0.0,p,2.0,false,[n]) == 46
+    assert emergency_witness(mut v,1.0,p,2.0,false,[n]) == 0
+    assert emergency_witness(mut v,15.0,p,5.0,false,[n]) == 121
+    assert emergency_witness(mut v,30.0,p,5.0,true,[n]) == 41
+    n.hp = 0.0
+    assert emergency_witness(mut v,45.0,p,2.0,false,[n]) == 120
+    n.at.x = 8.0
+    assert emergency_witness(mut v,60.0,p,2.0,true,[n]) == 117
+    assert emergency_hit(mut v,61.0,0.5,0.5,3,true) == 80
+}
+
+test "emergency officers move from patrol to pursuit, loss and all clear" {
+    let v = EmergencyVoice {}
+    let s = EmergencyOfficer { now: 0.0, hp: 0.6, sees: true }
+    assert emergency_officer(mut v,s) == 109
+    s.now = 1.0
+    s.stars = 1
+    assert emergency_officer(mut v,s) == 0
+    s.event = 2
+    assert emergency_officer(mut v,s) == 97
+    s.speed = 4.0
+    s.now = 6.0
+    assert emergency_officer(mut v,s) == 44
+    s.driver = true
+    s.now = 11.0
+    assert emergency_officer(mut v,s) == 104
+    s.speed = 0.0
+    s.now = 16.0
+    assert emergency_officer(mut v,s) == 137
+    s.driver = false
+    s.gun = true
+    s.now = 21.0
+    assert emergency_officer(mut v,s) == 103
+    s.event = 0
+    s.armed = 10.0
+    s.now = 26.0
+    assert emergency_officer(mut v,s) == 108
+    s.sees = false
+    s.unseen = 1.3
+    s.now = 32.0
+    assert emergency_officer(mut v,s) == 106
+    s.now = 38.0
+    assert emergency_officer(mut v,s) == 0
+    s.stars = 0
+    assert emergency_officer(mut v,s) == 101
+}
+
+test "emergency responders keep aid and custody distinct and never speak after death" {
+    let v = EmergencyVoice {}
+    let s = EmergencyOfficer { now: 1.0, hp: 0.6, colleague: 2.0 }
+    assert emergency_officer(mut v,s) == 105
+    s.event = 4
+    assert emergency_officer(mut v,s) == 107
+    s.event = 0
+    s.responding = true
+    s.witness = 4.0
+    s.now = 7.0
+    assert emergency_officer(mut v,s) == 110
+    s.id = 1
+    s.now = 24.0
+    assert emergency_officer(mut v,s) == 100
+    s.helper = true
+    s.contact = 0.1
+    assert emergency_officer(mut v,s) == 99
+    s.now = 35.0
+    assert emergency_officer(mut v,s) == 0
+    s.helper = false
+    s.event = 1
+    s.damage = 0.2
+    assert emergency_officer(mut v,s) == 96
+    s.event = 3
+    assert emergency_officer(mut v,s) == 102
+    s.hp = 0.0
+    s.event = 1
+    s.now = 42.0
+    assert emergency_officer(mut v,s) == 0
+}
+
+test "emergency sight loss requires personal contact and survives the end of an order" {
+    let v = EmergencyVoice {}
+    let s = EmergencyOfficer { now: 1.0, hp: 0.6, stars: 1 }
+    assert emergency_officer(mut v,s) == 0
+    s.unseen = 1.3
+    assert emergency_officer(mut v,s) == 0
+    s.sees = true
+    s.unseen = 0.0
+    s.event = 2
+    assert emergency_officer(mut v,s) == 97
+    s.event = 0
+    s.sees = false
+    s.unseen = 1.3
+    s.now = 2.4
+    s.speech = 0.2
+    assert emergency_officer(mut v,s) == 0
+    s.speech = 0.0
+    s.now = 5.0
+    assert emergency_officer(mut v,s) == 106
+    s.now = 12.0
+    assert emergency_officer(mut v,s) == 0
+}

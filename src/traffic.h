@@ -58,6 +58,8 @@ struct NightTrafficMap {
   std::vector<gridlock_BgDemand> rows;
   gridlock_TrafficIndexKey keys[Traffic::AG]{};
   gridlock_TrafficRequest requests[Traffic::AG]{};
+  gridlock_CityPass courtesy{};
+  gridlock_TrafficAftermath contact[VEH_MAX]{};
   int32_t rank[Traffic::AG]{};
   std::vector<gridlock_TrafficObject> nearby;
   std::vector<int32_t> selected;  // grows only when the obstacle high-water mark changes
@@ -326,6 +328,8 @@ inline void Traffic::init() {
       rows[j] = {{NightTrafficMap::point(o.p), o.yaw, o.kind, o.locked}, NightTrafficMap::point(o.col)};
     }
     bloodCall<grid_traffic_lineup>(&site, rows.data(), rows.size());
+    deliveryBay=int(rows.size());
+    rows.push_back(bloodCall<grid_deli_bay>());
     spot.resize(rows.size());
     for (size_t j = 0; j < rows.size(); ++j) {
       auto &o = spot[j];
@@ -490,6 +494,7 @@ inline void Traffic::sweep(vec3 p, float R) {
 
 // The player has been moved: start again around the new place, with queues at the lights as if it had always been there.
 inline void Traffic::reset(vec3 c) {
+  for (auto &hit : nightTrafficMap.contact) hit = {};
   // Preserve the driver's slot until drop() has checked its live generation.
   std::vector<gridlock_ResetClaim> claims;
   claims.reserve(AG + VEH_MAX);
@@ -1352,7 +1357,8 @@ inline void Traffic::ponder(int i, float dt) {
   const int halt = leader ? int(leader->halt) : H_NONE;
   if (!l.link && a.mindT <= 0 && (l.left >= 0 || l.right >= 0)) {
     const gridlock_QueueLane lane{l.left, l.right, a.kind, a.foe, halt, a.s, end, a.way,
-        a.lat - a.latT, a.v, a.wait, a.rude, a.asked, dt, car, a.halt != H_NONE};
+        a.lat - a.latT, a.v, a.wait, a.rude, a.asked, dt, car, a.halt != H_NONE,
+        nightTrafficMap.courtesy, a.gen, a.plan[0], gTime, a.panic, a.quiet};
     gridlock_Rng state{r.s};
     const auto choice = bloodCall<grid_queue_lane>(&state, &lane);
     r.s = state.s;
@@ -1405,9 +1411,16 @@ inline void Traffic::hear(vec3) {
   gridlock_TrafficAlert alerts[256]; // EventBus publishes up to 256 events.
   gridlock_TrafficSiren sirens[VEH_MAX];
   size_t events = 0, sources = 0;
-  for (const Event &e : gEvents.last)
+  static_assert(DR_CIVIL == 1);
+  for (const Event &e : gEvents.last) {
     if (e.type == EV_SHOT || e.type == EV_EXPLODE || e.type == EV_HORN || e.type == EV_CRASH)
       alerts[events++] = {point(e.p), e.type, e.by, e.mag};
+    if (e.type == EV_CRASH && e.who >= 0 && e.who < VEH_MAX) {
+      const auto &v = cars.v[e.who];
+      if (v.on && v.gen == slot[e.who])
+        bloodCall<grid_traffic_contact>(&nightTrafficMap.contact[e.who], v.gen, e.by, v.driver, e.mag);
+    }
+  }
   if (tick % 15 == 0)
     for (const auto &v : cars.v) {
       if (!v.on) continue;
@@ -1427,11 +1440,12 @@ inline void Traffic::hear(vec3) {
     const bool civilian = VEH[a.kind].cls == VC_CAR && a.kind != VK_BUS && a.drv == DR_CIVIL;
     drivers[n++] = {i, a.car, a.kind, civilian, true, l.left >= 0, l.right >= 0,
         point(a.p), point(a.dir), a.v, a.s, {a.plan[0], a.plan[1], a.plan[2], a.plan[3]},
-        a.panic, point(a.fear), a.halt, a.haltLane, a.latT, a.wait, a.mindT, a.honk, a.give, a.clear, a.way};
+        a.panic, point(a.fear), a.halt, a.haltLane, a.latT, a.wait, a.mindT, a.honk, a.give, a.clear, a.way,
+        a.gen, a.rude, a.quiet, a.sigT, a.limp};
   }
   if (!n) return;
   const auto &map = nightTrafficMap;
-  gridlock_TrafficHearing pass{{r.s}, gEnv.hour, point(yawDir(hero.yaw)), 0, 0, -1};
+  gridlock_TrafficHearing pass{{r.s}, gEnv.hour, point(yawDir(hero.yaw)), 0, 0, -1, gTime, nightTrafficMap.courtesy};
   bool done;
   do {
     done = bloodCall<grid_traffic_hear>(&pass, drivers, n, alerts, events, sirens, sources,
@@ -1467,15 +1481,34 @@ inline void Traffic::hear(vec3) {
       } else nightTrafficSound(*this, a, effect.volume);
     }
   } while (!done);
+  nightTrafficMap.courtesy = pass.courtesy;
 }
-// The driver leaves the car where it is. mood 0: he has a word with the player first; 1: he runs.
+// 0 confronts, 1 runs, 2 checks the doors after a crash before deciding.
 inline void Traffic::getOut(Agent &a, int mood) {
   if (a.car < 0) return;
   Vehicle &c = cars.v[a.car];
+  if (c.driver <= DR_PLAYER || c.corpse >= 0) return;
   const Look who = crewOf(c);
   const vec3 d = c.s().door;
   vec3 q = c.at({d.x, 0, d.z * (a.kind == VK_BUS ? 1.05f : 1.f)});
   q.y = W.ground(q.x, q.z, c.p.y + .8f).y;
+  const bool collision = mood == 2;
+  gridlock_TrafficDoorChoice choice{};
+  if (collision) {
+    auto &contact = nightTrafficMap.contact[a.car];
+    const float home = player.homeSide(c);
+    const vec3 left = player.doorSpot(c, home), right = player.doorSpot(c, -home);
+    auto site = [&](vec3 p) -> gridlock_TrafficDoorSite {
+      return {Player::roomAt(p, a.car) && W.clear(c.at({c.s().seat.x, c.s().cy, 0}), p + vec3{0, .8f, 0}),
+              p.y - c.p.y, len(hero.p - p)};
+    };
+    const auto near = site(left), far = site(right);
+    choice = bloodCall<grid_traffic_door_choice>(&contact, gTime, &near, &far);
+    q = choice.side > 0 ? left : right;
+    if (choice.opening) noiseAt(SX_DOOR, q, .5f);
+    if (!choice.leave) return;
+    mood = choice.mood;
+  }
   const vec3 out = norm(flat(c.at({d.x, 0, d.z}) - c.at({d.x, 0, 0})));
   const bool hurt = c.wound >= 0 && c.s().cls == VC_CAR && a.kind != VK_BUS && c.fireT <= 0 && c.up().y > .8f && W.ray(q + vec3{0, .5f, 0}, out, 1.6f, true) >= 1.6f;
   const auto exit = bloodCall<grid_traffic_exit>(c.door, mood, c.wound >= 0, hurt,
@@ -1483,16 +1516,30 @@ inline void Traffic::getOut(Agent &a, int mood) {
   if (exit.opening) noiseAt(SX_DOOR, q, .5f);
   if (hurt && c.door < 1) c.door = exit.door;
   if (exit.waiting) return;
+  bool recorded = false;
   if (!hurt || life.crawlOut(c, who, driverSkel(Player::carSnap(c)), out) < 0) {
-    life.takeAlong(life.stepOut(q, exit.yaw, who, exit.mood), c);
-    noiseAt(SX_DOOR, q, .5f);
+    const int slot = life.stepOut(q, exit.yaw, who, exit.mood);
+    if (slot < 0) return;
+    if (collision) {
+      static_assert(HD_POINT == 14);
+      auto &n = life.npc[slot];
+      bloodCall<grid_social_incident>(&n.social, gTime, true, true, false);
+      if (n.mode == Life::M_ACT) {
+        n.hold = choice.gesture;
+        n.fuss = choice.duration;
+      }
+    }
+    life.takeAlong(slot, c);
+    recorded = snd.streetAudio.active(life.npc[slot].id,gTime);
+    if (!collision) noiseAt(SX_DOOR, q, .5f);
   }
-  if (!exit.mood) noiseAt(SX_SHOUT, q + vec3{0, 1.6f, 0}, .8f, who.fem ? 1.6f : 1);
+  if (!exit.mood && !recorded) noiseAt(SX_SHOUT, q + vec3{0, 1.6f, 0}, .8f, who.fem ? 1.6f : 1);
+  bloodCall<grid_traffic_departed>(&nightTrafficMap.contact[a.car], c.gen, collision);
   c.driver = DR_NONE;
-  c.door = exit.door;
+  c.door = collision ? choice.side : exit.door;
   c.locked = false;
   c.in = VehCtl();
-  if (c.mode == VM_RAIL) c.mode = VM_SIM, c.in.hand = true;
+  if (c.mode == VM_RAIL || collision) c.mode = VM_SIM, c.in.hand = true;
   c.lane = -1;
   slot[a.car] = 0;
   stray.push_back({a.car, a.gen, gTime});
@@ -1515,8 +1562,8 @@ inline void Traffic::crashed(int i, float dt) {
       c.wound >= 0, c.wrecked, bool((c.broken >> VP_WHEEL_FL) & 15),
       player.target == a.car, VEH[a.kind].cls == VC_CAR, a.kind == VK_BUS, c.blame == DR_PLAYER,
       xyz(c.p), xyz(hero.p), c.s().half.x, h ? xyz(h->p) : gridlock_DynamicsVec{},
-      h ? xyz(h->fwd()) : gridlock_DynamicsVec{}, h ? h->in.thr : 0.f, h ? h->s().half.x : 0.f};
-  const auto action = bloodCall<grid_traffic_crash>(&state, &scene, dt);
+      h ? xyz(h->fwd()) : gridlock_DynamicsVec{}, h ? h->in.thr : 0.f, h ? h->s().half.x : 0.f, gTime, len(c.w)};
+  const auto action = bloodCall<grid_traffic_crash>(&state, &nightTrafficMap.contact[a.car], &scene, dt);
   a.tm = state.elapsed;
   a.wait = state.stopped;
   a.st = Stage(state.stage);
@@ -1534,6 +1581,8 @@ inline void Traffic::crashed(int i, float dt) {
   c.in = VehCtl();
   c.in.brk = action.brake;
   if (action.hazard) c.lights |= VL_LEFT | VL_RIGHT;
+  if (action.horn) nightTrafficSound(*this, a, .65f);
+  if (action.animate) c.door = action.door;
   if (action.leave >= 0) {
     getOut(a, action.leave);
     return;
@@ -1616,6 +1665,7 @@ inline bool Traffic::rejoin(Agent &a) {
   a.wait = 0;
   a.dive = a.diveV = a.roll = 0;
   a.honk = 0;
+  nightTrafficMap.contact[a.car] = {};
   a.st = T_DRIVE;
   a.at = tick;
   c.mode = VM_RAIL;
@@ -1667,6 +1717,7 @@ inline bool Traffic::fetch(int car) {
   static_assert(Life::M_WALK == 0 && Life::M_GO == 1 && Life::M_ACT == 2);
   if (car < 0 || car >= VEH_MAX) return false;
   Vehicle &v = cars.v[car];
+  if (!bloodCall<grid_traffic_can_fetch>(&nightTrafficMap.contact[car], v.gen)) return false;
   const auto point = NightTrafficMap::point;
   gridlock_TrafficWalker walkers[NPC_N];
   size_t count = 0;

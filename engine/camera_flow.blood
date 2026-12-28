@@ -137,8 +137,14 @@ priv fn cam_drive(mut s: CamOrbit, c: CamScene, mut r: CamRide, u: CamTrack, mut
         // Komorebi drift flank framing (MIT, game/camera.js).
         let travel = Math.atan2(u.velocity.z, u.velocity.x)
         let slip = clamp(wrap_angle(travel - c.heading), -1.0, 1.0)
+        // Backing straight has travel near ±PI. Fade out the drift offset
+        // beyond a broadside slide so tyre noise cannot swap camera sides.
         let share = cam_drift(slip)
-        let desired = if reversing { c.heading + PI } else if tumble { travel }
+        if !u.bike && fw < 0.0 { share *= smooth(-0.95, -0.2, fw / u.speed) }
+        // Only the outside camera should orbit to the front of the car.
+        // In the cabin a second spring already centres the driver's gaze.
+        let desired = if !u.bike && c.mode == 3 && fw < 0.0 { c.heading }
+                      else if reversing { c.heading + PI } else if tumble { travel }
                       else { wrap_angle(share.fma(clamp(u.speed / 14.0, 0.0, 1.0), c.heading)) }
         let rate = if tumble { 1.8f32 } else { 2.6f32 + minf(4.2, u.speed * 0.12) }
         let q = 3.2f32 * dt
@@ -160,7 +166,8 @@ priv fn cam_drive(mut s: CamOrbit, c: CamScene, mut r: CamRide, u: CamTrack, mut
         g.roll = clamp(slide * -0.006, -0.05, 0.05)
     }
     g.yaw = s.yaw
-    if u.rear { g.yaw = if reversing { c.heading } else { c.heading + PI } }
+    // A held look-back key must not flip 180 degrees at the reverse delay.
+    if u.rear { g.yaw = if u.bike && reversing { c.heading } else { c.heading + PI } }
     g.hood = c.mode == 2 && !u.ended
     g.cockpit = c.mode == 3 && !u.ended
     if !u.bike && u.aim && !g.cockpit {
@@ -392,5 +399,46 @@ test "camera ignores a paused velocity sample and excludes both impact cutoffs" 
         assert r.kick.x == 0.0 && r.knock.x == 0.0 && r.push > 0.0
         cam_sway(mut r, cam_scale(front, 59.9), front, 0.02)
         assert r.kick.x > 0.0 && r.knock.x > 0.0
+    }
+}
+
+test "car camera keeps a steady reverse view across the chase delay and cockpit recentering" {
+    provide { Math } {
+        let zero = cam_vec(0.0, 0.0, 0.0)
+        for hz in [30i32, 60i32, 120i32] {
+            let dt = 1.0f32 / hz.to_f32()
+            for mode in [0i32, 3i32] {
+                for rear in [false, true] {
+                    let s = CamOrbit { yaw:0.0, pitch:0.15, free_time:0.0, clock:0.0, over:0.0, seen:0.0, dist:4.0, fov:1.0,
+                                       lift:0.0, blend:1.0, old_fov:1.0, pivot:zero, rel_eye:zero, rel_at:zero,
+                                       old_eye:zero, old_at:zero, previous:0, ready:false }
+                    let c = CamScene { origin:zero, eye:zero, fov:1.0, now:0.0, heading:0.0, mode:mode }
+                    let r = CamRide { seat:6.0, reverse:0.0, back:0.0, push:0.0, spin:0.0, heading:0.0,
+                                      roll:0.0, velocity:zero, knock:zero, kick:zero }
+                    let u = CamTrack { velocity:zero, forward:cam_vec(1.0, 0.0, 0.0), target:zero,
+                                       speed:6.0, half_length:2.4, half_width:0.95, up:1.0, lean:0.0, driver:-1.0, turn:0.0,
+                                       vehicle:true, bike:false, foot:false, swim:false, ragdoll:false, entering:false,
+                                       ended:false, busted:false, aim:false, armed:false, locked:false, rear:rear }
+                    let last = 0.0f32
+                    for i in 0..(hz * 6) {
+                        // Slow side-to-side tyre noise crosses atan2's branch cut while backing.
+                        let side = if i % (hz / 3) < hz / 6 { -0.01f32 } else { 0.01f32 }
+                        u.velocity = if i < hz * 3 { cam_vec(-6.0, 0.0, side) } else { cam_vec(6.0, 0.0, 0.0) }
+                        c.now += dt
+                        c.origin = cam_add(c.origin, cam_scale(u.velocity, dt))
+                        let g = cam_track(mut s, c, mut r, u, dt)
+                        let yaw = if g.cockpit { cam_cabin(mut s, c, u, r.push, side, 0.0, 0.0, dt).yaw } else { g.yaw }
+                        if rear { assert magnitude32(wrap_angle(yaw - PI)) < 0.001 }
+                        else {
+                            assert magnitude32(wrap_angle(yaw - last)) <= 3.21 * dt
+                            if g.cockpit || i < hz * 3 / 4 { assert magnitude32(yaw) < 0.01 }
+                            else if i == hz * 3 - 1 { assert magnitude32(yaw) > 3.1 }
+                        }
+                        last = yaw
+                    }
+                    if !rear { assert magnitude32(last) < 0.01 }
+                }
+            }
+        }
     }
 }

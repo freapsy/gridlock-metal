@@ -224,10 +224,13 @@ priv fn muscle_settle(mut p: [DynamicsVec], mut q: [DynamicsVec], axes: MuscleAx
     // has support let the pelvis lower between the legs as the knees unfold.
     // Move both histories together so settling adds no vertical speed.
     if !frame.shot && frame.contacts >= 3 {
-        let over = p[FALL_PELVIS].y-maxf(p[FALL_HEAD].y,p[FALL_CHEST].y)-0.05
+        let base = muscle_low(p)
+        let chest = p[FALL_CHEST].y
+        let trunk = if chest < p[FALL_PELVIS].y { minf(chest,base+0.18) } else { chest }
+        let over = p[FALL_PELVIS].y-trunk-0.05
         if over > 0.0 {
             let weight = smooth(0.95,1.35,frame.lain)
-            let drop = body_vec(0.0,-minf(over,0.3)*0.04*weight,0.0)
+            let drop = body_vec(0.0,-minf(over,0.3)*0.075*weight,0.0)
             for j in [FALL_PELVIS,FALL_HIPL,FALL_HIPR] { muscle_move(mut p,mut q,j,drop,1.0) }
         }
     }

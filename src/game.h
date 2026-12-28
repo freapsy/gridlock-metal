@@ -55,8 +55,61 @@ struct CarPhoto : gridlock_FramePhoto {
   }
 };
 
+#include "delivery.h"
+#include "street_flight.h"
+void meadowInit(GLuint atlas,GLuint earth,int grade,bool uncapped,int gameSamples);
+void meadowRelease();
+// Upload the two CC0 dry_ground_rocks layers already used for GRIDLOCK soil.
+// Resolve only these resources so the bundle need not contain any city data.
+GLuint meadowSoil() {
+  GLuint soil=0;
+  glGenTextures(1,&soil);
+  glBindTexture(GL_TEXTURE_2D_ARRAY,soil);
+  const int n=2048;
+  glTexImage3D(GL_TEXTURE_2D_ARRAY,0,GL_RGBA8,n,n,2,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+  for(int i=0;i<2;i++) {
+    auto name=fmt("fine_%d",54+i);
+    CFStringRef file=CFStringCreateWithCString(nullptr,name.c_str(),kCFStringEncodingUTF8);
+    auto url=CFBundleCopyResourceURL(CFBundleGetMainBundle(),file,CFSTR("jpg"),nullptr);
+    CFRelease(file);
+    char path[PATH_MAX];
+    auto source=assetPath((name+".jpg").c_str());
+    if(url && CFURLGetFileSystemRepresentation(url,true,(UInt8 *)path,sizeof path)) source=path;
+    if(url) CFRelease(url);
+    if(access(source.c_str(),R_OK)) { fprintf(stderr,"Missing %s\n",source.c_str()); exit(2); }
+    auto bytes=jpeg(source,n);
+    glTexSubImage3D(GL_TEXTURE_2D_ARRAY,0,0,0,i,n,n,1,GL_RGBA,GL_UNSIGNED_BYTE,bytes.data());
+  }
+  glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+  return soil;
+}
+
+// Save-free, fixed camera path, uncapped presentation only during the plot test.
+static const bool cabinBench=getenv("GRIDLOCK_CABIN_BENCH") && getenv("GRIDLOCK_WORLDS") &&
+    getenv("GRIDLOCK_RIDE") && *getenv("GRIDLOCK_RIDE")=='/';
+static int cabinFrame=-1;
 struct Game {
+  GLuint plotSoil=0;
+  int plotSamples=0;
+  void sceneTerrain(){
+    const int samples=gSmallBlock && gMetal ? R.samples : 0;
+    if(samples==plotSamples) return;
+    if(plotSamples) {
+      meadowRelease();
+      glDeleteTextures(1,&plotSoil);
+      plotSoil=0;
+    }
+    if(samples) {
+      plotSoil=meadowSoil();
+      meadowInit(R.leaf,plotSoil,3,cabinBench,samples);
+      R.meadowOrigin=vec3{Hamlet::CX,NJ_Y,Hamlet::CZ}-Hamlet::worldPoint(Hamlet::sample.shift);
+    }
+    R.sunnyPlot=samples!=0;
+    R.cabinDirty=true;
+    plotSamples=samples;
+  }
   CarPhoto photo;
+  StreetFlight flight;
   enum Mode { TITLE, PLAY, REPLAY, PAUSE } mode = TITLE;
   Input in;
   double acc = 0;
@@ -79,6 +132,7 @@ struct Game {
     W.init(show);
     chart.init();
     Kit().puddles();
+    deli.build();
     {
       Mesh m;
       MB b(&m);
@@ -238,7 +292,7 @@ struct Game {
     clock.time = gTime;
     clock.hour = gEnv.hour;
     clock.day = gDay;
-    bloodCall<grid_clock>(&clock, gEnv.rate, gEnv.stopped, DT);
+    bloodCall<grid_clock>(&clock, gEnv.rate, gEnv.stopped || gSmallBlock, DT);
     gTime = clock.time;
     gEnv.hour = clock.hour;
     gDay = clock.day;
@@ -273,11 +327,20 @@ struct Game {
     }
     vec3 home = hero.p;
     if (mode == TITLE) hero.p = front.focus;  // on the title the city lives where the camera flies
-    traffic.step(DT, hero.p);
-    lots.step(hero.p);
+    if(!gSmallBlock) {
+      traffic.step(DT, hero.p);
+      lots.step(hero.p);
+    }
     police.step(DT);
+    const vec3 priorPosition=hero.p, priorVelocity=hero.v;
+    const uint32_t priorPlate=police.currentCar();
     cars.step(DT);
+    life.medicStep(DT, police.aid.patient);
     int h = life.step(DT, hero.p, hero.v, hero.mode == PM_BOARD && sk8.st == SK_BAIL);
+    flight.observe(DT,mode==PLAY && !apart());
+    flight.before=priorPosition;
+    flight.velocity=priorVelocity;
+    flight.plate=priorPlate;
     if (h >= 0 && hero.mode == PM_BOARD) {
       sk8.bump(flat(life.npc[h].p - sk8.pos));
     }
@@ -285,7 +348,11 @@ struct Game {
       hero.p = home;
     else
       front.tally.step(DT);
-    if (!apart()) missions.step(DT), street.step(DT);
+    if (!apart()) {
+      if (mode==PLAY) deli.step(DT,control);
+      missions.step(DT);
+      if (mode == PLAY) street.step(DT);
+    }
     war.step(DT);
     block.step(DT);
     nobodys();
@@ -300,6 +367,7 @@ struct Game {
     cars.write(cur);
     life.write(cur);
     police.write(cur);
+    if (mode==PLAY && !apart()) deli.write(cur);
     recd.push(cur);
     fx.step(cur, DT);
   }
@@ -509,19 +577,59 @@ struct Game {
     dt = std::min(dt, .05f);
     View v = advance(dt);
     mix();
-    draw(v, dt, fb, pw, ph, scale);
+    if(cabinFrame>=0 && gSmallBlock) {
+      const vec3 base=Hamlet::origin(Hamlet::HOUSE[Cottage::HOUSE]);
+      const float t=std::min(1.f,cabinFrame/480.f);
+      if(t<=.5f) {
+        v.eye=base+vec3{-1.6f+t*9.f,1.08f,-14.85f+t*18.f};
+        v.at=base+vec3{4.68f-t*1.6f,2.4f,0.0f};
+      } else {
+        const float u=t-.5f;
+        v.eye=base+vec3{2.9f+u*12.f,1.08f+.42f*u,-5.85f+.85f*sinf(u*6.28f)};
+        v.at=base+vec3{3.88f+u*9.5f,2.4f-1.6f*u,-1.47f};
+      }
+      v.fov=1.02f;
+      if(cabinFrame==481 || cabinFrame==482) {
+        v.eye=base+(cabinFrame==481?vec3{7.3f,1.56f,-4.78f}:vec3{8.74f,1.28f,-3.22f});
+        v.at=base+vec3{8.118f,cabinFrame==481?1.38f:1.04f,-1.89f};
+        v.fov=cabinFrame==481?.81f:.72f;
+      }
+    }
+    if(cabinAngle>=0 && gSmallBlock) {
+      float a=cabinAngle*PI*.25f;
+      v.at=Hamlet::origin(Hamlet::HOUSE[Cottage::HOUSE])+vec3{5.41f,3.28f,3.44f};
+      // Keep the entire footprint in frame. Only the test turntable
+      // cuts through nearby branches, the player's lens stays untouched.
+      v.eye=v.at+vec3{-sinf(a)*24.f,1.22f,-cosf(a)*24.f};
+      if(cabinAngle==3 || cabinAngle>=5) v.inspectionNear=14.75f;
+      v.fov=.51f;
+      // Developer-only outward views to rebake the cabin glass environment.
+      if(getenv("GRIDLOCK_CABIN_PROBE") && getenv("GRIDLOCK_WORLDS")) {
+        const vec3 look={-sinf(a),0.f,-cosf(a)};
+        v.eye=Hamlet::origin(Hamlet::HOUSE[Cottage::HOUSE])+vec3{5.41f,3.55f,3.44f}+look*7.f;
+        v.at=v.eye+look;
+        v.inspectionNear=0.f;
+        v.fov=PI*.5f;
+      }
+    }
+    draw(v, dt, fb, pw, ph, scale, cabinAngle<0);
   }
   void draw(const View &v, float dt, GLuint fb, int pw, int ph, float scale, bool overlay = true) {
     R.resize(std::max(64, (int)(pw * scale)), std::max(64, (int)(ph * scale)));
+    sceneTerrain();
     R.insts.clear();
     gBodies.eye = v.eye;
     R.lights.clear();
     gDetailPixel = 2 * tanf(v.fov * .5f) / R.detailHeight(pw, ph);
     gPixel = 2 * tanf(v.fov * .5f) / std::max(64.f, ph * scale);
     if (R.fr.sunT.x || R.fr.sunT.y) airlight.update(v.eye), rooms.update(v.eye);
-    W.draw(v.eye, norm(v.at - v.eye));
-    R.natureWater = gBlock ? Hamlet::natureWater(v.eye,R.grade) : mesh_NatureWater{};
-    turf.draw(v.eye);
+    if(R.sunnyPlot) {
+      R.statics.clear();
+      R.glassy.clear();
+      R.fades.clear();
+    } else W.draw(v.eye, norm(v.at - v.eye));
+    R.natureWater = gBlock && !gSmallBlock ? Hamlet::natureWater(v.eye,R.grade) : mesh_NatureWater{};
+    if(!gSmallBlock) turf.draw(v.eye);
     lanternLights(v.eye);
     if (fps.bodycam==2 && fps.active() && fps.inside && mode==PLAY && shown.mode==PM_FOOT) {
       const vec3 d=norm(v.at-v.eye);
@@ -554,6 +662,7 @@ struct Game {
     war.draw(b, v);
     block.draw(v);
     pocks.draw(v);
+    deli.draw(s,v);
     if (stage) stage();
     drawRiders(b, s, v);
     cars.draw(s, v);
@@ -734,7 +843,9 @@ static double now() {
   return (double)mach_absolute_time() * tb.numer / tb.denom * 1e-9;
 }
 
+
 struct Window {
+#include "meadow_host.inc"
   id app = nullptr, win = nullptr, view = nullptr, ctx = nullptr;
   Held held;
   Pacer pace;
@@ -763,6 +874,7 @@ struct Window {
   }
   // The player has gone elsewhere: nothing stays pressed, the pointer is free and the street waits.
   void away() {
+    if (sunnyActive) { meadowInput={}; grab(false); return; }
     if (testRide.on) return;
     held.none(game.in);
     front.press = false;
@@ -962,6 +1074,7 @@ struct Window {
   // One event; true when nobody else needs to see it. Types: 1-4 buttons down and up, left and right, 5 6 7 pointer moves, 10 11 key down and up, 12 shift and
   // its friends, 22 wheel.
   bool event(id ev) {
+    if (sunnyActive) return meadowEvent(ev);
     const unsigned long ty = msg<unsigned long>(ev, "type"), mods = msg<unsigned long>(ev, "modifierFlags");
     const bool cmd = mods & (1UL << 20);
     touched = now();
@@ -1055,7 +1168,7 @@ struct Window {
   }
   void show() {
     double t = now();
-    const double due = t + pace.wait(t);
+    const double due = cabinBench && gSmallBlock ? t : t + pace.wait(t);
     if (due > t) {
       glFlush();
       if (t = now(); t < due) usleep((useconds_t)((due - t) * 1e6));
@@ -1086,6 +1199,13 @@ struct Window {
     id fp = msg<id>(cls("NSAutoreleasePool"), "new");
     const double t0 = now();
     const float dt = pace.step(t0);
+    if(front.sunny){
+      sunnyFrame(dt);
+      msg<void>(fp,"drain");
+      busy=false;
+      return;
+    }
+    if(sunnyActive) sunnyEnd();
     place();
     thrift(t0);
     if (PadState p; active()) {
@@ -1153,7 +1273,7 @@ struct Window {
       id fp = msg<id>(cls("NSAutoreleasePool"), "new");
       pump();
       const bool m0 = menus;
-      menus = game.mode == Game::TITLE || game.mode == Game::PAUSE;
+      menus = !front.sunny && (game.mode == Game::TITLE || game.mode == Game::PAUSE);
       if (menus)
         grab(false);
       else if (m0) {
@@ -1162,7 +1282,7 @@ struct Window {
       }
       if (menus != m0) labels();  // back in the street the mouse looks around again
       const bool here = active(), see = seen();
-      ears.away = !here || (hidden > 0 && now() - hidden > 1);
+      ears.away = front.sunny || !here || (hidden > 0 && now() - hidden > 1);
       if (!here) away();
       R.dozing = !see || (!here && !testRide.on) ||
                  (menus &&

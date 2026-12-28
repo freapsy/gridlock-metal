@@ -35,7 +35,7 @@ pub fn prop_gives(f: PropFixture, closing: f32, mass: f32) -> PropLimit needs { 
 @repr(C) pub struct PropFall {
     at: DynamicsVec = DynamicsVec {x:0.0,y:0.0,z:0.0}
     debris: DynamicsVec = DynamicsVec {x:0.0,y:0.0,z:0.0}
-    speed: f32 = 0.0, heavy: bool = false, volume: f32 = 0.0, pitch: f32 = 0.0
+    speed: f32 = 0.0, heavy: bool = false, clang: bool = false, volume: f32 = 0.0, pitch: f32 = 0.0
     sparks: i32 = 0, geyser: bool = false
     spark_v: DynamicsVec = DynamicsVec {x:0.0,y:0.0,z:0.0}
     groups: i32 = 0, shards: i32 = 0

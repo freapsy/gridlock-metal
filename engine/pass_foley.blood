@@ -1,0 +1,85 @@
+namespace gridlock
+
+@derive(Copy) @repr(C) pub struct RushFrame {
+    x: f32, y: f32, z: f32, vx: f32, vz: f32, right_x: f32, right_z: f32
+    other_speed: f32, half_widths: f32, length: f32, wall: f32, now: f32
+}
+@repr(C) pub struct RushCue { gain: f32 = 0.0, pan: f32 = 0.0, pitch: f32 = 1.0 }
+
+// Start the pressure rise just before the two bodies draw level. Measure
+// from the player's vehicle, even with the chase camera several metres back.
+@export("grid_rush_cue")
+pub fn rush_cue(f: RushFrame, mut quiet_until: f32) -> RushCue needs { Math } {
+    let v2 = f.vx*f.vx + f.vz*f.vz
+    if f.now < quiet_until || v2 < 225.0 || f.other_speed < 3.0 ||
+       f.wall > 0.5 || f.y*f.y > 4.0 { return RushCue {} }
+    let time = -(f.x*f.vx + f.z*f.vz) / v2
+    if time > 0.095 || time < -0.035 { return RushCue {} }
+    let x = f.x + f.vx*time
+    let z = f.z + f.vz*time
+    let distance = Math.sqrt(x*x + z*z)
+    let gap = distance - f.half_widths
+    if gap < -0.10 || gap > 4.5 { return RushCue {} }
+    let speed = smooth(15.0,44.0,Math.sqrt(v2))
+    let scale = smooth(3.0,9.0,f.length)
+    let gain = (0.18 + 0.34*speed + 0.10*scale) * (1.0-smooth(0.25,4.5,gap))
+    if gain < 0.025 { return RushCue {} }
+    quiet_until = f.now + 0.9
+    RushCue {
+        gain:gain, pitch:0.91 + 0.32*speed - 0.19*scale,
+        pan:clamp((x*f.right_x+z*f.right_z)/distance,-0.87,0.87)
+    }
+}
+
+// Air displaced by the nose, tread hiss passing the window, lower wake.
+@export("grid_rush_render")
+pub fn rush_render(mut wave: [f32], take: i32) needs { Math } {
+    let rng = rng_seed(1238u32 + take.to_u32())
+    let tune = rng_range(mut rng,0.90,1.10)
+    foley_patch(mut wave,mut rng,0,290.0*tune,370.0,3700.0,3250.0,1.0)
+    foley_patch(mut wave,mut rng,900,1280.0*tune,1550.0,2870.0,2640.0,0.52)
+    foley_patch(mut wave,mut rng,2650,2900.0*tune,2900.0,1440.0,1740.0,0.25)
+    foley_patch(mut wave,mut rng,2450,128.0*tune,175.0,2360.0,4260.0,0.68)
+    foley_patch(mut wave,mut rng,5460,520.0*tune,810.0,1340.0,3150.0,0.20)
+}
+
+test "rush is lateral and plays once even at high frame rates" {
+    provide { Math } {
+        let f = RushFrame { x:3.0,y:0.0,z:3.0,vx:-40.0,vz:0.0,right_x:0.0,right_z:1.0,
+                            other_speed:17.0,half_widths:1.9,length:4.7,wall:0.0,now:1.0 }
+        let quiet = 0.0f32
+        let first = rush_cue(f,mut quiet)
+        assert first.pan > 0.7 && first.gain > 0.35
+        f.now += 0.005
+        assert rush_cue(f,mut quiet).gain == 0.0
+        f.now += 1.0
+        f.z = -3.0
+        f.length = 10.0
+        let bus = rush_cue(f,mut quiet)
+        assert bus.pan < -0.7 && bus.pitch < first.pitch && bus.gain > first.gain
+    }
+}
+
+test "rush ignores parked cars, convoys, receding, separated or colliding cars" {
+    provide { Math } {
+        let f = RushFrame { x:0.0,y:0.0,z:3.0,vx:-35.0,vz:0.0,right_x:0.0,right_z:1.0,
+                            other_speed:0.0,half_widths:1.9,length:4.7,wall:0.0,now:1.0 }
+        let quiet = 0.0f32
+        assert rush_cue(f,mut quiet).gain == 0.0
+        f.other_speed = 15.0
+        f.vx = 2.0
+        assert rush_cue(f,mut quiet).gain == 0.0
+        f.vx = 35.0
+        f.x = 2.5
+        assert rush_cue(f,mut quiet).gain == 0.0
+        f.x = 0.0
+        f.z = 8.0
+        assert rush_cue(f,mut quiet).gain == 0.0
+        f.z = 0.5
+        assert rush_cue(f,mut quiet).gain == 0.0
+        f.z = 3.0
+        f.wall = 1.0
+        assert rush_cue(f,mut quiet).gain == 0.0
+        assert quiet == 0.0
+    }
+}

@@ -1,0 +1,287 @@
+namespace mesh
+
+// A blade springs upright, curls under its own weight and twists towards
+// the tip. Use identical foot and tip positions for the simpler models.
+priv fn meadow_blade(mut q: Size,mut vs: [Vertex],mut ix: [u32],p: V3,a: f32,h: f32,width: f32,lean: f32,col: V3) needs { Geometry } {
+    let dir = bearing(a)
+    let side = v(-dir.z,0.0,dir.x)
+    let twist = Geometry.sin(a*7.7)
+    let bow = 0.19+0.125*twist
+    for j in 0i32..=4i32 {
+        let f = j.to_f32()*0.25
+        let lift = f+bow*Geometry.sin(3.14159265*f)
+        let t = f*f
+        let c = add(p,add(scale(dir,lean*t*f),ny(h*lift)))
+        let turn = twist*(1.61*f-0.7)
+        let across = add(scale(side,Geometry.cos(turn)),scale(dir,Geometry.sin(turn)))
+        let n = norm(add(scale(dir,-1.0-bow*3.14159*Geometry.cos(3.14159*f)),add(scale(ny(1.0),3.0*t*lean/h),scale(side,turn))))
+        let tone = scale(col,0.54+0.63*lift)
+        let st = finish_rgb(tone,N_GRASS,0.86,0.0,0.8)
+        let w = scale(across,width*(1.0-f*f*f))
+        let k = q.v
+        if j==4 {
+            nv(mut q,mut vs,c,n,0.5,1.0,st)
+            face(mut q,mut ix,k-2,k-1,k)
+        } else {
+            nv(mut q,mut vs,sub(c,w),add(n,scale(side,-0.23)),0.0,f,st)
+            nv(mut q,mut vs,add(c,w),add(n,scale(side,0.23)),1.0,f,st)
+            if j>0 {
+                face(mut q,mut ix,k-2,k-1,k+1)
+                face(mut q,mut ix,k-2,k+1,k)
+            }
+        }
+    }
+}
+
+// Immutable instanced geometry. Primary blades share their roots and tips
+// across models. Additional blades taper out before the batch changes.
+priv fn sheaf(mut q: Size,mut vs: [Vertex],mut ix: [u32],lod: i32) needs { Geometry } {
+    let g = gridlock.rng_seed(21601)
+    let count = if lod==0 { 17i32 } else if lod==1 { 6i32 } else { 2i32 }
+    for k in 0i32..count {
+        let a = k.to_f32()*2.4+nr(mut g,-0.36,0.36)
+        let h = nr(mut g,0.19,0.49)
+        let p = scale(bearing(a),nr(mut g,0.011,0.077))
+        let col = scale(v(0.52,0.66,0.24),nr(mut g,0.62,1.08))
+        let w = nr(mut g,0.0019,0.0058)
+        let l = h*nr(mut g,0.27,0.98)
+        let begin = q.v
+        if lod==0 {
+            meadow_blade(mut q,mut vs,mut ix,p,a,h,w,l,col)
+        } else {
+            blade(mut q,mut vs,mut ix,p,a,h,w,l,col,lod==2)
+        }
+        for j in begin..q.v {
+            if j<vs.len() { vs[j].param = k.to_u8() }
+        }
+    }
+}
+priv fn plant_finish(col: V3,m: i32) -> Finish { finish_rgb(col,m,0.8,0.0,0.0) }
+priv fn stalk(mut q: Size,mut vs: [Vertex],mut ix: [u32],tip: V3,width: f32,col: V3,lod: i32) needs { Geometry } {
+    let count = if lod==0 { 4i32 } else { 1i32 }
+    let last = zero()
+    for i in 1i32..=count {
+        let f = i.to_f32()/count.to_f32()
+        let p = add(scale(tip,f),v(0.029*f*(1.0-f),0.0,0.0))
+        let st = plant_finish(scale(col,0.54+0.46*f),2)
+        if lod==0 && width>0.002 {
+            stem(mut q,mut vs,mut ix,last,p,width*1.14,width,6,st)
+        } else {
+            let w = v(width,0.0,0.0)
+            facet(mut q,mut vs,mut ix,sub(last,w),add(last,w),add(p,w),sub(p,w),st)
+            if lod==0 {
+                w = v(0.0,0.0,width)
+                facet(mut q,mut vs,mut ix,sub(last,w),add(last,w),add(p,w),sub(p,w),st)
+            }
+        }
+        last = p
+    }
+}
+// Branching panicles of meadow oat. Stems retain their world-space roots.
+priv fn meadow_panicle(mut q: Size,mut vs: [Vertex],mut ix: [u32],top: V3) needs { Geometry } {
+    let gold = plant_finish(v(0.91,0.719,0.39),3)
+    let hair = plant_finish(v(0.72,0.68,0.33),3)
+    let prev = top
+    for i in 1i32..=7i32 {
+        let f = i.to_f32()/7.0
+        let p = add(top,v(0.158*f,0.245*f-0.18*f*f,0.017*f))
+        let w = v(0.0,0.00094,0.00061)
+        facet(mut q,mut vs,mut ix,sub(prev,w),add(prev,w),add(p,w),sub(p,w),hair)
+        prev = p
+        for j in 0i32..2i32 {
+            let sign = if j==0 { -1.0f32 } else { 1.0f32 }
+            let d = v(0.043-0.021*f,0.02-0.034*f,(0.067-0.046*f)*sign)
+            let tip = add(p,d)
+            let across = scale(v(0.47,0.81,-0.39*sign),0.00076)
+            facet(mut q,mut vs,mut ix,sub(p,across),add(p,across),add(tip,across),sub(tip,across),hair)
+            for k in 0i32..3i32 {
+                let t = k.to_f32()
+                let base = blend(p,tip,0.62+0.19*t)
+                let end = add(base,v(0.026-0.004*t,-0.009-0.009*f-0.005*t,0.016*sign*t))
+                let m = blend(base,end,0.41)
+                let wing = scale(v(0.62,0.83,0.4*sign),0.0031)
+                facet(mut q,mut vs,mut ix,base,sub(m,wing),end,add(m,wing),gold)
+            }
+        }
+    }
+}
+priv fn ear(mut q: Size,mut vs: [Vertex],mut ix: [u32],lod: i32) needs { Geometry } {
+    let top = v(0.107,0.641,0.021)
+    stalk(mut q,mut vs,mut ix,top,0.0016,v(0.78,0.65,0.31),lod)
+    if lod==0 {
+        meadow_panicle(mut q,mut vs,mut ix,top)
+    } else {
+        let gold = plant_finish(v(0.95,0.79,0.46),3)
+        let axis = v(0.162,0.081,0.017)
+        let side = v(0.0,0.013,0.007)
+        let m = add(top,v(0.094,0.081,0.011))
+        facet(mut q,mut vs,mut ix,top,add(m,side),add(top,axis),sub(m,side),gold)
+    }
+}
+// A poppy's nodding bud bends back under its own weight. The extra lateral
+// shoot is suppressed for some roots by a stable instance parameter.
+priv fn nodding(mut q: Size,mut vs: [Vertex],mut ix: [u32],top: V3) needs { Geometry } {
+    let a = add(scale(top,0.44),v(0.007,0.0,0.0))
+    let st = plant_finish(v(0.405,0.49,0.138),6)
+    let last = a
+    // Tangent-continuous arch ending with a vertical pedicel.
+    for i in 1i32..=24i32 {
+        let f = i.to_f32()/24.0
+        let t = 1.0-f
+        let b = add(add(scale(a,t*t*t),scale(v(0.084,0.655,0.057),3.0*t*t*f)),
+                    add(scale(v(0.191,0.711,0.095),3.0*t*f*f),scale(v(0.191,0.534,0.095),f*f*f)))
+        stem(mut q,mut vs,mut ix,last,b,0.00179,0.00179,5,st)
+        last = b
+    }
+    let centre = sub(last,ny(0.021))
+    pebble(mut q,mut vs,mut ix,centre,v(0.015,0.026,0.015),13,9,st)
+    // Translucent bristles on the ovate bud catch grazing sunlight.
+    let fringe = plant_finish(v(0.81,0.77,0.39),6)
+    for k in 0i32..94i32 {
+        let d = bearing(k.to_f32()*2.39996)
+        let y = k.to_f32()/48.0-0.98
+        let n = add(scale(d,Geometry.sqrt(1.0-y*y)),ny(y))
+        let b = add(centre,product(n,v(0.014,0.025,0.014)))
+        let side = scale(v(-n.z,0.0,n.x),0.00057)
+        let tip = add(b,add(scale(n,0.005),ny(0.0016)))
+        let m = q.v
+        nv(mut q,mut vs,add(b,side),n,0.0,0.0,fringe)
+        nv(mut q,mut vs,sub(b,side),n,1.0,0.0,fringe)
+        nv(mut q,mut vs,tip,n,0.5,1.0,fringe)
+        face(mut q,mut ix,m,m+1,m+2)
+    }
+}
+priv fn meadow_lance(mut q: Size,mut vs: [Vertex],mut ix: [u32],root: V3,a: f32,l: f32,poppy: bool) needs { Geometry } {
+    let d = bearing(a)
+    let side = v(d.z,0.0,-d.x)
+    for i in 0i32..=8i32 {
+        let f = i.to_f32()*0.125
+        let bow = 1.65*f-1.11*f*f
+        let ridge = Geometry.sin(f*3.14159265)
+        let w = ridge*l*(if poppy && i%2==0 { 0.175f32 } else { 0.083f32 })
+        let centre = add(root,add(scale(d,l*f),ny(l*bow)))
+        for j in -1i32..2i32 {
+            let p = add(centre,add(scale(side,w*j.to_f32()),ny(if j==0 { 0.002*ridge } else { 0.0f32 })))
+            let n = add(sub(ny(1.0),scale(d,1.65-2.22*f)),scale(side,0.42*j.to_f32()))
+            let k = q.v
+            nv(mut q,mut vs,p,n,j.to_f32(),f,plant_finish(v(0.31,0.51,0.19),7))
+            if i>0 && j> -1 {
+                face(mut q,mut ix,k-4,k-3,k)
+                face(mut q,mut ix,k-4,k,k-1)
+            }
+        }
+    }
+}
+
+priv fn blossom(mut q: Size,mut vs: [Vertex],mut ix: [u32],kind: i32,lod: i32) needs { Geometry } {
+    let poppy = kind==3
+    let daisy = kind==2
+    let top = v(0.064,if poppy { 0.72f32 } else if daisy { 0.61f32 } else { 0.68f32 },0.051)
+    stalk(mut q,mut vs,mut ix,top,0.0025,v(0.45,0.55,0.17),lod)
+    if lod==0 {
+        for j in 0i32..6i32 {
+            let a = j.to_f32()*2.41
+            let root = add(scale(top,0.17+0.094*j.to_f32()),v(0.006,0.0,0.0))
+            let h = 0.12-0.013*j.to_f32()
+            meadow_lance(mut q,mut vs,mut ix,root,a,h*1.42,poppy)
+        }
+    }
+    if poppy && lod==0 {
+        nodding(mut q,mut vs,mut ix,top)
+        // Fine non-uniform trichomes stand out against the low sun.
+        let fibre = plant_finish(v(0.87,0.766,0.445),2)
+        for j in 0i32..84i32 {
+            let f = 0.39+0.605*j.to_f32()/84.0
+            let axis = bearing(j.to_f32()*2.39996)
+            let root = add(scale(top,f),v(0.029*f*(1.0-f),0.0,0.0))
+            let w = scale(v(axis.z,0.44,-axis.x),0.00072)
+            let tip = add(root,add(scale(axis,0.006+0.003*Geometry.sin(f*750.0)),ny(0.0025)))
+            let k = q.v
+            nv(mut q,mut vs,sub(root,w),axis,0.0,0.0,fibre)
+            nv(mut q,mut vs,add(root,w),axis,1.0,0.0,fibre)
+            nv(mut q,mut vs,tip,axis,0.5,1.0,fibre)
+            face(mut q,mut ix,k,k+1,k+2)
+        }
+    }
+    let tilt = if poppy { 0.54f32 } else if daisy { 0.46f32 } else { 0.24f32 }
+    let up = norm(v(tilt,1.0,-0.21))
+    let u = norm(cross(up,v(0.0,0.0,1.0)))
+    let w = cross(up,u)
+    let rgb = if poppy { v(0.96,0.117,0.036) } else if daisy { v(1.0,0.982,0.91) } else { v(0.295,0.457,0.842) }
+    let radius = if poppy { 0.073f32 } else if daisy { 0.042f32 } else { 0.042f32 }
+    let count = if lod==2 { 5i32 } else if lod==1 { 8i32 } else if daisy { 21i32 } else if poppy { 5i32 } else { 15i32 }
+    let g = gridlock.rng_seed(599)
+    for i in 0i32..count {
+        let a = i.to_f32()*N_TAU/count.to_f32()
+        let d = add(scale(u,Geometry.cos(a)),scale(w,Geometry.sin(a)))
+        let side = cross(up,d)
+        let r = radius*nr(mut g,0.88,1.11)
+        let col = scale(rgb,nr(mut g,0.79,1.07))
+        if !daisy && !poppy && i%3==0 { col = blend(col,v(0.59,0.57,0.98),0.72) }
+        if lod==2 {
+            let p = add(top,scale(d,r*1.06))
+            let s = scale(side,r*0.76)
+            let k = q.v
+            let st = plant_finish(rgb,4)
+            nv(mut q,mut vs,top,up,0.5,0.0,st)
+            nv(mut q,mut vs,sub(p,s),up,0.0,1.0,st)
+            nv(mut q,mut vs,add(p,s),up,1.0,1.0,st)
+            face(mut q,mut ix,k,k+1,k+2)
+            continue
+        }
+        let across = if lod==1 { 1i32 } else if poppy { 25i32 } else if daisy { 6i32 } else { 8i32 }
+        let rows = if lod==1 { 1i32 } else if poppy { 8i32 } else { 4i32 }
+        let droop = nr(mut g,-0.29,0.13)
+        for j in 0i32..=rows {
+            let t = j.to_f32()/rows.to_f32()
+            for l in 0i32..=across {
+                let b = l.to_f32()*2.0/across.to_f32()-1.0
+                let crinkle = Geometry.sin(9.0*b+a+1.5*t)*0.052+Geometry.sin(19.0*b+4.0*a)*0.029
+                let frill = t*t*Geometry.sin(32.0*b+7.0*a+2.0*t)*0.021
+                let lip = if poppy { t*(0.45+droop*0.71+crinkle+frill)+t*t*(0.26-0.24*b*b) } else if daisy { droop*t*t+0.058*b*b } else { (0.41+droop)*t+0.275*t*t+0.13*b*b*t }
+                let tooth = if l%2==0 { 0.081f32 } else { -0.24f32 }
+                let width = if lod==1 { 0.42f32 } else if poppy { 0.84f32 } else if daisy { 0.125f32 } else { 0.157f32 }
+                let reach = if daisy || poppy { 1.0-b*b*(if poppy { 0.23f32 } else { 0.145f32 })*t*t+frill } else { 1.0+tooth*t*t }
+                let p = add(add(top,scale(d,r*(0.07+t*0.93)*reach)),add(scale(side,r*width*b*(0.26+0.86*t)),scale(up,r*lip)))
+                let n = sub(sub(up,scale(side,b*0.44+crinkle*3.1)),scale(d,lip*1.3))
+                let k = q.v
+                let gain = if poppy { 0.105+0.895*ease(0.015,0.41,t) } else { 0.72+0.28*t }
+                nv(mut q,mut vs,p,n,b,t,plant_finish(scale(col,gain),4))
+                if j>0 && l>0 {
+                    let row = across.to_u64()+1
+                    face(mut q,mut ix,k-row-1,k-row,k)
+                    face(mut q,mut ix,k-row-1,k,k-1)
+                }
+            }
+        }
+    }
+    if lod==2 { return }
+    let centre = if daisy { v(1.0,0.65,0.035) } else if poppy { v(0.1,0.046,0.075) } else { v(0.12,0.085,0.37) }
+    if lod==0 {
+        for j in 0i32..30i32 {
+            let a = j.to_f32()*2.4
+            let axis = add(scale(u,Geometry.cos(a)),scale(w,Geometry.sin(a)))
+            let r = if daisy { 0.011f32 } else { 0.015f32 }
+            let tip = add(add(top,scale(axis,r*nr(mut g,0.56,1.08))),scale(up,nr(mut g,0.011,0.017)))
+            let side = scale(cross(up,axis),0.00185)
+            let tone = if daisy { v(1.0,0.83,0.11) } else if poppy { v(0.12,0.05,0.04) } else { v(0.55,0.54,0.97) }
+            if !daisy && !poppy { tip = add(tip,add(scale(up,nr(mut g,0.011,0.025)),scale(axis,0.008))) }
+            let mid = blend(top,tip,0.86)
+            facet(mut q,mut vs,mut ix,top,add(mid,side),tip,sub(mid,side),plant_finish(tone,5))
+        }
+    }
+    if !daisy && !poppy && lod==0 {
+        // Overlapping green bracts form the basket below the blue florets.
+        for j in 0i32..12i32 {
+            let a = j.to_f32()*2.4
+            let axis = add(scale(u,Geometry.cos(a)),scale(w,Geometry.sin(a)))
+            let base = sub(top,ny(0.017))
+            let tip = add(add(top,scale(axis,0.014)),scale(up,0.009))
+            let m = add(blend(base,tip,0.48),scale(axis,0.005))
+            let w0 = scale(cross(axis,up),0.005)
+            facet(mut q,mut vs,mut ix,base,sub(m,w0),tip,add(m,w0),plant_finish(v(0.38,0.43,0.16),2))
+        }
+    }
+    let h = add(top,scale(up,0.004))
+    pebble(mut q,mut vs,mut ix,h,v(0.012,0.011,0.012),if lod==0 { 9i32 } else { 5i32 },3,plant_finish(centre,5))
+}

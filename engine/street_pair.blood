@@ -1,0 +1,313 @@
+namespace gridlock
+
+// GSV1 keeps both turns of a scene adjacent. Exact cue comparisons also
+// exclude either turn marked for review (high bit). No text is kept here.
+priv const PAIR_OPEN: u32 = 19
+priv const PAIR_REPLY: u32 = 20
+
+@derive(Copy) @repr(C) pub struct StreetPartner {
+    id: i32, other: i32, voice: i32, actor: u32
+    distance: f32, gap: f32, speech: f32 = 0.0
+    free: bool = true, seated: bool = false, fixed: bool = false
+    activity: i32 = 0, quiet: bool = false
+}
+
+@derive(Copy) @repr(C) pub struct StreetPairFrame {
+    now: f32, seed: u32, serial: u32, speed: f32 = 0.0, blocked: bool = false, aim: f32 = 0.0
+}
+
+// Only a successfully published line can arm a reply. Slot and ID must
+// both match at the next turn. No pointers survive in the simulation.
+@derive(Copy) @repr(C) pub struct StreetPair {
+    first: i32 = 0, second: i32 = 0, first_id: i32 = 0, second_id: i32 = 0
+    opening: i32 = 0, serial: u32 = 0, phase: i32 = 0
+    end: f32 = 0.0, next: f32 = 0.0
+}
+@derive(Copy) @repr(C) pub struct StreetPairTurn {
+    slot: i32 = -1, take: i32 = -1, answering: bool = false, defer: f32 = 0.0
+}
+
+priv fn street_pair_cast(p: StreetPartner, actor: u32) -> bool {
+    if actor == 0 || actor > 64 { return false }
+    if p.fixed { return actor == p.actor }
+    if p.voice == 3 {
+        return actor == 10 || actor == 12 || actor == 44 || actor == 48 ||
+               actor == 52 || actor == 56 || actor == 57
+    }
+    street_female(actor) == (p.voice >= 4)
+}
+
+priv fn street_pair_recent(phrase: u32, recent: [u32]) -> bool {
+    for h in 0u64..recent.len() { if recent[h] == phrase { return true } }
+    false
+}
+
+priv fn street_pair_idle(n: StreetPartner) -> bool {
+    // Free walkers, established conversations, bus stops and resting pairs.
+    n.free && !n.quiet && n.speech <= 0.0 &&
+    (n.activity == 0 || n.activity == 8 || n.activity == 12 || n.activity == 18)
+}
+
+priv fn street_pair_near(a: StreetPartner, b: StreetPartner, radius: f32) -> bool {
+    street_pair_idle(a) && street_pair_idle(b) && a.seated == b.seated && a.id != b.id &&
+    a.distance <= radius && b.distance <= radius && a.gap < 2.0
+}
+
+// Reservoir sampling gives all matching scenes the same chance, even if
+// thousands of unrelated takes precede the chat block. The crowd's RNG
+// stays untouched. Either companion can open a conversation.
+priv fn street_pair_find(a: StreetPartner, b: StreetPartner, seed: u32,
+                         bank: [StreetTake], recent: [u32]) -> StreetPairTurn {
+    let pick = StreetPairTurn {}
+    let random = rng_seed(seed)
+    let matches = 0i32
+    for i in 0u64..bank.len() {
+        if bank[i].cue != PAIR_OPEN || i+1 >= bank.len() { continue }
+        let x = bank[i]
+        let y = bank[i+1]
+        if y.cue != PAIR_REPLY || x.actor == y.actor || x.phrase == y.phrase { continue }
+        let ab = street_pair_cast(a,x.actor) && street_pair_cast(b,y.actor)
+        if !ab && !(street_pair_cast(b,x.actor) && street_pair_cast(a,y.actor)) { continue }
+        if street_pair_recent(x.phrase,recent) || street_pair_recent(y.phrase,recent) { continue }
+        matches += 1
+        if rng_i(mut random,matches) == 0 {
+            pick.slot = if ab { b.other } else { a.other }
+            pick.take = i.to_i32()
+        }
+    }
+    pick
+}
+
+priv fn street_pair_answer(s: StreetPair, f: StreetPairFrame, people: [StreetPartner],
+                           bank: [StreetTake], recent: [u32]) -> StreetPairTurn {
+    if f.serial != s.serial || f.now < s.end || f.now > s.end+1.0 ||
+       s.first < 0 || s.second < 0 || s.first.to_u64() >= people.len() ||
+       s.second.to_u64() >= people.len() || s.opening < 0 ||
+       s.opening.to_u64()+1 >= bank.len() { return StreetPairTurn {} }
+    let a = people[s.first.to_u64()]
+    let b = people[s.second.to_u64()]
+    let x = bank[s.opening.to_u64()]
+    let y = bank[s.opening.to_u64()+1]
+    if a.id != s.first_id || b.id != s.second_id || a.other != s.second || b.other != s.first ||
+       !street_pair_near(a,b,11.0) || a.actor != x.actor || b.actor != y.actor ||
+       x.cue != PAIR_OPEN || y.cue != PAIR_REPLY || street_pair_recent(y.phrase,recent) {
+        return StreetPairTurn {}
+    }
+    StreetPairTurn { slot:s.second, take:s.opening+1, answering:true }
+}
+
+// On interruption the reply is discarded rather than queued for a later
+// bystander. Leave a beat of silence instead of filling the missing turn
+// with an unrelated remark by either speaker.
+@export("grid_street_pair_turn")
+pub fn street_pair_turn(mut s: StreetPair, f: StreetPairFrame, people: [StreetPartner],
+                        bank: [StreetTake], recent: [u32]) -> StreetPairTurn {
+    let pending = s.phase == 1
+    s.phase = 0
+    let allowed = !f.blocked && f.speed <= 5.0 && f.aim <= 0.3 && bank.len() >= 2
+    if pending {
+        let reply = if allowed { street_pair_answer(s,f,people,bank,recent) } else { StreetPairTurn {} }
+        reply.defer = 1.25
+        return reply
+    }
+    if !allowed || f.now < s.next { return StreetPairTurn {} }
+    let plan = StreetPairTurn {}
+    let best = 100.0f32
+    for i in 0u64..people.len() {
+        let a = people[i]
+        if !a.free || a.other <= i.to_i32() || a.other.to_u64() >= people.len() { continue }
+        let b = people[a.other.to_u64()]
+        let cost = a.distance + b.distance
+        if b.other != i.to_i32() || cost >= best || !street_pair_near(a,b,8.0) { continue }
+        let turn = street_pair_find(a,b,f.seed ^ f.serial,bank,recent)
+        if turn.slot < 0 { continue }
+        best = cost
+        plan = turn
+        s.first = turn.slot
+        s.second = people[s.first.to_u64()].other
+        s.first_id = people[s.first.to_u64()].id
+        s.second_id = people[s.second.to_u64()].id
+        s.opening = turn.take
+    }
+    plan
+}
+
+@export("grid_street_pair_played")
+pub fn street_pair_played(mut s: StreetPair, answering: bool, serial: u32, now: f32, finish: f32) -> f32 {
+    s.phase = if answering { 2 } else { 1 }
+    s.serial = serial
+    s.end = finish
+    s.next = finish + 10.0
+    // Allow the subtitle and mouth pose to settle between actual recordings.
+    let gap = if answering { 1.5f32 } else { 0.24f32 + (s.opening % 5).to_f32() * 0.04 }
+    finish - now + gap
+}
+
+// A warning does not need a recording. Check distance before asking the
+// world for a sight ray. Each companion gets their own view of the car.
+@export("grid_street_pair_near_car")
+pub fn street_pair_near_car(distance: f32, height: f32, gap: f32, activity: i32) -> bool {
+    distance <= 8.0 && dyn_abs(height) <= 1.4 && gap < 2.0 &&
+    (activity == 0 || activity == 8 || activity == 12 || activity == 18)
+}
+
+@derive(Copy) @repr(C) pub struct PairWitness {
+    slot: i32, id: i32, other: i32, other_id: i32, clear: bool
+}
+@repr(C) pub struct PairBreak {
+    glance: f32 = 0.0, quiet_until: f32 = 0.0, cut: i32 = -1, defer: f32 = 0.0
+}
+
+@export("grid_street_pair_alert")
+pub fn street_pair_alert(mut s: StreetPair, w: PairWitness, now: f32, serial: u32) -> PairBreak {
+    if !w.clear { return PairBreak {} }
+    let pause = PairBreak {glance:1.15, quiet_until:now + 1.65}
+    let first = w.slot == s.first && w.id == s.first_id && w.other == s.second && w.other_id == s.second_id
+    let second = w.slot == s.second && w.id == s.second_id && w.other == s.first && w.other_id == s.first_id
+    if (!first && !second) || s.phase == 0 { return pause }
+    // Never stop a higher priority line which took over the mixer.
+    if s.serial == serial && now <= s.end + 0.5 {
+        pause.cut = if s.phase == 1 { s.first } else { s.second }
+        pause.defer = pause.quiet_until - now
+    }
+    s.phase = 0
+    return pause
+}
+
+// Even a car approaching from behind can draw a glance over the
+// shoulder. Leave the final rotation and damping to the normal pose.
+@export("grid_street_pair_glance")
+pub fn street_pair_glance(yaw: f32, now: f32, quiet_until: f32, attention: f32) -> f32 {
+    if now < quiet_until && attention > 0.0 { return clamp(yaw,-1.15,1.15) }
+    yaw
+}
+
+@export("grid_street_pair_talk")
+pub fn street_pair_talk(s: StreetPair, slot: i32, id: i32, now: f32, serial: u32, original: f32, quiet_until: f32) -> f32 {
+    if now < quiet_until { return 0.0 }
+    if s.phase == 0 || serial != s.serial || now > s.end + 0.5 { return original }
+    let first = slot == s.first && id == s.first_id
+    let second = slot == s.second && id == s.second_id
+    if !first && !second { return original }
+    if now >= s.end { return 0.0 }
+    if (s.phase == 1 && first) || (s.phase == 2 && second) { return 1.0 }
+    0.0
+}
+
+test "street pair follows the two recorded speakers, including reverse slot order" {
+    let a = StreetPartner {id: 51, other: 1, voice: 4, actor: 3, distance: 4.0, gap: 1.0}
+    let b = StreetPartner {id: 62, other: 0, voice: 0, actor: 2, distance: 4.4, gap: 1.0}
+    let people = [a,b]
+    let bank = [StreetTake {actor: 56, cue: 19, phrase: 32}, StreetTake {actor: 18, cue: 20, phrase: 37}]
+    let seen = [0u32;12]
+    let f = StreetPairFrame {now: 10.0, seed: 777, serial: 6}
+    let s = StreetPair {}
+    let first = street_pair_turn(mut s,f,people,bank,seen)
+    assert first.slot == 1 && first.take == 0 && !first.answering && s.phase == 0
+    // A failed mixer handoff never schedules a second turn.
+    assert !street_pair_turn(mut s,f,people,bank,seen).answering
+    let wait = street_pair_played(mut s,false,7,10.0,12.0)
+    assert wait > 2.2 && wait < 2.5
+    assert street_pair_talk(s,0,51,11.0,7,1.0,0.0) == 0.0 && street_pair_talk(s,1,62,11.0,7,0.0,0.0) == 1.0
+    assert street_pair_talk(s,1,62,12.1,7,1.0,0.0) == 0.0
+    f.now += wait
+    f.serial = 7
+    seen[0] = 32
+    people[1].actor = 56
+    people[0].actor = 18
+    let reply = street_pair_turn(mut s,f,people,bank,seen)
+    assert reply.slot == 0 && reply.take == 1 && reply.answering
+    assert street_pair_played(mut s,true,8,f.now,13.8) > 2.5
+    assert street_pair_talk(s,0,51,13.0,8,0.0,0.0) == 1.0 && street_pair_talk(s,1,62,13.0,8,1.0,0.0) == 0.0
+    f.now = 17.0
+    assert street_pair_turn(mut s,f,people,bank,seen).slot == -1
+}
+
+test "street pair requires intact unflagged scenes and checks both phrases" {
+    let a = StreetPartner {id: 10, other: 1, voice: 4, actor: 1, distance: 2.0, gap: 1.1, fixed:true}
+    let b = StreetPartner {id: 20, other: 0, voice: 0, actor: 6, distance: 2.0, gap: 1.1, fixed:true}
+    let x = StreetTake {actor: 1, cue: 19, phrase: 1}
+    let y = StreetTake {actor: 6, cue: 20, phrase: 2}
+    let fresh = [7u32]
+    let duo = [x,y]
+    assert street_pair_find(a,b,1,duo,fresh).slot == 0
+    assert street_pair_find(a,b,1,duo,[1u32]).slot == -1
+    assert street_pair_find(a,b,1,duo,[2u32]).slot == -1
+    assert street_pair_find(a,b,1,[y,x],fresh).slot == -1
+    assert street_pair_find(a,b,1,[x],fresh).slot == -1
+    duo[0].cue |= 0x80000000u32
+    assert street_pair_find(a,b,1,duo,fresh).slot == -1
+    duo[0] = x
+    duo[1].cue |= 0x80000000u32
+    assert street_pair_find(a,b,1,duo,fresh).slot == -1
+    duo[1] = y
+    duo[0].actor = 3
+    assert street_pair_find(a,b,1,duo,fresh).slot == -1
+    a.fixed = false
+    assert street_pair_find(a,b,1,duo,fresh).slot == 0
+    a.voice = 3
+    assert street_pair_find(a,b,1,duo,fresh).slot == -1
+}
+
+test "street pair interruption, distance and slot reuse cancel the answer" {
+    let a = StreetPartner {id: 10, other: 1, voice: 4, actor: 1, distance: 2.0, gap: 1.1, fixed:true}
+    let b = StreetPartner {id: 20, other: 0, voice: 0, actor: 6, distance: 2.0, gap: 1.1, fixed:true}
+    let bank = [StreetTake {actor: 1, cue: 19, phrase: 4}, StreetTake {actor: 6, cue: 20, phrase: 2}]
+    let recent = [4u32]
+    for k in 0..12 {
+        let f = StreetPairFrame {now: 6.3, seed: 123, serial: 7}
+        let s = StreetPair {first:0, second:1, first_id:10, second_id:20, phase:1, end:6.0, serial:7, next:16.0}
+        let p = [a,b]
+        if k == 0 { p[1].id = 21 }
+        if k == 1 { p[0].free = false }
+        if k == 2 { p[1].distance = 12.0 }
+        if k == 3 { p[0].gap = 2.1 }
+        if k == 4 { p[0].other = -1 }
+        if k == 5 { f.serial = 8 }
+        if k == 6 { f.now = 7.5 }
+        if k == 7 { p[1].actor = 2 }
+        if k == 8 { f.blocked = true }
+        if k == 9 { p[1].speech = 0.2 }
+        if k == 10 { p[0].activity = 3 }
+        if k == 11 { f.aim = 1.0 }
+        let cancel = street_pair_turn(mut s,f,p,bank,recent)
+        assert cancel.slot == -1 && cancel.defer > 1.0 && s.phase == 0
+        assert street_pair_turn(mut s,f,[a,b],bank,recent).slot == -1
+    }
+}
+
+test "visible danger cuts the exact speaking turn and discards a pending reply" {
+    let a = StreetPartner {id:10, other:1, voice:4, actor:1, distance:3.0, gap:1.0}
+    let b = StreetPartner {id:20, other:0, voice:0, actor:6, distance:4.0, gap:1.0}
+    let bank = [StreetTake {actor:1, cue:19, phrase:4}, StreetTake {actor:6, cue:20, phrase:2}]
+    let f = StreetPairFrame {now:6.3, seed:123, serial:7}
+    let w = PairWitness {slot:1,id:20,other:0,other_id:10,clear:true}
+    let s = StreetPair {first:0,second:1,first_id:10,second_id:20,phase:1,end:6.0,serial:7,next:16.0}
+    assert street_pair_near_car(5.0,0.2,1.0,8)
+    assert street_pair_glance(-2.8,5.0,6.6,1.0) == -1.15
+    assert street_pair_glance(2.8,7.0,6.6,1.0) == 2.8
+    let stop = street_pair_alert(mut s,w,5.0,7)
+    assert stop.cut == 0 && stop.glance > 1.0 && s.phase == 0
+    assert street_pair_talk(s,1,20,6.0,7,1.0,stop.quiet_until) == 0.0
+    assert street_pair_talk(s,1,20,7.0,7,1.0,stop.quiet_until) == 1.0
+    assert street_pair_turn(mut s,f,[a,b],bank,[4u32]).slot == -1
+    s.phase = 2
+    assert street_pair_alert(mut s,w,5.0,7).cut == 1
+    s.phase = 1
+    assert street_pair_alert(mut s,w,6.2,7).cut == 0 && s.phase == 0
+}
+
+test "walls, other pairs and another speaker protect the current recording" {
+    assert !street_pair_near_car(8.1,0.1,1.0,8)
+    assert !street_pair_near_car(4.0,2.0,1.0,0)
+    assert !street_pair_near_car(4.0,0.1,2.2,0)
+    let s = StreetPair {first:0,second:1,first_id:10,second_id:20,phase:1,end:6.0,serial:7}
+    let w = PairWitness {slot:1,id:20,other:0,other_id:10,clear:false}
+    let blocked = street_pair_alert(mut s,w,5.0,7)
+    assert blocked.glance == 0.0 && blocked.cut == -1 && s.phase == 1
+    w.clear = true
+    w.other_id = 17
+    assert street_pair_alert(mut s,w,5.0,7).cut == -1 && s.phase == 1
+    w.other_id = 10
+    assert street_pair_alert(mut s,w,5.0,8).cut == -1 && s.phase == 0
+}

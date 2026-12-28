@@ -11,10 +11,78 @@ namespace gridlock
     targeted: bool, car: bool, bus: bool, blamed: bool
     position: DynamicsVec, player: DynamicsVec, length: f32
     other: DynamicsVec, heading: DynamicsVec, throttle: f32, other_length: f32
+    now: f32, spin: f32
 }
 @derive(Copy) @repr(C) pub struct CrashResponse {
     target: bool, release: bool, brake: f32, hazard: bool, leave: i32
     shout: f32, recover: bool, expired: bool
+    horn: bool = false, animate: bool = false, door: f32 = 0.0
+}
+
+// A second impact with a kerb can replace the last source of damage.
+// Remember the original car-to-car event until this driver leaves or rejoins.
+@derive(Copy) @repr(C) pub struct TrafficAftermath {
+    gen: u32 = 0, speed: f32 = 0.0, warned: bool = false, departed: bool = false
+    side: f32 = 0.0, start: f32 = 0.0, probe: f32 = 0.0
+}
+
+@export("grid_traffic_contact")
+pub fn traffic_contact(mut m: TrafficAftermath, gen: u32, by: i32, driver: i32, speed: f32) {
+    if by!=0 || driver!=1 || speed<3.0 { return }
+    if gen!=m.gen { m = TrafficAftermath {gen:gen} }
+    m.speed = maxf(m.speed,speed)
+}
+
+// A replacement walker would be drawn with the very same face, since
+// seated appearances depend on the vehicle generation. Leave this car
+// available to the player and the normal out-of-sight cleanup instead.
+@export("grid_traffic_departed")
+pub fn traffic_departed(mut m: TrafficAftermath, gen: u32, collision: bool) {
+    m = TrafficAftermath {gen:gen,departed:collision}
+}
+
+@export("grid_traffic_can_fetch")
+pub fn traffic_can_fetch(m: TrafficAftermath, gen: u32) -> bool {
+    !m.departed || gen!=m.gen
+}
+
+@derive(Copy) @repr(C) pub struct TrafficDoorSite {
+    clear: bool, step: f32, distance: f32
+}
+@repr(C) pub struct TrafficDoorChoice {
+    side: f32 = 0.0, opening: bool = false, leave: bool = false
+    mood: i32 = 0, gesture: i32 = 0, duration: f32 = 0.0
+}
+
+priv fn traffic_door_free(site: TrafficDoorSite) -> bool {
+    site.clear && dyn_abs(site.step)<0.48 && site.distance>0.85
+}
+
+// Probe once before opening and again before actually moving the driver.
+// A blocked passenger door must never teleport him to the driver's side.
+@export("grid_traffic_door_choice")
+pub fn traffic_door_choice(mut m: TrafficAftermath, now: f32, home: TrafficDoorSite,
+                           other: TrafficDoorSite) -> TrafficDoorChoice {
+    let pick = TrafficDoorChoice {}
+    m.probe = now + 0.45
+    if m.side==0.0 {
+        if traffic_door_free(home) { m.side = 1.0 }
+        else if traffic_door_free(other) { m.side = -1.0 }
+        m.start = now
+        pick.opening = m.side!=0.0
+    } else {
+        let site = if m.side>0.0 { home } else { other }
+        if !traffic_door_free(site) { m.side = 0.0 }
+        else {
+            pick.leave = now-m.start>=0.45
+            pick.mood = if site.distance>22.0 { 1 } else { 0 }
+            // Point at the other driver, then let the normal street AI resume.
+            pick.gesture = 14
+            pick.duration = 2.8
+        }
+    }
+    pick.side = m.side
+    pick
 }
 
 priv fn crash_pushed(c: CrashScene) -> bool needs { Math } {
@@ -26,22 +94,52 @@ priv fn crash_pushed(c: CrashScene) -> bool needs { Math } {
 }
 
 @export("grid_traffic_crash")
-pub fn traffic_crash(mut a: CrashState, c: CrashScene, dt: f32) -> CrashResponse needs { Math } {
+pub fn traffic_crash(mut a: CrashState, mut m: TrafficAftermath, c: CrashScene, dt: f32) -> CrashResponse needs { Math } {
     let out = CrashResponse {target:c.targeted,release:false,brake:1.0,hazard:a.limp,
                              leave:-1,shout:0.0,recover:false,expired:false}
     a.elapsed += dt
     if c.targeted {
         a.elapsed = 0.0
+        a.stopped = 0.0
+        m.side = 0.0
         return out
     }
-    if c.driver<0 && (!c.car || c.wrecked) {
+    if c.driver<=0 {
         out.release = true
         return out
     }
-    if crash_pushed(c) { out.brake = 0.1 }
+    let pushed = crash_pushed(c)
+    if pushed { out.brake = 0.1 }
     if c.wounded && c.driver>0 && c.fire<=0.0 && c.blood<0.5 { return out }
     let disabled = c.health<0.22 || c.fire>0.0 || c.wrecked || c.up<0.5 || c.wheel_lost
     let still = c.speed<0.4
+    if !still { a.stopped = 0.0 }
+    let involved = m.gen==c.gen && m.speed>0.0 && c.driver==1 && c.car && !c.bus
+    if involved && !c.wounded && c.fire<=0.0 && !c.wrecked {
+        out.hazard = true
+        if !m.warned {
+            out.horn = true
+            m.warned = true
+            a.stage = 1
+            a.stopped = 0.0
+        }
+        // A hard collision, a lost wheel or sustained damage warrants
+        // getting out. Never put a pedestrian on a moving or tilted shell.
+        if m.speed>=11.5 || c.health<0.6 || c.wheel_lost {
+            out.animate = true
+            if !still || c.spin>0.35 || c.up<0.82 || pushed {
+                m.side = 0.0
+                a.stopped = 0.0
+                return out
+            }
+            a.stopped += dt
+            if m.side!=0.0 {
+                out.door = m.side*clamp((c.now-m.start)/0.45,0.0,1.0)
+            }
+            if a.stopped>=1.15 && c.now>=m.probe { out.leave = 2 }
+            return out
+        }
+    }
     if (disabled || c.wounded) && (still || c.fire>1.2) && a.elapsed>0.8 {
         out.leave = if c.fire>0.0 || c.health<0.1 || (c.gen & 3)!=0 { 1 } else { 0 }
         return out
@@ -53,7 +151,7 @@ pub fn traffic_crash(mut a: CrashState, c: CrashScene, dt: f32) -> CrashResponse
         let dazed = clamp(c.impact/14.0,0.0,1.0).fma(1.5,base)
         if a.stopped<dazed { return out }
         let delta = dyn_sub(c.player,c.position)
-        if c.blamed && Math.sqrt(dyn_dot(delta,delta))<24.0 {
+        if !involved && c.blamed && Math.sqrt(dyn_dot(delta,delta))<24.0 {
             if c.impact>3.0 && (c.gen>>3)%100<30 && !c.bus && c.car {
                 out.leave = if (c.gen>>6)%3==0 { 1 } else { 0 }
                 return out
@@ -139,5 +237,101 @@ test "recovery honours blocked front and rear and both speed limits" {
         assert traffic_recover(v).throttle==0.45
         v.speed = 2.6
         assert traffic_recover(v).throttle==0.0
+    }
+}
+
+priv fn traffic_crash_test_car() -> CrashScene {
+    let spot = DynamicsVec {x:0.0,y:0.0,z:0.0}
+    CrashScene {gen:21,speed:0.0,health:0.94,fire:0.0,up:1.0,blood:1.0,impact:4.0,
+                driver:1,wounded:false,wrecked:false,wheel_lost:false,
+                targeted:false,car:true,bus:false,blamed:false,
+                position:spot,player:spot,length:2.0,other:spot,heading:spot,
+                throttle:0.0,other_length:2.0,now:0.0,spin:0.0}
+}
+
+test "civilian crash keeps the original strike through a second collision, waits for a stable stop" {
+    provide { Math } {
+        let c = traffic_crash_test_car()
+        let m = TrafficAftermath {}
+        let a = CrashState {elapsed:0.0,stopped:0.0,stage:1,limp:false}
+        traffic_contact(mut m,c.gen,0,1,13.0)
+        traffic_contact(mut m,c.gen,1,1,4.0)
+        assert m.speed==13.0
+        c.speed = 7.0
+        let hit = traffic_crash(mut a,mut m,c,0.1)
+        assert hit.horn && hit.hazard && hit.brake==1.0 && hit.leave== -1
+        c.speed = 0.1
+        assert !traffic_crash(mut a,mut m,c,0.95).horn
+        c.speed = 0.8
+        assert traffic_crash(mut a,mut m,c,0.1).leave== -1 && a.stopped==0.0
+        c.speed = 0.0
+        c.spin = 0.8
+        assert traffic_crash(mut a,mut m,c,1.3).leave== -1
+        c.spin = 0.0
+        c.up = 0.2
+        assert traffic_crash(mut a,mut m,c,1.3).leave== -1
+        c.up = 1.0
+        c.other.x = -4.0
+        c.heading.x = 1.0
+        c.throttle = 0.7
+        assert traffic_crash(mut a,mut m,c,1.3).leave== -1
+        c.throttle = 0.0
+        assert traffic_crash(mut a,mut m,c,1.1).leave== -1
+        let stopped = traffic_crash(mut a,mut m,c,0.1)
+        assert stopped.leave==2 && !stopped.recover && stopped.animate
+    }
+}
+
+test "civilian crash checks both doors then rechecks the chosen side before handing over the driver" {
+    provide { Math } {
+        let c = traffic_crash_test_car()
+        let a = CrashState {elapsed:2.0,stopped:1.2,stage:1,limp:false}
+        let m = TrafficAftermath {gen:c.gen,speed:15.0,warned:true}
+        let wall = TrafficDoorSite {clear:false,step:0.0,distance:3.0}
+        let free = TrafficDoorSite {clear:true,step:0.14,distance:5.0}
+        let ledge = TrafficDoorSite {clear:true,step:0.55,distance:5.0}
+        assert !traffic_door_choice(mut m,1.0,wall,ledge).opening
+        let start = traffic_door_choice(mut m,1.5,wall,free)
+        assert start.opening && start.side== -1.0 && !start.leave
+        c.now = 1.725
+        let half = traffic_crash(mut a,mut m,c,0.225)
+        assert half.door< -0.49 && half.door> -0.51 && half.leave== -1
+        c.now = 2.0
+        assert traffic_crash(mut a,mut m,c,0.275).leave==2
+        assert !traffic_door_choice(mut m,2.0,free,wall).leave && m.side==0.0
+        let again = traffic_door_choice(mut m,2.5,free,free)
+        assert again.side==1.0 && !again.leave
+        let exit = traffic_door_choice(mut m,3.0,free,free)
+        assert exit.leave && exit.mood==0 && exit.gesture==14 && exit.duration>2.0
+        traffic_departed(mut m,c.gen,true)
+        assert !traffic_can_fetch(m,c.gen)
+        assert traffic_can_fetch(m,c.gen+1)
+        c.driver = -1
+        let empty = traffic_crash(mut a,mut m,c,0.01)
+        assert empty.release && empty.leave== -1
+    }
+}
+
+test "minor contact recovers, damage changes the decision and a slot cannot inherit a crash" {
+    provide { Math } {
+        let m = TrafficAftermath {}
+        let a = CrashState {elapsed:0.0,stopped:0.0,stage:1,limp:false}
+        let c = traffic_crash_test_car()
+        traffic_contact(mut m,c.gen,0,1,2.5)
+        traffic_contact(mut m,c.gen,0,2,20.0)
+        assert m.speed==0.0
+        traffic_contact(mut m,19,0,1,20.0)
+        assert !traffic_crash(mut a,mut m,c,0.1).horn
+        traffic_contact(mut m,c.gen,0,1,5.0)
+        assert m.speed==5.0
+        c.blamed = true
+        let light = traffic_crash(mut a,mut m,c,5.0)
+        assert light.horn && light.recover && light.leave== -1
+        c.health = 0.55
+        assert traffic_crash(mut a,mut m,c,1.25).leave==2
+        c.targeted = true
+        m.side = 1.0
+        let taking = traffic_crash(mut a,mut m,c,0.1)
+        assert taking.target && taking.leave== -1 && m.side==0.0 && a.stopped==0.0
     }
 }

@@ -1,0 +1,388 @@
+namespace gridlock
+
+// A vehicle strike splits the walking pair. Remember a person, never a slot.
+@derive(Copy) @repr(C) pub struct MedicCrash {
+    companion: i32 = 0, injured: bool = false, aided: bool = false
+}
+@export("grid_medic_crash")
+pub fn medic_crash(mut m: StreetMedic, id: i32, companion: i32, damage: f32, hp: f32) -> MedicCrash {
+    if damage < 0.18 || hp <= 0.0 { return MedicCrash {} }
+    if m.previous == id { m.previous = 0 }
+    MedicCrash { companion, injured: true }
+}
+
+// A short pause for an injured pedestrian, extended only during an actual
+// approach. The ordinary recovery still requires a settled body and life.
+@export("grid_medic_ready")
+pub fn medic_ready(m: StreetMedic, crash: MedicCrash, id: i32, elapsed: f32) -> bool {
+    if !crash.injured || crash.aided { return true }
+    let attending = m.engaged && m.patient == id
+    let limit = if attending { 9.0f32 } else { 2.8f32 }
+    elapsed >= limit
+}
+@export("grid_medic_limp")
+pub fn medic_limp(crash: MedicCrash, limp: f32) -> f32 {
+    if crash.injured && crash.aided { minf(limp,4.0) } else { limp }
+}
+
+// Project the car footprint in its local frame for the next second. A
+// stopped car beside the scene is fine. Never start under the vehicle.
+@repr(C) pub struct MedicCar {
+    patient: DynamicsVec, helper: DynamicsVec, velocity: DynamicsVec, half: DynamicsVec
+}
+priv fn medic_exposed(p: DynamicsVec, v: DynamicsVec, half: DynamicsVec) -> bool {
+    if dyn_abs(p.y) > 1.8 { return false }
+    let speed2 = v.x*v.x + v.z*v.z
+    let margin = if speed2 > 0.25 { 0.85f32 } else { 0.20f32 }
+    let enter = 0.0f32
+    let exit = 1.0f32
+    let offset = [p.x,p.z]
+    let velocity = [v.x,v.z]
+    let radius = [half.x+margin,half.z+margin]
+    for i in 0u64..2u64 {
+        if dyn_abs(velocity[i]) < 0.001 {
+            if dyn_abs(offset[i]) > radius[i] { return false }
+            continue
+        }
+        let a = (offset[i]-radius[i])/velocity[i]
+        let b = (offset[i]+radius[i])/velocity[i]
+        enter = maxf(enter,minf(a,b))
+        exit = minf(exit,maxf(a,b))
+    }
+    enter <= exit
+}
+@export("grid_medic_lane")
+pub fn medic_lane(cars: [MedicCar]) -> bool {
+    for car in cars {
+        if medic_exposed(car.patient,car.velocity,car.half) || medic_exposed(car.helper,car.velocity,car.half) { return false }
+    }
+    true
+}
+
+// One helper already on the street. Slot indices are only hints;
+// both identities must still match before moving, speaking or helping.
+@derive(Copy) @repr(C) pub struct MedicPerson {
+    p: DynamicsVec, id: i32, mode: i32 = 0, actor: u32 = 0, mate: i32 = -1
+    hp: f32 = 1.0, blood: f32 = 1.0, bleed: f32 = 0.0, limp: f32 = 0.0
+    speed: f32 = 0.0, saying: f32 = 0.0, female: bool = false, down: bool = false
+    occupied: bool = false, unsafe: bool = false, spoken: bool = false
+    crash: MedicCrash = MedicCrash {}, settled: bool = true
+}
+@repr(C) pub struct StreetMedic {
+    helper: i32 = 0, patient: i32 = 0, who: i32 = 0, slot: i32 = 0
+    previous: i32 = 0, blocked: i32 = 0, caller: i32 = 0, call: DynamicsVec
+    recent: f32 = 0.0, danger: f32 = 0.0, poll: f32 = 0.0, elapsed: f32 = 0.0
+    contact: f32 = 0.0, pause: f32 = 0.0, said: i32 = 0, engaged: bool = false, volunteer: bool = false
+    pose: i32 = 0, speed: f32 = 0.0, face: f32 = 0.0, knee: f32 = 0.0, pitch: f32 = 0.0
+}
+@repr(C) pub struct MedicAction {
+    enter: bool = false, leave: bool = false, treat: bool = false, cue: i32 = 0
+    bleed: f32 = 0.0, limp: f32 = 0.0
+}
+
+priv fn medic_distance(a: DynamicsVec,b: DynamicsVec) -> f32 {
+    let v = dyn_sub(a,b)
+    dyn_dot(v,v)
+}
+@export("grid_medic_call")
+pub fn medic_call(mut m: StreetMedic, caller: i32, source: DynamicsVec) {
+    m.caller = caller
+    m.call = source
+    m.recent = 24.0
+}
+@export("grid_medic_alert")
+pub fn medic_alert(mut m: StreetMedic, event: i32, source: DynamicsVec, player: DynamicsVec) {
+    if (event == 3 || event == 11 || event == 4) && medic_distance(source,player) < 3600.0 {
+        m.danger = 5.0
+    }
+}
+// No crowd copy on idle frames. An assignment ticks at 12 Hz and yields
+// immediately to an officer or renewed danger.
+@export("grid_medic_poll")
+pub fn medic_poll(mut m: StreetMedic, dt: f32, aiming: bool, officer_patient: i32) -> bool {
+    m.poll -= dt
+    m.recent -= dt
+    m.danger -= dt
+    if aiming { m.danger = 3.0 }
+    if m.helper == 0 { return m.poll <= 0.0 && m.danger <= 0.0 }
+    m.elapsed += dt
+    return m.poll <= 0.0 || m.danger > 0.0 || m.patient == officer_patient
+}
+
+priv fn medic_casualty(n: MedicPerson) -> bool {
+    n.id > 0 && n.down && n.hp > 0.0 && n.blood > 0.0 && ((n.crash.injured && !n.crash.aided) || n.bleed >= 0.01 || (n.hp < 0.40 && n.limp > 3.0))
+}
+priv fn medic_free(n: MedicPerson) -> bool {
+    n.id > 0 && !n.occupied && !n.unsafe && !n.down && n.hp >= 0.85 && n.bleed <= 0.0 && n.limp <= 0.0
+}
+@export("grid_medic_find")
+pub fn medic_find(mut m: StreetMedic, people: [MedicPerson], player: DynamicsVec, police: i32) -> bool {
+    if m.helper != 0 { return true }
+    m.poll = 0.42
+    let best = 10000.0f32
+    let rosa = 0i32
+    for n in people { if n.actor == 37 && n.id > 0 { rosa = n.id } }
+    for i in 0u64..people.len() {
+        let n = people[i]
+        if !medic_casualty(n) || n.id == police || n.id == m.previous || medic_distance(n.p,player) > 1024.0 { continue }
+        for j in 0u64..people.len() {
+            let a = people[j]
+            if !medic_free(a) || a.mate >= 0 || a.id == m.blocked || a.id == m.caller && m.recent > 0.0 { continue }
+            if a.mode != 0 && a.mode != 7 { continue }
+            let d = medic_distance(a.p,n.p)
+            if d > 900.0 || dyn_abs(a.p.y-n.p.y) > 1.2 { continue }
+            // Nearby witnesses keep their existing voice. A separated
+            // companion comes first, then a medic, then another witness.
+            let friend = n.crash.injured && n.crash.companion == a.id
+            let trained = a.actor == 37 || (a.female && rosa == 0 && a.actor == 0 && !a.spoken && a.saying <= 0.0 && !friend)
+            if !trained && (!n.crash.injured || d > 100.0) { continue }
+            let rank = if friend && d <= 100.0 { 0.0f32 } else if trained && d <= 100.0 { 1.0f32 }
+                       else if !trained { 2.0f32 } else { 3.0f32 }
+            let score = d + rank*1000.0 + (if n.bleed >= 0.01 { 0.0f32 } else { 4000.0f32 })
+            if score >= best { continue }
+            best = score
+            m.volunteer = !trained
+            m.who = j.to_i32()
+            m.slot = i.to_i32()
+            m.helper = a.id
+            m.patient = n.id
+        }
+    }
+    m.blocked = 0
+    return m.helper != 0
+}
+
+priv fn medic_end(mut m: StreetMedic, leave: bool) -> MedicAction {
+    m.helper = 0
+    m.patient = 0
+    m.engaged = false
+    m.knee = 0.0
+    m.contact = 0.0
+    m.elapsed = 0.0
+    m.pause = 0.0
+    m.said = 0
+    m.poll = 0.65
+    MedicAction { leave }
+}
+
+@export("grid_medic_act")
+pub fn medic_act(mut m: StreetMedic, people: [MedicPerson], player: DynamicsVec,
+                 police: i32, clear: bool) -> MedicAction needs { Math } {
+    if m.who.to_u64() >= people.len() || m.slot.to_u64() >= people.len() { return medic_end(mut m,false) }
+    let a = people[m.who.to_u64()]
+    let n = people[m.slot.to_u64()]
+    let owned = m.engaged && a.id == m.helper && a.mode == 14 && !a.down
+    // Give the original companion another chance once the striking car
+    // has passed and the casualty has stopped sliding.
+    if (!clear && n.settled) || m.elapsed > 17.0 { m.blocked = a.id }
+    if !clear || m.danger > 0.0 || m.elapsed > 17.0 || n.id != m.patient || police == n.id ||
+       !medic_casualty(n) || a.id != m.helper || !medic_free(a) || (m.engaged && !owned) ||
+       medic_distance(n.p,player) > 1764.0 || dyn_abs(n.p.y-a.p.y) > 1.2 {
+        return medic_end(mut m,owned)
+    }
+    let out = MedicAction { enter: !m.engaged }
+    let dt = if m.engaged { 0.08 - m.poll } else { 0.0f32 }
+    m.poll = 0.08
+    m.engaged = true
+    m.pause -= dt
+    let d = medic_distance(a.p,n.p)
+    m.face = Math.atan2(n.p.z-a.p.z,n.p.x-a.p.x)
+    m.speed = if d > 9.0 { 3.7 } else if d > 1.1 { 1.45 } else { 0.0 }
+    if d > 1.44 || a.speed > 0.85 || (n.crash.injured && !n.settled) { m.contact = 0.0 }
+    else { m.contact += dt }
+    let duration = if n.crash.injured && n.bleed <= 0.0 { 3.2f32 } else { 5.7f32 }
+    m.knee = smooth(0.0,0.5,m.contact) * (1.0-smooth(duration-0.6,duration,m.contact))
+    m.pose = if m.knee > 0.0 { 4 } else if a.speed > 2.1 { 3 } else { 0 }
+    m.pitch = -1.08 + 0.04 * Math.sin(5.0 * m.contact)
+    if m.contact >= duration {
+        m.previous = n.id
+        let done = medic_end(mut m,true)
+        done.treat = true
+        done.limp = minf(n.limp,3.0)
+        return done
+    }
+    if m.volunteer || d > 25.0 || a.saying > 0.0 || m.pause > 0.0 { return out }
+    let audience = medic_distance(player,n.p) < 25.0
+    let caller = false
+    let support = false
+    for p in people {
+        if p.id == a.id || p.id == n.id || p.id == 0 || p.down || p.unsafe || medic_distance(p.p,n.p) > 25.0 { continue }
+        audience = true
+        if p.id == m.caller && m.recent > 0.0 && medic_distance(m.call,n.p) < 36.0 { caller = true }
+        else if medic_free(p) { support = true }
+    }
+    if m.contact < 0.1 && audience && m.said & 1 == 0 { out.cue = 90 }
+    else if m.contact >= 0.25 && m.said & 2 == 0 { out.cue = 91 }
+    else if m.contact >= 2.0 && caller && m.said & 4 == 0 { out.cue = 89 }
+    else if m.contact >= 2.0 && n.bleed >= 0.02 && support && m.said & 8 == 0 { out.cue = 92 }
+    out
+}
+
+@export("grid_medic_voice")
+pub fn medic_voice(mut m: StreetMedic, cue: i32, played: bool) {
+    if played {
+        m.said |= if cue == 90 { 1 } else if cue == 91 { 2 } else if cue == 89 { 4 } else { 8 }
+        m.pause = 2.1
+    } else { m.pause = 0.45 }
+}
+
+test "Rosa needs continuous contact, addresses the caller and never takes a voiced slot" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let m = StreetMedic { call: p }
+        let people = [MedicPerson { id: 8, p, down: true, hp: 0.25, bleed: 0.03, limp: 20.0 },
+                      MedicPerson { id: 9, p, female: true, actor: 12 },
+                      MedicPerson { id: 10, p, female: true, spoken: true },
+                      MedicPerson { id: 11, p }, MedicPerson { id: 12, p, female: true }]
+        people[4].p.x = 4.0
+        medic_call(mut m,11,p)
+        assert !medic_find(mut m,people,p,8)
+        assert medic_find(mut m,people,p,0) && m.who == 4 && m.slot == 0
+        let arrival = medic_act(mut m,people,p,0,true)
+        assert arrival.enter && arrival.cue == 90 && m.speed > 3.0
+        medic_voice(mut m,arrival.cue,true)
+        people[4].actor = 37
+        people[4].mode = 14
+        people[4].p.x = 0.9
+        for i in 0..15 {
+            assert medic_poll(mut m,0.1,false,0)
+            let a = medic_act(mut m,people,p,0,true)
+            assert !a.treat
+        }
+        assert m.knee > 0.9 && m.pose == 4
+        people[4].p.x = 2.0
+        assert medic_poll(mut m,0.1,false,0)
+        let lost = medic_act(mut m,people,p,0,true)
+        assert m.contact == 0.0 && !lost.treat
+        people[4].p.x = 0.9
+        let cues = 0i32
+        let done = false
+        for i in 0..60 {
+            if done { break }
+            assert medic_poll(mut m,0.1,false,0)
+            let a = medic_act(mut m,people,p,0,true)
+            if a.cue != 0 {
+                if a.cue == 91 { cues |= 1 }
+                if a.cue == 89 { cues |= 2 }
+                medic_voice(mut m,a.cue,true)
+            }
+            if a.treat {
+                assert i >= 56 && a.leave && a.bleed == 0.0 && a.limp == 3.0
+                done = true
+            }
+        }
+        assert done && cues == 3 && !medic_find(mut m,people,p,0)
+    }
+}
+
+test "team request requires support, police and danger interrupt before treatment" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let people = [MedicPerson { id: 2, p, down: true, hp: 0.3, bleed: 0.035 },
+                      MedicPerson { id: 3, p, female: true, actor: 37, mode: 14 },
+                      MedicPerson { id: 4, p, unsafe: true }]
+        for why in 0..5 {
+            let m = StreetMedic { call: p, patient: 2, helper: 3, who: 1, contact: 2.5, engaged: true, said: 3 }
+            people[0].id = 2
+            people[2].unsafe = true
+            assert medic_act(mut m,people,p,0,true).cue == 0
+            people[2].unsafe = false
+            assert medic_act(mut m,people,p,0,true).cue == 92
+            if why == 0 { medic_alert(mut m,3,p,p) }
+            if why == 1 { people[0].id = 7 }
+            if why == 2 { people[1].id = 8 }
+            let stop = medic_act(mut m,people,p,if why == 3 { 2 } else { 0 },why != 4)
+            assert !stop.treat && !m.engaged && stop.leave == (why != 2)
+            people[1].id = 3
+        }
+    }
+}
+
+test "the companion returns after a crash, kneels once settled and helps without taking Rosa's voice" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let m = StreetMedic { call: p, previous: 15 }
+        let crash = medic_crash(mut m,15,29,0.42,0.58)
+        let people = [MedicPerson { id: 15, p, hp: 0.58, down: true, crash, settled: false },
+                      MedicPerson { id: 29, p, actor: 8, spoken: true },
+                      MedicPerson { id: 30, p, actor: 37, female: true }]
+        people[1].p.x = 4.0
+        assert !medic_ready(m,crash,15,1.0) && medic_ready(m,crash,15,3.0)
+        assert medic_find(mut m,people,p,0) && m.helper == 29
+        assert !medic_act(mut m,people,p,0,false).enter && !m.engaged
+        assert medic_poll(mut m,0.7,false,0)
+        assert medic_find(mut m,people,p,0) && m.helper == 29 && m.volunteer
+        let arrival = medic_act(mut m,people,p,0,true)
+        assert arrival.enter && arrival.cue == 0 && m.speed > 3.0
+        assert !medic_ready(m,crash,15,3.0) && medic_ready(m,crash,15,9.0)
+        people[1].mode = 14
+        people[1].p.x = 0.85
+        assert medic_poll(mut m,0.5,false,0)
+        assert !medic_act(mut m,people,p,0,true).treat && m.contact == 0.0
+        people[0].settled = true
+        let complete = false
+        for i in 0..35 {
+            assert medic_poll(mut m,0.1,false,0)
+            let plan = medic_act(mut m,people,p,0,true)
+            assert plan.cue == 0
+            if i == 12 { assert m.knee > 0.9 && m.pose == 4 }
+            if plan.treat {
+                assert i >= 31 && plan.leave && !m.engaged
+                complete = true
+                break
+            }
+        }
+        assert complete && medic_limp(crash,17.0) == 17.0
+        crash.aided = true
+        assert medic_ready(m,crash,15,2.0) && medic_limp(crash,17.0) == 4.0
+        assert medic_limp(crash,1.0) == 1.0 && people[0].hp == 0.58
+    }
+}
+
+test "a witness helps a living crash victim only, yielding to danger and police" {
+    provide { Math } {
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let m = StreetMedic { call: p }
+        assert !medic_crash(mut m,7,8,0.12,0.88).injured
+        assert !medic_crash(mut m,7,8,1.0,0.0).injured
+        let crash = medic_crash(mut m,7,8,0.4,0.6)
+        let people = [MedicPerson { id: 7, p, down: true, crash, hp: 0.6 },
+                      MedicPerson { id: 8, p, unsafe: true }, MedicPerson { id: 9, p, actor: 5 }]
+        assert !medic_find(mut m,people,p,7)
+        people[2].p.x = 10.1
+        assert !medic_find(mut m,people,p,0)
+        people[2].p.x = 1.0
+        assert medic_find(mut m,people,p,0) && m.helper == 9 && m.volunteer
+        assert medic_act(mut m,people,p,0,true).enter
+        people[2].mode = 14
+        assert medic_poll(mut m,0.1,true,0)
+        let stop = medic_act(mut m,people,p,0,true)
+        assert stop.leave && !stop.treat && !m.engaged
+        people[0].hp = 0.0
+        people[2].mode = 0
+        assert !medic_find(mut m,people,p,0)
+    }
+}
+
+test "an approaching car blocks either participant, parked neighbors and flyovers do not" {
+    let p = DynamicsVec { x: 9.0, y: 0.0, z: 0.0 }
+    let cars = [MedicCar { patient: p, helper: p, velocity: DynamicsVec { x: 11.0, y: 0.0, z: 0.0 },
+                          half: DynamicsVec { x: 2.1, y: 0.7, z: 1.0 } }]
+    assert !medic_lane(cars)
+    cars[0].patient.z = 3.0
+    assert !medic_lane(cars)
+    cars[0].helper.y = 4.0
+    assert medic_lane(cars)
+    cars[0].patient.z = 0.0
+    cars[0].velocity.x = -12.0
+    assert medic_lane(cars)
+    cars[0].patient.x = -9.0
+    assert !medic_lane(cars)
+    cars[0].velocity.x = 0.0
+    assert medic_lane(cars)
+    cars[0].patient.x = -1.0
+    assert !medic_lane(cars)
+    cars[0].patient.z = 3.0
+    cars[0].velocity.z = 4.0
+    assert !medic_lane(cars)
+}

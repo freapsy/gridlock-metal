@@ -1,0 +1,756 @@
+namespace mesh
+
+// Sunny's log cabin. Local x increases towards the left as seen from the meadow.
+// Faces use the cottage's wall coordinates, negative depth is outdoors.
+// Finishes 118..128 are reserved for the Sunny cabin shader. Directions
+// and distances are attached to the actual timbers, independent of the camera.
+priv const SPLIT_CEDAR:f32=120.0/255.0
+priv fn cabin_mat(c:u32,k:i32) -> Finish { finish(c,8,0.61,0.0,k.to_f32()/255.0) }
+priv fn pine(c:u32) -> Finish { cabin_mat(c,118) }
+priv fn timber(mut m:Builder,mut out:[Command],a:V3,b:V3,r:f32,s:f32) needs { Geometry, Extra } {
+    let save=m.xf
+    let d=sub(b,a)
+    let x=norm(d)
+    let z=norm(cross(x,if absolute(x.y)>0.995 {v(0.0,0.0,1.0)} else {v(0.0,1.0,0.0)}))
+    m.xf=Transform {x,y:cross(z,x),z,p:scale(add(a,b),0.5)}
+    mb_box(mut m,mut out,zero(),v(Geometry.sqrt(dot(d,d))*0.5,r,s),0)
+    m.xf=save
+}
+
+// Each shingle sits on a continuous dark roof deck. Overlapping courses cast
+// narrow shadows. The same plane works on the ridge, cross gables and sheds.
+priv fn shakes(mut m:Builder,mut out:[Command],a:V3,b:V3,up:V3,rows:i32,cols:i32) needs { Geometry, Extra } {
+    let along=sub(b,a)
+    let n=norm(cross(along,up))
+    if n.y<0.0 { n=scale(n,-1.0) }
+    m.st=pine(0x71442d)
+    c_face(mut m,mut out,a,b,add(b,up),add(a,up),n)
+    let g=gridlock.rng_seed((rows*123+cols).to_u32())
+    for i in 0i32..rows {
+        let row=scale(up,1.0/rows.to_f32())
+        let lo=add(add(a,scale(row,i.to_f32())),scale(n,0.026))
+        let hi=add(add(a,scale(row,i.to_f32()+0.99)),scale(n,0.006))
+        let offset=if i%2==0 {0.0f32} else {0.5f32}
+        for j in 0i32..(cols+1) {
+            let u=j.to_f32()-offset
+            if u>=cols.to_f32() {continue}
+            let x=scale(along,larger(0.0,u+0.013)/cols.to_f32())
+            let y=scale(along,c_min(cols.to_f32(),u+0.987)/cols.to_f32())
+            m.st=c_tint(cabin_mat(if i%3==1 {0xc18a58} else {0xbf8959},120),nr(mut g,0.78,1.13))
+            c_face(mut m,mut out,add(lo,x),add(lo,y),add(hi,y),add(hi,x),n)
+        }
+    }
+    m.st=pine(0x7b4824)
+    timber(mut m,mut out,add(a,v(0.0,-0.09,0.0)),add(b,v(0.0,-0.09,0.0)),0.085,0.055)
+    let under=scale(n,-0.145)
+    c_face(mut m,mut out,add(a,under),add(b,under),add(add(b,up),under),add(add(a,up),under),scale(n,-1.0))
+    for k in 0i32..2i32 {
+        let p=if k==0 {a} else {b}
+        m.st=pine(0xd38c46)
+        timber(mut m,mut out,add(p,scale(n,-0.067)),add(add(p,up),scale(n,-0.067)),0.121,0.068)
+        // Dark seam under the narrow raised verge cap.
+        m.st=pine(0x77411e)
+        timber(mut m,mut out,add(p,scale(n,0.014)),add(add(p,up),scale(n,0.014)),0.012,0.077)
+        m.st=pine(0xf1ba70)
+        timber(mut m,mut out,add(p,scale(n,-0.027)),add(add(p,up),scale(n,-0.027)),0.032,0.079)
+    }
+}
+priv fn peak(mut m:Builder,mut out:[Command],x:f32,r:f32,z:f32,end:f32,y:f32,h:f32,rows:i32,cols:i32) needs { Geometry, Extra } {
+    for k in 0i32..2i32 {
+        let dx=r*c_sign(k)
+        shakes(mut m,mut out,v(x+dx,y,z),v(x+dx,y,end),v(-dx,h-y,0.0),rows,cols)
+    }
+    m.st=pine(0xb07b53)
+    timber(mut m,mut out,v(x,h,z),v(x,h,end),0.06,0.075)
+}
+priv fn cabin_roof(mut m:Builder,mut out:[Command],w:CottagePlan) needs { Geometry, Extra } {
+    for k in 0i32..2i32 {
+        let z=4.51+c_sign(k)*4.98
+        shakes(mut m,mut out,v(-0.49,3.21,z),v(w.width+0.49,3.21,z),v(0.0,3.84,4.51-z),32,48)
+        m.st=finish(0x47473e,7,0.5,0.0,0.51)
+        mb_cyl(mut m,mut out,v(-0.52,3.17,z),v(w.width+0.52,3.17,z),0.065,0.065,12,true)
+        for j in 0i32..23i32 {
+            let x=j.to_f32()*0.49
+            m.st=pine(0x995827)
+            mb_box(mut m,mut out,v(x,3.071,z-0.27*c_sign(k)),v(0.05,0.076,0.24),0)
+        }
+    }
+    m.st=pine(0xb37c55)
+    for i in 0i32..48i32 {
+        mb_box(mut m,mut out,v(-0.37+i.to_f32()*0.247,7.045,4.51),v(0.122,0.065,0.121),0)
+    }
+    peak(mut m,mut out,8.118,3.118,-2.16,4.46,3.19,6.78,27,26)
+    peak(mut m,mut out,2.255,1.22,-0.42,3.51,4.97,6.21,11,16)
+    shakes(mut m,mut out,v(-0.49,2.935,-2.36),v(5.39,2.935,-2.36),v(0.0,0.94,3.02),17,25)
+    shakes(mut m,mut out,v(3.39,5.51,9.37),v(7.43,5.51,9.37),v(0.0,1.5,-4.88),27,18)
+    shakes(mut m,mut out,v(4.29,2.39,10.43),v(6.53,2.39,10.43),v(0.0,0.56,-1.58),9,10)
+    // Brick chimney with flashing, a projecting cap and a recessed flue.
+    let g=gridlock.rng_seed(54)
+    m.st=cabin_mat(0x9c8973,124)
+    mb_box(mut m,mut out,v(1.72,7.075,4.23),v(0.307,0.89,0.31),0)
+    for i in 0i32..15i32 {
+        let r=if i>12 {0.37f32} else {0.32f32}
+        for k in 0i32..2i32 {
+            for j in 0i32..3i32 {
+                let t=j.to_f32()-0.5*(i%2).to_f32()
+                if t>=2.0 {continue}
+                let a=larger(t,0.0)*r-r
+                let b=c_min(t+1.0,2.0)*r-r
+                m.st=c_tint(cabin_mat(0xba7354,124),nr(mut g,0.64,1.23))
+                let y=6.22+0.121*i.to_f32()
+                mb_box(mut m,mut out,v(1.72+(a+b)*0.5,y,4.23+r*c_sign(k)),v((b-a)*0.5-0.006,0.055,0.022),0)
+                mb_box(mut m,mut out,v(1.72+r*c_sign(k),y,4.23+(a+b)*0.5),v(0.022,0.055,(b-a)*0.5-0.006),0)
+            }
+        }
+    }
+    m.st=c_plain(0x443329,0.9)
+    mb_box(mut m,mut out,v(1.72,7.945,4.23),v(0.35,0.011,0.35),0)
+    m.st=c_plain(0x716964,0.62)
+    mb_box(mut m,mut out,v(1.72,6.43,4.23),v(0.4,0.24,0.406),0)
+}
+@export("grid_cabin_arch")
+pub fn cabin_arch(w:CottagePlan,cells:[CottageCell],pieces:[gridlock.BlockPiece],mut out:[Command]) -> i32 needs { Geometry, Extra } {
+    if !c_valid(w,cells) {return -1}
+    let m=mb_builder()
+    if w.part==6 {cabin_roof(mut m,mut out,w)}
+    if w.part<4 {cabin_wall(mut m,mut out,w,cells,pieces)}
+    if w.part==0 {porch_front(mut m,mut out,w)}
+    if w.part==1 {porch_back(mut m,mut out,w)}
+    if w.part==2 || w.part==3 {garden_side(mut m,mut out,w)}
+    m.count.to_i32()
+}
+
+@export("grid_cabin_leaf")
+pub fn cabin_leaf(mut out:[Command]) -> i32 needs { Geometry, Extra } {
+    let m=mb_builder()
+    m.st=pine(0x653519)
+    mb_box(mut m,mut out,v(0.39,1.02,0.0),v(0.39,1.02,0.019),0)
+    for i in 0i32..6i32 {
+        m.st=c_tint(cabin_mat(0xd28645,123),0.87+0.052*((i*7)%4).to_f32())
+        mb_box(mut m,mut out,v(0.065+i.to_f32()*0.13,1.02,0.0),v(0.063,1.016,0.024),0)
+    }
+    for k in 0i32..2i32 {
+        let s=c_sign(k)
+        m.st=c_brass(0xc09248)
+        mb_cyl(mut m,mut out,v(0.39,1.48,0.024*s),v(0.39,1.48,0.056*s),0.2,0.19,32,true)
+        m.st=c_plain(0x384043,0.17)
+        mb_cyl(mut m,mut out,v(0.39,1.48,0.055*s),v(0.39,1.48,0.059*s),0.167,0.167,32,true)
+        m.st=pine(0x9a6a3d)
+        mb_box(mut m,mut out,v(0.39,1.48,0.06*s),v(0.009,0.165,0.006),0)
+        mb_box(mut m,mut out,v(0.39,1.48,0.06*s),v(0.165,0.009,0.006),0)
+        m.st=c_brass(0x392215)
+        mb_box(mut m,mut out,v(0.703,0.98,0.034*s),v(0.03,0.132,0.01),0)
+        mb_ball(mut m,mut out,v(0.703,1.03,0.078*s),v(0.043,0.045,0.05),10,6)
+    }
+    m.count.to_i32()
+}
+
+// Each of the three curved sections carries its position along the blade
+// in the finish byte. The shader uses it to align veins across the joints.
+priv fn floret_strip(mut m:Builder,mut out:[Command],p:V3,a:V3,b:V3,c:V3,wa:V3,wb:V3,wc:V3,wd:V3) {
+    let n=cross(sub(b,p),wb)
+    let paint=m.st
+    m.st.rough=0.1
+    c_face(mut m,mut out,sub(p,wa),sub(a,wb),add(a,wb),add(p,wa),n)
+    m.st.rough=0.2
+    c_face(mut m,mut out,sub(a,wb),sub(b,wc),add(b,wc),add(a,wb),n)
+    m.st.rough=0.3
+    c_face(mut m,mut out,sub(b,wc),sub(c,wd),add(c,wd),add(b,wc),n)
+    m.st=paint
+}
+priv fn sprig(mut m:Builder,mut out:[Command],p:V3,axis:V3,rib:V3,bend:V3) {
+    let a=add(add(p,scale(axis,0.32)),scale(bend,0.61))
+    let b=add(add(p,scale(axis,0.65)),scale(bend,0.57))
+    let c=add(add(p,axis),scale(bend,-0.5))
+    floret_strip(mut m,mut out,p,a,b,c,scale(rib,0.13),scale(rib,0.87),scale(rib,0.84),scale(rib,0.025))
+}
+
+// A cupped rosette. Small changes of tilt and petal length catch the light
+// differently even for heads sharing the same pigment.
+priv fn rosette(mut m:Builder,mut out:[Command],p:V3,n:V3,r:f32,hue:u32,phase:f32,npetals:i32) needs { Geometry, Extra } {
+    let u=norm(cross(n,v(0.0,1.0,0.0)))
+    let t=cross(n,u)
+    let width=3.37/npetals.to_f32()
+    for k in 0i32..npetals {
+        let angle=phase+k.to_f32()*6.283185/npetals.to_f32()
+        let c=Geometry.cos(angle)
+        let s=Geometry.sin(angle)
+        let ray=scale(add(scale(u,c),scale(t,s)),r*(1.0+0.07*Geometry.sin(3.0*angle)))
+        let wing=scale(sub(scale(t,c),scale(u,s)),width*r)
+        let bend=r*(0.21+0.13*c)
+        let stem=add(p,scale(ray,0.07))
+        let a=add(add(p,scale(ray,0.49)),scale(n,bend*0.52))
+        let b=add(add(p,scale(ray,0.82)),scale(n,bend))
+        let lip=add(add(p,ray),scale(n,bend+r*0.082*s))
+        m.st=c_tint(cabin_mat(hue,127),0.90+0.16*c)
+        floret_strip(mut m,mut out,stem,a,b,lip,scale(wing,0.14),scale(wing,0.76),scale(wing,0.85),scale(wing,0.28))
+    }
+    m.st=cabin_mat(if hue==0xffca1c {0xb45814} else {0xffbf32},127)
+    mb_ball(mut m,mut out,add(p,scale(n,0.094*r)),v(0.213*r,0.201*r,0.213*r),5,3)
+}
+
+// The pots bloom on a dome. Window boxes have a longer, shallower crown.
+// Keep the seed local so damage to one planter cannot rearrange the others.
+priv fn blossoms(mut m:Builder,mut out:[Command],w:CottagePlan,x:f32,y:f32,d:f32,r:f32,col:u32,seed:u32) needs { Geometry, Extra } {
+    let g=gridlock.rng_seed(seed+7)
+    let pot=r<0.35
+    let count=if pot {104i32} else {(r*149.0).to_i32()+21}
+    let across=sub(c_point(w,1.0,0.0,0.0),c_point(w,0.0,0.0,0.0))
+    let face=sub(c_point(w,0.0,0.0,-1.0),c_point(w,0.0,0.0,0.0))
+    let up=v(0.0,1.0,0.0)
+    let depth=if pot {0.369f32} else {0.197f32}
+    let mound=if pot {0.354f32} else {0.199f32}
+    let root=c_point(w,x,y+mound*0.21,d)
+    m.st=cabin_mat(0x263e11,126)
+    let crown=if w.part<2 {v(r*0.91,mound*0.44,depth*0.87)} else {v(depth*0.87,mound*0.44,r*0.91)}
+    mb_ball(mut m,mut out,root,crown,16,7)
+    for j in 0i32..count {
+        let a=j.to_f32()*2.399963+nr(mut g,-0.137,0.137)
+        let z=(j.to_f32()+0.5)/count.to_f32()
+        let radial=Geometry.sqrt(1.0-z*z)
+        let u=if pot {radial*Geometry.cos(a)} else {nr(mut g,-1.0,1.0)}
+        let f=if pot {radial*Geometry.sin(a)} else {Geometry.sin(a)*0.82+0.23}
+        let h=if pot {z} else {
+            Geometry.sqrt(1.0-f*f)*(1.0-0.31*u*u+0.138*Geometry.cos(12.5*u))
+        }
+        let top=c_point(w,x+u*r,y+0.036+mound*h+nr(mut g,-0.038,0.052),d-depth*f)
+        let outward=add(scale(face,f),scale(across,if pot {u} else {u*0.29}))
+        let n=norm(add(add(outward,scale(up,h+0.14)),scale(across,nr(mut g,-0.24,0.24))))
+        let p=sub(top,scale(n,nr(mut g,0.048,0.093)))
+        m.st=cabin_mat(0x47601c,126)
+        mb_cyl(mut m,mut out,sub(p,scale(n,0.058)),top,0.005,0.003,3,false)
+        for k in 0i32..3i32 {
+            let b=a+k.to_f32()*2.0944
+            let axis=add(scale(across,Geometry.cos(b)),scale(face,Geometry.sin(b)))
+            let lateral=cross(up,axis)
+            let reach=add(scale(axis,nr(mut g,0.058,0.107)),scale(up,nr(mut g,-0.044,0.067)))
+            m.st=c_tint(cabin_mat(if k==1 {0x607a27} else {0x385919},126),nr(mut g,0.56,1.17))
+            sprig(mut m,mut out,p,reach,scale(lateral,0.033),scale(up,0.017))
+        }
+        let hue=if j%7==0 {0xfff5e5} else if col==0 && j%8==0 {0xaf2135} else if col==0 {
+            let zone=u+nr(mut g,-0.31,0.31)
+            if zone< -0.65 {0xd83436} else if zone< -0.18 {0xffbf1c} else if zone<0.33 {0xbda6ff}
+            else if zone<0.67 {0xf34841} else {0xe8a1ce}
+        } else {col}
+        let radius=if pot {nr(mut g,0.024,0.051)} else {nr(mut g,0.021,0.055)}
+        rosette(mut m,mut out,top,n,radius,hue,a,if j%3==0 {8i32} else {6i32})
+    }
+    let trails=if pot {17i32} else {(r*19.0).to_i32()+2}
+    for j in 0i32..trails {
+        let a=6.283185*(j.to_f32()+0.5)/trails.to_f32()
+        let side=if pot {Geometry.cos(a)} else {nr(mut g,-0.96,0.96)}
+        let front=if pot {Geometry.sin(a)} else {1.0f32}
+        let dir=if pot {add(scale(across,side),scale(face,front))} else {face}
+        let lip=add(c_point(w,x+side*r,y+nr(mut g,0.038,0.108),d-depth*front),scale(dir,0.025))
+        let tangent=cross(up,dir)
+        let end=add(lip,add(scale(up,nr(mut g,-0.25,-0.067)),scale(tangent,nr(mut g,-0.104,0.104))))
+        m.st=cabin_mat(0x50661c,126)
+        mb_cyl(mut m,mut out,sub(lip,scale(dir,0.13)),lip,0.006,0.005,4,false)
+        mb_cyl(mut m,mut out,lip,end,0.005,0.003,4,false)
+        for k in 0i32..7i32 {
+            let t=k.to_f32()/7.0
+            let p=add(lip,scale(sub(end,lip),t))
+            let ray=add(scale(tangent,c_sign(k%2)*(nr(mut g,0.045,0.078)-0.025*t)),add(scale(dir,0.026),scale(up,-0.043)))
+            m.st=c_tint(cabin_mat(0x45621c,126),nr(mut g,0.6,1.11))
+            sprig(mut m,mut out,p,ray,scale(norm(cross(dir,ray)),0.022-0.009*t),scale(dir,0.012))
+        }
+        // Fill the outward-facing gap between the low stems, where the
+        // inside of the planter remains visible in grazing views.
+        if !pot {
+            let outer=add(lip,scale(up,0.026))
+            for k in 0i32..4i32 {
+                let t=a+1.57*k.to_f32()
+                let ray=add(scale(tangent,0.083*Geometry.cos(t)),scale(up,0.071*Geometry.sin(t)))
+                m.st=c_tint(cabin_mat(0x446125,126),nr(mut g,0.61,1.15))
+                sprig(mut m,mut out,outer,add(ray,scale(dir,0.036)),scale(norm(cross(dir,ray)),0.026),scale(dir,0.017))
+            }
+        }
+        if j%3==1 || pot {
+            let bud=add(lip,scale(sub(end,lip),nr(mut g,0.0,0.84)))
+            rosette(mut m,mut out,bud,add(scale(dir,0.96),scale(up,0.28)),0.028,if col==0 {0xffe6ce} else {col},a,5)
+        }
+    }
+}
+priv fn basket(mut m:Builder,mut out:[Command],w:CottagePlan,x:f32,y:f32,d:f32,c:u32,hang:bool) needs { Geometry, Extra } {
+    let p=c_point(w,x,y,d)
+    m.st=cabin_mat(if hang {0x85451d} else {0xbd5629},128)
+    let b=if hang {0.17f32} else {0.38f32}
+    mb_cyl(mut m,mut out,p,add(p,v(0.0,b,0.0)),0.174,0.273,16,true)
+    m.st=cabin_mat(0xd58650,128)
+    mb_cyl(mut m,mut out,add(p,v(0.0,b-0.064,0.0)),add(p,v(0.0,b,0.0)),0.292,0.292,16,true)
+    if hang {
+        m.st=c_brass(0x513524)
+        for i in 0i32..3i32 {
+            let a=i.to_f32()*2.0944
+            mb_cyl(mut m,mut out,add(p,v(0.263*Geometry.sin(a),b,0.263*Geometry.cos(a))),add(p,v(0.0,1.04,0.0)),0.008,0.008,5,false)
+        }
+    }
+    blossoms(mut m,mut out,w,x,y+b,d,0.325,c,((x+1.0)*204.0).to_u32())
+}
+priv fn sash(mut m:Builder,mut out:[Command],w:CottagePlan,p:gridlock.BlockPiece,d:f32) needs { Geometry, Extra } {
+    let a=w.u*p.x.to_f32()
+    let b=a+w.u*p.w.to_f32()
+    let center=(a+b)*0.5
+    let y=w.dy*p.y.to_f32()
+    let top=y+w.dy*p.h.to_f32()
+    let door=p.kind==2
+    let dormer=w.part==0 && p.x==4 || w.part==1 && p.y>9
+    let shutter= !door && !dormer && !(w.part==0 && p.x==8) && !(w.part==2 && p.x==14)
+    m.st=cabin_mat(0xfff8ef,125)
+    for i in 0i32..2i32 {
+        let u=if i==0 {a} else {b}
+        c_bar(mut m,mut out,w,u-0.06,u+0.06,y,top+0.062,d-0.154,d+0.235)
+    }
+    c_bar(mut m,mut out,w,a-0.116,b+0.116,top-0.045,top+0.082,d-0.187,d+0.24)
+    if door {return}
+    c_bar(mut m,mut out,w,a-0.095,b+0.095,y-0.057,y+0.056,d-0.194,d+0.24)
+    let wide=p.w==4
+    let num=if wide {4i32} else {2i32}
+    for i in 1i32..num {
+        let x=a+(b-a)*i.to_f32()/num.to_f32()
+        let r=if wide && i==2 {0.047f32} else {0.014f32}
+        c_bar(mut m,mut out,w,x-r,x+r,y,top,d-0.078,d-0.02)
+    }
+    c_bar(mut m,mut out,w,a,b,y+(top-y)*0.51,y+(top-y)*0.51+0.03,d-0.076,d-0.026)
+    // Stepped ivory glazing bead, with a dark narrow joint where it meets
+    // the jamb. The glass itself can still break independently of the frame.
+    for i in 0i32..2i32 {
+        let q=if i==0 {a+0.07} else {b-0.07}
+        let h=if i==0 {y+0.067} else {top-0.06}
+        m.st=pine(0x655247)
+        c_bar(mut m,mut out,w,q-0.014,q+0.014,y+0.044,top-0.04,d-0.091,d+0.01)
+        c_bar(mut m,mut out,w,a+0.058,b-0.058,h-0.014,h+0.014,d-0.094,d+0.017)
+        m.st=cabin_mat(0xeee7db,125)
+        c_bar(mut m,mut out,w,q-0.009,q+0.009,y+0.052,top-0.045,d-0.129,d-0.089)
+        c_bar(mut m,mut out,w,a+0.059,b-0.059,h-0.009,h+0.009,d-0.126,d-0.093)
+    }
+    if !p.pane_open {
+        m.st=finish(0x788684,22,0.045,0.0,if wide {22.0/255.0} else {21.0/255.0})
+        let normal=sub(c_point(w,0.0,0.0,-1.0),c_point(w,0.0,0.0,0.0))
+        c_face(mut m,mut out,c_point(w,a,y,d),c_point(w,b,y,d),c_point(w,b,top,d),c_point(w,a,top,d),normal)
+        for k in 0i32..2i32 {
+            // Pleated linen catches alternating light just behind the pane.
+            let side=if k==0 {a+0.012} else {b-0.012}
+            let width=if wide {0.337f32} else {0.169f32}
+            for j in 0i32..12i32 {
+                let t=j.to_f32()/12.0
+                let t2=(j+1).to_f32()/12.0
+                let u=side-c_sign(k)*width*t
+                let v0=side-c_sign(k)*width*t2
+                let fold=Geometry.cos(t*18.85)
+                let za=d+0.203+0.039*fold
+                let zb=d+0.203+0.039*Geometry.cos(t2*18.85)
+                m.st=c_tint(cabin_mat(0xdac6a7,125),0.65-0.25*fold)
+                c_face(mut m,mut out,c_point(w,u,y+0.037,za),c_point(w,v0,y+0.037,zb),c_point(w,v0,top-0.036,zb),c_point(w,u,top-0.036,za),normal)
+            }
+        }
+    }
+    if shutter {
+        for k in 0i32..2i32 {
+            let x=if k==0 {a-0.347} else {b+0.347}
+            for j in 0i32..4i32 {
+                let u=x-0.26+0.13*j.to_f32()
+                m.st=cabin_mat(if j%2==0 {0xd18c43} else {0xe3a555},123)
+                c_bar(mut m,mut out,w,u,u+0.127,y,top,d-0.18,d-0.102)
+            }
+            m.st=pine(0xf1b765)
+            for h in [y+0.135,top-0.149] { c_bar(mut m,mut out,w,x-0.26,x+0.26,h-0.055,h+0.055,d-0.211,d-0.176) }
+            m.st=c_plain(0x4a2112,0.88)
+            for j in 0i32..2i32 {
+                mb_ball(mut m,mut out,c_point(w,x+c_sign(j)*0.035,top-0.38,d-0.184),v(0.047,0.046,0.047),7,4)
+            }
+            mb_cyl(mut m,mut out,c_point(w,x,top-0.484,d-0.183),c_point(w,x,top-0.38,d-0.183),0.002,0.075,8,true)
+        }
+    }
+    if wide && !dormer || p.y>9 && w.part!=1 || w.part==3 && p.x==4 {
+        m.st=pine(0xb27534)
+        c_bar(mut m,mut out,w,a,b,y-0.281,y-0.064,d-0.455,d-0.092)
+        m.st=pine(0xe4aa67)
+        c_bar(mut m,mut out,w,a-0.02,b+0.02,y-0.113,y-0.05,d-0.47,d-0.087)
+        blossoms(mut m,mut out,w,center,y-0.064,d-0.32,(b-a)*0.52,if wide {0} else {0xeb5789},p.x.to_u32())
+    }
+}
+
+priv fn log_run(mut m:Builder,mut out:[Command],w:CottagePlan,a:f32,b:f32,y:f32,d:f32,gain:f32) needs { Geometry, Extra } {
+    let l=c_point(w,a,y,d+0.071)
+    let r=c_point(w,b,y,d+0.071)
+    m.st=c_tint(pine(0xaa6938),gain)
+    c_bar(mut m,mut out,w,a,b,y-0.1515,y+0.1515,d+0.04,d+0.236)
+    // One cylinder per unbroken span. The shader handles contact and lantern light.
+    m.st=c_tint(cabin_mat(0xf1ad60,119),gain)
+    mb_cyl(mut m,mut out,l,r,0.158,0.158,20,false)
+    m.st=c_tint(cabin_mat(0xeab470,121),gain)
+    for k in 0i32..2i32 {
+        let p=if k==0 {l} else {r}
+        let f=scale(norm(sub(r,l)),c_sign(k))
+        mb_cyl(mut m,mut out,p,add(p,scale(f,0.009)),0.158,0.151,20,true)
+    }
+}
+priv fn truss(mut m:Builder,mut out:[Command],w:CottagePlan,c:f32,d:f32,y:f32,r:f32,h:f32) needs { Geometry, Extra } {
+    m.st=pine(0xe5a25a)
+    let q=c_point(w,c,y,d)
+    let b=c_point(w,c,y-h,d)
+    timber(mut m,mut out,q,add(b,v(0.0,-0.23,0.0)),0.074,0.077)
+    timber(mut m,mut out,c_point(w,c-r,y-h,d),c_point(w,c+r,y-h,d),0.065,0.079)
+    for i in 0i32..2i32 {
+        timber(mut m,mut out,b,c_point(w,c+r*0.52*c_sign(i),y-h*0.49,d),0.043,0.065)
+    }
+}
+priv fn siding(mut m:Builder,mut out:[Command],w:CottagePlan,c:f32,r:f32,d:f32,y:f32,peakY:f32,slope:f32) needs { Geometry, Extra } {
+    let span=0.451f32
+    let g=gridlock.rng_seed(734)
+    let half=(r/0.152).to_i32()
+    for i in 0i32..(half*2) {
+        let a=(i-half).to_f32()*r/half.to_f32()
+        let x=c+a
+        let h=peakY-absolute(a+r*0.5/half.to_f32())*slope
+        let b=x+r/half.to_f32()
+        if h<=y {continue}
+        m.st=c_tint(cabin_mat(0xe5a35b,123),nr(mut g,0.79,1.08))
+        if x<c-span {c_bar(mut m,mut out,w,x,c_min(b,c-span),y,h,d,d+0.173)}
+        if b>c+span {c_bar(mut m,mut out,w,larger(x,c+span),b,y,h,d,d+0.173)}
+        if x<c+span && b>c-span {
+            let l=larger(x,c-span)
+            let t=c_min(b,c+span)
+            c_bar(mut m,mut out,w,l,t,y,3.926,d,d+0.173)
+            if h>5.134 {c_bar(mut m,mut out,w,l,t,5.134,h,d,d+0.173)}
+        }
+        m.st=pine(0xa06231)
+        if absolute(a)>span {c_bar(mut m,mut out,w,x,x+0.006,y,h,d-0.004,d)}
+    }
+    m.st=pine(0xc4884b)
+    c_bar(mut m,mut out,w,c-r,c+r,y-0.064,y+0.075,d-0.07,d+0.17)
+}
+priv fn cabin_wall(mut m:Builder,mut out:[Command],w:CottagePlan,cells:[CottageCell],pieces:[gridlock.BlockPiece]) needs { Geometry, Extra } {
+    let g=gridlock.rng_seed(987+w.part.to_u32())
+    let side=w.part>1
+    let front=w.part==0
+    let length=if side {w.depth} else {w.width}
+    let runs=if front {2i32} else {1i32}
+    for k in 0i32..runs {
+        let start=if k==0 {0i32} else {12i32}
+        let end=if front && k==0 {12i32} else {w.cols}
+        let d=if k==1 {-1.62f32} else {0.0f32}
+        let a=start.to_f32()*w.u
+        let b=end.to_f32()*w.u
+        for j in 0i32..11i32 {
+            let y=(j.to_f32()+0.5)*w.dy
+            let i=start
+            let gain=nr(mut g,0.93,1.05)*(if front && k==0 {0.86} else {1.0})*(if j==10 {0.84} else {1.0})
+            while i<end {
+                if c_at(w,cells,i,j)!=0 {i+=1; continue}
+                let f=i
+                while i<end && c_at(w,cells,i,j)==0 {i+=1}
+                let lo=if f==start {a-0.162} else {f.to_f32()*w.u}
+                let hi=if i==end {b+0.162} else {i.to_f32()*w.u}
+                log_run(mut m,mut out,w,lo,hi,y,d,gain)
+            }
+        }
+        for j in 0i32..3i32 {
+            let x=a
+            while x<b-0.01 {
+                let t=c_min(x+nr(mut g,0.32,0.64),b)
+                m.st=c_tint(cabin_mat(0x978773,122),nr(mut g,0.56,1.16))
+                let y=j.to_f32()*0.204-0.62
+                c_bar(mut m,mut out,w,x,t-0.009,y,y+0.196,d-nr(mut g,0.064,0.099),d+0.115)
+                x=t
+            }
+        }
+    }
+    if front {
+        for i in 0i32..2i32 {
+            let x=if i==0 {5.483f32} else {10.753f32}
+            for j in 0i32..11i32 {
+                let y=(j.to_f32()+0.5)*w.dy
+                m.st=pine(0xa05d30)
+                mb_box(mut m,mut out,v(x,y,-0.81),v(0.084,0.151,0.81),0)
+                m.st=c_tint(cabin_mat(0xe9a45a,119),nr(mut g,0.78,1.04))
+                mb_cyl(mut m,mut out,v(x,y,-1.872),v(x,y,0.075),0.158,0.158,16,true)
+                m.st=cabin_mat(0xe5ab62,121)
+                mb_cyl(mut m,mut out,v(x,y,-1.872),v(x,y,-1.885),0.152,0.147,16,true)
+            }
+            m.st=pine(0xb3723a)
+            mb_box(mut m,mut out,v(x,3.44,0.96),v(0.085,0.224,2.58),0)
+            m.st=c_plain(0x877666,0.94)
+            mb_box(mut m,mut out,v(x,-0.3,-0.81),v(0.11,0.3,0.81),0)
+        }
+        m.st=pine(0x9a6037)
+        mb_box(mut m,mut out,v(8.118,-0.07,-0.81),v(2.7,0.07,0.819),0)
+        mb_box(mut m,mut out,v(8.118,2.646,-0.81),v(2.7,0.072,0.819),0)
+        siding(mut m,mut out,w,8.118,2.706,-1.62,3.322,6.71,1.15)
+        truss(mut m,mut out,w,8.118,-1.932,6.53,0.939,1.046)
+        siding(mut m,mut out,w,2.255,0.966,-0.076,3.322,6.137,1.015)
+        m.st=pine(0xc78746)
+        for i in 0i32..2i32 {
+            mb_box(mut m,mut out,v(2.255+c_sign(i)*0.882,4.212,1.063),v(0.084,0.925,1.128),0)
+        }
+    } else if side {
+        siding(mut m,mut out,w,4.51,4.51,0.0,3.322,7.02,0.772)
+        truss(mut m,mut out,w,4.51,-0.24,6.873,1.41,1.125)
+    } else {
+        // The broad shed dormer on the garden elevation has horizontal courses.
+        for j in 0i32..7i32 {
+            let y=3.322+0.302*(j.to_f32()+0.5)
+            if j<2 || j>=6 {
+                log_run(mut m,mut out,w,3.637,7.187,y,0.0,0.93)
+            } else {
+                log_run(mut m,mut out,w,3.637,4.51,y,0.0,0.93)
+                log_run(mut m,mut out,w,6.314,7.187,y,0.0,0.93)
+            }
+        }
+        m.st=pine(0x8e532b)
+        mb_box(mut m,mut out,v(5.412,5.431,9.045),v(1.81,0.077,0.106),0)
+        m.st=pine(0xd19250)
+        for i in 0i32..2i32 {
+            let x=5.412+c_sign(i)*1.69
+            for j in 0i32..16i32 {
+                let z=9.02-j.to_f32()*0.29
+                let h=5.502+(9.02-z)*0.307
+                mb_box(mut m,mut out,v(x,(h+3.26)*0.5,z),v(0.084,(h-3.26)*0.5,0.145),0)
+            }
+        }
+    }
+    for i in 0u64..pieces.len() {
+        let p=pieces[i]
+        if p.part!=w.part || p.gone || (p.kind!=1 && p.kind!=2) {continue}
+        sash(mut m,mut out,w,p,if front && p.x>=12 {-1.62} else {0.0})
+    }
+}
+
+priv fn lamp(mut m:Builder,mut out:[Command],w:CottagePlan,x:f32,y:f32,d:f32) needs { Geometry, Extra } {
+    let a=c_point(w,x,y,d)
+    let brass=c_brass(0x413326)
+    m.st=brass
+    timber(mut m,mut out,add(a,v(0.0,0.184,0.0)),c_point(w,x,y+0.184,d+0.256),0.018,0.018)
+    mb_cyl(mut m,mut out,add(a,v(0.0,0.106,0.0)),add(a,v(0.0,0.223,0.0)),0.156,0.023,6,true)
+    mb_cyl(mut m,mut out,add(a,v(0.0,-0.149,0.0)),add(a,v(0.0,-0.118,0.0)),0.069,0.106,6,true)
+    m.st=finish(0xffdb86,0,0.26,1.0,0.0)
+    mb_cyl(mut m,mut out,add(a,v(0.0,-0.119,0.0)),add(a,v(0.0,0.107,0.0)),0.082,0.115,6,true)
+    m.st=brass
+    for j in 0i32..6i32 {
+        let t=j.to_f32()*1.0472
+        let r=v(Geometry.cos(t),0.0,Geometry.sin(t))
+        mb_cyl(mut m,mut out,add(add(a,scale(r,0.082)),v(0.0,-0.122,0.0)),add(add(a,scale(r,0.117)),v(0.0,0.11,0.0)),0.012,0.012,5,false)
+    }
+}
+priv fn steps(mut m:Builder,mut out:[Command],w:CottagePlan,x:f32,r:f32,d:f32) needs { Geometry, Extra } {
+    for i in 0i32..3i32 {
+        let b=d-0.32*i.to_f32()
+        let y= -0.15*(i.to_f32()+1.0)
+        m.st=cabin_mat(0xfff8ef,125)
+        c_bar(mut m,mut out,w,x-r,x+r,y-0.154,y-0.045,b-0.307,b)
+        m.st=pine(0xd69c5c)
+        c_bar(mut m,mut out,w,x-r-0.024,x+r+0.024,y-0.046,y,b-0.342,b+0.018)
+    }
+    for i in 0i32..2i32 {
+        let u=x+c_sign(i)*(r-0.077)
+        m.st=pine(0xd99a51)
+        timber(mut m,mut out,c_point(w,u,0.926,d+0.09),c_point(w,u,0.471,d-0.877),0.044,0.05)
+        for j in 0i32..6i32 {
+            let t=j.to_f32()/5.0
+            let a=d+0.09-t*0.967
+            let b=0.926-t*0.455
+            let r0=if j==5 || j==0 {0.064f32} else {0.021f32}
+            c_bar(mut m,mut out,w,u-r0,u+r0,b-0.995,b+0.02,a-r0,a+r0)
+            if j==0 || j==5 {c_bar(mut m,mut out,w,u-0.084,u+0.084,b+0.019,b+0.084,a-0.084,a+0.084)}
+        }
+    }
+}
+priv fn porch_front(mut m:Builder,mut out:[Command],w:CottagePlan) needs { Geometry, Extra } {
+    m.st=pine(0x603218)
+    mb_box(mut m,mut out,v(2.7,-0.34,-1.02),v(2.8,0.27,1.02),0)
+    m.st=pine(0xd08b4d)
+    for i in 0i32..12i32 {
+        mb_box(mut m,mut out,v(2.7,-0.031,-0.087-i.to_f32()*0.171),v(2.825,0.031,0.083),0)
+    }
+    birdhouse(mut m,mut out,5.555,1.444,-2.001)
+    m.st=c_plain(0x5b554c,0.38)
+    mb_cyl(mut m,mut out,v(-0.49,2.911,-2.38),v(5.16,2.911,-2.38),0.056,0.056,12,true)
+    mb_tube(mut m,mut out,[v(-0.168,2.911,-2.38),v(-0.168,2.74,-2.38),v(-0.168,2.48,-2.063),v(-0.168,-0.146,-2.063),v(-0.168,-0.31,-2.312)],0.046,10)
+    steps(mut m,mut out,w,1.804,1.085,-2.05)
+    m.st=pine(0xbd7a3d)
+    mb_box(mut m,mut out,v(2.62,2.685,-1.953),v(2.814,0.11,0.105),0)
+    for j in 0i32..12i32 {
+        let x=0.48*j.to_f32()-0.24
+        timber(mut m,mut out,v(x,2.767,-2.297),v(x,3.456,0.0),0.074,0.048)
+    }
+    for x in [0.054f32,2.968f32,5.32f32] {
+        m.st=cabin_mat(0xd5914a,123)
+        mb_box(mut m,mut out,v(x,1.327,-1.953),v(0.088,1.33,0.088),0)
+        mb_box(mut m,mut out,v(x,0.09,-1.953),v(0.114,0.096,0.114),0)
+        for k in 0i32..3i32 {
+            if k==0 && x<0.1 || k==1 && x>5.0 {continue}
+            let axis=if k==2 {v(0.0,0.0,1.0)} else {v(c_sign(k),0.0,0.0)}
+            let last=v(x,1.936,-1.953)
+            for i in 1i32..8i32 {
+                let t=i.to_f32()*0.2244
+                let p=add(v(x,1.936+0.68*Geometry.sin(t),-1.953),scale(axis,0.68*(1.0-Geometry.cos(t))))
+                timber(mut m,mut out,last,p,0.048,0.051)
+                last=p
+            }
+        }
+    }
+    m.st=pine(0xe4aa67)
+    for h in [0.112f32,0.921f32] {
+        for x in [0.414f32,4.075f32] {
+            mb_box(mut m,mut out,v(x,h,-1.953),v(if x<1.0 {0.36} else {1.26},0.04,0.053),0)
+        }
+        mb_box(mut m,mut out,v(0.054,h,-1.0),v(0.055,0.04,0.959),0)
+    }
+    m.st=cabin_mat(0xe4aa67,123)
+    for j in 0i32..32i32 {
+        let x=0.22+0.161*j.to_f32()
+        if x>0.72 && x<2.901 {continue}
+        mb_box(mut m,mut out,v(x,0.52,-1.953),v(0.023,0.418,0.023),0)
+    }
+    for j in 0i32..11i32 {
+        mb_box(mut m,mut out,v(0.054,0.52,-0.18-0.16*j.to_f32()),v(0.023,0.418,0.023),0)
+    }
+    // Slatted bench below the porch window.
+    m.st=pine(0x9f6131)
+    for i in 0i32..12i32 {
+        mb_box(mut m,mut out,v(3.21+0.123*i.to_f32(),0.74,-0.29),v(0.04,0.235,0.033),0)
+    }
+    for x in [3.23f32,4.55f32] {
+        for z in [-0.29f32,-0.704f32] {mb_box(mut m,mut out,v(x,0.24,z),v(0.044,0.241,0.044),0)}
+    }
+    mb_box(mut m,mut out,v(3.89,0.49,-0.5),v(0.776,0.04,0.275),0)
+    mb_box(mut m,mut out,v(3.89,0.976,-0.29),v(0.776,0.045,0.051),0)
+    lamp(mut m,mut out,w,2.592,1.805,-0.333)
+    lamp(mut m,mut out,w,0.054,1.995,-2.282)
+    basket(mut m,mut out,w,4.266,1.559,-1.954,0xf86a99,true)
+    basket(mut m,mut out,w,0.125,1.722,-0.827,0xb968da,true)
+    basket(mut m,mut out,w,3.306,-0.595,-2.413,0xe29eee,false)
+    basket(mut m,mut out,w,5.23,-0.595,-2.422,0xff85b0,false)
+    basket(mut m,mut out,w,0.165,-0.595,-2.385,0xe73a32,false)
+    basket(mut m,mut out,w,-0.491,-0.59,-1.849,0x927ee6,false)
+    m.st=pine(0xaa6931)
+    mb_box(mut m,mut out,v(4.244,-0.416,-2.394),v(0.574,0.187,0.245),0)
+    blossoms(mut m,mut out,w,4.24,-0.207,-2.394,0.604,0xffca1c,237)
+    m.st=pine(0xad6931)
+    mb_box(mut m,mut out,v(4.151,0.815,-2.09),v(0.407,0.079,0.126),0)
+    blossoms(mut m,mut out,w,4.151,0.915,-2.104,0.39,0xe97fbc,0)
+}
+
+priv fn porch_back(mut m:Builder,mut out:[Command],w:CottagePlan) needs { Geometry, Extra } {
+    m.st=pine(0x98603b)
+    mb_box(mut m,mut out,v(5.41,-0.309,9.36),v(0.79,0.31,0.34),0)
+    steps(mut m,mut out,w,5.412,0.79,-0.68)
+    lamp(mut m,mut out,w,6.608,1.932,-0.335)
+    for k in 0i32..2i32 {
+        let x=5.41+0.888*c_sign(k)
+        m.st=pine(0xa06636)
+        timber(mut m,mut out,v(x,1.753,9.13),v(x,2.351,10.049),0.057,0.067)
+        mb_box(mut m,mut out,v(x,2.313,9.579),v(0.067,0.079,0.561),0)
+    }
+    let g=gridlock.rng_seed(277)
+    for j in 0i32..4i32 {
+        for k in 0i32..(11-j) {
+            let p=v(7.049+0.186*k.to_f32()+j.to_f32()*0.093,-0.503+j.to_f32()*0.166,9.157)
+            let q=add(p,v(0.0,0.0,nr(mut g,0.462,0.575)))
+            m.st=pine(0x603917)
+            mb_cyl(mut m,mut out,p,q,0.095,0.096,8,true)
+            m.st=c_tint(pine(0xdd9c5d),nr(mut g,0.65,1.13))
+            mb_cyl(mut m,mut out,q,add(q,v(0.0,0.0,0.008)),0.081,0.079,8,true)
+        }
+    }
+    let p=v(9.863,-0.59,9.593)
+    m.st=pine(0x976139)
+    mb_cyl(mut m,mut out,p,add(p,v(0.0,0.48,0.0)),0.348,0.407,18,true)
+    mb_cyl(mut m,mut out,add(p,v(0.0,0.48,0.0)),add(p,v(0.0,0.946,0.0)),0.407,0.348,18,true)
+    m.st=c_plain(0x423b33,0.57)
+    for i in [0.049f32,0.449f32,0.879f32] {
+        let r=0.421-absolute(i-0.459)*0.141
+        mb_cyl(mut m,mut out,add(p,v(0.0,i,0.0)),add(p,v(0.0,i+0.058,0.0)),r,r,18,true)
+    }
+    mb_tube(mut m,mut out,[v(10.24,3.17,9.49),v(10.24,2.987,9.473),v(10.24,2.823,9.221),v(10.24,0.803,9.221),v(9.863,0.55,9.531),v(9.863,0.365,9.531)],0.058,10)
+    basket(mut m,mut out,w,0.4,-0.602,-0.51,0xc17bd5,false)
+}
+priv fn garden_side(mut m:Builder,mut out:[Command],w:CottagePlan) needs { Geometry, Extra } {
+    let a=if w.part==2 {5.724f32} else {2.65f32}
+    m.st=pine(0xab693c)
+    c_bar(mut m,mut out,w,a-1.228,a+1.228,-0.596,-0.331,-0.51,-0.09)
+    blossoms(mut m,mut out,w,a,-0.282,-0.341,1.228,0xffbb27,w.part.to_u32())
+    basket(mut m,mut out,w,0.66,-0.595,-0.509,0xd9474c,false)
+    basket(mut m,mut out,w,1.264,-0.595,-0.424,0xb9a7ff,false)
+}
+
+// Preserve the mesh builder's face coordinates for trim and shingle cuts.
+// Continuous coordinates across log sections keep growth lines unbroken.
+priv fn pine_uv(mut vertices:[Vertex],i:u64) {
+    let a=vertices[i]
+    if a.mat==8 && a.param==119 {
+        let p=a.p
+        // Use the axis height, also for the vertices just beyond the course.
+        // v from the cylinder builder always runs along the trunk.
+        let axis=p.y-a.n.y*0.158
+        vertices[i].u=a.v+0.73*(axis/0.302).to_i32().to_f32()
+        vertices[i].v=p.y
+    }
+    // End grain uses the cap's original radial UV in metres.
+}
+
+@derive(Copy) @repr(C) pub struct CabinSolid {low:V3,high:V3}
+priv fn deck_box(a:f32,b:f32,c:f32,d:f32,y:f32) -> CabinSolid {
+    CabinSolid {low:v(a,-0.72,c),high:v(b,y,d)}
+}
+@export("grid_cabin_steps")
+pub fn cabin_steps(mut out:[CabinSolid]) -> i32 {
+    if out.len()<15 {return -1}
+    out[0]=deck_box(-0.1,10.824,-1.62,0.0,0.0)
+    out[1]=deck_box(-0.1,5.46,-2.05,-1.62,0.0)
+    out[2]=deck_box(5.37,5.595,-1.62,0.0,3.2)
+    out[3]=deck_box(10.646,10.87,-1.62,0.0,3.2)
+    out[4]=deck_box(-0.06,0.79,-2.04,-1.92,1.0)
+    out[5]=deck_box(2.82,5.42,-2.04,-1.92,1.0)
+    out[6]=deck_box(-0.06,0.07,-2.04,0.0,1.0)
+    out[7]=deck_box(4.62,6.20,9.02,9.70,0.0)
+    out[8]=deck_box(3.13,4.676,-0.769,-0.23,0.53)
+    for i in 0u64..3u64 {
+        let a=0.32*i.to_f32()
+        let b=a+0.32
+        let y= -0.15*(i.to_f32()+1.0)
+        out[9+i]=deck_box(0.72,2.89,-2.05-b,-2.05-a,y)
+        out[12+i]=deck_box(4.62,6.2,9.70+a,9.70+b,y)
+    }
+    15
+}
+
+priv fn birdhouse(mut m:Builder,mut out:[Command],x:f32,y:f32,z:f32) needs { Geometry, Extra } {
+    m.st=pine(0xf7cb86)
+    mb_box(mut m,mut out,v(x,y,z),v(0.135,0.158,0.108),0)
+    mb_box(mut m,mut out,v(x,y-0.155,z),v(0.158,0.028,0.133),0)
+    m.st=pine(0x87512a)
+    for k in 0i32..2i32 {
+        timber(mut m,mut out,v(x,y+0.251,z),v(x+c_sign(k)*0.178,y+0.085,z),0.027,0.168)
+    }
+    m.st=c_plain(0x281611,0.97)
+    mb_cyl(mut m,mut out,v(x,y+0.031,z-0.106),v(x,y+0.031,z-0.115),0.054,0.054,16,true)
+    m.st=pine(0xc08545)
+    mb_cyl(mut m,mut out,v(x,y-0.067,z-0.106),v(x,y-0.067,z-0.23),0.014,0.014,8,true)
+}
+
+test "cabin glass keeps the bottom edge at zero on opposite elevations" {
+    provide { Geometry } {
+        for code in [21i32,22i32] {
+            let paint=finish(0x788684,22,0.045,0.0,code.to_f32()/255.0)
+            let xf=trans(zero())
+            let verts=[vert(zero(),zero(),0.0,0.0,paint,xf);4]
+            let idx=[0u32;6]
+            let a=v(4.0,0.7,-1.62)
+            let b=v(5.8,0.7,-1.62)
+            let c=v(5.8,2.1,-1.62)
+            let d=v(4.0,2.1,-1.62)
+            for side in 0i32..2i32 {
+                let q=Size {code:0,v:0,i:0}
+                if side==0 {quad(a,b,c,d,paint,xf,mut q,mut verts,mut idx)}
+                else {quad(d,c,b,a,paint,xf,mut q,mut verts,mut idx)}
+                assert q.v==4 && q.i==6 && verts[0].param==code.to_u8()
+                for j in 0u64..4u64 {
+                    assert verts[j].u==(if verts[j].p.x<5.0 {0.0f32} else {1.0f32})
+                    assert verts[j].v==(if verts[j].p.y<1.0 {0.0f32} else {1.0f32})
+                }
+            }
+        }
+    }
+}

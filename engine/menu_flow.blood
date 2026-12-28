@@ -9,14 +9,14 @@ namespace gridlock
 @derive(Copy)
 @repr(C) pub struct FrontList {
     count: i32 = 0
-    ids: [i32; 9] = [0; 9]
-    labels: [i32; 9] = [0; 9]
-    notes: [i32; 9] = [0; 9]
+    ids: [i32; 10] = [0; 10]
+    labels: [i32; 10] = [0; 10]
+    notes: [i32; 10] = [0; 10]
 }
 priv fn front_entries(c: FrontContext) -> FrontList {
-    if !c.title { return FrontList { count: 9, ids: [0, 1, 9, 8, 10, 2, 3, 4, 5] } }
-    if c.saved { return FrontList { count: 8, ids: [6, 7, 8, 10, 9, 2, 4, 5, 0] } }
-    FrontList { count: 7, ids: [0, 8, 10, 9, 2, 4, 5, 0, 0] }
+    if !c.title { return FrontList { count: 9, ids: [0, 1, 9, 8, 10, 2, 3, 4, 5, 0] } }
+    if c.saved { return FrontList { count: 10, ids: [6, 7, 8, 10, 18, 19, 9, 2, 4, 5] } }
+    FrontList { count: 9, ids: [0, 8, 10, 18, 19, 9, 2, 4, 5, 0] }
 }
 priv fn front_listing(c: FrontContext, home: bool, selected: i32, asked: bool) -> FrontList {
     let list = front_entries(c)
@@ -122,7 +122,9 @@ priv fn front_flow(mut cursor: MenuSelection, c: FrontContext, p: FrontInput, hi
         cursor.asked = true
     } else if id == 9 {
         if c.title || !c.job { a.go = PAGE_PLACES }
-    } else if id == 8 || id == 10 {
+    } else if id == 19 && c.title {
+        a.schedule = id
+    } else if id == 8 || id == 10 || id == 18 {
         let war = id == 8
         if (war && c.war) || (!war && c.block) {
             a.stop_war = war
@@ -337,4 +339,21 @@ test "direct map retains selection but fresh pause starts at resume" {
     assert pause.hide_help && pause.page == 0 && cursor.sel == 0 && !s.direct
     let help = front_arrive(mut s, mut cursor, 1, 13, 9)
     assert help.page == 1 && s.tab == 4
+}
+
+test "the old block, small block and Sunny stay distinct with or without a save" {
+    let hit = [false;44]
+    hit[K_OK] = true
+    let p = FrontInput { page:0,tab:0,opt:0,tabs:9,places:8,at: -1,moved:false,click:false,left:false,quit:false }
+    for saved in [true,false] {
+        let c = FrontContext { title:true,saved,lost:false,job:false,war:false,block:false }
+        let cursor = MenuSelection {sel:if saved {3} else {2}, asked:false}
+        for id in [10i32,18i32,19i32] {
+            let a = front_flow(mut cursor,c,p,hit)
+            assert a.schedule==id && a.resume==(id!=19) && !a.put && !a.restart
+            cursor.sel+=1
+        }
+        let list = front_listing(c,true,0,false)
+        assert list.ids[list.count.to_u64()-1]==5
+    }
 }

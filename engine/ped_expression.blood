@@ -44,6 +44,16 @@ priv fn eye_rest(index: i32, id: u32) -> EyeRest {
     EyeRest { across: side * dyn_abs(side), height: height, delay: delay, lid: lid }
 }
 
+// A short close followed by a slower opening, using the timing in
+// Nobody (Ediz Ege Mercan, src/goz/bakis.ts) as a reference. No per-frame
+// state: identical input times are valid in replay, photo mode and a seek.
+// The fastest beat has >=115 ms before and >=345 ms after the cue.
+priv fn lid_arc(t: f32) -> f32 {
+    if t < 0.05 { return smooth(-0.084, 0.05, t) }
+    let rest = 1.0 - dyn_sat((t - 0.054) / 0.29)
+    dyn_sat(rest * rest * rest * (4.0 - 3.0 * rest))
+}
+
 priv fn eye_motion(mut face: PedFace, n: PedExpression, phase: f32) needs { Math } {
     let period = (n.id & 7u32).to_f32().fma(0.13, 1.15)
     let beat = n.time / period + phase
@@ -51,9 +61,12 @@ priv fn eye_motion(mut face: PedFace, n: PedExpression, phase: f32) needs { Math
     let previous = eye_rest(index - 1, n.id)
     let current = eye_rest(index, n.id)
     let elapsed = current.delay.fma(-0.6, beat - index.to_f32() - 0.1) * period
-    let leap = smooth(0.0, 0.045, elapsed)
-    if current.lid < 0.5 {
-        let closed = smooth(0.094, 0.012, dyn_abs(elapsed - 0.05))
+    // Larger saccades take a little longer. Keep the beat phase and
+    // duration independent of frame time and distance to the camera.
+    let travel = dyn_abs(current.across - previous.across)
+    let leap = smooth(0.0, 0.030 + 0.014 * travel, elapsed)
+    if current.lid < 0.36 {
+        let closed = lid_arc(elapsed)
         face.blink = closed * face.pain.fma(-0.6, 1.0)
     }
     let side = time_mix(previous.across, current.across, leap)
@@ -86,6 +99,24 @@ priv fn eye_read(mut face: PedFace, n: PedExpression) needs { Math, FpsTrig } {
     face.focus = smooth(0.5, 0.95, n.phone)
 }
 
+// The snapshot carries gesture strength in phone. Keep the recorded turn,
+// quiet the wandering eyes and compensate for the chin dropping on a nod.
+priv fn eye_contact(mut face: PedFace, n: PedExpression) needs { Math } {
+    if n.pose != PK_NONE && n.pose != PK_RUN { return }
+    if face.pain > 0.0 { return }
+    let alarm = smooth(0.15, 0.85, n.react)
+    let weight = if n.hold == HD_NOD || n.hold == HD_HAIL { smooth(0.0, 1.0, n.phone) } else { 0.0 }
+    if weight <= 0.0 && alarm <= 0.0 { return }
+    let attention = maxf(weight, alarm)
+    face.glance = mix(face.glance, 0.0012 * clamp(n.gaze, -1.0, 1.0), 0.86 * attention)
+    face.lift *= 1.0 - 0.75 * attention
+    let nod = if n.hold == HD_NOD { greeting_nod(n.time, weight, n.react) } else { 0.0 }
+    // The eye radius is about 14 mm. Counter most of the 0.19 rad pitch.
+    face.lift += 0.0023 * nod
+    let relaxed = (0.18 * weight + 0.06 * nod) * (1.0 - smooth(0.05, 0.45, n.react))
+    face.blink = mix(relaxed, 1.0, face.blink) * (1.0 - 0.85 * alarm)
+}
+
 @export("grid_ped_expression")
 pub fn pedestrian_expression(n: PedExpression) -> PedFace needs { Math, FpsTrig } {
     let face = PedFace {}
@@ -106,9 +137,15 @@ pub fn pedestrian_expression(n: PedExpression) -> PedFace needs { Math, FpsTrig 
     if hurt { face.pain = Math.sin(n.time.fma(2.1, phase)).fma(0.25, 0.75) }
     if n.pose == PK_AIM || n.pose == PK_PUNCH { face.anger = 0.9 }
     eye_motion(mut face, n, phase)
+    eye_contact(mut face, n)
+    // Preserve the recorded envelope instead of clipping it at 25%.
+    // Some voices only supply a steady talking flag, so keep articulation.
     let mouth = Math.sin(n.time.fma(27.0, phase)).fma(0.31, 0.5)
     let syllable = Math.sin(n.time.fma(11.0, phase)).fma(0.18, mouth)
-    face.talk = maxf(0.0, dyn_sat(n.talk * 4.0) * syllable)
+    let level = dyn_sat(n.talk)
+    let opening = level * (1.35 - 0.35 * level) * (0.23 + 0.75 * syllable)
+    // Both fear and pain already open the jaw in the additive rig.
+    face.talk = opening * (1.0 - 0.72 * maxf(face.fear, face.pain))
     eye_read(mut face, n)
     face
 }
@@ -132,4 +169,78 @@ test "ped expression suppresses reading and speech on a fallen body" {
         let live = pedestrian_expression(input)
         assert live.focus == 1.0 && live.target.x > 1.0 && live.talk > 0.0
     }
+}
+
+test "a greeting follows the head dip and releases without leaving a fixed stare" {
+    provide { Math, FpsTrig } {
+        let v = body_vec(0.0, 0.0, 0.0)
+        let n = PedExpression { id: 987, pose: PK_NONE, hold: HD_NOD, time: 0.0, condition: 0.0,
+                                react: 0.0, talk: 0.0, gaze: -0.5, phone: 1.0, yaw: 0.0,
+                                left: v, right: v, posed: true, use_left: false }
+        let dip = pedestrian_expression(n)
+        assert dip.lift > 0.002 && dip.glance < 0.0 && dip.blink >= 0.23
+        assert dip.talk == 0.0 && dip.fear == 0.0 && dip.focus == 0.0
+        n.pose = PK_RUN
+        n.time = 1.0 / 3.0
+        let up = pedestrian_expression(n)
+        assert dyn_abs(up.lift) < 0.0002 && up.blink >= 0.18
+        n.phone = 0.0
+        let done = pedestrian_expression(n)
+        n.hold = 0
+        let walking = pedestrian_expression(n)
+        assert done.lift == walking.lift && done.glance == walking.glance && done.blink == walking.blink
+    }
+}
+
+test "speech respects quiet syllables and a startle overrides the greeting" {
+    provide { Math, FpsTrig } {
+        let v = body_vec(0.0, 0.0, 0.0)
+        let n = PedExpression { id: 987, pose: PK_NONE, hold: HD_HAIL, time: 0.0, condition: 0.0,
+                                react: 0.0, talk: 0.25, gaze: 0.0, phone: 1.0, yaw: 0.0,
+                                left: v, right: v, posed: true, use_left: false }
+        let soft = pedestrian_expression(n)
+        n.talk = 1.0
+        let loud = pedestrian_expression(n)
+        assert soft.talk > 0.0 && loud.talk > soft.talk * 2.0 && loud.talk <= 1.0
+        assert loud.blink >= 0.18 && dyn_abs(loud.lift) < 0.0002
+        n.hold = HD_NOD
+        n.react = 1.0
+        let alarm = pedestrian_expression(n)
+        assert alarm.fear > 0.8 && alarm.blink < 0.16 && dyn_abs(alarm.lift) < 0.0002
+        assert alarm.talk > 0.0 && alarm.talk < loud.talk * 0.5
+        n.hold = HD_FOLD
+        n.react = 0.0
+        let wary = pedestrian_expression(n)
+        n.hold = 0
+        let neutral = pedestrian_expression(n)
+        assert wary.blink == neutral.blink && wary.glance == neutral.glance
+    }
+}
+
+test "eye lid closes faster than it reopens and stays inside its beat" {
+    assert lid_arc(-0.115) == 0.0 && lid_arc(0.345) == 0.0
+    assert lid_arc(0.05) == 1.0 && lid_arc(0.053) == 1.0
+    assert lid_arc(0.15) > lid_arc(-0.05)
+    let last = 0.0f32
+    for i in 0u64..461 {
+        let t = i.to_f32() * 0.001 - 0.115
+        let now = lid_arc(t)
+        assert now >= 0.0 && now <= 1.0
+        if t < 0.05 { assert now >= last }
+        if t > 0.055 { assert now <= last + 0.000001 }
+        last = now
+    }
+}
+
+// Apply only at the lid contact, without changing expression, gaze or the resting face.
+// Millimetre clearance keeps the rotating cornea behind the interpolated eyelids.
+@repr(C) pub struct LidContact { weight:f32, clearance:f32 }
+@export("grid_lid_contact")
+pub fn lid_contact(w:f32) -> LidContact {
+    let edge=smooth(0.65,0.98,w)
+    LidContact {weight:w+0.096*edge, clearance:0.0032*edge}
+}
+test "eye socket correction is inactive for the resting lid" {
+    assert lid_contact(0.5).weight==0.5 && lid_contact(0.1).clearance==0.0
+    assert lid_contact(1.0).clearance<0.004 && lid_contact(1.0).weight>1.0
 }

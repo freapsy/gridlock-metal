@@ -94,6 +94,23 @@ priv fn quad(a: V3, b: V3, c: V3, d: V3, st: Finish, xf: Transform, mut q: Size,
     vertices[i + 1] = vert(b, normal, dot(b, t), dot(b, w), st, xf)
     vertices[i + 2] = vert(c, normal, dot(c, t), dot(c, w), st, xf)
     vertices[i + 3] = vert(d, normal, dot(d, t), dot(d, w), st, xf)
+    // Parameterize the three sections of a petal or leaf from root to tip.
+    if st.mat==8 && st.rough<0.4 && (st.param==126.0/255.0 || st.param==127.0/255.0) {
+        for j in 0u64..4u64 {
+            vertices[i+j].u=(st.rough*10.0-(if j==0 || j==3 {1.0} else {0.0}))/3.0
+            vertices[i+j].v=if j<2 {0.0} else {1.0}
+        }
+    }
+    // Normalize isolated faces so frame reveals, masonry and shingles can
+    // filter their edges. Opposite wall and roof pitches reverse winding.
+    if (st.mat==8 && (st.param==SPLIT_CEDAR || st.param==122.0/255.0 || st.param==124.0/255.0 || st.param==125.0/255.0)) ||
+       (st.mat==22 && (st.param==21.0/255.0 || st.param==22.0/255.0)) {
+        let low=if a.y<b.y || a.y<c.y {0.0f32} else {1.0f32}
+        for j in 0u64..4u64 {
+            vertices[i+j].u=if j==0 || j==3 {0.0} else {1.0}
+            vertices[i+j].v=if j<2 {low} else {1.0-low}
+        }
+    }
     let k = q.i
     let base = i.to_u32()
     indices[k] = base

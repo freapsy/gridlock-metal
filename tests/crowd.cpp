@@ -10,6 +10,7 @@ int main(int argc,char **argv) {
   if(argc<2) return 2;
   const std::string dir=argv[1];
   const int quality=argc>2 ? atoi(argv[2]) : 3;
+  if(getenv("FACE"))w=h=720;
   boot(true);
   quick=true;
   game.in.hit[K_OK]=true; step(2);
@@ -114,6 +115,34 @@ int main(int argc,char **argv) {
     fprintf(stderr,"street cast: %d outfits/people and 8 cabin poses x 3 tiers verified\n",checked);
     assert(!gBodies.streetHead[0][0].x.empty());
     s.npc[0].id=-1;
+  }
+  if(getenv("FACE")){
+    place(0,0,base);
+    auto &o=s.npc[0];
+    auto sk=personSkel(o,cast[0],s);
+    View v; v.at=sk.j[J_HEAD]; v.eye=v.at+vec3{-.94f,.03f,.12f}; v.fov=.43f;
+    float start=0;
+    for(int k=0;k<720;k++) if(expressionOf(o,k/60.f).w[Bodies::MO_BLINK]>.92f){start=k/60.f;break;}
+    if(getenv("START"))start=atof(getenv("START"));
+    fprintf(stderr,"first blink %.5f\n",start);
+    for(int k=-16;k<90;k++){
+      s.t=start+(k-25)/30.f;
+      o.talk=k>=35 && k<80 ? .76f:0;
+      o.gaze=k<35?-.6f:.9f;
+      frame(v);
+      if(k>=0)png(dir+"/f"+std::to_string(k)+".png");
+    }
+    for(int actor : {0,1,2,3}){
+      place(0,actor,base);
+      auto sk=personSkel(o,cast[actor],s);
+      v.at=sk.j[J_HEAD];v.eye=v.at+vec3{-.92f,.01f,-.08f};
+      for(int j=0;j<1800;j++) if(expressionOf(o,j/120.f).w[Bodies::MO_BLINK]>.985f){s.t=j/120.f;break;}
+      for(int hour : {15,22}){
+        gEnv.hour=s.hour=hour;
+        take(v,"lid"+std::to_string(actor)+"-"+std::to_string(hour));
+      }
+    }
+    W.shut();_Exit(0);
   }
   if(!getenv("BENCH_ONLY")) {
     for(int i=0;i<10;i++){

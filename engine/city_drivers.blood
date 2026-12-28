@@ -1,0 +1,280 @@
+namespace gridlock
+
+// The driver keeps his normal lane and remains free to leave until a second
+// horn accepts the invitation. Never pin a vehicle slot during that interval.
+@derive(Copy) @repr(C) pub struct CitySignal {
+    player: u32 = 0, partner: u32 = 0, last: u32 = 0
+    poll: f32 = 0.0, quiet: f32 = 0.0, proactive: f32 = 0.0, offer: f32 = 0.0
+    samples: i32 = 0, held: bool = false, tapped: bool = false
+    paused: bool = false, reminded: bool = false, clear_at: f32 = 0.0
+}
+
+@derive(Copy) @repr(C) pub struct CityNeighbour {
+    gen: u32 = 0, kind: i32 = 0, quick: bool = false
+    ahead: f32 = 0.0, side: f32 = 0.0, height: f32 = 0.0, facing: f32 = 0.0
+    speed: f32 = 0.0, rude: f32 = 0.0, honk: f32 = 0.0
+    halt: i32 = 0, panic: f32 = 0.0, yielding: f32 = 0.0
+    damaged: bool = false, blocked: bool = false
+}
+
+@repr(C) pub struct CityReply {
+    index: i32 = -1, horn: f32 = 0.0, volume: f32 = 0.0
+    invite: bool = false, race: bool = false, right: bool = false
+}
+
+priv fn city_forget(mut s: CitySignal) {
+    s.partner = 0
+    s.samples = 0
+    s.offer = 0.0
+    s.paused = false
+    s.reminded = false
+    s.clear_at = 0.0
+}
+
+@derive(Copy) @repr(C) pub struct CityDrive {
+    player: u32 = 0, speed: f32 = 0.0, kind: i32 = 0
+    idle: bool = false, driving: bool = false, wrecked: bool = false
+    wanted: bool = false, horn: bool = false
+}
+
+@export("grid_city_signal")
+pub fn city_drive(mut s: CitySignal, dt: f32, car: CityDrive) -> bool {
+    let available = car.idle && car.driving && !car.wrecked && !car.wanted && car.kind!=VK_POLICE
+    city_signal(mut s,dt,car.player,available,car.horn,car.speed)
+}
+
+// Four checks per second while stopped. An actual button edge always gets a
+// fresh observation, including a recheck of the same driver's generation.
+priv fn city_signal(mut s: CitySignal, dt: f32, player: u32, available: bool, horn: bool, speed: f32) -> bool {
+    s.tapped = horn && !s.held
+    s.held = horn
+    s.quiet -= dt
+    s.proactive -= dt
+    s.poll -= dt
+    if s.offer>0.0 {
+        s.offer -= dt
+        if s.offer<=0.0 { city_forget(mut s) }
+    }
+    if player!=s.player {
+        city_forget(mut s)
+        s.player = player
+    }
+    if !available || speed>4.0 || (s.paused && speed>0.75) {
+        city_forget(mut s)
+        return false
+    }
+    if s.offer<=0.0 && (s.quiet>0.0 || (!s.tapped && (speed>0.75 || s.proactive>0.0))) {
+        city_forget(mut s)
+        return false
+    }
+    if s.poll>0.0 && !s.tapped { return false }
+    s.poll = 0.25
+    true
+}
+
+@export("grid_city_reply")
+pub fn city_reply(mut s: CitySignal, cars: [CityNeighbour]) -> CityReply {
+    let reply = CityReply {}
+    let best = 100.0f32
+    let queue = false
+    for i in 0u64..cars.len() {
+        let c = cars[i]
+        // The neighbour has a traffic probe. Check our own lane in the
+        // same snapshot, including cars crossing or turning into it.
+        if c.ahead>1.0 && c.ahead<12.0 && dyn_abs(c.side)<1.9 && dyn_abs(c.height)<=1.2 {
+            queue = true
+        }
+        if c.halt!=0 || c.panic>0.0 || c.yielding>0.0 || c.damaged || c.speed>4.0 ||
+           c.facing<0.92 || dyn_abs(c.height)>1.2 || dyn_abs(c.ahead)>2.7 ||
+           dyn_abs(c.side)<2.2 || dyn_abs(c.side)>5.2 { continue }
+        if s.offer>0.0 && c.gen!=s.partner { continue }
+        let d = c.ahead*c.ahead+c.side*c.side
+        if d<best {
+            best = d
+            reply.index = i.to_i32()
+        }
+    }
+    if reply.index<0 {
+        city_forget(mut s)
+        return reply
+    }
+    let c = cars[reply.index.to_u64()]
+    reply.right = c.side>0.0
+    let blocked = queue || c.blocked
+    if s.offer>0.0 {
+        // Hide the hint while obstructed. Keep the original deadline and
+        // never carry a horn press over to the next opening.
+        if blocked || s.paused {
+            if s.reminded || c.speed>0.75 || s.offer<1.0 {
+                city_forget(mut s)
+                return CityReply {}
+            }
+            s.paused = true
+            if blocked {
+                s.clear_at = 0.0
+                return CityReply {}
+            }
+            if s.clear_at==0.0 { s.clear_at = s.offer-0.25 }
+            if s.offer>s.clear_at || c.honk>0.0 { return CityReply {} }
+            s.paused = false
+            s.reminded = true
+            reply.horn = 0.18
+            reply.volume = 0.42
+        } else if s.tapped && s.offer<4.65 {
+            reply.race = true
+            city_forget(mut s)
+        }
+        return reply
+    }
+    if c.gen!=s.partner {
+        s.partner = c.gen
+        s.samples = 0
+    }
+    if c.speed<0.75 && !blocked { s.samples += 1 } else { s.samples = 0 }
+    // A work vehicle can object, but will not leave its route for a bet.
+    let work = c.kind==VK_CAB || c.kind==VK_VAN || c.kind==VK_TRUCK || c.kind==VK_BUS || c.kind==VK_LIMO
+    let keen = !work && !blocked && (c.rude>0.58 || (c.quick && c.rude>0.24))
+    let asks = !s.held && keen && s.samples>=6 && (c.quick || c.rude>0.69)
+    if (!s.tapped && !asks) || c.gen==s.last || c.honk> -1.0 { return reply }
+    s.last = c.gen
+    s.quiet = 8.0
+    if keen {
+        s.offer = 5.0
+        s.proactive = 65.0
+        reply.invite = true
+        reply.horn = 0.32
+        reply.volume = 0.48
+    } else if c.rude>0.43 {
+        reply.horn = 0.66
+        reply.volume = 0.55
+    }
+    reply
+}
+
+test "city driver offers a race unprompted and only the next honk starts it" {
+    let s = CitySignal {}
+    let cars = [CityNeighbour {gen:41, kind:VK_SEDAN, facing:1.0, side:3.4, rude:0.73, honk: -4.0}]
+    for k in 0i32..6i32 {
+        assert city_signal(mut s,0.25,10,true,false,0.0)
+        let r = city_reply(mut s,cars)
+        assert !r.race && r.invite==(k==5)
+        if r.invite { assert r.horn>0.0 && r.right }
+    }
+    assert city_signal(mut s,0.6,10,true,true,0.0)
+    assert city_reply(mut s,cars).race && s.offer==0.0
+}
+
+test "city driver ignores a held horn, repeated requests and a replaced car" {
+    let s = CitySignal {}
+    let cars = [CityNeighbour {gen:41, kind:VK_SEDAN, facing:1.0, side: -3.4, rude:0.6, honk: -3.0}]
+    assert city_signal(mut s,0.1,10,true,true,0.0)
+    assert city_reply(mut s,cars).invite
+    assert city_signal(mut s,0.8,10,true,true,0.0)
+    assert !city_reply(mut s,cars).race
+    city_signal(mut s,0.01,10,true,false,0.0)
+    cars[0].gen = 42
+    assert city_signal(mut s,0.02,10,true,true,0.0)
+    assert !city_reply(mut s,cars).race && s.offer==0.0
+    assert !city_signal(mut s,0.6,10,true,false,0.0)
+    assert !city_signal(mut s,0.6,10,true,true,0.0)
+}
+
+test "city driver ahead is never a rival, a cab protests and a quiet driver ignores" {
+    let cars = [CityNeighbour {gen:33, kind:VK_SEDAN, facing:1.0, side:0.1, ahead:4.7, rude:0.7, honk: -3.0};2]
+    cars[1].gen = 34
+    cars[1].ahead = 0.3
+    cars[1].side = -3.3
+    cars[1].kind = VK_CAB
+    let s = CitySignal {tapped:true}
+    let cab = city_reply(mut s,cars)
+    assert cab.index==1 && !cab.invite && !cab.race && cab.horn>0.0
+    cars[1].rude = 0.18
+    cars[1].gen = 35
+    let quiet = city_reply(mut s,cars)
+    assert !quiet.invite && quiet.horn==0.0
+    cars[1].panic = 2.0
+    assert city_reply(mut s,cars).index== -1
+}
+
+test "city driver disengages on timeout, police, acceleration, or a switch of car" {
+    let cars = [CityNeighbour {gen:7, kind:VK_SEDAN, quick:true, facing:1.0, side:3.0, rude:0.4, honk: -3.0}]
+    for k in 0i32..4i32 {
+        let s = CitySignal {}
+        assert city_signal(mut s,0.1,10,true,true,0.0)
+        assert city_reply(mut s,cars).invite
+        let dt = if k==0 { 5.2f32 } else { 0.4f32 }
+        let player = if k==3 { 11u32 } else { 10u32 }
+        assert !city_signal(mut s,dt,player,k!=1,false,if k==2 { 5.0 } else { 0.0 })
+        assert s.offer==0.0 && s.partner==0
+    }
+}
+
+test "city driver waits for both lanes, reminds once and needs a fresh horn" {
+    let cars = [CityNeighbour {gen:41,kind:VK_SEDAN,facing:1.0,side:3.4,rude:0.73,honk: -4.0},
+                CityNeighbour {gen:42,ahead:7.0,side: -3.4,facing:0.0,speed:5.0}]
+    for lane in 0i32..2i32 {
+        let s = CitySignal {}
+        assert city_signal(mut s,0.25,10,true,true,0.0)
+        assert city_reply(mut s,cars).invite
+        assert city_signal(mut s,0.25,10,true,false,0.0)
+        cars[0].blocked = lane==0
+        if lane==1 { cars[1].side = 0.6 }
+        assert city_reply(mut s,cars).index== -1
+        assert city_signal(mut s,0.25,10,true,true,0.0)
+        let attempted = city_reply(mut s,cars)
+        assert attempted.index== -1 && !attempted.race && attempted.horn==0.0
+        cars[0].blocked = false
+        cars[1].side = -3.4
+        assert city_signal(mut s,0.25,10,true,true,0.0)
+        assert city_reply(mut s,cars).index== -1
+        assert city_signal(mut s,0.25,10,true,true,0.0)
+        let again = city_reply(mut s,cars)
+        assert again.index==0 && again.horn>0.0 && !again.race && !again.invite && s.offer==4.0
+        assert city_signal(mut s,0.25,10,true,true,0.0)
+        let held = city_reply(mut s,cars)
+        assert !held.race && held.horn==0.0
+        assert city_signal(mut s,0.25,10,true,false,0.0)
+        assert !city_reply(mut s,cars).race
+        assert city_signal(mut s,0.02,10,true,true,0.0)
+        assert city_reply(mut s,cars).race && s.offer==0.0
+    }
+}
+
+test "city driver gives up on departure, replacement, late or repeated obstruction" {
+    for k in 0i32..4i32 {
+        let s = CitySignal {player:10,partner:41,offer:3.0,quiet:6.0,paused:true}
+        let cars = [CityNeighbour {gen:41,kind:VK_SEDAN,facing:1.0,side:3.4,rude:0.73,honk: -4.0}]
+        if k==0 {
+            assert !city_signal(mut s,0.25,10,true,false,1.0)
+        } else {
+            if k==1 { cars[0].gen = 42 }
+            if k==2 { s.offer = 1.0 }
+            if k==3 {
+                s.paused = false
+                s.reminded = true
+                cars[0].blocked = true
+            }
+            assert city_signal(mut s,0.25,10,true,true,0.0)
+            let r = city_reply(mut s,cars)
+            assert !r.race && r.index== -1 && r.horn==0.0
+        }
+        assert s.offer==0.0 && s.partner==0 && !s.paused && !s.reminded
+    }
+}
+
+test "city driver sees the queue ahead before offering, ignores a bridge and a car behind" {
+    let cars = [CityNeighbour {gen:41,kind:VK_SEDAN,facing:1.0,side:3.4,rude:0.73,honk: -4.0},
+                CityNeighbour {gen:42,ahead:6.0,side:0.2,facing:1.0}]
+    for k in 0i32..3i32 {
+        let s = CitySignal {}
+        if k==1 { cars[1].height = 4.0 }
+        if k==2 {
+            cars[1].height = 0.0
+            cars[1].ahead = -6.0
+        }
+        for j in 0i32..6i32 {
+            assert city_signal(mut s,0.25,10,true,false,0.0)
+            assert city_reply(mut s,cars).invite==(j==5 && k!=0)
+        }
+    }
+}

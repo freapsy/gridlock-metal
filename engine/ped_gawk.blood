@@ -12,18 +12,20 @@ priv const GAWK_FOLD: i32 = 15
     id: i32 = 0, activity: i32 = 0
     distance: f32 = 0.0, want: f32 = 0.0
     time: f32 = 0.0, fuss: f32 = 0.0, dt: f32 = 0.0
+    dread: f32 = 0.0, danger: bool = false
 }
 
 @repr(C) pub struct PedGawkPlan {
     speed: f32 = 0.0, arm: f32 = 0.0, talk: f32 = 0.0
     voice: f32 = 0.0, eye_time: f32 = 0.3
-    hold: i32 = 0, turn: bool = false, resume: bool = false
+    hold: i32 = 0, turn: bool = false, resume: bool = false, focus: bool = false
 }
 
 // Only a turning pedestrian changes hold and draws for speech, even at dt = 0.
 // The host interleaves this draw with speak and resume on its shared RNG.
 @export("grid_ped_gawk")
 pub fn ped_gawk(f: PedGawkFrame) -> PedGawkPlan needs { Math } {
+    if f.activity == GAWK_FILM { return ped_filming(f) }
     let plan = PedGawkPlan { resume: f.time > f.fuss }
     if f.distance > 0.15 && f.time < 9.0 {
         plan.speed = minf(f.want * 1.35, f.distance * 2.0)

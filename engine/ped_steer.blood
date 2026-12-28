@@ -94,8 +94,12 @@ pub fn pedestrian_steer(s: PedSteer, rays: [PedRay], people: [PedNeighbour], car
     let chosen = 0u64
     for i in 0u64..rays.len() {
         let ray = rays[i]
+        // All remaining penalties are nonnegative. A tie keeps the earlier
+        // ray, including its queue sample. Later rays may still win.
+        let cost = dyn_abs(ray.offset) * 0.60 - 0.05 * ray.offset
+        if cost >= minimum { continue }
         let turn = wrap_angle(s.bearing + ray.offset - s.previous)
-        let cost = dyn_abs(ray.offset) * 0.60 - 0.05 * ray.offset + 0.14 * dyn_abs(turn)
+        cost += 0.14 * dyn_abs(turn)
         let clear = if ray.hit > 0.0 { ray.hit - 0.2 } else { 2.4f32 }
         if clear < 2.3 {
             cost += 9.0 * (1.0 - clear / 2.4) + (if clear < 0.3 { 25.0 } else { 0.0 })
@@ -103,6 +107,7 @@ pub fn pedestrian_steer(s: PedSteer, rays: [PedRay], people: [PedNeighbour], car
         cost += ped_edge_cost(s, ray.direction)
         let velocity = dyn_mul(ray.direction, s.speed)
         for k in 0u64..people.len() {
+            if cost >= minimum { break }
             cost += ped_near_cost(people[k], velocity, s.pram)
         }
         if cost < minimum {
@@ -116,6 +121,31 @@ pub fn pedestrian_steer(s: PedSteer, rays: [PedRay], people: [PedNeighbour], car
         best.slow = ped_pace(people, best.direction, s.speed, free)
     }
     best
+}
+
+test "ped steer keeps the first queue sample on ties but can still take the last gap" {
+    provide { Math } {
+        let zero = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let ahead = DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }
+        let side = DynamicsVec { x: 0.6, y: 0.0, z: 0.8 }
+        let road = PedStreet { origin: zero, direction: ahead, junction: zero, length: 10.0, now: 12.0,
+                               offset: 0.0, observer: 0.0, phase: 0, controlled: true, signal: true }
+        let s = PedSteer { position: zero, goal: ahead, street: road, low: -2.0, high: 2.0, distance: 5.0,
+                           speed: 1.0, bearing: 0.0, previous: 0.0, constrained: false, pram: false }
+        let rays = [PedRay { direction: ahead, offset: 0.0, hit: 0.0 }; 11]
+        rays[10] = PedRay { direction: side, offset: 0.95, hit: 0.0 }
+        let cars = [PedQueue { current: zero, ahead: [zero; 11], half: ahead, speed: 0.0, phase: 1 }]
+        cars[0].ahead[0].x = 2.0
+        let people = [PedNeighbour { delta: dyn_mul(ahead, -1.0), velocity: zero, hero: false, wide: false }; 2]
+        let tie = pedestrian_steer(s, rays, people, cars)
+        assert tie.direction.x == 1.0 && tie.slow == 0.0
+        people[0].delta = ahead
+        let gap = pedestrian_steer(s, rays, people, cars)
+        assert gap.direction.z == 0.8 && gap.slow == 1.0
+        people[1].delta = side
+        let blocked = pedestrian_steer(s, rays, people, cars)
+        assert blocked.direction.x == 1.0 && blocked.slow == 0.0
+    }
 }
 
 test "ped steer follows walkers but not the player" {

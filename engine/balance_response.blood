@@ -30,7 +30,19 @@ priv fn balance_locked(c: BalanceCue, now: f32) -> bool {
 @export("grid_balance_start")
 pub fn balance_start(mut c: BalanceCue, now: f32, zone: i32, impulse: DynamicsVec,
                      yaw: f32, p: DynamicsVec, scale: f32, can_step: bool) -> BalanceProbe needs { Math } {
-    if zone == 0 || balance_locked(c,now) { return balance_idle_probe() }
+    if zone == 0 { return balance_idle_probe() }
+    if balance_locked(c,now) {
+        // Pellets arrive together. Even the fastest automatic has nine
+        // ticks between rounds. Two slots cover the full 130 ms decay.
+        let tick = sculpt_round((now-c.start)*120.0)
+        if tick >= c.last_tick.to_i32()+8 {
+            c.prior_tick = c.last_tick
+            c.prior_zone = c.last_zone
+            c.last_tick = tick.to_u8()
+            c.last_zone = zone.to_u8()
+        }
+        return balance_idle_probe()
+    }
     let f = body_vec(Math.cos(yaw),0.0,Math.sin(yaw))
     let r = body_vec(-f.z,0.0,f.x)
     let horizontal = ped_flat(impulse)
@@ -196,4 +208,31 @@ test "replay preserves stronger expressions and restores guards after recovery" 
     assert balance_player_frame(c,0.2,1,false).zone == 0
     assert balance_player_frame(c,0.2,0,true).zone == 0
     assert balance_fight(c,0.0,0.1) == 0 && balance_fight(c,2.0,0.1) == 3
+}
+
+test "pellets share one step while later rounds keep their own side in a replay" {
+    provide { Math } {
+        let c = balance_empty()
+        let at = body_vec(0.0,0.0,0.0)
+        let d = body_vec(1.0,0.0,0.0)
+        let step = balance_start(mut c,2.0,1,d,0.0,at,1.0,true)
+        balance_clear(mut c,step,0.0,1.0,1.0,1.0,1.0,0.0)
+        for i in 0i32..8i32 {
+            balance_start(mut c,2.0,3,d,0.0,at,1.0,true)
+        }
+        assert c.zone == 1 && c.last_zone == 0
+        balance_start(mut c,2.075,4,d,0.0,at,1.0,true)
+        balance_start(mut c,2.075,5,d,0.0,at,1.0,true)
+        assert c.last_zone == 4 && c.last_tick == 9
+        balance_start(mut c,2.150,5,d,0.0,at,1.0,true)
+        assert c.start == 2.0 && c.travel == step.reach
+        let replay = balance_snapshot(c,2.20,0.0).cue
+        balance_start(mut c,2.225,1,d,0.0,at,1.0,true)
+        assert replay.prior_tick == 9 && replay.prior_zone == 4 && replay.last_tick == 18
+        let b = BalanceFlinch {}
+        balance_flinch(mut b,0.20,replay.last_tick,replay.last_zone)
+        assert b.knee < -0.99 && b.shoulder == 0.0
+        balance_start(mut c,2.70,3,d,0.0,at,1.0,true)
+        assert c.zone == 3 && c.last_zone == 0 && c.prior_zone == 0
+    }
 }

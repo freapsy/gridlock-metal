@@ -1,0 +1,23 @@
+namespace mesh
+
+// Landscape grip. The live display faces its owner, the two lenses face
+// the incident. Bind to the actual posed hands, including in replays.
+@export("grid_placed_filmPhone")
+pub fn grid_placed_filmPhone(mut out: [Command], mut state: u32, seed: u32, mode: i32,
+                            mut placement: Placement, left: V3, right: V3, yaw: f32) -> i32 needs { Geometry } {
+    let grip = rot_y(-yaw)
+    grip.p = add(scale(add(left,right),0.5),v(0.0,0.077,0.0))
+    grip.p = add(grip.p,scale(grip.x,0.066))
+    let m = Builder {st:finish(0xf19e32,0,0.36,0.0,0.0),xf:compose(placement.xf,grip,false),count:0}
+    mb_roundBox(mut m,mut out,zero(),v(0.007,0.041,0.084),0.004)
+    m.st = finish(0x12151c,7,0.25,0.0,0.48)
+    mb_box(mut m,mut out,v(-0.007,0.0,0.0),v(0.001,0.038,0.080),0)
+    for z in [-0.012f32,0.012f32] {
+        mb_cyl(mut m,mut out,v(0.006,0.024,z),v(0.011,0.024,z),0.010,0.010,8,true)
+    }
+    m.st = finish(0x38677c,16,0.22,0.07,0.0)
+    mb_box(mut m,mut out,v(-0.008,0.0,0.0),v(0.001,0.033,0.075),0)
+    m.st = finish(0xff3124,16,0.21,0.85,0.0)
+    mb_cyl(mut m,mut out,v(-0.009,0.0,0.058),v(-0.010,0.0,0.058),0.007,0.007,8,true)
+    mb_count(m,out)
+}

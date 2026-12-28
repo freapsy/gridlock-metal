@@ -14,6 +14,7 @@ priv const DEBRIS_CHUNK: i32 = 19100
     radius: f32, probe_y: f32
     wall: DynamicsVec, ground: bool
     burst: bool, burst_v: DynamicsVec, seed: u32, thud: bool, settled_y: f32
+    probe_axis: DynamicsVec = DynamicsVec {x:0.0,y:0.0,z:0.0}, probe_reach: f32 = 0.0
 }
 
 // Eight rows per body near the ground, ordered by the original corner bits.
@@ -48,7 +49,7 @@ priv fn debris_turn(mut o: DebrisBody, dt: f32) needs { Math, FpsTrig } {
 // these writes in slot order while the host retains the actual dent data.
 @export("grid_debris_flight")
 pub fn debris_flight(mut bodies: [DebrisBody], hero: DynamicsVec, puts: i64,
-                     dent_limit: i64, dt: f32) needs { Math, FpsTrig } {
+                     dent_limit: i64, dt: f32, flow: HydrantFlow) needs { Math, FpsTrig } {
     let cursor = puts
     for i in 0u64..bodies.len() {
         let o = bodies[i]
@@ -57,6 +58,7 @@ pub fn debris_flight(mut bodies: [DebrisBody], hero: DynamicsVec, puts: i64,
         if !o.expired {
             o.renew = o.dent_at >= 0 && cursor - o.dent_at > dent_limit
             if o.renew { cursor += 1 }
+            if flow.pressure > 0.0 { hydrant_lift(mut o,flow,dt) }
             if !o.still {
                 o.sheet = o.mesh >= DEBRIS_SHEET && o.mesh < DEBRIS_LIMB
                 o.flesh = o.mesh >= DEBRIS_LIMB && o.mesh < DEBRIS_CHUNK
@@ -67,6 +69,7 @@ pub fn debris_flight(mut bodies: [DebrisBody], hero: DynamicsVec, puts: i64,
                 o.centre = dyn_add(o.centre,dyn_mul(o.v,dt))
                 o.probe_y = o.centre.y - minf(o.half.x,minf(o.half.y,o.half.z))
                 o.radius = contact_length(o.half)
+                boot_probe(mut o)
             }
         }
         bodies[i] = o
@@ -219,7 +222,7 @@ test "car debris keeps all eight corners in contact order" {
         let corners = [DebrisCorner { arm: zero, height: 0.1, clank: false, stain: 0.0, volume: 0.0,
                                      sparks: false, drift: zero, seed: 0 }; 8]
         let g = Rng { s: 123 }
-        debris_flight(mut bodies,zero,8,3,0.0)
+        debris_flight(mut bodies,zero,8,3,0.0,HydrantFlow {})
         debris_contacts(mut bodies,mut corners,mut g,0.0)
         assert bodies[0].renew && bodies[0].still && bodies[0].settled_y > 0.05
         assert corners[7].seed == 123 && g.s == 123

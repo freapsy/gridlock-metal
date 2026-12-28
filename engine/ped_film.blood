@@ -1,0 +1,110 @@
+namespace gridlock
+
+// The sharp crash has already been heard. Stop on the pavement, leaving
+// both the route across the road and pairs walking together undisturbed.
+priv const GAWK_FILM: i32 = 19
+
+@derive(Copy) @repr(C) pub struct FilmWalker {
+    person: SocialCandidate, position: DynamicsVec
+    loaded: bool = false, running: bool = false, bag: i32 = 0
+    assigned: bool = false, cheering: bool = false
+}
+@repr(C) pub struct FilmChoice {
+    slots: [i32;3] = [-1i32;3], duration: f32 = 4.85
+}
+
+// At most three world sight rays for the whole event, nearest safe view
+// first. The five-second crash gate outlasts the whole gesture.
+@export("grid_ped_film_pick")
+pub fn ped_film_pick(at: DynamicsVec, people: [FilmWalker], now: f32) -> FilmChoice {
+    let choice = FilmChoice {}
+    let best = [324.0f32;3]
+    for i in 0u64..people.len() {
+        let w = people[i]
+        let n = w.person
+        if !social_available(n) || n.mode != 0 || n.ready > now || n.speaking > 0.0 ||
+           w.running || w.loaded || w.bag == 2 || w.bag == 3 || w.assigned || w.cheering { continue }
+        let d = dyn_sub(w.position,at)
+        let score = d.x*d.x + d.z*d.z
+        if dyn_abs(d.y) > 1.8 || score < 16.0 || score >= best[2] { continue }
+        let j = 2u64
+        while j > 0 && score < best[j-1] {
+            best[j] = best[j-1]
+            choice.slots[j] = choice.slots[j-1]
+            j -= 1
+        }
+        best[j] = score
+        choice.slots[j] = i.to_i32()
+    }
+    choice
+}
+
+@export("grid_ped_film_visible")
+pub fn ped_film_visible(choice: FilmChoice, clear: [bool]) -> i32 {
+    for k in 0u64..choice.slots.len() {
+        if choice.slots[k] < 0 || k >= clear.len() { break }
+        if clear[k] { return choice.slots[k] }
+    }
+    -1
+}
+
+priv fn ped_filming(f: PedGawkFrame) -> PedGawkPlan {
+    // Stay put even if drift while braking takes us past the normal
+    // gawk walk threshold. Let a pending flight keep its own fear timer.
+    if f.dread > 0.0 || f.danger || f.time >= f.fuss {
+        return PedGawkPlan {turn:true, resume:f.dread <= 0.0, eye_time:0.0}
+    }
+    let lift = smooth(0.42,0.84,f.time) * smooth(0.16,0.76,f.fuss-f.time)
+    PedGawkPlan {turn:true, focus:true, hold:if f.time >= 0.42 { HD_FILM } else { GAWK_NONE }, arm:lift}
+}
+
+test "crash camera seeks nearby free walkers, leaving companions, staff and crossings alone" {
+    let at = body_vec(1.0,1.0,2.0)
+    let w = FilmWalker {person:social_walker(5.0),position:body_vec(6.0,1.1,2.0)}
+    let people = [w;12]
+    people[0].person.paired = true
+    people[1].person.staff = true
+    people[2].person.crossing = true
+    people[3].person.recovering = true
+    people[4].person.speaking = 1.0
+    people[5].person.occupied = true
+    people[6].position.x = 2.0
+    people[7].position.y = 5.0
+    people[8].position.x = 20.0
+    people[9].loaded = true
+    people[10].running = true
+    people[11].person.ready = 15.0
+    assert ped_film_pick(at,people,10.0).slots[0] == -1
+    people[2] = w
+    people[2].position.x = 10.0
+    people[3] = w
+    people[5] = w
+    people[5].position.x = 8.0
+    let choice = ped_film_pick(at,people,10.0)
+    assert choice.slots[0] == 3 && choice.slots[1] == 5 && choice.slots[2] == 2
+    assert choice.duration < 5.0
+    assert ped_film_visible(choice,[false,false,false]) == -1
+    assert ped_film_visible(choice,[false,true,true]) == 5
+    assert ped_film_visible(choice,[true,true,true]) == 3
+}
+
+test "a witness turns before lifting the phone, lowers it, and yields immediately to danger" {
+    provide { Math } {
+        let f = PedGawkFrame {activity:GAWK_FILM, distance:0.6, want:1.5, fuss:4.85}
+        let glance = ped_gawk(f)
+        assert glance.turn && glance.speed == 0.0 && glance.hold == 0
+        f.time = 1.1
+        let shot = ped_gawk(f)
+        assert shot.hold == HD_FILM && shot.arm == 1.0 && shot.voice == 0.0 && !shot.resume
+        f.danger = true
+        assert ped_gawk(f).resume && ped_gawk(f).hold == 0
+        f.dread = 0.1
+        assert !ped_gawk(f).resume && ped_gawk(f).hold == 0
+        f.dread = 0.0
+        f.danger = false
+        f.time = 4.4
+        assert ped_gawk(f).arm < 0.8 && ped_gawk(f).arm > 0.2
+        f.time = 4.85
+        assert ped_gawk(f).resume && ped_gawk(f).hold == 0
+    }
+}

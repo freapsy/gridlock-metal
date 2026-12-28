@@ -22,6 +22,7 @@ priv const HD_ARM_L: i32 = 19
 priv const HD_ARM_R: i32 = 20
 priv const HD_BRACE: i32 = 21
 priv const HD_TRUNK: i32 = 22
+priv const HD_FILM: i32 = 23
 
 @derive(Copy) @repr(C) pub struct PedGesture {
     position: DynamicsVec, pet: DynamicsVec
@@ -61,18 +62,21 @@ priv fn gesture_torso(mut k: PedSkeleton, delta: DynamicsVec) {
 // Paper and map follow the same grip, with a lower centre while seated.
 priv fn gesture_read(mut k: PedSkeleton, n: PedGesture, axes: GestureAxes,
                      look: DynamicsVec) -> DynamicsVec needs { Math } {
-    let camera = n.hold == HD_CAMERA
-    let centre = if camera { gesture_raise(pose_offset(n.head, axes.front, 0.175), -0.02) }
+    let filming = n.hold == HD_FILM
+    let camera = n.hold == HD_CAMERA || filming
+    let centre = if filming { gesture_raise(pose_offset(n.head, axes.front, 0.365), -0.10) }
+                 else if camera { gesture_raise(pose_offset(n.head, axes.front, 0.175), -0.02) }
                  else { gesture_raise(pose_offset(n.chest, axes.front, 0.34), if n.seated { 0.02 } else { 0.06 }) }
-    let spread = if camera { 0.055f32 } else { 0.25f32 }
+    let spread = if filming { 0.159f32 } else if camera { 0.055f32 } else { 0.25f32 }
     for q in 0u64..2u64 {
         if (q == 0 && n.loaded) || (q == 1 && axes.hand == 0 && !camera) { continue }
         let sign = motion_axis(q)
         let side = dyn_mul(axes.right, sign)
-        let palm = if camera { dyn_mul(side, -0.06) } else { gesture_raise(dyn_mul(side, -0.03), 0.07) }
+        let palm = if filming { gesture_raise(pose_offset(dyn_mul(side, -0.049), axes.front, 0.045), 0.032) } else if camera { dyn_mul(side, -0.06) } else { gesture_raise(dyn_mul(side, -0.03), 0.07) }
         gesture_reach(mut k, q, n.scale, pose_offset(centre, side, spread), n.weight,
                       gesture_raise(dyn_mul(side, 0.8), -1.0), palm)
     }
+    if filming { return pose_mix(look,contact_unit(gesture_raise(axes.front,-0.19)),n.weight) }
     if camera { return look }
     pose_mix(look, contact_unit(pose_axes(axes.front, 0.8, axes.up, -0.45)), n.weight * 0.9)
 }
@@ -107,7 +111,7 @@ priv fn gesture_object(mut k: PedSkeleton, n: PedGesture, axes: GestureAxes,
         let mouth = gesture_raise(pose_offset(n.head, f, 0.135), -0.08)
         gesture_reach(mut k, hand, n.scale, pose_mix(low, mouth, lift), w,
                       pose_axes(side, 0.6, u, -1.0), pose_axes(f, -0.05, u, -0.05))
-    } else if n.hold == HD_CAMERA || n.hold == HD_PAPER || n.hold == HD_MAP {
+    } else if n.hold == HD_CAMERA || n.hold == HD_FILM || n.hold == HD_PAPER || n.hold == HD_MAP {
         return gesture_read(mut k, n, axes, look)
     } else if n.hold == HD_HAIL {
         let wave = Math.sin(n.time.fma(5.0, id)).fma(0.03, 0.46)
@@ -319,6 +323,12 @@ priv fn gesture_carry(mut k: PedSkeleton, n: PedGesture, axes: GestureAxes) need
     }
 }
 
+// The eyes and head share the same dip, also when a replay starts mid-nod.
+priv fn greeting_nod(time: f32, weight: f32, react: f32) -> f32 needs { Math } {
+    let beat = Math.cos(time * TAU * 1.5).fma(0.5, 0.5)
+    beat * weight * (1.0 - smooth(0.05, 0.45, react))
+}
+
 @export("grid_ped_gestures")
 pub fn pedestrian_gestures(mut k: PedSkeleton, n: PedGesture) needs { Math, FpsTrig } {
     let f = ped_heading(n.yaw)
@@ -327,17 +337,24 @@ pub fn pedestrian_gestures(mut k: PedSkeleton, n: PedGesture) needs { Math, FpsT
     let axes = GestureAxes { front: f, right: r, up: DynamicsVec { x: 0.0, y: 1.0, z: 0.0 },
                               outward: dyn_mul(r, motion_axis(hand)), hand: hand }
     let look = contact_unit(n.gaze_axis)
+    // Settle the idle clip's wandering head before the recorded gaze and
+    // conversational nod are applied. Keep the target relative to the body.
+    let free = n.hold == 0 || n.hold == HD_NOD || n.hold == HD_HAIL || n.hold == HD_POINT || n.hold == HD_FOLD
+    let greeting = if n.hold == HD_NOD || n.hold == HD_HAIL { n.weight } else { 0.0 }
+    if free && !n.seated && (n.talk > 0.05 || greeting > 0.0) {
+        let still = 1.0 - smooth(0.10, 0.80, maxf(n.speed, n.react))
+        let settle = maxf(greeting, smooth(0.05, 0.68, n.talk)) * still
+        look = contact_unit(pose_mix(look, f, settle * 0.92))
+    }
     if dyn_abs(n.gaze) > 0.01 {
         let angle = FpsTrig.pair(-n.gaze * 0.5)
         look = skate_rotate(TrafficQuaternion { x: 0.0, y: angle.s, z: 0.0, w: angle.c }, look)
     }
     if n.weight > 0.01 {
         if n.hold == HD_NOD {
-            let t = n.time * TAU * 1.5
-            let nod = Math.cos(t).fma(0.5, 0.5)
-            gesture_torso(mut k, dyn_mul(r, Math.sin(t * 0.5) * 0.022 * n.weight))
-            look = contact_unit(gesture_raise(look, -0.25 * nod * n.weight))
-            k.j[3] = pose_offset(k.j[3], pose_axes(f,0.018,axes.up,-0.010), nod * n.weight)
+            let nod = greeting_nod(n.time, n.weight, n.react)
+            look = contact_unit(gesture_raise(look, -0.19 * nod))
+            k.j[3] = pose_offset(k.j[3], pose_axes(f,0.014,axes.up,-0.008), nod)
         } else if n.hold == HD_DANCE {
             gesture_dance(mut k, n, axes)
         } else if n.hold >= HD_LIMP && n.hold <= HD_TRUNK {
@@ -346,7 +363,7 @@ pub fn pedestrian_gestures(mut k: PedSkeleton, n: PedGesture) needs { Math, FpsT
             look = gesture_object(mut k, n, axes, look)
         }
     }
-    look = gesture_social(mut k, n, axes, look)
+    if n.hold != HD_FILM { look = gesture_social(mut k, n, axes, look) }
     gesture_carry(mut k, n, axes)
     k.j[4] = pose_offset(k.j[3], contact_unit(look), 0.2 * n.scale)
 }
@@ -453,4 +470,38 @@ test "ped gestures shift the torso without the hips or gaze anchor" {
     gesture_torso(mut k, DynamicsVec { x: 0.25, y: 1.0, z: -0.25 })
     assert k.j[3].x == 0.25 && k.j[22].y == 1.0
     assert k.j[4].x == 0.0 && k.j[11].y == 0.0 && k.j[0].y == 0.0
+}
+
+test "a greeting steadies the idle head but follows the recorded gaze" {
+    provide { Math, FpsTrig } {
+        let v = body_vec(0.0,0.0,0.0)
+        let k = PedSkeleton { j: [v; 23] }
+        let n = PedGesture { position:v, pet:v, chest:v, head:v, gaze_axis:body_vec(0.90,0.0,0.43),
+            scale:1.0, time:0.0, yaw:0.0, gaze:-0.35, weight:1.0, talk:1.0, clap:0.0, cheer:0.0,
+            react:0.0, phase:0.0, speed:0.0, dance:0.0, id:2, hold:HD_NOD, kit:0, loaded:false, seated:false }
+        pedestrian_gestures(mut k,n)
+        let look = dyn_sub(k.j[4],k.j[3])
+        assert look.z < -0.05 && look.x > 0.17
+        n.speed = 1.4
+        pedestrian_gestures(mut k,n)
+        assert k.j[4].z > k.j[3].z
+    }
+}
+
+test "two free wrists frame a phone in front of the face without moving the feet" {
+    provide { Math, FpsTrig } {
+        let v = body_vec(0.0,0.0,0.0)
+        let k = PedSkeleton { j: [v; 23] }
+        k.j[3] = body_vec(0.0,1.66,0.0)
+        k.j[5] = body_vec(0.0,1.4,-0.18)
+        k.j[8] = body_vec(0.0,1.4,0.18)
+        let n = PedGesture { position:v, pet:v, chest:v, head:k.j[3], gaze_axis:body_vec(1.0,0.0,0.0),
+            scale:1.0, time:2.0, yaw:0.0, gaze:0.0, weight:1.0, talk:0.0, clap:0.0, cheer:0.0,
+            react:0.0, phase:0.0, speed:0.0, dance:0.0, id:2, hold:HD_FILM, kit:0, loaded:false, seated:false }
+        pedestrian_gestures(mut k,n)
+        assert k.j[7].x > 0.34 && k.j[10].x > 0.34
+        assert k.j[7].y > 1.53 && k.j[10].y < 1.61
+        assert k.j[7].z < -0.08 && k.j[10].z > 0.08
+        assert k.j[13].x == 0.0 && k.j[16].y == 0.0
+    }
 }

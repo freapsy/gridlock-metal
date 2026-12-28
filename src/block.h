@@ -99,7 +99,7 @@ struct BlockTown {
     const vec3 o = Hamlet::origin(h);
     if (gable(h, q.part)) return o + vec3{std::min((q.i + .5f) * FU, h.nx * Hamlet::U), level(q.part) + .5f * slope(h, (q.j + .5f) * FU), std::min((q.j + .5f) * FU, h.nz * Hamlet::U)};
     if (q.part >= Hamlet::WALLS) return o + vec3{std::min((q.i + .5f) * FU, h.nx * Hamlet::U), level(q.part) - FT * .5f, std::min((q.j + .5f) * FU, h.nz * Hamlet::U)};
-    return o + on(h, q.part, (q.i + q.w * .5f) * Hamlet::U, (q.j + q.h * .5f) * Hamlet::V, deep(q.part) * .5f);
+    return o + vec3{0,0,gSmallBlock && q.part==0 && q.i>=12 ? -1.62f : 0.f} + on(h, q.part, (q.i + q.w * .5f) * Hamlet::U, (q.j + q.h * .5f) * Hamlet::V, deep(q.part) * .5f);
   }
   static vec3 half(const Piece &q) {
     if (q.part >= Hamlet::WALLS) return {FU * .5f, FT * .5f, FU * .5f};
@@ -120,7 +120,7 @@ struct BlockTown {
   void plan(int n) {
     const Hamlet::House &h = Hamlet::HOUSE[n];
     Home &a = home[n];
-    const gridlock_BlockHouse house{h.nx, h.nz, h.n, h.front, h.shop};
+    const gridlock_BlockHouse house{h.nx, h.nz, h.n, h.front, h.shop, gSmallBlock.load()};
     const int parts = Hamlet::WALLS + h.n;
     a.rows = h.n * Hamlet::ST + 2, a.fa = (h.nx + 1) / 2, a.fb = (h.nz + 1) / 2;
     a.cells.resize((3 * h.nx + 2 * h.nz) * a.rows + a.fa * a.fb * h.n);
@@ -287,16 +287,16 @@ struct BlockTown {
     vec3 half() const { return gate ? vec3{.5f, .575f, .02f} : vec3{LEAFW, LEAFH, .024f}; }
   };
   std::vector<Leaf> leaf;
-  GpuMesh leafMesh, tornMesh, gateMesh;
+  GpuMesh cabinLeaf, leafMesh, tornMesh, gateMesh;
   void hang(int n, int k) {
     const Piece &q = home[n].p[k];
     const vec3 al = along(q.part), o = outward(q.part), U_{0, 1, 0}, at = mid(n, q) - al * (q.w * Hamlet::U * .5f - .06f) - vec3{0, q.h * Hamlet::V * .5f - .02f, 0};
     const int way = dot(cross(U_, al), -o) > 0 ? 1 : -1;  // it opens inwards
     Rng g(n * 17 + k);
-    const float open = (g.chance(.45f) ? g.r(1.1f, 1.5f) : g.r(0, .12f)) * way;
+    const float open = gSmallBlock ? 0.f : (g.chance(.45f) ? g.r(1.1f, 1.5f) : g.r(0, .12f)) * way;
     static const vec3 TINT[4] = {{1, 1, 1}, {4.2f, .42f, .5f}, {1.7f, .9f, 2.2f}, {3.4f, 1.2f, .9f}};
     Leaf l;
-    l.home = n, l.k = k, l.at = (int)leaf.size(), l.tint = TINT[g.i(4)];
+    l.home = n, l.k = k, l.at = (int)leaf.size(), l.tint = gSmallBlock ? vec3{1,1,1} : TINT[g.i(4)];
     l.q = qaxis(U_, atan2f(-al.z, al.x) + open), l.c = at + qrot(l.q, {LEAFW, LEAFH, 0});
     const vec3 h{LEAFW, LEAFH - .02f, .024f}, zero{0, 0, 0}, now = qrot(l.q, {1, 0, 0});
     rubbleBit(l.slot(), &l.c.x, &l.q.x, &h.x, 26, &zero.x, &zero.x);
@@ -379,9 +379,10 @@ struct BlockTown {
       rubbleSlab(&c.x,&h.x);
     });
     leaf.clear();
-    for (int n = 0; n < Hamlet::HOUSES; n++) {
+    for (int n = gSmallBlock ? Cottage::HOUSE : 0; n < Hamlet::HOUSES; n++) {
       const Hamlet::House &h = Hamlet::HOUSE[n];
-      const vec3 e{h.nx * Hamlet::U * .5f, (Hamlet::BASE - NJ_Y) * .5f + .25f, h.nz * Hamlet::U * .5f}, o = Hamlet::origin(h), c{o.x + e.x, Hamlet::BASE - e.y, o.z + e.z};
+      const vec3 o=Hamlet::origin(h);
+      const vec3 e{h.nx * Hamlet::U * .5f, (o.y - NJ_Y) * .5f + .25f, h.nz * Hamlet::U * .5f}, c{o.x + e.x, o.y - e.y, o.z + e.z};
       rubbleSlab(&c.x, &e.x);
       for (size_t k = 0; k < home[n].p.size(); k++) {
         const Piece &q = home[n].p[k];
@@ -391,7 +392,7 @@ struct BlockTown {
         rubbleWall(n, (int)k, &m.x, &d.x);
       }
     }
-    for (const float x : {-9.85f, -63.45f}) hangGate({Hamlet::CX + x, NJ_Y, Hamlet::CZ + (x > -20 ? 7.2f : -7.2f)}, .25f);  // where the picket fences end
+    if(!gSmallBlock) for (const float x : {-9.85f, -63.45f}) hangGate({Hamlet::CX + x, NJ_Y, Hamlet::CZ + (x > -20 ? 7.2f : -7.2f)}, .25f);  // where the picket fences end
     rubbleReady();
   }
   // What a car feels of the pieces: the push it gives them comes back on it, and its wheels climb what lies under them. was: how fast the piece went a step ago.
@@ -479,12 +480,12 @@ struct BlockTown {
   }
   void furnish() {
     thing.clear();
-    for (const vec2 &f : Hamlet::FENCE) {
+    if(!gSmallBlock) for (const vec2 &f : Hamlet::FENCE) {
       Thing t;
       t.on = true, t.mesh = PICKET, t.p = {Hamlet::CX + f.x, NJ_Y, Hamlet::CZ + f.y}, t.yaw = PI * .5f, t.col = {.8f, .79f, .74f};
       thing.push_back(t);
     }
-    for (int n = 0; n < Hamlet::HOUSES; n++) {
+    for (int n = gSmallBlock ? Cottage::HOUSE : 0; n < Hamlet::HOUSES; n++) {
       const Hamlet::House &h = Hamlet::HOUSE[n];
       const float W_ = h.nx * Hamlet::U, D = h.nz * Hamlet::U;
       auto put = [&](int k, float x, float z, int s, float yaw, vec3 col) {
@@ -500,6 +501,7 @@ struct BlockTown {
         for (int item=0;item<count;item++) {
           const auto &p=items[item];
           if (unsigned(p.model)>=GOODS) std::abort();
+          if(gSmallBlock && (p.p.z<0 || p.p.z>D || p.model==13)) continue;
           put(p.model,p.p.x,p.p.z,0,p.yaw,Cottage::host(p.tint));
           Thing &t=thing.back();
           t.p.y+=p.p.y;
@@ -579,6 +581,7 @@ struct BlockTown {
         if (h.skin != 2) put(AERIAL, W_ * .52f, h.z < 0 ? D - 1.5f : 1.5f, h.n, n * 1.3f, {.5f, .5f, .5f});
         put(STACK, W_ * .22f, D * (h.skin == 2 ? .16f : .5f), h.n, PI * .5f, {.46f, .25f, .18f});
       }
+      if(gSmallBlock) continue;
       // Hung on the outer walls: a along the wall, y above the floor of storey s, both in metres; held by the piece behind it.
       auto hang = [&](int k, int part, float a, int s, float y, vec3 col) {
         static const float YAW[4] = {-PI * .5f, PI * .5f, PI, 0};
@@ -685,7 +688,7 @@ struct BlockTown {
         t.home = -1;
       }
       if (t.mesh == STAIR) {  // hangs from the floor above
-        for (int n = 0; n < Hamlet::HOUSES; n++) {
+        for (int n = gSmallBlock ? Cottage::HOUSE : 0; n < Hamlet::HOUSES; n++) {
           const Hamlet::House &h = Hamlet::HOUSE[n];
           const vec3 l = t.p - Hamlet::origin(h);
           if (l.x < 0 || l.z < 0 || l.x > h.nx * Hamlet::U || l.z > h.nz * Hamlet::U) continue;
@@ -696,13 +699,14 @@ struct BlockTown {
         continue;
       }
       float y = t.mesh == GRILL || t.mesh == SWING || t.mesh >= LINE ? W.ground(t.p.x, t.p.z, Hamlet::BASE + 1).y : Hamlet::BASE;
-      for (int n = 0; n < Hamlet::HOUSES; n++) {
+      for (int n = gSmallBlock ? Cottage::HOUSE : 0; n < Hamlet::HOUSES; n++) {
         const Hamlet::House &h = Hamlet::HOUSE[n];
         const vec3 l = t.p - Hamlet::origin(h);
         if (l.x < 0 || l.z < 0 || l.x > h.nx * Hamlet::U || l.z > h.nz * Hamlet::U) continue;
+        if(gSmallBlock) y=Hamlet::origin(h).y;
         for (int f = 0; f < h.n; f++) {
           const float at = (f + 1) * Hamlet::ST * Hamlet::V;
-          if (l.y > at - .12f && solidAt(home[n], h, Hamlet::WALLS + f, (int)(l.x / FU), (int)(l.z / FU))) y = Hamlet::BASE + at;
+          if (l.y > at - .12f && solidAt(home[n], h, Hamlet::WALLS + f, (int)(l.x / FU), (int)(l.z / FU))) y = Hamlet::origin(h).y + at;
         }
       }
       if (t.p.y <= y + .002f) continue;
@@ -719,6 +723,11 @@ struct BlockTown {
       {VK_POLICE, 24, -3.2f, 0, 0x101418}, {VK_SPORT, 38, -3.2f, 0, 0x8c1210}, {VK_SUV, 10, 3.2f, PI, 0x23382c}, {VK_COMPACT, 30, 3.2f, PI, 0x8a9aa2}, {VK_CIVIC, 14.5f, -24, -PI / 2, HONDA_RED}, {VK_TRUCK, 48, 3.1f, PI, 0x3c5a7a}};
     for (auto &c : cars.v)
       if (c.on && Hamlet::inside(c.p.x, c.p.z)) c.on = false;
+    if(gSmallBlock) {
+      const auto &s=Hamlet::sample;
+      cars.spawn(VK_MUSCLE,{Hamlet::CX+s.car.x,NJ_Y+s.car.y,Hamlet::CZ+s.car.z},s.driver_yaw,VM_PARKED,rgb(0x7a1512));
+      return;
+    }
     for (auto &q : L) cars.spawn(q.kind, {Hamlet::CX + q.x, NJ_Y + .12f, Hamlet::CZ + q.z}, q.yaw, VM_PARKED, rgb(q.col));
   }
   void walkways() {
@@ -741,7 +750,7 @@ struct BlockTown {
     dustLeft = std::max(dustLeft, 60);
     struct Hit { int n, k; vec3 v; };
     std::vector<Hit> out;
-    for (int n = 0; n < Hamlet::HOUSES; n++) {
+    for (int n = gSmallBlock ? Cottage::HOUSE : 0; n < Hamlet::HOUSES; n++) {
       Home &a = home[n];
       for (size_t k = 0; k < a.p.size(); k++) {
         Piece &q = a.p[k];
@@ -797,12 +806,12 @@ struct BlockTown {
     int went = 0;
     const float e = v * v / 90 * mass / 1500;
     dustLeft = std::max(dustLeft, 30);
-    for (int n = 0; n < Hamlet::HOUSES; n++)
+    for (int n = gSmallBlock ? Cottage::HOUSE : 0; n < Hamlet::HOUSES; n++)
       for (size_t k = 0; k < home[n].p.size(); k++) {
         Piece &q = home[n].p[k];
         if (q.gone || q.part >= Hamlet::WALLS) continue;
         const vec3 l = mid(n, q) - at;
-        const float ahead = dot(l, d), side = std::max(0.f, fabsf(l.x * d.z - l.z * d.x) - .75f), up = std::max(0.f, fabsf(mid(n, q).y - Hamlet::BASE - .55f) - .5f);
+        const float ahead = dot(l, d), side = std::max(0.f, fabsf(l.x * d.z - l.z * d.x) - .75f), up = std::max(0.f, fabsf(mid(n, q).y - Hamlet::origin(Hamlet::HOUSE[n]).y - .55f) - .5f);
         if (ahead < -1.2f || ahead > 1.2f || side > 1.6f || up > 1.6f) continue;
         const float push = e / (.6f + 3 * (side * side + up * up));
         if (q.k == WINDOW && !q.open && push > .15f) glass(n, q, d * (v * .5f));
@@ -869,7 +878,7 @@ struct BlockTown {
     // wedge slots below. Never bypass validation for a partially built house.
     const bool unplanned = a.rows == 0 && a.fa == 0 && a.fb == 0 && a.cells.empty() && a.p.empty();
     const int placed = unplanned ? 0 : bloodCall<grid_block_fit>(a.layers, parts, a.cells.data(), a.cells.size(),
-        pieces.data(), pieces.size(), gable(h, parts - 1), boxes.data(), boxes.size());
+        pieces.data(), pieces.size(), gable(h, parts - 1), gSmallBlock.load(), boxes.data(), boxes.size());
     if (placed < 0 || size_t(placed) > boxes.size()) std::abort();
     a.unfit = false;
     const vec3 o = Hamlet::origin(h);
@@ -912,6 +921,7 @@ struct BlockTown {
           A = on(h, part, bi * Hamlet::U, bj * Hamlet::V, 0), B = on(h, part, (bi + bw) * Hamlet::U, (bj + bh) * Hamlet::V, deep(part));
         else
           A = {bi * FU, level(part) - FT, bj * FU}, B = {std::min((bi + bw) * FU, h.nx * Hamlet::U), level(part), std::min((bj + bh) * FU, h.nz * Hamlet::U)};
+        if(gSmallBlock && part==0 && bi>=12) A.z-=1.62f,B.z-=1.62f;
         q.cx = o.x + (A.x + B.x) * .5f, q.cz = o.z + (A.z + B.z) * .5f, q.hx = fabsf(B.x - A.x) * .5f, q.hz = fabsf(B.z - A.z) * .5f;
         q.y0 = o.y + std::min(A.y, B.y), q.ya = q.yb = o.y + std::max(A.y, B.y);
       }
@@ -927,7 +937,7 @@ struct BlockTown {
     using namespace Hamlet;
     const auto &h=HOUSE[Cottage::HOUSE];
     std::vector<mesh_CottageFixture> items;
-    for (const Thing &t:thing) if (t.on && t.lot==Cottage::HOUSE && fabsf(t.p.y-BASE)<.02f) {
+    for (const Thing &t:thing) if (t.on && t.lot==Cottage::HOUSE && fabsf(t.p.y-origin(h).y)<.02f) {
       const auto p=t.p-origin(h);
       items.push_back({t.mesh,p.x,p.z,t.yaw});
     }
@@ -941,7 +951,7 @@ struct BlockTown {
   void cottageLayer(Home &a,const Hamlet::House &h,int part) {
     const auto layer=a.layers[part];
     const mesh_CottagePlan plan{part,layer.width,layer.height,h.n,Hamlet::ST,h.nx*Hamlet::U,h.nz*Hamlet::U,
-      Hamlet::U,Hamlet::V,deep(part),FU,FT,PITCH,EAVE,VERGE,h.plaster,h.paint};
+      Hamlet::U,Hamlet::V,deep(part),FU,FT,PITCH,EAVE,VERGE,h.plaster,h.paint,gSmallBlock.load()};
     const auto pieces=blockParts(a);
     std::vector<mesh_CottageCell> cells(layer.width*layer.height);
     for (size_t j=0;j<cells.size();j++) {
@@ -950,7 +960,10 @@ struct BlockTown {
       else {const auto &p=a.p[k]; cells[j]={p.gone?-2:int(p.k),p.soot};}
     }
     std::vector<mesh_Command> cmd(2048);
-    auto generate=[&](){return bloodCall<grid_cottage_arch>(&plan,cells.data(),cells.size(),pieces.data(),pieces.size(),cmd.data(),cmd.size());};
+    auto generate=[&](){
+      if(gSmallBlock && (part<4 || part==6))
+        return bloodCall<grid_cabin_arch>(&plan,cells.data(),cells.size(),pieces.data(),pieces.size(),cmd.data(),cmd.size());
+      return bloodCall<grid_cottage_arch>(&plan,cells.data(),cells.size(),pieces.data(),pieces.size(),cmd.data(),cmd.size());};
     const int count=generate();
     if (count<0) std::abort();
     if (size_t(count)>cmd.size()) {
@@ -1220,6 +1233,14 @@ struct BlockTown {
     }
   }
   void shapes() {
+    if(gSmallBlock && !cabinLeaf.n) {
+      mesh_Command cmd[64];
+      int count=bloodCall<grid_cabin_leaf>(cmd,std::size(cmd));
+      if(count<=0 || size_t(count)>std::size(cmd)) std::abort();
+      Cottage::upload(cabinLeaf,[&](mesh_Vertex *v,size_t nv,uint32_t *idx,size_t ni){
+        return bloodCall<grid_mesh_build>(cmd,count,v,nv,idx,ni);
+      },[](mesh_Vertex*,size_t){return true;});
+    }
     if (shape[0].n) return;
     for (int k = 0; k < 2; k++) {
       Mesh o;
@@ -1305,9 +1326,14 @@ struct BlockTown {
   void draw(const View &v) {
     if (!gBlock) return;
     shapes();
-    for (int n = 0; n < Hamlet::HOUSES; n++) {
+    for (int n = gSmallBlock ? Cottage::HOUSE : 0; n < Hamlet::HOUSES; n++) {
       const mat4 X = mTrans(Hamlet::origin(Hamlet::HOUSE[n]));
       for (int k = 0; k < Hamlet::WALLS + Hamlet::HOUSE[n].n; k++) {
+        if(gSmallBlock) {
+          R.cabinCenter=Hamlet::origin(Hamlet::HOUSE[n])+vec3{5.41f,3.4f,3.45f};
+          R.cabinCasters[k]=&home[n].g[k];
+          R.cabinDirty|=home[n].stale[k];
+        }
         if (home[n].stale[k]) picture(n, k);
         if (home[n].g[k].n) R.inst(&home[n].g[k], X, {1, 1, 1, 1});
       }
@@ -1321,8 +1347,8 @@ struct BlockTown {
       const mat4 X = mTrans(l.c) * mQuat(l.q) * mTrans({-LEAFW, -LEAFH, 0});
       mat4 Y = l.torn ? X * mYaw(PI * -.5f) : X;
       const int wide = l.torn ? 8 : 0;  // the leaf runs along z in one mesh, along x in the other
-      for (int i = 0; i < 3; i++) Y.m[wide + i] *= .85f;
-      R.inst(l.torn ? &tornMesh : &leafMesh, Y, {l.tint.x, l.tint.y, l.tint.z, 1});
+      if(!gSmallBlock || l.torn) for (int i = 0; i < 3; i++) Y.m[wide + i] *= .85f;
+      R.inst(l.torn ? &tornMesh : gSmallBlock ? &cabinLeaf : &leafMesh, Y, {l.tint.x, l.tint.y, l.tint.z, 1});
       if (len(l.c - v.eye) < 30)
         for (const vec3 &h : l.hole) {
           mat4 H = mTrans(l.c) * mQuat(l.q) * mTrans({h.x, h.y, 0});
@@ -1376,7 +1402,7 @@ struct BlockTown {
   void step(float dt) {
     if (!gBlock) return;
     dustLeft = std::max(dustLeft, 3);
-    for (int n = 0; n < Hamlet::HOUSES; n++) {
+    for (int n = gSmallBlock ? Cottage::HOUSE : 0; n < Hamlet::HOUSES; n++) {
       Home &a = home[n];
       if (a.hurt)
         for (size_t k = 0; k < a.p.size(); k++)
@@ -1390,27 +1416,52 @@ struct BlockTown {
     gas(dt);
   }
   void renew() { W.renew({Hamlet::CX, NJ_Y, Hamlet::CZ}, Hamlet::CX - Hamlet::HX, Hamlet::CX + Hamlet::HX, Hamlet::CZ - Hamlet::HZ, Hamlet::CZ + Hamlet::HZ); }
-  void start() {
+  float oldHour=0,oldRain=0,oldWet=0,oldFog=0;
+  void start(bool small=false) {
     if (!gBlock) war.stop(), war.pack();
     police.clear();
+    gSmallBlock=small;
     gBlock = true;
-    walkways();
+    if(small && Cottage::HOUSE!=Hamlet::HOUSES-1) std::abort();
+    if(!small) walkways();
     for (Bit &b : bit) b = Bit();
     puff.clear();
-    for (int n = 0; n < Hamlet::HOUSES; n++) home[n].sol0 = -1, plan(n);
+    for (int n = gSmallBlock ? Cottage::HOUSE : 0; n < Hamlet::HOUSES; n++) home[n].sol0 = -1, plan(n);
     solids();
     furnish();  // after the walls: it hangs things on them
     floorDirty=true;
     renew();
-    for (int n = 0; n < Hamlet::HOUSES; n++) fit(n);
+    for (int n = gSmallBlock ? Cottage::HOUSE : 0; n < Hamlet::HOUSES; n++) fit(n);
     park();
     hero.equipStarterKit();
     hero.ammo[WP_RPG] = std::max(hero.ammo[WP_RPG], 12), hero.nades = std::max(hero.nades, 12);
-    player.toFoot({Hamlet::CX - 8, NJ_Y + .02f, Hamlet::CZ + 1}, PI);
+    if(small) {
+      oldHour=gEnv.hour; oldRain=gEnv.rain; oldWet=gEnv.wet; oldFog=gEnv.fog;
+      gEnv.hour=17.1f;
+      gEnv.rain=gEnv.wet=gEnv.fog=0;
+      const auto &s=Hamlet::sample;
+      auto at=[](mesh_V3 p){
+        float x=Hamlet::CX+p.x,z=Hamlet::CZ+p.z;
+        return vec3{x,terrainY(x,z)+p.y,z};
+      };
+      player.toFoot(at(s.spawn),s.yaw);
+      life.me=hero.p;
+      life.reset();
+      for(int i=0;i<NPC_N;++i) if(life.npc[i].on) life.drop(i);
+      for(auto &f:life.fig) f.link=-1;
+      Rng rng(110);
+      int i=life.hire(citizenLook(rng),at(s.walker),s.face);
+      if(i>=0) life.npc[i].dir=yawDir(s.face);
+    } else player.toFoot({Hamlet::CX - 8, NJ_Y + .02f, Hamlet::CZ + 1}, PI);
     mcam.yaw = hero.yaw, mcam.pitch = 0;
   }
   void stop(bool quit = false) {
     if (!gBlock) return;
+    if(gSmallBlock.exchange(false)) {
+      gEnv.hour=oldHour; gEnv.rain=oldRain; gEnv.wet=oldWet; gEnv.fog=oldFog;
+      for(int i=0;i<NPC_N;++i) if(life.npc[i].on) life.drop(i);
+      for(auto &c:cars.v) if(c.on && Hamlet::inside(c.p.x,c.p.z)) c.on=false;
+    }
     gBlock = false;
     war.unpack();
     if (quit) return;

@@ -3,6 +3,7 @@ namespace gridlock
 // The remaining event numbers are shared with traffic and pursuit.
 // The host verifies them against EvType at compile time.
 priv const CROWD_PUNCH: i32 = 4
+priv const CROWD_PROP: i32 = 9
 priv const CROWD_TRICK: i32 = 12
 priv const CROWD_BAIL: i32 = 13
 priv const CROWD_WASTED: i32 = 14
@@ -15,7 +16,7 @@ priv const CROWD_HERO: i32 = 1000
 }
 @derive(Copy) @repr(C) pub struct PedCue {
     kind: i32 = -1, reach: f32 = 0.0, amount: f32 = 0.0
-    gather: f32 = 0.0, share: f32 = 0.0
+    gather: f32 = 0.0, share: f32 = 0.0, film: bool = false
     report: f32 = 0.0, probability: f32 = 0.0
 }
 
@@ -40,13 +41,18 @@ priv fn ped_cue(mut h: PedHearing, e: BusEvent) -> PedCue {
         let q = PedCue { kind: HEAR_CRASH, reach: e.mag.fma(1.4, 12.0) }
         if e.mag > 8.0 && h.watching <= 0.0 {
             h.watching = 5.0
-            q.gather = 26.0
-            q.share = 0.4
+            q.film = true
+            q.gather = 14.0
+            q.share = 0.22
             if own { q.report = 40.0; q.probability = 0.25 }
         }
         return q
     }
     if e.kind == HEAR_HIT { return PedCue { kind: HEAR_HIT } }
+    // A hard knock against street furniture draws a glance, never a crowd.
+    if e.kind == CROWD_PROP && own && e.mag > 3.5 {
+        return PedCue { kind: CROWD_PROP, reach: 5.0, amount: 0.32 }
+    }
     if e.kind == ALERT_HORN { return PedCue { kind: ALERT_HORN, reach: 9.0 } }
     if e.kind == CROWD_TRICK { return PedCue { kind: CROWD_TRICK, reach: 30.0, amount: dyn_sat(e.mag / 4000.0 + 0.35) } }
     if e.kind == CROWD_AIR && own && e.mag > 0.8 {
@@ -110,7 +116,7 @@ pub fn pedestrian_listen(mut r: Rng, q: PedCue, at: DynamicsVec, people: [PedLis
         }
         if !n.standing { continue }
         let distance = contact_length(dyn_sub(n.position, at))
-        if q.kind == HEAR_JACK {
+        if q.kind == HEAR_JACK || (q.kind == CROWD_PROP && !n.upset) {
             if distance < q.reach { pulses[i].level = q.amount }
         } else if !n.upset && q.kind == HEAR_CRASH && distance <= q.reach {
             pulses[i].level = if distance < 9.0 { 0.8 } else { 0.35 }
@@ -135,8 +141,8 @@ test "ped hearing reserves only the first major crash and updates both clocks" {
     let cues = [PedCue {}; 2]
     assert pedestrian_hearing(mut h, 0.25, true, events, mut cues)
     assert h.calling == 0.0 && h.watching == 4.75 && h.bailed
-    assert cues[0].gather == 26.0 && cues[0].report == 40.0
-    assert cues[1].gather == 0.0 && cues[1].report == 0.0
+    assert cues[0].film && cues[0].gather == 14.0 && cues[0].report == 40.0
+    assert !cues[1].film && cues[1].gather == 0.0 && cues[1].report == 0.0
     assert !pedestrian_hearing(mut h, 0.25, true, events, mut cues)
 }
 test "ped hearing horn considers exactly four eligible listeners" {
@@ -160,5 +166,25 @@ test "ped hearing blast uses the torso centre and excludes nine metres" {
         assert hit.force.y == 20.0 && hit.level == 1.2f32
         centre.x = 9.0
         assert ped_blast(p, centre).level == 0.0
+    }
+}
+
+test "street social only close bystanders notice a hard prop knock" {
+    provide { Math } {
+        let h = PedHearing { calling: 0.0, watching: 0.0, bailed: false }
+        let e = BusEvent { kind: CROWD_PROP, by: 0, mag: 3.5 }
+        assert ped_cue(mut h,e).kind == -1
+        e.mag = 4.0
+        let p = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+        let n = PedListener { position: p, active: true, standing: true, upset: false, crossing: false }
+        let people = [n; 3]
+        people[0].upset = true
+        people[1].position.z = 5.0
+        people[2].position.z = 3.0
+        let pulses = [PedPulse {}; 3]
+        let r = rng_seed(7)
+        pedestrian_listen(mut r, ped_cue(mut h,e), p, people, mut pulses)
+        assert pulses[0].level == 0.0 && pulses[1].level == 0.0
+        assert pulses[2].level > 0.0 && pulses[2].voice == 0.0
     }
 }

@@ -1,0 +1,70 @@
+namespace mesh
+
+// The same cottage IDs as Test Block, on the east side of Sunny's trail.
+// Level only the plot. Terrain vertices, roots and physics share this function.
+@derive(Copy) @repr(C) pub struct SmallBlock {
+    lo: V3, hi: V3, shift: V3, spawn: V3, yaw: f32, car: V3, driver_yaw: f32,
+    walker: V3, face: f32, tree: V3
+}
+@export("grid_small_block")
+pub fn grid_small_block() -> SmallBlock { small_block() }
+priv fn small_block() -> SmallBlock {
+    let shift=v(0.0,2.7,-19.0)
+    let t=oak(2)
+    SmallBlock {lo:v(-12.0,0.0,-11.0),hi:v(20.0,0.0,26.0),shift,
+                spawn:v(2.4,0.02,-6.0),yaw:1.20,
+                car:v(10.3,0.12,2.5),driver_yaw:3.47,
+                walker:v(4.3,0.0,3.8),face: -1.94,
+                tree:v(t.x,0.0,t.z-shift.z)}
+}
+priv fn plot_height(x:f32,z:f32,plot:bool) -> f32 needs { Geometry } {
+    let y=meadow_height(x,z)
+    if !plot { return y }
+    let s=small_block().shift
+    let d=larger(absolute(x-9.0)-7.7,absolute(z-s.z-6.0)-13.5)
+    tween(s.y,y,ease(0.0,4.2,d))
+}
+priv fn plot_clear(x:f32,z:f32) -> bool {
+    let b=z-small_block().shift.z
+    (x>3.46 && x<15.3 && b>6.48 && b<18.57) ||
+    (x>3.4 && x<7.1 && b>3.0 && b<=6.59) ||
+    (x>8.3 && x<10.55 && b>18.53 && b<19.76) ||
+    (x>7.1 && x<13.5 && b>0.42 && b<4.6)
+}
+@export("grid_plot_y")
+pub fn plot_y(x:f32,z:f32) -> f32 needs { Geometry } {
+    let s=small_block().shift
+    plot_surface(x+s.x,z+s.z,true)-s.y
+}
+@export("grid_plot_tile")
+pub fn plot_tile(i:i32,j:i32,mut out:[MeadowRoot],mut runs:[MeadowRun]) -> u32 needs { Geometry } {
+    let n=grid_meadow_tile(i,j,mut out,mut runs)
+    if n.to_u64()>out.len() || runs.len()!=5 { return n }
+    if i< -1 || i>5 || j< -6 || j>1 { return n }
+    let k=0u32
+    for a in 0u64..5u64 {
+        let r=runs[a]
+        runs[a].start=k
+        for b in r.start..(r.start+r.count) {
+            let item=out[b.to_u64()]
+            let p=item.p
+            if plot_clear(p.x,p.z) { continue }
+            item.p.y+=plot_height(p.x,p.z,true)-meadow_height(p.x,p.z)
+            out[k.to_u64()]=item
+            k+=1
+        }
+        runs[a].count=k-runs[a].start
+    }
+    k
+}
+test "Sunny plot has flat foundations and leaves the trail intact" {
+    provide { Geometry } {
+        let s=small_block()
+        assert absolute(plot_y(s.car.x,s.car.z))<0.0001
+        assert plot_clear(s.car.x,s.car.z+s.shift.z)
+        assert plot_clear(s.walker.x,s.walker.z+s.shift.z)
+        assert absolute(plot_y(4.0,6.9))<0.0001 && absolute(plot_y(14.82,15.92))<0.0001
+        assert plot_height(-6.0,11.0,true)==meadow_height(-6.0,11.0)
+        assert s.tree.z<s.hi.z && s.tree.x>s.lo.x
+    }
+}

@@ -117,7 +117,7 @@ pub fn weapon_pose(s: ViewStance, k: PoseInput) -> WeaponPose needs { Math } {
     let hip = 1.0-ads
     // A heavier barrel trails the shoulder. Keep the same switch clock
     // for every gun, but bring the wrists up before the muzzle catches up.
-    let weight: f32 = match k.weapon { 2 => 0.12, 3 => 0.37, 4 => 0.68, 5 => 0.56, 6 => 1.0, 7 => 0.86, _ => 0.40 }
+    let weight = arms_weight(k.weapon)
     let raise = smooth(1.0,0.0,s.up)
     let draw = 4.0*raise*(1.0-raise)
     let low = maxf(raise,k.wall*0.85*(1.0-0.3*ads))

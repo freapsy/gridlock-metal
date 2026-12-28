@@ -28,6 +28,21 @@ main() {
     ditto -x -k $tmp/$zip $tmp/new && codesign --verify --deep --strict "$tmp/new/$name" &&
       [[ $(shasum -a 256 < "$tmp/new/$name/$run" | cut -c1-64) == $want ]] || { fail "The app did not pass its check. Nothing was changed."; return 1; }
     pgrep -xq gridlock && { fail "Please quit the game first, then run this again."; return 1; }
+    # Preserve a separately supplied cast before replacing a private build.
+    local pack="$app/Contents/Resources/street-voices.bin"
+    local support="$HOME/Library/Application Support/GRIDLOCK Blood"
+    local bank="$support/street-voices.bin"
+    if [[ -f $pack ]]; then
+      if [[ ! -e $bank ]]; then
+        [[ ! -L $pack && ! -L $bank ]] && codesign --verify --deep --strict "$app" &&
+          mkdir -p "$support" && (umask 077; cp "$pack" "$tmp/voices") &&
+          chmod 600 "$tmp/voices" && mv -n "$tmp/voices" "$bank" ||
+          { fail "Could not preserve the local voice pack. The old app is unchanged."; return 1; }
+      fi
+      cmp -s "$pack" "$bank" ||
+        { fail "Two different voice packs found. Keep both before updating. The old app is unchanged."; return 1; }
+      print "Local voice pack retained."
+    fi
     old=$tmp/old.app
     [[ ! -e $app ]] || mv "$app" $old || { fail "The old version could not be replaced."; return 1; }
     mv "$tmp/new/$name" "$app" || { [[ -e $old ]] && mv $old "$app"; fail "The new version could not be put in place, the old one is back."; return 1; }
