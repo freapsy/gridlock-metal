@@ -1,0 +1,74 @@
+namespace mesh
+
+// Curved corner bays over the pavement at the two ends of the avenue.
+// Keep the lower storey open to walkers. Use the same cylinder for collision.
+priv const N_ORIEL:i32=12
+
+priv fn bl_drum(mut q:Size,mut vs:[Vertex],mut ix:[u32],a:V3,b:V3,r:f32,end:f32,seg:i32,st:Finish) needs { Geometry } {
+    let count=seg.to_u64()
+    let nvtx=4*count+6
+    if q.v+nvtx<=vs.len() && q.i+12*count<=ix.len() {
+        let cmd=Command {op:4,skip:seg,a,b,c:zero(),d:zero(),st,xf:trans(zero())}
+        cylinder(cmd,a,b,r,end,true,mut q,mut vs,mut ix)
+    } else {q.v+=nvtx;q.i+=12*count}
+}
+priv fn bl_roundhouse(mut q:Size,mut vs:[Vertex],mut ix:[u32],s:NatureSite,t:NatureBounds,fine:bool,
+    mut items:[NatureItem],mut used:u64) needs { Geometry } {
+    let stone=finish(0xf0e3c9,14,0.77,0.0,0.0)
+    let brass=finish(0xb2874c,7,0.37,0.0,0.36)
+    let seam=finish(0x443b32,7,0.55,0.0,0.2)
+    for k in 0i32..2i32 {
+        let side=c_sign(k)
+        let east=side>0.0
+        let p=add(s.origin,v(side*76.0,4.0,-side*6.79))
+        // Columns stand in the kerb furniture strip. Centre ownership is
+        // independent of the drum across tile boundaries.
+        for j in 0i32..2i32 {
+            let foot=add(s.origin,v(side*(76.0+c_sign(j)*1.92),0.16,-side*4.74))
+            if !owns(t,foot) {continue}
+            let capital=add(foot,ny(3.34))
+            bl_drum(mut q,mut vs,mut ix,foot,add(foot,ny(0.47)),0.33,0.31,12,seam)
+            bl_drum(mut q,mut vs,mut ix,add(foot,ny(0.47)),capital,0.255,0.22,12,stone)
+            bl_drum(mut q,mut vs,mut ix,add(capital,ny(-0.41)),capital,0.27,0.52,12,stone)
+            if fine {
+                bl_drum(mut q,mut vs,mut ix,add(foot,ny(0.46)),add(foot,ny(0.53)),0.32,0.32,12,brass)
+                bl_drum(mut q,mut vs,mut ix,add(capital,ny(-0.47)),add(capital,ny(-0.38)),0.29,0.29,12,brass)
+            }
+            enqueue(mut items,mut used,N_ORIEL,add(foot,ny(1.67)),0.0,v(0.31,1.67,0.31),k.to_u32())
+        }
+        if !owns(t,p) {continue}
+        let r=if east {4.96f32} else {4.49f32}
+        let levels=if east {9i32} else {8i32}
+        let h=levels.to_f32()*3.4
+        let segments=if fine {40i32} else {24i32}
+        let frame=if east {stone} else {finish(0xcfaa79,14,0.73,0.0,0.0)}
+        let glass=finish(if east {0x746e64} else {0xae7a62},29,0.68,0.0,0.125)
+        bl_drum(mut q,mut vs,mut ix,add(p,ny(-0.56)),p,r-1.6,r,segments,frame)
+        bl_drum(mut q,mut vs,mut ix,p,add(p,ny(h)),r,r,segments,glass)
+        for floor in 0i32..levels+1 {
+            let at=add(p,ny(3.4*floor.to_f32()))
+            let lip=if east || floor==0 || floor==levels {0.33f32} else {0.10f32}
+            bl_drum(mut q,mut vs,mut ix,add(at,ny(-0.14)),add(at,ny(lip)),r+lip,r+lip,segments,frame)
+            if fine {
+                bl_drum(mut q,mut vs,mut ix,add(at,ny(-0.26)),add(at,ny(-0.144)),r+lip*0.76,r+lip*0.76,segments,seam)
+            }
+        }
+        let roof=add(p,ny(h+0.33))
+        let cap=finish(0x3b4e49,7,0.51,0.0,0.22)
+        if east {
+            bl_drum(mut q,mut vs,mut ix,roof,add(roof,ny(2.1)),r-0.42,r-0.42,segments,cap)
+            bl_drum(mut q,mut vs,mut ix,add(roof,ny(2.1)),add(roof,ny(2.36)),r-0.19,r-0.19,segments,brass)
+            bl_drum(mut q,mut vs,mut ix,add(roof,ny(2.36)),add(roof,ny(6.6)),0.10,0.046,8,seam)
+        } else {
+            // Bronze ribs on the west drum and a stepped copper lantern.
+            for j in 0u64..16u64 {
+                let b=add(p,scale(bearing(angle(j,16)),r+0.05))
+                stem(mut q,mut vs,mut ix,b,add(b,ny(h)),0.105,0.105,6,brass)
+            }
+            bl_drum(mut q,mut vs,mut ix,roof,add(roof,ny(3.40)),r,r*0.65,segments,cap)
+            bl_drum(mut q,mut vs,mut ix,add(roof,ny(3.40)),add(roof,ny(3.68)),r*0.71,r*0.71,segments,brass)
+            bl_drum(mut q,mut vs,mut ix,add(roof,ny(3.68)),add(roof,ny(5.5)),r*0.62,0.23,segments,cap)
+        }
+        enqueue(mut items,mut used,N_ORIEL,add(p,ny(h*0.5)),0.0,v(r,h*0.5+0.32,r),k.to_u32())
+    }
+}

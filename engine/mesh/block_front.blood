@@ -1,0 +1,160 @@
+namespace mesh
+
+// The vertical grid belongs to the breakable wall. Only emit mouldings over
+// contiguous runs of surviving masonry, never across a doorway or a breach.
+priv fn town_courses(mut m:Builder,mut out:[Command],w:CottagePlan,cells:[CottageCell],stone:Finish) {
+    for level in 0i32..w.storeys {
+        let row=level*w.courses
+        let y=row.to_f32()*w.dy
+        let i=0i32
+        while i<w.cols {
+            if c_at(w,cells,i,row)!=0 {i+=1; continue}
+            let start=i
+            i+=1
+            while i<w.cols && c_at(w,cells,i,row)==0 {i+=1}
+            let lo=start.to_f32()*w.u
+            let hi=i.to_f32()*w.u
+            m.st=c_tint(stone,if level==0 {0.64} else {0.88})
+            c_bar(mut m,mut out,w,lo,hi,y+0.002,y+0.154,-0.052,0.008)
+            m.st=stone
+            c_bar(mut m,mut out,w,lo,hi,y+0.15,y+0.205,-0.098,0.01)
+            if level>0 {
+                c_bar(mut m,mut out,w,lo,hi,y+0.055,y+0.087,-0.071,0.008)
+            }
+        }
+    }
+    for j in 0i32..w.storeys*w.courses {
+        if j%w.courses==0 {continue}
+        let y=j.to_f32()*w.dy
+        for side in 0i32..2i32 {
+            if c_at(w,cells,side*(w.cols-1),j)!=0 {continue}
+            let span=if j%2==0 {0.43f32} else {0.29f32}
+            let x=if side==0 {0.0f32} else {w.cols.to_f32()*w.u-span}
+            m.st=c_tint(stone,if j%3==0 {0.93} else {0.98})
+            c_bar(mut m,mut out,w,x,x+span,y+0.007,y+w.dy-0.007,-0.042,0.0)
+        }
+    }
+}
+
+// Shallow French balconies leave room for the footway and the shop awnings.
+priv fn town_rail(mut m:Builder,mut out:[Command],w:CottagePlan,x:f32,r:f32,y:f32,stone:Finish) {
+    m.st=c_tint(stone,0.85)
+    c_bar(mut m,mut out,w,x-0.18,r+0.18,y-0.14,y-0.045,-0.365,-0.014)
+    m.st=c_plain(0x282728,0.45)
+    for i in 0i32..9i32 {
+        let a=x-0.12+(r-x+0.24)*i.to_f32()/8.0
+        let t=if i%4==0 {0.019f32} else {0.010f32}
+        c_bar(mut m,mut out,w,a-t,a+t,y-0.05,y+0.48,-0.321,-0.294)
+        if i%8==0 { c_bar(mut m,mut out,w,a-t,a+t,y+0.435,y+0.48,-0.321,0.0) }
+    }
+    c_bar(mut m,mut out,w,x-0.14,r+0.14,y+0.034,y+0.063,-0.33,-0.285)
+    c_bar(mut m,mut out,w,x-0.14,r+0.14,y+0.326,y+0.35,-0.33,-0.285)
+    c_bar(mut m,mut out,w,x-0.15,r+0.15,y+0.44,y+0.49,-0.345,-0.27)
+}
+
+// The same window assignment is used by the live flower boxes and air units.
+@export("grid_block_fixture")
+pub fn block_fixture(lot:i32,part:i32,level:i32,bay:i32) -> i32 {
+    (lot*7+part*5+level*3+bay)%9
+}
+
+priv fn town_bay(mut m:Builder,mut out:[Command],w:CottagePlan,p:gridlock.BlockPiece,stone:Finish,shop:bool,rail:bool) {
+    let x=p.x.to_f32()*w.u
+    let r=(p.x+p.w).to_f32()*w.u
+    let y=p.y.to_f32()*w.dy
+    let h=(p.y+p.h).to_f32()*w.dy
+    let storefront=shop && p.y<2
+    let joinery=c_plain(if storefront {0x214033} else {0x373235},0.47)
+    for side in 0i32..2i32 {
+        let a=if side==0 {x-0.115} else {r}
+        m.st=if storefront {joinery} else {c_tint(stone,0.91)}
+        c_bar(mut m,mut out,w,a,a+0.115,y,h,-0.06,0.012)
+        m.st=if storefront {c_brass(0xbd9052)} else {stone}
+        c_bar(mut m,mut out,w,a+0.018,a+0.052,y,h,-0.083,-0.05)
+    }
+    m.st=stone
+    c_bar(mut m,mut out,w,x-0.143,r+0.143,h+0.112,h+0.19,-0.145,0.0)
+    if p.kind==2 {return}
+    m.st=joinery
+    c_bar(mut m,mut out,w,x,r,h-0.058,h,0.049,0.079)
+    c_bar(mut m,mut out,w,x,x+0.055,y,h,0.049,0.079)
+    c_bar(mut m,mut out,w,r-0.055,r,y,h,0.049,0.079)
+    if !p.pane_open {
+        // Use the existing shop reflection path for display windows only.
+        let n=sub(c_point(w,x,y,0.0),c_point(w,x,y,1.0))
+        m.st=finish(0x9fb0ae,22,0.04,0.0,if storefront {0.33} else {0.12})
+        c_face(mut m,mut out,c_point(w,x+0.055,y+0.055,0.12),c_point(w,r-0.055,y+0.055,0.12),
+            c_point(w,r-0.055,h-0.055,0.12),c_point(w,x+0.055,h-0.055,0.12),n)
+        m.st=joinery
+    }
+    if storefront {
+        c_bar(mut m,mut out,w,x,r,y-0.245,y+0.02,-0.07,0.04)
+        c_bar(mut m,mut out,w,x,r,h-0.372,h-0.325,0.042,0.087)
+        m.st=c_brass(0xd1a365)
+        c_bar(mut m,mut out,w,x,r,y-0.062,y-0.045,-0.081,-0.059)
+    } else {
+        c_bar(mut m,mut out,w,x,r,(y+h)*0.5-0.024,(y+h)*0.5+0.024,0.048,0.082)
+        m.st=stone
+        c_bar(mut m,mut out,w,x-0.14,r+0.14,y-0.075,y+0.005,-0.146,0.045)
+        if rail {
+            town_rail(mut m,mut out,w,x,r,y,stone)
+        }
+    }
+}
+
+@export("grid_block_front")
+pub fn block_front(w:CottagePlan,cells:[CottageCell],pieces:[gridlock.BlockPiece],lot:i32,front:i32,shop:bool,boards:bool,mut out:[Command]) -> i32 {
+    if !c_valid(w,cells) || w.part>=4 || w.cabin {return -1}
+    let m=mb_builder()
+    let stone=finish(if shop {0xc6b399} else {0xe3d6bc},14,0.79,0.0,0.0)
+    if !boards {town_courses(mut m,mut out,w,cells,stone)}
+    for i in 0u64..pieces.len() {
+        let p=pieces[i]
+        if p.part!=w.part || p.gone || (p.kind!=1 && p.kind!=2) {continue}
+        let level=p.y/w.courses
+        let fixture=block_fixture(lot,w.part,level,(p.x-3)/5)
+        let free=fixture!=1 && fixture!=6 && fixture!=3
+        let escape=w.storeys>2 && w.part==front && p.x<=8
+        let rail=level>0 && !boards && free && !escape
+        town_bay(mut m,mut out,w,p,stone,shop,rail)
+        if shop && p.w>2 && p.x==2 && c_at(w,cells,1,w.courses+1)==0 {
+            town_sign(mut m,mut out,w,w.u*1.5)
+        }
+    }
+    m.count.to_i32()
+}
+
+// Double-sided enamel shop medallion. The mounting plate is held by
+// masonry, independently of the adjacent glass and awning.
+priv fn town_sign(mut m:Builder,mut out:[Command],w:CottagePlan,x:f32) {
+    let edge=c_brass(0xc39653)
+    let enamel=c_plain(if w.storeys==1 {0x214738} else {0x7d2827},0.34)
+    let ink=c_plain(0xffedbf,0.44)
+    m.st=c_plain(0x282625,0.36)
+    c_bar(mut m,mut out,w,x-0.09,x+0.09,2.77,3.20,-0.10,0.01)
+    c_bar(mut m,mut out,w,x-0.037,x+0.037,3.075,3.15,-1.21,-0.05)
+    mb_cyl(mut m,mut out,c_point(w,x,2.81,-0.08),c_point(w,x,3.1,-0.54),0.025,0.025,7,true)
+    c_bar(mut m,mut out,w,x-0.03,x+0.03,2.88,3.1,-0.817,-0.765)
+    let y=2.585f32
+    let d= -0.79f32
+    m.st=edge
+    mb_cyl(mut m,mut out,c_point(w,x-0.063,y,d),c_point(w,x+0.063,y,d),0.365,0.365,32,true)
+    m.st=enamel
+    mb_cyl(mut m,mut out,c_point(w,x-0.07,y,d),c_point(w,x+0.07,y,d),0.335,0.335,32,true)
+    for side in 0i32..2i32 {
+        let a=x+c_sign(side)*0.073
+        let n=sub(c_point(w,x+c_sign(side),y,d),c_point(w,x,y,d))
+        m.st=ink
+        for i in 0i32..3i32 {
+            let at=d+(i-1).to_f32()*0.147
+            let h=if i==1 {0.142f32} else {0.081f32}
+            c_face(mut m,mut out,c_point(w,a,y+h,at),c_point(w,a,y,at-0.062),
+                c_point(w,a,y-h,at),c_point(w,a,y,at+0.062),n)
+        }
+        m.st=edge
+        for i in 0i32..2i32 {
+            let b=y+c_sign(i)*0.189
+            c_bar(mut m,mut out,w,a-0.005,a+0.005,b-0.011,b+0.011,d-0.176,d+0.176)
+        }
+    }
+}

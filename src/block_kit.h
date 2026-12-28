@@ -119,6 +119,22 @@ void blockTown(const Rect &t, bool fine) {
   // This dispatch table mirrors the N_* IDs in engine/mesh/nature_tile.blood.
   for (const auto &item : natureTile(mesh,{t.x0,t.x1,t.z0,t.z1},fine)) {
     const vec3 p=worldPoint(item.p), h=worldPoint(item.half);
+    if (item.kind==9 || item.kind==10) {
+      solidBox(p-h,p+h,SF_CONCRETE);
+      continue;
+    }
+    if (item.kind==12) {
+      solid(SOL_CYL,{p.x,0,p.z},{h.x,0,h.z},0,p.y-h.y,p.y+h.y,p.y+h.y,SF_CONCRETE,true);
+      continue;
+    }
+    if (item.kind==11) {  // Blood places the panel, Kit owns the packed lettering atlas.
+      if(item.seed<tFascia.size()) {
+        const vec3 along{h.x,0,0}, up{0,h.y,0};
+        m.st=S(vec3{.82f,.82f,.82f},M_SIGN,.5f,.05f,1);
+        m.quadUV(p-along-up,p+along-up,p+along+up,p-along+up,tFascia[item.seed]);
+      }
+      continue;
+    }
     if (item.kind==8) {
       solid(SOL_CYL,{p.x,0,p.z},{h.x,0,h.z},0,0,p.y+h.y,p.y+h.y,SF_WOOD,true);
       continue;

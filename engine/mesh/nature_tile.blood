@@ -36,13 +36,19 @@ priv fn enqueue(mut items: [NatureItem],mut used: u64,kind: i32,p: V3,yaw: f32,h
 }
 
 priv fn street_trees(mut q: Size,mut vs: [Vertex],mut ix: [u32],s: NatureSite,t: NatureBounds,mut items: [NatureItem],mut used: u64) needs { Geometry } {
-    for i in 0u32..12u32 {
-        let x = -74.0+13.0*i.to_f32()
-        let sign = if i%2==0 { -1.0f32 } else { 1.0f32 }
-        if sign<0.0 && absolute(x-s.side)<7.0 { continue }
-        let p = add(s.origin,v(x,0.0,sign*4.9))
+    // Two staggered rows. Keep the corner, utility poles, food cart, hydrants,
+    // doors and the accessible strip of pavement clear.
+    let north=[-74.0f32,-61.0,-48.0,-38.5,-20.4,-10.0,4.0,24.0,30.0,44.0,56.0,69.0]
+    let south=[-73.0f32,-61.0,-50.0,-35.0,-21.0,-9.0,2.0,16.0,31.0,43.0,56.0,69.0]
+    let leaves=[0x8c973cu32,0xad9638,0x829c46,0x9ca647,0xc19a46,0x829342,0x9fa145]
+    for i in 0u32..24u32 {
+        let j=(i/2).to_u64()
+        let x=if i%2==0 {north[j]} else {south[j]}
+        let z=if i%2==0 {-5.04f32} else {5.04f32}
+        let p=add(s.origin,v(x,0.16,z))
         if owns(t,p) {
-            kerb_tree(mut q,mut vs,mut ix,p,6.5+(i%3).to_f32(),tint(0x9a7a2c+0x140a00*(i%3)),900+i)
+            let h=7.6+((i*3)%5).to_f32()*0.43
+            kerb_tree(mut q,mut vs,mut ix,p,h,tint(leaves[(i%7).to_u64()]),900+i)
             enqueue(mut items,mut used,N_STREET_TREE,p,0.0,v(0.16,3.0,0.16),0)
         }
     }
@@ -100,7 +106,7 @@ priv fn perimeter(mut q: Size, mut vs: [Vertex], mut ix: [u32],s: NatureSite,t: 
         let x = if i%4<2 { sign*(s.hx-d) } else { l*(s.hx-3.0) }
         let z = if i%4<2 { l*(s.hz-3.0) } else { sign*(s.hz-d) }
         let p = add(s.origin,v(x,0.0,z))
-        if !owns(t,p) || absolute(z)<s.walk+3.0 || (z<0.0 && absolute(x-s.side)<7.0) { continue }
+        if !owns(t,p) || avenue_reserved(x,z) || absolute(z)<s.walk+3.0 || (z<0.0 && absolute(x-s.side)<7.0) { continue }
         let u = gridlock.rng_seed(1083+i)
         let h = nr(mut u,1.4,5.3)
         if i%3!=0 || h<2.2 {
@@ -134,7 +140,7 @@ priv fn scatter(mut q: Size, mut vs: [Vertex], mut ix: [u32],s: NatureSite,t: Na
         let a = nt(mut g)
         let p = add(s.origin,v(x,0.0,z))
         if !owns(t,p) || absolute(z)<s.walk+1.0 || (absolute(x-s.side)<5.0 && z<0.0) { continue }
-        if occupied(x,z,houses) { continue }
+        if occupied(x,z,houses) || avenue_reserved(x,z) { continue }
         let edge = smaller(s.hx-absolute(x),s.hz-absolute(z))
         if a<0.10 || (edge<16.0 && a<0.35) {
             let w = nr(mut g,0.7,1.5)
@@ -165,6 +171,9 @@ pub fn grid_nature_tile(s: NatureSite,t: NatureBounds,houses: [NatureBounds],fin
     let q = Size { code:0,v:0,i:0 }
     used = 0
     street_trees(mut q,mut vs,mut ix,s,t,mut items,mut used)
+    avenue_buildings(mut q,mut vs,mut ix,s,t,fine,mut items,mut used)
+    bl_roundhouse(mut q,mut vs,mut ix,s,t,fine,mut items,mut used)
+    street_edges(mut q,mut vs,mut ix,s,t)
     if owns(t,add(s.origin,pond())) {
         pond_basin(mut q,mut vs,mut ix,s.origin,fine)
         if fine { pond_edge(mut q,mut vs,mut ix,s.origin) }

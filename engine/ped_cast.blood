@@ -52,7 +52,12 @@ pub fn ped_cast(mut g: Rng, k: PedDistrict, occupied: [bool]) -> PedCast {
     let draw = rng_f(mut g)
     if k.block {
         assert occupied.len() == 10
-        return ped_town(mut g, occupied, k.lateral)
+        for used in occupied {
+            if !used {return ped_town(mut g, occupied, k.lateral)}
+        }
+        // All named residents are here. Visitors get independent clothes and pace.
+        let role=if draw<0.24 {CAST_CLERK} else if draw<0.37 {CAST_TOURIST} else {0}
+        return PedCast {role, speed:rng_range(mut g,1.04,1.52), lateral:k.lateral}
     }
     PedCast { role: ped_role(k, draw), speed: rng_range(mut g, 1.05, 1.62),
               lateral: clamp(k.lateral, k.low, k.high) }
@@ -136,4 +141,11 @@ test "the only free resident is found after wrapping around the list" {
     let occupied = [true, true, true, true, false, true, true, true, true, true]
     let plan = ped_town(mut g, occupied, 1.4)
     assert plan.town == 4 && plan.speed == 1.1 && plan.lateral == 1.4
+}
+
+test "visitors do not clone a resident when the block is full" {
+    let g=rng_seed(45)
+    let k=PedDistrict {district:0,kind:0,x:0.0,hour:15.0,lateral:0.0,low: -0.5,high:0.5,block:true}
+    let occupied=[true;10]
+    assert ped_cast(mut g,k,occupied).town== -1
 }

@@ -330,6 +330,7 @@ struct Game {
     if(!gSmallBlock) {
       traffic.step(DT, hero.p);
       lots.step(hero.p);
+      if(gBlock) block.drive(DT);
     }
     police.step(DT);
     const vec3 priorPosition=hero.p, priorVelocity=hero.v;
@@ -628,6 +629,7 @@ struct Game {
       R.glassy.clear();
       R.fades.clear();
     } else W.draw(v.eye, norm(v.at - v.eye));
+    R.blockLight=gBlock && !gSmallBlock;
     R.natureWater = gBlock && !gSmallBlock ? Hamlet::natureWater(v.eye,R.grade) : mesh_NatureWater{};
     if(!gSmallBlock) turf.draw(v.eye);
     lanternLights(v.eye);

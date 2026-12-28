@@ -607,7 +607,7 @@ struct BlockTown {
           for (int x = 3, k = 0; x + 3 < cols(h, part); x += 5, k++) {
             const int w = cell(home[n], h, part, x, s * Hamlet::ST + 4);
             if (w < 0 || home[n].p[w].k != WINDOW || home[n].p[w].h != 5) continue;
-            const int pick = (n * 7 + part * 5 + s * 3 + k) % 9;
+            const int pick = bloodCall<grid_block_fixture>(n,part,s,k);
             if (pick == 1 || pick == 6) hang(FLOWERS + pick % 2, part, (x + 1) * U, s, 3 * V - .06f, {.25f, .32f, .18f});
             if (pick == 3) hang(COOLER, part, (x + 1) * U, s, 3 * V + .03f, {.6f, .6f, .58f});
           }
@@ -720,7 +720,7 @@ struct BlockTown {
   static constexpr int LOT = 10;
   void park() {  // ten cars, no two alike
     static const struct { int kind; float x, z, yaw; unsigned col; } L[LOT] = {{VK_CLASSIC, -44, -3.2f, 0, 0xe0b23a}, {VK_MUSCLE, -18, -3.2f, 0, 0x7a1512}, {VK_VAN, -33, 3.2f, PI, 0xd8d6d0}, {VK_SEDAN, -3, 3.2f, PI, 0x2c3a4c},
-      {VK_POLICE, 24, -3.2f, 0, 0x101418}, {VK_SPORT, 38, -3.2f, 0, 0x8c1210}, {VK_SUV, 10, 3.2f, PI, 0x23382c}, {VK_COMPACT, 30, 3.2f, PI, 0x8a9aa2}, {VK_CIVIC, 14.5f, -24, -PI / 2, HONDA_RED}, {VK_TRUCK, 48, 3.1f, PI, 0x3c5a7a}};
+      {VK_POLICE, 24, -3.2f, 0, 0x101418}, {VK_SPORT, 38, -3.2f, 0, 0x8c1210}, {VK_SUV, 10, 3.2f, PI, 0x23382c}, {VK_COMPACT, 30, 3.2f, PI, 0x8a9aa2}, {VK_CIVIC, 14.5f, -24, -PI / 2, HONDA_RED}, {VK_TRUCK, 10.96f, -39, PI / 2, 0x3c5a7a}};
     for (auto &c : cars.v)
       if (c.on && Hamlet::inside(c.p.x, c.p.z)) c.on = false;
     if(gSmallBlock) {
@@ -729,6 +729,67 @@ struct BlockTown {
       return;
     }
     for (auto &q : L) cars.spawn(q.kind, {Hamlet::CX + q.x, NJ_Y + .12f, Hamlet::CZ + q.z}, q.yaw, VM_PARKED, rgb(q.col));
+  }
+  // Road decisions and the path live in Blood. Never retake a car after impact,
+  // entry or a slot change. Use the same wheel, engine and pose code as the city.
+  struct LocalCar { int id=-1; uint32_t gen=0; };
+  gridlock_BlockDriver route[4]{};
+  LocalCar moving[4]{};
+  void drivePose(Vehicle &c,const gridlock_BlockDriver &a,float dt) {
+    auto axle=[&](float x)->gridlock_DynamicsVec {
+      return {Hamlet::CX+a.x+x*a.dx,NJ_Y+.02f,Hamlet::CZ+a.z+x*a.dz};
+    };
+    const gridlock_TrafficPose pose{axle(c.s().axF),axle(c.s().axR),NJ_Y+.02f,NJ_Y+.02f,
+      0,0,a.along,a.speed,0,a.accel,2.25f,0,0,DR_CIVIL};
+    const int lights=(a.brake?VL_BRAKE:0)|((gEnv.hour<6.5f||gEnv.hour>18.6f||gEnv.rain>.3f)?VL_HEAD:0);
+    Traffic::applyPose(c,pose,dt,a.steer,-1,lights);
+  }
+  void startDrivers() {
+    static const int kind[]={VK_COMPACT,VK_CIVIC,VK_S2000,VK_COMPACT};
+    static const unsigned tint[]={0x266383,0xdfd7bf,0xb3311e,0xd39826};
+    if(!bloodCall<grid_block_drivers>(route,std::size(route))) std::abort();
+    for(size_t j=0;j<std::size(route);++j) {
+      auto &a=route[j];
+      int i=cars.spawn(kind[j],{Hamlet::CX+a.x,NJ_Y+.02f,Hamlet::CZ+a.z},0,VM_RAIL,rgb(tint[j]));
+      if(i<0) continue;
+      auto &c=cars.v[i];
+      moving[j]={i,c.gen};
+      for(auto &wheel:c.contact) wheel=true;
+      drivePose(c,a,0);
+    }
+  }
+  void stopDrivers() {
+    for(auto &m:moving) {
+      if(m.id>=0 && cars.v[m.id].gen==m.gen && cars.v[m.id].mode==VM_RAIL && cars.v[m.id].driver==DR_CIVIL) cars.remove(m.id);
+      m={};
+    }
+  }
+  void drive(float dt) {
+    gridlock_BlockObstacle obs[VEH_MAX+NPC_N+1];
+    size_t n=0;
+    auto add=[&](vec3 p,vec3 vel,float rx,float rz,int id) {
+      if(fabsf(p.z-Hamlet::CZ)<7 && fabsf(p.y-NJ_Y)<1.9f && fabsf(p.x-Hamlet::CX)<84)
+        obs[n++]={p.x-Hamlet::CX,p.z-Hamlet::CZ,vel.x,vel.z,rx,rz,id};
+    };
+    if(hero.veh<0) add(hero.p,hero.v,.4f,.4f,-1);
+    for(const auto &person:life.npc) if(person.on) add(person.p,person.v,.34f,.34f,-1);
+    for(const auto &c:cars.v) if(c.on) {
+      const auto f=c.fwd(),h=c.s().half;
+      add(c.p,c.v,fabsf(f.x)*h.x+fabsf(f.z)*h.z,fabsf(f.z)*h.x+fabsf(f.x)*h.z,c.id);
+    }
+    for(size_t j=0;j<std::size(route);++j) {
+      auto &m=moving[j];
+      if(m.id<0) continue;
+      auto &c=cars.v[m.id];
+      if(!c.on || c.gen!=m.gen || c.mode!=VM_RAIL) {m={}; continue;}
+      if(c.driver!=DR_CIVIL || c.stolen || c.wrecked || c.crew<=0 || c.fireT>0) {
+        c.mode=VM_SIM;
+        if(c.driver!=DR_PLAYER) c.in.hand=true;
+        m={}; continue;
+      }
+      bloodCall<grid_block_drive>(&route[j],m.id,c.s().half.x,c.s().half.z,dt,obs,n);
+      drivePose(c,route[j],dt);
+    }
   }
   void walkways() {
     if (paths) return;
@@ -948,7 +1009,8 @@ struct BlockTown {
     floorDirty=false;
   }
 
-  void cottageLayer(Home &a,const Hamlet::House &h,int part) {
+  void architecturalLayer(Home &a,int lot,int part,Mesh *trim=nullptr) {
+    const auto &h=Hamlet::HOUSE[lot];
     const auto layer=a.layers[part];
     const mesh_CottagePlan plan{part,layer.width,layer.height,h.n,Hamlet::ST,h.nx*Hamlet::U,h.nz*Hamlet::U,
       Hamlet::U,Hamlet::V,deep(part),FU,FT,PITCH,EAVE,VERGE,h.plaster,h.paint,gSmallBlock.load()};
@@ -961,6 +1023,8 @@ struct BlockTown {
     }
     std::vector<mesh_Command> cmd(2048);
     auto generate=[&](){
+      if(trim)
+        return bloodCall<grid_block_front>(&plan,cells.data(),cells.size(),pieces.data(),pieces.size(),lot,h.front,h.shop,h.skin==2,cmd.data(),cmd.size());
       if(gSmallBlock && (part<4 || part==6))
         return bloodCall<grid_cabin_arch>(&plan,cells.data(),cells.size(),pieces.data(),pieces.size(),cmd.data(),cmd.size());
       return bloodCall<grid_cottage_arch>(&plan,cells.data(),cells.size(),pieces.data(),pieces.size(),cmd.data(),cmd.size());};
@@ -969,6 +1033,14 @@ struct BlockTown {
     if (size_t(count)>cmd.size()) {
       cmd.resize(count);
       if (generate()!=count) std::abort();
+    }
+    if(trim) {
+      // The layer is rebuilt after damage. Merge the trim into that same
+      // mesh before soot shading, with no extra instances or per-frame work.
+      if(count) Hamlet::appendNature(*trim,[&](auto... buffers) {
+        return bloodCall<grid_mesh_build>(cmd.data(),count,buffers...);
+      },size_t(count)*24);
+      return;
     }
     Cottage::upload(a.g[part],[&](mesh_Vertex *v,size_t nv,uint32_t *idx,size_t ni){
       return bloodCall<grid_mesh_build>(cmd.data(),count,v,nv,idx,ni);
@@ -981,10 +1053,11 @@ struct BlockTown {
   void picture(int n, int part) {
     const Hamlet::House &h = Hamlet::HOUSE[n];
     Home &a = home[n];
-    if (n==Cottage::HOUSE) return cottageLayer(a,h,part);
+    if (n==Cottage::HOUSE) return architecturalLayer(a,n,part);
     Mesh o;
     MB m(&o);
     if (part < Hamlet::WALLS) walls(m, h, a, part, n); else floors(m, h, a, part, n), gable(h, part) ? gables(m, h, a, part, n) : void();
+    if (part<4) architecturalLayer(a,n,part,&o);
     if (a.hurt)  // the soot of the pieces round it, run together smoothly
       for (Vtx &v : o.v) {
         const bool wall = part < Hamlet::WALLS;
@@ -1096,9 +1169,7 @@ struct BlockTown {
       for (int i = 1; i < q.w / 2; i++) bar(x0 + (x1 - x0) * i / (q.w / 2) - .025f, x0 + (x1 - x0) * i / (q.w / 2) + .025f, y0, y1, .08f, .16f);
       m.st = S(0x9fb0ae, M_PANE, .04f, 0, .10f);
       Rng g(q.i * 91 + q.j * 7 + part);
-      if (!q.open)
-        face(m, P(x0 + f, y0 + f, .12f), P(x1 - f, y0 + f, .12f), P(x1 - f, y1 - f, .12f), P(x0 + f, y1 - f, .12f), out);
-      else  // splinters stay in the putty
+      if (q.open)  // splinters stay in the putty. Blood owns intact glazing.
         for (int i = 0; i < 7 * q.w; i++) {
           const float u = g.f(), L = g.r(.04f, .24f), w = g.r(.03f, .09f);
           const bool side = i & 1;
@@ -1420,6 +1491,7 @@ struct BlockTown {
   void start(bool small=false) {
     if (!gBlock) war.stop(), war.pack();
     police.clear();
+    stopDrivers();
     gSmallBlock=small;
     gBlock = true;
     if(small && Cottage::HOUSE!=Hamlet::HOUSES-1) std::abort();
@@ -1452,11 +1524,15 @@ struct BlockTown {
       Rng rng(110);
       int i=life.hire(citizenLook(rng),at(s.walker),s.face);
       if(i>=0) life.npc[i].dir=yawDir(s.face);
-    } else player.toFoot({Hamlet::CX - 8, NJ_Y + .02f, Hamlet::CZ + 1}, PI);
+    } else {
+      startDrivers();
+      player.toFoot({Hamlet::CX - 11.6f, Hamlet::BASE+.02f, Hamlet::CZ + 5.65f}, PI+.29f);
+    }
     mcam.yaw = hero.yaw, mcam.pitch = 0;
   }
   void stop(bool quit = false) {
     if (!gBlock) return;
+    stopDrivers();
     if(gSmallBlock.exchange(false)) {
       gEnv.hour=oldHour; gEnv.rain=oldRain; gEnv.wet=oldWet; gEnv.fog=oldFog;
       for(int i=0;i<NPC_N;++i) if(life.npc[i].on) life.drop(i);

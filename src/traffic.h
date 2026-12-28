@@ -1227,8 +1227,12 @@ inline void Traffic::sync(int i, float dt) {
   };
   const gridlock_TrafficPose pose{NightTrafficMap::point(a.F), NightTrafficMap::point(a.T),
       ground(a.F), ground(a.T), a.dive, a.roll, a.s, a.v, a.back_, a.acc, a.A, a.halt, a.haltT, a.drv};
-  const gridlock_TrafficChassis chassis{sp.axF, sp.axR, sp.track, suspTravel(a.kind), SUSP_REST,
-      axleOf(c.kind, false).R, axleOf(c.kind, true).R, sp.cls == VC_CAR, a.kind == VK_BUS || a.kind == VK_TRUCK};
+  applyPose(c,pose,dt,a.steer,a.plan[0],a.lights);
+}
+inline void Traffic::applyPose(Vehicle &c,const gridlock_TrafficPose &pose,float dt,float steer,int lane,int lights) {
+  const VehSpec &sp=c.s();
+  const gridlock_TrafficChassis chassis{sp.axF, sp.axR, sp.track, suspTravel(c.kind), SUSP_REST,
+      axleOf(c.kind, false).R, axleOf(c.kind, true).R, sp.cls == VC_CAR, c.kind == VK_BUS || c.kind == VK_TRUCK};
   gridlock_TrafficBody body{};
   for (int w = 0; w < 4; ++w) body.spin[w] = c.spin[w];
   body.rpm = c.rpm;
@@ -1238,11 +1242,11 @@ inline void Traffic::sync(int i, float dt) {
   c.q = {body.rotation.x, body.rotation.y, body.rotation.z, body.rotation.w};
   c.v = {body.velocity.x, body.velocity.y, body.velocity.z};
   c.w = {};
-  c.steer = a.steer;
+  c.steer = steer;
   c.in = VehCtl();
-  c.lane = a.plan[0];
+  c.lane = lane;
   c.laneS = body.lane_position;
-  c.lights = a.lights;
+  c.lights = lights;
   c.driver = body.driver;
   c.thr = body.throttle;
   c.idle = 0;

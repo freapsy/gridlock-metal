@@ -10,25 +10,91 @@ static bool validMesh(const Mesh &mesh) {
         !std::isfinite(v.uv.x) || !std::isfinite(v.uv.y)) return false;
   return true;
 }
+static bool facadeChecks() {
+  using namespace Hamlet;
+  mesh_CottagePlan plan{0,16,20,2,ST,16*U,16*U,U,V,T,.9f,.12f,.4f,.3f,.3f,0,0,false};
+  mesh_CottageCell cells[320];
+  for(auto &cell:cells) cell={-2,0};
+  gridlock_BlockPiece window{1,0,3,12,2,5};
+  mesh_Command cmd[96];
+  auto trim=[&] {
+    return bloodCall<grid_block_front>(&plan,cells,std::size(cells),&window,1u,2,1,false,false,cmd,std::size(cmd));
+  };
+  int intact=trim();
+  if(intact<=0 || intact>int(std::size(cmd))) return false;
+  window.pane_open=true;
+  if(trim()!=intact-1) return false; // only the glass quad disappears
+  window.gone=true;
+  if(trim()!=0) return false;
+  cells[3].kind=0;
+  if(trim()<=0) return false;
+  cells[3].kind=-2;
+  return trim()==0;
+}
 static bool natureChecks() {
+  if(!facadeChecks()) return false;
   using namespace Hamlet;
   // Stream all four quadrants with the same boundary conventions as the game.
   for (bool fine : {false,true}) {
-    int count[9]={},water=0;
+    int count[13]={},water=0,columns=0;
+    std::vector<mesh_NatureBounds> infill;
+    std::vector<mesh_NatureItem> crowns, towers;
+    std::vector<mesh_V3> street;
     for (int i=0;i<2;++i) for (int j=0;j<2;++j) {
       Mesh mesh;
       const mesh_NatureBounds tile{CX+HX*(i-1),CX+HX*i,CZ+HZ*(j-1),CZ+HZ*j};
       const auto items=natureTile(mesh,tile,fine);
       for (const auto &a : items) {
-        if (a.kind<1 || a.kind>8 || a.p.x<tile.x0 || a.p.x>=tile.x1 || a.p.z<tile.z0 || a.p.z>=tile.z1) return false;
+        if (a.kind<1 || a.kind>12 || a.p.x<tile.x0 || a.p.x>=tile.x1 || a.p.z<tile.z0 || a.p.z>=tile.z1) return false;
         ++count[a.kind];
+        if (a.kind==12) {
+          if (a.half.x!=a.half.z || a.half.x<=0) return false;
+          if (a.half.y<2) {
+            ++columns;
+            const float edge=std::abs(a.p.z-CZ);
+            if (edge-a.half.z<=ROAD || edge+a.half.z>5.1f || std::abs(std::abs(a.p.x-CX)-76)<1.5f) return false;
+          } else if(a.p.y-a.half.y<NJ_Y+3.5f) return false;
+        }
+        if (a.kind==10 && std::abs(a.p.y+a.half.y-BASE)>.001f) return false;
+        if (a.kind==11 && (a.half.x*(a.p.z-CZ)>=0 || a.half.y<=0)) return false;
+        if (a.kind==9) {
+          const float x=a.p.x-CX, z=a.p.z-CZ;
+          const mesh_NatureBounds b{x-a.half.x,x+a.half.x,z-a.half.z,z+a.half.z};
+          if (a.half.x<=0 || a.half.z<=0 || a.half.y<=0) return false;
+          if (a.p.y-a.half.y>NJ_Y+.001f) {
+            crowns.push_back(a);
+            continue;
+          }
+          if (std::abs(a.p.y-a.half.y-NJ_Y)>.001f) return false;
+          towers.push_back(a);
+          if (std::abs(z)-a.half.z<WALK || (z<0 && std::abs(x-SIDE_X)-a.half.x<4.4f)) return false;
+          auto overlaps=[&](mesh_NatureBounds w) {
+            return w.x1>b.x0 && w.x0<b.x1 && w.z1>b.z0 && w.z0<b.z1;
+          };
+          for(const auto &h:HOUSE) if(overlaps({h.x,h.x+h.nx*U,h.z,h.z+h.nz*U})) return false;
+          for(auto w:infill) if(overlaps(w)) return false;
+          infill.push_back(b);
+        }
+        if(a.kind==8){
+          const float x=a.p.x-CX,z=a.p.z-CZ;
+          if(std::abs(a.p.y-BASE)>.001f || std::abs(z)<ROAD+.65f || std::abs(z)>WALK-.65f) return false;
+          if(z<0 && std::abs(x-SIDE_X)<4.4f) return false;
+          for(auto p:street) if(std::abs(p.z-a.p.z)<.1f && std::abs(p.x-a.p.x)<5.f) return false;
+          street.push_back(a.p);
+        }
       }
       if (!validMesh(mesh)) return false;
       for (const auto &v : mesh.v) if (v.m[0]==M_WATER) ++water;
     }
     fprintf(stderr,"Nature fine=%d: %d water vertices, %d trunks, %d logs, %d reeds, %d street trees\n",
             fine,water,count[1],count[4],count[7],count[8]);
-    if (water!=(fine ? 216 : 72)*7 || count[8]!=12) return false;
+    if (water!=(fine ? 216 : 72)*7 || count[8]!=24 || towers.size()!=16 || crowns.size()!=10 || count[10]!=9 || count[11]!=8 || count[12]!=6 || columns!=4) return false;
+    for(const auto &c:crowns) {
+      int matches=0;
+      for(const auto &a:towers) if (a.seed==c.seed && a.p.x==c.p.x && a.p.z==c.p.z &&
+          a.half.x>c.half.x && a.half.z>c.half.z && std::abs((c.p.y-c.half.y)-(a.p.y+a.half.y))<.001f) ++matches;
+      if(matches!=1) return false;
+    }
     if (fine && (count[1]<9 || count[3]!=1 || count[4]!=3 || count[5]!=12 || count[6]!=14 || count[7]!=9)) return false;
     if (!fine) for (int k=1;k<8;++k) if (count[k]) return false;
   }

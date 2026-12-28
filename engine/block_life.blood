@@ -1,0 +1,119 @@
+namespace gridlock
+
+// Two kerb lanes remain parked. The centre lanes join in the clear
+// turning bays, so a car can be followed for any number of laps.
+priv const BL_RADIUS:f32 = 2.55
+priv const BL_END:f32 = 70.0
+priv const BL_HALF:f32 = 140.0 + 2.55 * 3.14159265
+@derive(Copy) @repr(C) pub struct BlockDriver {
+    along:f32, speed:f32, cruise:f32, x:f32=0.0, z:f32=0.0, dx:f32=1.0, dz:f32=0.0
+    brake:bool=false, steer:f32=0.0, accel:f32=0.0
+}
+@derive(Copy) @repr(C) pub struct BlockObstacle {
+    x:f32, z:f32, vx:f32, vz:f32, rx:f32, rz:f32, id:i32
+}
+priv fn bl_path(mut a:BlockDriver) needs { FpsTrig } {
+    let second=a.along>=BL_HALF
+    let s=if second {-1.0f32} else {1.0f32}
+    let u=if second {a.along-BL_HALF} else {a.along}
+    if u>=140.0 {
+        let p=FpsTrig.pair((u-140.0)/BL_RADIUS)
+        a.x=s*(BL_END+BL_RADIUS*p.s)
+        a.z=s*BL_RADIUS*p.c
+        a.dx=s*p.c
+        a.dz= -s*p.s
+        a.steer= -0.62
+    } else {
+        let x=u-BL_END
+        let t=clamp((traffic_flow_abs(x)-52.0)/18.0,0.0,1.0)
+        let bend=t*t*(3.0-2.0*t)
+        let slope=(BL_RADIUS-1.08)*t*(1.0-t)/3.0
+        a.x=s*x
+        a.z=s*(1.08+(BL_RADIUS-1.08)*bend)
+        a.dx=s*(1.0-0.5*slope*slope)
+        a.dz=if x<0.0 {-s*slope} else {s*slope}
+        a.steer=0.0
+    }
+}
+@export("grid_block_drivers")
+pub fn block_drivers(mut drivers:[BlockDriver]) -> bool needs { FpsTrig } {
+    if drivers.len()!=4 {return false}
+    let starts=[31.0f32,98.0,169.0,259.0]
+    let speeds=[7.2f32,8.2,7.8,7.0]
+    for i in 0u64..4u64 {
+        let a=BlockDriver {along:starts[i],speed:speeds[i],cruise:speeds[i]}
+        bl_path(mut a)
+        drivers[i]=a
+    }
+    true
+}
+
+// Brake on a projected crossing and keep a bumper gap even at a standstill.
+// Distances use the current car's footprint, not the camera or the frame rate.
+@export("grid_block_drive")
+pub fn block_drive(mut a:BlockDriver,id:i32,nose:f32,width:f32,dt:f32,obstacles:[BlockObstacle]) needs { FpsTrig, Math } {
+    let desired=minf(a.cruise,Math.sqrt(4.84+5.0*maxf(0.0,BL_END-traffic_flow_abs(a.x))))
+    if a.x>0.0 && a.x<20.0 {desired=minf(desired,5.6)}
+    let limit=99.0f32
+    for o in obstacles {
+        if o.id==id {continue}
+        let x=o.x-a.x
+        let z=o.z-a.z
+        let gap=x*a.dx+z*a.dz
+        if gap<=0.0 || gap>22.0 {continue}
+        let lateral=z*a.dx-x*a.dz
+        let ax=traffic_flow_abs(a.dx)
+        let az=traffic_flow_abs(a.dz)
+        let free=gap-nose-o.rx*ax-o.rz*az
+        let margin=width+o.rx*az+o.rz*ax+0.055
+        let across=o.vz*a.dx-o.vx*a.dz
+        let look=clamp(free/maxf(a.speed,2.0),0.0,1.5)
+        let future=lateral+across*look
+        if traffic_flow_abs(lateral)>margin && traffic_flow_abs(future)>margin && lateral*future>0.0 {continue}
+        let follow=maxf(0.0,o.vx*a.dx+o.vz*a.dz)
+        limit=minf(limit,maxf(0.0,free-0.32))
+        let room=maxf(0.0,free-1.05-a.speed*0.42)
+        desired=minf(desired,Math.sqrt(follow*follow+7.0*room))
+    }
+    let old=a.speed
+    a.speed=clamp(desired,maxf(0.0,old-6.2*dt),old+2.25*dt)
+    if a.speed*dt>limit {a.speed=limit/dt}
+    a.accel=(a.speed-old)/dt
+    a.brake=a.accel< -0.4 || a.speed<0.2
+    a.along+=a.speed*dt
+    if a.along>=BL_HALF*2.0 {a.along-=BL_HALF*2.0}
+    bl_path(mut a)
+}
+
+test "block driver yields for a crossing, then resumes without a jump" {
+    provide { Math, FpsTrig } {
+        let a=BlockDriver {along:43.0,speed:7.0,cruise:7.0}
+        bl_path(mut a)
+        let obs=[BlockObstacle {x: -15.0,z:1.08,vx:0.0,vz:0.0,rx:0.34,rz:0.34,id: -1}]
+        for k in 0i32..240 {block_drive(mut a,1,2.0,0.86,0.01667,obs)}
+        assert a.speed==0.0 && a.x< -17.5 && a.x> -21.0
+        obs[0].z=5.0
+        for k in 0i32..480 {
+            let prev=a.x
+            block_drive(mut a,1,2.0,0.86,0.01667,obs)
+            assert traffic_flow_abs(a.x-prev)<0.14
+        }
+        assert a.x>8.0
+    }
+}
+
+test "turns stay inside the asphalt and close continuously" {
+    provide { Math, FpsTrig } {
+        let a=BlockDriver {along:0.0,speed:3.0,cruise:7.0}
+        bl_path(mut a)
+        for k in 1i32..3002 {
+            let x=a.x
+            let z=a.z
+            a.along=k.to_f32()*0.10
+            if a.along>=BL_HALF*2.0 {a.along-=BL_HALF*2.0}
+            bl_path(mut a)
+            assert traffic_flow_abs(a.z)+traffic_flow_abs(a.dx)*0.92+traffic_flow_abs(a.dz)*2.12<4.3
+            assert traffic_flow_abs(a.x-x)<0.102 && traffic_flow_abs(a.z-z)<0.102
+        }
+    }
+}

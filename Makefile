@@ -54,7 +54,7 @@ build/gfx_metal.o: src/gfx_metal.mm src/gfx.h src/meadow_metal.inc src/meadow_sh
 build/%.o: src/%.mm src/gfx.h src/pad.h
 	$(CXX) -O2 -fobjc-arc -c $< -o $@
 # The M4 car benchmark should use the release host's optimization level.
-build/bandit_parts.o: tests/look.cpp
+build/bandit_parts.o build/block_light.o: tests/look.cpp
 build/bandit.o: tests/bandit.cpp tests/look.cpp $(GAME) $(wildcard tests/*.h) build/grid.h
 	$(CXX) $(HOST) -O2 -c $< -o $@
 build/%.o: tests/%.cpp $(GAME) $(wildcard tests/*.h) build/grid.h

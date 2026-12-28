@@ -28,11 +28,11 @@ priv fn tree_bed(mut q: Size, mut vs: [Vertex], mut ix: [u32],seed: u32,leaf: V3
         }
     }
     for k in 0i32..4i32 {
-        let st = finish_rgb(scale(leaf,nr(mut g,0.55,0.85)),N_LEAF,0.9,0.0,0.25)
+        let st = finish_rgb(scale(leaf,nr(mut g,0.30,0.58)),N_LEAF,0.9,0.0,0.25)
         let c = v(nr(mut g,-0.26,0.26),0.078+k.to_f32()*0.004,nr(mut g,-0.26,0.26))
         let d = bearing(nr(mut g,0.0,N_TAU))
-        let u = scale(add(d,ny(nr(mut g,-0.05,0.05))),0.30)
-        let w = scale(v(-d.z,nr(mut g,-0.05,0.05),d.x),0.30)
+        let u = scale(add(d,ny(nr(mut g,-0.05,0.05))),0.19)
+        let w = scale(v(-d.z,nr(mut g,-0.05,0.05),d.x),0.19)
         let o = gridlock.rng_i(mut g,9).to_f32()
         let n = ny(1.0)
         let first = q.v
@@ -48,9 +48,10 @@ priv fn kerb_tree(mut q: Size, mut vs: [Vertex], mut ix: [u32],base: V3,h: f32,l
     let g = gridlock.rng_seed(seed)
     let rot = rot_y(-nr(mut g,0.0,6.0))
     tree_bed(mut q,mut vs,mut ix,seed,leaf)
+    let bark_start=q.v
     let st = finish(0x4a3a2c,N_BARK,0.9,0.0,1.0)
     let p = zero()
-    let radius = 0.13f32
+    let radius = 0.158f32
     buttress(mut q,mut vs,mut ix,p,radius,0.42,seed.to_f32(),st)
     let d = ny(1.0)
     for j in 0u64..6u64 {
@@ -75,10 +76,10 @@ priv fn kerb_tree(mut q: Size, mut vs: [Vertex], mut ix: [u32],base: V3,h: f32,l
     for j in 0u64..12u64 {
         let a = N_TAU*j.to_f32()*0.382+nr(mut g,-0.3,0.3)
         let b = sub(p,ny(nr(mut g,0.0,h*0.14)))
-        let e = norm(add(bearing(a),ny(nr(mut g,0.35,2.2))))
+        let e = norm(add(bearing(a),ny(nr(mut g,0.31,1.32))))
         let r = radius*0.55
         for i in 0u64..4u64 {
-            let tip = add(b,scale(e,h*nr(mut g,0.07,0.10)))
+            let tip = add(b,scale(e,h*nr(mut g,0.078,0.106)))
             stem(mut q,mut vs,mut ix,b,tip,r,r*0.65,5,st)
             r *= 0.65
             b = tip
@@ -87,14 +88,14 @@ priv fn kerb_tree(mut q: Size, mut vs: [Vertex], mut ix: [u32],base: V3,h: f32,l
         }
     }
     let ctr = add(p,ny(h*0.16))
-    for j in 0i32..620i32 {
-        let tip = tips[gridlock.rng_i(mut g,48).to_u64()]
-        let centre = add(tip,scale(ndir(mut g),nr(mut g,0.03,h*0.085)))
+    for j in 0i32..740i32 {
+        let tip = tips[(gridlock.rng_i(mut g,12)*4+gridlock.rng_i(mut g,2)+2).to_u64()]
+        let centre = add(tip,scale(ndir(mut g),nr(mut g,0.04,h*0.125)))
         let offset = sub(centre,ctr)
         let radial = norm(offset)
         let n = norm(add(radial,scale(ndir(mut g),0.7)))
         let axis = norm(cross(n,ndir(mut g)))
-        let r = nr(mut g,0.22,0.36)
+        let r = nr(mut g,0.26,0.425)
         let u = scale(axis,r)
         let w = scale(cross(n,axis),r)
         let light = tween(0.42,1.0,ease(h*0.05,h*0.24,Geometry.sqrt(dot(offset,offset))))
@@ -116,8 +117,65 @@ priv fn kerb_tree(mut q: Size, mut vs: [Vertex], mut ix: [u32],base: V3,h: f32,l
     }
     if q.v<=vs.len() {
         for j in start..q.v {
-            vs[j].p = add(base,xdir(rot,vs[j].p))
-            vs[j].n = xdir(rot,vs[j].n)
+            if j<bark_start {
+                vs[j].p=add(base,vs[j].p)
+            } else {
+                // Prune towards the building line. Keep the spreading branches
+                // parallel to the street, including their shadow silhouettes.
+                let a=xdir(rot,vs[j].p)
+                let n=xdir(rot,vs[j].n)
+                vs[j].p=add(base,v(a.x*1.17,a.y,a.z*0.59))
+                vs[j].n=norm(v(n.x/1.17,n.y,n.z/0.59))
+            }
+        }
+    }
+}
+
+// Fine geometry stays within the existing street tile and uses its materials.
+// No additional instances, decals or special depth pass.
+priv fn street_rect(mut q:Size,mut vs:[Vertex],mut ix:[u32],p:V3,hx:f32,hz:f32,st:Finish) needs { Geometry } {
+    facet(mut q,mut vs,mut ix,add(p,v(-hx,0.0,hz)),add(p,v(hx,0.0,hz)),
+        add(p,v(hx,0.0,-hz)),add(p,v(-hx,0.0,-hz)),st)
+}
+priv fn street_edges(mut q:Size,mut vs:[Vertex],mut ix:[u32],s:NatureSite,t:NatureBounds) needs { Geometry } {
+    let grey=finish(0xbdb7a9,14,0.79,0.0,0.0)
+    let metal=finish(0x484742,7,0.72,0.0,0.44)
+    let dark=finish(0x1b1b19,0,0.95,0.0,0.0)
+    let paint=finish(0xe4ddca,19,0.84,0.0,0.0)
+    for k in 0i32..2i32 {
+        let side=c_sign(k)
+        for j in 0i32..164i32 {
+            let x=j.to_f32()-81.5
+            if side<0.0 && absolute(x-s.side)<4.0 { continue }
+            let p=add(s.origin,v(x,0.0,side*4.3))
+            if !owns(t,p) {continue}
+            let gain=0.85+0.021*((j*7+k*3)%9).to_f32()
+            let face_mat=c_tint(grey,gain)
+            let lip=add(p,v(0.0,0.165,side*0.093))
+            street_rect(mut q,mut vs,mut ix,lip,0.495,0.097,face_mat)
+            street_rect(mut q,mut vs,mut ix,add(lip,v(0.0,0.0,side*0.107)),0.5,0.009,metal)
+            if (j+k*7)%14==2 {
+                let pit=add(p,v(0.0,0.026,-side*0.21))
+                street_rect(mut q,mut vs,mut ix,pit,0.36,0.196,dark)
+                for i in 0i32..10i32 {
+                    street_rect(mut q,mut vs,mut ix,add(pit,v(-0.315+i.to_f32()*0.07,0.003,0.0)),0.019,0.183,metal)
+                }
+                for l in 0i32..2i32 {
+                    street_rect(mut q,mut vs,mut ix,add(pit,v(0.0,0.004,c_sign(l)*0.164)),0.35,0.022,metal)
+                }
+            }
+        }
+    }
+    // Corner marks only. Keep the crosswalk and the turn onto the branch clear.
+    let bays=[-44.0f32,-18.0,24.0,38.0,-33.0,-3.0,10.0,30.0]
+    for i in 0u64..bays.len() {
+        let side=if i<4 {-1.0f32} else {1.0f32}
+        for j in 0i32..2i32 {
+            let end=c_sign(j)
+            let p=add(s.origin,v(bays[i]+end*3.0,0.029,side*2.12))
+            if !owns(t,p) { continue }
+            street_rect(mut q,mut vs,mut ix,add(p,v(-end*0.39,0.0,0.0)),0.44,0.05,paint)
+            street_rect(mut q,mut vs,mut ix,add(p,v(0.0,0.0,side*0.315)),0.05,0.265,paint)
         }
     }
 }

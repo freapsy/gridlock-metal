@@ -53,7 +53,7 @@ pub fn ped_place(mut g: Rng, path: PedPath, player: DynamicsVec, inner: f32, out
 @repr(C) pub struct PedArrival {
     position: DynamicsVec, direction: DynamicsVec
     wanted: f32, lateral: f32
-    jogging: bool, carrying: bool, tourist: bool
+    jogging: bool, carrying: bool, tourist: bool, promenade: bool=false
 }
 @repr(C) pub struct PedCompany {
     velocity: DynamicsVec, partner: DynamicsVec, lateral: f32, together: bool
@@ -64,11 +64,12 @@ pub fn ped_place(mut g: Rng, path: PedPath, player: DynamicsVec, inner: f32, out
 @export("grid_ped_arrive")
 pub fn ped_arrive(mut g: Rng, a: PedArrival) -> PedCompany {
     let eligible = !a.jogging && !a.carrying && !a.tourist
-    let together = eligible && rng_chance(mut g, 0.34)
+    let chance = if a.promenade {0.58f32} else {0.34f32}
+    let together = eligible && rng_chance(mut g, chance)
     let side = if a.lateral > 0.0 { -1.0f32 } else { 1.0f32 }
     let other = dyn_add(a.position, dyn_mul(ped_side(a.direction), side * 0.72))
     PedCompany { velocity: dyn_mul(a.direction, a.wanted), partner: other,
-                 lateral: side * 0.68, together: together }
+                 lateral: side * (if a.promenade {0.42f32} else {0.68f32}), together: together }
 }
 
 @repr(C) pub struct PedPairStyle {

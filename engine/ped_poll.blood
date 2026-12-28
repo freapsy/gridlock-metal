@@ -127,7 +127,10 @@ pub fn ped_poll(runs: [PedRun], mut pool: [PedPoolRow], hour: f32, rain: f32,
     }
     figures = minf(capacity, figures)
     if block {
-        people = 10.0
+        // Include the shop fronts on both sides even from the far turn.
+        inner = 82.0
+        people = if hour>=7.0 && hour<20.0 {22.0f32} else {14.0f32}
+        if rain>0.5 {people-=4.0}
         figures = 0.0
     }
     // Compact in place. The write index can never overtake the read index.

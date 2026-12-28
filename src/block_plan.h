@@ -30,7 +30,7 @@ struct House {
 static const House HOUSE[] = {
     {-52, -WALK - 20 * U, 22, 20, 2, 1, 0x8a4a38, 0xcfc4ae, false, 2, 0x8fa3ab}, {-37, -WALK - 22 * U, 26, 22, 3, 1, 0x7a3c30, 0xb9c2b8, true, 0, 0},
     {-20, -WALK - 20 * U, 24, 20, 2, 1, 0x9a6248, 0xd2bfa0, false, 1, 0xcbbca2}, {23, -WALK - 24 * U, 30, 24, 2, 1, 0x84503c, 0xc8c8c0, true, 0, 0},
-    {-40, WALK, 28, 22, 1, 0, 0x93705a, 0xb8b4a8, true, 1, 0x9aa596},            {4, WALK, 24, 20, 2, 0, 0x74382c, 0xd8ccb4, false, 2, 0xdbd9d1},
+    {-40, WALK, 28, 22, 2, 0, 0x93705a, 0xb8b4a8, true, 1, 0x9aa596},            {4, WALK, 24, 20, 2, 0, 0x74382c, 0xd8ccb4, false, 2, 0xdbd9d1},
 };
 static const int HOUSES = sizeof HOUSE / sizeof *HOUSE, WALLS = 5, WSLOT = 40, FSLOT = 28;  // four outer walls and one across the middle; boxes the world keeps per wall and floor
 static const float GASBOX = 90001;  // Solid::F of the propane tank behind the last house

@@ -1,0 +1,302 @@
+namespace mesh
+
+// Street infill in the Test Block. The footprint drives the tile owner,
+// solid and planting exclusion together. The original breakable lots stay free.
+priv const N_FRONTAGE:i32 = 9
+priv const N_APRON:i32 = 10
+priv const N_FASCIA:i32 = 11
+@derive(Copy) priv struct AvenueLot {
+    center: V3, half: V3, style: i32, paint: u32, bays: i32, levels: i32, shop: bool
+}
+priv fn avenue_lot(x:f32,z:f32,w:f32,d:f32,levels:i32,bays:i32,style:i32,paint:u32,shop:bool) -> AvenueLot {
+    let sign=if z>0.0 {1.0f32} else {-1.0f32}
+    let h=3.65+levels.to_f32()*3.4
+    AvenueLot { center:v(x,0.0,z+sign*d*0.5),half:v(w*0.5,h*0.5,d*0.5),style,paint,bays,levels,shop }
+}
+priv fn avenue_lots() -> [AvenueLot; 16] {
+    [
+        avenue_lot(-61.8,-13.75,15.2,9.3,4,5,1,0xcdbca3,true),
+        avenue_lot(-0.2,-7.45,12.6,11.0,4,4,1,0xe2d3bb,true),
+        avenue_lot(47.3,-7.12,16.0,10.6,5,5,7,0xa26753,true),
+        avenue_lot(62.8,-7.75,14.4,11.0,3,5,1,0xd4c0a3,true),
+        avenue_lot(-62.0,7.44,15.2,9.3,3,5,7,0x985e4a,true),
+        avenue_lot(-47.5,7.32,12.2,9.1,4,4,1,0xdecdb5,true),
+        avenue_lot(-16.5,7.34,11.8,9.4,3,4,1,0xd0b394,true),
+        avenue_lot(59.3,7.55,17.2,11.1,4,6,1,0xe1d1b3,true),
+        // Second row. Keep the T junction and the access to the pond open.
+        avenue_lot(-48.0,-24.5,21.0,10.6,6,7,3,0xbeb2a2,false),
+        avenue_lot(-23.9,-25.1,22.0,11.4,5,7,1,0xe2d5be,false),
+        avenue_lot(29.3,-25.0,20.0,11.5,6,7,3,0xe3dbc9,false),
+        avenue_lot(52.4,-23.0,21.0,10.8,4,7,2,0xb99f85,false),
+        avenue_lot(-13.0,24.3,23.2,11.3,5,8,2,0xb3aa99,false),
+        avenue_lot(60.9,22.4,14.4,8.0,6,5,3,0xe8ddc8,false),
+        // Tall end buildings on opposite sides, with the road left open.
+        avenue_lot(-75.9,7.18,10.6,15.4,8,4,3,0xdacdb9,false),
+        avenue_lot(75.6,-7.12,10.0,16.0,9,3,1,0xe3d3b8,false)
+    ]
+}
+priv fn avenue_reserved(x:f32,z:f32) -> bool {
+    for l in avenue_lots() {
+        if absolute(x-l.center.x)<l.half.x+1.3 && absolute(z-l.center.z)<l.half.z+1.3 {return true}
+    }
+    false
+}
+
+// Match the renderer's 3.2 x 3.4 m window grid. Explicit UVs keep all
+// apertures whole at corners and line the balconies up with their sills.
+priv fn avenue_wall(mut q:Size,mut vs:[Vertex],mut ix:[u32],a:V3,b:V3,h:f32,u:f32,width:f32,st:Finish) needs { Geometry } {
+    let k=q.v
+    let n=cross(sub(b,a),ny(1.0))
+    nv(mut q,mut vs,a,n,u,0.0,st)
+    nv(mut q,mut vs,b,n,u+width,0.0,st)
+    nv(mut q,mut vs,add(b,ny(h)),n,u+width,h,st)
+    nv(mut q,mut vs,add(a,ny(h)),n,u,h,st)
+    panel(mut q,mut ix,k)
+}
+
+priv fn avenue_box(mut q:Size,mut vs:[Vertex],mut ix:[u32],p:V3,r:V3,st:Finish) needs { Geometry } {
+    if q.v+24<=vs.len() && q.i+36<=ix.len() {
+        let cmd=Command {op:1,skip:0,a:p,b:r,c:zero(),d:zero(),st,xf:trans(zero())}
+        box(p,r,cmd,mut q,mut vs,mut ix)
+    } else {q.v+=24;q.i+=36}
+}
+
+// Winding is outward on all four sides. The shop plinth is independent of
+// the upper floors so we never cut a painted window in half at the fascia.
+priv fn avenue_shell(mut q:Size,mut vs:[Vertex],mut ix:[u32],p:V3,r:V3,h:f32,bays:i32,seed:f32,st:Finish) needs { Geometry } {
+    let a=add(p,v(-r.x,0.0,r.z))
+    let b=add(p,v(r.x,0.0,r.z))
+    let c=add(p,v(r.x,0.0,-r.z))
+    let d=add(p,v(-r.x,0.0,-r.z))
+    let w=3.2*bays.to_f32()
+    let side=3.2*(r.z*0.625+0.5).to_i32().to_f32()
+    avenue_wall(mut q,mut vs,mut ix,a,b,h,seed,w,st)
+    avenue_wall(mut q,mut vs,mut ix,b,c,h,seed+64.0,side,st)
+    avenue_wall(mut q,mut vs,mut ix,c,d,h,seed+128.0,w,st)
+    avenue_wall(mut q,mut vs,mut ix,d,a,h,seed+192.0,side,st)
+}
+
+priv fn avenue_store(mut q:Size,mut vs:[Vertex],mut ix:[u32],l:AvenueLot,p:V3,sign:f32,id:i32,fine:bool) needs { Geometry } {
+    let r=l.half
+    let stone=finish(0xcbbba1,14,0.74,0.0,0.0)
+    let enamel=finish(if id%3==0 {0x303335} else if id%3==1 {0x183e39} else {0x622932},0,0.46,0.0,0.0)
+    let metal=finish(0xab8860,7,0.44,0.0,0.24)
+    let glass=finish(0xffffff,5,0.1,0.0,0.0)
+    let f=add(p,v(0.0,0.0,sign*r.z))
+    let width=2.0*r.x
+    let pitch=width/l.bays.to_f32()
+    let uv=(id*5%14).to_f32()*25.2+3.1
+    avenue_box(mut q,mut vs,mut ix,add(f,v(0.0,3.06,sign*0.085)),v(r.x,0.28,0.09),enamel)
+    avenue_box(mut q,mut vs,mut ix,add(f,v(0.0,0.24,sign*0.06)),v(r.x,0.24,0.09),stone)
+    if fine {
+        avenue_box(mut q,mut vs,mut ix,add(f,v(0.0,2.83,sign*0.19)),v(r.x,0.025,0.024),metal)
+    }
+    for i in 0i32..l.bays {
+        let x= -r.x+pitch*(i.to_f32()+0.5)
+        let a=add(f,v(x,0.47,sign*0.04))
+        if i==l.bays/2 {
+            // Door leaf, two glass lights and narrow brass pulls.
+            let d=add(f,v(x,0.0,sign*0.17))
+            avenue_box(mut q,mut vs,mut ix,add(d,ny(1.25)),v(0.87,1.10,0.037),enamel)
+            for k in 0i32..2i32 {
+                let b=add(d,v(c_sign(k)*0.406,0.46,sign*0.045))
+                let half=v(sign*0.356,0.0,0.0)
+                avenue_wall(mut q,mut vs,mut ix,sub(b,half),add(b,half),1.69,uv+4.0,0.71,glass)
+                if fine {
+                    avenue_box(mut q,mut vs,mut ix,add(d,v(c_sign(k)*0.099,1.21,sign*0.078)),v(0.019,0.24,0.027),metal)
+                }
+            }
+        }
+        let dx=v(sign*pitch*0.5,0.0,0.0)
+        avenue_wall(mut q,mut vs,mut ix,sub(a,dx),add(a,dx),2.33,uv+pitch*i.to_f32(),pitch,glass)
+        if fine {
+            avenue_box(mut q,mut vs,mut ix,add(f,v(x,1.63,sign*0.07)),v(0.027,1.16,0.038),enamel)
+            avenue_box(mut q,mut vs,mut ix,add(f,v(x,2.31,sign*0.075)),v(pitch*0.50,0.038,0.04),enamel)
+        }
+    }
+    for i in 0i32..l.bays+1 {
+        let x=(width-0.44)*(i.to_f32()/l.bays.to_f32()-0.5)
+        let post=if absolute(x)<2.57 {2.73f32} else {3.54f32}
+        avenue_box(mut q,mut vs,mut ix,add(f,v(x,post*0.5,sign*0.10)),v(0.22,post*0.5,0.14),stone)
+        if fine {
+            avenue_box(mut q,mut vs,mut ix,add(f,v(x,0.38,sign*0.14)),v(0.26,0.31,0.16),stone)
+            avenue_box(mut q,mut vs,mut ix,add(f,v(x,post-0.34,sign*0.14)),v(0.26,0.10,0.16),stone)
+        }
+    }
+}
+
+priv fn avenue_balconies(mut q:Size,mut vs:[Vertex],mut ix:[u32],l:AvenueLot,p:V3,sign:f32,stone:Finish) needs { Geometry } {
+    let iron=finish(0x28272a,7,0.56,0.0,0.1)
+    let pitch=l.half.x*2.0/l.bays.to_f32()
+    for j in 0i32..l.levels {
+        let y=3.4*j.to_f32()+0.74
+        for i in 0i32..l.bays {
+            let x=(i.to_f32()+0.5)*pitch-l.half.x
+            let a=add(p,v(x,y,sign*l.half.z))
+            let balcony=j<2 && (i==0 || i==l.bays-1 || j==0)
+            let reach=if balcony {0.50f32} else {0.14f32}
+            avenue_box(mut q,mut vs,mut ix,add(a,v(0.0,0.035,sign*reach*0.46)),v(0.99,0.075,reach*0.54),stone)
+            avenue_box(mut q,mut vs,mut ix,add(a,v(0.0,2.22,sign*0.055)),v(0.96,0.097,0.08),stone)
+            if !balcony {continue}
+            let b=add(a,v(0.0,0.0,sign*0.438))
+            avenue_box(mut q,mut vs,mut ix,add(b,ny(0.89)),v(0.952,0.034,0.04),iron)
+            avenue_box(mut q,mut vs,mut ix,add(b,ny(0.25)),v(0.95,0.022,0.028),iron)
+            for k in 0i32..11i32 {
+                let t=(k-5).to_f32()*0.185
+                let u=add(b,v(t,0.09,0.0))
+                let span=v(sign*0.018,0.0,0.0)
+                facet(mut q,mut vs,mut ix,sub(u,span),add(u,span),add(add(u,span),ny(0.79)),add(sub(u,span),ny(0.79)),iron)
+                if k%10==0 {
+                    avenue_box(mut q,mut vs,mut ix,add(a,v(t,0.89,sign*0.22)),v(0.028,0.033,0.22),iron)
+                    avenue_box(mut q,mut vs,mut ix,add(u,ny(0.39)),v(0.024,0.4,0.024),iron)
+                }
+            }
+        }
+    }
+}
+
+priv fn avenue_buildings(mut q:Size,mut vs:[Vertex],mut ix:[u32],s:NatureSite,t:NatureBounds,fine:bool,mut items:[NatureItem],mut used:u64) needs { Geometry } {
+    let lots=avenue_lots()
+    for i in 0u64..lots.len() {
+        let l=lots[i]
+        let p=add(s.origin,l.center)
+        let r=l.half
+        let sign=if l.center.z>0.0 {-1.0f32} else {1.0f32}
+        // A corner landing can be across a streaming boundary from its building.
+        // Register each offset element with the tile containing its own centre.
+        if l.shop {
+            let depth=absolute(l.center.z)-r.z-s.walk
+            let apron=add(s.origin,v(l.center.x,0.08,-sign*(s.walk+depth*0.5)))
+            let size=v(r.x+0.12,0.08,depth*0.5)
+            if owns(t,apron) {
+                avenue_box(mut q,mut vs,mut ix,apron,size,finish(0xb0a99c,3,0.92,0.0,0.0))
+                enqueue(mut items,mut used,N_APRON,apron,0.0,size,0)
+            }
+            if i==1 {
+                // Return the walk along the side road at the corner café.
+                let side=(s.side-3.6-l.center.x-r.x-0.12)*0.5
+                let landing=add(p,v(r.x+0.12+side,0.08,depth*0.5*sign))
+                let half=v(side,0.08,r.z+depth*0.5)
+                if owns(t,landing) {
+                    avenue_box(mut q,mut vs,mut ix,landing,half,finish(0xb0a99c,3,0.92,0.0,0.0))
+                    enqueue(mut items,mut used,N_APRON,landing,0.0,half,0)
+                }
+            }
+            let signs=[7u32,16,14,30,22,10,29,25]
+            let board=add(p,v(0.0,3.045,sign*(r.z+0.324)))
+            if owns(t,board) {
+                avenue_box(mut q,mut vs,mut ix,add(board,v(0.0,0.0,-sign*0.077)),v(2.23,0.309,0.066),finish(0x282420,0,0.38,0.0,0.0))
+                // Signed tangent keeps the shop name readable on both sides.
+                enqueue(mut items,mut used,N_FASCIA,board,0.0,v(sign*2.16,0.27,0.0),signs[i])
+            }
+        }
+        if !owns(t,p) {continue}
+        let stone=finish(if i%2==0 {0xd4c5ac} else {0xe3d7c3},14,0.82,0.0,0.0)
+        let wall=finish(l.paint,29,0.85,0.0,l.style.to_f32()/8.0)
+        let top=r.y*2.0
+        let seed=(i.to_f32()+1.0)*64.0
+        let foot=add(p,ny(0.16))
+        let upper=add(foot,ny(3.4))
+        let roof=add(p,ny(top-0.09))
+        avenue_box(mut q,mut vs,mut ix,add(p,ny(0.05)),v(r.x,0.12,r.z),stone)
+        avenue_shell(mut q,mut vs,mut ix,foot,r,3.4,l.bays,seed+256.0,if l.shop {stone} else {wall})
+        avenue_shell(mut q,mut vs,mut ix,upper,r,top-3.65,l.bays,seed,wall)
+        if l.shop {
+            avenue_store(mut q,mut vs,mut ix,l,p,sign,i.to_i32(),fine)
+        }
+        if fine && l.shop {
+            avenue_returns(mut q,mut vs,mut ix,l,p,stone)
+        }
+        if fine && l.shop && l.style==1 {
+            avenue_balconies(mut q,mut vs,mut ix,l,upper,sign,stone)
+        }
+        avenue_box(mut q,mut vs,mut ix,upper,v(r.x+0.18,0.112,r.z+0.18),stone)
+        avenue_box(mut q,mut vs,mut ix,roof,v(r.x+0.29,0.09,r.z+0.29),stone)
+        if fine {
+            avenue_box(mut q,mut vs,mut ix,add(roof,ny(-0.177)),v(r.x+0.15,0.087,r.z+0.15),stone)
+            for k in 0i32..l.bays+1 {
+                if k!=0 && k!=l.bays && l.style!=3 {continue}
+                let x=(r.x*2.0-0.42)*(k.to_f32()/l.bays.to_f32()-0.5)
+                let h=(top-3.59)*0.5
+                avenue_box(mut q,mut vs,mut ix,add(upper,v(x,h,sign*(r.z+0.049))),v(0.21,h,0.066),stone)
+            }
+        }
+        // Recessed top floors cast a second shadow line at the skyline.
+        if l.levels>=8 {
+            let frame=finish(0xe1d7c3,14,0.79,0.0,0.0)
+            let trim=finish(0x5a554c,7,0.36,0.0,0.25)
+            for floor in 1i32..l.levels {
+                let b=add(upper,ny(floor.to_f32()*3.4))
+                if l.style==1 || floor%3==0 {
+                    avenue_box(mut q,mut vs,mut ix,b,v(r.x+0.32,0.15,r.z+0.32),frame)
+                    avenue_box(mut q,mut vs,mut ix,add(b,ny(-0.174)),v(r.x+0.24,0.035,r.z+0.24),trim)
+                }
+            }
+            if l.style==3 {
+                for k in 0i32..6i32 {
+                    let z=(r.z*2.0-0.5)*(k.to_f32()/5.0-0.5)
+                    avenue_box(mut q,mut vs,mut ix,add(p,v(r.x+0.07,r.y,z)),v(0.16,r.y,0.19),frame)
+                }
+            }
+        }
+        if l.levels>=5 || i==1 || i==5 {
+            let crown=v(r.x-1.42,0.0,r.z-1.35)
+            let terrace=add(p,ny(top))
+            avenue_shell(mut q,mut vs,mut ix,terrace,crown,3.4,l.bays-1,seed+512.0,finish(0x8b7f70,29,0.69,0.0,0.25))
+            avenue_box(mut q,mut vs,mut ix,add(terrace,ny(3.43)),v(crown.x+0.24,0.085,crown.z+0.24),stone)
+            enqueue(mut items,mut used,N_FRONTAGE,add(terrace,ny(1.75)),0.0,v(crown.x,1.75,crown.z),i.to_u32())
+        }
+        enqueue(mut items,mut used,N_FRONTAGE,add(p,ny(r.y)),0.0,r,i.to_u32())
+    }
+}
+
+// Turn the shop trim around the corner. Keep a solid masonry plinth under
+// the side windows, especially on the wall facing the side road.
+priv fn avenue_returns(mut q:Size,mut vs:[Vertex],mut ix:[u32],l:AvenueLot,p:V3,stone:Finish) needs { Geometry } {
+    let r=l.half
+    let bays=(r.z*0.625+0.5).to_i32()
+    let pitch=r.z*2.0/bays.to_f32()
+    let shade=finish(0x282428,0,0.65,0.0,0.0)
+    for k in 0i32..2i32 {
+        let side=c_sign(k)
+        let a=add(p,v(side*r.x,0.0,0.0))
+        avenue_box(mut q,mut vs,mut ix,add(a,ny(0.39)),v(0.095,0.23,r.z),stone)
+        for j in 0i32..bays+1 {
+            let z=(r.z*2.0-0.39)*(j.to_f32()/bays.to_f32()-0.5)
+            let h=r.y-0.13
+            avenue_box(mut q,mut vs,mut ix,add(a,v(side*0.044,h,z)),v(0.072,h,0.177),stone)
+        }
+        for j in 0i32..bays {
+            let z=pitch*(j.to_f32()+0.5)-r.z
+            let b=add(a,v(side*0.045,0.70,z))
+            let u=v(0.0,0.0,-side*pitch*0.34)
+            avenue_wall(mut q,mut vs,mut ix,sub(b,u),add(b,u),2.02,5.0+25.2*j.to_f32(),pitch*0.68,finish(0xffffff,5,0.1,0.0,0.0))
+            avenue_box(mut q,mut vs,mut ix,add(b,ny(0.99)),v(0.044,1.02,0.034),shade)
+            avenue_box(mut q,mut vs,mut ix,add(b,ny(1.63)),v(0.044,0.028,pitch*0.34),shade)
+            avenue_box(mut q,mut vs,mut ix,b,v(0.13,0.055,pitch*0.39),stone)
+            if l.style!=1 {continue}
+            for level in 0i32..l.levels {
+                let t=add(a,v(side*0.08,4.34+level.to_f32()*3.4,z))
+                avenue_box(mut q,mut vs,mut ix,t,v(0.11,0.072,pitch*0.31),stone)
+                avenue_box(mut q,mut vs,mut ix,add(t,ny(2.19)),v(0.085,0.09,pitch*0.315),stone)
+            }
+        }
+    }
+}
+
+test "avenue buildings leave the crossroads, main street and garden access clear" {
+    let lots=avenue_lots()
+    for i in 0u64..lots.len() {
+        let l=lots[i]
+        assert l.half.x>0.0 && l.half.z>0.0 && l.bays>=3
+        assert absolute(l.center.z)-l.half.z>6.9
+        if l.center.z<0.0 {assert absolute(l.center.x-13.0)-l.half.x>4.4}
+        assert avenue_reserved(l.center.x,l.center.z)
+        for j in 0u64..i {
+            let other=lots[j]
+            assert absolute(l.center.x-other.center.x)>l.half.x+other.half.x || absolute(l.center.z-other.center.z)>l.half.z+other.half.z
+        }
+    }
+    assert !avenue_reserved(-57.4,-11.5)
+    assert !avenue_reserved(-3.5,11.5) && !avenue_reserved(27.0,24.0)
+}

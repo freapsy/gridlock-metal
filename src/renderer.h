@@ -370,6 +370,7 @@ layout(std140) uniform Frame{ mat4 uSh[5]; vec4 uPal[18],uPud[16],uRip[8]; vec4 
 #define uSunCol uSunC.rgb
 #define uExp uSunC.a
 #define uNight uEnvA.x
+#define uStreetLight uPal[15].w
 #define uWet uEnvA.y
 #define uRain uEnvA.z
 #define uHomes uEnvA.w
@@ -394,6 +395,8 @@ vec3 hazeCol(vec3 d){ float az=toSun(d); return mix(uPal[7].rgb,uPal[6].rgb,az*a
 vec3 skyCol(vec3 d){
   float h=clamp(d.y,0.,1.), s=max(dot(d,uSky.xyz),0.), az=toSun(d), a3=az*az*az;
   vec3 c=mix(mix(uPal[1].rgb,uPal[0].rgb,a3),mix(uPal[3].rgb,uPal[2].rgb,a3*az),smoothstep(0.,.26,h)); c=mix(c,uPal[4].rgb,smoothstep(.12,.80,h));
+  // A veil of pale light is strongest along the low sun's azimuth.
+  c=mix(c,lum(c)*vec3(.99,1.,1.02),uStreetLight*(.48+.40*a3)*(1.-smoothstep(.15,.80,h)));
   return c+uPal[5].rgb*(pow(s,7.)*.42+pow(s,80.)*1.1);
 }
 // What a shiny surface at height y sees: sky, plus a believable street canyon near the horizon with its windows lit at night.
@@ -411,7 +414,10 @@ vec3 envAt(vec3 d,float rough,float y){
 }
 // Aerial perspective: a light, height-dependent haze. A kilometre of street stays readable; rain and fog thicken it.
 float hazeAmt(vec3 p){ vec3 v=p-uCam; float d=length(v),k=v.y/uFog.y,h=exp(-max(uCam.y,0.)/uFog.y)*(abs(k)>.001?(1.-exp(-k))/k:1.); return 1.-exp(-d*uFog.x*h-uFog.z*(1.-exp(-d/170.))*min(h,1.)); }
-vec3 fogged(vec3 c,vec3 p){ return mix(c,hazeCol(p-uCam),min(hazeAmt(p),.97)); }
+vec3 fogged(vec3 c,vec3 p){ float air=hazeAmt(p);
+  // Keep the near block legible, with a smoother falloff in the distance.
+  air*=1.+uStreetLight*(smoothstep(.025,.16,air)*.65-.38);
+  return mix(c,hazeCol(p-uCam),min(air,.97)); }
 // ---- lamps, headlights, sirens, neon. Each cell of a map-aligned grid lists the lights that reach it, strongest first ----
 vec3 gCoatN=vec3(0.),gCoatS=vec3(0.);      // a second, smooth layer over the same spot: its normal (0: none) and what the lamps leave on it
 float gRetro=0.;      // street signs and number plates throw light back to where it came from
@@ -799,6 +805,9 @@ vec3 ambient(vec3 n,float y){ if(uPal[0].w>.5) return uPal[8].rgb; vec3 room; if
   vec3 q=vec3(vP.x,y,vP.z)+n*1.1; float l=clamp(log2(max(q.y-uAir.z+1.9,2.6)/2.6),0.,5.),f=floor(l); vec2 u=(q.xz-uAir.xy)/256.+.5; vec4 L=mix(textureLod(uAirL,vec3(u,f),0.),textureLod(uAirL,vec3(u,min(f+1.,5.)),0.),l-f);
   float o=L.r*.5,E=clamp(o+dot(vec3(L.g-.5,2.*o*(1.-o),L.b-.5),n),0.,1.); vec3 s=uPal[8].rgb+uPal[10].rgb*max(dot(n,sf),0.)+uPal[11].rgb*max(-dot(n,sf),0.);
   vec3 near=s*E*mix(1.,1.12,uPal[16].w)+uPal[9].rgb*(1.-E)*(.15+.85*L.r)*mix(1.,.75,uPal[16].w)+uSunCol*vec3(.30,.25,.19)*L.a*.5*mix(1.,.6,E)*(1.+1.8*max(-n.y,0.));      // what looks down sees nothing but the sunny ground
+  // Reuse sky visibility and the sunlit fraction in the street irradiance grid.
+  // Cool open shade, warmer reflected light towards the foot of a wall.
+  near+=uStreetLight*(s*vec3(.19,.20,.16)*E+uSunCol*vec3(.13,.11,.08)*L.a*(1.-E));
   return mix(far,near,k)*mix(1.,.62,smoothstep(.45,1.05,uPal[16].w)*(1.-uCloud)); }
 
 vec3 streetIn(vec3 N,vec3 R,vec3 sky){                 // what an upright surface down in a street mirrors: houses opposite, the street between, sky only above their roofs
@@ -1257,6 +1266,8 @@ void main(){
 #ifdef P_GROUND
   if(id==2||id==19){                               // asphalt, and paint worn into it
     vec2 p=vP.xz; float g=texture(uNoise,vec3(p*1.7,2.)).r, l=ns(p*.045), q=ns(p*.23+.4); vec4 w1=texture(uWear,p/12.); vec3 a; float ck=0.,seal=0.,oil=0.; bool block=abs(p.x)<88.&&abs(p.y)<6.&&vP.y<3.;
+    // Limit the contrast of small stones, retaining the oil, patches and cracks below.
+    g=mix(g,.5,.68*uStreetLight);
     if(block){                                     // the skate block keeps its own well-worn street
       vec4 w2=texture(uWear,mat2(.8,.6,-.6,.8)*p/17.+.37); a=vec3(.072,.072,.072)*(.72+.38*l+.24*q)*(.72+.56*g); a+=.05*smoothstep(.80,.95,g)*close;                     // aggregate showing through
       float ln=abs(abs(p.y)-2.); a*=1.+.10*smoothstep(.45,.15,abs(ln-.78)); a*=1.-.24*smoothstep(.55,.05,ln+(q-.5)*.5)*smoothstep(.25,.7,ns(vec2(p.x*.05,3.7))); a*=1.-.42*smoothstep(4.9,6.,abs(p.y)+(q-.5)*.8);      // wheel tracks, drip line, gutter grime
@@ -1274,7 +1285,7 @@ void main(){
     }
     a*=1.-.80*ck; a=mix(a,vec3(.020,.020,.022),seal*.88); a*=1.-.36*oil; rough=.94-.20*oil-.14*seal;
     if(id==19){ float w=smoothstep(.26,.50,texture(uNoise,vec3(p*.9+.3,0.)).r*.6+ns(p*.17)*.55); w*=1.-.85*ck; a=mix(a,desat(alb,.82)*(.55+.30*q+.16*g),mix(w*.90,.72,smoothstep(.05,.3,fg))); rough=.75; }
-    vec4 ph,pn; laid(p/2.3,27.,ph,pn); a*=mix(vec3(1.),lin(ph.rgb)*5.*mix(1.,pn.a,.6),.92*(1.-seal)); rough=clamp(rough+(pn.b-.77)*.8*(1.-seal),.3,1.); alb=a; if(vP.y<3.&&p.y>-7.) wet=puddle(p); film=pools(p);
+    vec4 ph,pn; laid(p/2.3,27.,ph,pn); a*=mix(vec3(1.),lin(ph.rgb)*5.*mix(1.,pn.a,.6),(.92-.35*uStreetLight)*(1.-seal)); rough=clamp(rough+(pn.b-.77)*.8*(1.-seal),.3,1.); alb=a; if(vP.y<3.&&p.y>-7.) wet=puddle(p); film=pools(p);
     if(uWet>.05){      // stone-edged puddle shorelines & crisp wet asphalt micro-sheen (from nachtregen.metal)
       film.y=smoothstep(.16,.64,film.y+(.54-pn.a)*.30*smoothstep(.05,.55,film.y)*(1.-smoothstep(.75,.98,film.y)));
       alb*=mix(1.,mix(.62,.34,film.y),uWet*uNight*.85);
@@ -2535,6 +2546,15 @@ void main(){
 #endif
   vec3 R=reflect(-V,surface_); vec3 Fe=(F0*es.x+es.y)*many;
 #ifdef P_GROUND
+  if(uStreetLight>0. && (id==2||id==19) && Ng.y>.6){
+    // Dry aggregate has a broad grazing lobe. Keep cracks, surface wear,
+    // projected shadows and the wet surface reflection independent.
+    float forward_=max(dot(-V.xz,normalize(uSun.xz+1e-5)),0.);
+    float sweep_=forward_*forward_*(1.-clamp(dot(Ng,V),0.,1.));
+    float dry_=uStreetLight*(1.-uWet)*(1.-wet.y);
+    vec3 pavement_=min(dcol,vec3(.115))*dry_;
+    c+=pavement_*(amb*vec3(.64,.54,.39)+uSunCol*vec3(1.12,1.035,.905)*sn*mix(nl,max(dot(Ng,uSun),0.),.72)*(1.42+4.30*sweep_*sweep_));
+  }
   if(film.x>0.&&Ng.y>.6){ mw=(.04+.96*pow(1.-clamp(dot(normalize(mix(N,vec3(0,1,0),film.y)),V),0.,1.),mix(3.2,4.8,film.y)))*mix(film.x*.95,1.,film.y)*(1.-wet.y); mw=min(mw*(1.+1.35*uNight),.95); c*=1.-mix(.35,.55,uNight)*film.y*max(film.z,.35); } else if(hi&&uNight>.01&&Ng.y>.6) mw=uNight*(id==2||id==19?.62:.20)*pow(1.-max(V.y,0.),3.)*(1.-wet.y)*(.55+.9*ns(vP.xz*.05));      // the reflection itself is added by the screen-space pass
   if(!hi||mw==0.||film.x<=0.)
 #endif
@@ -3000,7 +3020,7 @@ vec3 scene(vec2 u){
   vec3 c=area_?sceneArea(u,size_,clamp(span_,1.,2.)):textureLod(uTex,u,0.).rgb;
   if(uDone<.5) return shade(c,texture(uAO,u).rgb);
   if(uDone>1.5) return c; // avoid double sharpening and four taps per pixel
-  vec2 e=.8/vec2(textureSize(uTex,0)); vec3 a=textureLod(uTex,u+vec2(e.x,0.),0.).rgb,b=textureLod(uTex,u-vec2(e.x,0.),0.).rgb,d=textureLod(uTex,u+vec2(0.,e.y),0.).rgb,f=textureLod(uTex,u-vec2(0.,e.y),0.).rgb; float l=lum(c),A=lum(a),B=lum(b),D=lum(d),F=lum(f); return c*clamp(l+(l-(A+B+D+F)*.25)*.85,min(l,min(min(A,B),min(D,F))),max(l,max(max(A,B),max(D,F))))/max(l,1e-5); }
+  vec2 e=.8/vec2(textureSize(uTex,0)); vec3 a=textureLod(uTex,u+vec2(e.x,0.),0.).rgb,b=textureLod(uTex,u-vec2(e.x,0.),0.).rgb,d=textureLod(uTex,u+vec2(0.,e.y),0.).rgb,f=textureLod(uTex,u-vec2(0.,e.y),0.).rgb; float l=lum(c),A=lum(a),B=lum(b),D=lum(d),F=lum(f); return c*clamp(l+(l-(A+B+D+F)*.25)*(.85-.53*uStreetLight),min(l,min(min(A,B),min(D,F))),max(l,max(max(A,B),max(D,F))))/max(l,1e-5); }
 // Film: bright colours give way to white instead of turning into flat neon, as they do on a camera (AgX, after Troy Sobotka; the curve is Benjamin Wrensch's fit).
 vec3 film(vec3 c){ c=mat3(.842479062,.0423282423,.0423756549,.0784336,.878468636,.0784336,.0792237451,.0791661275,.879142974)*max(c,1e-6); c=clamp((log2(c)+12.47393)/16.5,0.,1.); vec3 a=c*c,b=a*a; c=15.5*b*a-40.14*b*c+31.96*b-6.868*a*c+.4298*a+.1191*c-.00232;
   c=pow(max(c,0.),vec3(uPunch)); c=max(mix(vec3(dot(c,vec3(.2126,.7152,.0722))),c,mix(1.10,1.02,uNight)),0.); return pow(clamp(mat3(1.196879005,-.0528968518,-.0529716355,-.0980208811,1.15190313,-.0980434501,-.0990297441,-.0989611768,1.151073673)*c,0.,1.),vec3(2.2)); }
@@ -3046,6 +3066,7 @@ void main(){
   float daylight=smoothstep(.12,1.05,lum(exposed));
   exposed*=mix(vec3(1.),mix(vec3(.935,.99,1.075),vec3(1.,1.,1.012),daylight),skyMix);
   exposed*=mix(vec3(1.),lum(uSunCol)/max(uSunCol,vec3(.02)),.34*daylight*skyMix);      // the camera has settled on the light: what the sun hits is nearly white, only its warmth is left
+  exposed*=mix(vec3(1.),mix(vec3(1.09,1.08,1.04),vec3(.94,.93,.91),daylight),uStreetLight*skyMix);
   c=film(exposed*mix(1.80,1.9,uNight));
   if(uBodyLens>.001){
     // Share the highlight compression across RGB to preserve the hue of bright signs.
@@ -3056,13 +3077,14 @@ void main(){
   c=pow(c,vec3(1./2.2));
   float l=dot(c,vec3(.299,.587,.114)); float vivid=max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b)); c=mix(vec3(l),c,(mix(mix(.78,1.18,smoothstep(.12,.42,uSun.y)),.95,uNight)-mix(.24,mix(.12,.04,uWet),uNight)*smoothstep(.10,.70,vivid))*uSat*mix(1.,mix(.70,.74,uWet)+mix(.30,.26,uWet)*smoothstep(.02,.32,l),uNight)); c=mix(c,c*c*(3.-2.*c),mix(.46*smoothstep(.10,.50,l),mix(.44,.52,uWet),uNight)); c+=(1.-uNight)*.35*l*exp(-l*9.); c*=mix(mix(vec3(1.005,1.,.995),mix(vec3(.97,1.,1.05),vec3(.93,.98,1.08),uWet),uNight),vec3(1.012,1.0,.975),smoothstep(.12,.80,l));
   c=clamp(c,0.,1.); c+=c*mix(1.-c,vec3(1.-l),.6)*.78*smoothstep(.34,.66,l)*skyMix;      // by day sunlit walls and clouds come close to white, as they do on film, and the shade keeps its drawing
-  vec2 vq=q-.5; c*=1.-dot(vq,vq)*(.38+.34*uVhs);
+  c=mix(c,vec3(lum(c)),.14*uStreetLight*skyMix);
+  vec2 vq=q-.5; c*=1.-dot(vq,vq)*(.38+.34*uVhs-.21*uStreetLight*skyMix);
   if(uVhs>.01){ float ln=.5+.5*sin(q.y*uRes.y*PI*.5); c*=1.-.05*uVhs*ln; c=mix(c,c*vec3(1.03,1.,.95)+vec3(.012,.010,.022),uVhs); c+=(h21(gl_FragCoord.xy+floor(t*30.)*7.)-.5)*.045*uVhs; }
   if(uBodyLens>.001){
     c*=mix(vec3(1.),vec3(.975,.997,1.025),uBodyLens)*(1.-.48*uBodyLens*smoothstep(.23,1.,edgeLens));
   }
   float grain_=(uDone>1.5 || float(textureSize(uTex,0).x)>uRes.x+.5)?.004:.012;
-  c+=(h21(gl_FragCoord.xy+fract(t)*91.)-.5)*(grain_+.021*uBodyLens); o=vec4(c*uFade,1.); }
+  c+=(h21(gl_FragCoord.xy+fract(t)*91.)-.5)*(grain_*(1.-.72*uStreetLight)+.021*uBodyLens); o=vec4(c*uFade,1.); }
 )GLSL";
 
 static const char *VS_UI = R"GLSL(
@@ -4097,6 +4119,7 @@ void meadowDraw(const mesh_MeadowWalk &,float,const float *vp=nullptr,const floa
 void meadowFinish(GLuint colour,GLuint depth,float nearZ,float fade);
 struct Renderer {
   bool sunnyPlot=false;
+  bool blockLight=false;
   // The plot fits inside the first two cascades. Use the farthest layer
   // as a persistent depth map for the cabin's warm directional fill.
   bool cabinDirty=true;
@@ -5101,7 +5124,7 @@ struct Renderer {
     fr.pal[13].w = weather.leaves;
     fr.pal[14].w = weather.crowns;
     vec3 d = c[PA_SUN] * 8.f * smooth(-3, 0, e);
-    fr.pal[15] = {d.x, d.y, d.z, 0};
+    fr.pal[15] = {d.x, d.y, d.z, blockLight && !studio.on ? weather.street_light : 0.f};
     float day = lum(c[PA_UP]) / .70f, gain = weather.gain;
     fr.pal[16] = {.16f * day + .012f, .145f * day + .008f, .135f * day + .005f, day};
     lampK = weather.lamps;  // under a sky that still glows a street lamp is weak; signs and windows keep their strength

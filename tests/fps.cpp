@@ -2241,14 +2241,26 @@ int main(int argc, char **argv) {
       auto look=[&](const char *n, vec3 rel, vec3 to) { const vec3 p{Hamlet::CX+rel.x,NJ_Y+.02f,Hamlet::CZ+rel.z}, e=vec3{Hamlet::CX+to.x,NJ_Y+to.y,Hamlet::CZ+to.z}-(p+vec3{0,1.6f,0}); player.toFoot(p,0); hero.hp=1; mcam.yaw=atan2f(e.z,e.x); mcam.pitch=-atan2f(e.y,len(flat(e))); quick=false; step(8); png(dir+fmt("/%s.png",n)); quick=true; };
       auto gone=[&](int h) { int n=0; for (auto &q:block.home[h].p) n+=q.gone; return n; };
       for (int h=0;h<Hamlet::HOUSES;h++) { const int f=block.settle(h); check(fmt("house %d stands by itself",h).c_str(), f==0 && block.home[h].sol0>=0, fmt("%d fall, %d pieces, box %d",f,(int)block.home[h].p.size(),block.home[h].sol0)); }
-      int near_=0; for (auto &n:life.npc) near_+=n.on && Hamlet::inside(n.p.x,n.p.z); int lot=0; for (auto &c:cars.v) lot+=c.on && Hamlet::inside(c.p.x,c.p.z);
-      check("ten cars and about ten people", lot==10 && near_>=6 && near_<=22, fmt("%d cars, %d people",lot,near_));
+      int parked=0,driving=0,people=0,pairs=0;
+      for(auto &n:life.npc) if(n.on && Hamlet::inside(n.p.x,n.p.z)) {++people;pairs+=n.lead && n.mate>=0;}
+      for(auto &c:cars.v) if(c.on && Hamlet::inside(c.p.x,c.p.z)) {
+        parked+=c.mode==VM_PARKED;
+        driving+=c.mode==VM_RAIL && c.driver==DR_CIVIL && len(c.v)>1;
+      }
+      check("ten parked cars and four moving drivers",parked==10 && driving==4,fmt("%d parked, %d moving",parked,driving));
+      check("pedestrians and walking companions",people>=10 && people<=26 && pairs>=1,fmt("%d people, %d pairs",people,pairs));
       look("street", {-60,0,2.5f}, {10,3,-2}); look("corner", {8,0,2}, {-28,4,-9}); look("house", {-15,0,5}, {-15,2.6f,-7}); look("south", {30,0,-1}, {8,2.5f,9}); look("room", {-18.6f,.16f,-9.5f}, {-14,1.2f,-13}); look("pond", {24,0,40}, {45,.5f,35}); look("garden", {-52,0,42}, {-51,.6f,27}); look("farm", {19,0,18}, {34,1,22}); look("shed", {-49,0,27}, {-57,1.4f,20}); look("edge", {-56,0,37}, {-63,.6f,43});
       const vec3 o{Hamlet::CX,NJ_Y,Hamlet::CZ};
       look("roof", {-8,0,12}, {4,6.5f,11}); look("gable", {-4,0,17}, {4,5.5f,12}); look("pole", {15.5f,0,3}, {19.5f,8,6.4f}); look("yard", {15,0,24}, {9,1.5f,17}); look("porch", {17,0,20.5f}, {12.4f,1.3f,16.5f}); look("onporch", {12.6f,.2f,16.7f}, {13.7f,.6f,16.6f}); look("porch2", {-47.5f,0,-21}, {-44.2f,1.4f,-16.5f}); look("swing", {-47.5f,0,27}, {-43,1,34});
-      for (int h : {2,5}) for (auto &t:block.thing) if (t.mesh==BlockTown::STAIR && len(flat(t.p-Hamlet::origin(Hamlet::HOUSE[h])))<13 && t.p.x>Hamlet::origin(Hamlet::HOUSE[h]).x && t.p.z>Hamlet::origin(Hamlet::HOUSE[h]).z) {
+      for (int h : {2,4,5}) {
+        auto stair=std::find_if(block.thing.begin(),block.thing.end(),[&](const auto &t) {
+          return t.on && t.mesh==BlockTown::STAIR && t.lot==h && std::abs(t.p.y-Hamlet::BASE)<.1f;
+        });
+        if (stair==block.thing.end()) {check("ground floor staircase exists",false,fmt("house %d",h));continue;}
+        auto &t=*stair;
         player.toFoot(t.p+vec3{.5f,.05f,.25f},PI/2); mcam.yaw=PI/2; mcam.pitch=0; printf("foot of the stairs: ground %.2f %.2f %.2f\n",W.ground(t.p.x+.5f,t.p.z-.2f,Hamlet::BASE+.4f).y-Hamlet::BASE,W.ground(t.p.x+.5f,t.p.z+.3f,Hamlet::BASE+.4f).y-Hamlet::BASE,W.ground(t.p.x+.5f,t.p.z+.8f,Hamlet::BASE+.9f).y-Hamlet::BASE); hold_(K_UP,true); step(170); hold_(K_UP,false); step(20);
-        check("he can walk up the stairs", hero.p.y>Hamlet::BASE+2.6f, fmt("house %d, %.2f of %.2f, moved %.2f %.2f",h,hero.p.y-Hamlet::BASE,Hamlet::ST*Hamlet::V,hero.p.x-t.p.x,hero.p.z-t.p.z)); break; }
+        check("he can walk up the stairs", hero.p.y>Hamlet::BASE+2.6f, fmt("house %d, %.2f of %.2f, moved %.2f %.2f",h,hero.p.y-Hamlet::BASE,Hamlet::ST*Hamlet::V,hero.p.x-t.p.x,hero.p.z-t.p.z));
+      }
       look("stairs", {-13.2f,.16f,-11.5f}, {-10.5f,1.3f,-13.5f});
       for (auto &t:block.thing) if (t.on && (t.mesh==BlockTown::LUMBER || t.mesh==BlockTown::TARP)) {  // from the side that lies open
         const float s=t.p.z<Hamlet::origin(Hamlet::HOUSE[t.mesh==BlockTown::LUMBER?1:5]).z?-1.f:1.f;
@@ -2274,7 +2286,7 @@ int main(int argc, char **argv) {
       check("a rocket takes a hole, not the house", a>8 && a<(int)block.home[2].p.size()*2/3 && b>8, fmt("%d, %d, five rockets %d of %d",a,b,c,(int)block.home[0].p.size()));
       int lie=0, air=0; for (auto &q:block.bit) if (q.on) (q.still?lie:air)++;
       check("what has come down lies still", air<40 && lie>50, fmt("%d lie, %d move",lie,air));
-      return 0;
+      return bad ? 2 : 0;
     }
     if (only=="bounce") {  // light thrown back: a sunny room, the foot of a sunny wall, somebody on a bright pavement, a shop at night
       quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); hero.weapon=WP_FISTS; const vec3 o{Hamlet::CX,NJ_Y,Hamlet::CZ}; for (auto &n:life.npc) n.on=false; int i=0;
@@ -2311,7 +2323,7 @@ int main(int argc, char **argv) {
       int lie=0, air=0, into=0; for (auto &q:block.bit) if (q.on) { (q.still?lie:air)++; if (q.m>5 && q.c.y<NJ_Y-.02f) into++; }
       check("what has come down lies still", air<40 && lie>50, fmt("%d lie, %d move",lie,air)); check("nothing sinks into the ground", into==0, fmt("%d",into));
       fprintf(stderr,"rubble: %.2f ms on average, %.2f at most\n",sum/n,most);
-      return 0;
+      return bad ? 2 : 0;
     }
     if (only=="ram") {  // facades of the small map, and a car that drives into a house, slowly and fast
       quick=true; block.start(); gDash.big.clear(); gDash.bigT=0; step(60); hero.weapon=WP_FISTS; for (auto &n:life.npc) n.on=false;

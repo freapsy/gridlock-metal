@@ -8,6 +8,12 @@ GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/Omi
 
 **[Download the latest build for Mac](https://github.com/freapsy/gridlock-metal/releases/latest)** · [Install or update](#install-or-update) · [Contribute](CONTRIBUTING.md)
 
+**Build 119 · Street life in Test Block**
+
+Choose **TEST BLOCK** on the title screen. Start on the sidewalk near the Bandit 427, follow the pedestrians to the crossing or watch four drivers navigate the street in both directions. The street has new daylight and asphalt shading, more trees, eight new storefronts and rounded towers at both ends.
+
+The 16 new buildings have solid exteriors. The six original buildings remain destructible, and a shop now has an upstairs floor you can explore.
+
 **Build 115 · Sunny and the log cabin**
 
 Build 115 fixes a crash when a detailed character was hit in the head at close range. Opening the pause menu after the hit could also trigger it.

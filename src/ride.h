@@ -79,7 +79,7 @@ struct TestRide {
         for(auto &a:cars.v) if(a.on && Hamlet::inside(a.p.x,a.p.z)) { c++; if(a.kind!=VK_MUSCLE) abort(); }
         fprintf(stderr,"Sunny plot: block=%d plot=%d field=%d NPC=%d Bandit=%d player %.2f %.2f %.2f\n",
           int(gBlock.load()),int(gSmallBlock.load()),int(R.sunnyPlot),n,c,hero.p.x,hero.p.y,hero.p.z);
-        if(!gSmallBlock || !R.sunnyPlot || c!=1 || n!=1) abort();
+        if(!gSmallBlock || !R.sunnyPlot || R.blockLight || c!=1 || n!=1) abort();
         shot("plot.ppm");
         fps.on=true;
         float x=Hamlet::CX-2.8f,z=Hamlet::CZ+1;
@@ -111,7 +111,7 @@ struct TestRide {
         block.start();
       }
       if(worldFrame==388) {
-        if(!gBlock || gSmallBlock) abort();
+        if(!gBlock || gSmallBlock || !R.blockLight) abort();
         shot("original.ppm");
         fprintf(stderr,"Sunny return and original Test Block OK\n");
         over=true;

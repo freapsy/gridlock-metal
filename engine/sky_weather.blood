@@ -13,6 +13,7 @@ namespace gridlock
     distance_m: f32
     haze_amount: f32
     haze_mix: f32
+    street_light: f32
 }
 
 priv fn weather_abs(x: f32) -> f32 {
@@ -114,7 +115,9 @@ priv fn weather_sky(hr: f32, season: i32, e: f32, nt: f32, grey: f32,
         density: density,
         distance_m: 200.0,
         haze_amount: haze_amount,
-        haze_mix: clamp(0.35 * rain + fog, 0.0, 1.0)
+        haze_mix: clamp(0.35 * rain + fog, 0.0, 1.0),
+        // Keep the dry street response out of twilight, overcast skies and fog.
+        street_light: smooth(1.0, 10.0, e) * (1.0 - grey) * (1.0 - fog)
     }
 }
 
@@ -172,4 +175,14 @@ test "lamps, gain, stars, lunar and fog match clear day, clear night and storm" 
     assert storm.stars == 0.0 && weather_near(storm.lunar, 0.015, 0.0001)
     assert weather_near(storm.density, 0.008565, 0.000001) && storm.distance_m == 200.0
     assert weather_near(storm.haze_amount, 0.454, 0.0001) && storm.haze_mix == 1.0
+}
+
+test "street sunlight fades at dusk and yields to fog and rain" {
+    let clear = weather_sky(15.0, 0, 35.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    let low = weather_sky(19.0, 0, 5.5, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    let night = weather_sky(22.0, 0, -6.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    let rain = weather_sky(15.0, 0, 35.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0)
+    let fog = weather_sky(15.0, 0, 35.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0)
+    assert clear.street_light == 1.0 && weather_near(low.street_light, 0.5, 0.0001)
+    assert night.street_light == 0.0 && rain.street_light == 0.0 && fog.street_light == 0.0
 }

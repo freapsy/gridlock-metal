@@ -1347,7 +1347,7 @@ struct Life {
     n.yaw = toYaw(l.d);
     cast(n);
     gridlock_Rng random{r.s};
-    const gridlock_PedArrival arrival{pedVec(p), pedVec(l.d), n.want, lat, n.jog, n.kit != 0, n.tourist};
+    const gridlock_PedArrival arrival{pedVec(p), pedVec(l.d), n.want, lat, n.jog, n.kit != 0, n.tourist, gBlock && l.kind==WalkNet::SIDE};
     const auto company = bloodCall<grid_ped_arrive>(&random, &arrival);
     r.s = random.s;
     n.sp = n.want;
@@ -1356,7 +1356,7 @@ struct Life {
     if (!company.together) return i;
     const int m = slot();
     vec3 e = lifeVec(company.partner);
-    if (m < 0 || !stand(e)) return i;
+    if (m < 0 || !stand(e) || (arrival.promenade && (crowded(e,.68f,i) || carAt(e,.4f)>=0))) return i;
     Npc &o = npc[m];
     o = Npc();
     o.on = true;
@@ -5010,6 +5010,8 @@ struct Traffic {
     if (moving) *moving = m;
     return n;
   }
+
+  static void applyPose(Vehicle &c,const gridlock_TrafficPose &pose,float dt,float steer,int lane,int lights);
 
  private:
   friend struct TrafficTest;
