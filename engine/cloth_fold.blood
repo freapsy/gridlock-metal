@@ -76,6 +76,21 @@ pub fn fold_cloth(p: [SkinVertex], bones: [BodyBone], m: [BodyPlace], fine: bool
         flex[l] = 0.13f32 * contact_length(top[l])
     }
 
+    // Resolve each upper arm against the rib cage. The neckline stays
+    // fixed, the side panel takes up slack below a raised sleeve.
+    let tension=[0.0f32;2]
+    let swing=[0.0f32;2]
+    if fine {
+        let chest=contact_unit(m[2].r.y)
+        let ahead=contact_unit(m[2].r.x)
+        for j in 0u64..2u64 {
+            let a=BONE_ARM+j*BONE_SIDE
+            let axis=contact_unit(turn_apply(m[a].r,u[a]))
+            tension[j]=smooth(-0.88,0.64,dyn_dot(axis,chest))
+            swing[j]=dyn_dot(axis,ahead)
+        }
+    }
+
     // Work in rest space before joints bend so pose changes squeeze folds in place.
     for k in 0u64..p.len() {
         let v = p[k]
@@ -104,6 +119,17 @@ pub fn fold_cloth(p: [SkinVertex], bones: [BodyBone], m: [BodyPlace], fine: bool
             w = w + wf
             s = s + wf * (dyn_dot(u[bi], pos) + off[bi])
         }
+        let tee = v.slot==1u8 && (v.layer==10u8 || v.layer==18u8)
+        if fine && tee && pos.y<0.435 && pos.y> -0.074 && dyn_abs(pos.z)<0.207 {
+            let side=smooth(-0.103,0.103,pos.z)
+            let pull=mix(tension[0],tension[1],side)
+            let follow=mix(swing[0],swing[1],side)
+            let seam=smooth(0.048,0.147,dyn_abs(pos.z))
+            let mask=smooth(0.435,0.334,pos.y)*smooth(0.207,0.153,dyn_abs(pos.z))*smooth(-0.074,0.008,pos.y)
+            let take=mask*pull*(0.003+0.013*seam)
+            let slide=mask*seam*follow*0.0065
+            d[k].p=dyn_add(d[k].p,pose_axes(m[2].r.y,take,m[2].r.x,slide))
+        }
         let is_loose = fold_loose(v)
         let load = 0.0f32
         let phase = 0.0f32
@@ -112,9 +138,19 @@ pub fn fold_cloth(p: [SkinVertex], bones: [BodyBone], m: [BodyPlace], fine: bool
             if !fine || v.slot != 1u8 || pos.y > 0.31f32 || pos.y < -0.02f32 || !is_loose { continue }
             // Spare fabric hangs over the waistband, a little higher at the sides.
             let h = pos.y - 0.76f32 * pos.z * pos.z
+            // Diagonal compression follows the shoulders, anchored at the jeans.
+            let jersey = v.layer==10u8 || v.layer==18u8
+            let bias = if jersey { 0.108*(tension[1]-tension[0])+0.076*(swing[1]-swing[0])+0.058*Math.sin(pos.x*14.0+pos.y*23.0) } else { 0.0f32 }
+            h += bias*pos.z
             load = smooth(-0.04f32, 0.05f32, h) * smooth(0.30f32, 0.09f32, h) * 0.21f32
             phase = h * 62.0f32 + pos.x * 11.0f32 + pos.z * 13.0f32 + v.layer.to_f32() * 2.4f32
             slope = DynamicsVec { x: 11.0f32, y: 62.0f32, z: 13.0f32 - 94.0f32 * pos.z }
+            if jersey {
+                let taut=mix(tension[0],tension[1],smooth(-0.11,0.11,pos.z))
+                load *= (2.18-0.77*taut)
+                phase += 28.0*h+0.44*Math.sin(30.0*pos.z)
+                slope=body_vec(11.0,90.0,13.0-136.8*pos.z+90.0*bias+13.2*Math.cos(30.0*pos.z))
+            }
         } else {
             let lu = l.to_u64()
             let arm = l < 2i32

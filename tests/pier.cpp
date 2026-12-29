@@ -116,7 +116,7 @@ int main(int argc, char **argv){
   NpcS *model=nullptr;
   for (auto &n:game.shown.npc) if(n.id>=0 && n.look>=0){
     const auto &l=gWardrobe[n.look];
-    if(l.fem && l.suit==Bodies::SU_BARE)model=&n;
+    if(l.fem && l.suit==Bodies::SU_PIER)model=&n;
   }
   assert(model);
   auto shot=[&](View cam,const char *label,float factor){

@@ -665,3 +665,134 @@ test "face form and own basic invariants" {
         assert sz.v == 2u64 && sz.i == 3u64 && sz.x == 1u64
     }
 }
+
+// A small, continuous dental arch for the high resolution Pier head.
+// Millimetres in bind space. Each crown rolls back on the mesial/distal
+// edges. Keep this out of the street LODs and the face texture atlas.
+@export("grid_pier_bite")
+pub fn pier_bite(mut verts:[SkinVertex], mut idx:[u16], mut moods:[SkinMood]) -> SkinSize needs { Math } {
+    let empty=SkinSize { v:0, i:0, x:0 }
+    // 12 crowns and a tongue, each a 9 by 6 patch.
+    if verts.len()<702 || idx.len()<3120 || moods.len()<378 { return empty }
+    let vi=0u64
+    let ni=0u64
+    let mi=0u64
+    for patch in 0u64..13u64 {
+        let tongue=patch==12
+        let lower=patch>=6
+        let sign=if lower && !tongue { -1.0f32 } else { 1.0f32 }
+        let tooth=if patch%6<3 { 2-patch%6 } else { patch%6-3 }
+        let side=if patch%6<3 { -1.0f32 } else { 1.0f32 }
+        let centre=[4.12f32,11.74,18.43][tooth]
+        let half=[4.16f32,3.54,3.20][tooth]
+        for r in 0u64..6u64 {
+            for j in 0u64..9u64 {
+                let u=j.to_f32()*0.25-1.0
+                let t=r.to_f32()*0.20
+                let edge=u*u*u*u
+                let tip=1.0-t
+                let z=side*centre+half*u
+                let x=140.1-0.029*z*z-0.59*edge-0.40*tip*tip-1.4*t*t
+                let y=589.35+sign*(9.6*t+0.35*edge+0.18*tip*tip)
+                if tooth==1 { y+=sign*0.56 }
+                if lower { x-=3.4; y-=1.4 }
+                if tooth==2 { y+=sign*(0.8*u*u+0.14) }
+                let n=body_vec(1.0,sign*(0.27*t-0.12*tip),0.064*z+0.62*u*u*u)
+                let light=(1.02-0.23*edge-0.09*tip*tip-0.48*t*t)*(1.0-0.00092*z*z)
+                if lower { light*=0.71 }
+                if tongue {
+                    z=21.5*u
+                    x=121.0-6.0*u*u-12.0*t*t
+                    y=575.0+15.0*t-2.8*u*u
+                    n=body_vec(1.0,1.52*t,0.54*u)
+                    light=0.36+0.32*t-0.19*u*u
+                }
+                verts[vi]=face_bare(body_vec(x*0.001,y*0.001,z*0.001),face_norm(n),light,if tongue { 0.81 } else { 0.16 },203u8,5u8)
+                if lower {
+                    let m=SkinMood { i:vi.to_u16(),d:[0i8;18] }
+                    m.d[1]=-9i8
+                    m.d[4]=-11i8
+                    m.d[15]=if tongue { -5i8 } else { -9i8 }
+                    m.d[16]=if tongue { -9i8 } else { -18i8 }
+                    moods[mi]=m
+                    mi+=1
+                }
+                if r>0 && j>0 {
+                    let order=[vi-10,vi-1,vi,vi-10,vi,vi-9]
+                    for k in 0u64..6u64 {
+                        let corner=if sign<0.0 { 5-k } else { k }
+                        idx[ni]=order[corner].to_u16()
+                        ni+=1
+                    }
+                }
+                vi+=1
+            }
+        }
+    }
+    SkinSize { v:vi,i:ni,x:mi }
+}
+
+// The seam in the middle of the inner lower lip was following the upper
+// lip. Use the two immediately adjacent samples for all six expressions.
+// Match in rest space so duplicates along the UV seam get the same motion.
+@export("grid_seat_bite")
+pub fn seat_bite(mut verts:[SkinVertex], mut moods:[SkinMood]) {
+    let count=0i32
+    let sum=[0i32;18]
+    for m in moods {
+        let j=m.i.to_u64()
+        if j>=verts.len() { continue }
+        let v=verts[j]
+        if v.layer!=200u8 || v.n[1]<110i8 || v.n[0]>=0i8 { continue }
+        let p=face_rest(v)
+        if dyn_abs(p.y-0.6329)>0.00025 || dyn_abs(p.x-0.1637)>0.0007 || dyn_abs(dyn_abs(p.z)-0.003)>0.0005 { continue }
+        for k in 0u64..18u64 { sum[k]+=m.d[k].to_i32() }
+        count+=1
+    }
+    for i in 0u64..moods.len() {
+        let j=moods[i].i.to_u64()
+        if j>=verts.len() { continue }
+        let v=verts[j]
+        if v.layer==200u8 && count>=2 && v.n[1]>110i8 && v.n[0]<0i8 {
+            let p=face_rest(v)
+            if dyn_abs(p.z)<0.0006 && dyn_abs(p.y-0.6329)<0.00025 && dyn_abs(p.x-0.1637)<0.0007 {
+                for k in 0u64..18u64 { moods[i].d[k]=(sum[k]/count).to_i8() }
+            }
+        }
+        if v.layer==203u8 && moods[i].d[16]< -8i8 {
+            let p=face_rest(v)
+            p.x-=0.0016*smooth(0.125,0.149,p.x)
+            verts[j].p=sleeve_p16(dyn_mul(p,20000.0))
+        }
+    }
+}
+
+test "the lower lip seam follows its neighbours and preserves the upper lip" {
+    let v=[face_bare(body_vec(0.1637,0.6329,0.0),body_vec(-0.25,0.96,0.0),0.0,0.0,200u8,0u8);5]
+    v[0].p[2]=-63i16
+    v[1].p[2]=58i16
+    v[4].n[1]=-120i8
+    let m=[SkinMood { i:0u16,d:[8i8;18] };5]
+    for i in 0u64..5u64 { m[i].i=i.to_u16() }
+    m[0].d[16]=-36i8
+    m[1].d[16]=-34i8
+    seat_bite(mut v,mut m)
+    assert m[2].d[16]==-35i8 && m[3].d[16]==-35i8 && m[4].d[16]==8i8
+}
+
+test "pier bite has outward faces, a moving lower jaw and a fixed upper arch" {
+    provide { Math } {
+        let v=[face_bare(body_vec(0.0,0.0,0.0),body_vec(1.0,0.0,0.0),0.0,0.0,203u8,5u8);702]
+        let i=[0u16;3120]
+        let m=[SkinMood { i:0u16,d:[0i8;18] };378]
+        let size=pier_bite(mut v,mut i,mut m)
+        assert size.v==702 && size.i==3120 && size.x==378
+        for k in 0u64..1040u64 {
+            let a=face_rest(v[i[k*3].to_u64()])
+            let b=face_rest(v[i[k*3+1].to_u64()])
+            let c=face_rest(v[i[k*3+2].to_u64()])
+            assert contact_cross(dyn_sub(b,a),dyn_sub(c,a)).x>0.0
+        }
+        for k in 0u64..378u64 { assert m[k].i.to_u64()==324+k && m[k].d[16]<0i8 }
+    }
+}

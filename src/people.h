@@ -456,7 +456,7 @@ static void drawPerson(MB &m, const Skel &s, const Look &L0, int lod, Bodies::Fa
   const size_t bodyStart = m.out->v.size();
   const Bodies::Part *outfit = nullptr;
   const bool drawn = gBodies.draw(m, s, L, T, lod, face, &outfit);
-  if (drawn && L.fem && L.suit == Bodies::SU_BARE && !gBodies.beachParts.empty()) return;
+  if (drawn && L.fem && (L.suit == Bodies::SU_BARE || L.suit == Bodies::SU_PIER) && !gBodies.beachParts.empty()) return;
   if (lod > 1) {  // a small figure: six tubes, a head and whatever has a strong outline
     vec3 body = L.wear & WR_VEST ? vec3{.80f, .30f, .04f} : T;
     const float lo = tt == 0 ? 1.06f : tt == 5 ? 1.24f : 1.13f, hem = tt == 3 ? -.10f : tt == 4 ? -.16f : L.skirt ? -.02f : -.09f;

@@ -62,10 +62,20 @@ pub fn ped_coverage(bones: [BodyBone], suit: i32, mut vertices: [SkinVertex], mu
         zones[i] = r
         let j = bone.to_u64()
         if r == 1u8 {
-            if y >= 0.522 { continue }
+            if y >= (if suit==8 { 0.563 } else { 0.522 }) { continue }
             // The ring below the shirt opening is still part of the neck.
             let low = if suit == 10 { 0.348 } else { 0.418 }
             let t = smooth(0.519,low,y)
+            if suit==8 {
+                // The wrist and neck are bound in another pose. Keep their
+                // original silhouette up to the collar, then tuck under it.
+                // Recess the collarbone progressively behind the curved binding.
+                // Keep the neck above the opening at its true width.
+                let front=smooth(0.015,0.061,p.x)
+                t=maxf(t,front*smooth(0.536,0.468,y))
+                let shoulder=smooth(0.045,0.090,dyn_abs(p.z))
+                t=maxf(t,smooth(0.563,0.490,y)*shoulder)
+            }
             p.x = mix(p.x,0.008,t*0.56)
             p.z *= 1.0-t*0.70
         } else if r == 2u8 {
@@ -129,7 +139,7 @@ pub fn ped_shoulders(vertices: [SkinVertex], mut hide: [u8]) -> bool {
         let v = vertices[i]
         let p = face_rest(v)
         hide[i] = if v.slot == 0u8 && (v.layer == 200u8 || v.layer == 201u8) &&
-            street_shoulder(p.y,dyn_abs(p.z)) { 1u8 } else { 0u8 }
+            (street_shoulder(p.y,dyn_abs(p.z)) || (p.y < -0.25 && p.y > -0.68 && (v.b[0]==25u8 || v.b[0]==48u8))) { 1u8 } else { 0u8 }
     }
     true
 }
@@ -148,6 +158,35 @@ pub fn ped_garment_fit(mut vertices: [SkinVertex], suit: i32) {
     for i in 0u64..vertices.len() {
         let v = vertices[i]
         let p = face_rest(v)
+        // The sleeve must follow the humerus, the neckline the chest.
+        // Transfer weight at load time, including UV splits on the binding.
+        if suit == 8 && v.slot == 1u8 && p.y>0.422 && dyn_abs(p.z)<0.156 {
+            let taper=smooth(0.422,0.500,p.y)*smooth(0.156,0.057,dyn_abs(p.z))
+            let spine=4u64
+            for j in 0u64..4u64 { if v.b[j]==2u8 { spine=j; break } }
+            if spine<4 {
+                for j in 0u64..4u64 {
+                    if v.b[j]!=5u8 && v.b[j]!=28u8 { continue }
+                    let shift=(taper*v.w[j].to_f32()+0.5).to_u8()
+                    vertices[i].w[spine]+=shift
+                    vertices[i].w[j]-=shift
+                }
+                // Packed skin weights end at the first zero. Move the bone
+                // together with its weight when a sleeve influence vanishes.
+                for j in 1u64..4u64 {
+                    let k=j
+                    while k>0 && vertices[i].w[k]>vertices[i].w[k-1] {
+                        let bone=vertices[i].b[k]
+                        let weight=vertices[i].w[k]
+                        vertices[i].b[k]=vertices[i].b[k-1]
+                        vertices[i].w[k]=vertices[i].w[k-1]
+                        vertices[i].b[k-1]=bone
+                        vertices[i].w[k-1]=weight
+                        k-=1
+                    }
+                }
+            }
+        }
         if v.slot == 2u8 && p.y < -0.5 {
             let taper = smooth(-0.54,-0.618,p.y)*smooth(-0.75,-0.695,p.y)
             let centre = if p.z < 0.0 { -0.166 } else { 0.166 }
@@ -164,4 +203,63 @@ pub fn ped_garment_fit(mut vertices: [SkinVertex], suit: i32) {
         } else { continue }
         vertices[i].p = [(p.x*20000.0).to_i32().to_i16(),(p.y*20000.0).to_i32().to_i16(),(p.z*20000.0).to_i32().to_i16()]
     }
+}
+
+// Turn the cut edge back towards the wearer. This is run once on load,
+// with the outer edge's UV and blend weights, even at a shoulder twist.
+@export("grid_jersey_turn")
+pub fn jersey_turn(mut vertices:[SkinVertex], bones:[BodyBone], fem:bool) {
+    if bones.len()<29 { return }
+    for i in 0u64..vertices.len() {
+        let v=vertices[i]
+        let p=face_rest(v)
+        if dyn_abs(p.z)<0.12 {
+            p.x=mix(p.x,if fem { 0.017 } else { 0.024 },0.60)
+            p.z*=0.43
+            p.y-=0.016
+        } else {
+            let b=if p.z<0.0 { 5u64 } else { 28u64 }
+            p=street_under(p,bones[b].a,bones[b].e,0.52)
+            p.y+=0.012
+        }
+        vertices[i].p=sleeve_p16(dyn_mul(p,20000.0))
+    }
+}
+
+@export("grid_jersey_under")
+pub fn jersey_under(mut vertices:[SkinVertex], bones:[BodyBone]) {
+    if bones.len()<29 { return }
+    for i in 0u64..vertices.len() {
+        let v=vertices[i]
+        if v.slot!=0u8 || (v.layer!=200u8 && v.layer!=201u8) { continue }
+        let p=face_rest(v)
+        let j=bone_main(v.b[0].to_u64())
+        if j==5 || j==28 {
+            let t=smooth(0.325,0.428,p.y)
+            p=street_under(p,bones[j].a,bones[j].e,t*0.68)
+        } else if (j==25 || j==48) && p.y < -0.25 && p.y > -0.68 {
+            p=street_under(p,bones[j].a,bones[j].e,0.55)
+        } else if j<4 && p.y>0.29 && p.y<0.59 {
+            let t=smooth(0.588,0.514,p.y)
+            p.x=mix(p.x,0.014,t*0.42)
+            p.z*=1.0-t*0.62
+        } else { continue }
+        vertices[i].p=sleeve_p16(dyn_mul(p,20000.0))
+    }
+}
+
+test "jersey collar transfers upper arm influence to the spine, preserving total weight" {
+    let v=SkinVertex { p:[160i16,10500,1300], uv:[0u16;2], n:[0i8;3],
+        layer:18u8, slot:1u8, pad:0u8, b:[2u8,3,28,4], w:[112u8,90,53,0] }
+    let cut=[v;3]
+    cut[1].p[2]=4600
+    cut[2].p[2]=-900
+    cut[2].b=[2u8,5,3,4]
+    cut[2].w=[144u8,77,34,0]
+    ped_garment_fit(mut cut,8)
+    assert cut[0].w[2]<4u8
+    assert cut[0].w[0]+cut[0].w[2]==165u8 && cut[0].w[1]==90u8
+    assert cut[1].w[0]==112u8 && cut[1].w[2]==53u8
+    assert cut[2].w[0]==221u8 && cut[2].w[1]==34u8 && cut[2].w[2]==0u8
+    assert cut[2].b[1]==3u8
 }

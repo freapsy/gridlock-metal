@@ -167,7 +167,7 @@ struct Game {
     View v;
     v.eye = {at.x - 5, 1.6f, at.z};
     v.at = {at.x, 1.4f, at.z};
-    static const Mat mat[FM_N] = {M_CLOTH, M_ASPHALT, M_BRICK, M_SHOPWIN, M_GRASS, M_SIGN, M_PANE, M_RIVER, M_CARPAINT, M_PLAIN, M_WOOD};
+    static const Mat mat[FM_N] = {M_CLOTH, M_ASPHALT, M_BRICK, M_SHOPWIN, M_GRASS, M_SIGN, M_PANE, M_RIVER, M_CARPAINT, M_PLAIN, M_WOOD, M_PERSON, M_PERSON};
     GpuMesh one[FM_N];
     for (int k = 0; k < 2 * FM_N; k++) {
       const int f = k % FM_N;
@@ -175,7 +175,15 @@ struct Game {
       MB b(&m);
       b.st = S(0x808080, mat[f]);
       b.quad({at.x, .3f, at.z - 1}, {at.x, .3f, at.z + 1}, {at.x, 2, at.z + 1}, {at.x, 2, at.z - 1});
-      if (!one[f].vb) one[f].upload(m);
+      if (!one[f].vb) {
+        if (f == FM_PIER || f == FM_FIBRE) {
+          for (auto &point : m.v) {
+            point.m[2] = f == FM_PIER ? 0 : 5;
+            point.m[3] = f == FM_PIER ? 204 : 210;
+          }
+          one[f].upload(m, true);
+        } else one[f].upload(m);
+      }
       show((k + 1.f) / (2 * FM_N));
       R.resize(std::max(64, (int)(pw * scale)), std::max(64, (int)(ph * scale)));
       gEnv.hour = k < FM_N ? 16 : 21.5f;

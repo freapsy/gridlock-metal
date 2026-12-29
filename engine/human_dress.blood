@@ -92,6 +92,19 @@ priv fn hdress_keep_suit(a: SkinVertex, b: SkinVertex, c: SkinVertex) -> bool {
                 if best_s >= 0i32 && suit[best_s.to_u64()].slot == 0u8 { vis[j] = true }
             }
         }
+        // Preserve the biceps inside the rolled cuffs. The nearest point
+        // on the wardrobe may be cloth even on exposed, bent arms.
+        let tee = false
+        for item in suit {
+            if item.slot==1u8 && item.layer==10u8 { tee=true; break }
+        }
+        if tee {
+            for j in 0u64..nb {
+                let v=body[j]
+                let main=bone_main(v.b[0].to_u64())
+                if (main==5 || main==28) && v.p[1]<8600 { vis[j]=true }
+            }
+        }
         let round = 0u64
         while round < 2u64 {
             let nxt = Vec.filled<bool>(nb, false)

@@ -109,6 +109,13 @@ pub fn body_skin(vertices: [SkinVertex], shape: [SkinPoint], bones: [BodyPlace],
         let p3 = paint[p_base + 3u64]
         let p4 = paint[p_base + 4u64]
 
+        // The back wall of the oral cavity occupies the head atlas too.
+        // Exclude the lit surface of the lips and the outside of the jaw.
+        if v.layer==204u8 && skin_cavity(v.p,v.n[0]) {
+            p0=7u8
+            p1=3u8
+            p2=3u8
+        }
         let pad_i = v.pad.to_i32()
         let shade = if v.slot == skin_slot_skin && s.beard > pad_i { s.beard } else { pad_i }
         let shade_clamped = if shade < 0i32 { 0i32 } else if shade > 255i32 { 255i32 } else { shade }
@@ -231,4 +238,19 @@ test "body_skin blends bones, applies shape/sway, and encodes top stripes" {
         assert out_top[0u64].m[1u64] == 209u8
         assert out_top[0u64].m[2u64] == 33u8
     }
+}
+
+// The inner surface faces forwards. The outer jaw and the neck can
+// occupy the same vertical band, but have different depth and normal.
+priv fn skin_cavity(p: [i16;3], nx: i8) -> bool {
+    p[0]>1100 && p[0]<1600 && p[1]>11480 && p[1]<12200 &&
+        p[2]>-680 && p[2]<680 && nx>75
+}
+
+test "mouth occlusion leaves the jaw, throat and lips unchanged" {
+    assert skin_cavity([1282i16,11865,-12],127i8)
+    assert !skin_cavity([1282i16,11865,-12],-90i8)
+    assert !skin_cavity([1520i16,11500,720],94i8)
+    assert !skin_cavity([2100i16,11400,610],94i8)
+    assert !skin_cavity([2900i16,11860,0],112i8)
 }

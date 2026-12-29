@@ -1,0 +1,291 @@
+namespace gridlock
+
+// World-space width of a display pixel at the crown. The head and eyelids
+// keep their own LOD while a zoom lens can still resolve the fine locks.
+// 0 = full, 1 = everyday, 2 = distant. A zero footprint is an uncalibrated
+// camera, so fall back to the original distance cut.
+@export("grid_ponytail_lod")
+pub fn ponytail_lod(dist: f32, pixel: f32, grade: i32, lite: bool, lod: i32) -> i32 {
+    if lod != 0 { return 2 }
+    if lite { return if dist > 2.4 { 2 } else { 1 } }
+    let fine = if grade > 2 { 0.000286f32 } else { 0.00024f32 }
+    let limit = if grade > 2 { 4.5f32 } else { 2.4f32 }
+    if !(pixel > 0.0) { return if dist < limit { 0 } else { 1 } }
+    let footprint = dist * pixel
+    if footprint < fine { return 0 }
+    if footprint < 0.00189 { return 1 }
+    2
+}
+
+test "ponytail follows the lens and does not change facial LOD" {
+    assert ponytail_lod(1.0, 0.00018, 3, false, 0) == 0
+    assert ponytail_lod(1.0, 0.00036, 3, false, 0) == 1
+    assert ponytail_lod(2.0, 0.00010, 3, false, 0) == 0
+    assert ponytail_lod(1.2, 0.00105, 3, false, 0) == 1
+    assert ponytail_lod(4.0, 0.00105, 3, false, 0) == 2
+    assert ponytail_lod(1.2, 0.00010, 3, true, 0) == 1
+    assert ponytail_lod(1.2, 0.00010, 3, false, 1) == 2
+    assert ponytail_lod(3.0, 0.0, 3, false, 0) == 0
+}
+
+// Relax the upper lid at rest. The same displacement field also moves
+// the lashes. A closed eye, a strong reaction or a distant LOD takes priority.
+@export("grid_portrait_lid")
+pub fn portrait_lid(blink: f32, lift: f32, fear: f32, pain: f32, dead: f32) -> f32 {
+    let release = 1.0 - dyn_sat(maxf(fear, maxf(pain,dead)))
+    let slack = clamp(0.079 - lift*48.0, 0.018, 0.21)
+    mix(blink,1.0,slack*release)
+}
+
+test "relaxed lid follows pitch without overriding the blink" {
+    assert portrait_lid(1.0,0.0,0.0,0.0,0.0) == 1.0
+    assert portrait_lid(0.0,0.0,1.0,0.0,0.0) == 0.0
+    assert portrait_lid(0.2,0.0,0.0,0.0,1.0) == 0.2
+    assert portrait_lid(0.0,-0.001,0.0,0.0,0.0) > portrait_lid(0.0,0.001,0.0,0.0,0.0)
+}
+
+// Applied after retargeting: otherwise the neutral arm solver restores
+// the bind pose. Keep toe, heel and ankle controls on the ground.
+@export("grid_portrait_rest")
+pub fn portrait_rest(mut k: PedSkeleton, t: f32, id: i32, yaw: f32, speed: f32, react: f32) needs { Math, FpsTrig } {
+    let weight = (1.0-smooth(0.02,0.53,speed))*(1.0-smooth(0.0,0.28,react))
+    if weight <= 0.0 { return }
+    let seed = (id & 255).to_f32() * 1.642
+    let across = ped_side(ped_heading(yaw))
+    let phase = t*1.52+seed+0.14*Math.sin(t*0.57+seed)
+    let air = weight*(Math.sin(phase)+0.13*Math.sin(phase*2.0))
+    // Settle on one supporting leg, pause there and release on a step.
+    let load=weight*clamp(1.27*Math.sin(0.78*t+seed+0.27*Math.sin(0.42*t)),-1.0,1.0)
+    let drift=0.018*load+weight*0.0026*Math.sin(1.56*t+seed)
+    let pelvis = dyn_mul(across,drift)
+    let ribs = pose_offset(gesture_raise(dyn_mul(pelvis,0.56),air*0.0028),ped_heading(yaw),air*0.0021)
+    let head = gesture_raise(dyn_mul(pelvis,0.30),air*0.00155)
+    k.j[0] = dyn_add(k.j[0],pelvis)
+    k.j[1] = dyn_add(k.j[1],ribs)
+    k.j[2] = dyn_add(k.j[2],pose_mix(ribs,head,0.63))
+    k.j[3] = dyn_add(k.j[3],head)
+    k.j[4] = dyn_add(k.j[4],head)
+    for side in 0u64..2u64 {
+        let h = 11u64+3u64*side
+        let a = 5u64+3u64*side
+        let slope=0.0040*load*motion_axis(side)
+        k.j[h] = gesture_raise(dyn_add(k.j[h],pelvis),slope)
+        k.j[h+1] = pose_offset(k.j[h+1],pelvis,0.51)
+        let shoulder = gesture_raise(pose_offset(ribs,across,air*0.00115*motion_axis(side)),-0.83*slope)
+        let hand = pose_mix(shoulder,pelvis,0.60)
+        k.j[a] = dyn_add(k.j[a],shoulder)
+        k.j[a+1] = dyn_add(k.j[a+1],pose_mix(shoulder,hand,0.50))
+        k.j[a+2] = dyn_add(k.j[a+2],hand)
+        k.j[21+side] = dyn_add(k.j[21+side],hand)
+    }
+}
+
+test "portrait rest keeps foot contacts, gaze and palm offsets; walking releases it" {
+    provide { Math, FpsTrig } {
+        let p = body_vec(0.0,0.0,0.0)
+        let k = PedSkeleton { j:[p;23] }
+        portrait_rest(mut k,1.0,6,0.1,1.0,0.0)
+        assert k.j[1].y == 0.0
+        portrait_rest(mut k,1.0,6,0.1,0.0,0.0)
+        assert dyn_abs(k.j[1].y) > 0.0001
+        assert k.j[3].x == k.j[4].x && k.j[7].z == k.j[21].z
+        assert k.j[17].y == 0.0 && k.j[19].z == 0.0 && k.j[16].x == 0.0
+    }
+}
+
+// Extra facial controls for the two principal meshes. Snapshot time only,
+// so pausing or scrubbing the replay never advances a second clock.
+@repr(C) pub struct PortraitCue {
+    smile: f32, round: f32, brow: f32, lid: f32, aperture: f32
+}
+
+@export("grid_portrait_cue")
+pub fn portrait_cue(t: f32, id: i32, speech: f32, happy: f32, strain: f32, gaze: f32) -> PortraitCue needs { Math } {
+    let free = 1.0-smooth(0.06,0.44,strain)
+    let beat = t+0.734*(id & 31).to_f32()
+    let listen = smooth(0.27,0.92,Math.sin(beat*0.94+0.58*Math.sin(beat*0.47)))
+    let vowel = 0.5+0.5*Math.sin(beat*15.3+1.21*Math.sin(beat*4.6))
+    let open = dyn_sat(speech)
+    let smile = free*dyn_sat(0.045+0.29*listen+0.92*happy+0.10*open)
+    let emphasis = smooth(0.1,0.95,Math.sin(beat*8.6))*open
+    PortraitCue { smile:smile, round:free*open*vowel,
+      brow:free*dyn_sat(0.30*listen+0.58*emphasis+0.45*dyn_abs(gaze)),
+      lid:0.145*smile, aperture:free*smooth(0.13,0.94,open) }
+}
+
+priv fn portrait_patch(u: f32, v: f32) -> f32 {
+    let a = maxf(0.0,1.0-u*u-v*v)
+    a*a
+}
+
+// Rest-space fields keep the corners of the two lips together, including
+// duplicated UV edges. The opposite cheek follows a fraction less.
+priv fn portrait_delta(p: DynamicsVec, fem: bool, cue: PortraitCue) -> DynamicsVec {
+    let mouth = if fem { 0.5915f32 } else { 0.6330f32 }
+    let y = p.y-mouth
+    let x = dyn_abs(p.z)
+    let side = if p.z<0.0 { -1.0f32 } else { 1.0f32 }
+    let gate = smooth(if fem { 0.080 } else { 0.102 },if fem { 0.119 } else { 0.143 },p.x)
+    let smile = gate*cue.smile*(1.0+side*(if fem { 0.027 } else { 0.095 }))
+    // A broad smile pulls out towards the cheek. The centre of the upper
+    // lip stays almost level. Do not bend the philtrum into a peak.
+    let lip = portrait_patch((x-0.027)/0.040,y/0.027)*smooth(0.001,0.022,x)
+    let cheek = portrait_patch((x-0.039)/0.039,(y-0.031)/0.032)
+    let brow = portrait_patch((x-0.031)/0.034,(y-(if fem { 0.079 } else { 0.091 }))/0.015)
+    let pout = gate*cue.round*portrait_patch(x/0.033,y/0.021)
+    body_vec(smile*(0.0030*cheek-0.0035*lip)+0.0039*pout,
+        smile*((if fem { 0.0062 } else { 0.0065 })*lip+0.0037*cheek)+0.0035*brow*gate*cue.brow,
+        0.0040*side*smile*lip-0.31*p.z*pout)
+}
+
+@export("grid_portrait_features")
+pub fn portrait_features(vertices: [SkinVertex], mut points: [SkinPoint], fem: bool, cue: PortraitCue) {
+    if vertices.len()!=points.len() { return }
+    for i in 0u64..vertices.len() {
+        let v = vertices[i]
+        if v.b[0]!=4u8 || v.slot==6u8 || v.slot==5u8 || v.p[0]<1570i16 { continue }
+        let p=face_rest(v)
+        let delta=portrait_delta(p,fem,cue)
+        if fem && v.layer==204u8 && p.x>0.105 && dyn_abs(p.z)<0.035 {
+            // The lip rolls have separate UV islands. Use the local rim
+            // normal to distinguish their nearly coincident inner edges.
+            let h=p.y-0.592
+            let band=smooth(0.033,0.010,dyn_abs(p.z))*smooth(0.105,0.133,p.x)
+            let rim=smooth(0.012,0.002,dyn_abs(h))*band
+            let low=smooth(1.0,-1.0,h*360.0-v.n[1].to_f32()*0.011)
+            let lower=smooth(-0.2,0.86,v.n[1].to_f32()/127.0)
+            let upper=smooth(0.03,0.86,-v.n[1].to_f32()/127.0)
+            let stretch=cue.aperture*rim
+            delta.y+=stretch*(0.00155*(1.0-low)*upper-0.0040*low*lower)
+            // Roll the lips together on consonants and at rest.
+            delta.y+=rim*(1.0-cue.aperture)*(low-0.5)*0.00055
+            delta.x-=0.00075*low*stretch
+        }
+        points[i].p=dyn_add(points[i].p,delta)
+    }
+}
+
+test "a smile lifts both corners and goes away in danger" {
+    provide { Math } {
+        let c=portrait_cue(3.0,5,0.0,1.0,0.0,0.0)
+        let d=portrait_cue(3.0,5,0.9,1.0,1.0,0.0)
+        let l=portrait_delta(body_vec(0.14,0.591,-0.024),true,c)
+        let r=portrait_delta(body_vec(0.14,0.591,0.024),true,c)
+        assert l.z<0.0 && r.z>0.0 && l.y>0.003 && r.y<0.007
+        assert d.smile==0.0 && d.round==0.0 && d.brow==0.0
+        assert portrait_delta(body_vec(0.13,0.654,0.031),true,c).y<0.00015
+    }
+}
+
+// Let the head follow a glance after the eyes. Shoulders travel against
+// the planted leg. Leave IK contacts and the palm orientation unchanged.
+@export("grid_portrait_stride")
+pub fn portrait_stride(mut k: PedSkeleton, t: f32, speed: f32, yaw: f32, gaze: f32, talk: f32, react: f32) needs { Math, FpsTrig } {
+    let free = (1.0-smooth(0.0,0.3,react))*(1.0-smooth(1.7,3.8,speed))
+    if free<=0.0 { return }
+    let front=ped_heading(yaw)
+    let side=ped_side(front)
+    let walk=free*smooth(0.15,1.15,speed)
+    let step=clamp(dyn_dot(front,dyn_sub(k.j[13],k.j[16]))*1.6,-1.0,1.0)
+    let swing=walk*step
+    let roll=(free-walk)*Math.sin(0.84*t+0.34*Math.sin(1.43*t))
+    let pitch=free*(0.012*Math.sin(1.58*t)+0.037*talk*Math.sin(6.7*t))+0.012*swing
+    let sight=dyn_sub(k.j[4],k.j[3])
+    let nod=gesture_raise(dyn_mul(side,0.037*roll+0.062*free*gaze),pitch)
+    k.j[4]=pose_offset(k.j[3],contact_unit(dyn_add(contact_unit(sight),nod)),contact_length(sight))
+    for j in 0u64..2u64 {
+        let s=motion_axis(j)
+        let a=5u64+j*3
+        let sh=gesture_raise(dyn_mul(front,s*(0.013*swing-0.005*roll)),s*0.0038*roll)
+        // The elbow leads a relaxed wrist. Drive the flexion by hand
+        // travel in actor space so a turn never resets a timing curve.
+        let reach=dyn_dot(front,dyn_sub(k.j[a+2],k.j[a]))
+        let flex=smooth(-0.11,0.27,reach)*walk
+        let hand=gesture_raise(pose_axes(front,s*0.009*roll+0.016*flex,side,s*(0.007*walk-0.013*flex)),0.012*flex)
+        k.j[a]=dyn_add(k.j[a],sh)
+        k.j[a+1]=pose_offset(dyn_add(k.j[a+1],pose_mix(sh,hand,0.6)),front,-0.016*flex)
+        k.j[a+2]=dyn_add(k.j[a+2],hand)
+        k.j[21+j]=dyn_add(k.j[21+j],hand)
+    }
+}
+
+test "walking adds upper body follow-through without moving feet or changing viewing distance" {
+    provide { Math,FpsTrig } {
+        let p=body_vec(0.0,0.0,0.0)
+        let k=PedSkeleton { j:[p;23] }
+        k.j[4]=body_vec(0.20,0.0,0.0)
+        k.j[13]=body_vec(0.26,0.0,0.0)
+        let pose=k
+        portrait_stride(mut k,2.1,1.3,0.0,0.7,0.55,0.0)
+        for i in 11u64..21u64 { assert contact_length(dyn_sub(k.j[i],pose.j[i]))==0.0 }
+        assert dyn_abs(contact_length(k.j[4])-0.20)<0.00001
+        assert contact_length(dyn_sub(k.j[7],k.j[21]))==0.0
+        assert contact_length(k.j[5])>0.0005
+        let hit=pose
+        portrait_stride(mut hit,2.1,1.3,0.0,0.7,0.55,1.0)
+        assert hit.j[4].x==0.2 && hit.j[4].y==0.0 && hit.j[5].x==0.0
+    }
+}
+
+// Sculpt the West Pier visitor in bind space. X is forward, Y up, Z lateral.
+// The cheek and the submental edge have different centres in the scan.
+// Use a smooth field, not a split at the midline, so UV seams stay welded.
+priv fn pier_oval(p:DynamicsVec) -> DynamicsVec {
+    let x=p.x*1000.0
+    let y=p.y*1000.0
+    let z=p.z*1000.0
+    let a=dyn_abs(z)
+    // Leave the ear folds and the rolled edges of the lips intact.
+    let ear=smooth(588.0,604.0,y)*smooth(70.0,54.0,x)
+    let w=smooth(516.0,547.0,y)*smooth(22.0,63.0,x)*(1.0-ear)
+    let front=smooth(50.0,118.0,x)
+    let chin=smooth(583.0,546.0,y)
+    let cheek=smooth(624.0,555.0,y)
+    let jaw=smooth(23.0,59.0,a)
+    let side=smooth(-36.0,36.0,z)*2.0-1.0
+    let balance=mix(0.75,1.58,jaw)*smooth(608.0,592.0,y)
+    let taper=0.073*chin+0.043*jaw*cheek
+    let arch=smooth(7.0,36.0,a)*smooth(61.0,40.0,a)*smooth(605.0,567.0,y)
+    let lips=smooth(98.0,129.0,x)*smooth(555.0,582.0,y)
+    let ridge=arch*smooth(63.0,105.0,x)*(1.0-lips)
+    let lateral=balance-z*taper-1.15*ridge
+    let lift=(1.80+1.27*smooth(0.0,39.0,a))*front*chin+(0.14+side*2.5)*ridge
+    let depth=2.35*chin*front*smooth(54.0,4.0,a)
+    dyn_add(p,dyn_mul(body_vec(-depth,lift,lateral),0.001*w))
+}
+
+// Transform the original smooth normals by the cofactor of the deformation
+// gradient before packing. This runs once per LOD at load, never per frame.
+@export("grid_pier_oval")
+pub fn pier_oval_bind(mut vertices:[SkinVertex]) needs { Math } {
+    let dx=body_vec(0.00025,0.0,0.0)
+    let dy=body_vec(0.0,0.00025,0.0)
+    let dz=body_vec(0.0,0.0,0.00025)
+    for i in 0u64..vertices.len() {
+        let v=vertices[i]
+        if v.slot!=0u8 || v.layer!=204u8 { continue }
+        let p=face_rest(v)
+        if p.y>0.629 || p.y<0.511 || p.x<0.015 { continue }
+        let ex=dyn_mul(dyn_sub(pier_oval(dyn_add(p,dx)),pier_oval(dyn_sub(p,dx))),2000.0)
+        let ey=dyn_mul(dyn_sub(pier_oval(dyn_add(p,dy)),pier_oval(dyn_sub(p,dy))),2000.0)
+        let ez=dyn_mul(dyn_sub(pier_oval(dyn_add(p,dz)),pier_oval(dyn_sub(p,dz))),2000.0)
+        let nx=dyn_mul(contact_cross(ey,ez),v.n[0].to_f32())
+        let ny=dyn_mul(contact_cross(ez,ex),v.n[1].to_f32())
+        let nz=dyn_mul(contact_cross(ex,ey),v.n[2].to_f32())
+        let n=dyn_mul(face_norm(dyn_add(nx,dyn_add(ny,nz))),127.0)
+        let q=dyn_mul(pier_oval(p),20000.0)
+        vertices[i].p=[face_round(q.x).to_i16(),face_round(q.y).to_i16(),face_round(q.z).to_i16()]
+        vertices[i].n=[face_round(n.x).to_i8(),face_round(n.y).to_i8(),face_round(n.z).to_i8()]
+    }
+}
+
+test "Pier jaw tapers without shifting the eyes or flattening the chin" {
+    let l=pier_oval(body_vec(0.0725,0.590,-0.0597))
+    let r=pier_oval(body_vec(0.0719,0.590,0.0563))
+    assert dyn_abs(l.z+r.z)<0.00055 && r.z-l.z>0.109 && r.z-l.z<0.115
+    let low=pier_oval(body_vec(0.1255,0.548,0.0))
+    let side=pier_oval(body_vec(0.119,0.552,0.020))
+    assert low.y>0.549 && low.y<0.551 && side.y>low.y+0.004
+    let eye=pier_oval(body_vec(0.14,0.65,0.032))
+    assert eye.x==0.14 && eye.y==0.65 && eye.z==0.032
+}

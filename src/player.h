@@ -3394,6 +3394,7 @@ struct Player {
       face.breath = e.breath;
       face.effort = e.effort;
       if (s.playerHit.zone) balanceFace(face,s.playerHit,s.t);
+      else face.cue=bloodCall<grid_portrait_cue>(s.t,0,0.f,0.f,std::max(e.effort,len(s.aim)),e.glance*450.f);
     }
     drawPerson(b, s.sk, look, 0, face);
     drawItem(s.sk, s.item, s.aim);

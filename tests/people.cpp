@@ -474,7 +474,7 @@ int main(int argc, char **argv) {
       int number=0;
       for (int i=0;i<NPC_N;++i) {
         const auto &n=life.npc[i];
-        if(n.on && n.look.fem && n.look.suit==Bodies::SU_BARE) slot=i,++number;
+        if(n.on && n.look.fem && n.look.suit==Bodies::SU_PIER) slot=i,++number;
       }
       return number;
     };

@@ -173,7 +173,7 @@ struct TestRide {
     if (pier) {
       if(t>3.5 && stage==0){
         int count=0;
-        for(const auto &n:life.npc) if(n.on && n.look.fem && n.look.suit==Bodies::SU_BARE) {
+        for(const auto &n:life.npc) if(n.on && n.look.fem && n.look.suit==Bodies::SU_PIER) {
           ++count;
           fprintf(stderr,"Pier visitor %.2f %.2f %.2f, distance %.2f m\n",n.p.x,n.p.y,n.p.z,len(n.p-hero.p));
         }

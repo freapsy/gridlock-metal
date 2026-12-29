@@ -8,6 +8,12 @@ GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/Omi
 
 **[Download the latest build for Mac](https://github.com/freapsy/gridlock-metal/releases/latest)** · [Install or update](#install-or-update) · [Contribute](CONTRIBUTING.md)
 
+**Build 120 · Characters at West Pier**
+
+Hold **Option (⌥)** while opening GRIDLOCK Blood to visit West Pier without loading or writing a save. Look for the woman in a teal shirt and jeans. Open the game normally to return to the main menu.
+
+The visitor has a revised jawline, more natural eyelid and mouth movement, and finer hair detail up close. The player and visitor both have new outfits, with shirt folds that respond to arm movement. Watch their shoulders and hands as they walk. Hair and shadow detail scale with distance.
+
 **Build 119 · Street life in Test Block**
 
 Choose **TEST BLOCK** on the title screen. Start on the sidewalk near the Bandit 427, follow the pedestrians to the crossing or watch four drivers navigate the street in both directions. The street has new daylight and asphalt shading, more trees, eight new storefronts and rounded towers at both ends.

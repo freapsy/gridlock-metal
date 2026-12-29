@@ -674,6 +674,8 @@ static Bodies::Face expressionOf(const NpcS &o, float t, const Skel *pose = null
   const auto f = bloodCall<grid_ped_expression>(&input);
   Bodies::Face face{{f.fear, f.pain, f.anger, f.dead, f.blink, f.talk}, f.glance, f.lift, {f.target.x, f.target.y, f.target.z}, f.focus};
   if (o.balance.zone) balanceFace(face,o.balance,t);
+  const float strain=std::max({face.w[Bodies::MO_FEAR],face.w[Bodies::MO_PAIN],face.w[Bodies::MO_DEAD],face.w[Bodies::MO_ANGER]});
+  face.cue=bloodCall<grid_portrait_cue>(t,int(o.id),f.talk,std::max(o.cheer,o.clap),strain,o.gaze);
   return face;
 }
 static Skel pedestrianClip(const NpcS &n, const Look &L, const Snap &s) {
@@ -690,7 +692,7 @@ static Skel pedestrianClip(const NpcS &n, const Look &L, const Snap &s) {
         for (int q : {h + 2, (int)(h == J_HIPL ? J_TOEL : J_TOER), (int)(h == J_HIPL ? J_SOL : J_SOR)}) k.j[q].y += g;
         k.j[h + 1] = ik2(k.j[h], k.j[h + 2], THIGH * L.scale, SHIN * L.scale, yawDir(n.yaw) + vec3{0, .3f, 0});
       }  // feet up on a step
-  const bool pierIdle = L.fem && L.suit == Bodies::SU_BARE && n.pose == PK_NONE;
+  const bool pierIdle = L.fem && L.suit == Bodies::SU_PIER && n.pose == PK_NONE;
   const bool nearGround = dot(n.p - hero.p, n.p - hero.p) < 28 * 28;
   if (!pierIdle && nearGround && n.pose != PK_RAGDOLL && n.pose != PK_FALLEN && n.pose != PK_COWER && n.pose != PK_PUNCH && n.pose != PK_SIT && n.pose != PK_DRIVE && n.pose != PK_ENTER)
     footing(k, n.p.y, yawDir(n.yaw));
@@ -764,9 +766,13 @@ static Skel personSkel(const NpcS &n, const Look &L, const Snap &s) {
   // Preserve physics-driven joints, prop contacts and authored interactions.
   const bool freePose=n.pose==PK_NONE || n.pose==PK_RUN || n.pose==PK_SIT ||
                       n.pose==PK_COWER || n.pose==PK_HANDSUP || n.pose==PK_FALLEN;
-  if (freePose && !n.hold && !n.kit && !L.hold && L.fem && L.suit==Bodies::SU_BARE && !gBodies.beachParts.empty()) {
+  if (freePose && !n.hold && !n.kit && !L.hold && L.fem && L.suit==Bodies::SU_PIER && !gBodies.beachParts.empty()) {
     auto pose=__builtin_bit_cast(gridlock_PedSkeleton,k);
     bloodCall<grid_pier_retarget>(&pose,Bodies::bones(gBodies.beach),B_N,int(n.pose),float(n.a));
+    if (n.pose==PK_NONE && !n.balance.zone && !(s.delivery.carry && n.id==s.delivery.actor)) {
+      bloodCall<grid_portrait_rest>(&pose,s.t,int(n.id),n.yaw,n.speed,std::max({n.react,n.clap,n.cheer}));
+      bloodCall<grid_portrait_stride>(&pose,s.t,n.speed,n.yaw,n.gaze,n.talk,std::max({n.react,n.clap,n.cheer}));
+    }
     k=__builtin_bit_cast(Skel,pose);
   }
   return k;
@@ -4539,7 +4545,7 @@ struct Life {
     if (!fresh && gTime >= lastPierVisit && gTime-lastPierVisit < 80) return;
     const int i = slot();
     if (i < 0) return;
-    auto visitor = [](const Look &l){ return l.fem && l.suit == Bodies::SU_BARE; };
+    auto visitor = [](const Look &l){ return l.fem && l.suit == Bodies::SU_PIER; };
     for (const Npc &n : folk()) if (n.on && visitor(n.look)) return;
     for (const Fig &f : fig) if (f.link >= 0 && visitor(gWardrobe[f.look])) return;
     const vec3 along = norm(flat(hero.look));
