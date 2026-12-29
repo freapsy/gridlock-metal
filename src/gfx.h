@@ -59,7 +59,7 @@ decltype(glGenTextures) mglGenTextures;
 decltype(glGenVertexArrays) mglGenVertexArrays;
 decltype(glGenerateMipmap) mglGenerateMipmap;
 void gfxLayerMips(int layer);
-void gfxDepthSampleZero(GLuint fb, GLuint target);
+void gfxSceneResolve(GLuint fb, GLuint colour, GLuint depth, int samples);
 decltype(glGetProgramInfoLog) mglGetProgramInfoLog;
 decltype(glGetProgramiv) mglGetProgramiv;
 decltype(glGetQueryObjectiv) mglGetQueryObjectiv;

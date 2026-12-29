@@ -397,8 +397,7 @@ static id<MTLCommandBuffer> cb;
 static id<MTLRenderCommandEncoder> enc;
 static id<MTLBlitCommandEncoder> blit;
 static GLuint encFb = 0;
-static bool encResolves = false, encDepthResolve = false;
-void gfxDepthSampleZero(GLuint fb, GLuint target) { fbos[fb].zeroDepth=target; }
+static bool encResolves = false, encScene = false;
 static std::atomic<double> gpuMs{0};
 double gfxGpuMs() { return gpuMs; }
 
@@ -478,6 +477,7 @@ static void beginPass(GLuint fb, bool load) {
   Fbo &f = fbos[fb];
   MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor new];
   encResolves = false;
+  encScene = f.zeroDepth != 0;
   if (f.col) {
     Tex &t = colOf(f);
     t.used = true;
@@ -489,11 +489,10 @@ static void beginPass(GLuint fb, bool load) {
     a.storeAction = MTLStoreActionStore;
     if (t.samples > 1 && f.resolve && texs[f.resolve].t && texs[f.resolve].w == t.w && texs[f.resolve].h == t.h) {
       a.resolveTexture = texs[f.resolve].t;
-      a.storeAction = MTLStoreActionUnknown;
+      a.storeAction = encScene ? MTLStoreActionMultisampleResolve : MTLStoreActionUnknown;
       encResolves = true;
     }
   }
-  encDepthResolve = false;
   if (f.dep) {
     Tex &t = depOf(f);
     t.used = true;
@@ -504,12 +503,11 @@ static void beginPass(GLuint fb, bool load) {
     a.clearDepth = 1;
     a.storeAction = MTLStoreActionStore;
     if (encResolves && f.zeroDepth) {
-      // Only the final pass may discard depth samples. Interrupted passes
-      // still store all four for their next load, just like colour.
+      // The scene starts with both attachments cleared and finishes in
+      // one encoder. Only the resolved colour and sample zero survive.
       a.resolveTexture = texs[f.zeroDepth].t;
       a.depthResolveFilter = MTLMultisampleDepthResolveFilterSample0;
-      a.storeAction = MTLStoreActionUnknown;
-      encDepthResolve = true;
+      a.storeAction = MTLStoreActionMultisampleResolve;
     }
   }
   f.clearC = f.clearD = false;
@@ -518,10 +516,9 @@ static void beginPass(GLuint fb, bool load) {
   told = Told();
   uniDirty = genDirty = true;
 }
-// A pass that may resolve has to say in the end whether it does. If it does, nobody needs the samples any more.
+// Other multisampled targets (e.g. the phone) can span multiple passes.
 static void closePass(bool resolve = false) {
-  if (enc && encDepthResolve) [enc setDepthStoreAction:resolve ? MTLStoreActionMultisampleResolve : MTLStoreActionStore];
-  if (enc && encResolves) [enc setColorStoreAction:resolve ? MTLStoreActionMultisampleResolve : MTLStoreActionStore atIndex:0];
+  if (enc && encResolves && !encScene) [enc setColorStoreAction:resolve ? MTLStoreActionMultisampleResolve : MTLStoreActionStore atIndex:0];
   encResolves = false;
   endEnc();
 }
@@ -604,7 +601,7 @@ bool gfxOpen(void *view) {
   gMetal = true;
   return true;
 }
-static id<MTLTexture> newTex(MTLPixelFormat f, int w, int h, int d, int levels, int samples, MTLTextureType type, bool target, bool write = false) {
+static id<MTLTexture> newTex(MTLPixelFormat f, int w, int h, int d, int levels, int samples, MTLTextureType type, bool target, bool write = false, bool transient = false) {
   MTLTextureDescriptor *q = [MTLTextureDescriptor new];
   q.textureType = type;
   q.pixelFormat = f;
@@ -613,11 +610,35 @@ static id<MTLTexture> newTex(MTLPixelFormat f, int w, int h, int d, int levels, 
   q.arrayLength = d;
   q.mipmapLevelCount = levels;
   q.sampleCount = samples;
+  if (transient && [dev supportsFamily:MTLGPUFamilyApple1]) {
+    q.usage = MTLTextureUsageRenderTarget;
+    q.storageMode = MTLStorageModeMemoryless;
+    if (id<MTLTexture> tile = [dev newTextureWithDescriptor:q]) return tile;
+  }
   q.usage = MTLTextureUsageShaderRead | (target ? MTLTextureUsageRenderTarget : 0) | (write ? MTLTextureUsageShaderWrite : 0);
   q.storageMode = target ? MTLStorageModePrivate : MTLStorageModeShared;
   id<MTLTexture> t = [dev newTextureWithDescriptor:q];
   if (!t) fprintf(stderr, "gfx_metal: no memory for a texture of %d x %d\n", w, h), exit(1);
   return t;
+}
+// MSAA samples stay in tile memory. Set both destinations before the
+// very first draw, including after a quality switch or window resize.
+static id<MTLTexture> tileTarget(MTLPixelFormat format, int w, int h, int samples) {
+  return newTex(format, w, h, 1, 1, samples, MTLTextureType2DMultisample, true, false, true);
+}
+void gfxSceneResolve(GLuint fb, GLuint colour, GLuint depth, int samples) {
+  Fbo &f = fbos[fb];
+  f.resolve = colour;
+  f.zeroDepth = depth;
+  auto attach = [samples](Tex &t, const Tex &dest) {
+    t.f = dest.f;
+    t.w = dest.w;
+    t.h = dest.h;
+    t.samples = samples;
+    t.t = tileTarget(t.f, t.w, t.h, samples);
+  };
+  attach(colOf(f), texs[colour]);
+  attach(depOf(f), texs[depth]);
 }
 void gfxSize(int w, int h) {
   Fbo &f = fbos[0];

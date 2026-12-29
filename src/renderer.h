@@ -2993,17 +2993,18 @@ static const char *FS_AO = R"GLSL(
 in vec2 q; out vec4 o; uniform sampler2D uZ,uTex; uniform mat4 uP; uniform vec3 uSunV,uBody,uUpV; uniform float uTouch,uNear;
 vec3 pos(vec2 u){ u=floor(u*uRes); float z=texture(uZ,(u+.5)/uRes).r; if(z<HELD) z=.02/max(1.-(1.-uNear/z)/(1.-uNear/HELD),.005);      // hand and weapon back out of the squeezed depth (heldBlur), else every facet shades itself
   u=(u+.25)/uRes; return vec3((u*2.-1.)*z/vec2(uP[0][0],uP[1][1]),-z); }      // rebuilt where the depth was taken, else flat ground shades itself in bands
-void main(){ vec3 p=pos(q); if(-p.z>120.){ o=vec4(1.,1.,0.,1.); return; } vec2 e=1./uRes; vec3 a=pos(q+vec2(e.x,0))-p,b=p-pos(q-vec2(e.x,0)),c=pos(q+vec2(0,e.y))-p,d=p-pos(q-vec2(0,e.y)); vec3 dx=abs(a.z)<abs(b.z)?a:b,dy=abs(c.z)<abs(d.z)?c:d; vec3 n=normalize(cross(dx,dy));
+void main(){ vec3 p=pos(q); if(-p.z>=110.){ o=vec4(1.,min(-p.z/120.,1.),0.,1.); return; } vec2 e=1./uRes; vec3 a=pos(q+vec2(e.x,0))-p,b=p-pos(q-vec2(e.x,0)),c=pos(q+vec2(0,e.y))-p,d=p-pos(q-vec2(0,e.y)); vec3 dx=abs(a.z)<abs(b.z)?a:b,dy=abs(c.z)<abs(d.z)?c:d; vec3 n=normalize(cross(dx,dy));
   bool own=texture(uZ,q).r<HELD; float R1=own?.035:.24, R2=own?.10:.90, occ1=0., occ2=0.; vec2 g=mod(gl_FragCoord.xy,4.); float ph=(g.x+g.y*4.)*.3927+mod(g.x*7.+g.y*3.,5.);
   float sr1=min(R1*uP[1][1]*.5/max(-p.z,own?.1:.25),.09), sr2=min(R2*uP[1][1]*.5/max(-p.z,own?.1:.3),.17);
-  for(int i=0;i<6;i++){ float t=(float(i)+.5)/6.; float an=ph+float(i)*2.39996; vec2 u=q+vec2(cos(an)*uRes.y/uRes.x,sin(an))*sr1*sqrt(t); vec3 v=pos(u)-p; float l=length(v); occ1+=max(dot(n,v)/(l+1e-4)-.045,0.)*smoothstep(R1*1.6,R1*.12,l); }
+  vec3 bd=p-uBody; float bh=dot(bd,uUpV);
+  bool skin_=uBody.z<0.&&abs(bh)<1.05&&length(bd-uUpV*bh)<.76;
+  // Only skin can still use the small radius once its distance weight reaches zero.
+  if(-p.z<24. || skin_) for(int i=0;i<6;i++){ float t=(float(i)+.5)/6.; float an=ph+float(i)*2.39996; vec2 u=q+vec2(cos(an)*uRes.y/uRes.x,sin(an))*sr1*sqrt(t); vec3 v=pos(u)-p; float l=length(v); occ1+=max(dot(n,v)/(l+1e-4)-.045,0.)*smoothstep(R1*1.6,R1*.12,l); }
   for(int i=0;i<10;i++){ float t=(float(i)+.5)/10.; float an=ph+1.1+float(i)*2.39996; vec2 u=q+vec2(cos(an)*uRes.y/uRes.x,sin(an))*sr2*sqrt(t); vec3 v=pos(u)-p; float l=length(v); occ2+=max(dot(n,v)/(l+1e-4)-.08,0.)*smoothstep(R2*1.6,R2*.2,l); }
   float ao1=clamp(1.-occ1/6.*2.5,0.,1.), ao2=clamp(1.-occ2/10.*2.1,0.,1.);
   float ao=min(ao2,mix(1.,ao1,smoothstep(24.,6.,-p.z)*.92)),hid=0.;
   // The baked skin map cannot see the other leg, arm or floor. Keep the
   // broad dynamic occlusion, reducing only the noisy sub-facet scale.
-  vec3 bd=p-uBody; float bh=dot(bd,uUpV);
-  bool skin_=uBody.z<0.&&abs(bh)<1.05&&length(bd-uUpV*bh)<.76;
   if(skin_){
     float above=smoothstep(.42,.75,bh);
     float local_=min(ao2,mix(1.,ao1,.68));
@@ -4438,7 +4439,9 @@ struct Renderer {
     meter = makeProg("exposure meter", VS_FULL, FS_METER);
     ao = makeProg("ao", VS_FULL, FS_AO, HELD_Z);
     vel = makeProg("motion", VS_FULL, FS_VEL, HELD_Z);
-    holes = makeProg("puddle mirror openings", VS_HOLES, FS_COPY, "", true);
+    // This pass writes only a depth mask over a cleared mirror. Reading
+    // colour here used an unbound sampler during the first frame.
+    holes = makeProg("puddle mirror openings", VS_HOLES, "out vec4 o; void main(){ o=vec4(0.); }", "", true);
     velBox = makeProg("motion of things", VS_BOX, FS_VEL, HELD_Z);
     taa = makeProg("smoothing over time", VS_FULL, FS_TAA, gMetal ? HELD_Z "#define QUAD_DEPTH\n" : HELD_Z);
     smear = makeProg("motion blur", VS_FULL, FS_SMEAR, HELD_Z);
@@ -5156,24 +5159,24 @@ struct Renderer {
     glBindFramebuffer(GL_FRAMEBUFFER, msFb);
     glGenRenderbuffers(1, &msCol);
     glBindRenderbuffer(GL_RENDERBUFFER, msCol);
-    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA16F, w, h);
+    if (!gMetal) glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA16F, w, h);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, msCol);
     glGenTextures(1, &msDep);
     glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, msDep);
-    glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, samples, GL_DEPTH_COMPONENT32F, w, h, GL_TRUE);
+    if (!gMetal) glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, samples, GL_DEPTH_COMPONENT32F, w, h, GL_TRUE);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D_MULTISAMPLE, msDep,
                            0);
     // Both post shaders read sample zero only. The tiled resolve avoids
     // writing the other three depth values to unified memory each frame.
     if(gMetal) {
       zeroDepth=makeTex(w,h,GL_DEPTH_COMPONENT32F,GL_DEPTH_COMPONENT,GL_FLOAT,nullptr,false);
-      gfxDepthSampleZero(msFb,zeroDepth);
     }
     for (Target *t : {&hdr, &refl, &zT, &ssrT, &aoT, &aoB, &airT, &velT, &past[0], &past[1]}) freeTarget(*t);
     seen = -9;
     for (auto &b : bloom) freeTarget(b);
     int hw = std::max(1, w / 2), hh = std::max(1, h / 2);
     hdr = makeTarget(w, h, GL_RGBA16F, false);
+    if (gMetal) gfxSceneResolve(msFb, hdr.tex, zeroDepth, samples);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 5);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glGenerateMipmap(GL_TEXTURE_2D);
@@ -5884,7 +5887,9 @@ struct Renderer {
     tex(TU_WAVE, GL_TEXTURE_2D, wave);
     tex(TU_LEAF, GL_TEXTURE_2D_ARRAY, leaf);
     tex(TU_PEOPLE, GL_TEXTURE_2D_ARRAY, people);
-    tex(TU_AIR, GL_TEXTURE_2D_ARRAY, airTex[airAt]);
+    // Warm-up runs before the first light grid. uAir.w disables its
+    // samples, but Metal still requires a valid array and sampler.
+    tex(TU_AIR, GL_TEXTURE_2D_ARRAY, airTex[airAt] ? airTex[airAt] : noisePlanes);
     tex(TU_MAT, GL_TEXTURE_2D_ARRAY, mat_);
     tex(TU_FINE, GL_TEXTURE_2D_ARRAY, fine);
     tex(TU_HERO, GL_TEXTURE_2D_ARRAY, hero);
@@ -6033,6 +6038,9 @@ struct Renderer {
       }
     } else cityProbe.reset();
     tex(TU_D,GL_TEXTURE_2D_ARRAY,cityProbe.weight>0 ? cityProbe.map : people);
+    // Only the late particle pass samples resolved depth, but the early
+    // draws use the same shader and need the binding from frame one.
+    tex(TU_B, GL_TEXTURE_2D, zT.tex);
     if (mirror) {  // mirrored scene for the puddles; only the part of the screen that shows them is worth drawing
       full(refl);
       glEnable(GL_SCISSOR_TEST);
@@ -6162,7 +6170,6 @@ struct Renderer {
     tex(TU_C, gMetal ? GL_TEXTURE_2D : GL_TEXTURE_2D_MULTISAMPLE, gMetal ? zeroDepth : msDep);
     linz.m("uP", P);
     tri();
-    tex(TU_B, GL_TEXTURE_2D, zT.tex);
     tex(TU_A, GL_TEXTURE_2D, hdr.tex);
     const bool river = !(SK & 128) && v.eye.x < -150 || v.eye.x > 1500 || v.eye.y > 25;
     const float th = tanf(v.fov * .5f);
@@ -6172,7 +6179,8 @@ struct Renderer {
       p.v3("uRight", rgt);
       p.v3("uUp", top);
     };
-    if (!bare && (raining || river || fr.envA.x > .05f)) {  // wet streets, open water and, after dark, polished asphalt mirror what is on the screen
+    const bool reflectScene = !bare && (raining || river || fr.envA.x > .05f);
+    if (reflectScene) {
       tex(TU_A, GL_TEXTURE_2D, hdr.tex);
       glGenerateMipmap(GL_TEXTURE_2D);
       full(ssrT);
@@ -6181,17 +6189,10 @@ struct Renderer {
       ssr.f("uStir", smooth_ ? tick % 8 : 0);
       rays(ssr);
       tri();
-      glBindFramebuffer(GL_FRAMEBUFFER, hdr.fb);
-      glViewport(0, 0, W, H);
-      tex(TU_D, GL_TEXTURE_2D, ssrT.tex);
-      ssrMix.use();
-      glEnable(GL_BLEND);
-      glBlendFuncSeparate(GL_DST_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
-      tri();
-      glDisable(GL_BLEND);
     }
     const int airSteps = bare || grade < 1 || (sunCol.y < .25f && dust.empty()) ? 0 : grade > 2 ? 10 : grade > 1 ? 8 : 6;  // by moonlight one sees no difference
-    if ((!air_.empty() || airSteps) && !bare) {
+    const bool drawAir = (!air_.empty() || airSteps) && !bare;
+    if (drawAir) {
       full(airT);
       common(air, v.eye, (float)airT.w, (float)airT.h);
       rays(air);
@@ -6204,15 +6205,27 @@ struct Renderer {
       air.i("uN", (int)air_.size() / 3);
       air.f("uDens", .010f + .018f * fr.envA.z + .10f * sat(gEnv.fog));
       tri();
+    }
+    // Air reads depth and shadows only. Finish both half-size targets before
+    // opening HDR, so Metal can keep the two blends in one tile pass.
+    if (reflectScene || drawAir) {
       glBindFramebuffer(GL_FRAMEBUFFER, hdr.fb);
       glViewport(0, 0, W, H);
-      tex(TU_A, GL_TEXTURE_2D, airT.tex);
-      airMix.use();
       glEnable(GL_BLEND);
-      glBlendFuncSeparate(GL_ONE, GL_SRC_ALPHA, GL_ZERO, GL_ONE);
-      tri();
+      if (reflectScene) {
+        tex(TU_D, GL_TEXTURE_2D, ssrT.tex);
+        ssrMix.use();
+        glBlendFuncSeparate(GL_DST_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+        tri();
+      }
+      if (drawAir) {
+        tex(TU_A, GL_TEXTURE_2D, airT.tex);
+        airMix.use();
+        glBlendFuncSeparate(GL_ONE, GL_SRC_ALPHA, GL_ZERO, GL_ONE);
+        tri();
+        tex(TU_A, GL_TEXTURE_2D, hdr.tex);
+      }
       glDisable(GL_BLEND);
-      tex(TU_A, GL_TEXTURE_2D, hdr.tex);
     }
     if (sootAt < parts.size()) {
       glBindFramebuffer(GL_FRAMEBUFFER, hdr.fb);

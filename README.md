@@ -8,6 +8,10 @@ GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/Omi
 
 **[Download the latest build for Mac](https://github.com/freapsy/gridlock-metal/releases/latest)** · [Install or update](#install-or-update) · [Contribute](CONTRIBUTING.md)
 
+**Build 121 · Ultra on Apple Silicon**
+
+Ultra keeps its resolution, 4× MSAA, temporal antialiasing and detail distances. The Metal renderer now keeps temporary colour and depth samples in tile memory. It also combines reflection and fog blending in one pass and skips ambient occlusion samples once their contribution reaches zero.
+
 **Build 120 · Characters at West Pier**
 
 Hold **Option (⌥)** while opening GRIDLOCK Blood to visit West Pier without loading or writing a save. Look for the woman in a teal shirt and jeans. Open the game normally to return to the main menu.

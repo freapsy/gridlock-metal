@@ -150,8 +150,8 @@ void meadowInit(GLuint atlas,GLuint earth,int grade,bool uncapped,int gameSample
   desc.depthCompareFunction=MTLCompareFunctionLessEqual;
   desc.depthWriteEnabled=YES;
   z=[dev newDepthStencilStateWithDescriptor:desc];
-  if(!plot) depth=newTex(MTLPixelFormatDepth32Float,1920,1080,1,1,samples,MTLTextureType2DMultisample,true);
-  if(!plot) colour=newTex(MTLPixelFormatRGBA16Float,1920,1080,1,1,samples,MTLTextureType2DMultisample,true);
+  if(!plot) depth=tileTarget(MTLPixelFormatDepth32Float,1920,1080,samples);
+  if(!plot) colour=tileTarget(MTLPixelFormatRGBA16Float,1920,1080,samples);
   land.load(0); trees.load(1);
   for(int i=0;i<15;i++) plant[i].load(i+2);
   scatter();
