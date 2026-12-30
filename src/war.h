@@ -3,6 +3,7 @@
 // shortcut: tanks, jets and bombs are not in Snap, so a replay shows them as they are now; put them there if replays of the war matter.
 struct War {
   gridlock_QuarryWall wall{};
+  gridlock_QuarryFire incoming{};
   int wallTiles = -1;
   void syncWall();
   void fallWall(float dt);

@@ -1,0 +1,96 @@
+namespace gridlock
+
+// Remember the bearing at impact, never an identity or a moving target.
+@repr(C) pub struct QuarryFire { x:f32, z:f32, life:f32, quiet:f32 }
+@repr(C) pub struct QuarryPass { volume:f32, pan:f32, pitch:f32, hit:bool }
+
+@export("grid_quarry_decay")
+pub fn quarry_decay(mut h:QuarryFire, dt:f32) {
+    h.life=maxf(0.0,h.life-dt)
+    h.quiet=maxf(0.0,h.quiet-dt)
+}
+
+// rel is muzzle minus listener. stop is the final ray length after all
+// cover and bodies, so a round stopped in front of us cannot whistle past.
+@export("grid_quarry_pass")
+pub fn quarry_pass(mut h:QuarryFire, rel:DynamicsVec, ray:DynamicsVec, stop:f32, yaw:f32, hit:bool) -> QuarryPass needs { Math } {
+    let mute=QuarryPass {volume:0.0,pan:0.0,pitch:1.0,hit:false}
+    let d2=rel.x*rel.x+rel.z*rel.z
+    if d2<0.01 {return mute}
+    let side_x= -Math.sin(yaw)
+    let side_z=Math.cos(yaw)
+    if hit {
+        let inv=1.0/Math.sqrt(d2)
+        h.x=rel.x*inv
+        h.z=rel.z*inv
+        h.life=0.68
+        h.quiet=0.12
+        return QuarryPass {volume:0.36,pan:0.58*(h.x*side_x+h.z*side_z),pitch:0.94,hit:true}
+    }
+    let along= -dyn_dot(rel,ray)
+    if h.quiet>0.0 || along<1.6 || along>=stop {return mute}
+    let near=dyn_add(rel,dyn_mul(ray,along))
+    let power=smooth(1.82,0.10,dyn_dot(near,near))
+    if power<0.05 {return mute}
+    h.quiet=0.17
+    let pan=clamp(1.7*(near.x*side_x+near.z*side_z),-0.94,0.94)
+    QuarryPass {volume:0.34*power,pan:pan,pitch:1.76+0.48*power,hit:false}
+}
+
+// Project a tapered crescent outside the sight, rotating with the camera.
+// The first layer keeps the warm core legible over sunlit sand.
+@export("grid_quarry_bearing")
+pub fn quarry_bearing(h:QuarryFire, width:f32, height:f32, fx:f32, fz:f32, mut out:[HudInk]) -> u64 needs {Math} {
+    let f2=fx*fx+fz*fz
+    if h.life<=0.0 || f2<0.0001 || out.len()<32 {return 0}
+    let inv=1.0/Math.sqrt(f2)
+    let right=(h.z*fx-h.x*fz)*inv
+    let down= -(h.x*fx+h.z*fz)*inv
+    let a=smooth(0.0,0.51,h.life)
+    let s=height/1080.0
+    let r=s*(208.0+25.0*smooth(0.54,0.68,h.life))
+    let n=0u64
+    for layer in 0i32..2i32 {
+        let ink=if layer==0 {0x541e16u32} else {0xff633b}
+        let x=0.0f32
+        let y=0.0f32
+        for i in 0i32..17i32 {
+            let u=(i.to_f32()-8.0)/8.0
+            let t=u*(0.39+0.10*a)
+            let co=Math.cos(t)*r
+            let si=Math.sin(t)*r
+            let px=width*0.5+co*right-si*down
+            let py=height*0.5+co*down+si*right
+            if i>0 {
+                let edge=1.0-(u-0.0625)*(u-0.0625)
+                let pen=if layer==0 {12.0f32} else {5.4f32}
+                let alpha=a*edge*(if layer==0 {0.52f32} else {0.91f32})
+                hud_put(mut out,mut n,HudInk{kind:HUD_LINE,face:0,align:0,x:x,y:y,w:px,h:py,size:pen*s*edge,
+                    outline:0.0,drop:0.0,edge:0,color:hud_color(ink,alpha),text:[0u8;16]})
+            }
+            x=px
+            y=py
+        }
+    }
+    n
+}
+
+test "only a passing hostile round makes a side sound and only damage gets a bearing" {
+    provide {Math} {
+        let h=QuarryFire{x:0.0,z:0.0,life:0.0,quiet:0.0}
+        let line=pose_vec(-1.0,0.0,0.0)
+        assert quarry_pass(mut h,pose_vec(10.0,0.0,0.53),line,9.0,0.0,false).volume==0.0
+        assert quarry_pass(mut h,pose_vec(10.0,0.0,1.9),line,19.0,0.0,false).volume==0.0
+        assert quarry_pass(mut h,pose_vec(10.0,0.0,0.53),line,19.0,0.0,false).pan>0.8
+        assert quarry_pass(mut h,pose_vec(10.0,0.0,-0.53),line,19.0,0.0,false).volume==0.0
+        assert h.life==0.0
+        quarry_decay(mut h,0.2)
+        assert quarry_pass(mut h,pose_vec(10.0,0.0,-0.53),line,19.0,0.0,false).pan< -0.8
+        assert quarry_pass(mut h,pose_vec(10.0,0.0,0.0),line,9.6,0.0,true).hit
+        let ink=[hud_blank();32]
+        assert quarry_bearing(h,1920.0,1080.0,1.0,0.0,mut ink)==32 && ink[7].h<320.0
+        assert quarry_bearing(h,1920.0,1080.0,0.0,1.0,mut ink)==32 && ink[7].w<750.0
+        quarry_decay(mut h,0.7)
+        assert quarry_bearing(h,1920.0,1080.0,0.0,1.0,mut ink)==0
+    }
+}

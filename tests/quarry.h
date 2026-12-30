@@ -211,7 +211,10 @@ if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarryw
       if (fps.hitT<mark && !struck) notes++, fprintf(stderr,"%.2fs the marker lights up without a round%s\n",t,left_ ? " striking" : "");
       if (fps.killT<dead) kills++;
       if (rival>=0) rivalShots+=std::max(0,police.a[rival].shots-his);
-      if (hero.hp+hero.armor<hp+armour-1e-4f) { if (!took++) fprintf(stderr,"%.2fs first hit taken: health %.2f armour %.2f\n",t,hero.hp,hero.armor); }
+      if (hero.hp+hero.armor<hp+armour-1e-4f && !took++) {
+        fprintf(stderr,"%.2fs first hit taken: health %.2f armour %.2f\n",t,hero.hp,hero.armor);
+        pic("bearing");
+      }
       if (rival>=0 && answer<0 && police.a[rival].shots>his) answer=i, fprintf(stderr,"%.2fs the enemy fires, %.2f s after he was seen\n",t,(i-first)/60.f), pic("exchange");
       if (i==60) {
         pic("wait");

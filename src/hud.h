@@ -1448,6 +1448,10 @@ struct Hud {
       sceneA=0;
       infantry(dt);
       mates(v);
+      if (!hero.dead && war.incoming.life>0) {
+        gridlock_HudInk out[32];
+        strokes(out,bloodCall<grid_quarry_bearing>(&war.incoming,ink.W,ink.H,f.x,f.z,out,std::size(out)));
+      }
       sheet(g, helpA);
       return;
     }

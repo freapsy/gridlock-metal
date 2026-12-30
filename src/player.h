@@ -2048,6 +2048,12 @@ struct Player {
       bloodCall<grid_balance_player_hit>(&balance,&frame,&pose,&root,&origin,&dir,t,dmg,hero.inTank);
       shake = std::max(shake, .25f);
     }
+    if (pitInfantry() && side==2 && !hero.dead) {
+      const auto rel=__builtin_bit_cast(gridlock_DynamicsVec,o-camEye);
+      const auto ray=__builtin_bit_cast(gridlock_DynamicsVec,d);
+      const auto cue=bloodCall<grid_quarry_pass>(&war.incoming,&rel,&ray,t,atan2f(aimDir.z,aimDir.x),me);
+      if (cue.volume>0) snd.play(cue.hit?SX_IMPACT:SX_WHOOSH,cue.volume,cue.pan,cue.pitch);
+    }
     if (by==DR_PLAYER) for (auto &actor:police.a) actor.nearMiss(o,d,t);
     vec3 at = o + d * t;
     float L = std::max(1.f, t);

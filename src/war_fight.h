@@ -246,6 +246,7 @@ inline void War::fallWall(float dt) {
   }
 }
 inline void War::reset() {
+  incoming={};
   if (pitInfantry()) { bloodCall<grid_quarry_rebuild>(&wall); syncWall(); }
   gWays.clear();
   leave(false);
@@ -512,7 +513,10 @@ inline void War::fly(float dt) {
 }
 inline void War::step(float dt) {
   if (!gWar) return;
-  if (pitInfantry()) fallWall(dt);
+  if (pitInfantry()) {
+    bloodCall<grid_quarry_decay>(&incoming,dt);
+    fallWall(dt);
+  }
   int n[3] = {};
   for (const Actor &q : police.a)
     if (q.on && q.team) {
