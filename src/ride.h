@@ -143,6 +143,8 @@ struct TestRide {
   bool secured=false;
   const bool mill = quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "mill");
   const bool climb = quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "climb");
+  const bool scope = quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "scope");
+  int scanShots=0,scanLevels=0,scanDial=0;
   const bool east = quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "east");
   static void eastStart() {
     player.toFoot(War::on(WarField::CX+39,WarField::CZ-9),0);
@@ -175,7 +177,11 @@ struct TestRide {
       if(p>0 && stage==0) {
         stage=1;
         // The round begins again where he stands, so that nobody has gone away or been shot while everything settled.
-        if(fight || blast || climb || east) war.start(), tally.since=gTime;
+        if(fight || blast || climb || east || scope) war.start(), tally.since=gTime;
+        if(scope) {
+          player.toFoot(War::on(WarField::CX-16,WarField::CZ+65),-PI/2);
+          scanShots=hero.ammo[WP_RIFLE];
+        }
         if(east) eastStart();
         if(climb) {
           player.toFoot(War::on(WarField::CX+22,WarField::CZ-3.85f),-PI/2);
@@ -190,7 +196,14 @@ struct TestRide {
       }
       last=now;
       bool d[K_COUNT]={};
-      if(east && stage==1) {
+      if(scope && stage==1) {
+        const auto q=bloodCall<grid_quarry_scan>(float(p));
+        mcam.yaw=q.yaw; mcam.pitch=q.pitch;
+        d[K_6]=q.rifle; d[K_CAM]=q.zoom; d[K_HORN]=q.range; d[K_AIM]=q.aim; d[K_FIRE]=q.shoot;
+        if(fps.scoped() && player.aimW>.72f) scanLevels|=1<<fps.glass;
+        if(war.dial.zero>0) scanDial=1;
+      }
+      else if(east && stage==1) {
         climbed=std::max(climbed,hero.p.y-PIT_Y);
         d[K_UP]=eastKeys(float(p));
       }
@@ -205,6 +218,8 @@ struct TestRide {
         int i=0;
         for(auto &a:cabinTrace) { fprintf(f,"%d,%.4f,%.4f,%.4f,%d\n",i,a.ms,a.cpu,a.gpu,int(facing[i])); i++; }
         fclose(f);
+        if(scope) fprintf(stderr,"Quarry scope %s shots %d zoom mask %d zero %d\n",
+          !hero.dead && scanShots-hero.ammo[WP_RIFLE]==4 && scanLevels==7 && scanDial?"ok":"FAIL",scanShots-hero.ammo[WP_RIFLE],scanLevels,scanDial);
         if(blast) fprintf(stderr,"Quarry blast %s: %d loose, %d moving, %d left, health %.2f\n",war.wall.loose && !war.wall.moving && hero.p.z-WarField::CZ<31 && !hero.dead?"ok":"FAIL",war.wall.loose,war.wall.moving,hero.nades,hero.hp);
         const auto &q=tally.q;
         if(east) fprintf(stderr,"Quarry east %s crest %.2f end %.2f %.2f\n",!hero.dead && climbed>3.7f && hero.p.z>WarField::CZ+3 && hero.p.x<WarField::CX+55 ? "ok":"FAIL",climbed,hero.p.x-WarField::CX,hero.p.z-WarField::CZ);

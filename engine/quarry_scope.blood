@@ -1,0 +1,199 @@
+namespace gridlock
+
+// Quarry distances are short. Scale time of flight to the playable lanes.
+// The dial compensates elevation along the line of sight, never target speed.
+priv const PIT_SPEED:f32 = 360.0
+priv const PIT_FALL:f32 = 15.552
+priv const PIT_REACH:f32 = 300.0
+priv const PIT_ZERO:f32 = 50.0
+@repr(C) pub struct QuarryDial {
+    zero:f32=0.0, pending:f32=0.0, wait:f32=0.0, error:f32=0.0
+}
+priv fn pit_zero(z:QuarryDial) -> f32 { if z.zero>0.0 {z.zero} else {PIT_ZERO} }
+@export("grid_quarry_meter")
+pub fn quarry_meter() -> f32 { PIT_REACH+1.0 }
+
+// Press once to sample, again to return to the battle zero. A sweep past
+// another soldier during the adjustment cannot replace the original sample.
+@export("grid_quarry_dial")
+pub fn quarry_dial(mut z:QuarryDial, scoped:bool, press:bool, sample:f32, dt:f32) -> bool {
+    if !scoped { z.wait=0.0; z.error=0.0; return false }
+    z.error=maxf(0.0,z.error-dt)
+    if z.wait>0.0 {
+        z.wait=maxf(0.0,z.wait-dt)
+        if z.wait<=0.0 { z.zero=z.pending; return true }
+    } else if press {
+        z.error=0.0
+        if z.zero>0.0 { z.zero=0.0; return true }
+        if sample<1.0 || sample>PIT_REACH { z.error=0.90; return false }
+        z.pending=(sample+0.5).to_i32().to_f32()
+        z.wait=0.28
+    }
+    false
+}
+
+@repr(C) pub struct QuarryRound {
+    origin:HealthPoint, velocity:HealthPoint, elapsed:f32, damage:f32, pierce:bool, live:bool
+}
+@repr(C) pub struct QuarryFlightStep {
+    start:HealthPoint, ray:HealthPoint, span:f32, flown:f32
+}
+priv fn pit_lift(m:f32) -> f32 { 0.5*PIT_FALL*m/(PIT_SPEED*PIT_SPEED) }
+@export("grid_quarry_launch")
+pub fn quarry_launch(p:ShotPath,z:QuarryDial) -> QuarryRound {
+    let v=health_scale(p.direction,PIT_SPEED)
+    v.y+=PIT_SPEED*pit_lift(pit_zero(z))
+    QuarryRound{origin:p.origin,velocity:v,elapsed:0.0,damage:p.damage,pierce:p.pierces,live:true}
+}
+priv fn pit_at(p:QuarryRound,t:f32) -> HealthPoint {
+    let pos=health_shift(p.origin,p.velocity,t)
+    pos.y-=0.5*PIT_FALL*t*t
+    pos
+}
+// Evaluate from the immutable launch frame. Sweep the entire segment, even
+// on the last tick. No dependence on subsequent zoom, recoil or weapon swaps.
+@export("grid_quarry_flight_step")
+pub fn quarry_flight_step(mut p:QuarryRound,dt:f32) -> QuarryFlightStep needs {Math} {
+    let start=pit_at(p,p.elapsed)
+    let flown=p.elapsed*PIT_SPEED
+    p.elapsed=minf(PIT_REACH/PIT_SPEED,p.elapsed+dt)
+    p.live=p.elapsed<PIT_REACH/PIT_SPEED
+    let delta=health_sub(pit_at(p,p.elapsed),start)
+    let span=walk_length(delta)
+    QuarryFlightStep{start:start,ray:health_scale(delta,1.0/maxf(0.000001,span)),span:span,flown:flown}
+}
+// Stop at contact or restart at the exit face next tick. Travel beyond
+// the face this tick is handled by the host using the same swept segment.
+@export("grid_quarry_stop")
+pub fn quarry_stop(mut p:QuarryRound,exit_gap:f32,wood:bool) {
+    if exit_gap<0.0 { p.live=false; return }
+    p.elapsed+=exit_gap/PIT_SPEED
+    p.live=p.elapsed<PIT_REACH/PIT_SPEED
+    p.damage*=if wood {0.70} else {0.80}
+    if wood {p.pierce=false}
+}
+
+priv fn pit_tick(mut out:[HudInk],mut n:u64,x:f32,y:f32,w:f32,h:f32,s:f32) {
+    hud_put(mut out,mut n,HudInk{kind:HUD_LINE,face:0,align:0,x:x-w,y:y-h,w:x+w,h:y+h,size:s,
+        outline:0.0,drop:0.0,edge:0,color:hud_color(0x121312,0.93),text:[0u8;16]})
+}
+@export("grid_quarry_glass")
+pub fn quarry_glass(z:QuarryDial,w:f32,h:f32,k:f32,power:f32,up:f32,mut out:[HudInk]) -> u64 needs {Math} {
+    let x=w*0.5
+    let y=h*0.5
+    let scale=h/900.0
+    let n=0u64
+    let zero=pit_zero(z)
+    let flat=Math.sqrt(maxf(0.0,1.0-up*up))
+    // Same focal length as the rendered view. Horizontal ticks are angular
+    // references for lead. Vertical ticks are fixed world distances.
+    for sign in [-1.0f32,1.0f32] {
+        for j in 1i32..10i32 {
+            let dx=0.005*k*j.to_f32()
+            if dx<h*0.235 {
+                pit_tick(mut out,mut n,x+sign*dx,y,0.0,scale*(if j%2==0 {6.0} else {3.0}),1.15*scale)
+            }
+        }
+    }
+    let prev=0.0f32
+    for j in 1i32..7i32 {
+        let dy=k*flat*pit_lift(j.to_f32()*50.0-zero)
+        if dyn_abs(dy)<6.0*scale || dyn_abs(dy)>0.34*h {continue}
+        let major=j%2==0
+        pit_tick(mut out,mut n,x,y+dy,scale*(if major {10.0} else {5.0}),0.0,1.25*scale)
+        if major && dyn_abs(dy-prev)>15.0*scale {
+            hud_text(mut out,mut n,HUD_DIN,12.0*scale,x+15.0*scale,y+dy,0x141413,0.96,hud_words("",50*j,1),-1)
+            prev=dy
+        }
+    }
+    let side=x+0.51*h
+    let level=y+0.18*h
+    hud_text(mut out,mut n,HUD_CAPS,12.0*scale,side,level-22.0*scale,HUD_BLUE,0.89,hud_words("ZERO   /   M",0,0),-1)
+    hud_text(mut out,mut n,HUD_DIN,26.0*scale,side,level,HUD_PAPER,0.96,hud_words("",zero.to_i32(),3),-1)
+    hud_text(mut out,mut n,HUD_DIN,16.0*scale,side+64.0*scale,level,HUD_PAPER,0.80,hud_words("X ",(power+0.5).to_i32(),1),-1)
+    let label=if z.wait>0.0 {"RANGING"} else if z.error>0.0 {"NO RETURN"} else if z.zero>0.0 {"H   RESET"} else {"H   RANGE"}
+    hud_text(mut out,mut n,HUD_CAPS,12.0*scale,side,level+26.0*scale,HUD_PAPER,0.86,hud_words(label,0,0),-1)
+    if z.wait>0.0 {hud_box(mut out,mut n,side,level+39.0*scale,90.0*scale*(1.0-z.wait/0.28),2.0*scale,0.0,HUD_BLUE,0.95)}
+    n
+}
+
+test "quarry dial freezes a valid sample, cancels and rejects sky" {
+    let z=QuarryDial{}
+    assert !quarry_dial(mut z,true,true,301.0,0.01) && z.error>0.0
+    assert !quarry_dial(mut z,true,true,136.2,0.01)
+    assert !quarry_dial(mut z,true,false,42.0,0.20) && pit_zero(z)==50.0
+    assert quarry_dial(mut z,true,false,32.0,0.10) && pit_zero(z)==136.0
+    assert quarry_dial(mut z,true,true,90.0,0.01) && pit_zero(z)==50.0
+    assert !quarry_dial(mut z,true,true,100.0,0.01)
+    assert !quarry_dial(mut z,false,false,0.0,0.4) && z.wait==0.0 && pit_zero(z)==50.0
+}
+test "quarry projectile drop and reticle hold agree at every zoom and simulation rate" {
+    provide {Math} {
+        for rate in [30.0f32,60.0f32,120.0f32] {
+            for m in [25.0f32,50.0f32,100.0f32,150.0f32,200.0f32,280.0f32] {
+                for zero in [50.0f32,m] {
+                    let p=QuarryRound{origin:health_xyz(0.0,0.0,0.0),velocity:health_xyz(PIT_SPEED,PIT_SPEED*pit_lift(zero),0.0),
+                        elapsed:0.0,damage:0.6,pierce:true,live:true}
+                    while p.elapsed<m/PIT_SPEED {
+                        let leg=quarry_flight_step(mut p,1.0/rate)
+                        if p.elapsed>=m/PIT_SPEED {
+                            let y=leg.start.y+leg.ray.y*(m-leg.start.x)/leg.ray.x
+                            assert dyn_abs(y+pit_lift(m-zero)*m)<0.003
+                            for k in [3000.0f32,6000.0f32,12000.0f32] {
+                                assert dyn_abs(k*y/m+k*pit_lift(m-zero))<1.2
+                            }
+                        }
+                    }
+                    while p.live {let last=quarry_flight_step(mut p,1.0/rate); assert last.flown<=PIT_REACH}
+                    assert p.elapsed<discharge(RIFLE,5,5).cooldown
+                }
+            }
+        }
+    }
+}
+
+// Budget detail by projected size inside the round lens. The extra margin
+// catches shoulders and hands before the torso crosses the glass.
+@export("grid_quarry_lens_distance")
+pub fn quarry_lens_distance(distance:f32,depth:f32,tangent:f32,power:f32) -> f32 {
+    if depth<=0.0 || distance>PIT_REACH+3.0 {return distance}
+    let radius=tangent*depth+1.6
+    if distance*distance-depth*depth>radius*radius {return distance}
+    distance/clamp(power,1.0,24.0)
+}
+test "quarry optic draws distant subjects in the glass only" {
+    assert quarry_lens_distance(150.0,150.0,0.04,24.0)<12.0
+    assert quarry_lens_distance(150.0,120.0,0.04,24.0)==150.0
+    assert quarry_lens_distance(150.0,-150.0,0.04,24.0)==150.0
+    assert quarry_lens_distance(301.0,301.0,0.16,6.0)<60.0
+}
+
+// Save-free window trial. The actual held keys and camera pass through
+// normal input. Keep both squads active while the shooter scans the pit.
+@repr(C) pub struct QuarryScan { yaw:f32, pitch:f32, rifle:bool, zoom:bool, range:bool, aim:bool, shoot:bool }
+@export("grid_quarry_scan")
+pub fn quarry_scan(t:f32) -> QuarryScan needs {Math} {
+    let v=t
+    if v>=10.0 {v-=10.0}
+    QuarryScan{yaw:-1.57+0.17*Math.sin(0.55*t),pitch:0.021+0.016*Math.sin(t),
+        rifle:t>=0.0 && t<0.24, zoom:(v>2.8 && v<3.0) || (v>5.7 && v<5.9) || (v>8.5 && v<8.7),
+        range:v>2.1 && v<2.3, aim:v>0.6 && v<9.0, shoot:(v>3.9 && v<4.04) || (v>7.5 && v<7.64)}
+}
+
+// A small glint attached to the live round, never a prediction of the hit.
+// Rendered only inside the circle, after the host's line-of-sight check.
+@export("grid_quarry_glint_position")
+pub fn quarry_glint_position(p:QuarryRound) -> HealthPoint { pit_at(p,p.elapsed) }
+
+@export("grid_quarry_glint")
+pub fn quarry_glint(t:f32,x:f32,y:f32,w:f32,h:f32,mut out:[HudInk]) -> u64 {
+    let n=0u64
+    let u=x-w*0.5
+    let v=y-h*0.5
+    if u*u+v*v>h*h*0.162 || t<0.047 {return 0}
+    let s=h/900.0
+    let a=smooth(0.047,0.12,t)*(1.0-0.65*smooth(0.36,0.84,t))
+    hud_box(mut out,mut n,x-4.1*s,y-4.1*s,8.2*s,8.2*s,4.1*s,0xff842d,a*0.22)
+    hud_box(mut out,mut n,x-1.6*s,y-1.6*s,3.2*s,3.2*s,1.6*s,0xffecb2,a*0.96)
+    n
+}

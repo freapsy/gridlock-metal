@@ -110,6 +110,11 @@ pub fn field_of_view(wide: i32) -> f32 needs { Math } {
 @export("grid_sound_delay")
 pub fn sound_delay(distance: f32) -> f32 { distance / 420.0 + distance / 343.0 }
 
+// Rifle flight already advances on the simulation clock. Only the sound
+// travelling back from the point of impact is still pending.
+@export("grid_quarry_echo")
+pub fn quarry_echo(distance:f32) -> f32 { distance/343.0 }
+
 test "clockwise wheel begins at twelve and respects vehicle restrictions" {
     let has = [true, true, true, true, true, true, true, true]
     provide { Math } {

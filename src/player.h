@@ -1190,7 +1190,7 @@ struct Player {
     const gridlock_ArmsInput keys{
         hero.weapon, hero.yaw, point(hero.look), point(hv), holdT, aimW, fps.reloadT, fireT,
         free, first, throwing(), in.hit[K_Q], in.down[K_Q], in.down[K_AIM],
-        in.hit[K_KICK], in.down[K_KICK], in.hit[K_FIRE], in.down[K_FIRE]};
+        in.hit[K_KICK], in.down[K_KICK], in.hit[K_FIRE], in.down[K_FIRE],pitInfantry()};
     const auto plan = bloodCall<grid_arms_plan>(&keys, dt);
     hero.yaw = plan.yaw;
     vec3 eye = hero.p + vec3{0, 1.45f, 0};
@@ -1241,6 +1241,14 @@ struct Player {
       if (first) fps.wall = sight.wall;
     }
     hero.aim = aimW = plan.weight;
+    if (pitInfantry() && fps.scoped() && aiming && aimW>.72f && !fps.reloadT) {
+      float sample=0;
+      if (in.hit[K_HORN]) {
+        sample=peopleRay(eye,aimDir,W.sight(eye,aimDir,bloodCall<grid_quarry_meter>(),true));
+      }
+      if (bloodCall<grid_quarry_dial>(&war.dial,true,in.hit[K_HORN],sample,dt)) snd.play(SX_CLICK,.34f,0,1.35f);
+    } else if (pitInfantry() && (war.dial.wait>0 || war.dial.error>0))
+      bloodCall<grid_quarry_dial>(&war.dial,false,false,0.f,dt);
     if (plan.trigger && readyToFire()) shoot();
 
     const bool attack = in.hit[K_KICK] || in.hit[K_FIRE];
@@ -1714,6 +1722,11 @@ struct Player {
     const float hd = len(hero.p + vec3{0, .8f, 0} - at);
     if (hd < 24.f) shake = std::max(shake, sat(1.f - hd / 24.f));
   }
+  void stepRifle(float dt) {
+    auto &p=war.round;
+    const auto q=bloodCall<grid_quarry_flight_step>(&p,dt);
+    if (q.span>0) bullet(walkVec(q.start),walkVec(q.ray),q.span,p.damage,DR_PLAYER,-1,p.pierce,WP_RIFLE,&p,q.flown);
+  }
   void stepRockets(float dt) {
     for (auto &rk : rockets) {
       if (!rk.on) continue;
@@ -1827,6 +1840,10 @@ struct Player {
       pellet = 0;
       return;
     }
+    if (rifle && pitInfantry() && !window) {
+      war.round=bloodCall<grid_quarry_launch>(&path,&war.dial);
+      return;
+    }
     bullet(m, d, path.reach, path.damage, DR_PLAYER, -1, path.pierces, first && !window ? hero.weapon : WP_FISTS);
   }
 
@@ -1919,12 +1936,12 @@ struct Player {
     return n;
   }
   // A bullet in a wall, the ground or anything else that stands still: dust, chips and splinters of the right kind, a hole, and the sound a moment later.
-  void struck_(vec3 o, vec3 d, float t, int sol, bool mine) {
+  void struck_(vec3 o, vec3 d, float t, int sol, bool mine, float flown=0, bool flight=false) {
     const vec3 at = o + d * t;
     const bool water = waterY(at.x, at.z) > at.y - .05f && terrainY(at.x, at.z) < at.y - .2f;
     const int sf = water ? SF_WATER : sol >= 0 ? W.sol[sol].surf : at.y < terrainY(at.x, at.z) + .06f ? SF_ASPHALT : SF_BRICK;
     gridlock_QuarryImpact q{};
-    if (pitInfantry()) q=bloodCall<grid_quarry_impact>(sf,sol>=0,t);
+    if (pitInfantry()) q=bloodCall<grid_quarry_impact>(sf,sol>=0,flown+t);
     const vec3 n = q.earth ? terrainN(at.x,at.z) : face_(o,d,t);
     const vec3 out = norm(n + d * -.35f);
     auto dust = [&](vec3 c, int k, float size, float a_) { fx.burst(at + n * .03f, out * 1.3f, k, .7f, c, .40f, size, Fx::VAPOUR, .2f, a_); };
@@ -1971,7 +1988,7 @@ struct Player {
     }
     pocks.add(at + n * .004f, n, sf, q.earth);
     if (mine)
-      fps.sound(snd_, at, vol, pitch, t);
+      fps.sound(snd_, at, vol, pitch, flown+t,flight);
     else
       noiseAt(snd_, at, vol, pitch);
   }
@@ -1991,12 +2008,16 @@ struct Player {
     if (nPeppered < 9) peppered[nPeppered++] = who;
     return true;
   }
-  float bullet(vec3 o, vec3 d, float range, float dmg, int by, int self, bool pierces = false, int fpsWeapon = WP_FISTS) {
+  float bullet(vec3 o, vec3 d, float range, float dmg, int by, int self, bool pierces = false, int fpsWeapon = WP_FISTS,
+               gridlock_QuarryRound *flight=nullptr, float flown=0) {
     int sol = -1, car = -1, npc = -1;
     Zone part=MISS;
     float t = W.ray(o, d, range, true, &sol);  // first what it hits, then whether the land is in front of it
-    if (const float land = W.sight(o, d, t, true); land < t - .01f) t = land, sol = -1;
-    if (by == DR_PLAYER && police.struck(o, d, t, dmg)) return t;
+    if (const float land = W.sight(o, d, t, true); land < t - (flight?0.f:.01f)) t = land, sol = -1;
+    if (by == DR_PLAYER && police.struck(o, d, t, dmg)) {
+      if (flight) bloodCall<grid_quarry_stop>(flight,-1.f,false);
+      return t;
+    }
     int c = -1, boat = -1;
     float u = carsRay(o, d, t, &c, by == DR_PLAYER && hero.mode == PM_CAR ? hero.veh : -1);
     if (c >= 0) {
@@ -2056,15 +2077,24 @@ struct Player {
       if (cue.volume>0) snd.play(cue.hit?SX_IMPACT:SX_WHOOSH,cue.volume,cue.pan,cue.pitch);
     }
     if (by==DR_PLAYER) {
-      if (pitInfantry()) war.passingShot(o,d,t,npc);
+      if (pitInfantry()) {
+        // Keep the whizz test's muzzle exclusion on the first step only.
+        const float back=flight ? std::min(flown,1.6f) : 0;
+        war.passingShot(o-d*back,d,t+back,npc);
+      }
       else for (auto &actor:police.a) actor.nearMiss(o,d,t);
     }
     vec3 at = o + d * t;
+    const float distance=flown+t;
+    if (flight) {
+      if (t>=range) return range;
+      bloodCall<grid_quarry_stop>(flight,-1.f,false);
+    }
     float L = std::max(1.f, t);
     if (pellet) dmg = bloodCall<grid_pellet_damage>(dmg, t);
-    const float retention = fpsWeapon >= WP_PISTOL ? bloodCall<grid_shot_retention>(fpsWeapon, t) : 1.f;
+    const float retention = fpsWeapon >= WP_PISTOL ? bloodCall<grid_shot_retention>(fpsWeapon, distance) : 1.f;
     dmg *= retention;
-    fx.add(o + d * .6f, d * 260, std::min(L / 260, .3f), .0045f, .003f, {8, 6, 3}, .9f, Fx::SPARK, 0);
+    if (!flight) fx.add(o + d * .6f, d * 260, std::min(L / 260, .3f), .0045f, .003f, {8, 6, 3}, .9f, Fx::SPARK, 0);
     if (me) return t;
     if (iron >= 0) return war.shot(iron, at, d, dmg, by == DR_PLAYER), t;
     if (gBlock) blockThrough(o, d, t, dmg);
@@ -2116,7 +2146,7 @@ struct Player {
       Ragdoll::cueBone = w.all & (1ull << RG_PELVIS | 1ull << RG_HIP | 1ull << RG_THIGH_BONE | 1ull << RG_KNEE | 1ull << RG_SHIN_BONE | 1ull << RG_ANKLE);
       const bool lead = firstOf(npc);
       const gridlock_ShotContact contact{
-          walkPoint(d), energy, t, zone, civilian, !civilian && police.a[npc-NPC_N].role == AR_SWAT,
+          walkPoint(d), energy, distance, zone, civilian, !civilian && police.a[npc-NPC_N].role == AR_SWAT,
           down, bool(w.down), bool(w.dead), pellet != 0, lead};
       const auto response = bloodCall<grid_shot_response>(&contact);
       const vec3 dv = walkVec(response.velocity);
@@ -2136,7 +2166,7 @@ struct Player {
         if (const float w = W.ray(at, d, 2.8f, true); w > .05f && w < 2.79f && W.sight(at, d, w, true) > w - .05f)
           fx.splash(at + d * w, face_(at, d, w), (pierces || pellet ? .30f : headshot ? .24f : .15f) * (1 - .22f * w));
       if (fx.bloodOn) gBodies.shot(life.npc[npc].id, at, d);
-      if (fx.bloodOn && ((pellet && t < 3.5f && !gBodies.severedMask(life.npc[npc].id)) || (lead && pierces && t < 3.0f && !lives()))) {
+      if (fx.bloodOn && ((pellet && t < 3.5f && !gBodies.severedMask(life.npc[npc].id)) || (lead && pierces && distance < 3.0f && !lives()))) {
         const uint8_t bit = headshot ? Bodies::SEV_HEAD : leg ? (side < 0 ? Bodies::SEV_LEG_L : Bodies::SEV_LEG_R) : arm ? (side < 0 ? Bodies::SEV_ARM_L : Bodies::SEV_ARM_R) : 0;
         if (bit) {
           tear(npc, bit, d * (pellet ? 5.5f : 4.f));
@@ -2146,14 +2176,14 @@ struct Player {
         }
       }
       if (lead) gEvents.push(EV_PED_HIT, at, 6, npc, by);
-      if (headshot && lead) by == DR_PLAYER ? fps.sound(SX_BONE, at, .6f, r.r(.94f, 1.06f), t) : noiseAt(SX_BONE, at, .5f, 1);
+      if (headshot && lead) by == DR_PLAYER ? fps.sound(SX_BONE, at, .6f, r.r(.94f, 1.06f), distance,flight!=nullptr) : noiseAt(SX_BONE, at, .5f, 1);
       if (by == DR_PLAYER) {
         const bool killed = was && !lives();
         if (was) fps.hit(head, killed);
         if (pitInfantry() && !civilian)
           bloodCall<grid_quarry_receipt>(&war.incoming.receipt,police.a[npc-NPC_N].team,killed,reserves,war.left[2]);
         if (killed && gPace.film && fps.active() && ((pierces && headshot) || lastOfThem(npc))) gPace.slow = .45f;
-        if (lead) fps.sound(SX_IMPACT, at, down ? .42f : .73f, .92f + .12f * fabsf(sinf(gTime * 33)), t);
+        if (lead) fps.sound(SX_IMPACT, at, down ? .42f : .73f, .92f + .12f * fabsf(sinf(gTime * 33)), distance,flight!=nullptr);
       } else
         noiseAt(SX_IMPACT,at,down?.42f:.73f,.92f+.12f*fabsf(sinf(gTime*33)));
     } else if (crew >= 0) {
@@ -2187,14 +2217,23 @@ struct Player {
       if (by == DR_PLAYER) fps.hit(false, false);
       fps.sound(SX_RICO, at, .35f, r.r(.9f, 1.2f), by == DR_PLAYER ? t : 0);
       if (const float q = pierces ? thick(o, d, t, -1, car) : 0; q > 0) bullet(o + d * (t + q), d, range - t - q, dmg * .55f, by, self);
-    } else if (t < range - .1f) {
+    } else if (flight || t < range - .1f) {
+      auto throughFace=[&](float thickness,bool wood) {
+        const float rest=range-t-thickness;
+        bloodCall<grid_quarry_stop>(flight,std::max(0.f,-rest),wood);
+        if (rest>0) bullet(at+d*thickness,d,rest,flight->damage,by,self,flight->pierce,fpsWeapon,flight,distance+thickness);
+      };
       if (const float on = gStruck && sol >= 0 ? gStruck(sol, at, d, dmg) : 0; on > 0) {
-        if (range - t > on) bullet(at + d * on, d, range - t - on, dmg * .8f, by, self, pierces);
+        if (flight) throughFace(on,false);
+        else if (range - t > on) bullet(at + d * on, d, range - t - on, dmg * .8f, by, self, pierces);
         return t;
       }
       if (sol >= 0 && W.sol[sol].prop >= 0 && W.props[W.sol[sol].prop].kind == PR_HGLASS) topple(W.sol[sol].prop, at, d * -1.f, 3, d * 2.f, by);
-      struck_(o, d, t, sol, by == DR_PLAYER);
-      if (const float q = pierces ? thick(o, d, t, sol, -1) : 0; q > 0) bullet(o + d * (t + q), d, range - t - q, dmg * .7f, by, self);
+      struck_(o, d, t, sol, by == DR_PLAYER,flown,flight!=nullptr);
+      if (const float q = pierces ? thick(o, d, t, sol, -1) : 0; q > 0) {
+        if (flight) throughFace(q,true);
+        else bullet(o + d * (t + q), d, range - t - q, dmg * .7f, by, self);
+      }
     }
     return t;
   }
@@ -2988,6 +3027,7 @@ struct Player {
       hv *= clampf(1.f - hero.bumpKick * 1.6f, .52f, .95f);
       hero.bumpKick = 0;
     }
+    if (pitInfantry() && war.round.live) stepRifle(dt);
     stepRockets(dt);
     stepNades(dt);
     if (!tossed && hero.mode != PM_FOOT && hero.mode != PM_CAR) tossed = true, throwT = 9, hero.nades++;  // knocked down before it left the hand
@@ -5684,15 +5724,17 @@ void Police::draw(MB &b, const Snap &s, const View &v) {
     if (n.id < 0) continue;
     vec3 d = n.p + vec3{0, 1, 0} - v.eye;
     float L = len(d);
-    if (L > 130 || (dot(d, f) < -3 && L > 14)) continue;
+    const float detail=pitInfantry() && fps.scoped() && player.aimW>.72f
+        ? bloodCall<grid_quarry_lens_distance>(L,dot(d,f),tanf(.5f*v.fov),fps.power) : L;
+    if (detail > 130 || (dot(d, f) < -3 && L > 14)) continue;
     const Look &k = faces[n.id & 63];
     Skel q = npcSkel(n, k, s);
     gBodies.who = fx.bloodOn ? n.id : -1;
-    drawPerson(b, q, k, lodFor(L * coarse), expressionOf(n,s.t));
+    drawPerson(b, q, k, lodFor(detail * coarse), expressionOf(n,s.t));
     gBodies.who = -1;
-    if (const int t = gWar ? a[i - NPC_N].team : a[i - NPC_N].role == AR_SWAT ? 3 : 0; t && L < 90) war.dress(q, t, n.id, k.scale);
+    if (const int t = gWar ? a[i - NPC_N].team : a[i - NPC_N].role == AR_SWAT ? 3 : 0; t && detail < 90) war.dress(q, t, n.id, k.scale);
     fx.feet(q, L);
-    if (L < 60) player.drawItem(q, n.item, Player::npcAim(n));
+    if (detail < 60) player.drawItem(q, n.item, Player::npcAim(n));
   }
   for (auto &t : s.law.strip)
     if (t.half > 0 && len(t.p - v.eye) < 90)

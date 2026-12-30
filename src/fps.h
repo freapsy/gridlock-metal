@@ -273,8 +273,8 @@ struct Fps {
     const float pitch = bloodCall<grid_fps_hit>(&m, head_, dead);
     applyMarker(m, pitch);
   }
-  void sound(int id, vec3 p, float vol, float pitch, float away) {
-    late.push_back({id, {p.x, p.y, p.z}, vol, pitch, bloodCall<grid_sound_delay>(away)});
+  void sound(int id, vec3 p, float vol, float pitch, float away, bool arrived=false) {
+    late.push_back({id, {p.x, p.y, p.z}, vol, pitch, arrived ? bloodCall<grid_quarry_echo>(away) : bloodCall<grid_sound_delay>(away)});
   }
   void step(float dt) {
     tidy();

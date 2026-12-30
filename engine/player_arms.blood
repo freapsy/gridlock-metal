@@ -6,6 +6,7 @@ namespace gridlock
     free: bool, first: bool, throwing: bool
     lock_hit: bool, lock_down: bool, aim: bool
     kick_hit: bool, kick_down: bool, fire_hit: bool, fire_down: bool
+    infantry: bool = false
 }
 
 @derive(Copy) @repr(C) pub struct ArmsPlan {
@@ -24,7 +25,10 @@ priv fn arms_weight(weapon: i32) -> f32 {
 // dispersion already ease this shared fraction. Reversing never restarts it.
 priv fn arms_raise(k: ArmsInput, aiming: bool, dt: f32) -> f32 {
     let mass = arms_weight(k.weapon)
-    if !aiming || k.cooldown >= 0.30 {
+    // Keep the eye on the round while the bolt cycles under the scope.
+    // The trigger, recoil and reload still observe their usual clocks.
+    let watch = k.infantry && k.weapon == RIFLE && k.hold > 0.0 && k.weight >= 0.72
+    if !aiming || (k.cooldown >= 0.30 && !watch) {
         return maxf(0.0,k.weight-dt/(0.115+0.065*mass))
     }
     // A sprint costs time only while the feet are actually braking.
@@ -238,6 +242,9 @@ test "holding aim through a bolt or pump cycle keeps a walking pace while the si
                 aim:true, kick_hit:false, kick_down:false, fire_hit:false, fire_down:false
             }
             let dt = 1.0f32/120.0
+            k.infantry=true
+            if w==RIFLE {assert arms_plan(k,dt).weight==1.0}
+            k.infantry=false
             let feet = FootMotion { velocity:k.velocity, aim:f }
             let keys = FootControl { wish:f,look:f,dt:dt,first:true,gun:true,sprint_key:true }
             for i in 0i32..120i32 {

@@ -293,7 +293,7 @@ inline void War::fallWall(float dt) {
   }
 }
 inline void War::reset() {
-  incoming={};
+  incoming={}; dial={}; round={};
   point={};
   if (pitInfantry()) {
     bloodCall<grid_quarry_rebuild>(&wall); syncWall();
@@ -359,7 +359,7 @@ inline void War::start(bool infantryOnly) {
 }
 inline void War::stop(bool quit) {  // back to the city with what he had
   if (!gWar) return;
-  if (pitInfantry()) debris.endRound(), gEvents.orphan(NPC_N, LAW_N);
+  if (pitInfantry()) { debris.endRound(); gEvents.orphan(NPC_N, LAW_N); dial={}; round={}; }
   hero.inTank = false;
   gWar = false;
   for (int k = 0; k < LAW_N; k++)

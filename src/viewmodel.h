@@ -743,7 +743,7 @@ struct Viewmodel {
       } else for(float s:{-1.f,1.f}) {
         ui.line({X+s*4,Y},{X+s*r,Y},1.6f,black);
         ui.line({X,Y+s*4},{X,Y+s*r},1.6f,black);
-        for(int i=1;i<=5;i++) {
+        if (!pitInfantry()) for(int i=1;i<=5;i++) {
           float d=i*r*.092f*s, l=i%2 ? 4 : 7;
           ui.line({X+d,Y-l},{X+d,Y+l},1.5f,black);
           ui.line({X-l,Y+d},{X+l,Y+d},1.5f,black);
@@ -751,7 +751,7 @@ struct Viewmodel {
         ui.line({X+s*r*.53f,Y},{X+s*r,Y},6,black);
       }
       ui.rect(X-1.6f,Y-1.6f,3.2f,3.2f,{1,.14f,.06f,1});
-      for(int i=0;i<3 && !rocket;i++) ui.rect(X+r*.40f+i*15,Y+r*.62f,11,i<=fps.glass?11.f:3.f,black);  // one bar for each step of the glass
+      for(int i=0;i<3 && !rocket && !pitInfantry();i++) ui.rect(X+r*.40f+i*15,Y+r*.62f,11,i<=fps.glass?11.f:3.f,black);  // one bar for each step of the glass
     } else if (a > .02f) {
       if (gun) {
         const float g = car ? 7 + player.kick*8 : 3 + k * fps.spread(hero.weapon == WP_SMG, len(flat(hero.v)), player.ground, player.sneaking, ads), L = 8;

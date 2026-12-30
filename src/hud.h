@@ -1449,6 +1449,17 @@ struct Hud {
       sceneA=0;
       infantry(dt);
       mates(v);
+      if (fps.scoped() && player.aimW>.72f) {
+        gridlock_HudInk out[48];
+        if (war.round.live) {
+          auto p=bloodCall<grid_quarry_glint_position>(&war.round);
+          vec3 at{p.x,p.y,p.z};
+          float x,y;
+          if (project(at,x,y) && W.clear(v.eye,at))
+            strokes(out,bloodCall<grid_quarry_glint>(war.round.elapsed,x,y,ink.W,H,out,std::size(out)));
+        }
+        strokes(out,bloodCall<grid_quarry_glass>(&war.dial,ink.W,H,H*.5f/tanf(v.fov*.5f),fps.power,f.y,out,std::size(out)));
+      }
       if (!hero.dead && war.incoming.life>0) {
         gridlock_HudInk out[32];
         strokes(out,bloodCall<grid_quarry_bearing>(&war.incoming,ink.W,ink.H,f.x,f.z,out,std::size(out)));
