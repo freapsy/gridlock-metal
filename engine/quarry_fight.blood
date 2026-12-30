@@ -7,7 +7,8 @@ namespace gridlock
 // opener: one of those who lie in wait. waiting: still down, nobody knows of him.
 // out: he has stepped out beside his cover. alarm: seconds he keeps back after a hit.
 @repr(C) pub struct QuarryMan {
-    id: i32, opener: bool, waiting: bool, out: bool, wait: f32, clock: f32, lost: f32, alarm: f32, hp: f32, shots: i32
+    id: i32, opener: bool, waiting: bool, out: bool, wait: f32, clock: f32, lost: f32, alarm: f32, hp: f32, shots: i32,
+    close_pass:f32=0.0, rally:f32=0.0
 }
 @export("grid_quarry_man")
 pub fn quarry_man(id: i32, waits: bool) -> QuarryMan {
@@ -47,8 +48,34 @@ pub fn quarry_post(man: QuarryMan, s: QuarryStand) -> QuarryScout {
 priv const MAN_WAKES: f32 = 11.4
 priv const MAN_PATIENCE: f32 = 25.0
 priv const MAN_TURNS: f32 = 0.30
+
+// Two distinct rounds passing close to a soldier's upper body interrupt a
+// burst. Never infer the shooter's position from noise or look through cover.
+@export("grid_quarry_whizz")
+pub fn quarry_whizz(mut man:QuarryMan, origin:DynamicsVec, ray:DynamicsVec, reach:f32, crouch:f32) {
+    if man.rally>0.0 || man.alarm>0.0 || man.close_pass>0.50 {return}
+    let rel=origin
+    rel.y-=1.38-0.60*crouch
+    let t= -dyn_dot(rel,ray)
+    if t<1.6 || t>=reach {return}
+    let closest=dyn_add(rel,dyn_mul(ray,t))
+    if dyn_dot(closest,closest)>1.21 {return}
+    if man.close_pass<=0.0 {
+        man.close_pass=0.56
+        return
+    }
+    man.close_pass=0.0
+    man.waiting=false
+    man.out=false
+    man.alarm=1.12
+    man.rally=2.40
+    man.clock=0.0
+}
+
 @export("grid_quarry_soldier")
 pub fn quarry_soldier(mut man: QuarryMan, q: QuarryView) -> QuarryOrder {
+    man.close_pass=maxf(0.0,man.close_pass-q.dt)
+    man.rally=maxf(0.0,man.rally-q.dt)
     let struck = q.hp < man.hp - 0.001
     man.hp = q.hp
     let there = q.way < 0.5
@@ -125,6 +152,30 @@ test "the man at the sandbags keeps down, steps out, takes aim and only then fir
     assert quarry_soldier(mut man, q).think == 0.0 && !man.opener
     q.think = 5.0
     assert quarry_soldier(mut man, q).think == 5.0
+}
+test "only separate rounds that pass the cover make a soldier break off and duck" {
+    let m=quarry_man(4,true)
+    let q=QuarryView{dt:0.1,way:0.1,distance:9.0,hero_distance:9.0,hp:1.0,stun:0.0,duck:0.0,think:4.0,shots:2,foe:true,at_hero:true}
+    for k in 0i32..16i32 {quarry_soldier(mut m,q)}
+    assert m.out
+    let muzzle=DynamicsVec{x:0.74,y:1.46,z:10.0}
+    let ray=DynamicsVec{x:0.0,y:0.0,z: -1.0}
+    quarry_whizz(mut m,muzzle,ray,9.95,0.0)
+    assert m.close_pass==0.0
+    quarry_whizz(mut m,muzzle,ray,21.0,0.0)
+    quarry_whizz(mut m,muzzle,ray,21.0,0.0)
+    assert m.out && m.alarm==0.0
+    for k in 0i32..7i32 {quarry_soldier(mut m,q)}
+    quarry_whizz(mut m,muzzle,ray,21.0,0.0)
+    assert quarry_soldier(mut m,q).shoot
+    quarry_whizz(mut m,muzzle,ray,21.0,0.0)
+    let down=quarry_soldier(mut m,q)
+    assert !down.shoot && down.crouch==1.0 && !m.out && m.hp==1.0
+    for k in 0i32..15i32 {
+        quarry_whizz(mut m,muzzle,ray,21.0,0.0)
+        quarry_soldier(mut m,q)
+    }
+    assert m.out && quarry_soldier(mut m,q).shoot
 }
 test "a shot wakes the waiting man, and nobody waits for ever" {
     let man = quarry_man(1, true)
@@ -258,6 +309,20 @@ priv fn fight_mark(i: i32) -> QuarryScout {
     QuarryScout { x: 10.2, z: 16.0 }
 }
 priv const FIGHT_LAST: i32 = 4
+// Probe variant: deliberately aim beside the first opponent, then watch the
+// response before bringing the sight back. The game still resolves every shot.
+@export("grid_quarry_pressure_probe")
+pub fn quarry_pressure_probe(mut run:QuarryRun, sample:QuarryProbe) -> QuarryRoute needs {Math} {
+    let q=sample
+    if q.seen && q.mag>=28 && !run.known {
+        let length=Math.sqrt(q.ex*q.ex+q.ez*q.ez)+0.001
+        q.ex+=sample.ez*0.77/length
+        q.ez-=sample.ex*0.77/length
+    }
+    let route=quarry_fight(mut run,q)
+    if q.mag<28 && !run.known && q.seen && run.aimed<3.12 {route.fire=false}
+    route
+}
 @export("grid_quarry_fight")
 pub fn quarry_fight(mut run: QuarryRun, q: QuarryProbe) -> QuarryRoute needs { Math } {
     let yaw = q.yaw

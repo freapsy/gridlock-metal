@@ -2054,7 +2054,10 @@ struct Player {
       const auto cue=bloodCall<grid_quarry_pass>(&war.incoming,&rel,&ray,t,atan2f(aimDir.z,aimDir.x),me);
       if (cue.volume>0) snd.play(cue.hit?SX_IMPACT:SX_WHOOSH,cue.volume,cue.pan,cue.pitch);
     }
-    if (by==DR_PLAYER) for (auto &actor:police.a) actor.nearMiss(o,d,t);
+    if (by==DR_PLAYER) {
+      if (pitInfantry()) war.passingShot(o,d,t,npc);
+      else for (auto &actor:police.a) actor.nearMiss(o,d,t);
+    }
     vec3 at = o + d * t;
     float L = std::max(1.f, t);
     if (pellet) dmg = bloodCall<grid_pellet_damage>(dmg, t);

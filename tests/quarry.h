@@ -38,9 +38,10 @@ if (only=="quarrymen") {
   }
   return 0;
 }
-if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarrywalk" || only=="quarryfight" || only=="quarryfightclip" || only=="quarryblast" || only=="quarryblastclip" || only=="quarrychangeclip") {
-  const bool fight=only=="quarryfight" || only=="quarryfightclip";
-  const bool measure=only=="quarrytime", clip=only=="quarryclip" || only=="quarryfightclip" || only=="quarryblastclip" || only=="quarrychangeclip", walk=clip||only=="quarrywalk", stills=!measure && !clip && !fight;
+if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarrywalk" || only=="quarryfight" || only=="quarryfightclip" || only=="quarryblast" || only=="quarryblastclip" || only=="quarrychangeclip" || only=="quarrypressure" || only=="quarrypressureclip") {
+  const bool pressure=only=="quarrypressure" || only=="quarrypressureclip";
+  const bool fight=pressure || only=="quarryfight" || only=="quarryfightclip";
+  const bool measure=only=="quarrytime", clip=only=="quarryclip" || only=="quarryfightclip" || only=="quarryblastclip" || only=="quarrychangeclip" || only=="quarrypressureclip", walk=clip||only=="quarrywalk", stills=!measure && !clip && !fight;
   // The clip goes to a pipe that somebody already reads. Asked first, so that nothing is simulated in vain and nothing ever waits for good.
   struct Pipe { int fd=-1; ~Pipe() { if (fd>=0) close(fd); } } pipe_;
   if (clip) {
@@ -193,6 +194,7 @@ if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarryw
     std::vector<uint8_t> pixels(clip?size_t(w)*h*4:0);
     // shots, contacts: the game's own events of the frame a round left the gun and struck a man. notes: the marker lit up without either, for one who bled to death.
     int fired=0, shots=0, contacts=0, late=0, notes=0, reloads=0, took=0, kills=0, first=-1, answer=-1, pics=0, whole=0, rival=-1, rivalHits=0, rivalShots=0;
+    int startled=-1,hidden=-1,returned=-1;
     bool was=false;
     float nearest=1e9f, met=0, harm=0;
     std::vector<float> health(LAW_N);
@@ -205,7 +207,7 @@ if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarryw
       const float t=i/60.f;
       for (int k=0;k<LAW_N;k++) health[k]=police.a[k].hp, lying[k]=police.a[k].out || police.a[k].rag>=0;
       bool d[K_COUNT]={};
-      duel.keys(t,1/60.f,d);
+      duel.keys(t,1/60.f,d,pressure);
       const int see=duel.see;
       const vec3 e=duel.e;
       for (int k : {K_UP,K_AIM,K_FIRE,K_RESET}) hold_(k,d[k]);
@@ -222,6 +224,13 @@ if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarryw
       const auto before=gTime;
       step(1);
       if (fps.mag[WP_SMG]<mag) fired+=mag-fps.mag[WP_SMG];
+      if (pressure && rival>=0 && !police.a[rival].out) {
+        const auto &m=gMen[rival];
+        const auto &n=police.a[rival];
+        if (startled<0 && m.rally>0 && !rivalHits && n.hp==health[rival]) startled=i,pic("pressure");
+        if (startled>=0 && hidden<0 && !rivalHits && n.crouch>.85f && n.aim<.5f && m.alarm>0) hidden=i,pic("cover");
+        if (hidden>=0 && returned<0 && m.alarm<=0 && n.crouch<.4f) returned=i,pic("return");
+      }
       // A kill holds the clock for a moment: a frame has two ticks, one or none, and only their events are new.
       const int ticks=int(lround((gTime-before)/DT));
       if (ticks>2) { fprintf(stderr,"%d ticks in one frame: events are lost\n",ticks); return 4; }
@@ -284,6 +293,8 @@ if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarryw
     check("nobody who lies there is shot at", late==0, fmt("%d",late));
     check("the magazine is changed", reloads>0, fmt("%d",reloads));
     check("he lives", !hero.dead, fmt("health %.2f armour %.2f, hit %d times",hero.hp,hero.armor,took));
+    if (pressure) check("near misses make the unwounded soldier lower his weapon, seek cover and return",
+                        startled>=0 && hidden>startled && returned>hidden,fmt("frames %d/%d/%d",startled,hidden,returned));
     return bad ? 2 : 0;
   }
   quick=true; TestRide::quarryEnter(); step(20);

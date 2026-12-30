@@ -66,7 +66,7 @@ struct TestRide {
     gridlock_QuarryRun run = bloodCall<grid_quarry_run>();
     int see = -1;  // the enemy he goes for
     vec3 e{};      // from the eye to what shows of him
-    void keys(float t, float dt, bool (&d)[K_COUNT]) {
+    void keys(float t, float dt, bool (&d)[K_COUNT], bool pressure=false) {
       const int foe = see;
       float best = bloodCall<grid_quarry_prey>(0, false, 0.f, false);
       see = -1, e = {};
@@ -89,7 +89,7 @@ struct TestRide {
         }
       const gridlock_QuarryProbe q{t, dt, hero.p.x - WarField::CX, hero.p.z - WarField::CZ, mcam.yaw, mcam.pitch, e.x, e.y, e.z, way.x, way.y, way.z,
                                    fps.mag[WP_SMG], see >= 0, friendly, fps.reloadT > 0};
-      const auto o = bloodCall<grid_quarry_fight>(&run, &q);
+      const auto o = pressure ? bloodCall<grid_quarry_pressure_probe>(&run,&q) : bloodCall<grid_quarry_fight>(&run, &q);
       mcam.yaw = o.yaw, mcam.pitch = o.pitch;
       d[K_UP] = o.forward, d[K_AIM] = o.aim, d[K_FIRE] = o.fire, d[K_RESET] = o.reload;
     }

@@ -7,6 +7,7 @@ struct War {
   int wallTiles = -1;
   void syncWall();
   void fallWall(float dt);
+  void passingShot(vec3 origin,vec3 direction,float reach,int hit);
   void drawWall() {
     static GpuMesh pieces[std::extent_v<decltype(wall.pieces)>];
     for (int i=0; i<int(std::size(wall.pieces)); ++i) {

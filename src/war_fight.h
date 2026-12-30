@@ -78,6 +78,15 @@ struct WarWays {
 };
 static WarWays gWays;
 static gridlock_QuarryMan gMen[LAW_N];  // what engine/quarry_fight.blood remembers of each soldier
+inline void War::passingShot(vec3 origin,vec3 direction,float reach,int hit) {
+  const auto ray=__builtin_bit_cast(gridlock_DynamicsVec,direction);
+  for (int k=0;k<LAW_N;++k) {
+    const auto &n=police.a[k];
+    if (!n.on || n.out || n.rag>=0 || n.team!=2 || hit==NPC_N+k || gMen[k].id!=n.id) continue;
+    const auto offset=__builtin_bit_cast(gridlock_DynamicsVec,origin-n.p);
+    bloodCall<grid_quarry_whizz>(&gMen[k],&offset,&ray,reach,n.crouch);
+  }
+}
 // One soldier: from cover to cover towards the enemy, short bursts at whoever he sees.
 inline void Police::soldier(int k, float dt) {
   Actor &n = a[k];
