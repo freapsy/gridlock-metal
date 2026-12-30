@@ -1,6 +1,6 @@
-# GRIDLOCK Blood · War Zone
+# GRIDLOCK Blood · Gameplay
 
-Echte Spielaufnahmen aus dem Steinbruch. Die Links zum Abspielen laden die MP4-Dateien aus diesem GitHub-Zweig über jsDelivr. Die ersten beiden Clips sind jeweils 20 Sekunden lang, in 1080p mit 30 Bildern pro Sekunde und ohne Ton.
+Echte Spielaufnahmen aus Test Block und War Zone. Die Links zum Abspielen laden die MP4-Dateien aus diesem GitHub-Zweig über jsDelivr. Die ersten beiden Clips sind jeweils 20 Sekunden lang, in 1080p mit 30 Bildern pro Sekunde und ohne Ton.
 
 | Szene | Auf dem iPhone ansehen | Originaldatei |
 |---|---|---|
@@ -28,3 +28,4 @@ Echte Spielaufnahmen aus dem Steinbruch. Die Links zum Abspielen laden die MP4-D
 | 22 · Gewehr auf 150 m · Flugzeit und Vorhalten mit Spielton | [Abspielen · 4,5 MB](https://cdn.jsdelivr.net/gh/freapsy/gridlock-metal@a7f244e10a3565ec9d6bd44b641dc1f62ba9e66f/War-Zone-22.mp4) | [MP4 · 4,5 MB](https://github.com/freapsy/gridlock-metal/raw/refs/heads/gameplay-videos/War-Zone-22.mp4) |
 | 23 · Gewehr auf 150 m · neues Visier und bewegliches Ziel mit Spielton | [Abspielen · 6,0 MB](https://cdn.jsdelivr.net/gh/freapsy/gridlock-metal@1b24ef012473ffd75b9c156045b882439743d75d/War-Zone-23.mp4) | [MP4 · 6,0 MB](https://github.com/freapsy/gridlock-metal/raw/refs/heads/gameplay-videos/War-Zone-23.mp4) |
 | 24 · Build 123 · Durchbruch, MP, Sniper und Nacht mit Spielton | [Abspielen · 14,4 MB](https://cdn.jsdelivr.net/gh/freapsy/gridlock-metal@2984d41909bcdd73db42d790e51f6fe2288b5f9f/War-Zone-24.mp4) | [MP4 · 14,4 MB](https://github.com/freapsy/gridlock-metal/raw/refs/heads/gameplay-videos/War-Zone-24.mp4) |
+| Build 124 · Bandit 427, Wanddurchbruch, Nachladen und Zielfernrohr · 40 s mit Spielton | [Abspielen · 19,1 MB](https://cdn.jsdelivr.net/gh/freapsy/gridlock-metal@7fd15aa703af0f68e6d3819d0516f0dc31f91348/GRIDLOCK-124.mp4) | [MP4 · 19,1 MB](https://github.com/freapsy/gridlock-metal/raw/refs/heads/gameplay-videos/GRIDLOCK-124.mp4) |
