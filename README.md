@@ -1,0 +1,8 @@
+# GRIDLOCK Blood · War Zone
+
+Echte Spielaufnahmen aus dem Steinbruch. Die Links zum Abspielen laden die MP4-Dateien aus diesem GitHub-Zweig über jsDelivr. Die ersten beiden Clips sind jeweils 20 Sekunden lang, in 1080p mit 30 Bildern pro Sekunde und ohne Ton.
+
+| Szene | Auf dem iPhone ansehen | Originaldatei |
+|---|---|---|
+| 01 · Erstes Gefecht | [Abspielen · 12,7 MB](https://cdn.jsdelivr.net/gh/freapsy/gridlock-metal@de91cba06c04b7f46bf5fbbed421881b457f4ce4/War-Zone-01-mobile.mp4) | [MP4 · 40,5 MB](https://github.com/freapsy/gridlock-metal/raw/refs/heads/gameplay-videos/War-Zone-01.mp4) |
+| 02 · Zwei Begegnungen am Förderband | [Abspielen · 12,9 MB](https://cdn.jsdelivr.net/gh/freapsy/gridlock-metal@74ffcd3695c51869c1c067e020a198894060cd7c/War-Zone-02.mp4) | [MP4 · 12,9 MB](https://github.com/freapsy/gridlock-metal/raw/refs/heads/gameplay-videos/War-Zone-02.mp4) |
