@@ -1,0 +1,57 @@
+namespace gridlock
+
+// The loading point between the mill and the pump house: a low platform with a ramp and strapped
+// packs west of the road, a broken concrete barrier east of it. The mesh, the ways of the
+// soldiers, their sight and the bullets all read this list.
+pub const DOCK_PARTS:i32=12
+pub const DOCK_TOP:f32=0.4
+priv fn dock_site(x:f32,z:f32) -> bool {
+    quarry_within(x,z,14.5,28.5,-14.6,-7.4)
+}
+pub fn quarry_dock(i:i32) -> QuarrySolid {
+    if i==0 {return pump_span(15.7,19.0,-13.8,-10.6,-0.3,DOCK_TOP,false)}
+    // The ramp in four low steps, each at the middle height of its stretch.
+    if i>0 && i<5 {
+        let k=(i-1).to_f32()
+        return mill_box(17.35,-8.85-0.5*k,1.45,0.25,-0.3,0.05+0.1*k,false)
+    }
+    if i==5 {return mill_box(18.0,-12.95,0.78,0.62,DOCK_TOP,1.6,false)}
+    if i==6 {return mill_box(18.1,-11.3,0.66,0.55,DOCK_TOP,1.22,false)}
+    if i==7 {return mill_box(16.5,-12.75,0.62,0.8,DOCK_TOP,2.05,false)}
+    if i==8 {return mill_box(26.0,-9.3,1.0,0.3,-0.25,0.95,false)}
+    if i==9 {return mill_box(24.75,-9.3,0.25,0.3,-0.25,0.58,false)}
+    if i==10 || i==11 {return mill_box(19.27,if i==10 {-10.35} else {-14.05},0.09,0.09,-0.3,1.05,true)}
+    mill_box(0.0,0.0,0.0,0.0,0.0,0.0,false)
+}
+
+test "the loading point gives cover and leaves every way through the yard open" {
+    for i in 0i32..DOCK_PARTS {
+        let q=quarry_dock(i)
+        assert q.w>0.0 && q.high>q.low && dock_site(q.x-q.w,q.z-q.d) && dock_site(q.x+q.w,q.z+q.d)
+        if i>=5 {assert quarry_blocked(q.x,q.z,0.0)}
+    }
+    assert quarry_dock(DOCK_PARTS).w==0.0
+    // Packs stand on the platform, and the ramp climbs to it without a high step.
+    for i in 5i32..8i32 {
+        let q=quarry_dock(i)
+        let p=quarry_dock(0)
+        assert q.low==p.high && q.high-p.high>0.8
+        assert q.x-q.w>p.x-p.w && q.x+q.w<p.x+p.w && q.z-q.d>p.z-p.d && q.z+q.d<p.z+p.d
+    }
+    for i in 1i32..4i32 {assert quarry_dock(i+1).high-quarry_dock(i).high<0.11}
+    assert DOCK_TOP-quarry_dock(4).high<0.11
+    // The road between the gates, the way to the east stair and both ways round.
+    for k in 0i32..45i32 {
+        let z= -6.9-0.25*k.to_f32()  // clear of the door posts
+        for x in [20.4f32,22.0,23.6] {assert !quarry_blocked(x,z,0.45)}
+        assert !quarry_blocked(12.1,z,0.45) && !quarry_blocked(31.1,if z< -15.3 {-15.3} else if z> -8.0 {-8.0} else {z},0.45)
+    }
+    for k in 0i32..40i32 {
+        let x=22.0+0.23*k.to_f32()
+        assert !quarry_blocked(x,-11.9,0.6) && !quarry_blocked(x,-14.5,0.6)
+    }
+    for k in 0i32..40i32 {
+        let x=12.1+0.25*k.to_f32()
+        assert !quarry_blocked(x,-7.6,0.45) && !quarry_blocked(x,-15.1,0.45)
+    }
+}

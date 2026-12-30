@@ -314,6 +314,7 @@ priv fn pit_mill(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng,part:i32) 
         for i in 7i32..9i32 {mill_stack(mut m,mut out,mut rng,i)}
         for i in 11i32..15i32 {mill_stock(mut m,mut out,i)}
         mill_lane(mut m,mut out)
+        pit_yard(mut m,mut out)
     } else {
         mill_bridge(mut m,mut out)
         mill_stock(mut m,mut out,15)

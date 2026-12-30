@@ -62,7 +62,7 @@ priv fn quarry_within(x: f32, z: f32, x0: f32, x1: f32, z0: f32, z1: f32) -> boo
 
 // Cover of the classic field stays, except where the works stand now.
 @export("grid_quarry_cover_stays")
-pub fn quarry_cover_stays(x: f32, z: f32) -> bool { !quarry_within(x, z, -12.0, 31.0, 5.0, 43.0) && !mill_site(x,z) && !pump_site(x,z) && !east_bank(x,z) }
+pub fn quarry_cover_stays(x: f32, z: f32) -> bool { !quarry_within(x, z, -12.0, 31.0, 5.0, 43.0) && !mill_site(x,z) && !dock_site(x,z) && !pump_site(x,z) && !east_bank(x,z) }
 priv fn east_bank(x:f32,z:f32) -> bool {
     quarry_within(x,z,40.5,89.0,-34.0,7.3) || quarry_within(x,z,65.0,86.0,-48.0,12.0)
 }
@@ -86,10 +86,10 @@ pub fn quarry_cover(i: i32) -> QuarryCover {
 pub fn quarry_vehicle(kind: i32) -> bool { kind == 3 || kind == 8 || kind == 12 || kind == 18 || kind == 21 || kind == 36 }
 @export("grid_quarry_prop")
 pub fn quarry_prop(kind: i32, x: f32, z: f32) -> bool {
-    !quarry_vehicle(kind) && !quarry_within(x, z, -12.0, 30.0, 5.0, 43.0) && !mill_site(x,z) && !pump_site(x,z) && !east_bank(x,z)
+    !quarry_vehicle(kind) && !quarry_within(x, z, -12.0, 30.0, 5.0, 43.0) && !mill_site(x,z) && !dock_site(x,z) && !pump_site(x,z) && !east_bank(x,z)
 }
 @export("grid_quarry_crater")
-pub fn quarry_crater(x: f32, z: f32) -> bool { !quarry_within(x, z, -30.0, 30.0, 4.0, 49.0) && !mill_site(x,z) && !pump_site(x,z) && !east_bank(x,z) }
+pub fn quarry_crater(x: f32, z: f32) -> bool { !quarry_within(x, z, -30.0, 30.0, 4.0, 49.0) && !mill_site(x,z) && !dock_site(x,z) && !pump_site(x,z) && !east_bank(x,z) }
 
 // ---- ground ----
 // How fine the host samples its land noise for the floor and for the second soil layer.

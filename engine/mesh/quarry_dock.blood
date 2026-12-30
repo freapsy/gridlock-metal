@@ -1,0 +1,296 @@
+namespace mesh
+
+// The yard between the mill and the pump house: worn apron, wheel ruts, loading point.
+priv fn yard_sand() -> Finish {finish(0x8b6d49u32,0,0.98,0.0,0.0)}
+
+// The broken edge of the hall floor, with sand trodden into its joints.
+priv fn yard_apron(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng) needs {Geometry} {
+    let slab=finish(0x7a6f60u32,0,0.98,0.0,0.0)
+    let near= -7.0f32
+    let x=19.6f32
+    let tone=0.96f32
+    for i in 0i32..18i32 {
+        // Every sixth column is a narrow joint that has filled with dirt.
+        let joint=i%6==5
+        if joint {tone=draw(mut rng,0.84,1.04,false)}
+        let far= -7.05-draw(mut rng,0.0,0.62,false)
+        m.st=if joint {finish(0x56432fu32,0,0.98,0.0,0.0)} else {c_tint(slab,tone*draw(mut rng,0.97,1.02,false))}
+        let y=if joint {0.006f32} else {0.012f32}
+        let w=x+(if joint {0.045f32} else {0.31f32})
+        mb_quad(mut m,mut out,v(x,y,near),v(x,y,-5.996),v(w,y,-5.996),v(w,y,near))
+        mb_quad(mut m,mut out,v(x+0.01,y,far),v(x,y,near),v(w,y,near),v(w-0.01,y,far+0.06))
+        m.st=c_tint(yard_sand(),draw(mut rng,0.72,0.95,false))
+        mb_quad(mut m,mut out,v(x,-0.02,far-0.13),v(x+0.01,y,far),v(w-0.01,y,far+0.06),v(w,-0.02,far-0.1))
+        x=w
+    }
+}
+
+// What the wind has left of a wheel track: single slanting lug prints with the ground open between
+// them. Each is a low crumb of pressed earth whose rim lies below the sand, so no edge stands free.
+priv fn yard_rut(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng,x0:f32) needs {Geometry} {
+    let earth=finish(0x735433u32,0,0.98,0.0,0.0)
+    for i in 0i32..46i32 {
+        let z0= -7.9-0.225*i.to_f32()
+        // Blown over in long stretches, at other places in the two tracks.
+        if Geometry.sin(1.13*z0+2.0*x0)+0.6*Geometry.sin(2.9*z0+x0)< -0.25 {continue}
+        for s in [-1.0f32,1.0] {
+            if draw(mut rng,0.0,1.0,false)<0.30 {continue}
+            let z=z0+draw(mut rng,-0.09,0.09,false)
+            let x=x0+0.13*Geometry.sin(0.47*z)+s*draw(mut rng,0.045,0.125,false)
+            let a=(if s>0.0 {-0.72f32} else {3.86f32})+draw(mut rng,-0.28,0.28,false)
+            let long=draw(mut rng,0.045,0.115,false)
+            let wide=draw(mut rng,0.016,0.032,false)
+            let c=Geometry.cos(a)
+            let d=Geometry.sin(a)
+            let tip=v(x,draw(mut rng,0.008,0.013,false),z)
+            let rim:[V3;6]=[zero();6]
+            for k in 0u64..6u64 {
+                let t=1.0471976*k.to_f32()
+                let u=long*Geometry.cos(t)*draw(mut rng,0.78,1.12,false)
+                let w=wide*Geometry.sin(t)*draw(mut rng,0.70,1.25,false)
+                rim[k]=v(x+u*c-w*d,-0.005,z+u*d+w*c)
+            }
+            m.st=c_tint(earth,draw(mut rng,0.84,1.10,false))
+            for k in 0u64..6u64 {
+                let n=(k+1)%6
+                mb_quad(mut m,mut out,rim[k],tip,rim[n],blend(rim[n],rim[k],0.5))
+            }
+        }
+    }
+}
+
+// Fine gravel where wheels and boots leave it: along the ruts, at the apron and at the foot of the concrete.
+priv fn yard_grit(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng) needs {Geometry} {
+    let base=m.xf
+    let palette:[u32;4]=[0x86705a,0x9c866b,0x65554a,0xa4937b]
+    for i in 0i32..220i32 {
+        let u=draw(mut rng,0.0,1.0,false)
+        let off=draw(mut rng,-1.0,1.0,false)
+        let p=if i<130 {
+            // Strewn over the track, thinning out to the sides.
+            let side=if off<0.0 {-1.0f32} else {1.0f32}
+            let z= -7.9-10.2*u
+            v(22.0+(if i%2==0 {-1.12f32} else {1.12f32})+0.13*Geometry.sin(0.47*z)+side*(0.04+0.62*off*off),0.0,z)
+        } else if i<165 {v(19.7+4.6*u,0.0,-7.55+0.32*off)}
+        else if i<205 {v(19.06+0.38*off*off,0.0,-13.8+3.4*u)}
+        else {v(24.3+2.8*u,0.0,-8.93+0.24*off)}
+        let q=draw(mut rng,0.0,1.0,false)
+        let r=0.012+0.046*q*q*q
+        m.xf=compose(base,compose(trans(p),rot_y(6.28*u*7.0),false),false)
+        m.st=c_tint(finish(palette[(i%4).to_u64()],0,0.97,0.0,0.0),draw(mut rng,0.7,1.1,false))
+        if r<0.017 {pit_grit(mut m,mut out,r,0.7*r,off*0.4)} else {pit_chip(mut m,mut out,zero(),r,0.74*r,0.55*r)}
+    }
+    m.xf=base
+}
+
+// Round the edge of a pack, six stretches to a side, in the sense from x to z.
+priv fn tarp_rim(w:f32,d:f32,k:i32) -> V3 {
+    let u=2.0*(k%6).to_f32()/6.0-1.0
+    let side=(k/6)%4
+    if side==0 {v(w,0.0,u*d)} else if side==1 {v(-u*w,0.0,d)} else if side==2 {v(-w,0.0,-u*d)} else {v(u*w,0.0,-d)}
+}
+// Canvas over the top of a pack. It hangs in folds, longest at the corners, grey with dust above.
+priv fn dock_tarp(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng,q:gridlock.QuarrySolid) needs {Geometry} {
+    let cloth=finish(0x5b4c38u32,11,0.98,0.0,0.0)
+    let dust=finish(0x8a7355u32,11,0.98,0.0,0.0)
+    let top:[V3;24]=[zero();24]
+    let hem:[V3;24]=[zero();24]
+    for i in 0i32..24i32 {
+        let k=i.to_u64()
+        let corner=i%6==0
+        let out_=if corner {0.045f32} else if i%2==0 {0.075f32} else {0.022f32}
+        let drop=if corner {0.52f32} else {draw(mut rng,0.27,0.44,false)}
+        top[k]=add(v(q.x,q.high+0.012+draw(mut rng,0.0,0.014,false),q.z),tarp_rim(q.w+0.022,q.d+0.022,i))
+        hem[k]=add(v(q.x,q.high-drop,q.z),tarp_rim(q.w+out_,q.d+out_,i))
+    }
+    let peak=v(q.x+0.13*q.w,q.high+0.085,q.z-0.1*q.d)
+    for i in 0u64..24u64 {
+        let k=(i+1)%24
+        let a=blend(top[i],peak,0.45)
+        let b=blend(top[k],peak,0.45)
+        m.st=c_tint(dust,draw(mut rng,0.88,1.06,false))
+        mb_quad(mut m,mut out,a,peak,b,blend(b,a,0.5))
+        m.st=c_tint(dust,draw(mut rng,0.74,0.92,false))
+        mb_quad(mut m,mut out,top[i],a,b,top[k])
+        m.st=c_tint(cloth,draw(mut rng,0.80,1.12,false))
+        mb_quad(mut m,mut out,hem[i],top[i],top[k],hem[k])
+    }
+}
+// Layers of filled paper sacks on a pallet, held by two steel straps over worn edge boards.
+priv fn dock_pack(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng,i:i32) needs {Geometry} {
+    let q=gridlock.quarry_dock(i)
+    let wood=finish(0x65492fu32,8,0.94,0.0,0.0)
+    let sack=finish(if i==6 {0x6d6a5cu32} else {0x80705bu32},0,0.96,0.0,0.0)
+    for s in [-1.0f32,0.0,1.0] {
+        m.st=c_tint(wood,0.7)
+        mb_box(mut m,mut out,v(q.x+s*(q.w-0.07),q.low+0.045,q.z),v(0.05,0.045,q.d-0.01),0)
+    }
+    m.st=wood
+    mb_box(mut m,mut out,v(q.x,q.low+0.105,q.z),v(q.w,0.016,q.d),0)
+    let foot=q.low+0.121
+    let n=((q.high-foot)/0.17).to_i32()
+    let h=(q.high-foot)/n.to_f32()
+    // What shows between the layers is dark.
+    m.st=finish(0x211a14u32,0,0.98,0.0,0.0)
+    mb_box(mut m,mut out,v(q.x,0.5*(foot+q.high),q.z),v(q.w-0.05,0.5*(q.high-foot)-0.01,q.d-0.05),0)
+    for j in 0i32..n {
+        for s in [-1.0f32,1.0] {
+            // Laid crosswise from layer to layer.
+            let turn=j%2==0
+            let half=v(if turn {0.5*q.w-0.008} else {q.w-0.012},0.5*h-0.005,if turn {q.d-0.012} else {0.5*q.d-0.008})
+            let at=v(q.x+(if turn {0.5*s*q.w} else {0.0})+draw(mut rng,-0.007,0.007,false),foot+(j.to_f32()+0.5)*h,q.z+(if turn {0.0} else {0.5*s*q.d})+draw(mut rng,-0.007,0.007,false))
+            m.st=c_tint(sack,draw(mut rng,0.78,1.10,false))
+            mb_roundBox(mut m,mut out,at,half,0.045)
+        }
+    }
+    let y=0.5*(foot+q.high)
+    let tall=0.5*(q.high-foot)
+    for s in [-1.0f32,1.0] {
+        m.st=pit_iron(0x2f2b27u32)
+        let x=q.x+0.52*s*q.w
+        mb_box(mut m,mut out,v(x,q.high+0.004,q.z),v(0.018,0.004,q.d+0.008),0)
+        for e in [-1.0f32,1.0] {mb_box(mut m,mut out,v(x,y,q.z+e*(q.d+0.004)),v(0.018,tall,0.004),0)}
+        // Edge boards on the four corners.
+        m.st=finish(0x6b5238u32,0,0.96,0.0,0.0)
+        for e in [-1.0f32,1.0] {
+            mb_box(mut m,mut out,v(q.x+s*(q.w+0.004),y,q.z+e*(q.d-0.045)),v(0.010,tall,0.055),0)
+            mb_box(mut m,mut out,v(q.x+s*(q.w-0.045),y,q.z+e*(q.d+0.004)),v(0.055,tall,0.010),0)
+        }
+    }
+}
+
+priv fn dock_platform(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng) needs {Geometry} {
+    let q=gridlock.quarry_dock(0)
+    let stone=c_tint(mill_cement(),0.80)
+    let steel=pit_iron(0x4a3a30u32)
+    let paint=finish(0xb98a3cu32,0,0.94,0.0,0.0)
+    let top=q.high
+    m.st=stone
+    mb_box(mut m,mut out,v(q.x,0.5*(q.low+top),q.z),v(q.w,0.5*(top-q.low),q.d),0)
+    m.st=c_tint(stone,0.58)
+    mb_box(mut m,mut out,v(q.x,-0.02,q.z),v(q.w+0.012,0.13,q.d+0.012),0)
+    let east=q.x+q.w
+    // The steel nosing survives in pieces, bent where lorries have backed into it.
+    for k in 0i32..5i32 {
+        let z=q.z-q.d+0.32+0.64*k.to_f32()
+        let half=draw(mut rng,0.24,0.31,false)
+        m.st=c_tint(steel,draw(mut rng,0.8,1.2,false))
+        pit_bar(mut m,mut out,v(east,top-0.028,z-half),v(east+draw(mut rng,0.0,0.014,false),top-0.028+draw(mut rng,-0.010,0.004,false),z+half),0.030,0.068)
+        m.st=c_tint(paint,draw(mut rng,0.55,0.95,false))
+        if k!=2 {pit_bar(mut m,mut out,v(east+0.004,0.13,z-0.15),v(east+0.004,0.31,z+0.03),0.008,0.075)}
+    }
+    m.st=finish(0x1c1a18u32,23,0.95,0.0,0.0)
+    for z in [-11.45f32,-12.95] {mb_roundBox(mut m,mut out,v(east+0.045,0.21,z),v(0.045,0.14,0.17),0.02)}
+    // What is left of the bay outline round the packs.
+    for k in 0i32..9i32 {
+        m.st=c_tint(paint,draw(mut rng,0.62,0.92,false))
+        let z= -13.55+0.33*k.to_f32()
+        if k!=3 && k!=6 {mb_box(mut m,mut out,v(17.28,top+0.003,z),v(0.035,0.003,draw(mut rng,0.09,0.15,false)),0)}
+        if k<4 {mb_box(mut m,mut out,v(17.45+0.4*k.to_f32(),top+0.003,-10.72),v(draw(mut rng,0.10,0.18,false),0.003,0.035),0)}
+    }
+    // The ramp: one slope over the four steps, sandier towards the foot.
+    let a=q.x-1.45
+    let b=q.x+1.45
+    for k in 0i32..8i32 {
+        let t=k.to_f32()/8.0
+        let z= -8.6-2.0*t
+        let y=top*t
+        let y1=y+0.125*top
+        m.st=blend_finish(yard_sand(),stone,smaller(1.0,0.15+1.6*t),draw(mut rng,0.90,1.05,false))
+        mb_quad(mut m,mut out,v(a,y1,z-0.25),v(a,y,z),v(b,y,z),v(b,y1,z-0.25))
+        m.st=c_tint(stone,0.62)
+        mb_quad(mut m,mut out,v(a,-0.1,z-0.25),v(a,-0.1,z),v(a,y,z),v(a,y1,z-0.25))
+        mb_quad(mut m,mut out,v(b,-0.1,z),v(b,-0.1,z-0.25),v(b,y1,z-0.25),v(b,y,z))
+        // Raised grips, worn away in the middle where the trolleys run.
+        if k>1 {
+            m.st=c_tint(stone,0.72)
+            for s in [-1.0f32,1.0] {mb_box(mut m,mut out,v(q.x+s*0.93,y+0.5*(y1-y)+0.006,z-0.125),v(0.43,0.010,0.022),0)}
+        }
+    }
+    for i in 10i32..12i32 {
+        let p=gridlock.quarry_dock(i)
+        for k in 0i32..5i32 {
+            m.st=if k%2==0 {mill_gold()} else {pit_iron(0x292a28u32)}
+            let low=if k==0 {p.low} else {0.21*k.to_f32()}
+            mb_cyl(mut m,mut out,v(p.x,low,p.z),v(p.x,0.21*(k+1).to_f32(),p.z),p.w,p.w,12,k==4)
+        }
+    }
+}
+priv fn blend_finish(a:Finish,b:Finish,t:f32,amount:f32) -> Finish {
+    finish_rgb(scale(blend(a.col,b.col,t),amount),b.mat,b.rough,b.emis,b.param)
+}
+
+// A cast barrier with one end knocked off, the bars still in it.
+priv fn dock_barrier(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng) needs {Geometry} {
+    let q=gridlock.quarry_dock(8)
+    let e=gridlock.quarry_dock(9)
+    let stone=c_tint(mill_cement(),0.84)
+    m.st=stone
+    mb_roundBox(mut m,mut out,v(q.x,0.5*(q.low+q.high),q.z),v(q.w,0.5*(q.high-q.low),q.d),0.035)
+    m.st=c_tint(stone,0.6)
+    mb_box(mut m,mut out,v(q.x+0.004,-0.03,q.z),v(q.w+0.008,0.17,q.d+0.012),0)
+    // The fracture falls from the sound part to the ground in uneven teeth.
+    for k in 0i32..5i32 {
+        let d=0.4*e.d
+        let z=e.z-e.d+0.2*e.d+d*k.to_f32()
+        let a=v(0.0,e.high+draw(mut rng,0.02,0.26,false),0.0)
+        let b=v(0.0,draw(mut rng,0.22,0.44,false),0.0)
+        let x=e.x-e.w+draw(mut rng,0.0,0.09,false)
+        let u=e.x+e.w
+        let z0=z-0.5*d
+        let z1=z+0.5*d
+        m.st=c_tint(stone,draw(mut rng,0.98,1.12,false))
+        mb_quad(mut m,mut out,v(x,b.y,z0),v(x,b.y,z1),v(u,a.y,z1),v(u,a.y,z0))
+        m.st=c_tint(stone,draw(mut rng,0.72,0.9,false))
+        mb_quad(mut m,mut out,v(x,-0.1,z0),v(x,-0.1,z1),v(x,b.y,z1),v(x,b.y,z0))
+        mb_quad(mut m,mut out,v(x,-0.1,z1),v(u,-0.1,z1),v(u,a.y,z1),v(x,b.y,z1))
+        mb_quad(mut m,mut out,v(u,-0.1,z0),v(x,-0.1,z0),v(x,b.y,z0),v(u,a.y,z0))
+    }
+    m.st=pit_iron(0x6d3f28u32)
+    for s in [-1.0f32,0.1,1.0] {
+        mb_cyl(mut m,mut out,v(25.02,0.80-0.05*s,e.z+0.19*s),v(24.70,0.74+0.05*s,e.z+0.20*s),0.011,0.011,6,true)
+        mb_cyl(mut m,mut out,v(24.70,0.74+0.05*s,e.z+0.20*s),v(24.55,0.62-0.07*s,e.z+0.24*s),0.011,0.011,6,true)
+    }
+    for s in [-1.0f32,1.0] {
+        let x=q.x+0.62*s
+        mb_cyl(mut m,mut out,v(x-0.08,q.high-0.02,q.z),v(x-0.06,q.high+0.07,q.z),0.012,0.012,6,true)
+        mb_cyl(mut m,mut out,v(x-0.06,q.high+0.07,q.z),v(x+0.06,q.high+0.07,q.z),0.012,0.012,6,true)
+        mb_cyl(mut m,mut out,v(x+0.06,q.high+0.07,q.z),v(x+0.08,q.high-0.02,q.z),0.012,0.012,6,true)
+    }
+    // Its own rubble.
+    let base=m.xf
+    for k in 0i32..12i32 {
+        let r=0.035+0.085*draw(mut rng,0.0,1.0,false)
+        let at=v(24.42-draw(mut rng,0.0,0.34,false),0.0,e.z+draw(mut rng,-0.45,0.45,false))
+        m.xf=compose(base,trans(at),false)
+        m.st=c_tint(stone,draw(mut rng,0.75,1.05,false))
+        pit_rock(mut m,mut out,mut rng,r,yard_sand())
+    }
+    m.xf=base
+}
+
+priv fn pit_yard(mut m:Builder,mut out:[Command]) needs {Geometry} {
+    let rng=gridlock.rng_seed(4711u32)
+    yard_apron(mut m,mut out,mut rng)
+    for s in [-1.0f32,1.0] {yard_rut(mut m,mut out,mut rng,22.0+1.12*s)}
+    yard_grit(mut m,mut out,mut rng)
+    dock_platform(mut m,mut out,mut rng)
+    for i in 5i32..8i32 {dock_pack(mut m,mut out,mut rng,i)}
+    dock_tarp(mut m,mut out,mut rng,gridlock.quarry_dock(5))
+    dock_tarp(mut m,mut out,mut rng,gridlock.quarry_dock(7))
+    dock_barrier(mut m,mut out,mut rng)
+}
+test "the yard is bounded and its canvas goes once round the pack" {
+    provide {Geometry} {
+        let empty=Vec.with_capacity<Command>(0)
+        let m=mb_builder()
+        pit_yard(mut m,mut empty)
+        assert m.count>900 && m.count<2300 && m.xf.p.x==0.0 && m.xf.p.z==0.0
+        for k in 0i32..24i32 {
+            let a=tarp_rim(0.8,0.6,k)
+            let b=tarp_rim(0.8,0.6,(k+1)%24)
+            // Always the same sense of turning, or a face would look inwards.
+            assert a.x*b.z-a.z*b.x>0.0
+        }
+    }
+}

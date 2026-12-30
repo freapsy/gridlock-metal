@@ -83,6 +83,51 @@ test "pump house has a clear loader entrance, two exits and a continuous east st
     assert !quarry_blocked(26.0,-28.0,0.4) && quarry_blocked(26.0,-19.0,0.4)
 }
 
+// Nobody in sight from the gallery: the door posts of the mill hide a different part of the hall
+// from each end, so he walks from one end to the other and looks from both. Test player only.
+priv const GALLERY_NORTH:f32= -4.712389  // as the climb leaves his yaw
+priv const GALLERY_DOWN:f32=0.22  // positive looks down: into the gate, 12 m away and 3 m below his eye
+priv fn gallery_search(mut run:QuarryRun,q:QuarryProbe) -> QuarryRoute {
+    run.aimed=0.0
+    run.calm+=q.dt
+    let west=run.mark%2==0
+    // Whom he has just fought may show himself again.
+    let stay=q.loading || (run.fought && run.calm<1.0)
+    let there=if west {q.x<25.75} else {q.x>28.1}
+    let want=if stay || there {GALLERY_NORTH} else if west {GALLERY_NORTH+1.5707963} else {GALLERY_NORTH-1.5707963}
+    let off=want-q.yaw
+    if there && !stay {
+        run.held+=q.dt
+        if run.held>1.6 {run.held=0.0; run.mark+=1}
+    }
+    QuarryRoute{yaw:q.yaw+clamp(off,-4.5*q.dt,4.5*q.dt),pitch:q.pitch+(GALLERY_DOWN-q.pitch)*clamp(5.0*q.dt,0.0,1.0),sight:70.0,
+                forward:!stay && !there && off<0.15 && off> -0.15,back:false,left:false,right:false,aim:false,fire:false,reload:q.mag==0 && !q.loading}
+}
+test "the test player searches both ends of the gallery and never fires at nobody" {
+    provide {Math} {
+        let run=quarry_run()
+        let q=QuarryProbe{t:13.8,dt:0.0166667,x:27.07,z:-18.35,yaw:GALLERY_NORTH,pitch:0.0,ex:0.0,ey:0.0,ez:0.0,
+                          wx:0.0,wy:0.0,wz:1.0,mag:30,seen:false,friendly:false,loading:false}
+        let least=q.x
+        let most=q.x
+        for k in 0i32..900i32 {
+            let o=quarry_climb(mut run,q)
+            assert !o.fire && !o.aim && !o.reload
+            q.yaw=o.yaw
+            q.pitch=o.pitch
+            // Where his look meets the front of the mill: in the opening, neither floor nor lintel.
+            let aim=quarry_pump(17).high+1.6-(-6.0-q.z)*Math.sin(q.pitch)/Math.cos(q.pitch)
+            assert k<60 || (aim>0.5 && aim<3.5)
+            if o.forward {q.x+=0.067*Math.cos(q.yaw)}
+            q.t+=q.dt
+            least=minf(least,q.x)
+            most=maxf(most,q.x)
+        }
+        assert least>24.6 && least<25.8 && most>28.0 && most<28.6 && run.mark>=3
+        assert !quarry_blocked(least,q.z,0.35) && !quarry_blocked(most,q.z,0.35)
+    }
+}
+
 // Footpath from the mill, across the forecourt and up the outside stair
 // to the platform. For the capture and the real-window benchmark only.
 @export("grid_quarry_climb")
@@ -97,8 +142,7 @@ pub fn quarry_climb(mut run:QuarryRun,q:QuarryProbe) -> QuarryRoute needs {Math}
             run.known=true
             return quarry_fight(mut run,q)
         }
-        run.aimed=0.0
-        return QuarryRoute{yaw:q.yaw,pitch:q.pitch,sight:70.0,forward:false,back:false,left:false,right:false,aim:false,fire:false,reload:false}
+        return gallery_search(mut run,q)
     }
     let a=smooth(2.67,3.46,t)
     let b=smooth(5.96,6.65,t)

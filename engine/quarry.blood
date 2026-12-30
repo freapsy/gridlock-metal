@@ -42,7 +42,9 @@ pub fn quarry_floor(x: f32, z: f32, old: f32, noise: f32) -> f32 needs { Math } 
     let slab=smooth(14.0,15.0,x)*smooth(28.0,27.0,x)*smooth(-8.0,-7.0,z)*smooth(6.0,5.0,z)
     let court=smooth(7.0,10.0,x)*smooth(36.0,33.0,x)*smooth(-32.0,-29.0,z)*smooth(-9.0,-13.0,z)
     let haul=smooth(36.0,42.0,x)*smooth(66.0,62.0,x)*smooth(-37.0,-29.0,z)*smooth(10.0,3.0,z)
-    let floor=mix(grade,noise*0.055*(1.0-slab),mill)*(1.0-court)*(1.0-0.90*haul)
+    // Level from gate to gate, so that ruts, ramp and packs of the loading point lie on it.
+    let yard=smooth(13.0,15.0,x)*smooth(30.0,28.0,x)*smooth(-14.0,-13.0,z)*smooth(-6.0,-7.0,z)
+    let floor=mix(grade,noise*0.055*(1.0-slab),mill)*(1.0-court)*(1.0-yard)*(1.0-0.90*haul)
     mix(floor,old,clamp(edge,0.0,1.0))+ledge+quarry_east(x,z,noise)
 }
 
@@ -51,6 +53,7 @@ pub fn quarry_floor(x: f32, z: f32, old: f32, noise: f32) -> f32 needs { Math } 
 @export("grid_quarry_solid")
 pub fn grid_quarry_solid(i:i32) -> QuarrySolid { quarry_obstacle(i) }
 priv fn quarry_obstacle(i:i32) -> QuarrySolid {
+    if i>=65+MILL_PARTS+PUMP_PARTS+STACK_PARTS {return quarry_dock(i-65-MILL_PARTS-PUMP_PARTS-STACK_PARTS)}
     if i>=65+MILL_PARTS+PUMP_PARTS {return quarry_stacker(i-65-MILL_PARTS-PUMP_PARTS)}
     if i>=65+MILL_PARTS {return quarry_pump(i-65-MILL_PARTS)}
     if i>=65 {return quarry_mill(i-65)}
@@ -125,8 +128,8 @@ test "both openings of the repair bay are free and its walls are solid" {
     }
     assert quarry_solid(6).low>3.0 && quarry_solid(28).w==0.0
     // The list for the host has no hole between the works and the rock face.
-    for k in 0i32..(65+MILL_PARTS+PUMP_PARTS+STACK_PARTS) {assert grid_quarry_solid(k).w>0.0}
-    assert grid_quarry_solid(65+MILL_PARTS+PUMP_PARTS+STACK_PARTS).w==0.0
+    for k in 0i32..(65+MILL_PARTS+PUMP_PARTS+STACK_PARTS+DOCK_PARTS) {assert grid_quarry_solid(k).w>0.0}
+    assert grid_quarry_solid(65+MILL_PARTS+PUMP_PARTS+STACK_PARTS+DOCK_PARTS).w==0.0
 }
 
 test "the rock face stays behind the reinforcements and has no gaps" {
