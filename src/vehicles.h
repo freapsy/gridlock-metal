@@ -8098,6 +8098,7 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
       z.gaze = lerp(x.gaze, y.gaze, k), z.push = lerp(x.push, y.push, k), z.bank = lerp(x.bank, y.bank, k);
       z.a = lerp(x.a, y.a, k);
       z.b = lerp(x.b, y.b, k);
+      if (x.pose != y.pose && pitInfantry()) z.a = y.a, z.b = y.b;  // an angle and the number of a ragdoll do not mix: the man was gone for a frame
       z.pet = lerp(x.pet, y.pet, k);
       z.petYaw = lerpAng(x.petYaw, y.petYaw, k);
       z.petPh = lerp(x.petPh, y.petPh, k);

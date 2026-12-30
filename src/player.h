@@ -3267,26 +3267,36 @@ struct Player {
     heavy().receiver(a, up, false), HeavyKit::emit(a, heavy().mgBox, up), gun[WP_MG].upload(a);
     heavy().receiver(b, up, true), HeavyKit::emit(b, heavy().rocket, up), gun[WP_RPG].upload(b);
   }
-  void drawItem(const Skel &k, int item, vec3 aim = {0, 0, 0}) {  // Weapon in low bits. The driver can also use the left hand.
-                                                                  // aim: where a gun points, else along the forearm. Police use it too
+  static vec3 npcAim(const NpcS &n) {  // where the gun in his hands points
+    if (n.pose == PK_AIM) return yawDir(n.yaw) * cosf(n.a) + vec3{0, sinf(n.a), 0};
+    if (n.pose == PK_RAGDOLL && pitInfantry()) return {0, 0, 0};
+    return n.pose != PK_RUN && n.pose != PK_FALLEN && n.pose != PK_PUNCH && (n.item & 15) >= WP_SMG ? carryDir(n.yaw) : vec3{0, 0, 0};
+  }
+  static bool itemAt(const Skel &k, int item, vec3 aim, mat4 &X) {  // Weapon in low bits. The driver can also use the left hand.
+                                                                    // aim: where a gun points, else along the forearm. Police use it too
     int w = item & 15;
-    if (w <= 0 || w >= WP_N) return;
-    if (!gun[w].n) makeGuns();
+    if (w <= 0 || w >= WP_N) return false;
     const bool left = item & ITEM_LEFT;
     vec3 h = k.j[left ? J_HAL : J_HAR], fd = norm(h - k.j[left ? J_ELL : J_ELR]), pm = k.j[left ? J_PML : J_PMR] - h;
     if (len(pm) < .05f) pm = restPalm(fd, cross(norm(k.j[J_CHEST] - k.j[J_PELVIS]), norm(k.j[J_SHR] - k.j[J_SHL])), {0, 1, 0}, 1);
     pm = norm(pm);
     vec3 x = projPlane(fd, pm);
-    mat4 X;
     if (w >= WP_PISTOL && len(aim) > .1f) {
       x = norm(lerp(len(x) > .1f ? norm(x) : fd, norm(aim), sat(len(aim))));
       X = aimedGrip(k,left,x);
     } else {
-      if (len(x) < .1f) return;
+      if (len(x) < .1f) return false;
       x = norm(x);
       vec3 z = cross(-pm, x);
       X = frame(x, cross(z, x), z, h + x * .075f + pm * .028f);
     }
+    return true;
+  }
+  void drawItem(const Skel &k, int item, vec3 aim = {0, 0, 0}) {
+    mat4 X;
+    if (!itemAt(k, item, aim, X)) return;
+    const int w = item & 15;
+    if (!gun[w].n) makeGuns();
     R.inst(&gun[w], X);
     if (item & ITEM_FLASH) {
       vec3 m = xform(X, barrel(w));
@@ -3632,8 +3642,29 @@ bool Police::officerCue(Actor &n, OfficerEvent event, float damage) {
   return actorCue(n, bloodCall<grid_emergency_officer>(&o.emergency, &s));
 }
 
+int Police::held(int k, mat4 &X) const {
+  const Actor &n = a[k];
+  const Snap *s = player.lastPose;
+  memset(X.m, 0, sizeof X.m);
+  if (!s || s->npc[NPC_N + k].id != n.id) return -1;
+  NpcS was = s->npc[NPC_N + k];
+  was.p = n.p;  // he may have walked on within this tick
+  return Player::itemAt(npcSkel(was, faces[n.id & 63], *s), was.item, Player::npcAim(was), X) ? was.item & 15 : -1;
+}
 void Police::disarm(int k, vec3 push) {
   Actor &n = a[k];
+  if (pitInfantry()) {  // from the hands of the last picture, see quarry_disarm
+    mat4 X;
+    const int shown = held(k, X);
+    const gridlock_QuarryHold hold{{X.m[12], X.m[13], X.m[14]}, {X.m[0], X.m[1], X.m[2]}, {X.m[8], X.m[9], X.m[10]},
+                                   Life::pedVec(n.p), Life::pedVec(yawDir(n.yaw)), Life::pedVec(n.v), Life::pedVec(push), n.weapon, shown, n.out};
+    const auto d = bloodCall<grid_quarry_disarm>(&hold);
+    if (d.on)
+      debris.b[debris.add(DEB_GUN + n.weapon, Life::lifeVec(d.at), qmul(qbasis(Life::lifeVec(d.barrel), Life::lifeVec(d.up)), qaxis({1, 0, 0}, -PI / 2)),
+                          Life::lifeVec(d.off), Life::lifeVec(d.half), d.mass, Life::lifeVec(d.v), Life::lifeVec(d.w), {1, 1, 1}, -1)].round = true;
+    n.weapon = d.next, n.aim = 0;
+    return;
+  }
   if (n.weapon >= WP_BAT && n.weapon <= WP_SMG) {  // it falls out of his hand
     const vec3 f = yawDir(n.yaw), side{-f.z, 0, f.x}, half = n.weapon == WP_BAT ? vec3{.32f, .03f, .03f} : n.weapon == WP_SMG ? vec3{.24f, .035f, .10f} : vec3{.10f, .025f, .08f};
     debris.add(DEB_GUN + n.weapon, n.p + vec3{0, 1.1f, 0} + f * .35f + side * .2f, qaxis({0, 1, 0}, -n.yaw), {half.x * .6f, 0, 0}, half, n.weapon == WP_PISTOL ? 1.f : 3.f,
@@ -5490,7 +5521,7 @@ void Police::write(Snap &s) const {
         s.rag[RAG_N + n.rag].npc = (int16_t)(NPC_N + k);
         Skel &k_ = s.rag[RAG_N + n.rag].k;
         k_ = rag[n.rag].skel(n.look, n.out ? 0.f : n.hp);
-        o.item = 0;
+        o.item = pitInfantry() ? (int16_t)bloodCall<grid_quarry_carried>(n.weapon, n.out) : (int16_t)0;
         if (!n.out && rag[n.rag].upT < 0 && n.gun() && n.aim > .15f) {  // the arm with the gun comes up out of the heap
           const float w = smooth(.15f, .8f, n.aim), sc = n.look.scale;
           const vec3 to = norm(n.at - k_.j[J_SHR]), was = k_.j[J_HAR];
@@ -5657,7 +5688,7 @@ void Police::draw(MB &b, const Snap &s, const View &v) {
     gBodies.who = -1;
     if (const int t = gWar ? a[i - NPC_N].team : a[i - NPC_N].role == AR_SWAT ? 3 : 0; t && L < 90) war.dress(q, t, n.id, k.scale);
     fx.feet(q, L);
-    if (L < 60) player.drawItem(q, n.item, n.pose == PK_AIM ? yawDir(n.yaw) * cosf(n.a) + vec3{0, sinf(n.a), 0} : n.pose != PK_RUN && n.pose != PK_FALLEN && n.pose != PK_PUNCH && (n.item & 15) >= WP_SMG ? carryDir(n.yaw) : vec3{0, 0, 0});
+    if (L < 60) player.drawItem(q, n.item, Player::npcAim(n));
   }
   for (auto &t : s.law.strip)
     if (t.half > 0 && len(t.p - v.eye) < 90)

@@ -738,6 +738,7 @@ struct Places {
         if (b.on && b.mesh >= DEB_GUN && b.mesh < 100 && b.t > .7f && near2(b.c, hero.p, 1.1f, 1.6f)) {  // a gun that lies on the ground: with what is left in it
           const int w = b.mesh - DEB_GUN;
           if (w <= WP_FISTS || w >= WP_N) continue;
+          if (pitInfantry() && !bloodCall<grid_quarry_loot>(w)) continue;
           b.on = false;
           hero.weapon = bloodCall<grid_places_drop>(w, hero.weapon, hero.has, WP_N, hero.ammo, WP_N);
           snd.play(SX_RELOAD, .6f);

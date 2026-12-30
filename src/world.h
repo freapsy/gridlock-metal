@@ -3180,6 +3180,13 @@ struct EventBus {
     if (result.status != 0 || result.count != state.last) std::abort();
     now.valid = last.valid = false;
   }
+  int orphan(int first, int places) {  // hits on people who are gone, see events.blood
+    static_assert(EV_PED_HIT == 1);
+    const auto result = bloodCall<grid_events_orphan>(&state, first, places);
+    if (result.status != 0) std::abort();
+    now.valid = last.valid = false;
+    return int(result.count);
+  }
 };
 static EventBus gEvents;
 

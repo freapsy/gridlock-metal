@@ -530,7 +530,7 @@ static gridlock_HydrantFlow nearbyHydrant(vec3 at) {
 }
 struct Debris {
   struct Bit {
-    bool on = false, still = false;
+    bool on = false, still = false, round = false;  // round: a soldier's gun, gone with this round of the infantry war
     int mesh = -1, dent = -1, by = DR_NONE;
     int dropId = 0;
     long dentAt = 0;
@@ -570,6 +570,10 @@ struct Debris {
     n.m = m;
     b[k] = n;
     return k;
+  }
+  void endRound() {
+    for (Bit &o : b)
+      if (o.round) o.on = o.round = false;
   }
   void prop(int id, vec3 v, vec3 hitAt, int by) {  // a fixture leaves the ground at speed v, struck at hitAt
     const Prop q = W.props[id];

@@ -152,6 +152,7 @@ struct Police {
   void dress(int k, const Look &l);
   void drop(int k);
   void hit(int k, vec3 at, vec3 dv, float dmg, bool bullet = false, int zone = 0, const Skel *observed = nullptr);
+  int held(int k, mat4 &X) const;  // the weapon in his hands in the last picture and its place; -1: none was drawn there, X says nothing
   void disarm(int k, vec3 push);
   bool limp(int k);  // what he holds falls out of his hand
   void hear();

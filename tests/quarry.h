@@ -7,6 +7,7 @@
 //   quarrymill       through both gates under fire, hold the objective
 //   quarrypatrol     watch both squads without playing the hero
 //   quarryclimb      leave the mill, climb the yard stair and engage from above
+//   quarrydrop       a soldier shot from close by, standing and kneeling: his weapon falls from the hands that held it
 //   quarryeast       both open cuts and the sight line blocked by the spoil tip
 // Keep readbacks separate from timing, always exercise full-resolution Metal.
 if (only=="quarryeast") {
@@ -94,13 +95,203 @@ if (only=="quarrymen") {
   }
   return 0;
 }
+// One man of the other side alone before the player, placed for 40 frames. From then on the game goes on by itself.
+auto dropLook=[&](int k) {  // the view alone, as with the mouse
+  const vec3 e=npcSkel(player.lastPose->npc[NPC_N+k],police.faces[police.a[k].id&63],*player.lastPose).j[J_HEAD]-player.camEye;
+  mcam.yaw=atan2f(e.z,e.x), mcam.pitch=-atan2f(e.y,len(flat(e)));
+};
+auto dropPlace=[&](int low,int weapon=WP_SMG,bool drawn=true) {
+  quick=true; TestRide::quarryEnter(); step(20); quick=!drawn;
+  war.reserve=1e9f;
+  int k=-1;
+  for (int i=0;i<LAW_N;i++) if (police.a[i].on) { if (k<0 && !police.a[i].out && police.a[i].team==2) k=i; else police.drop(i); }
+  if (k<0) { fprintf(stderr,"%s: nobody there\n",only.c_str()); return k; }
+  Actor &n=police.a[k];
+  player.toFoot(War::on(WarField::CX+5,WarField::CZ+33.4f),-PI/2);
+  for (int i=0;i<40;i++) {
+    gDash.big.clear(); gDash.bigT=0;
+    n.p=n.lastAt=War::on(WarField::CX+4.7f,WarField::CZ+29.6f); n.v={}; n.sp=0; n.jam=n.aside=n.idle=0; n.yaw=PI/2;
+    n.weapon=weapon; n.foe=n.spot=-1; n.think=n.fire=9; n.hp=1; n.pitch=0;
+    n.aim=low ? .3f : 1.f; n.crouch=low; n.duck=low ? 9.f : 0.f; n.at=n.p+vec3{0,1.4f,20};
+    dropLook(k); step(1);
+  }
+  n.fire=1.2f;  // an ordinary pause between two bursts
+  const float away=len(n.p-hero.p);
+  check("one man placed close by, on his feet",away>2 && away<5 && n.rag<0 && !n.out && !hero.dead,fmt("%.2f m",away));
+  return k;
+};
+if (only=="quarrydrop") {
+  front.setQuality(3);
+  auto at=[](float x,float z){return War::on(WarField::CX+x,WarField::CZ+z);};
+  auto guns=[](){int n=0; for (auto &b : debris.b) n+=b.on && b.mesh>=DEB_GUN && b.mesh<DEB_GUN+WP_N; return n;};
+  for (int low : {0,1}) {
+    const char *name=low ? "kneel" : "stand";
+    const int k=dropPlace(low);
+    if (k<0) return 2;
+    Actor &n=police.a[k];
+    png(dir+fmt("/drop-%s-0-before.png",name));
+    const int none=guns();
+    int fell=-1, down=-1, drew=0;
+    float knee=-1, astray=0;  // knee: as drawn in the picture before the weapon came loose
+    float gap=1e9f, turn=1e9f, age=0, old=0;
+    vec3 grip{};
+    for (int i=0;i<200 || (fell>=0 && i<fell+112);i++) {
+      mat4 X;
+      const NpcS was=player.lastPose->npc[NPC_N+k];
+      if (fell<0) knee=was.pose==PK_AIM ? was.cheer : -1;
+      const bool held=!n.out && Player::itemAt(npcSkel(was,police.faces[n.id&63],*player.lastPose),was.item,Player::npcAim(was),X);
+      if (!n.out) dropLook(k);
+      hold_(K_FIRE,!n.out && i>4);
+      const vec3 base=n.p, fwd=yawDir(n.yaw);
+      step(1);
+      if (down<0 && n.rag>=0) down=i;
+      const vec3 seen=npcSkel(game.shown.npc[NPC_N+k],police.faces[n.id&63],game.shown).j[J_PELVIS];
+      astray=std::max(astray,len(seen-n.p));  // as drawn, between two ticks as well
+      drew|=!n.out && n.weapon==WP_PISTOL;  // hit in the arm first: then the sidearm falls as well
+      if (fell<0 && guns()>none) {
+        fell=i;
+        for (auto &b : debris.b) if (b.on && b.mesh==DEB_GUN+WP_SMG && held) {
+          const vec3 o=b.c-qrot(b.q,b.off);
+          grip={X.m[12],X.m[13],X.m[14]}, age=b.t, gap=len(o-grip);
+          turn=std::max(acosf(std::clamp(dot(qrot(b.q,{1,0,0}),vec3{X.m[0],X.m[1],X.m[2]}),-1.f,1.f)),
+                        acosf(std::clamp(dot(qrot(b.q,{0,0,1}),vec3{X.m[8],X.m[9],X.m[10]}),-1.f,1.f)))*180/PI;
+          old=len(base+vec3{0,1.1f,0}+fwd*.35f+vec3{-fwd.z,0,fwd.x}*.2f-grip);
+        }
+        png(dir+fmt("/drop-%s-1-hit.png",name));
+      }
+      if (fell>=0 && i==fell+8) png(dir+fmt("/drop-%s-2-falling.png",name));
+      if (fell>=0 && i==fell+22) png(dir+fmt("/drop-%s-3-landing.png",name));
+      if (fell>=0 && i==fell+110) png(dir+fmt("/drop-%s-4-lying.png",name));
+    }
+    check(fmt("%s: shot down with the gun of the game",name).c_str(),fell>=0 && n.out && !hero.dead && (low ? knee>.8f : knee>=0 && knee<.2f),fmt("weapon loose in frame %d, body in %d, crouch %.2f",fell,down,knee));
+    check(fmt("%s: the weapon starts in the hands that held it",name).c_str(),gap<.05f+2.f*age && turn<4+200*age,
+          fmt("%.3f m and %.1f degrees after %.3f s, grip %.2f m up; the old place was %.2f m off",gap,turn,age,grip.y-n.p.y,old));
+    check(fmt("%s: the man is drawn where he falls in every frame",name).c_str(),astray<1.6f,fmt("%.2f m at most",astray));
+    police.disarm(k,{0,0,0});
+    check(fmt("%s: one weapon, also when the dead man is hit again",name).c_str(),guns()==none+1+drew && !n.gun() &&
+          std::count_if(std::begin(debris.b),std::end(debris.b),[](auto &b){return b.on && b.mesh==DEB_GUN+WP_SMG;})==1,fmt("%d, sidearm %d",guns()-none,drew));
+    for (auto &b : debris.b) if (b.on && b.mesh==DEB_GUN+WP_SMG) {
+      const float up=b.c.y-W.ground(b.c.x,b.c.z,b.c.y+.4f).y;
+      check(fmt("%s: it lies on the ground by itself",name).c_str(),up>0 && up<.16f && len(b.v)<.3f,fmt("%.2f m up, %.2f m from the body, speed %.2f",up,len(flat(b.c-n.p)),len(b.v)));
+    }
+  }
+  // Real rounds of Player::bullet into the arm that holds the gun, then into the head.
+  quick=true;
+  auto kind=[](int w){return (int)std::count_if(std::begin(debris.b),std::end(debris.b),[&](auto &b){return b.on && b.mesh==DEB_GUN+w;});};
+  auto shoot=[&](int k,int j) {
+    const Actor &n=police.a[k];
+    const Ragdoll *body=Player::bodyOf(NPC_N+k);
+    const Skel s=body ? body->skel(n.look,n.hp) : npcSkel(player.lastPose->npc[NPC_N+k],police.faces[n.id&63],*player.lastPose);
+    const bool arm=j==J_HAR;  // the forearm from his right, clear of the trunk
+    const vec3 f=yawDir(n.yaw), to=arm ? lerp(s.j[J_ELR],s.j[J_HAR],.6f) : s.j[j], from=to+(body ? vec3{0,1.2f,0} : arm ? vec3{-f.z,0,f.x}*1.2f : f*1.2f);
+    player.bullet(from,norm(to-from),3,.2f,DR_PLAYER,-1);
+  };
+  const char *what[]={"arm and head in one tick","the same, empty hands in the last picture","the pistol seen, then the head"};
+  // A hit in the arm disarms by chance. Only if it did not is the scene set again, never for a wrong number of guns.
+  for (int how=0;how<3;how++) for (int tries=1;;tries++) {
+    const int k=dropPlace(0,how==1 ? WP_FISTS : WP_SMG,false);
+    if (k<0) return 2;
+    Actor &n=police.a[k];
+    n.weapon=WP_SMG;  // how 1: taken up after the last picture
+    mat4 grip;
+    const int pictured=police.held(k,grip);  // -1: nothing in his hands
+    const float t0=gTime;
+    int arm=0, head=0;
+    for (;arm<12 && !n.out && n.weapon==WP_SMG;arm++) shoot(k,J_HAR);
+    const bool drew=!n.out && n.weapon==WP_PISTOL;
+    if (kind(WP_SMG)!=(drew || n.out) || kind(WP_PISTOL)) {
+      check(what[how],false,fmt("try %d, disarmed %d, out %d, on the ground %d SMG %d pistol",tries,drew,n.out,kind(WP_SMG),kind(WP_PISTOL)));
+      break;
+    }
+    if (!drew && tries<8) { fprintf(stderr,"      %s: try %d, %d rounds, not disarmed, %s; set again\n",what[how],tries,arm,n.out ? "dead" : "alive"); continue; }
+    bool seen=false;
+    if (how==2) {
+      // Alive he fires on, now with what is in his hand. Only his health is held up, he acts by himself.
+      float off=1e9f;
+      bool lit=false;  // the flash at the very point the shot leaves from
+      int up=0;  // frames on his feet: only then must he fire
+      for (int i=0;i<900 && up<360 && off>1e8f && !n.out;i++) {
+        up+=n.rag<0;
+        hero.hp=hero.armor=1; n.hp=std::max(n.hp,.5f); n.bleed=0; n.blood=1;
+        mat4 X;
+        const int shots=n.shots, shown=police.held(k,X);
+        const vec3 muzzle=xform(X,Player::barrel(WP_PISTOL));
+        step(1);
+        seen|=shown==WP_PISTOL;
+        if (n.shots==shots) continue;
+        for (auto *l : {&gEvents.last,&gEvents.now}) for (const Event &v : *l)
+          if (v.type==EV_SHOT && v.who==NPC_N+k) {
+            off=std::min(off,len(v.p-muzzle));
+            for (const auto &q : fx.log) lit|=q.what==Fx::A_FLASH && q.a.x==v.p.x && q.a.y==v.p.y && q.a.z==v.p.z;
+          }
+      }
+      check("the pistol fires from the muzzle in his hand",off<.12f,off>1e8f ? fmt("no round, %d frames on his feet, out %d",up,n.out) : fmt("%.3f m off",off));
+      check("its flash is where the shot leaves",lit,"");
+    }
+    const bool still=how==2 || gTime==t0;
+    for (;head<12 && !n.out;head++) shoot(k,J_HEAD);
+    const int smg=kind(WP_SMG), pistol=kind(WP_PISTOL);
+    step(30);
+    check(what[how],drew && n.out && still && pictured==(how==1 ? -1 : WP_SMG) && seen==(how==2) && !n.gun() &&
+          smg==1 && pistol==(how==2) && kind(WP_SMG)==smg && kind(WP_PISTOL)==pistol,
+          fmt("try %d, %d and %d rounds, picture %d, drew %d, on the ground %d SMG %d pistol",tries,arm,head,pictured,drew,smg,pistol));
+    break;
+  }
+  // The guns of the round go with it, those of the world stay, also in a slot that a soldier's gun had before.
+  auto ours=[](){return (int)std::count_if(std::begin(debris.b),std::end(debris.b),[](auto &b){return b.on && b.round;});};
+  auto foreign=[&]() {return debris.add(DEB_GUN+WP_SMG,at(20,40)+vec3{0,.3f,0},{0,0,0,1},{.144f,0,0},{.24f,.035f,.10f},3,{},{},{1,1,1},-1);};
+  int slot=-1, alien=0;
+  for (int i=0;i<DEB_N;i++) if (debris.b[i].on && debris.b[i].round) slot=i;
+  if (slot>=0) {
+    debris.b[slot].on=false;
+    int got=-1;
+    while (got!=slot && alien<DEB_N) got=foreign(), alien++;
+    check("a slot used again is no gun of the round",got==slot && !debris.b[slot].round,fmt("slot %d",slot));
+  } else check("a slot used again is no gun of the round",false,"no gun of the round");
+  const int before=ours();
+  war.reset();
+  check("a new round takes the guns of the last and no other",before>0 && !ours() && guns()==alien,fmt("%d of the round, %d others, left %d",before,alien,guns()));
+  step(20);
+  for (int k=0;k<LAW_N;k++) if (Actor &n=police.a[k]; n.on && !n.out && n.team==2) {
+    n.weapon=WP_MG; step(1);
+    police.disarm(k,{0,0,0});
+    break;
+  }
+  const int last=ours(), mg=kind(WP_MG);
+  war.stop();
+  check("leaving the war as well",last==1 && mg==1 && !ours() && guns()==alien,fmt("%d of the round, left %d",last,guns()));
+  // The round ends in the very tick of a hit. Police::hear reads it one tick later, by place: it must not strike the next man there.
+  {
+    const int k=dropPlace(0,WP_SMG,false);
+    if (k<0) return 2;
+    auto named=[&]() {int n=0; for (auto *l : {&gEvents.last,&gEvents.now}) for (const Event &v : *l) n+=v.type==EV_PED_HIT && v.who==NPC_N+k; return n;};
+    shoot(k,J_HEAD);
+    const Actor &n=police.a[k];
+    const int old=n.id, hits=named();
+    const size_t had=gEvents.now.size();
+    war.reset();
+    const int next=n.id;
+    const bool kept=gEvents.now.size()==had;
+    const float hp=n.hp;
+    step(2);
+    check("a hit of the last tick does not strike the next man in his place",hits>0 && kept && n.on && next!=old && n.id==next && n.hp==hp && n.rag<0,
+          fmt("%d hits, events kept %d, health %.2f to %.2f, on the ground %d",hits,kept,hp,n.hp,n.rag>=0));
+    shoot(k,J_HEAD);
+    const int more=named();
+    const size_t all=gEvents.now.size();
+    war.stop();
+    check("nor anybody after the war",more>0 && !named() && gEvents.now.size()==all,fmt("%d hits, left %d",more,named()));
+  }
+  quick=false;
+  return bad ? 2 : 0;
+}
 const bool eastRun=only=="quarryeastclip" || only=="quarryeastwalk";
 const bool climb=eastRun || only=="quarryclimb" || only=="quarryclimbclip" || only=="quarrycourt";
 const bool millRun=climb || only=="quarrymill" || only=="quarrymillclip";
-if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarrywalk" || only=="quarryfight" || only=="quarryfightclip" || only=="quarryblast" || only=="quarryblastclip" || only=="quarrychangeclip" || only=="quarrypressure" || only=="quarrypressureclip") {
+if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarrywalk" || only=="quarryfight" || only=="quarryfightclip" || only=="quarryblast" || only=="quarryblastclip" || only=="quarrychangeclip" || only=="quarrypressure" || only=="quarrypressureclip" || only=="quarrydropclip") {
   const bool pressure=only=="quarrypressure" || only=="quarrypressureclip";
   const bool fight=millRun || pressure || only=="quarryfight" || only=="quarryfightclip";
-  const bool measure=only=="quarrytime", clip=only=="quarryclip" || only=="quarryfightclip" || only=="quarryblastclip" || only=="quarrychangeclip" || only=="quarrypressureclip" || only=="quarrymillclip" || only=="quarryclimbclip" || only=="quarryeastclip", walk=clip||only=="quarrywalk", stills=!measure && !clip && !fight;
+  const bool measure=only=="quarrytime", clip=only=="quarryclip" || only=="quarryfightclip" || only=="quarryblastclip" || only=="quarrychangeclip" || only=="quarrypressureclip" || only=="quarrymillclip" || only=="quarryclimbclip" || only=="quarryeastclip" || only=="quarrydropclip", walk=clip||only=="quarrywalk", stills=!measure && !clip && !fight;
   // The clip goes to a pipe that somebody already reads. Asked first, so that nothing is simulated in vain and nothing ever waits for good.
   struct Pipe { int fd=-1; ~Pipe() { if (fd>=0) close(fd); } } pipe_;
   if (clip) {
@@ -206,6 +397,34 @@ if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || onl
                   wall>6 && wall<7.3f && opening>10 && gate>10;
     fprintf(stderr,"%s platform %d frames, biggest rise %.3f, wall / window / gate %.2f %.2f %.2f\n",ok?"ok":"FAIL",up,high,wall,opening,gate);
     return ok?0:3;
+  }
+  if (only=="quarrydropclip") {  // the two scenes of quarrydrop, 60 frames a second: .6 s before the first round, 2.5 s after he fell
+    std::vector<uint8_t> pixels(size_t(w)*h*4);
+    for (int low : {0,1}) {
+      const int k=dropPlace(low);
+      if (k<0 || bad) return 3;
+      const Actor &n=police.a[k];
+      for (int i=0;i<40;i++) if (!track.tick(false)) return 4;  // nothing of the placing or the scene before is heard
+      int fell=-1;
+      float knee=-1;
+      for (int i=0;i<240 || (fell>=0 && i<fell+151);i++) {
+        const NpcS was=player.lastPose->npc[NPC_N+k];
+        if (!n.out && n.rag<0) knee=was.pose==PK_AIM ? was.cheer : -1;
+        if (!n.out) dropLook(k);
+        hold_(K_FIRE,!n.out && i>=36);
+        step(1);
+        if (fell<0 && n.out) fell=i;
+        if (!track.tick()) return 4;
+        glBindFramebuffer(GL_FRAMEBUFFER,fb);
+        glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+        if (!send(pixels)) return 4;
+      }
+      hold_(K_FIRE,false);
+      const bool ok=fell>=36 && !hero.dead && (low ? knee>.8f : knee>=0 && knee<.2f);
+      fprintf(stderr,"%s  %s: falls in frame %d, crouch %.2f\n",ok?"ok  ":"FAIL",low?"kneel":"stand",fell,knee);
+      if (!ok) return 3;
+    }
+    return 0;
   }
   if (only=="quarrychangeclip") {
     quick=true; TestRide::quarryEnter(); step(int(TestRide::trial().warm*60));
@@ -325,7 +544,39 @@ if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || onl
     pic("start");
     float room=1e9f;  // the nearest man before the muzzle as the round begins
     for (const Actor &n : police.a) if (n.on && !n.out && dot(norm(flat(n.p-hero.p)),yawDir(mcam.yaw))>.8f) room=std::min(room,len(flat(n.p-hero.p)));
-    int entrance=-1,inside=-1,exitAt=-1,duelAt=-1,secured=-1,unoccupied=-1;
+    int entrance=-1,inside=-1,exitAt=-1,duelAt=-1,secured=-1;
+    // Who stands on the lane: the game's own rule, asked for one man at a time. side alone is 0 for a contested lane as well.
+    struct Lane {
+      int left=-1, empty=-1, alone=0, wrong=0;  // left: the player is out for good. empty: from here on nobody was there, for half a second at least
+      bool mine=false;
+      float control=0, from=0, to=0;
+      std::string who="?";
+      void look(int i,bool taken) {
+        auto stands=[](vec3 p,int team) {
+          gridlock_QuarryPoint q{};
+          bloodCall<grid_quarry_presence>(&q,p.x-WarField::CX,p.y-PIT_Y,p.z-WarField::CZ,team);
+          return q.blue || q.red;
+        };
+        const auto &p=war.point;
+        mine=!hero.dead && hero.mode==PM_FOOT && stands(hero.p,1);
+        int n[3]={0,mine,0};
+        std::string now=mine ? " player" : "";
+        for (const Actor &q : police.a) if (q.on && q.team && !q.out && q.rag<0 && stands(q.p,q.team)) n[q.team]++, now+=fmt(" %s %d",q.team==1 ? "ally" : "enemy",q.id);
+        const bool contested=n[1] && n[2];
+        wrong+=p.contested!=contested || p.side!=(contested ? 0 : n[1] ? 1 : n[2] ? 2 : 0);
+        if (now!=who) who=now, fprintf(stderr,"%.2fs on the lane:%s, side %d contested %d control %.2f\n",i/60.f,now.empty() ? " nobody" : now.c_str(),p.side,p.contested,p.progress);
+        if (mine || !taken) left=-1;
+        else if (left<0) left=i;
+        const bool fades=left>=0 && !n[1] && !n[2] && !p.side && !p.contested && p.progress>0 && p.progress<control;
+        if (empty<0) {
+          if (fades && !alone++) from=control;
+          if (!fades) alone=0;
+          if (alone==30) empty=i-29, to=p.progress;
+        }
+        control=p.progress;
+      }
+    } lane;
+    bool own=false;  // taken with the player on it
     for (int i=0;i<(millRun ? 2400 : 1200);i++) {
       const float t=i/60.f;
       for (int k=0;k<LAW_N;k++) health[k]=police.a[k].hp, lying[k]=police.a[k].out || police.a[k].rag>=0;
@@ -403,8 +654,8 @@ if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || onl
         if (entrance>=0 && inside<0 && z< -1 && x>15 && x<27) inside=i,pic("inside");
         if (inside>=0 && exitAt<0 && z< -6.5f && x>20 && x<24) exitAt=i,pic("outside");
         if (duelAt<0 && see>=0 && z<10 && len(e)<15) duelAt=i,pic("encounter");
-        if (entrance>=0 && secured<0 && war.point.progress>=1 && war.point.side==1) secured=i,pic("secured");
-        if (secured>=0 && exitAt>=0 && unoccupied<0 && war.point.side==0) unoccupied=i;
+        if (ticks) lane.look(i,secured>=0);
+        if (entrance>=0 && secured<0 && war.point.progress>=1 && war.point.side==1) secured=i,own=lane.mine,pic("secured");
         if (i>=1200 && i%180==0) pic("route");
       }
       const bool record=!millRun || i>=1200;
@@ -420,8 +671,6 @@ if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || onl
     if (millRun) {
       check("walked through both mill gates in order",entrance>=0 && inside>entrance && exitAt>inside,
             fmt("frames %d/%d/%d, nearby opponent %d, mark %d",entrance,inside,exitAt,duelAt,duel.run.mark));
-      check("met resistance, secured the lane then left it",duelAt>=0 && secured>duelAt && unoccupied>secured,
-            fmt("opponent %d captured %d empty %d",duelAt,secured,unoccupied));
     }
     check("nobody before the muzzle at the start", room>12, fmt("nearest %.1f m",room));
     check("an enemy close by within the first seconds", first>=60 && first<300 && met>=8 && met<=12, fmt("%.1f s, %.1f m",first/60.f,met));
@@ -435,6 +684,21 @@ if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || onl
     check("he lives", !hero.dead, fmt("health %.2f armour %.2f, hit %d times",hero.hp,hero.armor,took));
     if (pressure) check("near misses make the unwounded soldier lower his weapon, seek cover and return",
                         startled>=0 && hidden>startled && returned>hidden,fmt("frames %d/%d/%d",startled,hidden,returned));
+    if (millRun) {
+      // Others may rightly hold the lane when the run is over. The battle goes on, he stands where he is, until they have moved on.
+      for (int k : {K_UP,K_AIM,K_FIRE,K_RESET}) hold_(k,false);
+      quick=true;
+      int i=2400;
+      for (;i<2400+120*60 && lane.empty<0 && secured>=0 && !hero.dead;i++) {
+        const auto before=gTime;
+        step(1);
+        if (gTime!=before) lane.look(i,true);
+      }
+      quick=false;
+      check("the lane is held by those who stand on it, in every frame",lane.wrong==0,fmt("%d differ",lane.wrong));
+      check("met resistance, secured the lane then left it",duelAt>=0 && secured>duelAt && own && exitAt>=0 && lane.left>secured && lane.empty>=lane.left && !hero.dead,
+            fmt("opponent %d captured %d by the player %d, he left %d, nobody there from %d, control %.2f to %.2f, watched to %d",duelAt,secured,own,lane.left,lane.empty,lane.from,lane.to,i));
+    }
     return bad ? 2 : 0;
   }
   quick=true; TestRide::quarryEnter(); step(20);

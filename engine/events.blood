@@ -89,6 +89,41 @@ pub fn abi_events_read(bus: EventBus, view: i32, mut out: [BusEvent]) -> EventRe
     read_events(bus, view, mut out)
 }
 
+// The places first..first+places belong to other people from now on. What already struck one of them stays
+// an event of its place and force, but names nobody: it must not strike whoever stands there next.
+priv const STRUCK_SOMEBODY: i32 = 1 // EV_PED_HIT, checked by the host
+@export("grid_events_orphan")
+pub fn abi_events_orphan(mut bus: EventBus, first: i32, places: i32) -> EventResult {
+    if !valid_events(bus) { return EventResult { status: EVENT_CORRUPT, count: 0 } }
+    let old = (1u32 - bus.bank) * EVENT_LIMIT
+    let current = bus.bank * EVENT_LIMIT
+    let count = 0u32
+    for i in 0u32..(bus.last + bus.now) {
+        let at = (if i < bus.last { old + i } else { current + i - bus.last }).to_u64()
+        let e = bus.entries[at]
+        if e.kind == STRUCK_SOMEBODY && e.who >= first && e.who < first + places {
+            bus.entries[at].who = -1
+            count += 1u32
+        }
+    }
+    EventResult { status: EVENT_OK, count: count }
+}
+test "a hit of the last round names nobody in the next, and nothing else is lost" {
+    let bus = EventBus {}
+    let out = [BusEvent {}; 6]
+    let hit = BusEvent { kind: STRUCK_SOMEBODY, mag: 6.0, who: 80, by: 0 }
+    assert append_events(mut bus, [hit, BusEvent { kind: 3, who: 80 }]).count == 2
+    assert flip_events(mut bus).count == 2
+    assert append_events(mut bus, [BusEvent { kind: STRUCK_SOMEBODY, who: 71 }, BusEvent { kind: STRUCK_SOMEBODY, who: 104 }, hit]).count == 3
+    assert abi_events_orphan(mut bus, 72, 32).count == 2
+    assert read_events(bus, READ_BOTH, mut out).count == 5
+    assert out[0].who == -1 && out[0].mag == 6.0 && out[0].by == 0 && out[1].who == 80
+    assert out[2].who == 71 && out[3].who == 104 && out[4].who == -1
+    assert abi_events_orphan(mut bus, 72, 32).count == 0
+    bus.now = 257
+    assert abi_events_orphan(mut bus, 72, 32).status == EVENT_CORRUPT
+}
+
 test "flip publishes one tick, preserving duplicates and the wall normal" {
     let bus = EventBus {}
     let first = BusEvent { kind: 0, mag: 24.0, who: 3, by: 0 }

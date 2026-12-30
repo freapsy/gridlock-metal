@@ -196,12 +196,17 @@ inline void Police::soldier(int k, float dt) {
   n.pitch = damp(n.pitch, atan2f(to.y - eye(n).y + .1f, std::max(1.f, d)), 9, dt);
   n.at = to;
   if ((n.fire -= dt) > 0 || n.aim < .85f || (pit && !order.shoot)) return;
-  const vec3 g = yawDir(n.yaw), o = eye(n) + g * .62f + vec3{-g.z, 0, g.x} * .14f - vec3{0, .10f, 0};
+  const vec3 g = yawDir(n.yaw);
+  vec3 o = eye(n) + g * .62f + vec3{-g.z, 0, g.x} * .14f - vec3{0, .10f, 0};
+  const bool sidearm = pit && bloodCall<grid_quarry_sidearm>(n.weapon);
+  mat4 X;
+  const bool muzzle = sidearm && held(k, X) == n.weapon;  // as drawn: flash and shot leave the same point
+  if (muzzle) o = xform(X, Player::barrel(n.weapon));
   const float loose = (pit ? order.loose : n.foe == Actor::HERO ? .022f : .013f) + .010f * sat(n.sp / 4);
   const vec3 u = norm(norm(to - o) + r.dir() * (loose * r.r(.2f, 1.6f)));
   n.flash = .05f, n.kick = 1, n.shots++;
-  noiseAt(SX_SMG, o, .6f, r.r(.8f, .95f));
-  fx.flash(o + u * .2f, u);
+  noiseAt(sidearm ? SX_SHOT : SX_SMG, o, .6f, r.r(.8f, .95f));
+  fx.flash(muzzle ? o : o + u * .2f, u);
   gEvents.push(EV_SHOT, o, 1, NPC_N + k, DR_GANG);
   const bool rifle = n.weapon == WP_RIFLE;
   player.bullet(o, u, 130, rifle ? .55f : .20f, DR_GANG, NPC_N + k);
@@ -272,7 +277,10 @@ inline void War::fallWall(float dt) {
 inline void War::reset() {
   incoming={};
   point={};
-  if (pitInfantry()) { bloodCall<grid_quarry_rebuild>(&wall); syncWall(); }
+  if (pitInfantry()) {
+    bloodCall<grid_quarry_rebuild>(&wall); syncWall();
+    debris.endRound(), gEvents.orphan(NPC_N, LAW_N);
+  }
   gWays.clear();
   leave(false);
   left[1] = left[2] = SCORE;
@@ -333,6 +341,7 @@ inline void War::start(bool infantryOnly) {
 }
 inline void War::stop(bool quit) {  // back to the city with what he had
   if (!gWar) return;
+  if (pitInfantry()) debris.endRound(), gEvents.orphan(NPC_N, LAW_N);
   hero.inTank = false;
   gWar = false;
   for (int k = 0; k < LAW_N; k++)
