@@ -142,26 +142,30 @@ pub fn quarry_light(mut sky:SkyMix) needs {Math} {
     let inv=1.0/Math.sqrt(sky_mix_max(0.001,raw.x*raw.x+raw.y*raw.y+raw.z*raw.z))
     sky.s=sky_mix_scale(raw,inv)
     sky.light_dir=sky_mix_lerp(sky.light_dir,sky.s,smooth(0.0,4.0,sky.e))
-    sky.sun_col=sky_mix_mul(sky.sun_col,sky_mix_rgb(1.0+0.13*a,1.0+0.06*a,1.0-0.03*a))
+    // Keep limestone warm without whitening the far yard. Sky bounce gives
+    // the sheltered side of sheet metal and figures a cooler silhouette.
+    sky.sun_col=sky_mix_mul(sky.sun_col,sky_mix_rgb(1.0+0.028*a,1.0+0.012*a,1.0+0.031*a))
     for k in 0u64..15u64 {
         let v=sky.c[k]
         let l=sky_mix_lum(v)
-        // Sky bands richer and darker, haze thin and dusty, fill neutral, clouds as they are.
-        let grey=if k<5 {-0.22f32} else if k<8 {0.42f32} else if k<12 {0.52f32} else {0.10f32}
-        let factor=if k<5 {0.61f32} else if k<8 {0.44f32} else if k<12 {0.46f32} else {0.89f32}
+        let grey=if k<5 {-0.33f32} else if k<8 {0.59f32} else if k<12 {0.38f32} else {0.10f32}
+        let factor=if k<5 {0.49f32} else if k<8 {0.31f32} else if k<12 {0.51f32} else {0.84f32}
         let toned=sky_mix_lerp(v,sky_mix_rgb(l*1.03,l,l*0.965),grey)
+        if k>=8 && k<12 {
+            toned=sky_mix_mul(toned,if k==9 {sky_mix_rgb(1.02,0.97,0.92)} else {sky_mix_rgb(0.82,1.02,1.28)})
+        }
         let clean=sky_mix_rgb(sky_mix_max(toned.x,0.0),sky_mix_max(toned.y,0.0),sky_mix_max(toned.z,0.0))
         sky.c[k]=sky_mix_lerp(v,sky_mix_scale(clean,factor),a)
     }
-    sky.ex*=1.0-0.06*a
+    sky.ex*=1.0-0.10*a
 }
 
 // Dry air: the rock face 170 m away keeps its beds. Rain and fog thicken it as everywhere.
 @export("grid_quarry_air")
 pub fn quarry_air(mut air:SkyWeather,rain:f32,fog:f32) {
     let dry=1.0-clamp(rain+fog,0.0,1.0)
-    air.density*=1.0-0.66*dry
-    air.haze_amount*=1.0-0.81*dry
+    air.density*=1.0-0.74*dry
+    air.haze_amount*=1.0-0.86*dry
 }
 
 // A burst on the ground is a low fan. A torn seam spills grit down the face of

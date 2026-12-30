@@ -13,8 +13,8 @@ priv const KIT_SUIT_DENIM: i32 = 5
 
 @repr(C) pub struct QuarryDye { cloth: u32, dark: u32, boot: u32, brown: bool, on: bool }
 priv fn quarry_dye(brown: bool) -> QuarryDye {
-    if brown { return QuarryDye { cloth: 0x5c5147, dark: 0x352d27, boot: 0x2e2824, brown: true, on: true } }
-    QuarryDye { cloth: 0x46473e, dark: 0x2a2a26, boot: 0x262522, brown: false, on: true }
+    if brown { return QuarryDye { cloth: 0x463b34, dark: 0x282424, boot: 0x302924, brown: true, on: true } }
+    QuarryDye { cloth: 0x343d33, dark: 0x232820, boot: 0x262522, brown: false, on: true }
 }
 // From the paint of the classic kit. The police squad keeps its black.
 @export("grid_quarry_dye")
@@ -36,7 +36,7 @@ pub fn quarry_dye_worn(red: f32, green: f32, lod: i32) -> QuarryDye {
 pub fn quarry_uniform(mut g: Rng, mut l: PedLook, team: i32) {
     let brown = team != 1
     let kit = look_rgb(quarry_dye(brown).cloth)
-    let cloth = look_rgb(if brown { 0x776958u32 } else { 0x5d5e52u32 })
+    let cloth = look_rgb(if brown { 0x897563u32 } else { 0x59644eu32 })
     let worn = rng_range(mut g, 0.90, 1.06)
     l.fem = false
     l.skirt = false
