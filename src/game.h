@@ -695,6 +695,8 @@ struct Game {
       return;
     }
     View wet = v;
+    if (overlay && mode==PLAY && pitInfantry() && fps.scoped() && player.aimW>.72f)
+      wet.optic=bloodCall<grid_quarry_optics>(player.aimW,fps.power);
     wet.under = v.eye.y - waterY(v.eye.x, v.eye.z);
     for (vec4 &q : R.wiper) q = {};
     if (mode == PLAY && s.mode == PM_CAR && s.veh >= 0 && mcam.mode == 3) {

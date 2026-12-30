@@ -106,8 +106,9 @@ pub fn quarry_glass(z:QuarryDial,w:f32,h:f32,k:f32,power:f32,up:f32,mut out:[Hud
             prev=dy
         }
     }
-    let side=x+0.51*h
+    let side=minf(x+0.51*h,w-124.0*scale)
     let level=y+0.18*h
+    hud_box(mut out,mut n,side-11.0*scale,level-36.0*scale,113.0*scale,83.0*scale,5.0*scale,0x0b1216,0.68)
     hud_text(mut out,mut n,HUD_CAPS,12.0*scale,side,level-22.0*scale,HUD_BLUE,0.89,hud_words("ZERO   /   M",0,0),-1)
     hud_text(mut out,mut n,HUD_DIN,26.0*scale,side,level,HUD_PAPER,0.96,hud_words("",zero.to_i32(),3),-1)
     hud_text(mut out,mut n,HUD_DIN,16.0*scale,side+64.0*scale,level,HUD_PAPER,0.80,hud_words("X ",(power+0.5).to_i32(),1),-1)
@@ -196,4 +197,69 @@ pub fn quarry_glint(t:f32,x:f32,y:f32,w:f32,h:f32,mut out:[HudInk]) -> u64 {
     hud_box(mut out,mut n,x-4.1*s,y-4.1*s,8.2*s,8.2*s,4.1*s,0xff842d,a*0.22)
     hud_box(mut out,mut n,x-1.6*s,y-1.6*s,3.2*s,3.2*s,1.6*s,0xffecb2,a*0.96)
     n
+}
+
+// The eye focuses inside the glass. Use the same height-relative pupil
+// for the housing, the peripheral image and the vignette at every aspect.
+@repr(C) pub struct QuarryOptics {
+    pupil:f32, exposure:f32, fresh:f32, flare:f32, smoke:f32
+}
+@export("grid_quarry_optics")
+pub fn quarry_optics(ads:f32,power:f32) -> QuarryOptics {
+    let zoom=clamp(power,1.0,24.0)
+    let weight=smooth(0.61,0.83,ads)
+    QuarryOptics{pupil:if ads>0.72 {0.72+0.10*smooth(0.72,0.99,ads)} else {0.0},
+        exposure:1.0-weight*(1.0-1.6/zoom),fresh:weight*clamp(zoom*0.018,0.1,0.42),
+        flare:1.0-weight*(1.0-2.6/zoom),smoke:1.0-weight*(1.0-1.0/zoom)}
+}
+
+// A turned-metal ocular. The light rolls across the chamfer while the
+// grooves stay fixed to the barrel. No texture atlas, no extra scene pass.
+@repr(C) pub struct QuarryRim {
+    x:f32,y:f32, edge:f32, red:f32,green:f32,blue:f32,alpha:f32
+}
+priv fn pit_rim(x:f32,y:f32,r:f32,c:f32,w:f32,a:f32) -> QuarryRim {
+    QuarryRim{x:x,y:y,edge:r,red:c+w,green:c+0.52*w,blue:c*1.05-0.18*w,alpha:a}
+}
+@export("grid_quarry_rim")
+pub fn quarry_rim(night:f32,tilt:f32,mut out:[QuarryRim]) -> u64 needs {Math} {
+    let bands=13u64
+    let count=out.len()/bands
+    let sun=1.0-0.82*night
+    for i in 0u64..count {
+        let t=6.2831853*i.to_i32().to_f32()/count.to_i32().to_f32()
+        let x=Math.cos(t)
+        let y=Math.sin(t)
+        let a=clamp(-0.67*x-0.74*y+tilt*x,0.0,1.0)
+        let b=clamp(0.73*x-0.68*y-tilt*x,0.0,1.0)
+        let glint=smooth(0.908,0.998,b)*sun
+        let hit=smooth(0.965,1.0,a)*sun
+        let sheen=(0.10*a+0.08*b+0.19*hit)*sun
+        let lip=0.11+sheen+0.53*glint
+        let tooth=if i%3==0 {0.36} else if i%3==1 {1.0} else {0.73}
+        let j=i*bands
+        out[j]=pit_rim(x,y,0.965,0.25,-0.09,0.0)
+        out[j+1]=pit_rim(x,y,1.0,0.29,-0.07,0.08+0.19*a)
+        out[j+2]=pit_rim(x,y,1.004,0.018,0.0,1.0)
+        out[j+3]=pit_rim(x,y,1.021,0.027+0.13*sheen,0.0,1.0)
+        out[j+4]=pit_rim(x,y,1.026,0.059+0.53*sheen,0.0,1.0)
+        out[j+5]=pit_rim(x,y,1.039,0.021,0.0,1.0)
+        out[j+6]=pit_rim(x,y,1.064,0.070+0.22*sheen,0.0,1.0)
+        out[j+7]=pit_rim(x,y,1.085,0.039,0.0,1.0)
+        out[j+8]=pit_rim(x,y,1.100,0.091+0.50*sheen,0.02*a,1.0)
+        out[j+9]=pit_rim(x,y,1.106,lip,0.18*glint+0.12*hit,1.0)
+        out[j+10]=pit_rim(x,y,1.115,0.035+0.34*lip,0.09*glint,1.0)
+        out[j+11]=pit_rim(x,y,1.147,0.022+tooth*(0.063+0.58*sheen+0.41*glint),0.11*glint,1.0)
+        out[j+12]=pit_rim(x,y,1.168,0.025,0.0,0.0)
+    }
+    bands
+}
+test "infantry scope preserves field focus through all three powers" {
+    let a=quarry_optics(0.0,6.0)
+    assert a.pupil==0.0 && a.flare==1.0 && a.exposure==1.0 && a.smoke==1.0
+    for z in [6.0f32,12.0f32,24.0f32] {
+        let b=quarry_optics(1.0,z)
+        assert b.pupil>0.8 && b.pupil<0.9 && dyn_abs(b.flare*z-2.6)<0.001
+        assert b.smoke*z<1.01 && b.exposure*z<1.61 && b.fresh>0.0
+    }
 }

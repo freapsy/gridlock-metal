@@ -3094,7 +3094,7 @@ void main(){ const int K[36]=int[36](0,1,3,0,3,2,4,6,7,4,7,5,0,4,5,0,5,1,2,3,7,2
 // Every picture is taken a fraction of a pixel beside the last and laid over what the earlier ones showed, moved along with it. Leaves, wires and glitter hold
 // still. What the past shows and the present cannot (outside the spread of the neighbours) is cut off, so nothing leaves a ghost.
 static const char *FS_TAA = R"GLSL(
-in vec2 q; out vec4 o; uniform sampler2D uTex,uZ,uHist,uVel,uAO; uniform float uKeep;
+in vec2 q; out vec4 o; uniform sampler2D uTex,uZ,uHist,uVel,uAO; uniform float uKeep,uFresh;
 vec3 squash(vec3 c){ return c/(1.+lum(c)*uExp); } vec3 swell(vec3 c){ return c/max(1.-lum(c)*uExp,.02); }
 vec3 old(vec2 u){ vec2 p=u*uRes,c=floor(p-.5)+.5,f=p-c,a=f*(-.5+f*(1.-.5*f)),b=1.+f*f*(-2.5+1.5*f),d=f*(.5+f*(2.-1.5*f)),g=f*f*(-.5+.5*f),m=b+d,x=(c+d/m)/uRes; vec2 l=(c-1.)/uRes,h=(c+2.)/uRes;
   vec4 s=vec4(textureLod(uHist,vec2(x.x,l.y),0.).rgb,1.)*(m.x*a.y)+vec4(textureLod(uHist,vec2(l.x,x.y),0.).rgb,1.)*(a.x*m.y)+vec4(textureLod(uHist,x,0.).rgb,1.)*(m.x*m.y)+vec4(textureLod(uHist,vec2(h.x,x.y),0.).rgb,1.)*(g.x*m.y)+vec4(textureLod(uHist,vec2(x.x,h.y),0.).rgb,1.)*(m.x*g.y); return max(s.rgb/s.a,0.); }
@@ -3117,6 +3117,7 @@ void main(){ ivec2 px=ivec2(gl_FragCoord.xy),top=textureSize(uTex,0)-1,ht=textur
   vec3 occ=texture(uAO,q).rgb,c=vec3(0.),m1=vec3(0.),m2=vec3(0.);
   for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ vec3 t=max(texelFetch(uTex,clamp(px+ivec2(x,y),ivec2(0),top),0).rgb,0.); t=squash(shade(t,occ)); if(x==0&&y==0) c=t; m1+=t; m2+=t*t; }
   m1/=9.; vec3 sd=sqrt(max(m2/9.-m1*m1,0.)); vec2 v=texelFetch(uVel,b,0).rg,u=q-v; bool held=zn<HELD; float a=held?.30:mix(.09,.22,clamp(length(v*uRes)*.04,0.,1.));
+  a+=uFresh*smoothstep(.6,5.,length(v*uRes))*(1.-a);
   if(min(u.x,u.y)<0.||max(u.x,u.y)>1.||uKeep<.5){ o=vec4(swell(c),1.); return; }
   vec3 h=squash(old(u)),d=h-m1,k=abs(d)/max(sd*(held?1.:1.25),1e-4); float far=max(k.x,max(k.y,k.z)); if(far>1.) h=m1+d/far; o=vec4(swell(mix(h,c,a)),1.); if(!(o.r+o.g+o.b<1e6)) o=vec4(swell(c),1.); }
 )GLSL";
@@ -3139,7 +3140,7 @@ static const char *FS_UP = R"GLSL(
 in vec2 q; out vec4 o; uniform sampler2D uTex; void main(){ vec2 e=1./vec2(textureSize(uTex,0)); vec3 c=texture(uTex,q).rgb*4.; c+=(texture(uTex,q+vec2(e.x,0)).rgb+texture(uTex,q-vec2(e.x,0)).rgb+texture(uTex,q+vec2(0,e.y)).rgb+texture(uTex,q-vec2(0,e.y)).rgb)*2.; c+=texture(uTex,q+e).rgb+texture(uTex,q-e).rgb+texture(uTex,q+vec2(e.x,-e.y)).rgb+texture(uTex,q+vec2(-e.x,e.y)).rgb; o=vec4(c/16.,1.); }
 )GLSL";
 static const char *FS_POST = R"GLSL(
-in vec2 q; out vec4 o; uniform sampler2D uTex,uBloom,uAO,uZ,uMeter;
+in vec2 q; out vec4 o; uniform sampler2D uTex,uBloom,uAO,uZ,uMeter,uPeripheral; uniform float uPupil;
 #ifdef DEPTH_ZERO
 uniform sampler2D uDepth;
 #else
@@ -3198,7 +3199,17 @@ void main(){
   }
   if(uVhs>.01){ vec2 c=u-.5; float r2=dot(c*vec2(uRes.x/uRes.y,1.),c*vec2(uRes.x/uRes.y,1.)); u=.5+c*(1.-.15*uVhs+.13*uVhs*r2); float ln=floor(u.y*240.); u.x+=(h21(vec2(ln,floor(t*30.)))-.5)*.0012*uVhs; float tr=smoothstep(.03,.0,abs(fract(u.y*.4+t*.09)-.5)); u.x+=tr*(h21(vec2(ln,floor(t*24.)))-.35)*.0035*uVhs; }
   vec3 c;
-  if(uDof>.01){ float z=lin(u),coc=clamp((z-uFocus)/z*uDof,-1.,1.); float mr=.012; vec3 s=vec3(0); float w=0.; float ph=h21(gl_FragCoord.xy)*6.28; for(int i=0;i<36;i++){ float r=sqrt((float(i)+.5)/36.),a=float(i)*2.39996+ph; vec2 v=u+vec2(cos(a)*uRes.y/uRes.x,sin(a))*r*mr; float zz=texture(uZ,v).r; float cc=clamp((zz-uFocus)/zz*uDof,-1.,1.); if(zz>z+.3) cc=min(abs(cc),abs(coc)); float k=smoothstep(r-.15,r+.15,abs(cc))+.004; s+=min(scene(v),vec3(12.))*k; w+=k; } c=s/w; c=mix(scene(u),c,smoothstep(.02,.10,max(abs(coc),.0)+.02)); }
+  // Outside the eyepiece only light and colour should be legible.
+  vec2 field=(q-.5)*vec2(uRes.x/uRes.y,1.);
+  bool peripheral=uPupil>0. && 4.*dot(field,field)>uPupil*uPupil;
+  if(peripheral){
+    vec2 h=.85/vec2(textureSize(uPeripheral,0)), g=.5+(q-.5)*.84;
+    c=textureLod(uPeripheral,g,0.).rgb*2.;
+    c+=textureLod(uPeripheral,g+h,0.).rgb+textureLod(uPeripheral,g-h,0.).rgb;
+    h.x=-h.x;
+    c+=textureLod(uPeripheral,g+h,0.).rgb+textureLod(uPeripheral,g-h,0.).rgb;
+    c*=.064;
+  } else if(uDof>.01){ float z=lin(u),coc=clamp((z-uFocus)/z*uDof,-1.,1.); float mr=.012; vec3 s=vec3(0); float w=0.; float ph=h21(gl_FragCoord.xy)*6.28; for(int i=0;i<36;i++){ float r=sqrt((float(i)+.5)/36.),a=float(i)*2.39996+ph; vec2 v=u+vec2(cos(a)*uRes.y/uRes.x,sin(a))*r*mr; float zz=texture(uZ,v).r; float cc=clamp((zz-uFocus)/zz*uDof,-1.,1.); if(zz>z+.3) cc=min(abs(cc),abs(coc)); float k=smoothstep(r-.15,r+.15,abs(cc))+.004; s+=min(scene(v),vec3(12.))*k; w+=k; } c=s/w; c=mix(scene(u),c,smoothstep(.02,.10,max(abs(coc),.0)+.02)); }
   else c=scene(u);
   if(uPal[12].w>0. && lin(u)>16.){o=vec4(.815,.795,.77,1.);return;}
 #define HELDC(u_) (textureLod(uZ,u_,0.).r)
@@ -3212,7 +3223,7 @@ void main(){
     if(k>0.){ vec2 wob=vec2(sin(u.y*17.+t*2.1),cos(u.x*13.+t*1.7))*.0022; vec3 b=scene(u+wob); float z=min(lin(u+wob),400.),day=exp(min(uUnder,0.)*.10); vec3 deep=vec3(.045,.150,.155)*(uPal[8].rgb*.42+uSunCol*.14*max(uSun.y,.05))*day;
       vec3 w=mix(deep,b*mix(vec3(1.),vec3(.50,.88,.90),min(z*.12,1.)),exp(-z*.070)); c=mix(c,w,k); } c*=1.-.35*exp(-abs(s)*70.); }
   if(uVhs>.01){ vec2 e=vec2(.0015*uVhs,0.); c.r=mix(c.r,scene(u+e).r,.8); c.b=mix(c.b,scene(u-e).b,.8); }
-  vec3 bl=texture(uBloom,u).rgb;
+  vec3 bl=peripheral?vec3(0.):texture(uBloom,u).rgb;
   c+=bl*.065*(1.+.7*uVhs)*mix(1.,1.5,uNight);
   // RallyBench warm photographic halation (MIT, docs/film.md & picture.wgsl): bright headlights, brake lamps & neon bleed softly in red-orange.
   float halo=max(lum(bl)-.42,0.);
@@ -3317,7 +3328,7 @@ static Prog makeProg(const char *name, const char *vs, const char *fs, const std
   GLuint k = glGetUniformBlockIndex(p.id, "Frame");
   if (k != GL_INVALID_INDEX) glUniformBlockBinding(p.id, k, 0);
   p.use();
-  static const std::pair<const char *, int> un[] = {{"uNoise", TU_NOISE}, {"uAtlas", TU_ATLAS}, {"uRefl", TU_REFL}, {"uShadow", TU_SHADOW}, {"uWear", TU_WEAR},
+  static const std::pair<const char *, int> un[] = {{"uNoise", TU_NOISE}, {"uAtlas", TU_ATLAS}, {"uRefl", TU_REFL}, {"uPeripheral", TU_REFL}, {"uShadow", TU_SHADOW}, {"uWear", TU_WEAR},
                                                     {"uLDat", TU_LDAT},   {"uLIdx", TU_LIDX},   {"uWave", TU_WAVE}, {"uWords", TU_WORDS},   {"uDef", TU_DEF},
                                                     {"uLeaf", TU_LEAF},   {"uPeople", TU_PEOPLE},   {"uAirL", TU_AIR},   {"uMat", TU_MAT},   {"uFine", TU_FINE},   {"uHero", TU_HERO},   {"uMeter", TU_METER}, {"uTex", TU_A},     {"uZ", TU_B},           {"uDepth", TU_C},
                                                     {"uCity", TU_D}, {"uHist", TU_D}, {"uVel", TU_C}, {"uBloom", TU_D},     {"uSsr", TU_D},       {"uAO", TU_E},      {"uRoof", TU_E},        {"uFont", TU_A}};
@@ -3932,6 +3943,7 @@ struct View {
   vec3 keep;
   float low = 0, held = 0;  // held: he looks over the sights
   bool live = false;
+  gridlock_QuarryOptics optic{};
   float inspectionNear = 0; // optional cutaway for architectural inspection
 };  // live: the camera behind the player. What moves in between it and keep, or the point low metres below, is drawn thin
 struct Puddle {
@@ -4370,7 +4382,7 @@ struct Renderer {
   int W = 0, H = 0;
   GLuint msFb = 0, msCol = 0, msDep = 0, zeroDepth = 0;
   static const int BL = 5;
-  Target hdr, refl, zT, ssrT, aoT, aoB, airT, eyeT, up_, velT, past[2], bloom[BL];
+  Target hdr, refl, zT, ssrT, aoT, aoB, airT, eyeT, up_, velT, past[2], bloom[BL], peripheral;
   GpuMesh ghost, held;           // ghost: throws a shadow but is not seen; held: hands and weapon in front of everything, with a projection of their own
   bool ghostOn = false, heldOn = false;
   mat4 heldP;
@@ -5222,6 +5234,7 @@ struct Renderer {
     }
     for (Target *t : {&hdr, &refl, &zT, &ssrT, &aoT, &aoB, &airT, &velT, &past[0], &past[1]}) freeTarget(*t);
     seen = -9;
+    freeTarget(peripheral);
     for (auto &b : bloom) freeTarget(b);
     int hw = std::max(1, w / 2), hh = std::max(1, h / 2);
     hdr = makeTarget(w, h, GL_RGBA16F, false);
@@ -6338,6 +6351,7 @@ struct Renderer {
       full(now);
       common(taa, v.eye, (float)W, (float)H);
       taa.f("uKeep", keep ? 1 : 0);
+      taa.f("uFresh",v.optic.fresh);
       tex(TU_A, GL_TEXTURE_2D, hdr.tex);
       tex(TU_C, GL_TEXTURE_2D, velT.tex);
       tex(TU_D, GL_TEXTURE_2D, old.tex);
@@ -6350,7 +6364,7 @@ struct Renderer {
         // Reduce the simulated exposure when supersampling. A lower frame
         // rate would otherwise blur a walking face across more pixels.
         const float exposure = W > outW ? std::min(.15f,shutter) : shutter;
-        smear.f("uShutter", keep && !lite ? exposure : 0);
+        smear.f("uShutter", keep && !lite ? exposure * (v.optic.pupil>0 ? v.optic.exposure : 1.f) : 0);
         tex(TU_A, GL_TEXTURE_2D, pic);
         tri();
         pic = hdr.tex;
@@ -6395,6 +6409,19 @@ struct Renderer {
       tex(TU_METER, GL_TEXTURE_2D, eyeT.tex);
     }
     down.use();
+    if(v.optic.pupil>0) {
+      // Borrow two bloom levels before they are filled. Only the tiny
+      // final field (30 x 16 at 1080p) lives through to the post pass.
+      if(!peripheral.fb) peripheral=makeTarget(std::max(1,W/64),std::max(1,H/64),GL_R11F_G11F_B10F,false);
+      GLuint source=pic;
+      down.f("uFirst",0);
+      for(Target *dest:{&bloom[0],&bloom[2],&peripheral}){
+        full(*dest);
+        tex(TU_A,GL_TEXTURE_2D,source);
+        tri();
+        source=dest->tex;
+      }
+    }
     for (int i = 0; i < BL; i++) {
       full(bloom[i]);
       tex(TU_A, GL_TEXTURE_2D, i ? bloom[i - 1].tex : pic);
@@ -6428,6 +6455,8 @@ struct Renderer {
     post.f("uDone", smooth_ ? (sharpen ? 2 : 1) : 0);
     post.f("uPunch", fr.pal[12].w>0?fr.pal[12].w:lerp(punch - .02f, punch, fr.envA.x));  // softer by day
     post.f("uVhs", v.vhs);
+    post.f("uPupil",v.optic.pupil);
+    tex(TU_REFL,GL_TEXTURE_2D,v.optic.pupil>0 ? peripheral.tex : bloom[0].tex);
     post.f("uBodyLens", v.bodyLens);
     post.f("uDof", v.dof);
     post.f("uHeld", lite ? 0 : v.held);

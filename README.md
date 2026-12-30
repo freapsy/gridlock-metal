@@ -8,6 +8,12 @@ GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/Omi
 
 **[Download the latest build for Mac](https://github.com/freapsy/gridlock-metal/releases/latest)** · [Install or update](#install-or-update) · [Contribute](CONTRIBUTING.md)
 
+**Build 123 · Across the quarry**
+
+In **WAR ZONE**, press **6** for the rifle and hold the right mouse button to look through the scope. **C** or the mouse wheel cycles through 6×, 12× and 24×. Press **H** to set the sight for the distance under the crosshair. Press it again to return to 50 m. Rounds take time to reach the target, so moving opponents can cross the reticle before the round arrives.
+
+Hold **Shift** to sprint for as long as you like on foot. Aiming interrupts the sprint. Classic stamina and weapon rules are unchanged.
+
 **Build 122 · War Zone at Mill 02**
 
 Choose **WAR ZONE** on the title screen for an infantry fight in the quarry. Hold the striped lane inside Mill 02 to drain enemy reserves. Climb the pump house gallery for a view across the yard, flank along the eastern conveyor or breach the concrete barrier with a grenade. Watch the [gameplay clips](https://github.com/freapsy/gridlock-metal/tree/gameplay-videos#readme).

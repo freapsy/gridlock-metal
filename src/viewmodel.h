@@ -587,13 +587,15 @@ struct Viewmodel {
       const vec3 mz = xform(G, rpg ? vec3{.74f, .082f, 0} : mg ? vec3{.65f, .082f, 0} : pump ? vec3{.625f,.079f,0} : rifle ? vec3{.931f, .084f, 0} : pistol ? vec3{.178f, .064f, 0} : vec3{.390f, .074f, 0});
       const float vf = lens(ads), k = tanf(v.fov * .5f) / tanf(vf * .5f);
       const vec3 F = norm(v.at - v.eye), Rt = norm(cross(F, {0, 1, 0})), Up = cross(Rt, F);
+      const auto ocular = rifle && pitInfantry() && fps.scoped()
+          ? bloodCall<grid_quarry_optics>(player.aimW,fps.power) : gridlock_QuarryOptics{0,1,0,1,1};
       fps.muzzle = v.eye + F * mz.x + Up * (mz.y * k) + Rt * (mz.z * k);
       if (fired) {
         // Emit once per discharge. Let light and smoke linger independently
         // of frame rate. The launcher leaves a plume instead of a star.
         static Rng q(91);
         const float size = rpg ? 1.16f : mg ? .91f : pistol ? .57f : pump ? 1.14f : rifle ? 1.05f : .66f;
-        const float z = q.r(size-.15f,size+.15f) * lerp(1.f,smg ? .42f : .46f,ads);
+        const float z = q.r(size-.15f,size+.15f) * lerp(1.f,smg ? .42f : .46f,ads)*ocular.flare;
         auto glow = [&](float x, float side, float r, vec3 c, float a) {
           const vec3 d = Up * (side * sinf(flashA)) + Rt * (side * cosf(flashA));
           fx.add(fps.muzzle + F * (x * z) + d * z, {}, .012f, r * z, r * z, c, a, Fx::FLAME, 0), fx.later(-.003f);  // it lives for one picture: skip the part in which particles fade in
@@ -617,9 +619,9 @@ struct Viewmodel {
       if (sinceShot < lightTime)
         R.light(fps.muzzle, vec3{1, .66f, .30f} * (tune("flash.light", rpg ? 34.f : pump || rifle ? 28.f : pistol ? 22.f : mg ? 18.f : 13.f) * (1 - sinceShot / lightTime) * (gloved() ? bloodCall<grid_quarry_flash>(gEnv.night()) : 1.f)), rpg ? 20 : 15);
       if (fired) {
-        fx.burst(fps.muzzle + F*.06f, F*1.6f, rpg ? 7 : mg ? 3 : 2, rpg ? .65f : .28f, {.72f,.71f,.69f}, rpg ? .28f : .10f, rpg ? .09f : .033f, Fx::VAPOUR, -.3f, .7f);
+        fx.burst(fps.muzzle + F*.06f, F*1.6f, rpg ? 7 : mg ? 3 : 2, rpg ? .65f : .28f, {.72f,.71f,.69f}, rpg ? .28f : .10f, rpg ? .09f : .033f*ocular.smoke, Fx::VAPOUR, -.3f, .7f);
         fx.add(fps.muzzle+F*.037f,F*.55f+Up*.30f+Rt*.08f,.42f+.18f*fps.hot,.018f,.13f,
-               {.79f,.79f,.78f},.11f+.09f*fps.hot,Fx::VAPOUR,-.38f,1.75f);
+               {.79f,.79f,.78f},(.11f+.09f*fps.hot)*ocular.smoke,Fx::VAPOUR,-.38f,1.75f);
       }
       if (mg && fps.hot > .45f && fmodf(t * 9.f, 1.f) < dt * 9.f) {  // hot barrel smoke after sustained MG burst
         fx.add(fps.muzzle + F * .02f, Up * .45f + F * .12f, .65f, .022f, .16f, {.74f, .74f, .76f}, .09f * fps.hot, Fx::VAPOUR, -.25f, 1.4f);
@@ -715,7 +717,8 @@ struct Viewmodel {
       const bool rocket = hero.weapon==WP_RPG;
       // Mask the existing zoomed view. No second camera or render target.
       // A moving shadow inside the ocular lens. Keep the centre on the camera ray.
-      const float r=Y*lerp(.83f,.91f,smooth(.72f,.99f,ads));
+      const bool scope=pitInfantry() && fps.scoped();
+      const float r=Y*(scope ? bloodCall<grid_quarry_optics>(ads,fps.power).pupil : lerp(.83f,.91f,smooth(.72f,.99f,ads)));
       const auto &sway = motion.sway.offset;
       const vec2 eyeBox{r*clampf(sway.z*3.2f+.018f*side_,-.13f,.13f),
                         r*clampf(sway.y*3.f+.018f*air,-.13f,.13f)};
@@ -724,12 +727,25 @@ struct Viewmodel {
       for(int i=0;i<112;i++) {
         const float u=i*TAU/112, v=(i+1)*TAU/112;
         vec2 l{cosf(u),sinf(u)}, h{cosf(v),sinf(v)};
-        ui.quad(ctr+l*r,ctr+h*r,ctr+h*(X+Y),ctr+l*(X+Y),solid,black,black);
+        if(!scope) ui.quad(ctr+l*r,ctr+h*r,ctr+h*(X+Y),ctr+l*(X+Y),solid,black,black);
         ui.quad(ctr+l*r,ctr+h*r,ctr+eyeBox+h*(r*.76f),ctr+eyeBox+l*(r*.76f),solid,black,clear);
+        if(scope) continue;
         float glint=.09f+.29f*std::max(0.f,-l.y*.78f-l.x*.51f);
         vec4 glass{.36f,.56f,.57f,glint};
         ui.quad(ctr+l*r,ctr+h*r,ctr+h*(r*.991f),ctr+l*(r*.991f),solid,glass,glass);
         ui.quad(ctr+l*(r*.98f),ctr+h*(r*.98f),ctr+h*(r*.9f),ctr+l*(r*.9f),solid,glass,clear);
+      }
+      if(scope) {
+        static gridlock_QuarryRim rim[288*13];
+        const size_t bands=bloodCall<grid_quarry_rim>(gEnv.night(),eyeBox.x/r,rim,std::size(rim));
+        auto at=[&](const auto &p){return ctr+vec2{p.x,p.y}*(r*p.edge);};
+        auto tint=[](const auto &p){return vec4{p.red,p.green,p.blue,p.alpha};};
+        const size_t count=std::size(rim)/bands;
+        for(size_t i=0;i<count;i++) {
+          const auto *a=rim+i*bands,*b=rim+((i+1)%count)*bands;
+          for(size_t j=1;j<bands;j++)
+            ui.quad(at(a[j-1]),at(b[j-1]),at(b[j]),at(a[j]),solid,tint(a[j-1]),tint(a[j]));
+        }
       }
       if(rocket) {  // the ladder of a launcher: one rung for each hundred metres, marks to lead by on both sides
         for(int i=0;i<5;i++) {
