@@ -8,13 +8,16 @@ namespace gridlock
 // A point of the glove lies in a triangle of the hand's skin.
 @derive(Copy) @repr(C) pub struct GlovePoint { id: [u32;3], k: [f32;3], lift: f32, u: f32, v: f32, c: [u8;4], m: [u8;4] }
 
-priv const TAC_CLOTH: u8 = 11    // M_CLOTH
 priv const TAC_PERSON: u8 = 31   // M_PERSON, slot 15: moulded polymer
 priv const TAC_BASE: u64 = 13    // the rule of the plain fabric
 priv const TAC_SIDES: u64 = 56
 priv const TAC_RINGS: u64 = 82
 priv const TAC_FELL: u64 = 15    // the side the lengthwise seam runs along
-priv const TAC_KHAKI: u32 = 0x554c3c
+priv const TAC_CANVAS: [u8;4] = [11u8, 242u8, 0u8, 0u8]  // M_CLOTH, matt
+priv const TAC_WEAVE: f32 = 3.9  // cloth to a metre: the shared weave comes out with threads of 1.3 mm
+priv const TAC_KHAKI: u32 = 0x544a3a
+priv const TAC_DUST: u32 = 0x85765f
+priv const TAC_SPOTS: u32 = 9    // worn patches round the sleeve
 priv const TAC_HEM: f32 = 0.028  // from the wrist joint up to the hem
 
 // f: 0 along the arm from the wrist, 1 how far it faces out of the back of the
@@ -34,6 +37,33 @@ priv fn tac_tone(hex: u32, k: f32) -> [u8;4] {
     let g = ((hex / 256u32) % 256u32).to_f32() / 255.0
     let b = (hex % 256u32).to_f32() / 255.0
     [skin_b8(r * k), skin_b8(g * k), skin_b8(b * k), 255u8]
+}
+
+// Uneven wear that stays where it is on the cloth. x, y in patches, both above 0;
+// round: after how many patches x comes back to its start.
+@overflow(wrap)
+priv fn tac_hash(i: u32, j: u32) -> f32 {
+    let h = i*374761393u32 + j*668265263u32
+    h = (h ^ (h >> 13))*1274126177u32
+    ((h ^ (h >> 16)) & 65535u32).to_f32() / 65535.0
+}
+priv fn tac_patch(x: f32, y: f32, round: u32) -> f32 {
+    let i = x.to_i32()
+    let j = y.to_i32()
+    let u = smooth(0.0, 1.0, x - i.to_f32())
+    let v = smooth(0.0, 1.0, y - j.to_f32())
+    let a = i.to_u32() % round
+    let b = (a + 1u32) % round
+    let c = j.to_u32()
+    mix(mix(tac_hash(a, c), tac_hash(b, c), u), mix(tac_hash(a, c + 1u32), tac_hash(b, c + 1u32), u), v)
+}
+// Dye under the light of a fold, with quarry dust on top of it.
+priv fn tac_soil(dye: [u8;4], light: f32, dust: f32) -> [u8;4] {
+    let grey = tac_tone(TAC_DUST, 1.0)
+    let c = dye
+    let k = clamp(dust, 0.0, 0.7)
+    for i in 0u64..3u64 { c[i] = skin_b8(mix(dye[i].to_f32(), grey[i].to_f32(), k) * light / 255.0) }
+    c
 }
 
 // Patches first, each followed by its seam. Every bound is linear on a
@@ -111,9 +141,10 @@ priv fn tac_clip(p: tac_Poly, field: u64, at: f32, above: bool) -> tac_Poly {
 
 // Strap label, strap, edge, knuckles, seam, pads, seam, tips, seam, thumb, binding, palm, seam, fabric.
 priv fn tac_paint(rule: u64) -> tac_Paint {
-    let hex = [0x807056u32, 0x483e30, 0x2d251e, 0x574939, 0x322c25, 0x655541, 0x362f27, 0x776450, 0x42352b, 0x786146, 0x352a21, 0x705e48, 0x403425, 0x907b5b]
+    let hex = [0x6b5e4bu32, 0x483e31, 0x322b22, 0x5d5140, 0x3a3228, 0x605747, 0x443b2f, 0x645a4a, 0x483f33, 0x625848, 0x3f3629, 0x584e3f, 0x43392e, 0x695f4e]
     let hard = rule == 3u64 || rule == 5u64
-    let m = if rule == 3u64 { [TAC_PERSON, 153u8, 15u8, 64u8] } else if hard { [TAC_PERSON, 173u8, 15u8, 46u8] } else { [TAC_CLOTH, 242u8, 0u8, 248u8] }
+    // Dry moulded pads and plain canvas. The creased cloth of the shader looks like bark on a hand.
+    let m = if hard { [TAC_PERSON, 240u8, 15u8, 30u8] } else { TAC_CANVAS }
     tac_Paint { c: tac_tone(hex[rule], 1.0), m: m }
 }
 
@@ -138,9 +169,16 @@ priv fn tac_emit(mut g: tac_Glove, p: tac_Poly, rule: u64) {
         let edge = smooth(0.06, 0.84, c.f[1])
         let tips = smooth(0.035, 0.008, c.f[4])
         let raised = smooth(0.030,0.008,dyn_abs(c.f[5]))
-        let wear = 0.80 + edge*(0.24 + 0.14*raised) + 0.13*tips
-        let dye = paint.c
-        for i in 0u64..3u64 { dye[i] = skin_b8(dye[i].to_f32() * (wear/255.0)) }
+        // Patches of two centimetres and of eight millimetres, both fixed to the cloth.
+        let x = c.f[6] / TAC_WEAVE + 1.0
+        let y = c.f[7] / TAC_WEAVE + 1.0
+        let spot = tac_patch(x * 48.0, y * 48.0, 4096u32)
+        let fine = tac_patch(x * 125.0, y * 125.0, 4096u32)
+        // What holds the gun is rubbed dark and greasy.
+        let held = smooth(0.10, -0.50, c.f[1])
+        let wear = 0.90 + 0.12*edge + 0.38*(spot - 0.5) + 0.32*(fine - 0.5) - held*(0.10 + 0.24*spot)
+        let dust = edge*(0.06 + 0.40*smooth(0.45, 0.80, spot) + 0.24*raised + 0.18*tips*fine)
+        let dye = tac_soil(paint.c, wear, dust)
         g.point.push(GlovePoint { id: g.id, k: c.k, lift: tac_lift(c.f, g.lo, g.hi), u: c.f[6], v: c.f[7], c: dye, m: paint.m })
     }
     for j in 2u64..p.n {
@@ -197,9 +235,8 @@ priv fn tac_fields(v: SkinVertex, rest: [BodyBone], o: u64, hr: BodyTurn, mid: D
         if joint == 2 { f[4] = dyn_dot(dyn_sub(rest[main].e, q), way) }
         if joint == 0 && finger > 0 { f[5] = dyn_dot(dyn_sub(q, rest[main].a), way) - 0.55 * contact_length(along) }
     }
-    // The tight weave is much finer than the loose sleeve fabric.
-    f[6] = 1.85 * dyn_dot(from, hr.x)
-    f[7] = 1.85 * (dyn_dot(from, hr.z) + 0.7 * dyn_dot(from, hr.y))
+    f[6] = TAC_WEAVE * dyn_dot(from, hr.x)
+    f[7] = TAC_WEAVE * (dyn_dot(from, hr.z) + 0.7 * dyn_dot(from, hr.y))
     // Measure against the first thumb bone in the bind pose. Subdivision
     // here happens once, before the rig deforms the glove with the hand.
     let a = rest[o+4].a
@@ -365,7 +402,8 @@ pub fn glove_arm(skin: [SkinVertex], point: [GlovePoint], order: [u32], rest: [B
     let bend = clamp(1.0 + dyn_dot(down, contact_unit(dyn_sub(sh, el))), 0.0, 1.0)  // 0 for a straight arm
     let phase = if side == 1 { 1.9f32 } else { 0.0f32 }
     let cloth = Vec.with_capacity<DynamicsVec>(TAC_RINGS * TAC_SIDES)
-    let shade = Vec.with_capacity<f32>(TAC_RINGS * TAC_SIDES)
+    let shade = Vec.with_capacity<[u8;4]>(TAC_RINGS * TAC_SIDES)
+    let khaki = tac_tone(TAC_KHAKI, 1.0)
     let x = wide
     let last = zero
     for j in 0u64..TAC_RINGS {
@@ -387,6 +425,7 @@ pub fn glove_arm(skin: [SkinVertex], point: [GlovePoint], order: [u32], rest: [B
             let ox = mix(rw, r, round) * ca
             let oy = mix(rf, r, round) * sa
             let light = 1.0f32
+            let dust = 0.0f32
             if j < 2u64 {
                 // Turned in: from inside the glove out to the hem.
                 let inner = if j == 0u64 { 0.55f32 } else { 0.965f32 }
@@ -396,22 +435,33 @@ pub fn glove_arm(skin: [SkinVertex], point: [GlovePoint], order: [u32], rest: [B
             } else {
                 let fold = fold_crease(whole - d, a, phase, squeeze)
                 let pleat = 0.5 + 0.5 * Math.sin(13.0 * a + 1.7 * Math.sin(2.0 * a + phase))
-                let lift = 0.0068 * loose * (0.61 + 0.39 * squeeze) * fold + gather * (0.0030 + 0.0022 * pleat) - 0.0007 * sewn
+                let lift = 0.0044 * loose * (0.61 + 0.39 * squeeze) * fold + gather * (0.0026 + 0.0008 * pleat) - 0.0009 * sewn
                 // Bias cut: diagonals gather around the forearm, independent of elbow bend.
-                // Narrow valleys between flat stretches: woven cloth breaks, only rubber swells.
-                let band = Math.sin(d*96.0 + 2.8*sa + 1.1*Math.sin(3.0*a + d*31.0))
+                // A few valleys between broad stretches: washed cotton, many sharp ones look like paper.
+                let band = Math.sin(d*50.0 + 2.4*sa + 0.9*Math.sin(2.0*a + d*17.0))
                 let edge = 1.0 - dyn_abs(band)
-                let tuck = edge*edge*edge*loose*smooth(0.42,0.18,d)*(0.55+0.45*Math.sin(a*2.0+d*23.0+phase))
+                let tuck = edge*edge*loose*smooth(0.46,0.20,d)*(0.55+0.45*Math.sin(a*2.0+d*15.0+phase))
+                // Closer, softer creases between them. The worn patches push them about, so none repeats.
+                let spot = tac_patch(k.to_f32() * TAC_SPOTS.to_f32() / TAC_SIDES.to_f32(), d * 42.0 + 8.0 * phase, TAC_SPOTS)
+                let near = 1.0 - dyn_abs(Math.sin(d*88.0 - 2.6*sa + 3.4*spot + phase))
+                // Two rings of the mesh wide: anything narrower falls between them.
+                let crease = near*near*loose*smooth(0.50,0.24,d)*smooth(0.15,0.55,spot)
+                let grain = tac_patch(k.to_f32() * 24.0 / TAC_SIDES.to_f32(), d * 110.0, 24u32) - 0.5
                 let fell = if k == TAC_FELL { 1.0f32 } else { 0.0f32 }
                 let hem = if k == TAC_FELL + 1 || k + 1 == TAC_FELL { 1.0f32 } else { 0.0f32 }
-                lift = lift + (0.0018*Math.sin(d*58.0-3.1*ca)+0.0010*pleat)*loose - 0.0046*tuck + 0.0008*hem - 0.0008*fell
+                lift = lift + (0.0010*Math.sin(d*37.0-2.6*ca)+0.0003*pleat)*loose - 0.0052*tuck - 0.0044*crease + 0.0008*hem - 0.0008*fell
                 ox = ox + lift * ca
                 oy = oy + lift * sa
-                light = 1.0 - 0.40*tuck - 0.08*loose*pleat - loose * (0.16 + 0.26 * squeeze) * (1.0 - minf(1.0, fold)) - 0.24 * gather * (1.0 - pleat) - 0.42 * maxf(sewn, 0.8 * fell)
-                light = maxf(light, 0.22)
+                // Every other corner of a seam lies on top: single stitches.
+                let stitch = if k % 2 == 0u64 { 0.22f32 } else { 0.50f32 }
+                light = 1.0 - 0.28*tuck - 0.44*crease - loose * (0.08 + 0.14 * squeeze) * (1.0 - minf(1.0, fold)) - 0.08 * gather * (1.0 - pleat) - maxf(stitch * sewn, 0.34 * fell)
+                light = maxf(light + 0.34*(spot - 0.5) + 0.26*grain, 0.22)
+                // Dust sits on the crests and is rubbed into the edge of the cuff.
+                let rim = if j == 2u64 || j == 3u64 { 0.26f32 } else { 0.0f32 }
+                dust = (1.0 - maxf(tuck, crease)) * (0.05 + 0.34*smooth(0.45, 0.80, spot)) + rim*(0.5 + spot)
             }
             cloth.push(dyn_add(mid, dyn_add(dyn_mul(x, ox), dyn_mul(y, oy))))
-            shade.push(light)
+            shade.push(tac_soil(khaki, light, dust))
         }
         last = mid
     }
@@ -426,8 +476,9 @@ pub fn glove_arm(skin: [SkinVertex], point: [GlovePoint], order: [u32], rest: [B
             let along = dyn_sub(cloth[above * TAC_SIDES + k], cloth[below * TAC_SIDES + k])
             v[first + j * wrap + q] = SkinOut {
                 p: cloth[j * TAC_SIDES + k], n: contact_unit(contact_cross(round, along)),
-                u: 0.30 * q.to_f32() / TAC_SIDES.to_f32(), v: tac_station(j, whole, tail),
-                c: tac_tone(TAC_KHAKI, shade[j * TAC_SIDES + k]), m: [TAC_CLOTH, 242u8, 0u8, 248u8]
+                // Eight whole repeats of the weave go round (GRAIN: 6.2), so the seam closes.
+                u: 8.0 / 6.2 * q.to_f32() / TAC_SIDES.to_f32(), v: TAC_WEAVE * tac_station(j, whole, tail),
+                c: shade[j * TAC_SIDES + k], m: TAC_CANVAS
             }
         }
     }
@@ -446,7 +497,7 @@ pub fn glove_arm(skin: [SkinVertex], point: [GlovePoint], order: [u32], rest: [B
             w += 6
         }
     }
-    v[nv - 1] = SkinOut { p: last, n: contact_unit(tac_tail(sh, wr)), u: 0.0, v: 0.0, c: tac_tone(TAC_KHAKI, 0.6), m: [TAC_CLOTH, 242u8, 0u8, 248u8] }
+    v[nv - 1] = SkinOut { p: last, n: contact_unit(tac_tail(sh, wr)), u: 0.0, v: 0.0, c: tac_tone(TAC_KHAKI, 0.6), m: TAC_CANVAS }
     for k in 0u64..TAC_SIDES {
         let a = from + (TAC_RINGS - 1).to_u32() * row + k.to_u32()
         i[w] = base + (nv - 1).to_u32()
@@ -555,6 +606,16 @@ priv fn tac_test_vertex(x: f32, y: f32, z: f32, nx: i8, bone: u8) -> SkinVertex 
         p: sleeve_p16(body_vec(x * 20000.0, y * 20000.0, z * 20000.0)), uv: [0u16, 0u16], n: [nx, 0i8, 0i8], layer: 0u8, slot: 0u8, pad: 0u8,
         b: [bone, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8]
     }
+}
+
+test "worn patches close round the sleeve and dust only lightens" {
+    for j in 1u64..20u64 {
+        let y = j.to_f32() * 0.37
+        assert dyn_abs(tac_patch(0.0, y, 9u32) - tac_patch(8.9999, y, 9u32)) < 0.001
+        assert tac_patch(y, y, 9u32) >= 0.0 && tac_patch(y, y, 9u32) <= 1.0
+    }
+    let dye = tac_tone(TAC_KHAKI, 1.0)
+    assert tac_soil(dye, 1.0, 0.5)[0] > dye[0] && tac_soil(dye, 0.5, 0.0)[0] < dye[0]
 }
 
 test "the patches of a glove cover the skin once" {

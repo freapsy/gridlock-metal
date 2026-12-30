@@ -1,0 +1,181 @@
+namespace gridlock
+
+// The finish of the submachine gun in the infantry war: warm, matt parkerised
+// steel, dry polymer that mirrors no sky, and bright metal only where hands and
+// sling rub the edges. Applied once to the cached mesh, positions stay.
+
+priv const QG_PERSON: u8 = 31
+priv const QG_PICTURE: u8 = 10   // the shared picture out of guns.bin, blue under the open sky
+priv const QG_STEEL: u8 = 13
+priv const QG_POLYMER: u8 = 15
+priv const QG_NONE: u32 = 4294967295
+
+@derive(Copy) priv struct qg_Finish { hex: u32, slot: u8, rough: f32, wear: f32, edge: f32 }
+@derive(Copy) priv struct qg_Box { lo: DynamicsVec, hi: DynamicsVec }
+
+priv fn qg_steel(hex: u32, rough: f32, wear: f32, edge: f32) -> qg_Finish {
+    qg_Finish { hex: hex, slot: QG_STEEL, rough: rough, wear: wear, edge: edge }
+}
+// Above 0.86 the shared material reflects nothing: moulded grip, no lacquer.
+priv fn qg_polymer(hex: u32) -> qg_Finish {
+    qg_Finish { hex: hex, slot: QG_POLYMER, rough: 0.96, wear: 0.06, edge: 0.45 }
+}
+
+// What a separate piece of the model is, from where it lies (tools/arms.py).
+// piece: 0 the gun, 1 the magazine, 2 the cocking handle. Slot 10: leave it.
+priv fn qg_piece(piece: i32, b: qg_Box) -> qg_Finish {
+    let s = dyn_sub(b.hi, b.lo)
+    let keep = qg_Finish { hex: 0, slot: QG_PICTURE, rough: 0.0, wear: 0.0, edge: 0.0 }
+    // Letters, dots and screw slots are thinner than any part.
+    if minf(s.x, minf(s.y, s.z)) < 0.0009 { return keep }
+    if piece == 1 {
+        if b.lo.y > 0.030 { return keep }                            // the cartridge
+        if b.hi.y < -0.10 { return qg_polymer(0x322f2a) }
+        return qg_steel(0x524a3f, 0.56, 0.14, 0.78)
+    }
+    if piece == 2 {
+        if b.lo.z < -0.042 { return qg_polymer(0x322f2a) }
+        return qg_steel(0x746d62, 0.42, 0.30, 0.70)
+    }
+    if s.z < 0.0032 && s.x > 0.05 && s.y < 0.02 { return keep }      // dark openings
+    if b.lo.y < -0.045 && b.hi.x < 0.05 { return qg_polymer(0x35312b) }                  // pistol grip
+    if b.lo.x > 0.15 && b.hi.x < 0.296 && b.lo.y < 0.050 { return qg_polymer(0x35312b) } // fore-end
+    if b.lo.x < -0.2255 && b.lo.y < 0.03 { return qg_polymer(0x2b2824) }                 // butt
+    if b.lo.y > 0.100 { return qg_steel(0x24221f, 0.72, 0.04, 0.30) }                    // sights stay dark
+    if b.lo.x > 0.030 && b.hi.x < 0.056 && b.hi.y < 0.036 { return qg_steel(0x6a6359, 0.44, 0.30, 0.30) } // trigger
+    if b.lo.x > 0.040 && b.hi.x < 0.112 && s.y > 0.02 && s.y < 0.03 { return qg_steel(0x8a8276, 0.40, 0.30, 0.50) } // bolt
+    if maxf(s.x, maxf(s.y, s.z)) < 0.0072 { return qg_steel(0x5e574d, 0.50, 0.25, 0.60) }  // pins
+    if s.x > 0.2 || b.lo.x > 0.080 && b.hi.x < 0.156 { return qg_steel(0x7a6850, 0.66, 0.16, 0.90) } // receiver, magazine well
+    qg_steel(0x5c4f3e, 0.62, 0.16, 0.88)
+}
+
+priv fn qg_byte(x: f32) -> u8 { (clamp(x, 0.0, 1.0) * 255.0 + 0.5).to_i32().to_u8() }
+
+priv fn qg_root(mut up: Vec<u32>, a: u32) -> u32 {
+    let r = a
+    while up[r.to_u64()] != r {
+        up[r.to_u64()] = up[up[r.to_u64()].to_u64()]
+        r = up[r.to_u64()]
+    }
+    r
+}
+priv fn qg_join(mut up: Vec<u32>, a: u32, b: u32) {
+    let x = qg_root(mut up, a)
+    let y = qg_root(mut up, b)
+    if x < y { up[y.to_u64()] = x } else { up[x.to_u64()] = y }
+}
+priv fn qg_spot(p: DynamicsVec) -> u64 {
+    let x = ((p.x + 1.0) * 40000.0 + 0.5).to_i64().to_u64()
+    let y = ((p.y + 1.0) * 40000.0 + 0.5).to_i64().to_u64()
+    let z = ((p.z + 1.0) * 40000.0 + 0.5).to_i64().to_u64()
+    (x * 131072u64 + y) * 131072u64 + z
+}
+
+// How sharply a face bends outwards, 1/m. A bevel bends, a flat side and a barrel do not.
+priv fn qg_bend(a: SkinOut, b: SkinOut) -> f32 {
+    let d = dyn_sub(b.p, a.p)
+    dyn_dot(dyn_sub(b.n, a.n), d) / maxf(dyn_dot(d, d), 0.00000001)
+}
+
+// v has room behind count: the slot and the wear of a face are read from its
+// first corner, so every worn edge gets a corner of its own. Returns the new count.
+@export("grid_quarry_gun_finish")
+pub fn quarry_gun_finish(piece: i32, mut v: [SkinOut], count: u64, mut order: [u32]) -> u64 {
+    let up = Vec.with_capacity<u32>(count)
+    for k in 0u64..count { up.push(k.to_u32()) }
+    let spot = Map.new<u64, u32>()
+    for k in 0u64..count {
+        if v[k].m[0] != QG_PERSON || v[k].m[2] != QG_PICTURE { continue }
+        let key = qg_spot(v[k].p)
+        if spot.lookup(key) is .Some(found) { qg_join(mut up, found, k.to_u32()) } else { spot.insert(key, k.to_u32()) }
+    }
+    let t = 0u64
+    while t + 2 < order.len() {
+        if v[order[t].to_u64()].m[2] == QG_PICTURE {
+            qg_join(mut up, order[t], order[t + 1])
+            qg_join(mut up, order[t], order[t + 2])
+        }
+        t += 3
+    }
+    let far = body_vec(9.0, 9.0, 9.0)
+    let box = Vec.filled<qg_Box>(count, qg_Box { lo: far, hi: dyn_mul(far, -1.0) })
+    for k in 0u64..count {
+        let r = qg_root(mut up, k.to_u32()).to_u64()
+        let b = box[r]
+        let p = v[k].p
+        box[r] = qg_Box { lo: body_vec(minf(b.lo.x, p.x), minf(b.lo.y, p.y), minf(b.lo.z, p.z)),
+                          hi: body_vec(maxf(b.hi.x, p.x), maxf(b.hi.y, p.y), maxf(b.hi.z, p.z)) }
+    }
+    let edge = Vec.filled<f32>(count, 0.0f32)
+    for k in 0u64..count {
+        let q = v[k]
+        if q.m[0] != QG_PERSON { continue }
+        if q.m[2] == QG_PICTURE {
+            let f = qg_piece(piece, box[qg_root(mut up, k.to_u32()).to_u64()])
+            if f.slot == QG_PICTURE { continue }
+            let c = look_rgb(f.hex)
+            q.c = [qg_byte(c.x), qg_byte(c.y), qg_byte(c.z), 255u8]
+            q.m = [QG_PERSON, qg_byte(f.rough), f.slot, qg_byte(f.wear)]
+            q.u = q.p.x + q.p.z * 0.7
+            q.v = q.p.y - q.p.z * 0.3
+            edge[k] = f.edge
+        } else if q.m[2] == QG_STEEL || q.m[2] == QG_POLYMER {
+            // The added detail is painted cold for the other modes.
+            let l = (q.c[0].to_f32() * 0.30 + q.c[1].to_f32() * 0.59 + q.c[2].to_f32() * 0.11) / 255.0
+            q.c = [qg_byte(l * 1.20), qg_byte(l * 1.08), qg_byte(l * 0.91), q.c[3]]
+            let rough = q.m[1].to_f32() / 255.0
+            q.m[1] = qg_byte(if q.m[2] == QG_POLYMER { 0.96f32 } else { minf(rough + 0.12, 0.74) })
+        }
+        v[k] = q
+    }
+    let n = count
+    t = 0u64
+    while t + 2 < order.len() {
+        let a = v[order[t].to_u64()]
+        let b = v[order[t + 1].to_u64()]
+        let c = v[order[t + 2].to_u64()]
+        let worn = edge[order[t].to_u64()]
+        // The trigger is moved by its corners (WeaponDetail::place): it keeps them.
+        let still = !(a.p.x > 0.030 && a.p.x < 0.056 && a.p.y < 0.036 && dyn_abs(a.p.z) < 0.004)
+        let bend = maxf(qg_bend(a, b), maxf(qg_bend(b, c), qg_bend(c, a)))
+        if worn > 0.0 && still && bend > 170.0 && n < v.len() {
+            a.m[3] = qg_byte(worn)
+            v[n] = a
+            order[t] = n.to_u32()
+            n += 1
+        }
+        t += 3
+    }
+    n
+}
+
+test "the finish warms the gun, parts grip and housing and leaves the marks" {
+    let p = [body_vec(-0.05, -0.06, 0.0), body_vec(0.02, 0.03, 0.01), body_vec(0.0, 0.0, -0.01),
+             body_vec(-0.10, 0.06, 0.0), body_vec(0.16, 0.10, 0.01), body_vec(0.0, 0.08, -0.01),
+             body_vec(0.02, 0.040, -0.0154), body_vec(0.022, 0.042, -0.0154), body_vec(0.021, 0.041, -0.0156),
+             body_vec(0.0, 0.127, 0.0)]
+    let blank = SkinOut { p: p[0], n: body_vec(0.0, 1.0, 0.0), u: 0.5, v: 0.5, c: [255u8;4], m: [QG_PERSON, 0u8, QG_PICTURE, 25u8] }
+    let v = [blank;13]
+    for k in 0u64..10u64 { v[k].p = p[k] }
+    v[9].m = [0u8, 122u8, 0u8, 0u8]
+    let order = [0u32, 1, 2, 3, 4, 5, 6, 7, 8]
+    let n = quarry_gun_finish(0i32, mut v, 10u64, mut order)
+    assert n == 10u64
+    assert v[0].m[2] == QG_POLYMER && v[3].m[2] == QG_STEEL && v[6].m[2] == QG_PICTURE
+    assert v[3].c[0].to_i32() > v[0].c[0].to_i32() + 25
+    for k in 0u64..6u64 { assert v[k].c[0] > v[k].c[2] && v[k].p.x == p[k].x }
+    assert v[9].c[0] == 255u8 && v[9].m[1] == 122u8
+}
+
+test "only a sharp edge gets a worn corner of its own" {
+    let blank = SkinOut { p: body_vec(-0.10, 0.08, 0.0), n: body_vec(0.0, 1.0, 0.0), u: 0.0, v: 0.0, c: [255u8;4], m: [QG_PERSON, 0u8, QG_PICTURE, 25u8] }
+    let v = [blank;7]
+    v[1].p = body_vec(0.16, 0.08, 0.0)
+    v[2].p = body_vec(0.0, 0.08, 0.017)
+    v[3].p = body_vec(0.0, 0.079, 0.018)
+    v[3].n = body_vec(0.0, 0.0, 1.0)
+    let order = [0u32, 1, 2, 2, 3, 2]
+    let n = quarry_gun_finish(0i32, mut v, 4u64, mut order)
+    assert n == 5u64 && order[0] == 0u32 && order[3] == 4u32
+    assert v[4].m[3] > v[2].m[3] && v[4].p.z == v[2].p.z
+}
