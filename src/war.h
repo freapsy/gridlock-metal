@@ -186,7 +186,15 @@ struct War {
   }
   void draw(MB &b, const View &v) {
     if (!gWar) return;
-    if (!pitMode().vehicles) return drawWall();
+    if (!pitMode().vehicles) {
+      gridlock_QuarryLamp lamps[10];
+      const size_t count=bloodCall<grid_quarry_lamps>(gEnv.night(),v.eye.x-WarField::CX,v.eye.y-PIT_Y,v.eye.z-WarField::CZ,lamps,std::size(lamps));
+      for(size_t i=0;i<count;++i) {
+        const auto &l=lamps[i];
+        R.light({WarField::CX+l.x,PIT_Y+l.y,WarField::CZ+l.z},{l.red,l.green,l.blue},l.radius,{0,-1,0},l.cone);
+      }
+      return drawWall();
+    }
     init();
     for (const Tank &k : tank) {
       if (!k.on) continue;

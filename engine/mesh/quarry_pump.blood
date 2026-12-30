@@ -68,7 +68,7 @@ priv fn pump_rails(mut m:Builder,mut out:[Command]) needs {Geometry} {
             mb_cyl(mut m,mut out,v(x,0.2+h,-16.18),v(x,3.2+h,-21.58),0.038,0.038,10,true)
         }
     }
-    for i in 47i32..gridlock.PUMP_PARTS {
+    for i in 47i32..gridlock.PUMP_HVAC {
         let a=gridlock.quarry_pump(i)
         let p=v(a.x,0.5*(a.low+a.high),a.z)
         let r=0.5*(a.high-a.low)
@@ -102,6 +102,13 @@ priv fn pump_shell(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng) needs {
     let rust=mill_frame()
     for i in 0i32..40i32 {pump_base(mut m,mut out,i)}
     pump_rails(mut m,mut out)
+    pump_intake(mut m,mut out)
+    let fixture=gridlock.quarry_fixture(7)
+    let led=v(fixture.x,fixture.y+0.18,fixture.z)
+    m.st=dark
+    mb_box(mut m,mut out,led,v(0.68,0.051,0.19),0)
+    m.st=finish(0xc4e4ffu32,16,0.37,0.82,0.0)
+    mb_box(mut m,mut out,add(led,v(0.0,-0.063,0.0)),v(0.61,0.025,0.085),0)
     // Slotted enamel sheets, drip edges, blackened lintel and exposed roof.
     for i in [0i32,1,2,6,7,9,10,11,13,14] {
         let q=gridlock.quarry_pump(i)
@@ -280,6 +287,61 @@ test "two pump station meshes are bounded and leave the tile transform intact" {
             let g=gridlock.rng_seed(9343u32)
             pit_pump(mut m,mut empty,mut g,i)
             assert m.count>160 && m.count<3600 && m.xf.p.x==0.0 && m.xf.p.z==0.0
+        }
+    }
+}
+
+// Raised compressor enclosure at the west end of the catwalk. Louver
+// blades have a sunlit lip, a deep shadow and a narrow strip of bare metal.
+priv fn pump_intake(mut m:Builder,mut out:[Command]) needs {Geometry} {
+    let q=gridlock.quarry_pump(gridlock.PUMP_HVAC)
+    let paint=pit_iron(0x446779u32)
+    let light=pit_iron(0x657f8cu32)
+    let oxide=pit_iron(0x7d4329u32)
+    let dark=pit_iron(0x171c1fu32)
+    let x=q.x
+    let z=q.z
+    let y=(q.high+q.low)*0.5
+    m.st=paint
+    mb_roundBox(mut m,mut out,v(x,y,z),v(q.w-0.027,0.815,q.d-0.035),0.041)
+    for s in [-1.0f32,1.0] {
+        let h=y+0.825*s
+        m.st=if s>0.0 {light} else {pump_black()}
+        mb_roundBox(mut m,mut out,v(x,h,z),v(q.w,0.045,q.d),0.018)
+        m.st=oxide
+        mb_box(mut m,mut out,v(x,h-s*0.047,z),v(q.w-0.016,0.006,q.d-0.014),0)
+        let face=z+s*(q.d-0.035)
+        for side in [-1.0f32,1.0] {
+            let at=x+side*0.363
+            m.st=dark
+            mb_box(mut m,mut out,v(at,y+0.115,face),v(0.333,0.54,0.003),0)
+            for i in 0i32..13i32 {
+                let py=y-0.373+0.081*i.to_f32()
+                m.st=if i==1 && side<0.0 {oxide} else {pump_blue()}
+                mb_box(mut m,mut out,v(at,py,face+s*0.014),v(0.329,0.017,0.015),0)
+                m.st=light
+                mb_box(mut m,mut out,v(at,py+0.015,face+s*0.020),v(0.328,0.003,0.011),0)
+            }
+            m.st=pump_black()
+            for h0 in [-0.73f32,0.717] {
+                let bolt=v(x+side*0.696,y+h0,face)
+                mb_cyl(mut m,mut out,bolt,add(bolt,v(0.0,0.0,s*0.011)),0.014,0.014,6,true)
+            }
+        }
+        m.st=dark
+        mb_box(mut m,mut out,v(x-0.36,y-0.581,face),v(0.281,0.093,0.005),0)
+        m.st=mill_gold()
+        mb_box(mut m,mut out,v(x-0.36,y-0.536,face+s*0.006),v(0.267,0.037,0.002),0)
+        m.st=light
+        for i in 0i32..3i32 {
+            mb_box(mut m,mut out,v(x-0.395,y-0.598-0.021*i.to_f32(),face+s*0.006),v(0.228,0.004,0.002),0)
+        }
+        let edge=x+s*(q.w-0.027)
+        m.st=pump_blue()
+        mb_box(mut m,mut out,v(edge,y,z),v(0.01,0.735,0.23),0)
+        for k in 0i32..7i32 {
+            m.st=if k==3 {oxide} else {dark}
+            mb_box(mut m,mut out,v(edge+s*0.01,y+0.12+k.to_f32()*0.066,z),v(0.005,0.018,0.17),0)
         }
     }
 }

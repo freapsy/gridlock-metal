@@ -1,13 +1,14 @@
 namespace gridlock
 
 // Remember the bearing at impact, never an identity or a moving target.
-@repr(C) pub struct QuarryFire { x:f32, z:f32, life:f32, quiet:f32 }
+@repr(C) pub struct QuarryFire { x:f32, z:f32, life:f32, quiet:f32, receipt:QuarryReceipt=QuarryReceipt{} }
 @repr(C) pub struct QuarryPass { volume:f32, pan:f32, pitch:f32, hit:bool }
 
 @export("grid_quarry_decay")
 pub fn quarry_decay(mut h:QuarryFire, dt:f32) {
     h.life=maxf(0.0,h.life-dt)
     h.quiet=maxf(0.0,h.quiet-dt)
+    h.receipt.life=maxf(0.0,h.receipt.life-dt)
 }
 
 // rel is muzzle minus listener. stop is the final ray length after all
@@ -93,4 +94,30 @@ test "only a passing hostile round makes a side sound and only damage gets a bea
         quarry_decay(mut h,0.7)
         assert quarry_bearing(h,1920.0,1080.0,0.0,1.0,mut ink)==0
     }
+}
+
+// No invented points. Accumulate confirmed deductions from the opponent's
+// reserve during one quick burst. An assist, a miss and a ricochet add none.
+@repr(C) pub struct QuarryReceipt { life:f32=0.0, count:i32=0 }
+@export("grid_quarry_receipt")
+pub fn quarry_receipt(mut r:QuarryReceipt,team:i32,eliminated:bool,before:i32,after:i32) {
+    if team!=2 || !eliminated || before<=after {return}
+    if r.life<=0.0 {r.count=0}
+    r.count+=before-after
+    r.life=0.85
+}
+test "only confirmed enemy losses from player fire are grouped, then forgotten" {
+    let h=QuarryFire{x:0.0,z:0.0,life:0.0,quiet:0.0}
+    quarry_receipt(mut h.receipt,1,true,42,41)
+    quarry_receipt(mut h.receipt,2,false,42,41)
+    quarry_receipt(mut h.receipt,2,true,42,42)
+    assert h.receipt.life==0.0
+    quarry_receipt(mut h.receipt,2,true,42,41)
+    quarry_decay(mut h,0.55)
+    quarry_receipt(mut h.receipt,2,true,41,40)
+    assert h.receipt.count==2
+    quarry_decay(mut h,0.90)
+    assert h.receipt.life==0.0
+    quarry_receipt(mut h.receipt,2,true,40,39)
+    assert h.receipt.count==1
 }

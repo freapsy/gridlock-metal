@@ -1,0 +1,76 @@
+namespace gridlock
+
+// Light from the fixtures actually modelled in mill 02, at the two
+// pump doors, above the intake and in the repair shed. All positions are
+// local to the pit. The steel walk gets a cooler task light than the gates.
+@derive(Copy) @repr(C) pub struct QuarryLamp {
+    x:f32=0.0, y:f32=0.0, z:f32=0.0
+    red:f32=0.0, green:f32=0.0, blue:f32=0.0
+    radius:f32=0.0, cone:f32=0.0
+}
+pub fn quarry_fixture(i:i32) -> QuarryLamp {
+    if i<3 {return QuarryLamp{x:22.0,y:3.39,z:if i==0 {2.84} else if i==1 {-1.03} else {-4.58},
+        red:0.87,green:0.72,blue:0.50,radius:5.7,cone:0.31}}
+    if i==3 || i==4 {return QuarryLamp{x:if i==3 {22.0} else {26.56},y:3.52,z:if i==3 {-18.38} else {-28.62},
+        red:1.55,green:0.93,blue:0.47,radius:8.7,cone:0.19}}
+    if i==5 || i==6 {return QuarryLamp{x:-1.0,y:3.78,z:if i==5 {28.3} else {33.7},
+        red:1.12,green:0.76,blue:0.37,radius:7.6,cone:0.28}}
+    if i==7 {return QuarryLamp{x:26.91,y:5.59,z:-18.64,
+        red:0.61,green:0.96,blue:1.28,radius:5.0,cone:0.21}}
+    if i==8 {return QuarryLamp{x:22.0,y:4.04,z:-6.72,
+        red:1.95,green:1.04,blue:0.45,radius:10.3,cone:0.15}}
+    if i==9 {return QuarryLamp{x:22.0,y:3.76,z:5.51,
+        red:1.42,green:0.89,blue:0.49,radius:9.1,cone:0.21}}
+    QuarryLamp{}
+}
+@export("grid_quarry_lamps")
+pub fn quarry_lamps(night:f32,x:f32,y:f32,z:f32,mut lights:[QuarryLamp]) -> u64 {
+    let a=smooth(0.13,0.84,night)
+    if a<=0.0 {return 0}
+    let n=0u64
+    for i in 0i32..10i32 {
+        if n>=lights.len() {break}
+        let q=quarry_fixture(i)
+        let dx=q.x-x
+        let dy=q.y-y
+        let dz=q.z-z
+        let fade=a*smooth(76.0*76.0,53.0*53.0,dx*dx+dy*dy+dz*dz)
+        if fade<=0.001 {continue}
+        q.red*=fade
+        q.green*=fade
+        q.blue*=fade
+        lights[n]=q
+        n+=1
+    }
+    n
+}
+
+priv fn night_shift(mut sky:SkyMix) {
+    let a=smooth(0.18,0.95,sky.nt)
+    if a<=0.0 {return}
+    // Clearer steel blue ambient. Keep the low hemisphere dim and
+    // preserve the red oxide and the distinct warmth of the work lights.
+    for i in 0u64..15u64 {
+        let q=sky.c[i]
+        let tint=if i<5 {sky_mix_rgb(0.68,0.83,0.85)}
+          else if i==9 {sky_mix_rgb(0.75,0.92,1.02)}
+          else if i>=8 && i<=11 {sky_mix_rgb(0.84,1.09,1.30)}
+          else {sky_mix_rgb(0.82,0.94,1.05)}
+        sky.c[i]=sky_mix_lerp(q,sky_mix_mul(q,tint),a)
+    }
+    sky.sun_col=sky_mix_mul(sky.sun_col,sky_mix_rgb(1.0+0.07*a,1.0+0.25*a,1.0+0.35*a))
+}
+
+test "quarry lights are local to the works and switch off in daylight" {
+    let q=[QuarryLamp{};10]
+    assert quarry_lamps(0.0,22.0,0.0,-9.0,mut q)==0
+    assert quarry_lamps(1.0,100.0,2.0,-119.0,mut q)==0
+    assert quarry_lamps(1.0,22.0,1.0,-8.0,mut q)==10
+    assert q[7].blue>q[7].red && q[8].red>q[8].blue
+    for i in 0u64..10u64 {
+        assert q[i].cone>0.0 && q[i].cone<1.0 && q[i].radius>q[i].y-1.0
+    }
+    let one=[QuarryLamp{};1]
+    assert quarry_lamps(0.53,22.0,1.0,-8.0,mut one)==1
+    assert one[0].red>0.0 && one[0].red<q[0].red
+}

@@ -106,7 +106,9 @@ pub fn quarry_soldier(mut man: QuarryMan, q: QuarryView) -> QuarryOrder {
     let think = q.think
     if man.waiting {
         man.wait += q.dt
-        let patience=if man.guard {55.0f32} else {MAN_PATIENCE}
+        // Check the lane as the first squad reaches the forecourt. The
+        // barrier hides it from the sentry and he reserves its only post.
+        let patience=if man.guard {18.5f32} else {MAN_PATIENCE}
         let near=if man.guard {9.0f32} else {4.0f32}
         if struck || (q.foe && q.distance < MAN_WAKES) || q.hero_distance < near || man.wait > patience {
             man.waiting = false
@@ -176,6 +178,23 @@ pub fn quarry_soldier(mut man: QuarryMan, q: QuarryView) -> QuarryOrder {
         think: think, engage: engage, shoot: engage && !down && man.clock > ready
     }
 }
+test "a sentry checks the blind side of his post even if the player stays at spawn" {
+    let c=mill_barrier()
+    let man=quarry_opening(8,MILL_GUARD).man
+    let q=QuarryView{dt:0.1,way:0.1,distance:0.0,hero_distance:52.0,hp:1.0,stun:0.0,duck:0.0,think:1.0,shots:0,foe:false,at_hero:false,post_x:c.x,post_z:c.z}
+    for i in 0i32..210i32 {
+        q.think-=q.dt
+        let o=quarry_soldier(mut man,q)
+        assert !o.engage && !o.shoot
+        if i<80 {assert man.waiting && !man.out}
+        q.think=o.think
+    }
+    let at=quarry_post(man,QuarryStand{x:c.x,z:c.z,hero_x:5.2,front:1.0})
+    let point=QuarryPoint{}
+    quarry_presence(mut point,at.x,0.0,at.z,2)
+    assert point.red && !man.waiting
+}
+
 test "a sentry reclaims the door after losing sight but cannot fire at the unseen" {
     let man=quarry_opening(8,MILL_GUARD).man
     let c=mill_barrier()
@@ -554,7 +573,7 @@ pub fn quarry_fight(mut run: QuarryRun, q: QuarryProbe) -> QuarryRoute needs { M
 }
 @export("grid_quarry_push")
 pub fn quarry_push(mut run:QuarryRun, q:QuarryProbe) -> QuarryRoute needs {Math} {
-    fight_drive(mut run,q,MILL_LAST,HOLD)
+    fight_drive(mut run,q,MILL_LAST,HOLD_DUEL)
 }
 priv fn fight_drive(mut run:QuarryRun,q:QuarryProbe,last:i32,patience:f32) -> QuarryRoute needs {Math} {
     let yaw = q.yaw
@@ -566,6 +585,15 @@ priv fn fight_drive(mut run:QuarryRun,q:QuarryProbe,last:i32,patience:f32) -> Qu
     let most = 3.4*q.dt
     let ease = clamp(9.0*q.dt, 0.0, 1.0)
     let close=last!=MILL_LAST || run.mark<5 || q.ex*q.ex+q.ez*q.ez<400.0
+    // Occupying the capture lane counts even while returning fire. The test
+    // player still waits for the full dwell time at his post.
+    let at_mill=last==MILL_LAST && run.mark==7
+    if at_mill {
+        let post=fight_mark(7)
+        let dx=post.x-q.x
+        let dz=post.z-q.z
+        if dx*dx+dz*dz<0.36 && run.held<4.0 {run.held+=q.dt}
+    }
     if close && q.seen && !q.loading && q.mag > 0 {
         // As a player does: sees him over the gun, brings up the sight, settles, fires.
         run.fought = true
@@ -591,17 +619,17 @@ priv fn fight_drive(mut run:QuarryRun,q:QuarryProbe,last:i32,patience:f32) -> Qu
         run.calm += q.dt
         // The magazine once he has looked whether anybody else is there.
         if run.fought && run.calm > 0.3 { run.known = true }
-        // After the opening drill, don't stop under an exposed doorway
-        // just to replace one or two rounds. This is only the test driver.
-        let top_up=if last==MILL_LAST && run.mark>=3 {25i32} else {30i32}
+        // The probe reloads during the opening drill. At an exposed gate
+        // conserve a magazine with at least half its rounds and keep moving.
+        let top_up=if last==MILL_LAST && run.mark>=5 {15i32}
+                   else if last==MILL_LAST && run.mark>=3 {25i32} else {30i32}
         if run.fought && !q.loading && run.calm > 1.7 && q.mag < top_up { reload = true }
         if q.mag == 0 && !q.loading { reload = true }
         let m = fight_mark(run.mark)
         let dx = m.x - q.x
         let dz = m.z - q.z
         let far = Math.sqrt(dx*dx + dz*dz) + 0.001
-        let hold=last==MILL_LAST && run.mark==7 && far<0.6 && run.held<4.0
-        if hold {run.held+=q.dt}
+        let hold=at_mill && far<0.6 && run.held<4.0
         if far < 0.6 && run.mark < last && !hold { run.mark += 1 }
         let c = Math.cos(yaw)
         let s = Math.sin(yaw)
@@ -660,5 +688,26 @@ test "the test fight walks up, takes aim before it fires, and changes the magazi
             if k == 180 { q.loading = false; q.mag = 30 }
         }
         assert changes == 1
+    }
+}
+
+
+test "mill probe counts time under fire and keeps a half-full magazine in the doorway" {
+    provide {Math} {
+        let run=quarry_run()
+        run.mark=7
+        run.known=true
+        let q=QuarryProbe{t:30.0,dt:0.016667,x:22.0,z:1.15,yaw: -1.5708,pitch:0.0,ex:0.0,ey:0.0,ez: -9.0,
+                           wx:0.0,wy:0.0,wz: -1.0,mag:24,seen:true,friendly:false,loading:false}
+        for i in 0i32..120i32 {quarry_push(mut run,q)}
+        assert run.held>1.99 && run.mark==7
+        q.seen=false
+        for i in 0i32..135i32 {
+            let o=quarry_push(mut run,q)
+            assert !o.reload
+        }
+        assert run.mark==8 && quarry_push(mut run,q).forward
+        q.mag=5
+        assert quarry_push(mut run,q).reload
     }
 }

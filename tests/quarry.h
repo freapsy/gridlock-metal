@@ -11,6 +11,48 @@
 //   quarrydrop       a soldier shot from close by, standing and kneeling: his weapon falls from the hands that held it
 //   quarryeast       both open cuts and the sight line blocked by the spoil tip
 // Keep readbacks separate from timing, always exercise full-resolution Metal.
+// quarrycut: fire down the lane used in the material comparison and at
+// the eastern crest. Probe both directions with normal cover left in place.
+if (only=="quarrycut") {
+  quick=true; TestRide::quarryEnter(); step(40);
+  war.reserve=1e9f;
+  for(int k=0;k<LAW_N;k++) if(police.a[k].on) police.drop(k);
+  const float cx=WarField::CX, cz=WarField::CZ;
+  int tested=0;
+  float worst=0;
+  for (int i=0;i<3;i++) {
+    vec3 o=War::on(cx+5.2f,cz+44)+vec3{0,1.66f,0};
+    vec3 d=norm(vec3{.043f*(i-1),-.374f,-1});
+    const auto made=pocks.made;
+    float t=player.bullet(o,d,90,.22f,DR_PLAYER,-1,false,WP_SMG);
+    vec3 p=o+d*t;
+    const auto &mark=pocks.ring[made%Pocks::MOST];
+    if (t<3 || t>6 || pocks.made!=made+1 || mark.kind!=Pocks::EARTH ||
+        fabsf(p.y-terrainY(p.x,p.z))>.001f || len(mark.p-p)>.005f) return 3;
+    step(1);
+    int grit=0;
+    for(const auto& chip:fx.ps) if(chip.kind==Fx::DROP && chip.life>chip.max-.034f &&
+         len(chip.p-p)<.3f && chip.p.y>terrainY(chip.p.x,chip.p.z)) ++grit;
+    if(!grit) return 3;
+    fprintf(stderr,"Ground %d impact %.4fm mark %.4fm grit %d\n", i, p.y-terrainY(p.x,p.z), mark.p.y-terrainY(mark.p.x,mark.p.z),grit);
+    step(5);
+  }
+  for(int i=0;i<81;i++) for(int rev=0;rev<2;rev++) {
+    vec3 a=War::on(cx+43,cz-20.f+.20f*i)+vec3{0,1.55f,0};
+    vec3 b=War::on(cx+62,cz-20.f+.20f*i)+vec3{0,1.55f,0};
+    if(rev) std::swap(a,b);
+    const vec3 d=norm(b-a);
+    if(W.ray(a,d,len(b-a),true)<len(b-a)) continue;
+    const float t=W.sight(a,d,len(b-a),true);
+    if(t>=len(b-a)) continue;
+    const vec3 hit=a+d*t;
+    worst=std::max(worst,fabsf(hit.y-terrainY(hit.x,hit.z)));
+    if(W.clear(a,b) || W.sight(a,d,t-.05f,true)<t-.051f) return 3;
+    ++tested;
+  }
+  fprintf(stderr,"East crest %d cuts, worst height error %.6fm\n",tested,worst);
+  return tested>=100 && worst<.001f ? 0 : 3;
+}
 if (only=="quarryeast") {
   quick=true; TestRide::quarryEnter(); step(40); quick=false;
   const float cx=WarField::CX, cz=WarField::CZ;
@@ -397,7 +439,7 @@ if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || onl
       bool d[K_COUNT]={};
       if(eastRun) d[K_UP]=TestRide::eastKeys(i/60.f);
       else duel.keys(i/60.f,1/60.f,d,false,false,true);
-      for (int k : {K_UP,K_AIM,K_FIRE,K_RESET}) hold_(k,d[k]);
+      for (int k : {K_UP,K_LEFT,K_RIGHT,K_AIM,K_FIRE,K_RESET}) hold_(k,d[k]);
       const float y=hero.p.y;
       const auto before=gTime;
       step(1);
@@ -431,6 +473,13 @@ if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || onl
     const float gate=W.sight({cx+22,PIT_Y+1.55f,cz-12},{0,0,-1},12,true);
     auto sees=[&](float x,float h) {return W.clear({cx+x,PIT_Y+h,cz-12},{cx+x,PIT_Y+h,cz-19.85f});};
     auto rail=[&](float h) {return W.sight({cx+27,PIT_Y+h,cz-18.2f},{0,0,1},2,true);};
+    for (float x : {25.60f,27.15f}) {
+      vec3 eye{cx+x,PIT_Y+4.78f,cz-18.65f}, far=eye+vec3{0,-.8f,4};
+      bool exposed=x>26.52f;
+      if(W.clear(eye,far)!=exposed || (W.sight(eye,norm(far-eye),len(far-eye),true)>3.9f)!=exposed) {
+        fprintf(stderr,"FAIL gallery intake sight or bullet at %.2f\n",x); return 3;
+      }
+    }
     if(sees(24.5f,1.55f) || sees(26,.6f) || !sees(26,1.55f) || !sees(22,1.55f) ||
        rail(4.14f)>1 || rail(3.67f)>1 || rail(3.9f)<1.9f) {
       fprintf(stderr,"FAIL Infantry sight lines at wall, gate, window or balcony\n");
@@ -578,7 +627,7 @@ if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || onl
     TestRide::Duel duel;
     std::vector<uint8_t> pixels(clip?size_t(w)*h*4:0);
     // shots, contacts: the game's own events of the frame a round left the gun and struck a man. notes: the marker lit up without either, for one who bled to death.
-    int fired=0, shots=0, contacts=0, late=0, notes=0, reloads=0, took=0, kills=0, first=-1, answer=-1, pics=0, whole=0, rival=-1, rivalHits=0, rivalShots=0;
+    int fired=0, shots=0, contacts=0, late=0, notes=0, reloads=0, took=0, kills=0, first=-1, answer=-1, pics=0, whole=0, rival=-1, rivalId=-1, rivalHits=0, rivalShots=0;
     int startled=-1,hidden=-1,returned=-1;
     bool was=false;
     float nearest=1e9f, met=0, harm=0;
@@ -634,7 +683,7 @@ if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || onl
         const vec3 shin=police.a[see].p+vec3{0,.4f,0}-player.camEye;
         whole+=police.a[see].crouch<.3f && W.sight(player.camEye,norm(shin),len(shin),true)>=len(shin)-.02f;
       }
-      if (see>=0 && first<0) first=i, rival=see, met=len(e), fprintf(stderr,"%.2fs sees an enemy at %.1f m, crouch %.2f aim %.2f\n",t,met,police.a[see].crouch,police.a[see].aim);
+      if (see>=0 && first<0) first=i, rival=see, rivalId=police.a[see].id, met=len(e), fprintf(stderr,"%.2fs sees an enemy at %.1f m, crouch %.2f aim %.2f\n",t,met,police.a[see].crouch,police.a[see].aim);
       const int mag=fps.mag[WP_SMG], his=rival<0 ? 0 : police.a[rival].shots;
       const bool busy=fps.reloadT>0;
       const float hp=hero.hp, armour=hero.armor;
@@ -642,6 +691,9 @@ if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || onl
       const auto before=gTime;
       step(1);
       if (fps.mag[WP_SMG]<mag) fired+=mag-fps.mag[WP_SMG];
+      // Slots are reused when reinforcements arrive. A replacement's
+      // return fire cannot count as a reply by the first sentry.
+      if (rival>=0 && police.a[rival].id!=rivalId) rival=-1;
       if (pressure && rival>=0 && !police.a[rival].out) {
         const auto &m=gMen[rival];
         const auto &n=police.a[rival];

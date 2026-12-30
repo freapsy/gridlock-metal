@@ -167,6 +167,7 @@ pub fn quarry_light(mut sky:SkyMix) needs {Math} {
         sky.c[k]=sky_mix_lerp(v,sky_mix_scale(clean,factor),a)
     }
     sky.ex*=1.0-0.10*a
+    night_shift(mut sky)
 }
 
 // Dry air: the rock face 170 m away keeps its beds. Rain and fog thicken it as everywhere.
@@ -187,6 +188,10 @@ pub fn quarry_air(mut air:SkyWeather,rain:f32,fog:f32) {
     dust_offset:f32=0.034, dust_speed:f32=0.6, dust_spread:f32=0.63, dust_life:f32=0.45, dust_size:f32=0.085, dust_fall:f32=0.45
     grit_offset:f32=0.026, grit_shade:f32=0.69, grit_life:f32=1.0, grit_fall:f32=9.8, grit_alpha:f32=0.64
     spark_out:f32=2.7, spark_back:f32=1.35
+    spark_radius:f32=0.009, spark_spread:f32=3.24, spark_life:f32=0.23
+    spark_gravity:f32=9.0, spark_offset:f32=0.049
+    ember:DynamicsVec=DynamicsVec{x:10.0,y:4.7,z:1.15}
+    earth:bool=false
     pitch_low:f32=0.78, pitch_high:f32=1.0
     // thud: earth instead of a ricochet. on: the infantry war has its own answer to this surface.
     thud:bool=false, on:bool=true
@@ -202,6 +207,7 @@ pub fn quarry_impact(surface:i32, body:bool, distance:f32) -> QuarryImpact {
     let known=surface==PIT_CONCRETE || surface==PIT_METAL || surface==PIT_DIRT
     if surface==PIT_WATER || (body && !known) {return QuarryImpact{on:false}}
     let q=quarry_spall(surface==PIT_METAL,surface==PIT_CONCRETE,body && surface==PIT_DIRT,distance<32.0)
+    q.earth= !body
     q.thud=surface==PIT_DIRT || !body
     q
 }
@@ -209,14 +215,19 @@ test "water and wood keep the city's impacts, the ground thuds" {
     assert !quarry_impact(PIT_WATER,false,5.0).on && !quarry_impact(2,true,5.0).on
     let ground=quarry_impact(0,false,5.0)
     let steel=quarry_impact(PIT_METAL,true,5.0)
+    assert ground.earth && !steel.earth && !quarry_impact(PIT_DIRT,true,5.0).earth
     assert ground.on && ground.thud && steel.on && !steel.thud && steel.sparks>0
     assert quarry_impact(PIT_DIRT,true,50.0).pieces<quarry_impact(PIT_DIRT,true,5.0).pieces
 }
 priv fn quarry_spall(steel:bool, concrete:bool, bag:bool, close:bool) -> QuarryImpact {
-    if steel {return QuarryImpact{dust:1,pieces:2,sparks:if close {9} else {4},tint:0x9e7957,speed:1.75,lift:0.21,spread:1.25,radius:0.006,life:0.23}}
-    if concrete {return QuarryImpact{dust:if close {8} else {3},pieces:if close {11} else {4},sparks:0,tint:0xc2b7a3,speed:2.1,lift:0.37,spread:1.83,radius:0.016,life:0.57}}
-    if bag {return QuarryImpact{dust:if close {5} else {2},pieces:if close {19} else {6},sparks:0,tint:0xc89b65,speed:0.55,lift:-0.38,spread:0.55,radius:0.008,life:0.65}}
-    QuarryImpact{dust:if close {9} else {4},pieces:if close {12} else {5},sparks:0,tint:0xc09366,speed:1.23,lift:0.81,spread:1.6,radius:0.012,life:0.52}
+    if steel {return QuarryImpact{dust:2,pieces:if close {4} else {2},sparks:if close {6} else {3},
+        tint:0x39211a,speed:1.12,lift:0.28,spread:2.4,radius:0.013,life:0.97,
+        spark_out:1.58,spark_back:0.76,spark_radius:0.011,spark_spread:4.7,
+        grit_alpha:1.0,dust_speed:0.69,dust_size:0.13,dust_life:0.26,dust_offset:0.064}}
+    if concrete {return QuarryImpact{dust:if close {8} else {3},pieces:if close {11} else {4},sparks:0,tint:0xe9a455,speed:2.1,lift:0.37,spread:1.83,radius:0.017,life:0.51,dust_size:0.107,dust_life:0.38,grit_shade:0.44}}
+    if bag {return QuarryImpact{dust:if close {5} else {2},pieces:if close {19} else {6},sparks:0,tint:0xde9037,speed:0.61,lift:-0.54,spread:0.55,radius:0.010,life:0.55,dust_speed:0.16,dust_size:0.079,grit_alpha:0.91}}
+    QuarryImpact{dust:if close {9} else {4},pieces:if close {12} else {5},sparks:0,tint:0xba7636,speed:1.13,lift:1.21,spread:1.62,radius:0.014,life:0.76,
+        dust_offset:0.064,grit_offset:0.062,dust_speed:0.55,dust_life:0.39,dust_size:0.108,grit_shade:0.38,grit_alpha:0.89}
 }
 test "spent grit falls out of the bags and only steel throws sparks" {
     let a=quarry_spall(false,false,true,true)

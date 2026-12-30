@@ -10,6 +10,7 @@ namespace gridlock
     rounds: i32, capacity: i32, reserve: i32
     dead: bool, armed: bool, reloading: bool
     point:QuarryPoint=QuarryPoint{}
+    receipt:QuarryReceipt=QuarryReceipt{}
 }
 
 priv const HUD_BOX: i32 = 0
@@ -142,6 +143,18 @@ pub fn quarry_hud(s: QuarryHud, mut out: [HudInk]) -> u64 {
         }
     }
 
+    // A real loss on the opposing side, just off the iron sight.
+    let loss=s.receipt
+    if !s.dead && loss.life>0.0 && loss.count>0 {
+        let opacity=shown*smooth(0.0,0.24,loss.life)
+        let rise=4.0*smooth(0.65,0.85,loss.life)
+        let y0=0.5*s.height-0.056*s.height+rise
+        let cx=x+0.060*s.height
+        hud_loud(mut out,mut n,HUD_TEXT,HUD_DIN,19.0,cx,y0,opacity,hud_words("-",loss.count,1))
+        out[n-1].color=hud_color(0xffcf78,opacity)
+        hud_loud(mut out,mut n,HUD_TEXT,HUD_CAPS,12.0,cx+41.0,y0,opacity,hud_words("ENEMY",0,0))
+    }
+
     // The message of the hour stays clear while he aims.
     if s.message_for > 0.0 {
         let m = shown*clamp(5.0*s.message, 0.0, 1.0)*clamp(3.0*(s.message_for-s.message), 0.0, 1.0)
@@ -231,4 +244,32 @@ test "only standing men of his own side in range are marked" {
     let out = [hud_blank(); 4]
     assert quarry_mark_ink(20.0, 640.0, 300.0, 1280.0, 0.0, 0.0, mut out) == 4
     assert quarry_mark_ink(20.0, 640.0, 40.0, 1280.0, 0.0, 0.0, mut out) == 0
+}
+
+test "the reserve deduction clears the front sight, hides with help and expires" {
+    let out=[hud_blank();48]
+    let s=hud_sample()
+    s.aim=1.0
+    s.point.progress=0.5
+    s.point.side=1
+    let base=quarry_hud(s,mut out)
+    quarry_receipt(mut s.receipt,2,true,12,11)
+    quarry_receipt(mut s.receipt,2,true,11,10)
+    let n=quarry_hud(s,mut out)
+    assert n==base+2 && n<=HUD_MAX
+    let found=false
+    for i in 0u64..n {
+        let q=out[i]
+        if q.kind==HUD_TEXT && q.text[0]==45 && q.text[1]==50 && q.text[2]==0 {
+            assert q.color.a>0.0 && q.x>0.5*s.width+30.0 && q.y<0.5*s.height-25.0
+            found=true
+        }
+    }
+    assert found
+    s.help=1.0
+    let k=quarry_hud(s,mut out)
+    for i in 0u64..k {assert out[i].color.a==0.0}
+    s.help=0.0
+    s.receipt.life=0.0
+    assert quarry_hud(s,mut out)==base
 }

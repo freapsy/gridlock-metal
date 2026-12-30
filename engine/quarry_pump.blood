@@ -2,7 +2,8 @@ namespace gridlock
 
 // Pump house, east stair, observation gallery and the header tank.
 // One set of dimensions for rendering, traversal and line-of-fire queries.
-pub const PUMP_PARTS:i32=59
+pub const PUMP_HVAC:i32=59
+pub const PUMP_PARTS:i32=PUMP_HVAC+1
 priv fn pump_site(x:f32,z:f32) -> bool {
     quarry_within(x,z,8.0,34.8,-30.6,-10.0)
 }
@@ -49,7 +50,10 @@ pub fn quarry_pump(i:i32) -> QuarrySolid {
     if i==45 {return mill_box(15.8,-17.25,1.63,0.87,-0.17,1.1,true)}
     if i==46 {return mill_box(19.0,-16.9,0.81,0.91,-0.1,1.65,true)}
     // Narrow solid rails, with actual gaps between the two pipes.
-    if i>=47 && i<59 {
+    // The intake shields the west half of the doorway, with space to strafe
+    // behind it. The intake leaves the view above it open from the tower.
+    if i==PUMP_HVAC {return mill_box(25.70,-17.73,0.82,0.235,3.2,4.94,true)}
+    if i>=47 && i<PUMP_HVAC {
         let n=(i-47)/2
         let h=if i%2==1 {3.67f32} else {4.14f32}
         if n==0 {return mill_box(27.01,-17.4,2.91,0.036,h-0.036,h+0.036,true)}
@@ -93,15 +97,17 @@ priv fn gallery_search(mut run:QuarryRun,q:QuarryProbe) -> QuarryRoute {
     let west=run.mark%2==0
     // Whom he has just fought may show himself again.
     let stay=q.loading || (run.fought && run.calm<1.0)
-    let there=if west {q.x<25.75} else {q.x>28.1}
-    let want=if stay || there {GALLERY_NORTH} else if west {GALLERY_NORTH+1.5707963} else {GALLERY_NORTH-1.5707963}
-    let off=want-q.yaw
+    let there=if west {q.x<26.46} else {q.x>27.98}
+    // Keep watching the door as the feet move sideways into and
+    // out of cover. Positive z is forward, screen right is west.
     if there && !stay {
         run.held+=q.dt
-        if run.held>1.6 {run.held=0.0; run.mark+=1}
+        if run.held>(if west {0.40f32} else {1.1f32}) {run.held=0.0; run.mark+=1}
     }
+    let off=GALLERY_NORTH+0.085-q.yaw
+    let sidestep= !stay && !there && dyn_abs(off)<0.24
     QuarryRoute{yaw:q.yaw+clamp(off,-4.5*q.dt,4.5*q.dt),pitch:q.pitch+(GALLERY_DOWN-q.pitch)*clamp(5.0*q.dt,0.0,1.0),sight:70.0,
-                forward:!stay && !there && off<0.15 && off> -0.15,back:false,left:false,right:false,aim:false,fire:false,reload:q.mag==0 && !q.loading}
+                forward:false,back:false,left:sidestep && !west,right:sidestep && west,aim:false,fire:false,reload:q.mag==0 && !q.loading}
 }
 test "the test player searches both ends of the gallery and never fires at nobody" {
     provide {Math} {
@@ -118,12 +124,13 @@ test "the test player searches both ends of the gallery and never fires at nobod
             // Where his look meets the front of the mill: in the opening, neither floor nor lintel.
             let aim=quarry_pump(17).high+1.6-(-6.0-q.z)*Math.sin(q.pitch)/Math.cos(q.pitch)
             assert k<60 || (aim>0.5 && aim<3.5)
-            if o.forward {q.x+=0.067*Math.cos(q.yaw)}
+            if o.left {q.x+=0.067*Math.sin(q.yaw)}
+            if o.right {q.x-=0.067*Math.sin(q.yaw)}
             q.t+=q.dt
             least=minf(least,q.x)
             most=maxf(most,q.x)
         }
-        assert least>24.6 && least<25.8 && most>28.0 && most<28.6 && run.mark>=3
+        assert least>26.2 && least<quarry_pump(PUMP_HVAC).x+quarry_pump(PUMP_HVAC).w && most>27.95 && most<28.6 && run.mark>=3
         assert !quarry_blocked(least,q.z,0.35) && !quarry_blocked(most,q.z,0.35)
     }
 }
@@ -152,6 +159,6 @@ pub fn quarry_climb(mut run:QuarryRun,q:QuarryProbe) -> QuarryRoute needs {Math}
     let pitch= -0.02-0.18*smooth(0.7,2.1,t)+0.23*a-0.23*b+0.20*c+0.18*e
     let walk= (t>0.3 && t<2.67 && z> -11.9) || (t>3.46 && t<5.96 && x<30.84) ||
               (t>6.65 && t<9.60 && z> -22.97) || (t>10.36 && t<11.52 && x>27.55) ||
-              (t>12.24 && t<13.79 && z< -18.82)
+              (t>12.24 && t<13.79 && z< -19.14)
     QuarryRoute{yaw,pitch,sight:70.0,forward:walk,back:false,left:false,right:false,aim:false,fire:false,reload:false}
 }

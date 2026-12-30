@@ -1923,20 +1923,21 @@ struct Player {
     const vec3 at = o + d * t;
     const bool water = waterY(at.x, at.z) > at.y - .05f && terrainY(at.x, at.z) < at.y - .2f;
     const int sf = water ? SF_WATER : sol >= 0 ? W.sol[sol].surf : at.y < terrainY(at.x, at.z) + .06f ? SF_ASPHALT : SF_BRICK;
-    const vec3 n = face_(o, d, t);
+    gridlock_QuarryImpact q{};
+    if (pitInfantry()) q=bloodCall<grid_quarry_impact>(sf,sol>=0,t);
+    const vec3 n = q.earth ? terrainN(at.x,at.z) : face_(o,d,t);
     const vec3 out = norm(n + d * -.35f);
     auto dust = [&](vec3 c, int k, float size, float a_) { fx.burst(at + n * .03f, out * 1.3f, k, .7f, c, .40f, size, Fx::VAPOUR, .2f, a_); };
     auto chips = [&](vec3 c, int k) { fx.burst(at + n * .02f, out * 2.4f, k, 1.5f, c, 1, .010f, Fx::DROP, 9.8f, 1); };
     float pitch = r.r(.9f, 1.3f), vol = .26f;
     int snd_ = SX_RICO;
-    gridlock_QuarryImpact q{};
-    if (pitInfantry()) q=bloodCall<grid_quarry_impact>(sf,sol>=0,t);
     if (q.on) {
       const vec3 tint=rgb(q.tint);
       const vec3 v=out*q.speed+vec3{0,q.lift,0};
       fx.burst(at+n*q.dust_offset,v*q.dust_speed,q.dust,q.dust_spread,tint,q.dust_life,q.dust_size,Fx::VAPOUR,q.dust_fall,q.life);
       fx.burst(at+n*q.grit_offset,v,q.pieces,q.spread,tint*q.grit_shade,q.grit_life,q.radius,Fx::DROP,q.grit_fall,q.grit_alpha);
-      if(q.sparks) fx.sparks(at,n*q.spark_out-d*q.spark_back,q.sparks);
+      if(q.sparks) fx.burst(at+n*q.spark_offset,n*q.spark_out-d*q.spark_back,q.sparks,q.spark_spread,
+                            __builtin_bit_cast(vec3,q.ember),1.f,q.spark_radius,Fx::SPARK,q.spark_gravity,q.spark_life);
       if(q.thud) snd_=SX_THUD,pitch=r.r(q.pitch_low,q.pitch_high);
     } else switch (sf) {
       case SF_METAL:
@@ -1968,7 +1969,7 @@ struct Player {
         chips({.45f, .44f, .42f}, 6);
         if (r.f() < .35f) fx.sparks(at, n * 2.f, 3);
     }
-    pocks.add(at + n * .004f, n, sf);
+    pocks.add(at + n * .004f, n, sf, q.earth);
     if (mine)
       fps.sound(snd_, at, vol, pitch, t);
     else
@@ -2125,6 +2126,7 @@ struct Player {
       auto lives=[&]{ return (npc<NPC_N ? target.hp>0 : !police.a[npc-NPC_N].out); };
       if (by == DR_PLAYER) gMine[(npc < NPC_N ? target.id : police.a[npc - NPC_N].id) & 1023] = gTime;
       const bool was=lives();
+      const int reserves=war.left[2];
       life.hit(npc,at,dv,dmg,true,bleedAdd,shotPush,zone,part!=MISS ? &struckPose : nullptr);
       Ragdoll::cue = -1;
       Ragdoll *body=bodyOf(npc);
@@ -2148,6 +2150,8 @@ struct Player {
       if (by == DR_PLAYER) {
         const bool killed = was && !lives();
         if (was) fps.hit(head, killed);
+        if (pitInfantry() && !civilian)
+          bloodCall<grid_quarry_receipt>(&war.incoming.receipt,police.a[npc-NPC_N].team,killed,reserves,war.left[2]);
         if (killed && gPace.film && fps.active() && ((pierces && headshot) || lastOfThem(npc))) gPace.slow = .45f;
         if (lead) fps.sound(SX_IMPACT, at, down ? .42f : .73f, .92f + .12f * fabsf(sinf(gTime * 33)), t);
       } else

@@ -33,7 +33,7 @@ struct TestRide {
   size_t covered = 0;  // pictures while the window could not be seen: then the game rests and the numbers say nothing
   bool over = false;
   // One entrance and one way for benchmark, stills and recording: the start of the infantry war as the menu gives it, on a dry afternoon that stands still.
-  static gridlock_QuarryTrial trial() { return bloodCall<grid_quarry_trial>(); }
+  static gridlock_QuarryTrial trial() { return bloodCall<grid_quarry_trial>(getenv("GRIDLOCK_QUARRY_NIGHT")!=nullptr); }
   static void quarryEnter() {
     const auto q = trial();
     war.stop();
@@ -93,6 +93,7 @@ struct TestRide {
                      mill ? bloodCall<grid_quarry_push>(&run,&q) :
                      pressure ? bloodCall<grid_quarry_pressure_probe>(&run,&q) : bloodCall<grid_quarry_fight>(&run, &q);
       mcam.yaw = o.yaw, mcam.pitch = o.pitch;
+      if (gallery) d[K_LEFT]=o.left, d[K_RIGHT]=o.right;
       d[K_UP] = o.forward, d[K_AIM] = o.aim, d[K_FIRE] = o.fire, d[K_RESET] = o.reload;
     }
   };

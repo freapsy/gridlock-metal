@@ -1908,6 +1908,12 @@ struct World {
   // As ray, but the land counts too.
   float sight(vec3 o, vec3 d, float maxT, bool all = false) const {
     float t = ray(o, d, maxT, all);
+    if (pitInfantry() && inPit(o.x,o.z)) {
+      const auto &h=njLand().infantryFloor();
+      const float cut=bloodCall<grid_quarry_cut>(h.data(),h.size(),NjLand::PX,NjLand::PZ,
+          o.x-PIT_X0,o.y,o.z-PIT_Z0,d.x,d.y,d.z,t);
+      if (cut>=0) return cut;
+    }
     if (d.y > -.02f && terrainFlat(o.x, o.z) && terrainFlat(o.x + d.x * t, o.z + d.z * t)) return t;
     for (float s = 0; s < t; s += std::max(.5f, t / 40)) {
       vec3 p = o + d * s;

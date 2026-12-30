@@ -303,7 +303,7 @@ struct NjLand {
     return u > v ? a + (b - a) * u + (d - b) * v : a + (d - c) * u + (c - a) * v;
   }
   float cliffY(float x, float z) const { return tri(cliff, CX, CZ, (x - CX0) * .5f, (z - CZ0) * .5f); }
-  float pitY(float x, float z) const { if (pitInfantry()) {
+  const std::vector<float>& infantryFloor() const {
       static const auto floor = [this] {
         std::vector<float> q(PX * PZ);
         const float grain=bloodCall<grid_quarry_grain>().floor;
@@ -313,8 +313,10 @@ struct NjLand {
         }
         return q;
       }();
-      return tri(floor,PX,PZ,x-PIT_X0,z-PIT_Z0);
-    }
+      return floor;
+  }
+  float pitY(float x, float z) const {
+    if (pitInfantry()) return tri(infantryFloor(),PX,PZ,x-PIT_X0,z-PIT_Z0);
     return tri(pit, PX, PZ, x - PIT_X0, z - PIT_Z0); }
   static float talus(float x, float z) {
     float t = x - brink(z);

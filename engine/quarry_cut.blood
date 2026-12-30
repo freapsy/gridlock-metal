@@ -1,0 +1,88 @@
+namespace gridlock
+
+// The quarry mesh has a one metre grid with a diagonal from (0,0)
+// to (1,1) in every cell. Signed clearance varies linearly between
+// crossings of x, z and x-z grid lines. Visit those crossings in order:
+// even a grazing shot can enter AND leave a ridge within one cell.
+priv fn cut_gap(h:[f32],w:i32,n:i32,x:f32,y:f32,z:f32) -> f32 {
+    let i=clamp(x,0.0,(w-2).to_f32()).to_i32()
+    let j=clamp(z,0.0,(n-2).to_f32()).to_i32()
+    let k=(i+j*w).to_u64()
+    let u=x-i.to_f32()
+    let v=z-j.to_f32()
+    let a=h[k]
+    let d=h[k+w.to_u64()+1]
+    if u>v {
+        let b=h[k+1]
+        return y-(a+(b-a)*u+(d-b)*v)
+    }
+    let c=h[k+w.to_u64()]
+    y-(a+(d-c)*u+(c-a)*v)
+}
+
+@repr(C) priv struct CutStep { next:f32, step:f32 }
+priv fn cut_axis(x:f32,d:f32) -> CutStep {
+    if dyn_abs(d)<0.0000001 {return CutStep{next:1.0e8,step:1.0e8}}
+    // Conversion truncates toward zero. The diagonal coordinate can be negative.
+    let edge=x.to_i32().to_f32()
+    if d>0.0 && edge<=x {edge+=1.0}
+    if d<0.0 && edge>=x {edge-=1.0}
+    CutStep{next:(edge-x)/d,step:1.0/dyn_abs(d)}
+}
+
+// cap already accounts for the nearest solid. A negative result delegates
+// only rays leaving the quarry without a hit to the surrounding world.
+@export("grid_quarry_cut")
+pub fn quarry_cut(h:[f32],w:i32,n:i32,x:f32,y:f32,z:f32,dx:f32,dy:f32,dz:f32,cap:f32) -> f32 {
+    if w<2 || n<2 || w.to_u64()*n.to_u64()!=h.len() {return -1.0}
+    let right=(w-1).to_f32()
+    let bottom=(n-1).to_f32()
+    if x<0.0 || x>right || z<0.0 || z>bottom {return -1.0}
+    let gap=cut_gap(h,w,n,x,y,z)
+    if gap<0.0 {return 0.0}
+    let a=cut_axis(x,dx)
+    let b=cut_axis(z,dz)
+    let c=cut_axis(x-z,dx-dz)
+    let t=0.0f32
+    while t<cap {
+        let end=minf(cap,minf(a.next,minf(b.next,c.next)))
+        let u=x+end*dx
+        let v=z+end*dz
+        if u< -0.0001 || v< -0.0001 || u>right+0.0001 || v>bottom+0.0001 {return -1.0}
+        let next=cut_gap(h,w,n,u,y+end*dy,v)
+        if next<0.0 {return t+(end-t)*(gap/(gap-next))}
+        t=end
+        gap=next
+        if a.next<=end {a.next+=a.step}
+        if b.next<=end {b.next+=b.step}
+        if c.next<=end {c.next+=c.step}
+    }
+    cap
+}
+
+test "quarry shot meets the ground before the next range sample, solid wins if nearer" {
+    let h=[2.0f32,2.0,2.0,2.0]
+    assert dyn_abs(quarry_cut(h,2,2,0.5,3.717,0.2,0.0,-1.0,0.0,90.0)-1.717)<0.0001
+    assert quarry_cut(h,2,2,0.5,3.717,0.2,0.0,-1.0,0.0,1.3)==1.3
+    assert quarry_cut(h,2,2,0.5,3.717,0.2,0.0,1.0,0.0,70.0)==70.0
+    assert quarry_cut(h,2,2,0.5,3.717,0.2,1.0,0.0,0.0,3.0)<0.0
+}
+test "a ridge on the diagonal blocks both directions inside one cell" {
+    let h=[1.0f32,0.0,0.0,1.0]
+    assert dyn_abs(quarry_cut(h,2,2,0.0,0.98,0.5,1.0,0.0,0.0,1.0)-0.48)<0.0001
+    assert dyn_abs(quarry_cut(h,2,2,1.0,0.98,0.5,-1.0,0.0,0.0,1.0)-0.48)<0.0001
+    assert quarry_cut(h,2,2,0.0,1.01,0.5,1.0,0.0,0.0,1.0)==1.0
+}
+test "quarry sight crosses cell corners and parallel grid lines" {
+    let h=[0.0f32,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0]
+    assert dyn_abs(quarry_cut(h,3,3,2.0,0.9,2.0,-1.0,0.0,-1.0,2.0)-0.9)<0.0001
+    assert dyn_abs(quarry_cut(h,3,3,1.0,0.9,0.0,0.0,0.0,1.0,2.0)-0.9)<0.0001
+    assert dyn_abs(quarry_cut(h,3,3,0.0,0.9,2.0,1.0,0.0,-1.0,2.0)-0.95)<0.0001
+}
+
+// Expose a darker core in the pale loose soil, surrounded by dry grit.
+@repr(C) pub struct QuarrySoilMark { fresh:u32, rim:u32, radius:f32 }
+@export("grid_quarry_soil_mark")
+pub fn quarry_soil_mark() -> QuarrySoilMark {
+    QuarrySoilMark{fresh:0x67472e,rim:0xc69968,radius:0.056}
+}

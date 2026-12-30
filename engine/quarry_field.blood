@@ -52,7 +52,7 @@ test "two enemies lie behind sandbags on the way, far enough from the start" {
 // The benchmark, its stills and its recording: a dry afternoon that stands still.
 @repr(C) pub struct QuarryTrial { warm: f32, run: f32, hour: f32, rain: f32, wet: f32, fog: f32 }
 @export("grid_quarry_trial")
-pub fn quarry_trial() -> QuarryTrial { QuarryTrial { warm: 4.0, run: 20.0, hour: 15.0, rain: 0.0, wet: 0.0, fog: 0.0 } }
+pub fn quarry_trial(night:bool) -> QuarryTrial { QuarryTrial { warm: 4.0, run: 20.0, hour: if night {21.3} else {15.0}, rain: 0.0, wet: 0.0, fog: 0.0 } }
 
 // ---- cover, wrecks and craters ----
 // 0 sandbags, 1 concrete; a negative kind ends the list.

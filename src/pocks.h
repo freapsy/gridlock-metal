@@ -2,7 +2,7 @@
 // so lamps and sun shade it like a hollow without a cut in the wall.
 #pragma once
 struct Pocks {
-  enum { STONE, BRICK, SHEET, TIMBER, TAR, KINDS };
+  enum { STONE, BRICK, SHEET, TIMBER, TAR, EARTH, KINDS };
   static const int MOST = 400, SHAPES = 3;
   struct Pock {
     vec3 p, n;
@@ -16,11 +16,12 @@ struct Pocks {
   static int of(int sf) { return sf == SF_METAL ? SHEET : sf == SF_WOOD ? TIMBER : sf == SF_BRICK ? BRICK : sf == SF_ASPHALT ? TAR : STONE; }
   static void bowl(MB &m, int kind, Rng r) {  // radius 1, facing +y
     struct Zone { float r, lean; Finish f; };
-    static const unsigned FRESH[KINDS] = {0xb4aea2, 0xa8806c, 0xa9acb0, 0xc39a66, 0x5c5953};
+    static const unsigned FRESH[KINDS] = {0xb4aea2, 0xa8806c, 0xa9acb0, 0xc39a66, 0x5c5953, bloodCall<grid_quarry_soil_mark>().fresh};
     const bool sheet = kind == SHEET, wood = kind == TIMBER;
     const Mat ma = sheet ? M_METAL : M_PLAIN;
     const vec3 c = rgb(FRESH[kind]);
-    const Finish raw = S(c, ma, sheet ? .38f : .95f), dusty = S(lerp(c, vec3{.62f, .59f, .54f}, sheet ? 0.f : .35f), ma, sheet ? .5f : .95f), dark = S(0x0b0a09, M_PLAIN, 1.f);
+    const vec3 powder = kind == EARTH ? rgb(bloodCall<grid_quarry_soil_mark>().rim) : vec3{.62f, .59f, .54f};
+    const Finish raw = S(c, ma, sheet ? .38f : .95f), dusty = S(lerp(c, powder, sheet ? 0.f : .35f), ma, sheet ? .5f : .95f), dark = S(0x0b0a09, M_PLAIN, 1.f);
     const Zone z[] = {{sheet ? .52f : .20f, 0, dark}, {sheet ? .60f : .30f, .9f, sheet ? raw : S(c * .35f, ma, .95f)}, {sheet ? .80f : .58f, sheet ? -.5f : .55f, raw}, {sheet ? 1.f : .86f, sheet ? -.15f : .75f, dusty}, {1.f, .95f, dusty}};
     const int SEG = 24, Z = sheet ? 4 : 5;
     float ragged[SEG];
@@ -43,11 +44,11 @@ struct Pocks {
       last = at;
     }
   }
-  void add(vec3 p, vec3 n, int sf) {
+  void add(vec3 p, vec3 n, int sf, bool earth=false) {
     if (fx.past || sf == SF_GRASS || sf == SF_DIRT || sf == SF_WATER) return;
     Rng &r = fx.r;
-    static const float R_[KINDS] = {.040f, .036f, .011f, .016f, .028f};
-    const int k = of(sf);
+    static const float R_[KINDS] = {.040f, .036f, .011f, .016f, .028f, bloodCall<grid_quarry_soil_mark>().radius};
+    const int k = earth ? EARTH : of(sf);
     ring[made++ % MOST] = {p, n, R_[k] * r.r(.75f, 1.25f), k == TIMBER ? 0.f : r.r(0, 6.28f), gTime, k, r.i(SHAPES)};
   }
   void draw(const View &v) {
