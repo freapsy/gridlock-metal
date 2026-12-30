@@ -19690,7 +19690,7 @@ struct Kit {
     float r = i >= 0 && j >= 0 && i < NjLand::PX && j < NjLand::PZ ? njLand().rut[j * NjLand::PX + i] : 99;
     if (pitInfantry()) {
       static const float grain = bloodCall<grid_quarry_grain>().soil;
-      const auto soil = bloodCall<grid_quarry_soil>(n.y, q, landNoise(p.x * grain, p.z * grain));
+      const auto soil = bloodCall<grid_quarry_soil>(n.y, q, landNoise(p.x * grain, p.z * grain), p.x - WarField::CX, p.z - WarField::CZ);
       return S(__builtin_bit_cast(vec3, soil.color), M_ROCK, soil.rough, 0, soil.tag * SAND);
     }
     if (r < 5.2f && n.y > .5f) return S(lerp(rgb(0x5c4026), rgb(0x7c5a36), smooth(2.6f, 5.2f, r)) * (.96f + .1f * q), M_ROCK, .9f, 0, SAND);
@@ -20096,9 +20096,18 @@ struct Kit {
     float a = std::max(t.x0, PIT_X0), b = std::min(t.x1, PIT_X1), c = std::max(t.z0, PIT_Z0), d = std::min(t.z1, PIT_Z1);
     if (b - a < .5f || d - c < .5f) return;
     float g = fine ? 1.f : 6.f;
-    ground_mesh(
-        a, b, c, d, std::max(1, (int)roundf((b - a) / g)), std::max(1, (int)roundf((d - c) / g)),
-        [](float x, float z) { return njLand().pitY(std::min(x, PIT_X1 - .01f), std::min(z, PIT_Z1 - .01f)); }, dirt);
+    auto height = [](float x, float z) { return njLand().pitY(std::min(x, PIT_X1 - .01f), std::min(z, PIT_Z1 - .01f)); };
+    std::function<bool(float, float)> skip;
+    if (fine && pitInfantry()) {
+      const auto q = bloodCall<grid_quarry_bake>();
+      float x0 = std::max(a, WarField::CX + q.x0), x1 = std::min(b, WarField::CX + q.x1);
+      float z0 = std::max(c, WarField::CZ + q.z0), z1 = std::min(d, WarField::CZ + q.z1);
+      if (x1 > x0 && z1 > z0) {
+        skip = [=](float x, float z) { return x >= x0 && x < x1 && z >= z0 && z < z1; };
+        ground_mesh(x0, x1, z0, z1, (int)roundf(x1 - x0) * q.steps, (int)roundf(z1 - z0) * q.steps, height, dirt);
+      }
+    }
+    ground_mesh(a, b, c, d, std::max(1, (int)roundf((b - a) / g)), std::max(1, (int)roundf((d - c) / g)), height, dirt, skip);
     const auto mode = pitMode();
     if (pitInfantry()) {  // works, rock face and gravel as engine/quarry_field.blood places them
       MB m = mb();

@@ -244,12 +244,15 @@ priv fn mill_hall(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng) needs {G
 priv fn mill_lane(mut m:Builder,mut out:[Command]) needs {Geometry} {
     let steel=pit_iron(0x46525au32)
     let soot=pit_iron(0x272627u32)
-    let paint=finish(0xde9b32u32,0,0.91,0.0,0.0)
+    let paint=finish(0xffb543u32,19,0.91,0.0,0.0)
+    let sign=finish(0xde9b32u32,0,0.91,0.0,0.0)
     let seed=gridlock.rng_seed(2504u32)
+    // Dusty, worn topping over the industrial slabs. The channel just inside
+    // either threshold catches grit from the unpaved approaches.
     for i in 0i32..4i32 {
         let x=16.5+3.0*i.to_f32()
         for j in 0i32..4i32 {
-            m.st=c_tint(finish(0x827b70u32,0,1.0,0.0,0.0),draw(mut seed,0.93,1.04,false))
+            m.st=c_tint(finish(0xa19788u32,19,0.98,0.0,0.0),draw(mut seed,0.94,1.05,false))
             mb_box(mut m,mut out,v(x,-0.032,-4.75+2.5*j.to_f32()),v(1.495,0.044,1.245),0)
         }
     }
@@ -263,10 +266,32 @@ priv fn mill_lane(mut m:Builder,mut out:[Command]) needs {Geometry} {
             if k%3==0 {
                 pit_bar(mut m,mut out,v(x-s*0.12,0.02,t),v(x-s*0.38,0.02,t+0.24),0.065,0.004)
             }
-            for h in [-0.11f32,0.11] {
-                m.st=finish(0x69655du32,0,0.97,0.0,0.0)
-                mb_box(mut m,mut out,v(22.0+1.12*s+h+0.018*t,0.014,t),v(0.082,0.002,draw(mut seed,0.14,0.32,false)),0)
+            // Broken, angled blocks of tread scuffing the concrete.
+            let lane=22.0+1.12*s+0.018*t
+            for h in [-1.0f32,1.0] {
+                for j in 0i32..2i32 {
+                    if draw(mut seed,0.0,1.0,false)<0.44 {continue}
+                    let a=t+0.29*j.to_f32()-0.15+draw(mut seed,-0.03,0.03,false)
+                    let tip=lane+h*draw(mut seed,0.12,0.18,false)
+                    let tail=lane+h*draw(mut seed,0.01,0.05,false)
+                    let w=draw(mut seed,0.03,0.079,false)
+                    m.st=c_tint(finish(0x6d655bu32,19,0.98,0.0,0.0),draw(mut seed,0.84,1.15,false))
+                    let l=if h>0.0 {tail} else {tip}
+                    let r=if h>0.0 {tip} else {tail}
+                    mb_quad(mut m,mut out,v(l,0.015,a),v(l,0.015,a+w),v(r,0.015,a+w+h*0.08),v(r,0.015,a+h*0.08))
+                }
             }
+        }
+        let drain=z-0.33*s
+        m.st=soot
+        mb_box(mut m,mut out,v(22.0,0.017,drain),v(1.95,0.004,0.107),0)
+        m.st=steel
+        for e in [-1.0f32,1.0] {
+            mb_box(mut m,mut out,v(22.0,0.023,drain+e*0.093),v(1.95,0.004,0.013),0)
+        }
+        for j in 0i32..44i32 {
+            m.st=if j%10==0 {mill_frame()} else {steel}
+            mb_box(mut m,mut out,v(20.0865+0.089*j.to_f32(),0.022,drain),v(0.017,0.004,0.079),0)
         }
         for j in 0i32..8i32 {
             m.st=paint
@@ -280,7 +305,7 @@ priv fn mill_lane(mut m:Builder,mut out:[Command]) needs {Geometry} {
             mb_box(mut m,mut out,v(edge,1.9,z),v(0.098,1.92,0.085),0)
             for j in 0i32..6i32 {
                 let y=0.15+0.255*j.to_f32()
-                m.st=paint
+                m.st=sign
                 pit_bar(mut m,mut out,v(edge-0.085*u,y,z-0.091*s),v(edge+0.085*u,y+0.145,z-0.091*s),0.009,0.054)
             }
             m.st=steel
@@ -316,7 +341,7 @@ priv fn mill_lane(mut m:Builder,mut out:[Command]) needs {Geometry} {
             m.st=soot
             mb_box(mut m,mut out,v(18.17,2.23+0.06*j.to_f32(),z-s*0.36),v(0.31,0.014,0.016),0)
         }
-        m.st=paint
+        m.st=sign
         mb_box(mut m,mut out,v(18.14,1.9,z-s*0.36),v(0.146,0.076,0.012),0)
     }
 }

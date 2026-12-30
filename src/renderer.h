@@ -1430,7 +1430,7 @@ void main(){
       float tread=abs(lane)-1.12;
       float track=(1.-smoothstep(.15,.26,abs(tread)))*smoothstep(.39,.66,mid*.4+big*.6);
       float blocks=smoothstep(.22,.35,abs(fract(p.y*6.8+abs(tread)*3.1)-.5));
-      alb*=1.-track*(.072+.102*blocks*(1.-far));
+      alb*=vC.a*(1.-track*(.072+.102*blocks*(1.-far)));  // baked vertex response from Blood
       rough=.94;
       if(hi) N=relief(N,p,(mix(b.rg,d.rg,gravel)*2.-1.)*1.68*(1.-far));
     }

@@ -1,0 +1,65 @@
+namespace gridlock
+
+// Static soil response, evaluated only as terrain tiles are made. Integer limits
+// preserve the metre triangles used for trajectories. No separate decal layer.
+@repr(C) pub struct QuarryBake { x0:f32, x1:f32, z0:f32, z1:f32, steps:i32 }
+@export("grid_quarry_bake")
+pub fn quarry_bake() -> QuarryBake {yard_bounds()}
+priv fn yard_bounds() -> QuarryBake {QuarryBake{x0:6.0,x1:40.0,z0:-31.0,z1:11.0,steps:5}}
+
+// Two falloffs: a tight contact at the footprint, then less sky near a tall wall.
+// Use the strongest contact, so splitting a wall into pieces adds no dark seams.
+priv fn yard_contact(x:f32,z:f32,q:QuarrySolid,round:bool) -> f32 needs {Math} {
+    if q.low>0.0 {return 0.0}
+    let dx=dyn_abs(x-q.x)
+    let dz=dyn_abs(z-q.z)
+    let reach=minf(2.4,minf(0.44+q.high*0.47,0.46+2.0*maxf(q.w,q.d)))
+    let u=maxf(0.0,dx-q.w)
+    let v=maxf(0.0,dz-q.d)
+    if u>=reach || v>=reach {return 0.0}
+    let d=if round {maxf(0.0,Math.sqrt(dx*dx+dz*dz)-q.w)} else {Math.sqrt(u*u+v*v)}
+    let rim=1.0/(1.0+9.0*d)
+    (0.63*rim+0.29*smooth(reach,0.0,d))*smooth(reach,reach*0.65,d)*minf(1.0,0.56+q.high*0.65)
+}
+
+priv fn yard_ground(x:f32,z:f32,detail:f32) -> f32 needs {Math} {
+    let b=yard_bounds()
+    let border=minf(minf(x-b.x0,b.x1-x),minf(z-b.z0,b.z1-z))
+    if border<=0.0 {return 1.0}
+    let shade=0.0f32
+    if z> -8.7 {
+        for i in 0i32..MILL_PARTS {shade=maxf(shade,yard_contact(x,z,quarry_mill(i),i==7 || i==8))}
+    }
+    if z< -7.0 && z> -16.0 {
+        for i in 0i32..DOCK_PARTS {shade=maxf(shade,yard_contact(x,z,quarry_dock(i),false))}
+    }
+    if z< -13.1 {
+        for i in 0i32..47i32 {shade=maxf(shade,yard_contact(x,z,quarry_pump(i),false))}
+    }
+    // A loader ran straight from the mill, then turned east around the barrier.
+    // The tight tracks line up with the surviving prints in the sand.
+    let noise=detail-0.5
+    let dist=dyn_abs(x-22.0-0.13*Math.sin(0.47*z)-0.07*noise)
+    let lane=dyn_abs(dist-1.12)
+    let straight=smooth(-22.0,-17.0,z)*smooth(9.7,5.0,z)
+    let rut=straight*(0.31*smooth(0.33,0.09,lane)+0.13*smooth(0.84,0.19,lane))
+    let dx=minf(x-28.0,0.0)
+    let dz=minf(z+6.6,0.0)
+    let arc=dyn_abs(Math.sqrt(dx*dx+dz*dz)-6.0+0.12*Math.sin(0.8*x)+0.11*noise)
+    let bend=smooth(-6.6,-10.0,z)*smooth(21.3,25.0,x)*smooth(34.0,29.0,x)
+    rut=maxf(rut,bend*(0.29*smooth(0.42,0.09,dyn_abs(arc-1.12))+0.12*smooth(1.91,1.08,arc)))
+    let wear=clamp(0.87-0.75*noise+0.11*Math.sin(2.3*z+0.77*x),0.32,1.1)
+    let soil=clamp((0.89+0.41*noise)*(1.0-shade)*(1.0-rut*wear),0.14,1.0)
+    1.0+(soil-1.0)*smooth(0.0,2.4,border)
+}
+
+test "mill foundations, loaded ramps and yard tracks leave contact without painting the open gates" {
+    provide {Math} {
+        assert yard_ground(19.03,-12.1,0.5)<0.48
+        assert yard_ground(24.68,-9.6,0.5)<0.37
+        assert yard_ground(22.0,-18.96,0.5)>0.8
+        assert yard_ground(20.96,-11.4,0.5)<yard_ground(22.0,-11.4,0.5)-0.22
+        assert yard_ground(29.35,-5.13,0.5)<yard_ground(31.3,-5.13,0.5)-0.25
+        assert yard_ground(22.0,11.0,0.5)==1.0 && yard_ground(42.0,-11.4,0.5)==1.0
+    }
+}
