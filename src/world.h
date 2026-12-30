@@ -2191,12 +2191,31 @@ struct World {
     relist();
     version++;
   }
-  void enlist(int i) {  // into the cells it reaches
+  void enlist(int i, Tile *owner=nullptr) {  // into the cells it reaches
     const Solid &s = sol[i];
     vec2 r = s.reach();
     int a0 = cx(s.cx - r.x - PAD), a1 = cx(s.cx + r.x + PAD), b0 = cz(s.cz - r.y - PAD), b1 = cz(s.cz + r.y + PAD);
     for (int b = b0; b <= b1; b++)
-      for (int a = a0; a <= a1; a++) cell[b * GX + a].push_back(i);
+      for (int a = a0; a <= a1; a++) {
+        const int id=b*GX+a;
+        cell[id].push_back(i);
+        if (owner) {
+          auto &ids=owner->solidCells;
+          if (std::find(ids.begin(),ids.end(),id)==ids.end()) ids.push_back(id);
+        }
+      }
+  }
+  void moveBox(int i, float x, float z, float hx, float hz, float yaw) {
+    auto &s=sol[i];
+    if (s.cx==x && s.cz==z && s.hx==hx && s.hz==hz && s.cs==cosf(yaw) && s.sn==sinf(yaw)) return;
+    const vec2 r=s.reach();
+    for (int b=cz(s.cz-r.y-PAD); b<=cz(s.cz+r.y+PAD); ++b)
+      for (int a=cx(s.cx-r.x-PAD); a<=cx(s.cx+r.x+PAD); ++a) {
+        auto &c=cell[b*GX+a];
+        c.erase(std::remove(c.begin(),c.end(),i),c.end());
+      }
+    s.cx=x; s.cz=z; s.hx=hx; s.hz=hz; s.cs=cosf(yaw); s.sn=sinf(yaw);
+    enlist(i,tile[s.tile].get());
   }
   template <class F>
   static void eachCellOf(const Rail &r, std::vector<std::vector<int>> &g, F &&f) {

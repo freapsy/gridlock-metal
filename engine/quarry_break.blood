@@ -6,10 +6,11 @@ namespace gridlock
 @derive(Copy) @repr(C) pub struct QuarryStone {
     x:f32=0.0, y:f32=0.0, z:f32=0.0, vx:f32=0.0, vy:f32=0.0, vz:f32=0.0,
     roll:f32=0.0, turn:f32=0.0, spin:f32=0.0, wait:f32=0.0, floor:f32=0.0,
-    free:bool=false, rest:bool=false, puff:bool=false, taps:i32=0, size:f32=1.0
+    free:bool=false, rest:bool=false, puff:bool=false, taps:i32=0, size:f32=1.0,
+    model:i32= -1, thud:f32=0.0
 }
 @repr(C) pub struct QuarryWall {
-    pieces:[QuarryStone;40]=[QuarryStone{};40], loose:i32=0, moving:i32=0, changed:bool=false
+    pieces:[QuarryStone;120]=[QuarryStone{};120], loose:i32=0, moving:i32=0, changed:bool=false
 }
 @export("grid_quarry_panel")
 pub fn quarry_panel(i:i32) -> QuarrySolid {
@@ -26,7 +27,9 @@ pub fn quarry_rebuild(mut wall:QuarryWall) {
     wall.changed=true
     for i in 0i32..40i32 {
         let q=quarry_panel(i)
-        wall.pieces[i.to_u64()]=QuarryStone{x:q.x,y:(q.high+q.low)*0.5,z:q.z}
+        wall.pieces[i.to_u64()]=QuarryStone{x:q.x,y:(q.high+q.low)*0.5,z:q.z,model:i}
+        wall.pieces[(i+40).to_u64()]=QuarryStone{}
+        wall.pieces[(i+80).to_u64()]=QuarryStone{}
     }
 }
 priv fn shard_var(i:i32) -> f32 { ((i*179+31)%101).to_f32()*0.01 }
@@ -38,7 +41,7 @@ priv fn quarry_drop(mut wall:QuarryWall,i:i32,hot:f32,dx:f32,dz:f32,lag:f32) {
     q.rest=false
     // At the point of impact concrete crumbles. The neighbouring course
     // comes down in large slabs. Eject the core well clear of the wall.
-    q.size=if hot>0.16 {0.37+0.32*v} else {0.82+0.17*v}
+    q.size=if hot>0.16 {0.56+0.28*v} else {0.94+0.15*v}
     q.vx=dx*hot*2.15+(v-0.5)*2.65
     q.vz=side*((3.0+5.3*shard_var(i*13))*hot+1.18+v*1.46)
     q.vy=hot*(2.44+v*4.85)
@@ -46,8 +49,35 @@ priv fn quarry_drop(mut wall:QuarryWall,i:i32,hot:f32,dx:f32,dz:f32,lag:f32) {
     q.spin=(1.0+hot*4.9)*(v*1.2+0.6)*(if i%2==0 {1.0} else {-1.0})
     wall.pieces[i.to_u64()]=q
     wall.loose+=1
-    wall.moving+=1
-    wall.changed=true
+    // Two splinters travel independently. No extra physics slots or effects
+    // for gravel that is too small to impede movement.
+    for k in 1i32..3i32 {
+        let chip=q
+        let w=shard_var(i*19+k*7)
+        let sign=if k==1 {1.0f32} else {-1.0f32}
+        chip.model= -1
+        chip.x+=0.19*sign
+        chip.y+=0.12*sign
+        chip.size=if k==1 {0.35+0.22*w} else {0.16+0.19*w}
+        chip.vx+=sign*(0.62+1.6*w+hot*2.7)
+        chip.vy+=w*(0.8+hot*2.0)
+        chip.vz+=side*sign*(1.1+w*1.7)
+        chip.spin*= -sign*(2.5+w)
+        wall.pieces[(i+k*40).to_u64()]=chip
+    }
+    wall.moving+=3
+}
+// Reuse the casting's collision slot only when a substantial slab comes to rest.
+@export("grid_quarry_footprint")
+pub fn quarry_footprint(i:i32,p:QuarryStone) -> QuarrySolid {
+    let q=quarry_panel(i)
+    if !p.free || p.wait>0.0 {return q}
+    if p.rest && p.size>=0.68 {
+        return QuarrySolid{x:p.x,z:p.z,w:0.233*p.size,d:0.166*p.size,
+            low:p.y-0.16*p.size,high:p.y+0.15*p.size,steel:false}
+    }
+    q.high=q.low-1000.0
+    q
 }
 @export("grid_quarry_fracture")
 pub fn quarry_fracture(mut wall:QuarryWall,x:f32,y:f32,z:f32,power:f32) -> i32 needs {Math} {
@@ -90,49 +120,93 @@ pub fn quarry_fall(mut wall:QuarryWall,dt:f32) needs {Math} {
     while remaining>0.0 {
         let h=minf(remaining,0.008333333)
         remaining-=h
-        for i in 0u64..40u64 {
+        for i in 0u64..120u64 {
             let q=wall.pieces[i]
             if !q.free || q.rest {continue}
+            let release=q.wait>=0.0 && q.model<40
             q.wait-=h
             if q.wait<=0.0 {
-                if q.wait> -h {q.puff=true}
+                if release {
+                    q.model=40+((i*7+i/40*3)%12).to_i32()
+                    if i<40 {
+                        q.puff=true
+                        wall.changed=true
+                    }
+                }
                 q.vy-=9.81*h
                 q.x+=q.vx*h
                 q.y+=q.vy*h
                 q.z+=q.vz*h
                 q.roll+=q.spin*h
                 q.turn+=q.spin*h*0.53
+                // Torque toward the nearest broad face as a slab loses energy.
+                // Avoid snapping the last quarter turn when it goes to sleep.
+                if q.taps>0 {
+                    let error=Math.atan2(Math.sin(2.0*q.roll),Math.cos(2.0*q.roll))*0.5
+                    q.roll-=error*minf(1.0,12.5*h)
+                }
                 let base=q.floor
                 for j in 0u64..40u64 {
                     let p=wall.pieces[j]
-                    if !p.rest {continue}
+                    if j==i || !p.free || p.wait>0.0 {continue}
                     let dx=q.x-p.x
                     let dz=q.z-p.z
-                    let r=0.25*(p.size+q.size)
+                    let r=0.222*(p.size+q.size)
                     let d2=dx*dx+dz*dz
-                    if d2<r*r && q.y>=p.y && q.y<p.y+r*1.3 {
+                    if d2>=r*r || q.y>p.y+r*1.43 || q.y<p.y-r {continue}
+                    if !p.rest {
+                        // Process each pair of heavy fragments once. Friction
+                        // and the small restitution suppress repeated rebounds.
+                        if i>=40 || j<=i || q.wait> -0.07 || p.wait> -0.07 {continue}
+                        let dy=q.y-p.y
+                        let d=Math.sqrt(d2+dy*dy+0.00001)
+                        if d>=r {continue}
+                        let dp=(dx*(q.vx-p.vx)+dy*(q.vy-p.vy)+dz*(q.vz-p.vz))/d
+                        if dp>=0.0 {continue}
+                        let a=q.size*q.size*q.size
+                        let b=p.size*p.size*p.size
+                        let force= -1.15*dp/((a+b)*d)
+                        q.vx+=dx*force*b
+                        q.vy+=dy*force*b
+                        q.vz+=dz*force*b
+                        p.vx-=dx*force*a
+                        p.vy-=dy*force*a
+                        p.vz-=dz*force*a
+                        wall.pieces[j]=p
+                    } else if q.y<p.y {
+                        let d=Math.sqrt(d2+0.00001)
+                        let push=minf(r-d,h*2.0)/d
+                        q.x+=dx*push
+                        q.z+=dz*push
+                    } else {
                         // A block that lands off centre slides down the pile.
                         // Do not snap a block that has already passed to the top.
                         let d=Math.sqrt(d2+0.0001)
                         let slide=minf(1.0,(r-d)*6.0)*h*20.0/d
                         q.vx+=dx*slide
                         q.vz+=dz*slide
-                        base=maxf(base,p.y+p.size*0.23)
+                        base=maxf(base,p.y+p.size*0.143)
                     }
                 }
                 let s=Math.sin(q.roll)
                 let c=Math.cos(q.roll)
-                let low=base+q.size*(0.268*Math.sqrt(c*c)+0.213*Math.sqrt(s*s))
+                let low=base+q.size*(0.157*Math.sqrt(c*c)+0.222*Math.sqrt(s*s))
                 if q.y<low && q.vy<0.0 {
-                    if q.vy< -2.0 {q.puff=true}
+                    if q.vy< -2.0 && i<40 {
+                        q.puff=true
+                        if q.taps==0 && i%3==0 {q.thud=minf(0.61, -q.vy*0.078*q.size)}
+                    }
                     q.y=low
                     q.vy*= -0.24
                     q.vx*=0.54
                     q.vz*=0.54
                     q.spin*=0.52
                     q.taps+=1
-                    if (q.vy<0.28 && (base==q.floor || q.vx*q.vx+q.vz*q.vz<0.08)) || q.taps>=8 {
+                    if (q.vy<0.28 && q.vx*q.vx+q.vz*q.vz<0.09) || q.taps>=8 {
+                        q.roll=(if c<0.0 {3.14159265f32} else {0.0f32})+clamp(s*c,-0.13,0.13)
+                        q.y=base+0.156*q.size
                         q.rest=true
+                        if i<40 {wall.changed=true}
                         wall.moving-=1
                     }
                 }
@@ -146,7 +220,7 @@ pub fn quarry_fall(mut wall:QuarryWall,dt:f32) needs {Math} {
 }
 @export("grid_quarry_dust")
 pub fn quarry_dust(landed:bool) -> QuarryDust {
-    QuarryDust{haze:if landed {2} else {4},grit:if landed {3} else {9},
+    QuarryDust{haze:if landed {1} else {3},grit:if landed {3} else {7},
         radius:if landed {0.19} else {0.32},drift:0.36,up:0.53,speed:if landed {0.7} else {2.3},
         life:if landed {1.2} else {2.4},alpha:if landed {0.22} else {0.26},r:0.77,g:0.66,b:0.51}
 }
@@ -159,9 +233,9 @@ pub fn quarry_throw(t:f32,x:f32,z:f32) -> QuarryThrow needs {Math} {
     let target=route_bearing(-0.99,14.7-x,maxf(3.2,z-31.4)* -1.0)
     yaw=mix(yaw,target,forward)
     yaw=mix(yaw,-1.58,smooth(6.5,7.8,t))
-    yaw+=0.64*smooth(8.7,9.7,t)+2.46*smooth(10.0,12.6,t)+0.49*smooth(13.5,15.2,t)+1.4*smooth(16.1,18.3,t)
+    yaw+=0.59*smooth(8.25,9.2,t)+2.44*smooth(9.4,11.8,t)+0.74*smooth(13.0,14.4,t)+1.98*smooth(15.0,17.4,t)+0.58*smooth(17.5,19.5,t)
     let pitch= -0.02-0.045*turn+0.155*smooth(1.95,2.88,t)+0.24*smooth(5.3,6.65,t)-0.33*smooth(7.5,8.7,t)
-    pitch+=0.24*smooth(10.5,12.8,t)-0.36*smooth(15.0,17.2,t)
+    pitch+=0.34*smooth(9.7,11.95,t)-0.31*smooth(13.5,15.5,t)-0.12*smooth(15.7,17.3,t)+0.10*smooth(17.6,19.1,t)
     QuarryThrow{yaw:yaw,pitch:pitch,toss:t>=1.35 && t<1.53,walk:t>2.65 && t<11.0 && z>27.5}
 }
 test "a blast removes only nearby panels and unsupported stone, then goes to sleep" {
@@ -172,14 +246,48 @@ test "a blast removes only nearby panels and unsupported stone, then goes to sle
         let n=quarry_fracture(mut wall,14.6,0.1,32.9,0.74)
         assert n>6 && n<40 && wall.pieces[5].free && !wall.pieces[0].free
         assert quarry_fracture(mut wall,14.6,0.1,32.9,0.74)==0
+        assert wall.moving==n*3 && quarry_footprint(5,wall.pieces[5]).high>0.0
         for k in 0i32..300i32 {quarry_fall(mut wall,0.01667)}
         assert wall.moving==0 && wall.loose==n
-        for i in 0u64..40u64 {
+        for i in 0u64..120u64 {
             let q=wall.pieces[i]
-            assert !q.free || (q.rest && q.y>0.0)
+            assert !q.free || (q.rest && q.y>0.0 && q.model>=40 && q.model<52)
+            if q.free && i<40 && q.size>=0.68 {
+                let foot=quarry_footprint(i.to_i32(),q)
+                assert foot.x==q.x && foot.z==q.z && foot.low<q.y && foot.high>q.y
+            }
         }
         quarry_rebuild(mut wall)
-        assert wall.loose==0 && !wall.pieces[5].free
+        assert wall.loose==0 && !wall.pieces[5].free && wall.pieces[45].model<0
+    }
+}
+
+test "a second grenade during collapse does not duplicate debris or lose collisions" {
+    provide {Math} {
+        let wall=QuarryWall{}
+        quarry_rebuild(mut wall)
+        let n=quarry_fracture(mut wall,12.2,0.2,32.4,0.74)
+        quarry_fall(mut wall,0.075)
+        let more=quarry_fracture(mut wall,16.3,1.0,30.4,0.76)
+        assert n>0 && more>0 && wall.loose==n+more
+        let rested=0i32
+        for tick in 0i32..240i32 {
+            quarry_fall(mut wall,0.03333)
+            if wall.moving==0 {break}
+        }
+        for k in 0u64..120u64 {
+            let p=wall.pieces[k]
+            if !p.free {continue}
+            assert p.rest && p.y>0.0 && p.x> -20.0 && p.x<48.0 && p.z>0.0 && p.z<62.0
+            rested+=1
+        }
+        assert rested==3*(n+more) && wall.moving==0
+        quarry_rebuild(mut wall)
+        for k in 0u64..120u64 {
+            let p=wall.pieces[k]
+            assert !p.free && !p.rest && !p.puff && p.thud==0.0
+            assert (k<40 && p.model==k.to_i32()) || (k>=40 && p.model<0)
+        }
     }
 }
 

@@ -129,7 +129,9 @@ if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarryw
       return W.ray({WarField::CX+q.x,PIT_Y+(q.low+q.high)*.5f,WarField::CZ+q.z+1.5f},{0,0,-1},3,true);
     };
     const int stock=hero.nades;
-    float before=depth(5);
+    // Same column, above the rubble. At shin height a piece can block a ray.
+    constexpr int opening=17;
+    float before=depth(opening);
     int start=-1,peak=0;
     for (int i=0;i<1200;i++) {
       bool d[K_COUNT]={};
@@ -147,11 +149,40 @@ if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarryw
         if(!send(pixels)) return 4;
       } else if(!clip && (i==90 || i==217 || i==246 || i==260 || i==282 || i==327 || i==379 || i==436 || i==551 || i==690 || i==786 || i==1160)) png(dir+fmt("/blast%04d.png",i));
     }
-    float after=depth(5),end=depth(0);
+    float after=depth(opening),end=depth(0);
+    int debris=0,hits=0,stale=0,restored=0;
+    for (int k=0;k<40;++k) {
+      const auto &p=war.wall.pieces[k];
+      auto q=bloodCall<grid_quarry_footprint>(k,&p);
+      if (!p.rest || q.high<=q.low) continue;
+      ++debris;
+      const vec3 top{WarField::CX+p.x,PIT_Y+q.high,WarField::CZ+p.z};
+      int found=0;
+      W.near(top.x,top.z,.1f,[&](int,const Solid &s){
+        if (s.panel==k+1 && s.cx==top.x && s.cz==top.z && s.ya==top.y) ++found;
+        return false;
+      });
+      if (found==1 && W.ray(top+vec3{0,.08f,0},{0,-1,0},.2f,true)<.1f) ++hits;
+    }
     bool ok=before<2 && after>2 && end<2 && stock==hero.nades+1 && peak>0 && !war.wall.moving && start>120 && !hero.dead && hero.p.z-WarField::CZ<31;
     war.reset();
-    ok=ok && depth(5)<2 && !war.wall.loose;
-    fprintf(stderr,"%s breach frame %d, peak %d, ray %.2f -> %.2f, end %.2f, reset %.2f\n",ok?"ok":"FAIL",start,peak,before,after,end,depth(5));
+    for (int k=0;k<40;++k) {
+      const auto q=bloodCall<grid_quarry_panel>(k);
+      W.near(WarField::CX+q.x,WarField::CZ+q.z,.1f,[&](int,const Solid &s){
+        if (s.panel==k+1 && s.cx==WarField::CX+q.x && s.cz==WarField::CZ+q.z && s.ya==PIT_Y+q.high) ++restored;
+        return false;
+      });
+    }
+    for (int id=0;id<int(W.cell.size());++id) for(int i:W.cell[id]) {
+      const auto &s=W.sol[i];
+      if (!s.panel) continue;
+      const auto r=s.reach();
+      if (id%W.GX<W.cx(s.cx-r.x-W.PAD) || id%W.GX>W.cx(s.cx+r.x+W.PAD) ||
+          id/W.GX<W.cz(s.cz-r.y-W.PAD) || id/W.GX>W.cz(s.cz+r.y+W.PAD)) ++stale;
+    }
+    fprintf(stderr,"rubble rays %d/%d, restored %d/40, stale %d\n",hits,debris,restored,stale);
+    ok=ok && depth(opening)<2 && !war.wall.loose && debris>0 && hits==debris && restored==40 && !stale;
+    fprintf(stderr,"%s breach frame %d, peak %d, ray %.2f -> %.2f, end %.2f, reset %.2f\n",ok?"ok":"FAIL",start,peak,before,after,end,depth(opening));
     return ok?0:3;
   }
   if (fight) {

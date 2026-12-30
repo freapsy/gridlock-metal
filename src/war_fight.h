@@ -213,19 +213,30 @@ inline void War::begin(int team, Tank &k) {
 // in this cell, preserving their indices and the world broad phase.
 inline void War::syncWall() {
   const auto q=bloodCall<grid_quarry_panel>(5);
-  W.near(WarField::CX+q.x,WarField::CZ+q.z,6.f,[&](int i,const Solid &s){
-    if (!s.panel) return false;
-    const auto part=bloodCall<grid_quarry_panel>(s.panel-1);
-    auto &dst=W.sol[i];
-    dst.ya=dst.yb=wall.pieces[s.panel-1].free ? dst.y0-1000.f : PIT_Y+part.high;
+  std::vector<int> slots,cells;
+  W.near(WarField::CX+q.x,WarField::CZ+q.z,40.f,[&](int i,const Solid &s){
+    if (s.panel) slots.push_back(i);
     return false;
   });
-  if (wall.changed && wall.loose && !gWays.shut.empty()) {
-    // Only resample the cells under the castings, leave current paths intact.
-    for (const auto &p:wall.pieces) if(p.free) {
-      const int at=WarWays::cell({WarField::CX+p.x,PIT_Y,WarField::CZ+p.z});
-      for (int y=-1;y<=1;++y) for(int x=-1;x<=1;++x) gWays.sample(at+y*WarWays::NX+x);
-    }
+  // Finish the query before moving slots between spatial buckets.
+  for (int i:slots) {
+    auto &dst=W.sol[i];
+    const int k=dst.panel-1;
+    const auto &p=wall.pieces[k];
+    const auto part=bloodCall<grid_quarry_footprint>(k,&p);
+    const float x=WarField::CX+part.x,z=WarField::CZ+part.z;
+    if (dst.ya==PIT_Y+part.high && dst.cx==x && dst.cz==z && dst.hx==part.w && dst.hz==part.d) continue;
+    cells.push_back(WarWays::cell({dst.cx,PIT_Y,dst.cz}));
+    cells.push_back(WarWays::cell({x,PIT_Y,z}));
+    W.moveBox(i,x,z,part.w,part.d,p.rest ? -p.turn : 0.f);
+    dst.y0=PIT_Y+part.low;
+    dst.ya=dst.yb=PIT_Y+part.high;
+  }
+  if (!gWays.shut.empty()) {
+    std::sort(cells.begin(),cells.end());
+    cells.erase(std::unique(cells.begin(),cells.end()),cells.end());
+    for (int at:cells) for (int y=-1;y<=1;++y) for (int x=-1;x<=1;++x)
+      gWays.sample(at+y*WarWays::NX+x);
   }
   wall.changed=false;
   wallTiles=W.live;
@@ -236,9 +247,11 @@ inline void War::fallWall(float dt) {
   for (auto &p:wall.pieces)
     if (p.free && !p.rest) p.floor=terrainY(WarField::CX+p.x,WarField::CZ+p.z)-PIT_Y;
   bloodCall<grid_quarry_fall>(&wall,dt);
+  if (wall.changed) syncWall();
   for (auto &p:wall.pieces) if (p.puff) {
     p.puff=false;
     const vec3 at{WarField::CX+p.x,PIT_Y+p.y,WarField::CZ+p.z};
+    if (p.thud>0) {noiseAt(SX_THUD,at,p.thud,1.22f-.43f*p.size); p.thud=0;}
     const auto q=bloodCall<grid_quarry_dust>(p.taps!=0);
     const vec3 tint{q.r,q.g,q.b};
     fx.burst(at,{q.drift,q.up,0},q.haze,q.speed,tint,q.alpha,q.radius,Fx::VAPOUR,0,q.life);

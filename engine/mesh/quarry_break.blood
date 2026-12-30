@@ -8,14 +8,58 @@ priv fn quarry_corner(x:i32,y:i32,front:bool) -> V3 {
     let dy=if y==0 || y==4 || (x<=4 && y==2) {0.0f32} else {((x*53+y*31+n)%83).to_f32()*0.0026-0.105}
     v(x.to_f32()*0.66+dx,y.to_f32()*0.59+dy,if front {0.235} else {-0.235})
 }
+// A cast outer face, a ragged wider shear line, then a smaller core.
+// The two flat faces can both serve as a resting plane.
+priv fn quarry_slab(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng,i:i32) needs {Geometry} {
+    let rim=[[zero();7];3]
+    let shell=finish(if i%2==0 {0x998872u32} else {0xae9b81u32},14,0.94,0.0,0.0)
+    let core=finish(0xb9a68bu32,26,0.98,0.0,0.0)
+    for j in 0u64..7u64 {
+        let a=0.898*(j.to_f32()+draw(mut rng,-0.23,0.23,false))
+        let r=draw(mut rng,0.82,1.19,false)
+        let x=0.36*Geometry.cos(a)*r
+        let z=0.26*Geometry.sin(a)*r
+        let w=draw(mut rng,0.51,0.98,false)
+        rim[0][j]=v(0.84*x,-0.155,0.86*z)
+        rim[1][j]=v(x,draw(mut rng,-0.09,0.10,false),z)
+        rim[2][j]=v(w*x+0.026,0.154,w*z)
+    }
+    for j in 0u64..7u64 {
+        let k=(j+1)%7
+        for n in 0u64..2u64 {
+            m.st=c_tint(core,draw(mut rng,0.65,1.14,false))
+            mb_quad(mut m,mut out,rim[n][j],rim[n+1][j],rim[n+1][k],rim[n][k])
+        }
+        m.st=shell
+        mb_quad(mut m,mut out,rim[0][k],v(0.0,-0.155,0.0),rim[0][j],blend(rim[0][j],rim[0][k],0.5))
+        m.st=c_tint(core,draw(mut rng,0.93,1.08,false))
+        mb_quad(mut m,mut out,rim[2][j],v(0.04,0.165,0.0),rim[2][k],blend(rim[2][j],rim[2][k],0.5))
+        for n in 0i32..2i32 {
+            let p=blend(rim[1][j],rim[1][k],draw(mut rng,0.06,0.94,false))
+            let w=draw(mut rng,0.012,0.036,false)
+            m.st=c_tint(shell,draw(mut rng,0.51,1.02,false))
+            mb_cyl(mut m,mut out,sub(p,v(w,0.0,0.0)),add(p,v(w,w,0.0)),w,w*0.52,4,true)
+        }
+    }
+    if i%4==0 {
+        m.st=finish(0x71442fu32,3,0.74,0.0,0.0)
+        mb_cyl(mut m,mut out,v(0.06,0.01,0.0),v(0.405,0.06,0.02),0.012,0.012,6,true)
+        mb_cyl(mut m,mut out,v(0.405,0.06,0.02),v(0.485,0.12,0.03),0.012,0.009,6,true)
+    }
+}
 @export("grid_quarry_cast")
 pub fn quarry_cast(mut out:[Command],mut state:u32,seed:u32,mode:i32,mut placement:Placement,i:i32) -> i32 needs {Geometry} {
     let m=Builder{st:placement.st,xf:placement.xf,count:0}
     let rng=gridlock.rng_seed(seed)
+    if i>=40 {
+        quarry_slab(mut m,mut out,mut rng,i)
+        state=rng.s
+        return mb_count(m,out)
+    }
     let col=if i<24 {i%12} else {4+i%8}
     let row=if i<24 {i/12} else {2+(i-24)/8}
     let origin=v((col.to_f32()+0.5)*0.66,(row.to_f32()+0.5)*0.59,0.0)
-    let ring=[[zero();4];2]
+    let ring=[[zero();4];3]
     let tone=if col<4 {0x998872u32} else if col<8 {0xafa08b} else {0x9d8b75}
     let skin=c_tint(finish(tone,14,0.93,0.0,0.0),if row==0 {0.72} else {1.0})
     for side in 0u64..2u64 {
@@ -23,6 +67,12 @@ pub fn quarry_cast(mut out:[Command],mut state:u32,seed:u32,mode:i32,mut placeme
             let x=if j==1 || j==2 {col+1} else {col}
             let y=if j>=2 {row+1} else {row}
             ring[side][j]=sub(quarry_corner(x,y,side==0),origin)
+            if side==1 {
+                let p=blend(ring[0][j],ring[1][j],0.5)
+                if x%4!=0 {p.x+=((x*41+y*29)%17).to_f32()*0.018-0.144}
+                if y>0 && y<4 && !(x<=4 && y==2) {p.y+=((x*19+y*13)%17).to_f32()*0.014-0.112}
+                ring[2][j]=p
+            }
         }
     }
     let a=ring[0]
@@ -33,13 +83,14 @@ pub fn quarry_cast(mut out:[Command],mut state:u32,seed:u32,mode:i32,mut placeme
     for j in 0u64..4u64 {
         let k=(j+1)%4
         m.st=if j==2 && (row==3 || (row==1 && col<4)) {skin} else {finish(0xb9a68bu32,26,0.98,0.0,0.0)}
-        mb_quad(mut m,mut out,a[j],b[j],b[k],a[k])
+        mb_quad(mut m,mut out,a[j],ring[2][j],ring[2][k],a[k])
+        mb_quad(mut m,mut out,ring[2][j],b[j],b[k],ring[2][k])
         // Freshly exposed gravel at the fracture.
         for n in 0i32..5i32 {
-            let p=blend(blend(a[j],a[k],draw(mut rng,0.12,0.88,false)),blend(b[j],b[k],0.5),draw(mut rng,0.18,0.82,false))
+            let p=blend(ring[2][j],ring[2][k],draw(mut rng,0.12,0.88,false))
             let r=draw(mut rng,0.014,0.043,false)
             m.st=c_tint(skin,draw(mut rng,0.62,1.25,false))
-            mb_box(mut m,mut out,p,v(r,r*0.73,r*0.61),0)
+            mb_cyl(mut m,mut out,p,add(p,v(r*0.36,r*0.52,r*0.61)),r,r*0.42,5,true)
         }
     }
     for side in [-1.0f32,1.0] {

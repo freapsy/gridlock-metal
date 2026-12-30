@@ -10,14 +10,15 @@ struct War {
   void drawWall() {
     static GpuMesh pieces[std::extent_v<decltype(wall.pieces)>];
     for (int i=0; i<int(std::size(wall.pieces)); ++i) {
-      auto &g=pieces[i];
+      const auto &p=wall.pieces[i];
+      if (p.model<0) continue;
+      auto &g=pieces[p.model];
       if (!g.n) {
         Mesh mesh;
         MB m(&mesh);
-        NightMesh::put<grid_quarry_cast>(m, 517u+i, i);
+        NightMesh::put<grid_quarry_cast>(m, 517u+p.model, p.model);
         g.upload(mesh);
       }
-      const auto &p=wall.pieces[i];
       const mat4 X=mTrans({WarField::CX+p.x,PIT_Y+p.y,WarField::CZ+p.z});
       const auto pose=X*mQuat(qmul(qaxis({0,1,0},p.turn),qaxis({1,0,0},p.roll)));
       R.inst(&g, p.wait>0 ? pose : pose*mScale(p.size), vec4{1,1,1,1});
