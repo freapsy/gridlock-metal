@@ -1,0 +1,44 @@
+namespace gridlock
+
+// Loading road through the classifier. Its walls, crates and headroom are
+// shared by the mesh, the navigation survey and the bullet queries.
+pub const MILL_PARTS:i32=19
+priv fn mill_site(x:f32,z:f32) -> bool {
+    quarry_within(x,z,0.0,33.0,-9.6,6.7)
+}
+priv fn mill_box(x:f32,z:f32,w:f32,d:f32,a:f32,b:f32,iron:bool) -> QuarrySolid {
+    QuarrySolid{x,z,w,d,low:a,high:b,steel:iron}
+}
+pub fn quarry_mill(i:i32) -> QuarrySolid {
+    if i<4 {
+        let left=i%2==0
+        return mill_box(if left {17.5} else {25.5},if i<2 {4.0} else {-6.0},if left {2.5} else {1.5},0.16,-0.26,4.0,false)
+    }
+    if i<6 {return mill_box(if i==4 {15.15} else {26.85},-1.0,0.15,4.9,-0.26,4.0,false)}
+    if i==6 {return mill_box(21.0,-1.0,6.06,5.08,4.0,7.65,true)}
+    if i<9 {return mill_box(29.35,if i==7 {1.7} else {-3.15},1.95,1.95,-0.38,11.3,true)}
+    if i==9 {return mill_box(5.3,-1.6,2.0,2.05,-0.44,6.4,false)}
+    if i==10 {return mill_box(11.02,-1.6,3.8,1.18,4.66,5.6,true)}
+    if i==11 {return mill_box(18.35, -0.75,1.25,1.17,-0.16,1.48,false)}
+    if i==12 {return mill_box(25.5,2.42,0.87,1.1,-0.16,1.82,false)}
+    if i==13 {return mill_box(24.8,-4.55,1.3,0.95,-0.16,1.15,false)}
+    if i==14 {return mill_box(16.6,4.91,1.04,0.73,-0.22,1.07,false)}
+    if i==15 {return mill_box(8.7,-1.8,1.34,0.83,-0.15,1.18,false)}
+    if i==16 {return mill_box(14.55,-4.05,0.43,0.62,-0.25,3.0,true)}
+    if i<19 {return mill_box(if i==17 {15.44} else {26.54},5.65,0.115,0.115,-0.17,4.54,true)}
+    mill_box(0.0,0.0,0.0,0.0,0.0,0.0,false)
+}
+
+test "mill lanes have clear headroom and the covers stop a player" {
+    for k in 0i32..37i32 {
+        let z=8.0-0.44*k.to_f32()
+        assert !quarry_blocked(20.8,z,0.36) && !quarry_blocked(23.1,z,0.36)
+        assert !quarry_blocked(12.1,z,0.43)
+    }
+    for i in 0i32..MILL_PARTS {
+        let q=quarry_mill(i)
+        assert q.w>0.0 && q.high>q.low && mill_site(q.x,q.z)
+        if q.low<1.6 {assert quarry_blocked(q.x,q.z,0.2)}
+    }
+    assert !quarry_prop(1,20.0,2.0) && !quarry_crater(20.0,2.0)
+}

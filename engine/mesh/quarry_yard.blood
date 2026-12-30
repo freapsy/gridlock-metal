@@ -503,7 +503,7 @@ priv fn pit_belt(mut m:Builder,mut out:[Command]) needs {Geometry} {
 pub fn quarry_works(mut out:[Command],mut state:u32,seed:u32,mode:i32,mut placement:Placement,part:i32) -> i32 needs {Geometry} {
     let m=Builder{st:placement.st,xf:placement.xf,count:0}
     let rng=gridlock.rng_seed(seed)
-    if part==0 {pit_bay(mut m,mut out,mut rng)} else if part==1 {pit_belt(mut m,mut out)} else {pit_cliff(mut m,mut out,mut rng,part-2)}
+    if part==0 {pit_bay(mut m,mut out,mut rng)} else if part==1 {pit_belt(mut m,mut out)} else if part>=42 {pit_mill(mut m,mut out,mut rng,part)} else {pit_cliff(mut m,mut out,mut rng,part-2)}
     state=rng.s
     mb_count(m,out)
 }

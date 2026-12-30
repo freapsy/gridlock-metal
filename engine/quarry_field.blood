@@ -56,7 +56,7 @@ priv fn quarry_within(x: f32, z: f32, x0: f32, x1: f32, z0: f32, z1: f32) -> boo
 
 // Cover of the classic field stays, except where the works stand now.
 @export("grid_quarry_cover_stays")
-pub fn quarry_cover_stays(x: f32, z: f32) -> bool { !quarry_within(x, z, -12.0, 31.0, 5.0, 43.0) }
+pub fn quarry_cover_stays(x: f32, z: f32) -> bool { !quarry_within(x, z, -12.0, 31.0, 5.0, 43.0) && !mill_site(x,z) }
 @export("grid_quarry_cover")
 pub fn quarry_cover(i: i32) -> QuarryCover {
     if i == 0 { return QuarryCover { x: 1.0, z: 23.4, yaw: -0.08, kind: 0 } }
@@ -76,10 +76,10 @@ pub fn quarry_cover(i: i32) -> QuarryCover {
 pub fn quarry_vehicle(kind: i32) -> bool { kind == 3 || kind == 8 || kind == 12 || kind == 18 || kind == 21 || kind == 36 }
 @export("grid_quarry_prop")
 pub fn quarry_prop(kind: i32, x: f32, z: f32) -> bool {
-    !quarry_vehicle(kind) && !quarry_within(x, z, -12.0, 30.0, 5.0, 43.0)
+    !quarry_vehicle(kind) && !quarry_within(x, z, -12.0, 30.0, 5.0, 43.0) && !mill_site(x,z)
 }
 @export("grid_quarry_crater")
-pub fn quarry_crater(x: f32, z: f32) -> bool { !quarry_within(x, z, -30.0, 30.0, 4.0, 49.0) }
+pub fn quarry_crater(x: f32, z: f32) -> bool { !quarry_within(x, z, -30.0, 30.0, 4.0, 49.0) && !mill_site(x,z) }
 
 // ---- ground ----
 // How fine the host samples its land noise for the floor and for the second soil layer.
@@ -112,6 +112,10 @@ pub fn quarry_patch(i: i32) -> QuarryPatch {
 @repr(C) pub struct QuarryPart { x: f32, z: f32, home_x: f32, home_z: f32, seed: u32, far: bool, on: bool }
 @export("grid_quarry_part")
 pub fn quarry_part(i: i32) -> QuarryPart {
+    if i==42 || i==43 {
+        let x=if i==42 {22.0f32} else {8.0f32}
+        return QuarryPart{x:0.0,z:0.0,home_x:x,home_z: -1.0,seed:(9301+i).to_u32(),far:true,on:true}
+    }
     if i == 0 { return QuarryPart { x: -1.0, z: 31.0, home_x: -1.0, home_z: 31.0, seed: 7551, far: false, on: true } }
     if i == 1 { return QuarryPart { x: 0.0, z: 0.0, home_x: 0.0, home_z: 0.0, seed: 7551, far: false, on: true } }
     let q = quarry_cliff(i-2)
@@ -145,7 +149,7 @@ test "wrecks never stand in the infantry war and the works stay free of props" {
 test "patches cover the pit once and the parts end after the rock face" {
     assert quarry_patch(0).x == -80.0 && quarry_patch(0).z == -110.0
     assert quarry_patch(390).x == 80.0 && quarry_patch(390).z == 110.0 && !quarry_patch(391).on
-    assert quarry_part(0).on && quarry_part(41).on && !quarry_part(42).on && quarry_part(2).seed == 9137
+    assert quarry_part(0).on && quarry_part(41).on && quarry_part(42).on && quarry_part(43).on && !quarry_part(44).on && quarry_part(2).seed == 9137
 }
 test "two scouts on either side" {
     let n = 0i32

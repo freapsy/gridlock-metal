@@ -38,13 +38,16 @@ pub fn quarry_floor(x: f32, z: f32, old: f32, noise: f32) -> f32 needs { Math } 
     // tall gravel bank to its right, without burying the retaining panels.
     let swept=smooth(9.0,12.5,x)*smooth(18.9,14.4,x)*smooth(42.0,35.0,z)
     let grade = (ridge+noise*0.36)*(1.0-work*0.92)+pile*0.32+(heel*1.6+shoulder)*(1.0-0.8*swept)
-    mix(grade,old,clamp(edge,0.0,1.0))+ledge
+    let mill=smooth(-1.0,3.0,x)*smooth(36.0,31.0,x)*smooth(-11.0,-7.0,z)*smooth(9.0,5.0,z)
+    mix(mix(grade,noise*0.055,mill),old,clamp(edge,0.0,1.0))+ledge
 }
 
 @repr(C) pub struct QuarrySolid { x:f32, z:f32, w:f32, d:f32, low:f32, high:f32, steel:bool }
 // Everything he can run into: the works, then the rock face. No width ends the list.
 @export("grid_quarry_solid")
-pub fn grid_quarry_solid(i:i32) -> QuarrySolid {
+pub fn grid_quarry_solid(i:i32) -> QuarrySolid { quarry_obstacle(i) }
+priv fn quarry_obstacle(i:i32) -> QuarrySolid {
+    if i>=65 {return quarry_mill(i-65)}
     // The three retaining panels register their destructible pieces instead.
     let k=if i<20 {i} else {i+3}
     if k<28 {quarry_solid(k)} else {quarry_cliff(k-28)}
@@ -91,8 +94,8 @@ pub fn quarry_cliff(k:i32) -> QuarrySolid {
 // Does a body of radius r run into something solid here?
 priv fn quarry_blocked(x:f32,z:f32,r:f32) -> bool {
     let i=0i32
-    while quarry_solid(i).w>0.0 {
-        let q=quarry_solid(i)
+    while quarry_obstacle(i).w>0.0 {
+        let q=quarry_obstacle(i)
         let dx=if x<q.x {q.x-x} else {x-q.x}
         let dz=if z<q.z {q.z-z} else {z-q.z}
         if q.low<1.5 && q.high>0.5 && dx<q.w+r && dz<q.d+r {return true}
@@ -116,8 +119,8 @@ test "both openings of the repair bay are free and its walls are solid" {
     }
     assert quarry_solid(6).low>3.0 && quarry_solid(28).w==0.0
     // The list for the host has no hole between the works and the rock face.
-    for k in 0i32..65i32 {assert grid_quarry_solid(k).w>0.0}
-    assert grid_quarry_solid(65).w==0.0
+    for k in 0i32..(65+MILL_PARTS) {assert grid_quarry_solid(k).w>0.0}
+    assert grid_quarry_solid(65+MILL_PARTS).w==0.0
 }
 
 test "the rock face stays behind the reinforcements and has no gaps" {
