@@ -21,6 +21,17 @@ priv fn qg_polymer(hex: u32) -> qg_Finish {
     qg_Finish { hex: hex, slot: QG_POLYMER, rough: 0.96, wear: 0.06, edge: 0.45 }
 }
 
+// A light ceramic finish for the pressed housing only. The matte coating
+// reflects the yard lamps diffusely. Sight, rail, grip and bolt stay separate.
+// In the shared materials slot 15 is a dielectric, including painted metal.
+priv fn qg_coated(b:qg_Box) -> bool {
+    let d=dyn_sub(b.hi,b.lo)
+    d.x>0.24 && d.x<0.29 && b.lo.y>0.053 && b.hi.y<0.110 && d.z>0.029
+}
+priv fn qg_shell() -> qg_Finish {
+    qg_Finish {hex:0xb6ab95,slot:QG_POLYMER,rough:0.71,wear:0.04,edge:0.91}
+}
+
 // What a separate piece of the model is, from where it lies (tools/arms.py).
 // piece: 0 the gun, 1 the magazine, 2 the cocking handle. Slot 10: leave it.
 priv fn qg_piece(piece: i32, b: qg_Box) -> qg_Finish {
@@ -37,6 +48,7 @@ priv fn qg_piece(piece: i32, b: qg_Box) -> qg_Finish {
         if b.lo.z < -0.042 { return qg_polymer(0x322f2a) }
         return qg_steel(0x746d62, 0.42, 0.30, 0.70)
     }
+    if qg_coated(b) {return qg_shell()}
     if s.z < 0.0032 && s.x > 0.05 && s.y < 0.02 { return keep }      // dark openings
     if b.lo.y < -0.045 && b.hi.x < 0.05 { return qg_polymer(0x35312b) }                  // pistol grip
     if b.lo.x > 0.15 && b.hi.x < 0.296 && b.lo.y < 0.050 { return qg_polymer(0x35312b) } // fore-end
@@ -111,9 +123,17 @@ pub fn quarry_gun_finish(piece: i32, mut v: [SkinOut], count: u64, mut order: [u
         let q = v[k]
         if q.m[0] != QG_PERSON { continue }
         if q.m[2] == QG_PICTURE {
-            let f = qg_piece(piece, box[qg_root(mut up, k.to_u32()).to_u64()])
+            let bounds = box[qg_root(mut up, k.to_u32()).to_u64()]
+            let f = qg_piece(piece, bounds)
             if f.slot == QG_PICTURE { continue }
             let c = look_rgb(f.hex)
+            if piece == 0 && qg_coated(bounds) {
+                // Darker along the lower seam and under the fixed rail. No
+                // emissive contribution or camera-dependent colour changes.
+                let rim=smooth(0.10,0.104,q.p.y)
+                let seam=smooth(0.077,0.059,q.p.y)
+                c=dyn_mul(c,1.0-0.18*rim-0.28*seam)
+            }
             q.c = [qg_byte(c.x), qg_byte(c.y), qg_byte(c.z), 255u8]
             q.m = [QG_PERSON, qg_byte(f.rough), f.slot, qg_byte(f.wear)]
             q.u = q.p.x + q.p.z * 0.7
@@ -140,6 +160,11 @@ pub fn quarry_gun_finish(piece: i32, mut v: [SkinOut], count: u64, mut order: [u
         let bend = maxf(qg_bend(a, b), maxf(qg_bend(b, c), qg_bend(c, a)))
         if worn > 0.0 && still && bend > 170.0 && n < v.len() {
             a.m[3] = qg_byte(worn)
+            // Exposed steel on bevels, not reflective paint across the panel.
+            if a.m[2] == QG_POLYMER && worn == qg_shell().edge {
+                a.m[2]=QG_STEEL
+                a.m[1]=qg_byte(0.48)
+            }
             v[n] = a
             order[t] = n.to_u32()
             n += 1
@@ -178,4 +203,30 @@ test "only a sharp edge gets a worn corner of its own" {
     let n = quarry_gun_finish(0i32, mut v, 4u64, mut order)
     assert n == 5u64 && order[0] == 0u32 && order[3] == 4u32
     assert v[4].m[3] > v[2].m[3] && v[4].p.z == v[2].p.z
+}
+
+test "ceramic coating belongs only on the stamped upper, leaving magazine, grip and sights readable" {
+    let upper=qg_Box{lo:body_vec(-0.109,0.059,-0.018),hi:body_vec(0.164,0.104,0.018)}
+    let paint=qg_piece(0,upper)
+    assert paint.hex==qg_shell().hex && paint.slot==QG_POLYMER
+    assert qg_piece(1,upper).hex!=paint.hex
+    let sight=qg_Box{lo:body_vec(-0.08,0.108,-0.012),hi:body_vec(-0.045,0.137,0.012)}
+    assert qg_piece(0,sight).slot==QG_STEEL
+    let grip=qg_Box{lo:body_vec(0.156,0.042,-0.021),hi:body_vec(0.293,0.087,0.021)}
+    assert qg_piece(0,grip).hex==0x35312b
+}
+
+test "the housing keeps its contour, with dark seams and exposed metal only at sharp bends" {
+    let top = SkinOut {p:body_vec(-0.109,0.104,-0.018),n:body_vec(0.0,1.0,0.0),u:0.0,v:0.0,c:[255u8;4],m:[QG_PERSON,0u8,QG_PICTURE,0u8]}
+    let v=[top;6]
+    v[1].p=body_vec(0.164,0.081,0.018)
+    v[2].p=body_vec(-0.08,0.059,0.0)
+    v[3].p=body_vec(-0.109,0.103,-0.019)
+    v[3].n=body_vec(0.0,0.0,-1.0)
+    let order=[0u32,1,2,0,3,2]
+    let n=quarry_gun_finish(0,mut v,4u64,mut order)
+    assert n==5u64 && order[3]==4u32
+    assert v[1].c[0]>v[0].c[0] && v[0].c[0]>v[2].c[0]
+    assert v[0].m[2]==QG_POLYMER && v[4].m[2]==QG_STEEL
+    assert v[4].p.x==top.p.x && v[4].p.y==top.p.y && v[4].p.z==top.p.z
 }
