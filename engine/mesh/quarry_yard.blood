@@ -1,0 +1,531 @@
+namespace mesh
+
+// The winding house and the old aggregate belt. Dimensions in metres, origin
+// on the screened quarry floor. Rust and peeled enamel use the city's metal pass.
+priv fn pit_iron(col:u32) -> Finish { finish(col,7,0.72,0.0,249.0/255.0) }
+priv fn pit_bar(mut m:Builder,mut out:[Command],a:V3,b:V3,w:f32,h:f32) needs {Geometry} {
+    let old=m.xf
+    let x=norm(sub(b,a))
+    let z=if absolute(x.y)>0.995 { v(0.0,0.0,1.0) } else {norm(cross(x,v(0.0,1.0,0.0)))}
+    let y=norm(cross(z,x))
+    m.xf=compose(old,Transform{x,y,z:norm(cross(x,y)),p:blend(a,b,0.5)},false)
+    mb_box(mut m,mut out,zero(),v(Geometry.sqrt(dot(sub(b,a),sub(b,a)))*0.5,h,w),0)
+    m.xf=old
+}
+
+// Pipe with bolted flanges, step metres apart.
+priv fn pit_pipe(mut m:Builder,mut out:[Command],a:V3,b:V3,r:f32,step:f32,skin:Finish,rim:Finish) needs {Geometry} {
+    let d=sub(b,a)
+    let l=Geometry.sqrt(dot(d,d))
+    let u=norm(d)
+    let x=if absolute(u.y)>0.9 {v(1.0,0.0,0.0)} else {norm(cross(u,v(0.0,1.0,0.0)))}
+    let y=cross(u,x)
+    m.st=skin
+    mb_cyl(mut m,mut out,a,b,r,r,16,true)
+    m.st=rim
+    let at=0.06f32
+    while at<l {
+        let p=add(a,scale(u,at))
+        mb_cyl(mut m,mut out,sub(p,scale(u,0.024)),add(p,scale(u,0.024)),r*1.36,r*1.36,16,true)
+        for k in 0i32..8i32 {
+            let t=0.7854*k.to_f32()
+            let q=add(p,add(scale(x,r*1.2*Geometry.cos(t)),scale(y,r*1.2*Geometry.sin(t))))
+            mb_cyl(mut m,mut out,sub(q,scale(u,0.041)),add(q,scale(u,0.041)),0.013,0.013,5,true)
+        }
+        at+=step
+    }
+}
+// Cable that hangs a little between its two clips.
+priv fn pit_cable(mut m:Builder,mut out:[Command],a:V3,b:V3,sag:f32,r:f32) {
+    for k in 0i32..8i32 {
+        let t=k.to_f32()/8.0
+        let q=(k+1).to_f32()/8.0
+        let p0=add(blend(a,b,t),v(0.0,-4.0*sag*t*(1.0-t),0.0))
+        let p1=add(blend(a,b,q),v(0.0,-4.0*sag*q*(1.0-q),0.0))
+        mb_cyl(mut m,mut out,p0,p1,r,r,6,false)
+    }
+}
+
+// Outside on the sunny long wall: service door, switch cabinet, water main.
+priv fn pit_service(mut m:Builder,mut out:[Command]) needs {Geometry} {
+    let iron=pit_iron(0x57392bu32)
+    let skin=pit_iron(0x8d7c68u32)
+    let black=finish(0x1d1b19u32,23,0.88,0.0,0.0)
+    let plate=finish(0xd9a62fu32,0,0.75,0.0,0.0)
+    m.st=pit_iron(0x5f6b5du32)
+    mb_box(mut m,mut out,v(4.12,1.44,1.3),v(0.03,0.99,0.47),0)
+    m.st=pit_iron(0x515c50u32)
+    for k in 0i32..2i32 {mb_box(mut m,mut out,v(4.153,0.98+0.93*k.to_f32(),1.3),v(0.008,0.36,0.35),0)}
+    m.st=iron
+    for k in 0i32..2i32 {
+        let s=k.to_f32()*2.0-1.0
+        mb_box(mut m,mut out,v(4.13,1.45,1.3+0.53*s),v(0.065,1.06,0.055),0)
+        mb_box(mut m,mut out,v(4.165,0.86+1.16*k.to_f32(),0.87),v(0.018,0.07,0.05),0)
+    }
+    mb_box(mut m,mut out,v(4.15,2.50,1.3),v(0.09,0.055,0.62),0)
+    mb_box(mut m,mut out,v(4.28,2.60,1.3),v(0.24,0.018,0.68),0)
+    m.st=black
+    mb_box(mut m,mut out,v(4.18,1.42,1.66),v(0.02,0.09,0.022),0)
+    pit_bar(mut m,mut out,v(4.205,1.45,1.66),v(4.205,1.45,1.52),0.011,0.013)
+    m.st=plate
+    mb_box(mut m,mut out,v(4.164,2.08,1.3),v(0.004,0.10,0.14),0)
+    // Cabinet, its conduits and the cable to the lamps.
+    m.st=pit_iron(0x8b9084u32)
+    mb_roundBox(mut m,mut out,v(4.22,1.56,-0.55),v(0.12,0.44,0.32),0.018)
+    m.st=pit_iron(0x7a8076u32)
+    mb_box(mut m,mut out,v(4.345,1.56,-0.55),v(0.008,0.39,0.27),0)
+    m.st=black
+    mb_box(mut m,mut out,v(4.362,1.55,-0.33),v(0.014,0.06,0.016),0)
+    m.st=plate
+    mb_box(mut m,mut out,v(4.356,1.78,-0.6),v(0.003,0.075,0.085),0)
+    m.st=iron
+    for k in 0i32..3i32 {
+        let z=-0.73+0.18*k.to_f32()
+        mb_cyl(mut m,mut out,v(4.19,1.98,z),v(4.19,4.45,z),0.024,0.024,8,false)
+        mb_cyl(mut m,mut out,v(4.19,0.44,z),v(4.19,1.14,z),0.024,0.024,8,false)
+        mb_box(mut m,mut out,v(4.16,2.35+0.78*k.to_f32(),-0.55),v(0.05,0.018,0.25),0)
+    }
+    m.st=black
+    for k in 0i32..4i32 {
+        let z=-0.4+1.3*k.to_f32()
+        pit_cable(mut m,mut out,v(4.17,4.08,z),v(4.17,4.08,z+1.3),0.13,0.017)
+        pit_cable(mut m,mut out,v(4.19,4.02,z),v(4.19,4.02,z+1.3),0.19,0.012)
+        mb_box(mut m,mut out,v(4.15,4.06,z),v(0.05,0.045,0.02),0)
+    }
+    pit_pipe(mut m,mut out,v(4.36,3.24,-4.6),v(4.36,3.24,4.7),0.125,1.86,skin,iron)
+    pit_pipe(mut m,mut out,v(4.36,-0.2,-4.6),v(4.36,3.24,-4.6),0.125,1.55,skin,iron)
+    m.st=skin
+    mb_ball(mut m,mut out,v(4.36,3.24,-4.6),v(0.15,0.15,0.15),14,10)
+    m.st=iron
+    for k in 0i32..5i32 {
+        let z=-3.6+1.9*k.to_f32()
+        mb_box(mut m,mut out,v(4.25,3.09,z),v(0.17,0.025,0.035),0)
+        pit_bar(mut m,mut out,v(4.12,2.78,z),v(4.40,3.08,z),0.018,0.018)
+    }
+}
+
+// Bench, tools, ammunition and a fuse box on the walls; the way through stays free.
+priv fn pit_shop(mut m:Builder,mut out:[Command]) needs {Geometry} {
+    let iron=pit_iron(0x44352bu32)
+    let wood=finish(0x6f5136u32,8,0.86,0.0,0.0)
+    let olive=finish(0x55573fu32,0,0.86,0.0,0.0)
+    let tool=finish(0x4b4c4cu32,7,0.55,0.0,0.35)
+    m.st=wood
+    mb_box(mut m,mut out,v(-3.3,0.95,-2.8),v(0.44,0.036,1.15),0)
+    mb_box(mut m,mut out,v(-3.3,0.33,-2.8),v(0.40,0.022,1.08),0)
+    mb_box(mut m,mut out,v(-3.89,1.72,-2.8),v(0.016,0.48,1.05),0)
+    m.st=iron
+    for j in 0i32..2i32 {
+        let z=-2.8+1.05*(j.to_f32()*2.0-1.0)
+        for k in 0i32..2i32 {mb_box(mut m,mut out,v(-3.3+0.36*(k.to_f32()*2.0-1.0),0.49,z),v(0.032,0.44,0.032),0)}
+    }
+    m.st=tool
+    for k in 0i32..8i32 {
+        let z=-3.7+0.25*k.to_f32()
+        let h=0.10+0.045*((k*5)%4).to_f32()
+        mb_box(mut m,mut out,v(-3.86,2.02-h,z),v(0.010,h,0.014),0)
+        mb_box(mut m,mut out,v(-3.855,2.02-2.0*h,z),v(0.016,0.022,0.042),0)
+    }
+    // Vice.
+    mb_box(mut m,mut out,v(-3.02,1.05,-2.0),v(0.10,0.055,0.065),0)
+    mb_box(mut m,mut out,v(-2.95,1.13,-2.0),v(0.030,0.055,0.085),0)
+    mb_box(mut m,mut out,v(-3.09,1.13,-2.0),v(0.030,0.055,0.085),0)
+    m.st=pit_iron(0x7f3328u32)
+    mb_roundBox(mut m,mut out,v(-3.36,1.10,-3.25),v(0.13,0.11,0.27),0.012)
+    m.st=tool
+    pit_bar(mut m,mut out,v(-3.36,1.25,-3.42),v(-3.36,1.25,-3.08),0.012,0.012)
+    for k in 0i32..4i32 {
+        m.st=c_tint(olive,0.8+0.16*k.to_f32())
+        let z=-2.75+0.15*k.to_f32()
+        mb_cyl(mut m,mut out,v(-3.5,0.985,z),v(-3.5,1.13+0.03*(k%2).to_f32(),z),0.055,0.055,12,true)
+    }
+    for k in 0i32..3i32 {
+        let y=0.215+0.305*(k/2).to_f32()
+        let z=if k==2 {3.52f32} else {3.22+0.76*k.to_f32()}
+        m.st=c_tint(olive,0.92+0.07*k.to_f32())
+        mb_roundBox(mut m,mut out,v(-3.25,y,z),v(0.33,0.135,0.345),0.012)
+        m.st=c_tint(olive,1.12)
+        mb_roundBox(mut m,mut out,v(-3.25,y+0.142,z),v(0.345,0.026,0.36),0.008)
+        m.st=tool
+        for j in 0i32..2i32 {mb_box(mut m,mut out,v(-2.905,y+0.11,z+0.19*(j.to_f32()*2.0-1.0)),v(0.012,0.05,0.02),0)}
+    }
+    m.st=pit_iron(0x868b80u32)
+    mb_roundBox(mut m,mut out,v(3.87,1.62,2.1),v(0.09,0.40,0.29),0.014)
+    m.st=iron
+    for k in 0i32..2i32 {
+        let z=2.0+0.18*k.to_f32()
+        mb_cyl(mut m,mut out,v(3.88,2.02,z),v(3.88,4.5,z),0.021,0.021,7,false)
+    }
+    m.st=finish(0x1d1b19u32,23,0.88,0.0,0.0)
+    pit_cable(mut m,mut out,v(3.86,4.42,2.0),v(0.0,4.62,2.7),0.16,0.014)
+    pit_cable(mut m,mut out,v(0.0,4.62,2.7),v(0.0,4.62,-2.7),0.11,0.014)
+}
+
+// One block of a bed: a front broken in two planes, its top and both flanks. It is as high as
+// ya on the left and yb on the right. lip: how far the ground on top climbs towards the back.
+priv fn pit_block(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng,x0:f32,x1:f32,y0:f32,ya:f32,yb:f32,z:f32,back:f32,lip:f32) {
+    let stone=m.st
+    let a=v(x0,y0,z+draw(mut rng,-0.1,0.35,false))
+    let b=v(x1,y0,z+draw(mut rng,-0.1,0.35,false))
+    let c=v(x1-draw(mut rng,0.0,0.22,false),yb+draw(mut rng,-0.2,0.12,false),z-draw(mut rng,0.05,0.55,false))
+    let d=v(x0+draw(mut rng,0.0,0.22,false),ya+draw(mut rng,-0.2,0.12,false),z-draw(mut rng,0.05,0.55,false))
+    let t=draw(mut rng,0.3,0.7,false)
+    let e=add(blend(a,d,t),v(0.0,0.0,draw(mut rng,-0.25,0.3,false)))
+    let f=add(blend(b,c,t),v(0.0,0.0,draw(mut rng,-0.25,0.3,false)))
+    let l0=v(x0,y0,back)
+    let l1=v(x0,ya+lip,back)
+    let r0=v(x1,y0,back)
+    let r1=v(x1,yb+lip,back)
+    mb_quad(mut m,mut out,a,b,f,e)
+    mb_quad(mut m,mut out,e,f,c,d)
+    if lip>0.0 {m.st=c_tint(stone,0.74)}
+    mb_quad(mut m,mut out,d,c,r1,l1)
+    m.st=stone
+    mb_quad(mut m,mut out,l0,a,e,l1)
+    mb_quad(mut m,mut out,e,d,l1,blend(e,l1,0.5))
+    mb_quad(mut m,mut out,b,r0,r1,f)
+    mb_quad(mut m,mut out,f,r1,c,blend(f,c,0.5))
+}
+// Joint between two columns, elsewhere in every bed: no seam runs from the foot to the top.
+priv fn cliff_joint(k:i32,j:u64) -> f32 needs {Geometry} {
+    let q=gridlock.quarry_cliff(if k<40 {k} else {39i32})
+    let x=if k<40 {q.x-q.w} else {q.x+q.w}
+    x+1.5*Geometry.sin(k.to_f32()*2.3+j.to_f32()*1.9)
+}
+// The upper edge against the sky: one worn line over all columns, no battlements.
+priv fn cliff_rim(x:f32) -> f32 needs {Geometry} {
+    16.9+0.95*Geometry.sin(x*0.043+0.6)+0.55*Geometry.sin(x*0.117+2.1)+0.22*Geometry.sin(x*0.53)+0.12*Geometry.sin(x*1.31)
+}
+// One column of the rock face: beds of warm limestone with thin, darker marl washed out
+// between them, a working ledge half way up and fallen rock at the foot.
+priv fn pit_cliff(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng,k:i32) needs {Geometry} {
+    let q=gridlock.quarry_cliff(k)
+    let bed:[f32;10]=[-1.4,2.2,2.75,5.5,5.95,8.2,10.9,11.4,13.7,q.high]
+    let step:[f32;9]=[0.0,0.80,0.35,1.25,0.85,2.9,3.75,3.3,3.8]
+    let marl:[bool;9]=[false,true,false,true,false,false,true,false,false]
+    let hue:[u32;9]=[0xb8905fu32,0x7f5e3f,0xc9a06b,0x87633f,0xbd925f,0xd0a872,0x80603f,0xc49a64,0xcda673]
+    let rock=finish(0xc49b67u32,26,0.95,0.0,0.0)
+    let back=q.z-q.d-3.0
+    for j in 0u64..9u64 {
+        let left=cliff_joint(k,j)
+        let right=cliff_joint(k+1,j)
+        let cut=blend(v(left,0.0,0.0),v(right,0.0,0.0),draw(mut rng,0.36,0.64,false)).x
+        // The face swings in and out over several columns instead of block by block.
+        let swing=0.45*(1.0+Geometry.sin(q.x*0.17+j.to_f32()*0.8))
+        for h in 0i32..2i32 {
+            let crown=j==8
+            m.st=c_tint(finish(hue[j],26,0.95,0.0,0.0),draw(mut rng,0.93,1.06,false)*(if crown {0.76} else {0.89}))
+            let x0=if h==0 {left} else {cut}
+            let x1=if h==0 {cut} else {right}
+            let front=q.z+q.d-step[j]-swing-draw(mut rng,0.0,0.45,false)
+            // Marl reaches up behind the bed that overhangs it.
+            let top=if marl[j] {bed[j+1]+0.35} else {bed[j+1]}
+            let ya=if crown {cliff_rim(x0)} else {top}
+            let yb=if crown {cliff_rim(x1)} else {top}
+            pit_block(mut m,mut out,mut rng,x0,x1,bed[j]-0.25,ya,yb,front,back,if crown {0.95} else {0.0})
+        }
+    }
+    let old=m.xf
+    for i in 0i32..7i32 {
+        let r=draw(mut rng,0.35,1.25,false)
+        m.st=c_tint(rock,draw(mut rng,0.72,0.96,false))
+        let at=v(q.x+draw(mut rng,-2.5,2.5,false),0.0,q.z+q.d+draw(mut rng,-0.2,1.3,false))
+        m.xf=compose(old,trans(at),false)
+        pit_rock(mut m,mut out,mut rng,r,c_tint(rock,0.66))
+    }
+    m.xf=old
+}
+
+// Galvanised sheets overlap at the nailing rails. Water from the screws has
+// left faint trails in the enamel. Keep these out of the distant meshes.
+priv fn pit_laps(mut m:Builder,mut out:[Command],s:f32) needs {Geometry} {
+    let rng=gridlock.rng_seed(if s>0.0 {977u32} else {6443u32})
+    for j in 0i32..19i32 {
+        let z=-4.95+(1.0+4.0*j.to_f32())*0.13
+        let age=draw(mut rng,0.0,1.0,false)
+        for r in 0i32..3i32 {
+            let h=0.56+1.87*r.to_f32()
+            let c=v(s*4.095,h,z)
+            m.st=pit_iron(0x482b1bu32)
+            mb_cyl(mut m,mut out,c,add(c,v(s*0.006,0.0,0.0)),0.019,0.016,8,true)
+            m.st=pit_iron(0x827362u32)
+            mb_cyl(mut m,mut out,add(c,v(s*0.006,0.0,0.0)),add(c,v(s*0.013,0.0,0.0)),0.011,0.011,6,true)
+            if age<0.44 || r==0 {continue}
+            let len=draw(mut rng,0.09,0.66,false)*age
+            let q=v(s*4.097,h,z)
+            m.st=c_tint(pit_iron(0xa0663du32),draw(mut rng,0.75,1.14,false))
+            mb_quad(mut m,mut out,add(q,v(0.0,0.0,-0.014*s)),add(q,v(0.0,0.0,0.014*s)),
+                add(q,v(0.0,-len,0.003*s)),add(q,v(0.0,-len*0.65,-0.006*s)))
+        }
+    }
+}
+
+priv fn pit_bay(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng) needs {Geometry} {
+    let iron=pit_iron(0x57392bu32)
+    let dark=pit_iron(0x362a23u32)
+    let paint=pit_iron(0xece5d8u32)
+    let cement=finish(0x95836du32,14,0.93,0.0,0.0)
+    let yellow=pit_iron(0xe4a436u32)
+    let skin=pit_iron(0x8d7c68u32)
+    m.st=finish(0xa0917bu32,14,0.93,0.0,0.0)
+    mb_box(mut m,mut out,v(0.0,0.0,0.0),v(3.95,0.072,4.96),0)
+    pit_service(mut m,mut out)
+    pit_shop(mut m,mut out)
+    // Open front and rear. Ribs are real geometry so they cast oblique shadows.
+    for side in 0i32..2i32 {
+        let s=side.to_f32()*2.0-1.0
+        let z=5.0*s
+        m.st=paint
+        mb_box(mut m,mut out,v(s*4.0,2.38,0.0),v(0.054,2.40,5.04),0)
+        m.st=cement
+        mb_box(mut m,mut out,v(s*4.0,0.10,0.0),v(0.19,0.34,5.08),0)
+        m.st=dark
+        for row in 0i32..3i32 {
+            mb_box(mut m,mut out,v(s*3.92,0.42+row.to_f32()*1.97,0.0),v(0.07,0.052,5.03),0)
+        }
+        for r in 0i32..77i32 {
+            let at=-4.95+r.to_f32()*0.13
+            m.st=c_tint(paint,draw(mut rng,0.88,1.03,false))
+            mb_box(mut m,mut out,v(s*4.06,2.56,at),v(0.036,2.15,0.018),0)
+        }
+        pit_laps(mut m,mut out,s)
+        // Upper sheets lap over the lower ones, which end on a dark sill.
+        m.st=c_tint(paint,0.82)
+        mb_box(mut m,mut out,v(s*4.082,2.43,0.0),v(0.028,0.026,5.0),0)
+        m.st=dark
+        mb_box(mut m,mut out,v(s*4.12,0.452,0.0),v(0.085,0.022,5.09),0)
+        for j in 0i32..2i32 {
+            let signX=j.to_f32()*2.0-1.0
+            let x=signX*3.13
+            m.st=paint
+            mb_box(mut m,mut out,v(x,2.4,z),v(0.91,2.39,0.055),0)
+            m.st=cement
+            mb_box(mut m,mut out,v(x,0.11,z),v(0.92,0.32,0.173),0)
+            m.st=dark
+            mb_box(mut m,mut out,v(x,0.447,z+s*0.06),v(0.93,0.022,0.135),0)
+            m.st=c_tint(paint,0.82)
+            mb_box(mut m,mut out,v(x,2.43,z+s*0.092),v(0.88,0.026,0.030),0)
+            m.st=iron
+            mb_box(mut m,mut out,v(2.28*signX,2.19,z),v(0.136,2.33,0.151),0)
+            mb_box(mut m,mut out,v(2.28*signX,2.19,z+s*0.16),v(0.158,2.33,0.018),0)
+            for k in 0i32..4i32 {
+                m.st=yellow
+                let h=0.57+0.29*k.to_f32()
+                pit_bar(mut m,mut out,v(signX*2.15,h,z+s*0.189),v(signX*2.41,h+0.27,z+s*0.189),0.009,0.055)
+            }
+        }
+        for k in 0i32..63i32 {
+            let x=k.to_f32()*0.129-3.999
+            let bottom=if absolute(x)>2.43 {0.41f32} else {3.91f32}
+            m.st=c_tint(paint,draw(mut rng,0.86,1.03,false))
+            mb_box(mut m,mut out,v(x,2.38+bottom*0.5,z+s*0.066),v(0.021,2.38-bottom*0.5,0.039),0)
+        }
+        m.st=paint
+        mb_box(mut m,mut out,v(0.0,4.32,z),v(2.36,0.44,0.057),0)
+        m.st=dark
+        mb_box(mut m,mut out,v(0.0,3.75,z),v(2.46,0.17,0.17),0)
+        for k in 0i32..2i32 {
+            mb_box(mut m,mut out,v(0.0,3.59+0.32*k.to_f32(),z),v(2.52,0.027,0.216),0)
+        }
+        // Down pipe with elbows.
+        let dx=3.55*s
+        let pz=z+s*0.30
+        pit_pipe(mut m,mut out,v(dx,0.72,pz),v(dx,4.02,pz),0.135,1.08,skin,iron)
+        m.st=skin
+        mb_cyl(mut m,mut out,v(dx,4.02,pz),v(dx,4.40,z+s*0.12),0.135,0.135,16,false)
+        mb_cyl(mut m,mut out,v(dx,4.40,z+s*0.12),v(dx,4.75,z+s*0.10),0.135,0.135,16,false)
+        mb_ball(mut m,mut out,v(dx,4.02,pz),v(0.137,0.137,0.137),14,9)
+        mb_ball(mut m,mut out,v(dx,4.40,z+s*0.12),v(0.137,0.137,0.137),14,9)
+        mb_ball(mut m,mut out,v(dx,0.72,pz),v(0.137,0.137,0.137),14,9)
+        mb_cyl(mut m,mut out,v(dx,0.72,pz),v(dx,0.36,z+s*0.66),0.135,0.135,16,false)
+        // Recessed mouth with a rolled edge instead of a rusty cap.
+        m.st=iron
+        let mouth=v(dx,0.36,z+s*0.66)
+        let back=v(dx,0.393,z+s*0.627)
+        mb_cyl(mut m,mut out,back,mouth,0.143,0.146,20,false)
+        mb_cyl(mut m,mut out,mouth,add(mouth,v(0.0,-0.004,s*0.004)),0.146,0.118,20,false)
+        m.st=finish(0x191510u32,0,0.98,0.0,0.0)
+        mb_cyl(mut m,mut out,back,v(dx,0.37,z+s*0.65),0.124,0.124,20,true)
+        m.st=iron
+        for b in 0i32..4i32 {
+            let zz=-4.8+b.to_f32()*3.2
+            mb_box(mut m,mut out,v(s*3.79,2.3,zz),v(0.085,2.46,0.115),0)
+            pit_bar(mut m,mut out,v(s*3.79,3.12,zz),v(s*2.15,4.62,zz),0.052,0.065)
+            if side==0 {mb_box(mut m,mut out,v(0.0,4.57,zz),v(4.22,0.083,0.092),0)}
+        }
+        // Suspended work lamps, equipment against the interior walls.
+        m.st=dark
+        let lz=s*2.7
+        mb_cyl(mut m,mut out,v(0.0,3.96,lz),v(0.0,4.71,lz),0.021,0.021,6,true)
+        mb_cyl(mut m,mut out,v(0.0,3.91,lz),v(0.0,4.11,lz),0.32,0.08,14,true)
+        m.st=finish(0xffdb92u32,16,0.5,0.16,0.0)
+        mb_cyl(mut m,mut out,v(0.0,3.89,lz),v(0.0,3.91,lz),0.277,0.277,14,true)
+    }
+    m.st=iron
+    mb_box(mut m,mut out,v(0.0,4.73,0.0),v(4.37,0.083,5.35),0)
+    for k in 0i32..46i32 {
+        mb_box(mut m,mut out,v(-4.3+0.19*k.to_f32(),4.82,0.0),v(0.04,0.036,5.36),0)
+    }
+    for k in 0i32..3i32 {
+        let z=-2.62+0.89*k.to_f32()
+        m.st=if k==1 {dark} else {iron}
+        mb_cyl(mut m,mut out,v(3.21,-0.09,z),v(3.21,0.96,z),0.406,0.406,16,true)
+        m.st=dark
+        for j in 0i32..4i32 {
+            let y=0.06+0.295*j.to_f32()
+            mb_cyl(mut m,mut out,v(3.21,y,z),v(3.21,y+0.028,z),0.423,0.423,16,true)
+        }
+        m.st=finish(0x685039u32,8,0.89,0.0,0.0)
+        mb_box(mut m,mut out,v(-3.23,0.55,z+2.7),v(0.62,0.65,0.426),0)
+        for j in 0i32..2i32 {mb_box(mut m,mut out,v(-2.6,0.14+j.to_f32()*0.93,z+2.7),v(0.04,0.068,0.436),0)}
+    }
+}
+
+priv fn belt_pt(t:f32,d:f32,y:f32) -> V3 {
+    v(-10.0+8.0*t-d*0.5,0.41+2.35*t+y,10.0+4.0*t+d)
+}
+priv fn pit_belt(mut m:Builder,mut out:[Command]) needs {Geometry} {
+    let iron=pit_iron(0x57382cu32)
+    let frame=pit_iron(0x694537u32)
+    let rail=pit_iron(0xe5a443u32)
+    let dark=pit_iron(0x2c2723u32)
+    let foot=finish(0x877a68u32,14,0.93,0.0,0.0)
+    m.st=dark
+    pit_bar(mut m,mut out,belt_pt(0.0,0.0,0.15),belt_pt(4.3,0.0,0.15),1.43,0.152)
+    for side in 0i32..2i32 {
+        let s=side.to_f32()*2.0-1.0
+        let d=1.19*s
+        m.st=iron
+        pit_bar(mut m,mut out,belt_pt(0.0,d,0.14),belt_pt(4.3,d,0.14),0.09,0.168)
+        pit_bar(mut m,mut out,belt_pt(0.1,d,-0.91),belt_pt(4.3,d,-0.91),0.086,0.090)
+        m.st=rail
+        for h in 0i32..2i32 {
+            let y=0.81+0.53*h.to_f32()
+            pit_bar(mut m,mut out,belt_pt(0.0,d,y),belt_pt(4.3,d,y),0.027,0.031)
+        }
+        for b in 0i32..34i32 {
+            let t=b.to_f32()*0.125
+            m.st=frame
+            let h=if b%2==0 {-0.9f32} else {0.0f32}
+            pit_bar(mut m,mut out,belt_pt(t,d,h),belt_pt(t+0.125,d,-0.9-h),0.049,0.063)
+            if b%2==0 {
+                pit_bar(mut m,mut out,belt_pt(t,d,-0.89),belt_pt(t,d,0.15),0.05,0.06)
+                m.st=rail
+                pit_bar(mut m,mut out,belt_pt(t,d,0.3),belt_pt(t,d,1.37),0.03,0.03)
+                m.st=dark
+                if side==0 {pit_bar(mut m,mut out,belt_pt(t,-1.34,-0.93),belt_pt(t,1.34,-0.93),0.07,0.07)}
+            }
+        }
+        for k in 0i32..4i32 {
+            let x=-2.0+k.to_f32()*8.0
+            let z=14.0+k.to_f32()*4.0
+            let y=2.03+k.to_f32()*2.35
+            m.st=foot
+            mb_box(mut m,mut out,v(x,0.18,z+s*1.46),v(0.57,0.73,0.57),0)
+            m.st=iron
+            mb_box(mut m,mut out,v(x,0.946,z+s*1.46),v(0.36,0.052,0.35),0)
+            mb_box(mut m,mut out,v(x,0.48+y*0.5,z+s*1.46),v(0.149,y*0.5,0.174),0)
+            for j in 0i32..2i32 {
+                let xx=x+0.15*(j.to_f32()*2.0-1.0)
+                mb_box(mut m,mut out,v(xx,0.48+y*0.5,z+s*1.46),v(0.026,y*0.5,0.225),0)
+            }
+            if k>0 {
+                pit_bar(mut m,mut out,v(x+s*0.08,1.07,z+1.43*s),v(x+s*0.08,y-0.1,z-1.43*s),0.064,0.073)
+            }
+            if side==0 {mb_box(mut m,mut out,v(x,y, z),v(0.31,0.129,1.83),0)}
+        }
+    }
+    // Crushing tower and catwalks
+    for side in 0i32..2i32 {
+        let s=side.to_f32()*2.0-1.0
+        for j in 0i32..2i32 {
+            let e=j.to_f32()*2.0-1.0
+            m.st=iron
+            mb_box(mut m,mut out,v(24.0+2.37*s,5.31,27.0+2.19*e),v(0.16,5.51,0.16),0)
+            pit_bar(mut m,mut out,v(24.0+2.37*s,1.0,27.0+2.19*e),v(24.0+2.37*s,9.85,27.0-2.19*e),0.084,0.084)
+        }
+        let y=5.52+4.53*side.to_f32()
+        m.st=iron
+        mb_box(mut m,mut out,v(24.0,y,27.0),v(3.26,0.12,3.04),0)
+        m.st=rail
+        for j in 0i32..9i32 {
+            let x=20.83+j.to_f32()*0.79
+            mb_box(mut m,mut out,v(x,y+0.58,29.89),v(0.031,0.57,0.031),0)
+        }
+        for h in 0i32..2i32 {
+            mb_box(mut m,mut out,v(24.0,y+0.62+h.to_f32()*0.51,29.89),v(3.23,0.03,0.032),0)
+        }
+    }
+    m.st=foot
+    mb_box(mut m,mut out,v(24.0,1.04,27.0),v(2.65,1.34,2.46),0)
+    m.st=pit_iron(0x9d8f7du32)
+    mb_cyl(mut m,mut out,v(24.0,2.3,27.0),v(24.0,5.8,27.0),1.28,2.55,20,true)
+    mb_cyl(mut m,mut out,v(24.0,5.7,27.0),v(24.0,9.97,27.0),2.33,2.33,20,true)
+    for k in 0i32..4i32 {
+        m.st=iron
+        let y=5.81+k.to_f32()*1.34
+        mb_cyl(mut m,mut out,v(24.0,y,27.0),v(24.0,y+0.088,27.0),2.421,2.421,20,true)
+    }
+    // A return stair with a mid landing, visible on the front of the hopper.
+    for k in 0i32..2i32 {
+        let s=1.0-2.0*k.to_f32()
+        let x=24.0-s*2.15
+        let y=5.65+2.25*k.to_f32()
+        let z=30.41+k.to_f32()*1.01
+        for j in 0i32..14i32 {
+            let t=j.to_f32()/14.0
+            m.st=frame
+            mb_box(mut m,mut out,v(x+4.3*t*s,y+2.25*t,z),v(0.165,0.04,0.48),0)
+            if j%3==0 {
+                m.st=rail
+                mb_box(mut m,mut out,v(x+4.3*t*s,y+2.25*t+0.46,z+0.47),v(0.027,0.51,0.027),0)
+            }
+        }
+        m.st=iron
+        pit_bar(mut m,mut out,v(x,y-0.11,z+0.45),v(x+s*4.3,y+2.14,z+0.45),0.052,0.118)
+        mb_box(mut m,mut out,v(x+s*4.65,y+2.18,30.9),v(0.49,0.074,1.01),0)
+        m.st=rail
+        pit_bar(mut m,mut out,v(x,y+0.94,z+0.47),v(x+s*4.3,y+3.19,z+0.47),0.037,0.037)
+    }
+    m.st=pit_iron(0xd8cfbfu32)
+    mb_box(mut m,mut out,v(24.0,11.38,27.0),v(2.21,1.24,2.17),0)
+    m.st=dark
+    mb_box(mut m,mut out,v(24.0,12.72,27.0),v(2.49,0.12,2.49),0)
+    mb_box(mut m,mut out,v(24.0,11.57,29.19),v(1.54,0.42,0.05),0)
+    for k in 3i32..4i32 {
+        m.st=foot
+        let q=gridlock.quarry_solid(k+20)
+        mb_roundBox(mut m,mut out,v(q.x,0.51,q.z),v(1.302,0.62,0.33),0.05)
+        mb_box(mut m,mut out,v(q.x,0.08,q.z),v(1.31,0.15,0.48),0)
+    }
+}
+@export("grid_quarry_works")
+pub fn quarry_works(mut out:[Command],mut state:u32,seed:u32,mode:i32,mut placement:Placement,part:i32) -> i32 needs {Geometry} {
+    let m=Builder{st:placement.st,xf:placement.xf,count:0}
+    let rng=gridlock.rng_seed(seed)
+    if part==0 {pit_bay(mut m,mut out,mut rng)} else if part==1 {pit_belt(mut m,mut out)} else {pit_cliff(mut m,mut out,mut rng,part-2)}
+    state=rng.s
+    mb_count(m,out)
+}
+
+test "neighbouring columns of the rock face share their joints" {
+    provide {Geometry} {
+        for k in 0i32..40i32 {
+            for j in 0u64..9u64 {assert cliff_joint(k+1,j)-cliff_joint(k,j)>1.9}
+            // Above the bed below it, and never a step like a battlement.
+            let a=cliff_rim(cliff_joint(k,8))
+            assert a>14.6 && absolute(cliff_rim(cliff_joint(k+1,8))-a)<1.2
+        }
+    }
+}
+test "every part of the works fits the command limit and leaves its frame alone" {
+    provide {Geometry} {
+        let empty=Vec.with_capacity<Command>(0)
+        for part in 0i32..42i32 {
+            let m=mb_builder()
+            let rng=gridlock.rng_seed(7551u32)
+            if part==0 {pit_bay(mut m,mut empty,mut rng)} else if part==1 {pit_belt(mut m,mut empty)} else {pit_cliff(mut m,mut empty,mut rng,part-2)}
+            assert m.count>40 && m.count<65536 && m.xf.p.x==0.0 && m.xf.p.z==0.0
+        }
+    }
+}

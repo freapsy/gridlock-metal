@@ -1,5 +1,4 @@
 // The battlefield in the quarry: where cover stands. Built into the tiles while the war is on (Kit::warWorks), and known to the soldiers (war.h).
-static std::atomic<bool> gWar{false};
 struct WarCover {
   float x, z, yaw;
   int kind;  // 0 sandbags, 1 concrete, 2 steel hedgehog (stops a tank, hides nobody)
@@ -11,6 +10,8 @@ struct Prop {
   int kind;     // warMake (war_props.h)
   float clear;  // no cover within this radius
 };
+// The infantry war leaves the vehicles out (engine/quarry_field.blood), but covers() still keeps their places free.
+static bool vehicle(int kind) { return bloodCall<grid_quarry_vehicle>(kind); }
 static const std::vector<Prop> &props() {  // both sides alike, wrecks and ruins in no man's land
   static const std::vector<Prop> p = [] {
     std::vector<Prop> p;
@@ -59,6 +60,17 @@ static const std::vector<WarCover> &covers() {
     for (float x : {-74.f, -22.f, 2.f, 24.f, 73.f}) c.push_back({CX + x, CZ + 5 * (landNoise(x, 2) - .5f), x, 2});
     return c;
   }();
-  return c;
+  if(!pitInfantry()) return c;
+  static const std::vector<WarCover> yard=[] {
+    std::vector<WarCover> out;
+    for(const WarCover &q:c)
+      if(bloodCall<grid_quarry_cover_stays>(q.x-CX,q.z-CZ)) out.push_back(q);
+    for(int i=0;;++i) {
+      const auto q=bloodCall<grid_quarry_cover>(i);
+      if(q.kind<0) return out;
+      out.push_back({CX+q.x,CZ+q.z,q.yaw,q.kind});
+    }
+  }();
+  return yard;
 }
 }  // namespace WarField

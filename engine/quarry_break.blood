@@ -1,0 +1,227 @@
+namespace gridlock
+
+// The retaining panels beside the bag line. The narrow end remains waist high.
+// A panel owns four columns. A projecting piece can bridge one broken support,
+// never an entire bay. Detached pieces have no load-bearing capacity.
+@derive(Copy) @repr(C) pub struct QuarryStone {
+    x:f32=0.0, y:f32=0.0, z:f32=0.0, vx:f32=0.0, vy:f32=0.0, vz:f32=0.0,
+    roll:f32=0.0, turn:f32=0.0, spin:f32=0.0, wait:f32=0.0, floor:f32=0.0,
+    free:bool=false, rest:bool=false, puff:bool=false, taps:i32=0, size:f32=1.0
+}
+@repr(C) pub struct QuarryWall {
+    pieces:[QuarryStone;40]=[QuarryStone{};40], loose:i32=0, moving:i32=0, changed:bool=false
+}
+@export("grid_quarry_panel")
+pub fn quarry_panel(i:i32) -> QuarrySolid {
+    if i<0 || i>=40 {return quarry_solid(28)}
+    let col=if i<24 {i%12} else {4+i%8}
+    let row=if i<24 {i/12} else {2+(i-24)/8}
+    let y=row.to_f32()*0.59-0.06
+    QuarrySolid{x:11.01+0.66*col.to_f32(),z:31.4,w:0.33,d:0.235,low:y,high:y+0.59,steel:false}
+}
+@export("grid_quarry_rebuild")
+pub fn quarry_rebuild(mut wall:QuarryWall) {
+    wall.loose=0
+    wall.moving=0
+    wall.changed=true
+    for i in 0i32..40i32 {
+        let q=quarry_panel(i)
+        wall.pieces[i.to_u64()]=QuarryStone{x:q.x,y:(q.high+q.low)*0.5,z:q.z}
+    }
+}
+priv fn shard_var(i:i32) -> f32 { ((i*179+31)%101).to_f32()*0.01 }
+priv fn quarry_drop(mut wall:QuarryWall,i:i32,hot:f32,dx:f32,dz:f32,lag:f32) {
+    let v=shard_var(i)
+    let side=if dz<0.0 {-1.0f32} else {1.0f32}
+    let q=wall.pieces[i.to_u64()]
+    q.free=true
+    q.rest=false
+    // At the point of impact concrete crumbles. The neighbouring course
+    // comes down in large slabs. Eject the core well clear of the wall.
+    q.size=if hot>0.16 {0.37+0.32*v} else {0.82+0.17*v}
+    q.vx=dx*hot*2.15+(v-0.5)*2.65
+    q.vz=side*((3.0+5.3*shard_var(i*13))*hot+1.18+v*1.46)
+    q.vy=hot*(2.44+v*4.85)
+    q.wait=lag
+    q.spin=(1.0+hot*4.9)*(v*1.2+0.6)*(if i%2==0 {1.0} else {-1.0})
+    wall.pieces[i.to_u64()]=q
+    wall.loose+=1
+    wall.moving+=1
+    wall.changed=true
+}
+@export("grid_quarry_fracture")
+pub fn quarry_fracture(mut wall:QuarryWall,x:f32,y:f32,z:f32,power:f32) -> i32 needs {Math} {
+    let old=wall.loose
+    if power<=0.0 {return 0}
+    let reach=clamp(3.5*power,0.0,5.1)
+    for i in 0i32..40i32 {
+        let q=wall.pieces[i.to_u64()]
+        if q.free {continue}
+        let dx=q.x-x
+        let dy=q.y-y
+        let dz=q.z-z
+        let d=Math.sqrt(dx*dx+dy*dy+dz*dz)
+        let r=reach*(0.91+0.15*shard_var(i*7))
+        if d<r {quarry_drop(mut wall,i,1.0-d/r,dx,dz,0.049*d)}
+    }
+    if wall.loose==old {return 0}
+    // Bottom up. A lateral bond is only sound if its neighbour is seated
+    // directly on the course beneath it, within the same casting.
+    for i in 12i32..40i32 {
+        if wall.pieces[i.to_u64()].free {continue}
+        let below=if i<24 {i-12} else {i-8}
+        if !wall.pieces[below.to_u64()].free {continue}
+        let held=false
+        for offset in [-1i32,1] {
+            let k=i+offset
+            if k/4==i/4 && !wall.pieces[k.to_u64()].free && !wall.pieces[(below+offset).to_u64()].free { held=true }
+        }
+        if !held {
+            let q=wall.pieces[i.to_u64()]
+            quarry_drop(mut wall,i,0.0,q.x-x,if i%3==0 {z-q.z} else {q.z-z},0.11+0.145*q.y+0.16*shard_var(i))
+        }
+    }
+    wall.loose-old
+}
+@export("grid_quarry_fall")
+pub fn quarry_fall(mut wall:QuarryWall,dt:f32) needs {Math} {
+    if wall.moving<=0 || dt<=0.0 {return}
+    let remaining=minf(dt,0.1)
+    while remaining>0.0 {
+        let h=minf(remaining,0.008333333)
+        remaining-=h
+        for i in 0u64..40u64 {
+            let q=wall.pieces[i]
+            if !q.free || q.rest {continue}
+            q.wait-=h
+            if q.wait<=0.0 {
+                if q.wait> -h {q.puff=true}
+                q.vy-=9.81*h
+                q.x+=q.vx*h
+                q.y+=q.vy*h
+                q.z+=q.vz*h
+                q.roll+=q.spin*h
+                q.turn+=q.spin*h*0.53
+                let base=q.floor
+                for j in 0u64..40u64 {
+                    let p=wall.pieces[j]
+                    if !p.rest {continue}
+                    let dx=q.x-p.x
+                    let dz=q.z-p.z
+                    let r=0.25*(p.size+q.size)
+                    let d2=dx*dx+dz*dz
+                    if d2<r*r && q.y>=p.y && q.y<p.y+r*1.3 {
+                        // A block that lands off centre slides down the pile.
+                        // Do not snap a block that has already passed to the top.
+                        let d=Math.sqrt(d2+0.0001)
+                        let slide=minf(1.0,(r-d)*6.0)*h*20.0/d
+                        q.vx+=dx*slide
+                        q.vz+=dz*slide
+                        base=maxf(base,p.y+p.size*0.23)
+                    }
+                }
+                let s=Math.sin(q.roll)
+                let c=Math.cos(q.roll)
+                let low=base+q.size*(0.268*Math.sqrt(c*c)+0.213*Math.sqrt(s*s))
+                if q.y<low && q.vy<0.0 {
+                    if q.vy< -2.0 {q.puff=true}
+                    q.y=low
+                    q.vy*= -0.24
+                    q.vx*=0.54
+                    q.vz*=0.54
+                    q.spin*=0.52
+                    q.taps+=1
+                    if (q.vy<0.28 && (base==q.floor || q.vx*q.vx+q.vz*q.vz<0.08)) || q.taps>=8 {
+                        q.rest=true
+                        wall.moving-=1
+                    }
+                }
+            }
+            wall.pieces[i]=q
+        }
+    }
+}
+@repr(C) pub struct QuarryDust {
+    haze:i32, grit:i32, radius:f32, drift:f32, up:f32, speed:f32, life:f32, alpha:f32, r:f32, g:f32, b:f32
+}
+@export("grid_quarry_dust")
+pub fn quarry_dust(landed:bool) -> QuarryDust {
+    QuarryDust{haze:if landed {2} else {4},grit:if landed {3} else {9},
+        radius:if landed {0.19} else {0.32},drift:0.36,up:0.53,speed:if landed {0.7} else {2.3},
+        life:if landed {1.2} else {2.4},alpha:if landed {0.22} else {0.26},r:0.77,g:0.66,b:0.51}
+}
+@repr(C) pub struct QuarryThrow { yaw:f32, pitch:f32, toss:bool, walk:bool }
+@export("grid_quarry_throw")
+pub fn quarry_throw(t:f32,x:f32,z:f32) -> QuarryThrow needs {Math} {
+    let turn=smooth(0.1,1.04,t)
+    let forward=smooth(3.0,4.0,t)
+    let yaw=mix(-1.43,-1.04,turn)
+    let target=route_bearing(-0.99,14.7-x,maxf(3.2,z-31.4)* -1.0)
+    yaw=mix(yaw,target,forward)
+    yaw=mix(yaw,-1.58,smooth(6.5,7.8,t))
+    yaw+=0.64*smooth(8.7,9.7,t)+2.46*smooth(10.0,12.6,t)+0.49*smooth(13.5,15.2,t)+1.4*smooth(16.1,18.3,t)
+    let pitch= -0.02-0.045*turn+0.155*smooth(1.95,2.88,t)+0.24*smooth(5.3,6.65,t)-0.33*smooth(7.5,8.7,t)
+    pitch+=0.24*smooth(10.5,12.8,t)-0.36*smooth(15.0,17.2,t)
+    QuarryThrow{yaw:yaw,pitch:pitch,toss:t>=1.35 && t<1.53,walk:t>2.65 && t<11.0 && z>27.5}
+}
+test "a blast removes only nearby panels and unsupported stone, then goes to sleep" {
+    provide {Math} {
+        let wall=QuarryWall{}
+        quarry_rebuild(mut wall)
+        assert quarry_fracture(mut wall,5.0,0.1,46.0,0.74)==0
+        let n=quarry_fracture(mut wall,14.6,0.1,32.9,0.74)
+        assert n>6 && n<40 && wall.pieces[5].free && !wall.pieces[0].free
+        assert quarry_fracture(mut wall,14.6,0.1,32.9,0.74)==0
+        for k in 0i32..300i32 {quarry_fall(mut wall,0.01667)}
+        assert wall.moving==0 && wall.loose==n
+        for i in 0u64..40u64 {
+            let q=wall.pieces[i]
+            assert !q.free || (q.rest && q.y>0.0)
+        }
+        quarry_rebuild(mut wall)
+        assert wall.loose==0 && !wall.pieces[5].free
+    }
+}
+
+// A flash followed by mineral dust rather than the burning fuel of a vehicle.
+// Playback uses the same seed and event as the live view.
+@repr(C) pub struct QuarryPlume {
+    kind:i32=0, x:f32=0.0, y:f32=0.0, z:f32=0.0, vx:f32=0.0, vy:f32=0.0, vz:f32=0.0,
+    life:f32=0.0, size:f32=0.0, end:f32=0.0, r:f32=0.0, g:f32=0.0, b:f32=0.0,
+    alpha:f32=1.0, gravity:f32=0.0, drag:f32=0.0, delay:f32=0.0
+}
+@export("grid_quarry_plume")
+pub fn quarry_plume(seed:u32,power:f32,mut out:[QuarryPlume]) -> u64 needs {Math} {
+    let g=rng_seed(seed)
+    let k=clamp(power,0.2,1.8)
+    let count=0u64
+    for i in 0i32..105i32 {
+        if count>=out.len() {break}
+        let a=i.to_f32()*2.39996+rng_range(mut g,-0.18,0.18)
+        let dx=Math.cos(a)
+        let dz=Math.sin(a)
+        let v=rng_f(mut g)
+        let q=QuarryPlume{}
+        if i==0 {
+            q=QuarryPlume{kind:3,y:0.6,life:0.09,size:22.0*k,r:22.0*k,g:14.5*k,b:7.0*k}
+        } else if i<9 {
+            q=QuarryPlume{kind:1,y:0.25,vx:dx*4.2*k,vy:v*4.0,vz:dz*4.2*k,life:0.078+v*0.106,
+                         size:0.52*k,end:(1.6-v*0.75)*k,r:1.75,g:0.85+v*0.4,b:0.38,drag:1.6}
+        } else if i<49 {
+            let outer=i<29
+            let speed=if outer {(5.3+v*4.0)*k} else {(1.2+v*2.7)*k}
+            let shade=if outer {0.52+v*0.16} else {0.22+v*0.26}
+            q=QuarryPlume{kind:0,x:dx*0.38,y:0.18,z:dz*0.38,vx:dx*speed,
+                vy:if outer {0.42+v} else {1.8+v*4.4},vz:dz*speed,life:1.45+v*1.96,
+                size:0.34*k,end:(1.26+v*0.85)*k,r:shade,g:shade*0.81,b:shade*0.59,
+                alpha:if outer {0.36} else {0.54},gravity: -0.07,drag:1.95,delay:0.06*v}
+        } else {
+            let speed=(3.0+v*9.0)*k
+            q=QuarryPlume{kind:2,y:0.12,vx:dx*speed,vy:rng_range(mut g,1.5,8.0),vz:dz*speed,
+                life:0.43+v*0.86,size:0.015+v*0.029,end:0.012,r:0.36,g:0.28,b:0.20,gravity:9.81,drag:0.54}
+        }
+        out[count]=q
+        count+=1
+    }
+    count
+}

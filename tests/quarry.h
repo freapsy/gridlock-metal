@@ -1,0 +1,268 @@
+// The infantry war in pictures and numbers. Included by fps.cpp inside the shots dispatcher.
+//   quarry      stills and a burst from a fixed place     quarrytime  the same place, times only
+//   quarrywalk  stills and the walk of the benchmark      quarryclip  the walk into the FIFO DIR/frames.rgba
+//   quarrymen   both armies from 3 and 12 metres
+//   quarryfight a new round played with keys and view, nobody spared: the first enemy, the exchange, the magazine
+//   quarryfightclip  the same into the FIFO
+// Keep readbacks separate from timing, always exercise full-resolution Metal.
+if (only=="quarrymen") {
+  front.setQuality(3);
+  quick=true; TestRide::quarryEnter(); step(20); quick=false;
+  war.reserve=1e9f;  // nobody follows
+  int man[3]={-1,-1,-1};
+  for (int k=0;k<LAW_N;k++) {
+    const Actor &n=police.a[k];
+    if (!n.on) continue;
+    if (!n.out && n.team && man[n.team]<0) man[n.team]=k;
+    else police.drop(k);
+  }
+  if (man[1]<0 || man[2]<0) { fprintf(stderr,"quarrymen: a side is missing\n"); return 2; }
+  auto at=[](float x,float z){return War::on(WarField::CX+x,WarField::CZ+z);};
+  hero.weapon=WP_FISTS;
+  for (int team : {1,2}) for (int far_ : {3,12}) for (const char *pose : {"front","back","aim"}) {
+    player.toFoot(at(5.2f,57),-PI/2);
+    for (int i=0;i<20;i++) {
+      hero.hp=1; mcam.yaw=-PI/2; mcam.pitch=far_==3 ? .20f : .05f;
+      gDash.big.clear(); gDash.bigT=0;
+      for (int t : {1,2}) {  // the one in front of him, the other well behind
+        Actor &n=police.a[man[t]];
+        const bool shown=t==team;
+        n.p=n.lastAt=at(5.2f,shown ? 57.f-far_ : 85.f); n.v={}; n.sp=0; n.jam=n.aside=n.idle=0;
+        n.yaw=shown && !strcmp(pose,"back") ? -PI/2 : PI/2;
+        n.weapon=WP_SMG; n.foe=n.spot=-1; n.think=n.fire=9; n.hp=1; n.pitch=0;
+        n.aim=shown && !strcmp(pose,"aim"); n.at=n.p+vec3{2,1.4f,20};
+      }
+      step(1);
+    }
+    png(dir+fmt("/men-%s-%dm-%s.png",team==1 ? "olive" : "brown",far_,pose));
+  }
+  return 0;
+}
+if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarrywalk" || only=="quarryfight" || only=="quarryfightclip" || only=="quarryblast" || only=="quarryblastclip") {
+  const bool fight=only=="quarryfight" || only=="quarryfightclip";
+  const bool measure=only=="quarrytime", clip=only=="quarryclip" || only=="quarryfightclip" || only=="quarryblastclip", walk=clip||only=="quarrywalk", stills=!measure && !clip && !fight;
+  // The clip goes to a pipe that somebody already reads. Asked first, so that nothing is simulated in vain and nothing ever waits for good.
+  struct Pipe { int fd=-1; ~Pipe() { if (fd>=0) close(fd); } } pipe_;
+  if (clip) {
+    const std::string name=dir+"/frames.rgba";
+    struct stat st;
+    if (stat(name.c_str(),&st) || !S_ISFIFO(st.st_mode)) { fprintf(stderr,"%s: %s is no FIFO\n",only.c_str(),name.c_str()); return 4; }
+    ::signal(SIGPIPE,SIG_IGN);
+    for (const double t0=ms(); (pipe_.fd=open(name.c_str(),O_WRONLY|O_NONBLOCK))<0; usleep(50000))
+      if ((errno!=ENXIO && errno!=EINTR) || ms()-t0>5000) { fprintf(stderr,"%s: nobody reads %s\n",only.c_str(),name.c_str()); return 4; }
+  }
+  auto send=[&](const std::vector<uint8_t> &p) {
+    for (size_t n=0;n<p.size();) {
+      const ssize_t k=write(pipe_.fd,p.data()+n,p.size()-n);
+      if (k>0) { n+=size_t(k); continue; }
+      if (k<0 && errno==EINTR) continue;
+      if (k<0 && errno!=EAGAIN) return false;
+      pollfd q{pipe_.fd,POLLOUT,0};
+      const int r=poll(&q,1,10000);
+      if (r<0 && errno==EINTR) continue;
+      if (r<=0 || (q.revents&(POLLERR|POLLHUP|POLLNVAL))) return false;
+    }
+    return true;
+  };
+  front.setQuality(3);
+  if (only=="quarryblast" || only=="quarryblastclip") {
+    quick=true; TestRide::quarryEnter(); step(int(TestRide::trial().warm*60));
+    quick=false; TestRide::quarryEnter();
+    std::vector<uint8_t> pixels(clip?size_t(w)*h*4:0);
+    auto depth=[](int k) {
+      auto q=bloodCall<grid_quarry_panel>(k);
+      return W.ray({WarField::CX+q.x,PIT_Y+(q.low+q.high)*.5f,WarField::CZ+q.z+1.5f},{0,0,-1},3,true);
+    };
+    const int stock=hero.nades;
+    float before=depth(5);
+    int start=-1,peak=0;
+    for (int i=0;i<1200;i++) {
+      bool d[K_COUNT]={};
+      TestRide::blastKeys(i/60.f,d);
+      for (int k:{K_UP,K_THROW}) hold_(k,d[k]);
+      step(1);
+      if (war.wall.loose && start<0) start=i;
+      peak=std::max(peak,war.wall.moving);
+      if (i%60==0) fprintf(stderr,"%.1fs pos %.2f %.2f loose %d moving %d stock %d hp %.2f\n",i/60.f,hero.p.x-WarField::CX,hero.p.z-WarField::CZ,war.wall.loose,war.wall.moving,hero.nades,hero.hp);
+      if (i<280 && i%10==0) for(auto &n:player.nades) if(n.on) fprintf(stderr,"t=%d grenade %.2f %.2f %.2f\n",i,n.p.x-WarField::CX,n.p.y-PIT_Y,n.p.z-WarField::CZ);
+      if(clip && i%2==0) {
+        glBindFramebuffer(GL_FRAMEBUFFER,fb);
+        glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+        if(!send(pixels)) return 4;
+      } else if(!clip && (i==90 || i==217 || i==246 || i==260 || i==282 || i==327 || i==379 || i==436 || i==551 || i==690 || i==786 || i==1160)) png(dir+fmt("/blast%04d.png",i));
+    }
+    float after=depth(5),end=depth(0);
+    bool ok=before<2 && after>2 && end<2 && stock==hero.nades+1 && peak>0 && !war.wall.moving && start>120 && !hero.dead && hero.p.z-WarField::CZ<31;
+    war.reset();
+    ok=ok && depth(5)<2 && !war.wall.loose;
+    fprintf(stderr,"%s breach frame %d, peak %d, ray %.2f -> %.2f, end %.2f, reset %.2f\n",ok?"ok":"FAIL",start,peak,before,after,end,depth(5));
+    return ok?0:3;
+  }
+  if (fight) {
+    // Settles in one round, then a new one begins as from the menu. From there only keys and view: no health, no shot and no enemy is given.
+    quick=true; TestRide::quarryEnter(); step(int(TestRide::trial().warm*60));
+    quick=false; TestRide::quarryEnter();
+    TestRide::Duel duel;
+    std::vector<uint8_t> pixels(clip?size_t(w)*h*4:0);
+    // shots, contacts: the game's own events of the frame a round left the gun and struck a man. notes: the marker lit up without either, for one who bled to death.
+    int fired=0, shots=0, contacts=0, late=0, notes=0, reloads=0, took=0, kills=0, first=-1, answer=-1, pics=0, whole=0, rival=-1, rivalHits=0, rivalShots=0;
+    bool was=false;
+    float nearest=1e9f, met=0, harm=0;
+    std::vector<float> health(LAW_N);
+    std::vector<uint8_t> lying(LAW_N);
+    auto pic=[&](const char *n) { if (!clip) png(dir+fmt("/fight%d-%s.png",pics++,n)); };
+    pic("start");
+    float room=1e9f;  // the nearest man before the muzzle as the round begins
+    for (const Actor &n : police.a) if (n.on && !n.out && dot(norm(flat(n.p-hero.p)),yawDir(mcam.yaw))>.8f) room=std::min(room,len(flat(n.p-hero.p)));
+    for (int i=0;i<1200;i++) {
+      const float t=i/60.f;
+      for (int k=0;k<LAW_N;k++) health[k]=police.a[k].hp, lying[k]=police.a[k].out || police.a[k].rag>=0;
+      bool d[K_COUNT]={};
+      duel.keys(t,1/60.f,d);
+      const int see=duel.see;
+      const vec3 e=duel.e;
+      for (int k : {K_UP,K_AIM,K_FIRE,K_RESET}) hold_(k,d[k]);
+      if (see>=0) nearest=std::min(nearest,len(e));
+      if (see>=0 && answer<0) {  // in full figure, feet and all, before he fires
+        const vec3 shin=police.a[see].p+vec3{0,.4f,0}-player.camEye;
+        whole+=police.a[see].crouch<.3f && W.sight(player.camEye,norm(shin),len(shin),true)>=len(shin)-.02f;
+      }
+      if (see>=0 && first<0) first=i, rival=see, met=len(e), fprintf(stderr,"%.2fs sees an enemy at %.1f m, crouch %.2f aim %.2f\n",t,met,police.a[see].crouch,police.a[see].aim);
+      const int mag=fps.mag[WP_SMG], his=rival<0 ? 0 : police.a[rival].shots;
+      const bool busy=fps.reloadT>0;
+      const float hp=hero.hp, armour=hero.armor;
+      const float mark=fps.hitT, dead=fps.killT;
+      const auto before=gTime;
+      step(1);
+      if (fps.mag[WP_SMG]<mag) fired+=mag-fps.mag[WP_SMG];
+      // A kill holds the clock for a moment: a frame has two ticks, one or none, and only their events are new.
+      const int ticks=int(lround((gTime-before)/DT));
+      if (ticks>2) { fprintf(stderr,"%d ticks in one frame: events are lost\n",ticks); return 4; }
+      bool struck=false, left_=false;
+      for (auto *l : {&gEvents.last,&gEvents.now}) if (ticks>(l==&gEvents.last ? 1 : 0)) for (const Event &v : *l) {
+        if (v.by!=DR_PLAYER) continue;
+        if (v.type==EV_SHOT) shots++, left_=true;
+        if (v.type!=EV_PED_HIT || v.who<NPC_N) continue;
+        const int k=v.who-NPC_N;
+        const Actor &n=police.a[k];
+        const float loss=health[k]-std::max(0.f,n.hp);
+        struck=true, contacts++, harm+=loss, late+=lying[k];
+        if (k==rival) rivalHits++;
+        fprintf(stderr,"%.2fs round %d strikes man %d (side %d) at %.1f m: %.2f of %.2f%s\n",t,shots,k,n.team,len(n.p-player.camEye),loss,health[k],n.out ? ", he falls" : n.rag>=0 ? ", he goes down" : "");
+        health[k]=std::max(0.f,n.hp);
+        if (contacts==1) pic("hit");
+      }
+      if (fps.hitT<mark && !struck) notes++, fprintf(stderr,"%.2fs the marker lights up without a round%s\n",t,left_ ? " striking" : "");
+      if (fps.killT<dead) kills++;
+      if (rival>=0) rivalShots+=std::max(0,police.a[rival].shots-his);
+      if (hero.hp+hero.armor<hp+armour-1e-4f) { if (!took++) fprintf(stderr,"%.2fs first hit taken: health %.2f armour %.2f\n",t,hero.hp,hero.armor); }
+      if (rival>=0 && answer<0 && police.a[rival].shots>his) answer=i, fprintf(stderr,"%.2fs the enemy fires, %.2f s after he was seen\n",t,(i-first)/60.f), pic("exchange");
+      if (i==60) {
+        pic("wait");
+        float head=0; int waits=0;  // as drawn, not as reckoned
+        for (int k=0;k<LAW_N;k++) {
+          const Actor &n=police.a[k];
+          if (!n.on || n.team!=2 || gMen[k].id!=n.id || !gMen[k].waiting) continue;
+          waits++, head=std::max(head,npcSkel(game.shown.npc[NPC_N+k],n.look,game.shown).j[J_HEAD].y-n.p.y);
+        }
+        check("those who lie in wait kneel behind their bags", waits>0 && head<1.25f, fmt("%d, head at %.2f m",waits,head));
+      }
+      if (first>=0 && i==first+42) pic("contact");
+      if (fps.reloadT>0 && !busy) reloads++, fprintf(stderr,"%.2fs changes the magazine at %d\n",t,fps.mag[WP_SMG]);
+      if (fps.reloadT>0 && fps.reloadU()>.45f && !was) was=true, pic("reload");
+      if (i%60==0) fprintf(stderr,"%.0fs pos %.1f %.1f enemy %s %.1f m mag %d reserve %d health %.2f armour %.2f\n",t,hero.p.x-WarField::CX,hero.p.z-WarField::CZ,see<0?"-":"seen",see<0?0:len(e),fps.mag[WP_SMG],fps.reserve(WP_SMG),hero.hp,hero.armor);
+      if (i%240==0) {
+        for (const Actor &n : police.a) if (n.on && !n.out && n.team==2) fprintf(stderr,"  %.0f,%.0f%s",n.p.x-WarField::CX,n.p.z-WarField::CZ,n.foe==Actor::HERO ? "!" : n.rag>=0 ? " down" : "");
+        fprintf(stderr,"  <- enemies\n");
+      }
+      if (clip && i%2==0) {
+        glBindFramebuffer(GL_FRAMEBUFFER,fb);
+        glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+        if (!send(pixels)) { fprintf(stderr,"%s: the reader has gone at frame %d\n",only.c_str(),i); return 4; }
+      }
+      if (hero.dead) { fprintf(stderr,"%.2fs he falls\n",t); break; }
+    }
+    pic("end");
+    check("nobody before the muzzle at the start", room>12, fmt("nearest %.1f m",room));
+    check("an enemy close by within the first seconds", first>=60 && first<300 && met>=8 && met<=12, fmt("%.1f s, %.1f m",first/60.f,met));
+    check("he shows himself in full figure before he fires", whole>=30, fmt("%.2f s",whole/60.f));
+    check("he fires, but not at once", answer>=0 && answer-first>=60, answer<0 ? "never" : fmt("%.2f s",(answer-first)/60.f));
+    check("both have fired and he was struck", rivalShots>0 && rivalHits>0, fmt("%d rounds of his, %d in him",rivalShots,rivalHits));
+    check("every round is one shot of the game", shots==fired, fmt("%d events, %d from the magazine",shots,fired));
+    check("hits are rounds that did harm", contacts>0 && contacts<=shots && harm>.1f, fmt("%d of %d, harm %.2f, %d killed, %d markers without a round, nearest %.1f m",contacts,shots,harm,kills,notes,nearest));
+    check("nobody who lies there is shot at", late==0, fmt("%d",late));
+    check("the magazine is changed", reloads>0, fmt("%d",reloads));
+    check("he lives", !hero.dead, fmt("health %.2f armour %.2f, hit %d times",hero.hp,hero.armor,took));
+    return bad ? 2 : 0;
+  }
+  quick=true; TestRide::quarryEnter(); step(20);
+  gDash.big.clear(); gDash.bigT=0;
+  auto at=[](float x,float z){return War::on(WarField::CX+x,WarField::CZ+z);};
+  auto startAt=[&](float x,float z,float yaw,float pitch){
+    hero.hp=1; hero.armor=1; player.toFoot(at(x,z),yaw); mcam.yaw=yaw; mcam.pitch=pitch;
+  };
+  quick=false;
+  if(stills) {
+    startAt(6,42,-PI/2,.02f); step(20); png(dir+"/pit.png");
+    startAt(5.2f,46,-1.43f,.0f); step(18); png(dir+"/works.png");
+    startAt(-1,30,-1.21f,.04f); step(18); png(dir+"/shed.png");
+    startAt(6,44,-1.39f,.04f); step(18); png(dir+"/spawn.png");
+  }
+  auto keys=[&](float p) {
+    bool d[K_COUNT]={};
+    TestRide::quarryKeys(p,d);
+    for (int k : {K_UP,K_DOWN,K_LEFT,K_RIGHT,K_AIM,K_FIRE,K_RESET}) hold_(k,d[k]);
+  };
+  if(walk) {  // from here on as in the window: the same entrance, the same seconds to settle, then only keys
+    TestRide::quarryEnter();
+    const int warm=int(TestRide::trial().warm*60);
+    for (int i=0;i<warm;i++) keys((i-warm)/60.f), step(1);
+  } else {
+    startAt(6,59,-PI/2,.04f); step(20);
+    if(stills) png(dir+"/approach.png");
+  }
+  std::vector<double> times;
+  std::vector<uint8_t> pixels(clip?size_t(w)*h*4:0);
+  bool inside=false;
+  float leap=0;
+  int rounds=0;
+  double start=ms();
+  for(int i=0;i<1200;i++){
+    if(walk) {
+      keys(i/60.f);
+      if(i%60==0) fprintf(stderr,"%.1fs pos %.1f %.1f mag %d\n",i/60.f,hero.p.x-WarField::CX,hero.p.z-WarField::CZ,fps.mag[WP_SMG]);
+      if(!clip&&i%60==0) png(dir+fmt("/walk%02d.png",i/60));
+    } else {
+      hold_(K_AIM,(i>=205 && i<370)||(i>=700 && i<880));
+      hold_(K_FIRE,(i>=236 && i<274)||(i>=731 && i<773));
+      hold_(K_RESET,i==399||i==925);
+    }
+    hero.hp=1;
+    const vec3 was=hero.p;
+    const int mag=fps.mag[WP_SMG];
+    auto last=ms();
+    step(1);
+    times.push_back(ms()-last);
+    leap=std::max(leap,len(flat(hero.p-was)));
+    rounds+=std::max(0,mag-fps.mag[WP_SMG]);
+    const float x=hero.p.x-WarField::CX, z=hero.p.z-WarField::CZ;
+    inside|=x>-4 && x<2 && z>27 && z<35;
+    if(clip && i%2==0) {
+      glBindFramebuffer(GL_FRAMEBUFFER,fb);
+      glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+      if(!send(pixels)) { fprintf(stderr,"quarryclip: the reader has gone at frame %d\n",i); return 4; }
+    }
+    if(stills && (i==223||i==241||i==436||i==517)) png(dir+fmt("/action%d.png",i));
+  }
+  double elapsed=ms()-start,slow=0,span=0;
+  for(size_t i=0;i<times.size();i++){ span+=times[i]; if(i>=60) span-=times[i-60]; slow=std::max(span,slow); }
+  std::sort(times.begin(),times.end());
+  fprintf(stderr,"Preset %d, %d x %d scale %.2f. %.1f FPS median %.2f p95 %.2f p99 %.2f worst %.2f ms slowest 60 frames %.2f ms\n",front.quality,w,h,front.sceneScale(w)*R.scale,1200000/elapsed,times[600],times[1140],times[1188],times.back(),slow);
+  if(walk) {
+    const float x=hero.p.x-WarField::CX, z=hero.p.z-WarField::CZ;
+    check("he walks all the way, never set down elsewhere", leap<.5f, fmt("%.2f m in a frame",leap));
+    check("through the bay and out into the sun", inside && hypotf(x-7.8f,z-23.6f)<1.5f, fmt("ends at %.1f %.1f",x,z));
+    fprintf(stderr,"%d rounds fired; a burst is held back while an ally stands in the way\n",rounds);
+  }
+  return bad ? 2 : 0;
+}

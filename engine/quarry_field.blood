@@ -1,0 +1,154 @@
+namespace gridlock
+
+// How the infantry war lays out the quarry. All places are metres from the middle of the
+// pit; the host adds that middle, asks the terrain for heights and uploads.
+
+// What of the classic quarry is there. Everything outside the infantry war gets it all.
+@repr(C) pub struct QuarryMode {
+    vehicles: bool, track: bool, bushes: bool, diggers: bool, radar: bool, light: bool
+}
+@export("grid_quarry_mode")
+pub fn quarry_mode(infantry: bool) -> QuarryMode {
+    let classic = !infantry
+    QuarryMode { vehicles: classic, track: classic, bushes: classic, diggers: classic, radar: classic, light: infantry }
+}
+
+@repr(C) pub struct QuarryStart { x: f32, z: f32, yaw: f32, on: bool }
+@export("grid_quarry_start")
+pub fn quarry_start() -> QuarryStart { QuarryStart { x: 5.2, z: 46.0, yaw: -1.43, on: true } }
+
+// The two men in the middle of each row scout ahead, one in either lane.
+// cover: the quarry_cover he lies in wait behind, or -1.
+@repr(C) pub struct QuarryPlace { x: f32, z: f32, cover: i32, on: bool }
+priv const QUARRY_AMBUSH: i32 = 7
+@export("grid_quarry_scout")
+pub fn quarry_scout_at(team: i32, man: i32) -> QuarryPlace {
+    if man != 3 && man != 4 { return QuarryPlace { x: 0.0, z: 0.0, cover: -1, on: false } }
+    let q = quarry_scout(team, man == 4)
+    QuarryPlace { x: q.x, z: q.z, cover: if team == 1 { -1 } else if man == 4 { QUARRY_AMBUSH } else { 3 }, on: true }
+}
+test "two enemies lie behind sandbags on the way, far enough from the start" {
+    let s = quarry_start()
+    for man in 3i32..5i32 {
+        let q = quarry_scout_at(2, man)
+        let c = quarry_cover(q.cover)
+        assert c.kind == 0 && q.z < c.z - 0.5 && q.x > c.x - 2.0 && q.x < c.x + 2.0
+        assert (q.x-s.x)*(q.x-s.x)+(q.z-s.z)*(q.z-s.z) > MAN_WAKES*MAN_WAKES + 60.0
+        assert !quarry_blocked(q.x, q.z, 0.3) && quarry_scout_at(1, man).cover < 0
+        // Free ground where he will step out.
+        let m = quarry_man(1, true)
+        m.out = true
+        let p = quarry_post(m, QuarryStand { x: c.x, z: c.z, hero_x: s.x, front: 1.0 })
+        assert !quarry_blocked(p.x, p.z, 0.4)
+    }
+}
+
+// The benchmark, its stills and its recording: a dry afternoon that stands still.
+@repr(C) pub struct QuarryTrial { warm: f32, run: f32, hour: f32, rain: f32, wet: f32, fog: f32 }
+@export("grid_quarry_trial")
+pub fn quarry_trial() -> QuarryTrial { QuarryTrial { warm: 4.0, run: 20.0, hour: 15.0, rain: 0.0, wet: 0.0, fog: 0.0 } }
+
+// ---- cover, wrecks and craters ----
+// 0 sandbags, 1 concrete; a negative kind ends the list.
+@repr(C) pub struct QuarryCover { x: f32, z: f32, yaw: f32, kind: i32 }
+
+priv fn quarry_within(x: f32, z: f32, x0: f32, x1: f32, z0: f32, z1: f32) -> bool { x > x0 && x < x1 && z > z0 && z < z1 }
+
+// Cover of the classic field stays, except where the works stand now.
+@export("grid_quarry_cover_stays")
+pub fn quarry_cover_stays(x: f32, z: f32) -> bool { !quarry_within(x, z, -12.0, 31.0, 5.0, 43.0) }
+@export("grid_quarry_cover")
+pub fn quarry_cover(i: i32) -> QuarryCover {
+    if i == 0 { return QuarryCover { x: 1.0, z: 23.4, yaw: -0.08, kind: 0 } }
+    if i == 1 { return QuarryCover { x: -10.0, z: 42.0, yaw: 0.15, kind: 0 } }
+    if i == 2 { return QuarryCover { x: -8.0, z: 20.0, yaw: 0.36, kind: 0 } }
+    if i == 3 { return QuarryCover { x: 19.0, z: 13.0, yaw: -0.06, kind: 0 } }
+    // In the free places of the wrecks.
+    if i == 4 { return QuarryCover { x: 61.0, z: -9.0, yaw: 0.31, kind: 1 } }
+    if i == 5 { return QuarryCover { x: -60.0, z: 36.0, yaw: 0.1, kind: 0 } }
+    if i == 6 { return QuarryCover { x: 52.0, z: -40.0, yaw: -0.7, kind: 0 } }
+    if i == QUARRY_AMBUSH { return QuarryCover { x: 8.2, z: 32.0, yaw: -0.04, kind: 0 } }
+    QuarryCover { x: 0.0, z: 0.0, yaw: 0.0, kind: -1 }
+}
+
+// Helicopter, tank wreck, carrier, burnt tank, van and track links.
+@export("grid_quarry_vehicle")
+pub fn quarry_vehicle(kind: i32) -> bool { kind == 3 || kind == 8 || kind == 12 || kind == 18 || kind == 21 || kind == 36 }
+@export("grid_quarry_prop")
+pub fn quarry_prop(kind: i32, x: f32, z: f32) -> bool {
+    !quarry_vehicle(kind) && !quarry_within(x, z, -12.0, 30.0, 5.0, 43.0)
+}
+@export("grid_quarry_crater")
+pub fn quarry_crater(x: f32, z: f32) -> bool { !quarry_within(x, z, -30.0, 30.0, 4.0, 49.0) }
+
+// ---- ground ----
+// How fine the host samples its land noise for the floor and for the second soil layer.
+@repr(C) pub struct QuarryGrain { floor: f32, soil: f32 }
+@export("grid_quarry_grain")
+pub fn quarry_grain() -> QuarryGrain { QuarryGrain { floor: 0.09, soil: 0.62 } }
+
+// tag 2: the wheel-worn gravel of the terrain shader, on level ground only.
+@repr(C) pub struct QuarrySoil { color: DynamicsVec, rough: f32, tag: i32 }
+@export("grid_quarry_soil")
+pub fn quarry_soil(up: f32, patch: f32, detail: f32) -> QuarrySoil {
+    if up < 0.62 { return QuarrySoil { color: dyn_mul(look_rgb(0x73604b), 0.65+0.57*patch), rough: 0.94, tag: 0 } }
+    // Dark compact earth, pale only where the dust gathers.
+    QuarrySoil { color: dyn_mul(look_rgb(0x7a5f49), 0.44+0.50*patch+0.34*detail), rough: 0.96, tag: 2 }
+}
+
+// ---- where the models of engine/mesh/quarry_*.blood go ----
+// Gravel in squares of ten metres, dense round the works.
+@repr(C) pub struct QuarryPatch { x: f32, z: f32, seed: u32, detail: bool, on: bool }
+@export("grid_quarry_patch")
+pub fn quarry_patch(i: i32) -> QuarryPatch {
+    if i < 0 || i >= 391 { return QuarryPatch { x: 0.0, z: 0.0, seed: 0, detail: false, on: false } }
+    let iz = i/17-11
+    let ix = i%17-8
+    QuarryPatch { x: 10.0*ix.to_f32(), z: 10.0*iz.to_f32(), seed: (1547+32*iz+ix).to_u32(),
+                  detail: ix >= -2 && ix <= 3 && iz >= 0 && iz <= 6, on: true }
+}
+// The bay, the belt, then the columns of the rock face, which are seen from afar as well.
+// x, z: the model's origin. home: the point whose tile builds it.
+@repr(C) pub struct QuarryPart { x: f32, z: f32, home_x: f32, home_z: f32, seed: u32, far: bool, on: bool }
+@export("grid_quarry_part")
+pub fn quarry_part(i: i32) -> QuarryPart {
+    if i == 0 { return QuarryPart { x: -1.0, z: 31.0, home_x: -1.0, home_z: 31.0, seed: 7551, far: false, on: true } }
+    if i == 1 { return QuarryPart { x: 0.0, z: 0.0, home_x: 0.0, home_z: 0.0, seed: 7551, far: false, on: true } }
+    let q = quarry_cliff(i-2)
+    QuarryPart { x: 0.0, z: 0.0, home_x: q.x, home_z: q.z, seed: (9135+i).to_u32(), far: true, on: q.w > 0.0 }
+}
+
+test "outside the infantry war nothing of the quarry changes" {
+    let c = quarry_mode(false)
+    assert c.vehicles && c.track && c.bushes && c.diggers && c.radar && !c.light
+    let q = quarry_mode(true)
+    assert !q.vehicles && !q.track && !q.bushes && !q.diggers && !q.radar && q.light
+}
+test "new cover stands clear of the start and of everything solid" {
+    let s = quarry_start()
+    assert !quarry_blocked(s.x, s.z, 0.4)
+    let i = 0i32
+    while quarry_cover(i).kind >= 0 {
+        let q = quarry_cover(i)
+        assert !quarry_blocked(q.x, q.z, 0.38)
+        assert (q.x-s.x)*(q.x-s.x)+(q.z-s.z)*(q.z-s.z) > 25.0
+        i += 1
+    }
+    assert i == 8
+}
+test "wrecks never stand in the infantry war and the works stay free of props" {
+    assert !quarry_prop(3, 80.0, 80.0) && !quarry_prop(36, 64.5, -5.5)
+    assert !quarry_prop(0, 0.0, 20.0) && quarry_prop(0, 80.0, 80.0)
+    assert !quarry_crater(0.0, 30.0) && quarry_crater(60.0, 30.0)
+    assert !quarry_cover_stays(0.0, 20.0) && quarry_cover_stays(0.0, 60.0)
+}
+test "patches cover the pit once and the parts end after the rock face" {
+    assert quarry_patch(0).x == -80.0 && quarry_patch(0).z == -110.0
+    assert quarry_patch(390).x == 80.0 && quarry_patch(390).z == 110.0 && !quarry_patch(391).on
+    assert quarry_part(0).on && quarry_part(41).on && !quarry_part(42).on && quarry_part(2).seed == 9137
+}
+test "two scouts on either side" {
+    let n = 0i32
+    for k in 0i32..8i32 { if quarry_scout_at(1, k).on && quarry_scout_at(2, k).on { n += 1 } }
+    assert n == 2 && quarry_scout_at(1, 4).x < 0.0 && quarry_scout_at(2, 3).z < quarry_scout_at(2, 4).z
+}

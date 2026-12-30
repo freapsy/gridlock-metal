@@ -5,16 +5,25 @@ inline int Police::recruit(int team, vec3 p, float yaw) {
   Actor &n = a[k];
   n.team = team, n.hostile = false, n.job = Actor::HUNT, n.hp = .62f, n.think = 0, n.foe = -1, n.spot = -1;
   Look l = roleLook(RL_WORKER, r);
-  const unsigned cloth = team == 1 ? 0x4a5236 : 0x9a8560, vest = team == 1 ? 0x2f3726 : 0x6f5c3e;
-  l.fem = l.skirt = l.phones = l.stripes = l.open = false;
-  l.bag = 0, l.bagC = rgb(vest), l.hold = 0;
-  l.suit = Bodies::SU_DENIM, l.topT = 2, l.longS = true, l.top = rgb(vest) * r.r(.85f, 1.1f), l.top2 = rgb(cloth);
-  l.pants = rgb(cloth) * r.r(.85f, 1.1f), l.baggy = 1.25f, l.belly = 0;
-  l.hatT = 7, l.hat = rgb(vest);
-  l.shoeT = 2, l.shoe = rgb(team == 1 ? 0x1c1a17 : 0x6b5236), l.sole = rgb(0x141210);
-  l.wear = WR_BELT | WR_POUCH;
-  if (l.hairT == 1 || l.hairT == 2 || l.hairT == 4 || l.hairT == 5 || l.hairT == 9) l.hairT = 3;
-  dress(k, l);
+  if (!pitInfantry()) {
+    const unsigned cloth = team == 1 ? 0x4a5236 : 0x9a8560, vest = team == 1 ? 0x2f3726 : 0x6f5c3e;
+    l.fem = l.skirt = l.phones = l.stripes = l.open = false;
+    l.bag = 0, l.bagC = rgb(vest), l.hold = 0;
+    l.suit = Bodies::SU_DENIM, l.topT = 2, l.longS = true, l.top = rgb(vest) * r.r(.85f, 1.1f), l.top2 = rgb(cloth);
+    l.pants = rgb(cloth) * r.r(.85f, 1.1f), l.baggy = 1.25f, l.belly = 0;
+    l.hatT = 7, l.hat = rgb(vest);
+    l.shoeT = 2, l.shoe = rgb(team == 1 ? 0x1c1a17 : 0x6b5236), l.sole = rgb(0x141210);
+    l.wear = WR_BELT | WR_POUCH;
+    if (l.hairT == 1 || l.hairT == 2 || l.hairT == 4 || l.hairT == 5 || l.hairT == 9) l.hairT = 3;
+    dress(k, l);
+    return k;
+  }
+  static_assert(Bodies::SU_DENIM == 5 && WR_FIELD == 2048);
+  auto worn = __builtin_bit_cast(gridlock_PedLook, l);
+  gridlock_Rng state{r.s};
+  bloodCall<grid_quarry_uniform>(&state, &worn, team);
+  r.s = state.s;
+  dress(k, __builtin_bit_cast(Look, worn));
   return k;
 }
 // Ways across the battlefield: squares of a metre, taken from what a body really runs into, and the shortest way from square to square.
@@ -28,15 +37,16 @@ struct WarWays {
     shut.clear();
     for (auto &w : way) w.clear();
   }
-  void survey() {
-    shut.assign(NX * NZ, 0);
-    for (int c = 0; c < NX * NZ; c++) {
+  void sample(int c) {
       vec3 p = mid(c), n;
       p.y = terrainY(p.x, p.z);
       const vec3 was = p;
       W.collide(p, .42f, .45f, 1.6f, n);
       shut[c] = len(flat(p - was)) > .04f;
-    }
+  }
+  void survey() {
+    shut.assign(NX * NZ, 0);
+    for (int c = 0; c < NX * NZ; c++) sample(c);
   }
 
   void find(int k, vec3 from, vec3 to) {
@@ -67,12 +77,15 @@ struct WarWays {
   }
 };
 static WarWays gWays;
+static gridlock_QuarryMan gMen[LAW_N];  // what engine/quarry_fight.blood remembers of each soldier
 // One soldier: from cover to cover towards the enemy, short bursts at whoever he sees.
 inline void Police::soldier(int k, float dt) {
   Actor &n = a[k];
   const float f = War::ahead(n.team);
+  const bool pit = pitInfantry();
+  const vec3 sight = yawDir(mcam.yaw);
   auto chest = [&](int i) { return i == Actor::HERO ? hero.p + vec3{0, hero.mode == PM_RAGDOLL ? .3f : player.sneaking ? .75f : 1.15f, 0} : player.chestOf(NPC_N + i); };
-  auto fair = [&](int i) { return i == Actor::HERO ? n.team == 2 && !hero.dead : i >= 0 && a[i].on && !a[i].out && a[i].team && a[i].team != n.team; };
+  auto fair = [&](int i) { return i == Actor::HERO ? n.team == 2 && !hero.dead : i >= 0 && a[i].on && !a[i].out && a[i].team && a[i].team != n.team && !(pit && gMen[i].id == a[i].id && gMen[i].waiting); };
   if (!fair(n.foe)) n.foe = -1;
   if ((k + tick) % 30 == 0) {  // who is nearest and in sight; those on the ground come last
     std::pair<float, int> best[3] = {{1e9f, -1}, {1e9f, -1}, {1e9f, -1}};
@@ -107,7 +120,8 @@ inline void Police::soldier(int k, float dt) {
       bool taken = false;
       for (const Actor &q : a) taken |= &q != &n && q.on && !q.out && q.team == n.team && q.spot == i;
       if (taken) continue;
-      const float s = fabsf(C[i].x - n.p.x) + fabsf(gain - 20) * .8f + r.r(0, 22);
+      float s = fabsf(C[i].x - n.p.x) + fabsf(gain - 20) * .8f + r.r(0, 22);
+      if (pit) s += bloodCall<grid_quarry_choice>(n.team, C[i].x - hero.p.x, C[i].z - hero.p.z, sight.x, sight.z);
       if (s < best) best = s, to = i;
     }
     n.spot = to;
@@ -116,7 +130,13 @@ inline void Police::soldier(int k, float dt) {
     n.duck = 0;
   }
   vec3 post = n.p;
-  if (n.spot >= 0) {
+  if (pit && gMen[k].id != n.id) gMen[k] = bloodCall<grid_quarry_man>(n.id, false);
+  if (pit && n.spot >= 0) {
+    const WarCover &c = C[n.spot];
+    const gridlock_QuarryStand stand{c.x, c.z, hero.p.x, f};
+    const auto at = bloodCall<grid_quarry_post>(&gMen[k], &stand);
+    post = {at.x, 0, at.z};
+  } else if (n.spot >= 0) {
     const WarCover &c = C[n.spot];
     const float side = n.id & 1 ? 1.1f : -1.1f;
     post = {c.x + side, 0, c.z - f * .95f};
@@ -126,12 +146,18 @@ inline void Police::soldier(int k, float dt) {
   const bool there = way < .5f, run = way > 2.5f;
   vec3 to = chest(n.foe == -1 ? k : n.foe);
   const float d = len(to - n.p);
-  const bool may = n.foe != -1 && n.stun <= 0 && (!run || d < 22);
+  bool may = n.foe != -1 && n.stun <= 0 && (!run || d < 22);
+  gridlock_QuarryOrder order{};
+  if (pit) {
+    const gridlock_QuarryView view{dt, way, d, len(flat(hero.p - n.p)), n.hp, n.stun, n.duck, n.think, n.shots, n.foe != -1, n.foe == Actor::HERO};
+    order = bloodCall<grid_quarry_soldier>(&gMen[k], &view);
+    may = order.engage, n.duck = order.duck, n.think = order.think;
+  }
   if (there || way < n.nearest - .5f) n.nearest = way, n.idle = 0;
   if ((n.idle += dt) > 4 && !there) n.think = 0, n.nearest = 1e9f, n.idle = 0;  // no way through to that one: another cover
   n.duck -= dt;
-  n.aim = damp(n.aim, may && n.duck <= 0 ? 1.f : 0.f, 8, dt);
-  n.crouch = damp(n.crouch, !there ? 0.f : n.duck > 0 ? 1.f : .30f, 7, dt);
+  n.aim = damp(n.aim, pit ? order.aim : may && n.duck <= 0 ? 1.f : 0.f, pit ? order.aim_rate : 8, dt);
+  n.crouch = damp(n.crouch, pit ? order.crouch : !there ? 0.f : n.duck > 0 ? 1.f : .30f, pit ? order.crouch_rate : 7, dt);
   n.footing.update(n.yaw, n.sp, dt);
   if (there || len(flat(n.p - n.lastAt)) > .7f) n.lastAt = n.p, n.jam = 0;
   if ((n.jam += dt) > 1.2f) n.aside = r.r(1.2f, 2.2f) * (r.chance(.5f) ? 1 : -1), n.jam = 0;  // caught on something: to one side, a little back
@@ -140,7 +166,14 @@ inline void Police::soldier(int k, float dt) {
     post = n.p + s * (n.aside > 0 ? 5.f : -5.f) - u * 2.5f;
     n.aside = fabsf(n.aside) > dt ? n.aside - sgn(n.aside) * dt : 0;
   }
-  go(n, n.aside != 0 ? post : gWays.next(k, n.p, post), run ? may ? 3.6f : 5.6f : 1.8f, dt, !may);
+  vec3 next = n.aside != 0 ? post : gWays.next(k, n.p, post);
+  float pace = run ? may ? 3.6f : 5.6f : 1.8f;
+  if (pit) {
+    const vec3 off = n.p - hero.p;
+    if (const float over = bloodCall<grid_quarry_give_way>(n.team, there, off.x, off.z, sight.x, sight.z)) next = n.p + vec3{-sight.z, 0, sight.x} * over;
+    pace = bloodCall<grid_quarry_pace>(order.speed, n.v.x, n.v.z, next.x - n.p.x, next.z - n.p.z);
+  }
+  go(n, next, pace, dt, !may);
   n.p = war.outOf(n.p, .3f);
   if (!may) {
     if (there) n.yaw = lerpAng(n.yaw, f * PI * .5f, 1 - expf(-5 * dt));
@@ -148,12 +181,12 @@ inline void Police::soldier(int k, float dt) {
     return;
   }
   const vec3 e = norm(flat(to - n.p) + vec3{1e-3f, 0, 0});
-  n.yaw = lerpAng(n.yaw, atan2f(e.z, e.x), 1 - expf(-10 * dt));
+  n.yaw = lerpAng(n.yaw, atan2f(e.z, e.x), 1 - expf(-(pit ? order.turn : 10) * dt));
   n.pitch = damp(n.pitch, atan2f(to.y - eye(n).y + .1f, std::max(1.f, d)), 9, dt);
   n.at = to;
-  if ((n.fire -= dt) > 0 || n.aim < .85f) return;
+  if ((n.fire -= dt) > 0 || n.aim < .85f || (pit && !order.shoot)) return;
   const vec3 g = yawDir(n.yaw), o = eye(n) + g * .62f + vec3{-g.z, 0, g.x} * .14f - vec3{0, .10f, 0};
-  const float loose = (n.foe == Actor::HERO ? .022f : .013f) + .010f * sat(n.sp / 4);
+  const float loose = (pit ? order.loose : n.foe == Actor::HERO ? .022f : .013f) + .010f * sat(n.sp / 4);
   const vec3 u = norm(norm(to - o) + r.dir() * (loose * r.r(.2f, 1.6f)));
   n.flash = .05f, n.kick = 1, n.shots++;
   noiseAt(SX_SMG, o, .6f, r.r(.8f, .95f));
@@ -176,7 +209,44 @@ inline void War::begin(int team, Tank &k) {
   k.yaw = k.turret = ahead(team) * PI * .5f;
   k.goal = -70, k.fire = r.r(4, 7);
 }
+// Tiles may be streamed back in after a breach. Only adjust the panel slots
+// in this cell, preserving their indices and the world broad phase.
+inline void War::syncWall() {
+  const auto q=bloodCall<grid_quarry_panel>(5);
+  W.near(WarField::CX+q.x,WarField::CZ+q.z,6.f,[&](int i,const Solid &s){
+    if (!s.panel) return false;
+    const auto part=bloodCall<grid_quarry_panel>(s.panel-1);
+    auto &dst=W.sol[i];
+    dst.ya=dst.yb=wall.pieces[s.panel-1].free ? dst.y0-1000.f : PIT_Y+part.high;
+    return false;
+  });
+  if (wall.changed && wall.loose && !gWays.shut.empty()) {
+    // Only resample the cells under the castings, leave current paths intact.
+    for (const auto &p:wall.pieces) if(p.free) {
+      const int at=WarWays::cell({WarField::CX+p.x,PIT_Y,WarField::CZ+p.z});
+      for (int y=-1;y<=1;++y) for(int x=-1;x<=1;++x) gWays.sample(at+y*WarWays::NX+x);
+    }
+  }
+  wall.changed=false;
+  wallTiles=W.live;
+}
+inline void War::fallWall(float dt) {
+  if (wall.changed || (wall.loose && wallTiles!=W.live)) syncWall();
+  if (!wall.moving) return;
+  for (auto &p:wall.pieces)
+    if (p.free && !p.rest) p.floor=terrainY(WarField::CX+p.x,WarField::CZ+p.z)-PIT_Y;
+  bloodCall<grid_quarry_fall>(&wall,dt);
+  for (auto &p:wall.pieces) if (p.puff) {
+    p.puff=false;
+    const vec3 at{WarField::CX+p.x,PIT_Y+p.y,WarField::CZ+p.z};
+    const auto q=bloodCall<grid_quarry_dust>(p.taps!=0);
+    const vec3 tint{q.r,q.g,q.b};
+    fx.burst(at,{q.drift,q.up,0},q.haze,q.speed,tint,q.alpha,q.radius,Fx::VAPOUR,0,q.life);
+    fx.burst(at,{p.vx,q.up,p.vz},q.grit,q.speed,tint,1,.025f,Fx::DROP,9.81f,q.life);
+  }
+}
 inline void War::reset() {
+  if (pitInfantry()) { bloodCall<grid_quarry_rebuild>(&wall); syncWall(); }
   gWays.clear();
   leave(false);
   left[1] = left[2] = SCORE;
@@ -185,10 +255,25 @@ inline void War::reset() {
   for (Bomb &b : bomb) b = Bomb();
   for (int k = 0; k < LAW_N; k++)
     if (police.a[k].on) police.drop(k);
-  begin(1, tank[0]), begin(2, tank[1]);
+  if (pitMode().vehicles) begin(1, tank[0]), begin(2, tank[1]);
+  else tank[0] = tank[1] = Tank();
   for (int t : {1, 2})
     for (int i = 0; i < SIDE; i++)
-      police.recruit(t, on(WarField::CX + (i - SIDE * .5f + .5f) * 17 + r.r(-3, 3), WarField::CZ - ahead(t) * (WarField::BASE - 45 + r.r(-6, 6))), ahead(t) * PI * .5f);
+    {
+      vec3 p=on(WarField::CX+(i-SIDE*.5f+.5f)*17+r.r(-3,3), WarField::CZ-ahead(t)*(WarField::BASE-45+r.r(-6,6)));
+      int ambush=-1;
+      if(gWarInfantry)
+        if(const auto q=bloodCall<grid_quarry_scout>(t,i); q.on) p=on(WarField::CX+q.x,WarField::CZ+q.z), ambush=q.cover;
+      const int k=police.recruit(t,p,ahead(t)*PI*.5f);
+      if(ambush<0 || k<0) continue;
+      const auto c=bloodCall<grid_quarry_cover>(ambush);
+      Actor &n=police.a[k];
+      for(int j=0;j<(int)WarField::covers().size();j++)
+        if(const WarCover &w=WarField::covers()[j]; hypotf(w.x-WarField::CX-c.x,w.z-WarField::CZ-c.z)<.01f) n.spot=j;
+      const auto begin=bloodCall<grid_quarry_opening>(n.id);
+      n.think=begin.think, n.crouch=begin.crouch, n.aim=begin.aim, n.weapon=begin.weapon;
+      gMen[k]=begin.man;
+    }
 }
 inline void War::pack() {  // what he carried in the city, and where he was
   memcpy(gear.has, hero.has, sizeof gear.has), memcpy(gear.ammo, hero.ammo, sizeof gear.ammo), memcpy(gear.mag, fps.mag, sizeof gear.mag);
@@ -200,18 +285,21 @@ inline void War::unpack() {
   hero.weapon = gear.weapon, hero.nades = gear.nades, hero.armor = gear.armor;
   hero.dead = false, hero.deadT = 0, hero.hp = 1, hero.heat = 0;
 }
-inline void War::start() {
-  if (gWar) return reset();
+inline void War::start(bool infantryOnly) {
+  if (gWar && gWarInfantry == infantryOnly) return reset();
+  stop();  // the other kind of war stands on other ground: by way of the city
   police.clear();
   pack();
+  gWarInfantry = infantryOnly;
   gWar = true;
   W.renew(on(WarField::CX, WarField::CZ), PIT_X0, PIT_X1, PIT_Z0, PIT_Z1);
   hero.equipStarterKit();
   hero.ammo[WP_RPG] = std::max(hero.ammo[WP_RPG], 12), hero.ammo[WP_SMG] = std::max(hero.ammo[WP_SMG], 300), hero.ammo[WP_MG] = std::max(hero.ammo[WP_MG], 240);
   hero.weapon = WP_SMG, hero.armor = 1, hero.hp = 1;
   reset();
-  const vec3 p = on(WarField::CX + 6, WarField::CZ - ahead(1) * (WarField::BASE - 30));
-  player.toFoot(p, ahead(1) * PI * .5f);
+  const auto place = bloodCall<grid_quarry_start>();
+  const vec3 p = infantryOnly ? on(WarField::CX + place.x, WarField::CZ + place.z) : on(WarField::CX + 6, WarField::CZ - ahead(1) * (WarField::BASE - 30));
+  player.toFoot(p, infantryOnly ? place.yaw : ahead(1) * PI * .5f);
   mcam.yaw = hero.yaw, mcam.pitch = 0;
   gDash.line.clear();
   gDash.goalOn = false;
@@ -238,6 +326,10 @@ inline void War::fell(int team, int n) {
 // An explosion of the player's or of anybody's: 1 is a rocket.
 inline void War::blast(vec3 at, float power) {
   if (!gWar) return;
+  if (pitInfantry()) {
+    if (bloodCall<grid_quarry_fracture>(&wall,at.x-WarField::CX,at.y-PIT_Y,at.z-WarField::CZ,power)) syncWall();
+    return;
+  }
   for (Tank &k : tank) {
     if (!k.on || k.wreck) continue;
     const vec3 e = at - k.p - vec3{0, 1.2f, 0}, f = yawDir(k.yaw), s{-f.z, 0, f.x};
@@ -420,16 +512,19 @@ inline void War::fly(float dt) {
 }
 inline void War::step(float dt) {
   if (!gWar) return;
+  if (pitInfantry()) fallWall(dt);
   int n[3] = {};
   for (const Actor &q : police.a)
     if (q.on && q.team) {
       if (!q.out) n[q.team]++, gDash.blip(q.p, q.team == 1 ? 0x6ee07a : 0xe03028, q.team == 1 ? BI_DOT : BI_ENEMY);
     }
-  for (Tank &k : tank) {
-    drive(k, dt);
-    if (!k.wreck) gDash.blip(k.p, k.team == 1 ? 0x6ee07a : 0xe03028, BI_CAR);
+  if (pitMode().vehicles) {
+    for (Tank &k : tank) {
+      drive(k, dt);
+      if (!k.wreck) gDash.blip(k.p, k.team == 1 ? 0x6ee07a : 0xe03028, BI_CAR);
+    }
+    fly(dt);
   }
-  fly(dt);
   if (hero.mode == PM_FOOT && !hero.inTank) {
     hero.p = outOf(hero.p, .3f);
     if (tank[0].on && !tank[0].wreck && len(tank[0].p - hero.p) < 5.2f) gDash.hint("[F] Drive the tank", .25f);

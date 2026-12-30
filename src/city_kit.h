@@ -19688,6 +19688,11 @@ struct Kit {
     float q = landNoise(p.x * .15f, p.z * .15f);  // finer patches belong to the picture: at one point per metre they show as rows of dots
     int i = (int)(p.x - PIT_X0), j = (int)(p.z - PIT_Z0);
     float r = i >= 0 && j >= 0 && i < NjLand::PX && j < NjLand::PZ ? njLand().rut[j * NjLand::PX + i] : 99;
+    if (pitInfantry()) {
+      static const float grain = bloodCall<grid_quarry_grain>().soil;
+      const auto soil = bloodCall<grid_quarry_soil>(n.y, q, landNoise(p.x * grain, p.z * grain));
+      return S(__builtin_bit_cast(vec3, soil.color), M_ROCK, soil.rough, 0, soil.tag * SAND);
+    }
     if (r < 5.2f && n.y > .5f) return S(lerp(rgb(0x5c4026), rgb(0x7c5a36), smooth(2.6f, 5.2f, r)) * (.96f + .1f * q), M_ROCK, .9f, 0, SAND);
     return n.y < .62f && r > 20 ? S(rgb(0x8a7462) * (.75f + .5f * q), M_ROCK, .95f) : S(rgb(0x9e8565) * (.76f + .3f * q), M_ROCK, .95f, 0, SAND);
   }  // bare rock only on the walls of the pit, not on banked earth beside the track
@@ -20094,6 +20099,47 @@ struct Kit {
     ground_mesh(
         a, b, c, d, std::max(1, (int)roundf((b - a) / g)), std::max(1, (int)roundf((d - c) / g)),
         [](float x, float z) { return njLand().pitY(std::min(x, PIT_X1 - .01f), std::min(z, PIT_Z1 - .01f)); }, dirt);
+    const auto mode = pitMode();
+    if (pitInfantry()) {  // works, rock face and gravel as engine/quarry_field.blood places them
+      MB m = mb();
+      for (int i = 0;; i++) {
+        const auto q = bloodCall<grid_quarry_part>(i);
+        if (!q.on) break;
+        if (!(fine || q.far) || !t.has(WarField::CX + q.home_x, WarField::CZ + q.home_z)) continue;
+        m.X = mTrans({WarField::CX + q.x, PIT_Y, WarField::CZ + q.z});
+        NightMesh::put<grid_quarry_works>(m, q.seed, i);
+        m.X = mat4();
+      }
+      for (int i = 0; fine; i++) {
+        const auto q = bloodCall<grid_quarry_panel>(i);
+        if (q.w <= 0) break;
+        const float x = WarField::CX + q.x, z = WarField::CZ + q.z;
+        if (!t.has(x,z)) continue;
+        int k = solid(SOL_BOX, {x,0,z}, {q.w,0,q.d}, 0, PIT_Y+q.low, PIT_Y+q.high, PIT_Y+q.high, SF_CONCRETE);
+        sol[k].panel = i+1;
+        sol[k].G = -1;
+      }
+      for (int i = 0; fine; i++) {
+        const auto q = bloodCall<grid_quarry_solid>(i);
+        if (q.w <= 0) break;
+        const float x = WarField::CX + q.x, z = WarField::CZ + q.z;
+        if (t.has(x, z)) solid(SOL_BOX, {x, 0, z}, {q.w, 0, q.d}, 0, PIT_Y + q.low, PIT_Y + q.high, PIT_Y + q.high, q.steel ? SF_METAL : SF_CONCRETE, true);
+      }
+      for (int i = 0; fine; i++) {
+        const auto q = bloodCall<grid_quarry_patch>(i);
+        if (!q.on) break;
+        const float x = WarField::CX + q.x, z = WarField::CZ + q.z;
+        if (!t.has(x, z)) continue;
+        const size_t first = m.out->v.size();
+        m.X = mTrans({x, 0, z});
+        NightMesh::put<grid_quarry_gravel>(m, q.seed, q.detail);
+        for (size_t k = first; k < m.out->v.size(); ++k) {
+          auto &p = m.out->v[k].p;
+          p.y += terrainY(p.x, p.z);
+        }
+        m.X = mat4();
+      }
+    }
     if (!fine) return;
     Rng r((int)(a + c * 7));
     MB m = mb();
@@ -20104,6 +20150,7 @@ struct Kit {
       return sqrtf(q);
     };
     auto Y = [](float x, float z) { return terrainY(x, z); };
+    if (mode.track) {
     for (size_t i = 0; i < C.gate.size(); i++) {
       vec2 q = C.gate[i];
       if (!t.has(q.x, q.y)) continue;
@@ -20157,12 +20204,15 @@ struct Kit {
       m.X = mat4();
       solid(SOL_BOX, o, {1.65f, 0, .34f}, yaw, o.y, o.y + .5f, o.y + .5f, SF_DIRT, true);
     }
+    }
     for (int i = 0; i < 90; i++) {
       float x = r.r(a, b), z = r.r(c, d), y = Y(x, z);
       vec3 n = terrainN(x, z);
       if (nearTrack(x, z) < 6.5f || fabsf(x - (PIT_X0 + 12)) < 8) continue;
       float s = r.r(.3f, 1.3f);
+      if (pitInfantry() && !bloodCall<grid_quarry_prop>(-1, x - WarField::CX, z - WarField::CZ)) continue;  // no boulder in the gate of the shed
       if (n.y > .8f && r.chance(.3f)) {
+        if (!mode.bushes) continue;
         foliage(m, {x, y + .3f, z}, {.8f, .5f, .8f}, 20, r, .22f);
         continue;
       }
@@ -20170,12 +20220,12 @@ struct Kit {
       m.ball({x, y + s * .2f, z}, {s, s * .7f, s * r.r(.7f, 1.2f)}, 7, 5);
       if (s > .7f) solid(SOL_CYL, {x, 0, z}, {s * .75f, 0, s * .75f}, 0, y - 1, y + s * .7f, y + s * .7f, SF_CONCRETE, true);
     }
-    if (t.has(-1700, 556)) digger({-1700, Y(-1700, 556), 556}, .7f);
-    if (t.has(-1660, 740)) digger({-1628, Y(-1628, 742), 742}, 3.6f);
+    if (mode.diggers && t.has(-1700, 556)) digger({-1700, Y(-1700, 556), 556}, .7f);
+    if (mode.diggers && t.has(-1660, 740)) digger({-1628, Y(-1628, 742), 742}, 3.6f);
     if (gWar)
       for (int i = 0; i < 46; i++) {  // craters: a dark floor and a ring of thrown-up earth
         const float x = WarField::CX + (landNoise(i * 7.3f, 1.7f) - .5f) * 250, z = WarField::CZ + (landNoise(3.1f, i * 6.1f) - .5f) * 260, q = 1.1f + 1.7f * landNoise(i * 2.9f, 9);
-        if (!t.has(x, z) || fabsf(x - WarField::CX) > 96) continue;
+        if (!t.has(x, z) || fabsf(x - WarField::CX) > 96 || (gWarInfantry && !bloodCall<grid_quarry_crater>(x - WarField::CX, z - WarField::CZ))) continue;
         const int N = 22;
         const float ring[4] = {0, .55f, 1, 1.7f}, up[4] = {.03f, .04f, .22f, .015f};
         for (int k = 0; k < N; k++)
@@ -20193,7 +20243,7 @@ struct Kit {
         if (t.has(w.x, w.z)) warWork(w);
     if (gWar)
       for (const WarField::Prop &p : WarField::props())
-        if (t.has(p.x, p.z)) warProp(p);
+        if (t.has(p.x, p.z) && (!gWarInfantry || bloodCall<grid_quarry_prop>(p.kind, p.x - WarField::CX, p.z - WarField::CZ))) warProp(p);
   }
   // A piece of the war: follows the ground under it, and is solid where its own shape is.
   void warProp(const WarField::Prop &p) {
@@ -20261,6 +20311,8 @@ struct Kit {
         const float t = r.r(-.05f, .05f);
         m.roundBox({x, .56f, t}, {.62f, .66f, .34f}, .05f);
       }
+    } else if (pitInfantry()) {
+      NightMesh::put<grid_quarry_bags>(m, unsigned(int(w.x*31+w.z*7)));
     } else
       for (int row = 0; row < 6; row++)
         for (int i = 0; i < 8 - row % 2; i++) {

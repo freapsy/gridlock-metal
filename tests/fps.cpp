@@ -4,8 +4,15 @@
 //   fps gl|metal craft | air          boats, helicopters, aeroplanes, diving | the airfield
 #define LOOK_LIBRARY
 #include "look.cpp"
+#include "ride.h"
 #include "foreign.h"
 #include <sys/time.h>
+#include <sys/stat.h>
+#include <cerrno>
+#include <csignal>
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
 static int bad = 0;
 static void check(bool ok, const char *what) {
   fprintf(stderr, "%s  %s\n", ok ? "ok  " : "FAIL", what);
@@ -2196,7 +2203,7 @@ int main(int argc, char **argv) {
       return 0;
     }
     if (only=="fight") {  // two minutes of war without the player: do they get at each other?
-      quick=true; war.start(); war.raid=1e9f; step(10); player.toFoot({War::on(WarField::CX,0).x-90,PIT_Y,WarField::CZ-140},0);
+      quick=true; war.start(false); war.raid=1e9f; step(10); player.toFoot({War::on(WarField::CX,0).x-90,PIT_Y,WarField::CZ-140},0);
       std::map<int,vec3> was; int stuck=0, seen=0;
       for (int t=0;t<12;t++) {
         for (int k=0;k<600;k++) { hero.hp=1; step(1); }
@@ -2501,7 +2508,7 @@ int main(int argc, char **argv) {
       return 0;
     }
     if (only=="field") {  // what stands about on the battlefield
-      quick=true; war.start(); war.raid=1e9f; gDash.big.clear(); gDash.bigT=0; step(30);
+      quick=true; war.start(false); war.raid=1e9f; gDash.big.clear(); gDash.bigT=0; step(30);
       hero.weapon=WP_FISTS; int n=0;
       for (const auto &q:WarField::props()) {
         for (auto &k:police.a) k.on=false;
@@ -2513,7 +2520,7 @@ int main(int argc, char **argv) {
       return 0;
     }
     if (only=="tank") {  // in, about, a shot, out again
-      quick=true; war.start(); war.raid=1e9f; gDash.big.clear(); gDash.bigT=0; step(200);
+      quick=true; war.start(false); war.raid=1e9f; gDash.big.clear(); gDash.bigT=0; step(200);
       auto &k=war.tank[0];
       const vec3 q=k.p+vec3{3.5f,0,0}; player.toFoot({q.x,terrainY(q.x,q.z),q.z},-PI/2); step(4);
       press(K_ENTER); step(4);
@@ -2665,8 +2672,9 @@ int main(int argc, char **argv) {
       press(K_PAUSE); front.go(Front::PLACES); step(30); png(dir+"/places-menu.png");
       return 0;
     }
+#include "quarry.h"
     if (only=="wartime") {  // milliseconds a picture takes in the middle of the battle
-      quick=true; war.start(); step(900);
+      quick=true; war.start(false); step(900);
       player.toFoot(War::on(WarField::CX+6,WarField::CZ+60),-PI/2); mcam.yaw=-PI/2; mcam.pitch=0; quick=false; step(30);
       std::vector<double> ms;
       for (int i=0;i<400;i++) { hero.hp=1; timeval a_,b_; gettimeofday(&a_,nullptr); step(1); gettimeofday(&b_,nullptr); ms.push_back((b_.tv_sec-a_.tv_sec)*1e3+(b_.tv_usec-a_.tv_usec)*1e-3); }
@@ -2674,8 +2682,38 @@ int main(int argc, char **argv) {
       fprintf(stderr,"war: median %.2f, 95%% %.2f, worst %.2f ms\n",ms[200],ms[380],ms[399]);
       return 0;
     }
+    if (only=="infantry") {  // the war of the menu: no vehicle of any kind, in the next round neither, and the classic war is still there
+      quick=true; unsetenv("GRIDLOCK_WAR_CLASSIC"); check("the menu starts the infantry war", Front::infantryWar(), "");
+      setenv("GRIDLOCK_WAR_CLASSIC","1",1); check("GRIDLOCK_WAR_CLASSIC=1 asks for the classic one", !Front::infantryWar(), ""); unsetenv("GRIDLOCK_WAR_CLASSIC");
+      auto men=[&](int t){ int n=0; for (auto &a:police.a) n+=a.on && !a.out && a.team==t; return n; };
+      auto none=[&]{ bool any=war.tank[0].on || war.tank[1].on || war.jet.on || hero.inTank; for (auto &b:war.bomb) any|=b.on; return !any; };
+      auto run=[&](int n){ bool ok=true; for (int i=0;i<n;i++) { hero.hp=1; war.raid=0; step(1); ok&=none(); } return ok; };
+      auto wrecks=[&]{  // squares shut where the wrecks stand
+        gWays.survey(); int n=0;
+        for (const auto &q:WarField::props()) if (WarField::vehicle(q.kind)) for (int x=-1;x<=1;x++) for (int z=-1;z<=1;z++) n+=gWays.shut[WarWays::cell({q.x+x,0,q.z+z})];
+        return n; };
+      auto dressed=[&](bool field){ bool ok=true; for (auto &a:police.a) if (a.on && a.team) ok&=a.look.wear==(field ? WR_FIELD : WR_BELT|WR_POUCH) && (a.look.hatT==7)!=field; return ok; };
+      war.start(); step(20);
+      check("both sides take the field", men(1)==War::SIDE && men(2)==War::SIDE, fmt("%d and %d",men(1),men(2)));
+      check("in the kit of the infantry", dressed(true), "");
+      check("no tank, jet or bomb though a raid is due", run(300), "");
+      const int bare=wrecks();
+      war.left[2]=0; const bool still=run(5); check("the round ends", war.overT>=0, "");
+      bool ok=still; for (int i=0;i<1200 && war.overT>=0;i++) ok&=run(1);
+      check("the next round begins", war.overT<0 && war.left[1]==War::SCORE && war.left[2]==War::SCORE, fmt("%d and %d",war.left[1],war.left[2]));
+      check("and brings none either", ok && run(300), "");
+      war.start(false); step(20); const int full=wrecks();
+      check("the classic war keeps its old uniforms", dressed(false), "");
+      check("the classic war has its tanks", !gWarInfantry && war.tank[0].on && war.tank[1].on, "");
+      check("the wrecks stand in the classic war only", bare<full, fmt("%d and %d squares shut",bare,full));
+      war.raid=0; for (int i=0;i<40 && !war.jet.on;i++) hero.hp=1, step(1);
+      check("and its jets", war.jet.on, "");
+      war.start(); check("back to infantry nothing is left of them", gWarInfantry && run(60) && wrecks()==bare, "");
+      war.stop(); step(4); check("and out of the war", !gWar && men(1)+men(2)==0, "");
+      return bad ? 2 : 0;
+    }
     if (only=="war") {
-      quick=true; war.start(); step(20);
+      quick=true; war.start(false); step(20);
       const long cash=hero.cash;
       auto men=[&](int t){ int n=0; for (auto &a:police.a) n+=a.on && !a.out && a.team==t; return n; };
       check("both sides take the field", men(1)==War::SIDE && men(2)==War::SIDE, fmt("%d and %d",men(1),men(2)));
@@ -3025,8 +3063,8 @@ int main(int argc, char **argv) {
         }
       return bad ? 2 : 0;
     }
-    if (only == "reload") {  // empty pistol and SMG: the other hand fetches a magazine and works the slide, as he sees it and from his left
-      calm();
+    if (only == "reload" || only=="infantryreload") {  // empty pistol and SMG: the other hand fetches a magazine and works the slide, as he sees it and from his left
+      if(only=="infantryreload"){war.start(); step(20);} else calm();
       for (int w : {WP_PISTOL, WP_SMG}) {
         press(w == WP_PISTOL ? K_3 : K_4), step(45);
         hero.ammo[w] = 60, fps.mag[w] = 0, press(K_RESET);

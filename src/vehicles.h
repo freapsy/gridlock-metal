@@ -8293,7 +8293,7 @@ struct Fx {
   }
   void later(float secs) { if (!ps.empty()) ps.back().life += secs; }  // the newest particle appears only then (life above max: not there yet)
   void explode(vec3 p, float power) {
-    ask(A_BOOM, p, {0, 0, 0}, power);
+    ask(A_BOOM, p, {0, 0, 0}, power,0,0,pitInfantry());
     mark(p, {0, 0, 0}, 0, .9f, SF_ASPHALT, 2.4f * power);
   }
   void flash(vec3 p, vec3 d) { ask(A_FLASH, p, d); }  // gun muzzle
@@ -8450,6 +8450,18 @@ struct Fx {
         break;
       }
       case A_BOOM: {
+        if (q.n) {
+          gridlock_QuarryPlume plume[128];
+          const auto count=bloodCall<grid_quarry_plume>(q.seed,k,plume,std::size(plume));
+          for(size_t i=0;i<count;++i) {
+            const auto &a=plume[i];
+            const vec3 at=p+vec3{a.x,a.y,a.z}, col{a.r,a.g,a.b};
+            if(a.kind==3) {shine(at,col*blaze(),a.size,a.life); continue;}
+            add(at,{a.vx,a.vy,a.vz},a.life,a.size,a.end,col,a.alpha,a.kind==1?FLAME:a.kind==2?DROP:VAPOUR,a.gravity,a.drag);
+            if(a.delay>0) later(a.delay);
+          }
+          break;
+        }
         for (int i = 0; i < 54; i++) {
           vec3 d = r.dir();
           d.y = fabsf(d.y) * .8f + .1f;
@@ -8491,7 +8503,7 @@ struct Fx {
         add(p + v * .036f, v * 1.1f, .046f, .042f, .081f, {1, .82f, .54f}, 1, FLAME, 0);
         add(p + v * .105f, v * 2.7f, .038f, .046f, .066f, {1, .57f, .22f}, .92f, FLAME, 0);
         add(p + v * .065f, v * .75f + vec3{0, .38f, 0}, .58f, .025f, .21f, {.78f, .77f, .75f}, .19f, VAPOUR, -.3f, 2);
-        shine(p + v * .10f, {15, 9.9f, 4.5f}, 13, .06f);
+        shine(p + v * .10f, vec3{15, 9.9f, 4.5f} * (pitInfantry() ? bloodCall<grid_quarry_flash>(gEnv.night()) : 1.f), 13, .06f);
         break;
       case A_TYRE:
         if (q.y > .5f) {

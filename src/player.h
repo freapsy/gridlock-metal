@@ -1929,7 +1929,16 @@ struct Player {
     auto chips = [&](vec3 c, int k) { fx.burst(at + n * .02f, out * 2.4f, k, 1.5f, c, 1, .010f, Fx::DROP, 9.8f, 1); };
     float pitch = r.r(.9f, 1.3f), vol = .26f;
     int snd_ = SX_RICO;
-    switch (sf) {
+    gridlock_QuarryImpact q{};
+    if (pitInfantry()) q=bloodCall<grid_quarry_impact>(sf,sol>=0,t);
+    if (q.on) {
+      const vec3 tint=rgb(q.tint);
+      const vec3 v=out*q.speed+vec3{0,q.lift,0};
+      fx.burst(at+n*q.dust_offset,v*q.dust_speed,q.dust,q.dust_spread,tint,q.dust_life,q.dust_size,Fx::VAPOUR,q.dust_fall,q.life);
+      fx.burst(at+n*q.grit_offset,v,q.pieces,q.spread,tint*q.grit_shade,q.grit_life,q.radius,Fx::DROP,q.grit_fall,q.grit_alpha);
+      if(q.sparks) fx.sparks(at,n*q.spark_out-d*q.spark_back,q.sparks);
+      if(q.thud) snd_=SX_THUD,pitch=r.r(q.pitch_low,q.pitch_high);
+    } else switch (sf) {
       case SF_METAL:
         fx.sparks(at, n * 3.f + d * -1.5f, 11);
         vol = .34f;
@@ -2087,6 +2096,10 @@ struct Player {
       if (part == MISS) struckPose = walkSkel(target.p, npc < NPC_N ? target.yaw : police.a[npc - NPC_N].yaw, 0, 0, 0, 0, false, build, target.id);
       Hurt w = woundOf(struckPose, zone, at, d, energy, build, left, blood, r.f(), r.f());
       if (npc >= NPC_N && police.a[npc - NPC_N].role == AR_SWAT && zone == CORE && energy < 2) w.bleed = 0, w.shock *= .5f, w.dead = w.down = false;  // the vest holds
+      if (npc >= NPC_N && police.a[npc - NPC_N].team && pitInfantry()) {
+        const auto q = bloodCall<grid_quarry_wound>(zone == CORE, down, left, energy, w.shock, w.bleed, w.dead, w.down);
+        w.shock = q.shock, w.bleed = q.bleed, w.dead = q.dead, w.down = q.down;
+      }
       dmg = w.dead ? left + 1 : std::min(w.shock, std::max(0.f, left - (arm || leg ? .2f : .06f)));  // shock alone kills nobody
       if (npc >= NPC_N && w.region >= RG_SHOULDER && w.region <= RG_HAND && r.f() < (w.region >= RG_ELBOW ? .85f : .45f)) police.disarm(npc - NPC_N, d);  // he cannot hold it any more
       Ragdoll::cue = HARM[w.region].manner, Ragdoll::cueJ = w.joint;

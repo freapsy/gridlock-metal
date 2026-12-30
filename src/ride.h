@@ -6,6 +6,7 @@
 struct TestRide {
   const char *on = getenv("GRIDLOCK_RIDE");
   // Save-free menu smoke test. Use GRIDLOCK_RIDE=/absolute/output and GRIDLOCK_WORLDS=1.
+  const bool quarry = on && *on=='/' && getenv("GRIDLOCK_QUARRY_RIDE");
   const bool worlds = on && *on=='/' && getenv("GRIDLOCK_WORLDS");
   int worldFrame=0, measured=0;
   struct CabinSample { double ms; float cpu,gpu; };
@@ -17,9 +18,11 @@ struct TestRide {
   // budget. Only explicit Pier capture modes may pin the 3-D resolution.
   const char *pixels = pier ? getenv("GRIDLOCK_PIER_PIXELS") : nullptr;
   bool fixed() const {
+    if (quarry) return true;
     return pier && front.quality >= 2 && pixels && (!strcmp(pixels, "native") || !strcmp(pixels, "4k"));
   }
   float resolution(int w, int h, float adaptive) const {
+    if (quarry) return front.sceneScale(w);
     if (!fixed()) return front.sceneScale(w) * adaptive;
     return pierSceneScale(w,h,front.quality,pixels);
   }
@@ -29,7 +32,159 @@ struct TestRide {
   int stage = -1, w = 0, h = 0;
   size_t covered = 0;  // pictures while the window could not be seen: then the game rests and the numbers say nothing
   bool over = false;
+  // One entrance and one way for benchmark, stills and recording: the start of the infantry war as the menu gives it, on a dry afternoon that stands still.
+  static gridlock_QuarryTrial trial() { return bloodCall<grid_quarry_trial>(); }
+  static void quarryEnter() {
+    const auto q = trial();
+    war.stop();
+    war.start();
+    fps.on = true, front.sky = 1;
+    gEnv.hour = q.hour, gEnv.rate = 0, gEnv.rain = q.rain, gEnv.wet = q.wet, gEnv.fog = q.fog;
+  }
+  static void quarryKeys(float p, bool (&d)[K_COUNT]) {  // p: seconds since the walk began, below zero while everything settles
+    hero.hp = 1, hero.armor = 1;
+    const auto q = bloodCall<grid_quarry_route>(p, hero.p.x - WarField::CX, hero.p.z - WarField::CZ);
+    mcam.yaw = q.yaw, mcam.pitch = q.pitch;
+    d[K_UP] = q.forward, d[K_DOWN] = q.back, d[K_LEFT] = q.left, d[K_RIGHT] = q.right;
+    d[K_AIM] = q.aim, d[K_RESET] = q.reload;
+    bool friendly = false;  // one of his own side stands in the line of fire
+    const vec3 way = fps.dir(q.yaw, q.pitch);
+    const auto point = [](vec3 p) -> gridlock_HealthPoint { return {p.x, p.y, p.z}; };
+    if (q.fire) {
+      const auto eye = point(player.camEye), dir = point(way);
+      const float reach = W.sight(player.camEye, way, q.sight, true);
+      for (const auto &n : police.a) {
+        if (!n.on || n.out || n.team != 1) continue;
+        const auto feet = point(n.p);
+        friendly |= bloodCall<grid_quarry_friend>(&eye, &dir, &feet, reach);
+      }
+    }
+    d[K_FIRE] = q.fire && !friendly;
+  }
+  // The test fight, in the window (GRIDLOCK_QUARRY_RIDE=fight) and in tests/quarry.h alike: Blood decides, here the game is looked up and the keys are set.
+  struct Duel {
+    gridlock_QuarryRun run = bloodCall<grid_quarry_run>();
+    int see = -1;  // the enemy he goes for
+    vec3 e{};      // from the eye to what shows of him
+    void keys(float t, float dt, bool (&d)[K_COUNT]) {
+      const int foe = see;
+      float best = bloodCall<grid_quarry_prey>(0, false, 0.f, false);
+      see = -1, e = {};
+      for (int k = 0; k < LAW_N; k++) {
+        const Actor &n = police.a[k];
+        if (!n.on) continue;
+        const float score = bloodCall<grid_quarry_prey>(n.team, !n.out && n.rag < 0, len(n.p - player.camEye), k == foe);
+        if (score >= best) continue;
+        const vec3 to = player.chestOf(NPC_N + k) + vec3{0, bloodCall<grid_quarry_upper>(n.crouch), 0} - player.camEye;
+        if (W.sight(player.camEye, norm(to), len(to), true) >= len(to) - .02f) best = score, see = k, e = to;  // as a bullet flies: W.clear looks through low cover
+      }
+      const vec3 way = fps.dir(mcam.yaw, mcam.pitch);
+      const auto point = [](vec3 p) -> gridlock_HealthPoint { return {p.x, p.y, p.z}; };
+      const auto eye = point(player.camEye), ray = point(way);
+      bool friendly = false;
+      for (const Actor &n : police.a)
+        if (n.on && !n.out && n.team == 1) {
+          const auto feet = point(n.p);
+          friendly |= bloodCall<grid_quarry_friend>(&eye, &ray, &feet, see < 0 ? 60.f : len(e));
+        }
+      const gridlock_QuarryProbe q{t, dt, hero.p.x - WarField::CX, hero.p.z - WarField::CZ, mcam.yaw, mcam.pitch, e.x, e.y, e.z, way.x, way.y, way.z,
+                                   fps.mag[WP_SMG], see >= 0, friendly, fps.reloadT > 0};
+      const auto o = bloodCall<grid_quarry_fight>(&run, &q);
+      mcam.yaw = o.yaw, mcam.pitch = o.pitch;
+      d[K_UP] = o.forward, d[K_AIM] = o.aim, d[K_FIRE] = o.fire, d[K_RESET] = o.reload;
+    }
+  };
+  // What happened in the picture before this one, from the events of the game. A picture with more than two ticks has lost some: they are counted.
+  struct Tally {
+    gridlock_QuarryProof q{};
+    double since = 0;
+    int lost = 0;
+    float firstAt = 0;
+    bool busy = false;
+    int struck[LAW_N] = {}, fell[LAW_N] = {};
+    void look(const Duel &duel, float t) {
+      const int ticks = int(lround((gTime - since) / DT));
+      since = gTime;
+      lost += ticks > 2;
+      for (auto *l : {&gEvents.last, &gEvents.now})
+        if (ticks > (l == &gEvents.last ? 1 : 0))
+          for (const Event &v : *l) {
+            if (v.type == EV_SHOT && v.by == DR_PLAYER) q.shots++;
+            if (v.type == EV_PED_HIT && v.by == DR_PLAYER && v.who >= NPC_N && v.who < NPC_N+LAW_N) {
+              const int k = v.who - NPC_N;
+              if (police.a[k].team == 2) struck[k] = police.a[k].id, q.hits++;
+            }
+            if (v.type == EV_SHOT && v.by == DR_GANG && v.who >= NPC_N && v.who < NPC_N+LAW_N && police.a[v.who - NPC_N].team == 2 && police.a[v.who - NPC_N].foe == Actor::HERO) q.answered++;
+          }
+      // A wounded soldier may fall after the hit tick and later stand up.
+      // Count the transition once per identity, never a replacement in that slot.
+      for (int k = 0; k < LAW_N; ++k) {
+        const auto &n = police.a[k];
+        if (n.on && struck[k] == n.id && fell[k] != n.id && (n.out || n.rag >= 0))
+          fell[k] = n.id, ++q.falls;
+      }
+      if (fps.reloadT > 0 && !busy) q.reloads++;
+      busy = fps.reloadT > 0;
+      if (q.met <= 0 && duel.see >= 0) q.met = len(duel.e), firstAt = t;
+    }
+  };
+  static void blastKeys(float t,bool (&d)[K_COUNT]) {
+    const auto q=bloodCall<grid_quarry_throw>(t,hero.p.x-WarField::CX,hero.p.z-WarField::CZ);
+    mcam.yaw=q.yaw; mcam.pitch=q.pitch;
+    d[K_THROW]=q.toss; d[K_UP]=q.walk;
+  }
+  const bool blast = quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "blast");
+  const bool fight = quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "fight");
+  Duel duel;
+  Tally tally;
+  std::vector<uint8_t> facing;  // an enemy was in sight in that picture
   void step(double now, float work, bool seen, int pw, int ph, Input &in, Held &held) {
+    if(quarry) {
+      w=pw; h=ph;
+      // No screen readback or disk IO inside the 20-second interval.
+      if(stage<0) {
+        front.leave(); game.mode=Game::PLAY;
+        quarryEnter();
+        stage=0; last=0;
+        return;
+      }
+      if(!t0) t0=now;
+      const double t=now-t0;
+      const double p=t-trial().warm;
+      const float dt=std::min(.05f,float(now-last));
+      if(p>0 && stage==0) {
+        stage=1;
+        // The round begins again where he stands, so that nobody has gone away or been shot while everything settled.
+        if(fight || blast) war.start(), tally.since=gTime;
+      } else if(stage==1) {
+        covered+=!seen;
+        cabinTrace.push_back({1000.*(now-last),work,R.gpuMs});
+        facing.push_back(duel.see>=0);
+        if(fight) tally.look(duel,float(p));
+      }
+      last=now;
+      bool d[K_COUNT]={};
+      if(fight && stage==1) duel.keys(float(p),dt,d);
+      else if(blast) blastKeys(float(p),d);
+      else quarryKeys(float(p),d);
+      held.pad(d,in);
+      if(p>trial().run) {
+        FILE *f=fopen((std::string(on)+"/frames.csv").c_str(),"w");
+        if(!f) abort();
+        fprintf(f,"frame,ms,cpu,gpu,foe\n");
+        int i=0;
+        for(auto &a:cabinTrace) { fprintf(f,"%d,%.4f,%.4f,%.4f,%d\n",i,a.ms,a.cpu,a.gpu,int(facing[i])); i++; }
+        fclose(f);
+        if(blast) fprintf(stderr,"Quarry blast %s: %d loose, %d moving, %d left, health %.2f\n",war.wall.loose && !war.wall.moving && hero.p.z-WarField::CZ<31 && !hero.dead?"ok":"FAIL",war.wall.loose,war.wall.moving,hero.nades,hero.hp);
+        const auto &q=tally.q;
+        if(fight) fprintf(stderr,"Quarry fight %s: enemy at %.1f s in %.1f m, %d shots, %d hits, %d fallen, %d shots at him, %d reloads, health %.2f armour %.2f, %d pictures with lost events\n",
+          bloodCall<grid_quarry_fought>(&q) && !hero.dead && !tally.lost ? "ok" : "FAIL",tally.firstAt,q.met,q.shots,q.hits,q.falls,q.answered,q.reloads,hero.hp,hero.armor,tally.lost);
+        fprintf(stderr,"Quarry render %dx%d in %dx%d grade %d infantry %d samples %d hidden %zu end %.2f %.2f\n",
+          R.W,R.H,pw,ph,R.grade,int(pitInfantry()),i,covered,hero.p.x-WarField::CX,hero.p.z-WarField::CZ);
+        over=true;  // no picture of the window: its drawable may be gone by now, the stills come from tests/quarry.h
+      }
+      return;
+    }
     if(worlds) {
       w=pw; h=ph;
       held.none(in);

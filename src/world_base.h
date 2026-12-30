@@ -46,6 +46,7 @@ struct Solid {
   float cx, cz, hx, hz, cs, sn, y0, ya, yb, R;
   int surf;
   bool thin;
+  unsigned char panel = 0;  // 1-based quarry casting, zero for ordinary solids
   int prop = -1, np = 0;
   vec2 pt[6];  // wedge/quarter rise along local +x from ya to yb. poly: convex outline pt[0..np) around (cx, cz), wound so the inside is on the left of each
                // edge in (x, z). prop: index into World::prop, or -1

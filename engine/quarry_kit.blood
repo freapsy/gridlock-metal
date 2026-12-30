@@ -1,0 +1,111 @@
+namespace gridlock
+
+// Bare metal of the gun in his hands: what is already worn, the edges and corners, wears brighter.
+@export("grid_quarry_gun_worn")
+pub fn quarry_gun_worn(bare: f32) -> f32 { clamp(bare + 0.34*smooth(0.17, 0.36, bare), 0.0, 0.92) }
+test "only worn edges of the gun brighten" {
+    assert quarry_gun_worn(0.08) == 0.08 && quarry_gun_worn(0.30) > 0.45 && quarry_gun_worn(1.0) <= 0.92
+}
+
+// What the two armies of the infantry war wear. The models are in engine/mesh/war_kit.blood.
+priv const WEAR_FIELD: i32 = 2048
+priv const KIT_SUIT_DENIM: i32 = 5
+
+@repr(C) pub struct QuarryDye { cloth: u32, dark: u32, boot: u32, brown: bool, on: bool }
+priv fn quarry_dye(brown: bool) -> QuarryDye {
+    if brown { return QuarryDye { cloth: 0x5c5147, dark: 0x352d27, boot: 0x2e2824, brown: true, on: true } }
+    QuarryDye { cloth: 0x46473e, dark: 0x2a2a26, boot: 0x262522, brown: false, on: true }
+}
+// From the paint of the classic kit. The police squad keeps its black.
+@export("grid_quarry_dye")
+pub fn quarry_dye_of(classic: u32) -> QuarryDye {
+    let q = quarry_dye(classic == 0x8a7a55)
+    q.on = classic == 0x8a7a55 || classic == 0x424b32
+    q
+}
+// From the man himself, for the pads and boots of his legs: from afar they are left out.
+@export("grid_quarry_dye_worn")
+pub fn quarry_dye_worn(red: f32, green: f32, lod: i32) -> QuarryDye {
+    let q = quarry_dye(red > green)
+    q.on = lod < 2
+    q
+}
+
+// Cloth a shade lighter than the kit on top of it, so that the layers read at a distance.
+@export("grid_quarry_uniform")
+pub fn quarry_uniform(mut g: Rng, mut l: PedLook, team: i32) {
+    let brown = team != 1
+    let kit = look_rgb(quarry_dye(brown).cloth)
+    let cloth = look_rgb(if brown { 0x776958u32 } else { 0x5d5e52u32 })
+    let worn = rng_range(mut g, 0.90, 1.06)
+    l.fem = false
+    l.skirt = false
+    l.phones = false
+    l.stripes = false
+    l.open = false
+    l.glasses = false
+    l.bag = 0
+    l.hold = 0
+    l.belly = 0.0
+    l.bagC = kit
+    l.hat = kit
+    l.suit = KIT_SUIT_DENIM
+    l.topT = 2
+    l.longS = true
+    l.top = dyn_mul(cloth, worn)
+    l.top2 = kit
+    l.pants = dyn_mul(cloth, worn*rng_range(mut g, 0.86, 0.96))
+    l.baggy = 1.25
+    // The vest comes in one size, and nothing under the helmet may show through it.
+    l.bulk = clamp(l.bulk, 0.97, 1.05)
+    l.hatT = 0
+    l.hairT = 3
+    l.shoeT = 2
+    l.shoe = look_rgb(if brown { 0x322c27u32 } else { 0x2a2722u32 })
+    l.sole = look_rgb(0x141210)
+    l.wear = WEAR_FIELD
+}
+
+// Knee pad and boot shaft on one leg. x ahead, y up the limb, z to the side.
+@repr(C) pub struct QuarryLeg { hip: DynamicsVec, knee: DynamicsVec, ankle: DynamicsVec, toe: DynamicsVec, front: DynamicsVec }
+@derive(Copy) @repr(C) pub struct QuarryAxes { x: DynamicsVec, y: DynamicsVec, z: DynamicsVec }
+@repr(C) pub struct QuarryPads { knee: QuarryAxes, boot: QuarryAxes }
+priv fn quarry_axes(ahead: DynamicsVec, up: DynamicsVec) -> QuarryAxes needs { Math } {
+    let x = contact_unit(contact_project(ahead, up))
+    QuarryAxes { x: x, y: up, z: contact_cross(x, up) }
+}
+@export("grid_quarry_pads")
+pub fn quarry_pads(leg: QuarryLeg) -> QuarryPads needs { Math } {
+    let thigh = contact_unit(dyn_sub(leg.knee, leg.hip))
+    let shin = contact_unit(dyn_sub(leg.ankle, leg.knee))
+    let up = contact_unit(dyn_mul(dyn_add(thigh, shin), -1.0))
+    // A bent knee shows where it points.
+    let ahead = dyn_add(dyn_sub(thigh, shin), dyn_mul(leg.front, 0.3))
+    QuarryPads { knee: quarry_axes(ahead, up),
+                 boot: quarry_axes(dyn_sub(leg.toe, leg.ankle), dyn_mul(shin, -1.0)) }
+}
+
+// Where along the forearm the glove is cut out of the hand's skin.
+@export("grid_quarry_glove_hem")
+pub fn quarry_glove_hem() -> f32 { 0.96 }
+
+test "olive and brown stay apart and the police keep their black" {
+    assert quarry_dye_of(0x424b32).on && !quarry_dye_of(0x424b32).brown
+    assert quarry_dye_of(0x8a7a55).on && quarry_dye_of(0x8a7a55).brown && !quarry_dye_of(0x17191d).on
+    // The uniform puts the kit's colour on the hat, and the legs read the side from there.
+    for brown in [false, true] {
+        let c = look_rgb(quarry_dye(brown).cloth)
+        assert quarry_dye_worn(c.x, c.y, 0).brown == brown && !quarry_dye_worn(c.x, c.y, 2).on
+    }
+}
+test "pads on a straight leg point ahead and stand upright" {
+    provide { Math } {
+        let q = quarry_pads(QuarryLeg {
+            hip: DynamicsVec { x: 0.0, y: 1.0, z: 0.0 }, knee: DynamicsVec { x: 0.0, y: 0.5, z: 0.0 },
+            ankle: DynamicsVec { x: 0.0, y: 0.1, z: 0.0 }, toe: DynamicsVec { x: 0.2, y: 0.0, z: 0.0 },
+            front: DynamicsVec { x: 1.0, y: 0.0, z: 0.0 }
+        })
+        assert q.knee.x.x > 0.999 && q.knee.y.y > 0.999 && q.knee.z.z > 0.999
+        assert q.boot.x.x > 0.999 && q.boot.y.y > 0.999
+    }
+}

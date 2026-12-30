@@ -1,0 +1,321 @@
+namespace gridlock
+
+@repr(C) pub struct QuarryReadout {
+    hp: i32, armour: f32, blue: f32, red: f32, faint: f32, critical: bool, reload: bool
+}
+@export("grid_quarry_readout")
+pub fn quarry_readout(hp: f32, armour: f32, ours: i32, theirs: i32, tickets: i32,
+                     aim: f32, rounds: i32, capacity: i32) -> QuarryReadout {
+    let n = if tickets > 0 { tickets.to_f32() } else { 1.0f32 }
+    QuarryReadout {
+        hp: (clamp(hp,0.0,1.0)*100.0+0.5).to_i32(), armour:clamp(armour,0.0,1.0),
+        blue:clamp(ours.to_f32()/n,0.0,1.0), red:clamp(theirs.to_f32()/n,0.0,1.0),
+        faint:1.0-0.42*clamp(aim,0.0,1.0), critical:hp<0.30,
+        reload:capacity>0 && rounds<=capacity/4
+    }
+}
+test "infantry vitals stay in range while aiming and low ammunition stands out" {
+    let r = quarry_readout(0.25,1.1,30,0,60,1.0,7,30)
+    assert r.hp == 25 && r.armour == 1.0 && r.blue == 0.5 && r.red == 0.0
+    assert r.critical && r.reload && r.faint > 0.55
+}
+
+// Store a second height field for the quarry. The classic track retains its ramps.
+// Both the physics interpolation and terrain triangles share the same one-metre grid.
+@export("grid_quarry_floor")
+pub fn quarry_floor(x: f32, z: f32, old: f32, noise: f32) -> f32 needs { Math } {
+    let edge = smooth(77.0,98.0,Math.sqrt(x*x)) + smooth(121.0,139.0,Math.sqrt(z*z))
+    let work = smooth(0.0,8.0,z)*smooth(64.0,51.0,z)*smooth(-21.0,-13.0,x)*smooth(42.0,33.0,x)
+    let ridge = 0.29*Math.sin(x*0.15+z*0.03)+0.13*Math.cos(z*0.19-x*0.17)
+    let pile = smooth(8.0,15.0,x)*smooth(32.0,27.0,z)*smooth(35.0,28.0,x)*smooth(8.0,17.0,z)
+    let heel = smooth(0.0,1.0,1.0-((x-19.0)*(x-19.0)+(z-39.0)*(z-39.0))*0.013)
+    // Broken limestone benches behind the own base; the face opposite is quarry_cliff.
+    // Fade to the original terrain at the exact tile seam, and keep the playable floor clear.
+    let cut = Math.sqrt(z*z)+noise*8.0+Math.cos(x*0.095)*2.5
+    let ledge = (smooth(127.0,133.0,cut)*9.0+smooth(137.0,141.0,cut)*11.0)*(1.0+noise*0.35)*smooth(153.0,144.0,Math.sqrt(z*z))*smooth(113.0,79.0,Math.sqrt(x*x))*smooth(0.0,60.0,z)
+    let shoulder = smooth(9.7,16.9,x+noise*1.6)*smooth(24.0,18.0,x)*smooth(29.5,35.9,z)*smooth(48.0,38.0,z)*(1.42+noise*0.58)
+    // The path along the concrete face is swept by the loaders. Keep the
+    // tall gravel bank to its right, without burying the retaining panels.
+    let swept=smooth(9.0,12.5,x)*smooth(18.9,14.4,x)*smooth(42.0,35.0,z)
+    let grade = (ridge+noise*0.36)*(1.0-work*0.92)+pile*0.32+(heel*1.6+shoulder)*(1.0-0.8*swept)
+    mix(grade,old,clamp(edge,0.0,1.0))+ledge
+}
+
+@repr(C) pub struct QuarrySolid { x:f32, z:f32, w:f32, d:f32, low:f32, high:f32, steel:bool }
+// Everything he can run into: the works, then the rock face. No width ends the list.
+@export("grid_quarry_solid")
+pub fn grid_quarry_solid(i:i32) -> QuarrySolid {
+    // The three retaining panels register their destructible pieces instead.
+    let k=if i<20 {i} else {i+3}
+    if k<28 {quarry_solid(k)} else {quarry_cliff(k-28)}
+}
+
+pub fn quarry_solid(i:i32) -> QuarrySolid {
+    // Shed centre (-1,31). Two open bays along the axis of travel.
+    if i<2 { return QuarrySolid { x:-1.0+(i.to_f32()*2.0-1.0)*4.0, z:31.0, w:0.14,d:5.0,low:-0.35,high:4.7,steel:true } }
+    if i<6 {
+        let side=if i%2==0 {-1.0f32} else {1.0f32}
+        return QuarrySolid {x:-1.0+side*3.13,z:if i<4 {36.0} else {26.0},w:0.92,d:0.16,low:-0.35,high:4.7,steel:true}
+    }
+    if i<8 {return QuarrySolid {x:-1.0,z:if i==6 {36.0} else {26.0},w:2.33,d:0.14,low:3.58,high:4.7,steel:true}}
+    if i==8 {return QuarrySolid {x:-1.0,z:31.0,w:4.25,d:5.35,low:4.63,high:4.82,steel:true}}
+    if i==9 {return QuarrySolid {x:-4.19,z:32.0,w:0.7,d:1.75,low:-0.2,high:1.28,steel:false}}
+    if i==10 {return QuarrySolid {x:2.25,z:29.3,w:0.56,d:1.5,low:-0.2,high:1.02,steel:true}}
+    if i<19 {
+        let k=((i-11)/2).to_f32()
+        let s=if i%2==1 {-1.0f32} else {1.0f32}
+        return QuarrySolid {x:-2.0+k*8.0,z:14.0+k*4.0+s*1.46,w:0.52,d:0.52,low:-0.5,high:2.03+k*2.35,steel:true}
+    }
+    if i==19 {return QuarrySolid {x:24.0,z:27.0,w:2.82,d:2.62,low:-0.2,high:12.45,steel:true}}
+    if i<23 {return QuarrySolid {x:12.0+2.64*(i-20).to_f32(),z:31.4,w:1.31,d:0.37,low:-0.15,high:1.12,steel:false}}
+    if i==23 {return QuarrySolid {x:2.5,z:20.8,w:1.3,d:0.37,low:-0.15,high:1.12,steel:false}}
+    if i==24 {return QuarrySolid {x:-9.0,z:10.45,w:4.65,d:2.65,low:-0.5,high:2.3,steel:true}}
+    // Workbench, stacked ammunition, foot of the water main.
+    if i==25 {return QuarrySolid {x:-4.3,z:28.2,w:0.44,d:1.15,low:-0.2,high:1.0,steel:true}}
+    if i==26 {return QuarrySolid {x:-4.25,z:34.6,w:0.45,d:0.75,low:-0.2,high:0.75,steel:false}}
+    if i==27 {return QuarrySolid {x:3.36,z:26.4,w:0.17,d:0.17,low:-0.3,high:3.4,steel:true}}
+    QuarrySolid {x:0.0,z:0.0,w:0.0,d:0.0,low:0.0,high:0.0,steel:false}
+}
+
+// The rock face behind the enemy's base, in columns of five metres. It stands clear of
+// where the reinforcements arrive (z -128) and comes forward at both ends.
+pub fn quarry_cliff(k:i32) -> QuarrySolid {
+    if k<0 || k>=40 {return QuarrySolid {x:0.0,z:0.0,w:0.0,d:0.0,low:0.0,high:0.0,steel:false}}
+    let x=-86.0+5.0*k.to_f32()
+    let away=if x<0.0 {-x} else {x}
+    let c=if away>68.0 {(away-68.0)/44.0} else {0.0f32}
+    // high: about the middle of cliff_rim, the edge one sees.
+    QuarrySolid {x:x,z:-134.0+c*c*20.0,w:2.5,d:3.0,low:-1.0,high:16.9,steel:false}
+}
+
+// Does a body of radius r run into something solid here?
+priv fn quarry_blocked(x:f32,z:f32,r:f32) -> bool {
+    let i=0i32
+    while quarry_solid(i).w>0.0 {
+        let q=quarry_solid(i)
+        let dx=if x<q.x {q.x-x} else {x-q.x}
+        let dz=if z<q.z {q.z-z} else {z-q.z}
+        if q.low<1.5 && q.high>0.5 && dx<q.w+r && dz<q.d+r {return true}
+        i+=1
+    }
+    false
+}
+
+test "both openings of the repair bay are free and its walls are solid" {
+    for k in 0i32..29i32 {
+        let across=-2.4+0.1*k.to_f32()
+        assert !quarry_blocked(across,36.0,0.3) && !quarry_blocked(across,26.0,0.3)
+    }
+    for k in 0i32..100i32 {
+        let z=26.1+0.098*k.to_f32()
+        assert quarry_blocked(-5.0,z,0.0) && quarry_blocked(3.0,z,0.0)
+        assert !quarry_blocked(-1.0,z,1.2)
+    }
+    for z in [26.0f32,36.0] {
+        for x in [-4.6f32,-3.6,1.6,2.6] {assert quarry_blocked(x,z,0.0)}
+    }
+    assert quarry_solid(6).low>3.0 && quarry_solid(28).w==0.0
+    // The list for the host has no hole between the works and the rock face.
+    for k in 0i32..65i32 {assert grid_quarry_solid(k).w>0.0}
+    assert grid_quarry_solid(65).w==0.0
+}
+
+test "the rock face stays behind the reinforcements and has no gaps" {
+    for k in 0i32..39i32 {
+        let a=quarry_cliff(k)
+        let b=quarry_cliff(k+1)
+        assert a.x+a.w>=b.x-b.w-0.001 && a.high>15.0
+        if a.x> -66.0 && a.x<66.0 {assert a.z+a.d< -129.0}
+    }
+    assert quarry_cliff(40).w==0.0
+}
+
+// The key comes from the right and a little from ahead of whoever leaves the own base: it
+// lays the belt's lattice across the lane beside the shed, on his way. Night, dawn and storm keep their transitions; solar disc and shadow share one direction.
+@export("grid_quarry_light")
+pub fn quarry_light(mut sky:SkyMix) needs {Math} {
+    let a=smooth(3.0,28.0,sky.e)*(1.0-sky.grey*0.68)
+    let raw=sky_mix_lerp(sky.s,sky_mix_rgb(0.74,0.53,-0.38),a)
+    let inv=1.0/Math.sqrt(sky_mix_max(0.001,raw.x*raw.x+raw.y*raw.y+raw.z*raw.z))
+    sky.s=sky_mix_scale(raw,inv)
+    sky.light_dir=sky_mix_lerp(sky.light_dir,sky.s,smooth(0.0,4.0,sky.e))
+    sky.sun_col=sky_mix_mul(sky.sun_col,sky_mix_rgb(1.0+0.13*a,1.0+0.06*a,1.0-0.03*a))
+    for k in 0u64..15u64 {
+        let v=sky.c[k]
+        let l=sky_mix_lum(v)
+        // Sky bands richer and darker, haze thin and dusty, fill neutral, clouds as they are.
+        let grey=if k<5 {-0.22f32} else if k<8 {0.42f32} else if k<12 {0.52f32} else {0.10f32}
+        let factor=if k<5 {0.61f32} else if k<8 {0.44f32} else if k<12 {0.46f32} else {0.89f32}
+        let toned=sky_mix_lerp(v,sky_mix_rgb(l*1.03,l,l*0.965),grey)
+        let clean=sky_mix_rgb(sky_mix_max(toned.x,0.0),sky_mix_max(toned.y,0.0),sky_mix_max(toned.z,0.0))
+        sky.c[k]=sky_mix_lerp(v,sky_mix_scale(clean,factor),a)
+    }
+    sky.ex*=1.0-0.06*a
+}
+
+// Dry air: the rock face 170 m away keeps its beds. Rain and fog thicken it as everywhere.
+@export("grid_quarry_air")
+pub fn quarry_air(mut air:SkyWeather,rain:f32,fog:f32) {
+    let dry=1.0-clamp(rain+fog,0.0,1.0)
+    air.density*=1.0-0.66*dry
+    air.haze_amount*=1.0-0.81*dry
+}
+
+// A burst on the ground is a low fan. A torn seam spills grit down the face of
+// the bag. Concrete spalls in larger fragments, the steel skins take a spark.
+@repr(C) pub struct QuarryImpact {
+    dust:i32=0, pieces:i32=0, sparks:i32=0, tint:u32=0
+    speed:f32=0.0, lift:f32=0.0, spread:f32=0.0, radius:f32=0.0
+    // Opacity of the dust.
+    life:f32=0.0
+    dust_offset:f32=0.034, dust_speed:f32=0.6, dust_spread:f32=0.63, dust_life:f32=0.45, dust_size:f32=0.085, dust_fall:f32=0.45
+    grit_offset:f32=0.026, grit_shade:f32=0.69, grit_life:f32=1.0, grit_fall:f32=9.8, grit_alpha:f32=0.64
+    spark_out:f32=2.7, spark_back:f32=1.35
+    pitch_low:f32=0.78, pitch_high:f32=1.0
+    // thud: earth instead of a ricochet. on: the infantry war has its own answer to this surface.
+    thud:bool=false, on:bool=true
+}
+// The surfaces of the host (SF_).
+priv const PIT_CONCRETE:i32=1
+priv const PIT_METAL:i32=3
+priv const PIT_DIRT:i32=6
+priv const PIT_WATER:i32=7
+// body: something that stands there was hit, not the ground.
+@export("grid_quarry_impact")
+pub fn quarry_impact(surface:i32, body:bool, distance:f32) -> QuarryImpact {
+    let known=surface==PIT_CONCRETE || surface==PIT_METAL || surface==PIT_DIRT
+    if surface==PIT_WATER || (body && !known) {return QuarryImpact{on:false}}
+    let q=quarry_spall(surface==PIT_METAL,surface==PIT_CONCRETE,body && surface==PIT_DIRT,distance<32.0)
+    q.thud=surface==PIT_DIRT || !body
+    q
+}
+test "water and wood keep the city's impacts, the ground thuds" {
+    assert !quarry_impact(PIT_WATER,false,5.0).on && !quarry_impact(2,true,5.0).on
+    let ground=quarry_impact(0,false,5.0)
+    let steel=quarry_impact(PIT_METAL,true,5.0)
+    assert ground.on && ground.thud && steel.on && !steel.thud && steel.sparks>0
+    assert quarry_impact(PIT_DIRT,true,50.0).pieces<quarry_impact(PIT_DIRT,true,5.0).pieces
+}
+priv fn quarry_spall(steel:bool, concrete:bool, bag:bool, close:bool) -> QuarryImpact {
+    if steel {return QuarryImpact{dust:1,pieces:2,sparks:if close {9} else {4},tint:0x9e7957,speed:1.75,lift:0.21,spread:1.25,radius:0.006,life:0.23}}
+    if concrete {return QuarryImpact{dust:if close {8} else {3},pieces:if close {11} else {4},sparks:0,tint:0xc2b7a3,speed:2.1,lift:0.37,spread:1.83,radius:0.016,life:0.57}}
+    if bag {return QuarryImpact{dust:if close {5} else {2},pieces:if close {19} else {6},sparks:0,tint:0xc89b65,speed:0.55,lift:-0.38,spread:0.55,radius:0.008,life:0.65}}
+    QuarryImpact{dust:if close {9} else {4},pieces:if close {12} else {5},sparks:0,tint:0xc09366,speed:1.23,lift:0.81,spread:1.6,radius:0.012,life:0.52}
+}
+test "spent grit falls out of the bags and only steel throws sparks" {
+    let a=quarry_spall(false,false,true,true)
+    let b=quarry_spall(false,true,false,true)
+    let c=quarry_spall(true,false,false,true)
+    assert a.lift<0.0 && b.lift>0.0 && a.pieces>b.pieces
+    assert a.sparks+b.sparks==0 && c.sparks>0
+}
+
+// Shared by the windowed benchmark and the recording: only camera and keys, never a
+// teleport, so collision and weapon handling are live. The view follows the clock, the
+// keys steer to the next mark from where he stands: the same way at any frame rate.
+// sight: how far the line of fire is looked along for one of his own side.
+@repr(C) pub struct QuarryRoute {
+    yaw:f32, pitch:f32, sight:f32, forward:bool, back:bool, left:bool, right:bool, aim:bool, fire:bool, reload:bool
+}
+// Before the first opening, in the shade of the bay, out through the second one,
+// to the right past the sandbags, on into the sun.
+priv fn route_mark(t:f32) -> QuarryScout {
+    if t<4.3 {return QuarryScout{x:-0.7,z:38.4}}
+    if t<8.0 {return QuarryScout{x:-1.0,z:31.6}}
+    if t<12.2 {return QuarryScout{x:-1.0,z:24.8}}
+    if t<15.0 {return QuarryScout{x:4.7,z:24.65}}
+    QuarryScout{x:7.8,z:23.6}
+}
+// Heading to a point nearly ahead, without an arc tangent: b is off by a few degrees at most.
+priv fn route_bearing(b:f32,dx:f32,dz:f32) -> f32 needs {Math} {
+    b+(Math.cos(b)*dz-Math.sin(b)*dx)/Math.sqrt(dx*dx+dz*dz)
+}
+@export("grid_quarry_route")
+pub fn quarry_route(t:f32,x:f32,z:f32) -> QuarryRoute needs {Math} {
+    let yaw=-1.43-0.80*smooth(0.7,1.7,t)+0.60*smooth(3.6,4.5,t)
+    yaw+=0.75*smooth(8.2,9.0,t)-0.69*smooth(9.3,10.1,t)+0.25*smooth(12.0,14.2,t)
+    yaw+=0.32*smooth(18.0,19.7,t)-0.35*smooth(16.4,17.4,t)
+    let pitch=-0.02-0.06*smooth(8.2,9.0,t)+0.06*smooth(9.3,10.1,t)+0.10*smooth(16.4,17.6,t)
+    // Both bursts go into concrete footings of the belt: the first beside the sandbags, the second in the sun.
+    let first=t<11.0
+    let w=if first {smooth(6.0,6.7,t)*smooth(8.2,7.8,t)} else {smooth(14.0,14.7,t)*smooth(16.3,15.9,t)}
+    let dx=(if first {-2.0f32} else {6.0f32})-x
+    let dz=(if first {15.46f32} else {19.46f32})-z
+    yaw=mix(yaw,route_bearing(if first {-1.63f32} else {-1.32f32},dx,dz),w)
+    pitch=mix(pitch,1.2/Math.sqrt(dx*dx+dz*dz),w)
+    let go=(t>1.3 && t<6.5)||(t>9.9 && t<14.4)||(t>17.0 && t<19.3)
+    let m=route_mark(t)
+    let mx=m.x-x
+    let mz=m.z-z
+    let far=Math.sqrt(mx*mx+mz*mz)
+    let ahead=mx*Math.cos(yaw)+mz*Math.sin(yaw)
+    let beside=mz*Math.cos(yaw)-mx*Math.sin(yaw)
+    let on=go && far>0.25
+    QuarryRoute {
+        yaw:yaw,pitch:pitch,sight:60.0,
+        forward:on && ahead>0.38*far,back:on && ahead< -0.38*far,
+        left:on && beside< -0.38*far,right:on && beside>0.38*far,
+        aim:(t>6.4 && t<7.9)||(t>14.4 && t<16.0),
+        fire:(t>7.0 && t<7.4)||(t>14.95 && t<15.5),
+        reload:(t>8.2 && t<8.35)||(t>16.4 && t<16.55)
+    }
+}
+
+// Does a man of his own side stand in the line of fire? reach: where the shot ends.
+@export("grid_quarry_friend")
+pub fn quarry_friend(eye:HealthPoint,way:HealthPoint,feet:HealthPoint,reach:f32) -> bool {
+    let e=health_sub(health_add(feet,health_xyz(0.0,1.1,0.0)),eye)
+    let along=health_dot(e,way)
+    if along<=0.0 || along>=reach+1.0 {return false}
+    let x=e.x-way.x*along
+    let z=e.z-way.z*along
+    x*x+z*z<0.49
+}
+test "a burst is held back for an ally in front, not beside, behind or past the wall" {
+    let eye=health_xyz(0.0,1.6,0.0)
+    let way=health_xyz(1.0,0.0,0.0)
+    assert quarry_friend(eye,way,health_xyz(8.0,0.0,0.4),20.0)
+    assert !quarry_friend(eye,way,health_xyz(8.0,0.0,1.2),20.0)
+    assert !quarry_friend(eye,way,health_xyz(-3.0,0.0,0.0),20.0)
+    assert !quarry_friend(eye,way,health_xyz(30.0,0.0,0.0),20.0)
+}
+
+test "the route passes both openings and the sandbags at any frame rate" {
+    provide {Math} {
+        for rate in [30.0f32,60.0,144.0] {
+            let x=quarry_start().x
+            let z=quarry_start().z
+            let t=0.0f32
+            let inside=false
+            while t<20.0 {
+                let q=quarry_route(t,x,z)
+                let f=(if q.forward {1.0f32} else {0.0f32})-(if q.back {1.0f32} else {0.0f32})
+                let r=(if q.right {1.0f32} else {0.0f32})-(if q.left {1.0f32} else {0.0f32})
+                let s=3.4/(rate*Math.sqrt(sky_mix_max(1.0,f*f+r*r)))
+                x+=s*(f*Math.cos(q.yaw)-r*Math.sin(q.yaw))
+                z+=s*(f*Math.sin(q.yaw)+r*Math.cos(q.yaw))
+                assert !quarry_blocked(x,z,0.3)
+                // The cover at 1, 23.4 is no part of quarry_solid.
+                assert !(x> -1.4 && x<3.4 && z>22.6 && z<24.2)
+                if z>27.0 && z<35.0 && x> -4.0 && x<2.0 {inside=true}
+                // Positive pitch looks down: from the eye at 1.7 m into the footing below 0.9 m.
+                if q.fire {assert q.aim && !q.forward && !q.right && q.pitch>0.05}
+                t+=1.0/rate
+            }
+            assert inside && (x-7.8)*(x-7.8)+(z-23.6)*(z-23.6)<0.25
+        }
+    }
+}
+
+// The scouts enter the two lanes early. Reinforcements arrive from the base as before.
+@repr(C) pub struct QuarryScout { x:f32, z:f32 }
+priv fn quarry_scout(team:i32, right:bool) -> QuarryScout {
+    if team==1 {
+        // Both to the left of the shed: the lane on the right is the player's.
+        if right {return QuarryScout{x:-8.5,z:47.5}}
+        return QuarryScout{x:-13.0,z:44.0}
+    }
+    if right {return QuarryScout{x:7.1,z:31.05}}
+    // Beyond the belt: the second contact, for whoever has passed the first.
+    QuarryScout{x:17.9,z:12.05}
+}

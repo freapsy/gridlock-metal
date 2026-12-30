@@ -170,6 +170,8 @@ pub fn assemble(cmds: [Command], full: bool, mut vertices: [Vertex], mut indices
             box(scale(add(cmd.a, cmd.b), 0.5), scale(sub(cmd.b, cmd.a), 0.5), cmd, mut q, mut vertices, mut indices)
         } else if cmd.op == 4 {
             cylinder(cmd, cmd.a, cmd.b, cmd.c.x, cmd.c.y, cmd.c.z == 1.0, mut q, mut vertices, mut indices)
+        } else if cmd.op == 5 && cmd.c.y > 0.0 {
+            pillow(cmd, mut q, mut vertices, mut indices)
         } else if cmd.op == 5 {
             ball(cmd, cmd.a, cmd.b, cmd.c.x.to_u64(), mut q, mut vertices, mut indices)
         } else if cmd.op == 6 {
@@ -343,6 +345,43 @@ priv fn ball(cmd: Command, center: V3, r: V3, rings: u64,
             let z = radius * sc.s
             let p = add(center, xyz(x * r.x, y * r.y, z * r.z))
             emit(cmd, p, xyz(x / r.x, y / r.y, z / r.z), t * r.x, a * r.y, mut q, mut vertices)
+        }
+    }
+    for j in 0u64..rings {
+        for i in 0u64..seg {
+            let k = base + j * (seg + 1) + i
+            tri(k, k + seg + 1, k + seg + 2, mut q, mut indices)
+            tri(k, k + seg + 2, k + 1, mut q, mut indices)
+        }
+    }
+}
+
+// A ball filled out towards its box: c.y is the fullness, 0 a ball, 1 nearly a cushion.
+// Same vertices and triangles as a ball, so that measure() holds for both.
+priv fn fuller(a: f32, full: f32) -> f32 needs { Geometry } {
+    let size = absolute(a)
+    let q = size + (Geometry.sqrt(size) - size) * full
+    if a < 0.0 { -q } else { q }
+}
+priv fn pillow(cmd: Command, mut q: Size, mut vertices: [Vertex], mut indices: [u32]) needs { Geometry } {
+    let seg = cmd.skip.to_u64()
+    let rings = cmd.c.x.to_u64()
+    let full = cmd.c.y
+    let pi: f32 = 3.14159265358979
+    let base = q.v
+    for j in 0u64..=rings {
+        let a = pi * j.to_f32() / rings.to_f32() - pi / 2.0
+        let lat = Geometry.sc(a)
+        let radius = fuller(larger(lat.c, 0.0), full)
+        let y = fuller(lat.s, full * 0.5)
+        for i in 0u64..=seg {
+            let t = angle(i, seg)
+            let sc = Geometry.sc(t)
+            let x = radius * fuller(sc.c, full)
+            let z = radius * fuller(sc.s, full)
+            let p = add(cmd.a, xyz(x * cmd.b.x, y * cmd.b.y, z * cmd.b.z))
+            let n = xyz(x * (1.0 - full + full * x * x) / cmd.b.x, y / cmd.b.y, z * (1.0 - full + full * z * z) / cmd.b.z)
+            emit(cmd, p, n, t * cmd.b.x, a * cmd.b.y, mut q, mut vertices)
         }
     }
     for j in 0u64..rings {

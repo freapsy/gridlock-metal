@@ -157,8 +157,67 @@ struct Viewmodel {
     }
     const gridlock_DynamicsVec at = __builtin_bit_cast(gridlock_DynamicsVec, w);
     const auto bent = bloodCall<grid_grip_elbow>(&at, side, shown == WP_PISTOL);
+    const Bodies::Body &body = gBodies.body[gBodies.pick(player.look, Bodies::hash(player.look))];
+    Mesh &m = *b.out;
+    if (gloved() && !fitting && !body.arm.i.empty()) {
+      const Glove &made = glove(body, side > 0);
+      const gridlock_HandGrip wrist{at, *Bodies::vec(g.x), *Bodies::vec(g.y)};
+      if(!made.point.empty()) return append(m, made.point.size() + 6144, made.order.size() + 32768, [&](gridlock_SkinOut *v, size_t nv, uint32_t *i, size_t ni, uint32_t base) {
+        return bloodCall<grid_glove_arm>(made.skin.data(), made.skin.size(), made.point.data(), made.point.size(), made.order.data(), made.order.size(),
+                                         Bodies::bones(body), B_N, int(side > 0), &bent, &wrist, shape(f), base, v, nv, i, ni);
+      });
+    }
     const vec3 sh = __builtin_bit_cast(vec3, bent.shoulder), el = __builtin_bit_cast(vec3, bent.elbow);
-    return gBodies.arm(*b.out, player.look, player.look.top, side > 0, sh, el, w, {g.x, g.y, cross(g.x, g.y) * (side > 0 ? -1.f : 1.f)}, f.bend, f.thumb);
+    const size_t v0 = m.v.size(), i0 = m.i.size();
+    gBodies.arm(m, player.look, player.look.top, side > 0, sh, el, w, {g.x, g.y, cross(g.x, g.y) * (side > 0 ? -1.f : 1.f)}, f.bend, f.thumb);
+    const size_t v1 = m.v.size(), i1 = m.i.size();
+    if (i1 == i0 || !gloved() || fitting) return;  // the closed end belongs to the infantry only
+    append(m, 2048, 6144, [&](gridlock_SkinOut *v, size_t nv, uint32_t *i, size_t ni, uint32_t base) {
+      return bloodCall<grid_arm_end>(reinterpret_cast<const gridlock_SkinOut *>(m.v.data() + v0), v1 - v0, m.i.data() + i0, i1 - i0, uint32_t(v0), &bent, &at, base, v, nv, i, ni);
+    });
+  }
+  // ---- gloves and sleeves of the infantry ----
+  static bool gloved() { return pitInfantry(); }
+  bool fitting = false;  // the left hand is fitted round the bare right one: the fit is kept for every mode
+  struct Glove {
+    std::vector<gridlock_SkinVertex> skin;
+    std::vector<gridlock_GlovePoint> point;
+    std::vector<uint32_t> order;
+  };
+  static const Glove &glove(const Bodies::Body &b, int side) {  // cut once out of the hand's skin
+    static Glove made[2];
+    static const Bodies::Body *of[2]{};
+    Glove &g = made[side];
+    if (of[side] == &b) return g;
+    of[side] = &b;
+    const vec3 back = Bodies::handRest(b, side).y;
+    std::vector<uint16_t> tri(b.arm.i.size());
+    g.skin.resize(b.arm.v.size());
+    const auto cut = bloodCall<grid_sleeve_cut>(Bodies::raw(b.arm.v), b.arm.v.size(), b.arm.i.data(), b.arm.i.size(), Bodies::bones(b) + B_ARM + side * B_SIDE + BO_FARM, Bodies::vec(back), side, false, bloodCall<grid_quarry_glove_hem>(),
+                                                g.skin.data(), g.skin.size(), tri.data(), tri.size());
+    g.skin.resize(cut.v), tri.resize(cut.i);
+    if (tri.empty()) { g.point.clear(); g.order.clear(); return g; }
+    for (size_t nv = 65536, ni = 262144;;) {
+      g.point.resize(nv), g.order.resize(ni);
+      const auto n = bloodCall<grid_glove_cut>(g.skin.data(), g.skin.size(), tri.data(), tri.size(), Bodies::bones(b), B_N, side, g.point.data(), g.point.size(), g.order.data(), g.order.size());
+      const bool fits = n.v <= nv && n.i <= ni;
+      nv = n.v, ni = n.i;
+      if (fits) {
+        g.point.resize(nv), g.order.resize(ni);
+        return g;
+      }
+    }
+  }
+  // Room for what Blood writes behind the mesh, and once more if it says that it needs more.
+  template <class F> static void append(Mesh &m, size_t nv, size_t ni, F &&make) {
+    const size_t v0 = m.v.size(), i0 = m.i.size();
+    for (bool fits = false; !fits;) {
+      m.v.resize(v0 + nv), m.i.resize(i0 + ni);
+      const gridlock_SkinSize n = make(reinterpret_cast<gridlock_SkinOut *>(m.v.data() + v0), nv, m.i.data() + i0, ni, uint32_t(v0));
+      fits = n.v <= nv && n.i <= ni;
+      nv = n.v, ni = n.i;
+    }
+    m.v.resize(v0 + nv), m.i.resize(i0 + ni);
   }
 
   // ---- movement ----
@@ -376,7 +435,7 @@ struct Viewmodel {
         }
       }
       const int closed = own[1].done ? P_RIGHT : P_TRIGGER;
-      const size_t firstFinger=m.v.size();
+      const size_t firstFinger=m.v.size(), firstCorner=m.i.size();
       const float hand = contacts.hand;
       Grip wrist=own[1].done ? own[1].g : right;
       if (hand>0) wrist=rifleHold(wrist,contacts,true,xform(action,vec3{.1105f,.052f,.036f}),lift);
@@ -396,7 +455,15 @@ struct Viewmodel {
                    smg ? grip({.168f,.010f,-.050f}, {.555f,.145f,.81f}, under) :
                    grip({.188f,-.010f,-.029f}, across, qrot(cup,under));
       if (still && own[1].done && !own[0].done) {
-        own[0] = fitHand(around(m, mInv(G), left.w + left.x * .08f), left, pistol ? P_SUPPORT : rpg ? P_CLUB : P_UNDER, -1, 0, false);
+        Mesh bare;
+        if (gloved()) {
+          bare.v.assign(m.v.begin(), m.v.begin() + firstFinger), bare.i.assign(m.i.begin(), m.i.begin() + firstCorner);
+          MB skin(&bare);
+          fitting = true;
+          hold(skin, put(G,wrist),closed,1,hand > 0 ? P_KNOB : -1,contacts.closing,pull*(1-hand));
+          fitting = false;
+        }
+        own[0] = fitHand(around(gloved() ? bare : m, mInv(G), left.w + left.x * .08f), left, pistol ? P_SUPPORT : rpg ? P_CLUB : P_UNDER, -1, 0, false);
         if (pistol) {
           pistolFit(own[0],false);
         } else {
@@ -482,7 +549,7 @@ struct Viewmodel {
       const mat4 invGun=mInv(G);
       for(size_t i=firstFinger;i<(rifle || own[1].done ? firstFinger : pistol && !reloading ? m.v.size() : afterFinger);++i){
         Vtx &q=m.v[i];
-        if(q.m[0]!=M_PERSON || q.m[2]!=BS_SKIN) continue;
+        if(!gloved() && (q.m[0]!=M_PERSON || q.m[2]!=BS_SKIN)) continue;
         vec3 a=xform(invGun,q.p);
         if(a.y<-.062f || a.y>.026f || fabsf(a.z)>.021f) continue;
         float x=a.x-(pistol ? -.006f : -.004f)-a.y*.21f;
@@ -530,7 +597,7 @@ struct Viewmodel {
       }
       const float lightTime = smg ? .035f : pistol ? .029f : mg ? .038f : rpg ? .074f : .052f;
       if (sinceShot < lightTime)
-        R.light(fps.muzzle, vec3{1, .66f, .30f} * (tune("flash.light", rpg ? 34.f : pump || rifle ? 28.f : pistol ? 22.f : mg ? 18.f : 13.f) * (1 - sinceShot / lightTime)), rpg ? 20 : 15);
+        R.light(fps.muzzle, vec3{1, .66f, .30f} * (tune("flash.light", rpg ? 34.f : pump || rifle ? 28.f : pistol ? 22.f : mg ? 18.f : 13.f) * (1 - sinceShot / lightTime) * (gloved() ? bloodCall<grid_quarry_flash>(gEnv.night()) : 1.f)), rpg ? 20 : 15);
       if (fired) {
         fx.burst(fps.muzzle + F*.06f, F*1.6f, rpg ? 7 : mg ? 3 : 2, rpg ? .65f : .28f, {.72f,.71f,.69f}, rpg ? .28f : .10f, rpg ? .09f : .033f, Fx::VAPOUR, -.3f, .7f);
         fx.add(fps.muzzle+F*.037f,F*.55f+Up*.30f+Rt*.08f,.42f+.18f*fps.hot,.018f,.13f,

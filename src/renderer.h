@@ -1412,10 +1412,28 @@ void main(){
       rough=mix(.92,.44,wetEdge);
       if(hi) N=relief(N,p,(grit.rg*2.-1.)*(.71*wetEdge));
     }
-  } else if(id==26&&((vId>>8)&255)==1){            // sand from photographs: fine grain, stony dry earth in patches (small copies of the noise: the full one shows its cells as rows of dots)
+  } else if(id==26&&(((vId>>8)&255)==1||((vId>>8)&255)==2)){            // sand from photographs: fine grain, stony dry earth in patches (small copies of the noise: the full one shows its cells as rows of dots)
     vec2 p=vP.xz; vec4 a,b,c,d; laid(p/2.2,52.,a,b); laid(p/3.1,54.,c,d); vec2 pr=vec2(p.x*.83-p.y*.56,p.x*.56+p.y*.83); float big=clamp((textureLod(uNoise,vec3(p*.0071,0.),4.).r-.5)*1.8+.5,0.,1.),mid=clamp((textureLod(uNoise,vec3(pr*.019+.3,0.),4.).r-.5)*1.8+.5,0.,1.),k=smoothstep(.50,.66,big*.55+mid*.45+(1.-N.y)*.5+.10*(lum(c.rgb)-.45));
     alb=mix(vec3(lum(alb)),alb,.58); float far=smoothstep(.012,.06,fg)*.7; alb*=mix(mix(pow(a.rgb,vec3(2.2)),pow(c.rgb,vec3(2.2))*1.05,k),vec3(.2),far)*4.6*(.77+.36*big+.12*mid); alb*=mix(1.,.55,uWet); rough=mix(clamp(mix(b.b,d.b,k)+.12,.6,1.),.42,uWet*.7);
-    if(hi) N=relief(N,p,(mix(b.rg,d.rg,k)*2.-1.)*mix(2.4,3.2,k)*(1.-far));      // from afar a repeating picture shows its repeats
+    if(hi&&((vId>>8)&255)==1) N=relief(N,p,(mix(b.rg,d.rg,k)*2.-1.)*mix(2.4,3.2,k)*(1.-far));      // from afar a repeating picture shows its repeats
+    if(((vId>>8)&255)==2){
+      float lane=p.x+1690.+sin(p.y*.21)*.8;
+      float shoulder=smoothstep(1.0,5.5,abs(lane));
+      float gravel=smoothstep(.22,.82,.22*big+.27*mid+.27*ns(pr*.25)+.24*shoulder);
+      vec4 stone,grain;
+      laid(pr*.247,54.,stone,grain);
+      vec3 soil=mix(mix(a.rgb,c.rgb,gravel),stone.rgb,.52);
+      float cr=clamp(dot(soil,vec3(.34,.48,.18)),.035,.96);
+      alb=mix(alb,vec3(.295,.204,.128)*(.38+2.33*cr*cr)*(.78+.46*mid),.73);
+      alb*=mix(1.05,.7,gravel)*(.79+.32*ns(pr*.23));
+      // Pair of compressed tracks with intermittent chevron tread.
+      float tread=abs(lane)-1.12;
+      float track=(1.-smoothstep(.15,.26,abs(tread)))*smoothstep(.39,.66,mid*.4+big*.6);
+      float blocks=smoothstep(.22,.35,abs(fract(p.y*6.8+abs(tread)*3.1)-.5));
+      alb*=1.-track*(.072+.102*blocks*(1.-far));
+      rough=.94;
+      if(hi) N=relief(N,p,(mix(b.rg,d.rg,gravel)*2.-1.)*1.68*(1.-far));
+    }
   } else if(id==26){                               // rock: weathered beds that tilt a little, broken by joints, with stains running down and lichen on the ledges
     vec3 an=pow(abs(N),vec3(6.)); an/=an.x+an.y+an.z; vec2 h=vec2(ns(vP.xz*.013),ns(vP.zy*.017+.4))-.5; float bed=vP.y+dot(vP.xz,vec2(.07,-.05))+h.x*3.5+h.y*1.5,along=vP.x*.75-vP.z*.66,b1=floor(bed/1.35+.35*h.y),s1=h11(b1*1.7+3.),fy=fract(bed/1.35+.35*h.y);
     float g=an.x*texture(uNoise,vec3(vP.zy*.75,2.)).r+an.y*texture(uNoise,vec3(vP.xz*.75,2.)).r+an.z*texture(uNoise,vec3(vP.xy*.75,2.)).r,m=an.x*ns(vP.zy*vec2(.11,.17))+an.y*ns(vP.xz*.12)+an.z*ns(vP.xy*vec2(.11,.17)),f=an.x*ns(vP.zy*vec2(.62,.85)+.3)+an.y*ns(vP.xz*.66+.3)+an.z*ns(vP.xy*vec2(.62,.85)+.3); float wd=2.2+3.*h11(b1+9.),jx=along/wd+s1*7.+(m-.5)*.5,jt=smoothstep(.030+fg*.3,.0,abs(fract(jx)-.5)*step(.35,h21(vec2(floor(jx+.5),b1)))+.0)*(1.-an.y),lb=smoothstep(.10,.0,min(fy,1.-fy)*1.35)*(1.-an.y),blk=h21(vec2(floor(jx+.5),b1+5.));
@@ -1684,6 +1702,25 @@ void main(){
       vec3 under=mix(vec3(.33,.31,.28),vec3(.20,.185,.165),smoothstep(at+.03,at+.09,fl)); alb=mix(alb,under*(.8+.4*pr.a),off*.80*out_k); alb*=1.-.35*rim*out_k; rough=mix(rough,.92,off*out_k);
       if(hi) N=bump(N,-off*close,.0012*out_k);
     }
+  } else if(id==7&&((vId>>8)&255)==249){   // rolled enamel and weathered girders
+    vec2 side=abs(N.x)>abs(N.z)?vP.zy:vP.xy;
+    if(abs(N.y)>.75) side=vP.xz;
+    float dirt=ns(side*vec2(.65,.39)), streak=ns(side*vec2(4.7,.26)), flake=ns(side*5.4);
+    float seam=abs(fract((vP.y-26.42)*.5+.5)-.5);
+    float band=1.-smoothstep(.007,.017+fg,seam);
+    float wetRun=ns(side*vec2(1.7,.046));
+    float low=1.-smoothstep(26.4,27.4,vP.y);
+    // Pale sheets keep their enamel and rust in runs below the lap, the dark girders all over.
+    float enamel=smoothstep(.16,.42,lum(alb)),below=fract((28.42-vP.y)*.5)*2.;
+    float runs=smoothstep(.56,.74,ns(side*vec2(3.3,.06)+5.)+.22*(flake-.5))*exp(-below*1.5)*enamel;
+    float oxide=smoothstep(.54,.65,.25*streak+.36*flake+.21*dirt+.18*wetRun+.09*band+.09*low+.10*runs);
+    oxide=max(oxide*(.37+.53*low+.08*band),.80*runs);
+    alb*=mix(mix(.65,.88,enamel),mix(1.18,1.06,enamel),wetRun)*(1.-mix(.27,.12,enamel)*low);
+    alb*=mix(mix(.67,.86,enamel),mix(1.16,1.06,enamel),.65*dirt+.35*streak)*(1.-.41*band);
+    alb=mix(alb,vec3(.40,.29,.185),enamel*(.10+.38*low*dirt));
+    alb=mix(alb,mix(vec3(.085,.026,.010),vec3(.29,.105,.032),flake)*(.7+.5*dirt),oxide);
+    rough=mix(.56,.91,oxide);
+    metal=.18;
   } else if(id==7&&((vId>>8)&255)==251){          // burnt out: soot, grey ash where it glowed longest, orange rust out of bare steel, paint left in blisters
     vec3 an=abs(Ng); vec2 q=an.y>.7?vB.xz:vec2(vB.x+vB.z*.8,vB.y);
     float a=ns(q*.42+2.),b=ns(q*1.3+7.),c_=ns(q*5.3),f=texture(uNoise,vec3(q*2.3,2.)).r,g=texture(uNoise,vec3(q*9.,2.)).r,w_=.02+fw*.5;
@@ -1754,12 +1791,24 @@ void main(){
     alb=desat(alb,.86)*(.62+.55*gr)*(id==8?.82+.3*h11(k+2.):1.); float j=pline(uv.y/w,.004/w,f2.y/w); alb*=1.-.65*j; rough=id==8?.75:.55; if(hi) N=bump(N,gr*close-j,.0016);
     if(id==9){ float sc=smoothstep(.56,.72,texture(uNoise,vec3(uv*vec2(.12,1.9),0.)).r); alb=mix(alb,alb*.58,sc*.5); alb*=1.-.35*smoothstep(.55,.8,ns(uv*.17+.2)); } }
   } else if(id==11){ float w=ns(uv*2.3); alb=desat(alb,.94)*(.88+.10*w+.08*ns(uv*7.1)); wrap=.30; rough=.95; spec=.03;           // cloth
-    if(par>.5){                                // sun-bleached canvas
+    if(par>.5&&((vId>>8)&255)!=248){           // sun-bleached canvas; 248 is the sleeve of the infantry
       float x=dot(vP.xz,normalize(vec2(N.z,-N.x)+vec2(.0001)));
       float fold=cos(x*16.+w*.65)*(1.-smoothstep(12.,32.,dist));
       float grime=ns(vec2(x*.85,vP.y*.32));
       alb=desat(alb,.72)*(.53+.28*grime+.09*fold); wrap=.17;
       if(hi) N=bump(N,(fold+w*.34)*close,.004);
+    }
+    if(hi&&((vId>>8)&255)==248){               // sleeve and glove of the infantry, uv in metres, .30 once round the arm: ripstop, twill, broken creases, dust and wear
+      float px=max(length(dFdx(uv)),length(dFdy(uv)));
+      vec2 q=abs(fract(uv/.0075)-.5);
+      float rib=smoothstep(.38,.48,max(q.x,q.y))*(1.-smoothstep(.0010,.0026,px));
+      float twill=sin((uv.x+uv.y)*3141.593)*(1.-smoothstep(.00035,.0009,px));
+      float a=1.-abs(2.*ns(vec2(uv.x*6.6667+uv.y*3.,uv.y*8.))-1.),b=1.-abs(2.*ns(vec2(uv.x*3.3333-uv.y*5.,uv.y*13.+.37))-1.);
+      float crease=smoothstep(.72,.98,a)*.65+smoothstep(.76,.98,b)*.5;
+      float dust=smoothstep(.42,.70,ns(uv*vec2(3.3333,2.9)+.61)),worn_=smoothstep(.55,.80,ns(uv*vec2(10.,7.3)+.23));
+      alb*=(1.-.30*crease)*(1.+.13*rib+.10*twill);
+      alb=mix(alb,vec3(.245,.190,.130),.30*dust); alb*=1.+.28*worn_*(1.-crease);
+      N=bump(N,crease*-.0011+rib*.00013+twill*.00005,1.);
     }
   } else if(id==16&&par>.86&&par<.94){           // a lit lamp: the bulb burns through the rings of its lens, the edge stays deep in colour
     vec3 L_=lampLens(uv,N,V,par>.91); float r=length(uv),hot=exp(-r*r/.0009); clear=.92; spec=.055; emi=em*(1.+3.5*uNight)*(alb*mix(alb,vec3(1.),smoothstep(.1,.35,alb.g)*.8)*(.10+.55*exp(-r*r/.006))*mix(.45,1.5,L_.x)*L_.z+mix(alb,vec3(1.,.62,.40),.35*hot)*hot*mix(.6,1.3,L_.x)*1.5); alb*=.35*L_.z;
@@ -2357,18 +2406,18 @@ void main(){
 #ifndef LOW
 #if defined(P_BASE)||defined(P_WALL)||defined(P_LAND)
   // ---- fine grain: a normal and roughness map for every kind of surface that has no photograph of its own (Renderer::makeGrain)
-  if(dist<26.&&!(id==26&&((vId>>8)&255)==1)){ vec3 gr=GRAIN(id); if(id==0&&abs(par-.44)<.01) gr.yz=vec2(2.6,.09); /* indoors a wall is painted, not cast */ if(id==0&&((vId>>8)&255)==5) gr.yz=vec2(6.5,.20); /* moulded trim of a car */ if(gr.z>0.){ vec2 t=uv;
+  if(dist<26.&&!(id==26&&(((vId>>8)&255)==1||((vId>>8)&255)==2))){ vec3 gr=GRAIN(id); if(id==0&&abs(par-.44)<.01) gr.yz=vec2(2.6,.09); /* indoors a wall is painted, not cast */ if(id==0&&((vId>>8)&255)==5) gr.yz=vec2(6.5,.20); /* moulded trim of a car */ if(gr.z>0.){ vec2 t=uv;
 #ifdef P_LAND
     vec3 an=abs(Ng); t=an.y>max(an.x,an.z)?vP.xz:an.x>an.z?vP.zy:vP.xy;
 #endif
-    t*=gr.y; if(id==11&&worn){ t*=11.; gr.z*=.45; } vec4 d=texture(uMat,vec3(t,gr.x)); float k=gr.z*smoothstep(26.,9.,dist);
+    t*=gr.y; if(id==11&&worn){ t*=11.; gr.z*=.45; } else if(id==11&&((vId>>8)&255)==248){ t*=5.; gr.z*=.30; } vec4 d=texture(uMat,vec3(t,gr.x)); float k=gr.z*smoothstep(26.,9.,dist);
     vec3 p1=dFdx(surfacePoint()),p2=dFdy(surfacePoint()),c1=cross(N,p1),c2=cross(p2,N); vec2 u1=dFdx(t),u2=dFdy(t); vec3 T=c2*u1.x+c1*u2.x,B=c2*u1.y+c1*u2.y; float m=max(dot(T,T),dot(B,B));
     if(m>1e-18){ vec2 s=(d.xy*2.-1.)*k*inversesqrt(m); N=normalize(N+T*s.x+B*s.y); }
     rough=clamp(rough+(d.z-.5)*.55*k,.05,1.); alb*=1.+(d.a-.5)*1.1*k; } }
 #endif
 #endif
 #if defined(P_BASE)||defined(P_WALL)||defined(P_RICH)||defined(P_CUT)
-  if(!(id==17&&((vId>>8)&255)==42)&&id!=18&&id!=11&&id!=12&&id!=13&&id<30&&!(id==8&&par>=.450&&par<=.460)&&!(id==7&&metal>.6&&rough<.25)&&!(id==0&&(par>.80&&rough<.15||abs(par-.44)<.01))&&!((id==7||id==0)&&(((vId>>8)&255)==3||((vId>>8)&255)>=251))){      // paint of a city: the louder a colour, the more the sun has taken of it; never brighter than old white, dirty where rain splashes up and runs down
+  if(!(id==17&&((vId>>8)&255)==42)&&id!=18&&id!=11&&id!=12&&id!=13&&id<30&&!(id==8&&par>=.450&&par<=.460)&&!(id==7&&(metal>.6&&rough<.25||((vId>>8)&255)==249))&&!(id==0&&(par>.80&&rough<.15||abs(par-.44)<.01))&&!((id==7||id==0)&&(((vId>>8)&255)==3||((vId>>8)&255)>=251))){      // paint of a city: the louder a colour, the more the sun has taken of it; never brighter than old white, dirty where rain splashes up and runs down
     float ins=1.-indoors_(vP),L=lum(alb),hi_=max(alb.r,max(alb.g,alb.b)),lo_=min(alb.r,min(alb.g,alb.b)),loud=(hi_-lo_)/max(hi_,.02),up=1.-smoothstep(.2,.6,abs(Ng.y)); vec2 w=vec2(dot(vP.xz,vec2(-Ng.z,Ng.x)),vP.y); if(length(fwidth(vN.xyz))>.02*length(fwidth(vP))) w.x=vP.x*.8+vP.z*.6;      // on a rounded thing Ng jumps from facet to facet and would tear the dirt into tiles
     if(id==17){ float low=exp(-max(vP.y-.25,0.)*4.2)*up,d=.45+.55*ns(vP.xz*1.7+vP.y*2.6); alb=mix(alb,vec3(.13,.115,.095),low*d*.40); clear*=1.-.60*low*d; rough=mix(rough,.8,low*d*.7); }      // road dust on the sills
     else { alb=mix(vec3(L)*vec3(1.03,1.,.94),alb,1.-(.25+.37*ins)*smoothstep(.25,.95,loud))*(L>.30?(.30+(L-.30)*mix(.8,.42,ins))/L:1.);
@@ -4258,7 +4307,7 @@ void meadowDraw(const mesh_MeadowWalk &,float,const float *vp=nullptr,const floa
 void meadowFinish(GLuint colour,GLuint depth,float nearZ,float fade);
 struct Renderer {
   bool sunnyPlot=false;
-  bool blockLight=false;
+  bool blockLight=false, quarryLight=false;
   // The plot fits inside the first two cascades. Use the farthest layer
   // as a persistent depth map for the cabin's warm directional fill.
   bool cabinDirty=true;
@@ -5241,6 +5290,10 @@ struct Renderer {
     sky.s = packSky(s);
     sky.mo = packSky(mo);
     bloodCall<grid_light_mix>(&sky);
+    if(quarryLight) {
+      bloodCall<grid_quarry_light>(&sky);
+      s=unpackSky(sky.s);
+    }
     for (int i = 0; i < PA_N; ++i) c[i] = unpackSky(sky.c[i]);
     sun = unpackSky(sky.light_dir);
     sunCol = unpackSky(sky.sun_col);
@@ -5261,7 +5314,8 @@ struct Renderer {
       c[PA_SIDE] = c[PA_BACK] = c[PA_SUN] = {};
     }
     exposure = ex;
-    const auto weather = bloodCall<grid_sky_weather>(hr, gEnv.season, e, nt, grey, rain, fog, ex, mo.y);
+    auto weather = bloodCall<grid_sky_weather>(hr, gEnv.season, e, nt, grey, rain, fog, ex, mo.y);
+    if (quarryLight) bloodCall<grid_quarry_air>(&weather, rain, fog);
     for (int i = 0; i < PA_SUN; i++) fr.pal[i] = {c[i].x, c[i].y, c[i].z, 0};
     fr.pal[13].w = weather.leaves;
     fr.pal[14].w = weather.crowns;

@@ -1393,6 +1393,47 @@ struct Hud {
   long promptOf = -1, hushed = -1;
   std::string rideName;
   bool stealing = false;
+  // The HUD of the infantry war is laid out by engine/quarry_hud.blood. Here are only its inputs and the way to Ink.
+  static_assert(FN_BODY==0 && FN_CAPS==1 && FN_DIN==4);
+  void strokes(const gridlock_HudInk *q, size_t n) {
+    for(;n--;++q) {
+      const vec4 c{q->color.r,q->color.g,q->color.b,q->color.a};
+      const char *s=reinterpret_cast<const char *>(q->text);
+      switch(q->kind) {
+        case 0: ink.box(q->x,q->y,q->w,q->h,q->size,c); break;
+        case 2: ink.line({q->x,q->y},{q->w,q->h},q->size,c); break;
+        default: ink.text(Face(q->face),q->size,q->x,q->y,c,q->kind==3?gDash.big.front().a:q->kind==4?gDash.big.front().b:std::string(s),q->align,
+                          q->outline>0?ol(q->outline,q->edge,q->drop):Fx());
+      }
+    }
+  }
+  void infantry(float dt) {
+    const bool armed=gun();
+    const float dur=gDash.big.empty()?0:gDash.big.front().dur;
+    gridlock_QuarryHud q{};
+    q.width=ink.W, q.height=ink.H;
+    q.hp=hero.hp, q.armour=hero.armor, q.stamina=hero.stamina, q.aim=player.aimW, q.help=helpA, q.dead_for=hero.deadT;
+    q.message=gDash.bigT, q.message_for=dur;
+    q.ours=war.left[1], q.theirs=war.left[2], q.tickets=War::SCORE, q.grenades=hero.nades;
+    q.dead=hero.dead, q.armed=armed;
+    if(armed) q.rounds=std::max(0,fps.mag[hero.weapon]), q.capacity=Fps::cap(hero.weapon), q.reserve=fps.reserve(hero.weapon), q.reloading=fps.reloadT>0, q.reload=q.reloading?fps.reloadU():0;
+    gridlock_HudInk out[48];
+    strokes(out,bloodCall<grid_quarry_hud>(&q,out,std::size(out)));
+    if(dur>0 && (gDash.bigT+=dt)>=dur) { gDash.big.pop_front(); gDash.bigT=0; }
+  }
+  void mates(const View &v) {
+    const auto point=[](vec3 p)->gridlock_HealthPoint { return {p.x,p.y,p.z}; };
+    for(const auto &man:police.a) {
+      if(!man.on) continue;
+      const gridlock_QuarryMate m{point(v.eye),point(man.p),man.crouch,man.team,!man.out && man.rag<0};
+      const auto at=bloodCall<grid_quarry_mark>(&m);
+      float px,py;
+      if(!at.on || !project({at.tip.x,at.tip.y,at.tip.z},px,py)) continue;
+      gridlock_HudInk out[4];
+      const auto n=bloodCall<grid_quarry_mark_ink>(at.distance,px,py,ink.W,player.aimW,helpA,out,std::size(out));
+      if(n && W.clear(v.eye,{at.head.x,at.head.y,at.head.z})) strokes(out,n);
+    }
+  }
   void live(const Skater &k, const Snap &s, const View &v, float dt) {
     t += dt;
     playT += dt;
@@ -1403,6 +1444,13 @@ struct Hud {
     was.swap(busy);
     busy.clear();
     int g = guide(s.mode, s.veh);
+    if (pitInfantry()) {
+      sceneA=0;
+      infantry(dt);
+      mates(v);
+      sheet(g, helpA);
+      return;
+    }
     if (g != guideWas) {
       modeT = 0;
       guideWas = g;

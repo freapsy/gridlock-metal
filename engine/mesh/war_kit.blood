@@ -1,0 +1,296 @@
+namespace mesh
+
+// What the infantry of the war zone wears. Baked once per side.
+// Chest frame: metres, +x ahead, +y up, +z right, origin 17 cm below the shoulders.
+// Helmet frame: the same axes, origin level with the eyes.
+
+// A sewn patch on an oval body (e: radius ahead, behind, sideways). Angles run from +x to +z,
+// its rim goes down to base and closes against what lies underneath.
+@derive(Copy) struct KitPad { a0: f32, a1: f32, y0: f32, y1: f32, base: f32, high: f32, crease: f32, narrow: f32, cols: i32 }
+
+priv fn kit_on(e: V3, th: f32, y: f32, off: f32) -> V3 needs { Geometry } {
+    let c = Geometry.cos(th)
+    let s = Geometry.sin(th)
+    let rx = if c > 0.0 { e.x } else { e.y }
+    let n = norm(v(c / rx, 0.0, s / e.z))
+    v(rx * c + n.x * off, y, e.z * s + n.z * off)
+}
+
+// The outermost row repeats the place of the next one, only lower: that is the side wall.
+priv fn kit_share(i: i32, n: i32) -> f32 {
+    if i <= 1 { 0.0f32 } else if i >= n - 1 { 1.0f32 } else { (i - 1).to_f32() / (n - 2).to_f32() }
+}
+
+priv fn kit_point(e: V3, q: KitPad, i: i32, j: i32) -> V3 needs { Geometry } {
+    let s = kit_share(i, q.cols)
+    let t = kit_share(j, 8)
+    let mid = (q.a0 + q.a1) * 0.5
+    let half = (q.a1 - q.a0) * 0.5 * (1.0 - q.narrow * c_smooth(0.55, 1.0, t))
+    let th = mid + half * (2.0 * s - 1.0)
+    let y = q.y0 + (q.y1 - q.y0) * t
+    if i == 0 || j == 0 || i == q.cols || j == 8 { return kit_on(e, th, y, q.base) }
+    let round = c_smooth(0.0, 0.2, smaller(s, 1.0 - s)) * c_smooth(0.0, 0.2, smaller(t, 1.0 - t))
+    let fold = q.crease * round * (Geometry.sin(th * 13.0 + y * 61.0) + 0.6 * Geometry.sin(th * 7.0 - y * 97.0))
+    kit_on(e, th, y, q.base + (q.high - q.base) * (0.76 + 0.24 * round) + fold)
+}
+
+priv fn kit_pad(mut m: Builder, mut out: [Command], e: V3, q: KitPad) needs { Geometry } {
+    for i in 0i32..q.cols {
+        for j in 0i32..8i32 {
+            if (i == 0 || i == q.cols - 1) && (j == 0 || j == 7) { continue }
+            mb_quad(mut m, mut out, kit_point(e, q, i, j), kit_point(e, q, i, j + 1), kit_point(e, q, i + 1, j + 1), kit_point(e, q, i + 1, j))
+        }
+    }
+}
+
+// Pouch with a flap over its upper part and a pull tab.
+priv fn kit_pouch(mut m: Builder, mut out: [Command], e: V3, th: f32, half: f32, y0: f32, y1: f32, base: f32, high: f32, cloth: Finish, dark: Finish) needs { Geometry } {
+    let cut = y0 + (y1 - y0) * 0.6
+    m.st = cloth
+    kit_pad(mut m, mut out, e, KitPad { a0: th - half, a1: th + half, y0, y1, base, high, crease: 0.0010, narrow: 0.0, cols: 7 })
+    m.st = c_tint(cloth, 1.13)
+    kit_pad(mut m, mut out, e, KitPad { a0: th - half * 1.07, a1: th + half * 1.07, y0: cut, y1: y1 + 0.005, base, high: high + 0.006, crease: 0.0006, narrow: 0.0, cols: 7 })
+    m.st = dark
+    kit_pad(mut m, mut out, e, KitPad { a0: th - half * 0.24, a1: th + half * 0.24, y0: cut - 0.022, y1: cut + 0.022, base, high: high + 0.010, crease: 0.0, narrow: 0.0, cols: 4 })
+}
+
+// Padded strap over one shoulder, from the front plate to the back plate.
+priv fn kit_strap_at(s: f32, i: i32, k: i32) -> V3 needs { Geometry } {
+    let wide: [f32; 6] = [-0.031, -0.031, -0.021, 0.021, 0.031, 0.031]
+    let lift: [f32; 6] = [-0.012, 0.007, 0.014, 0.014, 0.007, -0.012]
+    let a = 3.1415927 * i.to_f32() / 14.0
+    let r = lift[k.to_u64()]
+    let w = wide[k.to_u64()]
+    // The shoulder falls away to the outside.
+    v((0.148 + r) * Geometry.cos(a), 0.080 + (0.143 + r) * Geometry.sin(a) - 0.22 * w * s * Geometry.sin(a), 0.106 * s + w)
+}
+
+priv fn kit_vest(mut m: Builder, mut out: [Command], cloth: u32, dark: u32) needs { Geometry } {
+    let e = v(0.164, 0.158, 0.210)
+    let pi = 3.1415927f32
+    let base = finish(cloth, 11, 0.93, 0.0, 0.0)
+    let web = finish(dark, 11, 0.95, 0.0, 0.0)
+    let hide = finish(dark, 23, 0.86, 0.0, 0.0)
+    m.st = base
+    kit_pad(mut m, mut out, e, KitPad { a0: -0.95, a1: 0.95, y0: -0.215, y1: 0.135, base: -0.025, high: 0.012, crease: 0.0012, narrow: 0.36, cols: 14 })
+    kit_pad(mut m, mut out, e, KitPad { a0: pi - 0.98, a1: pi + 0.98, y0: -0.215, y1: 0.150, base: -0.025, high: 0.014, crease: 0.0012, narrow: 0.36, cols: 14 })
+    for row in 0i32..4i32 {
+        let y = -0.150 + 0.062 * row.to_f32()
+        m.st = web
+        kit_pad(mut m, mut out, e, KitPad { a0: pi - 0.70, a1: pi + 0.70, y0: y, y1: y + 0.022, base: 0.006, high: 0.019, crease: 0.0, narrow: 0.0, cols: 9 })
+    }
+    for side in 0i32..2i32 {
+        let s = side.to_f32() * 2.0 - 1.0
+        let c = 1.56 * s
+        m.st = c_tint(base, 0.90)
+        kit_pad(mut m, mut out, e, KitPad { a0: c - 0.70, a1: c + 0.70, y0: -0.190, y1: -0.045, base: -0.025, high: 0.004, crease: 0.0018, narrow: 0.0, cols: 10 })
+        m.st = web
+        for row in 0i32..2i32 {
+            let y = -0.160 + 0.060 * row.to_f32()
+            kit_pad(mut m, mut out, e, KitPad { a0: c - 0.62, a1: c + 0.62, y0: y, y1: y + 0.021, base: -0.002, high: 0.009, crease: 0.0, narrow: 0.0, cols: 9 })
+        }
+        m.st = c_tint(base, 1.06)
+        for i in 0i32..14i32 {
+            for k in 0i32..5i32 {
+                mb_quad(mut m, mut out, kit_strap_at(s, i, k), kit_strap_at(s, i + 1, k), kit_strap_at(s, i + 1, k + 1), kit_strap_at(s, i, k + 1))
+            }
+        }
+        m.st = finish(dark, 0, 0.78, 0.0, 0.0)
+        mb_roundBox(mut m, mut out, v(0.161, 0.108, 0.106 * s), v(0.007, 0.017, 0.024), 0.004)
+        // Behind the hips, clear of the thighs when he kneels and of the arms when he aims.
+        kit_pouch(mut m, mut out, e, 1.95 * s, 0.22, -0.350, -0.243, -0.014, 0.040, c_tint(base, 0.94), hide)
+        kit_pouch(mut m, mut out, e, 2.62 * s, 0.25, -0.340, -0.243, -0.014, 0.034, base, hide)
+    }
+    for k in 0i32..3i32 {
+        kit_pouch(mut m, mut out, e, (k - 1).to_f32() * 0.44, 0.185, -0.196, -0.045, 0.004, 0.044, c_tint(base, 0.95), hide)
+    }
+    kit_pouch(mut m, mut out, e, -0.14, 0.31, 0.004, 0.078, 0.004, 0.028, c_tint(base, 0.92), web)
+    m.st = hide
+    kit_pad(mut m, mut out, e, KitPad { a0: -1.66, a1: 1.66, y0: -0.294, y1: -0.248, base: -0.022, high: 0.006, crease: 0.0, narrow: 0.0, cols: 18 })
+    kit_pad(mut m, mut out, e, KitPad { a0: 1.48, a1: 4.80, y0: -0.294, y1: -0.248, base: -0.022, high: 0.006, crease: 0.0, narrow: 0.0, cols: 18 })
+    m.st = finish(dark, 0, 0.74, 0.0, 0.0)
+    kit_pad(mut m, mut out, e, KitPad { a0: -0.15, a1: 0.15, y0: -0.296, y1: -0.246, base: -0.004, high: 0.014, crease: 0.0, narrow: 0.0, cols: 5 })
+    // Radio behind the left shoulder.
+    kit_pouch(mut m, mut out, e, -2.38, 0.17, -0.020, 0.092, 0.004, 0.040, c_tint(base, 0.86), hide)
+    m.st = finish(0x24241fu32, 0, 0.85, 0.0, 0.0)
+    mb_cyl(mut m, mut out, v(-0.135, 0.088, -0.168), v(-0.158, 0.285, -0.176), 0.0042, 0.0026, 6, true)
+}
+
+// Knee frame: origin in the joint, +x where the knee points, +y along the leg.
+priv fn kit_knee(mut m: Builder, mut out: [Command], cloth: u32, dark: u32) needs { Geometry } {
+    let e = v(0.080, 0.074, 0.074)
+    m.st = finish(dark, 11, 0.95, 0.0, 0.0)
+    for k in 0i32..2i32 {
+        let y = -0.066 + 0.112 * k.to_f32()
+        kit_pad(mut m, mut out, e, KitPad { a0: -1.75, a1: 1.75, y0: y, y1: y + 0.022, base: -0.020, high: 0.008, crease: 0.0, narrow: 0.0, cols: 12 })
+    }
+    m.st = finish(cloth, 11, 0.92, 0.0, 0.0)
+    kit_pad(mut m, mut out, e, KitPad { a0: -1.02, a1: 1.02, y0: -0.095, y1: 0.092, base: -0.022, high: 0.015, crease: 0.0008, narrow: 0.25, cols: 10 })
+    m.st = finish(dark, 23, 0.84, 0.0, 0.0)
+    kit_pad(mut m, mut out, e, KitPad { a0: -0.66, a1: 0.66, y0: -0.060, y1: 0.058, base: 0.004, high: 0.026, crease: 0.0, narrow: 0.20, cols: 8 })
+}
+
+// Ankle frame: origin in the joint, +x to the toes, +y up the shin. The shaft of the boot, trousers tucked in under its cuff.
+priv fn kit_boot(mut m: Builder, mut out: [Command], cloth: u32, dark: u32) needs { Geometry } {
+    let e = v(0.068, 0.070, 0.062)
+    for half in 0i32..2i32 {
+        let a = -1.66 + 3.14 * half.to_f32()
+        m.st = finish(dark, 23, 0.86, 0.0, 0.0)
+        kit_pad(mut m, mut out, e, KitPad { a0: a, a1: a + 3.32, y0: -0.045, y1: 0.100, base: -0.030, high: 0.006, crease: 0.0014, narrow: 0.0, cols: 14 })
+        m.st = finish(cloth, 11, 0.94, 0.0, 0.0)
+        kit_pad(mut m, mut out, e, KitPad { a0: a, a1: a + 3.32, y0: 0.088, y1: 0.124, base: -0.030, high: 0.012, crease: 0.0018, narrow: 0.0, cols: 14 })
+    }
+    m.st = finish(cloth, 11, 0.95, 0.0, 0.0)
+    for k in 0i32..4i32 {
+        let y = -0.012 + 0.024 * k.to_f32()
+        kit_pad(mut m, mut out, e, KitPad { a0: -0.42, a1: 0.42, y0: y, y1: y + 0.008, base: 0.0, high: 0.010, crease: 0.0, narrow: 0.0, cols: 5 })
+    }
+}
+
+priv const KIT_HX: f32 = 0.121
+priv const KIT_HY: f32 = 0.145
+priv const KIT_HZ: f32 = 0.105
+
+// Cloth cover of the helmet. up: radians above its rim, which rises over the brow.
+priv fn kit_cover(phi: f32, up: f32, off: f32) -> V3 needs { Geometry, Extra } {
+    let lat = f_dsHelmet_latMinOf5(false, KIT_HY, phi) + up
+    f_dsHelmet_clothP3(false, 0.7, 2.1, 4.4, phi, lat, 0.62, off, KIT_HX, KIT_HY, KIT_HZ)
+}
+// A band sewn on the cover, between two angles and two heights.
+priv fn kit_band(mut m: Builder, mut out: [Command], p0: f32, p1: f32, n: i32, u0: f32, u1: f32, off: f32) needs { Geometry, Extra } {
+    let up: [f32; 4] = [u0, u0, u1, u1]
+    let lift: [f32; 4] = [-0.003, off, off, -0.003]
+    for i in 0i32..n {
+        let a = p0 + (p1 - p0) * i.to_f32() / n.to_f32()
+        let b = p0 + (p1 - p0) * (i + 1).to_f32() / n.to_f32()
+        for k in 0u64..3u64 {
+            mb_quad(mut m, mut out, kit_cover(a, up[k], lift[k]), kit_cover(a, up[k + 1], lift[k + 1]), kit_cover(b, up[k + 1], lift[k + 1]), kit_cover(b, up[k], lift[k]))
+        }
+    }
+}
+
+priv fn kit_shell(phi: f32, k: i32, outer: bool) -> V3 needs { Geometry, Extra } {
+    let low = f_dsHelmet_latMinOf5(false, KIT_HY, phi)
+    let up = (1.45 - low) * k.to_f32() / 9.0
+    kit_cover(phi, up, if outer { 0.0f32 } else { -0.006f32 })
+}
+
+priv fn kit_helmet(mut m: Builder, mut out: [Command], cloth: u32, dark: u32) needs { Geometry, Extra } {
+    let tau = 6.2831855f32
+    let cover = finish(cloth, 11, 0.94, 0.0, 0.0)
+    let web = finish(dark, 11, 0.95, 0.0, 0.0)
+    let hide = finish(dark, 23, 0.88, 0.0, 0.0)
+    let top = v(0.0, KIT_HY, 0.0)
+    let under = v(0.0, KIT_HY - 0.006, 0.0)
+    for i in 0i32..28i32 {
+        let a = tau * i.to_f32() / 28.0
+        let b = tau * ((i + 1) % 28).to_f32() / 28.0
+        m.st = cover
+        for k in 0i32..9i32 {
+            mb_quad(mut m, mut out, kit_shell(a, k, true), kit_shell(a, k + 1, true), kit_shell(b, k + 1, true), kit_shell(b, k, true))
+        }
+        if i % 2 == 0 {
+            let c = tau * ((i + 2) % 28).to_f32() / 28.0
+            mb_quad(mut m, mut out, top, kit_shell(c, 9, true), kit_shell(b, 9, true), kit_shell(a, 9, true))
+            m.st = web
+            mb_quad(mut m, mut out, under, kit_shell(a, 9, false), kit_shell(b, 9, false), kit_shell(c, 9, false))
+        }
+        m.st = web
+        for k in 0i32..9i32 {
+            mb_quad(mut m, mut out, kit_shell(a, k, false), kit_shell(b, k, false), kit_shell(b, k + 1, false), kit_shell(a, k + 1, false))
+        }
+        mb_quad(mut m, mut out, kit_shell(a, 0, false), kit_shell(a, 0, true), kit_shell(b, 0, true), kit_shell(b, 0, false))
+    }
+    m.st = c_tint(cover, 0.80)
+    kit_band(mut m, mut out, 0.0, tau, 28, 0.0, 0.075, 0.0045)
+    m.st = web
+    kit_band(mut m, mut out, 0.0, tau, 28, 0.27, 0.40, 0.0050)
+    // Patch for the lamp on the brow, pouch with the counterweight behind.
+    m.st = hide
+    kit_band(mut m, mut out, -0.24, 0.24, 4, 0.20, 0.52, 0.0085)
+    m.st = c_tint(cover, 0.88)
+    kit_band(mut m, mut out, 2.72, 3.56, 6, 0.16, 0.62, 0.0150)
+    for side in 0i32..2i32 {
+        let s = side.to_f32() * 2.0 - 1.0
+        m.st = c_tint(cover, 1.10)
+        kit_band(mut m, mut out, 1.57 * s - 0.30, 1.57 * s + 0.30, 5, 0.50, 0.86, 0.0040)
+        // Hearing protection under the rim.
+        m.st = finish(dark, 0, 0.82, 0.0, 0.0)
+        mb_ball(mut m, mut out, v(-0.006, -0.044, 0.087 * s), v(0.033, 0.041, 0.022), 14, 9)
+        m.st = hide
+        mb_ball(mut m, mut out, v(-0.006, -0.044, 0.078 * s), v(0.037, 0.045, 0.014), 14, 8)
+        m.st = web
+        f_dsHelmet_strapRibbon7(false, mut m, mut out, kit_cover(1.24 * s, 0.03, 0.0), v(0.047, -0.055, 0.0735 * s), v(0.064, -0.091, 0.038 * s), v(0.075, -0.116, 0.0))
+    }
+    m.st = hide
+    mb_roundBox(mut m, mut out, v(0.076, -0.118, 0.0), v(0.014, 0.007, 0.021), 0.005)
+}
+
+@export("grid_war_vest")
+pub fn war_vest(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement, cloth: u32, dark: u32) -> i32 needs { Geometry } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    kit_vest(mut m, mut out, cloth, dark)
+    state = rng.s
+    mb_count(m, out)
+}
+
+@export("grid_war_knee")
+pub fn war_knee(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement, cloth: u32, dark: u32) -> i32 needs { Geometry } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    kit_knee(mut m, mut out, cloth, dark)
+    state = rng.s
+    mb_count(m, out)
+}
+
+@export("grid_war_boot")
+pub fn war_boot(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement, cloth: u32, dark: u32) -> i32 needs { Geometry } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    kit_boot(mut m, mut out, cloth, dark)
+    state = rng.s
+    mb_count(m, out)
+}
+
+@export("grid_war_helmet")
+pub fn war_helmet(mut out: [Command], mut state: u32, seed: u32, mode: i32, mut placement: Placement, cloth: u32, dark: u32) -> i32 needs { Geometry, Extra } {
+    let m = Builder { st: placement.st, xf: placement.xf, count: 0 }
+    let rng = gridlock.rng_seed(seed)
+    kit_helmet(mut m, mut out, cloth, dark)
+    state = rng.s
+    mb_count(m, out)
+}
+
+test "war kit pads face outward and close against the body" {
+    provide { Geometry } {
+        let e = v(0.164, 0.158, 0.210)
+        for turn in 0i32..4i32 {
+            let c = turn.to_f32() * 1.5
+            let q = KitPad { a0: c - 0.2, a1: c + 0.2, y0: -0.1, y1: 0.1, base: 0.0, high: 0.04, crease: 0.001, narrow: 0.0, cols: 7 }
+            let a = kit_point(e, q, 3, 4)
+            let n = norm(cross(sub(kit_point(e, q, 3, 5), a), sub(kit_point(e, q, 4, 5), a)))
+            assert dot(n, norm(v(a.x, 0.0, a.z))) > 0.7
+            // Side wall: the same angle and height, once on the body and once raised.
+            let foot = kit_point(e, q, 0, 4)
+            let rim = kit_point(e, q, 1, 4)
+            assert foot.y == rim.y
+            assert dot(foot, foot) < dot(rim, rim)
+        }
+    }
+}
+
+test "war kit stays well below the command limit" {
+    provide { Geometry } {
+        let empty = Vec.with_capacity<Command>(0)
+        let m = mb_builder()
+        kit_vest(mut m, mut empty, 0x4c5236u32, 0x2b3022u32)
+        assert m.count > 500 && m.count < 8000
+        let k = mb_builder()
+        kit_knee(mut k, mut empty, 0x4c5236u32, 0x2b3022u32)
+        assert k.count > 100 && k.count < 600
+        let b = mb_builder()
+        kit_boot(mut b, mut empty, 0x4c5236u32, 0x2b3022u32)
+        assert b.count > 100 && b.count < 800
+    }
+}

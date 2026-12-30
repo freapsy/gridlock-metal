@@ -2,6 +2,26 @@
 // Side 1 is the player's and comes from the south. What needs the player's code is in war_fight.h.
 // shortcut: tanks, jets and bombs are not in Snap, so a replay shows them as they are now; put them there if replays of the war matter.
 struct War {
+  gridlock_QuarryWall wall{};
+  int wallTiles = -1;
+  void syncWall();
+  void fallWall(float dt);
+  void drawWall() {
+    static GpuMesh pieces[std::extent_v<decltype(wall.pieces)>];
+    for (int i=0; i<int(std::size(wall.pieces)); ++i) {
+      auto &g=pieces[i];
+      if (!g.n) {
+        Mesh mesh;
+        MB m(&mesh);
+        NightMesh::put<grid_quarry_cast>(m, 517u+i, i);
+        g.upload(mesh);
+      }
+      const auto &p=wall.pieces[i];
+      const mat4 X=mTrans({WarField::CX+p.x,PIT_Y+p.y,WarField::CZ+p.z});
+      const auto pose=X*mQuat(qmul(qaxis({0,1,0},p.turn),qaxis({1,0,0},p.roll)));
+      R.inst(&g, p.wait>0 ? pose : pose*mScale(p.size), vec4{1,1,1,1});
+    }
+  }
   static const int SIDE = 8, SCORE = 60;  // men on each side at a time; how many each may lose
   static constexpr float RISE = .95f;     // the hull above the ground
   struct Tank {
@@ -97,7 +117,8 @@ struct War {
   }
   bool near(vec3 p) const { return gWar && jet.on && len(jet.p - p) < 6; }
 
-  void start(), pack(), unpack();
+  void start(bool infantryOnly = true);  // false: the classic war with tanks, jets and wrecks
+  void pack(), unpack();
   void stop(bool quit = false);
   void reset();
   void begin(int team, Tank &k);
@@ -134,7 +155,8 @@ struct War {
   }
   // Helmet, vest and, for some, a pack on a man who has been drawn.
   void dress(const Skel &k, int team, int id, float size) {
-    static GpuMesh g[3][3];  // team 3: the police squad, in black
+    static GpuMesh kit[2][3][3];  // classic, infantry; team 3: the police squad, in black
+    auto &g = kit[pitInfantry()];
     if (!g[0][0].n)
       for (int s = 0; s < 3; s++) {
         const unsigned cloth = s > 1 ? 0x17191d : s ? 0x8a7a55 : 0x424b32, dark = s > 1 ? 0x0c0d10 : s ? 0x5f5138 : 0x272d20;
@@ -160,6 +182,7 @@ struct War {
   }
   void draw(MB &b, const View &v) {
     if (!gWar) return;
+    if (!pitMode().vehicles) return drawWall();
     init();
     for (const Tank &k : tank) {
       if (!k.on) continue;

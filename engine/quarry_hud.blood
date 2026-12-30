@@ -1,0 +1,223 @@
+namespace gridlock
+
+// The HUD of the infantry war as a list of drawing commands. Ink owns the glyphs and the
+// pixel grid, the world answers projection and occlusion; everything else is decided here.
+@repr(C) pub struct QuarryHud {
+    width: f32, height: f32
+    hp: f32, armour: f32, stamina: f32, aim: f32, help: f32, dead_for: f32
+    reload: f32, message: f32, message_for: f32
+    ours: i32, theirs: i32, tickets: i32, grenades: i32
+    rounds: i32, capacity: i32, reserve: i32
+    dead: bool, armed: bool, reloading: bool
+}
+
+priv const HUD_BOX: i32 = 0
+priv const HUD_TEXT: i32 = 1
+priv const HUD_LINE: i32 = 2
+priv const HUD_TITLE: i32 = 3
+priv const HUD_NOTE: i32 = 4
+priv const HUD_BODY: i32 = 0
+priv const HUD_CAPS: i32 = 1
+priv const HUD_DIN: i32 = 4
+priv const HUD_PAPER: u32 = 0xfff9eb
+priv const HUD_BLUE: u32 = 0x94dadd
+priv const HUD_RED: u32 = 0xff7855
+priv const HUD_PLATE: u32 = 0x121619
+priv const HUD_MAX: u64 = 48
+
+// box: x y w h, size is the corner. line: from x y to w h, size is the width.
+// text: size is the lettering. Title and note are the two lines of the running message.
+@derive(Copy) @repr(C) pub struct HudInk {
+    kind: i32, face: i32, align: i32
+    x: f32, y: f32, w: f32, h: f32, size: f32
+    outline: f32, drop: f32, edge: u32
+    color: SightColor
+    text: [u8; 16]
+}
+
+priv fn hud_color(hex: u32, alpha: f32) -> SightColor {
+    let c = look_rgb(hex)
+    SightColor { r: c.x, g: c.y, b: c.z, a: alpha }
+}
+// A label, a number behind it with at least that many places, or both. Ends with a zero.
+priv fn hud_words(label: str, value: i32, places: i32) -> [u8; 16] {
+    let t: [u8; 16] = [0u8; 16]
+    let bytes: [u8] = label
+    let from = 0u64
+    while from < bytes.len() && from < 15 {
+        t[from] = bytes[from]
+        from += 1
+    }
+    if places == 0 { return t }
+    let n = if value > 0 { value } else { 0i32 }
+    let size = 1u64
+    let rest = n / 10
+    while rest > 0 {
+        size += 1
+        rest = rest / 10
+    }
+    if size < places.to_u64() { size = places.to_u64() }
+    assert from + size < 16
+    while size > 0 {
+        size -= 1
+        t[from + size] = (48 + n % 10).to_u8()
+        n = n / 10
+    }
+    t
+}
+priv fn hud_put(mut out: [HudInk], mut n: u64, q: HudInk) {
+    out[n] = q
+    n += 1
+}
+priv fn hud_box(mut out: [HudInk], mut n: u64, x: f32, y: f32, w: f32, h: f32, corner: f32, hex: u32, alpha: f32) {
+    hud_put(mut out, mut n, HudInk { kind: HUD_BOX, face: 0, align: 0, x: x, y: y, w: w, h: h, size: corner,
+        outline: 0.0, drop: 0.0, edge: 0, color: hud_color(hex, alpha), text: [0u8; 16] })
+}
+priv fn hud_text(mut out: [HudInk], mut n: u64, face: i32, size: f32, x: f32, y: f32, hex: u32, alpha: f32,
+                 text: [u8; 16], align: i32) {
+    hud_put(mut out, mut n, HudInk { kind: HUD_TEXT, face: face, align: align, x: x, y: y, w: 0.0, h: 0.0, size: size,
+        outline: 0.0, drop: 0.0, edge: 0, color: hud_color(hex, alpha), text: text })
+}
+// Centred lettering that stands on the open picture and needs an edge of its own.
+priv fn hud_loud(mut out: [HudInk], mut n: u64, kind: i32, face: i32, size: f32, x: f32, y: f32, alpha: f32, text: [u8; 16]) {
+    hud_put(mut out, mut n, HudInk { kind: kind, face: face, align: 0, x: x, y: y, w: 0.0, h: 0.0, size: size,
+        outline: 0.85, drop: 1.0, edge: 0x211c18, color: hud_color(HUD_PAPER, alpha), text: text })
+}
+priv fn hud_bar(mut out: [HudInk], mut n: u64, x: f32, y: f32, w: f32, h: f32, share: f32, hex: u32, alpha: f32) {
+    hud_box(mut out, mut n, x-1.0, y-1.0, w+2.0, h+2.0, 0.0, 0x191913, 0.55*alpha)
+    if share > 0.0 { hud_box(mut out, mut n, x, y, w*share, h, 0.0, hex, alpha) }
+}
+
+@export("grid_quarry_hud")
+pub fn quarry_hud(s: QuarryHud, mut out: [HudInk]) -> u64 {
+    assert out.len() >= HUD_MAX
+    let r = quarry_readout(s.hp, s.armour, s.ours, s.theirs, s.tickets, s.aim, s.rounds, s.capacity)
+    let shown = (1.0-s.help)*(if s.dead { clamp(1.0-2.5*s.dead_for, 0.0, 1.0) } else { 1.0f32 })
+    let a = shown*r.faint
+    let x = 0.5*s.width
+    let y = s.height-44.0
+    let right = s.width-30.0
+    let vital = if r.critical { HUD_RED } else { HUD_PAPER }
+    let n = 0u64
+
+    // What is left of the two sides.
+    hud_box(mut out, mut n, x-72.0, 20.0, 144.0, 26.0, 2.0, HUD_PLATE, 0.63*a)
+    hud_text(mut out, mut n, HUD_DIN, 17.0, x-48.0, 33.0, HUD_PAPER, a, hud_words("", s.ours, 2), 0)
+    hud_text(mut out, mut n, HUD_CAPS, 10.0, x, 33.0, HUD_PAPER, 0.8*a, hud_words("PIT 07", 0, 0), 0)
+    hud_text(mut out, mut n, HUD_DIN, 17.0, x+48.0, 33.0, HUD_PAPER, a, hud_words("", s.theirs, 2), 0)
+    hud_bar(mut out, mut n, x-72.0, 46.0, 71.0, 2.0, r.blue, HUD_BLUE, a)
+    hud_bar(mut out, mut n, x+1.0, 46.0, 71.0, 2.0, r.red, HUD_RED, a)
+
+    // Health, armour, breath.
+    hud_box(mut out, mut n, 28.0, y-16.0, 170.0, 35.0, 2.0, HUD_PLATE, 0.58*a)
+    hud_box(mut out, mut n, 39.0, y-1.0, 12.0, 4.0, 0.0, vital, a)
+    hud_box(mut out, mut n, 43.0, y-5.0, 4.0, 12.0, 0.0, vital, a)
+    hud_text(mut out, mut n, HUD_DIN, 19.0, 73.0, y+1.0, HUD_PAPER, a, hud_words("", r.hp, 1), 0)
+    hud_bar(mut out, mut n, 99.0, y-4.0, 89.0, 3.0, r.armour, HUD_BLUE, a)
+    hud_bar(mut out, mut n, 99.0, y+3.0, 89.0, 5.0, clamp(s.hp, 0.0, 1.0), vital, a)
+    if s.stamina < 0.98 { hud_bar(mut out, mut n, 29.0, y+22.0, 168.0, 2.0, s.stamina, HUD_PAPER, a) }
+
+    // Grenades and ammunition.
+    hud_box(mut out, mut n, right-155.0, y-19.0, 155.0, 38.0, 2.0, HUD_PLATE, 0.62*a)
+    hud_text(mut out, mut n, HUD_CAPS, 12.0, right-141.0, y, HUD_PAPER, a, hud_words("G  ", s.grenades, 1), -1)
+    if s.armed {
+        hud_text(mut out, mut n, HUD_DIN, 29.0, right-56.0, y, if r.reload { HUD_RED } else { HUD_PAPER }, a, hud_words("", s.rounds, 2), 1)
+        hud_box(mut out, mut n, right-48.0, y-9.0, 1.0, 18.0, 0.0, HUD_PAPER, 0.6*a)
+        hud_text(mut out, mut n, HUD_DIN, 16.0, right-10.0, y+3.0, HUD_PAPER, 0.85*a, hud_words("", s.reserve, 1), 1)
+        if s.reloading {
+            hud_bar(mut out, mut n, right-155.0, y+20.0, 155.0, 2.0, clamp(s.reload, 0.0, 1.0), HUD_PAPER, a)
+        } else if s.rounds == 0 && s.reserve > 0 {
+            hud_loud(mut out, mut n, HUD_TEXT, HUD_CAPS, 14.0, x, 0.64*s.height, a, hud_words("R   RELOAD", 0, 0))
+        }
+    }
+
+    // The message of the hour stays clear while he aims.
+    if s.message_for > 0.0 {
+        let m = shown*clamp(5.0*s.message, 0.0, 1.0)*clamp(3.0*(s.message_for-s.message), 0.0, 1.0)
+        hud_loud(mut out, mut n, HUD_TITLE, HUD_CAPS, 15.0, x, 74.0, m, [0u8; 16])
+        hud_loud(mut out, mut n, HUD_NOTE, HUD_BODY, 13.0, x, 94.0, m, [0u8; 16])
+    }
+    n
+}
+
+// A small mark over the men of his own side. First where it would be, then, once the
+// picture has said where that lands, how it is drawn. Zero strokes: not at all.
+@repr(C) pub struct QuarryMate { eye: HealthPoint, feet: HealthPoint, crouch: f32, team: i32, up: bool }
+@repr(C) pub struct QuarryMark { head: HealthPoint, tip: HealthPoint, distance: f32, on: bool }
+
+@export("grid_quarry_mark")
+pub fn quarry_mark(m: QuarryMate) -> QuarryMark needs { Math } {
+    let head = health_add(m.feet, health_xyz(0.0, 1.58-0.55*m.crouch, 0.0))
+    let way = health_sub(head, m.eye)
+    let distance = Math.sqrt(health_dot(way, way))
+    QuarryMark { head: head, tip: health_add(head, health_xyz(0.0, 0.50, 0.0)), distance: distance,
+                 on: m.up && m.team == 1 && distance <= 56.0 }
+}
+@export("grid_quarry_mark_ink")
+pub fn quarry_mark_ink(distance: f32, x: f32, y: f32, width: f32, aim: f32, help: f32, mut out: [HudInk]) -> u64 {
+    if x < 8.0 || x > width-8.0 || y < 50.0 { return 0 }
+    let a = 0.86*(1.0-0.6*aim)*smooth(56.0, 38.0, distance)*(1.0-help)
+    let n = 0u64
+    for side in 0i32..2i32 {
+        let s = 2.0*side.to_f32()-1.0
+        for layer in 0i32..2i32 {
+            hud_put(mut out, mut n, HudInk { kind: HUD_LINE, face: 0, align: 0, x: x+4.0*s, y: y-3.0, w: x, h: y,
+                size: if layer == 0 { 4.0f32 } else { 2.0f32 }, outline: 0.0, drop: 0.0, edge: 0,
+                color: if layer == 0 { hud_color(0x192423, 0.65*a) } else { hud_color(0x9edfb3, a) }, text: [0u8; 16] })
+        }
+    }
+    n
+}
+
+priv fn hud_blank() -> HudInk {
+    HudInk { kind: -1, face: 0, align: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, size: 0.0, outline: 0.0, drop: 0.0, edge: 0,
+             color: SightColor { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }, text: [0u8; 16] }
+}
+priv fn hud_sample() -> QuarryHud {
+    QuarryHud { width: 1280.0, height: 720.0, hp: 1.0, armour: 1.0, stamina: 0.5, aim: 0.0, help: 0.0, dead_for: 0.0,
+        reload: 0.0, message: 1.0, message_for: 5.0, ours: 60, theirs: 7, tickets: 60, grenades: 3,
+        rounds: 0, capacity: 30, reserve: 300, dead: false, armed: true, reloading: false }
+}
+test "numbers keep their places and end with a zero" {
+    let a = hud_words("", 7, 2)
+    assert a[0] == 48 && a[1] == 55 && a[2] == 0
+    let b = hud_words("G  ", 120, 1)
+    assert b[0] == 71 && b[2] == 32 && b[3] == 49 && b[5] == 48 && b[6] == 0
+    let c = hud_words("", -4, 2)
+    assert c[0] == 48 && c[1] == 48 && c[2] == 0
+}
+test "the infantry HUD stays inside the picture and fits its list" {
+    let out = [hud_blank(); 48]
+    let n = quarry_hud(hud_sample(), mut out)
+    assert n > 20 && n <= HUD_MAX
+    let asked = false
+    for i in 0u64..n {
+        assert out[i].x >= 0.0 && out[i].x+out[i].w <= 1280.0 && out[i].y >= 0.0 && out[i].y+out[i].h <= 720.0
+        assert out[i].color.a >= 0.0 && out[i].color.a <= 1.0
+        if out[i].kind == HUD_TEXT && out[i].text[0] == 82 { asked = true }
+    }
+    assert asked && out[n-1].kind == HUD_NOTE
+}
+test "help hides the infantry HUD and a reload replaces its prompt" {
+    let out = [hud_blank(); 48]
+    let s = hud_sample()
+    s.help = 1.0
+    let n = quarry_hud(s, mut out)
+    for i in 0u64..n { assert out[i].color.a == 0.0 }
+    let q = hud_sample()
+    q.reloading = true
+    let k = quarry_hud(q, mut out)
+    for i in 0u64..k { assert out[i].kind != HUD_TEXT || out[i].text[0] != 82 }
+}
+test "only standing men of his own side in range are marked" {
+    provide { Math } {
+        let eye = health_xyz(0.0, 1.7, 0.0)
+        assert quarry_mark(QuarryMate { eye: eye, feet: health_xyz(20.0, 0.0, 0.0), crouch: 0.0, team: 1, up: true }).on
+        assert !quarry_mark(QuarryMate { eye: eye, feet: health_xyz(20.0, 0.0, 0.0), crouch: 0.0, team: 2, up: true }).on
+        assert !quarry_mark(QuarryMate { eye: eye, feet: health_xyz(20.0, 0.0, 0.0), crouch: 0.0, team: 1, up: false }).on
+        assert !quarry_mark(QuarryMate { eye: eye, feet: health_xyz(60.0, 0.0, 0.0), crouch: 0.0, team: 1, up: true }).on
+    }
+    let out = [hud_blank(); 4]
+    assert quarry_mark_ink(20.0, 640.0, 300.0, 1280.0, 0.0, 0.0, mut out) == 4
+    assert quarry_mark_ink(20.0, 640.0, 40.0, 1280.0, 0.0, 0.0, mut out) == 0
+}

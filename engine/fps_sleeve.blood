@@ -1,0 +1,628 @@
+namespace gridlock
+
+// What the infantryman sees of his own arms: a tactical glove cut out of the
+// skin of the real hand, so every fitted finger keeps its pose, and a khaki
+// sleeve from the wrist to behind the eye. grid_arm_end closes a bare arm
+// in the infantry war, should there be no glove for a body; other modes keep their arms.
+
+// A point of the glove lies in a triangle of the hand's skin.
+@derive(Copy) @repr(C) pub struct GlovePoint { id: [u32;3], k: [f32;3], lift: f32, u: f32, v: f32, c: [u8;4], m: [u8;4] }
+
+priv const TAC_CLOTH: u8 = 11    // M_CLOTH
+priv const TAC_PERSON: u8 = 31   // M_PERSON, slot 15: moulded polymer
+priv const TAC_BASE: u64 = 11    // the rule of the plain fabric
+priv const TAC_SIDES: u64 = 56
+priv const TAC_RINGS: u64 = 82
+priv const TAC_FELL: u64 = 15    // the side the lengthwise seam runs along
+priv const TAC_KHAKI: u32 = 0x554c3c
+priv const TAC_HEM: f32 = 0.028  // from the wrist joint up to the hem
+
+// f: 0 along the arm from the wrist, 1 how far it faces out of the back of the
+// hand, 2 and 3 along and across the hand from the knuckles, 4 from the
+// fingertip, 5 from the middle of the first phalanx, 6 and 7 the cloth. Metres.
+@derive(Copy) priv struct tac_Corner { k: [f32;3], f: [f32;8] }
+@derive(Copy) priv struct tac_Poly { n: u64, c: [tac_Corner;32] }
+@derive(Copy) priv struct tac_Paint { c: [u8;4], m: [u8;4] }
+@derive(Copy) priv struct tac_Cut { rule: u64, field: u64, at: f32, above: bool }
+priv struct tac_Glove {
+    point: Vec<GlovePoint>, order: Vec<u32>, known: Vec<u32>, cuts: Vec<tac_Cut>
+    id: [u32;3], source: u64, lo: f32, hi: f32
+}
+
+priv fn tac_tone(hex: u32, k: f32) -> [u8;4] {
+    let r = (hex / 65536u32).to_f32() / 255.0
+    let g = ((hex / 256u32) % 256u32).to_f32() / 255.0
+    let b = (hex % 256u32).to_f32() / 255.0
+    [skin_b8(r * k), skin_b8(g * k), skin_b8(b * k), 255u8]
+}
+
+// Patches first, each followed by its seam. Every bound is linear on a
+// triangle, so the borders are clean however coarse the skin is.
+priv fn tac_cuts(lo: f32, hi: f32) -> Vec<tac_Cut> {
+    let o = Vec.new<tac_Cut>()
+    let add = [
+        tac_Cut { rule: 0, field: 0, at: -0.0190, above: true }, tac_Cut { rule: 0, field: 0, at: -0.0050, above: false },
+        tac_Cut { rule: 0, field: 1, at: 0.55, above: true },
+        tac_Cut { rule: 1, field: 0, at: -0.0225, above: true }, tac_Cut { rule: 1, field: 0, at: -0.0015, above: false },
+        tac_Cut { rule: 2, field: 0, at: -0.0240, above: true }, tac_Cut { rule: 2, field: 0, at: 0.0, above: false },
+        tac_Cut { rule: 3, field: 2, at: -0.0225, above: true }, tac_Cut { rule: 3, field: 2, at: 0.0035, above: false },
+        tac_Cut { rule: 3, field: 3, at: lo + 0.0015, above: true }, tac_Cut { rule: 3, field: 3, at: hi - 0.0015, above: false },
+        tac_Cut { rule: 3, field: 1, at: 0.30, above: true },
+        tac_Cut { rule: 4, field: 2, at: -0.0240, above: true }, tac_Cut { rule: 4, field: 2, at: 0.0050, above: false },
+        tac_Cut { rule: 4, field: 3, at: lo, above: true }, tac_Cut { rule: 4, field: 3, at: hi, above: false },
+        tac_Cut { rule: 4, field: 1, at: 0.18, above: true },
+        tac_Cut { rule: 5, field: 5, at: -0.0100, above: true }, tac_Cut { rule: 5, field: 5, at: 0.0100, above: false },
+        tac_Cut { rule: 5, field: 1, at: 0.50, above: true },
+        tac_Cut { rule: 6, field: 5, at: -0.0115, above: true }, tac_Cut { rule: 6, field: 5, at: 0.0115, above: false },
+        tac_Cut { rule: 6, field: 1, at: 0.38, above: true },
+        tac_Cut { rule: 7, field: 4, at: 0.0105, above: false },
+        tac_Cut { rule: 8, field: 4, at: 0.0120, above: false },
+        tac_Cut { rule: 9, field: 0, at: 0.0040, above: true }, tac_Cut { rule: 9, field: 1, at: -0.30, above: false },
+        tac_Cut { rule: 10, field: 0, at: 0.0040, above: true }, tac_Cut { rule: 10, field: 1, at: -0.16, above: false },
+    ]
+    for j in 0u64..add.len() { o.push(add[j]) }
+    o
+}
+
+// Raised patches start at the height of the fabric, so nothing gapes at a
+// seam. The palm stays thin: the fingers were fitted to the grip without it.
+priv fn tac_lift(f: [f32;8], lo: f32, hi: f32) -> f32 {
+    let back = f[1]
+    let strap = 0.0018 * smooth(0.0, 0.0015, minf(f[0] + 0.024, -f[0]))
+    let edge = minf(minf(f[2] + 0.024, 0.005 - f[2]), minf(f[3] - lo, hi - f[3]))
+    let knuckle = 0.0026 * smooth(0.0, 0.0045, edge) * smooth(0.18, 0.34, back)
+    let bone = 0.0016 * smooth(0.0, 0.0035, 0.0115 - dyn_abs(f[5])) * smooth(0.38, 0.55, back)
+    let palm = 0.0003 * smooth(-0.16, -0.30, back) * smooth(0.004, 0.010, f[0])
+    let tip = 0.0003 * smooth(0.012, 0.009, f[4])
+    mix(0.0005, 0.0013, smooth(-0.30, 0.10, back)) + strap + knuckle + bone + palm + tip
+}
+
+priv fn tac_clip(p: tac_Poly, field: u64, at: f32, above: bool) -> tac_Poly {
+    let o = p
+    o.n = 0u64
+    for j in 0u64..p.n {
+        let a = p.c[j]
+        let b = p.c[(j + 1u64) % p.n]
+        let ina = (a.f[field] > at) == above
+        let inb = (b.f[field] > at) == above
+        if ina && o.n < 32u64 {
+            o.c[o.n] = a
+            o.n = o.n + 1u64
+        }
+        if ina != inb && o.n < 32u64 {
+            // The same end first from both sides of an edge: the same point to the last bit.
+            let rising = a.f[field] < b.f[field]
+            let low = if rising { a } else { b }
+            let high = if rising { b } else { a }
+            let t = (at - low.f[field]) / (high.f[field] - low.f[field])
+            let q = low
+            for e in 0u64..3u64 { q.k[e] = mix(low.k[e], high.k[e], t) }
+            for e in 0u64..8u64 { q.f[e] = mix(low.f[e], high.f[e], t) }
+            o.c[o.n] = q
+            o.n = o.n + 1u64
+        }
+    }
+    o
+}
+
+// Strap label, strap, its edge, knuckles, seam, finger pads, seam, fingertips, seam, palm, seam, fabric.
+priv fn tac_paint(rule: u64) -> tac_Paint {
+    let hex = [0x807056u32, 0x483e30, 0x2d251e, 0x574939, 0x322c25, 0x655541, 0x362f27, 0x6a5945, 0x332c26, 0x625240, 0x31271e, 0x907b5b]
+    let hard = rule == 3u64 || rule == 5u64 || rule == 7u64 || rule == 9u64
+    let m = if rule == 3u64 { [TAC_PERSON, 153u8, 15u8, 64u8] } else if hard { [TAC_PERSON, 173u8, 15u8, 46u8] } else { [TAC_CLOTH, 242u8, 0u8, 248u8] }
+    tac_Paint { c: tac_tone(hex[rule], 1.0), m: m }
+}
+
+priv fn tac_emit(mut g: tac_Glove, p: tac_Poly, rule: u64) {
+    if p.n < 3u64 { return }
+    let paint = tac_paint(rule)
+    let at = [0u32;32]
+    for j in 0u64..p.n {
+        let c = p.c[j]
+        // Corners of the skin are shared by the triangles round them.
+        let key = g.known.len()
+        for e in 0u64..3u64 { if c.k[e] == 1.0 { key = rule * g.source + g.id[e].to_u64() } }
+        let shared = key < g.known.len()
+        if shared && g.known[key] != 4294967295u32 {
+            at[j] = g.known[key]
+            continue
+        }
+        at[j] = g.point.len().to_u32()
+        if shared { g.known[key] = at[j] }
+        // Bake the wear into the unposed cloth once. Dust catches on the back of
+        // the glove and the tips. Recesses between the fingers stay darker.
+        let edge = smooth(0.06, 0.84, c.f[1])
+        let tips = smooth(0.035, 0.008, c.f[4])
+        let raised = smooth(0.030,0.008,dyn_abs(c.f[5]))
+        let wear = 0.80 + edge*(0.24 + 0.14*raised) + 0.13*tips
+        let dye = paint.c
+        for i in 0u64..3u64 { dye[i] = skin_b8(dye[i].to_f32() * (wear/255.0)) }
+        g.point.push(GlovePoint { id: g.id, k: c.k, lift: tac_lift(c.f, g.lo, g.hi), u: c.f[6], v: c.f[7], c: dye, m: paint.m })
+    }
+    for j in 2u64..p.n {
+        g.order.push(at[0])
+        g.order.push(at[j - 1u64])
+        g.order.push(at[j])
+    }
+}
+
+// What a patch takes is drawn as that patch, the rest goes on to the next one.
+priv fn tac_peel(mut g: tac_Glove, p: tac_Poly, rule: u64) {
+    if p.n < 3u64 { return }
+    if rule == TAC_BASE {
+        tac_emit(mut g, p, rule)
+        return
+    }
+    let inside = p
+    for j in 0u64..g.cuts.len() {
+        let cut = g.cuts[j]
+        if cut.rule != rule { continue }
+        let rest = tac_clip(inside, cut.field, cut.at, !cut.above)
+        tac_peel(mut g, rest, rule + 1u64)
+        inside = tac_clip(inside, cut.field, cut.at, cut.above)
+        if inside.n < 3u64 { return }
+    }
+    tac_emit(mut g, inside, rule)
+}
+
+priv fn tac_fields(v: SkinVertex, rest: [BodyBone], o: u64, hr: BodyTurn, mid: DynamicsVec) -> [f32;8] needs { Math } {
+    let q = sleeve_pos(v)
+    let from = dyn_sub(q, rest[o + 3].a)
+    let n = contact_unit(body_vec(v.n[0].to_f32(), v.n[1].to_f32(), v.n[2].to_f32()))
+    let thumb = 0.0f32
+    for j in 0u64..4u64 {
+        let b = v.b[j].to_u64()
+        if b >= o + 4 && b < o + 7 { thumb += v.w[j].to_f32() / 255.0 }
+    }
+    // The thumb lies across the hand: its back looks to the side.
+    let back = contact_unit(dyn_add(dyn_mul(hr.y, 1.0 - 0.45 * thumb), dyn_mul(hr.z, thumb)))
+    let f = [0.0f32;8]
+    f[0] = dyn_dot(from, contact_unit(dyn_sub(rest[o + 1].e, rest[o + 1].a)))
+    f[1] = dyn_dot(n, back)
+    let over = dyn_sub(q, mid)
+    f[2] = if thumb > 0.5 { 1.0 } else { dyn_dot(over, hr.x) }
+    f[3] = dyn_dot(over, hr.z)
+    f[4] = 0.10
+    f[5] = 1.0
+    let main = v.b[0].to_u64()
+    if main >= o + 4 && main < o + 19 {
+        let finger = (main - o - 4) / 3
+        let joint = (main - o - 4) % 3
+        let along = dyn_sub(rest[main].e, rest[main].a)
+        let way = contact_unit(along)
+        if joint == 2 { f[4] = dyn_dot(dyn_sub(rest[main].e, q), way) }
+        if joint == 0 && finger > 0 { f[5] = dyn_dot(dyn_sub(q, rest[main].a), way) - 0.55 * contact_length(along) }
+    }
+    f[6] = dyn_dot(from, hr.x)
+    f[7] = dyn_dot(from, hr.z) + 0.7 * dyn_dot(from, hr.y)
+    f
+}
+
+// Once per hand. skin, tri: the hand up to a little above the wrist (grid_sleeve_cut).
+@export("grid_glove_cut")
+pub fn glove_cut(skin: [SkinVertex], tri: [u16], rest: [BodyBone], side: i32, mut point: [GlovePoint], mut order: [u32]) -> SkinSize needs { Math } {
+    let o = BONE_ARM + side.to_u64() * BONE_SIDE
+    let hr = body_hand_rest(rest, side.to_u64())
+    let mid = body_vec(0.0, 0.0, 0.0)
+    for k in 1u64..5u64 { mid = dyn_add(mid, dyn_mul(rest[o + 4 + k * 3].a, 0.25)) }
+    let lo = dyn_dot(dyn_sub(rest[o + 16].a, mid), hr.z) - 0.007
+    let hi = dyn_dot(dyn_sub(rest[o + 7].a, mid), hr.z) + 0.007
+    let g = tac_Glove {
+        point: Vec.new<GlovePoint>(), order: Vec.new<u32>(),
+        known: Vec.filled<u32>((TAC_BASE + 1) * skin.len(), 4294967295u32), cuts: tac_cuts(lo, hi),
+        id: [0u32;3], source: skin.len(), lo: lo, hi: hi
+    }
+    let blank = tac_Corner { k: [0.0f32;3], f: [0.0f32;8] }
+    let t = 0u64
+    while t + 2 < tri.len() {
+        let p = tac_Poly { n: 3u64, c: [blank;32] }
+        for e in 0u64..3u64 {
+            let at = tri[t + e].to_u64()
+            g.id[e] = at.to_u32()
+            let c = blank
+            c.k[e] = 1.0
+            c.f = tac_fields(skin[at], rest, o, hr, mid)
+            p.c[e] = c
+        }
+        tac_peel(mut g, p, 0u64)
+        t += 3
+    }
+    if g.point.len() <= point.len() && g.order.len() <= order.len() {
+        for j in 0u64..g.point.len() { point[j] = g.point[j] }
+        for j in 0u64..g.order.len() { order[j] = g.order[j] }
+    }
+    SkinSize { v: g.point.len(), i: g.order.len(), x: 0u64 }
+}
+
+// From the shoulder on, away from the wrist until it is behind the eye. A far
+// reach pulls the shoulder into the picture (grip_elbow).
+priv fn tac_tail(sh: DynamicsVec, wr: DynamicsVec) -> DynamicsVec needs { Math } {
+    let d = contact_unit(dyn_sub(sh, wr))
+    dyn_mul(d, clamp((sh.x + 0.14) / maxf(0.2, -d.x), 0.06, 0.75))
+}
+
+// The middle of the sleeve, d metres up from the wrist, round at the elbow.
+priv fn tac_path(sh: DynamicsVec, el: DynamicsVec, wr: DynamicsVec, d: f32) -> DynamicsVec needs { Math } {
+    let fore = contact_length(dyn_sub(wr, el))
+    let upper = contact_length(dyn_sub(sh, el))
+    let down = contact_unit(dyn_sub(wr, el))
+    let up = contact_unit(dyn_sub(sh, el))
+    let bow = 0.075f32
+    if d < fore - bow { return dyn_sub(wr, dyn_mul(down, d)) }
+    if d < fore + bow {
+        let t = (d - fore + bow) / (2.0 * bow)
+        let a = close_mix(dyn_add(el, dyn_mul(down, bow)), el, t)
+        let b = close_mix(el, dyn_add(el, dyn_mul(up, bow)), t)
+        return close_mix(a, b, t)
+    }
+    if d < fore + upper { return dyn_add(el, dyn_mul(up, d - fore)) }
+    dyn_add(sh, dyn_mul(contact_unit(tac_tail(sh, wr)), d - fore - upper))
+}
+
+priv fn tac_station(j: u64, whole: f32, tail: f32) -> f32 {
+    let cuff = [0.0340f32, 0.0285, TAC_HEM, 0.0300, 0.0320, 0.0335, 0.0460, 0.0475, 0.0490, 0.0520]
+    if j < 10u64 { return cuff[j] }
+    // Closest on the forearm, which is what he sees.
+    if j < 78u64 {
+        let t = (j - 9u64).to_f32() / 68.0
+        return mix(0.052, whole, t * (0.55 + 0.45 * t))
+    }
+    whole + tail * (j - 77u64).to_f32() / 4.0
+}
+
+priv fn tac_place(m: [BodyPlace], v: SkinVertex) -> BodyPlace {
+    let r = skin_weighted(m[v.b[0].to_u64()], v.w[0].to_f32() / 255.0)
+    for j in 1u64..4u64 {
+        if v.w[j] == 0u8 { break }
+        let b = skin_weighted(m[v.b[j].to_u64()], v.w[j].to_f32() / 255.0)
+        r = BodyPlace {
+            r: BodyTurn { x: dyn_add(r.r.x, b.r.x), y: dyn_add(r.r.y, b.r.y), z: dyn_add(r.r.z, b.r.z) },
+            t: dyn_add(r.t, b.t)
+        }
+    }
+    r
+}
+
+// One gloved hand and its sleeve. grip.crease is the wrist joint. Indices count from base.
+@export("grid_glove_arm")
+pub fn glove_arm(skin: [SkinVertex], point: [GlovePoint], order: [u32], rest: [BodyBone], side: i32, limb: HandElbow, grip: HandGrip,
+                 hand: HandShape, base: u32, mut v: [SkinOut], mut i: [u32]) -> SkinSize needs { Math } {
+    let nv = point.len() + TAC_RINGS * (TAC_SIDES + 1) + 1
+    let ni = order.len() + (TAC_RINGS - 1) * TAC_SIDES * 6 + TAC_SIDES * 3
+    let size = SkinSize { v: nv, i: ni, x: 0u64 }
+    if nv > v.len() || ni > i.len() { return size }
+    let o = BONE_ARM + side.to_u64() * BONE_SIDE
+    let sh = limb.shoulder
+    let el = limb.elbow
+    let wr = grip.crease
+    let h = BodyTurn { x: grip.fingers, y: grip.palm, z: dyn_mul(contact_cross(grip.fingers, grip.palm), if side == 1 { -1.0 } else { 1.0 }) }
+    let zero = body_vec(0.0, 0.0, 0.0)
+    let m = [BodyPlace { r: BodyTurn { x: zero, y: zero, z: zero }, t: zero };57]
+    arm_pose(rest, side, sh, el, wr, h, hand.bend, hand.thumb, mut m)
+
+    // ---- the glove ----
+    let down = contact_unit(dyn_sub(wr, el))
+    let wide = contact_unit(contact_project(turn_apply(m[o + 2].r, body_hand_rest(rest, side.to_u64()).z), down))
+    let flat = contact_cross(dyn_mul(down, -1.0), wide)
+    let at = Vec.with_capacity<SkinPoint>(skin.len())
+    let rw = 0.026f32
+    let rf = 0.020f32
+    for j in 0u64..skin.len() {
+        let s = skin[j]
+        let b = tac_place(m, s)
+        let p = place_apply(b, sleeve_pos(s))
+        at.push(SkinPoint { p: p, n: contact_unit(turn_apply(b.r, body_vec(s.n[0].to_f32(), s.n[1].to_f32(), s.n[2].to_f32()))) })
+        let d = dyn_sub(p, wr)
+        let along = dyn_dot(d, down)
+        if along < -0.018 && along > -0.060 {
+            rw = maxf(rw, dyn_abs(dyn_dot(d, wide)))
+            rf = maxf(rf, dyn_abs(dyn_dot(d, flat)))
+        }
+    }
+    // The oval that holds every point of the wrist, not only its widest.
+    let swell = 1.0f32
+    for j in 0u64..at.len() {
+        let d = dyn_sub(at[j].p, wr)
+        let along = dyn_dot(d, down)
+        if along < -0.018 && along > -0.060 {
+            let x = dyn_dot(d, wide) / rw
+            let y = dyn_dot(d, flat) / rf
+            swell = maxf(swell, Math.sqrt(x * x + y * y))
+        }
+    }
+    rw = minf(rw * swell, 0.050) + 0.0040
+    rf = minf(rf * swell, 0.050) + 0.0040
+    for j in 0u64..point.len() {
+        let g = point[j]
+        let p = zero
+        let n = zero
+        for e in 0u64..3u64 {
+            let q = at[g.id[e].to_u64()]
+            p = dyn_add(p, dyn_mul(q.p, g.k[e]))
+            n = dyn_add(n, dyn_mul(q.n, g.k[e]))
+        }
+        n = contact_unit(n)
+        v[j] = SkinOut { p: dyn_add(p, dyn_mul(n, g.lift)), n: n, u: g.u, v: g.v, c: g.c, m: g.m }
+    }
+    for j in 0u64..order.len() { i[j] = base + order[j] }
+
+    // ---- the sleeve ----
+    let fore = contact_length(dyn_sub(wr, el))
+    let whole = fore + contact_length(dyn_sub(sh, el))
+    let tail = contact_length(tac_tail(sh, wr))
+    let bend = clamp(1.0 + dyn_dot(down, contact_unit(dyn_sub(sh, el))), 0.0, 1.0)  // 0 for a straight arm
+    let phase = if side == 1 { 1.9f32 } else { 0.0f32 }
+    let cloth = Vec.with_capacity<DynamicsVec>(TAC_RINGS * TAC_SIDES)
+    let shade = Vec.with_capacity<f32>(TAC_RINGS * TAC_SIDES)
+    let x = wide
+    let last = zero
+    for j in 0u64..TAC_RINGS {
+        let d = tac_station(j, whole, tail)
+        let mid = tac_path(sh, el, wr, d)
+        let way = contact_unit(dyn_sub(tac_path(sh, el, wr, d + 0.002), tac_path(sh, el, wr, d - 0.002)))
+        x = contact_unit(contact_project(x, way))
+        let y = contact_cross(way, x)
+        let round = smooth(0.052, 0.150, d)
+        let r = mix(mix(0.044, 0.053, smooth(0.10, 0.26, d)), 0.060, smooth(0.32, 0.50, d))
+        let squeeze = clamp((0.20 + 0.80 * bend) * fold_near(d, fore, 0.085), 0.0, 1.0)
+        let loose = smooth(0.052, 0.075, d)
+        let gather = smooth(0.052, 0.064, d) * smooth(0.135, 0.070, d)
+        let sewn = if j == 4u64 || j == 7u64 { 1.0f32 } else { 0.0f32 }
+        for k in 0u64..TAC_SIDES {
+            let a = TAU * k.to_f32() / TAC_SIDES.to_f32()
+            let ca = Math.cos(a)
+            let sa = Math.sin(a)
+            let ox = mix(rw, r, round) * ca
+            let oy = mix(rf, r, round) * sa
+            let light = 1.0f32
+            if j < 2u64 {
+                // Turned in: from inside the glove out to the hem.
+                let inner = if j == 0u64 { 0.55f32 } else { 0.965f32 }
+                ox = ox * inner
+                oy = oy * inner
+                light = if j == 0u64 { 0.25 } else { 0.55 }
+            } else {
+                let fold = fold_crease(whole - d, a, phase, squeeze)
+                let pleat = 0.5 + 0.5 * Math.sin(13.0 * a + 1.7 * Math.sin(2.0 * a + phase))
+                let lift = 0.0068 * loose * (0.61 + 0.39 * squeeze) * fold + gather * (0.0030 + 0.0022 * pleat) - 0.0007 * sewn
+                // Bias cut: diagonals gather around the forearm, independent of elbow bend.
+                // Narrow valleys between flat stretches: woven cloth breaks, only rubber swells.
+                let band = Math.sin(d*96.0 + 2.8*sa + 1.1*Math.sin(3.0*a + d*31.0))
+                let edge = 1.0 - dyn_abs(band)
+                let tuck = edge*edge*edge*loose*smooth(0.42,0.18,d)*(0.55+0.45*Math.sin(a*2.0+d*23.0+phase))
+                let fell = if k == TAC_FELL { 1.0f32 } else { 0.0f32 }
+                let hem = if k == TAC_FELL + 1 || k + 1 == TAC_FELL { 1.0f32 } else { 0.0f32 }
+                lift = lift + (0.0018*Math.sin(d*58.0-3.1*ca)+0.0010*pleat)*loose - 0.0046*tuck + 0.0008*hem - 0.0008*fell
+                ox = ox + lift * ca
+                oy = oy + lift * sa
+                light = 1.0 - 0.40*tuck - 0.08*loose*pleat - loose * (0.16 + 0.26 * squeeze) * (1.0 - minf(1.0, fold)) - 0.24 * gather * (1.0 - pleat) - 0.42 * maxf(sewn, 0.8 * fell)
+                light = maxf(light, 0.22)
+            }
+            cloth.push(dyn_add(mid, dyn_add(dyn_mul(x, ox), dyn_mul(y, oy))))
+            shade.push(light)
+        }
+        last = mid
+    }
+    let first = point.len()
+    let wrap = TAC_SIDES + 1
+    for j in 0u64..TAC_RINGS {
+        let above = if j + 1 < TAC_RINGS { j + 1 } else { j }
+        let below = if j > 0u64 { j - 1 } else { j }
+        for q in 0u64..wrap {
+            let k = q % TAC_SIDES
+            let round = dyn_sub(cloth[j * TAC_SIDES + (k + 1) % TAC_SIDES], cloth[j * TAC_SIDES + (k + TAC_SIDES - 1) % TAC_SIDES])
+            let along = dyn_sub(cloth[above * TAC_SIDES + k], cloth[below * TAC_SIDES + k])
+            v[first + j * wrap + q] = SkinOut {
+                p: cloth[j * TAC_SIDES + k], n: contact_unit(contact_cross(round, along)),
+                u: 0.30 * q.to_f32() / TAC_SIDES.to_f32(), v: tac_station(j, whole, tail),
+                c: tac_tone(TAC_KHAKI, shade[j * TAC_SIDES + k]), m: [TAC_CLOTH, 242u8, 0u8, 248u8]
+            }
+        }
+    }
+    let w = order.len()
+    let from = base + first.to_u32()
+    let row = wrap.to_u32()
+    for j in 0u64..TAC_RINGS - 1 {
+        for k in 0u64..TAC_SIDES {
+            let a = from + j.to_u32() * row + k.to_u32()
+            i[w] = a
+            i[w + 1] = a + 1u32
+            i[w + 2] = a + row
+            i[w + 3] = a + 1u32
+            i[w + 4] = a + row + 1u32
+            i[w + 5] = a + row
+            w += 6
+        }
+    }
+    v[nv - 1] = SkinOut { p: last, n: contact_unit(tac_tail(sh, wr)), u: 0.0, v: 0.0, c: tac_tone(TAC_KHAKI, 0.6), m: [TAC_CLOTH, 242u8, 0u8, 248u8] }
+    for k in 0u64..TAC_SIDES {
+        let a = from + (TAC_RINGS - 1).to_u32() * row + k.to_u32()
+        i[w] = base + (nv - 1).to_u32()
+        i[w + 1] = a
+        i[w + 2] = a + 1u32
+        w += 3
+    }
+    size
+}
+
+priv fn tac_weld(p: DynamicsVec) -> u64 {
+    let x = (clamp(p.x + 4.0, 0.0, 7.99) * 65536.0).to_i64().to_u64()
+    let y = (clamp(p.y + 4.0, 0.0, 7.99) * 65536.0).to_i64().to_u64()
+    let z = (clamp(p.z + 4.0, 0.0, 7.99) * 65536.0).to_i64().to_u64()
+    (x * 524288u64 + y) * 524288u64 + z
+}
+
+// Draws the open edge at the upper arm out to behind the eye and closes it
+// there, in the skin or cloth that ends there. arm, order: what Bodies::arm
+// has just drawn, order counting from arm_base. The new indices count from base.
+@export("grid_arm_end")
+pub fn arm_end(arm: [SkinOut], order: [u32], arm_base: u32, limb: HandElbow, wrist: DynamicsVec, base: u32, mut v: [SkinOut], mut i: [u32]) -> SkinSize needs { Math } {
+    let sh = limb.shoulder
+    let el = limb.elbow
+    let u = contact_unit(dyn_sub(el, sh))
+    let upper = contact_length(dyn_sub(el, sh))
+    let down = contact_unit(dyn_sub(wrist, el))
+    let tail = tac_tail(sh, wrist)
+    let stop = dyn_add(sh, tail)
+    // The hem of a sleeve and the cut skin below it are open as well, but on the forearm.
+    let id = Vec.filled<u32>(arm.len(), 0u32)
+    let weld = Map.new<u64, u32>()
+    let count = 0u32
+    for j in 0u64..arm.len() {
+        let d = dyn_sub(arm[j].p, sh)
+        let t = dyn_dot(d, u)
+        if t > upper * 0.80 { continue }
+        let low = dyn_sub(arm[j].p, el)
+        let off = dyn_sub(low, dyn_mul(down, maxf(0.0, dyn_dot(low, down))))
+        if t > 0.0 && contact_length(contact_project(d, u)) > contact_length(off) { continue }
+        let key = tac_weld(arm[j].p)
+        if weld.lookup(key) is .Some(found) {
+            id[j] = found
+        } else {
+            count += 1u32
+            weld.insert(key, count)
+            id[j] = count
+        }
+    }
+    let edge = Map.new<u64, u32>()
+    let used = Vec.new<u32>()
+    let nv = 0u64
+    let ni = 0u64
+    for pass in 0u64..2u64 {
+        let t = 0u64
+        while t + 2 < order.len() {
+            let c = [(order[t] - arm_base).to_u64(), (order[t + 1] - arm_base).to_u64(), (order[t + 2] - arm_base).to_u64()]
+            t += 3
+            for e in 0u64..3u64 {
+                let a = arm[c[e]]
+                let b = arm[c[(e + 1) % 3]]
+                let ia = id[c[e]].to_u64()
+                let ib = id[c[(e + 1) % 3]].to_u64()
+                if ia == 0u64 || ib == 0u64 || ia == ib { continue }
+                let key = if ia < ib { ia * 4294967296u64 + ib } else { ib * 4294967296u64 + ia }
+                let slot = used.len()
+                if edge.lookup(key) is .Some(found) { slot = found.to_u64() }
+                if pass == 0u64 {
+                    if slot == used.len() {
+                        edge.insert(key, slot.to_u32())
+                        used.push(1u32)
+                    } else {
+                        used[slot] = used[slot] + 1u32
+                    }
+                    continue
+                }
+                if used[slot] != 1u32 { continue }
+                if nv + 7 <= v.len() && ni + 15 <= i.len() {
+                    // The picture runs on past the edge a little: a seam without any slope in it has no tangents.
+                    let o = arm[c[(e + 2) % 3]]
+                    let gap = contact_length(dyn_sub(dyn_mul(dyn_add(a.p, b.p), 0.5), o.p))
+                    let du = ((a.u + b.u) * 0.5 - o.u) / maxf(gap, 0.0005)
+                    let dv = ((a.v + b.v) * 0.5 - o.v) / maxf(gap, 0.0005)
+                    let most = 0.012 / maxf(0.012, Math.sqrt(du * du + dv * dv) * 0.3) * 0.3
+                    let pa = dyn_sub(a.p, dyn_mul(u, maxf(0.0, dyn_dot(dyn_sub(a.p, sh), u))))
+                    let pb = dyn_sub(b.p, dyn_mul(u, maxf(0.0, dyn_dot(dyn_sub(b.p, sh), u))))
+                    let at = [a.p, b.p, pa, pb, dyn_add(pa, tail), dyn_add(pb, tail), stop]
+                    let far = [0.0f32, 0.0, 0.4, 0.4, 0.8, 0.8, 1.0]
+                    for q in 0u64..7u64 {
+                        let s = if q % 2 == 0u64 { a } else { b }
+                        v[nv + q] = SkinOut { p: at[q], n: s.n, u: s.u + du * most * far[q], v: s.v + dv * most * far[q], c: s.c, m: a.m }
+                    }
+                    let corner = [1u32, 0, 2, 1, 2, 3, 3, 2, 4, 3, 4, 5, 5, 4, 6]
+                    for q in 0u64..15u64 { i[ni + q] = base + nv.to_u32() + corner[q] }
+                }
+                nv += 7
+                ni += 15
+            }
+        }
+    }
+    SkinSize { v: nv, i: ni, x: 0u64 }
+}
+
+priv fn tac_test_vertex(x: f32, y: f32, z: f32, nx: i8, bone: u8) -> SkinVertex {
+    SkinVertex {
+        p: sleeve_p16(body_vec(x * 20000.0, y * 20000.0, z * 20000.0)), uv: [0u16, 0u16], n: [nx, 0i8, 0i8], layer: 0u8, slot: 0u8, pad: 0u8,
+        b: [bone, 0u8, 0u8, 0u8], w: [255u8, 0u8, 0u8, 0u8]
+    }
+}
+
+test "the patches of a glove cover the skin once" {
+    provide { Math } {
+        let rest = [BodyBone { a: body_vec(0.0, 0.0, 0.0), e: body_vec(0.0, 0.1, 0.0) };51]
+        arm_test_rest(mut rest)
+        // One triangle across the strap, from the forearm into the hand.
+        let skin = [tac_test_vertex(0.01, 0.90, -0.2, 127i8, 7u8), tac_test_vertex(0.01, 0.80, -0.2, 127i8, 8u8), tac_test_vertex(-0.01, 0.85, -0.19, -127i8, 8u8)]
+        let tri = [0u16, 1u16, 2u16]
+        let none = GlovePoint { id: [0u32;3], k: [0.0f32;3], lift: 0.0, u: 0.0, v: 0.0, c: [0u8;4], m: [0u8;4] }
+        let point = [none;400]
+        let order = [0u32;1200]
+        let n = glove_cut(skin, tri, rest, 0i32, mut point, mut order)
+        assert n.v > 6u64 && n.v <= 400u64 && n.i <= 1200u64 && n.i % 3 == 0u64
+        let area = 0.0f32
+        let t = 0u64
+        while t < n.i {
+            let a = point[order[t].to_u64()].k
+            let b = point[order[t + 1].to_u64()].k
+            let c = point[order[t + 2].to_u64()].k
+            let part = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+            assert part > -0.0001
+            area += part
+            t += 3
+        }
+        assert dyn_abs(area - 1.0) < 0.001
+        for j in 0u64..n.v {
+            assert dyn_abs(point[j].k[0] + point[j].k[1] + point[j].k[2] - 1.0) < 0.0001
+            assert point[j].lift > 0.0004 && point[j].lift < 0.0085
+        }
+    }
+}
+
+test "the sleeve is whole, starts at the wrist and ends behind the eye" {
+    provide { Math } {
+        let rest = [BodyBone { a: body_vec(0.0, 0.0, 0.0), e: body_vec(0.0, 0.1, 0.0) };51]
+        arm_test_rest(mut rest)
+        let zero = body_vec(0.0, 0.0, 0.0)
+        let out = SkinOut { p: zero, n: zero, u: 0.0, v: 0.0, c: [0u8;4], m: [0u8;4] }
+        let v = Vec.filled<SkinOut>(6000u64, out)
+        let i = Vec.filled<u32>(30000u64, 0u32)
+        let point = [GlovePoint { id: [0u32, 1u32, 2u32], k: [1.0f32, 0.0, 0.0], lift: 0.001, u: 0.0, v: 0.0, c: [0u8;4], m: [0u8;4] }]
+        let order = [0u32, 0u32, 0u32]
+        let hand = HandShape { bend: [0.4f32;12], thumb: [zero, body_vec(0.02, -0.01, 0.02), body_vec(0.04, -0.02, 0.03), body_vec(0.06, -0.03, 0.035), body_vec(0.08, -0.04, 0.035)] }
+        for side in 0i32..2i32 {
+            let s = if side == 1 { 1.0f32 } else { -1.0f32 }
+            let bone = if side == 1 { 31u8 } else { 8u8 }
+            let skin = [tac_test_vertex(0.01, 0.89, 0.2 * s, 127i8, bone), tac_test_vertex(0.01, 0.88, 0.2 * s, 127i8, bone), tac_test_vertex(-0.01, 0.88, 0.2 * s, -127i8, bone)]
+            // Folded close to the chest, in front of the eye, and stretched beyond the arm's length.
+            for wr in [body_vec(0.12, -0.30, 0.10 * s), body_vec(0.36, -0.12, 0.05 * s), body_vec(0.72, -0.05, 0.02 * s)] {
+                let limb = grip_elbow(wr, s, false)
+                let grip = HandGrip { crease: wr, fingers: body_vec(1.0, 0.0, 0.0), palm: body_vec(0.0, 1.0, 0.0) }
+                let n = glove_arm(skin, point, order, rest, side, limb, grip, hand, 0u32, mut v, mut i)
+                assert n.v <= 6000u64 && n.i <= 30000u64
+                for j in 1u64..n.v {
+                    assert arm_vec_finite(v[j].p) && dyn_abs(dyn_dot(v[j].n, v[j].n) - 1.0) < 0.001
+                }
+                for j in 0u64..n.i { assert i[j].to_u64() < n.v }
+                assert v[n.v - 1].p.x < -0.12
+                // Not a hair of skin between the hem and the glove.
+                assert dyn_abs(contact_length(dyn_sub(tac_path(limb.shoulder, limb.elbow, wr, TAC_HEM), wr)) - TAC_HEM) < 0.0001
+            }
+        }
+    }
+}
+
+test "only the open edge of the upper arm is drawn out and closed" {
+    provide { Math } {
+        let n = body_vec(0.0, 0.0, 1.0)
+        let limb = HandElbow { shoulder: body_vec(0.10, -0.25, 0.0), elbow: body_vec(0.39, -0.25, 0.0) }
+        let mk = [body_vec(0.20, -0.24, 0.04), body_vec(0.20, -0.26, 0.04), body_vec(0.23, -0.25, 0.04), body_vec(0.24, -0.23, 0.04), body_vec(0.60, -0.25, 0.04)]
+        let arm = [SkinOut { p: n, n: n, u: 0.5, v: 0.5, c: [9u8;4], m: [31u8, 0u8, 0u8, 0u8] };5]
+        for j in 0u64..5u64 { arm[j].p = mk[j] }
+        // Two triangles share an edge: four are open. The third one lies on the forearm.
+        let order = [10u32, 11, 12, 10, 12, 13, 14, 14, 14]
+        let v = Vec.filled<SkinOut>(64u64, arm[0])
+        let i = Vec.filled<u32>(96u64, 0u32)
+        let s = arm_end(arm, order, 10u32, limb, body_vec(0.65, -0.24, 0.0), 100u32, mut v, mut i)
+        assert s.v == 28u64 && s.i == 60u64
+        for j in 0u64..s.i { assert i[j] >= 100u32 && i[j] < 128u32 }
+        assert v[6].p.x < -0.12 && v[4].p.x < -0.12 && v[0].m[0] == 31u8
+    }
+}

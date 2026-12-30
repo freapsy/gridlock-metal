@@ -1,0 +1,231 @@
+namespace mesh
+
+// Break a few plates of rock out of the dusty bench. These facets only need
+// the upper surface and the four broken faces, the underside stays buried.
+priv fn pit_chip(mut m:Builder,mut out:[Command],p:V3,r:f32,s:f32,d:f32) {
+    let a=add(p,v(-r,-0.01,-s*0.83))
+    let b=add(p,v(-r*0.91,-0.01,s))
+    let c=add(p,v(r,-0.01,s*0.63))
+    let e=add(p,v(0.73*r,-0.01,-s))
+    let u=add(p,v(-r*0.67,0.64*d,-s*0.22))
+    let w=add(p,v(-r*0.47,0.82*d,s*0.43))
+    let t=add(p,v(r*0.48,d,s*0.26))
+    let h=add(p,v(r*0.77,d*0.53,-s*0.51))
+    mb_quad(mut m,mut out,u,w,t,h)
+    mb_quad(mut m,mut out,a,b,w,u)
+    mb_quad(mut m,mut out,b,c,t,w)
+    mb_quad(mut m,mut out,c,e,h,t)
+    mb_quad(mut m,mut out,e,a,u,h)
+}
+
+// The finest grit: three faces on a crooked tip.
+priv fn pit_grit(mut m:Builder,mut out:[Command],r:f32,d:f32,lean:f32) {
+    let a=v(-r,-0.004,-0.6*r)
+    let b=v(-0.2*r,-0.004,r)
+    let c=v(r,-0.004,-0.35*r)
+    let t=v(lean*r,d,0.3*lean*r)
+    mb_quad(mut m,mut out,a,b,t,blend(t,a,0.5))
+    mb_quad(mut m,mut out,b,c,t,blend(t,b,0.5))
+    mb_quad(mut m,mut out,c,a,t,blend(t,c,0.5))
+}
+
+// Broken limestone: what random planes of fracture leave of a ball. Large and small faces
+// meet at uneven edges, two planes leaning apart make the top a ridge and never a lid.
+// foot: the dust that lies round its base.
+priv const ROCK_PLANES:u64=9
+priv fn rock_reach(plane:[V3;9],off:[f32;9],d:V3) -> f32 {
+    let far=1.18f32
+    for i in 0u64..ROCK_PLANES {
+        let along=dot(plane[i],d)
+        if along>0.05 {far=smaller(far,off[i]/along)}
+    }
+    far
+}
+priv fn pit_rock(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng,r:f32,foot:Finish) needs {Geometry} {
+    let stone=m.st
+    let plane:[V3;9]=[zero();9]
+    let off:[f32;9]=[1.0f32;9]
+    let ridge=draw(mut rng,0.0,6.28,false)
+    for i in 0u64..ROCK_PLANES {
+        let top=i<2
+        let a=if top {ridge+2.5*i.to_f32()+draw(mut rng,-0.5,0.5,false)} else {ridge+0.898*i.to_f32()+draw(mut rng,-0.42,0.42,false)}
+        let up=if top {1.0f32} else {draw(mut rng,-0.20,0.70,false)}
+        let out_=if top {draw(mut rng,0.28,0.95,false)} else {1.0f32}
+        plane[i]=norm(v(out_*Geometry.cos(a),up,out_*Geometry.sin(a)))
+        off[i]=if top {draw(mut rng,0.50,0.80,false)} else {draw(mut rng,0.58,1.02,false)}
+    }
+    let flat=draw(mut rng,0.62,1.06,false)
+    let long=draw(mut rng,0.64,1.0,false)
+    let n=if r<0.10 {6u64} else {9u64}
+    let tilt:[f32;4]=[-0.38,0.10,0.52,0.98]
+    let ring:[[V3;9];4]=[[zero();9];4]
+    for i in 0u64..n {
+        let a=ridge+6.2831853*(i.to_f32()+draw(mut rng,-0.22,0.22,false))/n.to_f32()
+        for j in 0u64..4u64 {
+            let e=tilt[j]+(if j>0 {draw(mut rng,-0.13,0.13,false)} else {0.0f32})
+            let d=v(Geometry.cos(e)*Geometry.cos(a),Geometry.sin(e),Geometry.cos(e)*Geometry.sin(a))
+            let w=r*rock_reach(plane,off,d)
+            ring[j][i]=v(d.x*w,flat*d.y*w-0.10*r,long*d.z*w)
+        }
+    }
+    let tip=v(0.0,r*(flat*rock_reach(plane,off,v(0.0,1.0,0.0))-0.10),0.0)
+    for i in 0u64..n {
+        let k=(i+1)%n
+        m.st=foot
+        mb_quad(mut m,mut out,ring[0][i],ring[1][i],ring[1][k],ring[0][k])
+        for j in 1u64..3u64 {
+            m.st=c_tint(stone,draw(mut rng,0.90,1.07,false))
+            mb_quad(mut m,mut out,ring[j][i],ring[j+1][i],ring[j+1][k],ring[j][k])
+        }
+        m.st=c_tint(stone,draw(mut rng,0.98,1.10,false))
+        mb_quad(mut m,mut out,ring[3][i],tip,ring[3][k],blend(ring[3][k],ring[3][i],0.5))
+    }
+    m.st=stone
+}
+test "a broken stone stays within its size and stands on the ground" {
+    provide {Geometry} {
+        let empty=Vec.with_capacity<Command>(0)
+        let rng=gridlock.rng_seed(5u32)
+        let m=mb_builder()
+        let foot=m.st
+        pit_rock(mut m,mut empty,mut rng,0.3,foot)
+        assert m.count==36
+        pit_rock(mut m,mut empty,mut rng,0.05,foot)
+        assert m.count==60
+        let plane:[V3;9]=[v(0.0,1.0,0.0);9]
+        assert rock_reach(plane,[0.5f32;9],v(0.0,1.0,0.0))==0.5 && rock_reach(plane,[0.5f32;9],v(1.0,0.0,0.0))==1.18
+    }
+}
+
+@export("grid_quarry_gravel")
+pub fn quarry_gravel(mut out:[Command],mut state:u32,seed:u32,mode:i32,mut placement:Placement,detail:bool) -> i32 needs {Geometry} {
+    let m=Builder{st:placement.st,xf:placement.xf,count:0}
+    let rng=gridlock.rng_seed(seed)
+    let count=if detail {154i32} else {30i32}
+    let base=placement.xf
+    let dust=finish(0x8d7152u32,0,0.98,0.0,0.0)
+    for i in 0i32..count {
+        let x=draw(mut rng,-5.0,5.0,false)
+        let z=draw(mut rng,-5.0,5.0,false)
+        let wx=x+base.p.x+1696.0
+        let wz=z+base.p.z-606.0
+        let verge=absolute(wx-6.0+Geometry.sin(wz*0.32))
+        let apron=(verge>3.7 && verge<7.0) || (wx>14.0 && wx<29.0 && wz<42.0)
+        // The floor of the repair bay is swept.
+        if wx> -5.3 && wx<3.3 && wz>25.8 && wz<36.2 { continue }
+        // In drifts, on the lane as well: mostly grit, seldom a stone, hardly ever a large one.
+        let drift=Geometry.sin(wx*0.83+1.7*Geometry.sin(wz*0.41))*Geometry.sin(wz*0.67+wx*0.29)
+        let n=if apron {if drift>0.12 {12i32} else {4i32}} else {if drift>0.10 {9i32} else {4i32}}
+        for j in 0i32..n {
+            let r=draw(mut rng,0.0,1.0,false)
+            let size=0.008+r*r*r*r*r*(if apron {0.125} else {0.034})
+            let angle=draw(mut rng,0.0,6.28,false)
+            let at=v(x+draw(mut rng,-0.39,0.39,false),0.0,z+draw(mut rng,-0.39,0.39,false))
+            m.xf=compose(base,compose(trans(at),rot_y(angle),false),false)
+            let value=draw(mut rng,0.66,1.22,false)
+            m.st=c_tint(finish(if j%3==0 {0x86705au32} else if j%3==1 {0x9c866bu32} else {0xa4937bu32},0,0.97,0.0,0.0),value)
+            if size>0.048 {
+                pit_rock(mut m,mut out,mut rng,size,dust)
+            } else if size<0.015 {
+                pit_grit(mut m,mut out,size,size*draw(mut rng,0.4,0.9,false),draw(mut rng,-0.5,0.5,false))
+            } else {
+                pit_chip(mut m,mut out,zero(),size,draw(mut rng,0.35,0.94,false)*size,size*draw(mut rng,0.27,0.62,false))
+            }
+        }
+        // Larger blocks on the verges only, the lane from the start to the shed stays clear.
+        if detail && apron && (wx>10.4 || wx< -5.6) && draw(mut rng,0.0,1.0,false)<0.10 {
+            let stone=c_tint(finish(0xa8937au32,0,0.97,0.0,0.0),draw(mut rng,0.82,1.10,false))
+            let q=draw(mut rng,0.0,1.0,false)
+            let r=0.11+0.40*q*q*q
+            m.xf=compose(base,trans(v(x,0.0,z)),false)
+            m.st=stone
+            pit_rock(mut m,mut out,mut rng,r,dust)
+            // What has come off it lies round it.
+            for j in 0i32..(5.0+26.0*r).to_i32() {
+                let a=draw(mut rng,0.0,6.28,false)
+                let far=r*draw(mut rng,0.85,2.1,false)
+                let size=r*draw(mut rng,0.05,0.17,false)
+                m.xf=compose(base,compose(trans(v(x+far*Geometry.cos(a),0.0,z+far*Geometry.sin(a))),rot_y(2.7*a),false),false)
+                m.st=c_tint(stone,draw(mut rng,0.80,1.08,false))
+                pit_chip(mut m,mut out,zero(),size,draw(mut rng,0.4,0.95,false)*size,size*draw(mut rng,0.3,0.75,false))
+            }
+        }
+    }
+    state=rng.s
+    mb_count(m,out)
+}
+
+// Filled sacks: flat where they lie on each other, domed towards the edge, pressed against
+// their neighbours. 12 sides, so that the seam runs exactly along the widest edge.
+priv const BAG_FULL:f32=0.88
+priv const BAG_LONG:f32=0.312
+priv const BAG_HIGH:f32=0.116
+priv const BAG_STEP:f32=0.579
+priv const BAG_ROW:f32=0.176
+
+priv fn bag_edge(h:V3,step:i32) -> V3 needs {Geometry} {
+    let a=0.5235988*step.to_f32()
+    v(h.x*fuller(Geometry.cos(a),BAG_FULL),0.0,h.z*fuller(Geometry.sin(a),BAG_FULL))
+}
+priv fn bag_one(mut m:Builder,mut out:[Command],h:V3,st:Finish) needs {Geometry} {
+    m.st=st
+    record(mut m,mut out,5,12,zero(),h,v(6.0,BAG_FULL,0.0),zero())
+    // The sewn edge on both faces of the wall, with the thread across it.
+    for side in 0i32..2i32 {
+        let first=1+6*side
+        m.st=c_tint(st,0.70)
+        for k in 0i32..4i32 {mb_cyl(mut m,mut out,bag_edge(h,first+k),bag_edge(h,first+k+1),0.0075,0.0075,4,false)}
+        m.st=c_tint(st,1.22)
+        for k in 0i32..4i32 {
+            let q=blend(bag_edge(h,first+k),bag_edge(h,first+k+1),0.5)
+            let lean=0.012*(2.0*side.to_f32()-1.0)
+            mb_cyl(mut m,mut out,add(q,v(-lean,-0.017,0.0)),add(q,v(lean,0.017,0.0)),0.0045,0.0045,3,false)
+        }
+    }
+}
+priv fn bag_wall(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng) needs {Geometry} {
+    let base=m.xf
+    // What shows in the joints is dark earth, not the daylight behind the wall.
+    m.st=finish(0x1d1813u32,0,0.98,0.0,0.0)
+    mb_box(mut m,mut out,v(0.0,0.46,0.0),v(1.62,0.46,0.13),0)
+    let canvas=finish(0x4b4337u32,11,0.98,0.0,0.0)
+    for row in 0i32..6i32 {
+        let n=if row%2==0 {7i32} else {6i32}
+        for i in 0i32..n {
+            let x=(i.to_f32()-0.5*(n-1).to_f32())*BAG_STEP
+            let y=0.072+row.to_f32()*BAG_ROW+draw(mut rng,-0.007,0.007,false)
+            let deep=(if row<2 {0.364f32} else {0.275f32})*draw(mut rng,0.95,1.05,false)
+            let p=v(x+draw(mut rng,-0.022,0.022,false),y,draw(mut rng,-0.048,0.048,false))
+            let st=c_tint(canvas,draw(mut rng,0.72,1.22,false))
+            let tilt=rot_z(draw(mut rng,-0.060,0.060,false))
+            let turn=rot_y(draw(mut rng,-0.11,0.11,false))
+            m.xf=compose(base,compose(trans(p),compose(tilt,turn,false),false),false)
+            // Fuller ones are shorter and stand higher.
+            let fill=draw(mut rng,-1.0,1.0,false)
+            bag_one(mut m,mut out,v(BAG_LONG*(1.0-0.045*fill),BAG_HIGH*(1.0+0.11*fill),deep),st)
+        }
+    }
+    m.xf=base
+}
+@export("grid_quarry_bags")
+pub fn quarry_bags(mut out:[Command],mut state:u32,seed:u32,mode:i32,mut placement:Placement) -> i32 needs {Geometry} {
+    let m=Builder{st:placement.st,xf:placement.xf,count:0}
+    let rng=gridlock.rng_seed(seed)
+    bag_wall(mut m,mut out,mut rng)
+    state=rng.s
+    mb_count(m,out)
+}
+
+test "sandbags touch their neighbours and stay inside the wall one can stand behind" {
+    provide {Geometry} {
+        assert 2.0*BAG_LONG>BAG_STEP && 2.0*BAG_HIGH>BAG_ROW
+        // Still broad where a ball would already have run out to a point.
+        assert fuller(0.5,BAG_FULL)>0.62 && fuller(1.0,BAG_FULL)==1.0 && fuller(0.0,BAG_FULL)==0.0
+        let empty=Vec.with_capacity<Command>(0)
+        let m=mb_builder()
+        let rng=gridlock.rng_seed(77u32)
+        bag_wall(mut m,mut empty,mut rng)
+        assert m.count==39*17+1 && m.xf.p.x==0.0
+        assert 0.072+5.0*BAG_ROW+0.007+1.11*BAG_HIGH<1.14 && 3.0*BAG_STEP+0.022+1.045*BAG_LONG<2.10
+    }
+}

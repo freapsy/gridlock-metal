@@ -61,9 +61,10 @@ enum Wear {
   WR_BRASS = 128,
   WR_POUCH = 256,
   WR_PATCH = 512,
-  WR_TIE = 1024
+  WR_TIE = 1024,
+  WR_FIELD = 2048
 };  // Look::wear, extras worn on top: duty belt with holster, badge, reflective vest, apron, camera round the neck, scarf, short trousers, two rows of brass
-    // buttons, waist pouch, shoulder patches, collar and tie
+    // buttons, waist pouch, shoulder patches, collar and tie, knee pads of a soldier
 
 static vec3 ik2(vec3 a, vec3 &c, float l1, float l2, vec3 pole) {  // middle joint of a two-bone limb; clamps the target to reach
   vec3 d = c - a;
@@ -720,6 +721,28 @@ if (Q) {
         m.st = S(0xd2aa48, M_CLOTH, .7f);
         m.ball({.003f, .004f, 0}, {.005f, .018f, .014f}, 7, 5);
         m.X = mat4();
+      }
+    if (w & WR_FIELD)
+      if (const auto dye = bloodCall<grid_quarry_dye_worn>(L.hat.x, L.hat.y, lod); dye.on) {  // engine/quarry_kit.blood
+        static Mesh knee[2], boot[2];
+        Mesh &pad = knee[dye.brown], &shaft = boot[dye.brown];
+        if (pad.v.empty()) {
+          MB k(&pad), b(&shaft);
+          soft(k, [&] { NightMesh::put<grid_war_knee>(k, 123u, dye.cloth, dye.dark); });
+          soft(b, [&] { NightMesh::put<grid_war_boot>(b, 123u, dye.cloth, dye.boot); });
+        }
+        const auto in = [](vec3 p) { return __builtin_bit_cast(gridlock_DynamicsVec, p); };
+        const auto axes = [](const gridlock_QuarryAxes &a, vec3 p, float s) {
+          return frame(__builtin_bit_cast(vec3, a.x), __builtin_bit_cast(vec3, a.y), __builtin_bit_cast(vec3, a.z), p, s);
+        };
+        for (int q = 0; q < 2; q++) {
+          if (gone & (Bodies::SEV_WAIST | (q ? Bodies::SEV_LEG_R : Bodies::SEV_LEG_L))) continue;
+          const vec3 kn = j[q ? J_KNR : J_KNL], an = j[q ? J_ANR : J_ANL];
+          const gridlock_QuarryLeg leg{in(j[q ? J_HIPR : J_HIPL]), in(kn), in(an), in(j[q ? J_TOER : J_TOEL]), in(hf)};
+          const auto at = bloodCall<grid_quarry_pads>(&leg);
+          plant(m, pad, axes(at.knee, kn, L.scale));
+          plant(m, shaft, axes(at.boot, an, L.scale));
+        }
       }
     if ((w & WR_TIE) && Q) {
       vec3 a = on(0, .455f, 1.0f) + sf * .006f, e = on(0, .385f, 1.0f) + sf * .012f, b = on(0, .28f, 1.0f) + sf * .012f, c = on(0, .08f, 1.0f) + sf * .016f,

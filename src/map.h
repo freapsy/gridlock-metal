@@ -287,6 +287,10 @@ static const std::vector<vec3> NJ_TRACK = [] {
 }();  // gates of the motocross course, in order, start line first; it is a closed lap
 // Jersey land that is not simply flat, on two grids: the cliff strip every 2 m and the quarry every metre. Meshes use the same points and diagonals, so wheels
 // meet what the eye sees.
+static std::atomic<bool> gWar{false};
+static std::atomic<bool> gWarInfantry{true};  // no tanks, jets or wrecks. The tile workers read it: War::start sets it before gWar and never while the war is on
+static inline bool pitInfantry() { return gWar.load() && gWarInfantry.load(); }
+static inline gridlock_QuarryMode pitMode() { return bloodCall<grid_quarry_mode>(pitInfantry()); }  // what of the classic quarry is there
 struct NjLand {
   static constexpr float CX0 = -1386, CZ0 = -1500;
   static const int CX = 41, CZ = 1351, PX = 233, PZ = 309;
@@ -299,7 +303,19 @@ struct NjLand {
     return u > v ? a + (b - a) * u + (d - b) * v : a + (d - c) * u + (c - a) * v;
   }
   float cliffY(float x, float z) const { return tri(cliff, CX, CZ, (x - CX0) * .5f, (z - CZ0) * .5f); }
-  float pitY(float x, float z) const { return tri(pit, PX, PZ, x - PIT_X0, z - PIT_Z0); }
+  float pitY(float x, float z) const { if (pitInfantry()) {
+      static const auto floor = [this] {
+        std::vector<float> q(PX * PZ);
+        const float grain=bloodCall<grid_quarry_grain>().floor;
+        for (int j=0;j<PZ;++j) for (int i=0;i<PX;++i) {
+          const int k=j*PX+i;
+          q[k]=PIT_Y+bloodCall<grid_quarry_floor>(float(i-PX/2),float(j-PZ/2),pit[k]-PIT_Y,landNoise(i*grain,j*grain)-.5f);
+        }
+        return q;
+      }();
+      return tri(floor,PX,PZ,x-PIT_X0,z-PIT_Z0);
+    }
+    return tri(pit, PX, PZ, x - PIT_X0, z - PIT_Z0); }
   static float talus(float x, float z) {
     float t = x - brink(z);
     if (t <= 0) return NJ_Y;

@@ -100,12 +100,16 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
     gEnv.hour = l.hour;
     return v;
   }
+  static bool infantryWar() {  // GRIDLOCK_WAR_CLASSIC=1 brings the tanks and jets back
+    const char *classic = getenv("GRIDLOCK_WAR_CLASSIC");
+    return !classic || strcmp(classic, "1");
+  }
   void leave() {
     title = false;
     leg = -1;
     gEnv.hour = startHour;
     W.stream(hero.p, {0, 0, 0}, true);
-    if (warAt) war.start();
+    if (warAt) war.start(infantryWar());
     if (blockAt) block.start(smallAt);
     smallAt = false;
     warAt = blockAt = false;
@@ -340,7 +344,7 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
     if (choice.put) saves.put(false);
     if (choice.stop_war) war.stop();
     if (choice.stop_block) block.stop();
-    if (choice.start_war) war.start();
+    if (choice.start_war) war.start(infantryWar());
     if (choice.start_block) block.start();
     if (choice.schedule == 8) warAt = title;
     if (choice.schedule == 10 || choice.schedule == 18) {
@@ -727,7 +731,7 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
       hud.wheel(smooth(0, 1, gPace.wheel));
       hud.take(20, ink.H - 206, 184, 206);
       Ink::Dim d(ink, (hero.dead || hero.busted ? sat(1 - hero.deadT * 2.5f) : 1.f) * (1 - hud.sceneA));
-      if(gInside<0 && !gSmallBlock) chart.radar(s, v, dt, 28 + 84, ink.H - 28 - 84, 84, ink.dim);
+      if(gInside<0 && !gSmallBlock && pitMode().radar) chart.radar(s, v, dt, 28 + 84, ink.H - 28 - 84, 84, ink.dim);
     }
     if (play && places.dark() > 0) ink.box(0, 0, ink.W, ink.H, 0, Ink::C(0x000000, places.dark()));
     if (play && missions.roll > 5 && !missions.talking()) credits(missions.roll - 5);

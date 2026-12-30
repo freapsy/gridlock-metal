@@ -13,12 +13,16 @@ struct WeaponDetail {
       case Bodies::GU_SCOPE: id = 15; break;
       default: return Bodies::place(m, src, x);
     }
-    static Mesh cache[Bodies::GU_N];
-    Mesh &local = cache[part];
+    static Mesh cache[2][Bodies::GU_N];
+    const bool field = pitInfantry();
+    Mesh &local = cache[field][part];
     if (local.v.empty()) {
       Mesh base;
       Bodies::place(base, src, mat4{});
       local = HeavyKit::build(id, base, src.v);
+      if (field)
+        for (Vtx &v : local.v)
+          if (v.m[0] == M_METAL) v.m[3] = (uint8_t)(255 * bloodCall<grid_quarry_gun_worn>(v.m[3] / 255.f) + .5f);
     }
     const size_t start = m.v.size();
     HeavyKit::emit(m, local, x);

@@ -637,6 +637,7 @@ struct Game {
       R.glassy.clear();
       R.fades.clear();
     } else W.draw(v.eye, norm(v.at - v.eye));
+    R.quarryLight=pitMode().light;
     R.blockLight=gBlock && !gSmallBlock;
     R.natureWater = gBlock && !gSmallBlock ? Hamlet::natureWater(v.eye,R.grade) : mesh_NatureWater{};
     if(!gSmallBlock) turf.draw(v.eye);
