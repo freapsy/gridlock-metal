@@ -220,9 +220,20 @@ pub fn quarry_fall(mut wall:QuarryWall,dt:f32) needs {Math} {
 }
 @export("grid_quarry_dust")
 pub fn quarry_dust(landed:bool) -> QuarryDust {
-    QuarryDust{haze:if landed {1} else {3},grit:if landed {3} else {7},
-        radius:if landed {0.19} else {0.32},drift:0.36,up:0.53,speed:if landed {0.7} else {2.3},
-        life:if landed {1.2} else {2.4},alpha:if landed {0.22} else {0.26},r:0.77,g:0.66,b:0.51}
+    // A quick chalky jet at the fracture. Warmer dust kicked up at the
+    // foot drifts along the ground after the opening itself has cleared.
+    if landed {
+        return QuarryDust{haze:1,grit:3,radius:0.38,drift:0.66,up:0.20,speed:0.54,
+            life:2.26,alpha:0.32,r:0.90,g:0.49,b:0.19}
+    }
+    QuarryDust{haze:3,grit:7,radius:0.42,drift:0.53,up:0.74,speed:2.68,
+        life:1.75,alpha:0.36,r:0.91,g:0.61,b:0.31}
+}
+test "fast fracture spray clears above a low veil of displaced sand" {
+    let a=quarry_dust(false)
+    let b=quarry_dust(true)
+    assert a.life<b.life && a.up>b.up && a.speed>b.speed
+    assert b.life*(b.up+b.speed)<1.70 && a.haze+b.haze==4
 }
 @repr(C) pub struct QuarryThrow { yaw:f32, pitch:f32, toss:bool, walk:bool }
 @export("grid_quarry_throw")

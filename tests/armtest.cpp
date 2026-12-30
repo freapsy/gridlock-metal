@@ -93,7 +93,12 @@ int main(int argc,char **argv){
     }
     if (wp == WP_RIFLE) for (int id : {Bodies::GU_RIFLE, Bodies::GU_SCOPE, Bodies::GU_LENS, Bodies::GU_WRAP, Bodies::GU_BOLT, Bodies::GU_COCK, Bodies::GU_RTRIGGER}) part(id);
     for(int k=0;k<2;k++){
-      auto& fit=viewmodel.fit[wp][k]; printf("%s %d fit %d %.3f %.3f\n",name.c_str(),k,fit.done,fit.inside*1000.f,fit.away*1000.f);
+      auto fit=viewmodel.fit[wp][k]; printf("%s %d fit %d %.3f %.3f\n",name.c_str(),k,fit.done,fit.inside*1000.f,fit.away*1000.f);
+      const bool fieldThumb=wp==WP_SMG && k==0 && argc>1 && std::string(argv[1])=="quarry";
+      if(fieldThumb){
+        assert(len(viewmodel.fieldSupport.thumb[2]-fit.f.thumb[2])>.002f);
+        fit.f=viewmodel.fieldSupport;
+      }
       assert(fit.done && fit.inside<.004f && fabsf(fit.away)<.004f);
       if (wp == WP_PISTOL && k == 0) continue;  // wraps the strong hand, not the metal
       const auto surface = Viewmodel::around(model, mat4{}, fit.g.w + fit.g.x * .08f);
@@ -133,6 +138,7 @@ int main(int argc,char **argv){
           // The thumb base lies on the palm side of the grip. Allow its
           // natural hollow but reject the old 26–31 mm gap under the stock.
           fprintf(stderr,"%s thumb segment %d gap %.3f mm\n", name.c_str(),tip,1000*gap);
+          if (fieldThumb && tip==0) assert(gap<.004f);
           assert(gap >= -.004f && gap < (tip==0 ? .009f : .004f));
           continue;
         }

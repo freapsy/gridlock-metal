@@ -103,7 +103,7 @@ pub fn quarry_grain() -> QuarryGrain { QuarryGrain { floor: 0.09, soil: 0.62 } }
 pub fn quarry_soil(up: f32, patch: f32, detail: f32) -> QuarrySoil {
     if up < 0.62 { return QuarrySoil { color: dyn_mul(look_rgb(0x73604b), 0.65+0.57*patch), rough: 0.94, tag: 0 } }
     // Dark compact earth, pale only where the dust gathers.
-    QuarrySoil { color: dyn_mul(look_rgb(0x7a5f49), 0.44+0.50*patch+0.34*detail), rough: 0.96, tag: 2 }
+    QuarrySoil { color: dyn_mul(look_rgb(0x755941), 0.23+0.74*patch+0.46*detail), rough: 0.96, tag: 2 }
 }
 
 // ---- where the models of engine/mesh/quarry_*.blood go ----

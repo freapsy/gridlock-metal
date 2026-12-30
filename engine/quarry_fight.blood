@@ -391,8 +391,25 @@ priv fn fight_mark(i: i32) -> QuarryScout {
     if i == 7 {return QuarryScout { x: 22.0, z: 1.15 }}
     QuarryScout { x: 22.0, z: -9.0 }
 }
-priv const FIGHT_LAST: i32 = 4
+// If the second sentry moved on, continue through the loading yard
+// instead of waiting at the first pillar for the rest of the 20 s probe.
+priv const FIGHT_LAST: i32 = 6
 priv const MILL_LAST: i32 = 8
+test "the short trial still moves forward after an empty second post" {
+    provide {Math} {
+        let run=quarry_run()
+        run.mark=4
+        run.fought=true
+        run.calm=2.2
+        let q=QuarryProbe{t:14.5, dt:0.016667, x:10.18,z:16.05,yaw: -1.02,pitch:0.0,
+            ex:0.0,ey:0.0,ez:0.0,wx:0.5,wy:0.0,wz: -0.85,mag:30,seen:false,friendly:false,loading:false}
+        let step=quarry_fight(mut run,q)
+        assert run.mark==5 && !step.fire && !step.reload
+        let next=quarry_fight(mut run,q)
+        assert next.forward && !next.fire && !next.reload
+        assert !quarry_fought(QuarryProof{met:10.8,shots:2,hits:2,answered:4,falls:1,reloads:1})
+    }
+}
 // Probe variant: deliberately aim beside the first opponent, then watch the
 // response before bringing the sight back. The game still resolves every shot.
 @export("grid_quarry_pressure_probe")

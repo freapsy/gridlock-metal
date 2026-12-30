@@ -10,7 +10,7 @@ namespace gridlock
 
 priv const TAC_CLOTH: u8 = 11    // M_CLOTH
 priv const TAC_PERSON: u8 = 31   // M_PERSON, slot 15: moulded polymer
-priv const TAC_BASE: u64 = 11    // the rule of the plain fabric
+priv const TAC_BASE: u64 = 13    // the rule of the plain fabric
 priv const TAC_SIDES: u64 = 56
 priv const TAC_RINGS: u64 = 82
 priv const TAC_FELL: u64 = 15    // the side the lengthwise seam runs along
@@ -20,7 +20,7 @@ priv const TAC_HEM: f32 = 0.028  // from the wrist joint up to the hem
 // f: 0 along the arm from the wrist, 1 how far it faces out of the back of the
 // hand, 2 and 3 along and across the hand from the knuckles, 4 from the
 // fingertip, 5 from the middle of the first phalanx, 6 and 7 the cloth. Metres.
-@derive(Copy) priv struct tac_Corner { k: [f32;3], f: [f32;8] }
+@derive(Copy) priv struct tac_Corner { k: [f32;3], f: [f32;9] }
 @derive(Copy) priv struct tac_Poly { n: u64, c: [tac_Corner;32] }
 @derive(Copy) priv struct tac_Paint { c: [u8;4], m: [u8;4] }
 @derive(Copy) priv struct tac_Cut { rule: u64, field: u64, at: f32, above: bool }
@@ -57,8 +57,11 @@ priv fn tac_cuts(lo: f32, hi: f32) -> Vec<tac_Cut> {
         tac_Cut { rule: 6, field: 1, at: 0.38, above: true },
         tac_Cut { rule: 7, field: 4, at: 0.0105, above: false },
         tac_Cut { rule: 8, field: 4, at: 0.0120, above: false },
-        tac_Cut { rule: 9, field: 0, at: 0.0040, above: true }, tac_Cut { rule: 9, field: 1, at: -0.30, above: false },
-        tac_Cut { rule: 10, field: 0, at: 0.0040, above: true }, tac_Cut { rule: 10, field: 1, at: -0.16, above: false },
+        // Cut the curved thumb gusset and narrow binding before the palm.
+        tac_Cut { rule: 9, field: 8, at: 0.0300, above: false },
+        tac_Cut { rule: 10, field: 8, at: 0.0314, above: false },
+        tac_Cut { rule: 11, field: 0, at: 0.0040, above: true }, tac_Cut { rule: 11, field: 1, at: -0.30, above: false },
+        tac_Cut { rule: 12, field: 0, at: 0.0040, above: true }, tac_Cut { rule: 12, field: 1, at: -0.16, above: false },
     ]
     for j in 0u64..add.len() { o.push(add[j]) }
     o
@@ -66,7 +69,7 @@ priv fn tac_cuts(lo: f32, hi: f32) -> Vec<tac_Cut> {
 
 // Raised patches start at the height of the fabric, so nothing gapes at a
 // seam. The palm stays thin: the fingers were fitted to the grip without it.
-priv fn tac_lift(f: [f32;8], lo: f32, hi: f32) -> f32 {
+priv fn tac_lift(f: [f32;9], lo: f32, hi: f32) -> f32 {
     let back = f[1]
     let strap = 0.0018 * smooth(0.0, 0.0015, minf(f[0] + 0.024, -f[0]))
     let edge = minf(minf(f[2] + 0.024, 0.005 - f[2]), minf(f[3] - lo, hi - f[3]))
@@ -74,7 +77,8 @@ priv fn tac_lift(f: [f32;8], lo: f32, hi: f32) -> f32 {
     let bone = 0.0016 * smooth(0.0, 0.0035, 0.0115 - dyn_abs(f[5])) * smooth(0.38, 0.55, back)
     let palm = 0.0003 * smooth(-0.16, -0.30, back) * smooth(0.004, 0.010, f[0])
     let tip = 0.0003 * smooth(0.012, 0.009, f[4])
-    mix(0.0005, 0.0013, smooth(-0.30, 0.10, back)) + strap + knuckle + bone + palm + tip
+    let binding = 0.00062*smooth(0.004,0.0,dyn_abs(f[8]-0.0307))
+    mix(0.0005, 0.0013, smooth(-0.30, 0.10, back)) + strap + knuckle + bone + palm + tip + binding
 }
 
 priv fn tac_clip(p: tac_Poly, field: u64, at: f32, above: bool) -> tac_Poly {
@@ -97,7 +101,7 @@ priv fn tac_clip(p: tac_Poly, field: u64, at: f32, above: bool) -> tac_Poly {
             let t = (at - low.f[field]) / (high.f[field] - low.f[field])
             let q = low
             for e in 0u64..3u64 { q.k[e] = mix(low.k[e], high.k[e], t) }
-            for e in 0u64..8u64 { q.f[e] = mix(low.f[e], high.f[e], t) }
+            for e in 0u64..9u64 { q.f[e] = mix(low.f[e], high.f[e], t) }
             o.c[o.n] = q
             o.n = o.n + 1u64
         }
@@ -105,10 +109,10 @@ priv fn tac_clip(p: tac_Poly, field: u64, at: f32, above: bool) -> tac_Poly {
     o
 }
 
-// Strap label, strap, its edge, knuckles, seam, finger pads, seam, fingertips, seam, palm, seam, fabric.
+// Strap label, strap, edge, knuckles, seam, pads, seam, tips, seam, thumb, binding, palm, seam, fabric.
 priv fn tac_paint(rule: u64) -> tac_Paint {
-    let hex = [0x807056u32, 0x483e30, 0x2d251e, 0x574939, 0x322c25, 0x655541, 0x362f27, 0x6a5945, 0x332c26, 0x625240, 0x31271e, 0x907b5b]
-    let hard = rule == 3u64 || rule == 5u64 || rule == 7u64 || rule == 9u64
+    let hex = [0x807056u32, 0x483e30, 0x2d251e, 0x574939, 0x322c25, 0x655541, 0x362f27, 0x776450, 0x42352b, 0x786146, 0x352a21, 0x705e48, 0x403425, 0x907b5b]
+    let hard = rule == 3u64 || rule == 5u64
     let m = if rule == 3u64 { [TAC_PERSON, 153u8, 15u8, 64u8] } else if hard { [TAC_PERSON, 173u8, 15u8, 46u8] } else { [TAC_CLOTH, 242u8, 0u8, 248u8] }
     tac_Paint { c: tac_tone(hex[rule], 1.0), m: m }
 }
@@ -165,7 +169,7 @@ priv fn tac_peel(mut g: tac_Glove, p: tac_Poly, rule: u64) {
     tac_emit(mut g, inside, rule)
 }
 
-priv fn tac_fields(v: SkinVertex, rest: [BodyBone], o: u64, hr: BodyTurn, mid: DynamicsVec) -> [f32;8] needs { Math } {
+priv fn tac_fields(v: SkinVertex, rest: [BodyBone], o: u64, hr: BodyTurn, mid: DynamicsVec) -> [f32;9] needs { Math } {
     let q = sleeve_pos(v)
     let from = dyn_sub(q, rest[o + 3].a)
     let n = contact_unit(body_vec(v.n[0].to_f32(), v.n[1].to_f32(), v.n[2].to_f32()))
@@ -176,7 +180,7 @@ priv fn tac_fields(v: SkinVertex, rest: [BodyBone], o: u64, hr: BodyTurn, mid: D
     }
     // The thumb lies across the hand: its back looks to the side.
     let back = contact_unit(dyn_add(dyn_mul(hr.y, 1.0 - 0.45 * thumb), dyn_mul(hr.z, thumb)))
-    let f = [0.0f32;8]
+    let f = [0.0f32;9]
     f[0] = dyn_dot(from, contact_unit(dyn_sub(rest[o + 1].e, rest[o + 1].a)))
     f[1] = dyn_dot(n, back)
     let over = dyn_sub(q, mid)
@@ -193,8 +197,16 @@ priv fn tac_fields(v: SkinVertex, rest: [BodyBone], o: u64, hr: BodyTurn, mid: D
         if joint == 2 { f[4] = dyn_dot(dyn_sub(rest[main].e, q), way) }
         if joint == 0 && finger > 0 { f[5] = dyn_dot(dyn_sub(q, rest[main].a), way) - 0.55 * contact_length(along) }
     }
-    f[6] = dyn_dot(from, hr.x)
-    f[7] = dyn_dot(from, hr.z) + 0.7 * dyn_dot(from, hr.y)
+    // The tight weave is much finer than the loose sleeve fabric.
+    f[6] = 1.85 * dyn_dot(from, hr.x)
+    f[7] = 1.85 * (dyn_dot(from, hr.z) + 0.7 * dyn_dot(from, hr.y))
+    // Measure against the first thumb bone in the bind pose. Subdivision
+    // here happens once, before the rig deforms the glove with the hand.
+    let a = rest[o+4].a
+    let d = dyn_sub(q,a)
+    let axis = contact_unit(dyn_sub(rest[o+4].e,a))
+    let s = clamp(dyn_dot(d,axis),0.015,0.044)
+    f[8] = contact_length(dyn_sub(d,dyn_mul(axis,s)))
     f
 }
 
@@ -212,7 +224,7 @@ pub fn glove_cut(skin: [SkinVertex], tri: [u16], rest: [BodyBone], side: i32, mu
         known: Vec.filled<u32>((TAC_BASE + 1) * skin.len(), 4294967295u32), cuts: tac_cuts(lo, hi),
         id: [0u32;3], source: skin.len(), lo: lo, hi: hi
     }
-    let blank = tac_Corner { k: [0.0f32;3], f: [0.0f32;8] }
+    let blank = tac_Corner { k: [0.0f32;3], f: [0.0f32;9] }
     let t = 0u64
     while t + 2 < tri.len() {
         let p = tac_Poly { n: 3u64, c: [blank;32] }

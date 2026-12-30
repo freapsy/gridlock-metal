@@ -61,7 +61,11 @@ struct Viewmodel {
     Grip g;
     Fingers f;
   } fit[WP_N][3];
+  // The fit cache survives entry to and exit from War Zone. Keep both
+  // thumb paths so the first mode to hold the SMG cannot affect the other.
+  Fingers fieldSupport{};
   Fingers posed(int p) const {
+    if (p == P_LEFT && shown == WP_SMG && gloved()) return fieldSupport;
     if (p >= P_N) return fit[shown][p - P_N].f;
     Fingers f;
     memcpy(f.bend, BEND[p], sizeof f.bend);
@@ -471,7 +475,11 @@ struct Viewmodel {
           pistolFit(own[0],false);
         } else {
           const auto start = __builtin_bit_cast(gridlock_HandGrip,own[0].g);
-          bloodCall<grid_support_thumb>(presented,&start,reinterpret_cast<gridlock_HandShape *>(&own[0].f));
+          bloodCall<grid_support_thumb>(presented,&start,reinterpret_cast<gridlock_HandShape *>(&own[0].f),false);
+          if (smg) {
+            fieldSupport=own[0].f;
+            bloodCall<grid_support_thumb>(presented,&start,reinterpret_cast<gridlock_HandShape *>(&fieldSupport),true);
+          }
         }
       }
       if (own[0].done) left = own[0].g, left.w.x -= pump ? .082f * slide : 0;
