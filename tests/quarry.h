@@ -14,6 +14,29 @@
 //   quarryrange   flight times, zeroing and two layers of cover
 //   quarrysniper  three aimed shots on a controlled crossing, with real input and hit detection
 //   quarrysniperclip  the same in motion, via FIFO
+//   quarrysprint  hold W + Shift beyond the normal stamina limit
+if (only=="quarrysprint") {
+  quick=true; TestRide::quarryEnter(); step(40);
+  war.reserve=1e9f;
+  for(int k=0;k<LAW_N;k++) if(police.a[k].on) police.drop(k);
+  player.toFoot(War::on(WarField::CX-48,WarField::CZ+73),-PI/2);
+  mcam.yaw=-PI/2; mcam.pitch=0; step(30);
+  hero.stamina=0; player.windedT=2.5f;
+  hold_(K_UP,true); hold_(K_MANUAL,true);
+  const float startZ=hero.p.z;
+  for(int i=1;i<=1080;i++) {
+    step(1);
+    if(hero.stamina!=1 || player.windedT>0) return 3;
+    if(i%180==0) fprintf(stderr,"Sprint %d s, %.1f m, speed %.2f, stamina %.2f\n",i/60,startZ-hero.p.z,len(player.hv),hero.stamina);
+  }
+  if(!player.sprinting || startZ-hero.p.z<110) return 3;
+  hold_(K_AIM,true); step(30);
+  if(player.sprinting) return 3;
+  hold_(K_AIM,false); step(30);
+  if(!player.sprinting) return 3;
+  hold_(K_UP,false); hold_(K_MANUAL,false); step(1);
+  return player.sprinting ? 3 : 0;
+}
 // Fixed collision plates in otherwise empty air. The marks are the game's
 // actual decals. The centre of a plate is deliberately on a step boundary.
 if (only=="quarryrange") {

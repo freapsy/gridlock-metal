@@ -751,6 +751,7 @@ struct Player {
     control.mouse_moved = in.mx != 0 || in.my != 0;
     control.turn_key = in.down[K_Q];
     control.sneak_key = in.down[K_X];
+    control.infantry = pitInfantry();
     control.sprint_key = in.down[K_MANUAL];
     control.jump_hit = in.hit[K_OLLIE];
     control.jump_down = in.down[K_OLLIE];

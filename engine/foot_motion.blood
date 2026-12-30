@@ -47,6 +47,7 @@ priv const WALK_HIT: i32 = 7
     sprint_key: bool = false
     jump_hit: bool = false
     jump_down: bool = false
+    infantry: bool = false
     steer_only: bool = false
     strafe: bool = false
 }
@@ -149,19 +150,27 @@ pub fn foot_motion(mut s: FootMotion, c: FootControl) -> FootStep needs { Math }
     let moving = walk_length(wish) > 0.1
     s.sneak = c.sneak_key && c.grounded
     let ahead = if c.first && moving { health_dot(health_unit(wish), front) } else { 1.0 }
+    // Entering the infantry round can carry over exhaustion from the city.
+    // Keep movement and weapon restrictions independent of the fatigue clock.
+    if c.infantry {
+        s.stamina = 1.0
+        s.winded = 0.0
+    }
     let sprint = c.sprint_key && moving && !c.aiming && s.winded <= 0.0 && ahead > 0.3
         && !(c.first && c.gun && c.hold > 0.75)
     s.sprint = sprint && c.grounded
-    if sprint {
-        s.stamina -= c.dt / 14.0
-        if s.stamina <= 0.0 {
-            s.stamina = 0.0
-            s.winded = 2.5
+    if !c.infantry {
+        if sprint {
+            s.stamina -= c.dt / 14.0
+            if s.stamina <= 0.0 {
+                s.stamina = 0.0
+                s.winded = 2.5
+            }
+        } else {
+            s.stamina = minf(1.0, s.stamina + c.dt / 9.0)
         }
-    } else {
-        s.stamina = minf(1.0, s.stamina + c.dt / 9.0)
+        s.winded -= c.dt
     }
-    s.winded -= c.dt
     let top: f32 = if s.sneak { 1.6 } else if c.aiming { 2.3 } else if sprint { 7.1 } else { 4.0 }
     if c.first && ahead < -0.3 { top *= 0.8 }
     if c.slope < 0.9 { top *= time_mix(0.55, 1.0, clamp((c.slope - 0.6) / 0.3, 0.0, 1.0)) }
@@ -188,6 +197,36 @@ pub fn foot_motion(mut s: FootMotion, c: FootControl) -> FootStep needs { Math }
     }
     walk_air(mut s, c, mut p, wish, moving, sprint)
     p
+}
+
+test "infantry keeps sprint speed for five minutes and respects aim, fire and release" {
+    provide { Math } {
+        let f = health_xyz(1.0, 0.0, 0.0)
+        let s = FootMotion { velocity: health_scale(f,0.0), aim:f, stamina:0.0, winded:2.5 }
+        let c = FootControl { wish:f, look:f, dt:1.0/120.0, first:true, gun:true, sprint_key:true, infantry:true }
+        for tick in 0i32..36000i32 {
+            let p = foot_motion(mut s,c)
+            assert s.sprint && s.stamina == 1.0 && s.winded == 0.0
+            if tick >= 120 { assert dyn_abs(p.speed-7.1) < 0.001 }
+        }
+        c.aiming = true
+        foot_motion(mut s,c)
+        assert !s.sprint
+        c.aiming = false
+        c.hold = 1.1
+        foot_motion(mut s,c)
+        assert !s.sprint
+        c.hold = 0.0
+        foot_motion(mut s,c)
+        assert s.sprint
+        c.sprint_key = false
+        foot_motion(mut s,c)
+        assert !s.sprint
+        c.infantry = false
+        c.sprint_key = true
+        foot_motion(mut s,c)
+        assert s.stamina < 1.0
+    }
 }
 
 test "foot motion exhausts a sprint before the recovery clock ticks down" {
