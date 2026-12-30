@@ -104,7 +104,9 @@ pub fn quarry_soldier(mut man: QuarryMan, q: QuarryView) -> QuarryOrder {
         if struck || (q.foe && q.distance < MAN_WAKES) || q.hero_distance < near || man.wait > patience {
             man.waiting = false
             man.shots = q.shots
-            think = 9.0
+            // After contact the sentry contests his own doorway. Losing
+            // sight of a runner is no reason to abandon the capture lane.
+            think = if man.guard {20.0f32} else {9.0f32}
         } else {
             return QuarryOrder { aim: MAN_LOW, aim_rate: 8.0, crouch: 1.0, crouch_rate: 9.0, speed: 1.8, turn: 5.0, loose: 0.0, duck: 0.0,
                                  think: maxf(q.think, 1.0), engage: false, shoot: false }
@@ -119,7 +121,13 @@ pub fn quarry_soldier(mut man: QuarryMan, q: QuarryView) -> QuarryOrder {
     let down = duck > 0.0 || man.alarm > 0.0
     // Out into the open to fire, back behind the bags after a burst or a hit.
     if man.opener { man.out = !down && man.lost <= 1.2 && q.at_hero && q.distance < 20.0 && (man.out || q.foe) }
-    if man.guard && man.opener && !down && q.hero_distance<10.0 {man.out=true}
+    let guarding=man.guard && man.opener && mill_post(q.post_x,q.post_z)
+    if guarding {
+        // Move back into the lane after a short check behind cover.
+        // No tracking through the wall. Engagement still requires sight.
+        if down {man.lost=0.0; man.clock=0.0}
+        if !down && (q.hero_distance<10.0 || man.lost>1.3) {man.out=true}
+    }
     // The first rounds go wide, the longer he sees his man the closer they fall.
     let hasty = if q.at_hero { mix(0.060, 0.022, smooth(1.2, 4.0, man.clock)) } else { 0.013f32 }
     // Two bursts from one place give it away; who steps out and back stays for four.
@@ -128,7 +136,7 @@ pub fn quarry_soldier(mut man: QuarryMan, q: QuarryView) -> QuarryOrder {
     // lane because of shots fired on the way there.
     let assigned=mill_post(q.post_x,q.post_z) && !man.opener
     if assigned && !there {think=maxf(think,10.0)}
-    let leave = !assigned && there && q.shots - man.shots >= (if man.opener { 16i32 } else { 8i32 }) && !down
+    let leave = !assigned && !guarding && there && q.shots - man.shots >= (if man.opener { 16i32 } else { 8i32 }) && !down
     if leave {
         man.shots = q.shots
         man.opener = false
@@ -143,6 +151,27 @@ pub fn quarry_soldier(mut man: QuarryMan, q: QuarryView) -> QuarryOrder {
         speed: if run { if engage { 2.9f32 } else { 5.4f32 } } else if man.opener { 2.7 } else { 1.8 }, turn: 8.0, loose: hasty, duck: duck,
         think: think, engage: engage, shoot: engage && !down && man.clock > ready
     }
+}
+test "a sentry reclaims the door after losing sight but cannot fire at the unseen" {
+    let man=quarry_opening(8,MILL_GUARD).man
+    let c=mill_barrier()
+    let q=QuarryView{dt:0.1,way:0.0,distance:7.0,hero_distance:7.0,hp:1.0,stun:0.0,duck:0.0,think:0.3,shots:0,foe:true,at_hero:true,post_x:c.x,post_z:c.z}
+    q.think=quarry_soldier(mut man,q).think
+    assert man.out && !man.waiting
+    q.foe=false
+    q.at_hero=false
+    q.hero_distance=22.0
+    for k in 0i32..150i32 {
+        q.think-=q.dt
+        let order=quarry_soldier(mut man,q)
+        assert !order.engage && !order.shoot && order.think>0.0
+        q.think=order.think
+    }
+    let at=quarry_post(man,QuarryStand{x:c.x,z:c.z,hero_x:27.0,front:1.0})
+    assert man.out && at.x>20.0 && !quarry_blocked(at.x,at.z,0.42)
+    q.duck=0.8
+    let hide=quarry_soldier(mut man,q)
+    assert !man.out && !hide.shoot
 }
 test "a long approach does not spend the mill guard's time on station" {
     let man=quarry_man(4,false)

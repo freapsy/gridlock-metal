@@ -40,7 +40,8 @@ pub fn quarry_floor(x: f32, z: f32, old: f32, noise: f32) -> f32 needs { Math } 
     let grade = (ridge+noise*0.36)*(1.0-work*0.92)+pile*0.32+(heel*1.6+shoulder)*(1.0-0.8*swept)
     let mill=smooth(-1.0,3.0,x)*smooth(36.0,31.0,x)*smooth(-11.0,-7.0,z)*smooth(9.0,5.0,z)
     let slab=smooth(14.0,15.0,x)*smooth(28.0,27.0,x)*smooth(-8.0,-7.0,z)*smooth(6.0,5.0,z)
-    mix(mix(grade,noise*0.055*(1.0-slab),mill),old,clamp(edge,0.0,1.0))+ledge
+    let court=smooth(7.0,10.0,x)*smooth(36.0,33.0,x)*smooth(-32.0,-29.0,z)*smooth(-9.0,-13.0,z)
+    mix(mix(grade,noise*0.055*(1.0-slab),mill)*(1.0-court),old,clamp(edge,0.0,1.0))+ledge
 }
 
 @repr(C) pub struct QuarrySolid { x:f32, z:f32, w:f32, d:f32, low:f32, high:f32, steel:bool }
@@ -48,6 +49,7 @@ pub fn quarry_floor(x: f32, z: f32, old: f32, noise: f32) -> f32 needs { Math } 
 @export("grid_quarry_solid")
 pub fn grid_quarry_solid(i:i32) -> QuarrySolid { quarry_obstacle(i) }
 priv fn quarry_obstacle(i:i32) -> QuarrySolid {
+    if i>=65+MILL_PARTS {return quarry_pump(i-65-MILL_PARTS)}
     if i>=65 {return quarry_mill(i-65)}
     // The three retaining panels register their destructible pieces instead.
     let k=if i<20 {i} else {i+3}
@@ -120,8 +122,8 @@ test "both openings of the repair bay are free and its walls are solid" {
     }
     assert quarry_solid(6).low>3.0 && quarry_solid(28).w==0.0
     // The list for the host has no hole between the works and the rock face.
-    for k in 0i32..(65+MILL_PARTS) {assert grid_quarry_solid(k).w>0.0}
-    assert grid_quarry_solid(65+MILL_PARTS).w==0.0
+    for k in 0i32..(65+MILL_PARTS+PUMP_PARTS) {assert grid_quarry_solid(k).w>0.0}
+    assert grid_quarry_solid(65+MILL_PARTS+PUMP_PARTS).w==0.0
 }
 
 test "the rock face stays behind the reinforcements and has no gaps" {

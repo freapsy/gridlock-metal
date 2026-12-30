@@ -66,7 +66,7 @@ struct TestRide {
     gridlock_QuarryRun run = bloodCall<grid_quarry_run>();
     int see = -1;  // the enemy he goes for
     vec3 e{};      // from the eye to what shows of him
-    void keys(float t, float dt, bool (&d)[K_COUNT], bool pressure=false, bool mill=false) {
+    void keys(float t, float dt, bool (&d)[K_COUNT], bool pressure=false, bool mill=false, bool gallery=false) {
       const int foe = see;
       float best = bloodCall<grid_quarry_prey>(0, false, 0.f, false);
       see = -1, e = {};
@@ -89,7 +89,8 @@ struct TestRide {
         }
       const gridlock_QuarryProbe q{t, dt, hero.p.x - WarField::CX, hero.p.z - WarField::CZ, mcam.yaw, mcam.pitch, e.x, e.y, e.z, way.x, way.y, way.z,
                                    fps.mag[WP_SMG], see >= 0, friendly, fps.reloadT > 0};
-      const auto o = mill ? bloodCall<grid_quarry_push>(&run,&q) :
+      const auto o = gallery ? bloodCall<grid_quarry_climb>(&run,&q) :
+                     mill ? bloodCall<grid_quarry_push>(&run,&q) :
                      pressure ? bloodCall<grid_quarry_pressure_probe>(&run,&q) : bloodCall<grid_quarry_fight>(&run, &q);
       mcam.yaw = o.yaw, mcam.pitch = o.pitch;
       d[K_UP] = o.forward, d[K_AIM] = o.aim, d[K_FIRE] = o.fire, d[K_RESET] = o.reload;
@@ -140,6 +141,7 @@ struct TestRide {
   const bool blast = quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "blast");
   bool secured=false;
   const bool mill = quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "mill");
+  const bool climb = quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "climb");
   const bool fight = mill || (quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "fight"));
   Duel duel;
   Tally tally;
@@ -161,7 +163,11 @@ struct TestRide {
       if(p>0 && stage==0) {
         stage=1;
         // The round begins again where he stands, so that nobody has gone away or been shot while everything settled.
-        if(fight || blast) war.start(), tally.since=gTime;
+        if(fight || blast || climb) war.start(), tally.since=gTime;
+        if(climb) {
+          player.toFoot(War::on(WarField::CX+22,WarField::CZ-3.85f),-PI/2);
+          mcam.yaw=-PI/2; mcam.pitch=-.02f;
+        }
       } else if(stage==1) {
         covered+=!seen;
         cabinTrace.push_back({1000.*(now-last),work,R.gpuMs});
@@ -171,7 +177,7 @@ struct TestRide {
       }
       last=now;
       bool d[K_COUNT]={};
-      if(fight && stage==1) duel.keys(float(p),dt,d,false,mill);
+      if((climb || fight) && stage==1) duel.keys(float(p),dt,d,false,mill,climb);
       else if(blast) blastKeys(float(p),d);
       else quarryKeys(float(p),d);
       held.pad(d,in);
@@ -184,6 +190,7 @@ struct TestRide {
         fclose(f);
         if(blast) fprintf(stderr,"Quarry blast %s: %d loose, %d moving, %d left, health %.2f\n",war.wall.loose && !war.wall.moving && hero.p.z-WarField::CZ<31 && !hero.dead?"ok":"FAIL",war.wall.loose,war.wall.moving,hero.nades,hero.hp);
         const auto &q=tally.q;
+        if(climb) fprintf(stderr,"Quarry climb %s end %.2f %.2f %.2f\n",!hero.dead && hero.p.y>PIT_Y+3.1f && hero.p.z>WarField::CZ-19 && hero.p.x<WarField::CX+29 ? "ok":"FAIL",hero.p.x-WarField::CX,hero.p.y-PIT_Y,hero.p.z-WarField::CZ);
         if(mill) fprintf(stderr,"Quarry mill %s: mark %d end %.2f %.2f held %d\n",secured && !hero.dead && duel.run.mark==8 && hero.p.z-WarField::CZ< -6.5f ? "ok" : "FAIL",duel.run.mark,hero.p.x-WarField::CX,hero.p.z-WarField::CZ,int(secured));
         if(fight) fprintf(stderr,"Quarry fight %s: enemy at %.1f s in %.1f m, %d shots, %d hits, %d fallen, %d shots at him, %d reloads, health %.2f armour %.2f, %d pictures with lost events\n",
           bloodCall<grid_quarry_fought>(&q) && !hero.dead && !tally.lost ? "ok" : "FAIL",tally.firstAt,q.met,q.shots,q.hits,q.falls,q.answered,q.reloads,hero.hp,hero.armor,tally.lost);

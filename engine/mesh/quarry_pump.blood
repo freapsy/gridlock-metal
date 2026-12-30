@@ -1,0 +1,285 @@
+namespace mesh
+
+// The old pump station. The gallery and the eastern flight are reached
+// from the court. The north half of the head house has lost its cladding.
+priv fn pump_blue() -> Finish {pit_iron(0x375355u32)}
+priv fn pump_black() -> Finish {pit_iron(0x292a28u32)}
+priv fn pump_base(mut m:Builder,mut out:[Command],i:i32) needs {Geometry} {
+    let q=gridlock.quarry_pump(i)
+    let p=v(q.x,(q.low+q.high)*0.5,q.z)
+    let h=(q.high-q.low)*0.5
+    let size=v(q.w,h,q.d)
+    if i>=24 && i<40 {
+        m.st=pump_black()
+        mb_box(mut m,mut out,v(q.x,p.y-0.032,q.z),v(q.w-0.052,h-0.015,q.d),0)
+        m.st=pit_iron(0x675342u32)
+        mb_box(mut m,mut out,v(q.x,q.high-0.028,q.z+0.013),v(q.w,0.028,q.d+0.013),0)
+        m.st=mill_gold()
+        mb_box(mut m,mut out,v(q.x,q.high-0.024,q.z+q.d),v(q.w-0.058,0.024,0.036),0)
+        return
+    }
+    if i>=40 && i<44 {
+        m.st=mill_cement()
+        mb_box(mut m,mut out,v(q.x,0.34,q.z),v(0.318,0.61,0.318),0)
+        m.st=mill_frame()
+        mb_box(mut m,mut out,v(q.x,4.0,q.z),v(0.105,3.22,0.105),0)
+        mb_box(mut m,mut out,v(q.x,0.99,q.z),v(0.264,0.052,0.264),0)
+        return
+    }
+    if i==21 || i==22 || i==23 || i>=45 {
+        m.st=if i==46 {mill_paint()} else {pump_blue()}
+        mb_roundBox(mut m,mut out,p,size,0.05)
+        for s in [-1.0f32,1.0] {
+            m.st=pump_black()
+            let x=p.x+s*(q.w-0.14)
+            mb_box(mut m,mut out,v(x,p.y,p.z),v(0.045,h+0.012,q.d+0.014),0)
+            m.st=pit_iron(0x726552u32)
+            mb_box(mut m,mut out,v(p.x,p.y+s*(h-0.077),p.z),v(q.w+0.016,0.039,q.d+0.018),0)
+            for k in 0i32..5i32 {
+                m.st=pump_black()
+                mb_box(mut m,mut out,v(p.x,p.y+h*(0.01+0.128*k.to_f32()),p.z+s*q.d),v(0.46*q.w,0.024,0.018),0)
+            }
+        }
+        m.st=mill_gold()
+        mb_box(mut m,mut out,v(p.x,p.y-0.18,p.z+q.d),v(0.16,0.076,0.006),0)
+        return
+    }
+    m.st=if q.steel {if i==5 || i==8 {mill_paint()} else {pump_black()}} else {mill_cement()}
+    mb_box(mut m,mut out,p,size,0)
+    if !q.steel && q.low<0.0 {
+        m.st=c_tint(mill_cement(),0.53)
+        mb_box(mut m,mut out,v(p.x,0.08,p.z),v(q.w+0.023,0.35,q.d+0.023),0)
+    }
+}
+priv fn pump_rails(mut m:Builder,mut out:[Command]) needs {Geometry} {
+    for s in [-1.0f32,1.0] {
+        let x=31.10+s*0.98
+        m.st=mill_frame()
+        pit_bar(mut m,mut out,v(x,0.025,-16.0),v(x,3.14,-21.76),0.065,0.117)
+        for k in 0i32..4i32 {
+            let at=gridlock.quarry_pump(24+k*5)
+            m.st=mill_gold()
+            mb_box(mut m,mut out,v(x,at.high+0.41,at.z),v(0.034,0.55,0.034),0)
+            m.st=pump_black()
+            mb_box(mut m,mut out,v(x,at.high+0.061,at.z),v(0.06,0.106,0.055),0)
+        }
+        m.st=mill_gold()
+        for h in [0.47f32,0.94] {
+            mb_cyl(mut m,mut out,v(x,0.2+h,-16.18),v(x,3.2+h,-21.58),0.038,0.038,10,true)
+        }
+    }
+    for i in 47i32..gridlock.PUMP_PARTS {
+        let a=gridlock.quarry_pump(i)
+        let p=v(a.x,0.5*(a.low+a.high),a.z)
+        let r=0.5*(a.high-a.low)
+        let end=if a.w>a.d {v(a.w,0.0,0.0)} else {v(0.0,0.0,a.d)}
+        mb_cyl(mut m,mut out,sub(p,end),add(p,end),r,r,10,true)
+    }
+    for k in 0i32..5i32 {
+        let x=24.1+1.455*k.to_f32()
+        m.st=mill_gold()
+        mb_box(mut m,mut out,v(x,3.59,-17.4),v(0.037,0.57,0.037),0)
+        mb_box(mut m,mut out,v(24.0,3.59,-19.2-2.15*k.to_f32()),v(0.037,0.57,0.037),0)
+        m.st=mill_frame()
+        pit_bar(mut m,mut out,v(x,2.38,-18.95),v(x,2.99,-17.39),0.062,0.072)
+        mb_box(mut m,mut out,v(x,3.26,-17.4),v(0.068,0.126,0.06),0)
+    }
+    m.st=mill_gold()
+    for z in [-23.1f32,-24.68] {mb_box(mut m,mut out,v(32.08,3.6,z),v(0.035,0.57,0.035),0)}
+    m.st=mill_frame()
+    for z in [-21.92f32,-24.60] {
+        pit_bar(mut m,mut out,v(29.96,1.66,z),v(32.04,3.03,z),0.083,0.085)
+    }
+    mb_box(mut m,mut out,v(27.0,3.23,-17.34),v(3.0,0.077,0.048),0)
+    for k in 0i32..29i32 {
+        mb_box(mut m,mut out,v(24.1+0.207*k.to_f32(),3.202,-18.04),v(0.013,0.008,0.64),0)
+    }
+}
+priv fn pump_shell(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng) needs {Geometry} {
+    let light=pit_iron(0xbdb7a5u32)
+    let oxide=mill_paint()
+    let dark=pump_black()
+    let rust=mill_frame()
+    for i in 0i32..40i32 {pump_base(mut m,mut out,i)}
+    pump_rails(mut m,mut out)
+    // Slotted enamel sheets, drip edges, blackened lintel and exposed roof.
+    for i in [0i32,1,2,6,7,9,10,11,13,14] {
+        let q=gridlock.quarry_pump(i)
+        let side=i>=9
+        let sign=if i<6 || i>=13 {1.0f32} else {-1.0f32}
+        let n=(11.0*(if side {q.d} else {q.w})).to_i32()
+        m.st=light
+        mb_box(mut m,mut out,v(q.x,4.52,q.z),v(q.w+0.026,1.43,q.d+0.026),0)
+        m.st=oxide
+        mb_box(mut m,mut out,v(q.x,3.54,q.z),v(q.w+0.031,0.38,q.d+0.031),0)
+        m.st=rust
+        mb_box(mut m,mut out,v(q.x,3.10,q.z),v(q.w+0.048,0.067,q.d+0.048),0)
+        for k in 0i32..n {
+            let at=2.0*(k.to_f32()+0.5)/n.to_f32()-1.0
+            let x=if side {q.x+sign*(q.w+0.04)} else {q.x+q.w*at}
+            let z=if side {q.z+q.d*at} else {q.z+sign*(q.d+0.04)}
+            m.st=c_tint(light,draw(mut rng,0.62,0.96,false))
+            mb_box(mut m,mut out,v(x,4.94,z),v(0.026,1.01,0.026),0)
+            m.st=c_tint(oxide,0.8)
+            mb_box(mut m,mut out,v(x,3.54,z),v(0.026,0.39,0.026),0)
+            if k%4==0 {
+                let drop=draw(mut rng,0.07,0.57,false)
+                m.st=pit_iron(0x875338u32)
+                mb_cyl(mut m,mut out,v(x,5.94,z),v(x,5.94-drop,z),0.041,0.013,5,false)
+            }
+        }
+    }
+    for k in 0i32..4i32 {
+        let z= -18.64-3.19*k.to_f32()
+        m.st=rust
+        mb_box(mut m,mut out,v(21.0,5.98,z),v(3.21,0.1,0.09),0)
+        for s in [-1.0f32,1.0] {
+            pit_bar(mut m,mut out,v(21.0,7.88,z),v(21.0+s*3.4,5.96,z),0.084,0.113)
+            pit_bar(mut m,mut out,v(21.0,6.03,z),v(21.0+s*1.72,6.89,z),0.04,0.053)
+            mb_box(mut m,mut out,v(21.0+s*1.72,6.46,z),v(0.052,0.48,0.04),0)
+        }
+        mb_box(mut m,mut out,v(21.0,6.91,z),v(0.059,0.98,0.065),0)
+        mb_box(mut m,mut out,v(27.1,5.82,z),v(3.32,0.118,0.084),0)
+    }
+    for s in [-1.0f32,1.0] {
+        m.st=rust
+        mb_box(mut m,mut out,v(21.0+3.16*s,6.07,-23.48),v(0.091,0.11,5.24),0)
+        mb_box(mut m,mut out,v(21.0+1.6*s,6.98,-23.48),v(0.055,0.068,5.24),0)
+        for k in 0i32..45i32 {
+            if s>0.0 && k>11 && k<38 {continue}
+            let z= -18.07-k.to_f32()*0.247
+            let loss=if (s>0.0 && k>6) || (s<0.0 && k>11 && k<24) {draw(mut rng,0.18,2.52,false)} else {0.0f32}
+            m.st=c_tint(light,draw(mut rng,0.63,0.95,false))
+            pit_bar(mut m,mut out,v(21.0,7.99,z),v(21.0+s*(3.52-loss),5.99+loss*0.568,z),0.124,0.039)
+            m.st=rust
+            pit_bar(mut m,mut out,v(21.0,8.0,z+0.1),v(21.0+s*(3.52-loss),6.0+loss*0.568,z+0.1),0.016,0.05)
+        }
+    }
+    m.st=rust
+    mb_box(mut m,mut out,v(21.0,8.0,-23.47),v(0.127,0.068,5.66),0)
+    mb_box(mut m,mut out,v(27.17,6.02,-18.28),v(3.3,0.145,0.08),0)
+    for k in 0i32..9i32 {
+        mb_box(mut m,mut out,v(18.14+0.72*k.to_f32(),4.62,-18.93),v(0.029,0.94,0.037),0)
+    }
+    mb_box(mut m,mut out,v(21.0,4.72,-18.93),v(2.94,0.029,0.044),0)
+    for x in [18.0f32,20.0,24.0,25.15,28.35,30.0] {
+        m.st=rust
+        mb_box(mut m,mut out,v(x,3.01,-18.79),v(0.058,3.02,0.062),0)
+        if x==20.0 || x==24.0 {
+            m.st=dark
+            mb_box(mut m,mut out,v(x,1.11,-18.67),v(0.108,1.11,0.069),0)
+            m.st=mill_gold()
+            for k in 0i32..6i32 {
+                let h=0.105+0.37*k.to_f32()
+                pit_bar(mut m,mut out,v(x-0.108,h,-18.59),v(x+0.108,h+0.14,-18.59),0.015,0.079)
+            }
+        }
+    }
+    for k in 0i32..7i32 {
+        m.st=c_tint(oxide,draw(mut rng,0.69,1.22,false))
+        mb_box(mut m,mut out,v(22.0,3.1+0.091*k.to_f32(),-18.76),v(1.95,0.036,0.046),0)
+    }
+    m.st=dark
+    for z in [-18.7f32,-28.3] {
+        let x=if z> -22.0 {22.0f32} else {26.56f32}
+        mb_box(mut m,mut out,v(x,3.81,z),v(2.05,0.08,0.20),0)
+        mb_box(mut m,mut out,v(x,3.71,z),v(0.48,0.066,0.24),0)
+        m.st=finish(0xffe6bbu32,0,0.54,1.7,0.0)
+        mb_box(mut m,mut out,v(x,3.67,z),v(0.41,0.034,0.26),0)
+        m.st=dark
+    }
+    pit_cable(mut m,mut out,v(18.3,5.84,-18.48),v(25.71,5.97,-18.46),1.31,0.022)
+    pit_cable(mut m,mut out,v(18.3,5.84,-18.48),v(25.71,5.97,-18.46),1.08,0.012)
+    for x in [18.37f32,18.86] {
+        pit_pipe(mut m,mut out,v(x,0.1,-18.45),v(x,6.04,-18.45),0.146,1.56,pump_blue(),rust)
+    }
+    for z in [-27.46f32,-26.91] {
+        pit_pipe(mut m,mut out,v(19.45,1.4,z),v(19.45,5.29,z),0.228,1.74,pump_blue(),dark)
+        pit_pipe(mut m,mut out,v(19.45,5.26,z),v(17.92,5.26,z),0.228,1.74,pump_blue(),dark)
+    }
+    for j in 0i32..150i32 {
+        let x=draw(mut rng,18.1,29.8,false)
+        if x>19.83 && x<24.15 {continue}
+        let f=draw(mut rng,0.0,1.0,false)
+        let r=draw(mut rng,0.02,0.21,false)*(1.12-f)
+        m.st=c_tint(mill_cement(),draw(mut rng,0.44,1.03,false))
+        pit_chip(mut m,mut out,v(x,0.005,-18.72+f*f*2.7),r,0.74*r,0.68*r)
+    }
+}
+priv fn pump_tank(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng) needs {Geometry} {
+    let q=gridlock.quarry_pump(44)
+    let x=q.x
+    let z=q.z
+    let oxide=mill_paint()
+    let dark=pump_black()
+    let rust=mill_frame()
+    let blue=pump_blue()
+    for i in 40i32..47i32 {if i!=44 {pump_base(mut m,mut out,i)}}
+    for s in [-1.0f32,1.0] {
+        let w=x+2.0*s
+        let d=z+2.0*s
+        for y in [1.01f32,3.98] {
+            m.st=rust
+            mb_box(mut m,mut out,v(x,y+2.92,d),v(2.12,0.11,0.12),0)
+            mb_box(mut m,mut out,v(w,y+2.92,z),v(0.13,0.11,2.1),0)
+            pit_bar(mut m,mut out,v(x-2.0,y,d),v(x+2.0,y+2.91,d),0.047,0.064)
+            pit_bar(mut m,mut out,v(w,y,z-2.0),v(w,y+2.91,z+2.0),0.047,0.064)
+            pit_bar(mut m,mut out,v(x+2.0,y,d),v(x-2.0,y+2.91,d),0.047,0.064)
+            pit_bar(mut m,mut out,v(w,y,z+2.0),v(w,y+2.91,z-2.0),0.047,0.064)
+        }
+    }
+    m.st=dark
+    mb_cyl(mut m,mut out,v(x,6.91,z),v(x,7.06,z),3.12,3.12,32,true)
+    m.st=blue
+    mb_cyl(mut m,mut out,v(x,7.05,z),v(x,11.31,z),q.w,q.d,32,true)
+    m.st=pit_iron(0xd0bfa2u32)
+    mb_cyl(mut m,mut out,v(x,9.33,z),v(x,10.36,z),2.464,2.464,32,false)
+    m.st=oxide
+    mb_cyl(mut m,mut out,v(x,11.27,z),v(x,q.high,z),2.61,0.51,32,true)
+    m.st=rust
+    mb_cyl(mut m,mut out,v(x,11.85,z),v(x,12.46,z),0.45,0.45,16,true)
+    mb_cyl(mut m,mut out,v(x,12.46,z),v(x,12.59,z),0.66,0.26,16,true)
+    for k in 0i32..5i32 {
+        let h=7.1+1.037*k.to_f32()
+        m.st=rust
+        mb_cyl(mut m,mut out,v(x,h,z),v(x,h+0.078,z),2.51,2.51,32,true)
+        for j in 0i32..22i32 {
+            let t=draw(mut rng,0.0,6.28,false)
+            let p=v(x+2.438*Geometry.sin(t),h,z+2.438*Geometry.cos(t))
+            let len=draw(mut rng,0.04,0.59,false)
+            m.st=pit_iron(0x875338u32)
+            if k>0 {mb_cyl(mut m,mut out,p,add(p,v(0.0,-len,0.0)),0.057,0.017,6,false)}
+        }
+    }
+    for i in 0i32..24i32 {
+        let a=0.2617994*i.to_f32()
+        let b=a+0.2617994
+        let p=v(x+3.04*Geometry.sin(a),7.04,z+3.04*Geometry.cos(a))
+        let r=v(x+3.04*Geometry.sin(b),7.04,z+3.04*Geometry.cos(b))
+        m.st=mill_gold()
+        for h in [0.47f32,0.96] {pit_bar(mut m,mut out,add(p,v(0.0,h,0.0)),add(r,v(0.0,h,0.0)),0.028,0.028)}
+        mb_box(mut m,mut out,add(p,v(0.0,0.48,0.0)),v(0.031,0.49,0.031),0)
+    }
+    for off in [0.0f32,0.59] {
+        pit_pipe(mut m,mut out,v(13.83,0.24,-23.9+off),v(13.83,6.93,-23.9+off),0.192,2.23,oxide,dark)
+        pit_pipe(mut m,mut out,v(13.83,5.21,-23.9+off),v(18.14,5.21,-23.9+off),0.221,2.23,oxide,dark)
+    }
+    m.st=dark
+    for sag in [0.91f32,1.22,1.39] {
+        pit_cable(mut m,mut out,v(12.5+sag,7.01,-23.67),v(18.4,6.03,-18.46),sag,0.022)
+    }
+}
+priv fn pit_pump(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng,part:i32) needs {Geometry} {
+    if part==44 {pump_shell(mut m,mut out,mut rng)} else {pump_tank(mut m,mut out,mut rng)}
+}
+test "two pump station meshes are bounded and leave the tile transform intact" {
+    provide {Geometry} {
+        let empty=Vec.with_capacity<Command>(0)
+        for i in 44i32..46i32 {
+            let m=mb_builder()
+            let g=gridlock.rng_seed(9343u32)
+            pit_pump(mut m,mut empty,mut g,i)
+            assert m.count>160 && m.count<3600 && m.xf.p.x==0.0 && m.xf.p.z==0.0
+        }
+    }
+}

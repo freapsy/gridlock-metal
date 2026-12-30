@@ -1,0 +1,113 @@
+namespace gridlock
+
+// Pump house, east stair, observation gallery and the header tank.
+// One set of dimensions for rendering, traversal and line-of-fire queries.
+pub const PUMP_PARTS:i32=59
+priv fn pump_site(x:f32,z:f32) -> bool {
+    quarry_within(x,z,8.0,34.8,-30.6,-10.0)
+}
+priv fn pump_span(x0:f32,x1:f32,z0:f32,z1:f32,low:f32,high:f32,steel:bool) -> QuarrySolid {
+    mill_box((x0+x1)*0.5,(z0+z1)*0.5,(x1-x0)*0.5,(z1-z0)*0.5,low,high,steel)
+}
+pub fn quarry_pump(i:i32) -> QuarrySolid {
+    // Both ends are open. Sight through the right-hand window is real.
+    if i==0 {return pump_span(18.0,20.0,-19.2,-18.8,-0.23,5.95,false)}
+    if i==1 {return pump_span(24.0,25.15,-19.2,-18.8,-0.23,5.95,false)}
+    if i==2 {return pump_span(28.35,30.0,-19.2,-18.8,-0.23,5.95,false)}
+    if i==3 {return pump_span(25.15,28.35,-19.2,-18.8,-0.23,1.02,false)}
+    if i==4 {return pump_span(25.15,28.35,-19.2,-18.8,2.38,3.2,false)}
+    if i==5 {return pump_span(20.0,24.0,-19.2,-18.8,3.04,3.72,true)}
+    if i==6 {return pump_span(18.0,24.9,-28.2,-27.8,-0.23,5.95,false)}
+    if i==7 {return pump_span(28.2,30.0,-28.2,-27.8,-0.23,5.95,false)}
+    if i==8 {return pump_span(24.9,28.2,-28.2,-27.8,2.85,5.95,true)}
+    if i==9 {return pump_span(18.0,18.34,-27.8,-24.7,-0.23,5.95,false)}
+    if i==10 {return pump_span(18.0,18.34,-21.6,-19.2,-0.23,5.95,false)}
+    if i==11 {return pump_span(18.0,18.34,-24.7,-21.6,2.88,5.95,false)}
+    if i==12 {return pump_span(29.68,30.0,-27.8,-19.2,-0.23,3.15,false)}
+    if i==13 {return pump_span(29.68,30.0,-27.8,-24.75,3.15,5.95,true)}
+    if i==14 {return pump_span(29.68,30.0,-21.9,-19.2,3.15,5.95,true)}
+    if i==15 {return pump_span(24.0,29.7,-27.83,-19.2,2.94,3.2,true)}
+    if i==16 {return pump_span(24.0,30.0,-18.8,-17.32,2.98,3.2,true)}
+    if i==17 {return pump_span(30.0,32.14,-24.75,-21.76,3.0,3.2,true)}
+    if i==18 {return pump_span(23.95,30.38,-28.62,-18.28,5.91,6.11,true)}
+    if i==19 {return pump_span(25.15,28.35,-19.2,-18.8,5.51,5.95,true)}
+    if i==20 {return pump_span(18.0,24.0,-19.2,-18.8,5.53,5.95,true)}
+    // Intake motor and a pair of steel cases. Keep the middle aisle clear.
+    if i==21 {return mill_box(19.45,-26.35,0.89,1.03,-0.12,1.46,true)}
+    if i==22 {return mill_box(27.4,-20.4,1.08,0.63,-0.13,0.88,true)}
+    if i==23 {return mill_box(28.4,-26.6,0.84,0.63,3.2,4.16,true)}
+    if i<40 {
+        let k=(i-24).to_f32()
+        return mill_box(31.1,-16.18-k*0.36,1.0,0.18,-0.1,0.2*(k+1.0),true)
+    }
+    if i<44 {
+        let x=if i%2==0 {10.5f32} else {14.5f32}
+        let z=if i<42 {-24.0f32} else {-28.0f32}
+        return mill_box(x,z,0.3,0.3,-0.3,7.2,true)
+    }
+    if i==44 {return mill_box(12.5,-26.0,2.45,2.45,6.9,11.86,true)}
+    if i==45 {return mill_box(15.8,-17.25,1.63,0.87,-0.17,1.1,true)}
+    if i==46 {return mill_box(19.0,-16.9,0.81,0.91,-0.1,1.65,true)}
+    // Narrow solid rails, with actual gaps between the two pipes.
+    if i>=47 && i<59 {
+        let n=(i-47)/2
+        let h=if i%2==1 {3.67f32} else {4.14f32}
+        if n==0 {return mill_box(27.01,-17.4,2.91,0.036,h-0.036,h+0.036,true)}
+        if n==1 || n==2 {
+            let x=if n==1 {24.1f32} else {29.92f32}
+            return mill_box(x,-18.1,0.036,0.7,h-0.036,h+0.036,true)
+        }
+        if n==3 {return mill_box(24.0,-23.515,0.037,4.315,h-0.037,h+0.037,true)}
+        if n==4 {return mill_box(31.04,-24.68,1.04,0.037,h-0.037,h+0.037,true)}
+        return mill_box(32.08,-23.13,0.038,1.55,h-0.038,h+0.038,true)
+    }
+    mill_box(0.0,0.0,0.0,0.0,0.0,0.0,false)
+}
+test "pump house has a clear loader entrance, two exits and a continuous east stair" {
+    for i in 0i32..PUMP_PARTS {
+        let q=quarry_pump(i)
+        assert q.w>0.0 && q.high>q.low && pump_site(q.x,q.z)
+    }
+    for i in 0i32..14i32 {
+        assert !quarry_blocked(22.0,-11.0-i.to_f32(),0.45)
+    }
+    for i in 0i32..12i32 {
+        assert !quarry_blocked(17.0+i.to_f32(),-23.0,0.4)
+    }
+    for i in 24i32..39i32 {
+        let a=quarry_pump(i)
+        let b=quarry_pump(i+1)
+        assert b.high>a.high && b.high-a.high<0.24 && a.z-b.z<0.361
+    }
+    assert quarry_pump(39).high==quarry_pump(17).high
+    assert !quarry_blocked(26.0,-28.0,0.4) && quarry_blocked(26.0,-19.0,0.4)
+}
+
+// Footpath from the mill, across the forecourt and up the outside stair
+// to the platform. For the capture and the real-window benchmark only.
+@export("grid_quarry_climb")
+pub fn quarry_climb(mut run:QuarryRun,q:QuarryProbe) -> QuarryRoute needs {Math} {
+    let t=q.t
+    let x=q.x
+    let z=q.z
+    if t>13.79 && z> -19.0 {
+        // Stop on the gallery. The test player may only engage an enemy
+        // actually visible in front of the mill, through the sight trace.
+        if q.seen && q.ez>3.0 && q.ex*q.ex<q.ez*q.ez {
+            run.known=true
+            return quarry_fight(mut run,q)
+        }
+        run.aimed=0.0
+        return QuarryRoute{yaw:q.yaw,pitch:q.pitch,sight:70.0,forward:false,back:false,left:false,right:false,aim:false,fire:false,reload:false}
+    }
+    let a=smooth(2.67,3.46,t)
+    let b=smooth(5.96,6.65,t)
+    let c=smooth(9.60,10.36,t)
+    let e=smooth(11.52,12.24,t)
+    let yaw= -1.5707963+1.5707963*(a-b-c-e)
+    let pitch= -0.02-0.18*smooth(0.7,2.1,t)+0.23*a-0.23*b+0.20*c+0.18*e
+    let walk= (t>0.3 && t<2.67 && z> -11.9) || (t>3.46 && t<5.96 && x<30.84) ||
+              (t>6.65 && t<9.60 && z> -22.97) || (t>10.36 && t<11.52 && x>27.55) ||
+              (t>12.24 && t<13.79 && z< -18.82)
+    QuarryRoute{yaw,pitch,sight:70.0,forward:walk,back:false,left:false,right:false,aim:false,fire:false,reload:false}
+}

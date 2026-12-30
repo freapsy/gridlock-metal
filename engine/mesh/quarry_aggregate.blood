@@ -101,8 +101,8 @@ test "a broken stone stays within its size and stands on the ground" {
 pub fn quarry_gravel(mut out:[Command],mut state:u32,seed:u32,mode:i32,mut placement:Placement,detail:bool) -> i32 needs {Geometry} {
     let m=Builder{st:placement.st,xf:placement.xf,count:0}
     let rng=gridlock.rng_seed(seed)
-    let count=if detail {154i32} else {30i32}
     let base=placement.xf
+    let count=if detail {if base.p.z<600.0 {94i32} else {154i32}} else {30i32}
     let dust=finish(0x8d7152u32,0,0.98,0.0,0.0)
     for i in 0i32..count {
         let x=draw(mut rng,-5.0,5.0,false)
@@ -111,14 +111,17 @@ pub fn quarry_gravel(mut out:[Command],mut state:u32,seed:u32,mode:i32,mut place
         let wz=z+base.p.z-606.0
         let verge=absolute(wx-6.0+Geometry.sin(wz*0.32))
         let apron=(verge>3.7 && verge<7.0) || (wx>14.0 && wx<29.0 && wz<42.0)
-        // The floor of the repair bay is swept.
+        // Swept floors and the east stair.
+        if wx>14.7 && wx<27.3 && wz> -6.4 && wz<4.4 {continue}
+        if wx>17.8 && wx<32.45 && wz> -28.5 && wz< -18.4 {continue}
+        if wx>29.7 && wx<32.45 && wz> -19.0 && wz< -15.6 {continue}
         if wx> -5.3 && wx<3.3 && wz>25.8 && wz<36.2 { continue }
         // In drifts, on the lane as well: mostly grit, seldom a stone, hardly ever a large one.
         let drift=Geometry.sin(wx*0.83+1.7*Geometry.sin(wz*0.41))*Geometry.sin(wz*0.67+wx*0.29)
         let n=if apron {if drift>0.12 {12i32} else {4i32}} else {if drift>0.10 {9i32} else {4i32}}
         for j in 0i32..n {
             let r=draw(mut rng,0.0,1.0,false)
-            let size=0.008+r*r*r*r*r*(if apron {0.125} else {0.034})
+            let size=0.008+r*r*r*r*r*(if apron {if wz< -6.0 {0.074} else {0.125}} else {0.034})
             let angle=draw(mut rng,0.0,6.28,false)
             let at=v(x+draw(mut rng,-0.39,0.39,false),0.0,z+draw(mut rng,-0.39,0.39,false))
             m.xf=compose(base,compose(trans(at),rot_y(angle),false),false)
@@ -133,7 +136,7 @@ pub fn quarry_gravel(mut out:[Command],mut state:u32,seed:u32,mode:i32,mut place
             }
         }
         // Larger blocks on the verges only, the lane from the start to the shed stays clear.
-        if detail && apron && (wx>10.4 || wx< -5.6) && draw(mut rng,0.0,1.0,false)<0.10 {
+        if detail && apron && wz> -6.0 && (wx>10.4 || wx< -5.6) && draw(mut rng,0.0,1.0,false)<0.10 {
             let stone=c_tint(finish(0xa8937au32,0,0.97,0.0,0.0),draw(mut rng,0.82,1.10,false))
             let q=draw(mut rng,0.0,1.0,false)
             let r=0.11+0.40*q*q*q

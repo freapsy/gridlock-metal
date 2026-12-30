@@ -64,11 +64,12 @@ if (only=="quarrymen") {
   }
   return 0;
 }
-const bool millRun=only=="quarrymill" || only=="quarrymillclip";
+const bool climb=only=="quarryclimb" || only=="quarryclimbclip" || only=="quarrycourt";
+const bool millRun=climb || only=="quarrymill" || only=="quarrymillclip";
 if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarrywalk" || only=="quarryfight" || only=="quarryfightclip" || only=="quarryblast" || only=="quarryblastclip" || only=="quarrychangeclip" || only=="quarrypressure" || only=="quarrypressureclip") {
   const bool pressure=only=="quarrypressure" || only=="quarrypressureclip";
   const bool fight=millRun || pressure || only=="quarryfight" || only=="quarryfightclip";
-  const bool measure=only=="quarrytime", clip=only=="quarryclip" || only=="quarryfightclip" || only=="quarryblastclip" || only=="quarrychangeclip" || only=="quarrypressureclip" || only=="quarrymillclip", walk=clip||only=="quarrywalk", stills=!measure && !clip && !fight;
+  const bool measure=only=="quarrytime", clip=only=="quarryclip" || only=="quarryfightclip" || only=="quarryblastclip" || only=="quarrychangeclip" || only=="quarrypressureclip" || only=="quarrymillclip" || only=="quarryclimbclip", walk=clip||only=="quarrywalk", stills=!measure && !clip && !fight;
   // The clip goes to a pipe that somebody already reads. Asked first, so that nothing is simulated in vain and nothing ever waits for good.
   struct Pipe { int fd=-1; ~Pipe() { if (fd>=0) close(fd); } } pipe_;
   if (clip) {
@@ -112,6 +113,58 @@ if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || onl
     if (!track.f) return 4;
   }
   front.setQuality(3);
+  if(climb) {
+    quick=true; TestRide::quarryEnter(); step(40); quick=false;
+    TestRide::Duel duel;
+    gDash.big.clear(); gDash.bigT=0;
+    const float cx=WarField::CX,cz=WarField::CZ;
+    player.toFoot(War::on(cx+22,cz-3.85f),-PI/2);
+    mcam.yaw=-PI/2; mcam.pitch=-.02f; step(8);
+    std::vector<uint8_t> pixels(clip?size_t(w)*h*4:0);
+    int up=0,hits=0,shots=0;
+    float high=0;
+    for(int i=0;i<1200;i++) {
+      bool d[K_COUNT]={};
+      duel.keys(i/60.f,1/60.f,d,false,false,true);
+      for (int k : {K_UP,K_AIM,K_FIRE,K_RESET}) hold_(k,d[k]);
+      const float y=hero.p.y;
+      const auto before=gTime;
+      step(1);
+      const int ticks=int(lround((gTime-before)/DT));
+      if(ticks>2) return 4;
+      for(auto *l : {&gEvents.last,&gEvents.now}) if(ticks>(l==&gEvents.last?1:0)) for(const auto &v : *l) {
+        if(v.by!=DR_PLAYER || y<PIT_Y+3.1f) continue;
+        if(v.type==EV_SHOT) shots++;
+        if(v.type==EV_PED_HIT && v.who>=NPC_N && v.who<NPC_N+LAW_N && police.a[v.who-NPC_N].team==2) hits++;
+      }
+      if(!track.tick()) return 4;
+      high=std::max(high,hero.p.y-y);
+      if(hero.p.y>PIT_Y+3.1f) up++;
+      if(i%60==0) fprintf(stderr,"%ds %.2f %.2f %.2f health %.2f\n",i/60,hero.p.x-cx,hero.p.y-PIT_Y,hero.p.z-cz,hero.hp);
+      if(!clip && i%120==0) png(dir+fmt("/yard%02d.png",i/60));
+      if(clip && i%2==0) {
+        glBindFramebuffer(GL_FRAMEBUFFER,fb);
+        glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+        if(!send(pixels)) return 4;
+      }
+      if(only=="quarrycourt" && i==120) return 0;
+    }
+    const float wall=W.sight({cx+26,PIT_Y+.6f,cz-12},{0,0,-1},12,true);
+    const float opening=W.sight({cx+26,PIT_Y+1.55f,cz-12},{0,0,-1},12,true);
+    const float gate=W.sight({cx+22,PIT_Y+1.55f,cz-12},{0,0,-1},12,true);
+    auto sees=[&](float x,float h) {return W.clear({cx+x,PIT_Y+h,cz-12},{cx+x,PIT_Y+h,cz-19.85f});};
+    auto rail=[&](float h) {return W.sight({cx+27,PIT_Y+h,cz-18.2f},{0,0,1},2,true);};
+    if(sees(24.5f,1.55f) || sees(26,.6f) || !sees(26,1.55f) || !sees(22,1.55f) ||
+       rail(4.14f)>1 || rail(3.67f)>1 || rail(3.9f)<1.9f) {
+      fprintf(stderr,"FAIL Infantry sight lines at wall, gate, window or balcony\n");
+      return 3;
+    }
+    fprintf(stderr,"Gallery %d shots %d hits\n",shots,hits);
+    const bool ok=!hero.dead && shots>0 && hits>0 && up>380 && high<.44f && hero.p.y>PIT_Y+3.1f && hero.p.z>cz-19 && hero.p.x<cx+29 &&
+                  wall>6 && wall<7.3f && opening>10 && gate>10;
+    fprintf(stderr,"%s platform %d frames, biggest rise %.3f, wall / window / gate %.2f %.2f %.2f\n",ok?"ok":"FAIL",up,high,wall,opening,gate);
+    return ok?0:3;
+  }
   if (only=="quarrychangeclip") {
     quick=true; TestRide::quarryEnter(); step(int(TestRide::trial().warm*60));
     quick=false; TestRide::quarryEnter();

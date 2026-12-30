@@ -20123,7 +20123,9 @@ struct Kit {
         const auto q = bloodCall<grid_quarry_solid>(i);
         if (q.w <= 0) break;
         const float x = WarField::CX + q.x, z = WarField::CZ + q.z;
-        if (t.has(x, z)) solid(SOL_BOX, {x, 0, z}, {q.w, 0, q.d}, 0, PIT_Y + q.low, PIT_Y + q.high, PIT_Y + q.high, q.steel ? SF_METAL : SF_CONCRETE, true);
+        // Infantry works are opaque. A "thin" prop would stop bullets but
+        // let the soldiers' line of sight pass through an entire building.
+        if (t.has(x, z)) solid(SOL_BOX, {x, 0, z}, {q.w, 0, q.d}, 0, PIT_Y + q.low, PIT_Y + q.high, PIT_Y + q.high, q.steel ? SF_METAL : SF_CONCRETE);
       }
       for (int i = 0; fine; i++) {
         const auto q = bloodCall<grid_quarry_patch>(i);
