@@ -98,17 +98,42 @@ test "a broken stone stays within its size and stands on the ground" {
 }
 
 @export("grid_quarry_gravel")
-pub fn quarry_gravel(mut out:[Command],mut state:u32,seed:u32,mode:i32,mut placement:Placement,detail:bool) -> i32 needs {Geometry} {
+pub fn quarry_gravel(mut out:[Command],mut state:u32,seed:u32,mode:i32,mut placement:Placement,detail:bool) -> i32 needs {Geometry,gridlock.Math} {
     let m=Builder{st:placement.st,xf:placement.xf,count:0}
     let rng=gridlock.rng_seed(seed)
     let base=placement.xf
-    let count=if detail {if base.p.z<600.0 {94i32} else {154i32}} else {30i32}
+    let stock=base.p.x>= -1656.0 && base.p.x<= -1616.0 && base.p.z>=576.0 && base.p.z<=616.0
+    let count=if stock {55i32} else if detail {if base.p.z<600.0 {94i32} else {154i32}} else {30i32}
     let dust=finish(0x8d7152u32,0,0.98,0.0,0.0)
     for i in 0i32..count {
         let x=draw(mut rng,-5.0,5.0,false)
         let z=draw(mut rng,-5.0,5.0,false)
         let wx=x+base.p.x+1696.0
         let wz=z+base.p.z-606.0
+        if stock {
+            // Fractured plates lie on the spoil itself. Keep both paths swept,
+            // with just a scatter of fine chips beyond the main piles.
+            let bank=gridlock.quarry_east(wx,wz,0.0)>0.21
+            let n=if bank {11i32} else {3i32}
+            let dark=if wx<62.0 {0x806854u32} else {0x604e40u32}
+            let tone=if i%3==0 {0xac9677u32} else {dark}
+            let stone=finish(tone,0,0.98,0.0,0.0)
+            for k in 0i32..n {
+                let a=draw(mut rng,0.0,6.28,false)
+                let d=draw(mut rng,0.0,0.95,false)
+                let q=draw(mut rng,0.0,1.0,false)
+                let r=0.019+q*q*(if bank {0.146} else {0.045})
+                let p=v(x+d*Geometry.cos(a),0.0,z+d*Geometry.sin(a))
+                m.xf=compose(base,compose(trans(p),rot_y(a*3.35),false),false)
+                m.st=c_tint(stone,draw(mut rng,0.57,1.27,false))
+                if bank && k==0 && q>0.48 {
+                    pit_rock(mut m,mut out,mut rng,r*2.15,dust)
+                } else {
+                    pit_chip(mut m,mut out,zero(),r,0.75*r,0.57*r)
+                }
+            }
+            continue
+        }
         let verge=absolute(wx-6.0+Geometry.sin(wz*0.32))
         let apron=(verge>3.7 && verge<7.0) || (wx>14.0 && wx<29.0 && wz<42.0)
         // Swept floors and the east stair.

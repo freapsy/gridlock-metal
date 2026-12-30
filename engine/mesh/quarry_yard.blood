@@ -505,6 +505,7 @@ pub fn quarry_works(mut out:[Command],mut state:u32,seed:u32,mode:i32,mut placem
     let rng=gridlock.rng_seed(seed)
     if part==0 {pit_bay(mut m,mut out,mut rng)}
     else if part==1 {pit_belt(mut m,mut out)}
+    else if part==46 {pit_stacker(mut m,mut out,mut rng)}
     else if part>=44 {pit_pump(mut m,mut out,mut rng,part)}
     else if part>=42 {pit_mill(mut m,mut out,mut rng,part)}
     else {pit_cliff(mut m,mut out,mut rng,part-2)}

@@ -1918,6 +1918,9 @@ struct World {
   bool clear(vec3 a, vec3 b) const {
     vec3 e = b - a;
     float L = len(e);
+    // In the infantry quarry, include the Blood height field in sight
+    // queries, just as for bullet paths. Keep the usual thin-prop filter.
+    if (L >= .01f && pitInfantry() && inPit(a.x,a.z)) return sight(a,e/L,L) >= L-.02f;
     return L < .01f || ray(a, e / L, L) >= L - .02f;
   }
 

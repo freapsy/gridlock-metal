@@ -6,7 +6,37 @@
 //   quarryfightclip  the same into the FIFO
 //   quarrymill       through both gates under fire, hold the objective
 //   quarrypatrol     watch both squads without playing the hero
+//   quarryclimb      leave the mill, climb the yard stair and engage from above
+//   quarryeast       both open cuts and the sight line blocked by the spoil tip
 // Keep readbacks separate from timing, always exercise full-resolution Metal.
+if (only=="quarryeast") {
+  quick=true; TestRide::quarryEnter(); step(40); quick=false;
+  const float cx=WarField::CX, cz=WarField::CZ;
+  auto eye=[&](float x,float z) { return War::on(cx+x,cz+z)+vec3{0,1.55f,0}; };
+  const vec3 a=eye(43,-9), b=eye(62,-9);
+  const float hit=W.sight(a,norm(b-a),len(b-a),true);
+  const float summit=terrainY(cx+53,cz-9)-PIT_Y;
+  fprintf(stderr,"summit %.2f sight %.2f / %.2f clear %d\n",summit,hit,len(b-a),W.clear(a,b));
+  if(summit<3 || hit<1 || hit>11 || W.clear(a,b) || W.clear(b,a)) return 3;
+  for(float x : {43.f,62.f}) {
+    float z=-30;
+    for(;z<3;z+=.2f) {
+      vec3 p=War::on(cx+x,cz+z),n;
+      if(W.collide(p,.35f,.4f,1.65f,n) || fabsf(terrainY(p.x,p.z+.2f)-p.y)>.15f) {
+        fprintf(stderr,"FAIL lane %.2f at z %.2f\n",x,z); return 3;
+      }
+    }
+  }
+  int i=0;
+  for(vec3 p : {vec3{34,0,-12},vec3{43,0,-23},vec3{62,0,-28},vec3{53,0,-9}}) {
+    const float yaw=i==0 ? 0.f : i==3 ? PI : PI/2;
+    player.toFoot(War::on(cx+p.x,cz+p.z),yaw);
+    mcam.yaw=yaw; mcam.pitch=i==3?.22f:0;
+    step(14); png(dir+fmt("/east%d.png",i++));
+  }
+  fprintf(stderr,"ok two open paths and a ridge that blocks sight\n");
+  return 0;
+}
 if (only=="quarrypatrol") {
   quick=true;
   TestRide::quarryEnter();
@@ -64,12 +94,13 @@ if (only=="quarrymen") {
   }
   return 0;
 }
-const bool climb=only=="quarryclimb" || only=="quarryclimbclip" || only=="quarrycourt";
+const bool eastRun=only=="quarryeastclip" || only=="quarryeastwalk";
+const bool climb=eastRun || only=="quarryclimb" || only=="quarryclimbclip" || only=="quarrycourt";
 const bool millRun=climb || only=="quarrymill" || only=="quarrymillclip";
 if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarrywalk" || only=="quarryfight" || only=="quarryfightclip" || only=="quarryblast" || only=="quarryblastclip" || only=="quarrychangeclip" || only=="quarrypressure" || only=="quarrypressureclip") {
   const bool pressure=only=="quarrypressure" || only=="quarrypressureclip";
   const bool fight=millRun || pressure || only=="quarryfight" || only=="quarryfightclip";
-  const bool measure=only=="quarrytime", clip=only=="quarryclip" || only=="quarryfightclip" || only=="quarryblastclip" || only=="quarrychangeclip" || only=="quarrypressureclip" || only=="quarrymillclip" || only=="quarryclimbclip", walk=clip||only=="quarrywalk", stills=!measure && !clip && !fight;
+  const bool measure=only=="quarrytime", clip=only=="quarryclip" || only=="quarryfightclip" || only=="quarryblastclip" || only=="quarrychangeclip" || only=="quarrypressureclip" || only=="quarrymillclip" || only=="quarryclimbclip" || only=="quarryeastclip", walk=clip||only=="quarrywalk", stills=!measure && !clip && !fight;
   // The clip goes to a pipe that somebody already reads. Asked first, so that nothing is simulated in vain and nothing ever waits for good.
   struct Pipe { int fd=-1; ~Pipe() { if (fd>=0) close(fd); } } pipe_;
   if (clip) {
@@ -118,14 +149,19 @@ if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || onl
     TestRide::Duel duel;
     gDash.big.clear(); gDash.bigT=0;
     const float cx=WarField::CX,cz=WarField::CZ;
-    player.toFoot(War::on(cx+22,cz-3.85f),-PI/2);
-    mcam.yaw=-PI/2; mcam.pitch=-.02f; step(8);
+    if(eastRun) TestRide::eastStart();
+    else {
+      player.toFoot(War::on(cx+22,cz-3.85f),-PI/2);
+      mcam.yaw=-PI/2; mcam.pitch=-.02f;
+    }
+    step(8);
     std::vector<uint8_t> pixels(clip?size_t(w)*h*4:0);
     int up=0,hits=0,shots=0;
-    float high=0;
+    float high=0,crest=0;
     for(int i=0;i<1200;i++) {
       bool d[K_COUNT]={};
-      duel.keys(i/60.f,1/60.f,d,false,false,true);
+      if(eastRun) d[K_UP]=TestRide::eastKeys(i/60.f);
+      else duel.keys(i/60.f,1/60.f,d,false,false,true);
       for (int k : {K_UP,K_AIM,K_FIRE,K_RESET}) hold_(k,d[k]);
       const float y=hero.p.y;
       const auto before=gTime;
@@ -139,6 +175,7 @@ if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || onl
       }
       if(!track.tick()) return 4;
       high=std::max(high,hero.p.y-y);
+      crest=std::max(crest,hero.p.y-PIT_Y);
       if(hero.p.y>PIT_Y+3.1f) up++;
       if(i%60==0) fprintf(stderr,"%ds %.2f %.2f %.2f health %.2f\n",i/60,hero.p.x-cx,hero.p.y-PIT_Y,hero.p.z-cz,hero.hp);
       if(!clip && i%120==0) png(dir+fmt("/yard%02d.png",i/60));
@@ -148,6 +185,11 @@ if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || onl
         if(!send(pixels)) return 4;
       }
       if(only=="quarrycourt" && i==120) return 0;
+    }
+    if(eastRun) {
+      const bool ok=!hero.dead && crest>3.7f && hero.p.z>cz+3 && hero.p.x<cx+55 && high<.18f;
+      fprintf(stderr,"%s crest %.2f end %.2f %.2f rise %.3f\n",ok?"ok":"FAIL",crest,hero.p.x-cx,hero.p.z-cz,high);
+      return ok?0:3;
     }
     const float wall=W.sight({cx+26,PIT_Y+.6f,cz-12},{0,0,-1},12,true);
     const float opening=W.sight({cx+26,PIT_Y+1.55f,cz-12},{0,0,-1},12,true);

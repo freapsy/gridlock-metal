@@ -1,0 +1,67 @@
+namespace gridlock
+
+// Footings below the old radial stacker. Its head is suspended over the
+// spoil banks, leaving the two cuts open on both sides.
+pub const STACK_PARTS:i32=6
+pub fn quarry_stacker(i:i32) -> QuarrySolid {
+    if i==0 {return mill_box(74.0,-44.0,2.24,2.72,-0.77,3.8,true)}
+    if i==1 {return mill_box(74.0,-35.0,2.56,2.19,-0.68,4.28,false)}
+    if i<6 {
+        return mill_box(if i%2==0 {72.2} else {75.8},if i<4 {-36.4} else {-33.6},0.16,0.16,4.28,13.21,true)
+    }
+    mill_box(0.0,0.0,0.0,0.0,0.0,0.0,false)
+}
+
+// Spoil below the eastern face. Each tip has a long toe where the
+// loader backed out. The two haul lanes remain level at x=43 and 62.
+// Evaluated on the one-metre terrain grid once when the pit is loaded.
+priv fn quarry_tip(x:f32,z:f32,h:f32,stretch:f32) -> f32 needs {Math} {
+    let d=Math.sqrt(x*x+z*z*stretch)
+    let top=h-0.085*d
+    let flank=h+0.29-0.645*d
+    let toe=(h*1.89+0.45-d)*0.20
+    maxf(0.0,minf(top,maxf(flank,toe)))
+}
+pub fn quarry_east(x:f32,z:f32,noise:f32) -> f32 needs {Math} {
+    if x<35.0 || x>94.0 || z< -54.0 || z>41.0 {return 0.0}
+    let dx=x+noise*1.03+0.38*Math.sin(z*0.79)
+    let dz=z+noise*1.79+0.47*Math.cos(x*0.52)
+    let near=quarry_tip(dx-52.6,dz+8.9,4.52,0.64)
+    near=maxf(near,quarry_tip(dx-51.2,dz+14.9,3.8,0.81))
+    near=maxf(near,quarry_tip(dx-53.5,dz+4.4,2.52,1.08))
+    near=maxf(near,quarry_tip(dx-48.7,dz+23.0,2.03,0.94))
+    near*=smooth(44.0,47.0,x)*smooth(61.0,58.0,x)
+    let far=quarry_tip(dx-76.3,dz+12.0,6.99,0.42)
+    far=maxf(far,quarry_tip(dx-74.4,dz+29.7,5.25,0.75))
+    far=maxf(far,quarry_tip(dx-78.5,dz+21.0,7.86,0.61))
+    far=maxf(far,quarry_tip(dx-73.4,dz-4.8,4.63,0.65))
+    far*=smooth(63.3,67.0,x)*smooth(93.0,83.0,x)
+    let h=maxf(near,far)
+    let rough=0.46*noise+0.048*Math.sin(z*1.68+x*2.15)
+    h+smooth(0.0,0.66,h)*rough
+}
+test "two continuous cuts beside the east spoil and no step at its edges" {
+    provide {Math} {
+        for z in -54i32..42i32 {
+            for x in [35.0f32,43.0,62.0,94.0] {
+                assert quarry_east(x,z.to_f32(),0.45)==0.0
+                assert quarry_east(x,z.to_f32(),-0.45)==0.0
+            }
+        }
+        assert quarry_east(53.0,-9.0,0.0)>4.1
+        assert quarry_east(76.0,-12.0,0.0)>5.9
+    }
+}
+
+// Same on-foot pass in the recorded game and in the timed window.
+// Cross the loose ridge, follow the shadow of the boom, look back at 02.
+@export("grid_quarry_east_run")
+pub fn quarry_east_run(t:f32,x:f32,z:f32) -> QuarryRoute {
+    let a=smooth(7.7,9.43,t)
+    let b=smooth(14.55,16.56,t)
+    let yaw=1.5707963*a+1.75*b-0.18*smooth(0.0,0.74,t)+0.18*smooth(0.74,1.53,t)
+    let pitch= -0.12-0.22*smooth(2.1,3.8,t)+0.66*smooth(4.0,5.5,t)-0.58*smooth(6.7,7.99,t)
+               +0.34*smooth(8.09,9.65,t)-0.10*b
+    let walk= (t>1.57 && t<7.7 && x<61.59) || (t>9.43 && t<14.55 && z<7.3) || (t>16.62 && t<19.2)
+    QuarryRoute{yaw,pitch,sight:70.0,forward:walk,back:false,left:false,right:false,aim:false,fire:false,reload:false}
+}

@@ -1,0 +1,95 @@
+namespace mesh
+
+// The inclined boom is held up by stays from the feed tower. The foot,
+// hinge and head are fixed in the world, not billboarded against the sky.
+priv fn stack_at(t:f32,x:f32,h:f32) -> V3 {
+    v(74.0+x,3.8+0.255*t+h,-44.0+t)
+}
+priv fn pit_stacker(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng) needs {Geometry} {
+    let oxide=mill_paint()
+    let rust=mill_frame()
+    let yellow=mill_gold()
+    let dark=pump_black()
+    let pale=pit_iron(0xbbb19cu32)
+    for i in 0i32..gridlock.STACK_PARTS {
+        let q=gridlock.quarry_stacker(i)
+        m.st=if i==0 {pump_blue()} else if i==1 {c_tint(mill_cement(),0.76)} else {rust}
+        mb_box(mut m,mut out,v(q.x,(q.high+q.low)*0.5,q.z),v(q.w,(q.high-q.low)*0.5,q.d),0)
+    }
+    m.st=dark
+    pit_bar(mut m,mut out,stack_at(0.0,0.0,0.0),stack_at(35.0,0.0,0.0),1.18,0.136)
+    for s in [-1.0f32,1.0] {
+        let x=74.0+1.80*s
+        m.st=rust
+        for k in 0i32..3i32 {
+            let y=4.34+2.9*k.to_f32()
+            pit_bar(mut m,mut out,v(x,y,-36.4),v(x,y+2.9,-33.6),0.075,0.08)
+            pit_bar(mut m,mut out,v(x,y,-33.6),v(x,y+2.9,-36.4),0.075,0.08)
+            mb_box(mut m,mut out,v(x,y,-35.0),v(0.22,0.104,1.63),0)
+        }
+        let dx=1.16*s
+        pit_bar(mut m,mut out,stack_at(0.0,dx,-0.09),stack_at(35.0,dx,-0.09),0.074,0.115)
+        pit_bar(mut m,mut out,stack_at(0.0,dx,-1.62),stack_at(35.0,dx,-1.62),0.086,0.095)
+        for k in 0i32..20i32 {
+            let t=1.75*k.to_f32()
+            m.st=if k%3==0 {oxide} else {rust}
+            pit_bar(mut m,mut out,stack_at(t,dx,-1.62),stack_at(t+0.875,dx,-0.09),0.056,0.06)
+            pit_bar(mut m,mut out,stack_at(t+0.875,dx,-0.09),stack_at(t+1.75,dx,-1.62),0.056,0.06)
+            m.st=yellow
+            mb_box(mut m,mut out,stack_at(t,dx,0.47),v(0.033,0.61,0.033),0)
+            m.st=c_tint(pale,draw(mut rng,0.58,1.13,false))
+            mb_box(mut m,mut out,stack_at(t,dx*0.67,0.17),v(0.26,0.058,0.122),0)
+        }
+        m.st=yellow
+        for h in [0.59f32,1.06] {
+            pit_bar(mut m,mut out,stack_at(0.0,dx,h),stack_at(35.0,dx,h),0.027,0.035)
+        }
+        let top=v(x,13.07,-34.2)
+        m.st=dark
+        for t in [19.25f32,31.5] {
+            pit_bar(mut m,mut out,top,stack_at(t,dx,-0.14),0.046,0.046)
+            pit_bar(mut m,mut out,stack_at(t,dx,-1.6),stack_at(t,dx,0.15),0.09,0.11)
+        }
+        pit_bar(mut m,mut out,v(x,13.12,-36.4),v(x,3.4,-45.9),0.048,0.048)
+        pit_cable(mut m,mut out,v(x,12.95,-33.62),stack_at(33.25,dx,0.7),1.62,0.022)
+    }
+    for k in 0i32..20i32 {
+        m.st=rust
+        let t=1.75*k.to_f32()
+        pit_bar(mut m,mut out,stack_at(t,1.16,-1.62),stack_at(t,-1.16,-1.62),0.075,0.061)
+        m.st=dark
+        pit_bar(mut m,mut out,stack_at(t,1.16,-1.62),stack_at(t+1.75,-1.16,-1.62),0.038,0.042)
+    }
+    m.st=oxide
+    mb_box(mut m,mut out,v(74.0,13.2,-35.0),v(2.44,0.17,2.1),0)
+    m.st=pale
+    mb_box(mut m,mut out,v(74.0,14.4,-35.0),v(1.86,1.11,1.6),0)
+    for s in [-1.0f32,1.0] {
+        m.st=mill_glass()
+        for k in 0i32..3i32 {
+            mb_box(mut m,mut out,v(74.0+1.87*s,14.68,-36.0+k.to_f32()),v(0.035,0.41,0.45),0)
+            mb_box(mut m,mut out,v(72.82+1.18*k.to_f32(),14.68,-35.0+1.62*s),v(0.55,0.41,0.035),0)
+        }
+        m.st=oxide
+        mb_box(mut m,mut out,v(74.0+1.86*s,13.71,-35.0),v(0.054,0.27,1.6),0)
+    }
+    m.st=rust
+    mb_box(mut m,mut out,v(74.0,15.58,-35.0),v(2.18,0.11,1.95),0)
+    mb_box(mut m,mut out,v(72.95,16.67,-35.0),v(0.043,1.11,0.043),0)
+    m.st=oxide
+    mb_box(mut m,mut out,v(74.0,12.89,-9.6),v(1.42,0.69,1.08),0)
+    m.st=dark
+    mb_cyl(mut m,mut out,v(74.0,10.36,-9.6),v(74.0,12.24,-9.6),0.49,1.32,8,true)
+    m.st=yellow
+    mb_cyl(mut m,mut out,v(74.0,10.19,-9.6),v(74.0,10.41,-9.6),0.53,0.53,8,true)
+}
+test "radial stacker stays bounded and ends above the eastern bank" {
+    provide {Geometry} {
+        let out=Vec.with_capacity<Command>(0)
+        let m=mb_builder()
+        let g=gridlock.rng_seed(835u32)
+        pit_stacker(mut m,mut out,mut g)
+        assert m.count>150 && m.count<600 && m.xf.p.x==0.0
+        assert stack_at(35.0,0.0,0.0).y>12.0
+    }
+}

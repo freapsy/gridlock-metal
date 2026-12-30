@@ -142,6 +142,17 @@ struct TestRide {
   bool secured=false;
   const bool mill = quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "mill");
   const bool climb = quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "climb");
+  const bool east = quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "east");
+  static void eastStart() {
+    player.toFoot(War::on(WarField::CX+39,WarField::CZ-9),0);
+    mcam.yaw=0; mcam.pitch=-.12f;
+  }
+  static bool eastKeys(float t) {
+    const auto q=bloodCall<grid_quarry_east_run>(t,hero.p.x-WarField::CX,hero.p.z-WarField::CZ);
+    mcam.yaw=q.yaw; mcam.pitch=q.pitch;
+    return q.forward;
+  }
+  float climbed=0;
   const bool fight = mill || (quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "fight"));
   Duel duel;
   Tally tally;
@@ -163,7 +174,8 @@ struct TestRide {
       if(p>0 && stage==0) {
         stage=1;
         // The round begins again where he stands, so that nobody has gone away or been shot while everything settled.
-        if(fight || blast || climb) war.start(), tally.since=gTime;
+        if(fight || blast || climb || east) war.start(), tally.since=gTime;
+        if(east) eastStart();
         if(climb) {
           player.toFoot(War::on(WarField::CX+22,WarField::CZ-3.85f),-PI/2);
           mcam.yaw=-PI/2; mcam.pitch=-.02f;
@@ -177,7 +189,11 @@ struct TestRide {
       }
       last=now;
       bool d[K_COUNT]={};
-      if((climb || fight) && stage==1) duel.keys(float(p),dt,d,false,mill,climb);
+      if(east && stage==1) {
+        climbed=std::max(climbed,hero.p.y-PIT_Y);
+        d[K_UP]=eastKeys(float(p));
+      }
+      else if((climb || fight) && stage==1) duel.keys(float(p),dt,d,false,mill,climb);
       else if(blast) blastKeys(float(p),d);
       else quarryKeys(float(p),d);
       held.pad(d,in);
@@ -190,6 +206,7 @@ struct TestRide {
         fclose(f);
         if(blast) fprintf(stderr,"Quarry blast %s: %d loose, %d moving, %d left, health %.2f\n",war.wall.loose && !war.wall.moving && hero.p.z-WarField::CZ<31 && !hero.dead?"ok":"FAIL",war.wall.loose,war.wall.moving,hero.nades,hero.hp);
         const auto &q=tally.q;
+        if(east) fprintf(stderr,"Quarry east %s crest %.2f end %.2f %.2f\n",!hero.dead && climbed>3.7f && hero.p.z>WarField::CZ+3 && hero.p.x<WarField::CX+55 ? "ok":"FAIL",climbed,hero.p.x-WarField::CX,hero.p.z-WarField::CZ);
         if(climb) fprintf(stderr,"Quarry climb %s end %.2f %.2f %.2f\n",!hero.dead && hero.p.y>PIT_Y+3.1f && hero.p.z>WarField::CZ-19 && hero.p.x<WarField::CX+29 ? "ok":"FAIL",hero.p.x-WarField::CX,hero.p.y-PIT_Y,hero.p.z-WarField::CZ);
         if(mill) fprintf(stderr,"Quarry mill %s: mark %d end %.2f %.2f held %d\n",secured && !hero.dead && duel.run.mark==8 && hero.p.z-WarField::CZ< -6.5f ? "ok" : "FAIL",duel.run.mark,hero.p.x-WarField::CX,hero.p.z-WarField::CZ,int(secured));
         if(fight) fprintf(stderr,"Quarry fight %s: enemy at %.1f s in %.1f m, %d shots, %d hits, %d fallen, %d shots at him, %d reloads, health %.2f armour %.2f, %d pictures with lost events\n",
