@@ -8,6 +8,12 @@ GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/Omi
 
 **[Download the latest build for Mac](https://github.com/freapsy/gridlock-metal/releases/latest)** · [Install or update](#install-or-update) · [Contribute](CONTRIBUTING.md)
 
+**Build 122 · War Zone at Mill 02**
+
+Choose **WAR ZONE** on the title screen for an infantry fight in the quarry. Hold the striped lane inside Mill 02 to drain enemy reserves. Climb the pump house gallery for a view across the yard, flank along the eastern conveyor or breach the concrete barrier with a grenade. Watch the [gameplay clips](https://github.com/freapsy/gridlock-metal/tree/gameplay-videos#readme).
+
+The first-person SMG and pistol have different reloads for empty and partially used magazines. Near misses can make opponents duck. Vehicles and jets are parked for this mode. Launch with `GRIDLOCK_WAR_CLASSIC=1` for the previous War Zone rules.
+
 **Build 121 · Ultra on Apple Silicon**
 
 Ultra keeps its resolution, 4× MSAA, temporal antialiasing and detail distances. The Metal renderer now keeps temporary colour and depth samples in tile memory. It also combines reflection and fog blending in one pass and skips ambient occlusion samples once their contribution reaches zero.
