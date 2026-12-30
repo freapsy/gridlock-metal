@@ -3,6 +3,71 @@ namespace gridlock
 // Loading road through the classifier. Its walls, crates and headroom are
 // shared by the mesh, the navigation survey and the bullet queries.
 pub const MILL_PARTS:i32=19
+// Only the truck lane between the two painted lines counts, not the
+// adjacent cover, approach roads or roof. One team, one vote per tick.
+@derive(Copy) @repr(C) pub struct QuarryPoint {
+    blue:bool=false, red:bool=false, contested:bool=false, side:i32=0,
+    progress:f32=0.0, drain:f32=0.0
+}
+@export("grid_quarry_presence")
+pub fn quarry_presence(mut p:QuarryPoint,x:f32,y:f32,z:f32,team:i32) {
+    if y< -0.5 || y>2.5 || !quarry_within(x,z,20.0,24.0,-5.8,3.8) {return}
+    if team==1 {p.blue=true}
+    if team==2 {p.red=true}
+}
+@export("grid_quarry_claim")
+pub fn quarry_claim(mut p:QuarryPoint,dt:f32) -> i32 {
+    p.contested=p.blue && p.red
+    p.side=if p.blue==p.red {0} else if p.blue {1} else {2}
+    p.blue=false
+    p.red=false
+    if p.contested {return 0}
+    if p.side==0 {
+        p.drain=0.0
+        let fade=dt*0.25
+        p.progress=if p.progress>0.0 {maxf(0.0,p.progress-fade)} else {minf(0.0,p.progress+fade)}
+        return 0
+    }
+    let sign=if p.side==1 {1.0f32} else {-1.0f32}
+    // Keep the part of a long frame after capture. Round sub-frame
+    // accumulation error at the two boundaries, including 60 Hz.
+    let remaining=3.0*(1.0-p.progress*sign)
+    if remaining>dt+0.00005 {
+        p.progress+=sign*dt/3.0
+        p.drain=0.0
+        return 0
+    }
+    if remaining>0.0 {p.drain=0.0}
+    p.progress=sign
+    p.drain+=maxf(0.0,dt-remaining)
+    if p.drain<5.99995 {return 0}
+    p.drain=maxf(0.0,p.drain-6.0)
+    3-p.side
+}
+test "only unopposed boots in the marked bay can cost the other side reinforcements" {
+    let p=QuarryPoint{}
+    quarry_presence(mut p,19.5,0.0,-2.0,1)
+    quarry_presence(mut p,22.0,7.0,-2.0,1)
+    quarry_presence(mut p,22.0,0.0,4.5,2)
+    assert quarry_claim(mut p,1.0)==0 && p.side==0
+    for k in 0i32..35i32 {
+        quarry_presence(mut p,21.0,0.0,-1.0,1)
+        quarry_presence(mut p,22.5,0.0,0.0,1)
+        assert quarry_claim(mut p,0.25)==0
+    }
+    assert p.progress==1.0
+    quarry_presence(mut p,21.0,0.0,0.0,1)
+    quarry_presence(mut p,21.5,0.0,-4.0,2)
+    assert quarry_claim(mut p,0.25)==0 && p.contested
+    quarry_presence(mut p,21.0,0.0,0.0,1)
+    assert quarry_claim(mut p,0.25)==2 && !p.contested
+    for k in 0i32..16i32 {assert quarry_claim(mut p,0.25)==0}
+    assert p.progress==0.0 && p.side==0
+    for k in 0i32..9i32 {
+        quarry_presence(mut p,22.5,0.0,1.0,2)
+        assert quarry_claim(mut p,1.0)==(if k==8 {1i32} else {0i32})
+    }
+}
 priv fn mill_site(x:f32,z:f32) -> bool {
     quarry_within(x,z,0.0,33.0,-9.6,6.7)
 }

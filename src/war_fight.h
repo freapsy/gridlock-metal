@@ -130,7 +130,8 @@ inline void Police::soldier(int k, float dt) {
       for (const Actor &q : a) taken |= &q != &n && q.on && !q.out && q.team == n.team && q.spot == i;
       if (taken) continue;
       float s = fabsf(C[i].x - n.p.x) + fabsf(gain - 20) * .8f + r.r(0, 22);
-      if (pit) s += bloodCall<grid_quarry_choice>(n.team, C[i].x - hero.p.x, C[i].z - hero.p.z, sight.x, sight.z);
+      if (pit) s += bloodCall<grid_quarry_assignment>(n.team, C[i].x - hero.p.x, C[i].z - hero.p.z, sight.x, sight.z,
+                                                       C[i].x-WarField::CX,C[i].z-WarField::CZ);
       if (s < best) best = s, to = i;
     }
     n.spot = to;
@@ -142,9 +143,9 @@ inline void Police::soldier(int k, float dt) {
   if (pit && gMen[k].id != n.id) gMen[k] = bloodCall<grid_quarry_man>(n.id, false);
   if (pit && n.spot >= 0) {
     const WarCover &c = C[n.spot];
-    const gridlock_QuarryStand stand{c.x, c.z, hero.p.x, f};
+    const gridlock_QuarryStand stand{c.x-WarField::CX, c.z-WarField::CZ, hero.p.x-WarField::CX, f};
     const auto at = bloodCall<grid_quarry_post>(&gMen[k], &stand);
-    post = {at.x, 0, at.z};
+    post = {at.x+WarField::CX, 0, at.z+WarField::CZ};
   } else if (n.spot >= 0) {
     const WarCover &c = C[n.spot];
     const float side = n.id & 1 ? 1.1f : -1.1f;
@@ -158,7 +159,8 @@ inline void Police::soldier(int k, float dt) {
   bool may = n.foe != -1 && n.stun <= 0 && (!run || d < 22);
   gridlock_QuarryOrder order{};
   if (pit) {
-    const gridlock_QuarryView view{dt, way, d, len(flat(hero.p - n.p)), n.hp, n.stun, n.duck, n.think, n.shots, n.foe != -1, n.foe == Actor::HERO};
+    gridlock_QuarryView view{dt, way, d, len(flat(hero.p - n.p)), n.hp, n.stun, n.duck, n.think, n.shots, n.foe != -1, n.foe == Actor::HERO};
+    if(n.spot>=0) view.post_x=C[n.spot].x-WarField::CX, view.post_z=C[n.spot].z-WarField::CZ;
     order = bloodCall<grid_quarry_soldier>(&gMen[k], &view);
     may = order.engage, n.duck = order.duck, n.think = order.think;
   }
@@ -269,6 +271,7 @@ inline void War::fallWall(float dt) {
 }
 inline void War::reset() {
   incoming={};
+  point={};
   if (pitInfantry()) { bloodCall<grid_quarry_rebuild>(&wall); syncWall(); }
   gWays.clear();
   leave(false);
@@ -293,7 +296,7 @@ inline void War::reset() {
       Actor &n=police.a[k];
       for(int j=0;j<(int)WarField::covers().size();j++)
         if(const WarCover &w=WarField::covers()[j]; hypotf(w.x-WarField::CX-c.x,w.z-WarField::CZ-c.z)<.01f) n.spot=j;
-      const auto begin=bloodCall<grid_quarry_opening>(n.id);
+      const auto begin=bloodCall<grid_quarry_opening>(n.id,ambush);
       n.think=begin.think, n.crouch=begin.crouch, n.aim=begin.aim, n.weapon=begin.weapon;
       gMen[k]=begin.man;
     }
@@ -326,7 +329,7 @@ inline void War::start(bool infantryOnly) {
   mcam.yaw = hero.yaw, mcam.pitch = 0;
   gDash.line.clear();
   gDash.goalOn = false;
-  gDash.say("WAR ZONE", "Hold the quarry. Green is your side.", 0xffd23e, 5);
+  gDash.say("WAR ZONE", pitInfantry() ? "Hold the striped lane in Mill 02 to cut enemy reserves." : "Hold the quarry. Green is your side.", 0xffd23e, 5);
 }
 inline void War::stop(bool quit) {  // back to the city with what he had
   if (!gWar) return;
@@ -540,10 +543,20 @@ inline void War::step(float dt) {
     fallWall(dt);
   }
   int n[3] = {};
+  const bool capture=pitInfantry() && overT<0;
+  auto present=[&](vec3 p,int team) {
+    bloodCall<grid_quarry_presence>(&point,p.x-WarField::CX,p.y-PIT_Y,p.z-WarField::CZ,team);
+  };
+  if(capture && !hero.dead && hero.mode==PM_FOOT && !hero.inTank) present(hero.p,1);
   for (const Actor &q : police.a)
     if (q.on && q.team) {
+      if(capture && !q.out && q.rag<0) present(q.p,q.team);
       if (!q.out) n[q.team]++, gDash.blip(q.p, q.team == 1 ? 0x6ee07a : 0xe03028, q.team == 1 ? BI_DOT : BI_ENEMY);
     }
+  if(capture) {
+    const int team=bloodCall<grid_quarry_claim>(&point,dt);
+    if(team) fell(team);
+  }
   if (pitMode().vehicles) {
     for (Tank &k : tank) {
       drive(k, dt);

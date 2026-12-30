@@ -45,6 +45,7 @@ struct War {
     vec3 p, v;
   } bomb[8];
   int left[3] = {0, SCORE, SCORE};
+  gridlock_QuarryPoint point{};
   float raid = 22, reserve = 0, overT = -1, smoke = 0;
   Rng r{77123};
   struct Gear {

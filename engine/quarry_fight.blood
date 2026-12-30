@@ -8,7 +8,7 @@ namespace gridlock
 // out: he has stepped out beside his cover. alarm: seconds he keeps back after a hit.
 @repr(C) pub struct QuarryMan {
     id: i32, opener: bool, waiting: bool, out: bool, wait: f32, clock: f32, lost: f32, alarm: f32, hp: f32, shots: i32,
-    close_pass:f32=0.0, rally:f32=0.0
+    close_pass:f32=0.0, rally:f32=0.0, guard:bool=false
 }
 @export("grid_quarry_man")
 pub fn quarry_man(id: i32, waits: bool) -> QuarryMan {
@@ -20,16 +20,31 @@ pub fn quarry_man(id: i32, waits: bool) -> QuarryMan {
 // The weapon ready but lowered. Only a man with his weapon ready kneels, below 0.25 he is drawn upright.
 priv const MAN_LOW: f32 = 0.30
 @export("grid_quarry_opening")
-pub fn quarry_opening(id: i32) -> QuarryOpening {
-    QuarryOpening { man: quarry_man(id, true), think: 1.0, crouch: 1.0, aim: MAN_LOW, weapon: SMG }
+pub fn quarry_opening(id: i32, cover:i32) -> QuarryOpening {
+    let m=quarry_man(id,true)
+    m.guard=cover==MILL_GUARD
+    QuarryOpening { man: m, think: 1.0, crouch: 1.0, aim: MAN_LOW, weapon: SMG }
 }
 
-// Where he stands at a cover x, z: behind it, or a few steps beside it on the player's side.
+// Cover positions and hero_x are local to the quarry. The one post inside
+// the mill is a shared objective. Reservations are per team, not per army pair.
+priv fn mill_post(x:f32,z:f32) -> bool {
+    let c=mill_barrier()
+    let dx=x-c.x
+    let dz=z-c.z
+    dx*dx+dz*dz<0.01
+}
 // front: which way his army goes along z.
 @repr(C) pub struct QuarryStand { x: f32, z: f32, hero_x: f32, front: f32 }
 priv const MAN_STEP: f32 = 2.95
 @export("grid_quarry_post")
 pub fn quarry_post(man: QuarryMan, s: QuarryStand) -> QuarryScout {
+    if mill_post(s.x,s.z) {
+        if man.guard && man.opener {
+            return QuarryScout{x:s.x+(if man.out {MAN_STEP} else {1.1f32}),z:s.z-(if man.out {0.55f32} else {0.95f32})}
+        }
+        return if s.front<0.0 {QuarryScout{x:20.55,z:0.62}} else {QuarryScout{x:22.95,z:-3.37}}
+    }
     if man.out { return QuarryScout { x: s.x + (if s.hero_x < s.x { -MAN_STEP } else { MAN_STEP }), z: s.z - 0.55*s.front } }
     // Those who will step out wait at that end already.
     let side = if man.opener { if s.hero_x < s.x { -1.1f32 } else { 1.1f32 } } else if man.id % 2 == 1 { 1.1f32 } else { -1.1f32 }
@@ -40,6 +55,7 @@ pub fn quarry_post(man: QuarryMan, s: QuarryStand) -> QuarryScout {
 // think: seconds until he looks for another cover.
 @repr(C) pub struct QuarryView {
     dt: f32, way: f32, distance: f32, hero_distance: f32, hp: f32, stun: f32, duck: f32, think: f32, shots: i32, foe: bool, at_hero: bool
+    post_x:f32=0.0, post_z:f32=0.0
 }
 @repr(C) pub struct QuarryOrder {
     aim: f32, aim_rate: f32, crouch: f32, crouch_rate: f32, speed: f32, turn: f32, loose: f32, duck: f32, think: f32,
@@ -83,7 +99,9 @@ pub fn quarry_soldier(mut man: QuarryMan, q: QuarryView) -> QuarryOrder {
     let think = q.think
     if man.waiting {
         man.wait += q.dt
-        if struck || (q.foe && q.distance < MAN_WAKES) || q.hero_distance < 4.0 || man.wait > MAN_PATIENCE {
+        let patience=if man.guard {55.0f32} else {MAN_PATIENCE}
+        let near=if man.guard {9.0f32} else {4.0f32}
+        if struck || (q.foe && q.distance < MAN_WAKES) || q.hero_distance < near || man.wait > patience {
             man.waiting = false
             man.shots = q.shots
             think = 9.0
@@ -101,10 +119,16 @@ pub fn quarry_soldier(mut man: QuarryMan, q: QuarryView) -> QuarryOrder {
     let down = duck > 0.0 || man.alarm > 0.0
     // Out into the open to fire, back behind the bags after a burst or a hit.
     if man.opener { man.out = !down && man.lost <= 1.2 && q.at_hero && q.distance < 20.0 && (man.out || q.foe) }
+    if man.guard && man.opener && !down && q.hero_distance<10.0 {man.out=true}
     // The first rounds go wide, the longer he sees his man the closer they fall.
     let hasty = if q.at_hero { mix(0.060, 0.022, smooth(1.2, 4.0, man.clock)) } else { 0.013f32 }
     // Two bursts from one place give it away; who steps out and back stays for four.
-    let leave = there && q.shots - man.shots >= (if man.opener { 16i32 } else { 8i32 }) && !down
+    // A regular sent to the mill needs time on site AFTER the walk. The
+    // obstruction watchdog may still cancel a route. Don't abandon the
+    // lane because of shots fired on the way there.
+    let assigned=mill_post(q.post_x,q.post_z) && !man.opener
+    if assigned && !there {think=maxf(think,10.0)}
+    let leave = !assigned && there && q.shots - man.shots >= (if man.opener { 16i32 } else { 8i32 }) && !down
     if leave {
         man.shots = q.shots
         man.opener = false
@@ -120,8 +144,18 @@ pub fn quarry_soldier(mut man: QuarryMan, q: QuarryView) -> QuarryOrder {
         think: think, engage: engage, shoot: engage && !down && man.clock > ready
     }
 }
+test "a long approach does not spend the mill guard's time on station" {
+    let man=quarry_man(4,false)
+    let c=mill_barrier()
+    let q=QuarryView{dt:0.1,way:3.0,distance:11.0,hero_distance:15.0,hp:1.0,stun:0.0,duck:0.0,think:0.1,shots:11,foe:false,at_hero:false,post_x:c.x,post_z:c.z}
+    q.think=quarry_soldier(mut man,q).think
+    assert q.think>=9.0
+    q.way=0.15
+    q.think-=0.1
+    assert quarry_soldier(mut man,q).think==q.think
+}
 test "the man at the sandbags keeps down, steps out, takes aim and only then fires" {
-    let man = quarry_opening(7).man
+    let man = quarry_opening(7,QUARRY_AMBUSH).man
     let q = QuarryView { dt: 0.05, way: 0.1, distance: 14.0, hero_distance: 14.0, hp: 1.0, stun: 0.0, duck: 0.0, think: 0.1, shots: 0, foe: true, at_hero: true }
     let stand = QuarryStand { x: 8.0, z: 30.0, hero_x: 5.0, front: 1.0 }
     for k in 0i32..60i32 {
@@ -234,7 +268,23 @@ pub fn quarry_pace(speed: f32, vx: f32, vz: f32, dx: f32, dz: f32) -> f32 needs 
 
 // What speaks against a cover at x, z (metres from the player, who looks along lx, lz).
 // His own side keeps out of his line of fire, the enemy neither lands on his feet nor stays away.
-@export("grid_quarry_choice")
+@export("grid_quarry_assignment")
+pub fn quarry_assignment(team:i32,x:f32,z:f32,lx:f32,lz:f32,cx:f32,cz:f32) -> f32 {
+    if mill_post(cx,cz) {return -53.0}
+    quarry_choice(team,x,z,lx,lz)
+}
+test "both teams can take distinct places inside the marked lane, clear of the stacked crates" {
+    let c=quarry_cover(MILL_GUARD)
+    let p=QuarryPoint{}
+    for front in [-1.0f32,1.0] {
+        let team=if front<0.0 {1i32} else {2i32}
+        let spot=quarry_post(quarry_man(team,false),QuarryStand{x:c.x,z:c.z,hero_x:5.0,front})
+        assert !quarry_blocked(spot.x,spot.z,0.42)
+        assert quarry_assignment(team,0.0,-6.0,0.0,-1.0,c.x,c.z)< -40.0
+        quarry_presence(mut p,spot.x,0.0,spot.z,team)
+    }
+    assert quarry_claim(mut p,0.016)==0 && p.contested
+}
 pub fn quarry_choice(team: i32, x: f32, z: f32, lx: f32, lz: f32) -> f32 {
     let along = x*lx + z*lz
     let across = z*lx - x*lz
@@ -297,7 +347,7 @@ test "the probe leaves friends and fallen men alone, and a walk is no fight" {
 }
 
 // known: he has fought and lost sight of his man, from then on he is quicker.
-@repr(C) pub struct QuarryRun { mark: i32, aimed: f32, calm: f32, fought: bool, known: bool }
+@repr(C) pub struct QuarryRun { mark: i32, aimed: f32, calm: f32, fought: bool, known: bool, held:f32=0.0 }
 @export("grid_quarry_run")
 pub fn quarry_run() -> QuarryRun { QuarryRun { mark: 0, aimed: 0.0, calm: 0.0, fought: false, known: false } }
 
@@ -306,9 +356,14 @@ priv fn fight_mark(i: i32) -> QuarryScout {
     if i == 1 { return QuarryScout { x: 4.8, z: 33.0 } }
     if i == 2 { return QuarryScout { x: 4.6, z: 27.0 } }
     if i == 3 { return QuarryScout { x: 6.4, z: 23.4 } }
-    QuarryScout { x: 10.2, z: 16.0 }
+    if i == 4 {return QuarryScout { x: 10.2, z: 16.0 }}
+    if i == 5 {return QuarryScout { x: 14.4, z: 9.55 }}
+    if i == 6 {return QuarryScout { x: 21.85, z: 7.68 }}
+    if i == 7 {return QuarryScout { x: 22.0, z: 1.15 }}
+    QuarryScout { x: 22.0, z: -9.0 }
 }
 priv const FIGHT_LAST: i32 = 4
+priv const MILL_LAST: i32 = 8
 // Probe variant: deliberately aim beside the first opponent, then watch the
 // response before bringing the sight back. The game still resolves every shot.
 @export("grid_quarry_pressure_probe")
@@ -325,6 +380,13 @@ pub fn quarry_pressure_probe(mut run:QuarryRun, sample:QuarryProbe) -> QuarryRou
 }
 @export("grid_quarry_fight")
 pub fn quarry_fight(mut run: QuarryRun, q: QuarryProbe) -> QuarryRoute needs { Math } {
+    fight_drive(mut run,q,FIGHT_LAST)
+}
+@export("grid_quarry_push")
+pub fn quarry_push(mut run:QuarryRun, q:QuarryProbe) -> QuarryRoute needs {Math} {
+    fight_drive(mut run,q,MILL_LAST)
+}
+priv fn fight_drive(mut run:QuarryRun,q:QuarryProbe,last:i32) -> QuarryRoute needs {Math} {
     let yaw = q.yaw
     let pitch = q.pitch
     let fire = false
@@ -333,7 +395,8 @@ pub fn quarry_fight(mut run: QuarryRun, q: QuarryProbe) -> QuarryRoute needs { M
     let go = false
     let most = 3.4*q.dt
     let ease = clamp(9.0*q.dt, 0.0, 1.0)
-    if q.seen && !q.loading && q.mag > 0 {
+    let close=last!=MILL_LAST || run.mark<5 || q.ex*q.ex+q.ez*q.ez<400.0
+    if close && q.seen && !q.loading && q.mag > 0 {
         // As a player does: sees him over the gun, brings up the sight, settles, fires.
         run.fought = true
         run.calm = 0.0
@@ -358,17 +421,22 @@ pub fn quarry_fight(mut run: QuarryRun, q: QuarryProbe) -> QuarryRoute needs { M
         run.calm += q.dt
         // The magazine once he has looked whether anybody else is there.
         if run.fought && run.calm > 0.3 { run.known = true }
-        if run.fought && !q.loading && run.calm > 1.7 && q.mag < 30 { reload = true }
+        // After the opening drill, don't stop under an exposed doorway
+        // just to replace one or two rounds. This is only the test driver.
+        let top_up=if last==MILL_LAST && run.mark>=3 {25i32} else {30i32}
+        if run.fought && !q.loading && run.calm > 1.7 && q.mag < top_up { reload = true }
         if q.mag == 0 && !q.loading { reload = true }
         let m = fight_mark(run.mark)
         let dx = m.x - q.x
         let dz = m.z - q.z
         let far = Math.sqrt(dx*dx + dz*dz) + 0.001
-        if far < 0.6 && run.mark < FIGHT_LAST { run.mark += 1 }
+        let hold=last==MILL_LAST && run.mark==7 && far<0.6 && run.held<4.0
+        if hold {run.held+=q.dt}
+        if far < 0.6 && run.mark < last && !hold { run.mark += 1 }
         let c = Math.cos(yaw)
         let s = Math.sin(yaw)
-        let stay = q.t < 1.0 || q.loading || reload || (run.fought && run.calm < 1.8) || (run.mark == FIGHT_LAST && far < 0.6)
-        if !stay {
+        let stay = q.t < 1.0 || q.loading || reload || (run.fought && run.calm < 1.8) || (run.mark == last && far < 0.6)
+        if !stay && !hold {
             let turn = if c*dx + s*dz > 0.0 { (c*dz - s*dx)/far } else { 1.0f32 }
             yaw += clamp(turn*ease*0.5, -0.6*most, 0.6*most)
             go = (c*dx + s*dz)/far > 0.8

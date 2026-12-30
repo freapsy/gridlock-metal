@@ -1411,6 +1411,7 @@ struct Hud {
     const bool armed=gun();
     const float dur=gDash.big.empty()?0:gDash.big.front().dur;
     gridlock_QuarryHud q{};
+    q.point=war.point;
     q.width=ink.W, q.height=ink.H;
     q.hp=hero.hp, q.armour=hero.armor, q.stamina=hero.stamina, q.aim=player.aimW, q.help=helpA, q.dead_for=hero.deadT;
     q.message=gDash.bigT, q.message_for=dur;

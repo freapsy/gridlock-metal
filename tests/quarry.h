@@ -4,7 +4,33 @@
 //   quarrymen   both armies from 3 and 12 metres
 //   quarryfight a new round played with keys and view, nobody spared: the first enemy, the exchange, the magazine
 //   quarryfightclip  the same into the FIFO
+//   quarrymill       through both gates under fire, hold the objective
+//   quarrypatrol     watch both squads without playing the hero
 // Keep readbacks separate from timing, always exercise full-resolution Metal.
+if (only=="quarrypatrol") {
+  quick=true;
+  TestRide::quarryEnter();
+  int visits[3]={}, captured[3]={}, duel=0;
+  for(int tick=0;tick<90*60;tick++) {
+    step(1);
+    const auto &p=war.point;
+    if(p.contested) duel++;
+    if(p.side>0) {
+      visits[p.side]++;
+      if((p.side==1 && p.progress>=1) || (p.side==2 && p.progress<=-1)) captured[p.side]++;
+    }
+    if(tick%600==599) fprintf(stderr,"%.0fs lane ticks %d/%d held %d/%d contested %d reserves %d/%d\n",
+          (tick+1)/60.f,visits[1],visits[2],captured[1],captured[2],duel,war.left[1],war.left[2]);
+    if(tick%600==599) for(const Actor &n:police.a)
+      if(n.on && !n.out && n.spot==int(WarField::covers().size())-1)
+        fprintf(stderr,"  bay runner %d team %d at %.1f %.1f\n",n.id,n.team,n.p.x-WarField::CX,n.p.z-WarField::CZ);
+  }
+  quick=false;
+  war.reset();
+  bool ok=visits[1] && visits[2] && captured[1]+captured[2]>0 && war.point.progress==0 && !war.point.side;
+  fprintf(stderr,"%s both armies enter the bay without the hero and the next round starts neutral\n",ok?"ok":"FAIL");
+  return ok ? 0 : 3;
+}
 if (only=="quarrymen") {
   front.setQuality(3);
   quick=true; TestRide::quarryEnter(); step(20); quick=false;
@@ -38,10 +64,11 @@ if (only=="quarrymen") {
   }
   return 0;
 }
-if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarrywalk" || only=="quarryfight" || only=="quarryfightclip" || only=="quarryblast" || only=="quarryblastclip" || only=="quarrychangeclip" || only=="quarrypressure" || only=="quarrypressureclip") {
+const bool millRun=only=="quarrymill" || only=="quarrymillclip";
+if (millRun || only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarrywalk" || only=="quarryfight" || only=="quarryfightclip" || only=="quarryblast" || only=="quarryblastclip" || only=="quarrychangeclip" || only=="quarrypressure" || only=="quarrypressureclip") {
   const bool pressure=only=="quarrypressure" || only=="quarrypressureclip";
-  const bool fight=pressure || only=="quarryfight" || only=="quarryfightclip";
-  const bool measure=only=="quarrytime", clip=only=="quarryclip" || only=="quarryfightclip" || only=="quarryblastclip" || only=="quarrychangeclip" || only=="quarrypressureclip", walk=clip||only=="quarrywalk", stills=!measure && !clip && !fight;
+  const bool fight=millRun || pressure || only=="quarryfight" || only=="quarryfightclip";
+  const bool measure=only=="quarrytime", clip=only=="quarryclip" || only=="quarryfightclip" || only=="quarryblastclip" || only=="quarrychangeclip" || only=="quarrypressureclip" || only=="quarrymillclip", walk=clip||only=="quarrywalk", stills=!measure && !clip && !fight;
   // The clip goes to a pipe that somebody already reads. Asked first, so that nothing is simulated in vain and nothing ever waits for good.
   struct Pipe { int fd=-1; ~Pipe() { if (fd>=0) close(fd); } } pipe_;
   if (clip) {
@@ -203,11 +230,12 @@ if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarryw
     pic("start");
     float room=1e9f;  // the nearest man before the muzzle as the round begins
     for (const Actor &n : police.a) if (n.on && !n.out && dot(norm(flat(n.p-hero.p)),yawDir(mcam.yaw))>.8f) room=std::min(room,len(flat(n.p-hero.p)));
-    for (int i=0;i<1200;i++) {
+    int entrance=-1,inside=-1,exitAt=-1,duelAt=-1,secured=-1,unoccupied=-1;
+    for (int i=0;i<(millRun ? 2400 : 1200);i++) {
       const float t=i/60.f;
       for (int k=0;k<LAW_N;k++) health[k]=police.a[k].hp, lying[k]=police.a[k].out || police.a[k].rag>=0;
       bool d[K_COUNT]={};
-      duel.keys(t,1/60.f,d,pressure);
+      duel.keys(t,1/60.f,d,pressure,millRun);
       const int see=duel.see;
       const vec3 e=duel.e;
       for (int k : {K_UP,K_AIM,K_FIRE,K_RESET}) hold_(k,d[k]);
@@ -274,8 +302,19 @@ if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarryw
         for (const Actor &n : police.a) if (n.on && !n.out && n.team==2) fprintf(stderr,"  %.0f,%.0f%s",n.p.x-WarField::CX,n.p.z-WarField::CZ,n.foe==Actor::HERO ? "!" : n.rag>=0 ? " down" : "");
         fprintf(stderr,"  <- enemies\n");
       }
-      if (!track.tick()) return 4;
-      if (clip && i%2==0) {
+      if (millRun) {
+        const float x=hero.p.x-WarField::CX,z=hero.p.z-WarField::CZ;
+        if (entrance<0 && z<4 && z>3 && x>20 && x<24) entrance=i,pic("entered");
+        if (entrance>=0 && inside<0 && z< -1 && x>15 && x<27) inside=i,pic("inside");
+        if (inside>=0 && exitAt<0 && z< -6.5f && x>20 && x<24) exitAt=i,pic("outside");
+        if (duelAt<0 && see>=0 && z<10 && len(e)<15) duelAt=i,pic("encounter");
+        if (entrance>=0 && secured<0 && war.point.progress>=1 && war.point.side==1) secured=i,pic("secured");
+        if (secured>=0 && exitAt>=0 && unoccupied<0 && war.point.side==0) unoccupied=i;
+        if (i>=1200 && i%180==0) pic("route");
+      }
+      const bool record=!millRun || i>=1200;
+      if (!track.tick(record)) return 4;
+      if (record && clip && i%2==0) {
         glBindFramebuffer(GL_FRAMEBUFFER,fb);
         glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
         if (!send(pixels)) { fprintf(stderr,"%s: the reader has gone at frame %d\n",only.c_str(),i); return 4; }
@@ -283,6 +322,12 @@ if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarryw
       if (hero.dead) { fprintf(stderr,"%.2fs he falls\n",t); break; }
     }
     pic("end");
+    if (millRun) {
+      check("walked through both mill gates in order",entrance>=0 && inside>entrance && exitAt>inside,
+            fmt("frames %d/%d/%d, nearby opponent %d, mark %d",entrance,inside,exitAt,duelAt,duel.run.mark));
+      check("met resistance, secured the lane then left it",duelAt>=0 && secured>duelAt && unoccupied>secured,
+            fmt("opponent %d captured %d empty %d",duelAt,secured,unoccupied));
+    }
     check("nobody before the muzzle at the start", room>12, fmt("nearest %.1f m",room));
     check("an enemy close by within the first seconds", first>=60 && first<300 && met>=8 && met<=12, fmt("%.1f s, %.1f m",first/60.f,met));
     check("he shows himself in full figure before he fires", whole>=30, fmt("%.2f s",whole/60.f));

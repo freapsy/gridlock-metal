@@ -88,6 +88,9 @@ GLuint meadowSoil() {
 static const bool cabinBench=getenv("GRIDLOCK_CABIN_BENCH") && getenv("GRIDLOCK_WORLDS") &&
     getenv("GRIDLOCK_RIDE") && *getenv("GRIDLOCK_RIDE")=='/';
 static int cabinFrame=-1;
+#ifndef GAME_TEST
+static inline void observeQuarryTick();
+#endif
 struct Game {
   GLuint plotSoil=0;
   int plotSamples=0;
@@ -538,6 +541,9 @@ struct Game {
       acc = plan.steps[0];
       for (int tickIndex = 0; tickIndex < plan.ticks; ++tickIndex) {
         tick(mode == PLAY && !IFone::phone.active());
+#ifndef GAME_TEST
+        observeQuarryTick();
+#endif
         acc = plan.steps[tickIndex + 1];
         frameEdges(in, HitPhase::Reset);
       }
@@ -819,6 +825,9 @@ struct Pacer : gridlock_Display {
 
 #ifndef GAME_TEST
 #include "ride.h"
+static inline void observeQuarryTick() {
+  if(testRide.fight && testRide.stage==1 && !testRide.over) testRide.tally.observe();
+}
 // ---- Cocoa, spoken through the Objective-C runtime --------------------------
 template <class Ret, class... A>
 static Ret msg(id o, const char *s, A... a) {

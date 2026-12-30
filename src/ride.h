@@ -66,7 +66,7 @@ struct TestRide {
     gridlock_QuarryRun run = bloodCall<grid_quarry_run>();
     int see = -1;  // the enemy he goes for
     vec3 e{};      // from the eye to what shows of him
-    void keys(float t, float dt, bool (&d)[K_COUNT], bool pressure=false) {
+    void keys(float t, float dt, bool (&d)[K_COUNT], bool pressure=false, bool mill=false) {
       const int foe = see;
       float best = bloodCall<grid_quarry_prey>(0, false, 0.f, false);
       see = -1, e = {};
@@ -89,33 +89,31 @@ struct TestRide {
         }
       const gridlock_QuarryProbe q{t, dt, hero.p.x - WarField::CX, hero.p.z - WarField::CZ, mcam.yaw, mcam.pitch, e.x, e.y, e.z, way.x, way.y, way.z,
                                    fps.mag[WP_SMG], see >= 0, friendly, fps.reloadT > 0};
-      const auto o = pressure ? bloodCall<grid_quarry_pressure_probe>(&run,&q) : bloodCall<grid_quarry_fight>(&run, &q);
+      const auto o = mill ? bloodCall<grid_quarry_push>(&run,&q) :
+                     pressure ? bloodCall<grid_quarry_pressure_probe>(&run,&q) : bloodCall<grid_quarry_fight>(&run, &q);
       mcam.yaw = o.yaw, mcam.pitch = o.pitch;
       d[K_UP] = o.forward, d[K_AIM] = o.aim, d[K_FIRE] = o.fire, d[K_RESET] = o.reload;
     }
   };
-  // What happened in the picture before this one, from the events of the game. A picture with more than two ticks has lost some: they are counted.
+  // Sample each simulation tick once. A slow picture can contain more
+  // ticks than the two event lists kept by the game.
   struct Tally {
     gridlock_QuarryProof q{};
     double since = 0;
-    int lost = 0;
+    int lost = 0, sampled = 0;
     float firstAt = 0;
     bool busy = false;
     int struck[LAW_N] = {}, fell[LAW_N] = {};
-    void look(const Duel &duel, float t) {
-      const int ticks = int(lround((gTime - since) / DT));
-      since = gTime;
-      lost += ticks > 2;
-      for (auto *l : {&gEvents.last, &gEvents.now})
-        if (ticks > (l == &gEvents.last ? 1 : 0))
-          for (const Event &v : *l) {
-            if (v.type == EV_SHOT && v.by == DR_PLAYER) q.shots++;
-            if (v.type == EV_PED_HIT && v.by == DR_PLAYER && v.who >= NPC_N && v.who < NPC_N+LAW_N) {
-              const int k = v.who - NPC_N;
-              if (police.a[k].team == 2) struck[k] = police.a[k].id, q.hits++;
-            }
-            if (v.type == EV_SHOT && v.by == DR_GANG && v.who >= NPC_N && v.who < NPC_N+LAW_N && police.a[v.who - NPC_N].team == 2 && police.a[v.who - NPC_N].foe == Actor::HERO) q.answered++;
-          }
+    void observe() {
+      sampled++;
+      for (const Event &v : gEvents.now) {
+        if (v.type == EV_SHOT && v.by == DR_PLAYER) q.shots++;
+        if (v.type == EV_PED_HIT && v.by == DR_PLAYER && v.who >= NPC_N && v.who < NPC_N+LAW_N) {
+          const int k = v.who - NPC_N;
+          if (police.a[k].team == 2) struck[k] = police.a[k].id, q.hits++;
+        }
+        if (v.type == EV_SHOT && v.by == DR_GANG && v.who >= NPC_N && v.who < NPC_N+LAW_N && police.a[v.who - NPC_N].team == 2 && police.a[v.who - NPC_N].foe == Actor::HERO) q.answered++;
+      }
       // A wounded soldier may fall after the hit tick and later stand up.
       // Count the transition once per identity, never a replacement in that slot.
       for (int k = 0; k < LAW_N; ++k) {
@@ -125,6 +123,12 @@ struct TestRide {
       }
       if (fps.reloadT > 0 && !busy) q.reloads++;
       busy = fps.reloadT > 0;
+    }
+    void look(const Duel &duel, float t) {
+      const int ticks = int(lround((gTime - since) / DT));
+      since = gTime;
+      lost += ticks != sampled;
+      sampled = 0;
       if (q.met <= 0 && duel.see >= 0) q.met = len(duel.e), firstAt = t;
     }
   };
@@ -134,14 +138,16 @@ struct TestRide {
     d[K_THROW]=q.toss; d[K_UP]=q.walk;
   }
   const bool blast = quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "blast");
-  const bool fight = quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "fight");
+  bool secured=false;
+  const bool mill = quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "mill");
+  const bool fight = mill || (quarry && !strcmp(getenv("GRIDLOCK_QUARRY_RIDE"), "fight"));
   Duel duel;
   Tally tally;
   std::vector<uint8_t> facing;  // an enemy was in sight in that picture
   void step(double now, float work, bool seen, int pw, int ph, Input &in, Held &held) {
     if(quarry) {
       w=pw; h=ph;
-      // No screen readback or disk IO inside the 20-second interval.
+      // No screen readback or disk IO inside the timed interval.
       if(stage<0) {
         front.leave(); game.mode=Game::PLAY;
         quarryEnter();
@@ -161,14 +167,15 @@ struct TestRide {
         cabinTrace.push_back({1000.*(now-last),work,R.gpuMs});
         facing.push_back(duel.see>=0);
         if(fight) tally.look(duel,float(p));
+        if(mill && war.point.progress>=1 && war.point.side==1 && hero.p.z-WarField::CZ<3.8f) secured=true;
       }
       last=now;
       bool d[K_COUNT]={};
-      if(fight && stage==1) duel.keys(float(p),dt,d);
+      if(fight && stage==1) duel.keys(float(p),dt,d,false,mill);
       else if(blast) blastKeys(float(p),d);
       else quarryKeys(float(p),d);
       held.pad(d,in);
-      if(p>trial().run) {
+      if(p>trial().run*(mill?2:1)) {
         FILE *f=fopen((std::string(on)+"/frames.csv").c_str(),"w");
         if(!f) abort();
         fprintf(f,"frame,ms,cpu,gpu,foe\n");
@@ -177,6 +184,7 @@ struct TestRide {
         fclose(f);
         if(blast) fprintf(stderr,"Quarry blast %s: %d loose, %d moving, %d left, health %.2f\n",war.wall.loose && !war.wall.moving && hero.p.z-WarField::CZ<31 && !hero.dead?"ok":"FAIL",war.wall.loose,war.wall.moving,hero.nades,hero.hp);
         const auto &q=tally.q;
+        if(mill) fprintf(stderr,"Quarry mill %s: mark %d end %.2f %.2f held %d\n",secured && !hero.dead && duel.run.mark==8 && hero.p.z-WarField::CZ< -6.5f ? "ok" : "FAIL",duel.run.mark,hero.p.x-WarField::CX,hero.p.z-WarField::CZ,int(secured));
         if(fight) fprintf(stderr,"Quarry fight %s: enemy at %.1f s in %.1f m, %d shots, %d hits, %d fallen, %d shots at him, %d reloads, health %.2f armour %.2f, %d pictures with lost events\n",
           bloodCall<grid_quarry_fought>(&q) && !hero.dead && !tally.lost ? "ok" : "FAIL",tally.firstAt,q.met,q.shots,q.hits,q.falls,q.answered,q.reloads,hero.hp,hero.armor,tally.lost);
         fprintf(stderr,"Quarry render %dx%d in %dx%d grade %d infantry %d samples %d hidden %zu end %.2f %.2f\n",

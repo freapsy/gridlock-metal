@@ -227,11 +227,93 @@ priv fn mill_hall(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng) needs {G
         }
     }
 }
+// The outline of the contested truck lane is part of the building. A dusty
+// expansion joint and paired wheel tracks break up the concrete between doors.
+priv fn mill_lane(mut m:Builder,mut out:[Command]) needs {Geometry} {
+    let steel=pit_iron(0x46525au32)
+    let soot=pit_iron(0x272627u32)
+    let paint=finish(0xde9b32u32,0,0.91,0.0,0.0)
+    let seed=gridlock.rng_seed(2504u32)
+    for i in 0i32..4i32 {
+        let x=16.5+3.0*i.to_f32()
+        for j in 0i32..4i32 {
+            m.st=c_tint(finish(0x827b70u32,0,1.0,0.0,0.0),draw(mut seed,0.93,1.04,false))
+            mb_box(mut m,mut out,v(x,-0.032,-4.75+2.5*j.to_f32()),v(1.495,0.044,1.245),0)
+        }
+    }
+    for s in [-1.0f32,1.0] {
+        let x=22.0+s*2.0
+        let z= -1.0+4.8*s
+        for k in 0i32..15i32 {
+            let t= -5.48+0.64*k.to_f32()
+            m.st=c_tint(paint,draw(mut seed,0.69,1.0,false))
+            mb_box(mut m,mut out,v(x,0.016,t),v(0.066,0.004,draw(mut seed,0.264,0.32,false)),0)
+            if k%3==0 {
+                pit_bar(mut m,mut out,v(x-s*0.12,0.02,t),v(x-s*0.38,0.02,t+0.24),0.065,0.004)
+            }
+            for h in [-0.11f32,0.11] {
+                m.st=finish(0x69655du32,0,0.97,0.0,0.0)
+                mb_box(mut m,mut out,v(22.0+1.12*s+h+0.018*t,0.014,t),v(0.082,0.002,draw(mut seed,0.14,0.32,false)),0)
+            }
+        }
+        for j in 0i32..8i32 {
+            m.st=paint
+            mb_box(mut m,mut out,v(20.25+0.5*j.to_f32(),0.016,z),v(0.16,0.004,0.067),0)
+        }
+        // Dark roller guides and scuffed warning stripes. Leave the full
+        // four-metre doorway free so the collision and picture agree.
+        for u in [-1.0f32,1.0] {
+            let edge=22.0+2.105*u
+            m.st=soot
+            mb_box(mut m,mut out,v(edge,1.9,z),v(0.098,1.92,0.085),0)
+            for j in 0i32..6i32 {
+                let y=0.15+0.255*j.to_f32()
+                m.st=paint
+                pit_bar(mut m,mut out,v(edge-0.085*u,y,z-0.091*s),v(edge+0.085*u,y+0.145,z-0.091*s),0.009,0.054)
+            }
+            m.st=steel
+            mb_box(mut m,mut out,v(edge,0.095,z),v(0.1,0.09,0.116),0)
+        }
+        m.st=steel
+        mb_box(mut m,mut out,v(22.0,3.8,z),v(2.29,0.172,0.15),0)
+        for j in 0i32..3i32 {
+            m.st=soot
+            mb_box(mut m,mut out,v(22.0,3.7+0.093*j.to_f32(),z-0.16*s),v(2.06,0.01,0.012),0)
+        }
+        let line=22.0+s*2.84
+        pit_pipe(mut m,mut out,v(line,3.35,-5.81),v(line,3.35,3.81),0.142,3.2,if s<0.0 {mill_paint()} else {steel},soot)
+        m.st=soot
+        for t in [-4.58f32,-1.03,2.84] {
+            mb_box(mut m,mut out,v(line,3.59,t),v(0.046,0.21,0.046),0)
+            if t<2.8 {pit_cable(mut m,mut out,v(line,3.4,t),v(line,3.37,if t< -2.0 {-1.03f32} else {2.84f32}),0.47,0.021)}
+        }
+    }
+    // Oxide primer below the cable trays, switch cabinets and risers.
+    for s in [-1.0f32,1.0] {
+        let z= -1.0+4.76*s
+        for x in [17.12f32,25.45] {
+            m.st=mill_paint()
+            mb_box(mut m,mut out,v(x,1.72,z),v(if x<20.0 {1.76f32} else {1.15f32},0.12,0.089),0)
+        }
+        for x in [16.04f32,16.33,25.79] {
+            pit_pipe(mut m,mut out,v(x,0.0,z-s*0.24),v(x,3.92,z-s*0.24),0.095,2.1,steel,soot)
+        }
+        m.st=steel
+        mb_box(mut m,mut out,v(18.17,2.08,z-s*0.215),v(0.49,0.72,0.135),0)
+        for j in 0i32..6i32 {
+            m.st=soot
+            mb_box(mut m,mut out,v(18.17,2.23+0.06*j.to_f32(),z-s*0.36),v(0.31,0.014,0.016),0)
+        }
+        m.st=paint
+        mb_box(mut m,mut out,v(18.14,1.9,z-s*0.36),v(0.146,0.076,0.012),0)
+    }
+}
 priv fn pit_mill(mut m:Builder,mut out:[Command],mut rng:gridlock.Rng,part:i32) needs {Geometry} {
     if part==42 {
         mill_hall(mut m,mut out,mut rng)
         for i in 7i32..9i32 {mill_stack(mut m,mut out,mut rng,i)}
         for i in 11i32..15i32 {mill_stock(mut m,mut out,i)}
+        mill_lane(mut m,mut out)
     } else {
         mill_bridge(mut m,mut out)
         mill_stock(mut m,mut out,15)
