@@ -1,0 +1,122 @@
+namespace gridlock
+
+// Weapon space: +x forward, +y up, +z right. The renderer supplies the
+// three fitted grips. Their indices are rest, magazine and charging handle.
+@repr(C) pub struct QuarryChange {
+    pose: WeaponPose, offset: DynamicsVec, arc: DynamicsVec,
+    start: i32, end: i32, amount: f32, bolt: f32, slide: f32, incoming: bool
+}
+
+priv fn change_hand(mut o: QuarryChange, a:i32, b:i32, u:f32, x:f32, y:f32, z:f32) {
+    o.start=a
+    o.end=b
+    o.amount=u
+    o.arc=dyn_mul(pose_vec(x,y,z),4.0*u*(1.0-u))
+}
+
+// Keep the event clock of the playing weapon, including a partial swap.
+// The weapon and both wrists move relative to the view, never the camera.
+@export("grid_quarry_change")
+pub fn quarry_change(s:ViewStance, k:PoseInput, c:CyclePose) -> QuarryChange needs { Math } {
+    let t=c.phase
+    let pistol=k.weapon==PISTOL
+    let zero=pose_vec(0.0,0.0,0.0)
+    let base=k.clone()
+    base.reloading=false
+    base.seat=0.0
+    let p=weapon_pose(s,base)
+    let o=QuarryChange {pose:p.clone(),offset:zero,arc:zero,start:1,end:1,amount:0.0,bolt:0.0,slide:c.back,incoming:false}
+    let seat=pose_ring(t,MAG_SEATED,k.duration)
+    let close=if k.dry {pose_ring(t,if pistol {SLIDE_RETURN} else {MAG_RETURN},k.duration)} else {0.0f32}
+    let up=c.lower
+    let click=cycle_pulse(t,0.563,MAG_SEATED,MAG_SEATED,0.67)
+    if pistol {
+        // Show the left side, flick the spent magazine clear, bring the
+        // well to the palm. The support hand stays below the slide.
+        let flick=cycle_pulse(t,0.116,0.204,0.212,0.30)
+        let present=cycle_pulse(t,0.188,0.286,0.49,0.655)
+        let turn=smooth(0.592,0.762,t)*up
+        let recover=cycle_pulse(t,0.780,0.866,0.895,1.0)
+        p.yaw += -0.733*up+0.46*flick-0.119*present+0.54*turn
+        p.roll += -0.27*up+0.28*flick+0.19*present-0.46*turn+0.10*seat
+        p.pitch += -0.035*up+0.25*flick-0.044*present+0.073*turn-0.145*recover+0.085*seat-0.065*close
+        p.at=dyn_add(p.at,pose_vec(-0.030*up-0.015*present+0.015*turn,
+            0.003*up+0.021*flick+0.025*present+0.015*click-0.013*recover,0.084*up+0.028*flick-0.009*present-0.015*turn))
+        if k.dry {o.slide=smooth(SLIDE_RETURN,0.776,t)}
+        if t<0.33 {
+            change_hand(mut o,0,1,smooth(0.002,0.267,t),-0.04,-0.047,-0.075)
+        } else if t>0.612 {
+            change_hand(mut o,1,0,smooth(0.612,0.976,t),-0.021,-0.031,-0.118)
+        }
+    } else {
+        // Long gun: take the weight into the shoulder, roll the well out
+        // to the left, hit the seat. A loaded chamber needs no bolt work.
+        let pull=cycle_pulse(t,0.018,0.151,0.17,0.305)
+        let lift=cycle_pulse(t,0.290,0.445,0.52,0.667)
+        let slap=if k.dry {cycle_pulse(t,0.64,0.786,0.81,0.94)} else {0.0f32}
+        p.pitch += -0.115*up+0.072*pull+0.131*lift+0.060*seat-0.066*close
+        p.yaw += -0.218*up+0.068*pull-0.037*lift-0.055*slap
+        p.roll += -0.17*up-0.15*pull+0.25*lift-0.40*slap-0.062*seat
+        p.at=dyn_add(p.at,pose_vec(-0.026*up-0.036*pull-0.014*seat-0.038*slap,
+            -0.004*up+0.032*lift+0.016*click-0.014*slap,0.005*up+0.012*pull-0.017*lift))
+        if k.dry {o.bolt=cycle_pulse(t,0.082,0.155,0.825,MAG_RETURN)}
+        if k.dry && t<0.161 {
+            change_hand(mut o,0,2,smooth(0.0,0.081,t),0.015,0.006,-0.036)
+        } else if t<0.31 {
+            if k.dry {change_hand(mut o,2,1,smooth(0.161,0.308,t),0.0,-0.021,-0.095)}
+            else {change_hand(mut o,0,1,smooth(0.025,0.272,t),0.01,-0.036,-0.073)}
+        } else if t>0.616 {
+            if !k.dry {change_hand(mut o,1,0,smooth(0.616,0.937,t),0.020,-0.023,-0.056)}
+            else if t<0.825 {change_hand(mut o,1,2,smooth(0.616,0.815,t),0.015,0.056,-0.115)}
+            else {change_hand(mut o,2,0,smooth(0.825,0.986,t),0.018,-0.005,-0.051)}
+        }
+    }
+    let pick=if pistol {0.33f32} else {0.31f32}
+    // Keep an identical frame for the replacement and its hand, even
+    // while the empty magazine is falling separately.
+    let fetch=if t<pick {1.0f32} else {smooth(if pistol {0.405} else {0.435},pick,t)}
+    let guide=if pistol {0.13f32} else {0.14f32}
+    let line=if pistol {pose_vec(-0.247,-0.969,0.0)} else {pose_vec(0.16,-0.98,0.0)}
+    let reach=if pistol {pose_vec(-0.095,-0.20,-0.099)} else {pose_vec(-0.077,-0.196,-0.142)}
+    let approach=guide*(0.78*smooth(0.556,0.432,t)+0.22*smooth(MAG_SEATED,0.555,t))
+    o.offset=dyn_add(dyn_mul(reach,fetch),dyn_mul(line,approach))
+    o.incoming=t>=pick
+    o.pose=p
+    o
+}
+
+test "infantry reloads carry the replacement in one hand until the click and finish in the fitted grip" {
+    provide { Math } {
+        let z=pose_vec(0.0,0.0,0.0)
+        for n in 0i32..4i32 {
+            let gun=if n<2 {PISTOL} else {SMG}
+            let dry=n%2==0
+            let d=reload(gun,90,if dry {0} else {3},0.0)
+            let old_yaw=0.0f32
+            let old_height=0.0f32
+            for i in 0i32..401i32 {
+                let t=i.to_f32()/400.0
+                let c=weapon_cycle(CycleInput {shown:gun,selected:gun,last:gun,dt:0.0,previous:2.0,rest:0.0,rack_previous:0.0,
+                    rack:0.0,load:0.0,reload:maxf(0.00001,d*(1.0-t)),duration:d,changed:false,spent:false,dry:dry,empty_pistol:dry,cooldown:false})
+                let k=PoseInput {weapon:gun,ads:0.0,bob:0.0,stride:0.0,wall:0.0,phase:c.phase,lower:c.lower,seat:c.seat,
+                    slide:0.0,lever:0.0,duration:d,reloading:true,dry:dry,bodycam:false,sway:z,push:z,turn:z}
+                let a=quarry_change(pose_idle(),k,c)
+                assert a.start>=0 && a.start<3 && a.end>=0 && a.end<3 && a.amount>=0.0 && a.amount<=1.0
+                if i>0 {
+                    assert dyn_abs(a.pose.yaw-old_yaw)<0.048 && dyn_abs(a.pose.at.y-old_height)<0.008
+                }
+                old_yaw=a.pose.yaw
+                old_height=a.pose.at.y
+                if !dry {assert a.bolt==0.0 && a.slide==0.0 && a.start!=2 && a.end!=2}
+                if gun==PISTOL {assert a.start!=2 && a.end!=2}
+                if a.incoming && t<=MAG_SEATED {assert a.start==1 && a.end==1 && a.arc.z==0.0}
+                if t>MAG_SEATED {assert a.offset.y==0.0 && a.offset.z==0.0 && a.offset.x==0.0}
+                if t>0.90 {assert a.bolt==0.0 && a.slide==0.0}
+                if i==400 {
+                    let rest=weapon_pose(pose_idle(),k)
+                    assert a.end==0 && a.amount==1.0 && dyn_abs(a.pose.pitch-rest.pitch)<0.001 && dyn_abs(a.pose.yaw-rest.yaw)<0.001
+                }
+            }
+        }
+    }
+}

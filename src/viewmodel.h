@@ -340,7 +340,9 @@ struct Viewmodel {
     const float rl = cycle.phase;
     const gridlock_PoseInput holding{presented, ads, bob, mcam.stride, fps.wall, rl, cycle.lower, cycle.seat, slide, lever, fps.reloadD,
                                      reloading, fps.dry, bool(fps.bodycam), motion.sway.offset, motion.push.offset, motion.turn.offset};
-    const auto pose = bloodCall<grid_weapon_pose>(&stance, &holding);
+    const bool changing = gloved() && reloading && (pistol || smg);
+    const auto change = changing ? bloodCall<grid_quarry_change>(&stance,&holding,&cycle) : gridlock_QuarryChange{};
+    const auto pose = changing ? change.pose : bloodCall<grid_weapon_pose>(&stance, &holding);
 
     static Mesh m;
     m.clear();
@@ -362,14 +364,15 @@ struct Viewmodel {
       const mat4 action=mTrans(pivot-vec3{.081f*travel,0,0})*
                         mQuat(qaxis({1,0,0},-1.03f*lift))*mTrans(-pivot);
       // what moves on it
-      const float back = cycle.back, cock = cycle.cock, pull = cycle.pull;
+      const float back = changing ? change.slide : cycle.back, cock = changing ? change.bolt : cycle.cock, pull = cycle.pull;
       const bool mag = cycle.magazine;
       const vec3 axis = pistol ? norm(vec3{-.247f, -.969f, 0}) : mg ? vec3{0,-1,0} : norm(vec3{.16f, -.98f, 0});
       const vec3 beltOffset{-.10f,-.26f,-.12f};
       const int count = rifle ? std::min(fps.reserve(WP_RIFLE), Fps::cap(WP_RIFLE)-fps.mag[WP_RIFLE]) : 0;
       const auto contacts = bloodCall<grid_fps_contact>(presented,&cycle,reloading,player.throwing(),count);
       const vec3 payload = __builtin_bit_cast(vec3,contacts.payload);
-      const vec3 mo = rpg ? payload : axis * cycle.along + beltOffset * cycle.fetch;
+      const vec3 fresh = __builtin_bit_cast(vec3,change.offset);
+      const vec3 mo = change.incoming ? fresh : rpg ? payload : axis * cycle.along + beltOffset * cycle.fetch;
       auto put_ = [&](int part, const mat4 &X) { WeaponDetail::place(m, part, X); };
       if (pistol) {
         put_(Bodies::GU_FRAME, G), put_(Bodies::GU_SLIDE, G * mTrans({-.034f * back, 0, 0}));
@@ -522,7 +525,14 @@ struct Viewmodel {
         // The small magazines fall free. The support hand takes the MG
         // box off the receiver before bringing the replacement up.
         const float release = pistol ? .805f : mg ? .86f : .84f;
-        if (rl < (mg ? .16f : pistol ? .33f : .31f)) {
+        if (changing) {
+          taken.w = clip_.g.w + fresh;
+          const Grip grips[] = {left,taken,work};
+          const int shapes[] = {rest,P_CLIP,P_KNOB};
+          Grip reach = mix(grips[change.start],grips[change.end],change.amount);
+          reach.w += __builtin_bit_cast(vec3,change.arc);
+          hold(b,put(G,reach),shapes[change.start],-1,shapes[change.end],change.amount);
+        } else if (rl < (mg ? .16f : pistol ? .33f : .31f)) {
           Grip target = clip_.g;
           if (!mg) target.w += axis*(pistol ? .130f : .140f) + beltOffset;
           const float k = smooth(mg ? 0 : .035f,mg ? .16f : .294f,rl);

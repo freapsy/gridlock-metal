@@ -38,9 +38,9 @@ if (only=="quarrymen") {
   }
   return 0;
 }
-if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarrywalk" || only=="quarryfight" || only=="quarryfightclip" || only=="quarryblast" || only=="quarryblastclip") {
+if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarrywalk" || only=="quarryfight" || only=="quarryfightclip" || only=="quarryblast" || only=="quarryblastclip" || only=="quarrychangeclip") {
   const bool fight=only=="quarryfight" || only=="quarryfightclip";
-  const bool measure=only=="quarrytime", clip=only=="quarryclip" || only=="quarryfightclip" || only=="quarryblastclip", walk=clip||only=="quarrywalk", stills=!measure && !clip && !fight;
+  const bool measure=only=="quarrytime", clip=only=="quarryclip" || only=="quarryfightclip" || only=="quarryblastclip" || only=="quarrychangeclip", walk=clip||only=="quarrywalk", stills=!measure && !clip && !fight;
   // The clip goes to a pipe that somebody already reads. Asked first, so that nothing is simulated in vain and nothing ever waits for good.
   struct Pipe { int fd=-1; ~Pipe() { if (fd>=0) close(fd); } } pipe_;
   if (clip) {
@@ -64,7 +64,62 @@ if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarryw
     }
     return true;
   };
+  // Capture the game's own effects once per simulation tick, independent
+  // of the frame-sampling rate. No microphone or desktop audio.
+  struct ClipTrack {
+    FILE *f=nullptr;
+    ~ClipTrack() { if (f) fclose(f); }
+    bool tick(bool record=true) {
+      if (!f) return true;
+      float l[735]{},r[735]{},stereo[1470];
+      snd.render(l,r,735);
+      if (!record) return true;
+      for (int j=0;j<735;j++) stereo[2*j]=l[j],stereo[2*j+1]=r[j];
+      return fwrite(stereo,sizeof stereo,1,f)==1;
+    }
+  } track;
+  if (clip && getenv("GRIDLOCK_CLIP_AUDIO")) {
+    snd.music=false;
+    track.f=fopen((dir+"/effects.f32").c_str(),"wb");
+    if (!track.f) return 4;
+  }
   front.setQuality(3);
+  if (only=="quarrychangeclip") {
+    quick=true; TestRide::quarryEnter(); step(int(TestRide::trial().warm*60));
+    quick=false; TestRide::quarryEnter();
+    std::vector<uint8_t> pixels(size_t(w)*h*4);
+    if (!track.tick(false)) return 4;
+    auto filmFrame=[&]() {
+      step(1);
+      if (!track.tick()) return false;
+      glBindFramebuffer(GL_FRAMEBUFFER,fb);
+      glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+      return send(pixels);
+    };
+    for (int gun : {WP_SMG, WP_PISTOL}) {
+      game.in.hit[gun==WP_SMG?K_4:K_3]=true;
+      for (int i=0;i<42;i++) if (!filmFrame()) return 4;
+      if (hero.weapon!=gun) return 3;
+      hero.ammo[gun]=90;
+      fps.mag[gun]=1;
+      for (int empty : {1,0}) {
+        for (int i=0;i<22;i++) {
+          hold_(K_FIRE,i==4);
+          if (!filmFrame()) return 4;
+        }
+        if ((fps.mag[gun]==0)!=bool(empty)) return 3;
+        const int before=hero.ammo[gun];
+        if (fps.reloadT<=0) game.in.hit[K_RESET]=true;
+        if (!filmFrame()) return 4;
+        int frames=1;
+        while (fps.reloadT>0 && frames<210) { if (!filmFrame()) return 4; frames++; }
+        fprintf(stderr,"gun %d empty %d frames %d loaded %d ammo %d\n",gun,empty,frames,fps.mag[gun],hero.ammo[gun]);
+        if (frames<60 || fps.mag[gun]!=Fps::cap(gun) || hero.ammo[gun]!=before) return 3;
+        for (int i=0;i<24;i++) if (!filmFrame()) return 4;
+      }
+    }
+    return 0;
+  }
   if (only=="quarryblast" || only=="quarryblastclip") {
     quick=true; TestRide::quarryEnter(); step(int(TestRide::trial().warm*60));
     quick=false; TestRide::quarryEnter();
@@ -81,6 +136,7 @@ if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarryw
       TestRide::blastKeys(i/60.f,d);
       for (int k:{K_UP,K_THROW}) hold_(k,d[k]);
       step(1);
+      if (!track.tick()) return 4;
       if (war.wall.loose && start<0) start=i;
       peak=std::max(peak,war.wall.moving);
       if (i%60==0) fprintf(stderr,"%.1fs pos %.2f %.2f loose %d moving %d stock %d hp %.2f\n",i/60.f,hero.p.x-WarField::CX,hero.p.z-WarField::CZ,war.wall.loose,war.wall.moving,hero.nades,hero.hp);
@@ -175,6 +231,7 @@ if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarryw
         for (const Actor &n : police.a) if (n.on && !n.out && n.team==2) fprintf(stderr,"  %.0f,%.0f%s",n.p.x-WarField::CX,n.p.z-WarField::CZ,n.foe==Actor::HERO ? "!" : n.rag>=0 ? " down" : "");
         fprintf(stderr,"  <- enemies\n");
       }
+      if (!track.tick()) return 4;
       if (clip && i%2==0) {
         glBindFramebuffer(GL_FRAMEBUFFER,fb);
         glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
@@ -243,6 +300,7 @@ if (only=="quarry" || only=="quarrytime" || only=="quarryclip" || only=="quarryw
     auto last=ms();
     step(1);
     times.push_back(ms()-last);
+    if (clip && !track.tick()) return 4;
     leap=std::max(leap,len(flat(hero.p-was)));
     rounds+=std::max(0,mag-fps.mag[WP_SMG]);
     const float x=hero.p.x-WarField::CX, z=hero.p.z-WarField::CZ;
