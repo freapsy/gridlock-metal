@@ -118,6 +118,13 @@ inline void Police::soldier(int k, float dt) {
       }
   }
   const auto &C = WarField::covers();
+  if (pit && gMen[k].id != n.id) gMen[k] = bloodCall<grid_quarry_man>(n.id, false);
+  auto squad = [&](int spot) {  // those of his side with the same cover in mind
+    gridlock_QuarrySquad s{};
+    for (int i = 0; i < LAW_N; i++)
+      if (const Actor &q = a[i]; i != k && q.on && !q.out && q.team == n.team && q.spot == spot) bloodCall<grid_quarry_mate>(&s, &gMen[k], &gMen[i], q.rag >= 0);
+    return s;
+  };
   if ((n.think -= dt) <= 0) {  // on to the next cover, or back from too far forward
     const float mine = (n.p.z - WarField::CZ) * f;
     float best = 1e9f;
@@ -125,9 +132,12 @@ inline void Police::soldier(int k, float dt) {
     for (int i = 0; i < (int)C.size(); i++) {
       if (C[i].kind == 2 || i == n.spot) continue;
       const float z = (C[i].z - WarField::CZ) * f, gain = z - mine;
-      if (z > 38 || gain > 42 || gain < -25) continue;
+      if (pit ? !bloodCall<grid_quarry_reach>(z, gain, C[i].x - WarField::CX, C[i].z - WarField::CZ) : z > 38 || gain > 42 || gain < -25) continue;
       bool taken = false;
-      for (const Actor &q : a) taken |= &q != &n && q.on && !q.out && q.team == n.team && q.spot == i;
+      if (pit) {
+        const auto s = squad(i);
+        taken = bloodCall<grid_quarry_full>(&s, C[i].x - WarField::CX, C[i].z - WarField::CZ);
+      } else for (const Actor &q : a) taken |= &q != &n && q.on && !q.out && q.team == n.team && q.spot == i;
       if (taken) continue;
       float s = fabsf(C[i].x - n.p.x) + fabsf(gain - 20) * .8f + r.r(0, 22);
       if (pit) s += bloodCall<grid_quarry_assignment>(n.team, C[i].x - hero.p.x, C[i].z - hero.p.z, sight.x, sight.z,
@@ -138,9 +148,12 @@ inline void Police::soldier(int k, float dt) {
     n.nearest = 1e9f, n.idle = 0;
     n.think = r.r(7, 15);
     n.duck = 0;
+    if (pit && to >= 0) {
+      const auto s = squad(to);
+      bloodCall<grid_quarry_seat>(&gMen[k], &s);
+    }
   }
   vec3 post = n.p;
-  if (pit && gMen[k].id != n.id) gMen[k] = bloodCall<grid_quarry_man>(n.id, false);
   if (pit && n.spot >= 0) {
     const WarCover &c = C[n.spot];
     const gridlock_QuarryStand stand{c.x-WarField::CX, c.z-WarField::CZ, hero.p.x-WarField::CX, f};
@@ -158,13 +171,18 @@ inline void Police::soldier(int k, float dt) {
   const float d = len(to - n.p);
   bool may = n.foe != -1 && n.stun <= 0 && (!run || d < 22);
   gridlock_QuarryOrder order{};
+  const int seat = gMen[k].seat;
   if (pit) {
     gridlock_QuarryView view{dt, way, d, len(flat(hero.p - n.p)), n.hp, n.stun, n.duck, n.think, n.shots, n.foe != -1, n.foe == Actor::HERO};
-    if(n.spot>=0) view.post_x=C[n.spot].x-WarField::CX, view.post_z=C[n.spot].z-WarField::CZ;
+    if(n.spot>=0) {
+      const auto s=squad(n.spot);
+      view.post_x=C[n.spot].x-WarField::CX, view.post_z=C[n.spot].z-WarField::CZ, view.lane=s.ahead, view.yard=s.yard, view.crowd=s.crowd;
+    }
     order = bloodCall<grid_quarry_soldier>(&gMen[k], &view);
     may = order.engage, n.duck = order.duck, n.think = order.think;
   }
   if (there || way < n.nearest - .5f) n.nearest = way, n.idle = 0;
+  if (pit && gMen[k].seat != seat) n.nearest = 1e9f, n.idle = 0;  // he moves up: look for the way there
   if ((n.idle += dt) > 4 && !there) n.think = 0, n.nearest = 1e9f, n.idle = 0;  // no way through to that one: another cover
   n.duck -= dt;
   n.aim = damp(n.aim, pit ? order.aim : may && n.duck <= 0 ? 1.f : 0.f, pit ? order.aim_rate : 8, dt);

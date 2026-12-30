@@ -1,0 +1,142 @@
+namespace gridlock
+
+// How many of one side go for Mill 02, and from where. Two places each: the striped lane
+// itself, and one behind the cover of the yard from which the lane is supported and refilled.
+pub const SEAT_LANE:i32=0
+pub const SEAT_YARD:i32=1
+
+// Team 1 supports from the ramp behind the strapped packs, team 2 from behind the broken barrier.
+pub fn mill_yard_post(front:f32) -> QuarryScout {
+    if front<0.0 {QuarryScout{x:18.0,z:-9.85}} else {QuarryScout{x:25.3,z:-10.1}}
+}
+
+// The others of his own side with the same cover in mind. lane, yard: taken by a man on his feet.
+// crowd: another is closer to the very place he wants. ahead: the man of the lane is there or nearly.
+@derive(Copy) @repr(C) pub struct QuarrySquad {any:bool=false, lane:bool=false, yard:bool=false, crowd:bool=false, ahead:bool=false}
+priv const LANE_NEAR:f32=12.0
+@export("grid_quarry_mate")
+pub fn quarry_mate(mut s:QuarrySquad,me:QuarryMan,mate:QuarryMan,down:bool) {
+    s.any=true
+    // Who lies wounded cannot hold a place in the mill.
+    if down {return}
+    if mate.seat==SEAT_YARD {s.yard=true} else {
+        s.lane=true
+        if mate.way<LANE_NEAR {s.ahead=true}
+    }
+    if mate.seat==me.seat && (mate.way<me.way || (mate.way==me.way && mate.id<me.id)) {s.crowd=true}
+}
+@export("grid_quarry_full")
+pub fn quarry_full(s:QuarrySquad,cx:f32,cz:f32) -> bool {
+    if mill_post(cx,cz) {s.lane && s.yard} else {s.any}
+}
+@export("grid_quarry_seat")
+pub fn quarry_seat(mut man:QuarryMan,s:QuarrySquad) {
+    man.seat=if s.lane {SEAT_YARD} else {SEAT_LANE}
+    man.settle=0.0
+}
+// z: the cover along the way of his army, gain: metres it brings him forward.
+// Reinforcements start further back than one ordinary leg; they used to stand there without a goal.
+// The run for the mill may begin one row of cover earlier as well.
+@export("grid_quarry_reach")
+pub fn quarry_reach(z:f32,gain:f32,cx:f32,cz:f32) -> bool {
+    z<=38.0 && gain>= -25.0 && gain<=(if z-gain< -112.0 || mill_post(cx,cz) {56.0f32} else {42.0f32})
+}
+test "two standing men of a side share the mill, a wounded one keeps nobody out" {
+    let c=mill_barrier()
+    let me=quarry_man(5,false)
+    let mate=quarry_man(6,false)
+    let s=QuarrySquad{}
+    assert !quarry_full(s,c.x,c.z) && !quarry_full(s,0.0,0.0)
+    quarry_mate(mut s,me,mate,true)
+    assert !quarry_full(s,c.x,c.z) && quarry_full(s,0.0,0.0)
+    quarry_seat(mut me,s)
+    assert me.seat==SEAT_LANE
+    quarry_mate(mut s,me,mate,false)
+    assert !quarry_full(s,c.x,c.z)
+    quarry_seat(mut me,s)
+    assert me.seat==SEAT_YARD
+    quarry_mate(mut s,mate,me,false)
+    assert quarry_full(s,c.x,c.z)
+    // Two for one place, after a wounded man has got up: exactly one gives way.
+    mate.seat=SEAT_YARD
+    me.way=3.0
+    mate.way=1.0
+    let a=QuarrySquad{}
+    let b=QuarrySquad{}
+    quarry_mate(mut a,me,mate,false)
+    quarry_mate(mut b,mate,me,false)
+    assert a.crowd && !b.crowd
+}
+test "whoever arrives behind his own line has a first cover within reach, others keep to short legs" {
+    // The front row of the classic field lies 76 to 85 m out, they arrive 114 to 129 m out.
+    assert quarry_reach(-81.0,46.0,5.0,81.0) && quarry_reach(-81.0,33.0,5.0,81.0) && !quarry_reach(-60.0,69.0,5.0,60.0)
+    assert !quarry_reach(-30.0,46.0,5.0,30.0) && quarry_reach(-30.0,42.0,5.0,30.0) && !quarry_reach(39.0,10.0,5.0,39.0) && !quarry_reach(0.0,-26.0,5.0,0.0)
+    let c=mill_barrier()
+    assert quarry_reach(3.4,54.0,c.x,c.z) && quarry_reach(-3.4,54.0,c.x,c.z) && !quarry_reach(3.4,75.0,c.x,c.z)
+}
+test "the places in the yard are free, behind cover, and look at the way of the other side" {
+    let west=mill_yard_post(-1.0)
+    let east=mill_yard_post(1.0)
+    assert !quarry_blocked(west.x,west.z,0.42) && !quarry_blocked(east.x,east.z,0.42)
+    // Low concrete before the one, packs before the other, no more than an arm's length off.
+    assert quarry_blocked(east.x,east.z+1.0,0.0) && quarry_blocked(west.x,west.z-1.0,0.0)
+    // Neither stands on the road between the gates or in the lane that counts.
+    let p=QuarryPoint{}
+    quarry_presence(mut p,west.x,0.3,west.z,1)
+    quarry_presence(mut p,east.x,0.0,east.z,2)
+    assert !p.blue && !p.red && west.x<20.0 && east.x>24.0
+    // Nothing solid between the two.
+    for k in 0i32..30i32 {
+        let t=k.to_f32()/29.0
+        assert !quarry_blocked(west.x+(east.x-west.x)*t,west.z+(east.z-west.z)*t,0.1)
+    }
+}
+test "only the last stretch into the lane is stormed under fire" {
+    let c=mill_barrier()
+    let man=quarry_man(4,false)
+    let q=QuarryView{dt:0.1,way:10.0,distance:12.0,hero_distance:30.0,hp:1.0,stun:0.0,duck:0.0,think:9.0,shots:0,foe:true,at_hero:false,post_x:c.x,post_z:c.z}
+    let storm=quarry_soldier(mut man,q)
+    assert storm.engage && storm.speed>4.0 && storm.speed<5.4
+    q.way=20.0
+    assert quarry_soldier(mut man,q).speed<3.0
+    q.way=10.0
+    man.seat=SEAT_YARD
+    assert quarry_soldier(mut man,q).speed<3.0
+    // Any other cover: as before.
+    man.seat=SEAT_LANE
+    q.post_x=1.0
+    q.post_z=23.4
+    assert quarry_soldier(mut man,q).speed<3.0
+}
+test "the man in the yard moves up into the lane once it is free, later in a fight, never while he is kept down" {
+    let c=mill_barrier()
+    for front in [-1.0f32,1.0] {
+        let man=quarry_man(4,false)
+        man.seat=SEAT_YARD
+        let q=QuarryView{dt:0.1,way:0.1,distance:30.0,hero_distance:30.0,hp:1.0,stun:0.0,duck:0.0,think:9.0,shots:0,foe:false,at_hero:false,post_x:c.x,post_z:c.z,lane:true}
+        for k in 0i32..60i32 {quarry_soldier(mut man,q)}
+        let stand=QuarryStand{x:c.x,z:c.z,hero_x:5.0,front}
+        assert man.seat==SEAT_YARD && quarry_post(man,stand).z< -9.0
+        q.lane=false
+        q.foe=true
+        q.duck=1.0
+        for k in 0i32..90i32 {quarry_soldier(mut man,q)}
+        assert man.seat==SEAT_YARD
+        q.duck=0.0
+        for k in 0i32..40i32 {quarry_soldier(mut man,q)}
+        assert man.seat==SEAT_YARD
+        let bold=man.clone()
+        for k in 0i32..20i32 {quarry_soldier(mut bold,q)}
+        assert bold.seat==SEAT_LANE
+        q.foe=false
+        q.think=0.05
+        let last=0.0f32
+        for k in 0i32..30i32 {if man.seat==SEAT_YARD {last=quarry_soldier(mut man,q).think}}
+        assert man.seat==SEAT_LANE && last>=10.0 && quarry_post(man,stand).z> -5.0
+        // Another is closer: he takes the yard, or leaves if that is held as well.
+        q.crowd=true
+        assert quarry_soldier(mut man,q).think>0.0 && man.seat==SEAT_YARD
+        q.yard=true
+        assert quarry_soldier(mut man,q).think==0.0
+    }
+}

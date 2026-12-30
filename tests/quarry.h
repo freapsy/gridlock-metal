@@ -6,6 +6,7 @@
 //   quarryfightclip  the same into the FIFO
 //   quarrymill       through both gates under fire, hold the objective
 //   quarrypatrol     watch both squads without playing the hero
+//   quarryrounds     a measuring aid: the same over twelve rounds, added up to compare rules of the squads
 //   quarryclimb      leave the mill, climb the yard stair and engage from above
 //   quarrydrop       a soldier shot from close by, standing and kneeling: his weapon falls from the hands that held it
 //   quarryeast       both open cuts and the sight line blocked by the spoil tip
@@ -38,10 +39,21 @@ if (only=="quarryeast") {
   fprintf(stderr,"ok two open paths and a ridge that blocks sight\n");
   return 0;
 }
-if (only=="quarrypatrol") {
+if (only=="quarrypatrol" || only=="quarryrounds") {
   quick=true;
   TestRide::quarryEnter();
+  // One round says little, a single hit turns it. quarryrounds adds twelve up.
+  const int rounds=only=="quarryrounds" ? 12 : 1;
+  int all[3]={}, allShots[3]={}, allYard[3]={}, allLost[3]={}, allBoth=0, allDuel=0, allTurns=0, fought=0;
+ for(int round=0;round<rounds;round++) {
+  if(round) {
+    war.reset();
+    const auto s=bloodCall<grid_quarry_start>();
+    player.toFoot(War::on(WarField::CX+s.x,WarField::CZ+s.z),s.yaw);
+    hero.dead=false, hero.deadT=0, hero.hp=1, hero.armor=1;
+  }
   int visits[3]={}, captured[3]={}, duel=0;
+  int who[LAW_N]={}, fired[LAW_N]={}, shots[3]={}, yard[3]={}, lost[3]={}, both=0, holder=0, turns=0;
   for(int tick=0;tick<90*60;tick++) {
     step(1);
     const auto &p=war.point;
@@ -50,17 +62,49 @@ if (only=="quarrypatrol") {
       visits[p.side]++;
       if((p.side==1 && p.progress>=1) || (p.side==2 && p.progress<=-1)) captured[p.side]++;
     }
-    if(tick%600==599) fprintf(stderr,"%.0fs lane ticks %d/%d held %d/%d contested %d reserves %d/%d\n",
+    if(const int h=p.progress>=1 ? 1 : p.progress<=-1 ? 2 : holder; h!=holder) holder=h, turns++;
+    const bool tell=rounds==1 && tick%600==599;
+    if(tell) fprintf(stderr,"%.0fs lane ticks %d/%d held %d/%d contested %d reserves %d/%d\n",
           (tick+1)/60.f,visits[1],visits[2],captured[1],captured[2],duel,war.left[1],war.left[2]);
-    if(tick%600==599) for(const Actor &n:police.a)
+    bool here[3]={};
+    for(int k=0;k<LAW_N;k++) {
+      const Actor &n=police.a[k];
+      if(!n.on || n.out || !n.team) continue;
+      if(who[k]!=n.id) who[k]=n.id, fired[k]=n.shots;
+      const float x=n.p.x-WarField::CX, z=n.p.z-WarField::CZ;
+      const bool near_=x>11 && x<32 && z>-16 && z<8;  // Mill 02 and its yard
+      if(near_ && n.rag<0) here[n.team]=true, yard[n.team]+=z<-6.2f;
+      if(near_) shots[n.team]+=n.shots-fired[k];
+      fired[k]=n.shots;
+      lost[n.team]+=n.spot<0;
+    }
+    both+=here[1] && here[2];
+    if(tell) fprintf(stderr,"  mill and yard: both sides %.1fs, in the yard %.1f/%.1fs, shots from there %d/%d, men without a cover %.1f/%.1fs\n",
+          both/60.f,yard[1]/60.f,yard[2]/60.f,shots[1],shots[2],lost[1]/60.f,lost[2]/60.f);
+    if(tell) for(const Actor &n:police.a)
       if(n.on && !n.out && n.spot==int(WarField::covers().size())-1)
         fprintf(stderr,"  bay runner %d team %d at %.1f %.1f\n",n.id,n.team,n.p.x-WarField::CX,n.p.z-WarField::CZ);
+  }
+  for(int t : {1,2}) all[t]+=visits[t], allShots[t]+=shots[t], allYard[t]+=yard[t], allLost[t]+=lost[t];
+  allBoth+=both, allDuel+=duel, allTurns+=turns, fought+=shots[1] && shots[2];
+  if(rounds>1) {
+    fprintf(stderr,"round %d: lane %.1f/%.1fs contested %.1fs captures %d, both near %.1fs, yard %.1f/%.1fs, shots %d/%d, no cover %.1f/%.1fs\n",round+1,
+      visits[1]/60.f,visits[2]/60.f,duel/60.f,turns,both/60.f,yard[1]/60.f,yard[2]/60.f,shots[1],shots[2],lost[1]/60.f,lost[2]/60.f);
+    if(round+1<rounds) continue;
+    fprintf(stderr,"all %d: lane %.1f/%.1fs contested %.1fs captures %d, both near %.1fs, yard %.1f/%.1fs, shots %d/%d, no cover %.1f/%.1fs, rounds with fire from both %d\n",rounds,
+      all[1]/60.f,all[2]/60.f,allDuel/60.f,allTurns,allBoth/60.f,allYard[1]/60.f,allYard[2]/60.f,allShots[1],allShots[2],allLost[1]/60.f,allLost[2]/60.f,fought);
+    quick=false;
+    // The counts are for comparing. These hold in any series: nobody waits without a goal, both sides use the yard, the mill is taken.
+    const bool good=allLost[1]+allLost[2]<rounds*60 && allYard[1] && allYard[2] && allTurns>0;
+    fprintf(stderr,"%s nobody is left without a cover, both sides fight through the yard for the mill\n",good?"ok":"FAIL");
+    return good ? 0 : 3;
   }
   quick=false;
   war.reset();
   bool ok=visits[1] && visits[2] && captured[1]+captured[2]>0 && war.point.progress==0 && !war.point.side;
   fprintf(stderr,"%s both armies enter the bay without the hero and the next round starts neutral\n",ok?"ok":"FAIL");
   return ok ? 0 : 3;
+ }
 }
 if (only=="quarrymen") {
   front.setQuality(3);
