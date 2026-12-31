@@ -5,17 +5,18 @@ Contributions of all sizes are welcome: bug fixes, Metal shader work, new vehicl
 ## Where You Can Help Right Now
 
 - **Blood port**. Write new gameplay rules in [engine/](engine/) using Blood. Keep platform calls, world queries and binding code in [src/](src/). Remove the corresponding native rule when porting it. Generate the C header with the build and add regression tests for the behavior.
+- **Good first task**. In [controls.blood](engine/controls.blood), add a test that tapping `Tab` in a car can't bring back a rifle you used on foot.
 - **Character motion**. Start in [impact_response.blood](engine/impact_response.blood) for the standing or falling decision, [balance_response.blood](engine/balance_response.blood) for the player, replay and step clearance, and [balance.blood](engine/balance.blood) for joint targets. [fall_impact.blood](engine/fall_impact.blood) initializes physics from the observed skeleton. [fall_balance.blood](engine/fall_balance.blood) handles foot placement, knee support and palm contact. Use the `balance`, `response` and `bodies` test groups after changes.
-- **Graphics & Apple Metal (`src/renderer.h`, `src/gfx_metal.mm`):** PBR material detail, wet-street puddle reflections, time-of-day explosion lighting, M1 Air 60 FPS optimization, and optional M3/M4 Ultra effects.
-- **Combat, Weapons & Physics**. 8-sector slow-motion weapon wheel, throwable grenades (on foot & from cars), ragdoll/injury polish, and police AI tactics.
-- **Vehicles & Driving (`src/vehicles.h`, `src/crash.h`, `src/camera.h`):** New vehicles, animated cockpit gauges/needles, engine audio, drift tuning, and soft-body damage improvements.
-- **Open World (`src/city_kit.h`, `src/world.h`, `src/map.h`, `src/cedar_ridge.h`):** Modular walkable buildings (shops, bars, hotel lobby with destructible props), boats & water gameplay, and airport/helicopter/aircraft systems.
-- **Controls & QA (`src/pad.mm`, `src/pad_play.h`, `tests/`):** Controller haptics & GTA-style bindings, real hardware playtesting on M1 Air through M4, and automated regression tests.
+- **Graphics & Apple Metal**. PBR material detail, M1 Air performance and optional M3/M4 Ultra effects in [renderer.h](src/renderer.h) and [gfx_metal.mm](src/gfx_metal.mm).
+- **Combat, Weapons & Physics**. Ragdoll and injury polish, and police AI tactics.
+- **Vehicles & Driving**. New vehicles, drift tuning and soft-body damage improvements in [vehicles.h](src/vehicles.h), [crash.h](src/crash.h), [camera.h](src/camera.h) and [car_dent.blood](engine/car_dent.blood).
+- **Open World**. More [room plans](assets/rooms/) and things to do on the water and in the air. See [city_kit.h](src/city_kit.h), [world.h](src/world.h), [map.h](src/map.h) and [cedar_ridge.h](src/cedar_ridge.h).
+- **Controls & QA**. Test [controller bindings](docs/CONTROLS.md) on real hardware from M1 Air through M4 and add [regression tests](tests/). See [pad.mm](src/pad.mm), [pad_play.h](src/pad_play.h) and [controller.blood](engine/controller.blood).
 
 ## Quick Workflow
 
 1. Fork `freapsy/gridlock-metal` and create a focused feature or bugfix branch.
-2. Use Blood 0.0.23, C++17 and Apple Metal. Preserve `src/` header include order in `gridlock.cpp` intact.
+2. Use Blood 0.0.23, C++17 and Apple Metal. See [Building and testing](docs/BUILDING.md). Keep the existing header include order in `gridlock.cpp`.
 3. Verify your changes before opening a Pull Request (always point `GRIDLOCK_SAVES` to a temporary folder):
 
 ```sh
