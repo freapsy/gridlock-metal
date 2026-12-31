@@ -2,12 +2,14 @@ namespace gridlock
 
 // One short event per actor, also recorded on the replay tape. The two
 // direction cosines are relative to the body at impact, in hundredths.
-// Travel is reserved for a civilian with room to take a real step. Neither
+// Travel is reserved for an actor with room to take a real step. Neither
 // the controlled player nor someone already striding gets root motion.
 @derive(Copy) @repr(C) pub struct BalanceCue {
     start: f32, travel: f32, across: i8, ahead: i8, zone: u8, strength: u8
     // Two overlapping flinches, timed relative to the first impact at 120 Hz.
     last_tick: u8 = 0, last_zone: u8 = 0, prior_tick: u8 = 0, prior_zone: u8 = 0
+    // Torso surface in centimetres, relative to the struck pelvis.
+    offset: i8 = 0, height: i8 = 0, guard: bool = false, pitch: i8 = 0
 }
 
 priv fn balance_transfer(t: f32) -> f32 { smooth(0.055,0.425,t) }
@@ -31,6 +33,7 @@ priv fn balance_flinch(mut b: BalanceFlinch, t: f32, tick: u8, zone: u8) {
     else if zone == 4 { b.shoulder += pulse }
     else if zone == 5 { b.knee -= pulse }
     else if zone == 6 { b.knee += pulse }
+    else if zone == 7 { b.trunk -= pulse }
     else { b.trunk += pulse }
 }
 
@@ -121,7 +124,7 @@ pub fn balance_pose(mut k: PedSkeleton, cue: BalanceCue, now: f32, yaw: f32,
     let arm = cue.zone == 3 || cue.zone == 4
     let leg = cue.zone == 5 || cue.zone == 6
     let side = if arm || leg { if cue.zone == 3 || cue.zone == 5 { -1.0f32 } else { 1.0f32 } }
-               else if across < 0.0 { -1.0f32 } else { 1.0f32 }
+               else { balance_side(cue) }
     let strength = cue.strength.to_f32()*0.01
     let lateral = dyn_abs(across)
     let free = smooth(2.15,0.25,speed)
@@ -133,7 +136,7 @@ pub fn balance_pose(mut k: PedSkeleton, cue: BalanceCue, now: f32, yaw: f32,
     let shift = pose_axes(r,lean*(0.071*catch)+across*0.018*kick,
                           f,ahead*(0.043*catch+0.013*kick))
     shift = dyn_mul(shift,scale*(0.4+0.6*free))
-    shift.y = -scale*(0.010*kick+sink*(if leg { 0.144 } else if arm { 0.068 } else { 0.118 }))*(0.58+0.42*free)
+    shift.y = -scale*(0.010*kick+sink*(if leg { 0.144 } else if arm { 0.068 } else if cue.guard { 0.050 } else { 0.118 }))*(0.58+0.42*free)
     // Load the supporting leg before reaching sideways. On a forward
     // stumble rotate toward the trailing arm as it swings behind the body.
     let counter = if arm || leg { 0.0f32 } else { across*strength*balance_pulse(t,0.023,0.142,0.314) }
@@ -141,26 +144,36 @@ pub fn balance_pose(mut k: PedSkeleton, cue: BalanceCue, now: f32, yaw: f32,
     let stumble = if arm || leg { 0.0f32 } else { smooth(0.35,0.98,ahead) }
     let pitch = (if arm { 0.14 } else if leg { 0.34 } else { 0.26-0.13*lateral+0.23*stumble })*catch + ahead*0.145*kick
     let twist = -side*((if arm { 0.35 } else { 0.102 })*kick+(if arm { 0.20 } else { 0.095-0.51*stumble })*catch)
+    if cue.zone==RAY_CORE.to_u8() {
+        twist-=side*0.35*kick
+        roll+=side*0.16*kick
+    }
     if cue.last_zone != 0 {
         let b = BalanceFlinch {}
         balance_flinch(mut b,t,cue.prior_tick,cue.prior_zone)
         balance_flinch(mut b,t,cue.last_tick,cue.last_zone)
-        twist -= 0.27*b.shoulder
+        twist -= 0.27*b.shoulder+0.37*b.trunk
         roll -= 0.135*b.shoulder + 0.11*b.knee
-        pitch += 0.14*b.trunk + 0.065*dyn_abs(b.knee)
-        shift.y -= scale*(0.059*dyn_abs(b.knee)+0.018*b.trunk)
+        pitch += 0.14*dyn_abs(b.trunk) + 0.065*dyn_abs(b.knee)
+        shift.y -= scale*(0.059*dyn_abs(b.knee)+0.018*dyn_abs(b.trunk))
     }
     k.j[0] = dyn_add(base.j[0],shift)
     let trunk = turn_mul(turn_about(up,twist),turn_mul(turn_about(f,roll),turn_about(r,-pitch)))
     let glance = if arm { -side*0.82*strength*balance_pulse(t,0.012,0.192,0.52) } else { side*0.39*stumble*catch }
-    let head = turn_mul(turn_about(up,glance),
+    let delayed = BalanceFlinch {}
+    if cue.last_zone != 0 {
+        balance_flinch(mut delayed,t-0.055,cue.prior_tick,cue.prior_zone)
+        balance_flinch(mut delayed,t-0.055,cue.last_tick,cue.last_zone)
+    }
+    let turn = -side*0.40*strength*balance_pulse(t,0.048,0.15,0.41)-0.25*(delayed.trunk+delayed.shoulder)
+    let head = turn_mul(turn_about(up,glance+turn),
                         turn_mul(turn_about(f,roll*0.52),turn_about(r,-0.5*pitch-0.14*kick)))
     k.j[1] = dyn_add(k.j[0],turn_apply(trunk,dyn_sub(base.j[1],base.j[0])))
     k.j[2] = dyn_add(k.j[1],turn_apply(trunk,dyn_sub(base.j[2],base.j[1])))
     for j in 3u64..5u64 {
         k.j[j] = dyn_add(k.j[j-1],turn_apply(head,dyn_sub(base.j[j],base.j[j-1])))
     }
-    let lead = if leg { -side } else if across < 0.0 { -1.0f32 } else { 1.0f32 }
+    let lead = if cue.guard && ahead < -0.5 { -1.0f32 } else if leg { -side } else if across < 0.0 { -1.0f32 } else { 1.0f32 }
     for q in 0u64..2u64 {
         let sign = if q == 0 { -1.0f32 } else { 1.0f32 }
         let h = 5u64+q*3
@@ -173,14 +186,30 @@ pub fn balance_pose(mut k: PedSkeleton, cue: BalanceCue, now: f32, yaw: f32,
             k.j[h] = dyn_add(k.j[1],turn_apply(trunk,dyn_sub(base.j[h],base.j[1])))
             balance_arm(mut k,base,q,f,r,side,arm,leg,lateral,stumble,0.88*catch+0.12*kick,0.81*follow+0.19*catch)
         }
+        if !held && cue.zone == 1 && sign*side > 0.0 && cue.height > 0 {
+            let press = smooth(0.07,0.26,t)*smooth(0.85,0.52,t)
+            let target = pose_offset(k.j[0],turn_apply(trunk,r),cue.offset.to_f32()*0.01)
+            target = pose_offset(target,turn_apply(trunk,f),0.17*scale)
+            target = pose_offset(target,turn_apply(trunk,up),cue.height.to_f32()*0.01)
+            let palm = dyn_sub(k.j[21+q],k.j[h+2])
+            let pole = dyn_sub(k.j[h+1],k.j[h])
+            k.j[h+2] = pose_mix(k.j[h+2],target,press)
+            footing_knee(mut k,h,contact_length(dyn_sub(base.j[h+1],base.j[h])),
+                         contact_length(dyn_sub(base.j[h+2],base.j[h+1])),
+                         pose_mix(pole,pose_axes(r,sign*0.19,up,-0.28),press))
+            k.j[21+q] = dyn_add(k.j[h+2],pose_mix(palm,dyn_mul(r,-sign*0.09*scale),press))
+        }
         let first = sign*lead > 0.0
-        let lift = if first { 0.045f32 } else { 0.335f32 }
-        let land = if first { 0.247f32 } else { 0.583f32 }
+        let lift = if first { 0.045f32 } else { 0.255f32 }
+        let land = if first { 0.231f32 } else { 0.468f32 }
         let phase = smooth(lift,land,t)
         let swing = 4.0*phase*(1.0-phase)
         let correction = dyn_mul(direction,cue.travel*(phase-balance_transfer(t)))
         // Moving actors already have a swing foot. Preserve that gait.
         if cue.travel > 0.0 {
+            if first && cue.zone==RAY_CORE.to_u8() {
+                correction=pose_offset(correction,r,sign*0.074*scale*strength*phase*smooth(0.79,0.42,t))
+            }
             correction.y = swing*scale*(if first { 0.071 } else { 0.048 })*strength
         } else if first {
             let w = free*strength*(if held { 0.40 } else { 1.0 })
@@ -191,7 +220,7 @@ pub fn balance_pose(mut k: PedSkeleton, cue: BalanceCue, now: f32, yaw: f32,
         }
         let hip = 11u64+3*q
         k.j[hip] = dyn_add(base.j[hip],shift)
-        let heel = if !first && cue.travel > 0.0 { stumble*strength*0.46*balance_pulse(t,0.33,0.41,0.56) } else { 0.0f32 }
+        let heel = if !first && cue.travel > 0.0 { stumble*strength*0.46*balance_pulse(t,0.255,0.35,0.468) } else { 0.0f32 }
         if t < 0.8 { balance_leg(mut k,base,q,f,r,correction,sink+kick*0.28,heel) }
     }
 }

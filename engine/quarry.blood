@@ -151,6 +151,20 @@ pub fn quarry_light(mut sky:SkyMix) needs {Math} {
     let inv=1.0/Math.sqrt(sky_mix_max(0.001,raw.x*raw.x+raw.y*raw.y+raw.z*raw.z))
     sky.s=sky_mix_scale(raw,inv)
     sky.light_dir=sky_mix_lerp(sky.light_dir,sky.s,smooth(0.0,4.0,sky.e))
+    world_palette(mut sky,a)
+    night_shift(mut sky)
+}
+
+// Preserve the local solar path and the meadow's own sky. Only borrow the
+// colour contrast of the quarry in daylight, fading out in mist and rain.
+@export("grid_world_light")
+pub fn world_light(mut sky:SkyMix,meadow:bool) {
+    let strength=if meadow {0.12f32} else {0.23f32}
+    let clear=1.0-clamp(sky.grey*0.68+sky.fog,0.0,1.0)
+    world_palette(mut sky,strength*smooth(3.0,28.0,sky.e)*clear)
+}
+priv fn world_palette(mut sky:SkyMix,a:f32) {
+    if a<=0.0 {return}
     // Keep limestone warm without whitening the far yard. Sky bounce gives
     // the sheltered side of sheet metal and figures a cooler silhouette.
     sky.sun_col=sky_mix_mul(sky.sun_col,sky_mix_rgb(1.0+0.028*a,1.0+0.012*a,1.0+0.031*a))
@@ -167,7 +181,6 @@ pub fn quarry_light(mut sky:SkyMix) needs {Math} {
         sky.c[k]=sky_mix_lerp(v,sky_mix_scale(clean,factor),a)
     }
     sky.ex*=1.0-0.10*a
-    night_shift(mut sky)
 }
 
 // Dry air: the rock face 170 m away keeps its beds. Rain and fog thicken it as everywhere.
@@ -345,4 +358,34 @@ priv fn quarry_scout(team:i32, right:bool) -> QuarryScout {
     if right {return QuarryScout{x:7.1,z:31.05}}
     // Beyond the belt: the second contact, for whoever has passed the first.
     QuarryScout{x:17.9,z:12.05}
+}
+
+// The native terrain uses asphalt as the default for untagged ground.
+// Water keeps its splash. Wood keeps splinters and a distinct sound.
+@export("grid_world_impact")
+pub fn world_impact(surface:i32, body:bool, distance:f32, infantry:bool, meadow:bool, wet:f32) -> QuarryImpact {
+    if infantry || surface==PIT_WATER || surface==2 {return quarry_impact(surface,body,distance)}
+    let soil=surface==5 || surface==PIT_DIRT || (meadow && !body && surface==0)
+    let steel=surface==PIT_METAL
+    let q=quarry_spall(steel,!soil,false,distance<32.0)
+    q.earth= !body && (surface==0 || soil)
+    q.thud=soil
+    if !steel {
+        q.tint=if soil {0x99704a} else if surface==4 {0xc38364} else if surface==0 {0x887f77} else {0xc3bcb0}
+        if q.dust>5 {q.dust=5}
+        if q.pieces>7 {q.pieces=7}
+    }
+    q.life*=1.0-0.75*clamp(wet,0.0,1.0)
+    q
+}
+test "shared impact palette respects soil, masonry, water, distance and rain" {
+    let soil=world_impact(0,false,10.0,false,true,0.0)
+    let road=world_impact(0,false,10.0,false,false,0.0)
+    let wall=world_impact(4,true,10.0,false,false,0.0)
+    assert soil.thud && soil.earth && !road.thud && !wall.earth
+    assert road.tint!=soil.tint && wall.tint!=road.tint
+    assert !world_impact(7,false,1.0,false,true,0.0).on && !world_impact(2,true,1.0,false,true,0.0).on
+    assert world_impact(3,true,20.0,false,false,0.0).sparks>0
+    let far=world_impact(4,true,80.0,false,false,1.0)
+    assert far.pieces<wall.pieces && far.life<wall.life
 }

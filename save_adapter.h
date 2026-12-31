@@ -92,6 +92,7 @@ static void fields(Data &d, Flat &w, Assign assign) {
     assign(d.sky, w.weather);
     assign(d.season, w.season);
     assign(d.leaves, w.leaves);
+    assign(d.cinematic, w.cinematic);
     assign(d.hudhc, w.hud_hc);
     assign(d.graphics, w.graphics);
     assign(d.slowmo, w.slow_motion);

@@ -180,22 +180,22 @@ struct BlockTown {
   void dust(vec3 p, vec3 v, float size, vec3 col = {.60f, .54f, .47f}) {
     if (dustLeft <= 0) return;
     dustLeft--;
-    fx.burst(p, v, 2, 1.1f, col, .42f, size, Fx::VAPOUR, .22f, 2.6f);
+    fx.burst(p, v, 2, 1.1f, col*.64f, .22f, size, Fx::FUME, .22f, 1.15f);
   }
   struct Puff { vec3 p, v; float r, k, t; };
   std::vector<Puff> puff;  // what a falling wall leaves hanging in the air
   void cloud(vec3 p, float size) {
     for (Puff &q : puff)
-      if (len(q.p - p) < q.r * .6f && q.t < 1.5f) { q.k = std::min(1.1f, q.k + .25f), q.r += size * .15f; return; }
+      if (len(q.p - p) < q.r * .6f && q.t < 1.5f) { q.k = std::min(.34f, q.k + .06f), q.r = std::min(3.2f,q.r + size * .055f); return; }
     if (puff.size() >= 8) puff.erase(puff.begin());
-    puff.push_back({p, {r.r(-.25f, .5f), .35f, r.r(-.3f, .3f)}, size, .75f, 0});
+    puff.push_back({p, {r.r(-.25f, .5f), .35f, r.r(-.3f, .3f)}, size*.61f, .22f, 0});
   }
   void drift(float dt) {
     R.dust.clear();
     for (size_t i = 0; i < puff.size();) {
       Puff &q = puff[i];
-      q.t += dt, q.p += q.v * dt, q.r += (2.2f * expf(-q.t * .9f) + .10f) * dt, q.v.y *= 1 - .3f * dt;
-      const float k = q.k * smooth(0, .35f, q.t) * expf(-q.t * .16f);
+      q.t += dt, q.p += q.v * dt, q.r += 1.55f * expf(-q.t * 2.2f) * dt, q.v.y *= 1 - .3f * dt;
+      const float k = q.k * smooth(0, .14f, q.t) * expf(-q.t * 1.54f);
       if (q.t > 1 && k < .015f) { puff.erase(puff.begin() + i); continue; }
       R.dust.push_back({{q.p.x, q.p.y, q.p.z, q.r}, {k, q.t, 0, 0}}), i++;
     }
@@ -360,6 +360,10 @@ struct BlockTown {
     rubbleGone(n, (int)(&q - home[n].p.data()));
     home[n].stale[q.part] = true;
     const vec3 c = mid(n, q), e = half(q);
+    if (!R.lite && q.part<4) {
+      const vec3 foot=c+outward(q.part)*.65f;
+      fx.litter({foot.x,Hamlet::BASE,foot.z},.57f,.83f,{.38f,.51f,.54f});
+    }
     if (n==Cottage::HOUSE) {
       mesh_CottageBit bits[18];
       gridlock_Rng state{r.s};
@@ -809,6 +813,12 @@ struct BlockTown {
     if (!gBlock || !Hamlet::inside(at.x, at.z, 12)) return;
     const float R = 5.4f * powf(power, .5f);
     dustLeft = std::max(dustLeft, 60);
+    if (!gSmallBlock && !::R.lite) {
+      mesh_V3 glass[12];
+      const auto centre=Hamlet::point(at);
+      const auto count=bloodCall<grid_avenue_litter>(&Hamlet::natureSite,&centre,power,glass,std::size(glass));
+      for(size_t j=0;j<count;++j) fx.litter(Hamlet::worldPoint(glass[j]),.72f,.86f,{.38f,.51f,.54f});
+    }
     struct Hit { int n, k; vec3 v; };
     std::vector<Hit> out;
     for (int n = gSmallBlock ? Cottage::HOUSE : 0; n < Hamlet::HOUSES; n++) {
@@ -820,7 +830,9 @@ struct BlockTown {
         const float d = len(e);
         if (d > R * 2.4f) continue;
         float push = power * 5.2f / (.55f + d * d);
-        if (q.k == WINDOW && !q.open && d < R * 2.2f && r.chance(1.6f * push + .15f)) glass(n, q, e / std::max(d, .2f) * std::min(9.f, 14 * push + 1.5f));
+        if (q.k == WINDOW && !q.open && d < R * 2.2f &&
+            (gSmallBlock ? r.chance(1.6f * push + .15f) : bloodCall<grid_glass_break>(d,power,r.f())))
+          glass(n, q, e / std::max(d, .2f) * std::min(9.f, 14 * push + 1.5f));
         if (push * 1.7f < q.hp) {
           if (d < R) q.soot = std::min(1.f, q.soot + 1.1f * smooth(R, R * .3f, d)), a.stale[q.part] = true;
           continue;
@@ -831,7 +843,11 @@ struct BlockTown {
         push *= .45f + .75f * face;  // flat against a wall it bites, along it it slides off
         q.hp -= push;
         q.soot = 1, a.stale[q.part] = true;
-        if (q.hp <= 0) out.push_back({n, (int)k, norm(e + r.dir() * (.22f * d + .1f)) * std::min(19.f, 3.2f + 6.5f * push) + vec3{0, r.r(.4f, 2.6f), 0}});
+        if (q.hp <= 0) {
+          const auto delta=__builtin_bit_cast(gridlock_DynamicsVec,e), scatter=__builtin_bit_cast(gridlock_DynamicsVec,r.dir());
+          const auto kick=bloodCall<grid_world_kick>(&delta,&scatter,d,push,r.r(.4f,2.6f));
+          out.push_back({n,(int)k,__builtin_bit_cast(vec3,kick)});
+        }
       }
     }
     // Do not accelerate new furniture twice (initial kick plus rubblePush).
@@ -1167,19 +1183,7 @@ struct BlockTown {
       bar(x0, x1, y0 + .02f, y0 + .02f + f, .07f, .17f);
       if (q.w <= 2) bar(x0, x1, (y0 + y1) * .5f - .025f, (y0 + y1) * .5f + .025f, .08f, .15f);
       for (int i = 1; i < q.w / 2; i++) bar(x0 + (x1 - x0) * i / (q.w / 2) - .025f, x0 + (x1 - x0) * i / (q.w / 2) + .025f, y0, y1, .08f, .16f);
-      m.st = S(0x9fb0ae, M_PANE, .04f, 0, .10f);
-      Rng g(q.i * 91 + q.j * 7 + part);
-      if (q.open)  // splinters stay in the putty. Blood owns intact glazing.
-        for (int i = 0; i < 7 * q.w; i++) {
-          const float u = g.f(), L = g.r(.04f, .24f), w = g.r(.03f, .09f);
-          const bool side = i & 1;
-          const float X = side ? (i & 2 ? x0 + f : x1 - f) : lerp(x0 + f, x1 - f, u), Y = side ? lerp(y0 + f, y1 - f, u) : i & 2 ? y0 + f : y1 - f;
-          const vec2 in = side ? vec2{i & 2 ? 1.f : -1.f, 0} : vec2{0, i & 2 ? 1.f : -1.f}, tg{in.y, in.x};
-          const vec3 A = P(X - tg.x * w, Y - tg.y * w, .12f), B = P(X + tg.x * w, Y + tg.y * w, .12f), C = P(X + in.x * L, Y + in.y * L, .12f);
-          const uint32_t v = m.vert(A, out, {0, 0});
-          m.vert(B, out, {0, 0}), m.vert(C, out, {0, 0});
-          if (dot(cross(B - A, C - A), out) > 0) m.tri(v, v + 1, v + 2); else m.tri(v, v + 2, v + 1);
-        }
+      // Blood builds the pane and any remaining glass with the trim.
     }
   }
   void floors(MB &m, const Hamlet::House &h, const Home &a, int part, int n) {
@@ -1457,7 +1461,9 @@ struct BlockTown {
       else if (lit) R.light(t.p - vec3{0, .66f, 0}, t.lamp == 2 ? vec3{1, .86f, .66f} * 5.f : vec3{1, .72f, .44f} * 6.f, 8.f);
     }
     for (const Bit &b : bit) {
-      if (!b.on || len(b.c - v.eye) > (len(b.h) < .12f ? 45.f : 170.f)) continue;
+      if (!b.on) continue;
+      const float distance=len(b.c-v.eye), radius=len(b.h);
+      if (distance > (radius < .12f ? 45.f : 170.f) || !bloodCall<grid_cam_loose>(distance,radius)) continue;
       mat4 X = mTrans(b.c) * mQuat(b.q);
       if (b.shape == SOUND_BOARD || b.shape == PIANO_BENCH) {
         R.inst(&shape[b.shape],X);

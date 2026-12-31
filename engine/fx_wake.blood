@@ -15,6 +15,8 @@ priv const FX_VAPOUR: i32 = 1
 priv const FX_LEAF: i32 = 3
 priv const FX_FLAME: i32 = 6
 priv const FX_STREAK: i32 = 10
+priv const FX_FUME: i32 = 12
+priv const FX_WAVE: i32 = 14
 
 // One byte per particle lets the host process contacts in emission order.
 // Never infer a delayed start from life after the wake has extended it.
@@ -65,7 +67,11 @@ priv fn fx_integrate(mut p: FxParticle, wake: FxWake, dt: f32) -> u8 needs { Mat
     if p.life <= 0.0 { return FX_REMOVE }
     if p.life > p.duration { return FX_KEEP }
     p.v.y = (-p.grav).fma(dt,p.v.y)
-    p.v = dyn_mul(p.v,Math.exp(-p.drag*dt))
+    let drag=Math.exp(-p.drag*dt)
+    if p.kind==FX_FUME && p.duration>3.5 && p.grav== -1.45 && p.c.y<0.06 {
+        // The current advects oil smoke even at terminal rise speed.
+        p.v.y*=drag
+    } else { p.v = dyn_mul(p.v,drag) }
     if p.kind == FX_LEAF {
         if wake.speed > 4.5 { fx_lift(mut p,wake,dt) }
         // Settled leaves accumulate gravity and drag before this early exit.
@@ -79,7 +85,7 @@ priv fn fx_integrate(mut p: FxParticle, wake: FxWake, dt: f32) -> u8 needs { Mat
     p.p = pose_offset(p.p,p.v,dt)
     if p.kind == FX_STREAK { return FX_MARK }
     if p.kind == FX_LEAF { return if p.p.y < 2.0 { FX_SETTLE } else { FX_KEEP } }
-    if p.kind == FX_VAPOUR || p.kind == FX_FLAME { return FX_KEEP }
+    if p.kind == FX_VAPOUR || p.kind == FX_FLAME || (p.kind >= FX_FUME && p.kind <= FX_WAVE) { return FX_KEEP }
     FX_FLOOR
 }
 
@@ -116,5 +122,99 @@ test "a stationary leaf at the speed threshold still accumulates gravity" {
                                 s0:0.05, s1:0.05, c:zero, a:1.0, kind:FX_LEAF, grav:2.0, drag:0.0, rot:100.0 }
         let action = fx_integrate(mut leaf,car,0.125)
         assert action == FX_KEEP && leaf.v.y == -0.25 && leaf.p.y == 0.012 && leaf.rot == 100.0
+    }
+}
+
+@repr(C) pub struct BlastLeaves { count:i32, speed:f32, height:f32, red:f32, green:f32 }
+@export("grid_blast_leaves")
+pub fn blast_leaves(distance:f32,season:i32) -> BlastLeaves {
+    let k=dyn_sat(1.0-distance/13.0)
+    BlastLeaves { count:1+(k*5.0).to_i32(),speed:3.3*k,height:4.7-0.8*k,
+                  red:if season==1 {0.72} else {0.28},green:if season==1 {0.36} else {0.47} }
+}
+test "leaves close to a blast scatter further" {
+    let near=blast_leaves(4.0,1)
+    let far=blast_leaves(11.0,1)
+    assert near.speed>far.speed && near.count>far.count && near.height>3.0
+}
+
+// Flying safety glass. Radii are in metres. Only one facet per complete
+// group of ten can reflect the sun (phase 8..14). No shared RNG draws.
+priv const FX_GLASS:i32=15
+priv fn glass_piece(mut g:Rng, i:u64, origin:DynamicsVec, speed:DynamicsVec, ejected:bool) -> FxParticle needs { Math } {
+    let radius=if i%23==16 {rng_range(mut g,0.008,0.015)} else {rng_range(mut g,0.0015,0.006)}
+    let phase=rng_range(mut g,0.0,6.0)
+    if i%10==9 {phase+=8.0}
+    let life=rng_range(mut g,0.65,1.35)
+    let scatter=rng_dir(mut g)
+    let axis=part_point(scatter.x,scatter.y,scatter.z)
+    let carry=if ejected {rng_range(mut g,0.67,1.12)} else {rng_range(mut g,0.3,0.8)}
+    let v=pose_offset(dyn_mul(speed,carry),axis,rng_range(mut g,0.6,if ejected {6.2} else {3.4}))
+    v.y+=rng_range(mut g,0.0,1.6)
+    FxParticle {p:pose_offset(origin,axis,rng_range(mut g,0.02,0.24)),v,life,duration:life,
+                s0:radius,s1:radius,c:part_point(0.52,0.69,0.61),a:rng_range(mut g,0.34,0.62),
+                kind:FX_GLASS,grav:9.8,drag:0.0045/radius,rot:phase}
+}
+
+@export("grid_fx_glass")
+pub fn fx_glass(mut out:[FxParticle],seed:u32,origin:DynamicsVec,speed:DynamicsVec,ejected:bool) needs { Math } {
+    let g=rng_seed(seed)
+    for i in 0u64..out.len() {out[i]=glass_piece(mut g,i,origin,speed,ejected)}
+}
+
+test "safety glass keeps its size and limits glint candidates even for partial groups" {
+    provide { Math } {
+        let g=rng_seed(42)
+        let large=0u64
+        let shiny=0u64
+        for i in 0u64..72u64 {
+            let p=glass_piece(mut g,i,part_point(0.0,1.0,0.0),part_point(14.0,2.0,0.0),true)
+            assert p.s0==p.s1 && p.s0>=0.0015 && p.s0<=0.015 && p.kind==FX_GLASS
+            assert p.a<0.65 && p.c.y>p.c.z && p.c.y>p.c.x
+            if p.s0>0.006 {large+=1}
+            if p.rot>=8.0 {shiny+=1}
+            assert shiny*100<=(i+1)*12
+        }
+        assert large==3 && shiny==7
+    }
+}
+
+// A small cone of ballistic drops and a broken cloud at the entry point.
+// Each wisp has its own centre, drift, size and expiry. Reserve the first
+// slots for drops so a nearly full particle buffer still gets a trace.
+priv fn wound_particle(mut g:Rng,i:u64,at:DynamicsVec,dir:DynamicsVec,falling:bool) -> FxParticle needs { Math } {
+    let a=rng_dir(mut g)
+    let scatter=body_vec(a.x,a.y,a.z)
+    let drop=i<8
+    let size=if drop {rng_range(mut g,0.002,0.0042)} else {rng_range(mut g,0.012,0.036)}
+    let life=if drop {rng_range(mut g,0.52,0.89)} else {rng_range(mut g,0.10,0.15)}
+    let spread=if falling {1.38f32} else {1.0f32}
+    let offset=if drop {0.016f32} else {rng_range(mut g,0.012,0.066)*spread}
+    let ahead=if drop {0.05f32} else {rng_range(mut g,-0.115,-0.045)}
+    let speed=if drop {rng_range(mut g,3.0,5.2)} else {rng_range(mut g,-0.7,0.25)}
+    let v=pose_offset(dyn_mul(dir,speed),scatter,rng_range(mut g,0.38,1.48)*spread)
+    v.y+=if drop {0.58} else {0.18}
+    let colour=body_vec(rng_range(mut g,0.039,0.076),0.002,0.004)
+    FxParticle {p:pose_offset(pose_offset(at,dir,ahead),scatter,offset),v,life,duration:life,
+        s0:size,s1:if drop {size} else {size*1.93},c:colour,a:if drop {0.96} else {rng_range(mut g,0.32,0.62)},
+        kind:if drop {FX_STREAK} else {FX_VAPOUR},grav:if drop {9.8} else {1.6},drag:0.8,
+        rot:if drop {rng_range(mut g,0.0,6.0)} else {rng_range(mut g,-7.0,-1.0)}}
+}
+@export("grid_fx_wound")
+pub fn fx_wound(mut out:[FxParticle],seed:u32,at:DynamicsVec,dir:DynamicsVec,falling:bool) needs { Math } {
+    let g=rng_seed(seed)
+    for i in 0u64..out.len() { out[i]=wound_particle(mut g,i,at,dir,falling) }
+}
+
+test "wound mist disperses within nine frames and drops carry forward" {
+    provide { Math } {
+        let g=rng_seed(19)
+        let dir=body_vec(1.0,0.0,0.0)
+        for i in 0u64..32u64 {
+            let p=wound_particle(mut g,i,body_vec(0.0,0.0,0.0),dir,true)
+            assert p.c.x<0.08 && p.c.y<0.01
+            if i<8 { assert p.kind==FX_STREAK && p.v.x>0.0 && p.s1<0.005 }
+            else { assert p.kind==FX_VAPOUR && p.life>=0.10 && p.life<=0.15 && p.s1<0.07 && p.p.x<0.05 }
+        }
     }
 }

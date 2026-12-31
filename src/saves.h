@@ -18,7 +18,7 @@ struct SaveData {
   float armor = 0, hour = 17.1f, lap = 0, air = 0, top = 0, pin[2] = {};
   double secs = 0, way[4] = {};
   bool gone = false, asked = false, pinned = false;  // gone: the Vesper at the barricade has been taken; asked: Murray has rung about his cars
-  bool music = true, shake = true, invert = false, mute = false;
+  bool music = true, shake = true, invert = false, mute = false, cinematic = false;
   int mag[WP_N] = {-1, -1, -1, -1, -1, -1, -1, -1}, eye[3] = {1, 4, 1};  // rounds in each weapon (-1: a full magazine); first person on, its width, the head's movement
   int gain = 2, sky = 0, view[2] = {};  // the options, which outlive a game. mute: car radios stay off; view: the cameras
   int season = 1, leaves = 2, hudhc = 0, graphics = -1, slowmo = 1, clock = 1, cops = 1;  // more options: the season, the leaf fall, the high-contrast HUD, low to ultra (-1: whatever suits this Mac)
@@ -85,6 +85,7 @@ struct SaveData {
     v.num("weather", sky, 0, 3);
     v.num("season", season, 0, 3);
     v.num("leaves", leaves, 0, 3);
+    v.num("cinematic_hud", cinematic, 0, 1);
     v.num("hud_hc", hudhc, 0, 1);
     v.num("graphics", graphics, -1, 3);
     v.num("slow_motion", slowmo, 0, 1);

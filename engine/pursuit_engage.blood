@@ -21,7 +21,7 @@ priv fn engage_slots(stars: i32) -> i32 {
 @export("grid_pursuit_engage")
 pub fn pursuit_engage(f: EngageFrame) -> EngagePlan {
     let hidden = f.cover && f.gap < 0.7 && f.duck > 0.0
-    let crouch = if hidden { 1.0f32 } else if f.ready && f.speed < 0.5 { 0.28f32 } else { 0.0f32 }
+    let crouch = if hidden { 1.0f32 } else if f.duck>0.0 { 0.68f32 } else if f.ready && f.speed < 0.5 { 0.28f32 } else { 0.0f32 }
     let p = EngagePlan { speed:0.0, crouch:crouch, fire:f.fire, rethink:minf(f.think,0.15) }
     if !f.sees || f.distance > f.range * 1.4 {
         p.pursue = true
@@ -31,7 +31,7 @@ pub fn pursuit_engage(f: EngageFrame) -> EngagePlan {
     p.speed = if f.flank { 5.2f32 } else if f.gap > 3.0 { 4.6f32 } else { 1.7f32 }
     p.fire -= f.dt
     let slots = engage_slots(f.stars) + if f.gang { 1i32 } else { 0i32 }
-    p.check_line = !f.inactive && f.aim > 0.85 && p.fire <= 0.0 && f.shooters < slots
+    p.check_line = f.duck<=0.0 && !f.inactive && f.aim > 0.85 && p.fire <= 0.0 && f.shooters < slots
     p
 }
 
@@ -53,6 +53,8 @@ test "guards hold position when sight is lost and do not spend cooldown" {
     f.sees = true
     assert !pursuit_engage(f).check_line
     f.gang = true
+    assert !pursuit_engage(f).check_line
+    f.duck = 0.0
     let open = pursuit_engage(f)
     assert open.check_line && open.fire == 0.0 && open.rethink == 0.15
     f.inactive = true

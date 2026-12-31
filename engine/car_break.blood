@@ -33,6 +33,7 @@ pub fn car_glass(mut damage: CarDamage, pane: CarPartBox, a: f32, b: f32, local:
     velocity: DynamicsVec, spin: DynamicsVec, arm: DynamicsVec, kick: DynamicsVec
     mesh_centre: DynamicsVec, mesh_half: DynamicsVec
     timer: f32, car: bool, wrecked: bool, split_lamp: bool = false
+    side: DynamicsVec = DynamicsVec{x:0.0,y:0.0,z:0.0}, nose_load:f32=0.0, impact_age:f32=0.0
 }
 
 @repr(C) pub struct CarBreakEffects {
@@ -105,6 +106,14 @@ pub fn car_break(mut damage: CarDamage, mut g: Rng, part: u64, shape: CarPartBox
     }
     fx.mass = shape.mass
     fx.velocity = dyn_add(speed,hit.kick)
+    // A front panel breaks free before the shell finishes sliding sideways.
+    // Deflect the sheet back toward the struck corner, leaving the forward
+    // component, spin draw and vertical impulse unchanged.
+    if hit.nose_load>0.0 && hit.impact_age<0.2 && !hit.wrecked && (part==PART_FRONT || part==PART_HOOD) {
+        let lateral=dyn_dot(speed,hit.side)
+        let rebound=clamp(-lateral,-3.5,3.5)
+        fx.velocity=pose_offset(fx.velocity,hit.side,(rebound-lateral)*hit.nose_load)
+    }
     fx.spin = dyn_add(hit.spin,break_spin(mut g,2.0 + contact_length(hit.kick)))
     fx
 }
@@ -134,5 +143,22 @@ test "car break keeps a silent pane out of the random sequence" {
         assert damage.broken == 256 && damage.loose == 1 && damage.stars == 1
         let again = car_break(mut damage,mut g,PART_WINDSCREEN,pane,hit)
         assert again.groups == 0 && !again.debris && g.s == 606
+    }
+}
+
+test "front sheets deflect across a hard offset hit without redirecting the doors" {
+    provide { Math } {
+        let zero=part_point(0.0,0.0,0.0)
+        let hit=CarBreakInput {velocity:part_point(11.0,0.0,-4.0),spin:zero,arm:zero,kick:zero,
+                                mesh_centre:zero,mesh_half:zero,timer:0.0,car:true,wrecked:false,
+                                side:part_point(0.0,0.0,1.0),nose_load:1.0}
+        let panel=part_box(zero,zero,8.0,true)
+        let damage=CarDamage {broken:0,loose:0,stars:0}
+        let g=Rng{s:606}
+        let hood=car_break(mut damage,mut g,PART_HOOD,panel,hit)
+        assert hood.velocity.x==11.0 && hood.velocity.z==3.5
+        assert car_break(mut damage,mut g,PART_DOOR,panel,hit).velocity.z== -4.0
+        hit.impact_age=0.2
+        assert car_break(mut damage,mut g,PART_FRONT,panel,hit).velocity.z== -4.0
     }
 }

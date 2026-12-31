@@ -156,7 +156,7 @@ pub fn wound_find(p: [SkinVertex], drawn: [SkinOut], at: DynamicsVec, dir: Dynam
             leave = i.to_i32()
         }
     }
-    WoundHit { entry: if near < 0.3 { entry } else { -1i32 }, leave: leave }
+    WoundHit { entry: if near < 0.065 { entry } else { -1i32 }, leave: leave }
 }
 
 @export("grid_wound_mark")
@@ -165,11 +165,12 @@ pub fn wound_mark(
     n: DynamicsVec, size: f32, age: f32, id: i32, mut v: [SkinOut]
 ) -> u64 needs { Math } {
     if age < 0.0 { return 0u64 }
-    let r = 0.075 * size
+    let r = size*(0.024+0.048*smooth(0.0,0.22,age)+0.029*smooth(0.11,1.15,age))
     let ax = if dyn_abs(n.y) < 0.9 { body_vec(0.0, 1.0, 0.0) } else { body_vec(1.0, 0.0, 0.0) }
     let u = wound_norm(contact_cross(ax, n))
     let w = contact_cross(n, u)
-    let dry = wound_b8(1.0 - Math.exp(-age * 0.45))
+    // Pigment is already present before the first wet threads spread.
+    let dry = wound_b8(1.0 - 0.62*Math.exp(-age * 1.15))
     let cid = ((id * 5i32) & 255i32).to_u8()
     let out_n = 0u64
     for tri in 0u64..(order.len() / 3u64) {
@@ -321,8 +322,12 @@ test "wound_vest_find_mark" {
         let drawn = [z0, d1, d2]
         let hit = wound_find(pv, drawn, body_vec(0.5, -0.45, 0.0), body_vec(-1.0, 0.0, 0.0))
         assert hit.entry == 0i32 && hit.leave == 2i32
+        // A separate head/arm mesh must not claim a chest hit.
+        let miss=wound_find(pv,drawn,body_vec(0.5,-0.30,0.0),body_vec(-1.0,0.0,0.0))
+        assert miss.entry<0 && miss.leave<0
         let mv = [z0; 6]
         let mn = wound_mark(pv, order, drawn, body_vec(0.09, -0.45, 0.0), body_vec(1.0, 0.0, 0.0), 1.0, 0.0, 2i32, mut mv)
+        assert mv[0].m[1]>80
         assert mn == 3u64 && mv[0u64].m[0u64] == WOUND_M_HAIR && mv[0u64].c[0u64] == 10u8
     }
 }
@@ -349,5 +354,21 @@ test "wound_stump_arm" {
         let si = [0u32; 1024]
         let sz = wound_stump(body_vec(0.0, 0.0, 0.0), body_vec(0.0, 1.0, 0.0), 2i32, false, mut sv, mut si)
         assert sz.v > 414u64 && sz.i > 414u64 && sz.x == 0u64
+    }
+}
+
+// A travelling pleat in the cloth, measured on the undeformed garment.
+// Run once per vertex before emitting the overlay, including UV seams.
+@export("grid_wound_fabric")
+pub fn wound_fabric(p:[SkinVertex],mut drawn:[SkinOut],spot:DynamicsVec,age:f32) needs { Math } {
+    if age<0.0 || age>=0.15 { return }
+    let pulse=balance_pulse(age,0.0,0.028,0.15)
+    for i in 0u64..p.len() {
+        if p[i].slot!=1 && p[i].slot!=2 && p[i].slot!=9 { continue }
+        let delta=dyn_sub(wound_rest(p[i]),spot)
+        if dyn_dot(delta,delta)>0.0225 { continue }
+        let radius=contact_length(delta)
+        let fold=0.012*smooth(0.048,0.0,dyn_abs(radius-age*0.85))-0.015*smooth(0.055,0.0,radius)
+        drawn[i].p=pose_offset(drawn[i].p,drawn[i].n,fold*pulse)
     }
 }

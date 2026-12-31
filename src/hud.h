@@ -142,6 +142,7 @@ static const KeySheet &keySheet(int g) {
 }
 
 struct Hud {
+  bool cinematic = false;
   typedef Ink::Fx Fx;
   bool help = false;
   float helpA = 0, t = 0;
@@ -447,77 +448,88 @@ struct Hud {
       weapT = 0;
     }
     weapT += dt;
-    {
-      float pop = 1 + .22f * sat(1 - weapT * 4);
-      Ink::Turn r(ink, xr - 32, y + 32, .075f, pop);
-      ink.shade(xr - 65, y, 66, 68, 13, 6, C(0, .45f));
-      ink.box(xr - 64, y, 64, 64, 13, C(0xffffff));
-      ink.box(xr - 60.5f, y + 3.5f, 57, 57, 10, C(Ink::CAB), C(0xf09a12), 2.2f, C(Ink::NIGHT));
-      static const int ic[] = {IC_FIST, IC_BAT, IC_PISTOL, IC_SMG, IC_RIFLE, IC_SHOTGUN, IC_MG, IC_RPG};
-      ink.icon(ic[hero.weapon], xr - 32, y + 32, 43, C(Ink::NIGHT));
-    }
-    if (hero.weapon >= WP_PISTOL && !hero.inTank && (hero.mode == PM_FOOT || (hero.mode == PM_CAR && player.aiming))) {  // rounds in the magazine, and below the line what is left to fill it with
-      const int n = std::max(0, fps.mag[hero.weapon]);
-      const bool low = n * 4 <= Fps::cap(hero.weapon);
-      const float X = ink.W - 30, Y = hero.mode == PM_CAR ? 174.f : ink.H - 84;
-      const std::string rest = fmt("%d", fps.reserve(hero.weapon));
-      const float w = std::max(34.f, ink.width(FN_STEN, 27, rest));
-      ink.shade(X - w - 78, Y - 28, w + 84, 60, 20, 26, C(Ink::NIGHT, .28f));
-      ink.text(FN_STEN, 27, X, Y + 8, C(0xffffff, .82f), rest, 1, ol(2.6f, Ink::NIGHT, 1));
-      ink.box(X - w - 9, Y - 17, 2.5f, 36, 1, C(Ink::CAB, .9f));
-      const float pop = fps.reloadT > 0 ? .55f + .25f * sinf(gTime * 14) : 1;
-      ink.text(FN_STEN, 50, X - w - 18, Y, C(n == 0 ? Ink::STOP : low ? Ink::CAB : 0xffffff, pop), fmt("%d", n), 1, ol(3.6f, Ink::NIGHT, 1));
-    }
-    if ((hero.mode == PM_FOOT && fps.active()) || (hero.mode == PM_CAR && player.aiming) || player.throwT < 1.6f) {  // grenades, below the rounds
-      const float X = ink.W - 30, Y = hero.mode == PM_CAR ? 214.f : ink.H - 42;
-      const vec4 c = C(hero.nades ? 0xffffff : Ink::STOP, .86f);
-      ink.text(FN_STEN, 22, X, Y, c, fmt("%d", hero.nades), 1, ol(2.4f, Ink::NIGHT, 1));
-      ink.disc(X - 28, Y + 2, 8.5f, C(Ink::NIGHT)), ink.box(X - 31.5f, Y - 11, 7, 7, 1.5f, C(Ink::NIGHT));
-      ink.disc(X - 28, Y + 2, 6.8f, c), ink.box(X - 30, Y - 9.5f, 4, 5, 1, c);
-      ink.keys(X - 46 - ink.keysW("G", 11), Y, "G", 11);
-    }
-    // time and money, on a soft shade that keeps them readable over bright signs
-    ink.shade(xr - 196, y - 2, 132, 62, 30, 44, C(Ink::NIGHT, .15f));
-    ink.shade(xr - 166, y + 68, 168, hero.heat > .05f ? 56 : 26, 14, 30, C(Ink::NIGHT, .15f));
-    float x = xr - 78;
-    int m = (int)(fmodf(gEnv.hour + 24, 24.f) * 60), hh = m / 60 % 12;
-    std::string clk = fmt("%d:%02d %s", hh ? hh : 12, m % 60, m >= 720 ? "PM" : "AM");
-    const float ga = cashT < 2.6f && gain ? sat(cashT * 8) * sat((2.6f - cashT) * 5) : 0;
-    {
-      Ink::Dim d(ink, 1 - ga);
-      ink.text(FN_DIN, 25, x, y + 11, C(Ink::PAPER), clk, 1, ol(2, Ink::NIGHT, 1));
-      ink.icon(gEnv.rain > .1f ? IC_RAIN : gEnv.night() > .5f ? IC_MOON : IC_SUN, x - ink.width(FN_DIN, 25, clk) - 15, y + 10.5f, 18, C(Ink::PAPER), ol(1.8f));
-    }  // what came in or went out takes the place of the clock for a moment
-    bool up = gain > 0;
-    float fl = sat(1 - cashT / 1.2f);
-    vec3 cc = lerp(rgb(Ink::PAPER), rgb(up ? Ink::GO : Ink::STOP), fl);
-    roll(FN_STEN, 37, x, y + 43, cash, {cc.x, cc.y, cc.z, 1}, ol(2.6f, Ink::NIGHT, 2), "$");
-    if (ga > 0)
-      ink.text(FN_STEN, 23, x, y + 9 + 6 * (1 - sat(cashT * 6)), C(up ? Ink::GO : Ink::STOP, ga), std::string(up ? "+$" : "-$") + commas(labs(gain)), 1,
-               ol(2.4f, Ink::NIGHT, 1));
-    // health and armour
-    y += 80;
-    const float bw = 156;
-    auto bar = [&](int icon, float v, unsigned on, float h, bool warn) {
-      float q = xr - bw;
-      ink.shade(q - 27, y - 5, bw + 31, h + 10, 6, 5, C(0, .34f));
-      bool hot = warn && fmodf(t, .5f) < .25f;
-      ink.icon(icon, q - 16, y + h * .5f, h + 6, C(hot ? 0xffffff : on), ol(1.8f));
-      segments(q, y, bw - h * .42f, h, v, 12, C(hot ? 0xffffff : on), C(Ink::NIGHT, .74f));
-      y += h + 8;
-    };
-    bar(IC_HEART, hpA, 0xff5546, 11.5f, hero.hp < .28f || hurtT < .3f);
-    if (hero.armor > .005f) bar(IC_SHIELD, hero.armor, 0x86c8ff, 11.5f, false);
-    if (hero.stamina < .97f && !hero.riding()) {
-      ink.box(xr - bw, y - 2, bw, 4, 2, C(Ink::NIGHT, .7f));
-      ink.box(xr - bw, y - 2, bw * hero.stamina, 4, 2, C(Ink::CAB));
-      y += 9;
-    }
-    if (hero.air < .97f) {  // the breath of a diver
-      const bool low = hero.air < .3f && fmodf(t, .5f) < .25f;
-      ink.box(xr - bw, y - 2, bw, 6, 3, C(Ink::NIGHT, .7f));
-      ink.box(xr - bw, y - 2, bw * hero.air, 6, 3, C(low ? 0xffffff : 0x7fd4ff));
-      y += 11;
+    if (cinematic) {
+      if (hero.weapon >= WP_PISTOL && !hero.inTank &&
+          (hero.mode == PM_FOOT || (hero.mode == PM_CAR && player.aiming))) {
+        const int rounds = std::max(0,fps.mag[hero.weapon]);
+        ink.text(FN_DIN,21,xr,ink.H-32,C(rounds ? Ink::PAPER : Ink::STOP,.94f),
+                 fmt("%d / %d",rounds,fps.reserve(hero.weapon)),1,ol(1.7f,Ink::NIGHT,1));
+      }
+      ink.box(26,ink.H-29,120,7,3,C(Ink::NIGHT,.83f));
+      if (hpA>.005f) ink.box(27.5f,ink.H-27.5f,117*sat(hpA),4,2,C(hpA<.28f ? Ink::STOP : 0xe7ede4,.96f));
+    } else {
+      {
+        float pop = 1 + .22f * sat(1 - weapT * 4);
+        Ink::Turn r(ink, xr - 32, y + 32, .075f, pop);
+        ink.shade(xr - 65, y, 66, 68, 13, 6, C(0, .45f));
+        ink.box(xr - 64, y, 64, 64, 13, C(0xffffff));
+        ink.box(xr - 60.5f, y + 3.5f, 57, 57, 10, C(Ink::CAB), C(0xf09a12), 2.2f, C(Ink::NIGHT));
+        static const int ic[] = {IC_FIST, IC_BAT, IC_PISTOL, IC_SMG, IC_RIFLE, IC_SHOTGUN, IC_MG, IC_RPG};
+        ink.icon(ic[hero.weapon], xr - 32, y + 32, 43, C(Ink::NIGHT));
+      }
+      if (hero.weapon >= WP_PISTOL && !hero.inTank && (hero.mode == PM_FOOT || (hero.mode == PM_CAR && player.aiming))) {  // rounds in the magazine, and below the line what is left to fill it with
+        const int n = std::max(0, fps.mag[hero.weapon]);
+        const bool low = n * 4 <= Fps::cap(hero.weapon);
+        const float X = ink.W - 30, Y = hero.mode == PM_CAR ? 174.f : ink.H - 84;
+        const std::string rest = fmt("%d", fps.reserve(hero.weapon));
+        const float w = std::max(34.f, ink.width(FN_STEN, 27, rest));
+        ink.shade(X - w - 78, Y - 28, w + 84, 60, 20, 26, C(Ink::NIGHT, .28f));
+        ink.text(FN_STEN, 27, X, Y + 8, C(0xffffff, .82f), rest, 1, ol(2.6f, Ink::NIGHT, 1));
+        ink.box(X - w - 9, Y - 17, 2.5f, 36, 1, C(Ink::CAB, .9f));
+        const float pop = fps.reloadT > 0 ? .55f + .25f * sinf(gTime * 14) : 1;
+        ink.text(FN_STEN, 50, X - w - 18, Y, C(n == 0 ? Ink::STOP : low ? Ink::CAB : 0xffffff, pop), fmt("%d", n), 1, ol(3.6f, Ink::NIGHT, 1));
+      }
+      if ((hero.mode == PM_FOOT && fps.active()) || (hero.mode == PM_CAR && player.aiming) || player.throwT < 1.6f) {  // grenades, below the rounds
+        const float X = ink.W - 30, Y = hero.mode == PM_CAR ? 214.f : ink.H - 42;
+        const vec4 c = C(hero.nades ? 0xffffff : Ink::STOP, .86f);
+        ink.text(FN_STEN, 22, X, Y, c, fmt("%d", hero.nades), 1, ol(2.4f, Ink::NIGHT, 1));
+        ink.disc(X - 28, Y + 2, 8.5f, C(Ink::NIGHT)), ink.box(X - 31.5f, Y - 11, 7, 7, 1.5f, C(Ink::NIGHT));
+        ink.disc(X - 28, Y + 2, 6.8f, c), ink.box(X - 30, Y - 9.5f, 4, 5, 1, c);
+        ink.keys(X - 46 - ink.keysW("G", 11), Y, "G", 11);
+      }
+      // time and money, on a soft shade that keeps them readable over bright signs
+      ink.shade(xr - 196, y - 2, 132, 62, 30, 44, C(Ink::NIGHT, .15f));
+      ink.shade(xr - 166, y + 68, 168, hero.heat > .05f ? 56 : 26, 14, 30, C(Ink::NIGHT, .15f));
+      float x = xr - 78;
+      int m = (int)(fmodf(gEnv.hour + 24, 24.f) * 60), hh = m / 60 % 12;
+      std::string clk = fmt("%d:%02d %s", hh ? hh : 12, m % 60, m >= 720 ? "PM" : "AM");
+      const float ga = cashT < 2.6f && gain ? sat(cashT * 8) * sat((2.6f - cashT) * 5) : 0;
+      {
+        Ink::Dim d(ink, 1 - ga);
+        ink.text(FN_DIN, 25, x, y + 11, C(Ink::PAPER), clk, 1, ol(2, Ink::NIGHT, 1));
+        ink.icon(gEnv.rain > .1f ? IC_RAIN : gEnv.night() > .5f ? IC_MOON : IC_SUN, x - ink.width(FN_DIN, 25, clk) - 15, y + 10.5f, 18, C(Ink::PAPER), ol(1.8f));
+      }  // what came in or went out takes the place of the clock for a moment
+      bool up = gain > 0;
+      float fl = sat(1 - cashT / 1.2f);
+      vec3 cc = lerp(rgb(Ink::PAPER), rgb(up ? Ink::GO : Ink::STOP), fl);
+      roll(FN_STEN, 37, x, y + 43, cash, {cc.x, cc.y, cc.z, 1}, ol(2.6f, Ink::NIGHT, 2), "$");
+      if (ga > 0)
+        ink.text(FN_STEN, 23, x, y + 9 + 6 * (1 - sat(cashT * 6)), C(up ? Ink::GO : Ink::STOP, ga), std::string(up ? "+$" : "-$") + commas(labs(gain)), 1,
+                 ol(2.4f, Ink::NIGHT, 1));
+      // health and armour
+      y += 80;
+      const float bw = 156;
+      auto bar = [&](int icon, float v, unsigned on, float h, bool warn) {
+        float q = xr - bw;
+        ink.shade(q - 27, y - 5, bw + 31, h + 10, 6, 5, C(0, .34f));
+        bool hot = warn && fmodf(t, .5f) < .25f;
+        ink.icon(icon, q - 16, y + h * .5f, h + 6, C(hot ? 0xffffff : on), ol(1.8f));
+        segments(q, y, bw - h * .42f, h, v, 12, C(hot ? 0xffffff : on), C(Ink::NIGHT, .74f));
+        y += h + 8;
+      };
+      bar(IC_HEART, hpA, 0xff5546, 11.5f, hero.hp < .28f || hurtT < .3f);
+      if (hero.armor > .005f) bar(IC_SHIELD, hero.armor, 0x86c8ff, 11.5f, false);
+      if (hero.stamina < .97f && !hero.riding()) {
+        ink.box(xr - bw, y - 2, bw, 4, 2, C(Ink::NIGHT, .7f));
+        ink.box(xr - bw, y - 2, bw * hero.stamina, 4, 2, C(Ink::CAB));
+        y += 9;
+      }
+      if (hero.air < .97f) {  // the breath of a diver
+        const bool low = hero.air < .3f && fmodf(t, .5f) < .25f;
+        ink.box(xr - bw, y - 2, bw, 6, 3, C(Ink::NIGHT, .7f));
+        ink.box(xr - bw, y - 2, bw * hero.air, 6, 3, C(low ? 0xffffff : 0x7fd4ff));
+        y += 11;
+      }
     }
     // wanted
     int st = hero.stars();
@@ -533,10 +545,11 @@ struct Hud {
     coolT = hero.heat < heatWas - 1e-6f ? 0 : coolT + dt;
     heatWas = hero.heat;
     heatA = damp(heatA, st ? 1.f : 0.f, 6, dt);
-    if (heatA > .02f) {
+    if (heatA > .02f && (!cinematic || st)) {
       bool lost = coolT < .3f, off = lost && fmodf(t, .62f) > .34f;
       for (int i = 0; i < 5; i++) {
         bool on = i >= 5 - st;
+        if (cinematic && !on) continue;
         float z = 25 + (on ? 12 * starK : 0), sx = xr - 13 - (4 - i) * 28.f;
         ink.icon(IC_STAR, sx, y + 15, z, on ? C(off ? 0x8a6a22 : 0xffc531, heatA) : C(0x35323c, .62f * heatA), ol(on ? 2.6f : 1.8f, Ink::NIGHT, on ? 1.5f : 0),
                  on ? .06f * sinf(t * 3 + i) : 0);
@@ -738,7 +751,7 @@ struct Hud {
     streetT += dt;
     float y = ink.H - 28 - 168 - 26;
     float a = sat(distT * 3) * sat((5.2f - distT) * 1.5f), b = sat(streetT * 4) * sat((4 - streetT) * 1.8f);
-    if (b > .01f && !street.empty()) {
+    if (!cinematic && b > .01f && !street.empty()) {
       Ink::Dim d(ink, b);
       float w = ink.width(FN_DIN, 19, street, .04f) + 24, x = 30 - 16 * (1 - sat(streetT * 4));
       ink.shade(x - 1, y - 12, w + 2, 27, 4, 4, C(0, .4f));
@@ -748,11 +761,11 @@ struct Hud {
       ink.text(FN_DIN, 19, x + 12, y + .5f, C(0xffffff), street, -1, f);
       take(x, y - 13, w, 26);
     }
-    if (a > .01f && dist >= 0) {
+    if (!cinematic && a > .01f && dist >= 0) {
       const float up = b > .01f ? 1.f : 0.f;
       lift = a < .3f ? up : damp(lift, up, 16, dt);
       y -= 32 * lift;
-      std::string n = gSmallBlock ? "SUNNY + HAUS 06" : gBlock ? "TEST BLOCK" : DS_NAME[dist];
+      std::string n = gSmallBlock ? "SUNNY" : gBlock ? "TEST BLOCK" : DS_NAME[dist];
       Fx f = ol(2.8f, Ink::NIGHT, 2);
       f.track = .02f;
       Ink::Turn r(ink, 30, y, -.03f);
@@ -1007,7 +1020,7 @@ struct Hud {
     tipIn += dt;
     bool on = !s.empty() && left > 0;
     tipA = damp(tipA, on ? 1.f : 0.f, 10, dt);
-    if (tipA < .02f || tipSet.empty()) return y;
+    if (cinematic || tipA < .02f || tipSet.empty()) return y;
     float w = 0;
     for (auto &l : tipSet) w = std::max(w, lineW(l, 18));
     const float h = 14 + tipSet.size() * 26.f, x = 28 - 30 * (1 - tipA), W_ = w + 30 + (done ? 26 : 0);
@@ -1128,7 +1141,7 @@ struct Hud {
       take(X - w * .5f, y, w, h);
       y += h + 8;
     }
-    if (toastT < 1.6f) {
+    if (toastT < 1.6f && !(cinematic && toastIcon == IC_TAPE)) {
       float a = sat(toastT * 9) * sat((1.6f - toastT) * 4), w = ink.width(FN_CAPS, 15, toast, .06f) + 56;
       Ink::Dim d(ink, a);
       Fx f;
@@ -1445,21 +1458,21 @@ struct Hud {
     was.swap(busy);
     busy.clear();
     int g = guide(s.mode, s.veh);
+    if (fps.scoped() && player.aimW>.72f) {
+      gridlock_HudInk out[48];
+      if (fps.round.live) {
+        auto p=bloodCall<grid_quarry_glint_position>(&fps.round);
+        vec3 at{p.x,p.y,p.z};
+        float x,y;
+        if (project(at,x,y) && W.clear(v.eye,at))
+          strokes(out,bloodCall<grid_quarry_glint>(fps.round.elapsed,x,y,ink.W,H,out,std::size(out)));
+      }
+      strokes(out,bloodCall<grid_quarry_glass>(&fps.dial,ink.W,H,H*.5f/tanf(v.fov*.5f),fps.power,f.y,out,std::size(out)));
+    }
     if (pitInfantry()) {
       sceneA=0;
       infantry(dt);
       mates(v);
-      if (fps.scoped() && player.aimW>.72f) {
-        gridlock_HudInk out[48];
-        if (war.round.live) {
-          auto p=bloodCall<grid_quarry_glint_position>(&war.round);
-          vec3 at{p.x,p.y,p.z};
-          float x,y;
-          if (project(at,x,y) && W.clear(v.eye,at))
-            strokes(out,bloodCall<grid_quarry_glint>(war.round.elapsed,x,y,ink.W,H,out,std::size(out)));
-        }
-        strokes(out,bloodCall<grid_quarry_glass>(&war.dial,ink.W,H,H*.5f/tanf(v.fov*.5f),fps.power,f.y,out,std::size(out)));
-      }
       if (!hero.dead && war.incoming.life>0) {
         gridlock_HudInk out[32];
         strokes(out,bloodCall<grid_quarry_bearing>(&war.incoming,ink.W,ink.H,f.x,f.z,out,std::size(out)));
@@ -1489,7 +1502,7 @@ struct Hud {
         return;
       }
     }
-    bubbles(s, v);
+    if (!cinematic) bubbles(s, v);
     bool over = hero.dead || hero.busted;
     Ink::Dim all(ink, over ? sat(1 - hero.deadT * 2.5f) : 1);
     corner(dt);
@@ -1531,7 +1544,7 @@ struct Hud {
       bool show = k.last.valid && hushed != k.last.t1 && age > .15f && age < (prompts > 6 && k.last.pts < 500 ? 0.f : 9.f) &&
                   (k.st == SK_GROUND || k.st == SK_BAIL) && !over && !wait;
       promptT = damp(promptT, show ? 1.f : 0.f, 10, dt);
-      if (promptT > .02f) {
+      if (!cinematic && promptT > .02f) {
         const char *m = k.last.bail ? "Watch the slam" : "Watch it again";
         float x = 28 - 40 * (1 - promptT), w = 58 + ink.width(FN_BODY, 18, m);
         Ink::Dim d(ink, promptT);
@@ -1550,7 +1563,7 @@ struct Hud {
     stripA = damp(stripA, strips ? 1.f : 0.f, 6, dt);
     const float side = 28 + 168 + 14, dialSide = dialA > .5f || craftA > .5f ? side + (s.mode == PM_CAR || craftKind >= CK_HELI ? 96 : 0) : 28;
     float x0 = side, x1 = ink.W - dialSide;
-    if (stripA > .02f) {
+    if (!cinematic && stripA > .02f) {
       Ink::Dim d(ink, stripA);
       std::vector<KeyRow> row = keySheet(g).brief;
       if (ladder) row = {{"SPACE", ladder>0 ? "Climb to roof" : "Climb down"}};
@@ -1581,7 +1594,7 @@ struct Hud {
         stealing = cars.v[nv].driver > 0;
       }
       rideA = damp(rideA, ride ? 1.f : 0.f, 12, dt);
-      if (rideA > .02f) {
+      if (!cinematic && rideA > .02f) {
         Ink::Dim d(ink, rideA);
         std::string m = std::string(stealing ? "Steal the " : "Take the ") + rideName;
         float w = ink.width(FN_BODY, 19, m) + 58;

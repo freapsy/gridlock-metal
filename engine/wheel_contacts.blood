@@ -77,6 +77,7 @@ priv fn road_bump(cells: [f32], x: f32, z: f32, surface: i32) -> f32 needs { Mat
     gear_limit: f32
     dt: f32
     first: i32
+    nose_load:f32, since_hit:f32
     quick: bool
     offroad: bool
     hand: bool
@@ -116,6 +117,7 @@ priv fn road_bump(cells: [f32], x: f32, z: f32, surface: i32) -> f32 needs { Mat
     load: f32
     contact: bool
     skid: bool
+    rubber:f32
 }
 
 priv fn contact_cross(a: DynamicsVec, b: DynamicsVec) -> DynamicsVec {
@@ -212,6 +214,14 @@ priv fn contact_rolling(mut m: ContactMotion, mut w: ContactWheel, f: ContactFra
     w.slip = dyn_sat((result.slip - 2.4) / 6.0) * dyn_sat(result.over * 1.2)
     m.slide = maxf(m.slide, w.slip)
     contact_mark(mut w, p, w.slip > 0.12 || (soft && dyn_abs(f.speed) > 3.0))
+    // Deposit more rubber under sudden load, using actual contact pairs.
+    // Do not feed cosmetic intensity back into traction or smoke probability.
+    if w.skid {
+        w.rubber=w.slip
+        if front && f.nose_load>0.0 {
+            w.rubber=maxf(w.slip,0.95*f.nose_load*(1.0-smooth(0.12,0.60,f.since_hit)))
+        }
+    }
 }
 
 @export("grid_wheel_contacts")

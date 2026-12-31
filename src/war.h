@@ -4,8 +4,6 @@
 struct War {
   gridlock_QuarryWall wall{};
   gridlock_QuarryFire incoming{};
-  gridlock_QuarryDial dial{};
-  gridlock_QuarryRound round{};
   int wallTiles = -1;
   void syncWall();
   void fallWall(float dt);

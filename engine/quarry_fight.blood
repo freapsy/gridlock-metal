@@ -71,17 +71,48 @@ priv const MAN_PATIENCE: f32 = 25.0
 priv const MAN_TURNS: f32 = 0.30
 priv const STORM: f32 = 14.0
 
+priv fn close_round(origin:DynamicsVec,ray:DynamicsVec,reach:f32,crouch:f32) -> bool {
+    let rel=origin
+    rel.y-=1.38-0.60*crouch
+    let t= -dyn_dot(rel,ray)
+    if t<1.6 || t>=reach {return false}
+    let closest=dyn_add(rel,dyn_mul(ray,t))
+    dyn_dot(closest,closest)<=1.21
+}
+
+// Street combatants react locally, without inheriting squad orders or
+// knowledge of the shooter's position. Ignore pellets from the same burst.
+@repr(C) pub struct StreetPressure { first:f32, recover:f32, heard:bool }
+@export("grid_street_pass")
+pub fn street_pass(mut p:StreetPressure,origin:DynamicsVec,ray:DynamicsVec,reach:f32,crouch:f32,cover:bool,now:f32) -> f32 {
+    if !close_round(origin,ray,reach,crouch) {return 0.0}
+    if cover {p.heard=false; return 0.82}
+    if now<p.recover {return 0.0}
+    let gap=now-p.first
+    if !p.heard || gap>0.56 {p.first=now; p.heard=true; return 0.0}
+    if gap<0.06 {return 0.0}
+    p.heard=false
+    p.recover=now+2.4
+    0.48
+}
+test "street pressure respects cover, occlusion, pellets and recovery" {
+    let p=StreetPressure{first:0.0,recover:0.0,heard:false}
+    let o=DynamicsVec{x:0.3,y:1.35,z:9.0}
+    let d=DynamicsVec{x:0.0,y:0.0,z: -1.0}
+    assert street_pass(mut p,o,d,8.0,0.0,true,1.0)==0.0
+    assert street_pass(mut p,o,d,11.0,0.0,false,1.1)==0.0
+    assert street_pass(mut p,o,d,11.0,0.0,false,1.1)==0.0
+    assert street_pass(mut p,o,d,11.0,0.0,false,1.3)>0.0
+    assert street_pass(mut p,o,d,11.0,0.0,false,1.4)==0.0 && !p.heard
+    assert street_pass(mut p,o,d,11.0,0.0,true,4.0)>0.6
+}
+
 // Two distinct rounds passing close to a soldier's upper body interrupt a
 // burst. Never infer the shooter's position from noise or look through cover.
 @export("grid_quarry_whizz")
 pub fn quarry_whizz(mut man:QuarryMan, origin:DynamicsVec, ray:DynamicsVec, reach:f32, crouch:f32) {
     if man.rally>0.0 || man.alarm>0.0 || man.close_pass>0.50 {return}
-    let rel=origin
-    rel.y-=1.38-0.60*crouch
-    let t= -dyn_dot(rel,ray)
-    if t<1.6 || t>=reach {return}
-    let closest=dyn_add(rel,dyn_mul(ray,t))
-    if dyn_dot(closest,closest)>1.21 {return}
+    if !close_round(origin,ray,reach,crouch) {return}
     if man.close_pass<=0.0 {
         man.close_pass=0.56
         return
@@ -364,6 +395,22 @@ pub fn quarry_disarm(h: QuarryHold) -> QuarryDrop needs { Math } {
         v: v, w: w, mass: mass, next: if h.out { 0 } else { PISTOL }, on: on
     }
 }
+// Street actors drop their actual gun and carry no reserve sidearm.
+// The pose fallback remains valid if a hands frame has not yet been drawn.
+@export("grid_street_disarm")
+pub fn street_disarm(h:QuarryHold) -> QuarryDrop needs {Math} {
+    let q=quarry_disarm(h)
+    q.on=h.weapon==PISTOL || h.weapon==SMG
+    if q.on && h.out {
+        // Clear the collapsing torso even when the muzzle points down.
+        let side=contact_unit(contact_cross(h.forward,body_vec(0.0,1.0,0.0)))
+        q.v=pose_offset(q.v,side,1.18)
+        q.v.y+=0.56
+        q.w=pose_offset(q.w,side,-3.6)
+    }
+    q.next=0
+    q
+}
 // What a man on the ground has in his hand: the wounded holds on to his gun, the dead to nothing.
 @export("grid_quarry_carried")
 pub fn quarry_carried(weapon: i32, out: bool) -> i32 { if out || weapon < PISTOL { 0 } else { weapon } }
@@ -385,6 +432,8 @@ test "a falling weapon starts where the hands held it, once, and slips instead o
         let grip = DynamicsVec { x: 4.3, y: 0.82, z: 7.1 }
         let h = QuarryHold { at: grip, barrel: DynamicsVec { x: 0.8, y: -0.6, z: 0.0 }, up: DynamicsVec { x: 0.6, y: 0.8, z: 0.0 },
             base: DynamicsVec { x: 4.0, y: 0.0, z: 7.0 }, forward: ahead, velocity: zero, push: zero, weapon: SMG, shown: SMG, out: true }
+        let street=street_disarm(h)
+        assert street.on && street.next==0 && street.v.z>1.3 && street.v.y>0.5
         let d = quarry_disarm(h)
         assert d.on && d.next == 0 && d.at.x == grip.x && d.at.y == grip.y && d.at.z == grip.z
         assert d.barrel.y == h.barrel.y && d.up.x == h.up.x && d.v.y == 0.0 && dyn_dot(d.v, d.v) < 1.0

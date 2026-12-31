@@ -16,6 +16,36 @@ priv fn skin_weighted(b: BodyPlace, w: f32) -> BodyPlace {
     }
 }
 
+// Distances in bind space. Garment seams and the UV islands on the
+// opposite leg cannot duplicate the marks. Stretch along the slide.
+priv fn rubbed(x:f32,y:f32,z:f32,depth:f32,radius:f32,hit:FallPrint) -> f32 {
+    let a=(hit.along*y+hit.across*z)*0.68
+    let b=hit.along*z-hit.across*y
+    let d=x/depth
+    smooth(1.0,0.035,d*d+(a*a+b*b)/(radius*radius))
+}
+priv fn fabric_mark(p:DynamicsVec,top:bool,hit:FallPrint) -> f32 {
+    let z=p.z*hit.side
+    if z<0.005 {return 0.0}
+    if top && p.y>0.14 {
+        let back=rubbed(p.x+0.078,p.y-0.332,z-0.088,0.084,0.098,hit)
+        let shoulder=rubbed(p.x+0.016,p.y-0.492,z-0.195,0.122,0.078,hit)
+        let elbow=rubbed(p.x+0.035,p.y-0.218,z-0.326,0.084,0.068,hit)
+        return maxf(back,maxf(shoulder,elbow))
+    }
+    let hip=rubbed(p.x+0.056,p.y+0.013,z-0.157,0.094,0.087,hit)
+    let knee=rubbed(p.x-0.105,p.y+0.422,z-0.145,0.077,0.079,hit)
+    maxf(hip,knee)
+}
+
+test "dust belongs to the struck side, not the whole garment" {
+    let hit=FallPrint{}
+    assert fabric_mark(body_vec(-0.078,0.332,0.088),true,hit)>0.99
+    assert fabric_mark(body_vec(-0.078,0.332,-0.088),true,hit)==0.0
+    assert fabric_mark(body_vec(0.13,0.332,0.088),true,hit)==0.0
+    assert fabric_mark(body_vec(0.105,-0.422,0.145),false,hit)>0.99
+}
+
 @export("grid_body_skin")
 pub fn body_skin(vertices: [SkinVertex], shape: [SkinPoint], bones: [BodyPlace], paint: [u8], s: SkinStyle, mut out: [SkinOut]) needs { Math } {
     let zero = body_vec(0.0f32, 0.0f32, 0.0f32)
@@ -141,13 +171,35 @@ pub fn body_skin(vertices: [SkinVertex], shape: [SkinPoint], bones: [BodyPlace],
             p4
         }
 
+        let layer=v.layer
+        let u=v.uv[0].to_f32()/65535.0
+        let tex_v=v.uv[1].to_f32()/65535.0
+        if s.dust>0 && s.dust<=15 && v.slot==0 && layer==201 && v.p[1]>2200 && v.p[1]<6400 {
+            // Exposed elbow on the short sleeve. Only this skin sheet
+            // uses 22..36 in slot zero, restored to 201 by the actor VS.
+            let z=v.p[2].to_f32()*inv_pos*s.landing.side
+            if z>0.22 {
+                let mark=rubbed(v.p[0].to_f32()*inv_pos+0.042,v.p[1].to_f32()*inv_pos-0.208,z-0.324,0.060,0.061,s.landing)
+                let wear=(s.dust.to_f32()*mark+0.5).to_i32()
+                if wear>0 {layer=(21+wear).to_u8()}
+            }
+        } else if s.dust>0 && s.dust<=15 && (v.slot==1 || v.slot==2) && layer>=10 && layer<=21 {
+            let at_rest=body_vec(v.p[0].to_f32()*inv_pos,v.p[1].to_f32()*inv_pos,v.p[2].to_f32()*inv_pos)
+            let mask=fabric_mark(at_rest,v.slot==1,s.landing)
+            let wear=(s.dust.to_f32()*mask+0.5).to_i32()
+            layer=(layer.to_i32()+12*wear).to_u8()
+            if wear>0 && v.slot==1 {
+                // Pack the two back-panel coordinates at 2 mm in the
+                // integer part of float UVs. VS restores the atlas before interpolation.
+                let y=at_rest.y-0.332
+                let z=at_rest.z*s.landing.side-0.088
+                u+=2.0*(s.landing.along*y*500.0+s.landing.across*z*500.0+512.5).to_i32().to_f32() - 1024.0
+                tex_v+=2.0*(s.landing.along*z*500.0-s.landing.across*y*500.0+512.5).to_i32().to_f32() - 1024.0
+            }
+        }
         out[at] = SkinOut {
-            p: out_p,
-            n: nn,
-            u: v.uv[0u64].to_f32() / 65535.0f32,
-            v: v.uv[1u64].to_f32() / 65535.0f32,
-            c: [p0, p1, p2, c3],
-            m: [p3, m1, m2, v.layer],
+            p: out_p, n: nn, u:u, v:tex_v,
+            c: [p0, p1, p2, c3], m: [p3, m1, m2, layer],
         }
     }
 }
@@ -237,6 +289,23 @@ test "body_skin blends bones, applies shape/sway, and encodes top stripes" {
         assert dyn_abs(out_top[0u64].p.z - 0.01f32) < 0.0001f32
         assert out_top[0u64].m[1u64] == 209u8
         assert out_top[0u64].m[2u64] == 33u8
+        style_top.dust=15
+        v_top[0].layer=21u8
+        v_top[0].p=[-1560i16,6640,1760]
+        body_skin(v_top,no_shape,id_bones,paint,style_top,mut out_top)
+        assert out_top[0].m[3]==201u8 && out_top[0].m[2]==33u8
+        v_top[0].slot=2u8
+        v_top[0].p=[2100i16,-8440,2900]
+        body_skin(v_top,no_shape,id_bones,paint,style_top,mut out_top)
+        assert out_top[0].m[3]==201u8 && out_top[0].m[2]==2u8
+        v_top[0].slot=0u8
+        v_top[0].layer=201u8
+        v_top[0].p=[-840i16,4160,6480]
+        body_skin(v_top,no_shape,id_bones,paint,style_top,mut out_top)
+        assert out_top[0].m[3]==36
+        style_top.landing.side= -1.0
+        body_skin(v_top,no_shape,id_bones,paint,style_top,mut out_top)
+        assert out_top[0].m[3]==201
     }
 }
 

@@ -1,0 +1,564 @@
+namespace gridlock
+
+// The selection is immediate for gameplay. Keep the outgoing prop in the
+// hands through the reverse stroke, then release the arms to the gait.
+@repr(C) pub struct LongHold {
+    weapon: i32 = 0, draw: f32 = 0.0, axis: DynamicsVec
+}
+@derive(Copy) @repr(C) pub struct LongInput {
+    weapon: i32, front: DynamicsVec, sight: DynamicsVec
+    weight: f32, kick: f32, scale: f32, speed: f32, phase: f32
+    reload: f32, throwing: bool, planted: bool, dry: bool = false
+    target: DynamicsVec, eye: DynamicsVec, converge: bool = false
+}
+
+@derive(Copy) priv struct Stock {
+    back: f32, fore: f32, end: f32, bore: f32
+}
+priv fn long_stock(w: i32) -> Stock {
+    // Metres from the trigger. The launcher includes its flared rear lip.
+    match w {
+        3 => Stock { back:0.24, fore:0.18, end:0.388, bore:0.074 },
+        4 => Stock { back:0.33, fore:0.20, end:0.93, bore:0.084 },
+        5 => Stock { back:0.33, fore:0.21, end:0.62, bore:0.079 },
+        6 => Stock { back:0.35, fore:0.18, end:0.65, bore:0.082 },
+        _ => Stock { back:0.527, fore:0.21, end:0.80, bore:0.082 }
+    }
+}
+
+priv fn long_gap(axis: DynamicsVec, d: DynamicsVec, s: Stock, a: DynamicsVec, b: DynamicsVec) -> DynamicsVec {
+    let w = pose_offset(dyn_sub(axis,a),d,-s.back)
+    let u = dyn_mul(d,s.end+s.back)
+    let v = dyn_sub(b,a)
+    let pair = closest_segments(u,v,w)
+    pose_offset(pose_offset(w,u,pair.first),v,-pair.second)
+}
+
+// On the finished, scaled skeleton, keep the full axis outside the same
+// four envelopes as trace_body. Move the rigid assembly BEFORE solving arms.
+priv fn long_clear(k: PedSkeleton, axis: DynamicsVec, d: DynamicsVec, s: Stock, scale: f32) -> DynamicsVec needs { Math } {
+    let a = [0u64,1,5,3]
+    let b = [1u64,2,8,3]
+    let radii = [0.164f32,0.119,0.096,0.125]
+    let p = axis
+    for pass in 0u64..3u64 {
+        let changed = false
+        for i in 0u64..4u64 {
+            let gap = long_gap(p,d,s,k.j[a[i]],k.j[b[i]])
+            let room = radii[i]*scale+0.048  // 44.5 mm bell plus interpolation margin
+            let length = contact_length(gap)
+            if length < room {
+                let normal = if length > 0.0001 { dyn_mul(gap,1.0/length) }
+                             else { contact_unit(contact_cross(d,body_vec(0.0,1.0,0.0))) }
+                p = pose_offset(p,normal,room-length+0.0002)
+                changed = true
+            }
+        }
+        if !changed { break }
+    }
+    p
+}
+
+// Include the palm in the lower link, then recover the wrist. This is the
+// inverse of Player::aimedGrip, including the 28 mm lateral palm offset.
+priv fn long_arm(mut k: PedSkeleton, q: u64, grip: DynamicsVec, palm: DynamicsVec,
+                 pole: DynamicsVec, scale: f32, blend: f32) needs { Math } {
+    let j = 5u64+q*3
+    let extension = if q == 1 { 0.060f32 } else { 0.075f32 }
+    let old = k.j[j+2]
+    let elbow = dyn_sub(k.j[j+1],k.j[j])
+    let tip = pose_offset(grip,palm,-0.028)
+    let lower = 0.27*scale+extension
+    let upper = 0.28*scale
+    let reach = contact_length(dyn_sub(tip,k.j[j]))
+    // Allow the clavicle to follow the front grip at full extension.
+    let lead = maxf(0.0,reach-(upper+lower)*0.996)
+    k.j[j] = pose_offset(k.j[j],contact_unit(dyn_sub(tip,k.j[j])),lead*blend)
+    k.j[j+2] = tip
+    footing_knee(mut k,j,upper,lower,pole)
+    let wrist = pose_offset(tip,contact_unit(dyn_sub(tip,k.j[j+1])),-extension)
+    k.j[j+2] = pose_mix(old,wrist,blend)
+    if blend < 1.0 { footing_knee(mut k,j,upper,0.27*scale,pose_mix(contact_unit(elbow),pole,blend)) }
+    k.j[q+21] = pose_mix(k.j[q+21],pose_offset(k.j[j+2],palm,0.112),blend)
+}
+
+priv fn long_stance(mut k: PedSkeleton, p: LongInput, f: DynamicsVec, side: DynamicsVec,
+                    w: f32, pulse: f32, launcher: bool) needs { Math } {
+    if w <= 0.0 { return }
+    let u = body_vec(0.0,1.0,0.0)
+    let sc = p.scale
+    let stand = if p.planted { w*(1.0-smooth(0.1,1.6,p.speed)) } else { 0.0f32 }
+    if stand > 0.0 {
+        k.j[0].y -= 0.026*stand*sc
+        for q in 0u64..2u64 {
+            let leg = 11u64+q*3
+            k.j[leg].y -= 0.026*stand*sc
+            let step = dyn_mul(pose_axes(f,-0.086,side,0.044),motion_axis(q)*stand*sc)
+            let ankle = k.j[leg+2]
+            k.j[leg+2] = dyn_add(ankle,step)
+            footing_knee(mut k,leg,0.43*sc,0.42*sc,f)
+            let shift = dyn_sub(k.j[leg+2],ankle)
+            k.j[17+q] = dyn_add(k.j[17+q],shift)
+            k.j[19+q] = dyn_add(k.j[19+q],shift)
+        }
+    }
+    let spine = contact_unit(dyn_sub(k.j[1],k.j[0]))
+    let tilt = contact_unit(pose_offset(spine,f,0.145*w-0.045*pulse))
+    let shift = dyn_sub(pose_offset(k.j[0],tilt,0.36*sc),k.j[1])
+    for j in 1u64..5u64 { k.j[j] = dyn_add(k.j[j],shift) }
+    let mid = dyn_add(dyn_mul(dyn_add(k.j[5],k.j[8]),0.5),shift)
+    let span = dyn_mul(dyn_sub(k.j[8],k.j[5]),0.5)
+    let turn = contact_unit(contact_project(pose_offset(side,f,-0.68),tilt))
+    let across = dyn_mul(contact_unit(pose_mix(contact_unit(span),turn,w)),contact_length(span))
+    k.j[5] = dyn_sub(mid,across)
+    k.j[8] = pose_offset(dyn_add(mid,across),f,-0.026*pulse)
+    let gaze = contact_unit(pose_mix(contact_unit(dyn_sub(k.j[4],k.j[3])),p.sight,w))
+    if p.weapon == SMG {
+        k.j[3] = pose_offset(k.j[3],pose_axes(side,0.036,u,-0.032),w*sc)
+    }
+    if launcher {
+        // Roll the cheek in and turn slightly towards the offset eyepiece.
+        k.j[3] = pose_offset(k.j[3],pose_axes(side,0.030,u,-0.018),w*sc)
+        gaze = contact_unit(pose_offset(gaze,side,0.14*w))
+    }
+    k.j[4] = pose_offset(k.j[3],gaze,0.20*sc)
+}
+
+@export("grid_long_pose")
+pub fn long_pose(mut k: PedSkeleton, mut hold: LongHold, p: LongInput, dt: f32) needs { Math } {
+    let up = body_vec(0.0,1.0,0.0)
+    hold.axis = body_vec(0.0,0.0,0.0)
+    let selected = p.weapon >= SMG && p.weapon <= RPG
+    if selected {
+        hold.weapon = p.weapon
+        hold.draw = minf(1.0,hold.draw+dt*4.8)
+        if p.kick > 0.9 { hold.draw = 1.0 }
+    } else {
+        hold.draw = maxf(0.0,hold.draw-dt*5.0)
+        if hold.draw <= 0.0 { hold.weapon = 0; return }
+    }
+    let weapon = hold.weapon
+    let s = long_stock(weapon)
+    let launcher = weapon == RPG
+    let grip = smooth(0.0,0.36,hold.draw)
+    let carry = smooth(0.36,1.0,hold.draw)
+    let load = smooth(0.0,0.16,p.reload)*(1.0-smooth(0.84,1.0,p.reload))
+    let w = smooth(0.0,1.0,p.weight)*carry*(1.0-load)
+    let smg = weapon == SMG
+    // Settle before the next 75 ms cycle, even with the trigger held.
+    let recoil = if smg { smooth(0.35,1.0,p.kick) } else { p.kick }
+    let pulse = w*4.0*recoil*(1.0-recoil)
+    // Yaw the whole carry frame, then elevate inside it. Aiming across
+    // the stride must never rotate the muzzle back through the shoulders.
+    let planar = ped_flat(p.sight)
+    let f = p.front
+    if w > 0.0 && contact_length(planar) > 0.001 {
+        let lateral = contact_cross(p.front,up)
+        let yaw = Math.atan2(dyn_dot(planar,lateral),dyn_dot(planar,p.front))*w
+        f = pose_axes(p.front,Math.cos(yaw),lateral,Math.sin(yaw))
+    }
+    let side = contact_cross(f,up)
+    long_stance(mut k,p,f,side,w,pulse,launcher)
+    let run = smooth(0.0,6.0,p.speed)
+    let bob = Math.sin(2.0*p.phase)*run
+    let seat = cycle_pulse(p.reload,0.565,MAG_SEATED,MAG_SEATED,0.668)
+    if smg && load>0.0 {
+        // Keep both feet planted in the gait. Let the chest absorb the
+        // insertion and the shoulders follow the walking rhythm.
+        let sway = load*(0.012*Math.sin(2.0*p.phase)*smooth(0.1,1.8,p.speed)-0.011*seat)
+        for j in [1u64,2,3,4,5,8] { k.j[j].y+=sway }
+    }
+    let low = pose_offset(pose_axes(f,0.48,side,-0.80),up,-0.37-0.34*(1.0-carry)-0.10*run+0.04*bob+0.56*load)
+    let sight = pose_axes(f,maxf(0.01,contact_length(planar)),up,p.sight.y+0.052*pulse)
+    if smg {
+        low = pose_mix(low,pose_axes(f,0.85,side,-0.53),load)
+        low.y += load*(0.105+0.085*seat)
+        sight = pose_offset(sight,side,pulse*(0.012+0.012*Math.sin(3.0*p.phase)))
+    }
+    let d = contact_unit(pose_mix(contact_unit(low),sight,w))
+    let vertical = contact_unit(contact_project(up,d))
+    let right = contact_cross(d,vertical)
+    let flat = pose_offset(pose_offset(k.j[1],f,0.315),side,0.116+0.055*(1.0-carry))
+    flat.y += -0.245+0.155*carry+0.014*bob+0.045*run
+    if smg {
+        // Present the mag well outside the shirt and above the belt.
+        flat = pose_offset(flat,pose_axes(f,-0.078,side,0.020),load)
+        flat.y += load*(0.113+0.029*seat)
+    }
+    // Pivot at the actual shoulder, including its stride, pitch and recoil.
+    // On the RPG the trigger sits well forward of the shoulder contact.
+    let pivot = if launcher { k.j[8] } else { dyn_mul(dyn_add(k.j[5],k.j[8]),0.5) }
+    let aimed = pose_offset(pivot,side,if launcher { 0.045 } else { 0.155 })
+    aimed = pose_offset(aimed,vertical,if launcher { 0.140 } else { 0.130 })
+    aimed = pose_offset(aimed,d,(if launcher { 0.236 } else { s.back-0.012 })-0.032*pulse)
+    if smg {
+        aimed = pose_offset(pose_offset(k.j[8],vertical,0.075),d,0.321-0.017*pulse)
+    }
+    // The rear cap clears the outside of the shoulder before settling.
+    let arc = pose_offset(pose_mix(flat,aimed,w),right,(0.44+0.34*maxf(0.0,d.y))*w*(1.0-w))
+    let axis = long_clear(k,arc,d,s,p.scale)
+    // The reticle starts between the shoulders. The bore starts to the
+    // right, at a different height after clearance. Converge on the actual
+    // surface before solving either wrist. Preserve the recoil excursion.
+    if p.converge && (smg || launcher) && w > 0.0 {
+        let line = dyn_sub(p.target,axis)
+        if dyn_dot(line,p.sight)>1.0 {
+            // Only remove parallax. Keep the angular lag of arms_sight
+            // when the player turns faster than the shoulders.
+            let correction = dyn_sub(contact_unit(line),contact_unit(dyn_sub(p.target,p.eye)))
+            d = contact_unit(pose_offset(d,correction,w))
+            vertical = contact_unit(contact_project(up,d))
+            right = contact_cross(d,vertical)
+            axis = long_clear(k,axis,d,s,p.scale)
+        }
+    }
+    let origin = pose_offset(axis,vertical,-s.bore)
+    let pole = pose_offset(pose_axes(up,-1.0,side,0.48),f,-0.28)
+    if smg && load>0.0 {
+        pole=pose_mix(pole,pose_offset(pose_axes(up,-1.0,side,0.12),f,-0.56),load)
+        let glance=cycle_pulse(p.reload,0.18,0.36,0.54,0.74)
+        let well=pose_offset(origin,d,0.133)
+        let look=balance_aim(dyn_sub(k.j[4],k.j[3]),dyn_sub(well,k.j[3]),0.82*glance)
+        k.j[4]=dyn_add(k.j[3],look)
+    }
+    long_arm(mut k,1,origin,dyn_mul(right,-1.0),pole,p.scale,grip)
+    if !p.throwing {
+        let support = long_support(origin,d,vertical,s,launcher)
+        let palm = if launcher { right } else { contact_unit(pose_offset(vertical,right,0.38)) }
+        let belt = pose_offset(pose_offset(k.j[0],side,-0.18),f,0.16)
+        let fetch = smooth(0.25,0.46,p.reload)*(1.0-smooth(0.56,0.79,p.reload))
+        let goal = pose_mix(support,belt,fetch)
+        if smg && p.reload > 0.0 {
+            let swap = smg_change(p.reload,p.dry)
+            let mag = smg_seat(origin,d,vertical)
+            let guide = pose_offset(mag,pose_axes(d,0.024,vertical,-0.152),1.0)
+            let pocket = pose_offset(belt,up,0.035)
+            let eject = pose_offset(mag,vertical,-smg_extract(p.reload))
+            let take = smooth(MAG_RELEASE,0.333,p.reload)
+            let bring = smooth(0.36,0.519,p.reload)
+            let push = smooth(0.537,MAG_SEATED,p.reload)
+            let hand = pose_mix(pose_mix(eject,pocket,take),guide,bring)
+            hand = pose_mix(hand,mag,push)
+            let knob = pose_offset(pose_offset(origin,d,0.235-swap.pull),pose_axes(vertical,0.090,right,-0.043),1.0)
+            // Slide up the magazine, then along the receiver to the handle.
+            let lip = pose_offset(pose_offset(mag,vertical,0.143),right,-0.028)
+            hand = pose_mix(hand,lip,smooth(0.622,0.698,p.reload))
+            hand = pose_mix(hand,knob,smooth(0.698,0.751,p.reload))
+            let work = smooth(0.005,0.088,p.reload)*smooth(0.995,MAG_RETURN,p.reload)
+            goal = pose_mix(support,hand,work)
+            palm = contact_unit(pose_mix(palm,right,work))
+        }
+        let support_pole=pose_axes(up,-1.0,side,if smg { -0.34+0.21*load } else { -0.34 })
+        long_arm(mut k,0,goal,palm,support_pole,p.scale,grip)
+    }
+    if grip >= 1.0 { hold.axis = d }
+}
+
+// Local coordinates measured on GU_SMAG and GU_SBOLT. A partial
+// reload only checks the handle, a dry one works the full travel.
+@repr(C) pub struct SmgChange {
+    visible: bool, carried: bool, pull: f32, offset: DynamicsVec
+}
+priv fn smg_seat(origin: DynamicsVec, d: DynamicsVec, up: DynamicsVec) -> DynamicsVec {
+    dyn_add(origin,pose_axes(d,0.133,up,-0.103))
+}
+priv fn smg_extract(t:f32) -> f32 { 0.106*smooth(0.088,MAG_RELEASE,t) }
+priv fn smg_change(t:f32,dry:bool) -> SmgChange {
+    SmgChange { visible:t<MAG_RELEASE || t>=0.333, carried:(t>=0.088 && t<MAG_RELEASE) || (t>=0.333 && t<MAG_SEATED),
+        pull:(if dry { 0.075f32 } else { 0.0315f32 })*cycle_pulse(t,0.751,0.814,0.822,MAG_RETURN), offset:body_vec(0.0,0.0,0.0) }
+}
+
+// Recover the magazine from the final interpolated palm, so the part
+// stays attached even with a fractional replay sampling time.
+@export("grid_smg_parts")
+pub fn smg_parts(k:PedSkeleton, d:DynamicsVec, t:f32, dry:bool) -> SmgChange needs { Math } {
+    let a = smg_change(t,dry)
+    if a.carried {
+        let up = contact_unit(contact_project(body_vec(0.0,1.0,0.0),d))
+        a.offset = dyn_sub(long_contact(k,0),smg_seat(long_contact(k,1),d,up))
+    }
+    a
+}
+
+priv fn long_support(origin: DynamicsVec, d: DynamicsVec, vertical: DynamicsVec, s: Stock, launcher: bool) -> DynamicsVec {
+    pose_offset(pose_offset(origin,d,s.fore),vertical,if launcher { 0.012 } else { 0.044 })
+}
+
+priv fn long_contact(k: PedSkeleton, q: u64) -> DynamicsVec needs { Math } {
+    let j = 7u64+q*3
+    let fd = contact_unit(dyn_sub(k.j[j],k.j[j-1]))
+    let pm = contact_unit(dyn_sub(k.j[21+q],k.j[j]))
+    pose_offset(pose_offset(k.j[j],fd,if q == 1 { 0.060 } else { 0.075 }),pm,0.028)
+}
+
+// Linear interpolation follows a chord inside the shoulder arc. Restore
+// the rigid contact on that final frame (including slow-motion replay).
+// Move the entire forearm by the small residual to preserve its direction.
+@export("grid_long_interpolate")
+pub fn long_interpolate(mut k: PedSkeleton, weapon: i32, direction: DynamicsVec, both: bool) -> DynamicsVec needs { Math } {
+    let d = contact_unit(direction)
+    let s = long_stock(weapon)
+    let vertical = contact_unit(contact_project(body_vec(0.0,1.0,0.0),d))
+    let scale = contact_length(dyn_sub(k.j[1],k.j[0]))/0.36
+    let old = pose_offset(long_contact(k,1),vertical,s.bore)
+    let axis = long_clear(k,old,d,s,scale)
+    let support = long_support(pose_offset(axis,vertical,-s.bore),d,vertical,s,weapon==RPG)
+    for q in 0u64..2u64 {
+        if q == 0 && !both { continue }
+        let shift = if q == 0 { dyn_sub(support,long_contact(k,0)) } else { dyn_sub(axis,old) }
+        let j = 6u64+q*3
+        k.j[j] = dyn_add(k.j[j],shift)
+        k.j[j+1] = dyn_add(k.j[j+1],shift)
+        k.j[21+q] = dyn_add(k.j[21+q],shift)
+    }
+    d
+}
+
+test "launcher settles beside the cheek and kicks back with the shoulder" {
+    provide { Math } {
+        let up = body_vec(0.0,1.0,0.0)
+        let f = body_vec(1.0,0.0,0.0)
+        let r = body_vec(0.0,0.0,1.0)
+        let base = PedSkeleton { j: [up;23] }
+        base.j[1].y = 1.36
+        base.j[2].y = 1.505
+        base.j[3].y = 1.645
+        base.j[4] = pose_offset(base.j[3],f,0.20)
+        for q in 0u64..2u64 {
+            let sign = motion_axis(q)
+            base.j[5+3*q] = body_vec(0.0,1.445,sign*0.172)
+            base.j[11+3*q] = body_vec(0.0,0.97,sign*0.095)
+            base.j[13+3*q] = body_vec(0.0,0.125,sign*0.1)
+        }
+        let p = LongInput { weapon:RPG, front:f, sight:f, weight:1.0, kick:0.0,
+                            scale:1.0, speed:0.0, phase:0.0, reload:0.0, throwing:false, planted:true, target:f, eye:body_vec(0.0,1.34,0.0) }
+        let h = LongHold { weapon:RPG, draw:1.0, axis:f }
+        let k = base
+        long_pose(mut k,mut h,p,0.0)
+        let origin = long_contact(k,1)
+        let axis = pose_offset(origin,up,0.082)
+        assert h.axis.x > 0.999 && axis.z > k.j[3].z+0.15 && axis.y < k.j[3].y
+        assert axis.y-k.j[8].y > 0.12 && axis.y-k.j[8].y < 0.16
+        assert k.j[9].y < k.j[8].y-0.1 && k.j[1].x > k.j[0].x+0.04
+        assert k.j[13].x > k.j[16].x+0.15
+        let optic = pose_offset(pose_offset(origin,up,0.122),r,-0.046)
+        assert dyn_abs(optic.y-k.j[3].y) < 0.035 && optic.z < axis.z
+        let guarded=k
+        let b=BlastBrace{}
+        brace_tick(mut b,1.0,0.17,true,false)
+        brace_pose(mut guarded,b,f,1.0,0.0,0.0)
+        assert guarded.j[3].y<k.j[3].y-0.17 && guarded.j[7].y>guarded.j[3].y-0.04
+        assert guarded.j[16].x<k.j[16].x-0.18
+        assert dyn_abs(guarded.j[13].x-k.j[13].x)<0.001
+        let rest=base
+        brace_pose(mut rest,BlastBrace{},f,1.0,0.5,1.0)
+        assert rest.j[13].x-rest.j[16].x>0.15 && rest.j[0].z>0.02
+        p.kick = 0.5
+        let shot = base
+        long_pose(mut shot,mut h,p,0.0)
+        assert h.axis.y > 0.04 && shot.j[8].x < k.j[8].x-0.025
+        assert long_contact(shot,1).x < origin.x-0.04
+        p.kick = 0.0
+        p.converge=true
+        for weapon in [SMG,RPG] {
+            p.weapon=weapon
+            p.target=body_vec(5.7,1.34,0.0)
+            let aimed=base
+            long_pose(mut aimed,mut h,p,0.0)
+            let normal=contact_unit(contact_project(up,h.axis))
+            let bore=pose_offset(long_contact(aimed,1),normal,long_stock(weapon).bore)
+            let muzzle=pose_offset(bore,h.axis,long_stock(weapon).end)
+            assert dyn_dot(h.axis,contact_unit(dyn_sub(p.target,muzzle)))>0.9999
+            p.target.z=2.0
+            let turning=base
+            long_pose(mut turning,mut h,p,0.0)
+            assert dyn_dot(h.axis,f)>0.99
+        }
+        p.converge=false
+        p.weapon=SMG
+        p.reload=0.5
+        let loading_pose=base
+        long_pose(mut loading_pose,mut h,p,0.0)
+        assert loading_pose.j[4].y<loading_pose.j[3].y-0.065
+        assert long_contact(loading_pose,1).x<0.29
+        assert smg_change(0.15,false).carried && smg_extract(0.15)>0.09
+        p.reload=0.0
+        p.weapon=RPG
+        long_pose(mut base,mut h,p,0.0)
+        assert contact_length(dyn_sub(long_contact(base,1),origin)) < 0.0001
+    }
+}
+
+@repr(C) pub struct SmgDrop {
+    centre:DynamicsVec, half:DynamicsVec, velocity:DynamicsVec, spin:DynamicsVec, offset:DynamicsVec
+}
+@export("grid_smg_drop")
+pub fn smg_drop(d:DynamicsVec, v:DynamicsVec) -> SmgDrop needs { Math } {
+    let up = contact_unit(contact_project(body_vec(0.0,1.0,0.0),d))
+    let right = contact_cross(d,up)
+    SmgDrop { offset:dyn_mul(up,-smg_extract(MAG_RELEASE)), centre:body_vec(0.132,-0.054,0.0), half:body_vec(0.034,0.100,0.013),
+        velocity:dyn_add(v,pose_axes(up,-1.15,d,0.18)), spin:pose_axes(right,2.4,d,1.7) }
+}
+
+test "world magazine release, carried phase and bolt track reload audio for both loads" {
+    for old in [0i32,24] {
+        let duration = reload(SMG,70,old,0.0)
+        let r = Reload { timer:duration,duration,loaded:old,dry:old==0,shoulder:true }
+        let count = 0i32
+        while r.timer>0.0 {
+            loading(mut r,SMG,70,1.0/120.0)
+            let t = progress(r.timer,duration)
+            let a = smg_change(t,r.dry)
+            if r.release { assert !a.visible && !a.carried; count+=1 }
+            if r.insert { assert a.visible && !a.carried && r.loaded==30; count+=1 }
+            if r.slide { assert a.pull==0.0; count+=1 }
+            if t>0.35 && t<0.58 { assert a.visible && a.carried }
+        }
+        assert count==3
+        assert smg_change(0.82,r.dry).pull == (if r.dry { 0.075f32 } else { 0.0315f32 })
+        r.timer=duration
+        r.shoulder=false
+        loading(mut r,SMG,70,duration)
+        assert r.slide==r.dry
+    }
+}
+
+// Visual only. A held sight may survive the blast, a fresh command owns the
+// next tick. Several detonations in one tick share the strongest response.
+@repr(C) pub struct BlastBrace {
+    age:f32 = 0.0, strength:f32 = 0.0, duck:f32 = 0.0, step:f32 = 0.0, lift:f32 = 0.0
+}
+@export("grid_brace_tick")
+pub fn brace_tick(mut b:BlastBrace, impact:f32, dt:f32, eligible:bool, interrupt:bool) {
+    if !eligible || interrupt { b=BlastBrace{}; return }
+    if impact>0.0 && impact>=b.duck {
+        b.age=0.0
+        b.strength=impact
+    }
+    if b.strength<=0.0 { return }
+    b.age+=dt
+    if b.age>=0.58 { b=BlastBrace{}; return }
+    b.duck=b.strength*smooth(0.0,0.082,b.age)*smooth(0.49,0.14,b.age)
+    let out=smooth(0.018,0.17,b.age)
+    let back=smooth(0.34,0.58,b.age)
+    b.step=b.strength*(out-back)
+    b.lift=b.strength*4.0*(out*(1.0-out)+back*(1.0-back))
+}
+
+// Apply after the grip solve. Translate the right hand and weapon rigidly
+// with the thorax. The left forearm leaves the stock to shield the brow.
+@export("grid_brace_pose")
+pub fn brace_pose(mut k:PedSkeleton,b:BlastBrace,f:DynamicsVec,sc:f32,clock:f32,idle:f32) needs {Math} {
+    if idle<=0.0 && b.strength<=0.0 { return }
+    let up=body_vec(0.0,1.0,0.0)
+    let side=contact_cross(f,up)
+    let w=b.duck
+    let sway=idle*(0.016+0.022*Math.sin(clock*1.72))
+    let breath=idle*0.008*Math.sin(clock*2.52)
+    let hip=dyn_mul(pose_axes(side,sway-0.034*w,up,-0.014*idle-0.129*w),sc)
+    hip=pose_offset(hip,f,-0.070*b.step*sc)
+    k.j[0]=dyn_add(k.j[0],hip)
+    for q in 0u64..2u64 {
+        let j=11u64+q*3
+        k.j[j]=dyn_add(k.j[j],hip)
+        let shoe=dyn_mul(pose_axes(f,-0.082*idle,side,0.032*idle),motion_axis(q)*sc)
+        if q==1 { shoe=dyn_add(shoe,dyn_mul(pose_axes(f,-0.202*b.step,up,0.052*b.lift),sc)) }
+        let ankle=k.j[j+2]
+        k.j[j+2]=dyn_add(ankle,shoe)
+        footing_knee(mut k,j,0.43*sc,0.42*sc,f)
+        let shift=dyn_sub(k.j[j+2],ankle)
+        k.j[17+q]=dyn_add(k.j[17+q],shift)
+        k.j[19+q]=dyn_add(k.j[19+q],shift)
+    }
+    let chest=dyn_add(hip,dyn_mul(pose_axes(f,0.089*w+breath,up,breath-0.019*w),sc))
+    for j in 1u64..11u64 { k.j[j]=dyn_add(k.j[j],chest) }
+    for j in 21u64..23u64 { k.j[j]=dyn_add(k.j[j],chest) }
+    if w<=0.0 { return }
+    let tuck=dyn_mul(pose_axes(f,0.060,up,-0.050),w*sc)
+    k.j[2]=pose_offset(k.j[2],tuck,0.42)
+    k.j[3]=dyn_add(k.j[3],tuck)
+    k.j[4]=pose_offset(dyn_add(k.j[4],tuck),up,-0.131*w*sc)
+    let guard=pose_offset(k.j[3],pose_axes(f,0.162,side,-0.077),sc)
+    let normal=contact_unit(dyn_sub(k.j[21],k.j[7]))
+    k.j[7]=pose_mix(k.j[7],guard,w)
+    let pole=pose_axes(f,0.43,side,-0.9)
+    footing_knee(mut k,5,0.28*sc,0.27*sc,pose_mix(dyn_sub(k.j[6],k.j[5]),pole,w))
+    let palm=contact_unit(pose_mix(normal,pose_axes(up,0.54,side,0.84),w))
+    k.j[21]=pose_offset(k.j[7],palm,0.112*sc)
+}
+
+test "brace yields to commands and never survives an ineligible camera" {
+    let b=BlastBrace{}
+    brace_tick(mut b,0.65,0.09,true,false)
+    assert b.duck>0.64 && b.lift>0.50
+    brace_tick(mut b,0.0,0.01,true,true)
+    assert b.strength==0.0 && b.duck==0.0
+    brace_tick(mut b,1.0,0.09,false,false)
+    assert b.strength==0.0
+    brace_tick(mut b,1.0,0.09,true,false)
+    brace_tick(mut b,0.0,0.5,true,false)
+    assert b.step==0.0 && b.strength==0.0
+}
+
+// Left hand in the curved lower section of GU_SMAG. x runs across
+// the palm, y out through its back, z up the magazine towards the thumb.
+priv fn smg_closure(t:f32) -> f32 {
+    maxf(cycle_pulse(t,0.038,0.088,MAG_RELEASE,0.212),
+         cycle_pulse(t,0.273,0.333,0.622,0.684))
+}
+
+@export("grid_smg_hand")
+pub fn smg_hand(k:PedSkeleton, axis:DynamicsVec, t:f32, rest:[BodyBone], mut m:[BodyPlace]) needs { Math } {
+    let w=smg_closure(t)
+    if w<=0.0 || dyn_dot(axis,axis)<0.25 {return}
+    let d=contact_unit(axis)
+    let up=contact_unit(contact_project(body_vec(0.0,1.0,0.0),d))
+    let x=contact_unit(pose_offset(d,up,0.30))
+    let y=contact_cross(up,d)
+    let h=BodyTurn{x:x,y:y,z:contact_cross(x,y)}
+    let seat=smg_seat(long_contact(k,1),d,up)
+    let centre=if t>=MAG_SEATED && t<=0.622 {seat} else {long_contact(k,0)}
+    let wrist=dyn_sub(centre,turn_apply(h,body_vec(0.068,-0.044,-0.009)))
+    let o=BONE_ARM
+    let rot=turn_mul(h,turn_flip(body_hand_rest(rest,0)))
+    let el=k.j[6]
+    for i in [o+1,o+2] {
+        let saved=m[i]
+        arm_bone(rest,mut m,i,rot,el,wrist)
+        if w<1.0 {m[i]=smg_blend(saved,m[i],w)}
+    }
+    let hand=place_about(rot,rest[o+3].a,wrist)
+    m[o+3]=smg_blend(m[o+3],hand,w)
+    // The thumb rounds the rear edge, the fingers curl around the front.
+    // Aim each phalanx from its actual joint, preserving its bind length.
+    let z=[0.039f32,0.021,0.001,-0.019,-0.038]
+    for f in 0u64..5u64 {
+        let from=hand
+        for j in 0u64..3u64 {
+            let i=o+4+3*f+j
+            let a=place_apply(from,rest[i].a)
+            let goal=if f==0 {
+                [body_vec(0.037,-0.061,0.041),body_vec(0.068,-0.065,0.041),body_vec(0.088,-0.066,0.040)][j]
+            } else {
+                [body_vec(0.099,-0.052,z[f]),body_vec(0.080,-0.066,z[f]),body_vec(0.065,if f==4 { -0.056 } else { -0.061 },z[f])][j]
+            }
+            let target=dyn_add(wrist,turn_apply(h,goal))
+            let u=contact_unit(dyn_sub(rest[i].e,rest[i].a))
+            let r=turn_mul(turn_arc(turn_apply(from.r,u),contact_unit(dyn_sub(target,a))),from.r)
+            from=place_about(r,rest[i].a,a)
+            m[i]=smg_blend(m[i],from,w)
+        }
+    }
+}
+priv fn smg_blend(a:BodyPlace,b:BodyPlace,w:f32) -> BodyPlace {
+    if w>=1.0 {return b}
+    BodyPlace{r:BodyTurn{x:pose_mix(a.r.x,b.r.x,w),y:pose_mix(a.r.y,b.r.y,w),z:pose_mix(a.r.z,b.r.z,w)},t:pose_mix(a.t,b.t,w)}
+}
+
+test "magazine remains enclosed from pickup until seated" {
+    for i in 0i32..1001i32 {
+        let t=i.to_f32()/1000.0
+        if smg_change(t,false).carried || t==MAG_SEATED {assert smg_closure(t)==1.0}
+    }
+    assert smg_closure(0.25)==0.0 && smg_closure(0.7)==0.0
+}

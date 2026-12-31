@@ -1,5 +1,25 @@
 namespace gridlock
 
+// The visible front reaches the outer windows after about a tenth of a second.
+// Modelled panes near the source detach. Further out the laminate crazes.
+@export("grid_glass_wave")
+pub fn glass_wave(age:f32,power:f32) -> f32 {
+    minf(12.0*clamp(power,0.0,1.0),maxf(0.0,age)*112.0)
+}
+@export("grid_glass_break")
+pub fn glass_break(distance:f32,power:f32,draw:f32) -> bool {
+    // One draw per opening. Even at equal distance two frames need not
+    // release together. The weakest surviving panes crack in the shader.
+    let reach=glass_wave(1.0,power)
+    distance<reach*(0.56+0.29*draw)
+}
+test "glass wave has a finite reach and weak blasts break fewer panes" {
+    assert glass_wave(-0.02,1.0)==0.0 && glass_wave(0.05,1.0)<6.0
+    assert glass_wave(0.12,1.6)==12.0 && glass_wave(2.0,0.5)==6.0
+    assert glass_break(7.5,1.0,0.5) && !glass_break(9.0,1.0,0.5) && !glass_break(5.0,0.5,0.5)
+    assert !glass_break(7.5,1.0,0.1) && glass_break(9.0,1.0,0.9)
+}
+
 // The first five layers are walls. The rest are floor slabs, then the roof.
 // A cell owns a piece index, or -1 at an opening. Multi-cell pieces own every cell they cover.
 @derive(Copy) @repr(C) pub struct BlockHouse {

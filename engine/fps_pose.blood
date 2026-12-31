@@ -104,6 +104,47 @@ priv fn pose_ring(phase: f32, at: f32, duration: f32) -> f32 needs { Math } {
     if q <= 0.0 { 0.0 } else { Math.sin(q*26.0)*Math.exp(-q*9.0)*smooth(1.0,0.935,phase) }
 }
 
+// Keep the hands on their grips. The muzzle leads the wrists and
+// the last millimetre of vertical travel settles back onto the ray.
+@export("grid_smg_transfer")
+pub fn smg_transfer(mut p:WeaponPose, phase:f32, ads:f32, leaving:bool) {
+    let low=1.0-smooth(0.0,0.88,phase)
+    let settle=0.0012*smooth(0.72,0.87,phase)*smooth(1.0,0.87,phase)
+    p.at=pose_blend(p.at,pose_vec(0.315,-0.239,0.102),low)
+    p.at.y+=settle
+    p.pitch=mix(p.pitch,-0.125,low)
+    p.yaw=mix(p.yaw,-0.119,low)
+    p.roll=mix(p.roll,-0.138,low)
+    p.at.z+=0.012*ads*low*(1.0-low)
+    if leaving {
+        // Lower past the bottom edge before the outside gun reappears.
+        let drop=smooth(0.87,0.19,phase)
+        p.at.z+=0.060*drop+0.12*low*(1.0-low)
+        p.at.y-=0.148*drop
+        p.pitch-=0.23*drop
+    }
+}
+
+priv fn pose_smg_test(z:DynamicsVec) -> WeaponPose {
+    WeaponPose{at:z,body:z,pitch:0.0,yaw:0.0,roll:0.0,low:0.0,raise:0.0}
+}
+
+test "MP rises from the right and settles on axis" {
+    let z=pose_vec(0.17,-0.127,0.0)
+    let start=pose_smg_test(z)
+    smg_transfer(mut start,0.1,1.0,false)
+    assert start.at.z>0.09 && start.at.y < -0.22 && start.pitch<0.0
+    let down=pose_smg_test(z)
+    smg_transfer(mut down,0.35,1.0,true)
+    assert down.at.y < -0.29 && down.at.z>0.12 && down.pitch < -0.25
+    let end=pose_smg_test(z)
+    smg_transfer(mut end,0.88,1.0,false)
+    assert end.at.y>z.y && end.at.y<z.y+0.002
+    let final_pose=pose_smg_test(z)
+    smg_transfer(mut final_pose,1.0,1.0,false)
+    assert final_pose.at.y==z.y && final_pose.at.z==0.0
+}
+
 @export("grid_weapon_pose")
 pub fn weapon_pose(s: ViewStance, k: PoseInput) -> WeaponPose needs { Math } {
     let pistol = k.weapon == PISTOL
@@ -146,8 +187,10 @@ pub fn weapon_pose(s: ViewStance, k: PoseInput) -> WeaponPose needs { Math } {
     let rest = if rpg { pose_vec(0.24,-0.17,0.14) } else if mg { pose_vec(0.31,-0.205,0.125) }
                else if pump { pose_vec(0.335,-0.198,0.118) } else if rifle { pose_vec(0.375,-0.216,0.133) }
                else if pistol { pose_vec(0.322,-0.103,0.091) } else { pose_vec(0.326,-0.175,0.119) }
+    // With the cheek on the stock the rear aperture sits 108 mm from
+    // the eye. Its rim clears the face above a centred chest at 5.5 m.
     let aim = if rpg { pose_vec(0.235,-sight,0.046) } else if pistol { pose_vec(0.383,-sight,0.0) }
-              else { pose_vec(if smg { 0.254 } else { 0.235 },-sight,0.0) }
+              else { pose_vec(if smg { 0.170 } else { 0.235 },-sight,0.0) }
     // The launcher optic is 46 mm to the left of the tube. At the end
     // of the aim transition copy its actual sight position exactly.
     let hold = if ads == 1.0 { aim } else { pose_blend(rest,aim,ads) }
@@ -177,6 +220,8 @@ pub fn weapon_pose(s: ViewStance, k: PoseInput) -> WeaponPose needs { Math } {
     if smg {
         // A small inward cant off the shoulder, fading completely into
         // the sight picture. Keep the receiver out of the aiming ray.
+        // The wrists pass below the line of sight on the way to the hip.
+        p.y -= 0.26*free*ads*ads*ads*ads
         roll -= 0.073*free
         yaw -= 0.031*free
         pitch += 0.008*free
@@ -424,7 +469,7 @@ test "all sights including the MP settle even while sprint and landing motion de
             let rest = weapon_pose(pose_idle(),k)
             assert p.at.x == rest.at.x && p.at.y == rest.at.y && p.at.z == rest.at.z
             assert p.pitch == 0.0 && p.yaw == 0.0 && p.roll == 0.0
-            if w == SMG { assert p.at.y == -0.127 && p.at.z == 0.0 }
+            if w == SMG { assert p.at.y == -0.127 && p.at.z == 0.0 && p.at.x == 0.170 }
         }
     }
 }

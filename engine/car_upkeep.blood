@@ -80,14 +80,15 @@ pub fn upkeep_panel(mut cursor: UpkeepCursor, mut g: Rng, loose: u32, t: UpkeepT
 
 @derive(Copy) @repr(C) pub struct UpkeepHeat {
     half: DynamicsVec, cy: f32, health: f32, stuck: f32, boil: f32, fire: f32, burn: f32
-    lights: i32, kind: i32, wrecked: bool, engine: bool, car: bool, abandoned_bike: bool
+    lights: i32, kind: i32, wrecked: bool, engine: bool, car: bool, abandoned_bike: bool, lite: bool = false
 }
 @repr(C) pub struct UpkeepEffects {
     active: bool = false, remove: bool = false, explode: bool = false
     wreck_fire: bool = false, smoke: bool = false
+    cabin: bool = false, coal: bool = false, spill: bool = false, ash: bool = false
     origin: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
     radiator_rate: f32 = 0.0, radiator_lift: f32 = 0.0
-    flame_rate: f32 = 0.0, flame_size: f32 = 0.0
+    flame_rate: f32 = 0.0, flame_size: f32 = 0.0, radiance: f32 = 1.0
     smoke_rate: f32 = 0.0, size: f32 = 0.0, dark: f32 = 0.0, rise: f32 = 0.0, life: f32 = 0.0
 }
 
@@ -135,9 +136,22 @@ pub fn upkeep_heat(mut h: UpkeepHeat, dt: f32) -> UpkeepEffects {
             let k = 1.0 - h.fire / 16.0
             h.lights |= UPKEEP_FIRE
             fx.wreck_fire = true
-            fx.flame_rate = k.fma(46.0, 12.0)
-            fx.flame_size = time_mix(0.5, 0.9, k)
-            upkeep_smoke(mut fx, 9.0, 1.7, 2.0, 3.2, 5.5)
+            fx.radiance = wreck_radiance(h.fire)
+            // Alternate vents on a time grid. Never leave random gaps at
+            // the foot of the column, even after the initial burst clears.
+            let hz=if h.lite {18.0f32} else {36.0f32}
+            let tick=(h.fire*hz).to_i32()
+            if tick!=((h.fire-dt)*hz).to_i32() {
+                fx.cabin=(tick & 1)!=0
+                fx.flame_size=time_mix(0.48,1.04,k)
+                fx.coal=!h.lite && tick%7==0
+                fx.ash=!h.lite && tick%11==0
+                fx.spill=h.car && h.fire>1.3 && h.fire<8.5 && tick%4==0
+            }
+            let rate=if h.lite {5.0f32} else {8.0f32}
+            if (h.fire*rate).to_i32()!=((h.fire-dt)*rate).to_i32() {
+                upkeep_smoke(mut fx,rate,1.35,2.0,2.75,if h.lite {4.0} else {6.65})
+            }
         } else if h.fire < 60.0 {
             let dark = if h.fire < 30.0 { 2.0f32 } else { 0.7f32 }
             upkeep_smoke(mut fx, 5.0 * (1.0 - h.fire / 60.0), 1.5, dark, 1.8, 4.0)
@@ -179,4 +193,43 @@ test "car upkeep crosses the ignition threshold only after the last flame frame"
     assert !last.explode && last.smoke && h.lights == 160
     let next = upkeep_heat(mut h, 0.01)
     assert next.explode && next.smoke && next.flame_rate > 45.0
+}
+
+// Separate the heat of the wreck from the damage flag and smoke lifetime.
+@export("grid_wreck_radiance")
+pub fn wreck_radiance(age:f32) -> f32 {
+    (1.0-0.58*smooth(0.12,2.4,age))*(1.0-smooth(2.4,16.0,age))
+}
+test "wreck reflections die away without cutting off the plume" {
+    assert wreck_radiance(0.0)==1.0 && wreck_radiance(1.0)<1.0
+    assert wreck_radiance(2.4)<0.45 && wreck_radiance(8.0)>0.0
+    assert wreck_radiance(16.0)==0.0
+}
+
+// Same lateral air current as street leaves. Sample once per emission.
+@export("grid_wreck_wind")
+pub fn wreck_wind(t:f32,x:f32,z:f32) -> DynamicsVec needs {Math} {
+    part_point(0.4+1.3*Math.sin(t*0.29+z*0.05),0.0,Math.cos(t*0.23+x*0.04))
+}
+
+test "wreck vents alternate and the rising column has no emission holes" {
+    let h=UpkeepHeat { half:part_point(2.4,0.6,0.97),cy:0.78,health:0.0,stuck:0.0,boil:0.0,
+        fire:0.0,burn:1.0,lights:0,kind:4,wrecked:true,engine:false,car:true,abandoned_bike:false }
+    let previous=0.0f32
+    let cabin=false
+    let spill=0i32
+    for i in 0i32..840i32 {
+        let fx=upkeep_heat(mut h,1.0/120.0)
+        assert fx.wreck_fire && (h.lights & 128)!=0
+        if fx.flame_size>0.0 {
+            assert fx.cabin!=cabin
+            cabin=fx.cabin
+        }
+        if fx.spill { spill+=1 }
+        if fx.smoke {
+            assert h.fire-previous<0.14 && fx.life>6.0 && fx.rise>2.0
+            previous=h.fire
+        }
+    }
+    assert previous>6.8 && spill>45
 }

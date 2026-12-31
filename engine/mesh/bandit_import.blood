@@ -112,6 +112,8 @@ priv fn b_owner(slot: i32, name: [u8], p: V3) -> i32 {
         if z > 0.10 && (p.x > -0.565 || (p.x > -0.74 && p.y > 0.59)) { return seat }
         return B_BODY
     }
+    // Front and rear bezels share paint, never a rigid body.
+    if name.eq("Lamp_Black") && p.x < 2.0 { return B_BODY }
     if name.eq("Lamp_Black") { return if p.z < 0.0 { B_LAMP_L } else { B_LAMP_R } }
     if name.eq("Gap") {
         if absolute(p.x-1.544) < 0.009 && p.y > 0.968 && z < 0.16 { return B_HOOD }
@@ -228,6 +230,7 @@ test "Bandit islands follow their articulated parts" {
     assert b_owner(6,"Trim",v(-0.2,0.4,0.8)) == B_RIGHT
     assert b_owner(0,"Seat",v(-0.3,0.7,0.4)) == B_PASSENGER
     assert b_owner(0,"Seat_Insert",v(-1.1,0.5,-0.35)) == B_BODY
+    assert b_owner(0,"Lamp_Black",v(-2.3,0.72,-0.7)) == B_BODY
     assert b_owner(0,"Lamp_Black",v(2.3,0.72,-0.7)) == B_LAMP_L
     assert b_owner(0,"Gap",v(1.544,1.0,0.05)) == B_HOOD
     assert b_owner(0,"Gap",v(2.2,0.4,-0.1)) == B_FRONT

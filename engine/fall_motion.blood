@@ -160,10 +160,8 @@ priv fn fall_knee(mut p: [DynamicsVec], hip: u64, toe: u64, sign: f32,
 
 // Closest points on two segments. Clamp the second parameter before
 // recomputing the first so that end contacts have the correct weights.
-priv fn fall_segments(mut p: [DynamicsVec], a: u64, b: u64, c: u64, d: u64, radius: f32) needs { Math } {
-    let u = dyn_sub(p[b],p[a])
-    let v = dyn_sub(p[d],p[c])
-    let w = dyn_sub(p[a],p[c])
+priv struct SegmentPair { first: f32, second: f32 }
+priv fn closest_segments(u: DynamicsVec, v: DynamicsVec, w: DynamicsVec) -> SegmentPair {
     let uu = dyn_dot(u,u)+0.00000001
     let uv = dyn_dot(u,v)
     let vv = dyn_dot(v,v)+0.00000001
@@ -173,6 +171,16 @@ priv fn fall_segments(mut p: [DynamicsVec], a: u64, b: u64, c: u64, d: u64, radi
     let s = if det > 0.00000001 { dyn_sat(uv.fma(vw,-(vv*uw))/det) } else { 0.5f32 }
     let k = dyn_sat(uv.fma(s,vw)/vv)
     s = dyn_sat(uv.fma(k,-uw)/uu)
+    SegmentPair { first: s, second: k }
+}
+
+priv fn fall_segments(mut p: [DynamicsVec], a: u64, b: u64, c: u64, d: u64, radius: f32) needs { Math } {
+    let u = dyn_sub(p[b],p[a])
+    let v = dyn_sub(p[d],p[c])
+    let w = dyn_sub(p[a],p[c])
+    let pair = closest_segments(u,v,w)
+    let s = pair.first
+    let k = pair.second
     let n = dyn_sub(pose_offset(w,u,s),dyn_mul(v,k))
     let span = std.f32.sqrt(dyn_dot(n,n))
     if span >= radius { return }

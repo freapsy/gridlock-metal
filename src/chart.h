@@ -586,7 +586,7 @@ struct Chart {
   std::vector<gridlock_MapRadarDraw> radarDraws;
   double clock = 0;
   // The round window at the lower left: up is where the camera looks.
-  void radar(const Snap &s, const View &v, float dt, float cx, float cy, float r, float a) {
+  void radar(const Snap &s, const View &v, float dt, float cx, float cy, float r, float a, bool quiet=false) {
     clock += dt;
     const float t = (float)clock;
     float sp = len(flat(s.vel));
@@ -622,7 +622,7 @@ struct Chart {
     }
     ink.ring(cx, cy, r - 1, 5, Ink::C(0, .20f));
     ink.ring(cx, cy, r + 2.2f, 4.6f, Ink::C(Ink::NIGHT));
-    ink.ring(cx, cy, r + 3.4f, 1.3f, Ink::C(Ink::CAB, .95f));
+    if (!quiet) ink.ring(cx, cy, r + 3.4f, 1.3f, Ink::C(Ink::CAB, .95f));
     static_assert(BI_DOT == 0 && BI_COP == 3);
     // The source index in each emitted draw addresses this exact staging order.
     radarMarks.clear();
@@ -644,6 +644,7 @@ struct Chart {
         const auto &d = radarDraws[i];
         if (d.index >= radarMarks.size()) std::abort();
         const int kind = radarMarks[d.index].kind;
+        if (quiet && kind == 0) continue;  // retain routing and live objectives
         if (kind == 2) {
           Ink::Fx k;
           k.ol = 1.8f;
@@ -656,8 +657,8 @@ struct Chart {
     vec2 n_ = norm(vec2{-cosf(-PI / 2 - e.a), sinf(-PI / 2 - e.a)});
     float na = -PI / 2 + e.a;
     n_ = {cosf(na), sinf(na)};
-    ink.disc(cx + n_.x * (r + 2), cy + n_.y * (r + 2), 8.5f, Ink::C(Ink::CAB), 1.4f, Ink::C(Ink::NIGHT));
-    ink.text(FN_CAPS, 11.5f, cx + n_.x * (r + 2), cy + n_.y * (r + 2), Ink::C(Ink::NIGHT), "N", 0);
+    if (!quiet) ink.disc(cx + n_.x * (r + 2), cy + n_.y * (r + 2), 8.5f, Ink::C(Ink::CAB), 1.4f, Ink::C(Ink::NIGHT));
+    if (!quiet) ink.text(FN_CAPS, 11.5f, cx + n_.x * (r + 2), cy + n_.y * (r + 2), Ink::C(Ink::NIGHT), "N", 0);
     vec2 me = e.to({s.pos.x, s.pos.z});
     Ink::Fx fx;
     fx.ol = 1.8f;

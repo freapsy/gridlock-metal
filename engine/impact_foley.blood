@@ -1,0 +1,72 @@
+namespace gridlock
+
+// The ejection impulse and the first hard surface contact are separate.
+// Ragdoll.start clears landed. A slide across several joints is one fall.
+@export("grid_fall_cue")
+pub fn fall_cue(launched:bool, landed:bool, wet:bool, contacts:i32, slam:f32) -> f32 {
+    if !launched || landed || wet || contacts<1 || (contacts<2 && slam<2.0) { return 0.0 }
+    0.63+0.32*smooth(1.0,7.0,slam)
+}
+
+test "a thrown body only sounds on dry landing" {
+    assert fall_cue(true,false,false,0,9.0)==0.0
+    assert fall_cue(true,false,false,1,7.0)>fall_cue(true,false,false,2,1.0)
+    assert fall_cue(true,true,false,4,8.0)==0.0
+    assert fall_cue(true,false,true,4,8.0)==0.0
+    assert fall_cue(false,false,false,3,7.0)==0.0
+}
+
+// Offline banks at 44100 Hz. Use the same damped noise resonators as the
+// soles. Times are relative to the contact / action, independent of FPS.
+@export("grid_impact_render")
+pub fn impact_render(mut wave:[f32], bank:i32, take:i32) needs { Math } {
+    let rng=rng_seed((6091+bank*37+take).to_u32())
+    let tune=rng_range(mut rng,0.93,1.07)
+    if bank==0 {
+        // Shoulder, weight, second contact, cloth dragging over grit.
+        foley_patch(mut wave,mut rng,0,840.0,930.0,26.0,620.0,0.72)
+        foley_patch(mut wave,mut rng,32,144.0*tune,121.0,62.0,1660.0,1.1)
+        foley_patch(mut wave,mut rng,80,68.0*tune,48.0,158.0,2600.0,0.95)
+        foley_patch(mut wave,mut rng,3700,230.0,170.0,86.0,1260.0,0.61)
+        foley_patch(mut wave,mut rng,920,1370.0,1410.0,2760.0,5950.0,0.27)
+        for k in 0u64..26u64 {
+            let at=rng_i(mut rng,14600).to_u64()
+            foley_patch(mut wave,mut rng,at,2710.0,2100.0,14.0,218.0,0.095)
+        }
+    } else if bank==1 {
+        // Vent and propellant, followed by a receding jet. No metal or glass.
+        foley_patch(mut wave,mut rng,0,2870.0,3480.0,6.0,330.0,0.90)
+        foley_patch(mut wave,mut rng,25,320.0*tune,370.0,42.0,1460.0,1.14)
+        foley_patch(mut wave,mut rng,126,97.0*tune,68.0,115.0,1970.0,1.05)
+        foley_patch(mut wave,mut rng,212,1820.0,1910.0,1380.0,2910.0,0.63)
+        foley_patch(mut wave,mut rng,1430,590.0,720.0,2460.0,3480.0,0.51)
+    } else {
+        // Catch, magazine seating and bolt return are separate animation cues.
+        let seat=bank==3
+        let bolt=bank==4
+        let hz=if seat {410.0f32} else if bolt {1020.0f32} else {1680.0f32}
+        foley_patch(mut wave,mut rng,0,4460.0*tune,3040.0,6.0,174.0,0.81)
+        foley_patch(mut wave,mut rng,42,hz*tune,hz*0.52,12.0,572.0,0.91)
+        foley_patch(mut wave,mut rng,176,262.0,171.0,41.0,720.0,if seat {1.0} else {0.35})
+        let at=if seat {840u64} else if bolt {1910u64} else {3140u64}
+        foley_patch(mut wave,mut rng,172,2510.0,2140.0,421.0,at.to_f32()*0.62,0.32)
+        foley_patch(mut wave,mut rng,at,3080.0*tune,970.0,7.0,385.0,if bolt {1.1} else {0.57})
+        foley_patch(mut wave,mut rng,at+30,720.0*tune,515.0,9.0,547.0,0.65)
+    }
+}
+
+test "contact, launch and action banks have a finite attack and decay" {
+    provide { Math } {
+        for bank in 0..5 {
+            let w:[f32;22050]=[0.0;22050]
+            impact_render(mut w,bank.to_i32(),0)
+            let attack=0.0f32
+            let tail=0.0f32
+            for i in 0u64..2000u64 {
+                attack+=w[i]*w[i]
+                tail+=w[20050+i]*w[20050+i]
+            }
+            assert attack>0.1 && tail<attack*0.01
+        }
+    }
+}

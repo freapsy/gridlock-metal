@@ -132,3 +132,39 @@ test "grass swallows a case without a sound" {
         assert c.bounces == CASE_STILL
     }
 }
+
+// Short cases clear the port broadside. Most of the spin is about the
+// bore, so the mouth does not turn straight towards the eye on extraction.
+@repr(C) pub struct CaseThrow {
+    right:f32, up:f32, back:f32, tilt:f32, spin:f32
+}
+@export("grid_case_throw")
+pub fn case_throw(mut g:Rng) -> CaseThrow {
+    CaseThrow { right:rng_range(mut g,1.58,1.76),up:rng_range(mut g,0.64,0.87),
+        back:rng_range(mut g,0.14,0.24),tilt:rng_range(mut g,0.17,0.34),spin:rng_range(mut g,9.0,13.0) }
+}
+
+// Limit angular size for the near-eye weapon, just as the held mesh has
+// its own lens. The physical rod and its two contact rims stay full size.
+@export("grid_case_scale")
+pub fn case_scale(depth:f32,half_tan:f32) -> f32 {
+    clamp(depth*half_tan*3.12,0.01,1.0)
+}
+
+test "short case clears the zoomed sight in three to five frames" {
+    let g=rng_seed(5)
+    for i in 0i32..24i32 {
+        let c=case_throw(mut g)
+        assert c.up>c.back && c.right>c.up && c.back>0.0
+        let z=0.23f32
+        let x=0.017f32
+        for frame in 1i32..6i32 {
+            z-=c.back/60.0
+            x+=c.right/60.0
+            assert 0.0216*case_scale(z,0.322)*1676.0/z<42.0
+            if frame<=3 {assert x*1676.0/z<960.0}
+            if frame==5 {assert x*1676.0/z>990.0}
+        }
+    }
+    assert case_scale(2.0,0.32)==1.0
+}

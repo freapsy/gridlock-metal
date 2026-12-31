@@ -1007,7 +1007,7 @@ struct Kit {
     }
     m.tube(a, .04f, 8);
     m.box({2.3f, 7.9f, 0}, {.38f, .07f, .14f});
-    m.st = S(0xffe2b0, M_GLOW, .5f, .55f);
+    m.st = S(0xffe2b0, M_GLOW, .5f, .55f, 240.f/255.f);
     m.box({2.32f, 7.82f, 0}, {.28f, .02f, .1f});
     if (x != 0 || z != 0) emit.push_back({6, xform(m.X, {2.32f, 7.7f, 0})});
     solid(SOL_CYL, {x, 0, z}, {.12f, 0, .12f}, 0, 0, 7, 7, SF_METAL, true);
@@ -1887,7 +1887,7 @@ struct Kit {
     m.st = S(0x2f5a8a, M_PLY, .8f, 0, 1);
     m.bbox({3.8f, 3.14f, -1.5f}, {3.86f, 4.15f, 1.5f}, 4 | 48);
     decal(m, {3.87f, 3.3f, 1.35f}, {0, 0, -2.7f}, {0, .64f, 0}, tShed);
-    m.st = S(0xffe2b0, M_GLOW, .5f, .4f);
+    m.st = S(0xffe2b0, M_GLOW, .5f, .4f, 240.f/255.f);
     m.box({2, 2.82f, 0}, {.05f, .03f, .3f});
   }
   void newsstand() {  // kiosk facing +x with a wall of magazines under a raised shutter
@@ -1928,7 +1928,7 @@ struct Kit {
     }
     decal(m, {1.655f, 2.66f, 1.6f}, {0, 0, -3.2f}, {0, .3f, 0}, tNewsTop, .1f);
     for (float s : {-1.f, 1.f}) decal(m, {s > 0 ? -.8f : .6f, .4f, 1.905f * s}, {1.4f * s, 0, 0}, {0, 1.9f, 0}, tBus, .1f);
-    m.st = S(0xffe2b0, M_GLOW, .5f, .3f);
+    m.st = S(0xffe2b0, M_GLOW, .5f, .3f, 240.f/255.f);
     m.box({.3f, 2.46f, 0}, {.05f, .02f, 1.2f});
     }
     solidBox({-.95f, 0, -1.9f}, {.65f, 2.6f, 1.9f}, SF_METAL);
@@ -4404,7 +4404,7 @@ struct Kit {
       float x = lerp(-w * .4f, w * .4f, i / 3.f);
       m.st = S(0x2b3032, M_METAL);
       m.cyl({x, leg - .15f, .1f}, {x, leg - .3f, 1.0f}, .02f, .02f, 5, false);
-      m.st = S(0xffe2b0, M_GLOW, .5f, .2f);
+      m.st = S(0xffe2b0, M_GLOW, .5f, .2f, 240.f/255.f);
       m.box({x, leg - .25f, 1.05f}, {.16f, .04f, .06f});
     }
   }
@@ -4438,7 +4438,7 @@ struct Kit {
       if (i % 2)
         for (int k = 1; k < 3; k++) sign({x + .66f * k, 3.68f, z1 + .21f}, {.62f, 0, 0}, {0, .8f, 0}, tPosters[i + 3]);
     }
-    m.st = S(0xffe2b0, M_GLOW, .5f, .4f);
+    m.st = S(0xffe2b0, M_GLOW, .5f, .4f, 240.f/255.f);
     for (int i = 0; i < n; i++) m.box({lerp(x0, x1, (i + .5f) / n), 3.34f, (z0 + z1) * .5f}, {.3f, .03f, .05f});
     m.st = S(0x24282a, M_METAL, .6f);
     std::vector<vec3> w;
@@ -4985,7 +4985,7 @@ struct Kit {
       m.st = S(0x24282a, M_METAL, .5f);
       m.cyl({x, y, 0}, {x, y + .12f, .85f}, .018f, .018f, 5, false);
       m.cyl({x, y + .10f, .86f}, {x, y + .24f, .78f}, .15f, .06f, 10);
-      m.st = S(0xffe2b0, M_GLOW, .5f, .5f);
+      m.st = S(0xffe2b0, M_GLOW, .5f, .5f, 240.f/255.f);
       m.cyl({x, y + .09f, .865f}, {x, y + .10f, .86f}, .12f, .12f, 10);
     }
   }
@@ -7672,7 +7672,7 @@ struct Kit {
       float q = lerp(x + .5f, x + w - .5f, i / 3.f);
       m.cyl({q, 0, -.12f}, {q, leg + h, -.12f}, .07f, .07f, 5, false);
       m.cyl({q, 0, -2.4f}, {q, leg + h * .7f, -.12f}, .05f, .05f, 4, false);
-      m.st = S(0xffe2b0, M_GLOW, .5f, .2f);
+      m.st = S(0xffe2b0, M_GLOW, .5f, .2f, 240.f/255.f);
       m.box({q, leg - .3f, 1.0f}, {.16f, .04f, .06f});
       m.st = S(0x2b3032, M_METAL, .6f);
       m.cyl({q, leg - .1f, 0}, {q, leg - .35f, 1.0f}, .018f, .018f, 4, false);
@@ -22877,7 +22877,7 @@ struct Kit {
           m.cyl({x + 14, NJ_Y + k * 14.f, z}, {x + 14, NJ_Y + k * 14.f + 14, z}, 3.2f - k * .2f, 3.0f - k * .2f, 10);
         }
       if (i % 5 == 0) {
-        m.st = S(0xffa040, M_GLOW, .5f, 1);
+        m.st = S(0xffa040, M_GLOW, .5f, 1, 242.f/255.f); // refinery warning light
         m.ball({x + 14, NJ_Y + (i % 4 ? h : 86.f) + 3, z}, {1.6f, 3.6f, 1.6f}, 7, 6);
       }
     }

@@ -1143,21 +1143,30 @@ priv fn gun_ring_sight(mut b: gun_Builder, pump: bool) needs { Math } {
     let r = if pump { 0.0095 } else { 0.0092 }
     let black = gun_f(0x25272a, gun_STEEL, 0.52, 0.12)
     let edge = gun_f(0x545e65, gun_STEEL, 0.35, 0.32)
-    b.st = black
-    gun_lathe_full(mut b, [
-        gun_v2(x - 0.0027, r - 0.0009), gun_v2(x - 0.0027, r + 0.0013), gun_v2(x - 0.0022, r + 0.0020),
-        gun_v2(x + 0.0010, r + 0.0020), gun_v2(x + 0.0021, r + 0.0010), gun_v2(x + 0.0021, r - 0.0010),
-        gun_v2(x + 0.0012, r - 0.0021), gun_v2(x - 0.0016, r - 0.0021), gun_v2(x - 0.0027, r - 0.0009),
-    ], h, 0.0, 40i32)
-    b.st = edge
-    gun_lathe_full(mut b, [
-        gun_v2(x - 0.0025, r - 0.0011), gun_v2(x - 0.0029, r - 0.00065),
-        gun_v2(x - 0.0029, r - 0.00020), gun_v2(x - 0.0025, r + 0.00010),
-    ], h, 0.0, 40i32)
-    for si in 0u64..2u64 {
-        let s = if si == 0u64 { -1.0 } else { 1.0 }
-        b.st = gun_s(0xcbbfa6, gun_M_PLAIN, 0.48, 0.0, 0.0)
-        gun_box(mut b, body_vec(x - 0.00288, h, s * r), body_vec(0.00019, 0.00036, 0.00094))
+    if !pump {
+        // The turned SMG lip below is also the aperture. Keep just two
+        // small enamel witness marks on its face.
+        b.st = gun_s(0xcbbfa6,gun_M_PLAIN,0.48,0.0,0.0)
+        for side in [-1.0f32,1.0] {
+            gun_box(mut b,body_vec(-0.06542,h,side*0.0107),body_vec(0.00009,0.00024,0.00049))
+        }
+    } else {
+        b.st = black
+        gun_lathe_full(mut b, [
+            gun_v2(x - 0.0027, r - 0.0009), gun_v2(x - 0.0027, r + 0.0013), gun_v2(x - 0.0022, r + 0.0020),
+            gun_v2(x + 0.0010, r + 0.0020), gun_v2(x + 0.0021, r + 0.0010), gun_v2(x + 0.0021, r - 0.0010),
+            gun_v2(x + 0.0012, r - 0.0021), gun_v2(x - 0.0016, r - 0.0021), gun_v2(x - 0.0027, r - 0.0009),
+        ], h, 0.0, 40i32)
+        b.st = edge
+        gun_lathe_full(mut b, [
+            gun_v2(x - 0.0025, r - 0.0011), gun_v2(x - 0.0029, r - 0.00065),
+            gun_v2(x - 0.0029, r - 0.00020), gun_v2(x - 0.0025, r + 0.00010),
+        ], h, 0.0, 40i32)
+        for si in 0u64..2u64 {
+            let s = if si == 0u64 { -1.0 } else { 1.0 }
+            b.st = gun_s(0xcbbfa6, gun_M_PLAIN, 0.48, 0.0, 0.0)
+            gun_box(mut b, body_vec(x - 0.00288, h, s * r), body_vec(0.00019, 0.00036, 0.00094))
+        }
     }
     let y = if pump { 0.108 } else { 0.1115 }
     let z = if pump { 0.0115 } else { 0.0095 }
@@ -1247,7 +1256,7 @@ priv fn gun_smg_cap(mut b: gun_Builder) needs { Math } {
     b.st = oxide
     gun_lathe_full(mut b,[gun_v2(-0.0653,0.0105),gun_v2(-0.0653,0.0113),
         gun_v2(-0.0646,0.0119),gun_v2(-0.0598,0.0119),gun_v2(-0.0590,0.0112),
-        gun_v2(-0.0590,0.0104),gun_v2(-0.0603,0.0100)],0.127,0.0,40)
+        gun_v2(-0.0590,0.0104),gun_v2(-0.0603,0.0099),gun_v2(-0.0645,0.0099),gun_v2(-0.0653,0.0105)],0.127,0.0,40)
     b.st = lip
     gun_lathe_full(mut b,[gun_v2(-0.06445,0.01012),gun_v2(-0.06540,0.01058),
         gun_v2(-0.06539,0.01087)],0.127,0.0,40)
@@ -1269,9 +1278,9 @@ priv fn gun_smg_hood(mut b: gun_Builder) needs { Math } {
             gun_p(0.308,0.116),gun_p(0.303,0.116),gun_p(0.297,0.106)],
             side*0.0050,0.0026,0.0010,0.46)
     }
-    gun_lathe(mut b,[gun_v2(0.3046,0.0120),gun_v2(0.3039,0.0124),
-        gun_v2(0.3039,0.0131),gun_v2(0.3049,0.0135),gun_v2(0.3062,0.0133)],
-        0.127,0.0,28,-2.36,2.36)
+    // Open top. Keep the two cheeks below the fine blade.
+    b.st = oxide
+    gun_block(mut b,body_vec(0.306,0.1209,0.0),body_vec(0.002,0.0061,0.00063),0.00018,0.38)
 }
 
 // Match the silhouette of the wide dark jacket in the study. Its mouth
@@ -1510,7 +1519,19 @@ pub fn gun_part(part: i32, base: [SkinOut], order: [u32], src: [SkinVertex], mut
         gun_lathe_full(mut b,[gun_v2(0.434,0.02615),gun_v2(0.436,0.02628)],0.0,0.0,40i32)
     } else if part >= 10i32 && part <= 15i32 {
         for k in 0u64..base.len() { b.v.push(base[k]) }
-        for k in 0u64..order.len() { b.i.push(order[k]) }
+        // guns.bin includes the old front hoop, post and rear torus.
+        // Remove their faces before adding the close-up sight assembly.
+        if part == gun_GU_SMG {
+            for j in 0u64..(order.len()/3) {
+                let keep=true
+                for n in 0u64..3u64 {
+                    let p=base[order[3*j+n].to_u64()].p
+                    if p.y>0.1166 || (p.x>0.303 && p.x<0.309 && p.y>0.112 &&
+                        gun_hypot(p.y-0.127,p.z)>0.009 && dyn_abs(p.z)>0.003) { keep=false }
+                }
+                if keep { for n in 0u64..3u64 { b.i.push(order[3*j+n]) } }
+            }
+        } else { for k in 0u64..order.len() { b.i.push(order[k]) } }
         if part == gun_GU_SLIDE || part == gun_GU_FRAME || part == gun_GU_HAMMER {
             gun_bevel(mut b, src, 0.00048, 0.045, 0.18)
             gun_pistol(mut b, part)
@@ -1614,7 +1635,7 @@ test "SMG sleeve and rear stamping preserve the old sight and contact envelope" 
                 if v.p.y > 0.117 { assert gun_hypot(v.p.y-0.127,v.p.z) > 0.0095 }
             } else if k < hood {
                 assert v.p.y > 0.0959
-                assert gun_hypot(v.p.y-0.127,v.p.z) > 0.010
+                if v.p.y > 0.1161 { assert dyn_abs(v.p.z)<=0.00064 && v.p.y<=0.12701 }
             } else {
                 assert v.p.x >= 0.314 && v.p.x < 0.38795
                 assert gun_hypot(v.p.y-0.074,v.p.z) > 0.007

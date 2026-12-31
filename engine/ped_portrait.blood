@@ -231,12 +231,17 @@ pub fn jersey_under(mut vertices:[SkinVertex], bones:[BodyBone]) {
     if bones.len()<29 { return }
     for i in 0u64..vertices.len() {
         let v=vertices[i]
-        if v.slot!=0u8 || (v.layer!=200u8 && v.layer!=201u8) { continue }
+        let fabric = v.slot==1 && (v.layer==10 || v.layer==11 || v.layer==18)
+        if !fabric && (v.slot!=0u8 || (v.layer!=200u8 && v.layer!=201u8)) { continue }
         let p=face_rest(v)
         let j=bone_main(v.b[0].to_u64())
         if j==5 || j==28 {
-            let t=smooth(0.325,0.428,p.y)
-            p=street_under(p,bones[j].a,bones[j].e,t*0.68)
+            // Taper both sides of the cuff around the same bone, before
+            // fitting its turned edge. Leave the shoulder cap in place.
+            let taper=smooth(0.445,0.334,p.y)*smooth(0.205,0.274,p.y)
+            let t=if fabric { 0.095*taper } else { 0.105*taper+0.68*smooth(0.325,0.428,p.y) }
+            p=street_under(p,bones[j].a,bones[j].e,t)
+        } else if fabric { continue
         } else if (j==25 || j==48) && p.y < -0.25 && p.y > -0.68 {
             p=street_under(p,bones[j].a,bones[j].e,0.55)
         } else if j<4 && p.y>0.29 && p.y<0.59 {

@@ -12,7 +12,15 @@ void blockTown(const Rect &t, bool fine) {
     for (int i = 0; i < a; i++)
       for (int j = 0; j < b; j++) {
         const float u0 = lerp(x0, x1, (float)i / a), u1 = lerp(x0, x1, (i + 1.f) / a), v0 = lerp(z0, z1, (float)j / b), v1 = lerp(z0, z1, (j + 1.f) / b);
-        m.quad({u0, Y + y, v1}, {u1, Y + y, v1}, {u1, Y + y, v0}, {u0, Y + y, v0});
+        // Keep road coordinates continuous across tile boundaries; the
+        // short side street uses its own centreline and longitudinal axis.
+        if(f.mat==M_ASPHALT || f.mat==M_PAINT){
+          const bool side=z1<=CZ-ROAD;
+          m.st.param=(side ? 254.f : 253.f)/255.f;
+          const float origin=CX+(side ? SIDE_X : 0.f);
+          m.quadUV({u0,Y+y,v1},{u1,Y+y,v1},{u1,Y+y,v0},{u0,Y+y,v0},
+                   {u0-origin,v1-CZ,u1-origin,v0-CZ});
+        } else m.quad({u0, Y + y, v1}, {u1, Y + y, v1}, {u1, Y + y, v0}, {u0, Y + y, v0});
       }
   };
   const Finish tar = S(0x55555a, M_ASPHALT, .95f), walk = S(0xb0a99c, M_SIDEWALK, .92f), kerb = S(0x9a958c, M_STONE, .85f), paint = S(0xd8b13a, M_PAINT, .8f), white = S(0xd8d6cc, M_PAINT, .8f);
@@ -137,11 +145,13 @@ void blockTown(const Rect &t, bool fine) {
     }
     if (item.kind==8) {
       solid(SOL_CYL,{p.x,0,p.z},{h.x,0,h.z},0,0,p.y+h.y,p.y+h.y,SF_WOOD,true);
+      sol.back().trunk=true;
       continue;
     }
     if (item.kind==1 || item.kind==2) {
       const bool trunk=item.kind==1;
       solid(SOL_CYL,{p.x,trunk ? 0.f : p.y,p.z},{h.x,0,h.z},0,p.y-(trunk ? .5f : 1.f),p.y+h.y,p.y+h.y,trunk ? SF_WOOD : SF_CONCRETE,true);
+      sol.back().trunk=trunk;
       continue;
     }
     m.X=mTrans(p)*mQuat(qaxis({0,1,0},item.yaw));

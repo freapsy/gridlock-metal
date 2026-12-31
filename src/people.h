@@ -1569,27 +1569,12 @@ static void aimPose(BodyIn &b, vec3 d, bool smg, float w, float kick) {
   applyAim<grid_ped_aim>(b, &direction, smg, w, kick);
 }
 
-// How a long gun sits on its man: metres from the right hand back to the butt and forward to the left hand, and how high the hand is over the shoulder joint.
-struct Stock {
-  float back, fore, up;
-};
-static Stock stockOf(int weapon) {  // Weapon, from WP_SMG on
-  static const Stock s[] = {{.24f, .21f, .05f}, {.33f, .30f, .05f}, {.33f, .34f, .05f}, {.35f, .27f, .03f}, {.04f, .20f, .13f}};
-  return s[std::max(0, std::min(4, weapon - 3))];
-}
-static void shoulderGun(BodyIn &b, vec3 d, Stock s, float w, float kick) {
-  const gridlock_DynamicsVec direction{d.x,d.y,d.z};
-  applyAim<grid_ped_shoulder>(b, &direction, s.back, s.fore, s.up, w, kick);
-}
-// The way a long gun points while nobody is about: across the body, muzzle down to the left.
-static vec3 carryDir(float yaw) {
-  const vec3 f = yawDir(yaw);
-  return norm(f * .52f - cross(f, vec3{0, 1, 0}) * .62f - vec3{0, .58f, 0});
-}
-static void carryGun(BodyIn &b, float yaw, Stock s, float sway) {
-  const vec3 f = yawDir(yaw), d = carryDir(yaw);
-  const gridlock_DynamicsVec front{f.x,f.y,f.z}, direction{d.x,d.y,d.z};
-  applyAim<grid_ped_carry>(b, &front, &direction, s.fore, sway);
+// The solver works in metres on the final skeleton, after scaling and blends.
+static vec3 longPose(Skel &k, gridlock_LongHold &hold, const gridlock_LongInput &in, float dt) {
+  auto body = __builtin_bit_cast(gridlock_PedSkeleton,k);
+  bloodCall<grid_long_pose>(&body,&hold,&in,dt);
+  k = __builtin_bit_cast(Skel,body);
+  return __builtin_bit_cast(vec3,hold.axis);
 }
 // Behind cover: right knee on the ground, left foot in front, hunched forward. w 0..1 from the pose he had.
 static void kneel(BodyIn &b, vec3 p, float yaw, float w) {

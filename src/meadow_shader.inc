@@ -30,10 +30,11 @@ float4 project(float3 d,constant C &c) {
   return float4(float2(d.x*c.cy-d.z*c.sy,f*c.sp-d.y*c.cp)/aperture,z-.032,z);
 }
 float3 haze(float3 rgb,float3 d) {
+  float r=length(d)-150.;
+  if(r<=0.) return rgb;
   float s=saturate(dot(normalize(d),sun));
-  float r=length(d);
   float veil=1.-exp(-r*(.00195+.00082*s*s));
-  float3 air=mix(float3(.64,.743,.84),float3(1.,.845,.66),s*s*s);
+  float3 air=mix(float3(.48,.65,.82),float3(.68,.75,.83),s*s*s);
   return mix(rgb,air,veil)+float3(.114,.071,.032)*pow(s,28.)*smoothstep(0.,92.,r);
 }
 struct Sky { float4 pos [[position]]; float3 ray; };
@@ -50,7 +51,7 @@ vertex Sky skyVS(uint i [[vertex_id]],constant C &c [[buffer(1)]]) {
 fragment float4 skyPS(Sky o [[stage_in]]) {
   float3 d=normalize(o.ray);
   float e=max(d.y,0.),s=saturate(dot(d,sun));
-  float3 rim=mix(float3(.96,.85,.7),float3(1.13,.825,.588),pow(s,5.));
+  float3 rim=mix(float3(.48,.66,.85),float3(.73,.76,.82),pow(s,5.));
   float3 h=mix(rim,float3(.224,.437,.676),1.-exp(-e*5.7));
   float2 p=d.xz/(e+.119)*float2(1.38,1.23);
   p=float2(.89*p.x+.48*p.y,-.48*p.x+.89*p.y);
@@ -61,7 +62,7 @@ fragment float4 skyPS(Sky o [[stage_in]]) {
   float3 light=mix(float3(.96,.976,1.),float3(1.2,.96,.754),pow(s,6.));
   float3 dim=mix(float3(.55,.65,.79),float3(.85,.76,.74),s*s*s);
   h=mix(h,mix(light,dim,smoothstep(.55,.81,cloud)),mask*.77);
-  h+=float3(.258,.138,.052)*pow(s,20.)+float3(.73,.385,.134)*pow(s,490.);
+  h+=float3(.128,.078,.042)*pow(s,20.)+float3(.73,.385,.134)*pow(s,490.);
   float disc=length(d-sun);
   h+=float3(5.1,4.0,2.3)*(1.-smoothstep(.007,.009,disc));
   return float4(h,1);

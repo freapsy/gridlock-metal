@@ -293,7 +293,7 @@ inline void War::fallWall(float dt) {
   }
 }
 inline void War::reset() {
-  incoming={}; dial={}; round={};
+  incoming={}; fps.clearFlight();
   point={};
   if (pitInfantry()) {
     bloodCall<grid_quarry_rebuild>(&wall); syncWall();
@@ -328,11 +328,13 @@ inline void War::reset() {
     }
 }
 inline void War::pack() {  // what he carried in the city, and where he was
+  fps.clearFlight();
   memcpy(gear.has, hero.has, sizeof gear.has), memcpy(gear.ammo, hero.ammo, sizeof gear.ammo), memcpy(gear.mag, fps.mag, sizeof gear.mag);
   gear.weapon = hero.weapon, gear.nades = hero.nades, gear.armor = hero.armor;
   home = hero.p, homeYaw = hero.yaw;
 }
 inline void War::unpack() {
+  fps.clearFlight();
   memcpy(hero.has, gear.has, sizeof gear.has), memcpy(hero.ammo, gear.ammo, sizeof gear.ammo), memcpy(fps.mag, gear.mag, sizeof gear.mag);
   hero.weapon = gear.weapon, hero.nades = gear.nades, hero.armor = gear.armor;
   hero.dead = false, hero.deadT = 0, hero.hp = 1, hero.heat = 0;
@@ -359,7 +361,7 @@ inline void War::start(bool infantryOnly) {
 }
 inline void War::stop(bool quit) {  // back to the city with what he had
   if (!gWar) return;
-  if (pitInfantry()) { debris.endRound(); gEvents.orphan(NPC_N, LAW_N); dial={}; round={}; }
+  if (pitInfantry()) { debris.endRound(); gEvents.orphan(NPC_N, LAW_N); }
   hero.inTank = false;
   gWar = false;
   for (int k = 0; k < LAW_N; k++)

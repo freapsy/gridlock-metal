@@ -149,23 +149,35 @@ priv fn c_opening(mut m: Builder, mut out: [Command],w:CottagePlan,p:gridlock.Bl
         c_face(mut m, mut out,c_point(w,x+0.055,y+0.055,0.12),c_point(w,r-0.055,y+0.055,0.12),c_point(w,r-0.055,h-0.055,0.12),c_point(w,x+0.055,h-0.055,0.12),n)
         return
     }
-    // A fractured pane keeps only the slivers held by its frame.
-    let g=gridlock.rng_seed((p.x*91+p.y*7+w.part).to_u32())
-    for i in 0i32..(7*p.w) {
-        let u=gridlock.rng_f(mut g)
-        let length=gridlock.rng_range(mut g,0.04,0.24)
-        let half=gridlock.rng_range(mut g,0.03,0.09)
+    frame_glass(mut m,mut out,w,p,n)
+}
+
+// Short asymmetric remnants under the putty. A second broken edge
+// catches the sky. Each sliver costs the same two triangles as a quad.
+priv fn frame_glass(mut m:Builder,mut out:[Command],w:CottagePlan,p:gridlock.BlockPiece,n:V3) {
+    let x=p.x.to_f32()*w.u+0.055
+    let r=(p.x+p.w).to_f32()*w.u-0.055
+    let y=p.y.to_f32()*w.dy+0.072
+    let h=(p.y+p.h).to_f32()*w.dy-0.055
+    let g=gridlock.rng_seed((p.x*91+p.y*7+w.part*157).to_u32())
+    m.st=finish(0xb9d3d5,22,0.04,0.0,23.0/255.0)
+    for i in 0i32..(3+2*p.w) {
+        let u=gridlock.rng_range(mut g,0.09,0.91)
+        let length=gridlock.rng_range(mut g,0.017,0.088)
+        let half=gridlock.rng_range(mut g,0.011,0.047)
         let side=i%2==1
         let sign=if (i&2)!=0 {1.0f32} else {-1.0f32}
-        let a=if side {cx-sign*((r-x)*0.5-0.055)} else {x+0.055+(r-x-0.11)*u}
-        let b=if side {y+0.055+(h-y-0.11)*u} else {mid-sign*((h-y)*0.5-0.055)}
+        let a=if side {if sign>0.0 {x} else {r}} else {x+(r-x)*u}
+        let b=if side {y+(h-y)*u} else {if sign>0.0 {y} else {h}}
         let dx=if side {sign} else {0.0}
         let dy=if side {0.0} else {sign}
         let t0=c_point(w,a-dy*half,b-dx*half,0.12)
         let t1=c_point(w,a+dy*half,b+dx*half,0.12)
-        let tip=c_point(w,a+dx*length,b+dy*length,0.12)
-        let edge=blend(tip,t0,0.5)
-        c_face(mut m, mut out,t0,t1,tip,edge,n)
+        let skew=gridlock.rng_range(mut g,-0.35,0.87)*half
+        let tip=c_point(w,a+dx*length+dy*skew,b+dy*length+dx*skew,0.122)
+        let lip=gridlock.rng_range(mut g,0.19,0.65)*length
+        let edge=c_point(w,a+dx*lip-dy*half*0.88,b+dy*lip-dx*half*0.88,0.121)
+        c_face(mut m,mut out,t0,t1,tip,edge,n)
     }
 }
 

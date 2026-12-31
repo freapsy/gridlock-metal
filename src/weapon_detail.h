@@ -3,7 +3,6 @@
 struct WeaponDetail {
   static void place(Mesh &m, int part, const mat4 &x, float pull = 0) {
     const auto &src = gBodies.gun[part];
-    const bool field = pitInfantry();
     int id = -1;
     switch (part) {
       case Bodies::GU_SLIDE: id = 10; break;
@@ -13,20 +12,18 @@ struct WeaponDetail {
       case Bodies::GU_SMG: id = 14; break;
       case Bodies::GU_SCOPE: id = 15; break;
       case Bodies::GU_SMAG: case Bodies::GU_SBOLT:
-        if (field) break;
-        [[fallthrough]];
+        break;
       default: return Bodies::place(m, src, x);
     }
-    static Mesh cache[2][Bodies::GU_N];
-    Mesh &local = cache[field][part];
+    static Mesh cache[Bodies::GU_N];
+    Mesh &local = cache[part];
     if (local.v.empty()) {
       Mesh base;
       Bodies::place(base, src, mat4{});
       local = id < 0 ? base : HeavyKit::build(id, base, src.v);
-      if (field)
-        for (Vtx &v : local.v)
-          if (v.m[0] == M_METAL) v.m[3] = (uint8_t)(255 * bloodCall<grid_quarry_gun_worn>(v.m[3] / 255.f) + .5f);
-      if (field && (part == Bodies::GU_SMG || id < 0)) {  // engine/quarry_gun.blood; every worn face takes one more point
+      static_assert(sizeof(Vtx)==sizeof(gridlock_SkinOut));
+      bloodCall<grid_weapon_metal>((gridlock_SkinOut *)local.v.data(),local.v.size(),uint8_t(M_METAL));
+      if (part == Bodies::GU_SMG || id < 0) {  // engine/quarry_gun.blood; every worn face takes one more point
         const uint64_t count = local.v.size();
         local.v.resize(count + local.i.size() / 3);
         local.v.resize(bloodCall<grid_quarry_gun_finish>(part - Bodies::GU_SMG, (gridlock_SkinOut *)local.v.data(), local.v.size(), count, local.i.data(), local.i.size()));

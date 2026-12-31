@@ -228,3 +228,26 @@ test "car debris keeps all eight corners in contact order" {
         assert corners[7].seed == 123 && g.s == 123
     }
 }
+
+@export("grid_ember_trail")
+pub fn ember_trail(age:f32,dt:f32,speed:f32,lite:bool) -> f32 {
+    if age>1.18 || speed<1.6 { return 0.0 }
+    let hz=if lite { 8.0f32 } else { 23.0f32 }
+    if (age*hz).to_i32()==((age-dt)*hz).to_i32() { return 0.0 }
+    1.0-smooth(0.52,1.18,age)
+}
+
+test "burning fragment emission follows time, not the number of frames" {
+    for rate in [60i32,120] {
+        let n=0i32
+        let cheap=0i32
+        let dt=1.0/rate.to_f32()
+        for i in 1i32..rate+1 {
+            let t=i.to_f32()*dt
+            if ember_trail(t,dt,8.0,false)>0.0 { n+=1 }
+            if ember_trail(t,dt,8.0,true)>0.0 { cheap+=1 }
+        }
+        assert n>=22 && n<=24 && cheap>=7 && cheap<=9
+        assert ember_trail(0.5,dt,0.0,false)==0.0 && ember_trail(1.3,dt,6.0,false)==0.0
+    }
+}

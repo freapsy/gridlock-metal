@@ -3804,6 +3804,10 @@ int main(int argc, char **argv) {
   place(32,0); auto &ped=life.npc[0]; ped.p.y=0; ped.yaw=-PI/2;
   const vec3 at=ped.p+vec3{0,1.17f,0};
   aimAt(at); fps.killT=9; press(K_FIRE);
+  check(fps.round.live && ped.hp==1,"the round is still airborne after one frame");
+  int frames=1;
+  while (fps.round.live && frames<12) {step(1); ++frames;}
+  check("the downhill shot travels about 37 metres",!fps.round.live && frames>=6 && frames<=8,fmt("%d frames",frames));
   check(ped.hp>0 && ped.hp<1 && fps.killT>.38f,"scope on the roof hits a person below without a false kill marker");
   vec3 back={1,Deli::roof+1.6f,-14};
   check(W.ray(back,norm(at-back),30,true)<3,"parapet stops the shot from farther back");

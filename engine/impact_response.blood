@@ -14,6 +14,7 @@ priv const M_HANDS: i32 = 12
     position: DynamicsVec, impulse: DynamicsVec
     now: f32, yaw: f32, scale: f32, damage: f32, zone: i32
     bullet: bool, female: bool, observed: bool, rag: bool
+    contact: DynamicsVec = DynamicsVec { x:0.0, y:0.0, z:0.0 }
 }
 
 @derive(Copy) @repr(C) pub struct CivilContact {
@@ -27,7 +28,7 @@ priv const M_HANDS: i32 = 12
     probe: BalanceProbe, source: DynamicsVec, slide: DynamicsVec
     stun: f32, react: f32, walk_react: f32, volume: f32
     observed: bool, seated: bool, roll: bool, cower: bool, hands_up: bool
-    ignore: bool, drop: bool, stays: bool, angry: bool, mood: bool, audible: bool, alive: bool
+    ignore: bool, drop: bool, stays: bool, angry: bool, mood: bool, audible: bool, alive: bool, staggered: bool
 }
 
 @export("grid_civil_impact")
@@ -50,15 +51,16 @@ pub fn civil_impact(mut c: BalanceCue, f: ImpactFrame, n: CivilContact) -> Civil
     let ignore = n.mode == M_DOWN
     let weak = f.bullet && (blood < 0.70 || hp < 0.30)
     let stays = contact_length(f.impulse) < 2.2 && hp > 0.0 && !weak
+    let staggered = f.bullet && !stays && balance_locked(c,f.now)
     let probe = balance_idle_probe()
     let slide = body_vec(0.0,0.0,0.0)
     let stun = 0.0f32
     let react = n.react
     if !f.rag && !ignore {
-        if stays && f.bullet && f.zone != 0 && !f.female && !seated && !roll && !cower {
+        if stays && f.bullet && f.zone != 0 && !seated && !roll && !cower {
             let free = !n.puppet && !hands_up && n.speed < 0.26 &&
                        contact_length(n.velocity) < 0.26 && (n.kit & 6) == 0
-            probe = balance_start(mut c,f.now,f.zone,f.impulse,f.yaw,f.position,f.scale,free)
+            probe = balance_contact(mut c,f,free)
             stun = maxf(n.stun,if c.travel > 0.0 { 0.60 } else { 0.42 })
         } else {
             c = balance_empty()
@@ -71,19 +73,20 @@ pub fn civil_impact(mut c: BalanceCue, f: ImpactFrame, n: CivilContact) -> Civil
     }
     CivilResponse { hp, blood, bleed, wounds, probe, source: pose_offset(f.position,contact_unit(flat),-1.2),
         slide, stun, react, walk_react: if f.bullet { n.react } else { 1.0 },
-        volume: if f.bullet { 0.9 } else { 0.5 }, observed: f.observed && !f.female, seated, roll, cower,
-        hands_up, ignore, drop: f.bullet || !stays, stays, angry, mood: angry || n.guts > 0.74,
+        volume: if f.bullet { 0.9 } else { 0.5 }, observed: f.observed, seated, roll, cower,
+        hands_up, ignore, staggered, drop: f.bullet || !stays, stays, angry, mood: angry || n.guts > 0.74,
         audible: hp > 0.0 || n.height < f.position.y+1.45, alive: hp > 0.0 }
 }
 
 @derive(Copy) @repr(C) pub struct ArmedContact {
     velocity: DynamicsVec, hp: f32, stun: f32, down_time: f32, last_cry: f32
     swat: bool, thug: bool, hostile: bool, out: bool, team: bool
+    pistol: bool = false, pitch: f32 = 0.0
 }
 
 @repr(C) pub struct ArmedResponse {
     hp: f32, disarm: DynamicsVec, velocity: DynamicsVec, stun: f32, down_time: f32
-    hunt: bool, fell: bool, cry: bool, start_fall: bool, observed: bool
+    probe: BalanceProbe, hunt: bool, fell: bool, cry: bool, start_fall: bool, observed: bool, staggered: bool, release: bool
 }
 
 // A full ragdoll pool still permits a standing hit. Return both the preferred
@@ -94,16 +97,25 @@ pub fn armed_impact(mut c: BalanceCue, f: ImpactFrame, n: ArmedContact) -> Armed
     let out = hp <= 0.0 || n.out
     let speed = contact_length(f.impulse)
     let start_fall = !f.rag && (out || speed > (if n.swat { 6.0f32 } else { 3.4f32 }))
+    let staggered = start_fall && f.bullet && balance_locked(c,f.now)
     let stun = if start_fall { 1.2f32 } else { n.stun }
     let velocity = n.velocity
+    let probe = balance_idle_probe()
+    let release = false
     if f.rag { c = balance_empty() }
-    else if f.bullet && f.zone != 0 && !f.female && !out {
-        let probe = balance_start(mut c,f.now,f.zone,f.impulse,f.yaw,f.position,f.scale,false)
+    else if f.bullet && f.zone != 0 && !out {
+        let planted = !start_fall && contact_length(velocity)<0.26
+        probe = balance_contact(mut c,f,planted)
+        release = !start_fall && n.pistol && f.zone == RAY_CORE && hp < 0.55 && !n.swat
+        if release {
+            c.guard = true
+            c.pitch = sculpt_round(clamp(n.pitch,-1.2,1.2)*100.0).to_i8()
+        }
     } else { velocity = pose_offset(velocity,ped_flat(f.impulse),0.5) }
-    ArmedResponse { hp, disarm: dyn_mul(f.impulse,0.25), velocity, stun: maxf(stun,0.28+0.1*speed),
+    ArmedResponse { hp, probe, disarm: dyn_mul(f.impulse,0.25), velocity, stun: maxf(stun,0.28+0.1*speed),
         down_time: if start_fall && out { 0.01 } else { n.down_time },
         hunt: n.thug && !n.hostile && !n.team, fell: out && !n.out, cry: f.bullet && hp > 0.0 && f.now-n.last_cry > 1.2,
-        start_fall, observed: f.observed && !f.female }
+        start_fall, staggered, release, observed: f.observed }
 }
 
 test "civilian response keeps stationary steps separate from held or moving poses" {
@@ -126,11 +138,11 @@ test "civilian response keeps stationary steps separate from held or moving pose
         assert civil_impact(mut c,f,n).probe.range == 0.0
         f.female = true
         let classic = civil_impact(mut c,f,n)
-        assert c.zone == 0 && !classic.observed && classic.slide.x < -1.0
+        assert c.zone == 1 && classic.observed && classic.slide.x == 0.0
         f.female = false
         n.blood = 0.6
         let fall = civil_impact(mut c,f,n)
-        assert !fall.stays && fall.alive && c.zone == 0
+        assert !fall.stays && fall.alive && fall.staggered && c.zone == 0
     }
 }
 
@@ -153,4 +165,62 @@ test "armed actors retain a safe fallback when the physics pool is full" {
         let landed = armed_impact(mut c,f,n)
         assert c.zone == 0 && !landed.start_fall
     }
+}
+
+test "street gunman steps only from a stand with clearance and no immediate fall" {
+    provide { Math } {
+        let v = body_vec(0.0,0.0,0.0)
+        let f = ImpactFrame { position:v, impulse:body_vec(-1.9,0.0,0.0), now:2.0, yaw:0.0, scale:1.0,
+            damage:0.1, zone:RAY_CORE, bullet:true, female:false, observed:true, rag:false }
+        let n = ArmedContact { velocity:v, hp:0.6, stun:0.0, down_time:0.0, last_cry:0.0,
+            swat:false, thug:true, hostile:true, out:false, team:false }
+        let c = balance_empty()
+        let a = armed_impact(mut c,f,n)
+        assert !a.start_fall && a.probe.reach>0.25
+        assert balance_clear(mut c,a.probe,0.0,1.0,0.1,1.0,1.0,a.stun)==a.stun && c.travel==0.0
+        assert balance_clear(mut c,a.probe,0.0,1.0,1.0,1.0,1.0,a.stun)>=0.6
+        let travel = v
+        for i in 1i32..73i32 {
+            travel = dyn_add(travel,balance_stride(c,2.0+i.to_f32()/120.0,1.0/120.0,0.0))
+        }
+        assert dyn_abs(travel.x+a.probe.reach)<0.0001
+        f.now = 2.3
+        f.damage = 1.0
+        assert armed_impact(mut c,f,n).staggered
+        f.damage = 0.1
+        f.now = 4.0
+        n.team = true
+        assert armed_impact(mut c,f,n).probe.range>0.0
+        f.now = 6.0
+        n.team = false
+        n.velocity.x = 2.0
+        assert armed_impact(mut c,f,n).probe.range==0.0
+    }
+}
+
+// An unarmoured street gunman can catch his balance after a nonfatal
+// low-energy body hit. A further penetrating torso hit while critically
+// wounded must not get stuck at the shock floor. Keep the anatomical
+// result for lethal hits, limb hits, armour, teams and high energy rounds.
+@repr(C) pub struct StreetWound { dead: bool, down: bool }
+@export("grid_street_wound")
+pub fn street_wound(core: bool, street: bool, grounded: bool, hp: f32, energy: f32,
+                    shock: f32, dead: bool, down: bool) -> StreetWound {
+    let result = StreetWound { dead, down }
+    if !street || !core || dead || energy < 0.6 || energy > 1.0 { return result }
+    if hp < 0.55 && shock >= hp { return StreetWound { dead:true, down:true } }
+    if !grounded && hp >= 0.55 { result.down = false }
+    result
+}
+
+test "street body hit staggers, critical follow-up carries through the shock floor" {
+    assert !street_wound(true,true,false,0.6,1.0,0.4,false,true).down
+    assert street_wound(true,true,false,0.2,1.0,0.3,false,false).dead
+    assert street_wound(true,true,true,0.06,0.8,0.2,false,false).dead
+    assert !street_wound(true,true,true,0.2,0.8,0.1,false,false).dead
+    assert !street_wound(false,true,false,0.2,1.0,0.4,false,true).dead
+    assert !street_wound(true,false,false,0.2,1.0,0.4,false,true).dead
+    assert street_wound(true,true,false,0.6,1.0,0.4,true,true).down
+    assert street_wound(true,true,false,0.6,2.4,0.4,false,true).down
+    assert street_wound(true,true,false,0.6,0.55,0.4,false,true).down
 }

@@ -508,7 +508,9 @@ enum { DEB_HAT = 80, HATS = 10, DEB_GUN = 90 };  // 80 + k: the hats, bags and p
 enum { DEB_LIMB = 19000, LIMBS = 32, DEB_CHUNK = 19100, CHUNKS = 8, GEARS = 24, DEB_GEAR = DEB_CHUNK + CHUNKS };  // pieces of people, see tear in player.h; lumps of masonry
 enum { DEB_BANDIT = DEB_GEAR + GEARS };
 enum { DEB_ROOM = 20000, ROOM_THINGS = 128 };  // furniture of the room he is in (interiors.h)
-static_assert(DEB_BANDIT + Bandit427::Count <= DEB_ROOM);
+enum { DEB_SMAG = DEB_BANDIT + Bandit427::Count };
+static_assert(int(DEB_SMAG) < int(DEB_ROOM));
+static GpuMesh smgMagazine;
 static const GpuMesh *gRoomMesh[ROOM_THINGS] = {};
 static float (*gStruck)(int sol, vec3 p, vec3 d, float dmg) = nullptr;  // tells the furniture about a bullet. How far to where it comes out again, or 0
 static const GpuMesh *gGuns = nullptr;  // by kind of weapon
@@ -530,6 +532,7 @@ static gridlock_HydrantFlow nearbyHydrant(vec3 at) {
 }
 struct Debris {
   struct Bit {
+    bool burning = false;
     bool on = false, still = false, round = false;  // round: a soldier's gun, gone with this round of the infantry war
     int mesh = -1, dent = -1, by = DR_NONE;
     int dropId = 0;
@@ -677,6 +680,13 @@ struct Debris {
       o.q = {d.rotation.x, d.rotation.y, d.rotation.z, d.rotation.w};
       o.still = d.still;
       o.rest = d.rest;
+      if (o.burning && !o.still) {
+        const float k=bloodCall<grid_ember_trail>(o.t,dt,len(o.v),R.lite);
+        if (k>0) {
+          fx.smoke(o.c,{.07f,.77f,0},.37f*k,.97f,.72f);
+          fx.burst(o.c,o.v*.3f,1,.26f,{1,.62f,.21f},.97f,.15f*k,Fx::FLAME,-1.f,.17f);
+        }
+      }
       if (d.thud) noiseAt(SX_THUD, o.c, .3f, 1.3f);
       if (!d.ground) continue;
       for (int k = 0; k < 8; ++k) {
@@ -810,7 +820,8 @@ static void tearOff(Vehicle &c, int part, vec3 kick) {
   const gridlock_CarBreakInput hit{point(c.v), point(c.w), point(at - c.cg()), point(kick),
                                   point(carArt.mid[c.kind][part]), point(carArt.size[c.kind][part]),
                                   c.sndT[2], c.s().cls == VC_CAR, c.wrecked,
-                                  c.kind==VK_MUSCLE && carArt.banditUnit[Bandit427::Motor].n!=0};
+                                  c.kind==VK_MUSCLE && carArt.banditUnit[Bandit427::Motor].n!=0,
+                                  point(c.right()),c.noseLoad,gTime-c.noseAt};
   gridlock_CarDamage damage{c.broken, c.loose, c.stars};
   gridlock_Rng state{debris.r.s};
   const auto effect = bloodCall<grid_car_break>(&damage, &state, part, &shape, &hit);
@@ -1270,6 +1281,8 @@ static void driveCar(Shell &b, float dt) {
   axle.gear_limit = vg;
   axle.dt = dt;
   axle.first = lround(gTime * 120.) & 1;
+  axle.nose_load=c.noseLoad;
+  axle.since_hit=gTime-c.noseAt;
   axle.quick = quickCar(c.kind);
   axle.offroad = c.kind == VK_SUV;
   axle.hand = c.in.hand;
@@ -1298,6 +1311,21 @@ static void driveCar(Shell &b, float dt) {
   }
   bloodCall<grid_wheel_contacts>(&motion, &axle, wheels, 4, road.cells, 128 * 128);
   const int down = motion.down;
+  if (down && c.wrecked) {
+    const bool first=!(c.contact[0] || c.contact[1] || c.contact[2] || c.contact[3]);
+    const auto hit=bloodCall<grid_wreck_landing>(c.v.y,motion.velocity.y,first,len(hero.p-c.p));
+    motion.velocity.y=hit.rebound;
+    if (hit.volume>0) for (const auto &wheel:wheels) if (wheel.contact) {
+      const vec3 p{wheel.hub.x,wheel.ground+.05f,wheel.hub.z};
+      fx.sparks(p,c.v*.3f,15);
+      fx.dust(p,flat(c.v)*.4f,hit.volume);
+      fx.shards(p,{0,1,0},9);
+      noiseAt(SX_CRASH,p,hit.volume,.68f);
+      noiseAt(SX_THUD,p,hit.volume*.7f,.63f);
+      cars.landingShake=std::max(cars.landingShake,hit.shake);
+      break;
+    }
+  }
   const float slide = motion.slide, slam = motion.slam;
   const vec3 slamP = fromBlood(motion.slam_point);
   c.v = fromBlood(motion.velocity);
@@ -1334,7 +1362,7 @@ static void driveCar(Shell &b, float dt) {
     const float vx = row.longitudinal, mk = row.slip, swim = row.swim;
     const vec3 u = fromBlood(row.direction);
     if (row.marking) {
-      if (row.skid) fx.skid(last, c.mark[w], axleOf(c.kind, w > 1).W * .92f, soft ? .35f + mk * .4f : mk, sf);
+      if (row.skid) fx.skid(last, c.mark[w], axleOf(c.kind, w > 1).W * .92f, soft ? .35f + mk * .4f : row.rubber, sf);
       const bool burnout = c.in.thr > .55f && (c.in.brk > .35f || c.in.hand) && a < 4.5f && !front;
       if (debris.r.chance((burnout ? .65f : soft ? .06f * sat(a / 12) + mk * .2f : mk * mk * .52f)) && len(gp - hero.p) < 90)
         fx.tyre(gp, velocity * .25f + u * (vx - row.omega * row.radius) * .12f, burnout ? 1.f : soft ? sat(a / 14) : std::min(1.f, mk * 1.15f), sf);
@@ -1386,7 +1414,7 @@ static void driveCar(Shell &b, float dt) {
   // Preserve the host geometry before a landing, then replay emissions in
   // simulation order. FX and sound own their own random generators.
   static_assert(VP_BUMP_F==0 && VP_BUMP_R==1 && SF_ASPHALT==0 && SF_GRASS==5 && SF_DIRT==6);
-  static_assert((VL_BRAKE|VL_HEAD|VL_REVERSE|VL_HORN|VL_FIRE)==211);
+  static_assert((VL_BRAKE|VL_HEAD|VL_REVERSE|VL_HORN)==83);
   gridlock_ChassisState chassis{};
   chassis.random = {debris.r.s};
   chassis.health = c.health;
@@ -1499,10 +1527,10 @@ static void shed(Vehicle &c, float bang, vec3 out) {
 // What a hard hit leaves behind: flakes of paint and trim, crumbs on the road, a radiator that bursts and a horn that will not stop.
 static void scatter(Vehicle &c, vec3 at, vec3 v, float bang) {
   const float k = sat(bang / 20);
-  fx.burst(at, v + vec3{0, 1.4f, 0}, 5 + (int)(26 * k), 2.2f + 3.5f * k, c.col * .8f, 1, .013f, Fx::DROP, 9.8f, 1.3f);
-  fx.burst(at, v + vec3{0, 1.2f, 0}, 5 + (int)(24 * k), 2 + 3 * k, {.05f, .05f, .055f}, 1, .017f, Fx::DROP, 9.8f, 1.3f);
+  fx.burst(at, v + vec3{0, 1.4f, 0}, 5 + (int)(26 * k), 2.2f + 3.5f * k, c.col * .8f, 1, .013f, Fx::TRIM_BIT, 9.8f, 1.3f);
+  fx.burst(at, v + vec3{0, 1.2f, 0}, 5 + (int)(24 * k), 2 + 3 * k, {.05f, .05f, .055f}, 1, .017f, Fx::TRIM_BIT, 9.8f, 1.3f);
   if (bang > 9)
-    fx.burst(at, v + vec3{0, 2.2f + 2 * k, 0}, 2 + (int)(9 * k), 2 + 3 * k, k > .7f ? c.col * .6f : vec3{.06f, .06f, .065f}, 1, .034f, Fx::DROP, 9.8f, 1.5f);
+    fx.burst(at, v + vec3{0, 2.2f + 2 * k, 0}, 2 + (int)(9 * k), 2 + 3 * k, k > .7f ? c.col * .6f : vec3{.06f, .06f, .065f}, 1, .034f, Fx::TRIM_BIT, 9.8f, 1.5f);
   if (const float g = W.ground(at.x, at.z, at.y + .3f).y; at.y - g < 1.6f && !inRiver(at.x))
     fx.litter({at.x + c.v.x * .06f, g, at.z + c.v.z * .06f}, .6f + 1.1f * k, .30f + .60f * k, c.col);
 }
@@ -1514,7 +1542,7 @@ static void aftermath(Vehicle &c) {
   float in = 0;
   for (int q = 0; q < LZ; q++) in = std::max(in, -c.d[((LX - 1) * LY + 1) * LZ + q].x);
   // The mid-engined NSX has its coolant radiator behind the front bumper.
-  if (in > .22f && c.boil == 0 && c.kind != VK_BUS && c.kind != VK_SPORT) c.boil = r.r(16, 30), noiseAt(SX_SPRAY, at, .5f, .7f);
+  if (in > .22f && c.boil == 0 && c.kind != VK_BUS && c.kind != VK_SPORT) c.boil = r.r(16, 30), noiseAt(SX_SPRAY, at, .20f, .7f);
   if (in > .28f && bang > 11 && c.stuck == 0 && r.chance(c.driver == DR_PLAYER ? .22f : .4f)) c.stuck = r.r(4, 12);
 }
 // After the contacts of a tick: health, parts, sound, sparks and the news.
@@ -1527,7 +1555,8 @@ static void suffer(Shell &s, int by) {
   const gridlock_CarImpactFrame frame{
       vec(s.O), vec(s.X), vec(s.Y), vec(s.Z), vec(s.at), vec(s.away), vec(s.l0), vec(s.l1),
       vec(s.v0), vec(s.slideV), vec(c.p), s.work, s.bang, s.slide, c.s().mass, c.health,
-      c.hitT, c.hitV, c.crushT, c.sndT[1], c.kind, c.s().cls == VC_CAR, c.driver == DR_PLAYER, c.wrecked, c.soft};
+      c.hitT, c.hitV, c.crushT, c.sndT[1], c.kind, c.s().cls == VC_CAR, c.driver == DR_PLAYER, c.wrecked, c.soft,
+      R.lite, c.boil==0 && c.kind!=VK_BUS && c.kind!=VK_SPORT};
   gridlock_CarImpactEffects effects{};
   bloodCall<grid_car_suffer>(&effects, &frame);
   if (effects.damage) {
@@ -1535,6 +1564,8 @@ static void suffer(Shell &s, int by) {
     c.blame = by;
   }
   if (effects.announce) {
+    c.noseLoad=effects.dive;
+    c.noseAt=gTime;
     gEvents.push(EV_CRASH, s.at, s.bang, c.id, by);
     if (effects.check_wall && W.house(s.wall) && gEvents.now.size() < 256)
       gEvents.now.push_back({EV_WALL, s.at, s.bang, c.id, by, xyz(effects.normal)});
@@ -1549,6 +1580,9 @@ static void suffer(Shell &s, int by) {
         fx.dust(at, xyz(edge.dust), effects.dust);
         if (effects.scatter > 0) scatter(c, at, xyz(edge.fragments), effects.scatter);
       }
+    if (effects.steam)
+      fx.puff(c.at({c.s().half.x*.72f,c.s().cy+.22f,0}),xyz(effects.jet),effects.steam,1.65f,
+               {.74f,.74f,.74f},.32f,.22f,-.35f,.72f,Fx::FUME);
     if (effects.pane) tearOff(c, effects.pane, xyz(effects.kick));
   }
   if (effects.reset) {
@@ -1632,7 +1666,7 @@ static void upkeep(Vehicle &c, float dt) {
   if (next.aftermath) aftermath(c);
   if (!next.service) return;
   gridlock_UpkeepHeat heat{{s.half.x, s.half.y, s.half.z}, s.cy, c.health, c.stuck, c.boil, c.fireT, c.burn,
-                           c.lights, c.kind, c.wrecked, c.engine, s.cls == VC_CAR, s.cls == VC_MOTO && c.driver == DR_NONE};
+                           c.lights, c.kind, c.wrecked, c.engine, s.cls == VC_CAR, s.cls == VC_MOTO && c.driver == DR_NONE, R.lite};
   const auto effect = bloodCall<grid_car_upkeep_heat>(&heat, dt);
   c.stuck = heat.stuck;
   c.boil = heat.boil;
@@ -1659,16 +1693,36 @@ static void upkeep(Vehicle &c, float dt) {
     // The lateral draw happens even when the radiator is out of sight.
     const vec3 q = c.at({e.x + s.half.x * .16f, e.y + .06f, r.r(-wide, wide) * .7f});
     if (nearby && r.chance(effect.radiator_rate * dt))
-      fx.smoke(q, v + vec3{r.r(-.3f, .4f), r.r(1.1f, 2.4f) * effect.radiator_lift, r.r(-.3f, .3f)}, r.r(.45f, .95f), .05f, r.r(.9f, 1.7f));
+      fx.smoke(q, v + vec3{r.r(-.3f, .4f), r.r(1.1f, 2.4f) * effect.radiator_lift, r.r(-.3f, .3f)}, r.r(.45f, .95f), .05f, r.r(.9f, 1.7f),true);
   }
   c.lights = heat.lights;
   c.fireT = heat.fire;
   c.burn = heat.burn;
   if (effect.remove) return cars.remove(c.id);
   if (effect.wreck_fire) {
-    e.x = r.r(-.6f, .6f) * s.half.x;
-    e.y = s.cy + s.half.y * .3f;
-    p = c.at(e);
+    if (!nearby || (!effect.smoke && effect.flame_size<=0)) return;
+    const auto air=bloodCall<grid_wreck_wind>(gTime,c.p.x,c.p.z);
+    const vec3 wind{air.x,0,air.z};
+    const vec3 cabin=c.at({0,s.cy+s.half.y*.82f,0});
+    if (effect.smoke)
+      fx.smoke(lerp(p,cabin,.69f),wind+v+vec3{0,effect.rise,0},effect.size,effect.dark,effect.life);
+    if (effect.flame_size>0) {
+      // Keep visual variation off the garage and debris random streams.
+      Rng &fl=fx.r;
+      const vec3 vent=(effect.cabin?cabin:p)+c.right()*fl.r(-wide,wide)+c.fwd()*fl.r(-.34f,.34f);
+      fx.fire(vent,v+wind*.46f+vec3{0,fl.r(1.7f,3.1f),0},effect.flame_size*fl.r(.78f,1.14f),fl.r(.48f,.78f),effect.radiance,true);
+      if (effect.coal) fx.burst(vent,wind+vec3{0,3,0},1,1,{8,3,.4f},1,.012f,Fx::SPARK,.85f,1.45f);
+      if (effect.ash) fx.burst(vent,wind+vec3{0,3,0},1,.85f,{.15f,.12f,.09f},.84f,.017f,Fx::DROP,.62f,2.4f);
+      if (effect.spill && c.up().y>.6f && len(c.v)<.9f) {
+        vec3 pool=c.at({e.x*.82f,0,s.half.z*1.25f});
+        const Ground g=W.ground(pool.x,pool.z,pool.y+.4f);
+        if (fabsf(g.y-pool.y)<.45f && g.y>waterY(pool.x,pool.z)) {
+          pool.y=g.y+.08f;
+          fx.burst(pool,wind*.28f+vec3{0,.74f,0},1,.27f,{1,.53f,.12f},.88f,.21f,Fx::FLAME,-.62f,.62f);
+        }
+      }
+    }
+    return;
   }
   if (effect.flame_rate > 0) burnUp(effect.flame_rate, effect.flame_size);
   if (effect.smoke) puff(effect.smoke_rate, effect.size, effect.dark, effect.rise, effect.life);
@@ -1711,7 +1765,7 @@ inline void Garage::hurt(int i, vec3 p, vec3 dir, float amount, int by) {  // a 
   if (a.simulate) c.mode = VM_SIM;
   c.blame = a.blame;
 }
-inline void Garage::explode(int i, int by) {
+inline void Garage::explode(int i, int by, bool propelled) {
   Vehicle &c = v[i];
   if (c.wrecked) return;
   using Point = gridlock_DynamicsVec;
@@ -1733,7 +1787,7 @@ inline void Garage::explode(int i, int by) {
   const vec3 at = c.at({0, s.cy, 0});
   gEvents.push(EV_WRECKED, at, 0, i, by);
   gEvents.push(EV_EXPLODE, at, 1, i, by);
-  fx.explode(at, blast.size);
+  fx.explode(at, blast.size,true);
   q.s = state.s;
   noiseAt(SX_BOOM, at, 1.2f, blast.pitch);
 
@@ -1748,11 +1802,12 @@ inline void Garage::explode(int i, int by) {
       if(unsigned(u)<Bandit427::Count && carArt.banditUnit[u].n) {
         const auto &part=carArt.banditUnit[u];
         c.ejected|=uint8_t(1u<<u);
-        debris.add(DEB_BANDIT+u,c.p,c.q,part.c,part.h,e.mass,vec(e.velocity),vec(e.spin),{1,1,1},-1);
+        debris.b[debris.add(DEB_BANDIT+u,c.p,c.q,part.c,part.h,e.mass,vec(e.velocity),vec(e.spin),{1,1,1},-1)].burning=e.burning;
         continue;
       }
-      debris.add(DEB_GEAR + e.mesh, c.at(vec(e.local)), c.q, {}, vec(e.half), e.mass,
-                 vec(e.velocity), vec(e.spin), {1,1,1}, -1);
+      const int slot=debris.add(DEB_GEAR + e.mesh, c.at(vec(e.local)), c.q, {}, vec(e.half), e.mass,
+                                vec(e.velocity), vec(e.spin), {1,1,1}, -1);
+      debris.b[slot].burning=e.burning;
     }
     q.s = state.s;  // trailing chance draws may have skipped the last pieces
   };
@@ -1785,7 +1840,7 @@ inline void Garage::explode(int i, int by) {
     if (o.id != i && distance > blast.radius) continue;
     const gridlock_BlastTarget target{point(delta), point(o.local(at)), {-o.q.x,-o.q.y,-o.q.z,o.q.w},
                                       point(o.v), point(o.w), point(model.half), model.mass, model.cy, o.health, o.blame,
-                                      o.lane, o.id == i, model.cls == VC_CAR, o.wrecked, o.mode == VM_SIM};
+                                      o.lane, o.id == i, model.cls == VC_CAR, o.wrecked, o.mode == VM_SIM, propelled};
     state.s = q.s;
     const auto wave = bloodCall<grid_car_blast_wave>(&state, &target, distance, blast.radius, by);
     q.s = state.s;
@@ -1819,6 +1874,7 @@ struct Crash {
 };
 static Crash crash;
 inline void Garage::step(float dt) {
+  landingShake=0;
   std::vector<Shell> &sh = crash.sh;
   sh.resize(VEH_MAX);
   crash.act.clear();
@@ -1999,6 +2055,13 @@ inline void Garage::write(Snap &s) const {
     }
     o.p = c.p;
     o.q = c.q;
+    if (c.noseLoad>0 && gTime-c.noseAt<.44f && !c.wrecked) {
+      const auto &spec=c.s();
+      const float pitch=bloodCall<grid_impact_pitch>(c.noseLoad,gTime-c.noseAt,spec.axF-spec.axR);
+      o.q=qmul(c.q,qaxis({0,0,1},pitch));
+      const vec3 pivot{spec.axF,0,0};
+      o.p+=qrot(c.q,pivot)-qrot(o.q,pivot);
+    }
     o.col = c.col;
     o.door = c.door;
     o.steer = c.steer;
@@ -2011,6 +2074,7 @@ inline void Garage::write(Snap &s) const {
     o.lean = c.lean;
     o.rpm = c.rpm;
     o.burn = c.burn;
+    o.wreckAge=c.wrecked ? c.fireT : -1.f;
     o.ejected = c.ejected;
     if(c.kind==VK_MUSCLE) o.ex[1]=len(c.v);
     o.kind = (int16_t)c.kind;
@@ -3812,6 +3876,15 @@ static float inTheWay(vec3 p, quat q, vec3 mid, vec3 half, const View &v, bool l
     }
   return std::max(w, smooth(-.04f, .14f, -deep));
 }
+// A loose panel has no transparent state. Test the displayed mesh bounds,
+// including the original offset from the donor car, in live view and replay.
+static bool panelVisible(const DebS &d,const GpuMesh &m,const View &v) {
+  if (!m.n) return false;
+  float radius=len(m.h);
+  if (!bloodCall<grid_cam_loose>(len(d.p+qrot(d.q,m.c)-v.eye),radius)) return false;
+  return !v.live || radius<=.35f ||
+         inTheWay(d.p,d.q,m.c,m.h,v,true,[&](float){return m.c.y+m.h.y;})==0;
+}
 // Skins crumpled for good, for cars and for the panels torn off them. Folding takes a tenth of a second on another thread; until it is done the lattice alone
 // bends the panel, as it does far away.
 struct Crumpled {
@@ -3906,6 +3979,7 @@ inline void Garage::draw(const Snap &s, const View &vw) {
   for (size_t i = 0; i < more.size(); i++) near[n++] = {len(more[i].p - vw.eye), VEH_MAX + (int)i};
   std::sort(near.begin(), near.begin() + n);
   int beams = 0, crews = 0, flashes = 0;
+  R.heatCount=0;
   static Mesh crew;
   crew.clear();
   MB cm(&crew);
@@ -3929,7 +4003,7 @@ inline void Garage::draw(const Snap &s, const View &vw) {
     }
     fx.under(o, D);
     R.thin = vw.live && D < 16 && at != s.veh ? (int)(3 * inTheWay(
-                                                              o.p, o.q, {0, sp.cy, 0}, sp.half, vw, s.mode != PM_ENTER,
+                                                              o.p, o.q, {0, sp.cy, 0}, sp.half, vw, s.mode != PM_ENTER && at != vw.impactCar,
                                                               [&](float x) { return sp.cls == VC_CAR ? bodyTop(k, x) : sp.cy + sp.half.y; }) +
                                                       .5f)
                                               : 0;
@@ -3946,12 +4020,12 @@ inline void Garage::draw(const Snap &s, const View &vw) {
     // colour: sun-faded, dusty or freshly washed, and black once it has burned
     float dirt = (id & 255) / 255.f;
     dirt *= dirt * (k == VK_LIMO || k == VK_SPORT || k == VK_POLICE || honda(k) ? .06f : .20f);
-    float char_ = sat(o.burn * 1.4f);
+    float char_ = o.wreckAge<0 ? o.burn*.35f : smooth(.3f,1.5f,o.wreckAge);
     vec3 c = lerp(lerp(o.col, vec3{.36f, .33f, .28f}, dirt), vec3{.030f, .026f, .024f}, char_ * .94f);
     vec4 tint{c.x, c.y, c.z, 1};
     // lamps burn at any distance
     const bool on = fmodf(s.t * 1.45f + (id & 15) / 16.f, 1.f) < .5f;
-    const int L = char_ > .85f ? o.lights & VL_FIRE : o.lights;
+    const int L = o.wreckAge>=0 ? o.lights & VL_FIRE : o.lights;
     const uint32_t gone = o.broken;
     const bool bandit = k==VK_MUSCLE && A.banditUnit[Bandit427::Motor].n;
     const auto detail = bandit ? bloodCall<grid_bandit_view>(gone,o.loose,o.ejected,Z,o.engine,o.rpm,o.ex[1]) : gridlock_BanditView{};
@@ -3996,22 +4070,27 @@ inline void Garage::draw(const Snap &s, const View &vw) {
         R.light(o.p + qrot(o.q, vec3{f.tail.x - .25f, f.tail.y, 0}), vec3{1, .05f, .03f} * (night * (L & VL_BRAKE ? 1.7f : .5f)), L & VL_BRAKE ? 5.f : 3.2f);
       beams++;
     }
-    if (L & VL_FIRE && D < 160)
-      R.light(o.p + up * (sp.cy + .5f) + fwd * (sp.half.x * .4f), vec3{1, .42f, .10f} * (2.6f + .7f * sinf(s.t * 23 + id) + .5f * sinf(s.t * 37)), 13);
+    if ((L & VL_FIRE) && ahead && D<42 && !R.lite && R.grade>=2 && R.heatCount<2)
+      R.heatAt[R.heatCount++]=o.p+fwd*(sp.half.x*.32f)+vec3{0,sp.cy+1.65f,0};
+    if (L & VL_FIRE && D < 160) {
+      const float fire=bloodCall<grid_wreck_radiance>(o.wreckAge);
+      R.light(o.p + up * (sp.cy + .5f) + fwd * (sp.half.x * .4f), vec3{1, .42f, .10f} * (2.6f + .7f * sinf(s.t * 23 + id) + .5f * sinf(s.t * 37))*fire, 13, {}, -1.f);
+    }
     if (k == VK_BUS && L & VL_HEAD && night > .15f && D < 60)
       for (float x : {-3.2f, 1.6f}) R.light(o.p + qrot(o.q, vec3{x, 2.35f, 0}), vec3{.86f, 1, .88f} * (night * 1.3f), 4.2f);
-    if (char_ > .85f && Z < 90) {  // a wreck that has burned out
+    if (o.wreckAge>=0 && Z < 90) {
+      const vec4 huskTint{o.col.x,o.col.y,o.col.z,sat(o.wreckAge/16.f)};
       const Crumpled *cr = at < VEH_MAX && Z < 45 && row >= 0 ? gCrumples.get(2000 + at, o.gen, k, -1, dn) : nullptr;
       for (int i = -1; i < VP_N; i++) {
         const bool own = cr && cr->skin[1 + i].n;
         const GpuMesh &h = own ? cr->skin[1 + i] : i < 0 ? A.husk[k].body : A.husk[k].part[i];
-        if (h.n && (i < 0 || !(gone >> i & 1))) R.inst(&h, i >= 0 && o.loose >> i & 1 ? X * hg.pose(o, i) : X, {1, 1, 1, 0}, own ? row + 4096 : row);
+        if (h.n && (i < 0 || !(gone >> i & 1))) R.inst(&h, i >= 0 && o.loose >> i & 1 ? X * hg.pose(o, i) : X, huskTint, own ? row + 4096 : row);
       }
       const bool exposed = bandit ? detail.front : (gone & (1u << VP_HOOD | 1u << VP_TRUNK));
-      if (bandit && detail.rear) R.inst(&A.banditBootAsh,X,{1,1,1,0},row);
-      if (A.husk[k].guts.n && exposed) R.inst(&A.husk[k].guts, X, {1, 1, 1, 0}, row);
+      if (bandit && detail.rear) R.inst(&A.banditBootAsh,X,huskTint,row);
+      if (A.husk[k].guts.n && exposed) R.inst(&A.husk[k].guts, X, huskTint, row);
       if (bandit) for(int i=0;i<Bandit427::Count;++i)
-        if ((detail.mounted>>i&1) && A.banditAsh[i].n) R.inst(&A.banditAsh[i],X,{1,1,1,0},row);
+        if ((detail.mounted>>i&1) && A.banditAsh[i].n) R.inst(&A.banditAsh[i],X,huskTint,row);
       for (int i = 0; i < 4; i++)
         if (!(gone >> (VP_WHEEL_FL + i) & 1))
           R.inst(&A.husk[k].wheel[honda(k) && i > 1],
@@ -4195,33 +4274,54 @@ inline void Garage::draw(const Snap &s, const View &vw) {
   }
   for (auto &d : s.deb) {  // pieces that have come off
     if (d.mesh < 0 || len(d.p - vw.eye) > 130) continue;
+    // A detached panel still uses the original car origin, often metres
+    // from its centre. Use the displayed transform, also in replay.
     mat4 X = mTrans(d.p) * mQuat(d.q);
+    const bool close=len(d.p-vw.eye)<10;
+    auto clearLens=[&](const GpuMesh *mesh) {
+      return !close || !mesh || !mesh->n ||
+             bloodCall<grid_cam_loose>(len(xform(X,mesh->c)-vw.eye),len(mesh->h));
+    };
+    if (d.mesh==DEB_SMAG) {
+      R.thin=0;
+      if (smgMagazine.n && clearLens(&smgMagazine)) R.inst(&smgMagazine,X);
+      continue;
+    }
     if (d.mesh>=DEB_BANDIT && d.mesh<DEB_BANDIT+Bandit427::Count) {
       R.thin=0;
+      if (!clearLens(&A.banditUnit[d.mesh-DEB_BANDIT])) continue;
+      fx.fragment(&A.banditUnit[d.mesh-DEB_BANDIT],X,d.q,vw.eye);
       R.inst(&A.banditUnit[d.mesh-DEB_BANDIT],X);
       if(d.mesh==DEB_BANDIT+Bandit427::Dash && len(d.p-vw.eye)<9) R.inst(&A.banditDeadDials,X);
       continue;
     }
     if (d.mesh >= DEB_LIMB && d.mesh < DEB_ROOM) {
       R.thin = 0;
-      R.inst(d.mesh >= DEB_CHUNK ? gLimbs.lump(d.mesh - DEB_CHUNK) : gLimbs.ready(d.mesh - DEB_LIMB), X);
+      const auto *mesh = d.mesh >= DEB_CHUNK ? gLimbs.lump(d.mesh - DEB_CHUNK) : gLimbs.ready(d.mesh - DEB_LIMB);
+      if (!clearLens(mesh)) continue;
+      if (d.mesh>=DEB_CHUNK) fx.fragment(mesh,X,d.q,vw.eye);
+      R.inst(mesh, X);
       continue;
     }
     if (d.mesh >= DEB_ROOM) {
       R.thin = 0;
-      if (const GpuMesh *g = gRoomMesh[d.mesh - DEB_ROOM]) R.inst(g, X);
+      if (const GpuMesh *g = gRoomMesh[d.mesh - DEB_ROOM]; g && clearLens(g)) R.inst(g, X);
       continue;
     }
-    if (R.thin = 0; vw.live && len(d.p - vw.eye) < 16) {
+    R.thin=0;
+    if (close || (vw.live && len(d.p - vw.eye) < 16)) {
       const GpuMesh *m = d.mesh < PR_COUNT                                       ? &W.propMesh[d.mesh]
                          : d.mesh >= 100 && (d.mesh - 100) / VP_N < VK_SPORTBIKE ? &A.lod[(d.mesh - 100) / VP_N][0].part[(d.mesh - 100) % VP_N]
                                                                                  : nullptr;
-      if (m && m->n && len(m->h) > .35f) R.thin = (int)(3 * inTheWay(d.p, d.q, m->c, m->h, vw, true, [&](float) { return m->c.y + m->h.y; }) + .5f);
+      if (m && m->n && !panelVisible(d,*m,vw)) continue;
     }
     if (d.mesh < 100) {
       if (d.mesh < PR_COUNT) R.inst(&W.propMesh[d.mesh], X);
-      else if (d.mesh >= DEB_HAT && d.mesh < DEB_HAT + HATS) R.inst(gHats.ready(d.mesh - DEB_HAT), X);
-      else if (d.mesh >= DEB_GUN && gGuns) R.inst(&gGuns[d.mesh - DEB_GUN], X);
+      else if (d.mesh >= DEB_HAT && d.mesh < DEB_HAT + HATS) {
+        const auto *hat=gHats.ready(d.mesh-DEB_HAT);
+        if(clearLens(hat)) R.inst(hat,X);
+      }
+      else if (d.mesh >= DEB_GUN && gGuns && clearLens(&gGuns[d.mesh-DEB_GUN])) R.inst(&gGuns[d.mesh - DEB_GUN], X);
       continue;
     }
     int k = (d.mesh - 100) / VP_N, i = (d.mesh - 100) % VP_N;
@@ -4229,10 +4329,14 @@ inline void Garage::draw(const Snap &s, const View &vw) {
     vec4 t{d.col.x, d.col.y, d.col.z, 1};
     const int row = d.dent >= 0 && len(d.p - vw.eye) < 45 ? R.defRow(VEH[k].half, VEH[k].cy, gDents.d[d.dent].d) : -1;
     if (i >= VP_WHEEL_FL && i <= VP_WHEEL_RR) {
-      R.inst(&A.wheel[k][honda(k) && i >= VP_WHEEL_RL][0],
-             X * mTrans(CarArt::hub(k, i - VP_WHEEL_FL, SUSP_REST)) * mQuat(i & 1 ? quat() : qaxis({0, 1, 0}, PI)));
+      const auto *wheel=&A.wheel[k][honda(k) && i >= VP_WHEEL_RL][0];
+      const mat4 hub=X*mTrans(CarArt::hub(k, i - VP_WHEEL_FL, SUSP_REST))*mQuat(i & 1 ? quat() : qaxis({0, 1, 0}, PI));
+      if (close && !bloodCall<grid_cam_loose>(len(xform(hub,wheel->c)-vw.eye),len(wheel->h))) continue;
+      fx.fragment(wheel,hub,d.q,vw.eye);
+      R.inst(wheel,hub);
       continue;
     }
+    fx.fragment(&A.lod[k][0].part[i],X,d.q,vw.eye);
     const Crumpled *cr = row >= 0 && len(d.p - vw.eye) < 30 && carArt.sheet[k][1 + i].i.size() ? gCrumples.get(1000 + (int)(&d - s.deb), d.dent, k, i, gDents.d[d.dent].d) : nullptr;
     if (cr)
       R.inst(&cr->skin[1 + i], X, t, row + 4096);

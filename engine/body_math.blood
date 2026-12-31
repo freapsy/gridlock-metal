@@ -10,7 +10,7 @@ namespace gridlock
 }
 @derive(Copy) @repr(C) pub struct SkinPoint { p: DynamicsVec, n: DynamicsVec }
 @derive(Copy) @repr(C) pub struct SkinOut { p: DynamicsVec, n: DynamicsVec, u: f32, v: f32, c: [u8;4], m: [u8;4] }
-@repr(C) pub struct SkinStyle { sway: DynamicsVec, puff: f32, crown: f32, beard: i32, cloth: i32 }
+@repr(C) pub struct SkinStyle { sway: DynamicsVec, puff: f32, crown: f32, beard: i32, cloth: i32, dust: i32 = 0, landing: FallPrint = FallPrint{} }
 @repr(C) pub struct BodyPoseInput {
     bulk: f32, belly: f32, sole: f32, time: f32, pain: f32
     fem: bool, shaped: bool, puffer: bool, grip_left: bool, grip_right: bool

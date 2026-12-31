@@ -44,9 +44,33 @@ priv fn fold_crease(s: f32, a: f32, side: f32, squeeze: f32) -> f32 needs { Math
     long * long * dies * (1.0f32 - 0.35f32 * squeeze) + short * short * short * (0.20f32 + 0.45f32 * squeeze) * (1.0f32 - 0.6f32 * dies)
 }
 
+// The two unisex tees, work shirt and the three short women's cuts.
+priv fn short_top(layer:u8) -> bool {
+    layer==10 || layer==11 || layer==17 || layer==18 || layer==19 || layer==21
+}
+
+// One continuous coordinate across the panel. Reserve 32, 128 and 224
+// for the neck rib, set-in sleeve and turned hem (one step per mm).
+priv fn cotton_seam(p:DynamicsVec, layer:u8) -> u8 {
+    let z=dyn_abs(p.z)
+    let fem=layer>=18
+    let neck=if fem { 0.522 } else if layer==11 { 0.562 } else { 0.569 }
+    let collar=maxf(neck-p.y-0.42*p.x,z-(if fem {0.078} else {0.085}))
+    let arm=z-(if fem {0.157} else {0.187})-0.18*(p.y-0.43)
+    let hem=if layer==10 { 0.351+0.93*(z-0.207) }
+        else if fem { 0.344+0.81*(z-0.219) }
+        else { 0.307+0.38*(z-0.216) }
+    let field=clamp(arm,-0.052,0.052)
+    if z<0.139 { field=minf(field,clamp(collar-0.096,-0.125,-0.052)) }
+    if z>0.179 { field=maxf(field,minf(0.126,0.096+hem-p.y)) }
+    // Stop the armhole at the underarm, before reaching the side panel.
+    field=mix(-0.066,field,smooth(0.27,0.345,p.y+maxf(0.0,z-0.175)))
+    (128.5+1000.0*field).to_i32().to_u8()
+}
+
 // sleeve: a cut-out sleeve seen from close by. Any cloth folds there, there are no pockets or buttons to split.
 @export("grid_fold_cloth")
-pub fn fold_cloth(p: [SkinVertex], bones: [BodyBone], m: [BodyPlace], fine: bool, sleeve: bool, mut d: [SkinOut]) needs { Math } {
+pub fn fold_cloth(p: [SkinVertex], bones: [BodyBone], m: [BodyPlace], fine: bool, sleeve: bool, detail: bool, mut d: [SkinOut]) needs { Math } {
     let zero = DynamicsVec { x: 0.0f32, y: 0.0f32, z: 0.0f32 }
     let u = [DynamicsVec { x: 0.0f32, y: 0.0f32, z: 0.0f32 }; 51]
     let off = [0.0f32; 51]
@@ -78,24 +102,72 @@ pub fn fold_cloth(p: [SkinVertex], bones: [BodyBone], m: [BodyPlace], fine: bool
 
     // Resolve each upper arm against the rib cage. The neckline stays
     // fixed, the side panel takes up slack below a raised sleeve.
+    let tip=[zero;2]
+    let hinge=[zero;2]
+    let outside=[zero;2]
+    let bent=[0.0f32;2]
     let tension=[0.0f32;2]
     let swing=[0.0f32;2]
-    if fine {
+    let down=[zero;2]
+    let shoulder=[zero;2]
+    if fine || detail {
         let chest=contact_unit(m[2].r.y)
         let ahead=contact_unit(m[2].r.x)
         for j in 0u64..2u64 {
             let a=BONE_ARM+j*BONE_SIDE
             let axis=contact_unit(turn_apply(m[a].r,u[a]))
+            let lower=contact_unit(turn_apply(m[a+1].r,u[a+1]))
+            tip[j]=place_apply(m[a+1],bones[a+1].a)
+            outside[j]=contact_unit(dyn_sub(axis,lower))
+            hinge[j]=contact_unit(contact_cross(axis,lower))
+            bent[j]=smooth(0.87,-0.45,dyn_dot(axis,lower))
             tension[j]=smooth(-0.88,0.64,dyn_dot(axis,chest))
             swing[j]=dyn_dot(axis,ahead)
+            shoulder[j]=place_apply(m[a],bones[a].a)
+            down[j]=contact_project(body_vec(0.0,-1.0,0.0),axis)
         }
     }
 
     // Work in rest space before joints bend so pose changes squeeze folds in place.
     for k in 0u64..p.len() {
         let v = p[k]
+        // The scanned male material reads complexion from red only.
+        // Green and blue carry local coordinates across expression changes.
+        if detail && v.slot==0 && (v.layer==200 || v.layer==201) {
+            // Reserve 254/127 for the two detailed variants of 255/128.
+            d[k].m[1]=if d[k].m[1]==255 {254u8} else {127u8}
+        }
+        if detail && v.slot==0 && v.layer==200 {
+            d[k].c[1]=fold_b8((v.p[1].to_f32()-10800.0)/6000.0)
+            d[k].c[2]=if v.p[0]<850 {255u8} else {fold_b8((dyn_abs(v.p[2].to_f32()))/2000.0)}
+        }
+        if detail && v.slot==0 && v.layer==201 {
+            let y=v.p[1].to_f32()/20000.0
+            let z=dyn_abs(v.p[2].to_f32())/20000.0
+            let elbow=smooth(0.235,0.29,z)*smooth(0.073,0.010,dyn_abs(y-0.207))
+            let hand=smooth(0.36,0.423,z)*smooth(0.044,0.006,dyn_abs(y+0.091))
+            d[k].c[1]=fold_b8(maxf(elbow,hand))
+        }
+        if fine && !sleeve && v.slot==0 && v.layer==201 && v.p[1]>2000 && v.p[1]<6500 {
+            // Linear skinning loses radius across the hinge. Restore the
+            // outside only, leaving the inside crease and wrist untouched.
+            let j=if v.p[2]<0 { 0u64 } else { 1u64 }
+            let a=BONE_ARM+j*BONE_SIDE
+            let rel=dyn_sub(wound_rest(v),bones[a+1].a)
+            let r2=dyn_dot(rel,rel)
+            if r2<0.010 && bent[j]>0.0 {
+                let delta=dyn_sub(d[k].p,tip[j])
+                let width=dyn_dot(delta,hinge[j])
+                let rim=dyn_dot(delta,outside[j])
+                let depth=Math.sqrt(maxf(0.0,r2-width*width))
+                let peak=smooth(0.041,0.006,dyn_abs(width))
+                let w=bent[j]*smooth(0.010,0.003,r2)*smooth(0.0,0.024,rim)
+                let add=clamp(depth-rim,0.0,0.012)+0.006*peak
+                d[k].p=pose_offset(d[k].p,outside[j],w*add)
+                d[k].n=contact_unit(pose_offset(d[k].n,hinge[j],width*peak*w*13.0))
+            }
+        }
         if !fold_fabric(v.slot) { continue }
-        d[k].m[1u64] = 0u8
         let l = -1i32
         let bone = bone_main(v.b[0u64].to_u64())
         let w = 0.0f32
@@ -104,6 +176,77 @@ pub fn fold_cloth(p: [SkinVertex], bones: [BodyBone], m: [BodyPlace], fine: bool
             x: v.p[0u64].to_f32() / 20000.0f32,
             y: v.p[1u64].to_f32() / 20000.0f32,
             z: v.p[2u64].to_f32() / 20000.0f32
+        }
+        let tee = v.slot==1u8 && (v.layer==10u8 || v.layer==11u8 || v.layer==18u8)
+        if detail && v.slot==1 && short_top(v.layer) {
+            // Use the short sleeve's distance byte for seam placement. For
+            // stripes retain the bind-space stripe coordinate in the load byte.
+            let stripe=d[k].m[1]
+            d[k].m[1]=cotton_seam(pos,v.layer)
+            // Identify the seam byte even in a crowd with mixed mesh tiers.
+            // A worn vertex already has a distinct layer and packed UVs.
+            if d[k].m[3]==v.layer { d[k].u+=2.0 }
+            let z=dyn_abs(pos.z)
+            let j=if pos.z<0.0 {0u64} else {1u64}
+            let sign=if j==0 { -1.0f32 } else { 1.0f32 }
+            let side=smooth(-0.09,0.09,pos.z)
+            let pull=mix(tension[0],tension[1],side)
+            let on=d[k].n
+            let load=0.0f32
+            if pos.y>0.27 && z>0.115 {
+                // Flatten the shoulder crown and let only the underside
+                // of a raised sleeve fall away from the humerus.
+                let cap=smooth(0.115,0.233,z)*smooth(0.39,0.536,pos.y)
+                let cuff=smooth(0.15,0.235,z)*smooth(0.49,0.365,pos.y)*smooth(0.27,0.326,pos.y)
+                // Position, not a split normal, keeps duplicate seam points together.
+                let low=clamp(14.0*dyn_dot(dyn_sub(d[k].p,shoulder[j]),down[j]),0.0,1.0)
+                let drop=cuff*(0.002+0.012*low)*(0.5+0.5*pull)
+                let across=sign*(0.16*cap-0.17*cuff*low)
+                d[k].p=pose_offset(d[k].p,m[2].r.y,-cap*(0.009+0.004*pull))
+                d[k].p=pose_offset(d[k].p,down[j],drop)
+                let slope=pose_axes(m[2].r.z,across,down[j],0.19*cuff*(low-0.42))
+                d[k].n=contact_unit(dyn_add(on,contact_project(slope,on)))
+                load=cuff*(0.24+0.39*pull+0.17*bent[j])
+            }
+            if pos.y<0.45 && z<0.205 {
+                let flank=2.0*side-1.0
+                let back=smooth(0.046,-0.061,pos.x)
+                let panel=smooth(0.205,0.157,z)*smooth(0.45,0.345,pos.y)
+                let waist=smooth(0.01,0.065,pos.y)*smooth(0.22,0.10,pos.y)
+                let axilla=smooth(0.09,0.235,pos.y)*(0.32+0.68*back)
+                // A fan anchored at the armpit rotates as the elbow comes
+                // forward. Toward the belt it gives way to compression.
+                let reach=0.177-flank*pos.z
+                let pitch=0.30+0.44*pull+0.15*mix(swing[0],swing[1],side)+0.72*reach
+                let drag=pos.y-0.357+reach*pitch
+                let belt=pos.y-0.76*pos.z*pos.z+0.10*(swing[1]-swing[0])*pos.z
+                let a=panel*axilla*(0.22+0.78*pull)*smooth(-0.19,-0.045,drag)
+                let b=panel*waist*(1.0-0.48*pull)
+                let crease=fold_near(drag,-0.041,0.022)
+                let hollow=fold_near(drag,-0.087,0.018)
+                let wave=91.0*belt+13.0*pos.z+11.0*pos.x
+                let roll=Math.sin(wave)
+                let height=a*(0.005*crease-0.003*hollow)+b*0.0038*roll
+                let tilt=a*(crease*(drag+0.041)*27.0-hollow*(drag+0.087)*23.0)
+                let dy=tilt-0.39*b*Math.cos(wave)
+                let dz= -tilt*flank*(pitch+0.72*reach)+0.21*back*panel*axilla*Math.sin(52.0*pos.z+6.0*pos.y)
+                let n=d[k].n
+                d[k].p=pose_offset(d[k].p,n,height)
+                d[k].p=pose_offset(d[k].p,m[2].r.y,panel*pull*(0.003+0.013*smooth(0.05,0.15,z)))
+                d[k].n=contact_unit(dyn_add(n,contact_project(pose_axes(m[2].r.y,dy,m[2].r.z,dz),n)))
+                load=maxf(load,a*(0.16+0.70*hollow)+b*(0.42-0.30*roll))
+            }
+            d[k].c[3]=if d[k].m[2]==33 {stripe} else {fold_b8(1.0-load)}
+            continue
+        }
+        d[k].m[1u64] = 0u8
+        if detail && v.slot==1 && (v.layer==14 || v.layer==16) && d[k].m[3]==v.layer {
+            // Reserve the integer part of clean jacket UVs for the front
+            // panel, as for the slide vector on worn cloth. Back stays zero.
+            if pos.x>0.042 && dyn_abs(pos.z)<0.24 {
+                d[k].u+=2.0*(512.5+pos.y*500.0).to_i32().to_f32()
+                d[k].v+=2.0*(512.5+pos.z*500.0).to_i32().to_f32()
+            }
         }
         for j in 0u64..4u64 {
             let wj = v.w[j]
@@ -119,7 +262,6 @@ pub fn fold_cloth(p: [SkinVertex], bones: [BodyBone], m: [BodyPlace], fine: bool
             w = w + wf
             s = s + wf * (dyn_dot(u[bi], pos) + off[bi])
         }
-        let tee = v.slot==1u8 && (v.layer==10u8 || v.layer==18u8)
         if fine && tee && pos.y<0.435 && pos.y> -0.074 && dyn_abs(pos.z)<0.207 {
             let side=smooth(-0.103,0.103,pos.z)
             let pull=mix(tension[0],tension[1],side)
@@ -129,6 +271,17 @@ pub fn fold_cloth(p: [SkinVertex], bones: [BodyBone], m: [BodyPlace], fine: bool
             let take=mask*pull*(0.003+0.013*seam)
             let slide=mask*seam*follow*0.0065
             d[k].p=dyn_add(d[k].p,pose_axes(m[2].r.y,take,m[2].r.x,slide))
+            // Long diagonal folds radiate from a lifted sleeve. The opposite
+            // shoulder slackens the back. Use the existing bone-space tension.
+            let back=smooth(0.055,-0.052,pos.x)
+            let crest=smooth(0.04,0.22,pos.y)*(1.0-smooth(0.33,0.425,pos.y))
+            let flank=2.0*side-1.0
+            let twist=swing[1]-swing[0]
+            let ridge=pos.y*46.0-pos.z*(29.0*flank+8.0*twist)-2.4*pull
+            let strength=crest*(0.092*back+0.19*seam*(0.4+pull))*Math.cos(ridge)
+            let tangent=pose_axes(m[2].r.y,1.0,m[2].r.z,-0.63*flank-0.17*twist)
+            let normal=d[k].n
+            d[k].n=contact_unit(pose_offset(normal,contact_project(tangent,normal),-strength))
         }
         let is_loose = fold_loose(v)
         let load = 0.0f32
@@ -139,7 +292,7 @@ pub fn fold_cloth(p: [SkinVertex], bones: [BodyBone], m: [BodyPlace], fine: bool
             // Spare fabric hangs over the waistband, a little higher at the sides.
             let h = pos.y - 0.76f32 * pos.z * pos.z
             // Diagonal compression follows the shoulders, anchored at the jeans.
-            let jersey = v.layer==10u8 || v.layer==18u8
+            let jersey = tee
             let bias = if jersey { 0.108*(tension[1]-tension[0])+0.076*(swing[1]-swing[0])+0.058*Math.sin(pos.x*14.0+pos.y*23.0) } else { 0.0f32 }
             h += bias*pos.z
             load = smooth(-0.04f32, 0.05f32, h) * smooth(0.30f32, 0.09f32, h) * 0.21f32
@@ -147,7 +300,7 @@ pub fn fold_cloth(p: [SkinVertex], bones: [BodyBone], m: [BodyPlace], fine: bool
             slope = DynamicsVec { x: 11.0f32, y: 62.0f32, z: 13.0f32 - 94.0f32 * pos.z }
             if jersey {
                 let taut=mix(tension[0],tension[1],smooth(-0.11,0.11,pos.z))
-                load *= (2.18-0.77*taut)
+                load *= (2.62-0.84*taut)
                 phase += 28.0*h+0.44*Math.sin(30.0*pos.z)
                 slope=body_vec(11.0,90.0,13.0-136.8*pos.z+90.0*bias+13.2*Math.cos(30.0*pos.z))
             }
@@ -165,6 +318,9 @@ pub fn fold_cloth(p: [SkinVertex], bones: [BodyBone], m: [BodyPlace], fine: bool
             let end = if arm { mid + 0.20f32 } else { mid * 1.86f32 }
             let jl = fold_near(s, mid, if arm { 0.085f32 } else { 0.115f32 })
                 * ((if arm { 0.25f32 } else { 0.18f32 }) + bend[lu] + 0.87f32 * maxf(0.0f32, dyn_dot(rn, joint[lu])))
+            if detail && arm && v.slot==1 && (v.layer==14 || v.layer==16) {
+                jl+=fold_near(s,mid,0.067)*bent[lu]*0.55
+            }
             let el = fold_near(s, end, 0.075f32) * if arm { 0.31f32 } else { 0.47f32 }
             let tl = if arm {
                 0.0f32
@@ -259,7 +415,7 @@ test "fold_cloth sharp elbow bend shades and guards slots" {
             p: zero, n: DynamicsVec { x: 0.0f32, y: 0.0f32, z: -1.0f32 }, u: 0.0f32, v: 0.0f32,
             c: [255u8, 255u8, 255u8, 200u8], m: [0u8, 99u8, 0u8, 0u8]
         }; 3]
-        fold_cloth(verts, bones, m, true, false, mut outs)
+        fold_cloth(verts, bones, m, true, false, false, mut outs)
         assert outs[0u64].m[1u64] == 70u8
         assert outs[0u64].c[3u64] == 66u8
         assert dyn_abs(outs[0u64].p.z) < 0.00001f32
@@ -294,14 +450,61 @@ test "fold_cloth loose torso fold respects fine flag" {
             p: zero, n: DynamicsVec { x: 0.0f32, y: 0.0f32, z: 1.0f32 }, u: 0.0f32, v: 0.0f32,
             c: [255u8, 255u8, 255u8, 255u8], m: [0u8, 99u8, 0u8, 0u8]
         }; 1]
-        fold_cloth(verts, bones, m, true, false, mut o_fine)
-        fold_cloth(verts, bones, m, false, false, mut o_coarse)
+        fold_cloth(verts, bones, m, true, false, false, mut o_fine)
+        fold_cloth(verts, bones, m, false, false, false, mut o_coarse)
         assert o_fine[0u64].m[1u64] == 0u8
         assert o_fine[0u64].p.z > 0.0005f32
         assert o_fine[0u64].c[3u64] < 255u8
         assert o_coarse[0u64].m[1u64] == 0u8
         assert o_coarse[0u64].p.z == 0.0f32
         assert o_coarse[0u64].c[3u64] == 255u8
+        // Both short cuts pick up the diagonal normal at the shoulder.
+        for layer in 10u64..12u64 {
+            verts[0].layer=layer.to_u8()
+            verts[0].p=[-1500i16,5200i16,3100i16]
+            let sleeve=o_coarse
+            fold_cloth(verts,bones,m,true,false,false,mut sleeve)
+            assert dyn_abs(sleeve[0].n.y)>0.001
+            assert dyn_abs(contact_length(sleeve[0].n)-1.0)<0.001
+        }
+    }
+}
+
+test "all short cuts follow the raised arm, keeping stripes and the slide coordinates" {
+    provide { Math } {
+        let zero=body_vec(0.0,0.0,0.0)
+        let eye=BodyTurn{x:body_vec(1.0,0.0,0.0),y:body_vec(0.0,1.0,0.0),z:body_vec(0.0,0.0,1.0)}
+        let bones=[BodyBone{a:zero,e:eye.y};51]
+        bones[5]=BodyBone{a:zero,e:body_vec(0.0,-0.28,0.0)}
+        let rest=[BodyPlace{r:eye,t:zero};51]
+        let raised=rest
+        raised[5].r=BodyTurn{x:eye.y,y:body_vec(-1.0,0.0,0.0),z:eye.z}
+        let verts=[SkinVertex{p:[-1500i16,5200i16,-2400i16],uv:[0u16,0u16],n:[-127i8,0i8,0i8],
+            layer:10u8,slot:1u8,pad:0u8,b:[2u8,0u8,0u8,0u8],w:[255u8,0u8,0u8,0u8]};4]
+        verts[1].p=[0i16,10500i16,-4300i16]
+        verts[2].p=[0i16,7800i16,-4900i16]
+        verts[3].p=verts[2].p
+        let base=[SkinOut{p:zero,n:body_vec(-1.0,0.0,0.0),u:4.25,v:6.5,
+            c:[255u8,255u8,255u8,255u8],m:[31u8,97u8,33u8,22u8]};4]
+        base[2].p.y= -0.07
+        base[3].p.y=0.07
+        for layer in [10u8,11u8,17u8,18u8,19u8,21u8] {
+            for j in 0u64..4u64 { verts[j].layer=layer }
+            let a=base
+            let b=base
+            fold_cloth(verts,bones,rest,false,false,true,mut a)
+            fold_cloth(verts,bones,raised,false,false,true,mut b)
+            assert b[0].p.y>a[0].p.y+0.002
+            assert dyn_abs(b[0].n.y-a[0].n.y)>0.01
+            assert b[1].p.y< -0.005 && b[1].p.y> -0.015
+            assert base[2].p.y-b[2].p.y>base[3].p.y-b[3].p.y+0.004
+            assert b[0].c[3]==97 && b[0].u==4.25 && b[0].v==6.5
+            assert dyn_abs(contact_length(b[0].n)-1.0)<0.001
+        }
+        assert !short_top(12) && !short_top(14) && !short_top(16) && !short_top(20)
+        assert cotton_seam(body_vec(0.0,0.569,0.0),10)==32
+        assert cotton_seam(body_vec(0.0,0.43,0.187),10)==128
+        assert cotton_seam(body_vec(0.0,0.351,0.207),10)==224
     }
 }
 
@@ -317,4 +520,27 @@ test "fold_crease varies along and round the sleeve and stays small" {
         assert lo >= 0.0f32 && lo < 0.05f32
         assert hi > 0.5f32 && hi < 1.3f32
     }
+}
+
+// SU_TEE has pure white piping baked along the shoulder, both arm
+// islands and the waist. Replace only this outlier in the jersey rows
+// before mip generation. Neutral weave is sRGB 188, jeans start below.
+@export("grid_jersey_border")
+pub fn jersey_border(mut pixels:[u8], side:u64) {
+    assert pixels.len()==side*side*4
+    for i in 0u64..(side*(side*2/5)) {
+        let j=i*4
+        if pixels[j]<=204 {continue}
+        let value=if pixels[j]>=220 {188u8} else {(204u32-(pixels[j].to_u32()-204u32)).to_u8()}
+        pixels[j]=value
+        pixels[j+1]=value
+        pixels[j+2]=value
+    }
+}
+
+test "white piping is removed before filtering without touching denim or relief" {
+    let a=[255u8;100]
+    a[4]=183
+    jersey_border(mut a,5)
+    assert a[0]==188 && a[2]==188 && a[3]==255 && a[4]==183 && a[40]==255
 }

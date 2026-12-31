@@ -8,11 +8,23 @@ GRIDLOCK Metal grew out of Bijan Bowen’s [GRIDLOCK '02](https://github.com/Omi
 
 **[Download the latest build for Mac](https://github.com/freapsy/gridlock-metal/releases/latest)** · [Install or update](#install-or-update) · [Contribute](CONTRIBUTING.md)
 
+**Build 125 · Through the windshield**
+
+A hard crash can throw you through the windshield. The body braces, rolls and gets back up. Wrecks lose parts, keep burning and leave dark smoke after an explosion.
+
+The camera now glides between the street view and first person. The SMG has a slimmer sight, a light zoom while aiming and a new reload. Hits show clearer markers, and opponents stagger before they fall. Impacts, weapons and street echo have new sounds.
+
+**Build 124 · Shared first-person controls**
+
+Classic, Test Block, Sunny and War Zone now share unlimited sprint, first-person pistol and SMG reloads, weapon finishes and rifle ballistics. Hold **Shift** while running forward. Aiming interrupts the sprint. With the rifle (**6**) equipped in first person, hold the right mouse button and use **C** or the wheel for 6×, 12× and 24×. Press **H** to measure a target up to 300 m away. Press it again to return to 50 m. Allow for bullet travel when tracking moving targets.
+
+On the streets, armed opponents can duck under sustained fire. Each location keeps its own rules, light and destructible objects. The single **SUNNY** entry takes you to the meadow with the salt mountain, timber house, resident and Bandit 427. Existing Classic saves are available through **CONTINUE**.
+
 **Build 123 · Across the quarry**
 
 In **WAR ZONE**, press **6** for the rifle and hold the right mouse button to look through the scope. **C** or the mouse wheel cycles through 6×, 12× and 24×. Press **H** to set the sight for the distance under the crosshair. Press it again to return to 50 m. Rounds take time to reach the target, so moving opponents can cross the reticle before the round arrives.
 
-Hold **Shift** to sprint for as long as you like on foot. Aiming interrupts the sprint. Classic stamina and weapon rules are unchanged.
+Hold **Shift** to sprint for as long as you like on foot. Aiming interrupts the sprint. This was originally exclusive to War Zone.
 
 **Build 122 · War Zone at Mill 02**
 
@@ -40,7 +52,7 @@ The 16 new buildings have solid exteriors. The six original buildings remain des
 
 Build 115 fixes a crash when a detailed character was hit in the head at close range. Opening the pause menu after the hit could also trigger it.
 
-Choose **SUNNY + HAUS 06** on the title screen to explore a meadow with a furnished timber house, a resident and the Bandit 427. Look for hanging baskets, reflections of the meadow in the windows and the changing grain along each log. Choose **SUNNY** for the separate nature walk. Both are included in the Mac download.
+The furnished timber house in the meadow includes hanging baskets, reflections in the windows and changing grain along each log. Build 124 brings these features together under **SUNNY**.
 
 The public app includes the original sounds, voices and subtitle fallback. The extended NPC recordings are optional and stored separately. If you have a local GSV1 pack, place it at `~/Library/Application Support/GRIDLOCK Blood/street-voices.bin` before launch. The Terminal installer preserves a matching pack bundled inside an older app. When replacing an app manually in Finder, copy its optional pack first.
 

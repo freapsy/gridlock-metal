@@ -152,7 +152,20 @@ struct Viewmodel {
     b.st = S(0xc29a51, M_METAL, .24f);
     b.cyl(p - x * .031f, p - x * .018f, .0095f, .0095f, 14);
   }
+#ifdef GAME_TEST
+  // Probe the same fitted grips and attachment transforms as the mesh.
+  struct Presentation {
+    mat4 gun{};
+    vec3 hand[2]{},mag{};
+    bool magazine=false,incoming=false,fired=false;
+    const Mesh *mesh=nullptr;
+    size_t weaponIndices=0;
+  } picture;
+#endif
   void hold(MB &b, const Grip &g, int pose, float side, int next = -1, float k = 0, float press = 0) {
+#ifdef GAME_TEST
+    if(!fitting) picture.hand[side>0]=g.w+g.x*.070f-g.y*.030f;
+#endif
     const vec3 w = g.w - g.x * CREASE;
     Fingers f = fingers(pose, next < 0 ? pose : next, k);
     if (press > 0) {
@@ -231,6 +244,7 @@ struct Viewmodel {
   gridlock_ViewStance stance{};
   float &up = stance.up, &sprint = stance.sprint, &guard = stance.guard, &air = stance.air, &t = stance.clock, &side_ = stance.side;
   gridlock_ViewMotion motion{};
+  float stroke=1;
   unsigned seenDischarge=0;
   gridlock_SpentCase brass[28]{};
   static gridlock_SpentCase spent(vec3 p, vec3 v, float length, quat q = {0, 0, 0, 1}, vec3 w = {}) {
@@ -247,7 +261,9 @@ struct Viewmodel {
         snd.at(SX_CASING, __builtin_bit_cast(vec3, c.p), .21f * (at.wood ? .54f : 1.f) * sat(hard / 4.f), (c.length > .03f ? .81f : 1.f) * (.98f + .045f * sinf(c.q.y * 9)));
     }
   }
-  void drawCases(MB &b,vec3 eye) const {
+  void drawCases(MB &b,const View &view) {
+    const vec3 eye=view.eye, forward=norm(view.at-eye);
+    const float halfTan=tanf(view.fov*.5f);
     for(const auto &e:brass) if(e.length>0 && e.age<3.6f){
       struct { vec3 p; float length; } c{__builtin_bit_cast(vec3,e.p),e.length};
       if(dot(c.p-eye,c.p-eye)>=100) continue;
@@ -262,10 +278,40 @@ struct Viewmodel {
         b.cyl(c.p+h,c.p+h+axis*.0004f,.0080f,.0080f,10);
         continue;
       }
+      if (e.length==.019f && dot(c.p-eye,c.p-eye)<1.f) {
+        const mat4 save=b.X;
+        const float scale=bloodCall<grid_case_scale>(dot(c.p-eye,forward),halfTan);
+        b.X=save*mTrans(c.p)*mScale(scale);
+        const vec3 foot=-h, mouth=h;
+        const int sides=R.lite?8:14;
+        if(!R.lite) {
+          b.st=S(0x58320e,M_METAL,.31f,0,.68f);
+          b.cyl(foot,mouth,.0042f,.0043f,12);
+        }
+        b.st=S(0xa56516,M_METAL,.22f,0,.76f);
+        b.cyl(foot,foot+axis*.0012f,.00495f,.00495f,sides);
+        const vec3 start=foot+axis*(R.lite?.0012f:.0021f);
+        b.st=S(0x955410,M_METAL,.19f,0,.72f);
+        b.cyl(start,mouth,.0049f,.00476f,sides);
+        if(!R.lite) {
+          // A narrow burnished facet, lit by the scene like the case wall.
+          const vec3 n=norm(projPlane(eye-c.p,axis)), t=cross(n,axis);
+          const vec3 edge=norm(n+t*.48f), width=cross(edge,axis)*.00048f;
+          const vec3 a=start+edge*.00496f, z=mouth+edge*.00482f;
+          b.st=S(0xd99a32,M_METAL,.13f,0,.83f);
+          b.quad(a-width,z-width,z+width,a+width);
+          b.st=S(0x3c2a15,M_METAL,.36f);
+          b.cyl(foot-axis*.0001f,foot,.0022f,.0022f,10);
+        }
+        b.st=S(0x211405,M_PLAIN,.82f);
+        b.cyl(mouth,mouth+axis*.0001f,.00432f,.00432f,sides);
+        b.X=save;
+        continue;
+      }
       b.st=S(0xc29a51,M_METAL,.24f);
       b.cyl(c.p-h,c.p+h,.0049f,.0047f,8);
-      b.st=S(0xe4c680,M_METAL,.23f);
-      b.cyl(c.p-h,c.p-h+axis*.002f,.0054f,.0054f,8);
+      b.st=S(0xd0a557,M_METAL,.19f);
+      b.cyl(c.p-h,c.p-h+axis*.002f,.00495f,.00495f,8);
       b.st=S(0x302515,M_PLAIN,.7f);
       b.cyl(c.p+h,c.p+h+axis*.0003f,.0038f,.0038f,8);
     }
@@ -283,7 +329,14 @@ struct Viewmodel {
   }
   void draw(const Snap &s, const View &v, bool play, float dt, bool braceBat = false) {
     R.heldOn = false;
-    if (!fps.active() || s.mode != PM_FOOT) {
+#ifdef GAME_TEST
+    picture={};
+#endif
+    const bool switching=s.mode==PM_FOOT && hero.weapon==WP_SMG && play && shown==hero.weapon &&
+                         (mcam.blend<1 || (fps.active() && stroke<1));
+    stroke=switching ? bloodCall<grid_cam_hand>(fps.active(),mcam.leavingEye,mcam.blend,stroke,dt) : 1.f;
+    const bool transfer=switching && stroke>0;
+    if ((!fps.active() && !transfer) || s.mode != PM_FOOT || (switching && !transfer)) {
       up = batReady = 0;
       motion = {};
       shown = hero.weapon;
@@ -300,6 +353,7 @@ struct Viewmodel {
     const gridlock_StanceInput body{dt, dot(s.vel, rt), dot(s.vel, fw), s.vel.y, player.windedT > 0 ? 1.f : smooth(.70f, .10f, hero.stamina),
                                     away, player.act == Player::A_HIT, player.sprinting && fps.reloadT <= 0, bool(s.flags & SNF_GROUND)};
     bloodCall<grid_view_stance>(&stance, &body);
+    if (transfer) up=1;
     if (shown != WP_BAT) batReady = 0;
     const float ads = smooth(0, 1, player.aimW) * (gun ? 1 : 0), bob = fps.bob ? mcam.walk_ : mcam.walk_ * .5f;
     vec3 lag{};
@@ -344,10 +398,11 @@ struct Viewmodel {
     const float rl = cycle.phase;
     const gridlock_PoseInput holding{presented, ads, bob, mcam.stride, fps.wall, rl, cycle.lower, cycle.seat, slide, lever, fps.reloadD,
                                      reloading, fps.dry, bool(fps.bodycam), motion.sway.offset, motion.push.offset, motion.turn.offset};
-    const bool changing = gloved() && reloading && (pistol || smg);
+    const bool changing = reloading && (pistol || smg);
     const auto change = changing ? bloodCall<grid_quarry_change>(&stance,&holding,&cycle) : gridlock_QuarryChange{};
-    const auto pose = changing ? change.pose : bloodCall<grid_weapon_pose>(&stance, &holding);
+    auto pose = changing ? change.pose : bloodCall<grid_weapon_pose>(&stance, &holding);
 
+    if (transfer) bloodCall<grid_smg_transfer>(&pose,stroke,ads,mcam.leavingEye);
     static Mesh m;
     m.clear();
     MB b(&m);
@@ -377,6 +432,14 @@ struct Viewmodel {
       const vec3 payload = __builtin_bit_cast(vec3,contacts.payload);
       const vec3 fresh = __builtin_bit_cast(vec3,change.offset);
       const vec3 mo = change.incoming ? fresh : rpg ? payload : axis * cycle.along + beltOffset * cycle.fetch;
+#ifdef GAME_TEST
+      picture.gun=G;
+      picture.mag=xform(G,mo+vec3{.133f,-.103f,0});
+      picture.magazine=mag;
+      picture.incoming=change.incoming;
+      picture.fired=fired;
+      picture.mesh=&m;
+#endif
       auto put_ = [&](int part, const mat4 &X) { WeaponDetail::place(m, part, X); };
       if (pistol) {
         put_(Bodies::GU_FRAME, G), put_(Bodies::GU_SLIDE, G * mTrans({-.034f * back, 0, 0}));
@@ -407,6 +470,9 @@ struct Viewmodel {
         put_(Bodies::GU_SBOLT, G * mTrans({-.075f * cock, 0, 0}));
         if (mag) put_(Bodies::GU_SMAG, G * mTrans(mo));
       }
+#ifdef GAME_TEST
+      picture.weaponIndices=m.i.size();
+#endif
       // hands, in the weapon's frame
       // Wrist frames fitted against the actual grip and trigger meshes.
       const Grip right =
@@ -587,7 +653,7 @@ struct Viewmodel {
       const vec3 mz = xform(G, rpg ? vec3{.74f, .082f, 0} : mg ? vec3{.65f, .082f, 0} : pump ? vec3{.625f,.079f,0} : rifle ? vec3{.931f, .084f, 0} : pistol ? vec3{.178f, .064f, 0} : vec3{.390f, .074f, 0});
       const float vf = lens(ads), k = tanf(v.fov * .5f) / tanf(vf * .5f);
       const vec3 F = norm(v.at - v.eye), Rt = norm(cross(F, {0, 1, 0})), Up = cross(Rt, F);
-      const auto ocular = rifle && pitInfantry() && fps.scoped()
+      const auto ocular = rifle && fps.scoped()
           ? bloodCall<grid_quarry_optics>(player.aimW,fps.power) : gridlock_QuarryOptics{0,1,0,1,1};
       fps.muzzle = v.eye + F * mz.x + Up * (mz.y * k) + Rt * (mz.z * k);
       if (fired) {
@@ -598,7 +664,7 @@ struct Viewmodel {
         const float z = q.r(size-.15f,size+.15f) * lerp(1.f,smg ? .42f : .46f,ads)*ocular.flare;
         auto glow = [&](float x, float side, float r, vec3 c, float a) {
           const vec3 d = Up * (side * sinf(flashA)) + Rt * (side * cosf(flashA));
-          fx.add(fps.muzzle + F * (x * z) + d * z, {}, .012f, r * z, r * z, c, a, Fx::FLAME, 0), fx.later(-.003f);  // it lives for one picture: skip the part in which particles fade in
+          fx.add(fps.muzzle + F * (x * z) + d * z, {}, .012f, r * z, r * z, c, a, Fx::FLAME, 0, 0, Fx::MUZZLE_PHASE), fx.later(-.003f);  // it lives for one picture: skip the part in which particles fade in
         };
         glow(.015f, 0, .020f, {15, 12.5f, 8.8f}, .95f);
         const float reach = q.r(.75f, 1.35f) * (pump ? .67f : rifle ? 1.33f : rpg ? .52f : 1.f);
@@ -614,10 +680,19 @@ struct Viewmodel {
           for (int i = 1; i < 12; i++) glow(.012f + l * .45f * i / 11, l * i / 11, .0135f - .0008f * i, vec3{6.5f, 3.4f, 1.1f} * (1 - .06f * i), .46f - .032f * i);
         }
         flashA = turn;
+        if(smg && ads>.55f) for(float side:{-1.f,1.f}) {
+          const auto jet=bloodCall<grid_smg_jet>(ads,turn,side);
+          for(int j=1;j<=6;++j) {
+            float t=j/6.f, radius=.015f-.006f*t;
+            vec3 tip=fps.muzzle+(F*jet.x+Up*jet.y+Rt*jet.z)*t;
+            fx.add(tip,{},.012f,radius,radius,{4.6f,2.1f,.54f},.58f-.29f*t,Fx::FLAME,0,0,Fx::MUZZLE_PHASE);
+            fx.later(-.003f);
+          }
+        }
       }
       const float lightTime = smg ? .035f : pistol ? .029f : mg ? .038f : rpg ? .074f : .052f;
       if (sinceShot < lightTime)
-        R.light(fps.muzzle, vec3{1, .66f, .30f} * (tune("flash.light", rpg ? 34.f : pump || rifle ? 28.f : pistol ? 22.f : mg ? 18.f : 13.f) * (1 - sinceShot / lightTime) * (gloved() ? bloodCall<grid_quarry_flash>(gEnv.night()) : 1.f)), rpg ? 20 : 15);
+        R.light(fps.muzzle, vec3{1, .66f, .30f} * (tune("flash.light", rpg ? 34.f : pump || rifle ? 28.f : pistol ? 22.f : mg ? 18.f : 13.f) * (1 - sinceShot / lightTime) * bloodCall<grid_quarry_flash>(gEnv.night())), rpg ? 20 : 15);
       if (fired) {
         fx.burst(fps.muzzle + F*.06f, F*1.6f, rpg ? 7 : mg ? 3 : 2, rpg ? .65f : .28f, {.72f,.71f,.69f}, rpg ? .28f : .10f, rpg ? .09f : .033f*ocular.smoke, Fx::VAPOUR, -.3f, .7f);
         fx.add(fps.muzzle+F*.037f,F*.55f+Up*.30f+Rt*.08f,.42f+.18f*fps.hot,.018f,.13f,
@@ -696,11 +771,19 @@ struct Viewmodel {
   void shell(const mat4 &G, vec3 F, vec3 U, vec3 Rt, vec3 eye, float k, bool pistol, vec3 vel) {
     const vec3 q = xform(G, hero.weapon==WP_SHOTGUN?vec3{.075f,.074f,.030f}:hero.weapon==WP_MG?vec3{.085f,.078f,.036f}:hero.weapon==WP_RIFLE?vec3{0,.088f,.032f}:pistol ? vec3{.030f, .068f, .012f} : vec3{.075f, .074f, .020f}), p = eye + F * q.x + U * (q.y * k) + Rt * (q.z * k);
     static Rng r(5);
-    // Extractor on one side, ejector on the other: it leaves lying along the bore and whirls flat.
+    const unsigned slot=nextBrass++%28;
+    if (hero.weapon==WP_SMG || pistol) {
+      gridlock_Rng state{r.s};
+      const auto a=bloodCall<grid_case_throw>(&state);
+      r.s=state.s;
+      const vec3 axis=Rt+U*a.tilt-F*.14f;
+      brass[slot]=spent(p,vel+Rt*a.right+U*a.up-F*a.back,.019f,qbasis(axis,U),F*a.spin+U*2.f);
+      return;
+    }
     const vec3 v=vel+Rt*r.r(1.45f,2.1f)+U*r.r(1.25f,1.85f)-F*r.r(.16f,.48f);
     const float length=hero.weapon==WP_SHOTGUN?.058f:hero.weapon==WP_MG?.046f:hero.weapon==WP_RIFLE?.049f:.019f;
     const float whirl=r.r(26,48)*(length>.03f?.55f:1.f);
-    brass[nextBrass++%28]=spent(p,v,length,qbasis(F,U),U*-whirl+Rt*r.r(-11,11)+F*r.r(-6,6));
+    brass[slot]=spent(p,v,length,qbasis(F,U),U*-whirl+Rt*r.r(-11,11)+F*r.r(-6,6));
   }
 
   // ---- the cross hairs, drawn over the finished picture ----
@@ -717,7 +800,7 @@ struct Viewmodel {
       const bool rocket = hero.weapon==WP_RPG;
       // Mask the existing zoomed view. No second camera or render target.
       // A moving shadow inside the ocular lens. Keep the centre on the camera ray.
-      const bool scope=pitInfantry() && fps.scoped();
+      const bool scope=fps.scoped();
       const float r=Y*(scope ? bloodCall<grid_quarry_optics>(ads,fps.power).pupil : lerp(.83f,.91f,smooth(.72f,.99f,ads)));
       const auto &sway = motion.sway.offset;
       const vec2 eyeBox{r*clampf(sway.z*3.2f+.018f*side_,-.13f,.13f),
@@ -759,7 +842,7 @@ struct Viewmodel {
       } else for(float s:{-1.f,1.f}) {
         ui.line({X+s*4,Y},{X+s*r,Y},1.6f,black);
         ui.line({X,Y+s*4},{X,Y+s*r},1.6f,black);
-        if (!pitInfantry()) for(int i=1;i<=5;i++) {
+        if (!scope) for(int i=1;i<=5;i++) {
           float d=i*r*.092f*s, l=i%2 ? 4 : 7;
           ui.line({X+d,Y-l},{X+d,Y+l},1.5f,black);
           ui.line({X-l,Y+d},{X+l,Y+d},1.5f,black);
@@ -767,7 +850,7 @@ struct Viewmodel {
         ui.line({X+s*r*.53f,Y},{X+s*r,Y},6,black);
       }
       ui.rect(X-1.6f,Y-1.6f,3.2f,3.2f,{1,.14f,.06f,1});
-      for(int i=0;i<3 && !rocket && !pitInfantry();i++) ui.rect(X+r*.40f+i*15,Y+r*.62f,11,i<=fps.glass?11.f:3.f,black);  // one bar for each step of the glass
+      for(int i=0;i<3 && !rocket && !scope;i++) ui.rect(X+r*.40f+i*15,Y+r*.62f,11,i<=fps.glass?11.f:3.f,black);  // one bar for each step of the glass
     } else if (a > .02f) {
       if (gun) {
         const float g = car ? 7 + player.kick*8 : 3 + k * fps.spread(hero.weapon == WP_SMG, len(flat(hero.v)), player.ground, player.sneaking, ads), L = 8;
@@ -778,36 +861,39 @@ struct Viewmodel {
       }
       bar(X - 1, Y - 1, 2, 2, a * (gun ? .8f : .6f));
     }
-    if (fps.hitT < .20f || fps.killT < .38f) {
+    impact(X,Y);
+  }
+  void impact(float X,float Y) const {
+    if (fps.hitT < .20f || fps.killT < .46f) {
       const auto cue = bloodCall<grid_impact_cue>(fps.hitT, fps.killT, fps.head);
-      // A short hit tick contracts and fades between automatic impacts.
-      // Confirmed eliminations retain their longer colour and lifetime.
-      const bool tick = hero.weapon >= WP_PISTOL && !car && !cue.kill;
-      const bool heavyHit = hero.weapon == WP_SHOTGUN || hero.weapon == WP_RIFLE || hero.weapon == WP_RPG;
-      const float fade = hero.weapon == WP_SMG ? .105f : hero.weapon == WP_MG ? .125f : heavyHit ? .19f : .155f;
-      const float h = tick ? 1.f-smooth(.018f,cue.head ? std::max(.16f,fade) : fade,fps.hitT) : cue.alpha;
+      const float h=cue.alpha;
       if (h <= 0) return;
-      const bool kill = cue.kill;
-      const vec4 c = kill ? vec4{1, .22f, .14f, h} : cue.head ? vec4{1, .78f, .25f, h} : vec4{1, 1, 1, h};
+      const bool kill=cue.kill;
+      const vec4 c=kill ? vec4{1,.045f,.025f,h} : vec4{1,1,1,h};
       // Draw two separated strokes on a confirmed elimination. This stays
       // readable against a red flash or with reduced colour discrimination.
       const float size = clampf(ui.H / 900.f, .84f, 1.65f);
-      const float r0 = size*(tick ? 5.f+4.f*(1.f-smooth(0,.055f,fps.hitT)) : 6 + 4 * (1 - h));
-      const float r1 = r0 + size*(cue.head ? 8.f : tick && !heavyHit ? 5.f : 7.f);
+      const float r0=size*cue.radius, r1=r0+size*cue.span;
       for (float sx : {-1.f, 1.f})
         for (float sy : {-1.f, 1.f}) {
           auto stroke=[&](float start,float end,float width) {
             const vec2 p{X + sx * start, Y + sy * start}, q{X + sx * end, Y + sy * end};
-            ui.line(p, q, size*(width+1.6f), {0, 0, 0, .48f * h});
+            ui.line(p, q, size*(width+1.8f), {0, 0, 0, .83f * h});
             ui.line(p, q, size*width, c);
           };
-          stroke(r0,r1,kill||cue.head ? 2.45f : 2.f);
+          stroke(r0,r1,cue.width);
           if(kill) stroke(r1+size*2.7f,r1+size*5.5f,1.8f);
         }
     }
   }
 };
 static Viewmodel viewmodel;
+
+// The world grip is forward, left, up. shell() takes forward, up, right.
+static void shoulderCase(const mat4 &grip) {
+  viewmodel.shell(mat4{},xdir(grip,{1,0,0}),xdir(grip,{0,0,1}),xdir(grip,{0,-1,0}),
+                  xform(grip,{}),1.f,false,hero.v+xdir(grip,{-.24f,-.87f,.24f}));
+}
 
 // Rim and bar share the hand fitter and cache their local joint pose.
 // The rim radius is keyed in millimetres, the bar radius in tenths of one.

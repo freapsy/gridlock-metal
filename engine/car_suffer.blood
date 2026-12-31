@@ -8,7 +8,7 @@ namespace gridlock
     velocity: DynamicsVec, sliding: DynamicsVec, position: DynamicsVec
     work: f32, bang: f32, slide: f32, mass: f32, health: f32
     hit_time: f32, hit_speed: f32, crush_time: f32, sound_time: f32
-    kind: i32, car: bool, player: bool, wrecked: bool, soft: bool
+    kind: i32, car: bool, player: bool, wrecked: bool, soft: bool, lite: bool, coolant: bool
 }
 @derive(Copy) @repr(C) pub struct CarImpactEdge {
     point: DynamicsVec, sparks: DynamicsVec, dust: DynamicsVec, fragments: DynamicsVec
@@ -18,6 +18,7 @@ namespace gridlock
     announce: bool, check_wall: bool, normal: DynamicsVec
     heavy: bool, volume: f32, pitch: f32, sound_hold: f32
     edges: [CarImpactEdge;2], spark_count: i32, dust: f32, scatter: f32
+    dive: f32, steam: i32, jet: DynamicsVec
     pane: i32, kick: DynamicsVec
     scrape_count: i32, scrape_velocity: DynamicsVec, scrape_volume: f32, scrape_hold: f32, scrape_chance: f32
     shed: bool, strength: f32, outward: DynamicsVec
@@ -26,6 +27,27 @@ namespace gridlock
 priv fn suffer_health(kind: i32, health: f32, work: f32) -> f32 {
     let factor = if kind == VK_BUS || kind == VK_TRUCK { 0.55f32 } else { 1.0f32 }
     maxf(0.0,(-work/760.0).fma(factor,health))
+}
+
+// High closing speed alone is insufficient: a stationary car struck
+// from the front has little forward inertia to unload its rear axle.
+priv fn nose_load(bang:f32, speed:f32, facing:f32) -> f32 {
+    smooth(13.0,33.0,bang)*smooth(6.0,25.0,speed)*smooth(0.45,0.87,facing)
+}
+
+// Transient suspension response about the front axle, on top of the
+// resolved rigid rotation. Never add this travel to the next solver step.
+@export("grid_impact_pitch")
+pub fn impact_pitch(load:f32, age:f32, wheelbase:f32) -> f32 {
+    let pulse=smooth(0.0,0.12,age)*(1.0-smooth(0.12,0.44,age))
+    -load*pulse*minf(0.17,0.46/maxf(wheelbase,1.0))
+}
+
+test "only a hard frontal stop lifts the tail and it settles once" {
+    let load=nose_load(38.0,30.0,0.95)
+    assert load==1.0 && nose_load(38.0,0.0,1.0)==0.0 && nose_load(38.0,30.0,0.2)==0.0
+    assert nose_load(8.0,30.0,1.0)==0.0 && impact_pitch(load,0.12,2.8)< -0.15
+    assert impact_pitch(load,0.0,2.8)==0.0 && impact_pitch(load,0.44,2.8)==0.0
 }
 
 priv fn suffer_impact(mut out: CarImpactEffects, f: CarImpactFrame) needs { Math } {
@@ -45,6 +67,13 @@ priv fn suffer_impact(mut out: CarImpactEffects, f: CarImpactFrame) needs { Math
     // On a flank the limits run nose to tail, otherwise left to right.
     let side = dyn_dot(f.away,f.side)
     let flank = dyn_abs(side) > 0.7
+    if f.car && !f.wrecked && f.up.y>0.72 {
+        out.dive=nose_load(f.bang,dyn_dot(f.velocity,f.front),-dyn_dot(f.away,f.front))
+        if out.dive>0.25 && f.coolant {
+            out.steam=if f.lite {2} else {8}
+            out.jet=dyn_add(dyn_mul(f.up,3.8),dyn_mul(f.front,1.3))
+        }
+    }
     let delta = dyn_sub(f.contact,f.origin)
     let axis = if flank { f.front } else { f.side }
     let base = dyn_add(f.velocity,dyn_mul(f.away,f.bang*0.8))
@@ -62,12 +91,15 @@ priv fn suffer_impact(mut out: CarImpactEffects, f: CarImpactFrame) needs { Math
         at = dyn_add(at,dyn_mul(f.side,z))
         let q = dyn_mul(axis,sign*f.bang.fma(0.13,1.0))
         let sparks = dyn_add(dyn_mul(base,0.6),dyn_mul(q,1.6))
+        // Lift the existing two fans clear of the bonnet, preserving the
+        // particle budget and the contact normal of glancing blows.
+        sparks=dyn_add(sparks,dyn_mul(f.up,6.8*out.dive))
         let dust = dyn_add(dyn_mul(base,0.25),dyn_mul(q,0.5))
         out.edges[i] = CarImpactEdge {
             point:dyn_add(at,dyn_mul(f.away,0.1)),
             sparks:dyn_add(sparks,dyn_mul(f.away,f.bang*0.2)),
             dust:dyn_add(dust,dyn_mul(f.away,0.5)),
-            fragments:dyn_add(dyn_mul(base,0.5),q)
+            fragments:dyn_add(dyn_add(dyn_mul(base,0.5),q),dyn_mul(f.up,3.4*out.dive))
         }
     }
     if f.kind == VK_BUS && f.bang > 13.0 && flank {

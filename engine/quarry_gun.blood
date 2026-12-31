@@ -1,6 +1,6 @@
 namespace gridlock
 
-// The finish of the submachine gun in the infantry war: warm, matt parkerised
+// The shared finish of the submachine gun: warm, matt parkerised
 // steel, dry polymer that mirrors no sky, and bright metal only where hands and
 // sling rub the edges. Applied once to the cached mesh, positions stay.
 
@@ -91,6 +91,16 @@ priv fn qg_bend(a: SkinOut, b: SkinOut) -> f32 {
 
 // v has room behind count: the slot and the wear of a face are read from its
 // first corner, so every worn edge gets a corner of its own. Returns the new count.
+// One call per cached component, even for the most detailed meshes.
+@export("grid_weapon_metal")
+pub fn weapon_metal(mut vertices:[SkinOut],metal:u8) {
+    for k in 0u64..vertices.len() {
+        if vertices[k].m[0]==metal {
+            vertices[k].m[3]=qg_byte(quarry_gun_worn(vertices[k].m[3].to_f32()/255.0))
+        }
+    }
+}
+
 @export("grid_quarry_gun_finish")
 pub fn quarry_gun_finish(piece: i32, mut v: [SkinOut], count: u64, mut order: [u32]) -> u64 {
     let up = Vec.with_capacity<u32>(count)

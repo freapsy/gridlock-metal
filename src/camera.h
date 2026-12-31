@@ -1370,7 +1370,7 @@ struct ModeCam {
   static vec3 unpack(gridlock_CamVector v) { return {v.x, v.y, v.z}; }
   gridlock_CamOrbit orbit() const {
     return {yaw, pitch, freeT, clock, over, seen, dist, fov, lift, blend, oldFov,
-            pack(piv), pack(relEye), pack(relAt), pack(oldEye), pack(oldAt), was, init};
+            pack(piv), pack(relEye), pack(relAt), pack(oldEye), pack(oldAt), was, init, leavingEye};
   }
   gridlock_CamScene scene(vec3 o, float heading) const {
     return {pack(o), pack(cam.eye), cam.fov, gTime, heading, mode};
@@ -1386,6 +1386,7 @@ struct ModeCam {
     fov = state.fov;
     lift = state.lift;
     blend = state.blend;
+    leavingEye = state.leaving_eye;
     oldFov = state.old_fov;
     piv = unpack(state.pivot);
     relEye = unpack(state.rel_eye);
@@ -1417,8 +1418,13 @@ struct ModeCam {
     auto state = orbit();
     const auto anchor = pack(origin);
     gridlock_CamPicture picture{pack(v.eye), pack(v.at), v.fov, v.roll};
+    if (!craft && (was==200 || leavingEye)) {
+      picture.room=W.ray(player.base()+fps.rel,{0,1,0},.55f);
+      if (player.aiming) picture.focus=len(player.aimAt-v.eye);
+    }
     const bool active = bloodCall<grid_cam_blend>(&state, &picture, &anchor, cockpit, craft, dt);
     blend = state.blend;
+    leavingEye = state.leaving_eye;
     v.eye = unpack(picture.eye);
     v.at = unpack(picture.at);
     v.fov = picture.fov;
@@ -1429,7 +1435,7 @@ struct ModeCam {
   vec3 eye, piv, oldEye, oldAt, relEye, relAt;
   float oldFov = 1, seat = 0, seen = 0, spin = 0, hd0 = 0, clear = 0;
   bool init = false;
-  bool through = false;
+  bool leavingEye = false, through = false;
   int mode = 0, was = -1;  // mode: C key, 0 normal 1 far 2 close. lift: looking down on him when his back is to a wall. climb: looking over the car behind his.
                            // dodge: a step sideways when something slim hides him. over: seconds since it all ended
   void look(float mx, float my, int gain, bool invert) {
@@ -1478,7 +1484,7 @@ struct ModeCam {
     const gridlock_HeadInput motion{s.pos.y, s.vel.y, len(flat(s.vel)), ads, player.act,
                                     bool(s.flags & SNF_GROUND), player.sneaking, player.sprinting, fps.bob};
     const gridlock_CamOptics optics{pack(s.vel), fps.fovBase(), fps.power, bool(fps.bodycam), fps.optic(hero.weapon),
-                                     hero.weapon == WP_SMG, hero.weapon == WP_RPG, hero.weapon == WP_FISTS || hero.weapon == WP_BAT};
+                                     hero.weapon == WP_RPG, hero.weapon == WP_FISTS || hero.weapon == WP_BAT, hero.weapon == WP_SMG};
     gridlock_ViewBank lens{bank, bankRate};
     const auto step = bloodCall<grid_cam_first>(&state, &frame, &head, &motion, &lens, &optics, dt);
     applyOrbit(state);
@@ -1604,7 +1610,8 @@ struct ModeCam {
         vs ? qrot(vs->q, {0, 1, 0}).y : 1.f, bike ? vs->lean : 0.f, vs && !bike ? driverSide(vs->kind) : 0.f,
         player.turn, vs != nullptr, bike, s.mode == PM_FOOT, s.mode == PM_SWIM, s.mode == PM_RAGDOLL,
         s.mode == PM_ENTER, ended, hero.busted, player.aiming, player.aiming && s.mode == PM_FOOT && player.gunOut(),
-        player.lockNpc >= 0 || player.lockCar >= 0, player.lookBack};
+        player.lockNpc >= 0 || player.lockCar >= 0, player.lookBack, (s.item & 15)==WP_SMG, s.smgLoad>0, player.aimW,
+        player.rag.launched, player.rag.t, player.rag.landedAt, player.rag.upT<0 ? -1.f : player.rag.upT/player.rag.upFor()};
     auto goal = bloodCall<grid_cam_track>(&state, &frame, &ride, &track, dt);
     applyOrbit(state);
     seat = ride.seat;
@@ -1792,12 +1799,39 @@ struct ModeCam {
       v.at += vec3{j.z, j.x, j.y} * (k * (cockpit ? .07f : .10f));
       v.roll += sinf(clock * 43) * k * .06f;
     }
+    if (jolts && goal.impulse!=0) v.at.y+=goal.impulse*len(v.at-v.eye);
     if (ended) v.dof = .4f, v.focus = len(piv - v.eye);
     player.camEye = v.eye;
     if (vs && !bike) player.carView = norm(v.at-v.eye);
     v.keep = piv;
     v.low = vs && !bike ? .3f + tall * .7f : .5f;
     v.live = !hood && !cockpit;
+    v.subjectBlur=goal.subject_blur;
+    if(v.subjectBlur<1) {
+      // The follow pivot lags behind the body. Bound the displayed pose
+      // in the actual rolled view, including its depth.
+      const vec3 f=norm(v.at-v.eye), r=norm(cross(f,qrot(qaxis(f,v.roll),v.up))), u=cross(r,f);
+      vec3 lo{1e6f,1e6f,1e6f},hi=-lo;
+      for(int j=0;j<J_SOL;++j) {
+        const vec3 d=s.sk.j[j]-v.eye, p{dot(d,r),dot(d,u),dot(d,f)};
+        const float h=Ragdoll::RAD[j]+.025f;
+        lo={std::min(lo.x,p.x-h),std::min(lo.y,p.y-h),std::min(lo.z,p.z-h)};
+        hi={std::max(hi.x,p.x+h),std::max(hi.y,p.y+h),std::max(hi.z,p.z+h)};
+      }
+      v.subjectLo=lo;
+      v.subjectHi=hi;
+      const int id=player.rag.skip;
+      if(goal.impact_blur<1 && unsigned(id)<VEH_MAX && s.veh_[id].kind>=0) {
+        const VehS &car=s.veh_[id];
+        const VehSpec &spec=VEH[car.kind];
+        if(spec.cls==VC_CAR) {
+          v.impactCar=id;
+          v.impactBlur=goal.impact_blur;
+          v.impactLocal=mTrans({0,-spec.cy,0})*mQuat(qconj(car.q))*mTrans(-car.p);
+          v.impactHalf=spec.half*1.04f+vec3{.08f,.30f,.08f};
+        }
+      }
+    }
     return v;
   }
 };

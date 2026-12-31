@@ -107,6 +107,9 @@ struct Fps {
   int mag[WP_N] = {-1, -1, -1, -1, -1, -1, -1, -1};
   float reloadT = 0, reloadD = 1;
   // ---- the telescope of the rifle ----
+  gridlock_QuarryDial dial{};
+  gridlock_QuarryRound round{};
+  void clearFlight() { dial={}; round={}; }
   float turned = 0, power = 6;  // what the mouse wheel did since the last picture; the magnification, on its way to the chosen one
   int glass = 0;
   bool told = false;
@@ -167,6 +170,7 @@ struct Fps {
     if (reloadT <= 0) return {};
     const int w = hero.weapon;
     gridlock_Reload r{reloadT, reloadD, mag[w], dry};
+    r.shoulder = hero.mode==PM_FOOT && !active();
     bloodCall<grid_loading>(&r, w, hero.ammo[w], dt);
     reloadT = r.timer;
     reloadD = r.duration;
@@ -179,6 +183,12 @@ struct Fps {
     if (!r.release && !r.insert && !r.slide) return;
     const int w = hero.weapon;
     const float pitch = w == WP_MG ? .71f : w == WP_RPG ? .62f : w == WP_SMG ? .90f : w == WP_RIFLE ? .98f : 1.1f;
+    if (w==WP_SMG) {
+      if (r.release) snd.play(SX_MAG_OUT,.48f);
+      if (r.insert) snd.play(SX_MAG_IN,.63f);
+      if (r.slide) snd.play(SX_BOLT,.54f);
+      return;
+    }
     if (r.release) snd.play(SX_CLICK, .45f, 0, pitch - .1f);
     if (r.insert) snd.play(SX_RELOAD, .6f, 0, pitch);
     if (r.slide) snd.play(SX_CLICK, .6f, 0, w == WP_SMG ? 1.25f : pitch + .22f);
@@ -276,7 +286,7 @@ struct Fps {
   void sound(int id, vec3 p, float vol, float pitch, float away, bool arrived=false) {
     late.push_back({id, {p.x, p.y, p.z}, vol, pitch, arrived ? bloodCall<grid_quarry_echo>(away) : bloodCall<grid_sound_delay>(away)});
   }
-  void step(float dt) {
+  bool step(float dt) {
     tidy();
     const auto load = loadStep(dt);
     auto m = marker();
@@ -291,6 +301,7 @@ struct Fps {
       noiseAt(echo.id, {echo.p.x, echo.p.y, echo.p.z}, echo.vol, echo.pitch);
       late.pop_back();
     }
+    return load.shoulder && load.release && hero.weapon==WP_SMG;
   }
 
   // ---- the eye. rel: from his feet to the eye, set for every picture; muzzle: where the picture shows the end of the barrel, in the world ----

@@ -38,12 +38,13 @@ struct Actor {  // slot k is person NPC_N + k for everybody else (life.npc, Snap
     const auto &c=cars.v[cover];
     return c.on && c.gen==coverGen && !c.wrecked && len(c.v)<.9f && len(c.p-parked)<.6f;
   }
+  gridlock_StreetPressure pressure{};
   void nearMiss(vec3 o, vec3 d, float reach) {
-    if (!on || out || (role==AR_THUG ? !hostile : job!=HUNT) || !gun() || rag>=0 || !sheltered() || len(post-p)>1.1f) return;
-    vec3 u=p+vec3{0,1.32f,0}-o;
-    float t=dot(u,d);
-    if (t<=0 || t>reach+.42f || len(u-d*t)>1.05f) return;
-    duck=std::max(duck,.82f);
+    if (!on || out || (role==AR_THUG ? !hostile : job!=HUNT) || !gun() || rag>=0) return;
+    const auto rel=__builtin_bit_cast(gridlock_DynamicsVec,o-p), ray=__builtin_bit_cast(gridlock_DynamicsVec,d);
+    const float wait=bloodCall<grid_street_pass>(&pressure,&rel,&ray,reach,crouch,sheltered() && len(post-p)<=1.1f,gTime);
+    if (wait<=0) return;
+    duck=std::max(duck,wait);
     aim=std::min(aim,.34f);
   }
   bool sees = false, open = true;

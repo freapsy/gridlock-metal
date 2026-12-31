@@ -3,13 +3,19 @@ namespace gridlock
 // Keep the kill clock running for the sound debounce, but never let an
 // earlier elimination turn the next ordinary impact into a red confirmation.
 @repr(C) pub struct ImpactCue {
-    alpha: f32, kill: bool, head: bool
+    alpha: f32, kill: bool, head: bool, radius:f32, span:f32, width:f32
 }
 @export("grid_impact_cue")
 pub fn impact_cue(hit: f32, kill: f32, head: bool) -> ImpactCue {
-    let confirmed = kill <= hit && kill < 0.38
-    let age = if confirmed { kill / 0.38 } else { hit / 0.20 }
-    ImpactCue { alpha:clamp(1.0-age,0.0,1.0), kill:confirmed, head:head && !confirmed }
+    let confirmed = kill <= hit && kill < 0.46
+    let age = if confirmed { kill } else { hit }
+    let fade = if confirmed { 0.46f32 } else if head { 0.18f32 } else { 0.14f32 }
+    let alpha = smooth(fade,if confirmed {0.14} else {0.036},age)
+    let pop = balance_pulse(age,-0.022,0.017,0.096)
+    let radius = 6.0+3.2*pop
+    let span = (if confirmed {11.0f32} else if head {10.0f32} else {8.5f32})+1.5*pop
+    ImpactCue { alpha, kill:confirmed, head:head && !confirmed, radius, span,
+                width:if confirmed {3.4} else {2.8} }
 }
 
 test "a later hit does not inherit or revive a previous kill" {
@@ -20,5 +26,10 @@ test "a later hit does not inherit or revive a previous kill" {
     let head = impact_cue(0.05,0.13,true)
     assert !head.kill && head.head && head.alpha > 0.7
     assert impact_cue(0.21,0.29,false).alpha == 0.0
-    assert impact_cue(0.38,0.38,false).alpha == 0.0
+    assert impact_cue(0.38,0.38,false).alpha > 0.0
+    assert impact_cue(0.46,0.46,false).alpha == 0.0
+    let pop=impact_cue(0.017,1.0,false)
+    let late=impact_cue(0.10,1.0,false)
+    assert pop.radius>late.radius && pop.span>late.span && pop.alpha>late.alpha
+    assert initial.width>pop.width && initial.span>pop.span
 }

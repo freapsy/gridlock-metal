@@ -1116,7 +1116,7 @@ int main(int argc, char **argv) {
       }
       auto record = [&](const Skel &k, int sample) {
         if (!track) return;
-        const float header[] = {float(sample),float(g.tape),float(g.flip),g.tapeAt+g.upT*g.TAPE_V,
+        const float header[] = {float(sample),float(g.tape),float(g.flip),bloodCall<grid_rise_row>(g.tapeAt,getups::COUNT[g.tape],g.upT,all),
                               g.tapeK,g.tapeYaw,g.upT,all,g.foot.x,g.foot.y,g.foot.z,g.tapeAt};
         if(fwrite(header,sizeof(header),1,track)!=1 || fwrite(k.j,sizeof(k.j),1,track)!=1) abort();
       };

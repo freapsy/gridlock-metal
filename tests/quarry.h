@@ -15,6 +15,38 @@
 //   quarrysniper  three aimed shots on a controlled crossing, with real input and hit detection
 //   quarrysniperclip  the same in motion, via FIFO
 //   quarrysprint  hold W + Shift beyond the normal stamina limit
+// Exercise the common controls in the actual locations, including a world
+// change mid-flight. No war session or artificial loadout in the two plots.
+if (only=="sharedcity" || only=="sharedblock" || only=="sharedsunny") {
+  quick=true;
+  const bool city=only=="sharedcity";
+  if (city) {
+    calm(); hero.equipStarterKit();
+    player.toFoot({4,.14f,-5.5f},0); mcam.yaw=0;
+  } else block.start(only=="sharedsunny");
+  fps.on=true; mcam.pitch=0; step(60);
+  if (gWar || gBlock==city || gSmallBlock!=(only=="sharedsunny")) return 3;
+  hero.stamina=0; player.windedT=1;
+  hold_(K_UP,true); hold_(K_MANUAL,true); step(12);
+  fprintf(stderr,"%s sprint=%d stamina=%.2f\n",only.c_str(),int(player.sprinting),hero.stamina);
+  if (!player.sprinting || hero.stamina!=1 || player.windedT>0) return 3;
+  hold_(K_UP,false); hold_(K_MANUAL,false);
+  press(K_6); step(60); hold_(K_AIM,true); step(45);
+  for (int i=0;i<3;i++) {
+    if (!fps.scoped() || fps.glass!=i) return 3;
+    if (!i) {quick=false; step(6); png(dir+"/"+only+".png"); quick=true;}
+    press(K_CAM); step(36);
+  }
+  mcam.pitch=.35f; step(20); press(K_HORN); step(28);
+  fprintf(stderr,"%s zero %.0fm, zoom %.1f\n",only.c_str(),fps.dial.zero,fps.power);
+  if (fps.dial.zero<=0 || fps.dial.zero>6) return 3;
+  mcam.pitch=-.42f; step(30); hold_(K_FIRE,true); step(2); hold_(K_FIRE,false);
+  if (!fps.round.live) return 3;
+  if (city) block.start(true); else block.stop();
+  if (fps.round.live || fps.dial.zero!=0) return 3;
+  fprintf(stderr,"%s shared controls and transition OK\n",only.c_str());
+  return 0;
+}
 if (only=="quarrysprint") {
   quick=true; TestRide::quarryEnter(); step(40);
   war.reserve=1e9f;
@@ -53,20 +85,20 @@ if (only=="quarryrange") {
     for (bool adjust : {false,true}) {
       gridlock_ShotPath path{};
       path.origin={muzzle.x,muzzle.y,muzzle.z}; path.direction={0,0,-1}; path.pierces=true; path.damage=.6f;
-      war.dial={};
+      fps.dial={};
       const float read=W.sight(muzzle,{0,0,-1},bloodCall<grid_quarry_meter>(),true);
       if (fabsf(read-m)>.002f) return 3;
       if (adjust) {
-        bloodCall<grid_quarry_dial>(&war.dial,true,true,read,DT);
-        if (!bloodCall<grid_quarry_dial>(&war.dial,true,false,0.f,.30f)) return 3;
+        bloodCall<grid_quarry_dial>(&fps.dial,true,true,read,DT);
+        if (!bloodCall<grid_quarry_dial>(&fps.dial,true,false,0.f,.30f)) return 3;
       }
       const auto made=pocks.made;
-      war.round=bloodCall<grid_quarry_launch>(&path,&war.dial);
+      fps.round=bloodCall<grid_quarry_launch>(&path,&fps.dial);
       int ticks=0;
-      while (war.round.live && ticks<150) {player.stepRifle(DT);ticks++;}
+      while (fps.round.live && ticks<150) {player.stepRifle(DT);ticks++;}
       const auto &mark=pocks.ring[made%Pocks::MOST];
       const float y=mark.p.y-muzzle.y, expect=adjust?0:.00006f*m*(50.f-m);
-      const bool ok=!war.round.live && pocks.made==made+1 && mark.kind==Pocks::SHEET &&
+      const bool ok=!fps.round.live && pocks.made==made+1 && mark.kind==Pocks::SHEET &&
         fabsf(y-expect)<.002f && fabsf(m/360.f-ticks*DT)<DT+.0002f;
       fprintf(stderr,"%s %3.0fm zero %3.0fm time %.4fs delta %+.4fm marks %ld\n",ok?"ok":"FAIL",m,adjust?m:50.f,ticks*DT,y,pocks.made-made);
       if (!ok) return 3;
@@ -85,17 +117,17 @@ if (only=="quarryrange") {
     const auto made=pocks.made;
     gridlock_ShotPath path{};
     path.origin={muzzle.x,muzzle.y,muzzle.z}; path.direction={0,0,-1}; path.pierces=true; path.damage=.6f;
-    war.dial={}; war.round=bloodCall<grid_quarry_launch>(&path,&war.dial);
+    fps.dial={}; fps.round=bloodCall<grid_quarry_launch>(&path,&fps.dial);
     for(int i=1;i<=26;i++) {
-      if(war.round.live) player.stepRifle(DT);
-      if(i==10 && (pocks.made!=made+1 || war.round.live!=thin)) return 3;
+      if(fps.round.live) player.stepRifle(DT);
+      if(i==10 && (pocks.made!=made+1 || fps.round.live!=thin)) return 3;
       if(i==18 && pocks.made!=made+1) return 3;
     }
-    fprintf(stderr,"cover %s marks %ld, ended %d\n",thin?"wood":"steel",pocks.made-made,!war.round.live);
-    if(war.round.live || pocks.made!=made+1+int(thin)) return 3;
+    fprintf(stderr,"cover %s marks %ld, ended %d\n",thin?"wood":"steel",pocks.made-made,!fps.round.live);
+    if(fps.round.live || pocks.made!=made+1+int(thin)) return 3;
   }
-  war.round.live=true; war.reset();
-  return !war.round.live && !war.dial.zero ? 0 : 3;
+  fps.round.live=true; war.reset();
+  return !fps.round.live && !fps.dial.zero ? 0 : 3;
 }
 // quarrycut: fire down the lane used in the material comparison and at
 // the eastern crest. Probe both directions with normal cover left in place.
@@ -311,7 +343,9 @@ if (only=="quarrydrop") {
       mat4 X;
       const NpcS was=player.lastPose->npc[NPC_N+k];
       if (fell<0) knee=was.pose==PK_AIM ? was.cheer : -1;
-      const bool held=!n.out && Player::itemAt(npcSkel(was,police.faces[n.id&63],*player.lastPose),was.item,Player::npcAim(was),X);
+      vec3 axis;
+      const Skel body=npcSkel(was,police.faces[n.id&63],*player.lastPose,&axis);
+      const bool held=!n.out && Player::itemAt(body,was.item,axis,X);
       if (!n.out) dropLook(k);
       hold_(K_FIRE,!n.out && i>4);
       const vec3 base=n.p, fwd=yawDir(n.yaw);
@@ -669,10 +703,10 @@ if (only=="quarrysniper" || only=="quarrysniperclip" || millRun || only=="quarry
       step(1);
       if(before!=hero.ammo[WP_RIFLE]) {
         ++fired;
-        fprintf(stderr,"shot %d frame %d x %.3f aim %.3f zero %.1f live %d\n",fired,i,x-b.x,x-b.x+lead,war.dial.zero,war.round.live);
-        if(!war.round.live) return 3;
+        fprintf(stderr,"shot %d frame %d x %.3f aim %.3f zero %.1f live %d\n",fired,i,x-b.x,x-b.x+lead,fps.dial.zero,fps.round.live);
+        if(!fps.round.live) return 3;
       }
-      if(war.round.live && player.aimW>.72f) ++watched;
+      if(fps.round.live && player.aimW>.72f) ++watched;
       if(impact<0 && (n.hp<initialHP || n.out || n.rag>=0 || fps.hitT<.10f)) {
         impact=i;fprintf(stderr,"contact frame %d hp %.2f down %d\n",i,n.hp,n.out);
       }
@@ -685,8 +719,8 @@ if (only=="quarrysniper" || only=="quarrysniperclip" || millRun || only=="quarry
       if(!clip && (i==104 || i==180 || i==312 || i==396 || i==548 || i==584 || i==640))
         png(dir+fmt("/scope%03d.png",i));
     }
-    fprintf(stderr,"rifle %d shots %d zero %.1f motion contact %d expected %.1f\n",hero.weapon,fired,war.dial.zero,impact,552+range/6);
-    return watched>range/6*2 && fired==3 && startAmmo-hero.ammo[WP_RIFLE]==3 && fabsf(war.dial.zero-range)<2 && fabsf(impact-552-range/6)<4 ? 0 : 3;
+    fprintf(stderr,"rifle %d shots %d zero %.1f motion contact %d expected %.1f\n",hero.weapon,fired,fps.dial.zero,impact,552+range/6);
+    return watched>range/6*2 && fired==3 && startAmmo-hero.ammo[WP_RIFLE]==3 && fabsf(fps.dial.zero-range)<2 && fabsf(impact-552-range/6)<4 ? 0 : 3;
   }
   if (only=="quarrychangeclip") {
     quick=true; TestRide::quarryEnter(); step(int(TestRide::trial().warm*60));

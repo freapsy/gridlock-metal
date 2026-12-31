@@ -31,7 +31,9 @@ struct Bodies {
   struct Face {
     float w[MO_N] = {}, glance = 0, lift = 0;  // glance, lift: metres that the eyes are turned to the side and up
     vec3 target{};  // world point on a screen or page, reconstructed from the recorded pose
-    float focus = 0;
+    gridlock_FallPrint landing{};
+    float focus = 0, dust = 0, smgLoad = 0;
+    vec3 longAxis{};
     gridlock_PortraitCue cue{};
     int detail = 0;
     float breath = 0, effort = -1;  // negative uses the ordinary bystander's breathing cycle
@@ -490,12 +492,28 @@ struct Bodies {
     for (uint32_t h = 0; h < n; h++, p += 12, out += 3) {
       vec3 q[4];
       for (int k = 0; k < 4; k++) q[k] = mid + vec3{(float)p[k * 3], (float)p[k * 3 + 1], (float)p[k * 3 + 2]} / 2e5f;
+      // In the rest groom the nape is below the ears, behind the crown.
+      // Thin the final two centimetres so skin shows between short ends.
+      const float nape = smooth(.69f,.647f,q[0].y) * smooth(.032f,.001f,q[0].x);
+      const float width = .000062f * (1.f - .66f*nape);
+      // Dye neighbours together once at the root. The LOD rank must stay
+      // independent of colour or the remaining strands darken at distance.
+      const unsigned lock = unsigned(floorf((q[0].z+.1f)*138)) + 37u*unsigned(floorf((q[0].x+.3f*q[0].y)*138));
+      const uint8_t pigment = uint8_t(36 + ((lock*2654435761u)>>25) + ((h*2246822519u)>>27));
+      // Lift a few tips on the existing strands, keeping roots and LOD rank.
+      const unsigned rank=(h*2654435761u)>>24;
+      if(rank<12){
+        const vec3 outer{float(out[0]),float(out[1]),float(out[2])};
+        const vec3 lift=outer*((.003f+.00054f*rank)/127.f);
+        q[2]+=lift*.35f;
+        q[3]+=lift+(q[3]-q[2])*.48f;
+      }
       const vec3 at[3] = {q[0], (q[1] + q[2]) * .5f, q[3]}, way[3] = {norm(q[1] - q[0]), norm(q[2] - q[1]), norm(q[3] - q[2])};
       for (int k = 0; k < 6; k++) {
         Vtx &v = m.v[h * 6 + k];
-        v.p = at[k / 2], v.n = way[k / 2], v.uv = {k & 1 ? .000062f : -.000062f, k / 2 * .5f};
+        v.p = at[k / 2], v.n = way[k / 2], v.uv = {k & 1 ? width : -width, k / 2 * .5f};
         for (int c = 0; c < 3; c++) v.c[c] = (uint8_t)(128 + out[c]);
-        v.c[3] = 255, v.m[0] = M_HAIR, v.m[1] = 128, v.m[2] = (uint8_t)(h * 256ull / n), v.m[3] = 252;
+        v.c[3] = 255, v.m[0] = M_HAIR, v.m[1] = pigment, v.m[2] = (uint8_t)(h * 256ull / n), v.m[3] = 252;
       }
       static const uint8_t T[12] = {0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4};
       for (int k = 0; k < 12; k++) m.i[h * 12 + k] = h * 6 + T[k];
@@ -925,6 +943,12 @@ struct Bodies {
       }
   }
 
+  static void magazineHand(const Body &b,const Skel &s,vec3 axis,float t,Aff *m) {
+    const auto body=__builtin_bit_cast(gridlock_PedSkeleton,s);
+    const auto dir=__builtin_bit_cast(gridlock_DynamicsVec,axis);
+    bloodCall<grid_smg_hand>(&body,&dir,t,bones(b),b.bones,reinterpret_cast<gridlock_BodyPlace *>(m),b.bones);
+  }
+
   // Long hair hangs from the head on a spring. Whose it is follows from where the head was a moment ago.
   struct Tress {
     vec3 at, v, x, u;
@@ -959,6 +983,7 @@ struct Bodies {
   struct Gather {  // whose cloth folds
     const Body &b;
     bool sleeve = false;  // a sleeve on its own, for the first person view
+    bool detail = false;
   };
   // One smooth change of space for skin, eyes, brows, lashes, beard and hair. All distances are from the midpoint of the eyes.
   using Form = gridlock_FaceForm;
@@ -1150,18 +1175,22 @@ struct Bodies {
     // Rigid hair and non-expressive parts reuse Blood's shaped buffer directly.
     const auto &points=shape.empty() && his ? his->at : shape;
     const SkinAt none{};
-    const gridlock_SkinStyle style{{sway.x, sway.y, sway.z}, puff, crown, beard, cloth};
-    // Keep independent skinning ranges in Blood. All inputs are read-only
-    // and dispatch_apply joins before cloth or index buffers are touched.
+    const gridlock_SkinStyle style{{sway.x, sway.y, sway.z}, puff, crown, beard, cloth, face && !R.lite ? int(face->dust*15+.5f) : 0,face ? face->landing : gridlock_FallPrint{}};
+    // Each cloth correction reads only its own skinned point and the
+    // shared pose. Finish it within that slice while both are cache-hot.
     const size_t count = p.v.size();
     if (count) {
-      const size_t slices = count < 16384 ? 1 : 4;
+      const bool detail=gather && gather->detail;
+      const size_t slices = detail && count>=8192 ? (count>=32768 ? 16 : 4) : count < 16384 ? 1 : 4;
       auto skin = [&](size_t q) {
         const size_t start = count*q/slices, n = count*(q+1)/slices-start;
         bloodCall<grid_body_skin>(reinterpret_cast<const gridlock_SkinVertex *>(p.v.data()+start), n,
                                   reinterpret_cast<const gridlock_SkinPoint *>(points.empty() ? &none : points.data()+start), points.empty() ? 0 : n,
                                   reinterpret_cast<const gridlock_BodyPlace *>(M), B_ALL, &paint[0][0], sizeof paint, &style,
                                   reinterpret_cast<gridlock_SkinOut *>(d+start), n);
+        if (gather)
+          bloodCall<grid_fold_cloth>(raw(p.v)+start,n,bones(gather->b),B_N,reinterpret_cast<const gridlock_BodyPlace *>(M),B_N,
+                                     face!=nullptr,gather->sleeve,detail,reinterpret_cast<gridlock_SkinOut *>(d+start),n);
       };
       if (slices == 1) skin(0);
       else {
@@ -1169,8 +1198,6 @@ struct Bodies {
         dispatch_apply(slices, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t q) { (*job)(q); });
       }
     }
-    if (gather)
-      bloodCall<grid_fold_cloth>(raw(p.v), p.v.size(), bones(gather->b), B_N, reinterpret_cast<const gridlock_BodyPlace *>(M), B_N, face != nullptr, gather->sleeve, reinterpret_cast<gridlock_SkinOut *>(d), p.v.size());
     size_t k = m.i.size();
     m.i.resize(k + p.i.size());
     for (uint16_t i : p.i) m.i[k++] = base + i;
@@ -1246,19 +1273,20 @@ struct Bodies {
   void bleed(Mesh &m, const Part &p, uint32_t base, bool show) {
     for (size_t k = 0; k < shots.size();) {
       const Shot q = shots[k];
-      if (q.who != who && gTime - q.t < .5f) {
-        k++;
-        continue;
-      }
-      shots.erase(shots.begin() + k);
-      if (q.who != who) continue;
+      if (gTime-q.t>=.5f) { shots.erase(shots.begin()+k); continue; }
+      if (q.who!=who) { ++k; continue; }
       const auto [in, out] = bloodCall<grid_wound_find>(raw(p.v), p.v.size(), reinterpret_cast<const gridlock_SkinOut *>(&m.v[base]), p.v.size(), vec(q.at), vec(q.dir));
+      // Separate head, arms and clothing can belong to the same person.
+      if (in<0 && out<0) { ++k; continue; }
+      shots.erase(shots.begin()+k);
       if (in >= 0) hole[holes++ % 48] = {who, rest(p.v[in]), norm(vec3{(float)p.v[in].n[0], (float)p.v[in].n[1], (float)p.v[in].n[2]}), gTime, 1};
       if (out >= 0) hole[holes++ % 48] = {who, rest(p.v[out]), norm(vec3{(float)p.v[out].n[0], (float)p.v[out].n[1], (float)p.v[out].n[2]}), gTime, 1.35f};
     }
     for (int h = 0; show && h < std::min(holes, 48); h++) {  // too small to see from afar, but there when one walks up
       const Hole &q = hole[h];
       if (q.who != who || gTime < q.t) continue;
+      bloodCall<grid_wound_fabric>(raw(p.v),p.v.size(),reinterpret_cast<gridlock_SkinOut *>(m.v.data()+base),
+                                   p.v.size(),vec(q.p),gTime-q.t);
       // A dense head can produce more than 65k corners even with 16-bit
       // vertex indices. Each input triangle emits at most one triangle.
       // Keep batches triangle-aligned and reacquire the skinned vertices
@@ -1402,6 +1430,7 @@ struct Bodies {
     const bool fitted = civilian && L.fem;
     const float pain=std::max(expression.w[MO_PAIN], expression.w[MO_FEAR] * .5f);
     pose(b,s,L,M,pain);
+    if (expression.smgLoad>0) magazineHand(b,s,expression.longAxis,expression.smgLoad,M);
     if(fitted) pose(beach,s,L,native,pain);
     headX = frame(M[B_HEAD].r.x, M[B_HEAD].r.y, M[B_HEAD].r.z, M[B_HEAD] * b.e[B_HEAD]), headOf = normalBody;
     const uint8_t sev = only ? carries : severedMask(who);
@@ -1477,7 +1506,7 @@ struct Bodies {
     const uint32_t at = (uint32_t)mb.out->v.size();
     const bool bare = L.suit == SU_BARE && !b.bare.v.empty();
     const bool head = only ? only == SEV_HEAD : !(sev & SEV_HEAD);
-    const int level = civilian ? (lod ? 3 : near ? 1 : 2) : (near ? 0 : lod + 1);
+    const int level = civilian ? (lod ? 3 : near || (!R.lite && away<8.6f) ? 1 : 2) : (near ? 0 : lod + 1);
     const Part &sewn = bare ? bareAt(b, near ? 0 : lod + 1) : su ? *su : wardrobe[0].lod[lod], &cloth = (near && L.hero || pier && !lod && away<6.f) && !bare ? tailored(sewn) : sewn,
                &worn = b.man.v.empty() || bare ? cloth : dressed(b, cloth, level, civilian);
     if (outfit) *outfit = &worn;
@@ -1488,7 +1517,7 @@ struct Bodies {
       expression.w[MO_BLINK]=lid+(1-lid)*expression.cue.lid;
     }
     const Face *face=lod==0 ? &expression : nullptr;
-    const Gather gather{b};
+    const Gather gather{b,false,!R.lite && !lod && away<9.f};
     const float hi_ = std::max({L.hair.x, L.hair.y, L.hair.z}), old = hi_ > .12f && hi_ - std::min({L.hair.x, L.hair.y, L.hair.z}) < hi_ * .2f;  // grey hair
     const auto person = __builtin_bit_cast(gridlock_PedLook,L);
     const uint32_t portrait = civilian ? bloodCall<grid_ped_portrait_key>(&person) : h;
@@ -1507,7 +1536,7 @@ struct Bodies {
       const bool detailed = !lod && away < (pier ? (R.lite?3.2f:6.f) : R.lite ? 1.55f : 2.45f);
       const int tier = detailed ? 0 : lod==2 ? 2 : 1;
       const int limb = lod==2 ? 2 : lod || away>(R.lite ? 3.f : 5.5f) ? 1 : 0;
-      const int headTier=tier==1 && (lod || away>(R.lite?4.f:6.f)) ? 3 : tier;
+      const int headTier=tier==1 && (lod || away>(R.lite?4.f:8.6f)) ? 3 : tier;
       auto emit = [&](const Part &q,bool facial,bool eyes=false) {
         const auto first = (uint32_t)mb.out->v.size();
         skin(*mb.out,q,native,pal,0,facial ? face : nullptr,{},0,0,nullptr,

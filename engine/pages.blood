@@ -80,7 +80,7 @@ pub fn menu_daypart(hour: f32) -> i32 needs { Math } { time_band(hour) }
     gain: i32, sky: i32, quality: i32, wide: i32, bodycam: i32, season: i32, leaves: i32
     hour: f32
     music: bool, shake: bool, invert: bool, blood: bool, bob: bool
-    contrast: bool, film: bool, stopped: bool, police_off: bool
+    contrast: bool, film: bool, stopped: bool, police_off: bool, cinematic: bool = false
 }
 @derive(Copy)
 @repr(C) pub struct OptionEffects {
@@ -118,7 +118,7 @@ priv fn change_option(mut s: OptionValues, item: i32, delta: i32) -> OptionEffec
     else if item == 16 {
         s.police_off = !s.police_off
         effects.clear_police = s.police_off
-    }
+    } else if item == 17 { s.cinematic = !s.cinematic }
     effects
 }
 @export("grid_menu_option")
@@ -157,6 +157,11 @@ test "option effects track the new value and the day wraps to dawn" {
         film: true, stopped: false, police_off: false
     }
     provide { Math } {
+        assert !values.cinematic
+        let cine = change_option(mut values, 17, 1)
+        assert values.cinematic && !cine.clear_police && !values.contrast
+        change_option(mut values, 17, -1)
+        assert !values.cinematic
         let clear = change_option(mut values, 16, -1)
         assert values.police_off && clear.clear_police
         let enable = change_option(mut values, 16, 1)

@@ -67,7 +67,7 @@ pub fn car_wreck(mut g: Rng, car: BlastSource) -> BlastStart {
 
 @derive(Copy) @repr(C) pub struct BlastGear {
     mesh: i32, unit: i32, local: DynamicsVec, half: DynamicsVec, mass: f32
-    velocity: DynamicsVec, spin: DynamicsVec, seed: u32
+    velocity: DynamicsVec, spin: DynamicsVec, seed: u32, burning: bool = false
 }
 
 priv fn blast_gear(mut g: Rng, car: BlastSource, mesh: i32, p: DynamicsVec,
@@ -160,6 +160,9 @@ pub fn car_gear(mut g: Rng, car: BlastSource, cargo: bool, mut out: [BlastGear])
         }
         let p = part_point(e.x*car.length,car.cy,z)
         out[count] = blast_gear(mut g,car,e.mesh,p,e.half,e.mass,light)
+        // Fuel-soaked pieces keep their own trajectory. Limit the trail to
+        // two parts, independent of how many panels the blast frees.
+        out[count].burning=count<2
         if car.kind == VK_MUSCLE { out[count].unit = bandit_unit(e.mesh,z) }
         count += 1
     }
@@ -218,7 +221,7 @@ pub fn car_blast_nodes(mut g: Rng, cy: f32, mut d: [DynamicsVec], mut dv: [Dynam
     delta: DynamicsVec, local: DynamicsVec, inverse: TrafficQuaternion
     velocity: DynamicsVec, spin: DynamicsVec, half: DynamicsVec
     mass: f32, cy: f32, health: f32, blame: i32, lane: i32
-    source: bool, car: bool, wrecked: bool, simulated: bool
+    source: bool, car: bool, wrecked: bool, simulated: bool, propelled: bool = false
 }
 @repr(C) pub struct BlastResponse {
     velocity: DynamicsVec, spin: DynamicsVec, lane: i32, health: f32, blame: i32
@@ -227,6 +230,55 @@ pub fn car_blast_nodes(mut g: Rng, cy: f32, mut d: [DynamicsVec], mut dv: [Dynam
     direction: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
     depth: f32 = 0.0, strength: f32 = 0.0
     push: DynamicsVec = DynamicsVec { x: 0.0, y: 0.0, z: 0.0 }
+}
+
+// Shells take one primary impulse. The pressure centre moves toward the
+// underside on a low hit. Tall, heavy bodies spend it mostly in sliding.
+@repr(C) pub struct ShellKick { velocity:DynamicsVec, spin:DynamicsVec }
+@export("grid_shell_kick")
+pub fn shell_kick(delta:DynamicsVec, mass:f32, half_height:f32, distance:f32, reach:f32) -> ShellKick needs { Math } {
+    let scale=minf(1.18,1600.0/maxf(400.0,mass))
+    let pressure=dyn_sat(1.0-distance/reach)
+    let radial=contact_unit(ped_flat(delta))
+    let area=smooth(0.65,1.0,half_height)
+    let side=dyn_mul(radial,(1.65+2.25*area)*pressure*scale)
+    let vent=1.0-0.83*smooth(1700.0,2350.0,mass)
+    let close=1.0-smooth(0.235,0.39,distance/reach)
+    side.y=minf(5.55,(6.35+clamp(delta.y*0.39,-0.46,0.46))*pressure*scale*vent*close)
+    let arm=dyn_mul(delta,-1.0/maxf(1.0,distance))
+    let twist=contact_cross(arm,side)
+    let spin=dyn_add(dyn_mul(twist,0.092),dyn_mul(contact_cross(part_point(0.0,1.0,0.0),radial),(0.17+0.58*area)*pressure*scale))
+    ShellKick {velocity:side,spin:spin}
+}
+
+// A crushed suspension dissipates the return stroke. Use the first actual
+// loaded wheel for sound and grit, even below the damage threshold.
+@repr(C) pub struct WreckLanding { rebound:f32, volume:f32=0.0, shake:f32=0.0 }
+@export("grid_wreck_landing")
+pub fn wreck_landing(incoming:f32, vertical:f32, first:bool, distance:f32) -> WreckLanding {
+    let a=WreckLanding { rebound:if vertical>0.0 && incoming<1.0 {minf(vertical,0.72)} else {vertical} }
+    if first && incoming < -2.7 {
+        a.volume=clamp(-incoming*0.16,0.42,0.94)
+        a.shake=0.37*a.volume*dyn_sat(1.0-distance/30.0)
+    }
+    a
+}
+
+test "shell kick spends pressure once and keeps heavy vehicles low" {
+    provide {Math} {
+        let d=part_point(1.4,0.0,0.0)
+        let a=shell_kick(d,1600.0,0.59,1.4,11.5)
+        let b=shell_kick(d,2350.0,0.59,1.4,11.5)
+        let c=shell_kick(d,1600.0,0.59,4.0,11.5)
+        assert a.velocity.y>4.6 && a.velocity.y<5.6 && b.velocity.y<0.8
+        assert b.velocity.x<a.velocity.x && c.velocity.y<1.2
+        let van=shell_kick(d,2350.0,0.98,3.8,11.5)
+        assert van.velocity.x>1.5 && van.velocity.y<0.6
+        assert a.spin.z<0.0 && shell_kick(dyn_mul(d,-1.0),1600.0,0.59,1.4,11.5).spin.z>0.0
+        assert wreck_landing(-5.0,2.1,true,13.0).shake>0.0
+        assert wreck_landing(-5.0,2.1,true,32.0).shake==0.0
+        assert wreck_landing(-5.0,2.1,false,0.0).volume==0.0
+    }
 }
 
 // The source still takes its turn in garage order. At exactly the radius
@@ -240,16 +292,27 @@ pub fn car_blast_wave(mut g: Rng, t: BlastTarget, distance: f32, radius: f32, by
     if t.source {
         let x = rng_range(mut g,-1.0,1.0)
         let z = rng_range(mut g,-1.0,1.0)
-        a.velocity = dyn_add(t.velocity,part_point(x,6.5,z))
-        a.spin = dyn_add(t.spin,break_spin(mut g,2.2))
+        let scatter=break_spin(mut g,2.2)
+        if t.car {
+            // Keep the debris draws identical even for an external hit.
+            let k=if t.propelled {0.0f32} else {minf(1.0,1600.0/t.mass)}
+            let lift=3.8-2.7*smooth(1700.0,2350.0,t.mass)
+            a.velocity=dyn_add(t.velocity,dyn_mul(part_point(x,lift,z),k))
+            a.spin=dyn_add(t.spin,dyn_mul(scatter,0.19*k))
+        } else {
+            a.velocity=dyn_add(t.velocity,part_point(x,6.5,z))
+            a.spin=dyn_add(t.spin,scatter)
+        }
         return a
     }
     let k = (1.0-distance/radius) * minf(1.0,1700.0/t.mass)
     let n = contact_unit(dyn_add(t.delta,part_point(0.0,distance*0.3,0.0)))
-    a.velocity = dyn_add(t.velocity,dyn_mul(n,radius*k))
     let torque = dyn_mul(contact_cross(part_point(0.0,1.0,0.0),n),2.5*k)
-    a.spin = dyn_add(t.spin,dyn_add(torque,break_spin(mut g,k)))
+    let rotation=dyn_add(torque,break_spin(mut g,k))
     if t.car {
+        // Secondary tank waves carry fragments, with little chassis lift.
+        a.velocity=dyn_add(t.velocity,dyn_mul(ped_flat(n),0.72*k))
+        a.spin=dyn_add(t.spin,dyn_mul(rotation,0.075))
         let flat = ped_flat(t.delta)
         let m = dyn_mul(flat,1.0/maxf(0.1,contact_length(flat)))
         a.dent = true
@@ -258,6 +321,9 @@ pub fn car_blast_wave(mut g: Rng, t: BlastTarget, distance: f32, radius: f32, by
         a.depth = 0.30*k
         a.strength = 12.0*k
         a.push = dyn_mul(n,3.0)
+    } else {
+        a.velocity = dyn_add(t.velocity,dyn_mul(n,radius*k))
+        a.spin = dyn_add(t.spin,rotation)
     }
     if !t.wrecked {
         a.blame = by

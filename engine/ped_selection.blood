@@ -20,12 +20,28 @@ priv const NPC_PATROL: i32 = 11
 
 @repr(C) pub struct PedSelection {
     mode: i32, index: i32, gun: i32
-    speed: f32, time: f32, grip: f32, crouch: f32, down: f32, sway: f32
+    speed: f32, time: f32, grip: f32, crouch: f32, down: f32
     direction: DynamicsVec, left: DynamicsVec, right: DynamicsVec, drop: f32
     seated: bool, long_gun: bool
 }
 
 priv fn npc_index(x: f32) -> i32 { (x+0.5).to_i32() }
+
+// A ragdoll stores a slot number in a, where aiming stores an angle.
+// Never interpolate that slot, including during a handover to another slot.
+@export("grid_ped_pose_discrete")
+pub fn ped_pose_discrete(previous: i32, current: i32, infantry: bool) -> bool {
+    previous == NPC_RAG || current == NPC_RAG || (infantry && previous != current)
+}
+
+test "ragdoll slot does not blend into aim or walking" {
+    assert ped_pose_discrete(NPC_AIM,NPC_RAG,false)
+    assert ped_pose_discrete(NPC_RAG,NPC_RAG,false)
+    assert ped_pose_discrete(NPC_RAG,NPC_WALK,false)
+    assert !ped_pose_discrete(NPC_AIM,NPC_AIM,true)
+    assert !ped_pose_discrete(NPC_RUN,NPC_WALK,false)
+    assert ped_pose_discrete(NPC_RUN,NPC_WALK,true)
+}
 
 @export("grid_ped_select")
 pub fn ped_select(mut out: PedSelection, n: PedSnapshot, slots: i32) needs { Math, FpsTrig } {
@@ -72,7 +88,6 @@ pub fn ped_select(mut out: PedSelection, n: PedSnapshot, slots: i32) needs { Mat
         }
     } else if out.long_gun {
         out.mode = NPC_PATROL
-        out.sway = Math.sin(n.phase*2.0)*dyn_sat(n.speed)
     }
 }
 

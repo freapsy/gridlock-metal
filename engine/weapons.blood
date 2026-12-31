@@ -89,6 +89,7 @@ pub fn reload_progress(timer: f32, duration: f32) -> f32 { progress(timer, durat
     release: bool = false
     insert: bool = false
     slide: bool = false
+    shoulder: bool = false
 }
 priv fn crosses(start: f32, end: f32, mark: f32) -> bool { start < mark && end >= mark }
 @export("grid_loading")
@@ -120,7 +121,7 @@ pub fn loading(mut r: Reload, w: i32, total: i32, dt: f32) {
     r.insert = crosses(start, end, MAG_SEATED)
     if r.insert { r.loaded = smaller(cap, total) }
     // The bolt must close after every clip. A launcher has no slide.
-    let closes = w == RIFLE || (r.dry && w != RPG)
+    let closes = w == RIFLE || (r.dry && w != RPG) || (w == SMG && r.shoulder)
     r.slide = closes && crosses(start, end, if w == PISTOL { SLIDE_RETURN } else { MAG_RETURN })
 }
 
@@ -235,6 +236,15 @@ pub fn discharge(w: i32, total: i32, loaded: i32) -> Discharge {
         flash: 0.045
         kick: 1.0
     }
+}
+test "rocket leaves the tube at discharge and returns only on seating" {
+    let hit = discharge(RPG,12,1)
+    assert hit.total == 11 && hit.loaded == 0
+    let r = Reload { timer:1.0, duration:1.0, loaded:hit.loaded, dry:true }
+    loading(mut r,RPG,hit.total,0.59)
+    assert r.release && !r.insert && r.loaded == 0
+    loading(mut r,RPG,hit.total,0.02)
+    assert r.insert && r.loaded == 1
 }
 test "trigger during dry pump reload racks, empty pistol restarts or clicks" {
     let s = Trigger { cooldown: 0.0, loading: 0.3, duration: 0.62, dry: true }

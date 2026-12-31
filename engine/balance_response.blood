@@ -4,7 +4,7 @@ priv const PK_RUN: i32 = 3
 priv const HD_DIVE: i32 = 12
 
 // The host supplies the world samples requested here. Only a stationary
-// civilian with free feet can ask for space. The cue is also the replay data.
+// actor with free feet can ask for space. The cue is also the replay data.
 @derive(Copy) @repr(C) pub struct BalanceProbe {
     ground: DynamicsVec, lower: DynamicsVec, upper: DynamicsVec, direction: DynamicsVec
     floor_y: f32, reach: f32, range: f32
@@ -78,6 +78,14 @@ pub fn balance_clear(mut c: BalanceCue, probe: BalanceProbe, floor_y: f32,
 
 // Travel must participate in wall contacts, but must never advance the walk
 // cycle a second time. Remove the same displacement from the stride baseline.
+@export("grid_balance_stride")
+pub fn balance_stride(c:BalanceCue, now:f32, dt:f32, yaw:f32) -> DynamicsVec needs { Math } {
+    if c.travel<=0.0 || !balance_locked(c,now) { return body_vec(0.0,0.0,0.0) }
+    let f = body_vec(Math.cos(yaw),0.0,Math.sin(yaw))
+    let d = pose_axes(f,c.ahead.to_f32()*0.01,body_vec(-f.z,0.0,f.x),c.across.to_f32()*0.01)
+    dyn_mul(d,c.travel*balance_step(now-c.start,dt))
+}
+
 @export("grid_balance_motion")
 pub fn balance_motion(mut b: PedMotion, intent: PedIntent, c: BalanceCue, now: f32,
                       dt: f32, yaw: f32, at: DynamicsVec) -> BalanceMotion needs { Math } {
@@ -85,9 +93,7 @@ pub fn balance_motion(mut b: PedMotion, intent: PedIntent, c: BalanceCue, now: f
     if c.travel <= 0.0 || !balance_locked(c,now) {
         return BalanceMotion { stride_start: at, moves, lock_yaw: false }
     }
-    let f = body_vec(Math.cos(yaw),0.0,Math.sin(yaw))
-    let d = pose_axes(f,c.ahead.to_f32()*0.01,body_vec(-f.z,0.0,f.x),c.across.to_f32()*0.01)
-    let shift = dyn_mul(d,c.travel*balance_step(now-c.start,dt))
+    let shift = balance_stride(c,now,dt,yaw)
     b.position = dyn_add(b.position,shift)
     BalanceMotion { stride_start: dyn_add(at,shift), moves: true, lock_yaw: true }
 }
@@ -131,11 +137,46 @@ pub fn balance_fight(c: BalanceCue, speed: f32, stun: f32) -> i32 {
 
 @export("grid_balance_ped_pose")
 pub fn balance_ped_pose(mut k: PedSkeleton, c: BalanceCue, now: f32, yaw: f32, scale: f32,
-                        speed: f32, female: bool, pose: i32, hold: i32, item: i32) needs { Math } {
-    if female || hold == HD_DIVE { return }
+                        speed: f32, female: bool, pose: i32, hold: i32, item: i32,
+                        axis: DynamicsVec) -> DynamicsVec needs { Math } {
+    if hold == HD_DIVE { return axis }
     // Preserve authored clips, vehicle and ragdoll contacts.
-    if pose == PK_NONE || pose == PK_RUN || pose == PK_AIM || pose == PK_HANDSUP {
-        balance_pose(mut k,c,now,yaw,scale,speed,item != 0 || pose == PK_AIM)
+    if pose != PK_NONE && pose != PK_RUN && pose != PK_AIM && pose != PK_HANDSUP { return axis }
+    let pistol = (item & 15) == PISTOL
+    let raised = pose == PK_AIM && !c.guard
+    // A lowered pistol leaves the other arm free to catch the fall.
+    balance_pose(mut k,c,now,yaw,scale,speed,raised || (item != 0 && !pistol))
+    let t = now-c.start
+    if !pistol || !raised || c.zone==0 || t<=0.0 || t>=0.86 { return axis }
+    // Tuck both elbows and the bore in one frame. Do not separate the
+    // hands while the off hand still braces the weapon.
+    let f = body_vec(Math.cos(yaw),0.0,Math.sin(yaw))
+    let right = body_vec(-f.z,0.0,f.x)
+    let side = if c.zone==3 { -1.0f32 } else if c.zone==4 { 1.0f32 } else { c.across.to_f32()*0.01 }
+    let shock = balance_pulse(t,0.0,0.065,0.29)*c.strength.to_f32()*0.01
+    let yaw_kick=if c.zone==RAY_CORE.to_u8() { -balance_side(c)*0.53 } else { side*0.32 }
+    let guard = turn_mul(turn_about(body_vec(0.0,1.0,0.0),yaw_kick*shock),turn_about(right,-0.36*shock))
+    for j in 5u64..11u64 { k.j[j] = dyn_add(k.j[1],turn_apply(guard,dyn_sub(k.j[j],k.j[1]))) }
+    for j in 21u64..23u64 { k.j[j] = dyn_add(k.j[1],turn_apply(guard,dyn_sub(k.j[j],k.j[1]))) }
+    turn_apply(guard,axis)
+}
+
+test "pistol flinch deflects the bore with both grips and leaves the fall solver alone" {
+    provide { Math } {
+        let v = body_vec(0.0,0.0,0.0)
+        let f = body_vec(1.0,0.0,0.0)
+        let k = PedSkeleton { j:[v;23] }
+        k.j[7] = body_vec(0.48,1.2,0.1)
+        k.j[10] = body_vec(0.49,1.2,0.14)
+        let width = contact_length(dyn_sub(k.j[7],k.j[10]))
+        let c = balance_empty()
+        let probe = balance_start(mut c,1.0,4,f,0.0,v,1.0,false)
+        let axis = balance_ped_pose(mut k,c,1.065,0.0,1.0,0.0,false,PK_AIM,0,PISTOL,f)
+        assert axis.y < -0.15 && axis.z < -0.12
+        assert dyn_abs(contact_length(dyn_sub(k.j[7],k.j[10]))-width)<0.0001
+        let was = k.j[7]
+        let rest = balance_ped_pose(mut k,c,1.07,0.0,1.0,0.0,false,1,0,PISTOL,f)
+        assert rest.x==1.0 && contact_length(dyn_sub(k.j[7],was))==0.0
     }
 }
 
@@ -145,26 +186,40 @@ pub fn balance_ped_pose(mut k: PedSkeleton, c: BalanceCue, now: f32, yaw: f32, s
 }
 
 priv fn balance_free(b: BalancePlayer) -> bool {
-    b.mode == PM_FOOT && b.action == 0 && !b.female && !b.dead && b.grounded
+    b.mode == PM_FOOT && b.action == 0 && !b.dead && b.grounded
 }
+
+@repr(C) pub struct PlayerStrike { point:DynamicsVec, impulse:DynamicsVec, launch:f32 }
 
 @export("grid_balance_player_hit")
 pub fn balance_player_hit(mut c: BalanceCue, b: BalancePlayer, k: PedSkeleton, p: DynamicsVec,
-                          origin: DynamicsVec, d: DynamicsVec, t: f32, damage: f32, in_tank: bool) needs { Math } {
-    if !balance_free(b) || in_tank { return }
-    let zone = trace_body(k,origin,d,t+1.5).zone
+                          origin: DynamicsVec, d: DynamicsVec, t: f32, damage: f32, in_tank: bool,
+                          fatal: bool) -> PlayerStrike needs { Math } {
+    let strike = PlayerStrike { point:p, impulse:d, launch:0.0 }
+    if !balance_free(b) || in_tank { return strike }
+    let trace = trace_body(k,origin,d,t+1.5)
+    let zone = trace.zone
+    strike.point = pose_offset(origin,d,if zone == 0 { t } else { trace.distance })
     if zone == 0 {
         let local = dyn_sub(pose_offset(origin,d,t),p)
         let side = body_vec(-Math.sin(b.yaw),0.0,Math.cos(b.yaw))
         zone = resolve_reaction(0,local.y,dyn_dot(local,side),false,false).zone
     }
     let impulse = dyn_mul(d,clamp(damage*4.0,0.65,2.1))
-    let probe = balance_start(mut c,b.now,zone,impulse,b.yaw,p,b.scale,false)
+    if fatal {
+        strike.impulse = impulse
+        strike.launch = PLAYER_FALL_CARRY
+        return strike
+    }
+    let hit = ImpactFrame { position:p, impulse, now:b.now, yaw:b.yaw, scale:b.scale, damage, zone,
+        bullet:true, female:b.female, observed:true, rag:false, contact:dyn_sub(strike.point,k.j[0]) }
+    let probe = balance_contact(mut c,hit,false)
+    strike
 }
 
 @export("grid_balance_player_frame")
 pub fn balance_player_frame(c: BalanceCue, now: f32, mode: i32, female: bool) -> BalanceCue {
-    if mode == PM_FOOT && !female && balance_active(c,now) { return c }
+    if mode == PM_FOOT && balance_active(c,now) { return c }
     balance_empty()
 }
 
@@ -206,7 +261,7 @@ test "replay preserves stronger expressions and restores guards after recovery" 
     assert balance_snapshot(c,0.8,1.0).react == 1.0
     assert balance_snapshot(c,0.87,1.0).cue.zone == 0
     assert balance_player_frame(c,0.2,1,false).zone == 0
-    assert balance_player_frame(c,0.2,0,true).zone == 0
+    assert balance_player_frame(c,0.2,0,true).zone == 1
     assert balance_fight(c,0.0,0.1) == 0 && balance_fight(c,2.0,0.1) == 3
 }
 
@@ -234,5 +289,77 @@ test "pellets share one step while later rounds keep their own side in a replay"
         assert b.knee < -0.99 && b.shoulder == 0.0
         balance_start(mut c,2.70,3,d,0.0,at,1.0,true)
         assert c.zone == 3 && c.last_zone == 0 && c.prior_zone == 0
+    }
+}
+
+priv fn balance_side(c:BalanceCue) -> f32 {
+    if c.offset < 0 || (c.offset == 0 && c.across < 0) { -1.0 } else { 1.0 }
+}
+
+priv fn balance_contact(mut c:BalanceCue,f:ImpactFrame,free:bool) -> BalanceProbe needs { Math } {
+    let repeated = balance_locked(c,f.now)
+    let tick = c.last_tick
+    let probe = balance_start(mut c,f.now,f.zone,f.impulse,f.yaw,f.position,f.scale,free)
+    if f.zone == RAY_CORE && f.observed {
+        let lateral = dyn_dot(f.contact,body_vec(-Math.sin(f.yaw),0.0,Math.cos(f.yaw)))
+        if !repeated {
+            c.offset = sculpt_round(clamp(lateral*100.0,-17.0,17.0)).to_i8()
+            c.height = sculpt_round(clamp(f.contact.y*100.0,3.0,41.0)).to_i8()
+        } else if c.last_tick != tick {
+            // Reserve two codes for left and right rib flinches on the replay tape.
+            c.last_zone = if lateral < 0.0 { 7 } else { 8 }
+        }
+    }
+    probe
+}
+
+@repr(C) pub struct PistolGuard { active:bool, pitch:f32, crouch:f32 }
+@export("grid_pistol_guard")
+pub fn pistol_guard(c:BalanceCue,aim:f32,duck:f32,shots:i32,weapon:i32,sees:bool,
+                    covered:bool,pitch:f32) -> PistolGuard {
+    let open = weapon == PISTOL && sees && !covered && shots > 0 && (duck > 0.0 || aim > 0.25)
+    PistolGuard { active:c.guard || open, pitch:if c.guard { c.pitch.to_f32()*0.01 } else { pitch }, crouch:0.28 }
+}
+
+test "open pistol guard survives suppression and yields to cover" {
+    let c=balance_empty()
+    assert pistol_guard(c,0.07,0.3,1,PISTOL,true,false,0.2).active
+    assert !pistol_guard(c,0.07,0.3,1,PISTOL,true,true,0.2).active
+}
+
+test "body contact distinguishes opposite ribs even with identical incoming direction" {
+    provide { Math } {
+        let v=body_vec(0.0,0.0,0.0)
+        let f=ImpactFrame { position:v, impulse:body_vec(-1.9,0.0,0.0), now:1.0, yaw:0.0, scale:1.0,
+            damage:0.42, zone:1, bullet:true, female:true, observed:true, rag:false, contact:body_vec(0.15,0.23,-0.12) }
+        let c=balance_empty()
+        let first=balance_contact(mut c,f,true)
+        assert c.offset == -12 && c.height == 23 && balance_side(c)<0.0
+        f.now=1.2
+        f.contact.z=0.12
+        let next=balance_contact(mut c,f,true)
+        assert c.last_zone==8 && next.range==0.0 && first.range>0.0
+        let shock=BalanceFlinch {}
+        balance_flinch(mut shock,0.252,c.last_tick,c.last_zone)
+        assert shock.trunk>0.95
+        let late=BalanceFlinch {}
+        balance_flinch(mut late,0.252-0.055,c.last_tick,c.last_zone)
+        assert late.trunk==0.0
+    }
+}
+
+test "fatal shot transfers the standing player once at the skeleton contact" {
+    provide { Math } {
+        let c=balance_empty()
+        let v=body_vec(0.0,0.0,0.0)
+        let b=BalancePlayer { now:1.0, yaw:0.0, scale:1.0, mode:PM_FOOT, action:0,
+            female:true, dead:false, grounded:true }
+        let k=PedSkeleton { j:[v;23] }
+        let eye=body_vec(3.0,0.0,0.0)
+        let ray=body_vec(-1.0,0.0,0.0)
+        let fall=balance_player_hit(mut c,b,k,v,eye,ray,2.7,0.5,false,true)
+        assert fall.launch>0.0 && fall.point.x>0.16 && fall.point.x<0.17 && fall.impulse.x<0.0
+        b.dead=true
+        assert balance_player_hit(mut c,b,k,v,eye,ray,2.7,0.5,false,true).launch==0.0
     }
 }

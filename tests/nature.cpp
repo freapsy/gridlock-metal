@@ -23,7 +23,17 @@ static bool facadeChecks() {
   int intact=trim();
   if(intact<=0 || intact>int(std::size(cmd))) return false;
   window.pane_open=true;
-  if(trim()!=intact-1) return false; // only the glass quad disappears
+  const int broken=trim();
+  if(broken<=0 || broken>int(std::size(cmd))) return false;
+  int slivers=0;
+  for(int i=0;i<broken;i++) if(cmd[i].st.mat==M_PANE) {
+    if(cmd[i].st.param!=23.f/255.f || cmd[i].op!=1) return false;
+    const auto &q=cmd[i];
+    if(fabsf(q.a.z-q.c.z)>.0021f || fabsf(q.b.z-q.d.z)>.0021f) return false;
+    if(len(worldPoint(q.a)-worldPoint(q.c))>.14f) return false;
+    ++slivers;
+  }
+  if(!slivers || slivers>8 || broken-slivers!=intact-1) return false;
   window.gone=true;
   if(trim()!=0) return false;
   cells[3].kind=0;

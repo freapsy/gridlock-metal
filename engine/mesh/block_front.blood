@@ -79,9 +79,12 @@ priv fn town_bay(mut m:Builder,mut out:[Command],w:CottagePlan,p:gridlock.BlockP
     c_bar(mut m,mut out,w,x,r,h-0.058,h,0.049,0.079)
     c_bar(mut m,mut out,w,x,x+0.055,y,h,0.049,0.079)
     c_bar(mut m,mut out,w,r-0.055,r,y,h,0.049,0.079)
-    if !p.pane_open {
+    let n=sub(c_point(w,x,y,0.0),c_point(w,x,y,1.0))
+    if p.pane_open {
+        frame_glass(mut m,mut out,w,p,n)
+        m.st=joinery
+    } else {
         // Use the existing shop reflection path for display windows only.
-        let n=sub(c_point(w,x,y,0.0),c_point(w,x,y,1.0))
         m.st=finish(0x9fb0ae,22,0.04,0.0,if storefront {0.33} else {0.12})
         c_face(mut m,mut out,c_point(w,x+0.055,y+0.055,0.12),c_point(w,r-0.055,y+0.055,0.12),
             c_point(w,r-0.055,h-0.055,0.12),c_point(w,x+0.055,h-0.055,0.12),n)

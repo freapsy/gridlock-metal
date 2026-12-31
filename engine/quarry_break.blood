@@ -304,10 +304,10 @@ test "a second grenade during collapse does not duplicate debris or lose collisi
 
 // A flash followed by mineral dust rather than the burning fuel of a vehicle.
 // Playback uses the same seed and event as the live view.
-@repr(C) pub struct QuarryPlume {
+@derive(Copy) @repr(C) pub struct QuarryPlume {
     kind:i32=0, x:f32=0.0, y:f32=0.0, z:f32=0.0, vx:f32=0.0, vy:f32=0.0, vz:f32=0.0,
     life:f32=0.0, size:f32=0.0, end:f32=0.0, r:f32=0.0, g:f32=0.0, b:f32=0.0,
-    alpha:f32=1.0, gravity:f32=0.0, drag:f32=0.0, delay:f32=0.0
+    alpha:f32=1.0, gravity:f32=0.0, drag:f32=0.0, delay:f32=0.0, phase:f32=0.0
 }
 @export("grid_quarry_plume")
 pub fn quarry_plume(seed:u32,power:f32,mut out:[QuarryPlume]) -> u64 needs {Math} {
@@ -343,4 +343,193 @@ pub fn quarry_plume(seed:u32,power:f32,mut out:[QuarryPlume]) -> u64 needs {Math
         count+=1
     }
     count
+}
+
+@export("grid_world_plume")
+pub fn world_plume(seed:u32,power:f32,infantry:bool,meadow:bool,wet:f32,fuel:bool,mut out:[QuarryPlume]) -> u64 needs {Math} {
+    if infantry {return quarry_plume(seed,power,mut out)}
+    let count=if out.len()<161 {out.len()} else {161u64}
+    let n=if count<57 {count} else {57u64}
+    let k=clamp(power,0.2,1.8)
+    let density=1.0-0.65*clamp(wet,0.0,1.0)
+    let random=rng_seed(seed)
+    // Keep the first 57 slots independent of the spark budget. The narrow
+    // pressure front leads a short dirt skirt. Both follow the local floor.
+    for i in 0u64..n {
+        let v=rng_f(mut random)
+        let a=i.to_f32()*2.39996+rng_range(mut random,-0.17,0.17)
+        let dx=Math.cos(a)
+        let dz=Math.sin(a)
+        if i==0 {
+            out[i]=QuarryPlume{kind:3,y:0.9,life:0.048,size:17.5*k,r:34.0*k,g:18.0*k,b:6.2*k}
+        } else if i==1 {
+            out[i]=QuarryPlume{kind:5,y:0.22,life:0.032,size:0.61*k,end:1.39*k,r:1.0,g:0.94,b:0.69}
+        } else if i<9 {
+            // Reuse three lobes for the delayed tank flare. This is purely
+            // visual and does not enqueue a second gameplay detonation.
+            let tank=fuel && i>=6
+            let life=(0.24+v*0.14)*(if fuel {1.38} else {1.0})
+            // Two narrow fast jets break through the flank before the tank ignites.
+            let jet=i==2 || i==5
+            let speed=if tank {3.15f32} else if jet {8.4f32} else {4.65f32}
+            out[i]=QuarryPlume{kind:1,x:dx*0.22,y:if tank {0.78} else {0.23},z:dz*0.22,
+                 // The delayed fuel plume rises through the first flare.
+                 vx:dx*speed*k,vy:if tank {8.85+v*7.0} else {1.5+v*4.0},vz:dz*speed*k,life:life,
+                 size:(if jet {0.32} else {0.52})*k,end:(0.91+v*0.64)*k*(if tank {1.38} else if jet {0.76} else {1.0}),r:1.0,g:0.59+v*0.38,b:0.32+v*0.45,drag:1.6,
+                 delay:if tank {0.105+v*0.04} else {v*0.044}}
+        } else if i==9 {
+            out[i]=QuarryPlume{kind:6,life:0.19,size:0.45*k,end:6.4*k,alpha:0.26*density}
+        } else if i<29 {
+            let speed=(11.0+v*3.0)*k
+            out[i]=QuarryPlume{kind:7,x:dx*0.4,y:0.12,z:dz*0.4,vx:dx*speed,vy:0.45+v*0.55,vz:dz*speed,
+                life:0.41+v*0.36,size:0.15*k,end:(0.54+v*0.37)*k,r:0.28,g:0.215,b:if meadow {0.13} else {0.17},
+                alpha:0.22*density,drag:2.9,gravity:0.24}
+        } else if i<49 {
+            // The first hot curls spread out and slow down above the
+            // narrower, later column. Keep the emission cadence and area cap.
+            let j=i-29
+            let t=j.to_f32()/19.0
+            let cap=j<5
+            let speed=if cap {1.65+v*1.65} else {0.26+v*0.49}
+            let shade=0.016+v*0.019
+            let radius=if cap {0.44+v*0.24} else {0.34+v*0.18}
+            // Denser soot needs less overlap, especially in the rising stem.
+            let end=if cap {1.05+v*0.50} else {0.72+v*0.39}
+            out[i]=QuarryPlume{x:dx*0.19,y:0.21,z:dz*0.19,vx:dx*speed*k+0.18,
+                vy:if cap {5.4+v*2.6} else {2.35+v*1.12},vz:dz*speed*k,life:if fuel {3.15+v} else {1.71+v*0.6},
+                size:radius*k,end:end*k,r:shade,g:shade,b:shade,
+                phase:if cap {24.0} else {16.0},alpha:(0.78+0.15*v)*density,gravity:if cap { -4.1 } else { -2.34 },drag:if cap {2.05} else {0.9},
+                delay:0.055+t*(if fuel {1.78} else {0.82})}
+        } else {
+            let speed=(3.0+v*9.0)*k
+            let lift=rng_range(mut random,1.5,8.0)
+            if fuel && count>72 && (i==49 || i==53) {
+                // Short soot curls at the rim. Reuse two fragment slots,
+                // leaving the rising smoke and spark stream untouched.
+                let jet=(9.0+v*3.0)*k
+                out[i]=QuarryPlume{x:dx*0.48,y:0.42,z:dz*0.48,vx:dx*jet,vy:lift,vz:dz*jet,
+                    life:0.29+v*0.13,size:0.18*k,end:0.64*k,r:0.029,g:0.024,b:0.02,
+                    phase:16.0,alpha:0.83*density,gravity: -0.5,drag:3.1}
+            } else {
+                out[i]=QuarryPlume{kind:2,y:0.12,vx:dx*speed,vy:lift,vz:dz*speed,
+                    life:0.43+v*0.86,size:0.015+v*0.029,end:0.012,r:0.36,g:0.28,b:0.20,gravity:9.81,drag:0.54}
+            }
+        }
+    }
+    for i in n..count {
+        // A few long-lived embers escape the flash. Fine sparks burn
+        // out in successive short showers instead of a single radial fan.
+        let a=rng_range(mut random,0.0,6.283185)
+        let y=rng_range(mut random,-0.36,0.96)
+        let mass=rng_f(mut random)
+        let speed=(6.0+31.0*rng_f(mut random))*k
+        let horizontal=Math.sqrt(1.0-y*y)*speed
+        let heavy=mass*mass*mass
+        out[i]=QuarryPlume{kind:4,phase:8.0,x:Math.cos(a)*0.27,y:0.15+mass*0.4,z:Math.sin(a)*0.27,
+            vx:Math.cos(a)*horizontal,vy:y*speed,vz:Math.sin(a)*horizontal,
+            life:0.027+0.188*heavy,size:0.005+0.011*mass,end:0.002,alpha:0.53+0.47*mass,
+            r:10.0,g:6.1+mass*1.5,b:1.6+mass,drag:4.7-2.6*mass,gravity:16.0,
+            delay:rng_range(mut random,0.0,0.168)*(1.0-0.8*heavy)}
+    }
+    count
+}
+
+
+test "street blast caps the flash, clears the road and feeds overlapping rising smoke" {
+    provide {Math} {
+        let a=[QuarryPlume{};164]
+        assert world_plume(33,1.2,false,false,0.0,true,mut a)==161
+        assert a[1].kind==5 && a[1].life>0.016 && a[1].life<2.0/60.0
+        assert a[0].life<0.05 && a[0].r>30.0
+        assert a[2].vx*a[2].vx+a[2].vz*a[2].vz>90.0
+        for i in 6u64..9u64 { assert a[i].kind==1 && a[i].vy>=7.5 && a[i].delay>=0.1 && a[i].delay<=0.15 }
+        assert a[9].kind==6 && a[9].end>6.0
+        for i in 10u64..29u64 { assert a[i].kind==7 && a[i].life<0.8 && a[i].alpha<=0.23 }
+        for i in 29u64..49u64 {
+            assert a[i].kind==0 && a[i].vy>2.0 && a[i].g<0.06
+            if i>29 { assert a[i].delay>a[i-1].delay && a[i].delay-a[i-1].delay<0.10 }
+        }
+        assert a[49].kind==0 && a[53].life<0.43 && a[53].g<0.03
+        assert a[49].phase==16.0 && a[53].phase==16.0
+        for i in 57u64..161u64 { assert a[i].kind==4 && a[i].drag>0.0 }
+        let low=[QuarryPlume{};72]
+        assert world_plume(33,1.2,false,false,0.0,true,mut low)==72
+        assert low[49].kind==2 && low[53].kind==2 && low[57].vx==a[57].vx
+        assert world_plume(33,1.2,true,false,0.0,true,mut a)==105 && a[1].kind==1
+    }
+}
+test "blast cap rises clear of the stem and sparks cool in uneven showers" {
+    provide {Math} {
+        let a=[QuarryPlume{};161]
+        for fuel in 0i32..2i32 {
+            assert world_plume(83,1.0,false,false,0.0,fuel==1,mut a)==161
+            for i in 29u64..49u64 {
+                let p=a[i]
+                assert p.r==p.g && p.g==p.b && p.g<0.04
+                let radial=(p.vx-0.18)*(p.vx-0.18)+p.vz*p.vz
+                if i<34 { assert p.phase==24.0 && p.vy>5.0 && radial>2.0 && p.drag>2.0 && p.end<=1.55 }
+                else { assert p.phase==16.0 && p.vy<3.5 && radial<0.6 && p.end<=1.11 }
+            }
+            let fine=0i32
+            let heavy=0i32
+            for i in 57u64..161u64 {
+                let p=a[i]
+                assert p.phase==8.0 && p.gravity>9.8 && p.life+p.delay<0.26
+                if p.life<0.06 {fine+=1}
+                if p.life>0.15 {heavy+=1}
+            }
+            assert fine>30 && heavy>4
+            for frame in 0i32..17i32 {
+                let t=frame.to_f32()/60.0
+                let live=0i32
+                for i in 57u64..161u64 {
+                    if a[i].delay<=t && t<a[i].delay+a[i].life {live+=1}
+                }
+                assert live<64
+            }
+        }
+    }
+}
+
+test "rain thins the blast cloud without hiding fragments or the initial flash" {
+    provide {Math} {
+        let a=[QuarryPlume{};64]
+        assert world_plume(11,1.0,false,false,0.0,false,mut a)==64
+        let dry=a[13].alpha
+        assert world_plume(11,1.0,false,false,1.0,false,mut a)==64
+        assert a[0].kind==3 && a[13].alpha<dry && a[52].kind==2
+    }
+}
+
+// Existing destructible walls keep their collision shapes. Use a bounded
+// outgoing impulse on pieces released by either solver.
+@export("grid_world_kick")
+pub fn world_kick(delta:DynamicsVec,scatter:DynamicsVec,distance:f32,pressure:f32,lift:f32) -> DynamicsVec needs {Math} {
+    let v=dyn_add(delta,dyn_mul(scatter,0.22*distance+0.1))
+    let scale=minf(19.0,3.2+6.5*pressure)/Math.sqrt(maxf(0.000001,dyn_dot(v,v)))
+    let out=dyn_mul(v,scale)
+    out.y+=lift
+    out
+}
+@export("grid_world_breach")
+pub fn world_breach(normal:DynamicsVec,tangent:DynamicsVec,column:i32,ram:bool,seed:u32,mut chunks:[DynamicsVec]) {
+    let random=rng_seed(seed)
+    let top=if ram {4.5f32} else {10.0f32}
+    for i in 0u64..chunks.len() {
+        let v=dyn_mul(normal,rng_range(mut random,2.5,top))
+        v=dyn_add(v,dyn_mul(tangent,column.to_f32()*1.6+rng_range(mut random,-1.5,1.5)))
+        v.y+=rng_range(mut random,0.5,5.0)
+        chunks[i]=v
+    }
+}
+test "a breached wall throws pieces outwards and kick stays finite at the centre" {
+    let n=DynamicsVec{x:0.0,y:0.0,z:1.0}
+    let u=DynamicsVec{x:1.0,y:0.0,z:0.0}
+    let chunks=[n;4]
+    world_breach(n,u,1,true,1,mut chunks)
+    assert chunks[3].z<=4.5 && chunks[2].x>0.0 && chunks[0].y>=0.5
+    provide {Math} {
+        let zero=dyn_mul(n,0.0)
+        assert world_kick(zero,zero,0.0,10.0,1.0).y==1.0
+    }
 }

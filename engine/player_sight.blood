@@ -19,19 +19,31 @@ priv fn sight_rect(x: f32, y: f32, width: f32, height: f32, border: f32, color: 
 
 // The sight uses world up even when the view rolls. Coordinates remain
 // unclipped in UI space so that the host can draw partial corners at the edge.
-@export("grid_player_sight")
-pub fn player_sight(s: SightFrame, mut out: [SightRect]) -> u64 needs { Math } {
-    if s.weight < 0.3 || s.mode != PM_FOOT { return 0 }
+@repr(C) pub struct SightPoint { x:f32, y:f32, depth:f32, scale:f32 }
+@export("grid_sight_point")
+pub fn sight_point(s: SightFrame) -> SightPoint needs { Math } {
     let forward = health_unit(health_sub(s.at,s.eye))
     let right = health_unit(health_cross(forward,health_xyz(0.0,1.0,0.0)))
     let up = health_cross(right,forward)
     let delta = health_sub(s.target,s.eye)
     let depth = health_dot(delta,forward)
-    if depth < 0.3 { return 0 }
+    if depth < 0.3 { return SightPoint { x:0.0, y:0.0, depth, scale:0.0 } }
     let scale = s.height*0.5/Math.tan(s.fov*0.5)
     let x = s.width*0.5 + health_dot(delta,right)/depth*scale
     let y = s.height*0.5 - health_dot(delta,up)/depth*scale
 
+    SightPoint { x,y,depth,scale }
+}
+
+@export("grid_player_sight")
+pub fn player_sight(s: SightFrame, mut out: [SightRect]) -> u64 needs { Math } {
+    if s.weight < 0.3 || s.mode != PM_FOOT { return 0 }
+    let p = sight_point(s)
+    if p.depth < 0.3 { return 0 }
+    let x = p.x
+    let y = p.y
+    let scale = p.scale
+    let depth = p.depth
     let alpha = s.alpha*smooth(0.3,0.9,s.weight)
     let shadow = SightColor { r:0.0, g:0.0, b:0.0, a:0.45*alpha }
     let ink = SightColor { r:1.0, g:1.0, b:1.0, a:0.9*alpha }
@@ -84,6 +96,10 @@ test "world up projection emits the top shadow first" {
         let rects = [empty; 16]
         assert player_sight(s,mut rects) == 8
         assert rects[0].x == 638.0 && rects[0].y == 345.0
+        s.target.x = 0.4
+        let p = sight_point(s)
+        assert p.x<640.0 && p.y==360.0
+        assert player_sight(s,mut rects)==8 && rects[0].x==p.x-2.0
         assert rects[0].color.a == 0.45 && rects[1].color.a == 0.9
     }
 }

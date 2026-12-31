@@ -99,13 +99,14 @@ pub fn player_board_touch(c: BoardTouch) -> BoardResponse needs { Math } {
 @derive(Copy) @repr(C) pub struct PlayerExposure {
     position: HealthPoint, centre: HealthPoint, velocity: HealthPoint, front: HealthPoint, right: HealthPoint
     yaw: f32, shake: f32, mass: f32, local_x: f32, vehicle: i32, over: i32
-    in_car: bool, dead: bool
+    in_car: bool, dead: bool, lite:bool=false
 }
 @repr(C) pub struct PlayerImpulse {
     launch: HealthPoint = HealthPoint { x: 0.0, y: 0.0, z: 0.0 }
     spin: HealthPoint = HealthPoint { x: 0.0, y: 0.0, z: 0.0 }
     shake: f32, damage: f32 = 0.0, hurt: bool = false, thrown: bool = false
-    glass: bool = false, bike: bool = false
+    glass_speed:HealthPoint=HealthPoint{x:0.0,y:0.0,z:0.0}, shards:i32=0
+    glass: bool = false, bike: bool = false, flinch: f32 = 0.0
 }
 
 priv fn boarding_spin(mut r: Rng, scale: f32) -> HealthPoint needs { Math } {
@@ -137,9 +138,15 @@ pub fn player_impulse(mut r: Rng, s: PlayerExposure, e: BusEvent) -> PlayerImpul
         }
         if s.in_car && jolt > 27.0 && s.local_x > 0.0 {
             a.launch = health_add(health_scale(s.front, e.mag * 0.62), health_xyz(0.0, 3.6, 0.0))
-            a.spin = health_scale(s.right, -2.5)
+            // One shoulder clears the wheel first. Split the angular impulse
+            // between pitch and roll so the palms lead the head.
+            a.spin = health_shift(health_scale(s.right,-2.95),s.front,1.48)
             a.thrown = true
             a.glass = true
+            a.glass_speed=health_scale(a.launch,0.64)
+            // The body loses vertical speed against the upper frame.
+            a.launch.y-=0.24
+            a.shards=if s.lite {32} else {72}
         }
     } else if e.kind == CROWD_PUNCH && e.who == CROWD_HERO && !s.dead {
         a.hurt = true
@@ -157,6 +164,10 @@ pub fn player_impulse(mut r: Rng, s: PlayerExposure, e: BusEvent) -> PlayerImpul
     } else if e.kind == HEAR_BLAST {
         let delta = health_sub(health_add(s.position, health_xyz(0.0, 0.8, 0.0)), p)
         let distance = walk_length(delta)
+        if !s.dead && !s.in_car {
+            a.flinch = smooth(25.0,5.0,distance)
+            a.shake = maxf(a.shake,0.65*a.flinch)
+        }
         if own {
             a.hurt = true
             a.damage = 3.0
@@ -200,8 +211,21 @@ test "player boarding vehicle ownership changes after a launch" {
             yaw: 0.0, shake: 0.0, mass: 1000.0, local_x: 1.0, vehicle: 1, over: -1, in_car: true, dead: false }
         let r = rng_seed(222)
         let crash = BusEvent { kind: HEAR_CRASH, who: 1, mag: 28.0 }
-        assert player_impulse(mut r, s, crash).glass
+        let eject=player_impulse(mut r,s,crash)
+        assert eject.glass && eject.glass_speed.y>2.0 && eject.shards==72
+        assert dyn_abs(eject.glass_speed.y-0.64*(eject.launch.y+0.24))<0.001
+        s.lite=true
+        assert player_impulse(mut r,s,crash).shards==32
         s.vehicle = -1
         assert !player_impulse(mut r, s, crash).thrown
+        s.in_car=false
+        let blast=BusEvent{kind:HEAR_BLAST,who:42,x:12.0,y:0.8,mag:1.0}
+        let near=player_impulse(mut r,s,blast)
+        assert !near.thrown && !near.hurt && near.flinch>0.6
+        blast.x=21.0
+        let far=player_impulse(mut r,s,blast)
+        assert far.flinch>0.0 && far.flinch<near.flinch
+        blast.x=25.0
+        assert player_impulse(mut r,s,blast).flinch==0.0
     }
 }

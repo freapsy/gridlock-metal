@@ -92,6 +92,9 @@ static int cabinFrame=-1;
 static inline void observeQuarryTick();
 #endif
 struct Game {
+#ifdef GAME_TEST
+  bool deferTicks=false; // isolated test maps install their own spawn before the first tick
+#endif
   GLuint plotSoil=0;
   int plotSamples=0;
   void sceneTerrain(){
@@ -142,7 +145,12 @@ struct Game {
       buildBoard(b, Kit::tBoard);
       life.boardMesh.upload(m);
     }
-    W.stream({-33, 0, -1}, {0, 0, 0}, true);
+#ifdef GAME_TEST
+    // The isolated map loads its own tiles before the first tick. Avoid
+    // allocating city collider slots that the CPU-only run never uses.
+    if (!deferTicks)
+#endif
+      W.stream({-33, 0, -1}, {0, 0, 0}, true);
     show(.75f);
     cars.init();
     show(.85f);
@@ -158,6 +166,9 @@ struct Game {
     sk8.respawn({-33, 0, -1}, 0);
     sk8.fade = 1;
     sk8.animate();
+#ifdef GAME_TEST
+    if (deferTicks) return;
+#endif
     for (int i = 0; i < 4; i++) tick(false);
     prev = cur;
     cam.snapTo(cur);
@@ -320,7 +331,7 @@ struct Game {
     }
     gDash.blips.clear();
     hero.look = norm(hero.mode == PM_BOARD ? yawDir(cam.yaw) : fps.active() ? fps.dir(mcam.yaw, mcam.pitch) : yawDir(mcam.yaw) + vec3{0, -sinf(mcam.pitch), 0});
-    fps.step(DT);
+    if (fps.step(DT)) player.dropSmgMagazine();
     viewmodel.animateCases(DT);
     stuntStep(DT);
     player.lastPose=&cur;
@@ -347,8 +358,9 @@ struct Game {
     const vec3 priorPosition=hero.p, priorVelocity=hero.v;
     const uint32_t priorPlate=police.currentCar();
     cars.step(DT);
+    player.shake=std::max(player.shake,cars.landingShake);
     life.medicStep(DT, police.aid.patient);
-    int h = life.step(DT, hero.p, hero.v, hero.mode == PM_BOARD && sk8.st == SK_BAIL);
+    int h = life.step(DT, hero.p, hero.v, hero.mode == PM_BOARD && sk8.st == SK_BAIL, player.camEye);
     flight.observe(DT,mode==PLAY && !apart());
     flight.before=priorPosition;
     flight.velocity=priorVelocity;
@@ -666,11 +678,11 @@ struct Game {
     m.clear();
     MB b(&m);
     const Snap &s = shown;
-    if(mode!=REPLAY) viewmodel.drawCases(b,v.eye);
+    if(mode!=REPLAY) viewmodel.drawCases(b,v);
     Kit::westLive(b, v.eye);
     R.ghostOn = false;
-    player.draw(b, s, v);
     viewmodel.draw(s, v, mode == PLAY && !IFone::phone.active() && !missions.talking() && !places.busy(), dt, in.down[K_AIM]);
+    player.draw(b, s, v, R.heldOn && viewmodel.stroke<1);
     if ((s.flags & SNF_BOARD) && (s.mode == PM_BOARD || (len(s.boardP - v.eye) > .62f && len(v.eye - s.sk.j[J_HEAD]) > .42f)))
       R.inst(&life.boardMesh, mTrans(s.boardP) * mQuat(s.boardQ));
     life.draw(b, s, v);
@@ -695,7 +707,7 @@ struct Game {
       return;
     }
     View wet = v;
-    if (overlay && mode==PLAY && pitInfantry() && fps.scoped() && player.aimW>.72f)
+    if (overlay && mode==PLAY && fps.scoped() && player.aimW>.72f)
       wet.optic=bloodCall<grid_quarry_optics>(player.aimW,fps.power);
     wet.under = v.eye.y - waterY(v.eye.x, v.eye.z);
     for (vec4 &q : R.wiper) q = {};

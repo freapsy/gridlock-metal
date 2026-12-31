@@ -159,7 +159,7 @@ priv fn standing_ground(mut b: PedTakeBody, mut f: PedStandGround) needs { Math,
     b.hand[0].y = shift.fma(0.85,b.hand[0].y)
     b.hand[1].y = shift.fma(0.85,b.hand[1].y)
     let slope = f.grounded && f.slope.y < 0.72
-    let armed = f.weapon != 0 && f.aim < 0.5
+    let armed = f.weapon != 0 && f.weapon < SMG && f.aim < 0.5
     if !slope && !armed { return }
     let front = ped_heading(f.yaw)
     let up = DynamicsVec {x:0.0,y:1.0,z:0.0}
@@ -172,12 +172,7 @@ priv fn standing_ground(mut b: PedTakeBody, mut f: PedStandGround) needs { Math,
         }
     }
     if !armed { return }
-    if f.weapon >= SMG {
-        let h = pose_offset(pose_offset(pose_offset(b.pelvis,front,0.24),up,0.16),right,0.08)
-        let other = pose_offset(pose_offset(pose_offset(h,front,0.16),right,-0.16),up,0.05)
-        aim_reach(mut b,0,other,pose_axes(up,-1.0,right,-1.0),dyn_mul(up,0.11),1.0)
-        aim_reach(mut b,1,h,pose_axes(up,-1.0,right,1.0),dyn_mul(right,-0.112),1.0)
-    } else if contact_length(b.palm[1]) < 0.1 {
+    if contact_length(b.palm[1]) < 0.1 {
         let tilt = if f.weapon == 1 { -0.35f32 } else { -0.9f32 }
         standing_grip(mut b,1,contact_unit(pose_offset(front,up,tilt)))
     }

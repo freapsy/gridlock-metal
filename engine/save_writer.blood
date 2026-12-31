@@ -153,6 +153,7 @@ pub fn write_progress(s: Progress, mut dst: [u8]) -> i64 needs { Decimal } {
     integer(mut out, "weather", s.weather.to_i64())
     integer(mut out, "season", s.season.to_i64())
     integer(mut out, "leaves", s.leaves.to_i64())
+    flag(mut out, "cinematic_hud", s.cinematic)
     integer(mut out, "hud_hc", s.hud_hc.to_i64())
     integer(mut out, "graphics", s.graphics.to_i64())
     integer(mut out, "slow_motion", s.slow_motion.to_i64())
@@ -186,5 +187,14 @@ test "writer rejects oversized lists" {
         assert write_progress(Progress { ride_count: 33 }, mut tiny) == 0
         assert write_progress(Progress { skated_count: 201 }, mut tiny) == 0
         assert tiny[0] == 111 && tiny[1] == 111
+    }
+}
+
+test "cinematic HUD survives a full save and load" {
+    provide { Decimal, Numeric } {
+        let data = [0u8; 4096]
+        let n = write_progress(Progress { cinematic: true }, mut data)
+        let s = Progress {}
+        assert n > 0 && progress(data[..n.to_u64()], mut s) && s.cinematic
     }
 }

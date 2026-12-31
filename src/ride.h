@@ -201,7 +201,7 @@ struct TestRide {
         mcam.yaw=q.yaw; mcam.pitch=q.pitch;
         d[K_6]=q.rifle; d[K_CAM]=q.zoom; d[K_HORN]=q.range; d[K_AIM]=q.aim; d[K_FIRE]=q.shoot;
         if(fps.scoped() && player.aimW>.72f) scanLevels|=1<<fps.glass;
-        if(war.dial.zero>0) scanDial=1;
+        if(fps.dial.zero>0) scanDial=1;
       }
       else if(east && stage==1) {
         climbed=std::max(climbed,hero.p.y-PIT_Y);
@@ -273,7 +273,7 @@ struct TestRide {
       }
       if(++worldFrame==105) {
         shot("menu.ppm");
-        choose(19);
+        for (auto item:front.items()) if (item.second==19) abort();
       }
       if(worldFrame==119) choose(18);
       if(worldFrame==195) {

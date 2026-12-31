@@ -294,6 +294,7 @@ struct Vehicle {  // PARKED and RAIL cars turn into SIM ones when something hits
   float lean = 0;  // spin: wheel angle in radians; susp: 0 hanging .. 1 bottomed out
   float health = 1, fuel = 1, burn = 0, hitT = 9;
   uint32_t broken = 0, loose = 0, stars = 0;  // stars: up to three places where the windscreen was struck, ten bits each
+  float noseLoad=0, noseAt=-9;
   float bodyT = -9;  // when somebody last struck it
   int lights = 0;
   bool engine = false, siren = false, wrecked = false, locked = false, stolen = false, mission = false;  // broken: bit per VehPart gone; loose: hanging on
@@ -342,6 +343,7 @@ struct VehS {
   vec3 col;
   float steer = 0, spinF = 0, spinR = 0, susp[4] = {}, lean = 0, rpm = 0, burn = 0, slide = 0, door = 0,
         ex[10] = {};  // burn: 0 clean .. 1 burnt out (flames show while VL_FIRE is lit); slide: tyres sliding, 0..1
+  float wreckAge = -1;  // seconds since detonation, independent of engine fire
   float thr = 0;
   int8_t gear = 0;
   uint8_t ejected = 0;
@@ -7448,7 +7450,7 @@ struct CarArt {
   };  // whole and glass: everything in one piece, for cars that are still in one piece
   struct Husk {
     GpuMesh body, guts, wheel[2], part[VP_N];
-  } husk[VK_N];  // burnt out: bare, rusting metal and ash
+  } husk[VK_N];  // burnt out: char, exposed steel and ash
   Lod lod[VK_N][2];
   GpuMesh whip[VK_N];
   vec3 whipAt[VK_N];
@@ -7772,16 +7774,15 @@ struct CarArt {
   }
   static Mesh burnt(Mesh a) {
     for (auto &v : a.v) {
-      vec3 q = v.p * 2.3f;
-      float f = sat(.5f + .5f * sinf(q.x * 1.7f + sinf(q.y * 3.1f + q.z)) * sinf(q.z * 2.3f + q.y * 1.3f));
-      vec3 c = lerp(vec3{.045f, .040f, .038f}, v.m[0] == M_CARPAINT ? vec3{.27f, .16f, .10f} : vec3{.10f, .085f, .075f}, f * f);
-      v.c[0] = MB::b8(c.x);
-      v.c[1] = MB::b8(c.y);
-      v.c[2] = MB::b8(c.z);
-      const bool steel = v.m[0] == M_CARPAINT;
-      v.m[0] = steel ? M_METAL : M_PLAIN;
-      v.m[1] = MB::b8(.92f);
-      v.m[2] = 0, v.m[3] = steel ? 251 : 0;  // 251: burnt steel, see the shader
+      // Retain original panel colours. Fixed accent paint bypasses the
+      // instance dye just as on the undamaged car.
+      const bool steel=v.m[0]==M_CARPAINT;
+      const bool fixed=steel && v.m[3]>=128;
+      if(!steel) for(int j=0;j<3;j++) v.c[j]=uint8_t(28+v.c[j]/12);
+      v.m[0]=steel ? M_METAL : M_PLAIN;
+      v.m[1]=MB::b8(.92f);
+      v.m[2]=0;
+      v.m[3]=steel ? (fixed ? 250 : 251) : 0;
     }
     return a;
   }
@@ -7888,6 +7889,7 @@ static Skel driverSkel(const VehS &o) {
 struct Snap;
 struct Garage {
   Vehicle v[VEH_MAX];
+  float landingShake = 0;
   Rng r{808};
   uint32_t gens = 0;
   void init() {
@@ -7941,7 +7943,7 @@ struct Garage {
   void write(Snap &s) const;
   void solve(float dt);
   void people(float dt);
-  void explode(int i, int by = -1);
+  void explode(int i, int by = -1, bool propelled = false);
   void hurt(int i, vec3 p, vec3 dir, float amount, int by = -1);
   void draw(const Snap &s, const View &v);  // below, once Snap is known
 };
@@ -7985,6 +7987,7 @@ struct NpcS {
   float petYaw = 0, petPh = 0;
   float foot[2] = {}, lift[2] = {};  // see Footing
   int16_t item = 0;
+  float raise = 1;
   gridlock_BalanceCue balance{};
 };  // id: which person (stable while they exist), -1 empty. pose: PoseKind, a and b its parameters. look: index into gWardrobe. hold, kit: what the hands do
     // and carry (HD_ and KT_ in 50c_hands.inc). pet: the dog on the leash
@@ -8027,7 +8030,7 @@ enum PoseKind {
   PK_FALLEN,
   PK_ENTER
 };  // NpcS::pose. RAGDOLL: a = index into Snap::rag
-constexpr int ITEM_FLASH = 16, ITEM_LEFT = 32;
+constexpr int ITEM_FLASH = 16, ITEM_LEFT = 32, ITEM_EMPTY_TUBE = 64;
 // Boats, helicopters and aeroplanes (craft.h). p: centre of gravity; rotor: 0..1 of full speed; spin: angle of the blades; pitch, roll, yaw: the controls.
 enum CraftKind { CK_JETSKI, CK_BOAT, CK_HELI, CK_PLANE, CK_JET, CK_N };  // from CK_PLANE on: wings
 enum { CF_ON = 1, CF_WRECK = 2, CF_WET = 4, CF_SMOKE = 8, CF_COP = 16 };
@@ -8047,7 +8050,12 @@ struct Snap {
   vec3 pos, vel, up{0, 1, 0};
   float heading = 0, shake = 0;
   gridlock_BalanceCue playerHit{};
+  gridlock_FallPrint landing{};
+  float fabricDust=0;
   int flags = 0, mode = PM_BOARD, veh = -1, item = 0;
+  bool supportGrip = false, smgDry = false;
+  float smgLoad = 0;
+  vec3 longAxis{};  // rigid grip orientation, separate from the sight weight
   vec3 aim;  // item holds Weapon in low bits plus ITEM_FLASH / ITEM_LEFT. aim is weighted by raise on foot.
   NpcS npc[NPC_ALL];
   BirdS bird[BIRD_N];
@@ -8060,6 +8068,19 @@ struct Snap {
   int ride = -1;  // which of them he sits in
 };
 static float lerpAng(float a, float b, float t) { return a + wrapPi(b - a) * t; }
+static void mixLongGun(Snap &o, const Snap &a, const Snap &b, const Snap &n, float t) {
+  o.supportGrip = n.supportGrip;
+  o.smgDry = n.smgDry;
+  o.smgLoad = a.smgLoad>0 && b.smgLoad>0 ? lerp(a.smgLoad,b.smgLoad,t) : n.smgLoad;
+  o.longAxis = n.longAxis;
+  if (n.mode != PM_FOOT || len(n.longAxis) < .5f) return;
+  const bool same = (a.item & 15) == (b.item & 15) && a.mode == b.mode;
+  const auto dir = __builtin_bit_cast(gridlock_DynamicsVec,same ? lerp(a.longAxis,b.longAxis,t) : n.longAxis);
+  auto body = __builtin_bit_cast(gridlock_PedSkeleton,o.sk);
+  const auto axis = bloodCall<grid_long_interpolate>(&body,n.item & 15,&dir,n.supportGrip);
+  o.sk = __builtin_bit_cast(Skel,body);
+  o.longAxis = __builtin_bit_cast(vec3,axis);
+}
 static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
   const Snap &n = t < .5f ? a : b;
   float jump = len(a.pos - b.pos) > 6 ? 1.f : t;
@@ -8074,12 +8095,15 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
   o.heading = lerpAng(a.heading, b.heading, t);
   o.shake = lerp(a.shake, b.shake, t);
   o.playerHit = b.playerHit;
+  o.landing=b.landing;
+  o.fabricDust=lerp(a.fabricDust,b.fabricDust,t);
   o.flags = n.flags;
   o.delivery = n.delivery;
   o.mode = n.mode;
   o.veh = n.veh;
   o.item = n.item;
   o.aim = lerp(a.aim, b.aim, t);
+  mixLongGun(o,a,b,n,jump);
   for (int i = 0; i < NPC_ALL; i++) {
     const NpcS &x = a.npc[i], &y = b.npc[i];
     NpcS &z = o.npc[i];
@@ -8096,9 +8120,11 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
       z.talk = lerp(x.talk, y.talk, k);
       z.clap = lerp(x.clap, y.clap, k);
       z.gaze = lerp(x.gaze, y.gaze, k), z.push = lerp(x.push, y.push, k), z.bank = lerp(x.bank, y.bank, k);
-      z.a = lerp(x.a, y.a, k);
-      z.b = lerp(x.b, y.b, k);
-      if (x.pose != y.pose && pitInfantry()) z.a = y.a, z.b = y.b;  // an angle and the number of a ragdoll do not mix: the man was gone for a frame
+      z.raise = lerp(x.raise,y.raise,k);
+      if ((x.a != y.a || x.b != y.b) && !bloodCall<grid_ped_pose_discrete>(x.pose,y.pose,pitInfantry())) {
+        z.a = lerp(x.a, y.a, k);
+        z.b = lerp(x.b, y.b, k);
+      }
       z.pet = lerp(x.pet, y.pet, k);
       z.petYaw = lerpAng(x.petYaw, y.petYaw, k);
       z.petPh = lerp(x.petPh, y.petPh, k);
@@ -8129,6 +8155,7 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
     for (int k = 0; k < 10; k++) z.ex[k] = lerp(x.ex[k], y.ex[k], t);
     z.rpm = lerp(x.rpm, y.rpm, t);
     z.burn = lerp(x.burn, y.burn, t);
+    if(x.wreckAge>=0 && y.wreckAge>=0) z.wreckAge=lerp(x.wreckAge,y.wreckAge,t);
   }
   for (int i = 0; i < DEB_N; i++) {
     const DebS &x = a.deb[i], &y = b.deb[i];
@@ -8220,7 +8247,11 @@ struct Particle {
 };
 static bool onCar(int car, int model, vec3 &a, vec3 &b, vec3 &sa, vec3 &sb);  // from the car's frame to the world
 struct Fx {
-  enum { DROP, VAPOUR, SPARK, LEAF, JET, SHEET, FLAME, MARK, SHADE, CRUMBS, BLOOD, STAIN };  // matches the particle shader
+  enum { DROP, VAPOUR, SPARK, LEAF, JET, SHEET, FLAME, MARK, SHADE, CRUMBS, BLOOD, STAIN, FUME, CORE, WAVE, GLASS_BIT, TRIM_BIT };  // matches the particle shader
+  // Phase ranges are local to each kind and carry six units of noise seed.
+  // FLAME 8 = wreck vent, 16 = muzzle flash. FUME 8 = mist, 16/24 =
+  // soot column/cap, 32 = rocket trail. SPARK 8 = ballistic, VAPOUR 8 = tyre, negative = wound mist.
+  static constexpr float MUZZLE_PHASE=16.f;
   std::vector<Particle> ps;
   Rng r{321};
   // Channels 0..15 retain the original timing. High winter density computes
@@ -8235,12 +8266,12 @@ struct Fx {
   };
   std::vector<Quad> qs;
   std::vector<std::pair<float, int>> ord;
-  void add(vec3 p, vec3 v, float life, float s0, float s1, vec3 c, float a, int kind, float grav, float drag = 0) {
-    if (ps.size() < 5200) ps.push_back({p, v, life, life, s0, s1, c, a, kind, grav, drag, r.r(0, 6)});
+  void add(vec3 p, vec3 v, float life, float s0, float s1, vec3 c, float a, int kind, float grav, float drag = 0, float phaseBase = 0) {
+    if (ps.size() < 5200) ps.push_back({p, v, life, life, s0, s1, c, a, kind, grav, drag, phaseBase+r.r(0, 6)});
   }
-  void spray(vec3 p, vec3 dir, int n, float sp, vec3 c, float a, float s, int kind, float grav, float life) {
+  void spray(vec3 p, vec3 dir, int n, float sp, vec3 c, float a, float s, int kind, float grav, float life, float phaseBase=0) {
     for (int i = 0; i < n; i++)
-      add(p + r.dir() * .05f, dir + r.dir() * sp * r.r(.3f, 1), life * r.r(.5f, 1), s * r.r(.6f, 1.2f), s * 1.8f, c, a, kind, grav, .8f);
+      add(p + r.dir() * .05f, dir + r.dir() * sp * r.r(.3f, 1), life * r.r(.5f, 1), s * r.r(.6f, 1.2f), s * (kind==TRIM_BIT ? .85f : 1.8f), c, a, kind, grav, .8f, phaseBase);
   }
   void ripple(float x, float z) {
     R.rip[ripI & 7] = {x, z, 0, 1};
@@ -8249,7 +8280,7 @@ struct Fx {
 
   // ---- effects other systems ask for ----
   // Each request goes into a log with its moment and its own random seed, so that the cinematic replay shows the same sparks again.
-  enum Ask { A_BURST, A_SMOKE, A_FIRE, A_SPARKS, A_SHARDS, A_SPLASH, A_BOOM, A_FLASH, A_TYRE, A_DUST, A_EXHAUST, A_WAKE };
+  enum Ask { A_BURST, A_SMOKE, A_FIRE, A_SPARKS, A_SHARDS, A_SPLASH, A_BOOM, A_FLASH, A_TYRE, A_DUST, A_EXHAUST, A_WAKE, A_PUFF, A_WOUND };
   struct Call {
     float t;
     int what, n, kind;
@@ -8260,6 +8291,7 @@ struct Fx {
   static const int LOG = 16384;
   std::vector<Call> log;
   long asked = 0;
+  uint32_t mainSeed=0, puffSeed=0;
   float live = -1, shown = -1, at = 0;
   bool past = false;
   std::vector<Particle> kept;  // live: newest moment simulated; at: the moment being simulated; past: a replay is running and the live particles are kept aside
@@ -8272,17 +8304,23 @@ struct Fx {
   void ask(Ask what, vec3 a, vec3 b, float x = 0, float y = 0, float z = 0, int n = 0, vec3 c = {0, 0, 0}, float w = 0, float u = 0, int kind = 0) {
     if (past) return;
     if (log.empty()) log.resize(LOG);
-    Call q{gTime, what, n, kind, (uint32_t)asked * 7919u + 17u, a, b, c, x, y, z, w, u};
+    // Secondary steam and landing dust must not reseed subsequent fire,
+    // fragments or muzzle flashes. The replay stores both seeds verbatim.
+    const uint32_t seed=what==A_PUFF ? puffSeed++*7919u+1031u : mainSeed++*7919u+17u;
+    Call q{gTime, what, n, kind, seed, a, b, c, x, y, z, w, u};
     log[asked++ % LOG] = q;
     run(q);
   }
   void burst(vec3 p, vec3 dir, int n, float sp, vec3 c, float a, float s, int kind, float grav, float life) {
     ask(A_BURST, p, dir, sp, a, s, n, c, life, grav, kind);
   }
-  void smoke(vec3 p, vec3 v, float size, float dark, float life) { ask(A_SMOKE, p, v, size, dark, life); }  // one puff. dark: 0 steam .. 1 burning oil
-  void fire(vec3 p, vec3 v, float size, float life) { ask(A_FIRE, p, v, size, life); }                      // one tongue of flame
+  void puff(vec3 p,vec3 dir,int n,float spread,vec3 tint,float alpha,float size,float gravity,float life,int kind=VAPOUR) {
+    ask(A_PUFF,p,dir,spread,alpha,size,n,tint,life,gravity,kind);
+  }
+  void smoke(vec3 p, vec3 v, float size, float dark, float life, bool coolant=false) { ask(A_SMOKE, p, v, size, dark, life, coolant); }  // one puff. dark: 0 steam .. 1 burning oil
+  void fire(vec3 p, vec3 v, float size, float life, float radiance=1, bool wreck=false) { ask(A_FIRE, p, v, size, life, radiance, wreck); }                      // one tongue of flame
   void sparks(vec3 p, vec3 v, int n) { ask(A_SPARKS, p, v, 0, 0, 0, n); }
-  void shards(vec3 p, vec3 v, int n) { ask(A_SHARDS, p, v, 0, 0, 0, n); }  // broken glass
+  void shards(vec3 p, vec3 v, int n, bool ejected=false) { ask(A_SHARDS, p, v, ejected, 0, 0, n); }  // broken glass
   void splash(vec3 p, float power, vec3 v = {0, 0, 0}) {
     ask(A_SPLASH, p, v, power);
     for (int i = 0; i < (int)(7 * power); i++) foam(p + vec3{r.r(-1, 1), 0, r.r(-1, 1)} * (.4f + .8f * power), r.r(.3f, .7f) * (.5f + .5f * power), .30f);
@@ -8293,11 +8331,11 @@ struct Fx {
     return lerp(lerp(1.75f, 1.15f, dusk), .62f, n);
   }
   void later(float secs) { if (!ps.empty()) ps.back().life += secs; }  // the newest particle appears only then (life above max: not there yet)
-  void explode(vec3 p, float power) {
-    ask(A_BOOM, p, {0, 0, 0}, power,0,0,pitInfantry());
+  void explode(vec3 p, float power, bool fuel=false) {
+    ask(A_BOOM, p, {0, 0, 0}, power,float(gSmallBlock.load()),gEnv.wet,pitInfantry(),{},0,0,fuel);
     mark(p, {0, 0, 0}, 0, .9f, SF_ASPHALT, 2.4f * power);
   }
-  void flash(vec3 p, vec3 d) { ask(A_FLASH, p, d); }  // gun muzzle
+  void flash(vec3 p, vec3 d, bool smg=false) { ask(A_FLASH,p,d,smg); }  // gun muzzle
   void tyre(vec3 p, vec3 v, float k, int surf) {
     ask(A_TYRE, p, v, k, surf == SF_GRASS || surf == SF_DIRT ? 1 : 0);
   }  // smoke off a sliding tyre, or dirt thrown up
@@ -8387,12 +8425,7 @@ struct Fx {
   }
   void wound(vec3 p, vec3 dir, bool falling) {
     if (!bloodOn || past) return;
-    const vec3 red{.150f,.0035f,.0045f}, dark{.075f,.0020f,.0028f};
-    burst(p-dir*.045f,dir*(-.83f)+vec3{0,.4f,0},16,1.35f,red,.97f,.0065f,BLOOD,9.8f,1.25f);
-    burst(p,dir*1.72f+vec3{0,.42f,0},falling?24:14,1.86f,dark,.98f,.0055f,BLOOD,9.8f,1.55f);
-    burst(p-dir*.07f,dir*(-.44f),5,.84f,red,.53f,.084f,VAPOUR,1.3f,.23f);
-    burst(p+dir*.16f,dir*3.4f+vec3{0,.25f,0},7,.75f,red,.42f,.060f,VAPOUR,.9f,.34f);   // the cloud behind him
-    burst(p+dir*.14f,dir*4.2f+vec3{0,.7f,0},18,1.5f,red,.98f,.0035f,BLOOD,9.8f,.9f);     // and fine drops thrown far
+    ask(A_WOUND,p,dir,falling,0,0,R.lite?19:31);
   }
   void geyser(vec3 p) {
     spout.push_back({p, gTime});
@@ -8404,22 +8437,23 @@ struct Fx {
     vec3 p = q.a, v = q.b;
     float k = q.x;
     switch (q.what) {
+      case A_PUFF:
       case A_BURST:
-        spray(p, v, q.n, q.x, q.c, q.y, q.z, q.kind, q.u, q.w);
+        spray(p, v, q.n, q.x, q.c, q.y, q.z, q.kind, q.u, q.w, q.what==A_PUFF && q.kind==FUME ? 8.f : 0.f);
         break;
       case A_SMOKE: {
         if (q.y > 1) {  // burning oil and rubber: black, thick, and it climbs above the roofs
           const float g = r.r(.014f, .040f);
-          add(p, v, q.z, q.x * .30f, q.x * 1.9f, {g * 1.30f, g, g * .98f}, .92f, VAPOUR, -1.5f, .38f);
+          add(p, v, q.z, q.x * .43f, q.x * 1.46f, {g * 1.12f, g, g * .91f}, .83f, FUME, -1.45f, .55f, 16.f);
           break;
         }
-        float g = 1 - q.y * .93f;
-        add(p, v, q.z, q.x * .34f, q.x, vec3{g, g * .985f, g * .96f}, lerp(.26f, .60f, q.y), VAPOUR, -.35f, .75f);
+        float g = .68f * (1 - q.y) * (1 - q.y) + .054f;
+        add(p, v, q.z, q.x * .34f, q.x, vec3{g, g * .985f, g * .96f}, lerp(.21f, .58f, q.y), FUME, -.35f, .75f, q.n ? 8.f : 0.f);
         break;
       }
       case A_FIRE:
-        add(p, v, q.y, q.x * .7f, q.x * .28f, {1, .62f, .22f}, .9f, FLAME, -2.2f, .9f);
-        shine(p + vec3{0, .3f, 0}, vec3{3.4f, 1.5f, .45f} * (std::min(1.6f, q.x + .3f) * lerp(1.f, blaze(), .5f)), 5 + 5 * q.x, .22f);
+        add(p, v, q.y, q.x * .7f, q.x * .28f, {1, .62f, .22f}, .9f, FLAME, -2.2f, .9f, q.n ? 8.f : 0.f);
+        shine(p + vec3{0, .3f, 0}, vec3{3.4f, 1.5f, .45f} * (q.z * std::min(1.6f, q.x + .3f) * lerp(1.f, blaze(), .5f)), 5 + 5 * q.x, .22f);
         break;
       case A_SPARKS: {
         float l = len(v);
@@ -8428,11 +8462,18 @@ struct Fx {
               r.r(.003f, .007f), .002f, {9, 5.2f, 2}, 1, SPARK, 9, .7f);
         break;
       }
-      case A_SHARDS:
-        for (int i = 0; i < q.n; i++)
-          add(p + r.dir() * r.r(0, .25f), v * r.r(.3f, .8f) + r.dir() * r.r(.5f, 3.4f) + vec3{0, r.r(0, 1.6f), 0}, r.r(.7f, 1.6f), r.r(.006f, .017f),
-              r.r(.006f, .014f), {.74f, .92f, .95f}, .92f, DROP, 9.8f, .25f);
+      case A_WOUND:
+      case A_SHARDS: {
+        static_assert(GLASS_BIT==15 && TRIM_BIT==16);
+        const size_t base=ps.size();
+        if (base>=5200 || q.n<=0) break;
+        ps.resize(std::min<size_t>(5200,base+q.n));
+        const gridlock_DynamicsVec at{p.x,p.y,p.z}, velocity{v.x,v.y,v.z};
+        auto *out=reinterpret_cast<gridlock_FxParticle *>(ps.data()+base);
+        if(q.what==A_WOUND) bloodCall<grid_fx_wound>(out,ps.size()-base,q.seed,&at,&velocity,q.x>0);
+        else bloodCall<grid_fx_glass>(out,ps.size()-base,q.seed,&at,&velocity,q.x>0);
         break;
+      }
       case A_SPLASH: {  // a crown of heavy drops, a column behind it, and mist
         const vec3 w{.88f, .94f, 1};
         float u = sqrtf(k);
@@ -8451,60 +8492,43 @@ struct Fx {
         break;
       }
       case A_BOOM: {
-        if (q.n) {
-          gridlock_QuarryPlume plume[128];
-          const auto count=bloodCall<grid_quarry_plume>(q.seed,k,plume,std::size(plume));
-          for(size_t i=0;i<count;++i) {
-            const auto &a=plume[i];
-            const vec3 at=p+vec3{a.x,a.y,a.z}, col{a.r,a.g,a.b};
-            if(a.kind==3) {shine(at,col*blaze(),a.size,a.life); continue;}
-            add(at,{a.vx,a.vy,a.vz},a.life,a.size,a.end,col,a.alpha,a.kind==1?FLAME:a.kind==2?DROP:VAPOUR,a.gravity,a.drag);
-            if(a.delay>0) later(a.delay);
+        gridlock_QuarryPlume plume[161];
+        const size_t budget = q.n ? 105 : R.lite ? 72 : R.grade == 1 ? 93 : R.grade == 2 ? 125 : std::size(plume);
+        const float floorY = q.n ? p.y : W.ground(p.x,p.z,p.y+.25f).y;
+        const auto count=bloodCall<grid_world_plume>(q.seed,k,q.n!=0,q.y!=0,q.z,q.kind!=0,plume,budget);
+        for(size_t i=0;i<count;++i) {
+          const auto &a=plume[i];
+          vec3 at=p+vec3{a.x,a.y,a.z}, col{a.r,a.g,a.b};
+          if(a.kind==3) {shine(at,col*blaze(),a.size,a.life); continue;}
+          if (a.kind==6 || a.kind==7) {
+            if (p.y-floorY > 3.f || floorY < waterY(p.x,p.z)) continue;
+            at.y=floorY+.048f+a.y;
           }
-          break;
+          const int kind = a.kind==1 ? FLAME : a.kind==2 ? DROP : a.kind==4 ? SPARK :
+                           a.kind==5 ? CORE : a.kind==6 ? WAVE : q.n ? VAPOUR : FUME;
+          const size_t before=ps.size();
+          add(at,{a.vx,a.vy,a.vz},a.life,a.size,a.end,col,a.alpha,kind,a.gravity,a.drag,a.phase);
+          if(a.delay>0 && ps.size()>before) later(a.delay);
         }
-        for (int i = 0; i < 54; i++) {
-          vec3 d = r.dir();
-          d.y = fabsf(d.y) * .8f + .1f;
-          add(p + vec3{0, .5f * k, 0} + d * .4f, d * ((i & 1 ? r.r(5, 11) : r.r(.2f, 5)) * k), r.r(.35f, 1.05f), r.r(.6f, 1.2f) * k, r.r(1.2f, 2.4f) * k, {1, r.r(.5f, .72f), r.r(.16f, .34f)}, 1, FLAME, -2,
-              2.6f);
-        }
-        for (int i = 0; i < 64; i++) {
-          vec3 d = r.dir();
-          d.y = fabsf(d.y);
-          float g = r.r(.018f, .070f);
-          add(p + d * .7f, d * (r.r(1, 4.6f) * k) + vec3{0, r.r(1.5f, 5.5f), 0}, r.r(2.2f, 6.0f), 1.0f * k, r.r(2.2f, 3.8f) * k, {g * 1.30f, g, g * .98f}, 1,
-              VAPOUR, -.7f, 1.3f);
-          later(.25f + .006f * i);  // the oil smoke rolls out of the fireball
-        }
-        for (int i = 0; i < 22; i++) {  // the first black puffs swallow the flames
-          vec3 d = r.dir();
-          d.y = fabsf(d.y);
-          const float g = r.r(.012f, .035f);
-          add(p + vec3{0, .8f * k, 0} + d * (1.3f * k), d * (r.r(1, 3) * k) + vec3{0, r.r(2, 4.5f), 0}, r.r(1.0f, 1.9f), 1.1f * k, r.r(2.0f, 3.0f) * k, {g, g, g}, 1, VAPOUR, -.9f, 1.4f);
-          later(.25f + .01f * i);
-        }
-        for (int i = 0; i < 30; i++) {
-          float a = r.r(0, TAU);
-          add({p.x + cosf(a), p.y - .5f, p.z + sinf(a)}, {cosf(a) * r.r(5, 12) * k, r.r(.2f, 1.2f), sinf(a) * r.r(5, 12) * k}, r.r(.8f, 1.9f), .5f,
-              r.r(1.4f, 2.6f), {.60f, .56f, .50f}, .30f, VAPOUR, -.1f, 2.4f);
-        }
-        for (int i = 0; i < 130; i++) {
-          vec3 d = r.dir();
-          d.y = fabsf(d.y);
-          add(p, d * r.r(4, 19) * k, r.r(.4f, 1.7f), r.r(.006f, .016f), .003f, {9, 4.6f, 1.6f}, 1, SPARK, 9, .5f);
-        }
-        const float sun = blaze();
-        shine(p + vec3{0, 1.6f, 0}, vec3{13, 6.2f, 2.2f} * (k * sun), 32 * k, .7f);
-        shine(p + vec3{0, 3.6f, 0}, vec3{31, 25, 17} * (k * sun), 42 * k, .07f);  // the flash: for a blink everything is white
-        for (int i = 0; i < 3; i++) add(p + vec3{0, .5f + .3f * i, 0}, {}, .07f, 2.4f * k, 3.6f * k, vec3{1.6f, 1.45f, 1.2f} * sun, 1, FLAME, 0);
         break;
       }
       case A_FLASH:
-        add(p + v * .036f, v * 1.1f, .046f, .042f, .081f, {1, .82f, .54f}, 1, FLAME, 0);
-        add(p + v * .105f, v * 2.7f, .038f, .046f, .066f, {1, .57f, .22f}, .92f, FLAME, 0);
+        if (q.x>0) {
+          auto axis=__builtin_bit_cast(gridlock_DynamicsVec,v);
+          const auto pulse=bloodCall<grid_muzzle_pulse>(&axis,q.seed,gEnv.night());
+          const vec3 tip=__builtin_bit_cast(vec3,pulse.tip), side=__builtin_bit_cast(vec3,pulse.flare);
+          const auto drift=__builtin_bit_cast(vec3,pulse.drift);
+          add(p+v*.035f,v*.52f,.049f,.073f,.044f,{1,.94f,.74f},1,FLAME,0,0,MUZZLE_PHASE);
+          add(p+tip,tip*6,.038f,pulse.width,.023f,{1,.56f,.17f},1,FLAME,0,0,MUZZLE_PHASE);
+          if(!R.lite) add(p+side,side*4,.032f,.037f,.014f,{1,.72f,.28f},1,FLAME,0,0,MUZZLE_PHASE);
+          add(p+v*.05f,drift+vec3{0,.36f,0},pulse.smoke,.019f,.098f,{.73f,.72f,.69f},.31f,VAPOUR,-.31f,1);
+          shine(p-v*.085f,vec3{8,4.4f,1.55f}*pulse.light,2.1f,.057f);
+          break;
+        }
+        add(p + v * .036f, v * 1.1f, .046f, .042f, .081f, {1, .82f, .54f}, 1, FLAME, 0, 0, MUZZLE_PHASE);
+        add(p + v * .105f, v * 2.7f, .038f, .046f, .066f, {1, .57f, .22f}, .92f, FLAME, 0, 0, MUZZLE_PHASE);
         add(p + v * .065f, v * .75f + vec3{0, .38f, 0}, .58f, .025f, .21f, {.78f, .77f, .75f}, .19f, VAPOUR, -.3f, 2);
-        shine(p + v * .10f, vec3{15, 9.9f, 4.5f} * (pitInfantry() ? bloodCall<grid_quarry_flash>(gEnv.night()) : 1.f), 13, .06f);
+        shine(p + v * .10f, vec3{15, 9.9f, 4.5f} * bloodCall<grid_quarry_flash>(gEnv.night()), 13, .06f);
         break;
       case A_TYRE:
         if (q.y > .5f) {
@@ -8514,13 +8538,13 @@ struct Fx {
         } else if (gEnv.wet > .3f) {  // wet rubber does not smoke, it throws up a little water
           add(p + vec3{0, .06f, 0}, v + vec3{r.r(-.9f, .9f), r.r(.3f, 1.1f), r.r(-.9f, .9f)}, r.r(.3f, .7f), .07f, r.r(.25f, .6f), {.70f, .72f, .75f}, .05f + .07f * k, VAPOUR, 1.2f, 2.0f);
         } else
-          add(p + vec3{0, .10f, 0}, v + vec3{r.r(-.6f, .6f), r.r(.25f, .9f), r.r(-.6f, .6f)}, r.r(.8f, 1.9f), .20f, r.r(.9f, 1.8f), {.86f, .87f, .89f},
-              .10f + .20f * k, VAPOUR, -.22f, 1.5f);
+          add(p + vec3{0, .10f, 0}, v + vec3{r.r(-.6f, .6f), r.r(.25f, .9f), r.r(-.6f, .6f)}, r.r(.8f, 1.9f), .17f, r.r(.76f, 1.52f), {.86f, .86f, .86f},
+              .065f + .125f * k, VAPOUR, -.22f, 1.5f, 8.f);
         break;
       case A_DUST:
         for (int i = 0; i < 5 + (int)(16 * k); i++)
           add(p + r.dir() * .3f, v + r.dir() * r.r(.4f, 2.4f) + vec3{0, .5f, 0}, r.r(.6f, 1.6f), .16f, r.r(.5f, 1.3f), {.66f, .62f, .56f}, .14f + .12f * k,
-              VAPOUR, 0, 2.2f);
+              FUME, 0, 2.2f, 8.f);
         break;
       case A_EXHAUST:
         add(p, v + r.dir() * (.2f + .35f * k), r.r(.5f, 1.1f), .05f, .25f + .55f * k, {.50f, .50f, .53f}, .040f - .010f * k, VAPOUR, -.35f, 1.4f);
@@ -8540,17 +8564,21 @@ struct Fx {
   }
   void shine(vec3 p, vec3 c, float rad, float life) {
     for (Glow &g : glow)
-      if (len(g.p - p) < 1.6f && g.r <= rad * 1.6f) {
+      if (len(g.p - p) < 1.6f && g.r <= rad * 1.6f && (g.r>15)==(rad>15)) {
         g = {lerp(g.p, p, .2f), lerp(g.c, c, .3f), std::max(g.r, rad), 0, life};
         return;
       }
     if (glow.size() < glowLimit) glow.push_back({p, c, rad, 0, life});
+    else if (rad>15) {
+      auto small=std::min_element(glow.begin(),glow.end(),[](const Glow &a,const Glow &b){return a.r<b.r;});
+      if (small->r<rad) *small={p,c,rad,0,life};
+    }
   }
 
   // ---- marks on the ground: tyre rubber, ruts, scorched road and foam. They carry their time, so a replay of the past does not show marks made later ----
   struct Mark {
     vec3 a, b, sa, sb;
-    float ka, kb, t;
+    float ka, kb, t, sourceY=0;
     int kind;
     bool disc;
     int car = -1, model = 0;  // sticks to this car, its corners then in the car's own frame
@@ -8572,6 +8600,7 @@ struct Fx {
     m.ka = m.kb = k;
     m.t = gTime;
     m.kind = surf == SF_WATER ? 2 : surf == SF_GRASS || surf == SF_DIRT ? 1 : 0;
+    m.sourceY=a.y;
     m.disc = disc > 0;
     if (m.disc) {
       float y = m.kind == 2 ? a.y : W.ground(a.x, a.z, a.y + .3f).y + .02f;
@@ -8607,6 +8636,29 @@ struct Fx {
   void shade(vec3 c, vec3 a, vec3 b, float rim, float k) {
     if (k > .02f) shades.push_back({c, a, b, rim, k});
   }                                    // c: middle on the ground; a, b: half sizes along and across; rim: how far it fades out beyond them, metres; k: 0..1
+  // Project loose parts onto the road along their longest horizontal axis.
+  // Mesh origins can still be the centre of the donor car.
+  void fragment(const GpuMesh *mesh, const mat4 &x, quat q, vec3 eye) {
+    if (R.lite || !mesh || !mesh->n) return;
+    const vec3 c=xform(x,mesh->c);
+    const float d=len(c-eye);
+    if (d>=24 || len(mesh->h)<.10f) return;
+    const vec3 axes[]={qrot(q,{mesh->h.x,0,0}),qrot(q,{0,mesh->h.y,0}),qrot(q,{0,0,mesh->h.z})};
+    vec3 along{};
+    float height=0;
+    for (vec3 a : axes) {
+      height+=fabsf(a.y);
+      if (dot(flat(a),flat(a))>dot(along,along)) along=flat(a);
+    }
+    const float y=W.ground(c.x,c.z,c.y+.12f).y, gap=c.y-height-y;
+    if (gap>.38f || gap<-.50f || len(along)<.04f || y<waterY(c.x,c.z)) return;
+    along=norm(along);
+    const vec3 across{-along.z,0,along.x};
+    float l=0,w=0;
+    for (vec3 a : axes) { l+=fabsf(dot(along,a)); w+=fabsf(dot(across,a)); }
+    shade({c.x,y+.014f,c.z},along*(.76f*l),across*std::max(.03f,.74f*w),.085f+.12f*w,
+          .64f*smooth(24,16,d)*smooth(.38f,.01f,gap));
+  }
   void feet(const Skel &s, float d) {  // under a person: standing, in the air or lying down. d: distance to the eye
     if (d > 70) return;
     const vec3 l = s.j[J_SOL], r_ = s.j[J_SOR], m = (l + r_) * .5f, ch = s.j[J_CHEST];
@@ -8654,13 +8706,13 @@ struct Fx {
     const vec3 a = norm(projPlane(f, n)), b = cross(a, n);
     const float lie = 1 - fabsf(up.y), hx = s.half.x * (bike ? .80f : .95f), hz = bike ? lerp(.10f, .42f, lie) : lerp(s.half.z * .93f, s.half.y, lie);
     shade(c + n * .014f, a * hx, b * hz, (bike ? .40f : .55f + .25f * s.half.y) + .5f * h, (bike ? .60f : .86f) * expf(-.75f * h) * smooth(150, 100, d));
-    if (bike || d > 15 || o.burn > .8f || up.y < .8f) return;
+    if (bike || d > (R.lite ? 15 : 25) || o.burn > .8f || up.y < .8f) return;
     for (int w = 0; w < 4; w++) {  // each tyre presses its own darker patch under itself
       if (o.broken >> (VP_WHEEL_FL + w) & 1 || o.susp[w] < .02f) continue;
       const vec3 q = o.p + qrot(o.q, wheelHub(o.kind, w, o.susp[w], nullptr)) - up * axleOf(o.kind, w > 1).R;
       const float air = std::max(0.f, dot(q - c, n));
       if (air > .12f) continue;
-      shade(q - n * (dot(q - c, n) - .017f), a * (s.wheelR * .42f), b * (s.wheelW * .56f), .20f, .90f * (1 - air / .12f) * smooth(15, 11, d));
+      shade(q - n * (dot(q - c, n) - .017f), a * (s.wheelR * .42f), b * (s.wheelW * .56f), .20f, .90f * (1 - air / .12f) * smooth(R.lite ? 15 : 25, R.lite ? 11 : 18, d));
     }
   }
 
@@ -9025,9 +9077,16 @@ struct Fx {
     R.parts.clear();
     qs.clear();
     vec3 f = norm(v.at - v.eye), rt = norm(cross(f, {0, 1, 0})), up = cross(rt, f);
+    R.glassCount=0;
+    R.flashPower=0;
+    R.pressure={};
     for (const Glow &g : glow) {
       float k = 1 - g.t / g.life;
-      R.light(g.p, g.c * (k * (.85f + .15f * sinf(gTime * 31 + g.p.x))), g.r);
+      if (g.r>15 && k>R.flashPower && len(g.p-v.eye)<38) {
+        R.flashPower=k;
+        R.flashAt=g.p;
+      }
+      R.light(g.p, g.c * (k * (.85f + .15f * sinf(gTime * 31 + g.p.x))), g.r, {}, g.r>15 ? -2.f : -1.f);
     }
     for (const Shade &q : shades) {
       const vec3 e = q.c - v.eye;
@@ -9046,6 +9105,12 @@ struct Fx {
       if(stainMark && !bloodOn) continue;
       float age = gTime - m.t, last = m.kind == 2 ? 5.f : stainMark ? 80.f : 150.f;
       vec3 c = (m.a + m.b) * .5f - v.eye;
+      // Reuse the time-stamped scorch record, including during rewind.
+      // An off-screen blast can still reach a visible shop.
+      if(m.kind==3 && age>=0 && age<=last && dot(c,c)<55*55){
+        const float reach=bloodCall<grid_glass_wave>(age,(m.b.x-m.a.x)/4.8f);
+        if(reach>0) R.glassWave[(R.glassCount++)%4]={(m.a.x+m.b.x)*.5f,m.sourceY,m.a.z,reach};
+      }
       if (age < 0 || age > last || dot(c, c) > 95 * 95 || dot(c, f) < -4) continue;
       float k = std::min(1.f, 1.6f * (1 - age / last)), d = m.disc;
       static const vec3 col[4] = {{.030f, .030f, .034f}, {.15f, .11f, .07f}, {.9f, .95f, 1}, {.022f, .020f, .018f}};
@@ -9079,13 +9144,56 @@ struct Fx {
     }
     qs.clear();
     streams(v, f);
+    int glintBudget=0;
     for (const Particle &p : ps) {
+      if (!bloodOn && (p.kind==BLOOD || (p.kind==VAPOUR && p.rot<0))) continue;
       float d = dot(p.p - v.eye, f);
       if (d < .15f || d > 120 || p.life > p.max) continue;
-      float t = 1 - p.life / p.max, s = lerp(p.s0, p.s1, sqrtf(t));
-      vec3 a, b;
+      float t = 1 - p.life / p.max, s = lerp(p.s0, p.s1, sqrtf(t)), phase=p.rot;
+      vec3 a, b, centre=p.p;
       float al = p.a * (p.kind == VAPOUR ? smooth(0, .12f, t) * (p.c.y < .06f ? 1 - t * t * t : 1 - t) * sat(d * .45f - .4f) : p.kind == LEAF ? sat(p.life) : 1 - t * t);
-      if (p.kind == DROP || p.kind == SPARK || p.kind == BLOOD) {  // stretched along its motion on screen, never thinner than about a pixel
+      if (p.kind == WAVE) {
+        const float pulse=4*t*(1-t)*p.s1*.14f;
+        if (!R.lite && pulse>R.pressure.w) R.pressure={p.p.x,p.p.y,p.p.z,pulse};
+        s = lerp(p.s0,p.s1,t);
+        a = {s,0,0};
+        b = {0,0,-s};
+        al = p.a*(1-t);
+      } else if (p.kind == CORE) {
+        a = rt*s;
+        b = up*s;
+        al = p.a;
+      } else if (p.kind == FUME) {
+        // Establish the base in absolute time even on long-lived smoke.
+        al = p.a * smooth(0, std::min(.105f, .12f*p.max), p.max-p.life) *
+             (p.c.y < .06f ? 1-t*t : 1-t) * sat(d*.45f-.4f);
+        // The last wisps of the rocket trail otherwise stack along the
+        // line of sight in front of the soot long after the rocket is gone.
+        if (phase>=32) al*=1-smooth(.40f,.87f,t);
+        if (al < .008f) continue;
+        // Keep the basis aligned to the projected sun. Seed the noise, not the normal.
+        a = rt*s;
+        b = up*(s*(phase>=24 && phase<32 ? .84f : p.c.y<.065f ? 1.26f : 1.f));
+      } else if (p.kind==GLASS_BIT || p.kind==TRIM_BIT) {
+        // Preserve the physical width and a short, capped exposure along travel.
+        // Fade close passes before they can fill the lens.
+        al*=smooth(.35f,1.35f,d);
+        if(al<.008f) continue;
+        // Limit sun-facing facets to 12% of the submitted glass even
+        // after contacts and near clipping remove the dull fragments.
+        if(p.kind==GLASS_BIT) {
+          glintBudget+=12;
+          if(phase>=8) {
+            if(glintBudget>=100) glintBudget-=100;
+            else phase-=8;
+          }
+        }
+        vec3 q=projPlane(p.v,f);
+        float speed=len(q);
+        vec3 axis=speed>.01f ? q/speed : rt;
+        a=axis*(s+std::min(s*1.65f,speed*.00085f));
+        b=cross(f,axis)*(s*(.45f+.45f*(p.rot-floorf(p.rot))));
+      } else if (p.kind == DROP || p.kind == SPARK || p.kind == BLOOD) {  // stretched along its motion on screen, never thinner than about a pixel
         float mn = d * (p.kind == SPARK ? .0011f : .0008f);
         if (s < mn) {
           al *= std::max(.35f, s / mn);
@@ -9093,7 +9201,21 @@ struct Fx {
         }
         vec3 q = projPlane(p.v, f);
         float l = len(q);
-        if (l > .3f) {
+        if (p.kind==SPARK) phase=0;
+        if (p.kind==SPARK && p.rot>=8 && p.rot<16 && l>.3f) {
+          // A single quad spans the chord of the last 2h seconds. Its
+          // signed sag in widths lets the shader recover the parabola.
+          const float h=std::min({(p.max-p.life)*.5f,.003f+.034f*((p.rot-8.f)/6.f)*(.3f+.7f*t),.42f/l});
+          const float drop=p.grav*h*h;
+          vec3 chord=q*h+up*(up.y*drop);
+          const float span=len(chord);
+          vec3 dir=span>.0001f ? chord/span : q/l;
+          centre-=chord;
+          a=dir*(s+span);
+          vec3 normal=cross(f,dir);
+          b=normal*s;
+          phase=clampf(.5f*drop*normal.y/s,-.7f,.7f);
+        } else if (l > .3f) {
           vec3 u = q / l;
           a = u * (s + l * (p.kind == SPARK ? .020f : p.kind == BLOOD ? .0085f : .0065f));
           b = cross(f, u) * s;
@@ -9113,8 +9235,11 @@ struct Fx {
         }
       } else if (p.kind == FLAME) {
         al = p.a * sat(t * 12) * (1 - t) * (1 + .4f * t);
-        a = rt * s;
-        b = up * (s * 1.3f);
+        // Wreck vents occupy phases 8..14. Taller with a slightly
+        // smaller fill area. Muzzle flashes retain the original width.
+        const bool vent=p.rot>=8 && p.rot<MUZZLE_PHASE;
+        a = rt * (vent ? .60f*s : s);
+        b = up * (s * (vent ? 2.08f : 1.3f));
       } else {
         float r1 = p.rot + t * .5f;
         a = (rt * cosf(r1) + up * sinf(r1)) * s;
@@ -9124,18 +9249,22 @@ struct Fx {
           a = w / l * (s * (1 + std::min(1.6f, (l - 2) * .16f))), b = cross(f, w / l) * s;
         }
       }
-      vec3 k[4] = {p.p - a - b, p.p + a - b, p.p + a + b, p.p - a + b};
+      vec3 k[4] = {centre - a - b, centre + a - b, centre + a + b, centre - a + b};
       static const float q[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
       quad(d, k, q,
            p.kind == SPARK   ? lerp(p.c, {6, 1.5f, .3f}, t) * .1f
            : p.kind == FLAME ? p.c * lerp(vec3{1, 1, 1}, {.42f, .20f, .12f}, t)
                              : p.c,
-           al, p.kind, p.rot, s);
+           al, p.kind, p.kind==CORE ? t : p.kind==FLAME && p.s1>.8f && p.s1>p.s0 ? -1.f-p.rot : phase, s);
     }
     ord.clear();
     for (int i = 0; i < (int)qs.size(); i++) ord.push_back({-qs[i].d, i});
     std::sort(ord.begin(), ord.end());
-    auto soot = [&](const Quad &q) { return q.v[0].k == VAPOUR && q.v[0].c[1] < 15; };
+    // Keep fire and sparks in depth order with the smoke, after aerial scattering.
+    auto soot = [](const Quad &q) {
+      const int k = int(q.v[0].k);
+      return k==FUME || k==CORE || k==FLAME || k==SPARK || (k==VAPOUR && q.v[0].c[1]<15);
+    };
     for (int late = 0; late < 2; late++) {
       if (late) R.sootAt = R.parts.size();
       for (auto &o : ord)
@@ -11087,7 +11216,9 @@ static_assert(sizeof FALLS / sizeof *FALLS == 27);
 // The joints of a Skel as Verlet particles held together by the length of the bones, with bending limits for knees, elbows and hips.
 // start() from whatever pose the body is in; step() until settled(); then rise() and keep stepping until standing().
 struct Ragdoll {
-  bool shot=false, landed=false, stained=false;
+  static constexpr float RAD[J_SOL] = {.13f, .14f, .07f, .11f, .06f, .07f, .05f, .04f, .07f, .05f, .04f, .10f, .07f, .06f, .10f, .07f, .06f, .035f, .035f};
+  bool glassFlight=false, launched=false, shot=false, landed=false, stained=false;
+  float landedAt=-1;
   float rayHit(vec3 origin,vec3 dir,float limit) const {
     // Follow the current pose, including when falling or lying across a kerb.
     if (len(flat(p[J_PELVIS]-origin))>limit+2.5f) return limit;
@@ -11148,7 +11279,7 @@ struct Ragdoll {
     using Point = gridlock_DynamicsVec;
     const auto point = [](vec3 v) { return __builtin_bit_cast(Point,v); };
     const gridlock_FallControl control{t,poise,slipT,tall,sore.x,tone,blood,{weak[0],weak[1]},
-        {open_[0],open_[1]},point(wall),point(ahead),woundJ,lies,shot};
+        {open_[0],open_[1]},point(wall),point(ahead),woundJ,lies,shot,launched};
     gridlock_FallTrack track{{point(plant[0]),point(plant[1])},{point(lift[0]),point(lift[1])},
         {swing[0],swing[1]},point(go),point(kneeAt),style,kneel,folded,false,false,0,0};
     gridlock_FallGround ground{};
@@ -11183,7 +11314,7 @@ struct Ragdoll {
     };
     const gridlock_FallMuscleFrame frame{t, track.since, track.lain, down(), poise, wallD, tone,
         {weak[0], weak[1]}, lies, __builtin_bit_cast(Point, sore), soreT, flinchT, blood,
-        bleed, woundJ, shot, track.seated, manner == MN_NONE};
+        bleed, woundJ, shot, track.seated, manner == MN_NONE, launched, glassFlight, landedAt};
     gridlock_FallAttitude state{__builtin_bit_cast(Point, wall), slipT, drawn, still, heap};
     bloodCall<grid_fall_muscles>(reinterpret_cast<Point *>(p), J_SOL, reinterpret_cast<Point *>(q), J_SOL,
         reinterpret_cast<const Point *>(keep), J_SOL, L, 33,
@@ -11204,7 +11335,8 @@ struct Ragdoll {
   void start(const Skel &k, vec3 v, vec3 spin = {0, 0, 0}, int skipVeh = -1, float dt = 1 / 120.f) {
     const int(*C)[2] = bones();
     on = true;
-    shot = landed = stained = folded = false;
+    glassFlight = shot = landed = stained = folded = false;
+    landedAt=-1;
     t = still = slam = crawled = groanT = act = drawn = 0;
     manner = MN_NONE, broken = false;
     upT = -1, tape = -1;
@@ -11221,6 +11353,8 @@ struct Ragdoll {
       open_[h]=measures.opening[h];
       weak[h]=measures.weak[h];
     }
+    launched=measures.launched;
+    lies=0; heap=false; wet=false;
     stiff=1;
     exitT = -1;
     soreT = -1, slipT = poise = kneel = 0, tone = 1, dieAt = 0, wall = {0, 0, 0};
@@ -11228,12 +11362,12 @@ struct Ragdoll {
   }
   // Blood selects the response, shifts the joint histories and requests any
   // world contacts. The host resolves the two ray origins against the map.
-  void pierce(vec3 at, vec3 dv, float dt = 1 / 120.f, float push = 0.f) {
+  void pierce(vec3 at, vec3 dv, float dt = 1 / 120.f, float push = 0.f, bool staggered = false) {
     static_assert(MN_NONE==0 && MN_LEG==2 && MN_LEGS==7 && MN_NUMB==8);
     static_assert(DIE_BACK==0 && DIE_KNEES==1 && DIE_SIDE==2);
     using Point=gridlock_DynamicsVec;
     const gridlock_FallStrike frame{__builtin_bit_cast(Point,at),__builtin_bit_cast(Point,dv),
-                                    t,dt,push,bleed,cue,cueJ,cueBone,shot};
+                                    t,dt,push,bleed,cue,cueJ,cueBone,shot,staggered};
     gridlock_FallResponse state{__builtin_bit_cast(Point,threat),__builtin_bit_cast(Point,sore),
         __builtin_bit_cast(Point,ahead),__builtin_bit_cast(Point,go),{weak[0],weak[1]},poise,kneel,tone,
         dieAt,stiff,blood,tall,soreT,flinchT,woundJ,manner,style,take,broken};
@@ -11462,8 +11596,8 @@ struct Ragdoll {
   bool flip = false;
   float tapeAt = 0, tapeYaw = 0, tapeK = 1;  // first row, turn and size of the take
   vec3 tapeP, aside_;  // where its origin lies, and how far off it he has to come up
-  static constexpr float TAPE_V = 15 * 1.3f;  // rows a second
-  float upFor() const { return tape < 0 ? 1.30f : (getups::COUNT[tape] - 1 - tapeAt) / TAPE_V + .25f; }
+  float tapeDuration = 0;
+  float upFor() const { return tape < 0 ? 1.30f : tapeDuration; }
   bool standing() const { return upT > upFor(); }
   void pickTape(float floor) {
     static_assert(getups::ROW == 63 && sizeof(short) == 2);
@@ -11471,14 +11605,15 @@ struct Ragdoll {
         reinterpret_cast<const gridlock_DynamicsVec *>(lie.j), J_SOL, floor, p[J_PELVIS].y,
         getups::FIRST, getups::CLIPS, getups::COUNT, getups::CLIPS,
         getups::DATA[0], sizeof(getups::DATA) / sizeof(short));
+    tapeDuration = picked.duration;
     tape = picked.clip, flip = picked.mirror, tapeAt = picked.row, tapeYaw = picked.angle, tapeK = picked.scale;
     tapeP = __builtin_bit_cast(vec3, picked.origin);
     foot = __builtin_bit_cast(vec3, picked.foot), yaw = picked.yaw;
   }
   Skel tapeSkel(const Look &l) const {
     const auto ref = __builtin_bit_cast(gridlock_PedSkeleton, clipSkel(foot, yaw, CL_UPFRONT, 9, l));
-    const gridlock_RiseFrame frame{tapeAt + upT * TAPE_V, flip, tapeK, tapeYaw,
-        __builtin_bit_cast(gridlock_DynamicsVec, tapeP), __builtin_bit_cast(gridlock_DynamicsVec, aside_), foot.y, upT, upFor(), l.hero && tape == 2};
+    const gridlock_RiseFrame frame{tapeAt, flip, tapeK, tapeYaw,
+        __builtin_bit_cast(gridlock_DynamicsVec, tapeP), __builtin_bit_cast(gridlock_DynamicsVec, aside_), foot.y, upT, upFor(), tape == 2};
     gridlock_PedSkeleton pose{};
     bloodCall<grid_fall_play>(&pose, &ref, reinterpret_cast<const uint8_t *>(PARENT), J_N, &frame,
                               getups::DATA[getups::FIRST[tape]], size_t(getups::COUNT[tape]) * getups::ROW);
@@ -11507,12 +11642,13 @@ struct Ragdoll {
     }
     const int(*C)[2] = bones();
     exitT >= 0 ? climb(dt) : muscles();
-    static const float RAD[J_SOL] = {.13f, .14f, .07f, .11f, .06f, .07f, .05f, .04f, .07f, .05f, .04f, .10f, .07f, .06f, .10f, .07f, .06f, .035f, .035f};
+
     const float g2 = 11.2f * dt * dt;
     // The following constraint bridge checks the same joint layout.
     float water[J_SOL];
     for (int i = 0; i < J_SOL; ++i) water[i] = waterY(p[i].x, p[i].z);
-    const gridlock_FallFrame frame{dt, g2, t, down(), lies, heap, shot};
+    const gridlock_FallFrame frame{dt, g2, t, down(), lies, heap, shot, launched};
+    const auto surface=bloodCall<grid_fall_surface>(&frame);
     gridlock_FallTravel moves[J_SOL];
     auto *positions = reinterpret_cast<gridlock_DynamicsVec *>(p);
     wet = bloodCall<grid_fall_prepare>(positions, J_SOL, reinterpret_cast<const gridlock_DynamicsVec *>(q), J_SOL,
@@ -11559,21 +11695,21 @@ struct Ragdoll {
       Ground g = W.ground(a.x, a.z, a.y + .35f);
       int ramp = g.n.y < .999f ? g.id : -1;
       if (ramp < 0 && g.y > a.y - rd + .13f) g = W.ground(a.x, a.z, a.y - rd + .13f);
-      auto touch = [&](vec3 nn_, float mu, vec3 cv) {
+      auto touch = [&](vec3 nn_, float mu, vec3 cv, float bounce=.18f) {
         v -= cv;
         float vn = dot(v, nn_);
         if (vn < 0) {
           slam = std::max(slam, -vn / dt);
           vec3 vt = v - nn_ * vn;
           float l = len(vt), cut = mu * (i >= J_TOEL && i <= J_TOER ? .25f : 1.f) * (g2 - vn);  // toes slide, or a foot stays caught under the shin
-          v = vt * (l > cut ? 1 - cut / l : 0) - nn_ * (vn * .18f);
+          v = vt * (l > cut ? 1 - cut / l : 0) - nn_ * (vn * bounce);
         }
         v += cv;
       };
       if (g.y + rd > a.y) {
         a.y = g.y + rd;
         lies++;
-        touch(g.n, .55f, {0, 0, 0});
+        touch(g.n, surface.grip, {0, 0, 0}, surface.bounce);
       }
       vec3 b = a;
       b.y -= rd;
@@ -11664,7 +11800,8 @@ static Skel cowerSkel(vec3 p, float yaw, float a, int id, float t, const Look &l
   bloodCall<grid_ped_cower>(&pose, &frame, id, t, CK_COWER[0].v, KP_N, K[0].v, 3 * KP_N);
   return sized(__builtin_bit_cast(Skel,pose), p, l.scale);
 }
-static Skel npcSkel(const NpcS &n, const Look &l, const Snap &s) {
+static Skel npcSkel(const NpcS &n, const Look &l, const Snap &s, vec3 *gunAxis = nullptr) {
+  if (gunAxis) *gunAxis = {};
   static_assert(PK_NONE == 0 && PK_RAGDOLL == 1 && PK_COWER == 2 && PK_RUN == 3 && PK_AIM == 4 && PK_PUNCH == 5 && PK_SIT == 6);
   static_assert(PK_DRIVE == 7 && PK_HANDSUP == 8 && PK_FALLEN == 9 && PK_ENTER == 10 && WP_SMG == 3);
   static const Clip *clips[] = {&CL_JAB, &CL_CROSS, &CL_HOOK, &CL_KICK, &CL_BAT, &CL_HANDSUP, &CL_FALLEN};
@@ -11686,7 +11823,7 @@ static Skel npcSkel(const NpcS &n, const Look &l, const Snap &s) {
     memcpy(m.foot, n.foot, sizeof m.foot), memcpy(m.lift, n.lift, sizeof m.lift);
   }
   BodyIn b = moveBody(n.p, n.yaw, m, l, s.t);
-  if (pose.mode == PK_RUN) {
+  if (pose.mode == PK_RUN && !pose.long_gun) {
     auto body = __builtin_bit_cast(gridlock_PedTakeBody,b);
     gridlock_PedSkeleton result{};
     bloodCall<grid_ped_flee_pose>(&result, &body, &frame);
@@ -11695,14 +11832,30 @@ static Skel npcSkel(const NpcS &n, const Look &l, const Snap &s) {
   if (pose.mode == PK_AIM) {
     if (pose.long_gun) {
       const auto left = __builtin_bit_cast(vec3,pose.left), right = __builtin_bit_cast(vec3,pose.right);
-      b.anL += left, b.toeL += left, b.anR += right, b.toeR += right, b.pelvis.y -= pose.drop;
+      b.anL += left*n.raise, b.toeL += left*n.raise, b.anR += right*n.raise, b.toeR += right*n.raise, b.pelvis.y -= pose.drop*n.raise;
     }
     if (pose.down > 0) kneel(b, n.p, n.yaw, pose.down);
     const auto to = __builtin_bit_cast(vec3,pose.direction);
-    if (pose.long_gun) shoulderGun(b, to, stockOf(pose.gun), 1, n.b);
-    else aimPose(b, to, false, 1, n.b);
-  } else {
-    carryGun(b, n.yaw, stockOf(pose.gun), pose.sway);
+    if (!pose.long_gun) {
+      if (pose.gun==WP_PISTOL || n.balance.guard) {
+        auto body=__builtin_bit_cast(gridlock_PedTakeBody,b);
+        const auto axis=bloodCall<grid_ped_pistol>(&body,&pose.direction,&frame,&n.balance);
+        b=__builtin_bit_cast(BodyIn,body);
+        if (gunAxis) *gunAxis=__builtin_bit_cast(vec3,axis);
+      } else {
+        aimPose(b,to,false,1,n.b);
+        if (gunAxis) *gunAxis=to;
+      }
+    }
   }
-  return sized(solveBody(b), n.p, l.scale);
+  Skel k = sized(solveBody(b), n.p, l.scale);
+  if (pose.long_gun) {
+    const bool aimed = pose.mode == PK_AIM;
+    gridlock_LongHold hold{pose.gun,1.f,{}};
+    const gridlock_LongInput in{pose.gun,__builtin_bit_cast(gridlock_DynamicsVec,yawDir(n.yaw)),pose.direction,
+                                aimed ? n.raise : 0.f,aimed ? n.b : 0.f,l.scale,n.speed,n.phase,0,false,false};
+    const vec3 axis = longPose(k,hold,in,0);
+    if (gunAxis) *gunAxis = axis;
+  }
+  return k;
 }

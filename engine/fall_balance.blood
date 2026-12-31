@@ -17,7 +17,7 @@ priv const FALL_HANDS: i32 = 4
 @derive(Copy) @repr(C) pub struct FallControl {
     time: f32, poise: f32, slip: f32, tall: f32, sore_x: f32, tone: f32, blood: f32
     weak: [f32;2], opening: [f32;2], wall: DynamicsVec, ahead: DynamicsVec
-    joint: i32, contacts: i32, shot: bool
+    joint: i32, contacts: i32, shot: bool, launched: bool = false
 }
 @derive(Copy) @repr(C) pub struct FallTrack {
     plant: [DynamicsVec;2], lift: [DynamicsVec;2], swing: [f32;2]
@@ -57,10 +57,14 @@ priv fn fall_transfer(mut p: [DynamicsVec], mut q: [DynamicsVec], f: FallControl
     if s.swing[0] > 0.0 || s.swing[1] > 0.0 { return }
     let center = pose_offset(p[0],ped_flat(fall_velocity(p,q)),0.16)
     let off = ped_flat(dyn_sub(center,dyn_mul(dyn_add(s.plant[0],s.plant[1]),0.5)))
-    if contact_length(off) <= 0.12 { return }
-    let d = contact_unit(off)
+    // A torso strike needs one wide catch before the hips drop.
+    let catch = !s.seated && f.shot && f.time<0.055 && s.style==DIE_BACK
+    if !catch && contact_length(off) <= 0.12 { return }
+    let d = if catch { s.direction } else { contact_unit(off) }
     g.foot = if dyn_dot(s.plant[0],d) < dyn_dot(s.plant[1],d) { 0 } else { 1 }
-    g.points[0] = pose_offset(pose_offset(center,d,0.13),g.right,fall_sign(g.foot)*0.15)
+    if catch { g.foot=if f.sore_x<0.0 { 0 } else { 1 } }
+    let width=if catch { 0.29f32 } else { 0.15f32 }
+    g.points[0] = pose_offset(pose_offset(center,d,if catch { 0.25 } else { 0.13 }),g.right,fall_sign(g.foot)*width)
     g.points[0].y = s.plant[g.foot].y+0.3
     g.phase = FALL_PLANT
     g.count = 1
@@ -124,6 +128,9 @@ priv fn fall_stand(mut p: [DynamicsVec], mut q: [DynamicsVec], lengths: [f32],
     fall_target(mut p,mut q,FALL_HEAD,head,0.08*firm,0.7)
     if s.seated { return }
     let turn = if s.style == DIE_SIDE { hurt*1.2*smooth(0.0,0.7,e) } else { hurt*fall_key(key.hold.twist,key.go.twist,a,b) }
+    if back && f.shot {
+        turn+=hurt*0.52*balance_pulse(f.time,0.0,0.11,0.42)
+    }
     let side = fall_side_axis(pose_axes(f.ahead,Math.cos(turn),fall_side_axis(f.ahead),Math.sin(turn)))
     for l in [FALL_SHL,FALL_HIPL] {
         let mid = dyn_mul(dyn_add(p[l],p[l+3]),0.5)
@@ -183,7 +190,26 @@ priv fn fall_topple(mut p: [DynamicsVec], mut q: [DynamicsVec], f: FallControl, 
     let k = 1.0f32-smooth(0.35,0.85,s.since)
     if k <= 0.0 { return }
     let back = s.style == DIE_BACK
-    let a = (if back { 6.5f32 } else { 7.0f32 })*k/14400.0
+    let direct = f.poise == 0.0 && s.style != DIE_KNEES
+    if direct {
+        // Unfold out of the hit. The free arm reaches past the shoulder,
+        // the chin stays tucked until the upper back has taken the load.
+        let pulse = k*smooth(0.52,0.27,s.since)*FALL_DT*FALL_DT
+        let sign = if f.sore_x < 0.0 { -1.0f32 } else { 1.0f32 }
+        let out = dyn_mul(body_vec(-f.ahead.z,0.0,f.ahead.x),-sign)
+        let hand = if sign < 0.0 { FALL_HAR } else { FALL_HAL }
+        let reach = pose_axes(out,20.0,s.direction,7.0)
+        p[hand] = pose_offset(p[hand],reach,pulse)
+        p[hand-1] = pose_offset(p[hand-1],reach,pulse*0.48)
+        for j in [FALL_PELVIS,FALL_HIPL,FALL_HIPR] { p[j].y -= 9.0*pulse }
+        for j in [FALL_HEAD,FALL_LOOK] { p[j].y += 4.0*pulse }
+        for i in 0u64..2u64 {
+            let ankle = FALL_ANL+3*i
+            p[ankle] = pose_offset(p[ankle],out,-sign*fall_sign(i)*1.5*pulse)
+            p[ankle] = pose_offset(p[ankle],s.direction,-4.0*pulse)
+        }
+    }
+    let a = (if direct { 13.0*smooth(0.55,0.32,s.since) } else if back { 6.5f32 } else { 7.0f32 })*k/14400.0
     for j in [FALL_CHEST,FALL_NECK,FALL_HEAD,FALL_SHL,FALL_SHR] {
         p[j] = pose_offset(p[j],s.direction,if j == FALL_CHEST { a } else { a*1.3 })
     }
@@ -347,6 +373,7 @@ pub fn fall_control(mut p: [DynamicsVec], mut q: [DynamicsVec], lengths: [f32], 
         return
     }
     if f.shot && !s.seated { fall_sink(mut p,mut q,f,s) }
+    if f.launched && !f.shot { return }
     if !s.seated && f.tone >= 0.3 && f.blood >= 0.05 && f.contacts < 6 && p[1].y < q[1].y {
         g.phase = FALL_CHEST_HEIGHT
         g.count = 1

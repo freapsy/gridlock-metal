@@ -678,14 +678,14 @@ static Bodies::Face expressionOf(const NpcS &o, float t, const Skel *pose = null
   face.cue=bloodCall<grid_portrait_cue>(t,int(o.id),f.talk,std::max(o.cheer,o.clap),strain,o.gaze);
   return face;
 }
-static Skel pedestrianClip(const NpcS &n, const Look &L, const Snap &s) {
+static Skel pedestrianClip(const NpcS &n, const Look &L, const Snap &s, vec3 *axis=nullptr) {
   if (n.hold == HD_DIVE) return clipSkel(n.p, n.yaw, CL_ROLL, n.a, L);
   if (n.pose == PK_SIT && n.a < .98f) {
     vec3 f = yawDir(n.yaw), g = n.p + f * ((n.b < 0 ? -.55f : .55f) * (1 - n.a));
     g.y = std::max(W.ground(g.x, g.z, n.p.y + .05f).y, n.p.y - .52f);
     return blendSkel(walkSkel(g, n.yaw, n.phase, 0, 0, 0, false, L, 0), walkSkel(n.p, n.yaw, n.phase, 0, 0, 0, true, L, 0), smooth(0, 1, n.a));
   }
-  Skel k = npcSkel(n, L, s);
+  Skel k = npcSkel(n, L, s, axis);
   if (n.pose == PK_SIT)
     for (int h : {(int)J_HIPL, (int)J_HIPR})
       if (float g = W.ground(k.j[h + 2].x, k.j[h + 2].z, n.p.y).y + .085f - k.j[h + 2].y; g > .005f && g < .5f) {
@@ -730,7 +730,7 @@ static Skel pedestrianClip(const NpcS &n, const Look &L, const Snap &s) {
 // The same compact cue travels with the actor, the hit test and the replay.
 // Incoming impulses are world vectors. Keep the impact in body space even
 // if the actor turns while recovering.
-static_assert(sizeof(gridlock_BalanceCue)==16);
+static_assert(sizeof(gridlock_BalanceCue)==20);
 static_assert(PK_RUN==3 && HD_DIVE==12);
 static void recordBalance(NpcS &o, const gridlock_BalanceCue &c, float now) {
   if (!c.zone) return;
@@ -750,11 +750,13 @@ static float balanceSpace(gridlock_BalanceCue &c, const gridlock_BalanceProbe &q
                                        W.ray(high,d,q.range,true),carsRay(high,d,q.range),stun);
 }
 
-static Skel personSkel(const NpcS &n, const Look &L, const Snap &s) {
-  Skel k=pedestrianClip(n,L,s);
+static Skel personSkel(const NpcS &n, const Look &L, const Snap &s, vec3 *axis=nullptr) {
+  Skel k=pedestrianClip(n,L,s,axis);
   if (n.balance.zone) {
     auto pose=__builtin_bit_cast(gridlock_PedSkeleton,k);
-    bloodCall<grid_balance_ped_pose>(&pose,&n.balance,s.t,n.yaw,L.scale,n.speed,L.fem,n.pose,n.hold,n.item);
+    const auto bore=__builtin_bit_cast(gridlock_DynamicsVec,axis ? *axis : vec3{});
+    const auto result=bloodCall<grid_balance_ped_pose>(&pose,&n.balance,s.t,n.yaw,L.scale,n.speed,L.fem,n.pose,n.hold,n.item,&bore);
+    if (axis) *axis=__builtin_bit_cast(vec3,result);
     k=__builtin_bit_cast(Skel,pose);
   }
   if (s.delivery.carry && n.id==s.delivery.actor) {
@@ -837,7 +839,7 @@ static void leash(MB &b, vec3 a, vec3 c) {
 }
 
 // What n has in his hands. k is his skeleton after personSkel.
-static void carry(MB &b, const NpcS &n, const Look &L, const Skel &k, const Snap &s, bool fine) {
+static void carry(MB &b, const NpcS &n, const Look &L, const Skel &k, const Snap &s, bool fine, vec3 eye) {
   const vec3 F = yawDir(n.yaw), U{0, 1, 0}, Rt{-F.z, 0, F.x}, *j = k.j;
   const bool left = n.kit & KT_LEFT;
   const int ha = left ? J_HAL : J_HAR;
@@ -1011,9 +1013,10 @@ static void carry(MB &b, const NpcS &n, const Look &L, const Skel &k, const Snap
     b.X = X;
   }
   if (n.kit & KT_DOG && n.pose != PK_RAGDOLL && n.pose != PK_FALLEN) {
+    const float z = petSize(n.id);
+    if (!bloodCall<grid_cam_loose>(len(n.pet + vec3{0,.45f*z,0} - eye),.62f*z)) return;
     dog(b, n, fine);
     if (fine) {
-      float z = petSize(n.id);
       leash(b, j[J_HAL], n.pet + yawDir(n.petYaw) * (.33f * z) + vec3{0, .60f * z, 0});
     }
   }
@@ -1053,12 +1056,17 @@ static void pigeon(MB &b, const BirdS &q, int i, bool fine) {
     float a = sinf(q.flap) * .95f * fl + .15f, a2 = a + sinf(q.flap - .9f) * .5f * fl;
     for (float s : {-1.f, 1.f}) {
       auto P = [&](float x, float l1, float l2) { return vec3{x, .036f + sinf(a) * l1 + sinf(a2) * l2, s * (.03f + cosf(a) * l1 + cosf(a2) * l2)}; };
-      for (int k = 0; k < 2; k++) {
-        vec3 v[2][4] = {{P(-.07f, 0, 0), P(.055f, 0, 0), P(.065f, .13f * fl, 0), P(-.075f, .13f * fl, 0)},
-                        {P(-.075f, .13f * fl, 0), P(.065f, .13f * fl, 0), P(.005f, .13f * fl, .17f * fl), P(-.055f, .13f * fl, .13f * fl)}};
-        b.st = S(k ? dk : c * .92f, M_CLOTH);
-        b.quad(v[k][0], v[k][1], v[k][2], v[k][3]);
-      }
+      // Rounded leading edge, swept primaries and a tapered wrist.
+      auto section=[&](float span,float x,float chord,float thick,vec3 tone) {
+        float bend=s*(span<.13f?a:a2);
+        return Ring{P(x,std::min(span,.13f)*fl,std::max(0.f,span-.13f)*fl),
+                    {s*chord,0,0},{0,thick*cosf(bend),-thick*sinf(bend)},tone,M_CLOTH,.8f};
+      };
+      Ring wing[]={section(0,-.013f,.058f,.014f,c),section(.074f,-.008f,.077f,.012f,c),
+                   section(.135f,-.003f,.075f,.010f,c*.91f),section(.215f,-.009f,.064f,.007f,dk*1.25f),
+                   section(.270f,-.019f,.044f,.004f,dk),section(.296f,-.027f,.021f,.003f,dk),
+                   section(.303f,-.030f,.004f,.001f,dk)};
+      b.loft(wing,7,fine && !R.lite?8:4);
     }
   } else
     for (float s : {-1.f, 1.f}) {
@@ -2657,7 +2665,7 @@ struct Life {
     hitT[i] = gTime;
     static_assert(M_SIT==3 && M_COWER==6 && M_FIGHT==8 && M_DIVE==9 && M_DOWN==10 && M_HANDS==12);
     const gridlock_ImpactFrame frame{pedVec(n.p),pedVec(dv),gTime,n.yaw,n.look.scale,dmg,zone,
-                                     bullet,n.look.fem,observed!=nullptr,n.rag>=0};
+                                     bullet,n.look.fem,observed!=nullptr,n.rag>=0,pedVec(at_-(observed?observed->j[J_PELVIS]:n.p))};
     const gridlock_CivilContact contact{pedVec(n.v),n.hp,n.blood,n.bleed,bleedAdd,n.sp,n.stun,n.react,
                                         n.guts,at_.y,n.wounds,n.mode,n.kit,n.puppet};
     const auto impact=bloodCall<grid_civil_impact>(&n.balance,&frame,&contact);
@@ -2717,7 +2725,7 @@ struct Life {
     rag[q].start(s, n.v);
     rag[q].blood = n.blood;
     rag[q].bleed = n.bleed;
-    bullet ? rag[q].pierce(at_, dv, 1 / 120.f, push) : rag[q].hit(at_, dv);
+    bullet ? rag[q].pierce(at_, dv, 1 / 120.f, push, impact.staggered) : rag[q].hit(at_, dv);
     if (impact.alive) {
       const bool agony = impact.audible && bullet && r.chance(.45f);
       if (!voiced) {
@@ -4155,20 +4163,20 @@ struct Life {
     }
     nestAt = me;
   }
-  void flock(float dt) {
+  void flock(float dt, vec3 eye) {
     if (tick % 120 == 0 && (len(me - nestAt) > 34 || bird[0].st < 0)) nest();
-    gridlock_FlockFrame frame{pedVec(me), {}, spd, 0, dt, gTime, uint64_t(tick)};
+    gridlock_FlockFrame frame{pedVec(me), {}, pedVec(eye), spd, 0, dt, gTime, uint64_t(tick)};
     for (const Event &e : gEvents.last)
       if (e.type == EV_SHOT || e.type == EV_EXPLODE || (e.type == EV_CRASH && e.mag > 4)) {
         frame.loud = pedVec(e.p);
         frame.radius = 40;
       }
 
-    gridlock_FlockWalker people[NPC_N];
+    gridlock_FlockWalker people[NPC_ALL];
     gridlock_FlockCar nearby[VEH_MAX];
     size_t np = 0, nc = 0;
-    for (const auto &n : folk())
-      if (n.on && n.sp > .3f) people[np++] = {pedVec(n.p), n.sp, (n.kit & KT_DOG) != 0};
+    for (const auto &n : npc)
+      if (n.on) people[np++] = {pedVec(n.p), n.sp, (n.kit & KT_DOG) != 0};
     for (const auto &c : cars.v)
       if (c.on) nearby[nc++] = {pedVec(c.p), pedVec(c.v)};
 
@@ -4652,7 +4660,7 @@ struct Life {
   }
 
   // One tick of everybody. Returns the slot of someone the player ran into, or -1.
-  int step(float dt, vec3 sp, vec3 sv, bool bailed) {
+  int step(float dt, vec3 sp, vec3 sv, bool bailed, vec3 eye) {
     tick++;
     float jump = len(sp - me);
     me = sp;
@@ -4683,7 +4691,7 @@ struct Life {
     for (int i = 0; i < NPC_N; i++)
       if (npc[i].on && person(i, dt, bailed)) hit = i;
     apart(dt);
-    flock(dt);
+    flock(dt,eye);
     return hit;
   }
   void write(Snap &s) const {
@@ -4832,7 +4840,7 @@ struct Life {
       drawPerson(b, sk, l, lod, lod ? Bodies::Face{} : expressionOf(o,s.t,&sk));
       gBodies.who = -1;
       fx.feet(sk, len(o.p - v.eye));
-      if (q[k].d < 60 && (o.hold || o.kit) && o.pose != PK_COWER) carry(b, o, l, sk, s, lod == 0);
+      if (q[k].d < 60 && (o.hold || o.kit) && o.pose != PK_COWER) carry(b, o, l, sk, s, lod == 0,v.eye);
     }
     for (const FarS &o : s.far) {
       if (o.link < 0) continue;
@@ -4856,13 +4864,13 @@ struct Life {
         drawPerson(b, sk, w, 2), fx.feet(sk, L);
       else
         drawFar(b, sk, w);
-      if (k.kit && L * zoom < 80) carry(b, k, w, sk, s, false);
+      if (k.kit && L * zoom < 80) carry(b, k, w, sk, s, false,v.eye);
     }
     for (int i = 0; i < BIRD_N; i++) {
       const BirdS &o = s.bird[i];
       vec3 d = o.p - v.eye;
       float L = len(d);
-      if (L < 55 && dot(d, f) > -1) pigeon(b, o, i, L * zoom < 12);
+      if (L < 55 && dot(d, f) > -1 && bloodCall<grid_cam_loose>(L,.34f)) pigeon(b, o, i, L * zoom < 12);
     }
   }
 };

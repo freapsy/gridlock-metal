@@ -5,6 +5,8 @@
 //     every change from one mode to another.
 // ============================================================================
 
+static void shoulderCase(const mat4 &grip);
+
 static Look crewOf(const Vehicle &c) {
   if (c.s().cls == VC_CAR) return CarArt::crewLook(c.gen, c.driver);
   VehS o;
@@ -21,6 +23,9 @@ static void holdBar(int side, vec3 p, vec3 out, vec3 left, vec3 back, vec3 &wris
 struct Player {
   // ---- state ----
   gridlock_BalanceCue balance{};
+  gridlock_LongHold longHold{};
+  gridlock_BlastBrace brace{};
+  float blastCue = 0;
   enum Act { A_MOVE, A_AIR, A_LAND, A_ROLL, A_CLIMB, A_VAULT, A_FENCE, A_HIT };
   enum Stage { S_WALK, S_SMASH, S_OPEN, S_PULL, S_IN, S_OUT };
   struct Ledge {
@@ -32,6 +37,8 @@ struct Player {
   Crossing cx;  // the recorded way over or up, when recorded is set
   bool recorded = false;
   Look look = skaterLook();
+  gridlock_FallPrint landing{};
+  float fabricDust = 0;
   Skel sk, loc, from;
   float mixT = 1, mixD = 0;
   Rng r{5150};  // sk: this tick's body; loc: the same in the frame of the player; from: what we are blending away from
@@ -40,6 +47,7 @@ struct Player {
   float plantT = 0, nextSpray = 0;
   StrideBend runBend;
   Footing footing;
+  gridlock_RecoveryFeet recovery{};
   float low = 0;
   float clock = 0, actT = 0, actD = 0, sinceMode = 0, deckBuf = 0, shake = 0, phase = 0, vy = 0, visY = 0, lean = 0, acc = 0, idleT = 0, footL = 0, footR = 0,
         airT = 0, airTop = 0, windedT = 0, aimW = 0, kick = 0, fireT = 0, holdT = 0, flashT = 0, fadeT = 0, dip = 0, heldT = 0, poleT = 0, poleS = 0;
@@ -68,7 +76,7 @@ struct Player {
   int lockNpc = -1, lockCar = -1;
   vec3 aimDir{1, 0, 0}, aimAt, camEye;
   bool aiming = false, lookBack = false, tankAim = false;
-  GpuMesh gun[WP_N];
+  GpuMesh gun[WP_N], emptyTube, smgFrame, smgBolt;
   struct Rocket {
     bool on = false;
     vec3 p, v;
@@ -118,6 +126,7 @@ struct Player {
     blend(b);
   }
   void mode(PMode m) {
+    recovery = {};
     hero.mode = m;
     sinceMode = 0;
     deckBuf = 0;
@@ -126,6 +135,7 @@ struct Player {
   // ---- changing over from one way of getting about to another ----
   void place(vec3 p, float yaw) {
     balance={};
+    longHold={};
     hero.p = p;
     hero.p.y = floorAt(p, p.y + .5f);
     hero.v = hv = {0, 0, 0};
@@ -648,6 +658,7 @@ struct Player {
     s.winded = windedT;
     s.mouse = mouseT;
     s.turn = turn;
+    c.recovering = recovery.active;
     c.vertical = vy;
     c.airborne = airT;
     const auto step = bloodCall<grid_foot_motion>(&s, &c);
@@ -751,7 +762,6 @@ struct Player {
     control.mouse_moved = in.mx != 0 || in.my != 0;
     control.turn_key = in.down[K_Q];
     control.sneak_key = in.down[K_X];
-    control.infantry = pitInfantry();
     control.sprint_key = in.down[K_MANUAL];
     control.jump_hit = in.hit[K_OLLIE];
     control.jump_down = in.down[K_OLLIE];
@@ -1191,7 +1201,7 @@ struct Player {
     const gridlock_ArmsInput keys{
         hero.weapon, hero.yaw, point(hero.look), point(hv), holdT, aimW, fps.reloadT, fireT,
         free, first, throwing(), in.hit[K_Q], in.down[K_Q], in.down[K_AIM],
-        in.hit[K_KICK], in.down[K_KICK], in.hit[K_FIRE], in.down[K_FIRE],pitInfantry()};
+        in.hit[K_KICK], in.down[K_KICK], in.hit[K_FIRE], in.down[K_FIRE]};
     const auto plan = bloodCall<grid_arms_plan>(&keys, dt);
     hero.yaw = plan.yaw;
     vec3 eye = hero.p + vec3{0, 1.45f, 0};
@@ -1242,14 +1252,27 @@ struct Player {
       if (first) fps.wall = sight.wall;
     }
     hero.aim = aimW = plan.weight;
-    if (pitInfantry() && fps.scoped() && aiming && aimW>.72f && !fps.reloadT) {
+    if (fps.scoped() && aiming && aimW>.72f && !fps.reloadT) {
       float sample=0;
       if (in.hit[K_HORN]) {
-        sample=peopleRay(eye,aimDir,W.sight(eye,aimDir,bloodCall<grid_quarry_meter>(),true));
+        const float reach=bloodCall<grid_quarry_meter>();
+        const bool quarry=pitInfantry() && inPit(eye.x,eye.z);
+        const float wall=quarry ? W.sight(eye,aimDir,reach,true) : W.ray(eye,aimDir,reach,true);
+        sample=peopleRay(eye,aimDir,carsRay(eye,aimDir,wall));
+        if (!quarry) {
+          // Collect terrain only on the range key edge, never per frame.
+          float heights[603];
+          const int count=std::clamp(int(ceilf(sample*2)),1,int(std::size(heights))-1);
+          for (int i=0;i<=count;++i) {
+            const vec3 p=eye+aimDir*(sample*i/count);
+            heights[i]=terrainY(p.x,p.z);
+          }
+          sample=bloodCall<grid_world_range>(heights,size_t(count+1),eye.y,aimDir.y,sample);
+        }
       }
-      if (bloodCall<grid_quarry_dial>(&war.dial,true,in.hit[K_HORN],sample,dt)) snd.play(SX_CLICK,.34f,0,1.35f);
-    } else if (pitInfantry() && (war.dial.wait>0 || war.dial.error>0))
-      bloodCall<grid_quarry_dial>(&war.dial,false,false,0.f,dt);
+      if (bloodCall<grid_quarry_dial>(&fps.dial,true,in.hit[K_HORN],sample,dt)) snd.play(SX_CLICK,.34f,0,1.35f);
+    } else if (fps.dial.wait>0 || fps.dial.error>0)
+      bloodCall<grid_quarry_dial>(&fps.dial,false,false,0.f,dt);
     if (plan.trigger && readyToFire()) shoot();
 
     const bool attack = in.hit[K_KICK] || in.hit[K_FIRE];
@@ -1352,6 +1375,10 @@ struct Player {
   }
   // Keep the first intersected body part, including while the get-up clip replaces the ragdoll.
   enum Zone { MISS, CORE, HEAD, LEFT_ARM, RIGHT_ARM, LEFT_LEG, RIGHT_LEG };
+#ifdef GAME_TEST
+  int hitPerson=-1, hitZone=MISS;
+  bool hitStanding=false, hitStaggered=false;
+#endif
   const Snap *lastPose=nullptr;
   mutable Skel struckPose;  // how the one the last round met stood or lay
   static float traceBody(const Skel &k,vec3 o,vec3 d,float t,Zone &part) {
@@ -1670,10 +1697,25 @@ struct Player {
       fx.wound(cp, n, true);
       fx.stain(cp, .5f, .95f);
     }
+    // Static groves are registered as trunk solids. City trees are props.
+    const bool shedLeaves=!R.lite && gEnv.season!=2;
+    auto scatterLeaves=[&](vec3 base) {
+      const vec3 d=base-at;
+      const float distance=len(d);
+      if (distance>=13) return;
+      const auto leaves=bloodCall<grid_blast_leaves>(distance,gEnv.season);
+      fx.burst(base+vec3{0,leaves.height,0},norm(flat(d))*leaves.speed,leaves.count,1.55f,
+               {leaves.red,leaves.green,.07f},.94f,.065f,Fx::LEAF,1.8f,4.2f);
+    };
+    if (shedLeaves && gBlock) W.near(at.x,at.z,13,[&](int,const Solid &s) {
+      if (s.trunk) scatterLeaves({s.cx,s.ya-3.f,s.cz});
+      return false;
+    });
     for (size_t i = 0; i < W.props.size(); i++) {  // benches, bins and lamp posts leave their places
       const Prop &q = W.props[i];
       const vec3 d = q.p + vec3{0, .4f, 0} - at;
       const float l = len(d);
+      if (shedLeaves && !q.broken && q.kind>=PR_TREE_A && q.kind<=PR_TREE_C) scatterLeaves(q.p);
       if (q.broken || l > 6.5f || PROPS[q.kind].mass <= 0) continue;
       const float v = 15 * (1 - l / 7.5f);
       if (gives(q.kind, v, 1700)) topple((int)i, q.p + vec3{0, .5f, 0}, -norm(d), v, norm(flat(d)) * v, by);
@@ -1697,10 +1739,18 @@ struct Player {
       const float k = 1.f - l / reach;
       const vec3 n = norm(d + vec3{0, l * .32f + .2f, 0});
       const float mScale = std::min(1.f, 1700.f / std::max(400.f, c.s().mass));
-      c.v += n * (13.5f * k * mScale);
-      c.w += cross(vec3{0, 1, 0}, n) * (2.8f * k) + r.dir() * (1.2f * k);
+      const vec3 scatter=r.dir();
+      if (c.s().cls==VC_CAR) {
+        const auto delta=__builtin_bit_cast(gridlock_DynamicsVec,d);
+        const auto impulse=bloodCall<grid_shell_kick>(&delta,c.s().mass,c.s().half.y,l,reach);
+        c.v+=__builtin_bit_cast(vec3,impulse.velocity);
+        c.w+=__builtin_bit_cast(vec3,impulse.spin);
+      } else {
+        c.v += n * (13.5f * k * mScale);
+        c.w += cross(vec3{0, 1, 0}, n) * (2.8f * k) + scatter * (1.2f * k);
+      }
       cars.hurt(c.id, at + norm(d) * std::min(l, .5f), n, .95f * k, 0);
-      if (l < 4.5f * power) cars.explode(c.id, 0);
+      if (l < 4.5f * power) cars.explode(c.id, 0, true);
     }
     for (int i = 0; i < NPC_ALL; i++) {
       if (!life.npc[i].on) continue;
@@ -1724,7 +1774,7 @@ struct Player {
     if (hd < 24.f) shake = std::max(shake, sat(1.f - hd / 24.f));
   }
   void stepRifle(float dt) {
-    auto &p=war.round;
+    auto &p=fps.round;
     const auto q=bloodCall<grid_quarry_flight_step>(&p,dt);
     if (q.span>0) bullet(walkVec(q.start),walkVec(q.ray),q.span,p.damage,DR_PLAYER,-1,p.pierce,WP_RIFLE,&p,q.flown);
   }
@@ -1758,7 +1808,7 @@ struct Player {
         continue;
       }
       rk.p = nextP;
-      fx.add(rk.p - d * .22f, -d * 3.f + r.dir() * .4f, .55f, .07f, .34f, {.82f, .80f, .76f}, .42f, Fx::VAPOUR, -.3f, 1.1f);
+      fx.add(rk.p - d * .22f, -d * 3.f + r.dir() * .4f, .55f, .07f, .34f, {.82f, .80f, .76f}, .34f, Fx::FUME, -.3f, 1.1f, 32.f);
       fx.add(rk.p - d * .16f, -d * 5.f, .05f, .06f, .03f, {6.f, 3.2f, .8f}, .9f, Fx::SPARK, 0);
     }
   }
@@ -1797,8 +1847,8 @@ struct Player {
     r.s = random.s;
     const vec3 m = walkVec(path.origin), d = walkVec(path.direction);
     if (rpg) {
-      snd.play(SX_BOOM, .85f, 0, 1.55f);
-      fx.burst(m - d * .85f, -d * 5.f, 10, 1.4f, {.72f, .70f, .66f}, .45f, .24f, Fx::VAPOUR, -.25f, .9f);  // backblast
+      snd.play(SX_LAUNCH, .94f);
+      fx.burst(m - d * .85f, -d * 5.f, 10, 1.4f, {.72f, .70f, .66f}, .30f, .24f, Fx::FUME, -.25f, .9f);  // backblast
     } else if (mg) {
       snd.play(SX_RIFLE, .92f, 0, r.r(.72f, .79f));
       snd.play(SX_SMG, .45f, 0, r.r(.82f, .90f));
@@ -1816,10 +1866,13 @@ struct Player {
       }
       fps.fired(smg, aimW, r);
     }
-    else
-      fx.flash(m, d);
+    else if (smg && !window && hero.mode==PM_FOOT && longHold.weapon==WP_SMG && len(Life::lifeVec(longHold.axis))>.5f) {
+      const auto x=aimedGrip(sk,false,Life::lifeVec(longHold.axis));
+      fx.flash(xform(x,Player::barrel(WP_SMG)),Life::lifeVec(longHold.axis),true);
+      shoulderCase(x);
+    } else fx.flash(m, d);
     gEvents.push(EV_SHOT, m, rpg ? 2.f : 1.f, -1, 0);
-    if (!first) shake = std::max(shake, rpg ? .32f : mg ? .08f : smg ? .05f : .09f);
+    if (!first) shake = std::max(shake, rpg ? .32f : mg ? .08f : smg ? .078f : .09f);
     rumble(rpg || rifle || shot ? 1.f : mg ? .65f : smg ? .35f : .7f, rpg || rifle ? .9f : mg ? .7f : smg ? .5f : .6f, rpg ? .28f : rifle || shot ? .20f : mg ? .08f : smg ? .05f : .10f);
     if (rpg) {
       for (auto &rk : rockets)
@@ -1841,8 +1894,8 @@ struct Player {
       pellet = 0;
       return;
     }
-    if (rifle && pitInfantry() && !window) {
-      war.round=bloodCall<grid_quarry_launch>(&path,&war.dial);
+    if (rifle && !window) {
+      fps.round=bloodCall<grid_quarry_launch>(&path,&fps.dial);
       return;
     }
     bullet(m, d, path.reach, path.damage, DR_PLAYER, -1, path.pierces, first && !window ? hero.weapon : WP_FISTS);
@@ -1941,8 +1994,7 @@ struct Player {
     const vec3 at = o + d * t;
     const bool water = waterY(at.x, at.z) > at.y - .05f && terrainY(at.x, at.z) < at.y - .2f;
     const int sf = water ? SF_WATER : sol >= 0 ? W.sol[sol].surf : at.y < terrainY(at.x, at.z) + .06f ? SF_ASPHALT : SF_BRICK;
-    gridlock_QuarryImpact q{};
-    if (pitInfantry()) q=bloodCall<grid_quarry_impact>(sf,sol>=0,flown+t);
+    const auto q=bloodCall<grid_world_impact>(sf,sol>=0,flown+t,pitInfantry(),gSmallBlock.load(),gEnv.wet);
     const vec3 n = q.earth ? terrainN(at.x,at.z) : face_(o,d,t);
     const vec3 out = norm(n + d * -.35f);
     auto dust = [&](vec3 c, int k, float size, float a_) { fx.burst(at + n * .03f, out * 1.3f, k, .7f, c, .40f, size, Fx::VAPOUR, .2f, a_); };
@@ -2064,11 +2116,15 @@ struct Player {
     if (me) {
       t = personRay(o,d,hero.p, 1.8f);
       if (t > 1e8f) t = 1;
-      hero.hurt(dmg * .3f);
       const auto frame=balanceFrame();
+      hero.hurt(dmg * .3f);
       const auto pose=__builtin_bit_cast(gridlock_PedSkeleton,sk);
       const auto root=Life::pedVec(hero.p), origin=Life::pedVec(o), dir=Life::pedVec(d);
-      bloodCall<grid_balance_player_hit>(&balance,&frame,&pose,&root,&origin,&dir,t,dmg,hero.inTank);
+      const auto strike=bloodCall<grid_balance_player_hit>(&balance,&frame,&pose,&root,&origin,&dir,t,dmg,hero.inTank,hero.dead);
+      if (strike.launch>0) {
+        thrown(hero.v*strike.launch);
+        rag.pierce(Life::lifeVec(strike.point),Life::lifeVec(strike.impulse),DT,0,true);
+      }
       shake = std::max(shake, .25f);
     }
     if (pitInfantry() && side==2 && !hero.dead) {
@@ -2078,17 +2134,18 @@ struct Player {
       if (cue.volume>0) snd.play(cue.hit?SX_IMPACT:SX_WHOOSH,cue.volume,cue.pan,cue.pitch);
     }
     if (by==DR_PLAYER) {
-      if (pitInfantry()) {
-        // Keep the whizz test's muzzle exclusion on the first step only.
-        const float back=flight ? std::min(flown,1.6f) : 0;
-        war.passingShot(o-d*back,d,t+back,npc);
-      }
-      else for (auto &actor:police.a) actor.nearMiss(o,d,t);
+      // Keep the muzzle exclusion on the first step only.
+      const float back=flight ? std::min(flown,1.6f) : 0;
+      if (pitInfantry()) war.passingShot(o-d*back,d,t+back,npc);
+      else for (int k=0;k<LAW_N;k++) if (NPC_N+k!=npc) police.a[k].nearMiss(o-d*back,d,t+back);
     }
     vec3 at = o + d * t;
     const float distance=flown+t;
     if (flight) {
-      if (t>=range) return range;
+      if (t>=range) {
+        if (gBlock) blockThrough(o,d,range,dmg*bloodCall<grid_shot_retention>(fpsWeapon,distance));
+        return range;
+      }
       bloodCall<grid_quarry_stop>(flight,-1.f,false);
     }
     float L = std::max(1.f, t);
@@ -2136,6 +2193,16 @@ struct Player {
       const float left = npc < NPC_N ? target.hp : police.a[npc - NPC_N].hp;
       if (part == MISS) struckPose = walkSkel(target.p, npc < NPC_N ? target.yaw : police.a[npc - NPC_N].yaw, 0, 0, 0, 0, false, build, target.id);
       Hurt w = woundOf(struckPose, zone, at, d, energy, build, left, blood, r.f(), r.f());
+#ifdef GAME_TEST
+      if (by==DR_PLAYER) hitPerson=npc, hitZone=zone, hitStanding=!down, hitStaggered=false;
+#endif
+      if (!civilian) {
+        const auto &actor=police.a[npc-NPC_N];
+        const auto injury=bloodCall<grid_street_wound>(zone==CORE,actor.role==AR_THUG && !actor.team,
+                                                       down,left,energy,w.shock,w.dead,w.down);
+        w.dead=injury.dead;
+        w.down=injury.down;
+      }
       if (npc >= NPC_N && police.a[npc - NPC_N].role == AR_SWAT && zone == CORE && energy < 2) w.bleed = 0, w.shock *= .5f, w.dead = w.down = false;  // the vest holds
       if (npc >= NPC_N && police.a[npc - NPC_N].team && pitInfantry()) {
         const auto q = bloodCall<grid_quarry_wound>(zone == CORE, down, left, energy, w.shock, w.bleed, w.dead, w.down);
@@ -2163,9 +2230,21 @@ struct Player {
       Ragdoll *body=bodyOf(npc);
       const bool headshot = part == HEAD;
       if (lead) fx.wound(at,d,!down && body);
-      if (lead && !down)
-        if (const float w = W.ray(at, d, 2.8f, true); w > .05f && w < 2.79f && W.sight(at, d, w, true) > w - .05f)
-          fx.splash(at + d * w, face_(at, d, w), (pierces || pellet ? .30f : headshot ? .24f : .15f) * (1 - .22f * w));
+      if (lead && !down && fx.bloodOn) {
+        const float wall=W.ray(at,d,3.8f,true);
+        int panel=-1;
+        const float w=carsRay(at,d,wall,&panel);
+        if (panel>=0) {
+          const auto &v=cars.v[panel];
+          const auto pose=CarQueryCatalog::pose(v);
+          const auto hit=Life::pedVec(at+d*w);
+          const auto mark=bloodCall<grid_panel_mark>(&pose,CarQueryCatalog::models()+v.kind,
+              CarQueryCatalog::lines(),VK_N,&hit,w);
+          const auto p=Life::lifeVec(mark.at);
+          if(mark.radius>0) fx.splash(p+latticeAt(v.s(),v.d,p),Life::lifeVec(mark.normal),mark.radius,panel,v.kind);
+        } else if (w>.05f && w<2.79f && W.sight(at,d,w,true)>w-.05f)
+          fx.splash(at+d*w,face_(at,d,w),(pierces || pellet ? .30f : headshot ? .24f : .15f)*(1-.22f*w));
+      }
       if (fx.bloodOn) gBodies.shot(life.npc[npc].id, at, d);
       if (fx.bloodOn && ((pellet && t < 3.5f && !gBodies.severedMask(life.npc[npc].id)) || (lead && pierces && distance < 3.0f && !lives()))) {
         const uint8_t bit = headshot ? Bodies::SEV_HEAD : leg ? (side < 0 ? Bodies::SEV_LEG_L : Bodies::SEV_LEG_R) : arm ? (side < 0 ? Bodies::SEV_ARM_L : Bodies::SEV_ARM_R) : 0;
@@ -2217,7 +2296,7 @@ struct Player {
       fx.sparks(at, d * -3, 7);
       if (by == DR_PLAYER) fps.hit(false, false);
       fps.sound(SX_RICO, at, .35f, r.r(.9f, 1.2f), by == DR_PLAYER ? t : 0);
-      if (const float q = pierces ? thick(o, d, t, -1, car) : 0; q > 0) bullet(o + d * (t + q), d, range - t - q, dmg * .55f, by, self);
+      if (const float q = pierces ? thick(o, d, t, -1, car) : 0; q > 0 && range > t+q) bullet(o + d * (t + q), d, range - t - q, dmg * .55f, by, self);
     } else if (flight || t < range - .1f) {
       auto throughFace=[&](float thickness,bool wood) {
         const float rest=range-t-thickness;
@@ -2770,7 +2849,8 @@ struct Player {
   // ---- knocked about ----
   void limp(const Input &in, float dt) {
     rag.slam = 0;
-    rag.step(dt);
+    const float movement=rag.upT<0?0.f:len(wish(in));
+    rag.step(bloodCall<grid_player_rise_step>(dt,rag.launched,rag.upT,movement));
     const auto point = [](vec3 p) -> gridlock_HealthPoint { return {p.x, p.y, p.z}; };
     const bool down = rag.upT < 0;
     bool hurry = false;
@@ -2779,7 +2859,22 @@ struct Player {
     const gridlock_PlayerFall state{
         point(hero.p), point(hero.v), point(rag.p[J_PELVIS]), point(rag.p[J_CHEST]),
         point(down ? rag.vel() : vec3{}), point(rag.foot), hero.yaw, rag.yaw, rag.slam, shake, rag.t,
-        rag.upT, down ? 0.f : len(wish(in)), hero.dead, rag.wet, down && rag.settled(), hurry, !down && rag.standing()};
+        rag.upT, movement, rag.upFor(), rag.launched, rag.lies,
+        std::max(rag.p[J_ANL].y,rag.p[J_ANR].y), hero.dead, rag.wet, down && rag.settled(), hurry, !down && rag.standing()};
+    const float bodyGain=bloodCall<grid_fall_cue>(rag.launched,rag.landed,rag.wet,down ? rag.lies : 0,rag.slam);
+    if(bodyGain>0) {
+      snd.play(SX_BODY,bodyGain);
+      rag.landed=true; rag.landedAt=rag.t;
+      const auto v=Life::pedVec(rag.vel());
+      const auto dust=bloodCall<grid_fall_puff>(reinterpret_cast<const gridlock_DynamicsVec *>(rag.p),J_SOL,&v,R.lite);
+      fx.puff(Life::lifeVec(dust.at),Life::lifeVec(dust.drift),dust.count,1.05f,{.48f,.405f,.32f},.39f,.17f,.38f,.54f);
+    }
+    const float priorDust=fabricDust;
+    fabricDust=bloodCall<grid_fall_dust>(fabricDust,0.f,down ? rag.lies : 0,rag.slam,rag.launched,rag.wet);
+    if(fabricDust>priorDust) {
+      const auto velocity=Life::pedVec(rag.vel());
+      landing=bloodCall<grid_fall_print>(&landing,priorDust,fabricDust,reinterpret_cast<const gridlock_DynamicsVec *>(rag.p),J_N,&velocity);
+    }
     const auto plan = bloodCall<grid_player_limp>(&state, dt);
     hero.p = {plan.position.x, plan.position.y, plan.position.z};
     hero.v = {plan.velocity.x, plan.velocity.y, plan.velocity.z};
@@ -2803,9 +2898,13 @@ struct Player {
         }
       }
       if (plan.rise) {
-        rag.rise();
+        rag.rise(true);
         hero.yaw = rag.yaw;
-        if (!roomAt(rag.foot)) rag.foot = freeNear(rag.foot, rag.foot.y + .8f);
+        if (!roomAt(rag.foot)) {
+          const vec3 safe = freeNear(rag.foot, rag.foot.y + .8f);
+          rag.aside_ += flat(safe-rag.foot);
+          rag.foot = safe;
+        }
       }
     } else if (plan.release) {
       vec3 f = rag.foot;
@@ -2813,7 +2912,8 @@ struct Player {
       Skel k = moved(rag.skel(look), f, y, {0, 0, 0}, 0);
       toFoot(f, y);
       loc = k;
-      blend(.2f);
+      recovery.active = true;
+      blend(.36f);
       if (!roomAt(hero.p)) shift(freeNear(hero.p, hero.p.y + 1));
     }
   }
@@ -2863,6 +2963,7 @@ struct Player {
     }
     if (hero.mode == PM_ENTER) stopEnter();
     hero.dead = hero.busted = false;
+    fabricDust=0;
     hero.deadT = 0;
     hero.hp = 1;
     hero.armor = 0;
@@ -2909,6 +3010,7 @@ struct Player {
         const auto &c = cars.v[hero.veh];
         s.right = boardPoint(c.right());
         if (e.type == EV_CRASH) {
+          s.lite = R.lite;
           s.mass = c.s().mass;
           s.local_x = c.local(e.p).x;
           s.front = boardPoint(c.fwd());
@@ -2922,14 +3024,16 @@ struct Player {
       const auto a = bloodCall<grid_player_impulse>(&random, &s, &event);
       r.s = random.s;
       shake = a.shake;
+      blastCue = std::max(blastCue,a.flinch);
       if (a.hurt) hero.hurt(a.damage);
       if (a.glass) {
         auto &c = cars.v[hero.veh];
         c.broken |= 1u << VP_GLASS_F;
         sk = headFirst(seated(c, look), c.right());
-        fx.shards(c.at({c.s().half.x * .3f, c.s().cy + c.s().half.y * .6f, 0}), c.fwd() * 6, 40);
+        fx.shards(c.at({c.s().half.x*.3f,c.s().cy+c.s().half.y*.6f,0}),boardVec(a.glass_speed),a.shards,true);
       }
       if (a.thrown) thrown(boardVec(a.launch), boardVec(a.spin));
+      if (a.glass) rag.glassFlight=true;
       if (a.bike) rag.over = s.over;
     }
   }
@@ -3022,13 +3126,14 @@ struct Player {
   void step(const Input &in, float dt) {
     clock += dt;
     sinceMode += dt;
+    if(fabricDust>0) fabricDust=bloodCall<grid_fall_dust>(fabricDust,dt,0,0.f,false,hero.mode==PM_SWIM);
     shake = damp(shake, 0, 5, dt);
     if (hero.bumpKick > 0) {
       shake = std::max(shake, hero.bumpKick);
       hv *= clampf(1.f - hero.bumpKick * 1.6f, .52f, .95f);
       hero.bumpKick = 0;
     }
-    if (pitInfantry() && war.round.live) stepRifle(dt);
+    if (fps.round.live) stepRifle(dt);
     stepRockets(dt);
     stepNades(dt);
     if (!tossed && hero.mode != PM_FOOT && hero.mode != PM_CAR) tossed = true, throwT = 9, hero.nades++;  // knocked down before it left the hand
@@ -3061,6 +3166,7 @@ struct Player {
       else
         alarm.id = -1;
     }
+    blastCue = 0;
     events();
     static const Input none;
     const bool over = hero.dead || hero.busted;
@@ -3098,6 +3204,14 @@ struct Player {
       limp(k, dt);
     if (hero.mode != PM_SWIM) diving = false;
     if (!diving || sunk < .20f) hero.air = std::min(1.f, hero.air + dt / 3);
+    if (blastCue>0 || brace.strength>0) {
+      const bool ready = hero.mode==PM_FOOT && ground && act==A_MOVE && !over && !fps.active() &&
+                         !hero.inTank && !throwing() && fps.reloadT<=0 && !balance.zone;
+      const bool command = std::any_of(in.hit,in.hit+K_COUNT,[](bool key){return key;}) ||
+                           fabsf(in.ax)>.18f || fabsf(in.ay)>.18f ||
+                           in.down[K_UP] || in.down[K_DOWN] || in.down[K_LEFT] || in.down[K_RIGHT];
+      bloodCall<grid_brace_tick>(&brace,blastCue,dt,ready,command);
+    }
     if (hero.mode != PM_BOARD) pose(dt);
   }
 
@@ -3152,7 +3266,7 @@ struct Player {
       auto body = __builtin_bit_cast(gridlock_PedTakeBody,BodyIn{});
       bloodCall<grid_ped_air_pose>(&body,&f,vy);
       BodyIn o = __builtin_bit_cast(BodyIn,body);
-      if (aimW > .02f) hero.weapon >= WP_SMG ? shoulderGun(o, aimDir, stockOf(hero.weapon), aimW, kick) : aimPose(o, aimDir, false, aimW, kick);
+      if (aimW > .02f && hero.weapon < WP_SMG) aimPose(o, aimDir, false, aimW, kick);
       return o;
     }
     if (idleClip >= 0 && act == A_MOVE) return clipBody(b,hero.yaw,idler(),actT,look,grip);
@@ -3173,9 +3287,9 @@ struct Player {
     o = __builtin_bit_cast(BodyIn,body);
     footL = support.feet[0];
     footR = support.feet[1];
-    if (aimW > .02f) {
+    if (aimW > .02f && hero.weapon < WP_SMG) {
       if (gunOut())
-        hero.weapon >= WP_SMG ? shoulderGun(o, aimDir, stockOf(hero.weapon), aimW, kick) : aimPose(o, aimDir, false, aimW, kick);
+        aimPose(o, aimDir, false, aimW, kick);
       else {
         BodyIn e = clipBody(b,hero.yaw,CL_JAB,0,look,1);
         o.haL = lerp(o.haL, e.haL, aimW);
@@ -3185,14 +3299,13 @@ struct Player {
         o.look = norm(aimDir);
       }
     }
-    if (fps.reloadT > 0 && gunOut() && !throwing()) {  // seen from outside: the gun comes up, the left hand takes the magazine out, goes to the belt and brings the next
-      const bool shell = hero.weapon == WP_SHOTGUN, big = hero.weapon >= WP_SMG;
-      const float u = fps.reloadU(), in_ = shell ? 1.f : smooth(0, .12f, u) * (1 - smooth(.88f, 1, u));
-      const vec3 rt = cross(F, U), d = norm(F + U * (big ? .28f : .45f) - rt * .25f), belt = o.pelvis - rt * .17f + F * .07f + U * .03f;
-      big ? shoulderGun(o, d, stockOf(hero.weapon), in_, 0) : aimPose(o, d, false, in_, 0);
-      const vec3 home = o.haL, well = o.haR + d * (big ? .17f : .02f) - U * .11f - rt * .02f;
-      vec3 p = shell ? lerp(belt, well, smooth(.15f, .70f, u)) : lerp(home, well, smooth(.10f, .24f, u));
-      if (!shell) p = lerp(lerp(lerp(p, belt, smooth(.30f, .46f, u)), well, smooth(.56f, .72f, u)), home, smooth(.84f, .96f, u));
+    if (fps.reloadT > 0 && hero.weapon == WP_PISTOL && !throwing()) {
+      const float u = fps.reloadU(), in_ = smooth(0, .12f, u) * (1 - smooth(.88f, 1, u));
+      const vec3 rt = cross(F, U), d = norm(F + U * .45f - rt * .25f), belt = o.pelvis - rt * .17f + F * .07f + U * .03f;
+      aimPose(o, d, false, in_, 0);
+      const vec3 home = o.haL, well = o.haR + d * .02f - U * .11f - rt * .02f;
+      vec3 p = lerp(home, well, smooth(.10f, .24f, u));
+      p = lerp(lerp(lerp(p, belt, smooth(.30f, .46f, u)), well, smooth(.56f, .72f, u)), home, smooth(.84f, .96f, u));
       reachTo(o, 0, p, -rt * .7f - U * .6f, in_, U * .08f);
       o.look = norm(lerp(o.look, norm(F - U * .75f), in_ * .8f));
     }
@@ -3222,6 +3335,8 @@ struct Player {
     return __builtin_bit_cast(Skel, pose);
   }
   void pose(float dt) {
+    const bool canHold = hero.mode == PM_FOOT && !hero.busted && act != A_CLIMB && act != A_VAULT && act != A_FENCE;
+    if (!canHold || (hero.weapon > WP_FISTS && hero.weapon < WP_SMG)) longHold = {};
     const bool busy =
         hero.mode != PM_FOOT || act == A_CLIMB || act == A_FENCE || act == A_ROLL || act == A_HIT || hero.weapon >= WP_SMG || hero.busted || aimW > .2f;
     stowT = busy && !(hero.mode == PM_ENTER && stage == S_WALK) ? .8f : stowT - dt;
@@ -3268,12 +3383,35 @@ struct Player {
     }
     loc = l;
     sk = world(l);
+    if (recovery.active) {
+      auto pose = __builtin_bit_cast(gridlock_PedSkeleton,sk);
+      bloodCall<grid_recovery_stride>(&pose,&recovery,hero.p.y,hero.yaw,sinceMode,phase,len(hv),
+                                      ground && act==A_MOVE && plat<0 && !aiming);
+      sk = __builtin_bit_cast(Skel,pose);
+      loc = moved(sk,base()+slide,hero.yaw,{0,0,0},0);
+    }
     if (balance.zone) {
       auto pose=__builtin_bit_cast(gridlock_PedSkeleton,sk);
       const auto frame=balanceFrame();
       const auto velocity=Life::pedVec(hv);
       bloodCall<grid_balance_player_pose>(&pose,&balance,&frame,&velocity,hero.busted,throwing(),slope.y,hero.weapon,aimW);
       sk=__builtin_bit_cast(Skel,pose);
+    }
+    if (canHold && (hero.weapon >= WP_SMG || longHold.weapon)) {
+      const gridlock_LongInput input{hero.weapon,Life::pedVec(yawDir(hero.yaw)),Life::pedVec(aimDir),aimW,kick,
+                                     look.scale,len(hv),phase,fps.reloadT > 0 ? fps.reloadU() : 0.f,
+                                     throwing(),ground && act == A_MOVE,fps.dry,Life::pedVec(aimAt),
+                                     Life::pedVec(fps.active()?base()+fps.rel:hero.p+vec3{0,1.45f,0}),aiming};
+      longPose(sk,longHold,input,dt);
+    }
+    const bool carry = canHold && ground && act==A_MOVE && !fps.active() && !balance.zone &&
+                       longHold.weapon==WP_RPG && !throwing();
+    if (brace.strength>0 || carry) {
+      auto body=__builtin_bit_cast(gridlock_PedSkeleton,sk);
+      const auto front=Life::pedVec(yawDir(hero.yaw));
+      const float idle=carry ? longHold.draw*(1-aimW)*smooth(.8f,.08f,len(hv)) : 0;
+      bloodCall<grid_brace_pose>(&body,&brace,&front,look.scale,clock,idle);
+      sk=__builtin_bit_cast(Skel,body);
     }
   }
   Skel doorway(const Vehicle &c) const {
@@ -3300,6 +3438,15 @@ struct Player {
     return __builtin_bit_cast(Skel,pose);
   }
   // ---- drawing, from the snapshot only ----
+  void dropSmgMagazine() const {
+    if (longHold.weapon!=WP_SMG || len(Life::lifeVec(longHold.axis))<.5f) return;
+    const auto v=Life::pedVec(hero.v);
+    const auto part=bloodCall<grid_smg_drop>(&longHold.axis,&v);
+    const auto d=Life::lifeVec(longHold.axis);
+    const auto x=aimedGrip(sk,false,d);
+    debris.add(DEB_SMAG,xform(x,{})+Life::lifeVec(part.offset),qbasis(d,xdir(x,{0,0,1})),Life::lifeVec(part.centre),Life::lifeVec(part.half),
+               .28f,Life::lifeVec(part.velocity),Life::lifeVec(part.spin),{1,1,1},-1);
+  }
   void makeGuns() {  // x along the barrel, z up, the grip in the origin; the bat lies along z
     gGuns = gun;
     for (int w = WP_BAT; w <= WP_SHOTGUN && gBodies.gun.size() >= Bodies::GU_N; w++) {
@@ -3308,14 +3455,22 @@ struct Player {
       gun[w].upload(m);
     }
     const mat4 up = mQuat(qaxis({1, 0, 0}, PI / 2));
+    if (gBodies.gun.size()>=Bodies::GU_N) {
+      auto part=[](GpuMesh &out,int id) {
+        Mesh m;
+        Bodies::place(m,gBodies.gun[id],mat4{});
+        out.upload(m);
+      };
+      part(smgFrame,Bodies::GU_SMG);
+      part(smgBolt,Bodies::GU_SBOLT);
+      part(smgMagazine,Bodies::GU_SMAG);
+    }
     Mesh a, b;
     heavy().receiver(a, up, false), HeavyKit::emit(a, heavy().mgBox, up), gun[WP_MG].upload(a);
-    heavy().receiver(b, up, true), HeavyKit::emit(b, heavy().rocket, up), gun[WP_RPG].upload(b);
-  }
-  static vec3 npcAim(const NpcS &n) {  // where the gun in his hands points
-    if (n.pose == PK_AIM) return yawDir(n.yaw) * cosf(n.a) + vec3{0, sinf(n.a), 0};
-    if (n.pose == PK_RAGDOLL && pitInfantry()) return {0, 0, 0};
-    return n.pose != PK_RUN && n.pose != PK_FALLEN && n.pose != PK_PUNCH && (n.item & 15) >= WP_SMG ? carryDir(n.yaw) : vec3{0, 0, 0};
+    heavy().receiver(b, up, true);
+    emptyTube.upload(b);
+    HeavyKit::emit(b, heavy().rocket, up);
+    gun[WP_RPG].upload(b);  // pickups still include the round
   }
   static bool itemAt(const Skel &k, int item, vec3 aim, mat4 &X) {  // Weapon in low bits. The driver can also use the left hand.
                                                                     // aim: where a gun points, else along the forearm. Police use it too
@@ -3337,18 +3492,26 @@ struct Player {
     }
     return true;
   }
-  void drawItem(const Skel &k, int item, vec3 aim = {0, 0, 0}) {
+  void drawItem(const Skel &k, int item, vec3 aim = {0, 0, 0}, float load=0, bool dry=false) {
     mat4 X;
     if (!itemAt(k, item, aim, X)) return;
     const int w = item & 15;
     if (!gun[w].n) makeGuns();
-    R.inst(&gun[w], X);
+    if (w==WP_SMG && load>0 && smgFrame.n) {
+      const auto body=__builtin_bit_cast(gridlock_PedSkeleton,k);
+      const auto axis=Life::pedVec(aim);
+      const auto swap=bloodCall<grid_smg_parts>(&body,&axis,load,dry);
+      const mat4 grip=X*mQuat(qaxis({1,0,0},PI/2));
+      R.inst(&smgFrame,grip);
+      R.inst(&smgBolt,grip*mTrans({-swap.pull,0,0}));
+      if (swap.visible) R.inst(&smgMagazine,mTrans(Life::lifeVec(swap.offset))*grip);
+    } else R.inst(item & ITEM_EMPTY_TUBE ? &emptyTube : &gun[w], X);
     if (item & ITEM_FLASH) {
       vec3 m = xform(X, barrel(w));
       R.light(m, vec3{1, .72f, .35f} * 2.35f, 2.8f);
     }
   }
-  void draw(MB &b, const Snap &s, const View &v) {
+  void draw(MB &b, const Snap &s, const View &v, bool enteringEye=false) {
     for (const auto &rk : rockets) {
       if (!rk.on) continue;
       const vec3 d = norm(rk.v);
@@ -3369,7 +3532,7 @@ struct Player {
     if (s.flags & SNF_HIDE || (hero.inTank && s.mode == PM_FOOT)) return;
     bool hide = false;
     if (hide) return;
-    if (fps.active() && s.mode == PM_FOOT && fps.inside) {  // seen from his own eyes he is a shadow only
+    if (fps.active() && s.mode == PM_FOOT && (fps.inside || enteringEye)) {  // seen from his own eyes he is a shadow only
       static Mesh m;
       m.clear();
       MB q(&m);
@@ -3473,12 +3636,16 @@ struct Player {
       if (s.playerHit.zone) balanceFace(face,s.playerHit,s.t);
       else face.cue=bloodCall<grid_portrait_cue>(s.t,0,0.f,0.f,std::max(e.effort,len(s.aim)),e.glance*450.f);
     }
+    face.landing=s.landing;
+    face.dust=s.fabricDust;
+    face.smgLoad=s.smgLoad;
+    face.longAxis=s.longAxis;
     drawPerson(b, s.sk, look, 0, face);
-    drawItem(s.sk, s.item, s.aim);
+    drawItem(s.sk, s.item, s.mode == PM_FOOT && (s.item & 15) >= WP_SMG ? s.longAxis : s.aim,s.smgLoad,s.smgDry);
     if (s.mode != PM_CAR && s.mode != PM_BIKE && s.mode != PM_SWIM) fx.feet(s.sk, len(s.pos - v.eye));
   }
   // Cross hairs, or brackets round whoever is locked on. Drawn over the finished picture.
-  void sight(const View &v, float a = 1) const {
+  gridlock_SightFrame sight(const View &v, float a = 1) const {
     const auto point = [](vec3 p) -> gridlock_HealthPoint { return {p.x, p.y, p.z}; };
     const gridlock_SightFrame frame{point(v.eye), point(v.at), point(aimAt), v.fov, ui.W, ui.H,
                                     aimW, kick, a, hero.mode, lockNpc, lockCar};
@@ -3488,11 +3655,14 @@ struct Player {
       const auto &r = rectangles[i];
       ui.rect(r.x, r.y, r.width, r.height, {r.color.r, r.color.g, r.color.b, r.color.a});
     }
+    return frame;
   }
   void write(Snap &s) const {
     s.mode = hero.mode;
     s.veh = hero.veh;
     s.shake = shake;
+    s.landing=landing;
+    s.fabricDust=fabricDust;
     s.playerHit = bloodCall<grid_balance_player_frame>(&balance,s.t,hero.mode,look.fem);
     if (hero.mode == PM_BOARD) {
       s.flags |= SNF_BOARD;
@@ -3506,9 +3676,17 @@ struct Player {
     s.flags = hero.mode == PM_FOOT && ground ? SNF_GROUND : 0;
     if (hero.mode == PM_RAGDOLL && rag.upT < 0) s.flags |= SNF_BAIL;
     s.item = hero.mode == PM_FOOT && act != A_CLIMB && act != A_VAULT && act != A_FENCE ? hero.weapon | (flashT > 0 ? 16 : 0) : 0;
+    s.longAxis = hero.mode == PM_FOOT ? __builtin_bit_cast(vec3,longHold.axis) : vec3{};
+    s.smgLoad = hero.mode==PM_FOOT && hero.weapon==WP_SMG && !fps.active() ? fps.reloadU() : 0;
+    s.smgDry = fps.dry;
+    s.supportGrip = !throwing() && fps.reloadT <= 0 && brace.duck<=0;
+    if (hero.mode == PM_FOOT && (hero.weapon >= WP_SMG || longHold.weapon))
+      s.item = len(s.longAxis) > .5f ? longHold.weapon | (flashT > 0 ? ITEM_FLASH : 0) : 0;
     s.aim = hero.mode == PM_FOOT && gunOut() ? aimDir * aimW : vec3{0, 0, 0};
     s.boardP = hero.p;
     if (hero.mode == PM_CRAFT && aimW > .25f && gunOut()) s.aim = aimDir, s.item = hero.weapon | (flashT > 0 ? ITEM_FLASH : 0);
+    // Keep this discrete in replays, including during a weapon change.
+    if ((s.item & 15) == WP_RPG && fps.mag[WP_RPG] <= 0) s.item |= ITEM_EMPTY_TUBE;
     if (hero.mode == PM_CAR && hero.veh >= 0) {
       const Vehicle &c = cars.v[hero.veh];
       if (aimW > .05f && gunOut() && hero.weapon <= WP_SMG) {
@@ -3694,25 +3872,28 @@ int Police::held(int k, mat4 &X) const {
   if (!s || s->npc[NPC_N + k].id != n.id) return -1;
   NpcS was = s->npc[NPC_N + k];
   was.p = n.p;  // he may have walked on within this tick
-  return Player::itemAt(npcSkel(was, faces[n.id & 63], *s), was.item, Player::npcAim(was), X) ? was.item & 15 : -1;
+  vec3 axis;
+  const auto &look=faces[n.id & 63];
+  const Skel body = was.balance.zone ? personSkel(was,look,*s,&axis) : npcSkel(was,look,*s,&axis);
+  return Player::itemAt(body, was.item, axis, X) ? was.item & 15 : -1;
 }
 void Police::disarm(int k, vec3 push) {
   Actor &n = a[k];
-  if (pitInfantry()) {  // from the hands of the last picture, see quarry_disarm
+  if (pitInfantry() || n.weapon==WP_PISTOL || n.weapon==WP_SMG) {  // from the last rendered grip
     mat4 X;
     const int shown = held(k, X);
     const gridlock_QuarryHold hold{{X.m[12], X.m[13], X.m[14]}, {X.m[0], X.m[1], X.m[2]}, {X.m[8], X.m[9], X.m[10]},
                                    Life::pedVec(n.p), Life::pedVec(yawDir(n.yaw)), Life::pedVec(n.v), Life::pedVec(push), n.weapon, shown, n.out};
-    const auto d = bloodCall<grid_quarry_disarm>(&hold);
+    const auto d = pitInfantry() ? bloodCall<grid_quarry_disarm>(&hold) : bloodCall<grid_street_disarm>(&hold);
     if (d.on)
       debris.b[debris.add(DEB_GUN + n.weapon, Life::lifeVec(d.at), qmul(qbasis(Life::lifeVec(d.barrel), Life::lifeVec(d.up)), qaxis({1, 0, 0}, -PI / 2)),
-                          Life::lifeVec(d.off), Life::lifeVec(d.half), d.mass, Life::lifeVec(d.v), Life::lifeVec(d.w), {1, 1, 1}, -1)].round = true;
+                          Life::lifeVec(d.off), Life::lifeVec(d.half), d.mass, Life::lifeVec(d.v), Life::lifeVec(d.w), {1, 1, 1}, -1)].round = pitInfantry();
     n.weapon = d.next, n.aim = 0;
     return;
   }
-  if (n.weapon >= WP_BAT && n.weapon <= WP_SMG) {  // it falls out of his hand
-    const vec3 f = yawDir(n.yaw), side{-f.z, 0, f.x}, half = n.weapon == WP_BAT ? vec3{.32f, .03f, .03f} : n.weapon == WP_SMG ? vec3{.24f, .035f, .10f} : vec3{.10f, .025f, .08f};
-    debris.add(DEB_GUN + n.weapon, n.p + vec3{0, 1.1f, 0} + f * .35f + side * .2f, qaxis({0, 1, 0}, -n.yaw), {half.x * .6f, 0, 0}, half, n.weapon == WP_PISTOL ? 1.f : 3.f,
+  if (n.weapon == WP_BAT) {
+    const vec3 f = yawDir(n.yaw), side{-f.z, 0, f.x}, half{.32f, .03f, .03f};
+    debris.add(DEB_GUN + n.weapon, n.p + vec3{0, 1.1f, 0} + f * .35f + side * .2f, qaxis({0, 1, 0}, -n.yaw), {half.x * .6f, 0, 0}, half, 3.f,
                n.v + flat(push) + side * .7f + vec3{0, .8f, 0}, r.dir() * 5.f, {1, 1, 1}, -1);
   }
   if (!n.out) n.weapon = WP_FISTS, n.aim = 0;
@@ -3728,10 +3909,14 @@ void Police::hit(int k, vec3 at, vec3 dv, float dmg, bool bullet, int zone, cons
   if (!n.on) return;
   n.struck = gTime;
   const gridlock_ImpactFrame frame{Life::pedVec(n.p),Life::pedVec(dv),gTime,n.yaw,n.look.scale,
-                                   dmg,zone,bullet,n.look.fem,observed!=nullptr,n.rag>=0};
+                                   dmg,zone,bullet,n.look.fem,observed!=nullptr,n.rag>=0,
+                                   Life::pedVec(at-(observed?observed->j[J_PELVIS]:n.p))};
   const gridlock_ArmedContact contact{Life::pedVec(n.v),n.hp,n.stun,n.downT,n.criedAt,
-                                     n.role==AR_SWAT,n.role==AR_THUG,n.hostile,n.out,n.team!=0};
+                                     n.role==AR_SWAT,n.role==AR_THUG,n.hostile,n.out,n.team!=0,n.weapon==WP_PISTOL,n.pitch};
   const auto impact=bloodCall<grid_armed_impact>(&n.balance,&frame,&contact);
+#ifdef GAME_TEST
+  if (bullet && player.hitPerson==NPC_N+k) player.hitStaggered=impact.staggered;
+#endif
   n.hp=impact.hp;
   n.react = 1;
   n.hold = 0;
@@ -3740,6 +3925,7 @@ void Police::hit(int k, vec3 at, vec3 dv, float dmg, bool bullet, int zone, cons
     n.hostile = true;
     n.job = Actor::HUNT;
   }
+  if (impact.release) disarm(k,Life::lifeVec(impact.disarm));
   if (impact.fell) {
     n.out = true;
     if (n.team) war.fell(n.team);
@@ -3759,10 +3945,10 @@ void Police::hit(int k, vec3 at, vec3 dv, float dmg, bool bullet, int zone, cons
     n.balance={};
     Ragdoll &g = rag[n.rag];
     if (g.upT >= 0) g.start(g.skel(n.look), {0, 0, 0});
-    bullet ? g.pierce(at, dv) : g.hit(at, dv);
+    bullet ? g.pierce(at, dv, DT, 0, impact.staggered) : g.hit(at, dv);
   } else {
     n.v=Life::lifeVec(impact.velocity);
-    n.stun=impact.stun;
+    n.stun=balanceSpace(n.balance,impact.probe,impact.stun);
     n.downT=impact.down_time;
     n.swing = -1;
   }
@@ -3817,7 +4003,10 @@ void Police::go(Actor &n, vec3 to, float sp, float dt, bool face) {
   }
   if (n.limpT > 0) w = slower(w, 1.45f);
   n.v = lerp(flat(n.v), w, 1 - expf(-7 * dt));
-  vec3 q = n.p + n.v * dt, nn;
+  vec3 step{};
+  if (n.balance.travel>0)
+    step=Life::lifeVec(bloodCall<grid_balance_stride>(&n.balance,gTime,dt,n.yaw));
+  vec3 q = n.p + step + n.v * dt, nn;
   for (int i = 0; i < LAW_N; i++)
     if (a[i].on && !a[i].out && &a[i] != &n) {
       vec3 s = flat(q - a[i].p);
@@ -3826,7 +4015,7 @@ void Police::go(Actor &n, vec3 to, float sp, float dt, bool face) {
     }
   W.collide(q, .3f, .45f, 1.6f, nn);
   q = outOfCars(q, .3f);
-  n.v = slower(flat(q - n.p) / dt, 9);
+  n.v = slower(flat(q - (n.p + step)) / dt, 9);
   q.y = n.p.y;
   float g = W.ground(q.x, q.z, n.p.y + .5f).y;
   q.y = g > n.p.y ? g : std::max(g, n.p.y - 7 * dt);
@@ -5271,7 +5460,7 @@ void Police::fly(float dt) {
     c.q = qmul(qaxis({0, 1, 0}, -c.yaw), qmul(qaxis({0, 0, 1}, -.35f), qaxis({1, 0, 0}, .3f)));
     if (fmodf(c.t, .05f) < dt) fx.smoke(c.p + vec3{0, 1.6f, 0}, {0, 2, 0}, 1.4f, .9f, 2.2f);
     if (c.p.y < W.ground(c.p.x, c.p.z, c.p.y + 1).y + .8f || W.ray(c.p + vec3{0, 1, 0}, norm(c.v), 2.5f) < 2.5f) {
-      fx.explode(c.p, 1.7f);
+      fx.explode(c.p, 1.7f,true);
       noiseAt(SX_BOOM, c.p, 1.1f);
       gEvents.push(EV_EXPLODE, c.p, 1, -1, 0);
       c.on = false;
@@ -5282,7 +5471,7 @@ void Police::fly(float dt) {
   if (c.hp <= 0) {
     c.down = true;
     c.t = 0;
-    fx.explode(c.p + vec3{0, 1.5f, 0}, .6f);
+    fx.explode(c.p + vec3{0, 1.5f, 0}, .6f,true);
     gDash.talk("AIR 4", "We're hit! Going down, going down!");
     gDash.say("HELICOPTER DOWN", "The city would like a word about the bill.", 0xffb52e, 3);
     return;
@@ -5557,6 +5746,7 @@ void Police::write(Snap &s) const {
       o.react = n.react;
       recordBalance(o,n.balance,s.t);
       o.gaze = 0;
+      o.raise = smooth(.25f, .85f, n.aim);
       const bool drawn = n.role == AR_THUG ? n.hostile || n.team || !n.gun() : n.aim > .05f || (n.role == AR_SWAT) || (hero.stars() >= 3 && n.job != Actor::BEAT);
       o.item = drawn || n.swing >= 0 ? (int16_t)((n.swing >= 0 && n.blow == 4 ? WP_BAT : n.weapon) | (n.flash > 0 ? 16 : 0)) : (int16_t)0;
       if (n.rag >= 0) {
@@ -5592,11 +5782,13 @@ void Police::write(Snap &s) const {
         o.item = 0;
         o.a = aid.pitch;
         o.cheer = aid.knee;
-      } else if (n.aim > .25f) {
+      } else if (const auto guard=bloodCall<grid_pistol_guard>(&o.balance,n.aim,n.duck,n.shots,n.weapon,n.sees,
+                     n.sheltered() && len(n.post-n.p)<=1.1f,n.pitch); guard.active || n.aim>.25f) {
         o.pose = PK_AIM;
-        o.a = n.pitch - (1 - smooth(.25f, .85f, n.aim)) * .9f;
+        if (guard.active) o.raise=1;
+        o.a = guard.active ? guard.pitch : n.weapon >= WP_SMG ? n.pitch : n.pitch - (1 - o.raise) * .9f;
         o.b = n.kick;
-        o.cheer = n.crouch;
+        o.cheer = guard.active ? guard.crouch : n.crouch;
         Move turned;
         n.footing.to(turned, n.yaw);
         memcpy(o.foot, turned.foot, sizeof o.foot), memcpy(o.lift, turned.lift, sizeof o.lift);
@@ -5725,17 +5917,18 @@ void Police::draw(MB &b, const Snap &s, const View &v) {
     if (n.id < 0) continue;
     vec3 d = n.p + vec3{0, 1, 0} - v.eye;
     float L = len(d);
-    const float detail=pitInfantry() && fps.scoped() && player.aimW>.72f
+    const float detail=fps.scoped() && player.aimW>.72f
         ? bloodCall<grid_quarry_lens_distance>(L,dot(d,f),tanf(.5f*v.fov),fps.power) : L;
     if (detail > 130 || (dot(d, f) < -3 && L > 14)) continue;
     const Look &k = faces[n.id & 63];
-    Skel q = npcSkel(n, k, s);
+    vec3 axis;
+    Skel q = n.balance.zone ? personSkel(n,k,s,&axis) : npcSkel(n,k,s,&axis);
     gBodies.who = fx.bloodOn ? n.id : -1;
     drawPerson(b, q, k, lodFor(detail * coarse), expressionOf(n,s.t));
     gBodies.who = -1;
     if (const int t = gWar ? a[i - NPC_N].team : a[i - NPC_N].role == AR_SWAT ? 3 : 0; t && detail < 90) war.dress(q, t, n.id, k.scale);
     fx.feet(q, L);
-    if (detail < 60) player.drawItem(q, n.item, Player::npcAim(n));
+    if (detail < 60) player.drawItem(q, n.item, axis);
   }
   for (auto &t : s.law.strip)
     if (t.half > 0 && len(t.p - v.eye) < 90)

@@ -185,8 +185,8 @@ pub fn chassis_step(mut b: DynamicsBody, f: DynamicsFrame, mut s: ChassisState,
     let distance = Math.sqrt(dyn_dot(delta, delta))
     chassis_motor(mut s, t, f, distance, dt, mut e)
     chassis_leaves(mut s.random, t, f, distance, dt, mut e)
-    // Keep indicators, siren, taxi and any unrelated flags.
-    s.lights = (s.lights & ~211) | t.signals
+    // Fire belongs to upkeep, including during flight and settling.
+    s.lights = (s.lights & ~83) | t.signals
 }
 
 test "single outlet emits once without consuming random state" {

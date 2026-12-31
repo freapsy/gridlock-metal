@@ -15,8 +15,8 @@ namespace gridlock
 }
 priv fn front_entries(c: FrontContext) -> FrontList {
     if !c.title { return FrontList { count: 9, ids: [0, 1, 9, 8, 10, 2, 3, 4, 5, 0] } }
-    if c.saved { return FrontList { count: 10, ids: [6, 7, 8, 10, 18, 19, 9, 2, 4, 5] } }
-    FrontList { count: 9, ids: [0, 8, 10, 18, 19, 9, 2, 4, 5, 0] }
+    if c.saved { return FrontList { count: 9, ids: [6, 7, 8, 10, 18, 9, 2, 4, 5, 0] } }
+    FrontList { count: 8, ids: [0, 8, 10, 18, 9, 2, 4, 5, 0, 0] }
 }
 priv fn front_listing(c: FrontContext, home: bool, selected: i32, asked: bool) -> FrontList {
     let list = front_entries(c)
@@ -83,7 +83,7 @@ priv fn front_flow(mut cursor: MenuSelection, c: FrontContext, p: FrontInput, hi
     if p.page != 0 {
         let page = steer_page(PageInput {
             page: p.page, tab: p.tab, opt: p.opt, tabs: p.tabs,
-            count: if p.page == PAGE_PLACES { p.places } else { 17 },
+            count: if p.page == PAGE_PLACES { p.places } else { 18 },
             dx: axis(hit[K_RIGHT], hit[K_LEFT]), dy: dy, at: p.at,
             moved: p.moved, click: p.click, ok: ok, esc: esc, left: p.left
         })
@@ -122,8 +122,6 @@ priv fn front_flow(mut cursor: MenuSelection, c: FrontContext, p: FrontInput, hi
         cursor.asked = true
     } else if id == 9 {
         if c.title || !c.job { a.go = PAGE_PLACES }
-    } else if id == 19 && c.title {
-        a.schedule = id
     } else if id == 8 || id == 10 || id == 18 {
         let war = id == 8
         if (war && c.war) || (!war && c.block) {
@@ -147,9 +145,9 @@ pub fn front_step(mut cursor: MenuSelection, c: FrontContext, p: FrontInput, hit
     front_flow(mut cursor, c, p, hit)
 }
 
-// Load once, so drawing seventeen rows does not cross the ABI seventeen times.
+// Load once, so drawing the options crosses the ABI only once.
 @repr(C) pub struct FrontRules {
-    order: [i32; 17] = [4, 15, 16, 5, 6, 7, 8, 10, 9, 14, 11, 12, 13, 0, 1, 2, 3]
+    order: [i32; 18] = [4, 15, 16, 5, 6, 7, 8, 10, 9, 14, 11, 12, 13, 17, 0, 1, 2, 3]
     speed: [f32; 5] = [0.5, 0.75, 1.0, 1.4, 2.0]
     width: [i32; 4] = [1600, 1600, 1920, 1920]
     density: [f32; 4] = [0.0, 0.5, 1.0, 1.6]
@@ -341,19 +339,21 @@ test "direct map retains selection but fresh pause starts at resume" {
     assert help.page == 1 && s.tab == 4
 }
 
-test "the old block, small block and Sunny stay distinct with or without a save" {
+test "Test Block and one playable Sunny with or without a save" {
     let hit = [false;44]
     hit[K_OK] = true
     let p = FrontInput { page:0,tab:0,opt:0,tabs:9,places:8,at: -1,moved:false,click:false,left:false,quit:false }
     for saved in [true,false] {
         let c = FrontContext { title:true,saved,lost:false,job:false,war:false,block:false }
         let cursor = MenuSelection {sel:if saved {3} else {2}, asked:false}
-        for id in [10i32,18i32,19i32] {
+        for id in [10i32,18i32] {
             let a = front_flow(mut cursor,c,p,hit)
-            assert a.schedule==id && a.resume==(id!=19) && !a.put && !a.restart
+            assert a.schedule==id && a.resume && !a.put && !a.restart
             cursor.sel+=1
         }
         let list = front_listing(c,true,0,false)
         assert list.ids[list.count.to_u64()-1]==5
+        assert list.ids[cursor.sel.to_u64()]==9
+        for i in 0u64..list.count.to_u64() {assert list.ids[i]!=19}
     }
 }

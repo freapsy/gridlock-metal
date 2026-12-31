@@ -44,7 +44,7 @@ static void lamp(MB &m) {  // a goose neck over a door
   m.cyl({.40f, -.02f, 0}, {.40f, -.10f, 0}, .045f, .15f, 20, false);
   m.st = S(0xe8e2d2, M_PLAIN, .6f);
   m.cyl({.40f, -.101f, 0}, {.40f, -.022f, 0}, .147f, .042f, 20, false);
-  m.st = S(0xfff0cf, M_PLAIN, .5f, .8f);
+  m.st = S(0xfff0cf, M_GLOW, .5f, .8f, 240.f/255.f);
   m.ball({.40f, -.075f, 0}, {.035f, .045f, .035f}, 12, 8);
 }
 static void pendant(MB &m, bool on) {  // hangs from a ceiling at y = 0

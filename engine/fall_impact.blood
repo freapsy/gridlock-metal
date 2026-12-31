@@ -20,7 +20,7 @@ priv fn fall_local(d: DynamicsVec, axes: MuscleAxes) -> DynamicsVec {
 }
 
 @repr(C) pub struct FallMeasures {
-    reach: [f32;2], opening: [f32;2], weak: [f32;2]
+    reach: [f32;2], opening: [f32;2], weak: [f32;2], launched: bool
 }
 
 @export("grid_fall_begin")
@@ -45,7 +45,7 @@ pub fn fall_begin(mut p: [DynamicsVec], mut q: [DynamicsVec], mut keep: [Dynamic
         else { keep[i] = body_vec(0.0,0.0,0.0) }
     }
     let w = 0.5f32+0.5*Math.sin(p[0].x*37.0+p[0].z*53.0)
-    let m = FallMeasures { reach:[0.0;2], opening:[0.0;2], weak:[0.25+0.75*w,1.0-0.75*w] }
+    let m = FallMeasures { launched:contact_length(velocity) > 11.0, reach:[0.0;2], opening:[0.0;2], weak:[0.25+0.75*w,1.0-0.75*w] }
     for side in 0u64..2u64 {
         let hip = FALL_HIPL+3*side
         m.reach[side] = contact_length(dyn_sub(p[hip],p[hip+2]))
@@ -56,7 +56,7 @@ pub fn fall_begin(mut p: [DynamicsVec], mut q: [DynamicsVec], mut keep: [Dynamic
 
 @derive(Copy) @repr(C) pub struct FallStrike {
     point: DynamicsVec, impulse: DynamicsVec, time: f32, dt: f32, push: f32, bleed: f32
-    cue: i32, joint: i32, bone: bool, shot: bool
+    cue: i32, joint: i32, bone: bool, shot: bool, staggered: bool = false
 }
 @repr(C) pub struct FallResponse {
     threat: DynamicsVec, sore: DynamicsVec, ahead: DynamicsVec, direction: DynamicsVec
@@ -83,7 +83,7 @@ priv fn fall_region(j: u64, arm: bool, leg: bool, running: bool, h: f32, facing:
     if facing > 0.0 { 1 } else { 0 }
 }
 
-priv fn fall_stagger(p: [DynamicsVec], q: [DynamicsVec], mut keep: [DynamicsVec],
+priv fn fall_stagger(p: [DynamicsVec], mut q: [DynamicsVec], mut keep: [DynamicsVec],
                      f: FallStrike, mut b: FallResponse, front: DynamicsVec, head: bool) -> bool needs { Math } {
     let hip = p[FALL_PELVIS]
     let w = 0.5f32+0.5*Math.sin(hip.x*91.0+hip.z*37.0)
@@ -93,7 +93,38 @@ priv fn fall_stagger(p: [DynamicsVec], q: [DynamicsVec], mut keep: [DynamicsVec]
     let flat = ped_flat(f.impulse)
     b.direction = if contact_length(flat) > 0.1 { contact_unit(flat) } else { dyn_mul(b.ahead,-1.0) }
     let facing = dyn_dot(b.direction,b.ahead)
-    if head || f.cue == MN_NUMB {
+    // Carry a failed balance step through the hips. Drive the pelvis
+    // first, then the shoulders. Keep the soles slow enough to pivot.
+    let upright = hip.y-minf(p[FALL_ANL].y,p[FALL_ANR].y)>0.52 && p[1].y-hip.y>0.22
+    let torso = !head && f.point.y>hip.y-0.10 && b.joint<FALL_SHL.to_i32()
+    if upright && torso && (f.staggered || f.cue == MN_NUMB || b.blood <= 0.0) {
+        b.poise = 0.0
+        b.kneel = 0.0
+        b.tone = 0.22
+        b.stop = 0.0
+        b.stiff = 1.0
+        b.style = if facing < -0.3 { DIE_BACK } else { DIE_SIDE }
+        let sign = if b.sore.x < 0.0 { -1.0f32 } else { 1.0f32 }
+        if dyn_abs(facing) > 0.70 {
+            b.direction = contact_unit(pose_offset(b.direction,side,-sign*0.94))
+        }
+        let speed = clamp(contact_length(flat),0.0,4.0)
+        for j in 0u64..FALL_N {
+            let leg = j >= FALL_KNL && j != FALL_HIPR
+            let pelvis = j == 0 || j == FALL_HIPL || j == FALL_HIPR
+            let drive = if leg { 0.0f32 } else if pelvis { 1.98f32 } else { 1.94f32 }
+            let v = dyn_mul(b.direction,drive)
+            if pelvis { v.y = -0.70 }
+            if j==FALL_HEAD || j==FALL_LOOK { v=pose_offset(v,b.direction,-0.45) }
+            // Subtract the common part of the existing wound impulse.
+            if !leg { v=pose_offset(v,contact_unit(flat),-0.065*speed) }
+            q[j] = pose_offset(q[j],v,-f.dt)
+        }
+        return false
+    }
+    // A follow-up during a balance step inherits that moving pose.
+    // Do not start a second upright recovery before yielding to gravity.
+    if head || f.cue == MN_NUMB || f.staggered {
         b.poise = 0.0
         b.kneel = 0.0
         b.tone = 0.22
@@ -184,9 +215,18 @@ pub fn fall_strike(p: [DynamicsVec], mut q: [DynamicsVec], mut keep: [DynamicsVe
     if b.manner >= MN_LEGS { b.weak = [0.0;2] }
     let axes = muscle_axes(p)
     b.sore = fall_local(dyn_sub(f.point,p[FALL_CHEST]),axes)
+    // A hit above the belt turns the rib cage about the spine. Use an
+    // opposing pair at the shoulders so the twist adds no root momentum.
+    if !head && f.point.y>p[0].y && p[1].y>p[0].y+0.20 && b.joint<FALL_HIPL.to_i32() {
+        let side=if b.sore.x<0.0 { -1.0f32 } else { 1.0f32 }
+        let torque=side*minf(1.65,contact_length(flat)*0.41)*f.dt
+        let tug=dyn_mul(contact_unit(flat),torque)
+        q[FALL_SHL]=dyn_add(q[FALL_SHL],tug)
+        q[FALL_SHR]=dyn_sub(q[FALL_SHR],tug)
+    }
     let search = FallSearch { chest:p[FALL_CHEST], base:dyn_sub(p[0],body_vec(0.0,0.35,0.0)),
                               rays:[body_vec(0.0,0.0,0.0);12], distance:0.0 }
-    if first && fall_stagger(p,q,mut keep,f,mut b,axes.front,head) {
+    if first && fall_stagger(p,mut q,mut keep,f,mut b,axes.front,head) {
         search.distance = 1.05
         for i in 0u64..12u64 {
             let a = i.to_f32()*TAU/12.0
@@ -324,6 +364,7 @@ test "running carries the first fall forward, a second strike never restarts it"
             kneel:0.0, tone:1.0, stop:0.0, stiff:1.0, blood:1.0, tall:0.0, sore_time:-1.0, flinch:-1.0,
             joint:1, manner:0, style:0, take:0, broken:false }
         let search = fall_strike(p,mut q,mut keep,f,mut b)
+        assert dyn_abs(q[FALL_SHL].x-q[FALL_SHR].x)>0.006
         assert b.direction.x > 0.99 && b.take >= 24 && b.take < 27 && b.joint == 1
         assert search.distance > 1.0 && b.flinch == 0.0
         let high = [1.05f32;12]
@@ -342,6 +383,13 @@ test "running carries the first fall forward, a second strike never restarts it"
         let next = fall_strike(p,mut q,mut keep,f,mut b)
         assert next.distance == 0.0 && b.poise < 0.6 && b.broken && b.weak[0] == 0.0
         assert b.joint == 13 && b.flinch == f.time
+        f.shot = false
+        f.time = 0.0
+        f.cue = 5
+        f.joint = 1
+        f.staggered = true
+        assert fall_strike(p,mut q,mut keep,f,mut b).distance == 0.0
+        assert b.poise == 0.0 && b.kneel == 0.0
     }
 }
 

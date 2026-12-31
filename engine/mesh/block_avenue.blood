@@ -51,6 +51,17 @@ priv fn avenue_wall(mut q:Size,mut vs:[Vertex],mut ix:[u32],a:V3,b:V3,h:f32,u:f3
     nv(mut q,mut vs,b,n,u+width,0.0,st)
     nv(mut q,mut vs,add(b,ny(h)),n,u+width,h,st)
     nv(mut q,mut vs,add(a,ny(h)),n,u,h,st)
+    if st.mat==5 && q.v<=vs.len() {
+        // The shop shader uses UV for the room. Keep frame corners
+        // and dimensions separately in the unused white tint and emission.
+        for j in 0u64..4u64 {
+            vs[k+j].red=if j==0 || j==3 {0} else {255}
+            vs[k+j].green=if j<2 {0} else {255}
+            vs[k+j].blue=b8(width/15.3)
+            vs[k+j].emis=b8(h/5.1)
+            vs[k+j].param=254
+        }
+    }
     panel(mut q,mut ix,k)
 }
 
@@ -299,4 +310,35 @@ test "avenue buildings leave the crossroads, main street and garden access clear
     }
     assert !avenue_reserved(-57.4,-11.5)
     assert !avenue_reserved(-3.5,11.5) && !avenue_reserved(27.0,24.0)
+}
+
+// Static display fronts have no physics pieces. Scatter on the apron
+// beneath the inner pressure zone, using the same bays as avenue_store.
+@export("grid_avenue_litter")
+pub fn avenue_litter(s:NatureSite,at:V3,power:f32,mut out:[V3]) -> u64 {
+    let reach=gridlock.glass_wave(1.0,power)*0.67
+    let count=0u64
+    for l in avenue_lots() {
+        if !l.shop {continue}
+        let sign=if l.center.z>0.0 {-1.0f32} else {1.0f32}
+        let z=l.center.z+sign*(l.half.z+0.04)
+        let pitch=2.0*l.half.x/l.bays.to_f32()
+        for i in 0i32..l.bays {
+            let x=l.center.x-l.half.x+pitch*(i.to_f32()+0.5)
+            let delta=sub(add(s.origin,v(x,1.635,z)),at)
+            if dot(delta,delta)<reach*reach && count<out.len() {
+                out[count]=add(s.origin,v(x,0.16,z+sign*0.68))
+                count+=1
+            }
+        }
+    }
+    count
+}
+
+test "glass lands in front of nearby bays within the decal buffer" {
+    let site=NatureSite{origin:zero(),hx:100.0,hz:50.0,walk:6.9,side:13.0}
+    let chips=[zero();2]
+    let count=avenue_litter(site,v(-0.2,1.0,-2.0),1.0,mut chips)
+    assert count==2 && chips[0].z> -7.45 && chips[0].z< -6.0
+    assert avenue_litter(site,v(-0.2,1.0,-2.0),0.25,mut chips)==0
 }

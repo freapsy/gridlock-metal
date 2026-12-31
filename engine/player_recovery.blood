@@ -1,14 +1,47 @@
 namespace gridlock
 
+priv const PLAYER_FALL_CARRY: f32 = 0.6
+
+// Dust sticks after contact, not when thrown. Swimming rinses the fabric.
+@export("grid_fall_dust")
+pub fn fall_dust(old:f32,dt:f32,contacts:i32,slam:f32,launched:bool,wet:bool) -> f32 {
+    let fading=maxf(0.0,old-dt*(if wet {0.9} else {0.028}))
+    if wet || contacts<1 {return fading}
+    let hit=if launched && contacts>=2 {1.0f32} else {0.82*smooth(2.0,8.0,slam)}
+    maxf(fading,hit)
+}
+test "fabric collects dirt on landing and gradually clears" {
+    assert fall_dust(0.0,0.01,0,9.0,true,false)==0.0
+    assert fall_dust(0.0,0.01,2,0.0,true,false)==1.0
+    let dirty=fall_dust(0.0,0.01,1,7.0,false,false)
+    assert dirty>0.6 && fall_dust(dirty,5.0,0,0.0,false,false)<dirty
+    assert fall_dust(dirty,40.0,0,0.0,false,false)==0.0
+    assert fall_dust(dirty,1.0,2,8.0,true,true)==0.0
+}
+
 @derive(Copy) @repr(C) pub struct PlayerFall {
     position: HealthPoint, previous: HealthPoint, pelvis: HealthPoint, chest: HealthPoint
     velocity: HealthPoint, foot: HealthPoint
-    yaw: f32, heading: f32, slam: f32, shake: f32, elapsed: f32, rise_time: f32, movement: f32
+    yaw: f32, heading: f32, slam: f32, shake: f32, elapsed: f32, rise_time: f32, movement: f32, duration: f32, launched: bool, contacts: i32, heel: f32
     dead: bool, wet: bool, settled: bool, hurry: bool, standing: bool
 }
 @repr(C) pub struct PlayerRecovery {
     position: HealthPoint, velocity: HealthPoint, yaw: f32, slam: f32, shake: f32
     damage: f32 = 0.0, check_water: bool = false, rise: bool = false, release: bool = false
+}
+
+// Holding a direction after a windshield fall speeds up the supported
+// push, preserving every contact in the chosen get-up clip.
+@export("grid_player_rise_step")
+pub fn player_rise_step(dt:f32, launched:bool, elapsed:f32, movement:f32) -> f32 {
+    if !launched || elapsed<0.0 { return dt }
+    dt*(1.0+0.38*smooth(0.08,0.35,elapsed)*smooth(0.1,0.85,movement))
+}
+test "only an active get-up accelerates under movement input" {
+    assert player_rise_step(1.0,true,0.4,1.0)>1.35
+    assert player_rise_step(1.0,true,0.4,0.0)==1.0
+    assert player_rise_step(1.0,false,0.4,1.0)==1.0
+    assert player_rise_step(1.0,true,-1.0,1.0)==1.0
 }
 
 // Use the velocity from before the physics step to cap the impact. Use
@@ -24,7 +57,7 @@ pub fn player_limp(f: PlayerFall, dt: f32) -> PlayerRecovery needs { Math } {
         a.position = health_mix(f.foot, f.position, Math.exp(-6.0 * dt))
         a.velocity = health_xyz(0.0, 0.0, 0.0)
         a.yaw = f.heading
-        a.release = f.standing || (f.movement > 0.1 && f.rise_time > 1.02)
+        a.release = f.standing || (f.movement > 0.1 && f.rise_time > f.duration-0.36)
         return a
     }
     a.position = health_sub(f.pelvis, health_xyz(0.0, 0.13, 0.0))
@@ -41,7 +74,9 @@ pub fn player_limp(f: PlayerFall, dt: f32) -> PlayerRecovery needs { Math } {
     // The host applies armor and any lethal damage before water or rise.
     if f.dead { return a }
     a.check_water = f.wet && f.elapsed > 1.0
-    a.rise = f.settled || (f.hurry && f.elapsed > 0.9 && walk_length(f.velocity) < 1.2)
+    let supported = !f.launched || (f.contacts >= 4 && f.heel <= f.pelvis.y+0.02)
+    let ready = f.launched && !f.wet && f.elapsed > 1.22 && walk_length(f.velocity) < 0.3
+    a.rise = f.settled || (supported && (ready || (f.hurry && f.elapsed > 0.9 && walk_length(f.velocity) < 0.65)))
     a
 }
 
@@ -77,7 +112,7 @@ pub fn player_ending(elapsed: f32, dt: f32, dead: bool, busted: bool, rag: bool,
                      block: bool, war: bool) -> PlayerEnding {
     let t = elapsed + dt
     let a = PlayerEnding { elapsed: t, fade: smooth(2.9, 3.7, t), destination: RECOVERY_WAIT }
-    if dead && !rag && !car { a.launch = 0.6 }
+    if dead && !rag && !car { a.launch = PLAYER_FALL_CARRY }
     if car { a.brake = 0.6 }
     if t < 3.9 { return a }
     if block { a.destination = RECOVERY_BLOCK }
@@ -134,4 +169,151 @@ test "player recovery first refuge wins a distance tie" {
         assert player_refuge(health_xyz(0.0, 0.0, 0.0), sites) == 0
         assert player_refuge(health_xyz(0.5, 0.0, 0.0), sites) == 1
     }
+}
+
+// World-space support survives the change from clip coordinates to
+// locomotion. A turning player steps around the post instead of spinning
+// the planted shoe with the local pose.
+@repr(C) pub struct RecoveryFeet {
+    anchor: [DynamicsVec;2], toe: [DynamicsVec;2], release: [f32;2], held: [bool;2], active: bool
+}
+
+priv fn recovery_shift(mut k: PedSkeleton, i: u64, d: DynamicsVec, forward: DynamicsVec, drop: f32, original: DynamicsVec) needs { Math } {
+    let h = FALL_HIPL+i*3
+    let a = k.j[h+2]
+    let thigh = dyn_sub(k.j[h+1],k.j[h])
+    let shin = dyn_sub(original,k.j[h+1])
+    let bend = dyn_sub(thigh,shin)
+    let pole = pose_offset(bend,forward,0.036)
+    k.j[h].y -= drop
+    k.j[h+2] = dyn_add(a,d)
+    footing_knee(mut k,h,contact_length(thigh),contact_length(shin),pole)
+    let shift = dyn_sub(k.j[h+2],a)
+    for j in [17+i,19+i] { k.j[j] = dyn_add(k.j[j],shift) }
+}
+
+@export("grid_recovery_stride")
+pub fn recovery_stride(mut k: PedSkeleton, mut feet: RecoveryFeet, floor: f32, yaw: f32,
+                       t: f32, phase: f32, speed: f32, free: bool) needs { Math, FpsTrig } {
+    if !free || t >= 1.30 {
+        feet.active = false
+        return
+    }
+    let forward = ped_heading(yaw)
+    let load = smooth(0.0,0.22,t)*smooth(0.87,0.38,t)*smooth(0.0,0.7,speed)
+    let sway = 0.075*Math.sin(phase+0.6)
+    let rot = turn_about(contact_unit(pose_offset(motion_side(forward),forward,sway*5.0)),-0.17*load)
+    for j in 1u64..23u64 {
+        if j >= FALL_HIPL && j < 21 { continue }
+        k.j[j] = dyn_add(k.j[0],turn_apply(rot,dyn_sub(k.j[j],k.j[0])))
+    }
+    // Reserve knee extension for the stance leg.
+    let running = smooth(0.65,0.87,t)*smooth(1.30,1.14,t)*smooth(2.0,5.0,speed)
+    let drop = 0.065*load+0.026*running
+    for j in 0u64..FALL_HIPL { k.j[j].y -= drop }
+    for j in 21u64..23u64 { k.j[j].y -= drop }
+    for i in 0u64..2u64 {
+        let original = k.j[13+3*i]
+        let sole = k.j[19+i]
+        let toe = k.j[17+i]
+        let height = minf(sole.y,toe.y)-floor
+        let lift = maxf(0.0,-height)
+        let right = i == 1
+        let moving = smooth(0.0,0.24,speed)
+        // The stride cycle starts at right support. Take a short step
+        // under the turning hip before returning to the sampled gait.
+        let start = if right { 0.145f32 } else { -0.035f32 }
+        let end = if right { 0.345f32 } else { 0.16f32 }
+        let post = if right { 0.455f32 } else { 0.255f32 }
+        let swing = smooth(start,end,t)
+        let toeoff = smooth(post,post+0.12,t)
+        let arc = 4.0*swing*(1.0-swing)
+        let place = pose_offset(ped_flat(k.j[FALL_HIPL+3*i]),forward,if right { 0.145 } else { 0.09 })
+        let d = body_vec(0.0,lift,0.0)
+        if moving > 0.0 && t < post+0.12 {
+            let up = 0.09*arc+0.085*4.0*toeoff*(1.0-toeoff)
+            let ground = pose_mix(ped_flat(sole),place,swing)
+            let weight = moving*(1.0-toeoff)
+            d = pose_offset(d,dyn_sub(ground,ped_flat(sole)),weight)
+            d.y += up*moving - maxf(height,0.0)*weight*swing
+        }
+        let y = height+d.y
+        if y > 0.024 && feet.held[i] && feet.release[i] == 0.0 { feet.release[i] = t }
+        // Clear the first short swing before the sole plants again.
+        let unlock = if feet.release[i] < 0.24 { 0.085f32 } else { 0.115f32 }
+        let out = smooth(0.0,unlock,t-feet.release[i])
+        if feet.release[i] > 0.0 && out >= 1.0 {
+            feet.held[i] = false
+            feet.release[i] = 0.0
+        }
+        let desired = dyn_add(sole,d)
+        if !feet.held[i] && y <= 0.024 {
+            feet.held[i] = true
+            feet.anchor[i] = desired
+            feet.toe[i] = dyn_sub(toe,sole)
+        }
+        if feet.held[i] {
+            let error = ped_flat(dyn_sub(feet.anchor[i],desired))
+            let lock = if feet.release[i] == 0.0 { 1.0f32 } else { 1.0f32-out }
+            d = pose_offset(d,error,lock)
+            let foot = dyn_sub(toe,sole)
+            let a = ped_flat(foot)
+            let b = ped_flat(feet.toe[i])
+            let angle = Math.atan2(contact_cross(a,b).y,dyn_dot(a,b))
+            let spin = turn_about(body_vec(0.0,1.0,0.0),angle*lock)
+            let ankle = 13+3*i
+            k.j[ankle] = dyn_add(sole,turn_apply(spin,dyn_sub(k.j[ankle],sole)))
+            k.j[17+i] = dyn_add(sole,turn_apply(spin,foot))
+        }
+        recovery_shift(mut k,i,d,forward,drop,original)
+    }
+}
+
+// Capture the lower side and the slide in the torso's frame at impact.
+// Do not turn the marks when the player gets up or changes direction.
+@derive(Copy) @repr(C) pub struct FallPrint {
+    side:f32=1.0, along:f32=1.0, across:f32=0.0
+}
+@export("grid_fall_print")
+pub fn landing_print(previous:FallPrint,old:f32,dust:f32,j:[DynamicsVec],velocity:DynamicsVec) -> FallPrint needs { Math } {
+    if old>=0.03 && dust-old<=0.12 {return previous}
+    fall_print(j,velocity)
+}
+priv fn fall_print(j:[DynamicsVec],velocity:DynamicsVec) -> FallPrint needs { Math } {
+    let side=if j[5].y+j[6].y+j[11].y+j[12].y < j[8].y+j[9].y+j[14].y+j[15].y {-1.0f32} else {1.0f32}
+    let up=contact_unit(dyn_sub(j[1],j[0]))
+    let right=contact_unit(dyn_sub(j[8],j[5]))
+    let v=dyn_dot(up,velocity)
+    let u=dyn_dot(right,velocity)*side
+    let l=Math.sqrt(u*u+v*v)
+    if l<0.1 {return FallPrint{side:side}}
+    FallPrint{side:side,along:v/l,across:u/l}
+}
+test "a left landing projects the slide into the garment" {
+    provide { Math } {
+        let j=[body_vec(0.0,0.0,0.0);23]
+        j[1].x=0.4
+        j[8].z=0.32
+        j[6].y= -0.07
+        let hit=fall_print(j,body_vec(3.0,0.0,4.0))
+        assert hit.side<0.0 && dyn_abs(hit.along-0.6)<0.001 && dyn_abs(hit.across+0.8)<0.001
+    }
+}
+
+// Lift dry grit from the first supporting joint along the slide.
+@repr(C) pub struct FallPuff { at:DynamicsVec, drift:DynamicsVec, count:i32 }
+@export("grid_fall_puff")
+pub fn fall_puff(joints:[DynamicsVec],velocity:DynamicsVec,lite:bool) -> FallPuff {
+    let at=joints[0]
+    for i in 1u64..joints.len() {
+        if joints[i].y<at.y { at=joints[i] }
+    }
+    FallPuff {at,drift:part_point(velocity.x*0.19,0.65,velocity.z*0.19),count:if lite {3} else {10}}
+}
+test "landing grit starts low and trails the falling body" {
+    let p=[part_point(0.0,0.4,0.0),part_point(1.0,0.06,0.0)]
+    let v=part_point(20.0,-4.0,0.0)
+    let dust=fall_puff(p,v,false)
+    assert dust.at.x==1.0 && dust.drift.y>0.0 && dust.drift.x<4.0
+    assert fall_puff(p,v,true).count<dust.count
 }

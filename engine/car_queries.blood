@@ -186,3 +186,15 @@ test "parallel axes keep rays on the face and reject outside origins" {
     assert query_box(part_point(0.0,0.5,0.0),d,lo,hi,7.0) == 0.0
     assert query_box(part_point(-4.0,0.5,0.0),d,lo,hi,1.0) == 1.0
 }
+
+// Project the penetration ray onto the actual panel in car space.
+@repr(C) pub struct PanelMark { at:DynamicsVec, normal:DynamicsVec, radius:f32 }
+@export("grid_panel_mark")
+pub fn panel_mark(c:CarQueryPose,s:CarQueryShape,lines:[CarQueryLine],point:DynamicsVec,distance:f32) -> PanelMark needs { Math } {
+    let hit=car_ball(c,s,lines,point,0.035)
+    let inv=query_inverse(c.q)
+    let p=skate_rotate(inv,dyn_sub(point,c.p))
+    let n=skate_rotate(inv,hit.normal)
+    let r=if hit.touch && distance>0.05 && c.kind<VK_SPORTBIKE { 0.165-0.027*distance } else { 0.0f32 }
+    PanelMark { at:pose_offset(p,n,hit.depth-0.035),normal:n,radius:r }
+}

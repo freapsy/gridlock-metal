@@ -130,6 +130,17 @@ pub fn grid_light_mix(mut sky: SkyMix) {
 
     if !moon {
         let k = (1.0 - sky.grey) * (1.0 - sky.fog) * (1.0 - sky.nt)
+        // Preserve the solar disc and key. Suppress the broad white pedestal
+        // under it separately, before the local palettes and reflections.
+        let blue = smooth(5.0,20.0,sky.e)*k
+        let horizon = sky_mix_rgb(0.39,0.59,0.84)
+        let middle = sky_mix_rgb(0.17,0.38,0.75)
+        sky.c[sky_mix_PA_HOR] = sky_mix_lerp(sky.c[sky_mix_PA_HOR],horizon,0.94*blue)
+        sky.c[sky_mix_PA_HOR2] = sky_mix_lerp(sky.c[sky_mix_PA_HOR2],horizon,0.76*blue)
+        sky.c[sky_mix_PA_MID] = sky_mix_lerp(sky.c[sky_mix_PA_MID],middle,0.90*blue)
+        sky.c[sky_mix_PA_MID2] = sky_mix_lerp(sky.c[sky_mix_PA_MID2],middle,0.68*blue)
+        sky.c[sky_mix_PA_GLOW] = sky_mix_scale(sky.c[sky_mix_PA_GLOW],1.0-0.72*blue)
+        sky.c[sky_mix_PA_HAZE] = sky_mix_lerp(sky.c[sky_mix_PA_HAZE],horizon,0.88*blue)
         let sun_tint = sky_mix_lerp(
             one,
             sky_mix_lerp(sky_mix_rgb(1.12, 1.0, 0.93), sky_mix_rgb(1.03, 1.0, 0.97), smooth(12.0, 35.0, sky.e)),
@@ -164,6 +175,9 @@ test "light mix warms clear daylight and selects moon at deep night" {
         sun_col: zero
     }
     grid_light_mix(mut day)
+    assert day.c[sky_mix_PA_HOR].z > day.c[sky_mix_PA_HOR].x+0.38
+    assert day.c[sky_mix_PA_MID].x < day.c[sky_mix_PA_HOR].x
+    assert day.c[sky_mix_PA_GLOW].x < 0.3 && day.c[sky_mix_PA_HAZE].x < 0.5
     assert day.ex == 1.0
     assert day.light_dir.y == 0.8 && day.light_dir.z == 0.6
     assert day.sun_col.x > 1.318 && day.sun_col.x < 1.319

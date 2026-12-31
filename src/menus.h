@@ -105,6 +105,7 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
     return !classic || strcmp(classic, "1");
   }
   void leave() {
+    fps.clearFlight();
     title = false;
     leg = -1;
     gEnv.hour = startHour;
@@ -131,7 +132,7 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
     float &hour = title ? startHour : gEnv.hour;
     gridlock_OptionValues values{
         gain, sky, quality, fps.wide, fps.bodycam, gEnv.season, leaves, hour,
-        snd.music.load(), shake, invert, fx.bloodOn, fps.bob, bool(gHudHC), gPace.film, gEnv.stopped, police.off};
+        snd.music.load(), shake, invert, fx.bloodOn, fps.bob, bool(gHudHC), gPace.film, gEnv.stopped, police.off, hud.cinematic};
     const auto effects = bloodCall<grid_menu_option>(&values, i, d);
     tick_(effects.pitch);
     // Write only the selected destination, especially for the audio thread's atomic flag.
@@ -152,12 +153,13 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
       case 14: gPace.film = values.film; break;
       case 15: gEnv.stopped = values.stopped; break;
       case 16: police.off = values.police_off; break;
+      case 17: hud.cinematic = values.cinematic; break;
     }
     if (effects.quality) setQuality(values.quality);
     if (effects.density) density();
     if (effects.clear_police) police.clear();
   }
-  static const int OPT_N = 17;
+  static const int OPT_N = 18;
   static int row(int i) { return rules().order[i]; }
   static float pitch(float room) { return std::min(32.f, room / OPT_N); }
   int leaves=2;
@@ -172,6 +174,7 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
     static const char *season[]={"SUMMER","AUTUMN","WINTER","SPRING"}, *fall[]={"OFF","LIGHT","NORMAL","HEAVY"};
     if(i==11) return season[gEnv.season];
     if(i==12) return fall[leaves];
+    if (i == 17) return hud.cinematic ? "ON" : "OFF";
     if(i==13) return gHudHC?"ON":"OFF";
     if(i==14) return gPace.film?"ON":"OFF";
     if (i == 15) return gEnv.stopped ? "STANDS STILL" : "RUNS";
@@ -201,8 +204,8 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
   }
   std::vector<std::pair<const char *, int>> items(gridlock_FrontList *details = nullptr) const {
     static const char *labels[] = {"RESUME", "MAP", "CONTROLS", "STATS", "OPTIONS", "QUIT", "CONTINUE",
-      "NEW GAME", "WAR ZONE", "GO TO", "TEST BLOCK", "PLAY", "START PLACE", "LEAVE THE WAR", "LEAVE THE BLOCK",
-      "START OVER?", "QUIT AND LOSE IT?", "SAVE AND QUIT?", "SUNNY + HAUS 06", "SUNNY"};
+      "NEW GAME", "WAR ZONE", "GO TO", "TEST BLOCK", "CLASSIC", "START PLACE", "LEAVE THE WAR", "LEAVE THE BLOCK",
+      "START OVER?", "QUIT AND LOSE IT?", "SAVE AND QUIT?", "SUNNY"};
     const auto c = context();
     const auto list = bloodCall<grid_front_list>(&c, page == HOME, sel, asked);
     std::vector<std::pair<const char *, int>> out;
@@ -326,7 +329,7 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
       if (s == 3) return chart.choose = false, begin(0, &chart.chosen);
       return NOTHING;
     }
-    static_assert(HOME == 0 && KEYS == 1 && OPTIONS == 2 && STATS == 3 && CHART == 4 && PLACES == 5 && OPT_N == 17);
+    static_assert(HOME == 0 && KEYS == 1 && OPTIONS == 2 && STATS == 3 && CHART == 4 && PLACES == 5 && OPT_N == 18);
     const auto c = context();
     const gridlock_FrontInput input{page, tab, opt, GU_N, page == PLACES ? (int)places_().size() : 0,
                                     at, mv, ck, mouse.x < valueX, quit};
@@ -351,7 +354,6 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
       blockAt = title;
       smallAt = choice.schedule == 18;
     }
-    if (choice.schedule == 19 && gMetal) sunny = true;
     quit = choice.quit;
     if (choice.begin_place) return begin(opt);
     if (choice.chart) {
@@ -526,8 +528,8 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
     Hud::list(tab, x + 26, y + 84, w - 50, h - 92, z);
   }
   void options(float x, float y, float w, float dy) {
-    static const char *N[OPT_N] = {"Music", "Camera shake", "Invert look", "Mouse speed", "Time of day", "Weather", "Graphics", "Blood effects", "Field of view", "Head bob", "Bodycam (FPS)", "Season", "Leaves & snow", "High contrast HUD", "Slow-motion kills", "Clock", "Police"};
-    static const int I[OPT_N] = {IC_RADIO, IC_TAPE, IC_CHEV, IC_ARROW, IC_SUN, IC_RAIN, IC_STAR, IC_CROSS, IC_TAPE, IC_WALK, IC_TAPE, IC_SUN, IC_RAIN, IC_STAR, IC_TAPE, IC_SUN, IC_STAR};
+    static const char *N[OPT_N] = {"Music", "Camera shake", "Invert look", "Mouse speed", "Time of day", "Weather", "Graphics", "Blood effects", "Field of view", "Head bob", "Bodycam (FPS)", "Season", "Leaves & snow", "High contrast HUD", "Slow-motion kills", "Clock", "Police", "Cinematic HUD"};
+    static const int I[OPT_N] = {IC_RADIO, IC_TAPE, IC_CHEV, IC_ARROW, IC_SUN, IC_RAIN, IC_STAR, IC_CROSS, IC_TAPE, IC_WALK, IC_TAPE, IC_SUN, IC_RAIN, IC_STAR, IC_TAPE, IC_SUN, IC_STAR, IC_TAPE};
     ink.text(FN_STEN, 25, x + 28, y + 32, C(Ink::CAB), "HOW YOU LIKE IT");
     ink.checkRow(x + 22, y + 56, w - 44, 3.6f, .85f);
     const float vw = 236, vx = x + w - vw - 30;
@@ -724,14 +726,25 @@ struct Front : gridlock_MenuSelection, gridlock_FrontNavigation {
       ui.begin(pw, ph);
       if (fps.active() || (hero.mode == PM_CAR && player.aiming))
         viewmodel.hairs(v);
-      else
-        player.sight(v);
+      else {
+        const auto sight=player.sight(v);
+        if (hero.mode==PM_FOOT && hero.weapon>=WP_PISTOL && (fps.hitT<.20f || fps.killT<.46f)) {
+          const auto p=bloodCall<grid_sight_point>(&sight);
+          if (p.depth>=.3f) viewmodel.impact(p.x,p.y);
+        }
+      }
       ui.flush(fb, pw, ph);
       hud.live(sk8, s, v, dt);
       hud.wheel(smooth(0, 1, gPace.wheel));
-      hud.take(20, ink.H - 206, 184, 206);
+      if (hud.cinematic) hud.take(20,ink.H-164,132,150);
+      else hud.take(20, ink.H - 206, 184, 206);
       Ink::Dim d(ink, (hero.dead || hero.busted ? sat(1 - hero.deadT * 2.5f) : 1.f) * (1 - hud.sceneA));
-      if(gInside<0 && !gSmallBlock && pitMode().radar) chart.radar(s, v, dt, 28 + 84, ink.H - 28 - 84, 84, ink.dim);
+      if(gInside<0 && !gSmallBlock && pitMode().radar) {
+        if (hud.cinematic) {
+          Ink::Dim quiet(ink,.86f);
+          chart.radar(s,v,dt,86,ink.H-96,54,ink.dim,true);
+        } else chart.radar(s,v,dt,112,ink.H-112,84,ink.dim);
+      }
     }
     if (play && places.dark() > 0) ink.box(0, 0, ink.W, ink.H, 0, Ink::C(0x000000, places.dark()));
     if (play && missions.roll > 5 && !missions.talking()) credits(missions.roll - 5);
@@ -754,7 +767,7 @@ void Saves::keep(SaveData &d) const {
   d.invert = front.invert;
   d.gain = front.gain;
   d.sky = front.sky;
-  d.season=gEnv.season; d.leaves=front.leaves; d.hudhc=gHudHC;
+  d.season=gEnv.season; d.leaves=front.leaves; d.hudhc=gHudHC; d.cinematic=hud.cinematic;
   const gridlock_LiveSettings live{
       front.quality, fps.bodycam, gPace.film, gEnv.stopped, police.off, fps.on, fps.bob};
   const auto saved = grid_settings_keep(&live);
@@ -789,7 +802,7 @@ void Saves::options() const {
   front.invert = d.invert;
   front.gain = d.gain;
   front.sky = d.sky;
-  gEnv.season=d.season; front.leaves=d.leaves; front.density(); gHudHC=d.hudhc;
+  gEnv.season=d.season; front.leaves=d.leaves; front.density(); gHudHC=d.hudhc; hud.cinematic=d.cinematic;
   const gridlock_StoredSettings saved{d.graphics, d.slowmo, d.clock, d.cops, d.eye[0], d.eye[2]};
   const bool weakQuality = d.graphics < 0 && weakChip();
   const auto live = grid_settings_load(&saved, weakQuality);

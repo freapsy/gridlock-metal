@@ -47,7 +47,7 @@ priv const WALK_HIT: i32 = 7
     sprint_key: bool = false
     jump_hit: bool = false
     jump_down: bool = false
-    infantry: bool = false
+    recovering: bool = false
     steer_only: bool = false
     strafe: bool = false
 }
@@ -90,9 +90,13 @@ priv fn walk_steer(mut s: FootMotion, c: FootControl, mut p: FootStep, want: Hea
     } else if moving {
         let angle = wrap_angle(Math.atan2(want.z, want.x) - yaw0)
         let rate = time_mix(13.0, 8.0, clamp(p.old_speed / 7.0, 0.0, 1.0))
-        s.yaw += clamp(angle * (1.0 - Math.exp(-rate * dt)), -11.0 * dt, 11.0 * dt)
+        let limit = if c.recovering { mix(5.2,11.0,smooth(0.12,0.48,s.elapsed)) } else { 11.0f32 }
+        s.yaw += clamp(angle * (1.0 - Math.exp(-rate * dt)), -limit * dt, limit * dt)
         let turn = time_mix(0.25, 1.0, smooth(-0.3, 0.6, Math.cos(angle)))
-        to = health_scale(walk_face(s.yaw), top * turn)
+        // Turning the wish into a unit vector used to discard stick travel
+        // in free third-person walking. Keep sprint and autopilot unchanged.
+        let amount = if c.steer_only || c.sprint_key { 1.0f32 } else { minf(1.0,walk_length(want)) }
+        to = health_scale(walk_face(s.yaw), top * turn * amount)
     }
     if s.plant <= 0.0 && c.grounded && c.action == WALK_MOVE && p.old_speed > 3.4 && moving
         && health_dot(s.velocity, to) < -0.25 * p.old_speed * walk_length(to) {
@@ -103,6 +107,12 @@ priv fn walk_steer(mut s: FootMotion, c: FootControl, mut p: FootStep, want: Hea
     s.plant -= dt
     if s.plant > 0.10 { to = health_scale(to, 0.12) }
     let rate: f32 = if c.slope < 0.72 { 5.0 } else if !c.grounded { 3.5 } else if moving { 22.0 } else { 17.0 }
+    if c.recovering && moving && c.grounded && p.old_speed < top {
+        // Load the supporting leg before pushing off. The shorter second
+        // push and the catch-up happen before normal sprint acceleration.
+        rate = mix(5.8,12.0,smooth(0.18,0.70,s.elapsed))
+        rate -= 2.8*smooth(0.19,0.29,s.elapsed)*smooth(0.43,0.29,s.elapsed)
+    }
     let delta = health_sub(to, s.velocity)
     let length = walk_length(delta)
     let step = rate * dt
@@ -150,27 +160,12 @@ pub fn foot_motion(mut s: FootMotion, c: FootControl) -> FootStep needs { Math }
     let moving = walk_length(wish) > 0.1
     s.sneak = c.sneak_key && c.grounded
     let ahead = if c.first && moving { health_dot(health_unit(wish), front) } else { 1.0 }
-    // Entering the infantry round can carry over exhaustion from the city.
-    // Keep movement and weapon restrictions independent of the fatigue clock.
-    if c.infantry {
-        s.stamina = 1.0
-        s.winded = 0.0
-    }
+    // Clear fatigue from older saves. Keep braking, jump and aim restrictions.
+    s.stamina = 1.0
+    s.winded = 0.0
     let sprint = c.sprint_key && moving && !c.aiming && s.winded <= 0.0 && ahead > 0.3
         && !(c.first && c.gun && c.hold > 0.75)
     s.sprint = sprint && c.grounded
-    if !c.infantry {
-        if sprint {
-            s.stamina -= c.dt / 14.0
-            if s.stamina <= 0.0 {
-                s.stamina = 0.0
-                s.winded = 2.5
-            }
-        } else {
-            s.stamina = minf(1.0, s.stamina + c.dt / 9.0)
-        }
-        s.winded -= c.dt
-    }
     let top: f32 = if s.sneak { 1.6 } else if c.aiming { 2.3 } else if sprint { 7.1 } else { 4.0 }
     if c.first && ahead < -0.3 { top *= 0.8 }
     if c.slope < 0.9 { top *= time_mix(0.55, 1.0, clamp((c.slope - 0.6) / 0.3, 0.0, 1.0)) }
@@ -199,11 +194,11 @@ pub fn foot_motion(mut s: FootMotion, c: FootControl) -> FootStep needs { Math }
     p
 }
 
-test "infantry keeps sprint speed for five minutes and respects aim, fire and release" {
+test "every world keeps sprint speed for five minutes and respects aim, fire and release" {
     provide { Math } {
         let f = health_xyz(1.0, 0.0, 0.0)
         let s = FootMotion { velocity: health_scale(f,0.0), aim:f, stamina:0.0, winded:2.5 }
-        let c = FootControl { wish:f, look:f, dt:1.0/120.0, first:true, gun:true, sprint_key:true, infantry:true }
+        let c = FootControl { wish:f, look:f, dt:1.0/120.0, first:true, gun:true, sprint_key:true }
         for tick in 0i32..36000i32 {
             let p = foot_motion(mut s,c)
             assert s.sprint && s.stamina == 1.0 && s.winded == 0.0
@@ -222,24 +217,20 @@ test "infantry keeps sprint speed for five minutes and respects aim, fire and re
         c.sprint_key = false
         foot_motion(mut s,c)
         assert !s.sprint
-        c.infantry = false
-        c.sprint_key = true
-        foot_motion(mut s,c)
-        assert s.stamina < 1.0
     }
 }
 
-test "foot motion exhausts a sprint before the recovery clock ticks down" {
+test "sprint clears legacy fatigue without granting another jump" {
     provide { Math } {
         let zero = health_xyz(0.0, 0.0, 0.0)
         let f = health_xyz(1.0, 0.0, 0.0)
         let s = FootMotion { velocity: zero, aim: f, stamina: 0.001 }
         let c = FootControl { wish: f, look: f, dt: 0.125, sprint_key: true, jump_hit: true, jump_down: true }
         let p = foot_motion(mut s, c)
-        assert s.stamina == 0.0 && s.winded == 2.375 && s.sprint && p.jump && p.vertical == 4.9
+        assert s.stamina == 1.0 && s.winded == 0.0 && s.sprint && p.jump && p.vertical == 4.9
         c.jump_hit = false
         let q = foot_motion(mut s, c)
-        assert !s.sprint && s.stamina > 0.0 && !q.jump
+        assert s.sprint && s.stamina == 1.0 && !q.jump
     }
 }
 
@@ -262,5 +253,18 @@ test "foot motion allows jumping only after the last roll frame" {
         assert !p.jump && p.blend == 0.0
         let q = foot_motion(mut s, c)
         assert q.jump && q.blend == 0.15
+    }
+}
+
+test "free walk respects partial stick travel while full input retains running speed" {
+    provide { Math } {
+        let f = health_xyz(1.0,0.0,0.0)
+        let s = FootMotion { velocity:health_scale(f,0.0), aim:f }
+        let c = FootControl { wish:health_scale(f,0.45), look:f, dt:1.0/120.0, grounded:true, slope:1.0 }
+        for tick in 0..60 { foot_motion(mut s,c) }
+        assert dyn_abs(s.velocity.x-1.8) < 0.001 && !s.sneak
+        c.wish = f
+        for tick in 0..60 { foot_motion(mut s,c) }
+        assert dyn_abs(s.velocity.x-4.0) < 0.001
     }
 }

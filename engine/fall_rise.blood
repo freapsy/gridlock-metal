@@ -5,7 +5,7 @@ namespace gridlock
 priv const RISE_WIDTH: u64 = 63
 @repr(C) pub struct RiseStart { foot: DynamicsVec, yaw: f32, front: bool }
 @repr(C) pub struct RiseChoice {
-    clip: i32, row: f32, mirror: bool, scale: f32,
+    clip: i32, row: f32, mirror: bool, scale: f32, duration: f32,
     angle: f32, origin: DynamicsVec, yaw: f32, foot: DynamicsVec
 }
 @derive(Copy) @repr(C) pub struct RiseFrame {
@@ -74,17 +74,21 @@ pub fn fall_select(lie: [DynamicsVec], floor: f32, pelvis_y: f32, first: [i32], 
         total += weight
     }
     centre = dyn_mul(centre,1.0/total)
-    let answer = RiseChoice { clip:-1, row:0.0, mirror:false, scale:scale, angle:0.0,
+    let answer = RiseChoice { clip:-1, row:0.0, duration:0.0, mirror:false, scale:scale, angle:0.0,
                               origin:zero, yaw:0.0, foot:zero }
     let best = 1000000000.0f32
     let sample = [zero;19]
+    let facing = muscle_axes(lie).front.y
     for c in 0u64..count.len() {
         assert first[c] >= 0 && count[c] > 0
         let base = first[c].to_u64()
         let size = count[c].to_u64()
         assert (base+size)*RISE_WIDTH <= data.len()
+        // Prefer a distinct knee post over a parallel squat at push-off.
+        let split = (base+size*64/100)*RISE_WIDTH
+        let stagger = dyn_abs(rise_point(data,split+36).y-rise_point(data,split+45).y)
         let row = 0u64
-        while row < size*42/100 {
+        while row < size*32/100 {
             let at = (base+row)*RISE_WIDTH
             let rows = TakePair { a:at, b:at, t:0.0 }
             for m in 0u64..2u64 {
@@ -113,7 +117,9 @@ pub fn fall_select(lie: [DynamicsVec], floor: f32, pelvis_y: f32, first: [i32], 
                     let h = sample[i].y.fma(scale,-(lie[i].y-floor))
                     error = rise_weight(i).fma((1.6f32*h).fma(h,dyn_dot(d,d)),error)
                 }
-                let score = row.to_f32().fma(0.0005,std.f32.sqrt(error/total))
+                // Do not roll through the chest to match a pair of similar feet.
+                let side = dyn_abs(facing-muscle_axes(sample).front.y)
+                let score = 0.085*smooth(240.0,45.0,stagger)+std.f32.sqrt(error/total)+0.13*side+0.001*row.to_f32()
                 if score < best {
                     best = score
                     answer.clip = c.to_i32()
@@ -130,6 +136,8 @@ pub fn fall_select(lie: [DynamicsVec], floor: f32, pelvis_y: f32, first: [i32], 
     // Final hips and ankles set the standing orientation and desired foot.
     assert answer.clip >= 0
     let c = answer.clip.to_u64()
+    let rows = count[c].to_f32()-1.0-answer.row
+    answer.duration = clamp(1.95+0.007*rows,2.2,2.52)
     let last = (first[c]+count[c]-1).to_u64()*RISE_WIDTH
     rise_sample(mut sample,data,TakePair {a:last,b:last,t:0.0},answer.mirror)
     let turn = FpsTrig.pair(answer.angle)
@@ -324,12 +332,26 @@ priv fn rise_support(mut k: PedSkeleton, frame: RiseFrame) needs { Math, FpsTrig
     k.j[FALL_LOOK] = pose_offset(k.j[FALL_HEAD],contact_unit(pose_mix(contact_unit(look),gaze,w)),contact_length(look))
 }
 
+priv fn rise_row(first: f32, count: i32, elapsed: f32, duration: f32) -> f32 {
+    assert count > 0 && duration > 0.24
+    let phase = dyn_sat((elapsed-0.16)/(duration-0.24))
+    mix(first,count.to_f32()-1.0,phase)
+}
+
+@export("grid_rise_row")
+pub fn rise_sample_index(first: f32, count: i32, elapsed: f32, duration: f32) -> f32 {
+    rise_row(first,count,elapsed,duration)
+}
+
 @export("grid_fall_play")
 pub fn fall_play(mut result: PedSkeleton, reference: PedSkeleton, parents: [u8],
-                 frame: RiseFrame, data: [i16]) needs { Math, FpsTrig, SurveyAngle } {
+                 input: RiseFrame, data: [i16]) needs { Math, FpsTrig, SurveyAngle } {
     assert parents.len() == 23 && data.len() >= RISE_WIDTH && data.len()%RISE_WIDTH == 0
+    let frame = input
     assert frame.duration > 0.0
-    let blend = smooth(frame.duration-0.45,frame.duration,frame.elapsed)
+    // Keep a short stunned hold. Reach the final row just before idle.
+    frame.row = rise_row(frame.row,(data.len()/RISE_WIDTH).to_i32(),frame.elapsed,frame.duration)
+    let blend = smooth(frame.duration-0.32,frame.duration,frame.elapsed)
     if blend >= 1.0 {
         for i in 0u64..23u64 { result.j[i] = reference.j[i] }
         return
@@ -347,10 +369,55 @@ pub fn fall_play(mut result: PedSkeleton, reference: PedSkeleton, parents: [u8],
         rise_hang(mut result,world,reference,parents,i)
         if i <= 20 { result.j[i].y = maxf(result.j[i].y,frame.floor) }
     }
-    if frame.side_getup { rise_support(mut result,frame) }
+
+    // Ball of the supporting foot during the side transfer. Rows 34
+    // and 41 are the respective touchdowns, including the mirrored take.
+    if frame.side_getup && data.len() >= 42*RISE_WIDTH {
+        rise_support(mut result,frame)
+        for i in 0u64..2u64 {
+            let post = (i == 1) != frame.mirror
+            let early = post && frame.row < 36.0
+            let row = if early { 30u64 } else if post { 41u64 } else { 34u64 }
+            let at = row*RISE_WIDTH
+            let j = if frame.mirror { 18-i } else { 17+i }
+            let point = rise_point(data,at+3*j)
+            if frame.mirror { point.z = -point.z }
+            let turn = FpsTrig.pair(frame.angle)
+            let offset = dyn_add(frame.origin,frame.offset)
+            let pin = dyn_add(offset,rise_turn(dyn_mul(point,frame.scale*0.001),turn.s,turn.c))
+            let w = if early { smooth(22.0,27.0,frame.row)*smooth(36.0,34.0,frame.row) }
+                    else if post { smooth(36.0,39.0,frame.row) }
+                    else { smooth(29.0,33.0,frame.row)*smooth(44.0,42.0,frame.row) }
+            let toe = result.j[17+i]
+            let d = dyn_mul(ped_flat(dyn_sub(pin,toe)),w)
+            if post {
+                d.y = 0.045*smooth(33.5,35.9,frame.row)*smooth(39.0,35.9,frame.row)
+            }
+            let front = contact_unit(ped_flat(dyn_sub(toe,result.j[13+3*i])))
+            recovery_shift(mut result,i,d,front,0.0,result.j[13+3*i])
+        }
+    }
     if blend > 0.0 {
         let fitted = PedSkeleton { j:result.j }
-        blend_skeleton(mut result,fitted,reference,parents,blend,false)
+        blend_skeleton(mut result,fitted,reference,parents,blend,true)
+        // When stopping, bring the free foot home before lifting the post.
+        if frame.side_getup {
+            for i in 0u64..2u64 {
+                let post = (i == 1) != frame.mirror
+                let t = frame.elapsed-frame.duration+if post { 0.17 } else { 0.32 }
+                let u = smooth(0.025,0.135,t)
+                let lift = 0.095*smooth(0.0,0.065,t)*smooth(0.17,0.10,t)
+                let ankle = 13+3*i
+                let aim = pose_mix(fitted.j[ankle],reference.j[ankle],u)
+                aim.y += lift
+                for j in [17+i,19+i] {
+                    let offset = dyn_sub(pose_mix(fitted.j[j],reference.j[j],u),pose_mix(fitted.j[ankle],reference.j[ankle],u))
+                    result.j[j] = dyn_add(result.j[ankle],offset)
+                }
+                let forward = contact_unit(ped_flat(dyn_sub(result.j[17+i],result.j[ankle])))
+                recovery_shift(mut result,i,dyn_sub(aim,result.j[ankle]),forward,0.0,result.j[ankle])
+            }
+        }
     }
 }
 
@@ -410,4 +477,11 @@ test "the side getup mirrors its support, preserves segments and plants both toe
             assert contact_length(dyn_sub(orig.j[17+i],a.j[17+i])) < 0.00001
         }
     }
+}
+
+test "getup holds the selected pose and completes the last row before idle" {
+    assert rise_row(8.0,47,0.15,2.216) == 8.0
+    assert dyn_abs(rise_row(8.0,47,1.148,2.216)-27.0) < 0.001
+    assert rise_row(8.0,47,2.15,2.216) == 46.0
+    assert rise_row(8.0,47,2.3,2.216) == 46.0
 }

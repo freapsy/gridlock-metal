@@ -13,6 +13,33 @@ priv fn pit_zero(z:QuarryDial) -> f32 { if z.zero>0.0 {z.zero} else {PIT_ZERO} }
 @export("grid_quarry_meter")
 pub fn quarry_meter() -> f32 { PIT_REACH+1.0 }
 
+// The coarse visibility march can skip the first seven metres when the
+// street is long. Interpolate the first sign change on the optical ray.
+// Heights include both endpoints and stop at the nearest hard target.
+@export("grid_world_range")
+pub fn world_range(height:[f32],y:f32,dy:f32,limit:f32) -> f32 {
+    if height.len()<2 || limit<=0.0 {return limit}
+    let step=limit/(height.len()-1).to_i32().to_f32()
+    let last=y-height[0]
+    if last<=0.0 {return 0.0}
+    for i in 1u64..height.len() {
+        let t=i.to_i32().to_f32()*step
+        let gap=y+t*dy-height[i]
+        if gap<=0.0 {return minf(limit,t-step+step*last/(last-gap))}
+        last=gap
+    }
+    limit
+}
+test "optical range stops at the first ground crossing or closer hard target" {
+    let floor=[40.0f32;603]
+    let m=world_range(floor,41.65,-0.343,301.0)
+    assert m>4.80 && m<4.82
+    assert world_range(floor,41.65,-0.343,3.0)==3.0
+    assert world_range(floor,41.65,0.2,301.0)==301.0
+    let ridge=[0.0f32,0.0,2.0,0.0,0.0]
+    assert world_range(ridge,1.0,0.0,2.0)==0.75
+}
+
 // Press once to sample, again to return to the battle zero. A sweep past
 // another soldier during the adjustment cannot replace the original sample.
 @export("grid_quarry_dial")

@@ -98,6 +98,7 @@ enum Sfx {
   SX_STEP_TAR_RUN,
   SX_STEP_SCUFF,
   SX_RUSH,
+  SX_BODY, SX_LAUNCH, SX_MAG_OUT, SX_MAG_IN, SX_BOLT, // impact_render bank order
   SX_N
 };
 
@@ -1162,6 +1163,26 @@ struct Noises : Foley {
       out.push_back(std::move(w));
     };
     switch (kind) {
+      case SX_BODY:
+      case SX_LAUNCH:
+      case SX_MAG_OUT:
+      case SX_MAG_IN:
+      case SX_BOLT:
+        for (int v=0; v<3; ++v) {
+          Wave w=len(kind<=SX_LAUNCH ? .62f : .23f);
+          bloodCall<grid_impact_render>(w.data(),w.size(),kind-SX_BODY,v);
+          if (kind==SX_BODY) {
+            mode(w,.004f,68+v*4,19,.78f);
+            burst(w,.002f,1260,.65f,94,.85f);
+          }
+          if (kind==SX_LAUNCH) {
+            whoosh(w,.012f,.18f,720,3300,1.12f);
+            roar(w,.063f,2700,270,13,12,1.04f);
+          }
+          drive(w,kind==SX_LAUNCH ? .93f : .72f);
+          add(w,.94f);
+        }
+        break;
       case SX_CRASH:
         for (int v = 0; v < 6; v++) {  // 0-1 fender benders, 2-3 proper crashes, 4-5 wrecks
           int z = v / 2;
@@ -1173,7 +1194,11 @@ struct Noises : Foley {
           burst(w, 0, 1500, .5f, 60 - z * 14, .8f, .0004f);
           crumple(w, .004f, .10f + .20f * z, 9 + z * 12, .8f, 1.05f - z * .08f + v % 2 * .07f);
           roar(w, .01f, 4200, 500, 9, 11 - z * 2.6f, .35f + a * .3f, .6f);
-          drive(w, 1.5f + a);
+          drive(w, 1.35f + .38f*a);
+          if (z) {
+            mode(w,.009f,60-v,9,.48f*a);
+            burst(w,.038f,335,.7f,17,.47f*a);
+          }
           if (z) {
             tinkle(w, .06f, .35f + z * .2f, 14 + z * 14, .10f);
             clatter(w, .22f + .05f * (v % 2), .16f, 1.2f + v % 2 * .3f, 5 + z);
@@ -1185,7 +1210,7 @@ struct Noises : Foley {
             burst(w,settle+.012f,970,.72f,21,.23f);
             crumple(w,settle,.16f,5,.22f,.62f);
           }
-          room(w, .13f + .05f * z);
+          room(w, .10f + .025f * z);
           add(w, .95f);
         }
         break;
@@ -1207,8 +1232,9 @@ struct Noises : Foley {
           burst(w, 0, 3600 + v * 500, .5f, 48, 1.3f, .0002f);
           burst(w, .006f, 7200, .8f, 30, .8f);
           mode(w, 0, 190, 40, .35f);
-          tinkle(w, .002f, .20f, 40, .30f);
-          tinkle(w, .12f, .95f, 60, .20f);
+          burst(w,.013f,1170,.72f,55,.72f);
+          tinkle(w, .002f, .20f, 30, .24f);
+          tinkle(w, .14f, .76f, 32, .14f);
           room(w, .08f);
           add(w, .85f);
         }
@@ -1237,17 +1263,19 @@ struct Noises : Foley {
           float ph = 0;
           for (size_t i = 0; i < w.size(); i++) {
             float t = i / SR;
-            ph += (30 + 74 * expf(-t * 7) + 160 * expf(-t * 60)) / SR;
-            w[i] = osc(ph) * expf(-t * 1.9f) * 1.5f * std::min(1.f, t * 900);
+            ph += (45 + v*6 + 43 * expf(-t * 11) + 135 * expf(-t * 79)) / SR;
+            w[i] = osc(ph) * expf(-t * 4.7f) * 1.12f * std::min(1.f, t * 900);
           }
           burst(w, 0, 2600, .4f, 34, 2.6f, .0002f);
-          roar(w, 0, 5200, 110, 3.4f - v * .5f, 1.35f, 2.6f, .5f);
-          roar(w, .16f, 1500, 90, 1.8f, 1.1f, 1.2f, .8f);
+          burst(w,.005f,350,.63f,18,1.9f);
+          roar(w, 0, 4600, 125, 6.5f - v * .5f, 2.7f, 2.35f, .5f);
+          roar(w, .11f, 1050, 86, 2.8f, 1.6f, 1.45f, .8f);
           crumple(w, .01f, .5f, 26, .7f, .8f);
-          drive(w, 1.9f);
+          drive(w, 1.22f);
+          roar(w,.048f,126,60,4,2.1f,2.3f,.6f);
           for (int k = 0; k < 4; k++) clatter(w, .7f + k * .38f + v * .1f, .13f, .8f + .3f * k, 6);
-          tinkle(w, .5f, 2.2f, 70, .07f);
-          room(w, .22f);
+          tinkle(w, .5f, 1.65f, 42, .06f);
+          room(w, .12f);
           add(w, 1);
         }
         break;
@@ -1356,13 +1384,20 @@ struct Noises : Foley {
         break;
       case SX_SMG:
         for (int v = 0; v < 4; v++) {
-          Wave w = len(.42f);
-          burst(w, 0, 3900 + v * 310, .4f, 130, 2.2f, .0001f);
-          burst(w, .0006f, 1500, .6f, 66, 1.5f, .0002f);
-          sweep(w, 0, .06f, 230, 88, .5f, 1.0f);
-          roar(w, .002f, 4400, 600, 24, 17, .7f);
-          drive(w, 2);
-          mode(w, .034f, 1900, 150, .08f);
+          Wave w = len(.73f);
+          burst(w, 0, 4550 + v * 320, .48f, 170, 2.8f, .0001f);
+          burst(w, .001f, 1840, .56f, 79, 1.85f, .0002f);
+          burst(w, .003f, 480 + v * 39, .75f, 47, 1.82f);
+          sweep(w, .002f, .045f, 189, 82, .48f, .73f);
+          roar(w, .002f, 4100, 350, 29, 21, 1.14f);
+          drive(w, 1.28f);
+          // Bolt hits the stop and returns before the next round.
+          burst(w,.023f,2490+v*155,1.2f,240,.72f);
+          mode(w,.024f,1110+v*39,130,.18f);
+          burst(w,.048f,4250,.92f,255,.65f);
+          mode(w,.049f,675,105,.16f);
+          mode(w,.006f,76-v*3,35,.29f);
+          roar(w,.039f,1700,220,10,7.3f,.85f,.4f);
           add(w, .9f);
         }
         break;
@@ -1547,7 +1582,7 @@ struct Noises : Foley {
       case SX_SCREAM:
         for (int v = 0; v < 8; v++) {
           bool hi = v >= 4;
-          float h = hi ? 1.75f : 1, z = hi ? 1.18f : .97f, f = (270 + v % 4 * 24) * h;
+          float h = hi ? 1.34f : 1, z = hi ? 1.08f : .97f, f = (212 + v % 4 * 16) * h;
           Wave w = len(1.35f);
           switch (v % 4) {
             case 0:
@@ -1561,12 +1596,12 @@ struct Noises : Foley {
               for (int k = 0; k < 3; k++) voice(w, k * .27f, .30f, f * (1.35f - .1f * k), f * (1.05f - .1f * k), {V_A, V_AE}, z, 1 - .15f * k, .10f);
               break;
             default:
-              voice(w, 0, 1.1f, f * 1.1f, f * 1.35f, {V_I, V_I, V_E}, z, 1, .07f);
+              voice(w, 0, .52f, f * 1.1f, f * .76f, {V_A, V_E, V_U}, z, 1, .14f);
           }
-          room(w, .16f);
-          add(w, .8f);
+          room(w, .10f);
+          add(w, .62f);
         }
-        break;  // "aaah!", "wa-hoo-ow!", "ah! ah! ah!", "eeee!"
+        break;
       case SX_SHOUT: {
         out = make(SX_SHOUT);
         static const char *S[] = {"h'ei w'aC It", "y'ou, kUm'an", "lUk 'aut", "w'Uts rO:N wIT y'u", "m'uv It", "'ou mai g'aS"};
@@ -2016,7 +2051,16 @@ struct Noises : Foley {
   }
   static float noteHz(int m) { return 440 * powf(2, (m - 69) / 12.f); }
   std::vector<Wave> get(int kind) {
-    if (kind >= SX_HURT && kind <= SX_DYING) return Voices::all().clip[kind - SX_HURT];
+    if (kind >= SX_HURT && kind <= SX_DYING) {
+      auto clips=Voices::all().clip[kind-SX_HURT];
+      if (kind==SX_AGONY || kind==SX_DYING || kind==SX_MOAN)
+        for (auto &w:clips) {
+          w.resize(std::min(w.size(),size_t(1.15f*SR)));
+          const size_t fade=std::min(w.size(),size_t(.18f*SR));
+          for(size_t i=0;i<fade;++i) w[w.size()-1-i]*=float(i)/fade;
+        }
+      return clips;
+    }
     std::vector<Wave> o = city(kind);
     return o.empty() ? make(kind) : o;
   }
@@ -2487,6 +2531,9 @@ struct Ride {
         for (float &p : hp) p = 0;
       hornT += dt;
       float tap = kind == VK_CAB ? smooth(.13f, .11f, hornT) + smooth(.20f, .22f, hornT) : 1;
+      // A jammed horn must leave room for nearby voices and footfalls.
+      // Keep short traffic warnings and the driver's own horn intact.
+      if (!t.own) tap *= .74f-.725f*smooth(.13f,.46f,hornT);
       hf.set(q.cut * dop, .8f);
       int c = 0;
       for (float f : q.f) c += f > 0;
@@ -5248,6 +5295,7 @@ struct Mixer {
     int n = 0, wait = 0;
     float pos = 0, step = 1, gl = 0, gr = 0, last = 0, a = 1, lp = 0, echo = 0;
     bool near = false;
+    float blast = 0;
   };  // near: at the listener's own place, never muffled by the car around him
   Ev ring[QN];
   std::atomic<uint32_t> head{0}, tail{0};
@@ -5271,6 +5319,11 @@ struct Mixer {
   float drift[6] = {}, chat[6] = {}, hall[LINES][HALL] = {}, hallLp[LINES] = {}, hallAt[LINES] = {}, hallT = 0;
   int hallW = 0;
   Svf rumble[2];
+  float recovery = 0, ambientGain = 1;
+  // A fixed delay, independent of callback size. Ramp down over one block
+  // before the peak and hold its gain through the block containing it.
+  float ahead[2][2*CH] = {}, peak = 0, ceiling = 1, delta = 0;
+  int phase = 0;
   Ride ride[RIDES];
   Siren siren[3];
   struct Amb {
@@ -5308,10 +5361,14 @@ struct Mixer {
       popL += b->last * b->gl;
       popR += b->last * b->gr;
     }
-    static const float loudEcho[] = {1.f, .8f, .55f, .30f, .25f};
+    static const float loudEcho[] = {.72f, .65f, .42f, .23f};
+    if (t==SX_SCREAM || t==SX_AGONY || t==SX_SHOUT || t==SX_DYING) {
+      vol *= .68f;
+      dull=std::max(dull,.21f);
+    }
     if (vol > .3f)
-      punch = std::max(punch, sat(vol * (t == SX_BOOM                      ? 1.3f
-                                         : t == SX_CRASH                   ? .9f
+      punch = std::max(punch, sat(vol * (t == SX_BODY                     ? 1.f
+                                         : t == SX_CRASH                    ? .9f
                                          : t == SX_RIFLE || t == SX_SHOTGUN ? .8f
                                          : t == SX_SHOT || t == SX_SMG     ? .55f
                                          : t == SX_THUNDER || t == SX_BAIL ? .5f
@@ -5323,11 +5380,17 @@ struct Mixer {
     b->wait = wait;
     b->gl = vol * (pan > 0 ? 1 - .75f * pan : 1);
     b->gr = vol * (pan < 0 ? 1 + .75f * pan : 1);
+    // Keep broadband cracks away from Nyquist even at the muzzle.
+    if (t==SX_SMG) dull=std::max(dull,.075f);
     b->a = 1 - .95f * sqrtf(sat(dull));
     b->near = near;
+    if (t==SX_BOOM) {
+      b->blast=sat(vol);
+      if (!wait) recovery=std::max(recovery,b->blast);
+    }
     b->echo = t == SX_BOOM                                                         ? loudEcho[0]
               : t == SX_SHOT || t == SX_SMG || t == SX_RIFLE || t == SX_SHOTGUN     ? loudEcho[1]
-              : t == SX_CRASH || t == SX_BACKFIRE                                  ? loudEcho[2]
+              : t == SX_CRASH || t == SX_BACKFIRE || t == SX_LAUNCH               ? loudEcho[2]
               : t == SX_SCREAM || t == SX_WHISTLE || t == SX_GLASS || t == SX_RICO ? loudEcho[3]
                                                                                    : 0;
   }
@@ -5456,7 +5519,7 @@ struct Mixer {
     // street reverb: eight damped lines bouncing between the facades. Their lengths breathe a little, so that no note of a horn or a siren finds a line that
     // sings along with it
     static const float D[LINES] = {1187, 1559, 1949, 2381, 2833, 3319, 3907, 4447};
-    const float t60 = .45f + .65f * am.street, wetG = .30f + .30f * am.street;
+    const float t60 = .45f + .98f * am.street, wetG = .30f + .30f * am.street;
     float keep[LINES], step[LINES];
     hallT += dt * .21f;
     hallT -= floorf(hallT);
@@ -5510,21 +5573,25 @@ struct Mixer {
     for (int i = 0; i < n; i++) {
       const float u = (i + 1) * inv;
       float l = rumble[0].hp(wl[i] + nl[i]), r = rumble[1].hp(wr[i] + nr[i]);  // nothing below 34 Hz: no speaker plays it, it only makes the limiter work
-      // master: ride the peaks down, then a soft ceiling just under -1 dB
-      float m = (mv0 + (mv1 - mv0) * u) * 1.25f;
+      const float m = (mv0 + (mv1 - mv0) * u) * 1.18f;
       l *= m;
       r *= m;
-      float pk = std::max(fabsf(l), fabsf(r)) * lim;
-      if (pk > .72f)
-        lim *= 1 - .06f * std::min(1.f, pk - .72f);
-      else
-        lim += (1 - lim) * .00006f;
-      auto ceil = [](float x) {
-        float a = fabsf(x);
-        return a < .70f ? x : (x < 0 ? -1.f : 1.f) * (.70f + .19f * tanhf((a - .70f) / .19f));
-      };
-      L[i] = ceil(l * lim);
-      Rr[i] = ceil(r * lim);
+      // Linked gain. Reserve headroom for reconstruction and AAC. A new
+      // block never releases past the ceiling of the one about to play.
+      peak=std::max(peak,std::max(fabsf(l),fabsf(r)));
+      L[i]=ahead[0][phase]*lim;
+      Rr[i]=ahead[1][phase]*lim;
+      ahead[0][phase]=l;
+      ahead[1][phase]=r;
+      lim+=delta;
+      phase=(phase+1)%(2*CH);
+      if (phase%CH==0) {
+        const float next=.56f/std::max(.56f,peak);
+        peak=0;
+        lim=std::min(lim,ceiling);
+        delta=(std::min({next,ceiling,lim+(1-lim)*.012f})-lim)/CH;
+        ceiling=next;
+      }
     }
   }
 
@@ -5922,7 +5989,7 @@ struct Mixer {
     }
     if (in.birds > .01f && (birdT[0] -= dt * in.birds) < 0) {
       birdT[0] = .5f + 3.2f * uni();
-      far(SX_BIRD, (.05f + .09f * uni()) * sqrtf(in.birds), .85f + .3f * uni(), .1f);
+      far(SX_BIRD, (.017f + .031f * uni()) * sqrtf(in.birds), .85f + .3f * uni(), .1f);
     }
     if (in.pigeons > .01f && (birdT[1] -= dt * in.pigeons) < 0) {
       birdT[1] = 1.5f + 5 * uni();
@@ -5988,6 +6055,9 @@ struct Mixer {
       else {
         q.lp1 = q.lp2 = x[n - 1];
       }
+      // Ease skids and stuck horns back under the contact transient.
+      if (!own && duck<.999f)
+        for (int i=0;i<n;++i) x[i]*=lerp(duck0,duck,float(i+1)/n);
       add(x, n, g0, q.gain, pan, own ? .08f : .20f, own ? nl : wl, own ? nr : wr);
       if (q.hornE > .01f)
         for (int i = 0; i < n; i++) ech[i] += x[i] * q.gain * .25f * q.hornE;
@@ -6127,6 +6197,7 @@ struct Mixer {
         if (q.d) {
           if (q.wait > 0) {
             q.wait--;
+            if (!q.wait) recovery=std::max(recovery,q.blast);
             continue;
           }
           int p = (int)q.pos;
@@ -6154,11 +6225,15 @@ struct Mixer {
       orr *= .62f;
       nl[i] += dl;
       nr[i] += dr;
-      wl[i] += ol;
-      wr[i] += orr;
+      // Only the background recedes. Keep fragments and direct action clear.
+      recovery=std::max(0.f,recovery-1.6f/SR);
+      const float target=1-.72f*std::min(1.f,1.35f*recovery);
+      ambientGain+=(target-ambientGain)*(target<ambientGain ? .003f : .0003f);
+      wl[i] = wl[i]*ambientGain + ol;
+      wr[i] = wr[i]*ambientGain + orr;
       ech[i] += ec * .62f;
       float m = dl + dr + ol + orr;
-      send[i] += m * .20f;
+      send[i] += m * .20f + ec * (.10f * am.street);
     }
   }
 };
@@ -6426,6 +6501,7 @@ struct Ears {
   // How far a one-shot carries, in metres to half its loudness.
   static float reach(int s) {
     switch (s) {
+      case SX_LAUNCH:
       case SX_BOOM:
         return 65;
       case SX_RIFLE:
@@ -6457,6 +6533,9 @@ struct Ears {
         return 3.2f;
       case SX_CLICK:
       case SX_RELOAD:
+      case SX_MAG_OUT:
+      case SX_MAG_IN:
+      case SX_BOLT:
       case SX_SWING:
         return 5;
       case SX_BLOWOUT:
@@ -6492,12 +6571,12 @@ struct Ears {
       vol *= fall(d, rf);
       if (vol < .004f) return;
       pn = pan(q.p) * smooth(1, 8, d + 2);
-      dull = sat((d - 12) / 260) * .8f;
+      dull = .32f * smooth(0, 34, d) + .50f * smooth(25, 200, d);
       if (d > 5 && hidden(q.p + vec3{0, .6f, 0}) > 0) {
         dull += .30f;
         vol *= .72f;
       }
-      if (d > 12) wait = d / 340;
+      if (d > 12 || sfx == SX_BOOM) wait = d / 340;
     }
     if (sfx == SX_SKID || sfx == SX_SCRAPE_CAR || sfx == SX_SCRAPE) {
       int b = -1;
@@ -6527,13 +6606,18 @@ struct Ears {
           if (who[i].id >= 0 && dot(s.npc[i].p - q.p, s.npc[i].p - q.p) < 2) {
             who[i].cry = -1;
             who[i].quiet = 5;
-            screamT = .6f;
+            screamT = 1.25f;
           }  // and does not cry out a second time by himself
       if (!(sfx == SX_HORN ? horns : sfx == SX_FLUTTER ? wings : voices).take(vol > .28f ? 1.5f : 0)) return;
     } else if (world && (sfx == SX_CRASH || sfx == SX_THUD || sfx == SX_GLASS) && !bangs.take(vol > .4f ? 3.f : 0))
       return;
     else if (sfx == SX_RICO && !sparks.take())
       return;
+    if (sfx == SX_BOOM) {
+      const float overlap=sat(busy*.34f);
+      vol *= 1-.52f*overlap;
+      wait += .081f*overlap;
+    }
     const float lp = slow * pitch;
     auto go = [&](int f, float v, float pa, float pi, float w, int k) {
       if (world) {
@@ -6565,10 +6649,10 @@ struct Ears {
         return;
       case SX_CRASH: {
         const int c = q.vol < .5f ? 0 : q.vol < .85f ? 2 : 4;
-        go(sfx, vol * (c == 0 ? .75f : c == 2 ? 1.f : 1.25f), pn, lp, 0, c + r.i(2));
+        go(sfx, vol * (c == 0 ? .75f : c == 2 ? .89f : .98f), pn, lp, 0, c + r.i(2));
         if (c >= 2) {
           go(SX_DEBRIS, vol * .45f, pn, r.r(.9f, 1.1f) * slow, .12f, -1);
-          if (r.chance(c == 4 ? .9f : .45f)) go(SX_GLASS, vol * .5f, pn, r.r(.9f, 1.1f) * slow, .015f, -1);
+          if (r.chance(c == 4 ? .9f : .45f)) go(SX_GLASS, vol * .65f, pn, r.r(.9f, 1.1f) * slow, .052f, -1);
         }
         return;
       }
@@ -6576,10 +6660,12 @@ struct Ears {
         go(sfx, vol, pn, lp, 0, r.chance(.22f) ? 3 + r.i(2) : r.i(3));
         return;  // most bullets only chip the wall, one in five sings
       case SX_BOOM:
-        go(sfx, vol, pn, lp, 0, -1);
-        go(SX_DEBRIS, vol * .5f, pn - .2f, .8f * slow, .55f, -1);
-        go(SX_DEBRIS, vol * .35f, pn + .25f, 1.05f * slow, 1.1f, -1);
-        go(SX_GLASS, vol * .4f, pn, .9f * slow, .05f, -1);
+        // An impact can ignite several vehicles in the same tick.
+        // Leave the first wave intact, spread secondary impacts and fragments.
+        go(sfx, vol * .93f, pn, lp, 0, -1);
+        go(SX_DEBRIS, vol * .38f, pn - .2f, .8f * slow, .55f, -1);
+        go(SX_DEBRIS, vol * .26f, pn + .25f, 1.05f * slow, 1.31f, -1);
+        go(SX_GLASS, vol * .23f, pn, .9f * slow, .15f, -1);
         return;
       default:
         go(sfx, vol, pn, lp, 0, var);
@@ -6824,7 +6910,7 @@ struct Ears {
       q.horn = t.horn > 0;
       q.beep = c.lights & VL_REVERSE;
       if (mine && !rp) {
-        q.gain = c.kind == VK_SPORTBIKE ? .44f : c.kind == VK_SPORT ? .50f : c.kind == VK_MUSCLE ? .60f : .85f;
+        q.gain = c.kind == VK_SPORTBIKE ? .44f : c.kind == VK_SPORT ? .50f : c.kind == VK_MUSCLE ? .51f : .85f;
         q.dull = 0;
         if (tr[i].shift && VEH[c.kind].cls == VC_CAR && cold > 0) snd.push({SX_SHIFT, -1, .10f + .10f * t.load, r.r(-.15f, .15f), r.r(.8f, .95f), 0, 0, true});
       } else {
@@ -6965,7 +7051,7 @@ struct Ears {
           const int kind = !fear ? SX_HURT : r.chance(voice(i) >= Voices::MEN ? .75f : .35f) ? SX_AGONY : SX_PLEAD, clip = Voices::all().pick(kind - SX_HURT, voice(i), r.i(64));
           if (clip >= 0) snd.push({kind, clip, (kind == SX_AGONY ? .85f : .7f) * fall(d, 24), pan(h), r.r(.97f, 1.03f) * slow, sat(d / 200), (int)(d / 340 * Audio::SR), false});
           w.quiet = r.r(3, 8);
-          screamT = r.r(.15f, .7f);
+          screamT = r.r(1.25f, 2.5f);
         }
       }
       const float step = PI;

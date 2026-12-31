@@ -375,7 +375,6 @@ pub fn body_pose(j: [DynamicsVec], rest: [BodyBone], p: BodyPoseInput, mut m: [B
         let el = j[if is_right { pose_body_j_elr } else { pose_body_j_ell }]
         let ha = j[if is_right { pose_body_j_har } else { pose_body_j_hal }]
         let fd = contact_unit(dyn_sub(ha, el))
-        let ua = pose_body_bone(rest, mut m, o + pose_body_bo_uarm, c_rot, sh, el)
         if own {
             let d = contact_unit(dyn_sub(el, sh))
             // Past the horizontal the collar bone lifts and takes the shoulder along.
@@ -383,9 +382,12 @@ pub fn body_pose(j: [DynamicsVec], rest: [BodyBone], p: BodyPoseInput, mut m: [B
             let ci = BONE_HELP + 4u64 + q
             let ca = place_apply(m[pose_body_b_chest], rest[ci].a)
             m[ci] = place_about(turn_mul(turn_about(c_rot.x, if is_right { -lift } else { lift }), m[pose_body_b_chest].r), rest[ci].a, ca)
-            let up_by = dyn_sub(place_apply(m[ci], rest[o].a), place_apply(m[pose_body_b_chest], rest[o].a))
-            pose_body_bone(rest, mut m, o + pose_body_bo_uarm, c_rot, dyn_add(sh, up_by), el)
+            // The sleeve shares weights between clavicle, arm and twist
+            // helper. All three must pivot on the same socket, including
+            // the hinge rotation below and during changes of clip width.
+            sh = place_apply(m[ci],rest[o].a)
         }
+        let ua = pose_body_bone(rest, mut m, o + pose_body_bo_uarm, c_rot, sh, el)
         let hinge = if own { pose_body_hinge(ua, contact_unit(dyn_sub(el, sh)), contact_cross(dyn_sub(rest[o].e, rest[o].a), dyn_sub(rest[o + 1u64].e, rest[o + 1u64].a)), fd) } else { 0.0 }
         ua = turn_mul(turn_about(contact_unit(dyn_sub(el, sh)), hinge), ua)
         let fa = pose_body_bone(rest, mut m, o + pose_body_bo_farm, ua, el, ha)
@@ -636,6 +638,12 @@ test "body_pose standing and grip" {
         let mo = [id; 57]
         body_pose(jr, own, p, mut mo)
         assert(contact_length(dyn_sub(place_apply(mo[5], own[5].e), jr[6])) < 0.001)
+        for side in 0u64..2u64 {
+            let arm = BONE_ARM+side*BONE_SIDE
+            let socket = place_apply(mo[55+side],own[arm].a)
+            assert contact_length(dyn_sub(socket,place_apply(mo[arm],own[arm].a))) < 0.0001
+            assert contact_length(dyn_sub(socket,place_apply(mo[51+side],own[arm].a))) < 0.0001
+        }
         assert(contact_length(dyn_sub(place_apply(mo[51], own[5].e), jr[6])) < 0.001)
         assert(contact_length(dyn_sub(place_apply(mo[6], own[6].a), jr[6])) < 0.001)
         assert(contact_length(dyn_sub(place_apply(mo[24], own[24].e), jr[12])) < 0.001)

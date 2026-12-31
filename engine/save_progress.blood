@@ -57,6 +57,7 @@ namespace gridlock.savepilot
     shake: bool = true
     invert: bool = false
     radio_off: bool = false
+    cinematic: bool = false
     ride_count: u32 = 0
     kinds: [i32; 32] = [0; 32]
     colors: [u32; 32] = [0; 32]
@@ -198,6 +199,8 @@ priv fn scalar(key: [u8], values: [u8], mut s: Progress) -> bool needs { Numeric
         if value is .Some(q) { s.season = bound(q, 0, 3) }
     } else if key.eq("leaves") {
         if value is .Some(q) { s.leaves = bound(q, 0, 3) }
+    } else if key.eq("cinematic_hud") {
+        if value is .Some(q) { s.cinematic = q > 0.0 }
     } else if key.eq("hud_hc") {
         if value is .Some(q) { s.hud_hc = bound(q, 0, 1) }
     } else if key.eq("graphics") {
@@ -279,6 +282,14 @@ pub fn progress(data: [u8], mut dst: Progress) -> bool needs { Numeric } {
 @export("grid_save_progress")
 pub fn parse_progress(data: [u8], mut dst: Progress) -> bool needs { Numeric } {
     progress(data, mut dst)
+}
+
+test "cinematic HUD is opt-in even for old high contrast saves" {
+    provide { Numeric } {
+        let s = Progress {}
+        assert progress("music 1\nshake 1\nhud_hc 1\n", mut s) && !s.cinematic && s.hud_hc == 1
+        assert progress("music 1\nshake 1\ncinematic_hud 1\n", mut s) && s.cinematic
+    }
 }
 
 test "equipment and lessons survive bad tokens and partial rows" {
