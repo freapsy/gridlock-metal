@@ -1,6 +1,6 @@
 # GRIDLOCK Metal changelog
 
-The Blood port is the maintained edition. The [previous C++ release](https://github.com/freapsy/gridlock-metal/releases/tag/v2026.12.25-4) is still available.
+The Blood port is the maintained edition.
 
 ## Build 125 · Through the windshield
 
